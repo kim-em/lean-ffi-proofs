@@ -163,4 +163,311 @@ theorem leading_gap_not (E : RuntimeEnv A) (v t : ApplySnap) (log : ApplyPhaseLo
   rintro ⟨_, _, -, -, h, -⟩
   exact absurd (h _ rfl) (by simp)
 
+/-! ## Inside the scalar arm's drops
+
+`lean_apply_2(box 0, 0x40, 0x80)` from `ts`: two shared constructors
+(`sO`, at `-2`), each held by the call and another thread. Another
+thread releases `0x80` between the call's two drops, so the call's drop
+of `0x80` frees it. -/
+
+def tl : List (Nat × Obj) := [(0x40, sO), (0x80, sO)]
+
+def tV : AllocView := ⟨.ofList tl, [], [(0x40, 8), (0x80, 8)]⟩
+
+def trd : ByteReader := readerOf tl
+
+def theldL : List (Nat × Nat) := [(0x40, 2), (0x80, 2)]
+
+def tmineL : List (Nat × Nat) := [(0x40, 1), (0x80, 1)]
+
+def thf : Nat → Nat := fun _ => 0
+
+def tQ : Nat → Prop := fun _ => False
+
+def ts : RunState :=
+  ⟨⟨tV, trd, heldOf theldL, [], [], [], [], [], [], []⟩, heldOf tmineL, fun _ => False, fun _ => False⟩
+
+theorem twf : tV.WF A trd := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  have key : ∀ b ∈ tV.blocks, ((LeanHeap.ofList tl b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ tl, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList tl b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [tV] at hq
+
+theorem tle (q : Nat) : ts.mine q + thf q ≤ ts.g.held q := by
+  by_cases h : q ∈ [0x40, 0x80]
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+    rcases h with rfl | rfl <;> decide
+  · show heldOf tmineL q + 0 ≤ heldOf theldL q
+    rw [xheldOf_keys (by decide) h]; exact Nat.zero_le _
+
+theorem tdisc : Discipline tQ thf ts where
+  inv := show GlobalInv tV (heldOf theldL) [] [] from
+    ⟨globalCount_of_check (l := tl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl tle
+  committed := RunState.committed_of_nil rfl tle
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList tl
+  present _ ha := ha.elim
+  notDeleting _ _ h := by cases h
+  retained _ _ ha _ _ := ha.elim
+  owned _ _ ha _ _ := ha.elim
+  staleSource _ _ h := absurd h (by simp [ts])
+  pendingEdge := .of_nil (by simp [ts]) fun _ _ => by simp [ts]
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem tlaid : ts.Laid A thf := twf.laid.laidOff
+
+theorem ttoks : ts.g.TokensOK := by
+  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [ts, tV] at hb
+
+/-- `sO` with one reference. -/
+def sO₁ : Obj := (⟨-1, 8, 0, 0⟩, .ctor [] [])
+
+/-- After the call's drop of `0x40`. -/
+def tV₁ : AllocView := { tV with heap := tV.heap.setRc 0x40 (-1) }
+
+def trd₁ : ByteReader := writeBytes trd 0x40 (rcBytes (-1))
+
+/-- After the other thread's release of `0x80`. -/
+def tVo : AllocView := { tV₁ with heap := tV₁.heap.setRc 0x80 (-1) }
+
+def trdo : ByteReader := writeBytes trd₁ 0x80 (rcBytes (-1))
+
+/-- After the call's drop of `0x80`, which frees it. -/
+def tH₂ : LeanHeap := fun c => if c = 0x80 then none else tVo.heap c
+
+def tV₂ : AllocView := { tVo with heap := tH₂, blocks := tVo.blocks.filter fun b => b.1 ∉ [0x80] }
+
+/-- After the call's drop of `0x80` with no step of the other thread's. -/
+def tV₂' : AllocView := { tV₁ with heap := tV₁.heap.setRc 0x80 (-1) }
+
+def trd₂' : ByteReader := writeBytes trd₁ 0x80 (rcBytes (-1))
+
+theorem tVo_heap {c : Nat} {o : Obj} (h : tVo.heap c = some o) : (c = 0x40 ∨ c = 0x80) ∧ o = sO₁ := by
+  by_cases e1 : c = 0x40
+  · subst e1
+    rw [show tVo.heap 0x40 = some sO₁ from rfl] at h
+    cases h; exact ⟨.inl rfl, rfl⟩
+  by_cases e2 : c = 0x80
+  · subst e2
+    rw [show tVo.heap 0x80 = some sO₁ from rfl] at h
+    cases h; exact ⟨.inr rfl, rfl⟩
+  have b1 : (c == 0x40) = false := beq_false_of_ne e1
+  have b2 : (c == 0x80) = false := beq_false_of_ne e2
+  simp [tVo, tV₁, tV, LeanHeap.setRc, LeanHeap.ofList, tl, e1, e2, List.lookup, b1, b2] at h
+
+/-- The call's drop of `0x40`, `-2` to `-1`. -/
+theorem tdec₁ : DecRef 0x40 tV trd (.ok (tV₁, trd₁)) :=
+  ⟨sO, rfl, by
+    rw [show decRef sO.1.rc = some (-1) by decide]
+    exact (iteF (by decide)).mpr ⟨sO, rfl, rfl, fun x hx => writeBytes_writesOnly trd 0x40 (rcBytes (-1)) x
+        (by simpa [rcBytes] using hx), writeBytes_bytesAt _ _ _⟩⟩
+
+/-- The other thread's release of `0x80`, `-2` to `-1`. -/
+theorem trel : DecRefLive 0x80 tV₁ trd₁ (.ok (tVo, trdo)) :=
+  ⟨sO, -1, rfl, by decide, sO, rfl, rfl,
+    fun x hx => writeBytes_writesOnly trd₁ 0x80 (rcBytes (-1)) x (by simpa [rcBytes] using hx),
+    writeBytes_bytesAt _ _ _⟩
+
+/-- `0x80`'s deletion, at `-1`: nothing else changes. -/
+theorem tdel : Deletion tVo.heap 0x80 [0x80] tH₂ where
+  nodup := by decide
+  head := rfl
+  lifo := ⟨1, by decide⟩
+  order := by
+    intro i hi
+    simp only [List.length_singleton, Nat.lt_one_iff] at hi; subst hi
+    exact ⟨sO₁, rfl, by decide +revert⟩
+  freed c hc := by simp at hc; subst hc; rfl
+  survivors c o hc hcF := by
+    obtain ⟨hc', rfl⟩ := tVo_heap hc
+    rcases hc' with rfl | rfl
+    · exact ⟨-1, by decide, by decide⟩
+    · exact absurd (List.mem_singleton_self _) hcF
+  absent c hc := by
+    show (if c = 0x80 then none else tVo.heap c) = none
+    split
+    · rfl
+    · exact hc
+
+/-- The call's drop of `0x80` at `-1` frees it. -/
+theorem tdec₂ : DecRef 0x80 tVo trdo (.ok (tV₂, trdo)) :=
+  ⟨sO₁, rfl, by
+    rw [show decRef sO₁.1.rc = none by decide]
+    refine ⟨[0x80], tH₂, tdel, rfl, fun x _ _ _ => rfl, fun c o o' hc hc' hne => ?_⟩
+    obtain ⟨hc'', rfl⟩ := tVo_heap hc
+    rcases hc'' with rfl | rfl
+    · rw [show tH₂ 0x40 = some sO₁ from rfl] at hc'
+      cases hc'; exact absurd rfl hne
+    · cases hc'⟩
+
+/-- The call's drop of `0x80` at `-2`, with no step of the other thread's: `-1`. -/
+theorem tdec₂' : DecRef 0x80 tV₁ trd₁ (.ok (tV₂', trd₂')) :=
+  ⟨sO, rfl, by
+    rw [show decRef sO.1.rc = some (-1) by decide]
+    exact (iteF (by decide)).mpr ⟨sO, rfl, rfl, fun x hx => writeBytes_writesOnly trd₁ 0x80 (rcBytes (-1)) x
+        (by simpa [rcBytes] using hx), writeBytes_bytesAt _ _ _⟩⟩
+
+/-- The transcript: no step at the boundaries, the other thread's
+release of `0x80` between the call's two drops. -/
+def tlog : ApplyPhaseLog := [([], (tV₁, trd₁)), ([(tVo, trdo)], (tV₂, trdo))]
+
+def tObs : ApplyObsI ApplyPhaseLog := .scalar ⟨[], tlog, (tV₂, trdo)⟩ []
+
+/-- **`lean_apply_2(box 0, 0x40, 0x80)` with the other thread's release
+inside the scalar arm**: the call's drop of `0x80` runs at `-1` and frees
+it. -/
+theorem tApplyS (E : RuntimeEnv A) :
+    ApplyAuxI relSpecIs (ApplyPhaseS A E) 1 (box 0) [0x40, 0x80] (tV, trd) tObs (.ok (box 0, tV₂, trdo)) :=
+  .scalar (box_isScalar 0) ⟨[.dec 0x40, .dec 0x80], (tV₂, trdo), rfl, rfl, by simp [tlog],
+    .cons tdec₁ (.cons tdec₂ (.nil _)), fun _ _ _ h => by cases h⟩
+
+/-- **No batch scalar round ends there**: with no step at the
+boundaries, the batch drops leave `0x80` at `-1`, not freed. -/
+theorem t_not_batch (E : RuntimeEnv A) (st : ApplySnap) {V : AllocView} {rd : ByteReader}
+    (h : ApplyAuxI relSpecIs (ApplyPhaseB E) 1 (box 0) [0x40, 0x80] (tV, trd) (.scalar ⟨[], (), st⟩ [])
+      (.ok (box 0, V, rd))) : V.heap 0x80 ≠ none := by
+  cases h with
+  | scalar _ hph =>
+    obtain ⟨t, ht, hdec⟩ := hph
+    cases ht
+    simp only [DecEach, ApplyGap.endAt, show ¬ IsScalar 0x40 by decide, show ¬ IsScalar 0x80 by decide,
+      ↓reduceIte] at hdec
+    obtain ⟨V₁, rd₁, h1, V₂, rd₂, h2, rfl, rfl⟩ := hdec
+    have hk : V₁.heap 0x80 = some sO := (dec_keep h1 rfl (by decide) (by decide)).trans rfl
+    obtain ⟨o, ho, h2⟩ := h2
+    rw [hk] at ho; cases ho
+    rw [show decRef sO.1.rc = some (-1) by decide] at h2
+    dsimp only at h2
+    rw [iteF (by decide)] at h2
+    obtain ⟨o, ho, hst, -⟩ := h2
+    show st.1.heap 0x80 ≠ none
+    rw [hst]
+    simp [LeanHeap.setRc, ho]
+
+/-- The inner policy: the other thread's release of `0x80` before the
+scalar arm's second drop, and nothing else. -/
+def tBi : ApplyStepPolicy := fun op k g => op = .scalar [0x40, 0x80] ∧ k = 1 ∧ g = [(tVo, trdo)]
+
+/-- The continuation: `0x80` freed, which holds only after the inner step. -/
+def tP : Nat → RunState → Prop := fun _ u => u.g.V.heap 0x80 = none
+
+/-- `0x80` at `-1`, dropped, is freed. -/
+theorem tdec₂_free {t : ApplySnap} (h : DecRef 0x80 tVo trdo (.ok t)) : t.1.heap 0x80 = none := by
+  obtain ⟨o, ho, h⟩ := h
+  rw [show tVo.heap 0x80 = some sO₁ from rfl] at ho
+  cases ho
+  rw [show decRef sO₁.1.rc = none by decide] at h
+  obtain ⟨F, H', hD, hV, -⟩ := h
+  rw [hV]
+  exact hD.freed _ hD.root_mem
+
+/-- **Its domain**: each drop's `DropDom` at the state it starts from,
+the second after the admitted inner step, and the continuation (`0x80`
+freed) at the end. -/
+theorem tDom (E : RuntimeEnv A) :
+    ApplyDomS A [] tQ tQ thf relSpecIs E (fun _ es => es = []) tBi tP 1 ts (box 0) [0x40, 0x80] := by
+  intro es s hB htr _
+  subst hB; cases htr
+  rw [iteT (box_isScalar 0)]
+  intro ps hps
+  have hps' : ps = [.dec 0x40, .dec 0x80] := by
+    simp only [ApplyPhaseProg, Option.some.injEq] at hps
+    rw [← hps]; rfl
+  subst hps'
+  intro g e hg htr _ t _
+  simp only at hg
+  subst hg; cases htr
+  refine ⟨⟨fun c hc => absurd hc (no_exhaust (o := sO) rfl (by decide) c), fun _ _ hx => hx.elim⟩,
+    fun u' _ _ g e hg htr _ t ht => ?_⟩
+  obtain ⟨-, -, rfl⟩ := hg
+  cases htr with
+  | cons _ hV hrd hn =>
+    cases hn
+    rw [ApplyPrimI, hV, hrd] at ht
+    refine ⟨⟨fun c hc oc hoc => ?_, fun _ _ hx => hx.elim⟩, fun u'' hpost _ _ es u hB htr => ?_⟩
+    · rw [hV] at hc hoc
+      obtain rfl := DropExhausts.eq_of_refs_nil (oa := sO₁) rfl rfl hc
+      rw [show tVo.heap 0x80 = some sO₁ from rfl] at hoc
+      cases hoc
+      exact ⟨⟨8, by rw [hV]; decide⟩, fun h => absurd rfl h, fun _ _ h => by cases h⟩
+    · subst hB; cases htr
+      obtain ⟨L₂, -, rfl⟩ := hpost
+      exact tdec₂_free ht
+
+/-- **The transcript realized**: no step at the boundaries, and between
+the drops the other thread's release of `0x80`, a step of theirs at the
+state the call's drop of `0x40` leaves (`OtherStep.releaseLive`). -/
+theorem tEnv : ApplyEnvStepsS A [] tQ tQ thf (fun _ es => es = []) tBi ts (box 0) [0x40, 0x80] tObs := by
+  refine ⟨rfl, ts, .nil _, fun _ _ ps hps => ?_⟩
+  have hps' : ps = [.dec 0x40, .dec 0x80] := by
+    simp only [ApplyPhaseProg, Option.some.injEq] at hps
+    rw [← hps]; rfl
+  subst hps'
+  refine ⟨rfl, fun _ u' hpost hr => ?_⟩
+  obtain ⟨hd, hl, ht, -⟩ := hr
+  obtain ⟨L₂, hL₂, rfl⟩ := hpost
+  have hK : ([] ++ L₂).count (InFlight.incPending 0x80) = 0 := by
+    rw [List.nil_append, List.count_eq_zero]
+    intro hx
+    rcases hL₂ with ⟨o, o', -, -, rfl⟩ | ⟨F, -, hs, -⟩
+    · split at hx <;> simp at hx
+    · obtain ⟨c, hc⟩ := hs _ hx
+      cases hc
+  have hst := OtherStep.releaseLive (A := A) (Ψ := []) hd hl ht (a := 0x80) (o := sO) (rc' := -1)
+    (by
+      show heldOf tmineL 0x80 - single 0x40 0x80 + 0 + _ + _ + ([] ++ L₂).count _ <
+        heldOf theldL 0x80 - single 0x40 0x80
+      rw [GState.markHeld_nil rfl, GState.pendHeld_nil rfl, hK]; decide)
+    (GState.not_reserved_nil rfl _) rfl (by decide) (by decide)
+    (.inl (show 0 < heldOf tmineL 0x80 - single 0x40 0x80 + 0 by decide)) trel
+  exact ⟨⟨rfl, rfl, rfl⟩, _, .cons hst rfl rfl (.nil _), fun _ u'' _ _ => ⟨rfl, u'', .nil _, trivial⟩⟩
+
+/-- **The application as one run of the caller's**
+(`ApplyAuxI.nestRunS₁`): from `ts`, to `0x80` freed, the call holding
+neither argument, idle. -/
+theorem tApplyS_run (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A [] tQ tQ thf c₀ p₀ u₀ u₁ ∧
+        ∀ q, ts.mine q - argRefs [box 0, 0x40, 0x80] q ≤ u₁.mine q) (OtherStep A [] tQ thf) c p ts u ∧
+      u.g.V = tV₂ ∧ u.g.rd = trdo ∧
+      (∀ q, u.mine q + argRefs [box 0, 0x40, 0x80] q = ts.mine q + resultRefs (box 0) q) ∧
+      u.g.CallIdle ∧ u.g.V.heap 0x80 = none := by
+  obtain ⟨c, p, u, hr, hV, hrd, hm, -, hi, hP⟩ :=
+    ApplyAuxI.nestRunS₁ (Ψ := []) (fun _ h => h) (fun _ h _ => h.elim) (fun _ _ _ _ _ h => nomatch h.1)
+      (fun _ _ _ _ _ h => nomatch h.1) (tApplyS E) ts rfl rfl (tDom E) tEnv tdisc tlaid ttoks
+      (GState.callIdle_nil rfl) fun q => by
+        by_cases e1 : q = 0x40
+        · subst e1; decide
+        by_cases e2 : q = 0x80
+        · subst e2; decide
+        unfold argRefs
+        split
+        · exact Nat.zero_le _
+        · rename_i hq
+          have h0 : q ≠ box 0 := fun h => hq (h ▸ box_isScalar 0)
+          rw [List.count_eq_zero.mpr (by simp [h0, e1, e2])]
+          exact Nat.zero_le _
+  exact ⟨c, p, u, hr, hV, hrd, hm, hi, hP⟩
+
 end LeanObjectModelTests.ApplyS
