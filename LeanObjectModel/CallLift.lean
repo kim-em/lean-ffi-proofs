@@ -1033,13 +1033,12 @@ directly and never enqueues (`storage`). Such runs still lift step by
 step (`CallStep.liftOwn`, each step's `LiftStepOK` asked where it runs),
 but not through `LegalRun.liftOwn_entry`, and `CodeLiftsAt`, which asks
 `LiftEntry`, does not admit them (`ILiftsAt`, which asks each step's
-`LiftStepOK` where it runs, does). Nor does it admit an entry at which
-another thread has a get window open (`noWindow`), which GETWIN-1 asked
-because an in-place write's clause read retention with the window's
-word in its ref (`GState.logHeap`), which `protect`, about what the call
-reads in the heap, does not cover; since KEEPS the write's clause reads
-no retention, no clause of `LiftStepOK` needs it (`LiftStepOK.of_entry`
-still takes it), and its removal is queued as NOWIN. -/
+`LiftStepOK` where it runs, does). An entry at which another thread has
+a get window open is admitted (NOWIN): no clause of `LiftStepOK` reads
+retention since KEEPS (GETWIN-1 had asked no window open, as the
+write's clause then read retention with the window's word in its ref,
+`GState.logHeap`, which `protect`, about what the call reads in the
+heap, does not cover). -/
 structure LiftEntry (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop)
     (κ : RunState) (xs : List Nat) : Prop where
   reads : CallReads G (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D
@@ -1049,9 +1048,6 @@ structure LiftEntry (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (G :
   protect : ∀ c, (CallState.entry xs κ.g.V κ.g.rd).Reads G c → Q c → ∀ o,
     κ.g.V.heap c = some o → o.1.rc = 0
   ranges : ∀ c o, κ.g.V.heap c = some o → RcRange o.1.rc
-  /-- No get window is open (`GState.getWin`; read by no clause of
-  `LiftStepOK` since KEEPS, its removal queued as NOWIN). -/
-  noWindow : ∀ y, κ.g.getWin y = none
 
 /-- Every object of a chain of owning edges is allocated: each is the
 source of an owning edge, to the next or, the last, to its target. -/
@@ -1411,11 +1407,8 @@ theorem LiftStepOK.of_entry {K : List InFlight} {s t : CallState}
     (hR : CallReads G (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s)
     (hW : s.ReadsLaid A G [])
     (hroots : ∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D)
-    (hP : ∀ c, s.Reads G c → Q c → ∀ o, s.view.heap c = some o → o.1.rc = 0)
-    (hnw : ∀ y, κ.g.getWin y = none) :
+    (hP : ∀ c, s.Reads G c → Q c → ∀ o, s.view.heap c = some o → o.1.rc = 0) :
     LiftStepOK Q hf G (κ.lift K s) s t := by
-  have hlog : (κ.lift K s).g.logHeap = s.view.heap := funext fun y => by
-    unfold GState.logHeap; rw [show (κ.lift K s).g.getWin y = none from hnw y]; rfl
   have held : ∀ {a}, 0 < s.held a → s.Reads G a := fun h => .root (.inl h)
   refine ⟨fun a n hr _ _ => ⟨fun q hq => (hroots q hq).imp (fun h => by omega) id,
       fun hq o ho => by rw [hP a hr hq o ho]; exact Int.le_refl 0⟩,
@@ -1470,7 +1463,7 @@ read but a persistent one; each operation in its domain
 (`LiftStepOK.of_entry`) lifts (`CallStep.liftOwn`), and the conditions
 carry over to the next state (`CallStep.callGlobal`, `CallReads.next`,
 `CallStep.readsLaid`, `CallStep.keep_persistent`). -/
-theorem LegalRun.liftOwn (hidle : κ.g.CallIdle) (hnw : ∀ y, κ.g.getWin y = none)
+theorem LegalRun.liftOwn (hidle : κ.g.CallIdle)
     {s u : CallState} {tr : List CallState} (h : LegalRun E G s tr u) :
     ∀ {K : List InFlight}, Discipline Q hf (κ.lift K s) → (κ.lift K s).Laid A hf →
       (κ.lift K s).g.TokensOK → CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s K →
@@ -1485,7 +1478,7 @@ theorem LegalRun.liftOwn (hidle : κ.g.CallIdle) (hnw : ∀ y, κ.g.getWin y = n
       ⟨[], .nil s, fun _ => 0, fun _ => 0, fun {_ _} => by rw [List.append_nil]; exact .done _⟩
   | @step s t tr u hs _ ih =>
     intro K hd hl ht hC hR hW hroots hP
-    obtain ⟨K₁, hk₁, c, p, hr₁⟩ := hs.liftOwn hidle hd hl ht (LiftStepOK.of_entry hC hR hW hroots hP hnw)
+    obtain ⟨K₁, hk₁, c, p, hr₁⟩ := hs.liftOwn hidle hd hl ht (LiftStepOK.of_entry hC hR hW hroots hP)
     have hr₁' := hr₁ (Qm := Q) (env := OtherStep A Ψ Q hf)
     obtain ⟨hd', -⟩ := hr₁'.call hd
     obtain ⟨Kc, -, hC', hb⟩ := hs.callGlobal (G := G) (fun _ h => h)
@@ -1546,7 +1539,7 @@ theorem LegalRun.liftOwn_entry {xs : List Nat} {tr : List CallState} {u : CallSt
     rw [List.append_nil]
     refine GlobalInv.congr_held hi fun q => ?_
     rw [← hm]; have := hle q; omega
-  obtain ⟨K, hK, c, p, hr⟩ := h.liftOwn (Q := Q) (hf := hf) (κ := κ) hidle he.noWindow (K := [])
+  obtain ⟨K, hK, c, p, hr⟩ := h.liftOwn (Q := Q) (hf := hf) (κ := κ) hidle (K := [])
     (by rw [he₀]; exact hd) (by rw [he₀]; exact hl) (by rw [he₀]; exact ht) hC hR hW
     he.roots he.protect
   rw [he₀, List.nil_append] at hr

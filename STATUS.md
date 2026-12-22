@@ -2523,8 +2523,8 @@ and its exit are on main.
     `PendingOp.keptAt`, `PendingOp.winParked`, `GState.winHeld`,
     `PendStep.getOpen`/`getInc`/`getClose`, `Discipline.winNotQ`, and
     premises on `EnvStep.write` and `EnvStep.pending`, `OtherStep.notPending`'s
-    credit, `GState.PendKept`'s non-persistence clause, `LiftEntry.noWindow`,
-    `LiftAt.noWindow`): another thread's `lean_st_ref_get`
+    credit, `GState.PendKept`'s non-persistence clause; `LiftEntry.noWindow` and
+    `LiftAt.noWindow` until NOWIN): another thread's `lean_st_ref_get`
     (io.cpp:1527-1555) on a ref at a shared count, multi-threaded or
     persistent (PREF: a module initializer's global ref included; a
     getter that reaches a persistent global directly lends it through
@@ -2540,11 +2540,14 @@ and its exit are on main.
     discipline through the window's steps (`PendStep.logBody`,
     `PendStep.pendWF`, `PendStep.pendingEdges`). Excluded: other threads'
     gets of a protected ref (QREF), the
-    call's own get (GETWIN-2, with SC), and lifts at a state with a
-    window open (`noWindow`, NOWIN), and an interleaving of `getInc`'s
+    call's own get (GETWIN-2, with SC), and an interleaving of `getInc`'s
     check and add with another increment's (`getInc` is one step: the
     count crossing `LEAN_RC_STICKY` between two getters' tests and adds,
-    OPSPLIT item 1). A ref with a window open cannot be
+    OPSPLIT item 1). A call's lift (`LiftEntry`, `LiftAt`, the lift
+    theorems) asks nothing of other threads' windows since NOWIN: an own
+    operation lifts with an unrelated window open, and `IRestartsP`'s
+    restart clauses admit one (no clause of `LiftStepOK` reads
+    retention since KEEPS). A ref with a window open cannot be
     protected: `Discipline.protect` and `protect_nonzero` take a forced
     premise that none is open on the object they protect (discharged in
     `ShareWalk.protect` from the thunk's body, `PendingWF.noWindow_of_body`;

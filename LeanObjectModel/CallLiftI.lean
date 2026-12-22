@@ -1013,7 +1013,6 @@ lifted next state the lift `RunState.lift` gives
 carried to it (`CallStep.callGlobal`, `CallReads.next`,
 `CallStep.readsLaid`, `CallStep.keep_persistent`). -/
 theorem LegalRun.iLifts (hQ₀ : ∀ a, Q₀ a → Q a) (hidle : κ.g.CallIdle)
-    (hnw : ∀ y, κ.g.getWin y = none)
     {s u : CallState} {tr : List CallState} (h : LegalRun E G s tr u) :
     ∀ {K : List InFlight}, Discipline Q hf (κ.lift K s) → (κ.lift K s).g.TokensOK →
       CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s K →
@@ -1028,7 +1027,7 @@ theorem LegalRun.iLifts (hQ₀ : ∀ a, Q₀ a → Q a) (hidle : κ.g.CallIdle)
     have := hF [] (.nil s); rw [List.append_nil] at this; exact this
   | @step s t tr u hs _ ih =>
     intro K hd ht hC hR hW hroots hP hF
-    refine ⟨hidle, LiftStepOK.of_entry hC hR hW hroots hP hnw, fun K₁ hk₁ hd₁ _ ht₁ => ?_⟩
+    refine ⟨hidle, LiftStepOK.of_entry hC hR hW hroots hP, fun K₁ hk₁ hd₁ _ ht₁ => ?_⟩
     obtain ⟨e1, e2⟩ := CallStep.tokNext_app hs ht
     have e : (κ.lift K s).liftIn K₁ t (tokNext s.raw t.raw (κ.lift K s).g.raw)
         (tokNext s.resv t.resv (κ.lift K s).g.resv) = κ.lift (K ++ K₁) t := by
@@ -1096,7 +1095,7 @@ theorem LegalRun.iLifts_entry {xs : List Nat} {tr : List CallState} {u : CallSta
     rw [List.append_nil]
     refine GlobalInv.congr_held hi fun q => ?_
     rw [← hm]; have := hle q; omega
-  have := h.iLifts (Ψ := Ψ) (Q := Q) (hf := hf) (κ := κ) (Fin := Fin) hQ₀ hidle he.noWindow (K := [])
+  have := h.iLifts (Ψ := Ψ) (Q := Q) (hf := hf) (κ := κ) (Fin := Fin) hQ₀ hidle (K := [])
     (by rw [he₀]; exact hd) (by rw [he₀]; exact ht) hC hR hW he.roots he.protect
     (fun K' hK' => by rw [List.nil_append]; exact hF K' hK')
   rw [he₀] at this
@@ -1139,13 +1138,11 @@ structure LiftAt (Q : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop) (σ : 
   roots : ∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ σ.g.D
   protect : ∀ c, s.Reads G c → Q c → ∀ o, s.view.heap c = some o → o.1.rc = 0
   ranges : ∀ c o, s.view.heap c = some o → RcRange o.1.rc
-  /-- No get window is open (`GState.getWin`; as `LiftEntry.noWindow`). -/
-  noWindow : ∀ y, σ.g.getWin y = none
 
 /-- The entry's conditions are the lift's at the entry state. -/
 theorem LiftEntry.liftAt {κ : RunState} {xs : List Nat} (h : LiftEntry A Q hf G κ xs) :
     LiftAt Q hf G κ (CallState.entry xs κ.g.V κ.g.rd) :=
-  ⟨h.reads, h.storage, h.roots, h.protect, h.ranges, h.noWindow⟩
+  ⟨h.reads, h.storage, h.roots, h.protect, h.ranges⟩
 
 /-- **What the lift asks after each other threads' change, and at the
 end** (trusted, docs/TRUST.md), from the run state `σ` the call state
@@ -1272,17 +1269,16 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
         CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s K ∧
         CallReads G (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s ∧ s.ReadsLaid A G [] ∧
         (∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D) ∧
-        (∀ c, s.Reads G c → Q₀ c → ∀ o, s.view.heap c = some o → o.1.rc = 0) ∧
-        ∀ y, κ.g.getWin y = none) →
+        (∀ c, s.Reads G c → Q₀ c → ∀ o, s.view.heap c = some o → o.1.rc = 0)) →
       IRestarts A Ψ Q₀ Q hf G Fin (κ.liftIn K s R Rv) s evs →
       ILifts A Ψ Q₀ Q hf G Fin (κ.liftIn K s R Rv) s evs := by
   induction h with
   | nil s => intro κ K R Rv _ _ _ _ _ _ hI; exact hI
   | @own s t u evs hs _ ih =>
     intro κ K R Rv hidle hA hd ht _ hB hI
-    obtain ⟨hC, hR, hW, hroots, hP, hnw⟩ := hB t evs rfl
+    obtain ⟨hC, hR, hW, hroots, hP⟩ := hB t evs rfl
     have hidle := hidle ⟨.own t, List.mem_cons_self, fun _ _ h => nomatch h⟩
-    refine ⟨hidle, LiftStepOK.of_entry hC hR hW hroots hP hnw, fun K₁ hk₁ hd₁ hl₁ ht₁ => ?_⟩
+    refine ⟨hidle, LiftStepOK.of_entry hC hR hW hroots hP, fun K₁ hk₁ hd₁ hl₁ ht₁ => ?_⟩
     have hnd := hs.nodup_next hA.raw hA.resv hA.nodup ht
     have hA₁ := hA.liftIn_next (K₂ := K₁) hnd
     have hI₁ := hI K₁ hk₁ hd₁ hl₁ ht₁
@@ -1311,7 +1307,7 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
             obtain ⟨o'', ho'', h0⟩ := hkeep ho (hP x hx' hq o ho)
             rw [ho'] at ho''; cases ho''; exact h0
           · have := hd₀.present x hq
-            simp only [RunState.liftIn] at this; rw [hn] at this; cases this), hnw⟩) hI₁
+            simp only [RunState.liftIn] at this; rw [hn] at this; cases this)⟩) hI₁
   | @env s u V rd evs _ ih =>
     intro κ K R Rv hidle hA hd ht hpk _ hI c p σ' hO hV hrd hd' hl' ht'
     have hA' : σ'.At (s.withView V rd) :=
@@ -1333,7 +1329,7 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
         have hL := hLA t evs' he
         have hpk := hpk' ⟨t, by rw [he]; exact List.mem_cons_self⟩
         ⟨CallGlobal.of_at hd' hl' ht' hA' hL.ranges, hL.reads, hL.readsLaid hd' hl' hA' hpk, hL.roots,
-          hL.protect, hL.noWindow⟩) (by rw [e]; exact hI')
+          hL.protect⟩) (by rw [e]; exact hI')
     rwa [e] at this
   | @mark s u w reqs V rd evs _ _ _ _ _ _ ih =>
     intro κ K R Rv hidle hA _ _ hpk _ hI
@@ -1349,7 +1345,7 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
         have hL := hLA t evs' he
         have hpk := hpk' ⟨t, by rw [he]; exact List.mem_cons_self⟩
         ⟨CallGlobal.of_at hd' hl' ht' hA' hL.ranges, hL.reads, hL.readsLaid hd' hl' hA' hpk, hL.roots,
-          hL.protect, hL.noWindow⟩) (by rw [e]; exact hI')
+          hL.protect⟩) (by rw [e]; exact hI')
     rwa [e] at this
   | @refSwap s t u x evs hs _ ih =>
     intro κ K R Rv hidle₀ hA hd _ hpk _ hI
@@ -1380,7 +1376,7 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
         have hL := hLA t' evs' he
         have hpk := hpk' ⟨t', by rw [he]; exact List.mem_cons_self⟩
         ⟨CallGlobal.of_at hd' hl' ht' hA' hL.ranges, hL.reads, hL.readsLaid hd' hl' hA' hpk, hL.roots,
-          hL.protect, hL.noWindow⟩) (by rw [e]; exact hI')
+          hL.protect⟩) (by rw [e]; exact hI')
     rwa [e] at this
 
 /-- **A run among other threads' changes meets what the lift asks**,
@@ -1413,8 +1409,7 @@ theorem IRun.iLifts (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : Lis
     (by rw [e]; exact ha) (by rw [e]; exact hd) (by rw [e]; exact ht) hpk (fun t evs' he =>
       have hL := hL t evs' he
       have hpk := hpk ⟨t, by rw [he]; exact List.mem_cons_self⟩
-      ⟨CallGlobal.of_at hd hl ht ha hL.ranges, hL.reads, hL.readsLaid hd hl ha hpk, hL.roots, hL.protect,
-        hL.noWindow⟩)
+      ⟨CallGlobal.of_at hd hl ht ha hL.ranges, hL.reads, hL.readsLaid hd hl ha hpk, hL.roots, hL.protect⟩)
     (by rw [e]; exact hI)
   rwa [e] at this
 
