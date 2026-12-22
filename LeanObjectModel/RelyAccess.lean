@@ -286,11 +286,13 @@ unchanged, and keeps its `stale` entries, when no marking reserves it
 (a marking's own step writes the count of what it reserves,
 `OtherStep.keeps_reserved`). -/
 theorem OtherStep.keeps_unreached {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') (_hsh : s.g.DelShape) {b : Nat} (hb : (s.g.V.heap b).isSome)
+    (h : OtherStep A Ψ Q hf c p s s') (_hsh : s.g.DelShape)
+    (hpa : PendStep A c p s.g s'.g → ∀ x, s.g.PendReach x → Accessible hf s x) {b : Nat}
+    (hb : (s.g.V.heap b).isSome)
     (hna : ¬ Accessible hf s b) (hnd : ¬ DelAccess s b) (hnr : ¬ s.g.Reserved b) :
     s'.g.V.heap b = s.g.V.heap b ∧ ∀ a, s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) := by
   have he : s'.g.V.heap b = s.g.V.heap b := Classical.byContradiction fun hne => by
-    rcases h.access_heap b hne with h0 | ha | ⟨-, ha⟩ | ⟨-, hr⟩ | ⟨hc, hp⟩
+    rcases h.access_heap b hne with h0 | ha | ⟨-, ha⟩ | ⟨-, hr⟩ | ⟨hc, hp⟩ | ⟨hps, op, hop, -, hx⟩
     · rw [h0] at hb; cases hb
     · exact hna ha.accessible
     · exact hnd ha
@@ -298,6 +300,8 @@ theorem OtherStep.keeps_unreached {c p : Nat → Nat} {s s' : RunState}
     · -- what a cleanup's parked references reach the threads reach
       exact hna (hp.trans_roots fun r hr => .root (.inl (by
         have := h.notCall r; have := hc.markHeld r; omega)))
+    · -- what an operation reaches the threads reach (`hpa`)
+      exact hna (hpa hps b (GState.OpReach.pendReach hop hx))
   exact ⟨he, h.stale (by rw [he]; exact hb) (fun hbD => hnd (.root hbD)) fun h => hna h.1⟩
 
 /-- **Another thread's step keeps the body and the `stale` entries of
@@ -330,7 +334,8 @@ theorem OtherStep.keeps_reserved {c p : Nat → Nat} {s s' : RunState}
 /-- An allocated object beyond the other threads' reach and deletions,
 and reserved by no marking, stays so across another thread's step. -/
 theorem OtherStep.unreached {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
-    (hsh : s.g.DelShape) {b : Nat} (hb : (s.g.V.heap b).isSome) (hna : ¬ Accessible hf s b)
+    (hsh : s.g.DelShape) (hpa : PendStep A c p s.g s'.g → ∀ x, s.g.PendReach x → Accessible hf s x)
+    {b : Nat} (hb : (s.g.V.heap b).isSome) (hna : ¬ Accessible hf s b)
     (hnd : ¬ DelAccess s b) (hnr : ¬ s.g.Reserved b) :
     (s'.g.V.heap b).isSome ∧ ¬ Accessible hf s' b ∧ ¬ DelAccess s' b := by
   have hnot : ∀ {P : Prop}, (s.g.V.heap b = none ∨ Accessible hf s b ∨ DelAccess s b) → P :=
@@ -339,8 +344,8 @@ theorem OtherStep.unreached {c p : Nat → Nat} {s s' : RunState} (h : OtherStep
       · rw [h0] at hb; cases hb
       · exact absurd ha hna
       · exact absurd ha hnd
-  exact ⟨by rw [(h.keeps_unreached hsh hb hna hnd hnr).1]; exact hb,
-    fun ha => hnot (h.accessible_back hsh ha), fun ha => hnot (h.delAccess_back hsh ha)⟩
+  exact ⟨by rw [(h.keeps_unreached hsh hpa hb hna hnd hnr).1]; exact hb,
+    fun ha => hnot (h.accessible_back hsh hpa ha), fun ha => hnot (h.delAccess_back hsh hpa ha)⟩
 
 /-- What the other threads neither reach nor are deleting from stays so
 across the call's own step, unless the step publishes it
@@ -455,7 +460,8 @@ theorem TRun.balanced_protected {Q : Nat → Prop} {hf : Nat → Nat} {W : List 
       cases e : s₁.g.V.heap b
       · exact absurd (.inl e) hr
       · rfl
-    obtain ⟨e, hst⟩ := he.keeps_unreached hd₁.deletions hs (fun ha => hr (.inr (.inl ha)))
+    obtain ⟨e, hst⟩ := he.keeps_unreached hd₁.deletions (fun _ x hx => hd₁.pendAccessible hx) hs
+      (fun ha => hr (.inr (.inl ha)))
       (fun ha => hr (.inr (.inr ha))) hres
     exact ⟨by rw [e], hst⟩
 

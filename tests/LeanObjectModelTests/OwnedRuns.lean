@@ -147,7 +147,7 @@ theorem ndisc : Discipline nQ nhf ns where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [ns])
+  pendingEdge := .of_nil (by simp [ns]) fun _ _ => by simp [ns]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -433,7 +433,7 @@ theorem edisc : Discipline eQ ehf es where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [es])
+  pendingEdge := .of_nil (by simp [es]) fun _ _ => by simp [es]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark

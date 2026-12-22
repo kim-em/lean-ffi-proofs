@@ -87,12 +87,12 @@ theorem otherIncShared {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x ox hx hpos hne => ?_, fun x ox o' y hx hx' hlt _ _ => ?_, rfl, rfl, fun b hb => ?_,
     OtherStep.staleRule_of fun y z _ _ => ?_, fun x hx hch => ?_, fun x hx hx' => absurd hx hx',
-    fun r b hr => ?_, rfl, rfl, fun op hop y hy oy hoy => ?_⟩
+    fun w hwr _ => ?_, rfl, .inl rfl, fun op hop y hy oy hoy => ?_⟩
   · have := hd.markHeld_le q
     simp only [GState.markHeld] at this ⊢
     omega
   · have := hd.committed q
-    simp only [GState.markHeld] at this ⊢
+    simp only [GState.markHeld, GState.pendHeld] at this ⊢
     omega
   · rcases hx with hx | hx
     · obtain rfl := hcha rfl rfl hx; exact .inr (.inl hroot)
@@ -123,9 +123,10 @@ theorem otherIncShared {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
       simp only [List.count_append, List.count_replicate]
       simp
     · exact h2 h1
-  · obtain ⟨hrD, hrR, hrV, -⟩ := hd.pendingEdge r b hr
-    have hra : r ≠ a := fun e => hrV (e ▸ hv)
-    refine ⟨hheap r hra, hrD, hrR, fun z => ?_⟩
+  · -- an edge writer's destination, hidden from the call, is not `a`
+    have hwf := hd.pendingEdge.wf w hwr
+    have hra : w.dst ≠ a := fun e => hd.pendingEdge.hidden w hwr (e ▸ hv)
+    refine ⟨by simp [hra], hwf.notD, hwf.notReserved, fun z => ?_⟩
     simp only [List.count_append, List.count_replicate]
     simp
   · -- a lender's object keeps its body and its `stale` entries; only `a`'s count moves
@@ -218,7 +219,7 @@ theorem disc₀ : Discipline Q₀ caller σ where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [σ])
+  pendingEdge := .of_nil rfl fun _ _ => by simp [σ]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark

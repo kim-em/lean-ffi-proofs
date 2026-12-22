@@ -175,7 +175,7 @@ theorem discipline₀ : Discipline Q hf s₀ where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := by simp [s₀, g₀] at h
+  pendingEdge := .of_nil (by simp [s₀, g₀]) fun _ _ => by simp [s₀, g₀]
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
   callOne := (GState.callIdle_nil rfl).callOne
@@ -245,8 +245,8 @@ theorem step₁ {Ψ : RetPolicy} : OtherStep A Ψ Q hf (fun _ => 0) (fun _ => 0)
     fun x o' y hx hy => ?_, fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> exact h.elim), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ _ h => by simp [s₀, g₀] at h, rfl,
-    rfl, GState.PendKept.of_nil rfl⟩
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl,
+    .inl rfl, GState.PendKept.of_nil rfl⟩
   · show 0 + s₀.mine q + 0 ≤ heldOf hl₀ q; have := mine_le q; omega
   · show 0 + s₀.mine q + 0 ≤ heldOf hl₀ q; have := mine_le q; omega
   · rcases hx with hx | hx

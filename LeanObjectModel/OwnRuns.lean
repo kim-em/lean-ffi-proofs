@@ -1020,11 +1020,12 @@ laid-out state of the discipline, for a reference to `a` the call holds,
 the drop's domain over the global invariant (`DropPreGlobal`) holds
 given only what neither says: no ledger entry about an object the drop
 can exhaust is one without a source, of a weight not positive, but a
-pending increment (`hL`: no increment pending on an edge, `edgeInc`, no
-skipped acquisition, no reset not raising the count; the source half of
-`DropLedgerOK` is the discipline's, `Discipline.noSrc_of_visible`, a
-pending increment has a lender the drop does not exhaust and a positive
-entry leaves the count above the drop's,
+pending increment or an attributed one (`hL`: no skipped acquisition, no
+reset not raising the count; the source half of `DropLedgerOK` is the
+discipline's, `Discipline.noSrc_of_visible`, a pending increment has a
+lender the drop does not exhaust, an attributed increment (`edgeInc`) an
+owning edge from its writer's parked destination or source, and a
+positive entry leaves the count above the drop's,
 `Discipline.noSrcless_of_exhausts`), and what the
 drop can free is allocator-backed, packable unless it is the root, and
 not a task (`hfr`). The counts it touches are readable and
@@ -1034,7 +1035,7 @@ not an external object, `ObjAt.not_external`), its blocks valid and sole
 theorem Discipline.dropPreGlobal {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     (hd : Discipline Q hf s) (hl : s.Laid A hf) {a : Nat} (ha : 1 ≤ s.mine a)
     (hL : ∀ x ∈ s.g.L, ∀ c, DropExhausts s.g.V.heap a c → x.target = c →
-      x.src.isSome ∨ 0 < x.weight ∨ x = .incPending c)
+      x.src.isSome ∨ 0 < x.weight ∨ x = .incPending c ∨ ∃ r, x = .edgeInc r c)
     (hfr : ∀ c, DropExhausts s.g.V.heap a c → ∀ o, s.g.V.heap c = some o →
       AllocBacked s.g.V c o ∧ (c ≠ a → Packable c) ∧ ∀ size fs, o.2 ≠ .sealed .task size fs) :
     DropPreGlobal A s.g.held s.mine s.g.L s.g.D a s.g.V s.g.rd := by
@@ -1043,16 +1044,15 @@ theorem Discipline.dropPreGlobal {Q : Nat → Prop} {hf : Nat → Nat} {s : RunS
   have hneg : ∀ y, DropExhausts s.g.V.heap a y →
       s.g.L.count (.skippedInc y) = 0 ∧ resetDown s.g.L y = 0 := fun y hy =>
     ⟨List.count_eq_zero.mpr fun hx => by
-      rcases hL _ hx y hy rfl with h | h | h <;> simp [InFlight.src, InFlight.weight] at h,
+      rcases hL _ hx y hy rfl with h | h | h | h <;> simp [InFlight.src, InFlight.weight] at h,
      resetDown_eq_zero fun d hx => by
-      rcases hL _ hx y hy rfl with h | h | h <;> simp [InFlight.src, InFlight.weight] at h
+      rcases hL _ hx y hy rfl with h | h | h | h <;> simp [InFlight.src, InFlight.weight] at h
       omega⟩
   have hsrc : ∀ x ∈ s.g.L, ∀ c, DropExhausts s.g.V.heap a c → x.target = c → x.src.isSome :=
     fun x hx c hc ht => by
-      rcases hd.noSrcless_of_exhausts ha hneg hc x hx ht with h | ⟨r, rfl⟩ | rfl
+      rcases hd.noSrcless_of_exhausts ha hneg hc x hx ht with h | rfl
       · exact h
-      · rcases hL _ hx c hc ht with h | h | h <;> simp [InFlight.src, InFlight.weight] at h
-      · rcases hL _ hx c hc ht with h | h | h <;> simp [InFlight.src, InFlight.weight] at h
+      · rcases hL _ hx c hc ht with h | h | h | h <;> simp [InFlight.src, InFlight.weight] at h
   refine ⟨hd.inv, fun q => by have := hd.held_ge q; omega, ha,
     fun x hx c hc => ⟨hsrc x hx c hc, hd.noSrc_of_visible (hd.visible_of_exhausts ha hH hc) x hx⟩,
     fun c hc => ?_, fun c hc o ho => ?_⟩

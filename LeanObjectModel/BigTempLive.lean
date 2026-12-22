@@ -837,13 +837,15 @@ theorem OwnStep.count_le {A : AddrProfile} {Q : Nat → Prop} {hf c p : Nat → 
     exact hW.ledger.1.count_le hy
 
 theorem OtherStep.count_le {A : AddrProfile} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) {y : InFlight} (hy : y.src = none) :
+    (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) {y : InFlight} (hy : y.src = none)
+    (he : ∀ r a, y ≠ .edgeInc r a) (hi : ∀ a, y ≠ .incPending a) :
     s.g.L.count y ≤ s'.g.L.count y := by
-  obtain ⟨R, -, hL | ⟨_, _, _, -, -, -, -, -, -, -, hc⟩, -⟩ := h.step.ledger hd.deletions
-  · rcases hL with hL | ⟨L₂, y', z, -, he, -⟩
+  obtain ⟨R, -, hL | ⟨_, _, _, -, -, -, -, -, -, -, hc⟩ | ⟨-, hpl, -⟩, -⟩ := h.step.ledger hd.deletions
+  · rcases hL with hL | ⟨L₂, y', z, -, hL', -⟩
     · exact hL.count_le hy
-    · rw [he, List.count_append, List.count_append]; omega
+    · rw [hL', List.count_append, List.count_append]; omega
   · exact Nat.le_of_eq (hc y fun z e => by subst e; cases hy).symm
+  · exact hpl.count_le he hi
 
 theorem exists_perm_append_of_count_le {L T : List InFlight} (h : ∀ y, T.count y ≤ L.count y) :
     ∃ L₀, L.Perm (L₀ ++ T) := by
@@ -889,11 +891,13 @@ theorem ownedEdgesFrom_eq {H : LeanHeap} {L : List InFlight} {S : List Nat} {a :
 /-- A step's entries keep the temporaries' skips. -/
 theorem tempLogSkips_count_le {L L' : List InFlight} {log : List (Bool × Int)} {a : Nat}
     (hT : ∀ y, (tempLogSkips a log).count y ≤ L.count y)
-    (hk : ∀ y, y.src = none → L.count y ≤ L'.count y) (y : InFlight) :
+    (hk : ∀ y, y.src = none → (∀ r b, y ≠ .edgeInc r b) → (∀ b, y ≠ .incPending b) →
+      L.count y ≤ L'.count y) (y : InFlight) :
     (tempLogSkips a log).count y ≤ L'.count y := by
   by_cases hy : y = .skippedInc a ∨ y = .skippedDrop a
   · have : y.src = none := by rcases hy with rfl | rfl <;> rfl
-    exact Nat.le_trans (hT y) (hk y this)
+    exact Nat.le_trans (hT y) (hk y this (by rcases hy with rfl | rfl <;> nofun)
+      (by rcases hy with rfl | rfl <;> nofun))
   · rw [count_skipsOn_other (fun z hz => mem_tempLogSkips hz) (fun e => hy (.inl e))
       (fun e => hy (.inr e))]
     exact Nat.zero_le _
@@ -946,7 +950,7 @@ theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a :
   | @own log S n s s' c p _ hs hca hfr ih =>
     obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
     refine ⟨(hs.discipline hd').2.1,
-      tempLogSkips_count_le hT fun y hy => hs.count_le hd'.inv hy, ?_, ?_, hN,
+      tempLogSkips_count_le hT fun y hy _ _ => hs.count_le hd'.inv hy, ?_, ?_, hN,
       fun q hq => ⟨hs.keepHolder hd' (hS q hq).1 (hfr q hq).1 (hfr q hq).2.1 (hfr q hq).2.2,
         (hS q hq).2⟩⟩
     · rw [hs.mine_eq]; simp only [hca]; omega
@@ -954,7 +958,7 @@ theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a :
   | @env log S n s s' c p _ hs ih =>
     obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
     have hk := fun q hq => hs.keepHolder hd' (hS q hq).1
-    refine ⟨(hs.discipline hd').2.1, tempLogSkips_count_le hT fun y hy => hs.count_le hd' hy,
+    refine ⟨(hs.discipline hd').2.1, tempLogSkips_count_le hT fun y hy he hi => hs.count_le hd' hy he hi,
       by rw [hs.mine_eq]; exact hm, ?_, hN, fun q hq => ⟨(hk q hq).1, (hS q hq).2⟩⟩
     rw [edgesFrom_of_eq fun q hq => (hk q hq).2]; exact hE
   | @store log S n k q s s' c p o' _ hs _ hqa hq0 hq1 hrc hc hp hk _ hoff _ hfr ih =>
@@ -965,7 +969,7 @@ theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a :
       have := (hS q hq).1.isSome; rw [hq0] at this; cases this
     have hne : ∀ q' ∈ S, q' ≠ q := fun q' hq' e => hqS (e ▸ hq')
     refine ⟨(hs.discipline hd').2.1,
-      tempLogSkips_count_le hT fun y hy => hs.count_le hd'.inv hy, ?_, ?_,
+      tempLogSkips_count_le hT fun y hy _ _ => hs.count_le hd'.inv hy, ?_, ?_,
       List.nodup_cons.mpr ⟨hqS, hN⟩, fun q' hq' => ?_⟩
     · rw [hs.mine_eq]; simp only [hc, hp, hk, single_ne (Ne.symm hqa)]; omega
     · rw [edgesFrom_cons, hq1, edgesFrom_of_eq fun q' hq' => hoff q' (hne q' hq')]
@@ -983,7 +987,7 @@ theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a :
     have hkeep : ∀ q' ∈ S.erase q, s'.g.V.heap q' = s.g.V.heap q' := fun q' h' =>
       hfr q' (hmem q' h').1 (hmem q' h').2
     refine ⟨(hs.discipline hd').2.1,
-      tempLogSkips_count_le hT fun y hy => hs.count_le hd'.inv hy, ?_, ?_,
+      tempLogSkips_count_le hT fun y hy _ _ => hs.count_le hd'.inv hy, ?_, ?_,
       hN.erase q, fun q' h' => ?_⟩
     · rw [hs.mine_eq]; simp only [hc, hp, single_ne (Ne.symm hqa)]; omega
     · rw [edgesFrom_of_eq hkeep]

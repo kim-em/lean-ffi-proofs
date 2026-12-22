@@ -64,6 +64,7 @@ theorem EnvStep.mono {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
   | walk h => exact .walk (h.mono hQ)
   | update h => exact .update (h.mono hQ)
   | cleanup => apply EnvStep.cleanup <;> assumption
+  | pending h => exact .pending h
 
 /-- **Another thread's step for the protected objects `Q'` is one for
 fewer, `Q`.** -/
@@ -121,6 +122,7 @@ theorem EnvStep.reset_back_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' 
     | spendDel _ _ _ h => exact (h.ledger hsh).1.reset (fun h => h) hx
     | release _ _ _ _ e => subst e; exact hx
     | erase _ _ _ _ _ e => subst e; exact hx
+  | pending h => exact h.ledger.1.mem_back (InFlight.untouched_reset _ _) hx
 
 /-- An object the call's walk reserves, between its start and its finish. -/
 theorem MarkMtCall.Inv.callReserved {H₀ : LeanHeap} {w : Nat} {M : List Nat} {s : RunState}

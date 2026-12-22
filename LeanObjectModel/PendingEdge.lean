@@ -25,24 +25,28 @@ entry, of the same target and weight, so the count equation is
 unchanged (`GlobalCount.attributeEdge`, and `GlobalCount.settleEdge`
 back; the entry is consumed, so an edge's increment is attributed once).
 `Discipline.committed` does not count an `edgeInc` entry;
-`Discipline.pendingEdge` asks instead that its edge be one of `r`'s
-slots to `q`, beside `r`'s `stale` entries to `q`, and that `r` be the
-writer's private object: allocated, off the deletion list, reserved by
-no marking and not visible to the call. So the edge and its entry
-cancel in the count, and a protected multi-threaded count still covers
-the caller's references (`GlobalCount.staleTo_add_edgeIncTo_le`). The
-other threads' steps leave such an `r` as it is (`OtherStep.pendingSrc`)
-and attribute or settle no increment (`EnvStep.edgeInc_eq`), nor do the
-call's (`LedgerStep.edgeInc`): the edge stays pending across the run
-(the writer's other references are not frozen, so other steps may
-spend them, which over-approximates a paused writer), and the writer
-resumes after it by settling the entry (`GlobalCount.settleEdge`)
-and committing the increment (`GlobalCount.commitEdge`, a balance
-lemma: that the writer's atomic add is in range is the headroom bound's,
-`Headroom`, which counts attributed increments as pending ones). Which
-slot an entry is for, and which `incPending` entry is the writer's when
-one is attributed, the ledger does not record: the attribution is a
-premise at the run's entry, not something the discipline establishes. Every theorem
+`Discipline.pendingEdge` asks instead that the entries be the edge
+writers' records' (`PendingEdgesWF`): each record (`EdgeWriter`) names
+its fresh destination `r` and its outstanding slots, each an
+`edgeInc r a` entry for the word `a` the slot holds, and `r` is the
+writer's private object: allocated, holding one reference, with no live slot to it,
+off the deletion list, reserved by no marking and not visible to the
+call. So the edge and its entry cancel in the count, and a protected
+multi-threaded count still covers the caller's references
+(`GlobalCount.staleTo_add_edgeIncTo_le`). The writer's own steps
+(`PendStep`: `start`, `store`, `resolve`, `finish`) add and settle the
+entries with its record; the other threads' steps freeze each
+destination's references, deletion, reservation and `stale` entries
+(`OtherStep.writerFrame`) and, by the access rule, its heap entry and
+every byte of its storage (`OtherStep.writer_unchanged`), and but a
+writer's attribute or settle no increment (`EnvStep.edgeInc_eq`),
+nor do the call's (`LedgerStep.edgeInc`). The writer's other references are not
+frozen but those it parks (`EdgeWriter.parked`, `OtherStep.notPending`).
+That the writer's atomic add is in range is the headroom bound's
+(`Headroom`, which counts attributed increments as pending ones). An
+entry no record names, or for a word its slot does not hold, is no
+state of the discipline: the attribution is checked at the run's entry
+and kept along the run. Every theorem
 over the discipline (`GRun.call`, `GRun.callMut`, `GRun.valueAt`, the
 accounting of `RelyAccounting.lean`, the frames of `OwnNest.lean`)
 covers such a state. The tests (`tests/LeanObjectModelTests/PendingEdge.lean`)

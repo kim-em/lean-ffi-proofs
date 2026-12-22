@@ -134,6 +134,7 @@ theorem EnvStep.frame_mono {Ψ' : RetPolicy} {Q Q' : Nat → Prop} {hf hf' c p :
     EnvStep A Ψ Q hf c p s s' := by
   cases h with
   | prim h => exact .prim h
+  | pending h => exact .pending h
   | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
     exact .mark h1 h2 h3 (fun x hx hq => h4 x hx (hQ x hq)) h5 h6 h7 h8 h9 h10 h11
   | assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20 =>
@@ -253,7 +254,7 @@ theorem OtherStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
   notPending q := by
     have := h.notPending q
     have := RunState.resume_sum hf σ a t q
-    show c q + (σ.resume a t).mine q + hf q + t'.g.markHeld q + t.g.pendHeld q +
+    show c q + (σ.resume a t).mine q + hf q + t'.g.markHeld q + t'.g.pendHeld q +
       t.g.L.count (.incPending q) ≤ t.g.held q
     omega
   mine_eq := by simp only [RunState.resume, h.mine_eq]
@@ -283,7 +284,7 @@ theorem OtherStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
     rw [OtherAccessible.resume, Visible.resume]; exact h.staleRule y z hyD hy hne
   reserved x hx hch := (h.reserved x hx hch).imp (fun hw => hw.mono hQ) id
   newReserved x hx hn := by rw [Visible.resume]; exact h.newReserved x hx hn
-  pendingSrc := h.pendingSrc
+  writerFrame := h.writerFrame
   callMarks := h.callMarks
   pend_eq := h.pend_eq
   pendFrame := h.pendFrame
@@ -351,7 +352,8 @@ theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} 
       rw [← OtherAccessible.resume (σ := σ) (a := a), RunState.resume_callee ha]
       exact hd.reservedPrivate x hx
     markedShared := hd.markedShared
-    pendingEdge := fun r b hpos => by rw [hvis]; exact hd.pendingEdge r b hpos
+    pendingEdge := ⟨hd.pendingEdge.ledger, hd.pendingEdge.dsts, hd.pendingEdge.wf,
+      fun w hw => by rw [hvis]; exact hd.pendingEdge.hidden w hw⟩
     markedHidden := fun x hx => by
       rw [← OtherAccessible.resume (σ := σ) (a := a), ← CallAccessible.resume (σ := σ) (a := a),
         RunState.resume_callee ha]

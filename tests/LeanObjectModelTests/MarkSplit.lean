@@ -778,15 +778,15 @@ theorem releases (rd' : ByteReader) :
     .release (i := 0) (r := rz1) rfl rfl (by simp [rz1, rz, Marking.spend, rw1, rw0, Mw_eq])
       (sz_unparked (r := rz1) rfl (fun q => rz_parked q) _) rfl
   refine ⟨h1, h2, h1.otherStep rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun q => ?_)
-    (fun q => ?_) (fun r a h => ?_) rfl⟩
+    (fun q => ?_) (.of_nil rfl fun r a => List.count_eq_zero.mpr fun h => by
+      obtain ⟨_, _, _, _, he⟩ := markResetLedger_mem h
+      cases he) rfl⟩
   · simp [GState.markHeld, Marking.foreign, sz, rz_parked]
   · simp [GState.markHeld, Marking.foreign, GState.pendHeld, sz, sw2, rz_parked]
     rw [List.count_eq_zero.mpr fun h => by
       obtain ⟨_, _, _, _, he⟩ := markResetLedger_mem h
       cases he]
     exact Nat.zero_le _
-  · obtain ⟨_, _, _, _, he⟩ := markResetLedger_mem (List.count_pos_iff.mp h)
-    cases he
 
 /-- **The array stays marked after its release**, so no cleanup erases
 the record: an erase asks for nothing marked, and a release keeps what
@@ -952,7 +952,7 @@ theorem crDisc (rd : ByteReader) : Discipline Q (fun _ => 0) (cr (ss0 rd)) where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [cr, ss0])
+  pendingEdge := .of_nil (by simp [cr, ss0]) fun _ _ => by simp [cr, ss0]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -1074,7 +1074,7 @@ theorem krDisc (rd : ByteReader) : Discipline Q one (kr (kg0 rd)) where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [kr, kg0])
+  pendingEdge := .of_nil (by simp [kr, kg0]) fun _ _ => by simp [kr, kg0]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark

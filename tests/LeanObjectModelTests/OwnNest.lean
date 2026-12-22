@@ -184,7 +184,7 @@ theorem disc : Discipline Q caller s where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [s])
+  pendingEdge := .of_nil (by simp [s]) fun _ _ => by simp [s]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil

@@ -74,6 +74,7 @@ theorem EnvStep.lists {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
   | slot _ _ _ _ _ _ _ _ _ _ _ _ _ hraw hresv => exact .inl ⟨hraw, hresv⟩
   | walk hw => exact .inl ⟨hw.kept.2.2.1, hw.kept.2.2.2⟩
   | update hu => exact .inl ⟨hu.raw, hu.resv⟩
+  | pending h => exact .inl h.lists
   | cleanup hc =>
     rcases hc.kinds with hp | ⟨-, hr, hv⟩ | ⟨-, e⟩
     · exact .inl hp.store
