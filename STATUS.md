@@ -1606,8 +1606,8 @@ and its exit are on main.
     view and bytes, holding the reference to its result and no storage
     token, at which `P` holds), from the code's sequential contract,
     which `ApplyDom` asks at that entry (`CodeLiftsAt`): the code's
-    legality (`CodeSpec.Legal`), each successful execution's observed
-    run in its operations' lifted domains (`LiftRunOK`), and `P` at each
+    legality (`CodeSpec.Legal`), for each successful execution with an
+    operation the lift's entry conditions (`LiftEntry`), and `P` at each
     lifted return state. The lift (`CallLift.lean`): a call state `s`
     with skips `K` since the entry `κ` is the run state `κ.lift K s`
     (`RunState.lift`: `s`'s view and bytes, the other threads'
@@ -1621,10 +1621,21 @@ and its exit are on main.
     object, `UpdateAct.rewrite`, and the storage operations as
     `AllocStep`s, `AllocStep.reserve` now at any object address, packable
     or not, as `CallStep.reserve`'s), so a legal run is one
-    (`LegalRun.liftOwn`). `LiftStepOK` asks what neither the
-    discipline, the layout nor the operation rules give, each clause
-    exercised by a legal operation outside it
-    (`tests/LeanObjectModelTests/CallLift.lean`): a retain's declared
+    (`LegalRun.liftOwn`, `LegalRun.liftOwn_entry`). `LiftStepOK` asks
+    what neither the discipline, the layout nor the operation rules
+    give, and every clause of it follows, at every state of the run
+    (`LiftStepOK.of_entry`), from conditions on the entry alone that the
+    run keeps (`LiftEntry`): the ledger premise (`CallReads`), the
+    storage of what the call reads (`DropStorage`), the declared globals
+    held by the caller or persistent, no object of `Q` read but a
+    persistent one, and the counts in range; what a later state reads
+    its entry read or is fresh (`StepBack`), no operation changes a
+    persistent object (`CallStep.keep_persistent`), and the objects of
+    `Q` are present (`Discipline.present`). Each clause of both is
+    exercised by a legal operation outside the domain at an entry where
+    the matching entry condition fails
+    (`tests/LeanObjectModelTests/CallLift.lean`, which also lifts a drop
+    from an entry meeting them all): a retain's declared
     globals held by the call or its caller or persistent; a drop's ledger
     entries about what it exhausts `stale`, what it frees
     allocator-backed and, but the root, packable (a child at `2^48` on
@@ -1634,16 +1645,17 @@ and its exit are on main.
     exclusive; for it and for `Q`, no run of own steps reaches the
     lifted next state at all), a free's allocator-backed, and a write's
     lost references on no owning path to a shared object of `Q`
-    (`keepQ`), and a valid UTF-8 string staying so (`Utf8Length`, which
-    `UpdateAct.rewrite` keeps as the `string` arm does and
-    `CallStep.write` does not ask; not tested here). An update may change bytes no encoding pins (an array's
-    or a string's unused capacity), as #105's note has it for assumed
+    (`keepQ`). A valid UTF-8 string stays so under `CallStep.write`
+    (`Utf8Length`, now a premise of the trusted rule: compiled code
+    changes a string's bytes only through the runtime's string
+    operations, each keeping a valid `String` valid; tested in
+    `CallLift.lean`), which `UpdateAct.rewrite` keeps as the `string` arm
+    does. An update may change bytes no encoding pins (an array's or a
+    string's unused capacity), as #105's note has it for assumed
     steps. The lift is sequential: the code's run is its own steps
     alone, so a contract that names another thread's step inside the
     code (the tested `relSpec`) is no legal run and falls to a
-    concurrent contract (item A3c). Deriving `LiftRunOK` from entry
-    conditions alone (through `CallReads`, `CallGlobal` and the run's
-    own steps) is not done: it is asked of each observed run. Indexed so, the hypotheses no longer
+    concurrent contract (item A3c). Indexed so, the hypotheses no longer
     range over other states of the same fields (Codex's round-3
     examples, tested on reachable states: a `MarkSplit.start` parking a
     reference after the return, which the next application's `hcom`
@@ -2301,7 +2313,7 @@ and its exit are on main.
       run states needs none (`GRun.interleaved_rely`). That an
       application's code's run is a run of the step rules is derived
       from its sequential contract (`CodeLiftsAt.codeRunsAt`) under the
-      lift's domain at each observed run (`LiftRunOK`, the entry on
+      lift's conditions on the code's entry (`LiftEntry`, the entry on
       `GRun.call` below). That the runtime and the other threads
       preserve the ledger premise (`CallReads`) through a call stays a
       trusted premise;
