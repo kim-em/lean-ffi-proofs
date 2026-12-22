@@ -2151,8 +2151,9 @@ an `OtherStep` from a state of the discipline, so the discipline holds
 throughout and the intermediate state really has a stale source. In the
 runtime the child is dropped between the two; a store over the dangling
 word that drop leaves runs from a state built directly as the one after
-it (`storeDangling`: the drop itself, a freeing `Prim`, is not chained
-here, as its count read needs a laid-out reader). An
+it (`storeDangling`; the drop itself, a freeing `Prim`, whose count read
+needs a laid-out reader, is chained in `RelyAccess.lean`'s
+`SlotReleaseRun`). An
 array swap (`lean_array_uswap`) is a `copy` and then a `store`. A store
 over an edge whose `stale` entry is missing is not a `SlotAct`
 (`SlotAct.balance`). -/
