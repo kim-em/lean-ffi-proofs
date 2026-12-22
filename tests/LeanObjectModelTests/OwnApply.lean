@@ -51,7 +51,15 @@ Non-vacuity of `OwnApply.lean`:
   there (`MarkSplit.start` as an `OtherStep`, `kStartStep`) parking a
   reference to it, after which the commitment fails (`kParked_not_dom`);
   and the exclusive closure's retired-block token pinned at every state
-  `OverEntry` and `OverExit` name.
+  `OverEntry` and `OverExit` name;
+- the entries' ledgers exact: an exclusive closure's release or
+  retirement leaves the caller's ledger (`ReleaseEntry`, `OverEntry`), so
+  an alternative own-step run adding a skipped increment and drop reaches
+  no entry state, a shared one's increments record `incEachList`, in
+  order (distinct objects, one crossing into the frozen band), a shared
+  release freeing a closure that captures a frozen object appends
+  exactly its skipped increment then its skipped drop, and an entry at a
+  view the phase's transition cannot leave is none.
 -/
 
 namespace LeanObjectModelTests.OwnApply
@@ -914,15 +922,13 @@ theorem rDom (E : RuntimeEnv A) : ApplyDom A rQ rhf relSpecs E 3 rs 0x40 [box 0,
     rw [iteF (show rHdr.rc ≠ 1 by decide), rRefs] at hoc
     exact hoc.1.trans (nil_view rV).symm
   subst hV₀
-  -- the entry `OverEntry` names: `rs`'s counts, the ledger `apply_oversat`'s skips
-  obtain ⟨⟨L', raw', mt, hL', -, rfl⟩, -⟩ := hOE
-  obtain ⟨Ks, hLK, hK⟩ := hL' rfl
-  have hK0 : L'.count (.incPending 0x40) = 0 := by
-    rw [hLK]
-    refine List.count_eq_zero.mpr fun hx => ?_
-    rcases List.mem_append.mp hx with hx | hx
-    · cases hx
-    · obtain ⟨⟨c, e | e⟩, -⟩ := hK _ hx <;> cases e
+  -- the entry `OverEntry` names: `rs`'s counts, the ledger `apply_oversat`'s skips, none (no
+  -- fixed argument to increment)
+  obtain ⟨-, K, raw', mt, hK, -, rfl⟩ := hOE
+  simp only [OverSkips, Bool.false_eq_true, ↓reduceIte] at hK
+  obtain ⟨o, ho, hK⟩ := hK
+  rw [rs, rV_at] at ho; cases ho
+  obtain rfl : K = [] := by rw [hK]; decide
   have ha : ∀ q, argRefs [box 0] q = 0 := argRefs_take
   have h0 : ∀ q, argRefs ([] : List Nat) q = 0 := fun q => by simp [argRefs]
   intro hd hl ht hV hrd hm htok _ g V₂ rd₂ hpost
@@ -943,7 +949,7 @@ theorem rDom (E : RuntimeEnv A) : ApplyDom A rQ rhf relSpecs E 3 rs 0x40 [box 0,
     (by rw [hV, hrd]; exact hrel)
     (fun _ _ => by
       simp [RunState.callee, RunState.calleeHf, GState.markHeld_nil, ha, h0, rs, rheld, rmine, rhf,
-        heldOf, List.lookup, rHdr, hK0])
+        heldOf, List.lookup, rHdr])
   refine ⟨_, _, _, .env hstep (.done _), rfl, rfl, funext fun q => ?_, htok, ?_, ?_⟩
   · rw [show _ = argRefs [box 0] q from congrFun hm q, ha]
     simp [resultRefs, box_isScalar]
@@ -1035,7 +1041,7 @@ theorem rRetainRelease : ∃ (c p : Nat → Nat) (t : RunState),
       t.mine 0x40 = 2 ∧ Discipline rQ rhf t := by
   have hX : ¬ (0x40 ∈ rs.g.D ∨ ¬ Visible rhf rs 0x40) := fun h =>
     h.elim (fun h => by cases h) fun hn => hn (.root (.inl (by decide)))
-  obtain ⟨K₁, hK₁, -, hrun₁⟩ := OwnStep.incEachRun (A := A) (Q := rQ) (hf := rhf)
+  obtain ⟨K₁, -, hK₁, -, hrun₁⟩ := OwnStep.incEachRun (A := A) (Q := rQ) (hf := rhf)
     (env := OtherStep A rQ rhf) [0x40] rs rInc rdisc.inv fun w hw => by
       simp only [List.mem_singleton] at hw; subst hw
       refine ⟨fun h => (by cases h), AllocView.LaidOff.countWordAt rlaid rfl hX,
@@ -1289,14 +1295,14 @@ theorem kDom (E : RuntimeEnv A) : ApplyDom A kQ khf idSpecs E 2 ks 0x40 [0x100, 
     rw [iteT (show eHdr.rc = 1 from rfl)] at hoc
     exact hoc.2.2.1
   subst hV₀
-  -- the entry `OverEntry` names: `ks`'s counts less `eC`, the ledger `ks`'s and untracked skips
-  obtain ⟨⟨L', raw', mt, hL', -, rfl⟩, -⟩ := hOE
-  obtain ⟨Ks, hLK, hK⟩ := hL' rfl
-  have hK0 : L'.count (.incPending 0x300) = 1 := by
-    rw [hLK, List.count_append]
-    have : Ks.count (.incPending 0x300) = 0 := List.count_eq_zero.mpr fun hx => by
-      obtain ⟨⟨c, e | e⟩, -⟩ := hK _ hx <;> cases e
-    rw [this]; decide
+  -- the entry `OverEntry` names: `ks`'s counts less `eC`, the ledger `ks`'s (an exclusive
+  -- closure's retirement records no skip)
+  obtain ⟨-, K, raw', mt, hK, -, rfl⟩ := hOE
+  simp only [OverSkips, Bool.false_eq_true, ↓reduceIte] at hK
+  obtain ⟨o, ho, hK⟩ := hK
+  rw [ks, kV_f] at ho; cases ho
+  obtain rfl : K = [] := by rw [hK]; decide
+  have hK0 : (ks.g.L ++ []).count (InFlight.incPending 0x300) = 1 := by decide
   refine idRuns_one ⟨fun _ h => absurd rfl h, fun V₃ rd₃ hret σ₃ hOX => ?_⟩ _ rd₀
   have hV₃ : V₃.heap = (kV.retire 0x40 n).heap := by
     unfold OverReturn at hret
@@ -1305,7 +1311,7 @@ theorem kDom (E : RuntimeEnv A) : ApplyDom A kQ khf idSpecs E 2 ks 0x40 [0x100, 
     rw [hret.2.2.1]; rfl
   -- the state `OverExit` names: the ledger the code's end's, no marking
   obtain ⟨L'', raw'', resv'', mt'', -, -, hL'', rfl⟩ := hOX
-  have hL₃ : L'' = L' := hL'' (by decide)
+  have hL₃ := hL'' (by decide)
   subst hL₃
   refine kDom₂ E ?_ ?_ ?_ hK0 (GState.markHeld_nil rfl _)
   · rw [hV₃]; simp [AllocView.retire, LeanHeap.erase]; rfl
@@ -1469,7 +1475,7 @@ example (E : RuntimeEnv A) : ∃ (c p c' p' : Nat → Nat) (σ₃ τ : RunState)
         fun h => (nomatch h)⟩)
       (fun h => absurd rfl h) (fun h => nomatch h) (fun _ h => absurd rfl h)
   obtain ⟨K, hLK, hK⟩ := hL rfl
-  obtain ⟨⟨L₁, raw₁, mt₁, -, -, rfl⟩, -⟩ := hOE
+  obtain ⟨-, K₁, raw₁, mt₁, -, -, rfl⟩ := hOE
   have hret : OverReturn false 0x40 eHdr 24 krd (kV.retire 0x40 24) krd kV₃ krd := by
     unfold OverReturn
     simp only [Bool.false_eq_true, ↓reduceIte]
@@ -1477,11 +1483,11 @@ example (E : RuntimeEnv A) : ∃ (c p c' p' : Nat → Nat) (σ₃ τ : RunState)
     exact ⟨by simp [AllocView.retire, kV], fun _ _ => rfl, rfl, fun _ _ => rfl⟩
   obtain ⟨σ₃, hOX, hV₃, hrd₃, -, hm₃, hrun⟩ := hk (GRun.done _) hret (fun _ h => absurd rfl h)
   obtain ⟨L₃, raw₃, resv₃, mt₃, -, -, hL₃, hσ₃⟩ := hOX
-  have hL₃' : L₃ = L₁ := hL₃ (by decide)
+  have hL₃' : L₃ = ks.g.L ++ K₁ := hL₃ (by decide)
   have hK0 : σ₃.g.L.count (.incPending 0x300) = 1 := by
     rw [hσ₃]
     show L₃.count _ = 1
-    have hLK' : L₁ = ks.g.L ++ K := hLK
+    have hLK' : ks.g.L ++ K₁ = ks.g.L ++ K := hLK
     rw [hL₃', hLK', List.count_append]
     have : K.count (.incPending 0x300) = 0 := List.count_eq_zero.mpr fun hx => by
       obtain ⟨⟨c, e | e⟩, -⟩ := hK _ hx <;> cases e
@@ -1523,7 +1529,7 @@ example (E : RuntimeEnv A) : ∃ (c p c' p' : Nat → Nat) (σ₃ τ : RunState)
   have hE : ∀ r b, σ₃.g.L.count (.edgeInc r b) = 0 := fun r b => by
     rw [hσ₃]
     show L₃.count _ = 0
-    have hLK' : L₁ = ks.g.L ++ K := hLK
+    have hLK' : ks.g.L ++ K₁ = ks.g.L ++ K := hLK
     rw [hL₃', hLK', List.count_append]
     have : K.count (.edgeInc r b) = 0 := List.count_eq_zero.mpr fun hx => by
       obtain ⟨⟨c, e | e⟩, -⟩ := hK _ hx <;> cases e
@@ -1540,9 +1546,9 @@ block is the call's token; at every state `OverExit` names after it,
 from any state whose tokens are each recorded once and which holds the
 block's, the block is no longer a token, nor the call's (spent). -/
 example {V₀ : AllocView} {rd₀ : ByteReader} {s₁ : RunState}
-    (h : OverEntry A kQ khf ks false 0x40 eHdr [] 24 V₀ rd₀ s₁) :
+    (h : OverEntry ks false 0x40 eHdr [] 24 V₀ rd₀ s₁) :
     s₁.g.raw = [(0x40, 24)] ∧ s₁.mineTok (0x40, 24) := by
-  obtain ⟨⟨L', raw', mt, -, hraw, rfl⟩, -⟩ := h
+  obtain ⟨-, K, raw', mt, -, hraw, rfl⟩ := h
   rcases hraw with ⟨hn, -⟩ | ⟨-, -, rfl, rfl⟩
   · exact absurd ⟨rfl, rfl⟩ hn
   · exact ⟨rfl, .inr (by simp [ks]), by simp⟩
@@ -1560,5 +1566,147 @@ example {s : RunState} {V₃ : AllocView} {rd₃ : ByteReader} {σ₃ : RunState
   have h3 : (0x40, 24) ∉ s.g.raw.erase (0x40, 24) ++ s.g.resv.erase (0x40, 24) := fun h =>
     (List.mem_append.mp h).elim h1 h2
   exact ⟨h3, fun h => h3 h.2⟩
+
+/-- **The entries' ledgers, exact** (Codex round 6 of #110): at the state
+`ReleaseEntry` names for an exclusive closure, freed, the ledger is the
+caller's, so an alternative run of the same view, bytes and references
+(a frozen capture retained, then the closure dropped, adding a
+`skippedInc` and a `skippedDrop`) reaches no such state. -/
+example {σ s₁ : RunState} {f : Nat} {fixed : List Nat} {V₁ : AllocView} {rd₁ : ByteReader} {o : Obj}
+    (ho : σ.g.V.heap f = some o) (h1 : o.1.rc = 1) (h : ReleaseEntry σ f fixed V₁ rd₁ s₁) :
+    s₁.g.L = σ.g.L := by
+  obtain ⟨-, -, K, ⟨o', ho', hx, -⟩, rfl⟩ := h
+  rw [ho] at ho'; cases ho'
+  rw [hx h1, List.append_nil]
+
+/-- The same through `apply_oversat` of an exclusive closure, retired: the
+ledger is the caller's, so the extra pair's state (the frozen capture
+`c`'s skipped increment and skipped drop) is not the entry. -/
+example {σ s₁ : RunState} {f n : Nat} {hdr : ObjHdr} {fixed : List Nat} {V₀ : AllocView}
+    {rd₀ : ByteReader} {o : Obj} (ho : σ.g.V.heap f = some o) (h1 : o.1.rc = 1)
+    (h : OverEntry σ false f hdr fixed n V₀ rd₀ s₁) (c : Nat) :
+    s₁.g.L = σ.g.L ∧ ¬ s₁.g.L = σ.g.L ++ [.skippedInc c, .skippedDrop c] := by
+  obtain ⟨-, K, raw', mt, hK, -, rfl⟩ := h
+  simp only [OverSkips, Bool.false_eq_true, ↓reduceIte] at hK
+  obtain ⟨o', ho', rfl⟩ := hK
+  rw [ho] at ho'; cases ho'
+  simp [h1]
+
+/-- **A shared release's skips, exact**: the release of a shared closure
+capturing an object `c` at `LEAN_RC_STICKY`, the drop freeing the
+closure, appends exactly `c`'s skipped increment (`lean_inc` of the
+frozen count) then its skipped drop (the deletion's decrement of it), in
+that order (`ReleaseSkips`: the increments' `incEachList`, then the
+drop's `DropSkips`, here a single entry, so its order is fixed too). -/
+example {σ s₁ : RunState} {f c fn ar : Nat} {hdr : ObjHdr} {oc : Obj} {V₁ : AllocView}
+    {rd₁ : ByteReader} (ho : σ.g.V.heap f = some (hdr, .closure fn ar [c])) (h1 : hdr.rc ≠ 1)
+    (hcs : ¬ IsScalar c) (hcf : c ≠ f) (hc : σ.g.V.heap c = some oc)
+    (hrc : oc.1.rc = Layout.rcSticky) (hfree : V₁.heap f = none)
+    (h : ReleaseEntry σ f [c] V₁ rd₁ s₁) :
+    s₁.g.L = σ.g.L ++ [.skippedInc c, .skippedDrop c] := by
+  obtain ⟨-, -, K, ⟨o, ho', -, hsh⟩, rfl⟩ := h
+  rw [ho] at ho'; cases ho'
+  obtain ⟨L₂, rfl, hS⟩ := hsh h1
+  have hr : (ObjBody.closure fn ar [c]).refs = [c] := by simp [ObjBody.refs, ObjBody.fields, hcs]
+  have hinc : incEachList σ.g.V.heap [c] = [.skippedInc c] := by
+    simp only [incEachList, hc, hrc]
+    rw [show incSkipped Layout.rcSticky 1 = 1 by decide]; rfl
+  simp only [hr, hinc] at hS ⊢
+  rcases hS with ⟨-, o₂, -, h₂, -⟩ | ⟨F, hD, hall, hcnt⟩
+  · rw [hfree] at h₂; cases h₂
+  have hF : ∀ x ∈ F, x = f := fun x hx => by
+    refine DropExhausts.eq_of_incEach_refs (oa := (hdr, .closure fn ar [c])) ho (fun c' hc' oc' h' => ?_)
+      (by rw [hr]; exact hD.dropExhausts hx)
+    rw [hr, List.mem_singleton] at hc'; subst hc'; rw [hc] at h'; cases h'; rw [hrc]
+    exact ⟨by decide, by decide⟩
+  have hF1 : F = [f] := by
+    obtain ⟨hn, hh⟩ := And.intro hD.nodup hD.head
+    match F, hn, hh, hF with
+    | [_], _, rfl, _ => rfl
+    | x :: y :: _, hn, _, hF =>
+      have hxy : x = y := (hF x (by simp)).trans (hF y (by simp)).symm
+      exact absurd (hxy ▸ List.mem_cons_self) (List.nodup_cons.mp hn).1
+  subst hF1
+  have hH₁f : (σ.g.V.heap.incEach [c]) f = some ({ hdr with rc := incIter hdr.rc ([c].count f) },
+      .closure fn ar [c]) := by simp [LeanHeap.incEach, ho]
+  have hskip : ∀ x, deletionSkipped (σ.g.V.heap.incEach [c]) [f] x = if x = c then 1 else 0 := by
+    intro x
+    simp only [deletionSkipped, edgesFrom, List.map_cons, List.map_nil, List.sum_cons,
+      List.sum_nil, hH₁f, Option.map_some, Option.getD_some, hr]
+    by_cases e : x = c
+    · subst e
+      simp [LeanHeap.incEach, hc, hrc, hcf, incIter]
+      decide
+    · cases (σ.g.V.heap.incEach [c]) x <;> simp [Ne.symm e, e]
+  have hall' : ∀ b ∈ L₂, b = .skippedDrop c := fun b hb => by
+    obtain ⟨x, rfl⟩ := hall b hb
+    by_cases e : x = c
+    · rw [e]
+    · have := hcnt x; rw [hskip, iteF e] at this
+      exact absurd (List.count_pos_iff.mpr hb) (by omega)
+  have hlen : L₂.length = 1 := by
+    rw [← List.count_eq_length.mpr fun b hb => (hall' b hb).symm, hcnt, hskip, iteT rfl]
+  rw [List.eq_replicate_iff.mpr ⟨hlen, hall'⟩]
+  rfl
+
+/-- **The entries' transitions, checked**: `apply_oversat` of the
+exclusive `eC` from `ks` retires it, so no entry has `ks`'s own view
+(the closure still an object); its release, a free, leaves no object
+at `0x40`, so no release entry has it either. -/
+example {n : Nat} {rd₀ : ByteReader} {s₁ : RunState} :
+    ¬ OverEntry ks false 0x40 eHdr [] n kV rd₀ s₁ := by
+  rintro ⟨⟨fn, ar, ho, hoc⟩, -⟩
+  rw [ks, kV_f] at ho; cases ho
+  unfold OverCall at hoc
+  simp only [Bool.false_eq_true, ↓reduceIte] at hoc
+  rw [iteT (show eHdr.rc = 1 from rfl)] at hoc
+  have := congrArg (fun V : AllocView => V.heap 0x40) hoc.2.2.1
+  simp [AllocView.retire, LeanHeap.erase, kV_f] at this
+
+example {rd₁ : ByteReader} {s₁ : RunState} : ¬ ReleaseEntry ks 0x40 [] kV rd₁ s₁ := by
+  rintro ⟨-, ⟨hdr, fn, ar, fixed, ho, hrel⟩, -⟩
+  rw [ks, kV_f] at ho; cases ho
+  rw [iteT (show eHdr.rc = 1 from rfl)] at hrel
+  obtain ⟨-, -, -, -, hV, -⟩ := hrel
+  have := congrArg (fun V : AllocView => V.heap 0x40) hV
+  simp [AllocView.freeObj, LeanHeap.erase, kV_f] at this
+
+/-- Two objects by the frozen band: `0x100` one increment above
+`LEAN_RC_STICKY` (its first increment takes the count there, recording
+nothing; later ones are skipped), `0x200` at it. -/
+def ordH : LeanHeap := fun c =>
+  if c = 0x100 then some ({ B.1 with rc := Layout.rcSticky + 1 }, B.2)
+  else if c = 0x200 then some ({ B.1 with rc := Layout.rcSticky }, B.2) else none
+
+/-- **The increments' skips, in order**: `lean_inc` of `0x100`, `0x200`,
+`0x100` records the skipped increment of `0x200`, then the second of
+`0x100` (its first crosses into the frozen band), in that order, not
+`[0x100, 0x200]`'s. -/
+example : incEachList ordH [0x100, 0x200, 0x100] = [.skippedInc 0x200, .skippedInc 0x100] ∧
+    incEachList ordH [0x100, 0x200, 0x100] ≠ [.skippedInc 0x100, .skippedInc 0x200] := by
+  decide
+
+/-- At a shared closure's entry through `apply_oversat`, the ledger is the
+caller's followed by exactly those skips: a closure capturing
+`[0x100, 0x200, 0x100]` from a state at `ordH`. -/
+example {σ s₁ : RunState} {f n : Nat} {hdr : ObjHdr} {V₀ : AllocView} {rd₀ : ByteReader}
+    (hH : ∀ c, c ≠ f → σ.g.V.heap c = ordH c) (hf0 : f ≠ 0x100 ∧ f ≠ 0x200) (h1 : hdr.rc ≠ 1)
+    (h : OverEntry σ false f hdr [0x100, 0x200, 0x100] n V₀ rd₀ s₁) :
+    s₁.g.L = σ.g.L ++ [.skippedInc 0x200, .skippedInc 0x100] := by
+  obtain ⟨⟨fn, ar, ho, -⟩, K, raw', mt, hK, -, rfl⟩ := h
+  simp only [OverSkips, Bool.false_eq_true, ↓reduceIte] at hK
+  obtain ⟨o, ho', rfl⟩ := hK
+  rw [ho] at ho'; cases ho'
+  have hr : (ObjBody.closure fn ar [0x100, 0x200, 0x100]).refs = [0x100, 0x200, 0x100] := rfl
+  have hl : ∀ H : LeanHeap, (∀ c, c ≠ f → H c = ordH c) →
+      incEachList H [0x100, 0x200, 0x100] = incEachList ordH [0x100, 0x200, 0x100] := by
+    intro H hH'
+    have e1 := hH' _ (Ne.symm hf0.1)
+    have e2 := hH' _ (Ne.symm hf0.2)
+    simp only [incEachList, e1, ordH, ↓reduceIte]
+    simp [LeanHeap.setRc, e1, e2, ordH]
+  have e : incEachList ordH [0x100, 0x200, 0x100] = [.skippedInc 0x200, .skippedInc 0x100] := by
+    decide
+  simp only [h1, ↓reduceIte, hr, hl _ hH, e]
 
 end LeanObjectModelTests.OwnApply

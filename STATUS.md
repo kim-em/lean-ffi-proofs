@@ -1539,9 +1539,8 @@ and its exit are on main.
     run in, and no other. The code's entry is the state the release or
     `OverCall`'s own steps build (`ReleaseEntry`, `OverEntry`, named by
     `ReleaseClosure.nestRun` and `OverCall.nestRun`: the entry's counts,
-    marks and tokens explicit, the ledger, for `apply_oversat`, the
-    entry's plus skips of untracked counts, and a run of the call's own
-    steps alone from the application's state); what runs after the
+    marks and tokens explicit, the ledger the entry's followed by
+    exactly the phase's skips, `ReleaseSkips`, `OverSkips`); what runs after the
     code's return is asked at the state `OverReturn`'s own step leaves
     (`OverExit`, its ledger and tokens explicit) from the end of the
     code run `CodeRunsAt` gives, carried in `CodeRunsAt`'s witness (`P`).
@@ -1594,17 +1593,18 @@ and its exit are on main.
     `OverEntry` and `OverExit` pin the retired block's token as taken
     and spent (their unchanged-token branches exclude that case, as
     `OverCall.ownRun` and `OverReturn.ownRun` now state). The
-    entries' ledgers are not pinned exactly (Codex round 6): the
-    release's at `ReleaseEntry` only as one a run of the call's own
-    steps alone leaves (`ReleaseClosure.ownRun` does not expose it), and
-    `apply_oversat`'s at `OverEntry` as the entry's plus some skips of
-    untracked counts, not the increments' or the retirement's own skips.
-    So another run of own steps to the same fields (for a closure
-    capturing a frozen object, retaining the capture then dropping the
-    closure, which adds a skipped increment and drop the release never
-    records) also meets them, and `CodeRunsAt` is asked there too.
-    Pinning them would expose the exact skips (`IncEachSkips`, none for
-    the retirement, the release's) from the run lemmas. The code's end
+    entries' ledgers are exact (A3a, after #110's Codex round 6): the
+    entry's followed by the skips the phase's own steps record, which
+    the run lemmas now expose (`OwnStep.incEachRun`: `incEachList`, the
+    increments' in order; `ReleaseClosure.ownRun`: `ReleaseSkips`, none
+    for an exclusive closure freed, the increments' then the drop's,
+    `DropSkips`, for a shared one; `OverCall.ownRun`: `OverSkips`, none
+    for a retirement), up to the order of a drop's skips, which
+    `Prim.decRef` itself leaves free. So another run of own steps to the
+    same fields with extra skips (for a closure capturing a frozen
+    object, retaining the capture then dropping the closure, which adds
+    a skipped increment and drop the release never records) reaches no
+    entry state (tested), and `CodeRunsAt` is not asked there. The code's end
     is pinned to the outcome's view and bytes, a sequential end. The
     tested release during the code (`relSpec`) is an endpoint-only
     hypothesis: its `Post` names the other thread's release, but no

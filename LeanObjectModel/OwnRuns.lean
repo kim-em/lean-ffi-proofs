@@ -294,6 +294,19 @@ theorem CallAccessible.keep {hf : Nat → Nat} {s s₁ : RunState}
     obtain ⟨o', ho', he, -⟩ := hH _ _ ho
     exact .edge ih ho' (by rw [he]; exact Nat.lt_of_le_of_lt (hL _ _) hlt) hP
 
+/-- The skips `lean_inc` of each of `ws` in turn records from the heap
+`H`, in order: the `i`-th, `lean_inc_ref` of 1 on the count it finds
+(the earlier ones' increments applied, `LeanHeap.setRc`), records
+`incSkipped rc 1` entries `skippedInc` (`Prim.incRefN`); one on an
+address with no object records none. The list `OwnStep.incEachRun`'s
+run leaves, exactly; up to order these are `IncEachSkips`. -/
+def incEachList (H : LeanHeap) : List Nat → List InFlight
+  | [] => []
+  | w :: ws => match H w with
+    | some o => List.replicate (incSkipped o.1.rc 1) (.skippedInc w) ++
+        incEachList (H.setRc w (incRefN o.1.rc 1)) ws
+    | none => incEachList H ws
+
 /-- **`lean_inc` of each of `ws` as the call's own steps**, one
 `lean_inc_ref` (`Prim.incRefN` of 1) per element in turn, as the
 runtime increments a closure's fixed arguments: from a state of the
@@ -302,14 +315,15 @@ readable (`CountWordAt`) and apart from everything else
 (`AllocView.CountApart`), reached by the call (`CallAccessible`), and not
 a single-threaded object of `Q`. The run ends at `IncEach`'s view and
 bytes (`incIter`, the counts after one increment per occurrence), the
-call holding one more reference per occurrence. -/
+call holding one more reference per occurrence, the ledger gaining the
+increments' skips in order (`incEachList`). -/
 theorem OwnStep.incEachRun {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} :
     ∀ (ws : List Nat) (s : RunState) {V' : AllocView} {rd' : ByteReader},
       IncEach ws s.g.V s.g.rd V' rd' → s.g.Inv →
       (∀ w ∈ ws, w ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd w ∧ s.g.V.CountApart w ∧
         CallAccessible hf s w ∧ (Q w → ∀ o, s.g.V.heap w = some o → o.1.rc ≤ 0)) →
-      ∃ K, UntrackedSkips V'.heap K ∧
+      ∃ K, K = incEachList s.g.V.heap ws ∧ UntrackedSkips V'.heap K ∧
         GlobalInv V' (fun q => s.g.held q + ws.count q) (s.g.L ++ K) s.g.D ∧
         GRun (OwnStep A Q hf) env (fun _ => 0) (fun q => ws.count q) s
         ⟨⟨V', rd', fun q => s.g.held q + ws.count q, s.g.L ++ K, s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩,
@@ -324,7 +338,7 @@ theorem OwnStep.incEachRun {Q : Nat → Prop} {hf : Nat → Nat}
       rw [this]
     have hrd : rd' = s.g.rd := funext fun x => hb x fun c o _ hne => absurd rfl hne
     subst hV' hrd
-    refine ⟨[], fun x hx => by simp at hx, by simpa [GState.Inv] using hinv, ?_⟩
+    refine ⟨[], rfl, fun x hx => by simp at hx, by simpa [GState.Inv] using hinv, ?_⟩
     simp only [List.append_nil]
     exact (GRun.done s).cast (fun _ => rfl) (fun _ => by simp)
   | w :: ws, s, V', rd', h, hinv, hws => by
@@ -470,7 +484,7 @@ theorem OwnStep.incEachRun {Q : Nat → Prop} {hf : Nat → Nat}
             have : V₁.heap w' = _ := hV₁ w'
             rw [iteF e] at this
             rw [← this]; exact ho₃)
-    obtain ⟨K₂, hK₂, hG₂, hrun⟩ :=
+    obtain ⟨K₂, hK₂e, hK₂, hG₂, hrun⟩ :=
       OwnStep.incEachRun (Q := Q) (hf := hf) (env := env) ws s₁ hIE hinv₁ hws₁
     -- the first increment's skips, on untracked counts, stay so
     obtain ⟨o₀, ho₀, -, hK₁, -⟩ := GlobalInv.incRefN_skips (K := []) (by simpa [GState.Inv] using hinv)
@@ -492,7 +506,8 @@ theorem OwnStep.incEachRun {Q : Nat → Prop} {hf : Nat → Nat}
         · refine ⟨_, rfl, ?_, ?_⟩ <;> rw [List.count_eq_zero.mpr hm]
           · exact hu
           · exact hraw
-    refine ⟨List.replicate (incSkipped o.1.rc 1) (.skippedInc w) ++ K₂, hK₁'.append hK₂, ?_, ?_⟩
+    refine ⟨List.replicate (incSkipped o.1.rc 1) (.skippedInc w) ++ K₂,
+      by rw [hK₂e]; simp only [incEachList, ho]; rfl, hK₁'.append hK₂, ?_, ?_⟩
     · have hc : ∀ q, s₁.g.held q + ws.count q = s.g.held q + (w :: ws).count q := fun q => by
         by_cases e : q = w
         · subst e; simp [s₁]; omega
@@ -625,7 +640,7 @@ theorem SharedBig.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     by_cases e : q = r
     · subst e; simp
     · simp [single_ne e, Ne.symm e]
-  obtain ⟨K, -, -, hrun⟩ := OwnStep.incEachRun (Q := Q) (hf := hf) (env := env) [r]
+  obtain ⟨K, -, -, -, hrun⟩ := OwnStep.incEachRun (Q := Q) (hf := hf) (env := env) [r]
     { s with g := { s.g with rd := rd₁ } } hinc hinv (fun w hw => by
       simp only [List.mem_singleton] at hw; subst hw
       exact ⟨hrD, hcw.of_scratch hsc, hca, hacc, hQ⟩)
@@ -1037,6 +1052,16 @@ theorem incEach_eq_of_not_mem {H : LeanHeap} {ws : List Nat} {x : Nat} (hx : x �
   simp only [LeanHeap.incEach, List.count_eq_zero_of_not_mem hx, incIter]
   cases H x <;> rfl
 
+/-- The skips `ReleaseClosure` of `f` records from the heap `H` to `H'`,
+exactly what its own steps' ledger gains (`ReleaseClosure.ownRun`): for
+an exclusive closure, freed (`lean_free_object`), none; for a shared one,
+the increments' of its references in order (`incEachList`), then the
+drop's on the heap after them (`DropSkips`, as `Prim.decRef` admits
+them). -/
+def ReleaseSkips (H H' : LeanHeap) (f : Nat) (K : List InFlight) : Prop :=
+  ∃ o, H f = some o ∧ (o.1.rc = 1 → K = []) ∧
+    (o.1.rc ≠ 1 → ∃ L₂, K = incEachList H o.2.refs ++ L₂ ∧ DropSkips (H.incEach o.2.refs) H' f L₂)
+
 /-- **`ReleaseClosure` as the call's own steps**, from a laid-out state of
 the discipline in which the call holds `f`: an exclusive closure freed
 (`Prim.freeObject`, its fixed arguments' references the call's: no
@@ -1075,9 +1100,10 @@ theorem ReleaseClosure.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       (∀ w ∈ o.2.refs, Q w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0) ∧ (Q f → o.1.rc ≤ 0) ∧
       (DropExhausts (s.g.V.heap.incEach o.2.refs) f f →
         (∀ x ∈ s.g.L, x.target = f → x.src.isSome) ∧ AllocBacked s.g.V f o)) :
-    ∃ o, s.g.V.heap f = some o ∧ ObjAt A s.g.rd f o ∧ ∃ L', GRun (OwnStep A Q hf) env (single f)
+    ∃ o, s.g.V.heap f = some o ∧ ObjAt A s.g.rd f o ∧ ∃ K, ReleaseSkips s.g.V.heap V'.heap f K ∧
+      GRun (OwnStep A Q hf) env (single f)
       (fun q => o.2.refs.count q) s
-      ⟨⟨V', rd', fun q => s.g.held q + o.2.refs.count q - single f q, L', s.g.D, s.g.dels,
+      ⟨⟨V', rd', fun q => s.g.held q + o.2.refs.count q - single f q, s.g.L ++ K, s.g.D, s.g.dels,
         s.g.raw, s.g.resv, s.g.marks⟩, fun q => s.mine q + o.2.refs.count q - single f q, s.mineTok,
         s.hfTok⟩ := by
   have hinv := hd.inv
@@ -1091,13 +1117,26 @@ theorem ReleaseClosure.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
   · rw [iteT h1] at hif
     obtain ⟨hso, hab, hQf⟩ := hex _ ho h1
     have hpre := hd.freeObjectPreGlobal hl hf1 ho h1 trivial hab hso
-    have hp := Prim.freeObject (own := s.mine) hpre ho hif
-    obtain ⟨L', hown⟩ := hp.ownStep (Q := Q) (hf := hf) hinv hcf (fun x ox hq hx _ => by
-      have hxf : x ≠ f := fun e => hQf (e ▸ hq)
-      obtain ⟨-, -, -, -, rfl, -⟩ := hif
-      simp [AllocView.freeObj, LeanHeap.erase, hxf]) (fun h0 => absurd (h0 f) (by simp))
-    simp only [hst0, Nat.sub_zero] at hown
-    exact ⟨L', (GRun.own hown (.done _)).cast (fun _ => rfl) (fun _ => rfl)⟩
+    obtain ⟨op', hop', -, -, hG⟩ := hpre.freeObject hif
+    rw [ho] at hop'; cases hop'
+    have hown : OwnStep A Q hf (single f)
+        (fun q => (ObjBody.closure fn ar fixed).refs.count q - s.g.L.count (.stale f q)) s
+        ⟨⟨V', rd', fun q => s.g.held q + ((ObjBody.closure fn ar fixed).refs.count q -
+            s.g.L.count (.stale f q)) - single f q, s.g.L.filter fun x => x.src ≠ some f, s.g.D,
+          s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩,
+          fun q => s.mine q + ((ObjBody.closure fn ar fixed).refs.count q -
+            s.g.L.count (.stale f q)) - single f q, s.mineTok, s.hfTok⟩ :=
+      OwnPrimStep.ownStep ⟨⟨.freeObject hpre ho hif, rfl, rfl, hG, rfl, rfl, rfl, rfl⟩,
+        fun x ox hq hx _ => by
+          have hxf : x ≠ f := fun e => hQf (e ▸ hq)
+          obtain ⟨-, -, -, -, rfl, -⟩ := hif
+          simp [AllocView.freeObj, LeanHeap.erase, hxf], hcf, rfl,
+        fun h0 => absurd (h0 f) (by simp), rfl, rfl⟩
+    have hflt : (s.g.L.filter fun x => x.src ≠ some f) = s.g.L ++ [] := by
+      rw [List.append_nil]; exact List.filter_eq_self.mpr fun x hx => by simpa using hsrc x hx
+    simp only [hst0, Nat.sub_zero, hflt] at hown
+    exact ⟨[], ⟨_, ho, fun _ => rfl, fun h => absurd h1 h⟩,
+      (GRun.own hown (.done _)).cast (fun _ => rfl) (fun _ => rfl)⟩
   · rw [iteF h1] at hif
     obtain ⟨V₂, rd₂, hinc, hdec⟩ := hif
     obtain ⟨hQw, hQf', hfx⟩ := hsh _ ho h1
@@ -1108,7 +1147,7 @@ theorem ReleaseClosure.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       rw [hoc] at ho₁; cases ho₁; exact hrg
     have hroot : ∀ {c}, DropExhausts (s.g.V.heap.incEach refs) f c → c = f := fun hc =>
       DropExhausts.eq_of_incEach_refs ho hrange hc
-    obtain ⟨K, hK, hG₂, hrun₁⟩ := OwnStep.incEachRun (Q := Q) (hf := hf)
+    obtain ⟨K, hKe, hK, hG₂, hrun₁⟩ := OwnStep.incEachRun (Q := Q) (hf := hf)
       (env := fun _ _ _ _ => False) _ s hinc hinv
       fun w hw => by
         obtain ⟨hwD, hcw, hca, hacc⟩ := hd.incDomain hl hf1 ho hw
@@ -1178,8 +1217,11 @@ theorem ReleaseClosure.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       OwnPrimStep.ownStep ⟨⟨.decRef hdom hdec hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG,
         rfl, rfl, rfl, rfl⟩, fun x ox hq hx hpos => hst₂ x ox hq hx hpos, hc₁, rfl,
         fun h0 => absurd (h0 f) (by simp), rfl, rfl⟩
-    exact ⟨_, ((hrun₁.ofOwn (env := env)).append (.own hown (.done _))).cast (fun q => by simp)
-      (fun q => by simp)⟩
+    refine ⟨K ++ L₂, ⟨_, ho, fun h => absurd h h1, fun _ => ⟨L₂, hKe ▸ rfl, by
+      rw [← hV₂]; exact hS⟩⟩, ?_⟩
+    simp only [s₁, List.append_assoc] at hown
+    exact ((hrun₁.ofOwn (env := env)).append (.own hown (.done _))).cast (fun q => by simp)
+      (fun q => by simp)
 
 /-! ## Over-application: the call and the return -/
 
@@ -1251,6 +1293,15 @@ theorem OwnStep.retireRun {Q : Nat → Prop} {hf : Nat → Nat} {X : Nat → Pro
   · have hxf : x ≠ f := fun e => hQf (e ▸ hq)
     simp [AllocView.retire, LeanHeap.erase, hxf]
 
+/-- The skips `OverCall` of `f` records from the heap `H` to `H'`,
+exactly what its own steps' ledger gains (`OverCall.ownRun`): through
+`lean_apply_m` the release's (`ReleaseSkips`); through `apply_oversat`,
+for an exclusive `f`, retired, none, and for a shared one the
+increments' of its references in order (`incEachList`). -/
+def OverSkips (rf : Bool) (H H' : LeanHeap) (f : Nat) (K : List InFlight) : Prop :=
+  if rf then ReleaseSkips H H' f K
+  else ∃ o, H f = some o ∧ K = if o.1.rc = 1 then [] else incEachList H o.2.refs
+
 /-- **`OverCall` as the call's own steps**, from a state of the
 discipline in which the call holds the closure `f`: through
 `lean_apply_m`, its release (`ReleaseClosure.ownRun`); through
@@ -1285,7 +1336,8 @@ theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
           AllocBacked s.g.V f (hdr, .closure fn ar fixed))) :
     ∃ (c : Nat → Nat) (L' : List InFlight) (raw' : List (Nat × Nat)) (mt : Nat × Nat → Prop),
       (c = if rf = true ∨ hdr.rc = 1 then single f else fun _ => 0) ∧
-      (rf = false → ∃ K, L' = s.g.L ++ K ∧ UntrackedSkips V₀.heap K) ∧
+      (∃ K, L' = s.g.L ++ K ∧ OverSkips rf s.g.V.heap V₀.heap f K ∧
+        (rf = false → UntrackedSkips V₀.heap K)) ∧
       ((¬ (rf = false ∧ hdr.rc = 1) ∧ raw' = s.g.raw ∧ mt = s.mineTok) ∨
         (rf = false ∧ hdr.rc = 1 ∧ raw' = (f, n) :: s.g.raw ∧
           mt = fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ (f, n) :: s.g.raw ++ s.g.resv)) ∧
@@ -1298,7 +1350,7 @@ theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
   cases rf with
   | true =>
     simp only [↓reduceIte] at h
-    obtain ⟨o, ho', -, L', hrun⟩ := ReleaseClosure.ownRun (Q := Q) (hf := hf) (env := env) s h hd hl hf1
+    obtain ⟨o, ho', -, K, hK, hrun⟩ := ReleaseClosure.ownRun (Q := Q) (hf := hf) (env := env) s h hd hl hf1
       (fun o ho' h1 => by
         rw [ho] at ho'; cases ho'
         exact ⟨(hex h1).1, (hex h1).2 rfl, hQf h1⟩)
@@ -1306,7 +1358,7 @@ theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
         rw [ho] at ho'; cases ho'
         exact ⟨hws h1, hdrop rfl h1⟩)
     rw [ho] at ho'; cases ho'
-    exact ⟨single f, L', s.g.raw, s.mineTok, by simp, (fun h => by cases h),
+    exact ⟨single f, s.g.L ++ K, s.g.raw, s.mineTok, by simp, ⟨K, rfl, hK, fun h => by cases h⟩,
       .inl ⟨fun h => (nomatch h.1), rfl, rfl⟩,
       (fun h => by cases h), hrun⟩
   | false =>
@@ -1316,15 +1368,16 @@ theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       obtain ⟨hb, rfl, rfl, rfl⟩ := h
       have hnp := (AllocView.LaidOff.retire hl ho hb).2
       exact ⟨single f, s.g.L, _, _, by simp [h1],
-        fun _ => ⟨[], by simp, UntrackedSkips.nil _⟩, .inr ⟨rfl, h1, rfl, rfl⟩,
+        ⟨[], by simp, ⟨_, ho, by simp [h1]⟩, fun _ => UntrackedSkips.nil _⟩, .inr ⟨rfl, h1, rfl, rfl⟩,
         fun _ _ => ⟨.inr fun hm => hnp (ht.2.1 _ hm), List.mem_cons_self⟩,
         OwnStep.retireRun s hd hl ht ho h1 hb (hex h1).1 hf1 (hQf h1) (hd.objAt_of_mine hl hf1 ho)⟩
     · rw [iteF h1] at h
-      obtain ⟨K, hK, -, hrun⟩ := OwnStep.incEachRun (Q := Q) (hf := hf) (env := env) _ s h hd.inv
+      obtain ⟨K, hKe, hK, -, hrun⟩ := OwnStep.incEachRun (Q := Q) (hf := hf) (env := env) _ s h hd.inv
         fun w hw => by
           obtain ⟨hwD, hcw, hca, hacc⟩ := hd.incDomain hl hf1 ho hw
           exact ⟨hwD, hcw, hca, hacc, hws h1 w hw⟩
-      exact ⟨fun _ => 0, s.g.L ++ K, s.g.raw, s.mineTok, by simp [h1], fun _ => ⟨K, rfl, hK⟩,
+      exact ⟨fun _ => 0, s.g.L ++ K, s.g.raw, s.mineTok, by simp [h1],
+        ⟨K, rfl, ⟨_, ho, by simp [h1, hKe]⟩, fun _ => hK⟩,
         .inl ⟨fun h => h1 h.2, rfl, rfl⟩,
         fun _ h => absurd h h1, hrun⟩
 
@@ -2211,7 +2264,7 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     s hE hmx ht hfb hwA
   obtain ⟨hd₂, hl₂, -, -⟩ := r₁.ownFacts hd hl ht
   -- the release, the block pending
-  obtain ⟨o, ho₂, -, L', r₂⟩ := ReleaseClosure.ownRun (env := fun _ _ _ _ => False) _ hrel' hd₂ hl₂ hf1
+  obtain ⟨o, ho₂, -, K, -, r₂⟩ := ReleaseClosure.ownRun (env := fun _ _ _ _ => False) _ hrel' hd₂ hl₂ hf1
     (fun o ho' h1 => by
       have ho'' : s.g.V.heap f = some o := ho'
       rw [ho] at ho''; cases ho''
@@ -2222,6 +2275,8 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       exact (hrel hdr fn ar fixed ho).2 h1)
   have ho₂' : s.g.V.heap f = some o := ho₂
   rw [ho] at ho₂'; cases ho₂'
+  dsimp only at r₂
+  generalize s.g.L ++ K = L' at r₂
   -- the new arguments written
   have hmt₂r : mt₂ (r, (fixArgsObj fn ar (fixed ++ args)).extent) :=
     (hmt₂ _).2 ⟨.inr hnot, List.mem_cons_self⟩

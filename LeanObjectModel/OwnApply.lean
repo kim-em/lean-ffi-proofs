@@ -181,7 +181,7 @@ theorem OverCall.composeRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState)
         (∀ x ∈ s.g.L, x.target = f → x.src.isSome) ∧
           AllocBacked s.g.V f (hdr, .closure fn ar fixed)))
     (hQf' : rf = false → hdr.rc ≠ 1 → Q f → hdr.rc ≤ 0) :
-    ∃ s₁ : RunState, OverEntry A Q hf s rf f hdr fixed n V₀ rd₀ s₁ ∧ s₁.g.V = V₀ ∧ s₁.g.rd = rd₀ ∧
+    ∃ s₁ : RunState, OverEntry s rf f hdr fixed n V₀ rd₀ s₁ ∧ s₁.g.V = V₀ ∧ s₁.g.rd = rd₀ ∧
       s₁.mine = (fun q => s.mine q + argRefs fixed q -
         (if rf = true ∨ hdr.rc = 1 then single f q else 0)) ∧
       s₁.g.held = (fun q => s.g.held q + argRefs fixed q -
@@ -507,7 +507,7 @@ def ApplyDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSp
           σ.mine q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q) ∧
         ReleaseDom Q σ.g f hdr fn ar fixed ∧
         ∀ spec, S fn = some spec → ∀ V₁ rd₁, ReleaseClosure f σ.g.V σ.g.rd V₁ rd₁ →
-          ∀ s₁, ReleaseEntry A Q hf σ f fixed V₁ rd₁ s₁ →
+          ∀ s₁, ReleaseEntry σ f fixed V₁ rd₁ s₁ →
           CodeRunsAt A Q (s₁.calleeHf hf (argRefs (fixed ++ args))) (s₁.callee (argRefs (fixed ++ args)))
             spec (fixed ++ args) V₁ rd₁ fun _ _ => True
       | .over rf =>
@@ -527,7 +527,7 @@ def ApplyDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSp
         (rf = false → hdr.rc ≠ 1 → Q f → hdr.rc ≤ 0) ∧
         ∀ spec, S fn = some spec → ∀ n V₀ rd₀,
           OverCall rf f hdr fn ar fixed n σ.g.V σ.g.rd V₀ rd₀ →
-          ∀ s₁, OverEntry A Q hf σ rf f hdr fixed n V₀ rd₀ s₁ →
+          ∀ s₁, OverEntry σ rf f hdr fixed n V₀ rd₀ s₁ →
           CodeRunsAt A Q (s₁.calleeHf hf (argRefs (fixed ++ args.take (ar - fixed.length))))
             (s₁.callee (argRefs (fixed ++ args.take (ar - fixed.length))))
             spec (fixed ++ args.take (ar - fixed.length)) V₀ rd₀ fun g t =>
