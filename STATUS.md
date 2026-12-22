@@ -2318,7 +2318,9 @@ and its exit are on main.
       its bridges keep the `stale` bound as a premise (`hs`); a run over
       run states needs none (`GRun.interleaved_rely`). That an
       application's code's run is a run of the step rules is derived
-      from its sequential contract (`CodeLiftsAt.codeRunsAt`) under the
+      from its sequential contract (`CodeLiftsAt.codeRunsAt`, the
+      callee's own steps alone: no other thread steps inside the code,
+      only around it) under the
       lift's conditions on the code's entry (`LiftEntry`, the entry on
       `GRun.call` below). That the runtime and the other threads
       preserve the ledger premise (`CallReads`) through a call stays a
