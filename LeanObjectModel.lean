@@ -54,6 +54,7 @@ public import LeanObjectModel.ArrayGlobal
 public import LeanObjectModel.OwnershipGlobal
 public import LeanObjectModel.RelySkips
 public import LeanObjectModel.RelySteps
+public import LeanObjectModel.MarkSplitRun
 public import LeanObjectModel.RelyPublish
 public import LeanObjectModel.RelyAccounting
 public import LeanObjectModel.ClosureGlobal
