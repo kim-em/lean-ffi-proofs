@@ -1719,9 +1719,10 @@ and its exit are on main.
     exhausts nothing: a freeing one is tested through
     `OverCall.composeRun` alone); and two drops in turn, the second
     freeing (`DecEach.ownRun`, the second's domain at the first's
-    end); and `ApplyAux.nestRun` of a protected closure at `-3` whose
-    code's contract is another thread's release of it, no legal
-    sequential run, and an entry of the same view and bytes, reached
+    end); and, as a rejection test, not a composition, a protected
+    closure at `-3` whose code's contract is another thread's release of
+    it: no legal sequential run (`rel_not_legal`), so `ApplyDom` is not
+    met there and no `ApplyAux.nestRun` is composed, and an entry of the same view and bytes, reached
     from the same state by the call's retain and that release, with the
     callee's frame holding all three references, from which no run of
     the callee reaches the release's end; and, from a laid-out state of the discipline,

@@ -49,12 +49,16 @@ and reserved blocks, in front of `κ`'s, and the caller's tokens `κ`'s.
   persistent one, and the counts in range; what a later state reads its
   entry read or is fresh (`StepBack`), and no operation changes a
   persistent object (`CallStep.keep_persistent`).
-  `tests/LeanObjectModelTests/CallLift.lean` exercises each clause of
-  both: a legal operation outside the domain, from a laid-out lifted
-  state of the discipline with well-formed tokens, at an entry where the
-  matching condition fails; for the drop's ledger clause, the free's
-  `StaleOnly` and the protection of `Q`, one from which no run of own
-  steps reaches the lifted next state at all.
+  `tests/LeanObjectModelTests/CallLift.lean` exercises each entry
+  condition but the counts' range: a legal operation outside the domain,
+  from a laid-out lifted state of the discipline with well-formed
+  tokens, at an entry where that condition fails (a retain's roots; a
+  drop's ledger, backing and packability; a free's backing, `StaleOnly`
+  and `¬ Q`; a drop's `DropTouches`; a write's `keepQ`); for the ledger
+  premise and the protection of `Q`, one from which no run of own steps
+  reaches the lifted next state at all. The retain's `Q` clause and the
+  write's `¬ Q` and `StaleOnly` follow from the same conditions and
+  have no fixture of their own.
 - **A run** (`LegalRun.liftOwn`, `LegalRun.liftOwn_entry`): a legal run
   from an entry meeting those conditions (`LiftEntry`; none asked of a
   run with no operation) is a run of own steps to the lifted last
