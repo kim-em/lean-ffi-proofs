@@ -145,12 +145,15 @@ theorem OtherStep.closureKept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : 
   | cleanup hc => exact MarkCleanup.body hc ho ho'
   | pending hp =>
     rcases hp.rcMove_or with hmv | ⟨w, hd0, cap, xs, -, hdst, -, hne⟩ |
-      ⟨y, hd0, size, v, v', hy, -, -, hne, -⟩
+      ⟨y, hd0, size, v, v', hy, -, -, hne, -⟩ | ⟨t, y, oy, -, hy, -, -, hy', hne, -⟩
     · rw [(hmv.2.2 x _ o' ho ho').1]
     · have e : x ≠ w.dst := fun e => by rw [e, hdst] at ho; cases ho
       exact hsame (hne x e)
     · have e : x ≠ y := fun e => by rw [e, hy] at ho; cases ho
       exact hsame (hne x e)
+    · by_cases e : x = y
+      · subst e; rw [ho] at hy; cases hy; rw [hy'] at ho'; cases ho'; rfl
+      · exact hsame (hne x e)
 
 /-- **Other threads' steps alone keep the body of a closure the call
 holds** (`OtherStep.closureKept`). -/
