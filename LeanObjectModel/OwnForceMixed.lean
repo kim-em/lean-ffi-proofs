@@ -26,8 +26,8 @@ and the shared-path store (`OwnStepM.thunkValueShared`).
   no separate ledger premise needed);
 - `ThunkForceShared.MixedOutcome`: the mixed path's phases, as
   `ThunkForceShared.Outcome` takes the shared path's;
-- `ThunkForceShared.mixedRunAt`, `ThunkForceShared.mixedRunApply`: the
-  phases as one run, ending in the discipline;
+- `ThunkForceShared.mixedRunAt`, `ThunkForceShared.mixedRunApply`
+  (`MarkPublish.lean`): the phases as one run, ending in the discipline;
 - `ThunkForceShared.shareThenWin`: the call shares a lent unshared
   thunk itself, then forces it as the shared path's winner.
 -/
@@ -528,86 +528,6 @@ theorem ThunkForceShared.mixedRunAt {Q : Nat → Prop} {hf : Nat → Nat} (σ : 
   obtain ⟨cr, pr, hR'⟩ := hO.run
   exact ⟨cr, pr, _, hR', hO.2.2.1, ⟨hdr₂, by simp [RunState.thunkStore, AllocView.setThunk, LeanHeap.set]⟩, hdu,
     hs3.laid (hdV.mono hQ₀) hlV, hs3.tokens hlV htV, hvi, hO⟩
-
-/-- **The mixed path with the closure's application by its contract**:
-`ThunkForceShared.mixedRunAt` with the run from the walk's finish `v₁`
-to the application's end derived from the contract
-(`lean_apply_1(c, lean_box(0))` returning `r` at `V₂`, `rd₂` from
-`v₁`'s view and bytes, `happ`, in its domain `hAD`, `t` protected:
-`ApplyAux.nestRun`), the call holding at `v₁` what it held after the
-claim (`hmv₁`), and the result's marking given (`hmark`) for every
-laid-out state of the discipline at the application's end holding the
-result, as `ThunkForceShared.ownRun` takes it. The application is wholly
-after the walk, from `v₁`'s view: `lean_thunk_get_core` itself runs no
-walk between the exchange and `lean_apply_1`, so this order is not the
-runtime's, where the walk is the closure's code's own (as
-`lean_st_ref_swap` marking the value it stores into a multi-threaded
-ref) inside the application. The model's code contracts have no marking
-step (`CallStep`), so that order is `mixedRunAt`'s, with the runs
-around the walk given rather than derived from the contract; deriving
-them needs code contracts with own-marking segments (queued as SC).
-The callee is whatever object is at `c` at `v₁` (`happ`, `hAD` read
-`v₁`'s view): a `ShareWalk` prefix may drop the claimed closure and
-allocate another at the same address, and `hmv₁` counts references by
-address alone, so this does not establish that the closure applied is
-the one taken from the thunk. -/
-theorem ThunkForceShared.mixedRunApply {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
-    {E : RuntimeEnv A} (σ : RunState) {t : Nat}
-    {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
-    (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
-    (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
-    (hpos : isUnshared hdr.rc = true)
-    (hkeep : ∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach σ.g.logHeap σ.g.L (fun _ => True) (· = c) a)
-    (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0) {v₁ : RunState}
-    (hsw : ThunkForceShared.ShareWalk A Ψ Q hf t (σ.thunkClaim t hdr size c rd₁) v₁)
-    (hmv₁ : ∀ q, v₁.mine q = σ.mine q + argRefs [c] q)
-    {r : Nat} {V₂ : AllocView} {rd₂ : ByteReader}
-    (happ : Apply1 S E c (box 0) v₁.g.V v₁.g.rd (.ok (r, V₂, rd₂)))
-    (hAD : ApplyDom A Ψ Q Q hf S E (fun _ _ => True) 2 v₁ c [box 0]) (hsc : IsScalar r → r < addrSpace)
-    (hmark : ∀ u₀ : RunState, Discipline Q hf u₀ → u₀.Laid A hf → u₀.g.TokensOK →
-      u₀.g.CallIdle → u₀.g.V = V₂ → u₀.g.rd = rd₂ →
-      (∀ q, u₀.mine q = σ.mine q + resultRefs r q) →
-      ∃ v : RunState, ThunkForceShared.MarkPhase A Ψ Q hf r u₀ v ∧
-        (0 < argRefs [r] r → ∀ x, OwnedReach v.g.V.heap v.g.L (fun _ => True) (· = r) x →
-          ∃ ox, v.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false)) :
-    ∃ (c p : Nat → Nat) (u₀ u : RunState),
-      GRun (OwnStep A Ψ (fun a => Q a ∧ a ≠ t) hf) (OtherStep A Ψ (fun a => Q a ∧ a ≠ t) hf) c p σ u ∧
-      u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
-      Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
-      ThunkForceShared.MixedOutcome A Ψ Q hf t r σ v₁ u₀ u ∧ u₀.g.V = V₂ ∧ u₀.g.rd = rd₂ := by
-  have hQ₀ : ∀ a, (fun a => Q a ∧ a ≠ t) a → Q a := fun a h => h.1
-  have hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ t) → 0 < hf a := fun a hq hn => by
-    have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
-    subst this; omega
-  have hs1 := OwnStepM.thunkClaim (Ψ := Ψ) (A := A) (Qm := Q) σ hd hl hQt hft ht hc hpos hkeep hw1 hz1 hidle
-  obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
-  have ht₁t : (σ.thunkClaim t hdr size c rd₁).g.V.heap t = some (hdr, .sealed .thunk size [0, 0]) :=
-    AllocView.setThunk_heap_self _ _ _ _ _ _
-  obtain ⟨-, hdv, hlv, htkv, hiv⟩ :=
-    hsw.protect hd₁ (hs1.laid (hd.mono hQ₀) hl) (hs1.tokens hl htk) hQt hft ht₁t hpos
-  -- the application, `t` protected
-  have hargs : ∀ q, argRefs (c :: [box 0]) q ≤ v₁.mine q := fun q => by
-    rw [show c :: [box 0] = [c] ++ [box 0] from rfl, argRefs_append, argRefs_singleton (box 0), hmv₁ q]
-    simp [resultRefs, box_isScalar]
-  obtain ⟨c₂, p₂, u₀, hrun, huV, hurd, hum, -, hui, -⟩ :=
-    ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2 v₁ happ.2 hAD hdv hlv
-      htkv hiv hargs
-  replace hrun := hrun.of_above
-  obtain ⟨hd₀, -⟩ := hrun.call hdv
-  have hmu : ∀ q, u₀.mine q = σ.mine q + resultRefs r q := fun q => by
-    have := hum q
-    have e : argRefs (c :: [box 0]) q = argRefs [c] q := by
-      rw [show c :: [box 0] = [c] ++ [box 0] from rfl, argRefs_append, argRefs_singleton (box 0)]
-      simp [resultRefs, box_isScalar]
-    rw [e, hmv₁ q] at this
-    omega
-  obtain ⟨v, hph, hpub⟩ :=
-    hmark u₀ hd₀ (hrun.laid hdv hlv) (hrun.tokens hdv hlv htkv) hui huV hurd hmu
-  obtain ⟨cr, pr, u, hR, hm, hT, hdu, hlu, htu, hiu, hO⟩ :=
-    ThunkForceShared.mixedRunAt σ hd hl htk hidle hQt hft ht hc hpos hkeep hw1 hz1 hsw hrun hmu hui
-      hsc hph hpub
-  exact ⟨cr, pr, u₀, u, hR, hm, hT, hdu, hlu, htu, hiu, hO, huV, hurd⟩
 
 /-! ## A thunk the forcing call shares, then forces as the winner -/
 

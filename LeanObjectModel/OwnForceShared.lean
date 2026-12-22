@@ -37,9 +37,9 @@ caller retains).
   application, the result's marking), publication, as one run;
 - `ThunkForceShared.winnerRun_marked`: the same, the marking's run given
   as `MarkMtCall.realize_ret` takes it, with its `MarkMtCall.Ret`;
-- `ThunkForceShared.ownRun`: the same, its middle run the closure's
-  application by its contract (`ApplyAux.nestRun`) and then the
-  result's marking;
+- `ThunkForceShared.ownRun` (`MarkPublish.lean`): the same, its middle
+  run the closure's application by its contract (`ApplyAux.nestRun`)
+  and then the result's marking, derived;
 - `ThunkForceShared.waiterRun`: a waiter's run, the other threads' steps
   alone, ending at the published value;
 - `ThunkForceShared.ownRunAt`: the same at a given application end, its
@@ -504,76 +504,6 @@ theorem ThunkForceShared.ownRunAt {Q : Nat → Prop} {hf : Nat → Nat} {S : Cod
   exact ⟨cw, pw, _, hR, hm, ⟨hdr₂, ht'⟩, hdu, hlu, htu, hiu, hr0, hm, ⟨hdr₂, size, ht'⟩,
     .inl ⟨hdr, size, c, rd₁, V₂, rd₂, u₀, v, hdr₂, ht, hc, hsh, hw1, hz1, happ, ⟨_, _, hs1⟩,
       ⟨c₂, p₂, hrun⟩, huV, hurd, hui, hph, ht2, rfl, _, _, hs3⟩⟩
-
-/-- **The winner's forcing of a shared thunk, from the closure's
-application**: `ThunkForceShared.winnerRun` with its middle run derived
-from the application's contract. The claim exchanges the closure out
-(`rd₁`); the application `lean_apply_1(c, lean_box(0))` returns `r` at
-`V₂`, `rd₂` (`happ`, in its domain `hAD`, the thunk protected:
-`ApplyAux.nestRun`, as `ThunkForce.ownRun` runs it); then the result's
-marking (`MarkPhase`), given (`hmark`) for every laid-out state of the
-discipline at the application's end holding the result, keeping what
-the call holds, the result's graph shared at its end. The store writes
-the result's word (`writeBytes`). The run ends with the call holding
-what it held, the thunk forced to `r`, in a laid-out state of the
-discipline with well-formed tokens, and is a forcing's winner outcome
-(`Outcome`). The marking is asked of every such state, which only a
-result needing no marking (a scalar or a shared one, `MarkPhase`'s
-first case) meets in general: a client marking an unshared result takes
-`ThunkForceShared.ownRunAt` at the application end it built. -/
-theorem ThunkForceShared.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
-    {E : RuntimeEnv A} (σ : RunState) {t : Nat}
-    {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
-    (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
-    (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
-    (hsh : isUnshared hdr.rc = false)
-    (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0)
-    {r : Nat} {V₂ : AllocView} {rd₂ : ByteReader}
-    (happ : Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)))
-    (hAD : ApplyDom A Ψ Q Q hf S E (fun _ _ => True) 2 (σ.thunkClaim t hdr size c rd₁) c [box 0])
-    (hsc : IsScalar r → r < addrSpace)
-    (hmark : ∀ u₀ : RunState, Discipline Q hf u₀ → u₀.Laid A hf → u₀.g.TokensOK →
-      u₀.g.CallIdle → u₀.g.V = V₂ → u₀.g.rd = rd₂ →
-      (∀ q, u₀.mine q = σ.mine q + resultRefs r q) →
-      ∃ v : RunState, ThunkForceShared.MarkPhase A Ψ Q hf r u₀ v ∧ v.mine = u₀.mine ∧
-        (0 < argRefs [r] r → ∀ x, OwnedReach v.g.V.heap v.g.L (fun _ => True) (· = r) x →
-          ∃ ox, v.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false)) :
-    ∃ (c p : Nat → Nat) (u : RunState),
-      GRun (OwnStepM A Ψ (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Ψ Q hf) c p σ u ∧
-      u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
-      Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
-      ThunkForceShared.Outcome A Ψ Q hf S E t r σ u := by
-  have hQ₀ : ∀ a, (fun a => Q a ∧ a ≠ t) a → Q a := fun a h => h.1
-  have hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ t) → 0 < hf a := fun a hq hn => by
-    have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
-    subst this; omega
-  -- the claim
-  have hs1 := OwnStepM.thunkClaimShared (Ψ := Ψ) (A := A) (Qm := Q) σ hd hl hft ht hc hsh hw1 hz1 hidle
-  obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
-  have hl₁ := hs1.laid (hd.mono hQ₀) hl
-  have ht₁ := hs1.tokens hl htk
-  -- the application, the thunk protected
-  have hargs : ∀ q, argRefs (c :: [box 0]) q ≤ (σ.thunkClaim t hdr size c rd₁).mine q := fun q => by
-    rw [show c :: [box 0] = [c] ++ [box 0] from rfl, argRefs_append, argRefs_singleton (box 0)]
-    simp [RunState.thunkClaim, resultRefs, box_isScalar]
-  obtain ⟨c₂, p₂, u₀, hrun, huV, hurd, hum, -, hui, -⟩ :=
-    ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2
-      (σ.thunkClaim t hdr size c rd₁) happ.2 hAD hd₁ hl₁ ht₁ hidle hargs
-  replace hrun := hrun.of_above
-  obtain ⟨hd₀, -⟩ := hrun.call hd₁
-  have hmu : ∀ q, u₀.mine q = σ.mine q + resultRefs r q := fun q => by
-    have := hum q
-    have e : argRefs (c :: [box 0]) q = argRefs [c] q := by
-      rw [show c :: [box 0] = [c] ++ [box 0] from rfl, argRefs_append, argRefs_singleton (box 0)]
-      simp [resultRefs, box_isScalar]
-    rw [e] at this
-    simp only [RunState.thunkClaim] at this
-    omega
-  -- the marking, then the store
-  obtain ⟨v, hph, hmm, hpub⟩ :=
-    hmark u₀ hd₀ (hrun.laid hd₁ hl₁) (hrun.tokens hd₁ hl₁ ht₁) hui huV hurd hmu
-  exact ThunkForceShared.ownRunAt σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 happ hrun huV hurd
-    hmu hui hsc hph hmm hpub
 
 /-- **A thunk unshared at its claim is unshared at its store, while
 protected**: the runtime decides `mark_mt` on the result after the

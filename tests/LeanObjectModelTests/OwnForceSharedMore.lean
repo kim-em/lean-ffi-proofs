@@ -212,7 +212,8 @@ theorem happ (E : RuntimeEnv A) : Apply1 iSpecs E 0x80 (box 0) σ₁.g.V rd₁ (
 (`F` at `-2`, unprotected, capturing nothing, its drop exhausting
 nothing), the code's run the empty one, the argument `lean_box(0)` its
 result. -/
-theorem hdom (E : RuntimeEnv A) : ApplyDom A [] Q Q caller iSpecs E (fun _ _ => True) 2 σ₁ 0x80 [box 0] := by
+theorem hdom (E : RuntimeEnv A) {P : Nat → RunState → Prop} (hP : ∀ u, P (box 0) u) :
+    ApplyDom A [] Q Q caller iSpecs E P 2 σ₁ 0x80 [box 0] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
@@ -231,7 +232,7 @@ theorem hdom (E : RuntimeEnv A) : ApplyDom A [] Q Q caller iSpecs E (fun _ _ => 
     · have hb : q ≠ box 0 := fun e => hs (e ▸ box_isScalar 0)
       simp [hs, box_isScalar, Ne.symm hb]
   refine OwnForceSharedWinner.liftsReturn (box 0) (by decide) ha (fun obs out h => ?_)
-    (Nat.le_refl 0) trivial
+    (Nat.le_refl 0) (hP _)
   match out, h with
   | .ok (r, W, rdw), ⟨h0, hg, h1, h2⟩ =>
     have hg' : [] ++ [box 0] = [r] := hg
@@ -258,7 +259,8 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
       u.g.V.heap 0x80 = some F₁ ∧ Discipline Q caller u ∧ u.Laid A caller := by
   obtain ⟨c₂, p₂, u, hrun, huV, hurd, hum, -, hui, -⟩ :=
     ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2
-      σ₁ (happ E).2 (hdom E) disc₁ laid₁ toks₁ (GState.callIdle_nil rfl)
+      σ₁ (happ E).2 (hdom E (P := fun _ _ => True) fun _ => trivial) disc₁ laid₁ toks₁
+      (GState.callIdle_nil rfl)
       (fun q => by
         rw [argRefs_F]
         show argRefs [0x80] q ≤ 0 + argRefs [0x80] q
@@ -285,9 +287,10 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
 
 /-- **The same forcing from the closure's contract, its outcome**
 (`ThunkForceShared.ownRun`): `F`'s application (`happ`, its shared
-release, in its domain), then no marking (a scalar result: `MarkPhase`'s
-other-threads-only alternative, the empty run; `hpub` vacuous), then the
-store; `T` ends `[box 0, 0]`, the call holding what it held, in a
+release, in its domain, the continuation's privacy and `lean_mark_mt`
+domain those of a scalar), then no marking (a scalar result, derived:
+`MarkPhase`'s other-threads-only alternative, the empty run; `hpub`
+vacuous), then the store; `T` ends `[box 0, 0]`, the call holding what it held, in a
 laid-out state of the discipline, and the run is a forcing's winner
 outcome (`Outcome`, its first alternative). -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
@@ -297,9 +300,8 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
       ThunkForceShared.Outcome A [] Q caller iSpecs E 0x40 (box 0) σ u := by
   obtain ⟨c, p, u, h, hm, hT, hd, hl, -, -, hO⟩ :=
     ThunkForceShared.ownRun (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
-      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (happ E) (hdom E) (fun _ => by decide)
-      (fun u₀ _ _ _ _ _ _ _ =>
-        ⟨u₀, .inl ⟨⟨_, _, .done _⟩, .inl (box_isScalar 0)⟩, rfl, fun h => absurd h (by decide)⟩)
+      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (happ E)
+      (hdom E fun _ => ⟨.inl (box_isScalar 0), .inl (box_isScalar 0)⟩) (fun _ => by decide)
   refine ⟨c, p, u, h, hm, hT, hd, hl, hO⟩
 
 end Scalar

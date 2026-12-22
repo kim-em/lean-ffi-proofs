@@ -269,4 +269,94 @@ example : ∃ (c p : Nat → Nat) (u v : RunState),
   rw [hW.1]
   simp [LeanHeap.markRc, huR]
 
+/-! ## The winner's forcing with no marking premise -/
+
+/-- **The application's domain with `ThunkForceShared.ownRun`'s
+continuation**: `hdomP`'s, at the same lifted ends, `R` private there
+(`private_R`) and in `lean_mark_mt`'s domain (`preR`). -/
+theorem hdomR : ApplyDom A [] Q Q caller aSpecs (.anyRoom A)
+    (fun w u => ResultPrivate Q caller w u ∧ (IsScalar w ∨
+      (∃ o, u.g.V.heap w = some o ∧ isUnshared o.1.rc = false) ∨ MarkMtPre w u.g.V))
+    2 σ₁ 0x80 [box 0] := by
+  simp only [ApplyDom]
+  rw [iteF (show ¬ IsScalar 0x80 by decide)]
+  intro hdr fn ar fixed ho
+  rw [σ₁_F] at ho
+  cases ho
+  simp only [show applyCase ([0x100] : List Nat).length 2 [box 0].length = .exact by decide]
+  refine ⟨⟨fun h => absurd h (by decide), fun _ => ⟨fun w hw hq => ?_, fun _ => by decide,
+      fun h => absurd h (no_exhaust (o := F) (by decide) (by decide) _)⟩⟩,
+    fun spec hS V₁ rd₁' hrel' s hRE => ?_⟩
+  · rw [fRefs, List.mem_singleton] at hw; subst hw
+    rcases hq with h | h
+    · exact h.elim
+    · exact absurd h (by decide)
+  obtain ⟨rfl, rfl⟩ := rel_det hrel'
+  obtain rfl := relEntry hRE
+  simp only [aSpecs, ↓reduceIte, Option.some.injEq] at hS
+  subst hS
+  refine CodeLiftsAt.iLiftsAt (fun _ _ _ _ _ => Iff.rfl) (fun _ h => h) ?_
+  intro _ _ _ _ _ _ _ _ _
+  refine ⟨aLegal, fun obs g V₂ rd₂ hx => ?_⟩
+  obtain ⟨-, -, rfl, rfl, rfl, rfl⟩ := hx
+  refine ⟨fun _ => κ_entry, fun K _ => ?_⟩
+  have e : (⟨(aV Vr).publish 0x200 R, aRd rdr, resultRefs 0x200, [], []⟩ : CallState) = aS₃ Vr rdr := by
+    simp only [aS₃, ← aHeld_eq, R_extent]; rfl
+  show ResultPrivate Q caller 0x200 (s₁.resume a₁ (κ.lift K _)) ∧ (IsScalar 0x200 ∨
+    (∃ o, (s₁.resume a₁ (κ.lift K _)).g.V.heap 0x200 = some o ∧ isUnshared o.1.rc = false) ∨
+    MarkMtPre 0x200 (s₁.resume a₁ (κ.lift K _)).g.V)
+  rw [e]
+  exact ⟨private_R K, .inr (.inr preR)⟩
+
+/-- **`ThunkForceShared.ownRun` with an unshared result, no marking
+premise**: the winner's forcing of the shared `T` with `F`'s allocating
+application (`happA`, in `hdomR`), the result `R` fresh and unshared at
+the application's end, the marking derived
+(`ThunkForceShared.MarkPhase.of_result`), and the store. `T` ends forced
+to `R`, the call holding what it held, in the discipline, a winner's
+outcome. -/
+example : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A [] Q caller) c p σ u ∧
+      u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0x200, 0])) ∧
+      Discipline Q caller u ∧ ThunkForceShared.Outcome A [] Q caller aSpecs (.anyRoom A) 0x40 0x200 σ u := by
+  obtain ⟨c, p, u, h, hm, hT, hd, -, -, -, hO⟩ :=
+    ThunkForceShared.ownRun (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
+      (by decide) rfl (by decide) (by decide) hw₁ hz₁ happA hdomR (fun h => absurd h (by decide))
+  exact ⟨c, p, u, h, hm, hT, hd, hO⟩
+
+/-- **The derived marking of `R` is the call's own**: at `F`'s application
+end `u` (`ApplyAux.nestRun` with `hdomR`'s continuation), the marking
+`ThunkForceShared.MarkPhase.of_result` gives is not `MarkPhase`'s first
+case (which asks `R` scalar or shared at `u`), and `R` is shared at its
+end, as the store's publication asks of what `R` reaches. -/
+example : ∃ (c p : Nat → Nat) (u v : RunState),
+    GRun (OwnStepM A [] Q Q caller) (OtherStep A [] Q caller) c p σ₁ u ∧ u.g.V = V₂ ∧
+      ThunkForceShared.MarkPhase A [] Q caller 0x200 u v ∧
+      ¬ ((∃ c p, GRun (fun _ _ _ _ => False) (OtherStep A [] Q caller) c p u v) ∧
+        (IsScalar 0x200 ∨ ∃ o, u.g.V.heap 0x200 = some o ∧ isUnshared o.1.rc = false)) ∧
+      ∃ o, v.g.V.heap 0x200 = some o ∧ isUnshared o.1.rc = false := by
+  obtain ⟨c, p, u, hrun, huV, -, hum, -, hui, hP⟩ :=
+    ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2
+      σ₁ happA.2 hdomR disc₁ laid₁ toks₁ (GState.callIdle_nil rfl)
+      (fun q => by
+        rw [argRefs_F]
+        show argRefs [0x80] q ≤ 0 + argRefs [0x80] q
+        omega)
+  have hr := hrun.of_above
+  have hd := (hr.callMut disc₁ (fun _ h => h) (fun _ h h' => absurd h h')).1
+  have hl := hr.laidMut disc₁ (fun _ h => h) (fun _ h h' => absurd h h') laid₁
+  have huR : u.g.V.heap 0x200 = some R := by rw [huV]; exact V₂_R
+  have hm : 0 < u.mine 0x200 := by
+    have := hum 0x200
+    rw [argRefs_F] at this
+    change u.mine 0x200 + argRefs [0x80] 0x200 = (0 + argRefs [0x80] 0x200) + resultRefs 0x200 0x200 at this
+    simp [resultRefs, IsScalar, argRefs] at this; omega
+  obtain ⟨v, hph, -, hpub⟩ :=
+    ThunkForceShared.MarkPhase.of_result (Ψ := []) hd hl hui (fun _ => hm) hP.1 hP.2
+  refine ⟨c, p, u, v, hr, huV, hph, fun ⟨_, h⟩ => ?_, ?_⟩
+  · rcases h with h | ⟨o, ho, h⟩
+    · exact absurd h (by decide)
+    · rw [huR] at ho; cases ho; exact absurd h (by decide)
+  · exact hpub (by decide) _ (.root rfl)
+
 end LeanObjectModelTests.MarkPrivate
