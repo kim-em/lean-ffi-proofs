@@ -310,7 +310,9 @@ theorem OtherStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
     have := h.notPending q
     have := RunState.resume_sum hf σ a t q
     show c q + (σ.resume a t).mine q + hf q + t'.g.markHeld q + t'.g.pendHeld q +
-      t.g.L.count (.incPending q) ≤ t.g.held q + min (p q) (t'.g.winHeld q - t.g.winHeld q)
+      t.g.L.count (.incPending q) ≤ t.g.held q +
+        min (p q + (t.g.L.count (.incPending q) - t'.g.L.count (.incPending q)))
+          (t'.g.winHeld q - t.g.winHeld q)
     omega
   mine_eq := by simp only [RunState.resume, h.mine_eq]
   access x hx := by

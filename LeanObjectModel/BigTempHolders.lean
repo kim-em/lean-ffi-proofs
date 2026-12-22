@@ -182,6 +182,28 @@ theorem EnvStepP.newPos {P : Nat → Prop} {c p : Nat → Nat} {s s' : GState} (
       rw [hL] at hx
       exact .inl ((hperm.mem_iff).2 (List.mem_append_left _ hx))
     | getOpen _ _ _ _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
+    | @getCheck _ _ _ w _ o₁ _ _ _ ho₁ _ _ hneg _ _ _ hL =>
+      intro x hx hxq _
+      rw [hL] at hx
+      rcases List.mem_append.mp hx with hx | hx
+      · exact .inl hx
+      · -- a check of a count at 1 is none: it is multi-threaded
+        rw [List.mem_singleton] at hx; subst hx
+        simp only [InFlight.target] at hxq; subst hxq
+        rw [ho] at ho₁; cases ho₁; omega
+    | getCommit _ _ _ _ _ _ _ _ _ hperm hL =>
+      intro x hx _ _
+      rw [hL] at hx
+      exact .inl ((hperm.mem_iff).2 (List.mem_append_left _ hx))
+    | @getSkip _ _ _ w _ o₁ _ _ _ ho₁ hneg _ _ _ _ hL =>
+      intro x hx hxq _
+      rw [hL] at hx
+      rcases List.mem_append.mp hx with hx | hx
+      · exact .inl hx
+      · -- a skip of a count at 1 is none: it is multi-threaded
+        rw [List.mem_singleton] at hx; subst hx
+        simp only [InFlight.target] at hxq; subst hxq
+        rw [ho] at ho₁; cases ho₁; omega
     | getClose _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
     | relCheck _ _ _ _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
     | relCommit _ _ _ _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx

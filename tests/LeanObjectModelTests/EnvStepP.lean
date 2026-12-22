@@ -231,7 +231,9 @@ structure OtherStepOld (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf
   so the newly parked word references (`GState.winHeld`'s increase, at most
   the step's produced ones) are credited. -/
   notPending : ∀ q, c q + s.mine q + hf q + s'.g.markHeld q + s'.g.pendHeld q +
-    s.g.L.count (.incPending q) ≤ s.g.held q + min (p q) (s'.g.winHeld q - s.g.winHeld q)
+    s.g.L.count (.incPending q) ≤
+      s.g.held q + min (p q + (s.g.L.count (.incPending q) - s'.g.L.count (.incPending q)))
+        (s'.g.winHeld q - s.g.winHeld q)
   /-- The call's references are unchanged. -/
   mine_eq : s'.mine = s.mine
   /-- Each object it changes (`GState.Changed`: its heap entry or a byte of its storage),
@@ -737,7 +739,7 @@ theorem otherDP : OtherStepP A₀ [] Q₂ P₂ hf (fun _ => 0)
 /-- After the opening, a state of the discipline at `P₂`, the window open on `g`. -/
 theorem discDP' : DisciplineP Q₂ P₂ hf τD := (otherDP.discipline discDP).2.1
 
-example : PendingOp.refGet 0x100 0x40 false (.parked 0x100) ∈ τD.g.pend ∧ Q₂ 0x100 ∧ P₂ 0x100 :=
+example : PendingOp.refGet 0x100 0x40 .open (.parked 0x100) ∈ τD.g.pend ∧ Q₂ 0x100 ∧ P₂ 0x100 :=
   ⟨List.mem_singleton_self _, .inl rfl, rfl⟩
 
 /-- The box stays retained through the window, read with its saved word. -/
@@ -746,7 +748,7 @@ example : StableReach hf τD.g 0x40 :=
 
 /-- At `P = ⊥` no discipline protects `g` with the window open. -/
 theorem not_disc : ¬ Discipline Q₂ hf τD := fun hd =>
-  hd.winNotQ 0x100 0x40 false (.parked 0x100) (List.mem_singleton_self _) (.inl rfl)
+  hd.winNotQ 0x100 0x40 .open (.parked 0x100) (List.mem_singleton_self _) (.inl rfl)
 
 end NonVacuousWindow
 
