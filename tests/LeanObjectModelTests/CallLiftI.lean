@@ -240,13 +240,71 @@ example {E : RuntimeEnv A} (hE : E.Fresh 0x40 8) : ∃ (rd : ByteReader) (c p : 
   have ht : (a₀ rd).g.TokensOK :=
     ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun _ h => nomatch h⟩
   have hI := (irun hE rd).iLifts (Ψ := []) (fun _ h => h) ha (discipline rd) hV.laid.laidOff ht
-    (GState.callIdle_nil rfl) (fun _ _ _ => liftAt_none (discipline rd) ha argRefs_nil V_none)
-    (fun _ h => nomatch h) (restarts rd)
+    (fun _ => GState.callIdle_nil rfl) (fun _ _ _ => liftAt_none (discipline rd) ha argRefs_nil V_none)
+    (fun _ _ h => nomatch h) (restarts rd)
   obtain ⟨c, p, τ, hr, hτ, hF⟩ := ILifts.run (fun _ h => h) (fun _ h => h.elim) (irun hE rd)
     hI (envSteps rd) ha (discipline rd) hV.laid.laidOff ht
   exact ⟨rd, c, p, τ, hr, hτ, hF⟩
 
 end RawBeside
+
+/-! ### A run of other threads' changes alone: no lift condition asked
+
+The generic lift asks `LiftAt` only where an operation of the call's
+follows, and idleness and packability only of a run with one. Here the
+call's globals are every address (`G := fun _ => True`) and it holds
+nothing, so `LiftAt` fails at the run's start and at its end (no root
+for address `0`); the run of the other thread's allocation alone still
+lifts, to a state at the call's last state. -/
+
+namespace EnvOnly
+
+open LeanObjectModelTests.RelySteps.AllocLifecycle (V V₁ a₀ a₁ alloc discipline wf)
+open RawBeside (V_none)
+
+/-- No state at a call state in an empty heap meets the lift's
+conditions when every address is a global and none is held. -/
+theorem not_liftAt {Q : Nat → Prop} {σ : RunState} {s : CallState} (hH : ∀ a, s.view.heap a = none) :
+    ¬ LiftAt Q (fun _ => 0) (fun _ => True) σ s := fun h => by
+  rcases h.roots 0 trivial with h | ⟨⟨_, ho, _⟩, _⟩
+  · exact Nat.lt_irrefl 0 h
+  · rw [hH] at ho; cases ho
+
+/-- The other thread's allocation of `(0x40, 8)`, an other threads' step. -/
+theorem otherStep (rd : ByteReader) :
+    OtherStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (a₀ rd) (a₁ rd) :=
+  (alloc rd).otherStep (discipline rd).inv (GState.not_byteChanged rfl)
+    (RunState.consumed_of_nil rfl fun _ => Nat.zero_le _)
+    (RunState.pending_of_nil rfl (fun _ => Nat.zero_le _) rfl fun _ => rfl) rfl rfl rfl
+    (fun _ hb => by rcases hb with h | h <;> cases h) rfl
+    (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
+    (.of_nil rfl fun _ _ => by simp [a₀]) rfl (GState.PendKept.of_nil rfl)
+
+/-- **An env-only run lifts with `LiftAt` false at both ends**: the
+generic lift (`IRun.iLifts`) asks no lift condition, idleness or
+packability of it, and with the other thread's step (`otherStep`) it
+runs (`ILifts.run`). -/
+example {E : RuntimeEnv A} : ∃ (rd : ByteReader) (c p : Nat → Nat) (τ : RunState),
+    ¬ LiftAt (fun _ => False) (fun _ => 0) (fun _ => True) (a₀ rd) (CallState.entry [] V rd) ∧
+    GRun (OwnStepM A [] (fun _ => False) (fun _ => False) (fun _ => 0))
+      (OtherStep A [] (fun _ => False) (fun _ => 0)) c p (a₀ rd) τ ∧
+    τ.At ((CallState.entry [] V rd).withView V₁ rd) ∧
+    ¬ LiftAt (fun _ => False) (fun _ => 0) (fun _ => True) τ ((CallState.entry [] V rd).withView V₁ rd) := by
+  obtain ⟨rd, hV⟩ := wf
+  have ha := RunState.at_entry (κ := a₀ rd) (xs := []) (funext fun q => (LeanObjectModel.argRefs_nil q).symm)
+    fun _ h => h
+  have ht : (a₀ rd).g.TokensOK :=
+    ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun _ h => nomatch h⟩
+  have hrun : IRun E (fun _ => True) (CallState.entry [] V rd) [.env V₁ rd]
+      ((CallState.entry [] V rd).withView V₁ rd) := .env (.nil _)
+  have hI := hrun.iLifts (Ψ := []) (Q₀ := fun _ => False) (Fin := fun _ _ => True) (fun _ h => h) ha
+    (discipline rd) hV.laid.laidOff ht (fun ⟨_, h⟩ => by simp at h) (fun _ _ h => nomatch h)
+    (fun ⟨_, h⟩ => by simp at h) (fun _ _ _ _ _ _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), trivial⟩)
+  obtain ⟨c, p, τ, hr, hτ, -⟩ := ILifts.run (fun _ h => h) (fun _ h => h.elim) hrun hI
+    ⟨_, _, a₁ rd, otherStep rd, rfl, rfl, fun _ _ _ => trivial⟩ ha (discipline rd) hV.laid.laidOff ht
+  exact ⟨rd, c, p, τ, not_liftAt V_none, hr, hτ, not_liftAt fun a => by show V₁.heap a = none; exact V_none a⟩
+
+end EnvOnly
 
 /-! ## A code whose contract is another thread's release -/
 

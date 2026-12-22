@@ -1745,12 +1745,15 @@ and its exit are on main.
     front of the call's raw block leaves them; `OtherStep.tok_mem`).
     The generic lift (A3d-2b, `IRun.iLifts`) derives `ILifts` for any
     run among other threads' changes from the lift's conditions at its
-    first state (`LiftAt`, `LiftEntry`'s at any state at the call's)
+    first state when it starts with an operation (`LiftAt`,
+    `LiftEntry`'s at any state at the call's; and, when the run has an
+    operation, the call's marking idle and its raw blocks packable)
     and what `IRestarts` asks after each other threads' change and at
     the end (`LiftAt` only where an operation of the call's follows:
     after the last change, another thread's release may leave an
-    object the call reads unkept, which no operation then needs): each operation's domain derived (`LiftStepOK.of_entry`)
-    from the conditions carried along the call's operations, and after
+    object the call reads unkept, which no operation then needs):
+    each operation's domain derived (`LiftStepOK.of_entry`) from the
+    conditions carried along the call's operations, and after
     an other threads' change restarted at the state their step leaves,
     with no skip, the ledger rebased there (`CallGlobal.of_at`, its
     global invariant from the discipline, the layout and the tokens;
@@ -1762,7 +1765,9 @@ and its exit are on main.
     the call freeing its own (also from the generic lift, the free
     after the other thread's allocation, which changed the global raw
     list, its domain derived at the restart, `restarts`,
-    `liftAt_none`); `relSpecI`, sequentially a no-op and
+    `liftAt_none`; and a run of another thread's allocation alone,
+    every address a global of the call's, lifted by the generic lift
+    with `LiftAt` false at both its ends, `EnvOnly`); `relSpecI`, sequentially a no-op and
     among other threads also the release observed as the other threads'
     event, legal among other threads, its contract among other threads
     met at every entry `apply_oversat` builds from the fixture state
