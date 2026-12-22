@@ -139,12 +139,14 @@ on `a` named** (trusted, docs/TRUST.md): a run of the call's own steps
 the steps that are the call's temporary references to `a` are labelled
 and logged, each with the count it found:
 - `inc`: the call's `lean_inc` of `a` (it consumes nothing and produces
-  one reference to `a`), its ledger the one before followed by what the
-  increment records at the count it found (`tempEntry`, `Prim.incRefN`'s
-  with `n = 1`);
+  one reference to `a`), the count of `a` moved to `incRefN rc 1` and
+  nothing else of the heap changed, its ledger the one before followed
+  by what the increment records at the count `rc` it found (`tempEntry`,
+  `Prim.incRefN`'s with `n = 1`);
 - `dec`: the call's `lean_dec` of `a` (it consumes one reference to `a`
-  and produces nothing), its ledger followed by what the drop records
-  (`tempEntry`, `Prim.decRefLive`'s);
+  and produces nothing), a drop that frees nothing: the count moved to
+  `decRef rc`, nothing else of the heap changed, its ledger followed by
+  what the drop records (`tempEntry`, `Prim.decRefLive`'s);
 - `own`: any other step of the call that consumes no reference to `a`
   (the contract's own steps: a big-number primitive borrows its
   arguments, and a shared result's `lean_inc` produces one);
@@ -152,17 +154,23 @@ and logged, each with the count it found:
 The labels are the attribution `BigTempLive` assumes; here they are part
 of the run, and `TempRun.bigTempLive` derives the window assumption from
 them. That the runtime's run of a big-number call is such a run, its
-temporaries the steps labelled, is the trusted part. -/
+temporaries the steps labelled, is the trusted part. An `OwnStep` changes
+no single-threaded object the caller protects, so for a protected `a`
+this models a multi-threaded (or persistent) argument; a protected
+single-threaded one, whose temporaries write its count, is outside it
+(the state-level `BigTempLive` admits any count). -/
 inductive TempRun (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (a : Nat) (s₀ : RunState) :
     List (Bool × Int) → RunState → Prop
   | done : TempRun A Q hf a s₀ [] s₀
   | inc {log : List (Bool × Int)} {s s' : RunState} {c p : Nat → Nat} {o : Obj} :
       TempRun A Q hf a s₀ log s → OwnStep A Q hf c p s s' → (∀ q, c q = 0) → (∀ q, p q = single a q) →
-      s.g.V.heap a = some o → s'.g.L = s.g.L ++ tempEntry a o.1.rc true →
+      s.g.V.heap a = some o → s'.g.V.heap = s.g.V.heap.setRc a (incRefN o.1.rc 1) →
+      s'.g.L = s.g.L ++ tempEntry a o.1.rc true →
       TempRun A Q hf a s₀ (log ++ [(true, o.1.rc)]) s'
   | dec {log : List (Bool × Int)} {s s' : RunState} {c p : Nat → Nat} {o : Obj} :
       TempRun A Q hf a s₀ log s → OwnStep A Q hf c p s s' → (∀ q, c q = single a q) → (∀ q, p q = 0) →
-      s.g.V.heap a = some o → s'.g.L = s.g.L ++ tempEntry a o.1.rc false →
+      s.g.V.heap a = some o → (∃ rc', decRef o.1.rc = some rc' ∧ s'.g.V.heap = s.g.V.heap.setRc a rc') →
+      s'.g.L = s.g.L ++ tempEntry a o.1.rc false →
       TempRun A Q hf a s₀ (log ++ [(false, o.1.rc)]) s'
   | own {log : List (Bool × Int)} {s s' : RunState} {c p : Nat → Nat} :
       TempRun A Q hf a s₀ log s → OwnStep A Q hf c p s s' → c a = 0 → TempRun A Q hf a s₀ log s'
@@ -617,7 +625,9 @@ theorem BigTempLive.project {a : Nat} {win : List (RunState × List (Bool × Int
 /-- **At the call's boundary the temporaries leave a signed residue.**
 The state's ledger is `L₀ ++ T`, and `T`'s completed pairs erased leave
 `R`: the `skippedInc` entries beyond the `skippedDrop` ones, or the
-`skippedDrop` entries beyond the `skippedInc` ones. Nothing held is
+`skippedDrop` entries beyond the `skippedInc` ones (the sign is not fixed
+here: that no skipped increment's drop wrote needs the counts' history,
+which the window does not record). Nothing held is
 erased, so this holds at every state of the window; at the call's
 boundary, every temporary closed (`tempExcess = 0`: as many drops as
 increments), it erases all that cancels. The invariant
@@ -668,8 +678,10 @@ theorem BigTempLive.boundary {a : Nat} {win : List (RunState × List (Bool × In
       · rw [count_skipsOn_other (skipsOn_replicate _ _) h1 h2, count_skipsOn_other hT h1 h2]
 
 /-- **A frozen window is a window at any count**: `BigTempQuiet` gives
-`BigTempLive`, each temporary step logged at the state's count, which is
-frozen (`tempLogSkips_frozen`). -/
+`BigTempLive` with a skip-equivalent log, each temporary step logged at
+the state's own count, which is frozen (`tempLogSkips_frozen`): the
+entries are the same at every frozen count, so this is not a history of
+the counts the checks read. -/
 theorem BigTempQuiet.toLive {a : Nat} {win : List (RunState × List Bool)}
     {stored : RunState × List Bool → List Nat} (hq : BigTempQuiet a win stored) :
     BigTempLive a (win.map fun p => (p.1, p.2.map fun b => (b, ((p.1.g.V.heap a).map (·.1.rc)).getD 0)))
@@ -740,7 +752,7 @@ theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a :
       (s₀.mine a : Int) + tempExcess (log.map Prod.fst) ≤ s.mine a := by
   induction h with
   | done => exact ⟨hd, by simp [tempLogSkips], by simp [tempExcess]⟩
-  | @inc log s s' c p o _ hs hc hp _ hL ih =>
+  | @inc log s s' c p o _ hs hc hp _ _ hL ih =>
     obtain ⟨hd', hT, hm⟩ := ih
     have hF := hs.facts hd'.inv
     refine ⟨(hs.discipline hd').2.1, fun y => ?_, ?_⟩
@@ -749,7 +761,7 @@ theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a :
     · rw [hF.mine]; simp only [hc, hp, single_self, List.map_append, List.map_cons, List.map_nil,
         tempExcess_append]
       simp [tempExcess] at hm ⊢; omega
-  | @dec log s s' c p o _ hs hc hp _ hL ih =>
+  | @dec log s s' c p o _ hs hc hp _ _ hL ih =>
     obtain ⟨hd', hT, hm⟩ := ih
     have hF := hs.facts hd'.inv
     have h1 := hF.consumed a
@@ -799,8 +811,9 @@ theorem TempRun.bigTempLive {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → N
   show _ ≤ p.1.mine a + 0
   omega
 
-/-- **At the end of a labelled run** (at the call's boundary, its
-temporaries all closed), the state's ledger is `L₀ ++ T` and the invariant holds with `T` exactly
+/-- **At the end of a labelled run**, any prefix of the call's (nothing
+held is erased; at the call's boundary, its temporaries all closed,
+`tempExcess = 0`, it erases all that cancels), the state's ledger is `L₀ ++ T` and the invariant holds with `T` exactly
 when with its residue (`BigTempLive.boundary`). -/
 theorem TempRun.boundary {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a : Nat}
     {s₀ s : RunState} {log : List (Bool × Int)} (h : TempRun A Q hf a s₀ log s)

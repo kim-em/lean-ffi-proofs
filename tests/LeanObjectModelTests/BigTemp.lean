@@ -646,7 +646,7 @@ theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
     decide
   have e : [(true, (box (-2)).1.rc)] = ([] : List (Bool × Int)) ++ [(true, (box (-2)).1.rc)] := rfl
   rw [e]
-  exact .inc h₂ (ownStep hV) (fun _ => rfl) (fun _ => rfl) rfl
+  exact .inc h₂ (ownStep hV) (fun _ => rfl) (fun _ => rfl) rfl rfl
     (by show L₃ = [.stale 0x400 0x40] ++ _; rw [tempEntry_inc]; rfl)
 
 /-- The window of the labelled run's end, the box live at `-3` with the

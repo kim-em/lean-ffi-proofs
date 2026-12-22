@@ -42,8 +42,8 @@ theorem TempRun.append {s₀ s₁ s₂ : RunState} {l l' : List (Bool × Int)}
     TempRun A Q hf a s₀ (l ++ l') s₂ := by
   induction h₂ with
   | done => simpa using h₁
-  | inc _ hs hc hp ho hL ih => rw [← List.append_assoc]; exact .inc ih hs hc hp ho hL
-  | dec _ hs hc hp ho hL ih => rw [← List.append_assoc]; exact .dec ih hs hc hp ho hL
+  | inc _ hs hc hp ho hH hL ih => rw [← List.append_assoc]; exact .inc ih hs hc hp ho hH hL
+  | dec _ hs hc hp ho hH hL ih => rw [← List.append_assoc]; exact .dec ih hs hc hp ho hH hL
   | own _ hs hc ih => exact .own ih hs hc
   | env _ hs ih => exact .env ih hs
 
@@ -105,7 +105,10 @@ the ledger is `L₀ ++ T`, `L₀` holding the contract's entries (the
 result's increment's skips) and the other threads', and the invariant
 holds exactly when with `T`'s residue `R` in its place: the skipped drops
 beyond the skipped increments (the increments leaked to the sticky-drop
-band) or the reverse (`TempRun.boundary`). -/
+band) or the reverse (`TempRun.boundary`). It is a ledger statement:
+`s₂` is any later state of the labelled run (a prefix of the call's when
+temporaries are still open), and the suffix's own steps may act on the
+result as on anything but `a`. -/
 theorem BigResult.tempBoundary {E : RuntimeEnv A} {small : Prop} [Decidable small] {w : Nat}
     {bytes : List UInt8} {share : List Nat} {s₀ s : RunState} {l₁ : List (Bool × Int)} {r : Nat}
     {V' : AllocView} {rd' : ByteReader} (hd : Discipline Q hf s₀) (hQ : Q a)
