@@ -63,7 +63,7 @@ theorem EnvStep.mono {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
   | walk h => exact .walk (h.mono hQ)
   | update h => exact .update (h.mono hQ)
   | cleanup => apply EnvStep.cleanup <;> assumption
-  | pending h => exact .pending h
+  | pending h hq => exact .pending h fun x w b l hc hx => hq x w b l hc (hQ x hx)
 
 /-- **Another thread's step for the protected objects `Q'` is one for
 fewer, `Q`.** -/
@@ -304,7 +304,8 @@ and `t` is shared there, `isUnshared_markMtRc`). -/
 theorem ThunkForceShared.ShareWalk.protect {Q : Nat → Prop} {hf : Nat → Nat} {t : Nat}
     {κ v₁ : RunState} (h : ThunkForceShared.ShareWalk A Ψ Q hf t κ v₁) (hd : Discipline Q hf κ)
     (hl : κ.Laid A hf) (htk : κ.g.TokensOK) (hQt : Q t) (hft : 1 ≤ hf t) {hdr : ObjHdr}
-    {b : ObjBody} (ht : κ.g.V.heap t = some (hdr, b)) (hu : isUnshared hdr.rc = true) :
+    {b : ObjBody} (ht : κ.g.V.heap t = some (hdr, b)) (hu : isUnshared hdr.rc = true)
+    (hbr : ∀ size, b ≠ .sealed .ref size [0] := by intro _ h; cases h) :
     (∃ hdr₂, v₁.g.V.heap t = some (hdr₂, b) ∧ isUnshared hdr₂.rc = false) ∧
       Discipline Q hf v₁ ∧ v₁.Laid A hf ∧ v₁.g.TokensOK ∧ v₁.g.CallIdle := by
   obtain ⟨_, _, _, _, _, _, _, _, u₁, s₀, s₁, hpre, hi₁, hst, hb₀, hrun, hfin, hi₂, rec, hrec,
@@ -338,7 +339,7 @@ theorem ThunkForceShared.ShareWalk.protect {Q : Nat → Prop} {hf : Nat → Nat}
     rw [hRet.2.1 t htM]; simp [LeanHeap.markRc, htM, ht₁]
   have hsh : isUnshared (markMtRc hdr₁.rc) = false := isUnshared_markMtRc hu₁
   have hP := hdv.protect hft hi₂
-    (fun o ho => by rw [htv] at ho; cases ho; exact hsh)
+    (fun o ho => by rw [htv] at ho; cases ho; exact hsh) (hdv.pendWF.noWindow_of_body htv hbr)
   refine ⟨⟨_, htv, hsh⟩, hP.mono fun a ha => ?_, hwalk.laid hd₁' hl₁, hwalk.tokens hd₁' hl₁ htk₁, hi₂⟩
   by_cases e : a = t
   · exact .inr e
@@ -475,7 +476,7 @@ theorem ThunkForceShared.mixedRunAt {Q : Nat → Prop} {hf : Nat → Nat} (σ : 
     (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
     (hpos : isUnshared hdr.rc = true)
     (hkeep : ∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach σ.g.V.heap σ.g.L (fun _ => True) (· = c) a)
+      ¬ OwnedReach σ.g.logHeap σ.g.L (fun _ => True) (· = c) a)
     (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0) {v₁ : RunState}
     (hsw : ThunkForceShared.ShareWalk A Ψ Q hf t (σ.thunkClaim t hdr size c rd₁) v₁)
     {c₂ p₂ : Nat → Nat} {u₀ : RunState} (hrun : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c₂ p₂ v₁ u₀)
@@ -559,7 +560,7 @@ theorem ThunkForceShared.mixedRunApply {Q : Nat → Prop} {hf : Nat → Nat} {S 
     (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
     (hpos : isUnshared hdr.rc = true)
     (hkeep : ∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach σ.g.V.heap σ.g.L (fun _ => True) (· = c) a)
+      ¬ OwnedReach σ.g.logHeap σ.g.L (fun _ => True) (· = c) a)
     (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0) {v₁ : RunState}
     (hsw : ThunkForceShared.ShareWalk A Ψ Q hf t (σ.thunkClaim t hdr size c rd₁) v₁)
     (hmv₁ : ∀ q, v₁.mine q = σ.mine q + argRefs [c] q)

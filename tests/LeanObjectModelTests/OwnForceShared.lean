@@ -165,7 +165,7 @@ theorem step₁ : OtherStep A [] Q hf c₁ p₁ s₀ s₁ := by
         fun _ _ hy _ => absurd hy (by rw [c₁_eq]; exact Nat.lt_irrefl 0)⟩)) rfl
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
       (fun _ y hy => absurd hy (by rw [c₁_eq]; exact Nat.lt_irrefl 0)) (fun _ _ => rfl)
-      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl rfl,
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl rfl (fun _ _ h => by cases h),
     fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
@@ -241,7 +241,7 @@ theorem step₂ : OtherStep A [] Q hf c₂ p₂ s₁ s₂ := by
         fun _ _ hy _ => absurd hy (by rw [c₂_eq]; exact Nat.lt_irrefl 0)⟩)) rfl
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
       (fun _ y hy => absurd hy (by rw [c₂_eq]; exact Nat.lt_irrefl 0)) (fun _ _ => rfl)
-      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl rfl,
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl rfl (fun _ _ h => by cases h),
     fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
@@ -300,6 +300,7 @@ example (S : CodeSpecs) (E : RuntimeEnv A) : s₂.mine = s₁.mine ∧ Disciplin
 `M`, through `P`'s field; not the closure, which hangs from `T`'s
 closure slot alone. -/
 theorem stable_only {x : Nat} (h : StableReach hf s₀.g x) : x = 0x40 ∨ x = 0x200 ∨ x = 0x300 := by
+  replace h := h.phys_of_nil rfl
   induction h with
   | @root r hr =>
     rw [hf_eq] at hr

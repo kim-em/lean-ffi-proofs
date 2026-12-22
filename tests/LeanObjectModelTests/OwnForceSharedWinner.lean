@@ -130,13 +130,13 @@ theorem otherIncShared {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     simp only [List.count_append, List.count_replicate]
     simp
   · -- a lender's object keeps its body and its `stale` entries; only `a`'s count moves
-    refine ⟨?_, fun h => PendingOp.OK.nodes_notD (hd.pendWF.lender op hop) hy h, fun z => ?_⟩
+    refine ⟨?_, fun h => PendingOp.OK.keptAt_notD (hd.pendWF.lender op hop) hy h, fun z => ?_⟩
     · by_cases e : y = a
       · subst e; rw [ho] at hoy; cases hoy
         refine ⟨({ o.1 with rc := incRefN o.1.rc 1 }, o.2), by rw [hV']; simp [LeanHeap.setRc, ho], rfl,
-          fun h => ?_⟩
+          fun h => ?_, fun _ h => Classical.byContradiction fun hn => incRefN_ne_zero 1 hr hn h⟩
         simp only [h]; decide
-      · exact ⟨oy, by rw [hheap y e]; exact hoy, rfl, id⟩
+      · exact ⟨oy, by rw [hheap y e]; exact hoy, rfl, id, fun _ => id⟩
     · simp only [List.count_append, List.count_replicate]
       simp
 

@@ -527,7 +527,7 @@ the entry (it exhausts nothing, and is no retain, write or free: those
 would hold more than it, or a count of 1 it is not at); `P` is asked at
 the drop's end. -/
 theorem dLiftsSeq {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState} {P : Nat → RunState → Prop}
-    (rd₀ : ByteReader) (hL : κ.g.L = [])
+    (rd₀ : ByteReader) (hL : κ.g.L = []) (hnw : ∀ y, κ.g.getWin y = none)
     (hP : ∀ V₂ rd₂ t, DecRef 0x200 sInc rd₀ (.ok (V₂, rd₂)) → t.g.V = V₂ → t.g.rd = rd₂ →
       P (box 0) t) :
     CodeLiftsAt A Q Q hf E κ dSpec ([0x200] ++ [box 0, 0x300].take 1) sInc rd₀ P := by
@@ -550,7 +550,7 @@ theorem dLiftsSeq {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState} {P : Nat
       fun a o b hao hb e => by subst e; rw [sInc_K] at hao; cases hao; cases hb
   have hent : LiftEntry A Q hf dSpec.globals κ ([0x200] ++ [box 0, 0x300].take 1) := by
     refine ⟨by rw [hL]; exact CallReads.nil,
-      fun c hc o ho _ => ?_, fun g hg => hg.elim, fun c hc hq o ho => ?_, fun c o ho => ?_⟩
+      fun c hc o ho _ => ?_, fun g hg => hg.elim, fun c hc hq o ho => ?_, fun c o ho => ?_, hnw⟩
     · rw [hV] at hc ho ⊢
       obtain rfl := hr c hc
       rw [sInc_K] at ho; cases ho
@@ -571,11 +571,11 @@ theorem dLiftsSeq {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState} {P : Nat
 
 /-- `dLiftsSeq` as the contract among other threads. -/
 theorem dLifts {Ψ : RetPolicy} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState} {P : Nat → RunState → Prop}
-    (rd₀ : ByteReader) (hL : κ.g.L = [])
+    (rd₀ : ByteReader) (hL : κ.g.L = []) (hnw : ∀ y, κ.g.getWin y = none)
     (hP : ∀ V₂ rd₂ t, DecRef 0x200 sInc rd₀ (.ok (V₂, rd₂)) → t.g.V = V₂ → t.g.rd = rd₂ →
       P (box 0) t) :
     ILiftsAt A Ψ Q Q hf E κ dSpec ([0x200] ++ [box 0, 0x300].take 1) sInc rd₀ P :=
-  (dLiftsSeq rd₀ hL hP).iLiftsAt (fun _ _ _ _ _ => Iff.rfl) fun _ h => h
+  (dLiftsSeq rd₀ hL hnw hP).iLiftsAt (fun _ _ _ _ _ => Iff.rfl) fun _ h => h
 
 
 /-- The views and bytes after `sC`'s drop and after `B`'s. -/
@@ -658,7 +658,10 @@ theorem sDom (E : RuntimeEnv A) : ApplyDom A [] Q Q caller dSpecs E (fun _ _ => 
     rw [show s.g.V.heap 0x100 = some sC from rfl] at ho
     cases ho
     exact (by decide : (s.g.L ++ if sC.1.rc = 1 then [] else incEachList s.g.V.heap sC.2.refs) = [])
-  refine dLifts rd₀ hL fun V₂ rd₂ t hdecK htV htrd => ?_
+  have hnw : ∀ y, (s₁.callee (argRefs ([0x200] ++ [box 0, 0x300].take 1))).g.getWin y = none := by
+    obtain ⟨-, K, raw', mt, hsk, -, rfl⟩ := hoe
+    exact fun _ => rfl
+  refine dLifts rd₀ hL hnw fun V₂ rd₂ t hdecK htV htrd => ?_
   have hf₂ : V₂.heap 0x100 = some sC := by
     rw [dec_keep hdecK sInc_K (by decide) (by decide)]; exact sInc_f
   -- the drop of `sC` after the call exhausts nothing
@@ -1333,6 +1336,7 @@ theorem kdisc : Discipline kQ khf ks where
   pendWF := kpendWF
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
+  winNotQ _ _ _ _ h := by simp [ks, kpend] at h
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by
@@ -2156,7 +2160,7 @@ theorem yLiftsSeq {E : RuntimeEnv A} {hf : Nat → Nat} {V₁ : AllocView} {rd�
     fun c hc => hc.lift (P := (· = 0x40)) (fun q hq => hq.elim (ha q) fun h => h.elim)
       fun a o b hao hb e => by subst e; rw [yV₁_X] at hao; cases hao; cases hb
   refine ⟨by simp only [RunState.callee, hL]; exact CallReads.nil, fun c hc o ho _ => ?_, fun g hg => hg.elim, fun c _ hq => hq.elim,
-    fun c o ho => ?_⟩
+    fun c o ho => ?_, fun _ => by obtain ⟨-, -, K, hK, rfl⟩ := hRE; rfl⟩
   · simp only [RunState.callee] at hV hc ho ⊢
     rw [hV] at hc ho ⊢
     obtain rfl := hr c hc

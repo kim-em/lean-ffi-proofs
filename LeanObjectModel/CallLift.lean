@@ -217,7 +217,7 @@ def LiftStepOK (Q : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop) (σ : Ru
     (o' ≠ o ∨ t.bytes ≠ s.bytes) →
     ¬ Q a ∧ StaleOnly σ.g.L a ∧
     (∀ u, 0 < o.2.refs.count u → o'.2.refs.count u = 0 → ∀ b ob, Q b → s.view.heap b = some ob →
-      ob.1.rc < 0 → ¬ OwnedReach s.view.heap σ.g.L (fun _ => True) (· = u) b)) ∧
+      ob.1.rc < 0 → ¬ OwnedReach σ.g.logHeap σ.g.L (fun _ => True) (· = u) b)) ∧
   (∀ a o, 0 < s.held a → s.view.heap a = some o → o.1.rc = 1 →
     FreeObject a s.view s.bytes (.ok (t.view, t.bytes)) →
     t.held = (fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q) →
@@ -669,7 +669,7 @@ theorem CallStep.liftWriteOp {a : Nat} {o o' : Obj} {rd' : ByteReader} (hidle : 
     (hd : Discipline Q hf (κ.liftIn K s R Rv)) (hQa : ¬ Q a) (hso : StaleOnly (κ.liftIn K s R Rv).g.L a)
     (hkeep : ∀ u, 0 < o.2.refs.count u → o'.2.refs.count u = 0 → ∀ b ob, Q b →
       s.view.heap b = some ob → ob.1.rc < 0 →
-      ¬ OwnedReach s.view.heap (κ.liftIn K s R Rv).g.L (fun _ => True) (· = u) b)
+      ¬ OwnedReach (κ.liftIn K s R Rv).g.logHeap (κ.liftIn K s R Rv).g.L (fun _ => True) (· = u) b)
     (hutf : ∀ cap len data cap' len' data', o.2 = .string cap len data →
       o'.2 = .string cap' len' data' → Utf8Length data len → Utf8Length data' len') :
     OwnStepM A Ψ Q Qm hf (fun q => o'.2.refs.count q - o.2.refs.count q)
@@ -975,7 +975,11 @@ directly and never enqueues (`storage`). Such runs still lift step by
 step (`CallStep.liftOwn`, each step's `LiftStepOK` asked where it runs),
 but not through `LegalRun.liftOwn_entry`, and `CodeLiftsAt`, which asks
 `LiftEntry`, does not admit them (`ILiftsAt`, which asks each step's
-`LiftStepOK` where it runs, does). -/
+`LiftStepOK` where it runs, does). Nor does it admit an entry at which
+another thread has a get window open (`noWindow`): an in-place write's
+clause reads retention with the window's word in its ref
+(`GState.logHeap`), which `protect`, about what the call reads in the
+heap, does not cover. -/
 structure LiftEntry (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop)
     (κ : RunState) (xs : List Nat) : Prop where
   reads : CallReads G (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D
@@ -985,6 +989,9 @@ structure LiftEntry (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (G :
   protect : ∀ c, (CallState.entry xs κ.g.V κ.g.rd).Reads G c → Q c → ∀ o,
     κ.g.V.heap c = some o → o.1.rc = 0
   ranges : ∀ c o, κ.g.V.heap c = some o → RcRange o.1.rc
+  /-- No get window is open (`GState.getWin`): what the domain derives from the
+  entry reads the heap, and the heap retention reads (`GState.logHeap`) is it. -/
+  noWindow : ∀ y, κ.g.getWin y = none
 
 /-- Every object of a chain of owning edges is allocated: each is the
 source of an owning edge, to the next or, the last, to its target. -/
@@ -1344,8 +1351,11 @@ theorem LiftStepOK.of_entry {K : List InFlight} {s t : CallState}
     (hR : CallReads G (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s)
     (hW : s.ReadsLaid A G [])
     (hroots : ∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D)
-    (hP : ∀ c, s.Reads G c → Q c → ∀ o, s.view.heap c = some o → o.1.rc = 0) :
+    (hP : ∀ c, s.Reads G c → Q c → ∀ o, s.view.heap c = some o → o.1.rc = 0)
+    (hnw : ∀ y, κ.g.getWin y = none) :
     LiftStepOK Q hf G (κ.lift K s) s t := by
+  have hlog : (κ.lift K s).g.logHeap = s.view.heap := funext fun y => by
+    unfold GState.logHeap; rw [show (κ.lift K s).g.getWin y = none from hnw y]; rfl
   have held : ∀ {a}, 0 < s.held a → s.Reads G a := fun h => .root (.inl h)
   refine ⟨fun a n hr _ _ => ⟨fun q hq => (hroots q hq).imp (fun h => by omega) id,
       fun hq o ho => by rw [hP a hr hq o ho]; exact Int.le_refl 0⟩,
@@ -1358,7 +1368,8 @@ theorem LiftStepOK.of_entry {K : List InFlight} {s t : CallState}
   · have := hP x ((held ha).of_reach hT.reachable) hq o ho; omega
   · have := hP a (held ha) hq o ho; omega
   · exact hC.skips.staleOnly ho (by rw [h1]; decide) (hC.exclusiveOK (fun _ => Nat.le_refl _) hR ha ho h1).1
-  · have hru : s.Reads G u := .edge (held ha) ho (List.count_pos_iff.mp hu)
+  · rw [hlog] at hreach
+    have hru : s.Reads G u := .edge (held ha) ho (List.count_pos_iff.mp hu)
     have := hP b (hru.of_reach hreach.reachable) hq ob hb; omega
   · have := hP a (held ha) hq o ho; omega
   · exact hC.skips.staleOnly ho (by rw [h1]; decide) (hC.exclusiveOK (fun _ => Nat.le_refl _) hR ha ho h1).1
@@ -1402,7 +1413,7 @@ read but a persistent one; each operation in its domain
 (`LiftStepOK.of_entry`) lifts (`CallStep.liftOwn`), and the conditions
 carry over to the next state (`CallStep.callGlobal`, `CallReads.next`,
 `CallStep.readsLaid`, `CallStep.keep_persistent`). -/
-theorem LegalRun.liftOwn (hidle : κ.g.CallIdle)
+theorem LegalRun.liftOwn (hidle : κ.g.CallIdle) (hnw : ∀ y, κ.g.getWin y = none)
     {s u : CallState} {tr : List CallState} (h : LegalRun E G s tr u) :
     ∀ {K : List InFlight}, Discipline Q hf (κ.lift K s) → (κ.lift K s).Laid A hf →
       (κ.lift K s).g.TokensOK → CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s K →
@@ -1417,7 +1428,7 @@ theorem LegalRun.liftOwn (hidle : κ.g.CallIdle)
       ⟨[], .nil s, fun _ => 0, fun _ => 0, fun {_ _} => by rw [List.append_nil]; exact .done _⟩
   | @step s t tr u hs _ ih =>
     intro K hd hl ht hC hR hW hroots hP
-    obtain ⟨K₁, hk₁, c, p, hr₁⟩ := hs.liftOwn hidle hd hl ht (LiftStepOK.of_entry hC hR hW hroots hP)
+    obtain ⟨K₁, hk₁, c, p, hr₁⟩ := hs.liftOwn hidle hd hl ht (LiftStepOK.of_entry hC hR hW hroots hP hnw)
     have hr₁' := hr₁ (Qm := Q) (env := OtherStep A Ψ Q hf)
     obtain ⟨hd', -⟩ := hr₁'.call hd
     obtain ⟨Kc, -, hC', hb⟩ := hs.callGlobal (G := G) (fun _ h => h)
@@ -1478,7 +1489,7 @@ theorem LegalRun.liftOwn_entry {xs : List Nat} {tr : List CallState} {u : CallSt
     rw [List.append_nil]
     refine GlobalInv.congr_held hi fun q => ?_
     rw [← hm]; have := hle q; omega
-  obtain ⟨K, hK, c, p, hr⟩ := h.liftOwn (Q := Q) (hf := hf) (κ := κ) hidle (K := [])
+  obtain ⟨K, hK, c, p, hr⟩ := h.liftOwn (Q := Q) (hf := hf) (κ := κ) hidle he.noWindow (K := [])
     (by rw [he₀]; exact hd) (by rw [he₀]; exact hl) (by rw [he₀]; exact ht) hC hR hW
     he.roots he.protect
   rw [he₀, List.nil_append] at hr

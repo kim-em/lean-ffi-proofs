@@ -258,16 +258,17 @@ theorem OtherStep.stale {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A �
 
 /-- An object of `Q`, in a state of the discipline, is visible or
 beyond the other threads' reach: a single-threaded one is not
-`Accessible` (`owned`), a multi-threaded one is retained, and a
-persistent one is shared. -/
+`Accessible` (`owned`), and a shared one is a root of what the call
+sees, off the deletion list and, being in `Q`, unmarked
+(`Discipline.markedHidden`). -/
 theorem Discipline.protected_seen {s : RunState} (hd : Discipline Q hf s) {b : Nat} (hb : Q b) :
     ¬ (Accessible hf s b ∧ ¬ Visible hf s b) := by
   rintro ⟨ha, hnv⟩
   obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.present b hb)
-  rcases Int.lt_trichotomy o.1.rc 0 with hneg | h0 | hpos
-  · exact hnv (hd.retained b o hb ho hneg).visible
-  · exact hnv (.root (.inr ⟨⟨o, ho, by rw [h0]; decide, .inl h0⟩, hd.notDeleting b hb⟩))
-  · exact (hd.owned b o hb ho (by simp [isUnshared, hpos])).1 ha
+  cases hu : isUnshared o.1.rc
+  · exact hnv (.root (.inr ⟨⟨o, ho, hu, .inr fun hm => (hd.markedHidden b hm).2.1 hb⟩,
+      hd.notDeleting b hb⟩))
+  · exact (hd.owned b o hb ho hu).1 ha
 
 /-- **Another thread's step keeps a protected object**, from a state of
 the discipline: its body, and its `stale` entries. -/

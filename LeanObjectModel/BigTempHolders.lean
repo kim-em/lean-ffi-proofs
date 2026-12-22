@@ -181,6 +181,22 @@ theorem EnvStep.newPos {c p : Nat → Nat} {s s' : GState} (h : EnvStep A Ψ Q h
       intro x hx _ _
       rw [hL] at hx
       exact .inl ((hperm.mem_iff).2 (List.mem_append_left _ hx))
+    | getOpen _ _ _ _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
+    | getClose _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
+    | @getInc _ _ _ w _ _ hsc hpt =>
+      intro x hx hxq _
+      by_cases hs : IsScalar w
+      · rw [(hsc hs).2.2] at hx; exact .inl hx
+      · obtain ⟨o₁, -, ho₁, -, -, -, -, hL⟩ := hpt hs
+        rw [hL] at hx
+        rcases List.mem_append.mp hx with hx | hx
+        · exact .inl hx
+        · -- an increment of a count at 1 skips none
+          obtain ⟨hn, rfl⟩ := List.mem_replicate.1 hx
+          simp only [InFlight.target] at hxq; subst hxq
+          rw [ho] at ho₁; cases ho₁
+          rw [hrc] at hn
+          exact absurd hn (by decide)
   | prim hp => exact hp.1.ledger.newPos (R := fun _ => False) hp.1.skipsUntracked id ho' hrc
   | @mark M _ _ hm =>
     have hqM : q ∉ M := fun hqM => by

@@ -304,10 +304,10 @@ theorem pendKept_of {s s' : RunState} (hp : s.g.pend = P) (h5 : s.g.V.heap 0x500
     s.g.PendKept s'.g := by
   intro op hop y hy o ho
   rw [hp, P, List.mem_singleton] at hop; subst hop
-  simp only [PendingOp.nodes, EdgeWriter.nodes, W, List.mem_singleton] at hy
+  simp only [PendingOp.keptAt, PendingOp.nodes, EdgeWriter.nodes, W, List.mem_singleton] at hy
   subst hy
   rw [h5] at ho; cases ho
-  exact ⟨⟨SA, h5', rfl, id⟩, by rw [hD]; exact List.not_mem_nil, fun z => by rw [hL]⟩
+  exact ⟨⟨SA, h5', rfl, id, fun _ => id⟩, by rw [hD]; exact List.not_mem_nil, fun z => by rw [hL]⟩
 
 /-- The discipline, in every state of the run. -/
 theorem discipline {s : RunState} (hs : St s) (hinv : s.g.Inv) : Discipline Q hf s where
@@ -326,6 +326,7 @@ theorem discipline {s : RunState} (hs : St s) (hinv : s.g.Inv) : Discipline Q hf
       exact ⟨by rw [hs.D]; exact List.not_mem_nil, _, _, _, hs.shape.at500⟩⟩
   pendPublic := GState.pendPublic_of_marks hs.marks
   ledgerWF := GState.ledgerWF_of_clean (by rw [hs.L]; rfl)
+  winNotQ _ _ _ _ h := by rw [hs.pend, P] at h; simp at h
   present a ha := by
     rcases ha with rfl | rfl
     · rw [hs.shape.at40]; rfl
@@ -946,9 +947,9 @@ theorem pendingEdges_R : PendingEdgesWF hf sR :=
     (fun q => by rw [pendHeld st₀]; have := hfW_le q; show W.parked q ≤ heldOf hl q; omega)
     (fun op hop y hy o ho => by
       rw [show s₀.g.pend = P from rfl, P, List.mem_singleton] at hop; subst hop
-      simp only [PendingOp.nodes, EdgeWriter.nodes, W, List.mem_singleton] at hy; subst hy
+      simp only [PendingOp.keptAt, PendingOp.nodes, EdgeWriter.nodes, W, List.mem_singleton] at hy; subst hy
       rw [st₀.shape.at500] at ho; cases ho
-      exact ⟨⟨SA, rfl, rfl, id⟩, List.not_mem_nil, fun z => by
+      exact ⟨⟨SA, rfl, rfl, id, fun _ => id⟩, List.not_mem_nil, fun z => by
         simp only [sR, gR, s₀, g₀, L₀, List.nil_append]
         rw [List.count_replicate]; simp⟩)
     inv₀.1

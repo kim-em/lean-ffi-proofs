@@ -682,11 +682,16 @@ theorem OtherStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A 
   | update hu => exact hsame (hu.heap_ne fun e => hu.notQ (e ▸ hq))
   | cleanup hc => exact (hc.mtMove ho ho').2.frozen hfz
   | pending hp =>
-    rcases hp.rcMove_or with hmv | ⟨w, hd₀, cap, xs, -, hx, hrc, hu⟩
+    rcases hp.rcMove_or with hmv | ⟨w, hd₀, cap, xs, -, hx, hrc, hu⟩ |
+        ⟨x, hd₀, size, v, v', hx, hx', -, hu, -⟩
     · exact (hmv.2.2 a o o' ho ho').2.frozen hfz
     · -- a store writes its destination alone, single-threaded, not frozen
       by_cases e : a = w.dst
       · subst e; rw [hx] at ho; cases ho; simp only at hneg; omega
+      · exact hsame (hu a e)
+    · -- a get window writes its ref's slot alone, the header kept
+      by_cases e : a = x
+      · subst e; rw [hx] at ho; cases ho; rw [hx'] at ho'; cases ho'; exact hfz
       · exact hsame (hu a e)
 
 /-- **The call's own step keeps a frozen protected object frozen.** -/

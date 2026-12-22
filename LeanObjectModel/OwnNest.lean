@@ -122,6 +122,12 @@ theorem Retained.mono {hf hf' : Nat → Nat} {g : GState} (hle : ∀ q, hf q ≤
     (h : Retained hf g x) : Retained hf' g x :=
   h.trans_roots fun r hr => .root (Nat.le_trans hr (hle r))
 
+/-- More of the caller's references retain more, reading open get windows
+as their slots. -/
+theorem LRetained.mono {hf hf' : Nat → Nat} {g : GState} (hle : ∀ q, hf q ≤ hf' q) {x : Nat}
+    (h : LRetained hf g x) : LRetained hf' g x :=
+  h.trans_roots fun r hr => .root (Nat.le_trans hr (hle r))
+
 /-- Another thread's step relative to a bigger frame and more protected
 objects is one relative to a smaller frame and fewer, when the smaller
 one's level and policy are among the bigger one's: only a marking and a
@@ -134,18 +140,18 @@ theorem EnvStep.frame_mono {Ψ' : RetPolicy} {Q Q' : Nat → Prop} {hf hf' c p :
     EnvStep A Ψ Q hf c p s s' := by
   cases h with
   | prim h => exact .prim h
-  | pending h => exact .pending h
+  | pending h hq => exact .pending h fun x w b l hc hx => hq x w b l hc (hQ x hx)
   | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
     exact .mark h1 h2 h3 (fun x hx hq => h4 x hx (hQ x hq)) h5 h6 h7 h8 h9 h10 h11
   | assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20 =>
     exact .assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20
   | write h1 h2 h3 h4 h5 =>
-    apply EnvStep.write h1 h2 h3 (fun hq => h4 (hQ _ hq)) (h5.imp (fun h hr => h (hr.mono hle)) (Or.imp_right (RefSwapOK.mono hs))) <;>
+    apply EnvStep.write h1 h2 h3 (fun hq => h4 (hQ _ hq)) (h5.imp (fun h hr => h (LRetained.mono hle hr)) (Or.imp_right (RefSwapOK.mono hs))) <;>
       assumption
   | del h1 h2 h3 h4 h5 => exact .del h1 h2 h3 h4 h5
   | alloc h h' h'' => exact .alloc h h' h''
   | slot h1 h2 h3 h4 h5 =>
-    apply EnvStep.slot h1 h2 h3 (fun hq => h4 (hQ _ hq)) (fun hr => h5 (hr.mono hle)) <;>
+    apply EnvStep.slot h1 h2 h3 (fun hq => h4 (hQ _ hq)) (fun hr => h5 (LRetained.mono hle hr)) <;>
       assumption
   | walk h =>
     -- a split marking's step names `Q` in what it reserves: fewer protected objects, fewer
@@ -255,7 +261,7 @@ theorem OtherStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
     have := h.notPending q
     have := RunState.resume_sum hf σ a t q
     show c q + (σ.resume a t).mine q + hf q + t'.g.markHeld q + t'.g.pendHeld q +
-      t.g.L.count (.incPending q) ≤ t.g.held q
+      t.g.L.count (.incPending q) ≤ t.g.held q + min (p q) (t'.g.winHeld q - t.g.winHeld q)
     omega
   mine_eq := by simp only [RunState.resume, h.mine_eq]
   access x hx := by
@@ -362,7 +368,8 @@ theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} 
     callOne := hidle.callOne
     pendWF := hd.pendWF
     pendPublic := hd.pendPublic
-    ledgerWF := hd.ledgerWF }
+    ledgerWF := hd.ledgerWF
+    winNotQ := hd.winNotQ }
 
 /-- **A callee's run nested in its caller's.** From a state `σ` of the
 caller's discipline, a call passing the references `a` (at most the
@@ -457,6 +464,7 @@ theorem Discipline.mono {s : RunState} (hd : Discipline Q hf s) (hQ₀ : ∀ a, 
   { hd with
     present := fun a hq => hd.present a (hQ₀ a hq)
     notDeleting := fun a hq => hd.notDeleting a (hQ₀ a hq)
+    winNotQ := fun x w b l hm hq => hd.winNotQ x w b l hm (hQ₀ x hq)
     retained := fun a o hq => hd.retained a o (hQ₀ a hq)
     owned := fun a o hq => hd.owned a o (hQ₀ a hq)
     reserved := fun x hx => let ⟨h1, h2, h3⟩ := hd.reserved x hx; ⟨h1, fun h => h2 (hQ₀ x h), h3⟩

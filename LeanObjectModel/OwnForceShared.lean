@@ -94,7 +94,9 @@ forcing (`ThunkForceShared.winnerRun`): before its claim another thread
 may claim and publish it, which a waiter's run admits (`t` unprotected). -/
 theorem Discipline.protect {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (hd : Discipline Q hf s)
     {t : Nat} (hft : 1 ≤ hf t) (hidle : s.g.CallIdle)
-    (hsh : ∀ o, s.g.V.heap t = some o → isUnshared o.1.rc = false) :
+    (hsh : ∀ o, s.g.V.heap t = some o → isUnshared o.1.rc = false)
+    (hnw : ∀ w b l, PendingOp.refGet t w b l ∉ s.g.pend := by
+      first | (apply GState.noWindow_of_nil; rfl) | intro _ _ _ h; simp at h) :
     Discipline (fun a => Q a ∨ a = t) hf s := by
   obtain ⟨-, hsome, hD, -⟩ := hd.held_clean (t := t) (by omega)
   have hca : CallAccessible hf s t := .root (.inl (by omega))
@@ -105,7 +107,8 @@ theorem Discipline.protect {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} 
     owned := fun a o ha => ha.elim (hd.owned a o) fun e ho hu => by
       subst e; rw [hsh o ho] at hu; cases hu
     reserved := fun x hx => ?_
-    markedHidden := fun x hx => ?_ }
+    markedHidden := fun x hx => ?_
+    winNotQ := fun x w b l hm hq => hq.elim (hd.winNotQ x w b l hm) fun e => hnw w b l (e ▸ hm) }
   · obtain ⟨h1, h2, h3⟩ := hd.reserved x hx
     refine ⟨h1, fun h => h.elim h2 fun e => ?_, h3⟩
     subst e; exact h1 (hidle.not_callReserved x) hca.visible
@@ -121,10 +124,12 @@ the discipline). -/
 theorem Discipline.protect_nonzero {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     (hd : Discipline Q hf s) {t : Nat} (hft : 1 ≤ hf t) (hidle : s.g.CallIdle)
     (hnz : ∀ o, s.g.V.heap t = some o → o.1.rc ≠ 0)
-    (hsh : ∀ o, s.g.V.heap t = some o → isUnshared o.1.rc = false) :
+    (hsh : ∀ o, s.g.V.heap t = some o → isUnshared o.1.rc = false)
+    (hnw : ∀ w b l, PendingOp.refGet t w b l ∉ s.g.pend := by
+      first | (apply GState.noWindow_of_nil; rfl) | intro _ _ _ h; simp at h) :
     Discipline (fun a => Q a ∨ a = t) hf s :=
   have _ := hnz
-  hd.protect hft hidle hsh
+  hd.protect hft hidle hsh hnw
 
 /-- **The exchange of `m_closure` with null on a shared thunk** (the
 winner's claim, `lean_thunk_get_core`'s atomic exchange, object.cpp:556)
@@ -627,7 +632,7 @@ theorem ThunkForceShared.mixedRun {Q : Nat → Prop} {hf : Nat → Nat} (σ : Ru
     (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
     (hpos : isUnshared hdr.rc = true)
     (hkeep : ∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach σ.g.V.heap σ.g.L (fun _ => True) (· = c) a)
+      ¬ OwnedReach σ.g.logHeap σ.g.L (fun _ => True) (· = c) a)
     (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0)
     {c₂ p₂ : Nat → Nat} {u : RunState}
     (hmid : GRun (OwnStep A Ψ (fun a => Q a ∧ a ≠ t) hf) (OtherStep A Ψ (fun a => Q a ∧ a ≠ t) hf)
