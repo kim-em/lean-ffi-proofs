@@ -55,7 +55,6 @@ public import LeanObjectModel.ArrayGlobal
 public import LeanObjectModel.OwnershipGlobal
 public import LeanObjectModel.RelySkips
 public import LeanObjectModel.RelySteps
-public import LeanObjectModel.SharedClosed
 public import LeanObjectModel.PendingEdge
 public import LeanObjectModel.MarkSplitRun
 public import LeanObjectModel.MarkMtCall

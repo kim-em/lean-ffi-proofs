@@ -281,7 +281,7 @@ LedgerClean
   KeepsUntracked
   NewResetsUntracked
   InFlight.isCorrection
-  # the shared closure invariant, SharedClosed.lean (to become a Discipline field)
+  # the shared closure invariant, RelySteps.lean (to become a Discipline field)
   GState.SharedClosed
   # the balance devices, Balance.lean
   RcRange
