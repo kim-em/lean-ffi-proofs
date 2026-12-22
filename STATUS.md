@@ -2029,8 +2029,13 @@ and its exit are on main.
       call's own steps, since it writes the thunk's slots in place
       (clearing `m_closure`, storing `m_value`), which no `OwnStep`
       does (an own in-place write is the in-place-update entry below);
-      nor has a call's run whose own steps change a single-threaded
-      object the caller protects (`OwnStep`'s `stQ`). For those, run as
+      its run (the closure slot cleared, `lean_apply_1`'s run through
+      `ApplyAux.nestRun`, `m_value` stored, and for `ThunkGetOwn` the
+      result's increment) is a follow-up that depends on that entry's
+      in-place `OwnStep`; nor has a call's run whose own steps change a single-threaded
+      object the caller protects (`OwnStep`'s `stQ`). `FrameSeg` is kept
+      for exactly these segments and for reading a word with a `stale`
+      edge (below), and for nothing a run of `OwnStep`s covers. For those, run as
       framed segments (`FrameSeg`), the other threads' side (the
       shapes of the entry owned footprint kept, no `stale` entry about
       its edges added) is a premise (`henv`), not derived: the other
