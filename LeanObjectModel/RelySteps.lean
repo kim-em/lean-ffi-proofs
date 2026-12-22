@@ -3451,7 +3451,7 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   (`IncRefN`, as `Prim.incRefN`; a chunked huge increment is one step
   too): their `edgeInc` entries go, and the references the count does not
   take are `skippedInc` entries (`incSkipped`);
-- `getOpen`, `getInc`, `getClose`: a `lean_st_ref_get` on a shared ref
+- `getOpen`, `getInc`, `getCheck`, `getCommit`, `getSkip`, `getClose`: a `lean_st_ref_get` on a shared ref
   `x` whose slot holds `w` (`ref_maybe_mt`'s branch, io.cpp:1531-1546),
   at a shared count, multi-threaded or persistent (`lean_st_ref_get` does
   not branch on persistence; a ref at a stuck count is unshared, its get its owner's;
@@ -3465,9 +3465,23 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   (`PendingOp.refGet`; no other window on `x`, no lender's slot on `x`),
   asking nothing of `w` (that it is shared follows from the discipline's
   shared closure, `PendStep.pendWF`'s premise);
-  `getInc` is `inc(val)`, as one `lean_inc_ref` of the count it finds
-  (`IncRefN`, as `resolve`), its reference (`p`) parked too; `getClose`
-  is `exchange(val)`, the slot holding `w` again, the slot's reference
+  `inc(val)` is `getInc`, as one `lean_inc_ref` of the count it finds
+  (`IncRefN`, as `resolve`), its reference (`p`) parked too, or that
+  `lean_inc_ref` split at its relaxed test (lean.h, `lean_inc_ref`'s
+  multi-threaded path): `getCheck` is the test passing, at a count it
+  reads above `LEAN_RC_STUCK_ST`, the new reference the thread's (`p`)
+  with its increment pending (one `incPending` entry, the window
+  `checked`, its acquisition, `PendingOp.acquires`), parking only the
+  saved word; `getCommit` is the atomic add, at the count the state then
+  holds, a stale test's included (a count since frozen), below `-1` and
+  whose decrement stays above `LEAN_RC_STUCK_ST`, the entry spent and the
+  new reference parked too (`OtherStepP.notPending` credits it); and
+  `getSkip` is the test finding the count frozen: no write, one
+  `skippedInc` entry, the new reference parked, at a count that its
+  releases in flight leave at `LEAN_RC_STICKY_DROP` or below (the test
+  may have read a frozen count a release has since raised, RELAXRF;
+  `GState.SkipsBounded`). `getClose` is `exchange(val)`, after the
+  increment (`incd`), the slot holding `w` again, the slot's reference
   back in it (`c`) and the window gone, the increment's reference the
   thread's. A scalar word has no reference and no count;
 - `finish`: with every slot stored and resolved, the destination encoded,
@@ -3567,8 +3581,13 @@ steps: a writer's `resolve` is one `IncRefN`, its check and its adds one
 step, so two copies' checks of one element at `LEAN_RC_STICKY + 1` both
 passing before either adds (leaving `LEAN_RC_STICKY - 1`), and a huge fill's
 `lean_inc_ref_huge_n` chunks interleaved with other steps, are runs this
-relation does not have; and `begin` checks the count the state holds, not
-an earlier one a relaxed load may still return. Those interleavings are the
+relation does not have; and `begin` and `getCheck` check the count the
+state holds, not an earlier one a relaxed load may still return. A get's
+increment is split: two windows' checks of one word at
+`LEAN_RC_STICKY + 1` both passing before either adds is a run of this
+relation (`getCommit` applies at the count it finds, frozen or not, above
+`LEAN_RC_STUCK_ST + 1`), and so is a skip whose test read a frozen count a
+release has since raised (`getSkip`). Those other interleavings are the
 atomic model's (`RelyRC.lean`). -/
 inductive PendStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GState → GState → Prop
   | start {s s' : GState} {w : EdgeWriter} {h : ObjHdr} {cap : Nat} :
@@ -9096,7 +9115,8 @@ theorem EnvStep.winNotQ {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
   EnvStepP.winNotQ (P := fun _ => False) h hq
 
 /-- **Only a get's own step parks new word references** (`GState.winHeld`,
-`PendStep.winHeld_up`): it consumes nothing and leaves the pending increments. -/
+`PendStep.winHeld_up`): it consumes nothing and adds no pending increment (a
+commit, `PendStep.getCommit`, settles one). -/
 theorem EnvStepP.winCredit {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStepP A Ψ Q P hf c p s s') (q : Nat) (hq : 0 < s'.winHeld q - s.winHeld q) :
     c q = 0 ∧ s'.L.count (.incPending q) ≤ s.L.count (.incPending q) := by
@@ -11522,7 +11542,7 @@ theorem PendStep.persistent_back_or {c p : Nat → Nat} {s s' : GState} (h : Pen
 
 /-- A persistent object after an operation in flight's step that opens
 or closes no window on it (keeps its `GState.winCount`; an increment,
-`getInc`, changes a window's phase, not their number) was there before it, unchanged
+`getInc`, `getCheck`, `getCommit` or `getSkip`, changes a window's phase, not their number) was there before it, unchanged
 (`PendStep.persistent_back_or`). The premise is needed: a window on a
 persistent ref (PREF) empties its slot and writes it back, its count 0
 throughout (`LeanObjectModelTests.GetWindow.persistent_back_needs_quiet`);
@@ -12534,7 +12554,7 @@ theorem GState.writerEntries_congr {g g' : GState} (hw : g'.writers = g.writers)
 /-- The objects a step must keep for an operation in flight (`GState.PendKept`):
 its lender's (`PendingOp.nodes`), and an open get window's ref while the
 window stays open past the step (`op ∈ g'.pend`): the window's own steps
-(`PendStep.getInc`, `getClose`) replace or erase its record, and every
+(`PendStep.getInc`, `getCheck`, `getCommit`, `getSkip`, `getClose`) replace or erase its record, and every
 other ref primitive on the ref spins while its slot is null. -/
 def PendingOp.keptAt (g' : GState) : PendingOp → List Nat
   | .refGet x w b l => if PendingOp.refGet x w b l ∈ g'.pend then x :: l.nodes else l.nodes
@@ -15790,10 +15810,13 @@ structure OtherStepP (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (hf
   parks its destination and source as it starts, `PendStep.start`, and its
   first fill store spends the argument's reference it parked). A get's own
   steps park the references to its word they produce (`PendStep.getOpen`,
-  the slot's, which the exchange hands the thread; `getInc`, the
-  increment's): those are not among the references held before the step,
-  so the newly parked word references (`GState.winHeld`'s increase, at most
-  the step's produced ones) are credited. -/
+  the slot's, which the exchange hands the thread; `getInc` and `getSkip`,
+  the increment's) or whose increment they commit (`getCommit`, the
+  reference `getCheck` produced, its `incPending` entry spent): those are
+  not among the references held before the step, or are the pending ones
+  it commits, so the newly parked word references (`GState.winHeld`'s
+  increase, at most the step's produced ones and its spent `incPending`
+  entries) are credited. -/
   notPending : ∀ q, c q + s.mine q + hf q + s'.g.markHeld q + s'.g.pendHeld q +
     s.g.L.count (.incPending q) ≤
       s.g.held q + min (p q + (s.g.L.count (.incPending q) - s'.g.L.count (.incPending q)))

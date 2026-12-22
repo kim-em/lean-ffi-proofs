@@ -226,10 +226,13 @@ structure OtherStepOld (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf
   parks its destination and source as it starts, `PendStep.start`, and its
   first fill store spends the argument's reference it parked). A get's own
   steps park the references to its word they produce (`PendStep.getOpen`,
-  the slot's, which the exchange hands the thread; `getInc`, the
-  increment's): those are not among the references held before the step,
-  so the newly parked word references (`GState.winHeld`'s increase, at most
-  the step's produced ones) are credited. -/
+  the slot's, which the exchange hands the thread; `getInc` and `getSkip`,
+  the increment's) or whose increment they commit (`getCommit`, the
+  reference `getCheck` produced, its `incPending` entry spent): those are
+  not among the references held before the step, or are the pending ones
+  it commits, so the newly parked word references (`GState.winHeld`'s
+  increase, at most the step's produced ones and its spent `incPending`
+  entries) are credited. -/
   notPending : ∀ q, c q + s.mine q + hf q + s'.g.markHeld q + s'.g.pendHeld q +
     s.g.L.count (.incPending q) ≤
       s.g.held q + min (p q + (s.g.L.count (.incPending q) - s'.g.L.count (.incPending q)))

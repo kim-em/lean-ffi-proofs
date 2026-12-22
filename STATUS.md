@@ -2564,14 +2564,11 @@ and its exit are on main.
     discipline through the window's steps (`PendStep.logBody`,
     `PendStep.pendWF`, `PendStep.pendingEdges`). Excluded: other threads'
     gets of a protected ref (QREF), the
-    call's own get (GETWIN-2, with SC), and an interleaving of `getInc`'s
-    check and add with another increment's (`getInc` is one step: the
-    count crossing `LEAN_RC_STICKY` between two getters' tests and adds,
-    OPSPLIT item 1). A call's lift (`LiftEntry`, `LiftAt`, the lift
-    theorems) asks nothing of other threads' windows since NOWIN: an own
-    operation lifts with an unrelated window open, and `IRestartsP`'s
-    restart clauses admit one (no clause of `LiftStepOK` reads
-    retention since KEEPS). A ref with a window open cannot be
+    call's own get (GETWIN-2, with SC). A call's lift (`LiftEntry`,
+    `LiftAt`, the lift theorems) asks nothing of other threads' windows
+    since NOWIN: an own operation lifts with an unrelated window open, and
+    `IRestartsP`'s restart clauses admit one (no clause of `LiftStepOK`
+    reads retention since KEEPS). A ref with a window open cannot be
     protected: `Discipline.protect` and `protect_nonzero` take a forced
     premise that none is open on the object they protect (discharged in
     `ShareWalk.protect` from the thunk's body, `PendingWF.noWindow_of_body`;
@@ -2590,6 +2587,61 @@ and its exit are on main.
     `tests/LeanObjectModelTests/GetWindow.lean` (`s_word_shared`,
     `open_step`, `w_pendWF`; through `OtherStep.discipline` on a
     disciplined fixture with encoded bytes, `otherD`, `discD'`).
+  - A get window's increment split (OPSPLIT 2; trusted definitions
+    `WinPhase`, `PendingOp.refGet`'s phase, `PendingOp.parked`,
+    `PendingOp.acquires`, `PendingOp.winParked`, `PendingOp.OK`,
+    `PendingOp.getWord?`, `PendStep.getCheck`/`getCommit`/`getSkip`,
+    `getClose`'s phase, `OtherStepP.notPending`'s credit; device
+    `GState.SkipsBounded`): `lean_st_ref_get`'s `lean_inc_ref` of the
+    word it saves, split at its relaxed test. `getCheck` is the test
+    passing at a count above `LEAN_RC_STUCK_ST` (the window `checked`,
+    one `incPending` entry, an acquisition, `PendingOp.acquires`, so
+    `PendingWF.ledger` keeps its statement); `getCommit` is the add at
+    the count the state then holds, `rc - 1` above `LEAN_RC_STUCK_ST`;
+    `getSkip` is the test finding the count frozen, at a count its
+    releases in flight leave at `LEAN_RC_STICKY_DROP` or below; `getInc`
+    stays, the whole increment at the current count. A checked window
+    parks only the saved word (parking 2 there fails `notPending` at the
+    commit, `GetSplit.old_parking_fails`), and `notPending` credits the
+    commit's spent `incPending` entry (`GetSplit.commit_notPending`; the
+    old credit fails it, `old_credit_fails`). RELAXRF for a get's
+    increment is closed (main's ruling (ii)): a stale test that passed
+    is a `getCheck` whose `getCommit` lands at the count it finds, a
+    frozen one included, the guard `LEAN_RC_STUCK_ST < rc - 1` deciding
+    (`GetSplit.commitA`, `commit_guard_stuck`), with `FrozenBound`,
+    `KeepsBound`, `KeepsSum` and `LedgerWF` holding across it
+    (`frozenBound_T`, `keeps_T`, `ledgerWF_T`; `PendStep.keepsBound`,
+    `PendStep.keepsSum`); a stale skip at a count a release has since
+    raised above `LEAN_RC_STICKY` is a `getSkip` (`GetSplit.skipS`), its
+    skip bounded with its releases in flight (`GState.SkipsBounded`,
+    `PendStep.ledger`, `EnvStepP.ledger`, `skip_bounded`), so the
+    ledger stays well formed (`GState.LedgerWF.step_bounded`,
+    `EnvStepP.ledgerWF`; `ledgerWF_S`). `GState.LedgerWF`,
+    `LedgerWF.bound`, `LedgerWF.undercount` and `GState.LedgerWF.step`
+    (skips at `LEAN_RC_STICKY` or below, now a corollary of
+    `step_bounded`) keep their statements. Statements that change:
+    `PendStep.ledger`'s and `EnvStepP.ledger`'s/`EnvStep.ledger`'s
+    skip conjunct (`SkipsUntracked` to `GState.SkipsBounded`, forced:
+    `GetSplit.skip_not_untracked`), `PendStep.winHeld_up` and
+    `EnvStepP.winCredit`/`EnvStep.winCredit` (the `incPending` count
+    `=` to `≤`, forced: `winHeld_up_needs_le`),
+    `EnvStepP.winCredit_zero`/`EnvStep.winCredit_zero` (over the new
+    credit), `PendStep.pendingEdges` (its root premise over the new
+    credit), `GState.PendingWF.acquire_of_pending` (a checked window
+    disjunct, forced: `acquire_of_pending_needs_window`), and
+    `LedgerStep.negSrcless_back`/`LedgerStepD.negSrcless_back` (the
+    skip premise relaxed to `LEAN_RC_STICKY_DROP`, a strengthening).
+    The other increments other threads make (`EnvPrim`'s whole
+    `lean_inc_ref_n`, an acquisition's `begin`, a writer's `resolve`)
+    still read the current count (the coarse RC contract, `PendStep`'s
+    docstring). Tests: `tests/LeanObjectModelTests/GetSplit.lean` (the
+    only reference at `-1` through a persistent ref lending itself,
+    opened, checked and committed with the invariant and the records
+    well formed, `open₁`, `check₁`, `commit₁`, `inv₀` to `inv₃`,
+    `pendWF₃`; two windows checked at `LEAN_RC_STICKY + 1` committing
+    to `LEAN_RC_STICKY` and `LEAN_RC_STICKY - 1`, `checkA`, `checkB`,
+    `commitB`, `commitA`; a release committing to
+    `LEAN_RC_STICKY + 1` before a stale skip, `openS`, `relS`, `skipS`).
   - Another thread's drop split (OPSPLIT 1; trusted definitions
     `PendingOp.release`, `threadBound`, `PendingOp.releaser?`,
     `PendingOp.releases`, `GState.releasers`, `GState.pendRel`,
@@ -2711,7 +2763,7 @@ and its exit are on main.
     check, ledger and history results composed in one trace (the steps
     are tested apart: `check_step`, `commit_step`, `runF`).
     Excluded: the call's own
-    drops and retains (OPSPLIT 3, 4), `getInc`'s split (OPSPLIT 2). Tests:
+    drops and retains (OPSPLIT 3, 4). Tests:
     `tests/LeanObjectModelTests/BigTemp.lean` (`BigTempRelease`: the
     commit as a `PendStep`, the old floor's, old `FrozenStays`' and old
     undercount clause's counterexamples, and the commit as a one-step
