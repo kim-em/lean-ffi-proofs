@@ -1,0 +1,274 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+module
+
+public import LeanObjectModel.ApplySNest
+
+/-!
+# The batch phases as stepped phases with no inner step (milestone 5, A3d-3b)
+
+With an inner policy that admits no other threads' step inside a phase
+(`ApplyNoInner`), a phase's realization (`ApplyPhaseEnv`) and domain
+(`ApplyPhaseDom`) are walks of its operations' post-states
+(`ApplyPostWalk`, `ApplyDomWalk`). This file relates them, phase by
+phase, to A3d-3a's batch phases (`ApplyPhaseB`): each batch phase is its
+operations in order (`…toSteps`), its operations in order are the batch
+phase (`…ofSteps`), and the post-states compose to the batch end states
+(`ApplyEnd`, `ReleaseEntry`, `OverEntry`).
+-/
+
+@[expose] public section
+
+namespace LeanObjectModel
+
+variable {A : AddrProfile} {Ψ : RetPolicy}
+
+/-- The inner policy that admits no other threads' step inside a phase:
+the batch phases. -/
+abbrev ApplyNoInner : ApplyStepPolicy := fun _ _ g => g = []
+
+/-- A log with no other threads' step inside the phase. -/
+def ApplyPhaseLog.NoInner (log : ApplyPhaseLog) : Prop := ∀ e ∈ log, e.1 = []
+
+/-! ## Walks with no inner step -/
+
+/-- A phase's operations' post-states walked from `u` along `log`, with
+no other threads' step: `K` at every end, each asked at a reached state. -/
+def ApplyPostWalk (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) :
+    List ApplyPrim → ApplyPhaseLog → RunState → (RunState → Prop) → Prop
+  | [], [], u, K => K u
+  | p :: ps, (g, t) :: log, u, K => g = [] ∧
+      (ApplyReady A Q hf u → ∀ u', ApplyPrimPost p u t u' → ApplyReady A Q hf u' →
+        ApplyPostWalk A Q hf ps log u' K)
+  | _, _, _, _ => False
+
+/-- A phase's domains walked from `u`, with no other threads' step. -/
+def ApplyDomWalk (A : AddrProfile) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (E : RuntimeEnv A) :
+    List ApplyPrim → RunState → (RunState → Prop) → Prop
+  | [], u, K => ApplyReady A Q hf u → K u
+  | p :: ps, u, K => ApplyReady A Q hf u → ∀ t, ApplyPrimI A E p (u.g.V, u.g.rd) t →
+      ApplyPrimDom Q₀ p u t ∧ ∀ u', ApplyPrimPost p u t u' → ApplyReady A Q hf u' →
+        ApplyDomWalk A Q₀ Q hf E ps u' K
+
+theorem ApplyPostWalk.env {Q : Nat → Prop} {hf : Nat → Nat} {op : ApplyPhaseOp} {K : RunState → Prop} :
+    ∀ {ps : List ApplyPrim} {log : ApplyPhaseLog} {u : RunState}, ApplyPostWalk A Q hf ps log u K →
+      ∀ k, ApplyPhaseEnv A Ψ Q hf ApplyNoInner op k ps log u K
+  | [], [], _, h, _ => h
+  | [], _ :: _, _, h, _ => h.elim
+  | _ :: _, [], _, h, _ => h.elim
+  | _ :: _, (g, _) :: _, u, h, k => by
+    obtain ⟨rfl, h⟩ := h
+    by_cases hk : k = 0
+    · simp only [ApplyPhaseEnv, hk, ↓reduceIte]
+      exact ⟨trivial, fun hr u' hp hr' => (h hr u' hp hr').env _⟩
+    · simp only [ApplyPhaseEnv, hk, ↓reduceIte]
+      exact ⟨trivial, u, .nil u, fun hr u' hp hr' => (h hr u' hp hr').env _⟩
+
+theorem ApplyDomWalk.dom {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {op : ApplyPhaseOp}
+    {K : RunState → Prop} :
+    ∀ {ps : List ApplyPrim} {u : RunState}, ApplyDomWalk A Q₀ Q hf E ps u K →
+      ∀ k, ApplyPhaseDom A Ψ Q₀ Q hf E ApplyNoInner op k ps u K
+  | [], _, h, _ => h
+  | _ :: _, u, h, k => by
+    intro g e hg htr hr t hp
+    have hg' : g = [] := by by_cases hk : k = 0 <;> simp_all
+    subst hg'
+    cases htr
+    obtain ⟨hD, hK⟩ := h hr t hp
+    exact ⟨hD, fun u' hP hr' => (hK u' hP hr').dom _⟩
+
+/-- A log with no inner step: each operation runs where the previous one
+ended. -/
+theorem ApplyStepsI.cons_noInner {E : RuntimeEnv A} {p : ApplyPrim} {ps : List ApplyPrim}
+    {s u : ApplySnap} {g : ApplyGap} {t : ApplySnap} {log : ApplyPhaseLog}
+    (h : ApplyStepsI A E (p :: ps) s ((g, t) :: log) u) (hg : g = []) :
+    ApplyPrimI A E p s t ∧ ApplyStepsI A E ps t log u := by
+  cases h with
+  | cons hp hr => subst hg; exact ⟨hp, hr⟩
+
+theorem ApplyPhaseLog.NoInner.tail {g : ApplyGap} {t : ApplySnap} {log : ApplyPhaseLog}
+    (h : ApplyPhaseLog.NoInner ((g, t) :: log)) : g = [] ∧ ApplyPhaseLog.NoInner log :=
+  ⟨h _ List.mem_cons_self, fun e he => h e (List.mem_cons_of_mem _ he)⟩
+
+theorem ApplyPhaseLog.NoInner.cons {t : ApplySnap} {log : ApplyPhaseLog}
+    (h : ApplyPhaseLog.NoInner log) : ApplyPhaseLog.NoInner (([], t) :: log) := by
+  intro e he
+  rcases List.mem_cons.mp he with rfl | he
+  · rfl
+  · exact h e he
+
+theorem ApplyPhaseLog.NoInner.nil : ApplyPhaseLog.NoInner [] := fun _ h => by cases h
+
+theorem ApplyPhaseLog.NoInner.append {l₁ l₂ : ApplyPhaseLog} (h₁ : ApplyPhaseLog.NoInner l₁)
+    (h₂ : ApplyPhaseLog.NoInner l₂) : ApplyPhaseLog.NoInner (l₁ ++ l₂) := fun e he => by
+  rcases List.mem_append.mp he with he | he
+  · exact h₁ e he
+  · exact h₂ e he
+
+theorem ApplyStepsI.append {E : RuntimeEnv A} :
+    ∀ {ps₁ ps₂ : List ApplyPrim} {s t u : ApplySnap} {l₁ l₂ : ApplyPhaseLog},
+      ApplyStepsI A E ps₁ s l₁ t → ApplyStepsI A E ps₂ t l₂ u → ApplyStepsI A E (ps₁ ++ ps₂) s (l₁ ++ l₂) u
+  | _, _, _, _, _, _, _, .nil _, h₂ => h₂
+  | _, _, _, _, _, _, _, .cons hp hr, h₂ => .cons hp (hr.append h₂)
+
+/-- A log with no inner step, split at an operation list's split. -/
+theorem ApplyStepsI.split {E : RuntimeEnv A} :
+    ∀ {ps₁ ps₂ : List ApplyPrim} {s u : ApplySnap} {log : ApplyPhaseLog},
+      ApplyStepsI A E (ps₁ ++ ps₂) s log u → ∃ t l₁ l₂, log = l₁ ++ l₂ ∧
+        ApplyStepsI A E ps₁ s l₁ t ∧ ApplyStepsI A E ps₂ t l₂ u
+  | [], _, s, _, _, h => ⟨s, [], _, rfl, .nil s, h⟩
+  | _ :: _, _, _, _, _, .cons hp hr => by
+    obtain ⟨t, l₁, l₂, rfl, h₁, h₂⟩ := hr.split
+    exact ⟨t, _ :: l₁, l₂, rfl, .cons hp h₁, h₂⟩
+
+theorem ApplyPostWalk.append {Q : Nat → Prop} {hf : Nat → Nat} {K : RunState → Prop} :
+    ∀ {ps₁ ps₂ : List ApplyPrim} {l₁ l₂ : ApplyPhaseLog} {u : RunState},
+      ApplyPostWalk A Q hf ps₁ l₁ u (fun w => ApplyReady A Q hf w → ApplyPostWalk A Q hf ps₂ l₂ w K) →
+      ApplyReady A Q hf u → ApplyPostWalk A Q hf (ps₁ ++ ps₂) (l₁ ++ l₂) u K
+  | [], _, [], _, _, h, hr => h hr
+  | [], _, _ :: _, _, _, h, _ => h.elim
+  | _ :: _, _, [], _, _, h, _ => h.elim
+  | _ :: _, _, (_, _) :: _, _, _, h, _ => by
+    obtain ⟨hg, h⟩ := h
+    exact ⟨hg, fun hr u' hp hr' => (h hr u' hp hr').append hr'⟩
+
+theorem ApplyDomWalk.append {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
+    {K : RunState → Prop} :
+    ∀ {ps₁ ps₂ : List ApplyPrim} {u : RunState},
+      ApplyDomWalk A Q₀ Q hf E ps₁ u (fun w => ApplyDomWalk A Q₀ Q hf E ps₂ w K) →
+      ApplyDomWalk A Q₀ Q hf E (ps₁ ++ ps₂) u K
+  | [], ps₂, _, h => by cases ps₂ <;> exact fun hr => h hr hr
+  | _ :: _, _, _, h => fun hr t hp => by
+    obtain ⟨hD, h⟩ := h hr t hp
+    exact ⟨hD, fun u' hP hr' => (h u' hP hr').append⟩
+
+/-! ## The scalar arm's drops -/
+
+/-- The scalar arm's drops' operations. -/
+abbrev ApplyDecsProg (args : List Nat) : List ApplyPrim := (args.filter fun w => ¬ IsScalar w).map .dec
+
+/-- The state the scalar arm's drops leave from `u`: `DecEach`'s view
+and bytes, the ledger gaining its skips (`DecEachSkips`), the call and
+the threads holding the arguments no more, all else kept. -/
+def ApplyDecsEnd (args : List Nat) (u u' : RunState) : Prop :=
+  DecEach args u.g.V u.g.rd u'.g.V u'.g.rd ∧
+  (∃ K, DecEachSkips args u.g.V u.g.rd u'.g.V u'.g.rd K ∧ u'.g.L = u.g.L ++ K) ∧
+  (∀ q, u'.mine q = u.mine q - argRefs args q) ∧ (∀ q, u'.g.held q = u.g.held q - argRefs args q) ∧
+  u'.g.D = u.g.D ∧ u'.g.dels = u.g.dels ∧ u'.g.raw = u.g.raw ∧ u'.g.resv = u.g.resv ∧
+  u'.g.marks = u.g.marks ∧ u'.g.pend = u.g.pend ∧ u'.mineTok = u.mineTok ∧ u'.hfTok = u.hfTok
+
+theorem ApplyDecsEnd.refl (u : RunState) : ApplyDecsEnd [] u u :=
+  ⟨⟨rfl, rfl⟩, ⟨[], .nil _ _, by simp⟩, fun q => by simp [argRefs], fun q => by simp [argRefs],
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem ApplyDecsEnd.scalar {w : Nat} {ws : List Nat} {u u' : RunState} (hw : IsScalar w)
+    (h : ApplyDecsEnd ws u u') : ApplyDecsEnd (w :: ws) u u' := by
+  obtain ⟨hD, ⟨K, hK, hL⟩, hm, hh, rest⟩ := h
+  refine ⟨?_, ⟨K, .scalar hw hK, hL⟩, fun q => by rw [hm, argRefs_cons_scalar hw],
+    fun q => by rw [hh, argRefs_cons_scalar hw], rest⟩
+  simp only [DecEach, hw, ↓reduceIte]; exact hD
+
+theorem ApplyDecsEnd.drop {w : Nat} {ws : List Nat} {u u₁ u' : RunState} {t : ApplySnap}
+    (hw : ¬ IsScalar w) (hI : DecRef w u.g.V u.g.rd (.ok t)) (hP : ApplyPrimPost (.dec w) u t u₁)
+    (h : ApplyDecsEnd ws u₁ u') : ApplyDecsEnd (w :: ws) u u' := by
+  obtain ⟨L₂, hS, rfl⟩ := hP
+  obtain ⟨hD, ⟨K, hK, hL⟩, hm, hh, hD', hdl, hraw, hrv, hmk, hpd, hmt, hft⟩ := h
+  refine ⟨?_, ⟨L₂ ++ K, .drop hw hI hS hK, by rw [hL, List.append_assoc]⟩, fun q => ?_, fun q => ?_,
+    hD', hdl, hraw, hrv, hmk, hpd, hmt, hft⟩
+  · simp only [DecEach, hw, ↓reduceIte]; exact ⟨t.1, t.2, hI, hD⟩
+  · rw [hm, argRefs_cons_obj hw]; simp only; omega
+  · rw [hh, argRefs_cons_obj hw]; simp only; omega
+
+/-- **`DecEach` is its drops in order**, with no inner step. -/
+theorem DecEach.toSteps {E : RuntimeEnv A} :
+    ∀ {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader}, DecEach args V rd V' rd' →
+      ∃ log, ApplyPhaseLog.NoInner log ∧ ApplyStepsI A E (ApplyDecsProg args) (V, rd) log (V', rd')
+  | [], V, V', rd, rd', h => by
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨[], .nil, .nil _⟩
+  | w :: ws, V, V', rd, rd', h => by
+    by_cases hw : IsScalar w
+    · simp only [DecEach, hw, ↓reduceIte] at h
+      obtain ⟨log, hn, hs⟩ := DecEach.toSteps (E := E) h
+      refine ⟨log, hn, ?_⟩
+      simpa [ApplyDecsProg, hw] using hs
+    · simp only [DecEach, hw, ↓reduceIte] at h
+      obtain ⟨V₁, rd₁, hI, hr⟩ := h
+      obtain ⟨log, hn, hs⟩ := DecEach.toSteps (E := E) hr
+      refine ⟨([], (V₁, rd₁)) :: log, hn.cons, ?_⟩
+      have : ApplyDecsProg (w :: ws) = .dec w :: ApplyDecsProg ws := by simp [ApplyDecsProg, hw]
+      rw [this]
+      exact .cons hI hs
+
+/-- **The drops in order, with no inner step, are `DecEach`.** -/
+theorem DecEach.ofSteps {E : RuntimeEnv A} :
+    ∀ {args : List Nat} {s t : ApplySnap} {log : ApplyPhaseLog},
+      ApplyStepsI A E (ApplyDecsProg args) s log t → ApplyPhaseLog.NoInner log →
+      DecEach args s.1 s.2 t.1 t.2
+  | [], s, t, log, h, _ => by
+    cases h; exact ⟨rfl, rfl⟩
+  | w :: ws, s, t, log, h, hn => by
+    by_cases hw : IsScalar w
+    · have : ApplyDecsProg (w :: ws) = ApplyDecsProg ws := by simp [ApplyDecsProg, hw]
+      rw [this] at h
+      simp only [DecEach, hw, ↓reduceIte]
+      exact DecEach.ofSteps h hn
+    · have : ApplyDecsProg (w :: ws) = .dec w :: ApplyDecsProg ws := by simp [ApplyDecsProg, hw]
+      rw [this] at h
+      cases h with
+      | @cons _ _ _ t₁ _ g log' hp hr =>
+        obtain ⟨hg, hn'⟩ := hn.tail
+        subst hg
+        simp only [DecEach, hw, ↓reduceIte]
+        exact ⟨t₁.1, t₁.2, hp, DecEach.ofSteps hr hn'⟩
+
+/-- The drops' post-states, with no inner step, compose to `ApplyDecsEnd`. -/
+theorem ApplyPostWalk.decs {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} :
+    ∀ (args : List Nat) (u : RunState) {log : ApplyPhaseLog} {t : ApplySnap},
+      ApplyStepsI A E (ApplyDecsProg args) (u.g.V, u.g.rd) log t → ApplyPhaseLog.NoInner log →
+      ∀ {K : RunState → Prop}, (∀ u', ApplyReady A Q hf u' → ApplyDecsEnd args u u' → K u') →
+      ApplyReady A Q hf u → ApplyPostWalk A Q hf (ApplyDecsProg args) log u K
+  | [], u, log, t, h, _, K, hK, hr => by
+    cases h; exact hK u hr (.refl u)
+  | w :: ws, u, log, t, h, hn, K, hK, hr => by
+    by_cases hw : IsScalar w
+    · have e : ApplyDecsProg (w :: ws) = ApplyDecsProg ws := by simp [ApplyDecsProg, hw]
+      rw [e] at h ⊢
+      exact ApplyPostWalk.decs ws u h hn (fun u' hr' hend => hK u' hr' (hend.scalar hw)) hr
+    · have e : ApplyDecsProg (w :: ws) = .dec w :: ApplyDecsProg ws := by simp [ApplyDecsProg, hw]
+      rw [e] at h ⊢
+      cases h with
+      | @cons _ _ _ t₁ _ g log' hp hrest =>
+        obtain ⟨hg, hn'⟩ := hn.tail
+        subst hg
+        refine ⟨rfl, fun _ u₁ hP hr₁ => ?_⟩
+        have hu₁ : (u₁.g.V, u₁.g.rd) = t₁ := by obtain ⟨L₂, -, rfl⟩ := hP; rfl
+        exact ApplyPostWalk.decs ws u₁ (by rw [hu₁]; exact hrest) hn'
+          (fun u' hr' hend => hK u' hr' (hend.drop hw hp hP |> fun h => h)) hr₁
+
+/-- The drops' domains, from `DecEachDom`, the end `ApplyDecsEnd`. -/
+theorem ApplyDomWalk.decs {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} :
+    ∀ (args : List Nat) (u : RunState), DecEachDom A Q₀ hf u args →
+      ∀ {K : RunState → Prop}, (∀ u', ApplyReady A Q hf u' → ApplyDecsEnd args u u' → K u') →
+      ApplyDomWalk A Q₀ Q hf E (ApplyDecsProg args) u K
+  | [], u, _, K, hK => fun hr => hK u hr (.refl u)
+  | w :: ws, u, hD, K, hK => by
+    by_cases hw : IsScalar w
+    · have e : ApplyDecsProg (w :: ws) = ApplyDecsProg ws := by simp [ApplyDecsProg, hw]
+      rw [e]
+      simp only [DecEachDom, hw, ↓reduceIte] at hD
+      exact ApplyDomWalk.decs ws u hD fun u' hr' hend => hK u' hr' (hend.scalar hw)
+    · have e : ApplyDecsProg (w :: ws) = .dec w :: ApplyDecsProg ws := by simp [ApplyDecsProg, hw]
+      rw [e]
+      simp only [DecEachDom, hw, ↓reduceIte] at hD
+      obtain ⟨hdd, hnext⟩ := hD
+      intro _ t hp
+      refine ⟨hdd, fun u₁ hP _ => ?_⟩
+      have hP' := hP
+      obtain ⟨L₂, hS, rfl⟩ := hP'
+      exact ApplyDomWalk.decs ws _ (hnext t.1 t.2 L₂ hp hS)
+        fun u' hr' hend => hK u' hr' (hend.drop hw hp hP)
+
+end LeanObjectModel
