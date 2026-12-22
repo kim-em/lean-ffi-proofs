@@ -1296,7 +1296,9 @@ and its exit are on main.
     drop of the box, then the call's drop of the constructor
     (`TempRun.dropStored`), its window with the holder list `[P]`
     derived (`TempRun.bigTempLive`) and its boundary's residue empty
-    (`TempRun.boundary_sign`). The calls that run
+    (`TempRun.boundary_sign`); and one whose stored temporary's drop,
+    the deletion's decrement of the box at `LEAN_RC_STICKY_DROP`, skips,
+    its residue one `skippedDrop` the invariant needs. The calls that run
     a closure's code (`lean_apply_*`, thunk forcing) as whole steps
     compose these with the code's run (`ApplyGlobal.lean`, below).
   - The closure and big-number contracts as runs of the call's own
