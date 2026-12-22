@@ -81,8 +81,8 @@ variable {A : AddrProfile}
 /-! ## Untracked counts stay untracked -/
 
 /- `logical_none_iff` (a count has no logical value exactly when it is
-persistent or at most `LEAN_RC_STICKY_DROP`) is in `RelySteps.lean`, where the
-discipline's `ledgerWF` needs it. -/
+persistent or at most `LEAN_RC_STICKY_DROP`) is in `Mark.lean`, where the
+discipline's `ledgerWF` and a call's markings (`CallInv.markMt`) need it. -/
 
 /-- Drops leave an untracked count as it is. -/
 theorem decN_untracked {rc : Int} (h : (rcKind rc).logical = none) (k : Nat) :
