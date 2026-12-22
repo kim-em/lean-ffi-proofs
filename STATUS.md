@@ -1271,8 +1271,24 @@ and its exit are on main.
     is realized by a `GRun` of `OwnStep`s from its start view and bytes
     to its end ones, the call's references updated by what it consumes
     and produces, from a state of the ownership discipline (laid out,
-    with well-formed tokens) and with each primitive's domain a premise
-    at the state it runs in. A fresh object (`NewObj`, `NewBig`,
+    with well-formed tokens). Each primitive's domain is derived at the
+    state it runs in, from the discipline and the layout there
+    (`Discipline.dropPreGlobal`, `Discipline.freeObjectPreGlobal`,
+    `Discipline.incDomain`: what the call reaches is visible and off the
+    deletion list, so encoded, every count it touches readable and apart,
+    `AllocView.LaidOff.countWordAt`; and for a drop, what it can exhaust,
+    on the heap after increments too, is visible,
+    `Discipline.visible_of_exhausts`, so no `stale` entry is from it),
+    the releases' after the increments (at the state the increments' run
+    reaches) and with a fresh block pending (`fix_args`); what neither
+    says is asked at the contract's start: for a drop, that no ledger
+    entry about what it can exhaust is one without a source (a pending
+    increment, a skip, a correction), that what it can free is
+    allocator-backed, packable unless it is the root and neither a task
+    nor an external object, and that it changes no protected
+    single-threaded object (between the contract's start and end views);
+    for an exclusive free, `StaleOnly` and allocator backing; for an
+    increment, that it is of no protected single-threaded object. A fresh object (`NewObj`, `NewBig`,
     `StringResult`: `OwnStep.freshRun`) is scratch storage
     (`Prim.scratch`), `AllocStep.alloc` on a new token of the call's,
     `init` and `adopt`; `IncEach` is one `lean_inc_ref` per element
@@ -1299,13 +1315,14 @@ and its exit are on main.
     (`Discipline.noSrc_of_mine`: no `stale` entry is from an object the
     call holds), not assumed. A grant's packability and size
     bound (`AllocStep.alloc`'s, which `FreshBlock` does not say) are
-    premises about the grants a run takes (`Packable r`, a size within
-    `mallocMax`; a profile no wider than `2 ^ 48` gives the first,
-    `RuntimeEnv.packable_of_le`), asked only on the branches that
-    allocate: none for a boxed or shared number result
-    (`BigResult.ownRun`) or for no literal (`DecodeDecimalLit.ownRun`,
-    which asks every grant's for a literal, the number's block being
-    unnamed by the contract). The retired block is an
+    premises about the blocks a run allocates (`Packable r`, an extent
+    within `mallocMax`; a profile no wider than `2 ^ 48` gives the first,
+    `RuntimeEnv.packable_of_le`), each named by the contract's end view
+    (`V'.heap r = some o`), so asked only on the branches that allocate:
+    none for a boxed or shared number result (`BigResult.ownRun`) or for
+    no literal (`DecodeDecimalLit.ownRun`, whose literal's cell and
+    number are its result `r` and the field `w` of `r` in the end view;
+    the cell's extent bound is derived). The retired block is an
     ordinary raw token of the call's: the model admits the call's
     writing or adopting it before its free, which `apply_oversat` does
     not do (an over-approximation of the call's steps; `FreeRetired`
@@ -1325,7 +1342,41 @@ and its exit are on main.
     around them (`BigTempRuns.lean`). A release (`ReleaseClosure.ownRun`) is from a laid-out
     state, so the closure is encoded (`ObjAt`) and the captures it
     increments and drops are the words the runtime loads.
-    Non-vacuity: a retirement and a freeing drop by the call
+    Non-vacuity: a retirement and a freeing drop by the call, and the
+    drop's domain derived from the discipline and the layout
+    (`tests/LeanObjectModelTests/OwnRuns.lean`).
+  - A callee's run nested in its caller's (`LeanObjectModel/OwnNest.lean`,
+    trusted relabelling definitions, theorems otherwise): a callee called
+    from the caller's run state `σ` with the references `a` starts at
+    `σ.callee a` (the same global state, the callee holding `a` and no
+    token, the caller's tokens among its frame's) and runs with the frame
+    `σ.calleeHf hf a` (the caller's frame and what the caller keeps over
+    the call); a callee state `t` is the caller's `σ.resume a t` (the
+    kept references and tokens added back, the caller's own frame tokens
+    restored). Every callee step, its own and the other threads', is a
+    caller step, the callee protecting at least the caller's objects
+    (`OwnStep.resume`, `OtherStep.resume`, `GRun.resume`: the sums the
+    rules read are the same, the caller's frame retains less, and the
+    callee's discipline keeps the caller's tokens tokens and not the
+    callee's, so the allocator steps keep them); so a callee's whole
+    run is a caller run (`GRun.nest`), from a caller state of the
+    discipline whose kept references to protected objects are committed
+    (`Discipline.callee`: the callee's discipline asks it of its frame;
+    a real condition, failing for a protected object the caller's frame
+    does not hold, held once by the call with a pending increment). The
+    applications through a closure as one caller run: the saturated arm
+    (`ReleaseClosure.nestRun`: the release's run, then the code's,
+    nested) and the over-application (`OverCall.nestRun`, both
+    `lean_apply_m`'s release first and `apply_oversat`'s retirement or
+    increments: `OverCall`'s run, the code's nested, then `OverReturn`'s
+    from the resumed state, whose layout, tokens, retired-block token,
+    the caller's reference to a shared `f` and drop domain are derived
+    along the run but for the drop's ledger and storage conditions and
+    the protected objects' keeping at the code's end, which the code's
+    run decides). The code's run is a hypothesis from the state the
+    contract's run reaches (no `CodeSpec` gives a `GRun`), and the rest
+    of an over-application is another application from the end,
+    appended. Non-vacuity: a callee's drop nested in the call's run
     (`tests/LeanObjectModelTests/OwnRuns.lean`).
   - A call's operations over the global invariant
     (`CallGlobal.lean`), sequential: each operation of a call
@@ -1591,12 +1642,17 @@ and its exit are on main.
       does, and one it has freed, after (other threads may allocate
       there), and an object other threads reach (on `Q` and on
       allocated objects they do not reach it is derived,
-      `TRun.balanced_protected`); an application through a closure
-      (`lean_apply_*`, `OverCall`, the callee's run, `OverReturn`) as one
-      run of the caller's own steps, which needs the callee's run nested
-      in the caller's (the contracts' own runs, `OwnRuns.lean`, are in;
-      their domains, at the states they run in, are premises, the
-      releases' after the increments and with a fresh block pending);
+      `TRun.balanced_protected`); for an application through a closure
+      (nested in the caller's run, `OwnNest.lean`), the code's run (a
+      `GRun` of the callee's frame, a hypothesis), `ApplyAux`'s
+      recursion as one theorem, and the contracts' domain conditions
+      neither the discipline nor the layout gives (a drop's ledger
+      entries without a source about what it can exhaust, what it frees
+      allocator-backed, packable and of a freed kind, the protected
+      objects kept; an exclusive free's `StaleOnly` and allocator
+      backing; after the code, these for `OverReturn`'s drop), asked at
+      the contracts' starts, and that the caller's kept references to
+      protected objects are committed;
       own steps that change a single-threaded protected
       object (an in-place update of one is outside `GRun`); that
       compiled code obeys the step rules (`OtherStep`'s, `OwnStep`'s)
