@@ -284,9 +284,12 @@ inductive CallStep (E : RuntimeEnv A) (G : Nat → Prop) : CallState → CallSta
   which encodes the `Char` it is given, `lean_string_append`,
   `lean_string_utf8_set` and the other exported helpers; lean.h's inline
   code writes no string byte but `lean_string_push`'s fast path and the
-  linearity mark in `m_other`), each of which keeps a valid `String`
-  valid; a string made unchecked against that invariant
-  (`lean_mk_string_unchecked`) is outside. -/
+  linearity mark in `m_other`), each of which leaves a valid string
+  given valid operands: `lean_string_append` copies its operand's bytes
+  unchecked, and `lean_mk_string_unchecked`, which makes the compiler's
+  literals, takes its bytes as valid, so a string is valid when what it
+  was made from was; a string made from bytes nothing checked is
+  outside. -/
   | write {s : CallState} {a : Nat} {o o' : Obj} {rd' : ByteReader} :
       0 < s.held a → s.view.heap a = some o → o.1.rc = 1 → o'.1.rc = 1 →
       o'.extent = o.extent → InPlace o o' → AllocBacked s.view a o' →
