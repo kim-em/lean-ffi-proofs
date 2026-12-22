@@ -112,7 +112,7 @@ theorem idLifts {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : R
   · obtain ⟨rfl, hg, rfl, rfl⟩ := hex
     simp only [List.cons.injEq, and_true] at hg
     subst hg
-    refine ⟨trivial, fun K hK => ?_⟩
+    refine ⟨fun h => absurd rfl h, fun K hK => ?_⟩
     cases hK
     have e : (⟨V₂, rd₂, resultRefs x, [], []⟩ : CallState) = CallState.entry [x] κ.g.V κ.g.rd := by
       rw [hV, hrd]
@@ -448,7 +448,7 @@ the entry (it exhausts nothing, and is no retain, write or free: those
 would hold more than it, or a count of 1 it is not at); `P` is asked at
 the drop's end. -/
 theorem dLifts {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState} {P : Nat → RunState → Prop}
-    (rd₀ : ByteReader)
+    (rd₀ : ByteReader) (hL : κ.g.L = [])
     (hP : ∀ V₂ rd₂ t, DecRef 0x200 sInc rd₀ (.ok (V₂, rd₂)) → t.g.V = V₂ → t.g.rd = rd₂ →
       P (box 0) t) :
     CodeLiftsAt A Q hf E κ dSpec ([0x200] ++ [box 0, 0x300].take 1) sInc rd₀ P := by
@@ -462,29 +462,33 @@ theorem dLifts {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState} {P : Nat �
     show argRefs [0x200, box 0] q = _
     rw [argRefs_cons_obj (by decide), argRefs_cons_scalar (box_isScalar 0)]
     simp [argRefs]
-  have hnK := no_exhaust (H := sInc.heap) sInc_K (by decide)
-  have h0 : resultRefs (box 0) 0x200 = 0 := by simp [resultRefs, box_isScalar]
   have ha : ∀ a, 0 < argRefs ([0x200] ++ [box 0, 0x300].take 1) a → a = 0x200 := fun a h => by
     rw [hxs] at h; simp only [single] at h; split at h <;> first | assumption | omega
-  have hK1 : ∀ o, sInc.heap 0x200 = some o → o.1.rc ≠ 1 := fun o ho => by
-    rw [sInc_K] at ho; cases ho; decide
+  -- what the call reads is `K` alone, a leaf
+  have hr : ∀ c, Reachable sInc.heap
+      (fun q => 0 < argRefs ([0x200] ++ [box 0, 0x300].take 1) q ∨ dSpec.globals q) c → c = 0x200 :=
+    fun c hc => hc.lift (P := (· = 0x200)) (fun q hq => hq.elim (ha q) fun h => h.elim)
+      fun a o b hao hb e => by subst e; rw [sInc_K] at hao; cases hao; cases hb
+  have hent : LiftEntry A Q hf dSpec.globals κ ([0x200] ++ [box 0, 0x300].take 1) := by
+    refine ⟨⟨fun _ => False, (fun x hx => by rw [hL] at hx; cases hx), fun _ h => h.elim⟩,
+      fun c hc o ho _ => ?_, fun g hg => hg.elim, fun c hc hq o ho => ?_, fun c o ho => ?_⟩
+    · rw [hV] at hc ho ⊢
+      obtain rfl := hr c hc
+      rw [sInc_K] at ho; cases ho
+      exact ⟨⟨8, by decide⟩, by unfold Packable; decide⟩
+    · rw [hV] at hc
+      obtain rfl := hr c hc
+      exact absurd hq (notQ (by decide) (by decide))
+    · rw [hV] at ho
+      simp only [sInc, Option.map_eq_some_iff] at ho
+      obtain ⟨o₀, h0, rfl⟩ := ho
+      have := mem_of_lookup_eq_some h0
+      simp only [l, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at this
+      rcases this with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+        exact ⟨by decide, by decide⟩
   have he := RunState.lift_entry hm (fun q => by have := hdC.held_ge q; omega) htok
   rw [hV, hrd] at he
-  have hstep : LiftStepOK Q hf dSpec.globals κ (CallState.entry ([0x200] ++ [box 0, 0x300].take 1) sInc rd₀)
-      ⟨V₂, rd₂, resultRefs (box 0), [], []⟩ := by
-    refine ⟨fun a n _ _ hheld => ?_, fun a ha' _ _ => ?_,
-      fun a o _ ha' ho h1 _ _ _ => ?_, fun a o ha' ho h1 _ _ => ?_⟩
-    · have := congrFun hheld 0x200
-      simp only [CallState.entry, hxs, single] at this
-      rw [h0] at this; simp only [ite_true] at this; split at this <;> omega
-    · obtain rfl := ha a ha'
-      refine ⟨fun _ _ c hc => absurd hc (hnK c), fun c hc => absurd hc (hnK c), fun x _ hq _ _ ht => ?_⟩
-      rcases ht with rfl | ⟨b, _, hb, _, _⟩
-      · rcases hq with h | h <;> cases h
-      · exact hnK b hb
-    · obtain rfl := ha a ha'; exact absurd h1 (hK1 o ho)
-    · obtain rfl := ha a ha'; exact absurd h1 (hK1 o ho)
-  exact ⟨⟨by rw [he]; exact hstep, fun _ _ => trivial⟩, fun K _ => hP V₂ rd₂ _ hdec rfl rfl⟩
+  exact ⟨fun _ => hent, fun K _ => hP V₂ rd₂ _ hdec rfl rfl⟩
 
 /-- The views and bytes after `sC`'s drop and after `B`'s. -/
 def sV₃ : AllocView := { VK with heap := VK.heap.setRc 0x100 1 }
@@ -549,7 +553,7 @@ theorem sDom (E : RuntimeEnv A) : ApplyDom A Q caller dSpecs E 3 s 0x100 [box 0,
   simp only [show applyCase [0x200].length 2 [box 0, 0x300].length = .over false by decide]
   refine ⟨fun q hq h0 _ => hcom_C q hq h0, fun h => absurd h (by decide),
     fun h => absurd h (by decide), fun _ w hw hq => ?_, fun h => (nomatch h),
-    fun _ _ h => absurd h (notQ (by decide) (by decide)), fun spec hS n V₀ rd₀ hoc s₁ _ => ?_⟩
+    fun _ _ h => absurd h (notQ (by decide) (by decide)), fun spec hS n V₀ rd₀ hoc s₁ hoe => ?_⟩
   · rw [sRefs, List.mem_singleton] at hw; subst hw
     exact absurd hq (notQ (by decide) (by decide))
   simp only [dSpecs, ↓reduceIte, Option.some.injEq] at hS
@@ -560,7 +564,13 @@ theorem sDom (E : RuntimeEnv A) : ApplyDom A Q caller dSpecs E 3 s 0x100 [box 0,
     rw [iteF (show sHdr.rc ≠ 1 by decide), sRefs] at hoc
     exact hoc.1
   subst hV₀
-  refine dLifts rd₀ fun V₂ rd₂ t hdecK htV htrd => ?_
+  have hL : (s₁.callee (argRefs ([0x200] ++ [box 0, 0x300].take 1))).g.L = [] := by
+    obtain ⟨-, K, raw', mt, hsk, -, rfl⟩ := hoe
+    obtain ⟨o, ho, rfl⟩ := hsk
+    rw [show s.g.V.heap 0x100 = some sC from rfl] at ho
+    cases ho
+    exact (by decide : (s.g.L ++ if sC.1.rc = 1 then [] else incEachList s.g.V.heap sC.2.refs) = [])
+  refine dLifts rd₀ hL fun V₂ rd₂ t hdecK htV htrd => ?_
   have hf₂ : V₂.heap 0x100 = some sC := by
     rw [dec_keep hdecK sInc_K (by decide) (by decide)]; exact sInc_f
   -- the drop of `sC` after the call exhausts nothing

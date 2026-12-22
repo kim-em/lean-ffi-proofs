@@ -175,7 +175,7 @@ theorem liftsReturn {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ
     exact ⟨⟨hx, rfl, _, .refl _, rfl, rfl, hxs, rfl, rfl⟩, hbound⟩
   · obtain ⟨rfl, he⟩ := hexec obs _ h
     cases he
-    refine ⟨trivial, fun K hK => ?_⟩
+    refine ⟨fun h => absurd rfl h, fun K hK => ?_⟩
     cases hK
     have e : (⟨Vc, rdc, resultRefs x, [], []⟩ : CallState) = CallState.entry xs κ.g.V κ.g.rd := by
       rw [hV, hrd, CallState.entry, hxs]

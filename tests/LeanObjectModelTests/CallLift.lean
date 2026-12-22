@@ -5,14 +5,21 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanObjectModel
 import LeanObjectModelTests.GlobalInv
 import LeanObjectModelTests.CallRules
+import LeanObjectModelTests.CallCheck
 
 /-!
 # The lift of a call's operations: what its domain asks, on small heaps
 
 The domain of an operation lifted to the call's own steps
-(`LiftStepOK`, `CallLift.lean`), on small heaps: each clause is
-exercised by a legal operation (`CallStep`) from a laid-out lifted state
-of the discipline with well-formed tokens, where the clause fails.
+(`LiftStepOK`, `CallLift.lean`), and the conditions on the call's entry
+it follows from (`LiftEntry`), on small heaps: each clause of the domain
+is exercised by a legal operation (`CallStep`) from a laid-out lifted
+state of the discipline with well-formed tokens, where the clause fails,
+at an entry where the matching entry condition fails (the ledger
+premise `reads` at the pending acquisition; `protect` at the protected
+string and the shared protected constructor; `roots` at the global
+another thread holds; `storage` at the constructor with no allocator
+record, the oversized block and the child at `2 ^ 48`).
 
 - **No run of own steps reaches the lifted next state**, for any skips
   recorded, since every such run keeps the discipline (`GRun.call`):
@@ -42,7 +49,12 @@ of the discipline with well-formed tokens, where the clause fails.
     caller protects and holds (the write's `keepQ` clause, which
     `OwnStep.update` asks frame-independently).
 - **A lift in the domain**: the drop of a string the call alone holds,
-  a run of own steps to the lifted next state (`CallStep.liftOwn`).
+  a run of own steps to the lifted next state (`CallStep.liftOwn`), and
+  from its entry, every entry condition met, with no per-step premise
+  (`LegalRun.liftOwn_entry`).
+- **A write keeps a string's UTF-8** (`CallStep.write`'s premise): a
+  rewrite of the empty string to a byte that is no UTF-8 is excluded,
+  and the checker rejects it.
 -/
 
 namespace LeanObjectModelTests.CallLift
@@ -674,6 +686,7 @@ theorem sK_write (E : RuntimeEnv A) (G : Nat → Prop) : CallStep E G sK tK :=
       have : kO'.extent = 16 := by decide
       simp only [List.length_singleton, List.length_nil] at h1
       rw [this] at h2; simp [Layout.ctorObjsOff] at h1; omega)
+    (fun _ _ _ _ _ _ h => nomatch h)
 
 /-- **The write's `keepQ` clause is not implied**: the rewrite is legal,
 its lifted entry a laid-out state of the discipline with well-formed
@@ -686,7 +699,7 @@ example (E : RuntimeEnv A) (G : Nat → Prop) :
   rw [κK_lift]
   refine ⟨sK_write E G, κK_disc, kV_wf.laid.laidOff, str_tokens _ rfl rfl rfl _ _, fun h => ?_⟩
   exact (h.2.2.1 0x40 kO kO' (by decide) rfl rfl rfl rfl
-    (.inl fun e => absurd (congrArg (fun o : Obj => o.2.refs) e) (by decide))).2.2.1 0x80 (by decide)
+    (.inl fun e => absurd (congrArg (fun o : Obj => o.2.refs) e) (by decide))).2.2 0x80 (by decide)
     (by rw [kO'_refs]; rfl) 0x80 kB rfl rfl (by decide) (.root rfl)
 
 /-! ### A drop's packability: a child at `2 ^ 48` on `aarch64_va52`
@@ -782,5 +795,92 @@ example (E : RuntimeEnv A52) (G : Nat → Prop) :
       (fun b hb => by obtain rfl := List.mem_singleton.mp hb; exact hP) (by simp [edgesFrom]; decide)
   have := ((h.2.1 0x40 (by decide) p_drop rfl).2.1 (2 ^ 48) hC pC rfl).2 (by decide)
   exact absurd this (by unfold Packable; decide)
+
+/-! ## The entry's conditions
+
+Each clause of `LiftEntry` fails at the entry of the fixture above that
+exercises it, so `LegalRun.liftOwn_entry` asks it; where all hold, the
+drop's run lifts from the entry with no per-step premise. -/
+
+/-- The ledger premise (`reads`): the pending acquisition is an entry
+about the string the call reads, at a tracked count, from no source,
+and the string's references outside the call and the ledger cancel
+(`1 + -1`). -/
+example (G : Nat → Prop) : ¬ LiftEntry A (fun _ => False) (fun _ => 0) G κP [0x40] := fun h => by
+  obtain ⟨R, hR, hRq⟩ := h.reads
+  have hr := (hR (.incPending 0x40) (by simp [κP]) 0x40 (.root (.inl (by decide)))).2 rfl (strObj 1) rfl
+    (by decide)
+  have := hRq 0x40 (hr.resolve_left (by simp [InFlight.src]))
+  exact absurd this (by decide)
+
+/-- No object of `Q` read but a persistent one (`protect`): the call
+holds the protected string. -/
+example (G : Nat → Prop) : ¬ LiftEntry A Qs (fun _ => 0) G κQ [0x40] := fun h =>
+  absurd (h.protect 0x40 (.root (.inl (by decide))) rfl (strObj 1) rfl) (by decide)
+
+/-- The globals rooted (`roots`): the global is another thread's, at
+count 1. -/
+example : ¬ LiftEntry A (fun _ => False) (fun _ => 0) (· = 0x40) κR [] := fun h => by
+  rcases h.roots 0x40 rfl with h | ⟨⟨o, ho, h0⟩, -⟩
+  · exact absurd h (by decide)
+  · obtain ⟨-, rfl⟩ := strView_heap 1 _ _ ho; exact absurd h0 (by decide)
+
+/-- The storage of what the call reads (`storage`): the constructor has
+no allocator record. -/
+example (G : Nat → Prop) : ¬ LiftEntry A (fun _ => False) (fun _ => 0) G κB [0x40] := fun h => by
+  obtain ⟨n, hn⟩ := (h.storage 0x40 (.root (.inl (by decide))) ctorObj rfl (by decide)).1
+  cases hn
+
+/-- Nor here: the string's recorded block is larger than its extent. -/
+example (G : Nat → Prop) : ¬ LiftEntry A (fun _ => False) (fun _ => 0) G κA [0x40] := fun h =>
+  absurd (h.storage 0x40 (.root (.inl (by decide))) (strObj 1) rfl (by decide)).1
+    (show ¬ (0x40, 33) ∈ [(0x40, 64)] by decide)
+
+/-- Nor here: the child the call reads is at `2 ^ 48`, not packable. -/
+example (G : Nat → Prop) : ¬ LiftEntry A52 (fun _ => False) (fun _ => 0) G κV [0x40] := fun h =>
+  absurd (h.storage (2 ^ 48) (.edge (.root (.inl (by decide))) (show pV.heap 0x40 = some pP by decide)
+    (by decide)) pC (by decide) (by decide)).2 (by unfold Packable; decide)
+
+/-- No object of `Q` read but a persistent one (`protect`): the call
+reads the multi-threaded protected constructor through its own. -/
+example (G : Nat → Prop) : ¬ LiftEntry A kQ khf G κK [0x40] := fun h =>
+  absurd (h.protect 0x80 (.edge (.root (.inl (by decide))) (show kV.heap 0x40 = some kO by decide)
+    (by decide)) rfl kB (by decide)) (by decide)
+
+/-- **The entry's conditions hold at the string held by the call alone,
+protected by no one**, and its drop's run lifts from the entry
+(`LegalRun.liftOwn_entry`), the domain derived. -/
+example (E : RuntimeEnv A) : ∃ K, TraceSkips s₀ [t₀] K ∧ ∃ c p,
+    GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
+      c p κQ (κQ.lift K t₀) := by
+  have he : LiftEntry A (fun _ => False) (fun _ => 0) (fun _ => False) κQ [0x40] := by
+    refine ⟨⟨fun _ => False, (fun _ h => by cases h), fun _ h => h.elim⟩, fun c hc o ho _ => ?_,
+      fun _ h => h.elim, fun _ _ h => h.elim, fun c o ho => ?_⟩
+    · obtain ⟨rfl, rfl⟩ := strView_heap 1 c o ho
+      exact ⟨str_backed, by unfold Packable; decide⟩
+    · obtain ⟨-, rfl⟩ := strView_heap 1 c o ho; exact ⟨by decide, by decide⟩
+  have hr : LegalRun E (fun _ => False) (CallState.entry [0x40] κQ.g.V κQ.g.rd) [t₀] t₀ :=
+    .step (s₀_drop E _) (.refl _)
+  exact hr.liftOwn_entry κQ_disc₀ κQ_laid κQ_tokens rfl (fun _ h => h) fun _ => he
+
+/-! ## A write keeps a string's UTF-8
+
+`CallStep.write` asks a string valid as UTF-8 with its length its
+characters' count to stay so: the empty string rewritten in place to
+the one byte `0xFF`, no UTF-8, at length 1, is no legal write, and the
+checker (`CallCheck`'s `utf8KeptB`) rejects it; a rewrite to `"a"` is
+kept. -/
+
+def badStr : Obj := (⟨1, 0, 0, Layout.tagString⟩, .string 1 1 [0xFF])
+
+def aStr : Obj := (⟨1, 0, 0, Layout.tagString⟩, .string 1 1 [97])
+
+example : ¬ ∀ cap len data cap' len' data', (strObj 1).2 = .string cap len data →
+    badStr.2 = .string cap' len' data' → Utf8Length data len → Utf8Length data' len' := fun h =>
+  absurd (h _ _ _ _ _ _ rfl rfl (by decide)) (by decide)
+
+example : CallCheck.utf8KeptB (strObj 1) badStr = false := by decide
+
+example : CallCheck.utf8KeptB (strObj 1) aStr = true := by decide
 
 end LeanObjectModelTests.CallLift
