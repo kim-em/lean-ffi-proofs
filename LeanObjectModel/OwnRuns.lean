@@ -1351,7 +1351,7 @@ theorem ReleaseClosure.toPending {U V' : AllocView} {rd rd' : ByteReader} {f r :
     (hr : U.heap r = Option.none) (hR : R.1.rc = 1) (hrf : r ≠ f) (hap : U.Apart r R.extent)
     (hext : ∀ c o, U.heap c = some o → 8 ≤ o.extent)
     (hnf : ∀ of, U.heap f = some of → of.2.refs.count r = 0)
-    (hno : ∀ of, U.heap f = some of → ∀ b, DropExhausts (U.heap.incEach of.2.refs) f b →
+    (hno : ∀ of, U.heap f = some of → of.1.rc ≠ 1 → ∀ b, DropExhausts (U.heap.incEach of.2.refs) f b →
       ∀ ob, U.heap b = some ob → ob.2.refs.count r = 0)
     (h : ReleaseClosure f (U.addObj r R) rd V' rd') :
     ∃ U' : AllocView, V' = U'.addObj r R ∧ U'.pending = U.pending ∧ U'.heap r = Option.none ∧
@@ -1384,11 +1384,96 @@ theorem ReleaseClosure.toPending {U V' : AllocView} {rd rd' : ByteReader} {f r :
     have hno₂ : ∀ b, DropExhausts U₂.heap f b → ∀ ob, U₂.heap b = some ob →
         ob.2.refs.count r = 0 := fun b hb ob hob => by
       obtain ⟨o₀, h0, e, -⟩ := hsome b ob hob
-      rw [e]; rw [hh₂] at hb; exact hno _ ho' b hb o₀ h0
+      rw [e]; rw [hh₂] at hb; exact hno _ ho' h1 b hb o₀ h0
     obtain ⟨U', rfl, hp', hr', hag', hdec'⟩ := DecRef.toPending hr₂ hR hrf hap₂ hext₂ hno₂ hdec
     refine ⟨U', rfl, by rw [hp', hp₂], hr', fun x h1 h2 => by rw [hag' x h1 h2, hag₂ x h1 h2],
       hdr, fn, ar, fixed, ho', ?_⟩
     rw [iteF h1]
     exact ⟨_, rd₂, hinc', hdec'⟩
+
+/-! ## `fix_args` in the runtime's order -/
+
+/-- **A fresh block allocated and written, as the call's own steps**
+(`AllocStep.alloc`, then `AllocStep.init`): the block is pending, the
+call's new raw token. -/
+theorem OwnStep.allocInitRun {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {E : RuntimeEnv A}
+    (s : RunState) {n r : Nat} {rd₁ : ByteReader}
+    (hA : A.top ≤ 2 ^ 48) (ht : s.g.TokensOK)
+    (hfb : s.g.V.FreshBlock E n r) (hw : WritesOnly s.g.rd rd₁ r n) :
+    ∃ mt : Nat × Nat → Prop,
+      (∀ b, mt b ↔ (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ (r, n) :: s.g.raw ++ s.g.resv) ∧
+      GRun (OwnStep A Q hf) env (fun _ => 0) (fun _ => 0) s
+        ⟨⟨⟨s.g.V.heap, (r, n) :: s.g.V.pending, s.g.V.blocks⟩, rd₁, s.g.held, s.g.L, s.g.D,
+          s.g.dels, (r, n) :: s.g.raw, s.g.resv⟩, s.mine, mt, s.hfTok⟩ := by
+  obtain ⟨hn, -, hok, hap⟩ := hfb
+  have hnot : (r, n) ∉ s.g.raw ++ s.g.resv := fun hm => by
+    rcases hap.2.1 _ (ht.2.1 _ hm) with e | e <;> simp at e <;> omega
+  have hne : ∀ b, b ∈ s.g.raw ++ s.g.resv → b ≠ (r, n) := fun b hb e => hnot (e ▸ hb)
+  have hcnt : ∀ b, b ≠ (r, n) → ∀ l : List (Nat × Nat), ((r, n) :: l).count b = l.count b :=
+    fun b hb l => by simp [Ne.symm hb]
+  let V₂ : AllocView := { s.g.V with pending := (r, n) :: s.g.V.pending }
+  let m₂ : Nat × Nat → Prop := fun b =>
+    (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ (r, n) :: s.g.raw ++ s.g.resv
+  let s₂ : RunState := ⟨{ s.g with V := V₂, raw := (r, n) :: s.g.raw }, s.mine, m₂, s.hfTok⟩
+  have hm₂ : s₂.mineTok (r, n) := ⟨.inr hnot, List.mem_cons_self⟩
+  refine ⟨fun b => (m₂ b ∨ b ∉ s₂.g.raw ++ s₂.g.resv) ∧ b ∈ s₂.g.raw ++ s₂.g.resv, fun b =>
+    ⟨fun ⟨h, hb⟩ => h.elim id (fun h => absurd hb h), fun h => ⟨.inl h, h.2⟩⟩, ?_⟩
+  have st₂ : OwnStep A Q hf (fun _ => 0) (fun _ => 0) s s₂ :=
+    .alloc (.alloc hn hok hap rfl (fun _ _ => rfl) rfl rfl rfl rfl rfl rfl
+        (AddrProfile.packable_of_le hA hn hok.rangeOK)
+        (by have := hok.2.2; unfold mallocMax; omega))
+      (fun _ => Nat.zero_le _) (funext fun _ => rfl)
+      (fun b hb _ => ⟨hcnt b (hne b hb) _, hcnt b (hne b hb) _, fun _ _ _ => rfl⟩) rfl rfl
+      (fun x _ h h' => by simp only [s₂, V₂] at h h'; rw [h] at h'; cases h')
+      (fun _ _ _ _ _ => rfl)
+  have st₃ : OwnStep A Q hf (fun _ => 0) (fun _ => 0) s₂
+      ⟨{ s.g with V := V₂, rd := rd₁, raw := (r, n) :: s.g.raw }, s.mine,
+        fun b => (m₂ b ∨ b ∉ s₂.g.raw ++ s₂.g.resv) ∧ b ∈ s₂.g.raw ++ s₂.g.resv, s.hfTok⟩ :=
+    .alloc (.init (p := r) (n := n) (q := r) (m := n) List.mem_cons_self
+        List.mem_cons_self (Nat.le_refl _) (Nat.le_refl _) rfl hw rfl rfl rfl rfl rfl rfl)
+      (fun _ => Nat.zero_le _) (funext fun _ => rfl)
+      (fun b hb hnm => by
+        have hb' : b ≠ (r, n) := fun e => hnm (e ▸ hm₂)
+        have hbs : b ∈ s.g.raw ++ s.g.resv := by
+          simp only [s₂, List.cons_append, List.mem_cons] at hb
+          exact hb.resolve_left hb'
+        exact ⟨rfl, rfl, fun x h1 h2 => hw x (by rcases hap.2.1 b (ht.2.1 b hbs) with e | e <;> omega)⟩)
+      rfl rfl
+      (fun x _ h h' => by simp only [s₂, V₂] at h h'; rw [h] at h'; cases h')
+      (fun _ _ _ _ _ => rfl)
+  exact (GRun.own st₂ (.own st₃ (.done _))).cast (fun _ => rfl) (fun _ => rfl)
+
+/-- **A pending block of the call's adopted as an object, as one own
+step** (`AllocStep.adopt`): the block's token spent, the object's
+references moved into its slots, the call holding the one to it. -/
+theorem OwnStep.adoptRun {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    (s : RunState) {W : AllocView} {r : Nat} {o : Obj}
+    (hV : s.g.V = { W with pending := (r, o.extent) :: W.pending })
+    (hraw : (r, o.extent) ∈ s.g.raw) (hmt : s.mineTok (r, o.extent)) (hr0 : W.heap r = Option.none)
+    (hobj : ObjAt A s.g.rd r o) (hz : ZeroPadded s.g.rd r o) (hrc : o.1.rc = 1) (hah : AllocHeader o)
+    (hrefs : ∀ q, o.2.refs.count q ≤ s.mine q) (hrh : ∀ q, o.2.refs.count q ≤ s.g.held q) :
+    GRun (OwnStep A Q hf) env (fun q => o.2.refs.count q) (single r) s
+      ⟨⟨W.addObj r o, s.g.rd, fun q => s.g.held q + single r q - o.2.refs.count q, s.g.L, s.g.D,
+        s.g.dels, s.g.raw.erase (r, o.extent), s.g.resv⟩,
+        fun q => s.mine q + single r q - o.2.refs.count q,
+        fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ s.g.raw.erase (r, o.extent) ++ s.g.resv,
+        s.hfTok⟩ := by
+  have hpend : (r, o.extent) ∈ s.g.V.pending := by rw [hV]; exact List.mem_cons_self
+  have hr0' : s.g.V.heap r = Option.none := by rw [hV]; exact hr0
+  refine .own (.alloc (.adopt hraw hpend hr0' hobj.2.1 hrc hrh
+      (by rw [hV]; exact (AllocView.publish_allocated _ _ _).symm) rfl rfl rfl rfl rfl rfl rfl hah)
+    hrefs rfl (fun b hb hnm => ?_) rfl rfl (fun x o' h h' => ?_) (fun x o' _ h _ => ?_)) (.done _)
+  · have hb' : b ≠ (r, o.extent) := fun e => hnm (e ▸ hmt)
+    refine ⟨by simp [List.count_append, List.count_erase, Ne.symm hb'], ?_, fun _ _ _ => rfl⟩
+    rw [hV]; simp [AllocView.addObj, Ne.symm hb']
+  · simp only [AllocView.addObj, LeanHeap.set] at h'
+    split at h'
+    · rename_i e; subst e; cases h'; exact ⟨hobj, hz⟩
+    · rw [hV] at h; rw [h] at h'; cases h'
+  · have hx : x ≠ r := fun e => by subst e; rw [hr0'] at h; cases h
+    rw [hV] at h ⊢
+    simp [AllocView.addObj, LeanHeap.set, hx]
 
 end LeanObjectModel
