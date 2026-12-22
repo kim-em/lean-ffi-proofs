@@ -237,6 +237,7 @@ theorem discF (rd : ByteReader) : Discipline Q (fun _ => 0) (crf (g0 rd)) where
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
   callOne := (GState.callIdle_nil rfl).callOne
+  sharedClosed := GState.sharedClosed_of_ofList _
 
 theorem atF (rd : ByteReader) : (crf (g0 rd)).At (csF rd) :=
   ⟨rfl, rfl, rfl, fun _ => by simp [crf, csF], fun _ h => absurd h List.not_mem_nil,
@@ -450,6 +451,7 @@ theorem discF2 (rd : ByteReader) : Discipline Q (fun _ => 0) (crf (g02 rd)) wher
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
   callOne := (GState.callIdle_nil rfl).callOne
+  sharedClosed := GState.sharedClosed_of_ofList _
 
 /-- **The second request refused after the first granted is a failing
 segment** with `prior = [256]`, `n = 512`, and its end is the contract's

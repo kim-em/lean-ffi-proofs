@@ -103,6 +103,7 @@ theorem disc₀ : Discipline Q hf s₀ where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact M_stable

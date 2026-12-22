@@ -327,6 +327,27 @@ theorem discipline {s : RunState} (hs : St s) (hinv : s.g.Inv) : Discipline Q hf
   pendPublic := GState.pendPublic_of_marks hs.marks
   ledgerWF := GState.ledgerWF_of_clean (by rw [hs.L]; rfl)
   winNotQ _ _ _ _ h := by rw [hs.pend, P] at h; simp at h
+  sharedClosed y oy x hy hu _ _ hlt := by
+    -- the shared objects are the box, with no references, and the copy's
+    -- source, whose one reference is to the box
+    have hS := hs.shape
+    have hx : 0 < oy.2.refs.count x := by omega
+    by_cases e5 : y = 0x500
+    · subst e5; rw [hS.at500] at hy; cases hy
+      have : x = 0x40 := by simp [SA, ObjBody.refs, ObjBody.fields] at hx; exact hx.1
+      subst this; exact ⟨_, hS.at40, by decide⟩
+    · exfalso
+      by_cases e4 : y = 0x40
+      · subst e4; rw [hS.at40] at hy; cases hy; simp [RelySteps.box, ObjBody.refs, ObjBody.fields] at hx
+      by_cases e1 : y = 0x100
+      · subst e1; rw [hS.at100] at hy; cases hy; exact absurd hu (by decide)
+      by_cases e2 : y = 0x200
+      · subst e2; rcases hS.at200 with h | h <;> rw [h] at hy <;> cases hy <;>
+          exact absurd hu (by decide)
+      by_cases e3 : y = 0x300
+      · subst e3; rcases hS.at300 with h | h <;> rw [h] at hy <;> cases hy <;>
+          exact absurd hu (by decide)
+      rw [hS.off y e4 e1 e2 e3 e5] at hy; cases hy
   present a ha := by
     rcases ha with rfl | rfl
     · rw [hs.shape.at40]; rfl
@@ -929,7 +950,9 @@ theorem finish_step : PendStep A (fun _ => 0) (fun _ => 0) gR gF :=
     rfl rfl rfl rfl rfl rfl rfl rfl rfl (by decide)
 
 /-- The operations in flight stay well formed along both. -/
-example : gF.PendingWF := finish_step.pendWF (resolve_step.pendWF discipline₀.pendWF)
+example : gF.PendingWF :=
+  finish_step.pendWF (resolve_step.pendWF discipline₀.pendWF fun _ _ _ h => nomatch h)
+    fun _ _ _ h => nomatch h
 
 def sR : RunState := ⟨gR, fun _ => 0, fun _ => False, fun _ => False⟩
 

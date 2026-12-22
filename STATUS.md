@@ -2077,13 +2077,13 @@ and its exit are on main.
     marking, `ThunkForceShared.winnerRun_marked` with
     `MarkMtCall.realize_ret`'s `MarkMtCall.Ret` for the result as the
     marking's root; `ThunkForceShared.ownRun` derives the application
-    from the closure's contract, `Apply1` in `ApplyDom`, and the
-    result's marking, `ThunkForceShared.MarkPhase`: none for a scalar or
+    from the closure's contract, `Apply1` in `ApplyDom`, and takes the
+    result's marking, `ThunkForceShared.MarkPhase` (none for a scalar or
     shared result, or the call's own marking rooted at it, other threads'
-    steps alone before and after it, a premise over every state at the
-    application's end, which only a result needing no marking meets in
-    general; `ThunkForceShared.ownRunAt` takes the marking at the
-    application end a client built. Toward discharging that premise
+    steps alone before and after it), as its premise `hmark`;
+    `ThunkForceShared.ownRunPrivate` derives that marking at the
+    application's end instead (A3d-1b, below); `ThunkForceShared.ownRunAt` takes the marking at the
+    application end a client built. Toward deriving it
     (A3d-1): `ApplyDom` now carries a continuation `P`, asked at the
     application's actual end (`ApplyEnd` for the scalar and `fix_args`
     arms, the code's lifted end resumed for a saturated call) and
@@ -2097,7 +2097,13 @@ and its exit are on main.
     in `lean_mark_mt`'s domain, the call's own start of the marking is
     an own step (`OwnStep.markStart_of_private`; tested through
     `ApplyAux.nestRun`'s continuation at `OwnForceSharedFresh`'s
-    application end, `MarkPrivate.lean`). The forward solo completion
+    application end, `MarkPrivate.lean`). The discipline now carries
+    the shared closure invariant as its field `sharedClosed`
+    (`GState.SharedClosed`: a shared object off the deletion list and
+    unmarked has owning edges, its `stale` entries excluded, only to
+    shared objects), preserved by every step (`EnvStep.sharedClosed`,
+    `OwnStepM.sharedClosed`, from `markedShared`; `Discipline.step`
+    takes it as a premise). The forward solo completion
     (`MarkSolo.lean`): from such a state, the call's iterations alone
     (`OwnStep.markSolo_iter`, each a `MarkSplit.step` of the call's
     record, the sequential walk's, which has a successful run to an
@@ -2110,20 +2116,43 @@ and its exit are on main.
     (`MarkWrites`), its bytes and its ledger, reset corrections
     appended (`GRun.markSolo`); with the start, a `MarkPhase`
     (`ThunkForceShared.MarkPhase.of_private`; tested at the same
-    application end, `R` multi-threaded at the finish). Queued
-    as A3d-1b: `Publishable` (everything the result reaches by
-    owning edges beyond what the walk marks shared, transitively, not
-    only the walk's immediate frontier: in a chain `R → S → T` with `S`
-    alone shared the walk marks `R` and skips `S`, leaving `T`
-    unshared, which `ThunkForceShared.ownRun`'s store rules out; the
-    shared-root case too; and outside the deletion list, unmarked), derived if
-    possible from a closure invariant of the discipline (a shared object
-    points only to shared, persistent or scalar objects, as
-    `lean_mark_mt` before publishing and every shared write maintain;
-    its narrowest true form, e.g. outside an in-progress walk or modulo
-    the walk's worklist and parked slots, to be settled), added as a
-    separate conjunct where the thunk's `P` is used, and `hmark`'s
-    removal from `ThunkForceShared.ownRun` and `mixedRunApply`), and the publication
+    application end, `R` multi-threaded at the finish). Beside
+    `ThunkForceShared.ownRun` and `ThunkForceShared.mixedRunApply`
+    (kept, their statements unchanged, `hmark` given at every
+    application end), `ThunkForceShared.ownRunPrivate` and
+    `ThunkForceShared.mixedRunApplyPrivate` (A3d-1b, `MarkPublish.lean`,
+    the same conclusions) have no marking premise: the application's
+    continuation (`ApplyDom`'s `P`) is the result's privacy
+    (`ResultPrivate`), asked only at the outcome `happ` selects (the
+    result at `V₂`, `rd₂`), and the marking is derived from it at the
+    application's end (`ThunkForceShared.MarkPhase.of_result`): none for
+    a scalar or a shared result; for an unshared one its `MarkSet` (the
+    sequential walk's end, `markRun_terminates_of`, `MarkRun.complete`),
+    private by `ResultPrivate`, in `lean_mark_mt`'s domain
+    (`Discipline.markPre`: what the walk marks the call reaches, so it is
+    laid out and not an external object), and the call's own marking
+    run alone (`MarkPhase.of_private`), the result shared at the finish.
+    All four are instances of one run each
+    (`ThunkForceShared.ownRunWith`, `ThunkForceShared.mixedRunApplyWith`:
+    any continuation, the marking given where it holds). In
+    `ownRunPrivate` and `mixedRunApplyPrivate`, what the store publishes
+    is never stated as a premise (no `Publishable`; `ownRun` and
+    `mixedRunApply`, kept, still take it within `hmark`): what
+    a shared object the call idle holds reaches by owning edges is
+    shared, unmarked and off the deletion list (`Discipline.reach_shared`,
+    from `sharedClosed`, `markedHidden` and the reach's
+    `CallAccessible`), at the application's end for a shared result and
+    at the marking's finish for an unshared one, so the chain `R → S → T`
+    with `S` alone shared (the walk marking `R` and skipping `S`) is
+    excluded by the discipline itself (`chain_not_closed`). Tested: the
+    winner's forcing with `F`'s allocating application, the unshared
+    result marked by the derived phase (`MarkPrivate.lean`); the
+    existing scalar- and shared-result forcings
+    (`OwnForceSharedMore.lean`, `OwnForceSharedWinner.lean`,
+    `OwnForceMixedOutcome.lean`) through both the old theorems and the
+    new ones; each of
+    `GState.SharedClosed`'s three exclusions needed, two at states
+    reached by the model's steps (`SharedClosed.lean`)), and the publication
     (`OwnStepM.thunkValueShared`: what the result reaches shared, whoever
     holds it, the call and its caller's frame keeping aliases of an
     object already multi-threaded as in the runtime), as one run of own
@@ -2318,11 +2347,21 @@ and its exit are on main.
     protected: `Discipline.protect` and `protect_nonzero` take a forced
     premise that none is open on the object they protect (discharged in
     `ShareWalk.protect` from the thunk's body, `PendingWF.noWindow_of_body`;
-    `GetWindow.protect_forced`). Follow-up: once the discipline's
-    `sharedClosed` (A3d-1b) is in, derive `getOpen`'s and `PendingOp.OK`'s
-    premise that the window's saved word is shared from it (a shared ref's
-    slot is a non-stale owning edge; whichever of GETWIN-1 and sharedClosed
-    lands second does it). Tests: `tests/LeanObjectModelTests/GetWindow.lean`.
+    `GetWindow.protect_forced`). `getOpen` asks nothing of the word it
+    saves (its premise that the word is shared is removed, a widening of
+    the trusted `PendStep`): that it is shared is derived from the
+    discipline's `sharedClosed` (A3d-1b) before the opening (the ref's slot
+    is an owning edge of a shared ref off the deletion list with no `stale`
+    entry, unmarked since the step changes it, `OtherStep.access` and
+    `markedHidden`; `GState.SharedClosed.ref_word`, `PendStep.open_heap`,
+    discharging `PendStep.pendWF`'s premise in `OtherStep.discipline`).
+    `PendingOp.OK`'s clause on a window's word stays: while the window is
+    open the ref's slot is null, so the closure, read on the heap, says
+    nothing of the word, and the clause is what carries it (kept by
+    `shared_fwd`, the word held by the window). Tests:
+    `tests/LeanObjectModelTests/GetWindow.lean` (`s_word_shared`,
+    `open_step`, `w_pendWF`; through `OtherStep.discipline` on a
+    disciplined fixture with encoded bytes, `otherD`, `discD'`).
   - Split marking (follow-up 4c; trusted definitions `GState.marks`,
     `Marking`, `MarkSplit`, `GState.Marked`, `GState.Reserved`,
     `GState.markHeld`, `GState.UnparkedReach`, `OtherAccessible`,

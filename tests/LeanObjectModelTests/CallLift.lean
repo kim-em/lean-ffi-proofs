@@ -281,6 +281,7 @@ theorem κQ_disc : Discipline Qs (fun _ => 0) κQ where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList _
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained _ o _ ho h := absurd (str_rc ho) (by intro e; rw [e] at h; exact absurd h (by decide))
@@ -347,6 +348,7 @@ theorem κQ_disc₀ : Discipline (fun _ => False) (fun _ => 0) κQ where
   pendWF := κQ_disc.pendWF
   pendPublic := κQ_disc.pendPublic
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList _
   present _ h := h.elim
   notDeleting _ _ h := by cases h
   retained _ _ h := h.elim
@@ -406,7 +408,8 @@ theorem disc_of {g : GState} {mine : Nat → Nat} (hinv : g.Inv) (hle : ∀ q, m
     (hst : ∀ y x, g.L.count (.stale y x) = 0) (he : ∀ r a, g.L.count (.edgeInc r a) = 0)
     (hp : g.pend = [] := by rfl)
     (hi : ∀ a, g.L.count (.incPending a) = 0 := by intro a; first | rfl | simp)
-    (hlw : g.LedgerWF := by exact GState.ledgerWF_of_clean) :
+    (hlw : g.LedgerWF := by exact GState.ledgerWF_of_clean)
+    (hsc : g.SharedClosed := by exact GState.sharedClosed_of_ofList _) :
     Discipline (fun _ => False) (fun _ => 0) ⟨g, mine, fun _ => False, fun _ => False⟩ where
   inv := hinv
   markHeld_le := RunState.markHeld_le_of_nil hm fun q => hle q
@@ -415,6 +418,7 @@ theorem disc_of {g : GState} {mine : Nat → Nat} (hinv : g.Inv) (hle : ∀ q, m
   pendPublic := GState.pendPublic_nil hp
   ledgerWF := hlw
   winNotQ := GState.winNotQ_of_nil hp
+  sharedClosed := hsc
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim
@@ -679,6 +683,7 @@ theorem κK_disc : Discipline kQ khf κK where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList kl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a _ ha _ _ := by subst ha; exact .root (by decide)

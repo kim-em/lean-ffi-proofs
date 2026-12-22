@@ -382,7 +382,8 @@ theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} 
     pendWF := hd.pendWF
     pendPublic := hd.pendPublic
     ledgerWF := hd.ledgerWF
-    winNotQ := hd.winNotQ }
+    winNotQ := hd.winNotQ
+    sharedClosed := hd.sharedClosed }
 
 /-- **A callee's run nested in its caller's.** From a state `σ` of the
 caller's discipline, a call passing the references `a` (at most the

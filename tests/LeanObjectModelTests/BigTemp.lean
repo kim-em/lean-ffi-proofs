@@ -802,6 +802,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (t₀ rd) where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList _
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
@@ -1061,6 +1062,7 @@ theorem discipline₀ : Discipline Q caller (st c₀ (K - 1) (fun _ => 0) []) wh
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList _
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
@@ -1287,6 +1289,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList _
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by obtain rfl := footprint ha; exact .root (by decide)
@@ -1619,7 +1622,8 @@ theorem commit_step {rd : ByteReader} (hV : V₀.WF A rd) : PendStep A (fun _ =>
 
 /-- The operations in flight are well formed at the check and after the add. -/
 example {rd : ByteReader} (hV : V₀.WF A rd) : (gC rd).PendingWF :=
-  (commit_step hV).pendWF ((begin_step hV).pendWF (GState.PendingWF.nil rfl fun _ => rfl))
+  (commit_step hV).pendWF ((begin_step hV).pendWF (GState.PendingWF.nil rfl fun _ => rfl)
+    fun _ _ _ h => nomatch h) fun _ _ _ h => nomatch h
 
 end LeanObjectModelTests.BigTempStored
 
@@ -1746,6 +1750,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList _
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
@@ -2203,6 +2208,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList _
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)

@@ -187,6 +187,7 @@ theorem disc : Discipline Q caller s where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
 
 theorem laid : s.Laid A caller := wf.laid.laidOff
 

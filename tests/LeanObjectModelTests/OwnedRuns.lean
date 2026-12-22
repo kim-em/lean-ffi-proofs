@@ -126,6 +126,7 @@ theorem ndisc : Discipline nQ nhf ns where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList nl
   present q hq := by cases hq; decide
   notDeleting _ _ h := by cases h
   retained a _ hq _ _ := by cases hq; exact retained_80
@@ -410,6 +411,7 @@ theorem edisc : Discipline eQ ehf es where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList el
   present q hq := by rcases hq with rfl | rfl <;> decide
   notDeleting _ _ h := by cases h
   retained a _ hq _ _ := e_retained a hq

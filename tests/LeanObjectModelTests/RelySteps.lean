@@ -460,6 +460,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (s₀ rd) where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l₀
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by obtain rfl := footprint ha; exact .root (by decide)
@@ -564,6 +565,7 @@ theorem disciplineNeg (rd : ByteReader) : Discipline Q caller (sNeg rd) where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList lNeg
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by obtain rfl := footprint ha; exact .root (by decide)
@@ -761,6 +763,7 @@ theorem discipline : Discipline Q hf s where
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
   winNotQ _ _ _ _ h := by simp [s, P] at h
+  sharedClosed := GState.sharedClosed_of_ofList _
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by
@@ -830,6 +833,7 @@ theorem discipline_v : Discipline Q hf sv where
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
   winNotQ _ _ _ _ h := by simp [sv, P] at h
+  sharedClosed := GState.sharedClosed_of_ofList lv
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by
@@ -908,6 +912,7 @@ theorem discipline : Discipline Q hf s where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by
@@ -1135,6 +1140,14 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
     fun a d hx => by
       simp only [List.mem_singleton, InFlight.reset.injEq] at hx
       obtain ⟨-, rfl⟩ := hx; decide⟩
+  sharedClosed y oy x hy _ _ _ hlt := by
+    -- the one object has no references
+    obtain ⟨o₀, h0, hb, -⟩ := LeanHeap.markRc_some
+      (show (Vr Layout.intMax).heap.markRc [0x100] markMtRc y = some oy from hy)
+    have h1 := mem_of_lookup (l := lr Layout.intMax) h0
+    simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+    obtain ⟨-, rfl⟩ := h1
+    rw [hb] at hlt; simp [ObjBody.refs, ObjBody.fields] at hlt
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
@@ -1340,6 +1353,9 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.rcSticky).WF A rd) :
     pendWF := GState.PendingWF.nil
     pendPublic := GState.pendPublic_nil
     ledgerWF := hs.ledgerWF (inv rd) (.empty rfl rfl) (ledgerWF₀ rd)
+    sharedClosed := hs.sharedClosed (inv rd) (.empty rfl rfl)
+      (fun _ h => absurd h (GState.not_marked_nil rfl _))
+      (GState.sharedClosed_of_ofList (lr Layout.rcSticky))
     present := fun a ha => by subst ha; rfl
     notDeleting := fun _ _ h => by cases h
     retained := fun a o ha ho h => by subst ha; rw [h0 o ho] at h; exact absurd h (by decide)
@@ -1465,6 +1481,7 @@ theorem discipline : Discipline Q hf s where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
@@ -1704,6 +1721,7 @@ theorem discipline : Discipline Q hf s where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
@@ -1840,6 +1858,7 @@ theorem discipline : Discipline Q hf s where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact through_g
@@ -1920,6 +1939,7 @@ theorem discipline : Discipline Q hf s where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact through_g
@@ -2507,6 +2527,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim
@@ -2643,6 +2664,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList _
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim
@@ -2811,6 +2833,7 @@ theorem disciplineC (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0)
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList _
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim
@@ -3222,6 +3245,7 @@ theorem discipline₀ : Discipline Q hf s₀ where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
@@ -3402,6 +3426,7 @@ theorem discipline₄ : Discipline Q hf t₄ where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l₄
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
@@ -3574,6 +3599,7 @@ theorem admitted (hw : s.g.PendingWF) : Discipline (fun _ => False) (fun _ => 0)
   pendWF := hw
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList _
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim
@@ -3636,6 +3662,7 @@ theorem disc' : Discipline (fun _ => False) (fun _ => 0) s' where
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
   winNotQ _ _ _ _ h := by simp [s'] at h
+  sharedClosed := GState.sharedClosed_of_ofList _
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim
@@ -3785,6 +3812,7 @@ theorem disc₂ : Discipline (fun _ => False) (fun _ => 0) s₂ where
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
   winNotQ _ _ _ _ h := by simp [s₂] at h
+  sharedClosed := GState.sharedClosed_of_ofList _
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim

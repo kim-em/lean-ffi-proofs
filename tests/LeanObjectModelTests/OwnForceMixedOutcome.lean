@@ -12,7 +12,8 @@ import LeanObjectModelTests.OwnForceSharedMixed
 # The mixed path's outcome, and a thunk the call shares then forces
 
 Non-vacuity of `ThunkForceShared.ShareWalk.protect`,
-`ThunkForceShared.mixedRunAt`, `ThunkForceShared.mixedRunApply` and
+`ThunkForceShared.mixedRunAt`, `ThunkForceShared.mixedRunApply`,
+`ThunkForceShared.mixedRunApplyPrivate` and
 `ThunkForceShared.shareThenWin`, every premise discharged on a concrete
 heap and bytes.
 
@@ -35,7 +36,7 @@ then the shared path's winner from the walk's finish.
 namespace LeanObjectModelTests.OwnForceMixedOutcome
 
 open LeanObjectModel LeanObjectModelTests LeanObjectModelTests.GlobalInv
-open LeanObjectModelTests.OwnForceSharedWinner (fHdr F K F₁ K₂ kSpec kSpecs liftsReturn no_exhaust
+open LeanObjectModelTests.OwnForceSharedWinner (fHdr F K F₁ K₂ kSpec kSpecs liftsReturn no_exhaust release_K
   leaf_only fRefs hargs argRefs_F)
 open LeanObjectModelTests.OwnForceSharedMixed
 
@@ -69,7 +70,9 @@ example : (∃ hdr₂, m₃.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0, 
   share.protect discQ₁ laid₁ toks₁ rfl (by decide) σ₁_T (by decide)
 
 /-- The application's domain at the walk's finish, `T` protected. -/
-theorem hdomQ (E : RuntimeEnv A) : ApplyDom A [] Q Q caller kSpecs E (fun _ _ => True) 2 m₃ 0x80 [box 0] := by
+theorem hdomQ (E : RuntimeEnv A) {P : Nat → RunState → Prop}
+    (hP : ∀ u : RunState, u.g.V.heap 0x100 = some K₂ → P 0x100 u) :
+    ApplyDom A [] Q Q caller kSpecs E P 2 m₃ 0x80 [box 0] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
@@ -78,11 +81,12 @@ theorem hdomQ (E : RuntimeEnv A) : ApplyDom A [] Q Q caller kSpecs E (fun _ _ =>
   simp only [show applyCase ([0x100] : List Nat).length 2 [box 0].length = .exact by decide]
   refine ⟨⟨fun h => absurd h (by decide), fun _ => ⟨fun w hw hq => ?_, fun _ => by decide,
       fun h => absurd h (no_exhaust (o := F) (by decide) (by decide) _)⟩⟩,
-    fun spec hS Vc rdc' _ s₁ _ => ?_⟩
+    fun spec hS Vc rdc' hrel s₁ hRE => ?_⟩
   · rw [fRefs, List.mem_singleton] at hw; subst hw; exact absurd (show (0x100 : Nat) = 0x40 from hq) (by decide)
   simp only [kSpecs, ↓reduceIte, Option.some.injEq] at hS
   subst hS
-  refine liftsReturn 0x100 (by decide) (funext hargs) (fun obs out h => ?_) (Nat.le_refl 0) trivial
+  refine liftsReturn 0x100 (by decide) (funext hargs) (fun obs out h => ?_) (Nat.le_refl 0)
+    (hP _ (by obtain ⟨-, -, -, -, rfl⟩ := hRE; exact release_K m₃_F m₃_K hrel))
   match out, h with
   | .ok (r, W, rdw), ⟨h0, hg, h1, h2⟩ =>
     have hg' : [0x100] ++ [box 0] = [r, box 0] := hg
@@ -111,8 +115,24 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u₀ u : RunState),
       ThunkForceShared.MixedOutcome A [] Q caller 0x40 0x100 σ m₃ u₀ u ∧ u₀.g.V = Vr ∧
       u₀.g.rd = rdr :=
   ThunkForceShared.mixedRunApply (A := A) σ disc laid toks (GState.callIdle_nil rfl) rfl (by decide) rfl
-    (by decide) (by decide) hkeep hw₁ hz₁ share (fun _ => rfl) (happ E) (hdomQ E)
+    (by decide) (by decide) hkeep hw₁ hz₁ share (fun _ => rfl) (happ E) (hdomQ E fun _ _ => trivial)
     (fun h => absurd h (by decide)) fun u₀ _ _ _ _ huV _ _ => markK u₀ huV
+
+/-- **The same, the marking derived**
+(`ThunkForceShared.mixedRunApplyPrivate`): no marking premise; the
+application's continuation is `K`'s privacy at the selected outcome
+(`K` multi-threaded at the release's view, `ResultPrivate`'s second
+case). -/
+example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u₀ u : RunState),
+    GRun (OwnStep A [] Qt caller) (OtherStep A [] Qt caller) c p σ u ∧ u.mine = σ.mine ∧
+      (∃ hdr₂, u.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0x100, 0])) ∧
+      Discipline Q caller u ∧ u.Laid A caller ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
+      ThunkForceShared.MixedOutcome A [] Q caller 0x40 0x100 σ m₃ u₀ u ∧ u₀.g.V = Vr ∧
+      u₀.g.rd = rdr :=
+  ThunkForceShared.mixedRunApplyPrivate (A := A) σ disc laid toks (GState.callIdle_nil rfl) rfl
+    (by decide) rfl (by decide) (by decide) hkeep hw₁ hz₁ share (fun _ => rfl) (happ E)
+    (hdomQ E fun _ hu _ _ _ => .inr (.inl ⟨K₂, hu, by decide⟩))
+    (fun h => absurd h (by decide))
 
 /-- **The mixed path at a given application end**
 (`ThunkForceShared.mixedRunAt`): the run from the walk's finish to the
@@ -123,7 +143,8 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u₀ u : RunState),
       Discipline Q caller u ∧ ThunkForceShared.MixedOutcome A [] Q caller 0x40 0x100 σ m₃ u₀ u := by
   obtain ⟨-, hd₃, hl₃, ht₃, hi₃⟩ := share.protect discQ₁ laid₁ toks₁ rfl (by decide) σ₁_T (by decide)
   obtain ⟨c₂, p₂, u₀, hrun, huV, -, hum, -, hui, -⟩ :=
-    ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2 m₃ (happ E).2 (hdomQ E)
+    ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2 m₃ (happ E).2
+      (hdomQ E (P := fun _ _ => True) fun _ _ => trivial)
       hd₃ hl₃ ht₃ hi₃ (fun q => by
         rw [argRefs_F]
         show argRefs [0x80] q ≤ 0 + argRefs [0x80] q

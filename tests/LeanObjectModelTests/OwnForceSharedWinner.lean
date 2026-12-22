@@ -33,6 +33,7 @@ on the thunk's count:
 - the same forcing from the closure's contract (`ownRun`, no marking: `K`
   is multi-threaded), whose winner outcome (`Outcome`) still holds with
   the other thread's increment and drop of `T` in front of the run;
+  the same from `ownRunPrivate`, the marking derived from `K`'s privacy;
 - the guards of the publication: a scalar result publishes nothing
   (`winnerRun`'s `hpub` asks only of a heap result); a published
   reference to an unshared object fails `OwnStepM.thunk`'s publication
@@ -205,6 +206,7 @@ theorem disc₀ : Discipline Q₀ caller σ where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim
@@ -418,6 +420,20 @@ theorem Vr_F : Vr.heap 0x80 = some F₁ := by decide
 
 theorem Vr_K : Vr.heap 0x100 = some K₂ := by decide
 
+/-- `F`'s release from any view with `F` and `K` as at the claim leaves
+`K` at `-2`: the shared path increments it and drops `F`. -/
+theorem release_K {V V₁ : AllocView} {rd rd₁ : ByteReader} (hF : V.heap 0x80 = some F)
+    (hK : V.heap 0x100 = some K) (h : ReleaseClosure 0x80 V rd V₁ rd₁) : V₁.heap 0x100 = some K₂ := by
+  obtain ⟨hdr, fn, ar, fixed, ho, h⟩ := h
+  rw [hF] at ho; cases ho
+  rw [iteF (show ¬ fHdr.rc = 1 by decide)] at h
+  obtain ⟨V₂, rd₂, ⟨rfl, -, -⟩, o, ho, hd⟩ := h
+  simp only [hF, Option.map_some, Option.some.injEq] at ho
+  subst ho
+  simp only [F, fHdr, fRefs, show decRef (incIter (-2) ([0x100].count 0x80)) = some (-1) by decide] at hd
+  obtain ⟨o', -, rfl, -, -⟩ := hd
+  simp [LeanHeap.setRc, hK, K, K₂, show incIter (-1) 1 = -2 by decide]
+
 theorem Vr_T : Vr.heap 0x40 = some (tHdr, .sealed .thunk 24 [0, 0]) := by decide
 
 theorem happ (E : RuntimeEnv A) : Apply1 kSpecs E 0x80 (box 0) σ₁.g.V rd₁ (.ok (0x100, Vr, rdr)) := by
@@ -480,7 +496,9 @@ theorem no_exhaust {H : LeanHeap} {a : Nat} {o : Obj} (ho : H a = some o)
 (`F` at `-2`: its capture `K` and itself unprotected, its drop
 exhausting nothing), the code's run the empty one, the capture's
 reference, the callee's after the release's increment, its result's. -/
-theorem hdom (E : RuntimeEnv A) : ApplyDom A [] Q Q caller kSpecs E (fun _ _ => True) 2 σ₁ 0x80 [box 0] := by
+theorem hdom (E : RuntimeEnv A) {P : Nat → RunState → Prop}
+    (hP : ∀ u : RunState, u.g.V.heap 0x100 = some K₂ → P 0x100 u) :
+    ApplyDom A [] Q Q caller kSpecs E P 2 σ₁ 0x80 [box 0] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
@@ -489,14 +507,15 @@ theorem hdom (E : RuntimeEnv A) : ApplyDom A [] Q Q caller kSpecs E (fun _ _ => 
   simp only [show applyCase ([0x100] : List Nat).length 2 [box 0].length = .exact by decide]
   refine ⟨⟨fun h => absurd h (by decide), fun _ => ⟨fun w hw hq => ?_, fun _ => by decide,
       fun h => absurd h (no_exhaust (o := F) (by decide) (by decide) _)⟩⟩,
-    fun spec hS Vc rdc' _ s₁ _ => ?_⟩
+    fun spec hS Vc rdc' hrel s₁ hRE => ?_⟩
   · rw [fRefs, List.mem_singleton] at hw; subst hw
     rcases hq with h | h
     · exact h.elim
     · exact absurd h (by decide)
   simp only [kSpecs, ↓reduceIte, Option.some.injEq] at hS
   subst hS
-  refine liftsReturn 0x100 (by decide) (funext hargs) (fun obs out h => ?_) (Nat.le_refl 0) trivial
+  refine liftsReturn 0x100 (by decide) (funext hargs) (fun obs out h => ?_) (Nat.le_refl 0)
+    (hP _ (by obtain ⟨-, -, -, -, rfl⟩ := hRE; exact release_K σ₁_F σ₁_K hrel))
   match out, h with
   | .ok (r, W, rdw), ⟨h0, hg, h1, h2⟩ =>
     have hg' : [0x100] ++ [box 0] = [r, box 0] := hg
@@ -542,7 +561,8 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     (GState.not_reserved_nil rfl _) (by decide) (by decide)
   obtain ⟨c₂, p₂, u, hrun, huV, hurd, hum, -, hui, -⟩ :=
     ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2
-      σ₁ (happ E).2 (hdom E) disc₁ laid₁ toks₁ (GState.callIdle_nil rfl)
+      σ₁ (happ E).2 (hdom E (P := fun _ _ => True) fun _ _ => trivial) disc₁ laid₁ toks₁
+      (GState.callIdle_nil rfl)
       (fun q => by
         rw [argRefs_F]
         show argRefs [0x80] q ≤ 0 + argRefs [0x80] q
@@ -594,7 +614,8 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
       ThunkForceShared.Outcome A [] Q caller kSpecs E 0x40 0x100 σ u := by
   obtain ⟨c, p, u, hR, hm, hT, hd, hl, -, -, hr0, hm', hT', hO⟩ :=
     ThunkForceShared.ownRun (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
-      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (happ E) (hdom E) (fun h => absurd h (by decide))
+      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (happ E) (hdom E fun _ _ => trivial)
+      (fun h => absurd h (by decide))
       (fun u₀ _ _ _ _ huV _ _ => by
         have huK : u₀.g.V.heap 0x100 = some K₂ := by rw [huV]; exact Vr_K
         exact ⟨u₀, .inl ⟨⟨_, _, .done _⟩, .inr ⟨K₂, huK, by decide⟩⟩, rfl, fun _ x hx => by
@@ -605,6 +626,26 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
   have hR' : GRun (OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A [] Q caller) _ _ σ u :=
     .env hinc (.env hdec hR)
   exact ⟨_, _, u, hR', hm, hT, hd, hl, hr0, hm', hT', hO⟩
+
+/-- **The same forcing, the marking derived**
+(`ThunkForceShared.ownRunPrivate`): no marking premise; the
+application's continuation (`hdom`'s `P`) is `K`'s privacy at the
+selected outcome, `K` multi-threaded at the release's view
+(`release_K`, `ResultPrivate`'s second case), and the marking phase,
+none, derived at the application's end
+(`ThunkForceShared.MarkPhase.of_result`: `K`'s graph shared by
+`Discipline.reach_shared`). -/
+example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A [] Q caller) c p σ u ∧
+      u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0x100, 0])) ∧
+      Discipline Q caller u ∧ u.Laid A caller ∧
+      ThunkForceShared.Outcome A [] Q caller kSpecs E 0x40 0x100 σ u := by
+  obtain ⟨c, p, u, hR, hm, hT, hd, hl, -, -, hO⟩ :=
+    ThunkForceShared.ownRunPrivate (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
+      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (happ E)
+      (hdom E fun _ hu _ _ _ => .inr (.inl ⟨K₂, hu, by decide⟩))
+      (fun h => absurd h (by decide))
+  exact ⟨c, p, u, hR, hm, hT, hd, hl, hO⟩
 
 /-! ## The publication's guards -/
 

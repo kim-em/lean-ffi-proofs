@@ -122,6 +122,7 @@ theorem disc : Discipline Q caller s where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha hx hrc := by
@@ -375,6 +376,7 @@ theorem gdisc : Discipline Q caller gs where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList gl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha hx hrc := by
@@ -493,6 +495,7 @@ theorem hdisc : Discipline hQ hcaller hs where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList hl
   present a ha := by rcases ha with rfl | rfl <;> rfl
   notDeleting _ _ h := by cases h
   retained a o ha hx hrc := by
@@ -753,6 +756,7 @@ theorem sdisc : Discipline Q caller ss where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList sl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
