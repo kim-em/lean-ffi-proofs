@@ -39,10 +39,13 @@ the call's thread: `Discipline.owned`), held by the caller's frame
 call's own steps (`fun a => Q a ∧ a ≠ t`), which update it. The
 closure's application runs with the thunk protected (its code does not
 touch it), so the thunk's count and body at the code's end are derived
-(`Rely`, a positive count kept), not asked. The shared path (a thunk
-with a multi-threaded or persistent count: the atomic exchange, the
-result's `mark_mt`, and waiting for another thread's `m_value`) and a
-thunk at an overflowed single-threaded count are outside this.
+(`Rely`; its count unshared, `GRun.unshared_kept`), not asked. The
+thunk is unshared: at a positive count, or at one overflowed from a
+single-threaded count (at or below `LEAN_RC_STUCK_ST`, which
+`is_unshared` counts as one thread's, so no `mark_mt`). The shared path
+(a thunk with a multi-threaded, sticky or persistent count: the atomic
+exchange, the result's `mark_mt`, and waiting for another thread's
+`m_value`) is outside this.
 
 - `ThunkForce.ownRun`: the forcing of an unforced thunk as one run;
 - `ThunkGetAny.ownRun`, `ThunkGetOwn.ownRun`: `lean_thunk_get` and
@@ -113,7 +116,7 @@ reference the call's. -/
 theorem OwnStep.thunkClaim {Q : Nat → Prop} {hf : Nat → Nat} (σ : RunState) {t : Nat} {hdr : ObjHdr}
     {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (hQt : Q t)
     (hft : 1 ≤ hf t) (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
-    (hpos : 0 < hdr.rc)
+    (hpos : isUnshared hdr.rc = true)
     (hkeep : ∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
       ¬ OwnedReach σ.g.V.heap σ.g.L (fun _ => True) (· = c) a)
     (hw : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz : WordAt rd₁ (t + 16) 0) :
@@ -153,7 +156,7 @@ value set to the closure's result `r`, a non-null word whose reference
 theorem OwnStep.thunkValue {Q : Nat → Prop} {hf : Nat → Nat} (u : RunState) {t : Nat} {hdr : ObjHdr}
     {size r : Nat} {rd' : ByteReader} (hd : Discipline Q hf u) (hl : u.Laid A hf) (hQt : Q t)
     (hft : 1 ≤ hf t) (ht : u.g.V.heap t = some (hdr, .sealed .thunk size [0, 0])) (hr0 : r ≠ 0)
-    (hrw : r < addrSpace) (hpos : 0 < hdr.rc) (hm : ∀ q, argRefs [r] q ≤ u.mine q)
+    (hrw : r < addrSpace) (hpos : isUnshared hdr.rc = true) (hm : ∀ q, argRefs [r] q ≤ u.mine q)
     (hw : WritesOnly u.g.rd rd' (t + 8) 8) (hv : WordAt rd' (t + 8) r) :
     OwnStep A (fun a => Q a ∧ a ≠ t) hf (argRefs [r]) (fun _ => 0) u (u.thunkStore t hdr size r rd') := by
   obtain ⟨-, -, hD, hst⟩ := hd.held_clean (t := t) (by omega)
@@ -179,13 +182,59 @@ theorem OwnStep.thunkValue {Q : Nat → Prop} {hf : Nat → Nat} (u : RunState) 
     (.inr ⟨size, [0, 0], .inr rfl, by omega⟩) hpriv hm
     (by funext q; simp [RunState.thunkStore]) rfl rfl
 
+/-! ## An unshared protected object stays unshared -/
+
+/-- **Another thread's step leaves an unshared object of `Q` as it is**,
+from a state of the discipline: it is the call's thread's alone
+(`Discipline.owned`), which another thread's step cannot change. -/
+theorem OtherStep.unshared_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Q hf c p s s') (hd : Discipline Q hf s) {a : Nat} {o : Obj} (hq : Q a)
+    (ho : s.g.V.heap a = some o) (hu : isUnshared o.1.rc = true) : s'.g.V.heap a = s.g.V.heap a := by
+  refine Classical.byContradiction fun hne => ?_
+  rcases h.access a (.inl hne) with h0 | hacc | ⟨-, hdacc⟩ | ⟨-, hrs⟩ | ⟨-, hpr⟩
+  · rw [ho] at h0; cases h0
+  · exact (hd.owned a o hq ho hu).1 hacc.accessible
+  · exact (hd.owned a o hq ho hu).2 hdacc
+  · exact (hd.reserved a hrs).2.1 hq
+  · exact (hd.owned a o hq ho hu).1 (hpr.trans_roots fun r hr => .root (.inl (by
+      have := hd.markHeld_le r; omega)))
+
+/-- **A run of the call's own steps among the other threads' keeps an
+unshared object of `Q` unshared**, from a state of the discipline: the
+call's own steps share nothing (`NoNewShared`), and the other threads'
+leave it as it is (`OtherStep.unshared_eq`). -/
+theorem GRun.unshared_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s) {a : Nat}
+    (hq : Q a) : (∀ o, s.g.V.heap a = some o → isUnshared o.1.rc = true) →
+      ∀ o', s'.g.V.heap a = some o' → isUnshared o'.1.rc = true := by
+  induction h with
+  | done => exact id
+  | @own c p c' p' s s₁ s₂ hs _ ih =>
+    intro hu
+    obtain ⟨-, hd₁, -⟩ := hs.discipline hd
+    refine ih hd₁ fun o₁ ho₁ => ?_
+    cases e : isUnshared o₁.1.rc with
+    | true => rfl
+    | false =>
+      obtain ⟨o, ho, h0⟩ := (hs.facts hd.inv).noNewShared a o₁ ho₁ e
+      rw [hu o ho] at h0; cases h0
+  | @env c p c' p' s s₁ s₂ hs _ ih =>
+    intro hu
+    obtain ⟨-, hd₁, -⟩ := hs.discipline hd
+    refine ih hd₁ fun o₁ ho₁ => ?_
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.present a hq)
+    have hu₀ := hu o ho
+    rw [hs.unshared_eq hd hq ho hu₀, ho] at ho₁
+    cases ho₁; exact hu₀
+
 /-! ## Forcing as one run -/
 
 /-- **The domain of the forcing of the thunk `t` from the caller state
 `σ`** (`ThunkForce.ownRun`): what neither the discipline nor the layout
 gives, at the states where the steps run:
-- at `σ`, for the unforced thunk with closure `c`: a single-threaded
-  count, positive (`Obj.UpdateGuard`), and the exchange's rule for the
+- at `σ`, for the unforced thunk with closure `c`: an unshared count
+  (`Obj.UpdateGuard`: positive, or overflowed from a single-threaded
+  count, at or below `LEAN_RC_STUCK_ST`), and the exchange's rule for the
   protected objects of the call's own steps (`UpdateStep.keepQ`): the
   closure's reference, which the thunk gives up, reaches none of them at
   a negative count (multi-threaded, or overflowed single-threaded)
@@ -197,7 +246,8 @@ gives, at the states where the steps run:
 - of each return of that application, a scalar result is a 64-bit word
   (a heap result's address is derived from the layout).
 The thunk's state at the code's end (still both slots null, its count
-positive) is derived: the thunk is protected through the application.
+unshared) is derived: the thunk is protected through the application,
+and no step shares an unshared protected object (`GRun.unshared_kept`).
 
 It is the run's domain beyond the contract's, not a call domain on its
 own: `ThunkForce.ownRun` asks it beside a successful `ThunkForce`
@@ -211,7 +261,7 @@ is vacuous. -/
 def ForceDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs) (E : RuntimeEnv A)
     (σ : RunState) (t : Nat) : Prop :=
   ∀ hdr size c, σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c]) →
-    0 < hdr.rc ∧
+    isUnshared hdr.rc = true ∧
     (∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
       ¬ OwnedReach σ.g.V.heap σ.g.L (fun _ => True) (· = c) a) ∧
     ∀ rd₁, WritesOnly σ.g.rd rd₁ (t + 16) 8 → WordAt rd₁ (t + 16) 0 →
@@ -287,11 +337,11 @@ theorem ThunkForce.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} 
     simp only [RunState.thunkClaim] at this
     omega
   have ht2' : u.g.V.heap t = some (hdr₂, .sealed .thunk size [0, 0]) := by rw [huV]; exact ht2
-  have hpos₂ : 0 < hdr₂.rc := by
-    have hc := ((hR t hQt).2 _ _ (AllocView.setThunk_heap_self _ _ _ _ _ _) ht2').2
-    dsimp only at hc
-    unfold RelyCount at hc
-    split at hc <;> omega
+  have hpos₂ : isUnshared hdr₂.rc = true :=
+    hrun.unshared_kept hd₁ hQt (fun o ho => by
+      rw [show (σ.thunkClaim t hdr size c rd₁).g.V.heap t = _ from
+        AllocView.setThunk_heap_self _ _ _ _ _ _] at ho
+      cases ho; exact hpos) _ ht2'
   obtain ⟨hr0, hrw⟩ := RunState.result_word hdu hlu (fun q => by rw [hmu q]; omega)
     (hscal r V₂ rd₂ happ)
   -- the store
