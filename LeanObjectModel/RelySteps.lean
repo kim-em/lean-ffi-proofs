@@ -2938,9 +2938,10 @@ followed by the drop of the word it produced):
   (`Utf8Length`, as every string Lean makes) stays so: the runtime's
   in-place updates write whole characters (`lean_string_push` encodes
   the `Char` it is given, a Unicode scalar value for Lean's
-  `String.push`; the C helper called with a surrogate or an
-  out-of-range code point writes bytes that are not UTF-8, outside the
-  model), and `lean_string_append`'s
+  `String.push`; the C helper called from C with a `uint32_t` that is
+  not one may write bytes that are not UTF-8, a surrogate's, outside
+  the model, or, its casts and masks wrapping an out-of-range code
+  point, valid ones), and `lean_string_append`'s
   in-place path (an exclusive left operand with room) copies its right
   operand's bytes and adds its cached length, which agree
   (`Utf8Length`) for every `String` value (the type's invariant). A
@@ -2948,7 +2949,15 @@ followed by the drop of the word it produced):
   `lean_mk_string_unchecked` or `lean_mk_string_from_bytes_unchecked`,
   from bytes that are not UTF-8 or with a length that is not their
   characters' count) may not: only the storage bounds its own update,
-  and appending it to a valid string in place is outside the model.
+  and appending it to a valid string in place is no update
+  (`UpdateAct.stringAppend_iff`); it is no `String` value's object
+  (`IsString.not_of_not_utf8Length`), so code whose runtime values
+  represent their types (`IsString` for a `String`, which an extern
+  returning `String` is trusted to meet), whose `String.append` and
+  `String.push` take `String` values, never passes it
+  (`StringUpdate.lean`: their in-place effects on `String` values'
+  objects are updates, `UpdateAct.stringAppend_of_isString`,
+  `IsString.stringPush`).
 None changes the object's count or extent, nor a reference beyond the
 one slot a `store` or a `push` writes. -/
 inductive UpdateAct (o : Obj) : Obj → (Nat → Nat) → (Nat → Nat) → Prop
@@ -3061,6 +3070,13 @@ inductive InPlaceRun (held : Nat) : Obj → Obj → Prop
 
 theorem InPlaceStep.refl (held : Nat) (o : Obj) : InPlaceStep held o o :=
   .inl ⟨rfl, rfl, rfl, rfl, .inr (RelyCount.refl _ _)⟩
+
+/-- In-place runs one after the other are one. -/
+theorem InPlaceRun.trans {held : Nat} {o o₁ o₂ : Obj} (h₁ : InPlaceRun held o o₁)
+    (h₂ : InPlaceRun held o₁ o₂) : InPlaceRun held o o₂ := by
+  induction h₁ with
+  | refl => exact h₂
+  | step hs _ ih => exact .step hs (ih h₂)
 
 section Updates
 

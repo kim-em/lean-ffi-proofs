@@ -671,4 +671,35 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
       rw [argRefs_cons_result] at hu
       rw [argRefs_cons_obj hfs]; omega
 
+/-- **The caller's loans across `lean_apply_n(f, args)`**, returning
+normally (an `.ok` outcome: an abort, of the closure's code or of the
+runtime, is not covered). The run `ApplyAux.nestRun` gives, a whole
+successful application as one run of the caller's
+(its code runs nested), has a trace along which every loan of the
+caller's live at the application's start is followed (`LoanTrace`, at
+the caller's frame): with `TRun.loanOutcome`, the loaned object is live
+at the application's end, related by an `InPlaceRun`, or the loan ended
+at one of the run's own steps that gave up the caller's last reference
+to it (dropped or stored; for example `f` or an argument consumed by
+the application, though the witness may also store and later take back
+the last reference to another object, the count at the end alone being
+fixed). The trace is the model's witness run, the one
+`ApplyAux.nestRun` builds from the code runs `CodeRunsAt` supplies,
+which match each code call's outcome at its end, not the steps the
+closure's code executed: where along it a loan ends is the witness's,
+not necessarily the execution's. -/
+theorem ApplyAux.nestLoan {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
+    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
+    (hdom : ApplyDom A Q hf S E fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q) :
+    ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+      TRun (OwnStep A Q hf) (OtherStep A Q hf) tr c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+      u.g.CallIdle ∧ ∀ x o, LoanLive hf σ x o → LoanTrace hf x o tr := by
+  obtain ⟨c, p, u, hrun, hV, hrd, hm, hh, hui⟩ := ApplyAux.nestRun fuel σ h hdom hd hl ht hidle hw
+  obtain ⟨tr, htr, hlt⟩ := hrun.loan hd (fun _ h => h) fun _ h h' => absurd h h'
+  exact ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, hlt⟩
+
 end LeanObjectModel

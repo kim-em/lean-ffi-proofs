@@ -326,4 +326,75 @@ example : UpdateAct (Str 1 [0xA9]) (Str 2 [0xA9, 0x61]) (fun _ => 0) (fun _ => 0
     have : String.fromUTF8? ⟨[(0xA9 : UInt8)].toArray⟩ = none := by decide
     simp [Utf8Length, this])
 
+/-! ## An in-place append (`lean_string_append`) -/
+
+/-- Appending `"a"` (one byte, one character) to `"é"` in place is an
+update (`UpdateAct.stringAppend_iff`): the bytes concatenated, the
+lengths added; -/
+example : UpdateAct (Str 1 [0xC3, 0xA9]) (Str 2 [0xC3, 0xA9, 0x61]) (fun _ => 0) (fun _ => 0) :=
+  (UpdateAct.stringAppend_iff (d₂ := [0x61]) (len₂ := 1) (by decide)).mpr
+    ⟨by decide, by decide, rfl, rfl⟩
+
+/-- while appending a right operand built unchecked, `"é"`'s bytes with a
+cached length of 2, is not: the result's cached length, 3, is not its
+characters' count, 2. -/
+theorem not_append_unchecked {c p : Nat → Nat} :
+    ¬ UpdateAct (Str 1 [0x61]) (Str 3 [0x61, 0xC3, 0xA9]) c p := fun h =>
+  absurd ((UpdateAct.stringAppend_iff (d₂ := [0xC3, 0xA9]) (len₂ := 2) (by decide)).mp h).2.1
+    (by decide)
+
+/-- Such an operand is no `String`'s object (`IsString.not_of_not_utf8Length`),
+so no `String.append` whose arguments represent their values is passed
+it. -/
+example (s : String) :
+    ¬ IsString (fun w => if w = 0x80 then some (Str 2 [0xC3, 0xA9]) else none) 0x80 s :=
+  IsString.not_of_not_utf8Length (hdr := ⟨1, 0, 0, Layout.tagString⟩) (cap := 8) rfl (by decide) s
+
+/-! ## `String` values' objects, updated at full capacity -/
+
+/-- A heap of `"é"` at `0x80` (capacity 6) and `"€"` at `0x100`. -/
+def SH : LeanHeap := fun w =>
+  if w = 0x80 then some (⟨1, 0, 0, Layout.tagString⟩, .string 6 1 [0xC3, 0xA9])
+  else if w = 0x100 then some (⟨1, 0, 0, Layout.tagString⟩, .string 4 1 [0xE2, 0x82, 0xAC])
+  else none
+
+theorem isE : IsString SH 0x80 "é" := ⟨by decide, ⟨1, 0, 0, Layout.tagString⟩, 6, by decide, rfl⟩
+theorem isEuro : IsString SH 0x100 "€" := ⟨by decide, ⟨1, 0, 0, Layout.tagString⟩, 4, by decide, rfl⟩
+
+/-- **`"é" ++ "€"` in place, using the whole capacity**: five bytes and
+the NUL in six (`UpdateAct.stringAppend_of_isString`), the result the
+concatenation's object, two characters (`IsString.stringAppend`); -/
+example : UpdateAct (⟨1, 0, 0, Layout.tagString⟩, .string 6 1 [0xC3, 0xA9])
+      (⟨1, 0, 0, Layout.tagString⟩, .string 6 2 [0xC3, 0xA9, 0xE2, 0x82, 0xAC])
+      (fun _ => 0) (fun _ => 0) ∧
+    IsString (SH.set 0x80 (⟨1, 0, 0, Layout.tagString⟩, .string 6 2 [0xC3, 0xA9, 0xE2, 0x82, 0xAC]))
+      0x80 ("é" ++ "€") :=
+  ⟨UpdateAct.stringAppend_of_isString isE isEuro (o := (⟨1, 0, 0, Layout.tagString⟩,
+      .string 6 1 [0xC3, 0xA9])) rfl rfl rfl (by decide),
+    isE.stringAppend isEuro rfl rfl⟩
+
+/-- one byte more does not fit (no room for the NUL). -/
+example {c p : Nat → Nat} : ¬ UpdateAct (⟨1, 0, 0, Layout.tagString⟩, .string 5 1 [0xC3, 0xA9])
+    (⟨1, 0, 0, Layout.tagString⟩, .string 5 2 [0xC3, 0xA9, 0xE2, 0x82, 0xAC]) c p := fun h =>
+  absurd ((UpdateAct.stringAppend_iff (d₂ := [0xE2, 0x82, 0xAC]) (len₂ := 1)
+    (by decide)).mp h).1 (by decide)
+
+/-- A heap of `"a"` at `0x80`, capacity 6. -/
+def PH : LeanHeap := fun w =>
+  if w = 0x80 then some (⟨1, 0, 0, Layout.tagString⟩, .string 6 1 [0x61]) else none
+
+/-- **Pushing a four-byte character in place** (`IsString.stringPush`),
+`lean_string_push`'s guard `m_size + 4 ≤ m_capacity` met exactly: the
+character's four bytes appended, the length one more, the result
+`"a".push '😀'`'s object. -/
+example : UpdateAct (⟨1, 0, 0, Layout.tagString⟩, .string 6 1 [0x61])
+      (⟨1, 0, 0, Layout.tagString⟩, .string 6 2 [0x61, 0xF0, 0x9F, 0x98, 0x80])
+      (fun _ => 0) (fun _ => 0) ∧
+    IsString (PH.set 0x80 (⟨1, 0, 0, Layout.tagString⟩, .string 6 2 [0x61, 0xF0, 0x9F, 0x98, 0x80]))
+      0x80 ("a".push '😀') := by
+  have he : String.utf8EncodeChar '😀' = [0xF0, 0x9F, 0x98, 0x80] := by decide
+  have h := (show IsString PH 0x80 "a" from ⟨by decide, ⟨1, 0, 0, Layout.tagString⟩, 6, by decide, rfl⟩).stringPush
+    (hdr := ⟨1, 0, 0, Layout.tagString⟩) (cap := 6) rfl '😀' (by decide)
+  rw [he] at h; exact h
+
 end LeanObjectModelTests.InPlaceUpdates
