@@ -150,7 +150,7 @@ def mQ : Nat → Prop := fun _ => False
 
 def mhf : Nat → Nat := fun _ => 0
 
-def ms : RunState := ⟨⟨mV, mrd, mheld, [], [], [], [], []⟩, mmine, fun _ => False, fun _ => False⟩
+def ms : RunState := ⟨⟨mV, mrd, mheld, [], [], [], [], [], []⟩, mmine, fun _ => False, fun _ => False⟩
 
 theorem mwf : mV.WF A mrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -175,7 +175,7 @@ theorem mV_only {c : Nat} {o : Obj} (h : mV.heap c = some o) : c = 0x40 ∧ o = 
 theorem mdisc : Discipline mQ mhf ms where
   inv := show GlobalInv mV mheld [] [] from
     ⟨globalCount_of_check (l := ml) (by decide), fun _ h => by cases h⟩
-  held_ge q := by
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show mmine q + 0 ≤ mheld q
     simp only [mmine, mheld, heldOf, List.lookup]
     by_cases e : q = 0x40
@@ -192,6 +192,12 @@ theorem mdisc : Discipline mQ mhf ms where
   staleSource _ _ h := absurd h (by simp [ms])
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem mlaid : ms.Laid A mhf := mwf.laid.laidOff
 
@@ -263,7 +269,7 @@ The caller ends holding nothing. -/
 example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
     GRun (OwnStep A mQ mhf) (OtherStep A mQ mhf) c p ms σ₃ ∧ σ₃.g.V = mV₃ ∧
       σ₃.g.V.heap 0x40 = none ∧ σ₃.g.V.blocks = [] ∧ σ₃.mine 0x40 = 0 := by
-  obtain ⟨s₁, hV, hrd, hm, hheld, hL, -, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
+  obtain ⟨s₁, hV, hrd, hm, hheld, hL, hmk₁, -, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
     OverCall.composeRun (A := A) (Q := mQ) (hf := mhf) (k := 1) (args := [box 0, box 3]) ms
       mOverCall rfl mdisc mlaid mtoks
       (fun q => by
@@ -283,8 +289,9 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
   have hκV : (s₁.callee a).g.V = mV := hV
   have hκrd : (s₁.callee a).g.rd = mrd := hrd
   have hstep := OtherStep.releaseLive (A := A) (s := s₁.callee a) hdc hlc ht₁ (a := 0x40) (o := mC) (rc' := -1)
-    (by show a 0x40 + (mhf 0x40 + (s₁.mine 0x40 - a 0x40)) < s₁.g.held 0x40
-        rw [ha, hm40, hh40]; decide)
+    (by show a 0x40 + (mhf 0x40 + (s₁.mine 0x40 - a 0x40)) + s₁.g.markHeld 0x40 < s₁.g.held 0x40
+        rw [GState.markHeld_nil (by rw [hmk₁]; rfl), ha, hm40, hh40]; decide)
+    (GState.not_reserved_nil (by show s₁.g.marks = []; rw [hmk₁]; rfl) _)
     (by rw [hκV]; rfl) (by decide) (by decide)
     (.inl (by show 0 < a 0x40 + (mhf 0x40 + (s₁.mine 0x40 - a 0x40)); rw [ha, hm40]; decide))
     (by rw [hκV, hκrd]; exact mrel) (fun h => h.elim)

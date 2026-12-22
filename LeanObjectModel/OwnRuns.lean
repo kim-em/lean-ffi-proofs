@@ -1020,7 +1020,7 @@ theorem BigResult.ownRun_of_discipline {Q : Nat → Prop} {hf : Nat → Nat}
       (small → r = w ∧ p = fun _ => 0) ∧ (¬ small → p = single r) ∧
       (∀ b, mt b → s.mineTok b) ∧ (∀ b, s.mineTok b → b ∈ s.g.raw ++ s.g.resv → mt b) ∧
       GRun (OwnStep A Q hf) env (fun _ => 0) p s
-        ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
+        ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩,
           fun q => s.mine q + p q, mt, s.hfTok⟩ :=
   BigResult.ownRun s h hE hd.inv ht (fun _ _ hc => (hl.1.ok hc).2) fun hs =>
     let ⟨h1, h2, h3, h4⟩ := hd.incDomain_root hl (hshare hs)
