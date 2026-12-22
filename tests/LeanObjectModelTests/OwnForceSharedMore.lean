@@ -212,7 +212,7 @@ theorem happ (E : RuntimeEnv A) : Apply1 iSpecs E 0x80 (box 0) σ₁.g.V rd₁ (
 (`F` at `-2`, unprotected, capturing nothing, its drop exhausting
 nothing), the code's run the empty one, the argument `lean_box(0)` its
 result. -/
-theorem hdom (E : RuntimeEnv A) : ApplyDom A Q caller iSpecs E 2 σ₁ 0x80 [box 0] := by
+theorem hdom (E : RuntimeEnv A) : ApplyDom A Q Q caller iSpecs E 2 σ₁ 0x80 [box 0] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
@@ -257,7 +257,8 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
       u.mine = σ.mine ∧ u.g.V.heap 0x40 = some (tHdr, .sealed .thunk 24 [box 0, 0]) ∧
       u.g.V.heap 0x80 = some F₁ ∧ Discipline Q caller u ∧ u.Laid A caller := by
   obtain ⟨c₂, p₂, u, hrun, huV, hurd, hum, -, hui⟩ :=
-    ApplyAux.nestRun (A := A) 2 σ₁ (happ E).2 (hdom E) disc₁ laid₁ toks₁ (GState.callIdle_nil rfl)
+    ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2
+      σ₁ (happ E).2 (hdom E) disc₁ laid₁ toks₁ (GState.callIdle_nil rfl)
       (fun q => by
         rw [argRefs_F]
         show argRefs [0x80] q ≤ 0 + argRefs [0x80] q
@@ -270,7 +271,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     omega
   obtain ⟨c, p, hdr₂, ht2, -, hgrun, hmine, hT, hdu, hlu, -, -⟩ :=
     ThunkForceShared.winnerRun (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
-      (by decide) rfl (by decide) (by decide) hw₁ hz₁ hrun hmu hui (fun _ => by decide)
+      (by decide) rfl (by decide) (by decide) hw₁ hz₁ hrun.of_above hmu hui (fun _ => by decide)
       (fun h => absurd h (by decide))
       (rd' := rd') (by rw [hurd]; exact fun x hx => writeBytes_writesOnly rdr 0x48 _ x (by simpa using hx))
       (writeBytes_bytesAt _ _ _)

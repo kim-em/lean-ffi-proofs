@@ -223,7 +223,7 @@ example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : Ru
       ∃ o', LoanLive caller u 0x380 o' ∧ InPlaceRun 0 C o' := by
   obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, hall, hend⟩ :=
     ApplyAux.nestKept (fun _ h => h) (fun _ h h' => absurd h h') 3 s (eApply E) (eDom E) disc laid
-      toks (GState.callIdle_nil rfl) eArgs cLoan (.inr rfl) (by decide)
+      toks (GState.callIdle_nil rfl) eArgs cLoan (by decide) (.inr rfl) (by decide)
   exact ⟨tr, c, p, u, htr, hV, hall, hend⟩
 
 /-! ## A resumed drop that frees
@@ -2234,7 +2234,7 @@ example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : Ru
       ∃ o', LoanLive xhf u 0x40 o' ∧ InPlaceRun 0 yX o' ∧ o'.1.rc = 2 := by
   obtain ⟨tr, c, p, u, htr, hV, -, -, -, hui, hall, o', hl', hrun⟩ := ApplyAux.nestKept (A := A)
     (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 ys (yApply E) (yDom E) ydisc ylaid
-    ytoks (GState.callIdle_nil rfl) yArgs yLoan rfl (by decide)
+    ytoks (GState.callIdle_nil rfl) yArgs yLoan (by decide) rfl (by decide)
   refine ⟨tr, c, p, u, htr, hV, hui, hall, o', hl', hrun, ?_⟩
   have ho' := hl'.1
   rw [hV, show yV₂.heap 0x40 = some (⟨2, 8, 0, 0⟩, .ctor [] []) by decide] at ho'
