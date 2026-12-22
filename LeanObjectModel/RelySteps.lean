@@ -6701,8 +6701,11 @@ structure OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) 
   stores : ∀ x o' y, s'.g.V.heap x = some o' →
     ((s.g.V.heap x).map fun o => o.2.refs.count y).getD 0 < o'.2.refs.count y →
     s.g.V.heap y = none ∨ OtherAccessible hf s y
-  /-- A single-threaded object it changes is not one the call or its caller holds. -/
-  notHeld : ∀ x o, s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x ≠ s.g.V.heap x →
+  /-- An unshared object it changes (`isUnshared`: single-threaded, or overflowed from
+  a single-threaded count, at or below `LEAN_RC_STUCK_ST`, still one thread's until
+  `lean_mark_mt` makes it sticky) is not one the call or its caller holds. -/
+  notHeld : ∀ x o, s.g.V.heap x = some o → isUnshared o.1.rc = true →
+    s'.g.V.heap x ≠ s.g.V.heap x →
     s.mine x + hf x = 0
   /-- A visible unshared object it writes gains references only to visible objects. -/
   visibleGain : ∀ x o o' y, s.g.V.heap x = some o → s'.g.V.heap x = some o' →
@@ -8780,7 +8783,7 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
 state of the global invariant and the deletions' shape, consuming only
 references beside the call's and the caller's (the drop of the last
 reference that starts it), producing none, and decrementing no
-single-threaded object the call or the caller holds (`hst`), with the
+unshared object the call or the caller holds (`hst`), with the
 call's and the caller's tokens kept as `OtherStep.tokens` asks (`hmt`,
 `hht`, `htok`), the markings kept (`hmk`) and what they reserve allocated and private
 (`hlive`, `hpriv`: `Discipline.reservedLive`, `Discipline.reservedPrivate`), meets
@@ -8798,7 +8801,8 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s
     (hcQ : ∀ q, Q q → 0 < hf q →
       c q + s.mine q + hf q + s.g.markHeld q + s.g.L.count (.incPending q) ≤ s.g.held q)
     (hm : s'.mine = s.mine)
-    (hst : ∀ x o, s.g.V.heap x = some o → 0 < o.1.rc → DelAccess s x → s.mine x + hf x = 0)
+    (hst : ∀ x o, s.g.V.heap x = some o → isUnshared o.1.rc = true → DelAccess s x →
+      s.mine x + hf x = 0)
     (hraw : s'.g.raw = s.g.raw) (hresv : s'.g.resv = s.g.resv)
     (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok)
     (htok : ∀ b, s.mineTok b ∨ s.hfTok b →
@@ -8824,7 +8828,7 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s
     fun q hq hq' => by rw [hmh]; exact hcQ q hq hq'
   -- what the step changes is being deleted, or the child it drops
   have hch : ∀ x, s'.g.V.heap x ≠ s.g.V.heap x →
-      DelAccess s x ∧ (x ∈ s.g.D ∨ ∀ o, s.g.V.heap x = some o → 0 < o.1.rc →
+      DelAccess s x ∧ (x ∈ s.g.D ∨ ∀ o, s.g.V.heap x = some o → isUnshared o.1.rc = true →
         s.mine x + hf x = 0) := by
     intro x hx
     cases h with

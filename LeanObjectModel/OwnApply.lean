@@ -328,7 +328,21 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
       simp at hy
     · rw [hheap x e] at hx; rw [hx] at hy; simp at hy
   · by_cases e : x = a
-    · subst e; rw [ho] at hx; cases hx; omega
+    · subst e; rw [ho] at hx; cases hx
+      -- a negative unshared count is stuck: the drop leaves it, so the heap too
+      have hst : o.1.rc ≤ Layout.rcStuckSt := by
+        simp only [isUnshared, Bool.or_eq_true, decide_eq_true_eq] at hpos; omega
+      have hrc : rc' = o.1.rc := by
+        have h1 : ¬ (1 < o.1.rc) := by omega
+        have h2 : o.1.rc ≠ 0 := by omega
+        have h3 : o.1.rc ≠ 1 := by omega
+        have h4 : o.1.rc ≤ Layout.rcStickyDrop := by
+          simp only [Layout.rcStuckSt, Layout.rcStickyDrop, Layout.intMin, Layout.rcIncMax] at hst ⊢
+          omega
+        simp only [decRef, decRefCold, h1, h2, h3, h4, ne_eq,
+          not_false_eq_true, or_true] at hdec
+        cases hdec; rfl
+      exact absurd (by rw [hV', hrc, LeanHeap.setRc_self ho]) hne
     · exact absurd (hheap x e) hne
   · rw [Prim.no_gain hprim hx hx' y] at hlt; exact absurd hlt (Nat.lt_irrefl _)
   · have hbb : b ∈ s.g.raw ++ s.g.resv := hd.tokens.2 b hb

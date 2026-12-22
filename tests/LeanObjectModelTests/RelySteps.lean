@@ -1417,7 +1417,7 @@ def t₅ (rd : ByteReader) : RunState :=
 
 /-- Every view of the run holds `P` and the box, or less. -/
 theorem heap_only {x : Nat} {o : Obj} {H : LeanHeap} (hH : H = V₀.heap ∨ H = W₂.heap ∨ H = W₃.heap ∨ H = W₄.heap)
-    (ho : H x = some o) : (x = 0x400 ∧ o = P) ∨ (x = 0x40 ∧ o.1.rc < 0) := by
+    (ho : H x = some o) : (x = 0x400 ∧ o = P) ∨ (x = 0x40 ∧ o.1.rc < 0 ∧ isUnshared o.1.rc = false) := by
   by_cases e1 : x = 0x400
   · subst e1
     left; refine ⟨rfl, ?_⟩
@@ -1434,11 +1434,11 @@ theorem heap_only {x : Nat} {o : Obj} {H : LeanHeap} (hH : H = V₀.heap ∨ H =
 /-- The call and its caller hold no single-threaded object: `P` is the
 other thread's. -/
 theorem no_st {H : LeanHeap} (hH : H = V₀.heap ∨ H = W₂.heap ∨ H = W₃.heap ∨ H = W₄.heap)
-    {m : Nat → Nat} (hm : m 0x400 = 0) (x : Nat) (o : Obj) (ho : H x = some o) (hpos : 0 < o.1.rc) :
-    m x + caller x = 0 := by
-  rcases heap_only hH ho with ⟨rfl, -⟩ | ⟨-, hneg⟩
+    {m : Nat → Nat} (hm : m 0x400 = 0) (x : Nat) (o : Obj) (ho : H x = some o)
+    (hpos : isUnshared o.1.rc = true) : m x + caller x = 0 := by
+  rcases heap_only hH ho with ⟨rfl, -⟩ | ⟨-, -, hsh⟩
   · rw [hm]; decide
-  · omega
+  · rw [hpos] at hsh; cases hsh
 
 theorem held₁_eq (q : Nat) : held₁ q = heldOf [(0x40, 2)] q := by
   simp only [held₁, held₀, heldOf, List.lookup]
