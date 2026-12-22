@@ -722,7 +722,7 @@ theorem ApplyPostWalk.release {Q : Nat → Prop} {hf : Nat → Nat} {E : Runtime
     (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed)) (hf1 : 1 ≤ s.mine f)
     (h : ApplyStepsI A E (ApplyReleaseProg f (hdr, .closure fn ar fixed)) (s.g.V, s.g.rd) log t)
     (hn : ApplyPhaseLog.NoInner log)
-    (hK : ∀ u, ApplyReady A Q hf u → ReleaseEntry s f fixed u.g.V u.g.rd u → K u) :
+    (hK : ∀ u, ApplyReady A Q hf u → (u.g.V, u.g.rd) = t → ReleaseEntry s f fixed u.g.V u.g.rd u → K u) :
     ApplyPostWalk A Q hf (ApplyReleaseProg f (hdr, .closure fn ar fixed)) log s K := by
   have ⟨hd, hl, _⟩ := hr
   have hlaid : hdr.rc ≠ 1 → IncLaid A s.g.V s.g.rd (ObjBody.closure fn ar fixed).refs :=
@@ -736,8 +736,9 @@ theorem ApplyPostWalk.release {Q : Nat → Prop} {hf : Nat → Nat} {E : Runtime
       cases hr'
       obtain ⟨hg, -⟩ := hn.tail
       subst hg
-      refine ⟨rfl, fun _ u hP hru => hK u hru ?_⟩
+      refine ⟨rfl, fun _ u hP hru => ?_⟩
       obtain ⟨o, ho', rfl⟩ := hP
+      refine hK _ hru rfl ?_
       rw [ho] at ho'; cases ho'
       refine ⟨⟨hdr, fn, ar, ho⟩, hRC, [], ⟨_, ho, fun _ => rfl, fun h => absurd h1 h⟩, ?_⟩
       exact RunState.eq_mk rfl rfl (fun q => by simp only [hcl]) (by simp) rfl rfl rfl rfl rfl rfl
@@ -753,9 +754,10 @@ theorem ApplyPostWalk.release {Q : Nat → Prop} {hf : Nat → Nat} {E : Runtime
       refine ApplyPostWalk.append (ApplyPostWalk.incs _ s h₁ hn₁ (hlaid h1) (fun u₂ _ hend => ?_)
         ⟨hd, hl, hr.2.2⟩) ⟨hd, hl, hr.2.2⟩
       intro _
-      refine ⟨rfl, fun _ u hP hru => hK u hru ?_⟩
+      refine ⟨rfl, fun _ u hP hru => ?_⟩
       obtain ⟨hinc, hh, hL, hm, hD', hdl, hraw, hrv, hmk, hpd, hmt, hft⟩ := hend
       obtain ⟨L₂, hS, rfl⟩ := hP
+      refine hK _ hru rfl ?_
       have hH : u₂.g.V.heap = s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs := by
         rw [hinc.1]; rfl
       refine ⟨⟨hdr, fn, ar, ho⟩, hRC, incEachList s.g.V.heap (ObjBody.closure fn ar fixed).refs ++ L₂,
@@ -928,7 +930,7 @@ theorem ApplyPostWalk.over {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv
   cases rf with
   | true =>
     simp only [ApplyOverProg, ↓reduceIte] at h ⊢
-    exact ApplyPostWalk.release hr ho hf1 h hn fun u hru he => hK u hru (OverEntry.of_release ho he)
+    exact ApplyPostWalk.release hr ho hf1 h hn fun u hru _ he => hK u hru (OverEntry.of_release ho he)
   | false =>
     by_cases h1 : hdr.rc = 1
     · simp only [ApplyOverProg, h1, Bool.false_eq_true, ↓reduceIte] at h ⊢

@@ -445,4 +445,103 @@ theorem FixArgs.toPhaseS {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A
       ZeroPadded.of_not_ctor fun _ _ h => by simp [fixArgsObj] at h,
       by simp only [ApplyGap.endAt, Up, AllocView.publish_allocated]⟩ (.nil _))
 
+/-! ## `fix_args`'s post-states -/
+
+/-- **`fix_args`'s post-states, with no inner step, compose to
+`ApplyEnd`**, with the release's skips on the heap before the fresh
+closure (the release runs while its block is pending, on the same heap),
+to the end's less it. -/
+theorem ApplyPostWalk.under {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {s : RunState}
+    {f r : Nat} {args : List Nat} {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat}
+    {log : ApplyPhaseLog} {t : ApplySnap} {K : RunState → Prop}
+    (hr : ApplyReady A Q hf s) (hfs : ¬ IsScalar f)
+    (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
+    (hargs : ∀ q, argRefs args q + single f q ≤ s.mine q)
+    (h : ApplyStepsI A E (.alloc r (fixArgsObj fn ar (fixed ++ args)).extent ::
+        .init r (fixArgsObj fn ar (fixed ++ args)).extent r (Layout.closureObjsOff + 8 * fixed.length) ::
+        (ApplyReleaseProg f (hdr, .closure fn ar fixed) ++ fixArgsTail r fn ar fixed args))
+      (s.g.V, s.g.rd) log t)
+    (hn : ApplyPhaseLog.NoInner log)
+    (hK : ∀ u, ApplyEnd A Q hf s f args r t.1 t.2 (ReleaseSkips s.g.V.heap (t.1.heap.erase r) f) u → K u) :
+    ApplyPostWalk A Q hf (.alloc r (fixArgsObj fn ar (fixed ++ args)).extent ::
+        .init r (fixArgsObj fn ar (fixed ++ args)).extent r (Layout.closureObjsOff + 8 * fixed.length) ::
+        (ApplyReleaseProg f (hdr, .closure fn ar fixed) ++ fixArgsTail r fn ar fixed args)) log s K := by
+  have hd := hr.1
+  have hf1 : 1 ≤ s.mine f := by have := hargs f; simp at this; omega
+  have hR : ∀ q, (fixArgsObj fn ar (fixed ++ args)).2.refs.count q =
+      argRefs fixed q + argRefs args q := fun q => by
+    rw [fixArgsObj_refs_count, argRefs_append]
+  cases h with
+  | @cons _ _ _ t₁ _ g₁ log₁ hp₁ h₁ =>
+  obtain ⟨hg₁, hn₁⟩ := hn.tail
+  subst hg₁
+  cases h₁ with
+  | @cons _ _ _ t₂ _ g₂ log₂ hp₂ h₂ =>
+  obtain ⟨hg₂, hn₂⟩ := hn₁.tail
+  subst hg₂
+  simp only [ApplyGap.endAt] at hp₁ hp₂
+  obtain ⟨hfb, -, hV₁, -⟩ := hp₁
+  obtain ⟨-, -, -, hV₂, -⟩ := hp₂
+  obtain ⟨t₃, l₁, l₂, rfl, hs₁, hs₂⟩ := h₂.split
+  obtain ⟨hn₃, hn₄⟩ := hn₂.of_append
+  simp only [fixArgsTail] at hs₂
+  cases hs₂ with
+  | @cons _ _ _ t₄ _ g₄ log₄ hp₄ h₄ =>
+  cases h₄ with
+  | @cons _ _ _ t₅ _ g₅ log₅ hp₅ h₅ =>
+  cases h₅
+  obtain ⟨hg₄, hn₅⟩ := hn₄.tail
+  obtain ⟨hg₅, -⟩ := hn₅.tail
+  subst hg₄ hg₅
+  simp only [ApplyGap.endAt] at hp₄ hp₅
+  obtain ⟨-, -, -, hV₄, -⟩ := hp₄
+  obtain ⟨-, hr₄, -, -, rfl⟩ := hp₅
+  have hrs : ¬ IsScalar r := fun hsc => by
+    have := hfb.2.2.1.2.1; unfold IsScalar at hsc; omega
+  have hnot : (r, (fixArgsObj fn ar (fixed ++ args)).extent) ∉ s.g.raw ++ s.g.resv := fun hm => by
+    have := hfb.1; have := hfb.2.2.2.2.1 _ (hr.2.2.1.2.1 _ hm); simp at this; omega
+  refine ⟨rfl, fun _ u₁ hP₁ _ => ⟨rfl, fun _ u₂ hP₂ hr₂ => ?_⟩⟩
+  subst hP₁ hP₂
+  have ho₂ : t₂.1.heap f = some (hdr, .closure fn ar fixed) := by rw [hV₂, hV₁]; exact ho
+  refine ApplyPostWalk.append (ApplyPostWalk.release (t := t₃) hr₂ ho₂ hf1 hs₁ hn₃
+    fun u₃ _ hu₃t hRE _ => ⟨rfl, fun _ u₄ hP₄ _ => ⟨rfl, fun _ u₅ hP₅ hr₅ => ?_⟩⟩) hr₂
+  subst hP₄ hP₅
+  obtain ⟨-, -, Kr, hKS, hu₃⟩ := hRE
+  obtain ⟨⟨V₃, rd₃, held₃, L₃, D₃, dels₃, raw₃, resv₃, marks₃, pend₃⟩, mine₃, mt₃, hft₃⟩ := u₃
+  cases hu₃
+  cases hu₃t
+  refine hK _ ⟨hr₅.1, hr₅.2.1, hr₅.2.2.1, hr₅.2.2.2, rfl, rfl, fun q => ?_, rfl, fun q => ?_,
+    ⟨Kr, ?_, rfl⟩, rfl, rfl, ?_, rfl, rfl, rfl, ?_⟩
+  · have := hargs q
+    simp only [hR]
+    rw [argRefs_cons_obj hfs]; simp only [resultRefs, hrs, not_false_eq_true, and_true]
+    by_cases e : q = r
+    · subst e; simp only [single_self, ↓reduceIte]; omega
+    · simp only [e, ↓reduceIte, single_ne e]; omega
+  · have := hargs q; have := hd.held_ge q
+    simp only [hR]
+    rw [argRefs_cons_obj hfs]; simp only [resultRefs, hrs, not_false_eq_true, and_true]
+    by_cases e : q = r
+    · subst e; simp only [single_self, ↓reduceIte]; omega
+    · simp only [e, ↓reduceIte, single_ne e]; omega
+  · have hH : (t₄.1.publish r (fixArgsObj fn ar (fixed ++ args))).heap.erase r = t₄.1.heap := by
+      funext c
+      by_cases e : c = r
+      · subst e; simp [LeanHeap.erase, hr₄]
+      · simp [LeanHeap.erase, AllocView.publish, e]
+    rw [hH, hV₄]
+    rw [hV₂, hV₁] at hKS; exact hKS
+  · simp
+  · have herase : ((r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw).erase
+        (r, (fixArgsObj fn ar (fixed ++ args)).extent) = s.g.raw := List.erase_cons_head _ _
+    funext b
+    apply propext
+    by_cases hb : b ∈ s.g.raw ++ s.g.resv
+    · have hne : b ≠ (r, (fixArgsObj fn ar (fixed ++ args)).extent) := fun e => hnot (e ▸ hb)
+      simp only [herase, List.cons_append, List.mem_cons, hne, false_or, hb, not_true_eq_false,
+        or_false, and_true]
+    · have hm : ¬ s.mineTok b := fun h => hb (hd.tokens.2 b (.inl h))
+      simp only [herase]
+      exact ⟨fun h => absurd h.2 hb, fun h => absurd h hm⟩
+
 end LeanObjectModel
