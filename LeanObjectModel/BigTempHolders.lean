@@ -112,7 +112,9 @@ theorem LedgerStep.newPos {R : Nat → Prop} {L L' : List InFlight} {H' : LeanHe
   · exact .inl (List.mem_filter.mp hx).1
 
 /-- Another thread's step adds, about an object at the count 1 it leaves
-unchanged, no non-`stale` entry but positive corrections. -/
+unchanged, no non-`stale` entry but positive corrections (a marking's
+steps, `EnvStep.mark` and `EnvStep.walk`, write a count they mark, so
+such an object is not among them). -/
 theorem EnvStep.newPos {c p : Nat → Nat} {s s' : GState} (h : EnvStep A Q hf c p s s')
     (hsh : s.DelShape) {q : Nat} {o : Obj} (ho : s.V.heap q = some o) (hrc : o.1.rc = 1)
     (hH : s'.V.heap q = s.V.heap q) :
@@ -192,7 +194,8 @@ theorem OwnStep.keepHolder {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A 
 
 /-- **Another thread's step keeps the call's holders**, unchanged: it
 cannot reach them (`GlobalExclusive.not_accessible`,
-`GlobalExclusive.not_delAccess`). -/
+`GlobalExclusive.not_delAccess`), and no marking reserves them, the
+call seeing them (`Discipline.reserved`). -/
 theorem OtherStep.keepHolder {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
     (hd : Discipline Q hf s) {q : Nat} (hx : Holder s q) :
     Holder s' q ∧ s'.g.V.heap q = s.g.V.heap q := by

@@ -37,15 +37,16 @@ for a protected argument, so it is not assumed there
 (`TempRun.history`, `SkipsOrdered.of_frozen`, `TempRun.boundary_sign`):
 a protected frozen count stays frozen (`OwnStep.frozen`,
 `OtherStep.frozen`: no step marks a protected object, `EnvStep.mark`
-requires its marked objects outside `Q`, and every other step moves its
+and a split marking's steps, `EnvStep.walk`, requiring their marked
+objects outside `Q`, and every other step moves its
 count by `MtMove`, which keeps the frozen band), a holder's drop at a
 frozen count leaves it (`decRef_frozen`), and a temporary increment that
 skips finds a frozen count (at a positive count the protected object is
 single-threaded, and no `OwnStep` writes it, `OwnStep.stQ`;
 `FrozenStays`, `IncSkipsFrozen`). The persistent-marking history above
 is excluded only for a protected argument: `TempRun` admits an
-unprotected one, which another thread may mark (`EnvStep.mark` asks
-only its marked objects outside `Q`), and `TempRun.history` is stated
+unprotected one, which another thread may mark (`EnvStep.mark` and
+`EnvStep.walk` ask only their marked objects outside `Q`), and `TempRun.history` is stated
 for a protected one. Apart from it, the atomic model's split check and
 commit (`RCEnvStep`) can move a count out of the frozen band (a drop
 checked before the count froze commits after); that is no `TempRun`.
@@ -329,7 +330,7 @@ theorem FrozenStays.append_decLog {log : List (Bool × Int)} (h : FrozenStays lo
 for a protected argument, the history premises hold**: a frozen count
 stays frozen (`OwnStep.frozen`, `OtherStep.frozen`: every step moves a
 protected count by `MtMove`, and no step marks a protected object,
-`EnvStep.mark`; a holder's drop leaves a frozen count, its drops each at
+`EnvStep.mark`, `EnvStep.walk`; a holder's drop leaves a frozen count, its drops each at
 a frozen count), and a temporary increment that skips finds a frozen
 count (at a positive count, the protected object is single-threaded and
 no `OwnStep` writes it). -/

@@ -1252,7 +1252,7 @@ and its exit are on main.
     (`TempRun.history`, `SkipsOrdered.of_frozen`,
     `TempRun.boundary_sign`, no premise on the history): a protected
     frozen count stays frozen, no step marking a protected object
-    (`EnvStep.mark`), a holder's drop at a frozen count leaving it, and a
+    (`EnvStep.mark`, a split marking's `EnvStep.walk`), a holder's drop at a frozen count leaving it, and a
     skipping increment finds a frozen count. Where the
     argument's count is a raw one (`rawCount`, the multi-threaded bands
     above `LEAN_RC_STUCK_ST` included) the invariant needs it, and at a
