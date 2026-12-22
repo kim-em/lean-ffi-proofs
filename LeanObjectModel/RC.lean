@@ -248,6 +248,29 @@ arguments. -/
 def ownedRefs (own : List Own) (args : List AbiVal) (a : Nat) : Nat :=
   ((own.zip args).filter fun p => p.1 == .owned && p.2 == .obj a).length
 
+/-- The object `a` is passed to a `borrowed` parameter of the call. -/
+def BorrowedArg (own : List Own) (args : List AbiVal) (a : Nat) : Prop :=
+  (Own.borrowed, AbiVal.obj a) ∈ own.zip args
+
+instance (own : List Own) (args : List AbiVal) (a : Nat) : Decidable (BorrowedArg own args a) :=
+  inferInstanceAs (Decidable (_ ∈ _))
+
+/-- Each object passed borrowed is kept alive by a reference the call
+does not consume: its single-threaded count exceeds the references the
+call consumes (`ownedRefs`). The extra reference may be a variable of
+the caller that stays live, a field of an object the caller keeps (a
+derived borrow), or a reference of a frame further up (a borrowed
+parameter of the caller); the count counts each. So the caller's only
+reference to an object is never passed both owned and borrowed in one
+call. This is a premise about the compiler (Lean's `ExplicitRC` pass),
+not a consequence of `BorrowedLive`, which allows that pass:
+docs/TRUST.md gives the evidence. Objects whose count is not a tracked
+single-threaded one (persistent, multi-threaded, saturated) are not
+constrained. -/
+def BorrowKept (H : LeanHeap) (own : List Own) (args : List AbiVal) : Prop :=
+  ∀ a, BorrowedArg own args a → ∀ o n, H a = some o → rcKind o.1.rc = .st n →
+    ownedRefs own args a < n
+
 /-- The reference a result produces: one, to an owned object result. -/
 def resultRef (own : Own) (r : Option AbiVal) (a : Nat) : Nat :=
   if own = .owned ∧ r = some (.obj a) then 1 else 0

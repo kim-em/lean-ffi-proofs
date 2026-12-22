@@ -17,6 +17,7 @@ public import LeanObjectModel.Repr.IOError
 public import LeanObjectModel.Footprint
 public import LeanObjectModel.View
 public import LeanObjectModel.PointsTo
+public import LeanObjectModel.PointsToWrite
 public import LeanObjectModel.Repr.Decide
 public import LeanObjectModel.RC
 public import LeanObjectModel.Balance
