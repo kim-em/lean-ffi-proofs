@@ -154,7 +154,7 @@ example : ¬ (wC.pendHeld 0x40 ≤ sC.held 0x40) := by decide
 
 example : wC.pendHeld 0x40 ≤ sC.held 0x40 + min 1 (wC.winHeld 0x40 - sC.winHeld 0x40) := by decide
 
-/-- **A persistent ref's window is not well formed** (PGET): its record
+/-- **A persistent ref's window is not well formed** (PREF): its record
 asks a nonzero count, so no run starts with one open. -/
 def wP : GState :=
   { w with V := { w.V with heap := w.V.heap.set 0x100 (⟨0, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0]) } }

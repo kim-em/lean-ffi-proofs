@@ -766,7 +766,8 @@ def EdgeWriter.nodes (w : EdgeWriter) : List Nat :=
   slot is null every other ref primitive on `x` spins (`get` and `take`
   loop on null, `swap`'s compare-exchange waits for a non-null word, `put`
   follows only a `take`), so no other step writes the slot
-  (`GState.GetFree`). The getter's receiver `x` is lent as an
+  (`EnvStep.write`'s and `PendStep.getOpen`'s premises that no window is
+  open on the ref they write). The getter's receiver `x` is lent as an
   acquisition's object is (`Lender`: a reference the getter parks, or a
   chain of owning slots from an object it holds, a borrowed receiver);
   the window parks the lender's reference, the slot's reference to `w`
@@ -778,7 +779,7 @@ def EdgeWriter.nodes (w : EdgeWriter) : List Nat :=
   of an object the getter reaches; a persistent ref (count 0) and one at
   a stuck count (`rcStuckSt` or below) also take the exchange path, a
   stuck count being unshared, so its owner's, and a persistent ref's
-  window not modelled (`PendingOp.OK` asks a nonzero shared count; PGET,
+  window not modelled (`PendingOp.OK` asks a nonzero shared count; PREF,
   docs/TRUST.md). -/
 inductive PendingOp where
   | acquire (a n : Nat) (lender : Lender)
@@ -802,8 +803,12 @@ def PendingOp.acquires : PendingOp → Nat → Nat
 /-- The objects an operation in flight's lender hangs from (`GState.PendKept`
 keeps them): an acquisition's lender's, an edge writer's source
 (`EdgeWriter.nodes`). An edge writer's destination is framed by
-`OtherStep.writerFrame` instead; a get window lends through no slot (its
-ref's slot is reserved by `GState.GetFree`, and it parks the ref). -/
+`OtherStep.writerFrame` instead; a get window's, its receiver's lender's
+(`Lender.nodes`: a borrowed receiver's chain of owning slots, empty for a
+parked receiver). The window's ref's own slot is not lent but held null
+by the window: no other step writes it (`EnvStep.write`'s and
+`PendStep.getOpen`'s no-window premises), and `GState.PendKept` keeps the
+ref itself (`PendingOp.keptAt`). -/
 def PendingOp.nodes : PendingOp → List Nat
   | .acquire _ _ l => l.nodes
   | .writer w => w.nodes
@@ -3072,7 +3077,7 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
 - `getOpen`, `getInc`, `getClose`: a `lean_st_ref_get` on a shared ref
   `x` whose slot holds `w` (`ref_maybe_mt`'s branch, io.cpp:1531-1546),
   multi-threaded at a nonzero count (a persistent ref's window is not
-  modelled, PGET; a ref at a stuck count is unshared, its get its owner's;
+  modelled, PREF; a ref at a stuck count is unshared, its get its owner's;
   a single-threaded ref's get, a read and an increment, is an `EnvPrim`
   increment): `getOpen` is the `exchange(nullptr)`, the slot null, its
   reference to `w` the thread's (`p`), parked with the getter's lender's
@@ -9825,7 +9830,7 @@ does not become persistent: `lean_mark_persistent` (object.cpp) reads
 a ref's `m_value` and writes its `m_rc` non-atomically, a data race with
 the getter's exchanges of the slot while the window is open, so no
 race-free execution marks a window's ref mid-window (a persistent ref's
-get, a window on a ref already persistent, is not modelled: PGET). -/
+get, a window on a ref already persistent, is not modelled: PREF). -/
 def GState.PendKept (g g' : GState) : Prop :=
   ∀ op ∈ g.pend, ∀ y ∈ op.keptAt g', ∀ o, g.V.heap y = some o →
     (∃ o', g'.V.heap y = some o' ∧ o'.2 = o.2 ∧ (o.1.rc = 0 → o'.1.rc = 0) ∧
