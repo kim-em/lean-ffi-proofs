@@ -46,3 +46,4 @@ import LeanObjectModelTests.CallGlobal
 import LeanObjectModelTests.GlobalFrame
 import LeanObjectModelTests.OwnedFootprint
 import LeanObjectModelTests.OwnRuns
+import LeanObjectModelTests.OwnNest
