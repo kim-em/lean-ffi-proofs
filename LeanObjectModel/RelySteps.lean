@@ -7290,7 +7290,12 @@ not track: `lean_inc_ref_n` skips only at a frozen count, and
 count tracked again: a persistent count is kept, a frozen one is only
 lowered (an increment) or kept (a drop's `lean_is_never_freed` test), a
 stuck one is marked up to `LEAN_RC_STICKY`, and `lean_mark_persistent`
-writes 0. So every undercounted object is untracked
+writes 0. (Each modelled drop is whole, its test and write one step; a
+runtime drop that passed `lean_is_never_freed` before an increment froze
+the count, and commits after, could move it back into the tracked range:
+that interleaving is excluded by the no-thaw clause of the trusted
+margin, `Headroom.lean`, not by these lemmas.) So every undercounted
+object is untracked
 (`GState.LedgerWF`), at every state of a run (`EnvStep.ledgerWF`,
 `OwnStepM.ledgerWF`). An object absent before a step has no such entry
 (`GlobalCount.target_live`), so an adoption at a reused address starts

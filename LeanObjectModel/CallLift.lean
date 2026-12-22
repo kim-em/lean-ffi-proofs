@@ -1058,9 +1058,10 @@ theorem Discipline.no_zero_reset {L K : List InFlight} (hd : Discipline Q hf κ)
     (hL : κ.g.L = L ++ K) (c : Nat) : InFlight.reset c 0 ∉ L := fun hx =>
   hd.ledgerWF.resetNonzero c 0 (by rw [hL]; exact List.mem_append_left _ hx) rfl
 
-/-- **The attributed increments' premise, from the writers' lender
-records** (`hedge` of `Discipline.callReads_at`, `callReads_lift` and
-`callReads`): at a call's state, as there, every attributed increment's
+/-- **The attributed increments' keeping, from the writers' lender
+records** (what was the premise `hedge` of `Discipline.callReads_at`,
+`callReads_lift` and `callReads`, dropped in D2e, those lemmas now
+deriving it through `Discipline.hedge_kept`): at a call's state, as there, every attributed increment's
 target the call reads at a tracked count is kept, given no skipped
 acquisition or undercounting reset (on `L`) of a tracked object the call
 reads or a writer's node (its copy's source). The target's writer's

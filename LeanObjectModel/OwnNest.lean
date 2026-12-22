@@ -1169,7 +1169,9 @@ call, so not the code's to spend) and the drop's domain
 (`Discipline.dropPreGlobal`), but for what neither the discipline nor
 the layout says, which the code's run decides and so is asked at its
 end (`hret`): no ledger entry about what the drop can exhaust is one
-without a source, what it can free is allocator-backed, packable unless
+without a source (redundant since D2e: the drop's ledger half is the
+discipline's, `Discipline.src_of_exhausts`; still stated, item DROPDOM
+in STATUS.md), what it can free is allocator-backed, packable unless
 it is `f` and not a task, and the drop touches no single-threaded
 protected object (what it does not touch it leaves as it was,
 `DecRef.heap_eq_of_not_touches`). None of these is kept by a run from

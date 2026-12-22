@@ -1456,10 +1456,14 @@ and its exit are on main.
     (`DropExhausts.eq_of_incEach_refs`: each fixed argument's tracked
     count is its old, positive, one plus the closure's edges to it), so
     the release asks only, if it can exhaust the closure, that every
-    entry about it is a `stale` one and that it is allocator-backed, and
-    that it is not a protected single-threaded object; a string's drop
-    exhausts only the string (`DropExhausts.eq_of_refs_nil`), so
-    `DecodeDecimalLit` asks the same of the string. The shared-number
+    entry about it is a `stale` one (redundant since D2e, the drop's
+    ledger half being the discipline's, `Discipline.src_of_exhausts`,
+    and still in the signature, item DROPDOM) and that it is
+    allocator-backed, and that it is not a protected single-threaded
+    object; a string's drop exhausts only the string
+    (`DropExhausts.eq_of_refs_nil`), so `DecodeDecimalLit` asks only
+    that the string is allocator-backed and not a protected
+    single-threaded object (its ledger premise `hL` dropped in D2e). The shared-number
     branch's increment (`BigResult.ownRun`'s `hsh`, stated over the
     global invariant, the form `BigTempRuns.lean` uses) has its domain
     derived from the discipline and the layout
@@ -2761,7 +2765,9 @@ and its exit are on main.
       the target's writer's lender, its destination or its copy's
       source, has an owning edge to it and is parked by the writer, so a
       funded root; a destination has no negative correction,
-      `EdgeWriter.WF.noNeg`, a copy's source none by `ledgerWF`; tested
+      `EdgeWriter.WF.noNeg`, a copy's source none when tracked by
+      `ledgerWF`, and an untracked one is kept whatever its
+      corrections, `Kept.untracked`; tested
       composed with `Discipline.callReads`, `PendingEdge.lean`). The
       interim premises `hneg`, `hzero` and `hedge` of `callReads`,
       `callReads_at` and `callReads_lift` are so derived and were
@@ -2781,7 +2787,13 @@ and its exit are on main.
       `OwnStepM.ledgerWF`): a skip is recorded only at an untracked
       count, a marking's corrections are nonzero and of objects it
       leaves at `LEAN_RC_STICKY`, no step makes an untracked count
-      tracked (`EnvStep.keepsUntracked`), and an address without an
+      tracked (`EnvStep.keepsUntracked`: a step's modelled drop is
+      whole, test and write in one; a runtime drop that passed
+      `lean_is_never_freed` before an increment froze the count and
+      commits after it could lift the count back into the tracked
+      range, and is excluded by the no-thaw clause of
+      `Headroom.lean`'s trusted margin, not by this proof), and an
+      address without an
       object carries no such entry (`GlobalCount.target_live`), so an
       adoption there starts clean. A persistent object may be
       undercounted (a quiescent `lean_mark_persistent` rewrites a frozen
