@@ -288,8 +288,6 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting a ha := by subst ha; show 0x40 ∉ [0x80]; decide
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s])
@@ -417,8 +415,6 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting a ha := by subst ha; show 0x40 ∉ ([] : List Nat); decide
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s])
@@ -546,8 +542,6 @@ theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present := RelySteps.Retain.discipline.present
   notDeleting := RelySteps.Retain.discipline.notDeleting
-  skipped := RelySteps.Retain.discipline.skipped
-  undercount := RelySteps.Retain.discipline.undercount
   retained := RelySteps.Retain.discipline.retained
   owned := RelySteps.Retain.discipline.owned
   staleSource _ _ h := absurd h (by simp [s])
@@ -665,8 +659,6 @@ theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o _ ho h := by rw [heap_rc ho] at h; exact absurd h (by decide)
   owned a _ _ _ _ := ⟨not_accessible rd a, not_delAccess rd a⟩
   staleSource _ _ h := absurd h (by simp [s])

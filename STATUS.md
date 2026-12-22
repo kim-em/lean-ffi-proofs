@@ -2797,11 +2797,16 @@ and its exit are on main.
       object carries no such entry (`GlobalCount.target_live`), so an
       adoption there starts clean. A persistent object may be
       undercounted (a quiescent `lean_mark_persistent` rewrites a frozen
-      count with a skipped increment to 0), so `Discipline.protect`
-      keeps its two correction premises (the merged `skipped` and
-      `undercount` ask a frozen count of a protected object), and
-      `Discipline.protect_nonzero` derives them for an object at a
-      nonzero count. Tested: states of the invariant that `ledgerWF`
+      count with a skipped increment to 0); the discipline's `Q`-scoped
+      `skipped` and `undercount` fields, which asked a frozen count of a
+      protected object with a skip or a negative correction and so
+      rejected that history, were removed (PROTECT0), so
+      `Discipline.protect` asks only that the object is held by the frame
+      and shared (its `hsk`, `hun` dropped; `Discipline.protect_nonzero`
+      kept as a wrapper), and `Discipline.step` takes no `hskip` or
+      `hreset` (the post-state's `ledgerWF` gives what they gave).
+      Tested: the persistent-skip history in the discipline with the
+      object protected (`RelySteps.lean`, `PersistSkip.discipline`). Tested: states of the invariant that `ledgerWF`
       rejects with nothing protected, a tracked count with a negative
       reset or a skipped increment, and a zero reset (`RelySteps.lean`).
       A code's run among other threads' steps,
@@ -3140,14 +3145,6 @@ and its exit are on main.
   `docs/design/address-profile.md`): `AllocView.retire`'s ownership
   premise.
 
-- PROTECT0 (from D2e): `Discipline.protect` keeps its two correction
-  premises because the merged `skipped` and `undercount` ask a frozen
-  count of a protected object, which a persistent object rewritten by
-  `lean_mark_persistent` after a skipped increment does not have
-  (`ledgerWF` admits it). Either restate those two fields as
-  `ledgerWF`'s untracked form (a trusted-definition change, coordinator
-  option (b)), or keep `Discipline.protect_nonzero` as the form for
-  nonzero counts. Decision needed.
 
 ## Waiting on
 

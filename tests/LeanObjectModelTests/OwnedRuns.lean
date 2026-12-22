@@ -128,8 +128,6 @@ theorem ndisc : Discipline nQ nhf ns where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present q hq := by cases hq; decide
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a _ hq _ _ := by cases hq; exact retained_80
   owned a o hq ho hpos := by
     cases hq
@@ -414,8 +412,6 @@ theorem edisc : Discipline eQ ehf es where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present q hq := by rcases hq with rfl | rfl <;> decide
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a _ hq _ _ := e_retained a hq
   owned a o hq ho hpos := by
     rcases eV_only ho with ⟨rfl, -⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩

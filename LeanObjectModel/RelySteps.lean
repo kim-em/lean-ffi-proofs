@@ -10163,14 +10163,6 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   (`OtherStep.notPending`), as a drop of them would be.
 - `present`: every address of `Q` holds an object.
 - `notDeleting`: no object of `Q` is on the deletion worklist.
-- `skipped`: a skipped increment of an object of `Q` is at an untracked
-  count (`LEAN_RC_STICKY_DROP` or below), which no step raises
-  (`MtMove`); so on a tracked count of `Q` no acquisition is skipped.
-- `undercount`: a correction of an object of `Q` whose count
-  undercounts its references (a `reset` entry of a negative weight,
-  left by `lean_mark_mt`'s reset of it) is at an untracked count, which
-  no step raises: a frozen count, as `lean_mark_mt` leaves it. No step
-  adds a correction of `Q` (a marking marks nothing in `Q`).
 - `retained`: every multi-threaded object of `Q` is reached from the
   caller's references through owning edges of stable slots
   (`StableReach`: a thunk's closure slot is not one, as another thread
@@ -10307,10 +10299,6 @@ structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop
     s.mine q + hf q + s.g.markHeld q + s.g.pendHeld q + s.g.L.count (.incPending q) ≤ s.g.held q
   present : ∀ a, Q a → (s.g.V.heap a).isSome
   notDeleting : ∀ a, Q a → a ∉ s.g.D
-  skipped : ∀ a o, Q a → s.g.V.heap a = some o → 0 < s.g.L.count (.skippedInc a) →
-    o.1.rc ≤ Layout.rcStickyDrop
-  undercount : ∀ a o d, Q a → s.g.V.heap a = some o → .reset a d ∈ s.g.L → d < 0 →
-    o.1.rc ≤ Layout.rcStickyDrop
   retained : ∀ a o, Q a → s.g.V.heap a = some o → o.1.rc < 0 → StableReach hf s.g a
   owned : ∀ a o, Q a → s.g.V.heap a = some o → isUnshared o.1.rc = true →
     ¬ Accessible hf s a ∧ ¬ DelAccess s a
@@ -10386,9 +10374,11 @@ structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop
   pendPublic : ∀ x, s.g.PendReach x → ¬ s.g.Marked x ∧ ¬ s.g.Reserved x
   /-- **The ledger's corrections are well formed, at every object** (`GState.LedgerWF`):
   an undercounted object (`Undercounts`: a skipped increment or a negative `reset`)
-  has no logical count, and no `reset` has weight 0. Unlike `skipped` and
-  `undercount`, this is about every allocated object, not `Q`'s alone, so it does
-  not change when `Q` does; it holds of the ledgers the modelled steps leave
+  has no logical count, and no `reset` has weight 0. It is about every allocated
+  object, not `Q`'s alone, so it does not change when `Q` does (a protected
+  object's corrections need nothing more: a persistent one may carry one, a
+  frozen count with a skip or a negative `reset` rewritten to 0 by a quiescent
+  `lean_mark_persistent`); it holds of the ledgers the modelled steps leave
   (`EnvStep.ledgerWF`). It is what bounds an object the call's drop can exhaust
   (`Discipline.noUndercount_of_exhausts`) and an object the call reads
   (`Discipline.callReads_at`). -/
@@ -11722,7 +11712,8 @@ object of `Q` with `0 < hf a` is at least `mine a + hf a`. The count is
 its edges and held references with the ledger (`GlobalCount`); the
 edges cover the `stale` entries and attributed increments to it
 (`pendingEdge`, `staleTo_add_edgeIncTo_le`), a positive count has no
-skipped increment or negative correction (`skipped`, `undercount`), and
+skipped increment or negative correction (`ledgerWF`: an undercounted
+object has no logical count), and
 the pending increments are beside the committed references
 (`committed`). -/
 theorem Discipline.held_le_of_pos {s : RunState} (hd : Discipline Q hf s) {a : Nat} {o : Obj}
@@ -11733,13 +11724,14 @@ theorem Discipline.held_le_of_pos {s : RunState} (hd : Discipline Q hf s) {a : N
   have hc := hG.count_eq hS ho (hd.notDeleting a hq) (rawCount_pos hpos)
   have hl := ledgerAt_eq_counts s.g.L a
   have hst := hG.staleTo_add_edgeIncTo_le hS (fun r b hp => (hd.pendingEdge.edge_le r b hp).2.2.2) a
-  have hsk : s.g.L.count (.skippedInc a) = 0 := Nat.eq_zero_of_not_pos fun h => by
-    have := hd.skipped a o hq ho h
-    simp only [Layout.rcStickyDrop, Layout.intMin] at this; omega
+  have hfz : Undercounts s.g.L a → False := fun hu => by
+    rcases logical_none_iff.mp (hd.ledgerWF.undercount a o ho hu) with h | h
+    · omega
+    · simp only [Layout.rcStickyDrop, Layout.intMin] at h; omega
+  have hsk : s.g.L.count (.skippedInc a) = 0 := Nat.eq_zero_of_not_pos fun h =>
+    hfz (.inl (List.count_pos_iff.mp h))
   have hrd : resetDown s.g.L a = 0 := resetDown_eq_zero fun d hx =>
-    Classical.byContradiction fun hn => by
-      have := hd.undercount a o d hq ho hx (by omega)
-      simp only [Layout.rcStickyDrop, Layout.intMin] at this; omega
+    Classical.byContradiction fun hn => hfz (.inr ⟨d, by omega, hx⟩)
   have := hd.committed a
   have := Int.toNat_of_nonneg (Int.le_of_lt hpos)
   unfold acquiring at hl
@@ -12647,8 +12639,6 @@ theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline
     (hkeep : ∀ a o, Q₀ a → s.g.V.heap a = some o → 0 ≤ o.1.rc → s'.g.V.heap a = s.g.V.heap a)
     (hret : ∀ a o, Q a → s.g.V.heap a = some o → o.1.rc < 0 →
       (∃ o', s'.g.V.heap a = some o') ∧ StableReach hf s'.g a)
-    (hskip : SkipsUntracked s.g.L s'.g.L s'.g.V.heap)
-    (hreset : ∀ a d, Q a → .reset a d ∈ s'.g.L → .reset a d ∈ s.g.L)
     (howned : ∀ a o, Q a → s'.g.V.heap a = some o → isUnshared o.1.rc = true →
       ¬ Accessible hf s' a ∧ ¬ DelAccess s' a)
     (hsrc : ∀ y x, 0 < s'.g.L.count (.stale y x) → y ∈ s'.g.D ∨ ¬ Visible hf s' y)
@@ -12685,22 +12675,10 @@ theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline
     have := hM a hq hq₀; have := hge a
     obtain ⟨-, o', ho'⟩ := hG'.held_live (a := a) (by omega)
     exact ⟨o', ho'⟩
-  have hskipped : ∀ a o', Q a → s'.g.V.heap a = some o' → 0 < s'.g.L.count (.skippedInc a) →
-      o'.1.rc ≤ Layout.rcStickyDrop := by
-    intro a o' hq ho' hpos
-    obtain ⟨o, ho⟩ := hobj a hq
-    by_cases h0 : 0 < s.g.L.count (.skippedInc a)
-    · have hle := hd.skipped a o hq ho h0
-      have := ((hmv a o o' hq ho ho').1 (by simp only [Layout.rcStickyDrop, Layout.intMin] at hle; omega)).2.2 hle
-      omega
-    · exact hskip a o' (by omega) ho'
-  have hunder : ∀ a o' d, Q a → s'.g.V.heap a = some o' → .reset a d ∈ s'.g.L → d < 0 →
-      o'.1.rc ≤ Layout.rcStickyDrop := by
-    intro a o' d hq ho' hx hd0
-    obtain ⟨o, ho⟩ := hobj a hq
-    have hle := hd.undercount a o d hq ho (hreset a d hq hx) hd0
-    have := ((hmv a o o' hq ho ho').1 (by simp only [Layout.rcStickyDrop, Layout.intMin] at hle; omega)).2.2 hle
-    omega
+  -- an undercounted object after the step has no logical count (`ledgerWF`)
+  have hfz : ∀ a o', s'.g.V.heap a = some o' → Undercounts s'.g.L a →
+      o'.1.rc = 0 ∨ o'.1.rc ≤ Layout.rcStickyDrop := fun a o' ho' hu =>
+    logical_none_iff.mp (hlw.undercount a o' ho' hu)
   -- a multi-threaded count of `Q` covers the caller's references after the step as before
   have hcount : ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
       RelyCount (hf a) o.1.rc o'.1.rc := by
@@ -12721,21 +12699,19 @@ theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline
     have hsk : s'.g.L.count (.skippedInc a) = 0 := by
       rcases Nat.eq_zero_or_pos (s'.g.L.count (.skippedInc a)) with h0 | h0
       · exact h0
-      · have := hskipped a o' hq ho' h0
-        have := hsd
-        omega
+      · have := hsd
+        rcases hfz a o' ho' (.inl (List.count_pos_iff.mp h0)) with h | h <;> omega
     have hrd : resetDown s'.g.L a = 0 := resetDown_eq_zero fun d hx =>
       Classical.byContradiction fun hneg => by
-        have := hunder a o' d hq ho' hx (by omega)
         have := hsd
-        omega
+        rcases hfz a o' ho' (.inr ⟨d, by omega, hx⟩) with h | h <;> omega
     rcases Nat.eq_zero_or_pos (hf a) with hf0 | hf0
     · omega
     have := hcom a
     unfold acquiring at hl
     omega
   refine ⟨fun a hq₀ => ?_, ⟨hinv', hmh, hcom, fun a hq => ?_, hQD,
-    hskipped, hunder, fun a o' hq ho' hneg => ?_, howned, hsrc, hsh', htok, hres, hmkd, hlive, hdisj, hpriv, hmsh, hpend, hmhid, hcp, hcmk, hone, hpw, hpp, hlw⟩,
+    fun a o' hq ho' hneg => ?_, howned, hsrc, hsh', htok, hres, hmkd, hlive, hdisj, hpriv, hmsh, hpend, hmhid, hcp, hcmk, hone, hpw, hpp, hlw⟩,
     hcount⟩
   · have hq := hQ₀ a hq₀
     obtain ⟨o, ho⟩ := hobj a hq
@@ -13905,8 +13881,6 @@ theorem OwnWalk.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' :
     (fun a _ hq _ _ => hQh a (hQ₀ a hq))
     (fun a o hq ho hneg => ⟨⟨o, by rw [hQh a hq]; exact ho⟩,
       hw.step.stable_fwd (hd.retained a o hq ho hneg)⟩)
-    hskip
-    (fun a d hq hx => he.reset_back hd.deletions hq hx)
     (fun a o hq ho hpos => by
       rw [hQh a hq] at ho
       obtain ⟨h1, h2⟩ := hd.owned a o hq ho hpos
@@ -14129,7 +14103,7 @@ theorem OwnStepM.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' 
     (hpend := hpend) (hcp := fun q => by rw [GState.callParked_of_idle hidle']; exact Nat.zero_le _)
     (hcmk := fun r hr hb => by rw [hidle' r hr] at hb; cases hb) (hone := hidle'.callOne) hF.inv
     (fun a hq => by rw [hDe]; exact hd.notDeleting a hq) hge hcom hmv hshape hkeep hret
-    hF.skips (fun a d _ hx => hL.reset (fun h => h) hx) fun a o' hq ho' hpos => by
+    fun a o' hq ho' hpos => by
       obtain ⟨o, ho, hpos₀⟩ := hd.st_back hmv hq ho' hpos
       have hown := hd.owned a o hq ho hpos₀
       have hpub : ¬ OwnPublished hf s a := fun ⟨_, ⟨ox, hox, hsh⟩, _⟩ => by
@@ -14956,7 +14930,6 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
     (hmsh := hmsh) (hpend := hpend) (hmhid := hmhid) (hcp := hcp) (hcmk := hcmk) (hone := hone) (hpw := hpw) (hpp := hpp)
     (hlw := he.ledgerWF hd.inv hd.deletions hd.ledgerWF)
     hinv' hQD hge hcom hmv (fun a o o' hq ho ho' => (hmove a o o' hq ho ho').1) hkeep hret
-    hskip (fun a d hq hx => he.reset_back hd.deletions hq hx)
     fun a o' hq ho' hpos => by
       obtain ⟨o, ho, hpos₀⟩ := hd.st_back hmv hq ho' hpos
       have hown := hd.owned a o hq ho hpos₀

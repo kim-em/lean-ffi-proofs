@@ -61,8 +61,6 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by obtain rfl := footprint ha; exact .root (by decide)
   owned a o ha ho h := by obtain rfl := footprint ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s])

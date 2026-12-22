@@ -940,8 +940,6 @@ theorem crDisc (rd : ByteReader) : Discipline Q (fun _ => 0) (cr (ss0 rd)) where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
-  skipped _ _ h := h.elim
-  undercount _ _ _ h := h.elim
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [cr, ss0])
@@ -1063,8 +1061,6 @@ theorem krDisc (rd : ByteReader) : Discipline Q one (kr (kg0 rd)) where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
-  skipped _ _ h := h.elim
-  undercount _ _ _ h := h.elim
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [kr, kg0])

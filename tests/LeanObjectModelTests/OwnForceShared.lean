@@ -105,8 +105,6 @@ theorem disc₀ : Discipline Q hf s₀ where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact M_stable
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s₀])
@@ -334,8 +332,7 @@ example : Retained hf s₀.g 0x80 ∧ ¬ StableReach hf s₀.g 0x80 :=
 /-- `T` protected beside `M` (`Discipline.protect`): the caller's frame
 holds it, its count shared. -/
 theorem discP₀ : Discipline (fun a => Q a ∨ a = 0x40) hf s₀ :=
-  disc₀.protect (by decide) (GState.callIdle_nil rfl) (fun _ _ h => absurd h (by decide))
-    (fun _ _ _ h => absurd h (by simp [s₀])) fun o ho => by cases ho; decide
+  disc₀.protect (by decide) (GState.callIdle_nil rfl) fun o ho => by cases ho; decide
 
 /-- **No other thread claims a protected thunk** (`EnvStep.write`'s
 `¬ Q`, through `Rely`): with `T` protected, no `OtherStep` leaves it
@@ -350,8 +347,7 @@ example : ¬ OtherStep A [] (fun a => Q a ∨ a = 0x40) hf c₁ p₁ s₀ s₁ :
 
 /-- `T` protected at the claimed state. -/
 theorem discP₁ : Discipline (fun a => Q a ∨ a = 0x40) hf s₁ :=
-  disc₁.protect (by decide) (GState.callIdle_nil rfl) (fun _ _ h => absurd h (by decide))
-    (fun _ _ _ h => absurd h (by simp [s₁])) fun o ho => by cases ho; decide
+  disc₁.protect (by decide) (GState.callIdle_nil rfl) fun o ho => by cases ho; decide
 
 /-- **No other thread publishes a protected claimed thunk**: with `T`
 protected at the claimed state, `step₂` is no `OtherStep`. -/
