@@ -156,6 +156,7 @@ theorem EnvStep.newPos {c p : Nat → Nat} {s s' : GState} (h : EnvStep A Q hf c
     intro x hx _ hs
     have := ha.count_other (x := x) fun z e => by subst e; cases hs
     exact .inl (List.count_pos_iff.mp (by rw [← this]; exact List.count_pos_iff.mpr hx))
+  | update hu => intro x hx _ _; rw [hu.ledger] at hx; exact .inl hx
   | walk hw =>
     obtain ⟨N, hW⟩ := hw.writes
     have hqN : q ∉ N := fun hqN => by
@@ -267,12 +268,27 @@ theorem Prim.heap_keep {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : 
   | @stringEnsure _ _ _ a => exact absurd (hc a) (by simp [single])
   | @arrayEnsure _ _ _ a => exact absurd (hc a) (by simp [single])
 
+/-- The call's own step for protected objects `Q'` is one for any fewer
+`Q`. -/
+theorem OwnStep.mono {Q Q' : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (hQ : ∀ x, Q x → Q' x) (h : OwnStep A Q' hf c p s s') : OwnStep A Q hf c p s s' := by
+  cases h with
+  | prim step stQ consumed mine access mineTok hfTok =>
+    exact .prim step (fun x o hx => stQ x o (hQ x hx)) consumed mine access mineTok hfTok
+  | alloc step consumed mine others mineTok hfTok reads stQ marks =>
+    exact .alloc step consumed mine others mineTok hfTok reads (fun x o hx => stQ x o (hQ x hx))
+      marks
+  | update step own priv consumed mine mineTok hfTok =>
+    exact .update (step.mono hQ) own priv consumed mine mineTok hfTok
+
 /-- **The call's own step that consumes no reference keeps every
-allocated object it produces no reference to**: a primitive's
+allocated object of `Q` it produces no reference to**: a primitive's
 (`Prim.heap_keep`), or an allocator step's, which consuming nothing
-changes no object but a new one. -/
+changes no object but a new one; an in-place update changes an object
+outside `Q` (`UpdateStep.notQ`), so a run keeping the holders is one
+whose own steps' `Q` includes them (`TempRun.ofGRun`). -/
 theorem OwnStep.heap_keep {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
-    (hc : ∀ y, c y = 0) {q : Nat} (hp : p q = 0) : s'.g.V.heap q = s.g.V.heap q := by
+    (hc : ∀ y, c y = 0) {q : Nat} (hp : p q = 0) (hq : Q q) : s'.g.V.heap q = s.g.V.heap q := by
   cases h with
   | prim step => exact step.1.heap_keep hc hp
   | alloc ha =>
@@ -280,6 +296,7 @@ theorem OwnStep.heap_keep {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q
     · exact e
     · exact absurd (congrFun hps q) (by rw [hp]; simp [single])
     · exact absurd (congrFun hcs q) (by rw [hc q]; simp [single])
+  | update hu => exact hu.heap_ne fun e => hu.notQ (e ▸ hq)
 
 /-- A holder is allocated. -/
 theorem Holder.isSome {s : RunState} {q : Nat} (h : Holder s q) : (s.g.V.heap q).isSome := by

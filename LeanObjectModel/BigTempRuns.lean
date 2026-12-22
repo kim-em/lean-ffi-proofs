@@ -74,10 +74,12 @@ reference, and produces none to a holder, extends a labelled run**, its
 log, holders and open temporaries unchanged: its own steps are the `own`
 kind (none consumes a reference, so each leaves every object it
 produces no reference to as it is, `OwnStep.heap_keep`: the holders
-among them), the others `env`. -/
-theorem TempRun.ofGRun {c p : Nat → Nat} {s₀ s s' : RunState} {S₀ S : List Nat} {n₀ n : Nat}
-    {log : List (Bool × Int)}
-    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hc : ∀ y, c y = 0)
+among them, which its own steps protect, `Q'`, so that none updates one
+in place), the others `env`. -/
+theorem TempRun.ofGRun {Q' : Nat → Prop} {c p : Nat → Nat} {s₀ s s' : RunState}
+    {S₀ S : List Nat} {n₀ n : Nat} {log : List (Bool × Int)}
+    (hQ : ∀ x, Q x → Q' x) (hS : ∀ q ∈ S, Q' q)
+    (h : GRun (OwnStep A Q' hf) (OtherStep A Q hf) c p s s') (hc : ∀ y, c y = 0)
     (hp : ∀ q ∈ S, p q = 0)
     (h₀ : TempRun A Q hf a s₀ S₀ n₀ log S n s) : TempRun A Q hf a s₀ S₀ n₀ log S n s' := by
   induction h with
@@ -87,7 +89,8 @@ theorem TempRun.ofGRun {c p : Nat → Nat} {s₀ s s' : RunState} {S₀ S : List
     have hp₁ : ∀ q ∈ S, p₁ q = 0 := fun q hq => by have := hp q hq; simp only at this; omega
     exact ih (fun y => by have := hc y; simp only at this; omega)
       (fun q hq => by have := hp q hq; simp only at this; omega)
-      (.own h₀ hs (hc₁ a) fun q hq => ⟨hc₁ q, hp₁ q hq, hs.heap_keep hc₁ (hp₁ q hq)⟩)
+      (.own h₀ (hs.mono hQ) (hc₁ a) fun q hq =>
+        ⟨hc₁ q, hp₁ q hq, hs.heap_keep hc₁ (hp₁ q hq) (hS q hq)⟩)
   | env hs _ ih => exact ih hc hp (.env h₀ hs)
 
 /-- **`SharedBig` among temporaries and other threads**: after a
@@ -105,8 +108,10 @@ theorem SharedBig.tempRun {E : RuntimeEnv A} {s₀ s : RunState} {S₀ S : List 
     ∃ L', TempRun A Q hf a s₀ S₀ n₀ log S n
       ⟨⟨V', rd', fun q => s.g.held q + single r q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩,
         fun q => s.mine q + single r q, s.mineTok, s.hfTok⟩ := by
-  obtain ⟨L', hrun⟩ := SharedBig.ownRun (Q := Q) (hf := hf) (env := OtherStep A Q hf) s h hinv hr
-  exact ⟨L', TempRun.ofGRun hrun (fun _ => rfl)
+  obtain ⟨L', hrun⟩ := SharedBig.ownRun (Q := fun x => Q x ∨ x ∈ S) (hf := hf)
+    (env := OtherStep A Q hf) s h hinv
+    ⟨hr.1, hr.2.1, hr.2.2.1, hr.2.2.2.1, fun hq => hq.elim hr.2.2.2.2 fun hm => absurd hm hrS⟩
+  exact ⟨L', TempRun.ofGRun (fun _ => .inl) (fun _ => .inr) hrun (fun _ => rfl)
     (fun q hq => single_ne fun e => hrS (e ▸ hq)) h₀⟩
 
 /-- **`BigResult` among temporaries and other threads**: after a
@@ -128,8 +133,11 @@ theorem BigResult.tempRun {E : RuntimeEnv A} {small : Prop} [Decidable small] {w
         ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩,
           fun q => s.mine q + p q, mt, s.hfTok⟩ := by
   obtain ⟨p, L', mt, h1, h2, -, -, hrun⟩ :=
-    BigResult.ownRun (Q := Q) (hf := hf) (env := OtherStep A Q hf) s h hE hinv ht hext hsh
-  refine ⟨p, L', mt, h1, h2, TempRun.ofGRun hrun (fun _ => rfl) (fun q hq => ?_) h₀⟩
+    BigResult.ownRun (Q := fun x => Q x ∨ x ∈ S) (hf := hf) (env := OtherStep A Q hf) s h hE
+      hinv ht hext fun hb => let hr := hsh hb
+        ⟨hr.1, hr.2.1, hr.2.2.1, hr.2.2.2.1, fun hq => hq.elim hr.2.2.2.2 fun hm => absurd hm hrS⟩
+  refine ⟨p, L', mt, h1, h2, TempRun.ofGRun (fun _ => .inl) (fun _ => .inr) hrun (fun _ => rfl)
+    (fun q hq => ?_) h₀⟩
   by_cases hs : small
   · rw [(h1 hs).2]
   · rw [h2 hs]; exact single_ne fun e => hrS (e ▸ hq)

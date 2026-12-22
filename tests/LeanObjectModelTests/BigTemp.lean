@@ -1283,6 +1283,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [u₀])
 
 /-- The call's increment of the box: `-3` to `-4`, a write, no skip. -/
 theorem incStep {rd : ByteReader} (hV : V₀.WF A rd) :
@@ -1420,7 +1421,8 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
     RunState.notPending_of_nil rfl rfl fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl, fun _ h => by
       rcases h with h | h <;> exact h.elim, OtherStep.staleRule_of fun _ _ _ _ => rfl,
-    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _)⟩
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ _ h => absurd h (by simp [u₂])⟩
   · funext q
     show held₀ q = heldOf [(0x400, 1), (0x40, 3)] q + 0 - single 0x40 q
     by_cases h1 : q = 0x400
@@ -1683,6 +1685,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [u₀])
 
 /-- The call's increment of the box: `LEAN_RC_STICKY_DROP + 1` to
 `LEAN_RC_STICKY_DROP`, a write, no skip. -/
@@ -2129,6 +2132,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [u₀])
 
 theorem rcBytes₄ {rd : ByteReader} (hV : Vd.WF A rd) : BytesAt rd 0x40 (rcBytes (-4)) :=
   (hV.1.objAt (show Vd.heap 0x40 = some (box (-4)) from rfl)).rcBytes
