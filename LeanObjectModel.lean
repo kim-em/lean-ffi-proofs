@@ -79,4 +79,5 @@ public import LeanObjectModel.CallLift
 public import LeanObjectModel.OwnApply
 public import LeanObjectModel.OwnForce
 public import LeanObjectModel.OwnForceShared
+public import LeanObjectModel.OwnForceMixed
 public import LeanObjectModel.StringUpdate

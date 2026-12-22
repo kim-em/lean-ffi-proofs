@@ -1924,10 +1924,61 @@ and its exit are on main.
     (`tests/LeanObjectModelTests/OwnForceSharedMixed.lean`: the call's
     own `lean_mark_mt` of the lent thunk, three walk steps, and a
     shared closure's application, the thunk ending forced and shared,
-    the marking's `MarkMtCall.Ret` realized). Not yet covered (queued):
-    that the run is the closure's application followed by the
-    result's marking (an `Outcome` for the mixed path), and a closure
-    whose code itself shares the lent thunk it is forcing. Another thread's marking does not reach a lent
+    the marking's `MarkMtCall.Ret` realized). The mixed path's outcome
+    (`LeanObjectModel/OwnForceMixed.lean`, derived definitions
+    `ThunkForceShared.ShareWalk`, `ThunkForceShared.MixedOutcome`,
+    `LedgerClean`): `MixedOutcome` takes its phases as `Outcome` takes
+    the shared path's: the unshared claim as an own step; the call's
+    own walk sharing the thunk (`ShareWalk`: a run with the thunk
+    protected, then the call's own walk, its record reserving the
+    thunk, the thunk unprotected for exactly the walk's span); a run
+    with the thunk protected again to the application's end, holding
+    the result; the result's marking (`MarkPhase`); and the store on
+    the shared path as an own step. The phases are one run
+    (`MixedOutcome.run`, through `OtherStep.mono`: another thread's
+    step for more protected objects is one for fewer). This composes
+    phases; it does not verify the closure's execution: the runs
+    before and after the walk are any runs, so the runtime's order
+    (the code sharing the thunk part way through the application) is
+    an instance when both segments are modelled runs (not when the
+    walk is `lean_st_ref_swap`'s on a shared ref, whose swap is not an
+    own step of the model), but nothing ties those runs to one application of the
+    closure returning the result. `ThunkForceShared.mixedRunAt` derives the outcome and
+    ends in the discipline for `Q`. What `mixedRun` asked at the store
+    (both slots null, a shared count) is derived: at the walk's finish
+    the thunk is shared (`MarkMtCall.Ret`, `isUnshared_markMtRc`), its
+    body kept, and protected again (`ShareWalk.protect`). The
+    premises of `Discipline.protect` there are derived too: the count
+    is `markMtRc` of the count at the walk's start, frozen when the
+    walk resets it. Otherwise no step of the walk records a skipped
+    increment or an undercounting reset of the thunk
+    (`GRun.ledgerClean`: another thread's step keeps a call-reserved
+    object's heap entry, so records no reset of it,
+    `EnvStep.reset_back_kept`, and records skipped increments only at
+    frozen counts, `SkipsUntracked`; the call's walk steps record
+    resets only at counts they reset). None is recorded at the walk's
+    start, where the thunk is protected.
+    `ThunkForceShared.mixedRunApply` has the closure's application by
+    its contract (`ApplyAux.nestRun`) of whatever object is at the
+    closure's address after the walk (a walk's prefix may replace the
+    claimed closure), wholly after the walk, an order
+    the runtime does not take (`lean_thunk_get_core` runs no walk
+    between the exchange and `lean_apply_1`). The result's marking
+    keeps the call's references (`MarkPhase.mine_eq`). A call that
+    shares a lent unshared thunk itself, then forces it, is a
+    shared-path winner (`ThunkForceShared.shareThenWin`: the walk, a
+    run with the thunk protected, then `ownRunAt`'s `Outcome`).
+    Non-vacuity: `tests/LeanObjectModelTests/OwnForceMixedOutcome.lean`.
+    The closure's own code sharing its thunk (e.g. via an IO.Ref set,
+    `lean_st_ref_swap` marking what it stores before swapping it in)
+    requires code contracts with own-marking segments: queued as SC (a
+    code contract's executions are `CallStep` runs, with no marking
+    step). The swap itself, the call's slot write of a shared ref, is
+    not an own step of the model (`OwnStepM.thunk` writes a thunk's
+    slots alone), so only the walk of such a store is described. A spawned
+    task's sharing is outside the model: PLAN.md's
+    `lean_apply_*`/`lean_task_get` row covers tasks only when already
+    completed. Another thread's marking does not reach a lent
     unshared thunk: protected, it is not `OtherAccessible`
     (`Discipline.owned`); unprotected, the frame makes it visible
     (`OtherStep.newReserved`) and another thread leaves a held unshared
