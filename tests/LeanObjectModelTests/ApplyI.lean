@@ -1020,19 +1020,22 @@ retired, and the free after it**: from `xs` (of the discipline, laid
 out), `apply_oversat`'s own steps reach an entry (`OverCall.nestRun`),
 from which the other thread's release of `sO` is a step of theirs, and
 `OverReturn`'s free of the retired block runs after it
-(`eRetired_gap`). -/
-theorem xGap : ∃ s₁ x : RunState, OverEntry xs false 0x40 OwnNest.eHdr [] 24 (xV.retire 0x40 24) xrd s₁ ∧
+(`eRetired_gap`). The arguments over-apply `eC` (arity 1, nothing
+captured, two arguments: `apply_oversat`, `.over false`). -/
+theorem xGap : applyCase ([] : List Nat).length 1 [box 0, box 3].length = .over false ∧
+    ∃ s₁ x : RunState, OverEntry xs false 0x40 OwnNest.eHdr [] 24 (xV.retire 0x40 24) xrd s₁ ∧
     ApplyGapTrace A [] xQ xhf s₁ [(xV₂, xrd₂)] x ∧ ∃ V' rd', FreeRetired 0x40 24 xrd x.g.V x.g.rd V' rd' := by
   obtain ⟨s₁, hOE, -, -, -, -, -, -, -, -, hd, hl, ht, -⟩ :=
-    OverCall.nestRun (A := A) (Ψ := []) (Q₀ := xQ) (args := [box 0]) (k := 1) xs xOverCall rfl xdisc
-      (fun _ h => h) (fun _ h h' => absurd h h') xlaid xtoks (GState.callIdle_nil rfl)
+    OverCall.nestRun (A := A) (Ψ := []) (Q₀ := xQ) (args := [box 0, box 3]) (k := 1) xs xOverCall rfl
+      xdisc (fun _ h => h) (fun _ h h' => absurd h h') xlaid xtoks (GState.callIdle_nil rfl)
       (fun q => by
-        rw [argRefs_box0_zero]
+        rw [OwnNest.argRefs_scalars]
         by_cases e : q = 0x40
         · subst e; decide
         · simp [single, e])
       (fun _ h => absurd (show (0x40 : Nat) = 0x80 from h) (by decide)) (fun _ => ⟨StaleOnly.nil _, fun h => absurd h (by decide)⟩)
       (fun h => absurd (show OwnNest.eHdr.rc = 1 from rfl) h) (fun h => absurd h (by decide))
+  refine ⟨by decide, ?_⟩
   have hOE₀ := hOE
   obtain ⟨-, K, raw', mt, hK, hraw, rfl⟩ := hOE
   rcases hraw with ⟨hn, -⟩ | ⟨-, -, rfl, rfl⟩

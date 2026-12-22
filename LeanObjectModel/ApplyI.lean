@@ -254,7 +254,12 @@ inductive ApplyAuxI {Lg : Type} (S : CodeSpecs) (Ph : ApplyPhaseRel Lg) :
 /-- **`lean_apply_n(f, args.length, args)` among other threads**
 (trusted: docs/TRUST.md), as `Apply` is for `ApplyAux`: at least one
 argument (`lean_apply_n` with none is `lean_unreachable()`), with enough
-rounds of over-application. -/
+rounds of over-application. As for `ApplyAux`, the dispatch adds the
+counts as unbounded naturals, so the runtime takes the same arm only
+when, at each closure dispatch, `m_num_fixed` plus the argument count is
+below `2 ^ 32` (`lean_apply_m` adds them as C `unsigned`s); the
+sequential domains state that bound (`ApplyUnderPre`, `ApplyOverPre`),
+`ApplyI` does not ask it. -/
 def ApplyI {Lg : Type} (S : CodeSpecs) (Ph : ApplyPhaseRel Lg) (f : Nat) (args : List Nat)
     (s : ApplySnap) (obs : ApplyObsI Lg) (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   args ≠ [] ∧ ApplyAuxI S Ph (args.length + 1) f args s obs out
@@ -340,8 +345,11 @@ before it leaves (each state the batch phase's own steps can leave:
 `ApplyEnd`, `ReleaseEntry`, `OverEntry`, `OverExit`), and each code's
 observation as a lifted run (`ApplyCodePath`), the next phase from the
 caller's state that run resumes at, each asked only at a state the
-application's run reaches (`ApplyReady`). Not asked of an aborting
-transcript (`False`): only successful applications are lifted. -/
+application's run reaches (`ApplyReady`). `False` at the three abort
+constructors (`underAbort`, `exactAbort`, `overAbort`), so an abort
+propagated through an over-application's `rest` is `False` where that
+constructor is reached, unless an earlier `ApplyReady` guard fails
+first; `ApplyAuxI.nestRun` asks a successful outcome. -/
 def ApplyEnvSteps (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat)
     (B : ApplyBoundaryPolicy) : RunState → Nat → List Nat → ApplyObsI Unit → Prop
   | σ, f, args, .scalar b after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>

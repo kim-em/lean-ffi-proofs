@@ -1942,8 +1942,9 @@ and its exit are on main.
     transcript (`ApplyObsI`) of other threads' steps at four boundaries
     of each round (before the dispatch, the code's entry, `OverReturn`
     and the return), each code selected through its executions among
-    other threads (`ApplyCodeI`, `CodeSpec.ExecI`), `OverReturn` and the
-    recursion at the code's actual return, the phases a parameter
+    other threads (`ApplyCodeI`, `CodeSpec.ExecI`), `OverReturn` after
+    the other threads' steps following the code's actual return, and the
+    recursion from `OverReturn`'s end, the phases a parameter
     (`ApplyPhaseRel`), here uninterrupted batches (`ApplyPhaseB`).
     `ApplyAuxI.nestRun` (`ApplyIRun.lean`) is `ApplyAux.nestRun`'s
     statement for it: from `ApplyDomI` (the domains at each phase's
