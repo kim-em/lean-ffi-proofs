@@ -256,12 +256,15 @@ file, and to the definitions it lists, wait for the human
   not trusted, by class:
 
   ```trust-coverage
-# the shared-thunk race's proof devices and derived outcome, RelySteps.lean and OwnForceShared.lean
+# the shared-thunk race's proof devices and derived outcomes, RelySteps.lean, OwnForceShared.lean and OwnForceMixed.lean
 OwnThunkWrite
 OwnPublished
 OwnStepPublishes
 ThunkForceShared.Outcome
 ThunkForceShared.MarkPhase
+ThunkForceShared.ShareWalk
+ThunkForceShared.MixedOutcome
+LedgerClean
   # the balance devices, Balance.lean
   RcRange
   Reshape
