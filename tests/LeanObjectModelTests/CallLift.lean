@@ -193,6 +193,9 @@ theorem κP_disc : Discipline (fun _ => False) (fun _ => 0) κP where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 theorem κP_laid : κP.Laid A (fun _ => 0) := (strView_wf 1 (by decide)).laid.laidOff
 
@@ -289,6 +292,9 @@ theorem κQ_disc : Discipline Qs (fun _ => 0) κQ where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 theorem κQ_laid : κQ.Laid A (fun _ => 0) := (strView_wf 1 (by decide)).laid.laidOff
 
@@ -349,6 +355,9 @@ theorem κQ_disc₀ : Discipline (fun _ => False) (fun _ => 0) κQ where
   reservedPrivate := κQ_disc.reservedPrivate
   markedShared := κQ_disc.markedShared
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 example (E : RuntimeEnv A) (G : Nat → Prop) :
     ∃ K₂, CallStepSkips s₀ t₀ K₂ ∧ ∃ c p, GRun (OwnStep A (fun _ => False) (fun _ => 0))
@@ -356,7 +365,7 @@ example (E : RuntimeEnv A) (G : Nat → Prop) :
   have hd : Discipline (fun _ => False) (fun _ => 0) (κQ.lift [] s₀) := by rw [κQ_lift]; exact κQ_disc₀
   have hl : (κQ.lift [] s₀).Laid A (fun _ => 0) := by rw [κQ_lift]; exact κQ_laid
   have ht : (κQ.lift [] s₀).g.TokensOK := by rw [κQ_lift]; exact κQ_tokens
-  refine (s₀_drop E G).liftOwn hd hl ht ⟨?_, ?_, ?_, ?_⟩
+  refine (s₀_drop E G).liftOwn (GState.callIdle_nil rfl) hd hl ht ⟨?_, ?_, ?_, ?_⟩
   · intro a n _ hi _
     obtain ⟨o, ho, hV, -⟩ := hi
     obtain ⟨rfl, -⟩ := strView_heap 1 a o ho
@@ -409,6 +418,9 @@ theorem disc_of {g : GState} {mine : Nat → Nat} (hinv : g.Inv) (hle : ∀ q, m
   reservedPrivate _ h := absurd h (GState.not_reserved_nil hm _)
   markedShared _ h := absurd h (GState.not_marked_nil hm _)
   markedHidden _ h := absurd h (GState.not_marked_nil hm _)
+  callParked := (GState.callIdle_nil hm).callParked_le _
+  callMark := (GState.callIdle_nil hm).callMark
+  callOne := (GState.callIdle_nil hm).callOne
 
 theorem single_heap {a c : Nat} {o o' : Obj} (h : LeanHeap.ofList [(a, o)] c = some o') :
     c = a ∧ o' = o := by
@@ -667,6 +679,9 @@ theorem κK_disc : Discipline kQ khf κK where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 theorem kO'_refs : kO'.2.refs = [] := by decide
 
@@ -882,7 +897,8 @@ example (E : RuntimeEnv A) : ∃ K, TraceSkips s₀ [t₀] K ∧ ∃ c p,
     · obtain ⟨-, rfl⟩ := strView_heap 1 c o ho; exact ⟨by decide, by decide⟩
   have hr : LegalRun E (fun _ => False) (CallState.entry [0x40] κQ.g.V κQ.g.rd) [t₀] t₀ :=
     .step (s₀_drop E _) (.refl _)
-  exact hr.liftOwn_entry κQ_disc₀ κQ_laid κQ_tokens rfl (fun _ h => h) fun _ => he
+  exact hr.liftOwn_entry κQ_disc₀ κQ_laid κQ_tokens (GState.callIdle_nil rfl) rfl (fun _ h => h)
+    fun _ => he
 
 /-! ## A write keeps a string's UTF-8
 
