@@ -66,6 +66,9 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [s])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 theorem tokens (rd : ByteReader) : (s rd).g.TokensOK := by
   refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [s, V₀] at hb
@@ -81,7 +84,7 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
       s'.mine 0x40 = 1 ∧ s'.mine 0x400 = 0 :=
   ⟨_, OwnStep.retireRun (s rd) (discipline rd) (hV.laid.laidOff (X := fun _ => False)) (tokens rd) (o := P) rfl rfl
       (show (0x400, P.extent) ∈ V₀.blocks by decide) (StaleOnly.nil _)
-      (show 1 ≤ other 0x400 by decide) notQ (hV.1.objAt rfl),
+      (show 1 ≤ other 0x400 by decide) notQ (hV.1.objAt rfl) (GState.callIdle_nil rfl),
     by simp [AllocView.retire, LeanHeap.erase],
     by simp [AllocView.retire, P, Obj.extent, align8, Layout.ctorObjsOff],
     by simp [P, Obj.extent, align8, Layout.ctorObjsOff],
@@ -96,10 +99,10 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
       ⟨⟨V₁, setRcBytes rd (-2), fun q => held₀ q - single 0x400 q, L', [], [], [], [], []⟩,
         fun q => other q - single 0x400 q, fun _ => False, fun _ => False⟩ :=
   OwnStep.decRefRun (s rd) (pre hV) (drop rd) (show 1 ≤ other 0x400 by decide)
-    fun x _ hq hx hpos => by
-    obtain rfl := footprint hq
-    have : (s rd).g.V.heap 0x40 = some (RelySteps.box (-3)) := show V₀.heap 0x40 = _ by decide
-    rw [this] at hx; cases hx; exact absurd hpos (by decide)
+    (fun x _ hq hx hpos => by
+      obtain rfl := footprint hq
+      have : (s rd).g.V.heap 0x40 = some (RelySteps.box (-3)) := show V₀.heap 0x40 = _ by decide
+      rw [this] at hx; cases hx; exact absurd hpos (by decide)) (GState.callIdle_nil rfl)
 
 /-- **The drop's domain derived** from the discipline and the layout
 (`Discipline.dropPreGlobal`): only that no ledger entry is about `P`
@@ -126,12 +129,13 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
   obtain ⟨L', hrun⟩ := OwnStep.decRefRun (A := A) (Q := Q)
     (hf := (s rd).calleeHf caller other)
     (env := OtherStep A Q ((s rd).calleeHf caller other)) ((s rd).callee other) (pre hV) (drop rd)
-    (show 1 ≤ other 0x400 by decide) fun x _ hq hx hpos => by
+    (show 1 ≤ other 0x400 by decide) (fun x _ hq hx hpos => by
       obtain rfl := footprint hq
       have : ((s rd).callee other).g.V.heap 0x40 = some (RelySteps.box (-3)) :=
         show V₀.heap 0x40 = _ by decide
-      rw [this] at hx; cases hx; exact absurd hpos (by decide)
-  refine ⟨_, GRun.nest (discipline rd) (fun _ => Nat.le_refl _) (fun q _ _ h => absurd h (by omega))
+      rw [this] at hx; cases hx; exact absurd hpos (by decide)) (GState.callIdle_nil rfl)
+  refine ⟨_, GRun.nest (discipline rd) (fun _ => Nat.le_refl _) (GState.callIdle_nil rfl)
+    (fun q _ _ h => absurd h (by omega))
     hrun, rfl, ?_, ?_⟩
   · show other 0x400 - single 0x400 0x400 + (other 0x400 - other 0x400) = 0; decide
   · show other 0x40 - single 0x400 0x40 + (other 0x40 - other 0x40) = 0; decide

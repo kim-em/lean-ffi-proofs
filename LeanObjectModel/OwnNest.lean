@@ -165,12 +165,12 @@ theorem OwnStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunSta
     (hd : Discipline Q' (σ.calleeHf hf a) t) (hht : t.hfTok = fun b => σ.hfTok b ∨ σ.mineTok b) :
     OwnStep A Q hf c p (σ.resume a t) (σ.resume a t') := by
   cases h with
-  | prim step stQ consumed mine access mineTok hfTok =>
+  | prim step stQ consumed mine access mineTok hfTok idle =>
     refine .prim step (fun x o hq => stQ x o (hQ x hq)) (fun q => Nat.le_trans (consumed q) (Nat.le_add_right _ _)) ?_
-      (fun x hx => by rw [CallAccessible.resume]; exact access x hx) ?_ rfl
+      (fun x hx => by rw [CallAccessible.resume]; exact access x hx) ?_ rfl idle
     · funext q; simp only [RunState.resume, mine]; have := consumed q; omega
     · simp only [RunState.resume, mineTok]
-  | alloc step consumed mine others mineTok hfTok reads stQ marks =>
+  | alloc step consumed mine others mineTok hfTok reads stQ marks idle =>
     have hkeep : ∀ b, σ.mineTok b → b ∈ t'.g.raw ++ t'.g.resv := fun b hm => by
       have hb : b ∈ t.g.raw ++ t.g.resv := hd.tokens.2 b (.inr (by rw [hht]; exact .inr hm))
       have hn : ¬ t.mineTok b := fun h => hd.tokens.1 b h (by rw [hht]; exact .inr hm)
@@ -178,7 +178,7 @@ theorem OwnStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunSta
       exact List.count_pos_iff.mp (by rw [this]; exact List.count_pos_iff.mpr hb)
     refine .alloc step (fun q => Nat.le_trans (consumed q) (Nat.le_add_right _ _)) ?_
       (fun b hb hn => others b hb fun h => hn (.inl h)) ?_ rfl reads
-      (fun x o hq => stQ x o (hQ x hq)) marks
+      (fun x o hq => stQ x o (hQ x hq)) marks idle
     · funext q; simp only [RunState.resume, mine]; have := consumed q; omega
     · funext b
       simp only [RunState.resume, mineTok]
@@ -191,9 +191,9 @@ theorem OwnStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunSta
         · exact .inl ⟨.inl h1, h2⟩
         · exact .inr h1
         · exact .inl ⟨.inr h1, h2⟩
-  | @update y _ _ step own priv consumed mine mineTok hfTok =>
+  | @update y _ _ step own priv consumed mine mineTok hfTok idle =>
     refine .update (step.mono hQ) ?_ ?_ (fun q => Nat.le_trans (consumed q) (Nat.le_add_right _ _))
-      ?_ ?_ rfl
+      ?_ ?_ rfl idle
     · have := consumed y
       simp only [RunState.resume, RunState.calleeHf] at own ⊢
       rcases own with h | ⟨size, w, hb, hpos⟩
@@ -203,6 +203,13 @@ theorem OwnStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunSta
         · exact .inl (by omega)
     · rw [Accessible.resume, DelAccess.resume]; exact priv
     · funext q; simp only [RunState.resume, mine]; have := consumed q; omega
+    · simp only [RunState.resume, mineTok]
+  | walk step others calls one mine mineTok _ c0 p0 =>
+    -- the callee's marking parks the callee's references, which the caller holds
+    refine .walk (step.mono hQ) others (fun r hr hb => ?_) one ?_ ?_ rfl c0 p0
+    · obtain ⟨h1, h2⟩ := calls r hr hb
+      exact ⟨h1, fun q => Nat.le_trans (h2 q) (Nat.le_add_right _ _)⟩
+    · simp only [RunState.resume, mine]
     · simp only [RunState.resume, mineTok]
 
 /-- **Another thread's step relative to the callee's frame is one
@@ -253,6 +260,7 @@ theorem OtherStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
   reserved x hx hch := (h.reserved x hx hch).imp (fun hw => hw.mono hQ) id
   newReserved x hx hn := by rw [Visible.resume]; exact h.newReserved x hx hn
   pendingSrc := h.pendingSrc
+  callMarks := h.callMarks
 
 /-! ## The callee's run is the caller's -/
 
@@ -270,7 +278,7 @@ theorem GRun.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
   | done => exact .done _
   | own hs _ ih =>
     exact .own (hs.resume hQ hd hht) (ih (hs.discipline hd).2.1
-      (by rw [(hs.facts hd.inv).hfTok]; exact hht))
+      (by rw [hs.hfTok_eq hd.inv]; exact hht))
   | env hs _ ih =>
     exact .env (hs.resume hQ hht) (ih (hs.discipline hd).2.1 (by rw [hs.hfTok_eq]; exact hht))
 
@@ -282,7 +290,7 @@ asks only of the caller's frame: so `hcom` is asked only where the
 caller's frame holds none of the object); the callee holds no token,
 and the caller's are its frame's. -/
 theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} {a : Nat → Nat}
-    (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q)
+    (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q) (hidle : σ.g.CallIdle)
     (hcom : ∀ q, Q q → hf q = 0 → 0 < σ.mine q - a q →
       σ.mine q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q) :
     Discipline Q (σ.calleeHf hf a) (σ.callee a) := by
@@ -329,7 +337,11 @@ theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} 
     markedHidden := fun x hx => by
       rw [← OtherAccessible.resume (σ := σ) (a := a), ← CallAccessible.resume (σ := σ) (a := a),
         RunState.resume_callee ha]
-      exact hd.markedHidden x hx }
+      exact hd.markedHidden x hx
+    callParked := fun q => by
+      show σ.g.callParked q ≤ _; rw [GState.callParked_of_idle hidle]; exact Nat.zero_le _
+    callMark := fun r hr hb => by rw [hidle r hr] at hb; cases hb
+    callOne := hidle.callOne }
 
 /-- **A callee's run nested in its caller's.** From a state `σ` of the
 caller's discipline, a call passing the references `a` (at most the
@@ -341,13 +353,13 @@ callee's end seen from the caller (`σ.resume a t`), consuming and
 producing the same. The other threads' steps inside the callee's run are
 other threads' steps of the caller's. -/
 theorem GRun.nest {Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a : Nat → Nat}
-    {t : RunState} (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q)
+    {t : RunState} (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q) (hidle : σ.g.CallIdle)
     (hcom : ∀ q, Q q → hf q = 0 → 0 < σ.mine q - a q →
       σ.mine q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q)
     (h : GRun (OwnStep A Q (σ.calleeHf hf a)) (OtherStep A Q (σ.calleeHf hf a)) c p
       (σ.callee a) t) :
     GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ (σ.resume a t) := by
-  have := h.resume (fun _ h => h) (hd.callee ha hcom) rfl
+  have := h.resume (fun _ h => h) (hd.callee ha hidle hcom) rfl
   rwa [RunState.resume_callee ha] at this
 
 /-- A loan the caller passes to its callee (`0 < a x`) is a loan of the
@@ -355,17 +367,17 @@ callee's at its entry. -/
 theorem LoanLive.callee {hf : Nat → Nat} {σ : RunState} {a : Nat → Nat} {x : Nat} {o : Obj}
     (ha : ∀ q, a q ≤ σ.mine q) (hl : LoanLive hf σ x o) (hx : 0 < a x) :
     LoanLive (σ.calleeHf hf a) (σ.callee a) x o := by
-  obtain ⟨ho, -, hna, hnd⟩ := hl
-  refine ⟨ho, hx, fun h => hna ?_, fun h => hnd ?_⟩
+  obtain ⟨ho, -, hna, hnd, hnr⟩ := hl
+  refine ⟨ho, hx, fun h => hna ?_, fun h => hnd ?_, hnr⟩
   · rw [← RunState.resume_callee ha, Accessible.resume]; exact h
   · rw [← RunState.resume_callee ha, DelAccess.resume]; exact h
 
 /-- A loan of the callee's is the caller's, seen through `resume`. -/
 theorem LoanLive.resume {hf : Nat → Nat} {σ : RunState} {a : Nat → Nat} {t : RunState} {x : Nat}
     {o : Obj} (hl : LoanLive (σ.calleeHf hf a) t x o) : LoanLive hf (σ.resume a t) x o := by
-  obtain ⟨ho, hm, hna, hnd⟩ := hl
+  obtain ⟨ho, hm, hna, hnd, hnr⟩ := hl
   exact ⟨ho, by simp only [RunState.resume]; omega, by rw [Accessible.resume]; exact hna,
-    by rw [DelAccess.resume]; exact hnd⟩
+    by rw [DelAccess.resume]; exact hnd, hnr⟩
 
 /-- **A loan along a run's trace** (trusted: docs/TRUST.md;
 `TRun.loan`), from a state where it is live with the object `o` at
@@ -409,7 +421,7 @@ theorem TRun.loan {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {tr : List RunS
     have hd₁ := (hs.discipline_mut hQ₀ hM hd).2.1
     by_cases hlive : ∃ o₁, LoanLive hf s₁ a o₁
     · obtain ⟨o₁, hl₁⟩ := hlive
-      exact .live hl₁ (hs.loanStep hd.inv hl.1 hl₁.1) (fun h => nomatch h) (ih hd₁ hl₁)
+      exact .live hl₁ (hs.loanStep hd.inv hl.2.2.2.2 hl.1 hl₁.1) (fun h => nomatch h) (ih hd₁ hl₁)
     · exact .stop rfl fun o₁ h₁ => hlive ⟨o₁, h₁⟩
   | env hs _ ih =>
     have hl₁ := hs.loanLive hd hl
@@ -428,14 +440,15 @@ a caller that keeps another reference to the object holds it still
 when the callee's loan ends, which this does not follow. -/
 theorem TRun.nestMut {Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a : Nat → Nat}
     {tr : List RunStep} {t : RunState} (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q)
+    (hidle : σ.g.CallIdle)
     (hcom : ∀ q, Q q → hf q = 0 → 0 < σ.mine q - a q →
       σ.mine q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q)
     (h : TRun (OwnStep A Q (σ.calleeHf hf a)) (OtherStep A Q (σ.calleeHf hf a)) tr c p
       (σ.callee a) t) {x : Nat} {o : Obj} (hl : LoanLive hf σ x o) (hx : 0 < a x) :
     GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ (σ.resume a t) ∧
       LoanTrace (σ.calleeHf hf a) x o tr :=
-  ⟨GRun.nest hd ha hcom h.grun,
-    h.loan (hd.callee ha hcom) (fun _ h => h) (fun _ hq hq' => absurd hq hq') (hl.callee ha hx)⟩
+  ⟨GRun.nest hd ha hidle hcom h.grun,
+    h.loan (hd.callee ha hidle hcom) (fun _ h => h) (fun _ hq hq' => absurd hq hq') (hl.callee ha hx)⟩
 
 /-! ## Applications through a closure
 
@@ -465,22 +478,21 @@ theorem GRun.ownPending {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunSta
   induction h with
   | done => exact ⟨rfl, rfl⟩
   | own hs _ ih =>
-    have hF := hs.facts hd.inv
     obtain ⟨h1, h2⟩ := ih (hs.discipline hd).2.1
-    have hc := hF.consumed q
+    have hc := hs.consumed q
     have hge := hd.held_ge q
-    refine ⟨by rw [h1, (hF.ledger fun _ => True).incPending], ?_⟩
-    rw [hF.held, hF.mine] at h2; simp only at h2; omega
+    refine ⟨by rw [h1, hs.incPending_eq hd.inv hd.deletions], ?_⟩
+    rw [hs.held_eq hd.inv, hs.mine_eq] at h2; simp only at h2; omega
   | env hs => exact hs.elim
 
-/-- A run of the call's own steps keeps the markings: the call's own
-steps include none. -/
-theorem GRun.ownMarks {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : GRun (OwnStep A Q hf) (fun _ _ _ _ => False) c p s s') (hd : Discipline Q hf s) :
-    s'.g.marks = s.g.marks := by
+/-- A run of the call's own steps keeps what the markings park of the other
+threads' references: the call's own marking parks the call's. -/
+theorem GRun.ownMarkHeld {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (OwnStep A Q hf) (fun _ _ _ _ => False) c p s s') (hd : Discipline Q hf s) (q : Nat) :
+    s'.g.markHeld q = s.g.markHeld q := by
   induction h with
   | done => rfl
-  | own hs _ ih => rw [ih (hs.discipline hd).2.1, (hs.facts hd.inv).marks]
+  | own hs _ ih => rw [ih (hs.discipline hd).2.1, hs.markHeld_eq hd.inv]
   | env hs => exact hs.elim
 
 /-- A run of the call's own steps keeps the call's references to the
@@ -490,7 +502,7 @@ theorem GRun.ownCommitted {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunS
     (hq : s.mine q + hf q + s.g.markHeld q + s.g.L.count (.incPending q) ≤ s.g.held q) :
     s'.mine q + hf q + s'.g.markHeld q + s'.g.L.count (.incPending q) ≤ s'.g.held q := by
   obtain ⟨h1, h2⟩ := h.ownPending hd q
-  rw [h1, show s'.g.markHeld q = s.g.markHeld q by unfold GState.markHeld; rw [h.ownMarks hd]]
+  rw [h1, h.ownMarkHeld hd q]
   omega
 
 /-! ## The states the closure applications pass through
@@ -586,7 +598,7 @@ references and those it kept (`f`'s and the arguments' gone). -/
 theorem ReleaseClosure.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {f fn ar : Nat}
     {hdr : ObjHdr} {fixed args : List Nat} {V₁ : AllocView} {rd₁ : ByteReader}
     (h : ReleaseClosure f s.g.V s.g.rd V₁ rd₁) (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
-    (hd : Discipline Q hf s) (hl : s.Laid A hf)
+    (hd : Discipline Q hf s) (hl : s.Laid A hf) (hidle : s.g.CallIdle)
     (hargs : ∀ q, argRefs args q + single f q ≤ s.mine q)
     (hcom : ∀ q, Q q → hf q = 0 → 0 < s.mine q - single f q - argRefs args q →
       s.mine q + s.g.markHeld q + s.g.L.count (.incPending q) ≤ s.g.held q)
@@ -599,8 +611,8 @@ theorem ReleaseClosure.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunSta
           AllocBacked s.g.V f (hdr, .closure fn ar fixed))) :
     ∃ s₁ : RunState, ReleaseEntry s f fixed V₁ rd₁ s₁ ∧ s₁.g.V = V₁ ∧ s₁.g.rd = rd₁ ∧
       s₁.mine = (fun q => s.mine q + argRefs fixed q - single f q) ∧
-      s₁.mineTok = s.mineTok ∧ s₁.hfTok = s.hfTok ∧ Discipline Q hf s₁ ∧ s₁.Laid A hf ∧
-      GRun (OwnStep A Q hf) (OtherStep A Q hf) (single f) (argRefs fixed) s s₁ ∧
+      s₁.mineTok = s.mineTok ∧ s₁.hfTok = s.hfTok ∧ s₁.g.CallIdle ∧ Discipline Q hf s₁ ∧
+      s₁.Laid A hf ∧ GRun (OwnStep A Q hf) (OtherStep A Q hf) (single f) (argRefs fixed) s s₁ ∧
       Discipline Q (s₁.calleeHf hf (argRefs (fixed ++ args))) (s₁.callee (argRefs (fixed ++ args))) ∧
       (s₁.callee (argRefs (fixed ++ args))).Laid A (s₁.calleeHf hf (argRefs (fixed ++ args))) ∧
       ∀ {c p : Nat → Nat} {t : RunState},
@@ -612,7 +624,8 @@ theorem ReleaseClosure.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunSta
         (s₁.resume (argRefs (fixed ++ args)) t).mine =
           fun q => t.mine q + (s.mine q - single f q - argRefs args q) := by
   have hf1 : 1 ≤ s.mine f := by have := hargs f; simp at this; omega
-  obtain ⟨o, ho', -, K, hK, hrun⟩ := ReleaseClosure.ownRun (env := fun _ _ _ _ => False) s h hd hl hf1
+  obtain ⟨o, ho', -, K, hK, hrun⟩ := ReleaseClosure.ownRun (env := fun _ _ _ _ => False) s h hd hl
+    hidle hf1
     (fun o ho' h1 => by rw [ho] at ho'; cases ho'; exact hex h1)
     (fun o ho' h1 => by rw [ho] at ho'; cases ho'; exact hsh h1)
   rw [ho] at ho'; cases ho'
@@ -631,11 +644,12 @@ theorem ReleaseClosure.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunSta
   refine ⟨⟨⟨V₁, rd₁, fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - single f q,
     s.g.L ++ K, s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩,
     fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, s.mineTok, s.hfTok⟩,
-    ⟨⟨hdr, fn, ar, ho⟩, h, K, hK, by simp only [hR]⟩, rfl, rfl, funext fun q => by simp only [hR], rfl, rfl, hd₁, hr'.laid hd hl,
-    hr'.cast (fun _ => rfl) hR, hd₁.callee ha hcom₁,
+    ⟨⟨hdr, fn, ar, ho⟩, h, K, hK, by simp only [hR]⟩, rfl, rfl, funext fun q => by simp only [hR], rfl, rfl,
+    hidle, hd₁, hr'.laid hd hl,
+    hr'.cast (fun _ => rfl) hR, hd₁.callee ha hidle hcom₁,
     (RunState.Laid.resume_iff _).mp (by rw [RunState.resume_callee ha]; exact hr'.laid hd hl),
     fun {c p t} hcal => ?_⟩
-  have hnest := GRun.nest hd₁ ha hcom₁ hcal
+  have hnest := GRun.nest hd₁ ha hidle hcom₁ hcal
   refine ⟨(hr'.append hnest).cast (fun _ => rfl) (fun q => by rw [hR]), ?_⟩
   funext q
   simp only [RunState.resume]
@@ -687,7 +701,7 @@ theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {r
     {rd₀ : ByteReader}
     (h : OverCall rf f hdr fn ar fixed n s.g.V s.g.rd V₀ rd₀)
     (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
-    (hd : Discipline Q hf s) (hl : s.Laid A hf) (ht : s.g.TokensOK)
+    (hd : Discipline Q hf s) (hl : s.Laid A hf) (ht : s.g.TokensOK) (hidle : s.g.CallIdle)
     (hargs : ∀ q, argRefs args q + single f q ≤ s.mine q)
     (hcom : ∀ q, Q q → hf q = 0 →
       0 < s.mine q - (if rf = true ∨ hdr.rc = 1 then single f q else 0) - argRefs (args.take k) q →
@@ -719,7 +733,7 @@ theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {r
       ∀ {c p : Nat → Nat} {t : RunState} {V₃ : AllocView} {rd₃ : ByteReader},
         GRun (OwnStep A Q (s₁.calleeHf hf (argRefs (fixed ++ args.take k))))
           (OtherStep A Q (s₁.calleeHf hf (argRefs (fixed ++ args.take k)))) c p
-          (s₁.callee (argRefs (fixed ++ args.take k))) t →
+          (s₁.callee (argRefs (fixed ++ args.take k))) t → t.g.CallIdle →
         OverReturn rf f hdr n rd₀ t.g.V t.g.rd V₃ rd₃ →
         (rf = false → hdr.rc ≠ 1 →
           (∀ x ∈ t.g.L, ∀ c, DropExhausts t.g.V.heap f c → x.target = c → x.src.isSome) ∧
@@ -727,7 +741,7 @@ theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {r
             AllocBacked t.g.V c oc ∧ (c ≠ f → Packable c) ∧ ∀ size fs, oc.2 ≠ .sealed .task size fs) ∧
           ∀ x ox, Q x → t.g.V.heap x = some ox → 0 < ox.1.rc → ¬ DropTouches t.g.V.heap f x) →
         ∃ σ₃ : RunState, OverExit rf f hdr n (s₁.resume (argRefs (fixed ++ args.take k)) t) V₃ rd₃ σ₃ ∧
-          σ₃.g.V = V₃ ∧ σ₃.g.rd = rd₃ ∧ σ₃.hfTok = s.hfTok ∧
+          σ₃.g.V = V₃ ∧ σ₃.g.rd = rd₃ ∧ σ₃.hfTok = s.hfTok ∧ σ₃.g.CallIdle ∧
           σ₃.mine = (fun q => (s₁.resume (argRefs (fixed ++ args.take k)) t).mine q -
             (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0)) ∧
           GRun (OwnStep A Q hf) (OtherStep A Q hf)
@@ -736,7 +750,7 @@ theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {r
             (fun q => argRefs fixed q + p q) s σ₃ := by
   have hf1 : 1 ≤ s.mine f := by have := hargs f; simp at this; omega
   obtain ⟨c₀, L', raw', mt, hc₀, ⟨K, rfl, hK, hKu⟩, hraw, hmt, hrun⟩ :=
-    OverCall.ownRun (env := fun _ _ _ _ => False) s h ho hd hf1 hl ht hQf hex hws hdrop
+    OverCall.ownRun (env := fun _ _ _ _ => False) s h ho hd hf1 hl ht hidle hQf hex hws hdrop
   have hR : ∀ q, (ObjBody.closure fn ar fixed).refs.count q = argRefs fixed q :=
     closure_refs_argRefs fn ar fixed
   have hc₀' : ∀ q, c₀ q = if rf = true ∨ hdr.rc = 1 then single f q else 0 := fun q => by
@@ -765,10 +779,10 @@ theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {r
     funext fun q => by simp only [s₁, hR, hc₀'],
     funext fun q => by simp only [s₁, hR, hc₀'], fun h0 => ⟨K, rfl, hKu h0⟩, rfl, rfl, hmt, hd₁, hl₁,
     ht₁,
-    hr'.cast hc₀' hR, hd₁.callee ha hcom₁,
+    hr'.cast hc₀' hR, hd₁.callee ha hidle hcom₁,
     (RunState.Laid.resume_iff _).mp (by rw [RunState.resume_callee ha]; exact hl₁),
-    fun {c p t V₃ rd₃} hcal hret hdom => ?_⟩
-  have hnest := GRun.nest hd₁ ha hcom₁ hcal
+    fun {c p t V₃ rd₃} hcal hti hret hdom => ?_⟩
+  have hnest := GRun.nest hd₁ ha hidle hcom₁ hcal
   have hpre := hr'.append hnest
   obtain ⟨hd₂, -⟩ := hpre.call hd
   have hl₂ := hpre.laid hd hl
@@ -779,7 +793,7 @@ theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {r
     simp only [RunState.resume, s₁, a, e]; rw [argRefs_append, hR]
     simp only [single_self] at *; omega
   obtain ⟨c₃, L₃, raw₃, resv₃, mt₃, hc₃, hraw₃, hL₃, hL₃', hrun₃⟩ :=
-    OverReturn.ownRun (Q := Q) (hf := hf) (env := fun _ _ _ _ => False) (s₁.resume a t) hret hl₂ ht₂
+    OverReturn.ownRun (Q := Q) (hf := hf) (env := fun _ _ _ _ => False) (s₁.resume a t) hret hl₂ ht₂ hti
       (fun h0 h1 => .inr (hmt h0 h1))
       (fun h0 h1 => ⟨hmf h0 h1, hd₂.dropPreGlobal hl₂ (hmf h0 h1) (hdom h0 h1).1 (hdom h0 h1).2.1,
         fun x ox hq hx hpos => by
@@ -788,11 +802,12 @@ theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {r
           exact DecRef.heap_eq_of_not_touches hdec ((hdom h0 h1).2.2 x ox hq hx hpos)⟩)
   have hc₃' : ∀ q, c₃ q = if rf = false ∧ hdr.rc ≠ 1 then single f q else 0 := fun q => by
     rw [hc₃]; split <;> rfl
-  refine ⟨_, ⟨L₃, raw₃, resv₃, mt₃, hraw₃, hL₃, hL₃', by simp only [hc₃']; rfl⟩, ?_, ?_, ?_, ?_,
+  refine ⟨_, ⟨L₃, raw₃, resv₃, mt₃, hraw₃, hL₃, hL₃', by simp only [hc₃']; rfl⟩, ?_, ?_, ?_, ?_, ?_,
     (hpre.append hrun₃.ofOwn).cast (fun q => by rw [hc₀', hc₃']) (fun q => by simp [hR])⟩
   · rfl
   · rfl
   · rfl
+  · exact hti
   · funext q; simp only [hc₃']; rfl
 
 end LeanObjectModel

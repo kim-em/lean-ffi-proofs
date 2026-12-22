@@ -141,6 +141,9 @@ theorem disc : Discipline Q caller s where
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [s])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 theorem laid : s.Laid A caller := wf.laid.laidOff
 
@@ -268,7 +271,7 @@ theorem hdom (E : RuntimeEnv A) : ForceDom A Q caller mSpecs E s 0x40 := by
     · rename_i hs; simp only [beq_iff_eq]; split
       · rename_i e; subst e; exact absurd (box_isScalar 0) hs
       · rfl
-  intro hd hl ht hV hrd hm htok _ g W rdw hpost
+  intro hd hl ht hidle hV hrd hm htok _ g W rdw hpost
   obtain ⟨obs, -, hg, -, hdec⟩ := hpost
   have hg' : [] ++ [box 0] = [g] := hg
   simp only [List.nil_append, List.cons.injEq, and_true] at hg'
@@ -279,7 +282,7 @@ theorem hdom (E : RuntimeEnv A) : ForceDom A Q caller mSpecs E s 0x40 := by
     (GState.not_reserved_nil rfl _) (by rw [hV]; decide) (by decide) (by decide)
     (.inr ⟨by decide, GState.not_marked_nil rfl _⟩) (by rw [hV, hrd]; exact hdec)
     (fun h => absurd h (by unfold Q; decide))
-  refine ⟨_, _, _, .env hstep (.done _), rfl, rfl, funext fun q => ?_, htok, trivial⟩
+  refine ⟨_, _, _, .env hstep (.done _), rfl, rfl, funext fun q => ?_, htok, hidle, trivial⟩
   rw [show _ = argRefs ([] ++ [box 0]) q from congrFun hm q, ha]
   simp [resultRefs, box_isScalar]
 
@@ -293,7 +296,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
       u.g.V.heap 0x80 = none ∧ u.g.V.heap 0x100 = some (⟨-1, 8, 0, 0⟩, .ctor [] []) ∧
       u.mine = s.mine := by
   obtain ⟨c, p, u, hrun, hV, -, hm, -⟩ :=
-    ThunkForce.ownRun s (hforce E) (hdom E) disc laid toks rfl (by decide)
+    ThunkForce.ownRun s (hforce E) (hdom E) disc laid toks (GState.callIdle_nil rfl) rfl (by decide)
   exact ⟨c, p, u, hrun, hV, by rw [hV]; decide, by rw [hV]; decide, by rw [hV]; decide, hm⟩
 
 /-- **`lean_thunk_get_own` of the unforced `T`** (`ThunkGetOwn.ownRun`):
@@ -309,7 +312,8 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     rw [show s.g.V.heap 0x40 = some T from rfl] at ht
     cases ht
     exact ⟨fun _ => ⟨hdom E, fun _ _ _ r _ _ _ hq hne => absurd hq hne⟩, fun h => absurd rfl h⟩
-  obtain ⟨c, p, u, hrun, hV, -, hm, -⟩ := ThunkGetOwn.ownRun s hget hdomO disc laid toks rfl (by decide)
+  obtain ⟨c, p, u, hrun, hV, -, hm, -⟩ := ThunkGetOwn.ownRun s hget hdomO disc laid toks (GState.callIdle_nil rfl)
+    rfl (by decide)
   exact ⟨c, p, u, hrun, hV, hm⟩
 
 /-! ## A forced thunk whose value is a heap object -/
@@ -383,6 +387,9 @@ theorem gdisc : Discipline Q caller gs where
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [gs])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 /-- After the value's increment. -/
 def gV' : AllocView := { gV with heap := gV.heap.setRc 0x80 (incRefN 1 1) }
@@ -410,7 +417,8 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     exact ⟨fun h => absurd h (by decide), fun _ hq => absurd hq (by unfold Q; decide)⟩
   obtain ⟨c, p, u, hrun, hV, -, hm, -⟩ :=
     ThunkGetOwn.ownRun gs hget hdomO gdisc gwf.laid.laidOff
-      (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [gs, gV] at hb) rfl (by decide)
+      (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [gs, gV] at hb)
+      (GState.callIdle_nil rfl) rfl (by decide)
   exact ⟨c, p, u, hrun, hV, by rw [hV]; decide, by rw [hm]; simp [gs, resultRefs]; decide⟩
 
 /-! ## An unforced thunk whose value is a heap object -/
@@ -498,6 +506,9 @@ theorem hdisc : Discipline hQ hcaller hs where
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [hs])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 /-- A code of two arguments returning its first, the capture, with no
 step: the capture's reference, the callee's after the release, is its
@@ -603,13 +614,13 @@ theorem hhdom (E : RuntimeEnv A) : ForceDom A hQ hcaller kSpecs E hs 0x40 := by
     fun spec hS Vc rdc' _ s₁ _ => ?_⟩
   simp only [kSpecs, ↓reduceIte, Option.some.injEq] at hS
   subst hS
-  intro _ _ _ hVk hrdk hm htok _ g W rdw hpost
+  intro _ _ _ hidle hVk hrdk hm htok _ g W rdw hpost
   obtain ⟨obs, -, hg, hW, hrdw⟩ := hpost
   have hg' : [0x100] ++ [box 0] = [g, box 0] := hg
   simp only [List.cons_append, List.nil_append, List.cons.injEq, and_true] at hg'
   subst hg'
   exact ⟨_, _, _, .done _, hVk.trans hW.symm, hrdk.trans hrdw.symm,
-    hm.trans (funext hargs), htok, trivial⟩
+    hm.trans (funext hargs), htok, hidle, trivial⟩
 
 /-- **The forcing of a thunk to a heap value as one caller run**
 (`ThunkForce.ownRun`): the closure freed by `lean_apply_1`'s release,
@@ -621,7 +632,8 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
       u.g.V.heap 0x80 = none ∧ u.g.V.heap 0x100 = some hK ∧ u.mine = hs.mine := by
   obtain ⟨c, p, u, hrun, hV, -, hm, -⟩ :=
     ThunkForce.ownRun hs (hhforce E) (hhdom E) hdisc hwf.laid.laidOff
-      (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [hs, hV] at hb) (.inl rfl) (by decide)
+      (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [hs, hV] at hb)
+      (GState.callIdle_nil rfl) (.inl rfl) (by decide)
   exact ⟨c, p, u, hrun, hV, by rw [hV]; decide, by rw [hV]; decide, by rw [hV]; decide, hm⟩
 
 def hV'' : AllocView := { hV' with heap := hV'.heap.setRc 0x100 (incRefN 1 1) }
@@ -649,7 +661,8 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
       rw [happ_result h] at hq; exact absurd hq (by unfold hQ; decide)⟩, fun h => absurd rfl h⟩
   obtain ⟨c, p, u, hrun, hV, -, hm, -⟩ :=
     ThunkGetOwn.ownRun hs hget hdomO hdisc hwf.laid.laidOff
-      (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [hs, hV] at hb) (.inl rfl) (by decide)
+      (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [hs, hV] at hb)
+      (GState.callIdle_nil rfl) (.inl rfl) (by decide)
   exact ⟨c, p, u, hrun, hV, by rw [hV]; decide, by rw [hV]; decide,
     by rw [hm]; simp [hs, resultRefs]; decide⟩
 
@@ -672,7 +685,8 @@ read asks nothing of the other threads or of the reader. -/
 example (E : RuntimeEnv A) : ∃ u : RunState, u.g.V = hV' ∧ ValueAt A u.g.rd 0x200 "" := by
   obtain ⟨c, p, u, hrun, hVu, -⟩ :=
     ThunkForce.ownRun hs (hhforce E) (hhdom E) hdisc hwf.laid.laidOff
-      (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [hs, hV] at hb) (.inl rfl) (by decide)
+      (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [hs, hV] at hb)
+      (GState.callIdle_nil rfl) (.inl rfl) (by decide)
   refine ⟨u, hVu, (hrun.valueAt_owned_run hdisc (fun _ h => h.1) (fun a hq hn => ?_) hwf.laid.laidOff
     (fun _ => by decide) (fun a ha => ?_) hS_boxed).1⟩
   · have : a = 0x40 := Classical.byContradiction fun h => hn ⟨hq, h⟩

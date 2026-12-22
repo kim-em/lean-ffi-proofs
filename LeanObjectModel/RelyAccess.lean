@@ -350,7 +350,9 @@ object (`GlobalCount`'s `Unreferenced`). -/
 theorem OwnStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
     (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : Accessible hf s' z) :
     (s.g.V.heap z).isSome ∧ Accessible hf s z := by
-  have hF := h.facts hinv
+  rcases h.facts_or hinv with hF | hw
+  rotate_left
+  · exact hw.accessible_back hinv hz
   have hcm := hF.consumed
   have hm := hF.mine
   have hL := hF.ledger (fun _ => False)

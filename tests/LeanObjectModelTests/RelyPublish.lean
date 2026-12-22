@@ -303,6 +303,9 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [s])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 /-- No reader lays out the whole view: the child's header is no
 encoding (`Obj.WF` asks its `m_cs_sz` to be its size, 8). -/
@@ -416,6 +419,9 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [s])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 /-- Every object of the state is the box or the string. -/
 theorem mem {a : Nat} {o : Obj} (ha : LeanHeap.ofList l a = some o) :
@@ -539,6 +545,9 @@ theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [s])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 theorem wf : ∃ rd, V.WF A rd := by
   obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l) (by decide) (by decide)
@@ -650,6 +659,9 @@ theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [s])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 theorem wf : ∃ rd, V.WF A rd := by
   obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l) (by decide) (by decide)

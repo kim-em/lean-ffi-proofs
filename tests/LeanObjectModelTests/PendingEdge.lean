@@ -293,6 +293,9 @@ theorem discipline {s : RunState} (hs : St s) (hinv : s.g.Inv) : Discipline Q hf
   reservedPrivate _ h := absurd h (GState.not_reserved_nil hs.marks _)
   markedShared _ h := absurd h (GState.not_marked_nil hs.marks _)
   markedHidden _ h := absurd h (GState.not_marked_nil hs.marks _)
+  callParked := (GState.callIdle_nil hs.marks).callParked_le _
+  callMark := (GState.callIdle_nil hs.marks).callMark
+  callOne := (GState.callIdle_nil hs.marks).callOne
   pendingEdge r a h := by
     rw [hs.L] at h ⊢
     have h' := List.count_pos_iff.mp h
@@ -397,7 +400,7 @@ theorem step₁ : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₀ s₁ := by
     fun x o' y hx hy => ?_, fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun r a h => ?_⟩
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun r a h => ?_, rfl⟩
   · show 0 + 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   · rcases hq with rfl | rfl <;> decide
   · rcases hx with hx | hx
@@ -453,6 +456,7 @@ steps' `Q₀`, the call's thread's alone. -/
 theorem own₂ : OwnStep A Q₀ hf (fun _ => 0) (fun _ => 0) s₁ s₂ :=
   .update upd₂ (.inr ⟨16, [1], .inl rfl, by decide⟩)
     ⟨fun h => accessible_not st₁ h rfl, not_delAccess st₁⟩ (fun _ => Nat.zero_le _) rfl rfl rfl
+    (GState.callIdle_nil rfl)
 
 theorem run : GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) (fun q => (fun _ => 0) q + (fun _ => 0) q)
     (fun q => (fun _ => 0) q + (fun _ => 0) q) s₀ s₂ :=

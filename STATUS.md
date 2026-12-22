@@ -1848,6 +1848,68 @@ and its exit are on main.
     cleanup step and the record is not erased (`released_marked`); the
     last two test the rules alone, from a state outside the discipline
     (the spent reference still counted).
+  - The call's own marking (#109 follow-up 1; trusted definitions
+    `Marking.byCall`, `Marking.foreign`, `GState.allParked`,
+    `GState.callParked`, `GState.CallIdle`, `GState.CallReserved`,
+    `OwnStep.walk` and the `idle` premise of `OwnStep`'s other kinds,
+    `OtherStep.callMarks`, the discipline's `reserved` and
+    `markedHidden` exempting what the call's records reserve, its new
+    `callParked`, `callMark` and `callOne` (at most one record of the
+    call's at a state of the discipline), `MarkCleanup.release`
+    asking that no record's parked reference, the call's own included,
+    reach what it releases (`GState.AllParkedReach`), `GState.UnparkedReach` discounting
+    every record's parked references (`allParked`), `CodeRunsAt`'s idle
+    entry and end, `MarkAccounted`, `OwnStepAccounted`): a split step
+    of a record of the call's own (`OwnStep.walk`), its parked
+    references the call's, at most one record of the call's in progress,
+    no reference moved. The call does nothing else while its record is
+    in progress: its primitive, allocator and update steps, a callee's
+    entry and a code run's end are idle (`GState.CallIdle`). The call's
+    in-progress record's parked references are its own (`mine`), so
+    `GState.markHeld`, what the other threads' steps and the
+    discipline's bounds discount, counts the other threads' and the
+    failed records' only (`Marking.foreign`). Proved: every own step,
+    the walk included, keeps the discipline (`OwnStep.discipline`,
+    `OwnWalk.discipline_mut`), the layout and the tokens
+    (`OwnStep.laid`, `OwnStep.tokens`); another thread's step keeps
+    the call's records (`OtherStep.callMarks`), what they reserve
+    keeping its heap entry and its `stale` entries (`OtherStep.callFrame`,
+    through `MarkSplit.callFrame`; not its bytes beyond the heap entry,
+    as an unused slot's, which an `EnvStep.assumed` may write); the run-level results (`GRun.call`,
+    `GRun.callMut`, `GRun.nest`, the big-number temporaries'
+    `TempRun` and holders) take runs with walk steps; every own step is
+    accounted (`OwnStep.accounting`): a walk step as `MarkAccounted`, no
+    logical change, its counts `markMtRc`'s on what it marks and its
+    ledger gaining `markResetLedger`'s resets, which `CountStep` does
+    not follow and `TRun.accounting`, `TRun.balanced` and their run
+    forms admit (`MarkAccounted.balanced`, `OwnStepAccounted.unique`;
+    `MarkAccounted`'s witnesses are existential, so it alone fixes only
+    the shape: that they are the marking's is `OwnStep.accounting`'s,
+    from the walk's `MarkSplit` step);
+    a deletion keeps the call's records (`DelStep.otherStep`, its
+    premise `Discipline.callDone`); a live loan (`LoanLive`) asks also
+    that no marking reserve the object, so the call's own marking
+    reserving it ends the loan and a walk step leaves a live one
+    (`OwnStep.loanStep`, `OtherStep.loanLive`). Tested
+    (`tests/LeanObjectModelTests/MarkSplit.lean`): the sticky reset run
+    by the call, its start, iteration and finish own steps, their run
+    accounted with no change, and the discipline kept across them, the
+    record in progress not idle and parking the call's reference, the
+    finish idle again. Not proved here: a whole own walk realizing
+    `MarkResults` from a state other threads interleave with (the
+    solo realization, `MarkSplit.realize_ret`, is a run of the
+    marking's own steps alone; the interleaved form is the next
+    follow-up's). Not modelled: the call's marking of an object its
+    suspended callers also hold (`hf`): a walk parks only the call's
+    references, so such an object stays `GState.UnparkedReach` and
+    cannot be reserved by a start, though the runtime would mark it (a
+    record paused at an arbitrary state of the discipline is not checked
+    for it: the restriction holds of runs whose walks start inside
+    them). `Discipline.callOne` bounds the call's records before a walk
+    step; the raw `OwnStep.walk` checks only the state after it. `MarkSplit.finish`
+    now asks that every object the record reserves be marked
+    (`res ⊆ done`), so a record can no longer finish with an object it
+    reserved left unmarked.
   - A call's operations over the global invariant
     (`CallGlobal.lean`), sequential: each operation of a call
     (`CallStep`), under its own ledger condition at the state where it

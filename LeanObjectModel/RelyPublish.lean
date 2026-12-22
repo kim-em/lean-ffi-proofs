@@ -509,10 +509,26 @@ theorem AllocStep.laidOwn {X : Nat → Prop} {c p : Nat → Nat} {s s' : GState}
 the layout off the exceptions restricted to the objects present before
 it, and what the call may see after it is fresh or was visible before
 (`OwnStep.visible_back`). -/
+theorem OwnWalk.laid {Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (hw : OwnWalk A Q c p s s') (hd : Discipline Q₁ hf s) (hV : s.Laid A hf) : s'.Laid A hf := by
+  obtain ⟨N, hW⟩ := hw.step.writes
+  have hl : s'.g.V.LaidOff A (fun a => a ∈ s.g.D ∨ ¬ Visible hf s a) s'.g.rd :=
+    hV.markWrites (fun c hc => by
+        obtain ⟨o, ho, -⟩ := (hW.2.1 c hc).2.2.2.1; simp [LeanHeap.Live, ho])
+      (fun c _ o ho hX => markMtRc_range (Obj.rcRange (hV.1.objAt ho hX).2.1)) hW.2.2.1
+  refine hl.mono_on fun a _ hX => ?_
+  rw [hw.step.kept.1]
+  rcases hX with hX | hX
+  · exact .inl hX
+  · exact .inr fun hv => hX (hw.visible_back hd hv).2
+
 theorem OwnStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStep A Q hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
     s'.Laid A hf := by
-  have hD := (h.facts hd.inv).D
+  rcases h.facts_or hd.inv with hF | hw
+  rotate_left
+  · exact hw.laid hd hV
+  have hD := hF.D
   have hl : s'.g.V.LaidOff A
       (fun a => (a ∈ s.g.D ∨ ¬ Visible hf s a) ∧ (s.g.V.heap a).isSome) s'.g.rd := by
     cases h with
@@ -520,6 +536,7 @@ theorem OwnStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     | alloc ha _ _ _ _ _ hreads => exact ha.laidOwn (fun x o h h' => (hreads x o h h').1) hV.present
     | update hu =>
       rw [hu.view]; exact hV.present.setObj hu.obj hu.act.extent hu.writes hu.objAt
+    | walk step => exact absurd hF.marks step.marks_ne
   refine hl.mono_on fun a _ hX =>
     (Classical.em (Visible hf s' a)).elim (fun hv => .inl ?_) .inr
   rw [hD]
@@ -796,6 +813,9 @@ theorem OwnStep.tokens {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunStat
   | prim hp => exact ht.keep hp.store.1 hp.store.2 (hp.1.pending_eq hV)
   | alloc ha => exact ha.tokens hV ht
   | update hu => exact ht.keep hu.raw hu.resv (by rw [hu.view])
+  | walk step =>
+    obtain ⟨N, hW⟩ := step.writes
+    exact ht.keep step.kept.2.2.1 step.kept.2.2.2 (by rw [hW.2.2.1.1])
 
 /-- **Along a run, the storage tokens stay well formed**: from a state
 of the discipline laid out, with well-formed tokens. So a reservation's
@@ -1093,6 +1113,11 @@ theorem OwnStep.pendKept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunSt
   | prim hp => exact hp.1.pendKept hV q hq
   | alloc _ _ _ hoth => exact (hoth q (ht.2.2.2 q hq) hnm).2.2
   | update hu => exact hV.present.pendKept_obj hu.obj (Nat.le_refl _) hu.writes q hq
+  | walk step =>
+    obtain ⟨N, hW⟩ := step.writes
+    exact hV.pendKept_counts (W := (· ∈ N))
+      (fun c hc => by obtain ⟨o, ho, -⟩ := (hW.2.1 c hc).2.2.2.1; exact ⟨o, ho⟩)
+      (fun x hx => hW.2.2.1.2.1 x hx) q hq
 
 /-- **Along a run, the caller's tokens keep their blocks' bytes**: from a
 state of the discipline laid out, with well-formed tokens, a block the
@@ -1114,7 +1139,7 @@ theorem GRun.pendingBytes {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunS
     have hm := hd.tokens.2 b (.inr hb)
     have hk := hs.pendKept hV ht b (ht.2.1 b hm) fun hmt => hd.tokens.1 b hmt hb
     obtain ⟨h1, h2, h3, h4⟩ := ih (hs.discipline hd).2.1 (hs.laid hd hV) (hs.tokens hV ht)
-      (by rw [(hs.facts hd.inv).hfTok]; exact hb)
+      (by rw [hs.hfTok_eq hd.inv]; exact hb)
     exact ⟨h1, h2, h3, fun x hx1 hx2 => (h4 x hx1 hx2).trans (hk x hx1 hx2)⟩
   | env hs _ ih =>
     have hk := (hs.tokens b (.inr hb)).2.2

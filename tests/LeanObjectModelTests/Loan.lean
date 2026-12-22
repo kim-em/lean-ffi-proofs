@@ -174,12 +174,15 @@ theorem discipline₀ : Discipline Q hf s₀ where
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := by simp [s₀, g₀] at h
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 /-- **The loan at entry**: the call holds the array's reference, and no
 other thread reaches it. -/
 theorem loan₀ : LoanLive hf s₀ 0x100 (X []) :=
   ⟨rfl, by decide, fun h => absurd (accessible_only (.inl rfl) h) (by decide),
-    not_delAccess (.inl rfl)⟩
+    not_delAccess (.inl rfl), GState.not_reserved_nil rfl _⟩
 
 /-! ## The run -/
 
@@ -231,7 +234,7 @@ theorem step₁ : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₀ s₁ := by
     fun x o' y hx hy => ?_, fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> exact h.elim), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ _ h => by simp [s₀, g₀] at h⟩
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ _ h => by simp [s₀, g₀] at h, rfl⟩
   · show 0 + s₀.mine q + 0 ≤ heldOf hl₀ q; have := mine_le q; omega
   · rcases hx with hx | hx
     · obtain rfl : x = 0x300 := Classical.byContradiction fun e => hx (off₁ e)
@@ -317,7 +320,7 @@ theorem own₂ : OwnStep A Q hf (single 0x40) (fun _ => 0) s₁ s₂ :=
       by_cases e : q = 0x40
       · subst e; decide
       · simp [single, e])
-    mine₂ rfl rfl
+    mine₂ rfl rfl (GState.callIdle_nil rfl)
 
 def tr : List RunStep := [⟨false, fun _ => 0, fun _ => 0, s₁⟩, ⟨true, single 0x40, fun _ => 0, s₂⟩]
 
@@ -329,7 +332,7 @@ theorem run : TRun (OwnStep A Q hf) (OtherStep A Q hf) tr
 the box's reference in its new slot, the call's no longer. -/
 theorem loan₂ : LoanLive hf s₂ 0x100 (X [0x40]) :=
   ⟨rfl, by decide, fun h => absurd (accessible_only (.inr (.inr rfl)) h) (by decide),
-    not_delAccess (.inr (.inr rfl))⟩
+    not_delAccess (.inr (.inr rfl)), GState.not_reserved_nil rfl _⟩
 
 example : s₂.mine 0x40 = 0 ∧ (X [0x40]).2.refs.count 0x40 = 1 := by decide
 
@@ -360,7 +363,7 @@ theorem not_self_push {g' : GState} :
 /-- The box's reference is the call's at entry, a loan too, -/
 theorem loanB₀ : LoanLive hf s₀ 0x40 Bx :=
   ⟨rfl, by decide, fun h => absurd (accessible_only (.inl rfl) h) (by decide),
-    not_delAccess (.inl rfl)⟩
+    not_delAccess (.inl rfl), GState.not_reserved_nil rfl _⟩
 
 /-- **which the push ends** (`TRun.loan`'s `stop`): live and unchanged
 across the other thread's step, then stopped at the call's own step,

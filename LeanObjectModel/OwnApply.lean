@@ -77,7 +77,10 @@ theorem OwnStep.frameBody {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunS
     ∃ o', s'.g.V.heap x = some o' ∧ o'.2 = o.2 := by
   obtain ⟨-, hd', hinv'⟩ := h.discipline hd
   obtain ⟨-, o', ho'⟩ := hinv'.1.held_live (a := x) (by have := hd'.held_ge x; omega)
-  rcases (h.facts hd.inv).move with ⟨_, hmv⟩ | ⟨y, oy, oy', hu, -⟩
+  rcases h.facts_or hd.inv with hF | hw
+  rotate_left
+  · exact ⟨o', ho', hw.step.body_eq ho ho'⟩
+  rcases hF.move with ⟨_, hmv⟩ | ⟨y, oy, oy', hu, -⟩
   · exact ⟨o', ho', by rw [(hmv.2.2 x o o' ho ho').1]⟩
   · exact ⟨o', ho', update_keeps hu ho ho' hg⟩
 
@@ -166,7 +169,7 @@ theorem OverCall.composeRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState)
     {rd₀ : ByteReader}
     (h : OverCall rf f hdr fn ar fixed n s.g.V s.g.rd V₀ rd₀)
     (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
-    (hd : Discipline Q hf s) (hl : s.Laid A hf) (ht : s.g.TokensOK)
+    (hd : Discipline Q hf s) (hl : s.Laid A hf) (ht : s.g.TokensOK) (hidle : s.g.CallIdle)
     (hargs : ∀ q, argRefs args q + single f q ≤ s.mine q)
     (hcom : ∀ q, Q q → hf q = 0 →
       0 < s.mine q - (if rf = true ∨ hdr.rc = 1 then single f q else 0) - argRefs (args.take k) q →
@@ -199,11 +202,11 @@ theorem OverCall.composeRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState)
       ∀ {c p : Nat → Nat} {t : RunState} {V₃ : AllocView} {rd₃ : ByteReader},
         GRun (OwnStep A Q (s₁.calleeHf hf (argRefs (fixed ++ args.take k))))
           (OtherStep A Q (s₁.calleeHf hf (argRefs (fixed ++ args.take k)))) c p
-          (s₁.callee (argRefs (fixed ++ args.take k))) t →
+          (s₁.callee (argRefs (fixed ++ args.take k))) t → t.g.CallIdle →
         OverReturn rf f hdr n rd₀ t.g.V t.g.rd V₃ rd₃ →
         (rf = false → hdr.rc ≠ 1 → ResumeDropOK Q t.g f) →
         ∃ σ₃ : RunState, OverExit rf f hdr n (s₁.resume (argRefs (fixed ++ args.take k)) t) V₃ rd₃ σ₃ ∧
-          σ₃.g.V = V₃ ∧ σ₃.g.rd = rd₃ ∧ σ₃.hfTok = s.hfTok ∧
+          σ₃.g.V = V₃ ∧ σ₃.g.rd = rd₃ ∧ σ₃.hfTok = s.hfTok ∧ σ₃.g.CallIdle ∧
           σ₃.mine = (fun q => (s₁.resume (argRefs (fixed ++ args.take k)) t).mine q -
             (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0)) ∧
           GRun (OwnStep A Q hf) (OtherStep A Q hf)
@@ -211,9 +214,9 @@ theorem OverCall.composeRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState)
               (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0))
             (fun q => argRefs fixed q + p q) s σ₃ := by
   obtain ⟨s₁, hOE, hV, hrd, hmine, hheld, hL₁, hmk₁, hhfT, hmt, hd₁, hl₁, ht₁, hr₁, hdc, hlc, hk⟩ :=
-    OverCall.nestRun (A := A) s h ho hd hl ht hargs hcom hQf hex hws hdrop
+    OverCall.nestRun (A := A) s h ho hd hl ht hidle hargs hcom hQf hex hws hdrop
   refine ⟨s₁, hOE, hV, hrd, hmine, hheld, hL₁, hmk₁, hhfT, hmt, hd₁, hl₁, ht₁, hr₁, hdc, hlc,
-    fun {c p t V₃ rd₃} hcal hret hdom => hk hcal hret fun h0 h1 => ?_⟩
+    fun {c p t V₃ rd₃} hcal hti hret hdom => hk hcal hti hret fun h0 h1 => ?_⟩
   obtain ⟨hL, hfr, hch⟩ := hdom h0 h1
   let a := argRefs (fixed ++ args.take k)
   -- `f` at the code's entry: the fixed arguments incremented, the body kept
@@ -305,7 +308,7 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
     fun q => ?_, fun q hq hq' => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x ox hx hpos hne => ?_, fun x ox o' y hx hx' hlt _ _ => ?_, rfl, rfl, fun b hb => ?_,
     OtherStep.staleRule_of fun y z _ _ => ?_, fun x hx hch => ?_, fun x hx hx' => absurd hx hx',
-    fun r b hr => ?_⟩
+    fun r b hr => ?_, rfl⟩
   · have := hd.markHeld_le q
     simp only [GState.markHeld] at this ha ⊢
     by_cases e : q = a
@@ -399,20 +402,20 @@ domain derived but for `DecEachDom` (`Discipline.dropPreGlobal`). -/
 theorem DecEach.ownRun {Q : Nat → Prop} {hf : Nat → Nat} :
     ∀ {ws : List Nat} (σ : RunState) {V' : AllocView} {rd' : ByteReader},
       DecEach ws σ.g.V σ.g.rd V' rd' → DecEachDom A Q hf σ ws → Discipline Q hf σ → σ.Laid A hf →
-      (∀ q, argRefs ws q ≤ σ.mine q) →
+      σ.g.CallIdle → (∀ q, argRefs ws q ≤ σ.mine q) →
       ∃ (c : Nat → Nat) (u : RunState), GRun (OwnStep A Q hf) (OtherStep A Q hf) c (fun _ => 0) σ u ∧
         u.g.V = V' ∧ u.g.rd = rd' ∧ (∀ q, u.mine q + argRefs ws q = σ.mine q) ∧
-        u.mineTok = σ.mineTok ∧ u.hfTok = σ.hfTok
-  | [], σ, V', rd', h, _, _, _, _ => by
+        u.mineTok = σ.mineTok ∧ u.hfTok = σ.hfTok ∧ u.g.CallIdle
+  | [], σ, V', rd', h, _, _, _, hidle, _ => by
     obtain ⟨rfl, rfl⟩ := h
-    exact ⟨_, σ, .done σ, rfl, rfl, fun q => by simp [argRefs], rfl, rfl⟩
-  | w :: ws, σ, V', rd', h, hdom, hd, hl, hw => by
+    exact ⟨_, σ, .done σ, rfl, rfl, fun q => by simp [argRefs], rfl, rfl, hidle⟩
+  | w :: ws, σ, V', rd', h, hdom, hd, hl, hidle, hw => by
     by_cases hs : IsScalar w
     · simp only [DecEach, hs, ↓reduceIte] at h
       simp only [DecEachDom, hs, ↓reduceIte] at hdom
-      obtain ⟨c, u, hr, hV, hrd, hm, ht, hh⟩ :=
-        DecEach.ownRun σ h hdom hd hl fun q => by rw [← argRefs_cons_scalar hs]; exact hw q
-      exact ⟨c, u, hr, hV, hrd, fun q => by rw [argRefs_cons_scalar hs]; exact hm q, ht, hh⟩
+      obtain ⟨c, u, hr, hV, hrd, hm, ht, hh, hui⟩ :=
+        DecEach.ownRun σ h hdom hd hl hidle fun q => by rw [← argRefs_cons_scalar hs]; exact hw q
+      exact ⟨c, u, hr, hV, hrd, fun q => by rw [argRefs_cons_scalar hs]; exact hm q, ht, hh, hui⟩
     · simp only [DecEach, hs, ↓reduceIte] at h
       simp only [DecEachDom, hs, ↓reduceIte] at hdom
       obtain ⟨V₁, rd₁, hdec, hrest⟩ := h
@@ -420,14 +423,14 @@ theorem DecEach.ownRun {Q : Nat → Prop} {hf : Nat → Nat} :
       have hw1 : 1 ≤ σ.mine w := by have := hw w; rw [argRefs_cons_obj hs] at this; simp at this; omega
       obtain ⟨L₂, hS, hr₁⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) (env := OtherStep A Q hf) σ
         (hd.dropPreGlobal hl hw1 hL hfr) hdec hw1
-        fun x ox hq hx hpos => DecRef.heap_eq_of_not_touches hdec (hch x ox hq hx hpos)
+        (fun x ox hq hx hpos => DecRef.heap_eq_of_not_touches hdec (hch x ox hq hx hpos)) hidle
       have hd₁ := (hr₁.call hd).1
       have hl₁ := hr₁.laid hd hl
-      obtain ⟨c, u, hr, hV, hrd, hm, ht, hh⟩ := DecEach.ownRun _ hrest (hnext _ _ _ hdec hS) hd₁ hl₁
-        fun q => by
+      obtain ⟨c, u, hr, hV, hrd, hm, ht, hh, hui⟩ := DecEach.ownRun _ hrest (hnext _ _ _ hdec hS) hd₁ hl₁
+        hidle fun q => by
           have := hw q; rw [argRefs_cons_obj hs] at this
           show argRefs ws q ≤ σ.mine q - single w q; omega
-      refine ⟨_, u, (hr₁.append hr).cast (fun _ => rfl) (fun _ => rfl), hV, hrd, fun q => ?_, ht, hh⟩
+      refine ⟨_, u, (hr₁.append hr).cast (fun _ => rfl) (fun _ => rfl), hV, hrd, fun q => ?_, ht, hh, hui⟩
       have := hm q; have := hw q
       rw [argRefs_cons_obj hs] at this ⊢
       simp only at *; omega
@@ -467,11 +470,12 @@ asks what runs after the code at the end of the run it names, through
 `P`. -/
 def CodeRunsAt (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (κ : RunState) (spec : CodeSpec)
     (xs : List Nat) (V : AllocView) (rd : ByteReader) (P : Nat → RunState → Prop) : Prop :=
-  Discipline Q hf κ → κ.Laid A hf → κ.g.TokensOK → κ.g.V = V → κ.g.rd = rd →
+  Discipline Q hf κ → κ.Laid A hf → κ.g.TokensOK → κ.g.CallIdle → κ.g.V = V → κ.g.rd = rd →
     κ.mine = argRefs xs → (∀ b, ¬ κ.mineTok b) → spec.Pre xs V rd →
     ∀ g V₂ rd₂, spec.Post xs V rd (.ok (g, V₂, rd₂)) →
       ∃ c p t, GRun (OwnStep A Q hf) (OtherStep A Q hf) c p κ t ∧
-        t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ (∀ b, ¬ t.mineTok b) ∧ P g t
+        t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ (∀ b, ¬ t.mineTok b) ∧
+        t.g.CallIdle ∧ P g t
 
 /-- The domain of a release of the closure `f` (header `hdr`, body
 `closure fn ar fixed`) at the global state `g` that neither the
@@ -578,19 +582,21 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
     ∀ (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
       {rd' : ByteReader},
       ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')) → ApplyDom A Q hf S E fuel σ f args →
-      Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → (∀ q, argRefs (f :: args) q ≤ σ.mine q) →
+      Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → σ.g.CallIdle →
+      (∀ q, argRefs (f :: args) q ≤ σ.mine q) →
       ∃ (c p : Nat → Nat) (u : RunState), GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ u ∧
         u.g.V = V' ∧ u.g.rd = rd' ∧
-        (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok
-  | 0, _, _, _, _, _, _, h, _, _, _, _, _ => h.elim
-  | fuel + 1, σ, f, args, r, V', rd', h, hdom, hd, hl, ht, hw => by
+        (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+        u.g.CallIdle
+  | 0, _, _, _, _, _, _, h, _, _, _, _, _, _ => h.elim
+  | fuel + 1, σ, f, args, r, V', rd', h, hdom, hd, hl, ht, hidle, hw => by
     by_cases hfs : IsScalar f
     · simp only [ApplyAux, hfs, ↓reduceIte] at h
       simp only [ApplyDom, hfs, ↓reduceIte] at hdom
       obtain ⟨rfl, hdec⟩ := h
-      obtain ⟨c, u, hr, hV, hrd, hm, -, hh⟩ := DecEach.ownRun σ hdec hdom hd hl
+      obtain ⟨c, u, hr, hV, hrd, hm, -, hh, hui⟩ := DecEach.ownRun σ hdec hdom hd hl hidle
         fun q => by rw [← argRefs_cons_scalar hfs]; exact hw q
-      refine ⟨c, _, u, hr, hV, hrd, fun q => ?_, hh⟩
+      refine ⟨c, _, u, hr, hV, hrd, fun q => ?_, hh, hui⟩
       rw [argRefs_cons_scalar hfs]; simp only [resultRefs, hfs, not_true_eq_false, and_false,
         ↓reduceIte]; have := hm q; omega
     simp only [ApplyAux, hfs, ↓reduceIte] at h
@@ -611,9 +617,9 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
       have hrs : ¬ IsScalar r := fun hs => by
         have := hfb.2.2.1.2.1; unfold IsScalar at hs; omega
       obtain ⟨_, _, _, _, _, L', mt, _, hrun⟩ := FixArgs.ownRun (env := OtherStep A Q hf) σ h
-        (hE r V' rd' h) hd hl ht hargs fun hdr' fn' ar' fixed' ho' => by
+        (hE r V' rd' h) hd hl ht hidle hargs fun hdr' fn' ar' fixed' ho' => by
           rw [ho] at ho'; cases ho'; exact hrel
-      refine ⟨_, _, _, hrun, rfl, rfl, fun q => ?_, rfl⟩
+      refine ⟨_, _, _, hrun, rfl, rfl, fun q => ?_, rfl, hidle⟩
       have := hargs q
       rw [argRefs_cons_obj hfs]; simp only [resultRefs, hrs, not_false_eq_true, and_true]
       by_cases e : q = r
@@ -622,31 +628,32 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
     | exact =>
       obtain ⟨spec, hS, V₁, rd₁, hrel, hpre, hpost⟩ := h
       obtain ⟨hcom, ⟨hex, hsh⟩, hcode⟩ := hD
-      obtain ⟨s₁, hRE, hV, hrd, hm, -, hhf, -, -, hr₁, hdc, hlc, hk⟩ :=
-        ReleaseClosure.nestRun (A := A) σ hrel ho hd hl hargs hcom hex hsh
-      obtain ⟨c', p', t, hcal, htV, htrd, htm, -, -⟩ := hcode spec hS V₁ rd₁ hrel s₁ hRE hdc hlc
-        (hr₁.tokens hd hl ht) hV hrd rfl (fun _ h => h) hpre r V' rd' hpost
+      obtain ⟨s₁, hRE, hV, hrd, hm, -, hhf, hidle₁, -, -, hr₁, hdc, hlc, hk⟩ :=
+        ReleaseClosure.nestRun (A := A) σ hrel ho hd hl hidle hargs hcom hex hsh
+      obtain ⟨c', p', t, hcal, htV, htrd, htm, -, hti, -⟩ := hcode spec hS V₁ rd₁ hrel s₁ hRE hdc hlc
+        (hr₁.tokens hd hl ht) hidle₁ hV hrd rfl (fun _ h => h) hpre r V' rd' hpost
       obtain ⟨hrun, hmres⟩ := hk hcal
-      refine ⟨_, _, _, hrun, htV, htrd, fun q => ?_, hhf⟩
+      refine ⟨_, _, _, hrun, htV, htrd, fun q => ?_, hhf, hti⟩
       simp only [hmres, htm, argRefs_cons_obj hfs]; have := hargs q; omega
     | over rf =>
       obtain ⟨spec, hS, n, V₀, rd₀, hoc, hpre, hrest⟩ := h
       obtain ⟨hcom, hQf, hex, hws, hdrop, hQf', hnext⟩ := hD
       rcases hrest with ⟨-, e⟩ | ⟨g, V₂, rd₂, V₃, rd₃, hpost, hret, hrec⟩
       · cases e
-      obtain ⟨s₁, hOE, hV, hrd, hm, -, -, -, hhf, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
-        OverCall.composeRun (A := A) (k := ar - fixed.length) σ hoc ho hd hl ht hargs hcom hQf hex
-          hws hdrop hQf'
+      obtain ⟨s₁, hOE, hV, hrd, hm, -, -, hmk₁, hhf, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
+        OverCall.composeRun (A := A) (k := ar - fixed.length) σ hoc ho hd hl ht hidle hargs hcom hQf
+          hex hws hdrop hQf'
+      have hidle₁ : s₁.g.CallIdle := fun r hr => hidle r (by rw [← hmk₁]; exact hr)
       have hsub : ∀ q, (if rf = true ∨ hdr.rc = 1 then single f q else 0) +
           (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0) = single f q := fun q => by
         cases rf <;> by_cases h1 : hdr.rc = 1 <;> simp [h1]
       have hle₁ : ∀ q, (if rf = true ∨ hdr.rc = 1 then single f q else 0) ≤ single f q :=
         fun q => by have := hsub q; omega
       have htk := fun q => argRefs_take_drop args (ar - fixed.length) q
-      obtain ⟨c', p', t, hcal, htV, htrd, htm, -, hP, hcont⟩ := hnext spec hS n V₀ rd₀ hoc s₁ hOE
-        hdc hlc ht₁ hV hrd rfl (fun _ h => h) hpre g V₂ rd₂ hpost
+      obtain ⟨c', p', t, hcal, htV, htrd, htm, -, hti, hP, hcont⟩ := hnext spec hS n V₀ rd₀ hoc s₁ hOE
+        hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h) hpre g V₂ rd₂ hpost
       have hret' : OverReturn rf f hdr n rd₀ t.g.V t.g.rd V₃ rd₃ := by rw [htV, htrd]; exact hret
-      obtain ⟨σ₃, hOX, h3V, h3rd, h3hf, h3m, hrun₃⟩ := hk hcal hret' hP
+      obtain ⟨σ₃, hOX, h3V, h3rd, h3hf, h3idle, h3m, hrun₃⟩ := hk hcal hti hret' hP
       obtain ⟨hd₃, -⟩ := hrun₃.call hd
       have hl₃ := hrun₃.laid hd hl
       have ht₃ := hrun₃.tokens hd hl ht
@@ -654,12 +661,12 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
           σ.mine q + resultRefs g q := fun q => by
         have := hargs q; have := htk q; have := hsub q; have := hle₁ q
         rw [h3m]; simp only [RunState.resume, htm, hm, argRefs_append]; omega
-      obtain ⟨c₄, p₄, u, hrun₄, huV, hurd, hum, huhf⟩ := ApplyAux.nestRun fuel σ₃
+      obtain ⟨c₄, p₄, u, hrun₄, huV, hurd, hum, huhf, hui⟩ := ApplyAux.nestRun fuel σ₃
         (by rw [h3V, h3rd]; exact hrec)
-        (hcont V₃ rd₃ hret' σ₃ hOX) hd₃ hl₃ ht₃
+        (hcont V₃ rd₃ hret' σ₃ hOX) hd₃ hl₃ ht₃ h3idle
         fun q => by
           rw [argRefs_cons_result]; have := hm₃ q; have := hargs q; have := htk q; omega
-      refine ⟨_, _, u, hrun₃.append hrun₄, huV, hurd, fun q => ?_, by rw [huhf, h3hf]⟩
+      refine ⟨_, _, u, hrun₃.append hrun₄, huV, hurd, fun q => ?_, by rw [huhf, h3hf], hui⟩
       have hu := hum q; have := hm₃ q; have := htk q
       rw [argRefs_cons_result] at hu
       rw [argRefs_cons_obj hfs]; omega

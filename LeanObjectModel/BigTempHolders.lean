@@ -195,9 +195,23 @@ and producing no reference to it, its heap entry unchanged. -/
 theorem OwnStep.keepHolder {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
     (hd : Discipline Q hf s) {q : Nat} (hx : Holder s q) (hc : c q = 0) (hp : p q = 0)
     (hH : s'.g.V.heap q = s.g.V.heap q) : Holder s' q := by
-  have hF := h.facts hd.inv
   have hd' := (h.discipline hd).2.1
   have hSO : StaleOnly s.g.L q := hx.1.staleOnly
+  rcases h.facts_or hd.inv with hF | hw
+  rotate_left
+  · -- a step of the call's own marking: the counts and the `stale` entries kept
+    have he : EnvStep A Q hf (fun _ => 0) (fun _ => 0) s.g s'.g := .walk hw.step
+    obtain ⟨⟨⟨o, ho, hrc⟩, hm1, hh1, -⟩, hst⟩ := hx
+    have ho' : s'.g.V.heap q = some o := by rw [hH, ho]
+    have hh' : s'.g.held q = 1 := by rw [hw.step.held]; exact hh1
+    have hm' : s'.mine q = 1 := by rw [hw.mine]; exact hm1
+    have hL : StaleOnly s'.g.L q := hd'.inv.1.staleOnly_of_one ho' hrc hh' fun x hx' hxq hs => by
+      rcases he.newPos hd.deletions ho hrc hH x hx' hxq hs with hx' | hw'
+      · have := hSO x hx' hxq; rw [hs] at this; cases this
+      · exact hw'
+    refine ⟨hd'.inv.1.exclusive (fun y => by have := hd'.held_ge y; omega) (by omega) hL ho' hrc,
+      fun y => ?_⟩
+    rw [hw.step.stale_eq (by rw [ho']; rfl) y]; exact hst y
   obtain ⟨⟨⟨o, ho, hrc⟩, hm1, hh1, -⟩, hst⟩ := hx
   have ho' : s'.g.V.heap q = some o := by rw [hH, ho]
   have hh' : s'.g.held q = 1 := by rw [hF.held]; simp only [hc, hp]; omega
@@ -224,16 +238,26 @@ theorem OtherStep.keepHolder {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
   obtain ⟨⟨o, ho, hrc⟩, hm1, hh1, -⟩ := hex
   have na := GlobalExclusive.not_accessible (hf := hf) hx.1
   have nd := GlobalExclusive.not_delAccess hx.1 hG
-  have nr : ¬ s.g.Reserved q := fun hr => (hd.reserved q hr).1 (.root (.inl (by omega)))
-  obtain ⟨hH, hst⟩ := h.keeps_unreached hsh (by rw [ho]; rfl) na nd nr
+  -- no marking reserves it but the call's own, which no other thread's step changes
+  have nr' : ¬ s.g.Reserved q ∨ s.g.CallReserved q := by
+    by_cases hcr : s.g.CallReserved q
+    · exact .inr hcr
+    · exact .inl fun hr => (hd.reserved q hr).1 hcr (.root (.inl (by omega)))
+  obtain ⟨hH, hst⟩ : s'.g.V.heap q = s.g.V.heap q ∧
+      ∀ y, s'.g.L.count (.stale q y) = s.g.L.count (.stale q y) := by
+    rcases nr' with nr | hcr
+    · exact h.keeps_unreached hsh (by rw [ho]; rfl) na nd nr
+    · exact h.callFrame hd hcr
   have ho' : s'.g.V.heap q = some o := by rw [hH, ho]
   have hc : c q = 0 := by have := h.notCall q; omega
   have hp : p q = 0 := Classical.byContradiction fun hp => by
-    rcases h.access q (.inr (by omega)) with h0 | ha | ⟨-, ha⟩ | ⟨-, hr⟩ | ⟨hcl, hpr⟩
+    rcases h.access q (.inr (by omega)) with h0 | ha | ⟨-, ha⟩ | ⟨hwk, hr⟩ | ⟨hcl, hpr⟩
     · rw [ho] at h0; cases h0
     · exact na ha.accessible
     · exact nd ha
-    · exact nr hr
+    · rcases nr' with nr | -
+      · exact nr hr
+      · have := congrFun (h.step.zero_of_marks hwk.marks_ne) q; exact hp this
     · exact na (hpr.trans_roots fun r hr => .root (.inl (by
         have := h.notCall r; have := hcl.markHeld r; omega)))
   have hh' : s'.g.held q = 1 := by rw [h.step.held q]; omega
@@ -292,13 +316,15 @@ theorem Prim.heap_keep {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : 
 theorem OwnStep.mono {Q Q' : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
     (hQ : ∀ x, Q x → Q' x) (h : OwnStep A Q' hf c p s s') : OwnStep A Q hf c p s s' := by
   cases h with
-  | prim step stQ consumed mine access mineTok hfTok =>
-    exact .prim step (fun x o hx => stQ x o (hQ x hx)) consumed mine access mineTok hfTok
-  | alloc step consumed mine others mineTok hfTok reads stQ marks =>
+  | prim step stQ consumed mine access mineTok hfTok idle =>
+    exact .prim step (fun x o hx => stQ x o (hQ x hx)) consumed mine access mineTok hfTok idle
+  | alloc step consumed mine others mineTok hfTok reads stQ marks idle =>
     exact .alloc step consumed mine others mineTok hfTok reads (fun x o hx => stQ x o (hQ x hx))
-      marks
-  | update step own priv consumed mine mineTok hfTok =>
-    exact .update (step.mono hQ) own priv consumed mine mineTok hfTok
+      marks idle
+  | update step own priv consumed mine mineTok hfTok idle =>
+    exact .update (step.mono hQ) own priv consumed mine mineTok hfTok idle
+  | walk step others calls one mine mineTok hfTok c0 p0 =>
+    exact .walk (step.mono hQ) others calls one mine mineTok hfTok c0 p0
 
 /-- **The call's own step that consumes no reference keeps every
 allocated object of `Q` it produces no reference to**: a primitive's
@@ -316,6 +342,9 @@ theorem OwnStep.heap_keep {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q
     · exact absurd (congrFun hps q) (by rw [hp]; simp [single])
     · exact absurd (congrFun hcs q) (by rw [hc q]; simp [single])
   | update hu => exact hu.heap_ne fun e => hu.notQ (e ▸ hq)
+  | walk step =>
+    obtain ⟨N, hW⟩ := step.writes
+    exact hW.heap_eq fun hqN => (hW.2.1 q hqN).1 hq
 
 /-- A holder is allocated. -/
 theorem Holder.isSome {s : RunState} {q : Nat} (h : Holder s q) : (s.g.V.heap q).isSome := by
@@ -335,7 +364,9 @@ entries about it are positive corrections. -/
 theorem OwnStep.newHolder {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
     (hd : Discipline Q hf s) {q : Nat} {o' : Obj} (hq0 : s.g.V.heap q = none)
     (hq1 : s'.g.V.heap q = some o') (hrc : o'.1.rc = 1) (hp : p q = 1) : Holder s' q := by
-  have hF := h.facts hd.inv
+  rcases h.facts_or hd.inv with hF | hw
+  rotate_left
+  · rw [hw.p0] at hp; cases hp
   have hd' := (h.discipline hd).2.1
   have hU := hd.inv.1.unref (.inr hq0)
   have hc0 : c q = 0 := by

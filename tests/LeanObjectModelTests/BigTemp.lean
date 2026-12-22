@@ -652,7 +652,8 @@ theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
       (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
       rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
       (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
-      (fun _ _ h => absurd h (by simp [s₀])))
+      (fun _ _ h => absurd h (by simp [s₀]))
+      (discipline₀ rd).callDone)
     · have := le₁ q
       simp only [s₀, held₁] at this ⊢
       by_cases e : q = 0x400
@@ -667,7 +668,8 @@ theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
       (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
       rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
       (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
-      (fun _ _ h => absurd h (by simp [t₁])))
+      (fun _ _ h => absurd h (by simp [t₁]))
+      (fun _ h => absurd h (by simp [t₁])))
     obtain rfl := footprint hq
     show 0 + mine 0x40 + caller 0x40 + List.count (InFlight.incPending 0x40) [] ≤ held₁ 0x40
     decide
@@ -811,6 +813,9 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (t₀ rd) where
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [t₀])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 theorem incr : incRefN r₀ 1 = r₁ := by decide
@@ -829,7 +834,7 @@ theorem incStep (rd : ByteReader) :
     show ([] : List InFlight) ++ _ = []; decide
   rw [hL] at hp
   refine .prim ⟨hp, ?_, rfl, inv₁ rd, rfl, rfl, rfl, rfl⟩ (fun _ o hx ho h => ?_) (fun _ => Nat.zero_le _)
-    ?_ (fun x hx => ?_) rfl rfl
+    ?_ (fun x hx => ?_) rfl rfl (GState.callIdle_nil rfl)
   · funext q
     show heldOf [(0x40, N)] q = heldOf [(0x40, N - 1)] q + (if q = 0x40 then 1 else 0) - 0
     by_cases h : q = 0x40
@@ -866,7 +871,7 @@ theorem decStep (rd : ByteReader) :
     show ([] : List InFlight) ++ _ = _; decide
   rw [hL] at hp
   refine .prim ⟨hp, ?_, rfl, inv₂ rd, rfl, rfl, rfl, rfl⟩ (fun _ o hx ho h => ?_) (fun q => ?_)
-    ?_ (fun x hx => ?_) rfl rfl
+    ?_ (fun x hx => ?_) rfl rfl (GState.callIdle_nil rfl)
   · funext q
     show heldOf [(0x40, N - 1)] q = heldOf [(0x40, N)] q + 0 - single 0x40 q
     by_cases h : q = 0x40
@@ -970,7 +975,7 @@ theorem incG {rc : Int} {h : Nat} {L : List InFlight} (hr : RcRange rc) (hneg : 
   have hp := Prim.incRefN (A := A) (s := (st rc h (fun _ => 0) L).g) (fun h => by cases h) rfl hr
     (countWord _ rc hr) (fun _ _ _ => apart rc) (by decide) hI
   refine .prim ⟨hp, ?_, rfl, hinv, rfl, rfl, rfl, rfl⟩ (fun _ o hx ho h => ?_) (fun _ => Nat.zero_le _)
-    ?_ (fun x hx => ?_) rfl rfl
+    ?_ (fun x hx => ?_) rfl rfl (GState.callIdle_nil rfl)
   · funext q
     show heldOf [(0x40, h + 1)] q = heldOf [(0x40, h)] q + (if q = 0x40 then 1 else 0) - 0
     by_cases e : q = 0x40
@@ -1002,7 +1007,7 @@ theorem decG {rc rc' : Int} {h : Nat} {L : List InFlight} (hr : RcRange rc) (hne
   have hp := Prim.decRefLive (A := A) (s := (st rc (h + 1) (single 0x40) L).g)
     (by show 1 ≤ heldOf [(0x40, h + 1)] 0x40; rw [heldOf_self]; omega) rfl hd (countWord _ rc hr) hD
   refine .prim ⟨hp, ?_, rfl, hinv, rfl, rfl, rfl, rfl⟩ (fun _ o hx ho h => ?_) (fun q => Nat.le_refl _)
-    ?_ (fun x hx => ?_) rfl rfl
+    ?_ (fun x hx => ?_) rfl rfl (GState.callIdle_nil rfl)
   · funext q
     show heldOf [(0x40, h)] q = heldOf [(0x40, h + 1)] q + 0 - single 0x40 q
     by_cases e : q = 0x40
@@ -1064,6 +1069,9 @@ theorem discipline₀ : Discipline Q caller (st c₀ (K - 1) (fun _ => 0) []) wh
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [st])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 def logC : List (Bool × Int) := [(true, c₀), (false, c₁), (true, c₁), (false, c₁)]
@@ -1287,6 +1295,9 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [u₀])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 /-- The call's increment of the box: `-3` to `-4`, a write, no skip. -/
 theorem incStep {rd : ByteReader} (hV : V₀.WF A rd) :
@@ -1306,7 +1317,7 @@ theorem incStep {rd : ByteReader} (hV : V₀.WF A rd) :
   rw [hL] at hp
   refine .prim ⟨hp, ?_, rfl, ⟨globalCount_of_check (l := [(0x40, box (-4))]) (hl := [(0x40, 4)])
       (L := []) (D := []) (by decide), fun _ h => nomatch h⟩, rfl, rfl, rfl, rfl⟩
-    (fun x o hx ho h => ?_) (fun _ => Nat.zero_le _) ?_ (fun x hx => ?_) rfl rfl
+    (fun x o hx ho h => ?_) (fun _ => Nat.zero_le _) ?_ (fun x hx => ?_) rfl rfl (GState.callIdle_nil rfl)
   · funext q
     show heldOf [(0x40, 4)] q = heldOf [(0x40, 3)] q + (if q = 0x40 then 1 else 0) - 0
     by_cases h : q = 0x40
@@ -1374,7 +1385,7 @@ theorem storeStep {rd : ByteReader} (hV : V₀.WF A rd) :
     · rw [show P.2.refs = [0x40] by decide, ite_eq_right_of_eq_false _ _ (eq_false h)]
       exact List.count_eq_zero.mpr fun hm => h (List.mem_singleton.mp hm)
   refine .alloc (adoptStep hV)
-    (fun q => ?_) ?_ (fun b hb hnm => ?_) ?_ rfl (fun x o hx hx' => ?_) (fun x o hq _ _ => ?_) rfl
+    (fun q => ?_) ?_ (fun b hb hnm => ?_) ?_ rfl (fun x o hx hx' => ?_) (fun x o hq _ _ => ?_) rfl (GState.callIdle_nil rfl)
   · rw [hcnt]; show _ ≤ heldOf [(0x40, 1)] q
     by_cases h : q = 0x40
     · subst h; decide
@@ -1425,7 +1436,7 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl, fun _ h => by
       rcases h with h | h <;> exact h.elim, OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ _ h => absurd h (by simp [u₂])⟩
+    fun _ _ h => absurd h (by simp [u₂]), rfl⟩
   · funext q
     show held₀ q = heldOf [(0x400, 1), (0x40, 3)] q + 0 - single 0x40 q
     by_cases h1 : q = 0x400
@@ -1481,7 +1492,7 @@ theorem dropStep {rd : ByteReader} (hV : V₀.WF A rd) :
       by_cases h : q = 0x400
       · subst h; decide
       · simp [single_ne h],
-    rfl, fun h0 => absurd (h0 0x400) (by simp), rfl, rfl⟩
+    rfl, fun h0 => absurd (h0 0x400) (by simp), rfl, rfl, GState.callIdle_nil rfl⟩
 
 def log₁ : List (Bool × Int) := [(true, -3)]
 def log : List (Bool × Int) := [(true, -3), (false, -3)]
@@ -1690,6 +1701,9 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [u₀])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 /-- The call's increment of the box: `LEAN_RC_STICKY_DROP + 1` to
 `LEAN_RC_STICKY_DROP`, a write, no skip. -/
@@ -1711,7 +1725,7 @@ theorem incStep {rd : ByteReader} (hV : Vd.WF A rd) :
   rw [hL] at hp
   refine .prim ⟨hp, ?_, rfl, ⟨globalCount_of_check (l := [(0x40, bx r₁)]) (hl := [(0x40, N)])
       (L := []) (D := []) (by decide), fun _ h => nomatch h⟩, rfl, rfl, rfl, rfl⟩
-    (fun x o hx ho h => ?_) (fun _ => Nat.zero_le _) ?_ (fun x hx => ?_) rfl rfl
+    (fun x o hx ho h => ?_) (fun _ => Nat.zero_le _) ?_ (fun x hx => ?_) rfl rfl (GState.callIdle_nil rfl)
   · funext q
     show heldOf [(0x40, N)] q = heldOf [(0x40, N - 1)] q + (if q = 0x40 then 1 else 0) - 0
     by_cases h : q = 0x40
@@ -1772,7 +1786,7 @@ theorem storeStep {rd : ByteReader} (hV : Vd.WF A rd) :
     · rw [show P.2.refs = [0x40] by decide, ite_eq_right_of_eq_false _ _ (eq_false h)]
       exact List.count_eq_zero.mpr fun hm => h (List.mem_singleton.mp hm)
   refine .alloc (adoptStep hV)
-    (fun q => ?_) ?_ (fun b hb hnm => ?_) ?_ rfl (fun x o hx hx' => ?_) (fun x o hq _ _ => ?_) rfl
+    (fun q => ?_) ?_ (fun b hb hnm => ?_) ?_ rfl (fun x o hx hx' => ?_) (fun x o hq _ _ => ?_) rfl (GState.callIdle_nil rfl)
   · rw [hcnt]; show _ ≤ heldOf [(0x40, 1)] q
     by_cases h : q = 0x40
     · subst h; decide
@@ -1895,7 +1909,7 @@ theorem dropStep {rd : ByteReader} (hV : Vd.WF A rd) :
       by_cases h : q = 0x400
       · subst h; decide
       · simp [single_ne h],
-    rfl, fun h0 => absurd (h0 0x400) (by simp), rfl, rfl⟩
+    rfl, fun h0 => absurd (h0 0x400) (by simp), rfl, rfl, GState.callIdle_nil rfl⟩
 
 def log₁ : List (Bool × Int) := [(true, r₀)]
 def log : List (Bool × Int) := [(true, r₀), (false, r₁)]
@@ -2138,6 +2152,9 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [u₀])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 theorem rcBytes₄ {rd : ByteReader} (hV : Vd.WF A rd) : BytesAt rd 0x40 (rcBytes (-4)) :=
   (hV.1.objAt (show Vd.heap 0x40 = some (box (-4)) from rfl)).rcBytes
@@ -2165,7 +2182,7 @@ theorem incStep {rd : ByteReader} (hV : Vd.WF A rd) :
   refine .prim ⟨hp, ?_, rfl, ⟨globalCount_of_check (l := [(0x80, P), (0x40, box (-4))])
       (hl := [(0x80, 1), (0x40, 3)]) (L := []) (D := []) (by decide), fun _ h => nomatch h⟩,
       rfl, rfl, rfl, rfl⟩
-    (fun x o hx ho h => ?_) (fun _ => Nat.zero_le _) ?_ (fun x hx => ?_) rfl rfl
+    (fun x o hx ho h => ?_) (fun _ => Nat.zero_le _) ?_ (fun x hx => ?_) rfl rfl (GState.callIdle_nil rfl)
   · funext q
     show heldOf [(0x80, 1), (0x40, 3)] q = heldOf [(0x80, 1), (0x40, 2)] q + (if q = 0x40 then 1 else 0) - 0
     by_cases h1 : q = 0x80
@@ -2235,7 +2252,7 @@ theorem storeStep {rd : ByteReader} (hV : Vd.WF A rd) :
     OwnStep A Q caller (fun q => P₂.2.refs.count q) (single 0x400) (u₁ rd) (u₂ rd) := by
   have hobj : ObjAt A rd 0x400 P₂ := hV.1.objAt (show Vd.heap 0x400 = some P₂ from rfl)
   refine .alloc (adoptStep hV)
-    (fun q => ?_) ?_ (fun b hb hnm => ?_) ?_ rfl (fun x o hx hx' => ?_) (fun x o hq _ _ => ?_) rfl
+    (fun q => ?_) ?_ (fun b hb hnm => ?_) ?_ rfl (fun x o hx hx' => ?_) (fun x o hq _ _ => ?_) rfl (GState.callIdle_nil rfl)
   · rw [hcnt]; show _ ≤ heldOf [(0x80, 1), (0x40, 1)] q
     by_cases h1 : q = 0x80
     · subst h1; decide
@@ -2379,7 +2396,7 @@ theorem dropStep {rd : ByteReader} (hV : Vd.WF A rd) :
       by_cases h : q = 0x400
       · subst h; decide
       · simp [single_ne h],
-    rfl, fun h0 => absurd (h0 0x400) (by simp), rfl, rfl⟩
+    rfl, fun h0 => absurd (h0 0x400) (by simp), rfl, rfl, GState.callIdle_nil rfl⟩
 
 def log₁ : List (Bool × Int) := [(true, -3)]
 def log : List (Bool × Int) := [(true, -3), (false, -4)]

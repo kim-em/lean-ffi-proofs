@@ -143,6 +143,9 @@ theorem ndisc : Discipline nQ nhf ns where
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [ns])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 theorem nlaid : ns.Laid A nhf := nwf.laid.laidOff
 
@@ -222,7 +225,7 @@ theorem nrun : ∃ (c p : Nat → Nat) (σ₃ : RunState),
     GRun (OwnStep A nQ nhf) (OtherStep A nQ nhf) c p ns σ₃ ∧ σ₃.g.V = nV₃ ∧ σ₃.g.rd = nrd₁ := by
   obtain ⟨s₁, -, hV, hrd, hm, hheld, hL, hmk₁, -, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
     OverCall.composeRun (A := A) (Q := nQ) (hf := nhf) (k := 1) (args := [box 0, box 3]) ns
-      nOverCall rfl ndisc nlaid ntoks
+      nOverCall rfl ndisc nlaid ntoks (GState.callIdle_nil rfl)
       (fun q => by
         rw [argRefs_scalars]
         simp only [ns, mmine, heldOf, List.lookup, single]
@@ -251,7 +254,8 @@ theorem nrun : ∃ (c p : Nat → Nat) (σ₃ : RunState),
   have hite : (if (rawCount mC.1.rc).isSome ∧ (-1 : Int) = mC.1.rc then [InFlight.skippedDrop 0x40]
       else []) = [] := by decide
   rw [hite, List.append_nil] at hstep
-  obtain ⟨σ₃, -, hV₃, hrd₃, -, -, hrun⟩ := hk (GRun.env hstep (.done _))
+  obtain ⟨σ₃, -, hV₃, hrd₃, -, -, -, hrun⟩ := hk (GRun.env hstep (.done _))
+    (GState.callIdle_nil (show s₁.g.marks = [] by rw [hmk₁]; rfl))
     (by
       show OverReturn false 0x40 mHdr 24 nrd nV₁ nrd₁ nV₃ nrd₁
       unfold OverReturn
@@ -413,6 +417,9 @@ theorem edisc : Discipline eQ ehf es where
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [es])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 theorem elaid : es.Laid A ehf := ewf.laid.laidOff
 
@@ -451,11 +458,11 @@ theorem eApply' (E : RuntimeEnv A) :
 protected objects). -/
 theorem eIdRuns {hf : Nat → Nat} {κ : RunState} {P : Nat → RunState → Prop} (hP : P (box 0) κ)
     (V₀ : AllocView) (rd₀ : ByteReader) : CodeRunsAt A eQ hf κ idSpec [box 0] V₀ rd₀ P := by
-  intro _ _ _ hV hrd hm htok _ g V₂ rd₂ hpost
+  intro _ _ _ hidle hV hrd hm htok _ g V₂ rd₂ hpost
   obtain ⟨obs, -, hg, rfl, rfl⟩ := hpost
   simp only [List.cons.injEq, and_true] at hg
   subst hg
-  refine ⟨_, _, κ, .done _, hV, hrd, ?_, htok, hP⟩
+  refine ⟨_, _, κ, .done _, hV, hrd, ?_, htok, hidle, hP⟩
   rw [hm]; funext q
   show argRefs [box 0] q = resultRefs (box 0) q
   simp only [argRefs, resultRefs]
@@ -538,11 +545,12 @@ example (E : RuntimeEnv A) :
         u.g.V = eV₃ ∧ u.g.rd = erd ∧ FootClean u.g.V.heap u.g.L 0x80 ∧ OwnedFootprint u.g.V.heap u.g.L 0x80 0xC0 ∧
         ValueAt A u.g.rd 0xC0 (7 : UInt64) := by
   have hw : ¬ IsScalar 0x80 → 0 < ehf 0x80 := fun _ => by decide
-  obtain ⟨h1, h2, -⟩ := ApplyAux.valueAt_kept (eApply' E) (eDom E) edisc elaid etoks eHargs hw
+  obtain ⟨h1, h2, -⟩ := ApplyAux.valueAt_kept (eApply' E) (eDom E) edisc elaid etoks
+    (GState.callIdle_nil rfl) eHargs hw
     (fun _ => e_footQ) e_boxed
   refine ⟨h1, h2, by decide, ?_⟩
   obtain ⟨c, p, u, hrun, huV, hurd, -, -⟩ := ApplyAux.nestRun 3 es (eApply' E) (eDom E) edisc elaid etoks
-    eHargs
+    (GState.callIdle_nil rfl) eHargs
   obtain ⟨-, -, -, hcl, hown⟩ := hrun.ownedKept edisc qid qnone hw (fun _ => e_footQ)
   have hC₀ : OwnedFootprint es.g.V.heap es.g.L 0x80 0xC0 :=
     .edge (OwnedFootprint.root (by decide)) (o := par) rfl (by decide) trivial
