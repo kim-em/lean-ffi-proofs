@@ -38,7 +38,7 @@ def s (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₀, [], [], [], [], [
 theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   inv := show GlobalInv V₀ (heldOf [(0x400, 1), (0x40, 2)]) [] [] from
     ⟨globalCount_of_check (l := l₀) (by decide), fun _ h => by cases h⟩
-  held_ge q := by
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     simp only [s, other, caller, held₀, heldOf, List.lookup]
     by_cases h1 : q = 0x400
     · subst h1; decide
@@ -62,6 +62,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   marked _ h := absurd h List.not_mem_nil
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
 
 theorem tokens (rd : ByteReader) : (s rd).g.TokensOK := by
   refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [s, V₀] at hb

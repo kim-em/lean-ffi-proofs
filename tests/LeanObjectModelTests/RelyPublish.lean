@@ -273,7 +273,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
       fun a h => by
         obtain rfl : a = 0x80 := List.mem_singleton.mp h
         exact ⟨8, by simp [V]⟩⟩
-  held_ge q := by
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show mine q + caller q ≤ heldOf [(0x40, 2)] q
     by_cases h : q = 0x40
     · subst h; decide
@@ -299,6 +299,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   marked _ h := absurd h List.not_mem_nil
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
 
 /-- No reader lays out the whole view: the child's header is no
 encoding (`Obj.WF` asks its `m_cs_sz` to be its size, 8). -/
@@ -388,7 +389,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   inv := show GlobalInv V (heldOf [(0x40, 2), (0x80, 1)]) [] [] from
     ⟨globalCount_of_check (l := l) (hl := [(0x40, 2), (0x80, 1)]) (D := []) (by decide),
       fun _ h => by cases h⟩
-  held_ge q := by
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show mine q + caller q ≤ heldOf [(0x40, 2), (0x80, 1)] q
     by_cases h : q = 0x40
     · subst h; decide
@@ -408,6 +409,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   marked _ h := absurd h List.not_mem_nil
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
 
 /-- Every object of the state is the box or the string. -/
 theorem mem {a : Nat} {o : Obj} (ha : LeanHeap.ofList l a = some o) :
@@ -512,7 +514,7 @@ def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], 
 
 theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   inv := RelySteps.Retain.discipline.inv
-  held_ge := RelySteps.Retain.discipline.held_ge
+  markHeld_le := RunState.markHeld_le_of_nil rfl RelySteps.Retain.discipline.held_ge
   committed := RelySteps.Retain.discipline.committed
   present := RelySteps.Retain.discipline.present
   notDeleting := RelySteps.Retain.discipline.notDeleting
@@ -527,6 +529,7 @@ theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   marked _ h := absurd h List.not_mem_nil
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
 
 theorem wf : ∃ rd, V.WF A rd := by
   obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l) (by decide) (by decide)
@@ -617,7 +620,7 @@ theorem inv : GlobalInv V (heldOf [(0x400, 1)]) [] [] :=
 
 theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   inv := inv
-  held_ge q := by
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + heldOf [(0x400, 1)] q ≤ heldOf [(0x400, 1)] q
     omega
   committed q hq h := by subst hq; exact absurd h (by decide)
@@ -634,6 +637,7 @@ theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   marked _ h := absurd h List.not_mem_nil
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
 
 theorem wf : ∃ rd, V.WF A rd := by
   obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l) (by decide) (by decide)

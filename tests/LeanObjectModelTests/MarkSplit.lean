@@ -19,7 +19,9 @@ on the heaps of the marking tests:
   `Marked`, so no other reference sees it (`GState.Sees`' root) and no
   write may publish it into a shared object (`EnvStep.write`'s premise),
   while with the record gone both would hold; no split step erases the
-  record before the child is marked;
+  record before the child is marked; the marking thread's parked
+  reference is no other thread's to drop, and the child, reserved, is
+  reached through no reference the other threads use;
 - a caught failure: the iteration that makes the first growth request
   fails, the record is kept, failed, its objects reserved, the child
   reserved and not marked, no split step changes it, and the run
@@ -34,6 +36,21 @@ private abbrev A : AddrProfile := .aarch64_va48
 
 /-- No object of the call: the split marking is the other threads'. -/
 private abbrev Q : Nat → Prop := fun _ => False
+
+/-- Owning reach stays within a set holding the roots and closed under
+owning edges. -/
+theorem reach_sub {H : LeanHeap} {L : List InFlight} {P roots S : Nat → Prop}
+    (hr : ∀ r, roots r → S r)
+    (he : ∀ y o x, S y → H y = some o → L.count (.stale y x) < o.2.refs.count x → S x) {x : Nat}
+    (h : OwnedReach H L P roots x) : S x := by
+  induction h with
+  | root h => exact hr _ h
+  | edge _ ho hlt _ ih => exact he _ _ _ ih ho hlt
+
+/-- Nothing is reached from no root. -/
+theorem not_reach {H : LeanHeap} {L : List InFlight} {P roots : Nat → Prop} (hr : ∀ r, ¬ roots r)
+    {x : Nat} : ¬ OwnedReach H L P roots x :=
+  fun h => reach_sub (S := fun _ => False) (fun r h => hr r h) (fun _ _ _ h _ _ => h) h
 
 /-- Records other than the `0`-th of one-record lists agree. -/
 theorem one_other {r r' : Marking} : ∀ j, j ≠ 0 → [r'][j]? = [r][j]?
@@ -50,7 +67,7 @@ def hs : Nat → Nat := heldOf [(0x100, 0x60000000)]
 def os : Obj := (⟨cs, 8, 0, 0⟩, .ctor [] [])
 
 /-- The record `MarkSplit.start` appends for the lone object. -/
-def rs0 : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false⟩
+def rs0 : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, hs⟩
 
 /-- The walk after its one iteration. -/
 def ts1 : MarkWalk := os.2.markPushList.foldl MarkWalk.push
@@ -94,9 +111,17 @@ theorem sticky : ∃ rd rd', MarkSplit A Q (ss0 rd) (ss1 rd) ∧ MarkSplit A Q (
   have hV' : Vs1.WF A rd' := hV.markWrites (by simp [LeanHeap.Live, os_at])
     (fun c hc o ho => by
       simp only [List.mem_singleton] at hc; subst hc; rw [os_at] at ho; cases ho; unfold RcRange; decide) hw
+  -- the thread parks its one reference: nothing reaches the object through another
+  have hpriv : ∀ x, ¬ (ss1 rd).UnparkedReach x := fun x => not_reach fun r hr => by
+    rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
+    · simp [GState.markHeld, ss1, ss0, rs0] at h
+    · have h1 := mem_of_lookup (l := lr cs) ho
+      simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+      obtain ⟨-, rfl⟩ := h1; exact absurd h0 (by decide)
   have h01 : MarkSplit A Q (ss0 rd) (ss1 rd) :=
-    .start os_at (by decide) (show 0 < hs 0x100 by decide) (markSetR (by decide)) preS
-      (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x⟩)
+    .start (parked := hs) os_at (by decide) (show 0 < hs 0x100 by decide) (markSetR (by decide)) preS
+      (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x, hpriv x,
+        not_reach fun _ h => List.not_mem_nil h⟩)
       rfl rfl rfl rfl rfl rfl rfl rfl rfl
   have hst : MarkStep isUnshared markMtRc (rs0.walk (ss1 rd).V.heap) ts1 :=
     .mark (x := 0x100) (rest := []) (o := os) rfl (by decide) os_at (by decide)
@@ -117,7 +142,7 @@ theorem sticky : ∃ rd rd', MarkSplit A Q (ss0 rd) (ss1 rd) ∧ MarkSplit A Q (
         have ho : Vs1.heap 0x100 = some (⟨markMtRc cs, 8, 0, 0⟩, .ctor [] []) := by decide
         exact ⟨_, ho, hV'.1.objAt ho, fun _ => rfl, fun b hb => by
           simp [ObjBody.refs, ObjBody.fields] at hb⟩)
-      rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl fun x h => absurd h (GState.not_reserved_nil rfl x)
   have hret := MarkSplit.realize_ret (i := 0) (r' := rs1) hV.1 rfl ⟨rfl, rfl, rfl, rfl, rfl⟩
     (.step h12 rfl one_other (.refl _)) rfl rfl rfl
   exact ⟨rd, rd', h01, h12, h23,
@@ -142,7 +167,10 @@ theorem keeps_record {s : GState} {r : Marking} (hm : s.marks = [r]) (he : r.tod
 
 def op : Obj := (⟨1, 24, 2, 0⟩, .ctor [0x200, 0x300] [])
 
-def rp0 : Marking := ⟨0x100, [0x100, 0x200], [0x100], markWorklistInline, [], [], false⟩
+/-- The marking thread's references: the one to `R` (the other thread holds `S`). -/
+def hp : Nat → Nat := heldOf [(0x100, 1)]
+
+def rp0 : Marking := ⟨0x100, [0x100, 0x200], [0x100], markWorklistInline, [], [], false, hp⟩
 
 /-- The walk after the iteration that marks the parent `R`: `C` and `S`
 pushed, `C`'s count not yet written. -/
@@ -185,9 +213,33 @@ theorem pause : ∃ rd rd', MarkSplit A Q (sp0 rd) (sp1 rd) ∧ MarkSplit A Q (s
   obtain ⟨rd, hV⟩ := wf
   obtain ⟨rd', hw⟩ := markWrites_exists V rd markMtRc (M := [0x100]) (by decide)
   have hS : Support V.heap [0x100, 0x200, 0x300] := ⟨by decide, fun a ha => lookup_isSome_mem (l := l) ha⟩
+  -- parked, `R` and `C` are reached through no reference in use: the other
+  -- thread's `S` has no slot
+  have hroots : ∀ r, ((sp1 rd).markHeld r < (sp1 rd).held r ∨
+      (∃ o, (sp1 rd).V.heap r = some o ∧ o.1.rc = 0) ∧ r ∉ (sp1 rd).D) → r = 0x300 := by
+    intro r hr
+    rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
+    · simp only [GState.markHeld, sp1, sp0, rp0, List.map_cons, List.map_nil, List.sum_cons,
+        List.sum_nil, Nat.add_zero, hp, heldOf, hl, List.lookup] at h
+      by_cases e1 : r = 0x100
+      · subst e1; simp at h
+      by_cases e3 : r = 0x300
+      · exact e3
+      simp [beq_false_of_ne e1, beq_false_of_ne e3] at h
+    · have h1 := mem_of_heap ho
+      simp only [l, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+      rcases h1 with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact absurd h0 (by decide)
+  have hpriv : ∀ x ∈ [0x100, 0x200], ¬ (sp1 rd).UnparkedReach x := fun x hx h => by
+    have := reach_sub (S := (· = 0x300)) hroots (fun y o z hy ho hlt => by
+      subst hy
+      change V.heap 0x300 = some o at ho
+      rw [show V.heap 0x300 = some (⟨-2, 8, 0, 0⟩, .ctor [] []) from rfl] at ho
+      cases ho; simp [ObjBody.refs, ObjBody.fields] at hlt) h
+    subst this; simp at hx
   have h01 : MarkSplit A Q (sp0 rd) (sp1 rd) :=
-    .start op_at (by decide) (show 0 < heldOf hl 0x100 by decide) markSetMt pre
-      (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x⟩)
+    .start (parked := hp) op_at (by decide) (show 0 < hp 0x100 by decide) markSetMt pre
+      (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x, hpriv x hx,
+        not_reach fun _ h => List.not_mem_nil h⟩)
       rfl rfl rfl rfl rfl rfl rfl rfl rfl
   have hst : MarkStep isUnshared markMtRc (rp0.walk (sp1 rd).V.heap) tp1 :=
     .mark (x := 0x100) (rest := []) (o := op) rfl (by decide) op_at (by decide)
@@ -213,6 +265,54 @@ theorem pause : ∃ rd rd', MarkSplit A Q (sp0 rd) (sp1 rd) ∧ MarkSplit A Q (s
     rcases hn with h | h
     · cases h
     · exact h hmk
+
+/-- The paused state as a call's: the call holds nothing. -/
+def rsp (rd' : ByteReader) : RunState := ⟨sp2 rd', fun _ => 0, fun _ => False, fun _ => False⟩
+
+/-- **The parked reference is no other thread's to drop**: a step of
+another thread consuming the marking thread's reference to `R` is no
+`OtherStep` (`notCall`, the parked references beside the threads'). -/
+theorem parked_drop_rejected (rd' : ByteReader) {p : Nat → Nat} {s' : RunState} :
+    ¬ OtherStep A Q (fun _ => 0) (single 0x100) p (rsp rd') s' := by
+  intro h
+  have h1 := h.notCall 0x100
+  have h2 := Nat.le_max_left ((rsp rd').g.markHeld 0x100) (s'.g.markHeld 0x100)
+  have e : (rsp rd').g.markHeld 0x100 = 1 := by
+    simp [rsp, sp2, rp1, rp0, GState.markHeld, hp, heldOf, List.lookup]
+  have e' : (rsp rd').g.held 0x100 = 1 := by simp [rsp, sp2, heldOf, hl, List.lookup]
+  rw [single_self] at h1
+  omega
+
+/-- **The paused child is private**: `C`, reserved and not yet marked, is
+reached through no reference the other threads use (`OtherAccessible`),
+so no other thread's step changes it, acquires it or stores it
+(`OtherStep.access`, `OtherStep.stores`). -/
+theorem paused_private (rd' : ByteReader) : ¬ OtherAccessible (fun _ => 0) (rsp rd') 0x200 := by
+  intro h
+  have := reach_sub (S := (· = 0x300)) (fun r hr => by
+    rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
+    · simp only [rsp, GState.markHeld, sp2, rp1, rp0, List.map_cons, List.map_nil, List.sum_cons,
+        List.sum_nil, Nat.add_zero, Nat.zero_add, hp, heldOf, hl, List.lookup] at h
+      by_cases e1 : r = 0x100
+      · subst e1; simp at h
+      by_cases e3 : r = 0x300
+      · exact e3
+      simp [beq_false_of_ne e1, beq_false_of_ne e3] at h
+    · change Vp1.heap r = some o at ho
+      simp only [Vp1, LeanHeap.markRc] at ho
+      split at ho
+      · next hr =>
+        simp only [List.mem_singleton] at hr; subst hr
+        rw [op_at] at ho; cases ho; exact absurd h0 (by decide)
+      · have h1 := mem_of_heap ho
+        simp only [l, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+        rcases h1 with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact absurd h0 (by decide))
+    (fun y o z hy ho hlt => by
+      subst hy
+      change Vp1.heap 0x300 = some o at ho
+      rw [show Vp1.heap 0x300 = some (⟨-2, 8, 0, 0⟩, .ctor [] []) from rfl] at ho
+      cases ho; simp [ObjBody.refs, ObjBody.fields] at hlt) h
+  cases this
 
 /-! ## A caught failure -/
 
@@ -242,7 +342,9 @@ def ow : Obj := (⟨1, 0, 0, Layout.tagArray⟩, .array 17 (List.replicate 17 0x
 
 def Mw : List Nat := markClosure isUnshared W.heap 3 (markStart isUnshared W.heap 0x100)
 
-def rw0 : Marking := ⟨0x100, Mw, [0x100], markWorklistInline, [], [], false⟩
+def hw : Nat → Nat := heldOf [(0x100, 1)]
+
+def rw0 : Marking := ⟨0x100, Mw, [0x100], markWorklistInline, [], [], false, hw⟩
 
 /-- The walk after the iteration that marks the array: its 17th push
 makes the first growth request. -/
@@ -252,8 +354,6 @@ def tw1 : MarkWalk := ow.2.markPushList.foldl MarkWalk.push
 /-- The record `MarkSplit.fail` leaves: failed, its worklist dropped. -/
 def rw1 : Marking :=
   { rw0 with todo := [], cap := tw1.cap, reqs := tw1.reqs, done := tw1.done, failed := true }
-
-def hw : Nat → Nat := heldOf [(0x100, 1)]
 
 def sw0 (rd : ByteReader) : GState := ⟨W, rd, hw, [], [], [], [], [], []⟩
 
@@ -280,9 +380,17 @@ theorem caught : ∃ rd rd', MarkSplit A Q (sw0 rd) (sw1 rd) ∧ MarkSplit A Q (
   obtain ⟨rd, hV⟩ := wfW
   obtain ⟨rd', hwr⟩ := markWrites_exists W rd markMtRc (M := [0x100]) (by decide)
   have hS : Support W.heap [0x100, 0x400] := ⟨by decide, fun a ha => lookup_isSome_mem (l := lw) ha⟩
+  -- the thread parks its one reference: nothing reaches the array or its child through another
+  have hpriv : ∀ x, ¬ (sw1 rd).UnparkedReach x := fun x => not_reach fun r hr => by
+    rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
+    · simp [GState.markHeld, sw1, sw0, rw0] at h
+    · have h1 := mem_of_lookup (l := lw) ho
+      simp only [lw, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+      rcases h1 with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact absurd h0 (by decide)
   have h01 : MarkSplit A Q (sw0 rd) (sw1 rd) :=
-    .start ow_at (by decide) (show 0 < hw 0x100 by decide) markSetW preW
-      (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x⟩)
+    .start (parked := hw) ow_at (by decide) (show 0 < hw 0x100 by decide) markSetW preW
+      (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x, hpriv x,
+        not_reach fun _ h => List.not_mem_nil h⟩)
       rfl rfl rfl rfl rfl rfl rfl rfl rfl
   have hst : MarkStep isUnshared markMtRc (rw0.walk (sw1 rd).V.heap) tw1 :=
     .mark (x := 0x100) (rest := []) (o := ow) rfl (by decide) ow_at (by decide)
