@@ -558,22 +558,12 @@ variable {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {G : Nat 
 (`RunState.At`), from the discipline there: `Discipline.callReads_at`
 with no skip, the run state its own anchor, so a run restarted after
 another thread's step takes its premise from the state that step left
-(`OtherStep.discipline`), under the same interim premises stated there. -/
+(`OtherStep.discipline`), with no premise but the globals' roots. -/
 theorem Discipline.callReads_of_at {σ : RunState} {s : CallState} (hd : Discipline Q hf σ)
     (ha : σ.At s)
-    (hroots : ∀ g, G g → 0 < s.held g + hf g ∨ (∃ o, σ.g.V.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ σ.g.D)
-    (hneg : ∀ y o, σ.g.V.heap y = some o → (rcKind o.1.rc).logical.isSome →
-      (s.Reads G y ∨ ∃ a n l, PendingOp.acquire a n l ∈ σ.g.pend ∧ s.Reads G a ∧
-        (∃ oa, σ.g.V.heap a = some oa ∧ (rcKind oa.1.rc).logical.isSome) ∧ y ∈ l.nodes) →
-      σ.g.L.count (.skippedInc y) = 0 ∧ resetDown σ.g.L y = 0)
-    (hzero : ∀ c o, InFlight.reset c 0 ∈ σ.g.L → s.Reads G c → σ.g.V.heap c = some o →
-      (rcKind o.1.rc).logical.isSome →
-      Kept (fun q => σ.g.held q - σ.mine q) σ.g.L σ.g.D σ.g.V.heap c)
-    (hedge : ∀ r c o, InFlight.edgeInc r c ∈ σ.g.L → s.Reads G c → σ.g.V.heap c = some o →
-      (rcKind o.1.rc).logical.isSome →
-      Kept (fun q => σ.g.held q - σ.mine q) σ.g.L σ.g.D σ.g.V.heap c) :
+    (hroots : ∀ g, G g → 0 < s.held g + hf g ∨ (∃ o, σ.g.V.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ σ.g.D) :
     CallReads G (fun q => σ.g.held q - σ.mine q) σ.g.L σ.g.D s :=
-  hd.callReads_at (K := []) (List.append_nil _).symm ha.view.symm ha.mine.symm hroots hneg hzero hedge
+  hd.callReads_at (K := []) (List.append_nil _).symm ha.view.symm ha.mine.symm hroots
 
 /-- **The lift's conditions at a run state at the call's state**
 (trusted, docs/TRUST.md), `LiftEntry`'s at any state of the call's,

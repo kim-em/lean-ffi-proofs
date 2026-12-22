@@ -801,6 +801,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (t₀ rd) where
     · rw [heldOf_ne h, heldOf_ne h]; omega
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1061,6 +1062,7 @@ theorem discipline₀ : Discipline Q caller (st c₀ (K - 1) (fun _ => 0) []) wh
     · rw [heldOf_ne h, heldOf_ne h]; omega
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1288,6 +1290,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
     · simp only [caller, heldOf1 h]; omega
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1748,6 +1751,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
     · rw [heldOf_ne h, heldOf_ne h]; omega
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -2206,6 +2210,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
       exact Nat.le_refl _
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h

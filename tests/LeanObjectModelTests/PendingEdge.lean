@@ -325,6 +325,7 @@ theorem discipline {s : RunState} (hs : St s) (hinv : s.g.Inv) : Discipline Q hf
       subst hy
       exact ⟨by rw [hs.D]; exact List.not_mem_nil, _, _, _, hs.shape.at500⟩⟩
   pendPublic := GState.pendPublic_of_marks hs.marks
+  ledgerWF := GState.ledgerWF_of_clean (by rw [hs.L]; rfl)
   present a ha := by
     rcases ha with rfl | rfl
     · rw [hs.shape.at40]; rfl
@@ -415,34 +416,37 @@ example : Kept (fun q => s₀.g.held q - s₀.mine q) s₀.g.L s₀.g.D s₀.g.V
   .edge (y := 0x500) (oy := SA) (.root (by simp [s₀, g₀]) (by decide)) shape₀.at500 (by decide)
     (by simp [s₀, g₀]) (by decide)
 
-/-- **The bridge admits the attributed increment** (`hedge` discharged by
-the box's balance). -/
+/-- **The bridge admits the attributed increment** (`Discipline.callReads`,
+premise-free but for the globals' roots: the attributed increment's target
+is kept by the writer's lender record, `Discipline.hedge_kept`, and no
+object is undercounted, `Discipline.ledgerWF`). -/
 example : CallReads (· = 0x40) (fun q => s₀.g.held q - s₀.mine q) s₀.g.L s₀.g.D
     (CallState.entry [] s₀.g.V s₀.g.rd) :=
   discipline₀.callReads (G := (· = 0x40)) (xs := []) (funext fun q => by simp [s₀, argRefs])
     (fun g hg => .inl (by subst hg; decide))
-    (fun _ _ _ _ _ => ⟨by simp [s₀, g₀, L₀], resetDown_eq_zero fun _ h => by simp [s₀, g₀, L₀] at h⟩)
-    (fun _ _ h _ _ _ => by simp [s₀, g₀, L₀] at h)
-    (fun r c o h _ _ _ => by
-      simp only [s₀, g₀, L₀, List.mem_singleton, InFlight.edgeInc.injEq] at h
-      obtain ⟨-, rfl⟩ := h
-      exact .root (by simp [s₀, g₀]) (by decide))
 
-/-- **`hedge` from the writer's lender record** (`Discipline.hedge_of_writers`,
-composed with `Discipline.callReads`): the attributed increment's target
-is kept by the copy source `SA`'s owning edge (`EdgeWriter.WF.lend`),
-given only that neither the box nor the writer's node `SA` has a
-negative correction; nothing about the increment itself is asked. -/
-example : CallReads (· = 0x40) (fun q => s₀.g.held q - s₀.mine q) s₀.g.L s₀.g.D
-    (CallState.entry [] s₀.g.V s₀.g.rd) :=
+/-- **`hedge` from the writer's lender record** (`Discipline.hedge_of_writers`):
+the attributed increment's target is kept by the copy source `SA`'s owning
+edge (`EdgeWriter.WF.lend`), given only that neither the box nor the writer's
+node `SA` has a negative correction; nothing about the increment itself is
+asked. `Discipline.hedge_kept` derives that from `Discipline.ledgerWF`. -/
+example : ∀ r c o, InFlight.edgeInc r c ∈ s₀.g.L →
+    (CallState.entry [] s₀.g.V s₀.g.rd).Reads (· = 0x40) c → s₀.g.V.heap c = some o →
+    (rcKind o.1.rc).logical.isSome →
+    Kept (fun q => s₀.g.held q - s₀.mine q) s₀.g.L s₀.g.D s₀.g.V.heap c :=
   have hm : s₀.mine = argRefs [] := funext fun q => by simp [s₀, argRefs]
   have hroots : ∀ g, g = 0x40 → 0 < hf g ∨ (∃ o, s₀.g.V.heap g = some o ∧ o.1.rc = 0) ∧
       g ∉ s₀.g.D := fun g hg => .inl (by subst hg; decide)
-  discipline₀.callReads (G := (· = 0x40)) (xs := []) hm hroots
-    (fun _ _ _ _ _ => ⟨by simp [s₀, g₀, L₀], resetDown_eq_zero fun _ h => by simp [s₀, g₀, L₀] at h⟩)
-    (fun _ _ h _ _ _ => by simp [s₀, g₀, L₀] at h)
-    (discipline₀.hedge_of_writers (K := []) (List.append_nil _).symm rfl hm.symm hroots
-      fun _ _ _ _ _ => ⟨by simp [s₀, g₀, L₀], resetDown_eq_zero fun _ h => by simp [s₀, g₀, L₀] at h⟩)
+  discipline₀.hedge_of_writers (K := []) (List.append_nil _).symm rfl hm.symm hroots
+    fun _ _ _ _ _ => ⟨by simp [s₀, g₀, L₀], resetDown_eq_zero fun _ h => by simp [s₀, g₀, L₀] at h⟩
+
+/-- The same, premise-free (`Discipline.hedge_kept`). -/
+example : ∀ r c o, InFlight.edgeInc r c ∈ s₀.g.L →
+    (CallState.entry [] s₀.g.V s₀.g.rd).Reads (· = 0x40) c → s₀.g.V.heap c = some o →
+    (rcKind o.1.rc).logical.isSome →
+    Kept (fun q => s₀.g.held q - s₀.mine q) s₀.g.L s₀.g.D s₀.g.V.heap c :=
+  discipline₀.hedge_kept (K := []) (List.append_nil _).symm rfl
+    (funext fun q => by simp [s₀, CallState.entry, argRefs]) fun g hg => .inl (by subst hg; decide)
 
 /-- The same state with the increment left unattributed. -/
 def sU : RunState := ⟨{ g₀ with L := [.incPending 0x40] }, fun _ => 0, fun _ => False, fun _ => False⟩
@@ -573,12 +577,6 @@ example : CallReads (· = 0x40) (fun q => s₁.g.held q - s₁.mine q) s₁.g.L 
   have hd₁ : Discipline Q hf (s₁.lift [] (CallState.entry [] s₁.g.V s₁.g.rd)) := by
     rw [e]; exact (step₁.discipline (Ψ := []) discipline₀).2.1
   exact Discipline.callReads_lift (G := (· = 0x40)) hd₁ (fun g hg => .inl (by subst hg; decide))
-    (fun _ _ _ _ _ => ⟨by simp [s₁, g₀, L₀], resetDown_eq_zero fun _ h => by simp [s₁, g₀, L₀] at h⟩)
-    (fun _ _ h _ _ _ => by simp [s₁, g₀, L₀] at h)
-    (fun r c o h _ _ _ => by
-      simp only [s₁, g₀, L₀, List.mem_singleton, InFlight.edgeInc.injEq] at h
-      obtain ⟨-, rfl⟩ := h
-      exact .root (by simp [s₁, g₀]) (by decide))
 
 /-- The ref's store, `lean_box(0)` replaced by `lean_box(1)`: a scalar
 exchanged, no reference moving. -/

@@ -207,10 +207,7 @@ in an empty heap: its ledger premise from the discipline there
 theorem liftAt_none {σ : RunState} {s : CallState} (hd : Discipline (fun _ => False) (fun _ => 0) σ)
     (ha : σ.At s) (h0 : ∀ q, s.held q = 0) (hH : ∀ a, s.view.heap a = none) :
     LiftAt (fun _ => False) (fun _ => 0) (fun _ => False) σ s :=
-  ⟨hd.callReads_of_at ha (fun _ h => h.elim)
-      (fun _ _ _ _ h => absurd h (by
-        rintro (h | ⟨_, _, _, _, h, _⟩) <;> exact reads_none h0 h))
-      (fun _ _ _ h => absurd h (reads_none h0)) (fun _ _ _ _ h => absurd h (reads_none h0)),
+  ⟨hd.callReads_of_at ha (fun _ h => h.elim),
     fun c _ o ho _ => (by rw [hH] at ho; cases ho), fun _ h => h.elim, fun _ _ h => h.elim,
     fun c o ho => (by rw [hH] at ho; cases ho)⟩
 

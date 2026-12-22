@@ -363,7 +363,8 @@ theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} 
     callMark := fun r hr hb => by rw [hidle r hr] at hb; cases hb
     callOne := hidle.callOne
     pendWF := hd.pendWF
-    pendPublic := hd.pendPublic }
+    pendPublic := hd.pendPublic
+    ledgerWF := hd.ledgerWF }
 
 /-- **A callee's run nested in its caller's.** From a state `σ` of the
 caller's discipline, a call passing the references `a` (at most the
@@ -1274,8 +1275,7 @@ theorem OverCall.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunStat
   obtain ⟨c₃, L₃, raw₃, resv₃, mt₃, hc₃, hraw₃, hL₃, hL₃', hrun₃⟩ :=
     OverReturn.ownRun (Ψ := Ψ) (Q := Q₀) (hf := hf) (env := fun _ _ _ _ => False) (s₁.resume a t) hret hl₂ ht₂ hti
       (fun h0 h1 => .inr (hmt h0 h1))
-      (fun h0 h1 => ⟨hmf h0 h1, hd₂.dropPreGlobal hl₂ (hmf h0 h1)
-        (fun x hx c hc ht => .inl ((hdom h0 h1).1 x hx c hc ht)) (hdom h0 h1).2.1,
+      (fun h0 h1 => ⟨hmf h0 h1, hd₂.dropPreGlobal hl₂ (hmf h0 h1) (hdom h0 h1).2.1,
         fun x ox hq hx hpos => by
           have hdec : DecRef f t.g.V t.g.rd (.ok (V₃, rd₃)) := by
             simpa [OverReturn, h0, h1] using hret

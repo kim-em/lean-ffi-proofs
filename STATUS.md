@@ -2752,44 +2752,46 @@ and its exit are on main.
       call's entry (`Discipline.callReads`: what the call reads is
       visible, so no entry discounts its edges; a credit or a parked
       lender funds a root; a lender's chain of owning edges keeps its
-      target, `Kept.edge`), under three interim premises: no skipped
-      acquisition or undercounting reset of a tracked object the call
-      reads or the chain of a tracked read object's lender passes through
-      (`hneg`), which the
-      discipline's `skipped` and `undercount` give for `Q` alone (D2e:
-      extend them to every object); every tracked object the call reads
-      with a zero reset kept by other means (`hzero`: `undercount` is
-      about negative resets only, and the markings record none,
-      `markResetLedger`, so a clause excluding them is to come with
-      D2e); and every attributed increment's tracked target the call
-      reads kept (`hedge`), which the writers' lender records give
-      (`Discipline.hedge_of_writers`: the target's writer's lender, its
-      destination or its copy's source, has an owning edge to it and is
-      parked by the writer, so a funded root; tested composed with
-      `Discipline.callReads`, `PendingEdge.lean`), given `hneg` of the
-      writers' copy sources too (a destination has no negative
-      correction, `EdgeWriter.WF.noNeg`). The same holds at every
-      lifted state of a call (`Discipline.callReads_lift`: the lift's
-      ledger the anchor's followed by the run's skips, the premise
-      concluded on the anchor's ledger, its globals rooted, `hroots`,
-      and under the same interim premises there). It is not preserved
-      by the other threads' steps but applied again after one, once the
-      state reached is re-anchored as a lift (`RunState.eq_lift`) and
-      the lemma's premises are established there: the discipline the
-      step keeps (`OtherStep.discipline`), and the interim premises
-      again (`hedge` through `Discipline.hedge_of_writers`, the writers'
-      records kept by the step, `PendStep.pendingEdges`,
-      `PendingEdgesWF.frame`); tested after another thread's update
-      (`PendingEdge.lean`), at a lift whose call holds what its
-      anchor's did not and at one with a nonempty suffix, the premise
-      on the anchor's ledger alone (`RelySteps.lean`). D2e, next:
-      derive `hneg` for every object from a Q-independent discipline
-      clause (an undercounted object has no logical count,
-      `Undercounts`) and `hzero` from a nonzero-reset clause, then add a
-      premise-free corollary (`hedge` from `Discipline.hedge_of_writers`
-      with that `hneg`), and drop the interim premises from
-      `callReads`, `callReads_at` and `callReads_lift` in place where
-      they are so derived (dropping a premise strengthens them).
+      target, `Kept.edge`), with no premise but the globals' roots
+      (`hroots`): no tracked object is undercounted and no `reset` has
+      weight 0 (`Discipline.ledgerWF`, at every object, whatever `Q`:
+      `Discipline.noUndercount_of_tracked`, `Discipline.no_zero_reset`),
+      and every attributed increment's tracked target the call reads is
+      kept (`Discipline.hedge_kept`, from `Discipline.hedge_of_writers`:
+      the target's writer's lender, its destination or its copy's
+      source, has an owning edge to it and is parked by the writer, so a
+      funded root; a destination has no negative correction,
+      `EdgeWriter.WF.noNeg`, a copy's source none by `ledgerWF`; tested
+      composed with `Discipline.callReads`, `PendingEdge.lean`). The
+      interim premises `hneg`, `hzero` and `hedge` of `callReads`,
+      `callReads_at` and `callReads_lift` are so derived and were
+      dropped in place (D2e). The same holds at every lifted state of a
+      call (`Discipline.callReads_lift`: the lift's ledger the anchor's
+      followed by the run's skips, the premise concluded on the
+      anchor's ledger, its globals rooted, `hroots`). It is not
+      preserved by the other threads' steps (its base is the anchor's)
+      but applied again after one, once the state reached is
+      re-anchored as a lift (`RunState.eq_lift`) and `hroots` holds
+      there, from the discipline the step keeps (`OtherStep.discipline`,
+      `ledgerWF` included: `EnvStep.ledgerWF`); tested after another
+      thread's update (`PendingEdge.lean`), at a lift whose call holds
+      what its anchor's did not and at one with a nonempty suffix, the
+      premise on the anchor's ledger alone (`RelySteps.lean`).
+      `ledgerWF` is kept by every step (`EnvStep.ledgerWF`,
+      `OwnStepM.ledgerWF`): a skip is recorded only at an untracked
+      count, a marking's corrections are nonzero and of objects it
+      leaves at `LEAN_RC_STICKY`, no step makes an untracked count
+      tracked (`EnvStep.keepsUntracked`), and an address without an
+      object carries no such entry (`GlobalCount.target_live`), so an
+      adoption there starts clean. A persistent object may be
+      undercounted (a quiescent `lean_mark_persistent` rewrites a frozen
+      count with a skipped increment to 0), so `Discipline.protect`
+      keeps its two correction premises (the merged `skipped` and
+      `undercount` ask a frozen count of a protected object), and
+      `Discipline.protect_nonzero` derives them for an object at a
+      nonzero count. Tested: states of the invariant that `ledgerWF`
+      rejects with nothing protected, a tracked count with a negative
+      reset or a skipped increment, and a zero reset (`RelySteps.lean`).
       A code's run among other threads' steps,
       re-anchoring at each state they reach (a lift up to the ledger's
       counts, other threads appending entries and prepending `stale`
@@ -2799,19 +2801,21 @@ and its exit are on main.
       a reference parked for it, or a chain of owning edges to it from
       an object a reference is parked to or from a persistent one; one
       lender for a batch, `lean_inc_ref_n`'s), and its commitment asks
-      of every object. So, given that no object a drop of the call's can
-      exhaust has a skipped acquisition or an undercounting reset (its
-      `hneg`), every entry without a source about such an object is a
-      zero reset (`Discipline.noSrcless_of_exhausts`): not a pending
+      of every object. So, no object a drop of the call's can exhaust
+      being undercounted (`Discipline.noUndercount_of_exhausts`: it is
+      tracked, `DropExhausts.tracked`, and `ledgerWF`), every entry
+      without a source about such an object is a zero reset
+      (`Discipline.noSrcless_of_exhausts`), so none
+      (`Discipline.src_of_exhausts`): not a pending
       increment, nor an increment pending on an edge (`edgeInc`: its
       writer's record names a lender, an owning edge to the word from
       the destination or the copy's source, both parked,
       `EdgeWriter.WF.lend`), nor a pending drop or positive correction.
-      `Discipline.dropPreGlobal`'s `hL` asks that every entry about such
-      an object without a source and of a weight not positive be a
-      pending or an attributed increment (from which `hneg` follows), so
-      what its callers still prove is that none is a skipped acquisition
-      or a reset not raising the count. Another thread's acquisition
+      `Discipline.dropPreGlobal` asks nothing of the ledger (its `hL`
+      dropped, D2e), nor do `CallStep.liftDropOp` and
+      `DecodeDecimalLit.ownRun` (their `hL` dropped); the drop domains
+      `DropDom` and `LiftStepOK` still carry the ledger clause, now
+      derivable (item DROPDOM below). Another thread's acquisition
       within the run is two steps of its own, the check and the add
       (`PendStep.begin`, `PendStep.commit`, `EnvStep.pending`), so other
       steps interleave between them; the add asks the headroom bound at
@@ -3120,6 +3124,23 @@ and its exit are on main.
   x86-64, `aarch64_va48` on AArch64. Open (step 2 of
   `docs/design/address-profile.md`): `AllocView.retire`'s ownership
   premise.
+
+- DROPDOM (from D2e): the drop domains' ledger clause is now derivable
+  from the discipline (`Discipline.src_of_exhausts`), but is still
+  carried in the definitions `DropDom` (its first conjunct, through
+  `DecEachDom`) and `LiftStepOK` (its drop case's first component),
+  and in `ReleaseClosure.ownRun`'s `hsh` (the ledger half of its
+  exhaustible case) and `OverCall.nestRun`'s `hret` domain. Remove the
+  clause from those definitions and premises, and adjust their
+  producers.
+- PROTECT0 (from D2e): `Discipline.protect` keeps its two correction
+  premises because the merged `skipped` and `undercount` ask a frozen
+  count of a protected object, which a persistent object rewritten by
+  `lean_mark_persistent` after a skipped increment does not have
+  (`ledgerWF` admits it). Either restate those two fields as
+  `ledgerWF`'s untracked form (a trusted-definition change, coordinator
+  option (b)), or keep `Discipline.protect_nonzero` as the form for
+  nonzero counts. Decision needed.
 
 ## Waiting on
 

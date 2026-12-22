@@ -303,6 +303,7 @@ theorem mdisc : Discipline mQ mhf ms where
       simp [e']
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -751,6 +752,7 @@ theorem qdisc : Discipline mQ mhf qs where
     omega
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -891,6 +893,7 @@ theorem pdisc : Discipline mQ mhf ps where
       simp [e']
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1018,6 +1021,7 @@ theorem rdisc_of {mine hf : Nat} (h : mine + hf ≤ 3) (hf1 : 0 < hf) :
     · simp only [heldOf_one _ e, rheld]; simp
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1356,6 +1360,7 @@ theorem kdisc : Discipline kQ khf ks where
   committed := kcom
   pendWF := kpendWF
   pendPublic := GState.pendPublic_of_marks
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := absurd h (by simp [ks])
@@ -1398,8 +1403,6 @@ edge to it (the slot lender's chain), which keeps it (`Kept.edge`). -/
 example : Kept (fun q => ks.g.held q - ks.mine q) ks.g.L ks.g.D ks.g.V.heap 0x300 ∧
     keptBalance (fun q => ks.g.held q - ks.mine q) ks.g.L 0x300 = 0 := by
   have hR := kdisc.callReads (G := fun _ => False) ks_mine (fun _ h => h.elim)
-    (fun _ _ _ _ _ => ⟨by simp [ks], resetDown_eq_zero fun _ h => by simp [ks] at h⟩)
-    (fun _ _ h _ _ _ => by simp [ks] at h) (fun _ _ _ h => by simp [ks] at h)
   refine ⟨(hR.target (.incPending 0x300) (by simp [ks]) 0x300 (.root (.inl (by decide))) rfl B kB
     (by decide)).resolve_left (by simp [InFlight.src]), by decide⟩
 
@@ -1899,6 +1902,7 @@ theorem xdisc : Discipline xQ xhf xs where
   committed := RunState.committed_of_nil rfl fun q => xsum q
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -2071,6 +2075,7 @@ theorem ydisc : Discipline xQ xhf ys where
   committed := RunState.committed_of_nil rfl ysum
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h

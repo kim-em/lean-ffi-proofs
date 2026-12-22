@@ -110,6 +110,7 @@ theorem disc : Discipline Q caller σ where
     show 0 + caller q ≤ held q; have := caller_le q; omega
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
