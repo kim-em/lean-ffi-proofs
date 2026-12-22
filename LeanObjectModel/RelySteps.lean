@@ -9894,7 +9894,8 @@ theorem MarkSplit.Writes.agree {Q : Nat → Prop} {X : Nat → Prop} {s s' : GSt
       h | h <;> omega
 
 /-- **A split marking's step on another thread's record keeps the bytes of the
-call's own reservation**, in a laid-out heap (`MarkSplit.callFree`,
+call's own reservation**, the reservations disjoint (`hdisj`) and the heap laid out
+(`MarkSplit.callFree`,
 `MarkSplit.Writes.agree`). -/
 theorem MarkSplit.callBytes {Q : Nat → Prop} {X : Nat → Prop} {s s' : GState}
     (h : MarkSplit A Q s s') (hcm : s'.marks.filter (·.byCall) = s.marks.filter (·.byCall))
@@ -9921,7 +9922,8 @@ theorem OtherStep.callFrame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep
     exact ⟨Classical.byContradiction fun e => hchg.1 (.inl e), hchg.2.1⟩
 
 /-- **Another thread's step keeps the bytes of the call's own
-reservation**, in a laid-out heap: a byte change of a reserved object is a
+reservation**, from a state of the discipline (its reservations disjoint,
+`Discipline.disjoint`) in a laid-out heap: a byte change of a reserved object is a
 marking's step (`OtherStep.reserved`), which on another thread's record writes
 apart from the call's (`MarkSplit.callBytes`), or a failed record's cleanup,
 which changes none a record in progress reserves. -/
