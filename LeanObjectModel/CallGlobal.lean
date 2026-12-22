@@ -649,7 +649,7 @@ its pending and skipped acquisitions and negative resets. -/
 def keptBalance (B : Nat → Nat) (L : List InFlight) (a : Nat) : Int :=
   (B a : Int) + ledgerAt L a + staleTo L a + edgeIncTo L a
 
-/-- **What the references outside a call keep alive through it**, on
+/-- **What the references outside a call keep above any drop of its**, on
 the ledger `L` the call starts with, the deletion list `D` and the
 heap `H`, for the base `B` (`keptBalance`):
 - a funded root: an object off `D` whose balance is at least one;
@@ -669,7 +669,15 @@ with one pending increment can be exhausted), and a pending drop's or
 skipped drop's credit alone keeps an object referenced (the pending
 drop in `tests/LeanObjectModelTests/CallGlobal.lean`: no reference
 outside the call, a token and a `decPending`, count 2), which a bound
-on `ext` would not admit. -/
+on `ext` would not admit.
+
+`Kept` is a drop margin, not a liveness witness: a root or an edge's
+target need not be allocated, and an object at an untracked count may
+be on `D`; what it guarantees is that no drop exhausts the object, under
+`Kept.not_exhausts`'s hypotheses (the global count, the skips untracked,
+the attributed increments backed, the base within the threads' other
+references, and no `stale` or `edgeInc` entry from what a drop can
+exhaust). -/
 inductive Kept (B : Nat → Nat) (L : List InFlight) (D : List Nat) (H : LeanHeap) : Nat → Prop
   | root {a : Nat} : a ∉ D → 1 ≤ keptBalance B L a → Kept B L D H a
   | untracked {a : Nat} {o : Obj} : H a = some o → (rcKind o.1.rc).logical = none → Kept B L D H a

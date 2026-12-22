@@ -1597,16 +1597,20 @@ theorem GlobalInv.setBody_thunk {V : AllocView} {held held' : Nat → Nat} {L : 
     · simp only [LeanHeap.set, e, ite_false]
       exact h.1.stale_le src c
 
-/-- **No kept object is kept only through the thunk `t`'s closure slot**:
-each stays kept (`Kept`) with the slot cleared. Forcing `t` hands the
-closure's reference from the slot to the application
+/-- **No entry's kept target is kept only through the thunk `t`'s
+closure slot**: the target of each entry without a source, at a tracked
+count, kept (`Kept`), stays kept with the slot cleared. Forcing `t`
+hands the closure's reference from the slot to the application
 (`ThunkForce.cleared`), which may drop it; what the slot's edge alone
 kept is then the call's to exhaust, and an entry about it would no
-longer be admitted. -/
+longer be admitted. Only the ledger's targets are asked: an object no
+entry is about may lose its witness (an unshared thunk at a stuck count
+keeping its closure, the closure's only reference the slot's). -/
 def ThunkKeptOff (B : Nat → Nat) (L : List InFlight) (D : List Nat) (t : Nat) (V : AllocView) :
     Prop :=
   ∀ hdr size c, V.heap t = some (hdr, .sealed .thunk size [0, c]) →
-    ∀ y, Kept B L D V.heap y → Kept B L D (V.setThunk t hdr size 0 0).heap y
+    ∀ x ∈ L, x.src = none → ∀ o, V.heap x.target = some o → (rcKind o.1.rc).logical.isSome →
+      Kept B L D V.heap x.target → Kept B L D (V.setThunk t hdr size 0 0).heap x.target
 
 /-- **Clearing the slot keeps what keeps the closure**: the cleared
 heap differs from `V`'s at the thunk's closure edge alone, so every kept
