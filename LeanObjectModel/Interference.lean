@@ -66,19 +66,26 @@ holds, and it does not enter the stuck band: no drop lowers a count,
 and an increment's check at `LEAN_RC_STICKY` (above the band) leaves
 room for the increments in flight only under a bound on them (the
 atomic model's `Headroom`, from which `EnvRC.rely` derives it; the
-discipline's steps derive it from `MtMove`). Any other count is
+discipline's steps derive it from `MtMove`). The floor holds while
+the call's references are fewer than `-LEAN_RC_STICKY_DROP`'s: a release's
+commit raises a count, possibly one frozen at or below
+`LEAN_RC_STICKY_DROP` and short of its references (`RelMove`, its check
+having passed before the count froze), so a count that is exactly the
+call's references can fall below them there, and the floor is stated in
+the form that composes over a run (`RelyCount.trans`). Any other count is
 unchanged: a stuck one (at or below
 `LEAN_RC_STUCK_ST`, which is also at or below `LEAN_RC_STICKY_DROP`, so
 neither an increment nor a drop writes it), a persistent one, and a
 single-threaded one, to which no other thread holds a reference. -/
 def RelyCount (held : Nat) (rc rc' : Int) : Prop :=
   if Layout.rcStuckSt < rc ∧ rc < 0 then
-    Layout.rcStuckSt < rc' ∧ rc' < 0 ∧ ((held : Int) ≤ -rc → (held : Int) ≤ -rc')
+    Layout.rcStuckSt < rc' ∧ rc' < 0 ∧
+      ((held : Int) ≤ -rc → (held : Int) ≤ -rc' ∨ -Layout.rcStickyDrop ≤ (held : Int))
   else rc' = rc
 
 theorem RelyCount.refl (held : Nat) (rc : Int) : RelyCount held rc rc := by
   unfold RelyCount; split
-  · exact ⟨by omega, by omega, id⟩
+  · exact ⟨by omega, by omega, .inl⟩
   · rfl
 
 theorem RelyCount.trans {held : Nat} {rc₁ rc₂ rc₃ : Int} (h₁ : RelyCount held rc₁ rc₂)
@@ -88,10 +95,10 @@ theorem RelyCount.trans {held : Nat} {rc₁ rc₂ rc₃ : Int} (h₁ : RelyCount
 /-- A multi-threaded count stays multi-threaded, with the call's
 references when it had them. -/
 theorem RelyCount.of_neg {held : Nat} {rc rc' : Int} (h : RelyCount held rc rc') (hneg : rc < 0) :
-    rc' < 0 ∧ ((held : Int) ≤ -rc → (held : Int) ≤ -rc') := by
+    rc' < 0 ∧ ((held : Int) ≤ -rc → (held : Int) ≤ -rc' ∨ -Layout.rcStickyDrop ≤ (held : Int)) := by
   unfold RelyCount at h; split at h
   · exact ⟨h.2.1, h.2.2⟩
-  · subst h; exact ⟨hneg, id⟩
+  · subst h; exact ⟨hneg, .inl⟩
 
 /-- A multi-threaded count moved as `MtMove`-like steps allow: one that
 stays multi-threaded, keeps a count above the stuck band there or is
@@ -103,7 +110,7 @@ theorem RelyCount.of_mt {held : Nat} {rc rc' : Int} (hneg : rc < 0) (hneg' : rc'
   unfold RelyCount
   have : Layout.rcStuckSt ≤ Layout.rcStickyDrop := by decide
   split
-  · refine ⟨?_, hneg', hle⟩
+  · refine ⟨?_, hneg', fun h => .inl (hle h)⟩
     rcases hor with e | h
     · omega
     · exact h
@@ -184,12 +191,14 @@ theorem Rely.not_exclusive {Q : Nat → Prop} {H H' : LeanHeap} {a : Nat} {o o' 
 
 /-- The other threads do not drop the call's references: a protected
 multi-threaded object of which the call holds `held a` references keeps
-at least that many. -/
+at least that many, when they are fewer than `-LEAN_RC_STICKY_DROP`'s
+(`RelyCount`'s floor). -/
 theorem Rely.keeps_held {Q : Nat → Prop} {H H' : LeanHeap} {a : Nat} {o o' : Obj}
     (h : Rely Q held H H') (ha : Q a) (ho : H a = some o) (ho' : H' a = some o') (hmt : o.1.rc < 0)
-    (hheld : (held a : Int) ≤ -o.1.rc) : (held a : Int) ≤ -o'.1.rc := by
+    (hheld : (held a : Int) ≤ -o.1.rc) (hsd : (held a : Int) < -Layout.rcStickyDrop) :
+    (held a : Int) ≤ -o'.1.rc := by
   have := ((h a ha).2 o o' ho ho').2
-  exact (this.of_neg hmt).2 hheld
+  exact ((this.of_neg hmt).2 hheld).resolve_right (by omega)
 
 /-- The other threads keep what a protected object refers to, so
 everything reachable from the call's roots stays reachable. -/

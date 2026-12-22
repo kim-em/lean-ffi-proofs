@@ -35,15 +35,16 @@ That needs the counts' history, which a state does not record:
 In the whole-primitive model the premise holds of every labelled run
 for a protected argument, so it is not assumed there
 (`TempRun.history`, `SkipsOrdered.of_frozen`, `TempRun.boundary_sign`):
-a protected frozen count stays frozen (`OwnStep.frozen`,
-`OtherStep.frozen`: no step marks a protected object, `EnvStep.mark`
-and a split marking's steps, `EnvStep.walk`, requiring their marked
-objects outside `Q`, and every other step moves its
-count by `MtMove`, which keeps the frozen band), a holder's drop at a
-frozen count leaves it (`decRef_frozen`), and a temporary increment that
-skips finds a frozen count (at a positive count the protected object is
-single-threaded, and no `OwnStep` writes it, `OwnStep.stQ`;
-`FrozenStays`, `IncSkipsFrozen`). The persistent-marking history above
+a protected frozen count stays in the never-freed band, at or below
+`LEAN_RC_STICKY_DROP` (`OwnStep.frozenBound`, `OtherStep.frozenBound`:
+no step marks a protected object, `EnvStep.mark` and a split marking's
+steps, `EnvStep.walk`, requiring their marked objects outside `Q`, every
+other step moves its count by `MtMove`, which does not raise it there,
+or commits a release, at most `threadBound` of them in flight, the band's
+width above `LEAN_RC_STICKY`, `GState.FrozenBound`), a drop there skips
+(`decRef_band`), and a temporary increment that skips finds a frozen
+count (at a positive count the protected object is single-threaded, and
+no `OwnStep` writes it, `OwnStep.stQ`; `FrozenStays`, `IncSkipsFrozen`). The persistent-marking history above
 is excluded only for a protected argument: `TempRun` admits an
 unprotected one, which another thread may mark (`EnvStep.mark` and
 `EnvStep.walk` ask only their marked objects outside `Q`), and `TempRun.history` is stated
@@ -72,10 +73,13 @@ def SkipsOrdered (a : Nat) (log : List (Bool × Int)) : Prop :=
   ∀ l₁ l₂, log = l₁ ++ l₂ → InFlight.skippedInc a ∈ tempLogSkips a l₁ →
     ∀ e ∈ l₂, e.1 = false → InFlight.skippedDrop a ∈ tempEntry a e.2 false
 
-/-- A frozen count found by one temporary step is found by every later
-one (a step of `TempRun.history`, which gives `SkipsOrdered`). -/
+/-- After a temporary step that finds a frozen count, every later one finds
+a count in the never-freed band (`NeverFreedBand`: frozen, or raised into
+the sticky-drop band by a release checked before the count froze,
+`RelMove`), where a drop skips (a step of `TempRun.history`, which gives
+`SkipsOrdered`). -/
 def FrozenStays (log : List (Bool × Int)) : Prop :=
-  ∀ l₁ l₂, log = l₁ ++ l₂ → (∃ e ∈ l₁, rcKind e.2 = .mtFrozen) → ∀ e ∈ l₂, rcKind e.2 = .mtFrozen
+  ∀ l₁ l₂, log = l₁ ++ l₂ → (∃ e ∈ l₁, rcKind e.2 = .mtFrozen) → ∀ e ∈ l₂, NeverFreedBand e.2
 
 /-- Every temporary increment that records a skip finds a frozen count
 (a step of `TempRun.history`). -/
@@ -213,8 +217,16 @@ theorem tempLogSkips_sign (a : Nat) {log : List (Bool × Int)} (hw : TempWord (l
   · have := h₂ hl; omega
   · rw [h₁ hl]; exact Nat.zero_le _
 
-/-- A frozen count kept frozen and skipped increments at frozen counts
-give the history premise. -/
+/-- A temporary drop in the never-freed band records one skip. -/
+theorem tempEntry_band (a : Nat) {rc : Int} (h : NeverFreedBand rc) :
+    tempEntry a rc false = [.skippedDrop a] := by
+  have hr : (rawCount rc).isSome := by
+    have : Layout.rcStickyDrop < 0 := by decide
+    rw [rawCount_neg (by have := h.2; omega) h.1]; rfl
+  simp only [tempEntry, Bool.false_eq_true, ite_false, (ite_eq_left_of_eq_true _ _ (eq_true (And.intro hr (decRef_band h))))]
+
+/-- A frozen count kept in the never-freed band and skipped increments at
+frozen counts give the history premise. -/
 theorem SkipsOrdered.of_frozen {a : Nat} {log : List (Bool × Int)} (hF : FrozenStays log)
     (hI : IncSkipsFrozen log) : SkipsOrdered a log := by
   refine ⟨fun e he hb => ?_, fun l₁ l₂ e hs x hx hb => ?_⟩
@@ -234,12 +246,12 @@ theorem SkipsOrdered.of_frozen {a : Nat} {log : List (Bool × Int)} (hF : Frozen
       intro h0; rw [h0] at hyi; cases hyi
     have hyf := hI y (by rw [e]; exact List.mem_append_left _ hy) hyb hyz
     have hxf := hF l₁ l₂ e ⟨y, hy, hyf⟩ x hx
-    rw [tempEntry_frozen a hxf]; simp
+    rw [tempEntry_band a hxf]; simp
 
 /-! ## The history premises along a labelled run -/
 
 theorem FrozenStays.snoc {log : List (Bool × Int)} {x : Bool × Int} (h : FrozenStays log)
-    (hx : (∃ e ∈ log, rcKind e.2 = .mtFrozen) → rcKind x.2 = .mtFrozen) : FrozenStays (log ++ [x]) := by
+    (hx : (∃ e ∈ log, rcKind e.2 = .mtFrozen) → NeverFreedBand x.2) : FrozenStays (log ++ [x]) := by
   intro l₁ l₂ e hf y hy
   rcases List.eq_nil_or_concat l₂ with rfl | ⟨L, b, rfl⟩
   · cases hy
@@ -311,52 +323,57 @@ theorem IncSkipsFrozen.append_decLog {log : List (Bool × Int)} (h : IncSkipsFro
   · exact h e he hb
   · obtain ⟨j, -, rfl⟩ := List.mem_map.mp he; cases hb
 
-/-- **A holder's drop keeps a frozen count frozen**: its drops of the
-argument each find the count the one before left, and at a frozen count
-a drop leaves it (`decRef_frozen`). -/
+/-- A drop's entry at a frozen count is the count the drops started
+from: drops leave a frozen count only where they found it
+(`decN_frozen_back`). -/
+theorem decLog_frozen_back {rc : Int} {k : Nat} {e : Bool × Int} (he : e ∈ decLog rc k)
+    (hf : rcKind e.2 = .mtFrozen) : rcKind rc = .mtFrozen := by
+  obtain ⟨j, -, rfl⟩ := List.mem_map.mp he
+  cases hj : decN rc j with
+  | none => simp only [hj, Option.getD_none] at hf; simp [rcKind] at hf
+  | some r =>
+    simp only [hj, Option.getD_some] at hf
+    rw [decN_frozen_back hj hf]; exact hf
+
+/-- **A holder's drop keeps the never-freed band**: its drops of the
+argument each find the count the one before left, and in the band a drop
+writes nothing (`decN_band`); a frozen count its drops find is the one
+they started from (`decLog_frozen_back`). -/
 theorem FrozenStays.append_decLog {log : List (Bool × Int)} (h : FrozenStays log) {rc : Int}
-    (hz : (∃ e ∈ log, rcKind e.2 = .mtFrozen) → rcKind rc = .mtFrozen) (k : Nat)
-    (hk : (decN rc k).isSome) :
-    FrozenStays (log ++ decLog rc k) ∧
-      ((∃ e ∈ log ++ decLog rc k, rcKind e.2 = .mtFrozen) →
-        ∃ r, decN rc k = some r ∧ rcKind r = .mtFrozen) := by
+    (hz : (∃ e ∈ log, rcKind e.2 = .mtFrozen) → NeverFreedBand rc) (k : Nat) :
+    FrozenStays (log ++ decLog rc k) := by
+  have hz' : (∃ e ∈ log ++ decLog rc k, rcKind e.2 = .mtFrozen) → NeverFreedBand rc := fun ⟨e, he, hfe⟩ =>
+    (List.mem_append.mp he).elim (fun he => hz ⟨e, he, hfe⟩)
+      fun he => .of_frozen (decLog_frozen_back he hfe)
   induction k with
-  | zero =>
-    refine ⟨by simpa [decLog] using h, fun hl => ⟨rc, rfl, hz (by simpa [decLog] using hl)⟩⟩
+  | zero => simpa [decLog] using h
   | succ k ih =>
-    have hk' : (decN rc k).isSome := by
-      cases e : decN rc k with
-      | none => simp [decN, e] at hk
-      | some _ => rfl
-    obtain ⟨hF, hfz⟩ := ih hk'
-    obtain ⟨r, hr⟩ := Option.isSome_iff_exists.mp hk'
-    have hx : (∃ e ∈ log ++ decLog rc k, rcKind e.2 = .mtFrozen) → rcKind r = .mtFrozen := fun hl => by
-      obtain ⟨r', hr', hf'⟩ := hfz hl; rw [hr] at hr'; cases hr'; exact hf'
+    have hz₁ : (∃ e ∈ log ++ decLog rc k, rcKind e.2 = .mtFrozen) → NeverFreedBand rc :=
+      fun ⟨e, he, hfe⟩ => hz' ⟨e, by rw [decLog_succ, ← List.append_assoc]; exact List.mem_append_left _ he, hfe⟩
     rw [decLog_succ, ← List.append_assoc]
-    refine ⟨hF.snoc (by rw [hr]; exact hx), fun hl => ?_⟩
-    have hrf : rcKind r = .mtFrozen := by
-      by_cases hl' : ∃ e ∈ log ++ decLog rc k, rcKind e.2 = .mtFrozen
-      · exact hx hl'
-      · obtain ⟨e, he, hfe⟩ := hl
-        rcases List.mem_append.mp he with he | he
-        · exact absurd ⟨e, he, hfe⟩ hl'
-        · rw [List.mem_singleton.mp he, hr] at hfe; exact hfe
-    exact ⟨r, by simp [decN, hr, decRef_frozen hrf], hrf⟩
+    refine (ih hz₁).snoc fun hl => ?_
+    have hb := hz₁ hl
+    simp only [decN_band hb, Option.getD_some]; exact hb
 
 /-- **Along a labelled run, from a state of the ownership discipline,
-for a protected argument, the history premises hold**: a frozen count
-stays frozen (`OwnStep.frozen`, `OtherStep.frozen`: every step moves a
-protected count by `MtMove`, and no step marks a protected object,
-`EnvStep.mark`, `EnvStep.walk`; a holder's drop leaves a frozen count, its drops each at
-a frozen count), and a temporary increment that skips finds a frozen
-count (at a positive count, the protected object is single-threaded and
-no `OwnStep` writes it). -/
+for a protected argument, the history premises hold**: after a frozen
+count every count found is in the never-freed band (`OwnStep.frozenBound`,
+`OtherStep.frozenBound`: every step moves a protected count by `MtMove`,
+which does not raise it there, or commits one of at most `threadBound`
+releases in flight, and no step marks a protected object, `EnvStep.mark`,
+`EnvStep.walk`; a holder's drop writes nothing there, `decN_band`), and a
+temporary increment that skips finds a frozen count (at a positive count,
+the protected object is single-threaded and no `OwnStep` writes it). -/
 theorem TempRun.history {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a : Nat}
     {s₀ s : RunState} {S₀ S : List Nat} {n₀ n : Nat} {log : List (Bool × Int)}
     (h : TempRun A Ψ Q hf a s₀ S₀ n₀ log S n s) (hd : Discipline Q hf s₀)
     (hS₀ : S₀.Nodup ∧ ∀ q ∈ S₀, Holder s₀ q ∧ q ≠ a) (hQ : Q a) :
     FrozenStays log ∧ IncSkipsFrozen log ∧
-      ((∃ e ∈ log, rcKind e.2 = .mtFrozen) → ∃ o, s.g.V.heap a = some o ∧ rcKind o.1.rc = .mtFrozen) := by
+      ((∃ e ∈ log, rcKind e.2 = .mtFrozen) → s.g.FrozenBound a) := by
+  -- the count a step finds after a frozen one is in the band
+  have band : ∀ {g : GState} {o : Obj}, g.V.heap a = some o → g.FrozenBound a →
+      NeverFreedBand o.1.rc := fun ho hb => by
+    obtain ⟨o₁, h₁, hb₁⟩ := hb.band; rw [ho] at h₁; cases h₁; exact hb₁
   induction h with
   | done =>
     refine ⟨fun l₁ l₂ e hx => ?_, (fun _ h => nomatch h), fun ⟨_, h, _⟩ => nomatch h⟩
@@ -366,11 +383,8 @@ theorem TempRun.history {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} 
   | @inc log S n s s' c p o hr hs _ _ ho hH _ ih =>
     obtain ⟨hF, hI, hz⟩ := ih
     have hds := (hr.inv hd hS₀).1
-    have keep : ∀ o₁, s.g.V.heap a = some o₁ → rcKind o₁.1.rc = .mtFrozen →
-        ∃ o', s'.g.V.heap a = some o' ∧ rcKind o'.1.rc = .mtFrozen := fun o₁ h₁ hf₁ =>
-      hs.frozen hds hQ h₁ hf₁
-    have hfo : (∃ e ∈ log, rcKind e.2 = .mtFrozen) → rcKind o.1.rc = .mtFrozen := fun hl => by
-      obtain ⟨o₁, h₁, hf₁⟩ := hz hl; rw [ho] at h₁; cases h₁; exact hf₁
+    have hfo : (∃ e ∈ log, rcKind e.2 = .mtFrozen) → NeverFreedBand o.1.rc := fun hl =>
+      band ho (hz hl)
     refine ⟨hF.snoc hfo, hI.snoc fun _ hsk => ?_, fun hl => ?_⟩
     · by_cases h0 : o.1.rc ≤ 0
       · exact incSkipped_frozen_of_nonpos h0 hsk
@@ -379,63 +393,51 @@ theorem TempRun.history {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} 
         rw [hH] at e
         simp only [LeanHeap.setRc, ↓reduceIte, ho, Option.map_some, Option.some.injEq] at e
         exact incRefN_one_ne_of_pos (by omega) (congrArg (fun o' : Obj => o'.1.rc) e)
-    · by_cases hl' : ∃ e ∈ log, rcKind e.2 = .mtFrozen
-      · exact keep o ho (hfo hl')
+    · refine hs.frozenBound hds hQ ?_
+      by_cases hl' : ∃ e ∈ log, rcKind e.2 = .mtFrozen
+      · exact hz hl'
       · obtain ⟨e, he, hfe⟩ := hl
         rcases List.mem_append.mp he with he | he
         · exact absurd ⟨e, he, hfe⟩ hl'
-        · rw [List.mem_singleton.mp he] at hfe; exact keep o ho hfe
+        · rw [List.mem_singleton.mp he] at hfe; exact .of_frozen hds.pendWF ho hfe
   | @dec log S n s s' c p o hr hs _ _ ho _ _ ih =>
     obtain ⟨hF, hI, hz⟩ := ih
     have hds := (hr.inv hd hS₀).1
-    have keep : ∀ o₁, s.g.V.heap a = some o₁ → rcKind o₁.1.rc = .mtFrozen →
-        ∃ o', s'.g.V.heap a = some o' ∧ rcKind o'.1.rc = .mtFrozen := fun o₁ h₁ hf₁ =>
-      hs.frozen hds hQ h₁ hf₁
-    have hfo : (∃ e ∈ log, rcKind e.2 = .mtFrozen) → rcKind o.1.rc = .mtFrozen := fun hl => by
-      obtain ⟨o₁, h₁, hf₁⟩ := hz hl; rw [ho] at h₁; cases h₁; exact hf₁
+    have hfo : (∃ e ∈ log, rcKind e.2 = .mtFrozen) → NeverFreedBand o.1.rc := fun hl =>
+      band ho (hz hl)
     refine ⟨hF.snoc hfo, hI.snoc (fun h => nomatch h), fun hl => ?_⟩
+    refine hs.frozenBound hds hQ ?_
     by_cases hl' : ∃ e ∈ log, rcKind e.2 = .mtFrozen
-    · exact keep o ho (hfo hl')
+    · exact hz hl'
     · obtain ⟨e, he, hfe⟩ := hl
       rcases List.mem_append.mp he with he | he
       · exact absurd ⟨e, he, hfe⟩ hl'
-      · rw [List.mem_singleton.mp he] at hfe; exact keep o ho hfe
+      · rw [List.mem_singleton.mp he] at hfe; exact .of_frozen hds.pendWF ho hfe
   | own hr hs _ _ ih =>
     obtain ⟨hF, hI, hz⟩ := ih
-    refine ⟨hF, hI, fun hl => ?_⟩
-    obtain ⟨o₁, h₁, hf₁⟩ := hz hl
-    exact hs.frozen (hr.inv hd hS₀).1 hQ h₁ hf₁
+    exact ⟨hF, hI, fun hl => hs.frozenBound (hr.inv hd hS₀).1 hQ (hz hl)⟩
   | env hr hs ih =>
     obtain ⟨hF, hI, hz⟩ := ih
-    refine ⟨hF, hI, fun hl => ?_⟩
-    obtain ⟨o₁, h₁, hf₁⟩ := hz hl
-    exact hs.frozen (hr.inv hd hS₀).1 hQ h₁ hf₁
+    exact ⟨hF, hI, fun hl => hs.frozenBound (hr.inv hd hS₀).1 hQ (hz hl)⟩
   | store hr hs _ _ _ _ _ _ _ _ _ _ _ _ ih =>
     obtain ⟨hF, hI, hz⟩ := ih
-    refine ⟨hF, hI, fun hl => ?_⟩
-    obtain ⟨o₁, h₁, hf₁⟩ := hz hl
-    exact hs.frozen (hr.inv hd hS₀).1 hQ h₁ hf₁
+    exact ⟨hF, hI, fun hl => hs.frozenBound (hr.inv hd hS₀).1 hQ (hz hl)⟩
   | retire hr hs _ _ _ _ _ _ ih =>
     obtain ⟨hF, hI, hz⟩ := ih
-    refine ⟨hF, hI, fun hl => ?_⟩
-    obtain ⟨o₁, h₁, hf₁⟩ := hz hl
-    exact hs.frozen (hr.inv hd hS₀).1 hQ h₁ hf₁
-  | @dropStored log S n q s s' c p o oa _ _ _ _ _ _ _ _ _ hoa hoa' _ ih =>
+    exact ⟨hF, hI, fun hl => hs.frozenBound (hr.inv hd hS₀).1 hQ (hz hl)⟩
+  | @dropStored log S n q s s' c p o oa hr hs _ _ _ _ _ _ _ hoa _ _ ih =>
     obtain ⟨hF, hI, hz⟩ := ih
-    obtain ⟨oa', m, hoa', hdn⟩ := hoa'
-    rw [decN_add] at hdn
-    have hzo : (∃ e ∈ log, rcKind e.2 = .mtFrozen) → rcKind oa.1.rc = .mtFrozen := fun hl => by
-      obtain ⟨o₁, h₁, hf₁⟩ := hz hl; rw [hoa] at h₁; cases h₁; exact hf₁
-    have hk : (decN oa.1.rc (o.2.refs.count a)).isSome := by
-      cases e : decN oa.1.rc (o.2.refs.count a) with
-      | none => rw [e] at hdn; cases hdn
-      | some _ => rfl
-    obtain ⟨hF', hz'⟩ := hF.append_decLog hzo (o.2.refs.count a) hk
-    refine ⟨hF', hI.append_decLog _ _, fun hl => ?_⟩
-    obtain ⟨r, hr, hrf⟩ := hz' hl
-    rw [hr, Option.bind_some, decN_of_fixed (decRef_frozen hrf)] at hdn
-    cases hdn
-    exact ⟨oa', hoa', hrf⟩
+    have hds := (hr.inv hd hS₀).1
+    have hzo : (∃ e ∈ log, rcKind e.2 = .mtFrozen) → NeverFreedBand oa.1.rc := fun hl =>
+      band hoa (hz hl)
+    refine ⟨hF.append_decLog hzo _, hI.append_decLog _ _, fun hl => ?_⟩
+    refine hs.frozenBound hds hQ ?_
+    by_cases hl' : ∃ e ∈ log, rcKind e.2 = .mtFrozen
+    · exact hz hl'
+    · obtain ⟨e, he, hfe⟩ := hl
+      rcases List.mem_append.mp he with he | he
+      · exact absurd ⟨e, he, hfe⟩ hl'
+      · exact .of_frozen hds.pendWF hoa (decLog_frozen_back he hfe)
 
 /-- **At the boundary of a labelled run the residue is the leaked
 increments**: with every temporary closed (`tempExcess = 0`), from a

@@ -154,7 +154,8 @@ theorem OtherStep.frameBody {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Ru
   · -- an operation in flight's step moves counts, stores into a writer's destination,
     -- which the call does not see, or writes a ref's slot, a body an update's
     refine ⟨o', ho', ?_⟩
-    rcases hps.rcMove_or with hmv | ⟨w, -, -, -, hw, -, -, hne⟩ | ⟨y, hdy, size, v, v', hy, -, -, hne, -⟩
+    rcases hps.rcMove_or with hmv | ⟨w, -, -, -, hw, -, -, hne⟩ | ⟨y, hdy, size, v, v', hy, -, -, hne, -⟩ |
+        ⟨t, b, ob, -, hb, -, -, hb', hne, -⟩
     · rw [(hmv.2.2 x o o' ho ho').1]
     · have hxw : x ≠ w.dst := fun e => hd.pendingEdge.hidden w
         (List.mem_filterMap.2 ⟨_, hw, rfl⟩) (e ▸ .root (.inl (by omega)))
@@ -163,6 +164,10 @@ theorem OtherStep.frameBody {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Ru
       · subst e; rw [hy] at ho; cases ho
         exact absurd (show Obj.UpdateGuard ((⟨1, 0, 0, 0⟩ : ObjHdr), _) by
           simp [Obj.UpdateGuard]) (hg _)
+      · rw [hne x e, ho] at ho'; cases ho'; rfl
+    · -- a release's commit moves its object's count alone
+      by_cases e : x = b
+      · subst e; rw [hb] at ho; cases ho; rw [hb'] at ho'; cases ho'; rfl
       · rw [hne x e, ho] at ho'; cases ho'; rfl
 
 /-- **An object the caller's frame holds is kept through a call's run**:

@@ -71,16 +71,17 @@ only root, which is harmless at call granularity, where the call's own
 steps are the contract's.
 
 In `RelySteps.lean`'s interference model, whose steps are whole
-primitives, the assumption's first clause follows for an argument the
-caller protects: from a state of the ownership discipline, every
-`OwnStep` and `OtherStep` moves a multi-threaded count of `Q` only by
-`MtMove`, which keeps a frozen count frozen (`GRun.frozen`), and
-`OtherStep` consumes none of the call's references. It is needed in the
+primitives but for another thread's drop, split at its test
+(`PendStep.relCheck`, `PendStep.relCommit`), the assumption's first
+clause does not follow either: a drop checked before the count froze
+commits after, which moves it from `LEAN_RC_STICKY` to
+`LEAN_RC_STICKY + 1`, into the sticky-drop band (`RelMove`), as in the
 atomic model below whole primitives (`RelyRC.lean`'s `RCEnvStep`, under
-the relaxed `m_rc` premise), where another thread commits a drop it
-checked before the count froze, which moves it from `LEAN_RC_STICKY` to
-`LEAN_RC_STICKY + 1`, into the sticky-drop band (`RCEnvStep.commitDec`,
-within the headroom bound).
+the relaxed `m_rc` premise, `RCEnvStep.commitDec`, within the headroom
+bound). What follows there, for an argument the caller protects, is the
+band: from a state of the ownership discipline a frozen count stays at
+or below `LEAN_RC_STICKY_DROP`, above `LEAN_RC_STUCK_ST`, its releases in
+flight at most `threadBound` (`GRun.frozen`), so no drop of it frees it.
 There a later temporary increment writes while its drop still skips, so
 the call no longer leaves the count as it was; and above the frozen band
 an open `skippedInc` makes `Headroom` bound the pending drops
@@ -605,14 +606,19 @@ theorem BigTempQuiet.project {a : Nat} {win : List (RunState × List Bool)}
 
 In the interference model of `RelySteps.lean`, where the call's own
 steps (`OwnStep`) and the other threads' (`OtherStep`) are whole
-primitives, a frozen count of a protected object stays frozen: every
-step moves a multi-threaded count of `Q` only by `MtMove`, which never
-raises a count at or below `LEAN_RC_STICKY_DROP` and keeps it above
-`LEAN_RC_STUCK_ST` unless unchanged. So `BigTempQuiet`'s first clause
-follows there, for an argument the caller protects (`GRun.frozen`); it
-is needed for the atomic interleaving below whole primitives, where a
-drop checked before the count froze commits after
-(`RelyRC.lean`'s `RCEnvStep.commitDec`). -/
+primitives but for another thread's drop, split at its test
+(`PendStep.relCheck`, `relCommit`), a frozen count of a protected
+object stays in the never-freed band, at or below
+`LEAN_RC_STICKY_DROP` and above `LEAN_RC_STUCK_ST` (`NeverFreedBand`):
+with its releases in flight it stays at or below `LEAN_RC_STICKY_DROP`
+(`GState.FrozenBound`), as every step keeps that bound
+(`GState.KeepsBound`: an `MtMove` never raises a count at or below
+`LEAN_RC_STICKY_DROP`, a release's commit moves one from the releases in
+flight to the count, and no release's check passes there), and a frozen
+count starts it, its releases in flight at most `threadBound`, the
+sticky-drop band's width (`GState.PendingWF.pendRel_le`). It does not stay
+frozen: a release checked before the count froze commits after
+(`RelMove`). -/
 
 section Discipline
 
@@ -631,66 +637,134 @@ theorem MtMove.frozen {rc rc' : Int} (hm : MtMove rc rc') (h : rcKind rc = .mtFr
   · exact hl
   · exact e
 
-/-- **Another thread's step keeps a frozen protected object frozen.** -/
-theorem OtherStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
-    (hd : Discipline Q hf s) {a : Nat} (hq : Q a) {o : Obj} (ho : s.g.V.heap a = some o)
-    (hfz : rcKind o.1.rc = .mtFrozen) :
-    ∃ o', s'.g.V.heap a = some o' ∧ rcKind o'.1.rc = .mtFrozen := by
-  have hd' := (h.discipline hd).2.1
-  obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp (hd'.present a hq)
-  refine ⟨o', ho', ?_⟩
-  have hneg : o.1.rc < 0 := by
-    have := (rcKind_frozen_iff.mp hfz).2
-    have : Layout.rcSticky < 0 := by decide
-    omega
-  have hsame : s'.g.V.heap a = s.g.V.heap a → rcKind o'.1.rc = .mtFrozen := fun e => by
-    rw [e, ho] at ho'; cases ho'; exact hfz
-  obtain ⟨he, -⟩ := h
-  cases he with
-  | prim hp =>
-    obtain ⟨fresh, hmv⟩ := hp.1.rcMove
-    exact (hmv.2.2 a o o' ho ho').2.frozen hfz
-  | mark hm' _ _ hQ => exact hsame (hm'.heap_eq fun hM => hQ a hM hq)
-  | walk hw =>
-    obtain ⟨N, hW⟩ := hw.writes
-    exact hsame (hW.heap_eq fun hN => (hW.2.1 a hN).1 hq)
-  | assumed _ hx _ _ _ _ _ _ _ _ _ _ _ _ =>
-    refine hsame (Classical.byContradiction fun hne => ?_)
-    rcases hx a hne with h0 | ⟨⟨o₁, ho₁, hrc⟩, -⟩
-    · rw [ho] at h0; cases h0
-    · rw [ho] at ho₁; cases ho₁; omega
-  | @write _ _ _ _ x _ _ _ _ _ hQx _ hV _ _ _ _ _ _ _ _ =>
-    refine hsame ?_
-    rw [hV]; exact ite_eq_right_iff.mpr fun e => absurd (e ▸ hq) hQx
-  | del hdl =>
-    rcases hdl.heap a with e | ⟨o₁, rc', h₁, h₂, hdec⟩ | e
-    · exact hsame e
-    · rw [ho] at h₁; cases h₁; rw [h₂] at ho'; cases ho'; exact (mtMove_decRef hdec).frozen hfz
-    · rw [e] at ho'; cases ho'
-  | alloc ha =>
-    rcases ha.heap a with e | ⟨h0, -⟩ | ⟨-, -, e, -⟩
-    · exact hsame e
-    · rw [ho] at h0; cases h0
-    · rw [e] at ho'; cases ho'
-  | @slot _ _ _ _ y _ _ _ _ _ hQy _ _ hV =>
-    refine hsame ?_
-    rw [hV]; exact ite_eq_right_iff.mpr fun e => absurd (e ▸ hq) hQy
-  | update hu => exact hsame (hu.heap_ne fun e => hu.notQ (e ▸ hq))
-  | cleanup hc => exact (hc.mtMove ho ho').2.frozen hfz
-  | pending hp =>
-    rcases hp.rcMove_or with hmv | ⟨w, hd₀, cap, xs, -, hx, hrc, hu⟩ |
-        ⟨x, hd₀, size, v, v', hx, hx', -, hu, -⟩
-    · exact (hmv.2.2 a o o' ho ho').2.frozen hfz
-    · -- a store writes its destination alone, single-threaded, not frozen
-      by_cases e : a = w.dst
-      · subst e; rw [hx] at ho; cases ho; simp only at hneg; omega
-      · exact hsame (hu a e)
-    · -- a get window writes its ref's slot alone, the header kept
-      by_cases e : a = x
-      · subst e; rw [hx] at ho; cases ho; rw [hx'] at ho'; cases ho'; exact hfz
-      · exact hsame (hu a e)
+/-- **The never-freed band**: a multi-threaded count above
+`LEAN_RC_STUCK_ST` at or below `LEAN_RC_STICKY_DROP` (frozen or
+sticky-drop), where `lean_dec_ref_cold`'s `lean_is_never_freed` test
+passes, so a drop writes nothing. -/
+def NeverFreedBand (rc : Int) : Prop := Layout.rcStuckSt < rc ∧ rc ≤ Layout.rcStickyDrop
 
-/-- **The call's own step keeps a frozen protected object frozen.** -/
+theorem NeverFreedBand.of_frozen {rc : Int} (h : rcKind rc = .mtFrozen) : NeverFreedBand rc := by
+  obtain ⟨hl, hh⟩ := rcKind_frozen_iff.mp h
+  have : Layout.rcSticky ≤ Layout.rcStickyDrop := by decide
+  exact ⟨hl, by omega⟩
+
+/-- A drop in the never-freed band writes nothing. -/
+theorem decRef_band {rc : Int} (h : NeverFreedBand rc) : decRef rc = some rc := by
+  obtain ⟨hl, hh⟩ := h
+  have : Layout.rcStickyDrop < 0 := by decide
+  unfold decRef decRefCold
+  split
+  · exfalso; omega
+  split
+  · split
+    · split
+      · rfl
+      · next hn => exact absurd (.inr hh) hn
+    · exfalso; omega
+  · exfalso; omega
+
+/-- Drops in the never-freed band write nothing. -/
+theorem decN_band {rc : Int} (h : NeverFreedBand rc) (k : Nat) : decN rc k = some rc := by
+  induction k with
+  | zero => rfl
+  | succ k ih => simp [decN, ih, decRef_band h]
+
+/-- A drop that leaves a frozen count found it: a positive count stays
+positive, a tracked multi-threaded one is raised above the frozen band, and
+the rest are kept. -/
+theorem decRef_frozen_back {rc rc' : Int} (h : decRef rc = some rc') (hf : rcKind rc' = .mtFrozen) :
+    rc' = rc := by
+  obtain ⟨hl, hh⟩ := rcKind_frozen_iff.mp hf
+  have : Layout.rcSticky < Layout.rcStickyDrop := by decide
+  have : Layout.rcStickyDrop < 0 := by decide
+  unfold decRef decRefCold at h
+  split at h
+  · cases h; omega
+  split at h
+  · split at h
+    · split at h
+      · cases h; rfl
+      split at h
+      · cases h; omega
+      · cases h
+    · cases h
+  · cases h; rfl
+
+/-- Drops that leave a frozen count found it. -/
+theorem decN_frozen_back {rc r : Int} {k : Nat} (h : decN rc k = some r) (hf : rcKind r = .mtFrozen) :
+    rc = r := by
+  induction k generalizing r with
+  | zero => cases h; rfl
+  | succ k ih =>
+    simp only [decN] at h
+    cases e : decN rc k with
+    | none => rw [e] at h; cases h
+    | some r₀ =>
+      rw [e, Option.bind_some] at h
+      have := decRef_frozen_back h hf
+      subst this
+      exact ih e hf
+
+/-- **A protected count's bound**: allocated, above `LEAN_RC_STUCK_ST`, and
+at or below `LEAN_RC_STICKY_DROP` with its releases in flight
+(`GState.pendRel`) committed (not trusted: a proof device). -/
+def GState.FrozenBound (g : GState) (a : Nat) : Prop :=
+  ∃ o, g.V.heap a = some o ∧ Layout.rcStuckSt < o.1.rc ∧ o.1.rc + g.pendRel a ≤ Layout.rcStickyDrop
+
+/-- A frozen count is bounded: its releases in flight are at most
+`threadBound`, the sticky-drop band's width. -/
+theorem GState.FrozenBound.of_frozen {g : GState} (hw : g.PendingWF) {a : Nat} {o : Obj}
+    (ho : g.V.heap a = some o) (hfz : rcKind o.1.rc = .mtFrozen) : g.FrozenBound a := by
+  obtain ⟨hl, hh⟩ := rcKind_frozen_iff.mp hfz
+  have hth : Layout.rcSticky + (threadBound : Int) = Layout.rcStickyDrop := by decide
+  have := hw.pendRel_le a
+  exact ⟨o, ho, hl, by omega⟩
+
+/-- A bounded count is in the never-freed band. -/
+theorem GState.FrozenBound.band {g : GState} {a : Nat} (h : g.FrozenBound a) :
+    ∃ o, g.V.heap a = some o ∧ NeverFreedBand o.1.rc := by
+  obtain ⟨o, ho, hl, hle⟩ := h
+  exact ⟨o, ho, hl, by omega⟩
+
+/-- A step that keeps every bound (`GState.KeepsBound`), moves a protected
+count as `Rely` allows and leaves the operations in flight well formed keeps
+a protected count's bound. -/
+theorem GState.FrozenBound.step {g g' : GState} {held : Nat → Nat} {a : Nat}
+    (hb : g.FrozenBound a) (hq : Q a) (hr : Rely Q held g.V.heap g'.V.heap)
+    (hk : g.KeepsBound g') (hw' : g'.PendingWF) (hlive : (g'.V.heap a).isSome) :
+    g'.FrozenBound a := by
+  obtain ⟨o, ho, hst, hle⟩ := hb
+  obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp hlive
+  have hneg : o.1.rc < 0 := by
+    have : Layout.rcStickyDrop < 0 := by decide
+    omega
+  have hc := ((hr a hq).2 o o' ho ho').2
+  unfold RelyCount at hc
+  split at hc
+  · obtain ⟨hst', hneg', -⟩ := hc
+    refine ⟨o', ho', hst', ?_⟩
+    have hth : Layout.rcSticky + (threadBound : Int) = Layout.rcStickyDrop := by decide
+    have := hw'.pendRel_le a
+    rcases hk a o o' ho ho' (.inr hle) with h | h | h <;> omega
+  · next hn => exact absurd ⟨hst, hneg⟩ hn
+
+/-- **Another thread's step keeps a protected count's bound**: its count
+moves by `CountMove` (an `MtMove`, or a release's commit, which spends one
+of its releases in flight), and a release's check passes only above
+`LEAN_RC_STICKY_DROP`. -/
+theorem OtherStep.frozenBound {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    (hd : Discipline Q hf s) {a : Nat} (hq : Q a) (hb : s.g.FrozenBound a) : s'.g.FrozenBound a := by
+  obtain ⟨hr, hd', -⟩ := h.discipline hd
+  exact hb.step hq hr h.1.keepsBound hd'.pendWF (hd'.present a hq)
+
+/-- **The call's own step keeps a protected count's bound.** -/
+theorem OwnStep.frozenBound {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Ψ Q hf c p s s')
+    (hd : Discipline Q hf s) {a : Nat} (hq : Q a) (hb : s.g.FrozenBound a) : s'.g.FrozenBound a := by
+  obtain ⟨hr, hd', -⟩ := h.discipline hd
+  exact hb.step hq hr h.envStep.keepsBound hd'.pendWF (hd'.present a hq)
+
+/-- **The call's own step keeps a frozen protected object frozen**: it
+commits no release. -/
 theorem OwnStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Ψ Q hf c p s s')
     (hd : Discipline Q hf s) {a : Nat} (hq : Q a) {o : Obj} (ho : s.g.V.heap a = some o)
     (hfz : rcKind o.1.rc = .mtFrozen) :
@@ -706,23 +780,25 @@ theorem OwnStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Ψ Q
   · exact absurd hq hw.notQ
 
 /-- **Along a run of the call among other threads, from a state of the
-ownership discipline, a frozen protected object stays frozen**, outside
-the deletion worklist: `BigTempQuiet`'s first clause, at the
-granularity of whole primitives. -/
+ownership discipline, a frozen protected object stays in the never-freed
+band** (`NeverFreedBand`: at or below `LEAN_RC_STICKY_DROP`, so no drop of
+it frees it), outside the deletion worklist. It need not stay frozen: a
+release checked before the count froze commits after (`RelMove`), so
+`BigTempQuiet`'s first clause does not follow. -/
 theorem GRun.frozen {c p : Nat → Nat} {s s' : RunState}
     (h : GRun (fun c p s s' => OwnStep A Ψ Q hf c p s s') (fun c p s s' => OtherStep A Ψ Q hf c p s s')
       c p s s')
     (hd : Discipline Q hf s) {a : Nat} (hq : Q a) {o : Obj} (ho : s.g.V.heap a = some o)
     (hfz : rcKind o.1.rc = .mtFrozen) :
-    (∃ o', s'.g.V.heap a = some o' ∧ rcKind o'.1.rc = .mtFrozen) ∧ a ∉ s'.g.D := by
-  induction h generalizing o with
-  | done => exact ⟨⟨o, ho, hfz⟩, hd.notDeleting a hq⟩
-  | own hs _ ih =>
-    obtain ⟨o₁, ho₁, hf₁⟩ := hs.frozen hd hq ho hfz
-    exact ih (hs.discipline hd).2.1 ho₁ hf₁
-  | env hs _ ih =>
-    obtain ⟨o₁, ho₁, hf₁⟩ := hs.frozen hd hq ho hfz
-    exact ih (hs.discipline hd).2.1 ho₁ hf₁
+    (∃ o', s'.g.V.heap a = some o' ∧ NeverFreedBand o'.1.rc) ∧ a ∉ s'.g.D := by
+  suffices key : s.g.FrozenBound a → s'.g.FrozenBound a ∧ a ∉ s'.g.D from
+    let ⟨hb, hD⟩ := key (.of_frozen hd.pendWF ho hfz); ⟨hb.band, hD⟩
+  intro hb
+  clear ho hfz
+  induction h with
+  | done => exact ⟨hb, hd.notDeleting a hq⟩
+  | own hs _ ih => exact ih (hs.discipline hd).2.1 (hs.frozenBound hd hq hb)
+  | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.frozenBound hd hq hb)
 
 end Discipline
 

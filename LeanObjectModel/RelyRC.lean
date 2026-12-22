@@ -565,7 +565,7 @@ theorem EnvRC.rely {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap} (h : 
     refine Rely.setRc fun _ o' ho' => ?_
     rw [ho] at ho'; cases ho'
     unfold RelyCount; rw [hw]; split
-    · exact ⟨hst', hneg, fun hle => by omega⟩
+    · exact ⟨hst', hneg, fun hle => .inl (by omega)⟩
     · omega
   | @commitDec a o L₀ hL ho hrc hst =>
     refine Rely.setRc fun ha o' ho' => ?_
@@ -575,7 +575,7 @@ theorem EnvRC.rely {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap} (h : 
     have hn := rawCount_neg (by omega) hst
     have := hG.protects_count hp ho haD hn (hL.mem_iff.mpr List.mem_cons_self)
     unfold RelyCount; split
-    · exact ⟨by omega, by omega, fun _ => by omega⟩
+    · exact ⟨by omega, by omega, fun _ => .inl (by omega)⟩
     · omega
   | noWrite => exact Rely.refl Q H
   | away he =>
@@ -777,7 +777,8 @@ theorem Interleaved.valueAt_rc {own : LeanHeap → LeanHeap → Prop} {α : Type
     (hx : LeanRepr.boxed H x p) (hpub : SafelyPublished A H' p rd') :
     ValueAt A rd' p x ∧ LeanRepr.boxed H' x p ∧
       (¬ IsScalar p → ∀ o o', H p = some o → H' p = some o' → o.1.rc < 0 →
-        (hc p : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧ (hc p : Int) ≤ -o'.1.rc) := by
+        (hc p : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧
+          ((hc p : Int) < -Layout.rcStickyDrop → (hc p : Int) ≤ -o'.1.rc)) := by
   have hr := hrun.rely hown fun _ _ he => he.rely
   have hb := LeanRepr.boxed_rely hr hx
   refine ⟨⟨H'.footOf p, hpub, LeanRepr.Local.frame (fun _ ha => LeanHeap.footOf_sameShape ha) hb⟩,
@@ -785,7 +786,7 @@ theorem Interleaved.valueAt_rc {own : LeanHeap → LeanHeap → Prop} {α : Type
   have hq : Footprint H p p := Reachable.root ⟨rfl, hp⟩
   have hc' := ((hr p hq).2 o o' ho ho').2
   have hc' := hc'.of_neg hmt
-  exact ⟨hc'.1, by omega, hc'.2 hle⟩
+  exact ⟨hc'.1, by omega, fun hsd => (hc'.2 hle).resolve_right (by omega)⟩
 
 /-- `Interleaved.valueAt_rc` with its premise split: bytes `rd'` encoding
 the cut-down heap at the end (structural; the atomic model's states are
@@ -804,7 +805,8 @@ theorem Interleaved.valueAt_rc_agrees {own : LeanHeap → LeanHeap → Prop} {α
     (hag : ReaderAgrees (H'.footOf p) p rd rd') :
     ValueAt A rd p x ∧ LeanRepr.boxed H' x p ∧
       (¬ IsScalar p → ∀ o o', H p = some o → H' p = some o' → o.1.rc < 0 →
-        (hc p : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧ (hc p : Int) ≤ -o'.1.rc) :=
+        (hc p : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧
+          ((hc p : Int) < -Layout.rcStickyDrop → (hc p : Int) ≤ -o'.1.rc)) :=
   hrun.valueAt_rc hown hx (.of_readerAgrees hE hag)
 
 /-- The case of a call that only reads: its own steps change nothing. -/
@@ -814,7 +816,8 @@ theorem Interleaved.reads_valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] 
     (hx : LeanRepr.boxed H x p) (hpub : SafelyPublished A H' p rd') :
     ValueAt A rd' p x ∧ LeanRepr.boxed H' x p ∧
       (¬ IsScalar p → ∀ o o', H p = some o → H' p = some o' → o.1.rc < 0 →
-        (hc p : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧ (hc p : Int) ≤ -o'.1.rc) :=
+        (hc p : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧
+          ((hc p : Int) < -Layout.rcStickyDrop → (hc p : Int) ≤ -o'.1.rc)) :=
   hrun.valueAt_rc (fun H₁ H₂ (e : H₂ = H₁) => by subst e; exact Rely.refl _ _) hx hpub
 
 end LeanObjectModel

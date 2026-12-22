@@ -380,6 +380,17 @@ theorem PendStep.laidOff {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p
     rw [hV']
     exact (hV.setObj hx (o₁ := (hd, .sealed .ref size [w])) rfl hw fun _ h => hobj h).mono
       fun _ h => .inl h
+  | relCheck _ _ _ _ _ _ _ hV' hrd => rw [hV', hrd]; exact hV.mono fun _ h => .inl h
+  | @relCommit _ _ _ a o _ _ _ ho hst hrc _ _ hinc =>
+    obtain ⟨o', ho', hV', hw, hbt⟩ := hinc
+    rw [ho] at ho'; cases ho'
+    have hinc' : RcUpdate (fun _ => o.1.rc + 1) a s.V s.rd s'.V s'.rd := ⟨o, ho, hV', hw, hbt⟩
+    refine (hV.rcUpdate hinc' fun _ _ _ => ⟨?_, ?_⟩).mono fun _ h => .inl h
+    · have : Layout.intMin ≤ Layout.rcStuckSt := by decide
+      omega
+    · have : (0 : Int) ≤ Layout.intMax := by decide
+      omega
+  | relAbort _ _ hV' hrd => rw [hV', hrd]; exact hV.mono fun _ h => .inl h
 
 /-- **A deletion step keeps the layout**, whatever the exceptions, but
 for the objects being deleted after it: `start` writes the count word
@@ -1148,6 +1159,9 @@ theorem PendStep.pendKept {c p : Nat → Nat} {s s' : GState} {X : Nat → Prop}
     · obtain ⟨_, -, -, -, -, -, hinc, -⟩ := hpt hs
       exact RcUpdate.pendKept (f := fun rc => incRefN rc _) hV hinc
   | getClose _ hx _ _ _ _ _ _ _ _ _ _ _ _ hw => exact hV.pendKept_obj hx (Nat.le_refl _) hw
+  | relCheck _ _ _ _ _ _ _ _ hrd => exact fun _ _ _ _ _ => by rw [hrd]
+  | relCommit _ _ _ _ _ _ _ _ hinc => exact RcUpdate.pendKept hV hinc
+  | relAbort _ _ _ hrd => exact fun _ _ _ _ _ => by rw [hrd]
 
 /-- A deletion step keeps the bytes of every pending block: it writes
 objects' count words and links, and frees objects with their allocation
@@ -1431,7 +1445,8 @@ theorem GRun.valueAt_run {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α} 
     (hx : LeanRepr.boxed s.g.V.heap x w) :
     ValueAt A s'.g.rd w x ∧ LeanRepr.boxed s'.g.V.heap x w ∧
       (¬ IsScalar w → ∀ o o', s.g.V.heap w = some o → s'.g.V.heap w = some o' → o.1.rc < 0 →
-        (hf w : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧ (hf w : Int) ≤ -o'.1.rc) :=
+        (hf w : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧
+          ((hf w : Int) < -Layout.rcStickyDrop → (hf w : Int) ≤ -o'.1.rc)) :=
   h.valueAt hd hQ hx (h.safelyPublished_run hd hV hw)
 
 /-- `GRun.valueAt_run` for an object the caller holds a reference to. -/
@@ -1441,7 +1456,8 @@ theorem GRun.valueAt_run_held {α : Type} [LeanRepr α] [LeanRepr.Local α] {x :
     (hx : LeanRepr.boxed s.g.V.heap x w) :
     ValueAt A s'.g.rd w x ∧ LeanRepr.boxed s'.g.V.heap x w ∧
       (¬ IsScalar w → ∀ o o', s.g.V.heap w = some o → s'.g.V.heap w = some o' → o.1.rc < 0 →
-        (hf w : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧ (hf w : Int) ≤ -o'.1.rc) :=
+        (hf w : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧
+          ((hf w : Int) < -Layout.rcStickyDrop → (hf w : Int) ≤ -o'.1.rc)) :=
   h.valueAt_run hd hV (fun hs => .of_held (hw hs)) hQ hx
 
 /-- In a run's end state, agreement along the cut-down heap's stable
@@ -1469,7 +1485,8 @@ theorem GRun.valueAt_agrees {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : �
     (hx : LeanRepr.boxed s.g.V.heap x w) (hag : ReaderAgrees (s'.g.V.heap.footOf w) w rd s'.g.rd) :
     ValueAt A rd w x ∧ LeanRepr.boxed s'.g.V.heap x w ∧
       (¬ IsScalar w → ∀ o o', s.g.V.heap w = some o → s'.g.V.heap w = some o' → o.1.rc < 0 →
-        (hf w : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧ (hf w : Int) ≤ -o'.1.rc) :=
+        (hf w : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧
+          ((hf w : Int) < -Layout.rcStickyDrop → (hf w : Int) ≤ -o'.1.rc)) :=
   h.valueAt hd hQ hx (.of_readerAgrees (h.footEncodes hd hV hw) hag)
 
 end Run
