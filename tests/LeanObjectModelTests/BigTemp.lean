@@ -3504,16 +3504,18 @@ open LeanObjectModelTests.BigTempRelease (rF NF rangeF)
 def rM (rel : Option (Nat × Nat)) : Marking :=
   ⟨0x40, [], [], 0, [], [], true, single 0x40, false, rel⟩
 
-/-- The box at count `rc`, the record `r`. -/
-def gM (rc : Int) (held : Nat) (r : Marking) (rd : ByteReader) : GState :=
-  ⟨V rc, setRcBytes rd rc, heldOf [(0x40, held)], [.skippedInc 0x40], [], [], [], [], [r], []⟩
+/-- The box at count `rc`, `held` references held, the ledger `L`, the
+record `r`. -/
+def gM (rc : Int) (held : Nat) (L : List InFlight) (r : Marking) (rd : ByteReader) : GState :=
+  ⟨V rc, setRcBytes rd rc, heldOf [(0x40, held)], L, [], [], [], [], [r], []⟩
 
-/-- Before the check and after it, at `-2`; at the commit, other threads'
-increments having frozen the count since (the drop still in flight);
-after the commit. -/
-def g₀ (rd : ByteReader) : GState := gM (-2) 2 (rM none) rd
-def g₀' (rd : ByteReader) : GState := gM (-2) 2 (rM (some (0, 0x40))) rd
-def g₁ (rd : ByteReader) : GState := gM rF (NF + 1) (rM (some (0, 0x40))) rd
+/-- Before the check and after it, at `-2` (two references, the parked
+one among them, an empty ledger); at the commit, other threads'
+increments having frozen the count since (the drop still in flight, the
+ledger's skipped increment one more reference); after the commit. -/
+def g₀ (rd : ByteReader) : GState := gM (-2) 2 [] (rM none) rd
+def g₀' (rd : ByteReader) : GState := gM (-2) 2 [] (rM (some (0, 0x40))) rd
+def g₁ (rd : ByteReader) : GState := gM rF (NF + 1) [.skippedInc 0x40] (rM (some (0, 0x40))) rd
 def g₂ (rd : ByteReader) : GState :=
   ⟨V (rF + 1), setRcBytes (setRcBytes rd rF) (rF + 1), heldOf [(0x40, NF)], [.skippedInc 0x40], [],
     [], [], [], [{ ((rM (some (0, 0x40))).spend 0x40) with rel := none }], []⟩
@@ -3552,6 +3554,14 @@ thread a releaser (`GState.releasers`). -/
 theorem open_counted (rd : ByteReader) :
     (g₀ rd).pendRel 0x40 = 0 ∧ (g₀' rd).pendRel 0x40 = 1 ∧ (g₀' rd).releasers = [0] :=
   ⟨rfl, rfl, rfl⟩
+
+/-- The tracked fixtures are balanced (`GlobalCount`): at `-2` two held
+references and an empty ledger. -/
+theorem inv₀ (rd : ByteReader) : (g₀ rd).Inv ∧ (g₀' rd).Inv :=
+  ⟨⟨globalCount_of_check (l := [(0x40, bx (-2))]) (hl := [(0x40, 2)]) (L := [])
+    (D := []) (by decide), fun _ h => nomatch h⟩,
+   ⟨globalCount_of_check (l := [(0x40, bx (-2))]) (hl := [(0x40, 2)]) (L := [])
+    (D := []) (by decide), fun _ h => nomatch h⟩⟩
 
 theorem inv₁ (rd : ByteReader) : (g₁ rd).Inv :=
   ⟨globalCount_of_check (l := [(0x40, bx rF)]) (hl := [(0x40, NF + 1)]) (L := [.skippedInc 0x40])
@@ -3605,14 +3615,15 @@ theorem commit_not_keepsDown (rd : ByteReader) :
   revert this; decide
 
 /-- **No cleanup step loses the open drop**: from the record with its drop
-in flight, a step keeps it (one release of the box in flight), or is its
-commit (the count up by one, the reference spent) or its abort (nothing
-else changed). `spendLive`, `spendDel` and `erase` ask for no drop in
+in flight, a step keeps it (one release of the box in flight, and every
+open drop's reference still parked), or is its commit (the count up by
+one, the reference spent) or its abort (nothing else changed). `spendLive`, `spendDel` and `erase` ask for no drop in
 flight (`r.rel = none`): without that guard `spendLive` would spend the
 parked reference the drop is of, and `erase` drop the record, the
 release gone from `GState.pendRel` with no add. -/
 theorem open_kept (rd : ByteReader) {c : Nat → Nat} {s' : GState} (h : MarkCleanup A c (g₁ rd) s') :
-    s'.pendRel 0x40 = 1 ∨ (c = single 0x40 ∧ s'.V.heap 0x40 = some ({ (bx rF).1 with rc := rF + 1 }, (bx rF).2)) ∨
+    (s'.pendRel 0x40 = 1 ∧ ∀ r ∈ s'.marks, ∀ t a, r.rel = some (t, a) → 0 < r.parked a) ∨
+      (c = single 0x40 ∧ s'.V.heap 0x40 = some ({ (bx rF).1 with rc := rF + 1 }, (bx rF).2)) ∨
       (c = (fun _ => 0) ∧ s'.V = (g₁ rd).V ∧ s'.pendRel 0x40 = 0) := by
   have hone : ∀ {i : Nat} {r : Marking}, (g₁ rd).marks[i]? = some r → i = 0 ∧ r = rM (some (0, 0x40)) :=
     fun {i} {r} hi => by
@@ -3634,16 +3645,46 @@ theorem open_kept (rd : ByteReader) {c : Nat → Nat} {s' : GState} (h : MarkCle
     obtain ⟨rfl, rfl⟩ := hone hi
     subst e; exact .inr (.inr ⟨rfl, rfl, rfl⟩)
 
-/-- At `-1`, the add being the last reference's (`spendDel` takes that
-whole), the commit does not apply and the abort closes the drop. -/
-def gA (rd : ByteReader) : GState := gM (-1) 1 (rM (some (0, 0x40))) rd
+/-- At `-1` (one reference, the parked one, an empty ledger), the add
+being the last reference's, the commit does not apply and the abort
+closes the drop; the record then has none in flight, and `spendDel`
+takes the last reference whole (`DelStep.start`), the box joining the
+objects being deleted. -/
+def gA (rd : ByteReader) : GState := gM (-1) 1 [] (rM (some (0, 0x40))) rd
+def gA' (rd : ByteReader) : GState := gM (-1) 1 [] (rM none) rd
+
+/-- After the deletion's start: the reference spent, the count word
+written 0, the box on the deletion list. -/
+def gD (rd : ByteReader) : GState :=
+  ⟨V (-1), setRcBytes (setRcBytes rd (-1)) 0, fun q => heldOf [(0x40, 1)] q - single 0x40 q, [],
+    [0x40], [⟨some (0x40, 0), [], none⟩], [], [],
+    [{ ((rM none).spend 0x40).unmark [0x40] with res := [] }], []⟩
+
+theorem invA (rd : ByteReader) : (gA rd).Inv ∧ (gA' rd).Inv :=
+  ⟨⟨globalCount_of_check (l := [(0x40, bx (-1))]) (hl := [(0x40, 1)]) (L := [])
+    (D := []) (by decide), fun _ h => nomatch h⟩,
+   ⟨globalCount_of_check (l := [(0x40, bx (-1))]) (hl := [(0x40, 1)]) (L := [])
+    (D := []) (by decide), fun _ h => nomatch h⟩⟩
 
 theorem abort_at_last (rd : ByteReader) :
-    MarkCleanup A (fun _ => 0) (gA rd) { gA rd with marks := [rM none] } ∧
-      ¬ (Layout.rcStuckSt < (-1 : Int) ∧ (-1 : Int) < -1) :=
+    MarkCleanup A (fun _ => 0) (gA rd) (gA' rd) ∧
+      ¬ (Layout.rcStuckSt < (-1 : Int) ∧ (-1 : Int) < -1) ∧
+      MarkCleanup A (single 0x40) (gA' rd) (gD rd) :=
   ⟨.spendAbort (i := 0) (a := 0x40) (t := 0) (r := rM (some (0, 0x40))) rfl rfl rfl
     (fun o ho => by
       cases (show (V (-1)).heap 0x40 = some (bx (-1)) from rfl).symm.trans ho; decide) rfl,
-   by decide⟩
+   by decide,
+   .spendDel (i := 0) (a := 0x40) (r := rM none) rfl rfl (by decide)
+    (.start (o := bx (-1)) rfl List.not_mem_nil
+      (fun _ _ => ⟨by simp [bx, LeanObjectModelTests.RelySteps.box],
+        by simp [bx, LeanObjectModelTests.RelySteps.box]⟩)
+      (by decide) (by show heldOf [(0x40, 1)] 0x40 = 1; rw [heldOf_self])
+      (fun _ h => nomatch h) (fun _ => rfl)
+      (countWord rd (-1) (by unfold RcRange; decide)) (by unfold AllocBacked; exact ⟨16, List.mem_singleton_self _⟩) rfl
+      (setRcBytes_writes _ _) (fun _ => setRcBytes_at _ _) (fun h => absurd h (by decide))
+      rfl rfl rfl rfl rfl)
+    rfl rfl
+    (fun r' hr' hf => by simp only [gA', gM, List.mem_singleton] at hr'; subst hr'; cases hf)
+    rfl rfl rfl⟩
 
 end LeanObjectModelTests.BigTempCleanup

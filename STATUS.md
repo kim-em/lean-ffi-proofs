@@ -2570,7 +2570,9 @@ and its exit are on main.
     the markings' drops in flight. Proved for the split: the commit at
     `LEAN_RC_STICKY` keeps `FrozenBound`, `KeepsBound` and
     `LedgerWF` (`BigTempCleanup.commit_bounds`), `markRel` is needed
-    (`PendingWFFields.markRel_needed`), and the merged step lemmas
+    (`PendingWFFields.markRel_needed`), the abort at `-1` hands the
+    last reference to `spendDel` (`BigTempCleanup.abort_at_last`, from
+    balanced fixtures, `inv₀`, `invA`), and the merged step lemmas
     carry it (`MarkCleanup.countMove`, `keepsBound`, `keepsDown` with
     its premise and `keepsDown_or`, `MarkCleanup.rel`,
     `MarkSplit.rel`, `EnvStep.rel`). Queued after it: FROZEN-SUM, keeping a

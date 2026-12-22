@@ -7611,9 +7611,11 @@ the references it parked, one at a time, and the record going:
   stays (a marked object no reference reaches is a leak, kept marked);
 - `erase`: a failed record with nothing parked, reserved or marked goes;
 - `spendCheck`, `spendCommit`, `spendAbort` (OPSPLIT-1c): the drop of a
-  parked reference to `a` split at its test (`lean_dec_ref`'s
-  multi-threaded path, lean.h:667-676, as `PendStep.relCheck`,
-  `relCommit` and `relAbort`): `spendCheck` is the
+  parked reference to `a` split at its test (`lean_dec_ref` of a
+  multi-threaded count, lean.h:749-755, calls `lean_dec_ref_cold`,
+  object.cpp:469-484, which tests `lean_is_never_freed` and then runs
+  the `fetch_add` apart; as `PendStep.relCheck`, `relCommit` and
+  `relAbort`): `spendCheck` is the
   `lean_is_never_freed` test failing, the count above
   `LEAN_RC_STICKY_DROP` and below 0, the drop then in flight
   (`Marking.rel`, a thread name `t` below `threadBound` and no releaser
@@ -7637,8 +7639,12 @@ flight. This narrows the rely to that runtime fact: without it,
 `spendLive` could spend the parked reference an open drop is of, and
 `erase` then drop the record, leaving the runtime's outstanding add with
 no step (the release gone from `GState.pendRel` with no `+1`). A whole
-`spendLive` with no drop in flight is the check and its add with nothing
-between, a run more.
+`spendLive` with no drop in flight covers both of the cold path's
+outcomes on a count it does not take to 0: the `lean_is_never_freed`
+test passing, which returns before any add and changes no count (a
+frozen count, `EnvPrim` with no write), and, on a count above
+`LEAN_RC_STICKY_DROP`, the test failing and its add following with
+nothing between, a run more of the split arms.
 A failed record whose marked objects leak (a sticky count, a cycle)
 stays.
 A `spendDel` is a `DelStep.start`, so a drop whose deletion would have
