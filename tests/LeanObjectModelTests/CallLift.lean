@@ -19,8 +19,11 @@ at an entry where the matching entry condition fails (the ledger
 premise `reads` at the pending acquisition; `protect` at the protected
 string and the shared protected constructor; `roots` at the global
 another thread holds; `storage` at the constructor with no allocator
-record, the oversized block and the child at `2 ^ 48`; `ranges` at an
-object past `m_rc`'s range).
+record, the oversized block and the child at `2 ^ 48`); `ranges` fails
+at an object past `m_rc`'s range the call does not read, a check of the
+field alone. The write's `¬ Q` and `StaleOnly` clauses and the retain's
+`Q` clause have no fixture of their own (the free's and the drop's are
+the same conditions).
 
 - **No run of own steps reaches the lifted next state**, for any skips
   recorded, since every such run keeps the discipline (`GRun.call`):
@@ -53,9 +56,10 @@ object past `m_rc`'s range).
   a run of own steps to the lifted next state (`CallStep.liftOwn`), and
   from its entry, every entry condition met, with no per-step premise
   (`LegalRun.liftOwn_entry`).
-- **A write keeps a string's UTF-8** (`CallStep.write`'s premise): a
-  rewrite of the empty string to a byte that is no UTF-8 is excluded,
-  and the checker rejects it.
+- **A write keeps a string's UTF-8** (`CallStep.write`'s premise): the
+  empty string at capacity 2 rewritten to `"a"` is a legal write; to the
+  byte `0xFF`, which is no UTF-8, every other premise holds and the
+  UTF-8 one fails, and the replay's check (`utf8KeptB`) rejects it.
 -/
 
 namespace LeanObjectModelTests.CallLift
@@ -852,10 +856,11 @@ example (G : Nat → Prop) : ¬ LiftEntry A kQ khf G κK [0x40] := fun h =>
 range (`INT_MAX`), which no encoding holds, so only an object the call
 does not read can have it (the layout need not encode such an object):
 here a string at `0x80` beside the call's argument, which the call
-neither holds nor reaches, its bytes not laid out. The other entry
-conditions are about what the call reads, which this object is not; the
-condition is the global invariant's form (`CallGlobal.objs`), asked of
-every object. -/
+neither holds nor reaches, its bytes not laid out. A check of the field
+alone: the fixture is not shown a state of the discipline (no reference
+accounts for the hidden object's count), and no legal operation is run
+from it. The condition is the global invariant's form
+(`CallGlobal.objs`), asked of every object. -/
 def κO : RunState :=
   ⟨⟨⟨.ofList [(0x40, strObj 1), (0x80, strObj (2 ^ 31))], [], [(0x40, 33), (0x80, 33)]⟩, rd₁,
       heldOf [(0x40, 1)], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False⟩
