@@ -751,7 +751,20 @@ domain clause it gives):
 Every later state of the run keeps them: what it reads, its entry read
 or is fresh (`StepBack`, `CallStep.callGlobal`), no operation changes a
 persistent object (`CallStep.keep_persistent`), and an object of `Q` is
-present (`Discipline.present`), so not fresh. -/
+present (`Discipline.present`), so not fresh.
+
+The conditions are sufficient, not exact: they ask of everything the
+call can read what only the objects its run touches need. Legal runs
+whose every step meets `LiftStepOK` fail them, for example a callee
+returning an object of `Q` it never changes beside a drop of another
+argument (`protect`), a drop from `-2` to `-1` of an argument whose
+other count is a stable edge from an array outside the call's reach,
+its `edgeInc` entry cancelled (`reads`), and the drop freeing a leaf
+root at `2 ^ 48` on `aarch64_va52`, which the deletion helper receives
+directly and never enqueues (`storage`). Such runs still lift step by
+step (`CallStep.liftOwn`, each step's `LiftStepOK` asked where it runs),
+but not through `LegalRun.liftOwn_entry`, and `CodeLiftsAt`, which asks
+`LiftEntry`, does not admit them. -/
 structure LiftEntry (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop)
     (κ : RunState) (xs : List Nat) : Prop where
   reads : ∃ R : Nat → Prop, CallReads G R κ.g.L (CallState.entry xs κ.g.V κ.g.rd) ∧
