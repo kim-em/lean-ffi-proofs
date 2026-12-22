@@ -5237,6 +5237,15 @@ theorem MarkSplit.Writes.heap_eq {Q : Nat → Prop} {s s' : GState} {N : List Na
     (h : MarkSplit.Writes A Q s s' N) {a : Nat} (ha : a ∉ N) : s'.V.heap a = s.V.heap a := by
   rw [h.2.2.1.1]; exact LeanHeap.markRc_of_not_mem ha
 
+/-- A split marking's step leaves the objects of the set it checks as
+they are: what it writes it marks, and what it marks is outside that
+set (`MarkSplit.Writes`). So a walk is a `Rely` step on its own set by its
+own premises, whatever the discipline says of reservations. -/
+theorem MarkSplit.heap_eq_of {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s') {a : Nat}
+    (ha : Q a) : s'.V.heap a = s.V.heap a := by
+  obtain ⟨N, hW⟩ := h.writes
+  exact hW.heap_eq fun hN => (hW.2.1 a hN).1 ha
+
 
 
 /-- **What a split marking's step leaves marked is shared by count**: an
@@ -16024,7 +16033,7 @@ theorem OwnWalk.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' :
   have hinv' := he.inv hd.inv hd.deletions
   have hsh' := he.shape hd.inv hd.deletions
   have hQh : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq =>
-    hw.heap_eq fun hr => (hd.reserved a hr).2.1 hq
+    hw.step.heap_eq_of hq
   have hcallreach : ∀ r ∈ s.g.marks, r.byCall = true → ∀ x ∈ r.res,
       OwnedReach s.g.V.heap s.g.L (fun _ => True) (fun q => 0 < r.parked q) x :=
     fun r hr hb x hx => ((hd.callMark r hr hb).2 x hx).mono_P (fun _ _ => trivial) fun _ h => h.1
@@ -17737,7 +17746,7 @@ theorem GRun.callMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → N
     refine ⟨o, o', ho, ho', .step ?_ hrun⟩
     rcases hs.facts_or hd.inv with hF | hw
     rotate_left
-    · rw [hw.heap_eq fun hr => (hd.reserved a hr).2.1 hq, ho] at ho₁; cases ho₁
+    · rw [hw.step.heap_eq_of hq, ho] at ho₁; cases ho₁
       exact InPlaceStep.refl _ _
     -- the call's step: a count moved (`RCMove`), or an in-place update
     have hcount : o₁ = ({ o.1 with rc := o₁.1.rc }, o.2) → MtMove o.1.rc o₁.1.rc →
