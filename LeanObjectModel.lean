@@ -73,3 +73,4 @@ public import LeanObjectModel.OwnRuns
 public import LeanObjectModel.BigTempRuns
 public import LeanObjectModel.BigTempSign
 public import LeanObjectModel.OwnNest
+public import LeanObjectModel.OwnApply
