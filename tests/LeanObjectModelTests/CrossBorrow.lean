@@ -185,7 +185,7 @@ theorem own_inc : OtherStep A Q hf (fun _ => 0) pInc o₀ o₁ := by
 thread holds; `a` at count `-2`: the slot's reference and the paused
 thread's, its result pending (the paused thread's reference, parked, and
 its result are `held`'s two). -/
-def th : Obj := (⟨-1, 24, 0, OpaqueKind.thunk.tag⟩, .sealed .thunk 24 [0, 0x40])
+def th : Obj := (⟨-1, 24, 0, OpaqueKind.thunk.tag⟩, .sealed .thunk 24 [0x40, 0])
 
 def e₀ : RunState :=
   ⟨⟨⟨.ofList [(0x40, bx (-2)), (0x80, th)], [], [(0x40, 16), (0x80, 24)]⟩, fun _ => none,
@@ -195,6 +195,9 @@ def e₀ : RunState :=
 example : e₀.g.Inv :=
   ⟨globalCount_of_check (l := [(0x40, bx (-2)), (0x80, th)]) (hl := [(0x40, 2), (0x80, 1)])
     (L := [.incPending 0x40]) (by decide), fun _ h => by cases h⟩
+
+/-- The thunk is forced: `lean_thunk_get` reads `a` from its `m_value`. -/
+example : ThunkGetPre 0x80 e₀.g.V := ⟨_, 24, 0x40, 0, rfl, by decide⟩
 
 /-- `a`'s own references are the paused thread's and the slot's: not a root. -/
 example : ¬ (e₀.mine 0x40 + hf 0x40 + e₀.g.parkedHeld 0x40 + e₀.g.L.count (.incPending 0x40) <
@@ -217,9 +220,14 @@ def P : Obj := (⟨1, 16, 1, 0⟩, .ctor [0x40] [])
 def mk : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, fun _ => 0, false⟩
 
 def x₀ : RunState :=
-  ⟨⟨⟨.ofList [(0x40, bx (-2)), (0x100, P)], [], [(0x40, 16), (0x100, 16)]⟩, fun _ => none,
+  ⟨⟨⟨.ofList [(0x40, bx (-1)), (0x100, P)], [], [(0x40, 16), (0x100, 16)]⟩, fun _ => none,
     heldOf [(0x40, 1), (0x100, 1)], [.incPending 0x40], [], [], [], [], [mk],
     [.acquire 0x40 1 (.slot [0x100])]⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+/-- The state is in the global invariant: what excludes it is `pendPublic` alone. -/
+example : x₀.g.Inv :=
+  ⟨globalCount_of_check (l := [(0x40, bx (-1)), (0x100, P)]) (hl := [(0x40, 1), (0x100, 1)])
+    (L := [.incPending 0x40]) (by decide), fun _ h => by cases h⟩
 
 /-- `P` is not `OtherAccessible`: its one reference is the lender's,
 parked; so `Discipline.reservedPrivate` admits the reservation. -/
