@@ -20025,14 +20025,14 @@ theorem OtherStepP.frame {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunStat
           .inl fun a o o' _ ho ho' => .inl (by rw [hV, ho] at ho'; cases ho'; rfl)⟩
       | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e =>
         have hV : s'.g.V = s.g.V := by rw [e]
-        exact ⟨hmk fun _ _ => by rw [hV], fun _ _ _ _ _ => by rw [hV],
+        exact ⟨hmk fun _ _ => by rw [hV], fun _ _ _ _ _ => .inl (by rw [hV]),
           .inl fun a o o' _ ho ho' => .inl (by rw [hV, ho] at ho'; cases ho'; rfl)⟩
       | spendAbort _ _ _ _ e =>
         have hV : s'.g.V = s.g.V := by rw [e]
-        exact ⟨hmk fun _ _ => by rw [hV], fun _ _ _ _ _ => by rw [hV],
+        exact ⟨hmk fun _ _ => by rw [hV], fun _ _ _ _ _ => .inl (by rw [hV]),
           .inl fun a o o' _ ho ho' => .inl (by rw [hV, ho] at ho'; cases ho'; rfl)⟩
       | @spendCommit _ _ _ b _ _ ob _ _ _ _ _ _ hob _ hrc _ _ hup =>
-        refine ⟨fun a o o' _ ho ho' => hcm ho ho', fun a o _ ho h0 => ?_,
+        refine ⟨fun a o o' _ ho ho' => .inl (hcm ho ho'), fun a o _ ho h0 => .inl ?_,
           .inl fun a o o' _ ho ho' => .inl (hbd ho ho')⟩
         rw [hup.heap_apply hob]
         by_cases e : a = b

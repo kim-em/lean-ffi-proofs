@@ -3590,7 +3590,7 @@ theorem commit_bounds (rd : ByteReader) :
   ⟨⟨bx rF, rfl, by decide, by rw [pendRel₁]; decide⟩,
     ⟨({ (bx rF).1 with rc := rF + 1 }, (bx rF).2), rfl, by decide, by rw [pendRel₂]; decide⟩,
     (commit_step rd).keepsBound,
-    (EnvStep.cleanup (Ψ := []) (Q := fun _ => False) (hf := fun _ => 0)
+    (EnvStepP.cleanup (Ψ := []) (Q := fun _ => False) (P := fun _ => False) (hf := fun _ => 0)
       (commit_step rd)).ledgerWF (inv₁ rd) (.empty rfl rfl) (ledgerWF₁ rd) (pendWF₁ rd)⟩
 
 /-- **`MarkCleanup.keepsDown` needs its premise**: the commit raises the
