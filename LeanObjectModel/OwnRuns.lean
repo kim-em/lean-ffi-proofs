@@ -1330,7 +1330,8 @@ theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
 /-- **`OverReturn` as the call's own steps**: nothing through
 `lean_apply_m`; through `apply_oversat`, an exclusive `f`'s retired block
 freed (`AllocStep.free`, the call's token, `OverCall.ownRun`'s), a shared
-`f` dropped (`OwnStep.decRefRun`). For the runtime's reading,
+`f` dropped (`OwnStep.decRefRun_skips`), the ledger the entry's and,
+for the drop, its skips (`DropSkips`). For the runtime's reading,
 `lean_free_object` reading the closure's tag and size, `rd₀` must be the
 bytes at `OverCall`'s retirement (where the closure was encoded,
 `AllocStep.retire`'s `ObjAt`): this lemma takes any token of the
@@ -1350,6 +1351,8 @@ theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       ((raw' = s.g.raw ∧ resv' = s.g.resv ∧ mt = s.mineTok) ∨
         (rf = false ∧ hdr.rc = 1 ∧ raw' = s.g.raw.erase (f, n) ∧ resv' = s.g.resv.erase (f, n) ∧
           mt = fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ raw' ++ resv')) ∧
+      (rf = false ∧ hdr.rc ≠ 1 → ∃ L₂, L' = s.g.L ++ L₂ ∧ DropSkips s.g.V.heap V'.heap f L₂) ∧
+      (¬ (rf = false ∧ hdr.rc ≠ 1) → L' = s.g.L) ∧
       GRun (OwnStep A Q hf) env c (fun _ => 0) s
         ⟨⟨V', rd', fun q => s.g.held q - c q, L', s.g.D, s.g.dels, raw', resv', s.g.marks⟩,
           fun q => s.mine q - c q, mt, s.hfTok⟩ := by
@@ -1359,7 +1362,7 @@ theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     simp only [↓reduceIte] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨fun _ => 0, s.g.L, s.g.raw, s.g.resv, s.mineTok, by simp, .inl ⟨rfl, rfl, rfl⟩,
-      (GRun.done s).cast (fun _ => rfl) (fun _ => rfl)⟩
+      fun h => (nomatch h.1), fun _ => rfl, (GRun.done s).cast (fun _ => rfl) (fun _ => rfl)⟩
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte] at h
     by_cases h1 : hdr.rc = 1
@@ -1369,7 +1372,7 @@ theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       have hrr := ht.2.2.2 _ hp
       have hpend := hl.2.2.1
       refine ⟨fun _ => 0, s.g.L, _, _, _, by simp [h1], .inr ⟨rfl, h1, rfl, rfl, rfl⟩,
-        .own (.alloc (.free (List.mem_append.mp hrr) hp rfl hw rfl rfl rfl rfl rfl rfl)
+        fun h => absurd h1 h.2, fun _ => rfl, .own (.alloc (.free (List.mem_append.mp hrr) hp rfl hw rfl rfl rfl rfl rfl rfl)
           (fun _ => Nat.zero_le _) rfl (fun b hb hnm => ?_) rfl rfl
           (fun x o h h' => by simp only at h'; rw [h] at h'; cases h') (fun _ _ _ _ _ => rfl) rfl)
           (.done _)⟩
@@ -1382,9 +1385,9 @@ theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       · exact .inl (by simp only at e h2 ⊢; omega)
     · rw [iteF h1] at h
       obtain ⟨hf1, hdom, hst⟩ := hsh rfl h1
-      obtain ⟨L', hrun⟩ := OwnStep.decRefRun (Q := Q) (hf := hf) (env := env) s hdom h hf1 hst
-      exact ⟨single f, L', s.g.raw, s.g.resv, s.mineTok, by simp [h1], .inl ⟨rfl, rfl, rfl⟩,
-        hrun.cast (fun _ => rfl) (fun _ => rfl)⟩
+      obtain ⟨L₂, hS, hrun⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) (env := env) s hdom h hf1 hst
+      exact ⟨single f, _, s.g.raw, s.g.resv, s.mineTok, by simp [h1], .inl ⟨rfl, rfl, rfl⟩,
+        fun _ => ⟨L₂, rfl, hS⟩, fun h => absurd ⟨rfl, h1⟩ h, hrun.cast (fun _ => rfl) (fun _ => rfl)⟩
 
 /-! ## Composing runs of the call's own steps -/
 
