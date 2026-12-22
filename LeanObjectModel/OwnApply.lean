@@ -55,7 +55,11 @@ hypothesis about any run from the code's entry. Here:
   recursively), under the domains each phase asks at the states the
   composition builds (`ApplyDom`, recursive as `ApplyAux` is: the
   over-application's rest is asked at the state `OverExit` names, after
-  the code run `ILiftsAt.codeRunsAt` gives);
+  the code run `ILiftsAt.codeRunsAt` gives), with a continuation `P`
+  asked at the application's actual end (`ApplyEnd` for the scalar and
+  `fix_args` arms, the code's lifted end resumed for a saturated call,
+  the rest's for an over-application) and concluded there (a consumer
+  that marks the result asks `ResultPrivate`, `MarkPrivate.lean`);
 - the application lending the caller's objects for in-place updates
   (`ApplyAux.nestRunMut`): every run above is `GRun.callMut`'s, its own
   steps protecting `Q₀` and the other threads' steps and the discipline
@@ -720,7 +724,8 @@ state the composition has it run in, and no other: the code's run at
 the entry the release or `OverCall`'s own steps build (`ReleaseEntry`,
 `OverEntry`), and what runs after the code at the lifted end of the
 code's run (`ILiftsAt`'s `P`), then at the state `OverReturn`'s own step leaves
-(`OverExit`):
+(`OverExit`), and the continuation `P r u` at the application's actual
+end `u` returning `r` (what the caller does next, asked where it runs):
 - a scalar `f`: the drops of the arguments (`DecEachDom`);
 - `fix_args`: a packable result and the release's domain (`ReleaseDom`);
 - a saturated call: the release's domain, and the code's contract among
@@ -798,7 +803,8 @@ which `ILiftsAt.codeRunsAt` gives its run for each sequential
 execution, one among other threads as itself with no other threads'
 step, `CodeSpec.LegalI`, `IEnvSteps.own`), is a run of the
 caller's to a state at the application's view and bytes, holding what
-it held less `f` and the arguments and plus the result: the scalar
+it held less `f` and the arguments and plus the result, the call's own
+marking idle, at which `ApplyDom`'s continuation `P` holds: the scalar
 arm's drops (`DecEach.ownRun`); `fix_args` (`FixArgs.ownRun`); a
 saturated call (`ReleaseClosure.nestRun`, then the code's run nested);
 an over-application (`OverCall.composeRun`: `OverCall`'s run, the code's

@@ -78,6 +78,7 @@ public import LeanObjectModel.OwnNest
 public import LeanObjectModel.CallLift
 public import LeanObjectModel.CallLiftI
 public import LeanObjectModel.OwnApply
+public import LeanObjectModel.MarkPrivate
 public import LeanObjectModel.OwnForce
 public import LeanObjectModel.OwnForceShared
 public import LeanObjectModel.OwnForceMixed

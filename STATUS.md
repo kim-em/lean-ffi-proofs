@@ -1959,7 +1959,27 @@ and its exit are on main.
     steps alone before and after it, a premise over every state at the
     application's end, which only a result needing no marking meets in
     general; `ThunkForceShared.ownRunAt` takes the marking at the
-    application end a client built), and the publication
+    application end a client built. Toward discharging that premise
+    (A3d-1): `ApplyDom` now carries a continuation `P`, asked at the
+    application's actual end (`ApplyEnd` for the scalar and `fix_args`
+    arms, the code's lifted end resumed for a saturated call) and
+    concluded by `ApplyAux.nestRun`; `ResultPrivate` states that the
+    result's unshared `MarkSet` is outside `Q`, not `OtherAccessible`,
+    reached from no deletion, marking reservation or operation in
+    flight (`GState.PendReach`); from it the call's own start of the
+    marking is an own step (`OwnStep.markStart_of_private`, tested at
+    `OwnForceSharedFresh`'s application end, `MarkPrivate.lean`). Queued
+    as A3d-1b: the forward solo `MarkSplit` completion (each iteration,
+    the finish, from the start's state to an idle one with
+    `MarkMtCall.Ret`), `Publishable` (the frontier the walk does not
+    mark is shared, outside the deletion list and unmarked), derived if
+    possible from a closure invariant of the discipline (a shared object
+    points only to shared, persistent or scalar objects, as
+    `lean_mark_mt` before publishing and every shared write maintain;
+    its narrowest true form, e.g. outside an in-progress walk or modulo
+    the walk's worklist and parked slots, to be settled), added as a
+    separate conjunct where the thunk's `P` is used, and `hmark`'s
+    removal from `ThunkForceShared.ownRun` and `mixedRunApply`), and the publication
     (`OwnStepM.thunkValueShared`: what the result reaches shared, whoever
     holds it, the call and its caller's frame keeping aliases of an
     object already multi-threaded as in the runtime), as one run of own
