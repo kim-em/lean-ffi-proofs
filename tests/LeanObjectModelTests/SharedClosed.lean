@@ -11,8 +11,12 @@ import LeanObjectModelTests.MarkSplit
 `GState.SharedClosed` (the `Discipline` field `sharedClosed`) asks of a
 shared object off the deletion list and no marking's that each owning
 edge, its `stale` entries excluded, is to a shared object. Each of its
-three exclusions is needed: at each state below `SharedClosed` holds
-and the form without that exclusion fails.
+three exclusions is needed for the invariant over bare states: at each
+state below `SharedClosed` holds and the form without that exclusion
+fails. The first two are reached by the model's steps; the third is not
+a case the discipline admits (a shared object off the deletion list and
+unmarked is `Visible`, so `Discipline.staleSource` leaves it no `stale`
+entry), only one a bare `GState` can be.
 
 - (i) a marked source (`pause_closed`): `MarkSplit.lean`'s pause, by the
   split marking's own steps (`MarkSplit.start`, `MarkSplit.step`), the
@@ -27,11 +31,17 @@ and the form without that exclusion fails.
 - (iii) `stale` edges (`stale_closed`): a shared object off the deletion
   list, unmarked, with a `stale` entry to an address holding an
   unshared object at count 1 (the edge's old target freed and the
-  address adopted again), built directly, not reached by steps.
+  address adopted again), built directly, not reached by steps, and not
+  a state of the discipline: there the exclusion is implied by
+  `staleSource` (and the split marking marks no source with a `stale`
+  entry, `MarkSplit.step`, `MarkSplit.fail`), so it is harmless but not
+  necessary for `Discipline.sharedClosed`.
 
 And the closure is a real constraint: a chain `R → S → T` with `S` alone
 shared is not `SharedClosed` (`chain_not_closed`), the case a walk from
-`R` (marking `R`, skipping `S`) leaves `T` unshared.
+`R` (marking `R`, skipping `S`) leaves `T` unshared, at a state the
+global accounting (`GlobalInv`: the call holding `R` alone, `S` and `T`
+each counted by their one incoming edge) admits.
 -/
 
 namespace LeanObjectModelTests.SharedClosed
@@ -286,7 +296,11 @@ discounted), and the form that counts `stale` entries fails at it. This
 state is built directly: the route to it (the slot given up while `Y`
 was unshared, `SlotAct.giveUp`; the old target freed; `Y` marked shared
 by a walk that meets the freed address; the address adopted again,
-`AllocStep.adopt`) is not run here. -/
+`AllocStep.adopt`) is not run here. It shows the exclusion needed for
+the invariant over bare states only: no state of the discipline has it,
+`Y` being shared, off the deletion list and unmarked, so `Visible`, and
+`Discipline.staleSource` asking a `stale` entry's source to be deleting
+or not visible. -/
 theorem stale_closed (rd : ByteReader) : (gx rd).SharedClosed ∧ ¬ ClosedStaleToo (gx rd) := by
   refine ⟨fun y oy x hy hu _ _ hlt => ?_, fun h => ?_⟩
   · have hm := mem_of_lookup_eq_some hy
@@ -310,16 +324,21 @@ def lc : List (Nat × Obj) :=
   [(0x100, (⟨1, 16, 1, 0⟩, .ctor [0x200] [])), (0x200, (⟨-1, 16, 1, 0⟩, .ctor [0x300] [])),
     (0x300, (⟨1, 8, 0, 0⟩, .ctor [] []))]
 
+/-- The chain held by `R`'s one reference alone: `S` and `T` each counted
+by their one incoming edge. -/
 def gc (rd : ByteReader) : GState :=
-  ⟨.ofHeap (.ofList lc), rd, heldOf [(0x100, 1), (0x200, 1), (0x300, 1)], [], [], [], [], [], [], []⟩
+  ⟨.ofHeap (.ofList lc), rd, heldOf [(0x100, 1)], [], [], [], [], [], [], []⟩
 
-/-- **The chain `R → S → T` with `S` alone shared is not `SharedClosed`**:
-`S` is shared, off the deletion list and unmarked, and its owning edge
-is to the unshared `T`. A walk from `R` marks `R` alone (its `MarkSet`),
-skipping the shared `S`, so it leaves `T` unshared. -/
+/-- **The chain `R → S → T` with `S` alone shared is not `SharedClosed`**,
+though the global accounting admits it (`GlobalInv`): `S` is shared, off
+the deletion list and unmarked, and its owning edge is to the unshared
+`T`. A walk from `R` marks `R` alone (its `MarkSet`), skipping the shared
+`S`, so it leaves `T` unshared. -/
 theorem chain_not_closed (rd : ByteReader) :
-    ¬ (gc rd).SharedClosed ∧ MarkSet isUnshared (LeanHeap.ofList lc) 0x100 [0x100] := by
-  refine ⟨fun h => ?_, ?_⟩
+    GlobalInv (gc rd).V (gc rd).held (gc rd).L (gc rd).D ∧
+      ¬ (gc rd).SharedClosed ∧ MarkSet isUnshared (LeanHeap.ofList lc) 0x100 [0x100] := by
+  refine ⟨show GlobalInv (.ofHeap (.ofList lc)) (heldOf [(0x100, 1)]) [] [] from
+    ⟨globalCount_of_check (l := lc) (by decide), fun _ h => by cases h⟩, fun h => ?_, ?_⟩
   · obtain ⟨ox, hx, hs⟩ := h 0x200 _ 0x300 rfl (by decide) (by simp [gc])
       (fun ⟨r, hr, _⟩ => by simp [gc] at hr)
       (show ([] : List InFlight).count (.stale 0x200 0x300) < ([0x300] : List Nat).count 0x300 by decide)

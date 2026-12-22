@@ -11561,9 +11561,11 @@ theorem GState.PendingWF.not_slotWrite {g : GState} (hw : g.PendingWF) {t : Nat}
 `Discipline` field `sharedClosed`): a shared object (`isUnshared` false:
 multi-threaded or persistent) off the deletion list and no marking's has
 each owning edge, an edge to `x` beyond its `stale` entries to `x`, to an
-allocated shared object. Three exclusions, each needed (each tested in
+allocated shared object. Three exclusions, each needed for the
+invariant over bare states (each tested in
 tests/LeanObjectModelTests/SharedClosed.lean, at a state that is
-`SharedClosed` where the form without it fails):
+`SharedClosed` where the form without it fails), the first two at states
+the model's steps reach:
 (i) a marked source: a walk in progress (`MarkSplit.step`) writes the
 popped object's count shared and then pushes its unshared children, so a
 marked object's children may be unshared until the walk reaches them, and
@@ -11576,7 +11578,11 @@ by the split steps and the cleanup's spend);
 (iii) `stale` edges: a slot a deletion already dropped stays in its
 object as a `stale` entry, whose target may be freed and its address
 adopted again at count 1 (`AllocStep.adopt`) (`stale_closed`, a state
-built directly). A chain `R → S → T` with `S` alone shared is not
+built directly). In the discipline (iii) is implied, not needed: a shared
+object off the deletion list and unmarked is `Visible`, so
+`Discipline.staleSource` leaves it no `stale` entry (and `MarkSplit.step`
+and `MarkSplit.fail` mark no source with one); the owning-edge form is
+kept for the bare-state lemmas, where it is weaker. A chain `R → S → T` with `S` alone shared is not
 `SharedClosed` (`chain_not_closed`). -/
 def GState.SharedClosed (g : GState) : Prop :=
   ∀ y oy x, g.V.heap y = some oy → isUnshared oy.1.rc = false → y ∉ g.D → ¬ g.Marked y →
