@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 module
 
-public import LeanObjectModel.BigTemp
+public import LeanObjectModel.BigTempHolders
 
 /-!
 # A big-number call's temporaries at a live shared count (milestone 5)
@@ -51,7 +51,11 @@ skip faithfully, and the erasure holds up to that residue:
   how the counts move between the steps;
 - `TempRun`, a labelled run of `RelySteps.lean`'s whole-primitive model
   (trusted): the call's own steps and the other threads', the call's
-  temporary steps on `a` labelled and logged with the counts they found.
+  temporary steps on `a` labelled and logged with the counts they found,
+  indexed by the call's holders (objects of its own in which it has
+  stored temporaries: stored by an adoption, taken back by a
+  retirement, or dropped with the holder, `decLog`) and the temporaries
+  it holds directly.
 
 What is proved:
 - each step's accounting (`tempEntry_accounts`: the raw count moves by
@@ -72,8 +76,11 @@ What is proved:
   skips' signed surplus, not erasable (`BigTempLive.boundary`);
 - `BigTempQuiet` implies `BigTempLive` (`BigTempQuiet.toLive`), and a
   labelled run from a state of the discipline gives it
-  (`TempRun.bigTempLive`), so the attribution is derived in the
-  whole-primitive model; at a run's end, `TempRun.boundary`.
+  (`TempRun.bigTempLive`, each state's stored temporaries in the run's
+  holders, which every step keeps the call's exclusively, `TempRun.inv`,
+  `BigTempHolders.lean`), so the attribution is derived in the
+  whole-primitive model; at a run's end, `TempRun.boundary`. The
+  residue's sign is `BigTempSign.lean`'s.
 
 `BigTempRuns.lean` places the contracts' own runs (`SharedBig.ownRun`,
 `BigResult.ownRun`) in labelled runs.
@@ -133,24 +140,53 @@ def BigTempLive (a : Nat) (win : List (RunState × List (Bool × Int)))
         p.1.mine a + ownedEdgesFrom p.1.g.V.heap p.1.g.L (stored p) a) ∧
     ∃ L₀, p.1.g.L.Perm (L₀ ++ tempLogSkips a p.2)
 
+/-- `k` successive drops of a count `rc` (a deletion's drops of its `k`
+slots to one child, `decN`), each with the count it found: the `j`-th
+finds `decN rc j`. -/
+def decLog (rc : Int) (k : Nat) : List (Bool × Int) :=
+  (List.range k).map fun j => (false, (decN rc j).getD 0)
+
 /-- **A labelled run of a call among other threads, its temporary steps
 on `a` named** (trusted, docs/TRUST.md): a run of the call's own steps
 (`OwnStep`) and the other threads' (`OtherStep`), from `s₀`, in which
 the steps that are the call's temporary references to `a` are labelled
-and logged, each with the count it found:
+and logged, each with the count it found. The run is indexed by the
+call's holders `S` (objects of its own in which it has stored
+temporaries; `[]` and `0` at the start of a call's run) and by the
+number `n` of open temporaries it holds directly:
 - `inc`: the call's `lean_inc` of `a` (it consumes nothing and produces
   one reference to `a`), the count of `a` moved to `incRefN rc 1` and
   nothing else of the heap changed, its ledger the one before followed
   by what the increment records at the count `rc` it found (`tempEntry`,
-  `Prim.incRefN`'s with `n = 1`);
-- `dec`: the call's `lean_dec` of `a` (it consumes one reference to `a`
-  and produces nothing), a drop that frees nothing: the count moved to
-  `decRef rc`, nothing else of the heap changed, its ledger followed by
-  what the drop records (`tempEntry`, `Prim.decRefLive`'s);
+  `Prim.incRefN`'s with `n = 1`); one more held temporary;
+- `dec`: the call's `lean_dec` of a temporary it holds (it consumes one
+  reference to `a` and produces nothing), a drop that frees nothing: the
+  count moved to `decRef rc`, nothing else of the heap changed, its
+  ledger followed by what the drop records (`tempEntry`,
+  `Prim.decRefLive`'s); one fewer;
 - `own`: any other step of the call that consumes no reference to `a`
-  (the contract's own steps: a big-number primitive borrows its
-  arguments, and a shared result's `lean_inc` produces one);
-- `env`: another thread's step.
+  and leaves every holder as it is (consumes and produces no reference
+  to it, its heap entry unchanged): the contract's own steps (a
+  big-number primitive borrows its arguments, and a shared result's
+  `lean_inc` produces one);
+- `env`: another thread's step;
+- `store`: the call stores `k` of its held temporaries in a new object
+  `q` of its own (`AllocStep.adopt`'s effect: `q` absent before, at the
+  count 1 after, the step consuming the references `q`'s slots hold and
+  producing the one to `q`), `k` its slots to `a`, every holder left as
+  it is (none of them stored in `q`); `q` becomes a holder;
+- `retire`: the call takes the references stored in a holder `q` back
+  (`AllocStep.retire`'s effect: `q`'s reference consumed, `q` gone, its
+  slots' references produced), every other holder left as it is; its
+  `k` slots to `a` become held temporaries;
+- `dropStored`: the call drops a holder `q` (`lean_dec` of `q`, one
+  `Prim.decRef` deleting it): `q`'s reference consumed and none
+  produced, `q` gone, every other holder left as it is, and the count of
+  `a` moved by `q`'s `k` slots to it (`decN`, the deletion's successive
+  drops of `a`), logged as `k` temporary drops (`decLog`), their entries
+  among the step's new ones (the deletion's further entries, those of
+  its other children, and any drop of `a` from a descendant of `q`, are
+  not temporaries of the call's and stay in `L₀`).
 The labels are the attribution `BigTempLive` assumes; here they are part
 of the run, and `TempRun.bigTempLive` derives the window assumption from
 them. That the runtime's run of a big-number call is such a run, its
@@ -165,23 +201,53 @@ no single-threaded object the caller protects, so for a protected `a`
 this models a multi-threaded (or persistent) argument; a protected
 single-threaded one, whose temporaries write its count, is outside it
 (the state-level `BigTempLive` admits any count). -/
-inductive TempRun (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (a : Nat) (s₀ : RunState) :
-    List (Bool × Int) → RunState → Prop
-  | done : TempRun A Q hf a s₀ [] s₀
-  | inc {log : List (Bool × Int)} {s s' : RunState} {c p : Nat → Nat} {o : Obj} :
-      TempRun A Q hf a s₀ log s → OwnStep A Q hf c p s s' → (∀ q, c q = 0) → (∀ q, p q = single a q) →
+inductive TempRun (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (a : Nat) (s₀ : RunState)
+    (S₀ : List Nat) (n₀ : Nat) : List (Bool × Int) → List Nat → Nat → RunState → Prop
+  | done : TempRun A Q hf a s₀ S₀ n₀ [] S₀ n₀ s₀
+  | inc {log : List (Bool × Int)} {S : List Nat} {n : Nat} {s s' : RunState} {c p : Nat → Nat}
+      {o : Obj} :
+      TempRun A Q hf a s₀ S₀ n₀ log S n s → OwnStep A Q hf c p s s' → (∀ q, c q = 0) →
+      (∀ q, p q = single a q) →
       s.g.V.heap a = some o → s'.g.V.heap = s.g.V.heap.setRc a (incRefN o.1.rc 1) →
       s'.g.L = s.g.L ++ tempEntry a o.1.rc true →
-      TempRun A Q hf a s₀ (log ++ [(true, o.1.rc)]) s'
-  | dec {log : List (Bool × Int)} {s s' : RunState} {c p : Nat → Nat} {o : Obj} :
-      TempRun A Q hf a s₀ log s → OwnStep A Q hf c p s s' → (∀ q, c q = single a q) → (∀ q, p q = 0) →
+      TempRun A Q hf a s₀ S₀ n₀ (log ++ [(true, o.1.rc)]) S (n + 1) s'
+  | dec {log : List (Bool × Int)} {S : List Nat} {n : Nat} {s s' : RunState} {c p : Nat → Nat}
+      {o : Obj} :
+      TempRun A Q hf a s₀ S₀ n₀ log S (n + 1) s → OwnStep A Q hf c p s s' →
+      (∀ q, c q = single a q) → (∀ q, p q = 0) →
       s.g.V.heap a = some o → (∃ rc', decRef o.1.rc = some rc' ∧ s'.g.V.heap = s.g.V.heap.setRc a rc') →
       s'.g.L = s.g.L ++ tempEntry a o.1.rc false →
-      TempRun A Q hf a s₀ (log ++ [(false, o.1.rc)]) s'
-  | own {log : List (Bool × Int)} {s s' : RunState} {c p : Nat → Nat} :
-      TempRun A Q hf a s₀ log s → OwnStep A Q hf c p s s' → c a = 0 → TempRun A Q hf a s₀ log s'
-  | env {log : List (Bool × Int)} {s s' : RunState} {c p : Nat → Nat} :
-      TempRun A Q hf a s₀ log s → OtherStep A Q hf c p s s' → TempRun A Q hf a s₀ log s'
+      TempRun A Q hf a s₀ S₀ n₀ (log ++ [(false, o.1.rc)]) S n s'
+  | own {log : List (Bool × Int)} {S : List Nat} {n : Nat} {s s' : RunState} {c p : Nat → Nat} :
+      TempRun A Q hf a s₀ S₀ n₀ log S n s → OwnStep A Q hf c p s s' → c a = 0 →
+      (∀ q ∈ S, c q = 0 ∧ p q = 0 ∧ s'.g.V.heap q = s.g.V.heap q) →
+      TempRun A Q hf a s₀ S₀ n₀ log S n s'
+  | env {log : List (Bool × Int)} {S : List Nat} {n : Nat} {s s' : RunState} {c p : Nat → Nat} :
+      TempRun A Q hf a s₀ S₀ n₀ log S n s → OtherStep A Q hf c p s s' →
+      TempRun A Q hf a s₀ S₀ n₀ log S n s'
+  | store {log : List (Bool × Int)} {S : List Nat} {n k q : Nat} {s s' : RunState}
+      {c p : Nat → Nat} {o' : Obj} :
+      TempRun A Q hf a s₀ S₀ n₀ log S (n + k) s → OwnStep A Q hf c p s s' → q ≠ a →
+      s.g.V.heap q = none → s'.g.V.heap q = some o' → o'.1.rc = 1 →
+      (∀ y, c y = o'.2.refs.count y) → (∀ y, p y = single q y) → o'.2.refs.count a = k →
+      (∀ q' ∈ S, c q' = 0 ∧ s'.g.V.heap q' = s.g.V.heap q') →
+      TempRun A Q hf a s₀ S₀ n₀ log (q :: S) n s'
+  | retire {log : List (Bool × Int)} {S : List Nat} {n q : Nat} {s s' : RunState}
+      {c p : Nat → Nat} {o : Obj} :
+      TempRun A Q hf a s₀ S₀ n₀ log S n s → OwnStep A Q hf c p s s' → q ∈ S →
+      (∀ y, c y = single q y) → s.g.V.heap q = some o → s'.g.V.heap q = none →
+      (∀ y, p y = o.2.refs.count y) → (∀ q' ∈ S, q' ≠ q → s'.g.V.heap q' = s.g.V.heap q') →
+      TempRun A Q hf a s₀ S₀ n₀ log (S.erase q) (n + o.2.refs.count a) s'
+  | dropStored {log : List (Bool × Int)} {S : List Nat} {n q : Nat} {s s' : RunState}
+      {c p : Nat → Nat} {o oa : Obj} :
+      TempRun A Q hf a s₀ S₀ n₀ log S n s → OwnStep A Q hf c p s s' → q ∈ S →
+      (∀ y, c y = single q y) → (∀ y, p y = 0) → s.g.V.heap q = some o → s'.g.V.heap q = none →
+      (∀ q' ∈ S, q' ≠ q → s'.g.V.heap q' = s.g.V.heap q') →
+      s.g.V.heap a = some oa →
+      (∃ oa', s'.g.V.heap a = some oa' ∧ decN oa.1.rc (o.2.refs.count a) = some oa'.1.rc) →
+      (∃ L₂, s'.g.L = s.g.L ++ L₂ ∧
+        ∀ y, (tempLogSkips a (decLog oa.1.rc (o.2.refs.count a))).count y ≤ L₂.count y) →
+      TempRun A Q hf a s₀ S₀ n₀ (log ++ decLog oa.1.rc (o.2.refs.count a)) (S.erase q) n s'
 
 /-! ## The entries by band -/
 
@@ -638,8 +704,8 @@ theorem BigTempLive.project {a : Nat} {win : List (RunState × List (Bool × Int
 The state's ledger is `L₀ ++ T`, and `T`'s completed pairs erased leave
 `R`: the `skippedInc` entries beyond the `skippedDrop` ones, or the
 `skippedDrop` entries beyond the `skippedInc` ones (the sign is not fixed
-here: that no skipped increment's drop wrote needs the counts' history,
-which the window does not record). Nothing held is
+here: it needs the counts' history, which the window does not record;
+`BigTempSign.lean` fixes it under the history premise `SkipsOrdered`). Nothing held is
 erased, so this holds at every state of the window; at the call's
 boundary, every temporary closed (`tempExcess = 0`: as many drops as
 increments), it erases all that cancels. The invariant
@@ -757,82 +823,195 @@ theorem exists_perm_append_of_count_le {L T : List InFlight} (h : ∀ y, T.count
         simp [e]; split at this <;> simp_all
     exact ⟨L₀, (List.perm_cons_erase hx).trans ((hL₀.cons x).trans List.perm_middle.symm)⟩
 
+theorem decLog_fst (rc : Int) (k : Nat) :
+    (decLog rc k).map Prod.fst = List.replicate k false := by
+  simp [decLog, Function.comp_def, List.map_const']
+
+theorem tempExcess_decLog (rc : Int) (k : Nat) :
+    tempExcess ((decLog rc k).map Prod.fst) = -(k : Int) := by
+  rw [decLog_fst]; simp [tempExcess, List.count_replicate]
+
+/-- The slots counted from objects whose heap entries are unchanged. -/
+theorem edgesFrom_of_eq {H H' : LeanHeap} {S : List Nat} (h : ∀ b ∈ S, H' b = H b) (a : Nat) :
+    edgesFrom H' S a = edgesFrom H S a :=
+  edgesFrom_congr (fun b hb => by rw [h b hb]) a
+
+/-- The slots from a list, one member split off. -/
+theorem edgesFrom_erase {H : LeanHeap} {S : List Nat} {q : Nat} (hq : q ∈ S) {o : Obj}
+    (ho : H q = some o) (a : Nat) :
+    edgesFrom H S a = o.2.refs.count a + edgesFrom H (S.erase q) a := by
+  rw [edgesFrom_perm (List.perm_cons_erase hq) a, edgesFrom_cons, ho]; rfl
+
+/-- Owning slots from objects with no `stale` entry are their slots. -/
+theorem ownedEdgesFrom_eq {H : LeanHeap} {L : List InFlight} {S : List Nat} {a : Nat}
+    (h : ∀ b ∈ S, L.count (.stale b a) = 0) : ownedEdgesFrom H L S a = edgesFrom H S a := by
+  unfold ownedEdgesFrom edgesFrom
+  congr 1
+  exact List.map_congr_left fun b hb => by rw [h b hb, Nat.sub_zero]
+
+/-- A step's entries keep the temporaries' skips. -/
+theorem tempLogSkips_count_le {L L' : List InFlight} {log : List (Bool × Int)} {a : Nat}
+    (hT : ∀ y, (tempLogSkips a log).count y ≤ L.count y)
+    (hk : ∀ y, y.src = none → L.count y ≤ L'.count y) (y : InFlight) :
+    (tempLogSkips a log).count y ≤ L'.count y := by
+  by_cases hy : y = .skippedInc a ∨ y = .skippedDrop a
+  · have : y.src = none := by rcases hy with rfl | rfl <;> rfl
+    exact Nat.le_trans (hT y) (hk y this)
+  · rw [count_skipsOn_other (fun z hz => mem_tempLogSkips hz) (fun e => hy (.inl e))
+      (fun e => hy (.inr e))]
+    exact Nat.zero_le _
+
 /-- **Along a labelled run, from a state of the ownership discipline**:
 the discipline holds, the temporaries' skips are entries of the ledger
 (every step keeps the skips: `LedgerStep.count_le`,
-`OtherStep.count_le`), and the call holds its open temporaries beside
-the references it held at the start. -/
+`OtherStep.count_le`), the call holds its open temporaries held directly
+beside the references it held at the start, the open temporaries are
+those held directly and the holders' slots to `a` (relative to the
+start's), and the holders stay the call's (`Holder`: no other thread
+reaches them, `OtherStep.keepHolder`; the call's own steps leave them as
+they are, `OwnStep.keepHolder`). -/
 theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a : Nat} {s₀ s : RunState}
-    {log : List (Bool × Int)} (h : TempRun A Q hf a s₀ log s) (hd : Discipline Q hf s₀) :
+    {S₀ S : List Nat} {n₀ n : Nat} {log : List (Bool × Int)}
+    (h : TempRun A Q hf a s₀ S₀ n₀ log S n s) (hd : Discipline Q hf s₀)
+    (hS₀ : S₀.Nodup ∧ ∀ q ∈ S₀, Holder s₀ q ∧ q ≠ a) :
     Discipline Q hf s ∧ (∀ y, (tempLogSkips a log).count y ≤ s.g.L.count y) ∧
-      (s₀.mine a : Int) + tempExcess (log.map Prod.fst) ≤ s.mine a := by
+      s₀.mine a + n ≤ s.mine a + n₀ ∧
+      tempExcess (log.map Prod.fst) + n₀ + edgesFrom s₀.g.V.heap S₀ a =
+        n + edgesFrom s.g.V.heap S a ∧
+      S.Nodup ∧ ∀ q ∈ S, Holder s q ∧ q ≠ a := by
   induction h with
-  | done => exact ⟨hd, by simp [tempLogSkips], by simp [tempExcess]⟩
-  | @inc log s s' c p o _ hs hc hp _ _ hL ih =>
-    obtain ⟨hd', hT, hm⟩ := ih
+  | done => exact ⟨hd, by simp [tempLogSkips], by omega, by simp [tempExcess], hS₀⟩
+  | @inc log S n s s' c p o _ hs hc hp _ hH hL ih =>
+    obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
     have hF := hs.facts hd'.inv
-    refine ⟨(hs.discipline hd').2.1, fun y => ?_, ?_⟩
+    have hkeep : ∀ q ∈ S, s'.g.V.heap q = s.g.V.heap q := fun q hq => by
+      rw [hH]; simp [LeanHeap.setRc, (hS q hq).2]
+    refine ⟨(hs.discipline hd').2.1, fun y => ?_, ?_, ?_, hN, fun q hq => ⟨?_, (hS q hq).2⟩⟩
     · rw [tempLogSkips_append, tempLogSkips_singleton, hL, List.count_append, List.count_append]
       have := hT y; omega
-    · rw [hF.mine]; simp only [hc, hp, single_self, List.map_append, List.map_cons, List.map_nil,
-        tempExcess_append]
-      simp [tempExcess] at hm ⊢; omega
-  | @dec log s s' c p o _ hs hc hp _ _ hL ih =>
-    obtain ⟨hd', hT, hm⟩ := ih
+    · rw [hF.mine]; simp only [hc, hp, single_self]; omega
+    · rw [edgesFrom_of_eq hkeep, List.map_append, tempExcess_append]
+      simp [tempExcess] at hE ⊢; omega
+    · exact hs.keepHolder hd' (hS q hq).1 (hc q) (by rw [hp, single_ne (hS q hq).2]) (hkeep q hq)
+  | @dec log S n s s' c p o _ hs hc hp _ hH hL ih =>
+    obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
     have hF := hs.facts hd'.inv
     have h1 := hF.consumed a
     rw [hc, single_self] at h1
-    refine ⟨(hs.discipline hd').2.1, fun y => ?_, ?_⟩
+    obtain ⟨rc', -, hH⟩ := hH
+    have hkeep : ∀ q ∈ S, s'.g.V.heap q = s.g.V.heap q := fun q hq => by
+      rw [hH]; simp [LeanHeap.setRc, (hS q hq).2]
+    refine ⟨(hs.discipline hd').2.1, fun y => ?_, ?_, ?_, hN, fun q hq => ⟨?_, (hS q hq).2⟩⟩
     · rw [tempLogSkips_append, tempLogSkips_singleton, hL, List.count_append, List.count_append]
       have := hT y; omega
-    · rw [hF.mine]; simp only [hc, hp, single_self, List.map_append, List.map_cons, List.map_nil,
-        tempExcess_append]
-      simp [tempExcess] at hm ⊢; omega
-  | @own log s s' c p _ hs hca ih =>
-    obtain ⟨hd', hT, hm⟩ := ih
+    · rw [hF.mine]; simp only [hc, hp, single_self]; omega
+    · rw [edgesFrom_of_eq hkeep, List.map_append, tempExcess_append]
+      simp [tempExcess] at hE ⊢; omega
+    · exact hs.keepHolder hd' (hS q hq).1 (by rw [hc, single_ne (hS q hq).2]) (hp q) (hkeep q hq)
+  | @own log S n s s' c p _ hs hca hfr ih =>
+    obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
     have hF := hs.facts hd'.inv
-    refine ⟨(hs.discipline hd').2.1, fun y => ?_, ?_⟩
-    · by_cases hy : y = .skippedInc a ∨ y = .skippedDrop a
-      · have : y.src = none := by rcases hy with rfl | rfl <;> rfl
-        exact Nat.le_trans (hT y) ((hF.ledger fun _ => False).count_le this)
-      · rw [count_skipsOn_other (fun z hz => mem_tempLogSkips hz) (fun e => hy (.inl e))
-          (fun e => hy (.inr e))]
-        exact Nat.zero_le _
+    refine ⟨(hs.discipline hd').2.1,
+      tempLogSkips_count_le hT fun y hy => (hF.ledger fun _ => False).count_le hy, ?_, ?_, hN,
+      fun q hq => ⟨hs.keepHolder hd' (hS q hq).1 (hfr q hq).1 (hfr q hq).2.1 (hfr q hq).2.2,
+        (hS q hq).2⟩⟩
     · rw [hF.mine]; simp only [hca]; omega
-  | @env log s s' c p _ hs ih =>
-    obtain ⟨hd', hT, hm⟩ := ih
-    refine ⟨(hs.discipline hd').2.1, fun y => ?_, by rw [hs.mine_eq]; exact hm⟩
-    by_cases hy : y = .skippedInc a ∨ y = .skippedDrop a
-    · have : y.src = none := by rcases hy with rfl | rfl <;> rfl
-      exact Nat.le_trans (hT y) (hs.count_le hd' this)
-    · rw [count_skipsOn_other (fun z hz => mem_tempLogSkips hz) (fun e => hy (.inl e))
-        (fun e => hy (.inr e))]
-      exact Nat.zero_le _
+    · rw [edgesFrom_of_eq fun q hq => (hfr q hq).2.2]; exact hE
+  | @env log S n s s' c p _ hs ih =>
+    obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
+    have hk := fun q hq => hs.keepHolder hd' (hS q hq).1
+    refine ⟨(hs.discipline hd').2.1, tempLogSkips_count_le hT fun y hy => hs.count_le hd' hy,
+      by rw [hs.mine_eq]; exact hm, ?_, hN, fun q hq => ⟨(hk q hq).1, (hS q hq).2⟩⟩
+    rw [edgesFrom_of_eq fun q hq => (hk q hq).2]; exact hE
+  | @store log S n k q s s' c p o' _ hs hqa hq0 hq1 hrc hc hp hk hfr ih =>
+    obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
+    have hF := hs.facts hd'.inv
+    have h1 := hF.consumed a
+    rw [hc, hk] at h1
+    have hqS : q ∉ S := fun hq => by
+      have := (hS q hq).1.isSome; rw [hq0] at this; cases this
+    have hne : ∀ q' ∈ S, q' ≠ q := fun q' hq' e => hqS (e ▸ hq')
+    refine ⟨(hs.discipline hd').2.1,
+      tempLogSkips_count_le hT fun y hy => (hF.ledger fun _ => False).count_le hy, ?_, ?_,
+      List.nodup_cons.mpr ⟨hqS, hN⟩, fun q' hq' => ?_⟩
+    · rw [hF.mine]; simp only [hc, hp, hk, single_ne (Ne.symm hqa)]; omega
+    · rw [edgesFrom_cons, hq1, edgesFrom_of_eq fun q' hq' => (hfr q' hq').2]
+      simp only [Option.map_some, Option.getD_some, hk]
+      push_cast at hE ⊢; omega
+    · rcases List.mem_cons.mp hq' with rfl | hq'
+      · exact ⟨hs.newHolder hd' hq0 hq1 hrc (by rw [hp, single_self]), hqa⟩
+      · exact ⟨hs.keepHolder hd' (hS q' hq').1 (hfr q' hq').1 (by rw [hp, single_ne (hne q' hq')])
+          (hfr q' hq').2, (hS q' hq').2⟩
+  | @retire log S n q s s' c p o _ hs hqS hc ho hq0 hp hfr ih =>
+    obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
+    have hF := hs.facts hd'.inv
+    have hqa := (hS q hqS).2
+    have hmem : ∀ q', q' ∈ S.erase q → q' ∈ S ∧ q' ≠ q := fun q' h' =>
+      ((List.Nodup.mem_erase_iff hN).mp h').symm
+    have hkeep : ∀ q' ∈ S.erase q, s'.g.V.heap q' = s.g.V.heap q' := fun q' h' =>
+      hfr q' (hmem q' h').1 (hmem q' h').2
+    refine ⟨(hs.discipline hd').2.1,
+      tempLogSkips_count_le hT fun y hy => (hF.ledger fun _ => False).count_le hy, ?_, ?_,
+      hN.erase q, fun q' h' => ?_⟩
+    · rw [hF.mine]; simp only [hc, hp, single_ne (Ne.symm hqa)]; omega
+    · rw [edgesFrom_of_eq hkeep]
+      rw [edgesFrom_erase hqS ho] at hE
+      push_cast at hE ⊢; omega
+    · obtain ⟨h1, h2⟩ := hmem q' h'
+      refine ⟨hs.keepHolder hd' (hS q' h1).1 (by rw [hc, single_ne h2]) ?_ (hkeep q' h'),
+        (hS q' h1).2⟩
+      rw [hp]; exact (hS q' h1).1.refs_zero ho (hS q hqS).1.2
+  | @dropStored log S n q s s' c p o oa _ hs hqS hc hp ho hq0 hfr _ _ hL ih =>
+    obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
+    have hF := hs.facts hd'.inv
+    have hqa := (hS q hqS).2
+    have hmem : ∀ q', q' ∈ S.erase q → q' ∈ S ∧ q' ≠ q := fun q' h' =>
+      ((List.Nodup.mem_erase_iff hN).mp h').symm
+    have hkeep : ∀ q' ∈ S.erase q, s'.g.V.heap q' = s.g.V.heap q' := fun q' h' =>
+      hfr q' (hmem q' h').1 (hmem q' h').2
+    obtain ⟨L₂, hL, hL₂⟩ := hL
+    refine ⟨(hs.discipline hd').2.1, fun y => ?_, ?_, ?_, hN.erase q, fun q' h' => ?_⟩
+    · rw [tempLogSkips_append, hL, List.count_append, List.count_append]
+      have := hT y; have := hL₂ y; omega
+    · rw [hF.mine]; simp only [hc, hp, single_ne (Ne.symm hqa)]; omega
+    · rw [edgesFrom_of_eq hkeep, List.map_append, tempExcess_append, tempExcess_decLog]
+      rw [edgesFrom_erase hqS ho] at hE
+      push_cast at hE ⊢; omega
+    · obtain ⟨h1, h2⟩ := hmem q' h'
+      exact ⟨hs.keepHolder hd' (hS q' h1).1 (by rw [hc, single_ne h2]) (hp q') (hkeep q' h'),
+        (hS q' h1).2⟩
 
 /-- **The window assumption, derived from a labelled run** in the
 whole-primitive model: from a state of the ownership discipline, for an
 argument `a` the caller protects, a window of states each reached by a
-labelled run whose log is a `TempWord` (the audited premise), nothing
-stored, is in `BigTempLive`. The attribution, which `BigTempLive` assumes
-of the ledger, comes from the labels. -/
+labelled run from no holder and no open temporary, its log a `TempWord`
+(the audited premise), is in `BigTempLive`, each state's stored
+temporaries in its run's holders. The attribution, which `BigTempLive`
+assumes of the ledger, comes from the labels. -/
 theorem TempRun.bigTempLive {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a : Nat}
     {s₀ : RunState} {win : List (RunState × List (Bool × Int))}
-    (hrun : ∀ p ∈ win, TempRun A Q hf a s₀ p.2 p.1) (hd : Discipline Q hf s₀) (hQ : Q a)
-    (hw : ∀ p ∈ win, TempWord (p.2.map Prod.fst)) : BigTempLive a win (fun _ => []) := by
+    {S : RunState × List (Bool × Int) → List Nat}
+    (hrun : ∀ p ∈ win, ∃ n, TempRun A Q hf a s₀ [] 0 p.2 (S p) n p.1) (hd : Discipline Q hf s₀)
+    (hQ : Q a) (hw : ∀ p ∈ win, TempWord (p.2.map Prod.fst)) : BigTempLive a win S := by
   intro p hp
-  obtain ⟨hd', hT, hm⟩ := (hrun p hp).inv hd
+  obtain ⟨n, hr⟩ := hrun p hp
+  obtain ⟨hd', hT, hm, hE, hN, hS⟩ := hr.inv hd ⟨List.nodup_nil, nofun⟩
   have hk := (hw p hp).excess_nonneg
+  have hO : ownedEdgesFrom p.1.g.V.heap p.1.g.L (S p) a = edgesFrom p.1.g.V.heap (S p) a :=
+    ownedEdgesFrom_eq fun b hb => (hS b hb).1.2 a
+  simp only [edgesFrom, List.map_nil, List.sum_nil] at hE
   refine ⟨hd'.present a hQ, hd'.notDeleting a hQ, hw p hp,
-    ⟨List.nodup_nil, nofun, Nat.zero_le _, ?_⟩, exists_perm_append_of_count_le hT⟩
-  show _ ≤ p.1.mine a + 0
-  omega
+    ⟨hN, fun q hq => (hS q hq).1.1, ?_, ?_⟩, exists_perm_append_of_count_le hT⟩
+  · rw [hO]; unfold edgesFrom; omega
+  · rw [hO]; unfold edgesFrom; omega
 
 /-- **At the end of a labelled run**, any prefix of the call's (nothing
 held is erased; at the call's boundary, its temporaries all closed,
 `tempExcess = 0`, it erases all that cancels), the state's ledger is `L₀ ++ T` and the invariant holds with `T` exactly
 when with its residue (`BigTempLive.boundary`). -/
 theorem TempRun.boundary {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a : Nat}
-    {s₀ s : RunState} {log : List (Bool × Int)} (h : TempRun A Q hf a s₀ log s)
+    {s₀ s : RunState} {S : List Nat} {n : Nat} {log : List (Bool × Int)}
+    (h : TempRun A Q hf a s₀ [] 0 log S n s)
     (hd : Discipline Q hf s₀) (hQ : Q a) (hw : TempWord (log.map Prod.fst)) :
     ∃ L₀, s.g.L.Perm (L₀ ++ tempLogSkips a log) ∧
       let i := (tempLogSkips a log).count (.skippedInc a)
@@ -843,8 +1022,9 @@ theorem TempRun.boundary {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat}
       (Headroom s.g.V.heap s.g.L s.g.D → Headroom s.g.V.heap (L₀ ++ R) s.g.D) ∧
       (∀ b, DropLedgerOK s.g.L s.g.V.heap b → DropLedgerOK (L₀ ++ R) s.g.V.heap b) ∧
       ledgerAt R a = (d : Int) - i := by
-  have hq := TempRun.bigTempLive (win := [(s, log)]) (by simpa using h) hd hQ (by simpa using hw)
-  obtain ⟨hd', -, -⟩ := h.inv hd
+  have hq := TempRun.bigTempLive (win := [(s, log)]) (S := fun _ => S) (by simpa using ⟨n, h⟩) hd hQ
+    (by simpa using hw)
+  obtain ⟨hd', -⟩ := h.inv hd ⟨List.nodup_nil, nofun⟩
   obtain ⟨L₀, hL, hI, hH, hX, hR, -⟩ := hq.boundary (p := (s, log)) (by simp) (by
     show s.mine a ≤ s.g.held a
     have := hd'.held_ge a; omega)
