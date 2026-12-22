@@ -211,11 +211,14 @@ count the walk skips, so shared (`isUnshared` false; for
 `lean_mark_persistent`, a persistent count), and off the deletion list
 by the quiescence premise (`MarkQuiet`: the walk reads no node of the
 deletion list, whose header the worklist has overwritten; a thread
-marks only what it holds, which is off the list), so visible. -/
+marks only what it holds, which is off the list), and marked by no
+split marking (`hnm`: a split marking's marked objects, shared before
+it publishes them, are not visible), so visible. -/
 theorem RunState.Laid.markTested {hf : Nat → Nat} {s : RunState} {P : Int → Bool} {w : Nat}
     {M : List Nat} (hV : s.Laid A hf) (hP : ∀ rc, P rc = false → isUnshared rc = false)
     (hM : MarkSet P s.g.V.heap w M) (hq : MarkQuiet s.g.V.heap s.g.D w M)
-    (hown : ∀ m ∈ M, ∀ o, s.g.V.heap m = some o → ObjAt A s.g.rd m o) :
+    (hown : ∀ m ∈ M, ∀ o, s.g.V.heap m = some o → ObjAt A s.g.rd m o)
+    (hnm : ∀ a, MarkTested s.g.V.heap w M a → a ∉ M → ¬ s.g.Marked a) :
     s.g.V.LaidOff A (¬ MarkTested s.g.V.heap w M ·) s.g.rd := by
   refine ⟨⟨fun a o ho hX => ?_, hV.1.2⟩, hV.2⟩
   have hT : MarkTested s.g.V.heap w M a := Classical.byContradiction hX
@@ -236,7 +239,8 @@ theorem RunState.Laid.markTested {hf : Nat → Nat} {s : RunState} {P : Int → 
       exact (hq.1 (by simp only [IsScalar]; omega)).2
     · exact absurd h haM
     · exact ((hq.2 m hm).2 om hom a hb).2
-  exact hV.1.objAt ho fun h => h.elim hD fun hv => hv (.root (.inr ⟨⟨o, ho, hsh⟩, hD⟩))
+  exact hV.1.objAt ho fun h => h.elim hD fun hv =>
+    hv (.root (.inr ⟨⟨o, ho, hsh, .inr (hnm a hT haM)⟩, hD⟩))
 
 /-- `lean_mark_persistent` skips a persistent count, which is shared. -/
 theorem hasRc_skip : ∀ rc, hasRc rc = false → isUnshared rc = false := fun rc h => by
@@ -343,7 +347,8 @@ thread holds a reference to its address, no object refers to it
 count of 1. -/
 theorem AllocStep.sees_adopt {s s' : GState} {a : Nat} {o : Obj} (hinv : s.Inv)
     (ha : s.V.heap a = none) (hrc : o.1.rc = 1) (hV : s'.V = s.V.publish a o) (hL : s'.L = s.L)
-    (hD : s'.D = s.D) {R : Nat → Nat} (hR : R a = 0) {y : Nat} (hy : s'.Sees R y) :
+    (hD : s'.D = s.D) (hmk : s'.marks = s.marks) {R : Nat → Nat} (hR : R a = 0) {y : Nat}
+    (hy : s'.Sees R y) :
     y ≠ a ∧ s.Sees R y := by
   obtain ⟨-, -, href⟩ := hinv.1.unref (.inr ha)
   have hset : ∀ z, z ≠ a → s'.V.heap z = s.V.heap z := fun z hz => by
@@ -352,14 +357,15 @@ theorem AllocStep.sees_adopt {s s' : GState} {a : Nat} {o : Obj} (hinv : s.Inv)
   | @root z hr =>
     have hza : z ≠ a := by
       rintro rfl
-      rcases hr with hr | ⟨⟨o', ho', hu⟩, -⟩
+      rcases hr with hr | ⟨⟨o', ho', hu, -⟩, -⟩
       · omega
       · rw [hV, AllocView.publish_heap] at ho'; simp [LeanHeap.set] at ho'
         subst ho'; rw [hrc] at hu; exact absurd hu (by decide)
     refine ⟨hza, .root ?_⟩
-    rcases hr with hr | ⟨⟨o', ho', hu⟩, hzD⟩
+    rcases hr with hr | ⟨⟨o', ho', hu, hm⟩, hzD⟩
     · exact .inl hr
-    · exact .inr ⟨⟨o', by rw [← hset z hza]; exact ho', hu⟩, by rw [← hD]; exact hzD⟩
+    · exact .inr ⟨⟨o', by rw [← hset z hza]; exact ho', hu,
+        hm.imp_right fun h h' => h (GState.marked_of_eq hmk h')⟩, by rw [← hD]; exact hzD⟩
   | @edge y z oy _ hoy hlt hP ih =>
     obtain ⟨hya, ihs⟩ := ih
     have hy' : s.V.heap y = some oy := by rw [← hset y hya]; exact hoy
@@ -373,13 +379,14 @@ theorem AllocStep.sees_adopt {s s' : GState} {a : Nat} {o : Obj} (hinv : s.Inv)
 not 0, keeping the ledger and the deletion list, it saw before: no
 shared root is new, and every owning edge was there. -/
 theorem GState.Sees.of_erase {s s' : GState} (hH : ∀ x o, s'.V.heap x = some o → s.V.heap x = some o)
-    (hL : s'.L = s.L) (hD : s'.D = s.D) {R : Nat → Nat} {y : Nat} (hy : s'.Sees R y) :
-    s.Sees R y := by
+    (hL : s'.L = s.L) (hD : s'.D = s.D) (hmk : s'.marks = s.marks) {R : Nat → Nat} {y : Nat}
+    (hy : s'.Sees R y) : s.Sees R y := by
   induction hy with
   | root hr =>
-    rcases hr with hr | ⟨⟨o, ho, hu⟩, hzD⟩
+    rcases hr with hr | ⟨⟨o, ho, hu, hm⟩, hzD⟩
     · exact .root (.inl hr)
-    · exact .root (.inr ⟨⟨o, hH _ _ ho, hu⟩, by rw [← hD]; exact hzD⟩)
+    · exact .root (.inr ⟨⟨o, hH _ _ ho, hu, hm.imp_right fun h h' => h (GState.marked_of_eq hmk h')⟩,
+        by rw [← hD]; exact hzD⟩)
   | edge _ hoy hlt hP ih => rw [hL] at hlt; exact .edge ih (hH _ _ hoy) hlt hP
 
 /-- **An allocator step keeps the layout** off the deletion list and
@@ -388,12 +395,12 @@ bytes and their writes are pending (`AllocView.LaidOff.addPending`,
 `writePending`, `freePending`), and the adopted object, its bytes not
 asked, is seen by none of them (`AllocStep.sees_adopt`). -/
 theorem AllocStep.laidOff {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s')
-    (hinv : s.Inv) (R : Nat → Nat) (hR : ∀ q, R q + c q ≤ s.held q)
+    (hinv : s.Inv) (hmk : s'.marks = s.marks) (R : Nat → Nat) (hR : ∀ q, R q + c q ≤ s.held q)
     (hV : s.V.LaidOff A (fun a => a ∈ s.D ∨ ¬ s.Sees R a) s.rd) :
     s'.V.LaidOff A (fun a => a ∈ s'.D ∨ ¬ s'.Sees R a) s'.rd := by
   have same : s'.V.heap = s.V.heap → s'.L = s.L → s'.D = s.D →
       ∀ a, (a ∈ s.D ∨ ¬ s.Sees R a) → a ∈ s'.D ∨ ¬ s'.Sees R a := fun hH hL hD a h => by
-    have hS : s'.Sees R = s.Sees R := by unfold GState.Sees; rw [hH, hL, hD]
+    have hS : s'.Sees R = s.Sees R := by unfold GState.Sees GState.Marked; rw [hH, hL, hD, hmk]
     rw [hS, hD]; exact h
   cases h with
   | alloc h0 hok hap hV' hw _ hL hD =>
@@ -419,7 +426,7 @@ theorem AllocStep.laidOff {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c
       hp (Obj.extent_ge hwf) (.inr rfl)).mono fun b hb => ?_
     rw [hD]
     by_cases hs : s'.Sees R b
-    · obtain ⟨hba, hs0⟩ := AllocStep.sees_adopt hinv ha hrc hV' hL hD hRa hs
+    · obtain ⟨hba, hs0⟩ := AllocStep.sees_adopt hinv ha hrc hV' hL hD hmk hRa hs
       rcases hb with (hb | hb) | hb
       · exact .inl hb
       · exact absurd hs0 hb
@@ -429,7 +436,7 @@ theorem AllocStep.laidOff {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c
     rw [hV', hrd]
     refine (hV.retire ho hb).1.mono fun b hb' => ?_
     rw [hD]
-    refine hb'.imp_right fun hs hs' => hs (GState.Sees.of_erase (fun x o' hx => ?_) hL hD hs')
+    refine hb'.imp_right fun hs hs' => hs (GState.Sees.of_erase (fun x o' hx => ?_) hL hD hmk hs')
     rw [hV'] at hx
     simp only [AllocView.retire, LeanHeap.erase] at hx
     split at hx
@@ -457,9 +464,16 @@ theorem EnvStep.laidOff {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
     exact .inl fun _ hV => by
       rw [hV']; exact (hV.slotWrite hx (SlotWrite.extent hsw) hw ho).mono fun _ h => .inl h
   | del h => exact .inl fun _ hV => h.laid hV
-  | alloc h => exact .inr fun R hR hV => h.laidOff hinv R hR hV
+  | alloc h hmk => exact .inr fun R hR hV => h.laidOff hinv hmk R hR hV
   | slot hy ha _ _ _ _ hV' _ _ _ _ hw ho =>
     exact .inl fun _ hV => by rw [hV']; exact (hV.setObj hy ha.extent hw ho).mono fun _ h => .inl h
+  | walk hw =>
+    obtain ⟨N, hW⟩ := hw.writes
+    refine .inl fun _ hV => (hV.markWrites (fun c hc => ?_)
+      (fun c _ o ho hX => markMtRc_range (Obj.rcRange (hV.1.objAt ho hX).2.1)) hW.2.2.1).mono
+      fun _ h => .inl h
+    obtain ⟨o, ho, -⟩ := (hW.2.1 c hc).2.2.2.1
+    simp [LeanHeap.Live, ho]
 
 /-- **An allocator step of the call's keeps the layout**, whatever the
 exceptions: a new block apart from everything, writes inside a pending
@@ -513,7 +527,7 @@ references its own consumed ones leave (`OtherStep`). -/
 theorem OtherStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OtherStep A Q hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
     s'.Laid A hf := by
-  obtain ⟨M, -, hvb, hMo, -⟩ := h.visible_back hd
+  obtain ⟨M, -, hvb, hMo, -, -⟩ := h.visible_back hd
   have hm : s'.mine = s.mine := h.mine_eq
   rcases h.1.laidOff hd.inv with hl | hl
   · have hM : s.g.V.LaidOff A (· ∉ M) s.g.rd :=
@@ -753,6 +767,9 @@ theorem EnvStep.tokens {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
   | del h hraw hresv => exact ht.keep hraw hresv h.pending_eq
   | alloc h => exact h.tokens hV ht
   | slot _ _ _ _ _ _ hV' _ _ _ _ _ _ hraw hresv => exact ht.keep hraw hresv (by rw [hV'])
+  | walk hw =>
+    obtain ⟨N, hW⟩ := hw.writes
+    exact ht.keep hw.kept.2.2.1 hw.kept.2.2.2 (by rw [hW.2.2.1.1])
 
 /-- The call's own step keeps the storage tokens well formed. -/
 theorem OwnStep.tokens {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
@@ -1028,6 +1045,11 @@ theorem EnvStep.pendWrites {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : G
   | write hx _ _ _ _ _ _ _ _ _ _ _ _ _ _ hw => exact none (hV.pendKept_obj hx (Nat.le_refl _) hw)
   | del h => exact none (h.pendKept hV)
   | slot hy _ _ _ _ _ _ _ _ _ _ hw => exact none (hV.pendKept_obj hy (Nat.le_refl _) hw)
+  | walk hw =>
+    obtain ⟨N, hW⟩ := hw.writes
+    exact none (hV.pendKept_counts (W := (· ∈ N))
+      (fun c hc => by obtain ⟨o, ho, -⟩ := (hW.2.1 c hc).2.2.2.1; exact ⟨o, ho⟩)
+      fun x hx => hW.2.2.1.2.1 x hx)
   | alloc h =>
     obtain ⟨q, m, hqm, hw⟩ := h.writes
     refine ⟨q, m, hqm, fun b hb hne x h1 h2 => hw x ?_⟩

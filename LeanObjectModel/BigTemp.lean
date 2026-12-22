@@ -651,6 +651,9 @@ theorem OtherStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A 
     obtain ⟨fresh, hmv⟩ := hp.1.rcMove
     exact (hmv.2.2 a o o' ho ho').2.frozen hfz
   | mark hm' _ _ hQ => exact hsame (hm'.heap_eq fun hM => hQ a hM hq)
+  | walk hw =>
+    obtain ⟨N, hW⟩ := hw.writes
+    exact hsame (hW.heap_eq fun hN => (hW.2.1 a hN).1 hq)
   | assumed _ hx _ _ _ _ _ _ _ _ _ _ _ _ =>
     refine hsame (Classical.byContradiction fun hne => ?_)
     rcases hx a hne with h0 | ⟨⟨o₁, ho₁, hrc⟩, -⟩
