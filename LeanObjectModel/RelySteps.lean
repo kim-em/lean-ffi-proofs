@@ -659,36 +659,102 @@ def Lender.nodes : Lender → List Nat
   | .slot chain => chain
   | .persistent chain => chain
 
-/-- **An operation in flight on another thread** that the ledger's
-pending entries record and that the call's run does not finish (ghost
-state): `acquire a n l`, a held-reference acquisition of `n` references
-to a multi-threaded `a` whose atomic add has not run (`n` `incPending a`
-entries, `PendingWF.ledger`: `lean_inc_ref_n`'s inline batch, at most
-`LEAN_RC_INC_MAX`, `PendingOp.OK`, or `n = 1`, `lean_inc`'s), with its
-one lender `l`. A larger request on a multi-threaded object is a loop of
-such adds, each checking the count again (`lean_inc_ref_huge_n`): a
-record is the chunk in flight, not the rest of the request; on a
-single-threaded one it is one store, no pending state. Increments for
-slots already written (`lean_mk_array`'s fill, a copy's) are not these
-records but `edgeInc` entries, attributed to their edges. The records
-are those paused at the run's entry: no step adds or removes one
-(`EnvStep.pend_eq`, `OtherStep.pend_eq`), so an acquisition begun or
-committed within the run is one primitive step (`Prim.incRefN`). -/
+/-- **What an edge writer copies or fills** (`EdgeWriter.op`): `copy src`,
+`lean_copy_expand_array`'s non-exclusive path, copying the shared array
+`src` slot by slot (`*dest = *it; lean_inc(*it);`, object.cpp), then
+dropping `src` (`lean_dec(a)`); `fill v`, `lean_mk_array`, storing the
+word `v` into every slot, then one `lean_inc_n(v, sz - 1)` (the first
+slot takes the owned argument's reference). -/
+inductive EdgeOp where
+  | copy (src : Nat)
+  | fill (v : Nat)
+  deriving DecidableEq, Repr
+
+/-- **An edge writer paused part way** (ghost state, a `PendingOp.writer`):
+another thread inside `lean_copy_expand_array` (non-exclusive) or
+`lean_mk_array`, writing the slots of its fresh array `dst` (`m_size`
+already `size`, its first `cursor` slots stored: the ghost body is
+`.array cap xs`, `xs` the stored prefix) before their increments. `out`
+names the slots, by physical index, whose increments are outstanding:
+each is one `edgeInc dst a` entry, `a` the slot's word, so two slots
+holding the same pointer are two entries and two keys
+(`PendingEdgesWF.ledger`: the entries are the projection of the keys).
+The writer parks its reference to `dst`, a copy's to `src`, and a
+fill's to a pointer `v` until its first slot takes it
+(`EdgeWriter.parked`): those are no other step's to spend
+(`OtherStep.notPending`). Its steps are `PendStep`'s. -/
+structure EdgeWriter where
+  dst : Nat
+  op : EdgeOp
+  size : Nat
+  cursor : Nat
+  out : List Nat
+  deriving DecidableEq, Repr
+
+/-- The references an edge writer parks: its destination's, a copy's
+source's, and a fill's pointer argument's before the first slot takes
+it. -/
+def EdgeWriter.parked (w : EdgeWriter) (q : Nat) : Nat :=
+  (if q = w.dst then 1 else 0) + match w.op with
+    | .copy src => if q = src then 1 else 0
+    | .fill v => if q = v ∧ w.cursor = 0 ∧ ¬ IsScalar v then 1 else 0
+
+/-- The objects an edge writer reads its slots from and keeps alive as
+the lender of its outstanding increments: a copy's source (each
+outstanding slot's target is the source's slot of the same index). A
+fill's lender is its destination's first slot, the destination itself
+framed separately (`OtherStep.writerFrame`). -/
+def EdgeWriter.nodes (w : EdgeWriter) : List Nat :=
+  match w.op with
+  | .copy src => [src]
+  | .fill _ => []
+
+/-- **An operation in flight on another thread** (ghost state):
+- `acquire a n l`, a held-reference acquisition of `n` references
+  to a multi-threaded `a` whose atomic add has not run (`n` `incPending a`
+  entries, `PendingWF.ledger`: `lean_inc_ref_n`'s inline batch, at most
+  `LEAN_RC_INC_MAX`, `PendingOp.OK`, or `n = 1`, `lean_inc`'s), with its
+  one lender `l`. A larger request on a multi-threaded object is a loop of
+  such adds, each checking the count again (`lean_inc_ref_huge_n`): a
+  record is the chunk in flight, not the rest of the request; on a
+  single-threaded one it is one store, no pending state. Another thread
+  begins and commits an acquisition within the run by its own steps
+  (`PendStep.begin`, `PendStep.commit`, `EnvStep.pending`); one begun and
+  committed together is one primitive step (`Prim.incRefN`). The call's
+  own steps add or remove none (`OtherStep.pend_eq`, the own steps'
+  `pend`);
+- `writer w`, an edge writer (`EdgeWriter`): increments for slots
+  already written (`lean_mk_array`'s fill, a copy's) are not acquisitions
+  but `edgeInc` entries, attributed to their slots by the writer's record
+  (`PendingEdgesWF`). A writer starts, advances and finishes within the
+  run by its own steps (`PendStep`, `EnvStep.pending`). -/
 inductive PendingOp where
   | acquire (a n : Nat) (lender : Lender)
+  | writer (w : EdgeWriter)
   deriving DecidableEq, Repr
 
 /-- The references an operation in flight parks. -/
 def PendingOp.parked : PendingOp → Nat → Nat
   | .acquire _ _ l => l.parkedAt
+  | .writer w => w.parked
 
 /-- The acquisitions of `x` an operation in flight makes. -/
 def PendingOp.acquires : PendingOp → Nat → Nat
   | .acquire a n _, x => if x = a then n else 0
+  | .writer _, _ => 0
 
-/-- The objects an operation in flight's lender hangs from. -/
+/-- The objects an operation in flight's lender hangs from (`GState.PendKept`
+keeps them): an acquisition's lender's, an edge writer's source
+(`EdgeWriter.nodes`). An edge writer's destination is framed by
+`OtherStep.writerFrame` instead. -/
 def PendingOp.nodes : PendingOp → List Nat
   | .acquire _ _ l => l.nodes
+  | .writer w => w.nodes
+
+/-- The edge writer an operation in flight is, if it is one. -/
+def PendingOp.writer? : PendingOp → Option EdgeWriter
+  | .acquire _ _ _ => none
+  | .writer w => some w
 
 /-- A state of the interleaving with the global invariant's RC state:
 the view and bytes, the references all threads own (`held`), the ledger
@@ -935,6 +1001,74 @@ theorem GState.pendHeld_nil {g : GState} (h : g.pend = []) (q : Nat) : g.pendHel
 /-- With no operation in flight no acquisition is. -/
 theorem GState.pendAcq_nil {g : GState} (h : g.pend = []) (a : Nat) : g.pendAcq a = 0 := by
   simp [GState.pendAcq, h]
+
+/-- The edge writers in flight (`PendingOp.writer`). -/
+def GState.writers (g : GState) : List EdgeWriter := g.pend.filterMap PendingOp.writer?
+
+/-- The elements of an array body (`[]` for any other). -/
+def ObjBody.elems : ObjBody → List Nat
+  | .array _ xs => xs
+  | _ => []
+
+/-- The word an edge writer's destination holds at slot `k` in `g` (`0`
+if it has none). -/
+def GState.slotWord (g : GState) (r k : Nat) : Nat :=
+  (((g.V.heap r).map fun o => o.2.elems).getD []).getD k 0
+
+/-- **The pending increments the edge writers' records name**: one
+`edgeInc dst a` per outstanding slot `k` of each writer, `a` the word its
+destination holds at `k` (the projection of the keyed obligations
+`(writer, slot, target)` onto the ledger's entries). -/
+def GState.writerEntries (g : GState) : List InFlight :=
+  g.writers.flatMap fun w => w.out.map fun k => .edgeInc w.dst (g.slotWord w.dst k)
+
+/-- An owning edge from `y` to `x`: `y` holds more slots to `x` than its
+`stale` entries and attributed pending increments (`edgeInc`) to `x`
+discount. -/
+def GState.OwnsEdge (g : GState) (y x : Nat) : Prop :=
+  ∃ o, g.V.heap y = some o ∧ g.L.count (.stale y x) + g.L.count (.edgeInc y x) < o.2.refs.count x
+
+/-- **A chain of owning edges to `a`, in `g`**: nonempty, off the
+deletion list, each next object by an owning edge from the one before,
+and `a` by an owning edge from the last. -/
+def GState.ChainTo (g : GState) (chain : List Nat) (a : Nat) : Prop :=
+  chain ≠ [] ∧ (∀ y ∈ chain, y ∉ g.D) ∧
+    (∀ k y x, chain[k]? = some y → chain[k+1]? = some x → g.OwnsEdge y x) ∧
+    ∃ src, chain.getLast? = some src ∧ g.OwnsEdge src a
+
+/-- **A lender of an acquisition of `a`, in `g`**: a parked reference to
+`a` itself; or a chain of owning edges to `a` (`GState.ChainTo`) from a
+parked root, or from a persistent one. -/
+def Lender.OK (g : GState) (a : Nat) : Lender → Prop
+  | .parked q => q = a
+  | .slot chain => g.ChainTo chain a
+  | .persistent chain => g.ChainTo chain a ∧
+      ∃ r o, chain.head? = some r ∧ g.V.heap r = some o ∧ o.1.rc = 0
+
+/-- **No acquisition borrows through `y`'s closure slot**: `y` is no
+thunk not yet forced (`m_closure` not null), whose one slot with an
+edge is its closure (a null `m_value` is no edge). The runtime reads a
+thunk's `m_closure` only in `lean_thunk_get_core`'s exchange
+(object.cpp:556), which takes the slot's reference, borrowing nothing,
+and in the traversals of marking (`lean_mark_mt`, `lean_mark_persistent`)
+and deletion (`lean_del_core`), which acquire nothing through it;
+compiled code reaches a thunk only through `lean_thunk_get` and
+`lean_thunk_get_own`, which read `m_value`. So no acquisition in flight
+has a lender chain through an unforced thunk. (One that did would race
+the exchange's winner, which consumes the closure's reference and may
+free it before the borrowed increment lands.) -/
+def GState.NoClosureLender (g : GState) (y : Nat) : Prop :=
+  ∀ o size v cl, g.V.heap y = some o → o.2 = .sealed .thunk size [v, cl] → cl = 0
+
+/-- An operation in flight is one atomic add's (at most `LEAN_RC_INC_MAX`
+references, `lean_inc_ref_n`'s inline bound), its lender is one
+(`Lender.OK`), and none of its lender's objects lends through a
+closure slot (`GState.NoClosureLender`); an edge writer's source is an
+array off the deletion list (its slots the lenders of its outstanding
+increments, `EdgeWriter.WF.lend`). -/
+def PendingOp.OK (g : GState) : PendingOp → Prop
+  | .acquire a n l => n ≤ Layout.rcIncMax ∧ l.OK g a ∧ ∀ y ∈ l.nodes, g.NoClosureLender y
+  | .writer w => ∀ y ∈ w.nodes, y ∉ g.D ∧ ∃ h cap ys, g.V.heap y = some (h, .array cap ys)
 
 /-- With no marking in progress nothing is parked. -/
 theorem GState.markHeld_nil {g : GState} (h : g.marks = []) (q : Nat) : g.markHeld q = 0 := by
@@ -2511,6 +2645,189 @@ theorem Prim.skipsUntracked {c p : Nat → Nat} {s : GState} {V' : AllocView} {r
       rw [ho] at ha'; cases ha'
       rw [h1 hrc, List.append_nil]; exact .refl _ _
     · next hrc => exact CopyArraySkips.skipsUntracked (hcp hrc) hext hrange hm hS
+
+/-- A fill's first store takes the pointer argument's reference
+(`lean_mk_array`: `v` is owned, and the first slot is its reference). -/
+def EdgeWriter.movesIn (w : EdgeWriter) (a : Nat) : Bool :=
+  match w.op with
+  | .fill _ => w.cursor == 0 && !(decide (IsScalar a))
+  | .copy _ => false
+
+/-- A store of the word `a` owes an increment: `a` is a pointer, not the
+fill's first, moved one. -/
+def EdgeWriter.owes (w : EdgeWriter) (a : Nat) : Bool :=
+  !(decide (IsScalar a)) && !(w.movesIn a)
+
+/-- A writer's record after a store of `a` at its cursor. -/
+def EdgeWriter.stored (w : EdgeWriter) (a : Nat) : EdgeWriter :=
+  { w with cursor := w.cursor + 1, out := if w.owes a then w.out ++ [w.cursor] else w.out }
+
+/-- **A step of an operation in flight** (`PendingOp`; trusted:
+docs/TRUST.md), another thread's, consuming `c` of its references and
+producing `p`: an acquisition's check and its atomic add, apart, and an
+edge writer's steps. Each step names one record and changes it alone.
+
+An acquisition, `lean_inc_ref_n(o, n)`'s multi-threaded path for
+`n ≤ LEAN_RC_INC_MAX` (lean.h:722-739; also each chunk of
+`lean_inc_ref_huge_n`'s loop, object.cpp:459-464, which checks the count
+again before each chunk):
+- `begin`: the check `lean_is_unstuck_mt(o)` reads the count of `a`, off
+  the deletion list, and finds it multi-threaded and above
+  `LEAN_RC_STICKY`; the thread, reading `a` from its lender `l`
+  (`Lender.OK`, through no unforced thunk's closure slot,
+  `GState.NoClosureLender`: compiled code reads a thunk only through its
+  value), acquires `n` references not yet counted: `n`
+  `incPending a` entries, and the record `.acquire a n l`. Nothing is
+  written. A pending record arises only when the check found a tracked
+  multi-threaded count: a check that finds the count stuck writes nothing
+  and has no pending window, nor does an increment of a persistent object
+  (count 0, untracked) or of a single-threaded one (one store): each is
+  `Prim.incRefN`'s whole step at that count, a stuck count's references
+  `skippedInc` entries (`incSkipped`). So the skip is decided at the
+  check, and `commit` is tracked-only;
+- `commit`: the `atomic_fetch_sub` of `n` from the count of `a`, whatever
+  it is then (a count frozen since the check still moves): `RcUpdate` to
+  `rc - n`, multi-threaded and strictly above `LEAN_RC_STUCK_ST` (the
+  headroom premise, `Headroom.lean`, at this commit:
+  `GlobalCount.commitInc_mt`'s hypothesis), its count word its own
+  storage, apart from everything else (`AllocView.CountApart`: the add
+  writes it unconditionally, a frozen count's included), the record's `n`
+  entries gone with it.
+
+An edge writer (`EdgeWriter`), another thread inside
+`lean_copy_expand_array`'s non-exclusive path or `lean_mk_array`
+(object.cpp). Each is a whole runtime step under the coarse RC contract,
+as `Prim`'s are (RelySteps.lean's opening: primitives are whole steps,
+their atomic interleavings `RelyRC.lean`'s): a copy resolves each slot by
+its own step, its `lean_inc(*it)`; a fill its slots after the first by
+one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
+- `start`: the thread, holding its fresh array `dst` (`lean_alloc_array`:
+  allocated, encoded with no elements but its size word, whatever that
+  holds, single-threaded at count 1, held by the thread's one reference,
+  no increment, decrement or undercounting correction of it in flight
+  (each ledger entry about it, but a `stale` one, of nonnegative weight),
+  no marking's, no other writer's), sets `m_size` to `size` and begins.
+  This is a ghost start after `lean_alloc_array`'s initialization: its
+  header and `m_capacity` are already encoded, and the allocation's own
+  write of `m_size` (which `lean.h` makes before `m_capacity`) is taken
+  here, the word written again with the value it gets, a stutter. Its record parks `dst`, a copy's shared
+  (not exclusive) source of `size` elements, and a fill's pointer
+  argument (`EdgeWriter.parked`). Nothing else changes;
+- `store`: the store of the next slot's word `a` (a copy's source's slot
+  of the same index, its previous increment resolved, or the fill's
+  argument): one word of the destination's storage written, within its
+  capacity (the size the writer fills at most its capacity, as at its
+  start), the ghost body's prefix extended. A pointer, but the fill's first slot, owes its
+  increment: an `edgeInc dst a` entry, and the slot joins the outstanding
+  ones (`EdgeWriter.stored`); the fill's first slot takes the argument's
+  reference (`c`). A scalar owes nothing. The word an increment is owed on
+  has a lender: an owning edge (`GState.OwnsEdge`) from the destination
+  (the fill's first slot, whose reference it took) or the copy's source
+  (its slot the word is read from), which the writer parks, so no other
+  thread's drop frees the word before the increment (`EdgeWriter.WF.lend`);
+- `resolve`: the increment of the outstanding slots, all to one target
+  `a` (a copy's one slot; a fill's slots, once all are stored:
+  `lean_inc_n(v, sz - 1)`), as one `lean_inc_ref_n` of the count it finds
+  (`IncRefN`, as `Prim.incRefN`; a chunked huge increment is one step
+  too): their `edgeInc` entries go, and the references the count does not
+  take are `skippedInc` entries (`incSkipped`);
+- `finish`: with every slot stored and resolved, the destination encoded,
+  the record goes: the thread holds `dst` and a copy's source as before,
+  no longer parked (the copy's `lean_dec(a)` is the thread's next
+  primitive step).
+The writer named is the one in flight (`.writer w ∈ s.pend`); its record
+alone changes.
+
+Sound over-approximations of interference, each admitting more runs than
+the runtime makes and excluding none: a copy's `start` and `store` read
+the source's size, exclusivity and slot words from the ghost heap, not its
+bytes (`ArraySourceAt`'s check is the whole-copy contract's); `start`
+bounds the size by the capacity alone, not fixing a fill's capacity to its
+size nor a copy's capacity and linearity mark to `expandCap`'s and
+`copyArrayObj`'s; a writer's record at a run's entry need not have a
+stored prefix agreeing with its source (`PendingEdgesWF` checks the
+outstanding slots' entries, not the prefix); and an acquisition's record
+at a run's entry need not be one `begin` makes or `commit` resumes
+(`PendingOp.OK` admits records no step of this relation reaches), nor a
+copy's record one with a single outstanding slot (the runtime increments
+each slot before it writes the next, `resolve` batching several at one
+target): `PendingEdgesWF` checks the ledger's consistency with the
+records, not a record's runtime phase or provenance. Each only widens what
+other threads may do around the call.
+
+Not over-approximations but the coarse RC contract's, as for `Prim`'s whole
+steps: a writer's `resolve` is one `IncRefN`, its check and its adds one
+step, so two copies' checks of one element at `LEAN_RC_STICKY + 1` both
+passing before either adds (leaving `LEAN_RC_STICKY - 1`), and a huge fill's
+`lean_inc_ref_huge_n` chunks interleaved with other steps, are runs this
+relation does not have; and `begin` checks the count the state holds, not
+an earlier one a relaxed load may still return. Those interleavings are the
+atomic model's (`RelyRC.lean`). -/
+inductive PendStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GState → GState → Prop
+  | start {s s' : GState} {w : EdgeWriter} {h : ObjHdr} {cap : Nat} :
+      w.cursor = 0 → w.out = [] → s.V.heap w.dst = some (h, .array cap []) →
+      (∃ rd₀, WritesOnly rd₀ s.rd (w.dst + Layout.offSize) 8 ∧ ObjAt A rd₀ w.dst (h, .array cap [])) →
+      h.rc = 1 → w.size ≤ cap → w.dst ∉ s.D →
+      ¬ s.Reserved w.dst → s.held w.dst = 1 → (∀ z, s.L.count (.stale w.dst z) = 0) →
+      (∀ x ∈ s.L, x.target = w.dst → x.src.isSome ∨ 0 ≤ x.weight) →
+      (∀ w' ∈ s.writers, w'.dst ≠ w.dst) →
+      (∀ src, w.op = .copy src → src ≠ w.dst ∧ src ∉ s.D ∧ (∀ z, s.L.count (.stale src z) = 0) ∧
+        ∃ hs caps ys, s.V.heap src = some (hs, .array caps ys) ∧ ys.length = w.size ∧ hs.rc ≠ 1) →
+      (∀ v, w.op = .fill v → ¬ IsScalar v → v ≠ w.dst ∧ v ∉ s.D ∧ (s.V.heap v).isSome) →
+      s'.V = s.V → s'.held = s.held → s'.L = s.L → s'.D = s.D → s'.dels = s.dels →
+      s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks → s'.pend = .writer w :: s.pend →
+      WritesOnly s.rd s'.rd (w.dst + Layout.offSize) 8 → WordAt s'.rd (w.dst + Layout.offSize) w.size →
+      PendStep A (fun _ => 0) (fun _ => 0) s s'
+  | store {s s' : GState} {w : EdgeWriter} {h : ObjHdr} {cap : Nat} {xs : List Nat} {a : Nat} :
+      .writer w ∈ s.pend → w.cursor < w.size → s.V.heap w.dst = some (h, .array cap xs) →
+      xs.length = w.cursor →
+      (∀ src, w.op = .copy src → w.out = [] ∧
+        ∃ hs caps ys, s.V.heap src = some (hs, .array caps ys) ∧ ys[w.cursor]? = some a) →
+      (∀ v, w.op = .fill v → a = v) →
+      (¬ IsScalar a → a ∉ s.D ∧ (s.V.heap a).isSome) → (w.movesIn a → 1 ≤ s.held a) →
+      s'.V = { s.V with heap := s.V.heap.set w.dst (h, .array cap (xs ++ [a])) } →
+      s'.held = (fun q => s.held q - if w.movesIn a && q == a then 1 else 0) →
+      s'.L = (if w.owes a then s.L ++ [.edgeInc w.dst a] else s.L) → s'.D = s.D →
+      s'.dels = s.dels → s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks →
+      s'.pend = s.pend.map (fun op => if op = .writer w then .writer (w.stored a) else op) →
+      WritesOnly s.rd s'.rd (w.dst + Layout.arrayDataOff + 8 * w.cursor) 8 →
+      WordAt s'.rd (w.dst + Layout.arrayDataOff + 8 * w.cursor) a → w.dst ∉ s.D → h.rc = 1 →
+      w.size ≤ cap → (w.owes a → ∃ y, (y = w.dst ∨ w.op = .copy y) ∧ s.OwnsEdge y a) →
+      PendStep A (fun q => if w.movesIn a && q == a then 1 else 0) (fun _ => 0) s s'
+  | resolve {s s' : GState} {w : EdgeWriter} {a : Nat} {o : Obj} {L₀ : List InFlight} :
+      .writer w ∈ s.pend → w.out ≠ [] → (∀ k ∈ w.out, s.slotWord w.dst k = a) →
+      (∀ v, w.op = .fill v → w.cursor = w.size) →
+      a ∉ s.D → s.V.heap a = some o → RcRange o.1.rc → CountWordAt A s.V s.rd a →
+      IncCountApart s.V a → w.out.length < 2 ^ 64 →
+      IncRefN a w.out.length s.V s.rd (.ok (s'.V, s'.rd)) →
+      s.L.Perm (L₀ ++ List.replicate w.out.length (.edgeInc w.dst a)) →
+      s'.L = L₀ ++ List.replicate (incSkipped o.1.rc w.out.length) (.skippedInc a) →
+      s'.held = s.held → s'.D = s.D → s'.dels = s.dels → s'.raw = s.raw → s'.resv = s.resv →
+      s'.marks = s.marks →
+      s'.pend = s.pend.map (fun op => if op = .writer w then .writer { w with out := [] } else op) →
+      PendStep A (fun _ => 0) (fun _ => 0) s s'
+  | finish {s s' : GState} {w : EdgeWriter} {o : Obj} :
+      .writer w ∈ s.pend → w.cursor = w.size → w.out = [] → s.V.heap w.dst = some o →
+      ObjAt A s.rd w.dst o → s'.V = s.V → s'.rd = s.rd → s'.held = s.held → s'.L = s.L →
+      s'.D = s.D → s'.dels = s.dels → s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks →
+      s'.pend = s.pend.erase (.writer w) →
+      PendStep A (fun _ => 0) (fun _ => 0) s s'
+  | begin {s s' : GState} {a n : Nat} {l : Lender} {o : Obj} :
+      1 ≤ n → n ≤ Layout.rcIncMax → l.OK s a → a ∉ s.D → s.V.heap a = some o →
+      CountWordAt A s.V s.rd a → isUnstuckMt o.1.rc = true →
+      s'.V = s.V → s'.rd = s.rd → s'.held = (fun q => s.held q + if q = a then n else 0) →
+      s'.L = s.L ++ List.replicate n (.incPending a) → s'.D = s.D → s'.dels = s.dels →
+      s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks →
+      s'.pend = .acquire a n l :: s.pend → (∀ y ∈ l.nodes, s.NoClosureLender y) →
+      PendStep A (fun _ => 0) (fun q => if q = a then n else 0) s s'
+  | commit {s s' : GState} {a n : Nat} {l : Lender} {o : Obj} {L₀ : List InFlight} :
+      .acquire a n l ∈ s.pend → a ∉ s.D → s.V.heap a = some o → o.1.rc < 0 →
+      Layout.rcStuckSt < o.1.rc - n → CountWordAt A s.V s.rd a → s.V.CountApart a →
+      RcUpdate (fun rc => rc - n) a s.V s.rd s'.V s'.rd →
+      s.L.Perm (L₀ ++ List.replicate n (.incPending a)) → s'.L = L₀ →
+      s'.held = s.held → s'.D = s.D → s'.dels = s.dels → s'.raw = s.raw → s'.resv = s.resv →
+      s'.marks = s.marks → s'.pend = s.pend.erase (.acquire a n l) →
+      PendStep A (fun _ => 0) (fun _ => 0) s s'
 
 /-! ## Other threads' steps -/
 
@@ -5933,6 +6250,10 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   reference, by a drop freeing nothing or one starting a deletion, a
   release of what the parked references no longer reach, and the
   record's erase.
+- an edge writer's step (`PendStep`): a paused
+  `lean_copy_expand_array` or `lean_mk_array` starting, storing a slot
+  before its increment (an `edgeInc` entry), resolving the outstanding
+  increments, or finishing.
 Every step but an allocator one keeps the storage tokens (`raw`,
 `resv`).
 Not a step: the completion of a pending task (`resolve_core`), by the
@@ -6011,6 +6332,7 @@ inductive EnvStep (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Na
   | update {c p : Nat → Nat} {s s' : GState} {y : Nat} {o o' : Obj} :
       UpdateStep A Q c p s s' y o o' → EnvStep A Ψ Q hf c p s s'
   | cleanup {c : Nat → Nat} {s s' : GState} : MarkCleanup A c s s' → EnvStep A Ψ Q hf c (fun _ => 0) s s'
+  | pending {c p : Nat → Nat} {s s' : GState} : PendStep A c p s s' → EnvStep A Ψ Q hf c p s s'
 
 theorem EnvStep.inv {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState} (h : EnvStep A Ψ Q hf c p s s')
     (hinv : s.Inv) (hsh : s.DelShape) : s'.Inv := by
@@ -6904,51 +7226,6 @@ theorem CallAccessible.not_of_staleSource {hf : Nat → Nat} {s : RunState} (hin
       rw [hoy] at ho; cases ho; omega
     have := hown y; simp only [single_self]; omega
 
-/-- An owning edge from `y` to `x`: `y` holds more slots to `x` than its
-`stale` entries and attributed pending increments (`edgeInc`) to `x`
-discount. -/
-def GState.OwnsEdge (g : GState) (y x : Nat) : Prop :=
-  ∃ o, g.V.heap y = some o ∧ g.L.count (.stale y x) + g.L.count (.edgeInc y x) < o.2.refs.count x
-
-/-- **A chain of owning edges to `a`, in `g`**: nonempty, off the
-deletion list, each next object by an owning edge from the one before,
-and `a` by an owning edge from the last. -/
-def GState.ChainTo (g : GState) (chain : List Nat) (a : Nat) : Prop :=
-  chain ≠ [] ∧ (∀ y ∈ chain, y ∉ g.D) ∧
-    (∀ k y x, chain[k]? = some y → chain[k+1]? = some x → g.OwnsEdge y x) ∧
-    ∃ src, chain.getLast? = some src ∧ g.OwnsEdge src a
-
-/-- **A lender of an acquisition of `a`, in `g`**: a parked reference to
-`a` itself; or a chain of owning edges to `a` (`GState.ChainTo`) from a
-parked root, or from a persistent one. -/
-def Lender.OK (g : GState) (a : Nat) : Lender → Prop
-  | .parked q => q = a
-  | .slot chain => g.ChainTo chain a
-  | .persistent chain => g.ChainTo chain a ∧
-      ∃ r o, chain.head? = some r ∧ g.V.heap r = some o ∧ o.1.rc = 0
-
-/-- **No acquisition borrows through `y`'s closure slot**: `y` is no
-thunk not yet forced (`m_closure` not null), whose one slot with an
-edge is its closure (a null `m_value` is no edge). The runtime reads a
-thunk's `m_closure` only in `lean_thunk_get_core`'s exchange
-(object.cpp:556), which takes the slot's reference, borrowing nothing,
-and in the traversals of marking (`lean_mark_mt`, `lean_mark_persistent`)
-and deletion (`lean_del_core`), which acquire nothing through it;
-compiled code reaches a thunk only through `lean_thunk_get` and
-`lean_thunk_get_own`, which read `m_value`. So no acquisition in flight
-has a lender chain through an unforced thunk. (One that did would race
-the exchange's winner, which consumes the closure's reference and may
-free it before the borrowed increment lands.) -/
-def GState.NoClosureLender (g : GState) (y : Nat) : Prop :=
-  ∀ o size v cl, g.V.heap y = some o → o.2 = .sealed .thunk size [v, cl] → cl = 0
-
-/-- An operation in flight is one atomic add's (at most `LEAN_RC_INC_MAX`
-references, `lean_inc_ref_n`'s inline bound), its lender is one
-(`Lender.OK`), and none of its lender's objects lends through a
-closure slot (`GState.NoClosureLender`). -/
-def PendingOp.OK (g : GState) : PendingOp → Prop
-  | .acquire a n l => n ≤ Layout.rcIncMax ∧ l.OK g a ∧ ∀ y ∈ l.nodes, g.NoClosureLender y
-
 /-- **The operations in flight, well formed** (ghost state, extended by
 later kinds of operation): the ledger's pending acquisitions of each
 object are the acquisitions in flight (`incPending a` entries as many
@@ -7003,6 +7280,28 @@ def GState.PendRoot (g : GState) (r : Nat) : Prop :=
 expose (`GState.PendRoot`). -/
 abbrev GState.PendReach (g : GState) : Nat → Prop :=
   OwnedReach g.V.heap g.L (fun _ => True) g.PendRoot
+
+/-- **The roots one operation in flight holds or borrows through** (trusted,
+with `GState.OpReach`): the references it parks (`PendingOp.parked`: a
+lender's, a writer's destination, source and fill argument), the object it
+acquires (`PendingOp.acquires`), and the objects its lender's slots hang
+from (`PendingOp.nodes`). -/
+def PendingOp.Root (op : PendingOp) (r : Nat) : Prop :=
+  0 < op.parked r ∨ 0 < op.acquires r ∨ r ∈ op.nodes
+
+/-- **What one operation in flight reaches** (trusted: docs/TRUST.md): owning
+edges from its roots (`PendingOp.Root`). An operation's own step
+(`PendStep`) touches only this: the objects its thread holds (its parked
+references) or borrows through its lender, and what their owning edges
+reach (an acquisition's target, through its lender's chain; a writer's
+destination, and the source's slot words it stores). So
+`OtherStep.access` and `OtherStep.stores` admit an operation's step on
+it, tied to the acting record (the one whose multiplicity in `pend` the
+step changes): another operation's objects are not this one's to touch.
+This excludes no real run, the runtime's paused thread using only what
+it holds or borrows, and admits nothing the runtime cannot do. -/
+abbrev GState.OpReach (g : GState) (op : PendingOp) : Nat → Prop :=
+  OwnedReach g.V.heap g.L (fun _ => True) op.Root
 
 /-- The exposed roots are the operations': kept with them. -/
 theorem GState.pendRoot_of_eq {g g' : GState} (h : g'.pend = g.pend) (r : Nat) :
@@ -7217,6 +7516,80 @@ theorem GState.PendingWF.step {g g' : GState} (hw : g.PendingWF) (hp : g'.pend =
       obtain ⟨⟨o', ho', -, hrc⟩, -⟩ := hn r hrm o ho
       exact ⟨hc.mono hD hown, r, o', hr, ho', hrc h0⟩
 
+/-- **An edge writer's record, well formed in `g`** (`PendingEdgesWF`): its
+destination is an allocated array `.array cap xs`, `xs` the
+`cursor` slots stored (at most `size`, at most `cap`), off the deletion list,
+reserved by no marking, with no `stale` slot; its outstanding slots are
+distinct stored pointer slots. The destination is the writing thread's
+fresh object, private to it until `finish` returns it: the threads hold
+one reference to it, the one the writer parks (`held`), no object has an
+edge to it (`unref`), and a fill's stored slots each hold its argument
+(`fill`). These are what `PendStep.start` asks, kept because no other
+thread has a reference to the destination to store, acquire or drop
+(`OtherStep.writerFrame`); dst is a fresh object private to the writing
+thread until finish, so no real run is excluded. Each outstanding slot's
+word has a lender (`lend`, as `PendStep.store` asks): an owning edge from
+the destination (a fill's first slot) or the copy's source (its slot of
+the same index), both parked, so what the call's drop can exhaust is no
+outstanding slot's word (`Discipline.noSrcless_of_exhausts`); the
+lender's objects are kept by the other threads' steps
+(`OtherStep.pendFrame`, the source being `PendingOp.nodes`). -/
+structure EdgeWriter.WF (g : GState) (w : EdgeWriter) : Prop where
+  body : ∃ h cap xs, g.V.heap w.dst = some (h, .array cap xs) ∧ xs.length = w.cursor ∧
+    w.cursor ≤ w.size ∧ w.size ≤ cap
+  notD : w.dst ∉ g.D
+  notReserved : ¬ g.Reserved w.dst
+  noStale : ∀ z, g.L.count (.stale w.dst z) = 0
+  outNodup : w.out.Nodup
+  out : ∀ k ∈ w.out, k < w.cursor ∧ ¬ IsScalar (g.slotWord w.dst k)
+  held : g.held w.dst = 1
+  rc : ∀ o, g.V.heap w.dst = some o → o.1.rc = 1
+  noNeg : ∀ x ∈ g.L, x.target = w.dst → x.src.isSome ∨ 0 ≤ x.weight
+  srcClean : ∀ y, w.op = .copy y → (g.V.heap y).isSome ∧ ∀ z, g.L.count (.stale y z) = 0
+  fill : ∀ v, w.op = .fill v → ∀ k < w.cursor, g.slotWord w.dst k = v
+  lend : ∀ k ∈ w.out, ∃ y, (y = w.dst ∨ w.op = .copy y) ∧ g.OwnsEdge y (g.slotWord w.dst k)
+
+/-- **The pending increments of written edges, each its writer's** (part of the
+ownership discipline, `Discipline.pendingEdge`; trusted: docs/TRUST.md):
+- `ledger`: the ledger's `edgeInc` entries are the projection of the writers'
+  outstanding slots (`GState.writerEntries`: each key `(writer, slot k, target
+  a)` an `edgeInc dst a` entry, `a` the word the destination holds at `k`). The
+  entries are a multiset by source and target; the key, the slot, is the
+  writer's record's, so two slots holding the same pointer are two keys, and a
+  writer's step resolving a slot names it from its own record (`PendStep`).
+  With the destinations distinct (`dsts`), the records determine the keyed
+  multiset, and an entry is attributed to its writer and slot by the ledger
+  tie, not by a premise at the run's entry;
+- `wf`: each record is well formed (`EdgeWriter.WF`): its destination's stored
+  slots and its outstanding ones (the destination's bytes are not in the
+  record: a writer's `finish` asks them encoded, and no other thread's step
+  changes them, `OtherStep.writer_unchanged`);
+- `hidden`: each destination is not `Visible` to the call. It is out of the
+  other threads' reach too (`Discipline.dst_not_otherAccessible`:
+  `OtherAccessible` discounts the parked references, the destination's one
+  among them, and no object has an owning edge to it): another thread's step
+  keeping the operations in flight leaves its heap entry and bytes as they
+  are by the access rule (`OtherStep.writer_unchanged`), its references,
+  deletion, reservation and `stale` entries by `OtherStep.writerFrame`, and
+  the call's own steps change only what they see. -/
+structure PendingEdgesWF (hf : Nat → Nat) (s : RunState) : Prop where
+  ledger : ∀ r a, s.g.L.count (.edgeInc r a) = s.g.writerEntries.count (.edgeInc r a)
+  dsts : (s.g.writers.map (·.dst)).Nodup
+  wf : ∀ w ∈ s.g.writers, w.WF s.g
+  hidden : ∀ w ∈ s.g.writers, ¬ Visible hf s w.dst
+
+/-- **A step keeps the lenders' objects** (`PendingOp.nodes`): each keeps
+its body, a persistent count, stays off the deletion list and keeps its
+`stale` entries. -/
+def GState.PendKept (g g' : GState) : Prop :=
+  ∀ op ∈ g.pend, ∀ y ∈ op.nodes, ∀ o, g.V.heap y = some o →
+    (∃ o', g'.V.heap y = some o' ∧ o'.2 = o.2 ∧ (o.1.rc = 0 → o'.1.rc = 0)) ∧ y ∉ g'.D ∧
+      ∀ z, g'.L.count (.stale y z) = g.L.count (.stale y z)
+
+/-- With no operation in flight, any step keeps the lenders' objects. -/
+theorem GState.PendKept.of_nil {g g' : GState} (h : g.pend = []) : g.PendKept g' := by
+  intro op hop; rw [h] at hop; cases hop
+
 /-- An object with no references is none of the lenders' objects of the
 operations in flight: each has an owning edge (`GState.ChainTo`). -/
 theorem GState.PendingWF.not_node {g : GState} (hw : g.PendingWF) {t : Nat} {o : Obj}
@@ -7406,24 +7779,20 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   cleanup releases a marked object a deletion reaches, which stays
   marked until it enters the deletion list). At the call's entry with no
   marking in progress these hold trivially.
-- `pendingEdge`: each edge whose pending increment is attributed to it
-  (`edgeInc r a`, beside the `stale` entries from `r` to `a`) is one of
-  `r`'s slots to `a`, `r` allocated, off the deletion list and not
-  `Visible`: the writer's fresh object (`lean_copy_expand_array`'s
-  result, `lean_mk_array`'s array), paused between the store and the
-  increment, which no other step changes (`OtherStep.pendingSrc`). So
-  the edge and its entry cancel in the count, and a protected
-  multi-threaded count still covers the caller's references
-  (`staleTo_add_edgeIncTo_le`). The ledger is ghost state: that the
-  entry is for this slot, the one the writer stored before its
-  increment, is not checked (any of `r`'s slots to `a` beyond its
-  `stale` entries meets the field), nor that an `incPending` entry
-  relabelled as one (`GlobalCount.attributeEdge`) was the writer's: the
-  correct attribution is the caller's premise at the run's entry. The
-  count equation does not tie an entry to a thread, so a different
-  attribution is a different accounting of the same counts, not an
-  unsound one; what it changes is which references `committed` asks to
-  be counted.
+- `pendingEdge`: the edge writers' records account for the ledger's
+  `edgeInc` entries (`PendingEdgesWF`): the entries are the projection of
+  the writers' outstanding slots, each `edgeInc dst a` the slot's word
+  `a`, the destinations distinct, each record well formed
+  (`EdgeWriter.WF`: the destination the writer's fresh array, its stored
+  prefix, one reference, unreferenced, off the deletion list, reserved by
+  no marking) and each destination not `Visible`. So the edge and its
+  entry cancel in the count, and a protected multi-threaded count still
+  covers the caller's references (`staleTo_add_edgeIncTo_le`). The
+  attribution is checked at the run's entry and kept along it: an entry
+  for a slot no record names, or for a word its slot does not hold, is
+  no state of the discipline, and only the writer's own steps
+  (`PendStep`) add or settle one; the other threads' steps freeze the
+  destination's heap entry and references (`OtherStep.writerFrame`).
 Persistent objects of `Q` need nothing: no step changes them. -/
 structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop where
   inv : s.g.Inv
@@ -7460,11 +7829,9 @@ structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop
   wrote or another step's sharing, so a `finish` publishes only shared
   objects (a count fact, not a claim on who marked them). -/
   markedShared : ∀ x, s.g.Marked x → ∃ o, s.g.V.heap x = some o ∧ isUnshared o.1.rc = false
-  /-- Each pending increment attributed to its edge is backed by that edge, of a
-  private object no other thread changes. -/
-  pendingEdge : ∀ r a, 0 < s.g.L.count (.edgeInc r a) → r ∉ s.g.D ∧ ¬ s.g.Reserved r ∧
-    ¬ Visible hf s r ∧
-    ∃ o, s.g.V.heap r = some o ∧ s.g.L.count (.stale r a) + s.g.L.count (.edgeInc r a) ≤ o.2.refs.count a
+  /-- Each pending increment attributed to an edge is an edge writer's outstanding
+  slot, of a private destination no other thread changes (`PendingEdgesWF`). -/
+  pendingEdge : PendingEdgesWF hf s
   /-- What the markings marked is hidden as what they reserve is: not reached by the call,
   none of `Q`, not being deleted, and not reached by the other threads through the
   references they use (a failed marking's cleanup releases a marked object from the
@@ -7532,18 +7899,6 @@ theorem RunState.markHeld_le_of_nil {hf : Nat → Nat} {s : RunState} (h0 : s.g.
     (h : ∀ q, s.mine q + hf q ≤ s.g.held q) (q : Nat) :
     s.mine q + hf q + s.g.markHeld q ≤ s.g.held q := by
   rw [GState.markHeld_nil h0, Nat.add_zero]; exact h q
-
-/-- **A step keeps the lenders' objects** (`PendingOp.nodes`): each keeps
-its body, a persistent count, stays off the deletion list and keeps its
-`stale` entries. -/
-def GState.PendKept (g g' : GState) : Prop :=
-  ∀ op ∈ g.pend, ∀ y ∈ op.nodes, ∀ o, g.V.heap y = some o →
-    (∃ o', g'.V.heap y = some o' ∧ o'.2 = o.2 ∧ (o.1.rc = 0 → o'.1.rc = 0)) ∧ y ∉ g'.D ∧
-      ∀ z, g'.L.count (.stale y z) = g.L.count (.stale y z)
-
-/-- With no operation in flight, any step keeps the lenders' objects. -/
-theorem GState.PendKept.of_nil {g g' : GState} (h : g.pend = []) : g.PendKept g' := by
-  intro op hop; rw [h] at hop; cases hop
 
 /-- A step of the call itself, one of five kinds, each an `EnvStep` of
 the same kind (`OwnStep.envStep`), so another thread's step when another
@@ -7869,15 +8224,13 @@ discipline's rules for it:
   the one thread holding its source, a single-threaded or stuck one
   reached only through that thread's unshared objects (`SlotAct`, the
   discipline's `staleSource`).
-- an object with an edge whose pending increment is attributed to it
-  (`edgeInc`) it leaves as it is, off the deletion list, its `stale`
-  entries kept: the writer of the edge is between the store and the
-  increment, and the object is its fresh one (the increment's commit is
-  not a step here); the writer's other references are not frozen, so
-  this over-approximates a paused writer, and the edge is kept in the
-  heap, not in the bytes: an assumed step of the writer's may rewrite
-  the slot's bytes, so resuming the C copy needs its slot's bytes as a
-  premise.
+- an edge writer's destination, but by its writer's own step
+  (`PendStep`, through `EnvStep.pending`), keeps its references, its
+  deletion and reservation status and its `stale` entries
+  (`writerFrame`), and its heap entry and every byte of its storage by the
+  access rule (`OtherStep.writer_unchanged`); the writer's lenders' objects
+  are kept (`pendFrame`), and its parked references are not consumed
+  (`notPending`).
 So another thread cannot adjust, acquire, write or link to an object
 reached only through the call's or the caller's references. The other
 threads are pooled: one step may act for several of them (its consumed
@@ -7893,11 +8246,13 @@ structure OtherStep (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf c 
   parks after it (a reference it consumes that was parked is one a failed marking's
   cleanup spends, `MarkCleanup`, which parks it no more). -/
   notCall : ∀ q, c q + s.mine q + hf q + s'.g.markHeld q ≤ s.g.held q
-  /-- None whose increment is pending, nor any an operation in flight parks
+  /-- None whose increment is pending, nor any an operation in flight parks after it
   (`GState.pendHeld`): a thread does not release a reference before its
   acquisition commits, nor the reference or the chain root it lent the
-  acquisition from. -/
-  notPending : ∀ q, c q + s.mine q + hf q + s'.g.markHeld q + s.g.pendHeld q +
+  acquisition from, nor an edge writer's parked references (a writer's step
+  parks its destination and source as it starts, `PendStep.start`, and its
+  first fill store spends the argument's reference it parked). -/
+  notPending : ∀ q, c q + s.mine q + hf q + s'.g.markHeld q + s'.g.pendHeld q +
     s.g.L.count (.incPending q) ≤ s.g.held q
   /-- The call's references are unchanged. -/
   mine_eq : s'.mine = s.mine
@@ -7906,15 +8261,24 @@ structure OtherStep (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf c 
   reached through references the other threads use (`OtherAccessible`), or, for a
   deletion's step alone, is reached from an object being deleted (`DelAccess`), or,
   for a marking's step alone (`MarkSplit`), is one the markings reserve, or, for a
-  failed marking's cleanup alone (`MarkCleanup`), is one its parked references reach. -/
+  failed marking's cleanup alone (`MarkCleanup`), is one its parked references reach,
+  or, for an operation in flight's own step alone (`PendStep`, the operation the one
+  whose record it changes), is one that operation reaches (`GState.OpReach`: it holds
+  or borrows it through its lender), not another operation's. -/
   access : ∀ x, (s.g.Changed s'.g x ∨ 0 < p x) →
     s.g.V.heap x = none ∨ OtherAccessible hf s x ∨ (DelStep A c s.g s'.g ∧ DelAccess s x) ∨
-      (MarkSplit A Q s.g s'.g ∧ s.g.Reserved x) ∨ (MarkCleanup A c s.g s'.g ∧ s.g.ParkedReach x)
+      (MarkSplit A Q s.g s'.g ∧ s.g.Reserved x) ∨ (MarkCleanup A c s.g s'.g ∧ s.g.ParkedReach x) ∨
+      (PendStep A c p s.g s'.g ∧
+        ∃ op ∈ s.g.pend, s'.g.pend.count op ≠ s.g.pend.count op ∧ s.g.OpReach op x)
   /-- Each object an object it writes gains slots to was absent before it or is
-  reached through references the other threads use (`OtherAccessible`). -/
+  reached through references the other threads use (`OtherAccessible`), or, for an
+  operation in flight's own step alone (`PendStep`), is one that operation reaches
+  (`GState.OpReach`: an edge writer's source words and fill argument). -/
   stores : ∀ x o' y, s'.g.V.heap x = some o' →
     ((s.g.V.heap x).map fun o => o.2.refs.count y).getD 0 < o'.2.refs.count y →
-    s.g.V.heap y = none ∨ OtherAccessible hf s y
+    s.g.V.heap y = none ∨ OtherAccessible hf s y ∨
+      (PendStep A c p s.g s'.g ∧
+        ∃ op ∈ s.g.pend, s'.g.pend.count op ≠ s.g.pend.count op ∧ s.g.OpReach op y)
   /-- An unshared object it changes (`isUnshared`: single-threaded, or overflowed from
   a single-threaded count, at or below `LEAN_RC_STUCK_ST`, still one thread's until
   `lean_mark_mt` makes it sticky), its heap entry or a byte of its storage
@@ -7961,15 +8325,24 @@ structure OtherStep (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf c 
   /-- A marking reserves only what the call may not see: the thread marks an object it
   holds privately, before publishing it. -/
   newReserved : ∀ x, s'.g.Reserved x → ¬ s.g.Reserved x → ¬ Visible hf s x
-  /-- An object with an edge whose pending increment is attributed to it (`edgeInc`) is
-  left as it is: its writer is paused part way, the object its own. -/
-  pendingSrc : ∀ r a, 0 < s.g.L.count (.edgeInc r a) → s'.g.V.heap r = s.g.V.heap r ∧
-    r ∉ s'.g.D ∧ ¬ s'.g.Reserved r ∧ ∀ z, s'.g.L.count (.stale r z) = s.g.L.count (.stale r z)
+  /-- **An edge writer's destination keeps its status** through every step but the
+  writer's own (`PendStep`, whose record then changes): its references (`held`, all
+  parked), off the deletion list, reserved by no marking, its `stale` entries. The
+  writer is paused part way, the object its own; no other thread has a reference to it
+  to reach it through (its one reference is the parked one); dst is a fresh object
+  private to the writing thread until finish, so no real run is excluded. Its heap
+  entry and bytes are not framed here: the access rule leaves them as they are
+  (`OtherStep.writer_unchanged`), and no object gains a slot to it but by the stores
+  rule (`OtherStep.stores`). -/
+  writerFrame : ∀ w ∈ s.g.writers, w ∈ s'.g.writers →
+    s'.g.held w.dst = s.g.held w.dst ∧ w.dst ∉ s'.g.D ∧ ¬ s'.g.Reserved w.dst ∧
+      ∀ z, s'.g.L.count (.stale w.dst z) = s.g.L.count (.stale w.dst z)
   /-- It leaves the call's own marking's records as they are (`Marking.byCall`): the
   call's thread alone starts, iterates and finishes its marking (`OwnStepM.walk`). -/
   callMarks : s'.g.marks.filter (·.byCall) = s.g.marks.filter (·.byCall)
-  /-- The operations in flight are unchanged: their threads are paused part way. -/
-  pend_eq : s'.g.pend = s.g.pend
+  /-- The operations in flight are unchanged, their threads paused part way, but by an
+  edge writer's own step (`PendStep`), which changes its record alone. -/
+  pend_eq : s'.g.pend = s.g.pend ∨ PendStep A c p s.g s'.g
   /-- What an operation in flight's lender hangs from (`PendingOp.nodes`: a chain's
   objects) keeps its body, stays off the deletion list and keeps its `stale` entries:
   the paused thread holds the chain's root, or it is persistent, and reads through it.

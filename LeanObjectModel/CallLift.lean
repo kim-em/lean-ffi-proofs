@@ -967,11 +967,11 @@ The conditions are sufficient, not exact: they ask of everything the
 call can read what only the objects its run touches need. Legal runs
 whose every step meets `LiftStepOK` fail them, for example a callee
 returning an object of `Q` it never changes beside a drop of another
-argument (`protect`), a run that never drops an argument whose only
-reference besides the call's is a writer's slot with its increment
-still pending (`edgeInc`: the entry discounts the slot, so neither a
-balance nor an edge keeps the argument, and `reads` asks a margin of
-every object the call reads, not only of those its run drops), and the
+argument (`protect`), a run that never drops an argument the call
+alone holds which the ledger names in a zero `reset` (a sourceless
+entry crediting nothing, so neither a balance nor an edge keeps the
+argument, and `reads` asks a margin of every object the call reads, not
+only of those its run drops), and the
 drop freeing a leaf
 root at `2 ^ 48` on `aarch64_va52`, which the deletion helper receives
 directly and never enqueues (`storage`). Such runs still lift step by
