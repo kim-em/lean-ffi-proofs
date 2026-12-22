@@ -58,7 +58,9 @@ reads (`RelyAccess.lean`), and of the protected-write-set corollary:
   assumed step and as an in-place update, none of them another thread's
   step while the call holds the array, the assumed one another thread's
   when it does not, and a stutter another thread's step while the call
-  holds the array (`SlotBytes`); a laid-out ref's `Ref.set` (`lean_st_ref_swap`), and a
+  holds the array (`SlotBytes`); the same byte change of the array reached
+  only through a constructor the call holds, rejected by the access
+  rule's byte clause alone (`SlotBytesReach`); a laid-out ref's `Ref.set` (`lean_st_ref_swap`), and a
   same-word write keeping its every byte (`RefWriteBytes`); another thread's load of a compacted
   region of two persistent objects during the call (`RegionLoad`), an
   assumed step and an `OtherStep` into a state of the discipline, the
@@ -1744,13 +1746,15 @@ theorem bad_of_premise (hb : sBad.g.rd = s₀.g.rd ∨ (X.1, .array 2 ([1].set 0
 theorem bad_byteChanged {g : GState} (hg : g.rd = rdBad) : s₀.g.ByteChanged g 0x200 :=
   ⟨X, rfl, fun h => absurd (h 0x220 (by decide) (by decide)) (by rw [hg]; decide)⟩
 
-/-- **No step rewriting `0x220` is another thread's from `s₀`**, whatever
+/-- **No step changing `0x220` is another thread's from `s₀`**, whatever
 rule it is a step of (the assumed step `bad_assumed`, the update
-`bad_update`, the slot step given its byte premise): the call holds the
-array, so `OtherStep.notHeld` rules out the byte change. -/
-theorem bad_not_other {c p : Nat → Nat} {s' : RunState} (hs : s'.g.rd = rdBad)
+`bad_update`, the slot step given its byte premise) and whatever else it
+writes: the call holds the array, so `OtherStep.notHeld` rules out the
+byte change. -/
+theorem bad_not_other {c p : Nat → Nat} {s' : RunState} (hs : s'.g.rd 0x220 ≠ rd₀ 0x220)
     (h : OtherStep A Q hf c p s₀ s') : False :=
-  absurd (h.notHeld 0x200 X rfl (by decide) (.inr (bad_byteChanged hs))) (by decide)
+  absurd (h.notHeld 0x200 X rfl (by decide)
+    (.inr ⟨X, rfl, fun hA => hs (hA 0x220 (by decide) (by decide))⟩)) (by decide)
 
 /-- A store that changes the element, its word written: a slot step. -/
 theorem store : EnvStep A Q hf (fun _ => 0) (fun _ => 0) s₀.g g₂ := by
@@ -1826,9 +1830,9 @@ theorem bad_update : EnvStep A Q hf (fun _ => 0) (fun _ => 0) s₀.g sBad.g :=
 /-- As another thread's steps from `s₀`, the assumed rewrite and the
 update are ruled out (`bad_not_other`). -/
 example {c p : Nat → Nat} (h : OtherStep A Q hf c p s₀ ⟨gBad, heldOf hl, fun _ => False, fun _ => False⟩) :
-    False := bad_not_other rfl h
+    False := bad_not_other (by decide) h
 
-example {c p : Nat → Nat} (h : OtherStep A Q hf c p s₀ sBad) : False := bad_not_other rfl h
+example {c p : Nat → Nat} (h : OtherStep A Q hf c p s₀ sBad) : False := bad_not_other (by decide) h
 
 /-- The rewrite changes only the array (`GState.Changed`): the heap is
 kept and the array is the only object. -/
@@ -1893,6 +1897,74 @@ theorem stutter : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₀ s₀ := by
   · rw [ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
 
 end SlotBytes
+
+/-! ## The byte rule on access, apart from `notHeld`
+
+The `SlotBytes` array at `0x200` reached only through a constructor
+`C` at `0x100` that the call holds: no thread holds a reference to the
+array itself, so `OtherStep.notHeld` asks nothing of it, and nothing
+the other threads hold reaches it. Rewriting the array's unused-capacity
+byte `0x220` is then no other thread's step (`reach_not_other`), ruled
+out by `OtherStep.access`'s byte clause alone. The reader is `SlotBytes`'
+(not an encoding of `C`): the claim is a rejection, for any step from
+this state. -/
+
+namespace SlotBytesReach
+
+open SlotBytes (X rd₀ hf Q)
+
+def C : Obj := (⟨1, 0, 0, 0⟩, .ctor [0x200] [])
+
+def l : List (Nat × Obj) := [(0x100, C), (0x200, X)]
+
+def hl : List (Nat × Nat) := [(0x100, 1)]
+
+def V₀ : AllocView := ⟨.ofList l, [], [(0x100, 16), (0x200, 40)]⟩
+
+/-- The call holds `C`, no thread the array. -/
+def u₀ : RunState := ⟨⟨V₀, rd₀, heldOf hl, [], [], [], [], [], [], []⟩, heldOf hl, fun _ => False,
+  fun _ => False⟩
+
+theorem reach_false {H : LeanHeap} {L : List InFlight} {P roots : Nat → Prop}
+    (h0 : ∀ r, ¬ roots r) {x : Nat} (h : OwnedReach H L P roots x) : False := by
+  induction h with
+  | root hr => exact h0 _ hr
+  | edge _ _ _ _ ih => exact ih
+
+/-- The other threads reach nothing: they hold no reference, and no
+object is persistent. -/
+theorem not_otherAccessible {x : Nat} : ¬ OtherAccessible hf u₀ x := reach_false fun r hr => by
+  rcases hr with hr | ⟨⟨o, ho, h0⟩, -⟩
+  · exact absurd hr (by show ¬ (heldOf hl r + 0 + 0 < heldOf hl r); omega)
+  · have hm := mem_of_lookup (l := l) ho
+    simp only [l, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
+    rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact absurd h0 (by decide)
+
+/-- The array is the call's to reach (through `C`), not held: `notHeld`
+is silent on it. -/
+example : u₀.mine 0x200 + hf 0x200 = 0 := rfl
+
+/-- **No step changing `0x220` is another thread's from `u₀`**: the array
+is not `OtherAccessible`, not on or reached from the deletion list, not
+reserved and not reached by parked references, so `OtherStep.access`'s
+byte clause (`GState.Changed`) rejects the byte change. -/
+theorem reach_not_other {c p : Nat → Nat} {s' : RunState} (hs : s'.g.rd 0x220 ≠ rd₀ 0x220)
+    (h : OtherStep A Q hf c p u₀ s') : False := by
+  rcases h.access 0x200 (.inl (.inr ⟨X, rfl, fun hA => hs (hA 0x220 (by decide) (by decide))⟩)) with
+    h0 | ho | ⟨-, hd⟩ | ⟨-, hr⟩ | ⟨-, hp⟩
+  · exact absurd h0 (by decide)
+  · exact not_otherAccessible ho
+  · exact reach_false (fun r hr => List.not_mem_nil hr) hd
+  · exact GState.not_reserved_nil rfl _ hr
+  · exact reach_false (fun r hr => Nat.lt_irrefl 0 hr) hp
+
+/-- The `SlotBytes` assumed rewrite, from `u₀`'s state, is ruled out. -/
+example {c p : Nat → Nat}
+    (h : OtherStep A Q hf c p u₀ ⟨{ u₀.g with rd := SlotBytes.rdBad }, heldOf hl, fun _ => False,
+      fun _ => False⟩) : False :=
+  reach_not_other (by decide) h
+
+end SlotBytesReach
 
 /-! ## A ref's write, from a laid-out reader (`EnvStep.write`'s bytes)
 

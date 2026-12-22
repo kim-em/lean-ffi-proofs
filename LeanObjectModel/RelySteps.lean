@@ -7374,8 +7374,10 @@ def GState.ByteChanged (s s' : GState) (x : Nat) : Prop :=
   ∃ o, s.V.heap x = some o ∧ ¬ Agree s.rd s'.rd x o.extent
 
 /-- What a step changes of an object: its heap entry, or a byte of its
-storage at the state before it (`GState.ByteChanged`), so that a write of
-bytes no encoding pins (an unused capacity's) counts as a change. -/
+storage at the state before it (`GState.ByteChanged`), so that a byte no
+encoding pins (an unused capacity's) left with a different value counts
+as a change. The states are compared, not the writes: a byte written
+back with the value it had is no change. -/
 def GState.Changed (s s' : GState) (x : Nat) : Prop :=
   s'.V.heap x ≠ s.V.heap x ∨ s.ByteChanged s' x
 
@@ -11060,7 +11062,9 @@ call's own records' marked objects among what they reserve (`hcd`:
 the call's records), meets
 `OtherStep`'s rules: what it changes is the object it frees, being
 deleted, or the child it drops, reached by an owning edge from one
-(`DelAccess`); it stores nothing; and it changes no body. Its consumed
+(`DelAccess`), or, at its start, the root whose count word it zeroes
+in place (its heap entry kept), `OtherAccessible` through the
+reference whose drop starts it; it stores nothing; and it changes no body. Its consumed
 reference is beside the markings' parked ones too (`hc`), so it is none
 of a reserved object's (a reserved object's references are all parked).
 The object of an edge with an attributed pending increment (`edgeInc`)
