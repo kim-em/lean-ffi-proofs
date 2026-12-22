@@ -899,12 +899,13 @@ example : ∃ V₁ rd₁ V₂ rd₂,
     (g.V.LaidOff A (· ∉ M) g.rd ∧ MarkPre hasRc 0x400 g.V ∧
       (∀ M', MarkSet hasRc g.V.heap 0x400 M' → MarkQuiet g.V.heap g.D 0x400 M' ∧
         ∀ c ∈ M', .incPending c ∉ g.L ∧ .decPending c ∉ g.L) ∧
-      MarkSet hasRc g.V.heap 0x400 M ∧ MarkPersistent 0x400 g.V g.rd (.ok (V₂, rd₂))) := by
+      MarkSet hasRc g.V.heap 0x400 M ∧ MarkPersistent 0x400 g.V g.rd (.ok (V₂, rd₂)) ∧
+      ∀ c ∈ M, g.pendRel c = 0) := by
   obtain ⟨V₁, rd₁, V₂, rd₂, h₁, h₂⟩ := walks
   exact ⟨V₁, rd₁, V₂, rd₂,
     ⟨laid_marked, pre _, fun M' _ => quiet M', support, markSet _ (by decide) (by decide), h₁⟩,
     ⟨laid_marked, pre _, fun M' _ => ⟨quiet M', fun _ _ => ⟨List.not_mem_nil, List.not_mem_nil⟩⟩,
-      markSet _ (by decide) (by decide), h₂⟩⟩
+      markSet _ (by decide) (by decide), h₂, fun c _ => GState.pendRel_nil rfl c⟩⟩
 
 /-- **Rejected by `EnvMark`**, either helper, whatever its result: the
 skipped child is tested, and its bytes are not its ghost object's. -/

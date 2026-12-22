@@ -2441,8 +2441,19 @@ and its exit are on main.
     ledger's bound and the frozen-band results cover a scan whose add
     lands after another thread froze the count (`DelStep.keepsBound`);
     `DelStep.heap`'s count move is a `DelMove` (a `decRef`, or the
-    commit's `RelMove`). `scanLive` stays whole too, a run more; it
-    leaves a frozen count as it is. Not split: a failed marking's cleanup
+    commit's `RelMove`). `scanLive` stays whole too, a run more (with a
+    record open, a test again at the add, for the rely only); it leaves
+    a frozen count as it is. A persistent marking waits for every drop
+    in flight of what it marks (`EnvMark.markPersistent`: `pendRel` zero
+    on `M`, the quiescence premise; a drop's add would otherwise land on
+    its 0). Statements that change with item (4): `DelStep.heap`
+    (`DelMove`), `GState.PendingWF` (`delLt`) and `PendingWF.nil` (no
+    deletion's drop in flight, defaulted), `PendingWF.step` (`hrel`
+    replaced) and `PendingWF.step_eq` (`hrel` added),
+    `PendStep.relCheck` (`t ∉ s.releasers`), `GState.pendRel_nil` (no
+    deletion's drop in flight, defaulted) and `GState.pendRel_erase`
+    (the deletions kept), `DelStep.keepsDown` replaced by
+    `DelStep.keepsDown_or` and `DelStep.keepsBound`. Not split: a failed marking's cleanup
     drop of a parked reference (`MarkCleanup.spendLive`), taken whole,
     closed by OPSPLIT-1c. Queued after it: FROZEN-SUM, keeping a
     protected count frozen (not only in the never-freed band) when its

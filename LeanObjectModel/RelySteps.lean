@@ -2414,7 +2414,13 @@ ledger `L'` after it. `lean_mark_mt`'s domain is the full one, its
 sticky resets included: the ledger after it is the one before with the
 resets' corrections (`markResetLedger`, over a support `S` of the heap;
 a function of the transition up to order, `EnvMark.ledger_perm`).
-`lean_mark_persistent` keeps the ledger. A marking whose worklist growth
+`lean_mark_persistent` keeps the ledger, and runs with no drop of an
+object it marks in flight, neither another thread's `lean_dec_ref` nor a
+deletion's `dec` (`GState.pendRel` zero on `M`), as the quiescence
+premise requires: such a drop's test has passed and its `fetch_add`
+would land on the 0 the marking writes, a count no commit takes (the
+same premise as the ledger's adjustments in flight, `.incPending` and
+`.decPending`). A marking whose worklist growth
 fails aborts the process (the uncaught premise, `MarkResult.uncaught`),
 and is no step. -/
 inductive EnvMark (A : AddrProfile) (M : List Nat) (s : GState) (V' : AllocView) (rd' : ByteReader) :
@@ -2429,7 +2435,7 @@ inductive EnvMark (A : AddrProfile) (M : List Nat) (s : GState) (V' : AllocView)
       (∀ M, MarkSet hasRc s.V.heap w M → MarkQuiet s.V.heap s.D w M ∧
         ∀ c ∈ M, .incPending c ∉ s.L ∧ .decPending c ∉ s.L) →
       MarkSet hasRc s.V.heap w M → MarkPersistent w s.V s.rd (.ok (V', rd')) →
-      EnvMark A M s V' rd' s.L
+      (∀ c ∈ M, s.pendRel c = 0) → EnvMark A M s V' rd' s.L
 
 /-- The heap a marking leaves: the marked counts rewritten. -/
 theorem EnvMark.heap {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
@@ -6085,9 +6091,10 @@ theorem DelFreeRead.link {rd rd' : ByteReader} {a : Nat} {o : Obj} {k : Nat}
 `lean_dec_ref_cold`, object.cpp:469-484, over `lean_del_core`), the
 thread's `i`-th deletion `s.dels[i]` where one is running, consuming
 `c` of the thread's references. Each is a whole runtime step under the
-coarse RC contract (the sticky check and the count update of a drop are
-one step; the atomic interleaving of a multi-threaded drop's check and
-its add is `RelyRC.lean`'s, not this):
+coarse RC contract, but for the split drop below (`scanCheck`,
+`scanCommit`, `scanAbort`: a multi-threaded drop's check and its add as
+separate steps, other threads' steps between them); in the whole arms
+the sticky check and the count update of a drop are one step:
 - `start`: the thread's drop of its last reference to `a` (the only one
   any thread holds, every other ledger entry about it a `stale` edge, a
   raw count of 1: a single-threaded 1, which the cold path does not
@@ -6128,7 +6135,9 @@ its add is `RelyRC.lean`'s, not this):
   stays raw-tracked, `rawCount`). The add at `-1` is `scanFinal`'s, which
   closes the record too. `scanAbort` closes the record with nothing else
   changed at a count neither applies to, which a deletion holding the
-  slot's reference does not reach (it covers it anyway). The thread `t`
+  slot's reference does not reach (it covers it anyway; a persistent
+  marking of `w`, which would write 0 under the add, waits for the drop,
+  `EnvMark.markPersistent`). The thread `t`
   is any below `threadBound` not already a releaser: a deletion records
   no thread of its own (its `start` is any thread's last drop), and what
   `t` is for is the count of releases in flight
@@ -6136,9 +6145,14 @@ its add is `RelyRC.lean`'s, not this):
   deleting one would (that one, inside `lean_del_core`, has no other
   release in flight); a choice the runtime does not make is a run more,
   sound for the rely. `scanLive` and `scanFinal` stay whole, and apply in
-  flight or not, closing any record: for a multi-threaded `w`, a check
-  and its add with nothing between (a step more than the runtime's, sound
-  for the rely). The results on a frozen count rest on the split arms,
+  flight or not, closing any record. With no record open, for a
+  multi-threaded `w`, they are a check and its add with nothing between.
+  With one open, but for `scanFinal`'s add at `-1`, they are no runtime
+  execution: the drop's test has passed, and they test again at the add
+  (after an increment froze `w`, `scanLive` closes the record, leaves the
+  count and records a `skippedDrop`, where the runtime adds 1,
+  `scanCommit`). These are steps more than the runtime's, an
+  over-approximation of the rely only. The results on a frozen count rest on the split arms,
   not on `scanLive`: a whole drop leaves a count at or below
   `LEAN_RC_STICKY_DROP` as it is (`decRef`, a `skippedDrop`), so the
   only deletion step that raises a frozen count is `scanCommit`, which
@@ -9015,6 +9029,19 @@ theorem DelStep.keepsBound {c : Nat → Nat} {s s' : GState} (h : DelStep A c s 
     have hsd : o.1.rc ≤ Layout.rcStickyDrop := by omega
     have := h.pendRel_relMove hp ho ho' he hsd
     exact .inr (.inr (by omega))
+
+/-- A failed marking's cleanup: a primitive's drop, a deletion's start
+(a deletion's step that consumes the parked reference, which changes no
+count, `DelStep.view_of_consumes`), or no count change. -/
+theorem MarkCleanup.keepsDown {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') :
+    KeepsDown s.V.heap s'.V.heap := by
+  cases h with
+  | spendLive _ _ _ hp => obtain ⟨_, hm⟩ := hp.1.rcMove; exact hm.keepsDown
+  | spendDel _ _ _ hdl =>
+    rw [hdl.view_of_consumes (Nat.lt_of_lt_of_le Nat.zero_lt_one (Nat.le_of_eq (single_self _).symm))]
+    exact .refl _
+  | release _ _ _ _ e => subst e; exact .refl _
+  | erase _ _ _ _ _ e => subst e; exact .refl _
 
 /-- A failed marking's cleanup step keeps every undercountable bound: a
 primitive's count update, or a deletion's step (`DelStep.keepsBound`). -/

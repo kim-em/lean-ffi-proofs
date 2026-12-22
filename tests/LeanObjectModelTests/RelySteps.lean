@@ -1304,7 +1304,7 @@ theorem step {rd : ByteReader} (hV : (Vr Layout.rcSticky).WF A rd) :
         simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
         obtain ⟨-, rfl⟩ := h1; simp⟩
       (fun M _ => ⟨quietR _ M, fun c _ => by simp [g, L]⟩) markSet
-      (MarkPersistent.of_ok ⟨_, markSet, hw⟩)
+      (MarkPersistent.of_ok ⟨_, markSet, hw⟩) (fun c _ => GState.pendRel_nil rfl c)
   exact ⟨rd', .mark (s' := g' rd') hm rfl rfl (fun _ _ h => h) (fun _ _ _ => by simp [g, L]) rfl rfl rfl rfl
     (fun _ _ _ _ _ _ => GState.not_marked_nil rfl _) rfl⟩
 
