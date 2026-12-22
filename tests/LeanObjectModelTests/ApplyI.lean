@@ -138,7 +138,7 @@ theorem relEnvI :
     ApplyEnvSteps A [] rQ rQ rhf (fun _ es => es = []) rs 0x40 [box 0, box 3] relObs := by
   refine ⟨rfl, rs, .nil _, fun _ u hOE hu => ⟨rfl, u, .nil _, fun _ => ?_⟩⟩
   have ha : ∀ q, argRefs [box 0] q ≤ u.mine q := fun q => by rw [argRefs_box0_zero]; omega
-  obtain ⟨c, p, σ', hO, hV, hrd, -⟩ := relEnv hOE (hu.1.callee ha hu.2.2.2)
+  obtain ⟨c, p, σ', hO, hV, hrd, -⟩ := relEnv hOE (Discipline.callee hu.1 ha hu.2.2.2)
     ((RunState.Laid.resume_iff _).mp (by rw [RunState.resume_callee ha]; exact hu.2.1)) hu.2.2.1
   exact ⟨σ', .env hO hV hrd (.nil _ _), fun _ => ⟨rfl, _, .nil _, fun _ u₃ _ =>
     ⟨rfl, u₃, .nil _, fun _ u _ => ⟨rfl, u, .nil _, trivial⟩⟩⟩⟩
@@ -1061,5 +1061,182 @@ theorem eFree_not_other {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunSta
   have h2 := List.count_pos_iff.mpr hp
   rw [he, List.count_erase_self] at h1
   omega
+
+/-! ## The re-indexed trusted definitions at `Pw = ⊥` are main's (SC-2)
+
+Each of `ApplyI.lean`'s trusted definitions mentioning the discipline,
+the other threads' steps or the code's lift is `P`-indexed at a write
+permission `Pw` (`ApplyGapTraceP`, `ApplyGapTakeP`, `ApplyGapCloseP`,
+`ApplyCodePathP`, `ApplyReadyP`, `ApplyEnvStepsP`, `ApplyDomIP`), the
+merged name the instance at `Pw = ⊥`: its type main's, its body main's
+(`rfl` for the non-recursive ones; the two recursive ones equal to a
+verbatim copy of main's text). -/
+
+section MainText
+
+set_option linter.unusedVariables false
+
+open LeanObjectModel
+
+example : type_of% @ApplyGapTrace =
+    ∀ (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat),
+      RunState → ApplyGap → RunState → Prop := rfl
+
+example : type_of% @ApplyGapTrace.nil =
+    ∀ {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState),
+      ApplyGapTrace A Ψ Q hf s [] s := rfl
+
+example : type_of% @ApplyGapTrace.cons =
+    ∀ {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat} {s t u : RunState}
+      {v : ApplySnap} {es : ApplyGap} {c p : Nat → Nat},
+      OtherStep A Ψ Q hf c p s t → t.g.V = v.1 → t.g.rd = v.2 →
+      ApplyGapTrace A Ψ Q hf t es u → ApplyGapTrace A Ψ Q hf s (v :: es) u := rfl
+
+example : type_of% @ApplyGapTake =
+    ∀ (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat)
+      (B : ApplyBoundaryPolicy) (j : ApplyBoundary) (es : ApplyGap) (s : RunState)
+      (K : RunState → Prop), Prop := rfl
+
+example : @ApplyGapTake = fun A Ψ Q hf B j es s K =>
+    B j es ∧ ∃ u, ApplyGapTrace A Ψ Q hf s es u ∧ K u := rfl
+
+example : type_of% @ApplyGapClose =
+    ∀ (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat)
+      (B : ApplyBoundaryPolicy) (j : ApplyBoundary) (s : RunState) (K : RunState → Prop), Prop := rfl
+
+example : @ApplyGapClose = fun A Ψ Q hf B j s K =>
+    ∀ es u, B j es → ApplyGapTrace A Ψ Q hf s es u → K u := rfl
+
+example : type_of% @ApplyCodePath =
+    ∀ (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat)
+      (b : RunState) (xs : List Nat) (io : ICallObs) (K : RunState → Prop), Prop := rfl
+
+example : @ApplyCodePath = fun A Ψ Q₀ Q hf b xs io K =>
+    ∃ t, ILiftTrace A ((Q, hf) :: Ψ) Q₀ Q (b.calleeHf hf (argRefs xs)) (b.callee (argRefs xs))
+        (CallState.entry xs b.g.V b.g.rd) io.events t ∧
+      K (b.resume (argRefs xs) t) := rfl
+
+example : type_of% @ApplyReady =
+    ∀ (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (u : RunState), Prop := rfl
+
+example : @ApplyReady = fun A Q hf u =>
+    Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle := rfl
+
+example : type_of% @ApplyEnvSteps =
+    ∀ (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat)
+      (B : ApplyBoundaryPolicy), RunState → Nat → List Nat → ApplyObsI Unit → Prop := rfl
+
+example : type_of% @ApplyDomI =
+    ∀ (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
+      (E : RuntimeEnv A) (B : ApplyBoundaryPolicy) (P : Nat → RunState → Prop),
+      Nat → RunState → Nat → List Nat → Prop := rfl
+
+/-- Main's `ApplyEnvSteps`, verbatim but for its name. -/
+def mainApplyEnvSteps (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat)
+    (B : ApplyBoundaryPolicy) : RunState → Nat → List Nat → ApplyObsI Unit → Prop
+  | σ, f, args, .scalar b after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
+      ApplyReady A Q hf s →
+      ∀ u, ApplyEnd A Q hf s f args f b.stop.1 b.stop.2
+          (DecEachSkips args s.g.V s.g.rd b.stop.1 b.stop.2) u →
+        ApplyGapTake A Ψ Q hf B .finish after u fun _ => True
+  | σ, f, args, .under b r after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
+      ApplyReady A Q hf s →
+      ∀ u, ApplyEnd A Q hf s f args r b.stop.1 b.stop.2
+          (ReleaseSkips s.g.V.heap (b.stop.1.heap.erase r) f) u →
+        ApplyGapTake A Ψ Q hf B .finish after u fun _ => True
+  | σ, f, args, .exact b d enter io _ _ after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
+      ApplyReady A Q hf s →
+      ∀ u, ReleaseEntry s f d.fixed b.stop.1 b.stop.2 u → ApplyReady A Q hf u →
+        ApplyGapTake A Ψ Q hf B .enter enter u fun e => ApplyReady A Q hf e →
+          ApplyCodePath A Ψ Q₀ Q hf e (d.fixed ++ args) io fun w => ApplyReady A Q hf w →
+            ApplyGapTake A Ψ Q hf B .finish after w fun _ => True
+  | σ, f, args, .over b d m enter io g _ c rest =>
+      ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
+      ApplyReady A Q hf s →
+      ∀ u, OverEntry s m.rf f m.hdr d.fixed m.n b.stop.1 b.stop.2 u → ApplyReady A Q hf u →
+        ApplyGapTake A Ψ Q hf B .enter enter u fun e => ApplyReady A Q hf e →
+          ApplyCodePath A Ψ Q₀ Q hf e (d.fixed ++ args.take (d.ar - d.fixed.length)) io fun w =>
+            ApplyReady A Q hf w →
+            ApplyGapTake A Ψ Q hf B .cleanup c.before w fun x => ApplyReady A Q hf x →
+              ∀ u₃, OverExit m.rf f m.hdr m.n x c.stop.1 c.stop.2 u₃ →
+                mainApplyEnvSteps A Ψ Q₀ Q hf B u₃ g (args.drop (d.ar - d.fixed.length)) rest
+  | _, _, _, .underAbort _ _ => False
+  | _, _, _, .exactAbort _ _ _ _ => False
+  | _, _, _, .overAbort _ _ _ _ _ => False
+
+/-- Main's `ApplyDomI`, verbatim but for its name. -/
+def mainApplyDomI (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
+    (E : RuntimeEnv A) (B : ApplyBoundaryPolicy) (P : Nat → RunState → Prop) :
+    Nat → RunState → Nat → List Nat → Prop
+  | 0, _, _, _ => True
+  | fuel + 1, σ, f, args => ApplyGapClose A Ψ Q hf B .dispatch σ fun s =>
+    if IsScalar f then DecEachDom A Q₀ hf s args ∧
+      ∀ V' rd', DecEach args s.g.V s.g.rd V' rd' →
+        ∀ u, ApplyEnd A Q hf s f args f V' rd' (DecEachSkips args s.g.V s.g.rd V' rd') u →
+          ApplyGapClose A Ψ Q hf B .finish u (P f)
+    else ∀ hdr fn ar fixed, s.g.V.heap f = some (hdr, .closure fn ar fixed) →
+      match applyCase fixed.length ar args.length with
+      | .under => (∀ r V' rd', FixArgs E f args s.g.V s.g.rd (.ok (r, V', rd')) → Packable r) ∧
+          ReleaseDom Q₀ s.g f hdr fn ar fixed ∧
+          ∀ r V' rd', FixArgs E f args s.g.V s.g.rd (.ok (r, V', rd')) →
+            ∀ u, ApplyEnd A Q hf s f args r V' rd' (ReleaseSkips s.g.V.heap (V'.heap.erase r) f) u →
+              ApplyGapClose A Ψ Q hf B .finish u (P r)
+      | .exact =>
+        ReleaseDom Q₀ s.g f hdr fn ar fixed ∧
+        ∀ spec, S fn = some spec → ∀ V₁ rd₁, ReleaseClosure f s.g.V s.g.rd V₁ rd₁ →
+          ∀ s₁, ReleaseEntry s f fixed V₁ rd₁ s₁ →
+          ApplyGapClose A Ψ Q hf B .enter s₁ fun e =>
+          ILiftsAt A ((Q, hf) :: Ψ) Q₀ Q (e.calleeHf hf (argRefs (fixed ++ args))) E
+            (e.callee (argRefs (fixed ++ args))) spec (fixed ++ args) e.g.V e.g.rd fun g t =>
+              ApplyGapClose A Ψ Q hf B .finish (e.resume (argRefs (fixed ++ args)) t) (P g)
+      | .over rf =>
+        (hdr.rc = 1 → ¬ Q₀ f) ∧
+        (hdr.rc = 1 → StaleOnly s.g.L f ∧
+          (rf = true → AllocBacked s.g.V f (hdr, .closure fn ar fixed))) ∧
+        (hdr.rc ≠ 1 → ∀ w ∈ (ObjBody.closure fn ar fixed).refs,
+          Q₀ w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0) ∧
+        (rf = true → hdr.rc ≠ 1 → (Q₀ f → hdr.rc ≤ 0) ∧
+          (DropExhausts (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f f →
+            AllocBacked s.g.V f (hdr, .closure fn ar fixed))) ∧
+        (rf = false → hdr.rc ≠ 1 → Q₀ f → hdr.rc ≤ 0) ∧
+        ∀ spec, S fn = some spec → ∀ n V₀ rd₀,
+          OverCall rf f hdr fn ar fixed n s.g.V s.g.rd V₀ rd₀ →
+          ∀ s₁, OverEntry s rf f hdr fixed n V₀ rd₀ s₁ →
+          ApplyGapClose A Ψ Q hf B .enter s₁ fun e =>
+          ILiftsAt A ((Q, hf) :: Ψ) Q₀ Q (e.calleeHf hf (argRefs (fixed ++ args.take (ar - fixed.length)))) E
+            (e.callee (argRefs (fixed ++ args.take (ar - fixed.length))))
+            spec (fixed ++ args.take (ar - fixed.length)) e.g.V e.g.rd fun g t =>
+              ApplyGapClose A Ψ Q hf B .cleanup
+                (e.resume (argRefs (fixed ++ args.take (ar - fixed.length))) t) fun w =>
+                (rf = false → hdr.rc ≠ 1 → ResumeDropOK Q₀ w.g f) ∧
+                ∀ V₃ rd₃, OverReturn rf f hdr n rd₀ w.g.V w.g.rd V₃ rd₃ →
+                  ∀ σ₃, OverExit rf f hdr n w V₃ rd₃ σ₃ →
+                    mainApplyDomI A Ψ Q₀ Q hf S E B P fuel σ₃ g (args.drop (ar - fixed.length))
+
+example {A : AddrProfile} {Ψ : RetPolicy} (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (B : ApplyBoundaryPolicy) :
+    ∀ σ f args o, ApplyEnvSteps A Ψ Q₀ Q hf B σ f args o = mainApplyEnvSteps A Ψ Q₀ Q hf B σ f args o := by
+  intro σ f args o
+  induction o generalizing σ f args with
+  | over b d m enter io g h c rest ih =>
+    simp only [ApplyEnvSteps, ApplyEnvStepsP, mainApplyEnvSteps, ih]
+  | _ => rfl
+
+example {A : AddrProfile} {Ψ : RetPolicy} (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
+    (E : RuntimeEnv A) (B : ApplyBoundaryPolicy) (P : Nat → RunState → Prop) :
+    ∀ fuel σ f args, ApplyDomI A Ψ Q₀ Q hf S E B P fuel σ f args =
+      mainApplyDomI A Ψ Q₀ Q hf S E B P fuel σ f args := by
+  intro fuel
+  induction fuel with
+  | zero => intro σ f args; rfl
+  | succ fuel ih =>
+    intro σ f args
+    have h : ApplyDomI A Ψ Q₀ Q hf S E B P fuel = mainApplyDomI A Ψ Q₀ Q hf S E B P fuel :=
+      funext fun σ => funext fun f => funext fun args => ih σ f args
+    rw [ApplyDomI, ApplyDomIP.eq_2, mainApplyDomI.eq_2]
+    rw [ApplyDomI] at h
+    rw [h]
+    rfl
+
+end MainText
 
 end LeanObjectModelTests.ApplyI

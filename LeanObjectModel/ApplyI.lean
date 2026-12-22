@@ -299,41 +299,77 @@ docs/TRUST.md), in the caller's frame: from `s`, one other threads'
 step (`OtherStep`, at the caller's frame `hf` and policy `Ψ`) to a
 state at each listed view and bytes, in order, to `u`; each listed
 entry is one step, a step leaving the view and bytes as they were
-included. -/
-inductive ApplyGapTrace (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) :
+included. At a write permission `Pw` (SC-2): the other threads' steps, the discipline and the code's lift at `Pw`; `ApplyGapTrace` is the instance at `Pw = ⊥`. -/
+inductive ApplyGapTraceP (A : AddrProfile) (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf : Nat → Nat) :
     RunState → ApplyGap → RunState → Prop
-  | nil (s : RunState) : ApplyGapTrace A Ψ Q hf s [] s
+  | nil (s : RunState) : ApplyGapTraceP A Ψ Q Pw hf s [] s
   | cons {s t u : RunState} {v : ApplySnap} {es : ApplyGap} {c p : Nat → Nat} :
-      OtherStep A Ψ Q hf c p s t → t.g.V = v.1 → t.g.rd = v.2 →
-      ApplyGapTrace A Ψ Q hf t es u → ApplyGapTrace A Ψ Q hf s (v :: es) u
+      OtherStepP A Ψ Q Pw hf c p s t → t.g.V = v.1 → t.g.rd = v.2 →
+      ApplyGapTraceP A Ψ Q Pw hf t es u → ApplyGapTraceP A Ψ Q Pw hf s (v :: es) u
+
+/-- `ApplyGapTraceP` with no slot of an object of `Q` written by the other threads (`Pw = ⊥`). -/
+abbrev ApplyGapTrace (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) :
+    RunState → ApplyGap → RunState → Prop :=
+  ApplyGapTraceP A Ψ Q (fun _ => False) hf
+
+/-! `ApplyGapTrace`'s constructors under their names, at `Pw = ⊥`. -/
+
+theorem ApplyGapTrace.nil {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) :
+    ApplyGapTrace A Ψ Q hf s [] s :=
+  ApplyGapTraceP.nil s
+
+theorem ApplyGapTrace.cons {Q : Nat → Prop} {hf : Nat → Nat} {s t u : RunState} {v : ApplySnap}
+    {es : ApplyGap} {c p : Nat → Nat} (h : OtherStep A Ψ Q hf c p s t) (hV : t.g.V = v.1)
+    (hrd : t.g.rd = v.2) (hr : ApplyGapTrace A Ψ Q hf t es u) : ApplyGapTrace A Ψ Q hf s (v :: es) u :=
+  ApplyGapTraceP.cons h hV hrd hr
 
 /-- A boundary's steps the policy admits, realized from `s` to a state
-at which `K` holds. -/
-def ApplyGapTake (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat)
+at which `K` holds. At `Pw` (SC-2); `ApplyGapTake` is the instance at `Pw = ⊥`. -/
+def ApplyGapTakeP (A : AddrProfile) (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf : Nat → Nat)
     (B : ApplyBoundaryPolicy) (j : ApplyBoundary) (es : ApplyGap) (s : RunState)
     (K : RunState → Prop) : Prop :=
-  B j es ∧ ∃ u, ApplyGapTrace A Ψ Q hf s es u ∧ K u
+  B j es ∧ ∃ u, ApplyGapTraceP A Ψ Q Pw hf s es u ∧ K u
+
+/-- `ApplyGapTakeP` with no slot of an object of `Q` written by the other threads (`Pw = ⊥`). -/
+abbrev ApplyGapTake (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat)
+    (B : ApplyBoundaryPolicy) (j : ApplyBoundary) (es : ApplyGap) (s : RunState)
+    (K : RunState → Prop) : Prop :=
+  ApplyGapTakeP A Ψ Q (fun _ => False) hf B j es s K
 
 /-- `K` at the end of every realization from `s` of any boundary's steps
-the policy admits at `j`. -/
-def ApplyGapClose (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat)
+the policy admits at `j`. At `Pw` (SC-2); `ApplyGapClose` is the instance at `Pw = ⊥`. -/
+def ApplyGapCloseP (A : AddrProfile) (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf : Nat → Nat)
     (B : ApplyBoundaryPolicy) (j : ApplyBoundary) (s : RunState) (K : RunState → Prop) : Prop :=
-  ∀ es u, B j es → ApplyGapTrace A Ψ Q hf s es u → K u
+  ∀ es u, B j es → ApplyGapTraceP A Ψ Q Pw hf s es u → K u
+
+/-- `ApplyGapCloseP` with no slot of an object of `Q` written by the other threads (`Pw = ⊥`). -/
+abbrev ApplyGapClose (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat)
+    (B : ApplyBoundaryPolicy) (j : ApplyBoundary) (s : RunState) (K : RunState → Prop) : Prop :=
+  ApplyGapCloseP A Ψ Q (fun _ => False) hf B j s K
 
 /-- A code call's observation `io`, from the caller's state `b`
 passing `xs`, realized as a lifted run of the callee's (`ILiftTrace`,
 in the callee's frame and policy) to `t`, with `K` at the caller's
-state it resumes at. -/
-def ApplyCodePath (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat)
+state it resumes at. At `Pw` (SC-2); `ApplyCodePath` is the instance at `Pw = ⊥`. -/
+def ApplyCodePathP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat)
     (b : RunState) (xs : List Nat) (io : ICallObs) (K : RunState → Prop) : Prop :=
-  ∃ t, ILiftTrace A ((Q, hf) :: Ψ) Q₀ Q (b.calleeHf hf (argRefs xs)) (b.callee (argRefs xs))
+  ∃ t, ILiftTraceP A ((Q, hf) :: Ψ) Q₀ Q Pw (b.calleeHf hf (argRefs xs)) (b.callee (argRefs xs))
       (CallState.entry xs b.g.V b.g.rd) io.events t ∧
     K (b.resume (argRefs xs) t)
 
+/-- `ApplyCodePathP` with no slot of an object of `Q` written by the other threads (`Pw = ⊥`). -/
+abbrev ApplyCodePath (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat)
+    (b : RunState) (xs : List Nat) (io : ICallObs) (K : RunState → Prop) : Prop :=
+  ApplyCodePathP A Ψ Q₀ Q (fun _ => False) hf b xs io K
+
 /-- A state an application's run reaches: of the discipline, laid out,
-with well-formed tokens, the call's own marking idle. -/
-def ApplyReady (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (u : RunState) : Prop :=
-  Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle
+with well-formed tokens, the call's own marking idle. At `Pw` (SC-2); `ApplyReady` is the instance at `Pw = ⊥`. -/
+def ApplyReadyP (A : AddrProfile) (Q Pw : Nat → Prop) (hf : Nat → Nat) (u : RunState) : Prop :=
+  DisciplineP Q Pw hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle
+
+/-- `ApplyReadyP` with no slot of an object of `Q` written by the other threads (`Pw = ⊥`). -/
+abbrev ApplyReady (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (u : RunState) : Prop :=
+  ApplyReadyP A Q (fun _ => False) hf u
 
 /-- **The other threads' steps a transcript names, realized** (trusted:
 docs/TRUST.md), from the caller's state `σ` applying `f` to `args`, as
@@ -349,38 +385,43 @@ application's run reaches (`ApplyReady`). `False` at the three abort
 constructors (`underAbort`, `exactAbort`, `overAbort`), so an abort
 propagated through an over-application's `rest` is `False` where that
 constructor is reached, unless an earlier `ApplyReady` guard fails
-first; `ApplyAuxI.nestRun` asks a successful outcome. -/
-def ApplyEnvSteps (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat)
+first; `ApplyAuxI.nestRun` asks a successful outcome. At a write permission `Pw` (SC-2): the other threads' steps, the discipline and the code's lift at `Pw`; `ApplyEnvSteps` is the instance at `Pw = ⊥`. -/
+def ApplyEnvStepsP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat)
     (B : ApplyBoundaryPolicy) : RunState → Nat → List Nat → ApplyObsI Unit → Prop
-  | σ, f, args, .scalar b after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
-      ApplyReady A Q hf s →
-      ∀ u, ApplyEnd A Q hf s f args f b.stop.1 b.stop.2
+  | σ, f, args, .scalar b after => ApplyGapTakeP A Ψ Q Pw hf B .dispatch b.before σ fun s =>
+      ApplyReadyP A Q Pw hf s →
+      ∀ u, ApplyEndP A Q Pw hf s f args f b.stop.1 b.stop.2
           (DecEachSkips args s.g.V s.g.rd b.stop.1 b.stop.2) u →
-        ApplyGapTake A Ψ Q hf B .finish after u fun _ => True
-  | σ, f, args, .under b r after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
-      ApplyReady A Q hf s →
-      ∀ u, ApplyEnd A Q hf s f args r b.stop.1 b.stop.2
+        ApplyGapTakeP A Ψ Q Pw hf B .finish after u fun _ => True
+  | σ, f, args, .under b r after => ApplyGapTakeP A Ψ Q Pw hf B .dispatch b.before σ fun s =>
+      ApplyReadyP A Q Pw hf s →
+      ∀ u, ApplyEndP A Q Pw hf s f args r b.stop.1 b.stop.2
           (ReleaseSkips s.g.V.heap (b.stop.1.heap.erase r) f) u →
-        ApplyGapTake A Ψ Q hf B .finish after u fun _ => True
-  | σ, f, args, .exact b d enter io _ _ after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
-      ApplyReady A Q hf s →
-      ∀ u, ReleaseEntry s f d.fixed b.stop.1 b.stop.2 u → ApplyReady A Q hf u →
-        ApplyGapTake A Ψ Q hf B .enter enter u fun e => ApplyReady A Q hf e →
-          ApplyCodePath A Ψ Q₀ Q hf e (d.fixed ++ args) io fun w => ApplyReady A Q hf w →
-            ApplyGapTake A Ψ Q hf B .finish after w fun _ => True
+        ApplyGapTakeP A Ψ Q Pw hf B .finish after u fun _ => True
+  | σ, f, args, .exact b d enter io _ _ after => ApplyGapTakeP A Ψ Q Pw hf B .dispatch b.before σ fun s =>
+      ApplyReadyP A Q Pw hf s →
+      ∀ u, ReleaseEntry s f d.fixed b.stop.1 b.stop.2 u → ApplyReadyP A Q Pw hf u →
+        ApplyGapTakeP A Ψ Q Pw hf B .enter enter u fun e => ApplyReadyP A Q Pw hf e →
+          ApplyCodePathP A Ψ Q₀ Q Pw hf e (d.fixed ++ args) io fun w => ApplyReadyP A Q Pw hf w →
+            ApplyGapTakeP A Ψ Q Pw hf B .finish after w fun _ => True
   | σ, f, args, .over b d m enter io g _ c rest =>
-      ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
-      ApplyReady A Q hf s →
-      ∀ u, OverEntry s m.rf f m.hdr d.fixed m.n b.stop.1 b.stop.2 u → ApplyReady A Q hf u →
-        ApplyGapTake A Ψ Q hf B .enter enter u fun e => ApplyReady A Q hf e →
-          ApplyCodePath A Ψ Q₀ Q hf e (d.fixed ++ args.take (d.ar - d.fixed.length)) io fun w =>
-            ApplyReady A Q hf w →
-            ApplyGapTake A Ψ Q hf B .cleanup c.before w fun x => ApplyReady A Q hf x →
+      ApplyGapTakeP A Ψ Q Pw hf B .dispatch b.before σ fun s =>
+      ApplyReadyP A Q Pw hf s →
+      ∀ u, OverEntry s m.rf f m.hdr d.fixed m.n b.stop.1 b.stop.2 u → ApplyReadyP A Q Pw hf u →
+        ApplyGapTakeP A Ψ Q Pw hf B .enter enter u fun e => ApplyReadyP A Q Pw hf e →
+          ApplyCodePathP A Ψ Q₀ Q Pw hf e (d.fixed ++ args.take (d.ar - d.fixed.length)) io fun w =>
+            ApplyReadyP A Q Pw hf w →
+            ApplyGapTakeP A Ψ Q Pw hf B .cleanup c.before w fun x => ApplyReadyP A Q Pw hf x →
               ∀ u₃, OverExit m.rf f m.hdr m.n x c.stop.1 c.stop.2 u₃ →
-                ApplyEnvSteps A Ψ Q₀ Q hf B u₃ g (args.drop (d.ar - d.fixed.length)) rest
+                ApplyEnvStepsP A Ψ Q₀ Q Pw hf B u₃ g (args.drop (d.ar - d.fixed.length)) rest
   | _, _, _, .underAbort _ _ => False
   | _, _, _, .exactAbort _ _ _ _ => False
   | _, _, _, .overAbort _ _ _ _ _ => False
+
+/-- `ApplyEnvStepsP` with no slot of an object of `Q` written by the other threads (`Pw = ⊥`). -/
+abbrev ApplyEnvSteps (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat)
+    (B : ApplyBoundaryPolicy) : RunState → Nat → List Nat → ApplyObsI Unit → Prop :=
+  ApplyEnvStepsP A Ψ Q₀ Q (fun _ => False) hf B
 
 /-- **The domain of `lean_apply_n(f, args)` among other threads**
 (trusted: docs/TRUST.md), from the caller's state `σ`, the other
@@ -396,31 +437,31 @@ the code reach, `OverReturn` then running there (`OverExit`); and the
 continuation `P r u` at every state the steps before the round's
 return reach from the end its last phase or code leaves (`ApplyEnd`,
 the code's lifted end resumed): at the application's actual end. What a
-phase asks of its own interior is `ApplyDom`'s (each phase a batch). -/
-def ApplyDomI (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
+phase asks of its own interior is `ApplyDom`'s (each phase a batch). At a write permission `Pw` (SC-2): the other threads' steps, the discipline and the code's lift at `Pw`; `ApplyDomI` is the instance at `Pw = ⊥`. -/
+def ApplyDomIP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
     (E : RuntimeEnv A) (B : ApplyBoundaryPolicy) (P : Nat → RunState → Prop) :
     Nat → RunState → Nat → List Nat → Prop
   | 0, _, _, _ => True
-  | fuel + 1, σ, f, args => ApplyGapClose A Ψ Q hf B .dispatch σ fun s =>
+  | fuel + 1, σ, f, args => ApplyGapCloseP A Ψ Q Pw hf B .dispatch σ fun s =>
     if IsScalar f then DecEachDom A Q₀ hf s args ∧
       ∀ V' rd', DecEach args s.g.V s.g.rd V' rd' →
-        ∀ u, ApplyEnd A Q hf s f args f V' rd' (DecEachSkips args s.g.V s.g.rd V' rd') u →
-          ApplyGapClose A Ψ Q hf B .finish u (P f)
+        ∀ u, ApplyEndP A Q Pw hf s f args f V' rd' (DecEachSkips args s.g.V s.g.rd V' rd') u →
+          ApplyGapCloseP A Ψ Q Pw hf B .finish u (P f)
     else ∀ hdr fn ar fixed, s.g.V.heap f = some (hdr, .closure fn ar fixed) →
       match applyCase fixed.length ar args.length with
       | .under => (∀ r V' rd', FixArgs E f args s.g.V s.g.rd (.ok (r, V', rd')) → Packable r) ∧
           ReleaseDom Q₀ s.g f hdr fn ar fixed ∧
           ∀ r V' rd', FixArgs E f args s.g.V s.g.rd (.ok (r, V', rd')) →
-            ∀ u, ApplyEnd A Q hf s f args r V' rd' (ReleaseSkips s.g.V.heap (V'.heap.erase r) f) u →
-              ApplyGapClose A Ψ Q hf B .finish u (P r)
+            ∀ u, ApplyEndP A Q Pw hf s f args r V' rd' (ReleaseSkips s.g.V.heap (V'.heap.erase r) f) u →
+              ApplyGapCloseP A Ψ Q Pw hf B .finish u (P r)
       | .exact =>
         ReleaseDom Q₀ s.g f hdr fn ar fixed ∧
         ∀ spec, S fn = some spec → ∀ V₁ rd₁, ReleaseClosure f s.g.V s.g.rd V₁ rd₁ →
           ∀ s₁, ReleaseEntry s f fixed V₁ rd₁ s₁ →
-          ApplyGapClose A Ψ Q hf B .enter s₁ fun e =>
-          ILiftsAt A ((Q, hf) :: Ψ) Q₀ Q (e.calleeHf hf (argRefs (fixed ++ args))) E
+          ApplyGapCloseP A Ψ Q Pw hf B .enter s₁ fun e =>
+          ILiftsAtP A ((Q, hf) :: Ψ) Q₀ Q Pw (e.calleeHf hf (argRefs (fixed ++ args))) E
             (e.callee (argRefs (fixed ++ args))) spec (fixed ++ args) e.g.V e.g.rd fun g t =>
-              ApplyGapClose A Ψ Q hf B .finish (e.resume (argRefs (fixed ++ args)) t) (P g)
+              ApplyGapCloseP A Ψ Q Pw hf B .finish (e.resume (argRefs (fixed ++ args)) t) (P g)
       | .over rf =>
         (hdr.rc = 1 → ¬ Q₀ f) ∧
         (hdr.rc = 1 → StaleOnly s.g.L f ∧
@@ -434,15 +475,21 @@ def ApplyDomI (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : N
         ∀ spec, S fn = some spec → ∀ n V₀ rd₀,
           OverCall rf f hdr fn ar fixed n s.g.V s.g.rd V₀ rd₀ →
           ∀ s₁, OverEntry s rf f hdr fixed n V₀ rd₀ s₁ →
-          ApplyGapClose A Ψ Q hf B .enter s₁ fun e =>
-          ILiftsAt A ((Q, hf) :: Ψ) Q₀ Q (e.calleeHf hf (argRefs (fixed ++ args.take (ar - fixed.length)))) E
+          ApplyGapCloseP A Ψ Q Pw hf B .enter s₁ fun e =>
+          ILiftsAtP A ((Q, hf) :: Ψ) Q₀ Q Pw (e.calleeHf hf (argRefs (fixed ++ args.take (ar - fixed.length)))) E
             (e.callee (argRefs (fixed ++ args.take (ar - fixed.length))))
             spec (fixed ++ args.take (ar - fixed.length)) e.g.V e.g.rd fun g t =>
-              ApplyGapClose A Ψ Q hf B .cleanup
+              ApplyGapCloseP A Ψ Q Pw hf B .cleanup
                 (e.resume (argRefs (fixed ++ args.take (ar - fixed.length))) t) fun w =>
                 (rf = false → hdr.rc ≠ 1 → ResumeDropOK Q₀ w.g f) ∧
                 ∀ V₃ rd₃, OverReturn rf f hdr n rd₀ w.g.V w.g.rd V₃ rd₃ →
                   ∀ σ₃, OverExit rf f hdr n w V₃ rd₃ σ₃ →
-                    ApplyDomI A Ψ Q₀ Q hf S E B P fuel σ₃ g (args.drop (ar - fixed.length))
+                    ApplyDomIP A Ψ Q₀ Q Pw hf S E B P fuel σ₃ g (args.drop (ar - fixed.length))
+
+/-- `ApplyDomIP` with no slot of an object of `Q` written by the other threads (`Pw = ⊥`). -/
+abbrev ApplyDomI (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
+    (E : RuntimeEnv A) (B : ApplyBoundaryPolicy) (P : Nat → RunState → Prop) :
+    Nat → RunState → Nat → List Nat → Prop :=
+  ApplyDomIP A Ψ Q₀ Q (fun _ => False) hf S E B P
 
 end LeanObjectModel

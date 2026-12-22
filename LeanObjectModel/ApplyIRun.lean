@@ -48,6 +48,7 @@ theorem ApplyGapTrace.facts {Q : Nat → Prop} {hf : Nat → Nat} {s u : RunStat
   induction h with
   | nil s => exact ⟨⟨_, _, .done s⟩, hd, hl, ht, hi, rfl, rfl, rfl, rfl⟩
   | @cons s t u v es c p hs hV hrd _ ih =>
+    have hs : OtherStep A Ψ Q hf c p s t := hs
     have hi' : t.g.CallIdle := GState.callIdle_of_filter (by
       rw [hs.callMarks]
       exact List.filter_eq_nil_iff.mpr fun r hr => by simp [hi r hr])
@@ -72,6 +73,7 @@ theorem ApplyGapTrace.tokKept {Q : Nat → Prop} {hf : Nat → Nat} {s u : RunSt
   induction h with
   | nil s => exact ⟨rfl, rfl, fun _ _ _ => rfl⟩
   | @cons s t u v es c p hs _ _ _ ih =>
+    have hs : OtherStep A Ψ Q hf c p s t := hs
     obtain ⟨h1, h2, h3⟩ := hs.tokens b hb
     obtain ⟨i1, i2, i3⟩ := ih (by rw [hs.mineTok_eq, hs.hfTok_eq]; exact hb)
     exact ⟨i1.trans h1, i2.trans h2, fun x hx hx' => (i3 x hx hx').trans (h3 x hx hx')⟩
@@ -211,7 +213,7 @@ theorem ApplyAuxI.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
   | @scalar fuel f args s₀ b after hfs hph =>
     intro σ r V' rd' hσ hout hdom henv hd hl ht hidle hw
     obtain ⟨hB₁, s, hg₁, hK⟩ := henv
-    obtain ⟨⟨c₁, p₁, hr₁⟩, hd₁, hl₁, ht₁, hi₁, hm₁, -, hh₁, he₁⟩ := hg₁.facts hd hl ht hidle
+    obtain ⟨⟨c₁, p₁, hr₁⟩, hd₁, hl₁, ht₁, hi₁, hm₁, -, hh₁, he₁⟩ := (ApplyGapTrace.facts hg₁) hd hl ht hidle
     have hdom' := hdom b.before s hB₁ hg₁
     simp only [hfs, ↓reduceIte] at hdom'
     obtain ⟨hdd, hPd⟩ := hdom'
@@ -236,7 +238,7 @@ theorem ApplyAuxI.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
         hK', hD, hdl, hra, hrv, hmk, hpd, hmt⟩
     obtain ⟨hB₂, w, hg₂, -⟩ := hK ⟨hd₁, hl₁, ht₁, hi₁⟩ u hEnd
     obtain ⟨⟨c₂, p₂, hr₂⟩, -, -, -, hi₂, hm₂, -, hh₂, he₂⟩ :=
-      hg₂.facts hEnd.1 hEnd.2.1 hEnd.2.2.1 hui
+      (ApplyGapTrace.facts hg₂) hEnd.1 hEnd.2.1 hEnd.2.2.1 hui
     have hP := hPd b.stop.1 b.stop.2 hdec u hEnd after w hB₂ hg₂
     cases hout
     refine ⟨_, _, w, ((hr₁.envAbove).append (hr.anyM.aboveM fun q => ?_)).append hr₂.envAbove,
@@ -248,7 +250,7 @@ theorem ApplyAuxI.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
   | @under fuel f r₀ args s₀ b after hdr d hfs ho hcase hph =>
     intro σ r V' rd' hσ hout hdom henv hd hl ht hidle hw
     obtain ⟨hB₁, s, hg₁, hK⟩ := henv
-    obtain ⟨⟨c₁, p₁, hr₁⟩, hd₁, hl₁, ht₁, hi₁, hm₁, -, hh₁, he₁⟩ := hg₁.facts hd hl ht hidle
+    obtain ⟨⟨c₁, p₁, hr₁⟩, hd₁, hl₁, ht₁, hi₁, hm₁, -, hh₁, he₁⟩ := (ApplyGapTrace.facts hg₁) hd hl ht hidle
     have hdom' := hdom b.before s hB₁ hg₁
     simp only [hfs, ↓reduceIte] at hdom'
     rw [← hσ, ← he₁] at ho
@@ -295,7 +297,7 @@ theorem ApplyAuxI.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
           fun h => (hmt b).2 ⟨h, hd₁.tokens.2 b (.inl h)⟩⟩⟩
     obtain ⟨hB₂, w, hg₂, -⟩ := hK ⟨hd₁, hl₁, ht₁, hi₁⟩ _ hEnd
     obtain ⟨⟨c₂, p₂, hr₂⟩, -, -, -, hi₂, hm₂, -, hh₂, he₂⟩ :=
-      hg₂.facts hEnd.1 hEnd.2.1 hEnd.2.2.1 hi₁
+      (ApplyGapTrace.facts hg₂) hEnd.1 hEnd.2.1 hEnd.2.2.1 hi₁
     have hP := hPu r₀ b.stop.1 b.stop.2 h _ hEnd after w hB₂ hg₂
     cases hout
     refine ⟨_, _, w, ((hr₁.envAbove).append hrun').append hr₂.envAbove,
@@ -306,7 +308,7 @@ theorem ApplyAuxI.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
   | @exact fuel f r₀ args s₀ v b enter after io hdr d hfs ho hcase hph hcode =>
     intro σ r V' rd' hσ hout hdom henv hd hl ht hidle hw
     obtain ⟨hB₁, s, hg₁, hK⟩ := henv
-    obtain ⟨⟨c₁, p₁, hr₁⟩, hd₁, hl₁, ht₁, hi₁, hm₁, hmt₁, hh₁, he₁⟩ := hg₁.facts hd hl ht hidle
+    obtain ⟨⟨c₁, p₁, hr₁⟩, hd₁, hl₁, ht₁, hi₁, hm₁, hmt₁, hh₁, he₁⟩ := (ApplyGapTrace.facts hg₁) hd hl ht hidle
     have hdom' := hdom b.before s hB₁ hg₁
     simp only [hfs, ↓reduceIte] at hdom'
     rw [← hσ, ← he₁] at ho
@@ -322,7 +324,7 @@ theorem ApplyAuxI.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
       ReleaseClosure.nestRun (Ψ := Ψ) (A := A) (args := args) s hrel ho hd₁ hQ₀ hM hl₁ hi₁ hargs hex hsh
     have ht₂ := hrr.tokensMut hd₁ hQ₀ hM hl₁ ht₁
     obtain ⟨hB₂, e, hg₂, hKc⟩ := hK ⟨hd₁, hl₁, ht₁, hi₁⟩ s₁ hRE ⟨hd₂, hl₂, ht₂, hidle₁⟩
-    obtain ⟨⟨c₂, p₂, hr₂⟩, hd₃, hl₃, ht₃, hi₃, hm₃, hmt₃, hh₃, he₃⟩ := hg₂.facts hd₂ hl₂ ht₂ hidle₁
+    obtain ⟨⟨c₂, p₂, hr₂⟩, hd₃, hl₃, ht₃, hi₃, hm₃, hmt₃, hh₃, he₃⟩ := (ApplyGapTrace.facts hg₂) hd₂ hl₂ ht₂ hidle₁
     replace hKc := hKc ⟨hd₃, hl₃, ht₃, hi₃⟩
     obtain ⟨spec, hS, hpre, hexI⟩ := hcode
     have hev : (e.g.V, e.g.rd) = enter.endAt b.stop := by rw [he₃, hV₁, hrd₁]
@@ -334,11 +336,11 @@ theorem ApplyAuxI.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
       simp only [a]; rw [hm₃, hmine₁', argRefs_append]; have := hargs q; omega
     have hc := hcodeD spec hS b.stop.1 b.stop.2 hrel s₁ hRE enter e hB₂ hg₂
     obtain ⟨t, htr, hKf⟩ := hKc
-    obtain ⟨-, hall⟩ := (hc.codeRunsAt hQ₀ (calleeHf_pos hM)) (hd₃.callee ha hi₃)
+    obtain ⟨-, hall⟩ := (ILiftsAt.codeRunsAt hQ₀ (calleeHf_pos hM) hc) (hd₃.callee ha hi₃)
       ((RunState.Laid.resume_iff _).mp (by rw [RunState.resume_callee ha]; exact hl₃)) ht₃ hi₃
       rfl rfl rfl (fun _ h => h) hpre io r₀ v.1 v.2 hexI
     obtain ⟨htV, htrd, htm, -, hti, hPt⟩ := hall t htr
-    obtain ⟨c₃, p₃, hcal⟩ := htr.grun
+    obtain ⟨c₃, p₃, hcal⟩ := ILiftTrace.grun htr
     have hnest := (GRun.nestAbove hd₃ ha hi₃ hQ₀ hM hcal).above_mono
       (B' := fun q => σ.mine q - argRefs (f :: args) q) fun q => by
         simp only [a]; rw [hm₃, hmine₁', argRefs_append, argRefs_cons_obj hfs, ← hm₁]
@@ -347,7 +349,7 @@ theorem ApplyAuxI.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
     obtain ⟨hB₄, w, hg₄, -⟩ := hKf ⟨(hnest.of_above.callMut hd₃ hQ₀ hM).1,
       hnest.of_above.laidMut hd₃ hQ₀ hM hl₃, hnest.of_above.tokensMut hd₃ hQ₀ hM hl₃ ht₃, hidle₄⟩
     obtain ⟨⟨c₄, p₄, hr₄⟩, -, -, -, hi₄, hm₄, -, hh₄, he₄⟩ :=
-      hg₄.facts ((hnest.of_above.callMut hd₃ hQ₀ hM).1) (hnest.of_above.laidMut hd₃ hQ₀ hM hl₃)
+      (ApplyGapTrace.facts hg₄) ((hnest.of_above.callMut hd₃ hQ₀ hM).1) (hnest.of_above.laidMut hd₃ hQ₀ hM hl₃)
         (hnest.of_above.tokensMut hd₃ hQ₀ hM hl₃ ht₃) hidle₄
     have hP := hPt after w hB₄ hg₄
     have hv : ((e.resume a t).g.V, (e.resume a t).g.rd) = v := by
@@ -370,7 +372,7 @@ theorem ApplyAuxI.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
   | @over fuel f g args s₀ v b c enter io d m rest out hfs ho hcase hph hcode hcl _ ih =>
     intro σ r V' rd' hσ hout hdom henv hd hl ht hidle hw
     obtain ⟨hB₁, s, hg₁, hK⟩ := henv
-    obtain ⟨⟨c₁, p₁, hr₁⟩, hd₁, hl₁, ht₁, hi₁, hm₁, hmt₁, hh₁, he₁⟩ := hg₁.facts hd hl ht hidle
+    obtain ⟨⟨c₁, p₁, hr₁⟩, hd₁, hl₁, ht₁, hi₁, hm₁, hmt₁, hh₁, he₁⟩ := (ApplyGapTrace.facts hg₁) hd hl ht hidle
     have hdom' := hdom b.before s hB₁ hg₁
     simp only [hfs, ↓reduceIte] at hdom'
     rw [← hσ, ← he₁] at ho
@@ -389,7 +391,7 @@ theorem ApplyAuxI.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
     have hidle₁ : s₁.g.CallIdle := fun r hr => hi₁ r (by rw [← hmk₁]; exact hr)
     -- the other threads' steps before the code's entry
     obtain ⟨hB₂, e, hg₂, hKc⟩ := hK ⟨hd₁, hl₁, ht₁, hi₁⟩ s₁ hOE ⟨hd₂, hl₂, ht₂, hidle₁⟩
-    obtain ⟨⟨c₂, p₂, hr₂⟩, hd₃, hl₃, ht₃, hi₃, hm₃, hmt₃, hh₃, he₃⟩ := hg₂.facts hd₂ hl₂ ht₂ hidle₁
+    obtain ⟨⟨c₂, p₂, hr₂⟩, hd₃, hl₃, ht₃, hi₃, hm₃, hmt₃, hh₃, he₃⟩ := (ApplyGapTrace.facts hg₂) hd₂ hl₂ ht₂ hidle₁
     replace hKc := hKc ⟨hd₃, hl₃, ht₃, hi₃⟩
     obtain ⟨spec, hS, hpre, hexI⟩ := hcode
     have hev : (e.g.V, e.g.rd) = enter.endAt b.stop := by rw [he₃, hV₁, hrd₁]
@@ -407,11 +409,11 @@ theorem ApplyAuxI.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
     have hc := hnext spec hS m.n b.stop.1 b.stop.2 hoc s₁ hOE enter e hB₂ hg₂
     obtain ⟨t, htr, hKw⟩ := hKc
     have hdc := hd₃.callee ha hi₃
-    obtain ⟨-, hall⟩ := (hc.codeRunsAt hQ₀ (calleeHf_pos hM)) hdc
+    obtain ⟨-, hall⟩ := (ILiftsAt.codeRunsAt hQ₀ (calleeHf_pos hM) hc) hdc
       ((RunState.Laid.resume_iff _).mp (by rw [RunState.resume_callee ha]; exact hl₃)) ht₃ hi₃
       rfl rfl rfl (fun _ h => h) hpre io g v.1 v.2 hexI
     obtain ⟨htV, htrd, htm, -, hti, hPt⟩ := hall t htr
-    obtain ⟨c₃, p₃, hcal⟩ := htr.grun
+    obtain ⟨c₃, p₃, hcal⟩ := ILiftTrace.grun htr
     have hnestA := GRun.nestAbove hd₃ ha hi₃ hQ₀ hM hcal
     have hnest := hnestA.of_above
     have hd₅ := (hnest.callMut hd₃ hQ₀ hM).1
@@ -419,7 +421,7 @@ theorem ApplyAuxI.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
     have ht₅ := hnest.tokensMut hd₃ hQ₀ hM hl₃ ht₃
     obtain ⟨hB₄, x, hg₄, hKx⟩ := hKw ⟨hd₅, hl₅, ht₅, hti⟩
     -- the other threads' steps after the code
-    obtain ⟨⟨c₄, p₄, hr₄⟩, hd₄, hl₄, ht₄, hi₄, hm₄, hmt₄, hh₄, he₄⟩ := hg₄.facts hd₅ hl₅ ht₅ hti
+    obtain ⟨⟨c₄, p₄, hr₄⟩, hd₄, hl₄, ht₄, hi₄, hm₄, hmt₄, hh₄, he₄⟩ := (ApplyGapTrace.facts hg₄) hd₅ hl₅ ht₅ hti
     replace hKx := hKx ⟨hd₄, hl₄, ht₄, hi₄⟩
     obtain ⟨hRD, hcont⟩ := hPt c.before x hB₄ hg₄
     obtain ⟨t₃, et₃, hret⟩ := hcl
@@ -630,9 +632,9 @@ theorem ApplyDomI.nil_iff {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
     ∀ (fuel : Nat) (σ : RunState) (f : Nat) (args : List Nat),
       ApplyDomI A Ψ Q₀ Q hf S E (fun _ es => es = []) P fuel σ f args ↔
         ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args
-  | 0, _, _, _ => by simp only [ApplyDomI, ApplyDom, ApplyDomP]
+  | 0, _, _, _ => by simp only [ApplyDomI, ApplyDomIP, ApplyDom, ApplyDomP]
   | fuel + 1, σ, f, args => by
-    simp only [ApplyDomI, ApplyDom, ApplyDomP, ApplyGapClose.nil_iff]
+    simp only [ApplyDomI, ApplyDomIP, ApplyDom, ApplyDomP, ApplyGapClose.nil_iff]
     by_cases hfs : IsScalar f
     · simp only [hfs, ↓reduceIte]
     · simp only [hfs, ↓reduceIte]

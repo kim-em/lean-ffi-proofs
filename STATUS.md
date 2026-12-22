@@ -2393,17 +2393,29 @@ and its exit are on main.
     `reserved` and `markedHidden`, `LentMark`, `LentStep`, `LentRun`,
     `SharedStep`, `SharedRun`, and `MarkSegmentP`, `MarkFailSegmentP`,
     `ILiftsP`, `IEnvStepsP`, `ILiftTraceP`, `IRestartsP`, `CodeRunsAtP`,
-    `CodeLiftsAtP`, `ILiftsAtP`, `ApplyEndP`, `ApplyDomP`, the old names
-    their instances at `P = ⊥`). The call's own walk checks its own
+    `CodeLiftsAtP`, `ILiftsAtP`, `ApplyEndP`, `ApplyDomP`, and in
+    `ApplyI.lean` `ApplyGapTraceP`, `ApplyGapTakeP`, `ApplyGapCloseP`,
+    `ApplyCodePathP`, `ApplyReadyP`, `ApplyEnvStepsP`, `ApplyDomIP`, the
+    old names their instances at `P = ⊥`, each at its merged type). The call's own walk checks its own
     steps' `Q₀` (`MarkSplit A Q₀`), so it may reserve and mark an object
     of `Q \ Q₀` the caller lends it; the discipline asks `¬ Q` only of
     what the call does not reserve (the old discipline implies the new,
     `discipline_of_old`). `GRun.callMut`, `GRun.nestInPlace` and
-    `ApplyAux.nestRunMut` relate each lent object by a `LentRun`
+    `ApplyAux.nestRunMutLent` relate each lent object by a `LentRun`
     (`InPlaceStep`s and `LentMark`, the count written to `markMtRc`'s),
     `DisciplineP.step` and `OwnWalk.discipline_mut` admitting the lent
-    mark beside `CountMove`; `ApplyAux.nestKept` is now about an object
-    of `Q₀` (`TRun.reserved_notQ₀`: no state of the run reserves one).
+    mark beside `CountMove`; `ApplyAux.nestKeptLent` and
+    `nestKeptLent_or_published` are about an object of `Q₀`
+    (`TRun.reserved_notQ₀`: no state of the run reserves one). These
+    Lent forms are the general ones. `ApplyAux.nestRunMut`, `nestKept`
+    and `nestKept_or_published` keep their merged statements
+    (`type_of%`-checked in `tests/LeanObjectModelTests/OwnApply.lean`),
+    proved over the idle-call witness: the application's run is one of
+    own steps between idle states (`ApplyAux.nestRunIdle`, through the
+    `…Idle` forms of the phase runs, `GRun.callMutIdle`), where the call
+    reserves nothing, so no own walk marks a lent object and its run is
+    an `InPlaceRun`. After SEQMARK-S2 these take `CodeSpecs.OpsOnly`
+    (see S2's pairing table); the Lent forms are the general ones.
     The lift's definitions take `P`, the mark segments' own steps
     `OwnStepM A Ψ Q₀ Q` (`MarkSegment.ret`, `.iRun`,
     `MarkFailSegment.permitted` given `Q₀ ⊆ Q` and the frame's references
@@ -2426,8 +2438,12 @@ and its exit are on main.
     discipline; and a lent single-threaded ref, once marked, is exchanged
     by the call's own `refx` step, a `LentRun` across both, while no
     `UpdateStep` applies to it. In `tests/LeanObjectModelTests/OwnApply.lean`
-    the call's own marking of `yX` (in `xQ \ xQ₀`) gives a `LentRun` and
-    refutes the old `nestKept` end clause, an `InPlaceRun`, for it.
+    the call's own marking of `yX` (in `xQ \ xQ₀`) gives a `LentRun`,
+    where the merged proof route (an `InPlaceRun` for every own step)
+    fails; the idle-call witness restores the merged statements.
+    APPLYI-P (A3, after SC-2P): proofs at P ≠ ⊥ for the interleaved
+    application (ApplyAuxI/ApplyI/ApplyDomIP and A3d-3b's stepped
+    forms); no trusted changes.
   - `r.get`'s null window (GETWIN-1; trusted definitions
     `PendingOp.refGet`, `PendingOp.getWord?`, `GState.getWin`,
     `GState.winCount`, `ObjBody.refill`, `GState.logHeap`, `LRetained`,
