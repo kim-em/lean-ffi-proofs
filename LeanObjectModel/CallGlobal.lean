@@ -2042,9 +2042,11 @@ correction of a tracked count `n` is exact, `LEAN_RC_STICKY`'s
 `0x70000000` less `n`, and every reset tracked count other than
 `0x70000000` has one. An overflowed single-threaded count
 (`LEAN_RC_STUCK_ST` and below) is untracked (`rawCount`): its
-correction is how far `0x70000000` is above its references
-(`resetGap`), which the global invariant after the mark fixes
-(`CallGlobal.markMt`, `IRun.callGlobal`), not the heap alone. -/
+correction is `resetGap`, `0x70000000` less its physical incoming edges
+(`edgesFrom`), the references held to it (outside the call and the
+call's) and the ledger's existing signed balance for it (`ledgerAt`),
+which the global invariant after the mark fixes (`CallGlobal.markMt`,
+`IRun.callGlobal`), not the heap alone. -/
 def MarkResets (H : LeanHeap) (M : List Nat) (R₁ : List InFlight) : Prop :=
   (∀ x ∈ R₁, ∃ c ∈ M, (H c).any (markMtResets ·.1.rc) = true ∧ ∃ d, d ≠ 0 ∧ x = .reset c d) ∧
     (R₁.map InFlight.target).Nodup ∧

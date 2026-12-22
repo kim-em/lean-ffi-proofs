@@ -838,8 +838,10 @@ theorem SCallPost.globalFrame_reads {G₀ : Nat → Prop} {P : CallPolicy} {args
 /-- Every observed state of a sequential call, a return's or an
 abort's, keeps the caller's part as it was at entry
 (`CallPost.globalFrame_trace`): each state its events reach, not a
-failed mark's end (the state at the failure, over the global invariant
-by `SCallPost.globalInv_markFailed`). -/
+failed mark's end. The state at the failure is covered separately: over
+the global invariant from `CallReads` (`SCallPost.globalInv_markFailed`),
+or under the events' conditions with the further one that the failing
+walk writes no object being deleted (`SCallPost.globalInv_markFailed_of`). -/
 theorem SCallPost.globalFrame_trace {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
     {V : AllocView} {rd : ByteReader} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
     (hG₀ : ∀ g, G₀ g → R g)
