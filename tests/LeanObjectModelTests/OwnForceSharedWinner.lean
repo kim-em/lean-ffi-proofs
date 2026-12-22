@@ -482,7 +482,7 @@ theorem no_exhaust {H : LeanHeap} {a : Nat} {o : Obj} (ho : H a = some o)
 (`F` at `-2`: its capture `K` and itself unprotected, its drop
 exhausting nothing), the code's run the empty one, the capture's
 reference, the callee's after the release's increment, its result's. -/
-theorem hdom (E : RuntimeEnv A) : ApplyDom A [] Q Q caller kSpecs E 2 σ₁ 0x80 [box 0] := by
+theorem hdom (E : RuntimeEnv A) : ApplyDom A [] Q Q caller kSpecs E (fun _ _ => True) 2 σ₁ 0x80 [box 0] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
@@ -542,7 +542,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
       Discipline Q caller u ∧ u.Laid A caller := by
   obtain ⟨_, _, _, _, σa, hinc, hTa, hdec⟩ := incDecLoop disc₁ laid₁ toks₁ σ₁_T (by decide)
     (GState.not_reserved_nil rfl _) (by decide) (by decide)
-  obtain ⟨c₂, p₂, u, hrun, huV, hurd, hum, -, hui⟩ :=
+  obtain ⟨c₂, p₂, u, hrun, huV, hurd, hum, -, hui, -⟩ :=
     ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2
       σ₁ (happ E).2 (hdom E) disc₁ laid₁ toks₁ (GState.callIdle_nil rfl)
       (fun q => by

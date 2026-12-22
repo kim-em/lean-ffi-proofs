@@ -474,7 +474,7 @@ theorem eApply' (E : RuntimeEnv A) :
 
 theorem e_notQ40 (h : eQ 0x40) : False := by rcases h with h | h <;> cases h
 
-theorem eDom (E : RuntimeEnv A) : ApplyDom A [] eQ eQ ehf idSpecs E 3 es 0x40 [box 0, box 3] := by
+theorem eDom (E : RuntimeEnv A) : ApplyDom A [] eQ eQ ehf idSpecs E (fun _ _ => True) 3 es 0x40 [box 0, box 3] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
   intro hdr fn ar fixed ho
@@ -488,6 +488,7 @@ theorem eDom (E : RuntimeEnv A) : ApplyDom A [] eQ eQ ehf idSpecs E 3 es 0x40 [b
   subst hS
   refine OwnApply.idLifts (by decide) ⟨fun _ h => absurd rfl h, fun V₃' rd₃' _ τ _ => ?_⟩ V₀ rd₀
   rw [iteT (box_isScalar 0)]
+  refine ⟨?_, fun _ _ _ _ _ => trivial⟩
   show DecEachDom A eQ ehf τ [box 3]
   simp only [DecEachDom]
   rw [iteT (box_isScalar 3)]

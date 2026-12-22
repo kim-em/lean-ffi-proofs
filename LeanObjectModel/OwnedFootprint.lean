@@ -695,12 +695,12 @@ with well-formed tokens in which the call holds `f` and the arguments, a
 word `w` the caller holds whose footprint it protects keeps its shapes
 and its representation, and its value is read through the application's
 own output bytes `rd'`, with no publication premise. -/
-theorem ApplyAux.valueAt_kept {S : CodeSpecs} {E : RuntimeEnv A} {α : Type} [LeanRepr α]
+theorem ApplyAux.valueAt_kept {S : CodeSpecs} {E : RuntimeEnv A} {P : Nat → RunState → Prop} {α : Type} [LeanRepr α]
     [LeanRepr.Local α] {x : α} {fuel : Nat} {σ : RunState} {f : Nat} {args : List Nat} {r : Nat}
     {V' : AllocView} {rd' : ByteReader}
     (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
     (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
-    (hdom : ApplyDom A [] Q₀ Q hf S E fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (hdom : ApplyDom A [] Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hargs : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
     (hw : ¬ IsScalar w → 0 < hf w) (hQ : ∀ a, Footprint σ.g.V.heap w a → Q₀ a)
     (hx : LeanRepr.boxed σ.g.V.heap x w) :

@@ -595,7 +595,7 @@ theorem ThunkForceShared.mixedRunApply {Q : Nat → Prop} {hf : Nat → Nat} {S 
     (hmv₁ : ∀ q, v₁.mine q = σ.mine q + argRefs [c] q)
     {r : Nat} {V₂ : AllocView} {rd₂ : ByteReader}
     (happ : Apply1 S E c (box 0) v₁.g.V v₁.g.rd (.ok (r, V₂, rd₂)))
-    (hAD : ApplyDom A Ψ Q Q hf S E 2 v₁ c [box 0]) (hsc : IsScalar r → r < addrSpace)
+    (hAD : ApplyDom A Ψ Q Q hf S E (fun _ _ => True) 2 v₁ c [box 0]) (hsc : IsScalar r → r < addrSpace)
     (hmark : ∀ u₀ : RunState, Discipline Q hf u₀ → u₀.Laid A hf → u₀.g.TokensOK →
       u₀.g.CallIdle → u₀.g.V = V₂ → u₀.g.rd = rd₂ →
       (∀ q, u₀.mine q = σ.mine q + resultRefs r q) →
@@ -621,7 +621,7 @@ theorem ThunkForceShared.mixedRunApply {Q : Nat → Prop} {hf : Nat → Nat} {S 
   have hargs : ∀ q, argRefs (c :: [box 0]) q ≤ v₁.mine q := fun q => by
     rw [show c :: [box 0] = [c] ++ [box 0] from rfl, argRefs_append, argRefs_singleton (box 0), hmv₁ q]
     simp [resultRefs, box_isScalar]
-  obtain ⟨c₂, p₂, u₀, hrun, huV, hurd, hum, -, hui⟩ :=
+  obtain ⟨c₂, p₂, u₀, hrun, huV, hurd, hum, -, hui, -⟩ :=
     ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2 v₁ happ.2 hAD hdv hlv
       htkv hiv hargs
   replace hrun := hrun.of_above
