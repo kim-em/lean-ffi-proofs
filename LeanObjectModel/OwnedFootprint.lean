@@ -76,8 +76,10 @@ other threads needs over the owned reach.
   `GRun.valueAt_field_run`, `GRun.interleaved`, `ApplyAux.valueAt_kept`):
   when the call's own steps are `OwnStep`s (a primitive, an allocator
   step, and so the closure and big-number contracts and a whole
-  `lean_apply_n`, `ApplyAux.nestRun`, whose code's run may have the
-  other threads' steps inside the code's run `CodeRunsAt` gives, `CodeLiftsAt.codeRunsAt`), interleaved with `OtherStep`s, from a
+  `lean_apply_n`, `ApplyAux.nestRun`, whose code's run is the
+  sequential lift `CodeLiftsAt.codeRunsAt` gives, the callee's own steps
+  alone, the other threads stepping around the code but not inside it),
+  interleaved with `OtherStep`s, from a
   state of the discipline, for a word the caller holds whose footprint
   it protects: the other threads' side (`henv`), the later ledger's
   bound (`hs`) at every state reached, and, given the layout at entry
@@ -461,8 +463,9 @@ every state it reaches (`GRun.call`, `GRun.callMut`), so each of the other threa
 steps starts from a state of the discipline, which is what their frame
 lemmas need (`OtherStep.frame`, `OtherStep.discipline`), and each own
 step is a contract's run as much as a primitive: an application
-(`ApplyAux.nestRun`, whose code's run, the one `CodeRunsAt` gives for
-the contract's outcome (`CodeLiftsAt.codeRunsAt`), may have the other threads' steps inside it), the closure and big-number contracts (`OwnRuns.lean`), composed
+(`ApplyAux.nestRun`, whose code's run, the one `CodeLiftsAt.codeRunsAt`
+gives for the contract's outcome, is the callee's own steps alone: the
+lift is sequential, no other thread's step inside the code), the closure and big-number contracts (`OwnRuns.lean`), composed
 (`GRun.append`). There the premises a read among other threads needs
 are derived, for a word `w` the caller holds whose footprint the call's own
 steps protect (`Q₀`; the other threads' steps protect `Q`, which
@@ -704,9 +707,11 @@ theorem GRun.valueAt_interleaved {α : Type} [LeanRepr α] [LeanRepr.Local α] {
 
 /-- **An application among other threads keeps a value the caller
 holds** (`lean_apply_n`, any number of rounds, `ApplyAux.nestRun`): the
-run `ApplyAux.nestRun` gives, whose code's runs are those `CodeRunsAt`
-gives for the contracts' outcomes (`CodeLiftsAt.codeRunsAt`), the other threads' steps inside them
-as those runs have them (an application traced from the interleaving
+run `ApplyAux.nestRun` gives, whose code's runs are the sequential lifts
+`CodeLiftsAt.codeRunsAt` gives for the contracts' outcomes, the callee's
+own steps alone, no other thread's step inside the code (an application
+whose code runs among other threads is the concurrent contract's case,
+not this one; an application traced from the interleaving
 the scheduler picks, its phases after the code from the code's own end,
 is not this: see STATUS.md); from a laid-out state of the discipline
 with well-formed tokens in which the call holds `f` and the arguments, a
