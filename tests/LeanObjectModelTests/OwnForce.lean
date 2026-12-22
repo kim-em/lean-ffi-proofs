@@ -31,6 +31,9 @@ heap and bytes:
   string the caller holds apart is protected beside the thunk (`Q` less
   the thunk nonempty) and read after the forcing through the run's own
   bytes (`GRun.valueAt_owned_run`);
+- the forcing of a thunk at an overflowed single-threaded count
+  (`LEAN_RC_STUCK_ST`, unshared), the single-threaded path, the count
+  kept through the application;
 - the guards with a nonempty protected remainder: the claim's `keepQ`
   rejects a closure capturing a protected multi-threaded object the
   caller also holds, and the result's increment a protected
@@ -675,6 +678,184 @@ example (E : RuntimeEnv A) : ∃ u : RunState, u.g.V = hV' ∧ ValueAt A u.g.rd 
   · have : a = 0x40 := Classical.byContradiction fun h => hn ⟨hq, h⟩
     subst this; decide
   · rw [hS_footprint ha]; exact ⟨.inr rfl, by decide⟩
+
+/-! ## A thunk at an overflowed single-threaded count -/
+
+/-- The thunk, its count overflowed from a single-threaded one, at
+`LEAN_RC_STUCK_ST`: unshared (`is_unshared`), so the forcing takes the
+single-threaded path, no `mark_mt`. -/
+def sHdr : ObjHdr := ⟨Layout.rcStuckSt, 24, 0, Layout.tagThunk⟩
+def sT : Obj := (sHdr, .sealed .thunk 24 [0, 0x80])
+
+def sl : List (Nat × Obj) := [(0x40, sT), (0x80, F)]
+
+def sV : AllocView := ⟨.ofList sl, [], [(0x40, 24), (0x80, 24)]⟩
+
+def srd : ByteReader := readerOf sl
+
+def sheld : Nat → Nat := heldOf [(0x40, 1)]
+
+def ss : RunState := ⟨⟨sV, srd, sheld, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem swf : sV.WF A srd := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  have key : ∀ b ∈ sV.blocks, ((LeanHeap.ofList sl b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ sl, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList sl b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [sV] at hq
+
+theorem s_not_reach_T {roots : Nat → Prop} (hr : ¬ roots 0x40) :
+    ¬ OwnedReach sV.heap [] (fun _ => True) roots 0x40 := by
+  have key : ∀ p ∈ sl, p.2.2.refs.count 0x40 = 0 := by decide
+  intro h
+  cases h with
+  | root h => exact hr h
+  | edge _ hy hlt _ =>
+    rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
+
+theorem sdisc : Discipline Q caller ss where
+  inv := show GlobalInv sV sheld [] [] from
+    ⟨globalCount_of_check (l := sl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show 0 + caller q ≤ sheld q; simp [caller, sheld]
+  committed := RunState.committed_of_nil rfl fun q hq _ => by
+    subst hq; show 0 + caller 0x40 + 0 ≤ sheld 0x40; decide
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  skipped _ _ _ _ h := by cases h
+  undercount _ _ _ _ _ h := by cases h
+  retained a o ha _ _ := by subst ha; exact .root (by decide)
+  owned a o ha ho h := by
+    subst ha
+    refine ⟨s_not_reach_T ?_, s_not_reach_T ?_⟩
+    · rintro (h | ⟨⟨o', ho', h0⟩, -⟩)
+      · exact absurd h (by decide)
+      · rw [show ss.g.V.heap 0x40 = some sT from rfl] at ho'; cases ho'; exact absurd h0 (by decide)
+    · intro h; cases h
+  staleSource _ _ h := absurd h (by simp [ss])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [ss])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+
+/-- An identity code of one argument, with no step. -/
+def iSpec : CodeSpec where
+  Pre _ _ _ := True
+  Exec args V rd obs
+    | .ok (r, V', rd') => obs = ⟨[], none⟩ ∧ args = [r] ∧ V' = V ∧ rd' = rd
+    | .abort => False
+
+def iSpecs : CodeSpecs := fun fn => if fn = 0x1000 then some iSpec else none
+
+def srd₁ : ByteReader := writeBytes srd 0x50 (leBytes 8 0)
+
+def sV₁ : AllocView := sV.setThunk 0x40 sHdr 24 0 0
+
+def sVr : AllocView := sV₁.freeObj 0x80
+
+def sV' : AllocView := sVr.setThunk 0x40 sHdr 24 (box 0) 0
+
+def srd' : ByteReader := writeBytes srd₁ 0x48 (leBytes 8 (box 0))
+
+theorem shrel {rdc : ByteReader} : ReleaseClosure 0x80 sV₁ rdc sVr rdc :=
+  ⟨fHdr, 0x1000, 1, [], by decide, by
+    rw [iteT (show fHdr.rc = 1 from rfl)]
+    exact ⟨F, 24, by decide, by decide, rfl, fun _ _ => rfl⟩⟩
+
+theorem shapp (E : RuntimeEnv A) : Apply1 iSpecs E 0x80 (box 0) sV₁ srd₁ (.ok (box 0, sVr, srd₁)) := by
+  refine ⟨by simp, ?_⟩
+  simp only [ApplyAux]
+  rw [iteF (show ¬ IsScalar 0x80 by decide)]
+  refine ⟨fHdr, 0x1000, 1, [], by decide, ?_⟩
+  simp only [show applyCase ([] : List Nat).length 1 [box 0].length = .exact by decide]
+  exact ⟨iSpec, rfl, sVr, srd₁, shrel, trivial, ⟨[], none⟩, rfl, rfl, rfl, rfl⟩
+
+theorem shforce (E : RuntimeEnv A) : ThunkForce iSpecs E 0x40 ss.g.V ss.g.rd (.ok (box 0, sV', srd')) :=
+  ⟨sHdr, 24, 0x80, rfl, by decide, srd₁,
+    fun x hx => writeBytes_writesOnly srd 0x50 (leBytes 8 0) x (by simpa using hx),
+    writeBytes_bytesAt _ _ _, sVr, srd₁, sHdr, shapp E, by decide, rfl,
+    fun x hx => writeBytes_writesOnly srd₁ 0x48 (leBytes 8 (box 0)) x (by simpa using hx),
+    writeBytes_bytesAt _ _ _⟩
+
+theorem sapp_result {E : RuntimeEnv A} {rdc : ByteReader} {r : Nat} {W : AllocView} {rdw : ByteReader}
+    (h : Apply1 iSpecs E 0x80 (box 0) (ss.g.V.setThunk 0x40 sHdr 24 0 0) rdc (.ok (r, W, rdw))) :
+    r = box 0 := by
+  obtain ⟨-, h⟩ := h
+  simp only [ApplyAux] at h
+  rw [iteF (show ¬ IsScalar 0x80 by decide)] at h
+  obtain ⟨hdr, fn, ar, fixed, ho, h⟩ := h
+  rw [show (ss.g.V.setThunk 0x40 sHdr 24 0 0).heap 0x80 = some F by decide] at ho
+  cases ho
+  simp only [show applyCase ([] : List Nat).length 1 [box 0].length = .exact by decide] at h
+  obtain ⟨spec, hS, V₁', rd₁', -, -, hpost⟩ := h
+  simp only [iSpecs, ↓reduceIte, Option.some.injEq] at hS
+  subst hS
+  obtain ⟨obs, -, hg, -⟩ := hpost
+  have hg' : [box 0] = [r] := hg
+  simp only [List.cons.injEq, and_true] at hg'
+  exact hg'.symm
+
+theorem shdom (E : RuntimeEnv A) : ForceDom A Q caller iSpecs E ss 0x40 := by
+  intro hdr size c ht
+  rw [show ss.g.V.heap 0x40 = some sT from rfl] at ht
+  cases ht
+  refine ⟨by decide, fun a _ hq hne => absurd hq hne, fun rdc _ _ => ⟨?_, fun r W rdw h _ => ?_⟩⟩
+  rotate_left
+  · rw [sapp_result h]; decide
+  simp only [ApplyDom]
+  rw [iteF (show ¬ IsScalar 0x80 by decide)]
+  intro hdr fn ar fixed ho
+  rw [show (ss.thunkClaim 0x40 sHdr 24 0x80 rdc).g.V.heap 0x80 = some F from
+    (by decide : sV₁.heap 0x80 = some F)] at ho
+  cases ho
+  simp only [show applyCase ([] : List Nat).length 1 [box 0].length = .exact by decide]
+  refine ⟨fun q hq h0 _ => absurd h0 (by subst hq; decide),
+    ⟨fun _ => ⟨StaleOnly.nil _, (show (0x80, F.extent) ∈ sV₁.blocks by decide),
+      fun h => absurd h (by unfold Q; decide)⟩,
+      fun h => absurd rfl h⟩,
+    fun spec hS Vc rdc' _ s₁ _ => ?_⟩
+  simp only [iSpecs, ↓reduceIte, Option.some.injEq] at hS
+  subst hS
+  intro _ _ _ hVk hrdk hm htok _ g W rdw hpost
+  obtain ⟨obs, -, hg, hW, hrdw⟩ := hpost
+  have hg' : [] ++ [box 0] = [g] := hg
+  simp only [List.nil_append, List.cons.injEq, and_true] at hg'
+  subst hg'
+  refine ⟨_, _, _, .done _, hVk.trans hW.symm, hrdk.trans hrdw.symm, hm.trans (funext fun q => ?_),
+    htok, trivial⟩
+  simp only [List.nil_append, argRefs, resultRefs, box_isScalar, not_true, and_false, ite_false]
+  split
+  · rfl
+  · rename_i hsq; simp only [List.count_singleton, beq_iff_eq]; split
+    · rename_i e; subst e; exact absurd (box_isScalar 0) hsq
+    · rfl
+
+/-- **The forcing of a thunk at an overflowed single-threaded count as
+one caller run** (`ThunkForce.ownRun`): the single-threaded path, the
+claim and the store in-place updates (`Obj.UpdateGuard` at an unshared
+count), the thunk's count, `LEAN_RC_STUCK_ST`, kept through the
+application (`GRun.unshared_kept`). -/
+example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (OwnStep A (fun a => Q a ∧ a ≠ 0x40) caller) (OtherStep A Q caller) c p ss u ∧
+      u.g.V = sV' ∧ u.g.V.heap 0x40 = some (sHdr, .sealed .thunk 24 [box 0, 0]) ∧
+      u.g.V.heap 0x80 = none ∧ u.mine = ss.mine := by
+  obtain ⟨c, p, u, hrun, hV, -, hm, -⟩ :=
+    ThunkForce.ownRun ss (shforce E) (shdom E) sdisc swf.laid.laidOff
+      (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [ss, sV] at hb) rfl (by decide)
+  exact ⟨c, p, u, hrun, hV, by rw [hV]; decide, by rw [hV]; decide, hm⟩
 
 /-! ## The guards with a nonempty protected remainder -/
 
