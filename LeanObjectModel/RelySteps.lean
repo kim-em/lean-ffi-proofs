@@ -3016,7 +3016,14 @@ every enclosing frame (`OwnStep.resume`); it is stronger than what
 retention needs: an update taking out the object's last edge on a path
 to a multi-threaded object of `Q` is outside it even when another
 path, or a reference of the caller, retains that object. Who may update `y` is the actor's rule
-(`OwnStep.update`, `OtherStep`). -/
+(`OwnStep.update`, `OtherStep`). `OtherStep`'s access rules are keyed to
+heap changes and acquired references, so a byte-only update (the
+object kept, a byte of its unused capacity written) by another thread
+meets them whoever holds `y`, as an assumed step changing the same
+bytes already does (`EnvStep.assumed`; `RelyAccess.lean`'s `SlotBytes`):
+the set of `OtherStep`s is the one an assumed step gives, and a rule
+keying the access checks to the bytes an other thread's step writes is
+not yet stated. -/
 structure UpdateStep (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s s' : GState)
     (y : Nat) (o o' : Obj) : Prop where
   obj : s.V.heap y = some o
