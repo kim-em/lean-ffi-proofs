@@ -23,19 +23,20 @@ namespace LeanObjectModel
 
 variable {A : AddrProfile} {Ψ : RetPolicy}
 
-/-- **`lean_apply_n(f, args)` with other threads' steps inside its
-phases, as one caller run**, when none falls inside `fix_args` or
-`OverCall` (`hnogU`, `hnogO`): `ApplyAuxI.nestRun` for `ApplyPhaseS`'s
-transcripts, from the same state and to the same conclusion, its
-domain `ApplyDomS` and its transcript realized by `ApplyEnvStepsS`. -/
-theorem ApplyAuxI.nestRunS₁ {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
+/-- `ApplyAuxI.nestRunS₁` for a transcript of any phase relation `Ph`
+that is `ApplyPhaseS` at every state the application's run reaches
+(`hPh`): the phases are read only there. -/
+theorem ApplyAuxI.nestRunS₁_of {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
     {B : ApplyBoundaryPolicy} {Bi : ApplyStepPolicy} {P : Nat → RunState → Prop}
     (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     (hnogU : ∀ f args r k g, Bi (.under f args r) k g → g = [])
     (hnogO : ∀ f d m k g, Bi (.over f d m) k g → g = [])
+    {Ph : ApplyPhaseRel ApplyPhaseLog}
+    (hPh : ∀ op (u : RunState) log out, ApplyReady A Q hf u → Ph op (u.g.V, u.g.rd) log out →
+      ApplyPhaseS A E op (u.g.V, u.g.rd) log out)
     {fuel : Nat} {f : Nat} {args : List Nat} {s₀ : ApplySnap} {obs : ApplyObsI ApplyPhaseLog}
     {out : Outcome (Nat × AllocView × ByteReader)}
-    (h : ApplyAuxI S (ApplyPhaseS A E) fuel f args s₀ obs out) :
+    (h : ApplyAuxI S Ph fuel f args s₀ obs out) :
     ∀ (σ : RunState) {r : Nat} {V' : AllocView} {rd' : ByteReader},
       (σ.g.V, σ.g.rd) = s₀ → out = .ok (r, V', rd') →
       ApplyDomS A Ψ Q₀ Q hf S E B Bi P fuel σ f args →
@@ -57,6 +58,7 @@ theorem ApplyAuxI.nestRunS₁ {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Co
     simp only [hfs, ↓reduceIte] at hdom'
     rw [← hσ, ← he₁] at hph
     have hready : ApplyReady A Q hf s := ⟨hd₁, hl₁, ht₁, hi₁⟩
+    replace hph := hPh _ s _ _ hready hph
     obtain ⟨c, c', w, hrun, hwv, ⟨hd₂, hl₂, ht₂, hi₂'⟩, hmw, hKw, hK'w, hhw⟩ :=
       ApplyPhaseS.scalarRun (Ψ := Ψ) (B := fun q => σ.mine q - argRefs (f :: args) q) hQ₀ hM
         hready hph (hK hready) hdom'
@@ -83,6 +85,7 @@ theorem ApplyAuxI.nestRunS₁ {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Co
     rw [hcase] at hD
     obtain ⟨hPk, hD⟩ := hD
     have hready : ApplyReady A Q hf s := ⟨hd₁, hl₁, ht₁, hi₁⟩
+    replace hph := hPh _ s _ _ hready hph
     have hargs : ∀ q, argRefs args q + single f q ≤ s.mine q := fun q => by
       rw [← argRefs_cons_obj hfs, hm₁]; exact hw q
     obtain ⟨c, c', w, hrun, hwv, ⟨hd₂, hl₂, ht₂, hi₂'⟩, hmw, hKw, hK'w, hhw, hrs⟩ :=
@@ -114,6 +117,7 @@ theorem ApplyAuxI.nestRunS₁ {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Co
     have hD := hdom' hdr d.fn d.ar d.fixed ho
     rw [hcase] at hD
     have hready : ApplyReady A Q hf s := ⟨hd₁, hl₁, ht₁, hi₁⟩
+    replace hph := hPh _ s _ _ hready hph
     have hargs : ∀ q, argRefs args q + single f q ≤ s.mine q := fun q => by
       rw [← argRefs_cons_obj hfs, hm₁]; exact hw q
     have hp' : ApplyPhaseProg (.exact f) (s.g.V, s.g.rd) =
@@ -181,6 +185,7 @@ theorem ApplyAuxI.nestRunS₁ {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Co
     obtain ⟨hQf', hnext⟩ := hD
     have hnext' := hnext m rfl rfl
     have hready : ApplyReady A Q hf s := ⟨hd₁, hl₁, ht₁, hi₁⟩
+    replace hph := hPh _ s _ _ hready hph
     have hargs : ∀ q, argRefs args q + single f q ≤ s.mine q := fun q => by
       rw [← argRefs_cons_obj hfs, hm₁]; exact hw q
     have hf1 : 1 ≤ s.mine f := by have := hargs f; simp only [single_self] at this; omega
@@ -227,10 +232,9 @@ theorem ApplyAuxI.nestRunS₁ {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Co
     obtain ⟨⟨c₄, p₄, hr₄⟩, hd₄, hl₄, ht₄, hi₄, hm₄, hmt₄, hh₄, he₄⟩ := hg₄.facts hd₅ hl₅ ht₅ hti
     replace hKx := hKx ⟨hd₄, hl₄, ht₄, hi₄⟩
     obtain ⟨hRD, hcont⟩ := hPt c.before x hB₄ hg₄
-    have hret := hcl.cleanup_overReturn
     have hxv : (x.g.V, x.g.rd) = c.before.endAt v := by
       rw [he₄]; simp only [RunState.resume]; rw [htV, htrd]
-    rw [← hxv] at hret
+    have hret := (hPh _ x _ _ ⟨hd₄, hl₄, ht₄, hi₄⟩ (hxv ▸ hcl)).cleanup_overReturn
     -- `OverReturn`'s domain at `x`, where it runs
     have hmfx : m.rf = false → m.hdr.rc ≠ 1 → 1 ≤ x.mine f := fun h0 h1 => by
       have e0 : c₀ f = 0 := by simp only [c₀]; simp [h0, h1]
@@ -334,5 +338,32 @@ theorem ApplyAuxI.nestRunS₁ {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Co
       rw [argRefs_cons_result] at hu
       rw [argRefs_cons_obj hfs]; simp only at hu this ⊢; omega
     · rw [huhf]; simp only; rw [hh₄]; simp only [RunState.resume]; rw [hh₃, hhf₁, hh₁]
+
+/-- **`lean_apply_n(f, args)` with other threads' steps inside its
+phases, as one caller run**, when none falls inside `fix_args` or
+`OverCall` (`hnogU`, `hnogO`): `ApplyAuxI.nestRun` for `ApplyPhaseS`'s
+transcripts, from the same state and to the same conclusion, its
+domain `ApplyDomS` and its transcript realized by `ApplyEnvStepsS`. -/
+theorem ApplyAuxI.nestRunS₁ {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
+    {B : ApplyBoundaryPolicy} {Bi : ApplyStepPolicy} {P : Nat → RunState → Prop}
+    (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (hnogU : ∀ f args r k g, Bi (.under f args r) k g → g = [])
+    (hnogO : ∀ f d m k g, Bi (.over f d m) k g → g = [])
+    {fuel : Nat} {f : Nat} {args : List Nat} {s₀ : ApplySnap} {obs : ApplyObsI ApplyPhaseLog}
+    {out : Outcome (Nat × AllocView × ByteReader)}
+    (h : ApplyAuxI S (ApplyPhaseS A E) fuel f args s₀ obs out) :
+    ∀ (σ : RunState) {r : Nat} {V' : AllocView} {rd' : ByteReader},
+      (σ.g.V, σ.g.rd) = s₀ → out = .ok (r, V', rd') →
+      ApplyDomS A Ψ Q₀ Q hf S E B Bi P fuel σ f args →
+      ApplyEnvStepsS A Ψ Q₀ Q hf B Bi σ f args obs →
+      Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → σ.g.CallIdle →
+      (∀ q, argRefs (f :: args) q ≤ σ.mine q) →
+      ∃ (c p : Nat → Nat) (u : RunState),
+        GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧
+            ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Ψ Q hf) c p σ u ∧
+        u.g.V = V' ∧ u.g.rd = rd' ∧
+        (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+        u.g.CallIdle ∧ P r u :=
+  ApplyAuxI.nestRunS₁_of hQ₀ hM hnogU hnogO (fun _ _ _ _ _ h => h) h
 
 end LeanObjectModel
