@@ -1970,8 +1970,10 @@ and its exit are on main.
     (`GRun.ownedKept`, `GRun.sameShape_owned_run`, `GRun.stale_owned`:
     the other threads' side, `henv`, and the later ledger's bound,
     `hs`, with no premise on the other threads; a frame from a state
-    reached keeps the entry owned footprint, `GRun.sameShape_globalFrame`);
-    it and a field it owns are read at the end through the run's own
+    reached keeps the entry owned footprint when the frame's references
+    outside the call count the word, `GRun.sameShape_globalFrame`);
+    given the layout at entry (`s₀.Laid`), it and a field it owns are
+    read at the end through the run's own
     bytes (`GRun.valueAt_owned_run`, `GRun.valueAt_field_run`, no
     publication premise), and through an application's output bytes
     (`ApplyAux.valueAt_kept`); and on heaps the run is one of `Rely`
@@ -1980,9 +1982,12 @@ and its exit are on main.
     step premises derived, no ledger). Tested
     (`tests/LeanObjectModelTests/OwnedRuns.lean`) on `apply_oversat` of
     a multi-threaded closure the call holds, beside a protected box the
-    caller holds: inside the contract's segment, in the identity's
-    nested run, another thread releases its reference to the closure
-    (`OtherStep.releaseLive`), and the drop after the call frees it;
+    caller holds: in the callee frame's run that `OverCall.composeRun`
+    composes, another thread releases its reference to the closure
+    (`OtherStep.releaseLive`), and the drop after the call frees it (a
+    composition with another thread's step inside the contract's
+    segment, not a run witnessing the identity's contract outcome,
+    which the release's change of the view would break);
     over that run the box's footprint is kept and clean, no `stale`
     entry from it, and it is read as `7` through the run's own bytes at
     the end, with nothing assumed of the other threads or the reader;
