@@ -785,6 +785,60 @@ theorem discipline_at {rc : Int} (hu : isUnshared rc = true) (rd : ByteReader)
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
   sharedClosed := GState.sharedClosed_of_ofList (lc rc) rfl (by simp only [lc, List.all_cons, Sc, hu, Bool.true_or, Bool.true_and]; rfl)
+  threadLocal x o hca ho hux := by
+    -- the call reaches `v` alone, which the other threads reach through no
+    -- edge: `S`'s is to `r`, and `r`'s to `v` is `stale`
+    have hx : x = 0x300 := by
+      have hv := CallAccessible.visible hca
+      by_cases e1 : x = 0x100
+      · exact absurd hv (hidden hu rd (.inl e1))
+      by_cases e2 : x = 0x200
+      · exact absurd hv (hidden hu rd (.inr e2))
+      have := mem_of_lookup (l := lc rc) ho
+      simp only [lc, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at this
+      rcases this with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
+      · exact absurd rfl e1
+      · exact absurd rfl e2
+      · rfl
+    have hdel : ∀ z, ¬ DelAccess (src rc rd) z := fun z h => by
+      induction h with
+      | root hr => cases hr
+      | edge _ _ _ _ ih => exact ih
+    subst hx
+    refine ⟨fun h => ?_, fun h => ?_⟩
+    · suffices ∀ z, Accessible (fun _ => 0) (src rc rd) z → z = 0x100 ∨ z = 0x200 by
+        rcases this _ h with e | e <;> cases e
+      intro z hz
+      induction hz with
+      | @root r hr =>
+        rcases hr with hr | ⟨⟨o, ho, h0⟩, -⟩
+        · simp only [src, callV, heldOf, hl, List.lookup] at hr
+          by_cases h1 : r = 0x100
+          · exact .inl h1
+          · by_cases h3 : r = 0x300
+            · subst h3; exact absurd hr (by decide)
+            · simp [beq_false_of_ne h1, beq_false_of_ne h3] at hr
+        · have := mem_of_lookup (l := lc rc) ho
+          simp only [lc, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at this
+          rcases this with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩
+          · simp only [Sc] at h0; subst h0; exact absurd hu (by decide)
+          · exact absurd h0 (by decide)
+          · exact absurd h0 (by decide)
+      | @edge y z oy _ hoy hlt _ ih =>
+        rcases ih with rfl | rfl
+        · rw [show (src rc rd).g.V.heap 0x100 = some (Sc rc) from rfl] at hoy; cases hoy
+          have h' : z = 0x200 ∧ ¬ IsScalar z := by
+            simpa [Sc, ObjBody.refs, ObjBody.fields] using Nat.lt_of_le_of_lt (Nat.zero_le _) hlt
+          exact .inr h'.1
+        · rw [show (src rc rd).g.V.heap 0x200 = some r from rfl] at hoy; cases hoy
+          by_cases e : z = 0x300
+          · subst e
+            exact absurd hlt (show ¬ (List.count (InFlight.stale 0x200 0x300) L <
+              List.count 0x300 r.2.refs) by decide)
+          · have h' : z = 0x300 ∧ ¬ IsScalar z ∧ ¬ z = 0 := by
+              simpa [r, ObjBody.refs] using Nat.lt_of_le_of_lt (Nat.zero_le _) hlt
+            exact absurd h'.1 e
+    · exact hdel _ h
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim
@@ -932,6 +986,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
   sharedClosed := GState.sharedClosed_of_ofList l
+  threadLocal := (RunState.threadLocal_of_ofList (s := sa fun _ => none) (hf := fun _ => 0) l).of_eq
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim
@@ -1023,6 +1078,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
   sharedClosed := GState.sharedClosed_of_ofList _
+  threadLocal := (RunState.threadLocal_of_ofList (s := sn fun _ => none) (hf := fun _ => 0) l).of_eq
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim
@@ -1289,6 +1345,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q hf (r₀ rd) where
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
   sharedClosed := GState.sharedClosed_of_ofList l
+  threadLocal := (RunState.threadLocal_of_ofList (s := r₀ fun _ => none) (hf := hf) l).of_eq
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by (try dsimp only [r₀, r₁]); decide)

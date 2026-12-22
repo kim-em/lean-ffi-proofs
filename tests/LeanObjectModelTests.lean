@@ -26,6 +26,7 @@ import LeanObjectModelTests.Results
 import LeanObjectModelTests.BigNum
 import LeanObjectModelTests.Closure
 import LeanObjectModelTests.Force
+import LeanObjectModelTests.ThreadLocal
 import LeanObjectModelTests.Tokens
 import LeanObjectModelTests.GlobalInv
 import LeanObjectModelTests.Mark

@@ -359,6 +359,13 @@ theorem discipline {s : RunState} (hs : St s) (hinv : s.g.Inv) : Discipline Q hf
     rcases ha with rfl | rfl
     · exact .root (by decide)
     · rcases hs.shape.at200 with h | h <;> rw [h] at ho <;> cases ho <;> simp [S] at hrc
+  threadLocal x o hca ho hu := by
+    -- what the call reaches unshared is `S`, which the other threads do not reach
+    refine ⟨fun h => ?_, not_delAccess hs⟩
+    rcases visible_only hs (CallAccessible.visible hca) with rfl | rfl | rfl
+    · rw [hs.shape.at40] at ho; cases ho; exact absurd hu (by decide)
+    · exact accessible_not hs h rfl
+    · rw [hs.shape.at500] at ho; cases ho; exact absurd hu (by decide)
   owned a o ha ho hpos := by
     rcases ha with rfl | rfl
     · rw [hs.shape.at40] at ho; cases ho; exact absurd hpos (by decide)

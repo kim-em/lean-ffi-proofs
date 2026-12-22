@@ -21,7 +21,10 @@ equivalent to the old one (`envStep_iff`, `otherStep_iff`), so no
 statement over `EnvStep` or `OtherStep` changes meaning. `Discipline`
 is weakened by SC-2 (3) (`discipline_of_old`: its `reserved` and
 `markedHidden` ask `¬ Q` only of what is not the call's), so a statement
-assuming it is stronger and one concluding it weaker.
+assuming it is stronger and one concluding it weaker; and strengthened by
+THREADLOCAL (its field `threadLocal`, which `discipline_of_old` now takes
+as a premise: a statement assuming it is weaker and one concluding it
+stronger).
 -/
 
 namespace LeanObjectModelTests.EnvStepP
@@ -373,9 +376,13 @@ theorem envStep_iff {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {
 only of the reservations and marks that are not the call's (`reserved`,
 `markedHidden`; the call's own marking may reserve an object of `Q`
 outside its own steps' `Q₀`, `LentMark`). The converse fails at a state
-where the call's own walk reserves an object of `Q`. -/
+where the call's own walk reserves an object of `Q`. Since THREADLOCAL the
+discipline also asks what the call reaches single-threaded to be the
+thread's alone (`threadLocal`, a premise here): the old discipline does
+not give it (`LeanObjectModelTests.ThreadLocal.count2_not_threadLocal`: a
+state of every other condition at which it fails). -/
 theorem discipline_of_old {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
-    (h : DisciplineOld Q hf s) : Discipline Q hf s := by
+    (h : DisciplineOld Q hf s) (htl : s.ThreadLocal hf) : Discipline Q hf s := by
   have hr := h.reserved
   have hm := h.markedHidden
   cases h
@@ -459,7 +466,7 @@ example : type_of% @Discipline.step =
     (hone : (s'.g.marks.filter (·.byCall)).length ≤ 1)
     (hpw : s'.g.PendingWF) (hpp : ∀ x, s'.g.PendReach x → ¬ s'.g.Marked x ∧ ¬ s'.g.Reserved x)
     (hlw : s'.g.LedgerWF) (hwq : ∀ x w b l, .refGet x w b l ∈ s'.g.pend → ¬ Q x)
-    (hsc : s'.g.SharedClosed),
+    (hsc : s'.g.SharedClosed) (htl : s'.ThreadLocal hf),
     Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧
       ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
         RelyCount (hf a) o.1.rc o'.1.rc := rfl
@@ -486,7 +493,7 @@ example {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q h
   Discipline.mk h.inv h.markHeld_le h.committed h.present h.notDeleting h.retained h.owned h.staleSource
     h.deletions h.tokens h.reserved h.marked h.reservedLive h.disjoint h.reservedPrivate
     h.markedShared h.pendingEdge h.markedHidden h.callParked h.callMark h.callOne h.pendWF
-    h.pendPublic h.ledgerWF h.winNotQ h.sharedClosed
+    h.pendPublic h.ledgerWF h.winNotQ h.sharedClosed h.threadLocal
 
 example {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OtherStep A Ψ Q hf c p s s') : s'.mine = s.mine := OtherStep.mine_eq h

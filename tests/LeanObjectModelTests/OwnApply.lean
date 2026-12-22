@@ -1003,6 +1003,11 @@ theorem rdisc_of {mine hf : Nat} (h : mine + hf ≤ 3) (hf1 : 0 < hf) :
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
   sharedClosed := GState.sharedClosed_of_ofList rl
+  threadLocal x o _ ho hu := by
+    -- the one object is shared
+    have h1 := LeanObjectModelTests.GlobalInv.mem_of_lookup (l := rl) ho
+    simp only [rl, List.mem_singleton, Prod.mk.injEq] at h1
+    obtain ⟨-, rfl⟩ := h1; exact absurd hu (by decide)
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by

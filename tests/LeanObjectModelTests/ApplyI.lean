@@ -342,6 +342,7 @@ theorem fdisc_of {mine hf : Nat} (h : mine + hf ≤ 3) (hf1 : 0 < hf) :
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
   sharedClosed := GState.sharedClosed_of_ofList fl
+  threadLocal := RunState.threadLocal_of_allShared fl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by

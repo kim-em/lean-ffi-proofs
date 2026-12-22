@@ -391,7 +391,12 @@ theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} 
     pendPublic := hd.pendPublic
     ledgerWF := hd.ledgerWF
     winNotQ := hd.winNotQ
-    sharedClosed := hd.sharedClosed }
+    sharedClosed := hd.sharedClosed
+    threadLocal := fun x o hca ho hu => by
+      rw [← CallAccessible.resume (σ := σ) (a := a) (σ.callee a), RunState.resume_callee ha] at hca
+      rw [← Accessible.resume (σ := σ) (a := a) (σ.callee a),
+        ← DelAccess.resume (σ := σ) (a := a) (σ.callee a), RunState.resume_callee ha]
+      exact hd.threadLocal x o hca ho hu }
 
 /-- **A callee's run nested in its caller's.** From a state `σ` of the
 caller's discipline, a call passing the references `a` (at most the
