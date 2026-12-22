@@ -293,4 +293,115 @@ theorem CallPost.requests_ok {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPoli
     refine ⟨hrun.grants_ok, fun n hn => ?_⟩
     rw [hwhy] at hn; cases hn; exact hp
 
+/-! ## Sequential calls with marks (SEQMARK)
+
+The results above for a sequential call observed as events
+(`SCallPost`): its own `lean_mark_mt`s among its operations. -/
+
+/-- `CallPost.entryOK_result` for a sequential call's observation as
+events. -/
+theorem SCallPost.entryOK_result {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
+    {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs}
+    (hentry : EntryOK A F G args V rd) (h : SCallPost E G P args V rd io (.ok (r, V', rd'))) :
+    EntryOK A F G [r] V' rd' := by
+  obtain ⟨⟨-, -, s, hrun, rfl, rfl, hheld, hraw, hresv⟩, hseq, -⟩ := h
+  obtain ⟨hI, -, -⟩ := hrun.seqSummary hentry hseq
+  have e : s = ⟨s.view, s.bytes, s.held, s.raw, s.resv⟩ := rfl
+  rw [e, hheld, hraw, hresv] at hI
+  exact CallInv.of_held (fun q => by
+    simp only [argRefs, resultRefs, List.count_singleton]
+    by_cases hq : IsScalar q
+    · have : ¬ (q = r ∧ ¬ IsScalar r) := fun ⟨e, h⟩ => h (e ▸ hq)
+      simp [hq, this]
+    · by_cases hqr : q = r
+      · subst hqr; simp [hq]
+      · simp [hq, hqr, Ne.symm hqr]) hI
+
+/-- `CallPost.keeps_dropStorage_of` for a sequential call's observation
+as events. -/
+theorem SCallPost.keeps_dropStorage_of {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy}
+    {F : CallFrame} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat}
+    {io : ICallObs} {R : Nat → Prop} (hR : ∀ q, R q → 0 < F.ext q) (hentry : EntryOK A F G args V rd)
+    (h : SCallPost E G P args V rd io (.ok (r, V', rd'))) (hS : DropStorage V R) : DropStorage V' R := by
+  obtain ⟨⟨-, -, s, hrun, rfl, rfl, -, -⟩, hseq, -⟩ := h
+  obtain ⟨-, hf, -⟩ := hrun.seqSummary hentry hseq
+  intro c hc o' ho' ht
+  have hback : Reachable V.heap R c := by
+    refine hc.lift (P := fun c => Reachable V.heap R c) (fun q hq => .root hq) fun a o b ha hb ih => ?_
+    have hpa : Protected F V.heap a := ih.mono_roots hR
+    obtain ⟨o₀, h0, -, -⟩ := SameShape.some (H := s.view.heap) (H' := V.heap) (hf.shape a hpa).symm ha
+    exact .edge ih h0 hb
+  have hc0 : Protected F V.heap c := hback.mono_roots hR
+  obtain ⟨o, ho, hto⟩ := hf.tracked c o' hc0 ho' ht
+  have hsh := hf.shape c hc0
+  have he := hsh.extent ho ho'
+  have hb : o'.2 = o.2 := by
+    unfold SameShape at hsh; rw [ho, ho'] at hsh
+    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hsh
+    exact hsh.2.2.symm
+  obtain ⟨hab, hpk⟩ := hS c hback o ho hto
+  exact ⟨hab.transfer hb he fun n hn => hf.blocks c n hc0 hn, hpk⟩
+
+/-- `CallPost.entryOK_result_of` for a sequential call's observation as
+events. -/
+theorem SCallPost.entryOK_result_of {E : RuntimeEnv A} {G G' : Nat → Prop} {P : CallPolicy}
+    {F : CallFrame} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs}
+    (hentry : EntryOK A F G args V rd) (hsub : ∀ g, G' g → G g)
+    (h : SCallPost E G' P args V rd io (.ok (r, V', rd'))) : EntryOK A F G [r] V' rd' := by
+  have hE' : EntryOK A F G' args V rd := hentry.restrictGlobals hsub
+  refine CallInv.widenGlobals (SCallPost.entryOK_result hE' h) hentry.globals ?_
+  exact SCallPost.keeps_dropStorage_of hentry.globals hE' h fun c hc =>
+    hentry.storage c (hc.mono_roots fun _ hq => .inr hq)
+
+/-- The blocks the operations among the events `evs` from `s` are
+granted, in order (`CallState.grants` for events). -/
+def CallEvent.grants : CallState → List CallEvent → List (Nat × Nat)
+  | _, [] => []
+  | s, .own t :: evs => s.grant t ++ CallEvent.grants t evs
+  | s, e :: evs => CallEvent.grants (e.next s) evs
+
+/-- The events' grants are the observation's. -/
+theorem CallEvent.grants_own (s : CallState) (tr : List CallState) :
+    CallEvent.grants s (tr.map .own) = s.grants tr := by
+  induction tr generalizing s with
+  | nil => rfl
+  | cons t tr ih => simp only [List.map_cons, CallEvent.grants, CallState.grants, ih]
+
+/-- Every block granted along a run among other threads' changes is a
+packable, positive request mimalloc may grant, of fresh storage
+(`LegalRun.grants_ok`). -/
+theorem IRun.grants_ok {E : RuntimeEnv A} {G : Nat → Prop} {s t : CallState}
+    {evs : List CallEvent} (h : IRun E G s evs t) :
+    ∀ b ∈ CallEvent.grants s evs,
+      Packable b.1 ∧ 0 < b.2 ∧ b.1 + b.2 ≤ A.top ∧ b.2 ≤ mallocMax ∧ E.Fresh b.1 b.2 := by
+  induction h with
+  | nil => intro b hb; simp [CallEvent.grants] at hb
+  | own hs _ ih =>
+    intro b hb
+    simp only [CallEvent.grants, List.mem_append] at hb
+    rcases hb with hb | hb
+    · exact hs.grant_alloc b hb
+    · exact ih b hb
+  | env _ ih => exact ih
+  | mark _ _ _ _ _ _ ih => exact ih
+  | refSwap _ _ ih => exact ih
+
+/-- `CallPost.requests_ok` for a call's observation as events: each
+granted block's request is positive and within the user address space,
+and so is an ordinary resource failure's (`outOfMemory`) refused
+request. A size rejection's (`sizeRejected`) request is not bounded
+here. -/
+theorem ICallPost.requests_ok {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (h : ICallPost E G P args V rd io out) :
+    (∀ b ∈ CallEvent.grants (CallState.entry args V rd) io.events,
+      Packable b.1 ∧ 0 < b.2 ∧ b.1 + b.2 ≤ A.top ∧ b.2 ≤ mallocMax ∧ E.Fresh b.1 b.2) ∧
+    ∀ n, io.ending = some (.ordinary (.outOfMemory n)) → 0 < n ∧ n ≤ oomMax A := by
+  match out, h with
+  | .ok _, ⟨_, hnone, _, hrun, _⟩ =>
+    exact ⟨hrun.grants_ok, fun n hn => by rw [hnone] at hn; cases hn⟩
+  | .abort, ⟨_, hrun, e, he, hp⟩ =>
+    refine ⟨hrun.grants_ok, fun n hn => ?_⟩
+    rw [he] at hn; cases hn; exact hp
+
 end LeanObjectModel

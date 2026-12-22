@@ -550,6 +550,75 @@ theorem CallPost.readsLaid {G₀ : Nat → Prop} {P : CallPolicy} {args : List N
   · obtain ⟨h1, -, -⟩ := ht.reserved b hb
     exact ⟨h1, List.not_mem_nil, List.not_mem_nil⟩
 
+/-! ### Sequential calls with marks (SEQMARK) -/
+
+/-- **A mark keeps the layout and storage of what the call reads**: it
+writes only counts, each a 32-bit one (`AllocView.LaidOff.markMt`), keeps
+every object's body and block, and starts tracking no count. -/
+theorem CallState.ReadsLaid.markMt {s : CallState} {w : Nat} {V : AllocView} {rd : ByteReader}
+    (hl : s.ReadsLaid A R resv) (hm : MarkMtResult w s.view s.bytes (.ret V rd)) :
+    (s.withView V rd).ReadsLaid A R resv := by
+  have hMt : MarkMt w s.view s.bytes (.ok (V, rd)) := MarkMt.of_ok hm
+  obtain ⟨M, -, hV, -⟩ := hm
+  have hsh : ∀ c, SameShape s.view.heap V.heap c := fun c => by
+    rw [hV]; exact LeanHeap.markRc_sameShape c
+  have hpend : V.pending = s.view.pending := by rw [hV]
+  have hreads : ∀ c, (s.withView V rd).Reads R c → s.Reads R c := fun c hc =>
+    Reachable.of_shape (fun c _ => (hsh c).symm) hc
+  obtain ⟨X, hX, hXr⟩ := hl.laid
+  refine ⟨⟨X, hX.markMt hMt, fun c o hc ho => ?_⟩, ?_, hl.raw_packable, fun b hb => ?_⟩
+  · obtain ⟨hd₀, h₀, -⟩ := SameShape.some (H := V.heap) (H' := s.view.heap) (hsh c).symm ho
+    exact hXr c _ (hreads c hc) h₀
+  · refine hl.storage.transfer (Q := fun _ => False)
+      (fun c hc => .inl (Reachable.of_shape (fun c _ => (hsh c).symm) hc))
+      (fun _ _ h => h.elim) (fun c o' ho' ht _ _ => ?_) fun c n _ _ hn => by rw [hV]; exact hn
+    have ho'' : s.view.heap.markRc M markMtRc c = some o' := by rw [hV] at ho'; exact ho'
+    exact markRc_tracked ho'' ht
+  · obtain ⟨h1, h2, h3⟩ := hl.reserved b hb
+    exact ⟨by simp only [CallState.withView]; rw [hpend]; exact h1, h2, h3⟩
+
+/-- **A sequential run of events keeps the layout and storage of what the
+call reads** (`LegalRun.readsLaid`), each event meeting its condition
+(`EventLedgerOK`), which gives the invariant at each state
+(`IRun.callGlobal`) and what each operation reads. -/
+theorem IRun.readsLaid {G₀ : Nat → Prop} {s t : CallState} {evs : List CallEvent}
+    (hr : IRun E G₀ s evs t) (hG₀ : ∀ g, G₀ g → R g) :
+    ∀ {Rs K : List InFlight}, CallEvent.Seq s evs → EventLedgerOK G₀ L D s evs →
+      CallGlobal ext (L ++ Rs) D s K → UntrackedResets s.view.heap Rs →
+      s.ReadsLaid A R resv → t.ReadsLaid A R resv := by
+  induction hr with
+  | nil s => exact fun _ _ _ _ h => h
+  | own hs _ ih =>
+    intro Rs K hseq hok h hRs hl
+    obtain ⟨hok₁, hok₂⟩ := hok
+    obtain ⟨K₁, -, h₁, hb⟩ := hs.callGlobal hG₀ (hok₁.resets hRs) h
+    exact ih hseq hok₂ h₁ (hRs.mono hb.2) (hs.readsLaid hl h hb)
+  | env _ _ => exact fun h _ _ _ _ => h.elim
+  | mark _ _ _ _ _ _ ih =>
+    intro Rs K hseq hok h hRs hl
+    obtain ⟨hm, hseq'⟩ := hseq
+    obtain ⟨hq, hok₂⟩ := hok
+    obtain ⟨M, R₁, -, -, h₁, hU₁⟩ := h.markMt hm hq
+    rw [List.append_assoc] at h₁
+    exact ih hseq' hok₂ h₁ ((hRs.mono (StepBack.markMt (G := G₀) hm).2).append hU₁) (hl.markMt hm)
+  | refSwap _ _ _ => exact fun h _ _ _ _ => h.elim
+
+/-- At a sequential call's return, its marks among its operations
+(`CallPost.readsLaid`), the state on the result. -/
+theorem SCallPost.readsLaid {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs} (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPost E G₀ P args V rd io (.ok (r, V', rd'))) :
+    (⟨V', rd', resultRefs r, [], []⟩ : CallState).ReadsLaid A R resv := by
+  obtain ⟨⟨-, -, t, hrun, rfl, rfl, hheld, hraw, hresv⟩, hseq, -⟩ := h
+  have ht := hrun.readsLaid hG₀ hseq hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl
+  refine ht.mono rfl rfl (fun c hc => ?_) (fun _ h => by cases h) fun b hb => ?_
+  · unfold CallState.Reads at hc ⊢; rw [hheld]; exact hc
+  · obtain ⟨h1, -, -⟩ := ht.reserved b hb
+    exact ⟨h1, List.not_mem_nil, List.not_mem_nil⟩
+
 end Run
 
 end LeanObjectModel

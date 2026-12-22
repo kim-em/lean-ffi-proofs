@@ -1750,6 +1750,14 @@ theorem CallPost.globalsInv {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolic
     (h : CallPost E G P args V rd obs (.ok (r, V', rd'))) (hΓ : Γ.inv V.heap) : Γ.inv V'.heap :=
   GlobalEnv.inv_of_protected hG (h.summary hentry).2.2.2.2.2.1 hΓ
 
+/-- `CallPost.globalsInv` for a callee observed as events, its own marks
+among them (`SCallPost.summary`). -/
+theorem SCallPost.globalsInv {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
+    {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs}
+    (hentry : EntryOK A F G args V rd) (hG : ∀ g, Γ.roots g → 0 < F.ext g)
+    (h : SCallPost E G P args V rd io (.ok (r, V', rd'))) (hΓ : Γ.inv V.heap) : Γ.inv V'.heap :=
+  GlobalEnv.inv_of_protected hG (h.summary hentry).2.2.2.2.2.1 hΓ
+
 /-- So the release keeps the invariant of a caller's globals. -/
 theorem ReleaseClosure.globalsInv {F : CallFrame} {f : Nat} {args : List Nat}
     {V V₁ : AllocView} {rd rd₁ : ByteReader} {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat}

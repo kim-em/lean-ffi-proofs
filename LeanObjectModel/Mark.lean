@@ -2040,4 +2040,39 @@ theorem MarkResults.failed_heap {P : Int → Bool} {f : Int → Int}
 
 end Contracts
 
+/-- A count has no logical value exactly when it is persistent or at
+most `LEAN_RC_STICKY_DROP` (sticky-drop, frozen or stuck). -/
+theorem logical_none_iff {rc : Int} :
+    (rcKind rc).logical = none ↔ rc = 0 ∨ rc ≤ Layout.rcStickyDrop := by
+  unfold rcKind
+  by_cases h1 : 0 < rc
+  · have : Layout.rcStickyDrop < 0 := by decide
+    simp only [h1, ite_true, RcKind.logical, reduceCtorEq, false_iff]; omega
+  by_cases h2 : rc = 0
+  · simp [h2, RcKind.logical]
+  by_cases h3 : Layout.rcStickyDrop < rc
+  · simp only [h1, h2, h3, ite_true, ite_false, RcKind.logical, reduceCtorEq, false_iff]
+    simp only [false_or, Int.not_le]; exact h3
+  simp only [h1, h2, h3, ite_false]
+  constructor
+  · intro _; omega
+  · intro _; split <;> (try split) <;> rfl
+
+/-- A count at `LEAN_RC_STICKY_DROP` or below has no logical count. -/
+theorem untracked_of_le {rc : Int} (h : rc ≤ Layout.rcStickyDrop) : (rcKind rc).logical = none :=
+  logical_none_iff.mpr (.inr h)
+
+/-- `lean_mark_mt`'s rewrite keeps an untracked count untracked: a stuck count
+becomes `LEAN_RC_STICKY`, a persistent one is not marked (and stays 0). -/
+theorem markMtRc_untracked {rc : Int} (h : (rcKind rc).logical = none) :
+    (rcKind (markMtRc rc)).logical = none := by
+  unfold markMtRc
+  split
+  · exact untracked_of_le (by decide)
+  · rcases logical_none_iff.mp h with h | h
+    · subst h; exact logical_none_iff.mpr (.inl rfl)
+    · next hn =>
+      have : Layout.rcStickyDrop < 0 := by decide
+      exact absurd (.inl (by omega)) hn
+
 end LeanObjectModel
