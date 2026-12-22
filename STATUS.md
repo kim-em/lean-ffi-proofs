@@ -1979,7 +1979,50 @@ and its exit are on main.
     thread no step of theirs. Other threads' steps inside the phases
     (`DecEach`, `FixArgs`, the release, `OverCall`, `OverReturn`, each
     an atomic batch here) are A3d-3b's, as a further phase relation
-    beside `ApplyPhaseB`, of which A3d-3a's theorem is the batch case. The composed run's form is `GRun` from the entry
+    beside `ApplyPhaseB`, of which A3d-3a's theorem is the batch case.
+    A3d-3b-1 (`ApplyS.lean`, trusted definitions) is that relation:
+    each phase the runtime's atomic operations (`ApplyPrim`, their
+    contracts `ApplyPrimI`) in the runtime's order (`ApplyPhaseProg`,
+    decided once at the phase's start, the runtime's decision at every
+    re-read, `ApplyPhaseProg.decision_stable`), other threads' steps
+    between any two (`ApplyPhaseS`, its log `ApplyPhaseLog`), and the
+    run-level side walking each phase operation by operation
+    (`ApplyPhaseEnv`, `ApplyPhaseDom`, each operation's post-state
+    `ApplyPrimPost` and domain `ApplyPrimDom` at the state it actually
+    starts from, the inner steps an `ApplyStepPolicy` admits), in
+    `ApplyEnvStepsS` and `ApplyDomS`, each at a write permission `Pw`
+    (`ApplyPhaseEnvP`, `ApplyPhaseDomP`, `ApplyEnvStepsSP`,
+    `ApplyDomSP`), the proofs at `Pw = ⊥`. The batch case embeds (`ApplyAuxI.toS`,
+    `ApplyDomI.toS`, `ApplyEnvSteps.toS`), and `ApplyAuxI.nestRunS_batch`,
+    `ApplyAuxI.nestRun`'s statement exactly, is proved through the
+    stepped phases. `ApplyAuxI.nestRunS₁` (`ApplySNest.lean`) is the
+    nested run under an inner policy admitting no step inside `fix_args`
+    or `OverCall`: the scalar arm's drops and a saturated call's release
+    take inner steps (`OverReturn` has at most one operation and no
+    inner step). `fix_args` is one operation per C statement
+    (`fixArgsProg`: the grant, zeroing `m_cs_sz`, each header field's
+    store, each slot's store with, `f` shared, its capture's `lean_inc`,
+    the release of `f`, each new argument's store, the adoption). Tested
+    (`tests/LeanObjectModelTests/ApplyS.lean`): another thread's release
+    between the scalar arm's drops, so the call's drop frees the object,
+    which no batch round with the same boundary steps does
+    (`t_not_batch`), with its domain, realization and nested run
+    (`tApplyS_run`); another thread's release of a shared closure inside
+    its saturated release, so the call's drop frees it (`kApplyS_run`);
+    another thread's `relCheck` leaving a release record
+    open across the call's drop (`cApplyS_run`; the record kept at the
+    state the realized `relCheck` leaves, `cAfter`, `cRecord`); the domains'
+    guard that the call holds `f` and the arguments at the dispatch
+    (`gDom`, `gGuard_needed`); an exclusive decision kept across any
+    realized steps (`xDecision`); another thread's allocation while
+    `fix_args`'s block is pending, between its header's stores and its
+    release, each store writing its bytes (`allocS`), the allocation a
+    step of theirs from the call's state with its block pending
+    (`aOther`; a transcript test, its realization along the walk
+    A3d-3b-2's). The gapped `fix_args` and
+    `OverCall` run lemmas and the full `nestRunS` are A3d-3b-2's; the
+    P-indexed (`Pw ≠ ⊥`) proofs of the interleaved application are
+    APPLYI-P's. The composed run's form is `GRun` from the entry
     (existential `c`, `p`, the end's references given by the additive
     equation), so later results (item B's frame premises) can take it
     as any other run. `OverCall.nestRun` (and `composeRun`) now expose
