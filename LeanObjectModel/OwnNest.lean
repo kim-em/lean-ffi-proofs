@@ -147,9 +147,10 @@ theorem LRetained.mono {hf hf' : Nat → Nat} {g : GState} (hle : ∀ q, hf q �
 
 /-- Another thread's step relative to a bigger frame and more protected
 objects is one relative to a smaller frame and fewer, when the smaller
-one's level and policy are among the bigger one's: only a marking and a
-slot operation read the frame and the protected objects, and they may
-not act on what is protected or what the frame retains; a ref's
+one's level and policy are among the bigger one's: only a marking, a
+slot operation and an update read the frame and the protected objects,
+the first two not acting on what is protected or what the frame
+retains; a ref's
 exchange keeps what each level of the policy retains (`RefSwapOK`), and
 an update what each level its frame guard checks retains
 (`EnvStepP.update`'s `UpdateKeeps`: a level of the smaller policy
@@ -180,8 +181,9 @@ theorem EnvStepP.frame_mono {P : Nat → Prop} {Ψ' : RetPolicy} {Q Q' : Nat →
     -- constraints
     exact .walk (h.mono hQ)
   | update h hk =>
-    -- an update keeps what each level of the policy retains (`RetPolicy.Keeps`), as a ref's
-    -- exchange does, and asks less of fewer protected objects
+    -- an update keeps what each level its guard checks retains (`UpdateKeeps`): a level of the
+    -- smaller policy (`hs`) holding no more of `y` than the smaller frame holds no more than the
+    -- bigger one (`hle`); and it asks less of fewer protected objects
     exact .update (h.mono hQ) (hk.mono (hle _) hs)
   | cleanup h => exact .cleanup h
 

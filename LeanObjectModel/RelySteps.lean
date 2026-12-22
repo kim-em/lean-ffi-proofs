@@ -4602,7 +4602,9 @@ whose frame holds no more references to `y` than `hf` does
 (`R y ≤ hf y`), each protected object of `P` with a negative count
 (multi-threaded, or single-threaded at a stuck count) `R` retains
 through stable slots (`StableReach`) in `g` is retained so in `g'`. An
-update emptying a slot on one path to a protected object another path
+update emptying its last stable slot to a target (so outside
+`UpdateKeepQ`, which asks nothing of a target the object keeps another
+stable slot to) on one path to a protected object another path
 retains is admitted (the frame-independent rule `UpdateKeepQ`, which
 rejects it, implies this one when no get window is open on `y` and its
 protected set covers every level's, `UpdateStep.updateKeeps_of_keepQ`,
@@ -5288,13 +5290,17 @@ encoding (`objAt`), not every byte of the extent (as for an assumed
 step, `EnvStepP.assumed`; `EnvStepP.slot`'s and `EnvStepP.write`'s byte
 premises are their own). It updates
 no object of `Q`. What retention asks of it, that each level's stable
-retention of its multi-threaded protected objects be kept
+retention of its protected objects with a negative count
+(multi-threaded, or single-threaded at a stuck count) be kept
 (`UpdateKeeps`), is the actor's rule, as who may update `y` is
 (`EnvStepP.update`'s `keeps`, at the observing call's level, and
-`OwnStepM.update`'s, at its marking's check): an update emptying a slot
-on one path to a protected object another path retains is admitted. The
-frame-independent rule over stable slots that implies it is
-`UpdateKeepQ` (`UpdateStep.keeps_of_keepQ`, `RetPolicy.Keeps.updateKeeps`). Who may update `y` is the actor's rule
+`OwnStepM.update`'s, at its marking's check): an update emptying its
+last stable slot to a target on one path to a protected object another
+path retains is admitted. The frame-independent rule over stable slots
+that implies it, when no get window is open on `y` and its protected
+set covers every level's, is `UpdateKeepQ`
+(`UpdateStep.updateKeeps_of_keepQ`, `UpdateStep.keeps_of_keepQ`,
+`RetPolicy.Keeps.updateKeeps`). Who may update `y` is the actor's rule
 (`OwnStepM.update`, `OtherStep`). `OtherStep`'s access rules are keyed to
 what a step changes of each object, its heap entry or a byte of its
 storage (`GState.Changed`), so a byte-only update (the object kept, a
@@ -8637,10 +8643,11 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   the retention policy `(Q, hf) :: Ψ` whose frame holds no more of the
   object than `hf` retains (`UpdateKeeps`; on a stack of nested calls
   every level, `UpdateKeeps.iff_keeps`, as a ref's exchange under
-  `RefSwapOK` does: an update emptying a stable slot on one path to a
-  protected object another path retains is admitted; the
-  frame-independent `UpdateKeepQ` implies it,
-  `UpdateStep.keeps_of_keepQ`; a thunk's claim of its closure empties
+  `RefSwapOK` does: an update emptying its last stable slot to a target
+  on one path to a protected object another path retains is admitted;
+  the frame-independent `UpdateKeepQ` implies it when no get window is
+  open on the object and its protected set covers every level's,
+  `UpdateStep.updateKeeps_of_keepQ`, `UpdateStep.keeps_of_keepQ`; a thunk's claim of its closure empties
   no stable slot). The
   call's own in-place updates are these steps too (`OwnStepM.update`),
   so the call's step is another call's;
@@ -14937,8 +14944,9 @@ call takes it:
   protected objects are among `Qm`, as in `OwnStepM.discipline_mut`, the
   head at `Qm` is the head at `Q ∨ Qm`, `UpdateKeeps.head_union`, so
   no protected object of the own steps is dropped; the
-  frame-independent `UpdateKeepQ` at `Qm` implies it,
-  `UpdateStep.keeps_of_keepQ`). An object of the caller's protected set that the caller
+  frame-independent `UpdateKeepQ` implies it when no get window is open
+  on `y` and its protected set covers every level's, not just `Qm`,
+  `UpdateStep.updateKeeps_of_keepQ`, `UpdateStep.keeps_of_keepQ`). An object of the caller's protected set that the caller
   lets the call update is outside the `Q` of the call's own steps and in
   that of the other threads' (`GRun.callMut`);
 - `thunk`: a shared thunk's write by the call (`SlotWrite`, the step

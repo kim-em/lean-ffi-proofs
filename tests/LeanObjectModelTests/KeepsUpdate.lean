@@ -18,8 +18,9 @@ update's actor keeps each recorded level's retention (`UpdateKeeps`):
 - **A surviving path is admitted**: an actor whose frame holds the box
   directly (`keeps_direct`), or holds `0x300` (`keeps_other_root`), keeps
   retaining the box after the drop; `UpdateKeepQ` fails for both
-  (`not_keepQ_drop`). With no frame below the actor's, the two rules
-  coincide with the policy's (`UpdateKeeps.iff_keeps`, `keeps_other_root`).
+  (`not_keepQ_drop`). With no frame below the actor's, `UpdateKeeps` is
+  `RetPolicy.Keeps` of the policy (`UpdateKeeps.iff_keeps`,
+  `keeps_other_root`), and `UpdateKeepQ` stays false there.
 - **A callee-only witness is rejected**: a callee whose frame holds the
   box directly, called from a caller whose frame holds the array alone
   (the callee's frame the caller's plus the box, `RunState.calleeHf`'s

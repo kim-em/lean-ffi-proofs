@@ -51,13 +51,15 @@ the same conditions).
     on `aarch64_va52` (the drop's packability clause);
   - a free of a string whose recorded block is larger than its extent
     (`FreeObject` frees any block at its base; the free's
-    `AllocBacked` clause, the sized free's size);
-  - a rewrite taking out the reference to a multi-threaded object the
-    caller protects and holds (the write's clause over every slot and
-    owning edge, which implies the frame-independent stable-slot
-    `UpdateKeepQ`; both fail here, `write_keepQ_fails`), which since KEEPS
-    the domain no longer asks: the write lifts, its retention derived from
-    its object's exclusivity (`write_lifts`).
+    `AllocBacked` clause, the sized free's size).
+- **A rule before KEEPS, now in the domain**: a rewrite taking out the
+  reference to a multi-threaded object the caller protects and holds
+  fails the write's clause before KEEPS (over every slot and owning
+  edge, which implies the frame-independent stable-slot `UpdateKeepQ`;
+  both fail here, `write_keepQ_fails`); the domain no longer asks it:
+  the rewrite meets `LiftStepOK` (`write_gate`) and lifts
+  (`write_lifts_run`, `write_lifts`), its retention derived from its
+  object's exclusivity.
 - **A lift in the domain**: the drop of a string the call alone holds,
   a run of own steps to the lifted next state (`CallStep.liftOwn`), and
   from its entry, every entry condition met, with no per-step premise

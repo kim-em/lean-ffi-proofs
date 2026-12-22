@@ -198,8 +198,12 @@ the layout; each clause an implication from its operation's transition:
   changing): `a` is not of `Q`, and every entry about it is a `stale`
   edge (`StaleOnly`, so it is exclusive). What the write keeps of each
   level's retention is not asked: an exclusive object has no other
-  reference and no owning edge into it, so no level's stable path runs
-  through it and `OwnStepM.update`'s `UpdateKeeps` follows
+  reference and no owning edge into it, so no level the update checks
+  (a frame holding no more of `a` than the call's, which holds none, the
+  call's reference being the only one) has a stable path through it,
+  and `OwnStepM.update`'s `UpdateKeeps` follows (on a stack every level
+  is checked, `UpdateKeeps.iff_keeps`; an unchecked level of an
+  arbitrary policy naming `a` as a root may lose a path through it)
   (`CallStep.liftWriteOp`, `StableReach.of_exclusive`). Before KEEPS this
   clause also asked that a reference the write loses the last slot to
   reach no multi-threaded object of `Q` by owning edges;
