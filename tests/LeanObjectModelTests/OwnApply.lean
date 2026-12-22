@@ -1959,12 +1959,33 @@ theorem xDom_not (E : RuntimeEnv A) : ¬ ApplyDom A [] xQ xQ xhf idSpecs E (fun 
   exact hch 0x40 xX rfl xs_at (by decide) (.inl rfl)
 
 /-- **The lent object across the application** (`ApplyAux.nestRunMut`):
+`xX` at the end is related to `xX` at the start by an `InPlaceRun` at
+the caller's frame's one reference, its count moved from 2 to 1. -/
+example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+    TRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) tr c p xs u ∧ u.g.V = xV₁ ∧
+      ∃ o', u.g.V.heap 0x40 = some o' ∧ InPlaceRun (xhf 0x40) xX o' ∧ o'.1.rc = 1 := by
+  obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, -, hip, -⟩ := ApplyAux.nestRunMut (A := A)
+    (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 xs (xApply E) (xDom E) xdisc xlaid
+    xtoks (GState.callIdle_nil rfl) fun q => by
+      rw [argRefs_cons_scalar (box_isScalar 0)]
+      show argRefs [0x40] q ≤ heldOf [(0x40, 1)] q
+      by_cases e : q = 0x40
+      · subst e; decide
+      · have e' : (0x40 : Nat) ≠ q := fun h => e h.symm
+        simp [argRefs, e']
+  obtain ⟨o, o', ho, ho', hrun⟩ := hip 0x40 rfl fun h => h
+  rw [xs_at] at ho; cases ho
+  refine ⟨tr, c, p, u, htr, hV, o', ho', hrun, ?_⟩
+  rw [hV, show xV₁.heap 0x40 = some (⟨1, 8, 0, 0⟩, .ctor [] []) by decide] at ho'
+  cases ho'; rfl
+
+/-- **The lent object across the application** (`ApplyAux.nestRunMutLent`, the general form):
 `xX` at the end is related to `xX` at the start by a `LentRun` at
 the caller's frame's one reference, its count moved from 2 to 1. -/
 example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
     TRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) tr c p xs u ∧ u.g.V = xV₁ ∧
       ∃ o', u.g.V.heap 0x40 = some o' ∧ LentRun (xhf 0x40) xX o' ∧ o'.1.rc = 1 := by
-  obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, -, hip, -⟩ := ApplyAux.nestRunMut (A := A)
+  obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, -, hip, -⟩ := ApplyAux.nestRunMutLent (A := A)
     (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 xs (xApply E) (xDom E) xdisc xlaid
     xtoks (GState.callIdle_nil rfl) fun q => by
       rw [argRefs_cons_scalar (box_isScalar 0)]
@@ -2261,11 +2282,11 @@ theorem yLoan : LoanLive xhf ys 0x40 yX := by
 
 /-- **The lent object across a closure's code** (`ApplyAux.nestRunMut`):
 `yX` at the end, after the code's drop, is related to `yX` at the start
-by a `LentRun` at the caller's frame's one reference, its count
+by an `InPlaceRun` at the caller's frame's one reference, its count
 moved from 3 to 2. -/
 example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
     TRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) tr c p ys u ∧ u.g.V = yV₂ ∧
-      ∃ o', u.g.V.heap 0x40 = some o' ∧ LentRun (xhf 0x40) yX o' ∧ o'.1.rc = 2 := by
+      ∃ o', u.g.V.heap 0x40 = some o' ∧ InPlaceRun (xhf 0x40) yX o' ∧ o'.1.rc = 2 := by
   obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, -, hip, -⟩ := ApplyAux.nestRunMut (A := A)
     (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 ys (yApply E) (yDom E) ydisc ylaid
     ytoks (GState.callIdle_nil rfl) yArgs
@@ -2275,17 +2296,54 @@ example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : Ru
   rw [hV, show yV₂.heap 0x40 = some (⟨2, 8, 0, 0⟩, .ctor [] []) by decide] at ho'
   cases ho'; rfl
 
+/-- **The lent object across a closure's code** (`ApplyAux.nestRunMutLent`, the general form):
+`yX` at the end, after the code's drop, is related to `yX` at the start
+by a `LentRun` at the caller's frame's one reference, its count
+moved from 3 to 2. -/
+example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+    TRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) tr c p ys u ∧ u.g.V = yV₂ ∧
+      ∃ o', u.g.V.heap 0x40 = some o' ∧ LentRun (xhf 0x40) yX o' ∧ o'.1.rc = 2 := by
+  obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, -, hip, -⟩ := ApplyAux.nestRunMutLent (A := A)
+    (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 ys (yApply E) (yDom E) ydisc ylaid
+    ytoks (GState.callIdle_nil rfl) yArgs
+  obtain ⟨o, o', ho, ho', hrun⟩ := hip 0x40 rfl fun h => h
+  rw [ys_at] at ho; cases ho
+  refine ⟨tr, c, p, u, htr, hV, o', ho', hrun, ?_⟩
+  rw [hV, show yV₂.heap 0x40 = some (⟨2, 8, 0, 0⟩, .ctor [] []) by decide] at ho'
+  cases ho'; rfl
+
+/-- **A passed and kept loan** (`ApplyAux.nestKept`): along one run, the
+code drops the reference to `yX` passed to it (the end at `yV₂`, `yX` at
+count 2), while `yX` stays the call's loan at every state and at the
+end, by its other reference, the end idle. -/
+example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+    TRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) tr c p ys u ∧ u.g.V = yV₂ ∧
+      u.g.CallIdle ∧ (∀ st ∈ tr, ∃ ob, LoanLive xhf st.post 0x40 ob) ∧
+      ∃ o', LoanLive xhf u 0x40 o' ∧ InPlaceRun 0 yX o' ∧ o'.1.rc = 2 := by
+  obtain ⟨tr, c, p, u, htr, hV, -, -, -, hui, hall, o', hl', hrun⟩ := ApplyAux.nestKept (A := A)
+    (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 ys (yApply E) (yDom E) ydisc ylaid
+    ytoks (GState.callIdle_nil rfl) yArgs yLoan (by decide) rfl (by decide)
+  refine ⟨tr, c, p, u, htr, hV, hui, hall, o', hl', hrun, ?_⟩
+  have ho' := hl'.1
+  rw [hV, show yV₂.heap 0x40 = some (⟨2, 8, 0, 0⟩, .ctor [] []) by decide] at ho'
+  cases ho'; rfl
+
 /-! ### `yX` under the call's own marking
 
-`ApplyAux.nestKept` covers an object of the own steps' `Q₀`; before SC-2
-it covered every object of `Q`. `yX` is in `xQ \ xQ₀`, which the call's
-own marking may reserve and mark (its walks check `xQ₀` alone): run
-alone, the call's `lean_mark_mt` of `yX` is a mark segment from `ys`
-(`MarkSegment.solo`). Across it (a) the caller sees `yX` by a `LentRun`
-at its frame's reference (`GRun.callMut`), and (b) the old
-`nestKept`'s end clause, a loan related to `yX` at the start by an
-`InPlaceRun`, fails: `yX` ends at `markMtRc 3 = -3`, which no
-`InPlaceRun` from an unshared count reaches (`InPlaceRun.unshared`). -/
+`ApplyAux.nestKept` covers every object of `Q`, `yX` in `xQ \ xQ₀`
+among them (the passed and kept loan above), because the run it states
+is an idle call's (`ApplyAux.nestRunIdle`): only other threads'
+markings reserve along it, none of `Q`. Its merged proof route,
+`Discipline.reserved` at each state with no idleness, fails after
+SC-2: the call's own marking may reserve and mark an object of `Q \ Q₀`
+(its walks check `xQ₀` alone). Run alone, the call's `lean_mark_mt` of
+`yX` is a mark segment from `ys` (`MarkSegment.solo`). Across it (a)
+the caller sees `yX` by a `LentRun` at its frame's reference
+(`GRun.callMut`), and (b) no loan of `yX` related to `yX` at the start
+by an `InPlaceRun` remains: `yX` ends at `markMtRc 3 = -3`, which no
+`InPlaceRun` from an unshared count reaches (`InPlaceRun.unshared`). So
+a statement over every run of `OwnStepM A Ψ Q₀ Q hf`, such as
+`ApplyAux.nestKeptLent`, covers `Q₀` alone. -/
 
 theorem yMarkSet : MarkSet isUnshared ys.g.V.heap 0x40 [0x40] := by
   have h := markSet_of_check (P := isUnshared) (H := ys.g.V.heap) (r := 0x40) (fuel := 1) (by decide)
@@ -2334,10 +2392,11 @@ example : ∃ (c p : Nat → Nat) (u : RunState) (o' : Obj),
   rw [hu] at ho'; cases ho'
   exact ⟨c, p, u, _, hrun, hu, hlr, rfl⟩
 
-/-- **(b) The old `nestKept`'s end clause fails for `yX`** at the end of
-the call's own marking: no object there is related to `yX` by an
-`InPlaceRun` at any count of references, so not by `nestKept`'s
-`InPlaceRun 0`. -/
+/-- **(b) The merged proof route fails for `yX`**: at the end of a run
+of `OwnStepM A [] xQ₀ xQ xhf` taking the call's own marking, no object is
+related to `yX` by an `InPlaceRun` at any count of references, so not by
+`nestKept`'s `InPlaceRun 0`; `ApplyAux.nestKept` holds of the idle-call
+witness, not of every such run. -/
 example : ∃ (c p : Nat → Nat) (u : RunState),
     GRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) c p ys u ∧
       ¬ ∃ o', LoanLive xhf u 0x40 o' ∧ InPlaceRun 0 yX o' := by
@@ -2346,5 +2405,69 @@ example : ∃ (c p : Nat → Nat) (u : RunState),
   have ho' := hl.1
   rw [hu] at ho'; cases ho'
   exact absurd (InPlaceRun.unshared hip (by decide)) (by decide)
+
+/-! ### The merged statements, kept (SC-2, ruling (a))
+
+`ApplyAux.nestRunMut`, `ApplyAux.nestKept` and `ApplyAux.nestKept_or_published`
+are main's statements before SC-2, copied verbatim (now proved over the
+idle-call witness, `ApplyAux.nestRunIdle`). -/
+
+set_option linter.unusedVariables false in
+example : type_of% @ApplyAux.nestRunMut =
+    ∀ {A : AddrProfile} {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
+    {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
+    (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q),
+    ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+      TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+      u.g.CallIdle ∧ (∀ x o, LoanLive hf σ x o → LoanTrace hf x o tr) ∧
+      (∀ x, Q x → ¬ Q₀ x → ∃ o o', σ.g.V.heap x = some o ∧ u.g.V.heap x = some o' ∧
+        InPlaceRun (hf x) o o') ∧
+      ∀ st ∈ tr, st.own = true → ∀ q, σ.mine q - argRefs (f :: args) q ≤ st.post.mine q := rfl
+
+set_option linter.unusedVariables false in
+example : type_of% @ApplyAux.nestKept =
+    ∀ {A : AddrProfile} {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
+    {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
+    (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
+    {x : Nat} {o : Obj} (hx : LoanLive hf σ x o) (hu : isUnshared o.1.rc = true) (hQx : Q x)
+    (hk : argRefs (f :: args) x < σ.mine x),
+    ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+      TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+      u.g.CallIdle ∧ (∀ st ∈ tr, ∃ ob, LoanLive hf st.post x ob) ∧
+      ∃ o', LoanLive hf u x o' ∧ InPlaceRun 0 o o' := rfl
+
+set_option linter.unusedVariables false in
+example : type_of% @ApplyAux.nestKept_or_published =
+    ∀ {A : AddrProfile} {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
+    {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
+    (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
+    {x : Nat} {o : Obj} (hx : LoanLive hf σ x o) (hQx : Q x)
+    (hk : argRefs (f :: args) x < σ.mine x),
+    ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+      TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+      u.g.CallIdle ∧
+      (((∀ st ∈ tr, ∃ ob, LoanLive hf st.post x ob) ∧
+          ∃ o', LoanLive hf u x o' ∧ InPlaceRun 0 o o') ∨
+        ∃ (pre tail : List RunStep) (st : RunStep) (cp pp : Nat → Nat) (w : RunState) (om : Obj),
+          tr = pre ++ st :: tail ∧ TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) pre cp pp σ w ∧
+          OwnStepM A Ψ Q₀ Q hf st.c st.p w st.post ∧ st.own = true ∧
+          (∀ st' ∈ pre, ∃ ob, LoanLive hf st'.post x ob) ∧ LoanLive hf w x om ∧
+          InPlaceRun 0 o om ∧ OwnStepPublishes Q₀ hf st.c w st.post x ∧
+          isUnshared om.1.rc = false) := rfl
 
 end LeanObjectModelTests.OwnApply

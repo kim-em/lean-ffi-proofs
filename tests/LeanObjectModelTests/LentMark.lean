@@ -15,8 +15,9 @@ lent for in-place updates (`xQ = {0x40}`, `xQ₀ = ∅`):
 - the call's own `lean_mark_mt` of `xX`, run alone, is a mark segment
   (`MarkSegment.solo`), whose end has `xX` at `markMtRc 2 = -2`;
 - across it the caller sees a `LentRun` (`GRun.callMut`) and no
-  `InPlaceRun` (`InPlaceRun.unshared`): the pre-SC-2 conclusion was false
-  of this run;
+  `InPlaceRun` (`InPlaceRun.unshared`): `GRun.callMut`'s pre-SC-2
+  `InPlaceRun` fails for this run (`GRun.callMutIdle` keeps it for an
+  idle call's run, the witness `ApplyAux.nestRunMut` states);
 - with `xX` in the own steps' set (`Q₀ = xQ`), the walk has no segment
   (`MarkSplit.start`'s `¬ Q₀`);
 - the state after the start, `xX` reserved by the call's record, is a

@@ -1190,6 +1190,147 @@ updates** (`GRun.callMut`'s runs: the application's own steps protect
 `Q₀`, the other threads' steps and the discipline `Q`, each object of
 `Q` outside `Q₀` one the caller's frame holds, `hM`), returning normally
 (an `.ok` outcome: an abort, of the closure's code or of the runtime, is
+not covered). The run `ApplyAux.nestRunIdle` gives, a whole successful
+application as one run of the caller's (its code runs nested), each own
+step an idle call's (so the call's own marking takes no step along it),
+has a trace along which:
+- every loan of the caller's live at the application's start is
+  followed (`LoanTrace`, at the caller's frame, `TRun.loan`): with
+  `TRun.loanOutcome`, the loaned object is live at the application's
+  end, related by an `InPlaceRun`, or the loan ended at one of the run's
+  own steps after which the call holds no reference to it (dropped or
+  stored; for example `f` or an argument consumed by the application),
+  or a marking reserves it (an object of `Q` none does: every state of
+  the trace is idle, so only other threads' markings reserve, none of
+  `Q`, `Discipline.reserved`; `ApplyAux.nestKept`), or a shared thunk's
+  or ref's write publishes it (`OwnStepPublishes`, a shared object;
+  `ApplyAux.nestKept_or_published`);
+- every own step leaves the call holding all the references it held at
+  the start but `f`'s and the arguments' (`σ.mine - argRefs (f :: args)`):
+  the phases consume only those, a nested code only what it is passed
+  (`GRun.nestAbove`);
+- each object the caller lends for in-place updates (of `Q` outside
+  `Q₀`) is allocated at the start and at the end, related by an
+  `InPlaceRun` at the caller's frame's references to it
+  (`GRun.callMutIdle`: no `LentMark`, the call not marking); the
+  application may change its count, not its
+  body (no phase rewrites a body, and a code's write needs a count of
+  1, which the frame's reference beside the call's excludes), but the
+  conclusion states only the `InPlaceRun`, which admits updates
+  (`InPlaceStep`), so it is no body-preservation lemma.
+The trace is the model's witness run, the one `ApplyAux.nestRun` builds
+from the code runs `CodeRunsAt` supplies, which match each code call's
+outcome at its end, not the steps the closure's code executed: where
+along it a loan ends is the witness's, not necessarily the execution's.
+-/
+theorem ApplyAux.nestRunMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
+    {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
+    (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q) :
+    ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+      TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+      u.g.CallIdle ∧ (∀ x o, LoanLive hf σ x o → LoanTrace hf x o tr) ∧
+      (∀ x, Q x → ¬ Q₀ x → ∃ o o', σ.g.V.heap x = some o ∧ u.g.V.heap x = some o' ∧
+        InPlaceRun (hf x) o o') ∧
+      ∀ st ∈ tr, st.own = true → ∀ q, σ.mine q - argRefs (f :: args) q ≤ st.post.mine q := by
+  obtain ⟨c, p, u, hA, hV, hrd, hm, hh, hui, -⟩ := ApplyAux.nestRunIdle hQ₀ hM fuel σ h hdom hd hl ht hidle hw
+  obtain ⟨tr, htrA⟩ := GRun.iff_trace.mp hA
+  obtain ⟨htrI, hfl⟩ := htrA.above_posts
+  have htr := htrI.idle_posts.1
+  exact ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, fun _ _ hl => htr.loan hd hQ₀ hM hl,
+    hA.of_above.callMutIdle hd hQ₀ hM, hfl⟩
+
+/-- **A loan the caller keeps a reference to survives the whole
+application** (`ApplyAux.nestRunMut`, `TRun.loan_kept`): an unshared
+object of `Q` (a shared one may be published,
+`ApplyAux.nestKept_or_published`) the call holds privately at the start
+(`LoanLive`) with more
+references than `f` and the arguments take (`argRefs (f :: args) x <
+σ.mine x`) is live at every state of the witness's trace and at the
+end, related to the start by an `InPlaceRun`, the end idle and its
+frame's tokens the start's (so the end is another application's
+entry): no own step gives up its
+last reference (`nestRunMut`'s floor), and no marking reserves an object
+of `Q` (`Discipline.reserved`, at each state of the trace,
+`TRun.discipline_posts`, each own step's state idle,
+`ApplyAux.nestRunIdle`, so only other threads' markings reserve). The
+witness has no marking walk of the call's (its phases' runs have none,
+and its code runs are lifted from the sequential observations'
+operations, `ILiftsAt.codeRunIdle`), which the statement does not say
+of its trace; for an object outside `Q` the loan's outcome is
+`nestRunMut`'s `LoanTrace`. The general form, over a run whose own
+marking may mark a lent object, is `ApplyAux.nestKeptLent` (at `Q₀`). -/
+theorem ApplyAux.nestKept {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
+    {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
+    (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
+    {x : Nat} {o : Obj} (hx : LoanLive hf σ x o) (hu : isUnshared o.1.rc = true) (hQx : Q x)
+    (hk : argRefs (f :: args) x < σ.mine x) :
+    ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+      TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+      u.g.CallIdle ∧ (∀ st ∈ tr, ∃ ob, LoanLive hf st.post x ob) ∧
+      ∃ o', LoanLive hf u x o' ∧ InPlaceRun 0 o o' := by
+  obtain ⟨c, p, u, hA, hV, hrd, hm, hh, hui, -⟩ := ApplyAux.nestRunIdle hQ₀ hM fuel σ h hdom hd hl ht hidle hw
+  obtain ⟨tr, htrA⟩ := GRun.iff_trace.mp hA
+  obtain ⟨htrI, hfl⟩ := htrA.above_posts
+  obtain ⟨htr, hip⟩ := htrI.idle_posts
+  have hdp := htr.discipline_posts (Ψ := Ψ) hd hQ₀ hM
+  obtain ⟨hall, hend⟩ := htr.loan_kept hd hQ₀ hM hx hu fun st hst ho =>
+    ⟨by have := hfl st hst ho x; omega,
+      fun hr => ((hdp st hst).reserved x hr).2.1 ((hip st hst ho).not_callReserved x) hQx⟩
+  exact ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, hall, hend⟩
+
+/-- **A loan the caller keeps a reference to survives the whole
+application, or the application publishes it**, for an object of `Q`
+shared or not (`ApplyAux.nestKept`'s premises but `hu`,
+`TRun.loan_kept_or_published`): live at every state of the witness's
+trace and at the end; or live up to one of the run's own steps, which
+publishes it (`OwnStepPublishes`: a shared thunk's or ref's write whose
+consumed reference reaches it). -/
+theorem ApplyAux.nestKept_or_published {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
+    {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
+    (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
+    {x : Nat} {o : Obj} (hx : LoanLive hf σ x o) (hQx : Q x)
+    (hk : argRefs (f :: args) x < σ.mine x) :
+    ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+      TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+      u.g.CallIdle ∧
+      (((∀ st ∈ tr, ∃ ob, LoanLive hf st.post x ob) ∧
+          ∃ o', LoanLive hf u x o' ∧ InPlaceRun 0 o o') ∨
+        ∃ (pre tail : List RunStep) (st : RunStep) (cp pp : Nat → Nat) (w : RunState) (om : Obj),
+          tr = pre ++ st :: tail ∧ TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) pre cp pp σ w ∧
+          OwnStepM A Ψ Q₀ Q hf st.c st.p w st.post ∧ st.own = true ∧
+          (∀ st' ∈ pre, ∃ ob, LoanLive hf st'.post x ob) ∧ LoanLive hf w x om ∧
+          InPlaceRun 0 o om ∧ OwnStepPublishes Q₀ hf st.c w st.post x ∧
+          isUnshared om.1.rc = false) := by
+  obtain ⟨c, p, u, hA, hV, hrd, hm, hh, hui, -⟩ := ApplyAux.nestRunIdle hQ₀ hM fuel σ h hdom hd hl ht hidle hw
+  obtain ⟨tr, htrA⟩ := GRun.iff_trace.mp hA
+  obtain ⟨htrI, hfl⟩ := htrA.above_posts
+  obtain ⟨htr, hip⟩ := htrI.idle_posts
+  have hdp := htr.discipline_posts (Ψ := Ψ) hd hQ₀ hM
+  exact ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, htr.loan_kept_or_published hd hQ₀ hM hx
+    fun st hst ho =>
+      ⟨by have := hfl st hst ho x; omega,
+        fun hr => ((hdp st hst).reserved x hr).2.1 ((hip st hst ho).not_callReserved x) hQx⟩⟩
+
+/-- **`lean_apply_n(f, args)` lending the caller's objects for in-place
+updates** (`GRun.callMut`'s runs: the application's own steps protect
+`Q₀`, the other threads' steps and the discipline `Q`, each object of
+`Q` outside `Q₀` one the caller's frame holds, `hM`), returning normally
+(an `.ok` outcome: an abort, of the closure's code or of the runtime, is
 not covered). The run `ApplyAux.nestRun` gives, a whole successful
 application as one run of the caller's (its code runs nested), has a
 trace along which:
@@ -1201,9 +1342,9 @@ trace along which:
   stored; for example `f` or an argument consumed by the application),
   or a marking reserves it (an object of `Q₀` none does: the call's own
   walks check `Q₀`, every other marking `Q`, `TRun.reserved_notQ₀`;
-  `ApplyAux.nestKept`), or a shared thunk's
+  `ApplyAux.nestKeptLent`), or a shared thunk's
   or ref's write publishes it (`OwnStepPublishes`, a shared object;
-  `ApplyAux.nestKept_or_published`);
+  `ApplyAux.nestKeptLent_or_published`);
 - every own step leaves the call holding all the references it held at
   the start but `f`'s and the arguments' (`σ.mine - argRefs (f :: args)`):
   the phases consume only those, a nested code only what it is passed
@@ -1221,8 +1362,10 @@ The trace is the model's witness run, the one `ApplyAux.nestRun` builds
 from the code runs `CodeRunsAt` supplies, which match each code call's
 outcome at its end, not the steps the closure's code executed: where
 along it a loan ends is the witness's, not necessarily the execution's.
--/
-theorem ApplyAux.nestRunMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
+The general form of `ApplyAux.nestRunMut`, over the run `ApplyAux.nestRun`
+states (whose call's own marking may mark a lent object, `LentMark`);
+`nestRunMut` states the `InPlaceRun` of the idle-call witness. -/
+theorem ApplyAux.nestRunMutLent {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
     {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
@@ -1243,16 +1386,16 @@ theorem ApplyAux.nestRunMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Code
     (hA.of_above.callMut hd hQ₀ hM).2.2.2.2.2, hfl⟩
 
 /-- **A loan the caller keeps a reference to survives the whole
-application** (`ApplyAux.nestRunMut`, `TRun.loan_kept`): an unshared
+application** (`ApplyAux.nestRunMutLent`, `TRun.loan_kept`): an unshared
 object of `Q₀` (a shared one may be published,
-`ApplyAux.nestKept_or_published`) the call holds privately at the start
+`ApplyAux.nestKeptLent_or_published`) the call holds privately at the start
 (`LoanLive`) with more
 references than `f` and the arguments take (`argRefs (f :: args) x <
 σ.mine x`) is live at every state of the witness's trace and at the
 end, related to the start by an `InPlaceRun`, the end idle and its
 frame's tokens the start's (so the end is another application's
 entry): no own step gives up its
-last reference (`nestRunMut`'s floor), and no marking reserves an object
+last reference (`nestRunMutLent`'s floor), and no marking reserves an object
 of `Q₀` (`TRun.reserved_notQ₀`, at each state of the trace). An object
 outside `Q₀` is not covered: the statement is about a run of `OwnStepM A
 Ψ Q₀ Q hf`, whose own marking walks check `Q₀` alone and so may reserve
@@ -1260,8 +1403,9 @@ such an object (an object of `Q \ Q₀` among them, `LentMark`). The witness
 built here has no marking walk (its phases' runs have none, and its
 code runs are lifted from `CallStep`, which has no marking operation),
 but its trace's steps are not stated so; for such an object the loan's
-outcome is `nestRunMut`'s `LoanTrace`. -/
-theorem ApplyAux.nestKept {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
+outcome is `nestRunMutLent`'s `LoanTrace`.
+The general form of `ApplyAux.nestKept`, for an object of `Q₀`. -/
+theorem ApplyAux.nestKeptLent {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
     {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
@@ -1276,7 +1420,7 @@ theorem ApplyAux.nestKept {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
       u.g.CallIdle ∧ (∀ st ∈ tr, ∃ ob, LoanLive hf st.post x ob) ∧
       ∃ o', LoanLive hf u x o' ∧ InPlaceRun 0 o o' := by
   obtain ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, -, -, hfl⟩ :=
-    ApplyAux.nestRunMut (Ψ := Ψ) hQ₀ hM fuel σ h hdom hd hl ht hidle hw
+    ApplyAux.nestRunMutLent (Ψ := Ψ) hQ₀ hM fuel σ h hdom hd hl ht hidle hw
   have hdp := htr.reserved_notQ₀ (Ψ := Ψ) hd hQ₀ hM fun _ ⟨r, hr, hb, _⟩ => by
     rw [hidle r hr] at hb; cases hb
   obtain ⟨hall, hend⟩ := htr.loan_kept hd hQ₀ hM hx hu fun st hst ho =>
@@ -1285,12 +1429,14 @@ theorem ApplyAux.nestKept {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
 
 /-- **A loan the caller keeps a reference to survives the whole
 application, or the application publishes it**, for an object of `Q₀`
-shared or not (`ApplyAux.nestKept`'s premises but `hu`,
+shared or not (`ApplyAux.nestKeptLent`'s premises but `hu`,
 `TRun.loan_kept_or_published`): live at every state of the witness's
 trace and at the end; or live up to one of the run's own steps, which
 publishes it (`OwnStepPublishes`: a shared thunk's or ref's write whose
-consumed reference reaches it). -/
-theorem ApplyAux.nestKept_or_published {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
+consumed reference reaches it).
+The general form of `ApplyAux.nestKept_or_published`, for an object of
+`Q₀` (`TRun.reserved_notQ₀`). -/
+theorem ApplyAux.nestKeptLent_or_published {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
     {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
@@ -1312,7 +1458,7 @@ theorem ApplyAux.nestKept_or_published {Q₀ Q : Nat → Prop} {hf : Nat → Nat
           InPlaceRun 0 o om ∧ OwnStepPublishes Q₀ hf st.c w st.post x ∧
           isUnshared om.1.rc = false) := by
   obtain ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, -, -, hfl⟩ :=
-    ApplyAux.nestRunMut (Ψ := Ψ) hQ₀ hM fuel σ h hdom hd hl ht hidle hw
+    ApplyAux.nestRunMutLent (Ψ := Ψ) hQ₀ hM fuel σ h hdom hd hl ht hidle hw
   have hdp := htr.reserved_notQ₀ (Ψ := Ψ) hd hQ₀ hM fun _ ⟨r, hr, hb, _⟩ => by
     rw [hidle r hr] at hb; cases hb
   exact ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, htr.loan_kept_or_published hd hQ₀ hM hx
