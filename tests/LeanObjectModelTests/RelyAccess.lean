@@ -1873,16 +1873,14 @@ theorem bad_assumed : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀.g gBad :=
 
 /-- The same rewrite as an in-place update (`UpdateStep`), the element
 stored over itself: the array kept, `0x220` written. -/
-theorem bad_update : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀.g sBad.g :=
-  .update (y := 0x200) (o := X) (o' := (X.1, .array 2 ([1].set 0 1)))
+theorem bad_update : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀.g sBad.g := by
+  have hu : UpdateStep A Q (fun _ => 0) (fun _ => 0) s₀.g sBad.g 0x200 X (X.1, .array 2 ([1].set 0 1)) :=
     { obj := rfl
       act := .store (u := 1) (v := 1) (.array (i := 0) rfl)
       guard := rfl
       notQ := id
       notD := List.not_mem_nil
       noStale := fun _ => rfl
-      keepQ := UpdateAct.keepQ_of_refs (.store (u := 1) (v := 1) (.array (i := 0) rfl))
-        fun _ hu => absurd hu (Nat.lt_irrefl 0)
       consumed_le := fun _ => Nat.zero_le _
       recv := by decide
       view := rfl
@@ -1897,6 +1895,7 @@ theorem bad_update : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀.g sBad.g :
       writes := bad_writes
       objAt := fun _ => objAtBad
       padded := fun _ _ _ h => by cases h }
+  exact .update hu (hu.updateKeeps_of_keepQ rfl (UpdateAct.keepQ_of_refs hu.act fun _ hu => absurd hu (Nat.lt_irrefl 0)))
 
 /-- As another thread's steps from `s₀`, the assumed rewrite and the
 update are ruled out (`bad_not_other`). -/

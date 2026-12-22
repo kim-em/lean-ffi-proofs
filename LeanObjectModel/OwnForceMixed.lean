@@ -65,7 +65,11 @@ theorem EnvStepP.mono {P : Nat → Prop} {Q Q' : Nat → Prop} {hf c p : Nat →
   | slot h1 h2 h3 h4 =>
     apply EnvStepP.slot h1 h2 h3 (fun hq => h4 (hQ _ hq)) <;> assumption
   | walk h => exact .walk (h.mono hQ)
-  | update h => exact .update (h.mono hQ)
+  | update h hk =>
+    refine .update (h.mono hQ) (hk.mono (Nat.le_refl _) fun P R hm => ?_)
+    rcases List.mem_cons.mp hm with e | hm
+    · cases e; exact ⟨Q', List.mem_cons_self .., hQ⟩
+    · exact ⟨P, .tail _ hm, fun _ h => h⟩
   | cleanup => apply EnvStepP.cleanup <;> assumption
   | pending h hq => exact .pending h fun x w b l hc hx => hq x w b l hc (hQ x hx)
 
@@ -85,7 +89,7 @@ theorem EnvStepP.monoP {P P' Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GS
   | alloc => apply EnvStepP.alloc <;> assumption
   | slot h1 h2 h3 h4 => apply EnvStepP.slot h1 h2 h3 h4 <;> assumption
   | walk h => exact .walk h
-  | update h => exact .update h
+  | update h hk => exact .update h hk
   | cleanup => apply EnvStepP.cleanup <;> assumption
   | pending h hq => exact .pending h fun x w b l hc hx => hP x (hq x w b l hc hx)
 

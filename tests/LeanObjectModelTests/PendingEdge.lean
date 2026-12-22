@@ -532,7 +532,6 @@ theorem upd₁ : UpdateStep A Q (fun _ => 0) (fun _ => 0) s₀.g s₁.g 0x300 (E
   notQ := by decide
   notD := List.not_mem_nil
   noStale z := by simp [s₀, g₀, L₀]
-  keepQ := UpdateAct.keepQ_of_refs (.layout (objs := []) (sc := leBytes 8 7) (tag := 0) rfl (by decide) (by decide)) fun _ hu => absurd hu (Nat.lt_irrefl 0)
   consumed_le _ := Nat.zero_le _
   recv := by decide
   view := rfl
@@ -564,7 +563,7 @@ theorem changed₁ {x : Nat} (hx : s₀.g.Changed s₁.g x) : x = 0x300 :=
 /-- The third thread's update is another thread's step: it changes only
 its own box, which it alone holds. -/
 theorem step₁ {Ψ : RetPolicy} : OtherStep A Ψ Q hf (fun _ => 0) (fun _ => 0) s₀ s₁ := by
-  refine ⟨.update upd₁, RunState.notCall_of_nil rfl rfl fun q => ?_,
+  refine ⟨.update upd₁ (upd₁.updateKeeps_of_keepQ rfl (UpdateAct.keepQ_of_refs upd₁.act fun _ hu => absurd hu (Nat.lt_irrefl 0))), RunState.notCall_of_nil rfl rfl fun q => ?_,
     fun q => ?_, rfl, fun x hx => ?_,
     fun x o' y hx hy => ?_, fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
@@ -621,7 +620,6 @@ theorem upd₂ : UpdateStep A Q₀ (fun _ => 0) (fun _ => 0) s₁.g s₂.g 0x200
   notQ := by decide
   notD := List.not_mem_nil
   noStale z := by simp [s₁, g₀, L₀]
-  keepQ := UpdateAct.keepQ_of_refs act₂ fun _ hu => absurd hu (Nat.lt_irrefl 0)
   consumed_le _ := Nat.zero_le _
   recv := by decide
   view := rfl
@@ -644,6 +642,7 @@ theorem own₂ {Ψ : RetPolicy} : OwnStepM A Ψ Q₀ Q hf (fun _ => 0) (fun _ =>
   .update upd₂ (.inr ⟨16, [1], .inl rfl, by decide⟩)
     ⟨fun h => accessible_not st₁ h rfl, not_delAccess st₁⟩ (fun _ => Nat.zero_le _) rfl rfl rfl
     (GState.callIdle_nil rfl)
+    (upd₂.updateKeeps_of_keepQ rfl (UpdateAct.keepQ_of_refs upd₂.act fun _ hu => absurd hu (Nat.lt_irrefl 0)))
 
 theorem run {Ψ : RetPolicy} : GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) (fun q => (fun _ => 0) q + (fun _ => 0) q)
     (fun q => (fun _ => 0) q + (fun _ => 0) q) s₀ s₂ :=

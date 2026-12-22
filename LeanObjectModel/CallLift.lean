@@ -48,10 +48,10 @@ and reserved blocks, in front of `κ`'s, and the caller's tokens `κ`'s.
   free's object not of `Q`, with only `stale` entries about it
   (`StaleOnly`: a count of 1 and the call's reference do not make it
   exclusive while another thread's increment of it is pending), a
-  free's object allocator-backed, and a write's lost references on no
-  owning path to a multi-threaded object of `Q` (over every slot and
-  owning edge, stronger than `UpdateStep.keepQ`'s stable-slot rule,
-  which it implies, `UpdateAct.keepQ_of_refs`).
+  free's object allocator-backed (a write's retention, `OwnStepM.update`'s
+  `UpdateKeeps`, follows from its object's exclusivity,
+  `CallStep.liftWriteOp`; before KEEPS the domain asked a write's lost
+  references be on no owning path to a multi-threaded object of `Q`).
 - **The domain from the entry** (`LiftEntry`, `LiftStepOK.of_entry`):
   each clause follows, at every state of the run, from conditions on
   the call's entry alone, which the run keeps: the ledger premise
@@ -195,11 +195,14 @@ the layout; each clause an implication from its operation's transition:
   and, but the root, packable (the worklist's links), and it touches no
   single-threaded object of `Q`;
 - an in-place write of `a` (the object or a byte of its extent
-  changing): `a` is not of `Q`, every entry about it is a `stale` edge
-  (`StaleOnly`, so it is exclusive), and a reference it loses the last
-  slot to reaches no multi-threaded object of `Q` by owning edges
-  (implying `UpdateStep.keepQ`, which asks it of stable slots only,
-  `UpdateAct.keepQ_of_refs`; relaxing this clause is queued as KEEPS);
+  changing): `a` is not of `Q`, and every entry about it is a `stale`
+  edge (`StaleOnly`, so it is exclusive). What the write keeps of each
+  level's retention is not asked: an exclusive object has no other
+  reference and no owning edge into it, so no level's stable path runs
+  through it and `OwnStepM.update`'s `UpdateKeeps` follows
+  (`CallStep.liftWriteOp`, `StableReach.of_exclusive`). Before KEEPS this
+  clause also asked that a reference the write loses the last slot to
+  reach no multi-threaded object of `Q` by owning edges;
 - a free (`lean_free_object`) of `a` at count 1: `a` is not of `Q`,
   `StaleOnly`, and allocator-backed (`AllocBacked`).
 The storage operations ask nothing. -/
@@ -218,9 +221,7 @@ def LiftStepOK (Q : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop) (σ : Ru
     t.view = { s.view with heap := s.view.heap.set a o' } →
     t.held = (fun q => s.held q + o.2.refs.count q - o'.2.refs.count q) →
     (o' ≠ o ∨ t.bytes ≠ s.bytes) →
-    ¬ Q a ∧ StaleOnly σ.g.L a ∧
-    (∀ u, 0 < o.2.refs.count u → o'.2.refs.count u = 0 → ∀ b ob, Q b → s.view.heap b = some ob →
-      ob.1.rc < 0 → ¬ OwnedReach σ.g.logHeap σ.g.L (fun _ => True) (· = u) b)) ∧
+    ¬ Q a ∧ StaleOnly σ.g.L a) ∧
   (∀ a o, 0 < s.held a → s.view.heap a = some o → o.1.rc = 1 →
     FreeObject a s.view s.bytes (.ok (t.view, t.bytes)) →
     t.held = (fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q) →
@@ -685,9 +686,6 @@ theorem CallStep.liftWriteOp {a : Nat} {o o' : Obj} {rd' : ByteReader} (hidle : 
     (hle : ∀ q, o'.2.refs.count q ≤ s.held q + o.2.refs.count q)
     (hw : WritesOnly s.bytes rd' a o.extent) (hobj : ObjAt A rd' a o') (hz : ZeroPadded rd' a o')
     (hd : Discipline Q hf (κ.liftIn K s R Rv)) (hQa : ¬ Q a) (hso : StaleOnly (κ.liftIn K s R Rv).g.L a)
-    (hkeep : ∀ u, 0 < o.2.refs.count u → o'.2.refs.count u = 0 → ∀ b ob, Q b →
-      s.view.heap b = some ob → ob.1.rc < 0 →
-      ¬ OwnedReach (κ.liftIn K s R Rv).g.logHeap (κ.liftIn K s R Rv).g.L (fun _ => True) (· = u) b)
     (hutf : ∀ cap len data cap' len' data', o.2 = .string cap len data →
       o'.2 = .string cap' len' data' → Utf8Length data len → Utf8Length data' len') :
     OwnStepM A Ψ Q Qm hf (fun q => o'.2.refs.count q - o.2.refs.count q)
@@ -702,15 +700,37 @@ theorem CallStep.liftWriteOp {a : Nat} {o o' : Obj} {rd' : ByteReader} (hidle : 
     (hd.inv.1.held_live (a := a) (by have := hd.held_ge a; omega)).1
   refine .update ⟨ho, .rewrite hip (by rw [h1', h1]) he hobj.2.1 hutf, hip.guard h1, hQa, haD,
       fun z => List.count_eq_zero.mpr fun hm => hd.noSrc_of_mine ha _ hm rfl,
-      UpdateAct.keepQ_of_refs (.rewrite hip (by rw [h1', h1]) he hobj.2.1 hutf)
-        fun u hp hu b ob hq hb hneg => hkeep u (by omega) hu b ob hq hb hneg,
       fun q => by have := hle q; simp only [RunState.liftIn]; omega,
       by have := hd.held_ge a; simp only [RunState.liftIn] at this ⊢; omega, rfl,
       funext fun q => by have := hle q; simp only [RunState.liftIn]; omega, rfl, rfl, rfl, rfl, rfl,
       rfl, rfl, hw, fun _ => hobj, fun _ => hz⟩
     (.inl (by simp only [hca]; omega)) ⟨hex.not_accessible, hex.not_delAccess hd.inv.1⟩
     (fun q => by have := hle q; simp only [RunState.liftIn]; omega)
-    (funext fun q => by have := hle q; simp only [RunState.liftIn]; omega) rfl rfl hidle
+    (funext fun q => by have := hle q; simp only [RunState.liftIn]; omega) rfl rfl hidle ?_
+  -- the object is exclusive: the frame holds no reference to it (the call's is its one), so
+  -- no level the update checks does, and no edge leads into it, not even a window's saved
+  -- word (a window saves a shared word), so no level's stable path runs through it
+  intro P R' _ hR' b ob _ _ _ hr
+  have hf0 : hf a = 0 := by
+    have := hd.held_ge a; have := hex.2.2.1; simp only [RunState.liftIn] at *; omega
+  refine StableReach.of_exclusive (R := R') (y := a) (g := (κ.liftIn K s R Rv).g) (by omega) (fun z oz hz => ?_)
+    (fun z hz => ?_) ?_ hr
+  · obtain ⟨o₀, ho₀, -, hc⟩ := GState.logHeap_count_le hz
+    have hs1 := ObjBody.stable_count_le oz.2 a
+    have h2 := hc a
+    have h3 := hex.2.2.2.2.2 z o₀ ho₀
+    have h4 : (if (κ.liftIn K s R Rv).g.getWin z = some a ∧ ¬ IsScalar a then 1 else 0) = 0 := by
+      split
+      · rename_i hw
+        obtain ⟨o₁, ho₁, hsh⟩ := hd.pendWF.winWord_shared hw.1 hw.2
+        have : (κ.liftIn K s R Rv).g.V.heap a = some o := ho
+        rw [this] at ho₁; cases ho₁
+        rw [h1] at hsh; exact absurd hsh (by decide)
+      · rfl
+    rw [h4] at h2; omega
+  · unfold GState.logHeap GState.getWin
+    simp [RunState.liftIn, LeanHeap.set, hz]
+  · rfl
 
 end Refs2
 
@@ -771,11 +791,11 @@ theorem CallStep.liftOwnInIdle {K : List InFlight} {s t : CallState} {R Rv : Lis
     dsimp only; rw [List.append_nil, tokNext_erase hrn hRn hr, tokNext_same]; exact GRun.oneIdle hst hidle hidle
   | @write a o o' rd' hh ho h1 h1' he hip _ _ hna hle hw hobj hz hutf =>
     by_cases hc : o' ≠ o ∨ rd' ≠ s.bytes
-    · obtain ⟨hQa, hso, hkeep⟩ := hdW a o o' hh ho h1 rfl rfl hc
+    · obtain ⟨hQa, hso⟩ := hdW a o o' hh ho h1 rfl rfl hc
       refine ⟨[], .inr (.inr (.inr (.inr (.inl ⟨rfl, a, o, o', ho, h1, rfl, fun _ => rfl⟩)))),
         fun q => o'.2.refs.count q - o.2.refs.count q, fun q => o.2.refs.count q - o'.2.refs.count q, ?_⟩
       dsimp only; rw [List.append_nil, tokNext_same, tokNext_same]
-      exact GRun.oneIdle (CallStep.liftWriteOp hidle hh ho h1 h1' he hip hna hle hw hobj hz hd hQa hso hkeep hutf) hidle hidle
+      exact GRun.oneIdle (CallStep.liftWriteOp hidle hh ho h1 h1' he hip hna hle hw hobj hz hd hQa hso hutf) hidle hidle
     · simp only [ne_eq, not_or, Classical.not_not] at hc
       obtain ⟨rfl, rfl⟩ := hc
       have hset : s.view.heap.set a o' = s.view.heap := funext fun c => by
@@ -1392,7 +1412,7 @@ theorem LiftStepOK.of_entry {K : List InFlight} {s t : CallState}
   refine ⟨fun a n hr _ _ => ⟨fun q hq => (hroots q hq).imp (fun h => by omega) id,
       fun hq o ho => by rw [hP a hr hq o ho]; exact Int.le_refl 0⟩,
     fun a ha _ _ => ⟨fun c hE o ho => ?_, fun x o hq ho hpos hT => ?_⟩,
-    fun a o o' ha ho h1 _ _ _ => ⟨fun hq => ?_, ?_, fun u hu _ b ob hq hb hneg hreach => ?_⟩,
+    fun a o o' ha ho h1 _ _ _ => ⟨fun hq => ?_, ?_⟩,
     fun a o ha ho h1 _ _ => ⟨fun hq => ?_, ?_, ?_⟩⟩
   · have hr : s.Reads G c := (held ha).of_reach hE.reachable
     obtain ⟨h1, h2⟩ := hW.storage c hr o ho (hE.tracked ho)
@@ -1400,9 +1420,6 @@ theorem LiftStepOK.of_entry {K : List InFlight} {s t : CallState}
   · have := hP x ((held ha).of_reach hT.reachable) hq o ho; omega
   · have := hP a (held ha) hq o ho; omega
   · exact hC.skips.staleOnly ho (by rw [h1]; decide) (hC.exclusiveOK (fun _ => Nat.le_refl _) hR ha ho h1).1
-  · rw [hlog] at hreach
-    have hru : s.Reads G u := .edge (held ha) ho (List.count_pos_iff.mp hu)
-    have := hP b (hru.of_reach hreach.reachable) hq ob hb; omega
   · have := hP a (held ha) hq o ho; omega
   · exact hC.skips.staleOnly ho (by rw [h1]; decide) (hC.exclusiveOK (fun _ => Nat.le_refl _) hR ha ho h1).1
   · exact (hW.storage a (held ha) o ho (by rw [h1]; decide)).1

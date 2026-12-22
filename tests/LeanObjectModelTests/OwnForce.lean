@@ -917,7 +917,7 @@ def rs : RunState :=
 (HKEEP): the claim takes the closure's reference `0x80` out of the
 thunk, and `rF` reaches the protected multi-threaded `rM` through its
 capture, so the rule over every slot (`UpdateAct.keepQ_of_refs`'s
-premise, the claim's rule before HKEEP) rejects it; `UpdateStep.keepQ`
+premise, the claim's rule before HKEEP) rejects it; `UpdateKeepQ`
 asks only of the targets of stable slots the update empties, and a
 thunk's closure slot is not one (`ObjBody.stable`), so the claim's
 obligation holds whatever is protected. -/

@@ -208,7 +208,6 @@ theorem upd₁ : UpdateStep A Q (fun _ => 0) (fun _ => 0) s₀.g s₁.g 0x300 (E
   notQ := id
   notD := List.not_mem_nil
   noStale _ := rfl
-  keepQ := UpdateAct.keepQ_of_refs (.layout (objs := []) (sc := leBytes 8 7) (tag := 0) rfl (by decide) (by decide)) fun _ hu => absurd hu (Nat.lt_irrefl 0)
   consumed_le _ := Nat.zero_le _
   recv := by decide
   view := rfl
@@ -240,7 +239,7 @@ theorem changed₁ {x : Nat} (hx : s₀.g.Changed s₁.g x) : x = 0x300 :=
 /-- The third thread's update is another thread's step: it changes only
 its own box, which it alone holds. -/
 theorem step₁ {Ψ : RetPolicy} : OtherStep A Ψ Q hf (fun _ => 0) (fun _ => 0) s₀ s₁ := by
-  refine ⟨.update upd₁, RunState.notCall_of_nil rfl rfl fun q => ?_,
+  refine ⟨.update upd₁ (upd₁.updateKeeps_of_keepQ rfl (UpdateAct.keepQ_of_refs upd₁.act fun _ hu => absurd hu (Nat.lt_irrefl 0))), RunState.notCall_of_nil rfl rfl fun q => ?_,
     RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_,
     fun x o' y hx hy => ?_, fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> exact h.elim), fun _ _ _ _ hne => absurd rfl hne,
@@ -306,7 +305,6 @@ theorem upd₂ : UpdateStep A Q (single 0x40) (fun _ => 0) s₁.g s₂.g 0x100 (
   notQ := id
   notD := List.not_mem_nil
   noStale _ := rfl
-  keepQ := UpdateAct.keepQ_of_refs actPush fun _ hu => absurd hu (Nat.lt_irrefl 0)
   consumed_le q := by
     show single 0x40 q ≤ heldOf hl₀ q
     by_cases e : q = 0x40
@@ -334,6 +332,7 @@ theorem own₂ {Ψ : RetPolicy} : OwnStep A Ψ Q hf (single 0x40) (fun _ => 0) s
       · subst e; decide
       · simp [single, e])
     mine₂ rfl rfl (GState.callIdle_nil rfl)
+    (upd₂.updateKeeps_of_keepQ rfl (UpdateAct.keepQ_of_refs upd₂.act fun _ hu => absurd hu (Nat.lt_irrefl 0)))
 
 def tr : List RunStep := [⟨false, fun _ => 0, fun _ => 0, s₁⟩, ⟨true, single 0x40, fun _ => 0, s₂⟩]
 

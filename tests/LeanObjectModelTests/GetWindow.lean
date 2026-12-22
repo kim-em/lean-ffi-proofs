@@ -128,7 +128,7 @@ the deletion list, the ledger, the consumed and receiver holdings), and
 the rule read in the heap alone, protecting the box `0x40`
 (multi-threaded): in the heap `g`'s slot is null, so the box is reached
 from `g` by no stable edge. Retention reads the window, and reaches it, so
-`UpdateStep.keepQ` rejects the update. The premises over the state after
+`UpdateKeepQ` rejects the update. The premises over the state after
 it (the view, the holdings, the bytes) fix that state, and do not read
 the rule. -/
 
@@ -167,7 +167,7 @@ theorem wO_phys_reach {x : Nat}
 /-- **The converse of `GState.keepQ_phys` fails**: the update `outer →
 outer'` of `0x300` at `wO` meets `UpdateStep`'s premises over the state
 before it and the rule read in the heap alone, protecting the box, and
-fails the rule `UpdateStep.keepQ` asks, read in the heap retention reads. -/
+fails the rule `UpdateKeepQ` states, read in the heap retention reads. -/
 theorem keepQ_phys_converse_fails :
     wO.V.heap 0x300 = some outer ∧ UpdateAct outer outer' cO pO ∧ outer.UpdateGuard ∧
     ¬ (· = 0x40) 0x300 ∧ 0x300 ∉ wO.D ∧ (∀ z, wO.L.count (.stale 0x300 z) = 0) ∧

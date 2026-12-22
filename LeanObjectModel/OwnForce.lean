@@ -129,9 +129,9 @@ theorem OwnStepM.thunkClaim {Q Qm : Nat → Prop} {hf : Nat → Nat} (σ : RunSt
   simp only at hact
   rw [thunk_refWord_zero, thunk_refWord hc] at hact
   have hpriv := hd.owned t _ hQt ht hpos
-  refine .update (y := t) (o := (hdr, .sealed .thunk size [0, c])) (o' := (hdr, .sealed .thunk size [0, 0]))
+  have hu : UpdateStep A (fun a => Q a ∧ a ≠ t) (fun _ => 0) (argRefs [c]) σ.g
+      (σ.thunkClaim t hdr size c rd₁).g t (hdr, .sealed .thunk size [0, c]) (hdr, .sealed .thunk size [0, 0]) :=
     { obj := ht, act := hact, guard := hpos, notQ := fun h => h.2 rfl, notD := hD, noStale := hst,
-      keepQ := fun _ hu => by simp [ObjBody.stable, ObjBody.refs] at hu,
       consumed_le := fun _ => Nat.zero_le _,
       recv := (by have := hd.held_ge t; show 0 < σ.g.held t; omega), view := rfl,
       held := (by funext q; simp [RunState.thunkClaim]), ledger := rfl, D := rfl, dels := rfl,
@@ -139,8 +139,13 @@ theorem OwnStepM.thunkClaim {Q Qm : Nat → Prop} {hf : Nat → Nat} (σ : RunSt
       writes := fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega),
       objAt := fun _ => hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX,
       padded := fun _ objs sc h => (by cases h) }
+  -- the claim empties no stable slot (`ObjBody.stable` nulls a thunk's closure slot), so it
+  -- keeps what every level retains
+  refine .update hu
     (.inr ⟨size, [0, c], .inr rfl, by omega⟩) hpriv (fun _ => Nat.zero_le _)
     (by funext q; simp [RunState.thunkClaim]) rfl rfl hidle
+    (hu.updateKeeps_of_keepQ (hd.pendWF.getWin_none ht hpos)
+      fun _ hu => by simp [ObjBody.stable, ObjBody.refs] at hu)
 
 /-- **The store of `m_value`** (`lean_thunk_get_core`'s second write) as
 an own step: an in-place update of the lent thunk, both slots null, its
@@ -161,9 +166,9 @@ theorem OwnStepM.thunkValue {Q Qm : Nat → Prop} {hf : Nat → Nat} (u : RunSta
   simp only at hact
   rw [thunk_refWord_zero, thunk_refWord hr0] at hact
   have hpriv := hd.owned t _ hQt ht hpos
-  refine .update (y := t) (o := (hdr, .sealed .thunk size [0, 0])) (o' := (hdr, .sealed .thunk size [r, 0]))
+  have hu : UpdateStep A (fun a => Q a ∧ a ≠ t) (argRefs [r]) (fun _ => 0) u.g
+      (u.thunkStore t hdr size r rd').g t (hdr, .sealed .thunk size [0, 0]) (hdr, .sealed .thunk size [r, 0]) :=
     { obj := ht, act := hact, guard := hpos, notQ := fun h => h.2 rfl, notD := hD, noStale := hst,
-      keepQ := fun _ hu => by simp [ObjBody.stable, ObjBody.refs] at hu,
       consumed_le := fun q => Nat.le_trans (hm q) (Nat.le_trans (Nat.le_add_right _ _) (hd.held_ge q)),
       recv := (by have := hd.held_ge t; have := hm t; omega),
       view := rfl, held := (by funext q; simp [RunState.thunkStore]), ledger := rfl, D := rfl,
@@ -171,8 +176,12 @@ theorem OwnStepM.thunkValue {Q Qm : Nat → Prop} {hf : Nat → Nat} (u : RunSta
       writes := fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega),
       objAt := fun _ => hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX,
       padded := fun _ objs sc h => (by cases h) }
+  -- the store fills an empty slot, emptying none, so it keeps what every level retains
+  refine .update hu
     (.inr ⟨size, [0, 0], .inr rfl, by omega⟩) hpriv hm
     (by funext q; simp [RunState.thunkStore]) rfl rfl hidle
+    (hu.updateKeeps_of_keepQ (hd.pendWF.getWin_none ht hpos)
+      fun _ hu => by simp [ObjBody.stable, ObjBody.refs] at hu)
 
 /-! ## An unshared protected object stays unshared -/
 
@@ -234,7 +243,9 @@ gives, at the states where the steps run:
 - at `σ`, for the unforced thunk with closure `c`: an unshared count
   (`Obj.UpdateGuard`: positive, or overflowed from a single-threaded
   count, at or below `LEAN_RC_STUCK_ST`); the exchange's rule for the
-  protected objects of the call's own steps (`UpdateStep.keepQ`) asks
+  protected objects of the call's own steps (`UpdateKeepQ`, which gives
+  `OwnStepM.update`'s `keeps`, `UpdateStep.keeps_of_keepQ`,
+  `RetPolicy.Keeps.updateKeeps`) asks
   nothing of the closure: its slot is not a stable one, which the
   discipline's retention never counts on, so the closure may capture a
   protected object, multi-threaded or not;

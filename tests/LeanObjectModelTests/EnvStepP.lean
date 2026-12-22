@@ -14,7 +14,11 @@ the protected objects `Q` (another thread may write a shared slot of an
 object of `Q ∩ P`, or open a get window on it); `EnvStep`, `OtherStep`
 and `Discipline` are their instances at `P = ⊥`. This file keeps the
 definitions as they were before `P` (`EnvStepOld`, `DisciplineOld`,
-`OtherStepOld`, copied verbatim but for their names) and shows each the
+`OtherStepOld`, copied verbatim but for their names, and but for the
+update's retention rule: the fixture checks that `P = ⊥` specializes
+correctly, not that it matches the rule before KEEPS, so both sides
+carry the current `UpdateKeeps`, which KEEPS added to `EnvStepP.update`
+after `P`) and shows each the
 same as its instance at `⊥`: each changed premise is the old one by
 definition (`Q x → (fun _ => False) x` is `¬ Q x`), and each relation is
 equivalent to the old one (`envStep_iff`, `otherStep_iff`), so no
@@ -91,7 +95,8 @@ inductive EnvStepOld (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf :
       s'.pend = s.pend → EnvStepOld A Ψ Q hf c p s s'
   | walk {s s' : GState} : MarkSplit A Q s s' → EnvStepOld A Ψ Q hf (fun _ => 0) (fun _ => 0) s s'
   | update {c p : Nat → Nat} {s s' : GState} {y : Nat} {o o' : Obj} :
-      UpdateStep A Q c p s s' y o o' → EnvStepOld A Ψ Q hf c p s s'
+      UpdateStep A Q c p s s' y o o' → UpdateKeeps y hf ((Q, hf) :: Ψ) s s' →
+      EnvStepOld A Ψ Q hf c p s s'
   | cleanup {c : Nat → Nat} {s s' : GState} : MarkCleanup A c s s' → EnvStepOld A Ψ Q hf c (fun _ => 0) s s'
   | pending {c p : Nat → Nat} {s s' : GState} : PendStep A c p s s' →
       (∀ x w b l, s'.pend.count (.refGet x w b l) ≠ s.pend.count (.refGet x w b l) → ¬ Q x) →
@@ -354,7 +359,7 @@ theorem envStep_iff {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {
     | alloc => apply EnvStepP.alloc <;> assumption
     | slot h1 h2 h3 h4 => apply EnvStepP.slot h1 h2 h3 h4 <;> assumption
     | walk h => exact .walk h
-    | update h => exact .update h
+    | update h hk => exact .update h hk
     | cleanup => apply EnvStepP.cleanup <;> assumption
     | pending h hq => exact .pending h hq
   · intro h
@@ -368,7 +373,7 @@ theorem envStep_iff {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {
     | alloc => apply EnvStepOld.alloc <;> assumption
     | slot h1 h2 h3 h4 => apply EnvStepOld.slot h1 h2 h3 h4 <;> assumption
     | walk h => exact .walk h
-    | update h => exact .update h
+    | update h hk => exact .update h hk
     | cleanup => apply EnvStepOld.cleanup <;> assumption
     | pending h hq => exact .pending h hq
 
@@ -403,7 +408,9 @@ theorem otherStep_iff {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
 `OtherStep.frame`, `OtherStep.discipline` and `Discipline.step` are now
 derived from their `P` forms (`OtherStepP.frame`, `OtherStepP.discipline`,
 `DisciplineP.step`, the last with its factored `hM`); their types are the
-merged statements, copied verbatim from before `P`. -/
+merged statements, copied verbatim from before `P`, `OtherStep.frame`'s
+with the update's `keeps` added to its update case since KEEPS (a
+strengthening: the update's policy retention, `EnvStepP.update`'s). -/
 
 set_option linter.unusedVariables false in
 example : type_of% @OtherStep.frame =
@@ -414,7 +421,7 @@ example : type_of% @OtherStep.frame =
       (∀ a o, Q a → s.g.V.heap a = some o → 0 ≤ o.1.rc → s'.g.V.heap a = s.g.V.heap a) ∧
       ((∀ a o o', LRetained hf s.g a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
         o'.2 = o.2 ∨ SlotWrite o.2 o'.2 ∧ ∃ size w, o.2 = .sealed .thunk size w) ∨
-        (∃ y o o', UpdateStep A Q c p s.g s'.g y o o') ∨
+        (∃ y o o', UpdateStep A Q c p s.g s'.g y o o' ∧ UpdateKeeps y hf ((Q, hf) :: Ψ) s.g s'.g) ∨
         (∃ x o b, s.g.V.heap x = some o ∧ SlotWrite o.2 b ∧
           s'.g.V.heap = s.g.V.heap.set x (o.1, b) ∧ s'.g.L = s.g.L ∧ s'.g.pend = s.g.pend ∧
           (∀ z, s.g.L.count (.stale x z) = 0) ∧ RefSwapOK Ψ Q hf c s.g x o b) ∨

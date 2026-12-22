@@ -54,8 +54,10 @@ the same conditions).
     `AllocBacked` clause, the sized free's size);
   - a rewrite taking out the reference to a multi-threaded object the
     caller protects and holds (the write's clause over every slot and
-    owning edge, which implies `OwnStepM.update`'s frame-independent
-    stable-slot `keepQ`; both fail here).
+    owning edge, which implies the frame-independent stable-slot
+    `UpdateKeepQ`; both fail here, `write_keepQ_fails`), which since KEEPS
+    the domain no longer asks: the write lifts, its retention derived from
+    its object's exclusivity (`write_lifts`).
 - **A lift in the domain**: the drop of a string the call alone holds,
   a run of own steps to the lifted next state (`CallStep.liftOwn`), and
   from its entry, every entry condition met, with no per-step premise
@@ -608,18 +610,21 @@ example (E : RuntimeEnv A) (G : Nat → Prop) :
   revert this; show (0x40, (strObj 1).extent) ∉ [(0x40, 64)]
   rw [strObj_extent]; decide
 
-/-! ### A write's `keepQ`: the last edge on an owning path to a shared protected object
+/-! ### A write's retention: the last edge on an owning path to a shared protected object
 
 The constructor `kO` at `0x40`, held by the call alone, has the one field
 `0x80`, a multi-threaded constructor at count 2 that the caller
 protects (`Q`) and holds directly. The call rewrites `kO`'s field to a
 scalar, taking its reference to `0x80`: the caller still retains
-`0x80`, but the lift's write clause fails: it asks the rule over every
-slot and owning edge (stronger than `OwnStepM.update`'s stable-slot
-`keepQ`, which it implies, `UpdateAct.keepQ_of_refs`), and here both
-fail, as the constructor's field is a stable slot pointing straight at
-the protected object; both rules are frame-independent. The coverage
-gap is queued as KEEPS. -/
+`0x80`. Before KEEPS the lift's write clause asked the rule over every
+slot and owning edge (stronger than the stable-slot `UpdateKeepQ`, which
+it implies, `UpdateAct.keepQ_of_refs`), and here both fail, as the
+constructor's field is a stable slot pointing straight at the protected
+object; both rules are frame-independent (`write_keepQ_fails`). Since
+KEEPS the domain asks neither: the write is an own step
+(`write_lifts`), its retention (`UpdateKeeps`) derived from the
+object's exclusivity, and the caller keeps retaining `0x80` through its
+own reference. -/
 
 def kB : Obj := (⟨-2, 8, 0, 0⟩, .ctor [] [])
 
@@ -744,19 +749,47 @@ theorem sK_write (E : RuntimeEnv A) (G : Nat → Prop) : CallStep E G sK tK :=
       rw [this] at h2; simp [Layout.ctorObjsOff] at h1; omega)
     (fun _ _ _ _ _ _ h => nomatch h)
 
-/-- **The write's `keepQ` clause is not implied**: the rewrite is legal,
-its lifted entry a laid-out state of the discipline with well-formed
-tokens, and the reference it takes out reaches the shared protected
-`0x80` (it is `0x80`). -/
-example (E : RuntimeEnv A) (G : Nat → Prop) :
+/-- **The write fails the frame-independent rules**: the rewrite is
+legal, its lifted entry a laid-out state of the discipline with
+well-formed tokens, and the reference it takes out reaches the shared
+protected `0x80` (it is `0x80`), so it fails the write clause the
+domain (`LiftStepOK`) asked before KEEPS (the rule over every slot and
+owning edge) and the stable-slot rule `UpdateKeepQ` (the statement
+before KEEPS, `¬ LiftStepOK`, restated with the old clause named). -/
+theorem write_keepQ_fails (E : RuntimeEnv A) (G : Nat → Prop) :
     CallStep E G sK tK ∧ Discipline kQ khf (κK.lift [] sK) ∧
       (κK.lift [] sK).Laid A khf ∧ (κK.lift [] sK).g.TokensOK ∧
-      ¬ LiftStepOK kQ khf G (κK.lift [] sK) sK tK := by
+      ¬ (∀ u, 0 < kO.2.refs.count u → kO'.2.refs.count u = 0 → ∀ b ob, kQ b →
+        sK.view.heap b = some ob → ob.1.rc < 0 →
+        ¬ OwnedReach (κK.lift [] sK).g.logHeap (κK.lift [] sK).g.L (fun _ => True) (· = u) b) ∧
+      ¬ UpdateKeepQ kQ (κK.lift [] sK).g kO kO' := by
   rw [κK_lift]
-  refine ⟨sK_write E G, κK_disc, kV_wf.laid.laidOff, str_tokens _ rfl rfl rfl _ _, fun h => ?_⟩
-  exact (h.2.2.1 0x40 kO kO' (by decide) rfl rfl rfl rfl
-    (.inl fun e => absurd (congrArg (fun o : Obj => o.2.refs) e) (by decide))).2.2 0x80 (by decide)
-    (by rw [kO'_refs]; rfl) 0x80 kB rfl rfl (by decide) (.root rfl)
+  refine ⟨sK_write E G, κK_disc, kV_wf.laid.laidOff, str_tokens _ rfl rfl rfl _ _, fun h => ?_, fun h => ?_⟩
+  · exact h 0x80 (by decide) (by rw [kO'_refs]; rfl) 0x80 kB rfl rfl (by decide) (.root rfl)
+  · exact h 0x80 (by decide) (by decide) 0x80 kB rfl rfl (by decide) (.root rfl)
+
+/-- **The write lifts**: the rewrite, which fails the rules before KEEPS
+(`write_keepQ_fails`), is the call's own in-place update from its lifted
+entry, at any marking check `Qm` and policy `Ψ`, the retention it keeps
+(`UpdateKeeps`) derived from the object's exclusivity
+(`CallStep.liftWriteOp`); and the `LiftStepOK` write clause it meets is
+`¬ Q ∧ StaleOnly`. -/
+theorem write_lifts {Ψ : RetPolicy} {Qm : Nat → Prop} :
+    OwnStepM A Ψ kQ Qm khf (fun q => kO'.2.refs.count q - kO.2.refs.count q)
+      (fun q => kO.2.refs.count q - kO'.2.refs.count q) (κK.lift [] sK)
+      (κK.liftIn [] ⟨{ sK.view with heap := sK.view.heap.set 0x40 kO' }, krd',
+        fun q => sK.held q + kO.2.refs.count q - kO'.2.refs.count q, sK.raw, sK.resv⟩
+        (sK.raw ++ κK.g.raw) (sK.resv ++ κK.g.resv)) := by
+  have hd : Discipline kQ khf (κK.lift [] sK) := by rw [κK_lift]; exact κK_disc
+  exact CallStep.liftWriteOp (GState.callIdle_nil rfl) (by decide) rfl rfl rfl (by decide)
+    ⟨rfl, rfl, rfl⟩ (by rw [kO'_refs]; nofun) (fun q => by rw [kO'_refs]; exact Nat.zero_le _)
+    k_writes (by decide)
+    (fun objs sc h x h1 h2 => by
+      cases h
+      have : kO'.extent = 16 := by decide
+      simp only [List.length_singleton, List.length_nil] at h1
+      rw [this] at h2; simp [Layout.ctorObjsOff] at h1; omega)
+    hd (fun h => nomatch h) (StaleOnly.nil _) (fun _ _ _ _ _ _ h => nomatch h)
 
 /-! ### A drop's packability: a child at `2 ^ 48` on `aarch64_va52`
 

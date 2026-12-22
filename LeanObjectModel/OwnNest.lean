@@ -58,6 +58,23 @@ caller's frame `hf` and what the caller keeps over the call. -/
 def RunState.calleeHf (hf : Nat → Nat) (σ : RunState) (a : Nat → Nat) : Nat → Nat :=
   fun q => hf q + (σ.mine q - a q)
 
+/-- **A nested call's levels are below its frame**: the callee's frame
+holds its caller's (`RunState.calleeHf`), so pushing the caller's level
+keeps every level's frame below the active one (`RetPolicy.FramesBelow`,
+under which an update's `UpdateKeeps` is retention kept at every level,
+`UpdateKeeps.iff_keeps`). -/
+theorem RetPolicy.FramesBelow.callee {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState}
+    {a : Nat → Nat} (hF : RetPolicy.FramesBelow hf Ψ) :
+    RetPolicy.FramesBelow (σ.calleeHf hf a) ((Q, hf) :: Ψ) := fun P R hm q => by
+  have hle : hf q ≤ σ.calleeHf hf a q := Nat.le_add_right _ _
+  rcases List.mem_cons.mp hm with e | hm
+  · cases e; exact hle
+  · exact Nat.le_trans (hF P R hm q) hle
+
+/-- The empty policy's levels are below any frame. -/
+theorem RetPolicy.FramesBelow.nil (hf : Nat → Nat) : RetPolicy.FramesBelow hf [] :=
+  fun _ _ h => nomatch h
+
 /-- The entry state of a callee called from `σ` with the references `a`:
 the same global state; the callee holds `a` and no storage token; the
 caller's tokens are among its frame's. -/
@@ -133,7 +150,8 @@ objects is one relative to a smaller frame and fewer, when the smaller
 one's level and policy are among the bigger one's: only a marking and a
 slot operation read the frame and the protected objects, and they may
 not act on what is protected or what the frame retains; a ref's
-exchange keeps what each level of the policy retains (`RefSwapOK`). -/
+exchange and an update keep what each level of the policy retains
+(`RefSwapOK`, `EnvStepP.update`'s `keeps`). -/
 theorem EnvStepP.frame_mono {P : Nat → Prop} {Ψ' : RetPolicy} {Q Q' : Nat → Prop} {hf hf' c p : Nat → Nat}
     {s s' : GState} (hQ : ∀ x, Q x → Q' x) (hle : ∀ q, hf q ≤ hf' q)
     (hs : RetPolicy.Below ((Q, hf) :: Ψ) ((Q', hf') :: Ψ')) (h : EnvStepP A Ψ' Q' P hf' c p s s') :
@@ -157,9 +175,10 @@ theorem EnvStepP.frame_mono {P : Nat → Prop} {Ψ' : RetPolicy} {Q Q' : Nat →
     -- a split marking's step names `Q` in what it reserves: fewer protected objects, fewer
     -- constraints
     exact .walk (h.mono hQ)
-  | update h =>
-    -- an update's rule for `Q` is frame-independent, and asks less of fewer protected objects
-    exact .update (h.mono hQ)
+  | update h hk =>
+    -- an update keeps what each level of the policy retains (`RetPolicy.Keeps`), as a ref's
+    -- exchange does, and asks less of fewer protected objects
+    exact .update (h.mono hQ) (hk.mono (hle _) hs)
   | cleanup h => exact .cleanup h
 
 /-- `EnvStep.frame_mono` at `P = ⊥` (the name kept for `EnvStep`). -/
@@ -216,9 +235,12 @@ theorem OwnStepM.resume {Q Q' Q'' Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} 
         · exact .inl ⟨.inl h1, h2⟩
         · exact .inr h1
         · exact .inl ⟨.inr h1, h2⟩
-  | @update y _ _ step own priv consumed mine mineTok hfTok idle =>
+  | @update y _ _ step own priv consumed mine mineTok hfTok idle keeps =>
+    -- the callee's update keeps what the caller's policy asks: the caller's level and the
+    -- levels below it are the callee's policy's tail, and what the caller's frame holds of the
+    -- object the callee's does (`RunState.calleeHf`)
     refine .update (step.mono hQ) ?_ ?_ (fun q => Nat.le_trans (consumed q) (Nat.le_add_right _ _))
-      ?_ ?_ rfl idle
+      ?_ ?_ rfl idle (keeps.mono (show hf y ≤ σ.calleeHf hf a y from Nat.le_add_right _ _) fun P R hm => ⟨P, List.mem_cons_of_mem _ hm, fun _ h => h⟩)
     · have := consumed y
       simp only [RunState.resume, RunState.calleeHf] at own ⊢
       rcases own with h | ⟨size, w, hb, hpos⟩

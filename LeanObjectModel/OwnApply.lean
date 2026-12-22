@@ -136,7 +136,7 @@ theorem OtherStep.frameBody {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Ru
     ∃ o', s'.g.V.heap x = some o' ∧ o'.2 = o.2 := by
   obtain ⟨-, hd', hinv'⟩ := h.discipline hd
   obtain ⟨-, o', ho'⟩ := hinv'.1.held_live (a := x) (by have := hd'.held_ge x; omega)
-  rcases (h.frame hd).2.2 with hb | ⟨y, oy, oy', hu⟩ | ⟨y, oy, b, hy, -, hH, -, -, -, hok⟩ | hps
+  rcases (h.frame hd).2.2 with hb | ⟨y, oy, oy', hu, -⟩ | ⟨y, oy, b, hy, -, hH, -, -, -, hok⟩ | hps
   · rcases hb x o o' (.root hx) ho ho' with e | ⟨-, size, w, hth⟩
     · exact ⟨o', ho', e⟩
     · exact absurd (show Obj.UpdateGuard ((⟨1, 0, 0, 0⟩ : ObjHdr), o.2) by
