@@ -2396,7 +2396,10 @@ and its exit are on main.
     `CodeLiftsAtP`, `ILiftsAtP`, `ApplyEndP`, `ApplyDomP`, and in
     `ApplyI.lean` `ApplyGapTraceP`, `ApplyGapTakeP`, `ApplyGapCloseP`,
     `ApplyCodePathP`, `ApplyReadyP`, `ApplyEnvStepsP`, `ApplyDomIP`, the
-    old names their instances at `P = ⊥`, each at its merged type). The call's own walk checks its own
+    old names their instances at `P = ⊥`, each at its merged type;
+    `PDot.lean` restates under the `P` namespaces the merged lemmas used
+    with dot notation on them, so dot names resolve on a hypothesis of
+    either form). The call's own walk checks its own
     steps' `Q₀` (`MarkSplit A Q₀`), so it may reserve and mark an object
     of `Q \ Q₀` the caller lends it; the discipline asks `¬ Q` only of
     what the call does not reserve (the old discipline implies the new,

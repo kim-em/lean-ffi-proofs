@@ -138,7 +138,7 @@ theorem relEnvI :
     ApplyEnvSteps A [] rQ rQ rhf (fun _ es => es = []) rs 0x40 [box 0, box 3] relObs := by
   refine ⟨rfl, rs, .nil _, fun _ u hOE hu => ⟨rfl, u, .nil _, fun _ => ?_⟩⟩
   have ha : ∀ q, argRefs [box 0] q ≤ u.mine q := fun q => by rw [argRefs_box0_zero]; omega
-  obtain ⟨c, p, σ', hO, hV, hrd, -⟩ := relEnv hOE (Discipline.callee hu.1 ha hu.2.2.2)
+  obtain ⟨c, p, σ', hO, hV, hrd, -⟩ := relEnv hOE (hu.1.callee ha hu.2.2.2)
     ((RunState.Laid.resume_iff _).mp (by rw [RunState.resume_callee ha]; exact hu.2.1)) hu.2.2.1
   exact ⟨σ', .env hO hV hrd (.nil _ _), fun _ => ⟨rfl, _, .nil _, fun _ u₃ _ =>
     ⟨rfl, u₃, .nil _, fun _ u _ => ⟨rfl, u, .nil _, trivial⟩⟩⟩⟩
