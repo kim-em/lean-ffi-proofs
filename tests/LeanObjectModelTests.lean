@@ -57,3 +57,4 @@ import LeanObjectModelTests.OwnedRuns
 import LeanObjectModelTests.InPlaceUpdates
 import LeanObjectModelTests.Loan
 import LeanObjectModelTests.LoanNest
+import LeanObjectModelTests.LoanKept

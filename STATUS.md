@@ -1063,7 +1063,10 @@ and its exit are on main.
     the two coincide when the caller keeps none of the object's
     references, `LoanTrace.resume_iff`, and a caller that keeps one
     keeps its loan through the whole call unless the callee's own
-    marking reserves the object, `TRun.nestKept`); and
+    marking reserves the object, `TRun.nestKept`; non-vacuity: a
+    caller keeping one of a box's two references while the callee
+    pushes the other into an array, the callee's loan ending and the
+    caller's not, `tests/LeanObjectModelTests/LoanKept.lean`); and
     through a whole `lean_apply_n` returning normally (`ApplyAux.nestLoan`, along the
     model's witness run, whose code runs match each code call's
     outcome, not the code's executed steps); a
