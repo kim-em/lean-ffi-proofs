@@ -1220,6 +1220,26 @@ theorem inv_zero : sZero.g.Inv :=
 example : ¬ Discipline (fun _ => False) (fun _ => 0) sZero := fun h =>
   h.ledgerWF.resetNonzero 0x40 0 (List.mem_singleton_self _) rfl
 
+/-- The view after a later quiescent `lean_mark_persistent` of the frozen
+object: its count rewritten to 0, the ledger kept. -/
+def Vp : AllocView := { V' with heap := V'.heap.markRc [0x100] fun _ => 0 }
+
+/-- **An undercounted object made persistent keeps `ledgerWF`**: the frozen
+object's negative correction survives `lean_mark_persistent`, now of a count
+of 0, which has no logical count, so the state after is still well formed
+(`GState.LedgerWF.step`, the write keeping an untracked count untracked,
+`LeanHeap.markRc_keepsUntracked`). This is why `ledgerWF` asks no logical
+count rather than a frozen one. -/
+theorem persistent_ledgerWF {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
+    (⟨Vp, rd, heldOf hl, [.reset 0x100 (-0x0fffffff)], [], [], [], [], [], []⟩ : GState).LedgerWF ∧
+      ∀ o, Vp.heap 0x100 = some o → o.1.rc = 0 := by
+  refine ⟨GState.LedgerWF.step (g := ⟨V', rd, heldOf hl, [.reset 0x100 (-0x0fffffff)], [], [], [], [], [], []⟩)
+    (discipline hV).ledgerWF (inv' hV).1
+    (LeanHeap.markRc_keepsUntracked fun _ _ => logical_none_iff.mpr (.inl rfl))
+    (SkipsUntracked.refl _ _) (NewResetsUntracked.refl _ _), fun o ho => ?_⟩
+  obtain ⟨o₀, -, -, -, -, -, hrc⟩ := LeanHeap.markRc_some (show V'.heap.markRc [0x100] (fun _ => 0) 0x100 = some o from ho)
+  rw [hrc]; simp
+
 end Reset
 
 /-! ## Another thread's `Ref.set` on an unrelated shared ref

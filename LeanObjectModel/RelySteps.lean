@@ -7292,9 +7292,11 @@ lowered (an increment) or kept (a drop's `lean_is_never_freed` test), a
 stuck one is marked up to `LEAN_RC_STICKY`, and `lean_mark_persistent`
 writes 0. (Each modelled drop is whole, its test and write one step; a
 runtime drop that passed `lean_is_never_freed` before an increment froze
-the count, and commits after, could move it back into the tracked range:
-that interleaving is excluded by the no-thaw clause of the trusted
-margin, `Headroom.lean`, not by these lemmas.) So every undercounted
+the count, and commits after, raises the frozen count, by one at
+`LEAN_RC_STICKY` with one drop pending: these lemmas do not cover that
+interleaving, which is bounded only by the no-thaw clause of the trusted
+margin, `Headroom.lean`, keeping an undercounted count at or below
+`LEAN_RC_STICKY_DROP` once its pending drops commit.) So every undercounted
 object is untracked
 (`GState.LedgerWF`), at every state of a run (`EnvStep.ledgerWF`,
 `OwnStepM.ledgerWF`). An object absent before a step has no such entry
@@ -7308,8 +7310,10 @@ count with no logical count (`RcKind.logical`: persistent, or multi-threaded at
 `LEAN_RC_STICKY_DROP` or below, or overflowed single-threaded), whatever the
 protected objects; and no `reset` entry has weight 0 (`markResetLedger` records
 a reset only when the frozen count differs from the references). Neither is
-implied by the global invariant (`GlobalCount` reads no untracked count, and
-admits any ledger entry that balances); both hold of the ledgers the modelled
+implied by the global invariant (`GlobalCount` reads every count, the frozen
+and sticky-drop bands too through `rawCount`, but constrains only each
+object's balance, so admits any ledger entries that balance; these two clauses
+restrict the individual entries); both hold of the ledgers the modelled
 steps leave (`EnvStep.ledgerWF`). A persistent object may be undercounted: a
 quiescent `lean_mark_persistent` rewrites a frozen count to 0 and keeps the
 ledger. -/

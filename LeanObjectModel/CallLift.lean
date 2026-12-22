@@ -939,7 +939,7 @@ domain clause it gives):
   a `stale` edge or about a kept object (`Kept`), so no drop of the call
   exhausts an object another thread's pending increment is on (`κP`),
   and a write's or a free's object has only `stale` entries; the
-  discipline gives it, under interim premises (`Discipline.callReads`);
+  discipline gives it, given the globals' roots (`Discipline.callReads`);
 - `storage`, the storage of what the call reads (`DropStorage`, as
   `CallState.ReadsLaid` has it; its layout part the discipline and the
   layout give, what the call reads being `Visible` and not being
@@ -966,11 +966,7 @@ The conditions are sufficient, not exact: they ask of everything the
 call can read what only the objects its run touches need. Legal runs
 whose every step meets `LiftStepOK` fail them, for example a callee
 returning an object of `Q` it never changes beside a drop of another
-argument (`protect`), a run that never drops an argument the call
-alone holds which the ledger names in a zero `reset` (a sourceless
-entry crediting nothing, so neither a balance nor an edge keeps the
-argument, and `reads` asks a margin of every object the call reads, not
-only of those its run drops), and the
+argument (`protect`), and the
 drop freeing a leaf
 root at `2 ^ 48` on `aarch64_va52`, which the deletion helper receives
 directly and never enqueues (`storage`). Such runs still lift step by

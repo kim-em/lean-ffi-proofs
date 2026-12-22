@@ -1174,14 +1174,15 @@ discipline's, `Discipline.src_of_exhausts`; still stated, item DROPDOM
 in STATUS.md), what it can free is allocator-backed, packable unless
 it is `f` and not a task, and the drop touches no single-threaded
 protected object (what it does not touch it leaves as it was,
-`DecRef.heap_eq_of_not_touches`). None of these is kept by a run from
-the contract's start as stated: what the drop can exhaust at the code's
-end grows as other threads release their references to `f` and what it
-reaches, so a check at the start of what was then exhaustible covers
-less than it needs (a pending increment present at the start persists,
-no step adding or removing one), and `GRun`'s conclusions bound neither
-allocator backing nor the other sourceless entries on what `f`
-reaches. The code's entry state is given in the callee's discipline and
+`DecRef.heap_eq_of_not_touches`). The ledger conjunct holds at the
+code's end whatever interference did, `GRun.call` giving the final
+discipline and `Discipline.src_of_exhausts` the check there. The others
+are not kept by a run from the contract's start as stated: what the
+drop can exhaust at the code's end grows as other threads release their
+references to `f` and what it reaches, so a check at the start of what
+was then exhaustible covers less than it needs, and `GRun`'s
+conclusions bound neither allocator backing, nor the objects' kinds,
+nor which protected objects the drop touches. The code's entry state is given in the callee's discipline and
 laid out. The rest of an over-application (the result applied to
 `args.drop k`) is not composed: the code's run is not tied to its
 outcome. -/

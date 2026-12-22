@@ -2790,9 +2790,11 @@ and its exit are on main.
       tracked (`EnvStep.keepsUntracked`: a step's modelled drop is
       whole, test and write in one; a runtime drop that passed
       `lean_is_never_freed` before an increment froze the count and
-      commits after it could lift the count back into the tracked
-      range, and is excluded by the no-thaw clause of
-      `Headroom.lean`'s trusted margin, not by this proof), and an
+      commits after it raises the frozen count, by one at
+      `LEAN_RC_STICKY` with one drop pending, which this proof does not
+      cover; only the no-thaw clause of `Headroom.lean`'s trusted
+      margin bounds it, an undercounted count staying at or below
+      `LEAN_RC_STICKY_DROP` once its pending drops commit), and an
       address without an
       object carries no such entry (`GlobalCount.target_live`), so an
       adoption there starts clean. A persistent object may be
