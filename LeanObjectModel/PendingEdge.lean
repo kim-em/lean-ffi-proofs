@@ -83,9 +83,9 @@ theorem GlobalCount.settleEdge {r q : Nat} (h : GlobalCount H held (.edgeInc r q
 balance lemma: a count raised by one, the entry gone, keeps the count
 equation. It does not show that the writer can make the add: `Headroom`
 does not charge the `edgeInc` entry (`Headroom.edgeInc_irrel`), so its
-range is the bound's only after the entry is settled back to an
-`incPending` one (`GlobalCount.settleEdge`) at a state the bound holds
-of, and with no raw count, `rawCount rc = none`, the premise `hr` holds
+relabelling it as an `incPending` one (`GlobalCount.settleEdge`) keeps the
+count equation, not the bound, so the add's range needs `Headroom` of the
+relabelled ledger in its own right; and with no raw count, `rawCount rc = none`, the premise `hr` holds
 of any `rc`. -/
 theorem GlobalCount.commitEdge {r q : Nat} (h : GlobalCount H held (.edgeInc r q :: L) D)
     {o : Obj} (ho : H q = some o) {rc : Int} {m : Nat} (hm : rawCount o.1.rc = some m)

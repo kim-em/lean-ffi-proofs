@@ -36,10 +36,12 @@ hold the deletion worklist's links, not counts):
   charged (`Headroom.edgeInc_irrel`). The writer's increment
   (`PendStep.resolve`) is one step, `IncRefN` (`Prim.incRefN`'s count
   operation, its checks included, which skip at a frozen count,
-  `incSkipped`) at the count it finds, consuming the entries; the atomic
-  model commits an attributed entry only after settling it back to an
-  `incPending` one (`GlobalCount.settleEdge`), which this clause charges
-  at that state;
+  `incSkipped`) at the count it finds, consuming the entries, and does
+  not read this bound. In the atomic model's steps (`RCEnvStep.commitInc`)
+  an increment commits from `incPending` entries only; relabelling an
+  `edgeInc` entry as one (`GlobalCount.settleEdge`) keeps the count
+  equation, not this bound, which a commit needs of the relabelled
+  ledger in its own right, as a premise on that state;
 - no thaw: while the count is at or below `LEAN_RC_STICKY` (frozen:
   every increment's check there skips), or has lost a reference
   (`Undercounts`: a `skippedInc` entry, an increment skipped at a frozen
@@ -372,9 +374,11 @@ slot is a reference written before its increment. In `RelySteps.lean`
 the increment is one step, `PendStep.resolve`: `IncRefN` (`Prim.incRefN`'s
 count operation, its checks included) at the count it finds, consuming
 the `edgeInc` entries and recording the skips, with no `incPending`
-entry in between; in the atomic model an attributed entry commits only
-once settled back to an `incPending` one (`GlobalCount.settleEdge`),
-which the bound charges at that state. The bound reserves no room for
+entry in between, and it does not read the bound. The atomic model's
+increment commits (`RCEnvStep.commitInc`) take `incPending` entries
+only; relabelling an `edgeInc` entry as one (`GlobalCount.settleEdge`)
+keeps the count equation, not the bound, which such a commit needs of
+the relabelled ledger in its own right. The bound reserves no room for
 the outstanding slots themselves. -/
 theorem Headroom.edgeInc_irrel {L' : List InFlight}
     (hc : ∀ x, (∀ r b, x ≠ .edgeInc r b) → L.count x = L'.count x) :

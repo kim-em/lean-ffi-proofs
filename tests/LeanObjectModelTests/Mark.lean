@@ -515,10 +515,12 @@ example : Headroom ((Vr 0x60000000).heap.markRc [0x100] markMtRc)
 
 /-! ## The headroom bound reads no attributed increment
 
-`Headroom` charges only `incPending` entries: an edge writer's
-outstanding slots (`edgeInc` entries) are references written before
-their increment's check, and consume no headroom until that check arms
-an increment (`Headroom.edgeInc_irrel`). The bound as it stood, which
+`Headroom`'s underflow clause charges only `incPending` entries (its
+no-thaw clause reads the pending drops and `Undercounts`): an edge
+writer's outstanding slots (`edgeInc` entries) are references written
+before their increment, which the writer makes in one step
+(`PendStep.resolve`, `IncRefN` with its checks), and the bound reserves
+no room for them (`Headroom.edgeInc_irrel`). The bound as it stood, which
 also subtracted `edgeIncTo`, is strictly stronger: a synthetic ledger
 of `headroomIncs * LEAN_RC_INC_MAX` outstanding edges to a count at
 `LEAN_RC_STICKY - 2` meets `Headroom` and fails the old bound. (A
