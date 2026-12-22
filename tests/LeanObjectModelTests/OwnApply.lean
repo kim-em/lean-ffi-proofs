@@ -13,7 +13,7 @@ Non-vacuity of `OwnApply.lean`:
 - `ApplyAux.nestRun` over two rounds, on `OwnNest`'s fixture: the
   exclusive identity closure `eC` applied to two scalars, through
   `apply_oversat` (`eC` retired, the identity's run tied to its
-  contract's outcome, `CodeRunsAt`, the block freed), then the result,
+  contract's outcome, `CodeLiftsAt`, the block freed), then the result,
   a scalar, applied to the rest (the scalar arm, nothing dropped), with
   every domain of `ApplyDom` discharged, the second round's at the
   state `OverExit` names;
@@ -38,12 +38,13 @@ Non-vacuity of `OwnApply.lean`:
   domain at the state the first leaves, its ledger that drop's skips;
 - another thread's release beside a marking's parked reference
   (`OtherStep.releaseLive`, `markHeld` 1), keeping the discipline;
-- `ApplyAux.nestRun` of a protected closure at `-3` whose code's
-  contract is another thread's release of it: `CodeRunsAt` met at the
-  entry `OverEntry` names (the callee's frame holding two of the three
-  references), where an entry of the same view and bytes with the
-  frame holding all three, reached from the same state by a retain and
-  that release, admits no such run (`r_no_release`);
+- a protected closure at `-3` whose code's contract is another thread's
+  release of it: no legal sequential run (`rel_not_legal`: its
+  observation is empty while the view changes), so `CodeLiftsAt` fails
+  there, the concurrent contract's case; and an entry of the same view
+  and bytes with the callee's frame holding all three references,
+  reached from the same state by a retain and that release, from which
+  no run of the callee reaches the release's end (`r_no_release`);
 - from a laid-out state of the discipline, the composed run of
   `apply_oversat` (`OverCall.composeRun`) to the state `OverExit` names,
   where the next round's commitment over a protected object with a
@@ -95,24 +96,29 @@ theorem eApply (E : RuntimeEnv A) :
   refine ⟨rfl, ?_⟩
   first | trivial | (simp [DecEach, box_isScalar]) | exact ⟨rfl, rfl⟩
 
-/-- The identity's run, from any entry: no step, holding nothing (its
-argument a scalar) at its end. -/
-theorem idRuns {hf : Nat → Nat} {κ : RunState} {P : Nat → RunState → Prop} (hP : P (box 0) κ)
-    (V₀ : AllocView) (rd₀ : ByteReader) : CodeRunsAt A Q hf κ idSpec [box 0] V₀ rd₀ P := by
-  intro _ _ _ hidle hV hrd hm htok _ g V₂ rd₂ hpost
-  obtain ⟨obs, -, hg, rfl, rfl⟩ := hpost
-  simp only [List.cons.injEq, and_true] at hg
-  subst hg
-  refine ⟨_, _, κ, .done _, hV, hrd, ?_, htok, hidle, hP⟩
-  rw [hm]; funext q
-  show argRefs [box 0] q = resultRefs (box 0) q
-  simp only [argRefs, resultRefs]
-  by_cases e : q = box 0
-  · subst e; simp [box_isScalar]
-  · by_cases hs : IsScalar q
-    · simp [hs, e]
-    · simp only [hs, ↓reduceIte, e, false_and]
-      exact List.count_eq_zero.mpr (by simp [e])
+/-- The identity's contract at any entry, on a word argument: legal
+(`CallPost.returnArg`), its one execution's run empty, so its end the
+entry (`RunState.lift_entry`), where `P` is asked. -/
+theorem idLifts {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState}
+    {P : Nat → RunState → Prop} {x : Nat} (hx : x < addrSpace) (hP : P x κ) (V₀ : AllocView)
+    (rd₀ : ByteReader) : CodeLiftsAt A Q hf E κ idSpec [x] V₀ rd₀ P := by
+  intro hd _ _ _ hV hrd hm hmt _
+  refine ⟨fun obs out hx' => ?_, fun obs g V₂ rd₂ hex => ?_⟩
+  · match out, hx' with
+    | .ok (r, V', rd'), ⟨h0, h1, h2, h3⟩ =>
+      simp only [List.cons.injEq, and_true] at h1
+      subst h0 h1 h2 h3
+      exact ⟨CallPost.returnArg (l := []) (by simp) hx, Nat.le_refl 0⟩
+  · obtain ⟨rfl, hg, rfl, rfl⟩ := hex
+    simp only [List.cons.injEq, and_true] at hg
+    subst hg
+    refine ⟨trivial, fun K hK => ?_⟩
+    cases hK
+    have e : (⟨V₂, rd₂, resultRefs x, [], []⟩ : CallState) = CallState.entry [x] κ.g.V κ.g.rd := by
+      rw [hV, hrd]
+      simp only [CallState.entry, CallState.mk.injEq, and_true, true_and]
+      funext q; rw [argRefs_cons_result]; simp [argRefs]
+    rw [e, RunState.lift_entry hm (fun q => by have := hd.held_ge q; omega) hmt]; exact hP
 
 /-- **Two rounds of `lean_apply_n` as one caller run**
 (`ApplyAux.nestRun`), every domain discharged. -/
@@ -132,7 +138,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     refine ⟨fun h => (nomatch h), fun _ h => absurd rfl h, fun spec hS n V₀ rd₀ _ s₁ _ => ?_⟩
     simp only [idSpecs, ↓reduceIte, Option.some.injEq] at hS
     subst hS
-    refine idRuns ⟨fun _ h => absurd rfl h, fun V₃' rd₃' _ τ _ => ?_⟩ V₀ rd₀
+    refine idLifts (by decide) ⟨fun _ h => absurd rfl h, fun V₃' rd₃' _ τ _ => ?_⟩ V₀ rd₀
     rw [iteT (box_isScalar 0)]
     show DecEachDom A Q caller τ [box 3]
     simp only [DecEachDom]
@@ -367,21 +373,54 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
 `sC` (count 2, its fixed argument `K`) applied to `box 0` and `B`
 (`ApplyAux.nestRun`): `apply_oversat` increments `K` and calls a code
 that drops its first argument and returns its second, a scalar (`dSpec`,
-its run tied to its outcome at the entry `OverEntry` names,
-`CodeRunsAt`, the drop's domain derived there); `sC` is dropped from 2 to 1 after
+legal, its observed run's drop in its lifted domain at the entry
+`OverEntry` names, `CodeLiftsAt`); `sC` is dropped from 2 to 1 after
 the call (`ResumeDropOK` met at the code's end: the drop exhausts
 nothing); the result, a scalar, is applied to `B`, which the scalar arm
 drops from `-2` to `-1` (`DecEachDom` met at the state `OverExit`
 names). -/
 
-/-- A code of two arguments that drops the first and returns the second,
-a scalar. -/
+/-- A code of two arguments that drops the first, an object reaching no
+task, and returns the second, a scalar word: its observed run the one
+drop (`CallStep.drop`). -/
 def dSpec : CodeSpec where
   Pre _ _ _ := True
   Exec args V rd obs
-    | .ok (r, V', rd') => obs = ⟨[], none⟩ ∧ ∃ w, args = [w, r] ∧ IsScalar r ∧
-        DecRef w V rd (.ok (V', rd'))
+    | .ok (r, V', rd') => ∃ w, args = [w, r] ∧ ¬ IsScalar w ∧ IsScalar r ∧ r < addrSpace ∧
+        TaskFree V.heap w ∧ DecRef w V rd (.ok (V', rd')) ∧ obs = ⟨[⟨V', rd', resultRefs r, [], []⟩], none⟩
     | .abort => False
+
+/-- `dSpec` is legal at every entry: its run is the drop of the reference
+its first argument passes, ending holding none, as its scalar result's
+reference is none. -/
+theorem dLegal {E : RuntimeEnv A} {args : List Nat} {V : AllocView} {rd : ByteReader} :
+    dSpec.Legal E args V rd := by
+  intro obs out hx
+  match out, hx with
+  | .ok (r, V', rd'), ⟨w, hargs, hw, hr, hra, hT, hdec, hobs⟩ =>
+    subst hargs hobs
+    have hrefs : ∀ q, argRefs [w, r] q = single w q := fun q => by
+      rw [argRefs_cons_obj hw, argRefs_cons_scalar hr]; simp [argRefs]
+    have e : (fun q => argRefs [w, r] q - if q = w then 1 else 0) = resultRefs r := funext fun q => by
+      rw [hrefs]; simp only [single, resultRefs, hr, not_true_eq_false, and_false, ↓reduceIte]
+      split <;> rfl
+    have hstep := CallStep.drop (E := E) (G := dSpec.globals) (s := CallState.entry [w, r] V rd) (a := w)
+      (by show 0 < argRefs [w, r] w; rw [hrefs]; simp [single]) hT hdec
+    simp only [CallState.entry] at hstep
+    rw [e] at hstep
+    refine ⟨⟨hra, rfl, _, .step hstep (.refl _), rfl, rfl, rfl, rfl, rfl⟩, ?_⟩
+    simp [CallObs.demand, CallObs.requests, CallState.grants, CallState.grant, CallState.entry]
+
+/-- An object with no reference reaches only itself. -/
+theorem reach_leaf {H : LeanHeap} {a c : Nat} {o : Obj} (ha : H a = some o) (hr : o.2.refs = [])
+    (h : Reachable H (· = a) c) : c = a := by
+  induction h with
+  | root e => exact e
+  | edge _ hb hm ih => subst ih; rw [ha] at hb; cases hb; rw [hr] at hm; cases hm
+
+theorem sTaskFree : TaskFree sInc.heap 0x200 := fun c hc o ho _ size fs he => by
+  obtain rfl := reach_leaf sInc_K rfl hc
+  rw [sInc_K] at ho; cases ho; cases he
 
 def dSpecs : CodeSpecs := fun fn => if fn = 0x1000 then some dSpec else none
 
@@ -403,15 +442,19 @@ theorem sInc_B : sInc.heap 0x300 = some B := by decide
 
 theorem sInc_C : sInc.heap 0x380 = some C := by decide
 
-/-- `dSpec`'s run from any entry at `sInc` holding `K` and a scalar:
-the drop of `K`, its domain derived at the entry; `P` is asked at the
-drop's end. -/
-theorem dRuns {hf : Nat → Nat} {κ : RunState} {P : Nat → RunState → Prop} (rd₀ : ByteReader)
+/-- `dSpec`'s contract at any entry at `sInc` holding `K` and a scalar:
+legal (`dLegal`), its one operation, the drop of `K`, in its domain at
+the entry (it exhausts nothing, and is no retain, write or free: those
+would hold more than it, or a count of 1 it is not at); `P` is asked at
+the drop's end. -/
+theorem dLifts {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState} {P : Nat → RunState → Prop}
+    (rd₀ : ByteReader)
     (hP : ∀ V₂ rd₂ t, DecRef 0x200 sInc rd₀ (.ok (V₂, rd₂)) → t.g.V = V₂ → t.g.rd = rd₂ →
       P (box 0) t) :
-    CodeRunsAt A Q hf κ dSpec ([0x200] ++ [box 0, 0x300].take 1) sInc rd₀ P := by
-  intro hdC hlC _ hidle hV hrd hm htok _ g V₂ rd₂ hpost
-  obtain ⟨obs, -, w, hw, -, hdec⟩ := hpost
+    CodeLiftsAt A Q hf E κ dSpec ([0x200] ++ [box 0, 0x300].take 1) sInc rd₀ P := by
+  intro hdC _ _ _ hV hrd hm htok _
+  refine ⟨dLegal, fun obs g V₂ rd₂ hex => ?_⟩
+  obtain ⟨w, hw, -, -, -, -, hdec, rfl⟩ := hex
   have hw' : [0x200, box 0] = [w, g] := hw
   simp only [List.cons.injEq, and_true] at hw'
   obtain ⟨rfl, rfl⟩ := hw'
@@ -420,19 +463,28 @@ theorem dRuns {hf : Nat → Nat} {κ : RunState} {P : Nat → RunState → Prop}
     rw [argRefs_cons_obj (by decide), argRefs_cons_scalar (box_isScalar 0)]
     simp [argRefs]
   have hnK := no_exhaust (H := sInc.heap) sInc_K (by decide)
-  have h1 : 1 ≤ κ.mine 0x200 := by rw [hm, hxs]; simp [single]
-  have hdom := hdC.dropPreGlobal hlC (a := 0x200) h1
-    (fun _ _ c hc => absurd hc (by rw [hV]; exact hnK c))
-    (fun c hc => absurd hc (by rw [hV]; exact hnK c))
-  have hdec' : DecRef 0x200 κ.g.V κ.g.rd (.ok (V₂, rd₂)) := by rw [hV, hrd]; exact hdec
-  have hkeep : ∀ x, x ≠ 0x200 → V₂.heap x = sInc.heap x := fun x hx =>
-    dec_keep hdec sInc_K (by decide) hx
-  obtain ⟨L', hcal⟩ := OwnStep.decRefRun (A := A) (Q := Q) (hf := hf) (env := OtherStep A Q hf)
-    _ hdom hdec' h1 (fun x _ hq _ _ => by
-      rw [hV]; exact hkeep x (by rcases hq with rfl | rfl <;> decide)) hidle
-  refine ⟨_, _, _, hcal, rfl, rfl, funext fun q => ?_, htok, hidle, hP V₂ rd₂ _ hdec rfl rfl⟩
-  show κ.mine q - single 0x200 q = resultRefs (box 0) q
-  rw [hm, hxs]; simp [resultRefs, box_isScalar]
+  have h0 : resultRefs (box 0) 0x200 = 0 := by simp [resultRefs, box_isScalar]
+  have ha : ∀ a, 0 < argRefs ([0x200] ++ [box 0, 0x300].take 1) a → a = 0x200 := fun a h => by
+    rw [hxs] at h; simp only [single] at h; split at h <;> first | assumption | omega
+  have hK1 : ∀ o, sInc.heap 0x200 = some o → o.1.rc ≠ 1 := fun o ho => by
+    rw [sInc_K] at ho; cases ho; decide
+  have he := RunState.lift_entry hm (fun q => by have := hdC.held_ge q; omega) htok
+  rw [hV, hrd] at he
+  have hstep : LiftStepOK Q hf dSpec.globals κ (CallState.entry ([0x200] ++ [box 0, 0x300].take 1) sInc rd₀)
+      ⟨V₂, rd₂, resultRefs (box 0), [], []⟩ := by
+    refine ⟨fun a n _ _ hheld => ?_, fun a ha' _ _ => ?_,
+      fun a o _ ha' ho h1 _ _ _ => ?_, fun a o ha' ho h1 _ _ => ?_⟩
+    · have := congrFun hheld 0x200
+      simp only [CallState.entry, hxs, single] at this
+      rw [h0] at this; simp only [ite_true] at this; split at this <;> omega
+    · obtain rfl := ha a ha'
+      refine ⟨fun _ _ c hc => absurd hc (hnK c), fun c hc => absurd hc (hnK c), fun x _ hq _ _ ht => ?_⟩
+      rcases ht with rfl | ⟨b, _, hb, _, _⟩
+      · rcases hq with h | h <;> cases h
+      · exact hnK b hb
+    · obtain rfl := ha a ha'; exact absurd h1 (hK1 o ho)
+    · obtain rfl := ha a ha'; exact absurd h1 (hK1 o ho)
+  exact ⟨⟨by rw [he]; exact hstep, fun _ _ => trivial⟩, fun K _ => hP V₂ rd₂ _ hdec rfl rfl⟩
 
 /-- The views and bytes after `sC`'s drop and after `B`'s. -/
 def sV₃ : AllocView := { VK with heap := VK.heap.setRc 0x100 1 }
@@ -477,7 +529,8 @@ theorem sApply (E : RuntimeEnv A) :
   refine ⟨sHdr, 0x1000, 2, [0x200], rfl, ?_⟩
   simp only [show applyCase [0x200].length 2 [box 0, 0x300].length = .over false by decide]
   refine ⟨dSpec, rfl, 32, sInc, rdInc, sOverCall, trivial,
-    .inr ⟨box 0, VK, rdK, sV₃, srd₃, ⟨⟨[], none⟩, rfl, 0x200, rfl, box_isScalar 0, sDecK⟩,
+    .inr ⟨box 0, VK, rdK, sV₃, srd₃, ⟨_, 0x200, rfl, by decide, box_isScalar 0, by decide, sTaskFree,
+      sDecK, rfl⟩,
       sOverReturn, ?_⟩⟩
   rw [iteT (box_isScalar 0)]
   refine ⟨rfl, ?_⟩
@@ -507,7 +560,7 @@ theorem sDom (E : RuntimeEnv A) : ApplyDom A Q caller dSpecs E 3 s 0x100 [box 0,
     rw [iteF (show sHdr.rc ≠ 1 by decide), sRefs] at hoc
     exact hoc.1
   subst hV₀
-  refine dRuns rd₀ fun V₂ rd₂ t hdecK htV htrd => ?_
+  refine dLifts rd₀ fun V₂ rd₂ t hdecK htV htrd => ?_
   have hf₂ : V₂.heap 0x100 = some sC := by
     rw [dec_keep hdecK sInc_K (by decide) (by decide)]; exact sInc_f
   -- the drop of `sC` after the call exhausts nothing
@@ -762,14 +815,15 @@ example : ∃ t : RunState, OtherStep A mQ mhf (single 0x40) (fun _ => 0) ps t �
 thread's. `apply_oversat` of `rC` to two scalars keeps it over the call;
 the code's contract (`relSpec`) returns its scalar argument with the
 other thread's reference released (`-2`), and `rC` is dropped to `-1`
-after the call. At the entry `OverEntry` names, the callee's frame holds
-two references to `rC` (the caller's frame's and the call's kept one),
-so the release is another thread's step (`OtherStep.releaseLive`) and
-`CodeRunsAt` holds there. An entry of the same view and bytes reached
+after the call. That contract is no legal sequential run
+(`rel_not_legal`: its observation is empty while the view changes), so
+the application's domain, which asks the code's sequential contract
+(`CodeLiftsAt`), is not met: the release inside the code is the
+concurrent contract's case. An entry of the same view and bytes reached
 another way (the caller retains `rC`, then the other thread releases its
 own reference, `rRetainRelease`) has the callee's frame holding all
 three, and from it no run of the callee leaves `rC` at `-2`
-(`r_no_release`): a `CodeRunsAt` asked at every entry of that view and
+(`r_no_release`): a code run asked at every entry of that view and
 bytes reached from `rs` could not be met. -/
 
 def rHdr : ObjHdr := ⟨-3, 0, 0, Layout.tagClosure⟩
@@ -918,89 +972,20 @@ theorem rApply (E : RuntimeEnv A) :
   refine ⟨rfl, ?_⟩
   first | trivial | (simp [DecEach, box_isScalar]) | exact ⟨rfl, rfl⟩
 
-/-- Its domain, every arm's met: the code's run is the other thread's
-release, at the entry `OverEntry` names. -/
-theorem rDom (E : RuntimeEnv A) : ApplyDom A rQ rhf relSpecs E 3 rs 0x40 [box 0, box 3] := by
-  simp only [ApplyDom]
-  rw [iteF (show ¬ IsScalar 0x40 by decide)]
-  intro hdr fn ar fixed ho
-  rw [rs, rV_at] at ho
-  cases ho
-  simp only [show applyCase ([] : List Nat).length 1 [box 0, box 3].length = .over false by decide]
-  refine ⟨fun q hq h0 _ => absurd h0 (by subst hq; decide), fun h => absurd h (by decide),
-    fun h => absurd h (by decide), fun _ w hw => (by rw [rRefs] at hw; cases hw), fun h => (nomatch h),
-    fun _ _ _ => (by decide), fun spec hS n V₀ rd₀ hoc s₁ hOE => ?_⟩
-  simp only [relSpecs, ↓reduceIte, Option.some.injEq] at hS
-  subst hS
-  have hV₀ : V₀ = rV := by
-    unfold OverCall at hoc
-    simp only [Bool.false_eq_true, ↓reduceIte] at hoc
-    rw [iteF (show rHdr.rc ≠ 1 by decide), rRefs] at hoc
-    exact hoc.1.trans (nil_view rV).symm
-  subst hV₀
-  -- the entry `OverEntry` names: `rs`'s counts, the ledger `apply_oversat`'s skips, none (no
-  -- fixed argument to increment)
-  obtain ⟨-, K, raw', mt, hK, -, rfl⟩ := hOE
-  simp only [OverSkips, Bool.false_eq_true, ↓reduceIte] at hK
-  obtain ⟨o, ho, hK⟩ := hK
-  rw [rs, rV_at] at ho; cases ho
-  obtain rfl : K = [] := by rw [hK]; decide
-  have ha : ∀ q, argRefs [box 0] q = 0 := argRefs_take
-  have h0 : ∀ q, argRefs ([] : List Nat) q = 0 := fun q => by simp [argRefs]
-  intro hd hl ht hidle hV hrd hm htok _ g V₂ rd₂ hpost
-  obtain ⟨obs, -, hg, -, hrel⟩ := hpost
-  have hg' : [box 0] = [g] := hg
-  simp only [List.cons.injEq, and_true] at hg'
-  subst hg'
-  have hV₂ : V₂ = rV₁ := by
-    obtain ⟨o, rc', ho, hdec, o', ho', hV', -⟩ := hrel
-    rw [rV_at] at ho ho'; cases ho; cases ho'
-    rw [show decRef rC.1.rc = some (-2) by decide] at hdec; cases hdec
-    exact hV'
-  have hstep := OtherStep.releaseLive (A := A) hd hl ht (a := 0x40) (o := rC) (rc' := -2)
-    (by simp [RunState.callee, RunState.calleeHf, GState.markHeld_nil, ha, h0, rs, rheld, rmine, rhf,
-          heldOf, List.lookup, rHdr])
-    (GState.not_reserved_nil rfl _) (by rw [hV]; rfl) (by decide) (by decide)
-    (.inl (by simp [RunState.callee, RunState.calleeHf, ha, h0, rs, rmine, rhf, heldOf, List.lookup, rHdr]))
-    (by rw [hV, hrd]; exact hrel)
-    (fun _ _ => by
-      simp [RunState.callee, RunState.calleeHf, GState.markHeld_nil, ha, h0, rs, rheld, rmine, rhf,
-        heldOf, List.lookup, rHdr])
-  refine ⟨_, _, _, .env hstep (.done _), rfl, rfl, funext fun q => ?_, htok, hidle, ?_, ?_⟩
-  · rw [show _ = argRefs [box 0] q from congrFun hm q, ha]
-    simp [resultRefs, box_isScalar]
-  · -- the drop after the call, from `-2`, exhausts nothing
-    intro _ _
-    have hno : ∀ c, ¬ DropExhausts V₂.heap 0x40 c := by
-      rw [hV₂]; exact no_exhaust rV₁_at (by decide)
-    exact ⟨fun _ _ c hc => absurd hc (hno c), fun c hc => absurd hc (hno c),
-      fun b _ _ hb => absurd hb (hno b)⟩
-  · intro V₃ rd₃ _ τ _
-    rw [iteT (box_isScalar 0)]
-    show DecEachDom A rQ rhf τ [box 3]
-    simp only [DecEachDom]
-    rw [iteT (box_isScalar 3)]
-    trivial
-
-/-- **A release during the code, at the entry `apply_oversat` builds**
-(`ApplyAux.nestRun`): the code's run another thread's release, `rC`
-dropped to `-1` after the call, the call holding none of it. -/
-example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStep A rQ rhf) (OtherStep A rQ rhf) c p rs u ∧ u.g.V = rV₃ ∧
-      u.g.V.heap 0x40 = some (⟨-1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []) ∧
-      u.mine 0x40 = 0 := by
-  obtain ⟨c, p, u, hrun, hV, -, hm, -⟩ := ApplyAux.nestRun 3 rs (rApply E) (rDom E) rdisc rlaid rtoks (GState.callIdle_nil rfl)
-    (fun q => by
-      rw [argRefs_cons_obj (by decide), argRefs_scalars]
-      by_cases e : q = 0x40
-      · subst e; decide
-      · simp [single, e])
-  refine ⟨c, p, u, hrun, hV, by rw [hV]; decide, ?_⟩
-  have h40 := hm 0x40
-  rw [argRefs_cons_obj (by decide), argRefs_scalars] at h40
-  have : resultRefs (box 0) 0x40 = 0 := by simp [resultRefs, box_isScalar]
-  have : rs.mine 0x40 = 1 := by decide
-  simp [single] at h40; omega
+/-- **The release during the code is no sequential legal run**:
+`relSpec`'s observation is empty while the view changes, so it is not
+legal (`CodeSpec.Legal`), and its application's domain, which asks the
+code's contract at the entry (`CodeLiftsAt`), is not met there. The
+other thread's release is an `OtherStep` between the code's own steps:
+the concurrent contract's case, not the sequential lift's. -/
+theorem rel_not_legal (E : RuntimeEnv A) : ¬ relSpec.Legal E [box 0] rV rrd := by
+  intro h
+  obtain ⟨⟨-, -, t, hrun, htV, -⟩, -⟩ :=
+    h ⟨[], none⟩ (.ok (box 0, rV₁, rrd₁)) ⟨rfl, rfl, box_isScalar 0, rrel⟩
+  cases hrun
+  have := congrArg (fun V : AllocView => V.heap 0x40) htV
+  simp only [CallState.entry] at this
+  exact absurd this (by decide)
 
 /-- `rC` after the call's retain: at `-4`, on the bytes. -/
 def rVi : AllocView := { rV with heap := fun c => (rV.heap c).map fun o =>
@@ -1095,12 +1080,13 @@ theorem r_no_release {hf c p : Nat → Nat} {κ t : RunState} (hd : Discipline r
   have := h (by decide)
   omega
 
-/-- **The entry `CodeRunsAt` is no longer asked at**: a caller run from
+/-- **An entry the code's run is not asked at**: a caller run from
 `rs` reaches `rs`'s view and bytes with the callee's entry there, its
 argument a scalar, in the discipline, its frame holding all three of
 `rC`'s references; from it no run of the callee reaches `relSpec`'s
-outcome, `rC` at `-2`. A `CodeRunsAt` asked at every entry of the
-call's view and bytes reached from `rs` would ask it there. -/
+outcome, `rC` at `-2`. A code run (`CodeRunsAt`) asked at every entry
+of the call's view and bytes reached from `rs` would ask it there;
+`CodeLiftsAt` asks it at the one entry `OverEntry` names. -/
 example : ∃ (c p : Nat → Nat) (t : RunState),
     GRun (OwnStep A rQ rhf) (OtherStep A rQ rhf) c p rs t ∧ t.g.V = rV ∧ t.g.rd = rrd ∧
       Discipline rQ (t.calleeHf rhf (argRefs [box 0])) (t.callee (argRefs [box 0])) ∧
@@ -1245,17 +1231,6 @@ theorem kOverCall : OverCall false 0x40 eHdr 0x1000 1 [] 24 ks.g.V ks.g.rd (kV.r
 /-- The view after `apply_oversat`: `eC` retired, then freed. -/
 def kV₃ : AllocView := { kV.retire 0x40 24 with pending := (kV.retire 0x40 24).pending.erase (0x40, 24) }
 
-/-- The identity's run on one argument, from any entry: no step. -/
-theorem idRuns_one {hf : Nat → Nat} {Q : Nat → Prop} {κ : RunState} {P : Nat → RunState → Prop}
-    {x : Nat} (hP : P x κ) (V₀ : AllocView) (rd₀ : ByteReader) : CodeRunsAt A Q hf κ idSpec [x] V₀ rd₀ P := by
-  intro _ _ _ hidle hV hrd hm htok _ g V₂ rd₂ hpost
-  obtain ⟨obs, -, hg, rfl, rfl⟩ := hpost
-  simp only [List.cons.injEq, and_true] at hg
-  subst hg
-  refine ⟨_, _, κ, .done _, hV, hrd, ?_, htok, hidle, hP⟩
-  rw [hm]; funext q
-  rw [argRefs_cons_result]; simp [argRefs]
-
 /-- The second round's domain at a state of `gC` with `B`'s counts as
 at the return and no reference to it parked. -/
 theorem kDom₂ (E : RuntimeEnv A) {τ : RunState} (hV : τ.g.V.heap 0x100 = some gC)
@@ -1276,7 +1251,7 @@ theorem kDom₂ (E : RuntimeEnv A) {τ : RunState} (hV : τ.g.V.heap 0x100 = som
     exact absurd hx (no_exhaust hI (by decide) _)
   · simp only [idSpecs, ↓reduceIte, Option.some.injEq] at hS
     subst hS
-    exact idRuns_one trivial V₁ rd₁
+    exact idLifts (by decide) trivial V₁ rd₁
 
 /-- The second round's commitment fails at a state of `gC` where a
 marking parks a reference to `B`. -/
@@ -1321,7 +1296,7 @@ theorem kDom (E : RuntimeEnv A) : ApplyDom A kQ khf idSpecs E 2 ks 0x40 [0x100, 
   rw [ks, kV_f] at ho; cases ho
   obtain rfl : K = [] := by rw [hK]; decide
   have hK0 : (ks.g.L ++ []).count (InFlight.incPending 0x300) = 1 := by decide
-  refine idRuns_one ⟨fun _ h => absurd rfl h, fun V₃ rd₃ hret σ₃ hOX => ?_⟩ _ rd₀
+  refine idLifts (by decide) ⟨fun _ h => absurd rfl h, fun V₃ rd₃ hret σ₃ hOX => ?_⟩ _ rd₀
   have hV₃ : V₃.heap = (kV.retire 0x40 n).heap := by
     unfold OverReturn at hret
     simp only [Bool.false_eq_true, ↓reduceIte] at hret

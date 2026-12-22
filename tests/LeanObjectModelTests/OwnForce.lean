@@ -13,15 +13,17 @@ Non-vacuity of `OwnForce.lean`, every premise discharged on a concrete
 heap and bytes:
 - the forcing of an unforced single-threaded thunk `T` (`0x40`, count 1,
   the caller's frame's reference), lent by the caller (protected, `Q`),
-  whose closure `F` (`0x80`, exclusive, the thunk's edge) is of an
-  identity-like code: applied to `lean_box(0)` it returns it, while
-  another thread releases one of its two references to the unrelated
-  multi-threaded `M` (`0x100`, `-2` to `-1`, an `OtherStep` inside the
-  code's run, `OtherStep.releaseLive`). `ThunkForce.ownRun`: the claim
-  (an own in-place update), `F` freed by `lean_apply_1`'s release, the
-  code's run, the store (an own in-place update), ending with `T`
-  forced to `box 0`, `F` gone and `M` at `-1`; `ThunkGetOwn.ownRun` on
-  the same (the scalar result's `lean_inc`, no step);
+  whose closure `F` (`0x80`, exclusive, the thunk's edge) is of the
+  identity code: applied to `lean_box(0)` it returns it, with no step,
+  its sequential contract met at the entry (`CodeLiftsAt`,
+  `liftsReturn`), beside the unrelated multi-threaded `M` (`0x100`,
+  another thread's). `ThunkForce.ownRun`: the claim (an own in-place
+  update), `F` freed by `lean_apply_1`'s release, the code's run, the
+  store (an own in-place update), ending with `T` forced to `box 0` and
+  `F` gone; `ThunkGetOwn.ownRun` on the same (the scalar result's
+  `lean_inc`, no step). Another thread's step inside the code's run (a
+  release of `M`) is a concurrent contract's case, not a sequential
+  code's (`OwnApply`'s `rel_not_legal`);
 - the forcing of an unforced thunk whose exclusive closure captures a
   heap object `hK` (`0x100`) and whose code returns it, no step: the
   release frees the closure, moving the capture's reference to the
@@ -150,14 +152,34 @@ theorem laid : s.Laid A caller := wf.laid.laidOff
 theorem toks : s.g.TokensOK := by
   refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [s, V] at hb
 
-/-- An identity-like code of one argument, a scalar, which it returns,
-during which another thread releases a reference to `M`. -/
+/-- An identity code of one argument, a scalar, which it returns with
+no step. -/
 def mSpec : CodeSpec where
   Pre _ _ _ := True
   Exec args V rd obs
-    | .ok (r, V', rd') => obs = ⟨[], none⟩ ∧ args = [r] ∧ IsScalar r ∧
-        DecRefLive 0x100 V rd (.ok (V', rd'))
+    | .ok (r, V', rd') => obs = ⟨[], none⟩ ∧ args = [r] ∧ IsScalar r ∧ V' = V ∧ rd' = rd
     | .abort => False
+
+/-- **A code returning an argument with no step meets its sequential
+contract** at every entry (`CodeLiftsAt`): its execution's observed run
+is empty, and its return state is the lifted entry. -/
+theorem liftsReturn {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState}
+    {spec : CodeSpec} {xs : List Nat} {Vc : AllocView} {rdc : ByteReader} {P : Nat → RunState → Prop}
+    (x : Nat) (hx : x < addrSpace) (hxs : argRefs xs = resultRefs x)
+    (hexec : ∀ obs out, spec.Exec xs Vc rdc obs out → obs = ⟨[], none⟩ ∧ out = .ok (x, Vc, rdc))
+    (hbound : (⟨[], none⟩ : CallObs).demand (CallState.entry xs Vc rdc) ≤ spec.bound xs Vc.heap)
+    (hP : P x κ) : CodeLiftsAt A Q hf E κ spec xs Vc rdc P := by
+  intro hd _ _ _ hV hrd hm hmt _
+  refine ⟨fun obs out h => ?_, fun obs g V₂ rd₂ h => ?_⟩
+  · obtain ⟨rfl, rfl⟩ := hexec obs out h
+    exact ⟨⟨hx, rfl, _, .refl _, rfl, rfl, hxs, rfl, rfl⟩, hbound⟩
+  · obtain ⟨rfl, he⟩ := hexec obs _ h
+    cases he
+    refine ⟨trivial, fun K hK => ?_⟩
+    cases hK
+    have e : (⟨Vc, rdc, resultRefs x, [], []⟩ : CallState) = CallState.entry xs κ.g.V κ.g.rd := by
+      rw [hV, hrd, CallState.entry, hxs]
+    rw [e, RunState.lift_entry hm (fun q => by have := hd.held_ge q; omega) hmt]; exact hP
 
 def mSpecs : CodeSpecs := fun fn => if fn = 0x1000 then some mSpec else none
 
@@ -172,10 +194,10 @@ def V₁ : AllocView := V.setThunk 0x40 tHdr 24 0 0
 /-- After the release: `F` freed. -/
 def Vr : AllocView := V₁.freeObj 0x80
 
-/-- After the code: another thread's release of `M`. -/
-def V₂ : AllocView := { Vr with heap := Vr.heap.setRc 0x100 (-1) }
+/-- After the code: no change. -/
+def V₂ : AllocView := Vr
 
-def rd₂ : ByteReader := writeBytes rd₁ 0x100 (rcBytes (-1))
+def rd₂ : ByteReader := rd₁
 
 /-- After the store: `T` forced to `box 0`. -/
 def V' : AllocView := V₂.setThunk 0x40 tHdr 24 (box 0) 0
@@ -192,18 +214,13 @@ theorem hrel {rdc : ByteReader} : ReleaseClosure 0x80 V₁ rdc Vr rdc :=
     rw [iteT (show fHdr.rc = 1 from rfl)]
     exact ⟨F, 24, by decide, by decide, rfl, fun _ _ => rfl⟩⟩
 
-theorem hdecM : DecRefLive 0x100 Vr rd₁ (.ok (V₂, rd₂)) :=
-  ⟨M, -1, by decide, by decide, M, by decide, rfl,
-    fun x hx => writeBytes_writesOnly rd₁ 0x100 (rcBytes (-1)) x (by simpa [rcBytes] using hx),
-    writeBytes_bytesAt _ _ _⟩
-
 theorem happ (E : RuntimeEnv A) : Apply1 mSpecs E 0x80 (box 0) V₁ rd₁ (.ok (box 0, V₂, rd₂)) := by
   refine ⟨by simp, ?_⟩
   simp only [ApplyAux]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   refine ⟨fHdr, 0x1000, 1, [], by decide, ?_⟩
   simp only [show applyCase ([] : List Nat).length 1 [box 0].length = .exact by decide]
-  exact ⟨mSpec, rfl, Vr, rd₁, hrel, trivial, ⟨[], none⟩, rfl, rfl, box_isScalar 0, hdecM⟩
+  exact ⟨mSpec, rfl, Vr, rd₁, hrel, trivial, ⟨[], none⟩, rfl, rfl, box_isScalar 0, rfl, rfl⟩
 
 theorem hforce (E : RuntimeEnv A) : ThunkForce mSpecs E 0x40 s.g.V s.g.rd (.ok (box 0, V', rd')) :=
   ⟨tHdr, 24, 0x80, rfl, by decide, rd₁, hw₁, hz₁, V₂, rd₂, tHdr, happ E, by decide, rfl,
@@ -231,9 +248,9 @@ theorem app_result {E : RuntimeEnv A} {rdc : ByteReader} {r : Nat} {W : AllocVie
 
 /-- **The forcing's domain, met**: the thunk single-threaded and
 positive; the claim's rule vacuous (nothing of `Q` but the thunk); the
-application's domain at the state the claim leaves, its code's run the
-other thread's release of `M` (`OtherStep.releaseLive`, at the entry
-`ReleaseEntry` names); the result a scalar word. -/
+application's domain at the state the claim leaves, its code's
+sequential contract met (`liftsReturn`: no step); the result a scalar
+word. -/
 theorem hdom (E : RuntimeEnv A) : ForceDom A Q caller mSpecs E s 0x40 := by
   intro hdr size c ht
   rw [show s.g.V.heap 0x40 = some T from rfl] at ht
@@ -254,46 +271,26 @@ theorem hdom (E : RuntimeEnv A) : ForceDom A Q caller mSpecs E s 0x40 := by
     fun spec hS Vc rdc' hrc s₁ hRE => ?_⟩
   simp only [mSpecs, ↓reduceIte, Option.some.injEq] at hS
   subst hS
-  -- the release frees `F`
-  have hVc : Vc = Vr := by
-    obtain ⟨hdr', fn', ar', fixed', ho', hif⟩ := hrc
-    rw [show (s.thunkClaim 0x40 tHdr 24 0x80 rdc).g.V.heap 0x80 = some F from (by decide : V₁.heap 0x80 = some F)] at ho'
-    cases ho'
-    rw [iteT (show fHdr.rc = 1 from rfl)] at hif
-    obtain ⟨-, -, -, -, hV', -⟩ := hif
-    exact hV'
-  subst hVc
-  obtain ⟨-, -, K, -, rfl⟩ := hRE
-  have ha : ∀ q, argRefs ([] ++ [box 0]) q = 0 := fun q => by
-    simp only [List.nil_append, argRefs, List.count_singleton]
-    split
-    · rfl
-    · rename_i hs; simp only [beq_iff_eq]; split
-      · rename_i e; subst e; exact absurd (box_isScalar 0) hs
-      · rfl
-  intro hd hl ht hidle hV hrd hm htok _ g W rdw hpost
-  obtain ⟨obs, -, hg, -, hdec⟩ := hpost
-  have hg' : [] ++ [box 0] = [g] := hg
-  simp only [List.nil_append, List.cons.injEq, and_true] at hg'
-  subst hg'
-  have hstep := OtherStep.releaseLive (A := A) hd hl ht (a := 0x100) (o := M) (rc' := -1)
-    (by simp [RunState.callee, RunState.calleeHf, GState.markHeld_nil, RunState.thunkClaim, s,
-          held, caller, heldOf, List.lookup, argRefs, single] <;> decide)
-    (GState.not_reserved_nil rfl _) (by rw [hV]; decide) (by decide) (by decide)
-    (.inr ⟨by decide, GState.not_marked_nil rfl _⟩) (by rw [hV, hrd]; exact hdec)
-    (fun h => absurd h (by unfold Q; decide))
-  refine ⟨_, _, _, .env hstep (.done _), rfl, rfl, funext fun q => ?_, htok, hidle, trivial⟩
-  rw [show _ = argRefs ([] ++ [box 0]) q from congrFun hm q, ha]
-  simp [resultRefs, box_isScalar]
+  have ha : argRefs ([] ++ [box 0]) = resultRefs (box 0) := funext fun q => by
+    simp only [List.nil_append, argRefs, resultRefs, List.count_singleton]
+    by_cases hs : IsScalar q
+    · simp [hs, box_isScalar]
+    · have hb : q ≠ box 0 := fun e => hs (e ▸ box_isScalar 0)
+      simp [hs, box_isScalar, Ne.symm hb]
+  refine liftsReturn (box 0) (by decide) ha (fun obs out h => ?_) (Nat.le_refl 0) trivial
+  match out, h with
+  | .ok (r, W, rdw), ⟨h0, hg, _, h1, h2⟩ =>
+    have hg' : [] ++ [box 0] = [r] := hg
+    simp only [List.nil_append, List.cons.injEq, and_true] at hg'
+    subst h0 hg' h1 h2; exact ⟨rfl, rfl⟩
 
 /-- **The forcing of `T` as one caller run** (`ThunkForce.ownRun`): the
-claim, `F`'s release and the code's run with another thread's release
-of `M` inside it, the store; `T` forced to `box 0`, `F` freed, `M` at
-`-1`, the call holding what it held. -/
+claim, `F`'s release, the code's run (no step), the store; `T` forced
+to `box 0`, `F` freed, `M` untouched, the call holding what it held. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     GRun (OwnStep A (fun a => Q a ∧ a ≠ 0x40) caller) (OtherStep A Q caller) c p s u ∧
       u.g.V = V' ∧ u.g.V.heap 0x40 = some (tHdr, .sealed .thunk 24 [box 0, 0]) ∧
-      u.g.V.heap 0x80 = none ∧ u.g.V.heap 0x100 = some (⟨-1, 8, 0, 0⟩, .ctor [] []) ∧
+      u.g.V.heap 0x80 = none ∧ u.g.V.heap 0x100 = some M ∧
       u.mine = s.mine := by
   obtain ⟨c, p, u, hrun, hV, -, hm, -⟩ :=
     ThunkForce.ownRun s (hforce E) (hdom E) disc laid toks (GState.callIdle_nil rfl) rfl (by decide)
@@ -614,13 +611,12 @@ theorem hhdom (E : RuntimeEnv A) : ForceDom A hQ hcaller kSpecs E hs 0x40 := by
     fun spec hS Vc rdc' _ s₁ _ => ?_⟩
   simp only [kSpecs, ↓reduceIte, Option.some.injEq] at hS
   subst hS
-  intro _ _ _ hidle hVk hrdk hm htok _ g W rdw hpost
-  obtain ⟨obs, -, hg, hW, hrdw⟩ := hpost
-  have hg' : [0x100] ++ [box 0] = [g, box 0] := hg
-  simp only [List.cons_append, List.nil_append, List.cons.injEq, and_true] at hg'
-  subst hg'
-  exact ⟨_, _, _, .done _, hVk.trans hW.symm, hrdk.trans hrdw.symm,
-    hm.trans (funext hargs), htok, hidle, trivial⟩
+  refine liftsReturn 0x100 (by decide) (funext hargs) (fun obs out h => ?_) (Nat.le_refl 0) trivial
+  match out, h with
+  | .ok (r, W, rdw), ⟨h0, hg, h1, h2⟩ =>
+    have hg' : [0x100] ++ [box 0] = [r, box 0] := hg
+    simp only [List.cons_append, List.nil_append, List.cons.injEq, and_true] at hg'
+    subst h0 hg' h1 h2; exact ⟨rfl, rfl⟩
 
 /-- **The forcing of a thunk to a heap value as one caller run**
 (`ThunkForce.ownRun`): the closure freed by `lean_apply_1`'s release,
@@ -846,19 +842,18 @@ theorem shdom (E : RuntimeEnv A) : ForceDom A Q caller iSpecs E ss 0x40 := by
     fun spec hS Vc rdc' _ s₁ _ => ?_⟩
   simp only [iSpecs, ↓reduceIte, Option.some.injEq] at hS
   subst hS
-  intro _ _ _ hidle hVk hrdk hm htok _ g W rdw hpost
-  obtain ⟨obs, -, hg, hW, hrdw⟩ := hpost
-  have hg' : [] ++ [box 0] = [g] := hg
-  simp only [List.nil_append, List.cons.injEq, and_true] at hg'
-  subst hg'
-  refine ⟨_, _, _, .done _, hVk.trans hW.symm, hrdk.trans hrdw.symm, hm.trans (funext fun q => ?_),
-    htok, hidle, trivial⟩
-  simp only [List.nil_append, argRefs, resultRefs, box_isScalar, not_true, and_false, ite_false]
-  split
-  · rfl
-  · rename_i hsq; simp only [List.count_singleton, beq_iff_eq]; split
-    · rename_i e; subst e; exact absurd (box_isScalar 0) hsq
-    · rfl
+  have ha : argRefs ([] ++ [box 0]) = resultRefs (box 0) := funext fun q => by
+    simp only [List.nil_append, argRefs, resultRefs, List.count_singleton]
+    by_cases hs : IsScalar q
+    · simp [hs, box_isScalar]
+    · have hb : q ≠ box 0 := fun e => hs (e ▸ box_isScalar 0)
+      simp [hs, box_isScalar, Ne.symm hb]
+  refine liftsReturn (box 0) (by decide) ha (fun obs out h => ?_) (Nat.le_refl 0) trivial
+  match out, h with
+  | .ok (r, W, rdw), ⟨h0, hg, h1, h2⟩ =>
+    have hg' : [] ++ [box 0] = [r] := hg
+    simp only [List.nil_append, List.cons.injEq, and_true] at hg'
+    subst h0 hg' h1 h2; exact ⟨rfl, rfl⟩
 
 /-- **The forcing of a thunk at an overflowed single-threaded count as
 one caller run** (`ThunkForce.ownRun`): the single-threaded path, the
