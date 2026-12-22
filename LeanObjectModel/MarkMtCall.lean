@@ -381,4 +381,18 @@ theorem MarkMtCall.realize_ret {Q : Nat → Prop} {hf c₀ p₀ c p c₁ p₁ : 
   · exact absurd hidle₂ hI₂.notIdle
   · exact ⟨w, M, hrec, hR⟩
 
+
+/-- `OwnStepM.markMtCall` at one protected set (`OwnStep`). -/
+theorem OwnStep.markMtCall {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) {H₀ : LeanHeap} {w : Nat}
+    {M : List Nat} (hI : MarkMtCall.Inv H₀ w M s) :
+    MarkMtCall.Inv H₀ w M s' ∨ (s'.g.CallIdle ∧ MarkMtCall.Ret H₀ w M s'.g.V.heap s'.g.rd) :=
+  OwnStepM.markMtCall h hd hI
+
+/-- `OwnStepM.markMtCall_start` at one protected set (`OwnStep`). -/
+theorem OwnStep.markMtCall_start {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStep A Ψ Q hf c p s s') (hinv : s.g.Inv) (hidle : s.g.CallIdle) (hb : ¬ s'.g.CallIdle) :
+    ∃ w M, MarkMtCall.Inv s.g.V.heap w M s' ∧ ∃ o, s.g.V.heap w = some o ∧ isUnshared o.1.rc = true :=
+  OwnStepM.markMtCall_start h hinv hidle hb
+
 end LeanObjectModel

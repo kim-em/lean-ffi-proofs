@@ -579,4 +579,40 @@ theorem MarkSegment.solo {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunS
   have := hi (u₀.markRecord hf r M) (by simp [RunState.markStart])
   simp [RunState.markRecord] at this
 
+
+/-- `OwnStepM.markSolo_iter` at one protected set (`OwnStep`). -/
+theorem OwnStep.markSolo_iter {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat}
+    {M : List Nat} (hd : Discipline Q hf u₀) (hl : u₀.Laid A hf) (hidle : u₀.g.CallIdle)
+    (hm : 0 < u₀.mine r + hf r) (hw : IsScalar r → u₀.g.V.heap r = none)
+    (hM : MarkSet isUnshared u₀.g.V.heap r M) (hQ : ∀ x ∈ M, ¬ Q x)
+    {rec : Marking} {V : AllocView} {rd : ByteReader} {L : List InFlight}
+    (hroot : rec.root = r) (hres : rec.res = M) (hfl : rec.failed = false)
+    (hpk : rec.parked = fun q => u₀.mine q + hf q) (hby : rec.byCall = true)
+    (htr : rec.Tracks u₀.g.V u₀.g.rd V rd)
+    (hL : ∃ K, L = u₀.g.L ++ K ∧ ∀ e ∈ K, ∃ a d, e = .reset a d)
+    {t : MarkWalk} (hst : MarkStep isUnshared markMtRc (rec.walk V.heap) t) :
+    ∃ V' rd' L', OwnStep A Ψ Q hf (fun _ => 0) (fun _ => 0)
+        { u₀ with g := { u₀.g with V := V, rd := rd, L := L, marks := u₀.g.marks ++ [rec] } }
+        { u₀ with
+          g := { u₀.g with V := V', rd := rd', L := L', marks := u₀.g.marks ++ [rec.iter t] } } ∧
+      (rec.iter t).Tracks u₀.g.V u₀.g.rd V' rd' ∧ (rec.iter t).walk V'.heap = t ∧
+      ∃ K, L' = u₀.g.L ++ K ∧ ∀ e ∈ K, ∃ a d, e = .reset a d :=
+  OwnStepM.markSolo_iter hd hl hidle hm hw hM hQ hroot hres hfl hpk hby htr hL hst
+
+/-- `OwnStepM.markSolo_finish` at one protected set (`OwnStep`). -/
+theorem OwnStep.markSolo_finish {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat}
+    {M : List Nat} (hd : Discipline Q hf u₀) (hl : u₀.Laid A hf) (hidle : u₀.g.CallIdle)
+    (hm : 0 < u₀.mine r + hf r) (hw : IsScalar r → u₀.g.V.heap r = none)
+    (hM : MarkSet isUnshared u₀.g.V.heap r M)
+    {rec : Marking} {V : AllocView} {rd : ByteReader} {L : List InFlight}
+    (hroot : rec.root = r) (hres : rec.res = M) (hfl : rec.failed = false)
+    (hpk : rec.parked = fun q => u₀.mine q + hf q) (hby : rec.byCall = true)
+    (htr : rec.Tracks u₀.g.V u₀.g.rd V rd)
+    (hL : ∃ K, L = u₀.g.L ++ K ∧ ∀ e ∈ K, ∃ a d, e = .reset a d) (he : rec.todo = []) :
+    OwnStep A Ψ Q hf (fun _ => 0) (fun _ => 0)
+        { u₀ with g := { u₀.g with V := V, rd := rd, L := L, marks := u₀.g.marks ++ [rec] } }
+        { u₀ with g := { u₀.g with V := V, rd := rd, L := L } } ∧
+      MarkWrites M markMtRc u₀.g.V u₀.g.rd V rd :=
+  OwnStepM.markSolo_finish hd hl hidle hm hw hM hroot hres hfl hpk hby htr hL he
+
 end LeanObjectModel

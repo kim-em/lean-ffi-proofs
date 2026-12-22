@@ -578,4 +578,24 @@ theorem MarkMtCall.Track.fail {Q Q' : Nat → Prop} {hf : Nat → Nat} {s : RunS
       rw [hfr c hcM o ho y h1 h2 (.inl hnu)]
       exact hby c hcM o ho y h1 h2 (.inl hnr)
 
+
+/-- `OwnStepM.markMtTrack` at one protected set (`OwnStep`). -/
+theorem OwnStep.markMtTrack {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) (hl : s.Laid A hf)
+    {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat} {M : List Nat}
+    (hT : MarkMtCall.Track H₀ rd₀ w M s) :
+    MarkMtCall.Track H₀ rd₀ w M s' ∨
+      (s'.g.CallIdle ∧ ∀ r ∈ s.g.marks, r.byCall = true →
+        MarkRet H₀ rd₀ w r.reqs s'.g.V.heap s'.g.rd) :=
+  OwnStepM.markMtTrack h (fun _ h => h) (fun _ h h' => absurd h h') hd hl hT
+
+/-- `OwnStepM.markMtTrack_start` at one protected set (`OwnStep`). -/
+theorem OwnStep.markMtTrack_start {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) (hidle : s.g.CallIdle)
+    (hb : ¬ s'.g.CallIdle) (hsc : ∀ a, IsScalar a → s.g.V.heap a = none) :
+    ∃ w M, MarkMtCall.Track s.g.V.heap s.g.rd w M s' ∧
+      (∃ r ∈ s'.g.marks, r.byCall = true ∧ r.root = w) ∧
+      ∃ o, s.g.V.heap w = some o ∧ isUnshared o.1.rc = true :=
+  OwnStepM.markMtTrack_start h (fun _ h => h) (fun _ h h' => absurd h h') hd hidle hb hsc
+
 end LeanObjectModel
