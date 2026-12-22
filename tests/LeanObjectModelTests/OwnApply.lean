@@ -215,6 +215,7 @@ theorem mdisc : Discipline mQ mhf ms where
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [ms])
+  pendingEdge _ _ h := absurd h (by simp [ms])
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
   reserved _ h := absurd h (GState.not_reserved_nil rfl _)
@@ -580,6 +581,7 @@ theorem qdisc : Discipline mQ mhf qs where
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [qs])
+  pendingEdge _ _ h := absurd h (by simp [qs])
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
   reserved _ h := absurd h (GState.not_reserved_nil rfl _)
@@ -702,6 +704,7 @@ theorem pdisc : Discipline mQ mhf ps where
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [ps])
+  pendingEdge _ _ h := absurd h (by simp [ps])
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
   reserved _ h := absurd h (ps_not_reserved _)
@@ -818,6 +821,7 @@ theorem rdisc_of {mine hf : Nat} (h : mine + hf ≤ 3) (hf1 : 0 < hf) :
   owned a o ha ho h := by
     subst ha; rw [show rV.heap 0x40 = some rC from rfl] at ho; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp)
+  pendingEdge _ _ h := absurd h (by simp)
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
   reserved _ h := absurd h (GState.not_reserved_nil rfl _)
@@ -1188,6 +1192,7 @@ theorem kdisc : Discipline kQ khf ks where
   owned a o ha ho h := by
     subst ha; rw [show ks.g.V.heap 0x300 = some B from kB] at ho; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [ks])
+  pendingEdge _ _ h := absurd h (by simp [ks])
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
   reserved _ h := absurd h (GState.not_reserved_nil rfl _)
@@ -1392,7 +1397,8 @@ references beside the call's and its caller's, the start changes nothing
 but the markings, so every obligation of another thread's step is met. -/
 theorem kStartStep {σ : RunState} (hV : σ.g.V = kV₃) (hrd : σ.g.rd = krd)
     (hD : σ.g.D = []) (hmk : σ.g.marks = []) (hW : σ.mine 0x380 = 0) (hW1 : σ.g.held 0x380 = 1)
-    (hle : ∀ q, σ.mine q + khf q + heldOf [(0x380, 1), (0x300, 1)] q ≤ σ.g.held q) :
+    (hle : ∀ q, σ.mine q + khf q + heldOf [(0x380, 1), (0x300, 1)] q ≤ σ.g.held q)
+    (hE : ∀ r b, σ.g.L.count (.edgeInc r b) = 0) :
     OtherStep A kQ khf (fun _ => 0) (fun _ => 0) σ
       ⟨{ σ.g with marks := σ.g.marks ++ [kmark] }, σ.mine, σ.mineTok, σ.hfTok⟩ := by
   have hpk : ∀ q, ({ σ.g with marks := σ.g.marks ++ [kmark] } : GState).markHeld q =
@@ -1401,7 +1407,8 @@ theorem kStartStep {σ : RunState} (hV : σ.g.V = kV₃) (hrd : σ.g.rd = krd)
   refine ⟨.walk (kStart hV hrd hW1 hD hmk), fun q => ?_, fun q hq h0 => ?_, rfl, fun x hx => ?_, fun x o' y hx hlt => ?_,
     fun x o _ _ hne => absurd rfl hne, fun x o o' y hx hx' hlt => ?_, rfl, rfl,
     fun _ _ => ⟨rfl, rfl, fun _ _ _ => rfl⟩, fun y z _ _ hne => absurd rfl hne,
-    fun x hx => absurd hx (GState.not_reserved_nil hmk x), fun x hx _ => ?_⟩
+    fun x hx => absurd hx (GState.not_reserved_nil hmk x), fun x hx _ => ?_,
+    fun r b hr => absurd hr (by rw [hE]; exact Nat.lt_irrefl 0)⟩
   · rw [GState.markHeld_nil hmk, hpk, Nat.zero_max, Nat.zero_add]; exact hle q
   · subst hq; exact absurd h0 (by decide)
   · rcases hx with hx | hx
@@ -1507,7 +1514,15 @@ example (E : RuntimeEnv A) : ∃ (c p c' p' : Nat → Nat) (σ₃ τ : RunState)
       omega
   have hm₃' : σ₃.mine 0x300 = 1 := by rw [hmine]; decide
   have hh₃ : σ₃.g.held 0x300 = 2 := by rw [hheld]; decide
-  have hstep := kStartStep hV₃ hrd₃ hD₃ hmk₃ (by rw [hmine]; decide) (by rw [hheld]; decide) hle
+  have hE : ∀ r b, σ₃.g.L.count (.edgeInc r b) = 0 := fun r b => by
+    rw [hσ₃]
+    show L₃.count _ = 0
+    have hLK' : L₁ = ks.g.L ++ K := hLK
+    rw [hL₃', hLK', List.count_append]
+    have : K.count (.edgeInc r b) = 0 := List.count_eq_zero.mpr fun hx => by
+      obtain ⟨⟨c, e | e⟩, -⟩ := hK _ hx <;> cases e
+    rw [this]; simp [ks]
+  have hstep := kStartStep hV₃ hrd₃ hD₃ hmk₃ (by rw [hmine]; decide) (by rw [hheld]; decide) hle hE
   refine ⟨_, _, _, _, σ₃, _, hrun, kDom₂ E hg hm₃' hh₃ hK0 (GState.markHeld_nil hmk₃ _),
     hrun.append (.env hstep (.done _)), rfl, rfl, rfl, rfl, rfl,
     kParked_not_dom E hg hm₃' hh₃ hK0 ?_⟩

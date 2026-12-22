@@ -54,43 +54,64 @@ variable {A : AddrProfile}
 
 /-! ## What a run keeps of what the frame holds -/
 
-/-- An object the caller's frame holds survives a step of the call, its
-body unchanged: it stays held (`Discipline.held_ge` after the step), so
-live, and a primitive changes only counts of what survives it
-(`RCMove`). -/
+/-- An in-place update changes only the object it updates, whose body
+its guard admits. -/
+theorem update_keeps {Q : Nat → Prop} {c p : Nat → Nat} {g g' : GState} {y x : Nat}
+    {oy oy' o o' : Obj} (hu : UpdateStep A Q c p g g' y oy oy') (ho : g.V.heap x = some o)
+    (ho' : g'.V.heap x = some o') (hg : ∀ hdr, ¬ Obj.UpdateGuard (hdr, o.2)) : o'.2 = o.2 := by
+  by_cases e : x = y
+  · subst e
+    rw [hu.obj] at ho; cases ho
+    exact absurd hu.guard (hg oy.1)
+  · rw [hu.heap_ne e, ho] at ho'; cases ho'; rfl
+
+/-- An object the caller's frame holds, of a body no in-place update
+touches (`Obj.UpdateGuard` fails at any header: a closure's, say),
+survives a step of the call, its body unchanged: it stays held
+(`Discipline.held_ge` after the step), so live, and a primitive changes
+only counts of what survives it (`RCMove`); an in-place update changes
+another object. -/
 theorem OwnStep.frameBody {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStep A Q hf c p s s') (hd : Discipline Q hf s) {x : Nat} (hx : 1 ≤ hf x) {o : Obj}
-    (ho : s.g.V.heap x = some o) : ∃ o', s'.g.V.heap x = some o' ∧ o'.2 = o.2 := by
+    (ho : s.g.V.heap x = some o) (hg : ∀ hdr, ¬ Obj.UpdateGuard (hdr, o.2)) :
+    ∃ o', s'.g.V.heap x = some o' ∧ o'.2 = o.2 := by
   obtain ⟨-, hd', hinv'⟩ := h.discipline hd
   obtain ⟨-, o', ho'⟩ := hinv'.1.held_live (a := x) (by have := hd'.held_ge x; omega)
-  obtain ⟨_, hmv⟩ := (h.facts hd.inv).move
-  exact ⟨o', ho', by rw [(hmv.2.2 x o o' ho ho').1]⟩
+  rcases (h.facts hd.inv).move with ⟨_, hmv⟩ | ⟨y, oy, oy', hu, -⟩
+  · exact ⟨o', ho', by rw [(hmv.2.2 x o o' ho ho').1]⟩
+  · exact ⟨o', ho', update_keeps hu ho ho' hg⟩
 
-/-- An object the caller's frame holds survives another thread's step,
-its body unchanged (`OtherStep.frame`: the bodies of what the caller
-retains are kept). -/
+/-- An object the caller's frame holds, of a body no in-place update
+touches, survives another thread's step, its body unchanged
+(`OtherStep.frame`: the bodies of what the caller retains are kept, but
+for an in-place update, which changes another object). -/
 theorem OtherStep.frameBody {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OtherStep A Q hf c p s s') (hd : Discipline Q hf s) {x : Nat} (hx : 1 ≤ hf x) {o : Obj}
-    (ho : s.g.V.heap x = some o) : ∃ o', s'.g.V.heap x = some o' ∧ o'.2 = o.2 := by
+    (ho : s.g.V.heap x = some o) (hg : ∀ hdr, ¬ Obj.UpdateGuard (hdr, o.2)) :
+    ∃ o', s'.g.V.heap x = some o' ∧ o'.2 = o.2 := by
   obtain ⟨-, hd', hinv'⟩ := h.discipline hd
   obtain ⟨-, o', ho'⟩ := hinv'.1.held_live (a := x) (by have := hd'.held_ge x; omega)
-  exact ⟨o', ho', (h.frame hd).2.2 x o o' (.root hx) ho ho'⟩
+  rcases (h.frame hd).2.2 with hb | ⟨y, oy, oy', hu⟩
+  · exact ⟨o', ho', hb x o o' (.root hx) ho ho'⟩
+  · exact ⟨o', ho', update_keeps hu ho ho' hg⟩
 
 /-- **An object the caller's frame holds is kept through a call's run**:
-there at the end, its body the same. -/
+there at the end, its body the same, when no in-place update touches
+its body. -/
 theorem GRun.frameBody {Q : Nat → Prop} {hf c p : Nat → Nat} {s t : RunState}
     (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s t) (hd : Discipline Q hf s) {x : Nat}
-    (hx : 1 ≤ hf x) {o : Obj} (ho : s.g.V.heap x = some o) :
+    (hx : 1 ≤ hf x) {o : Obj} (ho : s.g.V.heap x = some o)
+    (hg : ∀ hdr, ¬ Obj.UpdateGuard (hdr, o.2)) :
     ∃ o', t.g.V.heap x = some o' ∧ o'.2 = o.2 := by
   induction h generalizing o with
   | done => exact ⟨o, ho, rfl⟩
   | own hs _ ih =>
-    obtain ⟨o₁, ho₁, e₁⟩ := hs.frameBody hd hx ho
-    obtain ⟨o', ho', e'⟩ := ih (hs.discipline hd).2.1 ho₁
+    obtain ⟨o₁, ho₁, e₁⟩ := hs.frameBody hd hx ho hg
+    obtain ⟨o', ho', e'⟩ := ih (hs.discipline hd).2.1 ho₁ (by rw [e₁]; exact hg)
     exact ⟨o', ho', e'.trans e₁⟩
   | env hs _ ih =>
-    obtain ⟨o₁, ho₁, e₁⟩ := hs.frameBody hd hx ho
-    obtain ⟨o', ho', e'⟩ := ih (hs.discipline hd).2.1 ho₁
+    obtain ⟨o₁, ho₁, e₁⟩ := hs.frameBody hd hx ho hg
+    obtain ⟨o', ho', e'⟩ := ih (hs.discipline hd).2.1 ho₁ (by rw [e₁]; exact hg)
     exact ⟨o', ho', e'.trans e₁⟩
 
 /-- Under `Rely`, a protected object with a positive count after it had
@@ -207,7 +228,7 @@ theorem OverCall.composeRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState)
     simp only [RunState.calleeHf, a, hmine, e]; rw [argRefs_append]
     simp only [single_self] at *; omega
   obtain ⟨h₁, ho₁⟩ := ho₁
-  obtain ⟨of, hof, eof⟩ := GRun.frameBody hcal hdc hframe ho₁
+  obtain ⟨of, hof, eof⟩ := GRun.frameBody hcal hdc hframe ho₁ fun _ h => h
   simp only at eof
   -- counts at most 0 at entry stay so
   have hR₁ := (hr₁.call hd).2.2.2.2
@@ -283,7 +304,8 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
   refine ⟨.prim ⟨hprim, rfl, rfl, by simpa [GState.Inv] using hG, rfl, rfl, rfl, rfl⟩,
     fun q => ?_, fun q hq hq' => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x ox hx hpos hne => ?_, fun x ox o' y hx hx' hlt _ _ => ?_, rfl, rfl, fun b hb => ?_,
-    OtherStep.staleRule_of fun y z _ _ => ?_, fun x hx hch => ?_, fun x hx hx' => absurd hx hx'⟩
+    OtherStep.staleRule_of fun y z _ _ => ?_, fun x hx hch => ?_, fun x hx hx' => absurd hx hx',
+    fun r b hr => ?_⟩
   · have := hd.markHeld_le q
     simp only [GState.markHeld, Nat.max_self] at this ha ⊢
     by_cases e : q = a
@@ -323,6 +345,12 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
       simp only [List.count_append]
       split <;> simp
     · exact h2 h1
+  · -- a pending edge's object is private, so not the released one, which the call sees
+    obtain ⟨hrD, hrR, hrV, -⟩ := hd.pendingEdge r b hr
+    have hra : r ≠ a := fun e => hrV (e ▸ hv)
+    refine ⟨hheap r hra, hrD, hrR, fun z => ?_⟩
+    simp only [List.count_append]
+    split <;> simp
 
 /-! ## The scalar arm's drops -/
 

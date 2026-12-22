@@ -1476,8 +1476,9 @@ and its exit are on main.
     allocator backing, and the set it ranges over grows as in (1) (that
     `f` is still a closure, so not a task, is derived: the caller keeps
     its reference over the call, so the callee's frame holds it, and a
-    run keeps an object its frame holds there, its body unchanged,
-    `GRun.frameBody`, from `OtherStep.frame`);
+    run keeps an object its frame holds there, its body unchanged when
+    no in-place update can touch it, as none touches a closure's
+    (`Obj.UpdateGuard`), `GRun.frameBody`, from `OtherStep.frame`);
     (3) it touches no single-threaded protected object: what it touches
     at the end is `f` and the references of what it can exhaust then,
     surviving children included; for `f` and its fixed arguments this
