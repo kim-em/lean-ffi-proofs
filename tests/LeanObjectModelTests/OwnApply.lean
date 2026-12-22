@@ -1516,7 +1516,8 @@ example (E : RuntimeEnv A) : ∃ (c p c' p' : Nat → Nat) (σ₃ τ : RunState)
 /-- **The exclusive closure's token, pinned**: at every state
 `OverEntry` names for `apply_oversat` of `eC` from `ks`, the retired
 block is the call's token; at every state `OverExit` names after it,
-the block is no longer a token (spent). -/
+from any state whose tokens are each recorded once and which holds the
+block's, the block is no longer a token, nor the call's (spent). -/
 example {V₀ : AllocView} {rd₀ : ByteReader} {s₁ : RunState}
     (h : OverEntry A kQ khf ks false 0x40 eHdr [] 24 V₀ rd₀ s₁) :
     s₁.g.raw = [(0x40, 24)] ∧ s₁.mineTok (0x40, 24) := by
@@ -1526,12 +1527,17 @@ example {V₀ : AllocView} {rd₀ : ByteReader} {s₁ : RunState}
   · exact ⟨rfl, .inr (by simp [ks]), by simp⟩
 
 example {s : RunState} {V₃ : AllocView} {rd₃ : ByteReader} {σ₃ : RunState}
-    (hs : s.g.raw = [(0x40, 24)]) (hr : s.g.resv = [])
+    (hnd : (s.g.raw ++ s.g.resv).Nodup) (hb : (0x40, 24) ∈ s.g.raw)
     (h : OverExit false 0x40 eHdr 24 s V₃ rd₃ σ₃) :
-    (0x40, 24) ∉ σ₃.g.raw ++ σ₃.g.resv := by
+    (0x40, 24) ∉ σ₃.g.raw ++ σ₃.g.resv ∧ ¬ σ₃.mineTok (0x40, 24) := by
   obtain ⟨L', raw', resv', mt, hraw, -, -, rfl⟩ := h
-  rcases hraw with ⟨hn, -⟩ | ⟨-, -, rfl, rfl, -⟩
+  rcases hraw with ⟨hn, -⟩ | ⟨-, -, rfl, rfl, rfl⟩
   · exact absurd ⟨rfl, rfl⟩ hn
-  · simp [hs, hr]
+  have h1 : (0x40, 24) ∉ s.g.raw.erase (0x40, 24) := (List.nodup_append.mp hnd).1.not_mem_erase
+  have h2 : (0x40, 24) ∉ s.g.resv.erase (0x40, 24) := fun h =>
+    (List.nodup_append.mp hnd).2.2 _ hb _ (List.mem_of_mem_erase h) rfl
+  have h3 : (0x40, 24) ∉ s.g.raw.erase (0x40, 24) ++ s.g.resv.erase (0x40, 24) := fun h =>
+    (List.mem_append.mp h).elim h1 h2
+  exact ⟨h3, fun h => h3 h.2⟩
 
 end LeanObjectModelTests.OwnApply

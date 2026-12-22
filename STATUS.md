@@ -1575,7 +1575,10 @@ and its exit are on main.
     lacks them, though it excludes more tasks: any reachable task with a
     tracked count, where `DropPreGlobal` excludes only those the drop
     can exhaust), or those conditions derived at each step from the
-    discipline; `CallStep.free` with an exclusive free's own-step
+    discipline, and, on a profile wider than 48 bits, a premise that
+    what an own drop exhausts beyond its root is packable (`DropFrees`
+    asks `Packable` of it; `CallStep.drop` can delete an allocator-backed
+    argument's child at or above `2^48`); `CallStep.free` with an exclusive free's own-step
     obligations (`FreeObjectPreGlobal`, `StaleOnly`, allocator
     backing); a read rule (`CallState.Reads`) inside what the callee
     reaches (`CallAccessible`, `CallState.Reads.callAccessible_of_discipline`);
@@ -1590,13 +1593,23 @@ and its exit are on main.
     `OverEntry` and `OverExit` pin the retired block's token as taken
     and spent (their unchanged-token branches exclude that case, as
     `OverCall.ownRun` and `OverReturn.ownRun` now state). The
-    release's ledger at `ReleaseEntry` is pinned only as one a run of
-    the call's own steps alone leaves (`ReleaseClosure.ownRun` does not
-    expose it). The code's end is pinned to the
-    outcome's view and bytes, a sequential end: under interference
-    during the code (a release by another thread, as tested) the end is
-    the run's, which a contract over the entry view alone cannot name;
-    a concurrent application (`OverReturn` and the recursion at the
+    entries' ledgers are not pinned exactly (Codex round 6): the
+    release's at `ReleaseEntry` only as one a run of the call's own
+    steps alone leaves (`ReleaseClosure.ownRun` does not expose it), and
+    `apply_oversat`'s at `OverEntry` as the entry's plus some skips of
+    untracked counts, not the increments' or the retirement's own skips.
+    So another run of own steps to the same fields (for a closure
+    capturing a frozen object, retaining the capture then dropping the
+    closure, which adds a skipped increment and drop the release never
+    records) also meets them, and `CodeRunsAt` is asked there too.
+    Pinning them would expose the exact skips (`IncEachSkips`, none for
+    the retirement, the release's) from the run lemmas. The code's end
+    is pinned to the outcome's view and bytes, a sequential end. The
+    tested release during the code (`relSpec`) is an endpoint-only
+    hypothesis: its `Post` names the other thread's release, but no
+    legal sequential trace has that outcome (its observation is empty
+    while the heap changes); the missing link is a projection of a
+    concurrent execution onto the code's contract. A concurrent application (`OverReturn` and the recursion at the
     code run's own end, the contract tied by the execution's trace) is
     not stated. The composed run's form is `GRun` from the entry
     (existential `c`, `p`, the end's references given by the additive
