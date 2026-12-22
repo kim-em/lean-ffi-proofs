@@ -251,7 +251,7 @@ theorem OtherStep.keepHolder {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
   have ho' : s'.g.V.heap q = some o := by rw [hH, ho]
   have hc : c q = 0 := by have := h.notCall q; omega
   have hp : p q = 0 := Classical.byContradiction fun hp => by
-    rcases h.access q (.inr (by omega)) with h0 | ha | ⟨-, ha⟩ | ⟨hwk, hr⟩ | ⟨hcl, hpr⟩
+    rcases h.access_acquired q (by omega) with h0 | ha | ⟨-, ha⟩ | ⟨hwk, hr⟩ | ⟨hcl, hpr⟩
     · rw [ho] at h0; cases h0
     · exact na ha.accessible
     · exact nd ha

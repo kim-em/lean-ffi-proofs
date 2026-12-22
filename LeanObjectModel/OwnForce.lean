@@ -189,7 +189,7 @@ theorem OtherStep.unshared_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : 
     (h : OtherStep A Q hf c p s s') (hd : Discipline Q hf s) {a : Nat} {o : Obj} (hq : Q a)
     (ho : s.g.V.heap a = some o) (hu : isUnshared o.1.rc = true) : s'.g.V.heap a = s.g.V.heap a := by
   refine Classical.byContradiction fun hne => ?_
-  rcases h.access a (.inl hne) with h0 | hacc | ⟨-, hdacc⟩ | ⟨-, hrs⟩ | ⟨-, hpr⟩
+  rcases h.access_heap a hne with h0 | hacc | ⟨-, hdacc⟩ | ⟨-, hrs⟩ | ⟨-, hpr⟩
   · rw [ho] at h0; cases h0
   · exact (hd.owned a o hq ho hu).1 hacc.accessible
   · exact (hd.owned a o hq ho hu).2 hdacc

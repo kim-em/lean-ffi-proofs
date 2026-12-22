@@ -3190,13 +3190,11 @@ retention needs: an update taking out the object's last edge on a path
 to a multi-threaded object of `Q` is outside it even when another
 path, or a reference of the caller, retains that object. Who may update `y` is the actor's rule
 (`OwnStepM.update`, `OtherStep`). `OtherStep`'s access rules are keyed to
-heap changes and acquired references, so a byte-only update (the
-object kept, a byte of its unused capacity written) by another thread
-meets them whoever holds `y`, as an assumed step changing the same
-bytes already does (`EnvStep.assumed`; `RelyAccess.lean`'s `SlotBytes`):
-the set of `OtherStep`s is the one an assumed step gives, and a rule
-keying the access checks to the bytes an other thread's step writes is
-not yet stated. -/
+what a step changes of each object, its heap entry or a byte of its
+storage (`GState.Changed`), so a byte-only update (the object kept, a
+byte of its unused capacity written) by another thread is ruled out
+when the call or the caller holds `y` unshared, as is an assumed step
+changing the same bytes (`RelyAccess.lean`'s `SlotBytes`). -/
 structure UpdateStep (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s s' : GState)
     (y : Nat) (o o' : Obj) : Prop where
   obj : s.V.heap y = some o
@@ -5719,7 +5717,11 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   (an array's unused capacity, say, the slot at `0x58` of an empty
   capacity-1 array at `0x40`) may change, even of an object in `Q`, and
   a compiler refinement must not rely on this step to keep any byte
-  beyond the objects' encodings. These are
+  beyond the objects' encodings. As another thread's step (`OtherStep`)
+  it is subject to the access rules on what it changes, a byte of an
+  object's storage included (`GState.Changed`), so it keeps every byte
+  of an unshared object the call or its caller holds
+  (`OtherStep.held_kept`). These are
   the steps of the interference premise this file does not derive;
 - a slot write (`SlotWrite`, by each kind's lifecycle) by another thread
   to an object it may share, not being deleted (an `IO.Ref`'s set, swap,
@@ -5787,7 +5789,7 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   rule on what a step changes applies to it (a same-word store
   rewriting an array's unused capacity, which no encoding pins, is not
   this step; an assumed step may still change such a byte outside the
-  pending blocks, as above);
+  pending blocks, as above, under `OtherStep`'s same rule);
 - an in-place update (`UpdateStep`): a whole update of an object off the
   deletion list with no `stale` slot, outside `Q`, under the update's
   count guard (`Obj.UpdateGuard`), by the thread holding it: a slot's
@@ -7365,6 +7367,104 @@ caller lets it update nothing in place (`GRun.call`; `GRun.callMut`'s
 runs are of `OwnStepM A Q₀ Q`). -/
 abbrev OwnStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) : RunState → RunState → Prop :=
   OwnStepM A Q Q hf c p
+/-- A byte of an object's storage that a step changes: an object of `s`,
+a byte of its extent (`Obj.extent` at `s`: header, slots, scalar data
+and unused capacity) differing at `s'`. -/
+def GState.ByteChanged (s s' : GState) (x : Nat) : Prop :=
+  ∃ o, s.V.heap x = some o ∧ ¬ Agree s.rd s'.rd x o.extent
+
+/-- What a step changes of an object: its heap entry, or a byte of its
+storage at the state before it (`GState.ByteChanged`), so that a write of
+bytes no encoding pins (an unused capacity's) counts as a change. -/
+def GState.Changed (s s' : GState) (x : Nat) : Prop :=
+  s'.V.heap x ≠ s.V.heap x ∨ s.ByteChanged s' x
+
+/-- A byte change confined to the `n` bytes from `a`, apart from every
+object but `y`, is `y`'s. -/
+theorem GState.ByteChanged.eq_of_writes {s s' : GState} {a n y x : Nat}
+    (hw : WritesOnly s.rd s'.rd a n)
+    (hap : ∀ z o, s.V.heap z = some o → z ≠ y → a + n ≤ z ∨ z + o.extent ≤ a)
+    (hx : s.ByteChanged s' x) : x = y := by
+  obtain ⟨o, ho, hne⟩ := hx
+  refine Classical.byContradiction fun e => hne fun b h1 h2 => ?_
+  rcases hap x o ho e with h | h
+  · exact hw b (.inr (by omega))
+  · exact hw b (.inl (by omega))
+
+/-- A byte change confined to the `n` bytes from `a`, apart from every
+object, changes no object's byte. -/
+theorem GState.ByteChanged.false_of_writes {s s' : GState} {a n x : Nat}
+    (hw : WritesOnly s.rd s'.rd a n)
+    (hap : ∀ z o, s.V.heap z = some o → a + n ≤ z ∨ z + o.extent ≤ a) :
+    ¬ s.ByteChanged s' x := fun ⟨o, ho, hne⟩ => hne fun b h1 h2 => by
+  rcases hap x o ho with h | h
+  · exact hw b (.inr (by omega))
+  · exact hw b (.inl (by omega))
+
+/-- A step keeping the bytes changes no byte of any object. -/
+theorem GState.not_byteChanged {s s' : GState} (hrd : s'.rd = s.rd) (x : Nat) :
+    ¬ s.ByteChanged s' x := fun ⟨_, _, hne⟩ => hne fun _ _ _ => by rw [hrd]
+
+/-- In a laid-out heap, the first `n` bytes of an object, `n` at most its
+extent, are apart from every other object. -/
+theorem LeanHeap.LaidOff.apart_obj {X : Nat → Prop} {H : LeanHeap} {rd : ByteReader}
+    (hl : H.LaidOff A X rd) {y : Nat} {oy : Obj} (hy : H y = some oy) {n : Nat}
+    (hn : n ≤ oy.extent) : ∀ z o, H z = some o → z ≠ y → y + n ≤ z ∨ z + o.extent ≤ y :=
+  fun z o hz e => (hl.2.2 y z oy o hy hz (Ne.symm e)).imp (fun h => by omega) id
+
+/-- In a laid-out view, an allocator block is apart from every object but
+its own. -/
+theorem AllocView.LaidOff.apart_block {X : Nat → Prop} {V : AllocView} {rd : ByteReader}
+    (hl : V.LaidOff A X rd) {y n : Nat} (hb : (y, n) ∈ V.blocks) :
+    ∀ z o, V.heap z = some o → z ≠ y → y + n ≤ z ∨ z + o.extent ≤ y :=
+  fun z o hz e => (hl.2.2.2.2.1 (y, n) hb).2.1 z o hz e
+
+/-- A step writing only the first `n` bytes of the object at `a` (`n` at
+most its extent, in a laid-out heap) and changing no other heap entry
+changes only `a`. -/
+theorem GState.Changed.eq_of_writes {X : Nat → Prop} {s s' : GState} {a n x : Nat} {oa : Obj}
+    (hlay : s.V.heap.LaidOff A X s.rd) (ha : s.V.heap a = some oa) (hn : n ≤ oa.extent)
+    (hw : WritesOnly s.rd s'.rd a n) (hheap : ∀ y, y ≠ a → s'.V.heap y = s.V.heap y)
+    (hx : s.Changed s' x) : x = a :=
+  hx.elim (fun hne => Classical.byContradiction fun e => hne (hheap x e))
+    fun hb => hb.eq_of_writes hw (hlay.apart_obj ha hn)
+
+/-- Bytes rewritten with what they held: the reader is unchanged. -/
+theorem ByteReader.eq_of_rewrite {rd rd' : ByteReader} {a : Nat} {bs : List UInt8}
+    (hw : WritesOnly rd rd' a bs.length) (h : BytesAt rd a bs) (h' : BytesAt rd' a bs) :
+    rd' = rd := by
+  funext b
+  by_cases hb : a ≤ b ∧ b < a + bs.length
+  · obtain ⟨i, rfl⟩ : ∃ i, b = a + i := ⟨b - a, by omega⟩
+    rw [h i (by omega), h' i (by omega)]
+  · exact hw b (by omega)
+
+/-- A changed byte is an object's: absent objects have none. -/
+theorem GState.ByteChanged.present {s s' : GState} {x : Nat} (h : s.ByteChanged s' x) :
+    (s.V.heap x).isSome := let ⟨_, ho, _⟩ := h; by rw [ho]; rfl
+
+/-- What a step writing only the first `n` bytes of the object at `a` (`n`
+at most its extent, in a laid-out heap) changes is a heap entry or `a`. -/
+theorem GState.Changed.heap_or_eq {X : Nat → Prop} {s s' : GState} {a n x : Nat} {oa : Obj}
+    (hlay : s.V.heap.LaidOff A X s.rd) (ha : s.V.heap a = some oa) (hn : n ≤ oa.extent)
+    (hw : WritesOnly s.rd s'.rd a n) (hx : s.Changed s' x) : s'.V.heap x ≠ s.V.heap x ∨ x = a :=
+  hx.imp id fun hb => hb.eq_of_writes hw (hlay.apart_obj ha hn)
+
+/-- What a step changes of an address absent before it is its heap entry. -/
+theorem GState.Changed.heap_of_absent {s s' : GState} {x : Nat} (h0 : s.V.heap x = none)
+    (h : s.Changed s' x) : s'.V.heap x ≠ s.V.heap x :=
+  h.resolve_right fun hb => by have := hb.present; rw [h0] at this; cases this
+
+/-- What a step keeping the bytes changes of an object is its heap entry. -/
+theorem GState.Changed.heap_of_rd {s s' : GState} {x : Nat} (h : s.Changed s' x)
+    (hrd : s'.rd = s.rd) : s'.V.heap x ≠ s.V.heap x :=
+  h.resolve_right (GState.not_byteChanged hrd x)
+
+/-- A step keeping the view and the bytes changes nothing. -/
+theorem GState.not_changed {s s' : GState} (hV : s'.V = s.V) (hrd : s'.rd = s.rd) (x : Nat) :
+    ¬ s.Changed s' x := fun h =>
+  h.elim (fun e => e (by rw [hV])) fun ⟨_, _, hne⟩ => hne fun _ _ _ => by rw [hrd]
+
 /-- A step of another thread (`EnvStep`), with the ownership
 discipline's rules for it:
 - it consumes none of the call's references, nor the caller's `hf`,
@@ -7374,8 +7474,9 @@ discipline's rules for it:
   operations in flight's parked ones too (`notPending`: a thread does
   not release a reference before its acquisition commits, nor a lender
   its parked reference);
-- it changes only objects it has access to: each object it changes, or
-  acquires a reference to, was absent before it or is reachable by
+- it changes only objects it has access to: each object it changes (its
+  heap entry or a byte of its storage, `GState.Changed`), or acquires a
+  reference to, was absent before it or is reachable by
   owning edges from an address the other threads hold a reference to
   that is not parked, or from a persistent object off the deletion list
   (`OtherAccessible`), or, for a split marking's step alone, one its
@@ -7453,12 +7554,13 @@ structure OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) 
     s.g.L.count (.incPending q) ≤ s.g.held q
   /-- The call's references are unchanged. -/
   mine_eq : s'.mine = s.mine
-  /-- Each object it changes, or acquires a reference to, was absent before it, is
+  /-- Each object it changes (`GState.Changed`: its heap entry or a byte of its storage),
+  or acquires a reference to, was absent before it, is
   reached through references the other threads use (`OtherAccessible`), or, for a
   deletion's step alone, is reached from an object being deleted (`DelAccess`), or,
   for a marking's step alone (`MarkSplit`), is one the markings reserve, or, for a
   failed marking's cleanup alone (`MarkCleanup`), is one its parked references reach. -/
-  access : ∀ x, (s'.g.V.heap x ≠ s.g.V.heap x ∨ 0 < p x) →
+  access : ∀ x, (s.g.Changed s'.g x ∨ 0 < p x) →
     s.g.V.heap x = none ∨ OtherAccessible hf s x ∨ (DelStep A c s.g s'.g ∧ DelAccess s x) ∨
       (MarkSplit A Q s.g s'.g ∧ s.g.Reserved x) ∨ (MarkCleanup A c s.g s'.g ∧ s.g.ParkedReach x)
   /-- Each object an object it writes gains slots to was absent before it or is
@@ -7468,9 +7570,10 @@ structure OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) 
     s.g.V.heap y = none ∨ OtherAccessible hf s y
   /-- An unshared object it changes (`isUnshared`: single-threaded, or overflowed from
   a single-threaded count, at or below `LEAN_RC_STUCK_ST`, still one thread's until
-  `lean_mark_mt` makes it sticky) is not one the call or its caller holds. -/
+  `lean_mark_mt` makes it sticky), its heap entry or a byte of its storage
+  (`GState.Changed`), is not one the call or its caller holds. -/
   notHeld : ∀ x o, s.g.V.heap x = some o → isUnshared o.1.rc = true →
-    s'.g.V.heap x ≠ s.g.V.heap x →
+    s.g.Changed s'.g x →
     s.mine x + hf x = 0
   /-- A visible unshared object it writes gains references only to visible objects. -/
   visibleGain : ∀ x o o' y, s.g.V.heap x = some o → s'.g.V.heap x = some o' →
@@ -8053,6 +8156,39 @@ theorem OwnStepM.tokens_part {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Na
       · have hm := ht.2 b (.inr hh)
         exact List.count_pos_iff.mp
           ((hoth b hm (fun hm' => ht.1 b hm' hh)).1 ▸ List.count_pos_iff.mpr hm)
+
+/-- `OtherStep.access` on an object whose heap entry the step changes. -/
+theorem OtherStep.access_heap {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Q hf c p s s') (x : Nat) (hx : s'.g.V.heap x ≠ s.g.V.heap x) :
+    s.g.V.heap x = none ∨ OtherAccessible hf s x ∨ (DelStep A c s.g s'.g ∧ DelAccess s x) ∨
+      (MarkSplit A Q s.g s'.g ∧ s.g.Reserved x) ∨ (MarkCleanup A c s.g s'.g ∧ s.g.ParkedReach x) :=
+  h.access x (.inl (.inl hx))
+
+/-- `OtherStep.access` on an object the step acquires a reference to. -/
+theorem OtherStep.access_acquired {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Q hf c p s s') (x : Nat) (hx : 0 < p x) :
+    s.g.V.heap x = none ∨ OtherAccessible hf s x ∨ (DelStep A c s.g s'.g ∧ DelAccess s x) ∨
+      (MarkSplit A Q s.g s'.g ∧ s.g.Reserved x) ∨ (MarkCleanup A c s.g s'.g ∧ s.g.ParkedReach x) :=
+  h.access x (.inr hx)
+
+/-- `OtherStep.notHeld` on an object whose heap entry the step changes. -/
+theorem OtherStep.notHeld_heap {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Q hf c p s s') (x : Nat) (o : Obj) (ho : s.g.V.heap x = some o)
+    (hu : isUnshared o.1.rc = true) (hx : s'.g.V.heap x ≠ s.g.V.heap x) : s.mine x + hf x = 0 :=
+  h.notHeld x o ho hu (.inl hx)
+
+/-- **Another thread's step keeps what the call or its caller holds of an
+unshared object**: its heap entry and every byte of its storage
+(`OtherStep.notHeld`, keyed to `GState.Changed`). -/
+theorem OtherStep.held_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Q hf c p s s') {x : Nat} {o : Obj} (ho : s.g.V.heap x = some o)
+    (hu : isUnshared o.1.rc = true) (hm : 0 < s.mine x + hf x) :
+    s'.g.V.heap x = some o ∧ Agree s.g.rd s'.g.rd x o.extent := by
+  refine ⟨?_, ?_⟩
+  · refine Classical.byContradiction fun hne => ?_
+    have := h.notHeld x o ho hu (.inl (by rw [ho]; exact hne)); omega
+  · refine Classical.byContradiction fun hne => ?_
+    have := h.notHeld x o ho hu (.inr ⟨o, ho, hne⟩); omega
 
 /-- **Another thread's step keeps the token partition**: it changes
 neither token set (`mineTok_eq`, `hfTok_eq`) and keeps every token a
@@ -8750,7 +8886,7 @@ theorem OtherStep.marked_unchanged {c p : Nat → Nat} {s s' : RunState} (h : Ot
     by_cases e : s'.g.V.heap r = s.g.V.heap r
     · rw [← e]; exact ho'
     obtain ⟨o, ho, -⟩ := hd.markedShared r hmr
-    rcases h.access r (.inl e) with h0' | ha | ⟨hdl, -⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
+    rcases h.access_heap r e with h0' | ha | ⟨hdl, -⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
     · rw [ho] at h0'; cases h0'
     · exact absurd ha (hd.markedHidden r hmr).2.2.2
     · exact hdl.persistent_back ho' h0
@@ -9498,7 +9634,7 @@ theorem OtherStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
     by_cases h' : s.mine r + hf r < s.g.held r
     · exact .inr (.inl (.root (.inl h')))
     · have hp : 0 < p r := by omega
-      rcases h.access r (.inr hp) with h0 | ha | ⟨-, hda⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
+      rcases h.access_acquired r hp with h0 | ha | ⟨-, hda⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
       · exact .inl h0
       · exact .inr (.inl ha.accessible)
       · exact .inr (.inr hda)
@@ -9508,7 +9644,7 @@ theorem OtherStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
     · rw [e] at ho'
       refine .inr (.inl (.root (.inr ⟨⟨o', ho', h0⟩, fun hr => ?_⟩)))
       have := h.1.D_back hr hrD; rw [e, ho'] at this; cases this
-    · rcases h.access r (.inl e) with h0' | ha | ⟨-, hda⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
+    · rcases h.access_heap r e with h0' | ha | ⟨-, hda⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
       · exact .inl h0'
       · exact .inr (.inl ha.accessible)
       · exact .inr (.inr hda)
@@ -9543,7 +9679,7 @@ theorem OtherStep.otherAccessible_back {c p : Nat → Nat} {s s' : RunState}
     by_cases h' : s.mine r + hf r + s.g.markHeld r < s.g.held r
     · exact .inr (.inl (.root (.inl h')))
     · have hp : 0 < p r := by omega
-      rcases h.access r (.inr hp) with h0 | ha | ⟨-, hda⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
+      rcases h.access_acquired r hp with h0 | ha | ⟨-, hda⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
       · exact .inl h0
       · exact .inr (.inl ha)
       · exact .inr (.inr hda)
@@ -9553,7 +9689,7 @@ theorem OtherStep.otherAccessible_back {c p : Nat → Nat} {s s' : RunState}
     · rw [e] at ho'
       refine .inr (.inl (.root (.inr ⟨⟨o', ho', h0⟩, fun hr => ?_⟩)))
       have := h.1.D_back hr hrD; rw [e, ho'] at this; cases this
-    · rcases h.access r (.inl e) with h0' | ha | ⟨-, hda⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
+    · rcases h.access_heap r e with h0' | ha | ⟨-, hda⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
       · exact .inl h0'
       · exact .inr (.inl ha)
       · exact .inr (.inr hda)
@@ -10440,7 +10576,7 @@ theorem OtherStep.otherAccessible_tight {c p : Nat → Nat} {s s' : RunState}
     by_cases h' : s.mine r + hf r + s.g.markHeld r < s.g.held r
     · exact .inr (.inl (.root (.inl h')))
     · have hp : 0 < p r := by omega
-      rcases h.access r (.inr hp) with h0 | ha | ⟨hdl, -⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
+      rcases h.access_acquired r hp with h0 | ha | ⟨hdl, -⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
       · exact .inl h0
       · exact .inr (.inl ha)
       · have h1 := hdl.held r; have h2 := hheld r; have h3 := h.1.consumed_le r; omega
@@ -10450,7 +10586,7 @@ theorem OtherStep.otherAccessible_tight {c p : Nat → Nat} {s s' : RunState}
     · rw [e] at ho'
       refine .inr (.inl (.root (.inr ⟨⟨o', ho', h0⟩, fun hr => ?_⟩)))
       have := h.1.D_back hr hrD; rw [e, ho'] at this; cases this
-    · rcases h.access r (.inl e) with h0' | ha | ⟨hdl, -⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
+    · rcases h.access_heap r e with h0' | ha | ⟨hdl, -⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
       · exact .inl h0'
       · exact .inr (.inl ha)
       · exact absurd (ho'.trans (hdl.persistent_back ho' h0).symm) e
@@ -10474,7 +10610,7 @@ theorem OtherStep.callAccessible_back {c p : Nat → Nat} {s s' : RunState}
       · rw [e] at ho'
         refine .inr (.inr (.root (.inr ⟨⟨o', ho', h0⟩, fun hr => ?_⟩)))
         have := h.1.D_back hr hrD; rw [e, ho'] at this; cases this
-      · rcases h.access r (.inl e) with h0' | ha | ⟨hdl, -⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
+      · rcases h.access_heap r e with h0' | ha | ⟨hdl, -⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
         · exact .inl h0'
         · exact .inr (.inl ha)
         · exact absurd (ho'.trans (hdl.persistent_back ho' h0).symm) e
@@ -10510,7 +10646,7 @@ theorem OtherStep.frame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q
   have hst : ∀ a o, Q a → s.g.V.heap a = some o → 0 < o.1.rc → s'.g.V.heap a = s.g.V.heap a := by
     intro a o hq ho hpos
     refine Classical.byContradiction fun hne => ?_
-    rcases hch a (.inl hne) with h0 | hacc | ⟨-, hdacc⟩ | ⟨-, hrs⟩ | ⟨-, hpr⟩
+    rcases hch a (.inl (.inl hne)) with h0 | hacc | ⟨-, hdacc⟩ | ⟨-, hrs⟩ | ⟨-, hpr⟩
     · rw [ho] at h0; cases h0
     · exact (hd.owned a o hq ho (by simp [isUnshared, hpos])).1 hacc.accessible
     · exact (hd.owned a o hq ho (by simp [isUnshared, hpos])).2 hdacc
@@ -10550,7 +10686,7 @@ theorem OtherStep.frame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q
       · rw [e, ho] at ho'; cases ho'; rfl
       rcases hx a e with h0 | hx'
       · rw [ho] at h0; cases h0
-      rcases hch a (.inl e) with h0 | hacc | ⟨-, hdacc⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
+      rcases hch a (.inl (.inl e)) with h0 | hacc | ⟨-, hdacc⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
       · rw [ho] at h0; cases h0
       · exact absurd hr (hx'.not_retained hacc.accessible)
       · exact absurd hdacc (hx'.not_delAccess hd.inv.1)
@@ -10727,7 +10863,7 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
       obtain ⟨o, ho, hu⟩ := hd.markedShared x hx
       by_cases e : s'.g.V.heap x = s.g.V.heap x
       · rw [e]; exact ⟨o, ho, hu⟩
-      rcases h.access x (.inl e) with h0 | ha | ⟨hdl, -⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
+      rcases h.access_heap x e with h0 | ha | ⟨hdl, -⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
       · rw [h0] at ho; cases ho
       · exact absurd ha (hd.markedHidden x hx).2.2.2
       · exact hdl.shared_keep hd.deletions ho hu (hd.markedHidden x hx).2.2.1
@@ -10929,9 +11065,13 @@ reference is beside the markings' parked ones too (`hc`), so it is none
 of a reserved object's (a reserved object's references are all parked).
 The object of an edge with an attributed pending increment (`edgeInc`)
 is present, not reached from the deletion list, not reserved, and none
-of its references consumed (`hpe`, as `OtherStep.pendingSrc` asks). -/
-theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s.g s'.g)
-    (hinv : s.g.Inv) (hsh : s.g.DelShape)
+of its references consumed (`hpe`, as `OtherStep.pendingSrc` asks). The
+view is laid out (`hlay`), so the bytes the step writes, a count word or
+a freed block, are the storage of the object it changes alone, which
+`OtherStep`'s byte-keyed rules (`GState.Changed`) ask. -/
+theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} {X : Nat → Prop}
+    (h : DelStep A c s.g s'.g) (hinv : s.g.Inv) (hsh : s.g.DelShape)
+    (hlay : s.g.V.LaidOff A X s.g.rd)
     (hc : ∀ q, c q + s.mine q + hf q + s.g.markHeld q ≤ s.g.held q)
     (hcQ : ∀ q, c q + s.mine q + hf q + s.g.markHeld q + s.g.pendHeld q +
       s.g.L.count (.incPending q) ≤ s.g.held q)
@@ -11020,6 +11160,36 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s
       · exact absurd (by rw [hV']; simp [AllocView.freeObj, LeanHeap.erase, e]) hx
     | pop _ _ _ _ hV => exact absurd (by rw [hV]) hx
     | finish _ hV => exact absurd (by rw [hV]) hx
+  -- a byte it changes of an object kept is the start's root's, whose last reference it
+  -- consumes, or the dropped child's, which the deletion reaches
+  have hbyte : ∀ x, s.g.ByteChanged s'.g x → s'.g.V.heap x ≠ s.g.V.heap x ∨
+      ((OtherAccessible hf s x ∨ DelAccess s x) ∧ ∀ o, s.g.V.heap x = some o →
+        isUnshared o.1.rc = true → s.mine x + hf x = 0) := by
+    intro x hx
+    cases h with
+    | @start _ _ a o ho _ _ _ hheld _ _ _ _ _ hw _ _ _ _ _ _ =>
+      obtain rfl := hx.eq_of_writes hw (hlay.1.apart_obj ho (by have := (hlay.1.2.1 a o ho).2; omega))
+      have := hc x; simp only [single, ↓reduceIte] at this
+      refine .inr ⟨.inl (.root (.inl (by omega))), fun _ _ _ => by omega⟩
+    | @scanLive _ _ i a k w r o ow rc' hr ha ho hw _ hwo _ _ hup =>
+      obtain ⟨ow', hwo', -, hW, -⟩ := hup
+      rw [hwo] at hwo'; cases hwo'
+      obtain rfl := hx.eq_of_writes hW (hlay.1.apart_obj hwo (by have := (hlay.1.2.1 w ow hwo).2; omega))
+      have hdx : DelAccess s x :=
+        .edge (.root (hsh.active_mem hr ha)) ho (hsh.owning hr ha ho hw) trivial
+      exact .inr ⟨.inr hdx, fun o' ho' hpos => hst x o' ho' hpos hdx⟩
+    | @scanFinal _ _ i a k w r o ow hr ha ho hw _ hwo _ _ _ _ _ _ _ _ _ hW =>
+      obtain rfl := hx.eq_of_writes hW (hlay.1.apart_obj hwo (by have := (hlay.1.2.1 w ow hwo).2; omega))
+      have hdx : DelAccess s x :=
+        .edge (.root (hsh.active_mem hr ha)) ho (hsh.owning hr ha ho hw) trivial
+      exact .inr ⟨.inr hdx, fun o' ho' hpos => hst x o' ho' hpos hdx⟩
+    | @free _ _ i a k r o hr ha _ _ _ _ hf =>
+      obtain ⟨o', n, -, hb, hV', hW⟩ := hf
+      obtain rfl := hx.eq_of_writes hW (hlay.apart_block hb)
+      exact .inr ⟨.inr (.root (hsh.active_mem hr ha)), fun _ _ _ => by
+        have := hinv.1.held_deleting (hsh.active_mem hr ha); have := hc x; omega⟩
+    | pop _ _ _ _ _ hrd => exact absurd hx (GState.not_byteChanged hrd x)
+    | finish _ _ hrd => exact absurd hx (GState.not_byteChanged hrd x)
   -- an object allocated after the step was before it, with its body
   have hback : ∀ x o', s'.g.V.heap x = some o' → ∃ o, s.g.V.heap x = some o ∧ o'.2 = o.2 := by
     intro x o' ho'
@@ -11032,14 +11202,24 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s
     OtherStep.staleRule_of fun y z hyD hy => (h.ledger hsh).1.stale hy hyD z,
     fun x hx hchg => (?_ : False).elim, fun x hx hnx => absurd ((GState.reserved_unmark hmk x).1 hx) hnx,
     fun r a hpos => ?_, hcm, hpd, hpk⟩
-  · rcases hx with hx | hx
+  · rcases hx with (hx | hx) | hx
     · exact .inr (.inr (.inl ⟨h, (hch x hx).1⟩))
+    · rcases hbyte x hx with hx | ⟨ha | ha, -⟩
+      · exact .inr (.inr (.inl ⟨h, (hch x hx).1⟩))
+      · exact .inr (.inl ha)
+      · exact .inr (.inr (.inl ⟨h, ha⟩))
     · exact absurd hx (Nat.lt_irrefl 0)
   · obtain ⟨o, ho, hb⟩ := hback x o' hx
     rw [ho, hb] at hy; exact absurd hy (Nat.lt_irrefl _)
-  · rcases (hch x hx).2 with hxD | h0
-    · have := hinv.1.held_deleting hxD; have := hc x; omega
-    · exact h0 o ho hpos
+  · rcases hx with hx | hx
+    · rcases (hch x hx).2 with hxD | h0
+      · have := hinv.1.held_deleting hxD; have := hc x; omega
+      · exact h0 o ho hpos
+    · rcases hbyte x hx with hx | ⟨-, h0⟩
+      · rcases (hch x hx).2 with hxD | h0
+        · have := hinv.1.held_deleting hxD; have := hc x; omega
+        · exact h0 o ho hpos
+      · exact h0 o ho hpos
   · rw [h.body ho ho'] at hlt; exact absurd hlt (Nat.lt_irrefl _)
   · -- a reservation is not the deletion's: it changes no reserved object
     obtain ⟨hlx, hcx, hdx⟩ := hres x hx
@@ -11064,6 +11244,25 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s
     · omega
     · exact hdr (.edge (.root hb) hob hlt trivial)
 
+/-- **An allocator step changes no byte of an object**, in a laid-out
+view: it writes a block apart from every object (`alloc`, `reserve`), a
+pending block (`init`, `free`), apart from every object too, or no byte
+(`adopt`, `retire`). -/
+theorem AllocStep.not_byteChanged {c p : Nat → Nat} {s s' : GState} {X : Nat → Prop}
+    (h : AllocStep A c p s s') (hlay : s.V.LaidOff A X s.rd) (x : Nat) :
+    ¬ s.ByteChanged s' x := by
+  have hpend : ∀ b ∈ s.V.pending, ∀ z o, s.V.heap z = some o → b.1 + b.2 ≤ z ∨ z + o.extent ≤ b.1 :=
+    fun b hb => (hlay.2.2.1 b hb).2.2.1
+  cases h with
+  | alloc _ _ hap _ hw => exact GState.ByteChanged.false_of_writes hw hap.1
+  | reserve _ hap _ hw => exact GState.ByteChanged.false_of_writes hw hap.1
+  | @init _ _ q n q' m _ hp h1 h2 _ hw =>
+    exact GState.ByteChanged.false_of_writes hw fun z o hz =>
+      (hpend _ hp z o hz).imp (fun h => by simp only at h; omega) fun h => by simp only at h; omega
+  | adopt _ _ _ _ _ _ _ hrd => exact GState.not_byteChanged hrd x
+  | retire _ _ _ _ _ _ _ hrd => exact GState.not_byteChanged hrd x
+  | free _ hp _ hw => exact GState.ByteChanged.false_of_writes hw (hpend _ hp)
+
 /-- **An allocator step is another thread's step**, its consumed
 references beside the call's and the caller's, and, on an object of `Q`
 the caller holds, beside those whose increment is pending (`hcQ`, as
@@ -11079,10 +11278,12 @@ holds only references the thread consumes, which it reaches
 (`Accessible.of_thread`). The object of an edge with an attributed
 pending increment (`edgeInc`) is present, off the deletion list, not
 reserved, and none of its references consumed, so not the one it
-retires (`hpe`, as `OtherStep.pendingSrc` asks). -/
-
-theorem AllocStep.otherStep {c p : Nat → Nat} {s s' : RunState} (h : AllocStep A c p s.g s'.g)
-    (hinv : s.g.Inv) (hc : ∀ q, c q + s.mine q + hf q + s.g.markHeld q ≤ s.g.held q)
+retires (`hpe`, as `OtherStep.pendingSrc` asks). It writes no byte of a
+present object's storage (`hbytes`: `AllocStep.not_byteChanged` from a
+laid-out view, or the reader kept, `GState.not_byteChanged`). -/
+theorem AllocStep.otherStep {c p : Nat → Nat} {s s' : RunState}
+    (h : AllocStep A c p s.g s'.g) (hinv : s.g.Inv) (hbytes : ∀ x, ¬ s.g.ByteChanged s'.g x)
+    (hc : ∀ q, c q + s.mine q + hf q + s.g.markHeld q ≤ s.g.held q)
     (hcQ : ∀ q, c q + s.mine q + hf q + s.g.markHeld q + s.g.pendHeld q +
       s.g.L.count (.incPending q) ≤ s.g.held q)
     (hm : s'.mine = s.mine)
@@ -11125,7 +11326,8 @@ theorem AllocStep.otherStep {c p : Nat → Nat} {s s' : RunState} (h : AllocStep
     fun x hx hchg => (?_ : False).elim, fun x hx hnx => absurd (by
       unfold GState.Reserved at hx ⊢; rw [← hmk]; exact hx) hnx, fun r a hpos => ?_, by rw [hmk], hpd, hpk⟩
   · rcases hH x with e | ⟨h0, -⟩ | ⟨-, -, -, -, hcx, -⟩
-    · have hp : 0 < p x := hx.resolve_left (fun hne => hne e)
+    · have hp : 0 < p x :=
+        hx.resolve_left (fun hne => (hne.resolve_right (hbytes x)) e)
       rcases h.produced hp with h0 | ⟨a, oa, hca, hoa, hz, hsrc⟩
       · exact .inl h0
       · refine .inr (.inl (.edge (hroot a hca) hoa ?_ trivial))
@@ -11142,7 +11344,7 @@ theorem AllocStep.otherStep {c p : Nat → Nat} {s s' : RunState} (h : AllocStep
       · rw [e] at hx; cases hx
     · rw [← e, hx] at hy; exact absurd hy (Nat.lt_irrefl _)
   · rcases hH x with e | ⟨h0, -⟩ | ⟨-, -, e', -, hcx, -⟩
-    · exact absurd e hx
+    · exact absurd e (hx.resolve_right (hbytes x))
     · rw [ho] at h0; cases h0
     · have h1 := h.retired hinv ho e'
       have := hc x; rw [hcx, single_self, h1] at this; omega
@@ -11196,10 +11398,11 @@ theorem MarkCleanup.otherStep {Q : Nat → Prop} {hf : Nat → Nat} {s s' : RunS
     show 0 + s.mine q + hf q + s'.g.markHeld q + s.g.pendHeld q + s.g.L.count (.incPending q) ≤
       s.g.held q; omega
   mine_eq := hm
-  access x hx := hx.elim (fun e => absurd (by rw [hV]) e) fun h => absurd h (Nat.lt_irrefl 0)
+  access x hx := hx.elim (fun e => absurd e (GState.not_changed hV hrd x))
+    fun h => absurd h (Nat.lt_irrefl 0)
   stores x o' y hx hlt := by
     rw [hV] at hx; rw [hx] at hlt; simp at hlt
-  notHeld x o _ _ hne := absurd (by rw [hV]) hne
+  notHeld x o _ _ hne := absurd hne (GState.not_changed hV hrd x)
   visibleGain x o o' y hx hx' hlt _ _ := by
     rw [hV, hx] at hx'; cases hx'; exact absurd hlt (Nat.lt_irrefl _)
   mineTok_eq := hmt
@@ -11410,7 +11613,7 @@ theorem OtherStep.loanLive {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Run
   have hsame : s'.g.V.heap a = s.g.V.heap a := by
     obtain ⟨-, -, -, -, hch, -⟩ := h
     refine Classical.byContradiction fun hne => ?_
-    rcases hch a (.inl hne) with h0 | hacc | ⟨-, hdacc⟩ | ⟨-, hrs⟩ | ⟨-, hpr⟩
+    rcases hch a (.inl (.inl hne)) with h0 | hacc | ⟨-, hdacc⟩ | ⟨-, hrs⟩ | ⟨-, hpr⟩
     · rw [ho] at h0; cases h0
     · exact hna hacc.accessible
     · exact hnd hdacc

@@ -1044,7 +1044,13 @@ and its exit are on main.
     guard, `Obj.UpdateGuard`) is another thread's step
     (`EnvStep.update`) and the call's own (`OwnStepM.update`, of an
     object it holds or a ref or thunk the caller lends it, not
-    `Accessible` to other threads); a run whose own
+    `Accessible` to other threads); another thread's step is checked
+    on every object it changes, its heap entry or a byte of its
+    storage (`GState.Changed`, `OtherStep.access`, `OtherStep.notHeld`),
+    so a byte-only update or an assumed step rewriting an unused
+    capacity changes no unshared object the call or its caller holds,
+    which keeps its entry and its every byte (`OtherStep.held_kept`;
+    `RelyAccess.lean`'s `SlotBytes`); a run whose own
     steps protect only `Q₀` within `Q` keeps the discipline on `Q`, is a
     `Rely` step on `Q₀`, and moves each lent object of `Q` by
     `InPlaceRun` (`GRun.callMut`), its count floored by the caller's

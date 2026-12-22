@@ -309,11 +309,16 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
   rw [ho] at ho₁; cases ho₁
   rw [hdec] at hdec₁; cases hdec₁
   have hprim := Prim.decRefLive (A := A) (s := s.g) ha1 ho hdec hcw hrel
-  obtain ⟨o₂, rc₂, ho₂, hdec₂, o₃, ho₃, hV', hw, -⟩ := hrel
+  obtain ⟨o₂, rc₂, ho₂, hdec₂, o₃, ho₃, hV', hw, hB⟩ := hrel
   rw [ho] at ho₂ ho₃; cases ho₂; cases ho₃
   rw [hdec] at hdec₂; cases hdec₂
   have hheap : ∀ x, x ≠ a → V'.heap x = s.g.V.heap x := fun x hx => by
     rw [hV']; simp [LeanHeap.setRc, hx]
+  -- what the drop changes is `a`'s: its count word
+  have hcha : ∀ {g' : GState} {x : Nat}, g'.V = V' → g'.rd = rd' → s.g.Changed g' x → x = a :=
+    fun hV hrd hx => GState.Changed.eq_of_writes (n := 4) hl.1 ho
+      (by have := (hl.1.2.1 a o ho).2; omega) (by rw [hrd]; exact hw)
+      (fun y e => by rw [hV]; exact hheap y e) hx
   have hroot : OtherAccessible hf s a := .root (.inl (by omega))
   refine ⟨.prim ⟨hprim, rfl, rfl, by simpa [GState.Inv] using hG, rfl, rfl, rfl, rfl, rfl⟩,
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
@@ -331,9 +336,7 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
     · subst e; simp only [single_self]; omega
     · simp only [single_ne e, Nat.zero_add]; omega
   · rcases hx with hx | hx
-    · by_cases e : x = a
-      · subst e; exact .inr (.inl hroot)
-      · exact absurd (hheap x e) hx
+    · obtain rfl := hcha rfl rfl hx; exact .inr (.inl hroot)
     · exact absurd hx (Nat.lt_irrefl 0)
   · by_cases e : x = a
     · subst e
@@ -356,8 +359,12 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
         simp only [decRef, decRefCold, h1, h2, h3, h4, ne_eq,
           not_false_eq_true, or_true] at hdec
         cases hdec; rfl
-      exact absurd (by rw [hV', hrc, LeanHeap.setRc_self ho]) hne
-    · exact absurd (hheap x e) hne
+      obtain ⟨o₀, ho₀, -, -, hB₀, -, -⟩ := hcw
+      rw [ho] at ho₀; cases ho₀
+      have hrd : rd' = s.g.rd := ByteReader.eq_of_rewrite (by rw [rcBytes_length]; exact hw)
+        hB₀ (by rw [hrc] at hB; exact hB)
+      exact absurd hne (GState.not_changed (by rw [hV', hrc, LeanHeap.setRc_self ho]) hrd x)
+    · exact absurd (hcha rfl rfl hne) e
   · rw [Prim.no_gain hprim hx hx' y] at hlt; exact absurd hlt (Nat.lt_irrefl _)
   · have hbb : b ∈ s.g.raw ++ s.g.resv := hd.tokens.2 b hb
     have hbp := ht.2.1 b hbb
