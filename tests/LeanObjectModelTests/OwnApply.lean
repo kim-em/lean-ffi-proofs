@@ -32,7 +32,11 @@ Non-vacuity of `OwnApply.lean`:
   step of an object argument, its domain met at every state reached).
   Its `ResumeDropOK` holds because the drop exhausts nothing; a
   nontrivial one (a drop that frees) is the previous fixture's, through
-  `OverCall.composeRun`, not through `ApplyAux.nestRun`.
+  `OverCall.composeRun`, not through `ApplyAux.nestRun`;
+- two drops in turn, the second freeing (`DecEach.ownRun`), the second's
+  domain at the state the first leaves, its ledger that drop's skips;
+- another thread's release beside a marking's parked reference
+  (`OtherStep.releaseLive`, `markHeld` 1), keeping the discipline.
 -/
 
 namespace LeanObjectModelTests.OwnApply
@@ -104,7 +108,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     refine ⟨fun h => (nomatch h), fun _ h => absurd rfl h, fun spec hS n V₀ rd₀ _ => ?_⟩
     simp only [idSpecs, ↓reduceIte, Option.some.injEq] at hS
     subst hS
-    refine ⟨idRuns (fun _ _ h => absurd rfl h) V₀ rd₀, fun g V₂ rd₂ V₃' rd₃' hpost _ c p τ _ _ _ _ _ => ?_⟩
+    refine ⟨idRuns (fun _ _ h => absurd rfl h) V₀ rd₀, fun g V₂ rd₂ V₃' rd₃' _ hpost _ c p τ _ _ _ _ _ => ?_⟩
     obtain ⟨obs, -, hg, -, -⟩ := hpost
     have hg' : [box 0] = [g] := hg
     simp only [List.cons.injEq, and_true] at hg'
@@ -483,7 +487,7 @@ theorem sDom (E : RuntimeEnv A) : ApplyDom A Q caller dSpecs E 3 s 0x100 [box 0,
     rw [iteF (show sHdr.rc ≠ 1 by decide), sRefs] at hoc
     exact hoc.1
   subst hV₀
-  refine ⟨dRuns rd₀, fun g V₂ rd₂ V₃ rd₃ hpost hret c p τ _ hτV _ _ _ => ?_⟩
+  refine ⟨dRuns rd₀, fun g V₂ rd₂ V₃ rd₃ _ hpost hret c p τ _ hτV _ _ _ => ?_⟩
   obtain ⟨obs, -, w, hw, -, hdecK⟩ := hpost
   have hw' : [0x200, box 0] = [w, g] := hw
   simp only [List.cons.injEq, and_true] at hw'
@@ -504,7 +508,7 @@ theorem sDom (E : RuntimeEnv A) : ApplyDom A Q caller dSpecs E 3 s 0x100 [box 0,
   simp only [DecEachDom]
   rw [iteF (show ¬ IsScalar 0x300 by decide)]
   refine ⟨⟨fun _ _ c hc => absurd hc (hno c), fun c hc => absurd hc (hno c),
-    fun x ox hq hx hpos => ?_⟩, fun _ _ _ _ => trivial⟩
+    fun x ox hq hx hpos => ?_⟩, fun _ _ _ _ _ => trivial⟩
   rcases hq with rfl | rfl
   · rw [hB] at hx; cases hx; exact absurd hpos (by decide)
   · rintro (e | ⟨b, -, hb, -, -⟩)
@@ -540,5 +544,178 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     have : argRefs [0x100, box 0, 0x300] 0x380 = 0 := by decide
     have : s.mine 0x380 = 1 := by decide
     omega
+
+/-! ## Two successive drops, the second freeing
+
+`DecEach.ownRun` of `[mC, mC]`, the call holding both references to
+`mC` (count `-2`): the first drop takes it to `-1`, the second frees it.
+The second drop's domain (`DecEachDom`) is asked at the state the first
+leaves, its ledger the entry's and that drop's skips (`DropSkips`):
+none, the count having changed. -/
+
+def qs : RunState :=
+  ⟨⟨mV, mrd, mheld, [], [], [], [], [], []⟩, mheld, fun _ => False, fun _ => False⟩
+
+theorem qdisc : Discipline mQ mhf qs where
+  inv := show GlobalInv mV mheld [] [] from
+    ⟨globalCount_of_check (l := ml) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show mheld q + 0 ≤ mheld q
+    omega
+  committed _ h := h.elim
+  present _ h := h.elim
+  notDeleting _ _ h := by cases h
+  skipped _ _ _ _ h := by cases h
+  undercount _ _ _ _ _ h := by cases h
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [qs])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+
+theorem qlaid : qs.Laid A mhf := mwf.laid.laidOff
+
+theorem qdec : DecRef 0x40 mV mrd (.ok (mV₁, mrd₁)) := by
+  refine ⟨mC, rfl, ?_⟩
+  simp only [mC, mHdr, show decRef (-2) = some (-1) by decide]
+  simp only [show ¬ ((-1 : Int) = -2) by decide, ↓reduceIte]
+  exact ⟨_, rfl, rfl, fun x hx => writeBytes_writesOnly _ 0x40 (rcBytes (-1)) x
+    (by simpa [rcBytes] using hx), writeBytes_bytesAt _ _ _⟩
+
+/-- `qdec`'s view is the only one a drop of `mC` there leaves. -/
+theorem qdec_view {V₁ : AllocView} {rd₁ : ByteReader} (h : DecRef 0x40 mV mrd (.ok (V₁, rd₁))) :
+    V₁ = mV₁ := by
+  obtain ⟨o, ho, h⟩ := h
+  rw [show mV.heap 0x40 = some mC from rfl] at ho; cases ho
+  simp only [mC, mHdr, show decRef (-2) = some (-1) by decide] at h
+  simp only [show ¬ ((-1 : Int) = -2) by decide, ↓reduceIte] at h
+  obtain ⟨o', ho', hV, -⟩ := h
+  rw [show mV.heap 0x40 = some mC from rfl] at ho'; cases ho'
+  exact hV
+
+theorem qdom : DecEachDom A mQ mhf qs [0x40, 0x40] := by
+  have hno := no_exhaust (H := mV.heap) (a := 0x40) (o := mC) rfl (by decide)
+  simp only [DecEachDom]
+  rw [iteF (show ¬ IsScalar 0x40 by decide)]
+  refine ⟨⟨fun _ _ c hc => absurd hc (hno c), fun c hc => absurd hc (hno c), fun _ _ h => h.elim⟩,
+    fun V₁ rd₁ L₂ hdec hS => ?_⟩
+  obtain rfl := qdec_view hdec
+  rw [iteF (show ¬ IsScalar 0x40 by decide)]
+  have hex : ∀ c, DropExhausts mV₁.heap 0x40 c → c = 0x40 := fun c hc =>
+    DropExhausts.eq_of_refs_nil mV₁_at rfl hc
+  refine ⟨⟨fun x hx c hc ht => ?_, fun c hc oc hoc => ?_, fun _ _ h => h.elim⟩, fun _ _ _ _ _ => trivial⟩
+  · -- the first drop's skips: none, its count changed and nothing deleted
+    obtain rfl := hex c hc
+    have hx' : x ∈ L₂ := by simpa [qs] using hx
+    rcases hS with ⟨o, o', ho, ho', hL⟩ | ⟨F, hF, -, -⟩
+    · rw [show qs.g.V.heap 0x40 = some mC from rfl] at ho; cases ho
+      rw [mV₁_at] at ho'; cases ho'
+      rw [hL] at hx'; simp [mC, mHdr, mC₁] at hx'
+    · have h0 : (0x40 : Nat) ∈ F := List.mem_of_mem_head? hF.head
+      have := hF.freed _ h0
+      rw [mV₁_at] at this; cases this
+  · obtain rfl := hex c hc
+    rw [mV₁_at] at hoc; cases hoc
+    exact ⟨by simp [AllocBacked, mC₁, mV₁, mV, Obj.extent]; decide, fun h => absurd rfl h,
+      fun _ _ h => by cases h⟩
+
+/-- **Two drops in turn, the second freeing** (`DecEach.ownRun`). -/
+example : ∃ (c : Nat → Nat) (u : RunState),
+    GRun (OwnStep A mQ mhf) (OtherStep A mQ mhf) c (fun _ => 0) qs u ∧ u.g.V = mV₃ ∧
+      u.g.V.heap 0x40 = none ∧ u.mine 0x40 = 0 := by
+  obtain ⟨c, u, hrun, hV, -, hm, -, -⟩ := DecEach.ownRun (A := A) qs
+    (show DecEach [0x40, 0x40] mV mrd mV₃ mrd₁ from ⟨mV₁, mrd₁, qdec, mV₃, mrd₁, mdrop, rfl, rfl⟩)
+    qdom qdisc qlaid (fun q => by
+      show argRefs [0x40, 0x40] q ≤ mheld q
+      by_cases e : q = 0x40
+      · subst e; decide
+      · have e' : (0x40 : Nat) ≠ q := fun h => e h.symm
+        simp [argRefs, e'])
+  refine ⟨c, u, hrun, hV, by rw [hV]; rfl, ?_⟩
+  have := hm 0x40
+  have : argRefs [0x40, 0x40] 0x40 = 2 := by decide
+  have : qs.mine 0x40 = 2 := by decide
+  omega
+
+/-! ## A release beside a marking's parked reference
+
+`mC` at count `-2` again, its two references now a marking's parked one
+(a marking in progress, reserving nothing yet) and another thread's;
+the call holds none. The other thread's release (`OtherStep.releaseLive`)
+is beside the parked reference (`markHeld` is 1, `held` 2), and leaves
+it parked: the step keeps the discipline. -/
+
+/-- A marking that parks one reference to `mC`. -/
+def pk : Marking where
+  root := 0x40
+  res := []
+  todo := []
+  cap := 0
+  reqs := []
+  done := []
+  parked := heldOf [(0x40, 1)]
+
+def ps : RunState :=
+  ⟨⟨mV, mrd, mheld, [], [], [], [], [], [pk]⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem ps_markHeld (q : Nat) : ps.g.markHeld q = heldOf [(0x40, 1)] q := by
+  simp [GState.markHeld, ps, pk]
+
+theorem ps_not_reserved (x : Nat) : ¬ ps.g.Reserved x := fun ⟨r, hr, hx⟩ => by
+  simp only [ps, List.mem_singleton] at hr; subst hr; simp [pk] at hx
+
+theorem ps_not_marked (x : Nat) : ¬ ps.g.Marked x := fun ⟨r, hr, hx⟩ => by
+  simp only [ps, List.mem_singleton] at hr; subst hr; simp [pk] at hx
+
+theorem pdisc : Discipline mQ mhf ps where
+  inv := show GlobalInv mV mheld [] [] from
+    ⟨globalCount_of_check (l := ml) (by decide), fun _ h => by cases h⟩
+  markHeld_le q := by
+    rw [ps_markHeld]
+    show 0 + 0 + heldOf [(0x40, 1)] q ≤ mheld q
+    simp only [mheld, heldOf, List.lookup]
+    by_cases e : q = 0x40
+    · subst e; decide
+    · have e' : (q == 0x40) = false := beq_false_of_ne e
+      simp [e']
+  committed _ h := h.elim
+  present _ h := h.elim
+  notDeleting _ _ h := by cases h
+  skipped _ _ _ _ h := by cases h
+  undercount _ _ _ _ _ h := by cases h
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [ps])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (ps_not_reserved _)
+  marked r hr x hx := by
+    simp only [ps, List.mem_singleton] at hr; subst hr; simp [pk] at hx
+  reservedLive _ h := absurd h (ps_not_reserved _)
+  disjoint := by simp [ps, pk]
+  reservedPrivate _ h := absurd h (ps_not_reserved _)
+  markedShared _ h := absurd h (ps_not_marked _)
+
+theorem plaid : ps.Laid A mhf := mwf.laid.laidOff
+
+theorem ptoks : ps.g.TokensOK := by
+  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [ps, mV] at hb
+
+/-- **Another thread's release beside a parked reference**: an
+`OtherStep` (`OtherStep.releaseLive`, `markHeld` 1), keeping the
+discipline, the marking and its parked reference. -/
+example : ∃ t : RunState, OtherStep A mQ mhf (single 0x40) (fun _ => 0) ps t ∧
+    Discipline mQ mhf t ∧ t.g.V = mV₁ ∧ t.g.held 0x40 = 1 ∧ t.g.markHeld 0x40 = 1 := by
+  have hstep := OtherStep.releaseLive (A := A) (s := ps) pdisc plaid ptoks (a := 0x40) (o := mC)
+    (rc' := -1) (by rw [ps_markHeld]; decide) (ps_not_reserved _) rfl (by decide) (by decide)
+    (.inr ⟨by decide, ps_not_marked _⟩) mrel (fun h => h.elim)
+  refine ⟨_, hstep, (hstep.discipline pdisc).2.1, rfl, by decide, ?_⟩
+  exact ps_markHeld 0x40
 
 end LeanObjectModelTests.OwnApply

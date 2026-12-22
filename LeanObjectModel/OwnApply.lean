@@ -330,13 +330,14 @@ def DropDom (Q : Nat → Prop) (g : GState) (a : Nat) : Prop :=
 /-- The domains of `lean_dec` of each word of `ws` in turn, from the
 state `σ`: a scalar's is nothing; an object's drop's is `DropDom` at the
 state it runs in, and the rest's at the state that drop leaves (its
-ledger any: the drop's skips are not named). -/
+ledger the entry's and the drop's skips, `DropSkips`). -/
 def DecEachDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) : RunState → List Nat → Prop
   | _, [] => True
   | σ, w :: ws => if IsScalar w then DecEachDom A Q hf σ ws
     else DropDom Q σ.g w ∧
-      ∀ V₁ rd₁ L₁, DecRef w σ.g.V σ.g.rd (.ok (V₁, rd₁)) →
-        DecEachDom A Q hf ⟨⟨V₁, rd₁, fun q => σ.g.held q - single w q, L₁, σ.g.D, σ.g.dels, σ.g.raw,
+      ∀ V₁ rd₁ L₂, DecRef w σ.g.V σ.g.rd (.ok (V₁, rd₁)) → DropSkips σ.g.V.heap V₁.heap w L₂ →
+        DecEachDom A Q hf ⟨⟨V₁, rd₁, fun q => σ.g.held q - single w q, σ.g.L ++ L₂, σ.g.D, σ.g.dels,
+          σ.g.raw,
           σ.g.resv, σ.g.marks⟩, fun q => σ.mine q - single w q, σ.mineTok, σ.hfTok⟩ ws
 
 /-- **`DecEach` as the call's own steps**, from a laid-out state of the
@@ -364,12 +365,12 @@ theorem DecEach.ownRun {Q : Nat → Prop} {hf : Nat → Nat} :
       obtain ⟨V₁, rd₁, hdec, hrest⟩ := h
       obtain ⟨⟨hL, hfr, hch⟩, hnext⟩ := hdom
       have hw1 : 1 ≤ σ.mine w := by have := hw w; rw [argRefs_cons_obj hs] at this; simp at this; omega
-      obtain ⟨L', hr₁⟩ := OwnStep.decRefRun (Q := Q) (hf := hf) (env := OtherStep A Q hf) σ
+      obtain ⟨L₂, hS, hr₁⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) (env := OtherStep A Q hf) σ
         (hd.dropPreGlobal hl hw1 hL hfr) hdec hw1
         fun x ox hq hx hpos => DecRef.heap_eq_of_not_touches hdec (hch x ox hq hx hpos)
       have hd₁ := (hr₁.call hd).1
       have hl₁ := hr₁.laid hd hl
-      obtain ⟨c, u, hr, hV, hrd, hm, ht, hh⟩ := DecEach.ownRun _ hrest (hnext _ _ L' hdec) hd₁ hl₁
+      obtain ⟨c, u, hr, hV, hrd, hm, ht, hh⟩ := DecEach.ownRun _ hrest (hnext _ _ _ hdec hS) hd₁ hl₁
         fun q => by
           have := hw q; rw [argRefs_cons_obj hs] at this
           show argRefs ws q ≤ σ.mine q - single w q; omega
@@ -468,7 +469,7 @@ def ApplyDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSp
           OverCall rf f hdr fn ar fixed n σ.g.V σ.g.rd V₀ rd₀ →
           CodeRunsAt A Q hf σ spec (fixed ++ args.take (ar - fixed.length)) V₀ rd₀
             (fun t => rf = false → hdr.rc ≠ 1 → ResumeDropOK Q t.g f) ∧
-          ∀ g V₂ rd₂ V₃ rd₃,
+          ∀ g V₂ rd₂ V₃ rd₃, spec.Pre (fixed ++ args.take (ar - fixed.length)) V₀ rd₀ →
             spec.Post (fixed ++ args.take (ar - fixed.length)) V₀ rd₀ (.ok (g, V₂, rd₂)) →
             OverReturn rf f hdr n rd₀ V₂ rd₂ V₃ rd₃ →
             ∀ c p τ, GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ τ → τ.g.V = V₃ → τ.g.rd = rd₃ →
@@ -586,7 +587,7 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
         rw [h3m]; simp only [RunState.resume, htm, hm, argRefs_append]; omega
       obtain ⟨c₄, p₄, u, hrun₄, huV, hurd, hum, huhf⟩ := ApplyAux.nestRun fuel σ₃
         (by rw [h3V, h3rd]; exact hrec)
-        (hcont g V₂ rd₂ V₃ rd₃ hpost hret _ _ σ₃ hrun₃ h3V h3rd h3hf hm₃) hd₃ hl₃ ht₃
+        (hcont g V₂ rd₂ V₃ rd₃ hpre hpost hret _ _ σ₃ hrun₃ h3V h3rd h3hf hm₃) hd₃ hl₃ ht₃
         fun q => by
           rw [argRefs_cons_result]; have := hm₃ q; have := hargs q; have := htk q; omega
       refine ⟨_, _, u, hrun₃.append hrun₄, huV, hurd, fun q => ?_, by rw [huhf, h3hf]⟩

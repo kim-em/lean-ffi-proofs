@@ -1577,7 +1577,12 @@ and its exit are on main.
     Another thread's release as an `OtherStep`, from any laid-out state
     of the discipline, markings in progress too (the released reference
     not parked, the object not reserved and, seen through a shared count
-    alone, not marked): `OtherStep.releaseLive`. Non-vacuity
+    alone, not marked): `OtherStep.releaseLive`, tested beside a
+    marking's parked reference (`markHeld` 1, the step keeping the
+    discipline and the reference parked). A drop's tail domain in
+    `DecEachDom` is asked at the state the drop leaves, its ledger the
+    entry's and the drop's skips (`OwnStep.decRefRun_skips`), and what
+    runs after a code's return under the code's precondition. Non-vacuity
     (`tests/LeanObjectModelTests/OwnApply.lean`): two rounds of
     `lean_apply_n` (`apply_oversat` of the exclusive identity closure to
     two scalars, the identity's run tied to its outcome, then the
@@ -1595,7 +1600,9 @@ and its exit are on main.
     scalar result applied to a protected multi-threaded object, which
     the scalar arm drops), its `ResumeDropOK` trivially met (the drop
     exhausts nothing: a freeing one is tested through
-    `OverCall.composeRun` alone). Not tested: the
+    `OverCall.composeRun` alone); and two drops in turn, the second
+    freeing (`DecEach.ownRun`, the second's domain at the first's
+    end). Not tested: the
     shared-number branch's derived domain
     (`BigResult.ownRun_of_discipline`, a corollary of
     `BigResult.ownRun` and `Discipline.incDomain_root`).
