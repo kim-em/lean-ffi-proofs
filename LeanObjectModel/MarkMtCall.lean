@@ -302,7 +302,7 @@ theorem OwnStepM.markMtCall_start {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat}
       have := congrArg List.length hw.others
       rw [hmk, List.filter_append] at this
       simp at this
-    · refine ⟨w, M, ⟨⟨w, M, [w], markWorklistInline, [], [], false, parked, true⟩,
+    · refine ⟨w, M, ⟨⟨w, M, [w], markWorklistInline, [], [], false, parked, true, none⟩,
         by rw [hmk, List.filter_append, hnil]; rfl, rfl, rfl, rfl, hM,
         fun _ h => (by cases h), List.nodup_nil, fun c _ => ?_⟩, o, ho, hu⟩
       rw [hV]; simp [LeanHeap.markRc]

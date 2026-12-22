@@ -364,7 +364,7 @@ theorem OwnStepM.markMtTrack_start {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat
     have hstep := hwk.step
     cases hstep with
     | @start w₁ o₁ M₁ parked b _ _ _ _ _ _ hV hrd _ _ _ _ _ _ hmk _ =>
-      have hr0 : r = ⟨w₁, M₁, [w₁], markWorklistInline, [], [], false, parked, b⟩ := by
+      have hr0 : r = ⟨w₁, M₁, [w₁], markWorklistInline, [], [], false, parked, b, none⟩ := by
         have : r ∈ s'.g.marks.filter (·.byCall) := by rw [hc]; exact List.mem_singleton_self r
         rw [hmk, List.filter_append, hnil] at this
         simp only [List.nil_append, List.mem_filter, List.mem_singleton] at this

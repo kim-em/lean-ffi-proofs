@@ -2087,7 +2087,7 @@ theorem pendWF : v₀.g.PendingWF :=
     (fun op' hop => by
       simp only [v₀, List.mem_singleton] at hop; subst hop
       exact ⟨by decide, rfl, fun _ h => nomatch h⟩),
-    List.nodup_nil, fun _ h => nomatch h⟩
+    List.nodup_nil, fun _ h => (nomatch h), fun _ h => nomatch h⟩
 
 /-- Both discounts at once: the parked reference and the pending result
 are the array's two. -/

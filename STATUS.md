@@ -2557,9 +2557,23 @@ and its exit are on main.
     the deletions' drops too, so `LedgerWF.bound`, `FrozenBound` and
     `relNodup` range over both kinds of release, and every `PendingWF`
     or `Discipline` premise and conclusion carries the changed
-    invariant. Not split: a failed marking's cleanup
-    drop of a parked reference (`MarkCleanup.spendLive`), taken whole,
-    closed by OPSPLIT-1c. Queued after it: FROZEN-SUM, keeping a
+    invariant. OPSPLIT-1c splits a failed marking's cleanup drop of a
+    parked reference the same way (`MarkCleanup.spendCheck`,
+    `spendCommit`, `spendAbort`; the drop in flight in the record,
+    `Marking.rel`, counted in `GState.pendRel` and
+    `GState.releasers`; `GState.PendingWF.markRel`: its thread below
+    `threadBound`, its record failed, its reference parked).
+    `spendLive`, `spendDel` and `erase` ask for no drop of the record
+    in flight (a trusted narrowing to the runtime fact that the cleanup
+    runs on one thread; without it the outstanding add would have no
+    step, `BigTempCleanup.open_kept`), and every `DelStep` arm keeps
+    the markings' drops in flight. Proved for the split: the commit at
+    `LEAN_RC_STICKY` keeps `FrozenBound`, `KeepsBound` and
+    `LedgerWF` (`BigTempCleanup.commit_bounds`), `markRel` is needed
+    (`PendingWFFields.markRel_needed`), and the merged step lemmas
+    carry it (`MarkCleanup.countMove`, `keepsBound`, `keepsDown` with
+    its premise and `keepsDown_or`, `MarkCleanup.rel`,
+    `MarkSplit.rel`, `EnvStep.rel`). Queued after it: FROZEN-SUM, keeping a
     protected count frozen (not only in the never-freed band) when its
     count with its releases in flight is at most `LEAN_RC_STICKY` at
     entry, which recovers `BigTempQuiet`'s first clause for an argument
@@ -2674,7 +2688,7 @@ and its exit are on main.
     (`OtherStep.discipline`, `OwnStep.discipline`; the cleanup's
     lemmas `MarkCleanup.held`, `markHeld`, `marked`, `reserved_back`,
     `reserved_notDel`, `reservedPrivate`, `markedShared`, `disjoint`,
-    `marked_res`, `otherAccessible_back`, `keeps`, `mtMove`; the
+    `marked_res`, `otherAccessible_back`, `keeps`, `countMove`; the
     steps' `OtherStep.callAccessible_back`,
     `OtherStep.otherAccessible_tight`, `EnvStep.marked_back`,
     `EnvStep.marked_D`, `MarkSplit.markedPrivate`); a release or an

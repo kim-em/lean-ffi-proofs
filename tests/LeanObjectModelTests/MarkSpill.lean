@@ -74,7 +74,7 @@ theorem supportF : Support Vf.heap [0x100] :=
 /-! ## The walk -/
 
 /-- The call's record, as `MarkSplit.start` appends it. -/
-def r0 : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, heldF, true⟩
+def r0 : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, heldF, true, none⟩
 
 /-- The walk after the iteration that marks the root, its request met. -/
 def tf1 : MarkWalk := of.2.markPushList.foldl MarkWalk.push
@@ -371,7 +371,7 @@ theorem markSetF2 : MarkSet isUnshared Vf2.heap 0x100 [0x100, 0x400] := by
 theorem supportF2 : Support Vf2.heap [0x100, 0x400] :=
   ⟨by decide, fun a ha => lookup_isSome_mem (l := lf2) ha⟩
 
-def r02 : Marking := ⟨0x100, [0x100, 0x400], [0x100], markWorklistInline, [], [], false, heldF, true⟩
+def r02 : Marking := ⟨0x100, [0x100, 0x400], [0x100], markWorklistInline, [], [], false, heldF, true, none⟩
 
 /-- The walk after the iteration that marks the root, both requests met. -/
 def tf2 : MarkWalk := of2.2.markPushList.foldl MarkWalk.push

@@ -202,7 +202,7 @@ theorem unreached_T {L : List InFlight} {roots : Nat → Prop} (hr : ¬ roots 0x
 
 /-- The record the start appends: rooted at `T`, reserving `T`, the
 call's, parking the frame's reference. -/
-def r0 : Marking := ⟨0x40, [0x40], [0x40], markWorklistInline, [], [], false, caller, true⟩
+def r0 : Marking := ⟨0x40, [0x40], [0x40], markWorklistInline, [], [], false, caller, true, none⟩
 
 /-- The walk after its one iteration: `T` marked, nothing pushed (its
 slots are null). -/

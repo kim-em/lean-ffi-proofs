@@ -576,6 +576,18 @@ theorem EnvStepP.laidOff {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat →
     | spendDel _ _ _ hdl => exact .inl fun _ hV => hdl.laid hV
     | release _ _ _ _ e => subst e; exact .inl fun _ hV => hV.mono fun _ h => .inl h
     | erase _ _ _ _ _ e => subst e; exact .inl fun _ hV => hV.mono fun _ h => .inl h
+    | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact .inl fun _ hV => hV.mono fun _ h => .inl h
+    | spendAbort _ _ _ _ e => subst e; exact .inl fun _ hV => hV.mono fun _ h => .inl h
+    | @spendCommit _ _ _ a _ _ o _ _ _ _ _ _ ho hst hrc _ _ hinc =>
+      refine .inl fun _ hV => ?_
+      obtain ⟨o', ho', hV', hw, hbt⟩ := hinc
+      rw [ho] at ho'; cases ho'
+      have hinc' : RcUpdate (fun _ => o.1.rc + 1) a s.V s.rd s'.V s'.rd := ⟨o, ho, hV', hw, hbt⟩
+      refine (hV.rcUpdate hinc' fun _ _ _ => ⟨?_, ?_⟩).mono fun _ h => .inl h
+      · have : Layout.intMin ≤ Layout.rcStuckSt := by decide
+        omega
+      · have : (0 : Int) ≤ Layout.intMax := by decide
+        omega
 
 /-- `EnvStep.laidOff` at `P = ⊥` (the name kept for `EnvStep`). -/
 theorem EnvStep.laidOff {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
@@ -931,6 +943,10 @@ theorem EnvStepP.tokens {P : Nat → Prop} {X Q : Nat → Prop} {hf c p : Nat �
     | spendDel _ _ _ hdl hraw hresv _ _ => exact ht.keep hraw hresv hdl.pending_eq
     | release _ _ _ _ e => subst e; exact ht
     | erase _ _ _ _ _ e => subst e; exact ht
+    | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact ht
+    | spendAbort _ _ _ _ e => subst e; exact ht
+    | spendCommit _ _ _ _ _ _ _ _ _ _ _ hup _ _ _ _ _ hraw hresv =>
+      obtain ⟨_, _, hV', _⟩ := hup; exact ht.keep hraw hresv (by rw [hV'])
 
 /-- `EnvStep.tokens` at `P = ⊥` (the name kept for `EnvStep`). -/
 theorem EnvStep.tokens {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
@@ -1266,6 +1282,9 @@ theorem EnvStepP.pendWrites {P : Nat → Prop} {X Q : Nat → Prop} {hf c p : Na
     | spendDel _ _ _ hdl => exact none (hdl.pendKept hV)
     | release _ _ _ _ e => subst e; exact none fun _ _ _ _ _ => rfl
     | erase _ _ _ _ _ e => subst e; exact none fun _ _ _ _ _ => rfl
+    | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact none fun _ _ _ _ _ => rfl
+    | spendAbort _ _ _ _ e => subst e; exact none fun _ _ _ _ _ => rfl
+    | spendCommit _ _ _ _ _ _ _ _ _ _ _ hup => exact none (RcUpdate.pendKept hV hup)
   | alloc h =>
     obtain ⟨q, m, hqm, hw⟩ := h.writes
     refine ⟨q, m, hqm, fun b hb hne x h1 h2 => hw x ?_⟩

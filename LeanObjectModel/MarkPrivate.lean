@@ -67,7 +67,7 @@ def ResultPrivate (Q : Nat → Prop) (hf : Nat → Nat) (r : Nat) (u : RunState)
 /-- The record the call's own marking of `r` starts with, reserving `M`,
 parking the call's and its caller's references. -/
 def RunState.markRecord (u : RunState) (hf : Nat → Nat) (r : Nat) (M : List Nat) : Marking :=
-  ⟨r, M, [r], markWorklistInline, [], [], false, fun q => u.mine q + hf q, true⟩
+  ⟨r, M, [r], markWorklistInline, [], [], false, fun q => u.mine q + hf q, true, none⟩
 
 /-- The state the call's own start of a marking of `r` leaves: its
 record appended (`MarkSplit.start`), nothing else changed. -/

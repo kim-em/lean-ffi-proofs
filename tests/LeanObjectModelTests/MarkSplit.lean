@@ -73,7 +73,7 @@ def hs : Nat → Nat := heldOf [(0x100, 0x60000000)]
 def os : Obj := (⟨cs, 8, 0, 0⟩, .ctor [] [])
 
 /-- The record `MarkSplit.start` appends for the lone object. -/
-def rs0 : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, hs, false⟩
+def rs0 : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, hs, false, none⟩
 
 /-- The walk after its one iteration. -/
 def ts1 : MarkWalk := os.2.markPushList.foldl MarkWalk.push
@@ -177,7 +177,7 @@ def op : Obj := (⟨1, 24, 2, 0⟩, .ctor [0x200, 0x300] [])
 /-- The marking thread's references: the one to `R` (the other thread holds `S`). -/
 def hp : Nat → Nat := heldOf [(0x100, 1)]
 
-def rp0 : Marking := ⟨0x100, [0x100, 0x200], [0x100], markWorklistInline, [], [], false, hp, false⟩
+def rp0 : Marking := ⟨0x100, [0x100, 0x200], [0x100], markWorklistInline, [], [], false, hp, false, none⟩
 
 /-- The walk after the iteration that marks the parent `R`: `C` and `S`
 pushed, `C`'s count not yet written. -/
@@ -498,7 +498,7 @@ def Mw : List Nat := markClosure isUnshared W.heap 3 (markStart isUnshared W.hea
 
 def hw : Nat → Nat := heldOf [(0x100, 1)]
 
-def rw0 : Marking := ⟨0x100, Mw, [0x100], markWorklistInline, [], [], false, hw, false⟩
+def rw0 : Marking := ⟨0x100, Mw, [0x100], markWorklistInline, [], [], false, hw, false, none⟩
 
 /-- The walk after the iteration that marks the array: its 17th push
 makes the first growth request. -/
@@ -607,7 +607,7 @@ theorem preW₂ : MarkMtPre 0x100 W₂ := by
   simp only [lw₂, List.mem_cons, List.not_mem_nil, or_false] at h1
   rcases h1 with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> simp
 
-def rv0 : Marking := ⟨0x100, Mw₂, [0x100], markWorklistInline, [], [], false, hw, false⟩
+def rv0 : Marking := ⟨0x100, Mw₂, [0x100], markWorklistInline, [], [], false, hw, false, none⟩
 
 /-- The walk after the iteration that marks the array, had both requests
 been met. -/
@@ -741,6 +741,13 @@ theorem cleanup_keeps_root (rd' : ByteReader) {c : Nat → Nat} {s' : GState}
     cases hone hi
     have := hp 0x100
     simp [rw1, rw0, hw, heldOf, List.lookup] at this
+  | @spendCheck _ _ i a t r o hi _ _ _ _ _ _ _ _ _ _ _ e =>
+    cases hone hi
+    subst e
+    exact .inl ⟨{ rw1 with rel := some (t, a) }, Marking.mem_set_self hi,
+      show 0x100 ∈ rw1.res by simp [rw1, rw0, Mw_eq]⟩
+  | spendCommit hi _ _ hrel => cases hone hi; cases hrel
+  | spendAbort hi _ hrel => cases hone hi; cases hrel
 
 /-- The record once its reference is spent: nothing parked. -/
 def rz : Marking := rw1.spend 0x100
@@ -809,6 +816,11 @@ theorem released_marked (rd' : ByteReader) {c : Nat → Nat} {s' : GState}
     exact (MarkCleanup.release (A := A) hi hf hx hnp rfl).marked.2 hm (by simp [sz2, sw2])
   | erase hi _ _ _ hdn _ =>
     cases hone hi; rw [hd] at hdn; cases hdn
+  | spendCheck hi _ ha =>
+    cases hone hi; simp [rz2, rz1, rz_parked] at ha
+  | spendCommit hi _ ha =>
+    cases hone hi; simp [rz2, rz1, rz_parked] at ha
+  | spendAbort hi _ hrel => cases hone hi; cases hrel
 
 /-! ## The call's own marking (`OwnStepM.walk`)
 
@@ -821,7 +833,7 @@ the iteration's count write `markMtRc`'s, its ledger the reset's
 correction (`markResetLedger`). -/
 
 /-- The call's record, as `MarkSplit.start` appends it. -/
-def rc0 : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, hs, true⟩
+def rc0 : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, hs, true, none⟩
 
 def rc1 : Marking := { rc0 with todo := ts1.todo, cap := ts1.cap, reqs := ts1.reqs, done := ts1.done }
 
@@ -1016,7 +1028,7 @@ def one : Nat → Nat := heldOf [(0x100, 1)]
 def o2 : Obj := (⟨c2, 8, 0, 0⟩, .ctor [] [])
 
 /-- The call's record: it parks both references. -/
-def rk0 : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, h2, true⟩
+def rk0 : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, h2, true, none⟩
 
 def kg0 (rd : ByteReader) : GState := ⟨Vr c2, rd, h2, [], [], [], [], [], [], []⟩
 

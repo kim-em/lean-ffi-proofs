@@ -666,7 +666,14 @@ threads' (`GState.held`), but neither the call's nor the other threads'
 to use (`GState.markHeld`, `OtherAccessible`), so that what the thread
 reaches only through them, its reservation, is private to it; a failed
 record keeps them, as the thread that caught the failure still holds
-them. -/
+them. `rel`: a failed record's cleanup drop in flight (OPSPLIT-1c), the
+thread that caught the failure dropping one of its parked references to
+`a`, split at its test (`lean_dec_ref`, lean.h:667-676, as
+`PendStep.relCheck`'s): its `lean_is_never_freed` test passed, its
+`fetch_add` not yet run (`MarkCleanup.spendCheck`, `spendCommit`,
+`spendAbort`), as `some (t, a)`, `t` a thread name below `threadBound`
+counted with the releases in flight (`GState.releasers`, `GState.pendRel`),
+the reference still parked until the add. -/
 structure Marking where
   root : Nat
   res : List Nat
@@ -677,6 +684,7 @@ structure Marking where
   failed : Bool := false
   parked : Nat → Nat := fun _ => 0
   byCall : Bool := false
+  rel : Option (Nat × Nat) := none
 
 /-- The walk of a marking in progress over the heap `H`. -/
 def Marking.walk (r : Marking) (H : LeanHeap) : MarkWalk := ⟨H, r.todo, r.cap, r.reqs, r.done⟩
@@ -1207,26 +1215,104 @@ def DelRun.releases (r : DelRun) (a : Nat) : Nat :=
   | some (_, w) => if a = w then 1 else 0
   | none => 0
 
-/-- The threads with a release in flight: a thread's (`PendingOp.releaser?`)
-or a deletion's (`DelRun.releaser?`). -/
+/-- The thread of a failed marking's cleanup drop in flight
+(`Marking.rel`), if one is. -/
+def Marking.releaser? (r : Marking) : Option Nat := r.rel.map (·.1)
+
+/-- The releases of `a` a failed marking's cleanup drop in flight is
+(`Marking.rel`). -/
+def Marking.releases (r : Marking) (a : Nat) : Nat :=
+  match r.rel with
+  | some (_, w) => if a = w then 1 else 0
+  | none => 0
+
+/-- The threads with a release in flight: a thread's (`PendingOp.releaser?`),
+a deletion's (`DelRun.releaser?`) or a failed marking's cleanup's
+(`Marking.releaser?`). -/
 def GState.releasers (g : GState) : List Nat :=
-  g.pend.filterMap PendingOp.releaser? ++ g.dels.filterMap DelRun.releaser?
+  g.pend.filterMap PendingOp.releaser? ++ g.dels.filterMap DelRun.releaser? ++
+    g.marks.filterMap Marking.releaser?
 
-/-- The releases of `a` in flight (`PendingOp.releases`, `DelRun.releases`),
-summed. -/
+/-- The releases of `a` in flight (`PendingOp.releases`, `DelRun.releases`,
+`Marking.releases`), summed. -/
 def GState.pendRel (g : GState) (a : Nat) : Nat :=
-  (g.pend.map fun op => op.releases a).sum + (g.dels.map fun r => r.releases a).sum
+  (g.pend.map fun op => op.releases a).sum + (g.dels.map fun r => r.releases a).sum +
+    (g.marks.map fun r => r.releases a).sum
 
-/-- A deletion's drops in flight of `a`, summed (`GState.pendRel`'s second
-part). -/
+/-- The releases in flight of `a`, summed by kind (`GState.pendRel`'s
+parts). -/
 theorem GState.pendRel_eq (g : GState) (a : Nat) :
-    g.pendRel a = (g.pend.map fun op => op.releases a).sum + (g.dels.map fun r => r.releases a).sum :=
+    g.pendRel a = (g.pend.map fun op => op.releases a).sum + (g.dels.map fun r => r.releases a).sum +
+      (g.marks.map fun r => r.releases a).sum :=
   rfl
+
+/-- The markings' releases in flight are a function of their records'
+`rel` fields. -/
+theorem Marking.releases_sum_eq {l l' : List Marking} (h : l'.map (·.rel) = l.map (·.rel)) (a : Nat) :
+    (l'.map fun r => r.releases a).sum = (l.map fun r => r.releases a).sum := by
+  induction l generalizing l' with
+  | nil => cases l' with
+    | nil => rfl
+    | cons _ _ => simp at h
+  | cons r l ih => cases l' with
+    | nil => simp at h
+    | cons r' l' =>
+      simp only [List.map_cons, List.cons.injEq] at h
+      simp only [List.map_cons, List.sum_cons, ih h.2]
+      unfold Marking.releases; rw [h.1]
+
+theorem Marking.releasers_eq {l l' : List Marking} (h : l'.map (·.rel) = l.map (·.rel)) :
+    l'.filterMap Marking.releaser? = l.filterMap Marking.releaser? := by
+  induction l generalizing l' with
+  | nil => cases l' with
+    | nil => rfl
+    | cons _ _ => simp at h
+  | cons r l ih => cases l' with
+    | nil => simp at h
+    | cons r' l' =>
+      simp only [List.map_cons, List.cons.injEq] at h
+      simp only [List.filterMap_cons, Marking.releaser?, h.1]
+      rw [ih h.2]
+
+/-- The releases in flight depend only on the operations in flight, the
+deletions and the markings' drops in flight (`Marking.rel`). -/
+theorem GState.pendRel_congr {g g' : GState} (hp : g'.pend = g.pend) (hd : g'.dels = g.dels)
+    (hm : g'.marks.map (·.rel) = g.marks.map (·.rel)) (a : Nat) : g'.pendRel a = g.pendRel a := by
+  unfold GState.pendRel; rw [hp, hd, Marking.releases_sum_eq hm]
+
+/-- The threads with a release in flight, likewise. -/
+theorem GState.releasers_congr {g g' : GState} (hp : g'.pend = g.pend) (hd : g'.dels = g.dels)
+    (hm : g'.marks.map (·.rel) = g.marks.map (·.rel)) : g'.releasers = g.releasers := by
+  unfold GState.releasers; rw [hp, hd, Marking.releasers_eq hm]
+
+/-- Setting a record to one with the same drop in flight keeps the
+markings' drops in flight. -/
+theorem Marking.map_rel_set {x : Marking} : ∀ {l : List Marking} {i : Nat} {r : Marking},
+    l[i]? = some r → x.rel = r.rel → (l.set i x).map (·.rel) = l.map (·.rel)
+  | [], _, _, h, _ => by simp at h
+  | _ :: _, 0, _, e, hx => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at e; subst e
+    simp only [List.set_cons_zero, List.map_cons, hx]
+  | _ :: _, _ + 1, _, e, hx => by
+    simp only [List.getElem?_cons_succ] at e
+    simp only [List.set_cons_succ, List.map_cons, Marking.map_rel_set e hx]
+
+theorem Marking.releases_none {r : Marking} (h : r.rel = none) (a : Nat) : r.releases a = 0 := by
+  unfold Marking.releases; rw [h]
+
+theorem Marking.releases_some {r : Marking} {t w : Nat} (h : r.rel = some (t, w)) (a : Nat) :
+    r.releases a = if a = w then 1 else 0 := by
+  unfold Marking.releases; rw [h]
 
 /-- With no operation and no deletion's drop in flight no release is. -/
 theorem GState.pendRel_nil {g : GState} (h : g.pend = []) (a : Nat)
-    (hd : ∀ r ∈ g.dels, r.rel = none := by intro r h; first | nomatch h | simp_all) :
+    (hd : ∀ r ∈ g.dels, r.rel = none := by intro r h; first | nomatch h | simp_all)
+    (hm : g.marks.filterMap Marking.releaser? = [] := by
+      first | rfl | simp [Marking.releaser?] | simp_all [Marking.releaser?]) :
     g.pendRel a = 0 := by
+  have hm₀ : ∀ r ∈ g.marks, r.rel = none := fun r h => by
+    have := List.filterMap_eq_nil_iff.mp hm r h
+    simpa [Marking.releaser?] using this
   unfold GState.pendRel; rw [h]
   have : ∀ l : List DelRun, (∀ r ∈ l, r.rel = none) → (l.map fun r => r.releases a).sum = 0 := by
     intro l hl
@@ -1235,7 +1321,14 @@ theorem GState.pendRel_nil {g : GState} (h : g.pend = []) (a : Nat)
     | cons r l ih =>
       rw [List.map_cons, List.sum_cons, ih fun r h => hl r (List.mem_cons_of_mem _ h)]
       simp [DelRun.releases, hl r (List.mem_cons_self ..)]
-  simp [this g.dels hd]
+  have hm' : ∀ l : List Marking, (∀ r ∈ l, r.rel = none) → (l.map fun r => r.releases a).sum = 0 := by
+    intro l hl
+    induction l with
+    | nil => rfl
+    | cons r l ih =>
+      rw [List.map_cons, List.sum_cons, ih fun r h => hl r (List.mem_cons_of_mem _ h)]
+      simp [Marking.releases, hl r (List.mem_cons_self ..)]
+  simp [this g.dels hd, hm' g.marks hm₀]
 
 /-- The edge writers in flight (`PendingOp.writer`). -/
 def GState.writers (g : GState) : List EdgeWriter := g.pend.filterMap PendingOp.writer?
@@ -1570,6 +1663,17 @@ theorem OwnedReach.not_of_unowned {H : LeanHeap} {L : List InFlight} {P roots : 
   cases h with
   | root h => exact hr h
   | edge _ ho hlt _ => rw [hin _ _ ho] at hlt; omega
+
+/-- Owning reach depends only on the objects' references (and the
+ledger), not on their counts. -/
+theorem OwnedReach.of_refs {H H' : LeanHeap} {L : List InFlight} {P roots : Nat → Prop}
+    (hH : ∀ y o, H y = some o → ∃ o', H' y = some o' ∧ o'.2.refs = o.2.refs) {x : Nat}
+    (h : OwnedReach H L P roots x) : OwnedReach H' L P roots x := by
+  induction h with
+  | root h => exact .root h
+  | edge _ ho hlt hP ih =>
+    obtain ⟨o', ho', he⟩ := hH _ _ ho
+    exact .edge ih ho' (by rw [he]; exact hlt) hP
 
 /-- What the threads reach through references they have not parked: by
 owning edges from an address of which the threads hold more references
@@ -2415,9 +2519,12 @@ sticky resets included: the ledger after it is the one before with the
 resets' corrections (`markResetLedger`, over a support `S` of the heap;
 a function of the transition up to order, `EnvMark.ledger_perm`).
 `lean_mark_persistent` keeps the ledger, and runs with no drop of an
-object it marks in flight, neither another thread's `lean_dec_ref` nor a
-deletion's `dec` (`GState.pendRel` zero on `M`): such a drop's test has
-passed and its `fetch_add` would land on the 0 the marking writes, a
+object it marks in flight, neither another thread's `lean_dec_ref`, nor a
+deletion's `dec`, nor a failed marking's cleanup drop (`GState.pendRel`
+zero on `M`). This implements the contract's own premise (PLAN.md:335,
+the `lean_mark_persistent` row: "no RC adjustment on the graph is in
+flight or can begin"), stated on the releases in flight; it adds none.
+Such a drop's test has passed and its `fetch_add` would land on the 0 the marking writes, a
 count no commit takes. This is more than no other thread stepping during
 the walk (a drop checked before it and paused throughout would commit
 after it): the program must also rule out an RC operation spanning the
@@ -2686,7 +2793,7 @@ inductive MarkSplit (A : AddrProfile) (Q : Nat → Prop) : GState → GState →
         ¬ OwnedReach s.V.heap s.L (fun _ => True) (· ∈ s.D) x) →
       s'.V = s.V → s'.rd = s.rd → s'.held = s.held → s'.L = s.L → s'.D = s.D →
       s'.dels = s.dels → s'.raw = s.raw → s'.resv = s.resv →
-      s'.marks = s.marks ++ [⟨w, M, [w], markWorklistInline, [], [], false, parked, byCall⟩] →
+      s'.marks = s.marks ++ [⟨w, M, [w], markWorklistInline, [], [], false, parked, byCall, none⟩] →
       CountWordAt A s.V s.rd w →
       s'.pend = s.pend → MarkSplit A Q s s'
   | step {s s' : GState} {i : Nat} {r : Marking} {t : MarkWalk} {x : Nat} {rest S : List Nat} :
@@ -3307,12 +3414,11 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   count, under the same increment-headroom premise (no increment's commit
   takes the count to `LEAN_RC_STUCK_ST` or below, `Headroom`'s first
   clause: a run whose checked increments did would reach a count where
-  the runtime's `dec` still adds and `scanCommit` does not). Not split: a failed marking's cleanup drop
-  of a parked reference (`MarkCleanup.spendLive`), taken whole: the
-  same results describe runs whose cleanup drops commit at the count
-  they tested; OPSPLIT-1c closes it (the cleanup's drop as a release in
-  flight, the reference moved from the marking's parking to the
-  record's).
+  the runtime's `dec` still adds and `scanCommit` does not). A failed
+  marking's cleanup drop of a parked reference is split the same way
+  (OPSPLIT-1c: `MarkCleanup.spendCheck`, `spendCommit`, `spendAbort`,
+  the drop in flight recorded in the record, `Marking.rel`, the
+  reference still parked by it until the commit).
 The writer named is the one in flight (`.writer w ∈ s.pend`); its record
 alone changes.
 
@@ -6300,7 +6406,11 @@ the sticky check and the count update of a drop are one step:
   references dropped;
 - `finish`: the loop returns on an empty worklist, and the deletion ends.
 Nothing else changes: the ghost header of an object being deleted is
-not read (`GlobalCount`), so only its bytes record the writes. -/
+not read (`GlobalCount`), so only its bytes record the writes. Every arm
+keeps the failed markings' drops in flight (`Marking.rel`, OPSPLIT-1c):
+a deletion's step is not a marking's cleanup, and the marks it changes
+(`EnvStep.del`'s `Marking.unmark`, `MarkCleanup.spendDel`'s spend) keep
+them. -/
 inductive DelStep (A : AddrProfile) : (Nat → Nat) → GState → GState → Prop
   | start {s s' : GState} {a : Nat} {o : Obj} :
       s.V.heap a = some o → a ∉ s.D → DelKind o.2 → rawCount o.1.rc = some 1 → s.held a = 1 →
@@ -6308,7 +6418,8 @@ inductive DelStep (A : AddrProfile) : (Nat → Nat) → GState → GState → Pr
       CountWordAt A s.V s.rd a → AllocBacked s.V a o → s'.V = s.V → WritesOnly s.rd s'.rd a 4 →
       (o.1.rc ≠ 1 → BytesAt s'.rd a (rcBytes 0)) → (o.1.rc = 1 → s'.rd = s.rd) →
       s'.held = (fun q => s.held q - single a q) → s'.L = s.L → s'.D = a :: s.D →
-      s'.dels = ⟨some (a, 0), [], none⟩ :: s.dels → DelStep A (single a) s s'
+      s'.dels = ⟨some (a, 0), [], none⟩ :: s.dels →
+      s'.marks.map (·.rel) = s.marks.map (·.rel) → DelStep A (single a) s s'
   | scanLive {s s' : GState} {i a k w : Nat} {r : DelRun} {o ow : Obj} {rc' : Int} :
       s.dels[i]? = some r → r.active = some (a, k) → s.V.heap a = some o →
       (delRefs o.2)[k]? = some w → DelScanRead s.rd a o k → s.V.heap w = some ow →
@@ -6316,7 +6427,8 @@ inductive DelStep (A : AddrProfile) : (Nat → Nat) → GState → GState → Pr
       RcUpdate (fun _ => rc') w s.V s.rd s'.V s'.rd → s'.held = s.held → s'.D = s.D →
       s'.L = s.L ++ (if (rawCount ow.1.rc).isSome ∧ rc' = ow.1.rc then [.skippedDrop w] else []) ++
         [.stale a w] →
-      s'.dels = s.dels.set i ⟨some (a, k + 1), r.todo, none⟩ → DelStep A (fun _ => 0) s s'
+      s'.dels = s.dels.set i ⟨some (a, k + 1), r.todo, none⟩ →
+      s'.marks.map (·.rel) = s.marks.map (·.rel) → DelStep A (fun _ => 0) s s'
   | scanFinal {s s' : GState} {i a k w : Nat} {r : DelRun} {o ow : Obj} :
       s.dels[i]? = some r → r.active = some (a, k) → s.V.heap a = some o →
       (delRefs o.2)[k]? = some w → DelScanRead s.rd a o k → s.V.heap w = some ow →
@@ -6326,40 +6438,44 @@ inductive DelStep (A : AddrProfile) : (Nat → Nat) → GState → GState → Pr
       WritesOnly s.rd s'.rd w 6 →
       LinkAt s'.rd w (r.todo.head?.getD 0) → s'.held = s.held → s'.D = w :: s.D →
       s'.L = s.L ++ [.stale a w] → s'.dels = s.dels.set i ⟨some (a, k + 1), w :: r.todo, none⟩ →
-      (∀ j < 2, (s.rd (w + Layout.offOther + j)).isSome) → DelStep A (fun _ => 0) s s'
+      (∀ j < 2, (s.rd (w + Layout.offOther + j)).isSome) →
+      s'.marks.map (·.rel) = s.marks.map (·.rel) → DelStep A (fun _ => 0) s s'
   | scanCheck {s s' : GState} {i a k w t : Nat} {r : DelRun} {o ow : Obj} :
       s.dels[i]? = some r → r.active = some (a, k) → r.rel = none → s.V.heap a = some o →
       (delRefs o.2)[k]? = some w → DelScanRead s.rd a o k → s.V.heap w = some ow →
       CountWordAt A s.V s.rd w → Layout.rcStickyDrop < ow.1.rc → ow.1.rc < 0 →
       t < threadBound → t ∉ s.releasers → s'.V = s.V → s'.rd = s.rd → s'.held = s.held →
       s'.L = s.L → s'.D = s.D → s'.dels = s.dels.set i ⟨r.active, r.todo, some (t, w)⟩ →
-      DelStep A (fun _ => 0) s s'
+      s'.marks.map (·.rel) = s.marks.map (·.rel) → DelStep A (fun _ => 0) s s'
   | scanCommit {s s' : GState} {i a k w t : Nat} {r : DelRun} {o ow : Obj} :
       s.dels[i]? = some r → r.active = some (a, k) → r.rel = some (t, w) → s.V.heap a = some o →
       (delRefs o.2)[k]? = some w → s.V.heap w = some ow → Layout.rcStuckSt < ow.1.rc →
       ow.1.rc < -1 → CountWordAt A s.V s.rd w → s.V.CountApart w →
       RcUpdate (fun rc => rc + 1) w s.V s.rd s'.V s'.rd → s'.held = s.held → s'.D = s.D →
       s'.L = s.L ++ [.stale a w] → s'.dels = s.dels.set i ⟨some (a, k + 1), r.todo, none⟩ →
-      DelStep A (fun _ => 0) s s'
+      s'.marks.map (·.rel) = s.marks.map (·.rel) → DelStep A (fun _ => 0) s s'
   | scanAbort {s s' : GState} {i t w : Nat} {r : DelRun} :
       s.dels[i]? = some r → r.rel = some (t, w) →
       (∀ ow, s.V.heap w = some ow → ¬ (Layout.rcStuckSt < ow.1.rc ∧ ow.1.rc < 0)) →
       s'.V = s.V → s'.rd = s.rd → s'.held = s.held → s'.L = s.L → s'.D = s.D →
-      s'.dels = s.dels.set i ⟨r.active, r.todo, none⟩ → DelStep A (fun _ => 0) s s'
+      s'.dels = s.dels.set i ⟨r.active, r.todo, none⟩ →
+      s'.marks.map (·.rel) = s.marks.map (·.rel) → DelStep A (fun _ => 0) s s'
   | free {s s' : GState} {i a k : Nat} {r : DelRun} {o : Obj} :
       s.dels[i]? = some r → r.active = some (a, k) → s.V.heap a = some o →
       k = (delRefs o.2).length → DelFreeRead s.rd a o k → AllocBacked s.V a o →
       FreeObject a s.V s.rd (.ok (s'.V, s'.rd)) → s'.held = s.held → s'.D = s.D.erase a →
       s'.L = s.L.filter (fun x => x.src ≠ some a) → s'.dels = s.dels.set i ⟨none, r.todo, none⟩ →
-      DelStep A (fun _ => 0) s s'
+      s'.marks.map (·.rel) = s.marks.map (·.rel) → DelStep A (fun _ => 0) s s'
   | pop {s s' : GState} {i t : Nat} {r : DelRun} {rest : List Nat} :
       s.dels[i]? = some r → r.active = none → r.todo = t :: rest →
       LinkAt s.rd t (rest.head?.getD 0) → s'.V = s.V → s'.rd = s.rd → s'.held = s.held →
       s'.L = s.L → s'.D = s.D → s'.dels = s.dels.set i ⟨some (t, 0), rest, none⟩ →
-      (∀ j < 2, (s.rd (t + Layout.offOther + j)).isSome) → DelStep A (fun _ => 0) s s'
+      (∀ j < 2, (s.rd (t + Layout.offOther + j)).isSome) →
+      s'.marks.map (·.rel) = s.marks.map (·.rel) → DelStep A (fun _ => 0) s s'
   | finish {s s' : GState} {i : Nat} :
       s.dels[i]? = some ⟨none, [], none⟩ → s'.V = s.V → s'.rd = s.rd → s'.held = s.held →
-      s'.L = s.L → s'.D = s.D → s'.dels = s.dels.eraseIdx i → DelStep A (fun _ => 0) s s'
+      s'.L = s.L → s'.D = s.D → s'.dels = s.dels.eraseIdx i →
+      s'.marks.map (·.rel) = s.marks.map (·.rel) → DelStep A (fun _ => 0) s s'
 
 
 /-- The deletion loop drops each reference of a body once: its order
@@ -6434,6 +6550,11 @@ theorem AllocBacked.block {V : AllocView} {c : Nat} {o : Obj} (h : AllocBacked V
   · exact h
   · exact h
   · exact ⟨_, h⟩
+
+/-- A deletion's step keeps the failed markings' drops in flight. -/
+theorem DelStep.marksRel {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') :
+    s'.marks.map (·.rel) = s.marks.map (·.rel) := by
+  cases h <;> assumption
 
 /-- **A deletion step keeps the global invariant**, from a state of the
 deletions' shape. -/
@@ -7488,7 +7609,36 @@ the references it parked, one at a time, and the record going:
   reference of any record reaches (`GState.AllParkedReach`, the call's
   own records' included) leaves it; its mark, if any,
   stays (a marked object no reference reaches is a leak, kept marked);
-- `erase`: a failed record with nothing parked, reserved or marked goes.
+- `erase`: a failed record with nothing parked, reserved or marked goes;
+- `spendCheck`, `spendCommit`, `spendAbort` (OPSPLIT-1c): the drop of a
+  parked reference to `a` split at its test (`lean_dec_ref`'s
+  multi-threaded path, lean.h:667-676, as `PendStep.relCheck`,
+  `relCommit` and `relAbort`): `spendCheck` is the
+  `lean_is_never_freed` test failing, the count above
+  `LEAN_RC_STICKY_DROP` and below 0, the drop then in flight
+  (`Marking.rel`, a thread name `t` below `threadBound` and no releaser
+  already: the record names no thread of its own, and `t` only counts
+  the releases in flight, as `DelStep.scanCheck`'s), the reference still
+  parked; `spendCommit` the `fetch_add` at a count above
+  `LEAN_RC_STUCK_ST` and below `-1`, whatever band it is in by then
+  (another thread's increment may have frozen it since): the count up
+  by one, no sticky test and no `skippedDrop`, the reference spent from
+  the record and from `held`; `spendAbort` closes the record with
+  nothing else changed at a count the commit does not apply to: at `-1`
+  the add is the last reference's, which `spendDel` then takes whole
+  (`DelStep.start`); the others are not reached while the reference is
+  parked (it bounds the count away from 0, and a count at or below
+  `LEAN_RC_STUCK_ST` is excluded by the increment-headroom premise,
+  `Headroom.lean`), and it covers them anyway.
+`spendLive`, `spendDel` and `erase` ask that no drop of the record be in
+flight (`r.rel = none`): the cleanup runs on one thread, which neither
+spends a parked reference nor drops the record while its own drop is in
+flight. This narrows the rely to that runtime fact: without it,
+`spendLive` could spend the parked reference an open drop is of, and
+`erase` then drop the record, leaving the runtime's outstanding add with
+no step (the release gone from `GState.pendRel` with no `+1`). A whole
+`spendLive` with no drop in flight is the check and its add with nothing
+between, a run more.
 A failed record whose marked objects leak (a sticky count, a cycle)
 stays.
 A `spendDel` is a `DelStep.start`, so a drop whose deletion would have
@@ -7511,21 +7661,41 @@ inductive MarkCleanup (A : AddrProfile) : (Nat → Nat) → GState → GState �
       EnvPrim A (single a) (fun _ => 0) s { s' with marks := s.marks } →
       (∀ x, (s'.V.heap x).isSome = (s.V.heap x).isSome) →
       s'.marks = s.marks.set i (r.spend a) →
-      (∀ r' ∈ s.marks, r'.failed = false → a ∉ r'.res) → MarkCleanup A (single a) s s'
+      (∀ r' ∈ s.marks, r'.failed = false → a ∉ r'.res) → r.rel = none → MarkCleanup A (single a) s s'
   | spendDel {s s' : GState} {i a : Nat} {r : Marking} :
       s.marks[i]? = some r → r.failed = true → 0 < r.parked a →
       DelStep A (single a) s s' → s'.raw = s.raw → s'.resv = s.resv →
       (∀ r' ∈ s.marks, r'.failed = false → ∀ x ∈ r'.res, ¬ s'.DelReach x) →
       s'.marks = (s.marks.set i (r.spend a)).map (fun r' =>
         { r'.unmark s'.D with res := r'.res.filter fun x => ¬ s'.DelReach x }) →
-      s'.pend = s.pend → MarkCleanup A (single a) s s'
+      s'.pend = s.pend → r.rel = none → MarkCleanup A (single a) s s'
   | release {s s' : GState} {i x : Nat} {r : Marking} :
       s.marks[i]? = some r → r.failed = true → x ∈ r.res → ¬ s.AllParkedReach x →
       s' = { s with marks := s.marks.set i { r with res := r.res.erase x } } →
       MarkCleanup A (fun _ => 0) s s'
   | erase {s s' : GState} {i : Nat} {r : Marking} :
       s.marks[i]? = some r → r.failed = true → (∀ q, r.parked q = 0) → r.res = [] →
-      r.done = [] → s' = { s with marks := s.marks.eraseIdx i } →
+      r.done = [] → s' = { s with marks := s.marks.eraseIdx i } → r.rel = none →
+      MarkCleanup A (fun _ => 0) s s'
+  | spendCheck {s s' : GState} {i a t : Nat} {r : Marking} {o : Obj} :
+      s.marks[i]? = some r → r.failed = true → 0 < r.parked a → r.rel = none → a ∉ s.D →
+      s.V.heap a = some o → CountWordAt A s.V s.rd a → Layout.rcStickyDrop < o.1.rc → o.1.rc < 0 →
+      t < threadBound → t ∉ s.releasers → (∀ r' ∈ s.marks, r'.failed = false → a ∉ r'.res) →
+      s' = { s with marks := s.marks.set i { r with rel := some (t, a) } } →
+      MarkCleanup A (fun _ => 0) s s'
+  | spendCommit {s s' : GState} {i a t : Nat} {r : Marking} {o : Obj} :
+      s.marks[i]? = some r → r.failed = true → 0 < r.parked a → r.rel = some (t, a) →
+      1 ≤ s.held a → a ∉ s.D → s.V.heap a = some o → Layout.rcStuckSt < o.1.rc → o.1.rc < -1 →
+      CountWordAt A s.V s.rd a → s.V.CountApart a → RcUpdate (fun rc => rc + 1) a s.V s.rd s'.V s'.rd →
+      (∀ r' ∈ s.marks, r'.failed = false → a ∉ r'.res) →
+      s'.held = (fun q => s.held q - single a q) → s'.L = s.L → s'.D = s.D → s'.dels = s.dels →
+      s'.raw = s.raw → s'.resv = s.resv → s'.pend = s.pend →
+      s'.marks = s.marks.set i { (r.spend a) with rel := none } →
+      MarkCleanup A (single a) s s'
+  | spendAbort {s s' : GState} {i a t : Nat} {r : Marking} :
+      s.marks[i]? = some r → r.failed = true → r.rel = some (t, a) →
+      (∀ o, s.V.heap a = some o → ¬ (Layout.rcStuckSt < o.1.rc ∧ o.1.rc < -1)) →
+      s' = { s with marks := s.marks.set i { r with rel := none } } →
       MarkCleanup A (fun _ => 0) s s'
 
 /-- Every record of the markings unmarked at `D`: the same records,
@@ -7578,6 +7748,9 @@ theorem MarkCleanup.held {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c 
   | spendDel _ _ _ hd => exact hd.held
   | release _ _ _ _ e => subst e; intro q; simp
   | erase _ _ _ _ _ e => subst e; intro q; simp
+  | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; intro q; simp
+  | spendCommit _ _ _ _ _ _ _ _ _ _ _ _ _ hh => intro q; rw [hh]
+  | spendAbort _ _ _ _ e => subst e; intro q; simp
 
 theorem MarkCleanup.consumed_le {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') :
     ∀ q, c q ≤ s.held q := by
@@ -7586,6 +7759,12 @@ theorem MarkCleanup.consumed_le {c : Nat → Nat} {s s' : GState} (h : MarkClean
   | spendDel _ _ _ hd => exact hd.consumed_le
   | release => intro q; exact Nat.zero_le _
   | erase => intro q; exact Nat.zero_le _
+  | spendCheck => intro q; exact Nat.zero_le _
+  | spendCommit _ _ _ _ hone =>
+    intro q; simp only [single]; split
+    · next e => subst e; exact hone
+    · exact Nat.zero_le _
+  | spendAbort => intro q; exact Nat.zero_le _
 
 theorem MarkCleanup.inv {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') (hinv : s.Inv)
     (hsh : s.DelShape) : s'.Inv := by
@@ -7594,18 +7773,38 @@ theorem MarkCleanup.inv {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s
   | spendDel _ _ _ hd => exact hd.inv hinv hsh
   | release _ _ _ _ e => subst e; exact hinv
   | erase _ _ _ _ _ e => subst e; exact hinv
+  | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact hinv
+  | @spendCommit _ _ _ a _ _ o _ _ _ _ hone _ ho hst hrc _ _ hi _ hh hL hD =>
+    obtain ⟨hG, hblk⟩ := hinv
+    obtain ⟨o', ho', hV', -, -⟩ := hi
+    rw [ho] at ho'; cases ho'
+    unfold GState.Inv; rw [hV', hh, hL, hD]
+    exact ⟨(hG.release hone (.decPending a) (.inl rfl)).commitDec_mt ho hrc hst, hblk⟩
+  | spendAbort _ _ _ _ e => subst e; exact hinv
 
 /-- A failed marking's cleanup is a primitive drop on the state with the
-markings kept, the start of a deletion, or a change of the markings alone. -/
+markings kept, the start of a deletion, a change of the markings alone,
+or a drop's commit (`spendCommit`: the count's `+1` above
+`LEAN_RC_STUCK_ST` and below `-1`, one held reference spent). -/
 theorem MarkCleanup.kinds {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') :
     EnvPrim A c (fun _ => 0) s { s' with marks := s.marks } ∨
       (DelStep A c s s' ∧ s'.raw = s.raw ∧ s'.resv = s.resv) ∨
-      (c = (fun _ => 0) ∧ s' = { s with marks := s'.marks }) := by
+      (c = (fun _ => 0) ∧ s' = { s with marks := s'.marks }) ∨
+      (∃ a o, c = single a ∧ 1 ≤ s.held a ∧ a ∉ s.D ∧ s.V.heap a = some o ∧
+        Layout.rcStuckSt < o.1.rc ∧ o.1.rc < -1 ∧ CountWordAt A s.V s.rd a ∧ s.V.CountApart a ∧
+        RcUpdate (fun rc => rc + 1) a s.V s.rd s'.V s'.rd ∧
+        s'.held = (fun q => s.held q - single a q) ∧ s'.L = s.L ∧ s'.D = s.D ∧ s'.dels = s.dels ∧
+        s'.raw = s.raw ∧ s'.resv = s.resv ∧ s'.pend = s.pend) := by
   cases h with
   | spendLive _ _ _ hp => exact .inl hp
   | spendDel _ _ _ hd hr hv => exact .inr (.inl ⟨hd, hr, hv⟩)
-  | release _ _ _ _ e => subst e; exact .inr (.inr ⟨rfl, rfl⟩)
-  | erase _ _ _ _ _ e => subst e; exact .inr (.inr ⟨rfl, rfl⟩)
+  | release _ _ _ _ e => subst e; exact .inr (.inr (.inl ⟨rfl, rfl⟩))
+  | erase _ _ _ _ _ e => subst e; exact .inr (.inr (.inl ⟨rfl, rfl⟩))
+  | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact .inr (.inr (.inl ⟨rfl, rfl⟩))
+  | spendAbort _ _ _ _ e => subst e; exact .inr (.inr (.inl ⟨rfl, rfl⟩))
+  | @spendCommit _ _ _ a _ _ o _ _ _ _ hone hD ho hst hrc hcw hap hup _ hh hL hDD hdl hraw hresv hpd =>
+    exact .inr (.inr (.inr ⟨a, o, rfl, hone, hD, ho, hst, hrc, hcw, hap, hup, hh, hL, hDD, hdl, hraw,
+      hresv, hpd⟩))
 
 /-- What a list of records with one replaced names, through `f`, the
 list before it named, when the replacing record names no more. -/
@@ -7672,6 +7871,18 @@ theorem MarkCleanup.marked {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A 
     rcases Marking.mem_done_eraseIdx hi hx with h | h
     · exact h
     · rw [hd] at h; cases h
+  | spendCheck hi _ _ _ _ _ _ _ _ _ _ _ e =>
+    subst e; unfold GState.Marked
+    exact ⟨Marking.mem_set_back Marking.done hi (fun _ h => by exact h),
+      fun h _ => Marking.mem_set_fwd Marking.done hi (fun _ h => by exact h) h⟩
+  | spendAbort hi _ _ _ e =>
+    subst e; unfold GState.Marked
+    exact ⟨Marking.mem_set_back Marking.done hi (fun _ h => by exact h),
+      fun h _ => Marking.mem_set_fwd Marking.done hi (fun _ h => by exact h) h⟩
+  | spendCommit hi _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hm =>
+    unfold GState.Marked; rw [hm]
+    exact ⟨Marking.mem_set_back Marking.done hi (fun _ h => by exact h),
+      fun h _ => Marking.mem_set_fwd Marking.done hi (fun _ h => by exact h) h⟩
 
 /-- An object with its count set to the count it has is itself. -/
 theorem Obj.with_rc_eq {o : Obj} {rc : Int} (h : o.1.rc = rc) : (({ o.1 with rc := rc }, o.2) : Obj) = o := by
@@ -7711,6 +7922,15 @@ theorem MarkCleanup.persistent_back {c : Nat → Nat} {s s' : GState} (h : MarkC
   | spendDel _ _ _ hd => exact hd.persistent_back ho' h0
   | release _ _ _ _ e => subst e; exact ho'
   | erase _ _ _ _ _ e => subst e; exact ho'
+  | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact ho'
+  | spendAbort _ _ _ _ e => subst e; exact ho'
+  | @spendCommit _ _ _ a _ _ o _ _ _ _ _ _ ho _ hrc _ _ hi =>
+    obtain ⟨o₁, ho₁, hV, -, -⟩ := hi
+    rw [ho] at ho₁; cases ho₁
+    rw [hV] at ho'
+    by_cases e : r = a
+    · subst e; simp [LeanHeap.setRc, ho] at ho'; rw [← ho'] at h0; simp only at h0; omega
+    · simpa [LeanHeap.setRc, e] using ho'
 
 /-- A failed marking's cleanup changes the markings, beyond unmarking. -/
 theorem MarkCleanup.not_unmark {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s')
@@ -7740,6 +7960,21 @@ theorem MarkCleanup.not_unmark {c : Nat → Nat} {s s' : GState} (h : MarkCleanu
     have hlt : i < s.marks.length := (List.getElem?_eq_some_iff.mp hi).1
     have := congrArg List.length e
     simp only [List.length_eraseIdx_of_lt hlt, List.length_map] at this; omega
+  | @spendCheck _ _ i a t r o hi _ _ hrel _ _ _ _ _ _ _ _ hs =>
+    subst hs
+    have hlt : i < s.marks.length := (List.getElem?_eq_some_iff.mp hi).1
+    have h1 := congrArg (fun l : List Marking => (l[i]?).map (·.rel)) e
+    simp [List.getElem?_set_self hlt, List.getElem?_map, hi, Marking.unmark, hrel] at h1
+  | @spendAbort _ _ i a t r hi _ hrel _ hs =>
+    subst hs
+    have hlt : i < s.marks.length := (List.getElem?_eq_some_iff.mp hi).1
+    have h1 := congrArg (fun l : List Marking => (l[i]?).map (·.rel)) e
+    simp [List.getElem?_set_self hlt, List.getElem?_map, hi, Marking.unmark, hrel] at h1
+  | @spendCommit _ _ i a t r o hi _ _ hrel _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hm =>
+    rw [hm] at e
+    have hlt : i < s.marks.length := (List.getElem?_eq_some_iff.mp hi).1
+    have h1 := congrArg (fun l : List Marking => (l[i]?).map (·.rel)) e
+    simp [List.getElem?_set_self hlt, List.getElem?_map, hi, Marking.unmark, hrel] at h1
 
 /-- A failed marking's cleanup changes the markings. -/
 theorem MarkCleanup.marks_ne {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') :
@@ -7764,6 +7999,15 @@ theorem MarkCleanup.reserved_back {c : Nat → Nat} {s s' : GState} (h : MarkCle
     exact Marking.mem_set_back Marking.res hi (fun _ h => by exact List.mem_of_mem_erase h) hx
   | erase _ _ _ _ _ e =>
     subst e; obtain ⟨q, hq, hxq⟩ := hx; exact ⟨q, List.mem_of_mem_eraseIdx hq, hxq⟩
+  | spendCheck hi _ _ _ _ _ _ _ _ _ _ _ e =>
+    subst e; unfold GState.Reserved at hx
+    exact Marking.mem_set_back Marking.res hi (fun _ h => by exact h) hx
+  | spendAbort hi _ _ _ e =>
+    subst e; unfold GState.Reserved at hx
+    exact Marking.mem_set_back Marking.res hi (fun _ h => by exact h) hx
+  | spendCommit hi _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hm =>
+    unfold GState.Reserved at hx; rw [hm] at hx
+    exact Marking.mem_set_back Marking.res hi (fun _ h => by exact h) hx
 
 /-- A deletion's step consuming a reference to `a` is its start on `a`:
 it writes `a`'s count bytes alone, and puts `a` on the deletion list. -/
@@ -7776,6 +8020,72 @@ theorem DelStep.consuming {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s
     · cases hc
   | _ => cases hc
 
+/-- A split marking's step adds no release in flight: a new record has no
+drop in flight, a walk's step keeps its record's, and a finished record
+goes. -/
+theorem MarkSplit.pendRel_le {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s') (a : Nat) :
+    s'.pendRel a ≤ s.pendRel a := by
+  cases h with
+  | start _ _ _ _ _ _ _ _ _ _ _ hdl _ _ hm _ hpd =>
+    unfold GState.pendRel; rw [hpd, hdl, hm]
+    simp only [List.map_append, List.sum_append, List.map_cons, List.map_nil, List.sum_cons,
+      List.sum_nil]
+    rw [Marking.releases_none rfl]; omega
+  | step hi _ _ _ _ _ _ _ _ _ _ hdl _ _ hm hpd =>
+    exact Nat.le_of_eq (GState.pendRel_congr hpd hdl (by rw [hm]; exact Marking.map_rel_set hi rfl) a)
+  | fail hi _ _ _ _ _ _ _ _ _ _ _ hdl _ _ hm hpd =>
+    exact Nat.le_of_eq (GState.pendRel_congr hpd hdl (by rw [hm]; exact Marking.map_rel_set hi rfl) a)
+  | @finish i _ hi _ _ _ _ _ _ _ _ hdl _ _ hm _ _ hpd =>
+    unfold GState.pendRel; rw [hpd, hdl, hm]
+    have := sum_map_eraseIdx (fun r : Marking => r.releases a) s.marks i hi; omega
+
+/-- A step that sets the record at `i` to `x`, the operations in flight and
+the deletions kept: the releases in flight move by the record's. -/
+theorem GState.pendRel_setMark {s s' : GState} {i : Nat} {r x : Marking} (hp : s'.pend = s.pend)
+    (hd : s'.dels = s.dels) (hr : s.marks[i]? = some r) (hm : s'.marks = s.marks.set i x) (a : Nat) :
+    s'.pendRel a + r.releases a = s.pendRel a + x.releases a := by
+  unfold GState.pendRel; rw [hp, hd, hm]
+  have := sum_map_set' (fun r : Marking => r.releases a) s.marks i (x := x) hr; omega
+
+/-- A step that drops the record at `i`, with no drop in flight, the
+operations in flight and the deletions kept, keeps the releases in flight. -/
+theorem GState.pendRel_eraseMark {s s' : GState} {i : Nat} {r : Marking} (hp : s'.pend = s.pend)
+    (hd : s'.dels = s.dels) (hr : s.marks[i]? = some r) (hn : r.rel = none)
+    (hm : s'.marks = s.marks.eraseIdx i) (a : Nat) : s'.pendRel a = s.pendRel a := by
+  unfold GState.pendRel; rw [hp, hd, hm]
+  have := sum_map_eraseIdx (fun r : Marking => r.releases a) s.marks i hr
+  rw [Marking.releases_none hn] at this; omega
+
+/-- The heap's bodies after a count update are the heap's. -/
+theorem LeanHeap.setRc_snd (H : LeanHeap) (a : Nat) (r : Int) (y : Nat) :
+    ((H.setRc a r) y).map Prod.snd = (H y).map Prod.snd := by
+  unfold LeanHeap.setRc; split
+  · next e => subst e; cases H y <;> rfl
+  · rfl
+
+/-- A count update's heap: the object at `a` with `f` of its count. -/
+theorem RcUpdate.heap_apply {f : Int → Int} {a : Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    {o : Obj} (hu : RcUpdate f a V rd V' rd') (ho : V.heap a = some o) (x : Nat) :
+    V'.heap x = if x = a then some ({ o.1 with rc := f o.1.rc }, o.2) else V.heap x := by
+  obtain ⟨o', ho', hV', -, -⟩ := hu
+  rw [ho] at ho'; cases ho'; subst hV'; show V.heap.setRc a _ x = _
+  rw [LeanHeap.setRc_apply]; split
+  · subst_vars; rw [ho]; rfl
+  · rfl
+
+/-- What is allocated after a count update was allocated before it, with
+the same body. -/
+theorem RcUpdate.body_back {f : Int → Int} {a : Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (hu : RcUpdate f a V rd V' rd') {y : Nat} {o' : Obj} (hy : V'.heap y = some o') :
+    ∃ o, V.heap y = some o ∧ o'.2 = o.2 := by
+  obtain ⟨o₀, -, rfl, -, -⟩ := hu
+  have e := LeanHeap.setRc_snd V.heap a (f o₀.1.rc) y
+  change V.heap.setRc a (f o₀.1.rc) y = some o' at hy
+  rw [hy] at e
+  cases hv : V.heap y with
+  | none => rw [hv] at e; cases e
+  | some o => rw [hv] at e; simp only [Option.map_some, Option.some.injEq] at e; exact ⟨o, rfl, e⟩
+
 /-- A failed marking's cleanup frees nothing a reservation holds: what was
 allocated is allocated after it. -/
 theorem MarkCleanup.isSome {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') {x : Nat}
@@ -7785,6 +8095,12 @@ theorem MarkCleanup.isSome {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A 
   | spendDel _ _ _ hd => rw [(hd.consuming (single_self _)).1]; exact hx
   | release _ _ _ _ e => subst e; exact hx
   | erase _ _ _ _ _ e => subst e; exact hx
+  | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact hx
+  | @spendCommit _ _ _ a _ _ o _ _ _ _ _ _ ho _ _ _ _ hup =>
+    rw [hup.heap_apply ho]; split
+    · rfl
+    · exact hx
+  | spendAbort _ _ _ _ e => subst e; exact hx
 
 /-- A sublist of the flattening: one element's image shrunk. -/
 theorem flatMap_set_sublist {α β : Type} (f : α → List β) : ∀ (l : List α) (i : Nat) {r x : α},
@@ -7831,6 +8147,12 @@ theorem MarkCleanup.disjoint {c : Nat → Nat} {s s' : GState} (h : MarkCleanup 
   | release hi _ _ _ e =>
     subst e; refine (flatMap_set_sublist Marking.res _ _ hi ?_).nodup hn; exact List.erase_sublist
   | erase _ _ _ _ _ e => subst e; exact (flatMap_eraseIdx_sublist Marking.res _ _).nodup hn
+  | spendCheck hi _ _ _ _ _ _ _ _ _ _ _ e =>
+    subst e; refine (flatMap_set_sublist Marking.res _ _ hi ?_).nodup hn; exact List.Sublist.refl _
+  | spendCommit hi _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hm =>
+    rw [hm]; refine (flatMap_set_sublist Marking.res _ _ hi ?_).nodup hn; exact List.Sublist.refl _
+  | spendAbort hi _ _ _ e =>
+    subst e; refine (flatMap_set_sublist Marking.res _ _ hi ?_).nodup hn; exact List.Sublist.refl _
 
 open Classical in
 /-- A failed marking's cleanup keeps what a marking in progress marked
@@ -7861,6 +8183,9 @@ theorem MarkCleanup.marked_res {c : Nat → Nat} {s s' : GState} (h : MarkCleanu
   | release hi hf _ _ e => subst e; refine hset hi hf ?_; exact hf
   | erase _ _ _ _ _ e =>
     subst e; intro q hq hqf x hx; exact hm q (List.mem_of_mem_eraseIdx hq) hqf x hx
+  | spendCheck hi hf _ _ _ _ _ _ _ _ _ _ e => subst e; refine hset hi hf ?_; exact hf
+  | spendCommit hi hf _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hm' => rw [hm']; refine hset hi hf ?_; exact hf
+  | spendAbort hi hf _ _ e => subst e; refine hset hi hf ?_; exact hf
 
 /-- A failed marking's cleanup keeps what the markings marked shared by
 count: a drop of a shared object that frees nothing keeps it shared,
@@ -7887,6 +8212,16 @@ theorem MarkCleanup.markedShared {c : Nat → Nat} {s s' : GState} (h : MarkClea
   | spendDel _ _ _ hd => exact ⟨o, by rw [(hd.consuming (single_self _)).1]; exact ho, hu⟩
   | release _ _ _ _ e => subst e; exact ⟨o, ho, hu⟩
   | erase _ _ _ _ _ e => subst e; exact ⟨o, ho, hu⟩
+  | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact ⟨o, ho, hu⟩
+  | @spendCommit _ _ _ a _ _ o₁ _ _ _ _ _ _ ho₁ _ hrc _ _ hup =>
+    rw [hup.heap_apply ho₁]
+    by_cases e : x = a
+    · subst e
+      refine ⟨({ o₁.1 with rc := o₁.1.rc + 1 }, o₁.2), by simp, ?_⟩
+      apply Bool.eq_false_iff.mpr; rw [Ne, isUnshared_iff]
+      show ¬ (0 < o₁.1.rc + 1 ∨ o₁.1.rc + 1 ≤ Layout.rcStuckSt); omega
+    · exact ⟨o, by simp [e, ho], hu⟩
+  | spendAbort _ _ _ _ e => subst e; exact ⟨o, ho, hu⟩
 
 /-- A failed marking's cleanup keeps the owning edges: a drop that frees
 nothing changes a count, a deletion's start its bytes. -/
@@ -7910,6 +8245,12 @@ theorem MarkCleanup.reach_back {c : Nat → Nat} {s s' : GState} (h : MarkCleanu
     rw [e.1, e.2.1] at hz; exact hz
   | release _ _ _ _ e => subst e; exact hz
   | erase _ _ _ _ _ e => subst e; exact hz
+  | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact hz
+  | spendCommit _ _ _ _ _ _ _ _ _ _ _ hup _ _ hL =>
+    rw [hL] at hz
+    exact OwnedReach.of_refs (fun y o' hy => by
+      obtain ⟨o, ho, e⟩ := hup.body_back hy; exact ⟨o, ho, by rw [e]⟩) hz
+  | spendAbort _ _ _ _ e => subst e; exact hz
 
 /-- A failed marking's cleanup unparks what it consumes. -/
 theorem MarkCleanup.markHeld {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') (q : Nat) :
@@ -7928,6 +8269,17 @@ theorem MarkCleanup.markHeld {c : Nat → Nat} {s s' : GState} (h : MarkCleanup 
     subst e; unfold GState.markHeld
     have := sum_map_eraseIdx (fun r => r.foreign q) _ _ hi
     simp only [Marking.foreign_failed hfl, hp] at this; simp only; omega
+  | spendCheck hi _ _ _ _ _ _ _ _ _ _ _ e =>
+    subst e; unfold GState.markHeld; dsimp only
+    rw [Nat.add_zero]; refine sum_map_set (fun r => r.foreign q) _ _ hi ?_; rfl
+  | @spendCommit _ _ i a _ r _ hi hfl ha _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hm =>
+    have h1 : s'.markHeld q = ({ s with marks := s.marks.set i (r.spend a) } : GState).markHeld q := by
+      unfold GState.markHeld; rw [hm, List.map_set, List.map_set]; rfl
+    rw [h1]
+    exact GState.markHeld_spend (s' := { s with marks := s.marks.set i (r.spend a) }) hi hfl ha rfl q
+  | spendAbort hi _ _ _ e =>
+    subst e; unfold GState.markHeld; dsimp only
+    rw [Nat.add_zero]; refine sum_map_set (fun r => r.foreign q) _ _ hi ?_; rfl
 
 /-- A failed marking's cleanup deletes only what its deletion starts on. -/
 theorem MarkCleanup.D_sub {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') {x : Nat}
@@ -7938,6 +8290,9 @@ theorem MarkCleanup.D_sub {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c
     rw [(hd.consuming (single_self _)).2.2]; exact List.mem_cons_of_mem _ hx
   | release _ _ _ _ e => subst e; exact hx
   | erase _ _ _ _ _ e => subst e; exact hx
+  | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact hx
+  | spendCommit _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hDD => rw [hDD]; exact hx
+  | spendAbort _ _ _ _ e => subst e; exact hx
 
 /-- What a failed marking's cleanup leaves reserved, the deletions do not
 reach after it: its deletion's start releases what it reaches. -/
@@ -7960,6 +8315,12 @@ theorem MarkCleanup.reserved_notDel {c : Nat → Nat} {s s' : GState} (h : MarkC
     exact hxq.2
   | release _ _ _ _ e => subst e; exact hnd x hx0
   | erase _ _ _ _ _ e => subst e; exact hnd x hx0
+  | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact hnd x hx0
+  | spendCommit _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hDD =>
+    intro hr
+    have hr' : OwnedReach s'.V.heap s'.L (fun _ => True) (· ∈ s.D) x := by rw [← hDD]; exact hr
+    exact hnd x hx0 (hback hr')
+  | spendAbort _ _ _ _ e => subst e; exact hnd x hx0
 
 /-- A step another thread takes, relative to the call's protected
 objects `Q`, consuming the thread's references `c` and producing `p`:
@@ -8314,6 +8675,9 @@ theorem MarkCleanup.pend_eq {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A
   | spendDel => assumption
   | release _ _ _ _ e => subst e; rfl
   | erase _ _ _ _ _ e => subst e; rfl
+  | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; rfl
+  | spendCommit => assumption
+  | spendAbort _ _ _ _ e => subst e; rfl
 
 /-- **Only an operation's own step begins, advances or ends an operation
 in flight**: every `EnvStep` but `EnvStepP.pending` (a `PendStep`) keeps
@@ -8465,6 +8829,9 @@ theorem EnvStepP.deleting {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat �
     | spendDel _ _ _ hd => exact .inr hd
     | release _ _ _ _ e => subst e; exact .inl ⟨rfl, rfl⟩
     | erase _ _ _ _ _ e => subst e; exact .inl ⟨rfl, rfl⟩
+    | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact .inl ⟨rfl, rfl⟩
+    | spendCommit _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hD hd => exact .inl ⟨hD, hd⟩
+    | spendAbort _ _ _ _ e => subst e; exact .inl ⟨rfl, rfl⟩
 
 /-- `EnvStep.deleting` at `P = ⊥` (the name kept for `EnvStep`). -/
 theorem EnvStep.deleting {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
@@ -8481,6 +8848,11 @@ theorem MarkCleanup.body {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c 
   | spendDel _ _ _ hd => exact hd.body ho ho'
   | release _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; rfl
   | erase _ _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; rfl
+  | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; rfl
+  | spendCommit _ _ _ _ _ _ _ _ _ _ _ hup =>
+    obtain ⟨o₀, h₀, e⟩ := hup.body_back ho'
+    rw [ho] at h₀; cases h₀; exact e
+  | spendAbort _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; rfl
 
 /-- A cleanup is a failed marking's. -/
 theorem MarkCleanup.failed {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') :
@@ -8490,21 +8862,35 @@ theorem MarkCleanup.failed {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A 
   | spendDel hi hf => exact ⟨_, List.mem_of_getElem? hi, hf⟩
   | release hi hf => exact ⟨_, List.mem_of_getElem? hi, hf⟩
   | erase hi hf => exact ⟨_, List.mem_of_getElem? hi, hf⟩
+  | spendCheck hi hf => exact ⟨_, List.mem_of_getElem? hi, hf⟩
+  | spendCommit hi hf => exact ⟨_, List.mem_of_getElem? hi, hf⟩
+  | spendAbort hi hf => exact ⟨_, List.mem_of_getElem? hi, hf⟩
 
-/-- A failed marking's cleanup moves a count as a multi-threaded step
-may: a drop or a deletion's decrement, or none. -/
-theorem MarkCleanup.mtMove {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') {a : Nat}
+/-- A failed marking's cleanup moves a count as another thread's step
+may (`CountMove`): a drop or a deletion's decrement (`MtMove`), a split
+drop's add (`spendCommit`, `RelMove`), or none. -/
+theorem MarkCleanup.countMove {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') {a : Nat}
     {o o' : Obj} (ho : s.V.heap a = some o) (ho' : s'.V.heap a = some o') :
-    o' = ({ o.1 with rc := o'.1.rc }, o.2) ∧ MtMove o.1.rc o'.1.rc := by
+    o' = ({ o.1 with rc := o'.1.rc }, o.2) ∧ CountMove o.1.rc o'.1.rc := by
   cases h with
   | spendLive _ _ _ hp =>
     obtain ⟨fresh, hmv⟩ := hp.1.rcMove
-    exact hmv.2.2 a o o' ho ho'
+    exact (hmv.2.2 a o o' ho ho').imp_right .inl
   | @spendDel _ _ _ b _ _ _ _ hdl =>
     rw [hdl.view_of_consumes (a := b) (by simp [single]), ho] at ho'; cases ho'
-    exact ⟨rfl, MtMove.refl _⟩
-  | release _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; exact ⟨rfl, MtMove.refl _⟩
-  | erase _ _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; exact ⟨rfl, MtMove.refl _⟩
+    exact ⟨rfl, .inl (MtMove.refl _)⟩
+  | release _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; exact ⟨rfl, .inl (MtMove.refl _)⟩
+  | erase _ _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; exact ⟨rfl, .inl (MtMove.refl _)⟩
+  | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e =>
+    subst e; rw [ho] at ho'; cases ho'; exact ⟨rfl, .inl (MtMove.refl _)⟩
+  | @spendCommit _ _ _ b _ _ ob _ _ _ _ _ _ hob hst hrc _ _ hup =>
+    rw [hup.heap_apply hob] at ho'
+    by_cases e : a = b
+    · subst e; rw [hob] at ho; cases ho
+      simp only [eq_self, ↓reduceIte, Option.some.injEq] at ho'; subst ho'
+      exact ⟨rfl, .inr ⟨hst, hrc, rfl⟩⟩
+    · simp only [e, ↓reduceIte] at ho'; rw [ho] at ho'; cases ho'; exact ⟨rfl, .inl (MtMove.refl _)⟩
+  | spendAbort _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; exact ⟨rfl, .inl (MtMove.refl _)⟩
 
 /-- A failed marking's cleanup keeps an allocated object's body and
 `stale` entries: it spends a reference without freeing, or starts a
@@ -8521,6 +8907,9 @@ theorem MarkCleanup.keeps {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c
   | spendDel _ _ _ hd => rw [(hd.consuming (single_self _)).2.1]
   | release _ _ _ _ e => subst e; rfl
   | erase _ _ _ _ _ e => subst e; rfl
+  | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; rfl
+  | spendCommit _ _ _ _ _ _ _ _ _ _ _ _ _ _ hL => rw [hL]
+  | spendAbort _ _ _ _ e => subst e; rfl
 
 /-- An operation in flight's step's ledger (`PendStep`): pending
 increments (`edgeInc`, `incPending`) go and come, skipped ones
@@ -8767,6 +9156,12 @@ theorem EnvStepP.ledger {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → 
     | release _ _ _ _ e =>
       subst e; exact ⟨fun _ => False, fun _ h => h.elim, .inl (.inl (.refl _ _)), .refl _ _⟩
     | erase _ _ _ _ _ e =>
+      subst e; exact ⟨fun _ => False, fun _ h => h.elim, .inl (.inl (.refl _ _)), .refl _ _⟩
+    | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e =>
+      subst e; exact ⟨fun _ => False, fun _ h => h.elim, .inl (.inl (.refl _ _)), .refl _ _⟩
+    | spendCommit _ _ _ _ _ _ _ _ _ _ _ _ _ _ hL =>
+      rw [hL]; exact ⟨fun _ => False, fun _ h => h.elim, .inl (.inl (.refl _ _)), .refl _ _⟩
+    | spendAbort _ _ _ _ e =>
       subst e; exact ⟨fun _ => False, fun _ h => h.elim, .inl (.inl (.refl _ _)), .refl _ _⟩
 
 /-- `EnvStep.ledger` at `P = ⊥` (the name kept for `EnvStep`). -/
@@ -9131,9 +9526,10 @@ theorem decRef_le_stickyDrop {rc rc' : Int} (h : decRef rc = some rc') (hsd : rc
 /-- A deletion's step that sets a deletion's record to `x`, the
 operations in flight kept: the releases in flight move by the record's. -/
 theorem GState.pendRel_setDel {s s' : GState} {i : Nat} {r x : DelRun} (hp : s'.pend = s.pend)
-    (hr : s.dels[i]? = some r) (hd : s'.dels = s.dels.set i x) (a : Nat) :
+    (hr : s.dels[i]? = some r) (hd : s'.dels = s.dels.set i x)
+    (hm : s'.marks.map (·.rel) = s.marks.map (·.rel)) (a : Nat) :
     s'.pendRel a + r.releases a = s.pendRel a + x.releases a := by
-  unfold GState.pendRel; rw [hp, hd]
+  unfold GState.pendRel; rw [hp, hd, Marking.releases_sum_eq hm]
   have := sum_map_set' (fun r : DelRun => r.releases a) s.dels i (x := x) hr; omega
 
 /-- **A deletion's step adds no release in flight** but a drop's check
@@ -9143,21 +9539,22 @@ theorem DelStep.pendRel_le_or {c : Nat → Nat} {s s' : GState} (h : DelStep A c
     (hp : s'.pend = s.pend) (a : Nat) :
     s'.pendRel a ≤ s.pendRel a ∨
       ∃ o, s.V.heap a = some o ∧ Layout.rcStickyDrop < o.1.rc ∧ o.1.rc < 0 := by
+  have hmr := h.marksRel
   have hle : ∀ {i : Nat} {r x : DelRun}, s.dels[i]? = some r → s'.dels = s.dels.set i x →
       x.rel = none → s'.pendRel a ≤ s.pendRel a ∨
         ∃ o, s.V.heap a = some o ∧ Layout.rcStickyDrop < o.1.rc ∧ o.1.rc < 0 :=
     fun {_ _ x} hr hd hx => .inl (by
-      have := GState.pendRel_setDel hp hr hd a
+      have := GState.pendRel_setDel hp hr hd hmr a
       have h0 : x.releases a = 0 := by unfold DelRun.releases; rw [hx]
       omega)
   cases h with
   | start _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hdl =>
     refine .inl (Nat.le_of_eq ?_)
-    unfold GState.pendRel; rw [hp, hdl]; simp [DelRun.releases]
+    unfold GState.pendRel; rw [hp, hdl, Marking.releases_sum_eq hmr]; simp [DelRun.releases]
   | scanLive hr _ _ _ _ _ _ _ _ _ _ _ hdl => exact hle hr hdl rfl
   | scanFinal hr _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hdl => exact hle hr hdl rfl
   | @scanCheck _ _ i b k w t r o ow hr _ hrel _ _ _ hwo _ hgt hneg _ _ _ _ _ _ _ hdl =>
-    have := GState.pendRel_setDel hp hr hdl a
+    have := GState.pendRel_setDel hp hr hdl hmr a
     by_cases e : a = w
     · subst e; exact .inr ⟨ow, hwo, hgt, hneg⟩
     · refine .inl ?_
@@ -9171,7 +9568,7 @@ theorem DelStep.pendRel_le_or {c : Nat → Nat} {s s' : GState} (h : DelStep A c
   | pop hr _ _ _ _ _ _ _ _ hdl => exact hle hr hdl rfl
   | finish hr _ _ _ _ _ hdl =>
     refine .inl (Nat.le_of_eq ?_)
-    unfold GState.pendRel; rw [hp, hdl]
+    unfold GState.pendRel; rw [hp, hdl, Marking.releases_sum_eq hmr]
     have := sum_map_eraseIdx (fun r : DelRun => r.releases a) s.dels _ hr
     have h0 : DelRun.releases ⟨none, [], none⟩ a = 0 := rfl
     omega
@@ -9183,6 +9580,7 @@ theorem DelStep.pendRel_relMove {c : Nat → Nat} {s s' : GState} (h : DelStep A
     (hp : s'.pend = s.pend) {a : Nat} {o o' : Obj} (ho : s.V.heap a = some o)
     (ho' : s'.V.heap a = some o') (hrc : o'.1.rc = o.1.rc + 1)
     (hsd : o.1.rc ≤ Layout.rcStickyDrop) : s'.pendRel a + 1 ≤ s.pendRel a := by
+  have hmr := h.marksRel
   have hsame : s'.V.heap a = s.V.heap a → s'.pendRel a + 1 ≤ s.pendRel a := fun e => by
     rw [e, ho] at ho'; cases ho'; omega
   cases h with
@@ -9201,7 +9599,7 @@ theorem DelStep.pendRel_relMove {c : Nat → Nat} {s s' : GState} (h : DelStep A
     obtain ⟨ow', hwo', hV', -, -⟩ := hup
     by_cases e : a = w
     · subst e
-      have := GState.pendRel_setDel hp hr hdl a
+      have := GState.pendRel_setDel hp hr hdl hmr a
       have h1 : r.releases a = 1 := by unfold DelRun.releases; rw [hrel]; simp
       have h0 : DelRun.releases ⟨some (b, k + 1), r.todo, none⟩ a = 0 := rfl
       omega
@@ -9275,36 +9673,120 @@ theorem DelStep.keepsBound {c : Nat → Nat} {s s' : GState} (h : DelStep A c s 
 
 /-- A failed marking's cleanup: a primitive's drop, a deletion's start
 (a deletion's step that consumes the parked reference, which changes no
-count, `DelStep.view_of_consumes`), or no count change. -/
-theorem MarkCleanup.keepsDown {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') :
-    KeepsDown s.V.heap s'.V.heap := by
+count, `DelStep.view_of_consumes`), no count change, or a split drop's
+add (`spendCommit`), which closes a release in flight. -/
+theorem MarkCleanup.keepsDown_or_closes {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') :
+    KeepsDown s.V.heap s'.V.heap ∨ ∃ b, s'.pendRel b < s.pendRel b := by
   cases h with
-  | spendLive _ _ _ hp => obtain ⟨_, hm⟩ := hp.1.rcMove; exact hm.keepsDown
+  | spendLive _ _ _ hp => obtain ⟨_, hm⟩ := hp.1.rcMove; exact .inl hm.keepsDown
   | spendDel _ _ _ hdl =>
     rw [hdl.view_of_consumes (Nat.lt_of_lt_of_le Nat.zero_lt_one (Nat.le_of_eq (single_self _).symm))]
-    exact .refl _
-  | release _ _ _ _ e => subst e; exact .refl _
-  | erase _ _ _ _ _ e => subst e; exact .refl _
+    exact .inl (.refl _)
+  | release _ _ _ _ e => subst e; exact .inl (.refl _)
+  | erase _ _ _ _ _ e => subst e; exact .inl (.refl _)
+  | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact .inl (.refl _)
+  | @spendCommit _ _ i a t r _ hi _ _ hrel _ _ _ _ _ _ _ _ _ _ _ _ hdl _ _ hpd hm =>
+    refine .inr ⟨a, ?_⟩
+    have := GState.pendRel_setMark hpd hdl hi hm a
+    rw [Marking.releases_some hrel, Marking.releases_none rfl] at this
+    simp only [eq_self, ↓reduceIte] at this; omega
+  | spendAbort _ _ _ _ e => subst e; exact .inl (.refl _)
+
+/-- **A failed marking's cleanup moves an untracked count only down**,
+unless it is a split drop's add (`spendCommit`), which closes a release
+in flight: the step here closes none. -/
+theorem MarkCleanup.keepsDown {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s')
+    (hr : ∀ b, s.pendRel b ≤ s'.pendRel b) : KeepsDown s.V.heap s'.V.heap :=
+  h.keepsDown_or_closes.resolve_right fun ⟨b, hb⟩ => by have := hr b; omega
+
+/-- A failed marking's cleanup moves an untracked count only down, or is
+a split drop's add (`RelMove`, `spendCommit`). -/
+theorem MarkCleanup.keepsDown_or {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') :
+    ∀ a o o', s.V.heap a = some o → s'.V.heap a = some o' → (rcKind o.1.rc).logical = none →
+      ((o.1.rc = 0 → o'.1.rc = 0) ∧ (o'.1.rc ≤ o.1.rc ∨ o'.1.rc ≤ Layout.rcSticky ∨ o'.1.rc = 0)) ∨
+        RelMove o.1.rc o'.1.rc := fun a o o' ho ho' hn => by
+  have same : s'.V.heap a = s.V.heap a →
+      ((o.1.rc = 0 → o'.1.rc = 0) ∧ (o'.1.rc ≤ o.1.rc ∨ o'.1.rc ≤ Layout.rcSticky ∨ o'.1.rc = 0)) ∨
+        RelMove o.1.rc o'.1.rc := fun e => by
+    rw [e, ho] at ho'; cases ho'; exact Or.inl ⟨id, .inl (Int.le_refl _)⟩
+  cases h with
+  | spendLive _ _ _ hp => obtain ⟨_, hm⟩ := hp.1.rcMove; exact .inl (hm.keepsDown a o o' ho ho' hn)
+  | spendDel _ _ _ hdl =>
+    exact same (by rw [hdl.view_of_consumes
+      (Nat.lt_of_lt_of_le Nat.zero_lt_one (Nat.le_of_eq (single_self _).symm))])
+  | release _ _ _ _ e => subst e; exact same rfl
+  | erase _ _ _ _ _ e => subst e; exact same rfl
+  | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact same rfl
+  | @spendCommit _ _ _ b _ _ ob _ _ _ _ _ _ hob hst hrc _ _ hup =>
+    rw [hup.heap_apply hob] at ho'
+    by_cases e : a = b
+    · subst e; rw [hob] at ho; cases ho
+      simp only [eq_self, ↓reduceIte, Option.some.injEq] at ho'; subst ho'
+      exact .inr ⟨hst, hrc, rfl⟩
+    · simp only [e, ↓reduceIte] at ho'; rw [ho] at ho'; cases ho'; exact .inl ⟨id, .inl (Int.le_refl _)⟩
+  | spendAbort _ _ _ _ e => subst e; exact same rfl
 
 /-- A failed marking's cleanup step keeps every undercountable bound: a
-primitive's count update, or a deletion's step (`DelStep.keepsBound`). -/
+primitive's count update, a deletion's step (`DelStep.keepsBound`), a
+split drop's check (a release added only at a tracked count) or its add
+(the count up by one, one release in flight spent). -/
 theorem MarkCleanup.keepsBound {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') :
     s.KeepsBound s' := by
   cases h with
-  | spendLive _ _ _ hp =>
-    obtain ⟨_, hm⟩ := hp.1.rcMove
+  | spendLive hi _ _ hp _ hm =>
+    obtain ⟨_, hmv⟩ := hp.1.rcMove
     have e1 : s'.pend = s.pend := hp.pend
     have e2 : s'.dels = s.dels := hp.dels
-    exact .of_down hm.keepsDown fun a _ _ _ => Nat.le_of_eq (by unfold GState.pendRel; rw [e1, e2])
+    exact .of_down hmv.keepsDown fun a _ _ _ =>
+      Nat.le_of_eq (GState.pendRel_congr e1 e2 (by rw [hm]; exact Marking.map_rel_set hi rfl) a)
   | spendDel _ _ _ hdl _ _ _ _ hpd => exact hdl.keepsBound hpd
-  | release _ _ _ _ e => subst e; exact .of_down (.refl _) fun _ _ _ _ => Nat.le_refl _
-  | erase _ _ _ _ _ e => subst e; exact .of_down (.refl _) fun _ _ _ _ => Nat.le_refl _
+  | @release _ _ i x r hi _ _ _ e =>
+    subst e
+    exact .of_down (.refl _) fun a _ _ _ => Nat.le_of_eq (GState.pendRel_congr (g := s)
+      (g' := { s with marks := s.marks.set i { r with res := r.res.erase x } }) rfl rfl
+      (Marking.map_rel_set hi rfl) a)
+  | @erase _ _ i r hi _ _ _ _ e hn =>
+    subst e
+    exact .of_down (.refl _) fun a _ _ _ => Nat.le_of_eq (GState.pendRel_eraseMark (s := s)
+      (s' := { s with marks := s.marks.eraseIdx i }) rfl rfl hi hn rfl a)
+  | @spendCheck _ _ i a t r o hi _ _ hrel _ ho _ hlo _ _ _ _ e =>
+    subst e
+    refine .of_down (.refl _) fun b ob hob hb => ?_
+    have := GState.pendRel_setMark (s := s)
+      (s' := { s with marks := s.marks.set i { r with rel := some (t, a) } })
+      (x := { r with rel := some (t, a) }) rfl rfl hi rfl b
+    rw [Marking.releases_none hrel, Marking.releases_some rfl] at this
+    by_cases e : b = a
+    · subst e; rw [ho] at hob; cases hob; exfalso; omega
+    · simp only [e, ite_false] at this; omega
+  | @spendCommit _ _ i a t r o hi _ _ hrel _ _ ho hst hrc _ _ hup _ _ _ _ hdl _ _ hpd hm =>
+    intro b ob ob' hob hob' hb
+    have hr := GState.pendRel_setMark hpd hdl hi hm b
+    rw [Marking.releases_some hrel, Marking.releases_none rfl] at hr
+    rw [hup.heap_apply ho] at hob'
+    by_cases e : b = a
+    · subst e; rw [ho] at hob; cases hob
+      simp only [eq_self, ↓reduceIte, Option.some.injEq] at hob' hr; subst hob'
+      refine .inr (.inr ?_); dsimp only; omega
+    · simp only [e, ↓reduceIte] at hob'; rw [hob] at hob'; cases hob'
+      simp only [e, ite_false, Nat.add_zero] at hr
+      rcases hb with hb | hb
+      · exact .inl hb
+      · exact .inr (.inr (by omega))
+  | @spendAbort _ _ i a t r hi _ hrel _ e =>
+    subst e
+    refine .of_down (.refl _) fun b _ _ _ => ?_
+    have := GState.pendRel_setMark (s := s)
+      (s' := { s with marks := s.marks.set i { r with rel := none } })
+      (x := { r with rel := none }) rfl rfl hi rfl b
+    have h0 : ({ r with rel := none } : Marking).releases b = 0 := rfl
+    omega
 
 /-- Erasing an operation in flight removes its releases. -/
 theorem GState.pendRel_erase {g g' : GState} {op : PendingOp} (hm : op ∈ g.pend)
-    (e : g'.pend = g.pend.erase op) (hd : g'.dels = g.dels) (a : Nat) :
+    (e : g'.pend = g.pend.erase op) (hd : g'.dels = g.dels) (hk : g'.marks = g.marks) (a : Nat) :
     g'.pendRel a + op.releases a = g.pendRel a := by
-  unfold GState.pendRel; rw [e, hd]
+  unfold GState.pendRel; rw [e, hd, hk]
   have := ((List.perm_cons_erase hm).map fun op => op.releases a).sum_nat
   simp only [List.map_cons, List.sum_cons] at this
   omega
@@ -9314,6 +9796,11 @@ theorem PendStep.dels {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p g 
     g'.dels = g.dels := by
   cases h <;> assumption
 
+/-- An operation in flight's step keeps the markings. -/
+theorem PendStep.marks {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p g g') :
+    g'.marks = g.marks := by
+  cases h <;> assumption
+
 /-- **An operation in flight's step adds no release in flight** but a
 release's check (`relCheck`), of an object at a tracked count. -/
 theorem PendStep.pendRel_le_or {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p g g') :
@@ -9321,25 +9808,26 @@ theorem PendStep.pendRel_le_or {c p : Nat → Nat} {g g' : GState} (h : PendStep
       ∃ a o, g.V.heap a = some o ∧ Layout.rcStickyDrop < o.1.rc ∧ o.1.rc < 0 ∧
         ∀ b, b ≠ a → g'.pendRel b ≤ g.pendRel b := by
   have hd := h.dels
+  have hk := h.marks
   have hcons : ∀ {op : PendingOp}, g'.pend = op :: g.pend → (∀ a, op.releases a = 0) →
       ∀ a, g'.pendRel a ≤ g.pendRel a := by
     intro op e hn a
-    unfold GState.pendRel; rw [e, hd, List.map_cons, List.sum_cons, hn]; omega
+    unfold GState.pendRel; rw [e, hd, hk, List.map_cons, List.sum_cons, hn]; omega
   have herase : ∀ {op : PendingOp}, g'.pend = g.pend.erase op → ∀ a, g'.pendRel a ≤ g.pendRel a := by
     intro op e a
     by_cases hm : op ∈ g.pend
-    · have := GState.pendRel_erase hm e hd a; omega
-    · unfold GState.pendRel; rw [e, hd, List.erase_of_not_mem hm]; exact Nat.le_refl _
+    · have := GState.pendRel_erase hm e hd hk a; omega
+    · unfold GState.pendRel; rw [e, hd, hk, List.erase_of_not_mem hm]; exact Nat.le_refl _
   have hmap : ∀ {F : PendingOp → PendingOp}, g'.pend = g.pend.map F →
       (∀ op a, (F op).releases a = op.releases a) → ∀ a, g'.pendRel a ≤ g.pendRel a := by
     intro F e hF a
-    unfold GState.pendRel; rw [e, hd, List.map_map]
+    unfold GState.pendRel; rw [e, hd, hk, List.map_map]
     rw [show ((fun op => op.releases a) ∘ F) = fun op => op.releases a from funext fun op => hF op a]
     exact Nat.le_refl _
   cases h with
   | @relCheck _ _ t a o _ _ _ ho _ hgt hneg _ _ _ _ _ _ _ _ _ hpd =>
     refine .inr ⟨a, o, ho, hgt, hneg, fun b hb => ?_⟩
-    unfold GState.pendRel; rw [hpd, hd, List.map_cons, List.sum_cons]
+    unfold GState.pendRel; rw [hpd, hd, hk, List.map_cons, List.sum_cons]
     simp [PendingOp.releases, hb]
   | _ =>
     refine .inl ?_
@@ -9374,7 +9862,7 @@ theorem PendStep.keepsBound {c p : Nat → Nat} {s s' : GState} (h : PendStep A 
     · subst e; rw [hx] at ho; rw [hx'] at ho'; cases ho; cases ho'; exact ⟨id, .inl (Int.le_refl _)⟩
     · rw [hne b e, ho] at ho'; cases ho'; exact ⟨id, .inl (Int.le_refl _)⟩
   · intro b ob ob' hob hob' hb
-    have hr := GState.pendRel_erase hmem hpd h.dels b
+    have hr := GState.pendRel_erase hmem hpd h.dels h.marks b
     by_cases e : b = a
     · subst e; rw [ho] at hob; cases hob; rw [ho'] at hob'; cases hob'
       simp only [PendingOp.releases, ite_true] at hr
@@ -9394,30 +9882,32 @@ release's commit (one release in flight spent for the one it adds), the
 rest no count change but a new object's (absent before) or a freed one. -/
 theorem EnvStepP.keepsBound {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStepP A Ψ Q P hf c p s s') : s.KeepsBound s' := by
-  have pl : s'.pend = s.pend → s'.dels = s.dels → ∀ a o, s.V.heap a = some o →
+  have pl : s'.pend = s.pend → s'.dels = s.dels → s'.marks = s.marks → ∀ a o, s.V.heap a = some o →
       (o.1.rc = 0 ∨ o.1.rc + s.pendRel a ≤ Layout.rcStickyDrop) → s'.pendRel a ≤ s.pendRel a :=
-    fun e d _ _ _ _ => by unfold GState.pendRel; rw [e, d]; exact Nat.le_refl _
+    fun e d k _ _ _ _ => by unfold GState.pendRel; rw [e, d, k]; exact Nat.le_refl _
   cases h with
   | pending h => exact h.keepsBound
   | prim h =>
-    exact .of_down (by obtain ⟨_, hm⟩ := h.1.rcMove; exact hm.keepsDown) (pl h.pend h.dels)
+    exact .of_down (by obtain ⟨_, hm⟩ := h.1.rcMove; exact hm.keepsDown) (pl h.pend h.dels h.marks)
   | mark hm =>
-    refine .of_down ?_ (pl (by assumption) (by assumption))
+    refine .of_down ?_ (pl (by assumption) (by assumption) (by assumption))
     rcases hm.heap with e | e <;> rw [e]
     · exact LeanHeap.markRc_keepsDown fun _ => markMtRc_down
     · exact LeanHeap.markRc_keepsDown fun _ _ => ⟨fun _ => rfl, .inr (.inr rfl)⟩
   | assumed _ _ _ _ _ _ _ _ _ _ _ _ hrc =>
-    refine .of_down (fun a o o' ho ho' _ => ?_) (pl (by assumption) (by assumption))
+    refine .of_down (fun a o o' ho ho' _ => ?_) (pl (by assumption) (by assumption) (by assumption))
     rw [hrc a o o' ho ho']; exact ⟨id, .inl (Int.le_refl _)⟩
   | write hx _ _ _ _ hV =>
-    exact .of_down (by rw [hV]; exact KeepsDown.set_rc hx rfl) (pl (by assumption) (by assumption))
+    exact .of_down (by rw [hV]; exact KeepsDown.set_rc hx rfl)
+      (pl (by assumption) (by assumption) (by assumption))
   | del h => exact h.keepsBound (by assumption)
-  | alloc h => exact .of_down h.keepsDown (pl (by assumption) h.kept.2.2)
+  | alloc h => exact .of_down h.keepsDown (pl (by assumption) h.kept.2.2 (by assumption))
   | slot hy ha _ _ _ _ hV =>
-    exact .of_down (by rw [hV]; exact KeepsDown.set_rc hy ha.rc) (pl (by assumption) (by assumption))
-  | walk h => exact .of_down h.newResets.2 (pl h.pend_eq h.dels)
+    exact .of_down (by rw [hV]; exact KeepsDown.set_rc hy ha.rc)
+      (pl (by assumption) (by assumption) (by assumption))
+  | walk h => exact .of_down h.newResets.2 fun a _ _ _ => h.pendRel_le a
   | update h =>
-    exact .of_down (by rw [h.view]; exact KeepsDown.set_rc h.obj h.act.rc) (pl h.pend h.dels)
+    exact .of_down (by rw [h.view]; exact KeepsDown.set_rc h.obj h.act.rc) (pl h.pend h.dels h.marks)
   | cleanup h => exact h.keepsBound
 
 /-- `EnvStep.keepsBound` at `P = ⊥` (the name kept for `EnvStep`). -/
@@ -9453,6 +9943,9 @@ theorem EnvStepP.newResets {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat �
     | spendDel _ _ _ hdl => exact .of_mem fun a d hx => (hdl.ledger hsh).1.reset id hx
     | release _ _ _ _ e => subst e; exact .refl _ _
     | erase _ _ _ _ _ e => subst e; exact .refl _ _
+    | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact .refl _ _
+    | spendCommit _ _ _ _ _ _ _ _ _ _ _ _ _ _ hL => rw [hL]; exact .refl _ _
+    | spendAbort _ _ _ _ e => subst e; exact .refl _ _
 
 /-- `EnvStep.newResets` at `P = ⊥` (the name kept for `EnvStep`). -/
 theorem EnvStep.newResets {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
@@ -9651,6 +10144,13 @@ theorem EnvStepP.shape {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → N
     | spendDel _ _ _ h => exact h.shape hinv hsh
     | release _ _ _ _ e => subst e; exact ⟨hsh.perm, hsh.active, hsh.queued, hsh.kind, hsh.packed⟩
     | erase _ _ _ _ _ e => subst e; exact ⟨hsh.perm, hsh.active, hsh.queued, hsh.kind, hsh.packed⟩
+    | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e =>
+      subst e; exact ⟨hsh.perm, hsh.active, hsh.queued, hsh.kind, hsh.packed⟩
+    | spendCommit _ _ _ _ _ _ _ _ _ _ _ hup _ _ hL hD hdl =>
+      refine hsh.keep hinv hinv' hD hdl (fun a _ o o' ho ho' => ?_) fun a _ x => by rw [hL]
+      obtain ⟨o₀, h₀, e⟩ := hup.body_back ho'; rw [ho] at h₀; cases h₀; exact e
+    | spendAbort _ _ _ _ e =>
+      subst e; exact ⟨hsh.perm, hsh.active, hsh.queued, hsh.kind, hsh.packed⟩
 
 /-- `EnvStep.shape` at `P = ⊥` (the name kept for `EnvStep`). -/
 theorem EnvStep.shape {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
@@ -9999,6 +10499,33 @@ theorem EnvStepP.shares {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → 
         fun x o o' y ho ho' hlt _ => ?_, fun _ => nofun, fun _ => nofun, hmD, fun _ => nofun⟩
       · change s.V.heap r = _ at ho'; rw [hr] at ho'; cases ho'
       · change s.V.heap x = _ at ho'; rw [ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+    | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e =>
+      subst e
+      refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun, fun _ _ _ => nofun,
+        fun r o' _ ho' hs => .inr (.inl ⟨o', ho', hs⟩), fun r o' hr ho' _ => ?_,
+        fun x o o' y ho ho' hlt _ => ?_, fun _ => nofun, fun _ => nofun, hmD, fun _ => nofun⟩
+      · change s.V.heap r = _ at ho'; rw [hr] at ho'; cases ho'
+      · change s.V.heap x = _ at ho'; rw [ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+    | spendAbort _ _ _ _ e =>
+      subst e
+      refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun, fun _ _ _ => nofun,
+        fun r o' _ ho' hs => .inr (.inl ⟨o', ho', hs⟩), fun r o' hr ho' _ => ?_,
+        fun x o o' y ho ho' hlt _ => ?_, fun _ => nofun, fun _ => nofun, hmD, fun _ => nofun⟩
+      · change s.V.heap r = _ at ho'; rw [hr] at ho'; cases ho'
+      · change s.V.heap x = _ at ho'; rw [ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+    | @spendCommit _ _ _ a _ _ oa _ _ _ _ _ _ hoa hst hrc _ _ hup =>
+      refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun, fun _ _ _ => nofun,
+        fun r o' _ ho' hs => ?_, fun r o' hr ho' _ => ?_,
+        fun x o o' y ho ho' hlt _ => ?_, fun _ => nofun, fun _ => nofun, hmD, fun _ => nofun⟩
+      · rw [hup.heap_apply hoa] at ho'
+        by_cases e : r = a
+        · subst e
+          refine .inr (.inl ⟨oa, hoa, Bool.eq_false_iff.mpr ?_⟩)
+          rw [Ne, isUnshared_iff]; omega
+        · simp only [e, ↓reduceIte] at ho'; exact .inr (.inl ⟨o', ho', hs⟩)
+      · obtain ⟨o₀, h₀, -⟩ := hup.body_back ho'; rw [hr] at h₀; cases h₀
+      · obtain ⟨o₀, h₀, e⟩ := hup.body_back ho'; rw [ho] at h₀; cases h₀
+        rw [e] at hlt; exact absurd hlt (Nat.lt_irrefl _)
 
 /-- `EnvStep.shares` at `P = ⊥` (the name kept for `EnvStep`). -/
 theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
@@ -10243,23 +10770,36 @@ thread's `lean_dec_ref` checks and adds before it runs another
 primitive, so it has one release in flight at most, on any object; the
 releasers are the threads' and the deletions' drops', `GState.releasers`,
 so a thread inside `lean_del_core` has no release of its own in flight),
-and a deletion's drop in flight is of a thread below `threadBound`
-(`delLt`: a thread's own release asks it at its check, `PendingOp.OK`). -/
+a deletion's drop in flight is of a thread below `threadBound`
+(`delLt`: a thread's own release asks it at its check, `PendingOp.OK`),
+and a failed marking's cleanup drop in flight (`markRel`) is of a thread
+below `threadBound`, from a failed record, of a reference it still parks
+(`MarkCleanup.spendCheck` opens it so, and nothing else touches it until
+`spendCommit` or `spendAbort` closes it: `spendLive`, `spendDel` and
+`erase` ask none open, and a marking in progress has none). -/
 structure GState.PendingWF (g : GState) : Prop where
   ledger : ∀ a, g.L.count (.incPending a) = g.pendAcq a
   lender : ∀ op ∈ g.pend, op.OK g
   relNodup : g.releasers.Nodup
   delLt : ∀ t ∈ g.dels.filterMap DelRun.releaser?, t < threadBound
+  markRel : ∀ r ∈ g.marks, ∀ t a, r.rel = some (t, a) →
+    t < threadBound ∧ r.failed = true ∧ 0 < r.parked a
 
 /-- With no operation in flight and no increment pending, the record is
 well formed. -/
 theorem GState.PendingWF.nil {g : GState} (hp : g.pend = [] := by rfl)
     (hi : ∀ a, g.L.count (.incPending a) = 0 := by intro a; first | rfl | simp)
     (hd : g.dels.filterMap DelRun.releaser? = [] := by
-      first | rfl | simp [DelRun.releaser?] | simp_all [DelRun.releaser?]) :
-    g.PendingWF :=
-  ⟨fun a => by rw [hi a, GState.pendAcq_nil hp], fun op h => (by rw [hp] at h; cases h),
-    by simp [GState.releasers, hp, hd], by simp [hd]⟩
+      first | rfl | simp [DelRun.releaser?] | simp_all [DelRun.releaser?])
+    (hm : g.marks.filterMap Marking.releaser? = [] := by
+      first | rfl | simp [Marking.releaser?] | simp_all [Marking.releaser?]) :
+    g.PendingWF := by
+  have hm' : ∀ r ∈ g.marks, r.rel = none := fun r h => by
+    have := List.filterMap_eq_nil_iff.mp hm r h
+    simpa [Marking.releaser?] using this
+  exact ⟨fun a => by rw [hi a, GState.pendAcq_nil hp], fun op h => (by rw [hp] at h; cases h),
+    by simp [GState.releasers, hp, hd, hm], by simp [hd],
+    fun r h t a e => by rw [hm' r h] at e; cases e⟩
 
 /-- What holds of a chain's first object, and of each next one when of
 the one before, holds of every object of the chain. -/
@@ -10706,9 +11246,10 @@ theorem GState.PendingWF.step {g g' : GState} (hw : g.PendingWF)
     (hwsh : ∀ x w b l, .refGet x w b l ∈ g'.pend → ∀ y o, (y = x ∨ y = w ∧ ¬ IsScalar w) → g.V.heap y = some o →
       isUnshared o.1.rc = false → ∃ o', g'.V.heap y = some o' ∧ isUnshared o'.1.rc = false)
     (hwc : ∀ x, g'.winCount x ≤ g.winCount x)
-    (hrel : g'.releasers.Nodup ∧ ∀ t ∈ g'.dels.filterMap DelRun.releaser?, t < threadBound) :
+    (hrel : g'.releasers.Nodup ∧ (∀ t ∈ g'.dels.filterMap DelRun.releaser?, t < threadBound) ∧
+      ∀ r ∈ g'.marks, ∀ t a, r.rel = some (t, a) → t < threadBound ∧ r.failed = true ∧ 0 < r.parked a) :
     g'.PendingWF := by
-  refine ⟨fun a => by rw [hi, hw.ledger, ha], fun op hop' => ?_, hrel.1, hrel.2⟩
+  refine ⟨fun a => by rw [hi, hw.ledger, ha], fun op hop' => ?_, hrel.1, hrel.2.1, hrel.2.2⟩
   have hop := hp op hop'
   have hok := hw.lender op hop
   have hn := hnode op hop
@@ -10743,17 +11284,19 @@ theorem GState.PendingWF.step_eq {g g' : GState} (hw : g.PendingWF) (hp : g'.pen
       (∃ o', g'.V.heap x = some o' ∧ o'.2 = o.2 ∧ (o.1.rc ≠ 0 → o'.1.rc ≠ 0)) ∧ x ∉ g'.D)
     (hwsh : ∀ x w b l, .refGet x w b l ∈ g'.pend → ∀ y o, (y = x ∨ y = w ∧ ¬ IsScalar w) → g.V.heap y = some o →
       isUnshared o.1.rc = false → ∃ o', g'.V.heap y = some o' ∧ isUnshared o'.1.rc = false)
-    (hrel : g'.releasers.Nodup ∧ ∀ t ∈ g'.dels.filterMap DelRun.releaser?, t < threadBound) :
+    (hrel : g'.releasers.Nodup ∧ (∀ t ∈ g'.dels.filterMap DelRun.releaser?, t < threadBound) ∧
+      ∀ r ∈ g'.marks, ∀ t a, r.rel = some (t, a) → t < threadBound ∧ r.failed = true ∧ 0 < r.parked a) :
     g'.PendingWF :=
   hw.step (fun op h => hp ▸ h) (fun a => by unfold GState.pendAcq; rw [hp]) hi hnode hwin hwsh
     (fun x => Nat.le_of_eq (by unfold GState.winCount; rw [hp])) hrel
 
-/-- A step keeping the operations in flight and the deletions in
-progress keeps the releasers. -/
+/-- A step keeping the operations in flight, the deletions in progress
+and the markings keeps the releasers. -/
 theorem GState.PendingWF.rel_of_eq {g g' : GState} (hw : g.PendingWF) (hp : g'.pend = g.pend)
-    (hd : g'.dels = g.dels) :
-    g'.releasers.Nodup ∧ ∀ t ∈ g'.dels.filterMap DelRun.releaser?, t < threadBound := by
-  unfold GState.releasers; rw [hp, hd]; exact ⟨hw.relNodup, hw.delLt⟩
+    (hd : g'.dels = g.dels) (hm : g'.marks = g.marks) :
+    g'.releasers.Nodup ∧ (∀ t ∈ g'.dels.filterMap DelRun.releaser?, t < threadBound) ∧
+      ∀ r ∈ g'.marks, ∀ t a, r.rel = some (t, a) → t < threadBound ∧ r.failed = true ∧ 0 < r.parked a := by
+  unfold GState.releasers; rw [hp, hd, hm]; exact ⟨hw.relNodup, hw.delLt, hw.markRel⟩
 
 /-- **The releases in flight of one object are at most `threadBound`**: they
 are of distinct threads (`relNodup`), each below `threadBound`
@@ -10796,11 +11339,29 @@ theorem GState.pendRel_le_of {g : GState} (hnd : g.releasers.Nodup)
         have e1 : r.releases a ≤ 1 := by simp only [DelRun.releases, hr]; split <;> omega
         have e2 : r.releaser? = some t := by simp [DelRun.releaser?, hr]
         rw [e2, List.length_cons]; omega
+  have h4 : ∀ l : List Marking,
+      (l.map fun r => r.releases a).sum ≤ (l.filterMap Marking.releaser?).length := by
+    intro l
+    induction l with
+    | nil => simp
+    | cons r l ih =>
+      rw [List.map_cons, List.sum_cons, List.filterMap_cons]
+      cases hr : r.rel with
+      | none =>
+        have e1 : r.releases a = 0 := Marking.releases_none hr a
+        have e2 : r.releaser? = none := by simp [Marking.releaser?, hr]
+        simp only [e2]; omega
+      | some p =>
+        obtain ⟨t, w⟩ := p
+        have e1 : r.releases a ≤ 1 := by rw [Marking.releases_some hr]; split <;> omega
+        have e2 : r.releaser? = some t := by simp [Marking.releaser?, hr]
+        rw [e2, List.length_cons]; omega
   have e : g.releasers.length =
-      (g.pend.filterMap PendingOp.releaser?).length + (g.dels.filterMap DelRun.releaser?).length := by
-    unfold GState.releasers; exact List.length_append
+      (g.pend.filterMap PendingOp.releaser?).length + (g.dels.filterMap DelRun.releaser?).length +
+        (g.marks.filterMap Marking.releaser?).length := by
+    unfold GState.releasers; simp only [List.length_append]
   rw [GState.pendRel_eq]
-  have := h1 g.pend; have := h3 g.dels
+  have := h1 g.pend; have := h3 g.dels; have := h4 g.marks
   omega
 
 theorem filterMap_set_none {α β : Type} (f : α → Option β) : ∀ (l : List α) (i : Nat) (x : α),
@@ -10833,6 +11394,81 @@ theorem filterMap_set_some {α β : Type} (f : α → Option β) : ∀ (l : List
     | none => exact this
     | some c => exact (this.cons c).trans (.swap _ _ _)
 
+/-- The markings' drops in flight stay well formed when a record is set to
+one whose drop in flight, if any, is well formed. -/
+theorem Marking.markRel_set {l : List Marking} {i : Nat} {x : Marking}
+    (hl : ∀ q ∈ l, ∀ t a, q.rel = some (t, a) → t < threadBound ∧ q.failed = true ∧ 0 < q.parked a)
+    (hx : ∀ t a, x.rel = some (t, a) → t < threadBound ∧ x.failed = true ∧ 0 < x.parked a) :
+    ∀ q ∈ l.set i x, ∀ t a, q.rel = some (t, a) → t < threadBound ∧ q.failed = true ∧ 0 < q.parked a :=
+  fun q hq t a e => by
+    rcases mem_set_cases hq with rfl | ⟨j, -, hj⟩
+    · exact hx t a e
+    · exact hl q (List.mem_of_getElem? hj) t a e
+
+/-- A record set to one with its drop in flight, failure and parked
+references kept, or with no drop in flight. -/
+theorem Marking.markRel_set_same {l : List Marking} {i : Nat} {r x : Marking} (hi : l[i]? = some r)
+    (hl : ∀ q ∈ l, ∀ t a, q.rel = some (t, a) → t < threadBound ∧ q.failed = true ∧ 0 < q.parked a)
+    (hx : x.rel = none ∨ x.rel = r.rel ∧ x.failed = r.failed ∧ x.parked = r.parked) :
+    ∀ q ∈ l.set i x, ∀ t a, q.rel = some (t, a) → t < threadBound ∧ q.failed = true ∧ 0 < q.parked a :=
+  Marking.markRel_set hl fun t a e => by
+    rcases hx with hn | ⟨hr, hf, hp⟩
+    · rw [hn] at e; cases e
+    · rw [hf, hp]; exact hl r (List.mem_of_getElem? hi) t a (hr ▸ e)
+
+/-- The threads of the markings' drops in flight after a record is set to
+one with none or the same. -/
+theorem Marking.releasers_set_sublist {l : List Marking} {i : Nat} {r x : Marking} (hi : l[i]? = some r)
+    (hx : x.rel = none ∨ x.rel = r.rel) :
+    ((l.set i x).filterMap Marking.releaser?).Sublist (l.filterMap Marking.releaser?) := by
+  rcases hx with hn | hr
+  · exact filterMap_set_none _ _ _ _ (by simp [Marking.releaser?, hn])
+  · rw [Marking.releasers_eq (Marking.map_rel_set hi hr)]; exact .refl _
+
+/-- The releasers stay distinct when only the markings' part shrinks. -/
+theorem GState.releasers_nodup_of {g g' : GState} (hnd : g.releasers.Nodup) (hp : g'.pend = g.pend)
+    (hd : g'.dels = g.dels)
+    (hs : (g'.marks.filterMap Marking.releaser?).Sublist (g.marks.filterMap Marking.releaser?)) :
+    g'.releasers.Nodup := by
+  unfold GState.releasers at *; rw [hp, hd]; exact hnd.sublist ((List.Sublist.refl _).append hs)
+
+/-- **A split marking's step keeps the releasers and the markings' drops
+in flight well formed**: a new record has none, a walk's step keeps its
+record's (a failing one has none: it was in progress), a finished record
+goes. -/
+theorem MarkSplit.rel {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s') (hw : s.PendingWF)
+    (hp : s'.pend = s.pend) :
+    s'.releasers.Nodup ∧ (∀ t ∈ s'.dels.filterMap DelRun.releaser?, t < threadBound) ∧
+      ∀ r ∈ s'.marks, ∀ t a, r.rel = some (t, a) → t < threadBound ∧ r.failed = true ∧ 0 < r.parked a := by
+  have hd := h.dels
+  have hlt : ∀ t ∈ s'.dels.filterMap DelRun.releaser?, t < threadBound := by rw [hd]; exact hw.delLt
+  cases h with
+  | start _ _ _ _ _ _ _ _ _ _ _ _ _ _ hm =>
+    refine ⟨GState.releasers_nodup_of hw.relNodup hp hd ?_, hlt, fun q hq t a e => ?_⟩
+    · rw [hm, List.filterMap_append]; simp [Marking.releaser?]
+    · rw [hm] at hq
+      rcases List.mem_append.mp hq with hq | hq
+      · exact hw.markRel q hq t a e
+      · simp only [List.mem_singleton] at hq; subst hq; cases e
+  | step hi _ _ _ _ _ _ _ _ _ _ _ _ _ hm =>
+    refine ⟨GState.releasers_nodup_of hw.relNodup hp hd ?_, hlt, ?_⟩
+    · rw [hm]; exact Marking.releasers_set_sublist hi (.inr rfl)
+    · rw [hm]; exact Marking.markRel_set_same hi hw.markRel (.inr ⟨rfl, rfl, rfl⟩)
+  | @fail i r _ _ _ _ _ hi hfl _ _ _ _ _ _ _ _ _ _ _ _ _ hm =>
+    have hn : r.rel = none := by
+      cases e : r.rel with
+      | none => rfl
+      | some p =>
+        obtain ⟨t, a⟩ := p
+        have := (hw.markRel r (List.mem_of_getElem? hi) t a e).2.1; rw [hfl] at this; cases this
+    refine ⟨GState.releasers_nodup_of hw.relNodup hp hd ?_, hlt, ?_⟩
+    · rw [hm]; exact Marking.releasers_set_sublist hi (.inl hn)
+    · rw [hm]; exact Marking.markRel_set_same hi hw.markRel (.inl hn)
+  | finish _ _ _ _ _ _ _ _ _ _ _ _ hm =>
+    refine ⟨GState.releasers_nodup_of hw.relNodup hp hd ?_, hlt, fun q hq t a e => ?_⟩
+    · rw [hm]; exact (List.eraseIdx_sublist _ _).filterMap _
+    · rw [hm] at hq; exact hw.markRel q (List.mem_of_mem_eraseIdx hq) t a e
+
 /-- **A deletion's step keeps the releasers distinct and below
 `threadBound`**, the operations in flight kept: a drop's check
 (`scanCheck`) names a thread below `threadBound` that is not a releaser;
@@ -10840,10 +11476,12 @@ every other step closes a deletion's drop in flight or keeps it. -/
 theorem DelStep.rel {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (hp : s'.pend = s.pend)
     (hnd : s.releasers.Nodup) (hlt : ∀ t ∈ s.dels.filterMap DelRun.releaser?, t < threadBound) :
     s'.releasers.Nodup ∧ ∀ t ∈ s'.dels.filterMap DelRun.releaser?, t < threadBound := by
+  have hmr := Marking.releasers_eq h.marksRel
   have hsub : ((s'.dels.filterMap DelRun.releaser?).Sublist (s.dels.filterMap DelRun.releaser?)) →
       s'.releasers.Nodup ∧ ∀ t ∈ s'.dels.filterMap DelRun.releaser?, t < threadBound := fun hs => by
     refine ⟨?_, fun t ht => hlt t (hs.subset ht)⟩
-    unfold GState.releasers at *; rw [hp]; exact hnd.sublist (hs.append_left _)
+    unfold GState.releasers at *; rw [hp, hmr]
+    exact hnd.sublist ((hs.append_left _).append (List.Sublist.refl _))
   have hsetn : ∀ {i : Nat} {x : DelRun}, s'.dels = s.dels.set i x → x.rel = none →
       s'.releasers.Nodup ∧ ∀ t ∈ s'.dels.filterMap DelRun.releaser?, t < threadBound :=
     fun hd hx => hsub (by
@@ -10858,8 +11496,9 @@ theorem DelStep.rel {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (hp
       (b := t) hr (by simp [DelRun.releaser?, hrel]) rfl
     rw [hdl]
     refine ⟨?_, fun t' ht' => ?_⟩
-    · unfold GState.releasers at *; rw [hp, hdl]
-      exact ((hpm.append_left _).trans List.perm_middle).nodup_iff.2 (List.nodup_cons.2 ⟨htr, hnd⟩)
+    · unfold GState.releasers at *; rw [hp, hdl, hmr]
+      exact (((hpm.append_left _).trans List.perm_middle).append_right _).nodup_iff.2
+        (List.nodup_cons.2 ⟨htr, hnd⟩)
     · rcases List.mem_cons.1 (hpm.subset ht') with rfl | ht'
       · exact ht
       · exact hlt t' ht'
@@ -10869,26 +11508,96 @@ theorem DelStep.rel {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (hp
   | pop _ _ _ _ _ _ _ _ _ hdl => exact hsetn hdl rfl
   | finish _ _ _ _ _ _ hdl => exact hsub (by rw [hdl]; exact (List.eraseIdx_sublist _ _).filterMap _)
 
+/-- **A failed marking's cleanup keeps the releasers and the markings'
+drops in flight well formed**: a split drop's check names a thread below
+`threadBound` not a releaser, of a parked reference of a failed record;
+its add and its abort close the drop; the rest keep it or have none. -/
+theorem MarkCleanup.rel {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') (hw : s.PendingWF) :
+    s'.releasers.Nodup ∧ (∀ t ∈ s'.dels.filterMap DelRun.releaser?, t < threadBound) ∧
+      ∀ r ∈ s'.marks, ∀ t a, r.rel = some (t, a) → t < threadBound ∧ r.failed = true ∧ 0 < r.parked a := by
+  have hp := h.pend_eq
+  cases h with
+  | spendLive hi _ _ hpr _ hm _ hn =>
+    have hd : s'.dels = s.dels := hpr.dels
+    refine ⟨GState.releasers_nodup_of hw.relNodup hp hd ?_, by rw [hd]; exact hw.delLt, ?_⟩
+    · rw [hm]; exact Marking.releasers_set_sublist hi (.inl hn)
+    · rw [hm]; exact Marking.markRel_set_same hi hw.markRel (.inl hn)
+  | @spendDel _ _ i a r hi _ _ hdl _ _ _ hm _ hn =>
+    obtain ⟨h1, h2⟩ := hdl.rel hp hw.relNodup hw.delLt
+    refine ⟨h1, h2, fun q hq t b e => ?_⟩
+    rw [hm] at hq
+    obtain ⟨q₀, hq₀, rfl⟩ := List.mem_map.mp hq
+    exact Marking.markRel_set_same hi hw.markRel (x := r.spend a) (.inl hn) q₀ hq₀ t b e
+  | release hi _ _ _ e =>
+    subst e
+    refine ⟨GState.releasers_nodup_of hw.relNodup rfl rfl ?_, hw.delLt, ?_⟩
+    · exact Marking.releasers_set_sublist hi (.inr rfl)
+    · exact Marking.markRel_set_same hi hw.markRel (.inr ⟨rfl, rfl, rfl⟩)
+  | erase _ _ _ _ _ e =>
+    subst e
+    refine ⟨GState.releasers_nodup_of hw.relNodup rfl rfl ((List.eraseIdx_sublist _ _).filterMap _),
+      hw.delLt, fun q hq t a e => hw.markRel q (List.mem_of_mem_eraseIdx hq) t a e⟩
+  | @spendCheck _ _ i a t r _ hi hfl ha hn _ _ _ _ _ ht htr _ e =>
+    subst e
+    refine ⟨?_, hw.delLt, Marking.markRel_set hw.markRel fun t' a' e' => ?_⟩
+    · have hpm := filterMap_set_some Marking.releaser? s.marks i (x := { r with rel := some (t, a) })
+        (b := t) hi (by simp [Marking.releaser?, hn]) rfl
+      unfold GState.releasers at *
+      exact ((hpm.append_left _).trans List.perm_middle).nodup_iff.2 (List.nodup_cons.2 ⟨htr, hw.relNodup⟩)
+    · simp only [Option.some.injEq, Prod.mk.injEq] at e'; obtain ⟨rfl, rfl⟩ := e'
+      exact ⟨ht, hfl, ha⟩
+  | spendCommit hi _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hdl _ _ _ hm =>
+    refine ⟨GState.releasers_nodup_of hw.relNodup hp hdl ?_, by rw [hdl]; exact hw.delLt, ?_⟩
+    · rw [hm]; exact Marking.releasers_set_sublist hi (.inl rfl)
+    · rw [hm]; exact Marking.markRel_set_same hi hw.markRel (.inl rfl)
+  | spendAbort hi _ _ _ e =>
+    subst e
+    refine ⟨GState.releasers_nodup_of hw.relNodup rfl rfl ?_, hw.delLt, ?_⟩
+    · exact Marking.releasers_set_sublist hi (.inl rfl)
+    · exact Marking.markRel_set_same hi hw.markRel (.inl rfl)
+
 /-- **Another thread's step keeping the operations in flight keeps the
 releasers distinct and below `threadBound`**: a deletion's step by
 `DelStep.rel`, the rest keep the deletions. -/
 theorem EnvStepP.rel {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStepP A Ψ Q P hf c p s s') (hp : s'.pend = s.pend) (hw : s.PendingWF) :
-    s'.releasers.Nodup ∧ ∀ t ∈ s'.dels.filterMap DelRun.releaser?, t < threadBound := by
-  rcases h.deleting with ⟨-, hd⟩ | hdl
-  · exact hw.rel_of_eq hp hd
-  · exact hdl.rel hp hw.relNodup hw.delLt
+    s'.releasers.Nodup ∧ (∀ t ∈ s'.dels.filterMap DelRun.releaser?, t < threadBound) ∧
+      ∀ r ∈ s'.marks, ∀ t a, r.rel = some (t, a) → t < threadBound ∧ r.failed = true ∧ 0 < r.parked a := by
+  cases h with
+  | del h _ _ hm =>
+    obtain ⟨h1, h2⟩ := h.rel hp hw.relNodup hw.delLt
+    refine ⟨h1, h2, fun r hr t a e => ?_⟩
+    rw [hm] at hr
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hr
+    exact hw.markRel q hq t a e
+  | walk h => exact h.rel hw hp
+  | cleanup h => exact h.rel hw
+  | pending h => exact hw.rel_of_eq hp h.dels h.marks
+  | prim h => exact hw.rel_of_eq hp h.dels h.marks
+  | update h => exact hw.rel_of_eq hp h.dels h.marks
+  | alloc h hm => exact hw.rel_of_eq hp h.kept.2.2 hm
+  | _ => exact hw.rel_of_eq hp (by assumption) (by assumption)
 
 /-- `EnvStepP.rel` at `P = ⊥` (the name kept for `EnvStep`). -/
 theorem EnvStep.rel {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Ψ Q hf c p s s') (hp : s'.pend = s.pend) (hw : s.PendingWF) :
-    s'.releasers.Nodup ∧ ∀ t ∈ s'.dels.filterMap DelRun.releaser?, t < threadBound :=
+    s'.releasers.Nodup ∧ (∀ t ∈ s'.dels.filterMap DelRun.releaser?, t < threadBound) ∧
+      ∀ r ∈ s'.marks, ∀ t a, r.rel = some (t, a) → t < threadBound ∧ r.failed = true ∧ 0 < r.parked a :=
   EnvStepP.rel (P := fun _ => False) h hp hw
 
 /-- The releasers are threads below `threadBound`. -/
 theorem GState.PendingWF.releasers_lt {g : GState} (hw : g.PendingWF) :
     ∀ t ∈ g.releasers, t < threadBound := fun t ht => by
   unfold GState.releasers at ht
+  rcases List.mem_append.1 ht with ht | ht
+  rotate_left
+  · obtain ⟨r, hr, e⟩ := List.mem_filterMap.1 ht
+    cases hrl : r.rel with
+    | none => simp [Marking.releaser?, hrl] at e
+    | some p =>
+      obtain ⟨t', w⟩ := p
+      simp only [Marking.releaser?, hrl, Option.map_some, Option.some.injEq] at e; subst e
+      exact (hw.markRel r hr t' w hrl).1
   rcases List.mem_append.1 ht with ht | ht
   rotate_left
   · exact hw.delLt t ht
@@ -11480,13 +12189,6 @@ theorem List.eq_of_map_nodup {α β : Type} {f : α → β} :
     · rw [hx] at he; exact absurd (List.mem_map.2 ⟨y, hy, he.symm⟩) hn.1
     · rw [hy] at he; exact absurd (List.mem_map.2 ⟨x, hx, he⟩) hn.1
     · exact List.eq_of_map_nodup hn.2 hx hy he
-
-/-- The heap's bodies after a count update are the heap's. -/
-theorem LeanHeap.setRc_snd (H : LeanHeap) (a : Nat) (r : Int) (y : Nat) :
-    ((H.setRc a r) y).map Prod.snd = (H y).map Prod.snd := by
-  unfold LeanHeap.setRc; split
-  · next e => subst e; cases H y <;> rfl
-  · rfl
 
 theorem List.getD_append_lt {l l' : List Nat} {i : Nat} (h : i < l.length) :
     (l ++ l').getD i 0 = l.getD i 0 := by
@@ -12500,21 +13202,22 @@ threads distinct. -/
 theorem PendStep.releasers_nodup {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p g g')
     (hw : g.releasers.Nodup) : g'.releasers.Nodup := by
   have hd := h.dels
+  have hk := h.marks
   have hcons : ∀ {op : PendingOp}, g'.pend = op :: g.pend → op.releaser? = none →
       g'.releasers.Nodup := fun e hn => by
-    unfold GState.releasers at *; rw [e, hd, List.filterMap_cons, hn]; exact hw
+    unfold GState.releasers at *; rw [e, hd, hk, List.filterMap_cons, hn]; exact hw
   have herase : ∀ {op : PendingOp}, g'.pend = g.pend.erase op → g'.releasers.Nodup := fun e => by
-    unfold GState.releasers at *; rw [e, hd]
-    exact hw.sublist ((List.erase_sublist.filterMap _).append_right _)
+    unfold GState.releasers at *; rw [e, hd, hk]
+    exact hw.sublist (((List.erase_sublist.filterMap _).append_right _).append_right _)
   have hmap : ∀ {F : PendingOp → PendingOp}, g'.pend = g.pend.map F →
       (∀ op, (F op).releaser? = op.releaser?) → g'.releasers.Nodup := by
     intro F e hF
-    unfold GState.releasers at *; rw [e, hd, List.filterMap_map]
+    unfold GState.releasers at *; rw [e, hd, hk, List.filterMap_map]
     rwa [show (PendingOp.releaser? ∘ F) = PendingOp.releaser? from funext hF]
   cases h with
   | @relCheck _ _ t a _ _ hnt _ _ _ _ _ _ _ _ _ _ _ _ _ _ hpd =>
     have e : g'.releasers = t :: g.releasers := by
-      unfold GState.releasers; rw [hpd, hd, List.filterMap_cons]; rfl
+      unfold GState.releasers; rw [hpd, hd, hk, List.filterMap_cons]; rfl
     rw [e]; exact List.nodup_cons.2 ⟨hnt, hw⟩
   | _ =>
     first
@@ -12527,11 +13230,15 @@ theorem PendStep.releasers_nodup {c p : Nat → Nat} {g g' : GState} (h : PendSt
 theorem PendStep.releasers_lt {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p g g')
     (hw : ∀ t ∈ g.releasers, t < threadBound) : ∀ t ∈ g'.releasers, t < threadBound := by
   have hd := h.dels
+  have hk := h.marks
   have hsub : ∀ {l : List Nat}, (∀ t ∈ l, t ∈ g.pend.filterMap PendingOp.releaser?) →
-      ∀ t ∈ l ++ g'.dels.filterMap DelRun.releaser?, t < threadBound := fun hl t ht => by
-    rw [hd] at ht
+      ∀ t ∈ l ++ g'.dels.filterMap DelRun.releaser? ++ g'.marks.filterMap Marking.releaser?,
+        t < threadBound := fun hl t ht => by
+    rw [hd, hk] at ht
     rcases List.mem_append.1 ht with ht | ht
-    · exact hw t (List.mem_append_left _ (hl t ht))
+    · rcases List.mem_append.1 ht with ht | ht
+      · exact hw t (List.mem_append_left _ (List.mem_append_left _ (hl t ht)))
+      · exact hw t (List.mem_append_left _ (List.mem_append_right _ ht))
     · exact hw t (List.mem_append_right _ ht)
   have hcons : ∀ {op : PendingOp}, g'.pend = op :: g.pend → op.releaser? = none →
       ∀ t ∈ g'.releasers, t < threadBound := fun e hn => by
@@ -12549,7 +13256,7 @@ theorem PendStep.releasers_lt {c p : Nat → Nat} {g g' : GState} (h : PendStep 
   cases h with
   | @relCheck _ _ t a _ hlt _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hpd =>
     have e : g'.releasers = t :: g.releasers := by
-      unfold GState.releasers; rw [hpd, hd, List.filterMap_cons]; rfl
+      unfold GState.releasers; rw [hpd, hd, hk, List.filterMap_cons]; rfl
     intro t' ht'
     rw [e, List.mem_cons] at ht'
     rcases ht' with rfl | ht'
@@ -12580,6 +13287,9 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
   have hnd := h.releasers_nodup hw.relNodup
   have hdlt : ∀ t ∈ g'.dels.filterMap DelRun.releaser?, t < threadBound := by
     rw [h.dels]; exact hw.delLt
+  have hmrl : ∀ r ∈ g'.marks, ∀ t a, r.rel = some (t, a) →
+      t < threadBound ∧ r.failed = true ∧ 0 < r.parked a := by
+    rw [h.marks]; exact hw.markRel
   obtain ⟨hD, -, -, -, -⟩ := h.kept
   have hDc : ∀ y, y ∉ g.D → y ∉ g'.D := fun y hy => by rw [hD]; exact hy
   -- the common part: the acquisitions' records kept, their lenders with them
@@ -12596,7 +13306,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
         ((l.OK g' x ∧ ∀ y ∈ l.nodes, g'.NoClosureLender y) → (PendingOp.refGet x w b l).OK g') ∧
         ((∃ b₀, PendingOp.refGet x w b₀ l ∈ g.pend) ∨ (l.OK g' x ∧ ∀ y ∈ l.nodes, g'.NoClosureLender y))),
       g'.PendingWF := fun hpend ha hi hown hper hcl hwk hrk => by
-    refine ⟨fun a => by rw [hi, hw.ledger, ha], fun op hop' => ?_, hnd, hdlt⟩
+    refine ⟨fun a => by rw [hi, hw.ledger, ha], fun op hop' => ?_, hnd, hdlt, hmrl⟩
     cases op with
     | release t a => exact hw.lender _ (hpend _ hop' rfl fun _ _ _ _ e => by cases e)
     | writer w => exact hwk w hop'
@@ -12818,7 +13528,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
       simp only [PendingOp.acquires, Nat.add_zero] at this; exact this
   | @begin _ _ a n l o _ hn hl haD _ _ _ hV _ hh hL _ _ _ _ _ hpd hncl =>
     obtain ⟨h1, h2⟩ := hsame hV rfl hst (fun y x => by rw [hL, List.count_append, List.count_replicate]; simp)
-    refine ⟨fun b => ?_, fun op hop => ?_, hnd, hdlt⟩
+    refine ⟨fun b => ?_, fun op hop => ?_, hnd, hdlt, hmrl⟩
     · rw [hL, List.count_append, List.count_replicate, hw.ledger, GState.pendAcq_cons _ hpd]
       have hac : (PendingOp.acquire a n l).acquires b = if b = a then n else 0 := rfl
       rw [hac]; unfold GState.pendAcq
@@ -12856,7 +13566,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
         rw [e] at hb; simp only [Option.map_some, Option.some.injEq] at hb
         refine ⟨o₂, e, ?_⟩
         rw [hb, hcnt _ (fun e => by cases e), hcnt _ (fun e => by cases e)]; exact hlt
-    refine ⟨fun b => ?_, fun op hop => ?_, hnd, hdlt⟩
+    refine ⟨fun b => ?_, fun op hop => ?_, hnd, hdlt, hmrl⟩
     · have hsum := List.sum_map_erase (F := fun op => PendingOp.acquires op b) hmem
       unfold GState.pendAcq; rw [hpd]
       have hl := hw.ledger b
@@ -13042,7 +13752,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
             simp [PendingOp.getWord?, Ne.symm hne] at this; omega)
   | relCheck ht _ _ _ _ _ _ hV _ _ hL _ _ _ _ _ hpd =>
     obtain ⟨h1, h2⟩ := hsame hV rfl hst (fun y x => by rw [hL])
-    refine ⟨fun b => ?_, fun op hop => ?_, hnd, hdlt⟩
+    refine ⟨fun b => ?_, fun op hop => ?_, hnd, hdlt, hmrl⟩
     · rw [hL, hw.ledger, GState.pendAcq_cons _ hpd]; show _ = 0 + _; rw [Nat.zero_add]; rfl
     · rw [hpd] at hop
       rcases List.mem_cons.mp hop with rfl | hop
@@ -13107,12 +13817,20 @@ theorem EnvStepP.ledgerWF {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat �
   obtain ⟨_, _, _, hsk⟩ := h.ledger hsh
   refine hw.step hinv.1 h.keepsBound hsk (h.newResets hsh) fun a => ?_
   rcases h.pend_eq with e | hp
-  · obtain ⟨hnd, hdl⟩ := h.rel e hps
+  · obtain ⟨hnd, hdl, hmr⟩ := h.rel e hps
     refine GState.pendRel_le_of hnd (fun t ht => ?_) a
     unfold GState.releasers at ht; rw [e] at ht
     rcases List.mem_append.1 ht with ht | ht
-    · exact hps.releasers_lt t (List.mem_append_left _ ht)
-    · exact hdl t ht
+    · rcases List.mem_append.1 ht with ht | ht
+      · exact hps.releasers_lt t (List.mem_append_left _ (List.mem_append_left _ ht))
+      · exact hdl t ht
+    · obtain ⟨r, hr, e'⟩ := List.mem_filterMap.1 ht
+      cases hrl : r.rel with
+      | none => simp [Marking.releaser?, hrl] at e'
+      | some p =>
+        obtain ⟨t', w⟩ := p
+        simp only [Marking.releaser?, hrl, Option.map_some, Option.some.injEq] at e'; subst e'
+        exact (hmr r hr t' w hrl).1
   · exact GState.pendRel_le_of (hp.releasers_nodup hps.relNodup) (hp.releasers_lt hps.releasers_lt) a
 
 /-- `EnvStep.ledgerWF` at `P = ⊥` (the name kept for `EnvStep`). -/
@@ -17014,7 +17732,7 @@ theorem OwnFacts.pendWF {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunSta
     (hF : OwnFacts A Ψ Q₀ Q hf c p s s') (hd : Discipline Q hf s) : s'.g.PendingWF := by
   have hL := hF.ledger (fun _ => False)
   have hk := hF.pendKept hd
-  refine hd.pendWF.step_eq (hrel := hd.pendWF.rel_of_eq hF.pend hF.dels) hF.pend
+  refine hd.pendWF.step_eq (hrel := hd.pendWF.rel_of_eq hF.pend hF.dels hF.marks) hF.pend
     (fun a => hL.incPending a) (fun op hop y hy o ho =>
     ⟨hk.body hop (op.nodes_keptAt _ hy) ho, (hk op hop y (op.nodes_keptAt _ hy) o ho).2.1,
       (hk op hop y (op.nodes_keptAt _ hy) o ho).2.2, fun z => hL.edgeInc y z⟩)
@@ -17712,6 +18430,9 @@ theorem EnvStepP.marked_D {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat �
       exact absurd hxD (of_decide_eq_true (List.mem_filter.mp hxq).2)
     | release _ _ _ _ e => subst e; exact hxD
     | erase _ _ _ _ _ e => subst e; exact hxD
+    | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact hxD
+    | spendCommit _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hDD => exact hD hDD
+    | spendAbort _ _ _ _ e => subst e; exact hxD
 
 /-- `EnvStep.marked_D` at `P = ⊥` (the name kept for `EnvStep`). -/
 theorem EnvStep.marked_D {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
@@ -17863,7 +18584,7 @@ theorem MarkSplit.pendWF {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s
     · exact ⟨fun a => hW.ledger.1.incPending a, fun y z => hW.ledger.1.edgeInc y z⟩
     · rw [hL]; exact ⟨fun _ => rfl, fun _ _ => rfl⟩
   have hk := h.pendKept hw
-  exact hw.step_eq (hrel := hw.rel_of_eq hp h.dels) hp hpl.1 (fun op hop y hy o ho =>
+  exact hw.step_eq (hrel := h.rel hw hp) hp hpl.1 (fun op hop y hy o ho =>
     ⟨hk.body hop (op.nodes_keptAt _ hy) ho, (hk op hop y (op.nodes_keptAt _ hy) o ho).2.1,
       (hk op hop y (op.nodes_keptAt _ hy) o ho).2.2, hpl.2 y⟩)
     (fun x w b l hm' o ho => hk.window (by rw [← hp]; exact hm') hm' ho)
@@ -18131,6 +18852,16 @@ theorem EnvStepP.shared_fwd {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat 
     | spendDel _ _ _ hdl => exact hdel hdl
     | release _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; exact hu
     | erase _ _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; exact hu
+    | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; exact hu
+    | @spendCommit _ _ _ a _ _ oa _ _ _ _ _ _ hoa hst hrc _ _ hup =>
+      rw [hup.heap_apply hoa] at ho'
+      by_cases e : x = a
+      · subst e; rw [hoa] at ho; cases ho
+        simp only [eq_self, ↓reduceIte, Option.some.injEq] at ho'; subst ho'
+        apply Bool.eq_false_iff.mpr; rw [Ne, isUnshared_iff]
+        show ¬ (0 < o.1.rc + 1 ∨ o.1.rc + 1 ≤ Layout.rcStuckSt); omega
+      · simp only [e, ↓reduceIte] at ho'; rw [ho] at ho'; cases ho'; exact hu
+    | spendAbort _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; exact hu
   | pending hp => exact hp.shared_fwd ho ho' hu
 
 /-- `EnvStep.shared_fwd` at `P = ⊥` (the name kept for `EnvStep`). -/
@@ -18357,6 +19088,22 @@ theorem EnvStepP.sharedClosed {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Na
     | erase _ _ _ _ _ e =>
       subst e
       exact GState.SharedClosed.src_kept hy rfl hu hyD hym₀ (Nat.le_refl _) hlt
+    | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e =>
+      subst e
+      exact GState.SharedClosed.src_kept hy rfl hu hyD hym₀ (Nat.le_refl _) hlt
+    | spendAbort _ _ _ _ e =>
+      subst e
+      exact GState.SharedClosed.src_kept hy rfl hu hyD hym₀ (Nat.le_refl _) hlt
+    | @spendCommit _ _ _ a _ _ oa _ _ _ _ _ _ hoa hst hrc _ _ hup _ _ hL hDD =>
+      obtain ⟨oy, hy₀, hb⟩ := hup.body_back hy
+      have hu₀ : isUnshared oy.1.rc = false := by
+        by_cases e : y = a
+        · subst e; rw [hoa] at hy₀; cases hy₀
+          apply Bool.eq_false_iff.mpr; rw [Ne, isUnshared_iff]; omega
+        · rw [hup.heap_apply hoa] at hy; simp only [e, ↓reduceIte] at hy
+          rw [hy₀] at hy; cases hy; exact hu
+      exact GState.SharedClosed.src_kept hy₀ hb hu₀ (by rw [← hDD]; exact hyD) hym₀
+        (Nat.le_of_eq (by rw [hL])) hlt
   | pending hp =>
     obtain ⟨hD, -, -, -, hmk⟩ := hp.kept
     have hst := hp.ledger.1.count_eq (InFlight.untouched_stale y x)
@@ -19242,6 +19989,8 @@ theorem OtherStepP.frame {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunStat
         · subst e; rw [hx₁] at ho; cases ho; omega
         · exact hu₁ b e
     | cleanup hc =>
+      have hcm := fun {a : Nat} {o o' : Obj} => hc.countMove (a := a) (o := o) (o' := o')
+      have hbd := fun {a : Nat} {o o' : Obj} => hc.body (a := a) (o := o) (o' := o')
       cases hc with
       | spendLive _ _ _ hp =>
         obtain ⟨fresh, hmv⟩ := hp.1.rcMove
@@ -19274,6 +20023,21 @@ theorem OtherStepP.frame {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunStat
         have hV : s'.g.V = s.g.V := by rw [e]
         exact ⟨hmk fun _ _ => by rw [hV], fun _ _ _ _ _ => .inl (by rw [hV]),
           .inl fun a o o' _ ho ho' => .inl (by rw [hV, ho] at ho'; cases ho'; rfl)⟩
+      | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e =>
+        have hV : s'.g.V = s.g.V := by rw [e]
+        exact ⟨hmk fun _ _ => by rw [hV], fun _ _ _ _ _ => by rw [hV],
+          .inl fun a o o' _ ho ho' => .inl (by rw [hV, ho] at ho'; cases ho'; rfl)⟩
+      | spendAbort _ _ _ _ e =>
+        have hV : s'.g.V = s.g.V := by rw [e]
+        exact ⟨hmk fun _ _ => by rw [hV], fun _ _ _ _ _ => by rw [hV],
+          .inl fun a o o' _ ho ho' => .inl (by rw [hV, ho] at ho'; cases ho'; rfl)⟩
+      | @spendCommit _ _ _ b _ _ ob _ _ _ _ _ _ hob _ hrc _ _ hup =>
+        refine ⟨fun a o o' _ ho ho' => hcm ho ho', fun a o _ ho h0 => ?_,
+          .inl fun a o o' _ ho ho' => .inl (hbd ho ho')⟩
+        rw [hup.heap_apply hob]
+        by_cases e : a = b
+        · subst e; rw [hob] at ho; cases ho; omega
+        · simp only [e, ↓reduceIte]
   exact ⟨hmove, hkeep, hbody⟩
 
 
@@ -20615,17 +21379,6 @@ copy's increments are of its source's edges, which are owning (its
 domain, `CopyArrayPreGlobal`, has no entry from the source). -/
 
 section Reach
-
-/-- Owning reach depends only on the objects' references (and the
-ledger), not on their counts. -/
-theorem OwnedReach.of_refs {H H' : LeanHeap} {L : List InFlight} {P roots : Nat → Prop}
-    (hH : ∀ y o, H y = some o → ∃ o', H' y = some o' ∧ o'.2.refs = o.2.refs) {x : Nat}
-    (h : OwnedReach H L P roots x) : OwnedReach H' L P roots x := by
-  induction h with
-  | root h => exact .root h
-  | edge _ ho hlt hP ih =>
-    obtain ⟨o', ho', he⟩ := hH _ _ ho
-    exact .edge ih ho' (by rw [he]; exact hlt) hP
 
 /-- What the drop of `a` can exhaust is reached from `a` through owning
 edges: the edges of objects it can exhaust are not `stale`
