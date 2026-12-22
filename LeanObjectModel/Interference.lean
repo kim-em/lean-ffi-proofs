@@ -58,11 +58,11 @@ variable {held : Nat → Nat}
 /-- The count moves another thread may make on an object the call
 protects, of which the call holds `held` references. A multi-threaded
 count (`m_rc = -n` for `n` references) above the stuck band
-(`LEAN_RC_STUCK_ST`) stays there, multi-threaded, and keeps at least
-the call's `held` references when it did: other threads add and drop
-only their own, so it never becomes exclusive (`lean_is_exclusive`
-tests for a single-threaded 1) and never drops below what the call
-holds, and it does not enter the stuck band: no drop lowers a count,
+(`LEAN_RC_STUCK_ST`) stays there, multi-threaded, and, when it covered
+the call's `held` references, still covers them or is at or below
+`LEAN_RC_STICKY_DROP` (the capped floor, below): other threads add and
+drop only their own, so it never becomes exclusive (`lean_is_exclusive`
+tests for a single-threaded 1), and it does not enter the stuck band: no drop lowers a count,
 and an increment's check at `LEAN_RC_STICKY` (above the band) leaves
 room for the increments in flight only under a bound on them (the
 atomic model's `Headroom`, from which `EnvRC.rely` derives it; the

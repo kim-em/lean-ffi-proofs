@@ -710,8 +710,9 @@ and its exit are on main.
     whose references protect what it reads (`Protects`, the per-call
     count with pending and skipped acquisitions excluded, under which no
     drop of a protected object is the final one); a call among them
-    whose own steps are `Rely` steps on its footprint (a read-only call,
-    say) reads the value it held at entry (`Interleaved.valueAt_rc`),
+    whose own steps are `RelyStrict` steps on its footprint (the floor
+    outright, `Rely` with main's `RelyCount` before OPSPLIT 1; a
+    read-only call, say) reads the value it held at entry (`Interleaved.valueAt_rc`),
     given the named safe-publication premise (`SafelyPublished`, to be
     derived under the C memory model elsewhere), with a non-vacuity run.
     Accepted limitations (decision 35 a): the `ValueAt` stability is
@@ -1378,7 +1379,9 @@ and its exit are on main.
     history. A labelled run supplies it for a protected argument
     (`TempRun.history`, `SkipsOrdered.of_frozen`,
     `TempRun.boundary_sign`, no premise on the history): a protected
-    frozen count stays frozen, no step marking a protected object
+    frozen count stays in the never-freed band (frozen, or raised into
+    the sticky-drop band by a release checked before the freeze, OPSPLIT
+    1), where a drop skips, no step marking a protected object
     (`EnvStep.mark`, a split marking's `EnvStep.walk`), a holder's drop at a frozen count leaving it, and a
     skipping increment finds a frozen count. Where the
     argument's count is a raw one (`rawCount`, the multi-threaded bands
@@ -2427,10 +2430,19 @@ and its exit are on main.
     `relCheck`) is open, pending Kim's ruling (decision 53, RELAXRF-DROP;
     scope PLAN.md decision 32 b, lean.h:667-676): until then the ledger's
     bound and the frozen-band results describe runs whose release checks
-    read the current count. Also not split: a deletion scan's drop of a
-    child (`dec`, object.cpp:340-350, `DelStep.scanLive`), its test and
-    add apart in the runtime, whole here, so the same results describe
-    runs whose scans commit at the count they tested (follow-up).
+    read the current count (coherence bounds a relaxed load only by the
+    writes its thread observed, so this is a premise). Also not split: a
+    deletion scan's drop of a child (`dec`, object.cpp:340-350,
+    `DelStep.scanLive`), its test and add apart in the runtime, whole
+    here, so the same results describe runs whose scans commit at the
+    count they tested, closed by OPSPLIT item (4) (the deletion
+    cascade's split, next after this); and a failed marking's cleanup
+    drop of a parked reference (`MarkCleanup.spendLive`), likewise,
+    closed by OPSPLIT-1c. Queued after them: FROZEN-SUM, keeping a
+    protected count frozen (not only in the never-freed band) when its
+    count with its releases in flight is at most `LEAN_RC_STICKY` at
+    entry, which recovers `BigTempQuiet`'s first clause for an argument
+    frozen with no release in flight.
     Excluded: the call's own
     drops and retains (OPSPLIT 3, 4), `getInc`'s split (OPSPLIT 2). Tests:
     `tests/LeanObjectModelTests/BigTemp.lean` (`BigTempRelease`: the

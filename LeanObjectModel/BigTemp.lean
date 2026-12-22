@@ -780,25 +780,36 @@ theorem OwnStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Ψ Q
   · exact absurd hq hw.notQ
 
 /-- **Along a run of the call among other threads, from a state of the
+ownership discipline, a protected count's bound holds at every point**
+(`GState.FrozenBound`: above `LEAN_RC_STUCK_ST`, and at or below
+`LEAN_RC_STICKY_DROP` with its releases in flight committed), the object
+outside the deletion worklist. This composes over run segments, unlike
+the band it gives (`GRun.frozen`): a count at `LEAN_RC_STICKY_DROP` with a
+release in flight is in the band but not bounded. -/
+theorem GRun.frozenBound {c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p s s' => OwnStep A Ψ Q hf c p s s') (fun c p s s' => OtherStep A Ψ Q hf c p s s')
+      c p s s')
+    (hd : Discipline Q hf s) {a : Nat} (hq : Q a) (hb : s.g.FrozenBound a) :
+    s'.g.FrozenBound a ∧ a ∉ s'.g.D := by
+  induction h with
+  | done => exact ⟨hb, hd.notDeleting a hq⟩
+  | own hs _ ih => exact ih (hs.discipline hd).2.1 (hs.frozenBound hd hq hb)
+  | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.frozenBound hd hq hb)
+
+/-- **Along a run of the call among other threads, from a state of the
 ownership discipline, a frozen protected object stays in the never-freed
 band** (`NeverFreedBand`: at or below `LEAN_RC_STICKY_DROP`, so no drop of
-it frees it), outside the deletion worklist. It need not stay frozen: a
-release checked before the count froze commits after (`RelMove`), so
-`BigTempQuiet`'s first clause does not follow. -/
+it frees it), outside the deletion worklist (`GRun.frozenBound`). It need
+not stay frozen: a release checked before the count froze commits after
+(`RelMove`), so `BigTempQuiet`'s first clause does not follow. -/
 theorem GRun.frozen {c p : Nat → Nat} {s s' : RunState}
     (h : GRun (fun c p s s' => OwnStep A Ψ Q hf c p s s') (fun c p s s' => OtherStep A Ψ Q hf c p s s')
       c p s s')
     (hd : Discipline Q hf s) {a : Nat} (hq : Q a) {o : Obj} (ho : s.g.V.heap a = some o)
     (hfz : rcKind o.1.rc = .mtFrozen) :
-    (∃ o', s'.g.V.heap a = some o' ∧ NeverFreedBand o'.1.rc) ∧ a ∉ s'.g.D := by
-  suffices key : s.g.FrozenBound a → s'.g.FrozenBound a ∧ a ∉ s'.g.D from
-    let ⟨hb, hD⟩ := key (.of_frozen hd.pendWF ho hfz); ⟨hb.band, hD⟩
-  intro hb
-  clear ho hfz
-  induction h with
-  | done => exact ⟨hb, hd.notDeleting a hq⟩
-  | own hs _ ih => exact ih (hs.discipline hd).2.1 (hs.frozenBound hd hq hb)
-  | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.frozenBound hd hq hb)
+    (∃ o', s'.g.V.heap a = some o' ∧ NeverFreedBand o'.1.rc) ∧ a ∉ s'.g.D :=
+  let ⟨hb, hD⟩ := h.frozenBound hd hq (.of_frozen hd.pendWF ho hfz)
+  ⟨hb.band, hD⟩
 
 end Discipline
 

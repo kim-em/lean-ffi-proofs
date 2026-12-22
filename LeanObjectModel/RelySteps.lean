@@ -3238,17 +3238,19 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   scope: the `m_rc` premise, PLAN.md decision 32 b, and lean.h:667-676):
   `relCheck` reads the current count, not an older one a relaxed load may
   return. lean.h:667-676 argues the sticky-drop band is wide enough for
-  checks that are only "slightly stale"; under C11 a holder whose thread
-  read or wrote the count since it entered the band is bounded by
-  coherence, a reference received from another thread by happens-before,
-  and only a holder whose last access predates the freeze is unbounded.
-  Until it is ruled on, what this model gives of the runtime
-  (`GState.LedgerWF.bound`, `GState.FrozenBound`, `GRun.frozen`,
-  `FrozenStays`) holds for runs whose release checks read the current
-  count: a holder that reads a count from before a freeze (above
-  `LEAN_RC_STICKY_DROP`, no happens-before edge from the freezing
-  thread) passes a check `relCheck` rejects at the state, and its add
-  lands on the frozen count with no record in flight, a run not modelled.
+  checks that are only "slightly stale"; under C11, coherence bounds a
+  relaxed load only by the writes its thread has observed, not by when it
+  runs: a thread that observed the count above the band may read that
+  value again after a freeze it has not observed (read-read coherence
+  allows it), and a handoff rules that out only when it carries a recent
+  enough access to the count. So the current-count reading is a premise,
+  which neither timing nor a handoff alone discharges. Until it is ruled
+  on, what this model gives of the runtime (`GState.LedgerWF.bound`,
+  `GState.FrozenBound`, `GRun.frozenBound`, `GRun.frozen`, `FrozenStays`)
+  holds for runs whose release checks read the current count: a check
+  that reads a count from before a freeze its thread has not observed
+  passes where `relCheck` rejects at the state, and its add lands on the
+  frozen count with no record in flight, a run not modelled.
   Not split either: a deletion's drop of a child (`dec`,
   object.cpp:340-350, `DelStep.scanLive`/`scanFinal`), whose
   `lean_is_never_freed` test and `fetch_add` are also apart; the model
@@ -3256,8 +3258,14 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   passes above `LEAN_RC_STICKY_DROP` and whose add lands after another
   thread's increment froze the count is outside the runs modelled, and
   the same results describe the runtime only for runs whose deletion
-  scans commit at the count they tested (OPSPLIT, follow-up: the scan's
-  drop as a release in flight, spending the slot's reference).
+  scans commit at the count they tested; OPSPLIT item (4), the deletion
+  cascade's split, closes it (the scan's drop as a release in flight,
+  spending the slot's reference). Nor a failed marking's cleanup drop
+  of a parked reference (`MarkCleanup.spendLive`), taken whole: the
+  same results describe runs whose cleanup drops commit at the count
+  they tested; OPSPLIT-1c closes it (the cleanup's drop as a release in
+  flight, the reference moved from the marking's parking to the
+  record's).
 The writer named is the one in flight (`.writer w ∈ s.pend`); its record
 alone changes.
 
