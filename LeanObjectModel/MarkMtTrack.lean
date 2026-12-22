@@ -405,8 +405,9 @@ theorem OwnStepM.markMtTrack_start {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat
     exact ⟨r, hr.1, by simpa using hr.2, hw⟩
 
 /-- **The walk between its start and its finish stays tracked**, laid
-out, in the discipline. -/
-theorem GRun.markMtTrack {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+out, in the discipline, the call's own steps at `Q₀ ⊆ Q` with the
+frame's references on `Q \ Q₀`. -/
+theorem GRun.markMtTrackM {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
       c p s s')
     (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : Discipline Q hf s) (hl : s.Laid A hf) {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat}
@@ -418,6 +419,15 @@ theorem GRun.markMtTrack {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : 
     exact ih (hs.1.discipline_mut hQ₀ hM hd).2.1 (OwnStepM.laid hs.1 hd hl)
       ((hs.1.markMtTrack hQ₀ hM hd hl hT).resolve_right fun h => hs.2 h.1)
   | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.laid hd hl) (hs.markMtTrack hd hl hT)
+
+/-- **The walk between its start and its finish stays tracked**, laid
+out, in the discipline (`GRun.markMtTrackM` at one protected set). -/
+theorem GRun.markMtTrack {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p a b => OwnStep A Ψ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf) c p s s')
+    (hd : Discipline Q hf s) (hl : s.Laid A hf) {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat}
+    {M : List Nat} (hT : MarkMtCall.Track H₀ rd₀ w M s) :
+    Discipline Q hf s' ∧ s'.Laid A hf ∧ MarkMtCall.Track H₀ rd₀ w M s' :=
+  GRun.markMtTrackM h (fun _ h => h) (fun _ h h' => absurd h h') hd hl hT
 
 /-- **The call's walk failing at a growth request is the contract's
 failed mark** (`MarkFailRet`), from a tracked, laid-out state of the

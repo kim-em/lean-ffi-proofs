@@ -451,7 +451,7 @@ theorem MarkSegment.ret {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {re
     rw [hc, List.mem_singleton] at hm
     rw [← hwr, ← hw', hm]
   subst hw
-  obtain ⟨hd₁, hl₁, hT₁⟩ := hrun.markMtTrack hQ₀ hM (hst.discipline_mut hQ₀ hM hd).2.1 (OwnStepM.laid hst hd hl) hT₀
+  obtain ⟨hd₁, hl₁, hT₁⟩ := hrun.markMtTrackM hQ₀ hM (hst.discipline_mut hQ₀ hM hd).2.1 (OwnStepM.laid hst hd hl) hT₀
   rcases hfin.markMtTrack hQ₀ hM hd₁ hl₁ hT₁ with hT₂ | ⟨-, hR⟩
   · exact absurd hidle₂ hT₂.1.notIdle
   · obtain ⟨r, hc, -⟩ := hT₁.1
@@ -504,7 +504,7 @@ theorem MarkFailSegment.permitted {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w 
     rw [hc, List.mem_singleton] at hm
     rw [← hwr, ← hw', hm]
   subst hw
-  obtain ⟨hd₁, hl₁, hT₁⟩ := hrun.markMtTrack hQ₀ hM (hst.discipline_mut hQ₀ hM hd).2.1 (OwnStepM.laid hst hd hl) hT₀
+  obtain ⟨hd₁, hl₁, hT₁⟩ := hrun.markMtTrackM hQ₀ hM (hst.discipline_mut hQ₀ hM hd).2.1 (OwnStepM.laid hst hd hl) hT₀
   have hR := hT₁.fail hd₁ hl₁ hstep hfl
   rw [hA.view, hA.bytes] at hR
   have h1 := hl.1.2.1 _ o₀ ho₀
