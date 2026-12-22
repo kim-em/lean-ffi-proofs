@@ -1764,8 +1764,9 @@ and its exit are on main.
     with no skip, the ledger rebased there (`CallGlobal.of_at`, its
     global invariant from the discipline, the layout and the tokens;
     `Discipline.callReads_of_at`, the ledger premise from the
-    discipline there, under `Discipline.callReads_at`'s interim
-    premises, its globals now rooted by the call's references too).
+    discipline there, given only its globals' roots, now rooted by the
+    call's references too; the interim premises it took from
+    `Discipline.callReads_at` were dropped with them in D2e).
     Non-vacuity (`tests/LeanObjectModelTests/CallLiftI.lean`): the call
     allocating a block, another thread allocating one in front of it,
     the call freeing its own (also from the generic lift, the free

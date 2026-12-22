@@ -63,8 +63,8 @@ hf) (OtherStep A Ψ Q hf)`):
   the state their step leaves, its own anchor with no skip
   (`RunState.At.eq_liftIn`), its global invariant from the discipline,
   the layout and the tokens (`CallGlobal.of_at`), its ledger premise
-  from the discipline there (`Discipline.callReads_of_at`, under the
-  interim premises of `Discipline.callReads_at`).
+  from the discipline there (`Discipline.callReads_of_at`, given only
+  the globals' roots).
 -/
 
 @[expose] public section
