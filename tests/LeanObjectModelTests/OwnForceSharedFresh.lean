@@ -597,22 +597,30 @@ end Walk
 def rd' : ByteReader := writeBytes rdW (0x40 + 8) (leBytes 8 0x200)
 
 /-- **The winner's forcing of the shared `T`, its result fresh and
-marked by the call** (`ThunkForceShared.winnerRun_marked`): the claim,
-`F`'s application with the allocating code's run (`R` unshared at its
-end `u₀`), the call's own `lean_mark_mt` of `R` (its `MarkMtCall.Ret`
-from `u₀`'s heap, `R` multi-threaded at the end) and the shared store,
-one run from `σ`, ending in the discipline protecting `T`, laid out,
-the call holding what it held, `T` forced to `R`. The application's end
-`u₀` is the run's from the claim, at the contract's view and bytes
-(`happA`), holding `R` unshared, which the marking's set contains. -/
-example : ∃ (c p : Nat → Nat) (u u₀ : RunState) (hdr₂ : ObjHdr) (oR : Obj) (M : List Nat),
+marked by the call** (`ThunkForceShared.winnerRun_marked`), its phases
+those of `ThunkForceShared.Outcome`'s winner, from the same states: the
+claim, from `σ` to `σ₁`; `F`'s application with the allocating code's
+run, from `σ₁` to its end `u₀`, at the contract's view and bytes
+(`happA`), the call holding `R`'s reference alone, `R` unshared; the
+call's own `lean_mark_mt` of `R` from `u₀` (`MarkPhase`, to `v`, its
+`MarkMtCall.Ret` from `u₀`'s heap, its set containing `R`); the shared
+store from `v` to `u`. The whole is one run from `σ`, ending in the
+discipline protecting `T`, laid out, the call holding what it held,
+`T` forced to `R`, `R` multi-threaded. -/
+example : ∃ (c p : Nat → Nat) (u u₀ v : RunState) (hdr₂ : ObjHdr) (oR : Obj) (M : List Nat),
     GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) c p σ u ∧
       u.mine = σ.mine ∧ u.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0x200, 0]) ∧
-      (∀ o, u₀.g.V.heap 0x200 = some o → isUnshared o.1.rc = true) ∧
+      (∃ c₁ p₁, OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller c₁ p₁ σ σ₁) ∧
       (∃ c₀ p₀, GRun (OwnStep A Q caller) (OtherStep A Q caller) c₀ p₀ σ₁ u₀) ∧ u₀.g.V = V₂ ∧
-      u₀.g.rd = rd₂ ∧ u₀.g.V.heap 0x200 = some R ∧ isUnshared R.1.rc = true ∧ 0x200 ∈ M ∧
-      MarkMtCall.Ret u₀.g.V.heap 0x200 M u.g.V.heap u.g.rd ∧ u.g.V.heap 0x200 = some oR ∧
-      isUnshared oR.1.rc = false ∧ Discipline Q caller u ∧ u.Laid A caller := by
+      u₀.g.rd = rd₂ ∧ u₀.mine = resultRefs 0x200 ∧ u₀.g.V.heap 0x200 = some R ∧
+      isUnshared R.1.rc = true ∧
+      ThunkForceShared.MarkPhase A Q caller 0x200 u₀ v ∧ 0x200 ∈ M ∧
+      MarkMtCall.Ret u₀.g.V.heap 0x200 M v.g.V.heap v.g.rd ∧
+      MarkMtCall.Ret u₀.g.V.heap 0x200 M u.g.V.heap u.g.rd ∧
+      u = v.thunkStore 0x40 hdr₂ 24 0x200 (writeBytes v.g.rd (0x40 + 8) (leBytes 8 0x200)) ∧
+      (∃ c₅ p₅, OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller c₅ p₅ v u) ∧
+      u.g.V.heap 0x200 = some oR ∧ isUnshared oR.1.rc = false ∧
+      Discipline Q caller u ∧ u.Laid A caller := by
   obtain ⟨K', c₂, p₂, hApp⟩ := appRun
   obtain ⟨hd₀, -⟩ := hApp.call disc₁
   have hl₀ := hApp.laid disc₁ laid₁
@@ -623,32 +631,46 @@ example : ∃ (c p : Nat → Nat) (u u₀ : RunState) (hdr₂ : ObjHdr) (oR : Ob
   have hd₂ := (w2.discipline hd₁).2.1
   have hl₂ := w2.laid hd₁ hl₁
   have w3 := wwalk₃ K' hl₂
+  have hd₃ := (w3.discipline hd₂).2.1
   have hl₃ := w3.laid hd₂ hl₂
   have w4 := wwalk₄ K' hd₀ hl₃
-  obtain ⟨⟨M, ⟨rec, hrec, -, -, hres⟩, hRet⟩, c, p, hdr₂, -, -, hR, hm, hT, hdu, hlu, -, -⟩ :=
+  have hd₄ := (w4.discipline hd₃).2.1
+  have hl₄ := w4.laid hd₃ hl₃
+  have hroot : ∀ rec ∈ (n₁ K').g.marks, rec.byCall = true → rec.root = 0x200 := fun rec hrec _ => by
+    change rec ∈ [r0] at hrec
+    rw [List.mem_singleton] at hrec; subst hrec; rfl
+  have hw2 : WritesOnly (n₄ K').g.rd rd' (0x40 + 8) 8 := fun x hx =>
+    writeBytes_writesOnly rdW (0x40 + 8) (leBytes 8 0x200) x (by simpa using hx)
+  have hpub : 0 < argRefs [0x200] 0x200 → ∀ x, OwnedReach (n₄ K').g.V.heap (n₄ K').g.L
+      (fun _ => True) (· = 0x200) x → ∃ ox, (n₄ K').g.V.heap x = some ox ∧ isUnshared ox.1.rc = false :=
+    fun _ x hx => R_reach hx
+  have hrun : GRun (fun c p a b => OwnStep A Q caller c p a b ∧ ¬ b.g.CallIdle)
+      (OtherStep A Q caller) _ _ (n₁ K') (n₃ K') :=
+    .own ⟨w2, n_busy₂ K'⟩ (.own ⟨w3, n_busy₃ K'⟩ (.done _))
+  obtain ⟨⟨M, ⟨rec, hrec, -, -, hres⟩, hRet⟩, c, p, hdr₂, ht2, hsh₂, hR, hm, hT, hdu, hlu, -, -⟩ :=
     ThunkForceShared.winnerRun_marked (A := A) (hdr := tHdr) (size := 24) (c := 0x80) (rd₁ := rd₁)
       σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl) (by decide) rfl (by decide) (by decide)
-      hw₁ hz₁ hApp (GState.callIdle_nil rfl) w1 (n_busy₁ K')
-      (.own ⟨w2, n_busy₂ K'⟩ (.own ⟨w3, n_busy₃ K'⟩ (.done _))) w4 (GState.callIdle_nil rfl)
-      (fun rec hrec _ => by
-        change rec ∈ [r0] at hrec
-        rw [List.mem_singleton] at hrec; subst hrec; rfl)
-      (fun q => by show (u₀ K').mine q = 0 + _; rw [u₀_mine]; omega)
-      (fun h => absurd h (by decide))
-      (fun _ x hx => R_reach hx)
-      (rd' := rd') (fun x hx => writeBytes_writesOnly rdW (0x40 + 8) (leBytes 8 0x200) x
-        (by simpa using hx))
-      (writeBytes_bytesAt _ _ _)
+      hw₁ hz₁ hApp (GState.callIdle_nil rfl) w1 (n_busy₁ K') hrun w4 (GState.callIdle_nil rfl)
+      hroot (fun q => by show (u₀ K').mine q = 0 + _; rw [u₀_mine]; omega)
+      (fun h => absurd h (by decide)) hpub (rd' := rd') hw2 (writeBytes_bytesAt _ _ _)
   change rec ∈ [r0] at hrec
   rw [List.mem_singleton] at hrec
   subst hrec
   have hM : M = [0x200] := hres.symm
   subst hM
+  -- the store, from the marking's end
+  have hs3 := OwnStepM.thunkValueShared (A := A) (Qm := Q) (n₄ K') hd₄ hl₄ (by decide) ht2
+    (by decide) (by decide) hsh₂ (fun q => by
+      rw [LeanObjectModel.argRefs_singleton]; show _ ≤ (u₀ K').mine q; rw [u₀_mine]; exact Nat.le_refl _)
+    hpub hw2 (writeBytes_bytesAt _ _ _) (GState.callIdle_nil rfl)
   have hkeep : ((n₄ K').thunkStore 0x40 hdr₂ 24 0x200 rd').g.V.heap 0x200 = W₂.heap 0x200 := by
     simp [RunState.thunkStore, AllocView.setThunk, LeanHeap.set, n₄, n₃, n₂]
-  refine ⟨c, p, _, u₀ K', hdr₂, R₂, [0x200], hR, hm, hT, fun o ho => ?_, ⟨_, _, hApp⟩, rfl, rfl,
-    u₀_R K', by decide, List.mem_singleton_self _, ⟨hRet.1, fun c hc => ?_, fun c hc o ho => ?_⟩, by rw [hkeep]; exact W₂_R, by decide, hdu, hlu⟩
-  · rw [u₀_R] at ho; cases ho; decide
+  refine ⟨c, p, _, u₀ K', n₄ K', hdr₂, R₂, [0x200], hR, hm, hT, ⟨_, _, claim⟩, ⟨_, _, hApp⟩, rfl, rfl,
+    u₀_mine K', u₀_R K', by decide,
+    .inr ⟨_, _, _, _, _, _, _, _, _, _, u₀ K', n₁ K', n₃ K', n₄ K', .done _, w1, n_busy₁ K', hrun, w4,
+      GState.callIdle_nil rfl, .done _, hroot⟩,
+    List.mem_singleton_self _, hRet, ⟨hRet.1, fun c hc => ?_, fun c hc o ho => ?_⟩, rfl, ⟨_, _, hs3⟩,
+    by rw [hkeep]; exact W₂_R, by decide, hdu, hlu⟩
   · rw [List.mem_singleton] at hc; subst hc
     rw [hkeep]; exact hRet.2.1 0x200 (List.mem_singleton_self _)
   · have hb := hRet.2.2 c hc o ho
