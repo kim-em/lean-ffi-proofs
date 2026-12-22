@@ -1015,7 +1015,7 @@ def o2 : Obj := (⟨c2, 8, 0, 0⟩, .ctor [] [])
 /-- The call's record: it parks both references. -/
 def rk0 : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, h2, true⟩
 
-def kg0 (rd : ByteReader) : GState := ⟨Vr c2, rd, h2, [], [], [], [], [], []⟩
+def kg0 (rd : ByteReader) : GState := ⟨Vr c2, rd, h2, [], [], [], [], [], [], []⟩
 
 def kg1 (rd : ByteReader) : GState := { kg0 rd with marks := [rk0] }
 
@@ -1042,17 +1042,21 @@ theorem h2_le (q : Nat) : h2 q ≤ one q + one q := by
   · have e : (q == 0x100) = false := by simp [h]
     simp [h2, one, heldOf, List.lookup, e]
 
+/-- The call's reference and its frame's are among the threads'. -/
+theorem one_le (q : Nat) : one q + one q ≤ h2 q := by
+  by_cases h : q = 0x100
+  · subst h; decide
+  · have e : (q == 0x100) = false := by simp [h]
+    simp [h2, one, heldOf, List.lookup, e]
+
 /-- The call's entry state is one of the discipline: the call and its
 frame hold the leaf's two references, nothing protected or marked. -/
 theorem krDisc (rd : ByteReader) : Discipline Q one (kr (kg0 rd)) where
   inv := show GlobalInv (Vr c2) h2 [] [] from
     ⟨globalCount_of_check (l := lr c2) (by decide), fun _ h => by cases h⟩
-  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
-    by_cases h : q = 0x100
-    · subst h; show one 0x100 + one 0x100 ≤ h2 0x100; decide
-    · have e : (q == 0x100) = false := by simp [h]
-      simp [kr, kg0, h2, one, heldOf, List.lookup, e]
-  committed _ h := h.elim
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => one_le q
+  committed := RunState.committed_of_nil rfl fun q => one_le q
+  pendWF := GState.PendingWF.nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -1097,7 +1101,7 @@ theorem parks_frame : ∃ rd, OwnStep A Q one (fun _ => 0) (fun _ => 0) (kr (kg0
   have hw : OwnStep A Q one (fun _ => 0) (fun _ => 0) (kr (kg0 rd)) (kr (kg1 rd)) :=
     .walk h01 rfl (fun r hr _ => by
       simp only [kr, kg0, kg1, List.nil_append, List.mem_singleton] at hr; subst hr
-      exact ⟨rfl, h2_le⟩) (by simp [kr, kg1, kg0, rk0]) rfl rfl rfl rfl rfl
+      exact ⟨rfl, h2_le⟩) (by simp [kr, kg1, kg0, rk0]) rfl rfl rfl rfl rfl rfl
   exact ⟨rd, hw, by simp [GState.callParked, kr, kg1, kg0, rk0, h2, heldOf, List.lookup],
     show one 0x100 = 1 by decide, (hw.discipline (krDisc rd)).2.1⟩
 
