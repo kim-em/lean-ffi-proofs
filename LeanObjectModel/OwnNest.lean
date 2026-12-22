@@ -134,10 +134,10 @@ one's level and policy are among the bigger one's: only a marking and a
 slot operation read the frame and the protected objects, and they may
 not act on what is protected or what the frame retains; a ref's
 exchange keeps what each level of the policy retains (`RefSwapOK`). -/
-theorem EnvStep.frame_mono {Ψ' : RetPolicy} {Q Q' : Nat → Prop} {hf hf' c p : Nat → Nat}
+theorem EnvStepP.frame_mono {P : Nat → Prop} {Ψ' : RetPolicy} {Q Q' : Nat → Prop} {hf hf' c p : Nat → Nat}
     {s s' : GState} (hQ : ∀ x, Q x → Q' x) (hle : ∀ q, hf q ≤ hf' q)
-    (hs : RetPolicy.Below ((Q, hf) :: Ψ) ((Q', hf') :: Ψ')) (h : EnvStep A Ψ' Q' hf' c p s s') :
-    EnvStep A Ψ Q hf c p s s' := by
+    (hs : RetPolicy.Below ((Q, hf) :: Ψ) ((Q', hf') :: Ψ')) (h : EnvStepP A Ψ' Q' P hf' c p s s') :
+    EnvStepP A Ψ Q P hf c p s s' := by
   cases h with
   | prim h => exact .prim h
   | pending h hq => exact .pending h fun x w b l hc hx => hq x w b l hc (hQ x hx)
@@ -161,6 +161,13 @@ theorem EnvStep.frame_mono {Ψ' : RetPolicy} {Q Q' : Nat → Prop} {hf hf' c p :
     -- an update's rule for `Q` is frame-independent, and asks less of fewer protected objects
     exact .update (h.mono hQ)
   | cleanup h => exact .cleanup h
+
+/-- `EnvStep.frame_mono` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.frame_mono {Ψ' : RetPolicy} {Q Q' : Nat → Prop} {hf hf' c p : Nat → Nat}
+    {s s' : GState} (hQ : ∀ x, Q x → Q' x) (hle : ∀ q, hf q ≤ hf' q)
+    (hs : RetPolicy.Below ((Q, hf) :: Ψ) ((Q', hf') :: Ψ')) (h : EnvStep A Ψ' Q' hf' c p s s') :
+    EnvStep A Ψ Q hf c p s s' :=
+  EnvStepP.frame_mono (P := fun _ => False) hQ hle hs h
 
 /-! ## Each step of the callee is one of the caller -/
 

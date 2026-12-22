@@ -8127,7 +8127,7 @@ abbrev EnvStep (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat �
     (Nat → Nat) → (Nat → Nat) → GState → GState → Prop :=
   EnvStepP A Ψ Q (fun _ => False) hf
 
-theorem EnvStep.inv {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState} (h : EnvStep A Ψ Q hf c p s s')
+theorem EnvStepP.inv {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState} (h : EnvStepP A Ψ Q P hf c p s s')
     (hinv : s.Inv) (hsh : s.DelShape) : s'.Inv := by
   cases h with
   | del h => exact h.inv hinv hsh
@@ -8158,11 +8158,16 @@ theorem EnvStep.inv {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState} (h
   | cleanup h => exact h.inv hinv hsh
   | pending h => exact h.inv hinv
 
+/-- `EnvStep.inv` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.inv {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState} (h : EnvStep A Ψ Q hf c p s s')
+    (hinv : s.Inv) (hsh : s.DelShape) : s'.Inv :=
+  EnvStepP.inv (P := fun _ => False) h hinv hsh
+
 /-- Only a split marking's step and a failed marking's cleanup change the
 markings, but for the marks a deletion's step drops on entry to the
 deletion list (`Marking.unmark`). -/
-theorem EnvStep.marks_or {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') :
+theorem EnvStepP.marks_or {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') :
     (∃ D, s'.marks = s.marks.map (Marking.unmark D)) ∨ (MarkSplit A Q s s' ∧ c = fun _ => 0) ∨
       MarkCleanup A c s s' := by
   cases h
@@ -8173,6 +8178,13 @@ theorem EnvStep.marks_or {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
   case update hu => exact .inl ⟨[], by rw [Marking.map_unmark_nil]; exact hu.marks⟩
   case pending hw => exact .inl ⟨[], by rw [Marking.map_unmark_nil]; exact hw.kept.2.2.2.2⟩
   all_goals exact .inl ⟨[], by rw [Marking.map_unmark_nil]; assumption⟩
+
+/-- `EnvStep.marks_or` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.marks_or {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') :
+    (∃ D, s'.marks = s.marks.map (Marking.unmark D)) ∨ (MarkSplit A Q s s' ∧ c = fun _ => 0) ∨
+      MarkCleanup A c s s' :=
+  EnvStepP.marks_or (P := fun _ => False) h
 
 /-- A split marking's step keeps the operations in flight. -/
 theorem MarkSplit.pend_eq {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s') :
@@ -8198,8 +8210,8 @@ in flight**: every `EnvStep` but `EnvStepP.pending` (a `PendStep`) keeps
 `GState.pend`, each constructor stating it (a prim's `EnvPrim.pend`, an
 update's `UpdateStep.pend`, a walk's `MarkSplit.pend_eq`, a cleanup's
 `MarkCleanup.pend_eq`). -/
-theorem EnvStep.pend_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') : s'.pend = s.pend ∨ PendStep A c p s s' := by
+theorem EnvStepP.pend_eq {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') : s'.pend = s.pend ∨ PendStep A c p s s' := by
   cases h with
   | prim h => exact .inl h.pend
   | walk h => exact .inl h.pend_eq
@@ -8208,12 +8220,17 @@ theorem EnvStep.pend_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
   | pending h => exact .inr h
   | _ => exact .inl (by assumption)
 
+/-- `EnvStep.pend_eq` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.pend_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') : s'.pend = s.pend ∨ PendStep A c p s s' :=
+  EnvStepP.pend_eq (P := fun _ => False) h
+
 /-- **No step opens or keeps a get window on a protected ref** from a state
 with none: only a get's own step changes a window's record, and it
 changes none on `Q` (`EnvStepP.pending`'s premise). -/
-theorem EnvStep.winNotQ {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hq : ∀ x w b l, .refGet x w b l ∈ s.pend → ¬ Q x) :
-    ∀ x w b l, .refGet x w b l ∈ s'.pend → ¬ Q x := by
+theorem EnvStepP.winNotQ {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hq : ∀ x w b l, .refGet x w b l ∈ s.pend → Q x → P x) :
+    ∀ x w b l, .refGet x w b l ∈ s'.pend → Q x → P x := by
   intro x w b l hm
   cases h with
   | prim h => rw [h.pend] at hm; exact hq x w b l hm
@@ -8226,26 +8243,44 @@ theorem EnvStep.winNotQ {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
     · exact hg x w b l hc
   | _ => rw [(by assumption : s'.pend = s.pend)] at hm; exact hq x w b l hm
 
+/-- `EnvStep.winNotQ` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.winNotQ {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hq : ∀ x w b l, .refGet x w b l ∈ s.pend → ¬ Q x) :
+    ∀ x w b l, .refGet x w b l ∈ s'.pend → ¬ Q x :=
+  EnvStepP.winNotQ (P := fun _ => False) h hq
+
 /-- **Only a get's own step parks new word references** (`GState.winHeld`,
 `PendStep.winHeld_up`): it consumes nothing and leaves the pending increments. -/
-theorem EnvStep.winCredit {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (q : Nat) (hq : 0 < s'.winHeld q - s.winHeld q) :
+theorem EnvStepP.winCredit {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (q : Nat) (hq : 0 < s'.winHeld q - s.winHeld q) :
     c q = 0 ∧ s'.L.count (.incPending q) = s.L.count (.incPending q) := by
   rcases h.pend_eq with e | hp
   · unfold GState.winHeld at hq; rw [e] at hq; omega
   · exact hp.winHeld_up (by omega)
 
+/-- `EnvStep.winCredit` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.winCredit {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (q : Nat) (hq : 0 < s'.winHeld q - s.winHeld q) :
+    c q = 0 ∧ s'.L.count (.incPending q) = s.L.count (.incPending q) :=
+  EnvStepP.winCredit (P := fun _ => False) h q hq
+
 /-- A step consuming a reference to `q` gets no credit there (`OtherStep.notPending`). -/
-theorem EnvStep.winCredit_zero {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') {q : Nat} (hc : 0 < c q) :
+theorem EnvStepP.winCredit_zero {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') {q : Nat} (hc : 0 < c q) :
     min (p q) (s'.winHeld q - s.winHeld q) = 0 := by
   by_cases h0 : 0 < s'.winHeld q - s.winHeld q
   · exact absurd (h.winCredit q h0).1 (by omega)
   · omega
 
+/-- `EnvStep.winCredit_zero` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.winCredit_zero {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') {q : Nat} (hc : 0 < c q) :
+    min (p q) (s'.winHeld q - s.winHeld q) = 0 :=
+  EnvStepP.winCredit_zero (P := fun _ => False) h hc
+
 /-- A step changing the markings produces no reference. -/
-theorem EnvStep.zero_of_marks {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hne : s'.marks ≠ s.marks) : p = (fun _ => 0) := by
+theorem EnvStepP.zero_of_marks {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hne : s'.marks ≠ s.marks) : p = (fun _ => 0) := by
   cases h
   case prim hp => exact absurd hp.marks hne
   case walk => rfl
@@ -8255,8 +8290,13 @@ theorem EnvStep.zero_of_marks {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : 
   case pending hw => exact absurd hw.kept.2.2.2.2 hne
   all_goals exact absurd (by assumption) hne
 
-theorem EnvStep.held {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') : ∀ q, s'.held q = s.held q + p q - c q := by
+/-- `EnvStep.zero_of_marks` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.zero_of_marks {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hne : s'.marks ≠ s.marks) : p = (fun _ => 0) :=
+  EnvStepP.zero_of_marks (P := fun _ => False) h hne
+
+theorem EnvStepP.held {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') : ∀ q, s'.held q = s.held q + p q - c q := by
   cases h with
   | prim h => intro q; rw [h.2.1]
   | mark _ h1 _ _ => intro q; rw [h1]; rfl
@@ -8270,8 +8310,13 @@ theorem EnvStep.held {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
   | cleanup h => intro q; rw [h.held]; simp
   | pending h => intro q; rw [h.held_eq]
 
-theorem EnvStep.consumed_le {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') : ∀ q, c q ≤ s.held q := by
+/-- `EnvStep.held` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.held {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') : ∀ q, s'.held q = s.held q + p q - c q :=
+  EnvStepP.held (P := fun _ => False) h
+
+theorem EnvStepP.consumed_le {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') : ∀ q, c q ≤ s.held q := by
   cases h with
   | prim h => exact h.1.consumed_le
   | mark => intro q; exact Nat.zero_le _
@@ -8285,8 +8330,13 @@ theorem EnvStep.consumed_le {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GS
   | cleanup h => exact h.consumed_le
   | pending h => exact h.consumed_le
 
-theorem EnvStep.deleting {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') : (s'.D = s.D ∧ s'.dels = s.dels) ∨ DelStep A c s s' := by
+/-- `EnvStep.consumed_le` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.consumed_le {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') : ∀ q, c q ≤ s.held q :=
+  EnvStepP.consumed_le (P := fun _ => False) h
+
+theorem EnvStepP.deleting {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') : (s'.D = s.D ∧ s'.dels = s.dels) ∨ DelStep A c s s' := by
   cases h with
   | prim h => exact .inl ⟨h.2.2.1, h.dels⟩
   | mark _ _ h _ _ hd => exact .inl ⟨h, hd⟩
@@ -8304,6 +8354,11 @@ theorem EnvStep.deleting {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
     | spendDel _ _ _ hd => exact .inr hd
     | release _ _ _ _ e => subst e; exact .inl ⟨rfl, rfl⟩
     | erase _ _ _ _ _ e => subst e; exact .inl ⟨rfl, rfl⟩
+
+/-- `EnvStep.deleting` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.deleting {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') : (s'.D = s.D ∧ s'.dels = s.dels) ∨ DelStep A c s s' :=
+  EnvStepP.deleting (P := fun _ => False) h
 
 /-- A failed marking's cleanup changes no object's body. -/
 theorem MarkCleanup.body {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') {a : Nat}
@@ -8553,8 +8608,8 @@ source, one off the deletion list, outside `Q` and not retained, whose
 owning edges after it are at most those before it and the references
 it consumes, the rest of the heap kept; recording skipped increments
 only at untracked counts. -/
-theorem EnvStep.ledger {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) : ∃ R : Nat → Prop,
+theorem EnvStepP.ledger {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hsh : s.DelShape) : ∃ R : Nat → Prop,
       (∀ a, R a → ¬ Q a ∧ (s.V.heap a).any (markMtResets ·.1.rc) = true) ∧
       (LedgerStepD R (· ∈ s.D) s.L s'.L s'.V.heap ∨
         (∃ y o o', y ∉ s.D ∧ ¬ Q y ∧ ¬ Retained hf s y ∧ s.V.heap y = some o ∧
@@ -8603,14 +8658,36 @@ theorem EnvStep.ledger {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     | erase _ _ _ _ _ e =>
       subst e; exact ⟨fun _ => False, fun _ h => h.elim, .inl (.inl (.refl _ _)), .refl _ _⟩
 
+/-- `EnvStep.ledger` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.ledger {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) : ∃ R : Nat → Prop,
+      (∀ a, R a → ¬ Q a ∧ (s.V.heap a).any (markMtResets ·.1.rc) = true) ∧
+      (LedgerStepD R (· ∈ s.D) s.L s'.L s'.V.heap ∨
+        (∃ y o o', y ∉ s.D ∧ ¬ Q y ∧ ¬ Retained hf s y ∧ s.V.heap y = some o ∧
+          s'.V.heap y = some o' ∧ (∀ x, x ≠ y → s'.V.heap x = s.V.heap x) ∧
+          (∀ z, o'.2.refs.count z + s.L.count (.stale y z) ≤
+            o.2.refs.count z + c z + s'.L.count (.stale y z)) ∧
+          ∀ x : InFlight, (∀ z, x ≠ .stale y z) → s'.L.count x = s.L.count x) ∨
+        (PendStep A c p s s' ∧ PendLedger s.L s'.L ∧
+          ∀ y o o', s.V.heap y = some o → s'.V.heap y = some o' →
+            (∃ size, o'.2 = .sealed .ref size [0]) ∨ ∀ z, o.2.refs.count z ≤ o'.2.refs.count z)) ∧
+      SkipsUntracked s.L s'.L s'.V.heap :=
+  EnvStepP.ledger (P := fun _ => False) h hsh
+
 /-- Another thread's step begins and ends no acquisition. -/
-theorem EnvStep.incPending_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) (hp : s'.pend = s.pend) (a : Nat) :
+theorem EnvStepP.incPending_eq {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hsh : s.DelShape) (hp : s'.pend = s.pend) (a : Nat) :
     s'.L.count (.incPending a) = s.L.count (.incPending a) := by
   obtain ⟨R, -, hL | ⟨_, _, _, -, -, -, -, -, -, -, hc⟩ | ⟨hW, -⟩, -⟩ := h.ledger hsh
   · exact hL.incPending a
   · exact hc _ fun _ h => by cases h
   · exact absurd hp hW.pend_ne
+
+/-- `EnvStep.incPending_eq` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.incPending_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) (hp : s'.pend = s.pend) (a : Nat) :
+    s'.L.count (.incPending a) = s.L.count (.incPending a) :=
+  EnvStepP.incPending_eq (P := fun _ => False) h hsh hp a
 
 /-- **Another thread's step but an operation in flight's adds no undercounting
 correction of an object it leaves at count 1**: each source-less entry about
@@ -8618,8 +8695,8 @@ correction of an object it leaves at count 1**: each source-less entry about
 begins and an edge is written before its increment only in an operation in
 flight's step; a skipped increment is recorded only at an untracked count,
 and a marking's correction only of an object it resets, none at count 1. -/
-theorem EnvStep.negSrcless_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) (hp : s'.pend = s.pend) {a : Nat} {o : Obj}
+theorem EnvStepP.negSrcless_back {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hsh : s.DelShape) (hp : s'.pend = s.pend) {a : Nat} {o : Obj}
     (ho : s.V.heap a = some o) (hrc : o.1.rc = 1) (ho' : s'.V.heap a = some o) :
     ∀ x ∈ s'.L, x.target = a → x.src = none → x.weight < 0 → x ∈ s.L := by
   obtain ⟨R, hRQ, hL | ⟨y₀, _, _, -, -, -, -, -, -, -, hc⟩ | ⟨hW, -⟩, hsk⟩ := h.ledger hsh
@@ -8631,6 +8708,13 @@ theorem EnvStep.negSrcless_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' 
     have hns : ∀ z, x ≠ .stale y₀ z := fun z e => by rw [e] at hxs; cases hxs
     exact List.count_pos_iff.mp (by rw [← hc x hns]; exact List.count_pos_iff.mpr hx)
   · exact absurd hp hW.pend_ne
+
+/-- `EnvStep.negSrcless_back` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.negSrcless_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) (hp : s'.pend = s.pend) {a : Nat} {o : Obj}
+    (ho : s.V.heap a = some o) (hrc : o.1.rc = 1) (ho' : s'.V.heap a = some o) :
+    ∀ x ∈ s'.L, x.target = a → x.src = none → x.weight < 0 → x ∈ s.L :=
+  EnvStepP.negSrcless_back (P := fun _ => False) h hsh hp ho hrc ho'
 
 /-- An operation in flight's step adds pending acquisitions only as references
 it produces (an acquisition's `begin`). -/
@@ -8666,28 +8750,40 @@ theorem PendStep.incPending_le {c p : Nat → Nat} {s s' : GState} (h : PendStep
 
 /-- Another thread's step adds pending acquisitions only as references it
 produces. -/
-theorem EnvStep.incPending_le {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) (q : Nat) :
+theorem EnvStepP.incPending_le {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hsh : s.DelShape) (q : Nat) :
     s'.L.count (.incPending q) ≤ s.L.count (.incPending q) + p q := by
   obtain ⟨R, -, hL | ⟨_, _, _, -, -, -, -, -, -, -, hc⟩ | ⟨hP, -⟩, -⟩ := h.ledger hsh
   · rw [hL.incPending q]; omega
   · rw [hc _ fun _ h => by cases h]; omega
   · exact hP.incPending_le q
 
+/-- `EnvStep.incPending_le` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.incPending_le {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) (q : Nat) :
+    s'.L.count (.incPending q) ≤ s.L.count (.incPending q) + p q :=
+  EnvStepP.incPending_le (P := fun _ => False) h hsh q
+
 /-- Another thread's step but an edge writer's (one keeping the operations in
 flight, `PendStep.pend_ne`) writes no edge before its increment, and
 resolves none so written. -/
-theorem EnvStep.edgeInc_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) (hp : s'.pend = s.pend) (r a : Nat) :
+theorem EnvStepP.edgeInc_eq {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hsh : s.DelShape) (hp : s'.pend = s.pend) (r a : Nat) :
     s'.L.count (.edgeInc r a) = s.L.count (.edgeInc r a) := by
   obtain ⟨R, -, hL | ⟨_, _, _, -, -, -, -, -, -, -, hc⟩ | ⟨hW, -⟩, -⟩ := h.ledger hsh
   · exact hL.edgeInc r a
   · exact hc _ fun _ h => by cases h
   · exact absurd hp hW.pend_ne
 
+/-- `EnvStep.edgeInc_eq` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.edgeInc_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) (hp : s'.pend = s.pend) (r a : Nat) :
+    s'.L.count (.edgeInc r a) = s.L.count (.edgeInc r a) :=
+  EnvStepP.edgeInc_eq (P := fun _ => False) h hsh hp r a
+
 /-- Another thread's step adds no correction of an object of `Q`. -/
-theorem EnvStep.reset_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) {a : Nat} (hq : Q a) {d : Int}
+theorem EnvStepP.reset_back {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hsh : s.DelShape) {a : Nat} (hq : Q a) {d : Int}
     (hx : .reset a d ∈ s'.L) : .reset a d ∈ s.L := by
   obtain ⟨R, hRQ, hL | ⟨_, _, _, -, -, -, -, -, -, -, hc⟩ | ⟨-, hW, -⟩, -⟩ := h.ledger hsh
   · exact hL.reset (fun hR => (hRQ a hR).1 hq) hx
@@ -8695,6 +8791,12 @@ theorem EnvStep.reset_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GSt
     rw [hc _ fun _ h => by cases h] at this
     exact List.count_pos_iff.mp this
   · exact hW.mem_back (InFlight.untouched_reset _ _) hx
+
+/-- `EnvStep.reset_back` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.reset_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) {a : Nat} (hq : Q a) {d : Int}
+    (hx : .reset a d ∈ s'.L) : .reset a d ∈ s.L :=
+  EnvStepP.reset_back (P := fun _ => False) h hsh hq hx
 
 /-! ## Undercounted objects are untracked
 
@@ -9179,8 +9281,8 @@ decrement (`decRef`, which skips at a frozen count), a marking's rewrite
 (`markMtRc`: a stuck count to `LEAN_RC_STICKY`; persistence to 0), a
 release's commit (one release in flight spent for the one it adds), the
 rest no count change but a new object's (absent before) or a freed one. -/
-theorem EnvStep.keepsBound {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') : s.KeepsBound s' := by
+theorem EnvStepP.keepsBound {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') : s.KeepsBound s' := by
   have pl : s'.pend = s.pend → s'.dels = s.dels → ∀ a o, s.V.heap a = some o →
       (o.1.rc = 0 ∨ o.1.rc + s.pendRel a ≤ Layout.rcStickyDrop) → s'.pendRel a ≤ s.pendRel a :=
     fun e d _ _ _ _ => by unfold GState.pendRel; rw [e, d]; exact Nat.le_refl _
@@ -9207,11 +9309,16 @@ theorem EnvStep.keepsBound {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GSt
     exact .of_down (by rw [h.view]; exact KeepsDown.set_rc h.obj h.act.rc) (pl h.pend h.dels)
   | cleanup h => exact h.keepsBound
 
+/-- `EnvStep.keepsBound` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.keepsBound {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') : s.KeepsBound s' :=
+  EnvStepP.keepsBound (P := fun _ => False) h
+
 /-- **Every step of the threads adds only nonzero corrections, of objects it
 leaves persistent or at `LEAN_RC_STICKY` or below**: only a marking adds one (`markResetLedger`, a nonzero
 gap, at `LEAN_RC_STICKY`). -/
-theorem EnvStep.newResets {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) : NewResetsUntracked s.L s'.L s'.V.heap := by
+theorem EnvStepP.newResets {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hsh : s.DelShape) : NewResetsUntracked s.L s'.L s'.V.heap := by
   cases h with
   | mark hm => exact hm.newResets
   | walk h => exact h.newResets.1
@@ -9235,6 +9342,11 @@ theorem EnvStep.newResets {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GSta
     | spendDel _ _ _ hdl => exact .of_mem fun a d hx => (hdl.ledger hsh).1.reset id hx
     | release _ _ _ _ e => subst e; exact .refl _ _
     | erase _ _ _ _ _ e => subst e; exact .refl _ _
+
+/-- `EnvStep.newResets` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.newResets {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) : NewResetsUntracked s.L s'.L s'.V.heap :=
+  EnvStepP.newResets (P := fun _ => False) h hsh
 
 /-- **A step keeps the ledger well formed** when it keeps every undercountable
 bound (`GState.KeepsBound`), records skipped increments only at frozen counts,
@@ -9297,8 +9409,8 @@ theorem GState.ledgerWF_of_clean {g : GState}
 object's references to `z` after it, less its `stale` entries to `z`,
 are at most those before it plus the references to `z` it consumes,
 unless the object gains references to `z`. -/
-theorem EnvStep.owning_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) {y z : Nat} {o o' : Obj}
+theorem EnvStepP.owning_back {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hsh : s.DelShape) {y z : Nat} {o o' : Obj}
     (ho : s.V.heap y = some o) (ho' : s'.V.heap y = some o') :
     o'.2.refs.count z + s.L.count (.stale y z) ≤ o.2.refs.count z + c z + s'.L.count (.stale y z) ∨
       o.2.refs.count z < o'.2.refs.count z := by
@@ -9316,6 +9428,14 @@ theorem EnvStep.owning_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GS
     by_cases hg : o.2.refs.count z < o'.2.refs.count z
     · exact .inr hg
     · exact .inl (by omega)
+
+/-- `EnvStep.owning_back` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.owning_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) {y z : Nat} {o o' : Obj}
+    (ho : s.V.heap y = some o) (ho' : s'.V.heap y = some o') :
+    o'.2.refs.count z + s.L.count (.stale y z) ≤ o.2.refs.count z + c z + s'.L.count (.stale y z) ∨
+      o.2.refs.count z < o'.2.refs.count z :=
+  EnvStepP.owning_back (P := fun _ => False) h hsh ho ho'
 
 /-- A step that keeps the deletion list and the deletions, and the
 bodies and `stale` entries of the objects being deleted, keeps the
@@ -9350,8 +9470,8 @@ deletion step changes an object being deleted, or its `stale` entries:
 a primitive and a marking change counts alone, an assumed step only
 objects another thread holds (none being deleted), a slot write an
 object off the deletion list. -/
-theorem EnvStep.shape {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hinv : s.Inv) (hsh : s.DelShape) : s'.DelShape := by
+theorem EnvStepP.shape {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hinv : s.Inv) (hsh : s.DelShape) : s'.DelShape := by
   have hinv' := h.inv hinv hsh
   have hpres : ∀ {a}, a ∈ s'.D → (s'.V.heap a).isSome := fun ha => by
     obtain ⟨o', ho'⟩ := hinv'.1.deleting_live ha; rw [ho']; rfl
@@ -9421,13 +9541,23 @@ theorem EnvStep.shape {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     | release _ _ _ _ e => subst e; exact ⟨hsh.perm, hsh.active, hsh.queued, hsh.kind, hsh.packed⟩
     | erase _ _ _ _ _ e => subst e; exact ⟨hsh.perm, hsh.active, hsh.queued, hsh.kind, hsh.packed⟩
 
+/-- `EnvStep.shape` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.shape {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hinv : s.Inv) (hsh : s.DelShape) : s'.DelShape :=
+  EnvStepP.shape (P := fun _ => False) h hinv hsh
+
 /-- An object another thread's step takes off the deletion list is
 freed. -/
-theorem EnvStep.D_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') {x : Nat} (hx : x ∈ s.D) (hx' : x ∉ s'.D) : s'.V.heap x = none := by
+theorem EnvStepP.D_back {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') {x : Nat} (hx : x ∈ s.D) (hx' : x ∉ s'.D) : s'.V.heap x = none := by
   rcases h.deleting with ⟨hD, -⟩ | hd
   · rw [hD] at hx'; exact absurd hx hx'
   · exact hd.D_back hx hx'
+
+/-- `EnvStep.D_back` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.D_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') {x : Nat} (hx : x ∈ s.D) (hx' : x ∉ s'.D) : s'.V.heap x = none :=
+  EnvStepP.D_back (P := fun _ => False) h hx hx'
 
 /-- A marked object is allocated. -/
 theorem MarkReach.isSome {P : Int → Bool} {H : LeanHeap} {r c : Nat} (h : MarkReach P H r c) :
@@ -9495,8 +9625,8 @@ off the deletion list; a slot write keeps its object's header); and a reference
 an object shared before it gains (a slot write's into a shared ref or
 thunk) is one it consumes, to an object shared before it (the
 publication rule). -/
-theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') : ∃ M : List Nat,
+theorem EnvStepP.shares {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') : ∃ M : List Nat,
       (∀ m ∈ M, ∀ x, s.L.count (.stale m x) = 0) ∧ (∀ m ∈ M, (s.V.heap m).isSome) ∧
       (∀ m ∈ M, ∀ o, s.V.heap m = some o → ∀ b ∈ o.2.refs, ∀ ob, s.V.heap b = some ob →
         b ∈ M ∨ (isUnshared ob.1.rc = false ∧ ¬ s.Marked b)) ∧
@@ -9758,6 +9888,29 @@ theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
         fun x o o' y ho ho' hlt _ => ?_, fun _ => nofun, fun _ => nofun, hmD, fun _ => nofun⟩
       · change s.V.heap r = _ at ho'; rw [hr] at ho'; cases ho'
       · change s.V.heap x = _ at ho'; rw [ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+
+/-- `EnvStep.shares` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') : ∃ M : List Nat,
+      (∀ m ∈ M, ∀ x, s.L.count (.stale m x) = 0) ∧ (∀ m ∈ M, (s.V.heap m).isSome) ∧
+      (∀ m ∈ M, ∀ o, s.V.heap m = some o → ∀ b ∈ o.2.refs, ∀ ob, s.V.heap b = some ob →
+        b ∈ M ∨ (isUnshared ob.1.rc = false ∧ ¬ s.Marked b)) ∧
+      (∀ m o o', m ∈ M → s.V.heap m = some o → s'.V.heap m = some o' → o'.2 = o.2) ∧
+      (∀ r o', ¬ s'.Marked r → s'.V.heap r = some o' → isUnshared o'.1.rc = false →
+        r ∈ M ∨ (∃ o, s.V.heap r = some o ∧ isUnshared o.1.rc = false) ∨ s.V.heap r = none) ∧
+      (∀ r o', s.V.heap r = none → s'.V.heap r = some o' → isUnshared o'.1.rc = false →
+        ∀ z, 0 < o'.2.refs.count z →
+          ∃ oz, s'.V.heap z = some oz ∧ isUnshared oz.1.rc = false ∧ z ∉ s.D ∧ ¬ s'.Marked z) ∧
+      (∀ x o o' y, s.V.heap x = some o → s'.V.heap x = some o' →
+        o.2.refs.count y < o'.2.refs.count y → isUnshared o.1.rc = false →
+        ∃ oy, s.V.heap y = some oy ∧ isUnshared oy.1.rc = false ∧ ¬ s.Marked y ∧ 0 < c y) ∧
+      (∀ m ∈ M, ∀ o, s.V.heap m = some o → ObjAt A s.rd m o) ∧
+      (∀ m ∈ M, ∀ x, (s'.V.heap m).isSome → s'.L.count (.stale m x) = s.L.count (.stale m x)) ∧
+      (∀ r, s.Marked r → ¬ s'.Marked r → r ∈ M ∨ r ∈ s'.D) ∧
+      ∀ m ∈ M, (s'.V.heap m ≠ s.V.heap m ∧ s'.marks = s.marks) ∨
+        ∃ i r, s.marks[i]? = some r ∧ r.failed = false ∧ m ∈ r.done ∧
+          s'.marks = s.marks.eraseIdx i :=
+  EnvStepP.shares (P := fun _ => False) h
 
 
 /-! ## Calls among other threads -/
@@ -12831,8 +12984,8 @@ whose operations in flight are well formed (`GState.PendingWF`): the step
 keeps them so or the operations in flight (`PendStep.pendWF`), so it leaves
 at most `threadBound` releases in flight of each object
 (`GState.PendingWF.pendRel_le`). -/
-theorem EnvStep.ledgerWF {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hinv : s.Inv) (hsh : s.DelShape) (hw : s.LedgerWF)
+theorem EnvStepP.ledgerWF {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hinv : s.Inv) (hsh : s.DelShape) (hw : s.LedgerWF)
     (hps : s.PendingWF) : s'.LedgerWF := by
   obtain ⟨_, _, _, hsk⟩ := h.ledger hsh
   refine hw.step hinv.1 h.keepsBound hsk (h.newResets hsh) fun a => ?_
@@ -12844,6 +12997,12 @@ theorem EnvStep.ledgerWF {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
     · exact hps.releasers_lt t (List.mem_append_left _ ht)
     · exact hdl t ht
   · exact GState.pendRel_le_of (hp.releasers_nodup hps.relNodup) (hp.releasers_lt hps.releasers_lt) a
+
+/-- `EnvStep.ledgerWF` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.ledgerWF {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hinv : s.Inv) (hsh : s.DelShape) (hw : s.LedgerWF)
+    (hps : s.PendingWF) : s'.LedgerWF :=
+  EnvStepP.ledgerWF (P := fun _ => False) h hinv hsh hw hps
 
 /-- An object with no references is none of the lenders' objects of the
 acquisitions in flight: each has an owning edge (`GState.ChainTo`). -/
@@ -12921,7 +13080,7 @@ a failed record (`MarkSplit.fail`) keeps such marks (`pause_closed`, by
 the split steps);
 (ii) a source on the deletion list: a failed record's marked object, its
 children unshared, enters the deletion list (`MarkCleanup.spendDel`,
-`EnvStep.del`), and its mark goes (`Marking.unmark`) (`spendDel_closed`,
+`EnvStepP.del`), and its mark goes (`Marking.unmark`) (`spendDel_closed`,
 by the split steps and the cleanup's spend);
 (iii) `stale` edges: a slot a deletion already dropped stays in its
 object as a `stale` entry, whose target may be freed and its address
@@ -16693,18 +16852,23 @@ theorem OtherStep.reservedPrivate {c p : Nat → Nat} {s s' : RunState} (h : Oth
 
 /-- What a step marks after it was marked before it, or reserved: a
 split marking's step marks only what its marking reserves. -/
-theorem EnvStep.marked_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') {x : Nat} (hx : s'.Marked x) : s.Marked x ∨ s.Reserved x := by
+theorem EnvStepP.marked_back {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') {x : Nat} (hx : s'.Marked x) : s.Marked x ∨ s.Reserved x := by
   rcases h.marks_or with ⟨D, hmk⟩ | ⟨hw, -⟩ | hc
   · exact .inl (GState.marked_unmark hmk hx).1
   · obtain ⟨N, hW, hN⟩ := hw.marked_fwd
     exact (hN x hx).imp id fun hxN => (hW.2.1 x hxN).2.2.1
   · exact .inl (hc.marked.1 hx)
 
+/-- `EnvStep.marked_back` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.marked_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') {x : Nat} (hx : s'.Marked x) : s.Marked x ∨ s.Reserved x :=
+  EnvStepP.marked_back (P := fun _ => False) h hx
+
 /-- What is marked and being deleted after a step was being deleted
 before it: a deletion's start unmarks what it puts on the list. -/
-theorem EnvStep.marked_D {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') {x : Nat} (hx : s'.Marked x) (hxD : x ∈ s'.D) : x ∈ s.D := by
+theorem EnvStepP.marked_D {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') {x : Nat} (hx : s'.Marked x) (hxD : x ∈ s'.D) : x ∈ s.D := by
   have hD : s'.D = s.D → x ∈ s.D := fun e => e ▸ hxD
   cases h with
   | prim h => exact hD h.2.2.1
@@ -16727,6 +16891,11 @@ theorem EnvStep.marked_D {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
       exact absurd hxD (of_decide_eq_true (List.mem_filter.mp hxq).2)
     | release _ _ _ _ e => subst e; exact hxD
     | erase _ _ _ _ _ e => subst e; exact hxD
+
+/-- `EnvStep.marked_D` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.marked_D {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') {x : Nat} (hx : s'.Marked x) (hxD : x ∈ s'.D) : x ∈ s.D :=
+  EnvStepP.marked_D (P := fun _ => False) h hx hxD
 
 /-! ### The call's own marking keeps the discipline -/
 
@@ -17050,7 +17219,7 @@ theorem MarkSplit.pendPublic {hf : Nat → Nat} {s s' : RunState} (hw : MarkSpli
   have hx0 : s.g.PendReach x :=
     (hw.reach_back hx).trans_roots fun r hr => .root ((GState.pendRoot_of_eq hw.pend_eq r).1 hr)
   refine ⟨fun hm => ?_, fun hr => ?_⟩
-  · rcases (EnvStepP.walk (Ψ := []) (hf := hf) hw).marked_back hm with h | h
+  · rcases (EnvStepP.walk (Ψ := []) (P := fun _ => False) (hf := hf) hw).marked_back hm with h | h
     · exact (hpp x hx0).1 h
     · exact (hpp x hx0).2 h
   · rcases hw.parking with ⟨-, hr1⟩ | ⟨i, r, -, -, hr2, -⟩
@@ -17082,8 +17251,8 @@ count keeping it shared (`isUnshared_decRef_eq`), or removes it
 the header and a slot action the count; an update or a writer's store
 writes an unshared entry alone, and a get window's step a ref's slot alone; an allocator's step leaves every entry
 or adds or removes unshared ones (`AllocStep.heap`). -/
-theorem EnvStep.shared_fwd {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') {x : Nat} {o o' : Obj}
+theorem EnvStepP.shared_fwd {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') {x : Nat} {o o' : Obj}
     (ho : s.V.heap x = some o) (ho' : s'.V.heap x = some o') (hu : isUnshared o.1.rc = false) :
     isUnshared o'.1.rc = false := by
   have hdel : ∀ {c : Nat → Nat}, DelStep A c s s' → isUnshared o'.1.rc = false := fun hdl => by
@@ -17135,6 +17304,13 @@ theorem EnvStep.shared_fwd {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GSt
     | release _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; exact hu
     | erase _ _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; exact hu
   | pending hp => exact hp.shared_fwd ho ho' hu
+
+/-- `EnvStep.shared_fwd` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.shared_fwd {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') {x : Nat} {o o' : Obj}
+    (ho : s.V.heap x = some o) (ho' : s'.V.heap x = some o') (hu : isUnshared o.1.rc = false) :
+    isUnshared o'.1.rc = false :=
+  EnvStepP.shared_fwd (P := fun _ => False) h ho ho' hu
 
 /-- An owning edge is to an allocated object: an address without an object
 is `Unreferenced`, every edge to it a `stale` entry. -/
@@ -17221,15 +17397,15 @@ marking's cleanup and a split marking's step that publishes nothing keep
 every shared source's body and its `stale` entries (or grow the latter),
 and share nothing new but what a marking marks, so excluded; a slot
 action and an update change unshared objects alone; a slot write into a
-shared object stores only references to shared ones (`EnvStep.write`'s
+shared object stores only references to shared ones (`EnvStepP.write`'s
 publication premise), as does an assumed step's fresh object; a
 marking's sources are closed (`EnvMark.closed`); a split marking's
 `finish` publishes objects whose references it marked, shared by count
 (`hms`, the discipline's `markedShared`), or are shared already; and a get
 window's step changes a shared ref's slot alone, `getOpen` to null, no
 edge, `getClose` back to its saved word, shared (`getClose`'s premise). -/
-theorem EnvStep.sharedClosed {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hinv : s.Inv) (hsh : s.DelShape)
+theorem EnvStepP.sharedClosed {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hinv : s.Inv) (hsh : s.DelShape)
     (hms : ∀ x, s.Marked x → ∃ o, s.V.heap x = some o ∧ isUnshared o.1.rc = false)
     (hS : s.SharedClosed) : s'.SharedClosed := by
   have hinv' := h.inv hinv hsh
@@ -17378,6 +17554,13 @@ theorem EnvStep.sharedClosed {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : G
           obtain ⟨-, ow, hw, huw, -⟩ := hpt hs
           exact .inl ⟨ow, hw, huw⟩
         · omega
+
+/-- `EnvStep.sharedClosed` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.sharedClosed {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hinv : s.Inv) (hsh : s.DelShape)
+    (hms : ∀ x, s.Marked x → ∃ o, s.V.heap x = some o ∧ isUnshared o.1.rc = false)
+    (hS : s.SharedClosed) : s'.SharedClosed :=
+  EnvStepP.sharedClosed (P := fun _ => False) h hinv hsh hms hS
 
 /-- **The call's own steps keep the shared closure**: each is an `EnvStep`
 (`OwnStepM.envStep_some`, `EnvStep.sharedClosed`). -/

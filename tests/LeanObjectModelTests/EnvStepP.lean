@@ -179,16 +179,25 @@ structure DisciplineOld (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : P
   object's corrections need nothing more: a persistent one may carry one, a
   frozen count with a skip or a negative `reset` rewritten to 0 by a quiescent
   `lean_mark_persistent`); it holds of the ledgers the modelled steps leave
-  (`EnvStep.ledgerWF`). It is what bounds an object the call's drop can exhaust
+  (`EnvStepP.ledgerWF`). It is what bounds an object the call's drop can exhaust
   (`Discipline.noUndercount_of_exhausts`) and an object the call reads
   (`Discipline.callReads_at`). -/
   ledgerWF : s.g.LedgerWF
   /-- **No open get window is on a protected ref** (QREF): another thread's
   get of a ref in `Q` is not a step (`EnvStep.pending`'s premise on the windows
   a step opens, increments or closes), so none is open at the call's entry
-  either, and none opens (`EnvStep.winNotQ`). -/
+  either, and none opens (`EnvStepP.winNotQ`). -/
   winNotQ : ∀ x w b l, .refGet x w b l ∈ s.g.pend → ¬ Q x := by
     first | (apply GState.winNotQ_of_nil; rfl) | intro _ _ _ _ h; simp at h
+  /-- **What a shared object owns is shared** (`GState.SharedClosed`): a shared
+  object (multi-threaded or persistent) off the deletion list and no marking's
+  has each owning edge, its `stale` entries excluded, to an allocated shared
+  object. Excluded: (i) a walk in progress (its root marked shared before its
+  children), (ii) a failed record's marked object entering the deletion list
+  and then unmarked, (iii) `stale` edges, whose target may be freed and its
+  address adopted again at count 1. It holds of the states the modelled steps
+  leave (`EnvStepP.sharedClosed`, `OwnStepM.sharedClosed`). -/
+  sharedClosed : s.g.SharedClosed
 
 structure OtherStepOld (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf c p : Nat → Nat) (s s' : RunState) :
     Prop where
@@ -328,23 +337,33 @@ theorem envStep_iff {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {
     EnvStepOld A Ψ Q hf c p s s' ↔ EnvStep A Ψ Q hf c p s s' := by
   constructor
   · intro h
-    cases h
-    · exact .prim ‹_›
-    all_goals first
-      | (apply EnvStepP.mark <;> assumption) | (apply EnvStepP.assumed <;> assumption)
-      | (apply EnvStepP.write <;> assumption) | (apply EnvStepP.del <;> assumption)
-      | (apply EnvStepP.alloc <;> assumption) | (apply EnvStepP.slot <;> assumption)
-      | (apply EnvStepP.walk <;> assumption) | (apply EnvStepP.update <;> assumption)
-      | (apply EnvStepP.cleanup <;> assumption) | (apply EnvStepP.pending <;> assumption)
+    cases h with
+    | prim h => exact .prim h
+    | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 => exact .mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11
+    | assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 =>
+      exact .assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20
+    | write h1 h2 h3 h4 h5 => apply EnvStepP.write h1 h2 h3 h4 h5 <;> assumption
+    | del => apply EnvStepP.del <;> assumption
+    | alloc => apply EnvStepP.alloc <;> assumption
+    | slot h1 h2 h3 h4 => apply EnvStepP.slot h1 h2 h3 h4 <;> assumption
+    | walk h => exact .walk h
+    | update h => exact .update h
+    | cleanup => apply EnvStepP.cleanup <;> assumption
+    | pending h hq => exact .pending h hq
   · intro h
-    cases h
-    · exact .prim ‹_›
-    all_goals first
-      | (apply EnvStepOld.mark <;> assumption) | (apply EnvStepOld.assumed <;> assumption)
-      | (apply EnvStepOld.write <;> assumption) | (apply EnvStepOld.del <;> assumption)
-      | (apply EnvStepOld.alloc <;> assumption) | (apply EnvStepOld.slot <;> assumption)
-      | (apply EnvStepOld.walk <;> assumption) | (apply EnvStepOld.update <;> assumption)
-      | (apply EnvStepOld.cleanup <;> assumption) | (apply EnvStepOld.pending <;> assumption)
+    cases h with
+    | prim h => exact .prim h
+    | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 => exact .mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11
+    | assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 =>
+      exact .assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20
+    | write h1 h2 h3 h4 h5 => apply EnvStepOld.write h1 h2 h3 h4 h5 <;> assumption
+    | del => apply EnvStepOld.del <;> assumption
+    | alloc => apply EnvStepOld.alloc <;> assumption
+    | slot h1 h2 h3 h4 => apply EnvStepOld.slot h1 h2 h3 h4 <;> assumption
+    | walk h => exact .walk h
+    | update h => exact .update h
+    | cleanup => apply EnvStepOld.cleanup <;> assumption
+    | pending h hq => exact .pending h hq
 
 theorem discipline_iff {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} :
     DisciplineOld Q hf s ↔ Discipline Q hf s := by

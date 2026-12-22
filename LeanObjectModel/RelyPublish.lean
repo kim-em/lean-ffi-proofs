@@ -540,8 +540,8 @@ threads' do not see, by its premise. An operation in flight's step is
 returned as it is (`PendStep`): a writer's step keeps the layout off its
 destination (`PendStep.laidOff`), an acquisition's writes only a count
 word. -/
-theorem EnvStep.laidOff {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hinv : s.Inv) :
+theorem EnvStepP.laidOff {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hinv : s.Inv) :
     (∀ X : Nat → Prop, s.V.LaidOff A X s.rd →
       s'.V.LaidOff A (fun a => X a ∨ a ∈ s'.D) s'.rd) ∨
       (∀ R : Nat → Nat, (∀ q, R q + c q ≤ s.held q) →
@@ -576,6 +576,17 @@ theorem EnvStep.laidOff {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
     | spendDel _ _ _ hdl => exact .inl fun _ hV => hdl.laid hV
     | release _ _ _ _ e => subst e; exact .inl fun _ hV => hV.mono fun _ h => .inl h
     | erase _ _ _ _ _ e => subst e; exact .inl fun _ hV => hV.mono fun _ h => .inl h
+
+/-- `EnvStep.laidOff` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.laidOff {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hinv : s.Inv) :
+    (∀ X : Nat → Prop, s.V.LaidOff A X s.rd →
+      s'.V.LaidOff A (fun a => X a ∨ a ∈ s'.D) s'.rd) ∨
+      (∀ R : Nat → Nat, (∀ q, R q + c q ≤ s.held q) →
+        s.V.LaidOff A (fun a => a ∈ s.D ∨ ¬ s.Sees R a) s.rd →
+        s'.V.LaidOff A (fun a => a ∈ s'.D ∨ ¬ s'.Sees R a) s'.rd) ∨
+      PendStep A c p s s' :=
+  EnvStepP.laidOff (P := fun _ => False) h hinv
 
 /-- **An allocator step of the call's keeps the layout**, whatever the
 exceptions: a new block apart from everything, writes inside a pending
@@ -897,8 +908,8 @@ theorem AllocStep.tokens {X : Nat → Prop} {c p : Nat → Nat} {s s' : GState} 
 
 /-- **Every other thread's step keeps the storage tokens well formed**,
 in bytes that lay out the view. -/
-theorem EnvStep.tokens {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hV : s.V.LaidOff A X s.rd) (ht : s.TokensOK) :
+theorem EnvStepP.tokens {P : Nat → Prop} {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hV : s.V.LaidOff A X s.rd) (ht : s.TokensOK) :
     s'.TokensOK := by
   cases h with
   | prim h => exact ht.keep h.store.1 h.store.2 (h.1.pending_eq hV)
@@ -920,6 +931,12 @@ theorem EnvStep.tokens {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
     | spendDel _ _ _ hdl hraw hresv _ _ => exact ht.keep hraw hresv hdl.pending_eq
     | release _ _ _ _ e => subst e; exact ht
     | erase _ _ _ _ _ e => subst e; exact ht
+
+/-- `EnvStep.tokens` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.tokens {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hV : s.V.LaidOff A X s.rd) (ht : s.TokensOK) :
+    s'.TokensOK :=
+  EnvStepP.tokens (P := fun _ => False) h hV ht
 
 /-- The call's own step keeps the storage tokens well formed. -/
 theorem OwnStepM.tokens {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
@@ -1221,8 +1238,8 @@ token's**: in bytes that lay out the view, there is a block, a token's
 pending block or one apart from everything, such that every other
 pending block keeps its bytes. All but an allocator step keep every
 pending block's bytes. -/
-theorem EnvStep.pendWrites {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hV : s.V.LaidOff A X s.rd) :
+theorem EnvStepP.pendWrites {P : Nat → Prop} {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hV : s.V.LaidOff A X s.rd) :
     ∃ q m, (((q, m) ∈ s.raw ++ s.resv ∧ (q, m) ∈ s.V.pending) ∨ s.V.Apart q m) ∧
       ∀ b ∈ s.V.pending, b ≠ (q, m) → ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.rd x = s.rd x := by
   have none : (∀ b ∈ s.V.pending, ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.rd x = s.rd x) →
@@ -1255,6 +1272,13 @@ theorem EnvStep.pendWrites {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : G
     rcases hqm with ⟨-, hqp⟩ | hap
     · rcases (hV.2.2.1 b hb).2.2.2 _ hqp (Ne.symm hne) with e | e <;> simp at e <;> omega
     · rcases hap.2.1 b hb with e | e <;> omega
+
+/-- `EnvStep.pendWrites` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.pendWrites {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hV : s.V.LaidOff A X s.rd) :
+    ∃ q m, (((q, m) ∈ s.raw ++ s.resv ∧ (q, m) ∈ s.V.pending) ∨ s.V.Apart q m) ∧
+      ∀ b ∈ s.V.pending, b ≠ (q, m) → ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.rd x = s.rd x :=
+  EnvStepP.pendWrites (P := fun _ => False) h hV
 
 /-- The call's own step keeps the bytes of every pending block but its
 own: a primitive writes none, and an allocator step only the call's. -/

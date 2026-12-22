@@ -2330,7 +2330,7 @@ theorem run {rd : ByteReader} (hV : V₀.WF A rd) :
   have hinv₁ := (start rd hV).inv hinv₀ hsh₀
   have hsh₁ := (start rd hV).shape hinv₀ hsh₀
   have hsh₂ := (scan rd hV).shape hinv₁ hsh₁
-  have hsh₃ := (EnvStepP.prim (Ψ := []) (Q := Q) (hf := caller) (envPrim₃ hV)).shape (Ψ := []) (inv₂ hV) hsh₂
+  have hsh₃ := (EnvStepP.prim (Ψ := []) (P := fun _ => False) (Q := Q) (hf := caller) (envPrim₃ hV)).shape (Ψ := []) (inv₂ hV) hsh₂
   have hinv₄ := (free rd hV).inv (inv₃ hV) hsh₃
   have hsh₄ := (free rd hV).shape (inv₃ hV) hsh₃
   have hl₀ : (s₀ rd).g.V.LaidOff A (fun _ => True) (s₀ rd).g.rd := hV.laid.laidOff

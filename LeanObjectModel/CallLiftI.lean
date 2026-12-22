@@ -92,8 +92,8 @@ variable {A : AddrProfile} {Ψ : RetPolicy}
 
 /-- An other threads' step keeps the global token lists, or is an
 allocator step. -/
-theorem EnvStep.lists {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') :
+theorem EnvStepP.lists {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') :
     (s'.raw = s.raw ∧ s'.resv = s.resv) ∨ AllocStep A c p s s' := by
   cases h with
   | prim h => exact .inl h.store
@@ -111,6 +111,12 @@ theorem EnvStep.lists {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     · exact .inl hp.store
     · exact .inl ⟨hr, hv⟩
     · exact .inl ⟨by rw [e], by rw [e]⟩
+
+/-- `EnvStep.lists` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.lists {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') :
+    (s'.raw = s.raw ∧ s'.resv = s.resv) ∨ AllocStep A c p s s' :=
+  EnvStepP.lists (P := fun _ => False) h
 
 /-- An allocator step keeping a token's count in the token lists keeps
 it in the list it was in. -/

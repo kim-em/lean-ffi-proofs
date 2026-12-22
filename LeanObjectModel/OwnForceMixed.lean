@@ -46,8 +46,8 @@ variable {A : AddrProfile} {Ψ : RetPolicy}
 
 /-- Another thread's step for the protected objects `Q'` is one for
 fewer, `Q`: each rule asks less of an object outside the protected set. -/
-theorem EnvStep.mono {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (hQ : ∀ x, Q x → Q' x) (h : EnvStep A Ψ Q' hf c p s s') : EnvStep A Ψ Q hf c p s s' := by
+theorem EnvStepP.mono {P : Nat → Prop} {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (hQ : ∀ x, Q x → Q' x) (h : EnvStepP A Ψ Q' P hf c p s s') : EnvStepP A Ψ Q P hf c p s s' := by
   cases h with
   | prim h => exact .prim h
   | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
@@ -68,6 +68,11 @@ theorem EnvStep.mono {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
   | update h => exact .update (h.mono hQ)
   | cleanup => apply EnvStepP.cleanup <;> assumption
   | pending h hq => exact .pending h fun x w b l hc hx => hq x w b l hc (hQ x hx)
+
+/-- `EnvStep.mono` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.mono {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (hQ : ∀ x, Q x → Q' x) (h : EnvStep A Ψ Q' hf c p s s') : EnvStep A Ψ Q hf c p s s' :=
+  EnvStepP.mono (P := fun _ => False) hQ h
 
 /-- **Another thread's step for the protected objects `Q'` is one for
 fewer, `Q`.** -/
@@ -100,8 +105,8 @@ theorem MarkSplit.Writes.changes {Q : Nat → Prop} {s s' : GState} {N : List Na
 /-- **Another thread's step adds no reset about an object whose heap
 entry it keeps**: a reset is a marking's, which changes the count of
 what it marks (`EnvMark.changes`, `MarkSplit.Writes.changes`). -/
-theorem EnvStep.reset_back_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) {a : Nat} (hk : s'.V.heap a = s.V.heap a)
+theorem EnvStepP.reset_back_kept {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hsh : s.DelShape) {a : Nat} (hk : s'.V.heap a = s.V.heap a)
     {d : Int} (hx : .reset a d ∈ s'.L) : .reset a d ∈ s.L := by
   cases h with
   | prim h => exact (h.1.ledger (R := fun _ => False)).reset (fun h => h) hx
@@ -125,6 +130,12 @@ theorem EnvStep.reset_back_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' 
     | release _ _ _ _ e => subst e; exact hx
     | erase _ _ _ _ _ e => subst e; exact hx
   | pending h => exact h.ledger.1.mem_back (InFlight.untouched_reset _ _) hx
+
+/-- `EnvStep.reset_back_kept` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.reset_back_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) {a : Nat} (hk : s'.V.heap a = s.V.heap a)
+    {d : Int} (hx : .reset a d ∈ s'.L) : .reset a d ∈ s.L :=
+  EnvStepP.reset_back_kept (P := fun _ => False) h hsh hk hx
 
 /-- An object the call's walk reserves, between its start and its finish. -/
 theorem MarkMtCall.Inv.callReserved {H₀ : LeanHeap} {w : Nat} {M : List Nat} {s : RunState}

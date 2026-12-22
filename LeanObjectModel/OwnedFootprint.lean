@@ -424,8 +424,8 @@ survives it**: its ledger is a `LedgerStepD` whose new `stale` entry is
 from an object being deleted, or a slot operation's (`EnvStepP.slot`),
 whose `stale` entries change only on a source neither of `Q` nor
 retained (`EnvStep.ledger`). -/
-theorem EnvStep.stale_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) {y : Nat} (hyD : y ∉ s.D)
+theorem EnvStepP.stale_eq {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hsh : s.DelShape) {y : Nat} (hyD : y ∉ s.D)
     (hk : Q y ∨ Retained hf s y)
     (hy : (s'.V.heap y).isSome) (x : Nat) : s'.L.count (.stale y x) = s.L.count (.stale y x) := by
   obtain ⟨_, _, hL, _⟩ := h.ledger hsh
@@ -438,6 +438,13 @@ theorem EnvStep.stale_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
       · exact hR' hk
     exact hother _ fun z e => hne (by cases e; rfl)
   · exact hpl.count_eq (InFlight.untouched_stale y x)
+
+/-- `EnvStep.stale_eq` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.stale_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) {y : Nat} (hyD : y ∉ s.D)
+    (hk : Q y ∨ Retained hf s y)
+    (hy : (s'.V.heap y).isSome) (x : Nat) : s'.L.count (.stale y x) = s.L.count (.stale y x) :=
+  EnvStepP.stale_eq (P := fun _ => False) h hsh hyD hk hy x
 
 /-! ## Under the discipline the two footprints are one -/
 

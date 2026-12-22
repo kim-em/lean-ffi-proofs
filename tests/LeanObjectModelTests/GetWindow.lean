@@ -356,7 +356,7 @@ theorem discD : Discipline (fun _ => False) hf σD where
   callOne := (GState.callIdle_nil rfl).callOne
 
 /-- **The opening is another thread's step** (`OtherStep`, its
-`EnvStep.pending`): it changes `g` alone, which another thread holds, and
+`EnvStepP.pending`): it changes `g` alone, which another thread holds, and
 produces the box's reference the window parks (`notPending`'s credit). -/
 theorem otherD : OtherStep A [] (fun _ => False) hf (fun _ => 0)
     (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) σD τD := by
