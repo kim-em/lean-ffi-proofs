@@ -533,20 +533,20 @@ example (E : RuntimeEnv A) :
     ValueAt A erd 0x80 (some (7 : UInt64)) ∧ LeanRepr.boxed eV₃.heap (some (7 : UInt64)) 0x80 ∧
       eV₃.heap 0x40 = none ∧
       ∃ (c p : Nat → Nat) (u : RunState), GRun (OwnStep A eQ ehf) (OtherStep A eQ ehf) c p es u ∧
-        FootClean u.g.V.heap u.g.L 0x80 ∧ OwnedFootprint u.g.V.heap u.g.L 0x80 0xC0 ∧
+        u.g.V = eV₃ ∧ u.g.rd = erd ∧ FootClean u.g.V.heap u.g.L 0x80 ∧ OwnedFootprint u.g.V.heap u.g.L 0x80 0xC0 ∧
         ValueAt A u.g.rd 0xC0 (7 : UInt64) := by
   have hw : ¬ IsScalar 0x80 → 0 < ehf 0x80 := fun _ => by decide
   obtain ⟨h1, h2, -⟩ := ApplyAux.valueAt_kept (eApply' E) (eDom E) edisc elaid etoks eHargs hw
     (fun _ => e_footQ) e_boxed
   refine ⟨h1, h2, by decide, ?_⟩
-  obtain ⟨c, p, u, hrun, -, -, -, -⟩ := ApplyAux.nestRun 3 es (eApply' E) (eDom E) edisc elaid etoks
+  obtain ⟨c, p, u, hrun, huV, hurd, -, -⟩ := ApplyAux.nestRun 3 es (eApply' E) (eDom E) edisc elaid etoks
     eHargs
   obtain ⟨-, -, -, hcl, hown⟩ := hrun.ownedKept edisc qid qnone hw (fun _ => e_footQ)
   have hC₀ : OwnedFootprint es.g.V.heap es.g.L 0x80 0xC0 :=
     .edge (OwnedFootprint.root (by decide)) (o := par) rfl (by decide) trivial
   obtain ⟨hv, -⟩ := hrun.valueAt_field_run edisc qid qnone elaid hw (fun _ => e_footQ)
     (fun a ha => by rw [e_foot_C ha]; exact hC₀) e_boxedC
-  exact ⟨c, p, u, hrun, hcl, (hown 0xC0).mpr hC₀, hv⟩
+  exact ⟨c, p, u, hrun, huV, hurd, hcl, (hown 0xC0).mpr hC₀, hv⟩
 
 /-! ## A run whose own step updates in place what the caller lends
 

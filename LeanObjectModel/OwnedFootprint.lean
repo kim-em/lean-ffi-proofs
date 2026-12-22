@@ -600,18 +600,20 @@ end Discipline
 
 A run of the call's own steps (`OwnStep`) among the other threads'
 (`OtherStep`), from a state of the discipline, keeps the discipline at
-every state it reaches (`GRun.call`), so each of the other threads'
+every state it reaches (`GRun.call`, `GRun.callMut`), so each of the other threads'
 steps starts from a state of the discipline, which is what their frame
 lemmas need (`OtherStep.frame`, `OtherStep.discipline`), and each own
 step is a contract's run as much as a primitive: an application
 (`ApplyAux.nestRun`, whose code's run, the one `CodeRunsAt` gives for
 the contract's outcome, may have the other threads' steps inside it), the closure and big-number contracts (`OwnRuns.lean`), composed
 (`GRun.append`). There the premises the `FrameSeg` forms take are
-derived, for a word `w` the caller holds whose footprint it protects
-(`Q`):
+derived, for a word `w` the caller holds whose footprint the call's own
+steps protect (`Q₀`; the other threads' steps protect `Q`, which
+contains it):
 - the other threads' side (`henv`): the shapes of `w`'s entry owned
   footprint are kept to the end, and no `stale` entry from it is there
-  (`GRun.ownedKept`): the run is a `Rely` step on `Q`, and what `w`
+  (`GRun.ownedKept`): the run is a `Rely` step on `Q₀` (not on the rest
+  of `Q`, which the call may update in place), and what `w`
   reaches is visible at every state of the discipline, so no `stale`
   source (`Discipline.noStale`);
 - the bound on a later ledger (`hs`), at every state the run reaches
@@ -627,7 +629,7 @@ derived, for a word `w` the caller holds whose footprint it protects
 - the layout at the end (`GRun.laidMut`, through `Discipline.mono`);
 - at the heap level, the run projects onto an `Interleaved` run whose
   own and other steps are those of states of the discipline
-  (`GRun.interleaved`), each a `Rely` step on `Q`, so
+  (`GRun.interleaved`), each a `Rely` step on `Q₀`, so
   `Interleaved.sameShape`'s premises are derived, with no ledger.
 
 Under the discipline the owned footprint of a visible word is its
