@@ -324,10 +324,10 @@ theorem OwnStepM.mono {Q Q' Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunSt
   | update step own priv consumed mine mineTok hfTok idle =>
     exact .update (step.mono hQ) own priv consumed mine mineTok hfTok idle
   | thunk obj write isThunk shared notQ notD noStale reach view hc hp consumed consumedHeld mine held
-      publish ledger D dels raw resv marks writes objAt stutter mineTok hfTok idle pend nl =>
+      publish ledger D dels raw resv marks writes objAt stutter mineTok hfTok idle pend =>
     exact .thunk obj write isThunk shared (fun hq => notQ (hQ _ hq)) notD noStale reach view hc hp
       consumed consumedHeld mine held publish ledger D dels raw resv marks writes objAt stutter
-      mineTok hfTok idle pend nl
+      mineTok hfTok idle pend
   | walk step others calls one mine mineTok hfTok c0 p0 pend =>
     exact .walk step others calls one mine mineTok hfTok c0 p0 pend
 
@@ -343,10 +343,10 @@ theorem OwnStepM.monoM {Q Qm Qm' : Nat → Prop} {c p : Nat → Nat} {s s' : Run
   | update step own priv consumed mine mineTok hfTok idle =>
     exact .update step own priv consumed mine mineTok hfTok idle
   | thunk obj write isThunk shared notQ notD noStale reach view hc hp consumed consumedHeld mine held
-      publish ledger D dels raw resv marks writes objAt stutter mineTok hfTok idle pend nl =>
+      publish ledger D dels raw resv marks writes objAt stutter mineTok hfTok idle pend =>
     exact .thunk obj write isThunk shared notQ notD noStale reach view hc hp
       consumed consumedHeld mine held publish ledger D dels raw resv marks writes objAt stutter
-      mineTok hfTok idle pend nl
+      mineTok hfTok idle pend
   | walk step others calls one mine mineTok hfTok c0 p0 pend =>
     exact .walk (step.mono hQ) others calls one mine mineTok hfTok c0 p0 pend
 

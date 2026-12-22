@@ -344,7 +344,7 @@ theorem hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ 0x40) → 0 < caller a := fun a hq
 
 theorem claim : OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller (fun _ => 0) (argRefs [0x80]) σ σ₁ :=
   OwnStepM.thunkClaimShared (A := A) σ disc laid (by decide) rfl (by decide) (by decide) hw₁ hz₁
-    (GState.callIdle_nil rfl) (fun _ h => nomatch h)
+    (GState.callIdle_nil rfl)
 
 theorem disc₁ : Discipline Q caller σ₁ := (claim.discipline_mut hQ₀ hM disc).2.1
 
@@ -543,7 +543,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
   have huK : u.g.V.heap 0x100 = some K₂ := by rw [huV]; exact Vr_K
   obtain ⟨c, p, hdr₂, ht2, -, hgrun, hmine, hT, hdu, hlu, -, -⟩ :=
     ThunkForceShared.winnerRun (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
-      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (fun _ h => nomatch h) hmid hmu hui (fun h => absurd h (by decide))
+      (by decide) rfl (by decide) (by decide) hw₁ hz₁ hmid hmu hui (fun h => absurd h (by decide))
       (fun _ x hx => by
         obtain rfl := leaf_only huK rfl hx
         exact ⟨K₂, huK, by decide⟩)
@@ -579,7 +579,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
       ThunkForceShared.Outcome A Q caller kSpecs E 0x40 0x100 σ u := by
   obtain ⟨c, p, u, hR, hm, hT, hd, hl, -, -, hr0, hm', hT', hO⟩ :=
     ThunkForceShared.ownRun (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
-      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (fun _ h => nomatch h) (happ E) (hdom E) (fun h => absurd h (by decide))
+      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (happ E) (hdom E) (fun h => absurd h (by decide))
       (fun u₀ _ _ _ _ huV _ _ => by
         have huK : u₀.g.V.heap 0x100 = some K₂ := by rw [huV]; exact Vr_K
         exact ⟨u₀, .inl ⟨⟨_, _, .done _⟩, .inr ⟨K₂, huK, by decide⟩⟩, rfl, fun _ x hx => by

@@ -344,12 +344,12 @@ theorem OtherStep.unreached {c p : Nat → Nat} {s s' : RunState} (h : OtherStep
 
 /-- What the other threads neither reach nor are deleting from stays so
 across the call's own step, unless the step publishes it
-(`OwnPublished`: a shared thunk's value may publish a shared object
+(`OwnStepPublishes`: a shared thunk's value may publish a shared object
 they do not reach, whoever holds it). -/
 theorem OwnStepM.unreached {Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Q Qm hf c p s s')
     (hinv : s.g.Inv) {b : Nat} (hna : ¬ Accessible hf s b) (hnd : ¬ DelAccess s b)
-    (hpub : ¬ OwnPublished hf s b) :
+    (hpub : ¬ OwnStepPublishes Q hf c s s' b) :
     ¬ Accessible hf s' b ∧ ¬ DelAccess s' b :=
   ⟨fun ha => (h.accessible_back hinv ha).2.elim hna hpub,
     fun ha => (h.delAccess_back hinv ha).2.elim hnd hpub⟩

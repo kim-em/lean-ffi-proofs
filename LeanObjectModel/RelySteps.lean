@@ -6731,11 +6731,27 @@ def Lender.OK (g : GState) (a : Nat) : Lender → Prop
   | .persistent chain => g.ChainTo chain a ∧
       ∃ r o, chain.head? = some r ∧ g.V.heap r = some o ∧ o.1.rc = 0
 
+/-- **No acquisition borrows through `y`'s closure slot**: `y` is no
+thunk not yet forced (`m_closure` not null), whose one slot with an
+edge is its closure (a null `m_value` is no edge). The runtime reads a
+thunk's `m_closure` only in `lean_thunk_get_core`'s exchange
+(object.cpp:556), which takes the slot's reference, borrowing nothing,
+and in the traversals of marking (`lean_mark_mt`, `lean_mark_persistent`)
+and deletion (`lean_del_core`), which acquire nothing through it;
+compiled code reaches a thunk only through `lean_thunk_get` and
+`lean_thunk_get_own`, which read `m_value`. So no acquisition in flight
+has a lender chain through an unforced thunk. (One that did would race
+the exchange's winner, which consumes the closure's reference and may
+free it before the borrowed increment lands.) -/
+def GState.NoClosureLender (g : GState) (y : Nat) : Prop :=
+  ∀ o size v cl, g.V.heap y = some o → o.2 = .sealed .thunk size [v, cl] → cl = 0
+
 /-- An operation in flight is one atomic add's (at most `LEAN_RC_INC_MAX`
-references, `lean_inc_ref_n`'s inline bound) and its lender is one
-(`Lender.OK`). -/
+references, `lean_inc_ref_n`'s inline bound), its lender is one
+(`Lender.OK`), and none of its lender's objects lends through a
+closure slot (`GState.NoClosureLender`). -/
 def PendingOp.OK (g : GState) : PendingOp → Prop
-  | .acquire a n l => n ≤ Layout.rcIncMax ∧ l.OK g a
+  | .acquire a n l => n ≤ Layout.rcIncMax ∧ l.OK g a ∧ ∀ y ∈ l.nodes, g.NoClosureLender y
 
 /-- **The operations in flight, well formed** (ghost state, extended by
 later kinds of operation): the ledger's pending acquisitions of each
@@ -6822,7 +6838,7 @@ theorem Lender.OK.nodes_live {g : GState} {a : Nat} {l : Lender} (h : l.OK g a) 
 theorem PendingOp.OK.nodes_notD {g : GState} {op : PendingOp} (h : op.OK g) {y : Nat}
     (hy : y ∈ op.nodes) : y ∉ g.D := by
   cases op with
-  | acquire a n l => exact h.2.nodes_notD hy
+  | acquire a n l => exact h.2.1.nodes_notD hy
 
 /-- **The operations in flight stay well formed** across a step that keeps
 them and the pending acquisitions, and keeps each lender's objects: their
@@ -6845,11 +6861,16 @@ theorem GState.PendingWF.step {g g' : GState} (hw : g.PendingWF) (hp : g'.pend =
     exact ⟨o', ho', by rw [hst, hei, hb]; exact hlt⟩
   cases op with
   | acquire t n l =>
-    obtain ⟨hnb, hok⟩ := hok
+    obtain ⟨hnb, hok, hncl⟩ := hok
     have hD : ∀ y ∈ l.nodes, y ∉ g'.D := fun y hy => by
       obtain ⟨oy, hoy⟩ := hok.nodes_live hy
       exact (hn y hy oy hoy).2.1
-    refine ⟨hnb, ?_⟩
+    refine ⟨hnb, ?_, fun y hy o' size v cl ho' hb' => ?_⟩
+    rotate_left
+    · obtain ⟨oy, hoy⟩ := hok.nodes_live hy
+      obtain ⟨⟨o'', ho'', hb, -⟩, -⟩ := hn y hy oy hoy
+      rw [ho''] at ho'; cases ho'
+      exact hncl y hy oy size v cl hoy (hb ▸ hb')
     cases l with
     | parked q => exact hok
     | slot chain => exact GState.ChainTo.mono hok hD hown
@@ -6858,6 +6879,49 @@ theorem GState.PendingWF.step {g g' : GState} (hw : g.PendingWF) (hp : g'.pend =
       have hrm : r ∈ chain := List.mem_of_mem_head? hr
       obtain ⟨⟨o', ho', -, hrc⟩, -⟩ := hn r hrm o ho
       exact ⟨hc.mono hD hown, r, o', hr, ho', hrc h0⟩
+
+/-- An object with no references is none of the lenders' objects of the
+operations in flight: each has an owning edge (`GState.ChainTo`). -/
+theorem GState.PendingWF.not_node {g : GState} (hw : g.PendingWF) {t : Nat} {o : Obj}
+    (ht : g.V.heap t = some o) (hz : ∀ x, o.2.refs.count x = 0) : ∀ op ∈ g.pend, t ∉ op.nodes := by
+  intro op hop hm
+  have hedge : ∀ x, ¬ g.OwnsEdge t x := fun x ⟨o', ho', hlt⟩ => by
+    rw [ht] at ho'; cases ho'; rw [hz x] at hlt; omega
+  have hchain : ∀ chain a, g.ChainTo chain a → t ∉ chain := by
+    intro chain a ⟨_, _, hch, src, hlast, hsrc⟩ hmem
+    obtain ⟨k, hk, e⟩ := List.getElem_of_mem hmem
+    by_cases hk1 : k + 1 < chain.length
+    · exact hedge _ (e ▸ hch k chain[k] chain[k + 1] (List.getElem?_eq_getElem hk)
+        (List.getElem?_eq_getElem hk1))
+    · have hkl : k = chain.length - 1 := by omega
+      rw [List.getLast?_eq_getElem?, ← hkl, List.getElem?_eq_getElem hk] at hlast
+      cases hlast
+      exact hedge a (e ▸ hsrc)
+  cases op with
+  | acquire a n l =>
+    cases l with
+    | parked q => simp [PendingOp.nodes, Lender.nodes] at hm
+    | slot chain => exact hchain chain a (hw.lender _ hop).2.1 hm
+    | persistent chain => exact hchain chain a (hw.lender _ hop).2.1.1 hm
+
+/-- A thunk a slot write writes is none of the lenders' objects of the
+operations in flight: the exchange's, not yet forced
+(`GState.NoClosureLender`), and the store's, both slots null, so with no
+edge (`GState.PendingWF.not_node`). -/
+theorem GState.PendingWF.not_slotWrite {g : GState} (hw : g.PendingWF) {t : Nat} {o : Obj}
+    {b : ObjBody} (ht : g.V.heap t = some o) (hs : SlotWrite o.2 b)
+    (hth : ∃ size w, o.2 = .sealed .thunk size w) : ∀ op ∈ g.pend, t ∉ op.nodes := by
+  obtain ⟨size, w, hb⟩ := hth
+  intro op hop hm
+  obtain ⟨oh, ob⟩ := o
+  simp only at hs hb
+  cases hs with
+  | ref => cases hb
+  | @thunkClaim size' cl hcl =>
+    cases op with
+    | acquire a n l => exact hcl ((hw.lender _ hop).2.2 t hm _ size' 0 cl ht rfl)
+  | thunkValue _ =>
+    exact hw.not_node ht (fun x => by simp [ObjBody.refs]) op hop hm
 
 /-- **The ownership discipline**, relative to a call holding `s.mine`
 whose caller's other references `hf` protect the objects `Q` (trusted:
@@ -7197,11 +7261,10 @@ call takes it:
   thread reaching the thunk reaches all of it, so none of it may be one
   thread's (`lean_thunk_get_core` marks the result first, `lean_mark_mt`,
   object.cpp:569), whoever holds it. Its bytes are a slot write's. It
-  keeps the operations in flight, and the thunk is none of their
-  lenders' objects (`PendingOp.nodes`): no thread acquires a reference
-  through a thunk's slots while it is unforced (the runtime reads
-  `m_closure` only by the exchange and by `lean_mark_mt`, which takes no
-  reference, and `m_value` is null). That only the
+  keeps the operations in flight; the thunk is none of their lenders'
+  objects, which the discipline gives (`GState.PendingWF.not_slotWrite`:
+  no lender's object is an unforced thunk, `GState.NoClosureLender`,
+  and a thunk with both slots null has no edge). That only the
   exchange's winner stores the value, once, is not the step's rule but
   the run's: a forcing that wins the exchange protects the thunk from
   the other threads until its store (the thunk in their `Q`);
@@ -7277,7 +7340,7 @@ inductive OwnStepM (A : AddrProfile) (Q Qm : Nat → Prop) (hf c p : Nat → Nat
       (objAt : ObjAt A s.g.rd t o → ObjAt A s'.g.rd t (o.1, b))
       (stutter : s'.g.rd = s.g.rd ∨ b ≠ o.2)
       (mineTok : s'.mineTok = s.mineTok) (hfTok : s'.hfTok = s.hfTok) (idle : s.g.CallIdle)
-      (pend : s'.g.pend = s.g.pend) (notLender : ∀ op ∈ s.g.pend, t ∉ op.nodes) :
+      (pend : s'.g.pend = s.g.pend) :
       OwnStepM A Q Qm hf c p s s'
   | walk {s s' : RunState} (step : MarkSplit A Qm s.g s'.g)
       (others : s'.g.marks.filter (fun r => !r.byCall) = s.g.marks.filter (fun r => !r.byCall))
@@ -7570,7 +7633,6 @@ structure OwnThunkWrite (Q : Nat → Prop) (hf c : Nat → Nat) (s s' : RunState
   consumedEq : ∀ y, c y = b.refs.count y
   publish : ∀ z x, 0 < c z → OwnedReach s.g.V.heap s.g.L (fun _ => True) (· = z) x →
     ∃ ox, s.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false ∧ ¬ s.g.Marked x
-  notLender : ∀ op ∈ s.g.pend, t ∉ op.nodes
 
 theorem OwnThunkWrite.heap_ne {Q : Nat → Prop} {hf c : Nat → Nat} {s s' : RunState} {t : Nat} {o : Obj}
     {b : ObjBody} (hw : OwnThunkWrite Q hf c s s' t o b) {x : Nat} (hx : x ≠ t) :
@@ -7643,7 +7705,7 @@ theorem OwnStepM.facts_or {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : R
   cases h with
   | walk hw ho hc h1 hm hmt hht c0 p0 hpd => exact .inr ⟨hw, ho, hc, h1, hm, hmt, hht, c0, p0, hpd⟩
   | @thunk y o b obj write isThunk shared notQ notD noStale reach view hc hp hcm hle hm hheld publish
-      hL hD hdl _ _ hmk _ _ _ _ hhf hid hpd hnl =>
+      hL hD hdl _ _ hmk _ _ _ _ hhf hid hpd =>
     refine .inl ?_
     have hH : s'.g.V.heap = s.g.V.heap.set y (o.1, b) := by rw [view]
     have hne : ∀ x, x ≠ y → s'.g.V.heap x = s.g.V.heap x := fun x hx => by
@@ -7651,7 +7713,7 @@ theorem OwnStepM.facts_or {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : R
     have hy : s'.g.V.heap y = some (o.1, b) := by rw [hH]; simp [LeanHeap.set]
     refine { inv := ?_, held := hheld, D := hD, dels := hdl,
              move := .inr (.inr ⟨y, o, b, obj, write, isThunk, shared, notQ, notD, noStale, reach, hH, hc,
-               publish, hnl⟩),
+               publish⟩),
              ledger := fun _ => by rw [hL]; exact LedgerStep.refl _ _,
              skips := by rw [hL]; exact SkipsUntracked.refl _ _,
              noNewPersistent := fun x o' hx' h0 => ?_, noNewShared := fun x o' hx' h0 => ?_,
@@ -7937,6 +7999,22 @@ theorem OwnThunkWrite.published {Q : Nat → Prop} {hf c : Nat → Nat} {s s' : 
   obtain ⟨ox, hox, hsh, hnm⟩ := hw.publish z x hcz hr
   refine ⟨hr.trans_roots fun r e => .root (.inl ?_), ⟨ox, hox, hsh⟩, hnm⟩
   subst e; have := hcm r; omega
+
+/-- **The call's own step publishes `x`**: it is a shared thunk's write
+(`OwnThunkWrite`) one of whose consumed references reaches `x` by owning
+edges. Evidence of the step, not of the state: what the step publishes
+is published (`OwnStepPublishes.published`), but a published object
+(`OwnPublished`, say a multi-threaded object the call holds) need not
+be what any step publishes. -/
+def OwnStepPublishes (Q : Nat → Prop) (hf c : Nat → Nat) (s s' : RunState) (x : Nat) : Prop :=
+  ∃ z t o b, 0 < c z ∧ OwnThunkWrite Q hf c s s' t o b ∧
+    OwnedReach s.g.V.heap s.g.L (fun _ => True) (· = z) x
+
+/-- What a step publishes is published. -/
+theorem OwnStepPublishes.published {Q : Nat → Prop} {hf c : Nat → Nat} {s s' : RunState} {x : Nat}
+    (h : OwnStepPublishes Q hf c s s' x) (hcm : ∀ q, c q ≤ s.mine q) : OwnPublished hf s x :=
+  let ⟨_, _, _, _, hcz, hw, hr⟩ := h
+  hw.published hcm hcz hr
 
 /-- **The call's own step keeps the token partition**: the call's and
 its caller's tokens stay disjoint and stay allocator blocks. A
@@ -8470,7 +8548,7 @@ theorem Discipline.lender_not_exhausts {s : RunState} (hd : Discipline Q hf s) {
   have hok := hd.pendWF.lender op hop
   cases op with
   | acquire t n l =>
-    obtain ⟨⟨-, hD, hch, -⟩, hroot⟩ := hok.2.chain (List.ne_nil_of_mem hy)
+    obtain ⟨⟨-, hD, hch, -⟩, hroot⟩ := hok.2.1.chain (List.ne_nil_of_mem hy)
     refine chain_forall (P := fun y => ¬ DropExhausts s.g.V.heap a y) (fun (h0 : 0 < l.nodes.length) hE => ?_)
       (fun k (hk : k + 1 < l.nodes.length) hnot hE => ?_) y hy
     · rcases hroot with hpk | hper
@@ -8560,7 +8638,7 @@ theorem Discipline.noSrcless_of_exhausts {s : RunState} (hd : Discipline Q hf s)
   | incPending b =>
     simp only [InFlight.target] at ht; subst b
     obtain ⟨n, l, hl⟩ := hd.pendWF.acquire_of_pending (List.count_pos_iff.mpr hx)
-    have hok := (hd.pendWF.lender _ hl).2
+    have hok := (hd.pendWF.lender _ hl).2.1
     exfalso
     cases l with
     | parked q =>
@@ -8850,7 +8928,7 @@ theorem OwnStepM.callAccessible_back {Qm : Nat → Prop} {Q₀ : Nat → Prop} {
         · exact .root (.inl (by have := hcm z; omega))
 
 /-- What the other threads reach after one of the call's own steps they
-reached before it, allocated, or the call published (`OwnPublished`,
+reached before it, allocated, or the call published (`OwnStepPublishes`,
 through a shared thunk's value): the call's primitive moves references
 between the call and the heap only, makes nothing persistent, keeps the
 bodies of what survives and the `stale` entries of what stays
@@ -8858,7 +8936,7 @@ allocated, and nothing has an owning edge to an address that had no
 object (`GlobalCount`'s `Unreferenced`). -/
 theorem OwnStepM.accessible_back {Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Q Qm hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : Accessible hf s' z) :
-    (s.g.V.heap z).isSome ∧ (Accessible hf s z ∨ OwnPublished hf s z) := by
+    (s.g.V.heap z).isSome ∧ (Accessible hf s z ∨ OwnStepPublishes Q hf c s s' z) := by
   rcases h.facts_or hinv with hF | hw
   rotate_left
   · exact (hw.accessible_back hinv hz).imp_right .inl
@@ -8880,15 +8958,15 @@ theorem OwnStepM.accessible_back {Qm : Nat → Prop} {c p : Nat → Nat} {s s' :
     · obtain ⟨o, ho, h0'⟩ := hnp r o' ho' h0
       exact ⟨.inr ⟨⟨o, ho, h0'⟩, by rw [← hF.D]; exact hrD⟩, by rw [ho]; rfl⟩)
     (fun y hy => .inl hy) hG hz
-  exact ⟨h1, h2.imp_right fun ⟨_, _, _, _, hcz, hw, hr⟩ => hw.published hcm hcz hr⟩
+  exact ⟨h1, h2.imp_right fun ⟨z, t, o, b, hcz, hw, hr⟩ => ⟨z, t, o, b, hcz, hw, hr⟩⟩
 
 /-- What the other threads reach through the references they use after
 one of the call's own steps they so reached before it, allocated, or
-the call published (`OwnPublished`): as `OwnStepM.accessible_back`, the
+the call published (`OwnStepPublishes`): as `OwnStepM.accessible_back`, the
 markings and their parked references kept. -/
 theorem OwnStepM.otherAccessible_back {Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Q Qm hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : OtherAccessible hf s' z) :
-    (s.g.V.heap z).isSome ∧ (OtherAccessible hf s z ∨ OwnPublished hf s z) := by
+    (s.g.V.heap z).isSome ∧ (OtherAccessible hf s z ∨ OwnStepPublishes Q hf c s s' z) := by
   rcases h.facts_or hinv with hF | hw
   rotate_left
   · exact (hw.otherAccessible_back hinv hz).imp_right .inl
@@ -8912,16 +8990,16 @@ theorem OwnStepM.otherAccessible_back {Qm : Nat → Prop} {c p : Nat → Nat} {s
     · obtain ⟨o, ho, h0'⟩ := hnp r o' ho' h0
       exact ⟨.inr ⟨⟨o, ho, h0'⟩, by rw [← hF.D]; exact hrD⟩, by rw [ho]; rfl⟩)
     (fun y hy => .inl (OtherAccessible.accessible hy)) hG hz
-  exact ⟨h1, h2.imp_right fun ⟨_, _, _, _, hcz, hw, hr⟩ => hw.published hcm hcz hr⟩
+  exact ⟨h1, h2.imp_right fun ⟨z, t, o, b, hcz, hw, hr⟩ => ⟨z, t, o, b, hcz, hw, hr⟩⟩
 
 /-- What the other threads are deleting from after one of the call's own
 steps they were deleting from before it, allocated, or the call
-published (`OwnPublished`): the call's primitive keeps the deletion
+published (`OwnStepPublishes`): the call's primitive keeps the deletion
 list, the bodies of what survives and the `stale` entries of what stays
 allocated. -/
 theorem OwnStepM.delAccess_back {Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Q Qm hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : DelAccess s' z) :
-    (s.g.V.heap z).isSome ∧ (DelAccess s z ∨ OwnPublished hf s z) := by
+    (s.g.V.heap z).isSome ∧ (DelAccess s z ∨ OwnStepPublishes Q hf c s s' z) := by
   rcases h.facts_or hinv with hF | hw
   rotate_left
   · exact (hw.delAccess_back hinv hz).imp_right .inl
@@ -8930,7 +9008,7 @@ theorem OwnStepM.delAccess_back {Qm : Nat → Prop} {c p : Nat → Nat} {s s' : 
     rw [hF.D] at hr
     obtain ⟨o, ho⟩ := hG.deleting_live hr
     exact ⟨hr, by rw [ho]; rfl⟩) (fun y hy => .inr hy) hG hz
-  exact ⟨h1, h2.imp_right fun ⟨_, _, _, _, hcz, hw, hr⟩ => hw.published hF.consumed hcz hr⟩
+  exact ⟨h1, h2.imp_right fun ⟨z, t, o, b, hcz, hw, hr⟩ => ⟨z, t, o, b, hcz, hw, hr⟩⟩
 
 /-- What the caller retains survives an in-place update, or is reached
 through owning edges from what the update takes out (`p`): the update
@@ -9188,7 +9266,7 @@ theorem Discipline.lender_otherAccessible {Q₀ : Nat → Prop} {s : RunState}
   have hok := hd.pendWF.lender op hop
   cases op with
   | acquire t n l =>
-    obtain ⟨⟨-, hD, hch, -⟩, hroot⟩ := hok.2.chain (List.ne_nil_of_mem hy)
+    obtain ⟨⟨-, hD, hch, -⟩, hroot⟩ := hok.2.1.chain (List.ne_nil_of_mem hy)
     refine chain_forall (P := fun y => OtherAccessible hf s y) (fun (h0 : 0 < l.nodes.length) => ?_)
       (fun k (hk : k + 1 < l.nodes.length) ih => ?_) y hy
     · rcases hroot with hpk | hper
@@ -9228,7 +9306,7 @@ theorem OwnFacts.pendWF {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunSta
     · have hne : y ≠ y₀ := fun e => hna (e ▸ (hd.lender_otherAccessible hop hy).accessible)
       rw [hu.heap_ne hne, ho] at ho'; cases ho'
       exact ⟨o, by rw [hu.heap_ne hne, ho], rfl, id⟩
-    · have hne : y ≠ y₀ := fun e => hw.notLender op hop (e ▸ hy)
+    · have hne : y ≠ y₀ := fun e => hd.pendWF.not_slotWrite hw.obj hw.write hw.isThunk op hop (e ▸ hy)
       rw [hw.heap_ne hne, ho] at ho'; cases ho'
       exact ⟨o, by rw [hw.heap_ne hne, ho], rfl, id⟩
   -- every lender's object survives
@@ -9237,7 +9315,7 @@ theorem OwnFacts.pendWF {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunSta
     have hok := hd.pendWF.lender op hop
     cases op with
     | acquire t n l =>
-      obtain ⟨⟨-, -, hch, -⟩, hroot⟩ := hok.2.chain (List.ne_nil_of_mem hy)
+      obtain ⟨⟨-, -, hch, -⟩, hroot⟩ := hok.2.1.chain (List.ne_nil_of_mem hy)
       refine chain_forall (P := fun y => ∃ o', s'.g.V.heap y = some o')
         (fun (h0 : 0 < l.nodes.length) => ?_) (fun k (hk : k + 1 < l.nodes.length) ih => ?_) y hy
       · rcases hroot with hpk | hper
@@ -9255,7 +9333,8 @@ theorem OwnFacts.pendWF {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunSta
               (op := .acquire t n l) (List.getElem_mem h0)).accessible)
             exact ⟨o, by rw [hu.heap_ne hne, ho]⟩
           · have hne : l.nodes[0] ≠ y₀ := fun e =>
-              hw.notLender _ hop (e ▸ (List.getElem_mem h0 : l.nodes[0] ∈ (PendingOp.acquire t n l).nodes))
+              hd.pendWF.not_slotWrite hw.obj hw.write hw.isThunk _ hop
+                (e ▸ (List.getElem_mem h0 : l.nodes[0] ∈ (PendingOp.acquire t n l).nodes))
             exact ⟨o, by rw [hw.heap_ne hne, ho]⟩
       · obtain ⟨o, ho, hlt⟩ := hch k l.nodes[k] l.nodes[k + 1] (List.getElem?_eq_getElem (by omega))
           (List.getElem?_eq_getElem hk)
@@ -9271,7 +9350,7 @@ theorem OwnFacts.pendWF {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunSta
   obtain ⟨o', ho', hb, hrc⟩ := hkeep op hop y hy o ho (hlive op hop y hy)
   have hyD : y ∉ s.g.D := by
     cases op with
-    | acquire t n l => exact (hd.pendWF.lender _ hop).2.nodes_notD hy
+    | acquire t n l => exact (hd.pendWF.lender _ hop).2.1.nodes_notD hy
   exact ⟨⟨o', ho', hb, hrc⟩, by rw [hF.D]; exact hyD, fun z => hL.stale (by rw [ho']; rfl) z,
     fun z => hL.edgeInc y z⟩
 
@@ -9784,7 +9863,7 @@ theorem MarkSplit.pendWF {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s
   · rw [h.persistent_fwd ho h0] at ho'; cases ho'; exact h0
   · rw [h.kept.1]
     cases op with
-    | acquire t n l => exact (hw.lender _ hop).2.nodes_notD hy
+    | acquire t n l => exact (hw.lender _ hop).2.1.nodes_notD hy
 
 /-- What is reached by owning edges before a split marking's step is reached after it:
 it keeps every edge and `stale` entry. -/
@@ -10171,8 +10250,8 @@ theorem OwnStepM.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' 
     have hp := hd.reservedPrivate x (hRes hx)
     have hpub : ¬ OwnPublished hf s x := fun hpub =>
       (hd.reserved x (hRes hx)).1 (hF.idle.not_callReserved x) hpub.1.visible
-    ⟨fun ha => (h.otherAccessible_back hd.inv ha).2.elim hp.1 hpub,
-      fun ha => (h.delAccess_back hd.inv ha).2.elim hp.2 hpub⟩
+    ⟨fun ha => (h.otherAccessible_back hd.inv ha).2.elim hp.1 fun hq => hpub (hq.published h.consumed),
+      fun ha => (h.delAccess_back hd.inv ha).2.elim hp.2 fun hq => hpub (hq.published h.consumed)⟩
   have hmsh : ∀ x, s'.g.Marked x → ∃ o, s'.g.V.heap x = some o ∧ isUnshared o.1.rc = false :=
     fun x hx => by
     have hx : s.g.Marked x := by unfold GState.Marked at hx ⊢; rw [hF.marks] at hx; exact hx
@@ -10241,7 +10320,7 @@ theorem OwnStepM.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' 
     exact ⟨fun _ hv => hnv (hF.idle.not_callReserved x)
       ((h.callAccessible_back hd hv).resolve_left (by rw [ho]; simp)), hnq,
       by rw [hDe]; exact hnd,
-      fun ha => (h.otherAccessible_back hd.inv ha).2.elim hna fun hpub => hpub.2.2 hx⟩
+      fun ha => (h.otherAccessible_back hd.inv ha).2.elim hna fun hpub => (hpub.published h.consumed).2.2 hx⟩
   obtain ⟨hr, hd', hcnt⟩ := hd.step hQ₀ hM (hsrc := hsrc) (hsh' := hsh') (htok := h.tokens_part hd.tokens)
     (hmsh := hmsh) (hmhid := hmhid) (hpw := hF.pendWF hd)
     (hres := hres) (hmkd := by rw [hF.marks]; exact hd.marked) (hlive := hlive)
@@ -10254,8 +10333,8 @@ theorem OwnStepM.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' 
       have hown := hd.owned a o hq ho hpos₀
       have hpub : ¬ OwnPublished hf s a := fun ⟨_, ⟨ox, hox, hsh⟩, _⟩ => by
         rw [ho] at hox; cases hox; rw [hsh] at hpos₀; cases hpos₀
-      exact ⟨fun hz => (h.accessible_back hd.inv hz).2.elim hown.1 hpub,
-        fun hz => (h.delAccess_back hd.inv hz).2.elim hown.2 hpub⟩
+      exact ⟨fun hz => (h.accessible_back hd.inv hz).2.elim hown.1 fun hq => hpub (hq.published h.consumed),
+        fun hz => (h.delAccess_back hd.inv hz).2.elim hown.2 fun hq => hpub (hq.published h.consumed)⟩
   exact ⟨hr, hd', hF.inv, hcnt⟩
 
 /-- **The call's own steps keep the discipline.** An `OwnStep` from a

@@ -120,30 +120,6 @@ theorem Discipline.protect {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} 
     refine ⟨h1, fun h => h.elim h2 fun e => ?_, h3, h4⟩
     subst e; exact h1 (hidle.not_callReserved x) hca
 
-/-- An object with no references is none of the lenders' objects of the
-operations in flight: each has an owning edge (`GState.ChainTo`). -/
-theorem GState.PendingWF.not_node {g : GState} (hw : g.PendingWF) {t : Nat} {o : Obj}
-    (ht : g.V.heap t = some o) (hz : ∀ x, o.2.refs.count x = 0) : ∀ op ∈ g.pend, t ∉ op.nodes := by
-  intro op hop hm
-  have hedge : ∀ x, ¬ g.OwnsEdge t x := fun x ⟨o', ho', hlt⟩ => by
-    rw [ht] at ho'; cases ho'; rw [hz x] at hlt; omega
-  have hchain : ∀ chain a, g.ChainTo chain a → t ∉ chain := by
-    intro chain a ⟨_, _, hch, src, hlast, hsrc⟩ hmem
-    obtain ⟨k, hk, e⟩ := List.getElem_of_mem hmem
-    by_cases hk1 : k + 1 < chain.length
-    · exact hedge _ (e ▸ hch k chain[k] chain[k + 1] (List.getElem?_eq_getElem hk)
-        (List.getElem?_eq_getElem hk1))
-    · have hkl : k = chain.length - 1 := by omega
-      rw [List.getLast?_eq_getElem?, ← hkl, List.getElem?_eq_getElem hk] at hlast
-      cases hlast
-      exact hedge a (e ▸ hsrc)
-  cases op with
-  | acquire a n l =>
-    cases l with
-    | parked q => simp [PendingOp.nodes, Lender.nodes] at hm
-    | slot chain => exact hchain chain a (hw.lender _ hop).2 hm
-    | persistent chain => exact hchain chain a (hw.lender _ hop).2.1 hm
-
 /-- **The exchange of `m_closure` with null on a shared thunk** (the
 winner's claim, `lean_thunk_get_core`'s atomic exchange, object.cpp:556)
 as an own step: a slot write of the thunk, lent by the caller's frame,
@@ -153,8 +129,7 @@ theorem OwnStepM.thunkClaimShared {Q Qm : Nat → Prop} {hf : Nat → Nat} (σ :
     {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (hft : 1 ≤ hf t) (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
     (hsh : isUnshared hdr.rc = false)
-    (hw : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz : WordAt rd₁ (t + 16) 0) (hidle : σ.g.CallIdle)
-    (hnl : ∀ op ∈ σ.g.pend, t ∉ op.nodes) :
+    (hw : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz : WordAt rd₁ (t + 16) 0) (hidle : σ.g.CallIdle) :
     OwnStepM A (fun a => Q a ∧ a ≠ t) Qm hf (fun _ => 0) (argRefs [c]) σ
       (σ.thunkClaim t hdr size c rd₁) := by
   obtain ⟨-, -, hD, hst⟩ := hd.held_clean (t := t) (by omega)
@@ -169,7 +144,7 @@ theorem OwnStepM.thunkClaimShared {Q Qm : Nat → Prop} {hf : Nat → Nat} (σ :
     rfl rfl rfl rfl rfl rfl
     (fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega))
     (fun _ => hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX)
-    (.inr fun h => by simp at h; exact hc h.symm) rfl rfl hidle rfl hnl
+    (.inr fun h => by simp at h; exact hc h.symm) rfl rfl hidle rfl
 
 /-- **The store of `m_value` on a shared thunk** (the winner's
 publication, object.cpp:566) as an own step: a slot write of the lent
@@ -200,7 +175,6 @@ theorem OwnStepM.thunkValueShared {Q Qm : Nat → Prop} {hf : Nat → Nat} (u : 
     (fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega))
     (fun _ => hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX)
     (.inr fun h => by simp at h; exact hr0 h) rfl rfl hidle rfl
-    (hd.pendWF.not_node ht fun y => thunk_refs_count_empty y)
   have hzr : z = r := by
     simp only [argRefs] at hz; split at hz
     · omega
@@ -233,7 +207,6 @@ theorem ThunkForceShared.winnerRun {Q : Nat → Prop} {hf : Nat → Nat} (σ : R
     (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
     (hsh : isUnshared hdr.rc = false)
     (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0)
-    (hnl : ∀ op ∈ σ.g.pend, t ∉ op.nodes)
     {c₂ p₂ : Nat → Nat} {u : RunState}
     (hmid : GRun (OwnStep A Q hf) (OtherStep A Q hf) c₂ p₂ (σ.thunkClaim t hdr size c rd₁) u)
     {r : Nat} (hum : ∀ q, u.mine q = σ.mine q + resultRefs r q) (hui : u.g.CallIdle)
@@ -254,7 +227,7 @@ theorem ThunkForceShared.winnerRun {Q : Nat → Prop} {hf : Nat → Nat} (σ : R
     have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
     subst this; omega
   -- the claim
-  have hs1 := OwnStepM.thunkClaimShared (A := A) (Qm := Q) σ hd hl hft ht hc hsh hw1 hz1 hidle hnl
+  have hs1 := OwnStepM.thunkClaimShared (A := A) (Qm := Q) σ hd hl hft ht hc hsh hw1 hz1 hidle
   obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
   have hl₁ := hs1.laid (hd.mono hQ₀) hl
   have ht₁ := hs1.tokens hl htk
@@ -293,7 +266,6 @@ theorem ThunkForceShared.winnerRun_marked {Q : Nat → Prop} {hf : Nat → Nat} 
     (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
     (hsh : isUnshared hdr.rc = false)
     (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0)
-    (hnl : ∀ op ∈ σ.g.pend, t ∉ op.nodes)
     {c₂ p₂ c₃ p₃ c₄ p₄ c₅ p₅ : Nat → Nat} {u₀ s₀ s₁ u : RunState}
     (hApp : GRun (OwnStep A Q hf) (OtherStep A Q hf) c₂ p₂ (σ.thunkClaim t hdr size c rd₁) u₀)
     (hidle₀ : u₀.g.CallIdle) (hst : OwnStep A Q hf c₃ p₃ u₀ s₀) (hb₀ : ¬ s₀.g.CallIdle)
@@ -319,7 +291,7 @@ theorem ThunkForceShared.winnerRun_marked {Q : Nat → Prop} {hf : Nat → Nat} 
   have hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ t) → 0 < hf a := fun a hq hn => by
     have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
     subst this; omega
-  have hs1 := OwnStepM.thunkClaimShared (A := A) (Qm := Q) σ hd hl hft ht hc hsh hw1 hz1 hidle hnl
+  have hs1 := OwnStepM.thunkClaimShared (A := A) (Qm := Q) σ hd hl hft ht hc hsh hw1 hz1 hidle
   obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
   have hd₀ := (hApp.call hd₁).1
   refine ⟨?_, ?_⟩
@@ -328,7 +300,7 @@ theorem ThunkForceShared.winnerRun_marked {Q : Nat → Prop} {hf : Nat → Nat} 
     have e : w = r := hw ▸ hroot rec hrec hby
     subst e
     exact ⟨M, ⟨rec, hrec, hby, hw, hM'⟩, hRet⟩
-  exact ThunkForceShared.winnerRun σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 hnl
+  exact ThunkForceShared.winnerRun σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1
     (hApp.append (.own hst ((hrun.mono (fun _ _ _ _ h => h.1) (fun _ _ _ _ h => h)).append
       (.own hfin (.done _))))) hum hui hsc hpub hw2 hv2
 
@@ -435,7 +407,6 @@ theorem ThunkForceShared.ownRunAt {Q : Nat → Prop} {hf : Nat → Nat} {S : Cod
     (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
     (hsh : isUnshared hdr.rc = false)
     (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0)
-    (hnl : ∀ op ∈ σ.g.pend, t ∉ op.nodes)
     {r : Nat} {V₂ : AllocView} {rd₂ : ByteReader}
     (happ : Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)))
     {c₂ p₂ : Nat → Nat} {u₀ : RunState}
@@ -454,14 +425,14 @@ theorem ThunkForceShared.ownRunAt {Q : Nat → Prop} {hf : Nat → Nat} {S : Cod
   have hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ t) → 0 < hf a := fun a hq hn => by
     have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
     subst this; omega
-  have hs1 := OwnStepM.thunkClaimShared (A := A) (Qm := Q) σ hd hl hft ht hc hsh hw1 hz1 hidle hnl
+  have hs1 := OwnStepM.thunkClaimShared (A := A) (Qm := Q) σ hd hl hft ht hc hsh hw1 hz1 hidle
   obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
   have hl₁ := hs1.laid (hd.mono hQ₀) hl
   obtain ⟨hd₀, -⟩ := hrun.call hd₁
   obtain ⟨⟨c₃, p₃, hmk⟩, hui', -⟩ := hph.run hd₀ hui
   have hmid := hrun.append hmk
   obtain ⟨cw, pw, hdr₂, ht2, -, hR, hm, ht', hdu, hlu, htu, hiu⟩ :=
-    ThunkForceShared.winnerRun σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 hnl hmid
+    ThunkForceShared.winnerRun σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 hmid
       (fun q => by rw [hmm, hmu q]) hui' hsc hpub
       (by simpa using writeBytes_writesOnly v.g.rd (t + 8) (leBytes 8 r))
       (writeBytes_bytesAt v.g.rd (t + 8) (leBytes 8 r))
@@ -494,7 +465,6 @@ theorem ThunkForceShared.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeS
     (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
     (hsh : isUnshared hdr.rc = false)
     (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0)
-    (hnl : ∀ op ∈ σ.g.pend, t ∉ op.nodes)
     {r : Nat} {V₂ : AllocView} {rd₂ : ByteReader}
     (happ : Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)))
     (hAD : ApplyDom A Q hf S E 2 (σ.thunkClaim t hdr size c rd₁) c [box 0])
@@ -515,7 +485,7 @@ theorem ThunkForceShared.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeS
     have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
     subst this; omega
   -- the claim
-  have hs1 := OwnStepM.thunkClaimShared (A := A) (Qm := Q) σ hd hl hft ht hc hsh hw1 hz1 hidle hnl
+  have hs1 := OwnStepM.thunkClaimShared (A := A) (Qm := Q) σ hd hl hft ht hc hsh hw1 hz1 hidle
   obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
   have hl₁ := hs1.laid (hd.mono hQ₀) hl
   have ht₁ := hs1.tokens hl htk
@@ -537,7 +507,7 @@ theorem ThunkForceShared.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeS
   -- the marking, then the store
   obtain ⟨v, hph, hmm, hpub⟩ :=
     hmark u₀ hd₀ (hrun.laid hd₁ hl₁) (hrun.tokens hd₁ hl₁ ht₁) hui huV hurd hmu
-  exact ThunkForceShared.ownRunAt σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 hnl happ hrun huV hurd
+  exact ThunkForceShared.ownRunAt σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 happ hrun huV hurd
     hmu hui hsc hph hmm hpub
 
 /-- **A thunk unshared at its claim is unshared at its store, while

@@ -348,7 +348,7 @@ second case): the callee holds no reference to the box after it. -/
 theorem callee_box_stops : ∃ (pre tail : List RunStep) (st : RunStep), tr = pre ++ st :: tail ∧
     st.own = true ∧ st.post.mine 0x40 = 0 ∧ ∀ ob, ¬ LoanLive hf st.post 0x40 ob := by
   rcases run.loanOutcome discipline₀ (fun _ h => h) (fun _ h => h.elim) loanB₀ with
-    ⟨-, o', hl', -⟩ | ⟨pre, tail, st, -, -, u, om, e, -, -, -, hlu, hip, ho, hm, hno⟩
+    ⟨-, o', hl', -⟩ | ⟨pre, tail, st, -, -, u, om, e, -, hown, -, hlu, hip, ho, hm, hno⟩
   · exact absurd hl'.2.1 (by decide)
   · have hst : st ∈ tr := by rw [e]; exact List.mem_append_right _ List.mem_cons_self
     have hpost : st.post = s₁ ∨ st.post = s₂ := by
@@ -361,7 +361,7 @@ theorem callee_box_stops : ∃ (pre tail : List RunStep) (st : RunStep), tr = pr
     rcases hm with hm | hr | hp
     · exact hm
     · rcases hpost with h | h <;> rw [h] at hr <;> exact (GState.not_reserved_nil rfl _ hr).elim
-    · exact (hnp hp).elim
+    · exact (hnp (hp.published hown.consumed)).elim
 
 /-! ## The caller -/
 

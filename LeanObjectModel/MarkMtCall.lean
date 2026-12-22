@@ -186,7 +186,7 @@ theorem OwnStep.markMtCall {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Run
   | prim _ _ _ _ _ _ _ hid => exact absurd hid hni
   | alloc _ _ _ _ _ _ _ _ _ hid => exact absurd hid hni
   | update _ _ _ _ _ _ _ hid => exact absurd hid hni
-  | thunk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hid _ _ => exact absurd hid hni
+  | thunk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hid _ => exact absurd hid hni
   | walk step others calls one hmine hmt hht c0 p0 hpd =>
     have hstep := step
     -- a step whose record is another thread's keeps the call's records and reservation

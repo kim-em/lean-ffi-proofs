@@ -50,13 +50,13 @@ case), related by an `InPlaceRun`: a stop would leave the call without
 the array's reference, which it holds at every state. -/
 theorem array_live : ∃ o', LoanLive hf s₂ 0x100 o' ∧ InPlaceRun 0 (X []) o' := by
   rcases run.loanOutcome discipline₀ (fun _ h => h) (fun _ h => h.elim) loan₀ with
-    ⟨-, h⟩ | ⟨_, _, st, _, _, u, om, e, -, -, -, hlu, hr, -, hm, -⟩
+    ⟨-, h⟩ | ⟨_, _, st, _, _, u, om, e, -, hown, -, hlu, hr, -, hm, -⟩
   · exact h
   · rcases hm with hm | hm | hp
     · rcases mem_tr (mem_split e) with h | h <;> rw [h] at hm <;> exact absurd hm (by decide)
     · rcases mem_tr (mem_split e) with h | h <;> rw [h] at hm <;>
         exact (GState.not_reserved_nil rfl _ hm).elim
-    · exact (hlu.not_published hr (by decide) hp).elim
+    · exact (hlu.not_published hr (by decide) (hp.published hown.consumed)).elim
 
 /-- **The box's loan ends at the push** (`TRun.loanOutcome`'s second
 case): the prefix is the other thread's step, the stop the call's push,
@@ -64,7 +64,7 @@ after which the call holds none of the box's references. -/
 theorem box_stops : ∃ (pre tail : List RunStep) (st : RunStep), tr = pre ++ st :: tail ∧
     st.own = true ∧ st.post.mine 0x40 = 0 := by
   rcases run.loanOutcome discipline₀ (fun _ h => h) (fun _ h => h.elim) loanB₀ with
-    ⟨-, o', hl', -⟩ | ⟨pre, tail, st, -, -, u, om, e, -, -, -, hlu, hip, ho, hm, -⟩
+    ⟨-, o', hl', -⟩ | ⟨pre, tail, st, -, -, u, om, e, -, hown, -, hlu, hip, ho, hm, -⟩
   · exact absurd hl'.2.1 (by decide)
   · have hnp := hlu.not_published hip (by decide)
     refine ⟨pre, tail, st, e, ho, ?_⟩
@@ -72,7 +72,7 @@ theorem box_stops : ∃ (pre tail : List RunStep) (st : RunStep), tr = pre ++ st
     · exact hm
     · rcases mem_tr (mem_split e) with h | h <;> rw [h] at hr <;>
         exact (GState.not_reserved_nil rfl _ hr).elim
-    · exact (hnp hp).elim
+    · exact (hnp (hp.published hown.consumed)).elim
 
 /-! ## The run as a callee's -/
 

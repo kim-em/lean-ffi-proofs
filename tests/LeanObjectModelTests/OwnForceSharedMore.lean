@@ -152,7 +152,7 @@ theorem hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ 0x40) → 0 < caller a := fun a hq
 
 theorem claim : OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller (fun _ => 0) (argRefs [0x80]) σ σ₁ :=
   OwnStepM.thunkClaimShared (A := A) σ disc laid (by decide) rfl (by decide) (by decide) hw₁ hz₁
-    (GState.callIdle_nil rfl) (fun _ h => nomatch h)
+    (GState.callIdle_nil rfl)
 
 theorem disc₁ : Discipline Q caller σ₁ := (claim.discipline_mut hQ₀ hM disc).2.1
 
@@ -270,7 +270,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     omega
   obtain ⟨c, p, hdr₂, ht2, -, hgrun, hmine, hT, hdu, hlu, -, -⟩ :=
     ThunkForceShared.winnerRun (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
-      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (fun _ h => nomatch h) hrun hmu hui (fun _ => by decide)
+      (by decide) rfl (by decide) (by decide) hw₁ hz₁ hrun hmu hui (fun _ => by decide)
       (fun h => absurd h (by decide))
       (rd' := rd') (by rw [hurd]; exact fun x hx => writeBytes_writesOnly rdr 0x48 _ x (by simpa using hx))
       (writeBytes_bytesAt _ _ _)
@@ -296,7 +296,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
       ThunkForceShared.Outcome A Q caller iSpecs E 0x40 (box 0) σ u := by
   obtain ⟨c, p, u, h, hm, hT, hd, hl, -, -, hO⟩ :=
     ThunkForceShared.ownRun (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
-      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (fun _ h => nomatch h) (happ E) (hdom E) (fun _ => by decide)
+      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (happ E) (hdom E) (fun _ => by decide)
       (fun u₀ _ _ _ _ _ _ _ =>
         ⟨u₀, .inl ⟨⟨_, _, .done _⟩, .inl (box_isScalar 0)⟩, rfl, fun h => absurd h (by decide)⟩)
   refine ⟨c, p, u, h, hm, hT, hd, hl, hO⟩

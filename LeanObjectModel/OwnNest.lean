@@ -212,11 +212,11 @@ theorem OwnStepM.resume {Q Q' Q'' Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} 
     · funext q; simp only [RunState.resume, mine]; have := consumed q; omega
     · simp only [RunState.resume, mineTok]
   | thunk obj write isThunk shared notQ notD noStale reach view hc hp consumed consumedHeld mine held
-      publish ledger D dels raw resv marks writes objAt stutter mineTok hfTok idle pend nl =>
+      publish ledger D dels raw resv marks writes objAt stutter mineTok hfTok idle pend =>
     refine .thunk obj write isThunk shared (fun hq => notQ (hQ _ hq)) notD noStale
       (by rw [CallAccessible.resume]; exact reach) view hc hp
       (fun q => Nat.le_trans (consumed q) (Nat.le_add_right _ _)) consumedHeld ?_ held
-      (fun z x hz hr => ?_) ledger D dels raw resv marks writes objAt stutter ?_ rfl idle pend nl
+      (fun z x hz hr => ?_) ledger D dels raw resv marks writes objAt stutter ?_ rfl idle pend
     · funext q; simp only [RunState.resume, mine]; have := consumed q; omega
     · exact publish z x hz hr
     · simp only [RunState.resume, mineTok]
@@ -663,14 +663,14 @@ theorem LoanTrace.outcome {own env : (Nat → Nat) → (Nat → Nat) → RunStat
 /-- The call's own step keeps a live loan while the call holds a
 reference to the object after it, no marking reserves it (the call's
 own marking, `OwnStepM.walk`, may) and the step does not publish it (a
-shared thunk's value may, `OwnPublished`, when the object is shared):
+shared thunk's value may, `OwnStepPublishes`, when the object is shared):
 the object is allocated (a reference the call holds is to one), and
 the call's own steps give the other threads and the deletions no other
 new access (`OwnStepM.unreached`). -/
 theorem OwnStepM.loanLive_of_mine {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Q₀ Q hf c p s s') (hinv : s.g.Inv) (hd' : Discipline Q hf s') {a : Nat}
     {o : Obj} (hl : LoanLive hf s a o) (hm : 0 < s'.mine a) (hr : ¬ s'.g.Reserved a)
-    (hpub : ¬ OwnPublished hf s a) :
+    (hpub : ¬ OwnStepPublishes Q₀ hf c s s' a) :
     ∃ o', LoanLive hf s' a o' := by
   have hge := hd'.held_ge a
   obtain ⟨-, o', ho'⟩ := hd'.inv.1.held_live (a := a) (by omega)
@@ -707,7 +707,7 @@ theorem LoanLive.not_published {hf : Nat → Nat} {u : RunState} {a : Nat} {o om
 (`LoanTrace.outcome` of `TRun.loan`): live throughout and at the end, or
 ended at the first of the call's own steps after which the call holds no
 reference to the object, a marking reserves it, or which publishes it
-(`st.post.mine a = 0`, `st.post.g.Reserved a` or `OwnPublished hf u a`:
+(`st.post.mine a = 0`, `st.post.g.Reserved a` or `OwnStepPublishes`:
 the call's own steps end a loan only by giving up its last reference,
 dropped or stored, by the call's own marking reserving the object,
 `OwnStepM.walk`, or, the object shared, by storing a reference reaching
@@ -723,7 +723,7 @@ theorem TRun.loanOutcome {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {tr : Li
         OwnStepM A Q₀ Q hf st.c st.p u st.post ∧
         (∀ st' ∈ pre, ∃ ob, LoanLive hf st'.post a ob) ∧ LoanLive hf u a om ∧
         InPlaceRun 0 o om ∧ st.own = true ∧
-        (st.post.mine a = 0 ∨ st.post.g.Reserved a ∨ OwnPublished hf u a) ∧
+        (st.post.mine a = 0 ∨ st.post.g.Reserved a ∨ OwnStepPublishes Q₀ hf st.c u st.post a) ∧
         ∀ ob, ¬ LoanLive hf st.post a ob := by
   rcases LoanTrace.outcome h hl (h.loan hd hQ₀ hM hl) with h1 |
       ⟨pre, tail, st, cp, pp, u, om, e, hpre, hown, hall, hlu, hr, ho, hno⟩
@@ -739,7 +739,8 @@ theorem TRun.loanOutcome {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {tr : Li
 
 /-- **A loan the call keeps a reference to stays live**: along a run of
 the discipline, a loan of an unshared object (a shared one may be
-published, `OwnPublished`) whose reference the call holds after each
+published, `OwnStepPublishes`: `TRun.loan_kept_or_published` takes
+it) whose reference the call holds after each
 of its own steps, no marking reserving it there, is live at every state
 and at the end, the object related by an `InPlaceRun`. -/
 theorem TRun.loan_kept {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {tr : List RunStep}
@@ -750,13 +751,46 @@ theorem TRun.loan_kept {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {tr : List
     (∀ st ∈ tr, ∃ ob, LoanLive hf st.post a ob) ∧
       ∃ o', LoanLive hf s' a o' ∧ InPlaceRun 0 o o' := by
   rcases h.loanOutcome hd hQ₀ hM hl with h1 |
-      ⟨pre, tail, st, -, -, u, om, e, -, -, -, hlu, hr, ho, hm, -⟩
+      ⟨pre, tail, st, -, -, u, om, e, -, hown, -, hlu, hr, ho, hm, -⟩
   · exact h1
   · have := hk st (by rw [e]; exact List.mem_append_right _ List.mem_cons_self) ho
     rcases hm with hm | hm | hp
     · omega
     · exact absurd hm this.2
-    · exact (hlu.not_published hr hu hp).elim
+    · exact (hlu.not_published hr hu (hp.published hown.consumed)).elim
+
+/-- **A loan the call keeps a reference to stays live, or the call
+publishes it**, for an object shared or not: along a run of the
+discipline, a loan whose reference the call holds after each of its own
+steps, no marking reserving it there, is live at every state and at the
+end, the object related by an `InPlaceRun`; or the loan is live up to
+one of the call's own steps, which publishes it (`OwnStepPublishes`: a
+shared thunk's write whose consumed reference reaches it,
+`OwnStepM.thunk`, the object shared). A run with no such write, every
+run of the call's own steps before shared thunks were, keeps the loan. -/
+theorem TRun.loan_kept_or_published {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {tr : List RunStep}
+    {s s' : RunState} (h : TRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) tr c p s s')
+    (hd : Discipline Q hf s) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    {a : Nat} {o : Obj} (hl : LoanLive hf s a o)
+    (hk : ∀ st ∈ tr, st.own = true → 0 < st.post.mine a ∧ ¬ st.post.g.Reserved a) :
+    ((∀ st ∈ tr, ∃ ob, LoanLive hf st.post a ob) ∧
+        ∃ o', LoanLive hf s' a o' ∧ InPlaceRun 0 o o') ∨
+      ∃ (pre tail : List RunStep) (st : RunStep) (cp pp : Nat → Nat) (u : RunState) (om : Obj),
+        tr = pre ++ st :: tail ∧ TRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) pre cp pp s u ∧
+        OwnStepM A Q₀ Q hf st.c st.p u st.post ∧ st.own = true ∧
+        (∀ st' ∈ pre, ∃ ob, LoanLive hf st'.post a ob) ∧ LoanLive hf u a om ∧
+        InPlaceRun 0 o om ∧ OwnStepPublishes Q₀ hf st.c u st.post a ∧
+        isUnshared om.1.rc = false := by
+  rcases h.loanOutcome hd hQ₀ hM hl with h1 |
+      ⟨pre, tail, st, cp, pp, u, om, e, hpre, hown, hall, hlu, hr, ho, hm, -⟩
+  · exact .inl h1
+  · have := hk st (by rw [e]; exact List.mem_append_right _ List.mem_cons_self) ho
+    rcases hm with hm | hm | hp
+    · omega
+    · exact absurd hm this.2
+    · refine .inr ⟨pre, tail, st, cp, pp, u, om, e, hpre, hown, ho, hall, hlu, hr, hp, ?_⟩
+      obtain ⟨-, ⟨ox, hox, hsh⟩, -⟩ := hp.published hown.consumed
+      rw [hlu.1] at hox; cases hox; exact hsh
 
 /-- **A caller that keeps a reference over a nested call keeps its
 loan**: with the caller keeping one of `x`'s references (`a x <
@@ -766,7 +800,7 @@ object related by an `InPlaceRun`, whatever the callee does with the
 references it was passed (its own loan, `TRun.nestMut`, may end),
 unless the callee's own marking reserves the object (`hres`: no own
 step of the callee's leaves it reserved), for an unshared object (a
-shared one the callee may publish, `TRun.loan_kept`). -/
+shared one the callee may publish: `TRun.nestKept_or_published`). -/
 theorem TRun.nestKept {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
     {a : Nat → Nat} {tr : List RunStep} {t : RunState} (hd : Discipline Q hf σ)
     (ha : ∀ q, a q ≤ σ.mine q) (hidle : σ.g.CallIdle)
@@ -782,6 +816,35 @@ theorem TRun.nestKept {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunSt
     refine ⟨by simp only [RunStep.resume_post, RunState.resume]; omega, ?_⟩
     exact hres st₀ hst₀ (by assumption)
   exact ⟨fun st hst => hall _ (List.mem_map_of_mem hst), hend⟩
+
+/-- **A caller that keeps a reference over a nested call keeps its
+loan, or the callee publishes it**, for an object shared or not:
+`TRun.nestKept`'s loan, live at every state of the nested run seen from
+the caller and at the callee's end; or live up to one of the callee's
+own steps, seen from the caller, which publishes it (`OwnStepPublishes`,
+`TRun.loan_kept_or_published`). -/
+theorem TRun.nestKept_or_published {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
+    {a : Nat → Nat} {tr : List RunStep} {t : RunState} (hd : Discipline Q hf σ)
+    (ha : ∀ q, a q ≤ σ.mine q) (hidle : σ.g.CallIdle)
+    (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (h : TRun (OwnStepM A Q₀ Q (σ.calleeHf hf a)) (OtherStep A Q (σ.calleeHf hf a)) tr c p
+      (σ.callee a) t) {x : Nat} {o : Obj} (hl : LoanLive hf σ x o) (hk : a x < σ.mine x)
+    (hres : ∀ st ∈ tr, st.own = true → ¬ st.post.g.Reserved x) :
+    ((∀ st ∈ tr, ∃ ob, LoanLive hf (σ.resume a st.post) x ob) ∧
+        ∃ o', LoanLive hf (σ.resume a t) x o' ∧ InPlaceRun 0 o o') ∨
+      ∃ (pre tail : List RunStep) (st : RunStep) (cp pp : Nat → Nat) (u : RunState) (om : Obj),
+        tr.map (RunStep.resume σ a) = pre ++ st :: tail ∧
+        TRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) pre cp pp σ u ∧
+        OwnStepM A Q₀ Q hf st.c st.p u st.post ∧ st.own = true ∧
+        (∀ st' ∈ pre, ∃ ob, LoanLive hf st'.post x ob) ∧ LoanLive hf u x om ∧
+        InPlaceRun 0 o om ∧ OwnStepPublishes Q₀ hf st.c u st.post x ∧
+        isUnshared om.1.rc = false := by
+  rcases (h.nest hd ha hidle hQ₀ hM).loan_kept_or_published hd hQ₀ hM hl (fun st hst _ => by
+      obtain ⟨st₀, hst₀, rfl⟩ := List.mem_map.mp hst
+      refine ⟨by simp only [RunStep.resume_post, RunState.resume]; omega, ?_⟩
+      exact hres st₀ hst₀ (by assumption)) with ⟨hall, hend⟩ | h2
+  · exact .inl ⟨fun st hst => hall _ (List.mem_map_of_mem hst), hend⟩
+  · exact .inr h2
 
 /-- **Every run follows the caller's loans** (`TRun.loan` of its trace,
 `GRun.iff_trace`): a run of the call among other threads from a state of
