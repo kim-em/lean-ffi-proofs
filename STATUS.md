@@ -2051,7 +2051,10 @@ and its exit are on main.
       own steps (the closure slot cleared and `m_value` stored as
       `OwnStep.update`s, `lean_apply_1`'s run through
       `ApplyAux.nestRun`, and for `ThunkGetOwn` the result's
-      increment) is a follow-up, not built. `FrameSeg` is kept for
+      increment) is a follow-up, not built, and needs the own-step
+      model extended first: `Obj.UpdateGuard` rejects a thunk and
+      `SlotStore` has no thunk case, the thunk's claim and publication
+      being `SlotWrite`'s alone. `FrameSeg` is kept for
       forcing and for a parent with a `stale` edge (below):
       a fallback where no run of `OwnStep`s applies. For those, run as
       framed segments (`FrameSeg`), the other threads' side (the
