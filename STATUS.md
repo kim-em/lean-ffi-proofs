@@ -1634,7 +1634,9 @@ and its exit are on main.
     exclusive; for it and for `Q`, no run of own steps reaches the
     lifted next state at all), a free's allocator-backed, and a write's
     lost references on no owning path to a shared object of `Q`
-    (`keepQ`). An update may change bytes no encoding pins (an array's
+    (`keepQ`), and a valid UTF-8 string staying so (`Utf8Length`, which
+    `UpdateAct.rewrite` keeps as the `string` arm does and
+    `CallStep.write` does not ask; not tested here). An update may change bytes no encoding pins (an array's
     or a string's unused capacity), as #105's note has it for assumed
     steps. The lift is sequential: the code's run is its own steps
     alone, so a contract that names another thread's step inside the
