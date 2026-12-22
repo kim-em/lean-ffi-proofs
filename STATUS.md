@@ -1199,6 +1199,65 @@ and its exit are on main.
     (`tests/LeanObjectModelTests/ClosureGlobal.lean`). The calls that run
     a closure's code (`lean_apply_*`, thunk forcing) as whole steps
     compose these with the code's run (`ApplyGlobal.lean`, below).
+  - The closure and big-number contracts as runs of the call's own
+    steps (`LeanObjectModel/OwnRuns.lean`, theorems only): each contract
+    is realized by a `GRun` of `OwnStep`s from its start view and bytes
+    to its end ones, the call's references updated by what it consumes
+    and produces, from a state of the ownership discipline (laid out,
+    with well-formed tokens) and with each primitive's domain a premise
+    at the state it runs in. A fresh object (`NewObj`, `NewBig`,
+    `StringResult`: `OwnStep.freshRun`) is scratch storage
+    (`Prim.scratch`), `AllocStep.alloc` on a new token of the call's,
+    `init` and `adopt`; `IncEach` is one `lean_inc_ref` per element
+    (`OwnStep.incEachRun`); `SharedBig`, `BigResult`, `ReleaseClosure`
+    (exclusive: `Prim.freeObject`; shared: the increments, then
+    `Prim.decRef` with its deletion), `OverCall` (the release; or
+    `AllocStep.retire`, one atomic step, `OwnStep.retireRun`; or the
+    increments), `OverReturn` (the retired block's free on the call's
+    token, `AllocStep.free`; or the drop, `OwnStep.decRefRun`) and
+    `DecodeDecimalLit` (scratch, the drop, the number, the `some` cell).
+    `fix_args` (`FixArgs.ownRun`) runs in the runtime's order
+    (apply.cpp:13-37): the closure's block allocated, its header and
+    fixed arguments written, `f` released while the block is pending,
+    the new arguments written, then the block adopted (a shared `f`'s
+    copies, interleaved with their increments in the runtime, are
+    grouped before them: writes to the call's own pending block); the
+    contract's release, stated with the closure added, is the same
+    release with the block pending and the new arguments' slots unwritten
+    (`ReleaseClosure.toPending`, `ReleaseClosure.reframe`: the
+    deletion frees the same objects, `Deletion.of_set`, `delLoop_set`,
+    since no `stale` entry is from `f` or from what the drop can
+    exhaust, so neither refers to the fresh address, `Unreferenced`).
+    The retirement's "no entry from it" is derived from the discipline
+    (`Discipline.noSrc_of_mine`: no `stale` entry is from an object the
+    call holds), not assumed. A grant's packability and size
+    bound (`AllocStep.alloc`'s, which `FreshBlock` does not say) are
+    premises about the grants a run takes (`Packable r`, a size within
+    `mallocMax`; a profile no wider than `2 ^ 48` gives the first,
+    `RuntimeEnv.packable_of_le`), asked only on the branches that
+    allocate: none for a boxed or shared number result
+    (`BigResult.ownRun`) or for no literal (`DecodeDecimalLit.ownRun`,
+    which asks every grant's for a literal, the number's block being
+    unnamed by the contract). The retired block is an
+    ordinary raw token of the call's: the model admits the call's
+    writing or adopting it before its free, which `apply_oversat` does
+    not do (an over-approximation of the call's steps; `FreeRetired`
+    still needs its bytes as retired). The big-number runs decompose
+    the call-level contracts in the contracts' own order and storage
+    abstraction (a temporary block is scratch storage, `ScratchOnly`; a
+    result's blocks are fresh where the contract allocates them:
+    `DecodeDecimalLit` drops the string first, though the runtime may
+    reuse the scan's cell; a temporary reference is not a step of
+    theirs). That erasing the temporaries is sound is a separate,
+    narrower result: for an argument frozen through the call, under the
+    trusted `BigTempQuiet` (`BigTempQuiet.project`), which concerns the
+    finer model's window of states, not the runs' states, so is not a
+    premise of theirs. At a live shared count it is not proved (Missing,
+    below). A release (`ReleaseClosure.ownRun`) is from a laid-out
+    state, so the closure is encoded (`ObjAt`) and the captures it
+    increments and drops are the words the runtime loads.
+    Non-vacuity: a retirement and a freeing drop by the call
+    (`tests/LeanObjectModelTests/OwnRuns.lean`).
   - A call's operations over the global invariant
     (`CallGlobal.lean`), sequential: each operation of a call
     (`CallStep`), under its own ledger condition at the state where it
@@ -1463,19 +1522,26 @@ and its exit are on main.
       does, and one it has freed, after (other threads may allocate
       there), and an object other threads reach (on `Q` and on
       allocated objects they do not reach it is derived,
-      `TRun.balanced_protected`); the closure and big-number contracts as
-      own steps (the call's own allocator step is in, `OwnStep.alloc`:
-      allocation, initialization and adoption on the call's tokens, its
-      facts proved once for both kinds, `OwnStep.facts`; the contracts
-      as runs of own steps, with the retirement of an object and the
-      primitives they need, are not); own steps that change a single-threaded protected
+      `TRun.balanced_protected`); an application through a closure
+      (`lean_apply_*`, `OverCall`, the callee's run, `OverReturn`) as one
+      run of the caller's own steps, which needs the callee's run nested
+      in the caller's (the contracts' own runs, `OwnRuns.lean`, are in;
+      their domains, at the states they run in, are premises, the
+      releases' after the increments and with a fresh block pending);
+      own steps that change a single-threaded protected
       object (an in-place update of one is outside `GRun`); that
       compiled code obeys the step rules (`OtherStep`'s, `OwnStep`'s)
       and starts in the discipline; a protected object the caller holds
       with an increment pending for an edge already written (the ledger
       does not attribute a pending increment to its edge); and the primitives'
       atomic steps interleaved with the call's own (those are
-      `RelyRC.lean`'s); `BigTempQuiet` derived from the interference
+      `RelyRC.lean`'s); the erasure of a big-number call's temporaries
+      at a live shared count (not frozen): other threads' increments can
+      carry the count into the sticky-drop band between a temporary's
+      `lean_inc` and its `lean_dec`, which then skips, so the pair does
+      not cancel and erasing it needs an interference condition that
+      `BigTempQuiet` (frozen arguments only) does not state;
+      `BigTempQuiet` derived from the interference
       rules rather than assumed in the atomic model (its first clause is
       proved for whole primitives, `GRun.frozen`), with the attribution
       of the skips to the call's own checks;

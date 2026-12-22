@@ -695,6 +695,7 @@ theorem Prim.accountedOn {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' 
     {L' : List InFlight} (h : Prim A c p s V' rd' L') :
     ∃ W, AccountedOn s.V.heap s.L V'.heap L' W c p := by
   cases h with
+  | scratch => exact ⟨[], by simpa using AccountedOn.same s.V.heap s.L (fun _ => 0)⟩
   | @incRefN _ a n o _ _ _ ho hr _ _ _ hi =>
     exact ⟨[], hi.accountedOn ho hr fun x hx => by rw [(List.mem_replicate.mp hx).2]; rfl⟩
   | decRefLive _ _ _ _ hd =>
@@ -961,8 +962,10 @@ theorem TRun.accounted
 end Runs
 
 /-- **An allocator step is accounted**, on its exact write set, from a
-state of the global invariant: nothing but an adoption changes the heap,
-and an adoption's new object, absent before, so with no `stale` entry
+state of the global invariant: nothing but an adoption or a retirement
+changes the heap; a retirement is accounted as `lean_free_object`'s
+(`FreeObject.accountedOn`), every edge of the retired object owning (no
+`stale` entry from it); and an adoption's new object, absent before, so with no `stale` entry
 from its address (`GlobalCount.stale_none`; entries to it are kept and
 counted as before), holds exactly the
 references the step consumes (they move into its slots) and is the
@@ -986,10 +989,24 @@ theorem AllocStep.accountedOn {c p : Nat → Nat} {s s' : GState} (h : AllocStep
       rw [hne x e, hx] at hx'; cases hx'
       refine countStep_congr (countStep_refl _) ?_
       simp [ownedEdgesFrom, ha, ha', hL, hst a o ha ha' x, single_ne e]
+  | @retire _ _ a o ho _ _ hb _ hsrc hV =>
+    -- the retired object is freed as `lean_free_object` frees it, its
+    -- edges all owning (no `stale` entry from it)
+    have hF : FreeObject a s.V s.rd (.ok (s.V.freeObj a, s.rd)) :=
+      ⟨o, o.extent, ho, hb, rfl, fun _ _ => rfl⟩
+    have k := FreeObject.accountedOn (L := s.L) ho hF
+    have hfil : s.L.filter (fun x => x.src ≠ some a) = s.L :=
+      List.filter_eq_self.mpr fun x hx => by simpa using hsrc x hx
+    have e : (fun q => o.2.refs.count q - s.L.count (.stale a q)) = fun q => o.2.refs.count q :=
+      funext fun q => by rw [List.count_eq_zero.mpr fun hm => hsrc _ hm rfl]; rfl
+    have hH' : s'.V.heap = (s.V.freeObj a).heap := by rw [hV]; rfl
+    rw [hfil, e] at k
+    exact ⟨[a], by rw [hH', hL]; exact k⟩
   | _ =>
     have hH' : ∀ x, s'.V.heap x = s.V.heap x := fun x => by
-      rcases hH x with e | ⟨-, -, -, -, -, e⟩
+      rcases hH x with e | ⟨-, -, -, -, -, e⟩ | ⟨-, -, -, -, e, -⟩
       · exact e
+      · have := congrFun e x; simp at this
       · have := congrFun e x; simp at this
     refine ⟨[], ⟨by simp, fun x => by simp [hH']⟩, fun b _ y => by rw [hL],
       fun x ox ox' hx hx' => ?_⟩

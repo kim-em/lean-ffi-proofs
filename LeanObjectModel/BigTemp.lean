@@ -661,9 +661,10 @@ theorem OtherStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A 
     · rw [ho] at h₁; cases h₁; rw [h₂] at ho'; cases ho'; exact (mtMove_decRef hdec).frozen hfz
     · rw [e] at ho'; cases ho'
   | alloc ha =>
-    rcases ha.heap a with e | ⟨h0, -⟩
+    rcases ha.heap a with e | ⟨h0, -⟩ | ⟨-, -, e, -⟩
     · exact hsame e
     · rw [ho] at h0; cases h0
+    · rw [e] at ho'; cases ho'
   | @slot _ _ _ _ y _ _ _ _ _ hQy _ _ hV =>
     refine hsame ?_
     rw [hV]; exact ite_eq_right_iff.mpr fun e => absurd (e ▸ hq) hQy
