@@ -1034,7 +1034,10 @@ and its exit are on main.
     closure and store of its value among them, `lean_array_push`'s
     append, a retag and scalar stores, a scalar array's bytes, a
     string's bytes with its length in characters kept tied to them when
-    it was (`Utf8Length`), under the runtime's
+    it was (`Utf8Length`), or a whole-object rewrite by code holding it
+    exclusively, `rewrite`, `CallStep.write`'s change, its bytes framed
+    to its storage and its encoding kept, not every byte of its unused
+    capacity; under the runtime's
     guard, `Obj.UpdateGuard`) is another thread's step
     (`EnvStep.update`) and the call's own (`OwnStep.update`, of an
     object it holds or a ref or thunk the caller lends it, not
@@ -1596,47 +1599,68 @@ and its exit are on main.
     exactly the phase's skips, `ReleaseSkips`, `OverSkips`); what runs after the
     code's return is asked at the state `OverReturn`'s own step leaves
     (`OverExit`, its ledger and tokens explicit) from the end of the
-    code run `CodeRunsAt` gives, carried in `CodeRunsAt`'s witness (`P`).
-    The code's run is tied to its contract by `CodeRunsAt`: from that
-    one entry, in the discipline and laid out, each successful
-    `spec.Post` outcome is the end of some run of the callee's frame
-    (`GRun` of `OwnStep`s and `OtherStep`s), at that outcome's view and
-    bytes, holding the reference to its result and no storage token, at
-    which `P` holds. It is an endpoint
-    claim, not a trace one: some run of the step rules reaches the
-    outcome, not necessarily the code's own operations. It is a
-    hypothesis: the sequential contract
-    (`CodeSpec.Legal`, a `LegalRun` of `CallStep`s) does not give it
-    yet. It is framed so that it can be derived as a theorem rather than
-    replaced (A3): stated of one entry, any of the discipline's, for a
-    `P` that holds at the lifted run's end. Beyond the step support
-    below, the lifting needs a premise relating the legal run to the
-    caller's protected objects `Q`: that it changes no single-threaded
-    object of `Q` (`OwnStep` forbids it, `CodeSpec.Legal` does not: a
-    legal callee may free an exclusive argument the discipline lets be
-    in `Q`, which no `GRun` matches, `GRun.call` keeping
-    `Discipline.present`), and one on reservations (on a profile wider
-    than 48 bits `CallStep.reserve` may reserve a free-only block at or
-    above `2^48`, where `AllocStep.reserve` asks `Packable`; this bars a
-    step-by-step lifting, not an endpoint-only witness).
-    Deriving it from `CodeSpec.Legal` would need: an own step for an
-    in-place write (`CallStep.write` has no `OwnStep`; item D adds
-    in-place own updates of protected objects, and unprotected
-    exclusive ones need the same); `CallStep.drop` with `OwnStep`'s
-    ledger and allocator-backing conditions on what the drop can
-    exhaust (`DropPreGlobal`; `CallStep.drop` has `TaskFree`, which
-    lacks them, though it excludes more tasks: any reachable task with a
-    tracked count, where `DropPreGlobal` excludes only those the drop
-    can exhaust), or those conditions derived at each step from the
-    discipline, and, on a profile wider than 48 bits, a premise that
-    what an own drop exhausts beyond its root is packable (`DropFrees`
-    asks `Packable` of it; `CallStep.drop` can delete an allocator-backed
-    argument's child at or above `2^48`); `CallStep.free` with an exclusive free's own-step
-    obligations (`FreeObjectPreGlobal`, `StaleOnly`, allocator
-    backing); a read rule (`CallState.Reads`) inside what the callee
-    reaches (`CallAccessible`, `CallState.Reads.callAccessible_of_discipline`);
-    and a theorem lifting each `CallStep` to `OwnStep`s from a state of
-    the discipline (none exists). Indexed so, the hypotheses no longer
+    code's lifted return state, carried in `CodeLiftsAt`'s `P`.
+    The code's run is a theorem (`CodeLiftsAt.codeRunsAt`, giving
+    `CodeRunsAt`: from that one entry each successful `spec.Post`
+    outcome is the end of a run of the callee's frame at that outcome's
+    view and bytes, holding the reference to its result and no storage
+    token, at which `P` holds), from the code's sequential contract,
+    which `ApplyDom` asks at that entry (`CodeLiftsAt`): the code's
+    legality (`CodeSpec.Legal`), for each successful execution with an
+    operation the lift's entry conditions (`LiftEntry`), and `P` at each
+    lifted return state. The lift (`CallLift.lean`): a call state `s`
+    with skips `K` since the entry `κ` is the run state `κ.lift K s`
+    (`RunState.lift`: `s`'s view and bytes, the other threads'
+    references `κ`'s less the call's at entry, plus the call's, the
+    ledger `κ`'s and `K`, the call's raw and reserved blocks as its
+    tokens), and each `CallStep` in its domain (`LiftStepOK`) is a run
+    of own steps between lifted states recording the skips
+    `CallStepSkips` admits (`CallStep.liftOwn`; a retain as
+    `Prim.incRefN`, a drop as `Prim.decRef`, a free as
+    `Prim.freeObject`, a write as an `OwnStep.update` rewriting the whole
+    object, `UpdateAct.rewrite`, and the storage operations as
+    `AllocStep`s, `AllocStep.reserve` now at any object address, packable
+    or not, as `CallStep.reserve`'s), so a legal run is one
+    (`LegalRun.liftOwn`, `LegalRun.liftOwn_entry`). `LiftStepOK` asks
+    what neither the discipline, the layout nor the operation rules
+    give, and every clause of it follows, at every state of the run
+    (`LiftStepOK.of_entry`), from conditions on the entry alone that the
+    run keeps (`LiftEntry`): the ledger premise (`CallReads`), the
+    storage of what the call reads (`DropStorage`), the declared globals
+    held by the caller or persistent, no object of `Q` read but a
+    persistent one, and the counts in range; what a later state reads
+    its entry read or is fresh (`StepBack`), no operation changes a
+    persistent object (`CallStep.keep_persistent`), and the objects of
+    `Q` are present (`Discipline.present`). The entry conditions are
+    sufficient, not exact (a run never touching an object of `Q` it can
+    read fails `protect`, as Codex's round 2 has it; such runs still
+    lift step by step through `CallStep.liftOwn`). Each entry condition
+    fails at a fixture's entry in
+    `tests/LeanObjectModelTests/CallLift.lean`, which also lifts a drop
+    from an entry meeting them all; at each but `ranges` (a check of the
+    field alone) a legal operation there is outside the domain. The
+    domain's clauses exercised so by legal operations: a retain's declared
+    globals held by the call or its caller or persistent; a drop's ledger
+    entries about what it exhausts `stale`, what it frees
+    allocator-backed and, but the root, packable (a child at `2^48` on
+    `aarch64_va52`), and no single-threaded object of `Q` touched; a
+    free's object not of `Q`, with only `stale` entries about it (a
+    pending acquisition by another thread makes count 1 not exclusive;
+    for it and for `Q`, no run of own steps reaches the lifted next
+    state at all; the write's same two clauses and the retain's `Q`
+    clause have no fixture of their own), a free's allocator-backed, and a write's
+    lost references on no owning path to a shared object of `Q`
+    (`keepQ`). A valid UTF-8 string stays so under `CallStep.write`
+    (`Utf8Length`, now a premise of the trusted rule: compiled code
+    changes a string's bytes only through the runtime's string
+    operations, each leaving a valid string given valid operands; tested in
+    `CallLift.lean`), which `UpdateAct.rewrite` keeps as the `string` arm
+    does. An update may change bytes no encoding pins (an array's or a
+    string's unused capacity), as #105's note has it for assumed
+    steps. The lift is sequential: the code's run is its own steps
+    alone, so a contract that names another thread's step inside the
+    code (the tested `relSpec`) is no legal run and falls to a
+    concurrent contract (item A3c). Indexed so, the hypotheses no longer
     range over other states of the same fields (Codex's round-3
     examples, tested on reachable states: a `MarkSplit.start` parking a
     reference after the return, which the next application's `hcom`
@@ -1657,12 +1681,12 @@ and its exit are on main.
     same fields with extra skips (for a closure capturing a frozen
     object, retaining the capture then dropping the closure, which adds
     a skipped increment and drop the release never records) reaches no
-    entry state (tested), and `CodeRunsAt` is not asked there. The code's end
+    entry state (tested), and the code's contract is not asked there. The code's end
     is pinned to the outcome's view and bytes, a sequential end. The
-    tested release during the code (`relSpec`) is an endpoint-only
-    hypothesis: its `Post` names the other thread's release, but no
-    legal sequential trace has that outcome (its observation is empty
-    while the heap changes); the missing link is a projection of a
+    tested release during the code (`relSpec`) is not admitted: its
+    `Post` names the other thread's release, but no legal sequential
+    trace has that outcome (its observation is empty while the heap
+    changes, `rel_not_legal`); the missing link is a projection of a
     concurrent execution onto the code's contract. A concurrent application (`OverReturn` and the recursion at the
     code run's own end, the contract tied by the execution's trace) is
     not stated. The composed run's form is `GRun` from the entry
@@ -1700,12 +1724,13 @@ and its exit are on main.
     exhausts nothing: a freeing one is tested through
     `OverCall.composeRun` alone); and two drops in turn, the second
     freeing (`DecEach.ownRun`, the second's domain at the first's
-    end); and `ApplyAux.nestRun` of a protected closure at `-3` whose
-    code's contract is another thread's release of it, `CodeRunsAt` met
-    at the entry `OverEntry` names, where an entry of the same view and
-    bytes, reached from the same state by the call's retain and that
-    release, with the callee's frame holding all three references,
-    admits no such run; and, from a laid-out state of the discipline,
+    end); and, as a rejection test, not a composition, a protected
+    closure at `-3` whose code's contract is another thread's release of
+    it: no legal sequential run (`rel_not_legal`), so `ApplyDom` is not
+    met there and no `ApplyAux.nestRun` is composed, and an entry of the same view and bytes, reached
+    from the same state by the call's retain and that release, with the
+    callee's frame holding all three references, from which no run of
+    the callee reaches the release's end; and, from a laid-out state of the discipline,
     the composed run of `apply_oversat` to the state `OverExit` names,
     where the second round's commitment over a protected object with a
     pending increment holds, and another thread's marking start there
@@ -1760,11 +1785,11 @@ and its exit are on main.
     value not a protected object at a positive count other than `t`)
     follow; the result's reference is the call's. Non-vacuity
     (`tests/LeanObjectModelTests/OwnForce.lean`): an unforced thunk
-    whose exclusive closure's code returns its scalar argument while
-    another thread releases a shared object (`OtherStep.releaseLive`
-    inside the code's run), every premise of `ForceDom` discharged, the
-    thunk left holding the value, the closure freed and the shared
-    object at `-1`, through `ThunkForce.ownRun` and
+    whose exclusive closure's code returns its scalar argument with no
+    step (its sequential contract met, `CodeLiftsAt`; another thread's
+    step inside the code's run is a concurrent contract's case, A3c),
+    every premise of `ForceDom` discharged, the thunk left holding the
+    value and the closure freed, through `ThunkForce.ownRun` and
     `ThunkGetOwn.ownRun`; an unforced thunk whose closure's code
     returns a heap object the closure captures, its reference moving
     into the thunk and, through `ThunkGetOwn.ownRun`, a second one the
@@ -2292,8 +2317,11 @@ and its exit are on main.
       At the heap level, `EnvRC` picks each step's RC state afresh, so
       its bridges keep the `stale` bound as a premise (`hs`); a run over
       run states needs none (`GRun.interleaved_rely`). That an
-      application's code's run is a run of the step rules is
-      `CodeRunsAt`'s hypothesis (the entry on
+      application's code's run is a run of the step rules is derived
+      from its sequential contract (`CodeLiftsAt.codeRunsAt`, the
+      callee's own steps alone: no other thread steps inside the code,
+      only around it) under the
+      lift's conditions on the code's entry (`LiftEntry`, the entry on
       `GRun.call` below). That the runtime and the other threads
       preserve the ledger premise (`CallReads`) through a call stays a
       trusted premise;
@@ -2317,9 +2345,11 @@ and its exit are on main.
       allocated objects they do not reach it is derived,
       `TRun.balanced_protected`); for an application through a closure
       (nested in the caller's run, `OwnNest.lean`, `OwnApply.lean`),
-      that the code's run is one of the step rules' tied to its
-      contract (`CodeRunsAt`, a hypothesis of `ApplyAux.nestRun`: see
-      its entry above for what deriving it from `CodeSpec.Legal` needs),
+      that the code's sequential contract holds at its entry with each
+      observed run in its operations' lifted domains (`CodeLiftsAt`,
+      in `ApplyDom`, from which `CodeLiftsAt.codeRunsAt` derives the
+      code's run: see its entry above), a code whose contract names other
+      threads' steps inside it (a concurrent contract, item A3c),
       a concurrent application whose phases after the code run from
       the code run's own end rather than the contract's outcome, and the contracts'
       domain conditions neither the discipline nor the layout gives,

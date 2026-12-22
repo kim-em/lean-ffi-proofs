@@ -189,6 +189,16 @@ def InPlace (o o' : Obj) : Prop :=
   | .string .., .string .. => MarkKept o.1.other o'.1.other
   | _, _ => False
 
+/-- A string's bytes are valid UTF-8 (the core library's strict
+decoder, `String.fromUTF8?`) and its length in characters is their
+characters' count (trusted: docs/TRUST.md): the `m_size`/`m_length`
+pair of every string Lean makes from a `String`. -/
+def Utf8Length (data : List UInt8) (len : Nat) : Prop :=
+  (String.fromUTF8? ⟨data.toArray⟩).map String.length = some len
+
+instance (data : List UInt8) (len : Nat) : Decidable (Utf8Length data len) :=
+  inferInstanceAs (Decidable (_ = _))
+
 /-- A constructor's padding, the bytes of its last word past its
 fields and scalars, is zero, as `lean_alloc_ctor_memory` leaves it and
 field stores keep it (`lean_sharecommon_eq` compares it). Other kinds
@@ -268,13 +278,26 @@ inductive CallStep (E : RuntimeEnv A) (G : Nat → Prop) : CallState → CallSta
   exclusive, not a task
   and allocator-backed as its kind requires, not referring to itself,
   whose references are tokens the call holds or `o`'s. Only `a`'s extent
-  is written. -/
+  is written. A string valid as UTF-8 with its length its characters'
+  count stays so (`Utf8Length`): compiled code changes a string's bytes
+  only through the runtime's string operations (`lean_string_push`,
+  which encodes the `Char` it is given, `lean_string_append`,
+  `lean_string_utf8_set` and the other exported helpers; lean.h's inline
+  code writes no string byte but `lean_string_push`'s fast path and the
+  linearity mark in `m_other`), each of which leaves a valid string
+  given valid operands: `lean_string_append` copies its operand's bytes
+  unchecked, and `lean_mk_string_unchecked`, which makes the compiler's
+  literals, takes its bytes as valid, so a string is valid when what it
+  was made from was; a string made from bytes nothing checked is
+  outside. -/
   | write {s : CallState} {a : Nat} {o o' : Obj} {rd' : ByteReader} :
       0 < s.held a → s.view.heap a = some o → o.1.rc = 1 → o'.1.rc = 1 →
       o'.extent = o.extent → InPlace o o' → AllocBacked s.view a o' →
       (∀ size fs, o'.2 ≠ .sealed .task size fs) →
       a ∉ o'.2.refs → (∀ q, o'.2.refs.count q ≤ s.held q + o.2.refs.count q) →
       WritesOnly s.bytes rd' a o.extent → ObjAt A rd' a o' → ZeroPadded rd' a o' →
+      (∀ cap len data cap' len' data', o.2 = .string cap len data →
+        o'.2 = .string cap' len' data' → Utf8Length data len → Utf8Length data' len') →
       CallStep E G s ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
         fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw, s.resv⟩
   /-- `lean_free_object(a)` of an object `o` the call holds exclusively,

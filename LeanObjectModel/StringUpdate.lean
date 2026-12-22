@@ -196,12 +196,13 @@ theorem UpdateAct.stringAppend {o : Obj} {cap len₁ len₂ : Nat} {d₁ d₂ : 
     (by have := Utf8Length.le_length h₂; simp only [List.length_append]; omega)
     fun h₁ => h₁.append h₂
 
-/-- An update of a string is `UpdateAct.string`'s: a string's bytes and
-length rewritten within its capacity, a valid string kept valid, no
-reference consumed or produced. -/
+/-- An update of a string is a string's bytes and length rewritten
+within its capacity, a valid string kept valid, no reference consumed or
+produced (`UpdateAct.string`, or a whole rewrite, `UpdateAct.rewrite`,
+which may also set the linearity mark). -/
 theorem UpdateAct.of_string {o o' : Obj} {c p : Nat → Nat} {cap len : Nat} {d : List UInt8}
     (h : UpdateAct o o' c p) (ho : o.2 = .string cap len d) :
-    ∃ len' d', o' = (o.1, .string cap len' d') ∧ d'.length + 1 ≤ cap ∧ len' ≤ d'.length ∧
+    ∃ len' d', o'.2 = .string cap len' d' ∧ d'.length + 1 ≤ cap ∧ len' ≤ d'.length ∧
       (Utf8Length d len → Utf8Length d' len') ∧ c = (fun _ => 0) ∧ p = (fun _ => 0) := by
   cases h with
   | push he => rw [ho] at he; cases he
@@ -211,6 +212,20 @@ theorem UpdateAct.of_string {o o' : Obj} {c p : Nat → Nat} {cap len : Nat} {d 
   | string he hcap hle hu =>
     rw [ho] at he; simp only [ObjBody.string.injEq] at he; obtain ⟨rfl, rfl, rfl⟩ := he
     exact ⟨_, _, rfl, hcap, hle, hu, rfl, rfl⟩
+  | rewrite hip _ hext hwf hutf =>
+    obtain ⟨h₀, b⟩ := o
+    obtain ⟨h₁, b'⟩ := o'
+    simp only at ho
+    subst ho
+    cases b' with
+    | string cap' len' d' =>
+      have hc : cap' = cap := by
+        simp only [Obj.extent] at hext; omega
+      subst hc
+      obtain ⟨-, -, -, -, -, -, -, hcap, hle⟩ := hwf
+      refine ⟨len', d', rfl, hcap, hle, hutf _ _ _ _ _ _ rfl rfl, ?_, ?_⟩ <;>
+        exact funext fun q => by simp [ObjBody.refs, ObjBody.fields]
+    | _ => simp [InPlace] at hip
 
 /-- **The append's in-place effect is an update exactly when it fits
 and the right operand is valid**, from a valid left operand: room for
@@ -227,7 +242,7 @@ theorem UpdateAct.stringAppend_iff {hdr : ObjHdr} {cap len₁ len₂ : Nat} {d�
   constructor
   · intro h
     obtain ⟨len', d', he, hcap, -, hu, rfl, rfl⟩ := h.of_string rfl
-    simp only [Prod.mk.injEq, ObjBody.string.injEq, true_and] at he
+    simp only [ObjBody.string.injEq, true_and] at he
     obtain ⟨rfl, rfl⟩ := he
     exact ⟨by simpa using hcap, h₁.of_append (hu h₁), rfl, rfl⟩
   · rintro ⟨hcap, h₂, rfl, rfl⟩

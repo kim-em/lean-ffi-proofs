@@ -561,8 +561,8 @@ theorem CallStep.anyRoom {E : RuntimeEnv A} {G : Nat → Prop} {s t : CallState}
   | alloc hp hn hm hA => exact .alloc hp hn hm ⟨hA.1, E.fresh_ok _ _ hA.2.1, hA.2.2⟩
   | init hb hq hm hw => exact .init hb hq hm hw
   | publish hr ho h1 hh hz hnt hle => exact .publish hr ho h1 hh hz hnt hle
-  | write hh ha h1 h1' he hip hab hnt hself hle hw ho' hz =>
-    exact .write hh ha h1 h1' he hip hab hnt hself hle hw ho' hz
+  | write hh ha h1 h1' he hip hab hnt hself hle hw ho' hz hu =>
+    exact .write hh ha h1 h1' he hip hab hnt hself hle hw ho' hz hu
   | free hh ha h1 hk hf => exact .free hh ha h1 hk hf
   | freeRaw hb hw => exact .freeRaw hb hw
   | reserve h => exact .reserve ⟨h.1, E.reserve_ok _ _ h.2.1, h.2.2⟩

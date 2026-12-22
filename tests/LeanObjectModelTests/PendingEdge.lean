@@ -390,7 +390,6 @@ theorem upd₁ : UpdateStep A Q (fun _ => 0) (fun _ => 0) s₀.g s₁.g 0x300 (E
     have he : (E 9).extent = 16 := by decide
     have hl : (leBytes 8 9).length = 8 := by decide
     simp only [he, hl, List.length_nil, Layout.ctorObjsOff] at h1 h2; omega
-  stutter := .inr (by simp [E, leBytes])
 
 /-- The third thread's update is another thread's step: it changes only
 its own box, which it alone holds. -/
@@ -448,7 +447,6 @@ theorem upd₂ : UpdateStep A Q₀ (fun _ => 0) (fun _ => 0) s₁.g s₂.g 0x200
   writes := writes₂
   objAt _ := enc₂.1 (0x200, S 3) (by simp [l₂])
   padded _ _ _ h := nomatch h
-  stutter := .inr (by simp [S])
 
 /-- **The call's in-place update as its own step**, on a borrowed
 single-threaded ref (`Ref.set`, `lean_st_ref_swap`): the ref is outside the own

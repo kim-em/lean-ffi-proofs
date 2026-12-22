@@ -150,7 +150,6 @@ theorem update_clean : UpdateStep A (fun _ => False) (fun _ => 0) (fun _ => 0) g
   writes := writes_clean
   objAt _ := objAt₁
   padded _ := padded₁
-  stutter := .inr (by simp [P])
 
 /-! ## `keepQ`'s same-target exemption -/
 
@@ -208,7 +207,6 @@ theorem update_swap : UpdateStep A (· = 0x40) (single 0x40) (single 0x40) gK gK
   writes _ _ := rfl
   objAt := id
   padded := id
-  stutter := .inl rfl
 
 example : gK.V.heap 0x40 = some B ∧ B.1.rc < 0 := ⟨rfl, by decide⟩
 
@@ -252,6 +250,10 @@ theorem not_push_full {o' : Obj} {c p : Nat → Nat} (h : UpdateAct (Arr2 [0x40,
   | layout he => simp [Arr2] at he
   | sarray he => simp [Arr2] at he
   | string he => simp [Arr2] at he
+  | rewrite _ _ _ hwf _ =>
+    obtain ⟨hd, b⟩ := o'
+    simp only at hsz; subst hsz
+    exact absurd hwf.2.2.2.2.2.2.2 (by decide)
 
 /-! ## The count arms -/
 
@@ -309,6 +311,7 @@ theorem not_string_len {c p : Nat → Nat}
     simp only [Str, ObjBody.string.injEq] at he; obtain ⟨-, rfl, rfl⟩ := he
     exact absurd (hu (by decide)) (by decide)
   | store hs => cases hs
+  | rewrite _ _ _ _ hu => exact absurd (hu _ _ _ _ _ _ rfl rfl (by decide)) (by decide)
 
 /-- A valid string's bytes rewritten to bytes that are not UTF-8 (a
 lead byte twice), the length fitting, are not an update; -/
@@ -319,6 +322,7 @@ theorem not_string_malformed {c p : Nat → Nat}
     simp only [Str, ObjBody.string.injEq] at he; obtain ⟨-, rfl, rfl⟩ := he
     exact absurd (hu (by decide)) (by decide)
   | store hs => cases hs
+  | rewrite _ _ _ _ hu => exact absurd (hu _ _ _ _ _ _ rfl rfl (by decide)) (by decide)
 
 /-- a string already not UTF-8 is bounded by its storage alone. -/
 example : UpdateAct (Str 1 [0xA9]) (Str 2 [0xA9, 0x61]) (fun _ => 0) (fun _ => 0) :=

@@ -454,25 +454,6 @@ theorem eApply' (E : RuntimeEnv A) :
   refine ⟨rfl, ?_⟩
   first | trivial | (simp [DecEach, box_isScalar]) | exact ⟨rfl, rfl⟩
 
-/-- The identity's run from any entry (`OwnApply.idRuns` on this fixture's
-protected objects). -/
-theorem eIdRuns {hf : Nat → Nat} {κ : RunState} {P : Nat → RunState → Prop} (hP : P (box 0) κ)
-    (V₀ : AllocView) (rd₀ : ByteReader) : CodeRunsAt A eQ hf κ idSpec [box 0] V₀ rd₀ P := by
-  intro _ _ _ hidle hV hrd hm htok _ g V₂ rd₂ hpost
-  obtain ⟨obs, -, hg, rfl, rfl⟩ := hpost
-  simp only [List.cons.injEq, and_true] at hg
-  subst hg
-  refine ⟨_, _, κ, .done _, hV, hrd, ?_, htok, hidle, hP⟩
-  rw [hm]; funext q
-  show argRefs [box 0] q = resultRefs (box 0) q
-  simp only [argRefs, resultRefs]
-  by_cases e : q = box 0
-  · subst e; simp [box_isScalar]
-  · by_cases hs : IsScalar q
-    · simp [hs, e]
-    · simp only [hs, ↓reduceIte, e, false_and]
-      exact List.count_eq_zero.mpr (by simp [e])
-
 theorem e_notQ40 (h : eQ 0x40) : False := by rcases h with h | h <;> cases h
 
 theorem eDom (E : RuntimeEnv A) : ApplyDom A eQ ehf idSpecs E 3 es 0x40 [box 0, box 3] := by
@@ -490,7 +471,7 @@ theorem eDom (E : RuntimeEnv A) : ApplyDom A eQ ehf idSpecs E 3 es 0x40 [box 0, 
   refine ⟨fun h => (nomatch h), fun _ h => absurd rfl h, fun spec hS n V₀ rd₀ _ s₁ _ => ?_⟩
   simp only [idSpecs, ↓reduceIte, Option.some.injEq] at hS
   subst hS
-  refine eIdRuns ⟨fun _ h => absurd rfl h, fun V₃' rd₃' _ τ _ => ?_⟩ V₀ rd₀
+  refine OwnApply.idLifts (by decide) ⟨fun _ h => absurd rfl h, fun V₃' rd₃' _ τ _ => ?_⟩ V₀ rd₀
   rw [iteT (box_isScalar 0)]
   show DecEachDom A eQ ehf τ [box 3]
   simp only [DecEachDom]

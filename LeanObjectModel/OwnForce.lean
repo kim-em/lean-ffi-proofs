@@ -23,8 +23,8 @@ single-threaded path (`ThunkForce`) is, in the runtime's order:
 2. `lean_apply_1(c, lean_box(0))`, which consumes `c`: its release (the
    exclusive free, or the fixed arguments' increments and the drop) and
    then the code, with other threads' steps anywhere
-   (`ApplyAux.nestRun`, the code's run tied to its contract by
-   `CodeRunsAt`);
+   (`ApplyAux.nestRun`, the code's run derived from its sequential
+   contract, `CodeLiftsAt.codeRunsAt`);
 3. `m_value` set to the result (`SlotStore.thunkValue`, an in-place
    update, the result's reference moving into the thunk), which is
    returned borrowed.
@@ -144,8 +144,7 @@ theorem OwnStep.thunkClaim {Q : Nat → Prop} {hf : Nat → Nat} (σ : RunState)
       raw := rfl, resv := rfl, marks := rfl,
       writes := fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega),
       objAt := fun _ => hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX,
-      padded := fun _ objs sc h => (by cases h),
-      stutter := .inr fun h => (by simp at h; exact hc h.symm) }
+      padded := fun _ objs sc h => (by cases h) }
     (.inr ⟨size, [0, c], .inr rfl, by omega⟩) hpriv (fun _ => Nat.zero_le _)
     (by funext q; simp [RunState.thunkClaim]) rfl rfl hidle
 
@@ -177,8 +176,7 @@ theorem OwnStep.thunkValue {Q : Nat → Prop} {hf : Nat → Nat} (u : RunState) 
       dels := rfl, raw := rfl, resv := rfl, marks := rfl,
       writes := fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega),
       objAt := fun _ => hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX,
-      padded := fun _ objs sc h => (by cases h),
-      stutter := .inr fun h => (by simp at h; exact hr0 h) }
+      padded := fun _ objs sc h => (by cases h) }
     (.inr ⟨size, [0, 0], .inr rfl, by omega⟩) hpriv hm
     (by funext q; simp [RunState.thunkStore]) rfl rfl hidle
 
@@ -246,8 +244,8 @@ gives, at the states where the steps run:
   through owning edges;
 - at the state the exchange leaves (`RunState.thunkClaim`, at the
   exchange's bytes), the domain of `lean_apply_1(c, lean_box(0))`
-  (`ApplyDom`, its code's run tied to its contract there by
-  `CodeRunsAt`), the thunk protected;
+  (`ApplyDom`, its code's sequential contract there, `CodeLiftsAt`),
+  the thunk protected;
 - of each return of that application, a scalar result is a 64-bit word
   (a heap result's address is derived from the layout).
 The thunk's state at the code's end (still both slots null, its count

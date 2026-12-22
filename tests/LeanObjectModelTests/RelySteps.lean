@@ -1935,7 +1935,6 @@ theorem reserve (rd : ByteReader) : AllocStep A (fun _ => 0) (fun _ => 0) (a₃ 
   refine .reserve (p := 0x80) (by decide)
     ⟨fun a o h => ?_, by simp only [a₃]; decide, by simp only [a₃]; decide⟩
     rfl (fun _ _ => rfl) rfl rfl rfl rfl (by simp only [a₃, a₄]; decide) rfl
-    (by unfold Packable; decide)
   simp only [a₃, V₃, AllocView.publish] at h
   split at h
   · rename_i e; subst e; cases h; exact .inr (by decide)
@@ -2749,5 +2748,28 @@ example : ¬ Obj.SlotGuard (⟨Layout.rcStuckSt, 16, 0, Layout.tagRef⟩, .seale
 example : ¬ Obj.SlotGuard (⟨1, 24, 0, Layout.tagTask⟩, .sealed .task 24 [0]) := fun h => h
 
 end SlotRelease
+
+/-- **A whole-object rewrite** (`UpdateAct.rewrite`, `CallStep.write`'s
+change): a constructor retagged with both object fields replaced at once,
+`[0x100, 0x200]` to `[0x200, 0x200]`, which no single `store` or `layout`
+is. The thread gives one reference to `0x200` and takes back the one to
+`0x100`. -/
+example : ∃ c p, UpdateAct ((⟨1, 24, 2, 0⟩ : ObjHdr), .ctor [0x100, 0x200] [])
+    ((⟨1, 24, 2, 1⟩ : ObjHdr), .ctor [0x200, 0x200] []) c p ∧
+    c 0x200 = 1 ∧ p 0x100 = 1 ∧ c 0x100 = 0 ∧ p 0x200 = 0 :=
+  ⟨_, _, .rewrite ⟨rfl, rfl, rfl⟩ rfl rfl (by decide) (fun _ _ _ _ _ _ h => nomatch h), by decide, by decide, by decide, by decide⟩
+
+/-- **A free-only reservation at `2^48`** (`AllocStep.reserve`, on
+`aarch64_va52`): a block mimalloc's zero-size request may grant there,
+as `CallStep.reserve` admits, though the deletion worklist cannot link
+an object there (`Packable`; an object may sit at `2^48` on this
+profile, as `CallLift.lean`'s `pV_wf` lays one out): the reservation is
+free-only, never an object, so never enters that worklist. -/
+example (s : GState) (hap : s.V.Apart (2 ^ 48) (miMallocExtent 0)) :
+    ¬ Packable (2 ^ 48) ∧ AllocStep .aarch64_va52 (fun _ => 0) (fun _ => 0) s
+      { s with V := { s.V with pending := (2 ^ 48, miMallocExtent 0) :: s.V.pending },
+               resv := (2 ^ 48, miMallocExtent 0) :: s.resv } :=
+  ⟨by unfold Packable; decide,
+    .reserve (by decide) hap rfl (fun _ _ => rfl) rfl rfl rfl rfl rfl rfl⟩
 
 end LeanObjectModelTests.RelySteps
