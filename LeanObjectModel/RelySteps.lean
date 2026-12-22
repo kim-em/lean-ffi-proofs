@@ -1539,7 +1539,7 @@ def PendingOp.OK (g : GState) : PendingOp → Prop
   | .acquire a n l => n ≤ Layout.rcIncMax ∧ l.OK g a ∧ ∀ y ∈ l.nodes, g.NoClosureLender y
   | .writer w => ∀ y ∈ w.nodes, y ∉ g.D ∧ ∃ h cap ys, g.V.heap y = some (h, .array cap ys)
   | .refGet x w _ l => w ≠ 0 ∧ x ∉ g.D ∧
-      (∃ h size, g.V.heap x = some (h, .sealed .ref size [0]) ∧ isUnshared h.rc = false ∧ h.rc ≠ 0) ∧
+      (∃ h size, g.V.heap x = some (h, .sealed .ref size [0]) ∧ isUnshared h.rc = false) ∧
       g.winCount x ≤ 1 ∧
       (¬ IsScalar w → ∃ ow, g.V.heap w = some ow ∧ isUnshared ow.1.rc = false) ∧
       l.OK g x ∧ (∀ y ∈ l.nodes, g.NoClosureLender y) ∧ x ∉ l.nodes
@@ -3524,7 +3524,6 @@ inductive PendStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GStat
       s'.marks = s.marks → s'.pend = .refGet x w false l :: s.pend →
       WritesOnly s.rd s'.rd x (Obj.extent (h, .sealed .ref size [w])) →
       (ObjAt A s.rd x (h, .sealed .ref size [w]) → ObjAt A s'.rd x (h, .sealed .ref size [0])) →
-      h.rc ≠ 0 →
       PendStep A (fun _ => 0) (fun q => if q = w ∧ ¬ IsScalar w then 1 else 0) s s'
   | getInc {s s' : GState} {x w : Nat} {l : Lender} :
       .refGet x w false l ∈ s.pend →
@@ -3547,7 +3546,6 @@ inductive PendStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GStat
       (ObjAt A s.rd x (h, .sealed .ref size [0]) → ObjAt A s'.rd x (h, .sealed .ref size [w])) →
       isUnshared h.rc = false →
       (¬ IsScalar w → ∃ ow, s.V.heap w = some ow ∧ isUnshared ow.1.rc = false ∧ ¬ s.Marked w) →
-      h.rc ≠ 0 →
       PendStep A (fun q => if q = w ∧ ¬ IsScalar w then 1 else 0) (fun _ => 0) s s'
   | relCheck {s s' : GState} {t a : Nat} {o : Obj} :
       t < threadBound → t ∉ s.releasers → a ∉ s.D → s.V.heap a = some o →
@@ -10992,19 +10990,27 @@ theorem PendStep.incPending_drop {c p : Nat → Nat} {s s' : GState} (h : PendSt
   | relCommit _ _ _ _ _ _ _ _ _ _ hL => rw [hL] at hq; omega
   | relAbort _ _ _ _ _ hL => rw [hL] at hq; omega
 
-/-- A persistent object after an operation in flight's step was there
-before it, unchanged: a store writes its fresh destination's slot (at
-count 1), a resolution moves a count that is not persistent unless it
-leaves it so (`incRefN_ne_zero`), a commit a multi-threaded one. -/
-theorem PendStep.persistent_back {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p s s')
-    {r : Nat} {o' : Obj} (ho' : s'.V.heap r = some o') (h0 : o'.1.rc = 0) : s.V.heap r = some o' := by
+/-- **A persistent object after an operation in flight's step** was there
+before it, unchanged, or is a ref whose window the step opens or closes
+(PREF: a window on a persistent ref, `PendStep.getOpen`, `getClose`), its
+header kept and its slot exchanged, the step changing the count of a
+record of a window on it. Otherwise: a store writes its fresh
+destination's slot (at count 1), a resolution moves a count that is not
+persistent unless it leaves it so (`incRefN_ne_zero`), a commit a
+multi-threaded one. -/
+theorem PendStep.persistent_back_or {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p s s')
+    {r : Nat} {o' : Obj} (ho' : s'.V.heap r = some o') (h0 : o'.1.rc = 0) :
+    s.V.heap r = some o' ∨
+      ∃ hd size v v', s.V.heap r = some (hd, .sealed .ref size [v]) ∧
+        o' = (hd, .sealed .ref size [v']) ∧
+        ∃ w b l, s'.pend.count (.refGet r w b l) ≠ s.pend.count (.refGet r w b l) := by
   cases h with
-  | start _ _ _ _ _ _ _ _ _ _ _ _ _ _ hV => rw [hV] at ho'; exact ho'
+  | start _ _ _ _ _ _ _ _ _ _ _ _ _ _ hV => rw [hV] at ho'; exact .inl ho'
   | @store _ _ w hd cap xs a _ _ _ _ _ _ _ _ hV _ _ _ _ _ _ _ _ _ _ _ hrc =>
     rw [hV] at ho'; simp only [LeanHeap.set] at ho'
     split at ho'
     · cases ho'; rw [hrc] at h0; cases h0
-    · exact ho'
+    · exact .inl ho'
   | @resolve _ _ w a o L₀ _ _ _ _ _ ho hr _ _ _ hi =>
     obtain ⟨o₁, ho₁, hV', -, -⟩ := hi
     rw [ho] at ho₁; cases ho₁
@@ -11012,11 +11018,11 @@ theorem PendStep.persistent_back {c p : Nat → Nat} {s s' : GState} (h : PendSt
     split at ho'
     · subst r; rw [ho] at ho'; simp only [Option.map_some, Option.some.injEq] at ho'; subst ho'
       by_cases hz : o.1.rc = 0
-      · rw [ho, Obj.with_rc_eq (o := o) (by rw [hz, incRefN_zero])]
+      · exact .inl (by rw [ho, Obj.with_rc_eq (o := o) (by rw [hz, incRefN_zero])])
       · exact absurd h0 (incRefN_ne_zero _ hr hz)
-    · exact ho'
-  | finish _ _ _ _ _ hV => rw [hV] at ho'; exact ho'
-  | begin _ _ _ _ _ _ _ hV => rw [hV] at ho'; exact ho'
+    · exact .inl ho'
+  | finish _ _ _ _ _ hV => rw [hV] at ho'; exact .inl ho'
+  | begin _ _ _ _ _ _ _ hV => rw [hV] at ho'; exact .inl ho'
   | @commit _ _ a n l o L₀ _ _ ho hrc _ _ _ hi =>
     obtain ⟨o₁, ho₁, hV', -, -⟩ := hi
     rw [ho] at ho₁; cases ho₁
@@ -11024,15 +11030,17 @@ theorem PendStep.persistent_back {c p : Nat → Nat} {s s' : GState} (h : PendSt
     split at ho'
     · subst r; rw [ho] at ho'; simp only [Option.map_some, Option.some.injEq] at ho'; subst ho'
       simp only at h0; omega
-    · exact ho'
-  | @getOpen _ _ x w hd size _ hx _ _ _ _ _ _ _ hV _ _ _ _ _ _ _ _ _ _ hnz =>
+    · exact .inl ho'
+  | @getOpen _ _ x w hd size l hx _ _ _ _ _ _ _ hV _ _ _ _ _ _ _ hpd =>
     rw [hV] at ho'; simp only [LeanHeap.set] at ho'
     split at ho'
-    · cases ho'; exact absurd h0 hnz
-    · exact ho'
+    · next e =>
+      subst e; cases ho'
+      exact .inr ⟨hd, size, w, 0, hx, rfl, w, false, l, by rw [hpd]; simp⟩
+    · exact .inl ho'
   | @getInc _ _ _ w _ _ hsc hpt =>
     by_cases hs : IsScalar w
-    · rw [(hsc hs).1] at ho'; exact ho'
+    · rw [(hsc hs).1] at ho'; exact .inl ho'
     · obtain ⟨o, -, ho, hr, -, -, hi, -⟩ := hpt hs
       obtain ⟨o₁, ho₁, hV', -, -⟩ := hi
       rw [ho] at ho₁; cases ho₁
@@ -11040,15 +11048,19 @@ theorem PendStep.persistent_back {c p : Nat → Nat} {s s' : GState} (h : PendSt
       split at ho'
       · subst r; rw [ho] at ho'; simp only [Option.map_some, Option.some.injEq] at ho'; subst ho'
         by_cases hz : o.1.rc = 0
-        · rw [ho, Obj.with_rc_eq (o := o) (by rw [hz, incRefN_zero])]
+        · exact .inl (by rw [ho, Obj.with_rc_eq (o := o) (by rw [hz, incRefN_zero])])
         · exact absurd h0 (incRefN_ne_zero 1 hr hz)
-      · exact ho'
-  | @getClose _ _ x w hd size _ _ hx _ _ _ hV _ _ _ _ _ _ _ _ _ _ _ _ hnz =>
+      · exact .inl ho'
+  | @getClose _ _ x w hd size l hmem hx _ _ _ hV _ _ _ _ _ _ _ hpd =>
     rw [hV] at ho'; simp only [LeanHeap.set] at ho'
     split at ho'
-    · cases ho'; exact absurd h0 hnz
-    · exact ho'
-  | relCheck _ _ _ _ _ _ _ hV => rw [hV] at ho'; exact ho'
+    · next e =>
+      subst e; cases ho'
+      refine .inr ⟨hd, size, 0, w, hx, rfl, w, true, l, ?_⟩
+      have hpos := List.count_pos_iff.2 hmem
+      rw [hpd, List.count_erase_self]; omega
+    · exact .inl ho'
+  | relCheck _ _ _ _ _ _ _ hV => rw [hV] at ho'; exact .inl ho'
   | @relCommit _ _ _ a o _ _ _ ho hst hrc _ _ hi =>
     obtain ⟨o₁, ho₁, hV', -, -⟩ := hi
     rw [ho] at ho₁; cases ho₁
@@ -11056,8 +11068,32 @@ theorem PendStep.persistent_back {c p : Nat → Nat} {s s' : GState} (h : PendSt
     split at ho'
     · subst r; rw [ho] at ho'; simp only [Option.map_some, Option.some.injEq] at ho'; subst ho'
       simp only at h0; omega
-    · exact ho'
-  | relAbort _ _ hV => rw [hV] at ho'; exact ho'
+    · exact .inl ho'
+  | relAbort _ _ hV => rw [hV] at ho'; exact .inl ho'
+
+/-- A persistent object after an operation in flight's step that opens
+or closes no window on it was there before it, unchanged
+(`PendStep.persistent_back_or`). The premise is needed: a window on a
+persistent ref (PREF) empties its slot and writes it back, its count 0
+throughout (`LeanObjectModelTests.GetWindow.persistent_back_needs_quiet`);
+what it keeps are its header (`PendStep.persistent_header_back`) and, read
+as retention reads it, its body (`PendStep.persistent_log_back`). -/
+theorem PendStep.persistent_back {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p s s')
+    {r : Nat} (hquiet : ∀ w b l, s'.pend.count (.refGet r w b l) = s.pend.count (.refGet r w b l))
+    {o' : Obj} (ho' : s'.V.heap r = some o') (h0 : o'.1.rc = 0) : s.V.heap r = some o' := by
+  rcases h.persistent_back_or ho' h0 with e | ⟨-, -, -, -, -, -, w, b, l, hne⟩
+  · exact e
+  · exact absurd (hquiet w b l) hne
+
+/-- **A persistent object's header after an operation in flight's step**
+was its header before it (`PendStep.persistent_back_or`): a window on a
+persistent ref exchanges its slot alone. -/
+theorem PendStep.persistent_header_back {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p s s')
+    {r : Nat} {o' : Obj} (ho' : s'.V.heap r = some o') (h0 : o'.1.rc = 0) :
+    ∃ o, s.V.heap r = some o ∧ o.1 = o'.1 := by
+  rcases h.persistent_back_or ho' h0 with e | ⟨hd, size, v, -, hx, rfl, -⟩
+  · exact ⟨o', e, rfl⟩
+  · exact ⟨_, hx, rfl⟩
 
 /-- An edge writer parks its destination. -/
 theorem EdgeWriter.parked_dst (w : EdgeWriter) : 1 ≤ w.parked w.dst := by
@@ -11284,11 +11320,11 @@ theorem GState.PendingWF.step {g g' : GState} (hw : g.PendingWF)
     obtain ⟨⟨o', ho', hb, -⟩, hD', -⟩ := hn y hy _ hys
     exact ⟨hD', o'.1, cap, ys, by rw [ho']; exact congrArg some (Prod.ext rfl hb)⟩
   | refGet x w b l =>
-    obtain ⟨hw0, -, ⟨h, size, hx, hxs, hnz⟩, hc, hws, hok, hncl, hxn⟩ := hok
-    obtain ⟨⟨o', ho', hb, hnz'⟩, hD'⟩ := hwin x w b l hop' _ hx
+    obtain ⟨hw0, -, ⟨h, size, hx, hxs⟩, hc, hws, hok, hncl, hxn⟩ := hok
+    obtain ⟨⟨o', ho', hb, -⟩, hD'⟩ := hwin x w b l hop' _ hx
     obtain ⟨o'', ho'', hxs'⟩ := hwsh x w b l hop' x _ (.inl rfl) hx hxs
     rw [ho'] at ho''; cases ho''
-    refine ⟨hw0, hD', ⟨o'.1, size, by rw [ho']; exact congrArg some (Prod.ext rfl hb), hxs', hnz' hnz⟩,
+    refine ⟨hw0, hD', ⟨o'.1, size, by rw [ho']; exact congrArg some (Prod.ext rfl hb), hxs'⟩,
       Nat.le_trans (hwc x) hc, fun hs => ?_, (hok.step hncl hn).1, (hok.step hncl hn).2, hxn⟩
     obtain ⟨ow, how, hwu⟩ := hws hs
     exact hwsh x w b l hop' w ow (.inr ⟨rfl, hs⟩) how hwu
@@ -11642,7 +11678,7 @@ theorem GState.PendingWF.getWin_none {g : GState} (hw : g.PendingWF) {y : Nat} {
   | none => rfl
   | some w =>
     obtain ⟨b, l, hm⟩ := GState.getWin_mem e
-    obtain ⟨-, -, ⟨h, size, hx, hxs, -⟩, -⟩ := hw.lender _ hm
+    obtain ⟨-, -, ⟨h, size, hx, hxs⟩, -⟩ := hw.lender _ hm
     rw [ho] at hx; cases hx; rw [hu] at hxs; cases hxs
 
 /-- An open get window's word, not a scalar, is shared: what a get takes
@@ -13130,11 +13166,13 @@ theorem GState.getWin_close {g g' : GState} (hw : g.PendingWF) {x w : Nat} {b : 
       simp [PendingOp.getWord?] at this
 
 /-- **An operation in flight's step keeps the bodies the heap retention
-reads** (`GState.logHeap`) but at a writer's destination: a get window's
+reads** (`GState.logHeap`) but at a writer's destination at count 1 (a
+store's: `PendStep.store` writes a fresh array's slot): a get window's
 opening empties a ref's slot the window refills, its close stores back
 the word the window refilled with, and a count update keeps bodies. -/
-theorem PendStep.logBody {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p s s')
-    (hw : s.PendingWF) {a : Nat} (ha : ∀ w, .writer w ∈ s.pend → w.dst ≠ a) {o o' : Obj}
+theorem PendStep.logBody_of {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p s s')
+    (hw : s.PendingWF) {a : Nat}
+    (ha : ∀ w, .writer w ∈ s.pend → w.dst = a → ∀ q, s.V.heap a = some q → q.1.rc ≠ 1) {o o' : Obj}
     (ho : s.logHeap a = some o) (ho' : s'.logHeap a = some o') : o'.2 = o.2 := by
   -- the physical bodies but at a ref whose window opens or closes
   have hphys : ∀ x, (∀ y, y ≠ x → s'.V.heap y = s.V.heap y) → a ≠ x →
@@ -13147,10 +13185,11 @@ theorem PendStep.logBody {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p
   | start _ _ _ _ _ _ _ _ _ _ _ _ _ _ hV _ _ _ _ _ _ _ hpd =>
     exact GState.logHeap_body_of_win (GState.getWin_cons hpd rfl)
       (hmove (by rw [hV]; exact RCMove.refl _ _)) ho ho'
-  | @store _ _ w _ _ _ _ hmem _ _ _ _ _ _ _ hV _ _ _ _ _ _ _ hpd =>
+  | @store _ _ w hd cap xs _ hmem _ hx _ _ _ _ _ hV _ _ _ _ _ _ _ hpd _ _ _ hrc =>
+    have hne : a ≠ w.dst := fun e => ha w hmem e.symm _ (by rw [e]; exact hx) hrc
     exact GState.logHeap_body_of_win (GState.getWin_map hpd (PendingOp.getWord_writerMap _ _ _))
       (hphys w.dst (fun y hy => by rw [hV]; exact ite_eq_right_iff.mpr fun h => absurd h hy)
-        (Ne.symm (ha w hmem))) ho ho'
+        hne) ho ho'
   | resolve _ _ _ _ _ _ _ _ _ _ hi _ _ _ _ _ _ _ _ hpd =>
     exact GState.logHeap_body_of_win (GState.getWin_map hpd (PendingOp.getWord_writerMap _ _ _))
       (hmove hi.rcMove) ho ho'
@@ -13216,6 +13255,32 @@ theorem PendStep.logBody {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p
   | relAbort _ _ hV _ _ _ _ _ _ _ _ hpd =>
     exact GState.logHeap_body_of_win (GState.getWin_erase hpd rfl)
       (hmove (by rw [hV]; exact RCMove.refl _ _)) ho ho'
+
+/-- `PendStep.logBody_of` away from every writer's destination. -/
+theorem PendStep.logBody {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p s s')
+    (hw : s.PendingWF) {a : Nat} (ha : ∀ w, .writer w ∈ s.pend → w.dst ≠ a) {o o' : Obj}
+    (ho : s.logHeap a = some o) (ho' : s'.logHeap a = some o') : o'.2 = o.2 :=
+  h.logBody_of hw (fun w hm e => absurd e (ha w hm)) ho ho'
+
+/-- **A persistent object after an operation in flight's step, as
+retention reads it** (`GState.logHeap`: open windows' refs refilled with
+their saved words), was so before it, unchanged: a window on a
+persistent ref (PREF) empties its slot and writes the same word back, and
+the window refills the slot meanwhile (`PendStep.logBody`; the one window
+on a ref, `PendingWF`). -/
+theorem PendStep.persistent_log_back {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p s s')
+    (hw : s.PendingWF) {r : Nat} {o' : Obj} (ho' : s'.logHeap r = some o') (h0 : o'.1.rc = 0) :
+    s.logHeap r = some o' := by
+  obtain ⟨q', hq', hq1⟩ := GState.logHeap_some_inv ho'
+  obtain ⟨q, hq, hqh⟩ := h.persistent_header_back hq' (by rw [← hq1]; exact h0)
+  obtain ⟨ol, hol, hol1, -⟩ := GState.logHeap_some hq
+  have hb := h.logBody_of hw (fun _ _ _ q₀ hq₀ => by
+    rw [hq] at hq₀; cases hq₀; rw [hqh, ← hq1, h0]; decide) hol ho'
+  rw [hol]; congr 1
+  obtain ⟨o'1, o'2⟩ := o'
+  obtain ⟨ol1, ol2⟩ := ol
+  simp only at hb hol1 hq1 ⊢
+  rw [hb, hol1, hqh, hq1]
 
 /-- A thread with a release in flight has the one record (`PendStep.relCheck`
 asks it has none): an operation in flight's step keeps the releasing
@@ -13350,12 +13415,10 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
         ((∃ b₀, PendingOp.refGet x w b₀ l ∈ g.pend) ∨
           (l.OK g' x ∧ ∀ y ∈ l.nodes, g'.NoClosureLender y)) := fun b' hm hb hwc => by
     refine ⟨fun hl => ?_, .inl ⟨_, hm⟩⟩
-    obtain ⟨hw0, hxD, ⟨h₀, size, hx, hxs, hnz⟩, hc, hws, -, -, hxn⟩ := hw.lender _ hm
+    obtain ⟨hw0, hxD, ⟨h₀, size, hx, hxs⟩, hc, hws, -, -, hxn⟩ := hw.lender _ hm
     obtain ⟨h', hx'⟩ := hb h₀ size hx
-    have hneg : h₀.rc < 0 := by
-      simp only [isUnshared, Bool.or_eq_false_iff, decide_eq_false_iff_not] at hxs; omega
-    refine ⟨hw0, hDc _ hxD, ⟨h', size, hx', h.shared_fwd hx hx' hxs,
-      Int.ne_of_lt (h.neg_fwd hx hx' hneg)⟩, Nat.le_trans hwc hc, fun hs => ?_, hl.1, hl.2, hxn⟩
+    refine ⟨hw0, hDc _ hxD, ⟨h', size, hx', h.shared_fwd hx hx' hxs⟩, Nat.le_trans hwc hc,
+      fun hs => ?_, hl.1, hl.2, hxn⟩
     obtain ⟨ow, how, hwu⟩ := hws hs
     obtain ⟨ow', how'⟩ := h.isSome_fwd how
     exact ⟨ow', how', h.shared_fwd how how' hwu⟩
@@ -13624,7 +13687,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
         · next e => subst e; rw [ho'] at ho; cases ho; omega
         · exact ⟨o', ho', h0⟩
       | release t b => exact hw.lender _ hop
-  | @getOpen _ _ x w hd size l hx hw0 hxsh hxD hlend hnowin hnodes _ hV _ hL _ _ _ _ _ hpd _ _ hnz =>
+  | @getOpen _ _ x w hd size l hx hw0 hxsh hxD hlend hnowin hnodes _ hV _ hL _ _ _ _ _ hpd =>
     have hsame' : ∀ z, z ≠ x → g'.V.heap z = g.V.heap z := fun z hz => by
       rw [hV]; simp [LeanHeap.set, hz]
     have hx' : g'.V.heap x = some (hd, .sealed .ref size [0]) := by rw [hV]; simp [LeanHeap.set]
@@ -13658,7 +13721,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
       rcases List.mem_cons.mp hm with e | hm
       · cases e
         have hnl : ∀ y ∈ l.nodes, y ≠ x := fun y hy e => hlend.2.2 (e ▸ hy)
-        refine ⟨fun hl => ⟨hw0, by rw [hD]; exact hxD, ⟨hd, size, hx', hxsh, hnz⟩, by omega, fun hs => ?_,
+        refine ⟨fun hl => ⟨hw0, by rw [hD]; exact hxD, ⟨hd, size, hx', hxsh⟩, by omega, fun hs => ?_,
           hl.1, hl.2, hlend.2.2⟩, .inr ⟨hlend.1.mono_nodes hDc
             (fun y hy z ⟨o, ho, hlt⟩ => ⟨o, by rw [hsame' y (hnl y hy)]; exact ho, by rw [hL]; exact hlt⟩)
             (fun r hr o ho h0 => ⟨o, by rw [hsame' r (hnl r hr)]; exact ho, h0⟩),
@@ -17677,10 +17740,8 @@ theorem OwnFacts.pendKept {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunS
     split at hy
     · rcases List.mem_cons.mp hy with rfl | hy
       · -- a get window's ref: shared, so no update's or thunk write's; its lender keeps it
-        obtain ⟨-, hxD, ⟨h₀, size, hx, hxs, hnz⟩, -, -, hl, -, hxn⟩ := hd.pendWF.lender _ hop
+        obtain ⟨-, hxD, ⟨h₀, size, hx, hxs⟩, -, -, hl, -, hxn⟩ := hd.pendWF.lender _ hop
         rw [hx] at ho; cases ho
-        have hneg : h₀.rc < 0 := by
-          simp only [isUnshared, Bool.or_eq_false_iff, decide_eq_false_iff_not] at hxs; omega
         -- it survives: parked, so held, or the last object of the chain has an owning edge to it
         have hsurv : ∃ o', s'.g.V.heap y = some o' := by
           cases l with
@@ -17707,9 +17768,14 @@ theorem OwnFacts.pendKept {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunS
         obtain ⟨o', ho'⟩ := hsurv
         refine ⟨⟨o', ho', ?_⟩, by rw [hF.D]; exact hxD, fun z => hL.stale (by rw [ho']; rfl) z⟩
         rcases hF.move with ⟨fresh, hmv⟩ | ⟨y₀, oy, oy', hu, -, -, -⟩ | ⟨y₀, oy, bt, hw, -⟩
-        · obtain ⟨e, hmt⟩ := hmv.2.2 y _ o' hx ho'
+        · by_cases hz : h₀.rc = 0
+          · -- a persistent ref's (PREF): untouched by a count move
+            rw [hmv.2.1 y _ hx hz, hx] at ho'; cases ho'; exact ⟨rfl, id, fun _ => id⟩
+          have hneg : h₀.rc < 0 := by
+            simp only [isUnshared, Bool.or_eq_false_iff, decide_eq_false_iff_not] at hxs; omega
+          obtain ⟨e, hmt⟩ := hmv.2.2 y _ o' hx ho'
           have hn' := (hmt hneg).1
-          refine ⟨by rw [e], fun h0 => absurd h0 hnz, fun _ h0 => absurd h0 (Int.ne_of_lt hn')⟩
+          refine ⟨by rw [e], fun h0 => absurd h0 hz, fun _ h0 => absurd h0 (Int.ne_of_lt hn')⟩
         · have hne : y ≠ y₀ := fun e => by
             subst e; rw [hu.obj] at hx; cases hx; rw [hu.guard.unshared] at hxs; cases hxs
           rw [hu.heap_ne hne, hx] at ho'; cases ho'; exact ⟨rfl, id, fun _ => id⟩
@@ -18552,7 +18618,7 @@ theorem MarkSplit.pendKept {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q
       split at hwn
       · next e =>
         subst e
-        obtain ⟨-, -, ⟨h₀, size, hx, hxs, -⟩, -⟩ := hw.lender _ hop
+        obtain ⟨-, -, ⟨h₀, size, hx, hxs⟩, -⟩ := hw.lender _ hop
         rw [hx] at ho; cases ho
         rw [h.shared_fwd hx hxs] at ho'; cases ho'; exact h0'
       · cases hwn
@@ -19685,7 +19751,9 @@ theorem OtherStepP.otherAccessible_tight {Pw : Nat → Prop} {c p : Nat → Nat}
       · exact absurd (ho'.trans (hdl.persistent_back ho' h0).symm) e
       · exact absurd (ho'.trans (hw.persistent_back ho' h0).symm) e
       · exact absurd (ho'.trans (hc.persistent_back ho' h0).symm) e
-      · exact absurd (ho'.trans (hps.persistent_back ho' h0).symm) e
+      · -- a window on a persistent ref (PREF) changes its slot alone: still a persistent root
+        obtain ⟨o, ho, ho1⟩ := hps.persistent_header_back ho' h0
+        exact .inr (.inl (.root (.inr ⟨⟨o, ho, by rw [ho1]; exact h0⟩, by rw [← hps.kept.1]; exact hrD⟩)))
 
 /-- `OtherStepP.otherAccessible_tight` at `P = ⊥` (the name kept). -/
 theorem OtherStep.otherAccessible_tight {c p : Nat → Nat} {s s' : RunState}
@@ -19721,7 +19789,9 @@ theorem OtherStepP.callAccessible_back {Pw : Nat → Prop} {c p : Nat → Nat} {
         · exact absurd (ho'.trans (hdl.persistent_back ho' h0).symm) e
         · exact absurd (ho'.trans (hw.persistent_back ho' h0).symm) e
         · exact absurd (ho'.trans (hc.persistent_back ho' h0).symm) e
-        · exact absurd (ho'.trans (hps.persistent_back ho' h0).symm) e
+        · -- a window on a persistent ref (PREF) changes its slot alone: still a persistent root
+          obtain ⟨o, ho, ho1⟩ := hps.persistent_header_back ho' h0
+          exact .inr (.inr (.inl (.root (.inr ⟨⟨o, ho, by rw [ho1]; exact h0⟩, by rw [← hps.kept.1]; exact hrD⟩))))
   have hR : ∀ {y z : Nat} {o : Obj}, CallAccessible hf s y → s.g.V.heap y = some o →
       s.g.L.count (.stale y z) < o.2.refs.count z → CallAccessible hf s z :=
     fun hy ho hlt => .edge hy ho hlt trivial
@@ -20312,7 +20382,9 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
           · exact absurd (ho'.trans (hdl.persistent_back ho' h0).symm) e
           · exact absurd (ho'.trans (hw.persistent_back ho' h0).symm) e
           · exact absurd (ho'.trans (hc.persistent_back ho' h0).symm) e
-          · exact absurd (ho'.trans (hps.persistent_back ho' h0).symm) e
+          · -- a window on a persistent ref (PREF) changes its slot alone: still a persistent root
+            obtain ⟨o, ho, ho1⟩ := hps.persistent_header_back ho' h0
+            exact .inr (.inl (.root (.inr ⟨⟨o, ho, by rw [ho1]; exact h0⟩, by rw [← hps.kept.1]; exact hrD⟩)))
     · exact .inr (.inr ((hw.reach_back hx).trans_roots fun r hr =>
         .root ((GState.pendRoot_of_eq hw.pend_eq r).1 hr)))
     · exact .inr (.inr ((hc.reach_back hx).trans_roots fun r hr =>

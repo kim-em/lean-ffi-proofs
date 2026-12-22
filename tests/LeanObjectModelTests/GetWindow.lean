@@ -146,7 +146,7 @@ theorem open_step :
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gHdr) (size := 16) (l := .parked 0x100)
     rfl (by decide) (by decide) List.not_mem_nil ⟨rfl, (fun _ h => by cases h), List.not_mem_nil⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
-    (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) (by decide)
+    (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
   funext q
   by_cases e : q = 0x40
   · subst e; decide
@@ -198,7 +198,7 @@ theorem borrowed_open :
     ⟨⟨by simp, by simp [sB, s], fun k y x h1 h2 => ?_, 0x200, rfl, pr, rfl, by decide⟩,
       fun y hy => ?_, by decide⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
-    (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) (by decide)
+    (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
   · cases k with
     | zero => simp at h2
     | succ k => simp at h1
@@ -215,7 +215,7 @@ count is the frame's and the pair's field's alone. -/
 example : wB.pendHeld 0x200 = 1 ∧ wB.pendHeld 0x40 = 1 ∧ wB.pendHeld 0x100 = 0 := by decide
 
 theorem borrowed_ok : (PendingOp.refGet 0x100 0x40 false (.slot [0x200])).OK wB := by
-  refine ⟨by decide, List.not_mem_nil, ⟨gHdr, 16, rfl, by decide, by decide⟩, by decide,
+  refine ⟨by decide, List.not_mem_nil, ⟨gHdr, 16, rfl, by decide⟩, by decide,
     fun _ => ⟨box (-1), rfl, by decide⟩,
     ⟨by simp, by simp [wB, sB, s], fun k y x h1 h2 => ?_, 0x200, rfl, pr, rfl, by decide⟩,
     fun y hy => ?_, by decide⟩
@@ -239,15 +239,66 @@ example : ¬ (wC.pendHeld 0x40 ≤ sC.held 0x40) := by decide
 
 example : wC.pendHeld 0x40 ≤ sC.held 0x40 + min 1 (wC.winHeld 0x40 - sC.winHeld 0x40) := by decide
 
-/-- **A persistent ref's window is not well formed** (PREF): its record
-asks a nonzero count, so no run starts with one open. -/
-def wP : GState :=
-  { w with V := { w.V with heap := w.V.heap.set 0x100 (⟨0, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0]) } }
+/-! ## A persistent ref's window (PREF) -/
 
-theorem persistent_not_ok : ¬ (PendingOp.refGet 0x100 0x40 false (.parked 0x100)).OK wP := fun h => by
-  obtain ⟨-, -, ⟨hh, size, hx, -, hnz⟩, -⟩ := h
-  rw [show wP.V.heap 0x100 = some (⟨0, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0]) from rfl] at hx
-  cases hx; exact hnz rfl
+/-- `g` persistent (count 0: `lean_mark_persistent`, a module
+initializer's global). `lean_st_ref_get` does not branch on persistence:
+`ref_maybe_mt` sends a persistent ref down the atomic path, whose window
+is the same exchange with null and back. -/
+def gPHdr : ObjHdr := ⟨0, 16, 0, Layout.tagRef⟩
+
+/-- Before the get on the persistent `g`. -/
+def sP : GState := { s with V := { s.V with heap := s.V.heap.set 0x100 (gPHdr, .sealed .ref 16 [0x40]) } }
+
+/-- The window open on the persistent `g`: its slot null, its count 0. -/
+def wP : GState :=
+  { sP with
+    V := { sP.V with heap := sP.V.heap.set 0x100 (gPHdr, .sealed .ref 16 [0]) }
+    held := heldOf [(0x40, 2), (0x100, 2)]
+    pend := [.refGet 0x100 0x40 false (.parked 0x100)] }
+
+/-- **The opening of a persistent ref's window is a `PendStep`**
+(`getOpen`, which asks the ref's count shared, not nonzero). -/
+theorem persistent_open :
+    PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sP wP := by
+  refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .parked 0x100)
+    rfl (by decide) (by decide) List.not_mem_nil ⟨rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
+    (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
+  funext q
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp [wP, sP, s, heldOf, List.lookup, e, beq_false_of_ne e]
+
+/-- The window's record is well formed at `wP`, carried by
+`PendStep.pendWF` from the opening. -/
+theorem wP_pendWF : wP.PendingWF :=
+  persistent_open.pendWF (GState.PendingWF.nil rfl fun _ => rfl) fun x v l' h _ => by
+    simp only [wP, sP, s, List.cons.injEq, PendingOp.refGet.injEq, and_true] at h
+    obtain ⟨rfl, rfl, -, -⟩ := h
+    exact ⟨box (-1), rfl, by decide⟩
+
+/-- **A persistent ref's window is well formed** (`PendingOp.OK`): its ref
+is shared at count 0. -/
+theorem persistent_ok : (PendingOp.refGet 0x100 0x40 false (.parked 0x100)).OK wP :=
+  wP_pendWF.lender _ (List.mem_singleton_self _)
+
+/-- The window's ref, as retention reads it, holds the saved word. -/
+theorem wP_log : wP.logHeap 0x100 = some (gPHdr, .sealed .ref 16 [0x40]) := rfl
+
+/-- **`PendStep.persistent_back`'s premise is needed** (a forced
+weakening, PREF): the opening of a persistent ref's window changes the
+persistent ref, `[0x40] → [0]`, at count 0 throughout. -/
+theorem persistent_back_needs_quiet :
+    ∃ (c p : Nat → Nat) (s₀ s₁ : GState) (r : Nat) (o' : Obj),
+      PendStep A c p s₀ s₁ ∧ s₁.V.heap r = some o' ∧ o'.1.rc = 0 ∧ s₀.V.heap r ≠ some o' :=
+  ⟨_, _, sP, wP, 0x100, _, persistent_open, rfl, rfl, by simp [sP, LeanHeap.set]⟩
+
+/-- What the opening keeps of the persistent ref: its header
+(`PendStep.persistent_header_back`), and its body as retention reads it
+(`PendStep.persistent_log_back`: the window refills the slot). -/
+example : sP.logHeap 0x100 = some (gPHdr, .sealed .ref 16 [0x40]) :=
+  persistent_open.persistent_log_back (GState.PendingWF.nil rfl fun _ => rfl) wP_log rfl
 
 /-! ## The opening as another thread's step, in the discipline -/
 
@@ -316,7 +367,7 @@ theorem openD :
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gHdr) (size := 16) (l := .parked 0x100)
     rfl (by decide) (by decide) List.not_mem_nil ⟨rfl, (fun _ h => by cases h), List.not_mem_nil⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
-    writesD (fun _ => by decide) (by decide)
+    writesD (fun _ => by decide)
   funext q
   by_cases e : q = 0x40
   · subst e; decide
