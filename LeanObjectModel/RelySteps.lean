@@ -13393,10 +13393,12 @@ structure DisciplineP (Q P : Nat → Prop) (hf : Nat → Nat) (s : RunState) : P
   (`Discipline.noUndercount_of_exhausts`) and an object the call reads
   (`Discipline.callReads_at`). -/
   ledgerWF : s.g.LedgerWF
-  /-- **No open get window is on a protected ref** (QREF): another thread's
-  get of a ref in `Q` is not a step (`EnvStepP.pending`'s premise on the windows
-  a step opens, increments or closes), so none is open at the call's entry
-  either, and none opens (`EnvStep.winNotQ`). -/
+  /-- **No open get window is on a protected ref outside the run index**
+  (QREF): another thread's get of a ref in `Q \ P` is not a step
+  (`EnvStepP.pending`'s premise on the windows a step opens, increments or
+  closes), so none is open at the call's entry either, and none opens
+  (`EnvStepP.winNotQ`). At `P = ⊥` (`Discipline`) no protected ref has an open
+  window; a ref of `Q ∩ P` may have one. -/
   winNotQ : ∀ x w b l, .refGet x w b l ∈ s.g.pend → Q x → P x := by
     first | (apply GState.winNotQ_of_nil; rfl) | intro _ _ _ _ h; simp at h
   /-- **What a shared object owns is shared** (`GState.SharedClosed`): a shared
@@ -15050,7 +15052,7 @@ theorem GlobalExclusive.not_lretained {s : RunState} {own : Nat → Nat} {x : Na
 /-- What the caller retains reading the open get windows as their slots
 is visible to the call: a window's word is shared, off the deletion list
 (held by its parked reference) and no marking's (`pendPublic`). -/
-theorem LRetained.visible {Q Pw : Nat → Prop} {s : RunState} (hd : DisciplineP Q Pw hf s) {x : Nat}
+theorem LRetained.visibleP {Q Pw : Nat → Prop} {s : RunState} (hd : DisciplineP Q Pw hf s) {x : Nat}
     (h : LRetained hf s.g x) : Visible hf s x := by
   induction h with
   | root hr => exact .root (.inl (by omega))
@@ -15065,6 +15067,11 @@ theorem LRetained.visible {Q Pw : Nat → Prop} {s : RunState} (hd : DisciplineP
       exact .root (.inr ⟨⟨o', ho', hsh, .inr hpub.1⟩, (hd.inv.1.held_live hheld).1⟩)
     · simp only [hw, ite_false, Nat.add_zero] at hc
       exact .edge ih hop (by omega) hP
+
+/-- `LRetained.visibleP` at `P = ⊥`. -/
+theorem LRetained.visible {Q : Nat → Prop} {s : RunState} (hd : Discipline Q hf s) {x : Nat}
+    (h : LRetained hf s.g x) : Visible hf s x :=
+  LRetained.visibleP hd h
 
 /-- An object an assumed step may change (`GlobalExclusive`) is not one
 being deleted, nor reached by an owning edge from one: no thread holds a
@@ -18806,7 +18813,8 @@ step's rules, not from a premise about the state after it. -/
 theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
     (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineP Q Pw hf s) :
     Rely (fun a => Q a ∧ ¬ Pw a) hf s.g.V.heap s'.g.V.heap ∧ DisciplineP Q Pw hf s' ∧
-      s'.g.Inv := by
+      s'.g.Inv ∧ ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
+        RelyCount (hf a) o.1.rc o'.1.rc := by
   obtain ⟨M, hMs, hvb, -, hMk, hMr, hMc⟩ := h.visible_back hd
   -- what the markings reserve after the step they reserved before it, or the marking it
   -- starts reserves: allocated, none of `Q`, off the deletion list, not visible
@@ -19143,7 +19151,7 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
       s'.g.L.count (.stale y z) = s.g.L.count (.stale y z) := fun y z hry hy =>
     Classical.byContradiction fun e =>
       (hsr y z (LRetained.notD hd.inv.1 (fun r => by have := hd.held_ge r; omega) hph hry) hy e).2
-        (LRetained.visible hd hry)
+        (LRetained.visibleP hd hry)
   have hwin : ∀ y w, s.g.getWin y = some w → ¬ IsScalar w → 1 ≤ s.g.held w := fun y w hy hs =>
     Nat.le_trans (GState.getWin_pendHeld hy hs) (hph w)
   have hwin' : ∀ y w, s'.g.getWin y = some w → ¬ IsScalar w → 1 ≤ s'.g.held w := fun y w hy hs =>
@@ -19174,11 +19182,11 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
       · rw [hps.logBody hd.pendWF (fun w hw e => ?_) ho ho']; exact Nat.le_refl _
         subst e
         have hw' : w ∈ s.g.writers := List.mem_filterMap.2 ⟨_, hw, rfl⟩
-        exact (hd.pendingEdge.hidden w hw') (LRetained.visible hd hrl)
+        exact (hd.pendingEdge.hidden w hw') (LRetained.visibleP hd hrl)
     · rw [hps.logBody hd.pendWF (fun w hw e => ?_) ho ho']; exact Nat.le_refl _
       subst e
       have hw' : w ∈ s.g.writers := List.mem_filterMap.2 ⟨_, hw, rfl⟩
-      exact (hd.pendingEdge.hidden w hw') (LRetained.visible hd hrl)
+      exact (hd.pendingEdge.hidden w hw') (LRetained.visibleP hd hrl)
   -- what the caller retains of the multi-threaded objects of `Q` survives: the step keeps
   -- the bodies of what the caller retains, or is an update that empties no stable slot
   -- on a stable path to one (`UpdateStep.keepQ`), or a ref's exchange that keeps what each level
@@ -19257,7 +19265,7 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
       · refine ⟨⟨o', ho'⟩, fun o₁ o₁' ho₁ ho₁' _ hn => ?_⟩
         cases ho₁; rw [ho'] at ho₁'; cases ho₁'
         rw [hsw.1] at hn; exact absurd hn hneg
-  obtain ⟨hr, hd', -⟩ := hd.step (Q₀ := fun a => Q a ∧ ¬ Pw a) (fun _ h => h.1) hMP
+  obtain ⟨hr, hd', hrc⟩ := hd.step (Q₀ := fun a => Q a ∧ ¬ Pw a) (fun _ h => h.1) hMP
     (hsrc := hsrc') (hsh' := hsh') (htok := htok)
     (hres := hres) (hmkd := hmkd) (hlive := hlive) (hdisj := hdisj) (hmh := hmh) (hpriv := hpriv)
     (hmsh := hmsh) (hpend := hpend) (hmhid := hmhid) (hcp := hcp) (hcmk := hcmk) (hone := hone) (hpw := hpw) (hpp := hpp)
@@ -19278,14 +19286,14 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
         · rw [ho] at h0; cases h0
         · exact hown.1 h
         · exact hown.2 h
-  exact ⟨hr, hd', hinv'⟩
+  exact ⟨hr, hd', hinv', hrc⟩
 
 
 /-- `OtherStepP.discipline` at `P = ⊥`. -/
 theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
     (hd : Discipline Q hf s) :
     Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧ s'.g.Inv := by
-  obtain ⟨hr, hd', hi⟩ := OtherStepP.discipline (Pw := fun _ => False) h hd
+  obtain ⟨hr, hd', hi, -⟩ := OtherStepP.discipline (Pw := fun _ => False) h hd
   exact ⟨fun a hq => hr a ⟨hq, id⟩, hd', hi⟩
 
 /-- Bytes written apart from a range keep it. -/

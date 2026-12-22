@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.OwnForceShared
+import LeanObjectModelTests.GetWindow
 
 /-!
 # The other threads' steps with a write permission: nothing merged moves
@@ -565,5 +566,126 @@ theorem disc₁P : DisciplineP Q' P₁ hf s₁ :=
   (step₁P.discipline (disc₀'.monoP fun _ h => h.elim)).2.1
 
 end NonVacuous
+
+
+/-! ## Non-vacuity: a get window on a protected ref in `P`
+
+`GetWindow`'s opening of a window on the multi-threaded ref `g` (`0x100`),
+with `g` and the box it holds (`0x40`) protected (`Q₂`) and `g` in the run
+index (`P₂`): the opening is an `OtherStepP` (`otherDP`), into a state of
+the discipline at `P₂` (`discDP'`) with the window open on `g`, a ref of
+`Q₂ ∩ P₂`; the box, whose one stable path is `g`'s emptied slot, stays
+retained through the window (`StableReach`, read through the window's
+saved word, `GState.logHeap`). At `P = ⊥` no discipline protects `g` with
+the window open (`GetWindow.protect_forced`), nor is the opening's window
+premise met (`GetWindow.protected_excluded`). -/
+
+namespace NonVacuousWindow
+
+open LeanObjectModelTests.GlobalInv LeanObjectModelTests.GetWindow
+
+private abbrev A₀ : AddrProfile := .aarch64_va48
+
+/-- The protected objects: the ref `g` and its box. -/
+abbrev Q₂ : Nat → Prop := fun a => a = 0x100 ∨ a = 0x40
+
+/-- The run index: the ref `g`. -/
+abbrev P₂ : Nat → Prop := (· = 0x100)
+
+theorem discDP : DisciplineP Q₂ P₂ hf σD where
+  winNotQ _ _ _ _ h := by simp [σD, sD, sC, s] at h
+  inv := ⟨globalCount_of_check (l := l) (hl := [(0x100, 2)]) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show 0 + hf q ≤ sD.held q
+    rw [hf_eq, heldD_eq]; split <;> omega
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + hf q ≤ sD.held q
+    rw [hf_eq, heldD_eq]; split <;> omega
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
+  present a ha := by rcases ha with rfl | rfl <;> rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha _ _ := by
+    rcases ha with rfl | rfl
+    · exact .root (by decide)
+    · exact .edge (y := 0x100) (.root (by decide)) (LeanHeap.stable_eq_some (rfl : σD.g.logHeap 0x100 = some gb))
+        (by decide) trivial
+  owned a o ha ho h := by rcases ha with rfl | rfl <;> cases ho <;> exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [σD, sD, sC, s])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => h.elim, fun _ h => by rcases h with h | h <;> cases h⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil (by simp [σD, sD, sC, s]) fun _ _ => by simp [σD, sD, sC, s]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem otherDP : OtherStepP A₀ [] Q₂ P₂ hf (fun _ => 0)
+    (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) σD τD := by
+  refine ⟨.pending openD (fun x _ _ _ hne hq => by
+    rcases hq with rfl | rfl
+    · rfl
+    · exact absurd (by simp [σD, τD, wD, wC, w, sD, sC, s]) hne), RunState.notCall_of_nil rfl rfl fun q => ?_,
+    fun q => ?_, rfl, fun x hx => ?_,
+    fun x o' y hx hy => ?_, fun x o ho hu hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
+    (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ hw _ => absurd hw (by simp [σD, sD, sC, s, GState.writers]), rfl, .inr openD,
+    fun _ h => absurd h (by simp [σD, sD, sC, s])⟩
+  · show 0 + 0 + hf q ≤ sD.held q
+    rw [hf_eq, heldD_eq]; split <;> omega
+  · rw [GState.markHeld_nil rfl]
+    show 0 + 0 + hf q + 0 + wD.pendHeld q + sD.L.count (.incPending q) ≤
+      sD.held q + min (if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) (wD.winHeld q - sD.winHeld q)
+    rw [hf_eq, heldD_eq, pendHeldD_eq, winHeldD_eq]
+    by_cases e₁ : q = 0x100
+    · subst e₁; decide
+    · by_cases e₂ : q = 0x40
+      · subst e₂; decide
+      · simp [sD, sC, s, e₁, e₂]
+  · have hx' : x = 0x100 ∨ x = 0x40 := by
+      rcases hx with hx | hx
+      · exact .inl (changedD hx)
+      · by_cases e : x = 0x40
+        · exact .inr e
+        · simp [e] at hx
+    rcases hx' with rfl | rfl
+    · exact .inr (.inl (.root (.inl (by decide))))
+    · exact .inr (.inl (.edge (y := 0x100) (.root (.inl (by decide))) rfl (by decide) trivial))
+  · by_cases e : x = 0x100
+    · subst e; cases hx; simp [g0, ObjBody.refs] at hy
+    · rw [show τD.g.V.heap x = σD.g.V.heap x from offD e] at hx; rw [hx] at hy
+      exact absurd hy (Nat.lt_irrefl _)
+  · obtain rfl : x = 0x100 := changedD hne
+    cases ho; exact absurd hu (by decide)
+  · by_cases e : x = 0x100
+    · subst e; cases ho'; simp [g0, ObjBody.refs] at hlt
+    · rw [show τD.g.V.heap x = σD.g.V.heap x from offD e, ho] at ho'; cases ho'
+      exact absurd hlt (Nat.lt_irrefl _)
+
+/-- After the opening, a state of the discipline at `P₂`, the window open on `g`. -/
+theorem discDP' : DisciplineP Q₂ P₂ hf τD := (otherDP.discipline discDP).2.1
+
+example : PendingOp.refGet 0x100 0x40 false (.parked 0x100) ∈ τD.g.pend ∧ Q₂ 0x100 ∧ P₂ 0x100 :=
+  ⟨List.mem_singleton_self _, .inl rfl, rfl⟩
+
+/-- The box stays retained through the window, read with its saved word. -/
+example : StableReach hf τD.g 0x40 :=
+  discDP'.retained 0x40 _ (.inr rfl) rfl (by decide)
+
+/-- At `P = ⊥` no discipline protects `g` with the window open. -/
+example : ¬ Discipline Q₂ hf τD := fun hd =>
+  hd.winNotQ 0x100 0x40 false (.parked 0x100) (List.mem_singleton_self _) (.inl rfl)
+
+end NonVacuousWindow
 
 end LeanObjectModelTests.EnvStepP
