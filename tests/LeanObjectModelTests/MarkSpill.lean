@@ -260,7 +260,7 @@ theorem writesF : ∃ rd rd', Vf.WF A rd ∧ MarkWrites [0x100] markMtRc Vf rd V
 
 /-- **The call's start, iteration (its request met), 17 skips and finish
 are a mark segment whose requests are `[256]`.** -/
-theorem segmentF : ∃ rd rd', MarkSegment A [] Q (fun _ => 0) 0x100 [256] (crf (g0 rd)) (crf (gend rd')) ∧
+theorem segmentF : ∃ rd rd', MarkSegment A [] Q Q (fun _ => 0) 0x100 [256] (crf (g0 rd)) (crf (gend rd')) ∧
     Vf.WF A rd ∧ Vf1.WF A rd' := by
   obtain ⟨rd, rd', hV, hw, hV'⟩ := writesF
   have h01 := walkF (startF hV) rfl (fun r hr _ => by
@@ -284,9 +284,9 @@ theorem segmentF : ∃ rd rd', MarkSegment A [] Q (fun _ => 0) 0x100 [256] (crf 
 at `reqs = [256]`, `MarkSegment.iRun`). -/
 theorem iRunF {E : RuntimeEnv A} : ∃ rd rd',
     IRun E (fun _ => False) (csF rd) [.mark 0x100 [256] Vf1 rd'] ((csF rd).withView Vf1 rd') ∧
-    MarkSegment A [] Q (fun _ => 0) 0x100 [256] (crf (g0 rd)) (crf (gend rd')) ∧ Vf.WF A rd := by
+    MarkSegment A [] Q Q (fun _ => 0) 0x100 [256] (crf (g0 rd)) (crf (gend rd')) ∧ Vf.WF A rd := by
   obtain ⟨rd, rd', hS, hV, -⟩ := segmentF
-  exact ⟨rd, rd', hS.iRun (discF rd) (RunState.Laid.of_laid hV.laid) (fun _ h => hV.1.scalar_none h)
+  exact ⟨rd, rd', hS.iRun (fun _ h => h) (fun _ h h' => absurd h h') (discF rd) (RunState.Laid.of_laid hV.laid) (fun _ h => hV.1.scalar_none h)
     (atF rd) (.inr (show 0 < heldF 0x100 by decide)) preF (.nil _), hS, hV⟩
 
 /-- **A spilling mark lifts end to end** (`ILifts.run`): from the entry,
@@ -311,16 +311,16 @@ segment**, prior `[]`, `n = 256`, and its end is the contract's
 `markFailed` (`MarkFailSegment.permitted`): the root marked, its count
 word written, nothing else of it changed. -/
 example {P : CallPolicy} : ∃ rd rd',
-    MarkFailSegment A [] Q (fun _ => 0) 0x100 [] 256 (crf (g0 rd)) (gfail rd') ∧
+    MarkFailSegment A [] Q Q (fun _ => 0) 0x100 [] 256 (crf (g0 rd)) (gfail rd') ∧
     ICallEnd.Permitted A P (csF rd) (.markFailed 0x100 [] 256 Vf1 rd') := by
   obtain ⟨rd, rd', hV, hw, -⟩ := writesF
   have h01 := walkF (startF hV) rfl (fun r hr _ => by
       simp only [g0, g1, List.nil_append, List.mem_singleton] at hr; subst hr
       exact ⟨rfl, fun _ => Nat.le_refl _⟩) (by simp [g1, r0])
-  have hS : MarkFailSegment A [] Q (fun _ => 0) 0x100 [] 256 (crf (g0 rd)) (gfail rd') :=
+  have hS : MarkFailSegment A [] Q Q (fun _ => 0) 0x100 [] 256 (crf (g0 rd)) (gfail rd') :=
     ⟨GState.callIdle_nil rfl, _, _, _, _, _, _, h01, busy_g1 rd, ⟨r0, List.mem_singleton_self _, rfl, rfl⟩,
       .done _, failF hV hw, rfail, List.mem_singleton_self _, rfl, rfl, by decide⟩
-  exact ⟨rd, rd', hS, hS.permitted (discF rd) (RunState.Laid.of_laid hV.laid)
+  exact ⟨rd, rd', hS, hS.permitted (fun _ h => h) (fun _ h h' => absurd h h') (discF rd) (RunState.Laid.of_laid hV.laid)
     (fun _ h => hV.1.scalar_none h) (atF rd) (.inr (show 0 < heldF 0x100 by decide)) preF⟩
 
 /-- **The failure is no own step of the call's**: an own walk step asks
@@ -458,7 +458,7 @@ segment** with `prior = [256]`, `n = 512`, and its end is the contract's
 `markFailed`: the root marked; the child, reserved by the record and
 not marked, keeps its entry and bytes (`MarkFailRet`'s last clause). -/
 example {P : CallPolicy} : ∃ rd rd',
-    MarkFailSegment A [] Q (fun _ => 0) 0x100 [256] 512 (crf (g02 rd)) (gfail2 rd') ∧
+    MarkFailSegment A [] Q Q (fun _ => 0) 0x100 [256] 512 (crf (g02 rd)) (gfail2 rd') ∧
     ICallEnd.Permitted A P (csF2 rd) (.markFailed 0x100 [256] 512 Vf21 rd') ∧
     0x400 ∈ r02.res ∧ 0x400 ∉ rfail2.done := by
   obtain ⟨rd, hV⟩ := wfF2
@@ -468,13 +468,13 @@ example {P : CallPolicy} : ∃ rd rd',
       exact ⟨rfl, fun _ => Nat.le_refl _⟩) (by simp [g12, r02])
   have hb : ¬ (crf (g12 rd)).g.CallIdle := fun h =>
     absurd (h r02 (List.mem_singleton_self _)) (by simp [r02])
-  have hS : MarkFailSegment A [] Q (fun _ => 0) 0x100 [256] 512 (crf (g02 rd)) (gfail2 rd') :=
+  have hS : MarkFailSegment A [] Q Q (fun _ => 0) 0x100 [256] 512 (crf (g02 rd)) (gfail2 rd') :=
     ⟨GState.callIdle_nil rfl, _, _, _, _, _, _, h01, hb, ⟨r02, List.mem_singleton_self _, rfl, rfl⟩,
       .done _, failF2 hV hw, rfail2, List.mem_singleton_self _, rfl, rfl, by decide⟩
   have hA : (crf (g02 rd)).At (csF2 rd) :=
     ⟨rfl, rfl, rfl, fun _ => by simp [crf, csF2], fun _ h => absurd h List.not_mem_nil,
       fun _ h => absurd h List.not_mem_nil, List.nodup_nil⟩
-  exact ⟨rd, rd', hS, hS.permitted (discF2 rd) (RunState.Laid.of_laid hV.laid)
+  exact ⟨rd, rd', hS, hS.permitted (fun _ h => h) (fun _ h h' => absurd h h') (discF2 rd) (RunState.Laid.of_laid hV.laid)
     (fun _ h => hV.1.scalar_none h) hA (.inr (show 0 < heldF 0x100 by decide)) preF2, by decide,
     by decide⟩
 

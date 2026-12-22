@@ -130,7 +130,7 @@ theorem ilifts (rd : ByteReader) :
 /-- The other threads' step the run takes: their allocation of
 `(0x80, 8)` in front of the global raw list (`σ₂`). -/
 theorem envSteps (rd : ByteReader) :
-    IEnvSteps A [] (fun _ => False) (fun _ => 0) (a₀ rd) (CallState.entry [] V rd) (evs rd) := by
+    IEnvSteps A [] (fun _ => False) (fun _ => False) (fun _ => 0) (a₀ rd) (CallState.entry [] V rd) (evs rd) := by
   intro K₂ hS hd₁ _ _
   obtain rfl := skips_empty argRefs_nil V_none hS
   let σ₁ := (a₀ rd).liftIn [] (t₁ rd) (tokNext [] [(0x40, 8)] []) (tokNext [] [] [])
@@ -296,7 +296,7 @@ example {E : RuntimeEnv A} (hE : E.Fresh 0x40 8) : ∃ (rd : ByteReader) (c p : 
   have hI := (irunM hE rd).iLifts (Ψ := []) (fun _ h => h) ha (discipline rd) hV.laid.laidOff ht
     (fun _ => GState.callIdle_nil rfl) (fun _ _ h => nomatch h) (fun _ _ h => nomatch h)
     (restartsM rd)
-  have hE' : IEnvSteps A [] (fun _ => False) (fun _ => 0) (a₀ rd) (CallState.entry [] V rd) (evsM rd) :=
+  have hE' : IEnvSteps A [] (fun _ => False) (fun _ => False) (fun _ => 0) (a₀ rd) (CallState.entry [] V rd) (evsM rd) :=
     ⟨a₀ rd, ⟨GState.callIdle_nil rfl, GState.callIdle_nil rfl, .inl ⟨.inl (by decide), by decide, rfl, rfl⟩⟩,
       rfl, rfl, fun _ _ _ _ _ _ _ _ => trivial⟩
   obtain ⟨c, p, τ, hr, hτ, hF⟩ := ILifts.run (fun _ h => h) (fun _ h => h.elim) (irunM hE rd)
@@ -462,7 +462,7 @@ theorem relEnv {n : Nat} {s₁ : RunState} (hOE : OverEntry rs false 0x40 rHdr [
     (hd : Discipline rQ (s₁.calleeHf rhf (argRefs [box 0])) (s₁.callee (argRefs [box 0])))
     (hl : (s₁.callee (argRefs [box 0])).Laid A (s₁.calleeHf rhf (argRefs [box 0])))
     (ht : (s₁.callee (argRefs [box 0])).g.TokensOK) :
-    IEnvSteps A [(rQ, rhf)] rQ (s₁.calleeHf rhf (argRefs [box 0])) (s₁.callee (argRefs [box 0]))
+    IEnvSteps A [(rQ, rhf)] rQ rQ (s₁.calleeHf rhf (argRefs [box 0])) (s₁.callee (argRefs [box 0]))
       (CallState.entry [box 0] rV rrd) [.env rV₁ rrd₁] := by
   obtain ⟨-, K, raw', mt, hK, hraw, rfl⟩ := hOE
   simp only [OverSkips, Bool.false_eq_true, ↓reduceIte] at hK
@@ -617,7 +617,7 @@ theorem env_notHeld {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} {s : C
     {rd' : ByteReader} {evs : List CallEvent} {x : Nat} {o : Obj}
     (hx : σ.g.V.heap x = some o) (hsh : isUnshared o.1.rc = true) (hm : 0 < σ.mine x)
     (hV' : V'.heap x ≠ σ.g.V.heap x) :
-    ¬ IEnvSteps A [] Q hf σ s (.env V' rd' :: evs) := by
+    ¬ IEnvSteps A [] Q Q hf σ s (.env V' rd' :: evs) := by
   rintro ⟨c, p, σ', hO, hV, -, -⟩
   have := hO.notHeld x o hx hsh (.inl (by rw [hV]; exact hV'))
   omega
@@ -627,7 +627,7 @@ theorem env_notHeld {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} {s : C
 references) while the call runs. -/
 example {Q : Nat → Prop} {hf : Nat → Nat} {s : CallState} {rd' : ByteReader}
     {evs : List CallEvent} :
-    ¬ IEnvSteps A [] Q hf OwnApply.ys s
+    ¬ IEnvSteps A [] Q Q hf OwnApply.ys s
       (.env { OwnApply.ys.g.V with heap := OwnApply.ys.g.V.heap.setRc 0x40 4 } rd' :: evs) :=
   env_notHeld OwnApply.ys_at (by decide) (by decide) (by decide)
 

@@ -1959,11 +1959,11 @@ theorem xDom_not (E : RuntimeEnv A) : ¬ ApplyDom A [] xQ xQ xhf idSpecs E (fun 
   exact hch 0x40 xX rfl xs_at (by decide) (.inl rfl)
 
 /-- **The lent object across the application** (`ApplyAux.nestRunMut`):
-`xX` at the end is related to `xX` at the start by an `InPlaceRun` at
+`xX` at the end is related to `xX` at the start by a `LentRun` at
 the caller's frame's one reference, its count moved from 2 to 1. -/
 example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
     TRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) tr c p xs u ∧ u.g.V = xV₁ ∧
-      ∃ o', u.g.V.heap 0x40 = some o' ∧ InPlaceRun (xhf 0x40) xX o' ∧ o'.1.rc = 1 := by
+      ∃ o', u.g.V.heap 0x40 = some o' ∧ LentRun (xhf 0x40) xX o' ∧ o'.1.rc = 1 := by
   obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, -, hip, -⟩ := ApplyAux.nestRunMut (A := A)
     (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 xs (xApply E) (xDom E) xdisc xlaid
     xtoks (GState.callIdle_nil rfl) fun q => by
@@ -2261,11 +2261,11 @@ theorem yLoan : LoanLive xhf ys 0x40 yX := by
 
 /-- **The lent object across a closure's code** (`ApplyAux.nestRunMut`):
 `yX` at the end, after the code's drop, is related to `yX` at the start
-by an `InPlaceRun` at the caller's frame's one reference, its count
+by a `LentRun` at the caller's frame's one reference, its count
 moved from 3 to 2. -/
 example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
     TRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) tr c p ys u ∧ u.g.V = yV₂ ∧
-      ∃ o', u.g.V.heap 0x40 = some o' ∧ InPlaceRun (xhf 0x40) yX o' ∧ o'.1.rc = 2 := by
+      ∃ o', u.g.V.heap 0x40 = some o' ∧ LentRun (xhf 0x40) yX o' ∧ o'.1.rc = 2 := by
   obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, -, hip, -⟩ := ApplyAux.nestRunMut (A := A)
     (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 ys (yApply E) (yDom E) ydisc ylaid
     ytoks (GState.callIdle_nil rfl) yArgs
@@ -2275,20 +2275,9 @@ example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : Ru
   rw [hV, show yV₂.heap 0x40 = some (⟨2, 8, 0, 0⟩, .ctor [] []) by decide] at ho'
   cases ho'; rfl
 
-/-- **A passed and kept loan** (`ApplyAux.nestKept`): along one run, the
-code drops the reference to `yX` passed to it (the end at `yV₂`, `yX` at
-count 2), while `yX` stays the call's loan at every state and at the
-end, by its other reference, the end idle. -/
-example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
-    TRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) tr c p ys u ∧ u.g.V = yV₂ ∧
-      u.g.CallIdle ∧ (∀ st ∈ tr, ∃ ob, LoanLive xhf st.post 0x40 ob) ∧
-      ∃ o', LoanLive xhf u 0x40 o' ∧ InPlaceRun 0 yX o' ∧ o'.1.rc = 2 := by
-  obtain ⟨tr, c, p, u, htr, hV, -, -, -, hui, hall, o', hl', hrun⟩ := ApplyAux.nestKept (A := A)
-    (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 ys (yApply E) (yDom E) ydisc ylaid
-    ytoks (GState.callIdle_nil rfl) yArgs yLoan (by decide) rfl (by decide)
-  refine ⟨tr, c, p, u, htr, hV, hui, hall, o', hl', hrun, ?_⟩
-  have ho' := hl'.1
-  rw [hV, show yV₂.heap 0x40 = some (⟨2, 8, 0, 0⟩, .ctor [] []) by decide] at ho'
-  cases ho'; rfl
+/-! `yX` is in `xQ \ xQ₀`, which the call's own marking may reserve (its
+walks check `xQ₀` alone, SC-2), so `ApplyAux.nestKept`, about objects of
+`Q₀`, does not cover it; its outcome across the run is the `LentRun`
+above (`ApplyAux.nestRunMut`). -/
 
 end LeanObjectModelTests.OwnApply

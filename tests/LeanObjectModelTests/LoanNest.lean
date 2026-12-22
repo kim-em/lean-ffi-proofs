@@ -138,11 +138,11 @@ theorem runCallee : GRun (OwnStepM A [(Q, hf)] Q₀ Q (s₀.calleeHf hf (fun _ =
 
 /-- **What the caller lends, across the nested call**
 (`GRun.nestInPlace`, its `hM` met by the frame's reference to the ref):
-the ref related by an `InPlaceRun` at the frame's reference, its body
+the ref related by a `LentRun` at the frame's reference, its body
 changed, and the box by a `Rely` step. -/
 example : Rely Q₀ hf s₀.g.V.heap s₂.g.V.heap ∧
     ∃ o o', s₀.g.V.heap 0x200 = some o ∧ s₂.g.V.heap 0x200 = some o' ∧
-      InPlaceRun (hf 0x200) o o' ∧ o ≠ o' := by
+      LentRun (hf 0x200) o o' ∧ o ≠ o' := by
   obtain ⟨-, hr, hin⟩ := GRun.nestInPlace discipline₀ (fun _ => Nat.le_refl _) (GState.callIdle_nil rfl)
     (fun _ h => .inl h)
     (fun a hq hq₀ => by
