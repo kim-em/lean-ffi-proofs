@@ -48,8 +48,10 @@ def l₂ : List (Nat × Obj) := [(0x40, Bx), (0x100, X [0x40]), (0x300, E 9)]
 theorem enc₀ : EncodesList A l₀ (readerOf l₀) := by decide
 theorem enc₂ : EncodesList A l₂ (readerOf l₂) := by decide
 
-/-- The threads' references: the call's to the box and the array, the
-third thread's to its box; after the push, the box's is in the slot. -/
+/-- The threads' references: the caller's two to the box (one passed to
+the callee, one kept) and the callee's to the array, the third thread's
+to its box; after the push, the passed box reference is in the slot and
+the kept one still held. -/
 def hl₀ : List (Nat × Nat) := [(0x40, 2), (0x100, 1), (0x300, 1)]
 def hl₂ : List (Nat × Nat) := [(0x40, 1), (0x100, 1), (0x300, 1)]
 
