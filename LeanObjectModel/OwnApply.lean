@@ -210,4 +210,280 @@ theorem OverCall.composeRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState)
         have := hws h1 x hm hq o hox; omega
       · have := hch b ob e hb hob x hm ox hq hx; omega
 
+/-! ## The scalar arm's drops -/
+
+/-- The domain of a drop of `a` at the global state `g` that neither the
+discipline nor the layout gives (`Discipline.dropPreGlobal`'s premises,
+and its touching no single-threaded protected object, which `OwnStep`
+asks): no ledger entry about what it can exhaust without a source; what
+it can exhaust allocator-backed, packable unless it is `a`, and not a
+task; no single-threaded protected object touched. -/
+def DropDom (Q : Nat → Prop) (g : GState) (a : Nat) : Prop :=
+  (∀ x ∈ g.L, ∀ c, DropExhausts g.V.heap a c → x.target = c → x.src.isSome) ∧
+  (∀ c, DropExhausts g.V.heap a c → ∀ oc, g.V.heap c = some oc →
+    AllocBacked g.V c oc ∧ (c ≠ a → Packable c) ∧ ∀ size fs, oc.2 ≠ .sealed .task size fs) ∧
+  ∀ x ox, Q x → g.V.heap x = some ox → 0 < ox.1.rc → ¬ DropTouches g.V.heap a x
+
+/-- The domains of `lean_dec` of each word of `ws` in turn, from the
+state `σ`: a scalar's is nothing; an object's drop's is `DropDom` at the
+state it runs in, and the rest's hold at every state a run from there
+reaches. -/
+def DecEachDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) : RunState → List Nat → Prop
+  | _, [] => True
+  | σ, w :: ws => if IsScalar w then DecEachDom A Q hf σ ws
+    else DropDom Q σ.g w ∧
+      ∀ c p τ, GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ τ → DecEachDom A Q hf τ ws
+
+/-- **`DecEach` as the call's own steps**, from a laid-out state of the
+discipline in which the call holds the words' references, each drop's
+domain derived but for `DecEachDom` (`Discipline.dropPreGlobal`). -/
+theorem DecEach.ownRun {Q : Nat → Prop} {hf : Nat → Nat} :
+    ∀ {ws : List Nat} (σ : RunState) {V' : AllocView} {rd' : ByteReader},
+      DecEach ws σ.g.V σ.g.rd V' rd' → DecEachDom A Q hf σ ws → Discipline Q hf σ → σ.Laid A hf →
+      (∀ q, argRefs ws q ≤ σ.mine q) →
+      ∃ (c : Nat → Nat) (u : RunState), GRun (OwnStep A Q hf) (OtherStep A Q hf) c (fun _ => 0) σ u ∧
+        u.g.V = V' ∧ u.g.rd = rd' ∧ (∀ q, u.mine q + argRefs ws q = σ.mine q) ∧
+        u.mineTok = σ.mineTok ∧ u.hfTok = σ.hfTok
+  | [], σ, V', rd', h, _, _, _, _ => by
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨_, σ, .done σ, rfl, rfl, fun q => by simp [argRefs], rfl, rfl⟩
+  | w :: ws, σ, V', rd', h, hdom, hd, hl, hw => by
+    by_cases hs : IsScalar w
+    · simp only [DecEach, hs, ↓reduceIte] at h
+      simp only [DecEachDom, hs, ↓reduceIte] at hdom
+      obtain ⟨c, u, hr, hV, hrd, hm, ht, hh⟩ :=
+        DecEach.ownRun σ h hdom hd hl fun q => by rw [← argRefs_cons_scalar hs]; exact hw q
+      exact ⟨c, u, hr, hV, hrd, fun q => by rw [argRefs_cons_scalar hs]; exact hm q, ht, hh⟩
+    · simp only [DecEach, hs, ↓reduceIte] at h
+      simp only [DecEachDom, hs, ↓reduceIte] at hdom
+      obtain ⟨V₁, rd₁, hdec, hrest⟩ := h
+      obtain ⟨⟨hL, hfr, hch⟩, hnext⟩ := hdom
+      have hw1 : 1 ≤ σ.mine w := by have := hw w; rw [argRefs_cons_obj hs] at this; simp at this; omega
+      obtain ⟨L', hr₁⟩ := OwnStep.decRefRun (Q := Q) (hf := hf) (env := OtherStep A Q hf) σ
+        (hd.dropPreGlobal hl hw1 hL hfr) hdec hw1
+        fun x ox hq hx hpos => DecRef.heap_eq_of_not_touches hdec (hch x ox hq hx hpos)
+      have hd₁ := (hr₁.call hd).1
+      have hl₁ := hr₁.laid hd hl
+      obtain ⟨c, u, hr, hV, hrd, hm, ht, hh⟩ := DecEach.ownRun _ hrest (hnext _ _ _ hr₁) hd₁ hl₁
+        fun q => by
+          have := hw q; rw [argRefs_cons_obj hs] at this
+          show argRefs ws q ≤ σ.mine q - single w q; omega
+      refine ⟨_, u, (hr₁.append hr).cast (fun _ => rfl) (fun _ => rfl), hV, hrd, fun q => ?_, ht, hh⟩
+      have := hm q; have := hw q
+      rw [argRefs_cons_obj hs] at this ⊢
+      simp only at *; omega
+
+/-! ## `lean_apply_n` as one caller run -/
+
+/-- **A code's run tied to its contract**, for an application from the
+caller state `σ` (frame `hf`) calling the code of `spec` with the
+arguments `xs` at the view `V` and bytes `rd`: from every state `τ` a
+caller run from `σ` reaches there, holding the arguments, at which the
+callee's entry (`τ.callee (argRefs xs)`, frame `τ.calleeHf hf _`) is in
+the discipline and laid out, each successful outcome of `spec.Post` (the
+code returning `g` at `V₂` and `rd₂`) is the end `t` of a run of the
+callee's frame from its entry, at that view and bytes, holding the
+reference to `g` and nothing else, at which `P` holds. A hypothesis:
+the sequential contract (`CodeSpec.Legal`) does not give it, its
+operations (`CallStep`) including in-place writes, which `OwnStep` does
+not have, and drops in a weaker domain than `OwnStep`'s. -/
+def CodeRunsAt (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (σ : RunState) (spec : CodeSpec)
+    (xs : List Nat) (V : AllocView) (rd : ByteReader) (P : RunState → Prop) : Prop :=
+  ∀ c p τ, GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ τ → τ.g.V = V → τ.g.rd = rd →
+    (∀ q, argRefs xs q ≤ τ.mine q) →
+    Discipline Q (τ.calleeHf hf (argRefs xs)) (τ.callee (argRefs xs)) →
+    (τ.callee (argRefs xs)).Laid A (τ.calleeHf hf (argRefs xs)) → spec.Pre xs V rd →
+    ∀ g V₂ rd₂, spec.Post xs V rd (.ok (g, V₂, rd₂)) →
+      ∃ c' p' t, GRun (OwnStep A Q (τ.calleeHf hf (argRefs xs)))
+          (OtherStep A Q (τ.calleeHf hf (argRefs xs))) c' p' (τ.callee (argRefs xs)) t ∧
+        t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ P t
+
+/-- The domain of a release of the closure `f` (header `hdr`, body
+`closure fn ar fixed`) at the global state `g` that neither the
+discipline nor the layout gives (`ReleaseClosure.ownRun`'s): an
+exclusive one's entries all `stale`, its block recorded, not protected;
+a shared one's fixed arguments and itself no single-threaded protected
+objects, and, if the drop can exhaust it, its entries sourced and its
+block recorded. -/
+def ReleaseDom (Q : Nat → Prop) (g : GState) (f : Nat) (hdr : ObjHdr) (fn ar : Nat)
+    (fixed : List Nat) : Prop :=
+  (hdr.rc = 1 → StaleOnly g.L f ∧ AllocBacked g.V f (hdr, .closure fn ar fixed) ∧ ¬ Q f) ∧
+  (hdr.rc ≠ 1 →
+    (∀ w ∈ (ObjBody.closure fn ar fixed).refs, Q w → ∀ ow, g.V.heap w = some ow → ow.1.rc ≤ 0) ∧
+    (Q f → hdr.rc ≤ 0) ∧
+    (DropExhausts (g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f f →
+      (∀ x ∈ g.L, x.target = f → x.src.isSome) ∧ AllocBacked g.V f (hdr, .closure fn ar fixed)))
+
+/-- **The domain of `lean_apply_n(f, args)` from the caller state `σ`**,
+as `ApplyAux` recurses (`fuel` rounds of over-application): what each
+phase asks that neither the discipline nor the layout gives, at the
+state it runs in, and, for what runs after the code, at every state a
+caller run from `σ` reaches:
+- a scalar `f`: the drops of the arguments (`DecEachDom`);
+- `fix_args`: a packable result and the release's domain (`ReleaseDom`);
+- a saturated call: the kept references to protected objects committed
+  (`hcom` of `ReleaseClosure.nestRun`), the release's domain, and the
+  code's run tied to its contract (`CodeRunsAt`);
+- an over-application: `OverCall.composeRun`'s premises at entry, the
+  code's run tied to its contract, ending where the drop of a shared
+  `f` after the call has its domain (`ResumeDropOK`), and the domain of
+  the application of the result to the rest, from every state reached
+  at `OverReturn`'s view and bytes. -/
+def ApplyDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs) (E : RuntimeEnv A) :
+    Nat → RunState → Nat → List Nat → Prop
+  | 0, _, _, _ => True
+  | fuel + 1, σ, f, args =>
+    if IsScalar f then DecEachDom A Q hf σ args
+    else ∀ hdr fn ar fixed, σ.g.V.heap f = some (hdr, .closure fn ar fixed) →
+      match applyCase fixed.length ar args.length with
+      | .under => (∀ r V' rd', FixArgs E f args σ.g.V σ.g.rd (.ok (r, V', rd')) → Packable r) ∧
+          ReleaseDom Q σ.g f hdr fn ar fixed
+      | .exact =>
+        (∀ q, Q q → hf q = 0 → 0 < σ.mine q - single f q - argRefs args q →
+          σ.mine q + σ.g.L.count (.incPending q) ≤ σ.g.held q) ∧
+        ReleaseDom Q σ.g f hdr fn ar fixed ∧
+        ∀ spec, S fn = some spec → ∀ V₁ rd₁, ReleaseClosure f σ.g.V σ.g.rd V₁ rd₁ →
+          CodeRunsAt A Q hf σ spec (fixed ++ args) V₁ rd₁ fun _ => True
+      | .over rf =>
+        (∀ q, Q q → hf q = 0 →
+          0 < σ.mine q - (if rf = true ∨ hdr.rc = 1 then single f q else 0) -
+            argRefs (args.take (ar - fixed.length)) q →
+          σ.mine q + σ.g.L.count (.incPending q) ≤ σ.g.held q) ∧
+        (hdr.rc = 1 → ¬ Q f) ∧
+        (hdr.rc = 1 → StaleOnly σ.g.L f ∧
+          (rf = true → AllocBacked σ.g.V f (hdr, .closure fn ar fixed))) ∧
+        (hdr.rc ≠ 1 → ∀ w ∈ (ObjBody.closure fn ar fixed).refs,
+          Q w → ∀ ow, σ.g.V.heap w = some ow → ow.1.rc ≤ 0) ∧
+        (rf = true → hdr.rc ≠ 1 → (Q f → hdr.rc ≤ 0) ∧
+          (DropExhausts (σ.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f f →
+            (∀ x ∈ σ.g.L, x.target = f → x.src.isSome) ∧
+              AllocBacked σ.g.V f (hdr, .closure fn ar fixed))) ∧
+        (rf = false → hdr.rc ≠ 1 → Q f → hdr.rc ≤ 0) ∧
+        ∀ spec, S fn = some spec → ∀ n V₀ rd₀,
+          OverCall rf f hdr fn ar fixed n σ.g.V σ.g.rd V₀ rd₀ →
+          CodeRunsAt A Q hf σ spec (fixed ++ args.take (ar - fixed.length)) V₀ rd₀
+            (fun t => rf = false → hdr.rc ≠ 1 → ResumeDropOK Q t.g f) ∧
+          ∀ g V₂ rd₂ V₃ rd₃,
+            spec.Post (fixed ++ args.take (ar - fixed.length)) V₀ rd₀ (.ok (g, V₂, rd₂)) →
+            OverReturn rf f hdr n rd₀ V₂ rd₂ V₃ rd₃ →
+            ∀ c p τ, GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ τ → τ.g.V = V₃ → τ.g.rd = rd₃ →
+              ApplyDom A Q hf S E fuel τ g (args.drop (ar - fixed.length))
+
+theorem argRefs_cons_result (g : Nat) (l : List Nat) (q : Nat) :
+    argRefs (g :: l) q = argRefs l q + resultRefs g q := by
+  rw [argRefs_cons]; simp only [resultRefs]
+  by_cases e : q = g
+  · subst e; rfl
+  · simp [e]
+
+theorem argRefs_take_drop (l : List Nat) (k q : Nat) :
+    argRefs l q = argRefs (l.take k) q + argRefs (l.drop k) q := by
+  rw [← argRefs_append, List.take_append_drop]
+
+/-- **`lean_apply_n(f, args)` as one caller run.** A successful
+application (`ApplyAux`, any number of rounds), from a laid-out state of
+the discipline with well-formed tokens in which the call holds `f` and
+the arguments, under the domains it asks (`ApplyDom`, which includes
+each code's run tied to its contract, `CodeRunsAt`), is a run of the
+caller's to a state at the application's view and bytes, holding what
+it held less `f` and the arguments and plus the result: the scalar
+arm's drops (`DecEach.ownRun`); `fix_args` (`FixArgs.ownRun`); a
+saturated call (`ReleaseClosure.nestRun`, then the code's run nested);
+an over-application (`OverCall.composeRun`: `OverCall`'s run, the code's
+nested, `OverReturn`'s), followed by the application of the code's
+result to the rest, recursively. -/
+theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A} :
+    ∀ (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+      {rd' : ByteReader},
+      ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')) → ApplyDom A Q hf S E fuel σ f args →
+      Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → (∀ q, argRefs (f :: args) q ≤ σ.mine q) →
+      ∃ (c p : Nat → Nat) (u : RunState), GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ u ∧
+        u.g.V = V' ∧ u.g.rd = rd' ∧
+        (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok
+  | 0, _, _, _, _, _, _, h, _, _, _, _, _ => h.elim
+  | fuel + 1, σ, f, args, r, V', rd', h, hdom, hd, hl, ht, hw => by
+    by_cases hfs : IsScalar f
+    · simp only [ApplyAux, hfs, ↓reduceIte] at h
+      simp only [ApplyDom, hfs, ↓reduceIte] at hdom
+      obtain ⟨rfl, hdec⟩ := h
+      obtain ⟨c, u, hr, hV, hrd, hm, -, hh⟩ := DecEach.ownRun σ hdec hdom hd hl
+        fun q => by rw [← argRefs_cons_scalar hfs]; exact hw q
+      refine ⟨c, _, u, hr, hV, hrd, fun q => ?_, hh⟩
+      rw [argRefs_cons_scalar hfs]; simp only [resultRefs, hfs, not_true_eq_false, and_false,
+        ↓reduceIte]; have := hm q; omega
+    simp only [ApplyAux, hfs, ↓reduceIte] at h
+    simp only [ApplyDom, hfs, ↓reduceIte] at hdom
+    obtain ⟨hdr, fn, ar, fixed, ho, h⟩ := h
+    have hD := hdom hdr fn ar fixed ho
+    have hargs : ∀ q, argRefs args q + single f q ≤ σ.mine q := fun q => by
+      rw [← argRefs_cons_obj hfs]; exact hw q
+    revert h hD
+    generalize applyCase fixed.length ar args.length = ac
+    intro h hD
+    cases ac with
+    | under =>
+      obtain ⟨hE, hrel⟩ := hD
+      have hfa := h
+      simp only [FixArgs] at hfa
+      obtain ⟨_, _, _, _, _, hfb, _⟩ := hfa
+      have hrs : ¬ IsScalar r := fun hs => by
+        have := hfb.2.2.1.2.1; unfold IsScalar at hs; omega
+      obtain ⟨_, _, _, _, _, L', mt, _, hrun⟩ := FixArgs.ownRun (env := OtherStep A Q hf) σ h
+        (hE r V' rd' h) hd hl ht hargs fun hdr' fn' ar' fixed' ho' => by
+          rw [ho] at ho'; cases ho'; exact hrel
+      refine ⟨_, _, _, hrun, rfl, rfl, fun q => ?_, rfl⟩
+      have := hargs q
+      rw [argRefs_cons_obj hfs]; simp only [resultRefs, hrs, not_false_eq_true, and_true]
+      by_cases e : q = r
+      · subst e; simp only [single_self, ↓reduceIte]; omega
+      · simp only [e, ↓reduceIte, single_ne e]; omega
+    | exact =>
+      obtain ⟨spec, hS, V₁, rd₁, hrel, hpre, hpost⟩ := h
+      obtain ⟨hcom, ⟨hex, hsh⟩, hcode⟩ := hD
+      obtain ⟨s₁, hV, hrd, hm, -, hhf, hd₁, hl₁, hr₁, hdc, hlc, hk⟩ :=
+        ReleaseClosure.nestRun (A := A) σ hrel ho hd hl hargs hcom hex hsh
+      obtain ⟨c', p', t, hcal, htV, htrd, htm, -⟩ := hcode spec hS V₁ rd₁ hrel _ _ s₁ hr₁ hV hrd
+        (fun q => by
+          simp only [hm, argRefs_append]; have := hargs q; omega) hdc hlc
+        (by rw [← hV, ← hrd]; rw [hV, hrd]; exact hpre) r V' rd' hpost
+      obtain ⟨hrun, hmres⟩ := hk hcal
+      refine ⟨_, _, _, hrun, htV, htrd, fun q => ?_, hhf⟩
+      simp only [hmres, htm, argRefs_cons_obj hfs]; have := hargs q; omega
+    | over rf =>
+      obtain ⟨spec, hS, n, V₀, rd₀, hoc, hpre, hrest⟩ := h
+      obtain ⟨hcom, hQf, hex, hws, hdrop, hQf', hnext⟩ := hD
+      obtain ⟨hcode, hcont⟩ := hnext spec hS n V₀ rd₀ hoc
+      rcases hrest with ⟨-, e⟩ | ⟨g, V₂, rd₂, V₃, rd₃, hpost, hret, hrec⟩
+      · cases e
+      obtain ⟨s₁, hV, hrd, hm, hhf, -, hd₁, hl₁, ht₁, hr₁, hdc, hlc, hk⟩ :=
+        OverCall.composeRun (A := A) (k := ar - fixed.length) σ hoc ho hd hl ht hargs hcom hQf hex
+          hws hdrop hQf'
+      have hsub : ∀ q, (if rf = true ∨ hdr.rc = 1 then single f q else 0) +
+          (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0) = single f q := fun q => by
+        cases rf <;> by_cases h1 : hdr.rc = 1 <;> simp [h1]
+      have hle₁ : ∀ q, (if rf = true ∨ hdr.rc = 1 then single f q else 0) ≤ single f q :=
+        fun q => by have := hsub q; omega
+      have htk := fun q => argRefs_take_drop args (ar - fixed.length) q
+      obtain ⟨c', p', t, hcal, htV, htrd, htm, hP⟩ := hcode _ _ s₁ hr₁ hV hrd
+        (fun q => by
+          simp only [hm, argRefs_append]; have := hargs q; have := htk q; have := hle₁ q; omega)
+        hdc hlc (by rw [hV, hrd] at *; exact hpre) g V₂ rd₂ hpost
+      obtain ⟨σ₃, h3V, h3rd, h3hf, h3m, hrun₃⟩ := hk hcal (by rw [htV, htrd]; exact hret) hP
+      obtain ⟨hd₃, -⟩ := hrun₃.call hd
+      have hl₃ := hrun₃.laid hd hl
+      have ht₃ := hrun₃.tokens hd hl ht
+      have hm₃ : ∀ q, σ₃.mine q + single f q + argRefs (args.take (ar - fixed.length)) q =
+          σ.mine q + resultRefs g q := fun q => by
+        have := hargs q; have := htk q; have := hsub q; have := hle₁ q
+        rw [h3m]; simp only [RunState.resume, htm, hm, argRefs_append]; omega
+      obtain ⟨c₄, p₄, u, hrun₄, huV, hurd, hum, huhf⟩ := ApplyAux.nestRun fuel σ₃
+        (by rw [h3V, h3rd]; exact hrec)
+        (hcont g V₂ rd₂ V₃ rd₃ hpost hret _ _ σ₃ hrun₃ h3V h3rd) hd₃ hl₃ ht₃
+        fun q => by
+          rw [argRefs_cons_result]; have := hm₃ q; have := hargs q; have := htk q; omega
+      refine ⟨_, _, u, hrun₃.append hrun₄, huV, hurd, fun q => ?_, by rw [huhf, h3hf]⟩
+      have hu := hum q; have := hm₃ q; have := htk q
+      rw [argRefs_cons_result] at hu
+      rw [argRefs_cons_obj hfs]; omega
+
 end LeanObjectModel
