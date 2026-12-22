@@ -1935,7 +1935,6 @@ theorem reserve (rd : ByteReader) : AllocStep A (fun _ => 0) (fun _ => 0) (a₃ 
   refine .reserve (p := 0x80) (by decide)
     ⟨fun a o h => ?_, by simp only [a₃]; decide, by simp only [a₃]; decide⟩
     rfl (fun _ _ => rfl) rfl rfl rfl rfl (by simp only [a₃, a₄]; decide) rfl
-    (by unfold Packable; decide)
   simp only [a₃, V₃, AllocView.publish] at h
   split at h
   · rename_i e; subst e; cases h; exact .inr (by decide)
@@ -2759,5 +2758,17 @@ example : ∃ c p, UpdateAct ((⟨1, 24, 2, 0⟩ : ObjHdr), .ctor [0x100, 0x200]
     ((⟨1, 24, 2, 1⟩ : ObjHdr), .ctor [0x200, 0x200] []) c p ∧
     c 0x200 = 1 ∧ p 0x100 = 1 ∧ c 0x100 = 0 ∧ p 0x200 = 0 :=
   ⟨_, _, .rewrite ⟨rfl, rfl, rfl⟩ rfl rfl (by decide) (fun _ _ _ _ _ _ h => nomatch h), by decide, by decide, by decide, by decide⟩
+
+/-- **A free-only reservation at `2^48`** (`AllocStep.reserve`, on
+`aarch64_va52`): a block mimalloc's zero-size request may grant there,
+as `CallStep.reserve` admits, though no object may sit there
+(`Packable`): it is never an object, so never a deletion worklist's
+link. -/
+example (s : GState) (hap : s.V.Apart (2 ^ 48) (miMallocExtent 0)) :
+    ¬ Packable (2 ^ 48) ∧ AllocStep .aarch64_va52 (fun _ => 0) (fun _ => 0) s
+      { s with V := { s.V with pending := (2 ^ 48, miMallocExtent 0) :: s.V.pending },
+               resv := (2 ^ 48, miMallocExtent 0) :: s.resv } :=
+  ⟨by unfold Packable; decide,
+    .reserve (by decide) hap rfl (fun _ _ => rfl) rfl rfl rfl rfl rfl rfl⟩
 
 end LeanObjectModelTests.RelySteps

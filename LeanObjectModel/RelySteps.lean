@@ -4767,8 +4767,11 @@ references and producing `p`:
   `m_cs_sz` is written by `lean_alloc_object` and
   `lean_alloc_small_object`, an `init`);
 - `reserve`: a successful `mi_malloc(0)`, a block of mimalloc's smallest
-  size at a packable address, which the thread may only free
-  (`AllocView.Reserved`'s, its token in `resv`);
+  size, which the thread may only free (`AllocView.Reserved`'s, its
+  token in `resv`): at any object address of the profile, packable or
+  not (`CallStep.reserve`'s, which on a profile wider than 48 bits may be
+  at or above `2^48`): a free-only block is never an object, so never
+  enters the deletion worklist whose links `Packable` bounds;
 - `init`: the thread's writes inside a raw block it owns: the header
   (`lean_set_st_header`, `m_cs_sz`), the fields, the padding;
 - `adopt`: a raw block of the object's extent, which the thread owns
@@ -4810,7 +4813,7 @@ inductive AllocStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GSta
       s'.V = { s.V with pending := (p, miMallocExtent 0) :: s.V.pending } →
       WritesOnly s.rd s'.rd p (miMallocExtent 0) →
       s'.held = s.held → s'.L = s.L → s'.D = s.D → s'.dels = s.dels →
-      s'.raw = s.raw → s'.resv = (p, miMallocExtent 0) :: s.resv → Packable p →
+      s'.raw = s.raw → s'.resv = (p, miMallocExtent 0) :: s.resv →
       AllocStep A (fun _ => 0) (fun _ => 0) s s'
   | init {s s' : GState} {p n q m : Nat} :
       (p, n) ∈ s.raw → (p, n) ∈ s.V.pending → p ≤ q → q + m ≤ p + n → s'.V = s.V →
