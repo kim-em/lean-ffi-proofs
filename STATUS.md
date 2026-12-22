@@ -1725,8 +1725,12 @@ and its exit are on main.
     `ThunkGetOwn.ownRun`; an unforced thunk whose closure's code
     returns a heap object the closure captures, its reference moving
     into the thunk and, through `ThunkGetOwn.ownRun`, a second one the
-    call's; and the owned get of a forced thunk, the value's count
-    incremented and its reference the call's. The scope is exactly the
+    call's; the owned get of a forced thunk, the value's count
+    incremented and its reference the call's; and, with a nonempty
+    protected remainder, the guards' rejections: the claim's `keepQ` of
+    a closure capturing a protected multi-threaded object the caller
+    also holds, and the increment's of a protected single-threaded
+    value. The scope is exactly the
     single-threaded path at a positive count: `lean_thunk_get_core`'s
     `is_unshared` branch skips `mark_mt`, and no other thread can see
     `m_value`. Not covered here, and the next item (F2): the shared
@@ -2029,9 +2033,13 @@ and its exit are on main.
     `OwnStep`s, for which their premises are derived (below), and the one case left outside, a parent with a `stale`
     edge, is outside the discipline by design.
   - The model's boundary, a parent with a `stale` edge: a word the
-    call or its caller sees with a `stale` edge (its footprint not
-    clean) is outside the discipline, which admits no `stale` source
-    `Visible` off the deletion list (`Discipline.staleSource`). This is
+    call or its caller sees that is a `stale` source (a `stale` entry
+    from it on the ledger) is outside the discipline, which admits no
+    `stale` source `Visible` off the deletion list
+    (`Discipline.staleSource`). The test is on the source, not on the
+    footprint's cleanness (`FootClean`): a parent with two slots to one
+    child, one of them `stale`, has a clean footprint and is still
+    excluded. This is
     a boundary, not a gap: the runtime writes a `stale` edge only in the
     middle of an operation on its source, by the thread deleting it or
     by the one thread holding it (between a slot's drop and its store,

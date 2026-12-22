@@ -28,6 +28,10 @@ heap and bytes:
   callee, which returns it, and the store moves it into the thunk
   (`ThunkForce.ownRun`); `ThunkGetOwn.ownRun` then increments it, the
   value at count 2, one reference the thunk's and one the call's;
+- the guards with a nonempty protected remainder: the claim's `keepQ`
+  rejects a closure capturing a protected multi-threaded object the
+  caller also holds, and the result's increment a protected
+  single-threaded value;
 - `lean_thunk_get_own` of a forced thunk whose value is a heap object
   (`ThunkGetOwn.ownRun`): no step for the read, then the value's
   `lean_inc_ref`, an own step, its domain derived through the thunk's
@@ -627,5 +631,41 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
       (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [hs, hV] at hb) rfl (by decide)
   exact ⟨c, p, u, hrun, hV, by rw [hV]; decide, by rw [hV]; decide,
     by rw [hm]; simp [hs, resultRefs]; decide⟩
+
+/-! ## The guards with a nonempty protected remainder -/
+
+/-- A closure capturing a protected multi-threaded object `rM`, which
+the caller also holds directly. -/
+def rF : Obj := (fHdr, .closure 0x1000 2 [0x100])
+
+def rM : Obj := (⟨-2, 8, 0, 0⟩, .ctor [] [])
+
+def rl : List (Nat × Obj) := [(0x40, T), (0x80, rF), (0x100, rM)]
+
+def rs : RunState :=
+  ⟨⟨⟨.ofList rl, [], [(0x40, 24), (0x80, 32), (0x100, 8)]⟩, readerOf rl, heldOf [(0x40, 1), (0x100, 1)],
+    [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+/-- **The claim's `keepQ` rejects a closure capturing a protected shared
+object**, though the caller holds that object directly: the claim takes
+the closure's reference out of the thunk, and `UpdateStep.keepQ` asks
+that it reach no protected multi-threaded object other than the thunk
+(the limit recorded under `GRun.callMut` in STATUS.md). -/
+example (S : CodeSpecs) (E : RuntimeEnv A) :
+    ¬ ForceDom A (fun q => q = 0x40 ∨ q = 0x100) (heldOf [(0x40, 1), (0x100, 1)]) S E rs 0x40 := by
+  intro h
+  obtain ⟨-, hk, -⟩ := h tHdr 24 0x80 (by decide)
+  exact hk 0x100 rM (.inr rfl) (by decide) (by decide) (by decide)
+    (.edge (.root rfl) (o := rF) (by decide) (by decide) trivial)
+
+/-- **The result's increment rejects a protected single-threaded
+value**: `lean_inc` of the forced thunk's value `gK` (count 1), were it
+protected beside the thunk, would change a protected object's count,
+which the call's own steps may not. -/
+example (S : CodeSpecs) (E : RuntimeEnv A) :
+    ¬ ThunkGetOwnDom A (fun q => q = 0x40 ∨ q = 0x80) caller S E gs 0x40 := by
+  intro h
+  obtain ⟨-, hv⟩ := h tHdr 24 0x80 0 rfl
+  exact absurd (hv (by decide) (.inr rfl) (by decide) gK rfl) (by decide)
 
 end LeanObjectModelTests.OwnForce

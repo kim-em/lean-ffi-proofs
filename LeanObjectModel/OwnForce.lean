@@ -194,7 +194,15 @@ gives, at the states where the steps run:
 - of each return of that application, a scalar result is a 64-bit word
   (a heap result's address is derived from the layout).
 The thunk's state at the code's end (still both slots null, its count
-positive) is derived: the thunk is protected through the application. -/
+positive) is derived: the thunk is protected through the application.
+
+It is the run's domain beyond the contract's, not a call domain on its
+own: `ThunkForce.ownRun` asks it beside a successful `ThunkForce`
+outcome, which gives the closure (non-null, a live closure applied to
+`lean_box(0)`). Alone it is met by states outside the runtime's domain:
+an unforced thunk whose closure slot is null (which the runtime would
+wait on) or holds a non-closure, where `ApplyDom` is vacuous, as it is
+of any non-closure. -/
 def ForceDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs) (E : RuntimeEnv A)
     (σ : RunState) (t : Nat) : Prop :=
   ∀ hdr size c, σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c]) →
@@ -385,7 +393,8 @@ theorem ThunkGetAny.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
 (`ForceDom`) and, of each return of the closure's application, that the
 result's increment is of no single-threaded object protected by the
 call's own steps (`Q` but the thunk); for a forced thunk, the same of
-its value at `σ`. -/
+its value at `σ`. Like `ForceDom`, it is asked beside a successful
+outcome (`ThunkGetOwn`), not as a call domain on its own. -/
 def ThunkGetOwnDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
     (E : RuntimeEnv A) (σ : RunState) (t : Nat) : Prop :=
   ∀ hdr size v c, σ.g.V.heap t = some (hdr, .sealed .thunk size [v, c]) →

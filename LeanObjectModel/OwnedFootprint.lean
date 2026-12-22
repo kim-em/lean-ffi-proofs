@@ -98,9 +98,13 @@ bound as a premise (`hs`); a run over run states projects onto an
 none.
 
 **A model boundary: a parent with a `stale` edge.** A word the call
-sees with a `stale` edge (its footprint not clean) is outside the
-discipline, by design: the discipline has no `stale` source the call or
-its caller may see off the deletion list (`Discipline.staleSource`).
+sees that is a `stale` source (a `stale` entry from it on the ledger)
+is outside the discipline, by design: the discipline has no `stale`
+source the call or its caller may see off the deletion list
+(`Discipline.staleSource`). This is a test on the source, not on the
+footprint's cleanness: a parent with two slots to one child, one of
+them `stale`, has a clean footprint (`FootClean`, the other slot
+owning) and is still excluded.
 The runtime writes a `stale` edge only in the middle of an operation on
 its source, by the thread deleting it or by the one thread holding it
 (between a slot's drop and its store, or in a reset cell until it is
