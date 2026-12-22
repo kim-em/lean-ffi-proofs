@@ -1178,4 +1178,217 @@ theorem Deletion.of_set {H H'' : LeanHeap} {a r : Nat} {R : Obj} {F : List Nat}
     · simp [LeanHeap.erase, e]
     · simp only [LeanHeap.erase, e, ite_false]; exact hD.absent c (by rw [hsetne c e]; exact hc)
 
+/-- `lean_free_object` of `f` on the view with a fresh object at `r` is
+the same free on the view with `r`'s block pending instead. -/
+theorem FreeObject.toPending {U V' : AllocView} {rd rd' : ByteReader} {f r : Nat} {R : Obj}
+    (hrf : r ≠ f) (hap : U.Apart r R.extent)
+    (h : FreeObject f (U.addObj r R) rd (.ok (V', rd'))) :
+    V' = (U.freeObj f).addObj r R ∧ Agree rd rd' r R.extent ∧
+      FreeObject f { U with pending := (r, R.extent) :: U.pending } rd
+        (.ok ({ U.freeObj f with pending := (r, R.extent) :: (U.freeObj f).pending }, rd')) := by
+  obtain ⟨of, n, hof, hn, rfl, hw⟩ := h
+  have hof' : U.heap f = some of := by
+    simpa [AllocView.addObj, LeanHeap.set, Ne.symm hrf] using hof
+  have hn' : (f, n) ∈ U.blocks := by
+    simp only [AllocView.addObj, List.mem_cons, Prod.mk.injEq] at hn
+    rcases hn with ⟨e, -⟩ | hn
+    · exact absurd e (Ne.symm hrf)
+    · exact hn
+  have hdis := hap.2.2 _ hn'
+  refine ⟨?_, fun x h1 h2 => hw x (by simp only at hdis; omega), ⟨of, n, hof', hn', rfl, hw⟩⟩
+  cases U
+  simp only [AllocView.freeObj, AllocView.addObj, AllocView.mk.injEq, true_and]
+  refine ⟨?_, ?_⟩
+  · funext c
+    simp only [LeanHeap.erase, LeanHeap.set]
+    by_cases hcf : c = f
+    · subst hcf; simp [Ne.symm hrf]
+    · simp [hcf]
+  · simp [hrf]
+
+/-- `lean_inc` of each of `ws`, none of them `r`, on the view with a
+fresh object at `r` is the same increments on the view with `r`'s block
+pending instead. -/
+theorem IncEach.toPending {U V₂ : AllocView} {rd rd₂ : ByteReader} {r : Nat} {R : Obj}
+    {ws : List Nat} (hr : U.heap r = none) (hcnt : ws.count r = 0) (hap : U.Apart r R.extent)
+    (hext : ∀ c o, U.heap c = some o → 8 ≤ o.extent)
+    (h : IncEach ws (U.addObj r R) rd V₂ rd₂) :
+    ∃ U₂ : AllocView, V₂ = U₂.addObj r R ∧ U₂.pending = U.pending ∧ U₂.blocks = U.blocks ∧
+      U₂.heap = U.heap.incEach ws ∧ Agree rd rd₂ r R.extent ∧
+      IncEach ws { U with pending := (r, R.extent) :: U.pending } rd
+        { U₂ with pending := (r, R.extent) :: U₂.pending } rd₂ := by
+  obtain ⟨rfl, hw₂, hrc₂⟩ := h
+  have hcr : ∀ c oc, U.heap c = some oc → c ≠ r := fun c oc hc e => by
+    subst e; rw [hr] at hc; cases hc
+  have hadd : ∀ c oc, U.heap c = some oc → (U.addObj r R).heap c = some oc := fun c oc hc => by
+    simp [AllocView.addObj, LeanHeap.set, hcr c oc hc, hc]
+  refine ⟨{ U with heap := U.heap.incEach ws }, ?_, rfl, rfl, rfl, fun x h1 h2 => ?_,
+    ⟨rfl, fun x hx => hw₂ x fun c oc hc hne => ?_, fun c oc hc hne => hrc₂ c oc (hadd c oc hc) hne⟩⟩
+  · cases U
+    simp only [AllocView.addObj, AllocView.mk.injEq, and_true]
+    funext c
+    by_cases hc' : c = r
+    · subst hc'
+      simp [LeanHeap.set, hcnt, incIter]
+    · simp [LeanHeap.set, hc', LeanHeap.incEach]
+  · refine hw₂ x fun c oc hc hne => ?_
+    by_cases e : c = r
+    · subst e
+      simp only [AllocView.addObj, LeanHeap.set, ite_true, Option.some.injEq] at hc
+      subst hc; rw [hcnt] at hne; exact absurd rfl hne
+    · have hc₀ : U.heap c = some oc := by simpa [AllocView.addObj, LeanHeap.set, e] using hc
+      have := hap.1 c oc hc₀; have := hext c oc hc₀; omega
+  · by_cases e : c = r
+    · subst e
+      simp only [AllocView.addObj, LeanHeap.set, ite_true, Option.some.injEq] at hc
+      subst hc; rw [hcnt] at hne; exact absurd rfl hne
+    · exact hx c oc (by simpa [AllocView.addObj, LeanHeap.set, e] using hc) hne
+
+/-- `lean_dec_ref` of `f` on the view with a fresh object `R` (count 1)
+at `r` is the same drop on the view with `r`'s block pending instead,
+when no object the drop can exhaust refers to `r`: the deletion frees
+the same objects (`Deletion.of_set`). -/
+theorem DecRef.toPending {U V' : AllocView} {rd rd' : ByteReader} {f r : Nat} {R : Obj}
+    (hr : U.heap r = Option.none) (hR : R.1.rc = 1) (hrf : r ≠ f) (hap : U.Apart r R.extent)
+    (hext : ∀ c o, U.heap c = some o → 8 ≤ o.extent)
+    (hno : ∀ b, DropExhausts U.heap f b → ∀ ob, U.heap b = some ob → ob.2.refs.count r = 0)
+    (h : DecRef f (U.addObj r R) rd (.ok (V', rd'))) :
+    ∃ U' : AllocView, V' = U'.addObj r R ∧ U'.pending = U.pending ∧ U'.heap r = Option.none ∧
+      Agree rd rd' r R.extent ∧
+      DecRef f { U with pending := (r, R.extent) :: U.pending } rd
+        (.ok ({ U' with pending := (r, R.extent) :: U'.pending }, rd')) := by
+  obtain ⟨o, ho, hm⟩ := h
+  have ho' : U.heap f = some o := by simpa [AllocView.addObj, LeanHeap.set, Ne.symm hrf] using ho
+  have hfa := hap.1 f o ho'
+  have hf8 := hext f o ho'
+  cases hd : decRef o.1.rc with
+  | some rc' =>
+    rw [hd] at hm
+    simp only at hm
+    by_cases he : rc' = o.1.rc
+    · rw [iteT he] at hm
+      obtain ⟨rfl, rfl⟩ := hm
+      exact ⟨U, rfl, rfl, hr, fun _ _ _ => rfl, o, ho', by rw [hd]; simp [he]⟩
+    · rw [iteF he] at hm
+      obtain ⟨o₁, ho₁, rfl, hw, hb⟩ := hm
+      rw [ho] at ho₁; cases ho₁
+      refine ⟨{ U with heap := U.heap.setRc f rc' }, ?_, rfl, ?_, fun x h1 h2 => hw x (by omega),
+        o, ho', ?_⟩
+      · cases U
+        simp only [AllocView.addObj, AllocView.mk.injEq, and_true]
+        funext c
+        simp only [LeanHeap.setRc, LeanHeap.set]
+        by_cases e : c = r
+        · subst e; simp [hrf]
+        · by_cases e' : c = f
+          · subst e'; simp [e]
+          · simp [e, e']
+      · simp [LeanHeap.setRc, hrf, hr]
+      · rw [hd]; simp only [iteF he]
+        exact ⟨o, ho', rfl, hw, hb⟩
+  | none =>
+    rw [hd] at hm
+    obtain ⟨F, H'', hD, rfl, hbytes⟩ := hm
+    have hset : (U.addObj r R).heap = U.heap.set r R := rfl
+    rw [hset] at hD
+    obtain ⟨hrF, hH'', hD'⟩ := hD.of_set hr hR hrf hno
+    have hFU : ∀ c ∈ F, ∃ oc, U.heap c = some oc := fun c hc => hD'.mem_live hc
+    refine ⟨{ U with heap := H''.erase r, blocks := U.blocks.filter fun b => b.1 ∉ F }, ?_, rfl,
+      by simp [LeanHeap.erase], ?_, o, ho', ?_⟩
+    · cases U
+      simp only [AllocView.addObj, AllocView.mk.injEq, true_and]
+      refine ⟨?_, ?_⟩
+      · funext c
+        simp only [LeanHeap.set, LeanHeap.erase]
+        by_cases e : c = r
+        · subst e; simp [hH'']
+        · simp [e]
+      · simp [hrF]
+    · intro x h1 h2
+      refine hbytes.1 x (fun c hc oc hoc => ?_) (fun c hc n hn => ?_) (fun c oc oc' hoc hoc' hne => ?_)
+      · have hcr : c ≠ r := fun e => hrF (e ▸ hc)
+        have hoc₀ : U.heap c = some oc := by simpa [hset, LeanHeap.set, hcr] using hoc
+        have := hap.1 c oc hoc₀; omega
+      · have hcr : c ≠ r := fun e => hrF (e ▸ hc)
+        simp only [AllocView.addObj, List.mem_cons, Prod.mk.injEq] at hn
+        rcases hn with ⟨e, -⟩ | hn
+        · exact absurd e hcr
+        · have := hap.2.2 _ hn; simp only at this; omega
+      · by_cases e : c = r
+        · subst e
+          simp only [hset, LeanHeap.set, ite_true, Option.some.injEq] at hoc
+          subst hoc; rw [hH''] at hoc'; cases hoc'; exact absurd rfl hne
+        · have hoc₀ : U.heap c = some oc := by simpa [hset, LeanHeap.set, e] using hoc
+          have := hap.1 c oc hoc₀; have := hext c oc hoc₀; omega
+    · rw [hd]
+      refine ⟨F, H''.erase r, hD', rfl, ?_, ?_⟩
+      · intro x h1 h2 h3
+        refine hbytes.1 x (fun c hc oc hoc => ?_) (fun c hc n hn => ?_) (fun c oc oc' hoc hoc' hne => ?_)
+        · have hcr : c ≠ r := fun e => hrF (e ▸ hc)
+          exact h1 c hc oc (by simpa [hset, LeanHeap.set, hcr] using hoc)
+        · have hcr : c ≠ r := fun e => hrF (e ▸ hc)
+          simp only [AllocView.addObj, List.mem_cons, Prod.mk.injEq] at hn
+          rcases hn with ⟨e, -⟩ | hn
+          · exact absurd e hcr
+          · exact h2 c hc n hn
+        · by_cases e : c = r
+          · subst e
+            simp only [hset, LeanHeap.set, ite_true, Option.some.injEq] at hoc
+            subst hoc; rw [hH''] at hoc'; cases hoc'; exact absurd rfl hne
+          · exact h3 c oc oc' (by simpa [hset, LeanHeap.set, e] using hoc)
+              (by simpa [LeanHeap.erase, e] using hoc') hne
+      · intro c oc oc' hoc hoc' hne
+        have e : c ≠ r := fun e => by subst e; rw [hr] at hoc; cases hoc
+        exact hbytes.2 c oc oc' (by simpa [hset, LeanHeap.set, e] using hoc)
+          (by simpa [LeanHeap.erase, e] using hoc') hne
+
+/-- **`ReleaseClosure` with a fresh block pending**: the release of `f`
+on the view with a fresh object `R` (count 1) at `r` is the same release
+on the view with `r`'s block pending instead, when `f` does not refer to
+`r` and no object the drop of a shared `f` can exhaust, after the
+increments, does. Its bytes in `r`'s block are kept. -/
+theorem ReleaseClosure.toPending {U V' : AllocView} {rd rd' : ByteReader} {f r : Nat} {R : Obj}
+    (hr : U.heap r = Option.none) (hR : R.1.rc = 1) (hrf : r ≠ f) (hap : U.Apart r R.extent)
+    (hext : ∀ c o, U.heap c = some o → 8 ≤ o.extent)
+    (hnf : ∀ of, U.heap f = some of → of.2.refs.count r = 0)
+    (hno : ∀ of, U.heap f = some of → ∀ b, DropExhausts (U.heap.incEach of.2.refs) f b →
+      ∀ ob, U.heap b = some ob → ob.2.refs.count r = 0)
+    (h : ReleaseClosure f (U.addObj r R) rd V' rd') :
+    ∃ U' : AllocView, V' = U'.addObj r R ∧ U'.pending = U.pending ∧ U'.heap r = Option.none ∧
+      Agree rd rd' r R.extent ∧
+      ReleaseClosure f { U with pending := (r, R.extent) :: U.pending } rd
+        { U' with pending := (r, R.extent) :: U'.pending } rd' := by
+  obtain ⟨hdr, fn, ar, fixed, ho, hif⟩ := h
+  have ho' : U.heap f = some (hdr, .closure fn ar fixed) := by
+    simpa [AllocView.addObj, LeanHeap.set, Ne.symm hrf] using ho
+  by_cases h1 : hdr.rc = 1
+  · rw [iteT h1] at hif
+    obtain ⟨rfl, hag, hfree⟩ := FreeObject.toPending hrf hap hif
+    exact ⟨U.freeObj f, rfl, rfl, by simp [AllocView.freeObj, LeanHeap.erase, hrf, hr], hag,
+      hdr, fn, ar, fixed, ho', by rw [iteT h1]; exact hfree⟩
+  · rw [iteF h1] at hif
+    obtain ⟨V₂, rd₂, hinc, hdec⟩ := hif
+    obtain ⟨U₂, rfl, hp₂, hb₂, hh₂, hag₂, hinc'⟩ :=
+      IncEach.toPending hr (hnf _ ho') hap hext hinc
+    have hsome : ∀ c o, U₂.heap c = some o → ∃ o₀, U.heap c = some o₀ ∧ o.2 = o₀.2 ∧
+        o.extent = o₀.extent := fun c o hc => by
+      rw [hh₂] at hc
+      obtain ⟨hd, b, h0, rfl⟩ := incHeap_some hc
+      exact ⟨_, h0, rfl, Obj.extent_withRc (hd, b) _⟩
+    have hr₂ : U₂.heap r = Option.none := by rw [hh₂]; simp [LeanHeap.incEach, hr]
+    have hap₂ : U₂.Apart r R.extent :=
+      ⟨fun a o ha => by obtain ⟨o₀, h0, -, he⟩ := hsome a o ha; rw [he]; exact hap.1 a o₀ h0,
+        by rw [hp₂]; exact hap.2.1, by rw [hb₂]; exact hap.2.2⟩
+    have hext₂ : ∀ c o, U₂.heap c = some o → 8 ≤ o.extent := fun c o hc => by
+      obtain ⟨o₀, h0, -, he⟩ := hsome c o hc; rw [he]; exact hext c o₀ h0
+    have hno₂ : ∀ b, DropExhausts U₂.heap f b → ∀ ob, U₂.heap b = some ob →
+        ob.2.refs.count r = 0 := fun b hb ob hob => by
+      obtain ⟨o₀, h0, e, -⟩ := hsome b ob hob
+      rw [e]; rw [hh₂] at hb; exact hno _ ho' b hb o₀ h0
+    obtain ⟨U', rfl, hp', hr', hag', hdec'⟩ := DecRef.toPending hr₂ hR hrf hap₂ hext₂ hno₂ hdec
+    refine ⟨U', rfl, by rw [hp', hp₂], hr', fun x h1 h2 => by rw [hag' x h1 h2, hag₂ x h1 h2],
+      hdr, fn, ar, fixed, ho', ?_⟩
+    rw [iteF h1]
+    exact ⟨_, rd₂, hinc', hdec'⟩
+
 end LeanObjectModel
