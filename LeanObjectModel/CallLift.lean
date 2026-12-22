@@ -932,8 +932,8 @@ the tokens: each operation's domain where it runs (`LiftStepOK`) follows
 of the domain's that the entry alone does not give
 (`tests/LeanObjectModelTests/CallLift.lean` has each fail at a
 fixture's entry and, but `ranges`, a legal operation there, from a
-state of the discipline, laid out, with well-formed tokens, outside the
-domain clause it gives):
+state of the discipline (but `reads`', outside it, `κP_not_disc`), laid
+out, with well-formed tokens, outside the domain clause it gives):
 - `reads`, the ledger premise (`CallReads`) with the threads' references
   outside the call (`κ.g.held - κ.mine`) as its base: no entry discounts
   an edge of an object the call reads, the attributed increments are

@@ -16,7 +16,8 @@ it follows from (`LiftEntry`), on small heaps: each clause of the domain
 is exercised by a legal operation (`CallStep`) from a laid-out lifted
 state of the discipline with well-formed tokens, where the clause fails,
 at an entry where the matching entry condition fails (the ledger
-premise `reads` at the pending acquisition; `protect` at the protected
+premise `reads` at the pending acquisition, an entry outside the
+discipline, `κP_not_disc`; `protect` at the protected
 string and the shared protected constructor; `roots` at the global
 another thread holds; `storage` at the constructor with no allocator
 record, the oversized block and the child at `2 ^ 48`); `ranges` fails
@@ -25,13 +26,15 @@ field alone. The write's `¬ Q` and `StaleOnly` clauses and the retain's
 `Q` clause have no fixture of their own (the free's and the drop's are
 the same conditions).
 
+- **A pending acquisition without a lender** (`incPending`: count
+  `1 = 2 - 1`), an entry outside the discipline (its `pendWF`,
+  `κP_not_disc`): a drop of the string at count 1 there meets the drop's
+  clause, which no longer reads the ledger (`κP_dropClause`, tied to
+  `LiftStepOK` by projection), and fails `LiftStepOK` only through the
+  free's `StaleOnly` (the drop and the free reach the same call state);
+  a free of it there fails the free's `StaleOnly` clause.
 - **No run of own steps reaches the lifted next state**, for any skips
   recorded, since every such run keeps the discipline (`GRun.call`):
-  - a drop of a string at count 1 while another thread's acquisition
-    of it is pending (`incPending`: count `1 = 2 - 1`), the drop's
-    ledger clause: the lifted next state has the string freed and the
-    other thread's reference to it;
-  - a free of it in the same state, the free's `StaleOnly` clause;
   - a free and a drop of a string the caller protects (`Q`), held by
     the call alone, the free's `¬ Q` clause and the drop's
     `DropTouches` clause: the lifted next state has an object of `Q`

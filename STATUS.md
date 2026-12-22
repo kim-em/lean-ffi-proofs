@@ -1450,8 +1450,11 @@ and its exit are on main.
     increments, that they are of no protected single-threaded object
     (that no ledger entry about what a drop can exhaust is one without
     a source, a pending increment, a skip or a correction, is the
-    discipline's, `Discipline.src_of_exhausts`, so asked nowhere since
-    DROPDOM). Where the contract fixes what a drop can exhaust these are asked of
+    discipline's, `Discipline.src_of_exhausts`, so asked of none of the
+    discipline-based contracts since DROPDOM; the lower-level premises
+    stated over the global invariant still carry it, `DropPreGlobal`
+    through `DropLedgerOK`, as `OverReturn.ownRun` asks, the
+    discipline-based callers deriving it, `Discipline.dropPreGlobal`). Where the contract fixes what a drop can exhaust these are asked of
     that alone: a shared closure's drop after its fixed arguments'
     increments exhausts only the closure
     (`DropExhausts.eq_of_incEach_refs`: each fixed argument's tracked
