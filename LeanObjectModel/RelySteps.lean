@@ -147,13 +147,19 @@ no pending task), and its completion (`resolve_core`), by a worker that
 reaches it through the scheduler's queue without a reference, is no
 step here; were it one, it would need, as a slot write does, the task
 outside `Q` and not retained by the caller, but would replace the access
-rule by the scheduler's. Also excluded from the runtime correspondence:
-split marking. A marking is one whole step (`EnvMark`); a
-`lean_mark_mt` paused part way, a parent's `m_rc` written -1 and a
-child not yet visited (`object.cpp` 689-702), is no state here, and
-`OtherStep`'s rule on unshared visible objects rests on shared objects
-having only shared owning descendants, which holds between whole
-markings only (follow-up 4).
+rule by the scheduler's. Another thread's `lean_mark_mt` is one whole
+step (`EnvMark`) or split into the iterations of its loop
+(`MarkSplit`, `EnvStep.walk`), a marking in progress recorded in
+`GState.marks` and paused at any iteration, a parent's `m_rc` written
+-1 and a child not yet visited (`object.cpp` 689-702). What it marks is
+reserved and private to it (`Discipline.reserved`, `reservedPrivate`):
+none of it visible to the call, reached through a reference another
+thread uses, or published, so `OtherStep`'s rule on unshared visible
+objects holds at every pause. That a split run's outcome is
+`MarkResults`' is proved for a run of the marking's own steps
+(`MarkSplit.realize_ret`, `MarkSplit.realize_failed`,
+`MarkSplitRun.lean`), not for one interleaved with other steps. The
+call's own steps include no marking.
 
 What stays assumed: `EnvStep.assumed`, other threads' writes that are
 not RC primitives to objects they hold exclusively (a constructor's
@@ -2202,9 +2208,11 @@ abbrev GState.Sees (g : GState) (R : Nat → Nat) : Nat → Prop :=
 /-- The slot writes of shared objects that are not RC primitives, by
 the lifecycle each kind's slots follow in the runtime; the kind and size
 are kept, and the header with them (the write is `(o.1, b')`):
-- `ref`: a ref's `m_value` replaced by any word (`lean_st_ref_set`,
-  `lean_st_ref_swap`, `lean_st_ref_take`'s null, and `lean_st_ref_get`'s
-  exchange of it with null and back, io.cpp:1500-1603);
+- `ref`: a ref's `m_value` replaced by any word (`lean_st_ref_swap`,
+  which `Ref.set` is, the old value discarded; `lean_st_ref_take`'s
+  null; `lean_st_ref_put`'s exchange into a slot a take left null; and
+  `lean_st_ref_get`'s exchange of it with null and back,
+  io.cpp:1500-1603);
 - `thunkClaim`: an unforced thunk's `m_closure` taken (`m_closure`'s
   exchange with null in `lean_thunk_get_core`), its `m_value` null;
 - `thunkValue`: the claimed thunk's `m_value` set, once, to its result.
@@ -5254,10 +5262,10 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   `Obj.SlotGuard`), whose `stale` entries
   change only on a source the other threads reach and the call does not
   see (`OtherStep.staleRule`); and a source's free, a `Prim`. The
-  deletions already running do too (`EnvStep.del`). A marking is one
-  whole step (`EnvMark`): `lean_mark_mt` paused part way, a parent
-  marked and its children not yet, is not represented, and comes with
-  split marking in follow-up 4.
+  deletions already running do too (`EnvStep.del`). A marking shares
+  only on completion: `EnvMark` as one step, or a split marking's
+  `MarkSplit.finish`, publishing objects with no `stale` slot that it
+  reserved, none of them visible until then (`reserved`).
 - `owned`: no single-threaded object of `Q` is `Accessible` to the
   other threads, nor `DelAccess`: one reached from the deletion list
   is not protectable, since the deletion will drop it (only a
@@ -5265,9 +5273,17 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
 - `deletions`: the deletions in progress are in shape
   (`GState.DelShape`).
 - `tokens`: the storage tokens are partitioned by thread, as the
-  references are (`held_ge`): the call's (`mineTok`) and the caller's
+  references are (`markHeld_le`): the call's (`mineTok`) and the caller's
   (`hfTok`) are apart, and each is one of the threads' tokens (`raw`,
   `resv`); the rest are the other threads'.
+- `reserved`, `marked`, `reservedLive`, `disjoint`, `reservedPrivate`:
+  the split markings in progress or failed (`GState.marks`) each
+  reserve allocated objects (`res`), one marking an object, none of `Q`,
+  none being deleted, none visible to the call; what one marked so far
+  (`done`) it reserves; and the other threads reach none of it through
+  the references they use (`OtherAccessible`), nor do the deletions in
+  progress (`DelAccess`). At the call's entry with no marking in
+  progress these hold trivially.
 Persistent objects of `Q` need nothing: no step changes them. -/
 structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop where
   inv : s.g.Inv
@@ -5406,11 +5422,12 @@ discipline's rules for it:
   values, `EnvStep.write`), so a visible unshared object is reached
   from the call's or the caller's references through unshared objects,
   which no other thread writes, nor do the caller's suspended frames.
-  This holds only because a marking is one whole step here: paused part
-  way (`object.cpp` 689-702, a parent's `m_rc` already -1, a child not
-  yet visited), a marking thread's unshared child is visible to an
-  unrelated call; split marking is excluded from the correspondence
-  (follow-up 4). (A write into a shared object stores only shared
+  A marking paused part way (`object.cpp` 689-702, a parent's `m_rc`
+  already -1, a child not yet visited) leaves an unshared child below a
+  shared-by-count parent; `GState.Sees` takes no marked object as a
+  shared root, and what a marking reserves is not visible
+  (`Discipline.reserved`) nor written by another step
+  (`OtherStep.reserved`), so the rule stands at every pause. (A write into a shared object stores only shared
   references, which are visible, by `EnvStep.write`'s publication
   rule; no other step adds a reference to an object it keeps, but an
   assumed step's, to an object another thread holds exclusively, which

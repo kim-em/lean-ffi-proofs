@@ -41,7 +41,7 @@ rules; a multi-threaded object retained through an object outside `Q`
 (`Deleting`); a store of a persistent object no thread holds meets the
 store rule (`Persistent`); another thread's `lean_mark_mt` with a
 sticky reset, its ledger's correction, and the discipline's clause on
-corrections of `Q` (`Reset`); another thread's `lean_st_ref_set` on a
+corrections of `Q` (`Reset`); another thread's `Ref.set` (`lean_st_ref_swap`) on a
 persistent global ref unrelated to the protected box, an
 `EnvStep.write` and a `Rely` step, its publication premise, and a
 same-pointer swap's per-slot transfers (`RefSet`); the slot lifecycles,
@@ -988,12 +988,13 @@ example : ¬ Discipline (· = 0x40) (heldOf [(0x40, 1)]) st := fun h =>
 
 end Reset
 
-/-! ## Another thread's `lean_st_ref_set` on an unrelated shared ref
+/-! ## Another thread's `Ref.set` on an unrelated shared ref
 
 The caller holds a multi-threaded box `b` (`0x40`, count `-1`) and
 protects it. A persistent global `IO.Ref` `g` (`0x100`, count 0) holds a
 tagged scalar; another thread owns a multi-threaded object `v` (`0x80`)
-and runs `lean_st_ref_set(g, v)`: `g`'s slot becomes `v`, the thread's
+and runs `Ref.set g v` (`lean_st_ref_swap(g, v)`, the old scalar
+discarded): `g`'s slot becomes `v`, the thread's
 reference to `v` stored (consumed). That is an `EnvStep.write` obeying
 `OtherStep`'s rules (`g` is reached through the globals, `v` from the
 thread's reference), and the step is a `Rely` step on `b`. -/
@@ -1143,7 +1144,7 @@ example : Rely Q hf s.g.V.heap s'.g.V.heap := (step.discipline discipline).1
 
 /-- Publication: had `v` been single-threaded (count 1), unmarked, its
 store into the shared `g` would break the write's premise
-(`lean_st_ref_set` marks it first). -/
+(`lean_st_ref_swap` marks it first). -/
 example : ¬ (isUnshared g₀.1.rc = false →
     ∀ y, 0 < c y → ∃ oy, LeanHeap.ofList [(0x40, box (-1)), (0x80, box 1), (0x100, g₀)] y = some oy ∧
       isUnshared oy.1.rc = false) :=

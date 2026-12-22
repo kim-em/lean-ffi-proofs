@@ -452,8 +452,11 @@ reached by the other threads (`Accessible`) or reached from an object
 they are deleting (`DelAccess`). At an address of `Q` the step keeps
 the body and the `stale` entries (`OtherStep.keeps_protected`), and at
 an allocated one beyond the other threads' reach and deletions (one the
-call holds exclusively, a fresh result say) it changes nothing
-(`OtherStep.keeps_unreached`). -/
+call holds exclusively, a fresh result say) and reserved by no marking
+it changes nothing (`OtherStep.keeps_unreached`); at one a split
+marking reserves it keeps the body and the `stale` entries, the
+marking's own steps writing its count alone
+(`OtherStep.keeps_reserved`). -/
 theorem TRun.balanced_protected {Q : Nat → Prop} {hf : Nat → Nat} {W : List Nat} (hW : W.Nodup)
     {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState} (hd : Discipline Q hf s)
     (h : TRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧
