@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.Loan
+import LeanObjectModelTests.PendingEdge
 
 /-!
 # A loan followed at the caller, through a nested call
@@ -21,6 +22,11 @@ then the call's in-place push of the box `Bx` onto the array `X`.
   `TRun.nestMut` gives the caller's traced run and both loans along it
   at the caller's frame; with nothing kept, the box's loan ends at the
   caller where it ends at the callee (`LoanTrace.resume_iff`).
+- `PendingEdge.lean`'s mixed run (its own step updating a ref the
+  frame lends, `Q₀` the box alone within `Q`) as a callee's of a caller
+  whose frame is that frame, passing nothing (`GRun.nestInPlace`): at
+  the caller, the ref is related by an `InPlaceRun` across the nested
+  call, its body changed, and the box by a `Rely` step.
 -/
 
 namespace LeanObjectModelTests.LoanNest
@@ -100,3 +106,41 @@ example : LoanTrace hf 0x40 Bx (tr.map (RunStep.resume s₀ s₀.mine)) ↔
 example : (s₀.resume s₀.mine s₂).mine 0x40 = 0 := by decide
 
 end LeanObjectModelTests.LoanNest
+
+namespace LeanObjectModelTests.LoanNestInPlace
+
+open LeanObjectModel LeanObjectModelTests.PendingEdge
+
+private abbrev A : AddrProfile := .aarch64_va48
+
+theorem callee_eq : s₀.callee (fun _ => 0) = s₀ := by
+  simp only [RunState.callee, s₀, RunState.mk.injEq, true_and]
+  funext b; simp
+
+theorem calleeHf_eq : s₀.calleeHf hf (fun _ => 0) = hf := by
+  funext q; simp [RunState.calleeHf, s₀]
+
+theorem runCallee : GRun (OwnStep A Q₀ (s₀.calleeHf hf (fun _ => 0)))
+    (OtherStep A Q (s₀.calleeHf hf (fun _ => 0)))
+    (fun q => (fun _ => 0) q + (fun _ => 0) q) (fun q => (fun _ => 0) q + (fun _ => 0) q)
+    (s₀.callee (fun _ => 0)) s₂ := by
+  rw [callee_eq, calleeHf_eq]; exact run
+
+/-- **What the caller lends, across the nested call**
+(`GRun.nestInPlace`, its `hM` met by the frame's reference to the ref):
+the ref related by an `InPlaceRun` at the frame's reference, its body
+changed, and the box by a `Rely` step. -/
+example : Rely Q₀ hf s₀.g.V.heap s₂.g.V.heap ∧
+    ∃ o o', s₀.g.V.heap 0x200 = some o ∧ s₂.g.V.heap 0x200 = some o' ∧
+      InPlaceRun (hf 0x200) o o' ∧ o ≠ o' := by
+  obtain ⟨-, hr, hin⟩ := GRun.nestInPlace discipline₀ (fun _ => Nat.le_refl _)
+    (fun _ _ _ h => absurd h (by simp)) (fun _ h => .inl h)
+    (fun a hq hq₀ => by
+      rcases hq with rfl | rfl
+      · exact absurd rfl hq₀
+      · decide) runCallee
+  obtain ⟨o, o', ho, ho', hrun⟩ := hin 0x200 (.inr rfl) (by decide)
+  cases ho; cases ho'
+  exact ⟨hr, _, _, rfl, rfl, hrun, by simp [S]⟩
+
+end LeanObjectModelTests.LoanNestInPlace

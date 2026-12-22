@@ -1051,15 +1051,20 @@ and its exit are on main.
     after which the call holds none; `TRun.loan_kept`); composed at
     the caller: a callee's traced run, mixed (`GRun.callMut`'s) or
     not, is its caller's step for step (`TRun.resume`, `TRun.nest`,
-    `RunStep.resume`), so what the caller lends for in-place updates
-    is related by `InPlaceRun` across the whole nested call
-    (`GRun.nestInPlace`), a loan of the caller's is followed along the
-    nested trace at the caller's frame as well as the callee's
-    (`TRun.nestMut`; the two coincide when the caller keeps none of
-    the object's references, `LoanTrace.resume_iff`, and a caller that
-    keeps one keeps its loan through the whole call, `TRun.nestKept`),
-    and through a whole `lean_apply_n` (`ApplyAux.nestLoan`); a
-    `String` value's object is valid (`IsString.utf8Length`), so
+    `RunStep.resume`), so what the caller's frame lends for in-place
+    updates (`0 < hf x`) is related by `InPlaceRun` across the whole
+    nested call (`GRun.nestInPlace`), a loan of the caller's is
+    followed along the nested trace at the caller's frame, and at the
+    callee's for an object passed to it (`0 < a x`) (`TRun.nestMut`;
+    the two coincide when the caller keeps none of the object's
+    references, `LoanTrace.resume_iff`, and a caller that keeps one
+    keeps its loan through the whole call, `TRun.nestKept`); and
+    through a whole `lean_apply_n` (`ApplyAux.nestLoan`, along the
+    model's witness run, whose code runs match each code call's
+    outcome, not the code's executed steps); a
+    `String` value's object is valid (`IsString.utf8Length`; runtime
+    values are assumed to represent their types, an extern returning
+    `String` trusted to), so
     `lean_string_append`'s and `lean_string_push`'s in-place effects
     on `String` values are updates with the runtime's exact bytes and
     lengths, their results the concatenation's and the push's objects
@@ -2298,7 +2303,7 @@ and its exit are on main.
       protected objects its frame does not hold are committed (`hcom`);
       a code run's access evidence (a nested callee `GRun` may acquire
       what the caller kept, which compiled code may not read);
-      for the call's in-place updates (`GRun.callMut`, `TRun.loan`): an in-place append (`lean_string_append`) or push from C code of a string built unchecked against `String`'s invariant (`lean_mk_string_unchecked` with a wrong length, bytes that are not UTF-8: no `String` value's object, `IsString.not_of_not_utf8Length`, so not Lean code's; from a valid left operand no `UpdateAct`, `UpdateAct.stringAppend_iff`), an update taking out the one owning
+      for the call's in-place updates (`GRun.callMut`, `TRun.loan`): an in-place append (`lean_string_append`) to a valid string of a right operand built unchecked against `String`'s invariant (`lean_mk_string_unchecked` with a wrong length, bytes that are not UTF-8: no `String` value's object, `IsString.not_of_not_utf8Length`, so excluded for runtime values that represent their types, an extern returning `String` trusted to meet `IsString`; from a valid left operand whose result fits, no `UpdateAct`, `UpdateAct.stringAppend_iff`), and a push (`lean_string_push` called from C) of a code point that is not a Unicode scalar value onto a valid string, an update taking out the one owning
       path to a multi-threaded protected object while another path or a
       caller reference still retains it (`UpdateStep.keepQ` asks that
       a taken-out reference the object keeps no edge to reach none; the

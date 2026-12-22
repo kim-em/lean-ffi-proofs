@@ -24,19 +24,33 @@ exclusive `s` with `m_size + 4 ≤ m_capacity`, encodes `c` and increments
 called from C) could make a valid left operand invalid, which
 `UpdateAct` excludes.
 
-That case does not arise for well-typed Lean code: `String.append` and
-`String.push` take `String` values, a `String` is its bytes with a proof
-that they are valid UTF-8, and the object of a `String` value
-(`IsString`) holds its bytes and its length. So its `(bytes, m_length)`
-are `Utf8Length` (`IsString.utf8Length`), and an object whose are not
-is no `String`'s (`IsString.not_of_not_utf8Length`). On such operands
-the runtime's exact in-place effect is an `UpdateAct`
-(`UpdateAct.stringAppend_of_isString`, `UpdateAct.stringPush_of_isString`)
-and its result is the object of `s₁ ++ s₂`, `s.push c`
-(`IsString.stringAppend`, `IsString.stringPush`). Conversely, from a
-valid left operand, the append's effect is an `UpdateAct` exactly when
-the right operand is valid (`UpdateAct.stringAppend_iff`): the excluded
-case is that of a right operand that is no `String`'s.
+That case does not arise for runtime values that represent their Lean
+types (the premise every `LeanRepr` statement makes, `IsString` for a
+`String`): `String.append` and `String.push` take `String` values, a
+`String` is its bytes with a proof that they are valid UTF-8, and the
+object of a `String` value (`IsString`) holds its bytes and its length.
+So its `(bytes, m_length)` are `Utf8Length` (`IsString.utf8Length`),
+and an object whose are not is no `String`'s
+(`IsString.not_of_not_utf8Length`). Typing alone does not establish the
+premise: an `@[extern]` declared to return `String` is trusted to return
+an object that represents one, as every extern is trusted for its
+declared type, and C code that builds a string unchecked and passes it
+on breaks that trust. On objects of `String` values the runtime's exact
+in-place effect is an `UpdateAct` (`UpdateAct.stringAppend_of_isString`,
+`IsString.stringPush`). Separately, as representation lemmas (heap
+rewrites, not runtime steps), the rewritten object is that of
+`s₁ ++ s₂`, `s.push c` (`IsString.stringAppend`, `IsString.stringPush`);
+the runtime takes the in-place path only on an exclusive left operand
+(`Obj.UpdateGuard`, which `UpdateStep` asks) distinct from the right one
+(`lean_assert(s1 != s2)`; an aliased operand has a count of at least 2),
+with room, and otherwise copies into a fresh string. From a valid left
+operand whose result fits, the append's effect is an `UpdateAct`
+exactly when the right operand is valid (`UpdateAct.stringAppend_iff`):
+the excluded case is that of a right operand that is no `String`'s. A
+push of a code point that is not a Unicode scalar value (the C helper
+called directly, not `String.push`, whose `Char` is one) is the other
+excluded case, its bytes not UTF-8; `UpdateAct.stringPush` covers
+`Char`s only.
 -/
 
 @[expose] public section
@@ -190,9 +204,11 @@ theorem UpdateAct.of_string {o o' : Obj} {c p : Nat → Nat} {cap len : Nat} {d 
     rw [ho] at he; simp only [ObjBody.string.injEq] at he; obtain ⟨rfl, rfl, rfl⟩ := he
     exact ⟨_, _, rfl, hcap, hle, hu, rfl, rfl⟩
 
-/-- **The append's in-place effect is an update exactly when the right
-operand is valid**, from a valid left operand: room for the bytes and
-the NUL, and the right operand's bytes and length `Utf8Length`. A right
+/-- **The append's in-place effect is an update exactly when it fits
+and the right operand is valid**, from a valid left operand: room for
+the bytes and the NUL, and the right operand's bytes and length
+`Utf8Length` (once the result fits, the right operand's validity
+decides). A right
 operand built unchecked against `String`'s invariant (no `String`'s,
 `IsString.not_of_not_utf8Length`) is what `UpdateAct` excludes. -/
 theorem UpdateAct.stringAppend_iff {hdr : ObjHdr} {cap len₁ len₂ : Nat} {d₁ d₂ : List UInt8}
@@ -222,8 +238,12 @@ theorem UpdateAct.stringAppend_of_isString {H : LeanHeap} {w₁ w₂ : Nat} {s�
     obtain ⟨hdr, body⟩ := o; simp only at ho; subst ho; exact h₁.utf8Length ho₁
   exact UpdateAct.stringAppend ho hcap (Utf8Length.le_length hv₁) (h₂.utf8Length ho₂)
 
-/-- **The appended object is the `String` concatenation's**: the left
-operand's object, updated in place by the append, is `s₁ ++ s₂`'s. -/
+/-- **The appended object is the `String` concatenation's** (a
+representation lemma): the left operand's object rewritten with the
+append's bytes and length is `s₁ ++ s₂`'s. It is a heap rewrite, not a
+runtime step: the runtime rewrites in place only on its fast path (an
+exclusive left operand distinct from the right, with room,
+`UpdateAct.stringAppend_of_isString`), and otherwise copies. -/
 theorem IsString.stringAppend {H : LeanHeap} {w₁ w₂ : Nat} {s₁ s₂ : String}
     (h₁ : IsString H w₁ s₁) (h₂ : IsString H w₂ s₂) {hdr : ObjHdr} {cap len₁ len₂ : Nat}
     {d₁ d₂ : List UInt8} (ho₁ : H w₁ = some (hdr, .string cap len₁ d₁)) {hdr₂ : ObjHdr}

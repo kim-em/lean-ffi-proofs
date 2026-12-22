@@ -679,7 +679,11 @@ the caller's frame): with `TRun.loanOutcome`, the loaned object is live
 at the application's end, related by an `InPlaceRun`, or the loan ended
 at one of the run's own steps that gave up the caller's last reference
 to it (an argument or `f` consumed by the application, dropped or
-stored). -/
+stored). The trace is the model's witness run, the one
+`ApplyAux.nestRun` builds from the code runs `CodeRunsAt` supplies,
+which match each code call's outcome at its end, not the steps the
+closure's code executed: where along it a loan ends is the witness's,
+not necessarily the execution's. -/
 theorem ApplyAux.nestLoan {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
     (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
     {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))

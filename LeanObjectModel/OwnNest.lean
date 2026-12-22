@@ -577,9 +577,10 @@ entry (`LoanLive hf σ x o`, an object the caller moved into its own
 call) is followed along that trace at the caller's frame (`LoanTrace
 hf`): the references the caller keeps over the call count as its own,
 so the loan stays live, changed only by `InPlaceStep`s, until one of the
-nested run's own steps ends it at the caller: the callee dropping or
-storing the last of the caller's and callee's references, or making the
-object reachable to other threads. A loan passed to the callee (`0 < a
+nested run's own steps ends it at the caller, by giving up the last of
+the caller's and callee's references (dropped or stored,
+`TRun.loanOutcome`: the call's own steps never make an object it holds
+reachable to other threads, `OwnStep.unreached`). A loan passed to the callee (`0 < a
 x`) is also the callee's, along the callee's own trace (`LoanTrace` at
 its frame), which may end earlier, at the callee's last reference, while
 the caller keeps one; when the caller keeps none (`σ.mine x ≤ a x`)
