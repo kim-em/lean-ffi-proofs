@@ -167,6 +167,23 @@ theorem EnvStep.newPos {c p : Nat → Nat} {s s' : GState} (h : EnvStep A Q hf c
       simp only [Option.map_some, Option.some.injEq] at h2
       rw [hrc] at h2; exact absurd h2 (by unfold markMtRc; decide)
     exact hW.ledger.1.newPos hW.ledger.2 hqN ho' hrc
+  | cleanup hc =>
+    cases hc with
+    | spendLive _ _ _ hp =>
+      exact hp.1.ledger.newPos (R := fun _ => False) hp.1.skipsUntracked id ho' hrc
+    | spendDel _ _ _ hdl =>
+      obtain ⟨hL, hsk⟩ := hdl.ledger hsh
+      rcases hL with hL | ⟨L₂, y, z, -, he, h₂⟩
+      · exact hL.newPos (R := fun _ => False) hsk id ho' hrc
+      · intro x hx _ hs
+        rw [he] at hx
+        rcases List.mem_append.mp hx with hx | hx
+        · rcases List.mem_append.mp hx with hx | hx
+          · exact .inl hx
+          · obtain ⟨c, rfl⟩ := h₂ x hx; exact .inr (show (0 : Int) < 1 by decide)
+        · rw [List.mem_singleton.mp hx] at hs; cases hs
+    | release _ _ _ _ e => subst e; intro x hx _ _; exact .inl hx
+    | erase _ _ _ _ _ e => subst e; intro x hx _ _; exact .inl hx
 
 /-- **A holder of the call's**: an object the call holds exclusively,
 with no `stale` entry from it. -/
@@ -212,11 +229,13 @@ theorem OtherStep.keepHolder {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
   have ho' : s'.g.V.heap q = some o := by rw [hH, ho]
   have hc : c q = 0 := by have := h.notCall q; omega
   have hp : p q = 0 := Classical.byContradiction fun hp => by
-    rcases h.access q (.inr (by omega)) with h0 | ha | ⟨-, ha⟩ | ⟨-, hr⟩
+    rcases h.access q (.inr (by omega)) with h0 | ha | ⟨-, ha⟩ | ⟨-, hr⟩ | ⟨hcl, hpr⟩
     · rw [ho] at h0; cases h0
     · exact na ha.accessible
     · exact nd ha
     · exact nr hr
+    · exact na (hpr.trans_roots fun r hr => .root (.inl (by
+        have := h.notCall r; have := hcl.markHeld r; omega)))
   have hh' : s'.g.held q = 1 := by rw [h.step.held q]; omega
   have hm' : s'.mine q = 1 := by rw [h.mine_eq]; exact hm1
   have hSO : StaleOnly s.g.L q := hx.1.staleOnly

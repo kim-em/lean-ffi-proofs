@@ -224,6 +224,7 @@ theorem mdisc : Discipline mQ mhf ms where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem mlaid : ms.Laid A mhf := mwf.laid.laidOff
 
@@ -590,6 +591,7 @@ theorem qdisc : Discipline mQ mhf qs where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem qlaid : qs.Laid A mhf := mwf.laid.laidOff
 
@@ -708,12 +710,13 @@ theorem pdisc : Discipline mQ mhf ps where
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
   reserved _ h := absurd h (ps_not_reserved _)
-  marked r hr x hx := by
+  marked r hr _ x hx := by
     simp only [ps, List.mem_singleton] at hr; subst hr; simp [pk] at hx
   reservedLive _ h := absurd h (ps_not_reserved _)
   disjoint := by simp [ps, pk]
   reservedPrivate _ h := absurd h (ps_not_reserved _)
   markedShared _ h := absurd h (ps_not_marked _)
+  markedHidden _ h := absurd h (ps_not_marked _)
 
 theorem plaid : ps.Laid A mhf := mwf.laid.laidOff
 
@@ -830,6 +833,7 @@ theorem rdisc_of {mine hf : Nat} (h : mine + hf ≤ 3) (hf1 : 0 < hf) :
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem rdisc : Discipline rQ rhf rs := rdisc_of (mine := 1) (hf := 1) (by decide) (by decide)
 
@@ -1201,6 +1205,7 @@ theorem kdisc : Discipline kQ khf ks where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem klaid : ks.Laid A khf := kwf.laid.laidOff
 
@@ -1409,7 +1414,8 @@ theorem kStartStep {σ : RunState} (hV : σ.g.V = kV₃) (hrd : σ.g.rd = krd)
     fun _ _ => ⟨rfl, rfl, fun _ _ _ => rfl⟩, fun y z _ _ hne => absurd rfl hne,
     fun x hx => absurd hx (GState.not_reserved_nil hmk x), fun x hx _ => ?_,
     fun r b hr => absurd hr (by rw [hE]; exact Nat.lt_irrefl 0)⟩
-  · rw [GState.markHeld_nil hmk, hpk, Nat.zero_max, Nat.zero_add]; exact hle q
+  · show 0 + σ.mine q + khf q + GState.markHeld { σ.g with marks := σ.g.marks ++ [kmark] } q ≤ _
+    rw [hpk]; have := hle q; omega
   · subst hq; exact absurd h0 (by decide)
   · rcases hx with hx | hx
     · exact absurd rfl hx

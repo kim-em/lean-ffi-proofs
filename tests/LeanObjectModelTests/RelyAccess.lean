@@ -119,6 +119,7 @@ theorem disciplineD (rd : ByteReader) : Discipline (fun _ => False) caller (sD r
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [sD])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- **The call's drop of `P`, with no access premise** (`GRun.dropCall`):
 its deletion frees `P` and decrements the box. -/
@@ -176,6 +177,7 @@ theorem disciplineC : Discipline (fun _ => False) (fun _ => 0) sC where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [sC, LeanObjectModelTests.RelyAccounting.Copy.g])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem own_single (q : Nat) : single 0x500 q ≤ own q := by
   simp only [own, heldOf, List.lookup, single]
@@ -437,6 +439,7 @@ theorem disciplineX (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0)
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [sX, s, L])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- The call state over the same heap: the call holds the leaf. -/
 def csX (rd : ByteReader) : CallState := ⟨V, rd, callLeaf, [], []⟩
@@ -619,6 +622,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [sr, L])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- The call state: the call holds `v`. -/
 def csr (rd : ByteReader) : CallState := ⟨V, rd, callV, [], []⟩
@@ -751,6 +755,7 @@ theorem discipline_at {rc : Int} (hu : isUnshared rc = true) (rd : ByteReader)
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [src, L])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- **Mid `lean_st_ref_put` on a ref held through a field, in the
 discipline.** -/
@@ -908,6 +913,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [sa, L])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 end AncestorDeleting
 
@@ -983,6 +989,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [sn, L])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem own_le (q : Nat) : own q ≤ heldOf hl q := by
   simp only [own, heldOf, hl, List.lookup]
@@ -1222,6 +1229,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q hf (r₀ rd) where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [r₀])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- The give-up: no byte written, the thread taking `z`'s reference. -/
 theorem giveUp (rd : ByteReader) :
@@ -1601,6 +1609,7 @@ theorem discipline₀ : Discipline Q hf s₀ where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [s₀])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- The array is laid out, in `rd₀` and after the rewrite of `0x220`. -/
 theorem objAt₀ : ObjAt A rd₀ 0x200 X := by decide
@@ -2019,6 +2028,7 @@ theorem discipline : Discipline (fun _ => False) (fun _ => 0) sd where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [sd])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- `P₁` reads as persistent, but it is no root of `CallAccessible`, nor
 reached: a persistent root is off the deletion list, which `P₁` is not
@@ -2108,6 +2118,7 @@ theorem discipline : Discipline (fun _ => False) (fun _ => 0) sd where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [sd])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- The call state: the call holds `w`. -/
 def csd (rd : ByteReader) : CallState := ⟨sd.g.V, rd, heldOf hl, [], []⟩

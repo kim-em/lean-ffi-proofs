@@ -477,6 +477,12 @@ theorem EnvStep.laidOff {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
       fun _ h => .inl h
     obtain ⟨o, ho, -⟩ := (hW.2.1 c hc).2.2.2.1
     simp [LeanHeap.Live, ho]
+  | cleanup hc =>
+    cases hc with
+    | spendLive _ _ _ hp => exact .inl fun _ hV => (hp.1.laid hV).mono fun _ h => .inl h
+    | spendDel _ _ _ hdl => exact .inl fun _ hV => hdl.laid hV
+    | release _ _ _ _ e => subst e; exact .inl fun _ hV => hV.mono fun _ h => .inl h
+    | erase _ _ _ _ _ e => subst e; exact .inl fun _ hV => hV.mono fun _ h => .inl h
 
 /-- **An allocator step of the call's keeps the layout**, whatever the
 exceptions: a new block apart from everything, writes inside a pending
@@ -776,6 +782,12 @@ theorem EnvStep.tokens {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
     obtain ⟨N, hW⟩ := hw.writes
     exact ht.keep hw.kept.2.2.1 hw.kept.2.2.2 (by rw [hW.2.2.1.1])
   | update hu => exact ht.keep hu.raw hu.resv (by rw [hu.view])
+  | cleanup hc =>
+    cases hc with
+    | spendLive _ _ _ hp => exact ht.keep hp.store.1 hp.store.2 (hp.1.pending_eq hV)
+    | spendDel _ _ _ hdl hraw hresv _ _ => exact ht.keep hraw hresv hdl.pending_eq
+    | release _ _ _ _ e => subst e; exact ht
+    | erase _ _ _ _ _ e => subst e; exact ht
 
 /-- The call's own step keeps the storage tokens well formed. -/
 theorem OwnStep.tokens {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
@@ -1058,6 +1070,12 @@ theorem EnvStep.pendWrites {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : G
     exact none (hV.pendKept_counts (W := (· ∈ N))
       (fun c hc => by obtain ⟨o, ho, -⟩ := (hW.2.1 c hc).2.2.2.1; exact ⟨o, ho⟩)
       fun x hx => hW.2.2.1.2.1 x hx)
+  | cleanup hc =>
+    cases hc with
+    | spendLive _ _ _ hp => exact none (hp.1.pendKept hV)
+    | spendDel _ _ _ hdl => exact none (hdl.pendKept hV)
+    | release _ _ _ _ e => subst e; exact none fun _ _ _ _ _ => rfl
+    | erase _ _ _ _ _ e => subst e; exact none fun _ _ _ _ _ => rfl
   | alloc h =>
     obtain ⟨q, m, hqm, hw⟩ := h.writes
     refine ⟨q, m, hqm, fun b hb hne x h1 h2 => hw x ?_⟩

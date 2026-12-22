@@ -143,7 +143,8 @@ theorem sticky : ∃ rd rd', MarkSplit A Q (ss0 rd) (ss1 rd) ∧ MarkSplit A Q (
         have ho : Vs1.heap 0x100 = some (⟨markMtRc cs, 8, 0, 0⟩, .ctor [] []) := by decide
         exact ⟨_, ho, hV'.1.objAt ho, fun _ => rfl, fun b hb => by
           simp [ObjBody.refs, ObjBody.fields] at hb⟩)
-      rfl rfl rfl rfl rfl rfl rfl rfl rfl fun x h => absurd h (GState.not_reserved_nil rfl x)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl fun x h => h.elim (fun h => absurd h (GState.not_reserved_nil rfl x))
+        fun h => absurd h (GState.not_marked_nil rfl x)
   have hret := MarkSplit.realize_ret (i := 0) (r' := rs1) hV.1 rfl ⟨rfl, rfl, rfl, rfl, rfl⟩
     (.step h12 rfl one_other (.refl _)) rfl rfl rfl
   exact ⟨rd, rd', h01, h12, h23,
@@ -263,17 +264,22 @@ def rsp (rd' : ByteReader) : RunState := ⟨sp2 rd', fun _ => 0, fun _ => False,
 
 /-- **The parked reference is no other thread's to drop**: a step of
 another thread consuming the marking thread's reference to `R` is no
-`OtherStep` (`notCall`, the parked references beside the threads'). -/
+`OtherStep` (`notCall`, the parked references beside the threads'; the
+marking has not failed, so no cleanup spends it). -/
 theorem parked_drop_rejected (rd' : ByteReader) {p : Nat → Nat} {s' : RunState} :
     ¬ OtherStep A Q (fun _ => 0) (single 0x100) p (rsp rd') s' := by
   intro h
   have h1 := h.notCall 0x100
-  have h2 := Nat.le_max_left ((rsp rd').g.markHeld 0x100) (s'.g.markHeld 0x100)
   have e : (rsp rd').g.markHeld 0x100 = 1 := by
     simp [rsp, sp2, rp1, rp0, GState.markHeld, hp, heldOf, List.lookup]
   have e' : (rsp rd').g.held 0x100 = 1 := by simp [rsp, sp2, heldOf, hl, List.lookup]
   rw [single_self] at h1
-  omega
+  rcases h.step.marks_or with ⟨D, hmk⟩ | ⟨-, hc0⟩ | hc
+  · rw [GState.markHeld_unmark hmk] at h1; omega
+  · have := congrFun hc0 0x100; rw [single_self] at this; cases this
+  · obtain ⟨r, hr, hf⟩ := hc.failed
+    simp only [rsp, sp2, List.mem_singleton] at hr
+    subst hr; exact absurd hf (by decide)
 
 /-- **The paused child is private**: `C`, reserved and not yet marked, is
 reached through no reference the other threads use (`OtherAccessible`),
@@ -424,7 +430,8 @@ theorem resume : ∃ rd rd' rd₂ rd₃, MarkSplit A Q (sp0 rd) (sp1 rd) ∧
             subst hr; rw [hd] at hx; simp at hx
         · exact ⟨_, hC3, hV3.1.objAt hC3, fun _ => rfl, fun b hb => by
             simp [ObjBody.refs, ObjBody.fields] at hb⟩)
-      rfl rfl rfl rfl rfl rfl rfl rfl rfl fun x h => absurd h (GState.not_reserved_nil rfl x)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl fun x h => h.elim (fun h => absurd h (GState.not_reserved_nil rfl x))
+        fun h => absurd h (GState.not_marked_nil rfl x)
   have hmk : (sp2 rd').Marked 0x100 := ⟨rp1, List.mem_singleton_self _, by decide⟩
   refine ⟨rd, rd', rd₂, rd₃, h01, h12, h23, h34, h45, fun h => ?_, fun hf c p s' he x o o' ho ho' hlt hx => ?_,
     .root (.inr ⟨⟨_, hR3, by decide, .inr fun ⟨r, hr, _⟩ => by cases hr⟩, List.not_mem_nil⟩)⟩
@@ -677,5 +684,120 @@ theorem caught_first : ∃ rd rd', MarkSplit A Q (sv0 rd) (sv1 rd) ∧ MarkSplit
   obtain ⟨rd, hV⟩ := wfW₂
   obtain ⟨rd', hwr⟩ := markWrites_exists W₂ rd markMtRc (M := [0x100]) (by decide)
   exact ⟨rd, rd', startv hV, failv₁ hV hwr, rv1_reqs, realizev hV hwr, failv₂ hV hwr, rv2_reqs⟩
+
+/-! ## A failed marking's cleanup
+
+The caught state's failed record parks the thread's one reference to
+the array, which it marked, and reserves the array and its child. While
+the reference is parked no cleanup releases the array or erases the
+record: a release asks for an object its parked references do not
+reach, and an erase for nothing parked. Only spending the reference
+takes the array off: a drop that frees nothing keeps it reserved, and a
+deletion's start puts it on the deletion list.
+
+The rest tests the release and erase rules alone, from a state that is
+not one of the discipline: the caught record with nothing parked but the
+spent reference still counted (`sz`; in the runtime the one reference's
+drop is `spendDel`, which releases both objects at once). There both
+objects may be released, each a step of another thread
+(`MarkCleanup.otherStep`); the array stays marked after its release
+(its mark is removed only when it enters the deletion list), so the
+record, its mark kept, is not erased. A release after a spend that
+frees nothing, from a state of the discipline, has no fixture. -/
+
+theorem Mw_eq : Mw = [0x100, 0x400] := by decide
+
+/-- **The parked root stays reserved or enters the deletion list.** -/
+theorem cleanup_keeps_root (rd' : ByteReader) {c : Nat → Nat} {s' : GState}
+    (h : MarkCleanup A c (sw2 rd') s') : s'.Reserved 0x100 ∨ 0x100 ∈ s'.D := by
+  have hone : ∀ {i : Nat} {r : Marking}, (sw2 rd').marks[i]? = some r → r = rw1 := fun hi => by
+    have := List.mem_of_getElem? hi
+    simpa [sw2] using this
+  cases h with
+  | @spendLive _ _ i a r hi _ _ _ _ hm =>
+    cases hone hi
+    exact .inl ⟨rw1.spend a, by rw [hm]; exact Marking.mem_set_self hi,
+      show 0x100 ∈ rw1.res by simp [rw1, rw0, Mw_eq]⟩
+  | @spendDel _ _ i a r hi _ ha hd _ _ _ _ =>
+    cases hone hi
+    have e : a = 0x100 := Classical.byContradiction fun e => by
+      simp [rw1, rw0, hw, heldOf, List.lookup, show (a == 256) = false from beq_eq_false_iff_ne.mpr e] at ha
+    subst e
+    right; rw [(hd.consuming (single_self _)).2.2]; exact List.mem_cons.mpr (.inl rfl)
+  | @release _ _ i x r hi _ hx hnp e =>
+    cases hone hi
+    subst e
+    by_cases ex : x = 0x100
+    · subst ex
+      exact absurd (.root (by simp [GState.markHeld, sw2, rw1, rw0, hw, heldOf, List.lookup])) hnp
+    · exact .inl ⟨_, Marking.mem_set_self hi,
+        (List.mem_erase_of_ne (Ne.symm ex)).mpr (by simp [rw1, rw0, Mw_eq])⟩
+  | @erase _ _ i r hi _ hp _ _ _ =>
+    cases hone hi
+    have := hp 0x100
+    simp [rw1, rw0, hw, heldOf, List.lookup] at this
+
+/-- The record once its reference is spent: nothing parked. -/
+def rz : Marking := rw1.spend 0x100
+
+theorem rz_parked (q : Nat) : rz.parked q = 0 := by
+  by_cases e : q = 0x100
+  · subst e; decide
+  · simp [rz, Marking.spend, rw1, rw0, hw, heldOf, single, List.lookup, e,
+      show (q == 256) = false from beq_eq_false_iff_ne.mpr e]
+
+def sz (rd' : ByteReader) : GState := { sw2 rd' with marks := [rz] }
+
+def rz1 : Marking := { rz with res := rz.res.erase 0x400 }
+def sz1 (rd' : ByteReader) : GState := { sw2 rd' with marks := [rz1] }
+
+def rz2 : Marking := { rz1 with res := rz1.res.erase 0x100 }
+def sz2 (rd' : ByteReader) : GState := { sw2 rd' with marks := [rz2] }
+
+theorem sz_unparked {g : GState} {r : Marking} (hm : g.marks = [r]) (hr : ∀ q, r.parked q = 0)
+    (x : Nat) : ¬ g.ParkedReach x :=
+  not_reach fun q hq => by simp [GState.markHeld, hm, hr] at hq
+
+/-- **With nothing parked, the child and then the array are released**,
+each a step of another thread (the release rule alone: `sz` is not a
+state of the discipline). -/
+theorem releases (rd' : ByteReader) :
+    MarkCleanup A (fun _ => 0) (sz rd') (sz1 rd') ∧ MarkCleanup A (fun _ => 0) (sz1 rd') (sz2 rd') ∧
+    OtherStep A Q (fun _ => 0) (fun _ => 0) (fun _ => 0)
+      ⟨sz rd', fun _ => 0, fun _ => False, fun _ => False⟩
+      ⟨sz1 rd', fun _ => 0, fun _ => False, fun _ => False⟩ := by
+  have h1 : MarkCleanup A (fun _ => 0) (sz rd') (sz1 rd') :=
+    .release (i := 0) (r := rz) rfl rfl (by simp [rz, Marking.spend, rw1, rw0, Mw_eq])
+      (sz_unparked rfl rz_parked _) rfl
+  have h2 : MarkCleanup A (fun _ => 0) (sz1 rd') (sz2 rd') :=
+    .release (i := 0) (r := rz1) rfl rfl (by simp [rz1, rz, Marking.spend, rw1, rw0, Mw_eq])
+      (sz_unparked (r := rz1) rfl (fun q => rz_parked q) _) rfl
+  refine ⟨h1, h2, h1.otherStep rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun q => ?_)
+    (fun _ _ h => absurd h (Nat.lt_irrefl 0)) fun r a h => ?_⟩
+  · simp [GState.markHeld, sz, rz_parked]
+  · obtain ⟨_, _, _, _, he⟩ := markResetLedger_mem (List.count_pos_iff.mp h)
+    cases he
+
+/-- **The array stays marked after its release**, so no cleanup erases
+the record: an erase asks for nothing marked, and a release keeps what
+the record marked. -/
+theorem released_marked (rd' : ByteReader) {c : Nat → Nat} {s' : GState}
+    (h : MarkCleanup A c (sz2 rd') s') : (sz2 rd').Marked 0x100 ∧ s'.Marked 0x100 := by
+  have hd : rz2.done = [0x100] := by decide
+  have hm : (sz2 rd').Marked 0x100 := ⟨rz2, List.mem_singleton_self _, by rw [hd]; simp⟩
+  refine ⟨hm, ?_⟩
+  have hone : ∀ {i : Nat} {r : Marking}, (sz2 rd').marks[i]? = some r → r = rz2 := fun hi => by
+    have := List.mem_of_getElem? hi
+    simpa [sz2] using this
+  cases h with
+  | spendLive hi _ ha =>
+    cases hone hi; simp [rz2, rz1, rz_parked] at ha
+  | spendDel hi _ ha =>
+    cases hone hi; simp [rz2, rz1, rz_parked] at ha
+  | release hi hf hx hnp e =>
+    subst e
+    exact (MarkCleanup.release (A := A) hi hf hx hnp rfl).marked.2 hm (by simp [sz2, sw2])
+  | erase hi _ _ _ hdn _ =>
+    cases hone hi; rw [hd] at hdn; cases hdn
 
 end LeanObjectModelTests.MarkSplit

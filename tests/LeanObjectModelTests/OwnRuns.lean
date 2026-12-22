@@ -65,6 +65,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [s])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem tokens (rd : ByteReader) : (s rd).g.TokensOK := by
   refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [s, V₀] at hb

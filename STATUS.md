@@ -1711,6 +1711,50 @@ and its exit are on main.
     `MarkResult.failed`, its array likewise unpublishable; of two
     growth requests in one iteration, the first failing, the record
     naming that one alone and realizing `.failed 1` (`caught_first`).
+  - A failed record's cleanup (trusted definitions `MarkCleanup`,
+    `Marking.spend`, `Marking.unmark`, `GState.DelReach`,
+    `GState.ParkedReach`, `EnvStep.cleanup`, `EnvStep.del`'s unmarking,
+    `OtherStep.notCall` and `notPending` counting the references parked
+    after the step, `OtherStep.access`'s cleanup clause,
+    `OtherStep.reserved` concluding `MarkSplit`, or `MarkCleanup` at an
+    object no marking in progress reserves, the
+    discipline's `marked` restricted to records not failed and its
+    `markedHidden`, and `MarkSplit.finish` returning references that
+    reach nothing marked): the thread that caught the failure spends its
+    parked references, by a drop freeing nothing (`spendLive`, an
+    `EnvPrim`) or one starting a deletion (`spendDel`, a
+    `DelStep.start` consuming it, releasing from every reservation what
+    the deletion list then reaches, and unmarking what enters the list);
+    releases a reserved object no record's parked reference reaches,
+    its mark kept (`release`); and erases the record once nothing is
+    parked, reserved or marked (`erase`). A `spendDel` is a
+    `DelStep.start`, so a deletion that would delete a task, promise or
+    external object is outside it, as any deletion is. A `spendLive`
+    drops no reference to what a marking in progress reserves. A marked object is unmarked
+    only when it enters the deletion list (`EnvStep.del`, `spendDel`),
+    so a released marked object stays hidden from the call and from the
+    references the other threads use (`markedHidden`). Proved: every
+    step, the cleanup's included, keeps the discipline
+    (`OtherStep.discipline`, `OwnStep.discipline`; the cleanup's
+    lemmas `MarkCleanup.held`, `markHeld`, `marked`, `reserved_back`,
+    `reserved_notDel`, `reservedPrivate`, `markedShared`, `disjoint`,
+    `marked_res`, `otherAccessible_back`, `keeps`, `mtMove`; the
+    steps' `OtherStep.callAccessible_back`,
+    `OtherStep.otherAccessible_tight`, `EnvStep.marked_back`,
+    `EnvStep.marked_D`, `MarkSplit.markedPrivate`); a release or an
+    erase is an `OtherStep` given the discipline's parked partition
+    (`MarkCleanup.otherStep`). Tested
+    (`tests/LeanObjectModelTests/MarkSplit.lean`): in the caught state,
+    every cleanup step keeps the parked root reserved or puts it on the
+    deletion list (`cleanup_keeps_root`, for the one-reference caught
+    state: no `release` of what a parked reference reaches, no erase
+    while parked; a `spendDel` of another parked object may release a
+    root its deletion reaches, the root's own reference still parked); with nothing parked, the
+    child and then the array released, the first an `OtherStep`
+    (`releases`); after the array's release it stays marked under every
+    cleanup step and the record is not erased (`released_marked`); the
+    last two test the rules alone, from a state outside the discipline
+    (the spent reference still counted).
   - A call's operations over the global invariant
     (`CallGlobal.lean`), sequential: each operation of a call
     (`CallStep`), under its own ledger condition at the state where it
@@ -1937,9 +1981,10 @@ and its exit are on main.
       no premise asks (to come with the atomic model, below);
     - split marking: that a split marking interleaved with other
       threads' steps realizes `MarkResults` (proved for its own steps
-      alone; it needs a locality theorem for `MarkResults`); the
-      cleanup of a caught failure's record (its parked references
-      spent by `decRefLive`/`DelStep.start`, its reservation released);
+      alone; it needs a locality theorem for `MarkResults`);
+      a concrete cleanup run spending a parked reference (`spendLive`
+      and `spendDel` are exercised by the general lemmas, not by a
+      fixture; a `spendDel` fixture needs a `DelStep.start`'s bytes);
       a split marking by the call's own steps (`OwnStep` has none);
       a split marking of a borrowed root (`start` asks a parked
       reference to the root itself, narrower than `MarkPre`); a byte
