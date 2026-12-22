@@ -576,7 +576,7 @@ theorem DecRef.globalFrame {X : Nat → Prop} {ext held : Nat → Nat} {L' : Lis
 
 section Run
 
-variable {E : RuntimeEnv A} {G R : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight}
+variable {E : RuntimeEnv A} {G R : Nat → Prop} {B : Nat → Nat} {ext : Nat → Nat} {L K : List InFlight}
   {D : List Nat} {resv : List (Nat × Nat)}
 
 /-- **An object the call holds at count 1 with only `stale` entries about
@@ -719,16 +719,16 @@ theorem CallPost.globalFrame {G₀ : Nat → Prop} {P : CallPolicy} {args : List
 
 /-- **And from the ledger premise at entry** (`CallReads`), whatever the
 call's operations (`LegalRun.callGlobal_reads`). -/
-theorem CallPost.globalFrame_reads {Q G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
+theorem CallPost.globalFrame_reads {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
     {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {obs : CallObs} (hG₀ : ∀ g, G₀ g → R g)
-    (hG : ∀ g, R g → 0 < ext g) (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
-    (hR : CallReads R Q L (CallState.entry args V rd))
+    (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
+    (hR : CallReads R B L D (CallState.entry args V rd))
     (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
     (hl : (CallState.entry args V rd).ReadsLaid A R resv)
     (h : CallPost E G₀ P args V rd obs (.ok (r, V', rd'))) : GlobalFrame ext L resv V rd V' rd' := by
   have h' := h
   obtain ⟨-, -, t, hrun, rfl, rfl, -⟩ := h'
-  exact h.globalFrame hG₀ (hrun.callGlobal_reads hG₀ hG hQ hR h₀).1 h₀ hl
+  exact h.globalFrame hG₀ (hrun.callGlobal_reads hG₀ hG hB hR h₀).1 h₀ hl
 
 /-- Every observed state of a call, a return's or an abort's, keeps the
 caller's part as it was at entry. -/
@@ -750,7 +750,7 @@ end Run
 
 section ApplyFrame
 
-variable {E : RuntimeEnv A} {R Q : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight}
+variable {E : RuntimeEnv A} {R : Nat → Prop} {B : Nat → Nat} {ext : Nat → Nat} {L K : List InFlight}
   {D : List Nat} {resv : List (Nat × Nat)}
 
 /-- A frame between views with the same heap and blocks as the targets. -/
@@ -813,7 +813,7 @@ holds exhausts none (`GlobalCount.protected_not_exhausts`), and the
 referenced object, at count 1, is not protected
 (`CallGlobal.not_protected`). -/
 theorem CallGlobal.protectedOK {s : CallState} (h : CallGlobal ext L D s K)
-    (hR : CallReads R Q L s) (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c) {a : Nat}
+    (hR : CallReads R B L D s) (hB : ∀ q, B q ≤ ext q) {a : Nat}
     (ha : 0 < s.held a) :
     (∀ c, GlobalProtected ext L s.view.heap c → (s.view.heap c).isSome) ∧
       (∀ c, GlobalProtected ext L s.view.heap c → ¬ DropExhausts s.view.heap a c) ∧
@@ -821,9 +821,9 @@ theorem CallGlobal.protectedOK {s : CallState} (h : CallGlobal ext L D s K)
   have hs : ∀ y x, L.count (.stale y x) = (L ++ K).count (.stale y x) := fun y x =>
     (count_stale_append h.skips y x).symm
   refine ⟨fun c hc => GlobalProtected.live h.inv.1 (fun q => Nat.le_add_right _ _) (hc.congr hs),
-    fun c hc => (h.inv.1.protected_not_exhausts (h.skips.dropLedgerOK (h.dropLedgerOK hR hQ ha))
+    fun c hc => (h.inv.1.protected_not_exhausts (h.skips.dropLedgerOK (h.dropLedgerOK hB hR ha))
       (fun q => ?_) (hc.congr hs)).2,
-    fun o ho h1 => h.not_protected ha ho h1 (h.exclusiveOK hR hQ ha ho h1).1⟩
+    fun o ho h1 => h.not_protected ha ho h1 (h.exclusiveOK hB hR ha ho h1).1⟩
   show ext q + single a q ≤ ext q + s.held q
   by_cases e : q = a
   · subst e; simp only [single_self]; omega
@@ -832,20 +832,20 @@ theorem CallGlobal.protectedOK {s : CallState} (h : CallGlobal ext L D s K)
 /-- **A drop of a reference a call's state holds keeps the frame**, the
 drop's condition from the premise (`CallGlobal.dropLedgerOK`). -/
 theorem CallGlobal.dropFrame {s : CallState} {X : Nat → Prop} {a : Nat} {V' : AllocView}
-    {rd' : ByteReader} (h : CallGlobal ext L D s K) (hR : CallReads R Q L s)
-    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c) (hX : s.view.LaidOff A X s.bytes)
+    {rd' : ByteReader} (h : CallGlobal ext L D s K) (hR : CallReads R B L D s)
+    (hB : ∀ q, B q ≤ ext q) (hX : s.view.LaidOff A X s.bytes)
     (hres : ∀ b ∈ resv, b ∈ s.view.pending) (ha : 0 < s.held a)
     (hd : DecRef a s.view s.bytes (.ok (V', rd'))) :
     GlobalFrame ext L resv s.view s.bytes V' rd' := by
-  obtain ⟨hlive, hnE, -⟩ := h.protectedOK hR hQ ha
+  obtain ⟨hlive, hnE, -⟩ := h.protectedOK hR hB ha
   exact DecRef.heapFrame hX hres hlive hnE hd
 
 /-- **`DecEach` of words a call's state holds keeps the frame**, each
 drop's condition from the premise at the state it runs on
 (`CallGlobal.drop`, `CallReads.next`). -/
-theorem DecEach.globalFrame (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c) :
+theorem DecEach.globalFrame (hB : ∀ q, B q ≤ ext q) :
     ∀ {ws : List Nat} {s : CallState} {K : List InFlight} {X : Nat → Prop} {V' : AllocView}
-      {rd' : ByteReader}, CallGlobal ext L D s K → CallReads R Q L s →
+      {rd' : ByteReader}, CallGlobal ext L D s K → CallReads R B L D s →
       s.view.LaidOff A X s.bytes → (∀ b ∈ resv, b ∈ s.view.pending) →
       (∀ c, argRefs ws c ≤ s.held c) → DecEach ws s.view s.bytes V' rd' →
       GlobalFrame ext L resv s.view s.bytes V' rd'
@@ -855,7 +855,7 @@ theorem DecEach.globalFrame (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt 
     simp only [DecEach] at hd
     split at hd
     · next hw =>
-      refine DecEach.globalFrame hQ hC hR hX hres (fun c => ?_) hd
+      refine DecEach.globalFrame hB hC hR hX hres (fun c => ?_) hd
       have := hc c; rw [argRefs_cons] at this
       by_cases e : c = w
       · subst e; simp only [hw, not_true_eq_false, and_false, ite_false, Nat.add_zero] at this
@@ -865,11 +865,11 @@ theorem DecEach.globalFrame (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt 
       obtain ⟨V₁, rd₁, hdr, hrest⟩ := hd
       have ha : 0 < s.held w := by
         have := hc w; rw [argRefs_cons] at this; simp [hw] at this; omega
-      obtain ⟨K₂, -, hC₁, hb⟩ := hC.drop (G := R) ha (hC.dropLedgerOK hR hQ ha) hdr
-      have hR₁ := CallReads.next hC.inv.1 hR hb
-      have hf := hC.dropFrame hR hQ hX hres ha hdr
+      obtain ⟨K₂, -, hC₁, hb⟩ := hC.drop (G := R) ha (hC.dropLedgerOK hB hR ha) hdr
+      have hR₁ := CallReads.next hC hB hR hb (StepKeeps.of_decRef hdr ha)
+      have hf := hC.dropFrame hR hB hX hres ha hdr
       have hp := hdr.pending
-      refine hf.trans (DecEach.globalFrame hQ hC₁ hR₁ (hX.drop hdr)
+      refine hf.trans (DecEach.globalFrame hB hC₁ hR₁ (hX.drop hdr)
         (fun b hb => by show b ∈ V₁.pending; rw [hp]; exact hres b hb) (fun c => ?_) hrest)
       have := hc c; rw [argRefs_cons] at this
       show argRefs ws c ≤ s.held c - if c = w then 1 else 0
@@ -881,14 +881,14 @@ theorem DecEach.globalFrame (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt 
 (`ReleaseClosure`, the saturated arm and `lean_apply_m`'s): the closure
 is one the state holds (`CallGlobal.protectedOK`). -/
 theorem ReleaseClosure.globalFrame {f : Nat} {args : List Nat} {V V₁ : AllocView}
-    {rd rd₁ : ByteReader} (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    {rd rd₁ : ByteReader} (hB : ∀ q, B q ≤ ext q)
     (hW : (CallState.entry (f :: args) V rd).ReadsLaid A R resv) (hp : ¬ IsScalar f)
     (hC : CallGlobal ext L D (CallState.entry (f :: args) V rd) K)
-    (hR : CallReads R Q L (CallState.entry (f :: args) V rd))
+    (hR : CallReads R B L D (CallState.entry (f :: args) V rd))
     (hr : ReleaseClosure f V rd V₁ rd₁) : GlobalFrame ext L resv V rd V₁ rd₁ := by
   obtain ⟨X, hX⟩ := hW.laidOff
   have hf : 0 < argRefs (f :: args) f := argRefs_pos List.mem_cons_self hp
-  obtain ⟨hlive, hnE, hnf⟩ := hC.protectedOK hR hQ hf
+  obtain ⟨hlive, hnE, hnf⟩ := hC.protectedOK hR hB hf
   exact ReleaseClosure.heapFrame hX (fun b hb => (hW.reserved b hb).1)
     (fun c o h => (hC.objs c o h).1) hlive hnE hnf hr
 
@@ -898,15 +898,15 @@ release, at the view with it, exhausts no protected object, since what
 it could exhaust it could at the view before (`dropExhausts_set_fresh`). -/
 theorem FixArgs.globalFrame {f r : Nat} {args : List Nat} {V V' : AllocView}
     {rd rd' : ByteReader} (hG : ∀ g, R g → 0 < ext g)
-    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    (hB : ∀ q, B q ≤ ext q)
     (hW : (CallState.entry (f :: args) V rd).ReadsLaid A R resv) (hp : ¬ IsScalar f)
     (hC : CallGlobal ext L D (CallState.entry (f :: args) V rd) K)
-    (hR : CallReads R Q L (CallState.entry (f :: args) V rd))
+    (hR : CallReads R B L D (CallState.entry (f :: args) V rd))
     (h : FixArgs E f args V rd (.ok (r, V', rd'))) : GlobalFrame ext L resv V rd V' rd' := by
   obtain ⟨X, hX⟩ := hW.laidOff
   have hres : ∀ b ∈ resv, b ∈ V.pending := fun b hb => (hW.reserved b hb).1
   have hf : 0 < argRefs (f :: args) f := argRefs_pos List.mem_cons_self hp
-  obtain ⟨hlive, hnE, hnf⟩ := hC.protectedOK hR hQ hf
+  obtain ⟨hlive, hnE, hnf⟩ := hC.protectedOK hR hB hf
   have hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc := fun c o h => (hC.objs c o h).1
   have hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent := fun c o h => (hW.ok h).2
   obtain ⟨hdr, fn, ar, fixed, ho, hfr, rd₁, hw, hobj, hrel⟩ := h
@@ -946,15 +946,15 @@ theorem CodeCall.globalFrame_rest {spec : CodeSpec}
       (∀ c o, V₀.heap c = some o → o.1.rc = 1 → argRefs l c ≤ 1) →
       (CallState.entry l V₀ rd₀).ReadsLaid A spec.globals [] → spec.Legal E l V₀ rd₀)
     (hpost : spec.Post l V₀ rd₀ (.ok (g, V₂, rd₂)))
-    (hG : ∀ g, R g → 0 < ext g) (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
     (hC : CallGlobal ext L D (CallState.entry (l ++ rest) V₀ rd₀) K)
-    (hR : CallReads R Q L (CallState.entry (l ++ rest) V₀ rd₀)) :
+    (hR : CallReads R B L D (CallState.entry (l ++ rest) V₀ rd₀)) :
     GlobalFrame (fun q => ext q + argRefs rest q) L resv V₀ rd₀ V₂ rd₂ := by
   have hW' : (CallState.entry l V₀ rd₀).ReadsLaid A (fun q => R q ∨ 0 < argRefs rest q) resv :=
     hW.mono rfl rfl (fun c hc => entry_reads_frame.mp hc) (fun _ h => by cases h)
       fun b hb => hW.reserved b hb
-  obtain ⟨obs, -, hcp⟩ := CodeCall.post hW hsub hL hpost hG hQ hC hR
-  have hR' : CallReads (fun q => R q ∨ 0 < argRefs rest q) Q L (CallState.entry l V₀ rd₀) :=
+  obtain ⟨obs, -, hcp⟩ := CodeCall.post hW hsub hL hpost hG hB hC hR
+  have hR' : CallReads (fun q => R q ∨ 0 < argRefs rest q) B L D (CallState.entry l V₀ rd₀) :=
     CallReads.of_roots (t := CallState.entry l V₀ rd₀) hR rfl fun q hq => by
       show 0 < argRefs (l ++ rest) q ∨ R q
       rw [argRefs_append]
@@ -965,7 +965,7 @@ theorem CodeCall.globalFrame_rest {spec : CodeSpec}
   exact CallPost.globalFrame_reads (R := fun q => R q ∨ 0 < argRefs rest q)
     (ext := fun q => ext q + argRefs rest q) (fun q hq => .inl (hsub q hq))
     (fun q hq => hq.elim (fun h => by have := hG q h; omega) fun h => by omega)
-    (fun c hc => by have := hQ c hc; push_cast; omega) hR' hC.frame_out hW' hcp
+    (fun q => by have := hB q; omega) hR' hC.frame_out hW' hcp
 
 /-- **A closure's code's return keeps the frame**, from an application's
 state on `l ++ rest` (`CodeCall.globalFrame_rest`, for fewer references
@@ -978,11 +978,11 @@ theorem CodeCall.globalFrame {spec : CodeSpec}
       (∀ c o, V₀.heap c = some o → o.1.rc = 1 → argRefs l c ≤ 1) →
       (CallState.entry l V₀ rd₀).ReadsLaid A spec.globals [] → spec.Legal E l V₀ rd₀)
     (hpost : spec.Post l V₀ rd₀ (.ok (g, V₂, rd₂)))
-    (hG : ∀ g, R g → 0 < ext g) (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
     (hC : CallGlobal ext L D (CallState.entry (l ++ rest) V₀ rd₀) K)
-    (hR : CallReads R Q L (CallState.entry (l ++ rest) V₀ rd₀)) :
+    (hR : CallReads R B L D (CallState.entry (l ++ rest) V₀ rd₀)) :
     GlobalFrame ext L resv V₀ rd₀ V₂ rd₂ :=
-  (CodeCall.globalFrame_rest hW hsub hL hpost hG hQ hC hR).mono
+  (CodeCall.globalFrame_rest hW hsub hL hpost hG hB hC hR).mono
     (fun q h => by show 0 < ext q + argRefs rest q; omega) fun _ h => h
 
 /-- **An over-application's first call keeps the frame**, in either arm
@@ -995,11 +995,11 @@ call, the drop's condition from the premise at the return. -/
 theorem OverCall.globalFrame {rf : Bool} {f g n k : Nat} {args : List Nat}
     {V V₀ V₂ V₃ : AllocView} {rd rd₀ rd₂ rd₃ : ByteReader} {hdr : ObjHdr} {fn ar : Nat}
     {fixed : List Nat} {spec : CodeSpec}
-    (hG : ∀ g, R g → 0 < ext g) (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
     (hW : (CallState.entry (f :: args) V rd).ReadsLaid A R resv) (hp : ¬ IsScalar f)
     (ho : V.heap f = some (hdr, .closure fn ar fixed))
     (hC : CallGlobal ext L D (CallState.entry (f :: args) V rd) K)
-    (hR : CallReads R Q L (CallState.entry (f :: args) V rd))
+    (hR : CallReads R B L D (CallState.entry (f :: args) V rd))
     (hsub : ∀ q, spec.globals q → R q)
     (hcall : OverCall rf f hdr fn ar fixed n V rd V₀ rd₀)
     (hL : (∀ c, (CallState.entry (fixed ++ args.take k) V₀ rd₀).Reads spec.globals c →
@@ -1023,36 +1023,36 @@ theorem OverCall.globalFrame {rf : Bool} {f g n k : Nat} {args : List Nat}
     simp only [OverCall, ite_true] at hcall
     simp only [OverReturn, ite_true] at hret
     obtain ⟨rfl, rfl⟩ := hret
-    have hf₁ := ReleaseClosure.globalFrame hQ hW hp hC hR hcall
-    obtain ⟨K₁, hC₀, hR₀, hW₀⟩ := ReleaseClosure.callGlobal hG hQ hW hp ho hC hR hcall
+    have hf₁ := ReleaseClosure.globalFrame hB hW hp hC hR hcall
+    obtain ⟨K₁, hC₀, hR₀, hW₀⟩ := ReleaseClosure.callGlobal hG hB hW hp ho hC hR hcall
     rw [hsplit] at hC₀ hR₀ hW₀
-    exact hf₁.trans (CodeCall.globalFrame hW₀ hsub hL hpost hG hQ hC₀ hR₀)
+    exact hf₁.trans (CodeCall.globalFrame hW₀ hsub hL hpost hG hB hC₀ hR₀)
   | false =>
     simp only [OverCall, OverReturn, Bool.false_eq_true, ite_false] at hcall hret
     by_cases h1 : hdr.rc = 1
     · simp only [h1, ↓reduceIte] at hret
       obtain ⟨rfl, rfl, hn, hnot, hC₀, hR₀, hW₀⟩ :=
-        OverCall.entry_retire (k := k) hG hQ hW hp ho hC hR h1 hc₀
-      obtain ⟨-, -, hnf⟩ := hC.protectedOK hR hQ hf
+        OverCall.entry_retire (k := k) hG hB hW hp ho hC hR h1 hc₀
+      obtain ⟨-, -, hnf⟩ := hC.protectedOK hR hB hf
       have hfree : FreeObject f V rd₀ (.ok (V.freeObj f, rd₀)) := ⟨_, n, ho, hn, rfl, fun _ _ => rfl⟩
       have hf₁ : GlobalFrame ext L resv V rd₀ (V.retire f n) rd₀ :=
         HeapFrame.congr_view (V₁ := V.freeObj f) rfl rfl
           (FreeObject.heapFrame hX hres (hnf _ ho h1) hfree)
-      have hf₂ := CodeCall.globalFrame hW₀ hsub hL hpost hG hQ hC₀ hR₀
-      obtain ⟨-, -, -, -, -, -, -, hW₂⟩ := CodeCall.globalInv hW₀ hsub hL hpost hG hQ hC₀ hR₀
+      have hf₂ := CodeCall.globalFrame hW₀ hsub hL hpost hG hB hC₀ hR₀
+      obtain ⟨-, -, -, -, -, -, -, hW₂⟩ := CodeCall.globalInv hW₀ hsub hL hpost hG hB hC₀ hR₀
       obtain ⟨X₂, hX₂⟩ := hW₂.laidOff
       obtain ⟨hmem, -, rfl, hw⟩ := hret
       have hne : (f, n) ∉ resv := fun hm => hnot (hres _ hm)
       exact hf₁.trans (hf₂.trans (HeapFrame.writePending hX₂ (fun b hb => (hW₂.reserved b hb).1)
         hmem hne (Nat.le_refl _) (Nat.le_refl _) hw rfl rfl))
     · simp only [h1, ↓reduceIte] at hret
-      obtain ⟨hi, L₃, hC₀, hR₀, hW₀⟩ := OverCall.entry_shared (k := k) hG hQ hW hp ho hC hR h1 hc₀
+      obtain ⟨hi, L₃, hC₀, hR₀, hW₀⟩ := OverCall.entry_shared (k := k) hG hB hW hp ho hC hR h1 hc₀
       have hf₁ : GlobalFrame ext L resv V rd V₀ rd₀ := IncEach.heapFrame hX hres hrange hi
-      have hf₂ := CodeCall.globalFrame hW₀ hsub hL hpost hG hQ hC₀ hR₀
-      obtain ⟨-, -, K₂, -, -, hC₂, hR₂, hW₂⟩ := CodeCall.globalInv hW₀ hsub hL hpost hG hQ hC₀ hR₀
+      have hf₂ := CodeCall.globalFrame hW₀ hsub hL hpost hG hB hC₀ hR₀
+      obtain ⟨-, -, K₂, -, -, hC₂, hR₂, hW₂⟩ := CodeCall.globalInv hW₀ hsub hL hpost hG hB hC₀ hR₀
       obtain ⟨X₂, hX₂⟩ := hW₂.laidOff
       have hf₂' : 0 < argRefs (g :: f :: args.drop k) f := argRefs_pos (by simp) hp
-      exact hf₁.trans (hf₂.trans (hC₂.dropFrame hR₂ hQ hX₂ (fun b hb => (hW₂.reserved b hb).1)
+      exact hf₁.trans (hf₂.trans (hC₂.dropFrame hR₂ hB hX₂ (fun b hb => (hW₂.reserved b hb).1)
         hf₂' hret))
 
 /-- **Application keeps the caller's part** (`GlobalFrame`): every return
@@ -1064,12 +1064,12 @@ the layout of its entry, keeps the frame on what the references outside
 the application (`ext`) reach through owning edges. -/
 theorem ApplyAux.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
-    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c) :
+    (hB : ∀ q, B q ≤ ext q) :
     ∀ (fuel : Nat) {f r : Nat} {args : List Nat} {V V' : AllocView}
       {rd rd' : ByteReader} {K : List InFlight},
       (∀ w ∈ args, w < addrSpace) → (CallState.entry (f :: args) V rd).ReadsLaid A R resv →
       CallGlobal ext L D (CallState.entry (f :: args) V rd) K →
-      CallReads R Q L (CallState.entry (f :: args) V rd) →
+      CallReads R B L D (CallState.entry (f :: args) V rd) →
       ApplyAux S E fuel f args V rd (.ok (r, V', rd')) →
       GlobalFrame ext L resv V rd V' rd'
   | 0, _, _, _, _, _, _, _, _, _, _, _, _, h => h.elim
@@ -1078,7 +1078,7 @@ theorem ApplyAux.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk
     · simp only [ApplyAux, hp, ite_true] at h
       obtain ⟨rfl, hd⟩ := h
       obtain ⟨X, hX⟩ := hW.laidOff
-      exact DecEach.globalFrame hQ hC hR hX (fun b hb => (hW.reserved b hb).1)
+      exact DecEach.globalFrame hB hC hR hX (fun b hb => (hW.reserved b hb).1)
         (fun c => by show argRefs args c ≤ argRefs (_ :: args) c; rw [argRefs_cons_scalar hp]; exact Nat.le_refl _) hd
     · simp only [ApplyAux, hp, ite_false] at h
       obtain ⟨hdr, fn, ar, fixed, ho, h⟩ := h
@@ -1090,25 +1090,25 @@ theorem ApplyAux.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk
         · exact hfix w hw
         · exact hargs w (List.mem_of_mem_take hw)
       split at h
-      · exact FixArgs.globalFrame hG hQ hW hp hC hR h
+      · exact FixArgs.globalFrame hG hB hW hp hC hR h
       · obtain ⟨spec, hs, V₁, rd₁, hrel, hpre, hpost⟩ := h
-        have hf₁ := ReleaseClosure.globalFrame hQ hW hp hC hR hrel
-        obtain ⟨K₁, hC₁, hR₁, hW₁⟩ := ReleaseClosure.callGlobal hG hQ hW hp ho hC hR hrel
+        have hf₁ := ReleaseClosure.globalFrame hB hW hp hC hR hrel
+        obtain ⟨K₁, hC₁, hR₁, hW₁⟩ := ReleaseClosure.callGlobal hG hB hW hp ho hC hR hrel
         exact hf₁.trans (CodeCall.globalFrame (l := fixed ++ args) (rest := [])
           (by rw [List.append_nil]; exact hW₁) (hSG fn spec hs)
           (fun hl hu hE => hS fn spec hs _ _ _ (fun w hw => by
             rcases List.mem_append.mp hw with hw | hw
             · exact hfix w hw
-            · exact hargs w hw) hl hu hE hpre) hpost hG hQ
+            · exact hargs w hw) hl hu hE hpre) hpost hG hB
           (by rw [List.append_nil]; exact hC₁) (by rw [List.append_nil]; exact hR₁))
       · obtain ⟨spec, hs, n, V₀, rd₀, hcall, hpre, hpost⟩ := h
         rcases hpost with ⟨-, hab⟩ | ⟨g, V₂, rd₂, V₃, rd₃, hpost, hret, happ⟩
         · cases hab
         have hL := fun hl hu hE => hS fn spec hs _ _ _ (hfa _) hl hu hE hpre
-        have hf₁ := OverCall.globalFrame hG hQ hW hp ho hC hR (hSG fn spec hs) hcall hL hpost hret
-        obtain ⟨-, K₁, hC₃, hR₃, hW₃⟩ := OverCall.callGlobal hG hQ hW hp ho hC hR
+        have hf₁ := OverCall.globalFrame hG hB hW hp ho hC hR (hSG fn spec hs) hcall hL hpost hret
+        obtain ⟨-, K₁, hC₃, hR₃, hW₃⟩ := OverCall.callGlobal hG hB hW hp ho hC hR
           (hSG fn spec hs) hcall hL hpost hret
-        exact hf₁.trans (ApplyAux.globalFrame hS hpk hSG hG hQ fuel
+        exact hf₁.trans (ApplyAux.globalFrame hS hpk hSG hG hB fuel
           (fun w hw => hargs w (List.mem_of_mem_drop hw)) hW₃ hC₃ hR₃ happ)
 
 /-- **`Apply` keeps the caller's part**, from the invariant with the
@@ -1119,14 +1119,14 @@ earlier skips (which record no `stale` entry). -/
 theorem Apply.globalFrame {S : CodeSpecs} {f r : Nat} {args : List Nat} {V V' : AllocView}
     {rd rd' : ByteReader} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
-    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    (hB : ∀ q, B q ≤ ext q)
     (hargs : ∀ w ∈ args, w < addrSpace)
     (hW : (CallState.entry (f :: args) V rd).ReadsLaid A R resv)
     (h : GlobalInv V (fun q => ext q + argRefs (f :: args) q) (L ++ K) D)
     (hK : UntrackedSkips V.heap K) (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
-    (hR : CallReads R Q L (CallState.entry (f :: args) V rd))
+    (hR : CallReads R B L D (CallState.entry (f :: args) V rd))
     (hap : Apply S E f args V rd (.ok (r, V', rd'))) : GlobalFrame ext L resv V rd V' rd' :=
-  ApplyAux.globalFrame hS hpk hSG hG hQ _ hargs hW (CallGlobal.entry_laid hW h hK hrange) hR hap.2
+  ApplyAux.globalFrame hS hpk hSG hG hB _ hargs hW (CallGlobal.entry_laid hW h hK hrange) hR hap.2
 
 end ApplyFrame
 
@@ -1142,7 +1142,7 @@ def GlobalProtectedOff (t : Nat) (ext : Nat → Nat) (L : List InFlight) (H : Le
 
 section ForceFrame
 
-variable {E : RuntimeEnv A} {R Q : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight}
+variable {E : RuntimeEnv A} {R : Nat → Prop} {B : Nat → Nat} {ext : Nat → Nat} {L K : List InFlight}
   {D : List Nat} {resv : List (Nat × Nat)}
 
 theorem GlobalProtectedOff.ne {t : Nat} {H : LeanHeap} {c : Nat}
@@ -1192,11 +1192,11 @@ includes these objects (`GlobalProtectedOff.protected_of`); and the
 value stored writes only `t`. -/
 theorem ThunkForce.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
-    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    (hB : ∀ q, B q ≤ ext q)
     {t r : Nat} {V V' : AllocView} {rd rd' : ByteReader}
     (hW : (CallState.entry [] V rd).ReadsLaid A R resv) (hRt : R t)
     (hC : CallGlobal ext L D (CallState.entry [] V rd) K)
-    (hR : CallReads R Q L (CallState.entry [] V rd))
+    (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
     (h : ThunkForce S E t V rd (.ok (r, V', rd'))) :
     HeapFrame (GlobalProtectedOff t ext L V.heap) resv V rd V' rd' := by
   obtain ⟨hdr, size, c, ht, hc0, rd₁, hw1, hz1, V₂, rd₂, hdr₂, happ, ht2, rfl, hw2, hv2⟩ := h
@@ -1209,18 +1209,18 @@ theorem ThunkForce.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (h
   obtain ⟨X, hX⟩ := hW.laidOff
   have hres : ∀ b ∈ resv, b ∈ V.pending := fun b hb => (hW.reserved b hb).1
   have hnt : ¬ GlobalProtectedOff t ext L V.heap t := fun h => h.ne rfl
-  obtain ⟨hC₁, hR₁, hW₁⟩ := ThunkForce.cleared hG hW hRt hC hR ht hc0 hw1 hz1
+  obtain ⟨hC₁, hR₁, hW₁⟩ := ThunkForce.cleared hG hW hRt hC hR ht hc0 (hoff _ _ _ ht) hw1 hz1
   have hf₁ : HeapFrame (GlobalProtectedOff t ext L V.heap) resv V rd
       (V.setThunk t hdr size 0 0) rd₁ :=
     HeapFrame.setThunk hX hres hnt ht (Nat.le_add_right _ _)
       (by simp only [Obj.extent]; omega) hw1
-  have hf₂ := ApplyAux.globalFrame hS hpk hSG hG hQ _ hargs hW₁ hC₁ hR₁ happ.2
+  have hf₂ := ApplyAux.globalFrame hS hpk hSG hG hB _ hargs hW₁ hC₁ hR₁ happ.2
   have hsub : ∀ q, GlobalProtectedOff t ext L V.heap q →
       GlobalProtected ext L (V.setThunk t hdr size 0 0).heap q :=
     fun q hq => hq.protected_of (fun y hy => by
       simp [AllocView.setThunk, LeanHeap.set, hy]) 
   have hf₂' := HeapFrame.mono (resv := resv) hsub (fun _ h => h) hf₂
-  obtain ⟨-, -, -, -, hW₂⟩ := ApplyAux.callGlobal hS hpk hSG hG hQ _ hargs hW₁ hC₁ hR₁ happ.2
+  obtain ⟨-, -, -, -, hW₂⟩ := ApplyAux.callGlobal hS hpk hSG hG hB _ hargs hW₁ hC₁ hR₁ happ.2
   obtain ⟨X₂, hX₂⟩ := hW₂.laidOff
   have hf₃ : HeapFrame (GlobalProtectedOff t ext L V.heap) resv V₂ rd₂
       (V₂.setThunk t hdr₂ size r 0) rd' :=
@@ -1233,17 +1233,17 @@ thunk's value is read with no effect; an unforced one is forced
 (`ThunkForce.globalFrame`). -/
 theorem ThunkGetAny.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
-    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    (hB : ∀ q, B q ≤ ext q)
     {t r : Nat} {V V' : AllocView} {rd rd' : ByteReader}
     (hW : (CallState.entry [] V rd).ReadsLaid A R resv) (hRt : R t)
     (hC : CallGlobal ext L D (CallState.entry [] V rd) K)
-    (hR : CallReads R Q L (CallState.entry [] V rd))
+    (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
     (h : ThunkGetAny S E t V rd (.ok (r, V', rd'))) :
     HeapFrame (GlobalProtectedOff t ext L V.heap) resv V rd V' rd' := by
   obtain ⟨hdr, size, v, c, hth, h⟩ := h
   by_cases hv : v = 0
   · rw [ite_eq_left_of_eq_true _ _ (eq_true hv)] at h
-    exact ThunkForce.globalFrame hS hpk hSG hG hQ hW hRt hC hR h
+    exact ThunkForce.globalFrame hS hpk hSG hG hB hW hRt hC hR hoff h
   · rw [ite_eq_right_of_eq_false _ _ (eq_false hv)] at h
     obtain ⟨-, -, -, -, -, rfl, rfl⟩ := h
     exact HeapFrame.refl _ _ _ _
@@ -1253,16 +1253,16 @@ theorem ThunkGetAny.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (
 value, which writes only its count. -/
 theorem ThunkGetOwn.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
-    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    (hB : ∀ q, B q ≤ ext q)
     {t r : Nat} {V V' : AllocView} {rd rd' : ByteReader}
     (hW : (CallState.entry [] V rd).ReadsLaid A R resv) (hRt : R t)
     (hC : CallGlobal ext L D (CallState.entry [] V rd) K)
-    (hR : CallReads R Q L (CallState.entry [] V rd))
+    (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
     (h : ThunkGetOwn S E t V rd (.ok (r, V', rd'))) :
     HeapFrame (GlobalProtectedOff t ext L V.heap) resv V rd V' rd' := by
   obtain ⟨V₁, rd₁, hget, hinc⟩ := h
-  have hf₁ := ThunkGetAny.globalFrame hS hpk hSG hG hQ hW hRt hC hR hget
-  obtain ⟨K₁, hC₁, -, hW₁, -⟩ := ThunkGetAny.callGlobal hS hpk hSG hG hQ hW hRt hC hR hget
+  have hf₁ := ThunkGetAny.globalFrame hS hpk hSG hG hB hW hRt hC hR hoff hget
+  obtain ⟨K₁, hC₁, -, hW₁, -⟩ := ThunkGetAny.callGlobal hS hpk hSG hG hB hW hRt hC hR hoff hget
   refine hf₁.trans ?_
   by_cases hs : IsScalar r
   · simp only [Inc, hs, ite_true] at hinc
@@ -1320,17 +1320,17 @@ invariant** (`ThunkForce.globalInv`'s premises): as
 theorem ThunkForce.globalFrame_inv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
     (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
-    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    (hB : ∀ q, B q ≤ ext q)
     {t r : Nat} {V V' : AllocView} {rd rd' : ByteReader}
     (hW : (CallState.entry [] V rd).ReadsLaid A R resv) (hRt : R t)
     (h : GlobalInv V ext (L ++ K) D) (hK : UntrackedSkips V.heap K)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
-    (hR : CallReads R Q L (CallState.entry [] V rd))
+    (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
     (hf : ThunkForce S E t V rd (.ok (r, V', rd'))) :
     HeapFrame (GlobalProtectedOff t ext L V.heap) resv V rd V' rd' :=
-  ThunkForce.globalFrame hS hpk hSG hG hQ hW hRt
+  ThunkForce.globalFrame hS hpk hSG hG hB hW hRt
     (CallGlobal.entry_laid hW (h.congr_held fun q => by
-      show ext q = ext q + argRefs [] q; rw [argRefs_nil, Nat.add_zero]) hK hrange) hR hf
+      show ext q = ext q + argRefs [] q; rw [argRefs_nil, Nat.add_zero]) hK hrange) hR hoff hf
 
 /-- **`lean_thunk_get_own` keeps the caller's part off the thunk, from
 the global invariant** (`ThunkGetOwn.globalInv`'s premises); a forced
@@ -1338,12 +1338,12 @@ thunk's keeps the whole frame (`ThunkGetOwn.heapFrame_forced`). -/
 theorem ThunkGetOwn.globalFrame_inv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
     (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
-    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    (hB : ∀ q, B q ≤ ext q)
     {t r : Nat} {V V' : AllocView} {rd rd' : ByteReader}
     (hW : (CallState.entry [] V rd).ReadsLaid A R resv) (hRt : R t)
     (h : GlobalInv V ext (L ++ K) D) (hK : UntrackedSkips V.heap K)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
-    (hR : CallReads R Q L (CallState.entry [] V rd))
+    (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
     (hg : ThunkGetOwn S E t V rd (.ok (r, V', rd'))) :
     HeapFrame (GlobalProtectedOff t ext L V.heap) resv V rd V' rd' ∧
       ∀ hdr size v c, V.heap t = some (hdr, .sealed .thunk size [v, c]) → v ≠ 0 →
@@ -1351,7 +1351,7 @@ theorem ThunkGetOwn.globalFrame_inv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E 
   have hC : CallGlobal ext L D (CallState.entry [] V rd) K :=
     CallGlobal.entry_laid hW (h.congr_held fun q => by
       show ext q = ext q + argRefs [] q; rw [argRefs_nil, Nat.add_zero]) hK hrange
-  exact ⟨ThunkGetOwn.globalFrame hS hpk hSG hG hQ hW hRt hC hR hg,
+  exact ⟨ThunkGetOwn.globalFrame hS hpk hSG hG hB hW hRt hC hR hoff hg,
     fun _ _ _ _ ht hv => ThunkGetOwn.heapFrame_forced hW hC ht hv hg⟩
 
 end ForceFrame
@@ -1414,20 +1414,20 @@ theorem Footprint.globalProtectedOff {ext : Nat → Nat} {L : List InFlight} {H 
 survives an application over the global invariant** (`Apply.globalFrame`),
 when the value's footprint is protected. -/
 theorem Apply.keeps_repr_global {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv A}
-    {R Q : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight} {D : List Nat}
+    {R : Nat → Prop} {B : Nat → Nat} {ext : Nat → Nat} {L K : List InFlight} {D : List Nat}
     {resv : List (Nat × Nat)} {S : CodeSpecs} {f r w : Nat} {args : List Nat} {V V' : AllocView}
     {rd rd' : ByteReader} {x : α} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
-    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    (hB : ∀ q, B q ≤ ext q)
     (hargs : ∀ w ∈ args, w < addrSpace)
     (hW : (CallState.entry (f :: args) V rd).ReadsLaid A R resv)
     (h : GlobalInv V (fun q => ext q + argRefs (f :: args) q) (L ++ K) D)
     (hK : UntrackedSkips V.heap K) (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
-    (hR : CallReads R Q L (CallState.entry (f :: args) V rd))
+    (hR : CallReads R B L D (CallState.entry (f :: args) V rd))
     (hap : Apply S E f args V rd (.ok (r, V', rd')))
     (hfp : ∀ a, Footprint V.heap w a → GlobalProtected ext L V.heap a)
     (hx : LeanRepr.boxed V.heap x w) : LeanRepr.boxed V'.heap x w :=
-  HeapFrame.keeps_repr (Apply.globalFrame hS hpk hSG hG hQ hargs hW h hK hrange hR hap) hfp hx
+  HeapFrame.keeps_repr (Apply.globalFrame hS hpk hSG hG hB hargs hW h hK hrange hR hap) hfp hx
 
 /-- **A representation the caller holds through a reference it keeps
 survives forcing a thunk `t`** (`ThunkForce.globalFrame`), when the
@@ -1435,32 +1435,32 @@ value's footprint is kept across the forcing (`GlobalProtectedOff`;
 `Footprint.globalProtectedOff` gives it when the footprint avoids `t`
 and no entry discounts an edge of it). -/
 theorem ThunkForce.keeps_repr_global {α : Type} [LeanRepr α] [LeanRepr.Local α]
-    {E : RuntimeEnv A} {R Q : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight} {D : List Nat}
+    {E : RuntimeEnv A} {R : Nat → Prop} {B : Nat → Nat} {ext : Nat → Nat} {L K : List InFlight} {D : List Nat}
     {resv : List (Nat × Nat)} {S : CodeSpecs} {t r w : Nat} {V V' : AllocView}
     {rd rd' : ByteReader} {x : α} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
-    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    (hB : ∀ q, B q ≤ ext q)
     (hW : (CallState.entry [] V rd).ReadsLaid A R resv) (hRt : R t)
     (hC : CallGlobal ext L D (CallState.entry [] V rd) K)
-    (hR : CallReads R Q L (CallState.entry [] V rd))
+    (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
     (h : ThunkForce S E t V rd (.ok (r, V', rd')))
     (hfp : ∀ a, Footprint V.heap w a → GlobalProtectedOff t ext L V.heap a)
     (hx : LeanRepr.boxed V.heap x w) : LeanRepr.boxed V'.heap x w :=
-  HeapFrame.keeps_repr (ThunkForce.globalFrame hS hpk hSG hG hQ hW hRt hC hR h) hfp hx
+  HeapFrame.keeps_repr (ThunkForce.globalFrame hS hpk hSG hG hB hW hRt hC hR hoff h) hfp hx
 
 /-- **And `lean_thunk_get_own`** (`ThunkGetOwn.globalFrame`). -/
 theorem ThunkGetOwn.keeps_repr_global {α : Type} [LeanRepr α] [LeanRepr.Local α]
-    {E : RuntimeEnv A} {R Q : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight} {D : List Nat}
+    {E : RuntimeEnv A} {R : Nat → Prop} {B : Nat → Nat} {ext : Nat → Nat} {L K : List InFlight} {D : List Nat}
     {resv : List (Nat × Nat)} {S : CodeSpecs} {t r w : Nat} {V V' : AllocView}
     {rd rd' : ByteReader} {x : α} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
-    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    (hB : ∀ q, B q ≤ ext q)
     (hW : (CallState.entry [] V rd).ReadsLaid A R resv) (hRt : R t)
     (hC : CallGlobal ext L D (CallState.entry [] V rd) K)
-    (hR : CallReads R Q L (CallState.entry [] V rd))
+    (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
     (h : ThunkGetOwn S E t V rd (.ok (r, V', rd')))
     (hfp : ∀ a, Footprint V.heap w a → GlobalProtectedOff t ext L V.heap a)
     (hx : LeanRepr.boxed V.heap x w) : LeanRepr.boxed V'.heap x w :=
-  HeapFrame.keeps_repr (ThunkGetOwn.globalFrame hS hpk hSG hG hQ hW hRt hC hR h) hfp hx
+  HeapFrame.keeps_repr (ThunkGetOwn.globalFrame hS hpk hSG hG hB hW hRt hC hR hoff h) hfp hx
 
 end LeanObjectModel

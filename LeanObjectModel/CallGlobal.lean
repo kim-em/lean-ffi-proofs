@@ -49,16 +49,25 @@ entries from before it.
   object the call reads whose count no drop of the call can exhaust is
   admitted.
 - **A run whose operations are not known** (`CallReads`): no entry from
-  before the call is from an object the call reads, and each about one
-  at a tracked count is a `stale` edge or about an object the references
-  outside the call and its entries keep referenced. It gives every
-  operation's condition where it runs and holds at the next state
-  (`CallGlobal.stepLedgerOK`, `CallReads.next`), so it is the premise of
-  a callee's whole run (`LegalRun.callGlobal_reads`,
-  `CallPost.globalInv_reads`), and of application and forcing
-  (`ApplyGlobal.lean`). It is not among the apply theorems' sequential
-  preconditions (`EntryOK`); with no entry before the call it holds
-  trivially.
+  before the call is from an object the call reads, each attributed
+  increment is backed by its edge, and each entry without a source about
+  an object the call reads at a tracked count is about a kept one
+  (`Kept`): one whose balance (`keptBalance`: the references outside
+  the call `B`, the ledger's net correction, its `stale` and attributed
+  increments added back) is at least one, one at an untracked count, or
+  one an owning edge from a kept object reaches at a balance of at least
+  zero. No drop the call holds exhausts a kept object
+  (`Kept.not_exhausts`), and every operation keeps a kept object's body
+  (`StepKeeps`), so the premise gives every operation's condition where
+  it runs and holds at the next state (`CallGlobal.stepLedgerOK`,
+  `CallReads.next`): it is the premise of a callee's whole run
+  (`LegalRun.callGlobal_reads`, `CallPost.globalInv_reads`), and of
+  application and forcing (`ApplyGlobal.lean`; forcing also asks that
+  clearing the thunk's slot keep what is kept, `ThunkKeptOff`). It is not
+  among the apply theorems' sequential preconditions (`EntryOK`); with
+  no entry before the call it holds trivially (`CallReads.nil`), and at
+  a lifted call's entry the discipline gives it (`Discipline.callReads`,
+  `CallLift.lean`).
 -/
 
 @[expose] public section
@@ -259,6 +268,30 @@ theorem DecRef.pending (hd : DecRef a V rd (.ok (V', rd'))) : V'.pending = V.pen
     · obtain ⟨rfl, -⟩ := hm; rfl
     · obtain ⟨o₀, h₀, rfl, -, -⟩ := hm; rfl
   · obtain ⟨F, H', hD, rfl, -⟩ := hm; rfl
+
+/-- A count's change keeps every object's body. -/
+theorem LeanHeap.setRc_keeps {H : LeanHeap} {a c : Nat} {r : Int} {o : Obj} (hc : H c = some o) :
+    ∃ o', H.setRc a r c = some o' ∧ o'.2 = o.2 := by
+  unfold LeanHeap.setRc
+  split
+  · next e => subst e; exact ⟨({ o.1 with rc := r }, o.2), by simp [hc], rfl⟩
+  · exact ⟨o, hc, rfl⟩
+
+/-- **A drop keeps every object it cannot exhaust**, with its body: the
+root's count, or a survivor's, changes, and only what it exhausts is
+freed. -/
+theorem DecRef.keeps_body {V V' : AllocView} {rd rd' : ByteReader} {a c : Nat} {o : Obj}
+    (hd : DecRef a V rd (.ok (V', rd'))) (hc : V.heap c = some o)
+    (hnex : ¬ DropExhausts V.heap a c) : ∃ o', V'.heap c = some o' ∧ o'.2 = o.2 := by
+  obtain ⟨oa, ha, hm⟩ := hd
+  split at hm
+  · split at hm
+    · obtain ⟨rfl, -⟩ := hm; exact ⟨o, hc, rfl⟩
+    · obtain ⟨o₀, -, rfl, -, -⟩ := hm; exact LeanHeap.setRc_keeps hc
+  · obtain ⟨F, H', hD, rfl, -⟩ := hm
+    have hcF : c ∉ F := fun hm => hnex (hD.dropExhausts hm)
+    obtain ⟨rc', -, he⟩ := hD.survivors c o hc hcF
+    exact ⟨_, he, rfl⟩
 
 end Drop
 
@@ -644,34 +677,183 @@ inductive Kept (B : Nat → Nat) (L : List InFlight) (D : List Nat) (H : LeanHea
       L.count (.stale y a) + L.count (.edgeInc y a) < oy.2.refs.count a → a ∉ D →
       0 ≤ keptBalance B L a → Kept B L D H a
 
+/-- The skips are about objects at untracked counts only. -/
+theorem UntrackedSkips.count_tracked {H : LeanHeap} {K : List InFlight} (h : UntrackedSkips H K)
+    {c : Nat} {o : Obj} (hc : H c = some o) (ht : (rcKind o.1.rc).logical.isSome) {x : InFlight}
+    (hx : x.target = c) : K.count x = 0 :=
+  List.count_eq_zero.mpr fun hm => by
+    obtain ⟨-, o', ho', hu, -⟩ := h x hm
+    rw [hx, hc] at ho'; cases ho'; rw [hu] at ht; cases ht
+
+/-- The skips are no `stale` entry nor attributed pending increment. -/
+theorem UntrackedSkips.count_edge {H : LeanHeap} {K : List InFlight} (h : UntrackedSkips H K)
+    (y b : Nat) : K.count (.stale y b) = 0 ∧ K.count (.edgeInc y b) = 0 :=
+  ⟨List.count_eq_zero.mpr fun hm => (by obtain ⟨⟨c, e | e⟩, -⟩ := h _ hm <;> cases e),
+   List.count_eq_zero.mpr fun hm => (by obtain ⟨⟨c, e | e⟩, -⟩ := h _ hm <;> cases e)⟩
+
+theorem UntrackedSkips.edgeIncTo {H : LeanHeap} {K : List InFlight} (h : UntrackedSkips H K)
+    (c : Nat) : edgeIncTo K c = 0 := by
+  induction K with
+  | nil => rfl
+  | cons x K ih =>
+    have ih := ih fun y hy => h y (List.mem_cons_of_mem _ hy)
+    unfold LeanObjectModel.edgeIncTo at ih ⊢
+    obtain ⟨⟨b, rfl | rfl⟩, -⟩ := h x List.mem_cons_self <;> simpa using ih
+
+theorem UntrackedSkips.staleTo {H : LeanHeap} {K : List InFlight} (h : UntrackedSkips H K)
+    (c : Nat) : staleTo K c = 0 := by
+  unfold LeanObjectModel.staleTo
+  rw [List.length_eq_zero_iff, List.filter_eq_nil_iff]
+  intro x hx; simp [h.src hx]
+
+/-- **No drop exhausts a kept object** (`Kept`): in the global count over
+the ledger and the call's skips, with each attributed pending increment
+within its source's slots and no entry discounting an edge of an object
+the drop of `a` can exhaust, and the base `B` among the references
+outside the drop's (the drop's own counted once more at `a`). By
+induction on the witness: a funded root's balance, or an edge from an
+object the drop cannot exhaust, is the margin `GlobalCount.not_exhausts`
+asks; a count at an untracked count is exhausted by no drop. -/
+theorem Kept.not_exhausts {B held : Nat → Nat} {K : List InFlight} {H : LeanHeap}
+    (h : GlobalCount H held (L ++ K) D) (hK : UntrackedSkips H K)
+    (hpend : ∀ r b, 0 < L.count (.edgeInc r b) → ∃ o, H r = some o ∧
+      L.count (.stale r b) + L.count (.edgeInc r b) ≤ o.2.refs.count b)
+    {a : Nat} (hB : ∀ q, B q + (if q = a then 1 else 0) ≤ held q)
+    (hno : ∀ y, DropExhausts H a y → ∀ b, L.count (.stale y b) = 0 ∧ L.count (.edgeInc y b) = 0)
+    {c : Nat} (hk : Kept B L D H c) : ¬ DropExhausts H a c := by
+  have hKe := hK.count_edge
+  have main : ∀ {c : Nat}, c ∉ D → ∀ k : Nat, k ≤ 1 → (k = 1 → ∃ y oy, ¬ DropExhausts H a y ∧
+      H y = some oy ∧ L.count (.stale y c) + L.count (.edgeInc y c) < oy.2.refs.count c) →
+      1 ≤ keptBalance B L c + k → ¬ DropExhausts H a c := by
+    intro c hcD k hk1 hlend hbal hE
+    obtain ⟨o, ho⟩ : ∃ o, H c = some o := by
+      cases hE with
+      | mk _ ho _ _ _ _ => exact ⟨_, ho⟩
+    have ht := hE.tracked ho
+    have e1 : ledgerAt (L ++ K) c = ledgerAt L c := by
+      rw [ledgerAt_append, hK.ledgerAt_tracked ho ht, Int.add_zero]
+    have e2 : staleTo (L ++ K) c = staleTo L c := by
+      have := hK.staleTo c
+      unfold LeanObjectModel.staleTo at this ⊢
+      rw [List.filter_append, List.length_append, this, Nat.add_zero]
+    have e3 : edgeIncTo (L ++ K) c = edgeIncTo L c := by
+      rw [edgeIncTo_append, hK.edgeIncTo c, Nat.add_zero]
+    refine h.not_exhausts (fun r b hp => ?_) hcD (fun y hy => ?_) hk1 (fun e => ?_) ?_ hE
+    · rw [List.count_append, (hKe r b).2, Nat.add_zero] at hp
+      obtain ⟨o, ho, hle⟩ := hpend r b hp
+      refine ⟨o, ho, ?_⟩
+      rw [List.count_append, List.count_append, (hKe r b).1, (hKe r b).2]; omega
+    · rw [List.count_append, List.count_append, (hKe y c).1, (hKe y c).2]
+      exact ⟨by simpa using (hno y hy c).1, by simpa using (hno y hy c).2⟩
+    · obtain ⟨y, oy, hy, hoy, hlt⟩ := hlend e
+      refine ⟨y, oy, hy, hoy, ?_⟩
+      rw [List.count_append, List.count_append, (hKe y c).1, (hKe y c).2]; omega
+    · have hl := ledgerAt_eq_counts (L ++ K) c
+      unfold acquiring at hl
+      have hb := hB c
+      unfold keptBalance at hbal
+      rw [e1, e2, e3] at hl
+      by_cases e : c = a
+      · subst e; simp only [ite_true] at hb ⊢; omega
+      · simp only [e, ite_false] at hb ⊢; omega
+  induction hk with
+  | root hcD hb => exact main hcD 0 (by omega) (fun e => absurd e (by omega)) (by omega)
+  | untracked ho hu => exact fun hE => by have := hE.tracked ho; rw [hu] at this; cases this
+  | @edge y _ oy _ hoy hlt hcD hb ih =>
+    exact main hcD 1 (Nat.le_refl _) (fun _ => ⟨y, oy, ih, hoy, hlt⟩) (by omega)
+
+/-- **A kept object carries over** to a heap that keeps each kept
+object, with at least its slots to each object, and every object at an
+untracked count at one. -/
+theorem Kept.transport_refs {B : Nat → Nat} {H H' : LeanHeap}
+    (hk : ∀ c o, Kept B L D H c → H c = some o →
+      ∃ o', H' c = some o' ∧ ∀ a, o.2.refs.count a ≤ o'.2.refs.count a)
+    (hu : ∀ c o, H c = some o → (rcKind o.1.rc).logical = none →
+      ∃ o', H' c = some o' ∧ (rcKind o'.1.rc).logical = none)
+    {c : Nat} (h : Kept B L D H c) : Kept B L D H' c := by
+  induction h with
+  | root hcD hb => exact .root hcD hb
+  | untracked ho hl =>
+    obtain ⟨o', ho', hl'⟩ := hu _ _ ho hl
+    exact .untracked ho' hl'
+  | @edge y a oy hy hoy hlt hcD hb ih =>
+    obtain ⟨oy', hoy', hle⟩ := hk y oy hy hoy
+    exact .edge ih hoy' (Nat.lt_of_lt_of_le hlt (hle a)) hcD hb
+
+/-- **Nothing is kept without a base**: with no balance above zero and
+every object at a tracked count, no object is kept. -/
+theorem Kept.false_of_no_base {B : Nat → Nat} {H : LeanHeap}
+    (hb : ∀ a, keptBalance B L a ≤ 0)
+    (ht : ∀ a o, H a = some o → (rcKind o.1.rc).logical.isSome) {c : Nat}
+    (h : Kept B L D H c) : False := by
+  induction h with
+  | @root a _ h1 => have := hb a; omega
+  | untracked ho hl => have := ht _ _ ho; rw [hl] at this; cases this
+  | edge _ _ _ _ _ ih => exact ih
+
+/-- A larger base keeps what a smaller one does. -/
+theorem Kept.mono_base {B B' : Nat → Nat} {H : LeanHeap} (hB : ∀ q, B q ≤ B' q) {c : Nat}
+    (h : Kept B L D H c) : Kept B' L D H c := by
+  have hb : ∀ a, keptBalance B L a ≤ keptBalance B' L a := fun a => by
+    unfold keptBalance; have := hB a; omega
+  induction h with
+  | root hcD h1 => exact .root hcD (Int.le_trans h1 (hb _))
+  | untracked ho hl => exact .untracked ho hl
+  | edge _ hoy hlt hcD h0 ih => exact .edge ih hoy hlt hcD (Int.le_trans h0 (hb _))
+
+/-- **A kept object carries over** to a heap that keeps each kept
+object with its body and every object at an untracked count at one. -/
+theorem Kept.transport {B : Nat → Nat} {H H' : LeanHeap}
+    (hk : ∀ c o, Kept B L D H c → H c = some o → ∃ o', H' c = some o' ∧ o'.2 = o.2)
+    (hu : ∀ c o, H c = some o → (rcKind o.1.rc).logical = none →
+      ∃ o', H' c = some o' ∧ (rcKind o'.1.rc).logical = none)
+    {c : Nat} (h : Kept B L D H c) : Kept B L D H' c := by
+  induction h with
+  | root hcD hb => exact .root hcD hb
+  | untracked ho hl =>
+    obtain ⟨o', ho', hl'⟩ := hu _ _ ho hl
+    exact .untracked ho' hl'
+  | @edge y _ oy hy hoy hlt hcD hb ih =>
+    obtain ⟨oy', hoy', hb'⟩ := hk y oy hy hoy
+    exact .edge ih hoy' (by rw [hb']; exact hlt) hcD hb
+
 /-- **`DecEach` from one premise before the first drop**, for a caller
 that does not follow the drops: no entry discounts an edge of an object
-the words reach, and every entry about one at a tracked count is a
-`stale` edge or about an object of `Q`, which the references the drops
-leave and its entries keep at one at least, so that no drop can exhaust
-it (`GlobalCount.exhausts_le`). A drop allocates nothing and keeps the
+the words reach (neither a `stale` entry nor an attributed pending
+increment is from one), each source's attributed pending increments are
+within its slots, and every entry about an object the words reach at a
+tracked count is a `stale` edge or about a kept object (`Kept`, for a
+base `B` among the references the drops leave), which no drop can
+exhaust (`Kept.not_exhausts`). A drop allocates nothing and keeps the
 bodies of what survives, so what a later word reaches the words reached
-before; and an object at a tracked count after a drop was at one before
-it: the premise gives each drop's condition (`DecEach.globalInv`). -/
-theorem DecEach.globalInv_reads {Q : Nat → Prop} {ws : List Nat} :
+before; it keeps each kept object and each source of an attributed
+pending increment, with its body, so each is kept after it too; and an
+object at a tracked count after a drop was at one before it: the premise
+gives each drop's condition (`DecEach.globalInv`). -/
+theorem DecEach.globalInv_reads {B : Nat → Nat} {ws : List Nat} :
     ∀ {V V' : AllocView} {rd rd' : ByteReader} {held : Nat → Nat} {K : List InFlight},
-    GlobalInv V held (L ++ K) D → UntrackedSkips V.heap K → (∀ c, argRefs ws c ≤ held c) →
-    (∀ c, Q c → 1 ≤ (held c : Int) - argRefs ws c + ledgerAt L c) →
+    GlobalInv V held (L ++ K) D → UntrackedSkips V.heap K → (∀ c, B c + argRefs ws c ≤ held c) →
+    (∀ r b, 0 < L.count (.edgeInc r b) → ∃ o, V.heap r = some o ∧
+      L.count (.stale r b) + L.count (.edgeInc r b) ≤ o.2.refs.count b) →
     (∀ x ∈ L, ∀ c o, Reachable V.heap (fun q => q ∈ ws ∧ ¬ IsScalar q) c → V.heap c = some o →
-      (rcKind o.1.rc).logical.isSome → x.src ≠ some c ∧ (x.target = c → x.src.isSome ∨ Q c)) →
+      (rcKind o.1.rc).logical.isSome → x.src ≠ some c ∧ (∀ b, x ≠ .edgeInc c b) ∧
+        (x.target = c → x.src.isSome ∨ Kept B L D V.heap c)) →
     DecEach ws V rd V' rd' →
     ∃ K₂, DecEachSkips ws V rd V' rd' K₂ ∧ (∀ x ∈ K₂, ∃ c, x = .skippedDrop c) ∧
       UntrackedSkips V'.heap (K ++ K₂) ∧
-      GlobalInv V' (fun c => held c - argRefs ws c) (L ++ (K ++ K₂)) D := by
+      GlobalInv V' (fun c => held c - argRefs ws c) (L ++ (K ++ K₂)) D ∧
+      ∀ c o, (Kept B L D V.heap c ∨ ∃ b, 0 < L.count (.edgeInc c b)) → V.heap c = some o →
+        ∃ o', V'.heap c = some o' ∧ o'.2 = o.2 := by
   induction ws with
   | nil =>
     intro V V' rd rd' held K h hK _ _ _ hd
     obtain ⟨rfl, rfl⟩ := hd
-    refine ⟨[], .nil _ _, (fun _ h => by cases h), by simpa using hK, ?_⟩
+    refine ⟨[], .nil _ _, (fun _ h => by cases h), by simpa using hK, ?_,
+      fun c o _ ho => ⟨o, ho, rfl⟩⟩
     have e : (fun c => held c - argRefs [] c) = held := funext fun c => by simp [argRefs]
     rw [e]; simpa using h
   | cons w ws ih =>
-    intro V V' rd rd' held K h hK hc hQ hL hd
+    intro V V' rd rd' held K h hK hc hpend hL hd
     simp only [DecEach] at hd
     split at hd
     · next hw =>
@@ -680,12 +862,11 @@ theorem DecEach.globalInv_reads {Q : Nat → Prop} {ws : List Nat} :
         by_cases e : c = w
         · subst e; simp [hw]
         · simp [e]
-      obtain ⟨K₂, hds, hk, hK₂, hG⟩ := ih h hK (fun c => e c ▸ hc c)
-        (fun c hq => by have := hQ c hq; rw [e c] at this; exact this)
+      obtain ⟨K₂, hds, hk, hK₂, hG, hkeep⟩ := ih h hK (fun c => e c ▸ hc c) hpend
         (fun x hx c o hr => hL x hx c o
           (Reachable.back (fun q hq => ⟨List.mem_cons_of_mem _ hq.1, hq.2⟩)
             (fun _ o' h => ⟨o', h, rfl⟩) hr)) hd
-      refine ⟨K₂, .scalar hw hds, hk, hK₂, ?_⟩
+      refine ⟨K₂, .scalar hw hds, hk, hK₂, ?_, hkeep⟩
       have e' : (fun c => held c - argRefs (w :: ws) c) = fun c => held c - argRefs ws c :=
         funext fun c => by rw [e c]
       rw [e']; exact hG
@@ -693,32 +874,46 @@ theorem DecEach.globalInv_reads {Q : Nat → Prop} {ws : List Nat} :
       obtain ⟨V₁, rd₁, hdr, hrest⟩ := hd
       have hw1 : 1 ≤ held w := by
         have := hc w; rw [argRefs_cons] at this; simp [hw] at this; omega
+      have hreach : ∀ {c}, DropExhausts V.heap w c →
+          Reachable V.heap (fun q => q ∈ w :: ws ∧ ¬ IsScalar q) c := fun hE =>
+        Reachable.mono_roots (fun q e => by subst e; exact ⟨List.mem_cons_self, hw⟩) hE.reachable
+      have hnex : ∀ {c}, Kept B L D V.heap c → ¬ DropExhausts V.heap w c := fun hk =>
+        Kept.not_exhausts h.1 hK hpend (fun q => by
+            have := hc q; rw [argRefs_cons] at this
+            split
+            · next e => subst e; simp only [hw, not_false_eq_true, and_self, ite_true] at this; omega
+            · omega)
+          (fun y hy b => by
+            obtain ⟨o, ho⟩ : ∃ o, V.heap y = some o := by
+              cases hy with
+              | mk _ ho _ _ _ _ => exact ⟨_, ho⟩
+            exact ⟨List.count_eq_zero.mpr fun hm =>
+                (hL _ hm y o (hreach hy) ho (hy.tracked ho)).1 rfl,
+              List.count_eq_zero.mpr fun hm => (hL _ hm y o (hreach hy) ho (hy.tracked ho)).2.1 b rfl⟩)
+          hk
+      have hsrc : ∀ {r b}, 0 < L.count (.edgeInc r b) → ¬ DropExhausts V.heap w r := fun hp hE => by
+        obtain ⟨o, ho, -⟩ := hpend _ _ hp
+        exact (hL _ (List.count_pos_iff.mp hp) _ o (hreach hE) ho (hE.tracked ho)).2.1 _ rfl
       have hdl : DropLedgerOK L V.heap w := fun x hx c hE => by
-        have hr : Reachable V.heap (fun q => q ∈ w :: ws ∧ ¬ IsScalar q) c :=
-          Reachable.mono_roots (fun q e => by subst e; exact ⟨List.mem_cons_self, hw⟩) hE.reachable
         obtain ⟨o, ho⟩ : ∃ o, V.heap c = some o := by
           cases hE with
           | mk _ ho _ _ _ _ => exact ⟨_, ho⟩
-        have hxc := hL x hx c o hr ho (hE.tracked ho)
+        have hxc := hL x hx c o (hreach hE) ho (hE.tracked ho)
         refine ⟨fun e => ?_, hxc.1⟩
         by_cases hcD : c ∈ D
         · exact (h.1.unref (.inl hcD)).2.1 x (List.mem_append_left _ hx) e
-        rcases hxc.2 e with hs | hq
+        rcases hxc.2.2 e with hs | hq
         · exact hs
-        · exfalso
-          have hle := GlobalCount.exhausts_le h.1 hE hcD
-          have hq := hQ c hq
-          rw [ledgerAt_append, hK.ledgerAt_tracked ho (hE.tracked ho)] at hle
-          have hcc := hc c
-          rw [argRefs_cons] at hq hcc
-          by_cases e : c = w
-          · subst e
-            simp only [hw, not_false_eq_true, and_self, ite_true] at hle hq hcc
-            omega
-          · simp only [e, false_and, ite_false, Nat.add_zero] at hle hq hcc
-            omega
+        · exact absurd hE (hnex hq)
+      have hkk : ∀ c o, (Kept B L D V.heap c ∨ ∃ b, 0 < L.count (.edgeInc c b)) →
+          V.heap c = some o → ∃ o', V₁.heap c = some o' ∧ o'.2 = o.2 := fun c o hk ho =>
+        hdr.keeps_body ho (hk.elim hnex fun ⟨_, hp⟩ => hsrc hp)
+      have hkept : ∀ {c}, Kept B L D V.heap c → Kept B L D V₁.heap c := fun hk =>
+        Kept.transport (fun c o hk ho => hkk c o (.inl hk) ho)
+          (fun c o hc hu => ⟨o, hdr.keep_untracked hc hu, hu⟩) hk
       obtain ⟨K₁, hs, hK₁, hG₁⟩ := h.decRef_untracked hK hw1 hdl hdr
-      obtain ⟨K₂, hds, hk, hK₂, hG⟩ := ih (held := fun c => held c - single w c) (K := K ++ K₁) hG₁ hK₁
+      obtain ⟨K₂, hds, hk, hK₂, hG, hkeep⟩ :=
+        ih (held := fun c => held c - single w c) (K := K ++ K₁) hG₁ hK₁
         (fun c => by
           have := hc c; rw [argRefs_cons] at this
           by_cases e : c = w
@@ -726,13 +921,10 @@ theorem DecEach.globalInv_reads {Q : Nat → Prop} {ws : List Nat} :
             simp only [single_self]; omega
           · simp only [e, false_and, ite_false, Nat.add_zero] at this
             rw [single_ne e]; omega)
-        (fun c hq => by
-          have := hQ c hq; have hcc := hc c; rw [argRefs_cons] at this hcc
-          by_cases e : c = w
-          · subst e; simp only [hw, not_false_eq_true, and_self, ite_true] at this hcc
-            simp only [single_self]; omega
-          · simp only [e, false_and, ite_false, Nat.add_zero] at this hcc
-            rw [single_ne e]; omega)
+        (fun r b hp => by
+          obtain ⟨o, ho, hle⟩ := hpend r b hp
+          obtain ⟨o', ho', hb⟩ := hkk r o (.inr ⟨b, hp⟩) ho
+          exact ⟨o', ho', by rw [hb]; exact hle⟩)
         (fun x hx c o' hr ho' ht => by
           obtain ⟨o, ho, -, -, k, hk⟩ := hdr.back ho'
           have hto : (rcKind o.1.rc).logical.isSome := by
@@ -741,12 +933,14 @@ theorem DecEach.globalInv_reads {Q : Nat → Prop} {ws : List Nat} :
             | none =>
               rw [decN_untracked hu] at hk
               rw [← Option.some.inj hk, hu] at ht; cases ht
-          exact hL x hx c o
+          obtain ⟨h1, h2, h3⟩ := hL x hx c o
             (Reachable.back (fun q hq => ⟨List.mem_cons_of_mem _ hq.1, hq.2⟩)
               (fun c o' h => by
-                obtain ⟨o, ho, hb, -⟩ := hdr.back h; exact ⟨o, ho, hb⟩) hr) ho hto)
+                obtain ⟨o, ho, hb, -⟩ := hdr.back h; exact ⟨o, ho, hb⟩) hr) ho hto
+          exact ⟨h1, h2, fun e => (h3 e).imp_right hkept⟩)
         hrest
-      refine ⟨K₁ ++ K₂, .drop hw hdr hs hds, fun x hx => ?_, by rwa [List.append_assoc] at hK₂, ?_⟩
+      refine ⟨K₁ ++ K₂, .drop hw hdr hs hds, fun x hx => ?_, by rwa [List.append_assoc] at hK₂, ?_,
+        fun c o hk' ho => ?_⟩
       · rcases List.mem_append.mp hx with hx | hx
         · rcases hs with ⟨o, o', -, -, rfl⟩ | ⟨F, -, hk', -⟩
           · split at hx
@@ -761,6 +955,9 @@ theorem DecEach.globalInv_reads {Q : Nat → Prop} {ws : List Nat} :
             · subst e; simp only [single_self, hw, not_false_eq_true, and_self, ite_true]; omega
             · simp only [single_ne e, e, false_and, ite_false, Nat.add_zero, Nat.sub_zero]
         rw [← e]; simp only [List.append_assoc] at hG ⊢; exact hG
+      · obtain ⟨o₁, ho₁, hb₁⟩ := hkk c o hk' ho
+        obtain ⟨o', ho', hb'⟩ := hkeep c o₁ (hk'.imp_left hkept) ho₁
+        exact ⟨o', ho', hb'.trans hb₁⟩
 
 /-- **The owned `lean_thunk_get_own` as one step**, of a forced thunk
 (`ThunkGetPre`): the borrowed read (`ThunkGetAny.globalInv_forced`), then
@@ -1421,6 +1618,42 @@ def StepKeeps (s t : CallState) : Prop :=
   ∀ c o, s.view.heap c = some o → (∀ a, 0 < s.held a → ¬ DropExhausts s.view.heap a c) →
     ∃ o', t.view.heap c = some o' ∧ o'.2 = o.2
 
+/-- A drop of a reference the state holds keeps what no such drop exhausts. -/
+theorem StepKeeps.of_decRef {s t : CallState} {a : Nat} {rd' : ByteReader}
+    (hd : DecRef a s.view s.bytes (.ok (t.view, rd'))) (ha : 0 < s.held a) : StepKeeps s t :=
+  fun _ _ hc hnex => hd.keeps_body hc (hnex _ ha)
+
+/-- **Every operation keeps what no drop of the call's exhausts**
+(`StepKeeps`): a retain changes a count; a drop frees only what it
+exhausts; a write or a free is of an object at count 1 the call holds,
+which its drop would exhaust; a publication is at an address with no
+object; the others change no object. -/
+theorem CallStep.keeps {t : CallState} (hs : CallStep E G s t) (h : CallGlobal ext L D s K) :
+    StepKeeps s t := by
+  intro c o hc hnex
+  cases hs with
+  | retain _ _ hi =>
+    obtain ⟨o₀, -, rfl, -, -⟩ := hi; exact LeanHeap.setRc_keeps hc
+  | drop hh _ hd => exact hd.keeps_body hc (hnex _ hh)
+  | alloc _ _ _ ha => obtain ⟨-, -, -, -, rfl, -⟩ := ha; exact ⟨o, hc, rfl⟩
+  | init => exact ⟨o, hc, rfl⟩
+  | publish hraw =>
+    have hp := h.raw_free _ hraw
+    refine ⟨o, ?_, rfl⟩
+    have hne : ¬ c = _ := fun e => by rw [e] at hc; simp only at hp; rw [hp] at hc; cases hc
+    show (if c = _ then _ else _) = _
+    simp only [hne, ↓reduceIte]; exact hc
+  | write hh ho h1 =>
+    have hca : ¬ c = _ := fun e => hnex _ hh (by rw [e]; exact DropExhausts.of_rc_one ho h1)
+    exact ⟨o, by show (if c = _ then _ else _) = _; simp only [hca, ↓reduceIte]; exact hc, rfl⟩
+  | free hh ho h1 _ hf =>
+    have hca : ¬ c = _ := fun e => hnex _ hh (by rw [e]; exact DropExhausts.of_rc_one ho h1)
+    obtain ⟨_, _, -, -, rfl, -⟩ := hf
+    exact ⟨o, by show (if c = _ then _ else _) = _; simp only [hca, ↓reduceIte]; exact hc, rfl⟩
+  | freeRaw => exact ⟨o, hc, rfl⟩
+  | reserve hr => obtain ⟨-, -, -, -, rfl, -⟩ := hr; exact ⟨o, hc, rfl⟩
+  | freeReserved => exact ⟨o, hc, rfl⟩
+
 /-- **A legal run each of whose steps meets its operation's ledger
 condition keeps the call's state over the global invariant**
 (`RunLedgerOK`): the ledger at its last state is the one it started with
@@ -1484,17 +1717,29 @@ structure CallReads (G : Nat → Prop) (B : Nat → Nat) (L : List InFlight) (D 
     (rcKind o.1.rc).logical.isSome → x.src.isSome ∨ Kept B L D s.view.heap c
 
 /-- It reads the heap and the tokens only. -/
-theorem CallReads.congr {Q : Nat → Prop} {s t : CallState} (h : CallReads G Q L s)
-    (hh : t.view.heap = s.view.heap) (hd : t.held = s.held) : CallReads G Q L t := by
-  intro x hx c hc
-  have hc' : s.Reads G c := by unfold CallState.Reads at hc ⊢; rw [← hh, ← hd]; exact hc
-  rw [hh]; exact h x hx c hc'
+theorem CallReads.congr {B : Nat → Nat} {s t : CallState} (h : CallReads G B L D s)
+    (hh : t.view.heap = s.view.heap) (hd : t.held = s.held) : CallReads G B L D t := by
+  have hc' : ∀ c, t.Reads G c → s.Reads G c := fun c hc => by
+    unfold CallState.Reads at hc ⊢; rw [← hh, ← hd]; exact hc
+  exact ⟨fun x hx c hc => h.cleanSource x hx c (hc' c hc), by rw [hh]; exact h.edgeBacked,
+    fun x hx c hc => by rw [hh]; exact h.target x hx c (hc' c hc)⟩
+
+/-- With no ledger from before the call, the premise holds at every
+state. -/
+theorem CallReads.nil {B : Nat → Nat} {s : CallState} : CallReads G B [] D s :=
+  ⟨fun _ h => (nomatch h), fun _ _ h => by simp at h, fun _ h => (nomatch h)⟩
+
+/-- No entry discounts an edge of an object the call reads. -/
+theorem CallReads.noFrom {B : Nat → Nat} (hR : CallReads G B L D s) {y : Nat} (hy : s.Reads G y)
+    (b : Nat) : L.count (.stale y b) = 0 ∧ L.count (.edgeInc y b) = 0 :=
+  ⟨List.count_eq_zero.mpr fun hm => (hR.cleanSource _ hm y hy).1 rfl,
+   List.count_eq_zero.mpr fun hm => (hR.cleanSource _ hm y hy).2 b rfl⟩
 
 /-- What the call can read is not being deleted: a reference the call
 holds or a global is one some thread holds, and an edge to an object
 being deleted is a `stale` one, from an object the call cannot read. -/
-theorem CallGlobal.not_mem_D {Q : Nat → Prop} (h : CallGlobal ext L D s K)
-    (hG : ∀ g, G g → 0 < ext g) (hR : CallReads G Q L s) {a : Nat} (ha : s.Reads G a) :
+theorem CallGlobal.not_mem_D {B : Nat → Nat} (h : CallGlobal ext L D s K)
+    (hG : ∀ g, G g → 0 < ext g) (hR : CallReads G B L D s) {a : Nat} (ha : s.Reads G a) :
     a ∉ D := by
   induction ha with
   | root hr =>
@@ -1510,112 +1755,157 @@ theorem CallGlobal.not_mem_D {Q : Nat → Prop} (h : CallGlobal ext L D s K)
     have hpos := List.count_pos_iff.mpr hm
     rw [k] at hpos
     rcases List.mem_append.mp (List.count_pos_iff.mp hpos) with hx | hx
-    · exact (hR _ hx b hb).1 rfl
+    · exact (hR.cleanSource _ hx b hb).1 rfl
     · have := h.skips.src hx; simp [InFlight.src] at this
 
+/-- No drop of a reference the call holds exhausts a kept object. -/
+theorem CallGlobal.kept_not_exhausts {B : Nat → Nat} (h : CallGlobal ext L D s K)
+    (hB : ∀ q, B q ≤ ext q) (hR : CallReads G B L D s) {a c : Nat} (ha : 0 < s.held a)
+    (hk : Kept B L D s.view.heap c) : ¬ DropExhausts s.view.heap a c :=
+  Kept.not_exhausts h.inv.1 h.skips hR.edgeBacked
+    (fun q => by
+      have := hB q
+      split
+      · next e => subst e; omega
+      · omega)
+    (fun y hy b => hR.noFrom (Reachable.mono_roots (fun q e => .inl (by subst e; exact ha))
+      hy.reachable) b) hk
+
+/-- Nor a source of an attributed pending increment, which the call
+cannot read. -/
+theorem CallGlobal.premise_not_exhausts {B : Nat → Nat} (h : CallGlobal ext L D s K)
+    (hB : ∀ q, B q ≤ ext q) (hR : CallReads G B L D s) {a c : Nat} (ha : 0 < s.held a)
+    (hc : Kept B L D s.view.heap c ∨ ∃ b, 0 < L.count (.edgeInc c b)) :
+    ¬ DropExhausts s.view.heap a c := fun hE => hc.elim
+  (fun hc => h.kept_not_exhausts hB hR ha hc hE)
+  (fun ⟨b, hp⟩ => (hR.cleanSource _ (List.count_pos_iff.mp hp) c
+    (Reachable.mono_roots (fun q e => .inl (by subst e; exact ha)) hE.reachable)).2 b rfl)
+
 /-- The drop's condition of a reference the call holds: what the drop
-can exhaust the call reads, and is not an object of `Q`. -/
-theorem CallGlobal.dropLedgerOK {Q : Nat → Prop} (h : CallGlobal ext L D s K)
-    (hR : CallReads G Q L s) (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c) {a : Nat}
+can exhaust the call reads, and is not kept. -/
+theorem CallGlobal.dropLedgerOK {B : Nat → Nat} (h : CallGlobal ext L D s K)
+    (hB : ∀ q, B q ≤ ext q) (hR : CallReads G B L D s) {a : Nat}
     (ha : 0 < s.held a) : DropLedgerOK L s.view.heap a := fun x hx c hE => by
   have hc : s.Reads G c :=
     Reachable.mono_roots (fun q e => .inl (by subst e; exact ha)) hE.reachable
-  refine ⟨fun e => ?_, (hR x hx c hc).1⟩
+  refine ⟨fun e => ?_, (hR.cleanSource x hx c hc).1⟩
   by_cases hcD : c ∈ D
   · exact (h.inv.1.unref (.inl hcD)).2.1 x (List.mem_append_left _ hx) e
   obtain ⟨o, ho⟩ : ∃ o, s.view.heap c = some o := by
     cases hE with
     | mk _ ho _ _ _ _ => exact ⟨_, ho⟩
-  rcases (hR x hx c hc).2 e o ho (hE.tracked ho) with hs | hq
+  rcases hR.target x hx c hc e o ho (hE.tracked ho) with hs | hk
   · exact hs
-  · exfalso
-    have hle := h.inv.1.exhausts_le hE hcD
-    have hq := hQ c hq
-    rw [ledgerAt_append, h.skips.ledgerAt_tracked ho (hE.tracked ho)] at hle
-    by_cases e : c = a
-    · subst e; simp only [ite_true] at hle; push_cast at hle; omega
-    · simp only [e, ite_false] at hle; push_cast at hle; omega
+  · exact absurd hE (h.kept_not_exhausts hB hR ha hk)
 
 /-- The condition of a write or a free of an object the call holds at
-count 1: it is not an object of `Q`, whose references outside the call
-and entries are at least one. -/
-theorem CallGlobal.exclusiveOK {Q : Nat → Prop} (h : CallGlobal ext L D s K)
-    (hR : CallReads G Q L s) (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c) {a : Nat}
+count 1: it is not kept, since its drop would exhaust it. -/
+theorem CallGlobal.exclusiveOK {B : Nat → Nat} (h : CallGlobal ext L D s K)
+    (hB : ∀ q, B q ≤ ext q) (hR : CallReads G B L D s) {a : Nat}
     {o : Obj} (ha : 0 < s.held a) (ho : s.view.heap a = some o) (h1 : o.1.rc = 1) :
     StaleOnly L a ∧ ∀ x ∈ L, x.src ≠ some a := by
   have hta : (rcKind o.1.rc).logical.isSome := by rw [h1]; decide
-  refine ⟨fun x hx e => ?_, fun x hx => (hR x hx a (.root (.inl ha))).1⟩
-  rcases (hR x hx a (.root (.inl ha))).2 e o ho hta with hs | hq
+  refine ⟨fun x hx e => ?_, fun x hx => (hR.cleanSource x hx a (.root (.inl ha))).1⟩
+  rcases hR.target x hx a (.root (.inl ha)) e o ho hta with hs | hk
   · exact hs
-  · exfalso
-    have hq := hQ a hq
-    have haD : a ∉ D := fun hD => by
-      have := (h.inv.1.unref (.inl hD)).1; simp only at this; omega
-    obtain ⟨S, -, hcount, -⟩ := h.inv.1
-    have := hcount a o 1 ho haD (by rw [h1]; decide)
-    rw [ledgerAt_append, h.skips.ledgerAt_tracked ho hta] at this
-    push_cast at this; omega
+  · exact absurd (DropExhausts.of_rc_one ho h1) (h.kept_not_exhausts hB hR ha hk)
 
 /-- **Every operation's ledger condition follows from the premise**
 (`CallReads`), at a state over the invariant, with the globals referred
-to from outside and the objects of `Q` kept referenced. -/
-theorem CallGlobal.stepLedgerOK {Q G₀ : Nat → Prop} {t : CallState} (h : CallGlobal ext L D s K)
-    (hG₀ : ∀ g, G₀ g → G g) (hG : ∀ g, G g → 0 < ext g) (hR : CallReads G Q L s)
-    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c) : StepLedgerOK G₀ L D s t :=
+to from outside and the base among the references outside the call. -/
+theorem CallGlobal.stepLedgerOK {B : Nat → Nat} {G₀ : Nat → Prop} {t : CallState}
+    (h : CallGlobal ext L D s K) (hG₀ : ∀ g, G₀ g → G g) (hG : ∀ g, G g → 0 < ext g)
+    (hB : ∀ q, B q ≤ ext q) (hR : CallReads G B L D s) : StepLedgerOK G₀ L D s t :=
   ⟨fun _ _ hr _ _ => h.not_mem_D hG hR (Reachable.mono_roots (fun q hq => hq.imp id (hG₀ q)) hr),
-    fun _ ha _ _ => h.dropLedgerOK hR hQ ha, fun _ _ ha ho h1 _ => h.exclusiveOK hR hQ ha ho h1⟩
+    fun _ ha _ _ => h.dropLedgerOK hB hR ha, fun _ _ ha ho h1 _ => h.exclusiveOK hB hR ha ho h1⟩
 
 /-- **The premise carries over to the next state**: what it reads, the
 state read, or is at an address that had no object, about which every
-entry is `stale` and discounts no edge of it; and an object at a tracked
-count after the step was at one before it. Of the invariant at the state
-it reads only what is about addresses without an object, which does not
-depend on the threads' references. -/
-theorem CallReads.next {Q : Nat → Prop} {held : Nat → Nat}
-    (h : GlobalCount s.view.heap held (L ++ K) D) (hR : CallReads G Q L s)
-    {t : CallState} (hb : StepBack G s t) : CallReads G Q L t := by
-  intro x hx c hc
-  have hfresh : s.view.heap c = none → x.src ≠ some c ∧ (x.target = c → x.src.isSome) := fun hn => by
-    have hU := h.unref (.inr hn)
-    refine ⟨fun hs => ?_, fun ht => hU.2.1 x (List.mem_append_left _ hx) ht⟩
-    obtain ⟨y, hy⟩ := InFlight.eq_stale (a := x.target) rfl (by rw [hs]; rfl)
-    rw [hy] at hs hx
-    simp only [InFlight.src, Option.some.injEq] at hs
-    subst hs
-    have := h.stale_le y x.target
-    rw [hn] at this
-    simp only [Option.map_none, Option.getD_none, Nat.le_zero, List.count_eq_zero] at this
-    exact this (List.mem_append_left K hx)
-  rcases hb.1 c hc with hr | hn
-  · refine ⟨(hR x hx c hr).1, fun ht o' ho' htr => ?_⟩
-    cases hs : s.view.heap c with
-    | none => exact .inl ((hfresh hs).2 ht)
-    | some o =>
-      cases hu : (rcKind o.1.rc).logical with
-      | some _ => exact (hR x hx c hr).2 ht o hs (by simp [hu])
-      | none =>
-        obtain ⟨o'', ho'', hu'⟩ := hb.2 c o hs hu
-        rw [ho'] at ho''; cases ho''; rw [hu'] at htr; cases htr
-  · exact ⟨(hfresh hn).1, fun ht _ _ _ => .inl ((hfresh hn).2 ht)⟩
+entry is `stale`, discounting no edge of it; an object at a tracked
+count after the step was at one before it; and the transition keeps each
+kept object and each source of an attributed pending increment with its
+body, so each kept object's witness carries over (`Kept.transport`) and
+each source keeps its slots. -/
+theorem CallReads.next_kept {B held : Nat → Nat} (hG : GlobalCount s.view.heap held (L ++ K) D)
+    (hR : CallReads G B L D s) {t : CallState} (hb : StepBack G s t)
+    (hkt : ∀ c, Kept B L D s.view.heap c → Kept B L D t.view.heap c)
+    (hes : ∀ c o b, 0 < L.count (.edgeInc c b) → s.view.heap c = some o →
+      ∃ o', t.view.heap c = some o' ∧ o'.2 = o.2) :
+    CallReads G B L D t := by
+  have hfresh : ∀ x ∈ L, ∀ c, s.view.heap c = none →
+      x.src ≠ some c ∧ (∀ b, x ≠ .edgeInc c b) ∧ (x.target = c → x.src.isSome) := fun x hx c hn => by
+    have hU := hG.unref (.inr hn)
+    refine ⟨fun hs => ?_, fun b e => ?_, fun ht => hU.2.1 x (List.mem_append_left _ hx) ht⟩
+    · obtain ⟨y, hy⟩ := InFlight.eq_stale (a := x.target) rfl (by rw [hs]; rfl)
+      rw [hy] at hs hx
+      simp only [InFlight.src, Option.some.injEq] at hs
+      subst hs
+      have := hG.stale_le y x.target
+      rw [hn] at this
+      simp only [Option.map_none, Option.getD_none, Nat.le_zero, List.count_eq_zero] at this
+      exact this (List.mem_append_left K hx)
+    · subst e
+      obtain ⟨o, ho, -⟩ := hR.edgeBacked c b (List.count_pos_iff.mpr hx)
+      rw [hn] at ho; cases ho
+  refine ⟨fun x hx c hc => ?_, fun r b hp => ?_, fun x hx c hc ht o' ho' htr => ?_⟩
+  · rcases hb.1 c hc with hr | hn
+    · exact hR.cleanSource x hx c hr
+    · exact ⟨(hfresh x hx c hn).1, (hfresh x hx c hn).2.1⟩
+  · obtain ⟨o, ho, hle⟩ := hR.edgeBacked r b hp
+    obtain ⟨o', ho', hb'⟩ := hes r o b hp ho
+    exact ⟨o', ho', by rw [hb']; exact hle⟩
+  · rcases hb.1 c hc with hr | hn
+    · cases hs : s.view.heap c with
+      | none => exact .inl ((hfresh x hx c hs).2.2 ht)
+      | some o =>
+        cases hu : (rcKind o.1.rc).logical with
+        | some _ =>
+          rcases hR.target x hx c hr ht o hs (by simp [hu]) with h1 | h1
+          · exact .inl h1
+          · exact .inr (hkt c h1)
+        | none =>
+          obtain ⟨o'', ho'', hu'⟩ := hb.2 c o hs hu
+          rw [ho'] at ho''; cases ho''; rw [hu'] at htr; cases htr
+    · exact .inl ((hfresh x hx c hn).2.2 ht)
+
+/-- On a transition that keeps each kept object and each source of an
+attributed pending increment with its body. -/
+theorem CallReads.next_gen {B held : Nat → Nat} (hG : GlobalCount s.view.heap held (L ++ K) D)
+    (hR : CallReads G B L D s) {t : CallState} (hb : StepBack G s t)
+    (hkk : ∀ c o, (Kept B L D s.view.heap c ∨ ∃ b, 0 < L.count (.edgeInc c b)) →
+      s.view.heap c = some o → ∃ o', t.view.heap c = some o' ∧ o'.2 = o.2) :
+    CallReads G B L D t :=
+  hR.next_kept hG hb (fun _ h1 => Kept.transport (fun c o hk ho => hkk c o (.inl hk) ho) hb.2 h1)
+    fun c o b hp ho => hkk c o (.inr ⟨b, hp⟩) ho
+
+/-- **Over one operation**: a kept object is one no drop of the call's
+exhausts, and a source of an attributed pending increment one the call
+cannot read, so the step keeps either with its body (`StepKeeps`). -/
+theorem CallReads.next {B : Nat → Nat} (h : CallGlobal ext L D s K) (hB : ∀ q, B q ≤ ext q)
+    (hR : CallReads G B L D s) {t : CallState} (hb : StepBack G s t) (hk : StepKeeps s t) :
+    CallReads G B L D t :=
+  hR.next_gen h.inv.1 hb fun c o hc ho => hk c o ho fun _ ha => h.premise_not_exhausts hB hR ha hc
 
 /-- **A legal run keeps the call's state over the global invariant from
 the premise at its entry** (`CallReads`), whatever its operations: each
 step meets its operation's condition (`RunLedgerOK`), and the premise
 holds at the last state, for the same roots `G`, which may include
 references the caller keeps beyond the call's globals `G₀`. -/
-theorem LegalRun.callGlobal_reads {Q G₀ : Nat → Prop} {s t : CallState} {tr : List CallState}
+theorem LegalRun.callGlobal_reads {B : Nat → Nat} {G₀ : Nat → Prop} {s t : CallState}
+    {tr : List CallState}
     (hr : LegalRun E G₀ s tr t) (hG₀ : ∀ g, G₀ g → G g) (hG : ∀ g, G g → 0 < ext g)
-    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c) :
-    ∀ {K : List InFlight}, CallReads G Q L s → CallGlobal ext L D s K →
+    (hB : ∀ q, B q ≤ ext q) :
+    ∀ {K : List InFlight}, CallReads G B L D s → CallGlobal ext L D s K →
       RunLedgerOK G₀ L D s tr ∧
-        ∃ K₂, TraceSkips s tr K₂ ∧ CallGlobal ext L D t (K ++ K₂) ∧ CallReads G Q L t := by
+        ∃ K₂, TraceSkips s tr K₂ ∧ CallGlobal ext L D t (K ++ K₂) ∧ CallReads G B L D t := by
   induction hr with
   | refl s => exact fun hR h => ⟨trivial, [], .nil s, by rw [List.append_nil]; exact h, hR⟩
   | step hs _ ih =>
     intro K hR h
-    obtain ⟨K₁, hk₁, h₁, hb⟩ := hs.callGlobal hG₀ (h.stepLedgerOK hG₀ hG hR hQ) h
-    obtain ⟨hok₂, K₂, hk₂, h₂, hR₂⟩ := ih (CallReads.next h.inv.1 hR hb) h₁
-    exact ⟨⟨h.stepLedgerOK hG₀ hG hR hQ, hok₂⟩, K₁ ++ K₂, .cons hk₁ hk₂, by rwa [List.append_assoc] at h₂, hR₂⟩
+    obtain ⟨K₁, hk₁, h₁, hb⟩ := hs.callGlobal hG₀ (h.stepLedgerOK hG₀ hG hB hR) h
+    obtain ⟨hok₂, K₂, hk₂, h₂, hR₂⟩ := ih (CallReads.next h hB hR hb (hs.keeps h)) h₁
+    exact ⟨⟨h.stepLedgerOK hG₀ hG hB hR, hok₂⟩, K₁ ++ K₂, .cons hk₁ hk₂,
+      by rwa [List.append_assoc] at h₂, hR₂⟩
 
 /-! ## Entry and the call's ends -/
 
@@ -1664,20 +1954,19 @@ theorem CallPost.globalInv {P : CallPolicy} {args : List Nat} {V V' : AllocView}
 entry** (`CallReads`), whatever its operations: every step meets its
 condition (`RunLedgerOK`), and the premise holds at the return, on the
 result's reference, for the same roots `G`. -/
-theorem CallPost.globalInv_reads {Q G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
-    {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {obs : CallObs}
-    (hG₀ : ∀ g, G₀ g → G g) (hG : ∀ g, G g → 0 < ext g)
-    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
-    (hR : CallReads G Q L (CallState.entry args V rd))
+theorem CallPost.globalInv_reads {B : Nat → Nat} {G₀ : Nat → Prop} {P : CallPolicy}
+    {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {obs : CallObs}
+    (hG₀ : ∀ g, G₀ g → G g) (hG : ∀ g, G g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
+    (hR : CallReads G B L D (CallState.entry args V rd))
     (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
     (h : CallPost E G₀ P args V rd obs (.ok (r, V', rd'))) :
     RunLedgerOK G₀ L D (CallState.entry args V rd) obs.states ∧
       ∃ K₂, TraceSkips (CallState.entry args V rd) obs.states K₂ ∧
         UntrackedSkips V'.heap (K ++ K₂) ∧
         GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (K ++ K₂)) D ∧
-        CallReads G Q L ⟨V', rd', resultRefs r, [], []⟩ := by
+        CallReads G B L D ⟨V', rd', resultRefs r, [], []⟩ := by
   obtain ⟨-, -, t, hrun, rfl, -, hheld, -⟩ := h
-  obtain ⟨hok, K₂, hk, ht, hRt⟩ := hrun.callGlobal_reads hG₀ hG hQ hR h₀
+  obtain ⟨hok, K₂, hk, ht, hRt⟩ := hrun.callGlobal_reads hG₀ hG hB hR h₀
   refine ⟨hok, K₂, hk, ht.skips, ?_, hRt.congr rfl hheld.symm⟩
   have := ht.inv; rw [hheld] at this; exact this
 
