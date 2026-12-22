@@ -1925,11 +1925,9 @@ and its exit are on main.
     by the call, its start, iteration and finish own steps, their run
     accounted with no change, and the discipline kept across them, the
     record in progress not idle and parking the call's reference, the
-    finish idle again. Not proved here: a whole own walk realizing
-    `MarkResults` from a state other threads interleave with (the
-    solo realization, `MarkSplit.realize_ret`, is a run of the
-    marking's own steps alone; the interleaved form is the next
-    follow-up's). Not modelled: the call's marking of an object its
+    finish idle again. A whole own walk among other threads realizes
+    `MarkResults` on what it marks (`MarkMtCall.realize_ret`, the
+    entry below). Not modelled: the call's marking of an object its
     suspended callers also hold (`hf`): a walk parks only the call's
     references, so such an object stays `GState.UnparkedReach` and
     cannot be reserved by a start, though the runtime would mark it (a
@@ -1940,6 +1938,35 @@ and its exit are on main.
     now asks that every object the record reserves be marked
     (`res ⊆ done`), so a record can no longer finish with an object it
     reserved left unmarked.
+  - The call's own `lean_mark_mt` among other threads realized
+    (`LeanObjectModel/MarkMtCall.lean`; trusted definition
+    `MarkMtCall.Ret`, the statement): from a state of the discipline at
+    which the call is idle, an own step starting its walk, a run of
+    other threads' steps and the call's own that keep it marking, and an
+    own step after which it is idle again, the start's record, of the
+    call's, roots `w` and reserves the `MarkSet` `M` of `w` over the
+    heap at the start, and at the finish each object of `M` holds
+    `markMtRc` of its count at the start, its count word so written
+    (`MarkMtCall.realize_ret`). This is the contract's return restricted
+    to the marked objects (`MarkResults.ret_local`): the contract's
+    whole-heap comparison is not claimed, other threads changing other
+    objects meanwhile. Proved through an invariant of the states between
+    the start and the finish (`MarkMtCall.Inv`), kept by another
+    thread's step (`OtherStep.markMtCall`, through
+    `OtherStep.callFrame`) and by the call's own (`OwnStep.markMtCall`:
+    an iteration of its record writes what it reserves, each object
+    once, an iteration of another record's writes apart from it, a
+    caught failure is excluded by `OwnStep.walk`, and the finish, by
+    `MarkSplit.finish`'s `res ⊆ done`, has marked all of `M`, its
+    encodings giving the count words). Tested
+    (`tests/LeanObjectModelTests/MarkSplit.lean`): the sticky reset run
+    as the call's start, iteration and finish, its object at
+    `markMtRc` of its count at the entry, its count word so written.
+    Not claimed: the caught failure interleaved (the call's walk does
+    not fail: the callers modelled let `std::bad_alloc` propagate),
+    every byte of the marked objects (a byte frame for reserved objects
+    is a follow-up), and a walk whose objects a suspended caller also
+    holds (`hf`, not parkable yet: a follow-up).
   - A call's operations over the global invariant
     (`CallGlobal.lean`), sequential: each operation of a call
     (`CallStep`), under its own ledger condition at the state where it
@@ -2236,18 +2263,22 @@ and its exit are on main.
       other threads'; nor is the agreement with the ghost body of the
       slots the loop skips (boxed scalars, null optional slots), which
       no premise asks (to come with the atomic model, below);
-    - split marking: that a split marking interleaved with other
-      threads' steps realizes `MarkResults` (proved for its own steps
-      alone; it needs a locality theorem for `MarkResults`);
+    - split marking: that another thread's split marking interleaved
+      with the call's and other threads' steps realizes `MarkResults` on
+      what it marks (proved for the call's own walk,
+      `MarkMtCall.realize_ret`, and for any marking's own steps alone);
+      the caught failure of the call's walk interleaved (its record's
+      `fail`, which `OwnStep.walk` excludes);
       a concrete cleanup run spending a parked reference (`spendLive`
       and `spendDel` are exercised by the general lemmas, not by a
       fixture; a `spendDel` fixture needs a `DelStep.start`'s bytes);
-      a split marking by the call's own steps (`OwnStep` has none);
       a split marking of a borrowed root (`start` asks a parked
       reference to the root itself, narrower than `MarkPre`); a byte
       frame for reserved objects (`OtherStep.reserved` keeps heap
-      entries, not unpinned bytes, which an interleaved realization
-      comparing bytes needs);
+      entries, not unpinned bytes, which a realization comparing every
+      byte of the marked objects would need: `MarkMtCall.realize_ret`
+      compares their entries and count words, which the finish's
+      encodings pin);
       a marking history for the records at a run's entry (that each is
       a walk's from its start; `markedShared` gives only their counts);
     - for the global invariant, among other threads: the operations'

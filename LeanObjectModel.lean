@@ -57,6 +57,7 @@ public import LeanObjectModel.RelySkips
 public import LeanObjectModel.RelySteps
 public import LeanObjectModel.PendingEdge
 public import LeanObjectModel.MarkSplitRun
+public import LeanObjectModel.MarkMtCall
 public import LeanObjectModel.RelyPublish
 public import LeanObjectModel.RelyAccounting
 public import LeanObjectModel.ClosureGlobal
