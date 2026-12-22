@@ -292,6 +292,7 @@ theorem discipline {s : RunState} (hs : St s) (hinv : s.g.Inv) : Discipline Q hf
   disjoint := by rw [hs.marks]; exact List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil hs.marks _)
   markedShared _ h := absurd h (GState.not_marked_nil hs.marks _)
+  markedHidden _ h := absurd h (GState.not_marked_nil hs.marks _)
   pendingEdge r a h := by
     rw [hs.L] at h ⊢
     have h' := List.count_pos_iff.mp h

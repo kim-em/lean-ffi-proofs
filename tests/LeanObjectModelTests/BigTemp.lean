@@ -810,6 +810,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (t₀ rd) where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [t₀])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 theorem incr : incRefN r₀ 1 = r₁ := by decide
@@ -1062,6 +1063,7 @@ theorem discipline₀ : Discipline Q caller (st c₀ (K - 1) (fun _ => 0) []) wh
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [st])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 def logC : List (Bool × Int) := [(true, c₀), (false, c₁), (true, c₁), (false, c₁)]
@@ -1284,6 +1286,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [u₀])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- The call's increment of the box: `-3` to `-4`, a write, no skip. -/
 theorem incStep {rd : ByteReader} (hV : V₀.WF A rd) :
@@ -1686,6 +1689,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [u₀])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- The call's increment of the box: `LEAN_RC_STICKY_DROP + 1` to
 `LEAN_RC_STICKY_DROP`, a write, no skip. -/
@@ -2133,6 +2137,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [u₀])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem rcBytes₄ {rd : ByteReader} (hV : Vd.WF A rd) : BytesAt rd 0x40 (rcBytes (-4)) :=
   (hV.1.objAt (show Vd.heap 0x40 = some (box (-4)) from rfl)).rcBytes

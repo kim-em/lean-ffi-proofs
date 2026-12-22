@@ -149,6 +149,7 @@ theorem EnvStep.frame_mono {Q Q' : Nat → Prop} {hf hf' c p : Nat → Nat} {s s
   | update h =>
     -- an update's rule for `Q` is frame-independent, and asks less of fewer protected objects
     exact .update (h.mono hQ)
+  | cleanup h => exact .cleanup h
 
 /-! ## Each step of the callee is one of the caller -/
 
@@ -215,22 +216,23 @@ theorem OtherStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
   step := h.step.frame_mono hQ fun q => Nat.le_add_right _ _
   notCall q := by
     have := h.notCall q; have := RunState.resume_sum hf σ a t q
-    show c q + (σ.resume a t).mine q + hf q + max (t.g.markHeld q) (t'.g.markHeld q) ≤ t.g.held q
+    show c q + (σ.resume a t).mine q + hf q + t'.g.markHeld q ≤ t.g.held q
     omega
   notPending q hq hpos := by
     have := h.notPending q (hQ q hq) (by simp only [RunState.calleeHf]; omega)
     have := RunState.resume_sum hf σ a t q
-    show c q + (σ.resume a t).mine q + hf q + max (t.g.markHeld q) (t'.g.markHeld q) +
+    show c q + (σ.resume a t).mine q + hf q + t'.g.markHeld q +
       t.g.L.count (.incPending q) ≤ t.g.held q
     omega
   mine_eq := by simp only [RunState.resume, h.mine_eq]
   access x hx := by
     rw [OtherAccessible.resume]
-    rcases h.access x hx with h0 | h0 | h0 | ⟨hw, hr⟩
+    rcases h.access x hx with h0 | h0 | h0 | ⟨hw, hr⟩ | h0
     · exact .inl h0
     · exact .inr (.inl h0)
     · exact .inr (.inr (.inl h0))
-    · exact .inr (.inr (.inr ⟨hw.mono hQ, hr⟩))
+    · exact .inr (.inr (.inr (.inl ⟨hw.mono hQ, hr⟩)))
+    · exact .inr (.inr (.inr (.inr h0)))
   stores x o' y hx hlt := by
     rw [OtherAccessible.resume]; exact h.stores x o' y hx hlt
   notHeld x o hx hrc hne := by
@@ -247,7 +249,7 @@ theorem OtherStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
     · exact .inr (.inl hb))
   staleRule y z hyD hy hne := by
     rw [OtherAccessible.resume, Visible.resume]; exact h.staleRule y z hyD hy hne
-  reserved := h.reserved
+  reserved x hx hch := (h.reserved x hx hch).imp (fun hw => hw.mono hQ) id
   newReserved x hx hn := by rw [Visible.resume]; exact h.newReserved x hx hn
   pendingSrc := h.pendingSrc
 
@@ -322,7 +324,11 @@ theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} 
       rw [← OtherAccessible.resume (σ := σ) (a := a), RunState.resume_callee ha]
       exact hd.reservedPrivate x hx
     markedShared := hd.markedShared
-    pendingEdge := fun r b hpos => by rw [hvis]; exact hd.pendingEdge r b hpos }
+    pendingEdge := fun r b hpos => by rw [hvis]; exact hd.pendingEdge r b hpos
+    markedHidden := fun x hx => by
+      rw [← OtherAccessible.resume (σ := σ) (a := a), ← CallAccessible.resume (σ := σ) (a := a),
+        RunState.resume_callee ha]
+      exact hd.markedHidden x hx }
 
 /-- **A callee's run nested in its caller's.** From a state `σ` of the
 caller's discipline, a call passing the references `a` (at most the

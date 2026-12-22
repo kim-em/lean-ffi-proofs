@@ -289,24 +289,31 @@ theorem OtherStep.keeps_unreached {c p : Nat → Nat} {s s' : RunState}
     (hna : ¬ Accessible hf s b) (hnd : ¬ DelAccess s b) (hnr : ¬ s.g.Reserved b) :
     s'.g.V.heap b = s.g.V.heap b ∧ ∀ a, s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) := by
   have he : s'.g.V.heap b = s.g.V.heap b := Classical.byContradiction fun hne => by
-    rcases h.access b (.inl hne) with h0 | ha | ⟨-, ha⟩ | ⟨-, hr⟩
+    rcases h.access b (.inl hne) with h0 | ha | ⟨-, ha⟩ | ⟨-, hr⟩ | ⟨hc, hp⟩
     · rw [h0] at hb; cases hb
     · exact hna ha.accessible
     · exact hnd ha
     · exact hnr hr
+    · -- what a cleanup's parked references reach the threads reach
+      exact hna (hp.trans_roots fun r hr => .root (.inl (by
+        have := h.notCall r; have := hc.markHeld r; omega)))
   exact ⟨he, h.stale (by rw [he]; exact hb) (fun hbD => hnd (.root hbD)) fun h => hna h.1⟩
 
 /-- **Another thread's step keeps the body and the `stale` entries of
 what a marking reserves**: only the marking's own steps change it
 (`OtherStep.reserved`), and those write its count alone. -/
 theorem OtherStep.keeps_reserved {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Q hf c p s s') {b : Nat} (hb : s.g.Reserved b) :
+    (h : OtherStep A Q hf c p s s') {b : Nat} (hb : s.g.Reserved b) (hbl : (s.g.V.heap b).isSome) :
     (s.g.V.heap b).map Prod.snd = (s'.g.V.heap b).map Prod.snd ∧
       ∀ a, s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) := by
-  rcases h.step.marks_or with hmk | hw
-  · have hne := fun hc => h.reserved b hb hc hmk
-    have he : s'.g.V.heap b = s.g.V.heap b := Classical.byContradiction fun e => hne (.inl e)
+  by_cases hne : s'.g.V.heap b ≠ s.g.V.heap b ∨
+      (∃ z, s'.g.L.count (.stale b z) ≠ s.g.L.count (.stale b z)) ∨ (b ∈ s'.g.D ∧ b ∉ s.g.D)
+  rotate_left
+  · have he : s'.g.V.heap b = s.g.V.heap b := Classical.byContradiction fun e => hne (.inl e)
     exact ⟨by rw [he], fun a => Classical.byContradiction fun e => hne (.inr (.inl ⟨a, e⟩))⟩
+  rcases h.reserved b hb hne with hw | hc
+  rotate_left
+  · exact hc.1.keeps hbl
   · obtain ⟨N, -, -, hMW, S, -, hL⟩ := hw.writes
     refine ⟨?_, fun a => ?_⟩
     · rw [hMW.1]
@@ -477,7 +484,7 @@ theorem TRun.balanced_protected {Q : Nat → Prop} {hf : Nat → Nat} {W : List 
   by_cases hr : s₁.g.V.heap b = none ∨ Accessible hf s₁ b ∨ DelAccess s₁ b
   · exact hk b hb hq hr
   by_cases hres : s₁.g.Reserved b
-  · exact he.keeps_reserved hres
+  · exact he.keeps_reserved hres (hd₁.reservedLive b hres)
   · have hs : (s₁.g.V.heap b).isSome := by
       cases e : s₁.g.V.heap b
       · exact absurd (.inl e) hr

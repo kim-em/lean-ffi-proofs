@@ -307,12 +307,12 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
     OtherStep.staleRule_of fun y z _ _ => ?_, fun x hx hch => ?_, fun x hx hx' => absurd hx hx',
     fun r b hr => ?_⟩
   · have := hd.markHeld_le q
-    simp only [GState.markHeld, Nat.max_self] at this ha ⊢
+    simp only [GState.markHeld] at this ha ⊢
     by_cases e : q = a
     · subst e; simp only [single_self]; omega
     · simp only [single_ne e]; omega
   · have := hd.committed q hq hq'
-    simp only [GState.markHeld, Nat.max_self] at this ha hQ ⊢
+    simp only [GState.markHeld] at this ha hQ ⊢
     by_cases e : q = a
     · subst e; simp only [single_self]; have := hQ hq hq'; omega
     · simp only [single_ne e, Nat.zero_add]; exact this

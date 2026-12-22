@@ -465,6 +465,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (s₀ rd) where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [s₀])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- A reader holding the box's tag byte and payload. -/
 def view : ByteReader := fun x =>
@@ -560,6 +561,7 @@ theorem disciplineNeg (rd : ByteReader) : Discipline Q caller (sNeg rd) where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [sNeg])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- Freeing the box is not a `Rely` step for the caller. -/
 theorem freeing_not_rely (rd : ByteReader) {H' : LeanHeap} (h : H' 0x40 = none) :
@@ -638,6 +640,7 @@ theorem discipline : Discipline Q hf s where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [s, ArrayGlobal.L])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- The earlier committedness failed here, at the element whose
 increment is pending. -/
@@ -701,6 +704,7 @@ theorem discipline_v : Discipline Q hf sv where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [sv, ArrayGlobal.L])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- The third thread's drop of its reference to `0x300` meets both
 consumption rules of `OtherStep`. -/
@@ -768,6 +772,7 @@ theorem discipline : Discipline Q hf s where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [s])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- The earlier `Retained`, with roots and paths inside `Q`, did not
 reach the box. -/
@@ -981,6 +986,7 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- A tracked count (`-2`) with a negative correction: a state of the
 invariant (two references counted of three held), outside the
@@ -1102,6 +1108,7 @@ theorem discipline : Discipline Q hf s where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [s])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem step : OtherStep A Q hf c p s s' := by
   have hv : s.g.V.heap 0x100 = some g₀ := rfl
@@ -1749,6 +1756,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [u₀])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem run {rd : ByteReader} (hV : V.WF A rd) :
     GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
@@ -1774,7 +1782,7 @@ theorem run {rd : ByteReader} (hV : V.WF A rd) :
     fun h hinv hsh hc hm hm' hraw hresv hmt hht h0 hmk hnil hL => h.otherStep hinv hsh
       (RunState.consumed_of_nil hnil fun q => by rw [hm]; exact hc q)
       (fun _ h => h.elim) hm' (fun x _ _ _ _ => by rw [hm]) hraw hresv hmt hht
-      (fun b hb => absurd hb (h0 b)) hmk (fun _ h => absurd h (GState.not_reserved_nil hnil _))
+      (fun b hb => absurd hb (h0 b)) (by rw [hmk, hnil]; rfl) (fun _ h => absurd h (GState.not_reserved_nil hnil _))
       (fun _ h => absurd h (GState.not_reserved_nil hnil _))
       fun r a h => absurd h (by rw [hL r a]; exact Nat.lt_irrefl 0)
   refine .env (adm (start rd hV) hinv₀ hsh₀ (start rd hV).consumed_le rfl rfl rfl rfl rfl rfl
@@ -1872,6 +1880,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [a₀])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem alloc (rd : ByteReader) : AllocStep A (fun _ => 0) (fun _ => 0) (a₀ rd).g (a₁ rd).g :=
   .alloc (p := 0x40) (n := 8) (by decide) (by decide)
@@ -2037,6 +2046,7 @@ theorem disciplineC (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0)
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [c₀])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem poke_writes (rd : ByteReader) : WritesOnly rd (poke rd) 0x40 8 := fun x hx => by
   simp only [poke]; split
@@ -2438,6 +2448,7 @@ theorem discipline₀ : Discipline Q hf s₀ where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [s₀])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- The stale entries change only at `y`. -/
 theorem stale_at {L L' : List InFlight} {y z : Nat}
@@ -2616,6 +2627,7 @@ theorem discipline₄ : Discipline Q hf t₄ where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [t₄])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- The store of `lean_box(0)` over the dangling word. -/
 theorem storeDangling : OtherStep A Q hf (fun _ => 0) (fun _ => 0) t₄ t₅ := by
