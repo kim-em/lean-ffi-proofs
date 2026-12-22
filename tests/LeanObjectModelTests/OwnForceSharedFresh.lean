@@ -440,7 +440,7 @@ theorem wsplit₁ (hl₀ : (u₀ K').Laid A caller) : MarkSplit A Q (u₀ K').g 
       · change V₂.heap 0x200 = some o at ho
         rw [V₂_R] at ho; cases ho; exact absurd h0 (by decide))
     (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
-    (hl₀.countWordAt (u₀_R K') (notX rfl (mine_R K')))
+    (hl₀.countWordAt (u₀_R K') (notX rfl (mine_R K'))) rfl
 
 theorem wst1 : MarkStep isUnshared markMtRc (r0.walk H₀) tw1 :=
   .mark (x := 0x200) (rest := []) (o := R) rfl (by decide) V₂_R (by decide)
@@ -471,7 +471,7 @@ theorem wsplit₂ (hd₀ : Discipline Q caller (u₀ K')) (hl₀ : (u₀ K').Lai
         ⟨hl₀.1.objAt ho (notX rfl (mine_R K')),
           (hd₀.held_clean (t := 0x200) (by have := mine_R K'; omega)).2.2.2⟩⟩)
     supportV₂ (by rw [wdone₁]; exact wwrites₂) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
-    (by rfl)
+    (by rfl) rfl
 
 theorem wtodo₁ : wr1.todo = [0x100] := by decide
 
@@ -490,7 +490,7 @@ theorem wsplit₃ (hl₂ : (n₂ K').Laid A caller) : MarkSplit A Q (n₂ K').g 
     supportW₂ (by
       rw [wdone₂]
       exact ⟨by rw [LeanHeap.markRc_nil]; rfl, fun _ _ => rfl, fun _ h => by cases h⟩)
-    (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
+    (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) rfl
 
 theorem L₃_eq : L₃ K' = (u₀ K').g.L := by
   show (n₂ K').g.L ++ markResetLedger W₂.heap S (n₂ K').g.held (n₂ K').g.L
@@ -520,7 +520,7 @@ theorem wsplit₄ (hd₀ : Discipline Q caller (u₀ K')) (hl₃ : (n₃ K').Lai
     (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
     (fun x h => h.elim (fun h => absurd h (GState.not_reserved_nil rfl x))
       fun h => absurd h (GState.not_marked_nil rfl x))
-    (by decide)
+    (by decide) rfl
 
 theorem parked_le (q : Nat) : resultRefs 0x200 q ≤ (u₀ K').mine q + caller q := by
   rw [u₀_mine]; omega
@@ -532,7 +532,7 @@ theorem wwalk₁ (hl₀ : (u₀ K').Laid A caller) :
       change r ∈ ([] : List Marking) ++ [r0] at hr
       simp only [List.nil_append, List.mem_singleton] at hr
       subst hr; exact ⟨rfl, parked_le K'⟩)
-    (by show (List.filter (fun x => x.byCall) [r0]).length ≤ 1; decide) rfl rfl rfl rfl rfl rfl
+    (by show (List.filter (fun x => x.byCall) [r0]).length ≤ 1; decide) rfl rfl rfl rfl rfl
 
 theorem wwalk₂ (hd₀ : Discipline Q caller (u₀ K')) (hl₀ : (u₀ K').Laid A caller) :
     OwnStep A Q caller (fun _ => 0) (fun _ => 0) (n₁ K') (n₂ K') :=
@@ -543,7 +543,7 @@ theorem wwalk₂ (hd₀ : Discipline Q caller (u₀ K')) (hl₀ : (u₀ K').Laid
       rcases hr with rfl | rfl
       · exact ⟨rfl, parked_le K'⟩
       · exact ⟨rfl, parked_le K'⟩)
-    (by show (List.filter (fun x => x.byCall) [wr1]).length ≤ 1; decide) rfl rfl rfl rfl rfl rfl
+    (by show (List.filter (fun x => x.byCall) [wr1]).length ≤ 1; decide) rfl rfl rfl rfl rfl
 
 theorem wwalk₃ (hl₂ : (n₂ K').Laid A caller) :
     OwnStep A Q caller (fun _ => 0) (fun _ => 0) (n₂ K') (n₃ K') :=
@@ -554,7 +554,7 @@ theorem wwalk₃ (hl₂ : (n₂ K').Laid A caller) :
       rcases hr with rfl | rfl
       · exact ⟨rfl, parked_le K'⟩
       · exact ⟨rfl, parked_le K'⟩)
-    (by show (List.filter (fun x => x.byCall) [wr2]).length ≤ 1; decide) rfl rfl rfl rfl rfl rfl
+    (by show (List.filter (fun x => x.byCall) [wr2]).length ≤ 1; decide) rfl rfl rfl rfl rfl
 
 theorem wwalk₄ (hd₀ : Discipline Q caller (u₀ K')) (hl₃ : (n₃ K').Laid A caller) :
     OwnStep A Q caller (fun _ => 0) (fun _ => 0) (n₃ K') (n₄ K') :=
@@ -563,7 +563,7 @@ theorem wwalk₄ (hd₀ : Discipline Q caller (u₀ K')) (hl₃ : (n₃ K').Laid
       change r ∈ [wr2] ++ ([] : List Marking) at hr
       simp only [List.append_nil, List.mem_singleton] at hr
       subst hr; exact ⟨rfl, parked_le K'⟩)
-    (by show (List.filter (fun x => x.byCall) ([] : List Marking)).length ≤ 1; decide) rfl rfl rfl rfl rfl rfl
+    (by show (List.filter (fun x => x.byCall) ([] : List Marking)).length ≤ 1; decide) rfl rfl rfl rfl rfl
 
 theorem n_busy₁ : ¬ (n₁ K').g.CallIdle :=
   fun h => absurd (h r0 (show r0 ∈ (n₁ K').g.marks from List.mem_singleton_self _)) (by decide)
