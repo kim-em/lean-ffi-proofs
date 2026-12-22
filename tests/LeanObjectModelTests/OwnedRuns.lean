@@ -556,7 +556,7 @@ example (E : RuntimeEnv A) :
 
 `PendingEdge`'s run (`GRun.callMut`'s): another thread rewrites its own
 box in place, then the call sets the single-threaded ref the caller
-lends it (`OwnStep.update`, outside the own steps' `Q₀`), while the
+lends it (`OwnStepM.update`, outside the own steps' `Q₀`), while the
 multi-threaded box the caller holds (`Q₀`) has an increment pending for
 another thread's written edge. The box's owned footprint keeps its
 shapes and is clean, no `stale` entry from it, and it is read as `7`

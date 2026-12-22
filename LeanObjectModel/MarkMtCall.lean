@@ -9,7 +9,7 @@ public import LeanObjectModel.MarkSplitRun
 /-!
 # The call's own marking among other threads realizes `lean_mark_mt`
 
-A call runs `lean_mark_mt` as its own steps (`OwnStep.walk`): a start
+A call runs `lean_mark_mt` as its own steps (`OwnStepM.walk`): a start
 appending its record (`Marking.byCall`), iterations, and a finish erasing
 it, other threads' steps interleaving between them. This file proves that
 such a walk, run to its finish, has marked what the sequential contract
@@ -33,7 +33,7 @@ The walk runs from a state of the discipline at which the call is idle,
 its own steps between its start and its finish keeping its record (the
 call does nothing else while it marks: its other steps ask it idle), and
 its record ends at a finish, not at a caught failure (the callers
-modelled let `std::bad_alloc` propagate, `OwnStep.walk`'s `calls`). The
+modelled let `std::bad_alloc` propagate, `OwnStepM.walk`'s `calls`). The
 proof is an invariant of the states between the start and the finish
 (`MarkMtCall.Inv`): the call's one record, what it has marked among what
 it reserves, each once, and its reservation's entries the start's with

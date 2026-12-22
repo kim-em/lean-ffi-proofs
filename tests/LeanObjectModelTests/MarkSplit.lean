@@ -27,7 +27,7 @@ on the heaps of the marking tests:
   fails, the record is kept, failed, its objects reserved, the child
   reserved and not marked, no split step changes it, and the run
   realizes `MarkResults`' `failed` state (`MarkSplit.realize_failed`);
-- the call's own marking (`OwnStep.walk`, a `Marking.byCall` record):
+- the call's own marking (`OwnStepM.walk`, a `Marking.byCall` record):
   the sticky reset's start, iteration and finish as own steps, their run
   accounted with no logical change (each `MarkAccounted`), and the
   discipline kept across them, the record in progress parking the call's
@@ -810,11 +810,11 @@ theorem released_marked (rd' : ByteReader) {c : Nat → Nat} {s' : GState}
   | erase hi _ _ _ hdn _ =>
     cases hone hi; rw [hd] at hdn; cases hdn
 
-/-! ## The call's own marking (`OwnStep.walk`)
+/-! ## The call's own marking (`OwnStepM.walk`)
 
 The sticky reset of the first section, run by the call: the record is the
 call's own (`Marking.byCall`), parking the call's reference to the lone
-object. Its start, iteration and finish are own steps (`OwnStep.walk`,
+object. Its start, iteration and finish are own steps (`OwnStepM.walk`,
 consuming and producing nothing), and the run of them is accounted
 (`TRun.accounting`) with no logical change: each step is `MarkAccounted`,
 the iteration's count write `markMtRc`'s, its ledger the reset's
@@ -994,5 +994,115 @@ example : ∃ rd' : ByteReader, (ss3 rd').V.heap 0x100 = some (⟨markMtRc cs, 8
   rw [h]
   simp only [LeanHeap.markRc, hx, ↓reduceIte, h0]
   rfl
+
+/-! ## The callee's marking parks its frame's reference
+
+A leaf at count 2 whose caller keeps one reference over the call and
+passes the other: the call holds one (`mine`), its frame the other
+(`hf`), and the call's own `lean_mark_mt` parks both, as the runtime's
+does (`OwnStepM.walk`'s `parked ≤ mine + hf`; at `parked ≤ mine` the
+start would be no own step). -/
+
+def c2 : Int := 2
+
+def h2 : Nat → Nat := heldOf [(0x100, 2)]
+
+/-- One reference to the leaf: the call's, and its frame's. -/
+def one : Nat → Nat := heldOf [(0x100, 1)]
+
+def o2 : Obj := (⟨c2, 8, 0, 0⟩, .ctor [] [])
+
+/-- The call's record: it parks both references. -/
+def rk0 : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, h2, true⟩
+
+def kg0 (rd : ByteReader) : GState := ⟨Vr c2, rd, h2, [], [], [], [], [], [], []⟩
+
+def kg1 (rd : ByteReader) : GState := { kg0 rd with marks := [rk0] }
+
+/-- The call's run states: it holds one reference. -/
+def kr (g : GState) : RunState := ⟨g, one, fun _ => False, fun _ => False⟩
+
+theorem o2_at : (Vr c2).heap 0x100 = some o2 := rfl
+
+theorem wfK : ∃ rd, (Vr c2).WF A rd := by
+  obtain ⟨rd, hE, hW⟩ := HeapListOK.encodes_within (A := A) (l := lr c2) (by simp [lr]) (by decide)
+  exact ⟨rd, hE, List.nodup_nil, by simp [Vr, AllocView.ofHeap], by simp [Vr, AllocView.ofHeap],
+    by simp [Vr, AllocView.ofHeap], hW⟩
+
+theorem preK : MarkPre isUnshared 0x100 (Vr c2) := by
+  refine ⟨.inr rfl, fun M hM c hc o ho sz fs => ?_⟩
+  have h1 := mem_of_lookup (l := lr c2) ho
+  simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+  obtain ⟨-, rfl⟩ := h1; simp
+
+/-- The leaf's two references: the call's and its frame's. -/
+theorem h2_le (q : Nat) : h2 q ≤ one q + one q := by
+  by_cases h : q = 0x100
+  · subst h; decide
+  · have e : (q == 0x100) = false := by simp [h]
+    simp [h2, one, heldOf, List.lookup, e]
+
+/-- The call's reference and its frame's are among the threads'. -/
+theorem one_le (q : Nat) : one q + one q ≤ h2 q := by
+  by_cases h : q = 0x100
+  · subst h; decide
+  · have e : (q == 0x100) = false := by simp [h]
+    simp [h2, one, heldOf, List.lookup, e]
+
+/-- The call's entry state is one of the discipline: the call and its
+frame hold the leaf's two references, nothing protected or marked. -/
+theorem krDisc (rd : ByteReader) : Discipline Q one (kr (kg0 rd)) where
+  inv := show GlobalInv (Vr c2) h2 [] [] from
+    ⟨globalCount_of_check (l := lr c2) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => one_le q
+  committed := RunState.committed_of_nil rfl fun q => one_le q
+  pendWF := GState.PendingWF.nil
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  skipped _ _ h := h.elim
+  undercount _ _ _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [kr, kg0])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => h.elim, fun _ h => by simp [kr, kg0] at h⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [kr, kg0])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-- **The callee marks a leaf its caller also holds**: the start of the
+call's own marking of the count-2 leaf is an own step (`OwnStepM.walk`)
+parking both references, one more than the call's (`callParked`
+exceeds `mine`), and it keeps the discipline (`OwnStep.discipline`). -/
+theorem parks_frame : ∃ rd, OwnStep A Q one (fun _ => 0) (fun _ => 0) (kr (kg0 rd)) (kr (kg1 rd)) ∧
+    (kr (kg1 rd)).g.callParked 0x100 = 2 ∧ (kr (kg1 rd)).mine 0x100 = 1 ∧
+    Discipline Q one (kr (kg1 rd)) := by
+  obtain ⟨rd, hV⟩ := wfK
+  have hpriv : ∀ x, ¬ (kg1 rd).UnparkedReach x := fun x => not_reach fun r hr => by
+    rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
+    · simp [GState.allParked, kg1, kg0, rk0, h2, heldOf, List.lookup] at h
+    · have h1 := mem_of_lookup (l := lr c2) ho
+      simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+      obtain ⟨-, rfl⟩ := h1; exact absurd h0 (by decide)
+  have h01 : MarkSplit A Q (kg0 rd) (kg1 rd) :=
+    .start (parked := h2) (byCall := true) o2_at (by decide) (show 0 < h2 0x100 by decide)
+      (markSetR (by decide)) preK
+      (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x, hpriv x,
+        not_reach fun _ h => List.not_mem_nil h⟩)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt o2_at)
+  have hw : OwnStep A Q one (fun _ => 0) (fun _ => 0) (kr (kg0 rd)) (kr (kg1 rd)) :=
+    .walk h01 rfl (fun r hr _ => by
+      simp only [kr, kg0, kg1, List.nil_append, List.mem_singleton] at hr; subst hr
+      exact ⟨rfl, h2_le⟩) (by simp [kr, kg1, kg0, rk0]) rfl rfl rfl rfl rfl rfl
+  exact ⟨rd, hw, by simp [GState.callParked, kr, kg1, kg0, rk0, h2, heldOf, List.lookup],
+    show one 0x100 = 1 by decide, (hw.discipline (krDisc rd)).2.1⟩
 
 end LeanObjectModelTests.MarkSplit

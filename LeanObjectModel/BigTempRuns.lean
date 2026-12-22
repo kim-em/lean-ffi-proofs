@@ -89,7 +89,7 @@ theorem TempRun.ofGRun {Q' : Nat → Prop} {c p : Nat → Nat} {s₀ s s' : RunS
     have hp₁ : ∀ q ∈ S, p₁ q = 0 := fun q hq => by have := hp q hq; simp only at this; omega
     exact ih (fun y => by have := hc y; simp only at this; omega)
       (fun q hq => by have := hp q hq; simp only at this; omega)
-      (.own h₀ (hs.mono hQ) (hc₁ a) fun q hq =>
+      (.own h₀ ((hs.mono hQ).monoM hQ) (hc₁ a) fun q hq =>
         ⟨hc₁ q, hp₁ q hq, hs.heap_keep hc₁ (hp₁ q hq) (hS q hq)⟩)
   | env hs _ ih => exact ih hc hp (.env h₀ hs)
 
