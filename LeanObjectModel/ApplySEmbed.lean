@@ -251,4 +251,124 @@ theorem ApplyAuxI.toS {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E :
         fun _ _ _ e => by cases e; exact hbt⟩)
     exact ⟨.overAbort ⟨b.before, log, b.stop⟩ d m enter io, rfl, .overAbort hfs ho hcase hR hcode⟩
 
+/-! ## A3d-3a's realized transcripts as A3d-3b's -/
+
+/-- A boundary's realization ends at the view and bytes its list ends at. -/
+theorem ApplyGapTrace.snap {Q : Nat → Prop} {hf : Nat → Nat} :
+    ∀ {s u : RunState} {es : ApplyGap}, ApplyGapTrace A Ψ Q hf s es u →
+      (u.g.V, u.g.rd) = es.endAt (s.g.V, s.g.rd)
+  | _, _, _, .nil _ => rfl
+  | _, _, _, .cons _ hV hrd h => by rw [h.snap, hV, hrd]; rfl
+
+theorem ApplyGapTake.mono {Q : Nat → Prop} {hf : Nat → Nat} {B : ApplyBoundaryPolicy}
+    {j : ApplyBoundary} {es : ApplyGap} {s : RunState} {K K' : RunState → Prop}
+    (h : ApplyGapTake A Ψ Q hf B j es s K) (hK : ∀ u, ApplyGapTrace A Ψ Q hf s es u → K u → K' u) :
+    ApplyGapTake A Ψ Q hf B j es s K' := by
+  obtain ⟨hB, u, htr, hk⟩ := h
+  exact ⟨hB, u, htr, hK u htr hk⟩
+
+theorem ApplyCodePath.mono {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {b : RunState} {xs : List Nat}
+    {io : ICallObs} {K K' : RunState → Prop} (h : ApplyCodePath A Ψ Q₀ Q hf b xs io K)
+    (hK : ∀ u, K u → K' u) : ApplyCodePath A Ψ Q₀ Q hf b xs io K' := by
+  obtain ⟨t, htr, hk⟩ := h
+  exact ⟨t, htr, hK _ hk⟩
+
+theorem OverExit.snap {rf : Bool} {f : Nat} {hdr : ObjHdr} {n : Nat} {s σ₃ : RunState}
+    {V₃ : AllocView} {rd₃ : ByteReader} (h : OverExit rf f hdr n s V₃ rd₃ σ₃) :
+    (σ₃.g.V, σ₃.g.rd) = (V₃, rd₃) := by
+  obtain ⟨_, _, _, _, _, _, _, rfl⟩ := h; rfl
+
+/-- **A3d-3a's realized transcript is A3d-3b's with no inner step**: for
+a transcript converted by `ApplyAuxI.toS`, each phase's operations'
+post-states compose to the batch phase's end state
+(`ApplyPostWalk.decs`, `.under`, `.release`, `.over`), where A3d-3a's
+realization continues. -/
+theorem ApplyEnvSteps.toS {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
+    {B : ApplyBoundaryPolicy} {fuel f : Nat} {args : List Nat} {s₀ : ApplySnap}
+    {obs : ApplyObsI ApplyPhaseLog} {out : Outcome (Nat × AllocView × ByteReader)}
+    (h : ApplyAuxI S (ApplyPhaseR A Q hf E) fuel f args s₀ obs out) :
+    ∀ σ : RunState, (σ.g.V, σ.g.rd) = s₀ →
+      ApplyEnvSteps A Ψ Q₀ Q hf B σ f args (obs.map fun _ => ()) →
+      ApplyEnvStepsS A Ψ Q₀ Q hf B ApplyNoInner σ f args obs := by
+  induction h with
+  | @scalar fuel f args s₀ b after hfs hph =>
+    intro σ hσ henv
+    simp only [ApplyObsI.map, ApplyBlock.map, ApplyEnvSteps] at henv
+    refine henv.mono fun s htr hK hr hw ps hps => ?_
+    have hsn : (s.g.V, s.g.rd) = b.before.endAt s₀ := by rw [htr.snap, hσ]
+    obtain ⟨hn, hS⟩ := hph
+    have hph := hS s hsn hr trivial
+    rw [← hsn] at hph
+    obtain ⟨ps', hp, hsteps, -, -⟩ := hph.steps
+    rw [hp, Option.some.injEq] at hps; subst hps
+    simp only [ApplyPhaseProg, Option.some.injEq] at hp; subst hp
+    refine (ApplyPostWalk.decs args s hsteps hn (fun u hru ht hend => ?_) hr).env 0
+    have hE := hend.applyEnd hr hfs hw hru
+    rw [show u.g.V = b.stop.1 from congrArg Prod.fst ht,
+      show u.g.rd = b.stop.2 from congrArg Prod.snd ht] at hE
+    exact hK hr u hE
+  | @under fuel f r args s₀ b after hdr d hfs ho hcase hph =>
+    intro σ hσ henv
+    simp only [ApplyObsI.map, ApplyBlock.map, ApplyEnvSteps] at henv
+    refine henv.mono fun s htr hK => ⟨fun i hi _ => hph.1 _ (List.getElem_mem hi), fun hr hw ps hps => ?_⟩
+    have hsn : (s.g.V, s.g.rd) = b.before.endAt s₀ := by rw [htr.snap, hσ]
+    have hargs : ∀ q, argRefs args q + single f q ≤ s.mine q := fun q => by
+      rw [← argRefs_cons_obj hfs]; exact hw q
+    have hf1 : 1 ≤ s.mine f := by have := hargs f; simp only [single_self] at this; omega
+    obtain ⟨hn, hS⟩ := hph
+    have hph := hS s hsn hr hf1
+    rw [← hsn] at hph ho
+    obtain ⟨ps', hp, hsteps, -, -⟩ := hph.steps
+    rw [hp, Option.some.injEq] at hps; subst hps
+    rw [ApplyPhaseProg.under_eq ho, Option.some.injEq] at hp; subst hp
+    exact (ApplyPostWalk.under hr hfs ho hargs hsteps hn fun u hend => hK hr u hend).env 0
+  | @underAbort =>
+    intro σ _ henv
+    simp only [ApplyObsI.map, ApplyEnvSteps] at henv
+  | @exact fuel f r args s₀ v b enter after io hdr d hfs ho hcase hph hcode =>
+    intro σ hσ henv
+    simp only [ApplyObsI.map, ApplyBlock.map, ApplyEnvSteps] at henv
+    refine henv.mono fun s htr hK hr hw ps hps => ?_
+    have hsn : (s.g.V, s.g.rd) = b.before.endAt s₀ := by rw [htr.snap, hσ]
+    have hf1 : 1 ≤ s.mine f := by
+      have := hw f; rw [argRefs_cons_obj hfs] at this; simp only [single_self] at this; omega
+    obtain ⟨hn, hS⟩ := hph
+    have hph := hS s hsn hr hf1
+    rw [← hsn] at hph ho
+    obtain ⟨ps', hp, hsteps, -, -⟩ := hph.steps
+    rw [hp, Option.some.injEq] at hps; subst hps
+    have hp' : ApplyPhaseProg (.exact f) (s.g.V, s.g.rd) =
+        some (ApplyReleaseProg f (hdr, .closure d.fn d.ar d.fixed)) := by
+      simp only [ApplyPhaseProg]; rw [show s.g.V.heap f = _ from ho]
+    rw [hp', Option.some.injEq] at hp; subst hp
+    refine (ApplyPostWalk.release hr ho hf1 hsteps hn fun u hru ht hRE => ?_).env 0
+    rw [show u.g.V = b.stop.1 from congrArg Prod.fst ht,
+      show u.g.rd = b.stop.2 from congrArg Prod.snd ht] at hRE
+    exact hK hr u hRE hru
+  | @exactAbort =>
+    intro σ _ henv
+    simp only [ApplyObsI.map, ApplyEnvSteps] at henv
+  | @over fuel f g args s₀ v b c enter io d m rest out hfs ho hcase hph hcode hcl _ ih =>
+    intro σ hσ henv
+    simp only [ApplyObsI.map, ApplyBlock.map, ApplyEnvSteps] at henv
+    refine henv.mono fun s htr hK hr hw ps hps => ?_
+    have hsn : (s.g.V, s.g.rd) = b.before.endAt s₀ := by rw [htr.snap, hσ]
+    have hf1 : 1 ≤ s.mine f := by
+      have := hw f; rw [argRefs_cons_obj hfs] at this; simp only [single_self] at this; omega
+    obtain ⟨hn, hS⟩ := hph
+    have hph := hS s hsn hr hf1
+    rw [← hsn] at hph ho
+    obtain ⟨ps', hp, hsteps, -, -⟩ := hph.steps
+    rw [hp, Option.some.injEq] at hps; subst hps
+    rw [ApplyPhaseProg.over_eq, Option.some.injEq] at hp; subst hp
+    refine (ApplyPostWalk.over hr ho hf1 hsteps hn fun u hru ht hOE => ?_).env 0
+    rw [show u.g.V = b.stop.1 from congrArg Prod.fst ht,
+      show u.g.rd = b.stop.2 from congrArg Prod.snd ht] at hOE
+    refine (hK hr u hOE hru).mono fun e _ he hre => (he hre).mono fun w hw' hrw =>
+      (hw' hrw).mono fun x _ hx hrx u₃ hox => ih u₃ ?_ (hx hrx u₃ hox)
+    exact hox.snap
+  | @overAbort =>
+    intro σ _ henv
+    simp only [ApplyObsI.map, ApplyBlock.map, ApplyEnvSteps] at henv
+
 end LeanObjectModel
