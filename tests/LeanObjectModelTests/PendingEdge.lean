@@ -950,7 +950,9 @@ theorem finish_step : PendStep A (fun _ => 0) (fun _ => 0) gR gF :=
     rfl rfl rfl rfl rfl rfl rfl rfl rfl (by decide)
 
 /-- The operations in flight stay well formed along both. -/
-example : gF.PendingWF := finish_step.pendWF (resolve_step.pendWF discipline₀.pendWF)
+example : gF.PendingWF :=
+  finish_step.pendWF (resolve_step.pendWF discipline₀.pendWF fun _ _ _ h => nomatch h)
+    fun _ _ _ h => nomatch h
 
 def sR : RunState := ⟨gR, fun _ => 0, fun _ => False, fun _ => False⟩
 

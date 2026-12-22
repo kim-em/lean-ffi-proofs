@@ -17,6 +17,9 @@ on `g` has exchanged the slot with null and not yet stored the word back
   does (`lretained_w`, `stable_w`): the path survives the window.
 - No other thread's slot write of `g` is an `EnvStep.write` while the
   window is open (`write_blocked`: the runtime's other ref primitives spin).
+- The word the window saves is shared, derived from the shared closure
+  before the opening (`s_word_shared`), so the opening, which asks
+  nothing of it (`open_step`), leaves the window well formed (`w_pendWF`).
 - A second window on `g` is not well formed (`two_windows`), and a
   window opened on a protected ref is not an `EnvStep.pending`
   (`protected_excluded`: QREF).
@@ -118,6 +121,48 @@ theorem protect_forced {Q : Nat → Prop} {hf' : Nat → Nat} {mine : Nat → Na
     ¬ Discipline (fun a => Q a ∨ a = 0x100) hf' ⟨w, mine, res, mk⟩ :=
   fun hd => hd.winNotQ 0x100 0x40 false (.parked 0x100) (List.mem_singleton_self _) (.inr rfl)
 
+/-! ## The saved word shared, from the shared closure -/
+
+/-- Before the get the state is shared-closed: `g` and the box are shared,
+`g`'s one reference the box. -/
+theorem s_closed : s.SharedClosed := GState.sharedClosed_of_ofList l
+
+/-- **The word a window on `g` would save is shared**, derived from the
+shared closure (`GState.SharedClosed.ref_word`): `g` is shared, off the
+deletion list, unmarked, with no `stale` entry, so its slot is an owning
+edge, to a shared object. -/
+theorem s_word_shared : ∃ ow, s.V.heap 0x40 = some ow ∧ isUnshared ow.1.rc = false :=
+  s_closed.ref_word (x := 0x100) (h := gHdr) (size := 16) rfl (by decide) List.not_mem_nil
+    (by rintro ⟨r, hr, -⟩; cases hr) rfl (by decide) (by decide)
+
+/-- **The opening, from `s` to `w`, is a `PendStep`** (`getOpen`), which no
+longer asks that the saved word be shared. -/
+theorem open_step :
+    PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) s w := by
+  refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gHdr) (size := 16) (l := .parked 0x100)
+    rfl (by decide) (by decide) List.not_mem_nil ⟨rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
+    (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) (by decide)
+  funext q
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp [w, s, heldOf, List.lookup, e, beq_false_of_ne e]
+
+/-- **The window's record is well formed at `w`**, its saved word shared
+(`PendingOp.OK`'s clause), carried by `PendStep.pendWF` from the opening,
+whose premise on the word the shared closure before it discharges
+(`s_word_shared`), as `OtherStep.discipline` does from the discipline's
+`sharedClosed`. -/
+theorem w_pendWF : w.PendingWF :=
+  open_step.pendWF (GState.PendingWF.nil rfl fun _ => rfl) fun x v l' h _ => by
+    simp only [w, s, List.cons.injEq, PendingOp.refGet.injEq, and_true] at h
+    obtain ⟨rfl, rfl, -, -⟩ := h
+    exact s_word_shared
+
+/-- The window's word at `w` is shared (`GState.PendingWF.winWord_shared`). -/
+example : ∃ ow, w.V.heap 0x40 = some ow ∧ isUnshared ow.1.rc = false :=
+  w_pendWF.winWord_shared w_win (by decide)
+
 /-! ## Codex round 1's reproducers -/
 
 /-- A pair whose field is the only reference to `g`. -/
@@ -150,7 +195,6 @@ theorem borrowed_open :
       fun y hy => ?_, by decide⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) (by decide)
-    (fun _ => ⟨box (-1), rfl, by decide⟩)
   · cases k with
     | zero => simp at h2
     | succ k => simp at h1

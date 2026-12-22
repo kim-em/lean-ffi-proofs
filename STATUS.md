@@ -2336,11 +2336,20 @@ and its exit are on main.
     protected: `Discipline.protect` and `protect_nonzero` take a forced
     premise that none is open on the object they protect (discharged in
     `ShareWalk.protect` from the thunk's body, `PendingWF.noWindow_of_body`;
-    `GetWindow.protect_forced`). Follow-up: once the discipline's
-    `sharedClosed` (A3d-1b) is in, derive `getOpen`'s and `PendingOp.OK`'s
-    premise that the window's saved word is shared from it (a shared ref's
-    slot is a non-stale owning edge; whichever of GETWIN-1 and sharedClosed
-    lands second does it). Tests: `tests/LeanObjectModelTests/GetWindow.lean`.
+    `GetWindow.protect_forced`). `getOpen` asks nothing of the word it
+    saves (its premise that the word is shared is removed, a widening of
+    the trusted `PendStep`): that it is shared is derived from the
+    discipline's `sharedClosed` (A3d-1b) before the opening (the ref's slot
+    is an owning edge of a shared ref off the deletion list with no `stale`
+    entry, unmarked since the step changes it, `OtherStep.access` and
+    `markedHidden`; `GState.SharedClosed.ref_word`, `PendStep.open_heap`,
+    discharging `PendStep.pendWF`'s premise in `OtherStep.discipline`).
+    `PendingOp.OK`'s clause on a window's word stays: while the window is
+    open the ref's slot is null, so the closure, read on the heap, says
+    nothing of the word, and the clause is what carries it (kept by
+    `shared_fwd`, the word held by the window). Tests:
+    `tests/LeanObjectModelTests/GetWindow.lean` (`s_word_shared`,
+    `open_step`, `w_pendWF`).
   - Split marking (follow-up 4c; trusted definitions `GState.marks`,
     `Marking`, `MarkSplit`, `GState.Marked`, `GState.Reserved`,
     `GState.markHeld`, `GState.UnparkedReach`, `OtherAccessible`,

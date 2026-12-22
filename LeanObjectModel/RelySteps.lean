@@ -1313,8 +1313,10 @@ closure slot (`GState.NoClosureLender`); an edge writer's source is an
 array off the deletion list (its slots the lenders of its outstanding
 increments, `EdgeWriter.WF.lend`); a get window's ref is a ref off the
 deletion list whose slot is null, shared, its saved word not null and
-shared (as `lean_st_ref_get` reads it from a multi-threaded ref), and the
-window is the ref's only one (`GState.winCount`). -/
+shared (as `lean_st_ref_get` reads it from a multi-threaded ref: at the
+opening, from the shared closure, `GState.SharedClosed.ref_word`, the
+window then carrying it while the slot is null), and the window is the
+ref's only one (`GState.winCount`). -/
 def PendingOp.OK (g : GState) : PendingOp → Prop
   | .acquire a n l => n ≤ Layout.rcIncMax ∧ l.OK g a ∧ ∀ y ∈ l.nodes, g.NoClosureLender y
   | .writer w => ∀ y ∈ w.nodes, y ∉ g.D ∧ ∃ h cap ys, g.V.heap y = some (h, .array cap ys)
@@ -3082,7 +3084,9 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   reference to `w` the thread's (`p`), parked with the getter's lender's
   reference to `x` (a reference it parks, or a chain of owning slots
   from one it holds, `Lender`) by the window it opens
-  (`PendingOp.refGet`; no other window on `x`, no lender's slot on `x`);
+  (`PendingOp.refGet`; no other window on `x`, no lender's slot on `x`),
+  asking nothing of `w` (that it is shared follows from the discipline's
+  shared closure, `PendStep.pendWF`'s premise);
   `getInc` is `inc(val)`, as one `lean_inc_ref` of the count it finds
   (`IncRefN`, as `resolve`), its reference (`p`) parked too; `getClose`
   is `exchange(val)`, the slot holding `w` again, the slot's reference
@@ -3197,7 +3201,6 @@ inductive PendStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GStat
       WritesOnly s.rd s'.rd x (Obj.extent (h, .sealed .ref size [w])) →
       (ObjAt A s.rd x (h, .sealed .ref size [w]) → ObjAt A s'.rd x (h, .sealed .ref size [0])) →
       h.rc ≠ 0 →
-      (¬ IsScalar w → ∃ ow, s.V.heap w = some ow ∧ isUnshared ow.1.rc = false) →
       PendStep A (fun _ => 0) (fun q => if q = w ∧ ¬ IsScalar w then 1 else 0) s s'
   | getInc {s s' : GState} {x w : Nat} {l : Lender} :
       .refGet x w false l ∈ s.pend →
@@ -3595,6 +3598,33 @@ theorem heap_cases (h : PendStep A c p s s') (x : Nat) :
       exact .inr (.inr (.inr ⟨hd, size, 0, w, hx, by rw [hV]; simp [LeanHeap.set], hsh,
         .inr ⟨rfl, hw, fun hs => ⟨by simp [hs], hshw hs⟩⟩⟩))
     · exact .inl (by rw [hV]; simp [LeanHeap.set, e])
+
+/-- **A window's opening**: a step whose records gain a window on `x` in
+front of the others is `getOpen`'s, which nulls the slot holding the word
+`w`, not null, of a shared ref `x` off the deletion list with no `stale`
+entry. -/
+theorem open_heap (h : PendStep A c p s s') {x w : Nat} {l : Lender}
+    (hpd : s'.pend = .refGet x w false l :: s.pend) :
+    ∃ hd size, s.V.heap x = some (hd, .sealed .ref size [w]) ∧
+      s'.V.heap x = some (hd, .sealed .ref size [0]) ∧ w ≠ 0 ∧ isUnshared hd.rc = false ∧
+      x ∉ s.D ∧ ∀ z, s.L.count (.stale x z) = 0 := by
+  have hlen : s'.pend.length = s.pend.length + 1 := by rw [hpd]; rfl
+  cases h with
+  | start _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp => rw [hp] at hpd; simp at hpd
+  | store _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp => rw [hp, List.length_map] at hlen; omega
+  | resolve _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp => rw [hp, List.length_map] at hlen; omega
+  | finish _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    rw [hp] at hlen; exact absurd hlen (Nat.ne_of_lt (Nat.lt_succ_of_le List.length_erase_le))
+  | begin _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp => rw [hp] at hpd; simp at hpd
+  | commit _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    rw [hp] at hlen; exact absurd hlen (Nat.ne_of_lt (Nat.lt_succ_of_le List.length_erase_le))
+  | @getOpen _ _ x' w' hd size l' hx hw0 hsh hxD _ _ _ hst hV _ _ _ _ _ _ _ hp =>
+    rw [hp] at hpd; simp at hpd
+    obtain ⟨rfl, rfl, rfl⟩ := hpd
+    exact ⟨hd, size, hx, by rw [hV]; simp [LeanHeap.set], hw0, hsh, hxD, hst⟩
+  | getInc _ _ _ _ _ _ _ _ _ hp => rw [hp, List.length_map] at hlen; omega
+  | getClose _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    rw [hp] at hlen; exact absurd hlen (Nat.ne_of_lt (Nat.lt_succ_of_le List.length_erase_le))
 
 /-- **What a step of an operation in flight does to the heap**: a count
 update (`RCMove`), or a writer's store into its destination, a
@@ -11001,9 +11031,16 @@ every owning edge (a store adds a slot with at most its pending increment,
 a resolution settles pending increments), the deletion list and every
 persistent count; an acquisition's `begin` adds its record, its lender one
 (`Lender.OK`, kept as `begin` changes no edge), and its `n` pending
-increments; its `commit` removes both. -/
+increments; its `commit` removes both. A get's `getOpen` adds its window,
+whose saved word is shared as `hopen` asks (a premise of this theorem, not
+of the step: the ref's slot is an owning edge of a shared, unmarked ref
+off the deletion list, so the discipline's `sharedClosed` gives it,
+`OtherStep.discipline`). -/
 theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p g g')
-    (hw : g.PendingWF) : g'.PendingWF := by
+    (hw : g.PendingWF)
+    (hopen : ∀ x w l, g'.pend = .refGet x w false l :: g.pend → ¬ IsScalar w →
+      ∃ ow, g.V.heap w = some ow ∧ isUnshared ow.1.rc = false) :
+    g'.PendingWF := by
   obtain ⟨hD, -, -, -, -⟩ := h.kept
   have hDc : ∀ y, y ∉ g.D → y ∉ g'.D := fun y hy => by rw [hD]; exact hy
   -- the common part: the acquisitions' records kept, their lenders with them
@@ -11314,7 +11351,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
         split
         · next e => subst e; rw [ho'] at ho; cases ho; omega
         · exact ⟨o', ho', h0⟩
-  | @getOpen _ _ x w hd size l hx hw0 hxsh hxD hlend hnowin hnodes _ hV _ hL _ _ _ _ _ hpd _ _ hnz hwsh =>
+  | @getOpen _ _ x w hd size l hx hw0 hxsh hxD hlend hnowin hnodes _ hV _ hL _ _ _ _ _ hpd _ _ hnz =>
     have hsame' : ∀ z, z ≠ x → g'.V.heap z = g.V.heap z := fun z hz => by
       rw [hV]; simp [LeanHeap.set, hz]
     have hx' : g'.V.heap x = some (hd, .sealed .ref size [0]) := by rw [hV]; simp [LeanHeap.set]
@@ -11353,7 +11390,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
             (fun y hy z ⟨o, ho, hlt⟩ => ⟨o, by rw [hsame' y (hnl y hy)]; exact ho, by rw [hL]; exact hlt⟩)
             (fun r hr o ho h0 => ⟨o, by rw [hsame' r (hnl r hr)]; exact ho, h0⟩),
             fun y hy => (hlend.2.1 y hy).of_snd (by rw [hsame' y (hnl y hy)])⟩⟩
-        obtain ⟨ow, how, hwu⟩ := hwsh hs
+        obtain ⟨ow, how, hwu⟩ := hopen x w l hpd hs
         exact hshf w ow how hwu
       · have hne : x' ≠ x := fun e => by
           have := hnowin _ hm; subst e; simp [PendingOp.getWord?] at this
@@ -11573,6 +11610,16 @@ theorem GState.sharedClosed_of_ofList {g : GState} (l : List (Nat × Obj))
     rw [e] at hx
     exact ⟨ox, e, by simpa using hx⟩
 
+
+/-- **A shared ref's word is shared**, from the shared closure: the slot of
+a shared ref off the deletion list and unmarked, holding a pointer `w`
+with no `stale` entry to it, is an owning edge, so `w` is allocated and
+shared. (What `PendStep.getOpen`'s window saves, `OtherStep.discipline`.) -/
+theorem GState.SharedClosed.ref_word {g : GState} (hS : g.SharedClosed) {x w size : Nat} {h : ObjHdr}
+    (hx : g.V.heap x = some (h, .sealed .ref size [w])) (hu : isUnshared h.rc = false)
+    (hxD : x ∉ g.D) (hxm : ¬ g.Marked x) (hst : g.L.count (.stale x w) = 0) (hw0 : w ≠ 0)
+    (hs : ¬ IsScalar w) : ∃ ow, g.V.heap w = some ow ∧ isUnshared ow.1.rc = false :=
+  hS x _ w hx hu hxD hxm (by rw [hst, ObjBody.ref_refs_count hw0]; simp [hs])
 
 /-- **The ownership discipline**, relative to a call holding `s.mine`
 whose caller's other references `hf` protect the objects `Q` (trusted:
@@ -16876,7 +16923,24 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
       have := hd.committed w; have := h.notPending w; have := h.step.held w
       obtain ⟨-, o', ho'⟩ := (h.step.inv hd.inv hd.deletions).1.held_live (a := w) (by omega)
       exact ⟨o', ho', h.step.shared_fwd ho ho' hu⟩
-    · exact hps.pendWF hd.pendWF
+    · -- a window's saved word is shared: the ref, unmarked, owns it (`sharedClosed`)
+      refine hps.pendWF hd.pendWF fun x w l hpd hs => ?_
+      obtain ⟨hd₀, size, hx, hx', hw0, hxsh, hxD, hst⟩ := hps.open_heap hpd
+      have hb : ∀ {o o' : Obj}, s.g.V.heap x = some o → s'.g.V.heap x = some o' → o'.2 ≠ o.2 :=
+        fun ho ho' e => by
+          rw [hx] at ho; rw [hx'] at ho'; cases ho; cases ho'
+          simp only [ObjBody.sealed.injEq, List.cons.injEq, and_true, true_and] at e
+          exact hw0 e.symm
+      have hne : s'.g.V.heap x ≠ s.g.V.heap x := fun e => hb hx (e ▸ hx) rfl
+      have hxm : ¬ s.g.Marked x := fun hm => by
+        rcases h.access_heap x hne with h0 | ha | ⟨hdl, -⟩ | ⟨hw, -⟩ | ⟨hc, -⟩ | ⟨-, op, hop, -, hr⟩
+        · rw [hx] at h0; cases h0
+        · exact (hd.markedHidden x hm).2.2.2 ha
+        · exact hb hx hx' (hdl.body hx hx')
+        · exact hb hx hx' (hw.body_eq hx hx')
+        · exact hb hx hx' (hc.body hx hx')
+        · exact (hd.pendPublic x (GState.OpReach.pendReach hop hr)).1 hm
+      exact hd.sharedClosed.ref_word hx hxsh hxD hxm (hst w) hw0 hs
   -- what the operations in flight expose after the step they exposed before it, or the
   -- other threads reached, or it was absent: a step but an operation's own keeps the
   -- operations, and an operation's own step parks or acquires only what the other

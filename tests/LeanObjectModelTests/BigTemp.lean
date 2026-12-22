@@ -1622,7 +1622,8 @@ theorem commit_step {rd : ByteReader} (hV : V₀.WF A rd) : PendStep A (fun _ =>
 
 /-- The operations in flight are well formed at the check and after the add. -/
 example {rd : ByteReader} (hV : V₀.WF A rd) : (gC rd).PendingWF :=
-  (commit_step hV).pendWF ((begin_step hV).pendWF (GState.PendingWF.nil rfl fun _ => rfl))
+  (commit_step hV).pendWF ((begin_step hV).pendWF (GState.PendingWF.nil rfl fun _ => rfl)
+    fun _ _ _ h => nomatch h) fun _ _ _ h => nomatch h
 
 end LeanObjectModelTests.BigTempStored
 
