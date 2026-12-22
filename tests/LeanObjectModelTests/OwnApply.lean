@@ -1323,6 +1323,7 @@ an owning one. -/
 theorem kpendWF : ks.g.PendingWF where
   relNodup := List.nodup_nil
   delLt _ h := nomatch h
+  markRel _ h := nomatch h
   ledger a := by
     by_cases e : a = 0x300
     · subst e; decide
@@ -1477,7 +1478,7 @@ theorem kreach_sub {H : LeanHeap} {L : List InFlight} {P roots S : Nat → Prop}
 /-- The marking another thread starts at `kW`, parking its references to
 `kW` and to `B`. -/
 def kmark : Marking :=
-  ⟨0x380, [0x380], [0x380], markWorklistInline, [], [], false, heldOf [(0x380, 1), (0x300, 1)], false⟩
+  ⟨0x380, [0x380], [0x380], markWorklistInline, [], [], false, heldOf [(0x380, 1), (0x300, 1)], false, none⟩
 
 theorem kV₃_heap (c : Nat) : kV₃.heap c = if c = 0x40 then none else kV.heap c := rfl
 

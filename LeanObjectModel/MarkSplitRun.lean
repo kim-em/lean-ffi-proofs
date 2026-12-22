@@ -306,7 +306,7 @@ theorem MarkSplit.start_fresh {Q : Nat → Prop} {s s' : GState} (h : MarkSplit 
       s'.V = s.V ∧ s'.rd = s.rd := by
   cases h with
   | @start w _ M parked byCall hw _ _ _ _ _ hV hrd _ _ _ _ _ _ hmk =>
-    refine ⟨⟨w, M, [w], markWorklistInline, [], [], false, parked, byCall⟩, ?_, ⟨rfl, rfl, rfl, rfl, rfl⟩, by simp [hw], hV, hrd⟩
+    refine ⟨⟨w, M, [w], markWorklistInline, [], [], false, parked, byCall, none⟩, ?_, ⟨rfl, rfl, rfl, rfl, rfl⟩, by simp [hw], hV, hrd⟩
     rw [hmk, List.getElem?_append_right (Nat.le_refl _)]; simp
   | step hi _ _ _ _ _ _ _ _ _ _ _ _ _ hmk => rw [hmk, List.length_set] at hl; omega
   | fail hi _ _ _ _ _ _ _ _ _ _ _ _ _ _ hmk => rw [hmk, List.length_set] at hl; omega

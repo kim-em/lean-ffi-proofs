@@ -722,7 +722,7 @@ theorem committed_of {held : Nat → Nat} {s : RunState} (hm : s.g.marks = []) (
 its lender, is an array off the deletion list. -/
 theorem pendWF_of {s : RunState} (hp : s.g.pend = P) (hL : s.g.L = L)
     (h2 : s.g.V.heap 0x200 = some (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [0x300])) (hD : s.g.D = [])
-    (hdl : s.g.dels = [] := by rfl) :
+    (hdl : s.g.dels = [] := by rfl) (hmk : s.g.marks = [] := by rfl) :
     s.g.PendingWF :=
   ⟨fun a => by simp [hL, L, GState.pendAcq, hp, P, PendingOp.acquires],
     fun op h => by
@@ -731,7 +731,8 @@ theorem pendWF_of {s : RunState} (hp : s.g.pend = P) (hL : s.g.L = L)
       simp only [EdgeWriter.nodes, W, List.mem_singleton] at hy
       subst hy
       exact ⟨by rw [hD]; exact List.not_mem_nil, _, _, _, h2⟩,
-    by rw [GState.releasers, hp, hdl]; exact List.nodup_nil, by rw [hdl]; exact fun _ h => nomatch h⟩
+    by rw [GState.releasers, hp, hdl, hmk]; exact List.nodup_nil, by rw [hdl]; exact fun _ h => (nomatch h),
+    by rw [hmk]; exact fun _ h => nomatch h⟩
 
 /-- The references held cover the call's, the caller's and the copier's
 parked ones, given the copier's fresh result `0x100` one and its source
@@ -2249,7 +2250,7 @@ theorem start (rd : ByteReader) (hV : V₀.WF A rd) : DelStep A (single 0x400) (
   .start (a := 0x400) (o := P) rfl (fun h => by cases h) (fun _ _ => ⟨nofun, nofun⟩) (by decide)
     (show held₀ 0x400 = 1 by decide) (fun _ h => by cases h) (fun _ => rfl) (hV.countWordAt rfl)
     ⟨16, List.mem_cons_self⟩ rfl
-    (fun _ _ => rfl) (fun h => absurd rfl h) (fun _ => rfl) rfl rfl rfl rfl
+    (fun _ _ => rfl) (fun h => absurd rfl h) (fun _ => rfl) rfl rfl rfl rfl rfl
 
 theorem upd₂ (rd : ByteReader) :
     RcUpdate (fun _ => (-2 : Int)) 0x40 V₀ rd W₂ (setRcBytes rd (-2)) :=
@@ -2259,7 +2260,7 @@ theorem scan (rd : ByteReader) (hV : V₀.WF A rd) : DelStep A (fun _ => 0) (t�
   .scanLive (i := 0) (a := 0x400) (k := 0) (w := 0x40) (o := P) (ow := box (-3)) (rc' := -2)
     rfl rfl rfl (by decide) ((hV.1.objAt rfl).delScanRead 0) rfl (hV.countWordAt rfl) (by decide) (upd₂ rd)
     rfl rfl (show [InFlight.stale 0x400 0x40] = ([] ++ if (rawCount (box (-3)).1.rc).isSome ∧
-      (-2 : Int) = (box (-3)).1.rc then [.skippedDrop 0x40] else []) ++ [.stale 0x400 0x40] by decide) rfl
+      (-2 : Int) = (box (-3)).1.rc then [.skippedDrop 0x40] else []) ++ [.stale 0x400 0x40] by decide) rfl rfl
 
 theorem wf₂ {rd : ByteReader} (hV : V₀.WF A rd) : W₂.WF A (setRcBytes rd (-2)) :=
   hV.rcUpdate (upd₂ rd) fun _ _ => by decide
@@ -2285,10 +2286,10 @@ theorem free (rd : ByteReader) (hV : V₀.WF A rd) : DelStep A (fun _ => 0) (t�
   .free (i := 0) (a := 0x400) (k := 1) (o := P) rfl rfl rfl rfl (((wf₃ hV).1.objAt rfl).delFreeRead 1)
     ⟨16, List.mem_cons_self⟩ ⟨P, 16, rfl, List.mem_cons_self, rfl, fun _ _ => rfl⟩ rfl
     (show ([] : List Nat) = [0x400].erase 0x400 by decide)
-    (show ([] : List InFlight) = L₃.filter (fun x => x.src ≠ some 0x400) by decide) rfl
+    (show ([] : List InFlight) = L₃.filter (fun x => x.src ≠ some 0x400) by decide) rfl rfl
 
 theorem finish (rd : ByteReader) : DelStep A (fun _ => 0) (t₄ rd).g (t₅ rd).g :=
-  .finish (i := 0) rfl rfl rfl rfl rfl rfl rfl
+  .finish (i := 0) rfl rfl rfl rfl rfl rfl rfl rfl
 
 theorem inv₂ {rd : ByteReader} (hV : V₀.WF A rd) : (t₂ rd).g.Inv :=
   (scan rd hV).inv ((start rd hV).inv (discipline₀ rd).inv (.empty rfl rfl))
@@ -2480,7 +2481,7 @@ theorem start (rd : ByteReader) (hV : V.WF A rd) : DelStep A (single 0x400) (u�
   .start (a := 0x400) (o := P') rfl (fun h => by cases h) (fun _ _ => ⟨nofun, nofun⟩) (by decide)
     (show held 0x400 = 1 by decide) (fun _ h => by cases h) (fun _ => rfl) (hV.countWordAt rfl)
     ⟨16, List.mem_cons_self⟩ rfl (fun _ _ => rfl) (fun h => absurd rfl h) (fun _ => rfl) rfl rfl rfl
-    rfl
+    rfl rfl
 
 /-- `C`'s top header bytes, which `set_next` and `get_next` read. -/
 theorem high {rd : ByteReader} (hV : V.WF A rd) : ∀ j < 2, (rd (0x80 + Layout.offOther + j)).isSome :=
@@ -2499,7 +2500,7 @@ theorem push (rd : ByteReader) (hV : V.WF A rd) : DelStep A (fun _ => 0) (u₁ r
     (by decide) ((hV.1.objAt rfl).delScanRead 0) rfl (hV.countWordAt rfl) (by decide)
     (show held₁ 0x80 = 0 by decide) (fun _ h => by cases h) (fun _ => rfl)
     (fun _ _ => ⟨nofun, nofun⟩) ⟨8, List.mem_cons_of_mem _ List.mem_cons_self⟩
-    (by unfold Packable; decide) rfl (setLink_writes rd) (setLink_at rd) rfl rfl rfl rfl (high hV)
+    (by unfold Packable; decide) rfl (setLink_writes rd) (setLink_at rd) rfl rfl rfl rfl (high hV) rfl
 
 theorem freeP (rd : ByteReader) (hV : V.WF A rd) : DelStep A (fun _ => 0) (u₂ rd).g (u₃ rd).g :=
   .free (i := 0) (a := 0x400) (k := 1) (o := P') rfl rfl rfl rfl
@@ -2507,21 +2508,21 @@ theorem freeP (rd : ByteReader) (hV : V.WF A rd) : DelStep A (fun _ => 0) (u₂ 
     ⟨16, List.mem_cons_self⟩ ⟨P', 16, rfl, List.mem_cons_self, rfl, fun _ _ => rfl⟩ rfl
     (show [0x80] = [0x80, 0x400].erase 0x400 by decide)
     (show ([] : List InFlight) = [InFlight.stale 0x400 0x80].filter (fun x => x.src ≠ some 0x400)
-      by decide) rfl
+      by decide) rfl rfl
 
 theorem pop (rd : ByteReader) (hV : V.WF A rd) : DelStep A (fun _ => 0) (u₃ rd).g (u₄ rd).g :=
   .pop (i := 0) (t := 0x80) (rest := []) rfl rfl rfl (setLink_at rd) rfl rfl rfl rfl rfl rfl
-    (highLink hV)
+    (highLink hV) rfl
 
 theorem freeC (rd : ByteReader) (hV : V.WF A rd) : DelStep A (fun _ => 0) (u₄ rd).g (u₅ rd).g :=
   .free (i := 0) (a := 0x80) (k := 0) (o := C) rfl rfl rfl rfl
     (((hV.1.objAt (show V.heap 0x80 = some C from rfl)).delFreeRead 0).link (setLink_writes rd))
     ⟨8, show (0x80, 8) ∈ V₁.blocks by decide⟩
     ⟨C, 8, rfl, show (0x80, 8) ∈ V₁.blocks by decide, rfl, fun _ _ => rfl⟩ rfl
-    (show ([] : List Nat) = [0x80].erase 0x80 by decide) rfl rfl
+    (show ([] : List Nat) = [0x80].erase 0x80 by decide) rfl rfl rfl
 
 theorem finish (rd : ByteReader) : DelStep A (fun _ => 0) (u₅ rd).g (u₆ rd).g :=
-  .finish (i := 0) rfl rfl rfl rfl rfl rfl rfl
+  .finish (i := 0) rfl rfl rfl rfl rfl rfl rfl rfl
 
 theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (u₀ rd) where
   inv := show GlobalInv V held [] [] from
@@ -3663,7 +3664,7 @@ theorem disc' : Discipline (fun _ => False) (fun _ => 0) s' where
       · subst e; decide
       · simp [s', GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
     fun op hop => by simp only [s', List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩,
-    List.nodup_nil, fun _ h => nomatch h⟩
+    List.nodup_nil, fun _ h => (nomatch h), fun _ h => nomatch h⟩
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
   winNotQ _ _ _ _ h := by simp [s'] at h
@@ -3782,7 +3783,7 @@ example : s₂.g.PendingWF :=
       · subst e; decide
       · simp [s₂, GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
     fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩,
-    List.nodup_nil, fun _ h => nomatch h⟩
+    List.nodup_nil, fun _ h => (nomatch h), fun _ h => nomatch h⟩
 
 example (q : Nat) : s₂.mine q + 0 + s₂.g.markHeld q + s₂.g.pendHeld q +
     s₂.g.L.count (.incPending q) ≤ s₂.g.held q := by
@@ -3815,7 +3816,7 @@ theorem disc₂ : Discipline (fun _ => False) (fun _ => 0) s₂ where
       · subst e; decide
       · simp [s₂, GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
     fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩,
-    List.nodup_nil, fun _ h => nomatch h⟩
+    List.nodup_nil, fun _ h => (nomatch h), fun _ h => nomatch h⟩
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
   winNotQ _ _ _ _ h := by simp [s₂] at h
@@ -3915,7 +3916,7 @@ example : gP.PendingWF :=
           cases ho; cases hb; rfl
         · rw [show gP.V.heap 0x200 = some (⟨-1, 16, 1, 0⟩, .ctor [0x40] []) from rfl] at ho
           cases ho; cases hb),
-    List.nodup_nil, fun _ h => nomatch h⟩
+    List.nodup_nil, fun _ h => (nomatch h), fun _ h => nomatch h⟩
 
 end Hazard
 

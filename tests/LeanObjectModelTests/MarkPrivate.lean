@@ -87,7 +87,7 @@ example : ∃ (K' : List InFlight) (c p : Nat → Nat),
       OwnStep A [] Q caller (fun _ => 0) (fun _ => 0) (u₀ K') ((u₀ K').markStart caller 0x200 [0x200]) ∧
       ((u₀ K').markStart caller 0x200 [0x200]).g.marks =
         [⟨0x200, [0x200], [0x200], markWorklistInline, [], [], false,
-          fun q => resultRefs 0x200 q + caller q, true⟩] := by
+          fun q => resultRefs 0x200 q + caller q, true, none⟩] := by
   obtain ⟨K', c, p, hApp⟩ := appRun
   obtain ⟨hd₀, -⟩ := hApp.call disc₁
   have hl₀ := hApp.laid disc₁ laid₁

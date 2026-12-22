@@ -294,7 +294,7 @@ def H₀ : LeanHeap := V₂.heap
 
 /-- The record the start appends: rooted at `R`, reserving `R`, the
 call's, parking the call's reference to its result. -/
-def r0 : Marking := ⟨0x200, [0x200], [0x200], markWorklistInline, [], [], false, resultRefs 0x200, true⟩
+def r0 : Marking := ⟨0x200, [0x200], [0x200], markWorklistInline, [], [], false, resultRefs 0x200, true, none⟩
 
 def n₁ (K' : List InFlight) : RunState := { u₀ K' with g := { (u₀ K').g with marks := [r0] } }
 

@@ -229,7 +229,7 @@ theorem spendDel_closed : ∃ rd rd' rd'',
       (fun x hx => by rw [sb2_L] at hx; cases hx) (fun x => by rw [sb2_L]; rfl)
       (hV₁.countWordAt Wb1_arr) (by unfold AllocBacked; exact List.mem_singleton_self _) rfl
       (fun x hx => writeBytes_writesOnly _ 0x100 (rcBytes 0) x (by simpa [rcBytes] using hx))
-      (fun _ => writeBytes_bytesAt _ _ _) (fun h => absurd h (by decide)) rfl rfl rfl rfl
+      (fun _ => writeBytes_bytesAt _ _ _) (fun h => absurd h (by decide)) rfl rfl rfl rfl rfl
   have hreach : ∀ x ∈ rw1.res, (sd (writeBytes rd' 0x100 (rcBytes 0))).DelReach x := by
     intro x hx
     have e : rw1.res = [0x100, 0x400] := Mw_eq
@@ -244,7 +244,7 @@ theorem spendDel_closed : ∃ rd rd' rd'',
       rw [sb2_L]; decide
   have hcl : MarkCleanup A (single 0x100) (sb2 rd') (sd (writeBytes rd' 0x100 (rcBytes 0))) := by
     refine .spendDel (i := 0) (r := rw1) rfl rfl (by decide) hdel rfl rfl
-      (fun r' hr' hf => by simp only [sb2, List.mem_singleton] at hr'; subst hr'; cases hf) ?_ rfl
+      (fun r' hr' hf => by simp only [sb2, List.mem_singleton] at hr'; subst hr'; cases hf) ?_ rfl rfl
     simp only [sd, sb2, List.set_cons_zero, List.map_cons, List.map_nil, List.cons.injEq, and_true]
     rw [List.filter_eq_nil_iff.mpr ?_]
     · rfl

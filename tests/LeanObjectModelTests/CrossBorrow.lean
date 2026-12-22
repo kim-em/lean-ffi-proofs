@@ -225,7 +225,7 @@ the field (a slot, `Lender.slot [0x100]`; `a` at count `-1`, the slot's
 reference, its result pending); a marking in progress reserves `P`. -/
 def P : Obj := (⟨1, 16, 1, 0⟩, .ctor [0x40] [])
 
-def mk : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, fun _ => 0, false⟩
+def mk : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, fun _ => 0, false, none⟩
 
 def x₀ : RunState :=
   ⟨⟨⟨.ofList [(0x40, bx (-1)), (0x100, P)], [], [(0x40, 16), (0x100, 16)]⟩, fun _ => none,

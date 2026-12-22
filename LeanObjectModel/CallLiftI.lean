@@ -107,10 +107,11 @@ theorem EnvStepP.lists {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → N
   | update hu => exact .inl ⟨hu.raw, hu.resv⟩
   | pending h => exact .inl h.lists
   | cleanup hc =>
-    rcases hc.kinds with hp | ⟨-, hr, hv⟩ | ⟨-, e⟩
+    rcases hc.kinds with hp | ⟨-, hr, hv⟩ | ⟨-, e⟩ | ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hr, hv, -⟩
     · exact .inl hp.store
     · exact .inl ⟨hr, hv⟩
     · exact .inl ⟨by rw [e], by rw [e]⟩
+    · exact .inl ⟨hr, hv⟩
 
 /-- `EnvStep.lists` at `P = ⊥` (the name kept for `EnvStep`). -/
 theorem EnvStep.lists {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}

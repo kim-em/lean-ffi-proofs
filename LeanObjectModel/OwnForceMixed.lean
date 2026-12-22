@@ -159,6 +159,9 @@ theorem EnvStepP.reset_back_kept {P : Nat → Prop} {Q : Nat → Prop} {hf c p :
     | spendDel _ _ _ h => exact (h.ledger hsh).1.reset (fun h => h) hx
     | release _ _ _ _ e => subst e; exact hx
     | erase _ _ _ _ _ e => subst e; exact hx
+    | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact hx
+    | spendCommit _ _ _ _ _ _ _ _ _ _ _ _ _ _ hL => rw [hL] at hx; exact hx
+    | spendAbort _ _ _ _ e => subst e; exact hx
   | pending h => exact h.ledger.1.mem_back (InFlight.untouched_reset _ _) hx
 
 /-- `EnvStep.reset_back_kept` at `P = ⊥` (the name kept for `EnvStep`). -/

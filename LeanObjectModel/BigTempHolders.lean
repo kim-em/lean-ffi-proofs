@@ -263,6 +263,9 @@ theorem EnvStepP.newPos {P : Nat → Prop} {c p : Nat → Nat} {s s' : GState} (
         · rw [List.mem_singleton.mp hx] at hs; cases hs
     | release _ _ _ _ e => subst e; intro x hx _ _; exact .inl hx
     | erase _ _ _ _ _ e => subst e; intro x hx _ _; exact .inl hx
+    | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; intro x hx _ _; exact .inl hx
+    | spendCommit _ _ _ _ _ _ _ _ _ _ _ _ _ _ hL => rw [hL]; intro x hx _ _; exact .inl hx
+    | spendAbort _ _ _ _ e => subst e; intro x hx _ _; exact .inl hx
 
 /-- `EnvStep.newPos` at `P = ⊥` (the name kept for `EnvStep`). -/
 theorem EnvStep.newPos {c p : Nat → Nat} {s s' : GState} (h : EnvStep A Ψ Q hf c p s s')
