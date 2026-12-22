@@ -448,7 +448,7 @@ theorem DecEach.ownRun {Q : Nat → Prop} {hf : Nat → Nat} :
       obtain ⟨V₁, rd₁, hdec, hrest⟩ := h
       obtain ⟨⟨hL, hfr, hch⟩, hnext⟩ := hdom
       have hw1 : 1 ≤ σ.mine w := by have := hw w; rw [argRefs_cons_obj hs] at this; simp at this; omega
-      obtain ⟨L₂, hS, hr₁⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) (env := OtherStep A Q hf) σ
+      obtain ⟨L₂, hS, hr₁⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) σ
         (hd.dropPreGlobal hl hw1 (fun x hx c hc ht => .inl (hL x hx c hc ht)) hfr) hdec hw1
         (fun x ox hq hx hpos => DecRef.heap_eq_of_not_touches hdec (hch x ox hq hx hpos)) hidle
       have hd₁ := (hr₁.call hd).1

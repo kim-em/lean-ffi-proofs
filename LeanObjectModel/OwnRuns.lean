@@ -1215,23 +1215,25 @@ theorem ReleaseClosure.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
 named**: the entry's, then the drop's skips (`DropSkips`); `OwnStep.decRefRun`
 forgets them. -/
 theorem OwnStep.decRefRun_skips {Q : Nat → Prop} {hf : Nat → Nat}
-    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
     (s : RunState) {f : Nat} {V' : AllocView} {rd' : ByteReader}
     (hdom : DropPreGlobal A s.g.held s.mine s.g.L s.g.D f s.g.V s.g.rd)
     (hdec : DecRef f s.g.V s.g.rd (.ok (V', rd'))) (hf1 : 1 ≤ s.mine f)
     (hst : ∀ x ox, Q x → s.g.V.heap x = some ox → 0 < ox.1.rc → V'.heap x = s.g.V.heap x)
     (hidle : s.g.CallIdle) :
-    ∃ L₂, DropSkips s.g.V.heap V'.heap f L₂ ∧ GRun (OwnStep A Q hf) env (single f) (fun _ => 0) s
+    ∃ L₂, DropSkips s.g.V.heap V'.heap f L₂ ∧ ∀ {Qm : Nat → Prop}
+      {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
+      GRun (OwnStepM A Q Qm hf) env (single f) (fun _ => 0) s
       ⟨⟨V', rd', fun q => s.g.held q - single f q, s.g.L ++ L₂, s.g.D, s.g.dels, s.g.raw, s.g.resv,
         s.g.marks, s.g.pend⟩, fun q => s.mine q - single f q, s.mineTok, s.hfTok⟩ := by
   obtain ⟨L₂, hS, hL₂, hG, -⟩ := hdom.decRef_skips hdec
-  have hown : OwnStep A Q hf (single f) (fun _ => 0) s
+  refine ⟨L₂, hS, fun {Qm env} => ?_⟩
+  have hown : OwnStepM A Q Qm hf (single f) (fun _ => 0) s
       ⟨⟨V', rd', fun q => s.g.held q + 0 - single f q, s.g.L ++ L₂, s.g.D, s.g.dels,
         s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + 0 - single f q, s.mineTok, s.hfTok⟩ :=
     OwnPrimStep.ownStep ⟨⟨.decRef hdom hdec hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG,
       rfl, rfl, rfl, rfl, rfl⟩, hst, single_le_of_one_le hf1, rfl,
       fun h0 => absurd (h0 f) (by simp), rfl, rfl, hidle⟩
-  exact ⟨L₂, hS, (GRun.own hown (.done _)).cast (fun _ => rfl) (fun _ => rfl)⟩
+  exact (GRun.own hown (.done _)).cast (fun _ => rfl) (fun _ => rfl)
 
 /-- **`lean_dec_ref` of an object the call holds, as one own step**
 (`Prim.decRef`, its deletion included), in the drop's domain over the
@@ -1246,7 +1248,7 @@ theorem OwnStep.decRefRun {Q : Nat → Prop} {hf : Nat → Nat}
     ∃ L', GRun (OwnStep A Q hf) env (single f) (fun _ => 0) s
       ⟨⟨V', rd', fun q => s.g.held q - single f q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
         fun q => s.mine q - single f q, s.mineTok, s.hfTok⟩ :=
-  let ⟨_, _, h⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) (env := env) s hdom hdec hf1 hst hidle
+  let ⟨_, _, h⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) s hdom hdec hf1 hst hidle
   ⟨_, h⟩
 
 /-- **An exclusive object the call holds retired, as one own step**
@@ -1431,7 +1433,7 @@ theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       · exact .inl (by simp only at e h2 ⊢; omega)
     · rw [iteF h1] at h
       obtain ⟨hf1, hdom, hst⟩ := hsh rfl h1
-      obtain ⟨L₂, hS, hrun⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) (env := env) s hdom h hf1 hst hidle
+      obtain ⟨L₂, hS, hrun⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) s hdom h hf1 hst hidle
       exact ⟨single f, _, s.g.raw, s.g.resv, s.mineTok, by simp [h1], .inl ⟨fun h => h1 h.2, rfl, rfl, rfl⟩,
         fun _ => ⟨L₂, rfl, hS⟩, fun h => absurd ⟨rfl, h1⟩ h, hrun.cast (fun _ => rfl) (fun _ => rfl)⟩
 
