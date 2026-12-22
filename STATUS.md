@@ -2701,9 +2701,28 @@ and its exit are on main.
       about negative resets only, and the markings record none,
       `markResetLedger`, so a clause excluding them is to come with
       D2e); and every attributed increment's tracked target the call
-      reads kept (`hedge`, D2b: the writer's lender records). That
-      the other threads preserve it through a call (a fixed-ledger
-      sequential segment here) stays open. Toward deriving those, the
+      reads kept (`hedge`, D2b: the writer's lender records). The same
+      holds at every lifted state of a call (`Discipline.callReads_lift`:
+      the lift's ledger the anchor's followed by the run's skips, the
+      premise concluded on the anchor's ledger, its globals rooted,
+      `hroots`, and under the same interim premises there). It is not preserved by the other threads' steps
+      but applied again after one, once the state reached is
+      re-anchored as a lift (`RunState.eq_lift`) and the lemma's
+      premises are established there: the discipline the step keeps
+      (`OtherStep.discipline`), and the interim premises again
+      (an object the call reads whose one incoming slot, a private
+      writer's, an `edgeInc` discounts may lose the last reference
+      outside the call to another thread's drop, leaving no witness
+      that keeps it, so `hedge` fails); tested after another thread's update
+      (`PendingEdge.lean`), at a lift whose call holds what its
+      anchor's did not and at one with a nonempty suffix, the premise
+      on the anchor's ledger alone (`RelySteps.lean`). No other thread's step adds a
+      pending or attributed increment yet (`OtherStep.pend_eq`; D2b's
+      writer steps will), so `hedge` stays until D2b's lender records
+      discharge it. A code's run among other threads' steps,
+      re-anchoring at each state they reach (a lift up to the ledger's
+      counts, other threads appending entries and prepending `stale`
+      ones), is A3d's. Toward deriving those, the
       discipline records each
       pending acquisition's lender (`GState.pend`, `Discipline.pendWF`:
       a reference parked for it, or a chain of owning edges to it from
