@@ -23,6 +23,10 @@ soundness against `RCSound`, `RCBalanced` and `FrameOK`:
   mutate `p` (an owned argument, whose reference the caller passed). The
   count check alone does not say who holds the one reference: a borrowed
   `p` at count 1 is the caller's, whose fact about `p` must survive;
+- `Uniq.not_borrowed`: under `BorrowKept` (at entry, a borrowed
+  argument is counted by a reference the call does not consume, a
+  premise about the compiler), an exclusive owned argument is not also passed borrowed, so
+  `exclusive_frame_borrowed` covers every borrowed argument;
 - `Reuses`: the no-allocation, in-place guarantee of `reuses`.
 
 `OwnershipGlobal.lean` restates `Uniq.sole` and `exclusive_frame` over
@@ -299,6 +303,66 @@ theorem exclusive_frame {α : Type} [LeanRepr α] [LeanRepr.Local α] {H H' : Le
   have hr : Ref ext p := Nat.le_trans hown (hext p)
   have hno := (hu.sole hS hr).2
   exact LeanRepr.Local.frame (fun a ha => hH' a fun e => (hno.not_footprint hw) (e ▸ ha)) hx
+
+/-! ## Borrowed arguments of an exclusive call -/
+
+/-- `BorrowKept` from references: when every borrowed object's references
+in the heap (`edgesFrom`, over a support `S`) and held outside it
+(`ext`, as in `RCSound`) exceed those the call consumes, every borrowed
+object's count does. The heap edges are a derived borrow's reference. -/
+theorem BorrowKept.of_edges {H : LeanHeap} {ext : Nat → Nat} {own : List Own}
+    {args : List AbiVal} {S : List Nat} (hS : RCSound H ext) (hsup : Support H S)
+    (h : ∀ a, BorrowedArg own args a → ownedRefs own args a + 1 ≤ edgesFrom H S a + ext a) :
+    BorrowKept H own args := by
+  intro a hb o n ha hk
+  obtain ⟨S', hS', hbd⟩ := hS
+  have := hbd a o n ha hk
+  have := h a hb
+  rw [edgesFrom_support hsup hS' a] at this
+  omega
+
+/-- `BorrowKept` from counted references held outside the heap alone
+(`ext`): the case of a variable that stays live or a frame further up,
+not of a derived borrow, whose reference is a heap edge
+(`BorrowKept.of_edges`). -/
+theorem BorrowKept.of_refs {H : LeanHeap} {ext : Nat → Nat} {own : List Own}
+    {args : List AbiVal} (hS : RCSound H ext)
+    (h : ∀ a, BorrowedArg own args a → ownedRefs own args a + 1 ≤ ext a) :
+    BorrowKept H own args := by
+  obtain ⟨S, hsup, -⟩ := id hS
+  exact BorrowKept.of_edges hS hsup fun a hb => Nat.le_trans (h a hb) (Nat.le_add_left _ _)
+
+/-- An exclusive object the call has the right to mutate is not also
+passed borrowed: a borrowed argument is counted by a reference the call
+does not consume (`BorrowKept`), and a count of 1 leaves none besides
+the owned one. `Uniq` is about the entry heap `BorrowKept` is about. -/
+theorem Uniq.not_borrowed {H : LeanHeap} {own : List Own} {args : List AbiVal} {p : Nat}
+    (hu : Uniq H p) (hk : BorrowKept H own args) (hown : RightToMutate own args p) :
+    ¬ BorrowedArg own args p := by
+  intro hb
+  obtain ⟨o, ho, h1⟩ := hu
+  have := hk p hb o 1 ho (by rw [h1]; rfl)
+  unfold RightToMutate at hown
+  omega
+
+/-- Every borrowed argument of a call with the right to mutate an
+exclusive `p` is another word than `p`. -/
+theorem BorrowedArg.ne_of_uniq {H : LeanHeap} {own : List Own} {args : List AbiVal} {p w : Nat}
+    (hb : BorrowedArg own args w) (hu : Uniq H p) (hk : BorrowKept H own args)
+    (hown : RightToMutate own args p) : w ≠ p :=
+  fun e => hu.not_borrowed hk hown (e ▸ hb)
+
+/-- `exclusive_frame` for a borrowed argument: under `BorrowKept`, a
+write that changes only the exclusive object at `p` preserves every
+representation fact at a word passed borrowed to the call. -/
+theorem exclusive_frame_borrowed {α : Type} [LeanRepr α] [LeanRepr.Local α] {H H' : LeanHeap}
+    {ext : Nat → Nat} {own : List Own} {args : List AbiVal} {p w : Nat} {x : α}
+    (hS : RCSound H ext) (hu : Uniq H p) (hown : RightToMutate own args p)
+    (hext : ∀ q, ownedRefs own args q ≤ ext q) (hk : BorrowKept H own args)
+    (hb : BorrowedArg own args w)
+    (hH' : ∀ a, a ≠ p → SameShape H H' a) (hx : LeanRepr.boxed H x w) :
+    LeanRepr.boxed H' x w :=
+  exclusive_frame hS hu hown hext (hb.ne_of_uniq hu hk hown) hH' hx
 
 /-- Representation facts survive any step that keeps the shape of their
 footprint, a count update or a drop that frees nothing in it. -/

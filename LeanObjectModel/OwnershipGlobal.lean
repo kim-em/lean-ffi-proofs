@@ -161,6 +161,19 @@ theorem exclusive_frame_global {α : Type} [LeanRepr α] [LeanRepr.Local α]
     LeanRepr.boxed H' x w :=
   hG.1.exclusive_frame hu hown hext hL hw hst hH' hx
 
+/-- `exclusive_frame_global` for a borrowed argument: under `BorrowKept`,
+a word passed borrowed to the call is not the exclusive `p`
+(`BorrowedArg.ne_of_uniq`), so its facts survive the write. -/
+theorem exclusive_frame_global_borrowed {α : Type} [LeanRepr α] [LeanRepr.Local α]
+    {ownL : List Own} {args : List AbiVal} {x : α} (hG : GlobalInv V held L D)
+    (hu : Uniq V.heap p) (hown : RightToMutate ownL args p)
+    (hext : ∀ q, ownedRefs ownL args q ≤ held q) (hL : StaleOnly L p)
+    (hk : BorrowKept V.heap ownL args) (hb : BorrowedArg ownL args w)
+    (hst : ∀ b, InFlight.stale b p ∈ L → ¬ Footprint V.heap w b)
+    (hH' : ∀ a, a ≠ p → SameShape V.heap H' a) (hx : LeanRepr.boxed V.heap x w) :
+    LeanRepr.boxed H' x w :=
+  exclusive_frame_global hG hu hown hext hL (hb.ne_of_uniq hu hk hown) hst hH' hx
+
 /-- The empty ledger: with nothing in flight, `exclusive_frame_global`
 asks only `exclusive_frame`'s hypotheses, with `GlobalInv` for
 `RCSound`. -/

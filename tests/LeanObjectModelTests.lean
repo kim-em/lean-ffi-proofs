@@ -38,6 +38,7 @@ import LeanObjectModelTests.GlobalDomains
 import LeanObjectModelTests.CallRules
 import LeanObjectModelTests.ArrayGlobal
 import LeanObjectModelTests.OwnershipGlobal
+import LeanObjectModelTests.BorrowKept
 import LeanObjectModelTests.CallCheck
 import LeanObjectModelTests.AddressProfile
 import LeanObjectModelTests.ClosureGlobal
