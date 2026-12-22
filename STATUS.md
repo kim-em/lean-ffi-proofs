@@ -2709,25 +2709,35 @@ and its exit are on main.
       about negative resets only, and the markings record none,
       `markResetLedger`, so a clause excluding them is to come with
       D2e); and every attributed increment's tracked target the call
-      reads kept (`hedge`, D2b: the writer's lender records). The same
-      holds at every lifted state of a call (`Discipline.callReads_lift`:
-      the lift's ledger the anchor's followed by the run's skips, the
-      premise concluded on the anchor's ledger, its globals rooted,
-      `hroots`, and under the same interim premises there). It is not preserved by the other threads' steps
-      but applied again after one, once the state reached is
-      re-anchored as a lift (`RunState.eq_lift`) and the lemma's
-      premises are established there: the discipline the step keeps
-      (`OtherStep.discipline`), and the interim premises again
-      (an object the call reads whose one incoming slot, a private
-      writer's, an `edgeInc` discounts may lose the last reference
-      outside the call to another thread's drop, leaving no witness
-      that keeps it, so `hedge` fails); tested after another thread's update
+      reads kept (`hedge`), which the writers' lender records give
+      (`Discipline.hedge_of_writers`: the target's writer's lender, its
+      destination or its copy's source, has an owning edge to it and is
+      parked by the writer, so a funded root; tested composed with
+      `Discipline.callReads`, `PendingEdge.lean`), given `hneg` of the
+      writers' copy sources too (a destination has no negative
+      correction, `EdgeWriter.WF.noNeg`). The same holds at every
+      lifted state of a call (`Discipline.callReads_lift`: the lift's
+      ledger the anchor's followed by the run's skips, the premise
+      concluded on the anchor's ledger, its globals rooted, `hroots`,
+      and under the same interim premises there). It is not preserved
+      by the other threads' steps but applied again after one, once the
+      state reached is re-anchored as a lift (`RunState.eq_lift`) and
+      the lemma's premises are established there: the discipline the
+      step keeps (`OtherStep.discipline`), and the interim premises
+      again (`hedge` through `Discipline.hedge_of_writers`, the writers'
+      records kept by the step, `PendStep.pendingEdges`,
+      `PendingEdgesWF.frame`); tested after another thread's update
       (`PendingEdge.lean`), at a lift whose call holds what its
       anchor's did not and at one with a nonempty suffix, the premise
-      on the anchor's ledger alone (`RelySteps.lean`). No other thread's step adds a
-      pending or attributed increment yet (`OtherStep.pend_eq`; D2b's
-      writer steps will), so `hedge` stays until D2b's lender records
-      discharge it. A code's run among other threads' steps,
+      on the anchor's ledger alone (`RelySteps.lean`). D2e, next:
+      derive `hneg` for every object from a Q-independent discipline
+      clause (an undercounted object has no logical count,
+      `Undercounts`) and `hzero` from a nonzero-reset clause, then add a
+      premise-free corollary (`hedge` from `Discipline.hedge_of_writers`
+      with that `hneg`), and drop the interim premises from
+      `callReads`, `callReads_at` and `callReads_lift` in place where
+      they are so derived (dropping a premise strengthens them).
+      A code's run among other threads' steps,
       re-anchoring at each state they reach (a lift up to the ledger's
       counts, other threads appending entries and prepending `stale`
       ones), is A3d's. Toward deriving those, the
@@ -2738,22 +2748,24 @@ and its exit are on main.
       lender for a batch, `lean_inc_ref_n`'s), and its commitment asks
       of every object. So, given that no object a drop of the call's can
       exhaust has a skipped acquisition or an undercounting reset (its
-      `hneg`), every entry without a source about such an object is an
-      increment pending on an edge (`edgeInc`) or a zero reset
-      (`Discipline.noSrcless_of_exhausts`): not a pending increment, nor
-      a pending drop or positive correction. `Discipline.dropPreGlobal`'s
-      `hL` asks that every entry about such an object without a source
-      and of a weight not positive be a pending increment (from which
-      `hneg` follows), so what its callers still prove is that none is
-      an `edgeInc` (whose lending is the writer records' to come), a
-      skipped acquisition or a reset not raising the count. The
-      records are the acquisitions paused at the run's entry and still
-      paused at its end: no step begins or commits one
-      (`OtherStep.pend_eq`, the own steps' `pend`), so an acquisition
-      within the run is one atomic step, which two threads' interleaved
-      checks at `LEAN_RC_STICKY + 1` (both passing before either adds,
-      leaving `LEAN_RC_STICKY - 1`, where either order alone skips the
-      second) are not;
+      `hneg`), every entry without a source about such an object is a
+      zero reset (`Discipline.noSrcless_of_exhausts`): not a pending
+      increment, nor an increment pending on an edge (`edgeInc`: its
+      writer's record names a lender, an owning edge to the word from
+      the destination or the copy's source, both parked,
+      `EdgeWriter.WF.lend`), nor a pending drop or positive correction.
+      `Discipline.dropPreGlobal`'s `hL` asks that every entry about such
+      an object without a source and of a weight not positive be a
+      pending or an attributed increment (from which `hneg` follows), so
+      what its callers still prove is that none is a skipped acquisition
+      or a reset not raising the count. Another thread's acquisition
+      within the run is two steps of its own, the check and the add
+      (`PendStep.begin`, `PendStep.commit`, `EnvStep.pending`), so other
+      steps interleave between them; the add asks the headroom bound at
+      the count it finds, strictly above `LEAN_RC_STUCK_ST` (a local
+      inequality, `Headroom.lean`'s bound at the resulting count; the
+      `Headroom` predicate, which counts the `incPending` and `edgeInc`
+      entries of whichever state's ledger it is given, is not assumed);
     - the link from the accounting to the runtime's steps beyond the
       RC primitives and the steps `RelySteps.lean` assumes (other
       threads' non-RC writes to objects they hold exclusively, and
@@ -2810,15 +2822,37 @@ and its exit are on main.
       exact retention condition
       is not frame-independent, and `OwnStepM.resume` needs the rule to
       hold of every enclosing frame); for an increment pending on an edge (`edgeInc`):
-      its writer's steps within the run (`OtherStep.pendingSrc` keeps the
-      edge's object and its entries, and `DelStep.otherStep` and
-      `AllocStep.otherStep` take it as a premise; it does not freeze the
-      writer's other references, so another step may spend the copy's
-      source, which the runtime drops only after the increment loop: the
-      writer's pause is not modelled, an over-approximation of the
-      interference; the edge is kept in the heap, not in the bytes, so
-      resuming the C copy needs its slot's bytes as a premise), and the attribution as another thread's step (the swap,
-      `GlobalCount.attributeEdge`, is a ledger fact, not an `EnvStep`);
+      a writer's increments one slot at a time (`PendStep.resolve` is
+      coarse, all the outstanding slots to one target in one
+      `lean_inc_ref_n`, a copy's `lean_inc` per slot being that with one
+      slot outstanding), and a writer's increment as a check and an add
+      apart, as acquisitions are (`resolve` is one step under the coarse
+      RC contract, so two copies' checks of one element at
+      `LEAN_RC_STICKY + 1` interleaved before either adds, or a huge
+      fill's chunks interleaved, are not runs of it; nor is an
+      acquisition's check, `begin`, of a count earlier than the state's,
+      as a relaxed load may return). Not missing, for the record: the writer's steps
+      are steps of the run (`PendStep`: `start`, `store`, `resolve`,
+      `finish`, within `EnvStep.pending`), the attribution checked at
+      the run's entry and kept along it (`PendingEdgesWF`), the writer's
+      lenders kept (`OtherStep.pendFrame`, the copy's source among
+      `PendingOp.nodes`), its destination framed (`OtherStep.writerFrame`:
+      references, deletion, reservation, `stale` entries), its heap entry
+      and every byte of its storage kept by every other thread's step
+      (derived from the access rule, `OtherStep.writer_unchanged`), no
+      slot to it gained but by the stores rule, `DelStep.otherStep`,
+      `AllocStep.otherStep` and `MarkCleanup.otherStep` deriving their
+      writer premises from the discipline's records; no object has a
+      live slot to a writer's destination, derived from the global count
+      (`EdgeWriter.WF.unref`), and a slot naming its address from before
+      the address was reused, `stale`, is admitted at its start
+      (`PendingEdge.lean`'s `start_stale_admitted`); the writer records'
+      `held`, `rc`, `noNeg` and `fill` are stronger than the runtime's
+      code states: dst is a fresh object private to the writing thread
+      until finish, so no real run is excluded; the entry check is of the
+      ledger's consistency with the records, not of a record's runtime
+      phase or provenance (a copy's record may enter with several
+      outstanding slots, a sound over-approximation of interference);
       that compiled code obeys the step rules (`OtherStep`'s, `OwnStep`'s)
       and starts in the discipline; and the primitives'
       atomic steps interleaved with the call's own (those are

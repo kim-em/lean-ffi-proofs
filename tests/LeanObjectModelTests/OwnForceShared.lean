@@ -117,7 +117,7 @@ theorem disc₀ : Discipline Q hf s₀ where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [s₀])
+  pendingEdge := .of_nil rfl fun _ _ => by simp [s₀]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -171,7 +171,8 @@ theorem step₁ : OtherStep A [] Q hf c₁ p₁ s₀ s₁ := by
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ _ h => absurd h (by simp [s₀]), rfl, rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl,
+    GState.PendKept.of_nil rfl⟩
   · rw [c₁_eq]; exact Nat.zero_le _
   · show c₁ q + 0 + hf q ≤ heldOf hl q
     rw [c₁_eq, hf_eq, held_eq]; split <;> split <;> omega
@@ -246,7 +247,8 @@ theorem step₂ : OtherStep A [] Q hf c₂ p₂ s₁ s₂ := by
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ _ h => absurd h (by simp [s₁]), rfl, rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl,
+    GState.PendKept.of_nil rfl⟩
   · rw [c₂_eq]; exact Nat.zero_le _
   · show c₂ q + 0 + hf q ≤ held₁ q
     rw [c₂_eq, hf_eq, held₁_eq, held_eq]; split <;> split <;> split <;> omega

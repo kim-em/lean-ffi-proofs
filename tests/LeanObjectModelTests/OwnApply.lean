@@ -309,7 +309,7 @@ theorem mdisc : Discipline mQ mhf ms where
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [ms])
-  pendingEdge _ _ h := absurd h (by simp [ms])
+  pendingEdge := .of_nil (by simp [ms]) fun _ _ => by simp [ms]
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
   reserved _ h := absurd h (GState.not_reserved_nil rfl _)
@@ -756,7 +756,7 @@ theorem qdisc : Discipline mQ mhf qs where
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [qs])
-  pendingEdge _ _ h := absurd h (by simp [qs])
+  pendingEdge := .of_nil (by simp [qs]) fun _ _ => by simp [qs]
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
   reserved _ h := absurd h (GState.not_reserved_nil rfl _)
@@ -896,7 +896,7 @@ theorem pdisc : Discipline mQ mhf ps where
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [ps])
-  pendingEdge _ _ h := absurd h (by simp [ps])
+  pendingEdge := .of_nil (by simp [ps]) fun _ _ => by simp [ps]
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
   reserved _ h := absurd h (ps_not_reserved _)
@@ -1025,7 +1025,7 @@ theorem rdisc_of {mine hf : Nat} (h : mine + hf ≤ 3) (hf1 : 0 < hf) :
   owned a o ha ho h := by
     subst ha; rw [show rV.heap 0x40 = some rC from rfl] at ho; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp)
-  pendingEdge _ _ h := absurd h (by simp)
+  pendingEdge := .of_nil (by simp) fun _ _ => by simp
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
   reserved _ h := absurd h (GState.not_reserved_nil rfl _)
@@ -1364,7 +1364,7 @@ theorem kdisc : Discipline kQ khf ks where
   owned a o ha ho h := by
     subst ha; rw [show ks.g.V.heap 0x300 = some B from kB] at ho; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [ks])
-  pendingEdge _ _ h := absurd h (by simp [ks])
+  pendingEdge := .of_noWriters (by simp [ks, kpend, GState.writers, PendingOp.writer?]) fun _ _ => by simp [ks]
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
   reserved _ h := absurd h (GState.not_reserved_nil rfl _)
@@ -1911,7 +1911,7 @@ theorem xdisc : Discipline xQ xhf xs where
       · rw [xs_at] at ho'; cases ho'; exact absurd h0 (by decide)
     · intro h; cases h
   staleSource _ _ h := absurd h (by simp [xs])
-  pendingEdge _ _ h := absurd h (by simp [xs])
+  pendingEdge := .of_nil (by simp [xs]) fun _ _ => by simp [xs]
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
   reserved _ h := absurd h (GState.not_reserved_nil rfl _)
@@ -2083,7 +2083,7 @@ theorem ydisc : Discipline xQ xhf ys where
       · rw [ys_at] at ho'; cases ho'; exact absurd h0 (by decide)
     · intro h; cases h
   staleSource _ _ h := absurd h (by simp [ys])
-  pendingEdge _ _ h := absurd h (by simp [ys])
+  pendingEdge := .of_nil (by simp [ys]) fun _ _ => by simp [ys]
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
   reserved _ h := absurd h (GState.not_reserved_nil rfl _)

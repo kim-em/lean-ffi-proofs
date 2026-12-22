@@ -364,14 +364,14 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x ox hx hpos hne => ?_, fun x ox o' y hx hx' hlt _ _ => ?_, rfl, rfl, fun b hb => ?_,
     OtherStep.staleRule_of fun y z _ _ => ?_, fun x hx hch => ?_, fun x hx hx' => absurd hx hx',
-    fun r b hr => ?_, rfl, rfl, fun op hop y hy oy hoy => ?_⟩
+    fun w hwr _ => ?_, rfl, .inl rfl, fun op hop y hy oy hoy => ?_⟩
   · have := hd.markHeld_le q
     simp only [GState.markHeld] at this ha ⊢
     by_cases e : q = a
     · subst e; simp only [single_self]; omega
     · simp only [single_ne e]; omega
   · have := hd.committed q
-    simp only [GState.markHeld] at this ha ⊢
+    simp only [GState.markHeld, GState.pendHeld] at this ha ⊢
     by_cases e : q = a
     · subst e; simp only [single_self]; omega
     · simp only [single_ne e, Nat.zero_add]; omega
@@ -420,10 +420,10 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
       simp only [List.count_append]
       split <;> simp
     · exact h2 h1
-  · -- a pending edge's object is private, so not the released one, which the call sees
-    obtain ⟨hrD, hrR, hrV, -⟩ := hd.pendingEdge r b hr
-    have hra : r ≠ a := fun e => hrV (e ▸ hv)
-    refine ⟨hheap r hra, hrD, hrR, fun z => ?_⟩
+  · -- a writer's destination is hidden, so not the released object, which the call sees
+    have hwf := hd.pendingEdge.wf w hwr
+    have hra : w.dst ≠ a := fun e => hd.pendingEdge.hidden w hwr (e ▸ hv)
+    refine ⟨by simp [single_ne hra], hwf.notD, hwf.notReserved, fun z => ?_⟩
     simp only [List.count_append]
     split <;> simp
   · -- a lender's object keeps its body and its `stale` entries; only `a`'s count moves

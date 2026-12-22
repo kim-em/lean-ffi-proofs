@@ -20,7 +20,10 @@ thread's own reference to `a` its lender.
 
 - **Borrow only** (`borrow_not_other`): the box's count is that
   thread's reference and its pending result, nothing else. No step of
-  another thread changes `a`, its `lean_inc(a)` included: a thread that
+  another thread changes `a` but the paused acquisition's own
+  (`PendStep`, its `commit`; `OtherStep.access` admits an operation's
+  step on what it reaches, `GState.OpReach`), another thread's
+  `lean_inc(a)` included: a thread that
   dereferences `a` here does so through a pointer lent across threads
   without an increment, a C/FFI pattern outside the claim
   (`docs/TRUST.md`, `OtherAccessible`). Compiled Lean shares across
@@ -87,16 +90,19 @@ theorem not_otherAccessible {x : Nat} : ¬ OtherAccessible hf b₀ x :=
       subst this; cases ho; exact absurd h0 (by decide)
 
 /-- **No step of another thread changes `a`** while its only references
-are the paused thread's: a `lean_inc(a)` by a thread that borrows `a`'s
-pointer from it is outside the claim. -/
+are the paused thread's, but that thread's acquisition's own step
+(`PendStep`: its `commit`): a `lean_inc(a)` by a thread that borrows
+`a`'s pointer from it is outside the claim. -/
 theorem borrow_not_other {c p : Nat → Nat} {s' : RunState}
-    (h : OtherStep A [] Q hf c p b₀ s') (hs : s'.g.V.heap 0x40 ≠ b₀.g.V.heap 0x40) : False := by
-  rcases h.access 0x40 (.inl (.inl hs)) with h0 | ho | ⟨-, hd⟩ | ⟨-, hr⟩ | ⟨-, hp⟩
+    (h : OtherStep A [] Q hf c p b₀ s') (hs : s'.g.V.heap 0x40 ≠ b₀.g.V.heap 0x40) :
+    PendStep A c p b₀.g s'.g := by
+  rcases h.access 0x40 (.inl (.inl hs)) with h0 | ho | ⟨-, hd⟩ | ⟨-, hr⟩ | ⟨-, hp⟩ | ⟨hps, -⟩
   · cases h0
-  · exact not_otherAccessible ho
-  · exact reach_false (fun r hr => List.not_mem_nil hr) hd
-  · exact GState.not_reserved_nil rfl _ hr
-  · exact reach_false (fun r hr => Nat.lt_irrefl 0 hr) hp
+  · exact (not_otherAccessible ho).elim
+  · exact (reach_false (fun r hr => List.not_mem_nil hr) hd).elim
+  · exact (GState.not_reserved_nil rfl _ hr).elim
+  · exact (reach_false (fun r hr => Nat.lt_irrefl 0 hr) hp).elim
+  · exact hps
 
 /-! ## Its own reference -/
 
@@ -154,7 +160,8 @@ theorem own_inc : OtherStep A [] Q hf (fun _ => 0) pInc o₀ o₁ := by
     fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> exact h.elim), OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ _ h => by simp [o₀] at h, rfl, rfl,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ hw _ => by simp [o₀, op, GState.writers, PendingOp.writer?] at hw, rfl, .inl rfl,
     fun op' hop y hy => ?_⟩
   · funext q
     show heldOf [(0x40, 4)] q = heldOf [(0x40, 3)] q + pInc q - 0

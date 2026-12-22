@@ -256,7 +256,7 @@ theorem SlotWrite.extent {h : ObjHdr} {b b' : ObjBody} (hs : SlotWrite b b') :
 theorem AllocView.LaidOff.setObj {X : Nat → Prop} {V : AllocView} {rd rd' : ByteReader}
     {x : Nat} {o o₁ : Obj} (hV : V.LaidOff A X rd) (hx : V.heap x = some o)
     (he : o₁.extent = o.extent)
-    (hw : WritesOnly rd rd' x o.extent) (ho : ObjAt A rd x o → ObjAt A rd' x o₁) :
+    (hw : WritesOnly rd rd' x o.extent) (ho : ¬ X x → ObjAt A rd x o → ObjAt A rd' x o₁) :
     ({ V with heap := V.heap.set x o₁ } : AllocView).LaidOff A X rd' := by
   obtain ⟨hE, hnd, hb, hbnd, hblive, hW⟩ := hV
   have hox := hE.ok hx
@@ -275,7 +275,7 @@ theorem AllocView.LaidOff.setObj {X : Nat → Prop} {V : AllocView} {rd rd' : By
     fun bk hbk => (hblive bk hbk).of_sub (fun o' h => ?_) (fun c o' h => hext c o' h)
       (fun _ h => h), hW.of_agree hw (by have := hox.1.2.2; omega)⟩
   · rcases hset c oc h with ⟨rfl, rfl⟩ | ⟨hcx, h⟩
-    · exact ho (hE.objAt hx hX)
+    · exact ho hX (hE.objAt hx hX)
     · refine (hE.objAt h hX).frame fun y h1 h2 => hw y ?_
       rcases hE.2.2 x c o oc hx h (Ne.symm hcx) with h3 | h3 <;> omega
   · obtain ⟨oc₀, hc₀, hec⟩ := hext c oc h
@@ -300,7 +300,7 @@ theorem AllocView.LaidOff.slotWrite {X : Nat → Prop} {V : AllocView} {rd rd' :
     (he : Obj.extent (o.1, b) = o.extent)
     (hw : WritesOnly rd rd' x o.extent) (ho : ObjAt A rd x o → ObjAt A rd' x (o.1, b)) :
     ({ V with heap := V.heap.set x (o.1, b) } : AllocView).LaidOff A X rd' :=
-  hV.setObj hx he hw ho
+  hV.setObj hx he hw fun _ => ho
 
 /-- Writing at most the header word of the object at `a`, the view
 unchanged, keeps the layout with `a` an exception. -/
@@ -314,6 +314,58 @@ theorem AllocView.LaidOff.writeIn {X : Nat → Prop} {V : AllocView} {rd rd' : B
   have hca : c ≠ a := fun e => hX (.inr e)
   refine (hE.objAt hc fun h => hX (.inl h)).frame fun x h1 h2 => hw x ?_
   rcases hE.2.2 a c o oc ha hc (Ne.symm hca) with h | h <;> omega
+
+/-- Writing within the storage of the object at `a`, the view unchanged,
+keeps the layout with `a` an exception. -/
+theorem AllocView.LaidOff.writeWithin {X : Nat → Prop} {V : AllocView} {rd rd' : ByteReader}
+    {a q n : Nat} {o : Obj} (hV : V.LaidOff A X rd) (ha : V.heap a = some o) (hq : a ≤ q)
+    (hqn : q + n ≤ a + o.extent) (hw : WritesOnly rd rd' q n) :
+    V.LaidOff A (fun b => X b ∨ b = a) rd' := by
+  obtain ⟨hE, hnd, hb, hbnd, hblive, hW⟩ := hV
+  obtain ⟨hoka, h8a⟩ := hE.ok ha
+  refine ⟨⟨fun c oc hc hX => ?_, hE.2.1, hE.2.2⟩, hnd, hb, hbnd, hblive,
+    hW.of_agree hw (by have := hoka.2.2; omega)⟩
+  have hca : c ≠ a := fun e => hX (.inr e)
+  refine (hE.objAt hc fun h => hX (.inl h)).frame fun x h1 h2 => hw x ?_
+  rcases hE.2.2 a c o oc ha hc (Ne.symm hca) with h | h <;> omega
+
+/-- **An operation in flight's step keeps the layout but for a writer's
+destination after it**: a writer's start writes its destination's size
+field, a store one slot within its capacity; a resolution and a commit are count
+updates; the others write nothing. -/
+theorem PendStep.laidOff {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p s s')
+    {X : Nat → Prop} (hV : s.V.LaidOff A X s.rd) :
+    s'.V.LaidOff A (fun a => X a ∨ ∃ w ∈ s'.writers, a = w.dst) s'.rd := by
+  cases h with
+  | @start _ _ w hd cap _ _ hheap _ _ _ _ _ _ _ _ _ _ _ hV' _ _ _ _ _ _ _ hpd hw =>
+    have hmem : w ∈ s'.writers := by
+      unfold GState.writers; rw [hpd]; simp [PendingOp.writer?]
+    rw [hV']
+    refine (hV.writeWithin hheap (by simp) (by simp [Obj.extent, Layout.offSize, Layout.arrayDataOff]; omega)
+      hw).mono fun b hb => hb.imp_right fun e => ⟨w, hmem, e⟩
+  | @store _ _ w hd cap xs a hmem hcur hheap hlen _ _ _ _ hV' _ _ _ _ _ _ _ hpd hw _ _ _ hsz =>
+    have hmem' : w.stored a ∈ s'.writers := by
+      unfold GState.writers; rw [hpd]
+      exact List.mem_filterMap.2 ⟨_, List.mem_map.2 ⟨_, hmem, rfl⟩, by simp [PendingOp.writer?]⟩
+    rw [hV']
+    have hl := (hV.mono (Y := fun b => X b ∨ b = w.dst) fun _ h => .inl h).setObj hheap
+      (o₁ := (hd, .array cap (xs ++ [a]))) rfl
+      (fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega))
+      (fun hX _ => absurd (.inr rfl) hX)
+    exact hl.mono fun b (hb : X b ∨ b = w.dst) => hb.imp_right fun e => ⟨_, hmem', e⟩
+  | resolve _ _ _ _ _ _ _ _ _ _ hinc =>
+    exact (hV.incRefN hinc).mono fun _ h => .inl h
+  | finish _ _ _ _ _ hV' hrd => rw [hV', hrd]; exact hV.mono fun _ h => .inl h
+  | begin _ _ _ _ _ _ _ hV' hrd => rw [hV', hrd]; exact hV.mono fun _ h => .inl h
+  | @commit _ _ a n l o _ _ _ ho hrc hk _ _ hinc =>
+    obtain ⟨o', ho', hV', hw, hbt⟩ := hinc
+    rw [ho] at ho'; cases ho'
+    have hinc' : RcUpdate (fun _ => o.1.rc - n) a s.V s.rd s'.V s'.rd := ⟨o, ho, hV', hw, hbt⟩
+    refine (hV.rcUpdate hinc' fun _ _ _ => ⟨?_, ?_⟩).mono fun _ h => .inl h
+    · have : Layout.intMin ≤ Layout.rcStuckSt := by decide
+      omega
+    · have : (0 : Int) ≤ Layout.intMax := by decide
+      omega
 
 /-- **A deletion step keeps the layout**, whatever the exceptions, but
 for the objects being deleted after it: `start` writes the count word
@@ -448,28 +500,33 @@ exceptions (with the objects being deleted after it), but an assumed
 step: a primitive and a marking by their contracts, a slot write by its
 byte premises, a deletion step as `DelStep.laid`. An assumed step keeps
 the layout off the deletion list and what references among the other
-threads' do not see, by its premise. -/
+threads' do not see, by its premise. An operation in flight's step is
+returned as it is (`PendStep`): a writer's step keeps the layout off its
+destination (`PendStep.laidOff`), an acquisition's writes only a count
+word. -/
 theorem EnvStep.laidOff {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Ψ Q hf c p s s') (hinv : s.Inv) :
     (∀ X : Nat → Prop, s.V.LaidOff A X s.rd →
       s'.V.LaidOff A (fun a => X a ∨ a ∈ s'.D) s'.rd) ∨
-      ∀ R : Nat → Nat, (∀ q, R q + c q ≤ s.held q) →
+      (∀ R : Nat → Nat, (∀ q, R q + c q ≤ s.held q) →
         s.V.LaidOff A (fun a => a ∈ s.D ∨ ¬ s.Sees R a) s.rd →
-        s'.V.LaidOff A (fun a => a ∈ s'.D ∨ ¬ s'.Sees R a) s'.rd := by
+        s'.V.LaidOff A (fun a => a ∈ s'.D ∨ ¬ s'.Sees R a) s'.rd) ∨
+      PendStep A c p s s' := by
   cases h with
+  | pending h => exact .inr (.inr h)
   | prim h => exact .inl fun _ hV => (h.1.laid hV).mono fun _ h => .inl h
   | mark hm _ _ _ _ => exact .inl fun _ hV => (hm.laid hV).mono fun _ h => .inl h
-  | assumed _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl => exact .inr hl
+  | assumed _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl => exact .inr (.inl hl)
   | @write _ _ _ _ x o b hx hsw _ _ _ hV' _ _ _ _ _ _ _ _ _ hw ho =>
     exact .inl fun _ hV => by
       rw [hV']; exact (hV.slotWrite hx (SlotWrite.extent hsw) hw ho).mono fun _ h => .inl h
   | del h => exact .inl fun _ hV => h.laid hV
-  | alloc h hmk => exact .inr fun R hR hV => h.laidOff hinv hmk R hR hV
+  | alloc h hmk => exact .inr (.inl fun R hR hV => h.laidOff hinv hmk R hR hV)
   | slot hy ha _ _ _ _ hV' _ _ _ _ hw ho =>
-    exact .inl fun _ hV => by rw [hV']; exact (hV.setObj hy ha.extent hw ho).mono fun _ h => .inl h
+    exact .inl fun _ hV => by rw [hV']; exact (hV.setObj hy ha.extent hw fun _ => ho).mono fun _ h => .inl h
   | update hu =>
     exact .inl fun _ hV => by
-      rw [hu.view]; exact (hV.setObj hu.obj hu.act.extent hu.writes hu.objAt).mono fun _ h => .inl h
+      rw [hu.view]; exact (hV.setObj hu.obj hu.act.extent hu.writes fun _ => hu.objAt).mono fun _ h => .inl h
   | walk hw =>
     obtain ⟨N, hW⟩ := hw.writes
     refine .inl fun _ hV => (hV.markWrites (fun c hc => ?_)
@@ -535,7 +592,7 @@ theorem OwnStepM.laid {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → N
     | prim hp => exact hp.1.laid hV.present
     | alloc ha _ _ _ _ _ hreads => exact ha.laidOwn (fun x o h h' => (hreads x o h h').1) hV.present
     | update hu =>
-      rw [hu.view]; exact hV.present.setObj hu.obj hu.act.extent hu.writes hu.objAt
+      rw [hu.view]; exact hV.present.setObj hu.obj hu.act.extent hu.writes fun _ => hu.objAt
     | thunk obj write _ _ _ _ _ _ view _ _ _ _ _ _ _ _ _ _ _ _ _ writes objAt =>
       rw [view]; exact hV.present.slotWrite obj (SlotWrite.extent write) writes objAt
     | walk step => exact absurd hF.marks step.marks_ne
@@ -559,24 +616,36 @@ theorem OtherStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunStat
     s'.Laid A hf := by
   obtain ⟨M, -, hvb, hMo, -, -, -⟩ := h.visible_back hd
   have hm : s'.mine = s.mine := h.mine_eq
-  rcases h.1.laidOff hd.inv with hl | hl
-  · have hM : s.g.V.LaidOff A (· ∉ M) s.g.rd :=
-      ⟨⟨fun a o ho haM => hMo a (Classical.byContradiction haM) o ho, hV.1.2⟩, hV.2⟩
-    refine (hl _ (hV.present.inter hM)).mono_on fun a ha' hX => ?_
-    by_cases haD' : a ∈ s'.g.D
-    · exact .inl haD'
-    rcases hX with hX | hX
-    · refine .inr fun hv => ?_
+  have hM : s.g.V.LaidOff A (· ∉ M) s.g.rd :=
+    ⟨⟨fun a o ho haM => hMo a (Classical.byContradiction haM) o ho, hV.1.2⟩, hV.2⟩
+  -- an exception before, allocated after and off the deletion list, is not visible after
+  have hX₀ : ∀ a, (s'.g.V.heap a).isSome → a ∉ s'.g.D →
+      ((a ∈ s.g.D ∨ ¬ Visible hf s a) ∧ (s.g.V.heap a).isSome) ∧ a ∉ M → ¬ Visible hf s' a :=
+    fun a ha' haD' hX hv => by
       rcases hvb a hv with ⟨-, hv0 | haM⟩ | ⟨h0, -⟩
       · rcases hX.1.1 with haD | hnv
         · have := h.1.D_back haD haD'; rw [this] at ha'; cases ha'
         · exact hnv hv0
       · exact hX.2 haM
       · simp [h0] at hX
+  rcases h.1.laidOff hd.inv with hl | hl | hl
+  · refine (hl _ (hV.present.inter hM)).mono_on fun a ha' hX => ?_
+    by_cases haD' : a ∈ s'.g.D
+    · exact .inl haD'
+    rcases hX with hX | hX
+    · exact .inr (hX₀ a ha' haD' hX)
     · exact absurd hX haD'
   · have h' := hl (fun r => s.mine r + hf r) (fun q => by have := h.notCall q; omega) hV
     show s'.g.V.LaidOff A (fun a => a ∈ s'.g.D ∨ ¬ s'.g.Sees (fun r => s'.mine r + hf r) a) s'.g.rd
     rw [hm]; exact h'
+  · -- a writer's step: its destination after it is hidden (`PendingEdgesWF.hidden`)
+    have hd' := (h.discipline hd).2.1
+    refine (hl.laidOff (hV.present.inter hM)).mono_on fun a ha' hX => ?_
+    by_cases haD' : a ∈ s'.g.D
+    · exact .inl haD'
+    rcases hX with hX | ⟨w, hw, rfl⟩
+    · exact .inr (hX₀ _ ha' haD' hX)
+    · exact .inr (hd'.pendingEdge.hidden w hw)
 
 /-- **A run keeps the layout of its bytes**: from a state of the
 discipline laid out off its deletion list and what the call may not
@@ -795,6 +864,7 @@ theorem EnvStep.tokens {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
   | write _ _ _ _ _ hV' _ _ _ _ _ _ _ _ _ _ _ hraw hresv =>
     exact ht.keep hraw hresv (by rw [hV'])
   | del h hraw hresv => exact ht.keep hraw hresv h.pending_eq
+  | pending h => exact ht.keep h.kept.2.2.1 h.kept.2.2.2.1 h.blocks.2
   | alloc h => exact h.tokens hV ht
   | slot _ _ _ _ _ _ hV' _ _ _ _ _ _ hraw hresv => exact ht.keep hraw hresv (by rw [hV'])
   | walk hw =>
@@ -1032,6 +1102,23 @@ theorem EnvMark.pendKept {M : List Nat} {s : GState} {V' : AllocView} {rd' : Byt
     exact hV.pendKept_counts (W := (· ∈ M')) (fun c hc => (hM'.live hc).imp fun _ h => h.1)
       fun x hx => hw x hx
 
+/-- **An operation in flight's step keeps every pending block's bytes**: it
+writes within its destination's storage, or a count word, of allocated
+objects, apart from the pending blocks. -/
+theorem PendStep.pendKept {c p : Nat → Nat} {s s' : GState} {X : Nat → Prop}
+    (h : PendStep A c p s s') (hV : s.V.LaidOff A X s.rd) :
+    ∀ q ∈ s.V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → s'.rd x = s.rd x := by
+  cases h with
+  | @start _ _ w hd cap _ _ hheap _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hw =>
+    exact hV.pendKept_obj hheap (m := Obj.extent (hd, .array cap []))
+      (Nat.le_refl _) fun x hx => hw x (by simp only [Obj.extent, Layout.offSize, Layout.arrayDataOff] at hx ⊢; omega)
+  | @store _ _ w hd cap xs a _ hcur hheap hlen _ _ _ _ _ _ _ _ _ _ _ _ _ hw _ _ _ hsz =>
+    exact hV.pendKept_obj hheap (Nat.le_refl _) fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega)
+  | resolve _ _ _ _ _ _ _ _ _ _ hinc => exact RcUpdate.pendKept (f := fun rc => incRefN rc _) hV hinc
+  | finish _ _ _ _ _ _ hrd => exact fun _ _ _ _ _ => by rw [hrd]
+  | begin _ _ _ _ _ _ _ _ hrd => exact fun _ _ _ _ _ => by rw [hrd]
+  | commit _ _ _ _ _ _ _ hinc => exact RcUpdate.pendKept hV hinc
+
 /-- A deletion step keeps the bytes of every pending block: it writes
 objects' count words and links, and frees objects with their allocation
 records. -/
@@ -1087,6 +1174,7 @@ theorem EnvStep.pendWrites {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : G
   | assumed _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hpb => exact none hpb
   | write hx _ _ _ _ _ _ _ _ _ _ _ _ _ _ hw => exact none (hV.pendKept_obj hx (Nat.le_refl _) hw)
   | del h => exact none (h.pendKept hV)
+  | pending h => exact none (h.pendKept hV)
   | slot hy _ _ _ _ _ _ _ _ _ _ hw => exact none (hV.pendKept_obj hy (Nat.le_refl _) hw)
   | update hu => exact none (hV.pendKept_obj hu.obj (Nat.le_refl _) hu.writes)
   | walk hw =>

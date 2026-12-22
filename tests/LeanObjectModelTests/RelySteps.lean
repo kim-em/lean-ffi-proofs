@@ -316,7 +316,7 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
       exact Nat.lt_irrefl _), rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
       OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ _ h => absurd h (by simp [s₀]), rfl, rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
   · show GlobalInv V₁ (s₁ rd).g.held [] []
     rw [s₁_held]
     exact ⟨globalCount_of_check (l := l₁) (by decide), fun _ h => by cases h⟩
@@ -474,7 +474,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (s₀ rd) where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [s₀])
+  pendingEdge := .of_nil (by simp [s₀]) fun _ _ => by simp [s₀]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -579,7 +579,7 @@ theorem disciplineNeg (rd : ByteReader) : Discipline Q caller (sNeg rd) where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [sNeg])
+  pendingEdge := .of_nil (by simp [sNeg]) fun _ _ => by simp [sNeg]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -634,7 +634,14 @@ abbrev Q : Nat → Prop := (· = 0x800)
 /-- The copy's pending increment, attributed to the fresh result's edge. -/
 def L : List InFlight := [.edgeInc 0x100 0x300]
 
-def s : RunState := ⟨⟨ArrayGlobal.V, fun _ => none, heldOf ArrayGlobal.hl, L, [], [], [], [], [], []⟩, mine,
+/-- The copier's record: copying `0x200` into its fresh `0x100` (one slot,
+stored, its increment outstanding), parking its references to both. -/
+def W : EdgeWriter := ⟨0x100, .copy 0x200, 1, 1, [0]⟩
+
+/-- The operations in flight: the copier's. -/
+def P : List PendingOp := [.writer W]
+
+def s : RunState := ⟨⟨ArrayGlobal.V, fun _ => none, heldOf ArrayGlobal.hl, L, [], [], [], [], [], P⟩, mine,
     fun _ => False, fun _ => False⟩
 
 theorem inv : GlobalInv ArrayGlobal.V (heldOf ArrayGlobal.hl) L [] :=
@@ -646,8 +653,8 @@ theorem fresh_not_visible {l : List (Nat × Obj)} {held : Nat → Nat} {mine' : 
     (hl : ∀ p ∈ l, p.2.2.refs.count 0x100 = 0)
     (h1 : (LeanHeap.ofList l) 0x100 = some (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [0x300]))
     (hm : mine' 0x100 + hf 0x100 = 0) {V : AllocView} (hV : V.heap = LeanHeap.ofList l)
-    {rd : ByteReader} {L' : List InFlight} {mt ht : Nat × Nat → Prop} :
-    ¬ Visible hf ⟨⟨V, rd, held, L', [], [], [], [], [], []⟩, mine', mt, ht⟩ 0x100 := by
+    {rd : ByteReader} {L' : List InFlight} {pe : List PendingOp} {mt ht : Nat × Nat → Prop} :
+    ¬ Visible hf ⟨⟨V, rd, held, L', [], [], [], [], [], pe⟩, mine', mt, ht⟩ 0x100 := by
   intro h
   cases h with
   | root h =>
@@ -657,6 +664,88 @@ theorem fresh_not_visible {l : List (Nat × Obj)} {held : Nat → Nat} {mine' : 
   | edge _ hy hlt _ =>
     simp only [hV] at hy
     rw [hl _ (mem_of_lookup hy)] at hlt; exact absurd hlt (Nat.not_lt_zero _)
+
+/-- The copier's record is the ledger's `edgeInc` entry's, and well formed:
+its fresh result holds the stored slot, one reference, no edge to it. -/
+theorem pendingEdges {l : List (Nat × Obj)} {held : Nat → Nat} {mine' : Nat → Nat}
+    (hl : ∀ p ∈ l, p.2.2.refs.count 0x100 = 0)
+    (h1 : (LeanHeap.ofList l) 0x100 = some (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [0x300]))
+    (h2 : (LeanHeap.ofList l) 0x200 = some (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [0x300]))
+    (hm : mine' 0x100 + hf 0x100 = 0) (hh : held 0x100 = 1) {V : AllocView}
+    (hV : V.heap = LeanHeap.ofList l) {rd : ByteReader} :
+    PendingEdgesWF hf ⟨⟨V, rd, held, L, [], [], [], [], [], P⟩, mine', fun _ => False, fun _ => False⟩ := by
+  have hsw : ∀ k, k < 1 → GState.slotWord ⟨V, rd, held, L, [], [], [], [], [], P⟩ 0x100 k = 0x300 := by
+    intro k hk
+    obtain rfl : k = 0 := by omega
+    simp [GState.slotWord, hV, h1, ObjBody.elems]
+  have hw : GState.writers ⟨V, rd, held, L, [], [], [], [], [], P⟩ = [W] := rfl
+  refine ⟨fun r a => ?_, by rw [hw]; decide, fun w hw' => ?_, fun w hw' => ?_⟩
+  · simp only [GState.writerEntries, hw, W, List.flatMap_cons, List.flatMap_nil, List.map_cons,
+      List.map_nil, List.append_nil, hsw 0 (by decide)]
+    rfl
+  · rw [hw, List.mem_singleton] at hw'
+    subst hw'
+    refine ⟨⟨_, 1, [0x300], by simp only [hV]; exact h1, rfl, by decide, by decide⟩, List.not_mem_nil,
+      GState.not_reserved_nil rfl _, fun z => by simp [L], by decide,
+      fun k hk => by
+        simp only [W, List.mem_singleton] at hk
+        subst hk; exact ⟨by decide, by show ¬ IsScalar (GState.slotWord _ 0x100 0); rw [hsw 0 (by decide)]; decide⟩,
+      hh, fun o ho => by
+        change V.heap 0x100 = some o at ho
+        rw [hV, h1] at ho; cases ho; rfl,
+      (by decide : ∀ x ∈ L, x.target = 0x100 → x.src.isSome ∨ 0 ≤ x.weight),
+      fun y hy => by
+        cases hy
+        exact ⟨by simp only [hV, h2]; rfl, fun z => by simp [L]⟩,
+      (fun v h => nomatch h), fun k hk => ?_⟩
+    simp only [W, List.mem_singleton] at hk
+    subst hk
+    refine ⟨0x200, .inr rfl, _, by simp only [hV]; exact h2, ?_⟩
+    show L.count _ + L.count _ < List.count (GState.slotWord _ 0x100 0) [0x300]
+    rw [hsw 0 (by decide)]
+    simp [L]
+  · rw [hw, List.mem_singleton] at hw'
+    subst hw'
+    exact fresh_not_visible hl h1 hm hV
+
+/-- The committedness with the copier's parked references (`W.parked`). -/
+theorem committed_of {held : Nat → Nat} {s : RunState} (hm : s.g.marks = []) (hp : s.g.pend = P)
+    (hL : s.g.L = L) (hmine : s.mine = mine) (hh : s.g.held = held)
+    (h : ∀ q, mine q + hf q + W.parked q ≤ held q) (q : Nat) :
+    s.mine q + hf q + s.g.markHeld q + s.g.pendHeld q + s.g.L.count (.incPending q) ≤ s.g.held q := by
+  have hpq : s.g.pendHeld q = W.parked q := by simp [GState.pendHeld, hp, P, PendingOp.parked]
+  rw [GState.markHeld_nil hm, hpq, hL, hmine, hh,
+    show L.count (.incPending q) = 0 by simp [L]]
+  have := h q; omega
+
+/-- The copier's record, an edge writer, has no acquisition, and its source,
+its lender, is an array off the deletion list. -/
+theorem pendWF_of {s : RunState} (hp : s.g.pend = P) (hL : s.g.L = L)
+    (h2 : s.g.V.heap 0x200 = some (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [0x300])) (hD : s.g.D = []) :
+    s.g.PendingWF :=
+  ⟨fun a => by simp [hL, L, GState.pendAcq, hp, P, PendingOp.acquires],
+    fun op h => by
+      rw [hp, P, List.mem_singleton] at h; subst h
+      intro y hy
+      simp only [EdgeWriter.nodes, W, List.mem_singleton] at hy
+      subst hy
+      exact ⟨by rw [hD]; exact List.not_mem_nil, _, _, _, h2⟩⟩
+
+/-- The references held cover the call's, the caller's and the copier's
+parked ones, given the copier's fresh result `0x100` one and its source
+`0x200` two. -/
+theorem held_pend {held : Nat → Nat} (h1 : held 0x100 = 1) (h2 : 1 ≤ held 0x200)
+    (h5 : 1 ≤ held 0x500) (h7 : 1 ≤ held 0x700) (q : Nat) : mine q + hf q + W.parked q ≤ held q := by
+  simp only [mine, hf, heldOf, List.lookup, W, EdgeWriter.parked]
+  by_cases a : q = 0x100
+  · subst a; simp; omega
+  by_cases b : q = 0x200
+  · subst b; simp; omega
+  by_cases c : q = 0x500
+  · subst c; simp; omega
+  by_cases d : q = 0x700
+  · subst d; simp; omega
+  simp [a, b, beq_false_of_ne c, beq_false_of_ne d]
 
 theorem held_ge (q : Nat) : mine q + hf q ≤ heldOf ArrayGlobal.hl q := by
   simp only [mine, hf, heldOf, ArrayGlobal.hl, List.lookup]
@@ -669,9 +758,9 @@ theorem held_ge (q : Nat) : mine q + hf q ≤ heldOf ArrayGlobal.hl q := by
 theorem discipline : Discipline Q hf s where
   inv := inv
   markHeld_le := RunState.markHeld_le_of_nil rfl Paused.held_ge
-  committed := RunState.committed_of_nil rfl Paused.held_ge
-  pendWF := GState.PendingWF.nil
-  pendPublic := GState.pendPublic_nil
+  committed := committed_of rfl rfl rfl rfl rfl (held_pend rfl (by decide) (by decide) (by decide))
+  pendWF := pendWF_of rfl rfl rfl rfl
+  pendPublic := GState.pendPublic_of_marks
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped a o ha _ h := by subst ha; exact absurd h (by decide)
@@ -689,12 +778,7 @@ theorem discipline : Discipline Q hf s where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge r a h := by
-    have h' := List.count_pos_iff.mp h
-    simp only [s, L, List.mem_singleton, InFlight.edgeInc.injEq] at h'
-    obtain ⟨rfl, rfl⟩ := h'
-    exact ⟨List.not_mem_nil, GState.not_reserved_nil rfl _,
-      fresh_not_visible (by decide) rfl (by decide) rfl, _, rfl, by decide⟩
+  pendingEdge := pendingEdges (by decide) rfl rfl (by decide) rfl rfl
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -729,7 +813,7 @@ def lv : List (Nat × Obj) :=
 def hlv : List (Nat × Nat) := [(0x500, 1), (0x700, 1), (0x100, 1), (0x200, 2), (0x300, 1)]
 
 def sv : RunState :=
-  ⟨⟨⟨.ofList lv, [], ArrayGlobal.V.blocks⟩, fun _ => none, heldOf hlv, L, [], [], [], [], [], []⟩, mine,
+  ⟨⟨⟨.ofList lv, [], ArrayGlobal.V.blocks⟩, fun _ => none, heldOf hlv, L, [], [], [], [], [], P⟩, mine,
       fun _ => False, fun _ => False⟩
 
 theorem held_ge_v (q : Nat) : mine q + hf q ≤ heldOf hlv q := by
@@ -743,9 +827,9 @@ theorem held_ge_v (q : Nat) : mine q + hf q ≤ heldOf hlv q := by
 theorem discipline_v : Discipline Q hf sv where
   inv := ⟨globalCount_of_check (l := lv) (hl := hlv) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl held_ge_v
-  committed := RunState.committed_of_nil rfl held_ge_v
-  pendWF := GState.PendingWF.nil
-  pendPublic := GState.pendPublic_nil
+  committed := committed_of rfl rfl rfl rfl rfl (held_pend rfl (by decide) (by decide) (by decide))
+  pendWF := pendWF_of rfl rfl rfl rfl
+  pendPublic := GState.pendPublic_of_marks
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped a o ha _ h := by subst ha; exact absurd h (by decide)
@@ -765,12 +849,7 @@ theorem discipline_v : Discipline Q hf sv where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge r a h := by
-    have h' := List.count_pos_iff.mp h
-    simp only [sv, L, List.mem_singleton, InFlight.edgeInc.injEq] at h'
-    obtain ⟨rfl, rfl⟩ := h'
-    exact ⟨List.not_mem_nil, GState.not_reserved_nil rfl _,
-      fresh_not_visible (by decide) rfl (by decide) rfl, _, rfl, by decide⟩
+  pendingEdge := pendingEdges (by decide) rfl rfl (by decide) rfl rfl
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -848,7 +927,7 @@ theorem discipline : Discipline Q hf s where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [s])
+  pendingEdge := .of_nil (by simp [s]) fun _ _ => by simp [s]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -1068,7 +1147,7 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp)
+  pendingEdge := .of_nil (by simp) fun _ _ => by simp
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -1197,7 +1276,7 @@ theorem discipline : Discipline Q hf s where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [s])
+  pendingEdge := .of_nil (by simp [s]) fun _ _ => by simp [s]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -1214,7 +1293,7 @@ theorem step : OtherStep A [] Q hf c p s s' := by
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
       OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ _ h => absurd h (by simp [s]), rfl, rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
   · show c y ≤ heldOf hl y
     rw [c_eq, held_eq]; split <;> omega
   · -- the stored `v` is multi-threaded already
@@ -1236,7 +1315,7 @@ theorem step : OtherStep A [] Q hf c p s s' := by
     · subst e
       cases hx
       by_cases ey : y = 0x80
-      · subst ey; exact .inr (.root (.inl (by decide)))
+      · subst ey; exact .inr (.inl (.root (.inl (by decide))))
       · simp [s, V₀, l, g₀, g₁, LeanHeap.ofList, List.lookup, ObjBody.refs, ObjBody.fields,
           IsScalar, Ne.symm ey] at hy
     · have : s'.g.V.heap x = s.g.V.heap x := by
@@ -1437,7 +1516,7 @@ theorem discipline : Discipline Q hf s where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [s])
+  pendingEdge := .of_nil (by simp [s]) fun _ _ => by simp [s]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -1475,7 +1554,7 @@ theorem step : OtherStep A [] Q hf c p s s' := by
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
       OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ _ h => absurd h (by simp [s]), rfl, rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
   · show c y ≤ heldOf hl y
     rw [c_eq, held_eq]; (repeat' split) <;> omega
   · -- the stored `v` is multi-threaded already
@@ -1497,7 +1576,7 @@ theorem step : OtherStep A [] Q hf c p s s' := by
     · subst e
       cases hx
       by_cases ey : y = 0x80
-      · subst ey; exact .inr (.root (.inl (by decide)))
+      · subst ey; exact .inr (.inl (.root (.inl (by decide))))
       · simp [s, V₀, l, g₀, g₁, LeanHeap.ofList, List.lookup, ObjBody.refs, ObjBody.fields,
           IsScalar, Ne.symm ey] at hy
     · have : s'.g.V.heap x = s.g.V.heap x := by
@@ -1574,7 +1653,7 @@ theorem discipline : Discipline Q hf s where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [s])
+  pendingEdge := .of_nil (by simp [s]) fun _ _ => by simp [s]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -1654,7 +1733,7 @@ theorem discipline : Discipline Q hf s where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [s])
+  pendingEdge := .of_nil (by simp [s]) fun _ _ => by simp [s]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -2027,7 +2106,7 @@ theorem run {rd : ByteReader} (hV : V₀.WF A rd) :
     (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
     rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
     (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
-    (fun _ _ h => absurd h (by simp [s₀]))
+    (.of_nil rfl fun _ _ => by simp [s₀])
     (discipline₀ rd).callDone) ?_
   · have := le₁ q
     simp only [s₀, held₁] at this ⊢
@@ -2043,20 +2122,20 @@ theorem run {rd : ByteReader} (hV : V₀.WF A rd) :
     (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
     rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
     (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
-    (fun _ _ h => absurd h (by simp [t₁]))
+    (.of_nil rfl fun _ _ => by simp [t₁])
     (fun _ h => absurd h (by simp [t₁]))) ?_
   refine .own (ownStep hV) ?_
   refine .env ((free rd hV).otherStep (inv₃ hV) hsh₃ hl₃ (RunState.consumed_of_nil rfl fun q => le₃ q) (RunState.pending_of_nil rfl fun q => le₃ q) rfl
     (fun x o ho hpos _ => no_st (.inr (.inr (.inl rfl))) (show mine₃ 0x400 = 0 by decide) x o ho hpos)
     rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
     (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
-    (fun _ _ h => absurd h (by simp [t₃, L₃]))
+    (.of_nil rfl fun _ _ => List.count_eq_zero.mpr (by simp [t₃, L₃]))
     (fun _ h => absurd h (by simp [t₃, L₃]))) ?_
   refine .env ((finish rd).otherStep hinv₄ hsh₄ hl₄ (RunState.consumed_of_nil rfl fun q => le₃ q) (RunState.pending_of_nil rfl fun q => le₃ q) rfl
     (fun x o ho hpos _ => no_st (.inr (.inr (.inr rfl))) (show mine₃ 0x400 = 0 by decide) x o ho hpos)
     rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
     (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
-    (fun _ _ h => absurd h (by simp [t₄]))
+    (.of_nil rfl fun _ _ => by simp [t₄])
     (fun _ h => absurd h (by simp [t₄]))) (.done _)
 
 /-- The theorems apply with the deletion paused across the call's step:
@@ -2230,7 +2309,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [u₀])
+  pendingEdge := .of_nil (by simp [u₀]) fun _ _ => by simp [u₀]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -2269,7 +2348,7 @@ theorem run {rd : ByteReader} (hV : V.WF A rd) :
       (RunState.pending_of_nil hnil (fun q => by rw [hm]; exact hc q) hp0 hi0) hm' (fun x _ _ _ _ => by rw [hm]) hraw hresv hmt hht
       (fun b hb => absurd hb (h0 b)) (by rw [hmk, hnil]; rfl) (fun _ h => absurd h (GState.not_reserved_nil hnil _))
       (fun _ h => absurd h (GState.not_reserved_nil hnil _))
-      (fun r a h => absurd h (by rw [hL r a]; exact Nat.lt_irrefl 0))
+      (.of_nil hp0 hL)
       (fun _ h => absurd h (by rw [hnil]; exact List.not_mem_nil)) hpd (GState.PendKept.of_nil hp0)
   refine .env (adm (start rd hV) hinv₀ hsh₀ hl₀ (start rd hV).consumed_le rfl rfl rfl rfl rfl rfl
     (fun _ h => by rcases h with h | h <;> cases h) rfl rfl (fun _ _ => by simp [u₀]) rfl (fun _ => rfl) rfl) ?_
@@ -2367,7 +2446,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [a₀])
+  pendingEdge := .of_nil (by simp [a₀]) fun _ _ => by simp [a₀]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -2417,7 +2496,7 @@ theorem run (rd : ByteReader) :
       (RunState.pending_of_nil hnil (fun _ => by rw [h0]; exact Nat.zero_le _) hp0 hi0) hm hmt' hht' (fun b hb => by
         rw [hmt, hht] at hb; rcases hb with h | h <;> cases h) hmk
       (fun _ h => absurd h (GState.not_reserved_nil hnil _)) (fun _ h => absurd h (GState.not_reserved_nil hnil _))
-      (fun r a h => absurd h (by rw [hL r a]; exact Nat.lt_irrefl 0)) hpd (GState.PendKept.of_nil hp0)
+      (.of_nil hp0 hL) hpd (GState.PendKept.of_nil hp0)
   have hinv₀ := (discipline rd).inv
   have hinv₁ := (alloc rd).inv hinv₀
   have hinv₃ := (adopt rd).inv hinv₁
@@ -2428,7 +2507,7 @@ theorem run (rd : ByteReader) :
       (RunState.consumed_of_nil rfl fun _ => by simp [a₁, C, ObjBody.refs, ObjBody.fields])
       (RunState.pending_of_nil rfl fun _ => by simp [a₁, C, ObjBody.refs, ObjBody.fields]) rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
       (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
-      (fun _ _ h => absurd h (by simp [a₁]))
+      (.of_nil rfl fun _ _ => by simp [a₁])
   exact .env (hz (alloc rd) hinv₀ rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun _ _ => by simp [a₀]) rfl (fun _ => rfl) rfl)
     (.env (hz (init rd) hinv₁ rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun _ _ => by simp [a₁]) rfl (fun _ => rfl) rfl)
     (.env hadopt (.env (hz (reserve rd) hinv₃ rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun _ _ => by simp [a₃]) rfl (fun _ => rfl) rfl)
@@ -2539,7 +2618,7 @@ theorem disciplineC (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0)
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [c₀])
+  pendingEdge := .of_nil (by simp [c₀]) fun _ _ => by simp [c₀]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -2583,7 +2662,7 @@ theorem runC (rd : ByteReader) :
         (RunState.pending_of_nil hnil (fun _ => by rw [h0]; exact Nat.zero_le _) hp0 hi0) hm hmt' hht'
         (keepsC hmt hht hr hp hb) hmk (fun _ h => absurd h (GState.not_reserved_nil hnil _))
         (fun _ h => absurd h (GState.not_reserved_nil hnil _))
-        (fun r a h => absurd h (by rw [hL r a]; exact Nat.lt_irrefl 0)) hpd (GState.PendKept.of_nil hp0)
+        (.of_nil hp0 hL) hpd (GState.PendKept.of_nil hp0)
   have h₁ : AllocStep A (fun _ => 0) (fun _ => 0) (c₀ rd).g (c₁ rd).g :=
     .alloc (p := 0x40) (n := 8) (by decide) (by decide)
       ⟨fun a o h => by simp [c₀, Vc, LeanHeap.ofList] at h, by simp only [c₀]; decide,
@@ -2948,7 +3027,7 @@ theorem discipline₀ : Discipline Q hf s₀ where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [s₀])
+  pendingEdge := .of_nil (by simp [s₀]) fun _ _ => by simp [s₀]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -2973,7 +3052,7 @@ theorem giveUp : OtherStep A [] Q hf (fun _ => 0) (single 0x80) s₀ s₁ := by
     fun x o _ _ hx => absurd (hsame x) (hx.heap_of_rd rfl), fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ _ h => absurd h (by simp [s₀]), rfl, rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
   · show 0 + 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   · show 0 + 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   · rcases hx with hx | hx
@@ -3014,7 +3093,7 @@ theorem store : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) s₁ s₂ := by
     fun x o _ _ hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ _ h => absurd h (by simp [s₁]), rfl, rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
   · show 0 + 0 + hf q ≤ held₁ q
     have := hf_le q; simp only [held₁]; omega
   · show 0 + 0 + hf q ≤ held₁ q
@@ -3055,7 +3134,7 @@ theorem retag : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) s₂ s₃ := by
     fun x o _ _ hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ _ h => absurd h (by simp [s₂]), rfl, rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
   · show 0 + 0 + hf q ≤ held₂ q
     have := hf_le q; simp only [held₂, held₁]; omega
   · show 0 + 0 + hf q ≤ held₂ q
@@ -3134,7 +3213,7 @@ theorem discipline₄ : Discipline Q hf t₄ where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [t₄])
+  pendingEdge := .of_nil (by simp [t₄]) fun _ _ => by simp [t₄]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -3157,7 +3236,7 @@ theorem storeDangling : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) t₄ t₅ 
     fun x o _ _ hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ _ h => absurd h (by simp [t₄]), rfl, rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
   · show 0 + 0 + hf q ≤ heldOf hl q
     have := hf_le q; omega
   · show 0 + 0 + hf q ≤ heldOf hl q
@@ -3303,7 +3382,7 @@ theorem admitted (hw : s.g.PendingWF) : Discipline (fun _ => False) (fun _ => 0)
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [s])
+  pendingEdge := .of_nil (by simp [s]) fun _ _ => by simp [s]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -3365,7 +3444,7 @@ theorem disc' : Discipline (fun _ => False) (fun _ => 0) s' where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [s'])
+  pendingEdge := .of_noWriters (by simp [s', GState.writers, PendingOp.writer?]) fun _ _ => by simp [s']
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
@@ -3376,8 +3455,34 @@ at 2, the call holding one reference. -/
 example : ¬ DropExhausts s'.g.V.heap 0x40 0x40 := fun h =>
   disc'.noSrcless_of_exhausts (show 1 ≤ s'.mine 0x40 by decide)
     (fun _ _ => ⟨by simp [s'], resetDown_eq_zero fun _ h => by simp [s'] at h⟩) h _
-    List.mem_cons_self rfl |>.elim (by simp [InFlight.src]) fun h => h.elim (fun ⟨_, h⟩ => by cases h)
-      (by intro h; cases h)
+    List.mem_cons_self rfl |>.elim (by simp [InFlight.src]) (by intro h; cases h)
+
+/-- Another thread's `mi_malloc` of a fresh block, the acquisition still in
+flight. -/
+def s'a : RunState :=
+  ⟨{ s'.g with V := { s'.g.V with pending := [(0x100, 16)] }, raw := [(0x100, 16)] },
+    heldOf [(0x40, 1)], fun _ => False, fun _ => False⟩
+
+/-- The allocation is another thread's step (`AllocStep.otherStep`) with an
+operation in flight: its `pendFrame` is the acquisition record's, whose lender,
+the parked reference, hangs from no object. -/
+example : OtherStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) s' s'a := by
+  have hal : AllocStep A (fun _ => 0) (fun _ => 0) s'.g s'a.g :=
+    .alloc (p := 0x100) (n := 16) (by decide) (by decide)
+      ⟨fun a o h => by
+          by_cases e : a = 0x40
+          · subst e; simp [s', LeanHeap.ofList] at h; subst h; decide
+          · simp [s', LeanHeap.ofList, List.lookup, beq_false_of_ne e] at h,
+        by simp [s'], by simp [s']⟩
+      rfl (fun _ _ => rfl) rfl rfl rfl rfl rfl rfl (by unfold Packable; decide) (by decide)
+  refine hal.otherStep disc'.inv (GState.not_byteChanged rfl) (fun q => ?_) (fun q => ?_) rfl rfl rfl
+    (fun b hb => by rcases hb with h | h <;> exact h.elim) rfl
+    (fun _ h => absurd h (GState.not_reserved_nil rfl _))
+    (fun _ h => absurd h (GState.not_reserved_nil rfl _)) disc'.pendingEdge rfl
+    (fun op hop y hy => by
+      simp only [s', List.mem_singleton] at hop; subst hop; cases hy)
+  · have := disc'.markHeld_le q; omega
+  · have := disc'.committed q; omega
 
 /-- The call's references are its argument's. -/
 theorem s'_mine : s'.mine = argRefs [0x40] := funext fun q => by
@@ -3493,7 +3598,7 @@ theorem disc₂ : Discipline (fun _ => False) (fun _ => 0) s₂ where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge _ _ h := absurd h (by simp [s₂])
+  pendingEdge := .of_noWriters (by simp [s₂, GState.writers, PendingOp.writer?]) fun _ _ => by simp [s₂]
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark

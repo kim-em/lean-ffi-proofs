@@ -157,7 +157,7 @@ theorem envSteps (rd : ByteReader) :
         · cases hb)
       rfl (fun _ h => absurd h (GState.not_reserved_nil rfl _))
       (fun _ h => absurd h (GState.not_reserved_nil rfl _))
-      (fun _ _ h => absurd h (by simp [σ₁, RunState.liftIn, a₀]))
+      hd₁.pendingEdge
   exact ⟨_, _, σ₂ σ₁, hO, rfl, rfl, fun _ _ _ _ _ _ _ _ => trivial⟩
 
 /-- **The run lifts**: from bytes laying out the empty view, the call's

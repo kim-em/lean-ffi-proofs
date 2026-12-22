@@ -261,7 +261,7 @@ theorem κQ_disc : Discipline Qs (fun _ => 0) κQ where
       fun ⟨⟨_, ho, h0⟩, _⟩ => absurd (str_rc ho) (by rw [h0]; decide),
     str_noReach fun _ h => by cases h⟩
   staleSource _ _ h := absurd h (by simp [κQ])
-  pendingEdge _ _ h := absurd h (by simp [κQ])
+  pendingEdge := .of_nil (by simp [κQ]) fun _ _ => by simp [κQ]
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
   reserved _ h := absurd h (GState.not_reserved_nil rfl _)
@@ -394,7 +394,7 @@ theorem disc_of {g : GState} {mine : Nat → Nat} (hinv : g.Inv) (hle : ∀ q, m
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource y x h := absurd (hst y x) (Nat.pos_iff_ne_zero.mp h)
-  pendingEdge r a h := absurd (he r a) (Nat.pos_iff_ne_zero.mp h)
+  pendingEdge := .of_nil hp he
   deletions := .empty hD hdels
   tokens := ⟨fun _ h => h.elim, fun _ h => (by rcases h with h | h <;> exact h.elim)⟩
   reserved _ h := absurd h (GState.not_reserved_nil hm _)
@@ -663,7 +663,7 @@ theorem κK_disc : Discipline kQ khf κK where
     · exact absurd h (by decide)
     · exact absurd e (by decide)
   staleSource _ _ h := absurd h (by simp [κK])
-  pendingEdge _ _ h := absurd h (by simp [κK])
+  pendingEdge := .of_nil (by simp [κK]) fun _ _ => by simp [κK]
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
   reserved _ h := absurd h (GState.not_reserved_nil rfl _)

@@ -429,7 +429,7 @@ theorem EnvStep.stale_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
     (hk : Q y ∨ Retained hf s y)
     (hy : (s'.V.heap y).isSome) (x : Nat) : s'.L.count (.stale y x) = s.L.count (.stale y x) := by
   obtain ⟨_, _, hL, _⟩ := h.ledger hsh
-  rcases hL with hL | ⟨y', o, o', -, hQ', hR', -, -, -, -, hother⟩
+  rcases hL with hL | ⟨y', o, o', -, hQ', hR', -, -, -, -, hother⟩ | ⟨-, hpl, -⟩
   · exact hL.stale hy hyD x
   · have hne : y ≠ y' := by
       rintro rfl
@@ -437,6 +437,7 @@ theorem EnvStep.stale_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
       · exact hQ' hk
       · exact hR' hk
     exact hother _ fun z e => hne (by cases e; rfl)
+  · exact hpl.count_eq (InFlight.untouched_stale y x)
 
 /-! ## Under the discipline the two footprints are one -/
 

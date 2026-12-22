@@ -114,13 +114,73 @@ theorem LedgerStep.newPos {R : Nat → Prop} {L L' : List InFlight} {H' : LeanHe
 /-- Another thread's step adds, about an object at the count 1 it leaves
 unchanged, no non-`stale` entry but positive corrections (a marking's
 steps, `EnvStep.mark` and `EnvStep.walk`, write a count they mark, so
-such an object is not among them). -/
+such an object is not among them). An edge writer's step, for an
+object to which no object has an edge but `stale` ones (`hu`) and none
+gains one (`hng`), adds none either: a store would add the edge, and a
+resolution's target is an outstanding slot's, an edge from a destination
+with no `stale` slot (`EdgeWriter.WF`, `hwf`). -/
 theorem EnvStep.newPos {c p : Nat → Nat} {s s' : GState} (h : EnvStep A Ψ Q hf c p s s')
     (hsh : s.DelShape) {q : Nat} {o : Obj} (ho : s.V.heap q = some o) (hrc : o.1.rc = 1)
-    (hH : s'.V.heap q = s.V.heap q) :
+    (hH : s'.V.heap q = s.V.heap q) (hng : s.NoGain s' q)
+    (hu : ∀ y oy, s.V.heap y = some oy → oy.2.refs.count q = s.L.count (.stale y q))
+    (hwf : ∀ w ∈ s.writers, w.WF s) :
     ∀ x ∈ s'.L, x.target = q → x.src = none → x ∈ s.L ∨ 0 < x.weight := by
   have ho' : s'.V.heap q = some o := by rw [hH, ho]
   cases h with
+  | pending hp =>
+    cases hp with
+    | start _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
+    | finish _ _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
+    | @store _ _ w hd cap xs a _ _ _ _ _ _ _ _ hV _ hL =>
+      intro x hx hxq _
+      rw [hL] at hx
+      split at hx
+      · next hown =>
+        rcases List.mem_append.mp hx with hx | hx
+        · exact .inl hx
+        · rw [List.mem_singleton] at hx; subst hx
+          simp only [InFlight.target] at hxq; subst hxq
+          have hs := ((EdgeWriter.owes_iff w a).1 hown).1
+          have := hng w.dst (hd, .array cap (xs ++ [a])) (by rw [hV]; simp [LeanHeap.set])
+          rw [‹s.V.heap w.dst = _›] at this
+          simp only [Option.map_some, Option.getD_some, array_refs_append] at this
+          simp [hs] at this
+          omega
+      · exact .inl hx
+    | @resolve _ _ w a o₁ L₀ hmem hne hall _ _ ho₁ _ _ _ _ _ hperm hL =>
+      intro x hx hxq _
+      rw [hL] at hx
+      rcases List.mem_append.mp hx with hx | hx
+      · exact .inl ((hperm.mem_iff).2 (List.mem_append_left _ hx))
+      · obtain ⟨-, rfl⟩ := List.mem_replicate.1 hx
+        simp only [InFlight.target] at hxq; subst hxq
+        obtain ⟨k, hk⟩ := List.exists_mem_of_ne_nil _ hne
+        have hwm : w ∈ s.writers := List.mem_filterMap.2 ⟨_, hmem, rfl⟩
+        have hwf' := hwf w hwm
+        obtain ⟨hd, cap, xs, hb, hlen, -⟩ := hwf'.body
+        obtain ⟨hkc, hns⟩ := hwf'.out k hk
+        have hsw : s.slotWord w.dst k = xs.getD k 0 := by simp [GState.slotWord, hb, ObjBody.elems]
+        have hxs : xs.getD k 0 ∈ xs := by
+          rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega)]
+          exact List.getElem_mem _
+        rw [hsw] at hns
+        have h1 := array_refs_count_pos (cap := cap) hxs hns
+        rw [← hsw, hall k hk] at h1
+        have := hu _ _ hb; simp only at this
+        rw [this, hwf'.noStale] at h1; omega
+    | @begin _ _ a n l o₁ _ _ _ _ ho₁ _ hun _ _ _ hL =>
+      intro x hx hxq _
+      rw [hL] at hx
+      rcases List.mem_append.mp hx with hx | hx
+      · exact .inl hx
+      · obtain ⟨-, rfl⟩ := List.mem_replicate.1 hx
+        simp only [InFlight.target] at hxq; subst hxq
+        rw [ho] at ho₁; cases ho₁
+        simp [isUnstuckMt, hrc] at hun
+    | commit _ _ _ _ _ _ _ _ hperm hL =>
+      intro x hx _ _
+      rw [hL] at hx
+      exact .inl ((hperm.mem_iff).2 (List.mem_append_left _ hx))
   | prim hp => exact hp.1.ledger.newPos (R := fun _ => False) hp.1.skipsUntracked id ho' hrc
   | @mark M _ _ hm =>
     have hqM : q ∉ M := fun hqM => by
@@ -201,12 +261,13 @@ theorem OwnStep.keepHolder {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A 
   rotate_left
   · -- a step of the call's own marking: the counts and the `stale` entries kept
     have he : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s.g s'.g := .walk hw.step
-    obtain ⟨⟨⟨o, ho, hrc⟩, hm1, hh1, -⟩, hst⟩ := hx
+    obtain ⟨⟨⟨o, ho, hrc⟩, hm1, hh1, hun⟩, hst⟩ := hx
     have ho' : s'.g.V.heap q = some o := by rw [hH, ho]
     have hh' : s'.g.held q = 1 := by rw [hw.step.held]; exact hh1
     have hm' : s'.mine q = 1 := by rw [hw.mine]; exact hm1
     have hL : StaleOnly s'.g.L q := hd'.inv.1.staleOnly_of_one ho' hrc hh' fun x hx' hxq hs => by
-      rcases he.newPos hd.deletions ho hrc hH x hx' hxq hs with hx' | hw'
+      rcases he.newPos hd.deletions ho hrc hH (hw.step.noGain q) hun.2.2
+          hd.pendingEdge.wf x hx' hxq hs with hx' | hw'
       · have := hSO x hx' hxq; rw [hs] at this; cases this
       · exact hw'
     refine ⟨hd'.inv.1.exclusive (fun y => by have := hd'.held_ge y; omega) (by omega) hL ho' hrc,
@@ -246,12 +307,19 @@ theorem OtherStep.keepHolder {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
   obtain ⟨hH, hst⟩ : s'.g.V.heap q = s.g.V.heap q ∧
       ∀ y, s'.g.L.count (.stale q y) = s.g.L.count (.stale q y) := by
     rcases nr' with nr | hcr
-    · exact h.keeps_unreached hsh (by rw [ho]; rfl) na nd nr
+    · exact h.keeps_unreached hsh (fun _ x hx => hd.pendAccessible hx) (by rw [ho]; rfl) na nd nr
     · exact h.callFrame hd hcr
   have ho' : s'.g.V.heap q = some o := by rw [hH, ho]
+  -- no object gains an edge to it: the other threads store only what they reach
+  have hng : s.g.NoGain s'.g q := fun y o' hy => Nat.le_of_not_lt fun hlt => by
+    rcases h.stores y o' q hy hlt with h0 | ha | ⟨-, op, hop, -, hpx⟩
+    · rw [ho] at h0; cases h0
+    · exact na ha.accessible
+    · exact na (hd.opAccessible hop hpx)
   have hc : c q = 0 := by have := h.notCall q; omega
   have hp : p q = 0 := Classical.byContradiction fun hp => by
-    rcases h.access_acquired q (by omega) with h0 | ha | ⟨-, ha⟩ | ⟨hwk, hr⟩ | ⟨hcl, hpr⟩
+    rcases h.access_acquired q (by omega) with h0 | ha | ⟨-, ha⟩ | ⟨hwk, hr⟩ | ⟨hcl, hpr⟩ |
+        ⟨-, op, hop, -, hpx⟩
     · rw [ho] at h0; cases h0
     · exact na ha.accessible
     · exact nd ha
@@ -260,11 +328,12 @@ theorem OtherStep.keepHolder {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
       · have := congrFun (h.step.zero_of_marks hwk.marks_ne) q; exact hp this
     · exact na (hpr.trans_roots fun r hr => .root (.inl (by
         have := h.notCall r; have := hcl.markHeld r; omega)))
+    · exact na (hd.opAccessible hop hpx)
   have hh' : s'.g.held q = 1 := by rw [h.step.held q]; omega
   have hm' : s'.mine q = 1 := by rw [h.mine_eq]; exact hm1
   have hSO : StaleOnly s.g.L q := hx.1.staleOnly
   have hL : StaleOnly s'.g.L q := hd'.inv.1.staleOnly_of_one ho' hrc hh' fun x hx' hxq hs => by
-    rcases h.step.newPos hsh ho hrc hH x hx' hxq hs with hx' | hw
+    rcases h.step.newPos hsh ho hrc hH hng hx.1.2.2.2.2.2 hd.pendingEdge.wf x hx' hxq hs with hx' | hw
     · have := hSO x hx' hxq; rw [hs] at this; cases this
     · exact hw
   exact ⟨⟨hd'.inv.1.exclusive (fun y => by have := hd'.held_ge y; omega) (by omega) hL ho' hrc,

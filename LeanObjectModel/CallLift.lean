@@ -967,11 +967,11 @@ The conditions are sufficient, not exact: they ask of everything the
 call can read what only the objects its run touches need. Legal runs
 whose every step meets `LiftStepOK` fail them, for example a callee
 returning an object of `Q` it never changes beside a drop of another
-argument (`protect`), a run that never drops an argument whose only
-reference besides the call's is a writer's slot with its increment
-still pending (`edgeInc`: the entry discounts the slot, so neither a
-balance nor an edge keeps the argument, and `reads` asks a margin of
-every object the call reads, not only of those its run drops), and the
+argument (`protect`), a run that never drops an argument the call
+alone holds which the ledger names in a zero `reset` (a sourceless
+entry crediting nothing, so neither a balance nor an edge keeps the
+argument, and `reads` asks a margin of every object the call reads, not
+only of those its run drops), and the
 drop freeing a leaf
 root at `2 ^ 48` on `aarch64_va52`, which the deletion helper receives
 directly and never enqueues (`storage`). Such runs still lift step by
@@ -1007,6 +1007,104 @@ theorem GState.ChainTo.present {g : GState} {chain : List Nat} {a : Nat} (h : g.
     obtain ⟨o, ho, -⟩ := hsrc
     exact ⟨o, ho⟩
 
+/-- **A tracked object's balance** on a prefix `L` of the ledger, with
+the threads' references outside the call as the base: with no skipped
+acquisition and no undercounting reset of it on `L`, its lenders'
+parked references and its credits are within it (`Discipline.committed`,
+the suffix's acquisitions only adding slack). -/
+theorem Discipline.keptBalance_le {L K : List InFlight} (hd : Discipline Q hf κ)
+    (hL : κ.g.L = L ++ K) {y : Nat} (h1 : L.count (.skippedInc y) = 0) (h2 : resetDown L y = 0) :
+    ((κ.g.pendHeld y + L.count (.decPending y) + L.count (.skippedDrop y) +
+      L.count (.ghost y) + resetUp L y : Nat) : Int) ≤
+      keptBalance (fun q => κ.g.held q - κ.mine q) L y := by
+  have hc := hd.committed y
+  rw [hL, List.count_append] at hc
+  unfold keptBalance; rw [ledgerAt_eq_counts]; unfold acquiring
+  rw [h1, h2]; simp only []; omega
+
+/-- **An owning edge from a kept object keeps its target** (`Kept.edge`),
+allocated and off the deletion list, on a prefix `L` of the ledger:
+when tracked, with no skipped acquisition and no undercounting reset of
+it on `L` (`Discipline.keptBalance_le`). -/
+theorem Discipline.kept_edge {L K : List InFlight} (hd : Discipline Q hf κ)
+    (hL : κ.g.L = L ++ K) {y x : Nat} {ox : Obj}
+    (hy : Kept (fun q => κ.g.held q - κ.mine q) L κ.g.D κ.g.V.heap y) (he : κ.g.OwnsEdge y x)
+    (hxD : x ∉ κ.g.D) (hox : κ.g.V.heap x = some ox)
+    (hneg : (rcKind ox.1.rc).logical.isSome → L.count (.skippedInc x) = 0 ∧ resetDown L x = 0) :
+    Kept (fun q => κ.g.held q - κ.mine q) L κ.g.D κ.g.V.heap x := by
+  obtain ⟨oy, hoy, hlt⟩ := he
+  rw [hL, List.count_append, List.count_append] at hlt
+  cases hl : (rcKind ox.1.rc).logical with
+  | none => exact .untracked hox hl
+  | some n =>
+    have hn := hneg (by rw [hl]; rfl)
+    have := hd.keptBalance_le hL hn.1 hn.2
+    exact .edge hy hoy (by omega) hxD (by omega)
+
+/-- **The attributed increments' premise, from the writers' lender
+records** (`hedge` of `Discipline.callReads_at`, `callReads_lift` and
+`callReads`): at a call's state, as there, every attributed increment's
+target the call reads at a tracked count is kept, given no skipped
+acquisition or undercounting reset (on `L`) of a tracked object the call
+reads or a writer's node (its copy's source). The target's writer's
+lender (`PendingEdgesWF.edgeLender`, `EdgeWriter.WF.lend`) is its
+destination or its copy's source, with an owning edge to the target,
+off the deletion list and parked by the writer, so a funded root when
+tracked (`Discipline.committed`); a destination has no negative
+correction (`EdgeWriter.WF.noNeg`). -/
+theorem Discipline.hedge_of_writers {L K : List InFlight} {s : CallState} (hd : Discipline Q hf κ)
+    (hL : κ.g.L = L ++ K) (hV : s.view = κ.g.V) (hheld : s.held = κ.mine)
+    (hroots : ∀ g, G g → 0 < hf g ∨ (∃ o, κ.g.V.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D)
+    (hneg : ∀ y o, κ.g.V.heap y = some o → (rcKind o.1.rc).logical.isSome →
+      (s.Reads G y ∨ ∃ w ∈ κ.g.writers, y ∈ w.nodes) →
+      L.count (.skippedInc y) = 0 ∧ resetDown L y = 0) :
+    ∀ r c o, InFlight.edgeInc r c ∈ L → s.Reads G c → κ.g.V.heap c = some o →
+      (rcKind o.1.rc).logical.isSome →
+      Kept (fun q => κ.g.held q - κ.mine q) L κ.g.D κ.g.V.heap c := by
+  intro r c o hx hc ho _
+  have hle : ∀ q, κ.mine q ≤ κ.g.held q := fun q => by have := hd.held_ge q; omega
+  have hcD : c ∉ κ.g.D := (CallState.Reads.callAccessible_of_discipline hd (by rw [hV])
+      (fun q hq => hq.elim (fun h => .inl (by rw [hheld] at h; omega))
+        fun h => (hroots q h).imp (fun h => by omega) id) hc).2
+  have hmem : ∀ x ∈ L, x ∈ κ.g.L := fun x hx => by rw [hL]; exact List.mem_append_left _ hx
+  obtain ⟨w, hw, y, hy, hown⟩ := hd.pendingEdge.edgeLender (r := r) (a := c) (by
+    rw [hL, List.count_append]; have := List.count_pos_iff.mpr hx; omega)
+  have hop := GState.writer_mem hw
+  have hyn : y = w.dst ∨ y ∈ w.nodes :=
+    hy.imp_right fun h => by simp [EdgeWriter.nodes, h]
+  have hyD : y ∉ κ.g.D := by
+    rcases hyn with rfl | hyn
+    · exact (hd.pendingEdge.wf w hw).notD
+    · exact (hd.pendWF.lender _ hop y hyn).1
+  have hpk : 1 ≤ κ.g.pendHeld y := by
+    rcases hyn with rfl | hyn
+    · have h1 := PendingOp.parked_le_pendHeld hop w.dst
+      have h2 := EdgeWriter.parked_dst w
+      simp only [PendingOp.parked] at h1; omega
+    · exact GState.pendHeld_writerNode hop hyn
+  -- no negative correction of the lender: a destination's by `noNeg`, a node's by `hneg`
+  have hny : ∀ oy, κ.g.V.heap y = some oy → (rcKind oy.1.rc).logical.isSome →
+      L.count (.skippedInc y) = 0 ∧ resetDown L y = 0 := fun oy hoy ht => by
+    rcases hyn with rfl | hyn
+    · have hnn := (hd.pendingEdge.wf w hw).noNeg
+      refine ⟨List.count_eq_zero.mpr fun hx => ?_, resetDown_eq_zero fun d hx => ?_⟩
+      · rcases hnn _ (hmem _ hx) rfl with h | h
+        · cases h
+        · simp [InFlight.weight] at h
+      · rcases hnn _ (hmem _ hx) rfl with h | h
+        · cases h
+        · exact h
+    · exact hneg y oy hoy ht (.inr ⟨w, hw, hyn⟩)
+  obtain ⟨oy, hoy, -⟩ := id hown
+  have hky : Kept (fun q => κ.g.held q - κ.mine q) L κ.g.D κ.g.V.heap y := by
+    cases hl : (rcKind oy.1.rc).logical with
+    | none => exact .untracked hoy hl
+    | some n =>
+      have hn := hny oy hoy (by rw [hl]; rfl)
+      have := hd.keptBalance_le hL hn.1 hn.2
+      exact .root hyD (by omega)
+  exact hd.kept_edge hL hky hown hcD ho fun ht => hneg c o ho ht (.inl hc)
+
 /-- **The ledger premise at a call's state, from the discipline**
 (`CallReads`, `LiftEntry.reads`), at a state `κ` whose view is the
 call's state's, whose call holds what that state holds, and whose
@@ -1039,8 +1137,9 @@ Three premises are interim, for what the discipline does not yet give:
 - `hedge`, every attributed increment's target the call reads at a
   tracked count kept: the writer's slot backs it, but its own entry
   cancels that edge in the count, so the target may be held by the
-  call's references alone; to be discharged by recording the writer's
-  lender (D2b). -/
+  call's references alone. The writer's lender records discharge it
+  (`Discipline.hedge_of_writers`), given `hneg` of the writers' copy
+  sources too. -/
 theorem Discipline.callReads_at {L K : List InFlight} {s : CallState} (hd : Discipline Q hf κ)
     (hL : κ.g.L = L ++ K) (hV : s.view = κ.g.V) (hheld : s.held = κ.mine)
     (hroots : ∀ g, G g → 0 < hf g ∨ (∃ o, κ.g.V.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D)
@@ -1071,26 +1170,17 @@ theorem Discipline.callReads_at {L K : List InFlight} {s : CallState} (hd : Disc
         (∃ oa, κ.g.V.heap a = some oa ∧ (rcKind oa.1.rc).logical.isSome) ∧ y ∈ l.nodes) →
       ((κ.g.pendHeld y + L.count (.decPending y) + L.count (.skippedDrop y) +
         L.count (.ghost y) + resetUp L y : Nat) : Int) ≤
-        keptBalance (fun q => κ.g.held q - κ.mine q) L y := fun y o ho ht hrel => by
-    obtain ⟨h1, h2⟩ := hneg y o ho ht hrel
-    have hc := hd.committed y
-    rw [hL, List.count_append] at hc
-    unfold keptBalance; rw [ledgerAt_eq_counts]; unfold acquiring
-    rw [h1, h2]; simp only []; omega
+        keptBalance (fun q => κ.g.held q - κ.mine q) L y := fun y o ho ht hrel =>
+    hd.keptBalance_le hL (hneg y o ho ht hrel).1 (hneg y o ho ht hrel).2
   -- an owning edge from a kept object keeps an allocated one off the deletion list
   have hstep : ∀ y x ox, Kept (fun q => κ.g.held q - κ.mine q) L κ.g.D κ.g.V.heap y →
       κ.g.OwnsEdge y x → x ∉ κ.g.D → κ.g.V.heap x = some ox →
       (s.Reads G x ∨ ∃ a n l, PendingOp.acquire a n l ∈ κ.g.pend ∧
         s.Reads G a ∧
         (∃ oa, κ.g.V.heap a = some oa ∧ (rcKind oa.1.rc).logical.isSome) ∧ x ∈ l.nodes) →
-      Kept (fun q => κ.g.held q - κ.mine q) L κ.g.D κ.g.V.heap x := by
-    intro y x ox hy ⟨oy, hoy, hlt⟩ hxD hox hrel
-    rw [hL, List.count_append, List.count_append] at hlt
-    cases hl : (rcKind ox.1.rc).logical with
-    | none => exact .untracked hox hl
-    | some n =>
-      have := hbal x ox hox (by rw [hl]; rfl) hrel
-      exact .edge hy hoy (by omega) hxD (by omega)
+      Kept (fun q => κ.g.held q - κ.mine q) L κ.g.D κ.g.V.heap x :=
+    fun y x ox hy he hxD hox hrel =>
+      hd.kept_edge hL hy he hxD hox fun ht => hneg x ox hox ht hrel
   -- a lender's chain keeps its target
   have hchain : ∀ c ox (l : Lender), l.nodes ≠ [] → l.OK κ.g c →
       (∀ y ∈ l.nodes, ∃ a n l, PendingOp.acquire a n l ∈ κ.g.pend ∧
@@ -1121,7 +1211,7 @@ theorem Discipline.callReads_at {L K : List InFlight} {s : CallState} (hd : Disc
           (.inr (hnode _ (List.getElem_mem hk)))
     exact hstep src c ox (hall src (List.mem_of_getLast? hlast)) hsrc hcD hox (.inl hcr)
   refine ⟨fun x hx c hc => ?_, fun r b hp => by
-      obtain ⟨o, ho, hle'⟩ := (hd.pendingEdge r b (by rw [hL, List.count_append]; omega)).2.2.2
+      obtain ⟨o, ho, hle'⟩ := (hd.pendingEdge.edge_le r b (by rw [hL, List.count_append]; omega)).2.2.2
       rw [hL, List.count_append, List.count_append] at hle'
       exact ⟨o, by rw [hV]; exact ho, by omega⟩,
     fun x hx c hc ht o ho htr => ?_⟩
@@ -1132,7 +1222,7 @@ theorem Discipline.callReads_at {L K : List InFlight} {s : CallState} (hd : Disc
         simp only [InFlight.src, Option.some.injEq] at h; subst h
         have := hd.noStale hv b; rw [hL, List.count_append] at this; have := List.count_pos_iff.mpr hx; omega
       | _ => simp [InFlight.src] at h
-    · subst e; exact (hd.pendingEdge c b (by
+    · subst e; exact (hd.pendingEdge.edge_le c b (by
       rw [hL, List.count_append]; have := List.count_pos_iff.mpr hx; omega)).2.2.1 hv
   rw [hV] at ho ⊢
   have hcD := (hacc c hc).2
