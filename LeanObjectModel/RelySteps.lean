@@ -4005,10 +4005,12 @@ theorem GState.keepQ_lookup_logHeap {g : GState} {Q : Nat → Prop} {o o' : Obj}
     obtain ⟨o₁, ho₁, he, -⟩ := GState.logHeap_some ho
     exact h u h1 h2 a o₁ hq ho₁ (by rw [he]; exact hn)
 
-/-- And it implies the rule read in the heap alone: reach through the
-heap's stable slots is reach through those of the heap retention reads
-(`OwnedReach.stable_logHeap`), so the heap retention reads admits no
-update the heap alone rejects. The converse need not hold while a
+/-- `UpdateStep.keepQ`'s rule, reach read through the stable slots of the
+heap retention reads, implies the rule read in the heap alone: reach
+through the heap's stable slots is reach through those of the heap
+retention reads (`OwnedReach.stable_logHeap`), so the rule read in the
+heap retention reads admits no update the rule read in the heap alone
+rejects. The converse need not hold while a
 window is open: the heap's ref then holds no edge to the word the window
 saved, which retention still reads (`StableReach`). -/
 theorem GState.keepQ_phys {g : GState} {Q : Nat → Prop} {o o' : Obj}
@@ -4756,9 +4758,13 @@ asks nothing of it: the discipline never counts on a closure slot,
 which another thread may claim of a shared thunk at any step. The rule
 is implied by the same rule over every slot and owning edge
 (`UpdateAct.keepQ_of_refs`). It looks the protected objects up in the
-heap and follows reach in the heap retention reads; looking them up
-there too is the same rule (`GState.keepQ_lookup_logHeap`), and it
-implies the rule read in the heap alone (`GState.keepQ_phys`). That rule is frame-independent, so it
+heap and follows reach through the stable slots of the heap retention
+reads; looking them up there too is the same rule
+(`GState.keepQ_lookup_logHeap`), and it implies the rule read in the
+heap alone (`GState.keepQ_phys`). The updated object `o` is the heap's:
+an update's target is unshared, so no get window is open on it
+(`GState.PendingWF.getWin_none`) and the heap retention reads holds the
+same body there. That rule is frame-independent, so it
 holds of a frame's every enclosing frame (`OwnStepM.resume`); it is
 stronger than what retention needs: an update emptying the object's
 last stable slot on a path to a multi-threaded object of `Q` is outside
