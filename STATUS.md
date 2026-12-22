@@ -1562,7 +1562,10 @@ and its exit are on main.
     object of `Q` (`OwnStep` forbids it, `CodeSpec.Legal` does not: a
     legal callee may free an exclusive argument the discipline lets be
     in `Q`, which no `GRun` matches, `GRun.call` keeping
-    `Discipline.present`).
+    `Discipline.present`), and one on reservations (on a profile wider
+    than 48 bits `CallStep.reserve` may reserve a free-only block at or
+    above `2^48`, where `AllocStep.reserve` asks `Packable`; this bars a
+    step-by-step lifting, not an endpoint-only witness).
     Deriving it from `CodeSpec.Legal` would need: an own step for an
     in-place write (`CallStep.write` has no `OwnStep`; item D adds
     in-place own updates of protected objects, and unprotected
@@ -1639,9 +1642,11 @@ and its exit are on main.
     the composed run of `apply_oversat` to the state `OverExit` names,
     where the second round's commitment over a protected object with a
     pending increment holds, and another thread's marking start there
-    (`MarkSplit.start` on a private object of its own; its lifting to an
-    `OtherStep` is not built) parking a reference to it, after which the
-    commitment fails. Not tested: the
+    (`MarkSplit.start` on a private object of its own, an `OtherStep`
+    appended to the composed run) parking a reference to it, after which
+    the commitment fails; and the exclusive closure's retired-block token
+    taken at every state `OverEntry` names and spent at every state
+    `OverExit` names. Not tested: the
     shared-number branch's derived domain
     (`BigResult.ownRun_of_discipline`, a corollary of
     `BigResult.ownRun` and `Discipline.incDomain_root`).

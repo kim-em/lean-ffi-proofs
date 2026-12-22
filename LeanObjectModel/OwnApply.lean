@@ -415,7 +415,11 @@ excludes only those the drop can exhaust), and a premise relating the
 legal run to the caller's protected objects `Q`: that it changes no
 single-threaded object of `Q`, which `OwnStep` forbids and
 `CodeSpec.Legal` does not (a legal callee may free an exclusive argument
-the discipline lets be in `Q`, which no `GRun` matches). `ApplyDom` asks it only at
+the discipline lets be in `Q`, which no `GRun` matches), and, for a
+step-by-step lifting, one on reservations: on a profile wider than 48
+bits `CallStep.reserve` may reserve a free-only block at or above
+`2^48`, where `AllocStep.reserve` asks `Packable` (an endpoint-only
+witness need not follow the trace). `ApplyDom` asks it only at
 the entries the composition builds (`ReleaseEntry`, `OverEntry`), and
 asks what runs after the code at the end of the run it names, through
 `P`. -/
