@@ -1664,7 +1664,8 @@ and its exit are on main.
     what neither the discipline, the layout nor the operation rules
     give, and every clause of it follows, at every state of the run
     (`LiftStepOK.of_entry`), from conditions on the entry alone that the
-    run keeps (`LiftEntry`): the ledger premise (`CallReads`), the
+    run keeps (`LiftEntry`): the ledger premise (`CallReads` at the
+    threads' references outside the call, `Discipline.callReads`), the
     storage of what the call reads (`DropStorage`), the declared globals
     held by the caller or persistent, no object of `Q` read but a
     persistent one, and the counts in range; what a later state reads
@@ -2201,11 +2202,16 @@ and its exit are on main.
     count after the recording step (the only counts it can then have),
     which no later drop frees (`UntrackedSkips.not_freed`), and the call
     keeps it untracked. For a run whose operations are not known, a
-    callee's, the premise `CallReads` (no entry from an object the call
-    reads, each about one at a tracked count a `stale` edge or about an
-    object the references outside the call and its entries keep
-    referenced) gives every step's condition and holds at the next state
-    (`CallGlobal.stepLedgerOK`, `CallReads.next`,
+    callee's, the premise `CallReads` (no entry discounting an edge of
+    an object the call reads, each attributed increment backed by its
+    edge, and each entry about one at a tracked count a `stale` edge or
+    about a kept object, `Kept`: one whose balance on the ledger,
+    `keptBalance`, over a base of references outside the call is at
+    least one, one at an untracked count, or one of balance at least
+    zero an owning edge from a kept object reaches; a drop margin, not
+    a liveness witness) gives every step's condition and holds at the
+    next state, every operation keeping a kept object's body
+    (`CallGlobal.stepLedgerOK`, `CallReads.next`, `CallStep.keeps`,
     `LegalRun.callGlobal_reads`, `CallPost.globalInv_reads`). `DecEach`,
     under each drop's condition at the view it runs on
     (`DecEach.globalInv`, exactly its drops' skips, `DecEachSkips`) or
@@ -2229,8 +2235,12 @@ and its exit are on main.
     (the value's reference the thunk's, the value returned borrowed),
     `ThunkForce` the forcing by one thread (a shared thunk, whose
     forcing may mark the value or wait, is outside it, as
-    `ThunkForcePre`'s `Unshared` says), each with `CallReads` and the
-    layout on the result and some skips appended at untracked counts
+    `ThunkForcePre`'s `Unshared` says; forcing also asks that clearing
+    the thunk's slot keep kept the kept target of each entry without a
+    source at a tracked count, `ThunkKeptOff`, which fails when only the
+    slot's edge keeps such a target; objects only `stale` entries or no
+    entry are about may lose their witness), each with
+    `CallReads` and the layout on the result and some skips appended at untracked counts
     (which skips is stated of each code's run, `CodeCall.globalInv`, not
     of the application), through every arm at every depth
     (`ApplyAux.callGlobal`: `DecEach`, `fix_args`, `ReleaseClosure`,
@@ -2244,18 +2254,24 @@ and its exit are on main.
     say) is covered, its edges counted as `GlobalCount` counts them, and
     an object the call does not read need not be encoded. `CallReads`
     does not follow from the sequential preconditions (`EntryOK`,
-    `RCSoundMT`), which state no ledger; it holds with an empty one. It is sufficient,
-    not exact: an object kept
-    above a drop's reach only by an owning edge from an object the call
-    cannot read does not count as kept referenced, so a non-`stale`
-    entry about it is rejected (a run whose steps are known is covered
-    by `RunLedgerOK` directly). Non-vacuity
+    `RCSoundMT`), which state no ledger; it holds with an empty one
+    (`CallReads.nil`), and at a lifted call's entry the discipline gives
+    it (`Discipline.callReads`, below). It is sufficient, not exact: a
+    drop's margin is asked of every object the call reads, not of those
+    its run touches (a run whose steps are known is covered by
+    `RunLedgerOK` directly). Non-vacuity
     (`tests/LeanObjectModelTests/CallGlobal.lean`): a call dropping a
     capture at a frozen count, from a ledger with an earlier skip of it,
     every `TraceSkips` of the run exactly the drop's skip; a pending
     transfer on an object the call holds that no drop of the call can
-    exhaust, admitted by every step's condition and by `CallReads` with
-    the object kept referenced, not with none; a `DecEach` whose first
+    exhaust, admitted by every step's condition and by `CallReads`, the
+    object kept by the pending drop's credit, not by a bound on the
+    references outside the call alone; a pending acquisition with no
+    lender on a string at count 1, over the invariant, which the call's
+    drop exhausts, rejected; a thunk at a stuck count whose closure only
+    the slot's edge keeps, the premise holding before forcing and
+    failing after the slot is cleared, so `ThunkKeptOff` fails, which
+    holds with one reference outside the call; a `DecEach` whose first
     drop changes the count the second drop's condition is evaluated at,
     including one where that condition fails though the one at entry
     holds; a retain of an object at count 1 with an entry from it,
@@ -2505,9 +2521,25 @@ and its exit are on main.
       callee's own steps alone: no other thread steps inside the code,
       only around it) under the
       lift's conditions on the code's entry (`LiftEntry`, the entry on
-      `GRun.call` below). That the runtime and the other threads
-      preserve the ledger premise (`CallReads`) through a call stays a
-      trusted premise. Toward deriving it, the discipline records each
+      `GRun.call` below). The ledger premise (`CallReads`, `LiftEntry.reads`
+      at the base `κ.g.held - κ.mine`) follows from the discipline at the
+      call's entry (`Discipline.callReads`: what the call reads is
+      visible, so no entry discounts its edges; a credit or a parked
+      lender funds a root; a lender's chain of owning edges keeps its
+      target, `Kept.edge`), under three interim premises: no skipped
+      acquisition or undercounting reset of a tracked object the call
+      reads or the chain of a tracked read object's lender passes through
+      (`hneg`), which the
+      discipline's `skipped` and `undercount` give for `Q` alone (D2e:
+      extend them to every object); every tracked object the call reads
+      with a zero reset kept by other means (`hzero`: `undercount` is
+      about negative resets only, and the markings record none,
+      `markResetLedger`, so a clause excluding them is to come with
+      D2e); and every attributed increment's tracked target the call
+      reads kept (`hedge`, D2b: the writer's lender records). That
+      the other threads preserve it through a call (a fixed-ledger
+      sequential segment here) stays open. Toward deriving those, the
+      discipline records each
       pending acquisition's lender (`GState.pend`, `Discipline.pendWF`:
       a reference parked for it, or a chain of owning edges to it from
       an object a reference is parked to or from a persistent one; one

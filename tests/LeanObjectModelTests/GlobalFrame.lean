@@ -50,14 +50,16 @@ example (E : RuntimeEnv A) :
     GlobalProtected stExt stL stView.heap 0x100 ∧
     SameShape stView.heap (stView.freeObj 0x40).heap 0x100 := by
   have hap := st_apply E (readerOf stEnc)
-  have hR : CallReads (fun _ => False) (fun _ => False) stL
-      (CallState.entry [0x40, 0x200] stView (readerOf stEnc)) := fun x hx c hc => by
-    simp only [stL, List.mem_singleton] at hx; subst hx
-    rcases st_reads hc with rfl | rfl
-    · exact ⟨by decide, fun _ _ _ _ => .inl rfl⟩
-    · exact ⟨by decide, fun h => absurd h (by decide)⟩
-  have hf := Apply.globalFrame (Q := fun _ => False) idSpecs_legalLaid
-    (RuntimeEnv.packable_of_le E (by decide)) idSpecs_globals (fun _ h => h.elim) (fun _ h => h.elim)
+  have hR : CallReads (fun _ => False) (fun _ => 0) stL []
+      (CallState.entry [0x40, 0x200] stView (readerOf stEnc)) :=
+    ⟨fun x hx c hc => by
+        simp only [stL, List.mem_singleton] at hx; subst hx
+        rcases st_reads hc with rfl | rfl <;> exact ⟨by decide, fun _ h => by cases h⟩,
+      fun r b h => by simp [stL] at h,
+      fun x hx c _ _ _ _ _ => by
+        simp only [stL, List.mem_singleton] at hx; subst hx; exact .inl rfl⟩
+  have hf := Apply.globalFrame (B := fun _ => 0) idSpecs_legalLaid
+    (RuntimeEnv.packable_of_le E (by decide)) idSpecs_globals (fun _ h => h.elim) (fun _ => Nat.zero_le _)
     (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; decide) st_readsLaid st_inv
     (UntrackedSkips.nil _) stView_rcRange hR hap
   have hfree : (stView.freeObj 0x40).heap 0x40 = none := by
@@ -97,6 +99,10 @@ theorem ktView_heap {c : Nat} {o : Obj} (h : ktView.heap c = some o) :
       · split at h
         · next he => cases h; exact .inr (.inr (.inr ⟨by simpa using he, rfl⟩))
         · cases h
+
+/-- With no ledger, clearing the thunk's slot asks nothing
+(`keptOff_nil`). -/
+theorem kt_keptOff : ThunkKeptOff (fun _ => 0) [] [] 0xC0 ktView := keptOff_nil
 
 theorem ktView_wf : ktView.WF A (readerOf ktList) := by
   have hok : HeapListOK A ktList := by decide
@@ -193,22 +199,23 @@ example (E : RuntimeEnv A) : ∃ rd',
     CallGlobal.entry_laid hW (kt_inv.congr_held fun q => by
       show ktExt q = ktExt q + argRefs [] q; rw [argRefs_nil, Nat.add_zero])
       (UntrackedSkips.nil _) (rcRange_of_wf ktView_wf)
-  have hR : CallReads (· = 0xC0) (fun _ => False) [] (CallState.entry [] ktView (readerOf ktList)) :=
-    fun _ h => nomatch h
+  have hR : CallReads (· = 0xC0) (fun _ => 0) [] [] (CallState.entry [] ktView (readerOf ktList)) :=
+    CallReads.nil
+  have hoff : ThunkKeptOff (fun _ => 0) [] [] 0xC0 ktView := kt_keptOff
   have hS := RuntimeEnv.packable_of_le E (by decide)
   have hSG : ∀ fn spec, constSpecs fn = some spec → ∀ q, spec.globals q → q = 0xC0 :=
     fun fn spec h q hq => (constSpecs_globals fn spec h q hq).elim
   have hG : ∀ g, g = 0xC0 → 0 < ktExt g := fun g hg => by subst hg; decide
-  have hframe := ThunkForce.globalFrame (Q := fun _ => False) constSpecs_legalLaid hS hSG hG
-    (fun _ h => h.elim) hW rfl hC hR hf
+  have hframe := ThunkForce.globalFrame (B := fun _ => 0) constSpecs_legalLaid hS hSG hG
+    (fun _ => Nat.zero_le _) hW rfl hC hR hoff hf
   have hkept : GlobalProtectedOff 0xC0 ktExt [] ktView.heap 0x100 := .root ⟨by decide, by decide⟩
   have hx : LeanRepr.boxed ktView.heap "" 0x100 :=
     ⟨by decide, ⟨1, 0, 0, Layout.tagString⟩, 1, by decide, rfl⟩
   refine ⟨rd', hf, hframe,
     hframe.bytes _ (.inl ⟨_, List.mem_singleton_self _, by decide, by decide⟩),
     hframe.bytes _ (.inr ⟨0x100, strObj 1, hkept, rfl, by decide, by decide⟩), hkept,
-    ThunkForce.keeps_repr_global (Q := fun _ => False) constSpecs_legalLaid hS hSG hG
-      (fun _ h => h.elim) hW rfl hC hR hf
+    ThunkForce.keeps_repr_global (B := fun _ => 0) constSpecs_legalLaid hS hSG hG
+      (fun _ => Nat.zero_le _) hW rfl hC hR hoff hf
       (fun a ha => Footprint.globalProtectedOff (L := []) (by decide)
         (fun y hy => by rw [kt_footprint hy]; decide) (fun _ _ _ h => nomatch h) ha) hx,
     .edge (y := 0xC0) (.root (by decide)) (o := (thunkHdr, .sealed .thunk 24 [0, 0x80])) rfl
@@ -259,10 +266,10 @@ example (E : RuntimeEnv A) : ∃ rd' rd'',
     CallGlobal.entry_laid hW (kt_inv.congr_held fun q => by
       show ktExt q = ktExt q + argRefs [] q; rw [argRefs_nil, Nat.add_zero])
       (UntrackedSkips.nil _) (rcRange_of_wf ktView_wf)
-  obtain ⟨K₂, hC', -, hW', -⟩ := ThunkForce.callGlobal (Q := fun _ => False) constSpecs_legalLaid
+  obtain ⟨K₂, hC', -, hW', -⟩ := ThunkForce.callGlobal (B := fun _ => 0) constSpecs_legalLaid
     (RuntimeEnv.packable_of_le E (by decide))
     (fun fn spec h q hq => (constSpecs_globals fn spec h q hq).elim)
-    (fun g hg => by subst hg; decide) (fun _ h => h.elim) hW rfl hC (fun _ h => nomatch h) hf
+    (fun g hg => by subst hg; decide) (fun _ => Nat.zero_le _) hW rfl hC CallReads.nil kt_keptOff hf
   have hg := kt_getOwn constSpecs E rd'
   have hp : GlobalProtected ktExt [] ktForced.heap 0xC0 := .root (by decide)
   refine ⟨rd', _, hg, ThunkGetOwn.heapFrame_forced hW' hC' ktForced_C0 (by decide) hg, hp,

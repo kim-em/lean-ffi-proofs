@@ -547,7 +547,7 @@ theorem dLifts {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState} {P : Nat �
     fun c hc => hc.lift (P := (· = 0x200)) (fun q hq => hq.elim (ha q) fun h => h.elim)
       fun a o b hao hb e => by subst e; rw [sInc_K] at hao; cases hao; cases hb
   have hent : LiftEntry A Q hf dSpec.globals κ ([0x200] ++ [box 0, 0x300].take 1) := by
-    refine ⟨⟨fun _ => False, (fun x hx => by rw [hL] at hx; cases hx), fun _ h => h.elim⟩,
+    refine ⟨by rw [hL]; exact CallReads.nil,
       fun c hc o ho _ => ?_, fun g hg => hg.elim, fun c hc hq o ho => ?_, fun c o ho => ?_⟩
     · rw [hV] at hc ho ⊢
       obtain rfl := hr c hc
@@ -1352,6 +1352,29 @@ theorem kdisc : Discipline kQ khf ks where
   callMark := (GState.callIdle_nil rfl).callMark
   callOne := (GState.callIdle_nil rfl).callOne
 
+/-- The call's references are its arguments'. -/
+theorem ks_mine : ks.mine = argRefs [0x40, 0x100, 0x300] := funext fun q => by
+  by_cases h : q ∈ [0x40, 0x100, 0x300, 0x380, 0x500]
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+    rcases h with rfl | rfl | rfl | rfl | rfl <;> decide
+  · have z : heldOf kmineL q = 0 := heldOf_keys (by decide) h
+    have hm : q ∉ [0x40, 0x100, 0x300] := fun hm => h (by simp at hm ⊢; omega)
+    simp [ks, z, argRefs, List.count_eq_zero_of_not_mem hm]
+
+/-- **The ledger premise at the call's entry, from the discipline, through
+a slot lender** (`Discipline.callReads`): the pending increment of `B` is
+about an object the call holds, and its balance is zero (the threads'
+other reference to it is the pending one's), so no root keeps it; but
+`kP`, whose references outside the call (two) are a root, has an owning
+edge to it (the slot lender's chain), which keeps it (`Kept.edge`). -/
+example : Kept (fun q => ks.g.held q - ks.mine q) ks.g.L ks.g.D ks.g.V.heap 0x300 ∧
+    keptBalance (fun q => ks.g.held q - ks.mine q) ks.g.L 0x300 = 0 := by
+  have hR := kdisc.callReads (G := fun _ => False) ks_mine (fun _ h => h.elim)
+    (fun _ _ _ _ _ => ⟨by simp [ks], resetDown_eq_zero fun _ h => by simp [ks] at h⟩)
+    (fun _ _ h _ _ _ => by simp [ks] at h) (fun _ _ _ h => by simp [ks] at h)
+  refine ⟨(hR.target (.incPending 0x300) (by simp [ks]) 0x300 (.root (.inl (by decide))) rfl B kB
+    (by decide)).resolve_left (by simp [InFlight.src]), by decide⟩
+
 theorem klaid : ks.Laid A khf := kwf.laid.laidOff
 
 theorem ktoks : ks.g.TokensOK := by
@@ -2131,8 +2154,7 @@ theorem yLifts {E : RuntimeEnv A} {hf : Nat → Nat} {V₁ : AllocView} {rd₁ :
       (fun q => 0 < argRefs ([] ++ [0x40, box 0]) q ∨ dSpec.globals q) c → c = 0x40 :=
     fun c hc => hc.lift (P := (· = 0x40)) (fun q hq => hq.elim (ha q) fun h => h.elim)
       fun a o b hao hb e => by subst e; rw [yV₁_X] at hao; cases hao; cases hb
-  refine ⟨⟨fun _ => False, (fun x hx => by simp only [RunState.callee, hL] at hx; cases hx),
-      fun _ h => h.elim⟩, fun c hc o ho _ => ?_, fun g hg => hg.elim, fun c _ hq => hq.elim,
+  refine ⟨by simp only [RunState.callee, hL]; exact CallReads.nil, fun c hc o ho _ => ?_, fun g hg => hg.elim, fun c _ hq => hq.elim,
     fun c o ho => ?_⟩
   · simp only [RunState.callee] at hV hc ho ⊢
     rw [hV] at hc ho ⊢

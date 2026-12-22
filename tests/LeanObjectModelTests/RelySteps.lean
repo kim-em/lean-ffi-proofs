@@ -2997,6 +2997,26 @@ example : ¬ DropExhausts s'.g.V.heap 0x40 0x40 := fun h =>
     List.mem_cons_self rfl |>.elim (by simp [InFlight.src]) fun h => h.elim (fun ⟨_, h⟩ => by cases h)
       (by intro h; cases h)
 
+/-- The call's references are its argument's. -/
+theorem s'_mine : s'.mine = argRefs [0x40] := funext fun q => by
+  by_cases e : q = 0x40
+  · subst e; decide
+  · have : List.count q [0x40] = 0 := List.count_eq_zero.mpr (by simp [e])
+    simp [s', heldOf, argRefs, List.lookup, beq_false_of_ne e, this]
+
+/-- **The ledger premise at the call's entry, from the discipline**
+(`Discipline.callReads`): the pending increment is about the box the
+call reads, kept by its parked lender's reference: the threads'
+references outside the call (two) and the ledger's entry (`-1`) balance
+to one (`Kept.root`). -/
+example : CallReads (fun _ => False) (fun q => s'.g.held q - s'.mine q) s'.g.L s'.g.D
+    (CallState.entry [0x40] s'.g.V s'.g.rd) :=
+  disc'.callReads s'_mine (fun _ h => h.elim)
+    (fun _ _ _ _ _ => ⟨by simp [s'], resetDown_eq_zero fun _ h => by simp [s'] at h⟩)
+    (fun _ _ h _ _ _ => by simp [s'] at h) (fun _ _ _ h => by simp [s'] at h)
+
+example : keptBalance (fun q => s'.g.held q - s'.mine q) s'.g.L 0x40 = 1 := by decide
+
 /-! A batched acquisition (`lean_inc_ref_n(a, 2)`, before the two
 destination slots are written): one lender for both pending references,
 parked once. -/
