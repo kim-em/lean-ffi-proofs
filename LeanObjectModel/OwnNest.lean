@@ -663,6 +663,26 @@ theorem GRun.nestAbove {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
   obtain ⟨st₀, -, rfl⟩ := List.mem_map.mp hst
   simp only [RunStep.resume_post, RunState.resume]; omega
 
+/-- `GRun.nestAbove` for an idle callee's run: the caller's run is an
+idle call's (the resumed states are the callee's global states). -/
+theorem GRun.nestAboveIdle {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
+    {a : Nat → Nat} {t : RunState} (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q)
+    (hidle : σ.g.CallIdle) (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (h : GRun (fun c p u u' => OwnStepM A ((Q, hf) :: Ψ) Q₀ Q (σ.calleeHf hf a) c p u u' ∧
+        u.g.CallIdle ∧ u'.g.CallIdle)
+      (OtherStep A ((Q, hf) :: Ψ) Q (σ.calleeHf hf a)) c p (σ.callee a) t) :
+    GRun (fun c p s s' => (OwnStepM A Ψ Q₀ Q hf c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle) ∧
+        ∀ q, σ.mine q - a q ≤ s'.mine q)
+      (OtherStep A Ψ Q hf) c p σ (σ.resume a t) := by
+  obtain ⟨tr, htr⟩ := GRun.iff_trace.mp h
+  obtain ⟨htr', hip⟩ := htr.idle_posts
+  refine ((htr'.nest hd ha hidle hQ₀ hM).toIdle (fun _ _ _ _ h hi => h.idle hi) hidle
+    fun st hst ho => ?_).toAbove fun st hst _ q => ?_
+  · obtain ⟨st₀, hst₀, rfl⟩ := List.mem_map.mp hst
+    exact hip st₀ hst₀ (by simpa using ho)
+  · obtain ⟨st₀, -, rfl⟩ := List.mem_map.mp hst
+    simp only [RunStep.resume_post, RunState.resume]; omega
+
 /-- **What a caller lends a callee to update in place, across the nested
 call** (`TRun.nest` with `GRun.callMut` at the caller): each object of
 `Q` outside `Q₀` (held by the caller's frame) is allocated at the call's
@@ -1161,7 +1181,87 @@ out; and every run of the code from its entry there
 (`s₁.callee (argRefs (fixed ++ args))`, with its frame,
 `s₁.calleeHf hf _`) is, after the release's, a run of the caller's to
 the code's end seen from the caller, where the caller holds the code's
-references and those it kept (`f`'s and the arguments' gone). -/
+references and those it kept (`f`'s and the arguments' gone). Its release's run is an idle call's, and so is the caller's run from an idle callee's run (the last conjunct). -/
+theorem ReleaseClosure.nestRunIdle {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {f fn ar : Nat}
+    {hdr : ObjHdr} {fixed args : List Nat} {V₁ : AllocView} {rd₁ : ByteReader}
+    (h : ReleaseClosure f s.g.V s.g.rd V₁ rd₁) (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
+    (hd : Discipline Q hf s) (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (hl : s.Laid A hf) (hidle : s.g.CallIdle)
+    (hargs : ∀ q, argRefs args q + single f q ≤ s.mine q)
+    (hex : hdr.rc = 1 → StaleOnly s.g.L f ∧ AllocBacked s.g.V f (hdr, .closure fn ar fixed) ∧ ¬ Q₀ f)
+    (hsh : hdr.rc ≠ 1 →
+      (∀ w ∈ (ObjBody.closure fn ar fixed).refs, Q₀ w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0) ∧
+      (Q₀ f → hdr.rc ≤ 0) ∧
+      (DropExhausts (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f f →
+        AllocBacked s.g.V f (hdr, .closure fn ar fixed))) :
+    ∃ s₁ : RunState, ReleaseEntry s f fixed V₁ rd₁ s₁ ∧ s₁.g.V = V₁ ∧ s₁.g.rd = rd₁ ∧
+      s₁.mine = (fun q => s.mine q + argRefs fixed q - single f q) ∧
+      s₁.mineTok = s.mineTok ∧ s₁.hfTok = s.hfTok ∧ s₁.g.CallIdle ∧ Discipline Q hf s₁ ∧
+      s₁.Laid A hf ∧ GRun (fun c p u u' => OwnStepM A Ψ Q₀ Q hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle)
+        (OtherStep A Ψ Q hf) (single f) (argRefs fixed) s s₁ ∧
+      Discipline Q (s₁.calleeHf hf (argRefs (fixed ++ args))) (s₁.callee (argRefs (fixed ++ args))) ∧
+      (s₁.callee (argRefs (fixed ++ args))).Laid A (s₁.calleeHf hf (argRefs (fixed ++ args))) ∧
+      (∀ {c p : Nat → Nat} {t : RunState},
+        GRun (OwnStepM A ((Q, hf) :: Ψ) Q₀ Q (s₁.calleeHf hf (argRefs (fixed ++ args))))
+          (OtherStep A ((Q, hf) :: Ψ) Q (s₁.calleeHf hf (argRefs (fixed ++ args)))) c p
+          (s₁.callee (argRefs (fixed ++ args))) t →
+        GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧
+            ∀ q, s.mine q - single f q - argRefs args q ≤ u₁.mine q)
+          (OtherStep A Ψ Q hf) (fun q => single f q + c q)
+          (fun q => argRefs fixed q + p q) s (s₁.resume (argRefs (fixed ++ args)) t) ∧
+        (s₁.resume (argRefs (fixed ++ args)) t).mine =
+          fun q => t.mine q + (s.mine q - single f q - argRefs args q)) ∧
+      ∀ {c p : Nat → Nat} {t : RunState},
+        GRun (fun c p u u' => OwnStepM A ((Q, hf) :: Ψ) Q₀ Q (s₁.calleeHf hf (argRefs (fixed ++ args)))
+            c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle)
+          (OtherStep A ((Q, hf) :: Ψ) Q (s₁.calleeHf hf (argRefs (fixed ++ args)))) c p
+          (s₁.callee (argRefs (fixed ++ args))) t →
+        GRun (fun c₀ p₀ u₀ u₁ => (OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧ u₀.g.CallIdle ∧ u₁.g.CallIdle) ∧
+            ∀ q, s.mine q - single f q - argRefs args q ≤ u₁.mine q)
+          (OtherStep A Ψ Q hf) (fun q => single f q + c q)
+          (fun q => argRefs fixed q + p q) s (s₁.resume (argRefs (fixed ++ args)) t) := by
+  have hf1 : 1 ≤ s.mine f := by have := hargs f; simp at this; omega
+  obtain ⟨o, ho', -, K, hK, hrun⟩ := ReleaseClosure.ownRunIdle (Ψ := Ψ) (env := fun _ _ _ _ => False) s h
+    (hd.mono hQ₀) hl hidle hf1
+    (fun o ho' h1 => by rw [ho] at ho'; cases ho'; exact hex h1)
+    (fun o ho' h1 => by rw [ho] at ho'; cases ho'; exact hsh h1)
+  rw [ho] at ho'; cases ho'
+  have hR : ∀ q, (ObjBody.closure fn ar fixed).refs.count q = argRefs fixed q :=
+    closure_refs_argRefs fn ar fixed
+  have hrI := (hrun.anyMIdle (Ψ := Ψ) (Qm := Q)).ofOwn (env := OtherStep A Ψ Q hf)
+  have hr' := hrI.ofIdle
+  have hd₁ := (hr'.callMut hd hQ₀ hM).1
+  have hl₁ := hr'.laidMut hd hQ₀ hM hl
+  have ha : ∀ q, argRefs (fixed ++ args) q ≤ s.mine q + (ObjBody.closure fn ar fixed).refs.count q -
+      single f q := fun q => by
+    rw [argRefs_append, hR]; have := hargs q; omega
+  refine ⟨⟨⟨V₁, rd₁, fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - single f q,
+    s.g.L ++ K, s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
+    fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, s.mineTok, s.hfTok⟩,
+    ⟨⟨hdr, fn, ar, ho⟩, h, K, hK, by simp only [hR]⟩, rfl, rfl, funext fun q => by simp only [hR], rfl, rfl,
+    hidle, hd₁, hl₁,
+    hrI.cast (fun _ => rfl) hR, hd₁.callee ha hidle,
+    (RunState.Laid.resume_iff _).mp (by rw [RunState.resume_callee ha]; exact hl₁),
+    ⟨fun {c p t} hcal => ?_, fun {c p t} hcal => ?_⟩⟩
+  have hnest := (GRun.nestAbove hd₁ ha hidle hQ₀ hM hcal).above_mono
+    (B' := fun q => s.mine q - single f q - argRefs args q) fun q => by
+      show _ ≤ s.mine q + _ - single f q - argRefs (fixed ++ args) q
+      rw [argRefs_append, hR]; have := hargs q; omega
+  have hr'' := (hr'.aboveM (B := fun q => s.mine q - single f q - argRefs args q) fun q => by
+    omega)
+  refine ⟨(hr''.append hnest).cast (fun _ => rfl) (fun q => by rw [hR]), ?_⟩
+  funext q
+  simp only [RunState.resume]
+  rw [argRefs_append, hR]; have := hargs q; omega
+  have hnest := (GRun.nestAboveIdle hd₁ ha hidle hQ₀ hM hcal).above_mono
+    (B' := fun q => s.mine q - single f q - argRefs args q) fun q => by
+      show _ ≤ s.mine q + _ - single f q - argRefs (fixed ++ args) q
+      rw [argRefs_append, hR]; have := hargs q; omega
+  have hr'' := (hrI.aboveMIdle (B := fun q => s.mine q - single f q - argRefs args q) fun q => by
+    omega)
+  exact (hr''.append hnest).cast (fun _ => rfl) (fun q => by rw [hR])
+
+/-- `ReleaseClosure.nestRunIdle` without the idle states. -/
 theorem ReleaseClosure.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {f fn ar : Nat}
     {hdr : ObjHdr} {fixed args : List Nat} {V₁ : AllocView} {rd₁ : ByteReader}
     (h : ReleaseClosure f s.g.V s.g.rd V₁ rd₁) (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
@@ -1189,39 +1289,10 @@ theorem ReleaseClosure.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : R
           (OtherStep A Ψ Q hf) (fun q => single f q + c q)
           (fun q => argRefs fixed q + p q) s (s₁.resume (argRefs (fixed ++ args)) t) ∧
         (s₁.resume (argRefs (fixed ++ args)) t).mine =
-          fun q => t.mine q + (s.mine q - single f q - argRefs args q) := by
-  have hf1 : 1 ≤ s.mine f := by have := hargs f; simp at this; omega
-  obtain ⟨o, ho', -, K, hK, hrun⟩ := ReleaseClosure.ownRun (Ψ := Ψ) (env := fun _ _ _ _ => False) s h
-    (hd.mono hQ₀) hl hidle hf1
-    (fun o ho' h1 => by rw [ho] at ho'; cases ho'; exact hex h1)
-    (fun o ho' h1 => by rw [ho] at ho'; cases ho'; exact hsh h1)
-  rw [ho] at ho'; cases ho'
-  have hR : ∀ q, (ObjBody.closure fn ar fixed).refs.count q = argRefs fixed q :=
-    closure_refs_argRefs fn ar fixed
-  have hr' := (hrun.anyM (Ψ := Ψ) (Qm := Q)).ofOwn (env := OtherStep A Ψ Q hf)
-  have hd₁ := (hr'.callMut hd hQ₀ hM).1
-  have hl₁ := hr'.laidMut hd hQ₀ hM hl
-  have ha : ∀ q, argRefs (fixed ++ args) q ≤ s.mine q + (ObjBody.closure fn ar fixed).refs.count q -
-      single f q := fun q => by
-    rw [argRefs_append, hR]; have := hargs q; omega
-  refine ⟨⟨⟨V₁, rd₁, fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - single f q,
-    s.g.L ++ K, s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-    fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, s.mineTok, s.hfTok⟩,
-    ⟨⟨hdr, fn, ar, ho⟩, h, K, hK, by simp only [hR]⟩, rfl, rfl, funext fun q => by simp only [hR], rfl, rfl,
-    hidle, hd₁, hl₁,
-    hr'.cast (fun _ => rfl) hR, hd₁.callee ha hidle,
-    (RunState.Laid.resume_iff _).mp (by rw [RunState.resume_callee ha]; exact hl₁),
-    fun {c p t} hcal => ?_⟩
-  have hnest := (GRun.nestAbove hd₁ ha hidle hQ₀ hM hcal).above_mono
-    (B' := fun q => s.mine q - single f q - argRefs args q) fun q => by
-      show _ ≤ s.mine q + _ - single f q - argRefs (fixed ++ args) q
-      rw [argRefs_append, hR]; have := hargs q; omega
-  have hr'' := (hr'.aboveM (B := fun q => s.mine q - single f q - argRefs args q) fun q => by
-    omega)
-  refine ⟨(hr''.append hnest).cast (fun _ => rfl) (fun q => by rw [hR]), ?_⟩
-  funext q
-  simp only [RunState.resume]
-  rw [argRefs_append, hR]; have := hargs q; omega
+          fun q => t.mine q + (s.mine q - single f q - argRefs args q) :=
+  let ⟨s₁, hRE, hV, hrd, hm, hmt, hht, hi, hd₁, hl₁, hr, hdc, hlc, hk, _⟩ :=
+    ReleaseClosure.nestRunIdle (Ψ := Ψ) (A := A) s h ho hd hQ₀ hM hl hidle hargs hex hsh
+  ⟨s₁, hRE, hV, hrd, hm, hmt, hht, hi, hd₁, hl₁, hr.ofIdle, hdc, hlc, hk⟩
 
 theorem argRefs_take_le (l : List Nat) (k q : Nat) : argRefs (l.take k) q ≤ argRefs l q := by
   have := argRefs_append (l.take k) (l.drop k) q
@@ -1262,7 +1333,191 @@ conclusions bound neither allocator backing, nor the objects' kinds,
 nor which protected objects the drop touches. The code's entry state is given in the callee's discipline and
 laid out. The rest of an over-application (the result applied to
 `args.drop k`) is not composed: the code's run is not tied to its
-outcome. -/
+outcome. Its `OverCall` run is an idle call's, and so is the caller's run from an idle callee's run (the last conjunct). -/
+theorem OverCall.nestRunIdle {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {rf : Bool} {f : Nat}
+    {hdr : ObjHdr} {fn ar : Nat} {fixed args : List Nat} {k n : Nat} {V₀ : AllocView}
+    {rd₀ : ByteReader}
+    (h : OverCall rf f hdr fn ar fixed n s.g.V s.g.rd V₀ rd₀)
+    (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
+    (hd : Discipline Q hf s) (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (hl : s.Laid A hf) (ht : s.g.TokensOK) (hidle : s.g.CallIdle)
+    (hargs : ∀ q, argRefs args q + single f q ≤ s.mine q)
+    (hQf : hdr.rc = 1 → ¬ Q₀ f)
+    (hex : hdr.rc = 1 → StaleOnly s.g.L f ∧
+      (rf = true → AllocBacked s.g.V f (hdr, .closure fn ar fixed)))
+    (hws : hdr.rc ≠ 1 → ∀ w ∈ (ObjBody.closure fn ar fixed).refs,
+      Q₀ w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0)
+    (hdrop : rf = true → hdr.rc ≠ 1 → (Q₀ f → hdr.rc ≤ 0) ∧
+      (DropExhausts (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f f →
+        AllocBacked s.g.V f (hdr, .closure fn ar fixed))) :
+    ∃ s₁ : RunState, OverEntry s rf f hdr fixed n V₀ rd₀ s₁ ∧ s₁.g.V = V₀ ∧ s₁.g.rd = rd₀ ∧
+      s₁.mine = (fun q => s.mine q + argRefs fixed q -
+        (if rf = true ∨ hdr.rc = 1 then single f q else 0)) ∧
+      s₁.g.held = (fun q => s.g.held q + argRefs fixed q -
+        (if rf = true ∨ hdr.rc = 1 then single f q else 0)) ∧
+      (rf = false → ∃ K, s₁.g.L = s.g.L ++ K ∧ UntrackedSkips V₀.heap K) ∧
+      s₁.g.marks = s.g.marks ∧
+      s₁.hfTok = s.hfTok ∧ (rf = false → hdr.rc = 1 → s₁.mineTok (f, n)) ∧
+      Discipline Q hf s₁ ∧ s₁.Laid A hf ∧ s₁.g.TokensOK ∧
+      GRun (fun c p u u' => OwnStepM A Ψ Q₀ Q hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle) (OtherStep A Ψ Q hf)
+        (fun q => if rf = true ∨ hdr.rc = 1 then single f q else 0) (argRefs fixed) s s₁ ∧
+      Discipline Q (s₁.calleeHf hf (argRefs (fixed ++ args.take k)))
+        (s₁.callee (argRefs (fixed ++ args.take k))) ∧
+      (s₁.callee (argRefs (fixed ++ args.take k))).Laid A
+        (s₁.calleeHf hf (argRefs (fixed ++ args.take k))) ∧
+      (∀ {c p : Nat → Nat} {t : RunState} {V₃ : AllocView} {rd₃ : ByteReader},
+        GRun (OwnStepM A ((Q, hf) :: Ψ) Q₀ Q (s₁.calleeHf hf (argRefs (fixed ++ args.take k))))
+          (OtherStep A ((Q, hf) :: Ψ) Q (s₁.calleeHf hf (argRefs (fixed ++ args.take k)))) c p
+          (s₁.callee (argRefs (fixed ++ args.take k))) t → t.g.CallIdle →
+        OverReturn rf f hdr n rd₀ t.g.V t.g.rd V₃ rd₃ →
+        (rf = false → hdr.rc ≠ 1 →
+          (∀ c, DropExhausts t.g.V.heap f c → ∀ oc, t.g.V.heap c = some oc →
+            AllocBacked t.g.V c oc ∧ (c ≠ f → Packable c) ∧ ∀ size fs, oc.2 ≠ .sealed .task size fs) ∧
+          ∀ x ox, Q₀ x → t.g.V.heap x = some ox → 0 < ox.1.rc → ¬ DropTouches t.g.V.heap f x) →
+        ∃ σ₃ : RunState, OverExit rf f hdr n (s₁.resume (argRefs (fixed ++ args.take k)) t) V₃ rd₃ σ₃ ∧
+          σ₃.g.V = V₃ ∧ σ₃.g.rd = rd₃ ∧ σ₃.hfTok = s.hfTok ∧ σ₃.g.CallIdle ∧
+          σ₃.mine = (fun q => (s₁.resume (argRefs (fixed ++ args.take k)) t).mine q -
+            (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0)) ∧
+          GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧
+              ∀ q, s.mine q - single f q - argRefs (args.take k) q ≤ u₁.mine q)
+            (OtherStep A Ψ Q hf)
+            (fun q => (if rf = true ∨ hdr.rc = 1 then single f q else 0) + c q +
+              (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0))
+            (fun q => argRefs fixed q + p q) s σ₃) ∧
+      ∀ {c p : Nat → Nat} {t : RunState} {V₃ : AllocView} {rd₃ : ByteReader},
+        GRun (fun c p u u' => OwnStepM A ((Q, hf) :: Ψ) Q₀ Q (s₁.calleeHf hf (argRefs (fixed ++ args.take k)))
+            c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle)
+          (OtherStep A ((Q, hf) :: Ψ) Q (s₁.calleeHf hf (argRefs (fixed ++ args.take k)))) c p
+          (s₁.callee (argRefs (fixed ++ args.take k))) t → t.g.CallIdle →
+        OverReturn rf f hdr n rd₀ t.g.V t.g.rd V₃ rd₃ →
+        (rf = false → hdr.rc ≠ 1 →
+          (∀ c, DropExhausts t.g.V.heap f c → ∀ oc, t.g.V.heap c = some oc →
+            AllocBacked t.g.V c oc ∧ (c ≠ f → Packable c) ∧ ∀ size fs, oc.2 ≠ .sealed .task size fs) ∧
+          ∀ x ox, Q₀ x → t.g.V.heap x = some ox → 0 < ox.1.rc → ¬ DropTouches t.g.V.heap f x) →
+        ∃ σ₃ : RunState, OverExit rf f hdr n (s₁.resume (argRefs (fixed ++ args.take k)) t) V₃ rd₃ σ₃ ∧
+          σ₃.g.V = V₃ ∧ σ₃.g.rd = rd₃ ∧ σ₃.hfTok = s.hfTok ∧ σ₃.g.CallIdle ∧
+          σ₃.mine = (fun q => (s₁.resume (argRefs (fixed ++ args.take k)) t).mine q -
+            (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0)) ∧
+          GRun (fun c₀ p₀ u₀ u₁ => (OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧ u₀.g.CallIdle ∧ u₁.g.CallIdle) ∧
+              ∀ q, s.mine q - single f q - argRefs (args.take k) q ≤ u₁.mine q)
+            (OtherStep A Ψ Q hf)
+            (fun q => (if rf = true ∨ hdr.rc = 1 then single f q else 0) + c q +
+              (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0))
+            (fun q => argRefs fixed q + p q) s σ₃ := by
+  have hf1 : 1 ≤ s.mine f := by have := hargs f; simp at this; omega
+  obtain ⟨c₀, L', raw', mt, hc₀, ⟨K, rfl, hK, hKu⟩, hraw, hmt, hrun⟩ :=
+    OverCall.ownRunIdle (Ψ := Ψ) (env := fun _ _ _ _ => False) s h ho (hd.mono hQ₀) hf1 hl ht hidle hQf hex hws
+      hdrop
+  have hR : ∀ q, (ObjBody.closure fn ar fixed).refs.count q = argRefs fixed q :=
+    closure_refs_argRefs fn ar fixed
+  have hc₀' : ∀ q, c₀ q = if rf = true ∨ hdr.rc = 1 then single f q else 0 := fun q => by
+    rw [hc₀]; split <;> rfl
+  have hrI := (hrun.anyMIdle (Ψ := Ψ) (Qm := Q)).ofOwn (env := OtherStep A Ψ Q hf)
+  have hr' := hrI.ofIdle
+  have hd₁ := (hr'.callMut hd hQ₀ hM).1
+  have hl₁ := hr'.laidMut hd hQ₀ hM hl
+  have ht₁ := hr'.tokensMut hd hQ₀ hM hl ht
+  let a := argRefs (fixed ++ args.take k)
+  have hc₀le : ∀ q, c₀ q ≤ single f q := fun q => by rw [hc₀']; split <;> omega
+  let s₁ : RunState := ⟨⟨V₀, rd₀, fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q -
+    c₀ q, s.g.L ++ K, s.g.D, s.g.dels, raw', s.g.resv, s.g.marks, s.g.pend⟩,
+    fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c₀ q, mt, s.hfTok⟩
+  have ha : ∀ q, a q ≤ s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c₀ q := fun q => by
+    simp only [a]; rw [argRefs_append, hR]
+    have := hargs q; have := argRefs_take_le args k q; have := hc₀le q; omega
+  refine ⟨s₁, ⟨⟨fn, ar, ho, h⟩, K, raw', mt, hK, hraw, by simp only [s₁, hR, hc₀']⟩, rfl, rfl,
+    funext fun q => by simp only [s₁, hR, hc₀'],
+    funext fun q => by simp only [s₁, hR, hc₀'], fun h0 => ⟨K, rfl, hKu h0⟩, rfl, rfl, hmt, hd₁, hl₁,
+    ht₁,
+    hrI.cast hc₀' hR, hd₁.callee ha hidle,
+    (RunState.Laid.resume_iff _).mp (by rw [RunState.resume_callee ha]; exact hl₁),
+    ⟨fun {c p t V₃ rd₃} hcal hti hret hdom => ?_, fun {c p t V₃ rd₃} hcalI hti hret hdom => ?_⟩⟩
+  have hnest := (GRun.nestInPlace hd₁ ha hidle hQ₀ hM hcal).1
+  have hpre := hr'.append hnest
+  obtain ⟨hd₂, -⟩ := hpre.callMut hd hQ₀ hM
+  have hl₂ := hpre.laidMut hd hQ₀ hM hl
+  have ht₂ := hpre.tokensMut hd hQ₀ hM hl ht
+  have hmf : rf = false → hdr.rc ≠ 1 → 1 ≤ (s₁.resume a t).mine f := fun h0 h1 => by
+    have e : c₀ f = 0 := by rw [hc₀']; simp [h0, h1]
+    have := hargs f; have := argRefs_take_le args k f
+    simp only [RunState.resume, s₁, a, e]; rw [argRefs_append, hR]
+    simp only [single_self] at *; omega
+  obtain ⟨c₃, L₃, raw₃, resv₃, mt₃, hc₃, hraw₃, hL₃, hL₃', hrun₃⟩ :=
+    OverReturn.ownRun (Ψ := Ψ) (Q := Q₀) (hf := hf) (env := fun _ _ _ _ => False) (s₁.resume a t) hret hl₂ ht₂ hti
+      (fun h0 h1 => .inr (hmt h0 h1))
+      (fun h0 h1 => ⟨hmf h0 h1, hd₂.dropPreGlobal hl₂ (hmf h0 h1) (hdom h0 h1).1,
+        fun x ox hq hx hpos => by
+          have hdec : DecRef f t.g.V t.g.rd (.ok (V₃, rd₃)) := by
+            simpa [OverReturn, h0, h1] using hret
+          exact DecRef.heap_eq_of_not_touches hdec ((hdom h0 h1).2 x ox hq hx hpos)⟩)
+  have hc₃' : ∀ q, c₃ q = if rf = false ∧ hdr.rc ≠ 1 then single f q else 0 := fun q => by
+    rw [hc₃]; split <;> rfl
+  -- the floor: what the call keeps beyond `f` and the arguments the code takes
+  have hfl : ∀ q, c₀ q + c₃ q ≤ single f q := fun q => by
+    rw [hc₀', hc₃']; cases rf <;> by_cases h1 : hdr.rc = 1 <;> simp [h1]
+  let B : Nat → Nat := fun q => s.mine q - single f q - argRefs (args.take k) q
+  have hA₁ := hr'.aboveM (B := B) fun q => by have := hfl q; simp only [B]; omega
+  have hA₂ := (GRun.nestAbove hd₁ ha hidle hQ₀ hM hcal).above_mono (B' := B) fun q => by
+    have := hfl q; have := hargs q; have := argRefs_take_le args k q
+    show _ ≤ s.mine q + _ - c₀ q - a q
+    simp only [B, a]; rw [argRefs_append, hR]; omega
+  have hA₃ := ((hrun₃.anyM (Qm := Q)).ofOwn (env := OtherStep A Ψ Q hf)).aboveM (B := B) fun q => by
+    have := hfl q; have := hargs q; have := argRefs_take_le args k q
+    have := ha q
+    show _ ≤ t.mine q + (s.mine q + _ - c₀ q - a q) - c₃ q
+    simp only [B, a] at *; rw [argRefs_append, hR] at *; omega
+  refine ⟨_, ⟨L₃, raw₃, resv₃, mt₃, hraw₃, hL₃, hL₃', by simp only [hc₃']; rfl⟩, ?_, ?_, ?_, ?_, ?_,
+    ((hA₁.append hA₂).append hA₃).cast (fun q => by rw [hc₀', hc₃']) (fun q => by simp [hR])⟩
+  · rfl
+  · rfl
+  · rfl
+  · exact hti
+  · funext q; simp only [hc₃']; rfl
+
+  have hcal := hcalI.ofIdle
+  have hnest := (GRun.nestInPlace hd₁ ha hidle hQ₀ hM hcal).1
+  have hpre := hr'.append hnest
+  obtain ⟨hd₂, -⟩ := hpre.callMut hd hQ₀ hM
+  have hl₂ := hpre.laidMut hd hQ₀ hM hl
+  have ht₂ := hpre.tokensMut hd hQ₀ hM hl ht
+  have hmf : rf = false → hdr.rc ≠ 1 → 1 ≤ (s₁.resume a t).mine f := fun h0 h1 => by
+    have e : c₀ f = 0 := by rw [hc₀']; simp [h0, h1]
+    have := hargs f; have := argRefs_take_le args k f
+    simp only [RunState.resume, s₁, a, e]; rw [argRefs_append, hR]
+    simp only [single_self] at *; omega
+  obtain ⟨c₃, L₃, raw₃, resv₃, mt₃, hc₃, hraw₃, hL₃, hL₃', hrun₃⟩ :=
+    OverReturn.ownRunIdle (Ψ := Ψ) (Q := Q₀) (hf := hf) (env := fun _ _ _ _ => False) (s₁.resume a t) hret hl₂ ht₂ hti
+      (fun h0 h1 => .inr (hmt h0 h1))
+      (fun h0 h1 => ⟨hmf h0 h1, hd₂.dropPreGlobal hl₂ (hmf h0 h1) (hdom h0 h1).1,
+        fun x ox hq hx hpos => by
+          have hdec : DecRef f t.g.V t.g.rd (.ok (V₃, rd₃)) := by
+            simpa [OverReturn, h0, h1] using hret
+          exact DecRef.heap_eq_of_not_touches hdec ((hdom h0 h1).2 x ox hq hx hpos)⟩)
+  have hc₃' : ∀ q, c₃ q = if rf = false ∧ hdr.rc ≠ 1 then single f q else 0 := fun q => by
+    rw [hc₃]; split <;> rfl
+  -- the floor: what the call keeps beyond `f` and the arguments the code takes
+  have hfl : ∀ q, c₀ q + c₃ q ≤ single f q := fun q => by
+    rw [hc₀', hc₃']; cases rf <;> by_cases h1 : hdr.rc = 1 <;> simp [h1]
+  let B : Nat → Nat := fun q => s.mine q - single f q - argRefs (args.take k) q
+  have hA₁ := hrI.aboveMIdle (B := B) fun q => by have := hfl q; simp only [B]; omega
+  have hA₂ := (GRun.nestAboveIdle hd₁ ha hidle hQ₀ hM hcalI).above_mono (B' := B) fun q => by
+    have := hfl q; have := hargs q; have := argRefs_take_le args k q
+    show _ ≤ s.mine q + _ - c₀ q - a q
+    simp only [B, a]; rw [argRefs_append, hR]; omega
+  have hA₃ := ((hrun₃.anyMIdle (Qm := Q)).ofOwn (env := OtherStep A Ψ Q hf)).aboveMIdle (B := B) fun q => by
+    have := hfl q; have := hargs q; have := argRefs_take_le args k q
+    have := ha q
+    show _ ≤ t.mine q + (s.mine q + _ - c₀ q - a q) - c₃ q
+    simp only [B, a] at *; rw [argRefs_append, hR] at *; omega
+  refine ⟨_, ⟨L₃, raw₃, resv₃, mt₃, hraw₃, hL₃, hL₃', by simp only [hc₃']; rfl⟩, ?_, ?_, ?_, ?_, ?_,
+    ((hA₁.append hA₂).append hA₃).cast (fun q => by rw [hc₀', hc₃']) (fun q => by simp [hR])⟩
+  · rfl
+  · rfl
+  · rfl
+  · exact hti
+  · funext q; simp only [hc₃']; rfl
+
+/-- `OverCall.nestRunIdle` without the idle states. -/
 theorem OverCall.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {rf : Bool} {f : Nat}
     {hdr : ObjHdr} {fn ar : Nat} {fixed args : List Nat} {k n : Nat} {V₀ : AllocView}
     {rd₀ : ByteReader}
@@ -1312,74 +1567,9 @@ theorem OverCall.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunStat
             (OtherStep A Ψ Q hf)
             (fun q => (if rf = true ∨ hdr.rc = 1 then single f q else 0) + c q +
               (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0))
-            (fun q => argRefs fixed q + p q) s σ₃ := by
-  have hf1 : 1 ≤ s.mine f := by have := hargs f; simp at this; omega
-  obtain ⟨c₀, L', raw', mt, hc₀, ⟨K, rfl, hK, hKu⟩, hraw, hmt, hrun⟩ :=
-    OverCall.ownRun (Ψ := Ψ) (env := fun _ _ _ _ => False) s h ho (hd.mono hQ₀) hf1 hl ht hidle hQf hex hws
-      hdrop
-  have hR : ∀ q, (ObjBody.closure fn ar fixed).refs.count q = argRefs fixed q :=
-    closure_refs_argRefs fn ar fixed
-  have hc₀' : ∀ q, c₀ q = if rf = true ∨ hdr.rc = 1 then single f q else 0 := fun q => by
-    rw [hc₀]; split <;> rfl
-  have hr' := (hrun.anyM (Ψ := Ψ) (Qm := Q)).ofOwn (env := OtherStep A Ψ Q hf)
-  have hd₁ := (hr'.callMut hd hQ₀ hM).1
-  have hl₁ := hr'.laidMut hd hQ₀ hM hl
-  have ht₁ := hr'.tokensMut hd hQ₀ hM hl ht
-  let a := argRefs (fixed ++ args.take k)
-  have hc₀le : ∀ q, c₀ q ≤ single f q := fun q => by rw [hc₀']; split <;> omega
-  let s₁ : RunState := ⟨⟨V₀, rd₀, fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q -
-    c₀ q, s.g.L ++ K, s.g.D, s.g.dels, raw', s.g.resv, s.g.marks, s.g.pend⟩,
-    fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c₀ q, mt, s.hfTok⟩
-  have ha : ∀ q, a q ≤ s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c₀ q := fun q => by
-    simp only [a]; rw [argRefs_append, hR]
-    have := hargs q; have := argRefs_take_le args k q; have := hc₀le q; omega
-  refine ⟨s₁, ⟨⟨fn, ar, ho, h⟩, K, raw', mt, hK, hraw, by simp only [s₁, hR, hc₀']⟩, rfl, rfl,
-    funext fun q => by simp only [s₁, hR, hc₀'],
-    funext fun q => by simp only [s₁, hR, hc₀'], fun h0 => ⟨K, rfl, hKu h0⟩, rfl, rfl, hmt, hd₁, hl₁,
-    ht₁,
-    hr'.cast hc₀' hR, hd₁.callee ha hidle,
-    (RunState.Laid.resume_iff _).mp (by rw [RunState.resume_callee ha]; exact hl₁),
-    fun {c p t V₃ rd₃} hcal hti hret hdom => ?_⟩
-  have hnest := (GRun.nestInPlace hd₁ ha hidle hQ₀ hM hcal).1
-  have hpre := hr'.append hnest
-  obtain ⟨hd₂, -⟩ := hpre.callMut hd hQ₀ hM
-  have hl₂ := hpre.laidMut hd hQ₀ hM hl
-  have ht₂ := hpre.tokensMut hd hQ₀ hM hl ht
-  have hmf : rf = false → hdr.rc ≠ 1 → 1 ≤ (s₁.resume a t).mine f := fun h0 h1 => by
-    have e : c₀ f = 0 := by rw [hc₀']; simp [h0, h1]
-    have := hargs f; have := argRefs_take_le args k f
-    simp only [RunState.resume, s₁, a, e]; rw [argRefs_append, hR]
-    simp only [single_self] at *; omega
-  obtain ⟨c₃, L₃, raw₃, resv₃, mt₃, hc₃, hraw₃, hL₃, hL₃', hrun₃⟩ :=
-    OverReturn.ownRun (Ψ := Ψ) (Q := Q₀) (hf := hf) (env := fun _ _ _ _ => False) (s₁.resume a t) hret hl₂ ht₂ hti
-      (fun h0 h1 => .inr (hmt h0 h1))
-      (fun h0 h1 => ⟨hmf h0 h1, hd₂.dropPreGlobal hl₂ (hmf h0 h1) (hdom h0 h1).1,
-        fun x ox hq hx hpos => by
-          have hdec : DecRef f t.g.V t.g.rd (.ok (V₃, rd₃)) := by
-            simpa [OverReturn, h0, h1] using hret
-          exact DecRef.heap_eq_of_not_touches hdec ((hdom h0 h1).2 x ox hq hx hpos)⟩)
-  have hc₃' : ∀ q, c₃ q = if rf = false ∧ hdr.rc ≠ 1 then single f q else 0 := fun q => by
-    rw [hc₃]; split <;> rfl
-  -- the floor: what the call keeps beyond `f` and the arguments the code takes
-  have hfl : ∀ q, c₀ q + c₃ q ≤ single f q := fun q => by
-    rw [hc₀', hc₃']; cases rf <;> by_cases h1 : hdr.rc = 1 <;> simp [h1]
-  let B : Nat → Nat := fun q => s.mine q - single f q - argRefs (args.take k) q
-  have hA₁ := hr'.aboveM (B := B) fun q => by have := hfl q; simp only [B]; omega
-  have hA₂ := (GRun.nestAbove hd₁ ha hidle hQ₀ hM hcal).above_mono (B' := B) fun q => by
-    have := hfl q; have := hargs q; have := argRefs_take_le args k q
-    show _ ≤ s.mine q + _ - c₀ q - a q
-    simp only [B, a]; rw [argRefs_append, hR]; omega
-  have hA₃ := ((hrun₃.anyM (Qm := Q)).ofOwn (env := OtherStep A Ψ Q hf)).aboveM (B := B) fun q => by
-    have := hfl q; have := hargs q; have := argRefs_take_le args k q
-    have := ha q
-    show _ ≤ t.mine q + (s.mine q + _ - c₀ q - a q) - c₃ q
-    simp only [B, a] at *; rw [argRefs_append, hR] at *; omega
-  refine ⟨_, ⟨L₃, raw₃, resv₃, mt₃, hraw₃, hL₃, hL₃', by simp only [hc₃']; rfl⟩, ?_, ?_, ?_, ?_, ?_,
-    ((hA₁.append hA₂).append hA₃).cast (fun q => by rw [hc₀', hc₃']) (fun q => by simp [hR])⟩
-  · rfl
-  · rfl
-  · rfl
-  · exact hti
-  · funext q; simp only [hc₃']; rfl
+            (fun q => argRefs fixed q + p q) s σ₃ :=
+  let ⟨s₁, hOE, hV, hrd, hm, hmh, hL, hmk, hhf, hmt, hd₁, hl₁, ht₁, hr, hdc, hlc, hk, _⟩ :=
+    OverCall.nestRunIdle (Ψ := Ψ) (A := A) (k := k) s h ho hd hQ₀ hM hl ht hidle hargs hQf hex hws hdrop
+  ⟨s₁, hOE, hV, hrd, hm, hmh, hL, hmk, hhf, hmt, hd₁, hl₁, ht₁, hr.ofIdle, hdc, hlc, hk⟩
 
 end LeanObjectModel

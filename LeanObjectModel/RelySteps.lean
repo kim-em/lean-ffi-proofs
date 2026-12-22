@@ -20372,6 +20372,96 @@ theorem GRun.callMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → N
     simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hsh
     exact .inl (.inl ⟨hsh.2.2.symm, hsh.1.symm, hsh.2.1.symm, hcs, .inr hrc⟩)
 
+/-- **What a caller lends a call in place, along an idle call's run**
+(`GRun.callMut` with each own step from and to a state at which the
+call's own marking is idle): each object of `Q` outside `Q₀` is related
+by an `InPlaceRun`, no `LentMark`: the call's own marking takes no step
+from an idle state but its start, which writes nothing, and what
+another thread's marking writes is none of `Q` (`Discipline.reserved`). -/
+theorem GRun.callMutIdle {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p u u' => OwnStepM A Ψ Q₀ Q hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle)
+      (OtherStep A Ψ Q hf) c p s s') (hd : Discipline Q hf s)
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
+    ∀ a, Q a → ¬ Q₀ a → ∃ o o', s.g.V.heap a = some o ∧ s'.g.V.heap a = some o' ∧
+      InPlaceRun (hf a) o o' := by
+  induction h with
+  | done s =>
+    intro a hq _
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.present a hq)
+    exact ⟨o, o, ho, ho, .refl o⟩
+  | @own c p c' p' s s₁ s₂ hs' _ ih =>
+    obtain ⟨hs, hi, -⟩ := hs'
+    obtain ⟨hr, hd₁, -, hcnt⟩ := hs.discipline_mut hQ₀ hM hd
+    have h6 := ih hd₁
+    intro a hq hq₀
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.present a hq)
+    obtain ⟨o₁, ho₁⟩ := Option.isSome_iff_exists.mp (hd₁.present a hq)
+    obtain ⟨o₁', o', ho₁', ho', hrun⟩ := h6 a hq hq₀
+    rw [ho₁] at ho₁'; cases ho₁'
+    refine ⟨o, o', ho, ho', .step ?_ hrun⟩
+    rcases hs.facts_or hd.inv with hF | hw
+    rotate_left
+    · -- the call's own marking, from an idle state: what it writes is reserved by
+      -- another thread's record, none of `Q` (`Discipline.reserved`)
+      obtain ⟨N, hW⟩ := hw.step.writes
+      by_cases hN : a ∈ N
+      · exact absurd hq (((hd.reserved a (hW.2.1 a hN).2.2.1).2.1) (hi.not_callReserved a))
+      · rw [hW.heap_eq hN, ho] at ho₁; cases ho₁; exact InPlaceStep.refl _ _
+    -- the call's step: a count moved (`RCMove`), or an in-place update
+    have hcount : o₁ = ({ o.1 with rc := o₁.1.rc }, o.2) → MtMove o.1.rc o₁.1.rc →
+        (o.1.rc = 0 → o₁.1.rc = 0) → InPlaceStep (hf a) o o₁ := fun e hmt h0 => by
+      refine .inl ⟨by rw [e], by rw [e], by rw [e], by rw [e], ?_⟩
+      rcases Int.lt_trichotomy o.1.rc 0 with hneg | h0' | hpos
+      · exact .inr ((hcnt a o o₁ hq ho ho₁ hneg).resolve_right fun h => h.2.2 (.inl hmt))
+      · have e' := h0 h0'
+        refine .inr ?_; rw [h0', e']; exact RelyCount.refl _ _
+      · have hf0 := hM a hq hq₀
+        have hle := hd.held_le_of_pos hq ho hpos
+        refine .inl ⟨hpos, by omega, ?_⟩
+        cases hsh : isUnshared o₁.1.rc
+        · obtain ⟨o₂, ho₂, hs₂⟩ := hF.noNewShared a o₁ ho₁ hsh
+          rw [ho] at ho₂; cases ho₂
+          simp [isUnshared, hpos] at hs₂
+        · simp only [isUnshared, Bool.or_eq_true, decide_eq_true_eq] at hsh
+          rcases hsh with h₁ | h₁
+          · exact .inl ⟨h₁, by have := hd₁.held_le_of_pos hq ho₁ h₁; omega⟩
+          · exact .inr h₁
+    rcases hF.move with ⟨fresh, hmv⟩ | ⟨y, oy, oy', hu, -⟩ | ⟨y, oy, b, hw, hk⟩
+    · obtain ⟨e, hm⟩ := hmv.2.2 a o o₁ ho ho₁
+      exact hcount e hm fun h0 => by rw [hmv.2.1 a o ho h0, ho] at ho₁; cases ho₁; exact h0
+    · by_cases e : a = y
+      · subst e
+        rw [hu.obj] at ho; cases ho; rw [hu.heap_y] at ho₁; cases ho₁
+        refine .inr (.inl ⟨hu.guard, ?_, _, _, hu.act⟩)
+        have hf0 := hM a hq hq₀
+        have hsh := hu.guard.unshared
+        simp only [isUnshared, Bool.or_eq_true, decide_eq_true_eq] at hsh
+        rcases hsh with h₁ | h₁
+        · exact .inl ⟨h₁, by have := hd.held_le_of_pos hq hu.obj h₁; omega⟩
+        · exact .inr h₁
+      · rw [hu.heap_ne e, ho] at ho₁; cases ho₁; exact InPlaceStep.refl _ _
+    · by_cases e : a = y
+      · subst e
+        rw [hw.obj] at ho; cases ho; rw [hw.heap_t] at ho₁; cases ho₁
+        exact .inr (.inr ⟨rfl, hw.write, hw.kind, hw.shared⟩)
+      · rw [hw.heap_ne e, ho] at ho₁; cases ho₁; exact InPlaceStep.refl _ _
+  | @env c p c' p' s s₁ s₂ hs _ ih =>
+    obtain ⟨hr, hd₁, -⟩ := hs.discipline hd
+    have h6 := ih hd₁
+    intro a hq hq₀
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.present a hq)
+    obtain ⟨o₁, ho₁⟩ := Option.isSome_iff_exists.mp (hd₁.present a hq)
+    obtain ⟨o₁', o', ho₁', ho', hrun⟩ := h6 a hq hq₀
+    rw [ho₁] at ho₁'; cases ho₁'
+    refine ⟨o, o', ho, ho', .step ?_ hrun⟩
+    -- another thread's step: a `Rely` step on `Q`
+    obtain ⟨hsh, hc⟩ := hr a hq
+    obtain ⟨hcs, hrc⟩ := hc o o₁ ho ho₁
+    unfold SameShape at hsh; rw [ho, ho₁] at hsh
+    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hsh
+    exact .inl ⟨hsh.2.2.symm, hsh.1.symm, hsh.2.1.symm, hcs, .inr hrc⟩
+
+
 /-- **A live loan of an object the caller moves into the call**
 (trusted: docs/TRUST.md; `TRun.loan`): the object at `a` is `o`, the
 call holds a reference to it (`mine`), and it is the call's thread's

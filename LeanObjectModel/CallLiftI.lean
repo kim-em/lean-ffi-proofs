@@ -946,6 +946,41 @@ theorem ILifts.trace (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q�
     obtain ⟨τ, htr⟩ := ih (hk hd' hl' ht') (hE hd' hl' ht') (hA.liftIn_same e1 e2) hd' hl' ht'
     exact ⟨τ, .refSwap hstep htr⟩
 
+/-- **A lifted run of an observation of the call's operations alone, its
+own steps an idle call's** (`ILifts.trace` at such an observation): each
+operation lifted where it runs (`CallStep.liftOwnInIdle`), so the run
+from `σ` to the lifted run's end has no other threads' step and each of
+its own steps is from and to a state at which the call's own marking is
+idle. -/
+theorem ILifts.traceIdle (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
+    ∀ {tr : List CallState} {s u : CallState}, IRun E G s (tr.map .own) u →
+    ∀ {σ : RunState}, ILifts A Ψ Q₀ Q hf G Fin σ s (tr.map .own) → σ.At s →
+      Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK →
+      ∃ τ, ILiftTrace A Ψ Q₀ Q hf σ s (tr.map .own) τ ∧ ∃ c p,
+        GRun (fun c p u u' => OwnStepM A Ψ Q₀ Q hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle)
+          (fun _ _ _ _ => False) c p σ τ
+  | [], _, _, _, σ, _, _, _, _, _ => ⟨σ, .nil _ _, _, _, .done σ⟩
+  | _ :: _, s, _, h, σ, hI, hA, hd, hl, ht => by
+    cases h with
+    | own hs hrest =>
+      obtain ⟨hidle, hdom, hk⟩ := hI
+      have e := hA.eq_liftIn fun q => by have := hd.held_ge q; omega
+      have ht₀ : (σ.liftIn [] s σ.g.raw σ.g.resv).g.TokensOK := by rw [e]; exact ht
+      obtain ⟨K₂, hS, c, p, hr⟩ := CallStep.liftOwnInIdle (Q := Q₀) (hf := hf) (κ := σ) (K := [])
+        hidle hA.raw hA.resv hA.nodup hs (by rw [e]; exact hd.mono hQ₀) (by rw [e]; exact hl) ht₀
+        (by rw [e]; exact hdom)
+      have hr₀ := hr (Qm := Q) (env := fun _ _ _ _ => False)
+      rw [e, List.nil_append] at hr₀
+      have hr' := hr₀.ofIdle.mono (env' := OtherStep A Ψ Q hf) (fun _ _ _ _ h => h)
+        fun _ _ _ _ h => h.elim
+      have hnd := hs.nodup_next hA.raw hA.resv hA.nodup ht₀
+      have hd₁ := (hr'.callMut hd hQ₀ hM).1
+      have hl₁ := hr'.laidMut hd hQ₀ hM hl
+      have ht₁ := hr'.tokensMut hd hQ₀ hM hl ht
+      obtain ⟨τ, htr, c', p', hrun⟩ :=
+        ILifts.traceIdle hQ₀ hM hrest (hk K₂ hS hd₁ hl₁ ht₁) (hA.liftIn_next hnd) hd₁ hl₁ ht₁
+      exact ⟨τ, .own hS hr₀.ofIdle htr, _, _, hr₀.append hrun⟩
+
 /-- **A call's run among other threads is a run of its own steps and
 the other threads'**: along the other threads' steps the observation
 takes (`IEnvSteps`), a lifted run exists (`ILifts.trace`), it is a run

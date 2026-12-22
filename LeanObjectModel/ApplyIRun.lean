@@ -630,9 +630,9 @@ theorem ApplyDomI.nil_iff {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
     ∀ (fuel : Nat) (σ : RunState) (f : Nat) (args : List Nat),
       ApplyDomI A Ψ Q₀ Q hf S E (fun _ es => es = []) P fuel σ f args ↔
         ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args
-  | 0, _, _, _ => by simp only [ApplyDomI, ApplyDom]
+  | 0, _, _, _ => by simp only [ApplyDomI, ApplyDom, ApplyDomP]
   | fuel + 1, σ, f, args => by
-    simp only [ApplyDomI, ApplyDom, ApplyGapClose.nil_iff]
+    simp only [ApplyDomI, ApplyDom, ApplyDomP, ApplyGapClose.nil_iff]
     by_cases hfs : IsScalar f
     · simp only [hfs, ↓reduceIte]
     · simp only [hfs, ↓reduceIte]
