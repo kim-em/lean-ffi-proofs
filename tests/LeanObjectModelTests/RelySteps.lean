@@ -1151,6 +1151,14 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
     simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
     obtain ⟨-, rfl⟩ := h1
     rw [hb] at hlt; simp [ObjBody.refs, ObjBody.fields] at hlt
+  threadLocal x o _ ho hu := by
+    -- the one object is frozen, so shared
+    obtain ⟨o₀, h0, -⟩ := LeanHeap.markRc_some
+      (show (Vr Layout.intMax).heap.markRc [0x100] markMtRc x = some o from ho)
+    have h1 := mem_of_lookup (l := lr Layout.intMax) h0
+    simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+    obtain ⟨rfl, -⟩ := h1
+    rw [frozen ho] at hu; exact absurd hu (by decide)
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
@@ -1361,6 +1369,14 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.rcSticky).WF A rd) :
     sharedClosed := hs.sharedClosed (inv rd) (.empty rfl rfl)
       (fun _ h => absurd h (GState.not_marked_nil rfl _))
       (GState.sharedClosed_of_ofList (lr Layout.rcSticky))
+    threadLocal := fun x o _ ho hu => by
+      -- the one object is persistent, so shared
+      obtain ⟨o₀, h0', -⟩ := LeanHeap.markRc_some
+        (show (Vr Layout.rcSticky).heap.markRc [0x100] (fun _ => 0) x = some o from ho)
+      have h1 := mem_of_lookup (l := lr Layout.rcSticky) h0'
+      simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+      obtain ⟨rfl, -⟩ := h1
+      rw [h0 o ho] at hu; exact absurd hu (by decide)
     present := fun a ha => by subst ha; rfl
     notDeleting := fun _ _ h => by cases h
     retained := fun a o ha ho h => by subst ha; rw [h0 o ho] at h; exact absurd h (by decide)

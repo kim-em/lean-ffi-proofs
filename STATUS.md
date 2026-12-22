@@ -2141,7 +2141,20 @@ and its exit are on main.
     unmarked has owning edges, its `stale` entries excluded, only to
     shared objects), preserved by every step (`EnvStep.sharedClosed`,
     `OwnStepM.sharedClosed`, from `markedShared`; `Discipline.step`
-    takes it as a premise). The forward solo completion
+    takes it as a premise), and the thread-local invariant as its field
+    `threadLocal` (THREADLOCAL, `RunState.ThreadLocal`: an unshared
+    object the call reaches, `CallAccessible`, is reached by no other
+    reference of the threads, `Accessible`, and by no deletion), preserved
+    by every step (`OwnWalk.threadLocal`, `OwnStepM.threadLocal`,
+    `OtherStepP.threadLocal`: by induction on the call's owning path,
+    an unshared predecessor being the thread's alone and so unchanged by
+    another thread's step, a shared one marked, `SharedClosed`, and so
+    the call's own marking's, which another thread's step leaves;
+    `Discipline.step` and `DisciplineP.step` take it as a premise
+    `htl`; fixtures discharge it by a decidable reach check on a finite
+    heap, `RunState.threadLocal_of_ofList`; `ThreadLocal.lean`: not
+    implied by the rest, over `Accessible` rather than `OtherAccessible`,
+    a shared object outside its scope). The forward solo completion
     (`MarkSolo.lean`): from such a state, the call's iterations alone
     (`OwnStep.markSolo_iter`, each a `MarkSplit.step` of the call's
     record, the sequential walk's, which has a successful run to an

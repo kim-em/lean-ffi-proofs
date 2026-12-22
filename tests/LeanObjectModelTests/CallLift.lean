@@ -403,14 +403,20 @@ operation whose clause fails: the discipline, the layout, the tokens and
 the operation's rules do not give it. -/
 
 /-- The discipline for nothing protected, the caller holding nothing, at
-a state with no deletion, marking, token, `stale` or attributed entry. -/
+a state with no deletion, marking, token, `stale` or attributed entry,
+what the call reaches single-threaded the thread's alone (`htl`: not
+implied by the rest, `LeanObjectModelTests.ThreadLocal.count2_not_threadLocal`,
+an object at count 2 the call and another thread hold one reference
+each to). -/
 theorem disc_of {g : GState} {mine : Nat → Nat} (hinv : g.Inv) (hle : ∀ q, mine q ≤ g.held q)
     (hD : g.D = []) (hdels : g.dels = []) (hm : g.marks = [])
     (hst : ∀ y x, g.L.count (.stale y x) = 0) (he : ∀ r a, g.L.count (.edgeInc r a) = 0)
     (hp : g.pend = [] := by rfl)
     (hi : ∀ a, g.L.count (.incPending a) = 0 := by intro a; first | rfl | simp)
     (hlw : g.LedgerWF := by exact GState.ledgerWF_of_clean)
-    (hsc : g.SharedClosed := by exact GState.sharedClosed_of_ofList _) :
+    (hsc : g.SharedClosed := by exact GState.sharedClosed_of_ofList _)
+    (htl : RunState.ThreadLocal (fun _ => 0) ⟨g, mine, fun _ => False, fun _ => False⟩ := by
+      first | exact RunState.threadLocal_of_allShared _ | exact RunState.threadLocal_of_ofList _) :
     Discipline (fun _ => False) (fun _ => 0) ⟨g, mine, fun _ => False, fun _ => False⟩ where
   inv := hinv
   markHeld_le := RunState.markHeld_le_of_nil hm fun q => hle q
@@ -420,6 +426,7 @@ theorem disc_of {g : GState} {mine : Nat → Nat} (hinv : g.Inv) (hle : ∀ q, m
   ledgerWF := hlw
   winNotQ := GState.winNotQ_of_nil hp
   sharedClosed := hsc
+  threadLocal := htl
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim
