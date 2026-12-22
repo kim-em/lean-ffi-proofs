@@ -1454,11 +1454,16 @@ and its exit are on main.
     trusted relabelling definitions, theorems otherwise): a callee called
     from the caller's run state `σ` with the references `a` starts at
     `σ.callee a` (the same global state, the callee holding `a` and no
-    token, the caller's tokens among its frame's) and runs with the frame
+    token, the caller's tokens among its frame's, the thread's claims
+    the caller's) and runs with the frame
     `σ.calleeHf hf a` (the caller's frame and what the caller keeps over
     the call); a callee state `t` is the caller's `σ.resume a t` (the
     kept references and tokens added back, the caller's own frame tokens
-    restored). Every callee step, its own and the other threads', is a
+    restored, the thread's claims the callee's). The claims
+    (`RunState.claims`, F2 groundwork: the shared thunks whose closure
+    the call's thread has claimed, its value not yet published) are the
+    thread's, not a call's; no step changes them yet (`OtherStep.claims_eq`,
+    and each `OwnStep` kind keeps them). Every callee step, its own and the other threads', is a
     caller step, the callee protecting at least the caller's objects
     (`OwnStep.resume`, `OtherStep.resume`, `GRun.resume`: the sums the
     rules read are the same, the caller's frame retains less, and the

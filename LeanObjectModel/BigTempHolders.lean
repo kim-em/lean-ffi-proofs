@@ -292,13 +292,13 @@ theorem Prim.heap_keep {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : 
 theorem OwnStep.mono {Q Q' : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
     (hQ : ∀ x, Q x → Q' x) (h : OwnStep A Q' hf c p s s') : OwnStep A Q hf c p s s' := by
   cases h with
-  | prim step stQ consumed mine access mineTok hfTok =>
-    exact .prim step (fun x o hx => stQ x o (hQ x hx)) consumed mine access mineTok hfTok
-  | alloc step consumed mine others mineTok hfTok reads stQ marks =>
+  | prim step stQ consumed mine access mineTok hfTok claims =>
+    exact .prim step (fun x o hx => stQ x o (hQ x hx)) consumed mine access mineTok hfTok claims
+  | alloc step consumed mine others mineTok hfTok reads stQ marks claims =>
     exact .alloc step consumed mine others mineTok hfTok reads (fun x o hx => stQ x o (hQ x hx))
-      marks
-  | update step own priv consumed mine mineTok hfTok =>
-    exact .update (step.mono hQ) own priv consumed mine mineTok hfTok
+      marks claims
+  | update step own priv consumed mine mineTok hfTok claims =>
+    exact .update (step.mono hQ) own priv consumed mine mineTok hfTok claims
 
 /-- **The call's own step that consumes no reference keeps every
 allocated object of `Q` it produces no reference to**: a primitive's

@@ -97,7 +97,7 @@ def RunState.thunkClaim (σ : RunState) (t : Nat) (hdr : ObjHdr) (size c : Nat) 
     RunState :=
   ⟨⟨σ.g.V.setThunk t hdr size 0 0, rd₁, fun q => σ.g.held q + argRefs [c] q, σ.g.L, σ.g.D,
       σ.g.dels, σ.g.raw, σ.g.resv, σ.g.marks⟩,
-    fun q => σ.mine q + argRefs [c] q, σ.mineTok, σ.hfTok⟩
+    fun q => σ.mine q + argRefs [c] q, σ.mineTok, σ.hfTok, σ.claims⟩
 
 /-- The state the store of `m_value` leaves, from `u`: the thunk at `t`
 (header `hdr`, struct size `size`) forced to `r`, at the bytes `rd'`,
@@ -106,7 +106,7 @@ def RunState.thunkStore (u : RunState) (t : Nat) (hdr : ObjHdr) (size r : Nat) (
     RunState :=
   ⟨⟨u.g.V.setThunk t hdr size r 0, rd', fun q => u.g.held q - argRefs [r] q, u.g.L, u.g.D,
       u.g.dels, u.g.raw, u.g.resv, u.g.marks⟩,
-    fun q => u.mine q - argRefs [r] q, u.mineTok, u.hfTok⟩
+    fun q => u.mine q - argRefs [r] q, u.mineTok, u.hfTok, u.claims⟩
 
 /-- **The exchange of `m_closure` with null** (`lean_thunk_get_core`'s
 first write) as an own step: an in-place update of the thunk, lent by the
@@ -147,7 +147,7 @@ theorem OwnStep.thunkClaim {Q : Nat → Prop} {hf : Nat → Nat} (σ : RunState)
       padded := fun _ objs sc h => (by cases h),
       stutter := .inr fun h => (by simp at h; exact hc h.symm) }
     (.inr ⟨size, [0, c], .inr rfl, by omega⟩) hpriv (fun _ => Nat.zero_le _)
-    (by funext q; simp [RunState.thunkClaim]) rfl rfl
+    (by funext q; simp [RunState.thunkClaim]) rfl rfl rfl
 
 /-- **The store of `m_value`** (`lean_thunk_get_core`'s second write) as
 an own step: an in-place update of the lent thunk, both slots null, its
@@ -180,7 +180,7 @@ theorem OwnStep.thunkValue {Q : Nat → Prop} {hf : Nat → Nat} (u : RunState) 
       padded := fun _ objs sc h => (by cases h),
       stutter := .inr fun h => (by simp at h; exact hr0 h) }
     (.inr ⟨size, [0, 0], .inr rfl, by omega⟩) hpriv hm
-    (by funext q; simp [RunState.thunkStore]) rfl rfl
+    (by funext q; simp [RunState.thunkStore]) rfl rfl rfl
 
 /-! ## An unshared protected object stays unshared -/
 
@@ -385,7 +385,7 @@ theorem OwnStep.incRun {Q : Nat → Prop} {hf : Nat → Nat}
   rw [ho] at ho₂; cases ho₂
   let s₁ : RunState := ⟨⟨V', rd', fun q => s.g.held q + (if q = w then 1 else 0),
     s.g.L ++ List.replicate (incSkipped o.1.rc 1) (.skippedInc w), s.g.D, s.g.dels, s.g.raw,
-    s.g.resv, s.g.marks⟩, fun q => s.mine q + (if q = w then 1 else 0), s.mineTok, s.hfTok⟩
+    s.g.resv, s.g.marks⟩, fun q => s.mine q + (if q = w then 1 else 0), s.mineTok, s.hfTok, s.claims⟩
   have hinv₁ : s₁.g.Inv := by simpa [GState.Inv] using hG
   have hst₁ : OwnStep A Q hf (fun _ => 0) (fun q => if q = w then 1 else 0) s s₁ :=
     OwnPrimStep.ownStep ⟨⟨.incRefN hD ho hrr ⟨o, ho, hok, hrr, hbytes, hhdr, fun _ => hca⟩
@@ -399,7 +399,7 @@ theorem OwnStep.incRun {Q : Nat → Prop} {hf : Nat → Nat}
         by_cases e : x = w
         · subst e; exact hacc
         · simp [e] at hx,
-      rfl, rfl⟩
+      rfl, rfl, rfl⟩
   refine ⟨_, _, s₁, .own hst₁ (.done _), rfl, rfl, fun q => ?_, rfl, rfl, hinv₁⟩
   simp only [s₁, resultRefs, hs, not_false_eq_true, and_true]
 

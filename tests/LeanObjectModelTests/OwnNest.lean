@@ -91,7 +91,7 @@ def caller : Nat → Nat := heldOf [(0x100, 1), (0x300, 1)]
 
 def Q : Nat → Prop := fun q => q = 0x300 ∨ q = 0x380
 
-def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], []⟩, mine, fun _ => False, fun _ => False⟩
+def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], []⟩, mine, fun _ => False, fun _ => False, fun _ => False⟩
 
 theorem wf : V.WF A rd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,

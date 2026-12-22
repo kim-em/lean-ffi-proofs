@@ -73,7 +73,7 @@ def nQ : Nat → Prop := fun q => q = 0x80
 /-- The caller holds the box. -/
 def nhf : Nat → Nat := heldOf [(0x80, 1)]
 
-def ns : RunState := ⟨⟨nV, nrd, nheld, [], [], [], [], [], []⟩, mmine, fun _ => False, fun _ => False⟩
+def ns : RunState := ⟨⟨nV, nrd, nheld, [], [], [], [], [], []⟩, mmine, fun _ => False, fun _ => False, fun _ => False⟩
 
 theorem nwf : nV.WF A nrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -348,7 +348,7 @@ def eQ : Nat → Prop := fun q => q = 0x80 ∨ q = 0xC0
 
 def ehf : Nat → Nat := heldOf [(0x80, 1)]
 
-def es : RunState := ⟨⟨eV, erd, eheld, [], [], [], [], [], []⟩, emine, fun _ => False, fun _ => False⟩
+def es : RunState := ⟨⟨eV, erd, eheld, [], [], [], [], [], []⟩, emine, fun _ => False, fun _ => False, fun _ => False⟩
 
 theorem ewf : eV.WF A erd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,

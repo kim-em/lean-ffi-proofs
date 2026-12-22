@@ -75,7 +75,7 @@ def caller : Nat → Nat := heldOf [(0x40, 1)]
 
 def Q : Nat → Prop := fun q => q = 0x40
 
-def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, fun _ => False⟩
 
 theorem wf : V.WF A rd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -327,7 +327,7 @@ def grd : ByteReader := readerOf gl
 
 def gheld : Nat → Nat := heldOf [(0x40, 1)]
 
-def gs : RunState := ⟨⟨gV, grd, gheld, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def gs : RunState := ⟨⟨gV, grd, gheld, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, fun _ => False⟩
 
 theorem gwf : gV.WF A grd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -441,7 +441,7 @@ def hcaller : Nat → Nat := heldOf [(0x40, 1), (0x200, 1)]
 steps protect the string (`Q` less the thunk nonempty). -/
 def hQ : Nat → Prop := fun q => q = 0x40 ∨ q = 0x200
 
-def hs : RunState := ⟨⟨hV, hrd, hheld, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def hs : RunState := ⟨⟨hV, hrd, hheld, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, fun _ => False⟩
 
 theorem hwf : hV.WF A hrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -695,7 +695,7 @@ def srd : ByteReader := readerOf sl
 
 def sheld : Nat → Nat := heldOf [(0x40, 1)]
 
-def ss : RunState := ⟨⟨sV, srd, sheld, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def ss : RunState := ⟨⟨sV, srd, sheld, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, fun _ => False⟩
 
 theorem swf : sV.WF A srd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -884,7 +884,7 @@ def rl : List (Nat × Obj) := [(0x40, T), (0x80, rF), (0x100, rM)]
 
 def rs : RunState :=
   ⟨⟨⟨.ofList rl, [], [(0x40, 24), (0x80, 32), (0x100, 8)]⟩, readerOf rl, heldOf [(0x40, 1), (0x100, 1)],
-    [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+    [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, fun _ => False⟩
 
 /-- **The claim's `keepQ` rejects a closure capturing a protected shared
 object**, though the caller holds that object directly: the claim takes

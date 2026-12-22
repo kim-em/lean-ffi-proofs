@@ -6132,12 +6132,21 @@ frames, which the call does not use). They partition the tokens as
 `mine` and the caller's `hf` partition the references
 (`Discipline.tokens`): the rest are the other threads', the only ones an
 `OtherStep` may use, and the call's own allocator steps use only
-`mineTok` (`OwnStep.alloc`). -/
+`mineTok` (`OwnStep.alloc`). The thunks whose closure the call's
+thread has claimed (`claims`: `lean_thunk_get_core`'s successful
+exchange of `m_closure` with null on a shared thunk, its value not yet
+published) are the thread's, not the call's: a nested code run, the
+claimed closure's own application among them, sees them as they are
+(`RunState.callee`, `RunState.resume`). No step of another thread
+changes them (`OtherStep.claims_eq`), nor any kind of the call's own
+steps (`OwnStep`, each keeping them); the own steps that claim a shared
+thunk and publish its value are the ones to change them. -/
 structure RunState where
   g : GState
   mine : Nat → Nat
   mineTok : Nat × Nat → Prop := fun _ => False
   hfTok : Nat × Nat → Prop := fun _ => False
+  claims : Nat → Prop := fun _ => False
 
 /-- What the other threads can reach, for a call holding `s.mine` and
 its caller `hf`: by owning edges (`OwnedReach`) from an address of
@@ -6585,7 +6594,8 @@ inductive OwnStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) :
       (consumed : ∀ q, c q ≤ s.mine q) (mine : s'.mine = fun q => s.mine q + p q - c q)
       (access : ∀ x, (s'.g.V.heap x ≠ s.g.V.heap x ∨ 0 < p x) →
         s.g.V.heap x = none ∨ CallAccessible hf s x)
-      (mineTok : s'.mineTok = s.mineTok) (hfTok : s'.hfTok = s.hfTok) : OwnStep A Q hf c p s s'
+      (mineTok : s'.mineTok = s.mineTok) (hfTok : s'.hfTok = s.hfTok)
+      (claims : s'.claims = s.claims) : OwnStep A Q hf c p s s'
   | alloc {s s' : RunState} (step : AllocStep A c p s.g s'.g)
       (consumed : ∀ q, c q ≤ s.mine q) (mine : s'.mine = fun q => s.mine q + p q - c q)
       (others : ∀ b, b ∈ s.g.raw ++ s.g.resv → ¬ s.mineTok b →
@@ -6598,14 +6608,15 @@ inductive OwnStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) :
       (reads : ∀ x o, s.g.V.heap x = none → s'.g.V.heap x = some o →
         ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o)
       (stQ : ∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x = s.g.V.heap x)
-      (marks : s'.g.marks = s.g.marks) :
+      (marks : s'.g.marks = s.g.marks) (claims : s'.claims = s.claims) :
       OwnStep A Q hf c p s s'
   | update {s s' : RunState} {y : Nat} {o o' : Obj} (step : UpdateStep A Q c p s.g s'.g y o o')
       (own : c y < s.mine y ∨
         ∃ size w, (o.2 = .sealed .ref size w ∨ o.2 = .sealed .thunk size w) ∧ 0 < hf y)
       (priv : ¬ Accessible hf s y ∧ ¬ DelAccess s y)
       (consumed : ∀ q, c q ≤ s.mine q) (mine : s'.mine = fun q => s.mine q + p q - c q)
-      (mineTok : s'.mineTok = s.mineTok) (hfTok : s'.hfTok = s.hfTok) : OwnStep A Q hf c p s s'
+      (mineTok : s'.mineTok = s.mineTok) (hfTok : s'.hfTok = s.hfTok)
+      (claims : s'.claims = s.claims) : OwnStep A Q hf c p s s'
 
 /-- A step of another thread (`EnvStep`), with the ownership
 discipline's rules for it:
@@ -6745,6 +6756,9 @@ structure OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) 
   left as it is: its writer is paused part way, the object its own. -/
   pendingSrc : ∀ r a, 0 < s.g.L.count (.edgeInc r a) → s'.g.V.heap r = s.g.V.heap r ∧
     r ∉ s'.g.D ∧ ¬ s'.g.Reserved r ∧ ∀ z, s'.g.L.count (.stale r z) = s.g.L.count (.stale r z)
+  /-- Which thunks the call's thread has claimed is unchanged: another thread neither
+  claims for it nor publishes its value. -/
+  claims_eq : s'.claims = s.claims
 
 /-- With no marking in progress before or after a step, nothing is parked:
 `OtherStep.notCall` is that the step consumes none of the call's
@@ -8804,7 +8818,7 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s
     (hst : ∀ x o, s.g.V.heap x = some o → isUnshared o.1.rc = true → DelAccess s x →
       s.mine x + hf x = 0)
     (hraw : s'.g.raw = s.g.raw) (hresv : s'.g.resv = s.g.resv)
-    (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok)
+    (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok) (hcl : s'.claims = s.claims)
     (htok : ∀ b, s.mineTok b ∨ s.hfTok b →
       (s'.g.raw ++ s'.g.resv).count b = (s.g.raw ++ s.g.resv).count b ∧
         s'.g.V.pending.count b = s.g.V.pending.count b ∧
@@ -8860,7 +8874,7 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s
     fun x o ho hpos hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_, hmt, hht, htok,
     OtherStep.staleRule_of fun y z hyD hy => (h.ledger hsh).1.stale hy hyD z,
     fun x hx hchg => (?_ : False).elim, fun x hx hnx => absurd ((GState.reserved_unmark hmk x).1 hx) hnx,
-    fun r a hpos => ?_⟩
+    fun r a hpos => ?_, hcl⟩
   · rcases hx with hx | hx
     · exact .inr (.inr (.inl ⟨h, (hch x hx).1⟩))
     · exact absurd hx (Nat.lt_irrefl 0)
@@ -8915,7 +8929,7 @@ theorem AllocStep.otherStep {c p : Nat → Nat} {s s' : RunState} (h : AllocStep
     (hcQ : ∀ q, Q q → 0 < hf q →
       c q + s.mine q + hf q + s.g.markHeld q + s.g.L.count (.incPending q) ≤ s.g.held q)
     (hm : s'.mine = s.mine)
-    (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok)
+    (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok) (hcl : s'.claims = s.claims)
     (htok : ∀ b, s.mineTok b ∨ s.hfTok b →
       (s'.g.raw ++ s'.g.resv).count b = (s.g.raw ++ s.g.resv).count b ∧
         s'.g.V.pending.count b = s.g.V.pending.count b ∧
@@ -8950,7 +8964,7 @@ theorem AllocStep.otherStep {c p : Nat → Nat} {s s' : RunState} (h : AllocStep
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_, hmt, hht, htok,
     OtherStep.staleRule_of fun y z _ _ => by rw [h.kept.1],
     fun x hx hchg => (?_ : False).elim, fun x hx hnx => absurd (by
-      unfold GState.Reserved at hx ⊢; rw [← hmk]; exact hx) hnx, fun r a hpos => ?_⟩
+      unfold GState.Reserved at hx ⊢; rw [← hmk]; exact hx) hnx, fun r a hpos => ?_, hcl⟩
   · rcases hH x with e | ⟨h0, -⟩ | ⟨-, -, -, -, hcx, -⟩
     · have hp : 0 < p x := hx.resolve_left (fun hne => hne e)
       rcases h.produced hp with h0 | ⟨a, oa, hca, hoa, hz, hsrc⟩
@@ -9004,7 +9018,7 @@ references beside the call's and the caller's (`Discipline.markHeld_le`,
 theorem MarkCleanup.otherStep {Q : Nat → Prop} {hf : Nat → Nat} {s s' : RunState} (h : MarkCleanup A (fun _ => 0) s.g s'.g)
     (hV : s'.g.V = s.g.V) (hrd : s'.g.rd = s.g.rd) (hL : s'.g.L = s.g.L) (hD : s'.g.D = s.g.D)
     (hraw : s'.g.raw = s.g.raw) (hresv : s'.g.resv = s.g.resv) (hm : s'.mine = s.mine)
-    (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok)
+    (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok) (hcl : s'.claims = s.claims)
     (hc : ∀ q, s.mine q + hf q + s.g.markHeld q ≤ s.g.held q)
     (hcQ : ∀ q, Q q → 0 < hf q →
       s.mine q + hf q + s.g.markHeld q + s.g.L.count (.incPending q) ≤ s.g.held q)
@@ -9036,6 +9050,7 @@ theorem MarkCleanup.otherStep {Q : Nat → Prop} {hf : Nat → Nat} {s s' : RunS
   newReserved _ hx hn := absurd (h.reserved_back hx) hn
   pendingSrc r a hpos := ⟨by rw [hV], by rw [hD]; exact (hpe r a hpos).1,
     fun hx => (hpe r a hpos).2 (h.reserved_back hx), fun _ => by rw [hL]⟩
+  claims_eq := hcl
 
 /-- A run of a call's own steps and other threads' steps, in any order,
 accumulating the references the call's own steps consume and produce. -/
@@ -9644,19 +9659,19 @@ single-threaded object of `Q`, consuming only the call's references, the
 call's references updated by what it consumed and produced, and, if it
 consumes nothing (`lean_inc_ref_n`), producing references only to what
 the call reaches (`CallAccessible`), the call's and the caller's tokens
-kept. Every such step is an `OwnStep`
+kept, and the thread's claims. Every such step is an `OwnStep`
 (`OwnPrimStep.ownStep`): the access clause follows (`Prim.callAccessible`). -/
 def OwnPrimStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) (s s' : RunState) : Prop :=
   EnvPrim A c p s.g s'.g ∧
     (∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x = s.g.V.heap x) ∧
     (∀ q, c q ≤ s.mine q) ∧ (s'.mine = fun q => s.mine q + p q - c q) ∧
     ((∀ q, c q = 0) → ∀ x, 0 < p x → CallAccessible hf s x) ∧
-    s'.mineTok = s.mineTok ∧ s'.hfTok = s.hfTok
+    s'.mineTok = s.mineTok ∧ s'.hfTok = s.hfTok ∧ s'.claims = s.claims
 
 theorem OwnPrimStep.ownStep {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnPrimStep A Q hf c p s s') : OwnStep A Q hf c p s s' :=
-  let ⟨hp, hst, hc, hm, hret, hmt, hht⟩ := h
-  .prim hp hst hc hm (fun _ hx => hp.1.callAccessible hc hret hx) hmt hht
+  let ⟨hp, hst, hc, hm, hret, hmt, hht, hcl⟩ := h
+  .prim hp hst hc hm (fun _ hx => hp.1.callAccessible hc hret hx) hmt hht hcl
 
 /-- A run whose own steps are `OwnPrimStep`s is a run of `OwnStep`s. -/
 theorem GRun.ofPrim {Q : Nat → Prop} {hf : Nat → Nat}
@@ -9693,9 +9708,9 @@ theorem Prim.ownStep {Q : Nat → Prop} {hf c p : Nat → Nat} {s : RunState} {V
     (hret : (∀ q, c q = 0) → ∀ x, 0 < p x → CallAccessible hf s x) :
     ∃ L', OwnStep A Q hf c p s
       ⟨⟨V', rd', fun q => s.g.held q + p q - c q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩,
-        fun q => s.mine q + p q - c q, s.mineTok, s.hfTok⟩ := by
+        fun q => s.mine q + p q - c q, s.mineTok, s.hfTok, s.claims⟩ := by
   obtain ⟨L', hp⟩ := h.envPrim hinv
-  exact ⟨L', OwnPrimStep.ownStep ⟨hp, hst, hc, rfl, hret, rfl, rfl⟩⟩
+  exact ⟨L', OwnPrimStep.ownStep ⟨hp, hst, hc, rfl, hret, rfl, rfl, rfl⟩⟩
 
 /-- A single-primitive call among other threads (the drop, a copy, an
 increment, a free, `ensure_exclusive`): other threads' steps, the call's
@@ -9728,7 +9743,7 @@ theorem GRun.primCall {Q : Nat → Prop} {hf c p : Nat → Nat} {s₀ s₁ : Run
     (hret : (∀ q, c q = 0) → ∀ x, 0 < p x → CallAccessible hf s₁ x)
     (hd : Discipline Q hf s₀) :
     ∃ L', let s₂ : RunState :=
-        ⟨⟨V', rd', fun q => s₁.g.held q + p q - c q, L', s₁.g.D, s₁.g.dels, s₁.g.raw, s₁.g.resv, s₁.g.marks⟩, fun q => s₁.mine q + p q - c q, s₁.mineTok, s₁.hfTok⟩
+        ⟨⟨V', rd', fun q => s₁.g.held q + p q - c q, L', s₁.g.D, s₁.g.dels, s₁.g.raw, s₁.g.resv, s₁.g.marks⟩, fun q => s₁.mine q + p q - c q, s₁.mineTok, s₁.hfTok, s₁.claims⟩
       ∀ s₃, GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₂ s₃ →
       Discipline Q hf s₃ ∧ s₃.g.Inv ∧ (∀ q, s₃.mine q + hf q ≤ s₃.g.held q) ∧
         (∀ q, s₃.mine q + c q = s₀.mine q + p q) ∧ Rely Q hf s₀.g.V.heap s₃.g.V.heap := by
@@ -9750,7 +9765,7 @@ theorem GRun.dropCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁ : Run
     (hst : ∀ x o, Q x → s₁.g.V.heap x = some o → 0 < o.1.rc → V'.heap x = s₁.g.V.heap x)
     (hdis : Discipline Q hf s₀) :
     ∃ L', let s₂ : RunState := ⟨⟨V', rd', fun q => s₁.g.held q + 0 - single a q, L', s₁.g.D, s₁.g.dels, s₁.g.raw, s₁.g.resv, s₁.g.marks⟩,
-        fun q => s₁.mine q + 0 - single a q, s₁.mineTok, s₁.hfTok⟩
+        fun q => s₁.mine q + 0 - single a q, s₁.mineTok, s₁.hfTok, s₁.claims⟩
       ∀ s₃, GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₂ s₃ →
       Discipline Q hf s₃ ∧ (∀ q, s₃.mine q + hf q ≤ s₃.g.held q) ∧
         (∀ q, s₃.mine q + single a q = s₀.mine q) ∧ Rely Q hf s₀.g.V.heap s₃.g.V.heap := by
@@ -9761,9 +9776,9 @@ theorem GRun.dropCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁ : Run
   obtain ⟨L₂, hS, hL₂, hG, -⟩ := hdom.decRef_skips hd
   have hown : OwnStep A Q hf (single a) (fun _ => 0) s₁
       ⟨⟨V', rd', fun q => s₁.g.held q + 0 - single a q, s₁.g.L ++ L₂, s₁.g.D, s₁.g.dels, s₁.g.raw, s₁.g.resv, s₁.g.marks⟩,
-        fun q => s₁.mine q + 0 - single a q, s₁.mineTok, s₁.hfTok⟩ :=
+        fun q => s₁.mine q + 0 - single a q, s₁.mineTok, s₁.hfTok, s₁.claims⟩ :=
     OwnPrimStep.ownStep ⟨⟨.decRef hdom hd hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG, rfl, rfl, rfl, rfl⟩, hst,
-      hc, rfl, fun h0 => absurd (h0 a) (by simp), rfl, rfl⟩
+      hc, rfl, fun h0 => absurd (h0 a) (by simp), rfl, rfl, rfl⟩
   exact ⟨_, fun s₃ hpost => let k := GRun.once hpre hown hpost hdis
     ⟨k.1, k.2.2.1, fun q => k.2.2.2.1 q, k.2.2.2.2⟩⟩
 
@@ -9785,7 +9800,7 @@ theorem GRun.copySarrayCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁
     (hdis : Discipline Q hf s₀) :
     ∃ L', let s₂ : RunState :=
         ⟨⟨V', rd', fun q => s₁.g.held q + single r q - single a q, L', s₁.g.D, s₁.g.dels, s₁.g.raw, s₁.g.resv, s₁.g.marks⟩,
-          fun q => s₁.mine q + single r q - single a q, s₁.mineTok, s₁.hfTok⟩
+          fun q => s₁.mine q + single r q - single a q, s₁.mineTok, s₁.hfTok, s₁.claims⟩
       ∀ s₃, GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₂ s₃ →
       Discipline Q hf s₃ ∧ (∀ q, s₃.mine q + hf q ≤ s₃.g.held q) ∧
         (∀ q, s₃.mine q + single a q = s₀.mine q + single r q) ∧
@@ -9797,9 +9812,9 @@ theorem GRun.copySarrayCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁
   obtain ⟨-, -, -, -, -, -, L₂, hS, hL₂, hG, -⟩ := hdom.copy_skips hext hcopy
   have hown : OwnStep A Q hf (single a) (single r) s₁
       ⟨⟨V', rd', fun q => s₁.g.held q + single r q - single a q, s₁.g.L ++ L₂, s₁.g.D, s₁.g.dels, s₁.g.raw, s₁.g.resv, s₁.g.marks⟩,
-        fun q => s₁.mine q + single r q - single a q, s₁.mineTok, s₁.hfTok⟩ :=
+        fun q => s₁.mine q + single r q - single a q, s₁.mineTok, s₁.hfTok, s₁.claims⟩ :=
     OwnPrimStep.ownStep ⟨⟨.copySarray hdom hext hcopy hL₂ hS, rfl, rfl, hG, rfl, rfl, rfl, rfl⟩, hst, hc, rfl,
-      fun h0 => absurd (h0 a) (by simp), rfl, rfl⟩
+      fun h0 => absurd (h0 a) (by simp), rfl, rfl, rfl⟩
   exact ⟨_, fun s₃ hpost => let k := GRun.once hpre hown hpost hdis
     ⟨k.1, k.2.2.1, k.2.2.2.1, k.2.2.2.2⟩⟩
 

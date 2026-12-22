@@ -231,7 +231,7 @@ def heldPre : Nat → Nat := heldOf [(0x400, 1), (0x40, 1)]
 
 /-- The run's first state: the call holds nothing yet. -/
 def sPre (rd : ByteReader) : RunState := ⟨⟨VPre, setRcBytes rd (-2), heldPre, [], [], [], [], [], []⟩, fun _ => 0,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, fun _ => False⟩
 
 theorem countWordPre (rd : ByteReader) : CountWordAt A VPre (setRcBytes rd (-2)) 0x40 :=
   LeanObjectModelTests.ArrayGlobal.countWordAt_ofList (o := box (-2)) rfl (by decide)
@@ -265,7 +265,7 @@ theorem ownPre {rd : ByteReader} (hV : V₀.WF A rd) :
     rw [e]
     exact (hV.1.objAt (show V₀.heap 0x40 = some (box (-3)) from rfl)).rcBytes
   refine .prim ⟨?_, ?_, rfl, (discipline₀ rd).inv, rfl, rfl, rfl, rfl⟩ (fun c o hc ho h => ?_)
-    (fun q => Nat.zero_le _) ?_ (fun x hx => ?_) rfl rfl
+    (fun q => Nat.zero_le _) ?_ (fun x hx => ?_) rfl rfl rfl
   · have hp := Prim.incRefN (s := (sPre rd).g) (fun h => by cases h) rfl
       (by simp [RcRange, RelySteps.box, Layout.intMin, Layout.intMax]) (countWordPre rd) incApartPre
       (by decide) hinc
@@ -799,7 +799,7 @@ theorem root_K {g : GState} : CallAccessible hf₀ { g := g, mine := mine₀ } 0
 /-- The call's drop of `K` first: the live decrement. -/
 theorem own₁ {rd : ByteReader} (hV : V₀.WF A rd) :
     OwnStep A Q₀ hf₀ (single 0x400) (fun _ => 0) { g := g₀ rd, mine := mine₀ } { g := g₁ rd, mine := mine₁ } := by
-  refine .prim (step₁ hV) (fun _ _ h => h.elim) consumed_le rfl (fun x hx => ?_) rfl rfl
+  refine .prim (step₁ hV) (fun _ _ h => h.elim) consumed_le rfl (fun x hx => ?_) rfl rfl rfl
   by_cases h1 : x = 0x400
   · subst h1; exact .inr root_K
   · exfalso
@@ -813,7 +813,7 @@ theorem own₁ {rd : ByteReader} (hV : V₀.WF A rd) :
 which `K`'s owning edge reaches. -/
 theorem own₂ {rd : ByteReader} (hV : V₀.WF A rd) :
     OwnStep A Q₀ hf₀ (single 0x400) (fun _ => 0) { g := g₁ rd, mine := mine₀ } { g := g₂ rd, mine := mine₁ } := by
-  refine .prim (step₂ hV) (fun _ _ h => h.elim) consumed_le rfl (fun x hx => ?_) rfl rfl
+  refine .prim (step₂ hV) (fun _ _ h => h.elim) consumed_le rfl (fun x hx => ?_) rfl rfl rfl
   by_cases h1 : x = 0x400
   · subst h1; exact .inr root_K
   by_cases h2 : x = 0x40

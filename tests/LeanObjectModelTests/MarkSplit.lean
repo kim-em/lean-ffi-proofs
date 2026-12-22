@@ -260,7 +260,7 @@ theorem pause : ∃ rd rd', MarkSplit A Q (sp0 rd) (sp1 rd) ∧ MarkSplit A Q (s
   subst hr; rw [hd] at hx; simp at hx
 
 /-- The paused state as a call's: the call holds nothing. -/
-def rsp (rd' : ByteReader) : RunState := ⟨sp2 rd', fun _ => 0, fun _ => False, fun _ => False⟩
+def rsp (rd' : ByteReader) : RunState := ⟨sp2 rd', fun _ => 0, fun _ => False, fun _ => False, fun _ => False⟩
 
 /-- **The parked reference is no other thread's to drop**: a step of
 another thread consuming the marking thread's reference to `R` is no
@@ -764,15 +764,15 @@ state of the discipline). -/
 theorem releases (rd' : ByteReader) :
     MarkCleanup A (fun _ => 0) (sz rd') (sz1 rd') ∧ MarkCleanup A (fun _ => 0) (sz1 rd') (sz2 rd') ∧
     OtherStep A Q (fun _ => 0) (fun _ => 0) (fun _ => 0)
-      ⟨sz rd', fun _ => 0, fun _ => False, fun _ => False⟩
-      ⟨sz1 rd', fun _ => 0, fun _ => False, fun _ => False⟩ := by
+      ⟨sz rd', fun _ => 0, fun _ => False, fun _ => False, fun _ => False⟩
+      ⟨sz1 rd', fun _ => 0, fun _ => False, fun _ => False, fun _ => False⟩ := by
   have h1 : MarkCleanup A (fun _ => 0) (sz rd') (sz1 rd') :=
     .release (i := 0) (r := rz) rfl rfl (by simp [rz, Marking.spend, rw1, rw0, Mw_eq])
       (sz_unparked rfl rz_parked _) rfl
   have h2 : MarkCleanup A (fun _ => 0) (sz1 rd') (sz2 rd') :=
     .release (i := 0) (r := rz1) rfl rfl (by simp [rz1, rz, Marking.spend, rw1, rw0, Mw_eq])
       (sz_unparked (r := rz1) rfl (fun q => rz_parked q) _) rfl
-  refine ⟨h1, h2, h1.otherStep rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun q => ?_)
+  refine ⟨h1, h2, h1.otherStep rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun q => ?_)
     (fun _ _ h => absurd h (Nat.lt_irrefl 0)) fun r a h => ?_⟩
   · simp [GState.markHeld, sz, rz_parked]
   · obtain ⟨_, _, _, _, he⟩ := markResetLedger_mem (List.count_pos_iff.mp h)

@@ -265,7 +265,7 @@ abbrev Q : Nat → Prop := (· = 0x40)
 /-- The state: the child on the deletion list. -/
 def s (rd : ByteReader) : RunState :=
   ⟨⟨V, rd, heldOf [(0x40, 2)], [], [0x80], [⟨none, [0x80]⟩], [], [], []⟩, mine,
-      fun _ => False, fun _ => False⟩
+      fun _ => False, fun _ => False, fun _ => False⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   inv := show GlobalInv V (heldOf [(0x40, 2)]) [] [0x80] from
@@ -386,7 +386,7 @@ def rd : ByteReader := fun x => if x = 0xa1 then some 0x79 else readerOf l x
 
 /-- The state: the other thread holds its string's one reference. -/
 def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x40, 2), (0x80, 1)], [], [], [], [], [], []⟩, mine,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, fun _ => False⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   inv := show GlobalInv V (heldOf [(0x40, 2), (0x80, 1)]) [] [] from
@@ -516,7 +516,7 @@ abbrev Q : Nat → Prop := (· = 0x40)
 def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩
 
 def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], [], []⟩, fun _ => 0,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, fun _ => False⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   inv := RelySteps.Retain.discipline.inv
@@ -599,7 +599,7 @@ abbrev Q : Nat → Prop := (· = 0x40)
 def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩
 
 def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], [], []⟩, fun _ => 0,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, fun _ => False⟩
 
 theorem heap_rc {a : Nat} {o : Obj} (ha : V.heap a = some o) : o.1.rc = 1 := by
   have := mem_of_lookup (l := l) ha

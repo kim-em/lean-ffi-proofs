@@ -94,15 +94,15 @@ def L₀ : List InFlight := [.edgeInc 0x100 0x40]
 
 def g₀ : GState := ⟨V₀, readerOf l, heldOf hl, L₀, [], [], [], [], []⟩
 
-def s₀ : RunState := ⟨g₀, fun _ => 0, fun _ => False, fun _ => False⟩
+def s₀ : RunState := ⟨g₀, fun _ => 0, fun _ => False, fun _ => False, fun _ => False⟩
 
 def V₁ : AllocView := { V₀ with heap := V₀.heap.set 0x300 (E 9) }
 
-def s₁ : RunState := ⟨{ g₀ with V := V₁, rd := readerOf l₁ }, fun _ => 0, fun _ => False, fun _ => False⟩
+def s₁ : RunState := ⟨{ g₀ with V := V₁, rd := readerOf l₁ }, fun _ => 0, fun _ => False, fun _ => False, fun _ => False⟩
 
 def V₂ : AllocView := { V₁ with heap := V₁.heap.set 0x200 (S 3) }
 
-def s₂ : RunState := ⟨{ g₀ with V := V₂, rd := readerOf l₂ }, fun _ => 0, fun _ => False, fun _ => False⟩
+def s₂ : RunState := ⟨{ g₀ with V := V₂, rd := readerOf l₂ }, fun _ => 0, fun _ => False, fun _ => False, fun _ => False⟩
 
 /-! ## The shape of the run's heaps -/
 
@@ -309,7 +309,7 @@ theorem inv₀ : s₀.g.Inv :=
 theorem discipline₀ : Discipline Q hf s₀ := discipline st₀ inv₀
 
 /-- The same state with the increment left unattributed. -/
-def sU : RunState := ⟨{ g₀ with L := [.incPending 0x40] }, fun _ => 0, fun _ => False, fun _ => False⟩
+def sU : RunState := ⟨{ g₀ with L := [.incPending 0x40] }, fun _ => 0, fun _ => False, fun _ => False, fun _ => False⟩
 
 /-- It is a state of the global invariant, the same count either way
 (`GlobalInv.settleEdge`), -/
@@ -397,7 +397,7 @@ theorem step₁ : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₀ s₁ := by
     fun x o' y hx hy => ?_, fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun r a h => ?_⟩
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun r a h => ?_, rfl⟩
   · show 0 + 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   · rcases hq with rfl | rfl <;> decide
   · rcases hx with hx | hx
@@ -452,7 +452,7 @@ single-threaded ref (`Ref.set`, `lean_st_ref_swap`): the ref is outside the own
 steps' `Q₀`, the call's thread's alone. -/
 theorem own₂ : OwnStep A Q₀ hf (fun _ => 0) (fun _ => 0) s₁ s₂ :=
   .update upd₂ (.inr ⟨16, [1], .inl rfl, by decide⟩)
-    ⟨fun h => accessible_not st₁ h rfl, not_delAccess st₁⟩ (fun _ => Nat.zero_le _) rfl rfl rfl
+    ⟨fun h => accessible_not st₁ h rfl, not_delAccess st₁⟩ (fun _ => Nat.zero_le _) rfl rfl rfl rfl
 
 theorem run : GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) (fun q => (fun _ => 0) q + (fun _ => 0) q)
     (fun q => (fun _ => 0) q + (fun _ => 0) q) s₀ s₂ :=

@@ -64,11 +64,11 @@ def V₂ : AllocView := { V₁ with heap := V₁.heap.set 0x100 (X [0x40]) }
 
 def g₀ : GState := ⟨V₀, readerOf l₀, heldOf hl₀, [], [], [], [], [], []⟩
 
-def s₀ : RunState := ⟨g₀, heldOf [(0x40, 1), (0x100, 1)], fun _ => False, fun _ => False⟩
+def s₀ : RunState := ⟨g₀, heldOf [(0x40, 1), (0x100, 1)], fun _ => False, fun _ => False, fun _ => False⟩
 def s₁ : RunState := ⟨{ g₀ with V := V₁, rd := readerOf l₁ }, heldOf [(0x40, 1), (0x100, 1)],
-  fun _ => False, fun _ => False⟩
+  fun _ => False, fun _ => False, fun _ => False⟩
 def s₂ : RunState := ⟨{ g₀ with V := V₂, rd := readerOf l₂, held := heldOf hl₂ },
-  heldOf [(0x100, 1)], fun _ => False, fun _ => False⟩
+  heldOf [(0x100, 1)], fun _ => False, fun _ => False, fun _ => False⟩
 
 /-! ## What the threads reach -/
 
@@ -231,7 +231,7 @@ theorem step₁ : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₀ s₁ := by
     fun x o' y hx hy => ?_, fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> exact h.elim), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ _ h => by simp [s₀, g₀] at h⟩
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ _ h => by simp [s₀, g₀] at h, rfl⟩
   · show 0 + s₀.mine q + 0 ≤ heldOf hl₀ q; have := mine_le q; omega
   · rcases hx with hx | hx
     · obtain rfl : x = 0x300 := Classical.byContradiction fun e => hx (off₁ e)
@@ -317,7 +317,7 @@ theorem own₂ : OwnStep A Q hf (single 0x40) (fun _ => 0) s₁ s₂ :=
       by_cases e : q = 0x40
       · subst e; decide
       · simp [single, e])
-    mine₂ rfl rfl
+    mine₂ rfl rfl rfl
 
 def tr : List RunStep := [⟨false, fun _ => 0, fun _ => 0, s₁⟩, ⟨true, single 0x40, fun _ => 0, s₂⟩]
 

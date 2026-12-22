@@ -183,7 +183,7 @@ def mQ : Nat → Prop := fun _ => False
 
 def mhf : Nat → Nat := fun _ => 0
 
-def ms : RunState := ⟨⟨mV, mrd, mheld, [], [], [], [], [], []⟩, mmine, fun _ => False, fun _ => False⟩
+def ms : RunState := ⟨⟨mV, mrd, mheld, [], [], [], [], [], []⟩, mmine, fun _ => False, fun _ => False, fun _ => False⟩
 
 theorem mwf : mV.WF A mrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -574,7 +574,7 @@ leaves, its ledger the entry's and that drop's skips (`DropSkips`):
 none, the count having changed. -/
 
 def qs : RunState :=
-  ⟨⟨mV, mrd, mheld, [], [], [], [], [], []⟩, mheld, fun _ => False, fun _ => False⟩
+  ⟨⟨mV, mrd, mheld, [], [], [], [], [], []⟩, mheld, fun _ => False, fun _ => False, fun _ => False⟩
 
 theorem qdisc : Discipline mQ mhf qs where
   inv := show GlobalInv mV mheld [] [] from
@@ -684,7 +684,7 @@ def pk : Marking where
   parked := heldOf [(0x40, 1)]
 
 def ps : RunState :=
-  ⟨⟨mV, mrd, mheld, [], [], [], [], [], [pk]⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+  ⟨⟨mV, mrd, mheld, [], [], [], [], [], [pk]⟩, fun _ => 0, fun _ => False, fun _ => False, fun _ => False⟩
 
 theorem ps_markHeld (q : Nat) : ps.g.markHeld q = heldOf [(0x40, 1)] q := by
   simp [GState.markHeld, ps, pk]
@@ -776,7 +776,7 @@ def rhf : Nat → Nat := heldOf [(0x40, 1)]
 
 def rQ : Nat → Prop := fun q => q = 0x40
 
-def rs : RunState := ⟨⟨rV, rrd, rheld, [], [], [], [], [], []⟩, rmine, fun _ => False, fun _ => False⟩
+def rs : RunState := ⟨⟨rV, rrd, rheld, [], [], [], [], [], []⟩, rmine, fun _ => False, fun _ => False, fun _ => False⟩
 
 /-- A code of one argument, a scalar, which it returns, during which
 another thread releases a reference to `rC`. -/
@@ -814,7 +814,7 @@ theorem heldOf_one (n : Nat) {q : Nat} (e : q ≠ 0x40) : heldOf [(0x40, n)] q =
 whose caller's frame holds `hf` of `rC`'s three references. -/
 theorem rdisc_of {mine hf : Nat} (h : mine + hf ≤ 3) (hf1 : 0 < hf) :
     Discipline rQ (heldOf [(0x40, hf)])
-      ⟨⟨rV, rrd, rheld, [], [], [], [], [], []⟩, heldOf [(0x40, mine)], fun _ => False, fun _ => False⟩ where
+      ⟨⟨rV, rrd, rheld, [], [], [], [], [], []⟩, heldOf [(0x40, mine)], fun _ => False, fun _ => False, fun _ => False⟩ where
   inv := show GlobalInv rV rheld [] [] from
     ⟨globalCount_of_check (l := rl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -1147,7 +1147,7 @@ def khf : Nat → Nat := heldOf khfL
 
 def ks : RunState :=
   ⟨⟨kV, krd, heldOf kheldL, [.incPending 0x300], [], [], [], [], []⟩, heldOf kmineL,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, fun _ => False⟩
 
 theorem kV_f : kV.heap 0x40 = some eC := rfl
 
@@ -1409,7 +1409,7 @@ theorem kStartStep {σ : RunState} (hV : σ.g.V = kV₃) (hrd : σ.g.rd = krd)
     (hle : ∀ q, σ.mine q + khf q + heldOf [(0x380, 1), (0x300, 1)] q ≤ σ.g.held q)
     (hE : ∀ r b, σ.g.L.count (.edgeInc r b) = 0) :
     OtherStep A kQ khf (fun _ => 0) (fun _ => 0) σ
-      ⟨{ σ.g with marks := σ.g.marks ++ [kmark] }, σ.mine, σ.mineTok, σ.hfTok⟩ := by
+      ⟨{ σ.g with marks := σ.g.marks ++ [kmark] }, σ.mine, σ.mineTok, σ.hfTok, σ.claims⟩ := by
   have hpk : ∀ q, ({ σ.g with marks := σ.g.marks ++ [kmark] } : GState).markHeld q =
       heldOf [(0x380, 1), (0x300, 1)] q := fun q => by simp [GState.markHeld, hmk, kmark]
   have hw : σ.g.V.heap 0x380 = some kW := by rw [hV]; decide
@@ -1417,7 +1417,7 @@ theorem kStartStep {σ : RunState} (hV : σ.g.V = kV₃) (hrd : σ.g.rd = krd)
     fun x o _ _ hne => absurd rfl hne, fun x o o' y hx hx' hlt => ?_, rfl, rfl,
     fun _ _ => ⟨rfl, rfl, fun _ _ _ => rfl⟩, fun y z _ _ hne => absurd rfl hne,
     fun x hx => absurd hx (GState.not_reserved_nil hmk x), fun x hx _ => ?_,
-    fun r b hr => absurd hr (by rw [hE]; exact Nat.lt_irrefl 0)⟩
+    fun r b hr => absurd hr (by rw [hE]; exact Nat.lt_irrefl 0), rfl⟩
   · show 0 + σ.mine q + khf q + GState.markHeld { σ.g with marks := σ.g.marks ++ [kmark] } q ≤ _
     rw [hpk]; have := hle q; omega
   · subst hq; exact absurd h0 (by decide)
