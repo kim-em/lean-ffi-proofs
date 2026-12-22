@@ -1948,9 +1948,11 @@ and its exit are on main.
     heap at the start, and at the finish each object of `M` holds
     `markMtRc` of its count at the start, its count word so written
     (`MarkMtCall.realize_ret`). This is the contract's return restricted
-    to the marked objects (`MarkResults.ret_local`): the contract's
-    whole-heap comparison is not claimed, other threads changing other
-    objects meanwhile. Proved through an invariant of the states between
+    to the marked objects' heap entries and count words
+    (`MarkResults.ret_local`): the contract's whole-heap comparison is
+    not claimed, other threads changing other objects meanwhile, nor
+    the marked objects' other bytes (an unused capacity's, which an
+    assumed step may rewrite). Proved through an invariant of the states between
     the start and the finish (`MarkMtCall.Inv`), kept by another
     thread's step (`OtherStep.markMtCall`, through
     `OtherStep.callFrame`) and by the call's own (`OwnStep.markMtCall`:
