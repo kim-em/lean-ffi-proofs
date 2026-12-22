@@ -1476,4 +1476,134 @@ theorem OwnStep.adoptRun {Q : Nat → Prop} {hf : Nat → Nat}
     rw [hV] at h ⊢
     simp [AllocView.addObj, LeanHeap.set, hx]
 
+/-- **`fix_args` as the call's own steps, in the runtime's order**
+(apply.cpp:13-37): the fresh closure's block allocated and written
+(`OwnStep.allocInitRun`), then `f` released while the block is pending
+(`ReleaseClosure.ownRun`, on the release the contract states with the
+closure added, moved to the pending block by
+`ReleaseClosure.toPending`), then the block adopted as the closure
+(`OwnStep.adoptRun`), the fixed arguments' references (the release's)
+and the new arguments' moved into its slots. From a state of the
+discipline laid out with well-formed tokens, in which the call holds `f`
+and the arguments. The release's domain is a premise at the state it
+runs in, for every write of the closure's block (`ReleaseClosure.ownRun`'s,
+with the drop's single-threaded objects of `Q` kept up to the contract's
+end view); `r` needs none: no `stale` entry is from `f`, nor from what
+the drop can exhaust (`DropLedgerOK`), so none of them refers to the
+fresh address (`Unreferenced`). -/
+theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {E : RuntimeEnv A}
+    (s : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView} {rd' : ByteReader}
+    (h : FixArgs E f args s.g.V s.g.rd (.ok (r, V', rd')))
+    (hA : A.top ≤ 2 ^ 48) (hd : Discipline Q hf s) (hl : s.Laid A hf) (ht : s.g.TokensOK)
+    (hargs : ∀ q, argRefs args q + single f q ≤ s.mine q)
+    (hrel : ∀ hdr fn ar fixed, s.g.V.heap f = some (hdr, .closure fn ar fixed) → ∀ rd₁,
+      WritesOnly s.g.rd rd₁ r (fixArgsObj fn ar (fixed ++ args)).extent →
+      (hdr.rc = 1 →
+        FreeObjectPreGlobal A ⟨s.g.V.heap, (r, (fixArgsObj fn ar (fixed ++ args)).extent) ::
+          s.g.V.pending, s.g.V.blocks⟩ s.g.held s.mine s.g.L s.g.D f rd₁ ∧ ¬ Q f) ∧
+      (hdr.rc ≠ 1 →
+        (∀ w ∈ (ObjBody.closure fn ar fixed).refs, w ∉ s.g.D ∧
+          CountWordAt A ⟨s.g.V.heap, (r, (fixArgsObj fn ar (fixed ++ args)).extent) ::
+            s.g.V.pending, s.g.V.blocks⟩ rd₁ w ∧
+          AllocView.CountApart ⟨s.g.V.heap, (r, (fixArgsObj fn ar (fixed ++ args)).extent) ::
+            s.g.V.pending, s.g.V.blocks⟩ w ∧
+          (Q w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0)) ∧
+        DropLedgerOK s.g.L (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f ∧
+        ∀ V₂ rd₂, IncEach (ObjBody.closure fn ar fixed).refs
+            ⟨s.g.V.heap, (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.V.pending,
+              s.g.V.blocks⟩ rd₁ V₂ rd₂ →
+          DropCountWords A V₂.heap V₂ rd₂ f ∧ DropFrees A V₂.heap V₂ rd₂ f ∧
+          ∀ x ox, Q x → V₂.heap x = some ox → 0 < ox.1.rc → V'.heap x = V₂.heap x)) :
+    ∃ hdr fn ar fixed, s.g.V.heap f = some (hdr, .closure fn ar fixed) ∧
+      ∃ (L' : List InFlight) (mt : Nat × Nat → Prop),
+        (∀ b, mt b ↔ s.mineTok b ∧ b ∈ s.g.raw ++ s.g.resv) ∧
+        GRun (OwnStep A Q hf) env (fun q => single f q + argRefs (fixed ++ args) q)
+          (fun q => argRefs fixed q + single r q) s
+          ⟨⟨V', rd', fun q => s.g.held q + single r q - single f q - argRefs args q, L', s.g.D,
+            s.g.dels, s.g.raw, s.g.resv⟩,
+            fun q => s.mine q + single r q - single f q - argRefs args q, mt, s.hfTok⟩ := by
+  obtain ⟨hdr, fn, ar, fixed, ho, hfb, rd₁, hw, hobj, hrc⟩ := h
+  refine ⟨hdr, fn, ar, fixed, ho, ?_⟩
+  have hf1 : 1 ≤ s.mine f := by have := hargs f; simp at this; omega
+  have hext : ∀ c o, s.g.V.heap c = some o → 8 ≤ o.extent := fun c o hc => (hl.1.ok hc).2
+  have hr0 : s.g.V.heap r = Option.none := hfb.heap_none hext
+  have hrf : r ≠ f := fun e => by rw [← e, hr0] at ho; cases ho
+  have hunr := hd.inv.1.unref (.inr hr0)
+  have hsrc := hd.noSrc_of_mine hf1
+  have hnf : ∀ of, s.g.V.heap f = some of → of.2.refs.count r = 0 := fun of hof => by
+    rw [hunr.2.2 f of hof]; exact List.count_eq_zero.mpr fun hm => hsrc _ hm rfl
+  have hno : ∀ of, s.g.V.heap f = some of → of.1.rc ≠ 1 → ∀ b,
+      DropExhausts (s.g.V.heap.incEach of.2.refs) f b → ∀ ob, s.g.V.heap b = some ob →
+        ob.2.refs.count r = 0 := by
+    intro of hof h1 b hb ob hob
+    rw [ho] at hof; cases hof
+    obtain ⟨-, hLok, -⟩ := (hrel hdr fn ar fixed ho rd₁ hw).2 h1
+    rw [hunr.2.2 b ob hob]
+    exact List.count_eq_zero.mpr fun hm => (hLok _ hm b hb).2 rfl
+  obtain ⟨U', rfl, -, hr', hag, hrel'⟩ :=
+    ReleaseClosure.toPending hr0 rfl hrf hfb.2.2.2 hext hnf hno hrc
+  -- the block allocated and written
+  have hnot : (r, (fixArgsObj fn ar (fixed ++ args)).extent) ∉ s.g.raw ++ s.g.resv := fun hm => by
+    have := hfb.1; have := hfb.2.2.2.2.1 _ (ht.2.1 _ hm); simp at this; omega
+  obtain ⟨mt₂, hmt₂, r₁⟩ := OwnStep.allocInitRun (Q := Q) (hf := hf) (env := fun _ _ _ _ => False)
+    s hA ht hfb hw
+  obtain ⟨hd₂, -, -, -⟩ := r₁.ownFacts hd hl ht
+  -- the release, the block pending
+  obtain ⟨o, ho₂, L', r₂⟩ := ReleaseClosure.ownRun (env := fun _ _ _ _ => False) _ hrel' hd₂ hf1
+    (fun o ho' h1 => by
+      have ho'' : s.g.V.heap f = some o := ho'
+      rw [ho] at ho''; cases ho''
+      exact (hrel hdr fn ar fixed ho rd₁ hw).1 h1)
+    (fun o ho' h1 => by
+      have ho'' : s.g.V.heap f = some o := ho'
+      rw [ho] at ho''; cases ho''
+      obtain ⟨hws, hLok, hrest⟩ := (hrel hdr fn ar fixed ho rd₁ hw).2 h1
+      refine ⟨hws, hLok, fun V₂ rd₂ hinc => ?_⟩
+      obtain ⟨hcw, hfr, hst⟩ := hrest V₂ rd₂ hinc
+      refine ⟨hcw, hfr, fun x ox hq hx hpos => ?_⟩
+      have hxr : x ≠ r := fun e => by
+        subst e; rw [hinc.1] at hx; simp [hr0] at hx
+      have := hst x ox hq hx hpos
+      simpa [AllocView.addObj, LeanHeap.set, hxr] using this)
+  have ho₂' : s.g.V.heap f = some o := ho₂
+  rw [ho] at ho₂'; cases ho₂'
+  -- the block adopted
+  have hcl : ∀ q, (ObjBody.closure fn ar fixed).refs.count q = argRefs fixed q :=
+    fixArgsObj_refs_count fn ar fixed
+  have hR : ∀ q, (fixArgsObj fn ar (fixed ++ args)).2.refs.count q =
+      argRefs fixed q + argRefs args q := fun q => by
+    rw [fixArgsObj_refs_count, argRefs_append]
+  have hhm := hd.held_ge
+  have r₃ := OwnStep.adoptRun (Q := Q) (hf := hf) (env := fun _ _ _ _ => False)
+    ⟨⟨{ U' with pending := (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: U'.pending }, rd',
+      fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - single f q, L', s.g.D,
+      s.g.dels, (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw, s.g.resv⟩,
+      fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, mt₂, s.hfTok⟩
+    rfl List.mem_cons_self ((hmt₂ _).2 ⟨.inr hnot, List.mem_cons_self⟩) hr'
+    (hobj.frame hag) (ZeroPadded.of_not_ctor fun _ _ h => by simp [fixArgsObj] at h) rfl ⟨rfl, rfl⟩
+    (fun q => by
+      show _ ≤ s.mine q + _ - single f q
+      rw [hR, hcl]; have := hargs q; omega)
+    (fun q => by
+      show _ ≤ s.g.held q + _ - single f q
+      rw [hR, hcl]; have := hargs q; have := hhm q; omega)
+  refine ⟨L', fun b => (mt₂ b ∨ b ∉ (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw ++
+      s.g.resv) ∧ b ∈ s.g.raw ++ s.g.resv, fun b => ⟨fun ⟨h₂, hb⟩ => ?_, fun ⟨h₁, hb⟩ =>
+      ⟨.inl ((hmt₂ b).2 ⟨.inl h₁, List.mem_cons_of_mem _ hb⟩), hb⟩⟩, ?_⟩
+  · rcases h₂ with h₂ | h₂
+    · rcases ((hmt₂ b).1 h₂).1 with h | h
+      · exact ⟨h, hb⟩
+      · exact absurd hb h
+    · exact absurd (List.mem_cons_of_mem _ hb) h₂
+  have := (r₁.append (r₂.append r₃)).ofOwn (env := env)
+  rw [List.erase_cons_head] at this
+  refine (this.cast (fun q => ?_) (fun q => ?_)).congrEnd (fun q => ?_) (fun q => ?_)
+  · rw [fixArgsObj_refs_count]; simp
+  · rw [hcl]; simp
+  · show s.g.held q + _ - single f q + single r q - _ = _
+    rw [hR, hcl]; have := hargs q; have := hhm q; omega
+  · show s.mine q + _ - single f q + single r q - _ = _
+    rw [hR, hcl]; have := hargs q; omega
+
 end LeanObjectModel
