@@ -63,7 +63,9 @@ and reserved blocks, in front of `κ`'s, and the caller's tokens `κ`'s.
   `m_rc`'s range, which only an object the call does not read could
   have) and, for all but that one, a legal operation outside the domain,
   from a laid-out lifted state of the discipline with well-formed
-  tokens, at an entry where that condition fails (a retain's roots; a
+  tokens (but for the ledger premise's, whose entry, a pending
+  acquisition without a lender, is outside the discipline), at an entry
+  where that condition fails (a retain's roots; a
   drop's backing and packability; a free's backing, `StaleOnly`
   and `¬ Q`; a drop's `DropTouches`; a write's `keepQ`); for the ledger
   premise and the protection of `Q`, one from which no run of own steps

@@ -200,23 +200,31 @@ example (E : RuntimeEnv A) (G : Nat → Prop) :
   rw [κP_lift]
   exact ⟨s₀_drop E G, κP_not_disc, κP_laid, κP_tokens, by simp [κP]⟩
 
-/-- **The same drop meets the drop's clause** (`LiftStepOK`'s second
-component, which no longer reads the lifted state's ledger, so the
-sourceless entry of `κP` does not enter it): what the drop frees is
-allocator-backed and packable, and nothing is protected. The lift's
-`LiftStepOK` still fails at `κP` for this transition, through the free's
-`StaleOnly` (the string's drop at count 1 and its free reach the same
-call state, below). -/
-example : ∀ a, 0 < s₀.held a → DecRef a s₀.view s₀.bytes (.ok (t₀.view, t₀.bytes)) →
+/-- The drop's clause of `LiftStepOK` for this transition, written out:
+it does not mention the lifted state, so not its ledger. -/
+def κP_dropClause : Prop :=
+  ∀ a, 0 < s₀.held a → DecRef a s₀.view s₀.bytes (.ok (t₀.view, t₀.bytes)) →
     t₀.held = (fun q => s₀.held q - if q = a then 1 else 0) →
     (∀ c, DropExhausts s₀.view.heap a c → ∀ o, s₀.view.heap c = some o →
       AllocBacked s₀.view c o ∧ (c ≠ a → Packable c)) ∧
     (∀ x o, (fun _ => False) x → s₀.view.heap x = some o → 0 < o.1.rc →
-      ¬ DropTouches s₀.view.heap a x) := fun _ _ _ _ =>
-  ⟨fun c _ o ho => by
-    obtain ⟨rfl, rfl⟩ := strView_heap 1 c o ho
-    exact ⟨str_backed, fun _ => by unfold Packable; decide⟩,
-   fun _ _ h => h.elim⟩
+      ¬ DropTouches s₀.view.heap a x)
+
+/-- **The same drop meets the drop's clause** at `κP`: the clause is
+`LiftStepOK`'s second component there (the projection checks that, so a
+ledger conjunct about `κP`'s sourceless entry would not typecheck), and
+it holds: what the drop frees is allocator-backed and packable, and
+nothing is protected. `LiftStepOK` as a whole still fails at `κP` for
+this transition, through the free's `StaleOnly` (the string's drop at
+count 1 and its free reach the same call state, below). -/
+example (G : Nat → Prop) :
+    (LiftStepOK (fun _ => False) (fun _ => 0) G (κP.lift [] s₀) s₀ t₀ → κP_dropClause) ∧
+      κP_dropClause :=
+  ⟨fun h => h.2.1, fun _ _ _ _ =>
+    ⟨fun c _ o ho => by
+      obtain ⟨rfl, rfl⟩ := strView_heap 1 c o ho
+      exact ⟨str_backed, fun _ => by unfold Packable; decide⟩,
+     fun _ _ h => h.elim⟩⟩
 
 /-- **The free's `StaleOnly` clause, at the same state**: the free legal
 at count 1, the pending acquisition an entry about the string that is
