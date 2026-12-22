@@ -2191,9 +2191,24 @@ and its exit are on main.
       swap is not `RefSwapOK`;
     - `TwoPaths`: another path retains the box, so the swap is
       `RefSwapOK`.
-    Not yet covered: the call's own exchange (SC's `OwnStepM` arm), a
-    stuck single-threaded ref (STREF), and `r.get`'s null window
-    (GETWIN: it cuts the path while it lasts).
+    Not yet covered: the call's own exchange (SC's `OwnStepM` arm) and a
+    stuck single-threaded ref (STREF).
+  - `r.get`'s null window (GETWIN-1; trusted definitions
+    `PendingOp.refGet`, `PendingOp.getWord?`, `GState.getWin`,
+    `GState.winCount`, `ObjBody.refill`, `GState.logHeap`, `LRetained`,
+    `PendingOp.keptAt`, `PendStep.getOpen`/`getInc`/`getClose`, and
+    premises on `EnvStep.write` and `EnvStep.pending`, `LiftEntry.noWindow`,
+    `LiftAt.noWindow`): another thread's `lean_st_ref_get`
+    (io.cpp:1529-1555) as an operation in flight, its window between the
+    exchange with null and the store back. Retention (`StableReach`,
+    `LRetained`, `UpdateStep.keepQ`) reads the heap with each window's
+    ref refilled (`GState.logHeap`), so a path through the ref survives
+    the window; `OtherStep.discipline` and the own steps keep the
+    discipline through the window's steps (`PendStep.logBody`,
+    `PendStep.pendWF`, `PendStep.pendingEdges`). Excluded: other threads'
+    gets of a protected ref (QREF), a persistent ref's get (PGET), the
+    call's own get (GETWIN-2, with SC), and lifts at a state with a
+    window open (`noWindow`). Tests: `tests/LeanObjectModelTests/GetWindow.lean`.
   - Split marking (follow-up 4c; trusted definitions `GState.marks`,
     `Marking`, `MarkSplit`, `GState.Marked`, `GState.Reserved`,
     `GState.markHeld`, `GState.UnparkedReach`, `OtherAccessible`,
