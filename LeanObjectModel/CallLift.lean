@@ -1214,7 +1214,7 @@ theorem Discipline.callReads_lift {K : List InFlight} {s : CallState}
     CallReads G (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s := by
   have hB : (fun q => (κ.lift K s).g.held q - (κ.lift K s).mine q) =
       fun q => κ.g.held q - κ.mine q :=
-    funext fun q => by simp only [RunState.lift]; omega
+    funext fun q => by simp only [RunState.lift, RunState.liftIn]; omega
   have h := Discipline.callReads_at (κ := κ.lift K s) (L := κ.g.L) (K := K) hd rfl rfl rfl hroots
     hneg (by rw [hB]; exact hzero) (by rw [hB]; exact hedge)
   rwa [hB] at h
