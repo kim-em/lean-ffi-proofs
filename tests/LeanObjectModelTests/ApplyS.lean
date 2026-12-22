@@ -529,7 +529,7 @@ theorem relCheck_other {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} {t a
     OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) s
       ⟨{ s.g with pend := [.release t a] }, s.mine, s.mineTok, s.hfTok⟩ := by
   have hst : PendStep A (fun _ => 0) (fun _ => 0) s.g { s.g with pend := [.release t a] } :=
-    .relCheck ht (by simp [GState.releasers, hp, hdl]) haD ho hcw h1 h2 rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    .relCheck ht (by simp [GState.releasers, hp, hdl, hm]) haD ho hcw h1 h2 rfl rfl rfl rfl rfl rfl rfl rfl rfl
       (by rw [hp])
   have hnc : ∀ x, ¬ s.g.Changed { s.g with pend := [.release t a] } x := fun x h => by
     rcases h with h | ⟨o, -, h⟩
