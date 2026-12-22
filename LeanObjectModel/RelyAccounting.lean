@@ -790,6 +790,91 @@ theorem StepAccounted.balanced_of_sub {H H' : LeanHeap} {L L' : List InFlight} {
       exact ⟨Classical.byContradiction fun hn => hb' ((hmem b).mpr (Ne.symm hn)), hst b hb' a⟩
   rw [this]; push_cast; omega
 
+/-! ## The call's own marking -/
+
+/-- A step of the call's own split marking (`OwnStep.walk`), accounted:
+it consumes and produces no reference and has no logical change; its
+count writes are `lean_mark_mt`'s (`markMtRc` on the objects `N` it marks,
+their bodies kept), and the ledger gains the sticky resets' corrections on
+them (`markResetLedger`, for some support `S` and thread references
+`held`). `CountStep` does not follow these writes (a single-threaded count
+made multi-threaded with no reference moved), so it is not `StepAccounted`.
+The witnesses `N`, `S` and `held` are existential: on its own this fixes
+the shape of the writes and corrections, not that `N` is what
+`lean_mark_mt` marks (a shared object it skips may be in `N`) nor that
+`held` is the threads' references (a `held` closing every gap gives no
+corrections). For an own step they are the step's: `OwnStep.accounting`
+takes them from the `MarkSplit` step's own writes and ledger. -/
+def MarkAccounted (H : LeanHeap) (L : List InFlight) (H' : LeanHeap) (L' : List InFlight)
+    (consumed produced : Nat → Nat) (own : Nat → Int) : Prop :=
+  (∀ a, consumed a = 0) ∧ (∀ a, produced a = 0) ∧ (∀ a, own a = 0) ∧
+    ∃ (N S : List Nat) (held : Nat → Nat),
+      H' = H.markRc N markMtRc ∧ L' = L ++ markResetLedger H S held L N
+
+/-- A step of the call's own, accounted: `StepAccounted`, or a step of its
+own marking (`MarkAccounted`). -/
+def OwnStepAccounted (H : LeanHeap) (L : List InFlight) (H' : LeanHeap) (L' : List InFlight)
+    (consumed produced : Nat → Nat) (own : Nat → Int) : Prop :=
+  StepAccounted H L H' L' consumed produced own ∨ MarkAccounted H L H' L' consumed produced own
+
+section MarkAcc
+
+variable {H H' : LeanHeap} {L L' : List InFlight} {W : List Nat}
+
+/-- A marking step keeps every body. -/
+theorem MarkAccounted.body {c p : Nat → Nat} {d : Nat → Int}
+    (h : MarkAccounted H L H' L' c p d) (x : Nat) : (H x).map Prod.snd = (H' x).map Prod.snd := by
+  obtain ⟨-, -, -, N, S, held, rfl, -⟩ := h
+  unfold LeanHeap.markRc; split <;> cases H x <;> rfl
+
+/-- A marking step keeps every `stale` entry: it adds resets only. -/
+theorem MarkAccounted.stale {c p : Nat → Nat} {d : Nat → Int}
+    (h : MarkAccounted H L H' L' c p d) (b y : Nat) :
+    L'.count (.stale b y) = L.count (.stale b y) := by
+  obtain ⟨-, -, -, N, S, held, -, rfl⟩ := h
+  have h0 : (markResetLedger H S held L N).count (.stale b y) = 0 :=
+    List.count_eq_zero.mpr fun hm => by obtain ⟨_, _, _, _, he⟩ := markResetLedger_mem hm; cases he
+  rw [List.count_append, h0, Nat.add_zero]
+
+/-- A marking step is balanced on every list: it moves no owning edge and
+no reference. -/
+theorem MarkAccounted.balanced {c p : Nat → Nat} {d : Nat → Int}
+    (h : MarkAccounted H L H' L' c p d) (W : List Nat) : CallOwnedBalanced H L H' L' W c p d := by
+  intro a
+  rw [h.2.2.1 a, h.1 a, h.2.1 a, ownedEdgesFrom_congr (H := H') (H' := H) (L := L') (L' := L)
+    fun b _ => ⟨(h.body b).symm, h.stale b a⟩]
+  push_cast; omega
+
+/-- A `StepAccounted` step keeping every body, consuming and producing
+nothing, has no logical change: its write set is empty. -/
+theorem StepAccounted.zero_of_body {c p : Nat → Nat} {d : Nat → Int}
+    (h : StepAccounted H L H' L' c p d) (hb : ∀ x, (H x).map Prod.snd = (H' x).map Prod.snd)
+    (hc : ∀ a, c a = 0) (hp : ∀ a, p a = 0) (a : Nat) : d a = 0 := by
+  obtain ⟨W, ⟨-, hmem⟩, -, hB, -⟩ := h
+  have hW : W = [] := List.eq_nil_iff_forall_not_mem.mpr fun x hx => (hmem x).mp hx (hb x)
+  subst hW
+  rw [hB a, hc a, hp a]; simp [ownedEdgesFrom_nil]
+
+/-- **An own step's accounted change is unique**, a marking's (`0`) or
+not (`StepAccounted.unique`). -/
+theorem OwnStepAccounted.unique {c p : Nat → Nat} {d d' : Nat → Int}
+    (h : OwnStepAccounted H L H' L' c p d) (h' : OwnStepAccounted H L H' L' c p d') : d = d' := by
+  rcases h with h | h <;> rcases h' with h' | h'
+  · exact h.unique h'
+  · funext a; rw [h.zero_of_body h'.body h'.1 h'.2.1 a, h'.2.2.1 a]
+  · funext a; rw [h.2.2.1 a, h'.zero_of_body h.body h.1 h.2.1 a]
+  · funext a; rw [h.2.2.1 a, h'.2.2.1 a]
+
+/-- `StepAccounted.balanced_of_sub` for an own step, a marking's balanced
+on every list (`MarkAccounted.balanced`). -/
+theorem OwnStepAccounted.balanced_of_sub {c p : Nat → Nat} {d : Nat → Int}
+    (h : OwnStepAccounted H L H' L' c p d) (hW : W.Nodup)
+    (hsub : ∀ x, (H x).map Prod.snd ≠ (H' x).map Prod.snd → x ∈ W) :
+    CallOwnedBalanced H L H' L' W c p d :=
+  h.elim (fun h => h.balanced_of_sub hW hsub) fun h => h.balanced W
+
+end MarkAcc
+
 /-! ## Over a run -/
 
 /-- One step of a call's run, as recorded in its trace: whose step it is
@@ -818,14 +903,15 @@ inductive TRun (own env : (Nat → Nat) → (Nat → Nat) → RunState → RunSt
 /-- A run with its trace and each own step's accounting:
 `ARun own env tr c p d s s'` is a `TRun own env tr c p s s'` in which
 each own step from `s₁` to `s₂` also has the logical change `d₁`,
-`StepAccounted` from `s₁`'s heap and ledger to `s₂`'s, and `d` is the
+`OwnStepAccounted` from `s₁`'s heap and ledger to `s₂`'s (`StepAccounted`,
+or a step of the call's own marking, `MarkAccounted`), and `d` is the
 sum of the own steps' changes; other threads' steps add nothing. The
 initial state `s` and the trace together fix `d` (`ARun.unique`). -/
 inductive ARun (own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop) :
     List RunStep → (Nat → Nat) → (Nat → Nat) → (Nat → Int) → RunState → RunState → Prop
   | done (s : RunState) : ARun own env [] (fun _ => 0) (fun _ => 0) (fun _ => 0) s s
   | own {tr : List RunStep} {c p c' p' : Nat → Nat} {d d' : Nat → Int} {s s₁ s₂ : RunState} :
-      own c p s s₁ → StepAccounted s.g.V.heap s.g.L s₁.g.V.heap s₁.g.L c p d →
+      own c p s s₁ → OwnStepAccounted s.g.V.heap s.g.L s₁.g.V.heap s₁.g.L c p d →
       ARun own env tr c' p' d' s₁ s₂ →
       ARun own env (⟨true, c, p, s₁⟩ :: tr) (fun q => c q + c' q) (fun q => p q + p' q)
         (fun q => d q + d' q) s s₂
@@ -834,11 +920,11 @@ inductive ARun (own env : (Nat → Nat) → (Nat → Nat) → RunState → RunSt
       ARun own env (⟨false, c, p, s₁⟩ :: tr) c' p' d' s s₂
 
 /-- The call's own steps of a run, as `CallRun` steps (`ARun.callRun`):
-each is `StepAccounted` for some ledgers before and after it
+each is `OwnStepAccounted` for some ledgers before and after it
 (`CallRun`'s steps carry heaps only; `ARun` keeps the run's states and
 its trace). -/
 abbrev OwnAccounted (H H' : LeanHeap) (c p : Nat → Nat) (d : Nat → Int) : Prop :=
-  ∃ L L', StepAccounted H L H' L' c p d
+  ∃ L L', OwnStepAccounted H L H' L' c p d
 
 /-- The other threads' steps of a run, by their heaps. -/
 abbrev EnvHeaps (env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop) (H H' : LeanHeap) :
@@ -901,7 +987,7 @@ theorem ARun.grun (h : ARun own env tr c p d s s') : GRun own env c p s s' := h.
 accounted runs from the same initial state with the same trace (and so
 the same own steps, with the states before and after each) have the
 same change: each own step's is fixed by its states
-(`StepAccounted.unique`). The trace alone does not fix it: it records
+(`OwnStepAccounted.unique`). The trace alone does not fix it: it records
 the states after the steps, and the same trace from another initial
 state can have another change. -/
 theorem ARun.unique (h : ARun own env tr c p d s s') {c' p' : Nat → Nat} {d' : Nat → Int}
@@ -943,11 +1029,11 @@ theorem ARun.balanced {W : List Nat} (hW : W.Nodup)
   | own hs ha _ ih => exact (ha.balanced_of_sub hW (hown _ _ _ _ hs)).trans ih
   | env hs _ ih => exact ih.keep_left (henv _ _ _ _ hs)
 
-/-- A traced run whose own steps are each `StepAccounted` from their
+/-- A traced run whose own steps are each `OwnStepAccounted` from their
 states' heaps and ledgers is an accounted run with the same trace. -/
 theorem TRun.accounted
     (hacc : ∀ c p s₁ s₂, own c p s₁ s₂ →
-      ∃ d, StepAccounted s₁.g.V.heap s₁.g.L s₂.g.V.heap s₂.g.L c p d)
+      ∃ d, OwnStepAccounted s₁.g.V.heap s₁.g.L s₂.g.V.heap s₂.g.L c p d)
     (h : TRun own env tr c p s s') : ∃ d, ARun own env tr c p d s s' := by
   induction h with
   | done s => exact ⟨_, .done s⟩
@@ -1045,26 +1131,36 @@ theorem UpdateStep.accountedOn {Q : Nat → Prop} {c p : Nat → Nat} {s s' : GS
         Option.map_some, Option.getD_some, h.ledger, h.noStale, Nat.sub_zero, Nat.add_zero]
       omega
 
-/-- **Every kind of the call's own step is accounted**, on its exact
-write set, from a state of the global invariant (`Prim.accounting`,
-`AllocStep.accountedOn`, `UpdateStep.accountedOn`). -/
+/-- **Every kind of the call's own step is accounted**, from a state of the
+global invariant: a primitive, an allocator step or an in-place update on its
+exact write set (`StepAccounted`: `Prim.accounting`, `AllocStep.accountedOn`,
+`UpdateStep.accountedOn`); a step of the call's own marking (`OwnStep.walk`)
+as `MarkAccounted`, its count writes `markMtRc`'s on what it marks
+(`MarkSplit.Writes`), its ledger extended by `markResetLedger`, with no
+logical change. -/
 theorem OwnStep.accounting {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) :
-    ∃ d, StepAccounted s.g.V.heap s.g.L s'.g.V.heap s'.g.L c p d := by
+    ∃ d, OwnStepAccounted s.g.V.heap s.g.L s'.g.V.heap s'.g.L c p d := by
   cases h with
-  | prim hp => exact hp.1.accounting
+  | walk step _ _ _ _ _ _ c0 p0 =>
+    obtain ⟨N, hW⟩ := step.writes
+    obtain ⟨S, -, hL⟩ := hW.2.2.2
+    subst c0 p0
+    exact ⟨fun _ => 0, .inr ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, N, S, _, by rw [hW.2.2.1.1], hL⟩⟩
+  | prim hp => exact let ⟨d, hd⟩ := hp.1.accounting; ⟨d, .inl hd⟩
   | alloc ha =>
     obtain ⟨_, hW⟩ := ha.accountedOn hinv
-    exact ⟨_, hW.stepAccounted⟩
+    exact ⟨_, .inl hW.stepAccounted⟩
   | update hu =>
     obtain ⟨_, hW⟩ := hu.accountedOn
-    exact ⟨_, hW.stepAccounted⟩
+    exact ⟨_, .inl hW.stepAccounted⟩
 
 /-- **A call's accounting over its run.** For a traced run of a call's
 own steps (`OwnStep`), each from a state of the global invariant, among
 any other threads' steps, each own step's
-logical change is `StepAccounted` from its states' heaps and ledgers
-(`OwnStep.accounting`), on its exact write set, and they accumulate along
+logical change is `OwnStepAccounted` from its states' heaps and ledgers
+(`OwnStep.accounting`: on its exact write set, or, a step of its own
+marking, `MarkAccounted`), and they accumulate along
 the trace with the run's consumed and produced references (`ARun`);
 the other threads' steps add nothing. The change is fixed by the
 initial state and the trace together (`ARun.unique`): the trace records
@@ -1095,7 +1191,7 @@ theorem TRun.accounting_prim {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {tr : List RunStep}
     {c p : Nat → Nat} {s s' : RunState} (h : TRun (OwnPrimStep A Q hf) env tr c p s s') :
     ∃ d, ARun (OwnStep A Q hf) env tr c p d s s' :=
-  let ⟨d, hd⟩ := h.accounted fun _ _ _ _ hs => hs.1.1.accounting
+  let ⟨d, hd⟩ := h.accounted fun _ _ _ _ hs => let ⟨d, hd⟩ := hs.1.1.accounting; ⟨d, .inl hd⟩
   ⟨d, hd.mono (fun _ _ _ _ h => h.ownStep) fun _ _ _ _ h => h⟩
 
 /-- **End to end**, for a traced run: for a list `W` without duplicates

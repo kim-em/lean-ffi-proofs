@@ -718,12 +718,12 @@ theorem ApplyAux.valueAt_kept {S : CodeSpecs} {E : RuntimeEnv A} {α : Type} [Le
     {V' : AllocView} {rd' : ByteReader}
     (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
     (hdom : ApplyDom A Q hf S E fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
-    (ht : σ.g.TokensOK) (hargs : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
+    (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hargs : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
     (hw : ¬ IsScalar w → 0 < hf w) (hQ : ∀ a, Footprint σ.g.V.heap w a → Q a)
     (hx : LeanRepr.boxed σ.g.V.heap x w) :
     ValueAt A rd' w x ∧ LeanRepr.boxed V'.heap x w ∧
       ∀ a, OwnedFootprint σ.g.V.heap σ.g.L w a → SameShape σ.g.V.heap V'.heap a := by
-  obtain ⟨c, p, u, hrun, huV, hurd, -, -⟩ := ApplyAux.nestRun fuel σ h hdom hd hl ht hargs
+  obtain ⟨c, p, u, hrun, huV, hurd, -, -⟩ := ApplyAux.nestRun fuel σ h hdom hd hl ht hidle hargs
   have hQ₀ : ∀ a, Q a → Q a := fun _ h => h
   have hM : ∀ a, Q a → ¬ Q a → 0 < hf a := fun _ h h' => absurd h h'
   obtain ⟨h1, h2, -⟩ := hrun.valueAt_owned_run hd hQ₀ hM hl hw hQ hx

@@ -26,7 +26,12 @@ on the heaps of the marking tests:
 - a caught failure: the iteration that makes the first growth request
   fails, the record is kept, failed, its objects reserved, the child
   reserved and not marked, no split step changes it, and the run
-  realizes `MarkResults`' `failed` state (`MarkSplit.realize_failed`).
+  realizes `MarkResults`' `failed` state (`MarkSplit.realize_failed`);
+- the call's own marking (`OwnStep.walk`, a `Marking.byCall` record):
+  the sticky reset's start, iteration and finish as own steps, their run
+  accounted with no logical change (each `MarkAccounted`), and the
+  discipline kept across them, the record in progress parking the call's
+  reference (`GState.callParked`) and the finish idle again.
 -/
 
 namespace LeanObjectModelTests.MarkSplit
@@ -68,7 +73,7 @@ def hs : Nat → Nat := heldOf [(0x100, 0x60000000)]
 def os : Obj := (⟨cs, 8, 0, 0⟩, .ctor [] [])
 
 /-- The record `MarkSplit.start` appends for the lone object. -/
-def rs0 : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, hs⟩
+def rs0 : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, hs, false⟩
 
 /-- The walk after its one iteration. -/
 def ts1 : MarkWalk := os.2.markPushList.foldl MarkWalk.push
@@ -115,7 +120,7 @@ theorem sticky : ∃ rd rd', MarkSplit A Q (ss0 rd) (ss1 rd) ∧ MarkSplit A Q (
   -- the thread parks its one reference: nothing reaches the object through another
   have hpriv : ∀ x, ¬ (ss1 rd).UnparkedReach x := fun x => not_reach fun r hr => by
     rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
-    · simp [GState.markHeld, ss1, ss0, rs0] at h
+    · simp [GState.allParked, ss1, ss0, rs0] at h
     · have h1 := mem_of_lookup (l := lr cs) ho
       simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
       obtain ⟨-, rfl⟩ := h1; exact absurd h0 (by decide)
@@ -143,8 +148,8 @@ theorem sticky : ∃ rd rd', MarkSplit A Q (ss0 rd) (ss1 rd) ∧ MarkSplit A Q (
         have ho : Vs1.heap 0x100 = some (⟨markMtRc cs, 8, 0, 0⟩, .ctor [] []) := by decide
         exact ⟨_, ho, hV'.1.objAt ho, fun _ => rfl, fun b hb => by
           simp [ObjBody.refs, ObjBody.fields] at hb⟩)
-      rfl rfl rfl rfl rfl rfl rfl rfl rfl fun x h => h.elim (fun h => absurd h (GState.not_reserved_nil rfl x))
-        fun h => absurd h (GState.not_marked_nil rfl x)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun x h => h.elim (fun h => absurd h (GState.not_reserved_nil rfl x))
+        fun h => absurd h (GState.not_marked_nil rfl x)) (by decide)
   have hret := MarkSplit.realize_ret (i := 0) (r' := rs1) hV.1 rfl ⟨rfl, rfl, rfl, rfl, rfl⟩
     (.step h12 rfl one_other (.refl _)) rfl rfl rfl
   exact ⟨rd, rd', h01, h12, h23,
@@ -172,7 +177,7 @@ def op : Obj := (⟨1, 24, 2, 0⟩, .ctor [0x200, 0x300] [])
 /-- The marking thread's references: the one to `R` (the other thread holds `S`). -/
 def hp : Nat → Nat := heldOf [(0x100, 1)]
 
-def rp0 : Marking := ⟨0x100, [0x100, 0x200], [0x100], markWorklistInline, [], [], false, hp⟩
+def rp0 : Marking := ⟨0x100, [0x100, 0x200], [0x100], markWorklistInline, [], [], false, hp, false⟩
 
 /-- The walk after the iteration that marks the parent `R`: `C` and `S`
 pushed, `C`'s count not yet written. -/
@@ -201,11 +206,11 @@ theorem pause_steps : ∃ rd, V.WF A rd ∧ MarkSplit A Q (sp0 rd) (sp1 rd) ∧
   have hS : Support V.heap [0x100, 0x200, 0x300] := ⟨by decide, fun a ha => lookup_isSome_mem (l := l) ha⟩
   -- parked, `R` and `C` are reached through no reference in use: the other
   -- thread's `S` has no slot
-  have hroots : ∀ r, ((sp1 rd).markHeld r < (sp1 rd).held r ∨
+  have hroots : ∀ r, ((sp1 rd).allParked r < (sp1 rd).held r ∨
       (∃ o, (sp1 rd).V.heap r = some o ∧ o.1.rc = 0) ∧ r ∉ (sp1 rd).D) → r = 0x300 := by
     intro r hr
     rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
-    · simp only [GState.markHeld, sp1, sp0, rp0, List.map_cons, List.map_nil, List.sum_cons,
+    · simp only [GState.allParked, sp1, sp0, rp0, List.map_cons, List.map_nil, List.sum_cons,
         List.sum_nil, Nat.add_zero, hp, heldOf, hl, List.lookup] at h
       by_cases e1 : r = 0x100
       · subst e1; simp at h
@@ -271,7 +276,7 @@ theorem parked_drop_rejected (rd' : ByteReader) {p : Nat → Nat} {s' : RunState
   intro h
   have h1 := h.notCall 0x100
   have e : (rsp rd').g.markHeld 0x100 = 1 := by
-    simp [rsp, sp2, rp1, rp0, GState.markHeld, hp, heldOf, List.lookup]
+    simp [rsp, sp2, rp1, rp0, GState.markHeld, Marking.foreign, hp, heldOf, List.lookup]
   have e' : (rsp rd').g.held 0x100 = 1 := by simp [rsp, sp2, heldOf, hl, List.lookup]
   rw [single_self] at h1
   rcases h.step.marks_or with ⟨D, hmk⟩ | ⟨-, hc0⟩ | hc
@@ -289,7 +294,7 @@ theorem paused_private (rd' : ByteReader) : ¬ OtherAccessible (fun _ => 0) (rsp
   intro h
   have := reach_sub (S := (· = 0x300)) (fun r hr => by
     rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
-    · simp only [rsp, GState.markHeld, sp2, rp1, rp0, List.map_cons, List.map_nil, List.sum_cons,
+    · simp only [rsp, GState.markHeld, Marking.foreign, sp2, rp1, rp0, List.map_cons, List.map_nil, List.sum_cons,
         List.sum_nil, Nat.add_zero, Nat.zero_add, hp, heldOf, hl, List.lookup] at h
       by_cases e1 : r = 0x100
       · subst e1; simp at h
@@ -430,8 +435,8 @@ theorem resume : ∃ rd rd' rd₂ rd₃, MarkSplit A Q (sp0 rd) (sp1 rd) ∧
             subst hr; rw [hd] at hx; simp at hx
         · exact ⟨_, hC3, hV3.1.objAt hC3, fun _ => rfl, fun b hb => by
             simp [ObjBody.refs, ObjBody.fields] at hb⟩)
-      rfl rfl rfl rfl rfl rfl rfl rfl rfl fun x h => h.elim (fun h => absurd h (GState.not_reserved_nil rfl x))
-        fun h => absurd h (GState.not_marked_nil rfl x)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun x h => h.elim (fun h => absurd h (GState.not_reserved_nil rfl x))
+        fun h => absurd h (GState.not_marked_nil rfl x)) (by decide)
   have hmk : (sp2 rd').Marked 0x100 := ⟨rp1, List.mem_singleton_self _, by decide⟩
   refine ⟨rd, rd', rd₂, rd₃, h01, h12, h23, h34, h45, fun h => ?_, fun hf c p s' he x o o' ho ho' hlt hx => ?_,
     .root (.inr ⟨⟨_, hR3, by decide, .inr fun ⟨r, hr, _⟩ => by cases hr⟩, List.not_mem_nil⟩)⟩
@@ -493,7 +498,7 @@ def Mw : List Nat := markClosure isUnshared W.heap 3 (markStart isUnshared W.hea
 
 def hw : Nat → Nat := heldOf [(0x100, 1)]
 
-def rw0 : Marking := ⟨0x100, Mw, [0x100], markWorklistInline, [], [], false, hw⟩
+def rw0 : Marking := ⟨0x100, Mw, [0x100], markWorklistInline, [], [], false, hw, false⟩
 
 /-- The walk after the iteration that marks the array: its 17th push
 makes the first growth request. -/
@@ -536,7 +541,7 @@ theorem caught : ∃ rd rd', MarkSplit A Q (sw0 rd) (sw1 rd) ∧ MarkSplit A Q (
   -- the thread parks its one reference: nothing reaches the array or its child through another
   have hpriv : ∀ x, ¬ (sw1 rd).UnparkedReach x := fun x => not_reach fun r hr => by
     rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
-    · simp [GState.markHeld, sw1, sw0, rw0] at h
+    · simp [GState.allParked, sw1, sw0, rw0] at h
     · have h1 := mem_of_lookup (l := lw) ho
       simp only [lw, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
       rcases h1 with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact absurd h0 (by decide)
@@ -602,7 +607,7 @@ theorem preW₂ : MarkMtPre 0x100 W₂ := by
   simp only [lw₂, List.mem_cons, List.not_mem_nil, or_false] at h1
   rcases h1 with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> simp
 
-def rv0 : Marking := ⟨0x100, Mw₂, [0x100], markWorklistInline, [], [], false, hw⟩
+def rv0 : Marking := ⟨0x100, Mw₂, [0x100], markWorklistInline, [], [], false, hw, false⟩
 
 /-- The walk after the iteration that marks the array, had both requests
 been met. -/
@@ -632,7 +637,7 @@ theorem tv1_drop : tv1.done.drop rv0.done.length = [0x100] := by decide
 theorem startv {rd : ByteReader} (hV : W₂.WF A rd) : MarkSplit A Q (sv0 rd) (sv1 rd) := by
   have hpriv : ∀ x, ¬ (sv1 rd).UnparkedReach x := fun x => not_reach fun r hr => by
     rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
-    · simp [GState.markHeld, sv1, sv0, rv0] at h
+    · simp [GState.allParked, sv1, sv0, rv0] at h
     · have h1 := mem_of_lookup (l := lw₂) ho
       simp only [lw₂, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
       rcases h1 with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact absurd h0 (by decide)
@@ -729,7 +734,7 @@ theorem cleanup_keeps_root (rd' : ByteReader) {c : Nat → Nat} {s' : GState}
     subst e
     by_cases ex : x = 0x100
     · subst ex
-      exact absurd (.root (by simp [GState.markHeld, sw2, rw1, rw0, hw, heldOf, List.lookup])) hnp
+      exact absurd (.root (by simp [GState.allParked, sw2, rw1, rw0, hw, heldOf, List.lookup])) hnp
     · exact .inl ⟨_, Marking.mem_set_self hi,
         (List.mem_erase_of_ne (Ne.symm ex)).mpr (by simp [rw1, rw0, Mw_eq])⟩
   | @erase _ _ i r hi _ hp _ _ _ =>
@@ -755,8 +760,8 @@ def rz2 : Marking := { rz1 with res := rz1.res.erase 0x100 }
 def sz2 (rd' : ByteReader) : GState := { sw2 rd' with marks := [rz2] }
 
 theorem sz_unparked {g : GState} {r : Marking} (hm : g.marks = [r]) (hr : ∀ q, r.parked q = 0)
-    (x : Nat) : ¬ g.ParkedReach x :=
-  not_reach fun q hq => by simp [GState.markHeld, hm, hr] at hq
+    (x : Nat) : ¬ g.AllParkedReach x :=
+  not_reach fun q hq => by simp [GState.allParked, hm, hr] at hq
 
 /-- **With nothing parked, the child and then the array are released**,
 each a step of another thread (the release rule alone: `sz` is not a
@@ -773,8 +778,8 @@ theorem releases (rd' : ByteReader) :
     .release (i := 0) (r := rz1) rfl rfl (by simp [rz1, rz, Marking.spend, rw1, rw0, Mw_eq])
       (sz_unparked (r := rz1) rfl (fun q => rz_parked q) _) rfl
   refine ⟨h1, h2, h1.otherStep rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun q => ?_)
-    (fun _ _ h => absurd h (Nat.lt_irrefl 0)) fun r a h => ?_⟩
-  · simp [GState.markHeld, sz, rz_parked]
+    (fun _ _ h => absurd h (Nat.lt_irrefl 0)) (fun r a h => ?_) rfl⟩
+  · simp [GState.markHeld, Marking.foreign, sz, rz_parked]
   · obtain ⟨_, _, _, _, he⟩ := markResetLedger_mem (List.count_pos_iff.mp h)
     cases he
 
@@ -799,5 +804,165 @@ theorem released_marked (rd' : ByteReader) {c : Nat → Nat} {s' : GState}
     exact (MarkCleanup.release (A := A) hi hf hx hnp rfl).marked.2 hm (by simp [sz2, sw2])
   | erase hi _ _ _ hdn _ =>
     cases hone hi; rw [hd] at hdn; cases hdn
+
+/-! ## The call's own marking (`OwnStep.walk`)
+
+The sticky reset of the first section, run by the call: the record is the
+call's own (`Marking.byCall`), parking the call's reference to the lone
+object. Its start, iteration and finish are own steps (`OwnStep.walk`,
+consuming and producing nothing), and the run of them is accounted
+(`TRun.accounting`) with no logical change: each step is `MarkAccounted`,
+the iteration's count write `markMtRc`'s, its ledger the reset's
+correction (`markResetLedger`). -/
+
+/-- The call's record, as `MarkSplit.start` appends it. -/
+def rc0 : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, hs, true⟩
+
+def rc1 : Marking := { rc0 with todo := ts1.todo, cap := ts1.cap, reqs := ts1.reqs, done := ts1.done }
+
+def cg1 (rd : ByteReader) : GState := { ss0 rd with marks := [rc0] }
+
+def cg2 (rd' : ByteReader) : GState :=
+  ⟨Vs1, rd', hs, [] ++ markResetLedger (Vr cs).heap [0x100] hs [] [0x100], [], [], [], [], [rc1]⟩
+
+/-- The call's run states: it holds the one reference the record parks. -/
+def cr (g : GState) : RunState := ⟨g, hs, fun _ => False, fun _ => False⟩
+
+/-- An own walk step from a split step of the call's record. -/
+theorem walkStep {g g' : GState} (h : MarkSplit A Q g g')
+    (hoth : g'.marks.filter (fun r => !r.byCall) = g.marks.filter (fun r => !r.byCall))
+    (hcalls : ∀ r ∈ g.marks ++ g'.marks, r.byCall = true → r.failed = false ∧ ∀ q, r.parked q ≤ hs q)
+    (hone : (g'.marks.filter (·.byCall)).length ≤ 1) :
+    OwnStep A Q (fun _ => 0) (fun _ => 0) (fun _ => 0) (cr g) (cr g') :=
+  .walk h hoth hcalls hone rfl rfl rfl rfl rfl
+
+theorem callRun_steps : ∃ rd rd',
+    MarkSplit A Q (ss0 rd) (cg1 rd) ∧ MarkSplit A Q (cg1 rd) (cg2 rd') ∧
+    MarkSplit A Q (cg2 rd') (ss3 rd') ∧
+    OwnStep A Q (fun _ => 0) (fun _ => 0) (fun _ => 0) (cr (ss0 rd)) (cr (cg1 rd)) ∧
+    OwnStep A Q (fun _ => 0) (fun _ => 0) (fun _ => 0) (cr (cg1 rd)) (cr (cg2 rd')) ∧
+    OwnStep A Q (fun _ => 0) (fun _ => 0) (fun _ => 0) (cr (cg2 rd')) (cr (ss3 rd')) ∧
+    (cg2 rd').L = [.reset 0x100 0x10000000] := by
+  obtain ⟨rd, hV⟩ := wfS
+  obtain ⟨rd', hw⟩ := markWrites_exists (Vr cs) rd markMtRc (M := [0x100]) (by decide)
+  have hV' : Vs1.WF A rd' := hV.markWrites (by simp [LeanHeap.Live, os_at])
+    (fun c hc o ho => by
+      simp only [List.mem_singleton] at hc; subst hc; rw [os_at] at ho; cases ho; unfold RcRange; decide) hw
+  have hpriv : ∀ x, ¬ (cg1 rd).UnparkedReach x := fun x => not_reach fun r hr => by
+    rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
+    · simp [GState.allParked, cg1, ss0, rc0] at h
+    · have h1 := mem_of_lookup (l := lr cs) ho
+      simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+      obtain ⟨-, rfl⟩ := h1; exact absurd h0 (by decide)
+  have h01 : MarkSplit A Q (ss0 rd) (cg1 rd) :=
+    .start (parked := hs) (byCall := true) os_at (by decide) (show 0 < hs 0x100 by decide)
+      (markSetR (by decide)) preS
+      (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x, hpriv x,
+        not_reach fun _ h => List.not_mem_nil h⟩)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt os_at)
+  have hst : MarkStep isUnshared markMtRc (rc0.walk (cg1 rd).V.heap) ts1 :=
+    .mark (x := 0x100) (rest := []) (o := os) rfl (by decide) os_at (by decide)
+  have h12 : MarkSplit A Q (cg1 rd) (cg2 rd') :=
+    .step (i := 0) rfl rfl rfl hst (fun _ => ⟨List.not_mem_nil, hV.countWordAt os_at⟩)
+      (fun y hy => by
+        simp only [ts1, rc0, rs0, os, ObjBody.markPushList, ObjBody.fields, List.foldl_nil,
+          List.nil_append, List.length_nil, List.drop_zero, List.mem_singleton] at hy
+        subst hy
+        exact ⟨List.mem_singleton_self _, id, fun o ho => ⟨hV.1.objAt ho, fun _ => rfl⟩⟩)
+      (supportR cs) hw rfl rfl rfl rfl rfl rfl rfl
+  have h23 : MarkSplit A Q (cg2 rd') (ss3 rd') :=
+    .finish (i := 0) rfl rfl rfl
+      (fun m hm => by
+        simp only [rc1, ts1, rc0, rs0, os, ObjBody.markPushList, ObjBody.fields, List.foldl_nil,
+          List.nil_append, List.mem_singleton] at hm
+        subst hm
+        have ho : Vs1.heap 0x100 = some (⟨markMtRc cs, 8, 0, 0⟩, .ctor [] []) := by decide
+        exact ⟨_, ho, hV'.1.objAt ho, fun _ => rfl, fun b hb => by
+          simp [ObjBody.refs, ObjBody.fields] at hb⟩)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun x h => h.elim (fun h => absurd h (GState.not_reserved_nil rfl x))
+        fun h => absurd h (GState.not_marked_nil rfl x)) (by decide)
+  have hc : ∀ q, hs q ≤ hs q := fun _ => Nat.le_refl _
+  refine ⟨rd, rd', h01, h12, h23, walkStep h01 rfl ?_ (by simp [cg1, ss0, rc0]),
+    walkStep h12 rfl ?_ (by simp [cg2, rc1, rc0]), walkStep h23 rfl ?_ (by simp [ss3, ss2]),
+    show [] ++ _ = _ from (List.nil_append _).trans
+      (markResetLedger_single (o := os) os_at (by decide) (by decide) (by decide))⟩
+  · intro r hr _; simp only [ss0, cg1, List.nil_append, List.mem_singleton] at hr; subst hr
+    exact ⟨rfl, hc⟩
+  · intro r hr _; simp only [cg1, cg2, ss0, List.mem_append, List.mem_singleton] at hr
+    rcases hr with rfl | rfl <;> exact ⟨rfl, hc⟩
+  · intro r hr _; simp only [cg2, ss3, ss2, List.append_nil, List.mem_singleton] at hr; subst hr
+    exact ⟨rfl, hc⟩
+
+/-- **The call's own marking, accounted**: from a state of the global
+invariant, the run of its three walk steps is accounted (`TRun.accounting`,
+every own step, the walk's `MarkAccounted`) with no logical change. -/
+example : ∃ rd rd' tr d,
+    ARun (OwnStep A Q (fun _ => 0)) (fun _ _ _ _ => False) tr (fun _ => 0) (fun _ => 0) d
+      (cr (ss0 rd)) (cr (ss3 rd')) ∧ ∀ a, d a = 0 := by
+  obtain ⟨rd, rd', m01, m12, m23, h01, h12, h23, -⟩ := callRun_steps
+  have hinv₀ : (cr (ss0 rd)).g.Inv :=
+    show GlobalInv (Vr cs) hs [] [] from
+      ⟨globalCount_of_check (l := lr cs) (by decide), fun _ h => by cases h⟩
+  have hinv₁ := m01.inv hinv₀
+  have hinv₂ := m12.inv hinv₁
+  have ht : TRun (fun c p s₁ s₂ => OwnStep A Q (fun _ => 0) c p s₁ s₂ ∧ s₁.g.Inv)
+      (fun _ _ _ _ => False) _ _ _ (cr (ss0 rd)) (cr (ss3 rd')) :=
+    .own ⟨h01, hinv₀⟩ (.own ⟨h12, hinv₁⟩ (.own ⟨h23, hinv₂⟩ (.done _)))
+  obtain ⟨d, hd⟩ := ht.accounting
+  -- each step is `MarkAccounted`, with no change
+  have hm : ∀ {H H' : LeanHeap} {L L' : List InFlight} (N S : List Nat),
+      H' = H.markRc N markMtRc → L' = L ++ markResetLedger H S hs L N →
+      OwnStepAccounted H L H' L' (fun _ => 0) (fun _ => 0) (fun _ => 0) :=
+    fun N S hH hL => .inr ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, N, S, hs, hH, hL⟩
+  have hnil : ∀ (H : LeanHeap) (L : List InFlight), L = L ++ markResetLedger H [] hs L [] :=
+    fun H L => by simp [markResetLedger]
+  have r : ARun (OwnStep A Q (fun _ => 0)) (fun _ _ _ _ => False) _ _ _ _ (cr (ss0 rd)) (cr (ss3 rd')) :=
+    .own h01 (hm [] [] LeanHeap.markRc_nil.symm (hnil _ _))
+      (.own h12 (hm [0x100] [0x100] rfl rfl)
+        (.own h23 (hm [] [] LeanHeap.markRc_nil.symm (hnil _ _)) (.done _)))
+  refine ⟨rd, rd', _, d, hd, fun a => ?_⟩
+  rw [hd.unique r]; rfl
+
+/-- The call's entry state is one of the discipline: it holds every
+reference, protects nothing, and nothing is marked. -/
+theorem crDisc (rd : ByteReader) : Discipline Q (fun _ => 0) (cr (ss0 rd)) where
+  inv := show GlobalInv (Vr cs) hs [] [] from
+    ⟨globalCount_of_check (l := lr cs) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => Nat.le_refl _
+  committed _ h := h.elim
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  skipped _ _ h := h.elim
+  undercount _ _ _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [cr, ss0])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => h.elim, fun _ h => by simp [cr, ss0] at h⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [cr, ss0])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-- **The discipline across the call's own marking**: from the entry, the
+start and the iteration keep it (`OwnStep.discipline`), the call's record
+in progress (not idle, its parked reference the call's, `callParked`,
+`callMark`), and the finish returns to an idle state of the discipline. -/
+example : ∃ rd' : ByteReader, Discipline Q (fun _ => 0) (cr (cg2 rd')) ∧ ¬ (cr (cg2 rd')).g.CallIdle ∧
+    (cr (cg2 rd')).g.callParked 0x100 = hs 0x100 ∧ Discipline Q (fun _ => 0) (cr (ss3 rd')) ∧
+    (cr (ss3 rd')).g.CallIdle := by
+  obtain ⟨rd, rd', -, -, -, h01, h12, h23, -⟩ := callRun_steps
+  have hd₁ := (h01.discipline (crDisc rd)).2.1
+  have hd₂ := (h12.discipline hd₁).2.1
+  refine ⟨rd', hd₂, fun h => absurd (h rc1 (by simp [cr, cg2])) (by decide), ?_,
+    (h23.discipline hd₂).2.1, GState.callIdle_nil rfl⟩
+  simp [GState.callParked, cr, cg2, rc1, rc0]
 
 end LeanObjectModelTests.MarkSplit

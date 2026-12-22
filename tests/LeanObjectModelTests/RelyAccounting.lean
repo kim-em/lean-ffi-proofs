@@ -265,7 +265,7 @@ theorem ownPre {rd : ByteReader} (hV : V₀.WF A rd) :
     rw [e]
     exact (hV.1.objAt (show V₀.heap 0x40 = some (box (-3)) from rfl)).rcBytes
   refine .prim ⟨?_, ?_, rfl, (discipline₀ rd).inv, rfl, rfl, rfl, rfl⟩ (fun c o hc ho h => ?_)
-    (fun q => Nat.zero_le _) ?_ (fun x hx => ?_) rfl rfl
+    (fun q => Nat.zero_le _) ?_ (fun x hx => ?_) rfl rfl (GState.callIdle_nil rfl)
   · have hp := Prim.incRefN (s := (sPre rd).g) (fun h => by cases h) rfl
       (by simp [RcRange, RelySteps.box, Layout.intMin, Layout.intMax]) (countWordPre rd) incApartPre
       (by decide) hinc
@@ -800,6 +800,7 @@ theorem root_K {g : GState} : CallAccessible hf₀ { g := g, mine := mine₀ } 0
 theorem own₁ {rd : ByteReader} (hV : V₀.WF A rd) :
     OwnStep A Q₀ hf₀ (single 0x400) (fun _ => 0) { g := g₀ rd, mine := mine₀ } { g := g₁ rd, mine := mine₁ } := by
   refine .prim (step₁ hV) (fun _ _ h => h.elim) consumed_le rfl (fun x hx => ?_) rfl rfl
+    (GState.callIdle_nil rfl)
   by_cases h1 : x = 0x400
   · subst h1; exact .inr root_K
   · exfalso
@@ -814,6 +815,7 @@ which `K`'s owning edge reaches. -/
 theorem own₂ {rd : ByteReader} (hV : V₀.WF A rd) :
     OwnStep A Q₀ hf₀ (single 0x400) (fun _ => 0) { g := g₁ rd, mine := mine₀ } { g := g₂ rd, mine := mine₁ } := by
   refine .prim (step₂ hV) (fun _ _ h => h.elim) consumed_le rfl (fun x hx => ?_) rfl rfl
+    (GState.callIdle_nil rfl)
   by_cases h1 : x = 0x400
   · subst h1; exact .inr root_K
   by_cases h2 : x = 0x40
@@ -890,6 +892,9 @@ theorem first_box {rd : ByteReader} {c p : Nat → Nat} {d : Nat → Int}
     cases h' with
     | env _ h'' =>
       cases h''
+      rcases ha with ha | ha
+      rotate_left
+      · have := ha.1 0x400; simp [single] at this
       obtain ⟨W, hW, -, hB, -⟩ := ha
       have hp := hW.perm writes₁
       show _ + 0 = 0
@@ -904,6 +909,9 @@ theorem second_box {rd : ByteReader} {c p : Nat → Nat} {d : Nat → Int}
     cases h' with
     | own _ ha h'' =>
       cases h''
+      rcases ha with ha | ha
+      rotate_left
+      · have := ha.1 0x400; simp [single] at this
       obtain ⟨W, hW, -, hB, -⟩ := ha
       have hp := hW.perm writes₂
       show _ + 0 = -1
@@ -996,6 +1004,9 @@ theorem one_box {rd : ByteReader} {g : GState} {W : List Nat} (hW₀ : WritesExa
   cases h with
   | own _ ha h' =>
     cases h'
+    rcases ha with ha | ha
+    rotate_left
+    · have := ha.1 0x400; simp [single] at this
     obtain ⟨W', hW', -, hB, -⟩ := ha
     have hp := (hW'.perm hW₀).trans hp₀
     show _ + 0 = _
@@ -1011,9 +1022,9 @@ theorem initial_matters {rd : ByteReader} (hV : V₀.WF A rd) :
       d₁ 0x40 = -1 ∧ d₂ 0x40 = 0 := by
   obtain ⟨d₁, h₁⟩ := (step₂ hV).1.accounting
   have r₁ : ARun (fun _ _ _ _ => True) Env (trOne rd) _ _ _ { g := g₁ rd, mine := mine₀ } { g := g₂ rd, mine := mine₁ } :=
-    .own trivial h₁ (.done _)
+    .own trivial (.inl h₁) (.done _)
   have r₂ : ARun (fun _ _ _ _ => True) Env (trOne rd) _ _ _ { g := gB rd, mine := mine₀ } { g := g₂ rd, mine := mine₁ } :=
-    .own trivial (stepB rd) (.done _)
+    .own trivial (.inl (stepB rd)) (.done _)
   refine ⟨_, _, r₁, r₂, ?_, ?_⟩
   · rw [one_box writes₂ (List.Perm.refl _) r₁]; dsimp only [g₁]; decide
   · rw [one_box writesB (List.Perm.refl _) r₂]; dsimp only [gB]; decide

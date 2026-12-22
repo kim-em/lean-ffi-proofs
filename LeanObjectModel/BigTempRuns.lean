@@ -102,14 +102,14 @@ theorem SharedBig.tempRun {E : RuntimeEnv A} {s₀ s : RunState} {S₀ S : List 
     {bytes : List UInt8} {share : List Nat} {r : Nat} {V' : AllocView} {rd' : ByteReader}
     (h₀ : TempRun A Q hf a s₀ S₀ n₀ log S n s) (hrS : r ∉ S)
     (h : SharedBig E bytes share s.g.V s.g.rd r V' rd')
-    (hinv : s.g.Inv)
+    (hinv : s.g.Inv) (hidle : s.g.CallIdle)
     (hr : r ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd r ∧ s.g.V.CountApart r ∧ CallAccessible hf s r ∧
       (Q r → ∀ o, s.g.V.heap r = some o → o.1.rc ≤ 0)) :
     ∃ L', TempRun A Q hf a s₀ S₀ n₀ log S n
       ⟨⟨V', rd', fun q => s.g.held q + single r q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩,
         fun q => s.mine q + single r q, s.mineTok, s.hfTok⟩ := by
   obtain ⟨L', hrun⟩ := SharedBig.ownRun (Q := fun x => Q x ∨ x ∈ S) (hf := hf)
-    (env := OtherStep A Q hf) s h hinv
+    (env := OtherStep A Q hf) s h hinv hidle
     ⟨hr.1, hr.2.1, hr.2.2.1, hr.2.2.2.1, fun hq => hq.elim hr.2.2.2.2 fun hm => absurd hm hrS⟩
   exact ⟨L', TempRun.ofGRun (fun _ => .inl) (fun _ => .inr) hrun (fun _ => rfl)
     (fun q hq => single_ne fun e => hrS (e ▸ hq)) h₀⟩
@@ -124,7 +124,7 @@ theorem BigResult.tempRun {E : RuntimeEnv A} {small : Prop} [Decidable small] {w
     (h : BigResult E small w bytes share s.g.V s.g.rd (.ok (r, V', rd')))
     (hE : NewBig E bytes s.g.V s.g.rd r V' rd' → ∀ o, V'.heap r = some o →
       Packable r ∧ o.extent ≤ mallocMax)
-    (hinv : s.g.Inv) (ht : s.g.TokensOK) (hext : ∀ c oc, s.g.V.heap c = some oc → 8 ≤ oc.extent)
+    (hinv : s.g.Inv) (hidle : s.g.CallIdle) (ht : s.g.TokensOK) (hext : ∀ c oc, s.g.V.heap c = some oc → 8 ≤ oc.extent)
     (hsh : SharedBig E bytes share s.g.V s.g.rd r V' rd' → r ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd r ∧
       s.g.V.CountApart r ∧ CallAccessible hf s r ∧ (Q r → ∀ o, s.g.V.heap r = some o → o.1.rc ≤ 0)) :
     ∃ (p : Nat → Nat) (L' : List InFlight) (mt : Nat × Nat → Prop),
@@ -134,7 +134,7 @@ theorem BigResult.tempRun {E : RuntimeEnv A} {small : Prop} [Decidable small] {w
           fun q => s.mine q + p q, mt, s.hfTok⟩ := by
   obtain ⟨p, L', mt, h1, h2, -, -, hrun⟩ :=
     BigResult.ownRun (Q := fun x => Q x ∨ x ∈ S) (hf := hf) (env := OtherStep A Q hf) s h hE
-      hinv ht hext fun hb => let hr := hsh hb
+      hinv hidle ht hext fun hb => let hr := hsh hb
         ⟨hr.1, hr.2.1, hr.2.2.1, hr.2.2.2.1, fun hq => hq.elim hr.2.2.2.2 fun hm => absurd hm hrS⟩
   refine ⟨p, L', mt, h1, h2, TempRun.ofGRun (fun _ => .inl) (fun _ => .inr) hrun (fun _ => rfl)
     (fun q hq => ?_) h₀⟩
@@ -163,7 +163,7 @@ theorem BigResult.tempBoundary {E : RuntimeEnv A} {small : Prop} [Decidable smal
     (h : BigResult E small w bytes share s.g.V s.g.rd (.ok (r, V', rd')))
     (hE : NewBig E bytes s.g.V s.g.rd r V' rd' → ∀ o, V'.heap r = some o →
       Packable r ∧ o.extent ≤ mallocMax)
-    (hinv : s.g.Inv) (ht : s.g.TokensOK) (hext : ∀ c oc, s.g.V.heap c = some oc → 8 ≤ oc.extent)
+    (hinv : s.g.Inv) (hidle : s.g.CallIdle) (ht : s.g.TokensOK) (hext : ∀ c oc, s.g.V.heap c = some oc → 8 ≤ oc.extent)
     (hsh : SharedBig E bytes share s.g.V s.g.rd r V' rd' → r ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd r ∧
       s.g.V.CountApart r ∧ CallAccessible hf s r ∧ (Q r → ∀ o, s.g.V.heap r = some o → o.1.rc ≤ 0)) :
     ∃ (p : Nat → Nat) (L' : List InFlight) (mt : Nat × Nat → Prop),
@@ -183,7 +183,7 @@ theorem BigResult.tempBoundary {E : RuntimeEnv A} {small : Prop} [Decidable smal
           (Headroom s₂.g.V.heap s₂.g.L s₂.g.D → Headroom s₂.g.V.heap (L₀ ++ R) s₂.g.D) ∧
           (∀ b, DropLedgerOK s₂.g.L s₂.g.V.heap b → DropLedgerOK (L₀ ++ R) s₂.g.V.heap b) ∧
           ledgerAt R a = (d : Int) - i := by
-  obtain ⟨p, L', mt, h1, h2, h₁⟩ := BigResult.tempRun h₀ hrS h hE hinv ht hext hsh
+  obtain ⟨p, L', mt, h1, h2, h₁⟩ := BigResult.tempRun h₀ hrS h hE hinv hidle ht hext hsh
   exact ⟨p, L', mt, h1, h2, h₁, fun s₂ S₂ n₂ l₂ h₂ hw => (h₁.append h₂).boundary hd hQ hw⟩
 
 end LeanObjectModel

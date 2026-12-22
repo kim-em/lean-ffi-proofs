@@ -825,6 +825,15 @@ theorem LedgerStep.count_le {R : Nat → Prop} {L L' : List InFlight} {H' : Lean
   · rw [List.count_append]; omega
   · rw [List.count_filter (by simp [hy])]; exact Nat.le_refl _
 
+/-- The call's own step keeps every ledger entry that discounts no edge. -/
+theorem OwnStep.count_le {A : AddrProfile} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) {y : InFlight} (hy : y.src = none) :
+    s.g.L.count y ≤ s'.g.L.count y := by
+  rcases h.facts_or hinv with hF | hw
+  · exact (hF.ledger fun _ => False).count_le hy
+  · obtain ⟨N, hW⟩ := hw.step.writes
+    exact hW.ledger.1.count_le hy
+
 theorem OtherStep.count_le {A : AddrProfile} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OtherStep A Q hf c p s s') (hd : Discipline Q hf s) {y : InFlight} (hy : y.src = none) :
     s.g.L.count y ≤ s'.g.L.count y := by
@@ -909,20 +918,18 @@ theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a :
   | done => exact ⟨hd, by simp [tempLogSkips], by omega, by simp [tempExcess], hS₀⟩
   | @inc log S n s s' c p o _ hs hc hp _ hH hL ih =>
     obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
-    have hF := hs.facts hd'.inv
     have hkeep : ∀ q ∈ S, s'.g.V.heap q = s.g.V.heap q := fun q hq => by
       rw [hH]; simp [LeanHeap.setRc, (hS q hq).2]
     refine ⟨(hs.discipline hd').2.1, fun y => ?_, ?_, ?_, hN, fun q hq => ⟨?_, (hS q hq).2⟩⟩
     · rw [tempLogSkips_append, tempLogSkips_singleton, hL, List.count_append, List.count_append]
       have := hT y; omega
-    · rw [hF.mine]; simp only [hc, hp, single_self]; omega
+    · rw [hs.mine_eq]; simp only [hc, hp, single_self]; omega
     · rw [edgesFrom_of_eq hkeep, List.map_append, tempExcess_append]
       simp [tempExcess] at hE ⊢; omega
     · exact hs.keepHolder hd' (hS q hq).1 (hc q) (by rw [hp, single_ne (hS q hq).2]) (hkeep q hq)
   | @dec log S n s s' c p o _ hs hc hp _ hH hL ih =>
     obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
-    have hF := hs.facts hd'.inv
-    have h1 := hF.consumed a
+    have h1 := hs.consumed a
     rw [hc, single_self] at h1
     obtain ⟨rc', -, hH⟩ := hH
     have hkeep : ∀ q ∈ S, s'.g.V.heap q = s.g.V.heap q := fun q hq => by
@@ -930,18 +937,17 @@ theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a :
     refine ⟨(hs.discipline hd').2.1, fun y => ?_, ?_, ?_, hN, fun q hq => ⟨?_, (hS q hq).2⟩⟩
     · rw [tempLogSkips_append, tempLogSkips_singleton, hL, List.count_append, List.count_append]
       have := hT y; omega
-    · rw [hF.mine]; simp only [hc, hp, single_self]; omega
+    · rw [hs.mine_eq]; simp only [hc, hp, single_self]; omega
     · rw [edgesFrom_of_eq hkeep, List.map_append, tempExcess_append]
       simp [tempExcess] at hE ⊢; omega
     · exact hs.keepHolder hd' (hS q hq).1 (by rw [hc, single_ne (hS q hq).2]) (hp q) (hkeep q hq)
   | @own log S n s s' c p _ hs hca hfr ih =>
     obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
-    have hF := hs.facts hd'.inv
     refine ⟨(hs.discipline hd').2.1,
-      tempLogSkips_count_le hT fun y hy => (hF.ledger fun _ => False).count_le hy, ?_, ?_, hN,
+      tempLogSkips_count_le hT fun y hy => hs.count_le hd'.inv hy, ?_, ?_, hN,
       fun q hq => ⟨hs.keepHolder hd' (hS q hq).1 (hfr q hq).1 (hfr q hq).2.1 (hfr q hq).2.2,
         (hS q hq).2⟩⟩
-    · rw [hF.mine]; simp only [hca]; omega
+    · rw [hs.mine_eq]; simp only [hca]; omega
     · rw [edgesFrom_of_eq fun q hq => (hfr q hq).2.2]; exact hE
   | @env log S n s s' c p _ hs ih =>
     obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
@@ -951,16 +957,15 @@ theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a :
     rw [edgesFrom_of_eq fun q hq => (hk q hq).2]; exact hE
   | @store log S n k q s s' c p o' _ hs _ hqa hq0 hq1 hrc hc hp hk _ hoff _ hfr ih =>
     obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
-    have hF := hs.facts hd'.inv
-    have h1 := hF.consumed a
+    have h1 := hs.consumed a
     rw [hc, hk] at h1
     have hqS : q ∉ S := fun hq => by
       have := (hS q hq).1.isSome; rw [hq0] at this; cases this
     have hne : ∀ q' ∈ S, q' ≠ q := fun q' hq' e => hqS (e ▸ hq')
     refine ⟨(hs.discipline hd').2.1,
-      tempLogSkips_count_le hT fun y hy => (hF.ledger fun _ => False).count_le hy, ?_, ?_,
+      tempLogSkips_count_le hT fun y hy => hs.count_le hd'.inv hy, ?_, ?_,
       List.nodup_cons.mpr ⟨hqS, hN⟩, fun q' hq' => ?_⟩
-    · rw [hF.mine]; simp only [hc, hp, hk, single_ne (Ne.symm hqa)]; omega
+    · rw [hs.mine_eq]; simp only [hc, hp, hk, single_ne (Ne.symm hqa)]; omega
     · rw [edgesFrom_cons, hq1, edgesFrom_of_eq fun q' hq' => hoff q' (hne q' hq')]
       simp only [Option.map_some, Option.getD_some, hk]
       push_cast at hE ⊢; omega
@@ -970,16 +975,15 @@ theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a :
           (hoff q' (hne q' hq')), (hS q' hq').2⟩
   | @retire log S n q s s' c p o _ hs hqS hc ho hq0 hp hfr ih =>
     obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
-    have hF := hs.facts hd'.inv
     have hqa := (hS q hqS).2
     have hmem : ∀ q', q' ∈ S.erase q → q' ∈ S ∧ q' ≠ q := fun q' h' =>
       ((List.Nodup.mem_erase_iff hN).mp h').symm
     have hkeep : ∀ q' ∈ S.erase q, s'.g.V.heap q' = s.g.V.heap q' := fun q' h' =>
       hfr q' (hmem q' h').1 (hmem q' h').2
     refine ⟨(hs.discipline hd').2.1,
-      tempLogSkips_count_le hT fun y hy => (hF.ledger fun _ => False).count_le hy, ?_, ?_,
+      tempLogSkips_count_le hT fun y hy => hs.count_le hd'.inv hy, ?_, ?_,
       hN.erase q, fun q' h' => ?_⟩
-    · rw [hF.mine]; simp only [hc, hp, single_ne (Ne.symm hqa)]; omega
+    · rw [hs.mine_eq]; simp only [hc, hp, single_ne (Ne.symm hqa)]; omega
     · rw [edgesFrom_of_eq hkeep]
       rw [edgesFrom_erase hqS ho] at hE
       push_cast at hE ⊢; omega
@@ -989,7 +993,6 @@ theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a :
       rw [hp]; exact (hS q' h1).1.refs_zero ho (hS q hqS).1.2
   | @dropStored log S n q s s' c p o oa _ hs hqS hc hp ho hq0 _ hfr _ _ hL ih =>
     obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
-    have hF := hs.facts hd'.inv
     have hqa := (hS q hqS).2
     have hmem : ∀ q', q' ∈ S.erase q → q' ∈ S ∧ q' ≠ q := fun q' h' =>
       ((List.Nodup.mem_erase_iff hN).mp h').symm
@@ -999,7 +1002,7 @@ theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a :
     refine ⟨(hs.discipline hd').2.1, fun y => ?_, ?_, ?_, hN.erase q, fun q' h' => ?_⟩
     · rw [tempLogSkips_append, hL, List.count_append, List.count_append]
       have := hT y; have := hL₂ y; omega
-    · rw [hF.mine]; simp only [hc, hp, single_ne (Ne.symm hqa)]; omega
+    · rw [hs.mine_eq]; simp only [hc, hp, single_ne (Ne.symm hqa)]; omega
     · rw [edgesFrom_of_eq hkeep, List.map_append, tempExcess_append, tempExcess_decLog]
       rw [edgesFrom_erase hqS ho] at hE
       push_cast at hE ⊢; omega

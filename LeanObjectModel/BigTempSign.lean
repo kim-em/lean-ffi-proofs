@@ -270,6 +270,10 @@ theorem OwnStep.stQ {A : AddrProfile} {Q : Nat → Prop} {hf c p : Nat → Nat} 
   | prim _ hst => exact hst
   | alloc _ _ _ _ _ _ _ hst => exact hst
   | update hu => exact fun x _ hx _ _ => hu.heap_ne fun e => hu.notQ (e ▸ hx)
+  | walk hw =>
+    intro x _ hx _ _
+    obtain ⟨N, hW⟩ := hw.writes
+    exact hW.heap_eq fun hxN => (hW.2.1 x hxN).1 hx
 
 theorem decRef_frozen {rc : Int} (h : rcKind rc = .mtFrozen) : decRef rc = some rc := by
   have hd := tempStep_frozen h false

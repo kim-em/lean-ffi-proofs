@@ -99,11 +99,11 @@ theorem eApply (E : RuntimeEnv A) :
 argument a scalar) at its end. -/
 theorem idRuns {hf : Nat → Nat} {κ : RunState} {P : Nat → RunState → Prop} (hP : P (box 0) κ)
     (V₀ : AllocView) (rd₀ : ByteReader) : CodeRunsAt A Q hf κ idSpec [box 0] V₀ rd₀ P := by
-  intro _ _ _ hV hrd hm htok _ g V₂ rd₂ hpost
+  intro _ _ _ hidle hV hrd hm htok _ g V₂ rd₂ hpost
   obtain ⟨obs, -, hg, rfl, rfl⟩ := hpost
   simp only [List.cons.injEq, and_true] at hg
   subst hg
-  refine ⟨_, _, κ, .done _, hV, hrd, ?_, htok, hP⟩
+  refine ⟨_, _, κ, .done _, hV, hrd, ?_, htok, hidle, hP⟩
   rw [hm]; funext q
   show argRefs [box 0] q = resultRefs (box 0) q
   simp only [argRefs, resultRefs]
@@ -138,7 +138,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     simp only [DecEachDom]
     rw [iteT (box_isScalar 3)]
     trivial
-  obtain ⟨c, p, u, hrun, hV, hrd, hm, -⟩ := ApplyAux.nestRun 3 s (eApply E) hdom disc laid toks
+  obtain ⟨c, p, u, hrun, hV, hrd, hm, -⟩ := ApplyAux.nestRun 3 s (eApply E) hdom disc laid toks (GState.callIdle_nil rfl)
     (fun q => by
       refine cases4 (P := fun q => argRefs [0x40, box 0, box 3] q ≤ s.mine q) (by decide)
         (by decide) (by decide) (by decide) (fun q h => ?_) q
@@ -233,6 +233,9 @@ theorem mdisc : Discipline mQ mhf ms where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 theorem mlaid : ms.Laid A mhf := mwf.laid.laidOff
 
@@ -306,7 +309,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
       σ₃.g.V.heap 0x40 = none ∧ σ₃.g.V.blocks = [] ∧ σ₃.mine 0x40 = 0 := by
   obtain ⟨s₁, -, hV, hrd, hm, hheld, hL, hmk₁, -, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
     OverCall.composeRun (A := A) (Q := mQ) (hf := mhf) (k := 1) (args := [box 0, box 3]) ms
-      mOverCall rfl mdisc mlaid mtoks
+      mOverCall rfl mdisc mlaid mtoks (GState.callIdle_nil rfl)
       (fun q => by
         rw [argRefs_scalars]
         simp only [ms, mmine, heldOf, List.lookup, single]
@@ -333,7 +336,8 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
   have hite : (if (rawCount mC.1.rc).isSome ∧ (-1 : Int) = mC.1.rc then [InFlight.skippedDrop 0x40]
       else []) = [] := by decide
   rw [hite, List.append_nil] at hstep
-  obtain ⟨σ₃, -, hV₃, -, -, hm₃, hrun⟩ := hk (GRun.env hstep (.done _))
+  obtain ⟨σ₃, -, hV₃, -, -, -, hm₃, hrun⟩ := hk (GRun.env hstep (.done _))
+    (GState.callIdle_nil (show s₁.g.marks = [] by rw [hmk₁]; rfl))
     (by
       show OverReturn false 0x40 mHdr 24 mrd mV₁ mrd₁ mV₃ mrd₁
       unfold OverReturn
@@ -406,7 +410,7 @@ theorem dRuns {hf : Nat → Nat} {κ : RunState} {P : Nat → RunState → Prop}
     (hP : ∀ V₂ rd₂ t, DecRef 0x200 sInc rd₀ (.ok (V₂, rd₂)) → t.g.V = V₂ → t.g.rd = rd₂ →
       P (box 0) t) :
     CodeRunsAt A Q hf κ dSpec ([0x200] ++ [box 0, 0x300].take 1) sInc rd₀ P := by
-  intro hdC hlC _ hV hrd hm htok _ g V₂ rd₂ hpost
+  intro hdC hlC _ hidle hV hrd hm htok _ g V₂ rd₂ hpost
   obtain ⟨obs, -, w, hw, -, hdec⟩ := hpost
   have hw' : [0x200, box 0] = [w, g] := hw
   simp only [List.cons.injEq, and_true] at hw'
@@ -424,9 +428,9 @@ theorem dRuns {hf : Nat → Nat} {κ : RunState} {P : Nat → RunState → Prop}
   have hkeep : ∀ x, x ≠ 0x200 → V₂.heap x = sInc.heap x := fun x hx =>
     dec_keep hdec sInc_K (by decide) hx
   obtain ⟨L', hcal⟩ := OwnStep.decRefRun (A := A) (Q := Q) (hf := hf) (env := OtherStep A Q hf)
-    _ hdom hdec' h1 fun x _ hq _ _ => by
-      rw [hV]; exact hkeep x (by rcases hq with rfl | rfl <;> decide)
-  refine ⟨_, _, _, hcal, rfl, rfl, funext fun q => ?_, htok, hP V₂ rd₂ _ hdec rfl rfl⟩
+    _ hdom hdec' h1 (fun x _ hq _ _ => by
+      rw [hV]; exact hkeep x (by rcases hq with rfl | rfl <;> decide)) hidle
+  refine ⟨_, _, _, hcal, rfl, rfl, funext fun q => ?_, htok, hidle, hP V₂ rd₂ _ hdec rfl rfl⟩
   show κ.mine q - single 0x200 q = resultRefs (box 0) q
   rw [hm, hxs]; simp [resultRefs, box_isScalar]
 
@@ -542,7 +546,7 @@ left at count 1 and the call holding none of the three. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     GRun (OwnStep A Q caller) (OtherStep A Q caller) c p s u ∧ u.g.V = sV₄ ∧ u.g.rd = srd₄ ∧
       u.mine 0x100 = 0 ∧ u.mine 0x300 = 0 ∧ u.mine 0x380 = 1 := by
-  obtain ⟨c, p, u, hrun, hV, hrd, hm, -⟩ := ApplyAux.nestRun 3 s (sApply E) (sDom E) disc laid toks
+  obtain ⟨c, p, u, hrun, hV, hrd, hm, -⟩ := ApplyAux.nestRun 3 s (sApply E) (sDom E) disc laid toks (GState.callIdle_nil rfl)
     (fun q => by
       refine cases4 (P := fun q => argRefs [0x100, box 0, 0x300] q ≤ s.mine q) (by decide)
         (by decide) (by decide) (by decide) (fun q h => ?_) q
@@ -600,6 +604,9 @@ theorem qdisc : Discipline mQ mhf qs where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 theorem qlaid : qs.Laid A mhf := mwf.laid.laidOff
 
@@ -653,7 +660,7 @@ example : ∃ (c : Nat → Nat) (u : RunState),
       u.g.V.heap 0x40 = none ∧ u.mine 0x40 = 0 := by
   obtain ⟨c, u, hrun, hV, -, hm, -, -⟩ := DecEach.ownRun (A := A) qs
     (show DecEach [0x40, 0x40] mV mrd mV₃ mrd₁ from ⟨mV₁, mrd₁, qdec, mV₃, mrd₁, mdrop, rfl, rfl⟩)
-    qdom qdisc qlaid (fun q => by
+    qdom qdisc qlaid (GState.callIdle_nil rfl) (fun q => by
       show argRefs [0x40, 0x40] q ≤ mheld q
       by_cases e : q = 0x40
       · subst e; decide
@@ -687,13 +694,16 @@ def ps : RunState :=
   ⟨⟨mV, mrd, mheld, [], [], [], [], [], [pk]⟩, fun _ => 0, fun _ => False, fun _ => False⟩
 
 theorem ps_markHeld (q : Nat) : ps.g.markHeld q = heldOf [(0x40, 1)] q := by
-  simp [GState.markHeld, ps, pk]
+  simp [GState.markHeld, Marking.foreign, ps, pk]
 
 theorem ps_not_reserved (x : Nat) : ¬ ps.g.Reserved x := fun ⟨r, hr, hx⟩ => by
   simp only [ps, List.mem_singleton] at hr; subst hr; simp [pk] at hx
 
 theorem ps_not_marked (x : Nat) : ¬ ps.g.Marked x := fun ⟨r, hr, hx⟩ => by
   simp only [ps, List.mem_singleton] at hr; subst hr; simp [pk] at hx
+
+theorem ps_idle : ps.g.CallIdle := fun r hr => by
+  simp only [ps, List.mem_singleton] at hr; subst hr; rfl
 
 theorem pdisc : Discipline mQ mhf ps where
   inv := show GlobalInv mV mheld [] [] from
@@ -725,6 +735,9 @@ theorem pdisc : Discipline mQ mhf ps where
   reservedPrivate _ h := absurd h (ps_not_reserved _)
   markedShared _ h := absurd h (ps_not_marked _)
   markedHidden _ h := absurd h (ps_not_marked _)
+  callParked := ps_idle.callParked_le _
+  callMark := ps_idle.callMark
+  callOne := ps_idle.callOne
 
 theorem plaid : ps.Laid A mhf := mwf.laid.laidOff
 
@@ -842,6 +855,9 @@ theorem rdisc_of {mine hf : Nat} (h : mine + hf ≤ 3) (hf1 : 0 < hf) :
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 theorem rdisc : Discipline rQ rhf rs := rdisc_of (mine := 1) (hf := 1) (by decide) (by decide)
 
@@ -931,7 +947,7 @@ theorem rDom (E : RuntimeEnv A) : ApplyDom A rQ rhf relSpecs E 3 rs 0x40 [box 0,
   obtain rfl : K = [] := by rw [hK]; decide
   have ha : ∀ q, argRefs [box 0] q = 0 := argRefs_take
   have h0 : ∀ q, argRefs ([] : List Nat) q = 0 := fun q => by simp [argRefs]
-  intro hd hl ht hV hrd hm htok _ g V₂ rd₂ hpost
+  intro hd hl ht hidle hV hrd hm htok _ g V₂ rd₂ hpost
   obtain ⟨obs, -, hg, -, hrel⟩ := hpost
   have hg' : [box 0] = [g] := hg
   simp only [List.cons.injEq, and_true] at hg'
@@ -950,7 +966,7 @@ theorem rDom (E : RuntimeEnv A) : ApplyDom A rQ rhf relSpecs E 3 rs 0x40 [box 0,
     (fun _ _ => by
       simp [RunState.callee, RunState.calleeHf, GState.markHeld_nil, ha, h0, rs, rheld, rmine, rhf,
         heldOf, List.lookup, rHdr])
-  refine ⟨_, _, _, .env hstep (.done _), rfl, rfl, funext fun q => ?_, htok, ?_, ?_⟩
+  refine ⟨_, _, _, .env hstep (.done _), rfl, rfl, funext fun q => ?_, htok, hidle, ?_, ?_⟩
   · rw [show _ = argRefs [box 0] q from congrFun hm q, ha]
     simp [resultRefs, box_isScalar]
   · -- the drop after the call, from `-2`, exhausts nothing
@@ -973,7 +989,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     GRun (OwnStep A rQ rhf) (OtherStep A rQ rhf) c p rs u ∧ u.g.V = rV₃ ∧
       u.g.V.heap 0x40 = some (⟨-1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []) ∧
       u.mine 0x40 = 0 := by
-  obtain ⟨c, p, u, hrun, hV, -, hm, -⟩ := ApplyAux.nestRun 3 rs (rApply E) (rDom E) rdisc rlaid rtoks
+  obtain ⟨c, p, u, hrun, hV, -, hm, -⟩ := ApplyAux.nestRun 3 rs (rApply E) (rDom E) rdisc rlaid rtoks (GState.callIdle_nil rfl)
     (fun q => by
       rw [argRefs_cons_obj (by decide), argRefs_scalars]
       by_cases e : q = 0x40
@@ -1038,11 +1054,11 @@ call holds two references to `rC`, and the callee's frame at an entry
 there, its argument a scalar, holds all three. -/
 theorem rRetainRelease : ∃ (c p : Nat → Nat) (t : RunState),
     GRun (OwnStep A rQ rhf) (OtherStep A rQ rhf) c p rs t ∧ t.g.V = rV ∧ t.g.rd = rrd ∧
-      t.mine 0x40 = 2 ∧ Discipline rQ rhf t := by
+      t.mine 0x40 = 2 ∧ Discipline rQ rhf t ∧ t.g.CallIdle := by
   have hX : ¬ (0x40 ∈ rs.g.D ∨ ¬ Visible rhf rs 0x40) := fun h =>
     h.elim (fun h => by cases h) fun hn => hn (.root (.inl (by decide)))
   obtain ⟨K₁, -, hK₁, -, hrun₁⟩ := OwnStep.incEachRun (A := A) (Q := rQ) (hf := rhf)
-    (env := OtherStep A rQ rhf) [0x40] rs rInc rdisc.inv fun w hw => by
+    (env := OtherStep A rQ rhf) [0x40] rs rInc rdisc.inv (GState.callIdle_nil rfl) fun w hw => by
       simp only [List.mem_singleton] at hw; subst hw
       refine ⟨fun h => (by cases h), AllocView.LaidOff.countWordAt rlaid rfl hX,
         AllocView.LaidOff.countApart rlaid (rfl : rs.g.V.heap 0x40 = some rC),
@@ -1061,7 +1077,8 @@ theorem rRetainRelease : ∃ (c p : Nat → Nat) (t : RunState),
       rw [GState.markHeld_nil rfl]
       simp [hK0, rs, rmine, rhf, rheld, heldOf, List.lookup])
   have hrun := hrun₁.append (.env hstep (.done _))
-  refine ⟨_, _, _, hrun, rfl, rfl, by simp [rs, rmine, heldOf, List.lookup], (hrun.call rdisc).1⟩
+  refine ⟨_, _, _, hrun, rfl, rfl, by simp [rs, rmine, heldOf, List.lookup], (hrun.call rdisc).1,
+    GState.callIdle_nil rfl⟩
 
 /-- From an entry at `rV` whose callee's frame holds all three of `rC`'s
 references, no run of the callee leaves `rC` at `-2`: no other thread
@@ -1091,9 +1108,9 @@ example : ∃ (c p : Nat → Nat) (t : RunState),
         GRun (OwnStep A rQ (t.calleeHf rhf (argRefs [box 0])))
           (OtherStep A rQ (t.calleeHf rhf (argRefs [box 0]))) c' p' (t.callee (argRefs [box 0])) u →
         ∀ o, u.g.V.heap 0x40 = some o → o.1.rc ≠ -2 := by
-  obtain ⟨c, p, t, hrun, hV, hrd, hm, hd⟩ := rRetainRelease
+  obtain ⟨c, p, t, hrun, hV, hrd, hm, hd, hti⟩ := rRetainRelease
   have ha : ∀ q, argRefs [box 0] q = 0 := argRefs_take
-  have hdc := hd.callee (a := argRefs [box 0]) (fun q => by rw [ha]; exact Nat.zero_le _)
+  have hdc := hd.callee (a := argRefs [box 0]) (fun q => by rw [ha]; exact Nat.zero_le _) hti
     (fun q hq h0 _ => absurd h0 (by subst hq; decide))
   refine ⟨c, p, t, hrun, hV, hrd, hdc, fun c' p' u hu o ho => r_no_release hdc ?_ hV hu ho⟩
   show rhf 0x40 + (t.mine 0x40 - argRefs [box 0] 0x40) = 3
@@ -1210,6 +1227,9 @@ theorem kdisc : Discipline kQ khf ks where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 theorem klaid : ks.Laid A khf := kwf.laid.laidOff
 
@@ -1228,11 +1248,11 @@ def kV₃ : AllocView := { kV.retire 0x40 24 with pending := (kV.retire 0x40 24)
 /-- The identity's run on one argument, from any entry: no step. -/
 theorem idRuns_one {hf : Nat → Nat} {Q : Nat → Prop} {κ : RunState} {P : Nat → RunState → Prop}
     {x : Nat} (hP : P x κ) (V₀ : AllocView) (rd₀ : ByteReader) : CodeRunsAt A Q hf κ idSpec [x] V₀ rd₀ P := by
-  intro _ _ _ hV hrd hm htok _ g V₂ rd₂ hpost
+  intro _ _ _ hidle hV hrd hm htok _ g V₂ rd₂ hpost
   obtain ⟨obs, -, hg, rfl, rfl⟩ := hpost
   simp only [List.cons.injEq, and_true] at hg
   subst hg
-  refine ⟨_, _, κ, .done _, hV, hrd, ?_, htok, hP⟩
+  refine ⟨_, _, κ, .done _, hV, hrd, ?_, htok, hidle, hP⟩
   rw [hm]; funext q
   rw [argRefs_cons_result]; simp [argRefs]
 
@@ -1329,7 +1349,7 @@ theorem kreach_sub {H : LeanHeap} {L : List InFlight} {P roots S : Nat → Prop}
 /-- The marking another thread starts at `kW`, parking its references to
 `kW` and to `B`. -/
 def kmark : Marking :=
-  ⟨0x380, [0x380], [0x380], markWorklistInline, [], [], false, heldOf [(0x380, 1), (0x300, 1)]⟩
+  ⟨0x380, [0x380], [0x380], markWorklistInline, [], [], false, heldOf [(0x380, 1), (0x300, 1)], false⟩
 
 theorem kV₃_heap (c : Nat) : kV₃.heap c = if c = 0x40 then none else kV.heap c := rfl
 
@@ -1392,7 +1412,7 @@ theorem kStart {g : GState} (hV : g.V = kV₃) (hrd : g.rd = krd) (hheld : g.hel
   · exact this rfl
   · subst e
     rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
-    · simp only [GState.markHeld, hmk, List.nil_append, List.map_singleton] at h
+    · simp only [GState.allParked, hmk, List.nil_append, List.map_singleton] at h
       rw [hheld] at h; simp [kmark, heldOf, List.lookup] at h
     · simp only at ho; rw [hw] at ho; cases ho; exact absurd h0 (by decide)
   · subst e
@@ -1411,13 +1431,13 @@ theorem kStartStep {σ : RunState} (hV : σ.g.V = kV₃) (hrd : σ.g.rd = krd)
     OtherStep A kQ khf (fun _ => 0) (fun _ => 0) σ
       ⟨{ σ.g with marks := σ.g.marks ++ [kmark] }, σ.mine, σ.mineTok, σ.hfTok⟩ := by
   have hpk : ∀ q, ({ σ.g with marks := σ.g.marks ++ [kmark] } : GState).markHeld q =
-      heldOf [(0x380, 1), (0x300, 1)] q := fun q => by simp [GState.markHeld, hmk, kmark]
+      heldOf [(0x380, 1), (0x300, 1)] q := fun q => by simp [GState.markHeld, Marking.foreign, hmk, kmark]
   have hw : σ.g.V.heap 0x380 = some kW := by rw [hV]; decide
   refine ⟨.walk (kStart hV hrd hW1 hD hmk), fun q => ?_, fun q hq h0 => ?_, rfl, fun x hx => ?_, fun x o' y hx hlt => ?_,
     fun x o _ _ hne => absurd rfl hne, fun x o o' y hx hx' hlt => ?_, rfl, rfl,
     fun _ _ => ⟨rfl, rfl, fun _ _ _ => rfl⟩, fun y z _ _ hne => absurd rfl hne,
     fun x hx => absurd hx (GState.not_reserved_nil hmk x), fun x hx _ => ?_,
-    fun r b hr => absurd hr (by rw [hE]; exact Nat.lt_irrefl 0)⟩
+    fun r b hr => absurd hr (by rw [hE]; exact Nat.lt_irrefl 0), by rw [hmk]; rfl⟩
   · show 0 + σ.mine q + khf q + GState.markHeld { σ.g with marks := σ.g.marks ++ [kmark] } q ≤ _
     rw [hpk]; have := hle q; omega
   · subst hq; exact absurd h0 (by decide)
@@ -1455,9 +1475,9 @@ example (E : RuntimeEnv A) : ∃ (c p c' p' : Nat → Nat) (σ₃ τ : RunState)
       GRun (OwnStep A kQ khf) (OtherStep A kQ khf) c' p' ks τ ∧
       τ.g.V = σ₃.g.V ∧ τ.g.rd = σ₃.g.rd ∧ τ.mine = σ₃.mine ∧ τ.g.held = σ₃.g.held ∧
       τ.g.L = σ₃.g.L ∧ ¬ ApplyDom A kQ khf idSpecs E 1 τ 0x100 [box 3] := by
-  obtain ⟨s₁, hOE, hV, hrd, -, -, hL, -, -, -, -, -, -, -, -, -, hk⟩ :=
+  obtain ⟨s₁, hOE, hV, hrd, -, -, hL, hmk₁, -, -, -, -, -, -, -, -, hk⟩ :=
     OverCall.composeRun (A := A) (Q := kQ) (hf := khf) (k := 1) (args := [0x100, box 3]) ks
-      kOverCall rfl kdisc klaid ktoks
+      kOverCall rfl kdisc klaid ktoks (GState.callIdle_nil rfl)
       (fun q => by
         rw [argRefs_cons_obj (by decide), argRefs_cons_scalar (box_isScalar 3)]
         by_cases h : q ∈ [0x40, 0x100, 0x300, 0x380, 0x500]
@@ -1472,6 +1492,7 @@ example (E : RuntimeEnv A) : ∃ (c p c' p' : Nat → Nat) (σ₃ τ : RunState)
         simp only [ks, List.mem_singleton] at hx; subst hx; exact absurd ht (by decide),
         fun h => (nomatch h)⟩)
       (fun h => absurd rfl h) (fun h => nomatch h) (fun _ h => absurd rfl h)
+  have hidle₁ : s₁.g.CallIdle := GState.callIdle_nil (by rw [hmk₁]; rfl)
   obtain ⟨K, hLK, hK⟩ := hL rfl
   obtain ⟨-, K₁, raw₁, mt₁, -, -, rfl⟩ := hOE
   have hret : OverReturn false 0x40 eHdr 24 krd (kV.retire 0x40 24) krd kV₃ krd := by
@@ -1479,7 +1500,8 @@ example (E : RuntimeEnv A) : ∃ (c p c' p' : Nat → Nat) (σ₃ τ : RunState)
     simp only [Bool.false_eq_true, ↓reduceIte]
     rw [iteT (show eHdr.rc = 1 from rfl)]
     exact ⟨by simp [AllocView.retire, kV], fun _ _ => rfl, rfl, fun _ _ => rfl⟩
-  obtain ⟨σ₃, hOX, hV₃, hrd₃, -, hm₃, hrun⟩ := hk (GRun.done _) hret (fun _ h => absurd rfl h)
+  obtain ⟨σ₃, hOX, hV₃, hrd₃, -, -, hm₃, hrun⟩ := hk (GRun.done _) hidle₁ hret
+    (fun _ h => absurd rfl h)
   obtain ⟨L₃, raw₃, resv₃, mt₃, -, -, hL₃, hσ₃⟩ := hOX
   have hL₃' : L₃ = ks.g.L ++ K₁ := hL₃ (by decide)
   have hK0 : σ₃.g.L.count (.incPending 0x300) = 1 := by
@@ -1536,7 +1558,7 @@ example (E : RuntimeEnv A) : ∃ (c p c' p' : Nat → Nat) (σ₃ τ : RunState)
   refine ⟨_, _, _, _, σ₃, _, hrun, kDom₂ E hg hm₃' hh₃ hK0 (GState.markHeld_nil hmk₃ _),
     hrun.append (.env hstep (.done _)), rfl, rfl, rfl, rfl, rfl,
     kParked_not_dom E hg hm₃' hh₃ hK0 ?_⟩
-  simp [GState.markHeld, hmk₃, kmark, heldOf, List.lookup]
+  simp [GState.markHeld, Marking.foreign, hmk₃, kmark, heldOf, List.lookup]
 
 /-- **The exclusive closure's token, pinned**: at every state
 `OverEntry` names for `apply_oversat` of `eC` from `ks`, the retired

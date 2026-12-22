@@ -689,7 +689,10 @@ theorem OwnStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf
     ∃ o', s'.g.V.heap a = some o' ∧ rcKind o'.1.rc = .mtFrozen := by
   have hd' := (h.discipline hd).2.1
   obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp (hd'.present a hq)
-  rcases (h.facts hd.inv).cases ho ho' with ⟨-, hmv, -⟩ | ⟨hnq, -⟩
+  rcases h.facts_or hd.inv with hF | hw
+  rotate_left
+  · exact ⟨o, by rw [hw.heap_eq fun hr => (hd.reserved a hr).2.1 hq]; exact ho, hfz⟩
+  rcases hF.cases ho ho' with ⟨-, hmv, -⟩ | ⟨hnq, -⟩
   · exact ⟨o', ho', hmv.frozen hfz⟩
   · exact absurd hq hnq
 
