@@ -2281,7 +2281,7 @@ example : ∃ rd, Discipline (fun _ => False) (fun _ => 0) (o₁ rd) ∧ (o₁ r
 /-- The call's adoption is accounted (`OwnStep.accounting`), its new
 object's absent ledger entries derived from the global invariant before
 it, and its facts give the reference it produces held after it
-(`OwnStep.facts`). -/
+(`OwnStep.facts_or`). -/
 example : ∃ rd d, OwnStepAccounted (o₂ rd).g.V.heap (o₂ rd).g.L (o₃ rd).g.V.heap (o₃ rd).g.L
       (fun q => C.2.refs.count q) (single 0x40) d ∧ (o₃ rd).g.held 0x40 = 1 := by
   obtain ⟨rd, hE, -⟩ := HeapListOK.encodes_within (A := A) (l := [(0x40, C)]) (by decide) (by decide)

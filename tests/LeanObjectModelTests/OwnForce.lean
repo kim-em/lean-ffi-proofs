@@ -764,6 +764,9 @@ theorem sdisc : Discipline Q caller ss where
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [ss])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
 
 /-- An identity code of one argument, with no step. -/
 def iSpec : CodeSpec where
@@ -843,13 +846,13 @@ theorem shdom (E : RuntimeEnv A) : ForceDom A Q caller iSpecs E ss 0x40 := by
     fun spec hS Vc rdc' _ s₁ _ => ?_⟩
   simp only [iSpecs, ↓reduceIte, Option.some.injEq] at hS
   subst hS
-  intro _ _ _ hVk hrdk hm htok _ g W rdw hpost
+  intro _ _ _ hidle hVk hrdk hm htok _ g W rdw hpost
   obtain ⟨obs, -, hg, hW, hrdw⟩ := hpost
   have hg' : [] ++ [box 0] = [g] := hg
   simp only [List.nil_append, List.cons.injEq, and_true] at hg'
   subst hg'
   refine ⟨_, _, _, .done _, hVk.trans hW.symm, hrdk.trans hrdw.symm, hm.trans (funext fun q => ?_),
-    htok, trivial⟩
+    htok, hidle, trivial⟩
   simp only [List.nil_append, argRefs, resultRefs, box_isScalar, not_true, and_false, ite_false]
   split
   · rfl
@@ -872,7 +875,8 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
       InPlaceRun (caller 0x40) sT (sHdr, .sealed .thunk 24 [box 0, 0]) := by
   obtain ⟨c, p, u, hrun, hV, -, hm, -⟩ :=
     ThunkForce.ownRun ss (shforce E) (shdom E) sdisc swf.laid.laidOff
-      (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [ss, sV] at hb) rfl (by decide)
+      (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [ss, sV] at hb)
+      (GState.callIdle_nil rfl) rfl (by decide)
   have hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ 0x40) → 0 < caller a := fun a hq _ => by
     unfold Q at hq; subst hq; decide
   obtain ⟨o, o', ho, ho', hip⟩ :=

@@ -201,7 +201,8 @@ theorem OtherStep.unshared_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : 
 
 /-- **A run of the call's own steps among the other threads' keeps an
 unshared object of `Q` unshared**, from a state of the discipline: the
-call's own steps share nothing (`NoNewShared`), and the other threads'
+call's own steps share nothing of `Q` (`NoNewShared`; its own marking
+writes only what it reserves, none of `Q`), and the other threads'
 leave it as it is (`OtherStep.unshared_eq`). -/
 theorem GRun.unshared_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s) {a : Nat}
@@ -216,8 +217,12 @@ theorem GRun.unshared_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Run
     cases e : isUnshared o₁.1.rc with
     | true => rfl
     | false =>
-      obtain ⟨o, ho, h0⟩ := (hs.facts hd.inv).noNewShared a o₁ ho₁ e
-      rw [hu o ho] at h0; cases h0
+      rcases hs.facts_or hd.inv with hF | hw
+      · obtain ⟨o, ho, h0⟩ := hF.noNewShared a o₁ ho₁ e
+        rw [hu o ho] at h0; cases h0
+      · -- a walk writes only what a marking reserves, none of `Q`
+        rw [hw.heap_eq fun hr => (hd.reserved a hr).2.1 hq] at ho₁
+        rw [hu o₁ ho₁] at e; cases e
   | @env c p c' p' s s₁ s₂ hs _ ih =>
     intro hu
     obtain ⟨-, hd₁, -⟩ := hs.discipline hd
