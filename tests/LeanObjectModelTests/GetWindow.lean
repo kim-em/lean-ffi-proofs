@@ -112,8 +112,56 @@ theorem protected_excluded :
 protects `g` at `w` (`Discipline.winNotQ`), whatever the caller's frame
 holds, so `Discipline.protect` asks that no window be open on the object it
 protects. -/
-theorem protect_forced {Q : Nat → Prop} {hf' : Nat → Nat} {mine : Nat → Nat} {res mk : Nat → Prop} :
+theorem protect_forced {Q : Nat → Prop} {hf' : Nat → Nat} {mine : Nat → Nat} {res mk : Nat × Nat → Prop} :
     ¬ Discipline (fun a => Q a ∨ a = 0x100) hf' ⟨w, mine, res, mk⟩ :=
   fun hd => hd.winNotQ 0x100 0x40 false (.parked 0x100) (List.mem_singleton_self _) (.inr rfl)
+
+/-! ## Codex round 1's reproducers -/
+
+/-- A pair whose field is the only reference to `g`. -/
+def pr : Obj := (⟨-1, 16, 0, 0⟩, .ctor [0x100] [])
+
+/-- **A borrowed receiver**: the getter holds no reference to `g`, only
+the pair (`p.1.get` of a borrowed `p`, `lean_ctor_get` then
+`lean_st_ref_get`); its window's lender is the pair's owning field. -/
+def wB : GState :=
+  { w with
+    V := { w.V with heap := w.V.heap.set 0x200 pr }
+    pend := [.refGet 0x100 0x40 false (.slot [0x200])] }
+
+theorem borrowed_ok : (PendingOp.refGet 0x100 0x40 false (.slot [0x200])).OK wB := by
+  refine ⟨by decide, List.not_mem_nil, ⟨gHdr, 16, rfl, by decide, by decide⟩, by decide,
+    fun _ => ⟨box (-1), rfl, by decide⟩,
+    ⟨by simp, by simp [wB, w, s], fun k y x h1 h2 => ?_, 0x200, rfl, pr, rfl, by decide⟩,
+    fun y hy => ?_, by decide⟩
+  · cases k with
+    | zero => simp at h2
+    | succ k => simp at h1
+  · simp only [Lender.nodes, List.mem_singleton] at hy; subst hy
+    intro o size v cl ho hb
+    rw [show wB.V.heap 0x200 = some pr from rfl] at ho; cases ho; cases hb
+
+/-- **The opening's new park is credited**: with the slot's the only
+reference to the box (`held 0x40 = 0` before the get, `1` after), the
+window's parked reference to the box exceeds what the threads held before
+the step, and is what the step produced (`p 0x40 = 1`), credited by
+`OtherStep.notPending`'s `min (p q) (winHeld' q - winHeld q)`. -/
+def sC : GState := { s with held := heldOf [(0x100, 2)] }
+
+def wC : GState := { w with held := heldOf [(0x40, 1), (0x100, 2)] }
+
+example : ¬ (wC.pendHeld 0x40 ≤ sC.held 0x40) := by decide
+
+example : wC.pendHeld 0x40 ≤ sC.held 0x40 + min 1 (wC.winHeld 0x40 - sC.winHeld 0x40) := by decide
+
+/-- **A persistent ref's window is not well formed** (PGET): its record
+asks a nonzero count, so no run starts with one open. -/
+def wP : GState :=
+  { w with V := { w.V with heap := w.V.heap.set 0x100 (⟨0, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0]) } }
+
+theorem persistent_not_ok : ¬ (PendingOp.refGet 0x100 0x40 false (.parked 0x100)).OK wP := fun h => by
+  obtain ⟨-, -, ⟨hh, size, hx, -, hnz⟩, -⟩ := h
+  rw [show wP.V.heap 0x100 = some (⟨0, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0]) from rfl] at hx
+  cases hx; exact hnz rfl
 
 end LeanObjectModelTests.GetWindow

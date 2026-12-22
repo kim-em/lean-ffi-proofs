@@ -758,19 +758,28 @@ def EdgeWriter.nodes (w : EdgeWriter) : List Nat :=
   but `edgeInc` entries, attributed to their slots by the writer's record
   (`PendingEdgesWF`). A writer starts, advances and finishes within the
   run by its own steps (`PendStep`, `EnvStep.pending`);
-- `refGet x w incd`, an open get window: `lean_st_ref_get` on a shared
-  ref `x` (`ref_maybe_mt`, io.cpp:1529-1555) has exchanged its `m_value`
-  slot, which held `w`, with null, and, once `incd`, incremented `w`; it
-  writes `w` back next (`exchange(val)`), and returns the increment's
-  reference. While the slot is null every other ref primitive on `x`
-  spins (`get` and `take` loop on null, `swap`'s compare-exchange waits
-  for a non-null word, `put` follows only a `take`), so no other step
-  writes the slot (`GState.GetFree`). The window parks the getter's
-  reference to `x` (its borrow, which keeps `x` alive), the slot's
-  reference to `w` and, once `incd`, the increment's
-  (`PendingOp.parked`); its steps are `PendStep.getOpen`, `getInc` and
-  `getClose`. Retention reads the window as the slot it empties
-  (`GState.logHeap`). -/
+- `refGet x w incd lender`, an open get window: `lean_st_ref_get` on a
+  multi-threaded ref `x` at a nonzero count (`ref_maybe_mt`,
+  io.cpp:1527-1555) has exchanged its `m_value` slot, which held `w`,
+  with null, and, once `incd`, incremented `w`; it writes `w` back next
+  (`exchange(val)`), and returns the increment's reference. While the
+  slot is null every other ref primitive on `x` spins (`get` and `take`
+  loop on null, `swap`'s compare-exchange waits for a non-null word, `put`
+  follows only a `take`), so no other step writes the slot
+  (`GState.GetFree`). The getter's receiver `x` is lent as an
+  acquisition's object is (`Lender`: a reference the getter parks, or a
+  chain of owning slots from an object it holds, a borrowed receiver);
+  the window parks the lender's reference, the slot's reference to `w`
+  and, once `incd`, the increment's (`PendingOp.parked`); its steps are
+  `PendStep.getOpen`, `getInc` and `getClose`. Retention reads the window
+  as the slot it empties (`GState.logHeap`). Two other paths of
+  `lean_st_ref_get` are not windows: on a single-threaded ref it reads
+  the slot and increments the word, no exchange, an `EnvPrim` increment
+  of an object the getter reaches; a persistent ref (count 0) and one at
+  a stuck count (`rcStuckSt` or below) also take the exchange path, a
+  stuck count being unshared, so its owner's, and a persistent ref's
+  window not modelled (`PendingOp.OK` asks a nonzero shared count; PGET,
+  docs/TRUST.md). -/
 inductive PendingOp where
   | acquire (a n : Nat) (lender : Lender)
   | writer (w : EdgeWriter)
@@ -3062,10 +3071,13 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   take are `skippedInc` entries (`incSkipped`);
 - `getOpen`, `getInc`, `getClose`: a `lean_st_ref_get` on a shared ref
   `x` whose slot holds `w` (`ref_maybe_mt`'s branch, io.cpp:1531-1546),
-  multi-threaded (a persistent ref's and a stuck single-threaded ref's
-  windows are not here: their gets are slot writes, `EnvStep.write`): `getOpen` is the
-  `exchange(nullptr)`, the slot null, its reference to `w` the thread's
-  (`p`), parked with the thread's reference to `x` by the window it opens
+  multi-threaded at a nonzero count (a persistent ref's window is not
+  modelled, PGET; a ref at a stuck count is unshared, its get its owner's;
+  a single-threaded ref's get, a read and an increment, is an `EnvPrim`
+  increment): `getOpen` is the `exchange(nullptr)`, the slot null, its
+  reference to `w` the thread's (`p`), parked with the getter's lender's
+  reference to `x` (a reference it parks, or a chain of owning slots
+  from one it holds, `Lender`) by the window it opens
   (`PendingOp.refGet`; no other window on `x`, no lender's slot on `x`);
   `getInc` is `inc(val)`, as one `lean_inc_ref` of the count it finds
   (`IncRefN`, as `resolve`), its reference (`p`) parked too; `getClose`
@@ -9809,9 +9821,11 @@ theorem PendingOp.OK.keptAt_notD {g g' : GState} {op : PendingOp} (h : op.OK g) 
 /-- **A step keeps the lenders' objects and the open get windows' refs**
 (`PendingOp.keptAt`): each keeps its body, a persistent count, stays off
 the deletion list and keeps its `stale` entries; an open window's ref
-does not become persistent (`lean_mark_persistent` marks a module's
-initialized values, not a ref another thread is reading; a persistent
-ref's get is not modelled). -/
+does not become persistent: `lean_mark_persistent` (object.cpp) reads
+a ref's `m_value` and writes its `m_rc` non-atomically, a data race with
+the getter's exchanges of the slot while the window is open, so no
+race-free execution marks a window's ref mid-window (a persistent ref's
+get, a window on a ref already persistent, is not modelled: PGET). -/
 def GState.PendKept (g g' : GState) : Prop :=
   ∀ op ∈ g.pend, ∀ y ∈ op.keptAt g', ∀ o, g.V.heap y = some o →
     (∃ o', g'.V.heap y = some o' ∧ o'.2 = o.2 ∧ (o.1.rc = 0 → o'.1.rc = 0) ∧
@@ -15340,6 +15354,91 @@ theorem MarkSplit.pendPublic {hf : Nat → Nat} {s s' : RunState} (hw : MarkSpli
       · exact hu (GState.PendReach.unparked (s := s') hpw hcom hcp hx)
     · exact (hpp x hx0).2 (hr2 x hr).1
 
+/-- A deletion's step keeps an object off the list shared by count: its
+decrement keeps a shared count shared, and it frees only what is on the
+list. -/
+theorem DelStep.shared_keep {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (hsh : s.DelShape)
+    {x : Nat} {o : Obj} (ho : s.V.heap x = some o) (hu : isUnshared o.1.rc = false) (hx : x ∉ s.D) :
+    ∃ o', s'.V.heap x = some o' ∧ isUnshared o'.1.rc = false := by
+  rcases h.heap x with e | ⟨o₁, rc', h₁, h₂, hdec⟩ | e
+  · exact ⟨o, by rw [e]; exact ho, hu⟩
+  · rw [ho] at h₁; cases h₁
+    refine ⟨_, h₂, ?_⟩
+    have hu' := Bool.eq_false_iff.mp hu
+    rw [Ne, isUnshared_iff] at hu'
+    dsimp only
+    rcases Int.lt_or_eq_of_le (show o.1.rc ≤ 0 by omega) with hneg | h0
+    · obtain ⟨hn', hor, -⟩ := mtMove_decRef hdec hneg
+      apply Bool.eq_false_iff.mpr; rw [Ne, isUnshared_iff]; omega
+    · have : rc' = o.1.rc := by rw [h0] at hdec; simp [decRef] at hdec; omega
+      rw [this]; exact hu
+  · exact absurd (h.freed hsh ho e) hx
+
+/-- **Another thread's step keeps a surviving shared object shared**, read
+on the ghost heap (`V.heap`): an RC primitive's or a failed marking's
+cleanup's count move keeps a multi-threaded count multi-threaded and a
+persistent one untouched (`RCMove`, `MtMove`); a marking writes
+`markMtRc`, or clears a count, either shared; a split marking writes
+unshared counts alone; a deletion's step leaves an entry, decrements its
+count keeping it shared (`isUnshared_decRef_eq`), or removes it
+(`DelStep.heap`); an assumed step keeps every count; a slot write keeps
+the header and a slot action the count; an update or a writer's store
+writes an unshared entry alone, and a get window's step a ref's slot alone; an allocator's step leaves every entry
+or adds or removes unshared ones (`AllocStep.heap`). -/
+theorem EnvStep.shared_fwd {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') {x : Nat} {o o' : Obj}
+    (ho : s.V.heap x = some o) (ho' : s'.V.heap x = some o') (hu : isUnshared o.1.rc = false) :
+    isUnshared o'.1.rc = false := by
+  have hdel : ∀ {c : Nat → Nat}, DelStep A c s s' → isUnshared o'.1.rc = false := fun hdl => by
+    rcases hdl.heap x with e | ⟨o₁, rc', h₁, h₂, hdec⟩ | e
+    · rw [e, ho] at ho'; cases ho'; exact hu
+    · rw [ho] at h₁; cases h₁; rw [h₂] at ho'; cases ho'
+      exact (isUnshared_decRef_eq hdec).trans hu
+    · rw [e] at ho'; cases ho'
+  cases h with
+  | prim hp => obtain ⟨fresh, hmv⟩ := hp.1.rcMove; exact hmv.shared_fwd ho ho' hu
+  | mark hm =>
+    have hb : ∀ f : Int → Int, (∀ rc, isUnshared rc = false → isUnshared (f rc) = false) →
+        ∀ M, s'.V.heap = s.V.heap.markRc M f → isUnshared o'.1.rc = false := fun f hf M e => by
+      rw [e] at ho'
+      obtain ⟨o₀, h₀, -, -, -, -, hrc⟩ := LeanHeap.markRc_some ho'
+      rw [ho] at h₀; cases h₀; rw [hrc]
+      split
+      · exact hf _ hu
+      · exact hu
+    rcases hm.heap with e | e
+    · exact hb _ (fun rc _ => isUnshared_markMtRc_false rc) _ e
+    · exact hb _ (fun _ _ => rfl) _ e
+  | assumed _ _ _ _ _ _ _ _ _ _ _ _ hrc => rw [hrc x o o' ho ho']; exact hu
+  | @write _ _ _ _ y oy b hy _ _ _ _ hV =>
+    rw [hV] at ho'
+    by_cases e : x = y
+    · subst e; simp [LeanHeap.set] at ho'; rw [ho] at hy; cases hy; rw [← ho']; exact hu
+    · simp [LeanHeap.set, e] at ho'; rw [ho] at ho'; cases ho'; exact hu
+  | del hd _ _ _ _ => exact hdel hd
+  | alloc ha =>
+    rcases ha.heap x with e | ⟨hn, -⟩ | ⟨-, -, hn, -⟩
+    · rw [e, ho] at ho'; cases ho'; exact hu
+    · rw [ho] at hn; cases hn
+    · rw [ho'] at hn; cases hn
+  | @slot _ _ _ _ y oy oy' hy hact _ _ _ _ hV =>
+    rw [hV] at ho'
+    by_cases e : x = y
+    · subst e; simp [LeanHeap.set] at ho'; rw [ho] at hy; cases hy; rw [← ho', hact.rc]; exact hu
+    · simp [LeanHeap.set, e] at ho'; rw [ho] at ho'; cases ho'; exact hu
+  | walk hw => rw [hw.shared_fwd ho hu] at ho'; cases ho'; exact hu
+  | @update _ _ _ _ y oy oy' hup =>
+    by_cases e : x = y
+    · subst e; rw [hup.obj] at ho; cases ho; rw [hup.guard.unshared] at hu; cases hu
+    · rw [hup.heap_ne e, ho] at ho'; cases ho'; exact hu
+  | cleanup hc =>
+    cases hc with
+    | spendLive _ _ _ hp => obtain ⟨fresh, hmv⟩ := hp.1.rcMove; exact hmv.shared_fwd ho ho' hu
+    | spendDel _ _ _ hdl => exact hdel hdl
+    | release _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; exact hu
+    | erase _ _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; exact hu
+  | pending hp => exact hp.shared_fwd ho ho' hu
+
 /-- **A step of the call's own marking keeps the discipline**, a `Rely` step: it
 changes no object of `Q` (what it writes it reserves, none of `Q`; what it starts
 reserving is none of `Q`, which its start checks, `OwnStepM`'s `Qm`), and what it
@@ -15720,91 +15819,6 @@ theorem OwnStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A 
     Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧ s'.g.Inv :=
   let ⟨hr, hd', hinv', _⟩ := h.discipline_mut (fun _ h => h) (fun _ h h' => absurd h h') hd
   ⟨hr, hd', hinv'⟩
-
-/-- A deletion's step keeps an object off the list shared by count: its
-decrement keeps a shared count shared, and it frees only what is on the
-list. -/
-theorem DelStep.shared_keep {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (hsh : s.DelShape)
-    {x : Nat} {o : Obj} (ho : s.V.heap x = some o) (hu : isUnshared o.1.rc = false) (hx : x ∉ s.D) :
-    ∃ o', s'.V.heap x = some o' ∧ isUnshared o'.1.rc = false := by
-  rcases h.heap x with e | ⟨o₁, rc', h₁, h₂, hdec⟩ | e
-  · exact ⟨o, by rw [e]; exact ho, hu⟩
-  · rw [ho] at h₁; cases h₁
-    refine ⟨_, h₂, ?_⟩
-    have hu' := Bool.eq_false_iff.mp hu
-    rw [Ne, isUnshared_iff] at hu'
-    dsimp only
-    rcases Int.lt_or_eq_of_le (show o.1.rc ≤ 0 by omega) with hneg | h0
-    · obtain ⟨hn', hor, -⟩ := mtMove_decRef hdec hneg
-      apply Bool.eq_false_iff.mpr; rw [Ne, isUnshared_iff]; omega
-    · have : rc' = o.1.rc := by rw [h0] at hdec; simp [decRef] at hdec; omega
-      rw [this]; exact hu
-  · exact absurd (h.freed hsh ho e) hx
-
-/-- **Another thread's step keeps a surviving shared object shared**, read
-on the ghost heap (`V.heap`): an RC primitive's or a failed marking's
-cleanup's count move keeps a multi-threaded count multi-threaded and a
-persistent one untouched (`RCMove`, `MtMove`); a marking writes
-`markMtRc`, or clears a count, either shared; a split marking writes
-unshared counts alone; a deletion's step leaves an entry, decrements its
-count keeping it shared (`isUnshared_decRef_eq`), or removes it
-(`DelStep.heap`); an assumed step keeps every count; a slot write keeps
-the header and a slot action the count; an update or a writer's store
-writes an unshared entry alone, and a get window's step a ref's slot alone; an allocator's step leaves every entry
-or adds or removes unshared ones (`AllocStep.heap`). -/
-theorem EnvStep.shared_fwd {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') {x : Nat} {o o' : Obj}
-    (ho : s.V.heap x = some o) (ho' : s'.V.heap x = some o') (hu : isUnshared o.1.rc = false) :
-    isUnshared o'.1.rc = false := by
-  have hdel : ∀ {c : Nat → Nat}, DelStep A c s s' → isUnshared o'.1.rc = false := fun hdl => by
-    rcases hdl.heap x with e | ⟨o₁, rc', h₁, h₂, hdec⟩ | e
-    · rw [e, ho] at ho'; cases ho'; exact hu
-    · rw [ho] at h₁; cases h₁; rw [h₂] at ho'; cases ho'
-      exact (isUnshared_decRef_eq hdec).trans hu
-    · rw [e] at ho'; cases ho'
-  cases h with
-  | prim hp => obtain ⟨fresh, hmv⟩ := hp.1.rcMove; exact hmv.shared_fwd ho ho' hu
-  | mark hm =>
-    have hb : ∀ f : Int → Int, (∀ rc, isUnshared rc = false → isUnshared (f rc) = false) →
-        ∀ M, s'.V.heap = s.V.heap.markRc M f → isUnshared o'.1.rc = false := fun f hf M e => by
-      rw [e] at ho'
-      obtain ⟨o₀, h₀, -, -, -, -, hrc⟩ := LeanHeap.markRc_some ho'
-      rw [ho] at h₀; cases h₀; rw [hrc]
-      split
-      · exact hf _ hu
-      · exact hu
-    rcases hm.heap with e | e
-    · exact hb _ (fun rc _ => isUnshared_markMtRc_false rc) _ e
-    · exact hb _ (fun _ _ => rfl) _ e
-  | assumed _ _ _ _ _ _ _ _ _ _ _ _ hrc => rw [hrc x o o' ho ho']; exact hu
-  | @write _ _ _ _ y oy b hy _ _ _ _ hV =>
-    rw [hV] at ho'
-    by_cases e : x = y
-    · subst e; simp [LeanHeap.set] at ho'; rw [ho] at hy; cases hy; rw [← ho']; exact hu
-    · simp [LeanHeap.set, e] at ho'; rw [ho] at ho'; cases ho'; exact hu
-  | del hd _ _ _ _ => exact hdel hd
-  | alloc ha =>
-    rcases ha.heap x with e | ⟨hn, -⟩ | ⟨-, -, hn, -⟩
-    · rw [e, ho] at ho'; cases ho'; exact hu
-    · rw [ho] at hn; cases hn
-    · rw [ho'] at hn; cases hn
-  | @slot _ _ _ _ y oy oy' hy hact _ _ _ _ hV =>
-    rw [hV] at ho'
-    by_cases e : x = y
-    · subst e; simp [LeanHeap.set] at ho'; rw [ho] at hy; cases hy; rw [← ho', hact.rc]; exact hu
-    · simp [LeanHeap.set, e] at ho'; rw [ho] at ho'; cases ho'; exact hu
-  | walk hw => rw [hw.shared_fwd ho hu] at ho'; cases ho'; exact hu
-  | @update _ _ _ _ y oy oy' hup =>
-    by_cases e : x = y
-    · subst e; rw [hup.obj] at ho; cases ho; rw [hup.guard.unshared] at hu; cases hu
-    · rw [hup.heap_ne e, ho] at ho'; cases ho'; exact hu
-  | cleanup hc =>
-    cases hc with
-    | spendLive _ _ _ hp => obtain ⟨fresh, hmv⟩ := hp.1.rcMove; exact hmv.shared_fwd ho ho' hu
-    | spendDel _ _ _ hdl => exact hdel hdl
-    | release _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; exact hu
-    | erase _ _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; exact hu
-  | pending hp => exact hp.shared_fwd ho ho' hu
 
 /-- What the other threads reach through the references they use after a
 failed marking's cleanup they reached before it: it spends a parked

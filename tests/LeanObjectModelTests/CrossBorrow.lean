@@ -171,7 +171,8 @@ theorem own_inc : OtherStep A [] Q hf (fun _ => 0) pInc o₀ o₁ := by
   · show 0 + 0 + 0 + 0 ≤ heldOf [(0x40, 3)] q; exact Nat.zero_le _
   · by_cases e : q = 0x40
     · subst e; decide
-    · show 0 + 0 + 0 + 0 + (([op].map fun op => op.parked q).sum) +
+    · refine Nat.le_trans ?_ (Nat.le_add_right _ _)
+      show 0 + 0 + 0 + 0 + (([op].map fun op => op.parked q).sum) +
         List.count (InFlight.incPending q) [.incPending 0x40] ≤ heldOf [(0x40, 3)] q
       simp [op, PendingOp.parked, Lender.parkedAt, e, Ne.symm e, heldOf_ne e]
   · -- the second thread's own reference is a root of `OtherAccessible`
