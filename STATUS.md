@@ -1895,7 +1895,11 @@ and its exit are on main.
     has none), carried by `obs.toI` as a `mark` event (until then a code
     whose sequential executions mark, `Runtime.markMultiThreaded` on an
     owned object, say, cannot meet `CodeSpec.LegalI`'s sequential
-    clause; queued as SEQMARK); a mark
+    clause; a sequential call's marks are its observation as events,
+    `SCallPost`, with the summary, entry, nesting, global-invariant,
+    layout and frame results over it, `IRun.callGlobal_reads` among
+    them; restating `CodeSpec.Exec` and `CodeSpec.Legal` over it is
+    queued as SEQMARK-S2); a mark
     reserving an object the caller lent to the call in place (in the
     discipline's `Q` but not the own steps' `Q₀`; SC-2, with A3d); a
     stuck single-threaded ref's exchange (STREF); the single-threaded

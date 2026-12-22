@@ -644,8 +644,11 @@ Two of the call's operations on shared storage are events of their own:
   No mark is a sequential operation (`CallStep`), so a
   sequential execution has none and `obs.toI` no `mark` event: a code
   whose sequential executions mark (`Runtime.markMultiThreaded` of an
-  owned object) cannot meet `CodeSpec.LegalI`'s sequential clause yet
-  (queued as SEQMARK);
+  owned object) cannot meet `CodeSpec.LegalI`'s sequential clause yet.
+  A sequential call's marks are its observation as events
+  (`SCallPost`, `CallEvent.Seq`: each mark the whole-view result of the
+  marking); restating `CodeSpec.Exec` and `CodeSpec.Legal` over it is
+  queued as SEQMARK-S2;
 - the atomic path of `lean_st_ref_swap` (`refSwap`, `RefSwapEffect`). -/
 inductive IRun (E : RuntimeEnv A) (G : Nat → Prop) : CallState → List CallEvent → CallState → Prop
   | nil (s : CallState) : IRun E G s [] s
