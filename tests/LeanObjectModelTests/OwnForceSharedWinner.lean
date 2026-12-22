@@ -205,6 +205,7 @@ theorem disc₀ : Discipline Q₀ caller σ where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim

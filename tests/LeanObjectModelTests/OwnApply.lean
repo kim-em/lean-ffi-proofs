@@ -304,6 +304,7 @@ theorem mdisc : Discipline mQ mhf ms where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList ml
   present _ h := h.elim
   notDeleting _ _ h := by cases h
   retained _ _ h := h.elim
@@ -745,6 +746,7 @@ theorem qdisc : Discipline mQ mhf qs where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList ml
   present _ h := h.elim
   notDeleting _ _ h := by cases h
   retained _ _ h := h.elim
@@ -873,6 +875,7 @@ theorem pdisc : Discipline mQ mhf ps where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList ml
   present _ h := h.elim
   notDeleting _ _ h := by cases h
   retained _ _ h := h.elim
@@ -999,6 +1002,7 @@ theorem rdisc_of {mine hf : Nat} (h : mine + hf ≤ 3) (hf1 : 0 < hf) :
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList rl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by
@@ -1337,6 +1341,7 @@ theorem kdisc : Discipline kQ khf ks where
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
   winNotQ _ _ _ _ h := by simp [ks, kpend] at h
+  sharedClosed := GState.sharedClosed_of_ofList kl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by
@@ -1877,6 +1882,7 @@ theorem xdisc : Discipline xQ xhf xs where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList xl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha hx hrc := by
@@ -2048,6 +2054,7 @@ theorem ydisc : Discipline xQ xhf ys where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList yl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha hx hrc := by

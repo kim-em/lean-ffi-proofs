@@ -2097,7 +2097,13 @@ and its exit are on main.
     in `lean_mark_mt`'s domain, the call's own start of the marking is
     an own step (`OwnStep.markStart_of_private`; tested through
     `ApplyAux.nestRun`'s continuation at `OwnForceSharedFresh`'s
-    application end, `MarkPrivate.lean`). The forward solo completion
+    application end, `MarkPrivate.lean`). The discipline now carries
+    the shared closure invariant as its field `sharedClosed`
+    (`GState.SharedClosed`: a shared object off the deletion list and
+    unmarked has owning edges, its `stale` entries excluded, only to
+    shared objects), preserved by every step (`EnvStep.sharedClosed`,
+    `OwnStepM.sharedClosed`, from `markedShared`; `Discipline.step`
+    takes it as a premise). The forward solo completion
     (`MarkSolo.lean`): from such a state, the call's iterations alone
     (`OwnStep.markSolo_iter`, each a `MarkSplit.step` of the call's
     record, the sequential walk's, which has a successful run to an
@@ -2120,8 +2126,7 @@ and its exit are on main.
     possible from a closure invariant of the discipline (a shared object
     points only to shared, persistent or scalar objects, as
     `lean_mark_mt` before publishing and every shared write maintain;
-    its narrowest true form, e.g. outside an in-progress walk or modulo
-    the walk's worklist and parked slots, to be settled), added as a
+    its narrowest true form now the field `sharedClosed`, above), added as a
     separate conjunct where the thunk's `P` is used, and `hmark`'s
     removal from `ThunkForceShared.ownRun` and `mixedRunApply`), and the publication
     (`OwnStepM.thunkValueShared`: what the result reaches shared, whoever

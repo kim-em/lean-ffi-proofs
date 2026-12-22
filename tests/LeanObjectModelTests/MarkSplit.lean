@@ -940,6 +940,7 @@ theorem crDisc (rd : ByteReader) : Discipline Q (fun _ => 0) (cr (ss0 rd)) where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList _
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim
@@ -1061,6 +1062,7 @@ theorem krDisc (rd : ByteReader) : Discipline Q one (kr (kg0 rd)) where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList _
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim

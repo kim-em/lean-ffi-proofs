@@ -163,6 +163,7 @@ theorem discipline₀ : Discipline Q hf s₀ where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList _
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim
@@ -418,6 +419,7 @@ theorem disciplineσ : Discipline Q hf₀ σ where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList _
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim

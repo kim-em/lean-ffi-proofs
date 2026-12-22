@@ -59,6 +59,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l₀
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by obtain rfl := footprint ha; exact .root (by decide)

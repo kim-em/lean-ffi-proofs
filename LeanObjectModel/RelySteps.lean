@@ -11520,8 +11520,8 @@ theorem GState.PendingWF.not_slotWrite {g : GState} (hw : g.PendingWF) {t : Nat}
   | thunkValue _ =>
     exact hw.not_node ht (fun x => by simp [ObjBody.refs]) _ hop rfl hm
 
-/-- **What a shared object owns is shared** (not trusted: a proof device,
-to become a field of `Discipline`): a shared object (`isUnshared` false:
+/-- **What a shared object owns is shared** (trusted, docs/TRUST.md; the
+`Discipline` field `sharedClosed`): a shared object (`isUnshared` false:
 multi-threaded or persistent) off the deletion list and no marking's has
 each owning edge, an edge to `x` beyond its `stale` entries to `x`, to an
 allocated shared object. Three exclusions, each needed:
@@ -11539,6 +11539,34 @@ def GState.SharedClosed (g : GState) : Prop :=
   ∀ y oy x, g.V.heap y = some oy → isUnshared oy.1.rc = false → y ∉ g.D → ¬ g.Marked y →
     g.L.count (.stale y x) < oy.2.refs.count x →
     ∃ ox, g.V.heap x = some ox ∧ isUnshared ox.1.rc = false
+
+/-- **The shared closure, decided on a finite heap** (for test fixtures): a
+heap of the objects `l` (`LeanHeap.ofList`) each shared one of which off the
+deletion list and no marking's has its every reference to an object of `l`
+that is shared. It asks more than `GState.SharedClosed` (no `stale` entry is
+discounted), and holds vacuously when no object is shared. -/
+theorem GState.sharedClosed_of_ofList {g : GState} (l : List (Nat × Obj))
+    (hH : g.V.heap = LeanHeap.ofList l := by rfl)
+    (h : (l.all fun p => isUnshared p.2.1.rc || g.D.contains p.1 ||
+      (g.marks.any fun r => r.done.contains p.1) ||
+      p.2.2.refs.all fun x => (l.lookup x).any fun ox => !isUnshared ox.1.rc) = true := by first | decide | rfl) :
+    g.SharedClosed := by
+  intro y oy x hy hu hyD hym hlt
+  rw [hH] at hy
+  have hc := List.all_eq_true.mp h (y, oy) (mem_of_lookup_eq_some hy)
+  have hD : g.D.contains y = false := by simpa using hyD
+  have hM : (g.marks.any fun r => r.done.contains y) = false := by
+    simp only [List.any_eq_false, List.contains_iff_mem]
+    intro r hr; simpa using fun hd => hym ⟨r, hr, hd⟩
+  simp only [hu, hD, hM, Bool.false_or] at hc
+  have hx := List.all_eq_true.mp hc x (List.count_pos_iff.mp (by omega))
+  rw [hH]
+  cases e : l.lookup x with
+  | none => rw [e] at hx; cases hx
+  | some ox =>
+    rw [e] at hx
+    exact ⟨ox, e, by simpa using hx⟩
+
 
 /-- **The ownership discipline**, relative to a call holding `s.mine`
 whose caller's other references `hf` protect the objects `Q` (trusted:
@@ -11699,6 +11727,12 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   So no object a drop of the call's can exhaust, nor one the call reads at
   a tracked count, is undercounted (`Discipline.noUndercount_of_exhausts`,
   `Discipline.noUndercount_of_tracked`).
+- `sharedClosed`: a shared object off the deletion list and unmarked has
+  owning edges (its `stale` entries excluded) only to shared objects
+  (`GState.SharedClosed`, which names its three exclusions: a walk in
+  progress, a failed record's marked object entering the deletion list,
+  `stale` edges). Every step keeps it (`EnvStep.sharedClosed`,
+  `OwnStepM.sharedClosed`, from `markedShared`).
 Persistent objects of `Q` need nothing: no step changes them. -/
 structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop where
   inv : s.g.Inv
@@ -11799,6 +11833,15 @@ structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop
   either, and none opens (`EnvStep.winNotQ`). -/
   winNotQ : ∀ x w b l, .refGet x w b l ∈ s.g.pend → ¬ Q x := by
     first | (apply GState.winNotQ_of_nil; rfl) | intro _ _ _ _ h; simp at h
+  /-- **What a shared object owns is shared** (`GState.SharedClosed`): a shared
+  object (multi-threaded or persistent) off the deletion list and no marking's
+  has each owning edge, its `stale` entries excluded, to an allocated shared
+  object. Excluded: (i) a walk in progress (its root marked shared before its
+  children), (ii) a failed record's marked object entering the deletion list
+  and then unmarked, (iii) `stale` edges, whose target may be freed and its
+  address adopted again at count 1. It holds of the states the modelled steps
+  leave (`EnvStep.sharedClosed`, `OwnStepM.sharedClosed`). -/
+  sharedClosed : s.g.SharedClosed
 
 /-- What an operation in flight reaches the threads reach
 (`GState.PendReach.accessible`). -/
@@ -14303,7 +14346,8 @@ and the committed references, moves the counts of `Q` only by
 their counts (unchanged when not multi-threaded), keeps what the caller
 retains of the multi-threaded objects of `Q` allocated and retained,
 and leaves a well-formed ledger (`hlw`, which bounds a protected
-multi-threaded count's corrections after the step), is a `Rely`
+multi-threaded count's corrections after the step) and the shared
+closure (`hsc`), is a `Rely`
 step on `Q₀` into a state of the discipline for `Q`, given that the
 other threads cannot reach a single-threaded object of `Q` after it,
 through their references or their deletions, that its `stale` sources
@@ -14344,7 +14388,8 @@ theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline
       OwnedReach s'.g.V.heap s'.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x)
     (hone : (s'.g.marks.filter (·.byCall)).length ≤ 1)
     (hpw : s'.g.PendingWF) (hpp : ∀ x, s'.g.PendReach x → ¬ s'.g.Marked x ∧ ¬ s'.g.Reserved x)
-    (hlw : s'.g.LedgerWF) (hwq : ∀ x w b l, .refGet x w b l ∈ s'.g.pend → ¬ Q x) :
+    (hlw : s'.g.LedgerWF) (hwq : ∀ x w b l, .refGet x w b l ∈ s'.g.pend → ¬ Q x)
+    (hsc : s'.g.SharedClosed) :
     Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧
       ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
         RelyCount (hf a) o.1.rc o'.1.rc := by
@@ -14395,7 +14440,7 @@ theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline
     unfold acquiring at hl
     omega
   refine ⟨fun a hq₀ => ?_, ⟨hinv', hmh, hcom, fun a hq => ?_, hQD,
-    fun a o' hq ho' hneg => ?_, howned, hsrc, hsh', htok, hres, hmkd, hlive, hdisj, hpriv, hmsh, hpend, hmhid, hcp, hcmk, hone, hpw, hpp, hlw, hwq⟩,
+    fun a o' hq ho' hneg => ?_, howned, hsrc, hsh', htok, hres, hmkd, hlive, hdisj, hpriv, hmsh, hpend, hmhid, hcp, hcmk, hone, hpw, hpp, hlw, hwq, hsc⟩,
     hcount⟩
   · have hq := hQ₀ a hq₀
     obtain ⟨o, ho⟩ := hobj a hq
@@ -16036,6 +16081,7 @@ theorem OwnWalk.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' :
     (fun x hx => hw.step.pendPublic hd.pendPublic hpw hcom hcp hx)
     (he.ledgerWF hd.inv hd.deletions hd.ledgerWF)
     (fun x w b l hm => hd.winNotQ x w b l (by rw [← hw.step.pend_eq]; exact hm))
+    (he.sharedClosed hd.inv hd.deletions hd.markedShared hd.sharedClosed)
   exact ⟨h1, h2, hinv', h3⟩
 
 /-- **The call's own steps keep the discipline**, for own steps whose
@@ -16261,6 +16307,7 @@ theorem OwnStepM.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' 
   obtain ⟨hr, hd', hcnt⟩ := hd.step hQ₀ hM (hsrc := hsrc) (hsh' := hsh') (htok := h.tokens_part hd.tokens)
     (hlw := h.ledgerWF hd.inv hd.deletions hd.ledgerWF)
     (hwq := fun x w b l hm => hd.winNotQ x w b l (by rw [← hF.pend]; exact hm))
+    (hsc := h.sharedClosed hd.inv hd.deletions hd.markedShared hd.sharedClosed)
     (hmsh := hmsh) (hmhid := hmhid) (hpw := hF.pendWF hd) (hpp := hpp)
     (hres := hres) (hmkd := by rw [hF.marks]; exact hd.marked) (hlive := hlive)
     (hdisj := by rw [hF.marks]; exact hd.disjoint) (hmh := hmh) (hpriv := hpriv)
@@ -17095,6 +17142,7 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
     (hres := hres) (hmkd := hmkd) (hlive := hlive) (hdisj := hdisj) (hmh := hmh) (hpriv := hpriv)
     (hmsh := hmsh) (hpend := hpend) (hmhid := hmhid) (hcp := hcp) (hcmk := hcmk) (hone := hone) (hpw := hpw) (hpp := hpp)
     (hlw := he.ledgerWF hd.inv hd.deletions hd.ledgerWF) (hwq := he.winNotQ hd.winNotQ)
+    (hsc := he.sharedClosed hd.inv hd.deletions hd.markedShared hd.sharedClosed)
     hinv' hQD hge hcom hmv (fun a o o' hq ho ho' => (hmove a o o' hq ho ho').1) hkeep hret
     fun a o' hq ho' hpos => by
       obtain ⟨o, ho, hpos₀⟩ := hd.st_back hmv hq ho' hpos

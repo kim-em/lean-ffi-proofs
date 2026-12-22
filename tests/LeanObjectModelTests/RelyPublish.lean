@@ -286,6 +286,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
   present a ha := by subst ha; rfl
   notDeleting a ha := by subst ha; show 0x40 ∉ [0x80]; decide
   retained a o ha _ _ := by subst ha; exact .root (by decide)
@@ -413,6 +414,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
   present a ha := by subst ha; rfl
   notDeleting a ha := by subst ha; show 0x40 ∉ ([] : List Nat); decide
   retained a o ha _ _ := by subst ha; exact .root (by decide)
@@ -540,6 +542,7 @@ theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList _
   present := RelySteps.Retain.discipline.present
   notDeleting := RelySteps.Retain.discipline.notDeleting
   retained := RelySteps.Retain.discipline.retained
@@ -657,6 +660,7 @@ theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList _
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o _ ho h := by rw [heap_rc ho] at h; exact absurd h (by decide)
