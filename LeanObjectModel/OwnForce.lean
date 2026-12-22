@@ -144,8 +144,7 @@ theorem OwnStep.thunkClaim {Q : Nat → Prop} {hf : Nat → Nat} (σ : RunState)
       raw := rfl, resv := rfl, marks := rfl,
       writes := fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega),
       objAt := fun _ => hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX,
-      padded := fun _ objs sc h => (by cases h),
-      stutter := .inr fun h => (by simp at h; exact hc h.symm) }
+      padded := fun _ objs sc h => (by cases h) }
     (.inr ⟨size, [0, c], .inr rfl, by omega⟩) hpriv (fun _ => Nat.zero_le _)
     (by funext q; simp [RunState.thunkClaim]) rfl rfl hidle
 
@@ -177,8 +176,7 @@ theorem OwnStep.thunkValue {Q : Nat → Prop} {hf : Nat → Nat} (u : RunState) 
       dels := rfl, raw := rfl, resv := rfl, marks := rfl,
       writes := fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega),
       objAt := fun _ => hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX,
-      padded := fun _ objs sc h => (by cases h),
-      stutter := .inr fun h => (by simp at h; exact hr0 h) }
+      padded := fun _ objs sc h => (by cases h) }
     (.inr ⟨size, [0, 0], .inr rfl, by omega⟩) hpriv hm
     (by funext q; simp [RunState.thunkStore]) rfl rfl hidle
 

@@ -1034,7 +1034,10 @@ and its exit are on main.
     closure and store of its value among them, `lean_array_push`'s
     append, a retag and scalar stores, a scalar array's bytes, a
     string's bytes with its length in characters kept tied to them when
-    it was (`Utf8Length`), under the runtime's
+    it was (`Utf8Length`), or a whole-object rewrite by code holding it
+    exclusively, `rewrite`, `CallStep.write`'s change, its bytes framed
+    to its storage and its encoding kept, not every byte of its unused
+    capacity; under the runtime's
     guard, `Obj.UpdateGuard`) is another thread's step
     (`EnvStep.update`) and the call's own (`OwnStep.update`, of an
     object it holds or a ref or thunk the caller lends it, not

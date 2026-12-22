@@ -2957,9 +2957,20 @@ followed by the drop of the word it produced):
   `String.push` take `String` values, never passes it
   (`StringUpdate.lean`: their in-place effects on `String` values'
   objects are updates, `UpdateAct.stringAppend_of_isString`,
-  `IsString.stringPush`).
-None changes the object's count or extent, nor a reference beyond the
-one slot a `store` or a `push` writes. -/
+  `IsString.stringPush`);
+- `rewrite`: the whole object rewritten in place by compiled code
+  holding it exclusively (`CallStep.write`'s change, `InPlace`: a
+  constructor to one with the same object-field count and scalar area,
+  a tag change included, as reset/reuse does; an array, a scalar array
+  or a string to one of its kind, `m_other` kept or its linearity mark
+  set, `MarkKept`), several slots at once, its count and extent kept:
+  the references it gains come from the thread (consumed), those it
+  loses go to it (produced), counted with multiplicity; the new object
+  well-formed (`Obj.WF`, as its encoding has it), and a string valid as
+  UTF-8 with its length its characters' count (`Utf8Length`) staying
+  so, as the `string` arm keeps it.
+None changes the object's count or extent; but for a `rewrite`, none
+changes a reference beyond the one slot a `store` or a `push` writes. -/
 inductive UpdateAct (o : Obj) : Obj → (Nat → Nat) → (Nat → Nat) → Prop
   | push {cap : Nat} {elems : List Nat} {v : Nat} : o.2 = .array cap elems →
       elems.length < cap →
@@ -2977,6 +2988,11 @@ inductive UpdateAct (o : Obj) : Obj → (Nat → Nat) → (Nat → Nat) → Prop
   | string {cap len len' : Nat} {data data' : List UInt8} : o.2 = .string cap len data →
       data'.length + 1 ≤ cap → len' ≤ data'.length → (Utf8Length data len → Utf8Length data' len') →
       UpdateAct o (o.1, .string cap len' data') (fun _ => 0) (fun _ => 0)
+  | rewrite {o' : Obj} : InPlace o o' → o'.1.rc = o.1.rc → o'.extent = o.extent → o'.WF →
+      (∀ cap len data cap' len' data', o.2 = .string cap len data → o'.2 = .string cap' len' data' →
+        Utf8Length data len → Utf8Length data' len') →
+      UpdateAct o o' (fun q => o'.2.refs.count q - o.2.refs.count q)
+        (fun q => o.2.refs.count q - o'.2.refs.count q)
 
 /-- **An in-place update as a step of the state** (trusted:
 docs/TRUST.md), relative to the protected objects `Q` of the call
@@ -2993,8 +3009,13 @@ the markings changes (an update is no marking's step, `EnvStep.marks_or`);
 its bytes change only in the object's own storage, an object
 encoded before it is encoded after it, a constructor zero-padded before
 it is zero-padded after it (the runtime's stores and retags leave the
-padding alone; `CallStep.publish` asks it of a published object), and
-no byte changes unless the object does (as `EnvStep.slot`). Its rule
+padding alone; `CallStep.publish` asks it of a published object). A
+byte of the object's storage no encoding pins (an array's or a string's
+unused capacity, say) may change while the object stays as it is: the
+step frames the bytes to the object's extent (`writes`) and keeps its
+encoding (`objAt`), not every byte of the extent (as for an assumed
+step, `EnvStep.assumed`; `EnvStep.slot`'s and `EnvStep.write`'s byte
+premises are their own). Its rule
 for `Q`: it updates no object of `Q`, and a reference it takes out of
 the object (`p`) to which the object keeps no edge reaches no
 multi-threaded object of `Q` through owning edges, so what the caller
@@ -3029,7 +3050,6 @@ structure UpdateStep (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s
   writes : WritesOnly s.rd s'.rd y o.extent
   objAt : ObjAt A s.rd y o → ObjAt A s'.rd y o'
   padded : ZeroPadded s.rd y o → ZeroPadded s'.rd y o'
-  stutter : s'.rd = s.rd ∨ o' ≠ o
 
 /-- **One step of an object the caller lets the call update in place**
 (trusted: docs/TRUST.md; `GRun.callMut`), the caller holding `held`
@@ -3084,11 +3104,16 @@ variable {o o' : Obj} {c p : Nat → Nat}
 
 /-- An update keeps the count. -/
 theorem UpdateAct.rc (h : UpdateAct o o' c p) : o'.1.rc = o.1.rc := by
-  cases h <;> rfl
+  cases h with
+  | rewrite _ hrc _ _ _ => exact hrc
+  | _ => rfl
 
-/-- An update keeps `m_cs_sz` and `m_other`. -/
-theorem UpdateAct.hdr (h : UpdateAct o o' c p) : o'.1.csSz = o.1.csSz ∧ o'.1.other = o.1.other := by
-  cases h <;> exact ⟨rfl, rfl⟩
+/-- An update keeps `m_cs_sz` (a rewrite may set an array's, a scalar
+array's or a string's linearity mark in `m_other`, `MarkKept`). -/
+theorem UpdateAct.csSz (h : UpdateAct o o' c p) : o'.1.csSz = o.1.csSz := by
+  cases h with
+  | rewrite hi _ _ _ _ => exact hi.1
+  | _ => rfl
 
 /-- An update keeps the extent. -/
 theorem UpdateAct.extent (h : UpdateAct o o' c p) : o'.extent = o.extent := by
@@ -3099,6 +3124,7 @@ theorem UpdateAct.extent (h : UpdateAct o o' c p) : o'.extent = o.extent := by
   | layout he _ hl => simp only at he; subst he; simp [Obj.extent, hl]
   | sarray he _ => simp only at he; subst he; rfl
   | string he _ => simp only at he; subst he; rfl
+  | rewrite _ _ he _ _ => exact he
 
 /-- An update moves the object's references by what it consumes and
 produces. -/
@@ -3120,6 +3146,7 @@ theorem UpdateAct.balance (h : UpdateAct o o' c p) (z : Nat) :
   | layout he => simp only at he; subst he; rfl
   | sarray he => simp only at he; subst he; rfl
   | string he => simp only at he; subst he; rfl
+  | rewrite => simp only; omega
 
 /-- What an update produces is a reference of the object before it. -/
 theorem UpdateAct.produced (h : UpdateAct o o' c p) {z : Nat} (hp : 0 < p z) :
@@ -3132,14 +3159,8 @@ theorem UpdateAct.produced (h : UpdateAct o o' c p) {z : Nat} (hp : 0 < p z) :
       rw [ObjBody.refs_eq_filter]
       exact List.count_pos_iff.mpr (List.mem_filter.mpr ⟨hs.mem_fields, hu⟩)
     · simp [hu] at hp
+  | rewrite => simp only at hp; omega
   | _ => simp at hp
-
-/-- An update produces one reference at most, and consumes one at most. -/
-theorem UpdateAct.le_one (h : UpdateAct o o' c p) (z : Nat) : c z ≤ 1 ∧ p z ≤ 1 := by
-  cases h with
-  | push => rw [slotInd_single]; constructor <;> (try split) <;> simp
-  | store => rw [slotInd_single, slotInd_single]; constructor <;> split <;> omega
-  | _ => simp
 
 /-- **An update keeps the global count**, the thread's references moved
 by what it consumes and produces, from an object with no `stale` slot. -/

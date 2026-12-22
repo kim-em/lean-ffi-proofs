@@ -2750,4 +2750,14 @@ example : ¬ Obj.SlotGuard (⟨1, 24, 0, Layout.tagTask⟩, .sealed .task 24 [0]
 
 end SlotRelease
 
+/-- **A whole-object rewrite** (`UpdateAct.rewrite`, `CallStep.write`'s
+change): a constructor retagged with both object fields replaced at once,
+`[0x100, 0x200]` to `[0x200, 0x200]`, which no single `store` or `layout`
+is. The thread gives one reference to `0x200` and takes back the one to
+`0x100`. -/
+example : ∃ c p, UpdateAct ((⟨1, 24, 2, 0⟩ : ObjHdr), .ctor [0x100, 0x200] [])
+    ((⟨1, 24, 2, 1⟩ : ObjHdr), .ctor [0x200, 0x200] []) c p ∧
+    c 0x200 = 1 ∧ p 0x100 = 1 ∧ c 0x100 = 0 ∧ p 0x200 = 0 :=
+  ⟨_, _, .rewrite ⟨rfl, rfl, rfl⟩ rfl rfl (by decide) (fun _ _ _ _ _ _ h => nomatch h), by decide, by decide, by decide, by decide⟩
+
 end LeanObjectModelTests.RelySteps
