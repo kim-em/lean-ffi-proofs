@@ -142,6 +142,7 @@ theorem ndisc : Discipline nQ nhf ns where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [ns])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem nlaid : ns.Laid A nhf := nwf.laid.laidOff
 
@@ -411,6 +412,7 @@ theorem edisc : Discipline eQ ehf es where
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [es])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem elaid : es.Laid A ehf := ewf.laid.laidOff
 

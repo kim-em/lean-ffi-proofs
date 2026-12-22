@@ -647,8 +647,8 @@ section Derived
 variable {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s₀ s' : RunState} {w : Nat}
 
 /-- The discipline for fewer protected objects: each of its conditions
-on `Q` is asked of each object of `Q`, or (`reserved`) says a reserved
-object is none of `Q`. -/
+on `Q` is asked of each object of `Q`, or (`reserved`, `markedHidden`)
+says a reserved or marked object is none of `Q`. -/
 theorem Discipline.mono {s : RunState} (hd : Discipline Q hf s) (hQ₀ : ∀ a, Q₀ a → Q a) :
     Discipline Q₀ hf s :=
   { hd with
@@ -659,7 +659,9 @@ theorem Discipline.mono {s : RunState} (hd : Discipline Q hf s) (hQ₀ : ∀ a, 
     undercount := fun a o d hq => hd.undercount a o d (hQ₀ a hq)
     retained := fun a o hq => hd.retained a o (hQ₀ a hq)
     owned := fun a o hq => hd.owned a o (hQ₀ a hq)
-    reserved := fun x hx => let ⟨h1, h2, h3⟩ := hd.reserved x hx; ⟨h1, fun h => h2 (hQ₀ x h), h3⟩ }
+    reserved := fun x hx => let ⟨h1, h2, h3⟩ := hd.reserved x hx; ⟨h1, fun h => h2 (hQ₀ x h), h3⟩
+    markedHidden := fun x hx => let ⟨h1, h2, h3, h4⟩ := hd.markedHidden x hx
+      ⟨h1, fun h => h2 (hQ₀ x h), h3, h4⟩ }
 
 /-- **The layout survives a run whose own steps protect fewer objects**
 (`GRun.callMut`'s runs: the call may update in place what the caller
