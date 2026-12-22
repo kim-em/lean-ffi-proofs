@@ -443,7 +443,7 @@ theorem changed₁ {x : Nat} (hx : s₀.g.Changed s₁.g x) : x = 0x300 :=
 
 /-- The third thread's update is another thread's step: it changes only
 its own box, which it alone holds. -/
-theorem step₁ : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₀ s₁ := by
+theorem step₁ {Ψ : RetPolicy} : OtherStep A Ψ Q hf (fun _ => 0) (fun _ => 0) s₀ s₁ := by
   refine ⟨.update upd₁, RunState.notCall_of_nil rfl rfl fun q => ?_,
     RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_,
     fun x o' y hx hy => ?_, fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
@@ -503,12 +503,12 @@ theorem upd₂ : UpdateStep A Q₀ (fun _ => 0) (fun _ => 0) s₁.g s₂.g 0x200
 /-- **The call's in-place update as its own step**, on a borrowed
 single-threaded ref (`Ref.set`, `lean_st_ref_swap`): the ref is outside the own
 steps' `Q₀`, the call's thread's alone. -/
-theorem own₂ : OwnStepM A Q₀ Q hf (fun _ => 0) (fun _ => 0) s₁ s₂ :=
+theorem own₂ {Ψ : RetPolicy} : OwnStepM A Ψ Q₀ Q hf (fun _ => 0) (fun _ => 0) s₁ s₂ :=
   .update upd₂ (.inr ⟨16, [1], .inl rfl, by decide⟩)
     ⟨fun h => accessible_not st₁ h rfl, not_delAccess st₁⟩ (fun _ => Nat.zero_le _) rfl rfl rfl
     (GState.callIdle_nil rfl)
 
-theorem run : GRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) (fun q => (fun _ => 0) q + (fun _ => 0) q)
+theorem run {Ψ : RetPolicy} : GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) (fun q => (fun _ => 0) q + (fun _ => 0) q)
     (fun q => (fun _ => 0) q + (fun _ => 0) q) s₀ s₂ :=
   .env step₁ (.own own₂ (.done _))
 
@@ -521,7 +521,7 @@ example : Discipline Q hf s₂ ∧ 0 < s₂.g.L.count (.edgeInc 0x100 0x40) ∧
     Rely Q₀ hf V₀.heap V₂.heap ∧
     ∃ o o', V₀.heap 0x200 = some o ∧ V₂.heap 0x200 = some o' ∧ InPlaceRun (hf 0x200) o o' ∧
       o ≠ o' := by
-  obtain ⟨hd, -, -, -, hr, hin⟩ := run.callMut discipline₀ (fun _ h => .inl h)
+  obtain ⟨hd, -, -, -, hr, hin⟩ := run.callMut (Ψ := []) discipline₀ (fun _ h => .inl h)
     fun a hq hq₀ => by
       rcases hq with rfl | rfl
       · exact absurd rfl hq₀
@@ -538,8 +538,8 @@ theorem not_rely : ¬ Rely Q hf V₀.heap V₂.heap := fun h =>
 
 /-- The run is accounted (`GRun.accounting`), its own step from a state
 of the global invariant. -/
-example : ∃ tr d, ARun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) tr
+example : ∃ tr d, ARun (OwnStepM A [] Q₀ Q hf) (OtherStep A [] Q hf) tr
     (fun q => (fun _ => 0) q + (fun _ => 0) q) (fun q => (fun _ => 0) q + (fun _ => 0) q) d s₀ s₂ :=
-  GRun.accounting (.env step₁ (.own ⟨own₂, (step₁.discipline discipline₀).2.2⟩ (.done _)))
+  GRun.accounting (.env step₁ (.own ⟨own₂, (step₁.discipline (Ψ := []) discipline₀).2.2⟩ (.done _)))
 
 end LeanObjectModelTests.PendingEdge

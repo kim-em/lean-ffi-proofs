@@ -620,7 +620,7 @@ drop checked before the count froze commits after
 
 section Discipline
 
-variable {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat}
+variable {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat}
 
 /-- A count move keeps a frozen count frozen. -/
 theorem MtMove.frozen {rc rc' : Int} (hm : MtMove rc rc') (h : rcKind rc = .mtFrozen) :
@@ -636,7 +636,7 @@ theorem MtMove.frozen {rc rc' : Int} (hm : MtMove rc rc') (h : rcKind rc = .mtFr
   · exact e
 
 /-- **Another thread's step keeps a frozen protected object frozen.** -/
-theorem OtherStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
+theorem OtherStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
     (hd : Discipline Q hf s) {a : Nat} (hq : Q a) {o : Obj} (ho : s.g.V.heap a = some o)
     (hfz : rcKind o.1.rc = .mtFrozen) :
     ∃ o', s'.g.V.heap a = some o' ∧ rcKind o'.1.rc = .mtFrozen := by
@@ -683,7 +683,7 @@ theorem OtherStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A 
   | cleanup hc => exact (hc.mtMove ho ho').2.frozen hfz
 
 /-- **The call's own step keeps a frozen protected object frozen.** -/
-theorem OwnStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
+theorem OwnStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Ψ Q hf c p s s')
     (hd : Discipline Q hf s) {a : Nat} (hq : Q a) {o : Obj} (ho : s.g.V.heap a = some o)
     (hfz : rcKind o.1.rc = .mtFrozen) :
     ∃ o', s'.g.V.heap a = some o' ∧ rcKind o'.1.rc = .mtFrozen := by
@@ -702,7 +702,7 @@ ownership discipline, a frozen protected object stays frozen**, outside
 the deletion worklist: `BigTempQuiet`'s first clause, at the
 granularity of whole primitives. -/
 theorem GRun.frozen {c p : Nat → Nat} {s s' : RunState}
-    (h : GRun (fun c p s s' => OwnStep A Q hf c p s s') (fun c p s s' => OtherStep A Q hf c p s s')
+    (h : GRun (fun c p s s' => OwnStep A Ψ Q hf c p s s') (fun c p s s' => OtherStep A Ψ Q hf c p s s')
       c p s s')
     (hd : Discipline Q hf s) {a : Nat} (hq : Q a) {o : Obj} (ho : s.g.V.heap a = some o)
     (hfz : rcKind o.1.rc = .mtFrozen) :

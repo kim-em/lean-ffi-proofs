@@ -29,7 +29,7 @@ and reserved blocks, in front of `κ`'s, and the caller's tokens `κ`'s.
   a free as `Prim.freeObject`, a write in place as an `OwnStepM.update`
   rewriting the whole object (`UpdateAct.rewrite`), and the storage
   operations as allocator steps (`AllocStep`). The run is one of
-  `OwnStepM A Q Qm hf` for every `Qm` (the protected set only the call's
+  `OwnStepM A Ψ Q Qm hf` for every `Qm` (the protected set only the call's
   own marking, `OwnStepM.walk`, checks, which no operation lifts to) and
   among any other threads' steps (it has none), so a mixed run's own
   steps, protecting `Q₀` with the discipline's `Q` as `Qm`, are its
@@ -84,7 +84,7 @@ and reserved blocks, in front of `κ`'s, and the caller's tokens `κ`'s.
 
 namespace LeanObjectModel
 
-variable {A : AddrProfile}
+variable {A : AddrProfile} {Ψ : RetPolicy}
 
 /-! ## The lifted state -/
 
@@ -251,7 +251,7 @@ theorem OwnStep.liftAlloc {c p : Nat → Nat} (hidle : κ.g.CallIdle) (K' : List
     (hreads : ∀ x o, s.view.heap x = none → t.view.heap x = some o →
       ObjAt A t.bytes x o ∧ ZeroPadded t.bytes x o)
     (hstQ : ∀ x o, Q x → s.view.heap x = some o → 0 < o.1.rc → t.view.heap x = s.view.heap x) :
-    OwnStepM A Q Qm hf c p (κ.lift K s) (κ.lift K' t) := by
+    OwnStepM A Ψ Q Qm hf c p (κ.lift K s) (κ.lift K' t) := by
   obtain ⟨hiff, hcnt⟩ := lift_tokens ht.1 hnew
   refine .alloc hst hc hm (fun b hb hn => ⟨hcnt b hb hn, (hpend b hb hn).1, (hpend b hb hn).2⟩)
     (funext fun b => propext (hiff b).symm) rfl hreads hstQ rfl hidle rfl
@@ -276,7 +276,7 @@ end Lift
 
 /-- One own step, then nothing: a run. -/
 theorem GRun.one {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState} {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
-    (h : OwnStepM A Q Qm hf c p s s') : GRun (OwnStepM A Q Qm hf) env c p s s' :=
+    (h : OwnStepM A Ψ Q Qm hf c p s s') : GRun (OwnStepM A Ψ Q Qm hf) env c p s s' :=
   (GRun.own h (.done _)).cast (fun _ => by simp) (fun _ => by simp)
 
 section Ops
@@ -288,7 +288,7 @@ theorem CallStep.liftAllocOp {E : RuntimeEnv A} {n p : Nat} {V' : AllocView} {rd
     (hidle : κ.g.CallIdle)
     (hp : Packable p) (hmx : n ≤ mallocMax) (hA : s.view.Allocated E s.bytes n p V' rd')
     (ht : (κ.lift K s).g.TokensOK) :
-    OwnStepM A Q Qm hf (fun _ => 0) (fun _ => 0) (κ.lift K s)
+    OwnStepM A Ψ Q Qm hf (fun _ => 0) (fun _ => 0) (κ.lift K s)
       (κ.lift K ⟨V', rd', s.held, (p, n) :: s.raw, s.resv⟩) := by
   obtain ⟨hn, -, hok, hap, rfl, hw⟩ := hA
   have hfr := lift_fresh ht hn hap
@@ -306,7 +306,7 @@ theorem CallStep.liftAllocOp {E : RuntimeEnv A} {n p : Nat} {V' : AllocView} {rd
 theorem CallStep.liftReserveOp {E : RuntimeEnv A} {p : Nat} {V' : AllocView} {rd' : ByteReader}
     (hidle : κ.g.CallIdle)
     (hR : s.view.Reserved E s.bytes (miMallocExtent 0) p V' rd') (ht : (κ.lift K s).g.TokensOK) :
-    OwnStepM A Q Qm hf (fun _ => 0) (fun _ => 0) (κ.lift K s)
+    OwnStepM A Ψ Q Qm hf (fun _ => 0) (fun _ => 0) (κ.lift K s)
       (κ.lift K ⟨V', rd', s.held, s.raw, (p, miMallocExtent 0) :: s.resv⟩) := by
   obtain ⟨hn, -, hok, hap, rfl, hw⟩ := hR
   have hfr := lift_fresh ht hn hap
@@ -325,7 +325,7 @@ theorem CallStep.liftInitOp {p n q m : Nat} {rd' : ByteReader} (hidle : κ.g.Cal
     (hb : (p, n) ∈ s.raw) (h1 : p ≤ q)
     (h2 : q + m ≤ p + n) (hw : WritesOnly s.bytes rd' q m) (hl : (κ.lift K s).Laid A hf)
     (ht : (κ.lift K s).g.TokensOK) :
-    OwnStepM A Q Qm hf (fun _ => 0) (fun _ => 0) (κ.lift K s) (κ.lift K ⟨s.view, rd', s.held, s.raw, s.resv⟩) := by
+    OwnStepM A Ψ Q Qm hf (fun _ => 0) (fun _ => 0) (κ.lift K s) (κ.lift K ⟨s.view, rd', s.held, s.raw, s.resv⟩) := by
   have hpn := lift_pending ht (.inl hb)
   refine OwnStep.liftAlloc hidle K (.init (List.mem_append_left _ hb) hpn h1 h2 rfl hw rfl rfl rfl rfl rfl rfl)
     ht (fun b hb => .inl hb) (fun b hb' hn => ⟨rfl, fun x h3 h4 => hw x ?_⟩) (fun _ => Nat.zero_le _)
@@ -337,7 +337,7 @@ theorem CallStep.liftInitOp {p n q m : Nat} {rd' : ByteReader} (hidle : κ.g.Cal
 theorem CallStep.liftFreeRawOp {p n : Nat} {rd' : ByteReader} (hidle : κ.g.CallIdle)
     (hb : (p, n) ∈ s.raw)
     (hw : WritesOnly s.bytes rd' p n) (hl : (κ.lift K s).Laid A hf) (ht : (κ.lift K s).g.TokensOK) :
-    OwnStepM A Q Qm hf (fun _ => 0) (fun _ => 0) (κ.lift K s)
+    OwnStepM A Ψ Q Qm hf (fun _ => 0) (fun _ => 0) (κ.lift K s)
       (κ.lift K ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held,
         s.raw.erase (p, n), s.resv⟩) := by
   have hpn := lift_pending ht (.inl hb)
@@ -361,7 +361,7 @@ theorem CallStep.liftFreeRawOp {p n : Nat} {rd' : ByteReader} (hidle : κ.g.Call
 theorem CallStep.liftFreeReservedOp {p n : Nat} {rd' : ByteReader} (hidle : κ.g.CallIdle)
     (hb : (p, n) ∈ s.resv)
     (hw : WritesOnly s.bytes rd' p n) (hl : (κ.lift K s).Laid A hf) (ht : (κ.lift K s).g.TokensOK) :
-    OwnStepM A Q Qm hf (fun _ => 0) (fun _ => 0) (κ.lift K s)
+    OwnStepM A Ψ Q Qm hf (fun _ => 0) (fun _ => 0) (κ.lift K s)
       (κ.lift K ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held, s.raw,
         s.resv.erase (p, n)⟩) := by
   have hpn := lift_pending ht (.inr hb)
@@ -388,7 +388,7 @@ theorem CallStep.liftPublishOp {p : Nat} {o : Obj} (hidle : κ.g.CallIdle)
     (hle : ∀ q, o.2.refs.count q ≤ s.held q) (hl : (κ.lift K s).Laid A hf)
     (ht : (κ.lift K s).g.TokensOK) :
     s.view.heap p = none ∧ ∀ {Qm : Nat → Prop},
-      OwnStepM A Q Qm hf (fun q => o.2.refs.count q) (single p) (κ.lift K s)
+      OwnStepM A Ψ Q Qm hf (fun q => o.2.refs.count q) (single p) (κ.lift K s)
       (κ.lift K ⟨s.view.publish p o, s.bytes,
         fun q => s.held q - o.2.refs.count q + if q = p then 1 else 0, s.raw.erase (p, o.extent),
         s.resv⟩) := by
@@ -437,7 +437,7 @@ theorem CallStep.liftRetainOp {G : Nat → Prop} {a n : Nat} {V' : AllocView} {r
       q ∉ (κ.lift K s).g.D)
     (hQ : Q a → ∀ o, s.view.heap a = some o → o.1.rc ≤ 0) :
     ∃ o, s.view.heap a = some o ∧ ∀ {Qm : Nat → Prop},
-      OwnStepM A Q Qm hf (fun _ => 0) (fun q => if q = a then n else 0) (κ.lift K s)
+      OwnStepM A Ψ Q Qm hf (fun _ => 0) (fun q => if q = a then n else 0) (κ.lift K s)
         (κ.lift (K ++ List.replicate (incSkipped o.1.rc n) (.skippedInc a))
           ⟨V', rd', fun q => s.held q + if q = a then n else 0, s.raw, s.resv⟩) := by
   obtain ⟨hca, haD⟩ := CallState.Reads.callAccessible_of_discipline (s := κ.lift K s) hd rfl
@@ -497,7 +497,7 @@ theorem CallStep.liftDropOp {a : Nat} {V' : AllocView} {rd' : ByteReader} (hidle
       AllocBacked s.view c o ∧ (c ≠ a → Packable c))
     (hQd : ∀ x o, Q x → s.view.heap x = some o → 0 < o.1.rc → ¬ DropTouches s.view.heap a x) :
     ∃ L₂, DropSkips s.view.heap V'.heap a L₂ ∧ ∀ {Qm : Nat → Prop} {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
-      GRun (OwnStepM A Q Qm hf) env (single a) (fun _ => 0) (κ.lift K s)
+      GRun (OwnStepM A Ψ Q Qm hf) env (single a) (fun _ => 0) (κ.lift K s)
         (κ.lift (K ++ L₂) ⟨V', rd', fun q => s.held q - if q = a then 1 else 0, s.raw, s.resv⟩) := by
   have ha : 1 ≤ (κ.lift K s).mine a := hh
   obtain ⟨L₂, hS, hrun⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf)
@@ -521,7 +521,7 @@ theorem CallStep.liftFreeOp {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteRead
     (hfo : FreeObject a s.view s.bytes (.ok (V', rd'))) (hd : Discipline Q hf (κ.lift K s))
     (hl : (κ.lift K s).Laid A hf) (hQa : ¬ Q a) (hso : StaleOnly (κ.lift K s).g.L a)
     (hab : AllocBacked s.view a o) :
-    OwnStepM A Q Qm hf (single a) (fun q => o.2.refs.count q) (κ.lift K s)
+    OwnStepM A Ψ Q Qm hf (single a) (fun q => o.2.refs.count q) (κ.lift K s)
       (κ.lift K ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q, s.raw,
         s.resv⟩) := by
   have ha : 1 ≤ (κ.lift K s).mine a := hh
@@ -574,7 +574,7 @@ theorem CallStep.liftWriteOp {a : Nat} {o o' : Obj} {rd' : ByteReader} (hidle : 
       ¬ OwnedReach s.view.heap (κ.lift K s).g.L (fun _ => True) (· = u) b)
     (hutf : ∀ cap len data cap' len' data', o.2 = .string cap len data →
       o'.2 = .string cap' len' data' → Utf8Length data len → Utf8Length data' len') :
-    OwnStepM A Q Qm hf (fun q => o'.2.refs.count q - o.2.refs.count q)
+    OwnStepM A Ψ Q Qm hf (fun q => o'.2.refs.count q - o.2.refs.count q)
       (fun q => o.2.refs.count q - o'.2.refs.count q) (κ.lift K s)
       (κ.lift K ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
         fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw, s.resv⟩) := by
@@ -614,7 +614,7 @@ theorem CallStep.liftOwn {K : List InFlight} {s t : CallState} (hidle : κ.g.Cal
     (hd : Discipline Q hf (κ.lift K s)) (hl : (κ.lift K s).Laid A hf)
     (ht : (κ.lift K s).g.TokensOK) (hdom : LiftStepOK Q hf G (κ.lift K s) s t) :
     ∃ K₂, CallStepSkips s t K₂ ∧ ∃ c p, ∀ {Qm : Nat → Prop} {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
-      GRun (OwnStepM A Q Qm hf) env c p (κ.lift K s) (κ.lift (K ++ K₂) t) := by
+      GRun (OwnStepM A Ψ Q Qm hf) env c p (κ.lift K s) (κ.lift (K ++ K₂) t) := by
   obtain ⟨hdR, hdD, hdW, hdF⟩ := hdom
   cases h with
   | retain hr hn hi =>
@@ -1055,7 +1055,7 @@ theorem LegalRun.liftOwn (hidle : κ.g.CallIdle)
       (∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D) →
       (∀ c, s.Reads G c → Q c → ∀ o, s.view.heap c = some o → o.1.rc = 0) →
       ∃ K₂, TraceSkips s tr K₂ ∧ ∃ c p, ∀ {Qm : Nat → Prop} {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
-        GRun (OwnStepM A Q Qm hf) env c p (κ.lift K s) (κ.lift (K ++ K₂) u) := by
+        GRun (OwnStepM A Ψ Q Qm hf) env c p (κ.lift K s) (κ.lift (K ++ K₂) u) := by
   induction h with
   | refl s =>
     exact fun _ _ _ _ _ _ _ _ =>
@@ -1063,7 +1063,7 @@ theorem LegalRun.liftOwn (hidle : κ.g.CallIdle)
   | @step s t tr u hs _ ih =>
     intro K hd hl ht hC hR hW hroots hP
     obtain ⟨K₁, hk₁, c, p, hr₁⟩ := hs.liftOwn hidle hd hl ht (LiftStepOK.of_entry hC hR hW hroots hP)
-    have hr₁' := hr₁ (Qm := Q) (env := OtherStep A Q hf)
+    have hr₁' := hr₁ (Qm := Q) (env := OtherStep A Ψ Q hf)
     obtain ⟨hd', -⟩ := hr₁'.call hd
     obtain ⟨Kc, -, hC', hb⟩ := hs.callGlobal (G := G) (fun _ h => h)
       (StepLedgerOK.of_entry hd hC hR hroots) hC
@@ -1098,7 +1098,7 @@ theorem LegalRun.liftOwn_entry {xs : List Nat} {tr : List CallState} {u : CallSt
     (hl : κ.Laid A hf) (ht : κ.g.TokensOK) (hidle : κ.g.CallIdle) (hm : κ.mine = argRefs xs)
     (hmt : ∀ b, ¬ κ.mineTok b) (he : tr ≠ [] → LiftEntry A Q hf G κ xs) :
     ∃ K, TraceSkips (CallState.entry xs κ.g.V κ.g.rd) tr K ∧ ∃ c p, ∀ {Qm : Nat → Prop} {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
-      GRun (OwnStepM A Q Qm hf) env c p κ (κ.lift K u) := by
+      GRun (OwnStepM A Ψ Q Qm hf) env c p κ (κ.lift K u) := by
   have hle : ∀ q, κ.mine q ≤ κ.g.held q := fun q => by have := hd.held_ge q; omega
   have he₀ : κ.lift [] (CallState.entry xs κ.g.V κ.g.rd) = κ := RunState.lift_entry hm hle hmt
   cases tr with

@@ -167,7 +167,7 @@ theorem hkeep : ∀ a oa, Q a → a ≠ 0x40 → σ.g.V.heap a = some oa → oa.
 
 /-- The claim, its marking's protected objects `Q` (`mixedRun` takes it
 so for the discipline after it). -/
-theorem claim : OwnStepM A Qt Q caller (fun _ => 0) (argRefs [0x80]) σ σ₁ :=
+theorem claim : OwnStepM A [] Qt Q caller (fun _ => 0) (argRefs [0x80]) σ σ₁ :=
   OwnStepM.thunkClaim (A := A) (Qm := Q) σ disc laid rfl (by decide) rfl (by decide) (by decide)
     hkeep hw₁ hz₁ (GState.callIdle_nil rfl)
 
@@ -345,7 +345,7 @@ theorem split₃ : MarkSplit A Qt m₂.g m₃.g :=
 
 theorem calls_le (q : Nat) : caller q ≤ σ₁.mine q + caller q := Nat.le_add_left _ _
 
-theorem walk₁ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) σ₁ m₁ :=
+theorem walk₁ : OwnStep A [] Qt caller (fun _ => 0) (fun _ => 0) σ₁ m₁ :=
   .walk split₁ rfl
     (fun r hr _ => by
       change r ∈ ([] : List Marking) ++ [r0] at hr
@@ -353,7 +353,7 @@ theorem walk₁ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) σ₁ m₁ :=
       subst hr; exact ⟨rfl, calls_le⟩)
     (by decide) rfl rfl rfl rfl rfl
 
-theorem walk₂ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) m₁ m₂ :=
+theorem walk₂ : OwnStep A [] Qt caller (fun _ => 0) (fun _ => 0) m₁ m₂ :=
   .walk split₂ rfl
     (fun r hr _ => by
       change r ∈ [r0] ++ [r1] at hr
@@ -363,7 +363,7 @@ theorem walk₂ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) m₁ m₂ :=
       · exact ⟨rfl, calls_le⟩)
     (by decide) rfl rfl rfl rfl rfl
 
-theorem walk₃ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) m₂ m₃ :=
+theorem walk₃ : OwnStep A [] Qt caller (fun _ => 0) (fun _ => 0) m₂ m₃ :=
   .walk split₃ rfl
     (fun r hr _ => by
       change r ∈ [r1] ++ ([] : List Marking) at hr
@@ -371,7 +371,7 @@ theorem walk₃ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) m₂ m₃ :=
       subst hr; exact ⟨rfl, calls_le⟩)
     (by decide) rfl rfl rfl rfl rfl
 
-theorem walkRun : ∃ c p, GRun (OwnStep A Qt caller) (OtherStep A Qt caller) c p σ₁ m₃ :=
+theorem walkRun : ∃ c p, GRun (OwnStep A [] Qt caller) (OtherStep A [] Qt caller) c p σ₁ m₃ :=
   ⟨_, _, .own walk₁ (.own walk₂ (.own walk₃ (.done _)))⟩
 
 theorem disc₃ : Discipline Qt caller m₃ := (walkRun.choose_spec.choose_spec.call disc₁).1
@@ -386,7 +386,7 @@ rooted at `T`, reserving `[T]`, `T`'s count `markMtRc` of its count at
 the start. -/
 example : ∃ w M, (∃ r ∈ m₁.g.marks, r.byCall = true ∧ r.root = w ∧ r.res = M) ∧
     MarkMtCall.Ret σ₁.g.V.heap w M m₃.g.V.heap m₃.g.rd :=
-  MarkMtCall.realize_ret disc₁ (GState.callIdle_nil rfl) walk₁
+  MarkMtCall.realize_ret (Ψ := []) disc₁ (GState.callIdle_nil rfl) walk₁
     (fun h => absurd (h r0 (show r0 ∈ m₁.g.marks from List.mem_singleton_self _)) (by decide))
     (.own ⟨walk₂, fun h => absurd (h r1 (show r1 ∈ m₂.g.marks from List.mem_singleton_self _))
       (by decide)⟩ (.done _))
@@ -483,7 +483,7 @@ but `T`; then the publication of `K` on the shared path (`T` at `-1`,
 re-read at the store). `T` ends forced to `K`, shared, the call holding
 what it held, in a laid-out state of the discipline `Q` but `T`, idle. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStep A Qt caller) (OtherStep A Qt caller) c p σ u ∧ u.mine = σ.mine ∧
+    GRun (OwnStep A [] Qt caller) (OtherStep A [] Qt caller) c p σ u ∧ u.mine = σ.mine ∧
       u.g.V.heap 0x40 = some (tHdr₂, .sealed .thunk 24 [0x100, 0]) ∧
       isUnshared tHdr₂.rc = false ∧ Discipline Qt caller u ∧ u.Laid A caller ∧ u.g.TokensOK ∧
       u.g.CallIdle := by

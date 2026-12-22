@@ -242,7 +242,7 @@ theorem changed₁ {x : Nat} (hx : s₀.g.Changed s₁.g x) : x = 0x300 :=
 
 /-- The third thread's update is another thread's step: it changes only
 its own box, which it alone holds. -/
-theorem step₁ : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₀ s₁ := by
+theorem step₁ {Ψ : RetPolicy} : OtherStep A Ψ Q hf (fun _ => 0) (fun _ => 0) s₀ s₁ := by
   refine ⟨.update upd₁, RunState.notCall_of_nil rfl rfl fun q => ?_,
     RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_,
     fun x o' y hx hy => ?_, fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
@@ -329,7 +329,7 @@ theorem upd₂ : UpdateStep A Q (single 0x40) (fun _ => 0) s₁.g s₂.g 0x100 (
   objAt _ := enc₂.1 (0x100, X [0x40]) (by simp [l₂])
   padded _ _ _ h := nomatch h
 
-theorem own₂ : OwnStep A Q hf (single 0x40) (fun _ => 0) s₁ s₂ :=
+theorem own₂ {Ψ : RetPolicy} : OwnStep A Ψ Q hf (single 0x40) (fun _ => 0) s₁ s₂ :=
   .update upd₂ (.inl (by decide))
     ⟨fun h => absurd (accessible_only (.inr (.inl rfl)) h) (by decide), not_delAccess (.inr (.inl rfl))⟩
     (fun q => by
@@ -340,7 +340,7 @@ theorem own₂ : OwnStep A Q hf (single 0x40) (fun _ => 0) s₁ s₂ :=
 
 def tr : List RunStep := [⟨false, fun _ => 0, fun _ => 0, s₁⟩, ⟨true, single 0x40, fun _ => 0, s₂⟩]
 
-theorem run : TRun (OwnStep A Q hf) (OtherStep A Q hf) tr
+theorem run {Ψ : RetPolicy} : TRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) tr
     (fun q => single 0x40 q + (fun _ => 0) q) (fun q => (fun _ => 0) q + (fun _ => 0) q) s₀ s₂ :=
   .env step₁ (.own own₂ (.done _))
 
@@ -357,7 +357,7 @@ theorem loanB₀ : LoanLive hf s₀ 0x40 Bx :=
 second case): the callee holds no reference to the box after it. -/
 theorem callee_box_stops : ∃ (pre tail : List RunStep) (st : RunStep), tr = pre ++ st :: tail ∧
     st.own = true ∧ st.post.mine 0x40 = 0 ∧ ∀ ob, ¬ LoanLive hf st.post 0x40 ob := by
-  rcases run.loanOutcome discipline₀ (fun _ h => h) (fun _ h => h.elim) loanB₀ with
+  rcases run.loanOutcome (Ψ := []) discipline₀ (fun _ h => h) (fun _ h => h.elim) loanB₀ with
     ⟨-, o', hl', -⟩ | ⟨pre, tail, st, -, -, u, om, e, -, hown, -, hlu, hip, ho, hm, hno⟩
   · exact absurd hl'.2.1 (by decide)
   · have hst : st ∈ tr := by rw [e]; exact List.mem_append_right _ List.mem_cons_self
@@ -446,7 +446,7 @@ theorem loanσ : LoanLive hf₀ σ 0x40 Bx := by
   have h := LoanLive.resume (σ := σ) (a := a) (hf := hf₀) (t := s₀) (by rw [calleeHf_eq]; exact loanB₀)
   rwa [← callee_eq, RunState.resume_callee ha] at h
 
-theorem runCallee : TRun (OwnStep A Q (σ.calleeHf hf₀ a)) (OtherStep A Q (σ.calleeHf hf₀ a)) tr
+theorem runCallee : TRun (OwnStep A [(Q, hf₀)] Q (σ.calleeHf hf₀ a)) (OtherStep A [(Q, hf₀)] Q (σ.calleeHf hf₀ a)) tr
     (fun q => single 0x40 q + (fun _ => 0) q) (fun q => (fun _ => 0) q + (fun _ => 0) q)
     (σ.callee a) s₂ := by
   rw [callee_eq, calleeHf_eq]; exact run

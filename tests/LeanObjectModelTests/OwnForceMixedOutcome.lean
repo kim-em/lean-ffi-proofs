@@ -52,7 +52,7 @@ theorem m₂_busy : ¬ m₂.g.CallIdle :=
 /-- **The call's own walk of `T` shares it**: an empty prefix (`T`
 protected), then the walk's start, iteration and finish with `T`
 unprotected, the call's record reserving `T`. -/
-theorem share : ThunkForceShared.ShareWalk A Q caller 0x40 σ₁ m₃ :=
+theorem share : ThunkForceShared.ShareWalk A [] Q caller 0x40 σ₁ m₃ :=
   ⟨_, _, _, _, _, _, _, _, σ₁, m₁, m₂, .done _, GState.callIdle_nil rfl, walk₁, m₁_busy,
     .own ⟨walk₂, m₂_busy⟩ (.done _), walk₃, GState.callIdle_nil rfl, r0, List.mem_singleton_self _,
     rfl, List.mem_singleton_self _⟩
@@ -91,7 +91,7 @@ theorem hdomQ (E : RuntimeEnv A) : ApplyDom A Q Q caller kSpecs E 2 m₃ 0x80 [b
 
 /-- `K`, multi-threaded at the application's end, needs no marking. -/
 theorem markK (u₀ : RunState) (huV : u₀.g.V = Vr) :
-    ∃ v : RunState, ThunkForceShared.MarkPhase A Q caller 0x100 u₀ v ∧
+    ∃ v : RunState, ThunkForceShared.MarkPhase A [] Q caller 0x100 u₀ v ∧
       (0 < argRefs [0x100] 0x100 → ∀ x, OwnedReach v.g.V.heap v.g.L (fun _ => True) (· = 0x100) x →
         ∃ ox, v.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false) := by
   have huK : u₀.g.V.heap 0x100 = some K₂ := by rw [huV]; exact Vr_K
@@ -105,10 +105,10 @@ sharing walk, `T` protected again, `F`'s application, the shared store.
 `T` ends forced to `K`, the call holding what it held, in the
 discipline protecting `T`, a mixed outcome through the walk's finish. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u₀ u : RunState),
-    GRun (OwnStep A Qt caller) (OtherStep A Qt caller) c p σ u ∧ u.mine = σ.mine ∧
+    GRun (OwnStep A [] Qt caller) (OtherStep A [] Qt caller) c p σ u ∧ u.mine = σ.mine ∧
       (∃ hdr₂, u.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0x100, 0])) ∧
       Discipline Q caller u ∧ u.Laid A caller ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
-      ThunkForceShared.MixedOutcome A Q caller 0x40 0x100 σ m₃ u₀ u ∧ u₀.g.V = Vr ∧
+      ThunkForceShared.MixedOutcome A [] Q caller 0x40 0x100 σ m₃ u₀ u ∧ u₀.g.V = Vr ∧
       u₀.g.rd = rdr :=
   ThunkForceShared.mixedRunApply (A := A) σ disc laid toks (GState.callIdle_nil rfl) rfl (by decide) rfl
     (by decide) (by decide) hkeep hw₁ hz₁ share (fun _ => rfl) (happ E) (hdomQ E)
@@ -119,8 +119,8 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u₀ u : RunState),
 application's end built here (`ApplyAux.nestRun` from the discipline
 `ShareWalk.protect` gives), then no marking and the store. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u₀ u : RunState),
-    GRun (OwnStep A Qt caller) (OtherStep A Qt caller) c p σ u ∧ u.mine = σ.mine ∧
-      Discipline Q caller u ∧ ThunkForceShared.MixedOutcome A Q caller 0x40 0x100 σ m₃ u₀ u := by
+    GRun (OwnStep A [] Qt caller) (OtherStep A [] Qt caller) c p σ u ∧ u.mine = σ.mine ∧
+      Discipline Q caller u ∧ ThunkForceShared.MixedOutcome A [] Q caller 0x40 0x100 σ m₃ u₀ u := by
   obtain ⟨-, hd₃, hl₃, ht₃, hi₃⟩ := share.protect discQ₁ laid₁ toks₁ rfl (by decide) σ₁_T (by decide)
   obtain ⟨c₂, p₂, u₀, hrun, huV, -, hum, -, hui⟩ :=
     ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2 m₃ (happ E).2 (hdomQ E)
@@ -308,7 +308,7 @@ theorem wsplit₄ : MarkSplit A Qt n₃.g n₄.g :=
       fun h => absurd h (GState.not_marked_nil rfl x))
     (by decide) rfl
 
-theorem wwalk₁ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) σ n₁ :=
+theorem wwalk₁ : OwnStep A [] Qt caller (fun _ => 0) (fun _ => 0) σ n₁ :=
   .walk wsplit₁ rfl
     (fun r hr _ => by
       change r ∈ ([] : List Marking) ++ [r0] at hr
@@ -316,7 +316,7 @@ theorem wwalk₁ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) σ n₁ :=
       subst hr; exact ⟨rfl, fun q => Nat.le_add_left _ _⟩)
     (by decide) rfl rfl rfl rfl rfl
 
-theorem wwalk₂ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) n₁ n₂ :=
+theorem wwalk₂ : OwnStep A [] Qt caller (fun _ => 0) (fun _ => 0) n₁ n₂ :=
   .walk wsplit₂ rfl
     (fun r hr _ => by
       change r ∈ [r0] ++ [wr1] at hr
@@ -326,7 +326,7 @@ theorem wwalk₂ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) n₁ n₂ :=
       · exact ⟨rfl, fun q => Nat.le_add_left _ _⟩)
     (by decide) rfl rfl rfl rfl rfl
 
-theorem wwalk₃ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) n₂ n₃ :=
+theorem wwalk₃ : OwnStep A [] Qt caller (fun _ => 0) (fun _ => 0) n₂ n₃ :=
   .walk wsplit₃ rfl
     (fun r hr _ => by
       change r ∈ [wr1] ++ [wr2] at hr
@@ -336,7 +336,7 @@ theorem wwalk₃ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) n₂ n₃ :=
       · exact ⟨rfl, fun q => Nat.le_add_left _ _⟩)
     (by decide) rfl rfl rfl rfl rfl
 
-theorem wwalk₄ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) n₃ n₄ :=
+theorem wwalk₄ : OwnStep A [] Qt caller (fun _ => 0) (fun _ => 0) n₃ n₄ :=
   .walk wsplit₄ rfl
     (fun r hr _ => by
       change r ∈ [wr2] ++ ([] : List Marking) at hr
@@ -355,7 +355,7 @@ theorem n_busy₃ : ¬ n₃.g.CallIdle :=
 
 /-- **The call shares the lent unforced `T` itself**: its own walk of `T`
 before any claim, `T` marked, its closure `F` pushed and skipped. -/
-theorem share₀ : ThunkForceShared.ShareWalk A Q caller 0x40 σ n₄ :=
+theorem share₀ : ThunkForceShared.ShareWalk A [] Q caller 0x40 σ n₄ :=
   ⟨_, _, _, _, _, _, _, _, σ, n₁, n₃, .done _, GState.callIdle_nil rfl, wwalk₁, n_busy₁,
     .own ⟨wwalk₂, n_busy₂⟩ (.own ⟨wwalk₃, n_busy₃⟩ (.done _)), wwalk₄, GState.callIdle_nil rfl, r0,
     List.mem_singleton_self _, rfl, List.mem_singleton_self _⟩
@@ -377,7 +377,7 @@ theorem hzC : WordAt rdC (0x40 + 16) 0 := writeBytes_bytesAt _ _ _
 /-- The claimed state, on the shared path. -/
 def κ : RunState := n₄.thunkClaim 0x40 tHdr₂ 24 0x80 rdC
 
-theorem claimC : OwnStepM A Qt Q caller (fun _ => 0) (argRefs [0x80]) n₄ κ :=
+theorem claimC : OwnStepM A [] Qt Q caller (fun _ => 0) (argRefs [0x80]) n₄ κ :=
   OwnStepM.thunkClaimShared (A := A) n₄ n₄_prot.2.1 n₄_prot.2.2.1 (by decide) W₂_T (by decide)
     (by decide) hwC hzC (GState.callIdle_nil rfl)
 
@@ -467,10 +467,10 @@ shared `T`, `F`'s application by its contract (the shared release), no
 marking (`K` multi-threaded) and the store. The whole is one run from
 `σ`, and the forcing from the walk's finish a winner's outcome. -/
 example (E : RuntimeEnv A) : isUnshared tHdr₂.rc = false ∧ ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStep A Qt caller) (OtherStep A Qt caller) c p σ u ∧ u.mine = n₄.mine ∧
+    GRun (OwnStep A [] Qt caller) (OtherStep A [] Qt caller) c p σ u ∧ u.mine = n₄.mine ∧
       (∃ hdr₂, u.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0x100, 0])) ∧
       Discipline Q caller u ∧ u.Laid A caller ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
-      ThunkForceShared.Outcome A Q caller kSpecs E 0x40 0x100 n₄ u := by
+      ThunkForceShared.Outcome A [] Q caller kSpecs E 0x40 0x100 n₄ u := by
   obtain ⟨c₂, p₂, u₀, hrun, huV, hurd, hum, -, hui⟩ :=
     ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2 κ (happκ E).2 (hdomκ E)
       discκ laidκ toksκ (GState.callIdle_nil rfl) (fun q => by

@@ -229,7 +229,7 @@ the release's own steps, then the code's legal run (allocation,
 initialization, publication) lifted to own steps from its entry, the
 caller holding the result at its end. -/
 theorem appRun : ∃ (K' : List InFlight) (c p : Nat → Nat),
-    GRun (OwnStep A Q caller) (OtherStep A Q caller) c p σ₁ (u₀ K') := by
+    GRun (OwnStep A [] Q caller) (OtherStep A [] Q caller) c p σ₁ (u₀ K') := by
   have hargs₁ : ∀ q, argRefs [box 0] q + single 0x80 q ≤ σ₁.mine q := fun q => by
     show argRefs [box 0] q + single 0x80 q ≤ 0 + argRefs [0x80] q
     rw [LeanObjectModel.argRefs_singleton (box 0), LeanObjectModel.argRefs_singleton 0x80]
@@ -245,10 +245,10 @@ theorem appRun : ∃ (K' : List InFlight) (c p : Nat → Nat),
         fun _ => by decide, fun h => absurd h (no_exhaust (o := F) (by decide) (by decide) _)⟩)
   obtain rfl := relEntry hRE
   obtain ⟨K', -, c, p, hcode⟩ :=
-    (aRun Vr rdr Vr_apart).liftOwn_entry (κ := κ) (Q := Q) (hf := s₁.calleeHf caller a₁) hdc hlc
+    (aRun Vr rdr Vr_apart).liftOwn_entry (Ψ := [(Q, caller)]) (κ := κ) (Q := Q) (hf := s₁.calleeHf caller a₁) hdc hlc
       (hr₁.tokensMut disc₁ (fun _ h => h) (fun _ h h' => absurd h h') laid₁ toks₁) hidle₁ rfl
       (fun _ h => h) (fun _ => κ_entry)
-  exact ⟨K', _, _, (hk (hcode (Qm := Q) (env := OtherStep A Q (s₁.calleeHf caller a₁)))).1.of_above⟩
+  exact ⟨K', _, _, (hk (hcode (Qm := Q) (env := OtherStep A [(Q, caller)] Q (s₁.calleeHf caller a₁)))).1.of_above⟩
 
 /-! ## The application's end -/
 
@@ -526,7 +526,7 @@ theorem parked_le (q : Nat) : resultRefs 0x200 q ≤ (u₀ K').mine q + caller q
   rw [u₀_mine]; omega
 
 theorem wwalk₁ (hl₀ : (u₀ K').Laid A caller) :
-    OwnStep A Q caller (fun _ => 0) (fun _ => 0) (u₀ K') (n₁ K') :=
+    OwnStep A [] Q caller (fun _ => 0) (fun _ => 0) (u₀ K') (n₁ K') :=
   .walk (wsplit₁ K' hl₀) rfl
     (fun r hr _ => by
       change r ∈ ([] : List Marking) ++ [r0] at hr
@@ -535,7 +535,7 @@ theorem wwalk₁ (hl₀ : (u₀ K').Laid A caller) :
     (by show (List.filter (fun x => x.byCall) [r0]).length ≤ 1; decide) rfl rfl rfl rfl rfl
 
 theorem wwalk₂ (hd₀ : Discipline Q caller (u₀ K')) (hl₀ : (u₀ K').Laid A caller) :
-    OwnStep A Q caller (fun _ => 0) (fun _ => 0) (n₁ K') (n₂ K') :=
+    OwnStep A [] Q caller (fun _ => 0) (fun _ => 0) (n₁ K') (n₂ K') :=
   .walk (wsplit₂ K' hd₀ hl₀) rfl
     (fun r hr _ => by
       change r ∈ [r0] ++ [wr1] at hr
@@ -546,7 +546,7 @@ theorem wwalk₂ (hd₀ : Discipline Q caller (u₀ K')) (hl₀ : (u₀ K').Laid
     (by show (List.filter (fun x => x.byCall) [wr1]).length ≤ 1; decide) rfl rfl rfl rfl rfl
 
 theorem wwalk₃ (hl₂ : (n₂ K').Laid A caller) :
-    OwnStep A Q caller (fun _ => 0) (fun _ => 0) (n₂ K') (n₃ K') :=
+    OwnStep A [] Q caller (fun _ => 0) (fun _ => 0) (n₂ K') (n₃ K') :=
   .walk (wsplit₃ K' hl₂) rfl
     (fun r hr _ => by
       change r ∈ [wr1] ++ [wr2] at hr
@@ -557,7 +557,7 @@ theorem wwalk₃ (hl₂ : (n₂ K').Laid A caller) :
     (by show (List.filter (fun x => x.byCall) [wr2]).length ≤ 1; decide) rfl rfl rfl rfl rfl
 
 theorem wwalk₄ (hd₀ : Discipline Q caller (u₀ K')) (hl₃ : (n₃ K').Laid A caller) :
-    OwnStep A Q caller (fun _ => 0) (fun _ => 0) (n₃ K') (n₄ K') :=
+    OwnStep A [] Q caller (fun _ => 0) (fun _ => 0) (n₃ K') (n₄ K') :=
   .walk (wsplit₄ K' hd₀ hl₃) rfl
     (fun r hr _ => by
       change r ∈ [wr2] ++ ([] : List Marking) at hr
@@ -608,17 +608,17 @@ store from `v` to `u`. The whole is one run from `σ`, ending in the
 discipline protecting `T`, laid out, the call holding what it held,
 `T` forced to `R`, `R` multi-threaded. -/
 example : ∃ (c p : Nat → Nat) (u u₀ v : RunState) (hdr₂ : ObjHdr) (oR : Obj) (M : List Nat),
-    GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) c p σ u ∧
+    GRun (OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A [] Q caller) c p σ u ∧
       u.mine = σ.mine ∧ u.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0x200, 0]) ∧
-      (∃ c₁ p₁, OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller c₁ p₁ σ σ₁) ∧
-      (∃ c₀ p₀, GRun (OwnStep A Q caller) (OtherStep A Q caller) c₀ p₀ σ₁ u₀) ∧ u₀.g.V = V₂ ∧
+      (∃ c₁ p₁, OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller c₁ p₁ σ σ₁) ∧
+      (∃ c₀ p₀, GRun (OwnStep A [] Q caller) (OtherStep A [] Q caller) c₀ p₀ σ₁ u₀) ∧ u₀.g.V = V₂ ∧
       u₀.g.rd = rd₂ ∧ u₀.mine = resultRefs 0x200 ∧ u₀.g.V.heap 0x200 = some R ∧
       isUnshared R.1.rc = true ∧
-      ThunkForceShared.MarkPhase A Q caller 0x200 u₀ v ∧ 0x200 ∈ M ∧
+      ThunkForceShared.MarkPhase A [] Q caller 0x200 u₀ v ∧ 0x200 ∈ M ∧
       MarkMtCall.Ret u₀.g.V.heap 0x200 M v.g.V.heap v.g.rd ∧
       MarkMtCall.Ret u₀.g.V.heap 0x200 M u.g.V.heap u.g.rd ∧
       u = v.thunkStore 0x40 hdr₂ 24 0x200 (writeBytes v.g.rd (0x40 + 8) (leBytes 8 0x200)) ∧
-      (∃ c₅ p₅, OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller c₅ p₅ v u) ∧
+      (∃ c₅ p₅, OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller c₅ p₅ v u) ∧
       u.g.V.heap 0x200 = some oR ∧ isUnshared oR.1.rc = false ∧
       Discipline Q caller u ∧ u.Laid A caller := by
   obtain ⟨K', c₂, p₂, hApp⟩ := appRun
@@ -644,8 +644,8 @@ example : ∃ (c p : Nat → Nat) (u u₀ v : RunState) (hdr₂ : ObjHdr) (oR : 
   have hpub : 0 < argRefs [0x200] 0x200 → ∀ x, OwnedReach (n₄ K').g.V.heap (n₄ K').g.L
       (fun _ => True) (· = 0x200) x → ∃ ox, (n₄ K').g.V.heap x = some ox ∧ isUnshared ox.1.rc = false :=
     fun _ x hx => R_reach hx
-  have hrun : GRun (fun c p a b => OwnStep A Q caller c p a b ∧ ¬ b.g.CallIdle)
-      (OtherStep A Q caller) _ _ (n₁ K') (n₃ K') :=
+  have hrun : GRun (fun c p a b => OwnStep A [] Q caller c p a b ∧ ¬ b.g.CallIdle)
+      (OtherStep A [] Q caller) _ _ (n₁ K') (n₃ K') :=
     .own ⟨w2, n_busy₂ K'⟩ (.own ⟨w3, n_busy₃ K'⟩ (.done _))
   obtain ⟨⟨M, ⟨rec, hrec, -, -, hres⟩, hRet⟩, c, p, hdr₂, ht2, hsh₂, hR, hm, hT, hdu, hlu, -, -⟩ :=
     ThunkForceShared.winnerRun_marked (A := A) (hdr := tHdr) (size := 24) (c := 0x80) (rd₁ := rd₁)
@@ -659,7 +659,7 @@ example : ∃ (c p : Nat → Nat) (u u₀ v : RunState) (hdr₂ : ObjHdr) (oR : 
   have hM : M = [0x200] := hres.symm
   subst hM
   -- the store, from the marking's end
-  have hs3 := OwnStepM.thunkValueShared (A := A) (Qm := Q) (n₄ K') hd₄ hl₄ (by decide) ht2
+  have hs3 := OwnStepM.thunkValueShared (A := A) (Ψ := []) (Qm := Q) (n₄ K') hd₄ hl₄ (by decide) ht2
     (by decide) (by decide) hsh₂ (fun q => by
       rw [LeanObjectModel.argRefs_singleton]; show _ ≤ (u₀ K').mine q; rw [u₀_mine]; exact Nat.le_refl _)
     hpub hw2 (writeBytes_bytesAt _ _ _) (GState.callIdle_nil rfl)

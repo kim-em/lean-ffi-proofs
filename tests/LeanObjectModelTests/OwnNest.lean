@@ -240,7 +240,7 @@ example : ∃ s₁ : RunState,
     (s₁.resume aE (s₁.callee aE)).mineTok (0x40, 24) ∧
     (s₁.resume aE (s₁.callee aE)).mine 0x300 = 1 ∧
     ∃ (c p : Nat → Nat) (σ₃ : RunState),
-      GRun (OwnStep A Q caller) (OtherStep A Q caller) c p s σ₃ ∧
+      GRun (OwnStep A [] Q caller) (OtherStep A [] Q caller) c p s σ₃ ∧
       σ₃.g.V = { V.retire 0x40 24 with pending := (V.retire 0x40 24).pending.erase (0x40, 24) } ∧
       σ₃.g.V.heap 0x40 = none ∧ σ₃.g.V.pending = [] ∧ σ₃.mine 0x40 = 0 ∧ σ₃.mine 0x300 = 1 := by
   obtain ⟨s₁, -, hV₁, hrd₁, hm₁, -, -, hmk₁, -, hmt₁, -, -, -, -, -, -, hk⟩ :=
@@ -333,7 +333,7 @@ The drop's domain at the code's end is derived but for `hret`, met:
 `sC`'s count is 2, so the drop exhausts nothing, and it touches neither
 protected object (`C` is single-threaded and not `sC`). -/
 example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
-    GRun (OwnStep A Q caller) (OtherStep A Q caller) c p s σ₃ ∧
+    GRun (OwnStep A [] Q caller) (OtherStep A [] Q caller) c p s σ₃ ∧
     σ₃.g.V = { VK with heap := VK.heap.setRc 0x100 1 } ∧
     σ₃.g.rd = writeBytes rdK 0x100 (rcBytes 1) ∧
     σ₃.mine 0x100 = 0 ∧ σ₃.mine 0x200 = 0 ∧ σ₃.mine 0x300 = 1 ∧ σ₃.mine 0x380 = 1 := by
@@ -368,7 +368,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
     exact ⟨_, sInc_K, rfl, fun x hx => writeBytes_writesOnly _ 0x200 (rcBytes 1) x
       (by simpa [rcBytes] using hx), writeBytes_bytesAt _ _ _⟩
   obtain ⟨LK, hcal⟩ := OwnStep.decRefRun (A := A) (Q := Q) (hf := s₁.calleeHf caller aS)
-    (env := OtherStep A Q (s₁.calleeHf caller aS)) (s₁.callee aS) hdomK hdecK
+    (env := OtherStep A [(Q, caller)] Q (s₁.calleeHf caller aS)) (s₁.callee aS) hdomK hdecK
     (show 1 ≤ aS 0x200 by decide) (fun x _ hq _ _ => by
       show VK.heap x = (s₁.callee aS).g.V.heap x
       rw [hVc]; rcases hq with rfl | rfl <;> simp [VK, LeanHeap.setRc]) hidle₁
@@ -408,7 +408,7 @@ example : applyCase ([] : List Nat).length 1 [box 0].length = .exact := by decid
 (`ReleaseClosure.nestRun`): `eC` freed (`lean_free_object`, the call's
 reference consumed), the code's run nested; the call keeps `B`. -/
 example : ∃ (c p : Nat → Nat) (σ : RunState),
-    GRun (OwnStep A Q caller) (OtherStep A Q caller) c p s σ ∧ σ.g.V = V.freeObj 0x40 ∧
+    GRun (OwnStep A [] Q caller) (OtherStep A [] Q caller) c p s σ ∧ σ.g.V = V.freeObj 0x40 ∧
       σ.mine 0x40 = 0 ∧ σ.mine 0x300 = 1 := by
   have hrel : ReleaseClosure 0x40 s.g.V s.g.rd (V.freeObj 0x40) rd :=
     ⟨eHdr, 0x1000, 1, [], rfl, by

@@ -69,7 +69,7 @@ hypothesis about any run from the code's entry. Here:
 
 namespace LeanObjectModel
 
-variable {A : AddrProfile}
+variable {A : AddrProfile} {Ψ : RetPolicy}
 
 /-! ## What a run keeps of what the frame holds -/
 
@@ -92,7 +92,7 @@ only counts of what survives it (`RCMove`); an in-place update and a
 shared thunk's write change another object. The step's own checks may
 protect fewer objects (`Q₀`, `GRun.callMut`'s steps). -/
 theorem OwnStepM.frameBody {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStepM A Q₀ Q hf c p s s') (hd : Discipline Q hf s) (hQ₀ : ∀ a, Q₀ a → Q a)
+    (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hd : Discipline Q hf s) (hQ₀ : ∀ a, Q₀ a → Q a)
     (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) {x : Nat} (hx : 1 ≤ hf x) {o : Obj}
     (ho : s.g.V.heap x = some o) (hg : ∀ hdr, ¬ Obj.UpdateGuard (hdr, o.2)) :
     ∃ o', s'.g.V.heap x = some o' ∧ o'.2 = o.2 := by
@@ -115,26 +115,36 @@ theorem OwnStepM.frameBody {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' 
 /-- An object the caller's frame holds, of a body no in-place update
 touches, survives another thread's step, its body unchanged
 (`OtherStep.frame`: the bodies of what the caller retains are kept, but
-for an in-place update, which changes another object). -/
+for an in-place update, which changes another object, and a shared
+ref's exchange, whose body is an update's). -/
 theorem OtherStep.frameBody {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Q hf c p s s') (hd : Discipline Q hf s) {x : Nat} (hx : 1 ≤ hf x) {o : Obj}
+    (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) {x : Nat} (hx : 1 ≤ hf x) {o : Obj}
     (ho : s.g.V.heap x = some o) (hg : ∀ hdr, ¬ Obj.UpdateGuard (hdr, o.2)) :
     ∃ o', s'.g.V.heap x = some o' ∧ o'.2 = o.2 := by
   obtain ⟨-, hd', hinv'⟩ := h.discipline hd
   obtain ⟨-, o', ho'⟩ := hinv'.1.held_live (a := x) (by have := hd'.held_ge x; omega)
-  rcases (h.frame hd).2.2 with hb | ⟨y, oy, oy', hu⟩
+  rcases (h.frame hd).2.2 with hb | ⟨y, oy, oy', hu⟩ | ⟨y, oy, b, hy, -, hH, -, -, hok⟩
   · rcases hb x o o' (.root hx) ho ho' with e | ⟨-, size, w, hth⟩
     · exact ⟨o', ho', e⟩
     · exact absurd (show Obj.UpdateGuard ((⟨1, 0, 0, 0⟩ : ObjHdr), o.2) by
         simp [Obj.UpdateGuard, hth, isUnshared]) (hg _)
   · exact ⟨o', ho', update_keeps hu ho ho' hg⟩
+  · -- a ref's exchange changes the ref alone, and a ref's body is an update's
+    by_cases e : x = y
+    · subst e
+      obtain ⟨size, w, hr⟩ := hok.1
+      rw [hy] at ho; cases ho
+      exact absurd (show Obj.UpdateGuard ((⟨1, 0, 0, 0⟩ : ObjHdr), o.2) by
+        simp [Obj.UpdateGuard, hr]) (hg _)
+    · refine ⟨o', ho', ?_⟩
+      rw [hH] at ho'; simp only [LeanHeap.set, e, ite_false, ho, Option.some.injEq] at ho'; subst ho'; rfl
 
 /-- **An object the caller's frame holds is kept through a call's run**:
 there at the end, its body the same, when no in-place update touches
 its body. The run may be `GRun.callMut`'s, its own steps protecting
 fewer objects (`Q₀`). -/
 theorem GRun.frameBody {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s t : RunState}
-    (h : GRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) c p s t) (hd : Discipline Q hf s)
+    (h : GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p s t) (hd : Discipline Q hf s)
     (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) {x : Nat}
     (hx : 1 ≤ hf x) {o : Obj} (ho : s.g.V.heap x = some o)
     (hg : ∀ hdr, ¬ Obj.UpdateGuard (hdr, o.2)) :
@@ -224,15 +234,15 @@ theorem OverCall.composeRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunS
       s₁.g.marks = s.g.marks ∧
       s₁.hfTok = s.hfTok ∧ (rf = false → hdr.rc = 1 → s₁.mineTok (f, n)) ∧
       Discipline Q hf s₁ ∧ s₁.Laid A hf ∧ s₁.g.TokensOK ∧
-      GRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf)
+      GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf)
         (fun q => if rf = true ∨ hdr.rc = 1 then single f q else 0) (argRefs fixed) s s₁ ∧
       Discipline Q (s₁.calleeHf hf (argRefs (fixed ++ args.take k)))
         (s₁.callee (argRefs (fixed ++ args.take k))) ∧
       (s₁.callee (argRefs (fixed ++ args.take k))).Laid A
         (s₁.calleeHf hf (argRefs (fixed ++ args.take k))) ∧
       ∀ {c p : Nat → Nat} {t : RunState} {V₃ : AllocView} {rd₃ : ByteReader},
-        GRun (OwnStepM A Q₀ Q (s₁.calleeHf hf (argRefs (fixed ++ args.take k))))
-          (OtherStep A Q (s₁.calleeHf hf (argRefs (fixed ++ args.take k)))) c p
+        GRun (OwnStepM A ((Q, hf) :: Ψ) Q₀ Q (s₁.calleeHf hf (argRefs (fixed ++ args.take k))))
+          (OtherStep A ((Q, hf) :: Ψ) Q (s₁.calleeHf hf (argRefs (fixed ++ args.take k)))) c p
           (s₁.callee (argRefs (fixed ++ args.take k))) t → t.g.CallIdle →
         OverReturn rf f hdr n rd₀ t.g.V t.g.rd V₃ rd₃ →
         (rf = false → hdr.rc ≠ 1 → ResumeDropOK Q₀ t.g f) →
@@ -240,9 +250,9 @@ theorem OverCall.composeRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunS
           σ₃.g.V = V₃ ∧ σ₃.g.rd = rd₃ ∧ σ₃.hfTok = s.hfTok ∧ σ₃.g.CallIdle ∧
           σ₃.mine = (fun q => (s₁.resume (argRefs (fixed ++ args.take k)) t).mine q -
             (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0)) ∧
-          GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Q₀ Q hf c₀ p₀ u₀ u₁ ∧
+          GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧
               ∀ q, s.mine q - single f q - argRefs (args.take k) q ≤ u₁.mine q)
-            (OtherStep A Q hf)
+            (OtherStep A Ψ Q hf)
             (fun q => (if rf = true ∨ hdr.rc = 1 then single f q else 0) + c q +
               (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0))
             (fun q => argRefs fixed q + p q) s σ₃ := by
@@ -315,7 +325,7 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
     (ho : s.g.V.heap a = some o) (hneg : o.1.rc < 0) (hdec : decRef o.1.rc = some rc')
     (hvis : 0 < s.mine a + hf a ∨ isUnshared o.1.rc = false ∧ ¬ s.g.Marked a)
     (hrel : DecRefLive a s.g.V s.g.rd (.ok (V', rd'))) :
-    OtherStep A Q hf (single a) (fun _ => 0) s
+    OtherStep A Ψ Q hf (single a) (fun _ => 0) s
       ⟨⟨V', rd', fun q => s.g.held q + 0 - single a q,
         s.g.L ++ (if (rawCount o.1.rc).isSome ∧ rc' = o.1.rc then [.skippedDrop a] else []),
         s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, s.mine, s.mineTok, s.hfTok⟩ := by
@@ -454,7 +464,7 @@ theorem DecEach.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     ∀ {ws : List Nat} (σ : RunState) {V' : AllocView} {rd' : ByteReader},
       DecEach ws σ.g.V σ.g.rd V' rd' → DecEachDom A Q hf σ ws → Discipline Q hf σ → σ.Laid A hf →
       σ.g.CallIdle → (∀ q, argRefs ws q ≤ σ.mine q) →
-      ∃ (c : Nat → Nat) (u : RunState), GRun (OwnStepM A Q (fun _ => True) hf) env c (fun _ => 0) σ u ∧
+      ∃ (c : Nat → Nat) (u : RunState), GRun (OwnStepM A Ψ Q (fun _ => True) hf) env c (fun _ => 0) σ u ∧
         u.g.V = V' ∧ u.g.rd = rd' ∧ (∀ q, u.mine q + argRefs ws q = σ.mine q) ∧
         u.mineTok = σ.mineTok ∧ u.hfTok = σ.hfTok ∧ u.g.CallIdle
   | [], σ, V', rd', h, _, _, _, hidle, _ => by
@@ -475,8 +485,8 @@ theorem DecEach.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       obtain ⟨L₂, hS, hr₁⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) σ
         (hd.dropPreGlobal hl hw1 (fun x hx c hc ht => .inl (hL x hx c hc ht)) hfr) hdec hw1
         (fun x ox hq hx hpos => DecRef.heap_eq_of_not_touches hdec (hch x ox hq hx hpos)) hidle
-      have hd₁ := ((hr₁ (Qm := Q) (env := OtherStep A Q hf)).call hd).1
-      have hl₁ := (hr₁ (Qm := Q) (env := OtherStep A Q hf)).laid hd hl
+      have hd₁ := ((hr₁ (Qm := Q) (env := OtherStep A Ψ Q hf)).call hd).1
+      have hl₁ := (hr₁ (Qm := Q) (env := OtherStep A Ψ Q hf)).laid hd hl
       obtain ⟨c, u, hr, hV, hrd, hm, ht, hh, hui⟩ := DecEach.ownRun (env := env) _ hrest (hnext _ _ _ hdec hS) hd₁ hl₁
         hidle fun q => by
           have := hw q; rw [argRefs_cons_obj hs] at this
@@ -502,13 +512,13 @@ code's own operations.
 It is stated of one entry, any of the discipline's, and derived from
 the code's contract (`CodeLiftsAt.codeRunsAt`): the code's legal run
 lifted to the callee's own steps from `κ` (`LegalRun.liftOwn`). -/
-def CodeRunsAt (A : AddrProfile) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (κ : RunState)
+def CodeRunsAt (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (κ : RunState)
     (spec : CodeSpec) (xs : List Nat) (V : AllocView) (rd : ByteReader)
     (P : Nat → RunState → Prop) : Prop :=
   Discipline Q hf κ → κ.Laid A hf → κ.g.TokensOK → κ.g.CallIdle → κ.g.V = V → κ.g.rd = rd →
     κ.mine = argRefs xs → (∀ b, ¬ κ.mineTok b) → spec.Pre xs V rd →
     ∀ g V₂ rd₂, spec.Post xs V rd (.ok (g, V₂, rd₂)) →
-      ∃ c p t, GRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) c p κ t ∧
+      ∃ c p t, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p κ t ∧
         t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ (∀ b, ¬ t.mineTok b) ∧
         t.g.CallIdle ∧ P g t
 
@@ -550,7 +560,7 @@ holding the result's reference and no token (the return state's
 theorem CodeLiftsAt.codeRunsAt {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
     {κ : RunState} {spec : CodeSpec} {xs : List Nat} {V : AllocView} {rd : ByteReader}
     {P : Nat → RunState → Prop} (hQ₀ : ∀ x, Q₀ x → Q x) (h : CodeLiftsAt A Q₀ Q hf E κ spec xs V rd P) :
-    CodeRunsAt A Q₀ Q hf κ spec xs V rd P := by
+    CodeRunsAt A Ψ Q₀ Q hf κ spec xs V rd P := by
   intro hd hl ht hidle hV hrd hm hmt hpre g V₂ rd₂ ⟨obs, hex⟩
   obtain ⟨hleg, hrest⟩ := h hd hl ht hidle hV hrd hm hmt hpre
   obtain ⟨⟨-, -, u, hrun, huV, hurd, huh, hur, hus⟩, -⟩ := hleg obs _ hex
@@ -561,7 +571,7 @@ theorem CodeLiftsAt.codeRunsAt {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : R
   have hu : u = ⟨V₂, rd₂, resultRefs g, [], []⟩ := by
     obtain ⟨_, _, _, _, _⟩ := u; simp only at huV hurd huh hur hus; subst huV hurd huh hur hus; rfl
   subst hu
-  exact ⟨c, p, _, hr (Qm := Q) (env := OtherStep A Q hf), rfl, rfl, rfl,
+  exact ⟨c, p, _, hr (Qm := Q) (env := OtherStep A Ψ Q hf), rfl, rfl, rfl,
     fun b hb => by simp [RunState.lift] at hb, hidle, hP K hK⟩
 
 /-- The domain of a release of the closure `f` (header `hdr`, body
@@ -668,8 +678,8 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
       Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → σ.g.CallIdle →
       (∀ q, argRefs (f :: args) q ≤ σ.mine q) →
       ∃ (c p : Nat → Nat) (u : RunState),
-        GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Q₀ Q hf c₀ p₀ u₀ u₁ ∧
-            ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Q hf) c p σ u ∧
+        GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧
+            ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Ψ Q hf) c p σ u ∧
         u.g.V = V' ∧ u.g.rd = rd' ∧
         (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
         u.g.CallIdle
@@ -679,7 +689,7 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
     · simp only [ApplyAux, hfs, ↓reduceIte] at h
       simp only [ApplyDom, hfs, ↓reduceIte] at hdom
       obtain ⟨rfl, hdec⟩ := h
-      obtain ⟨c, u, hr, hV, hrd, hm, -, hh, hui⟩ := DecEach.ownRun (Q := Q₀) (env := OtherStep A Q hf)
+      obtain ⟨c, u, hr, hV, hrd, hm, -, hh, hui⟩ := DecEach.ownRun (Q := Q₀) (env := OtherStep A Ψ Q hf)
         σ hdec hdom (hd.mono hQ₀) hl hidle fun q => by rw [← argRefs_cons_scalar hfs]; exact hw q
       have hc := ((hr.anyM (Qm := Q)).callMut hd hQ₀ hM).2.2.2.1
       refine ⟨c, _, u, (hr.anyM.aboveM fun q => ?_), hV, hrd, fun q => ?_, hh, hui⟩
@@ -703,7 +713,7 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
       obtain ⟨_, _, _, _, _, hfb, _⟩ := hfa
       have hrs : ¬ IsScalar r := fun hs => by
         have := hfb.2.2.1.2.1; unfold IsScalar at hs; omega
-      obtain ⟨_, _, _, _, _, L', mt, _, hrun⟩ := FixArgs.ownRun (Q := Q₀) (env := OtherStep A Q hf) σ h
+      obtain ⟨_, _, _, _, _, L', mt, _, hrun⟩ := FixArgs.ownRun (Q := Q₀) (env := OtherStep A Ψ Q hf) σ h
         (hE r V' rd' h) (hd.mono hQ₀) hl ht hidle hargs fun hdr' fn' ar' fixed' ho' => by
           rw [ho] at ho'; cases ho'; exact hrel
       refine ⟨_, _, _, hrun.anyM_above.above_mono (fun q => by rw [argRefs_cons_obj hfs]; omega),
@@ -731,7 +741,7 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
       rcases hrest with ⟨-, e⟩ | ⟨g, V₂, rd₂, V₃, rd₃, hpost, hret, hrec⟩
       · cases e
       obtain ⟨s₁, hOE, hV, hrd, hm, -, -, hmk₁, hhf, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
-        OverCall.composeRun (A := A) (k := ar - fixed.length) σ hoc ho hd hQ₀ hM hl ht hidle hargs hQf
+        OverCall.composeRun (Ψ := Ψ) (A := A) (k := ar - fixed.length) σ hoc ho hd hQ₀ hM hl ht hidle hargs hQf
           hex hws hdrop hQf'
       have hidle₁ : s₁.g.CallIdle := fun r hr => hidle r (by rw [← hmk₁]; exact hr)
       have hsub : ∀ q, (if rf = true ∨ hdr.rc = 1 then single f q else 0) +
@@ -758,8 +768,8 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
         (hcont V₃ rd₃ hret' σ₃ hOX) hd₃ hl₃ ht₃ h3idle
         fun q => by
           rw [argRefs_cons_result]; have := hm₃ q; have := hargs q; have := htk q; omega
-      have hA : GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Q₀ Q hf c₀ p₀ u₀ u₁ ∧
-          ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Q hf) _ _ σ u :=
+      have hA : GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧
+          ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Ψ Q hf) _ _ σ u :=
         (hA₃.above_mono fun q => by
             rw [argRefs_cons_obj hfs]; have := htk q; omega).append
           (hrun₄.above_mono fun q => by
@@ -811,7 +821,7 @@ theorem ApplyAux.nestRunMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Code
     (hdom : ApplyDom A Q₀ Q hf S E fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q) :
     ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
-      TRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) tr c p σ u ∧
+      TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧
       u.g.V = V' ∧ u.g.rd = rd' ∧
       (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
       u.g.CallIdle ∧ (∀ x o, LoanLive hf σ x o → LoanTrace hf x o tr) ∧
@@ -837,7 +847,7 @@ entry): no own step gives up its
 last reference (`nestRunMut`'s floor), and no marking reserves an object
 of `Q` (`Discipline.reserved`, at each state of the trace,
 `TRun.discipline_posts`). An object outside `Q` is not covered: the
-statement is about a run of `OwnStepM A Q₀ Q hf`, whose own marking
+statement is about a run of `OwnStepM A Ψ Q₀ Q hf`, whose own marking
 walks check `Q` alone and so may reserve such an object. The witness
 built here has no marking walk (its phases' runs have none, and its
 code runs are lifted from `CallStep`, which has no marking operation),
@@ -852,14 +862,14 @@ theorem ApplyAux.nestKept {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
     {x : Nat} {o : Obj} (hx : LoanLive hf σ x o) (hu : isUnshared o.1.rc = true) (hQx : Q x)
     (hk : argRefs (f :: args) x < σ.mine x) :
     ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
-      TRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) tr c p σ u ∧
+      TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧
       u.g.V = V' ∧ u.g.rd = rd' ∧
       (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
       u.g.CallIdle ∧ (∀ st ∈ tr, ∃ ob, LoanLive hf st.post x ob) ∧
       ∃ o', LoanLive hf u x o' ∧ InPlaceRun 0 o o' := by
   obtain ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, -, -, hfl⟩ :=
-    ApplyAux.nestRunMut hQ₀ hM fuel σ h hdom hd hl ht hidle hw
-  have hdp := htr.discipline_posts hd hQ₀ hM
+    ApplyAux.nestRunMut (Ψ := Ψ) hQ₀ hM fuel σ h hdom hd hl ht hidle hw
+  have hdp := htr.discipline_posts (Ψ := Ψ) hd hQ₀ hM
   obtain ⟨hall, hend⟩ := htr.loan_kept hd hQ₀ hM hx hu fun st hst ho =>
     ⟨by have := hfl st hst ho x; omega, fun hr => ((hdp st hst).reserved x hr).2.1 hQx⟩
   exact ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, hall, hend⟩
@@ -880,21 +890,21 @@ theorem ApplyAux.nestKept_or_published {Q₀ Q : Nat → Prop} {hf : Nat → Nat
     {x : Nat} {o : Obj} (hx : LoanLive hf σ x o) (hQx : Q x)
     (hk : argRefs (f :: args) x < σ.mine x) :
     ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
-      TRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) tr c p σ u ∧
+      TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧
       u.g.V = V' ∧ u.g.rd = rd' ∧
       (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
       u.g.CallIdle ∧
       (((∀ st ∈ tr, ∃ ob, LoanLive hf st.post x ob) ∧
           ∃ o', LoanLive hf u x o' ∧ InPlaceRun 0 o o') ∨
         ∃ (pre tail : List RunStep) (st : RunStep) (cp pp : Nat → Nat) (w : RunState) (om : Obj),
-          tr = pre ++ st :: tail ∧ TRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) pre cp pp σ w ∧
-          OwnStepM A Q₀ Q hf st.c st.p w st.post ∧ st.own = true ∧
+          tr = pre ++ st :: tail ∧ TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) pre cp pp σ w ∧
+          OwnStepM A Ψ Q₀ Q hf st.c st.p w st.post ∧ st.own = true ∧
           (∀ st' ∈ pre, ∃ ob, LoanLive hf st'.post x ob) ∧ LoanLive hf w x om ∧
           InPlaceRun 0 o om ∧ OwnStepPublishes Q₀ hf st.c w st.post x ∧
           isUnshared om.1.rc = false) := by
   obtain ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, -, -, hfl⟩ :=
-    ApplyAux.nestRunMut hQ₀ hM fuel σ h hdom hd hl ht hidle hw
-  have hdp := htr.discipline_posts hd hQ₀ hM
+    ApplyAux.nestRunMut (Ψ := Ψ) hQ₀ hM fuel σ h hdom hd hl ht hidle hw
+  have hdp := htr.discipline_posts (Ψ := Ψ) hd hQ₀ hM
   exact ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, htr.loan_kept_or_published hd hQ₀ hM hx
     fun st hst ho =>
       ⟨by have := hfl st hst ho x; omega, fun hr => ((hdp st hst).reserved x hr).2.1 hQx⟩⟩
@@ -908,7 +918,7 @@ theorem ApplyAux.nestLoan {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} 
     (hdom : ApplyDom A Q Q hf S E fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q) :
     ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
-      TRun (OwnStep A Q hf) (OtherStep A Q hf) tr c p σ u ∧
+      TRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧
       u.g.V = V' ∧ u.g.rd = rd' ∧
       (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
       u.g.CallIdle ∧ ∀ x o, LoanLive hf σ x o → LoanTrace hf x o tr := by

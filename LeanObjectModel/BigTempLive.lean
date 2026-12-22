@@ -90,6 +90,8 @@ What is proved:
 
 namespace LeanObjectModel
 
+variable {Ψ : RetPolicy}
+
 /-! ## What a temporary step records -/
 
 /-- The entries a temporary step on `a` (`true` an increment,
@@ -215,47 +217,47 @@ no single-threaded object the caller protects, so for a protected `a`
 this models a multi-threaded (or persistent) argument; a protected
 single-threaded one, whose temporaries write its count, is outside it
 (the state-level `BigTempLive` admits any count). -/
-inductive TempRun (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (a : Nat) (s₀ : RunState)
+inductive TempRun (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) (a : Nat) (s₀ : RunState)
     (S₀ : List Nat) (n₀ : Nat) : List (Bool × Int) → List Nat → Nat → RunState → Prop
-  | done : TempRun A Q hf a s₀ S₀ n₀ [] S₀ n₀ s₀
+  | done : TempRun A Ψ Q hf a s₀ S₀ n₀ [] S₀ n₀ s₀
   | inc {log : List (Bool × Int)} {S : List Nat} {n : Nat} {s s' : RunState} {c p : Nat → Nat}
       {o : Obj} :
-      TempRun A Q hf a s₀ S₀ n₀ log S n s → OwnStep A Q hf c p s s' → (∀ q, c q = 0) →
+      TempRun A Ψ Q hf a s₀ S₀ n₀ log S n s → OwnStep A Ψ Q hf c p s s' → (∀ q, c q = 0) →
       (∀ q, p q = single a q) →
       s.g.V.heap a = some o → s'.g.V.heap = s.g.V.heap.setRc a (incRefN o.1.rc 1) →
       s'.g.L = s.g.L ++ tempEntry a o.1.rc true →
-      TempRun A Q hf a s₀ S₀ n₀ (log ++ [(true, o.1.rc)]) S (n + 1) s'
+      TempRun A Ψ Q hf a s₀ S₀ n₀ (log ++ [(true, o.1.rc)]) S (n + 1) s'
   | dec {log : List (Bool × Int)} {S : List Nat} {n : Nat} {s s' : RunState} {c p : Nat → Nat}
       {o : Obj} :
-      TempRun A Q hf a s₀ S₀ n₀ log S (n + 1) s → OwnStep A Q hf c p s s' →
+      TempRun A Ψ Q hf a s₀ S₀ n₀ log S (n + 1) s → OwnStep A Ψ Q hf c p s s' →
       (∀ q, c q = single a q) → (∀ q, p q = 0) →
       s.g.V.heap a = some o → (∃ rc', decRef o.1.rc = some rc' ∧ s'.g.V.heap = s.g.V.heap.setRc a rc') →
       s'.g.L = s.g.L ++ tempEntry a o.1.rc false →
-      TempRun A Q hf a s₀ S₀ n₀ (log ++ [(false, o.1.rc)]) S n s'
+      TempRun A Ψ Q hf a s₀ S₀ n₀ (log ++ [(false, o.1.rc)]) S n s'
   | own {log : List (Bool × Int)} {S : List Nat} {n : Nat} {s s' : RunState} {c p : Nat → Nat} :
-      TempRun A Q hf a s₀ S₀ n₀ log S n s → OwnStep A Q hf c p s s' → c a = 0 →
+      TempRun A Ψ Q hf a s₀ S₀ n₀ log S n s → OwnStep A Ψ Q hf c p s s' → c a = 0 →
       (∀ q ∈ S, c q = 0 ∧ p q = 0 ∧ s'.g.V.heap q = s.g.V.heap q) →
-      TempRun A Q hf a s₀ S₀ n₀ log S n s'
+      TempRun A Ψ Q hf a s₀ S₀ n₀ log S n s'
   | env {log : List (Bool × Int)} {S : List Nat} {n : Nat} {s s' : RunState} {c p : Nat → Nat} :
-      TempRun A Q hf a s₀ S₀ n₀ log S n s → OtherStep A Q hf c p s s' →
-      TempRun A Q hf a s₀ S₀ n₀ log S n s'
+      TempRun A Ψ Q hf a s₀ S₀ n₀ log S n s → OtherStep A Ψ Q hf c p s s' →
+      TempRun A Ψ Q hf a s₀ S₀ n₀ log S n s'
   | store {log : List (Bool × Int)} {S : List Nat} {n k q : Nat} {s s' : RunState}
       {c p : Nat → Nat} {o' : Obj} :
-      TempRun A Q hf a s₀ S₀ n₀ log S (n + k) s → OwnStep A Q hf c p s s' →
+      TempRun A Ψ Q hf a s₀ S₀ n₀ log S (n + k) s → OwnStep A Ψ Q hf c p s s' →
       AllocStep A c p s.g s'.g → q ≠ a →
       s.g.V.heap q = none → s'.g.V.heap q = some o' → o'.1.rc = 1 →
       (∀ y, c y = o'.2.refs.count y) → (∀ y, p y = single q y) → o'.2.refs.count a = k → 0 < k →
       (∀ x, x ≠ q → s'.g.V.heap x = s.g.V.heap x) → s'.g.L = s.g.L → (∀ q' ∈ S, c q' = 0) →
-      TempRun A Q hf a s₀ S₀ n₀ log (q :: S) n s'
+      TempRun A Ψ Q hf a s₀ S₀ n₀ log (q :: S) n s'
   | retire {log : List (Bool × Int)} {S : List Nat} {n q : Nat} {s s' : RunState}
       {c p : Nat → Nat} {o : Obj} :
-      TempRun A Q hf a s₀ S₀ n₀ log S n s → OwnStep A Q hf c p s s' → q ∈ S →
+      TempRun A Ψ Q hf a s₀ S₀ n₀ log S n s → OwnStep A Ψ Q hf c p s s' → q ∈ S →
       (∀ y, c y = single q y) → s.g.V.heap q = some o → s'.g.V.heap q = none →
       (∀ y, p y = o.2.refs.count y) → (∀ q' ∈ S, q' ≠ q → s'.g.V.heap q' = s.g.V.heap q') →
-      TempRun A Q hf a s₀ S₀ n₀ log (S.erase q) (n + o.2.refs.count a) s'
+      TempRun A Ψ Q hf a s₀ S₀ n₀ log (S.erase q) (n + o.2.refs.count a) s'
   | dropStored {log : List (Bool × Int)} {S : List Nat} {n q : Nat} {s s' : RunState}
       {c p : Nat → Nat} {o oa : Obj} :
-      TempRun A Q hf a s₀ S₀ n₀ log S n s → OwnStep A Q hf c p s s' → q ∈ S →
+      TempRun A Ψ Q hf a s₀ S₀ n₀ log S n s → OwnStep A Ψ Q hf c p s s' → q ∈ S →
       (∀ y, c y = single q y) → (∀ y, p y = 0) → s.g.V.heap q = some o → s'.g.V.heap q = none →
       0 < o.2.refs.count a →
       (∀ q' ∈ S, q' ≠ q → s'.g.V.heap q' = s.g.V.heap q') →
@@ -263,7 +265,7 @@ inductive TempRun (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (a : N
       (∃ oa' m, s'.g.V.heap a = some oa' ∧ decN oa.1.rc (o.2.refs.count a + m) = some oa'.1.rc) →
       (∃ L₂, s'.g.L = s.g.L ++ L₂ ∧
         ∀ y, (tempLogSkips a (decLog oa.1.rc (o.2.refs.count a))).count y ≤ L₂.count y) →
-      TempRun A Q hf a s₀ S₀ n₀ (log ++ decLog oa.1.rc (o.2.refs.count a)) (S.erase q) n s'
+      TempRun A Ψ Q hf a s₀ S₀ n₀ (log ++ decLog oa.1.rc (o.2.refs.count a)) (S.erase q) n s'
 
 /-! ## The entries by band -/
 
@@ -827,7 +829,7 @@ theorem LedgerStep.count_le {R : Nat → Prop} {L L' : List InFlight} {H' : Lean
 
 /-- The call's own step keeps every ledger entry that discounts no edge. -/
 theorem OwnStep.count_le {A : AddrProfile} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) {y : InFlight} (hy : y.src = none) :
+    (h : OwnStep A Ψ Q hf c p s s') (hinv : s.g.Inv) {y : InFlight} (hy : y.src = none) :
     s.g.L.count y ≤ s'.g.L.count y := by
   rcases h.facts_or hinv with hF | hw
   · exact (hF.ledger fun _ => False).count_le hy
@@ -835,7 +837,7 @@ theorem OwnStep.count_le {A : AddrProfile} {Q : Nat → Prop} {hf c p : Nat → 
     exact hW.ledger.1.count_le hy
 
 theorem OtherStep.count_le {A : AddrProfile} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Q hf c p s s') (hd : Discipline Q hf s) {y : InFlight} (hy : y.src = none) :
+    (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) {y : InFlight} (hy : y.src = none) :
     s.g.L.count y ≤ s'.g.L.count y := by
   obtain ⟨R, -, hL | ⟨_, _, _, -, -, -, -, -, -, -, hc⟩, -⟩ := h.step.ledger hd.deletions
   · rcases hL with hL | ⟨L₂, y', z, -, he, -⟩
@@ -907,7 +909,7 @@ reaches them, `OtherStep.keepHolder`; the call's own steps leave them as
 they are, `OwnStep.keepHolder`). -/
 theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a : Nat} {s₀ s : RunState}
     {S₀ S : List Nat} {n₀ n : Nat} {log : List (Bool × Int)}
-    (h : TempRun A Q hf a s₀ S₀ n₀ log S n s) (hd : Discipline Q hf s₀)
+    (h : TempRun A Ψ Q hf a s₀ S₀ n₀ log S n s) (hd : Discipline Q hf s₀)
     (hS₀ : S₀.Nodup ∧ ∀ q ∈ S₀, Holder s₀ q ∧ q ≠ a) :
     Discipline Q hf s ∧ (∀ y, (tempLogSkips a log).count y ≤ s.g.L.count y) ∧
       s₀.mine a + n ≤ s.mine a + n₀ ∧
@@ -1020,7 +1022,7 @@ assumes of the ledger, comes from the labels. -/
 theorem TempRun.bigTempLive {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a : Nat}
     {s₀ : RunState} {win : List (RunState × List (Bool × Int))}
     {S : RunState × List (Bool × Int) → List Nat}
-    (hrun : ∀ p ∈ win, ∃ n, TempRun A Q hf a s₀ [] 0 p.2 (S p) n p.1) (hd : Discipline Q hf s₀)
+    (hrun : ∀ p ∈ win, ∃ n, TempRun A Ψ Q hf a s₀ [] 0 p.2 (S p) n p.1) (hd : Discipline Q hf s₀)
     (hQ : Q a) (hw : ∀ p ∈ win, TempWord (p.2.map Prod.fst)) : BigTempLive a win S := by
   intro p hp
   obtain ⟨n, hr⟩ := hrun p hp
@@ -1040,7 +1042,7 @@ held is erased; at the call's boundary, its temporaries all closed,
 when with its residue (`BigTempLive.boundary`). -/
 theorem TempRun.boundary {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a : Nat}
     {s₀ s : RunState} {S : List Nat} {n : Nat} {log : List (Bool × Int)}
-    (h : TempRun A Q hf a s₀ [] 0 log S n s)
+    (h : TempRun A Ψ Q hf a s₀ [] 0 log S n s)
     (hd : Discipline Q hf s₀) (hQ : Q a) (hw : TempWord (log.map Prod.fst)) :
     ∃ L₀, s.g.L.Perm (L₀ ++ tempLogSkips a log) ∧
       let i := (tempLogSkips a log).count (.skippedInc a)

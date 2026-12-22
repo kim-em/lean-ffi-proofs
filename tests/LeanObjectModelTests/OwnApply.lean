@@ -143,7 +143,7 @@ theorem eDom (E : RuntimeEnv A) : ApplyDom A Q Q caller idSpecs E 3 s 0x40 [box 
 /-- **Two rounds of `lean_apply_n` as one caller run**
 (`ApplyAux.nestRun`), every domain discharged. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStep A Q caller) (OtherStep A Q caller) c p s u ∧ u.g.V = V₃ ∧ u.g.rd = rd ∧
+    GRun (OwnStep A [] Q caller) (OtherStep A [] Q caller) c p s u ∧ u.g.V = V₃ ∧ u.g.rd = rd ∧
       (∀ q, u.mine q + argRefs [0x40, box 0, box 3] q = s.mine q + resultRefs (box 0) q) ∧
       u.g.V.heap 0x40 = none ∧ u.mine 0x40 = 0 ∧ u.mine 0x300 = 1 := by
   have hdom := eDom E
@@ -196,7 +196,7 @@ of the two rounds, `eC`, the call's loan at the start, is not live at the
 end, its block freed, so the trace stops it at an own step of the call's
 after which no loan of `0x40` is live (which step is not checked). -/
 example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState) (st : RunStep),
-    TRun (OwnStep A Q caller) (OtherStep A Q caller) tr c p s u ∧ u.g.V = V₃ ∧ st ∈ tr ∧
+    TRun (OwnStep A [] Q caller) (OtherStep A [] Q caller) tr c p s u ∧ u.g.V = V₃ ∧ st ∈ tr ∧
       st.own = true ∧ ∀ ob, ¬ LoanLive caller st.post 0x40 ob := by
   obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, hlt⟩ :=
     ApplyAux.nestLoan 3 s (eApply E) (eDom E) disc laid toks (GState.callIdle_nil rfl) eArgs
@@ -218,7 +218,7 @@ theorem cLoan : LoanLive caller s 0x380 C := by
 is live at every state of the witness's trace and at the end, related
 to the start by an `InPlaceRun`. -/
 example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
-    TRun (OwnStep A Q caller) (OtherStep A Q caller) tr c p s u ∧ u.g.V = V₃ ∧
+    TRun (OwnStep A [] Q caller) (OtherStep A [] Q caller) tr c p s u ∧ u.g.V = V₃ ∧
       (∀ st ∈ tr, ∃ ob, LoanLive caller st.post 0x380 ob) ∧
       ∃ o', LoanLive caller u 0x380 o' ∧ InPlaceRun 0 C o' := by
   obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, hall, hend⟩ :=
@@ -383,7 +383,7 @@ one); the drop after the call then frees `mC` and its block, its domain
 at the code's end (`ResumeDropOK`) met, the entry-decided rest derived.
 The caller ends holding nothing. -/
 example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
-    GRun (OwnStep A mQ mhf) (OtherStep A mQ mhf) c p ms σ₃ ∧ σ₃.g.V = mV₃ ∧
+    GRun (OwnStep A [] mQ mhf) (OtherStep A [] mQ mhf) c p ms σ₃ ∧ σ₃.g.V = mV₃ ∧
       σ₃.g.V.heap 0x40 = none ∧ σ₃.g.V.blocks = [] ∧ σ₃.mine 0x40 = 0 := by
   obtain ⟨s₁, hOE, hV, hrd, hm, hheld, hL, hmk₁, -, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
     OverCall.composeRun (A := A) (Q := mQ) (hf := mhf) (k := 1) (args := [box 0, box 3]) ms
@@ -408,7 +408,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
   have hh40 : s₁.g.held 0x40 = 2 := by rw [hheld]; decide
   have hκV : (s₁.callee a).g.V = mV := hV
   have hκrd : (s₁.callee a).g.rd = mrd := hrd
-  have hstep := OtherStep.releaseLive (A := A) (s := s₁.callee a) hdc hlc ht₁ (a := 0x40) (o := mC) (rc' := -1)
+  have hstep := OtherStep.releaseLive (Ψ := [(mQ, mhf)]) (A := A) (s := s₁.callee a) hdc hlc ht₁ (a := 0x40) (o := mC) (rc' := -1)
     (by show a 0x40 + (mhf 0x40 + (s₁.mine 0x40 - a 0x40)) + s₁.g.markHeld 0x40 +
           s₁.g.pendHeld 0x40 + s₁.g.L.count (.incPending 0x40) < s₁.g.held 0x40
         rw [GState.markHeld_nil (by rw [hmk₁]; rfl), GState.pendHeld_nil hp₁, hi₁, ha, hm40, hh40]
@@ -685,7 +685,7 @@ theorem sDom (E : RuntimeEnv A) : ApplyDom A Q Q caller dSpecs E 3 s 0x100 [box 
 arm's drop of `B` (an own drop of an object argument) in one run, `sC`
 left at count 1 and the call holding none of the three. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStep A Q caller) (OtherStep A Q caller) c p s u ∧ u.g.V = sV₄ ∧ u.g.rd = srd₄ ∧
+    GRun (OwnStep A [] Q caller) (OtherStep A [] Q caller) c p s u ∧ u.g.V = sV₄ ∧ u.g.rd = srd₄ ∧
       u.mine 0x100 = 0 ∧ u.mine 0x300 = 0 ∧ u.mine 0x380 = 1 := by
   obtain ⟨c, p, u, hrun, hV, hrd, hm, -⟩ := ApplyAux.nestRun (fun _ h => h) (fun _ h h' => absurd h h') 3 s (sApply E) (sDom E) disc laid toks (GState.callIdle_nil rfl)
     (fun q => by
@@ -801,7 +801,7 @@ theorem qdom : DecEachDom A mQ mhf qs [0x40, 0x40] := by
 
 /-- **Two drops in turn, the second freeing** (`DecEach.ownRun`). -/
 example : ∃ (c : Nat → Nat) (u : RunState),
-    GRun (OwnStep A mQ mhf) (OtherStep A mQ mhf) c (fun _ => 0) qs u ∧ u.g.V = mV₃ ∧
+    GRun (OwnStep A [] mQ mhf) (OtherStep A [] mQ mhf) c (fun _ => 0) qs u ∧ u.g.V = mV₃ ∧
       u.g.V.heap 0x40 = none ∧ u.mine 0x40 = 0 := by
   obtain ⟨c, u, hrun, hV, -, hm, -, -⟩ := DecEach.ownRun (A := A) qs
     (show DecEach [0x40, 0x40] mV mrd mV₃ mrd₁ from ⟨mV₁, mrd₁, qdec, mV₃, mrd₁, mdrop, rfl, rfl⟩)
@@ -902,9 +902,9 @@ theorem ptoks : ps.g.TokensOK := by
 /-- **Another thread's release beside a parked reference**: an
 `OtherStep` (`OtherStep.releaseLive`, `markHeld` 1), keeping the
 discipline, the marking and its parked reference. -/
-example : ∃ t : RunState, OtherStep A mQ mhf (single 0x40) (fun _ => 0) ps t ∧
+example : ∃ t : RunState, OtherStep A [] mQ mhf (single 0x40) (fun _ => 0) ps t ∧
     Discipline mQ mhf t ∧ t.g.V = mV₁ ∧ t.g.held 0x40 = 1 ∧ t.g.markHeld 0x40 = 1 := by
-  have hstep := OtherStep.releaseLive (A := A) (s := ps) pdisc plaid ptoks (a := 0x40) (o := mC)
+  have hstep := OtherStep.releaseLive (Ψ := []) (A := A) (s := ps) pdisc plaid ptoks (a := 0x40) (o := mC)
     (rc' := -1) (by rw [ps_markHeld, GState.pendHeld_nil rfl]; decide) (ps_not_reserved _) rfl
     (by decide) (by decide) (.inr ⟨by decide, ps_not_marked _⟩) mrel
   refine ⟨_, hstep, (hstep.discipline pdisc).2.1, rfl, by decide, ?_⟩
@@ -1144,24 +1144,24 @@ reference (`OtherStep.releaseLive`): the view and bytes are `rs`'s, the
 call holds two references to `rC`, and the callee's frame at an entry
 there, its argument a scalar, holds all three. -/
 theorem rRetainRelease : ∃ (c p : Nat → Nat) (t : RunState),
-    GRun (OwnStep A rQ rhf) (OtherStep A rQ rhf) c p rs t ∧ t.g.V = rV ∧ t.g.rd = rrd ∧
+    GRun (OwnStep A [] rQ rhf) (OtherStep A [] rQ rhf) c p rs t ∧ t.g.V = rV ∧ t.g.rd = rrd ∧
       t.mine 0x40 = 2 ∧ Discipline rQ rhf t ∧ t.g.CallIdle := by
   have hX : ¬ (0x40 ∈ rs.g.D ∨ ¬ Visible rhf rs 0x40) := fun h =>
     h.elim (fun h => by cases h) fun hn => hn (.root (.inl (by decide)))
-  obtain ⟨K₁, -, hK₁, -, hrun₁⟩ := OwnStep.incEachRun (A := A) (Q := rQ) (hf := rhf)
-    (env := OtherStep A rQ rhf) [0x40] rs rInc rdisc.inv (GState.callIdle_nil rfl) fun w hw => by
+  obtain ⟨K₁, -, hK₁, -, hrun₁⟩ := OwnStep.incEachRun (Ψ := []) (A := A) (Q := rQ) (hf := rhf)
+    (env := OtherStep A [] rQ rhf) [0x40] rs rInc rdisc.inv (GState.callIdle_nil rfl) fun w hw => by
       simp only [List.mem_singleton] at hw; subst hw
       refine ⟨fun h => (by cases h), AllocView.LaidOff.countWordAt rlaid rfl hX,
         AllocView.LaidOff.countApart rlaid (rfl : rs.g.V.heap 0x40 = some rC),
         OwnedReach.root (Or.inl (by decide)), fun _ o ho => ?_⟩
       rw [show rs.g.V.heap 0x40 = some rC from rfl] at ho; cases ho; decide
-  replace hrun₁ := hrun₁.anyM (Qm := rQ)
+  replace hrun₁ := hrun₁.anyM (Ψ := []) (Qm := rQ)
   have hd₁ := (hrun₁.call rdisc).1
   have hl₁ := hrun₁.laid rdisc rlaid
   have ht₁ := hrun₁.tokens rdisc rlaid rtoks
   have hK0 : K₁.count (.incPending 0x40) = 0 := List.count_eq_zero.mpr fun hx => by
     obtain ⟨⟨c, e | e⟩, -⟩ := hK₁ _ hx <;> cases e
-  have hstep := OtherStep.releaseLive (A := A) hd₁ hl₁ ht₁ (a := 0x40) (o := rCi) (rc' := -3)
+  have hstep := OtherStep.releaseLive (Ψ := []) (A := A) hd₁ hl₁ ht₁ (a := 0x40) (o := rCi) (rc' := -3)
     (by
       rw [GState.markHeld_nil rfl, GState.pendHeld_nil rfl]
       simp [hK0, rs, rmine, rhf, rheld, heldOf, List.lookup])
@@ -1174,9 +1174,9 @@ theorem rRetainRelease : ∃ (c p : Nat → Nat) (t : RunState),
 /-- From an entry at `rV` whose callee's frame holds all three of `rC`'s
 references, no run of the callee leaves `rC` at `-2`: no other thread
 holds one to release (`GRun.call`'s `Rely`). -/
-theorem r_no_release {hf c p : Nat → Nat} {κ t : RunState} (hd : Discipline rQ hf κ)
+theorem r_no_release {Ψ : RetPolicy} {hf c p : Nat → Nat} {κ t : RunState} (hd : Discipline rQ hf κ)
     (h3 : hf 0x40 = 3) (hκ : κ.g.V = rV)
-    (hrun : GRun (OwnStep A rQ hf) (OtherStep A rQ hf) c p κ t)
+    (hrun : GRun (OwnStep A Ψ rQ hf) (OtherStep A Ψ rQ hf) c p κ t)
     {o : Obj} (ht : t.g.V.heap 0x40 = some o) : o.1.rc ≠ -2 := by
   obtain ⟨-, -, -, -, hR⟩ := hrun.call hd
   obtain ⟨-, hc⟩ := hR 0x40 rfl
@@ -1194,11 +1194,11 @@ outcome, `rC` at `-2`. A code run (`CodeRunsAt`) asked at every entry
 of the call's view and bytes reached from `rs` would ask it there;
 `CodeLiftsAt` asks it at the one entry `OverEntry` names. -/
 example : ∃ (c p : Nat → Nat) (t : RunState),
-    GRun (OwnStep A rQ rhf) (OtherStep A rQ rhf) c p rs t ∧ t.g.V = rV ∧ t.g.rd = rrd ∧
+    GRun (OwnStep A [] rQ rhf) (OtherStep A [] rQ rhf) c p rs t ∧ t.g.V = rV ∧ t.g.rd = rrd ∧
       Discipline rQ (t.calleeHf rhf (argRefs [box 0])) (t.callee (argRefs [box 0])) ∧
       ∀ (c' p' : Nat → Nat) (u : RunState),
-        GRun (OwnStep A rQ (t.calleeHf rhf (argRefs [box 0])))
-          (OtherStep A rQ (t.calleeHf rhf (argRefs [box 0]))) c' p' (t.callee (argRefs [box 0])) u →
+        GRun (OwnStep A [(rQ, rhf)] rQ (t.calleeHf rhf (argRefs [box 0])))
+          (OtherStep A [(rQ, rhf)] rQ (t.calleeHf rhf (argRefs [box 0]))) c' p' (t.callee (argRefs [box 0])) u →
         ∀ o, u.g.V.heap 0x40 = some o → o.1.rc ≠ -2 := by
   obtain ⟨c, p, t, hrun, hV, hrd, hm, hd, hti⟩ := rRetainRelease
   have ha : ∀ q, argRefs [box 0] q = 0 := argRefs_take
@@ -1546,7 +1546,7 @@ marking may not park (`OtherStep.notPending`, unguarded: `B` is none of
 the caller's frame's). -/
 theorem kStart_not_other {σ : RunState} (hmk : σ.g.marks = []) (hm : σ.mine 0x300 = 1)
     (hh : σ.g.held 0x300 = 2) (hi : σ.g.L.count (.incPending 0x300) = 1) :
-    ¬ OtherStep A kQ khf (fun _ => 0) (fun _ => 0) σ
+    ¬ OtherStep A [] kQ khf (fun _ => 0) (fun _ => 0) σ
       ⟨{ σ.g with marks := σ.g.marks ++ [kmark] }, σ.mine, σ.mineTok, σ.hfTok⟩ := by
   intro h
   have h1 := h.notPending 0x300
@@ -1565,10 +1565,10 @@ second round's domain holds; another thread's marking could start there
 no other thread's step (`kStart_not_other`): the other threads' one
 reference to `B` is the one whose increment is pending. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (σ₃ : RunState),
-    GRun (OwnStep A kQ khf) (OtherStep A kQ khf) c p ks σ₃ ∧
+    GRun (OwnStep A [] kQ khf) (OtherStep A [] kQ khf) c p ks σ₃ ∧
       ApplyDom A kQ kQ khf idSpecs E 1 σ₃ 0x100 [box 3] ∧
       MarkSplit A kQ σ₃.g { σ₃.g with marks := σ₃.g.marks ++ [kmark] } ∧
-      ¬ OtherStep A kQ khf (fun _ => 0) (fun _ => 0) σ₃
+      ¬ OtherStep A [] kQ khf (fun _ => 0) (fun _ => 0) σ₃
         ⟨{ σ₃.g with marks := σ₃.g.marks ++ [kmark] }, σ₃.mine, σ₃.mineTok, σ₃.hfTok⟩ := by
   obtain ⟨s₁, hOE, hV, hrd, -, -, hL, hmk₁, -, -, -, -, -, -, -, -, hk⟩ :=
     OverCall.composeRun (A := A) (Q := kQ) (hf := khf) (k := 1) (args := [0x100, box 3]) ks
@@ -1954,7 +1954,7 @@ theorem xDom_not (E : RuntimeEnv A) : ¬ ApplyDom A xQ xQ xhf idSpecs E 1 xs (bo
 `xX` at the end is related to `xX` at the start by an `InPlaceRun` at
 the caller's frame's one reference, its count moved from 2 to 1. -/
 example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
-    TRun (OwnStepM A xQ₀ xQ xhf) (OtherStep A xQ xhf) tr c p xs u ∧ u.g.V = xV₁ ∧
+    TRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) tr c p xs u ∧ u.g.V = xV₁ ∧
       ∃ o', u.g.V.heap 0x40 = some o' ∧ InPlaceRun (xhf 0x40) xX o' ∧ o'.1.rc = 1 := by
   obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, -, hip, -⟩ := ApplyAux.nestRunMut (A := A)
     (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 xs (xApply E) (xDom E) xdisc xlaid
@@ -2202,7 +2202,7 @@ theorem yDom_not (E : RuntimeEnv A) : ¬ ApplyDom A xQ xQ xhf dSpecs E 1 ys 0x10
   simp only [show applyCase ([] : List Nat).length 2 [0x40, box 0].length = .exact by decide] at h
   obtain ⟨hR, hC⟩ := h
   obtain ⟨s₁, hRE, hV, hrd, -, -, -, hidle, -, -, -, hdc, hlc, -⟩ :=
-    ReleaseClosure.nestRun (args := [0x40, box 0]) ys yrel rfl ydisc (fun _ h => h)
+    ReleaseClosure.nestRun (Ψ := []) (args := [0x40, box 0]) ys yrel rfl ydisc (fun _ h => h)
       (fun _ h h' => absurd h h') ylaid (GState.callIdle_nil rfl) (fun q => by
         rw [argRefs_cons_obj (by decide), argRefs_cons_scalar (box_isScalar 0)]
         by_cases e1 : q = 0x40
@@ -2242,7 +2242,7 @@ theorem yLoan : LoanLive xhf ys 0x40 yX := by
 by an `InPlaceRun` at the caller's frame's one reference, its count
 moved from 3 to 2. -/
 example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
-    TRun (OwnStepM A xQ₀ xQ xhf) (OtherStep A xQ xhf) tr c p ys u ∧ u.g.V = yV₂ ∧
+    TRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) tr c p ys u ∧ u.g.V = yV₂ ∧
       ∃ o', u.g.V.heap 0x40 = some o' ∧ InPlaceRun (xhf 0x40) yX o' ∧ o'.1.rc = 2 := by
   obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, -, hip, -⟩ := ApplyAux.nestRunMut (A := A)
     (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 ys (yApply E) (yDom E) ydisc ylaid
@@ -2258,7 +2258,7 @@ code drops the reference to `yX` passed to it (the end at `yV₂`, `yX` at
 count 2), while `yX` stays the call's loan at every state and at the
 end, by its other reference, the end idle. -/
 example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
-    TRun (OwnStepM A xQ₀ xQ xhf) (OtherStep A xQ xhf) tr c p ys u ∧ u.g.V = yV₂ ∧
+    TRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) tr c p ys u ∧ u.g.V = yV₂ ∧
       u.g.CallIdle ∧ (∀ st ∈ tr, ∃ ob, LoanLive xhf st.post 0x40 ob) ∧
       ∃ o', LoanLive xhf u 0x40 o' ∧ InPlaceRun 0 yX o' ∧ o'.1.rc = 2 := by
   obtain ⟨tr, c, p, u, htr, hV, -, -, -, hui, hall, o', hl', hrun⟩ := ApplyAux.nestKept (A := A)

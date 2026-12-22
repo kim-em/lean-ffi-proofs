@@ -57,7 +57,7 @@ exchange, the result's `mark_mt`, and waiting for another thread's
 
 namespace LeanObjectModel
 
-variable {A : AddrProfile}
+variable {A : AddrProfile} {Ψ : RetPolicy}
 
 /-- An object the call or its caller holds is visible, off the deletion
 list, with no `stale` entry from it. -/
@@ -120,7 +120,7 @@ theorem OwnStepM.thunkClaim {Q Qm : Nat → Prop} {hf : Nat → Nat} (σ : RunSt
     (hkeep : ∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
       ¬ OwnedReach σ.g.V.heap σ.g.L (fun _ => True) (· = c) a)
     (hw : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz : WordAt rd₁ (t + 16) 0) (hidle : σ.g.CallIdle) :
-    OwnStepM A (fun a => Q a ∧ a ≠ t) Qm hf (fun _ => 0) (argRefs [c]) σ (σ.thunkClaim t hdr size c rd₁) := by
+    OwnStepM A Ψ (fun a => Q a ∧ a ≠ t) Qm hf (fun _ => 0) (argRefs [c]) σ (σ.thunkClaim t hdr size c rd₁) := by
   obtain ⟨-, -, hD, hst⟩ := hd.held_clean (t := t) (by omega)
   have hX : ¬ (t ∈ σ.g.D ∨ ¬ Visible hf σ t) := fun h => h.elim hD fun h => h (.root (.inl (by omega)))
   have hlaid := AllocView.LaidOff.clearThunkSlot hl hX ht hw hz
@@ -157,7 +157,7 @@ theorem OwnStepM.thunkValue {Q Qm : Nat → Prop} {hf : Nat → Nat} (u : RunSta
     (hft : 1 ≤ hf t) (ht : u.g.V.heap t = some (hdr, .sealed .thunk size [0, 0])) (hr0 : r ≠ 0)
     (hrw : r < addrSpace) (hpos : isUnshared hdr.rc = true) (hm : ∀ q, argRefs [r] q ≤ u.mine q)
     (hw : WritesOnly u.g.rd rd' (t + 8) 8) (hv : WordAt rd' (t + 8) r) (hidle : u.g.CallIdle) :
-    OwnStepM A (fun a => Q a ∧ a ≠ t) Qm hf (argRefs [r]) (fun _ => 0) u (u.thunkStore t hdr size r rd') := by
+    OwnStepM A Ψ (fun a => Q a ∧ a ≠ t) Qm hf (argRefs [r]) (fun _ => 0) u (u.thunkStore t hdr size r rd') := by
   obtain ⟨-, -, hD, hst⟩ := hd.held_clean (t := t) (by omega)
   have hX : ¬ (t ∈ u.g.D ∨ ¬ Visible hf u t) := fun h => h.elim hD fun h => h (.root (.inl (by omega)))
   have hlaid := AllocView.LaidOff.setThunkValue hl hX ht hw hv hrw
@@ -186,7 +186,7 @@ theorem OwnStepM.thunkValue {Q Qm : Nat → Prop} {hf : Nat → Nat} (u : RunSta
 from a state of the discipline: it is the call's thread's alone
 (`Discipline.owned`), which another thread's step cannot change. -/
 theorem OtherStep.unshared_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Q hf c p s s') (hd : Discipline Q hf s) {a : Nat} {o : Obj} (hq : Q a)
+    (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) {a : Nat} {o : Obj} (hq : Q a)
     (ho : s.g.V.heap a = some o) (hu : isUnshared o.1.rc = true) : s'.g.V.heap a = s.g.V.heap a := by
   refine Classical.byContradiction fun hne => ?_
   rcases h.access_heap a hne with h0 | hacc | ⟨-, hdacc⟩ | ⟨-, hrs⟩ | ⟨-, hpr⟩
@@ -203,7 +203,7 @@ call's own steps share nothing of `Q` (`NoNewShared`; its own marking
 writes only what it reserves, none of `Q`), and the other threads'
 leave it as it is (`OtherStep.unshared_eq`). -/
 theorem GRun.unshared_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s) {a : Nat}
+    (h : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p s s') (hd : Discipline Q hf s) {a : Nat}
     (hq : Q a) : (∀ o, s.g.V.heap a = some o → isUnshared o.1.rc = true) →
       ∀ o', s'.g.V.heap a = some o' → isUnshared o'.1.rc = true := by
   induction h with
@@ -308,7 +308,7 @@ theorem ThunkForce.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} 
     (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle)
     (hQt : Q t) (hft : 1 ≤ hf t) :
     ∃ (c p : Nat → Nat) (u : RunState),
-      GRun (OwnStepM A (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Q hf) c p σ u ∧
+      GRun (OwnStepM A Ψ (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Ψ Q hf) c p σ u ∧
       u.g.V = V' ∧ u.g.rd = rd' ∧ u.mine = σ.mine ∧ u.hfTok = σ.hfTok ∧
       Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle := by
   obtain ⟨hdr, size, c, ht, hc0, rd₁, hw1, hz1, V₂, rd₂, hdr₂, happ, ht2, rfl, hw2, hv2⟩ := h
@@ -319,7 +319,7 @@ theorem ThunkForce.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} 
     have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
     subst this; omega
   -- the claim
-  have hs1 := OwnStepM.thunkClaim (A := A) (Qm := Q) σ hd hl hQt hft ht hc0 hpos hkeep hw1 hz1 hidle
+  have hs1 := OwnStepM.thunkClaim (Ψ := Ψ) (A := A) (Qm := Q) σ hd hl hQt hft ht hc0 hpos hkeep hw1 hz1 hidle
   obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
   have hl₁ := hs1.laid (hd.mono hQ₀) hl
   have ht₁ := hs1.tokens hl htk
@@ -328,11 +328,11 @@ theorem ThunkForce.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} 
     rw [show c :: [box 0] = [c] ++ [box 0] from rfl, argRefs_append, argRefs_singleton (box 0)]
     simp [RunState.thunkClaim, resultRefs, box_isScalar]
   obtain ⟨c₂, p₂, u, hrun, huV, hurd, hum, huhf, hui⟩ :=
-    ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2
+    ApplyAux.nestRun (Ψ := Ψ) (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2
       (σ.thunkClaim t hdr size c rd₁) happ.2 hAD hd₁ hl₁ ht₁ hidle hargs
   replace hrun := hrun.of_above
-  obtain ⟨hdu, -, -, -, hR⟩ := hrun.call hd₁
-  have hlu := hrun.laid hd₁ hl₁
+  obtain ⟨hdu, -, -, -, hR⟩ := hrun.call (Ψ := Ψ) hd₁
+  have hlu := hrun.laid (Ψ := Ψ) hd₁ hl₁
   have htu := hrun.tokens hd₁ hl₁ ht₁
   have hmu : ∀ q, u.mine q = σ.mine q + resultRefs r q := fun q => by
     have := hum q
@@ -351,7 +351,7 @@ theorem ThunkForce.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} 
   obtain ⟨hr0, hrw⟩ := RunState.result_word hdu hlu (fun q => by rw [hmu q]; omega)
     (hscal r V₂ rd₂ happ)
   -- the store
-  have hs3 := OwnStepM.thunkValue (A := A) (Qm := Q) u hdu hlu hQt hft ht2' hr0 hrw hpos₂
+  have hs3 := OwnStepM.thunkValue (Ψ := Ψ) (A := A) (Qm := Q) u hdu hlu hQt hft ht2' hr0 hrw hpos₂
     (fun q => by rw [argRefs_singleton, hmu q]; omega) (by rw [hurd]; exact hw2) hv2 hui
   obtain ⟨-, hd₃, -, -⟩ := hs3.discipline_mut hQ₀ hM hdu
   refine ⟨_, _, _, .own hs1 ((hrun.mono (fun _ _ _ _ h => OwnStepM.mono hQ₀ h) (fun _ _ _ _ h => h)).append
@@ -374,7 +374,7 @@ theorem OwnStepM.incRun {Q Qm : Nat → Prop} {hf : Nat → Nat}
     {V' : AllocView} {rd' : ByteReader} (h : Inc w s.g.V s.g.rd (.ok (V', rd'))) (hinv : s.g.Inv)
     (hidle : s.g.CallIdle) (hwD : ¬ IsScalar w → w ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd w ∧ s.g.V.CountApart w ∧
       CallAccessible hf s w ∧ (Q w → ∀ o, s.g.V.heap w = some o → o.1.rc ≤ 0)) :
-    ∃ (c p : Nat → Nat) (u : RunState), GRun (OwnStepM A Q Qm hf) env c p s u ∧ u.g.V = V' ∧
+    ∃ (c p : Nat → Nat) (u : RunState), GRun (OwnStepM A Ψ Q Qm hf) env c p s u ∧ u.g.V = V' ∧
       u.g.rd = rd' ∧ (∀ q, u.mine q = s.mine q + resultRefs w q) ∧ u.mineTok = s.mineTok ∧
       u.hfTok = s.hfTok ∧ u.g.Inv ∧ u.g.CallIdle := by
   by_cases hs : IsScalar w
@@ -393,7 +393,7 @@ theorem OwnStepM.incRun {Q Qm : Nat → Prop} {hf : Nat → Nat}
     s.g.L ++ List.replicate (incSkipped o.1.rc 1) (.skippedInc w), s.g.D, s.g.dels, s.g.raw,
     s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + (if q = w then 1 else 0), s.mineTok, s.hfTok⟩
   have hinv₁ : s₁.g.Inv := by simpa [GState.Inv] using hG
-  have hst₁ : OwnStepM A Q Qm hf (fun _ => 0) (fun q => if q = w then 1 else 0) s s₁ :=
+  have hst₁ : OwnStepM A Ψ Q Qm hf (fun _ => 0) (fun q => if q = w then 1 else 0) s s₁ :=
     OwnPrimStep.ownStep ⟨⟨.incRefN hD ho hrr ⟨o, ho, hok, hrr, hbytes, hhdr, fun _ => hca⟩
         (fun _ _ _ => hca) (by decide) hinc, rfl, rfl, hinv₁, rfl, rfl, rfl, rfl, rfl⟩,
       fun x ox hq hx hpos => by
@@ -438,7 +438,7 @@ theorem ThunkGetAny.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
     (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle)
     (hQt : Q t) (hft : 1 ≤ hf t) :
     ∃ (c p : Nat → Nat) (u : RunState),
-      GRun (OwnStepM A (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Q hf) c p σ u ∧
+      GRun (OwnStepM A Ψ (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Ψ Q hf) c p σ u ∧
       u.g.V = V' ∧ u.g.rd = rd' ∧ u.mine = σ.mine ∧ u.hfTok = σ.hfTok ∧
       Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle := by
   obtain ⟨hdr, size, v, c, ht, h⟩ := h
@@ -479,7 +479,7 @@ theorem ThunkGetOwn.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
     (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle)
     (hQt : Q t) (hft : 1 ≤ hf t) :
     ∃ (c p : Nat → Nat) (u : RunState),
-      GRun (OwnStepM A (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Q hf) c p σ u ∧
+      GRun (OwnStepM A Ψ (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Ψ Q hf) c p σ u ∧
       u.g.V = V' ∧ u.g.rd = rd' ∧ (∀ q, u.mine q = σ.mine q + resultRefs r q) ∧
       u.hfTok = σ.hfTok ∧ u.g.Inv ∧ u.g.CallIdle := by
   obtain ⟨V₁, rd₁, hget, hinc⟩ := h
@@ -520,7 +520,7 @@ theorem ThunkGetOwn.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
     obtain ⟨h1, h2, h3, h4⟩ := hdu.incDomain_held hlu (t := t) (by omega) ho hmem
     exact ⟨h1, h2, h3, h4, hQr⟩
   obtain ⟨c₂, p₂, w, hrun₂, hwV, hwrd, hwm, -, hwhf, hwinv, hwi⟩ :=
-    OwnStepM.incRun (Q := fun a => Q a ∧ a ≠ t) (Qm := Q) (hf := hf) (env := OtherStep A Q hf) u
+    OwnStepM.incRun (Q := fun a => Q a ∧ a ≠ t) (Qm := Q) (hf := hf) (env := OtherStep A Ψ Q hf) u
       (by rw [huV, hurd]; exact hinc) hdu.inv hui hdomR
   exact ⟨_, _, w, hrun.append hrun₂, hwV, hwrd, fun q => by rw [hwm, hum], by rw [hwhf, huhf], hwinv,
     hwi⟩

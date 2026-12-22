@@ -239,7 +239,7 @@ theorem changed₁ {x : Nat} (hx : s₀.g.Changed s₁.g x) : x = 0x300 :=
 
 /-- The third thread's update is another thread's step: it changes only
 its own box, which it alone holds. -/
-theorem step₁ : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₀ s₁ := by
+theorem step₁ {Ψ : RetPolicy} : OtherStep A Ψ Q hf (fun _ => 0) (fun _ => 0) s₀ s₁ := by
   refine ⟨.update upd₁, RunState.notCall_of_nil rfl rfl fun q => ?_,
     RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_,
     fun x o' y hx hy => ?_, fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
@@ -326,7 +326,7 @@ theorem upd₂ : UpdateStep A Q (single 0x40) (fun _ => 0) s₁.g s₂.g 0x100 (
   objAt _ := enc₂.1 (0x100, X [0x40]) (by simp [l₂])
   padded _ _ _ h := nomatch h
 
-theorem own₂ : OwnStep A Q hf (single 0x40) (fun _ => 0) s₁ s₂ :=
+theorem own₂ {Ψ : RetPolicy} : OwnStep A Ψ Q hf (single 0x40) (fun _ => 0) s₁ s₂ :=
   .update upd₂ (.inl (by decide))
     ⟨fun h => absurd (accessible_only (.inr (.inl rfl)) h) (by decide), not_delAccess (.inr (.inl rfl))⟩
     (fun q => by
@@ -337,7 +337,7 @@ theorem own₂ : OwnStep A Q hf (single 0x40) (fun _ => 0) s₁ s₂ :=
 
 def tr : List RunStep := [⟨false, fun _ => 0, fun _ => 0, s₁⟩, ⟨true, single 0x40, fun _ => 0, s₂⟩]
 
-theorem run : TRun (OwnStep A Q hf) (OtherStep A Q hf) tr
+theorem run {Ψ : RetPolicy} : TRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) tr
     (fun q => single 0x40 q + (fun _ => 0) q) (fun q => (fun _ => 0) q + (fun _ => 0) q) s₀ s₂ :=
   .env step₁ (.own own₂ (.done _))
 
@@ -354,7 +354,7 @@ other thread's step leaving the array as it was, the push an
 `InPlaceStep`; not stopped, since it is live at the end. -/
 theorem loan_live : ∃ o₁ o₂, LoanLive hf s₁ 0x100 o₁ ∧ o₁ = X [] ∧ LoanLive hf s₂ 0x100 o₂ ∧
     InPlaceStep 0 o₁ o₂ ∧ o₂ = X [0x40] := by
-  have ht := run.loan discipline₀ (fun _ h => h) (fun _ h => h.elim) loan₀
+  have ht := run.loan (Ψ := []) discipline₀ (fun _ h => h) (fun _ h => h.elim) loan₀
   rcases ht with _ | ⟨hl₁, -, -, ht⟩ | ⟨h, -⟩
   · rename_i o₁
     rcases ht with _ | ⟨hl₂, hs₂, -, -⟩ | ⟨-, hstop⟩
@@ -383,7 +383,7 @@ across the other thread's step, then stopped at the call's own step,
 which moves the box's last reference of the call's into the array's
 slot (the box is not freed). -/
 theorem loanB_stops : LoanLive hf s₁ 0x40 Bx ∧ ∀ o, ¬ LoanLive hf s₂ 0x40 o := by
-  have ht := run.loan discipline₀ (fun _ h => h) (fun _ h => h.elim) loanB₀
+  have ht := run.loan (Ψ := []) discipline₀ (fun _ h => h) (fun _ h => h.elim) loanB₀
   have hstop : ∀ o, ¬ LoanLive hf s₂ 0x40 o := fun o h => absurd h.2.1 (by decide)
   rcases ht with _ | ⟨hl₁, -, heq, ht⟩ | ⟨h, -⟩
   · rename_i o₁

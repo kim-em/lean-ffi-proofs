@@ -19,7 +19,7 @@ the steps that keep it so.
 
 namespace LeanObjectModel
 
-variable {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat}
+variable {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat}
 
 theorem ledgerAt_nonneg {L : List InFlight} {a : Nat} (h : ∀ y ∈ L, y.target = a → 0 < y.weight) :
     0 ≤ ledgerAt L a := by
@@ -115,7 +115,7 @@ theorem LedgerStep.newPos {R : Nat → Prop} {L L' : List InFlight} {H' : LeanHe
 unchanged, no non-`stale` entry but positive corrections (a marking's
 steps, `EnvStep.mark` and `EnvStep.walk`, write a count they mark, so
 such an object is not among them). -/
-theorem EnvStep.newPos {c p : Nat → Nat} {s s' : GState} (h : EnvStep A Q hf c p s s')
+theorem EnvStep.newPos {c p : Nat → Nat} {s s' : GState} (h : EnvStep A Ψ Q hf c p s s')
     (hsh : s.DelShape) {q : Nat} {o : Obj} (ho : s.V.heap q = some o) (hrc : o.1.rc = 1)
     (hH : s'.V.heap q = s.V.heap q) :
     ∀ x ∈ s'.L, x.target = q → x.src = none → x ∈ s.L ∨ 0 < x.weight := by
@@ -192,7 +192,7 @@ def Holder (s : RunState) (q : Nat) : Prop :=
 
 /-- **The call's own step keeps a holder it does not touch**: consuming
 and producing no reference to it, its heap entry unchanged. -/
-theorem OwnStep.keepHolder {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
+theorem OwnStep.keepHolder {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Ψ Q hf c p s s')
     (hd : Discipline Q hf s) {q : Nat} (hx : Holder s q) (hc : c q = 0) (hp : p q = 0)
     (hH : s'.g.V.heap q = s.g.V.heap q) : Holder s' q := by
   have hd' := (h.discipline hd).2.1
@@ -200,7 +200,7 @@ theorem OwnStep.keepHolder {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A 
   rcases h.facts_or hd.inv with hF | hw
   rotate_left
   · -- a step of the call's own marking: the counts and the `stale` entries kept
-    have he : EnvStep A Q hf (fun _ => 0) (fun _ => 0) s.g s'.g := .walk hw.step
+    have he : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s.g s'.g := .walk hw.step
     obtain ⟨⟨⟨o, ho, hrc⟩, hm1, hh1, -⟩, hst⟩ := hx
     have ho' : s'.g.V.heap q = some o := by rw [hH, ho]
     have hh' : s'.g.held q = 1 := by rw [hw.step.held]; exact hh1
@@ -228,7 +228,7 @@ theorem OwnStep.keepHolder {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A 
 cannot reach them (`GlobalExclusive.not_accessible`,
 `GlobalExclusive.not_delAccess`), and no marking reserves them, the
 call seeing them (`Discipline.reserved`). -/
-theorem OtherStep.keepHolder {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
+theorem OtherStep.keepHolder {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
     (hd : Discipline Q hf s) {q : Nat} (hx : Holder s q) :
     Holder s' q ∧ s'.g.V.heap q = s.g.V.heap q := by
   have hd' := (h.discipline hd).2.1
@@ -314,7 +314,7 @@ theorem Prim.heap_keep {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : 
 /-- The call's own step for protected objects `Q'` is one for any fewer
 `Q`, its marking's check (`Qm`) kept. -/
 theorem OwnStepM.mono {Q Q' Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (hQ : ∀ x, Q x → Q' x) (h : OwnStepM A Q' Qm hf c p s s') : OwnStepM A Q Qm hf c p s s' := by
+    (hQ : ∀ x, Q x → Q' x) (h : OwnStepM A Ψ Q' Qm hf c p s s') : OwnStepM A Ψ Q Qm hf c p s s' := by
   cases h with
   | prim step stQ consumed mine access mineTok hfTok idle =>
     exact .prim step (fun x o hx => stQ x o (hQ x hx)) consumed mine access mineTok hfTok idle
@@ -337,7 +337,7 @@ allocated object of `Q` it produces no reference to**: a primitive's
 changes no object but a new one; an in-place update changes an object
 outside `Q` (`UpdateStep.notQ`), as a shared thunk's write does, so a run keeping the holders is one
 whose own steps' `Q` includes them (`TempRun.ofGRun`). -/
-theorem OwnStep.heap_keep {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
+theorem OwnStep.heap_keep {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Ψ Q hf c p s s')
     (hc : ∀ y, c y = 0) {q : Nat} (hp : p q = 0) (hq : Q q) : s'.g.V.heap q = s.g.V.heap q := by
   cases h with
   | prim step => exact step.1.heap_keep hc hp
@@ -369,7 +369,7 @@ theorem Holder.refs_zero {s : RunState} {q b : Nat} (h : Holder s q) {ob : Obj}
 it produces the one reference to**: absent before, nobody held a
 reference to it, nor any `stale` entry from it, and the step's new
 entries about it are positive corrections. -/
-theorem OwnStep.newHolder {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
+theorem OwnStep.newHolder {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Ψ Q hf c p s s')
     (hd : Discipline Q hf s) {q : Nat} {o' : Obj} (hq0 : s.g.V.heap q = none)
     (hq1 : s'.g.V.heap q = some o') (hrc : o'.1.rc = 1) (hp : p q = 1) : Holder s' q := by
   rcases h.facts_or hd.inv with hF | hw

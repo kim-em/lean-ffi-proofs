@@ -51,7 +51,7 @@ count words.
 
 namespace LeanObjectModel
 
-variable {A : AddrProfile}
+variable {A : AddrProfile} {Ψ : RetPolicy}
 
 /-! ## The call's records and its idleness -/
 
@@ -156,7 +156,7 @@ theorem MarkMtCall.Inv.keep {H₀ : LeanHeap} {w : Nat} {M : List Nat} {s s' : R
 /-- **Another thread's step keeps the walk's invariant**: it keeps the
 call's records and what they reserve (`OtherStep.callFrame`). -/
 theorem OtherStep.markMtCall {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Q hf c p s s') (hd : Discipline Q hf s) {H₀ : LeanHeap} {w : Nat}
+    (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) {H₀ : LeanHeap} {w : Nat}
     {M : List Nat} (hI : MarkMtCall.Inv H₀ w M s) : MarkMtCall.Inv H₀ w M s' :=
   hI.keep h.callMarks fun _ hx => (h.callFrame hd hx).1
 
@@ -177,7 +177,7 @@ theorem LeanHeap.markRc_more {H₀ H : LeanHeap} {D N : List Nat} {c : Nat}
 walk's invariant, or it is the finish, the call idle after it and the
 walk's result there. -/
 theorem OwnStep.markMtCall {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') (hd : Discipline Q hf s) {H₀ : LeanHeap} {w : Nat}
+    (h : OwnStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) {H₀ : LeanHeap} {w : Nat}
     {M : List Nat} (hI : MarkMtCall.Inv H₀ w M s) :
     MarkMtCall.Inv H₀ w M s' ∨ (s'.g.CallIdle ∧ MarkMtCall.Ret H₀ w M s'.g.V.heap s'.g.rd) := by
   have hni := hI.notIdle
@@ -294,7 +294,7 @@ theorem OwnStep.markMtCall {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Run
 one that is not is the start of the call's record, from the step's heap:
 its objects the `MarkSet` of its root there, none marked yet. -/
 theorem OwnStep.markMtCall_start {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) (hidle : s.g.CallIdle) (hb : ¬ s'.g.CallIdle) :
+    (h : OwnStep A Ψ Q hf c p s s') (hinv : s.g.Inv) (hidle : s.g.CallIdle) (hb : ¬ s'.g.CallIdle) :
     ∃ w M, MarkMtCall.Inv s.g.V.heap w M s' := by
   rcases h.facts_or hinv with hF | hw
   · exact absurd (by intro r hr; rw [hF.marks] at hr; exact hidle r hr) hb
@@ -333,7 +333,7 @@ threads' steps and the call's own steps, none of which leaves the call
 idle, from a state of the discipline where the walk is in progress,
 keeps the discipline and the walk's invariant. -/
 theorem GRun.markMtCall {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : GRun (fun c p a b => OwnStep A Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Q hf) c p s s')
+    (h : GRun (fun c p a b => OwnStep A Ψ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf) c p s s')
     (hd : Discipline Q hf s) {H₀ : LeanHeap} {w : Nat} {M : List Nat}
     (hI : MarkMtCall.Inv H₀ w M s) : Discipline Q hf s' ∧ MarkMtCall.Inv H₀ w M s' := by
   induction h with
@@ -359,10 +359,10 @@ objects meanwhile, which the contract's whole-heap comparison would see;
 the objects the walk marks they leave as they are. -/
 theorem MarkMtCall.realize_ret {Q : Nat → Prop} {hf c₀ p₀ c p c₁ p₁ : Nat → Nat}
     {s s₀ s₁ s₂ : RunState} (hd : Discipline Q hf s) (hidle : s.g.CallIdle)
-    (hst : OwnStep A Q hf c₀ p₀ s s₀) (hb₀ : ¬ s₀.g.CallIdle)
-    (hrun : GRun (fun c p a b => OwnStep A Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Q hf)
+    (hst : OwnStep A Ψ Q hf c₀ p₀ s s₀) (hb₀ : ¬ s₀.g.CallIdle)
+    (hrun : GRun (fun c p a b => OwnStep A Ψ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
       c p s₀ s₁)
-    (hfin : OwnStep A Q hf c₁ p₁ s₁ s₂) (hidle₂ : s₂.g.CallIdle) :
+    (hfin : OwnStep A Ψ Q hf c₁ p₁ s₁ s₂) (hidle₂ : s₂.g.CallIdle) :
     ∃ w M, (∃ r ∈ s₀.g.marks, r.byCall = true ∧ r.root = w ∧ r.res = M) ∧
       MarkMtCall.Ret s.g.V.heap w M s₂.g.V.heap s₂.g.rd := by
   obtain ⟨w, M, hI₀⟩ := hst.markMtCall_start hd.inv hidle hb₀

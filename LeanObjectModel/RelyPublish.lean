@@ -102,7 +102,7 @@ execution by a `GRun` (`RelySteps.lean`'s boundary).
 
 namespace LeanObjectModel
 
-variable {A : AddrProfile}
+variable {A : AddrProfile} {Ψ : RetPolicy}
 
 /-! ## The run's bytes stay laid out -/
 
@@ -450,7 +450,7 @@ byte premises, a deletion step as `DelStep.laid`. An assumed step keeps
 the layout off the deletion list and what references among the other
 threads' do not see, by its premise. -/
 theorem EnvStep.laidOff {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Q hf c p s s') (hinv : s.Inv) :
+    (h : EnvStep A Ψ Q hf c p s s') (hinv : s.Inv) :
     (∀ X : Nat → Prop, s.V.LaidOff A X s.rd →
       s'.V.LaidOff A (fun a => X a ∨ a ∈ s'.D) s'.rd) ∨
       ∀ R : Nat → Nat, (∀ q, R q + c q ≤ s.held q) →
@@ -523,7 +523,7 @@ theorem OwnWalk.laid {Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunS
   · exact .inr fun hv => hX (hw.visible_back hd hv).2
 
 theorem OwnStepM.laid {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStepM A Q Qm hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
+    (h : OwnStepM A Ψ Q Qm hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
     s'.Laid A hf := by
   rcases h.facts_or hd.inv with hF | hw
   rotate_left
@@ -555,7 +555,7 @@ keeps that. An assumed step keeps the layout off what the call's and
 the caller's references do not see, by its premise: they are among the
 references its own consumed ones leave (`OtherStep`). -/
 theorem OtherStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Q hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
+    (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
     s'.Laid A hf := by
   obtain ⟨M, -, hvb, hMo, -, -, -⟩ := h.visible_back hd
   have hm : s'.mine = s.mine := h.mine_eq
@@ -583,7 +583,7 @@ discipline laid out off its deletion list and what the call may not
 see, the run's bytes at the end lay out its heap off its deletion list
 and what the call may not see there. -/
 theorem GRun.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
+    (h : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p s s') (hd : Discipline Q hf s)
     (hV : s.Laid A hf) : s'.Laid A hf := by
   induction h with
   | done => exact hV
@@ -786,7 +786,7 @@ theorem AllocStep.tokens {X : Nat → Prop} {c p : Nat → Nat} {s s' : GState} 
 /-- **Every other thread's step keeps the storage tokens well formed**,
 in bytes that lay out the view. -/
 theorem EnvStep.tokens {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Q hf c p s s') (hV : s.V.LaidOff A X s.rd) (ht : s.TokensOK) :
+    (h : EnvStep A Ψ Q hf c p s s') (hV : s.V.LaidOff A X s.rd) (ht : s.TokensOK) :
     s'.TokensOK := by
   cases h with
   | prim h => exact ht.keep h.store.1 h.store.2 (h.1.pending_eq hV)
@@ -810,7 +810,7 @@ theorem EnvStep.tokens {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
 
 /-- The call's own step keeps the storage tokens well formed. -/
 theorem OwnStepM.tokens {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStepM A Q Qm hf c p s s') (hV : s.Laid A hf) (ht : s.g.TokensOK) : s'.g.TokensOK := by
+    (h : OwnStepM A Ψ Q Qm hf c p s s') (hV : s.Laid A hf) (ht : s.g.TokensOK) : s'.g.TokensOK := by
   cases h with
   | prim hp => exact ht.keep hp.store.1 hp.store.2 (hp.1.pending_eq hV)
   | alloc ha => exact ha.tokens hV ht
@@ -827,7 +827,7 @@ token is never a raw block's, a reservation is always of `mi_malloc(0)`'s
 size, and a token always names a pending block: none outlives its block
 to name one allocated later. -/
 theorem GRun.tokens {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
+    (h : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p s s') (hd : Discipline Q hf s)
     (hV : s.Laid A hf) (ht : s.g.TokensOK) : s'.g.TokensOK := by
   induction h with
   | done => exact ht
@@ -1074,7 +1074,7 @@ pending block or one apart from everything, such that every other
 pending block keeps its bytes. All but an allocator step keep every
 pending block's bytes. -/
 theorem EnvStep.pendWrites {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Q hf c p s s') (hV : s.V.LaidOff A X s.rd) :
+    (h : EnvStep A Ψ Q hf c p s s') (hV : s.V.LaidOff A X s.rd) :
     ∃ q m, (((q, m) ∈ s.raw ++ s.resv ∧ (q, m) ∈ s.V.pending) ∨ s.V.Apart q m) ∧
       ∀ b ∈ s.V.pending, b ≠ (q, m) → ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.rd x = s.rd x := by
   have none : (∀ b ∈ s.V.pending, ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.rd x = s.rd x) →
@@ -1110,7 +1110,7 @@ theorem EnvStep.pendWrites {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : G
 /-- The call's own step keeps the bytes of every pending block but its
 own: a primitive writes none, and an allocator step only the call's. -/
 theorem OwnStepM.pendKept {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStepM A Q Qm hf c p s s') (hV : s.Laid A hf) (ht : s.g.TokensOK) :
+    (h : OwnStepM A Ψ Q Qm hf c p s s') (hV : s.Laid A hf) (ht : s.g.TokensOK) :
     ∀ q ∈ s.g.V.pending, ¬ s.mineTok q → ∀ x, q.1 ≤ x → x < q.1 + q.2 → s'.g.rd x = s.g.rd x := by
   intro q hq hnm
   cases h with
@@ -1133,7 +1133,7 @@ run, the call's (which writes only its own tokens' blocks,
 `OwnStepM.pendKept`) and every other thread's (which changes no token of
 the call's or the caller's, `OtherStep.tokens`). -/
 theorem GRun.pendingBytes {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
+    (h : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p s s') (hd : Discipline Q hf s)
     (hV : s.Laid A hf) (ht : s.g.TokensOK) {b : Nat × Nat} (hb : s.hfTok b) :
     s'.hfTok b ∧ b ∈ s'.g.raw ++ s'.g.resv ∧ b ∈ s'.g.V.pending ∧
       ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x := by
@@ -1252,7 +1252,7 @@ variable {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s' : RunSt
 
 /-- A footprint protected at the run's entry is protected at its end:
 the run is a `Rely` step on `Q`, which keeps the shapes along it. -/
-theorem GRun.footprint_protected (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s')
+theorem GRun.footprint_protected (h : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p s s')
     (hd : Discipline Q hf s) {w : Nat} (hQ : ∀ a, Footprint s.g.V.heap w a → Q a) :
     ∀ a, Footprint s'.g.V.heap w a → Q a := by
   have hr := (h.call hd).2.2.2.2
@@ -1264,7 +1264,7 @@ to the footprint of an object the call may see at the end (`Visible`:
 one the call or its caller holds, or one reached from such through
 owning edges, a borrowed field included), unless it is a scalar: what
 its footprint reaches is visible. -/
-theorem GRun.footEncodes (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s')
+theorem GRun.footEncodes (h : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p s s')
     (hd : Discipline Q hf s) (hV : s.Laid A hf) {w : Nat} (hw : ¬ IsScalar w → Visible hf s' w) :
     Encodes A (s'.g.V.heap.footOf w) s'.g.rd :=
   (h.call hd).1.footEncodes_visible (h.laid hd hV) hw
@@ -1277,21 +1277,21 @@ theorem Visible.of_held {hf : Nat → Nat} {s : RunState} {w : Nat} (hw : 0 < hf
 /-- **The run's bytes are safely published** on the footprint of an
 object visible at the end: `SafelyPublished` of `s'.g.rd`, with no
 publication premise. -/
-theorem GRun.safelyPublished_run (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s')
+theorem GRun.safelyPublished_run (h : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p s s')
     (hd : Discipline Q hf s) (hV : s.Laid A hf) {w : Nat} (hw : ¬ IsScalar w → Visible hf s' w) :
     SafelyPublished A s'.g.V.heap w s'.g.rd :=
   .of_encodes (h.footEncodes hd hV hw)
 
 /-- The run's bytes are safely published on the footprint of what the
 call may see at the end (`Visible`), protected or not. -/
-theorem GRun.safelyPublished_visible (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s')
+theorem GRun.safelyPublished_visible (h : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p s s')
     (hd : Discipline Q hf s) (hV : s.Laid A hf) {w : Nat} (hw : Visible hf s' w) :
     SafelyPublished A s'.g.V.heap w s'.g.rd :=
   .of_encodes ((h.call hd).1.footEncodes_visible (h.laid hd hV) fun _ => hw)
 
 /-- And on the footprint of what the call reaches at the end
 (`CallAccessible`). -/
-theorem GRun.safelyPublished_reach (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s')
+theorem GRun.safelyPublished_reach (h : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p s s')
     (hd : Discipline Q hf s) (hV : s.Laid A hf) {w : Nat} (hw : CallAccessible hf s' w) :
     SafelyPublished A s'.g.V.heap w s'.g.rd :=
   h.safelyPublished_visible hd hV hw.visible
@@ -1303,7 +1303,7 @@ visible at the end (unless `w` is a scalar): held by the call or its
 caller, or reached from such, as a field borrowed from a held object
 is. -/
 theorem GRun.valueAt_run {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α} {w : Nat}
-    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
+    (h : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p s s') (hd : Discipline Q hf s)
     (hV : s.Laid A hf) (hw : ¬ IsScalar w → Visible hf s' w)
     (hQ : ∀ a, Footprint s.g.V.heap w a → Q a)
     (hx : LeanRepr.boxed s.g.V.heap x w) :
@@ -1314,7 +1314,7 @@ theorem GRun.valueAt_run {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α} 
 
 /-- `GRun.valueAt_run` for an object the caller holds a reference to. -/
 theorem GRun.valueAt_run_held {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α} {w : Nat}
-    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
+    (h : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p s s') (hd : Discipline Q hf s)
     (hV : s.Laid A hf) (hw : ¬ IsScalar w → 0 < hf w) (hQ : ∀ a, Footprint s.g.V.heap w a → Q a)
     (hx : LeanRepr.boxed s.g.V.heap x w) :
     ValueAt A s'.g.rd w x ∧ LeanRepr.boxed s'.g.V.heap x w ∧
@@ -1325,7 +1325,7 @@ theorem GRun.valueAt_run_held {α : Type} [LeanRepr α] [LeanRepr.Local α] {x :
 /-- In a run's end state, agreement along the cut-down heap's stable
 footprint and along the whole heap's are the same premise: the layout
 puts no object at a tagged scalar's address. -/
-theorem GRun.readerAgrees_footOf_iff (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s')
+theorem GRun.readerAgrees_footOf_iff (h : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p s s')
     (hd : Discipline Q hf s) (hV : s.Laid A hf) {w : Nat} {rd : ByteReader} :
     ReaderAgrees (s'.g.V.heap.footOf w) w rd s'.g.rd ↔ ReaderAgrees s'.g.V.heap w rd s'.g.rd :=
   LeanObjectModel.readerAgrees_footOf_iff fun a o ho => by
@@ -1341,7 +1341,7 @@ initialisation and from each ownership handoff to the call must give,
 discharged with the C memory model in kim-em/lean-c-ffi-proofs
 (`lean-verified-c-compiler`'s milestone 10), not here. -/
 theorem GRun.valueAt_agrees {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α} {w : Nat}
-    {rd : ByteReader} (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s')
+    {rd : ByteReader} (h : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p s s')
     (hd : Discipline Q hf s) (hV : s.Laid A hf) (hw : ¬ IsScalar w → Visible hf s' w)
     (hQ : ∀ a, Footprint s.g.V.heap w a → Q a)
     (hx : LeanRepr.boxed s.g.V.heap x w) (hag : ReaderAgrees (s'.g.V.heap.footOf w) w rd s'.g.rd) :
