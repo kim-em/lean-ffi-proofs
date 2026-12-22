@@ -154,6 +154,16 @@ theorem EnvStep.newPos {c p : Nat → Nat} {s s' : GState} (h : EnvStep A Q hf c
     intro x hx _ hs
     have := ha.count_other (x := x) fun z e => by subst e; cases hs
     exact .inl (List.count_pos_iff.mp (by rw [← this]; exact List.count_pos_iff.mpr hx))
+  | walk hw =>
+    obtain ⟨N, hW⟩ := hw.writes
+    have hqN : q ∉ N := fun hqN => by
+      have := congrFun (congrArg AllocView.heap hW.2.2.1.1) q
+      simp only [LeanHeap.markRc, hqN, ↓reduceIte, ho, Option.map_some] at this
+      rw [ho'] at this
+      have h2 := congrArg (Option.map fun o : Obj => o.1.rc) this
+      simp only [Option.map_some, Option.some.injEq] at h2
+      rw [hrc] at h2; exact absurd h2 (by unfold markMtRc; decide)
+    exact hW.ledger.1.newPos hW.ledger.2 hqN ho' hrc
 
 /-- **A holder of the call's**: an object the call holds exclusively,
 with no `stale` entry from it. -/
@@ -193,14 +203,16 @@ theorem OtherStep.keepHolder {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
   obtain ⟨⟨o, ho, hrc⟩, hm1, hh1, -⟩ := hex
   have na := GlobalExclusive.not_accessible (hf := hf) hx.1
   have nd := GlobalExclusive.not_delAccess hx.1 hG
-  obtain ⟨hH, hst⟩ := h.keeps_unreached hsh (by rw [ho]; rfl) na nd
+  have nr : ¬ s.g.Reserved q := fun hr => (hd.reserved q hr).1 (.root (.inl (by omega)))
+  obtain ⟨hH, hst⟩ := h.keeps_unreached hsh (by rw [ho]; rfl) na nd nr
   have ho' : s'.g.V.heap q = some o := by rw [hH, ho]
   have hc : c q = 0 := by have := h.notCall q; omega
   have hp : p q = 0 := Classical.byContradiction fun hp => by
-    rcases h.access q (.inr (by omega)) with h0 | ha | ⟨-, ha⟩
+    rcases h.access q (.inr (by omega)) with h0 | ha | ⟨-, ha⟩ | ⟨-, hr⟩
     · rw [ho] at h0; cases h0
-    · exact na ha
+    · exact na ha.accessible
     · exact nd ha
+    · exact nr hr
   have hh' : s'.g.held q = 1 := by rw [h.step.held q]; omega
   have hm' : s'.mine q = 1 := by rw [h.mine_eq]; exact hm1
   have hSO : StaleOnly s.g.L q := hx.1.staleOnly
