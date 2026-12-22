@@ -31,8 +31,10 @@ on `g` has exchanged the slot with null and not yet stored the word back
 - A persistent ref's window (PREF: `lean_st_ref_get` does not branch on
   persistence) is a `PendStep` (`persistent_open`), well formed
   (`persistent_ok`), another thread's step in the discipline (`otherP`,
-  `discP'`), on a module initializer's ref loaded by an assumed step
-  (`loadI`, `openI`), and its whole get, opening, increment and close, is
+  `discP'`), on a persistent ref a data load brings, an assumed step
+  (`loadI`, a compacted region's objects, not a run of
+  `initialize g ← IO.mkRef`: that allocates `g` at count 1 and marks it
+  persistent, `lean_mark_persistent`; `openI`, the get after), and its whole get, opening, increment and close, is
   three `PendStep`s keeping the ref as retention reads it: saving a
   persistent box, whose increment leaves its count 0 (`openU`, `incU`,
   `closeU`), and saving a scalar (`openS`, `incS`, `closeS`). It changes the persistent ref physically, so
@@ -155,7 +157,7 @@ longer asks that the saved word be shared. -/
 theorem open_step :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) s w := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gHdr) (size := 16) (l := .parked 0x100)
-    rfl (by decide) (by decide) List.not_mem_nil ⟨rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
   funext q
@@ -206,7 +208,7 @@ theorem borrowed_open :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sB wB := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gHdr) (size := 16) (l := .slot [0x200])
     rfl (by decide) (by decide) List.not_mem_nil
-    ⟨⟨by simp, by simp [sB, s], fun k y x h1 h2 => ?_, 0x200, rfl, pr, rfl, by decide⟩,
+    ⟨.inl ⟨by simp, by simp [sB, s], fun k y x h1 h2 => ?_, 0x200, rfl, pr, rfl, by decide⟩,
       fun y hy => ?_, by decide⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
@@ -228,7 +230,7 @@ example : wB.pendHeld 0x200 = 1 ∧ wB.pendHeld 0x40 = 1 ∧ wB.pendHeld 0x100 =
 theorem borrowed_ok : (PendingOp.refGet 0x100 0x40 false (.slot [0x200])).OK wB := by
   refine ⟨by decide, List.not_mem_nil, ⟨gHdr, 16, rfl, by decide⟩, by decide,
     fun _ => ⟨box (-1), rfl, by decide⟩,
-    ⟨by simp, by simp [wB, sB, s], fun k y x h1 h2 => ?_, 0x200, rfl, pr, rfl, by decide⟩,
+    .inl ⟨by simp, by simp [wB, sB, s], fun k y x h1 h2 => ?_, 0x200, rfl, pr, rfl, by decide⟩,
     fun y hy => ?_, by decide⟩
   · cases k with
     | zero => simp at h2
@@ -273,7 +275,7 @@ def wP : GState :=
 theorem persistent_open :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sP wP := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .parked 0x100)
-    rfl (by decide) (by decide) List.not_mem_nil ⟨rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
   funext q
@@ -376,7 +378,7 @@ theorem changedD {x : Nat} (hx : sD.Changed wD x) : x = 0x100 :=
 theorem openD :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sD wD := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gHdr) (size := 16) (l := .parked 0x100)
-    rfl (by decide) (by decide) List.not_mem_nil ⟨rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     writesD (fun _ => by decide)
   funext q
@@ -552,7 +554,7 @@ encoded bytes: a `PendStep`, its ref at count 0. -/
 theorem openP :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sDP wDP := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .parked 0x100)
-    rfl (by decide) (by decide) List.not_mem_nil ⟨rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     writesP (fun _ => by decide)
   funext q
@@ -648,16 +650,20 @@ example : ∃ ow, τP.g.V.heap 0x40 = some ow ∧ isUnshared ow.1.rc = false :=
 
 example : τP.g.logHeap 0x100 = some gbP := rfl
 
-/-! ## A module initializer's persistent ref, loaded and read (PREF)
+/-! ## A loaded persistent ref, read (PREF)
 
-A module initializer's global ref is persistent from the start: a
-module's data appears with its objects at count 0
-(`lean_mark_persistent`, or a compacted region's objects), with no
-allocation record, an assumed step (`EnvStepP.assumed`'s fresh clause:
-count 0, references only to shared objects). Here the load brings the ref
-`g` (`0x100`) holding the persistent box `u` (`0x40`), and gives a thread
-a reference to `g` (`loadI`); a get on `g` then opens its window, saving
-the persistent `u` (`openI`, well formed: `wI_pendWF`). -/
+A data load (`lean_compacted_region_read`, a module's compacted objects)
+makes objects persistent from the start, at count 0, with no allocation
+record: an assumed step (`EnvStepP.assumed`'s fresh clause: count 0,
+references only to shared objects). Here the load brings the ref `g`
+(`0x100`) holding the persistent box `u` (`0x40`), and gives a thread a
+reference to `g` (`loadI`); a get on `g` then opens its window, saving
+the persistent `u` (`openI`, well formed: `wI_pendWF`). This is a load,
+not a run of a module initializer such as `initialize g ← IO.mkRef v`:
+that allocates `g` (`lean_st_mk_ref`, count 1, an allocation record) and
+then marks it persistent (`lean_mark_persistent`, an `EnvMark` step that
+keeps the record); `openI` tests the get on the persistent ref either
+leaves, from the load's state. -/
 
 /-- The loaded heap: the persistent box `u` and the persistent ref `g`
 holding it. -/
@@ -737,7 +743,7 @@ after. -/
 theorem openI :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sI wI := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .parked 0x100)
-    rfl (by decide) (by decide) List.not_mem_nil ⟨rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     writesI (fun _ => by decide)
   funext q
@@ -753,65 +759,6 @@ theorem wI_pendWF : wI.PendingWF :=
 
 /-- Retention reads the loaded `g` as holding `u` while its window is open. -/
 example : wI.logHeap 0x100 = some lI.gbI := rfl
-
-/-! ### A direct borrow through a ghost reference (PREF)
-
-A getter that reaches the module's persistent `g` directly (its global's
-address), holding no reference to it, first takes a ghost reference: the
-increment of `g`'s persistent count, `lean_inc`, is a no-op
-(`incRefN_zero`), an `EnvPrim` step (`ghostI`) from `sIg`, where no thread
-holds `g`, to `sI`, where the getter holds it, with the view and every
-byte unchanged. The window then opens on it (`openI`); a drop after the
-get, the no-op `lean_dec` of a persistent count, returns it. -/
-
-/-- The loaded state with no thread holding `g`: the getter reaches it
-through its address only. -/
-def sIg : GState := { sI with held := fun _ => 0 }
-
-theorem sI_inv : sI.Inv :=
-  ⟨globalCount_of_check (l := lI) (hl := [(0x100, 1)]) (L := []) (by decide), fun _ h => by cases h⟩
-
-/-- `lean_inc` of the persistent `g` writes nothing: the view and bytes
-are kept. -/
-theorem ghostI_inc : IncRefN 0x100 1 sI.V sI.rd (.ok (sI.V, sI.rd)) := by
-  refine ⟨lI.gbI, rfl, ?_, fun _ _ => rfl, ?_⟩
-  · show sI.V = { sI.V with heap := sI.V.heap.setRc 0x100 (incRefN 0 1) }
-    have e : sI.V.heap.setRc 0x100 0 = sI.V.heap := LeanHeap.setRc_self (o := lI.gbI) rfl
-    rw [incRefN_zero, e]
-  · show BytesAt sI.rd 0x100 (rcBytes (incRefN 0 1))
-    rw [incRefN_zero]
-    exact (sI_wf.1.1 0x100 lI.gbI rfl).rcBytes
-
-/-- **The ghost reference is an `EnvPrim` increment**: from `sIg` to `sI`,
-the getter's `held` at `g` going `0 → 1`, `g`'s count `0` throughout, no
-skip recorded. -/
-theorem ghostI : EnvPrim A (fun _ => 0) (fun q => if q = 0x100 then 1 else 0) sIg sI := by
-  have hp := Prim.incRefN (A := A) (s := sIg) (a := 0x100) (n := 1) (o := lI.gbI)
-    (fun h => by cases h) rfl ⟨by decide, by decide⟩
-    ⟨lI.gbI, rfl, by decide, ⟨by decide, by decide⟩,
-      (sI_wf.1.1 0x100 lI.gbI rfl).rcBytes, by decide,
-      fun h => absurd rfl h⟩
-    (fun _ h hne => absurd (by cases h; exact incRefN_zero 1) hne) (by decide) ghostI_inc
-  have hL : sIg.L ++ List.replicate (incSkipped lI.gbI.1.rc 1) (.skippedInc 0x100) = sI.L := by
-    decide
-  rw [hL] at hp
-  refine ⟨hp, ?_, rfl, sI_inv, rfl, rfl, rfl, rfl, rfl⟩
-  funext q
-  by_cases e : q = 0x100
-  · subst e; decide
-  · simp [sI, sIg, heldOf, List.lookup, e, beq_false_of_ne e]
-
-/-- The ghost reference changes no count and no byte: `g` is at count 0,
-its encoding unchanged, before and after. -/
-example : sIg.V = sI.V ∧ sIg.rd = sI.rd ∧ sIg.held 0x100 = 0 ∧ sI.held 0x100 = 1 :=
-  ⟨rfl, rfl, rfl, rfl⟩
-
-/-- **The direct borrow, in full**: the ghost increment, then the
-window on `g` (`openI`), well formed (`wI_pendWF`). -/
-example : EnvPrim A (fun _ => 0) (fun q => if q = 0x100 then 1 else 0) sIg sI ∧
-    PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sI wI ∧
-    wI.PendingWF :=
-  ⟨ghostI, openI, wI_pendWF⟩
 
 /-! ## A persistent ref's whole get (PREF)
 
@@ -840,7 +787,7 @@ def wS₃ : GState :=
 theorem openS :
     PendStep A (fun _ => 0) (fun q => if q = 0x81 ∧ ¬ IsScalar 0x81 then 1 else 0) sS wS₁ := by
   refine PendStep.getOpen (x := 0x100) (w := 0x81) (h := gPHdr) (size := 16) (l := .parked 0x100)
-    rfl (by decide) (by decide) List.not_mem_nil ⟨rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
   funext q; simp [wS₁, IsScalar]
@@ -925,7 +872,7 @@ theorem rdU_none {x : Nat} (h : ¬ (0x40 ≤ x ∧ x < 0x44)) : rdU x = none := 
 theorem openU :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sU wU₁ := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .parked 0x100)
-    rfl (by decide) (by decide) List.not_mem_nil ⟨rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     (fun _ _ => rfl) (fun h => by
       have := h.2.2.1 0 (by simp [hdrBytes_length]); simp [sU, rdU, setRcBytes] at this)
