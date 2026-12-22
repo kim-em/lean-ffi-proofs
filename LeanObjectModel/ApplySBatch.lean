@@ -271,4 +271,245 @@ theorem ApplyDomWalk.decs {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Runtim
       exact ApplyDomWalk.decs ws _ (hnext t.1 t.2 L₂ hp hS)
         fun u' hr' hend => hK u' hr' (hend.drop hw hp hP)
 
+/-! ## Increments one at a time -/
+
+/-- What the increments of `ws` need of the view and bytes for one at a
+time to be `IncEach`: each count word readable (`CountWordAt`) and apart
+from everything else (`AllocView.CountApart`), as `Discipline.incDomain`
+gives for a closure's captures. -/
+def IncLaid (A : AddrProfile) (V : AllocView) (rd : ByteReader) (ws : List Nat) : Prop :=
+  ∀ w ∈ ws, CountWordAt A V rd w ∧ V.CountApart w
+
+/-- One increment keeps the rest's `IncLaid`. -/
+theorem IncLaid.step {V V₁ : AllocView} {rd rd₁ : ByteReader} {w : Nat} {ws : List Nat}
+    (h : IncLaid A V rd (w :: ws)) (hup : RcUpdate (fun rc => incRefN rc 1) w V rd V₁ rd₁) :
+    IncLaid A V₁ rd₁ ws := by
+  obtain ⟨⟨o, ho, hok, hrr, -, hhdr, -⟩, hca⟩ := h w List.mem_cons_self
+  obtain ⟨o', ho', rfl, hwo, hb⟩ := hup
+  rw [ho] at ho'; cases ho'
+  intro w' hm
+  obtain ⟨⟨o₂, ho₂, hok₂, hrr₂, hb₂, hh₂, hcap₂⟩, hca₂⟩ := h w' (List.mem_cons_of_mem _ hm)
+  refine ⟨?_, hca₂.setRc⟩
+  by_cases e : w' = w
+  · subst e; rw [ho] at ho₂; cases ho₂
+    refine ⟨({ o.1 with rc := incRefN o.1.rc 1 }, o.2), ?_, hok, incRefN_one_range hrr, hb,
+      by rw [Obj.extent_withRc]; exact hhdr, fun _ => hca.setRc⟩
+    simp [LeanHeap.setRc, ho]
+  · refine ⟨o₂, by simp [LeanHeap.setRc, e, ho₂], hok₂, hrr₂, fun i hi => ?_, hh₂,
+      fun h => (hcap₂ h).setRc⟩
+    rw [rcBytes_length] at hi
+    rw [hwo (w' + i) (by
+      have := hca.1 w' o₂ ho₂ e; simp only [Layout.hdrSize] at hh₂; omega)]
+    exact hb₂ i (by rw [rcBytes_length]; exact hi)
+
+/-- `IncEach` of no reference: nothing changes. -/
+theorem IncEach.nil (V : AllocView) (rd : ByteReader) : IncEach [] V rd V rd := by
+  refine ⟨?_, fun _ _ => rfl, fun _ _ _ hne => absurd rfl hne⟩
+  obtain ⟨H, P, B⟩ := V
+  simp only [List.count_nil, incIter, AllocView.mk.injEq, and_true]
+  funext c; cases H c <;> rfl
+
+theorem IncEach.nil_eq {V V' : AllocView} {rd rd' : ByteReader} (h : IncEach [] V rd V' rd') :
+    V' = V ∧ rd' = rd := by
+  obtain ⟨hV, hb, -⟩ := h
+  refine ⟨?_, funext fun x => hb x fun c o _ hne => absurd rfl hne⟩
+  rw [hV]
+  obtain ⟨H, P, B⟩ := V
+  simp only [List.count_nil, incIter, AllocView.mk.injEq, and_true]
+  funext c; cases H c <;> rfl
+
+/-- An increment of `w` and then `IncEach ws` is `IncEach (w :: ws)`. -/
+theorem IncEach.cons_of {V V₁ V' : AllocView} {rd rd₁ rd' : ByteReader} {w : Nat} {ws : List Nat}
+    (hl : IncLaid A V rd (w :: ws)) (hup : RcUpdate (fun rc => incRefN rc 1) w V rd V₁ rd₁)
+    (h : IncEach ws V₁ rd₁ V' rd') : IncEach (w :: ws) V rd V' rd' := by
+  obtain ⟨⟨o, ho, -, -, hbytes, -, -⟩, hca⟩ := hl w List.mem_cons_self
+  obtain ⟨o', ho', hV₁e, hwo, hb₁⟩ := hup
+  rw [ho] at ho'; cases ho'
+  simp only at hV₁e hb₁
+  have hV₁ : ∀ c, V₁.heap c =
+      if c = w then some ({ o.1 with rc := incRefN o.1.rc 1 }, o.2) else V.heap c := fun c => by
+    rw [hV₁e]
+    by_cases e : c = w
+    · subst e; simp [LeanHeap.setRc, ho]
+    · simp [LeanHeap.setRc, e]
+  have hext : ∀ c ∈ w :: ws, ∀ oc, V.heap c = some oc → 4 ≤ oc.extent := fun c hc oc h => by
+    obtain ⟨⟨oc', hoc', -, -, -, hh, -⟩, -⟩ := hl c hc
+    rw [h] at hoc'; cases hoc'; simp [Layout.hdrSize] at hh; omega
+  have hdisj : ∀ x, w ≤ x → x < w + 4 → ∀ c oc, V.heap c = some oc → c ≠ w →
+      incIter oc.1.rc ((w :: ws).count c) ≠ oc.1.rc → x < c ∨ c + 4 ≤ x :=
+    fun x h1 h2 c oc hc e hne => by
+      have hmem : c ∈ w :: ws := by
+        refine Classical.byContradiction fun hm => ?_
+        rw [List.count_eq_zero.mpr hm] at hne; exact hne rfl
+      have := hext c hmem oc hc
+      rcases hca.1 c oc hc e with e' | e' <;> omega
+  obtain ⟨hVe, hout, hin⟩ := h
+  have hbyte : ∀ {rd₂ : ByteReader} {rc : Int}, BytesAt rd₂ w (rcBytes rc) → ∀ x, w ≤ x → x < w + 4 →
+      rd₂ x = some (rcBytes rc)[x - w]! := fun hb x h1 h2 => by
+    have := hb (x - w) (by rw [rcBytes_length]; omega)
+    rw [show w + (x - w) = x by omega] at this
+    rw [this, getElem!_pos]
+  refine ⟨?_, fun x hx => ?_, fun c oc hc hne => ?_⟩
+  · rw [hVe, hV₁e]
+    congr 1
+    funext c
+    by_cases e : c = w
+    · subst e; simp [LeanHeap.setRc, ho, incIter_succ']
+    · simp [LeanHeap.setRc, e, Ne.symm e]
+  · by_cases hxw : w ≤ x ∧ x < w + 4
+    · have hfin : incIter (incRefN o.1.rc 1) (ws.count w) = o.1.rc := by
+        refine Classical.byContradiction fun hne => ?_
+        have := hx w o ho (by rw [List.count_cons_self, incIter_succ']; exact hne)
+        omega
+      rw [hbyte hbytes x hxw.1 hxw.2]
+      by_cases hch : incIter (incRefN o.1.rc 1) (ws.count w) = incRefN o.1.rc 1
+      · rw [hout x fun c oc hc hne => by
+          by_cases e : c = w
+          · subst e; rw [hV₁, iteT rfl] at hc; cases hc; exact absurd hch hne
+          · rw [hV₁, iteF e] at hc
+            exact hdisj x hxw.1 hxw.2 c oc hc e (by simpa [List.count_cons, Ne.symm e] using hne)]
+        rw [hbyte hb₁ x hxw.1 hxw.2, ← hch, hfin]
+      · have := hin w _ (by rw [hV₁, iteT rfl]) hch
+        simp only at this
+        rw [hbyte this x hxw.1 hxw.2, hfin]
+    · rw [hout x fun c oc hc hne => by
+          by_cases e : c = w
+          · subst e; omega
+          · rw [hV₁, iteF e] at hc
+            exact hx c oc hc (by simpa [List.count_cons, Ne.symm e] using hne)]
+      exact hwo x (by omega)
+  · by_cases e : c = w
+    · subst e
+      rw [ho] at hc; cases hc
+      rw [List.count_cons_self, incIter_succ'] at hne ⊢
+      by_cases hch : incIter (incRefN o.1.rc 1) (ws.count c) = incRefN o.1.rc 1
+      · rw [hch]
+        intro i hi
+        rw [rcBytes_length] at hi
+        rw [hout (c + i) fun c' oc' hc' hne' => by
+          by_cases e' : c' = c
+          · subst e'; rw [hV₁, iteT rfl] at hc'; cases hc'; exact absurd hch hne'
+          · rw [hV₁, iteF e'] at hc'
+            exact hdisj (c + i) (by omega) (by omega) c' oc' hc' e'
+              (by simpa [List.count_cons, Ne.symm e'] using hne')]
+        exact hb₁ i (by rw [rcBytes_length]; exact hi)
+      · have := hin c _ (by rw [hV₁, iteT rfl]) hch
+        simpa using this
+    · have := hin c oc (by rw [hV₁, iteF e]; exact hc) (by simpa [List.count_cons, Ne.symm e] using hne)
+      simpa [List.count_cons, Ne.symm e] using this
+
+/-- `IncEach (w :: ws)` is an increment of `w` and then `IncEach ws`. -/
+theorem IncEach.cons_split {V V' : AllocView} {rd rd' : ByteReader} {w : Nat} {ws : List Nat}
+    (hl : IncLaid A V rd (w :: ws)) (h : IncEach (w :: ws) V rd V' rd') :
+    ∃ V₁ rd₁, RcUpdate (fun rc => incRefN rc 1) w V rd V₁ rd₁ ∧ IncEach ws V₁ rd₁ V' rd' := by
+  obtain ⟨⟨o, ho, -, -, hbytes, -, -⟩, hca⟩ := hl w List.mem_cons_self
+  let rc₁ := incRefN o.1.rc 1
+  let V₁ : AllocView := { V with heap := V.heap.setRc w rc₁ }
+  let rd₁ := writeBytes rd w (rcBytes rc₁)
+  have hwo : WritesOnly rd rd₁ w 4 := by
+    have := writeBytes_writesOnly rd w (rcBytes rc₁); rwa [rcBytes_length] at this
+  have hup : RcUpdate (fun rc => incRefN rc 1) w V rd V₁ rd₁ :=
+    ⟨o, ho, rfl, hwo, writeBytes_bytesAt _ _ _⟩
+  refine ⟨V₁, rd₁, hup, ?_⟩
+  have hV₁ : ∀ c, V₁.heap c = if c = w then some ({ o.1 with rc := rc₁ }, o.2) else V.heap c :=
+    fun c => by
+      by_cases e : c = w
+      · subst e; simp [V₁, LeanHeap.setRc, ho]
+      · simp [V₁, LeanHeap.setRc, e]
+  have hfar : ∀ c oc, V.heap c = some oc → c ≠ w → 4 ≤ oc.extent → ∀ x, w ≤ x → x < w + 4 →
+      x < c ∨ c + 4 ≤ x := fun c oc hc hne h4 x h1 h2 => by
+    rcases hca.1 c oc hc hne with e | e <;> omega
+  have hrd₁ : ∀ x, rd₁ x = if w ≤ x ∧ x < w + 4 then (rcBytes rc₁)[x - w]? else rd x := fun x => by
+    simp only [rd₁, writeBytes, rcBytes_length]
+  have hext : ∀ c ∈ w :: ws, ∀ oc, V.heap c = some oc → 4 ≤ oc.extent := fun c hc oc h => by
+    obtain ⟨⟨oc', hoc', -, -, -, hh, -⟩, -⟩ := hl c hc
+    rw [h] at hoc'; cases hoc'; simp [Layout.hdrSize] at hh; omega
+  obtain ⟨hVe, hout, hin⟩ := h
+  have hdisj : ∀ x, w ≤ x → x < w + 4 → ∀ c oc, V.heap c = some oc → c ≠ w →
+      incIter oc.1.rc ((w :: ws).count c) ≠ oc.1.rc → x < c ∨ c + 4 ≤ x :=
+    fun x h1 h2 c oc hc e hne => by
+      have hmem : c ∈ w :: ws := by
+        refine Classical.byContradiction fun hm => ?_
+        rw [List.count_eq_zero.mpr hm] at hne; exact hne rfl
+      exact hfar c oc hc e (hext c hmem oc hc) x h1 h2
+  refine ⟨?_, fun x hx => ?_, fun c oc hc hne => ?_⟩
+  · rw [hVe]
+    simp only [V₁]
+    congr 1
+    funext c
+    by_cases e : c = w
+    · subst e; simp [LeanHeap.setRc, ho, incIter_succ', rc₁]
+    · simp [LeanHeap.setRc, e, Ne.symm e]
+  · by_cases hxw : w ≤ x ∧ x < w + 4
+    · have hw₁ : incIter rc₁ (ws.count w) = rc₁ := by
+        refine Classical.byContradiction fun hne => ?_
+        rcases hx w ({ o.1 with rc := rc₁ }, o.2) (by rw [hV₁]; simp) hne with e | e <;> omega
+      have hfin : incIter o.1.rc ((w :: ws).count w) = rc₁ := by
+        rw [List.count_cons_self, incIter_succ']; exact hw₁
+      rw [hrd₁, iteT hxw]
+      by_cases hch : rc₁ = o.1.rc
+      · have : rd' x = rd x := hout x fun c oc hc hne => by
+          by_cases e : c = w
+          · subst e; rw [ho] at hc; cases hc; exact absurd (hfin.trans hch) hne
+          · exact hdisj x hxw.1 hxw.2 c oc hc e hne
+        rw [this]
+        have hb := hbytes (x - w) (by rw [rcBytes_length]; omega)
+        rw [show w + (x - w) = x by omega] at hb
+        rw [hb, hch, List.getElem?_eq_getElem]
+      · have hb := hin w o ho (by rw [hfin]; exact hch)
+        rw [hfin] at hb
+        have := hb (x - w) (by rw [rcBytes_length]; omega)
+        rw [show w + (x - w) = x by omega] at this
+        rw [this, List.getElem?_eq_getElem]
+    · rw [hrd₁, iteF hxw]
+      exact hout x fun c oc hc hne => by
+        by_cases e : c = w
+        · subst e; omega
+        · exact hx c oc (by rw [hV₁, iteF e]; exact hc)
+            (by simpa [List.count_cons, Ne.symm e] using hne)
+  · by_cases e : c = w
+    · subst e
+      rw [hV₁, iteT rfl] at hc; cases hc
+      have hfin : incIter o.1.rc ((c :: ws).count c) = incIter rc₁ (ws.count c) := by
+        rw [List.count_cons_self, incIter_succ']
+      by_cases hch : incIter rc₁ (ws.count c) = o.1.rc
+      · rw [hch]
+        intro i hi
+        rw [hout (c + i) fun c' oc hc' hne' => by
+          by_cases e' : c' = c
+          · subst e'; rw [ho] at hc'; cases hc'; exact absurd (hfin.trans hch) hne'
+          · exact hdisj (c + i) (by omega) (by rw [rcBytes_length] at hi; omega) c' oc hc' e' hne']
+        exact hbytes i hi
+      · have := hin c o ho (by rw [hfin]; exact hch); rwa [hfin] at this
+    · rw [hV₁, iteF e] at hc
+      have := hin c oc hc (by simpa [List.count_cons, Ne.symm e] using hne)
+      simpa [List.count_cons, Ne.symm e] using this
+
+/-- **`IncEach` is its increments one at a time**, with no inner step. -/
+theorem IncEach.toSteps {E : RuntimeEnv A} :
+    ∀ {ws : List Nat} {V V' : AllocView} {rd rd' : ByteReader}, IncEach ws V rd V' rd' →
+      IncLaid A V rd ws →
+      ∃ log, ApplyPhaseLog.NoInner log ∧ ApplyStepsI A E (ws.map .inc) (V, rd) log (V', rd')
+  | [], V, V', rd, rd', h, _ => by
+    obtain ⟨rfl, rfl⟩ := h.nil_eq
+    exact ⟨[], .nil, .nil _⟩
+  | w :: ws, V, V', rd, rd', h, hl => by
+    obtain ⟨V₁, rd₁, hup, hr⟩ := IncEach.cons_split hl h
+    obtain ⟨log, hn, hs⟩ := IncEach.toSteps (E := E) hr (hl.step hup)
+    exact ⟨([], (V₁, rd₁)) :: log, hn.cons, .cons hup hs⟩
+
+/-- **The increments one at a time, with no inner step, are `IncEach`.** -/
+theorem IncEach.ofSteps {E : RuntimeEnv A} :
+    ∀ {ws : List Nat} {s t : ApplySnap} {log : ApplyPhaseLog},
+      ApplyStepsI A E (ws.map .inc) s log t → ApplyPhaseLog.NoInner log → IncLaid A s.1 s.2 ws →
+      IncEach ws s.1 s.2 t.1 t.2
+  | [], s, t, log, h, _, _ => by
+    cases h; exact IncEach.nil _ _
+  | w :: ws, s, t, log, h, hn, hl => by
+    cases h with
+    | @cons _ _ _ t₁ _ g log' hp hr =>
+      obtain ⟨hg, hn'⟩ := hn.tail
+      subst hg
+      exact IncEach.cons_of hl hp (IncEach.ofSteps hr hn' (hl.step hp))
+
 end LeanObjectModel
