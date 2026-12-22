@@ -366,17 +366,17 @@ theorem PendStep.laidOff {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p
       omega
     · have : (0 : Int) ≤ Layout.intMax := by decide
       omega
-  | @getOpen _ _ x w hd size hx _ _ _ _ _ _ _ hV' _ _ _ _ _ _ _ _ hw hobj =>
+  | @getOpen _ _ x w hd size _ hx _ _ _ _ _ _ _ hV' _ _ _ _ _ _ _ _ hw hobj =>
     rw [hV']
     exact (hV.setObj hx (o₁ := (hd, .sealed .ref size [0])) rfl hw fun _ h => hobj h).mono
       fun _ h => .inl h
-  | @getInc _ _ _ w _ hsc hpt =>
+  | @getInc _ _ _ w _ _ hsc hpt =>
     by_cases hs : IsScalar w
     · obtain ⟨hV', hrd, -⟩ := hsc hs
       rw [hV', hrd]; exact hV.mono fun _ h => .inl h
     · obtain ⟨_, -, -, -, -, -, hinc, -⟩ := hpt hs
       exact (hV.incRefN hinc).mono fun _ h => .inl h
-  | @getClose _ _ x w hd size _ hx _ _ _ hV' _ _ _ _ _ _ _ _ hw hobj =>
+  | @getClose _ _ x w hd size _ _ hx _ _ _ hV' _ _ _ _ _ _ _ _ hw hobj =>
     rw [hV']
     exact (hV.setObj hx (o₁ := (hd, .sealed .ref size [w])) rfl hw fun _ h => hobj h).mono
       fun _ h => .inl h
@@ -1133,7 +1133,7 @@ theorem PendStep.pendKept {c p : Nat → Nat} {s s' : GState} {X : Nat → Prop}
   | begin _ _ _ _ _ _ _ _ hrd => exact fun _ _ _ _ _ => by rw [hrd]
   | commit _ _ _ _ _ _ _ hinc => exact RcUpdate.pendKept hV hinc
   | getOpen hx _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hw => exact hV.pendKept_obj hx (Nat.le_refl _) hw
-  | @getInc _ _ _ w _ hsc hpt =>
+  | @getInc _ _ _ w _ _ hsc hpt =>
     by_cases hs : IsScalar w
     · obtain ⟨-, hrd, -⟩ := hsc hs
       exact fun _ _ _ _ _ => by rw [hrd]

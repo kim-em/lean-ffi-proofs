@@ -183,7 +183,7 @@ theorem EnvStep.newPos {c p : Nat → Nat} {s s' : GState} (h : EnvStep A Ψ Q h
       exact .inl ((hperm.mem_iff).2 (List.mem_append_left _ hx))
     | getOpen _ _ _ _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
     | getClose _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
-    | @getInc _ _ _ w _ hsc hpt =>
+    | @getInc _ _ _ w _ _ hsc hpt =>
       intro x hx hxq _
       by_cases hs : IsScalar w
       · rw [(hsc hs).2.2] at hx; exact .inl hx

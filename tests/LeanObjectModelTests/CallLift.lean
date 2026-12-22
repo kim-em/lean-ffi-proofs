@@ -414,6 +414,7 @@ theorem disc_of {g : GState} {mine : Nat → Nat} (hinv : g.Inv) (hle : ∀ q, m
   pendWF := GState.PendingWF.nil hp hi
   pendPublic := GState.pendPublic_nil hp
   ledgerWF := hlw
+  winNotQ := GState.winNotQ_of_nil hp
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim

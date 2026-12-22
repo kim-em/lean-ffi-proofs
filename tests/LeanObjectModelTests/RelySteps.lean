@@ -760,6 +760,7 @@ theorem discipline : Discipline Q hf s where
   pendWF := pendWF_of rfl rfl rfl rfl
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
+  winNotQ _ _ _ _ h := by simp [s, P] at h
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by
@@ -828,6 +829,7 @@ theorem discipline_v : Discipline Q hf sv where
   pendWF := pendWF_of rfl rfl rfl rfl
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
+  winNotQ _ _ _ _ h := by simp [sv, P] at h
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by
@@ -3249,7 +3251,7 @@ theorem giveUp : OtherStep A [] Q hf (fun _ => 0) (single 0x80) s₀ s₁ := by
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
   · show 0 + 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
-  · show 0 + 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
+  · refine Nat.le_trans ?_ (Nat.le_add_right _ _); show 0 + 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   · rcases hx with hx | hx
     · exact absurd (hsame x) (hx.heap_of_rd rfl)
     · by_cases e : x = 0x80
@@ -3432,7 +3434,7 @@ theorem storeDangling : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) t₄ t₅ 
     fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
   · show 0 + 0 + hf q ≤ heldOf hl q
     have := hf_le q; omega
-  · show 0 + 0 + hf q ≤ heldOf hl q
+  · refine Nat.le_trans ?_ (Nat.le_add_right _ _); show 0 + 0 + hf q ≤ heldOf hl q
     have := hf_le q; omega
   · rcases hx with hx | hx
     · obtain rfl : x = 0x100 := Classical.byContradiction fun e => GState.Changed.heap_of_rd hx rfl (hoff x e)
@@ -3622,6 +3624,7 @@ theorem disc' : Discipline (fun _ => False) (fun _ => 0) s' where
     fun op hop => by simp only [s', List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩⟩
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
+  winNotQ _ _ _ _ h := by simp [s'] at h
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim
@@ -3770,6 +3773,7 @@ theorem disc₂ : Discipline (fun _ => False) (fun _ => 0) s₂ where
     fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩⟩
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
+  winNotQ _ _ _ _ h := by simp [s₂] at h
   present _ h := h.elim
   notDeleting _ h := h.elim
   retained _ _ h := h.elim

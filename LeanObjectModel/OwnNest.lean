@@ -140,7 +140,7 @@ theorem EnvStep.frame_mono {Ψ' : RetPolicy} {Q Q' : Nat → Prop} {hf hf' c p :
     EnvStep A Ψ Q hf c p s s' := by
   cases h with
   | prim h => exact .prim h
-  | pending h hq => exact .pending h fun x w b hc hx => hq x w b hc (hQ x hx)
+  | pending h hq => exact .pending h fun x w b l hc hx => hq x w b l hc (hQ x hx)
   | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
     exact .mark h1 h2 h3 (fun x hx hq => h4 x hx (hQ x hq)) h5 h6 h7 h8 h9 h10 h11
   | assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20 =>
@@ -261,7 +261,7 @@ theorem OtherStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
     have := h.notPending q
     have := RunState.resume_sum hf σ a t q
     show c q + (σ.resume a t).mine q + hf q + t'.g.markHeld q + t'.g.pendHeld q +
-      t.g.L.count (.incPending q) ≤ t.g.held q
+      t.g.L.count (.incPending q) ≤ t.g.held q + min (p q) (t'.g.winHeld q - t.g.winHeld q)
     omega
   mine_eq := by simp only [RunState.resume, h.mine_eq]
   access x hx := by
@@ -368,7 +368,8 @@ theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} 
     callOne := hidle.callOne
     pendWF := hd.pendWF
     pendPublic := hd.pendPublic
-    ledgerWF := hd.ledgerWF }
+    ledgerWF := hd.ledgerWF
+    winNotQ := hd.winNotQ }
 
 /-- **A callee's run nested in its caller's.** From a state `σ` of the
 caller's discipline, a call passing the references `a` (at most the
@@ -463,6 +464,7 @@ theorem Discipline.mono {s : RunState} (hd : Discipline Q hf s) (hQ₀ : ∀ a, 
   { hd with
     present := fun a hq => hd.present a (hQ₀ a hq)
     notDeleting := fun a hq => hd.notDeleting a (hQ₀ a hq)
+    winNotQ := fun x w b l hm hq => hd.winNotQ x w b l hm (hQ₀ x hq)
     retained := fun a o hq => hd.retained a o (hQ₀ a hq)
     owned := fun a o hq => hd.owned a o (hQ₀ a hq)
     reserved := fun x hx => let ⟨h1, h2, h3⟩ := hd.reserved x hx; ⟨h1, fun h => h2 (hQ₀ x h), h3⟩

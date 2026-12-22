@@ -1336,6 +1336,7 @@ theorem kdisc : Discipline kQ khf ks where
   pendWF := kpendWF
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
+  winNotQ _ _ _ _ h := by simp [ks, kpend] at h
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   retained a o ha _ _ := by

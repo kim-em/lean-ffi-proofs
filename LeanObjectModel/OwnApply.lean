@@ -449,8 +449,12 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
     · by_cases e : y = a
       · subst e; rw [ho] at hoy; cases hoy
         exact ⟨({ o.1 with rc := rc' }, o.2), by rw [hV']; simp [LeanHeap.setRc, ho], rfl,
-          fun h => by omega⟩
-      · exact ⟨oy, by rw [hheap y e]; exact hoy, rfl, id⟩
+          fun h => by omega, fun _ h => by
+            simp only at h; subst h
+            simp only [decRef, decRefCold] at hdec
+            split at hdec <;> (try split at hdec) <;> (try split at hdec) <;> (try split at hdec) <;>
+              simp_all <;> omega⟩
+      · exact ⟨oy, by rw [hheap y e]; exact hoy, rfl, id, fun _ => id⟩
     · simp only [List.count_append]
       split <;> simp
 

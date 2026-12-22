@@ -49,7 +49,7 @@ def w : GState :=
   { s with
     V := { s.V with heap := s.V.heap.set 0x100 g0 }
     held := heldOf [(0x40, 2), (0x100, 2)]
-    pend := [.refGet 0x100 0x40 false] }
+    pend := [.refGet 0x100 0x40 false (.parked 0x100)] }
 
 theorem w_g : w.V.heap 0x100 = some g0 := rfl
 
@@ -95,9 +95,9 @@ theorem write_blocked :
     simp [PendingOp.getWord?] at this
 
 /-- Two windows on `g`. -/
-def w2 : GState := { w with pend := [.refGet 0x100 0x40 false, .refGet 0x100 0x40 true] }
+def w2 : GState := { w with pend := [.refGet 0x100 0x40 false (.parked 0x100), .refGet 0x100 0x40 true (.parked 0x100)] }
 
-theorem two_windows : ¬ (PendingOp.refGet 0x100 0x40 false).OK w2 := fun h => by
+theorem two_windows : ¬ (PendingOp.refGet 0x100 0x40 false (.parked 0x100)).OK w2 := fun h => by
   have h1 := h.2.2.2.1
   have : w2.winCount 0x100 = 2 := rfl
   omega
@@ -105,7 +105,15 @@ theorem two_windows : ¬ (PendingOp.refGet 0x100 0x40 false).OK w2 := fun h => b
 /-- **QREF**: with `g` protected, the window's opening, from `s` to `w`,
 fails `EnvStep.pending`'s premise on the windows a step changes. -/
 theorem protected_excluded :
-    ¬ ∀ x v b, w.pend.count (.refGet x v b) ≠ s.pend.count (.refGet x v b) → ¬ (x = 0x100) :=
-  fun h => h 0x100 0x40 false (by decide) rfl
+    ¬ ∀ x v b l, w.pend.count (.refGet x v b l) ≠ s.pend.count (.refGet x v b l) → ¬ (x = 0x100) :=
+  fun h => h 0x100 0x40 false (.parked 0x100) (by decide) rfl
+
+/-- **A ref with an open window cannot be protected**: no discipline
+protects `g` at `w` (`Discipline.winNotQ`), whatever the caller's frame
+holds, so `Discipline.protect` asks that no window be open on the object it
+protects. -/
+theorem protect_forced {Q : Nat → Prop} {hf' : Nat → Nat} {mine : Nat → Nat} {res mk : Nat → Prop} :
+    ¬ Discipline (fun a => Q a ∨ a = 0x100) hf' ⟨w, mine, res, mk⟩ :=
+  fun hd => hd.winNotQ 0x100 0x40 false (.parked 0x100) (List.mem_singleton_self _) (.inr rfl)
 
 end LeanObjectModelTests.GetWindow
