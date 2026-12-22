@@ -91,7 +91,7 @@ def caller : Nat → Nat := heldOf [(0x100, 1), (0x300, 1)]
 
 def Q : Nat → Prop := fun q => q = 0x300 ∨ q = 0x380
 
-def s : RunState := ⟨⟨V, rd, held, [], [], [], [], []⟩, mine, fun _ => False, fun _ => False⟩
+def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], []⟩, mine, fun _ => False, fun _ => False⟩
 
 theorem wf : V.WF A rd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -148,10 +148,10 @@ theorem not_reach_C {roots : Nat → Prop} (hr : ¬ roots 0x380) :
 theorem disc : Discipline Q caller s where
   inv := show GlobalInv V held [] [] from
     ⟨globalCount_of_check (l := l) (by decide), fun _ h => by cases h⟩
-  held_ge := cases4 (P := fun q => s.mine q + caller q ≤ s.g.held q) (by decide) (by decide)
+  markHeld_le := RunState.markHeld_le_of_nil rfl <| cases4 (P := fun q => s.mine q + caller q ≤ s.g.held q) (by decide) (by decide)
     (by decide) (by decide) fun q h => by
       obtain ⟨h1, h2, h3⟩ := zero_off h; show mine q + caller q ≤ held q; omega
-  committed q hq h := by
+  committed := RunState.committed_of_nil rfl fun q hq h => by
     rcases hq with rfl | rfl
     · show mine 0x300 + caller 0x300 + 0 ≤ held 0x300; decide
     · exact absurd h (by decide)
@@ -177,6 +177,12 @@ theorem disc : Discipline Q caller s where
   staleSource _ _ h := absurd h (by simp [s])
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem laid : s.Laid A caller := wf.laid.laidOff
 
@@ -189,7 +195,8 @@ theorem notQ {x : Nat} (h1 : x ≠ 0x300) (h2 : x ≠ 0x380) : ¬ Q x := fun h =
 `C` is not its caller's frame's (`B` is), and its count and the call's
 reference to it are committed, no increment of it pending. -/
 theorem hcom_C (q : Nat) (hq : Q q) (h0 : caller q = 0) :
-    s.mine q + s.g.L.count (.incPending q) ≤ s.g.held q := by
+    s.mine q + s.g.markHeld q + s.g.L.count (.incPending q) ≤ s.g.held q := by
+  rw [GState.markHeld_nil rfl, Nat.add_zero]
   rcases hq with rfl | rfl
   · exact absurd h0 (by decide)
   · show mine 0x380 + 0 ≤ held 0x380; decide

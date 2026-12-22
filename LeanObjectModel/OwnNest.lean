@@ -89,6 +89,15 @@ theorem Accessible.resume {hf : Nat → Nat} {σ : RunState} {a : Nat → Nat} (
   simp only [RunState.resume_sum]
   rfl
 
+theorem OtherAccessible.resume {hf : Nat → Nat} {σ : RunState} {a : Nat → Nat} (t : RunState) :
+    OtherAccessible hf (σ.resume a t) = OtherAccessible (σ.calleeHf hf a) t := by
+  unfold OtherAccessible
+  simp only [RunState.resume_sum]
+  rfl
+
+theorem DelAccess.resume {σ : RunState} {a : Nat → Nat} (t : RunState) :
+    DelAccess (σ.resume a t) = DelAccess t := rfl
+
 theorem CallAccessible.resume {hf : Nat → Nat} {σ : RunState} {a : Nat → Nat} (t : RunState) :
     CallAccessible hf (σ.resume a t) = CallAccessible (σ.calleeHf hf a) t := by
   unfold CallAccessible
@@ -121,18 +130,22 @@ theorem EnvStep.frame_mono {Q Q' : Nat → Prop} {hf hf' c p : Nat → Nat} {s s
     EnvStep A Q hf c p s s' := by
   cases h with
   | prim h => exact .prim h
-  | mark h1 h2 h3 h4 h5 h6 h7 h8 =>
-    exact .mark h1 h2 h3 (fun x hx hq => h4 x hx (hQ x hq)) h5 h6 h7 h8
-  | assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 =>
-    exact .assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18
+  | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
+    exact .mark h1 h2 h3 (fun x hx hq => h4 x hx (hQ x hq)) h5 h6 h7 h8 h9 h10
+  | assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 =>
+    exact .assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19
   | write h1 h2 h3 h4 h5 =>
     apply EnvStep.write h1 h2 h3 (fun hq => h4 (hQ _ hq)) (fun hr => h5 (hr.mono hle)) <;>
       assumption
-  | del h1 h2 h3 => exact .del h1 h2 h3
-  | alloc h => exact .alloc h
+  | del h1 h2 h3 h4 => exact .del h1 h2 h3 h4
+  | alloc h h' => exact .alloc h h'
   | slot h1 h2 h3 h4 h5 =>
     apply EnvStep.slot h1 h2 h3 (fun hq => h4 (hQ _ hq)) (fun hr => h5 (hr.mono hle)) <;>
       assumption
+  | walk h =>
+    -- a split marking's step names `Q` in what it reserves: fewer protected objects, fewer
+    -- constraints
+    exact .walk (h.mono hQ)
 
 /-! ## Each step of the callee is one of the caller -/
 
@@ -153,7 +166,7 @@ theorem OwnStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunSta
       (fun x hx => by rw [CallAccessible.resume]; exact access x hx) ?_ rfl
     · funext q; simp only [RunState.resume, mine]; have := consumed q; omega
     · simp only [RunState.resume, mineTok]
-  | alloc step consumed mine others mineTok hfTok reads stQ =>
+  | alloc step consumed mine others mineTok hfTok reads stQ marks =>
     have hkeep : ∀ b, σ.mineTok b → b ∈ t'.g.raw ++ t'.g.resv := fun b hm => by
       have hb : b ∈ t.g.raw ++ t.g.resv := hd.tokens.2 b (.inr (by rw [hht]; exact .inr hm))
       have hn : ¬ t.mineTok b := fun h => hd.tokens.1 b h (by rw [hht]; exact .inr hm)
@@ -161,7 +174,7 @@ theorem OwnStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunSta
       exact List.count_pos_iff.mp (by rw [this]; exact List.count_pos_iff.mpr hb)
     refine .alloc step (fun q => Nat.le_trans (consumed q) (Nat.le_add_right _ _)) ?_
       (fun b hb hn => others b hb fun h => hn (.inl h)) ?_ rfl reads
-      (fun x o hq => stQ x o (hQ x hq))
+      (fun x o hq => stQ x o (hQ x hq)) marks
     · funext q; simp only [RunState.resume, mine]; have := consumed q; omega
     · funext b
       simp only [RunState.resume, mineTok]
@@ -187,16 +200,24 @@ theorem OtherStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
   step := h.step.frame_mono hQ fun q => Nat.le_add_right _ _
   notCall q := by
     have := h.notCall q; have := RunState.resume_sum hf σ a t q
-    show c q + (σ.resume a t).mine q + hf q ≤ t.g.held q; omega
+    show c q + (σ.resume a t).mine q + hf q + max (t.g.markHeld q) (t'.g.markHeld q) ≤ t.g.held q
+    omega
   notPending q hq hpos := by
     have := h.notPending q (hQ q hq) (by simp only [RunState.calleeHf]; omega)
     have := RunState.resume_sum hf σ a t q
-    show c q + (σ.resume a t).mine q + hf q + t.g.L.count (.incPending q) ≤ t.g.held q; omega
+    show c q + (σ.resume a t).mine q + hf q + max (t.g.markHeld q) (t'.g.markHeld q) +
+      t.g.L.count (.incPending q) ≤ t.g.held q
+    omega
   mine_eq := by simp only [RunState.resume, h.mine_eq]
   access x hx := by
-    rw [Accessible.resume]; exact h.access x hx
+    rw [OtherAccessible.resume]
+    rcases h.access x hx with h0 | h0 | h0 | ⟨hw, hr⟩
+    · exact .inl h0
+    · exact .inr (.inl h0)
+    · exact .inr (.inr (.inl h0))
+    · exact .inr (.inr (.inr ⟨hw.mono hQ, hr⟩))
   stores x o' y hx hlt := by
-    rw [Accessible.resume]; exact h.stores x o' y hx hlt
+    rw [OtherAccessible.resume]; exact h.stores x o' y hx hlt
   notHeld x o hx hrc hne := by
     have := h.notHeld x o hx hrc hne; have := RunState.resume_sum hf σ a t x; omega
   visibleGain x o o' y hx hx' hlt hu hv := by
@@ -210,7 +231,9 @@ theorem OtherStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
     · exact .inr (.inr hb)
     · exact .inr (.inl hb))
   staleRule y z hyD hy hne := by
-    rw [Accessible.resume, Visible.resume]; exact h.staleRule y z hyD hy hne
+    rw [OtherAccessible.resume, Visible.resume]; exact h.staleRule y z hyD hy hne
+  reserved := h.reserved
+  newReserved x hx hn := by rw [Visible.resume]; exact h.newReserved x hx hn
 
 /-! ## The callee's run is the caller's -/
 
@@ -242,7 +265,7 @@ and the caller's are its frame's. -/
 theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} {a : Nat → Nat}
     (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q)
     (hcom : ∀ q, Q q → hf q = 0 → 0 < σ.mine q - a q →
-      σ.mine q + σ.g.L.count (.incPending q) ≤ σ.g.held q) :
+      σ.mine q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q) :
     Discipline Q (σ.calleeHf hf a) (σ.callee a) := by
   have hacc : Accessible (σ.calleeHf hf a) (σ.callee a) = Accessible hf σ := by
     rw [← Accessible.resume, RunState.resume_callee ha]
@@ -253,13 +276,13 @@ theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} 
     rw [RunState.resume_callee ha] at this; omega
   exact {
     inv := hd.inv
-    held_ge := fun q => by rw [hsum]; exact hd.held_ge q
+    markHeld_le := fun q => by rw [hsum]; exact hd.markHeld_le q
     committed := fun q hq hpos => by
       rw [hsum]
       by_cases h0 : 0 < hf q
       · exact hd.committed q hq h0
       · have := hcom q hq (by omega) (by simp only [RunState.calleeHf] at hpos; omega)
-        show σ.mine q + hf q + σ.g.L.count (.incPending q) ≤ σ.g.held q; omega
+        show σ.mine q + hf q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q; omega
     present := hd.present
     notDeleting := hd.notDeleting
     skipped := hd.skipped
@@ -274,7 +297,15 @@ theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} 
       rcases hb with hb | hb | hb
       · exact hb.elim
       · exact .inr hb
-      · exact .inl hb)⟩ }
+      · exact .inl hb)⟩
+    reserved := fun x hx => by rw [hvis]; exact hd.reserved x hx
+    marked := hd.marked
+    reservedLive := hd.reservedLive
+    disjoint := hd.disjoint
+    reservedPrivate := fun x hx => by
+      rw [← OtherAccessible.resume (σ := σ) (a := a), RunState.resume_callee ha]
+      exact hd.reservedPrivate x hx
+    markedShared := hd.markedShared }
 
 /-- **A callee's run nested in its caller's.** From a state `σ` of the
 caller's discipline, a call passing the references `a` (at most the
@@ -288,7 +319,7 @@ other threads' steps of the caller's. -/
 theorem GRun.nest {Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a : Nat → Nat}
     {t : RunState} (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q)
     (hcom : ∀ q, Q q → hf q = 0 → 0 < σ.mine q - a q →
-      σ.mine q + σ.g.L.count (.incPending q) ≤ σ.g.held q)
+      σ.mine q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q)
     (h : GRun (OwnStep A Q (σ.calleeHf hf a)) (OtherStep A Q (σ.calleeHf hf a)) c p
       (σ.callee a) t) :
     GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ (σ.resume a t) := by
@@ -331,14 +362,25 @@ theorem GRun.ownPending {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunSta
     rw [hF.held, hF.mine] at h2; simp only at h2; omega
   | env hs => exact hs.elim
 
+/-- A run of the call's own steps keeps the markings: the call's own
+steps include none. -/
+theorem GRun.ownMarks {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (OwnStep A Q hf) (fun _ _ _ _ => False) c p s s') (hd : Discipline Q hf s) :
+    s'.g.marks = s.g.marks := by
+  induction h with
+  | done => rfl
+  | own hs _ ih => rw [ih (hs.discipline hd).2.1, (hs.facts hd.inv).marks]
+  | env hs => exact hs.elim
+
 /-- A run of the call's own steps keeps the call's references to the
 protected objects committed. -/
 theorem GRun.ownCommitted {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : GRun (OwnStep A Q hf) (fun _ _ _ _ => False) c p s s') (hd : Discipline Q hf s) {q : Nat}
-    (hq : s.mine q + hf q + s.g.L.count (.incPending q) ≤ s.g.held q) :
-    s'.mine q + hf q + s'.g.L.count (.incPending q) ≤ s'.g.held q := by
+    (hq : s.mine q + hf q + s.g.markHeld q + s.g.L.count (.incPending q) ≤ s.g.held q) :
+    s'.mine q + hf q + s'.g.markHeld q + s'.g.L.count (.incPending q) ≤ s'.g.held q := by
   obtain ⟨h1, h2⟩ := h.ownPending hd q
-  rw [h1]; omega
+  rw [h1, show s'.g.markHeld q = s.g.markHeld q by unfold GState.markHeld; rw [h.ownMarks hd]]
+  omega
 
 /-- **The saturated application as one run of the caller's**
 (`lean_apply_*`'s saturated arm, `ApplyAux`'s `.exact`): the closure `f`
@@ -366,7 +408,7 @@ theorem ReleaseClosure.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunSta
     (hd : Discipline Q hf s) (hl : s.Laid A hf)
     (hargs : ∀ q, argRefs args q + single f q ≤ s.mine q)
     (hcom : ∀ q, Q q → hf q = 0 → 0 < s.mine q - single f q - argRefs args q →
-      s.mine q + s.g.L.count (.incPending q) ≤ s.g.held q)
+      s.mine q + s.g.markHeld q + s.g.L.count (.incPending q) ≤ s.g.held q)
     (hex : hdr.rc = 1 → StaleOnly s.g.L f ∧ AllocBacked s.g.V f (hdr, .closure fn ar fixed) ∧ ¬ Q f)
     (hsh : hdr.rc ≠ 1 →
       (∀ w ∈ (ObjBody.closure fn ar fixed).refs, Q w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0) ∧
@@ -406,7 +448,7 @@ theorem ReleaseClosure.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunSta
       have := hcom q hq h0 (by rw [argRefs_append, hR] at hpos; have := hargs q; omega); omega)
     simp only [h0, Nat.add_zero] at this ⊢; exact this
   refine ⟨⟨⟨V₁, rd₁, fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - single f q,
-    L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
+    L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩,
     fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, s.mineTok, s.hfTok⟩,
     rfl, rfl, funext fun q => by simp only [hR], rfl, rfl, hd₁, hr'.laid hd hl,
     hr'.cast (fun _ => rfl) hR, hd₁.callee ha hcom₁,
@@ -468,7 +510,7 @@ theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {r
     (hargs : ∀ q, argRefs args q + single f q ≤ s.mine q)
     (hcom : ∀ q, Q q → hf q = 0 →
       0 < s.mine q - (if rf = true ∨ hdr.rc = 1 then single f q else 0) - argRefs (args.take k) q →
-      s.mine q + s.g.L.count (.incPending q) ≤ s.g.held q)
+      s.mine q + s.g.markHeld q + s.g.L.count (.incPending q) ≤ s.g.held q)
     (hQf : hdr.rc = 1 → ¬ Q f)
     (hex : hdr.rc = 1 → StaleOnly s.g.L f ∧
       (rf = true → AllocBacked s.g.V f (hdr, .closure fn ar fixed)))
@@ -520,7 +562,7 @@ theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {r
   let a := argRefs (fixed ++ args.take k)
   have hc₀le : ∀ q, c₀ q ≤ single f q := fun q => by rw [hc₀']; split <;> omega
   let s₁ : RunState := ⟨⟨V₀, rd₀, fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q -
-    c₀ q, L', s.g.D, s.g.dels, raw', s.g.resv⟩,
+    c₀ q, L', s.g.D, s.g.dels, raw', s.g.resv, s.g.marks⟩,
     fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c₀ q, mt, s.hfTok⟩
   have ha : ∀ q, a q ≤ s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c₀ q := fun q => by
     simp only [a]; rw [argRefs_append, hR]

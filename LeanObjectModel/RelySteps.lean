@@ -2707,6 +2707,22 @@ theorem MarkSplit.Writes.iter {Q : Nat → Prop} {s s' : GState} {r : Marking} {
       obtain ⟨hob1, hob2⟩ := hob o ho
       exact ⟨hQ, (hx hsc).1, ⟨r, hr, hres⟩, ⟨o, ho, hp, hob1⟩, hob2⟩
 
+/-- A split marking's step for more protected objects is one for fewer:
+`Q` only bounds what it reserves and marks. -/
+theorem MarkSplit.mono {Q Q' : Nat → Prop} (hQ : ∀ x, Q x → Q' x) {s s' : GState}
+    (h : MarkSplit A Q' s s') : MarkSplit A Q s s' := by
+  cases h with
+  | start h1 h2 h3 h4 h5 h6 =>
+    apply MarkSplit.start h1 h2 h3 h4 h5
+      (fun x hx => ⟨fun hq => (h6 x hx).1 (hQ x hq), (h6 x hx).2⟩) <;> assumption
+  | step h1 h2 h3 h4 h5 h6 =>
+    apply MarkSplit.step h1 h2 h3 h4 h5
+      (fun y hy => ⟨(h6 y hy).1, fun hq => (h6 y hy).2.1 (hQ y hq), (h6 y hy).2.2⟩) <;> assumption
+  | fail h1 h2 h3 h4 h5 h6 h7 =>
+    apply MarkSplit.fail h1 h2 h3 h4 h5 h6
+      (fun y hy => ⟨(h7 y hy).1, fun hq => (h7 y hy).2.1 (hQ y hq), (h7 y hy).2.2⟩) <;> assumption
+  | finish h1 h2 h3 h4 => apply MarkSplit.finish h1 h2 h3 h4 <;> assumption
+
 /-- **What a split marking's step writes**: the counts of a list `N` of
 objects, none or the one an iteration marks, each reserved, off `Q` and
 the deletion list, unshared and encoded, with no `stale` slot (a
