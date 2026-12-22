@@ -251,6 +251,7 @@ theorem tle (q : Nat) : ts.mine q + thf q ≤ ts.g.held q := by
 theorem tdisc : Discipline tQ thf ts where
   inv := show GlobalInv tV (heldOf theldL) [] [] from
     ⟨globalCount_of_check (l := tl) (by decide), fun _ h => by cases h⟩
+  threadLocal := RunState.threadLocal_of_allShared tl
   markHeld_le := RunState.markHeld_le_of_nil rfl tle
   committed := RunState.committed_of_nil rfl tle
   pendWF := GState.PendingWF.nil
@@ -935,6 +936,7 @@ theorem kle (q : Nat) : ks.mine q + thf q ≤ ks.g.held q := by
 theorem kdisc : Discipline tQ thf ks where
   inv := show GlobalInv kV (heldOf kheldL) [] [] from
     ⟨globalCount_of_check (l := kl) (by decide), fun _ h => by cases h⟩
+  threadLocal := RunState.threadLocal_of_allShared kl
   markHeld_le := RunState.markHeld_le_of_nil rfl kle
   committed := RunState.committed_of_nil rfl kle
   pendWF := GState.PendingWF.nil
