@@ -2708,7 +2708,10 @@ followed by the drop of the word it produced):
   constructor's object field, `lean_ctor_set` into an exclusive cell; an
   array's element, `lean_array_uset`, `lean_array_fset`; a ref's
   `m_value`, `lean_st_ref_swap`'s single-threaded path, which `Ref.set`
-  is, its old value then dropped), `u`'s reference, if one, going to
+  is, its old value then dropped, and also `lean_st_ref_take`'s and
+  `lean_st_ref_put`'s single-threaded exchanges, so an old or new word
+  of null is admitted, where the swap alone would panic: an
+  over-approximation), `u`'s reference, if one, going to
   the thread, `v`'s, if one, from it; the kind, the size and the header
   kept;
 - `layout`: a constructor retagged, to a constructor's tag
@@ -5558,8 +5561,9 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   its increment (a paused array copy's) is the copying thread's, but is
   not among the references held: attributed to its edge, it is an
   `edgeInc` entry, which this clause does not count, backed by its edge
-  (`pendingEdge`); left unattributed (an `incPending` entry), an object
-  of `Q` the caller holds with it is outside the discipline; any other
+  (`pendingEdge`); left unattributed (an `incPending` entry), it counts
+  against an object of `Q` the caller holds, which is outside the
+  discipline when the threads' references leave no room for it; any other
   object, of `Q` or not, may have one. So too is an object of `Q` while
   a marking's parked references to it are among `held`: its holders'
   parking does not make room for the pending increment, and a `start`
@@ -5876,7 +5880,10 @@ discipline's rules for it:
   entries kept: the writer of the edge is between the store and the
   increment, and the object is its fresh one (the increment's commit is
   not a step here); the writer's other references are not frozen, so
-  this over-approximates a paused writer.
+  this over-approximates a paused writer, and the edge is kept in the
+  heap, not in the bytes: an assumed step of the writer's may rewrite
+  the slot's bytes, so resuming the C copy needs its slot's bytes as a
+  premise.
 So another thread cannot adjust, acquire, write or link to an object
 reached only through the call's or the caller's references. The other
 threads are pooled: one step may act for several of them (its consumed

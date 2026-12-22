@@ -1883,7 +1883,13 @@ and its exit are on main.
       writer's other references, so another step may spend the copy's
       source, which the runtime drops only after the increment loop: the
       writer's pause is not modelled, an over-approximation of the
-      interference), and the attribution as another thread's step (the swap,
+      interference; the edge is kept in the heap, not in the bytes, so
+      resuming the C copy needs its slot's bytes as a premise), the lent
+      objects' count frame (`InPlaceRun`'s count arm keeps a positive
+      count unshared, but not the caller's references as a floor, and a
+      stuck single-threaded count may move as `RelyCount` allows, as
+      `MtMove` does), tests of the padding premise on a constructor with
+      padding and of `keepQ`'s same-target exemption, and the attribution as another thread's step (the swap,
       `GlobalCount.attributeEdge`, is a ledger fact, not an `EnvStep`);
       that compiled code obeys the step rules (`OtherStep`'s, `OwnStep`'s)
       and starts in the discipline; and the primitives'
