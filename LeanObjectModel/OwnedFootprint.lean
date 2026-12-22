@@ -506,33 +506,6 @@ section Derived
 
 variable {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s₀ s' : RunState} {w : Nat}
 
-/-- The discipline for fewer protected objects: each of its conditions
-on `Q` is asked of each object of `Q`, or (`reserved`, `markedHidden`)
-says a reserved or marked object is none of `Q`. -/
-theorem Discipline.mono {s : RunState} (hd : Discipline Q hf s) (hQ₀ : ∀ a, Q₀ a → Q a) :
-    Discipline Q₀ hf s :=
-  { hd with
-    present := fun a hq => hd.present a (hQ₀ a hq)
-    notDeleting := fun a hq => hd.notDeleting a (hQ₀ a hq)
-    skipped := fun a o hq => hd.skipped a o (hQ₀ a hq)
-    undercount := fun a o d hq => hd.undercount a o d (hQ₀ a hq)
-    retained := fun a o hq => hd.retained a o (hQ₀ a hq)
-    owned := fun a o hq => hd.owned a o (hQ₀ a hq)
-    reserved := fun x hx => let ⟨h1, h2, h3⟩ := hd.reserved x hx; ⟨h1, fun h => h2 (hQ₀ x h), h3⟩
-    markedHidden := fun x hx => let ⟨h1, h2, h3, h4⟩ := hd.markedHidden x hx
-      ⟨h1, fun h => h2 (hQ₀ x h), h3, h4⟩ }
-
-/-- **The layout survives a run whose own steps protect fewer objects**
-(`GRun.callMut`'s runs: the call may update in place what the caller
-lends it, outside `Q₀`): `GRun.laid` for them. -/
-theorem GRun.laidMut (h : GRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) c p s₀ s')
-    (hd : Discipline Q hf s₀) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
-    (hV : s₀.Laid A hf) : s'.Laid A hf := by
-  induction h with
-  | done => exact hV
-  | own hs _ ih => exact ih (hs.discipline_mut hQ₀ hM hd).2.1 (hs.laid (hd.mono hQ₀) hV)
-  | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.laid hd hV)
-
 /-- **What a run keeps of a word the caller holds**: from a state of the
 discipline, for `w` held by the caller (unless a tagged scalar) with its
 footprint protected by the call's own steps (`Q₀`; the other threads'
@@ -721,15 +694,15 @@ theorem ApplyAux.valueAt_kept {S : CodeSpecs} {E : RuntimeEnv A} {α : Type} [Le
     [LeanRepr.Local α] {x : α} {fuel : Nat} {σ : RunState} {f : Nat} {args : List Nat} {r : Nat}
     {V' : AllocView} {rd' : ByteReader}
     (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
-    (hdom : ApplyDom A Q hf S E fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hdom : ApplyDom A Q₀ Q hf S E fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hargs : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
-    (hw : ¬ IsScalar w → 0 < hf w) (hQ : ∀ a, Footprint σ.g.V.heap w a → Q a)
+    (hw : ¬ IsScalar w → 0 < hf w) (hQ : ∀ a, Footprint σ.g.V.heap w a → Q₀ a)
     (hx : LeanRepr.boxed σ.g.V.heap x w) :
     ValueAt A rd' w x ∧ LeanRepr.boxed V'.heap x w ∧
       ∀ a, OwnedFootprint σ.g.V.heap σ.g.L w a → SameShape σ.g.V.heap V'.heap a := by
-  obtain ⟨c, p, u, hrun, huV, hurd, -, -⟩ := ApplyAux.nestRun fuel σ h hdom hd hl ht hidle hargs
-  have hQ₀ : ∀ a, Q a → Q a := fun _ h => h
-  have hM : ∀ a, Q a → ¬ Q a → 0 < hf a := fun _ h h' => absurd h h'
+  obtain ⟨c, p, u, hrun, huV, hurd, -, -⟩ :=
+    ApplyAux.nestRun hQ₀ hM fuel σ h hdom hd hl ht hidle hargs
   obtain ⟨h1, h2, -⟩ := hrun.valueAt_owned_run hd hQ₀ hM hl hw hQ hx
   have h3 := (hrun.ownedKept hd hQ₀ hM hw hQ).1
   subst huV hurd

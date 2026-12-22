@@ -244,7 +244,7 @@ example : ∃ s₁ : RunState,
       σ₃.g.V.heap 0x40 = none ∧ σ₃.g.V.pending = [] ∧ σ₃.mine 0x40 = 0 ∧ σ₃.mine 0x300 = 1 := by
   obtain ⟨s₁, -, hV₁, hrd₁, hm₁, -, -, hmk₁, -, hmt₁, -, -, -, -, -, -, hk⟩ :=
     OverCall.nestRun (A := A) (Q := Q) (hf := caller) (k := 1) (args := [box 0, box 3]) s
-      eOverCall rfl disc laid toks (GState.callIdle_nil rfl)
+      eOverCall rfl disc (fun _ h => h) (fun _ h h' => absurd h h') laid toks (GState.callIdle_nil rfl)
       (fun q => by
         rw [argRefs_scalars]
         refine cases4 (P := fun q => 0 + single 0x40 q ≤ s.mine q) (by decide) (by decide)
@@ -338,7 +338,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
     σ₃.mine 0x100 = 0 ∧ σ₃.mine 0x200 = 0 ∧ σ₃.mine 0x300 = 1 ∧ σ₃.mine 0x380 = 1 := by
   obtain ⟨s₁, -, hV₁, hrd₁, hm₁, -, -, hmk₁, -, -, -, -, -, -, hdC, hlC, hk⟩ :=
     OverCall.nestRun (A := A) (Q := Q) (hf := caller) (k := 1) (args := [box 0, box 3]) s
-      sOverCall rfl disc laid toks (GState.callIdle_nil rfl)
+      sOverCall rfl disc (fun _ h => h) (fun _ h h' => absurd h h') laid toks (GState.callIdle_nil rfl)
       (fun q => by
         rw [argRefs_scalars]
         refine cases4 (P := fun q => 0 + single 0x100 q ≤ s.mine q) (by decide) (by decide)
@@ -414,7 +414,7 @@ example : ∃ (c p : Nat → Nat) (σ : RunState),
       rw [iteT (show eHdr.rc = 1 from rfl)]
       exact ⟨eC, 24, rfl, by decide, rfl, fun _ _ => rfl⟩⟩
   obtain ⟨s₁, -, hV₁, -, hm₁, -, -, -, -, -, -, -, -, hk⟩ :=
-    ReleaseClosure.nestRun (A := A) (Q := Q) (hf := caller) (args := [box 0]) s hrel rfl disc laid
+    ReleaseClosure.nestRun (A := A) (Q := Q) (hf := caller) (args := [box 0]) s hrel rfl disc (fun _ h => h) (fun _ h h' => absurd h h') laid
       (GState.callIdle_nil rfl)
       (fun q => by
         rw [show argRefs [box 0] q = 0 from argRefs_take q]

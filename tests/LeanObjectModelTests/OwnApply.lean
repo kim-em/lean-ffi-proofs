@@ -100,7 +100,7 @@ theorem eApply (E : RuntimeEnv A) :
 entry (`RunState.lift_entry`), where `P` is asked. -/
 theorem idLifts {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState}
     {P : Nat → RunState → Prop} {x : Nat} (hx : x < addrSpace) (hP : P x κ) (V₀ : AllocView)
-    (rd₀ : ByteReader) : CodeLiftsAt A Q hf E κ idSpec [x] V₀ rd₀ P := by
+    (rd₀ : ByteReader) : CodeLiftsAt A Q Q hf E κ idSpec [x] V₀ rd₀ P := by
   intro hd _ _ _ hV hrd hm hmt _
   refine ⟨fun obs out hx' => ?_, fun obs g V₂ rd₂ hex => ?_⟩
   · match out, hx' with
@@ -125,7 +125,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     GRun (OwnStep A Q caller) (OtherStep A Q caller) c p s u ∧ u.g.V = V₃ ∧ u.g.rd = rd ∧
       (∀ q, u.mine q + argRefs [0x40, box 0, box 3] q = s.mine q + resultRefs (box 0) q) ∧
       u.g.V.heap 0x40 = none ∧ u.mine 0x40 = 0 ∧ u.mine 0x300 = 1 := by
-  have hdom : ApplyDom A Q caller idSpecs E 3 s 0x40 [box 0, box 3] := by
+  have hdom : ApplyDom A Q Q caller idSpecs E 3 s 0x40 [box 0, box 3] := by
     simp only [ApplyDom]
     rw [iteF (show ¬ IsScalar 0x40 by decide)]
     intro hdr fn ar fixed ho
@@ -143,7 +143,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     simp only [DecEachDom]
     rw [iteT (box_isScalar 3)]
     trivial
-  obtain ⟨c, p, u, hrun, hV, hrd, hm, -⟩ := ApplyAux.nestRun 3 s (eApply E) hdom disc laid toks (GState.callIdle_nil rfl)
+  obtain ⟨c, p, u, hrun, hV, hrd, hm, -⟩ := ApplyAux.nestRun (fun _ h => h) (fun _ h h' => absurd h h') 3 s (eApply E) hdom disc laid toks (GState.callIdle_nil rfl)
     (fun q => by
       refine cases4 (P := fun q => argRefs [0x40, box 0, box 3] q ≤ s.mine q) (by decide)
         (by decide) (by decide) (by decide) (fun q h => ?_) q
@@ -321,7 +321,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
       σ₃.g.V.heap 0x40 = none ∧ σ₃.g.V.blocks = [] ∧ σ₃.mine 0x40 = 0 := by
   obtain ⟨s₁, hOE, hV, hrd, hm, hheld, hL, hmk₁, -, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
     OverCall.composeRun (A := A) (Q := mQ) (hf := mhf) (k := 1) (args := [box 0, box 3]) ms
-      mOverCall rfl mdisc mlaid mtoks (GState.callIdle_nil rfl)
+      mOverCall rfl mdisc (fun _ h => h) (fun _ h h' => absurd h h') mlaid mtoks (GState.callIdle_nil rfl)
       (fun q => by
         rw [argRefs_scalars]
         simp only [ms, mmine, heldOf, List.lookup, single]
@@ -463,7 +463,7 @@ theorem dLifts {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState} {P : Nat �
     (rd₀ : ByteReader) (hL : κ.g.L = [])
     (hP : ∀ V₂ rd₂ t, DecRef 0x200 sInc rd₀ (.ok (V₂, rd₂)) → t.g.V = V₂ → t.g.rd = rd₂ →
       P (box 0) t) :
-    CodeLiftsAt A Q hf E κ dSpec ([0x200] ++ [box 0, 0x300].take 1) sInc rd₀ P := by
+    CodeLiftsAt A Q Q hf E κ dSpec ([0x200] ++ [box 0, 0x300].take 1) sInc rd₀ P := by
   intro hdC _ _ _ hV hrd hm htok _
   refine ⟨dLegal, fun obs g V₂ rd₂ hex => ?_⟩
   obtain ⟨w, hw, -, -, -, -, hdec, rfl⟩ := hex
@@ -556,7 +556,7 @@ theorem sApply (E : RuntimeEnv A) :
   exact ⟨sV₄, srd₄, sDecB, rfl, rfl⟩
 
 /-- Its domain, every arm's met. -/
-theorem sDom (E : RuntimeEnv A) : ApplyDom A Q caller dSpecs E 3 s 0x100 [box 0, 0x300] := by
+theorem sDom (E : RuntimeEnv A) : ApplyDom A Q Q caller dSpecs E 3 s 0x100 [box 0, 0x300] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x100 by decide)]
   intro hdr fn ar fixed ho
@@ -621,7 +621,7 @@ left at count 1 and the call holding none of the three. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     GRun (OwnStep A Q caller) (OtherStep A Q caller) c p s u ∧ u.g.V = sV₄ ∧ u.g.rd = srd₄ ∧
       u.mine 0x100 = 0 ∧ u.mine 0x300 = 0 ∧ u.mine 0x380 = 1 := by
-  obtain ⟨c, p, u, hrun, hV, hrd, hm, -⟩ := ApplyAux.nestRun 3 s (sApply E) (sDom E) disc laid toks (GState.callIdle_nil rfl)
+  obtain ⟨c, p, u, hrun, hV, hrd, hm, -⟩ := ApplyAux.nestRun (fun _ h => h) (fun _ h h' => absurd h h') 3 s (sApply E) (sDom E) disc laid toks (GState.callIdle_nil rfl)
     (fun q => by
       refine cases4 (P := fun q => argRefs [0x100, box 0, 0x300] q ≤ s.mine q) (by decide)
         (by decide) (by decide) (by decide) (fun q h => ?_) q
@@ -1304,7 +1304,7 @@ def kV₃ : AllocView := { kV.retire 0x40 24 with pending := (kV.retire 0x40 24)
 /-- The second round's domain at a state of `gC` with `B`'s counts as
 at the return and no reference to it parked. -/
 theorem kDom₂ (E : RuntimeEnv A) {τ : RunState} (hV : τ.g.V.heap 0x100 = some gC) :
-    ApplyDom A kQ khf idSpecs E 1 τ 0x100 [box 3] := by
+    ApplyDom A kQ kQ khf idSpecs E 1 τ 0x100 [box 3] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x100 by decide)]
   intro hdr fn ar fixed ho
@@ -1323,7 +1323,7 @@ theorem kDom₂ (E : RuntimeEnv A) {τ : RunState} (hV : τ.g.V.heap 0x100 = som
 
 /-- The domain of `lean_apply_2(eC, gC, box 3)`, the second round's
 at the state `OverExit` names. -/
-theorem kDom (E : RuntimeEnv A) : ApplyDom A kQ khf idSpecs E 2 ks 0x40 [0x100, box 3] := by
+theorem kDom (E : RuntimeEnv A) : ApplyDom A kQ kQ khf idSpecs E 2 ks 0x40 [0x100, box 3] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
   intro hdr fn ar fixed ho
@@ -1473,13 +1473,13 @@ no other thread's step (`kStart_not_other`): the other threads' one
 reference to `B` is the one whose increment is pending. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (σ₃ : RunState),
     GRun (OwnStep A kQ khf) (OtherStep A kQ khf) c p ks σ₃ ∧
-      ApplyDom A kQ khf idSpecs E 1 σ₃ 0x100 [box 3] ∧
+      ApplyDom A kQ kQ khf idSpecs E 1 σ₃ 0x100 [box 3] ∧
       MarkSplit A kQ σ₃.g { σ₃.g with marks := σ₃.g.marks ++ [kmark] } ∧
       ¬ OtherStep A kQ khf (fun _ => 0) (fun _ => 0) σ₃
         ⟨{ σ₃.g with marks := σ₃.g.marks ++ [kmark] }, σ₃.mine, σ₃.mineTok, σ₃.hfTok⟩ := by
   obtain ⟨s₁, hOE, hV, hrd, -, -, hL, hmk₁, -, -, -, -, -, -, -, -, hk⟩ :=
     OverCall.composeRun (A := A) (Q := kQ) (hf := khf) (k := 1) (args := [0x100, box 3]) ks
-      kOverCall rfl kdisc klaid ktoks (GState.callIdle_nil rfl)
+      kOverCall rfl kdisc (fun _ h => h) (fun _ h h' => absurd h h') klaid ktoks (GState.callIdle_nil rfl)
       (fun q => by
         rw [argRefs_cons_obj (by decide), argRefs_cons_scalar (box_isScalar 3)]
         by_cases h : q ∈ [0x40, 0x100, 0x300, 0x380, 0x500]
