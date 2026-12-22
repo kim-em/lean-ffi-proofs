@@ -7480,8 +7480,10 @@ discipline's rules for it:
   heap entry or a byte of its storage, `GState.Changed`), or acquires a
   reference to, was absent before it or is reachable by
   owning edges from an address the other threads hold a reference to
-  that is not parked, or from a persistent object off the deletion list
-  (`OtherAccessible`), or, for a split marking's step alone, one its
+  that no marking parks (`markHeld`: an operation's parked lender
+  reference, `pendHeld`, is protected from consumption by `notPending`,
+  not excluded as a root), or from a persistent object off the deletion
+  list (`OtherAccessible`), or, for a split marking's step alone, one its
   marking reserves, or,
   for a deletion's step (`DelStep`) alone, from an object being deleted
   (`DelAccess`: its drops and frees act there; the paused deletion
@@ -11062,8 +11064,9 @@ call's own records' marked objects among what they reserve (`hcd`:
 the call's records), meets
 `OtherStep`'s rules: what it changes is the object it frees, being
 deleted, or the child it drops, reached by an owning edge from one
-(`DelAccess`), or, at its start, the root whose count word it zeroes
-in place (its heap entry kept), `OtherAccessible` through the
+(`DelAccess`), or, at its start, the root whose count word it rewrites
+in place (its heap entry kept: a multi-threaded `-1` zeroed, a
+single-threaded `1` left as it is), `OtherAccessible` through the
 reference whose drop starts it; it stores nothing; and it changes no body. Its consumed
 reference is beside the markings' parked ones too (`hc`), so it is none
 of a reserved object's (a reserved object's references are all parked).

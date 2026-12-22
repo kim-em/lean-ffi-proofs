@@ -1944,6 +1944,11 @@ theorem not_otherAccessible {x : Nat} : ¬ OtherAccessible hf u₀ x := reach_fa
 is silent on it. -/
 example : u₀.mine 0x200 + hf 0x200 = 0 := rfl
 
+/-- The call reaches the array, by `C`'s owning edge from the call's
+reference to `C`. -/
+example : CallAccessible hf u₀ 0x200 :=
+  .edge (y := 0x100) (o := C) (.root (.inl (by decide))) rfl (by decide) trivial
+
 /-- **No step changing `0x220` is another thread's from `u₀`**: the array
 is not `OtherAccessible`, not on or reached from the deletion list, not
 reserved and not reached by parked references, so `OtherStep.access`'s
