@@ -326,4 +326,27 @@ example : UpdateAct (Str 1 [0xA9]) (Str 2 [0xA9, 0x61]) (fun _ => 0) (fun _ => 0
     have : String.fromUTF8? ⟨[(0xA9 : UInt8)].toArray⟩ = none := by decide
     simp [Utf8Length, this])
 
+/-! ## An in-place append (`lean_string_append`) -/
+
+/-- Appending `"a"` (one byte, one character) to `"é"` in place is an
+update (`UpdateAct.stringAppend_iff`): the bytes concatenated, the
+lengths added; -/
+example : UpdateAct (Str 1 [0xC3, 0xA9]) (Str 2 [0xC3, 0xA9, 0x61]) (fun _ => 0) (fun _ => 0) :=
+  (UpdateAct.stringAppend_iff (d₂ := [0x61]) (len₂ := 1) (by decide)).mpr
+    ⟨by decide, by decide, rfl, rfl⟩
+
+/-- while appending a right operand built unchecked, `"é"`'s bytes with a
+cached length of 2, is not: the result's cached length, 3, is not its
+characters' count, 2. -/
+theorem not_append_unchecked {c p : Nat → Nat} :
+    ¬ UpdateAct (Str 1 [0x61]) (Str 3 [0x61, 0xC3, 0xA9]) c p := fun h =>
+  absurd ((UpdateAct.stringAppend_iff (d₂ := [0xC3, 0xA9]) (len₂ := 2) (by decide)).mp h).2.1
+    (by decide)
+
+/-- Such an operand is no `String`'s object (`IsString.not_of_not_utf8Length`),
+so no well-typed `String.append` is passed it. -/
+example (s : String) :
+    ¬ IsString (fun w => if w = 0x80 then some (Str 2 [0xC3, 0xA9]) else none) 0x80 s :=
+  IsString.not_of_not_utf8Length (hdr := ⟨1, 0, 0, Layout.tagString⟩) (cap := 8) rfl (by decide) s
+
 end LeanObjectModelTests.InPlaceUpdates
