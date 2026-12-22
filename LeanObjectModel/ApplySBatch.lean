@@ -144,6 +144,14 @@ theorem ApplyDomWalk.append {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Runt
     obtain ⟨hD, h⟩ := h hr t hp
     exact ⟨hD, fun u' hP hr' => (h u' hP hr').append⟩
 
+/-- An operation's post-state is at its outcome's view and bytes. -/
+theorem ApplyPrimPost.snap {p : ApplyPrim} {e u : RunState} {t : ApplySnap}
+    (h : ApplyPrimPost p e t u) : (u.g.V, u.g.rd) = t := by
+  cases p <;> simp only [ApplyPrimPost] at h
+  all_goals first
+    | (subst h; rfl)
+    | (obtain ⟨_, _, rfl⟩ := h; rfl)
+
 /-! ## The scalar arm's drops -/
 
 /-- The scalar arm's drops' operations. -/
@@ -228,15 +236,16 @@ theorem DecEach.ofSteps {E : RuntimeEnv A} :
 theorem ApplyPostWalk.decs {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} :
     ∀ (args : List Nat) (u : RunState) {log : ApplyPhaseLog} {t : ApplySnap},
       ApplyStepsI A E (ApplyDecsProg args) (u.g.V, u.g.rd) log t → ApplyPhaseLog.NoInner log →
-      ∀ {K : RunState → Prop}, (∀ u', ApplyReady A Q hf u' → ApplyDecsEnd args u u' → K u') →
+      ∀ {K : RunState → Prop}, (∀ u', ApplyReady A Q hf u' → (u'.g.V, u'.g.rd) = t →
+        ApplyDecsEnd args u u' → K u') →
       ApplyReady A Q hf u → ApplyPostWalk A Q hf (ApplyDecsProg args) log u K
   | [], u, log, t, h, _, K, hK, hr => by
-    cases h; exact hK u hr (.refl u)
+    cases h; exact hK u hr rfl (.refl u)
   | w :: ws, u, log, t, h, hn, K, hK, hr => by
     by_cases hw : IsScalar w
     · have e : ApplyDecsProg (w :: ws) = ApplyDecsProg ws := by simp [ApplyDecsProg, hw]
       rw [e] at h ⊢
-      exact ApplyPostWalk.decs ws u h hn (fun u' hr' hend => hK u' hr' (hend.scalar hw)) hr
+      exact ApplyPostWalk.decs ws u h hn (fun u' hr' ht hend => hK u' hr' ht (hend.scalar hw)) hr
     · have e : ApplyDecsProg (w :: ws) = .dec w :: ApplyDecsProg ws := by simp [ApplyDecsProg, hw]
       rw [e] at h ⊢
       cases h with
@@ -246,7 +255,7 @@ theorem ApplyPostWalk.decs {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv
         refine ⟨rfl, fun _ u₁ hP hr₁ => ?_⟩
         have hu₁ : (u₁.g.V, u₁.g.rd) = t₁ := by obtain ⟨L₂, -, rfl⟩ := hP; rfl
         exact ApplyPostWalk.decs ws u₁ (by rw [hu₁]; exact hrest) hn'
-          (fun u' hr' hend => hK u' hr' (hend.drop hw hp hP |> fun h => h)) hr₁
+          (fun u' hr' ht hend => hK u' hr' ht (hend.drop hw hp hP)) hr₁
 
 /-- The drops' domains, from `DecEachDom`, the end `ApplyDecsEnd`. -/
 theorem ApplyDomWalk.decs {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} :
@@ -602,10 +611,11 @@ theorem ApplyPostWalk.incs {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv
     ∀ (ws : List Nat) (u : RunState) {log : ApplyPhaseLog} {t : ApplySnap},
       ApplyStepsI A E (ws.map .inc) (u.g.V, u.g.rd) log t → ApplyPhaseLog.NoInner log →
       IncLaid A u.g.V u.g.rd ws →
-      ∀ {K : RunState → Prop}, (∀ u', ApplyReady A Q hf u' → ApplyIncsEnd ws u u' → K u') →
+      ∀ {K : RunState → Prop}, (∀ u', ApplyReady A Q hf u' → (u'.g.V, u'.g.rd) = t →
+        ApplyIncsEnd ws u u' → K u') →
       ApplyReady A Q hf u → ApplyPostWalk A Q hf (ws.map .inc) log u K
   | [], u, log, t, h, _, _, K, hK, hr => by
-    cases h; exact hK u hr (.refl u)
+    cases h; exact hK u hr rfl (.refl u)
   | w :: ws, u, log, t, h, hn, hl, K, hK, hr => by
     cases h with
     | @cons _ _ _ t₁ _ g log' hp hrest =>
@@ -616,7 +626,7 @@ theorem ApplyPostWalk.incs {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv
       have hl₁ : IncLaid A u₁.g.V u₁.g.rd ws := by
         have := hl.step hp; rw [hP]; exact this
       exact ApplyPostWalk.incs ws u₁ (by rw [hu₁]; exact hrest) hn' hl₁
-        (fun u' hr' hend => hK u' hr' (ApplyIncsEnd.cons hl hp hP hend)) hr₁
+        (fun u' hr' ht hend => hK u' hr' ht (ApplyIncsEnd.cons hl hp hP hend)) hr₁
 
 /-- The increments' domains: a protected capture's count at most 0 at
 the start stays so. -/
@@ -751,7 +761,7 @@ theorem ApplyPostWalk.release {Q : Nat → Prop} {hf : Nat → Nat} {E : Runtime
       cases hr'
       obtain ⟨hg, -⟩ := hn₂.tail
       subst hg
-      refine ApplyPostWalk.append (ApplyPostWalk.incs _ s h₁ hn₁ (hlaid h1) (fun u₂ _ hend => ?_)
+      refine ApplyPostWalk.append (ApplyPostWalk.incs _ s h₁ hn₁ (hlaid h1) (fun u₂ _ _ hend => ?_)
         ⟨hd, hl, hr.2.2⟩) ⟨hd, hl, hr.2.2⟩
       intro _
       refine ⟨rfl, fun _ u hP hru => ?_⟩
@@ -922,7 +932,8 @@ theorem ApplyPostWalk.over {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv
     (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed)) (hf1 : 1 ≤ s.mine f)
     (h : ApplyStepsI A E (ApplyOverProg rf f hdr fn ar fixed n) (s.g.V, s.g.rd) log t)
     (hn : ApplyPhaseLog.NoInner log)
-    (hK : ∀ u, ApplyReady A Q hf u → OverEntry s rf f hdr fixed n u.g.V u.g.rd u → K u) :
+    (hK : ∀ u, ApplyReady A Q hf u → (u.g.V, u.g.rd) = t → OverEntry s rf f hdr fixed n u.g.V u.g.rd u →
+      K u) :
     ApplyPostWalk A Q hf (ApplyOverProg rf f hdr fn ar fixed n) log s K := by
   have ⟨hd, hl, _⟩ := hr
   have hlaid : hdr.rc ≠ 1 → IncLaid A s.g.V s.g.rd (ObjBody.closure fn ar fixed).refs :=
@@ -930,7 +941,7 @@ theorem ApplyPostWalk.over {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv
   cases rf with
   | true =>
     simp only [ApplyOverProg, ↓reduceIte] at h ⊢
-    exact ApplyPostWalk.release hr ho hf1 h hn fun u hru _ he => hK u hru (OverEntry.of_release ho he)
+    exact ApplyPostWalk.release hr ho hf1 h hn fun u hru ht he => hK u hru ht (OverEntry.of_release ho he)
   | false =>
     by_cases h1 : hdr.rc = 1
     · simp only [ApplyOverProg, h1, Bool.false_eq_true, ↓reduceIte] at h ⊢
@@ -939,10 +950,10 @@ theorem ApplyPostWalk.over {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv
         cases hr'
         obtain ⟨hg, -⟩ := hn.tail
         subst hg
-        exact ⟨rfl, fun _ u hP hru => hK u hru (OverEntry.of_retire ho h1 hp hP)⟩
+        exact ⟨rfl, fun _ u hP hru => hK u hru hP.snap (OverEntry.of_retire ho h1 hp hP)⟩
     · simp only [ApplyOverProg, h1, Bool.false_eq_true, ↓reduceIte] at h ⊢
       exact ApplyPostWalk.incs _ s h hn (hlaid h1)
-        (fun u hru he => hK u hru (OverEntry.of_incs ho h1 he)) hr
+        (fun u hru ht he => hK u hru ht (OverEntry.of_incs ho h1 he)) hr
 
 /-- `OverCall`'s domains, from A3d-3a's (`ApplyDomI`'s over arm), with no
 inner step; the end `OverEntry`. -/

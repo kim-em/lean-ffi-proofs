@@ -546,14 +546,6 @@ theorem ApplyPostWalk.under {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEn
 
 /-! ## `fix_args`'s domains -/
 
-/-- An operation's post-state is at its outcome's view and bytes. -/
-theorem ApplyPrimPost.snap {p : ApplyPrim} {e u : RunState} {t : ApplySnap}
-    (h : ApplyPrimPost p e t u) : (u.g.V, u.g.rd) = t := by
-  cases p <;> simp only [ApplyPrimPost] at h
-  all_goals first
-    | (subst h; rfl)
-    | (obtain ⟨_, _, rfl⟩ := h; rfl)
-
 /-- A domain walk with no inner step, from its operations' domains (with
 any end) and every end the operations' post-states reach along their
 logs. -/
