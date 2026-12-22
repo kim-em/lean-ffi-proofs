@@ -1516,6 +1516,17 @@ theorem GlobalInv.setBody_thunk {V : AllocView} {held held' : Nat → Nat} {L : 
     · simp only [LeanHeap.set, e, ite_false]
       exact h.1.stale_le src c
 
+/-- **No kept object is kept only through the thunk `t`'s closure slot**:
+each stays kept (`Kept`) with the slot cleared. Forcing `t` hands the
+closure's reference from the slot to the application
+(`ThunkForce.cleared`), which may drop it; what the slot's edge alone
+kept is then the call's to exhaust, and an entry about it would no
+longer be admitted. -/
+def ThunkKeptOff (B : Nat → Nat) (L : List InFlight) (D : List Nat) (t : Nat) (V : AllocView) :
+    Prop :=
+  ∀ hdr size c, V.heap t = some (hdr, .sealed .thunk size [0, c]) →
+    ∀ y, Kept B L D V.heap y → Kept B L D (V.setThunk t hdr size 0 0).heap y
+
 section Thunks
 
 variable {E : RuntimeEnv A} {R Q : Nat → Prop} {ext : Nat → Nat}

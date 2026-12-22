@@ -750,12 +750,14 @@ of the domain's that the entry alone does not give
 fixture's entry and, but `ranges`, a legal operation there, from a
 state of the discipline, laid out, with well-formed tokens, outside the
 domain clause it gives):
-- `reads`, the ledger premise (`CallReads`): no entry discounts an edge
-  of an object the call reads, and every entry about one at a tracked
-  count is a `stale` edge or about an object the references outside the
-  call and the ledger keep referenced, so no drop of the call exhausts
-  an object another thread's pending increment is on (`κP`), and a
-  write's or a free's object has only `stale` entries;
+- `reads`, the ledger premise (`CallReads`) with the threads' references
+  outside the call (`κ.g.held - κ.mine`) as its base: no entry discounts
+  an edge of an object the call reads, the attributed increments are
+  backed by their edges, and every entry about one at a tracked count is
+  a `stale` edge or about a kept object (`Kept`), so no drop of the call
+  exhausts an object another thread's pending increment is on (`κP`),
+  and a write's or a free's object has only `stale` entries; the
+  discipline gives it, under interim premises (`Discipline.callReads`);
 - `storage`, the storage of what the call reads (`DropStorage`, as
   `CallState.ReadsLaid` has it; its layout part the discipline and the
   layout give, what the call reads being `Visible` and not being
@@ -792,8 +794,8 @@ but not through `LegalRun.liftOwn_entry`, and `CodeLiftsAt`, which asks
 `LiftEntry`, does not admit them. -/
 structure LiftEntry (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop)
     (κ : RunState) (xs : List Nat) : Prop where
-  reads : ∃ R : Nat → Prop, CallReads G R κ.g.L (CallState.entry xs κ.g.V κ.g.rd) ∧
-    ∀ c, R c → 1 ≤ ((κ.g.held c - κ.mine c : Nat) : Int) + ledgerAt κ.g.L c
+  reads : CallReads G (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D
+    (CallState.entry xs κ.g.V κ.g.rd)
   storage : DropStorage κ.g.V (fun q => 0 < argRefs xs q ∨ G q)
   roots : ∀ g, G g → 0 < hf g ∨ (∃ o, κ.g.V.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D
   protect : ∀ c, (CallState.entry xs κ.g.V κ.g.rd).Reads G c → Q c → ∀ o,

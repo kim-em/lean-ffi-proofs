@@ -605,6 +605,45 @@ theorem DecEach.globalInv {ws : List Nat} :
             · simp only [single_ne e, e, false_and, ite_false, Nat.add_zero, Nat.sub_zero]
         rw [← e]; simp only [List.append_assoc] at hG ⊢; exact hG
 
+/-- **A count's own balance on the call's ledger**, the base `B`
+being the references outside the call it counts on (`B ≤ ext`, the
+threads' references beside the call's tokens): `B a` with the ledger's
+net correction to `a`'s count (`ledgerAt`), its `stale` entries and
+attributed pending increments (`edgeInc`) added back, as an edge covers
+each of them, not the count's other references. So it is `B a` plus the
+pending drops, skipped drops, ghosts and positive resets of `a`, less
+its pending and skipped acquisitions and negative resets. -/
+def keptBalance (B : Nat → Nat) (L : List InFlight) (a : Nat) : Int :=
+  (B a : Int) + ledgerAt L a + staleTo L a + edgeIncTo L a
+
+/-- **What the references outside a call keep alive through it**, on
+the ledger `L` the call starts with, the deletion list `D` and the
+heap `H`, for the base `B` (`keptBalance`):
+- a funded root: an object off `D` whose balance is at least one;
+- an object at an untracked count (persistent, or at most
+  `LEAN_RC_STICKY_DROP`), which no drop exhausts;
+- an object off `D` with an owning edge from a kept object (more slots
+  to it than that source's `stale` entries and attributed pending
+  increments to it discount), whose balance is not negative.
+
+No drop of a reference the call holds exhausts a kept object
+(`Kept.not_exhausts`): the drop's root counts once against the call's
+tokens, a funded root's margin is its balance, and an edge's is its
+source's slot, which the drop cannot free. It is rooted in the balance,
+not in a bound `P ≤ ext` alone: a pending or skipped acquisition, or a
+negative reset, uses up a reference outside the call (a `P`-only root
+with one pending increment can be exhausted), and a pending drop's or
+skipped drop's credit alone keeps an object referenced (the pending
+drop in `tests/LeanObjectModelTests/CallGlobal.lean`: no reference
+outside the call, a token and a `decPending`, count 2), which a bound
+on `ext` would not admit. -/
+inductive Kept (B : Nat → Nat) (L : List InFlight) (D : List Nat) (H : LeanHeap) : Nat → Prop
+  | root {a : Nat} : a ∉ D → 1 ≤ keptBalance B L a → Kept B L D H a
+  | untracked {a : Nat} {o : Obj} : H a = some o → (rcKind o.1.rc).logical = none → Kept B L D H a
+  | edge {y a : Nat} {oy : Obj} : Kept B L D H y → H y = some oy →
+      L.count (.stale y a) + L.count (.edgeInc y a) < oy.2.refs.count a → a ∉ D →
+      0 ≤ keptBalance B L a → Kept B L D H a
+
 /-- **`DecEach` from one premise before the first drop**, for a caller
 that does not follow the drops: no entry discounts an edge of an object
 the words reach, and every entry about one at a tracked count is a
@@ -1375,6 +1414,13 @@ theorem CallStep.callGlobal {G₀ : Nat → Prop} {t : CallState} (hs : CallStep
   | reserve hr => exact nil (h.reserve hr)
   | freeReserved hres => exact nil (h.freeReserved hres)
 
+/-- A transition keeps, with its body, every object that no drop of a
+reference the state holds exhausts. Every operation does
+(`CallStep.keeps`). -/
+def StepKeeps (s t : CallState) : Prop :=
+  ∀ c o, s.view.heap c = some o → (∀ a, 0 < s.held a → ¬ DropExhausts s.view.heap a c) →
+    ∃ o', t.view.heap c = some o' ∧ o'.2 = o.2
+
 /-- **A legal run each of whose steps meets its operation's ledger
 condition keeps the call's state over the global invariant**
 (`RunLedgerOK`): the ledger at its last state is the one it started with
@@ -1411,29 +1457,31 @@ theorem LegalRun.callGlobal_states {s t : CallState} {tr : List CallState}
 
 /-- **A ledger premise at a call's entry that every operation's
 condition follows from**, for the roots `G` (the call's declared
-globals, and any other references a caller keeps whose reach the
-state should cover), on the ledger `L` the call starts with: no entry
-discounts an edge of an object the call can read (`CallState.Reads`),
-and every entry about one at a tracked count is a `stale` edge, or about
-an object of `Q`. Each object of `Q` stays referenced through the call
-by the threads' other references and its own entries (at least one
-between them: `CallGlobal.stepLedgerOK`'s premise), so no drop of the
-call can exhaust it (`GlobalCount.exhausts_le`), and it is not at count 1
-while the call holds it. The premise holds at every state of a run from
-one where it does (`CallReads.next`), and gives every operation's
-ledger condition where it runs (`CallGlobal.stepLedgerOK`), so a run
-whose operations are not known keeps the invariant
-(`LegalRun.callGlobal_reads`).
+globals, and any other references a caller keeps whose reach the state
+should cover), on the ledger `L` the call starts with and the deletion
+list `D`, for the base `B` of references outside the call (`Kept`):
+- `cleanSource`: no entry discounts an edge of an object the call can
+  read (`CallState.Reads`): neither a `stale` entry nor an attributed
+  pending increment (`edgeInc`) is from one;
+- `edgeBacked`: each source's attributed pending increments and `stale`
+  entries to an object are within its slots to it;
+- `target`: every entry about an object the call can read at a tracked
+  count is a `stale` edge, or about a kept object (`Kept`).
 
-It is sufficient, not exact: `Q`'s condition counts the references
-outside the call and the ledger, not edges. An object kept above a
-drop's reach by an owning edge from an object the call cannot read (and
-so cannot change) is not of `Q` unless those references alone keep it,
-and a non-`stale` entry about it is rejected; a run whose steps are
-known is covered by `RunLedgerOK` directly (`CallPost.globalInv`). -/
-def CallReads (G Q : Nat → Prop) (L : List InFlight) (s : CallState) : Prop :=
-  ∀ x ∈ L, ∀ c, s.Reads G c → x.src ≠ some c ∧ (x.target = c → ∀ o, s.view.heap c = some o →
-    (rcKind o.1.rc).logical.isSome → x.src.isSome ∨ Q c)
+No drop of the call's can exhaust a kept object (`Kept.not_exhausts`),
+nor is one at count 1 while the call holds it. The premise holds at
+every state of a run from one where it does (`CallReads.next`), and
+gives every operation's ledger condition where it runs
+(`CallGlobal.stepLedgerOK`), so a run whose operations are not known
+keeps the invariant (`LegalRun.callGlobal_reads`). A run whose steps
+are known is covered by `RunLedgerOK` directly (`CallPost.globalInv`). -/
+structure CallReads (G : Nat → Prop) (B : Nat → Nat) (L : List InFlight) (D : List Nat)
+    (s : CallState) : Prop where
+  cleanSource : ∀ x ∈ L, ∀ c, s.Reads G c → x.src ≠ some c ∧ ∀ b, x ≠ .edgeInc c b
+  edgeBacked : ∀ r b, 0 < L.count (.edgeInc r b) → ∃ o, s.view.heap r = some o ∧
+    L.count (.stale r b) + L.count (.edgeInc r b) ≤ o.2.refs.count b
+  target : ∀ x ∈ L, ∀ c, s.Reads G c → x.target = c → ∀ o, s.view.heap c = some o →
+    (rcKind o.1.rc).logical.isSome → x.src.isSome ∨ Kept B L D s.view.heap c
 
 /-- It reads the heap and the tokens only. -/
 theorem CallReads.congr {Q : Nat → Prop} {s t : CallState} (h : CallReads G Q L s)
