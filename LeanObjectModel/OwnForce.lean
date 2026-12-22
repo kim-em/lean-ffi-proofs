@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import LeanObjectModel.OwnApply
+public import LeanObjectModel.OwnedFootprint
 public import LeanObjectModel.Force
 public import LeanObjectModel.BigTempHolders
 
@@ -54,33 +55,6 @@ thunk at an overflowed single-threaded count are outside this.
 namespace LeanObjectModel
 
 variable {A : AddrProfile}
-
-/-! ## The discipline for fewer protected objects -/
-
-/-- The discipline for `Q` is the discipline for any `Q₀` within `Q`. -/
-theorem Discipline.anti {Q Q₀ : Nat → Prop} {hf : Nat → Nat} {s : RunState}
-    (hd : Discipline Q hf s) (h : ∀ a, Q₀ a → Q a) : Discipline Q₀ hf s where
-  inv := hd.inv
-  markHeld_le := hd.markHeld_le
-  committed q hq := hd.committed q (h q hq)
-  present a ha := hd.present a (h a ha)
-  notDeleting a ha := hd.notDeleting a (h a ha)
-  skipped a o ha := hd.skipped a o (h a ha)
-  undercount a o d ha := hd.undercount a o d (h a ha)
-  retained a o ha := hd.retained a o (h a ha)
-  owned a o ha := hd.owned a o (h a ha)
-  staleSource := hd.staleSource
-  deletions := hd.deletions
-  tokens := hd.tokens
-  reserved x hx := let ⟨h1, h2, h3⟩ := hd.reserved x hx; ⟨h1, fun hq => h2 (h x hq), h3⟩
-  marked := hd.marked
-  reservedLive := hd.reservedLive
-  disjoint := hd.disjoint
-  reservedPrivate := hd.reservedPrivate
-  markedShared := hd.markedShared
-  pendingEdge := hd.pendingEdge
-  markedHidden x hx :=
-    let ⟨h1, h2, h3, h4⟩ := hd.markedHidden x hx; ⟨h1, fun hq => h2 (h x hq), h3, h4⟩
 
 /-- An object the call or its caller holds is visible, off the deletion
 list, with no `stale` entry from it. -/
@@ -280,7 +254,7 @@ theorem ThunkForce.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} 
   -- the claim
   have hs1 := OwnStep.thunkClaim (A := A) σ hd hl hQt hft ht hc0 hpos hkeep hw1 hz1
   obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
-  have hl₁ := hs1.laid (hd.anti hQ₀) hl
+  have hl₁ := hs1.laid (hd.mono hQ₀) hl
   have ht₁ := hs1.tokens hl htk
   -- the application, the thunk protected
   have hargs : ∀ q, argRefs (c :: [box 0]) q ≤ (σ.thunkClaim t hdr size c rd₁).mine q := fun q => by
@@ -313,7 +287,7 @@ theorem ThunkForce.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} 
   obtain ⟨-, hd₃, -, -⟩ := hs3.discipline_mut hQ₀ hM hdu
   refine ⟨_, _, _, .own hs1 ((hrun.mono (fun _ _ _ _ h => OwnStep.mono hQ₀ h) (fun _ _ _ _ h => h)).append
     (.own hs3 (.done _))), by simp [RunState.thunkStore, huV], rfl, ?_, by simp [RunState.thunkStore, huhf, RunState.thunkClaim],
-    hd₃, hs3.laid (hdu.anti hQ₀) hlu, hs3.tokens hlu htu⟩
+    hd₃, hs3.laid (hdu.mono hQ₀) hlu, hs3.tokens hlu htu⟩
   funext q
   simp only [RunState.thunkStore, hmu q, argRefs_singleton]
   omega
