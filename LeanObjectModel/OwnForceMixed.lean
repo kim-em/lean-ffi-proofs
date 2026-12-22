@@ -47,9 +47,10 @@ theorem EnvStep.mono {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
     (hQ : ∀ x, Q x → Q' x) (h : EnvStep A Q' hf c p s s') : EnvStep A Q hf c p s s' := by
   cases h with
   | prim h => exact .prim h
-  | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
-    exact .mark h1 h2 h3 (fun x hx hq => h4 x hx (hQ x hq)) h5 h6 h7 h8 h9 h10
-  | assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 => exact .assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19
+  | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
+    exact .mark h1 h2 h3 (fun x hx hq => h4 x hx (hQ x hq)) h5 h6 h7 h8 h9 h10 h11
+  | assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 =>
+    exact .assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20
   | write h1 h2 h3 h4 =>
     apply EnvStep.write h1 h2 h3 (fun hq => h4 (hQ _ hq)) <;> assumption
   | del => apply EnvStep.del <;> assumption

@@ -215,7 +215,7 @@ theorem wsplit₁ : MarkSplit A Qt σ.g n₁.g :=
       · change σ.g.V.heap 0x40 = some o at ho
         rw [σ_T] at ho; cases ho; exact absurd h0 (by decide))
     (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
-    (wf.countWordAt σ_T)
+    (wf.countWordAt σ_T) rfl
 
 theorem wst1 : MarkStep isUnshared markMtRc (r0.walk σ.g.V.heap) wt1 :=
   .mark (x := 0x40) (rest := []) (o := T) rfl (by decide) σ_T (by decide)
@@ -257,7 +257,7 @@ theorem wsplit₂ : MarkSplit A Qt n₁.g n₂.g :=
       rw [wdone₁, List.mem_singleton] at hy; subst hy
       exact ⟨List.mem_singleton_self _, fun h => h.2 rfl, fun o ho => ⟨wf.1.objAt ho, fun _ => rfl⟩⟩)
     supportV (by rw [wdone₁]; exact wwrites₂) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
-    (by rfl)
+    (by rfl) rfl
 
 theorem wtodo₁ : wr1.todo = [0x80] := by decide
 
@@ -287,7 +287,7 @@ theorem wsplit₃ : MarkSplit A Qt n₂.g n₃.g :=
     supportW (by
       rw [wdone₂]
       refine ⟨by rw [LeanHeap.markRc_nil]; rfl, fun _ _ => rfl, fun _ h => by cases h⟩)
-    (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
+    (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) rfl
 
 theorem n₃_L : n₃.g.L = [] := by
   show n₂.g.L ++ markResetLedger W₂.heap S held n₂.g.L (wt2.done.drop wr1.done.length) = []
@@ -306,7 +306,7 @@ theorem wsplit₄ : MarkSplit A Qt n₃.g n₄.g :=
     (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
     (fun x h => h.elim (fun h => absurd h (GState.not_reserved_nil rfl x))
       fun h => absurd h (GState.not_marked_nil rfl x))
-    (by decide)
+    (by decide) rfl
 
 theorem wwalk₁ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) σ n₁ :=
   .walk wsplit₁ rfl
@@ -314,7 +314,7 @@ theorem wwalk₁ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) σ n₁ :=
       change r ∈ ([] : List Marking) ++ [r0] at hr
       simp only [List.nil_append, List.mem_singleton] at hr
       subst hr; exact ⟨rfl, fun q => Nat.le_add_left _ _⟩)
-    (by decide) rfl rfl rfl rfl rfl rfl
+    (by decide) rfl rfl rfl rfl rfl
 
 theorem wwalk₂ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) n₁ n₂ :=
   .walk wsplit₂ rfl
@@ -324,7 +324,7 @@ theorem wwalk₂ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) n₁ n₂ :=
       rcases hr with rfl | rfl
       · exact ⟨rfl, fun q => Nat.le_add_left _ _⟩
       · exact ⟨rfl, fun q => Nat.le_add_left _ _⟩)
-    (by decide) rfl rfl rfl rfl rfl rfl
+    (by decide) rfl rfl rfl rfl rfl
 
 theorem wwalk₃ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) n₂ n₃ :=
   .walk wsplit₃ rfl
@@ -334,7 +334,7 @@ theorem wwalk₃ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) n₂ n₃ :=
       rcases hr with rfl | rfl
       · exact ⟨rfl, fun q => Nat.le_add_left _ _⟩
       · exact ⟨rfl, fun q => Nat.le_add_left _ _⟩)
-    (by decide) rfl rfl rfl rfl rfl rfl
+    (by decide) rfl rfl rfl rfl rfl
 
 theorem wwalk₄ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) n₃ n₄ :=
   .walk wsplit₄ rfl
@@ -342,7 +342,7 @@ theorem wwalk₄ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) n₃ n₄ :=
       change r ∈ [wr2] ++ ([] : List Marking) at hr
       simp only [List.append_nil, List.mem_singleton] at hr
       subst hr; exact ⟨rfl, fun q => Nat.le_add_left _ _⟩)
-    (by decide) rfl rfl rfl rfl rfl rfl
+    (by decide) rfl rfl rfl rfl rfl
 
 theorem n_busy₁ : ¬ n₁.g.CallIdle :=
   fun h => absurd (h r0 (show r0 ∈ n₁.g.marks from List.mem_singleton_self _)) (by decide)
