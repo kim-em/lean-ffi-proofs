@@ -271,76 +271,102 @@ theorem ApplyPhaseS.releaseRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : R
 
 /-! ## `fix_args` -/
 
-/-- The stores of `fix_args`'s new arguments and the adoption, after the
-release. -/
-def fixArgsTail (r fn ar : Nat) (fixed args : List Nat) : List ApplyPrim :=
-  [.init r (fixArgsObj fn ar (fixed ++ args)).extent (r + Layout.closureObjsOff + 8 * fixed.length)
-      (8 * args.length),
-    .adopt r (fixArgsObj fn ar (fixed ++ args))]
+/-- Operations all stores into the block `(r, n)`. -/
+def ApplyStores (r n : Nat) (ps : List ApplyPrim) : Prop := ∀ x ∈ ps, ∃ p bs, x = .store r n p bs
+
+theorem ApplyStores.hdr (r n fn ar k : Nat) : ApplyStores r n (fixArgsHdrProg r n fn ar k) := by
+  intro x hx
+  simp only [fixArgsHdrProg, List.mem_cons, List.not_mem_nil, or_false] at hx
+  rcases hx with rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨_, _, rfl⟩
+
+theorem ApplyStores.slots (r n : Nat) :
+    ∀ (i : Nat) (ws : List Nat), ApplyStores r n (fixArgsSlotsProg r n false i ws)
+  | _, [] => fun _ h => by cases h
+  | i, w :: ws => by
+    intro x hx
+    simp only [fixArgsSlotsProg, Bool.false_eq_true, false_and, ↓reduceIte, List.nil_append,
+      List.mem_cons] at hx
+    rcases hx with rfl | hx
+    · exact ⟨_, _, rfl⟩
+    · exact ApplyStores.slots r n (i + 1) ws x hx
+
+theorem ApplyStores.tail {r n : Nat} {x : ApplyPrim} {ps : List ApplyPrim} (h : ApplyStores r n (x :: ps)) :
+    ApplyStores r n ps := fun y hy => h y (List.mem_cons_of_mem _ hy)
+
+/-- `fix_args`'s operations after its fixed arguments' loop: the release
+of `f`'s reference, the new arguments' stores and the adoption. -/
+def fixArgsRest (f r : Nat) (excl : Bool) (fn ar : Nat) (fixed args : List Nat) : List ApplyPrim :=
+  [if excl then ApplyPrim.free f else ApplyPrim.dec f] ++
+    fixArgsSlotsProg r (fixArgsObj fn ar (fixed ++ args)).extent false fixed.length args ++
+    [.adopt r (fixArgsObj fn ar (fixed ++ args))]
+
+theorem fixArgsProg_eq (f r : Nat) (excl : Bool) (fn ar : Nat) (fixed args : List Nat) :
+    fixArgsProg f r excl fn ar fixed args =
+      .alloc r (fixArgsObj fn ar (fixed ++ args)).extent ::
+        (fixArgsHdrProg r (fixArgsObj fn ar (fixed ++ args)).extent fn ar (fixed.length + args.length) ++
+          (fixArgsSlotsProg r (fixArgsObj fn ar (fixed ++ args)).extent (!excl) 0 fixed ++
+          fixArgsRest f r excl fn ar fixed args)) := by
+  simp only [fixArgsProg, fixArgsRest, List.append_assoc, List.cons_append]
 
 /-- `fix_args`'s operations, from the closure `f` read as `(hdr, closure fn ar fixed)`. -/
 theorem ApplyPhaseProg.under_eq {f r : Nat} {args : List Nat} {s : ApplySnap} {hdr : ObjHdr}
     {fn ar : Nat} {fixed : List Nat} (ho : s.1.heap f = some (hdr, .closure fn ar fixed)) :
-    ApplyPhaseProg (.under f args r) s = some
-      (.alloc r (fixArgsObj fn ar (fixed ++ args)).extent ::
-        .init r (fixArgsObj fn ar (fixed ++ args)).extent r (Layout.closureObjsOff + 8 * fixed.length) ::
-        (ApplyReleaseProg f (hdr, .closure fn ar fixed) ++ fixArgsTail r fn ar fixed args)) := by
-  simp [ApplyPhaseProg, ho, fixArgsTail]
+    ApplyPhaseProg (.under f args r) s = some (fixArgsProg f r (decide (hdr.rc = 1)) fn ar fixed args) := by
+  simp only [ApplyPhaseProg, ho]
+
+theorem closure_mem_refs {fn ar w : Nat} {fixed : List Nat} (hw : w ∈ fixed) (hs : ¬ IsScalar w) :
+    w ∈ (ObjBody.closure fn ar fixed).refs := by
+  simp only [ObjBody.refs, ObjBody.fields, List.mem_filter]
+  exact ⟨hw, by simpa using hs⟩
+
+theorem argRefs_snoc_scalar {l : List Nat} {w : Nat} (hw : IsScalar w) (q : Nat) :
+    argRefs (l ++ [w]) q = argRefs l q := by
+  rw [argRefs_append, argRefs_cons_scalar hw]; simp [argRefs]
+
+theorem argRefs_snoc_obj {l : List Nat} {w : Nat} (hw : ¬ IsScalar w) (q : Nat) :
+    argRefs (l ++ [w]) q = argRefs l q + single w q := by
+  rw [argRefs_append, argRefs_cons_obj hw]; simp [argRefs]
 
 /-- What `fix_args` has left to do at `u`, from its start `s`: all of it;
-the stores of the header and fixed arguments, the block granted; the
-release (`ApplyRelInv`) and the rest; the adoption, the new arguments
-stored; nothing, the call holding the closure instead of `f` and the
-arguments. Throughout, once granted, the block is the call's raw token. -/
+once granted, the block the call's raw token throughout, and: header
+stores, the call's references and `f` as at the start; the fixed
+arguments' loop, after the slots of `done` (each incremented, shared,
+just after its store: the operation left the increment of `w`, its
+store made), the call holding `done`'s references more, `f` still the
+closure (for an exclusive one, at its header); the new arguments'
+stores and the adoption, the call holding the fixed arguments instead
+of `f`; nothing, the call holding the fresh closure `r` instead of `f`
+and the arguments. -/
 def ApplyUnderInv (s : RunState) (f r : Nat) (hdr : ObjHdr) (fn ar : Nat) (fixed args : List Nat)
     (ps : List ApplyPrim) (u : RunState) : Prop :=
-  (ps = .alloc r (fixArgsObj fn ar (fixed ++ args)).extent ::
-      .init r (fixArgsObj fn ar (fixed ++ args)).extent r (Layout.closureObjsOff + 8 * fixed.length) ::
-      (ApplyReleaseProg f (hdr, .closure fn ar fixed) ++ fixArgsTail r fn ar fixed args) ∧ u = s) ∨
+  (ps = fixArgsProg f r (decide (hdr.rc = 1)) fn ar fixed args ∧ u = s) ∨
   ((r, (fixArgsObj fn ar (fixed ++ args)).extent) ∈ u.g.raw ∧
     u.mineTok (r, (fixArgsObj fn ar (fixed ++ args)).extent) ∧
-    ((ps = .init r (fixArgsObj fn ar (fixed ++ args)).extent r (Layout.closureObjsOff + 8 * fixed.length) ::
-        (ApplyReleaseProg f (hdr, .closure fn ar fixed) ++ fixArgsTail r fn ar fixed args) ∧
-      (∀ q, u.mine q = s.mine q) ∧ u.g.V.heap f = some (hdr, .closure fn ar fixed)) ∨
-    (∃ rps, ps = rps ++ fixArgsTail r fn ar fixed args ∧ ApplyRelInv f fn ar fixed s.mine rps u) ∨
-    (ps = [.adopt r (fixArgsObj fn ar (fixed ++ args))] ∧
+    ((∃ x pre, ApplyStores r (fixArgsObj fn ar (fixed ++ args)).extent (x :: pre) ∧
+        ps = x :: (pre ++ fixArgsSlotsProg r (fixArgsObj fn ar (fixed ++ args)).extent
+          (!decide (hdr.rc = 1)) 0 fixed ++ fixArgsRest f r (decide (hdr.rc = 1)) fn ar fixed args) ∧
+        (∀ q, u.mine q = s.mine q) ∧ u.g.V.heap f = some (hdr, .closure fn ar fixed)) ∨
+    (∃ done ws, fixed = done ++ ws ∧
+      (ps = fixArgsSlotsProg r (fixArgsObj fn ar (fixed ++ args)).extent (!decide (hdr.rc = 1))
+          done.length ws ++ fixArgsRest f r (decide (hdr.rc = 1)) fn ar fixed args ∨
+        ∃ w ws', ws = w :: ws' ∧ hdr.rc ≠ 1 ∧ ¬ IsScalar w ∧
+          ps = .inc w :: (fixArgsSlotsProg r (fixArgsObj fn ar (fixed ++ args)).extent
+            (!decide (hdr.rc = 1)) (done.length + 1) ws' ++ fixArgsRest f r (decide (hdr.rc = 1)) fn ar fixed args)) ∧
+      (∀ q, u.mine q = s.mine q + (if hdr.rc = 1 then 0 else argRefs done q)) ∧
+      ∃ hdr', u.g.V.heap f = some (hdr', .closure fn ar fixed) ∧ (hdr.rc = 1 → hdr' = hdr)) ∨
+    (∃ pre, ApplyStores r (fixArgsObj fn ar (fixed ++ args)).extent pre ∧
+      ps = pre ++ [.adopt r (fixArgsObj fn ar (fixed ++ args))] ∧
       ∀ q, u.mine q = s.mine q + argRefs fixed q - single f q))) ∨
   (ps = [] ∧ ∀ q, u.mine q = s.mine q + single r q - single f q - argRefs args q)
-
-/-- The release's operations keep the token lists and the call's tokens. -/
-theorem ApplyRelInv.post_tok {f fn ar : Nat} {fixed : List Nat} {m₀ : Nat → Nat}
-    {p : ApplyPrim} {ps : List ApplyPrim} {e u : RunState} {t : ApplySnap}
-    (h : ApplyRelInv f fn ar fixed m₀ (p :: ps) e) (hP : ApplyPrimPost p e t u) :
-    u.g.raw = e.g.raw ∧ u.g.resv = e.g.resv ∧ u.mineTok = e.mineTok := by
-  rcases h with ⟨hp, -⟩ | ⟨done, ws, -, hp, -⟩ | ⟨h, -⟩
-  · simp only [List.cons.injEq] at hp; obtain ⟨rfl, -⟩ := hp
-    obtain ⟨o, -, rfl⟩ := hP; exact ⟨rfl, rfl, rfl⟩
-  · cases ws with
-    | nil =>
-      simp only [List.map_nil, List.nil_append, List.cons.injEq] at hp; obtain ⟨rfl, -⟩ := hp
-      obtain ⟨L₂, -, rfl⟩ := hP; exact ⟨rfl, rfl, rfl⟩
-    | cons w ws =>
-      simp only [List.map_cons, List.cons_append, List.cons.injEq] at hp; obtain ⟨rfl, -⟩ := hp
-      subst hP; exact ⟨rfl, rfl, rfl⟩
-  · cases h
-
-/-- No operation of a release is a store or an adoption. -/
-theorem ApplyReleaseProg.not_tail {f : Nat} {o : Obj} {r n q m : Nat} {R : Obj} :
-    ApplyPrim.init r n q m ∉ ApplyReleaseProg f o ∧ ApplyPrim.adopt r R ∉ ApplyReleaseProg f o := by
-  unfold ApplyReleaseProg; split <;> simp
-
-theorem ApplyRelInv.not_tail {f fn ar : Nat} {fixed : List Nat} {m₀ : Nat → Nat}
-    {ps : List ApplyPrim} {u : RunState} (h : ApplyRelInv f fn ar fixed m₀ ps u) {r n q m : Nat} :
-    ApplyPrim.init r n q m ∉ ps := by
-  rcases h with ⟨rfl, -⟩ | ⟨done, ws, -, rfl, -⟩ | ⟨rfl, -⟩ <;> simp
 
 /-- **`fix_args` as one run of the caller's**, with no other threads'
 step inside it (the policy `Bi` admits none there): from a state the
 application's run reaches, in which the call holds `f` and the
 arguments, each operation's domain at the state it runs at, the grant,
-the stores, the release and the adoption are the call's own steps, to a
-state at the phase's end, which the run reaches, the call holding the
-fresh closure `r` instead of `f` and the arguments. -/
+the stores, the increments, the release of `f`'s reference and the
+adoption are the call's own steps, to a state at the phase's end, which
+the run reaches, the call holding the fresh closure `r` instead of `f`
+and the arguments. -/
 theorem ApplyPhaseS.underRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
     {Bi : ApplyStepPolicy} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     {f r : Nat} {args : List Nat} {s : RunState} {log : ApplyPhaseLog} {t : ApplySnap}
@@ -374,6 +400,16 @@ theorem ApplyPhaseS.underRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
   have hR : ∀ q, (fixArgsObj fn ar (fixed ++ args)).2.refs.count q =
       argRefs fixed q + argRefs args q := fun q => by
     rw [fixArgsObj_refs_count, argRefs_append]
+  -- the block's token kept by a store's end
+  have hstok : ∀ {p bs e t u}, ApplyPrimPost (.store r (fixArgsObj fn ar (fixed ++ args)).extent p bs) e t u →
+      (r, (fixArgsObj fn ar (fixed ++ args)).extent) ∈ e.g.raw →
+      e.mineTok (r, (fixArgsObj fn ar (fixed ++ args)).extent) →
+      (r, (fixArgsObj fn ar (fixed ++ args)).extent) ∈ u.g.raw ∧
+        u.mineTok (r, (fixArgsObj fn ar (fixed ++ args)).extent) ∧ (∀ q, u.mine q = e.mine q) ∧
+        u.g.V = t.1 := by
+    intro p bs e t u hP hraw hmt
+    subst hP
+    exact ⟨hraw, ⟨.inl hmt, List.mem_append_left _ hraw⟩, fun _ => rfl, rfl⟩
   obtain ⟨c, c', w, hrun, hw', hrw, hI, hK, hK', hh⟩ :=
     ApplyPhase.walk (Ψ := Ψ) (Bi := Bi) (op := .under f args r) (B := B) hQ₀ hM
       (ApplyUnderInv s f r hdr fn ar fixed args)
@@ -381,74 +417,164 @@ theorem ApplyPhaseS.underRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
         obtain rfl := hnog k g hB'
         cases htr; exact hI)
       (fun p ps e hI _ => by
-        rcases hI with ⟨hp, -⟩ | ⟨hraw, hmt, ⟨hp, -⟩ | ⟨rps, hp, hrel⟩ | ⟨hp, hm⟩⟩ | ⟨hp, -⟩
-        · simp only [List.cons.injEq] at hp; obtain ⟨rfl, -⟩ := hp; exact hPk
-        · simp only [List.cons.injEq] at hp; obtain ⟨rfl, -⟩ := hp; exact ⟨hraw, hmt⟩
-        · cases rps with
-          | nil =>
-            simp only [List.nil_append, fixArgsTail, List.cons.injEq] at hp; obtain ⟨rfl, -⟩ := hp
-            exact ⟨hraw, hmt⟩
-          | cons p' rps =>
-            simp only [List.cons_append, List.cons.injEq] at hp; obtain ⟨rfl, -⟩ := hp
-            exact hrel.ctx hf1
+        rcases hI with ⟨hp, -⟩ | ⟨hraw, hmt, ⟨x, pre, hst, hp, -⟩ |
+            ⟨done, ws, hfx, hjb, hm, hdr', hof, hex⟩ | ⟨pre, hst, hp, hm⟩⟩ | ⟨hp, -⟩
+        rotate_left 2
+        rcases hjb with hp | ⟨w, ws', hwe, h1, hws, hp⟩
+        rotate_left 1
+        subst hwe
+        rotate_right 3
+        · rw [fixArgsProg_eq] at hp
+          simp only [List.cons.injEq] at hp; obtain ⟨rfl, -⟩ := hp; exact hPk
         · simp only [List.cons.injEq] at hp; obtain ⟨rfl, -⟩ := hp
-          refine ⟨hraw, hmt, rfl, ⟨rfl, rfl⟩, fun q => ?_⟩
-          rw [hR, hm]; have := hargs q; omega
+          obtain ⟨_, _, rfl⟩ := hst p List.mem_cons_self
+          exact ⟨hraw, hmt⟩
+        · cases ws with
+          | nil =>
+            simp only [fixArgsSlotsProg, List.nil_append, fixArgsRest, List.cons_append,
+              List.cons.injEq] at hp
+            obtain ⟨rfl, -⟩ := hp
+            by_cases h1 : hdr.rc = 1
+            · simp only [h1, decide_true, ↓reduceIte]
+              refine ⟨?_, _, hof, by rw [hex h1]; exact h1, trivial⟩
+              rw [hm]; simp only [h1, ↓reduceIte]; omega
+            · simp only [h1, decide_false, Bool.false_eq_true, ↓reduceIte]
+              show 1 ≤ e.mine f
+              rw [hm]; omega
+          | cons w ws =>
+            simp only [fixArgsSlotsProg, List.cons_append, List.cons.injEq] at hp
+            obtain ⟨rfl, -⟩ := hp
+            exact ⟨hraw, hmt⟩
+        · simp only [List.cons.injEq] at hp; obtain ⟨rfl, -⟩ := hp
+          refine ⟨f, _, ?_, hof, closure_mem_refs (by rw [hfx]; simp) hws⟩
+          rw [hm]; omega
+        · cases pre with
+          | nil =>
+            simp only [List.nil_append, List.cons.injEq] at hp; obtain ⟨rfl, -⟩ := hp
+            refine ⟨hraw, hmt, rfl, ⟨rfl, rfl⟩, fun q => ?_⟩
+            rw [hR, hm]; have := hargs q; omega
+          | cons x pre =>
+            simp only [List.cons_append, List.cons.injEq] at hp; obtain ⟨rfl, -⟩ := hp
+            obtain ⟨_, _, rfl⟩ := hst p List.mem_cons_self
+            exact ⟨hraw, hmt⟩
         · cases hp)
       (fun p ps e t u hI hre hpI _ hP _ => by
-        rcases hI with ⟨hp, rfl⟩ | ⟨hraw, hmt, ⟨hp, hm, hof⟩ | ⟨rps, hp, hrel⟩ | ⟨hp, hm⟩⟩ | ⟨hp, -⟩
+        rcases hI with ⟨hp, rfl⟩ | ⟨hraw, hmt, ⟨x, pre, hst, hp, hm, hof⟩ |
+            ⟨done, ws, hfx, hjb, hm, hdr', hof, hex⟩ | ⟨pre, hst, hp, hm⟩⟩ | ⟨hp, -⟩
+        rotate_left 2
+        rcases hjb with hp | ⟨w, ws', hwe, h1, hws, hp⟩
+        rotate_left 1
+        subst hwe
+        rotate_right 3
         · -- the grant
+          rw [fixArgsProg_eq] at hp
           simp only [List.cons.injEq] at hp; obtain ⟨rfl, rfl⟩ := hp
           obtain ⟨hfb, -, hV, -⟩ := hpI
           subst hP
           have hnot : (r, (fixArgsObj fn ar (fixed ++ args)).extent) ∉ e.g.raw ++ e.g.resv := fun hm => by
             rcases hfb.2.2.2.2.1 _ (hre.2.2.1.2.1 _ hm) with h | h <;> simp at h <;> have := hfb.1 <;>
               omega
-          refine .inr (.inl ⟨List.mem_cons_self, ⟨.inr hnot, by simp⟩, .inl ⟨rfl, fun _ => rfl, ?_⟩⟩)
+          refine .inr (.inl ⟨List.mem_cons_self, ⟨.inr hnot, by simp⟩, .inl ⟨_, _,
+            ApplyStores.hdr _ _ _ _ _, rfl, fun _ => rfl, ?_⟩⟩)
           show t.1.heap f = _; rw [hV]; exact ho
-        · -- the header's and fixed arguments' stores
+        · -- a header store
           simp only [List.cons.injEq] at hp; obtain ⟨rfl, rfl⟩ := hp
-          obtain ⟨-, -, -, hV, -⟩ := hpI
-          subst hP
-          refine .inr (.inl ⟨hraw, ⟨.inl hmt, List.mem_append_left _ hraw⟩, .inr (.inl ⟨_, rfl, ?_⟩)⟩)
-          exact ApplyRelInv.start (by show t.1.heap f = _; rw [hV]; exact hof) hm
-        · cases rps with
+          obtain ⟨_, _, rfl⟩ := hst p List.mem_cons_self
+          obtain ⟨hraw', hmt', hm', hV'⟩ := hstok hP hraw hmt
+          obtain ⟨-, -, -, rfl⟩ := hpI
+          have hof' : u.g.V.heap f = some (hdr, .closure fn ar fixed) := by rw [hV']; exact hof
+          cases pre with
           | nil =>
-            -- the new arguments' stores
-            simp only [List.nil_append, fixArgsTail, List.cons.injEq] at hp; obtain ⟨rfl, rfl⟩ := hp
-            subst hP
-            rcases hrel with ⟨h, -⟩ | ⟨done, ws, -, h, -⟩ | ⟨-, hm⟩
-            · cases h
-            · cases ws <;> simp at h
-            · refine .inr (.inl ⟨hraw, ⟨.inl hmt, List.mem_append_left _ hraw⟩, .inr (.inr ⟨rfl,
+            exact .inr (.inl ⟨hraw', hmt', .inr (.inl ⟨[], fixed, rfl, .inl rfl,
+              fun q => by rw [hm', hm]; simp [argRefs], hdr, hof', fun _ => rfl⟩)⟩)
+          | cons y pre =>
+            exact .inr (.inl ⟨hraw', hmt', .inl ⟨y, pre, hst.tail, rfl, fun q => by rw [hm', hm], hof'⟩⟩)
+        · cases ws with
+          | nil =>
+            -- the release of `f`'s reference
+            simp only [fixArgsSlotsProg, List.nil_append, fixArgsRest, List.cons_append,
+              List.cons.injEq] at hp
+            obtain ⟨hp₁, rfl⟩ := hp
+            simp only [List.append_nil] at hfx; subst hfx
+            by_cases h1 : hdr.rc = 1
+            · simp only [h1, decide_true, ↓reduceIte] at hp₁; subst hp₁
+              obtain ⟨o, ho', rfl⟩ := hP
+              rw [hof] at ho'; cases ho'
+              refine .inr (.inl ⟨hraw, hmt, .inr (.inr ⟨_, ApplyStores.slots _ _ _ _, rfl,
                 fun q => ?_⟩)⟩)
-              simp only; rw [hm, hcl]
-          | cons p' rps =>
-            simp only [List.cons_append, List.cons.injEq] at hp; obtain ⟨rfl, rfl⟩ := hp
-            obtain ⟨hraw', -, hmt'⟩ := hrel.post_tok hP
-            exact .inr (.inl ⟨by rw [hraw']; exact hraw, by rw [hmt']; exact hmt,
-              .inr (.inl ⟨rps, rfl, hrel.post hpI hP⟩)⟩)
-        · -- the adoption
+              simp only; rw [hm, hcl]; simp [h1]
+            · simp only [h1, decide_false, Bool.false_eq_true, ↓reduceIte] at hp₁; subst hp₁
+              obtain ⟨L₂, -, rfl⟩ := hP
+              refine .inr (.inl ⟨hraw, hmt, .inr (.inr ⟨_, ApplyStores.slots _ _ _ _, rfl,
+                fun q => ?_⟩)⟩)
+              simp only; rw [hm]; simp [h1]
+          | cons w ws =>
+            -- a fixed argument's store
+            simp only [fixArgsSlotsProg, List.cons_append, List.cons.injEq] at hp
+            obtain ⟨rfl, rfl⟩ := hp
+            obtain ⟨hraw', hmt', hm', hV'⟩ := hstok hP hraw hmt
+            obtain ⟨-, -, -, rfl⟩ := hpI
+            have hof' : u.g.V.heap f = some (hdr', .closure fn ar fixed) := by rw [hV']; exact hof
+            by_cases hinc : hdr.rc ≠ 1 ∧ ¬ IsScalar w
+            · have hb : ((!decide (hdr.rc = 1)) = true ∧ ¬ IsScalar w) := by simpa using hinc
+              rw [iteT hb, List.singleton_append]
+              exact .inr (.inl ⟨hraw', hmt', .inr (.inl ⟨done, w :: ws, hfx,
+                .inr ⟨w, ws, rfl, hinc.1, hinc.2, rfl⟩, fun q => by rw [hm', hm], hdr', hof', hex⟩)⟩)
+            · have hb : ¬ ((!decide (hdr.rc = 1)) = true ∧ ¬ IsScalar w) := by simpa using hinc
+              rw [iteF hb, List.nil_append]
+              refine .inr (.inl ⟨hraw', hmt', .inr (.inl ⟨done ++ [w], ws, by rw [hfx]; simp,
+                .inl (by simp), fun q => ?_, hdr', hof', hex⟩)⟩)
+              rw [hm', hm]
+              by_cases h1 : hdr.rc = 1
+              · simp [h1]
+              · have hsw : IsScalar w := by simp only [not_and, Classical.not_not] at hinc; exact hinc h1
+                simp only [h1, ↓reduceIte, argRefs_snoc_scalar hsw]
+        · -- an increment
           simp only [List.cons.injEq] at hp; obtain ⟨rfl, rfl⟩ := hp
           subst hP
-          refine .inr (.inr ⟨rfl, fun q => ?_⟩)
-          simp only; rw [hR, hm]; have := hargs q; omega
+          obtain ⟨o, ho₁, hV, -, -⟩ := hpI
+          have hb := setRc_body e.g.V.heap w (incRefN o.1.rc 1) f
+          rw [hof] at hb
+          obtain ⟨⟨hdr'', b⟩, hb', eb⟩ := Option.map_eq_some_iff.mp hb
+          simp only at eb; subst eb
+          refine .inr (.inl ⟨hraw, hmt, .inr (.inl ⟨done ++ [w], ws', by rw [hfx]; simp,
+            .inl (by simp), fun q => ?_, hdr'', ?_, fun h => absurd h h1⟩)⟩)
+          · simp only; rw [hm, iteF h1, iteF h1, argRefs_snoc_obj hws]; omega
+          · show t.1.heap f = _; rw [hV]; exact hb'
+        · cases pre with
+          | nil =>
+            -- the adoption
+            simp only [List.nil_append, List.cons.injEq] at hp; obtain ⟨rfl, rfl⟩ := hp
+            subst hP
+            refine .inr (.inr ⟨rfl, fun q => ?_⟩)
+            simp only; rw [hR, hm]; have := hargs q; omega
+          | cons x pre =>
+            -- a new argument's store
+            simp only [List.cons_append, List.cons.injEq] at hp; obtain ⟨rfl, rfl⟩ := hp
+            obtain ⟨_, _, rfl⟩ := hst p List.mem_cons_self
+            obtain ⟨hraw', hmt', hm', -⟩ := hstok hP hraw hmt
+            exact .inr (.inl ⟨hraw', hmt', .inr (.inr ⟨pre, hst.tail, rfl, fun q => by rw [hm', hm]⟩)⟩)
         · cases hp)
       (fun ps u hI q => by
         have := hB q; have := hargs q
-        rcases hI with ⟨-, rfl⟩ | ⟨-, -, ⟨-, hm, -⟩ | ⟨rps, -, hrel⟩ | ⟨-, hm⟩⟩ | ⟨-, hm⟩
+        rcases hI with ⟨-, rfl⟩ | ⟨-, -, ⟨-, -, -, -, hm, -⟩ | ⟨done, ws, -, -, hm, -⟩ |
+            ⟨-, -, -, hm⟩⟩ | ⟨-, hm⟩
         · omega
         · rw [hm]; omega
-        · rcases hrel with ⟨-, hm, -⟩ | ⟨done, ws, -, -, hm, -⟩ | ⟨-, hm⟩ <;> rw [hm q] <;> omega
+        · rw [hm]; split <;> omega
         · rw [hm]; omega
         · rw [hm]; omega)
       hsteps 0 s K K' rfl (.inl ⟨rfl, rfl⟩) hr (hE _ hpe) (hD _ hpe)
   refine ⟨c, c', w, hrun, hw', hrw, fun q => ?_, hK, hK', hh, hrs⟩
-  rcases hI with ⟨h, -⟩ | ⟨-, -, ⟨h, -⟩ | ⟨rps, h, -⟩ | ⟨h, -⟩⟩ | ⟨-, hm⟩
-  · cases h
-  · cases h
-  · cases rps <;> simp [fixArgsTail] at h
-  · cases h
+  rcases hI with ⟨h, -⟩ | ⟨-, -, hJ⟩ | ⟨-, hm⟩
+  · rw [fixArgsProg_eq] at h; cases h
+  · exfalso
+    rcases hJ with ⟨_, _, _, h, _⟩ | ⟨_, _, _, hjb, _⟩ | ⟨_, _, h, _⟩
+    · have := congrArg List.length h; simp at this
+    · rcases hjb with h | ⟨_, _, _, _, _, h⟩
+      · have := congrArg List.length h; simp [fixArgsRest] at this
+      · have := congrArg List.length h; simp at this
+    · have := congrArg List.length h; simp at this
   · exact hm q
 
 /-! ## `OverCall` -/

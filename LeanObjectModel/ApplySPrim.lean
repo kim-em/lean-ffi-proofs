@@ -41,7 +41,7 @@ def ApplyPrimCtx : ApplyPrim → RunState → Prop
   | .retire f _, e => 1 ≤ e.mine f ∧ ∃ o, e.g.V.heap f = some o ∧ o.1.rc = 1
   | .freeRetired f n _, e => e.mineTok (f, n)
   | .alloc r _, _ => Packable r
-  | .init r n _ _, e => (r, n) ∈ e.g.raw ∧ e.mineTok (r, n)
+  | .store r n _ _, e => (r, n) ∈ e.g.raw ∧ e.mineTok (r, n)
   | .adopt r o, e => (r, o.extent) ∈ e.g.raw ∧ e.mineTok (r, o.extent) ∧ o.1.rc = 1 ∧ AllocHeader o ∧
       ∀ q, o.2.refs.count q ≤ e.mine q
 
@@ -291,15 +291,15 @@ theorem ApplyPrim.ownStep {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv 
   | freeRetired f n rd₀ =>
     exact ⟨_, _, _, rfl, OwnStep.freeTokRun e hl ht hidle hC hI⟩
   | alloc r n =>
-    obtain ⟨hfb, hmx, hV, hw⟩ := hI
+    obtain ⟨hfb, hmx, hV, hw, -⟩ := hI
     exact ⟨_, _, _, rfl, OwnStep.allocOneRun e hC ht hidle hfb hmx hV hw⟩
-  | init r n q m =>
-    obtain ⟨hpend, h1, h2, hV, hw⟩ := hI
+  | store r n q bs =>
+    obtain ⟨hpend, h1, h2, rfl⟩ := hI
     obtain ⟨hraw, hmt⟩ := hC
-    have hst := OwnStep.initStep (A := A) (Ψ := Ψ) (Q := Q) (hf := hf) e hraw hpend hmt h1 h2 hw
+    have hst := OwnStep.initStep (A := A) (Ψ := Ψ) (Q := Q) (hf := hf) e hraw hpend hmt h1 h2
+      (writeBytes_writesOnly e.g.rd q bs)
       (fun b hb hne => ((hl.2.2.1 (r, n) hpend).2.2.2 b (ht.2.1 b hb) hne).symm) hidle
-    have e₁ : ({ e.g with V := t.1, rd := t.2 } : GState) = { e.g with rd := t.2 } := by rw [hV]
-    exact ⟨_, _, _, rfl, by rw [e₁]; exact hst⟩
+    exact ⟨_, _, _, rfl, hst⟩
   | adopt r o =>
     obtain ⟨hpend, hr0, hobj, hz, rfl⟩ := hI
     obtain ⟨hraw, hmt, hrc, hah, hrefs⟩ := hC

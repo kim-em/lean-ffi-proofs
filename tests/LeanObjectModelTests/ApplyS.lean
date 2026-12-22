@@ -39,7 +39,9 @@ Non-vacuity of A3d-3b's stepped phases (`ApplyPhaseS`, `ApplyEnvStepsS`,
   inner step a stutter, the other thread's `PendStep.relCheck` of `0x80`
   (`relCheck_other`, `cEnv`), the call's drop then `-2` to `-1` with the
   record open (`cDom`, `cApplyS_run`); after it the commit's count
-  premise fails and the abort closes the record (`cAfter`);
+  premise fails and the abort closes the record (`cAfter`), at the
+  state the realized stutter leaves (`cRecord`: the run's statement
+  does not expose the record);
 - **another thread's release inside a saturated shared release**
   (`kApplyS`): `lean_apply_1(kF, box 0)`, `kF` the shared closure of
   `constSpec` capturing `w`; the other thread's release of `kF` between
@@ -52,8 +54,14 @@ Non-vacuity of A3d-3b's stepped phases (`ApplyPhaseS`, `ApplyEnvStepsS`,
   `ApplyI.lean`'s `xs`, after any realized other threads' steps the
   saturated arm's operations are still `eC`'s free;
 - **another thread's allocation while `fix_args`'s block is pending**
-  (`allocS`): the block is still adopted with the closure's bytes, and
-  the other allocation is still pending.
+  (`allocS`): one operation per C statement, the grant zeroing only
+  `m_cs_sz` and each store writing its bytes; the other allocation after
+  the header's stores, before `lean_dec_ref(fC)` and the new argument's
+  store; the block is still adopted with the closure's bytes, and the
+  other allocation is still pending; the gap is another thread's step
+  (`aOther`, `AllocStep.otherStep`) from the call's state with its block
+  pending (a transcript with that step's witness; the realization along
+  the walk, and the nested run, are A3d-3b-2's).
 
 The realization of inner steps inside `fix_args` and `OverCall` (and
 their nested runs) is A3d-3b-2's.
@@ -663,8 +671,10 @@ theorem cEnv : ApplyEnvStepsS A [] tQ tQ thf (fun _ es => es = []) cBi ts (box 0
         simp [single, e2]
   exact ⟨⟨rfl, rfl, rfl⟩, _, .cons hst rfl rfl (.nil _), fun _ u'' _ _ => ⟨rfl, u'', .nil _, trivial⟩⟩
 
-/-- **The application as one run of the caller's**, the record open
-across the call's drop. -/
+/-- **The application as one run of the caller's** (`ApplyAuxI.nestRunS₁`):
+its end view, bytes and call idleness. The run's statement does not
+expose the record; that it stays open across the call's drop is
+`cRecord`'s, at the walk. -/
 theorem cApplyS_run (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A [] tQ tQ thf c₀ p₀ u₀ u₁ ∧
         ∀ q, ts.mine q - argRefs [box 0, 0x40, 0x80] q ≤ u₁.mine q) (OtherStep A [] tQ thf) c p ts u ∧
@@ -703,6 +713,20 @@ theorem cAfter {e u : RunState} {t : ApplySnap} (hp : e.g.pend = [.release 1 0x8
   · change t.1.heap 0x80 = some o at ho
     rw [hu] at ho; cases ho; exact absurd h.2 (by decide)
 
+/-- **The record survives the call's drop, at the walk**: at the state
+`cEnv`'s realized stutter leaves (`relCheck_other`'s, from any state
+`u'` the first drop leaves: `u'` with the record of thread 1's release
+of `0x80` open), every state the call's drop of `0x80` can leave
+(`ApplyPrimPost`) still holds the record, where the commit's count
+premise fails and the abort closes it. -/
+theorem cRecord {u' u : RunState} {t : ApplySnap}
+    (hpost : ApplyPrimPost (.dec 0x80) ⟨{ u'.g with pend := [.release 1 0x80] }, u'.mine, u'.mineTok,
+      u'.hfTok⟩ t u) (hV : t.1 = tV₂') :
+    u.g.pend = [.release 1 0x80] ∧
+      (¬ ∃ o, u.g.V.heap 0x80 = some o ∧ Layout.rcStuckSt < o.1.rc ∧ o.1.rc < -1) ∧
+      PendStep A (fun _ => 0) (fun _ => 0) u.g { u.g with pend := [] } :=
+  cAfter rfl hpost hV
+
 /-! ## An exclusive decision stays exclusive
 
 From `xs` (`ApplyI.lean`: the exclusive closure `eC` held by the call),
@@ -720,11 +744,13 @@ theorem xDecision {g : ApplyGap} {e : RunState} (h : ApplyGapTrace A [] ApplyI.x
 
 /-! ## Another thread's allocation while `fix_args`'s block is pending
 
-`fix_args` of `fC` (`ApplyI.lean`'s `fs`) to `box 0`, its block at
-`0x100`, another thread's allocation of `(0x200, 16)` before the
-release of `fC` (a view with both blocks pending): the block is still
-adopted with the closure's bytes, and the other allocation is still
-there. -/
+`fix_args` of `fC` (`ApplyI.lean`'s `fs`, shared at `-3`) to `box 0`,
+its block at `0x100`, one operation per C statement: the grant, the
+header's six stores, the release of `fC` (no capture, then
+`lean_dec_ref`), the new argument's store, the adoption. Another
+thread's allocation of `(0x200, 16)` lands before the release (a view
+with both blocks pending): the block is still adopted with the
+closure's bytes, and the other allocation is still there. -/
 
 theorem fFresh (E : RuntimeEnv A) (hE : E.Fresh 0x100 32) : fV.FreshBlock E fP.extent 0x100 := by
   have ho : fV.heap 0x40 = some (rHdr, .closure 0x1000 2 []) := rfl
@@ -739,7 +765,25 @@ theorem fFresh (E : RuntimeEnv A) (hE : E.Fresh 0x100 32) : fV.FreshBlock E fP.e
       · cases h
   · intro b hb; simp only [fV, List.mem_singleton] at hb; subst hb; decide
 
-/-- After the grant (the closure's bytes written into the block). -/
+/-- The block's bytes after the grant: `m_cs_sz` zeroed, the rest
+`frd`'s. -/
+def ra₀ : ByteReader := writeBytes frd (0x100 + Layout.offCsSz) (leBytes 2 objectCsSz)
+
+/-- After each of the header's six stores, in `fix_args`'s order. -/
+def ra₁ : ByteReader := writeBytes ra₀ (0x100 + Layout.offRc) (rcBytes 1)
+def ra₂ : ByteReader := writeBytes ra₁ (0x100 + Layout.offTag) [UInt8.ofNat Layout.tagClosure]
+def ra₃ : ByteReader := writeBytes ra₂ (0x100 + Layout.offOther) [UInt8.ofNat 0]
+def ra₄ : ByteReader := writeBytes ra₃ (0x100 + Layout.offFun) (leBytes 8 0x1000)
+def ra₅ : ByteReader := writeBytes ra₄ (0x100 + Layout.offArity) (leBytes 2 2)
+def ra₆ : ByteReader := writeBytes ra₅ (0x100 + Layout.offNumFixed) (leBytes 2 1)
+
+/-- After the release of `fC` (`-3` to `-2`). -/
+def ra₇ : ByteReader := writeBytes ra₆ 0x40 (rcBytes (-2))
+
+/-- After the store of the new argument `box 0` into its slot. -/
+def ra₈ : ByteReader := writeBytes ra₇ (0x100 + Layout.closureObjsOff + 8 * 0) (leBytes 8 (box 0))
+
+/-- After the grant. -/
 def aV₁ : AllocView := { fV with pending := (0x100, fP.extent) :: fV.pending }
 
 /-- After the other thread's allocation. -/
@@ -751,34 +795,92 @@ def aV₃ : AllocView := { aVg with heap := aVg.heap.setRc 0x40 (-2) }
 /-- After the adoption. -/
 def aV₅ : AllocView := aV₃.publish 0x100 fP
 
+/-- The phase's log: the grant, the header's six stores, the release
+(`fC` shared: no capture to increment, then `lean_dec_ref`) after the
+other thread's allocation, the new argument's store, the adoption. -/
 def alog : ApplyPhaseLog :=
-  [([], (aV₁, frd₀)), ([], (aV₁, frd₀)), ([(aVg, frd₀)], (aV₃, frd₁)), ([], (aV₃, frd₁)),
-    ([], (aV₅, frd₁))]
+  [([], (aV₁, ra₀)), ([], (aV₁, ra₁)), ([], (aV₁, ra₂)), ([], (aV₁, ra₃)), ([], (aV₁, ra₄)),
+    ([], (aV₁, ra₅)), ([], (aV₁, ra₆)), ([(aVg, ra₆)], (aV₃, ra₇)), ([], (aV₃, ra₈)),
+    ([], (aV₅, ra₈))]
 
-/-- **`fix_args` with another thread's allocation inside it.** -/
+/-- **`fix_args` with another thread's allocation inside it**, one
+operation per C statement: the grant zeroes only `m_cs_sz`, each store
+writes its bytes (none stutters), the other thread's allocation lands
+after the header's stores and before `lean_dec_ref(fC)`, when the new
+argument's slot is not yet written; the block is adopted with the
+closure's bytes, and the other allocation is still pending. -/
 theorem allocS (E : RuntimeEnv A) (hE : E.Fresh 0x100 32) :
-    ApplyPhaseS A E (.under 0x40 [box 0] 0x100) (fV, frd) alog (.ok (aV₅, frd₁)) ∧
+    ApplyPhaseS A E (.under 0x40 [box 0] 0x100) (fV, frd) alog (.ok (aV₅, ra₈)) ∧
+      ra₀ 0x100 = none ∧ ra₆ (0x100 + Layout.closureObjsOff) = none ∧
       aV₅.heap 0x100 = some fP ∧ (0x200, 16) ∈ aV₅.pending := by
   have he : fP.extent = 32 := by decide
-  have hobj : ObjAt A frd₀ 0x100 fP :=
-    ObjAt.of_encode (by decide) (by decide) (by decide) (writeBytes_bytesAt _ _ _)
-  have hobj₁ : ObjAt A frd₁ 0x100 fP := ObjAt.frame (fun x h1 h2 =>
-    writeBytes_writesOnly _ 0x40 (rcBytes (-2)) x (by simp [rcBytes]; omega)) hobj
-  have hdec : DecRef 0x40 aVg frd₀ (.ok (aV₃, frd₁)) :=
+  have hobj : ObjAt A ra₈ 0x100 fP := by decide
+  have hdec : DecRef 0x40 aVg ra₆ (.ok (aV₃, ra₇)) :=
     ⟨fC, rfl, by
       rw [show decRef fC.1.rc = some (-2) by decide]
-      exact (iteF (by decide)).mpr ⟨fC, rfl, rfl, fun x hx => writeBytes_writesOnly frd₀ 0x40 (rcBytes (-2)) x
+      exact (iteF (by decide)).mpr ⟨fC, rfl, rfl, fun x hx => writeBytes_writesOnly ra₆ 0x40 (rcBytes (-2)) x
           (by simpa [rcBytes] using hx), writeBytes_bytesAt _ _ _⟩⟩
-  refine ⟨⟨_, _, rfl, rfl, by simp [alog], ?_, fun _ _ _ h => by cases h⟩, by decide, by decide⟩
-  refine .cons (g := []) ⟨fFresh E hE, by decide, rfl, ?_⟩ ?_
-  · show WritesOnly frd frd₀ 0x100 fP.extent
-    rw [he]; exact fun x hx => writeBytes_writesOnly frd 0x100 fP.encode x (by
-      have := Obj.encode_length_le (o := fP) (by decide); rw [he] at this; omega)
-  refine .cons (g := []) ⟨by decide, by decide, by decide, rfl, fun _ _ => rfl⟩ ?_
-  refine .cons (g := [(aVg, frd₀)]) hdec ?_
-  refine .cons (g := []) ⟨by decide, by decide, by decide, rfl, fun _ _ => rfl⟩ ?_
-  refine .cons (g := []) ⟨by decide, by decide, hobj₁, ZeroPadded.of_not_ctor fun _ _ h => by
+  refine ⟨⟨_, _, rfl, rfl, by simp [alog], ?_, fun _ _ _ h => by cases h⟩, by decide, by decide, by decide,
+    by decide⟩
+  refine .cons (g := []) ⟨fFresh E hE, by decide, rfl, ?_, writeBytes_bytesAt _ _ _⟩ ?_
+  · show WritesOnly frd ra₀ 0x100 fP.extent
+    rw [he]; exact fun x hx => writeBytes_writesOnly frd _ _ x (by
+      simp only [leBytes_length, Layout.offCsSz] at hx ⊢; omega)
+  refine .cons (g := []) ⟨by decide, by decide, by decide, rfl⟩ ?_
+  refine .cons (g := []) ⟨by decide, by decide, by decide, rfl⟩ ?_
+  refine .cons (g := []) ⟨by decide, by decide, by decide, rfl⟩ ?_
+  refine .cons (g := []) ⟨by decide, by decide, by decide, rfl⟩ ?_
+  refine .cons (g := []) ⟨by decide, by decide, by decide, rfl⟩ ?_
+  refine .cons (g := []) ⟨by decide, by decide, by decide, rfl⟩ ?_
+  refine .cons (g := [(aVg, ra₆)]) hdec ?_
+  refine .cons (g := []) ⟨by decide, by decide, by decide, rfl⟩ ?_
+  refine .cons (g := []) ⟨by decide, by decide, hobj, ZeroPadded.of_not_ctor fun _ _ h => by
     simp [fixArgsObj] at h, rfl⟩ (.nil _)
+
+/-- The call's state at the other thread's allocation: the block granted
+and its header stored, pending as the call's raw block (its token). -/
+def aS₁ : RunState :=
+  ⟨⟨aV₁, ra₆, rheld, [], [], [], [(0x100, 32)], [], [], []⟩, rmine, fun b => b = (0x100, 32),
+    fun _ => False⟩
+
+/-- After the other thread's `mi_malloc` of `(0x200, 16)`. -/
+def aS₂ : RunState :=
+  ⟨⟨aVg, ra₆, rheld, [], [], [], [(0x200, 16), (0x100, 32)], [], [], []⟩, rmine,
+    fun b => b = (0x100, 32), fun _ => False⟩
+
+/-- **The gap is another thread's step** (`AllocStep.otherStep`): from
+the state with the call's block pending and its header stored, the
+other thread's allocation, its block apart from the call's, the call's
+block and bytes untouched; the gap's snapshot is `aS₂`'s. -/
+theorem aOther : OtherStep A [] rQ rhf (fun _ => 0) (fun _ => 0) aS₁ aS₂ ∧
+    (aS₁.g.V, aS₁.g.rd) = (aV₁, ra₆) ∧ (aS₂.g.V, aS₂.g.rd) = (aVg, ra₆) := by
+  have ho : fV.heap 0x40 = some (rHdr, .closure 0x1000 2 []) := rfl
+  have hal : AllocStep A (fun _ => 0) (fun _ => 0) aS₁.g aS₂.g := by
+    refine .alloc (p := 0x200) (n := 16) (by decide) (by decide) ⟨fun a o h => ?_, by decide, by decide⟩
+      rfl (fun _ _ => rfl) rfl rfl rfl rfl rfl rfl (by unfold Packable; decide) (by decide)
+    change fV.heap a = some o at h
+    by_cases ha : a = 0x40
+    · subst ha; rw [ho] at h; cases h; decide
+    · simp only [fV, fl, LeanHeap.ofList, List.lookup] at h
+      split at h
+      · simp_all
+      · cases h
+  have hb : ∀ q, aS₁.mine q + rhf q ≤ aS₁.g.held q := fun q => by
+    by_cases e : q = 0x40
+    · subst e; decide
+    · show heldOf [(0x40, 1)] q + heldOf [(0x40, 1)] q ≤ heldOf [(0x40, 3)] q
+      rw [heldOf_one 1 e, heldOf_one 3 e] <;> omega
+  refine ⟨hal.otherStep fdisc.inv (GState.not_byteChanged rfl) (fun q => ?_) (fun q => ?_) rfl rfl rfl
+    (fun b hb' => ?_) rfl (fun _ h => absurd h (GState.not_reserved_nil rfl _))
+    (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (.of_nil rfl fun _ _ => rfl), rfl, rfl⟩
+  · rw [GState.markHeld_nil rfl]; have := hb q; omega
+  · rw [GState.markHeld_nil rfl, GState.pendHeld_nil rfl]
+    have := hb q
+    have hL : aS₁.g.L.count (.incPending q) = 0 := rfl
+    omega
+  · rcases hb' with rfl | h
+    · exact ⟨by decide, by decide, fun _ _ _ => rfl⟩
+    · exact h.elim
 
 /-! ## Inside a saturated shared release
 

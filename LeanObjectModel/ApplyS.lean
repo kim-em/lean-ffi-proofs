@@ -14,8 +14,9 @@ each round of `lean_apply_n` and inside its codes, and runs each runtime
 phase as an uninterrupted batch (`ApplyPhaseB`). Here each phase is the
 runtime's own sequence of atomic operations (`ApplyPrim`: a count's
 increment or drop, an exclusive free, `apply_oversat`'s retirement and
-its free, and `fix_args`'s allocator grant, stores into its pending
-block and adoption), in the runtime's order (`ApplyPhaseProg`), with
+its free, and `fix_args`'s allocator grant, the stores into its pending
+block, one per C statement, and adoption), in the runtime's order
+(`ApplyPhaseProg`), with
 other threads' steps between any two of them (`ApplyPhaseS`, its log
 `ApplyPhaseLog`). The application is A3d-3a's `ApplyAuxI` and `ApplyI`
 with `ApplyPhaseS` as the phase relation, unchanged: this file adds the
@@ -52,9 +53,9 @@ of** (trusted: docs/TRUST.md), each one step of the existing granularity:
 - `freeRetired f n rd₀`: that block freed after the call, its bytes
   those it was retired with (`rd₀`);
 - `alloc r n`: `lean_alloc_object`'s grant of `n` bytes at `r`, a
-  pending block (`AllocStep.alloc`);
-- `init r n p m`: stores into the pending block `(r, n)`, the bytes
-  `[p, p + m)` (`AllocStep.init`);
+  pending block (`AllocStep.alloc`), with `m_cs_sz` zeroed;
+- `store r n p bs`: one C store into the pending block `(r, n)`, the
+  bytes `bs` at `p` (`AllocStep.init`);
 - `adopt r o`: that block published as the object `o`
   (`AllocStep.adopt`). -/
 inductive ApplyPrim where
@@ -64,7 +65,7 @@ inductive ApplyPrim where
   | retire (f n : Nat)
   | freeRetired (f n : Nat) (rd₀ : ByteReader)
   | alloc (r n : Nat)
-  | init (r n p m : Nat)
+  | store (r n p : Nat) (bs : List UInt8)
   | adopt (r : Nat) (o : Obj)
 
 /-- **An operation's view and bytes** (trusted: docs/TRUST.md), from
@@ -73,9 +74,10 @@ inductive ApplyPrim where
 extent, the object gone and its block pending (`AllocView.retire`), the
 bytes kept (`OverCall`'s exclusive arm); `FreeRetired`; for a grant, a
 fresh block (`AllocView.FreshBlock`) within mimalloc's largest request
-(`mallocMax`: a larger one fails), pending, its bytes any
-(`AllocStep.alloc`); for stores, inside a pending block, only the
-stored bytes changed; for an adoption, the pending block of the
+(`mallocMax`: a larger one fails), pending, its bytes any but `m_cs_sz`,
+which `lean_alloc_object` sets to 0 (object.cpp:366-373, `AllocObject`)
+(`AllocStep.alloc`); for a store, inside a pending block, its bytes
+written (`writeBytes`) and no other; for an adoption, the pending block of the
 object's extent at an address with no object, its bytes encoding the
 object (`ObjAt`, `ZeroPadded`), published (`AllocView.publish`), the
 bytes kept. No other runtime semantics: a step only names a
@@ -88,9 +90,10 @@ def ApplyPrimI (A : AddrProfile) (E : RuntimeEnv A) : ApplyPrim → ApplySnap �
       t = (s.1.retire f n, s.2)
   | .freeRetired f n rd₀, s, t => FreeRetired f n rd₀ s.1 s.2 t.1 t.2
   | .alloc r n, s, t => s.1.FreshBlock E n r ∧ n ≤ mallocMax ∧
-      t.1 = { s.1 with pending := (r, n) :: s.1.pending } ∧ WritesOnly s.2 t.2 r n
-  | .init r n p m, s, t => (r, n) ∈ s.1.pending ∧ r ≤ p ∧ p + m ≤ r + n ∧ t.1 = s.1 ∧
-      WritesOnly s.2 t.2 p m
+      t.1 = { s.1 with pending := (r, n) :: s.1.pending } ∧ WritesOnly s.2 t.2 r n ∧
+      BytesAt t.2 (r + Layout.offCsSz) (leBytes 2 objectCsSz)
+  | .store r n p bs, s, t => (r, n) ∈ s.1.pending ∧ r ≤ p ∧ p + bs.length ≤ r + n ∧
+      t = (s.1, writeBytes s.2 p bs)
   | .adopt r o, s, t => (r, o.extent) ∈ s.1.pending ∧ s.1.heap r = none ∧ ObjAt A s.2 r o ∧
       ZeroPadded s.2 r o ∧ t = (s.1.publish r o, s.2)
 
@@ -102,6 +105,45 @@ slots incremented twice, then `lean_dec_ref(f)`. -/
 def ApplyReleaseProg (f : Nat) (o : Obj) : List ApplyPrim :=
   if o.1.rc = 1 then [.free f] else o.2.refs.map .inc ++ [.dec f]
 
+/-- **`lean_alloc_closure`'s stores after its grant** (trusted:
+docs/TRUST.md), into the block `(r, n)`, one per C statement in order
+(lean.h:999-1008): `lean_set_st_header`'s `m_rc` (1), `m_tag` and
+`m_other` (lean.h:405-409, its `m_cs_sz` store only without mimalloc,
+`lean_alloc_object` having zeroed it), then `m_fun`, `m_arity` and
+`m_num_fixed`; the padding after `m_num_fixed` is not stored. -/
+def fixArgsHdrProg (r n fn ar k : Nat) : List ApplyPrim :=
+  [.store r n (r + Layout.offRc) (rcBytes 1),
+    .store r n (r + Layout.offTag) [UInt8.ofNat Layout.tagClosure],
+    .store r n (r + Layout.offOther) [UInt8.ofNat 0],
+    .store r n (r + Layout.offFun) (leBytes 8 fn),
+    .store r n (r + Layout.offArity) (leBytes 2 ar),
+    .store r n (r + Layout.offNumFixed) (leBytes 2 k)]
+
+/-- **`fix_args`'s loops over its slots** (trusted: docs/TRUST.md), into
+the block `(r, n)` from the slot `i`: each word's store (`*target =
+*source`, `*target = *as`), followed, when `inc` (the shared branch's
+first loop), by its `lean_inc` if it is an object (apply.cpp:19-31). -/
+def fixArgsSlotsProg (r n : Nat) (inc : Bool) : Nat → List Nat → List ApplyPrim
+  | _, [] => []
+  | i, w :: ws => .store r n (r + Layout.closureObjsOff + 8 * i) (leBytes 8 w) ::
+      ((if inc ∧ ¬ IsScalar w then [ApplyPrim.inc w] else []) ++ fixArgsSlotsProg r n inc (i + 1) ws)
+
+/-- **`fix_args`'s operations** (trusted: docs/TRUST.md), of `f`, read as
+a closure of `fn`, `ar` and `fixed`, exclusive or not (`excl`), applied
+to `args`, the fresh closure at `r` (apply.cpp:13-37): the grant
+(`lean_alloc_closure`'s `lean_alloc_object`) and its header's stores
+(`fixArgsHdrProg`); each fixed argument's store, followed in the shared
+branch by its `lean_inc`; `lean_dec_ref(f)`, or for an exclusive `f`
+`lean_free_object(f)`; each new argument's store; and the closure
+published (its adoption, the block now `fixArgsObj`'s object). -/
+def fixArgsProg (f r : Nat) (excl : Bool) (fn ar : Nat) (fixed args : List Nat) : List ApplyPrim :=
+  .alloc r (fixArgsObj fn ar (fixed ++ args)).extent ::
+    (fixArgsHdrProg r (fixArgsObj fn ar (fixed ++ args)).extent fn ar (fixed.length + args.length) ++
+      fixArgsSlotsProg r (fixArgsObj fn ar (fixed ++ args)).extent (!excl) 0 fixed ++
+      [if excl then ApplyPrim.free f else ApplyPrim.dec f] ++
+      fixArgsSlotsProg r (fixArgsObj fn ar (fixed ++ args)).extent false fixed.length args ++
+      [.adopt r (fixArgsObj fn ar (fixed ++ args))])
+
 /-- **A phase's operations in the runtime's order** (trusted:
 docs/TRUST.md), its branches decided from the view at the phase's start
 (`s`) or, for an over-application, from the header recorded at its
@@ -110,13 +152,9 @@ when the closure the phase reads is not there:
 - the scalar arm: `lean_dec` of each argument in order, nothing for a
   tagged scalar;
 - the saturated arm: the release of `f` (`ApplyReleaseProg`);
-- `fix_args` returning `r`: the grant of the fresh closure's block,
-  the stores of its header and fixed arguments, the release of `f`, the
-  stores of the new arguments, and the adoption (apply.cpp:13-37; the
-  runtime interleaves each fixed argument's store with its `lean_inc`,
-  a store into the call's own pending block, which nothing else reads
-  or writes, made here before the increments, as `FixArgs.ownRun`
-  does); its abort (`underAbort`) is the grant's failure, no operation;
+- `fix_args` returning `r`: `fixArgsProg`, one operation per C
+  statement in the runtime's order; its abort (`underAbort`) is the
+  grant's failure, no operation;
 - `OverCall`: through `lean_apply_m` the release of `f`; through
   `apply_oversat` an exclusive `f` retired (its block of `m.n` bytes),
   a shared one's object captures incremented in slot order;
@@ -134,13 +172,7 @@ def ApplyPhaseProg : ApplyPhaseOp → ApplySnap → Option (List ApplyPrim)
     | _ => none
   | .under f args r, s => match s.1.heap f with
     | some (hdr, .closure fn ar fixed) =>
-      some ([.alloc r (fixArgsObj fn ar (fixed ++ args)).extent,
-          .init r (fixArgsObj fn ar (fixed ++ args)).extent r
-            (Layout.closureObjsOff + 8 * fixed.length)] ++
-        ApplyReleaseProg f (hdr, .closure fn ar fixed) ++
-        [.init r (fixArgsObj fn ar (fixed ++ args)).extent
-            (r + Layout.closureObjsOff + 8 * fixed.length) (8 * args.length),
-          .adopt r (fixArgsObj fn ar (fixed ++ args))])
+      some (fixArgsProg f r (decide (hdr.rc = 1)) fn ar fixed args)
     | _ => none
   | .underAbort _ _, _ => some []
   | .over f d m, _ =>
@@ -233,7 +265,7 @@ def ApplyPrimPost : ApplyPrim → RunState → ApplySnap → RunState → Prop
       u = ⟨⟨t.1, t.2, e.g.held, e.g.L, e.g.D, e.g.dels, (r, n) :: e.g.raw, e.g.resv, e.g.marks,
         e.g.pend⟩, e.mine,
         fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧ b ∈ (r, n) :: e.g.raw ++ e.g.resv, e.hfTok⟩
-  | .init _ _ _ _, e, t, u =>
+  | .store _ _ _ _, e, t, u =>
       u = ⟨{ e.g with V := t.1, rd := t.2 }, e.mine,
         fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧ b ∈ e.g.raw ++ e.g.resv, e.hfTok⟩
   | .adopt r o, e, t, u =>
@@ -269,7 +301,7 @@ def ApplyPrimDom (Q₀ : Nat → Prop) : ApplyPrim → RunState → ApplySnap �
   | .retire f _, e, _ => StaleOnly e.g.L f ∧ ¬ Q₀ f
   | .freeRetired _ _ _, _, _ => True
   | .alloc _ _, _, _ => True
-  | .init _ _ _ _, _, _ => True
+  | .store _ _ _ _, _, _ => True
   | .adopt _ _, _, _ => True
 
 /-- **A phase's operations realized** (trusted: docs/TRUST.md), from the
