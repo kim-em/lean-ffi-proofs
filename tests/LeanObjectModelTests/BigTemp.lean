@@ -3615,16 +3615,16 @@ theorem commit_not_keepsDown (rd : ByteReader) :
   revert this; decide
 
 /-- **No cleanup step loses the open drop**: from the record with its drop
-in flight, a step keeps it (one release of the box in flight, and every
-open drop's reference still parked), or is its commit (the count up by
-one, the reference spent) or its abort (nothing else changed). `spendLive`, `spendDel` and `erase` ask for no drop in
+in flight at `LEAN_RC_STICKY`, a step keeps it (one release of the box
+in flight, and every open drop's reference still parked), or is its
+commit (the count up by one, the reference spent); the abort does not
+apply at a count the commit adds to. `spendLive`, `spendDel` and `erase` ask for no drop in
 flight (`r.rel = none`): without that guard `spendLive` would spend the
 parked reference the drop is of, and `erase` drop the record, the
 release gone from `GState.pendRel` with no add. -/
 theorem open_kept (rd : ByteReader) {c : Nat → Nat} {s' : GState} (h : MarkCleanup A c (g₁ rd) s') :
     (s'.pendRel 0x40 = 1 ∧ ∀ r ∈ s'.marks, ∀ t a, r.rel = some (t, a) → 0 < r.parked a) ∨
-      (c = single 0x40 ∧ s'.V.heap 0x40 = some ({ (bx rF).1 with rc := rF + 1 }, (bx rF).2)) ∨
-      (c = (fun _ => 0) ∧ s'.V = (g₁ rd).V ∧ s'.pendRel 0x40 = 0) := by
+      (c = single 0x40 ∧ s'.V.heap 0x40 = some ({ (bx rF).1 with rc := rF + 1 }, (bx rF).2)) := by
   have hone : ∀ {i : Nat} {r : Marking}, (g₁ rd).marks[i]? = some r → i = 0 ∧ r = rM (some (0, 0x40)) :=
     fun {i} {r} hi => by
       cases i with
@@ -3639,11 +3639,12 @@ theorem open_kept (rd : ByteReader) {c : Nat → Nat} {s' : GState} (h : MarkCle
   | @spendCommit _ _ i a t r o hi _ _ hrel _ _ ho _ _ _ _ hup =>
     obtain ⟨rfl, rfl⟩ := hone hi
     simp only [rM, Option.some.injEq, Prod.mk.injEq] at hrel; obtain ⟨rfl, rfl⟩ := hrel
-    refine .inr (.inl ⟨rfl, ?_⟩)
+    refine .inr ⟨rfl, ?_⟩
     rw [hup.heap_apply ho]; cases ho; rfl
-  | @spendAbort _ _ i a t r hi _ _ _ e =>
+  | @spendAbort _ _ i a t r hi _ hrel hno _ =>
     obtain ⟨rfl, rfl⟩ := hone hi
-    subst e; exact .inr (.inr ⟨rfl, rfl, rfl⟩)
+    simp only [rM, Option.some.injEq, Prod.mk.injEq] at hrel; obtain ⟨rfl, rfl⟩ := hrel
+    exact absurd ⟨by decide, by decide⟩ (hno (bx rF) rfl)
 
 /-- At `-1` (one reference, the parked one, an empty ledger), the add
 being the last reference's, the commit does not apply and the abort

@@ -7639,7 +7639,12 @@ the references it parked, one at a time, and the record going:
   for runs whose test reads the current count (RELAXRF-DROP, decision
   53: a test reading a count from before a freeze its thread has not
   observed fails where `spendCheck` rejects, and its add lands with no
-  drop in flight).
+  drop in flight). The abort is model bookkeeping, not a runtime step:
+  at `-1` `lean_dec_ref_cold` adds and enters the deletion loop with no
+  cancel or retry, which the model represents as `spendAbort` then
+  `spendDel`; it does not force that continuation (a fresh `spendCheck`
+  may follow), so it admits more runs than the runtime, sound for a
+  rely.
 `spendLive`, `spendDel` and `erase` ask that no drop of the record be in
 flight (`r.rel = none`): the cleanup runs on one thread, which neither
 spends a parked reference nor drops the record while its own drop is in
@@ -7650,7 +7655,9 @@ no step (the release gone from `GState.pendRel` with no `+1`). A whole
 `spendLive` with no drop in flight covers both of the cold path's
 outcomes on a count it does not take to 0: the `lean_is_never_freed`
 test passing, which returns before any add and changes no count (a
-frozen count, `EnvPrim` with no write), and, on a count above
+skipped drop at a count in the never-freed band, at or below
+`LEAN_RC_STICKY_DROP`, which increments above `LEAN_RC_STICKY` still
+move; an `EnvPrim` with no write), and, on a count above
 `LEAN_RC_STICKY_DROP`, the test failing and its add following with
 nothing between, a run more of the split arms.
 A failed record whose marked objects leak (a sticky count, a cycle)
