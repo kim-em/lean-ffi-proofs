@@ -10767,12 +10767,18 @@ theorem DelStep.rel {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (hp
 /-- **Another thread's step keeping the operations in flight keeps the
 releasers distinct and below `threadBound`**: a deletion's step by
 `DelStep.rel`, the rest keep the deletions. -/
-theorem EnvStep.rel {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hp : s'.pend = s.pend) (hw : s.PendingWF) :
+theorem EnvStepP.rel {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hp : s'.pend = s.pend) (hw : s.PendingWF) :
     s'.releasers.Nodup ∧ ∀ t ∈ s'.dels.filterMap DelRun.releaser?, t < threadBound := by
   rcases h.deleting with ⟨-, hd⟩ | hdl
   · exact hw.rel_of_eq hp hd
   · exact hdl.rel hp hw.relNodup hw.delLt
+
+/-- `EnvStepP.rel` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.rel {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hp : s'.pend = s.pend) (hw : s.PendingWF) :
+    s'.releasers.Nodup ∧ ∀ t ∈ s'.dels.filterMap DelRun.releaser?, t < threadBound :=
+  EnvStepP.rel (P := fun _ => False) h hp hw
 
 /-- The releasers are threads below `threadBound`. -/
 theorem GState.PendingWF.releasers_lt {g : GState} (hw : g.PendingWF) :
