@@ -1937,12 +1937,45 @@ and its exit are on main.
     legal sequential trace has that outcome (its observation is empty
     while the heap changes, `rel_not_legal`). As a contract among other
     threads (`relSpecI`, A3c-2) it is admitted, and its `ApplyDom`
-    discharged; what remains (A3d) is the interleaved application
-    relation selecting the code's outcomes through `PostI` and composing
-    the application around the code's actual execution. A concurrent application (`OverReturn` and the recursion at the
-    code run's own end, the contract tied by the execution's trace) is
-    not stated, nor are other threads' steps inside the phases around
-    the code (queued, A3d). The composed run's form is `GRun` from the entry
+    discharged. The interleaved application (A3d-3a, `ApplyI.lean`,
+    trusted definitions) is `ApplyAuxI`: `ApplyAux`'s arms over a
+    transcript (`ApplyObsI`) of other threads' steps at four boundaries
+    of each round (before the dispatch, the code's entry, `OverReturn`
+    and the return), each code selected through its executions among
+    other threads (`ApplyCodeI`, `CodeSpec.ExecI`), `OverReturn` after
+    the other threads' steps following the code's actual return, and the
+    recursion from `OverReturn`'s end, the phases a parameter
+    (`ApplyPhaseRel`), here uninterrupted batches (`ApplyPhaseB`).
+    `ApplyAuxI.nestRun` (`ApplyIRun.lean`) is `ApplyAux.nestRun`'s
+    statement for it: from `ApplyDomI` (the domains at each phase's
+    actual start after every boundary realization the policy admits,
+    `ApplyGapClose`) and `ApplyEnvSteps` (the boundary steps as other
+    threads' steps in the caller's frame, each code's observation a
+    lifted run, `ApplyCodePath`), one run of the caller's to the
+    outcome's view and bytes with the reference accounting and the
+    continuation; of `OverReturn`'s domain after the code,
+    `ResumeDropOK` is asked there and the rest derived (the closure's
+    body kept, `OtherStep.closureKept`, `GRun.frameBody`; an exclusive
+    closure's retired block kept with its bytes,
+    `ApplyGapTrace.tokKept`). `ApplyI` asks an argument, as `Apply`
+    does. A sequential application is an interleaved one
+    (`ApplyAux.toInterleaved`, `Apply.toInterleaved`; an inclusion),
+    and with no boundary step `ApplyDomI` is `ApplyDom`
+    (`ApplyDomI.nil_iff`). Tested
+    (`tests/LeanObjectModelTests/ApplyI.lean`): the release during the
+    code, an interleaved application no sequential one is
+    (`rel_not_seq`), nested to its end (`relApplyI_run`); the release
+    at the boundary after the code, under a policy admitting it there
+    (`relApplyI₁_run`), before the code's entry (`relApplyIE_run`)
+    and before the dispatch (`relApplyID_run`); the release before the return after `fix_args`,
+    with a continuation that holds only after it (`fApplyI_run`); the
+    exclusive `apply_oversat`'s retired block surviving every boundary
+    (`eRetired_gap`; concretely after another thread's release at an
+    entry `OverCall.nestRun` reaches, `xGap`), its free by another
+    thread no step of theirs. Other threads' steps inside the phases
+    (`DecEach`, `FixArgs`, the release, `OverCall`, `OverReturn`, each
+    an atomic batch here) are A3d-3b's, as a further phase relation
+    beside `ApplyPhaseB`, of which A3d-3a's theorem is the batch case. The composed run's form is `GRun` from the entry
     (existential `c`, `p`, the end's references given by the additive
     equation), so later results (item B's frame premises) can take it
     as any other run. `OverCall.nestRun` (and `composeRun`) now expose
