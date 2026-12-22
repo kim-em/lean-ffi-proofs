@@ -3399,6 +3399,33 @@ example : CallReads (fun _ => False) (fun q => s'.g.held q - s'.mine q) s'.g.L s
 
 example : keptBalance (fun q => s'.g.held q - s'.mine q) s'.g.L 0x40 = 1 := by decide
 
+/-- **At a lifted state whose call holds what its anchor's did not**
+(`Discipline.callReads_lift`): `s'` is the lift of the call's state
+holding the box's reference over an anchor where the call held none
+and the threads two (`RunState.eq_lift`), so the lifted call's
+references are not the anchor's; the discipline at `s'` gives the
+premise at the anchor's base, which is `s'`'s. -/
+def κ₀' : RunState := ⟨{ s'.g with held := heldOf [(0x40, 2)] }, fun _ => 0, fun _ => False,
+  fun _ => False⟩
+
+theorem s'_lift : s' = κ₀'.lift [] (CallState.entry [0x40] s'.g.V s'.g.rd) :=
+  RunState.eq_lift rfl rfl (fun q => by
+      by_cases e : q = 0x40
+      · subst e; decide
+      · have : List.count q [0x40] = 0 := List.count_eq_zero.mpr (by simp [e])
+        simp [s', κ₀', CallState.entry, heldOf, argRefs, List.lookup, beq_false_of_ne e, this])
+    (List.append_nil _).symm rfl rfl rfl rfl rfl rfl (fun q => congrFun s'_mine q)
+    (fun _ => by simp [s', CallState.entry]) rfl
+
+example : CallReads (fun _ => False) (fun q => κ₀'.g.held q - κ₀'.mine q) κ₀'.g.L κ₀'.g.D
+    (CallState.entry [0x40] s'.g.V s'.g.rd) :=
+  Discipline.callReads_lift (by rw [← s'_lift]; exact disc') (fun _ h => h.elim)
+    (fun _ _ _ _ _ => ⟨by simp [κ₀', s'], resetDown_eq_zero fun _ h => by simp [κ₀', s'] at h⟩)
+    (fun _ _ h _ _ _ => by simp [κ₀', s'] at h) (fun _ _ _ h => by simp [κ₀', s'] at h)
+
+/-- The anchor's base is the lifted state's. -/
+example : (fun q => κ₀'.g.held q - κ₀'.mine q) 0x40 = s'.g.held 0x40 - s'.mine 0x40 := by decide
+
 /-! A batched acquisition (`lean_inc_ref_n(a, 2)`, before the two
 destination slots are written): one lender for both pending references,
 parked once. -/
