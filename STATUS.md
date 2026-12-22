@@ -2236,8 +2236,10 @@ and its exit are on main.
     `ThunkForce` the forcing by one thread (a shared thunk, whose
     forcing may mark the value or wait, is outside it, as
     `ThunkForcePre`'s `Unshared` says; forcing also asks that clearing
-    the thunk's slot keep what is kept, `ThunkKeptOff`, which fails when
-    only the slot's edge keeps an object an entry is about), each with
+    the thunk's slot keep kept the kept target of each entry without a
+    source at a tracked count, `ThunkKeptOff`, which fails when only the
+    slot's edge keeps such a target; objects only `stale` entries or no
+    entry are about may lose their witness), each with
     `CallReads` and the layout on the result and some skips appended at untracked counts
     (which skips is stated of each code's run, `CodeCall.globalInv`, not
     of the application), through every arm at every depth
