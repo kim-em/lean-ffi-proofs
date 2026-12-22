@@ -1,0 +1,149 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+module
+
+public import LeanObjectModel.BigTempLive
+public import LeanObjectModel.OwnRuns
+
+/-!
+# The big-number contracts' runs among temporaries and other threads (milestone 5)
+
+`OwnRuns.lean` realizes the big-number contracts as runs of the call's
+own steps (`SharedBig.ownRun`, `BigResult.ownRun`), a temporary
+reference not a step of theirs. Here those runs are placed in a labelled
+run (`TempRun`, `BigTempLive.lean`): the call's temporary steps on an
+argument `a` and other threads' steps around them. A contract's
+run consumes no reference (`c = 0`), so each of its steps is a `TempRun`
+step (`TempRun.ofGRun`); runs compose (`TempRun.append`). So the run of a
+big-number call at a live shared count, temporaries and other threads'
+steps before and after the contract's steps, its result's `lean_inc`
+among the contract's steps, is a labelled run, and at its end
+(`TempRun.boundary`) the ledger is `L₀ ++ T`, `L₀` holding the contract's
+entries (the result's increment's skips) and the other threads', and the
+invariant holds exactly when with `T`'s residue `R` in its place: the
+contract's ledger with the temporaries' skips that do not cancel
+accounted. `R` is signed and the end is any prefix of the call's: a
+`skippedInc` of a temporary still open counts in it as much as a
+`skippedDrop` of a drop that skipped after its increment wrote (the
+leaked-increment reading, `R` all `skippedDrop`s, is for a closed log
+and needs the counts' history, STATUS, Missing). The
+contract's own segment is uninterrupted here (`BigResult.ownRun`): other
+threads' steps inside it are not covered, and the contract is not shown
+to hold with them (another thread's increment of a shared result between
+the scratch work and the return's retain changes the count the
+contract's entry view fixes). `TempRun.ofGRun` and `TempRun.append`
+compose segments each separately justified, and do not supply those
+proofs; the corollaries below state the common shape, the temporaries
+around the contract.
+-/
+
+@[expose] public section
+
+namespace LeanObjectModel
+
+variable {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a : Nat}
+
+/-- Labelled runs compose, their logs concatenated. -/
+theorem TempRun.append {s₀ s₁ s₂ : RunState} {l l' : List (Bool × Int)}
+    (h₁ : TempRun A Q hf a s₀ l s₁) (h₂ : TempRun A Q hf a s₁ l' s₂) :
+    TempRun A Q hf a s₀ (l ++ l') s₂ := by
+  induction h₂ with
+  | done => simpa using h₁
+  | inc _ hs hc hp ho hH hL ih => rw [← List.append_assoc]; exact .inc ih hs hc hp ho hH hL
+  | dec _ hs hc hp ho hH hL ih => rw [← List.append_assoc]; exact .dec ih hs hc hp ho hH hL
+  | own _ hs hc ih => exact .own ih hs hc
+  | env _ hs ih => exact .env ih hs
+
+/-- **A run of the call's own steps and other threads' that consumes no
+reference to `a` extends a labelled run**, its log unchanged: its own
+steps are the `own` kind (none consumes `a`), the others `env`. -/
+theorem TempRun.ofGRun {c p : Nat → Nat} {s₀ s s' : RunState} {log : List (Bool × Int)}
+    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hc : c a = 0)
+    (h₀ : TempRun A Q hf a s₀ log s) : TempRun A Q hf a s₀ log s' := by
+  induction h with
+  | done => exact h₀
+  | own hs _ ih =>
+    simp only at hc
+    exact ih (by omega) (.own h₀ hs (by omega))
+  | env hs _ ih => exact ih hc (.env h₀ hs)
+
+/-- **`SharedBig` among temporaries and other threads**: after a
+labelled run to `s`, the contract's run (`SharedBig.ownRun`, scratch and
+the result's `lean_inc`) extends it, the log unchanged; the result's
+increment's skips are in the ledger `L'` with the rest. -/
+theorem SharedBig.tempRun {E : RuntimeEnv A} {s₀ s : RunState} {log : List (Bool × Int)}
+    {bytes : List UInt8} {share : List Nat} {r : Nat} {V' : AllocView} {rd' : ByteReader}
+    (h₀ : TempRun A Q hf a s₀ log s) (h : SharedBig E bytes share s.g.V s.g.rd r V' rd')
+    (hinv : s.g.Inv)
+    (hr : r ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd r ∧ s.g.V.CountApart r ∧ CallAccessible hf s r ∧
+      (Q r → ∀ o, s.g.V.heap r = some o → o.1.rc ≤ 0)) :
+    ∃ L', TempRun A Q hf a s₀ log
+      ⟨⟨V', rd', fun q => s.g.held q + single r q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
+        fun q => s.mine q + single r q, s.mineTok, s.hfTok⟩ := by
+  obtain ⟨L', hrun⟩ := SharedBig.ownRun (Q := Q) (hf := hf) (env := OtherStep A Q hf) s h hinv hr
+  exact ⟨L', TempRun.ofGRun hrun rfl h₀⟩
+
+/-- **`BigResult` among temporaries and other threads**: after a
+labelled run to `s`, the contract's run (`BigResult.ownRun`) extends it,
+the log unchanged. -/
+theorem BigResult.tempRun {E : RuntimeEnv A} {small : Prop} [Decidable small] {w : Nat}
+    {bytes : List UInt8} {share : List Nat} {s₀ s : RunState} {log : List (Bool × Int)} {r : Nat}
+    {V' : AllocView} {rd' : ByteReader} (h₀ : TempRun A Q hf a s₀ log s)
+    (h : BigResult E small w bytes share s.g.V s.g.rd (.ok (r, V', rd')))
+    (hE : NewBig E bytes s.g.V s.g.rd r V' rd' → ∀ n, E.Fresh r n → Packable r ∧ n ≤ mallocMax)
+    (hinv : s.g.Inv) (ht : s.g.TokensOK) (hext : ∀ c oc, s.g.V.heap c = some oc → 8 ≤ oc.extent)
+    (hsh : SharedBig E bytes share s.g.V s.g.rd r V' rd' → r ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd r ∧
+      s.g.V.CountApart r ∧ CallAccessible hf s r ∧ (Q r → ∀ o, s.g.V.heap r = some o → o.1.rc ≤ 0)) :
+    ∃ (p : Nat → Nat) (L' : List InFlight) (mt : Nat × Nat → Prop),
+      (small → r = w ∧ p = fun _ => 0) ∧ (¬ small → p = single r) ∧
+      TempRun A Q hf a s₀ log
+        ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
+          fun q => s.mine q + p q, mt, s.hfTok⟩ := by
+  obtain ⟨p, L', mt, h1, h2, -, -, hrun⟩ :=
+    BigResult.ownRun (Q := Q) (hf := hf) (env := OtherStep A Q hf) s h hE hinv ht hext hsh
+  exact ⟨p, L', mt, h1, h2, TempRun.ofGRun hrun rfl h₀⟩
+
+/-- **A big-number result at a live shared count, its temporaries'
+residue accounted**: temporaries and other threads' steps to `s`, the
+result's contract (`BigResult`) to its end state `s₁`, then any
+temporaries and other threads' steps to `s₂`, from a state of the
+ownership discipline, `a` protected, the whole log a `TempWord`. At `s₂`
+the ledger is `L₀ ++ T`, `L₀` holding the contract's entries (the
+result's increment's skips) and the other threads', and the invariant
+holds exactly when with `T`'s residue `R` in its place: the skipped drops
+beyond the skipped increments (the increments leaked to the sticky-drop
+band) or the reverse (`TempRun.boundary`). It is a ledger statement:
+`s₂` is any later state of the labelled run (a prefix of the call's when
+temporaries are still open), and the suffix's own steps may act on the
+result as on anything but `a`. -/
+theorem BigResult.tempBoundary {E : RuntimeEnv A} {small : Prop} [Decidable small] {w : Nat}
+    {bytes : List UInt8} {share : List Nat} {s₀ s : RunState} {l₁ : List (Bool × Int)} {r : Nat}
+    {V' : AllocView} {rd' : ByteReader} (hd : Discipline Q hf s₀) (hQ : Q a)
+    (h₀ : TempRun A Q hf a s₀ l₁ s)
+    (h : BigResult E small w bytes share s.g.V s.g.rd (.ok (r, V', rd')))
+    (hE : NewBig E bytes s.g.V s.g.rd r V' rd' → ∀ n, E.Fresh r n → Packable r ∧ n ≤ mallocMax)
+    (hinv : s.g.Inv) (ht : s.g.TokensOK) (hext : ∀ c oc, s.g.V.heap c = some oc → 8 ≤ oc.extent)
+    (hsh : SharedBig E bytes share s.g.V s.g.rd r V' rd' → r ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd r ∧
+      s.g.V.CountApart r ∧ CallAccessible hf s r ∧ (Q r → ∀ o, s.g.V.heap r = some o → o.1.rc ≤ 0)) :
+    ∃ (p : Nat → Nat) (L' : List InFlight) (mt : Nat × Nat → Prop),
+      (small → r = w ∧ p = fun _ => 0) ∧ (¬ small → p = single r) ∧
+      let s₁ : RunState := ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
+        fun q => s.mine q + p q, mt, s.hfTok⟩
+      TempRun A Q hf a s₀ l₁ s₁ ∧
+      ∀ (s₂ : RunState) (l₂ : List (Bool × Int)), TempRun A Q hf a s₁ l₂ s₂ →
+        TempWord ((l₁ ++ l₂).map Prod.fst) →
+        ∃ L₀, s₂.g.L.Perm (L₀ ++ tempLogSkips a (l₁ ++ l₂)) ∧
+          let i := (tempLogSkips a (l₁ ++ l₂)).count (.skippedInc a)
+          let d := (tempLogSkips a (l₁ ++ l₂)).count (.skippedDrop a)
+          let R := List.replicate (i - min i d) (InFlight.skippedInc a) ++
+            List.replicate (d - min i d) (InFlight.skippedDrop a)
+          (s₂.g.Inv ↔ GlobalInv s₂.g.V s₂.g.held (L₀ ++ R) s₂.g.D) ∧
+          (Headroom s₂.g.V.heap s₂.g.L s₂.g.D → Headroom s₂.g.V.heap (L₀ ++ R) s₂.g.D) ∧
+          (∀ b, DropLedgerOK s₂.g.L s₂.g.V.heap b → DropLedgerOK (L₀ ++ R) s₂.g.V.heap b) ∧
+          ledgerAt R a = (d : Int) - i := by
+  obtain ⟨p, L', mt, h1, h2, h₁⟩ := BigResult.tempRun h₀ h hE hinv ht hext hsh
+  exact ⟨p, L', mt, h1, h2, h₁, fun s₂ l₂ h₂ hw => (h₁.append h₂).boundary hd hQ hw⟩
+
+end LeanObjectModel

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.GlobalInv
+import LeanObjectModelTests.RelySteps
 
 /-!
 # A big-number call's temporaries, erased at call granularity
@@ -21,7 +22,22 @@ import LeanObjectModelTests.GlobalInv
   leaves the count as it was (its increment writes, its drop skips), and
   the assumption rejects any window with that state;
 - why the frozen band: above it, an open `skippedInc` makes the headroom
-  bound reject pending drops that the erased state admits.
+  bound reject pending drops that the erased state admits;
+- a live argument (`BigTempLive.lean`): its count carried into the
+  sticky-drop band between a temporary's increment (which writes) and its
+  drop (which skips), a window `BigTempLive` admits and `BigTempQuiet`
+  rejects, whose residue, one `skippedDrop` for the leaked increment, the
+  invariant needs; a snapshot after a thaw back to a live count still
+  balances with the residue;
+- a labelled run (`TempRun`) of the call's increment of a live box among
+  another thread's paused deletion, from which `BigTempLive` follows;
+- a labelled run whose increment carries a live count into the
+  sticky-drop band and whose drop then skips (`TempRun.dec`), its
+  boundary residue (`TempRun.boundary`) one `skippedDrop` the invariant
+  needs;
+- a labelled run of two temporary pairs from `LEAN_RC_STICKY + 1`, the
+  first a leak, the second skipped both ways: the boundary reduces its
+  three entries to one `skippedDrop`, the cancelled pair erased.
 -/
 
 namespace LeanObjectModelTests.BigTemp
@@ -467,4 +483,612 @@ example (stored : RunState × List Bool → List Nat) : ¬ BigTempQuiet 0x40 [(t
   have h0 : t₃.mine 0x40 = 0 := by decide
   simp only at h; rw [this, h0] at h; omega
 
+/-! ## A live argument carried into the sticky-drop band
+
+The argument at the live count `-3` (three references, the threads'),
+the call's temporary increment writes (`-4`), other threads' increments
+carry the count to `LEAN_RC_STICKY_DROP`, and the call's drop finds it
+there and skips: the count keeps the increment, the drop's `skippedDrop`
+accounts for it. -/
+
+/-- The argument at the count `rc`. -/
+def lv (rc : Int) : Obj := (⟨rc, 8, 0, 0⟩, .ctor [] [])
+
+def lvView (rc : Int) : AllocView := ⟨.ofList [(0x40, lv rc)], [], [(0x40, 8)]⟩
+
+/-- The references at `LEAN_RC_STICKY_DROP`: its raw count. -/
+def M : Nat := 2 ^ 31 - 2 ^ 29
+
+example : rcKind (-3) = .mt 3 := by decide
+example : rcKind Layout.rcStickyDrop = .mtStickyDrop := by decide
+
+def u₀ : RunState := ⟨⟨lvView (-3), fun _ => none, heldOf [(0x40, 3)], [], [], [], [], []⟩, fun _ => 0,
+    fun _ => False, fun _ => False⟩
+/-- The temporary increment, open; it wrote. -/
+def u₁ : RunState := ⟨⟨lvView (-4), fun _ => none, heldOf [(0x40, 4)], [], [], [], [], []⟩, single 0x40,
+    fun _ => False, fun _ => False⟩
+/-- Other threads' increments carry the count into the sticky-drop band. -/
+def u₂ : RunState := ⟨⟨lvView Layout.rcStickyDrop, fun _ => none, heldOf [(0x40, M)], [], [], [], [], []⟩,
+    single 0x40, fun _ => False, fun _ => False⟩
+/-- The temporary drop finds the count there and skips. -/
+def u₃ : RunState := ⟨⟨lvView Layout.rcStickyDrop, fun _ => none, heldOf [(0x40, M - 1)],
+    [.skippedDrop 0x40], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+def log₁ : List (Bool × Int) := [(true, -3)]
+def log₃ : List (Bool × Int) := [(true, -3), (false, Layout.rcStickyDrop)]
+
+def winL : List (RunState × List (Bool × Int)) := [(u₀, []), (u₁, log₁), (u₂, log₁), (u₃, log₃)]
+
+/-- The increment at `-3` records nothing; the drop at
+`LEAN_RC_STICKY_DROP` a `skippedDrop`. -/
+theorem skips₃ : tempLogSkips 0x40 log₃ = [.skippedDrop 0x40] := by decide
+
+example : tempLogSkips 0x40 log₁ = [] := by decide
+
+theorem u_inv : u₀.g.Inv ∧ u₁.g.Inv ∧ u₂.g.Inv ∧ u₃.g.Inv :=
+  ⟨⟨globalCount_of_check (l := [(0x40, lv (-3))]) (by decide), fun _ h => nomatch h⟩,
+    ⟨globalCount_of_check (l := [(0x40, lv (-4))]) (by decide), fun _ h => nomatch h⟩,
+    ⟨globalCount_of_check (l := [(0x40, lv Layout.rcStickyDrop)]) (by decide), fun _ h => nomatch h⟩,
+    ⟨globalCount_of_check (l := [(0x40, lv Layout.rcStickyDrop)]) (by decide), fun _ h => nomatch h⟩⟩
+
+/-- The window assumption at any count admits the window. -/
+theorem live : BigTempLive 0x40 winL (fun _ => []) := by
+  intro p hp
+  simp only [winL, List.mem_cons, List.not_mem_nil, or_false] at hp
+  rcases hp with rfl | rfl | rfl | rfl
+  · exact ⟨rfl, nofun, tempWord_small (.inl rfl),
+      ⟨List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
+      ⟨[], by simp [u₀, tempLogSkips]⟩⟩
+  · exact ⟨rfl, nofun, tempWord_small (.inr (.inl rfl)),
+      ⟨List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
+      ⟨[], by rw [show tempLogSkips 0x40 log₁ = [] by decide]; exact List.Perm.refl _⟩⟩
+  · exact ⟨rfl, nofun, tempWord_small (.inr (.inl rfl)),
+      ⟨List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
+      ⟨[], by rw [show tempLogSkips 0x40 log₁ = [] by decide]; exact List.Perm.refl _⟩⟩
+  · exact ⟨rfl, nofun, tempWord_small (.inr (.inr rfl)),
+      ⟨List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
+      ⟨[], by rw [skips₃]; exact List.Perm.refl _⟩⟩
+
+/-- The frozen assumption rejects it: the argument is live at the
+call's entry. -/
+example (stored : RunState × List Bool → List Nat) (win : List (RunState × List Bool))
+    (hm : (u₀, []) ∈ win) : ¬ BigTempQuiet 0x40 win stored := fun hq => by
+  obtain ⟨⟨o, ho, hf⟩, -⟩ := hq _ hm
+  simp only [u₀, lvView, LeanHeap.ofList, List.lookup, beq_self_eq_true, Option.some.injEq] at ho
+  subst ho; exact absurd hf (by decide)
+
+theorem lvHeap_edges (rc : Int) (S : List Nat) : edgesFrom (lvView rc).heap S 0x40 = 0 := by
+  induction S with
+  | nil => rfl
+  | cons b S ih =>
+    rw [edgesFrom_cons, ih]
+    simp only [lvView, LeanHeap.ofList, List.lookup]
+    split <;> simp [lv, ObjBody.refs, ObjBody.fields]
+
+/-- **The residue is needed**: the call's boundary state satisfies the
+invariant with the drop's `skippedDrop`, the leaked increment's account;
+erasing it breaks the invariant. -/
+example : u₃.g.Inv ∧ ¬ GlobalInv u₃.g.V u₃.g.held [] u₃.g.D := by
+  refine ⟨u_inv.2.2.2, fun h => ?_⟩
+  obtain ⟨⟨S, -, heq, -⟩, -⟩ := h
+  have := heq 0x40 (lv Layout.rcStickyDrop) M rfl nofun (by decide)
+  rw [show u₃.g.V.heap = (lvView Layout.rcStickyDrop).heap from rfl, lvHeap_edges] at this
+  simp [u₃, heldOf, ledgerAt_nil, M] at this
+
+/-- The boundary theorem finds that residue: `T`'s one `skippedDrop`, no
+`skippedInc` to cancel it, net `+1`. -/
+example : ∃ L₀, u₃.g.L.Perm (L₀ ++ tempLogSkips 0x40 log₃) ∧
+    (u₃.g.Inv ↔ GlobalInv u₃.g.V u₃.g.held (L₀ ++ [.skippedDrop 0x40]) u₃.g.D) := by
+  obtain ⟨L₀, hL, hI, -, -, -, -⟩ := live.boundary (p := (u₃, log₃)) (by simp [winL]) (by decide)
+  refine ⟨L₀, hL, ?_⟩
+  have e : (List.replicate ((tempLogSkips 0x40 log₃).count (.skippedInc 0x40) -
+      min ((tempLogSkips 0x40 log₃).count (.skippedInc 0x40))
+        ((tempLogSkips 0x40 log₃).count (.skippedDrop 0x40))) (InFlight.skippedInc 0x40) ++
+      List.replicate ((tempLogSkips 0x40 log₃).count (.skippedDrop 0x40) -
+        min ((tempLogSkips 0x40 log₃).count (.skippedInc 0x40))
+          ((tempLogSkips 0x40 log₃).count (.skippedDrop 0x40))) (InFlight.skippedDrop 0x40)) =
+      [.skippedDrop 0x40] := by rw [skips₃]; decide
+  rw [← e]; exact hI
+
+/-- The same leak from the frozen-band regression: the increment finds
+`LEAN_RC_STICKY + 1` (another thread's checked drop committed there) and
+writes, the drop finds `LEAN_RC_STICKY` and skips. -/
+example : tempLogSkips 0x40 [(true, sd), (false, Layout.rcSticky)] = [.skippedDrop 0x40] := by decide
+
+/-- A snapshot after the skip and a thaw: another thread's drop, checked
+above the band, has committed and left the count a live one (the
+transition, `RCEnvStep.commitDec`, is not exercised here: `u₃` has no
+`decPending` for it to consume). The state balances with the residue,
+which names a live count (so it is not an untracked skip,
+`UntrackedSkips`). -/
+def u₄ : RunState := ⟨⟨lvView (Layout.rcStickyDrop + 1), fun _ => none, heldOf [(0x40, M - 2)],
+    [.skippedDrop 0x40], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+example : u₄.g.Inv ∧ (rcKind (Layout.rcStickyDrop + 1)).logical ≠ none :=
+  ⟨⟨globalCount_of_check (l := [(0x40, lv (Layout.rcStickyDrop + 1))]) (by decide), fun _ h => nomatch h⟩,
+    by decide⟩
+
+
 end LeanObjectModelTests.BigTemp
+
+/-! ## The window from a labelled run
+
+`RelySteps.lean`'s paused deletion: another thread's drop of `P` deletes
+it step by step, and between the drop of its field (the box from `-3` to
+`-2`) and its free, the call increments the box. Labelled as the call's
+temporary increment, at the live count `-2`, the run is a `TempRun`, and
+`BigTempLive` follows (`TempRun.bigTempLive`). -/
+
+namespace LeanObjectModelTests.BigTempLabelled
+
+open LeanObjectModel
+
+open LeanObjectModelTests.RelySteps (P box V₀ held₀ mine caller Q footprint s₀ discipline₀ wf₀)
+open LeanObjectModelTests.RelySteps.PausedDeletion
+
+abbrev A : AddrProfile := .aarch64_va48
+
+theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
+    TempRun A Q caller 0x40 (s₀ rd) [(true, (box (-2)).1.rc)] (t₃ rd) := by
+  have hinv₀ := (discipline₀ rd).inv
+  have hsh₀ : (s₀ rd).g.DelShape := .empty rfl rfl
+  have hinv₁ := (start rd hV).inv hinv₀ hsh₀
+  have hsh₁ := (start rd hV).shape hinv₀ hsh₀
+  have h₁ : TempRun A Q caller 0x40 (s₀ rd) [] (t₁ rd) := by
+    refine .env .done ((start rd hV).otherStep hinv₀ hsh₀ (fun q => ?_) (fun q hq _ => ?_) rfl
+      (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
+      rfl rfl rfl rfl fun _ h => by rcases h with h | h <;> cases h)
+    · have := le₁ q
+      simp only [s₀, held₁] at this ⊢
+      by_cases e : q = 0x400
+      · subst e; decide
+      · rw [single_ne e] at this ⊢; omega
+    · obtain rfl := footprint hq
+      show single 0x400 0x40 + mine 0x40 + caller 0x40 + List.count (InFlight.incPending 0x40) [] ≤
+        held₀ 0x40
+      decide
+  have h₂ : TempRun A Q caller 0x40 (s₀ rd) [] (t₂ rd) := by
+    refine .env h₁ ((scan rd hV).otherStep hinv₁ hsh₁ (fun q => le₁ q) (fun q hq _ => ?_) rfl
+      (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
+      rfl rfl rfl rfl fun _ h => by rcases h with h | h <;> cases h)
+    obtain rfl := footprint hq
+    show 0 + mine 0x40 + caller 0x40 + List.count (InFlight.incPending 0x40) [] ≤ held₁ 0x40
+    decide
+  have e : [(true, (box (-2)).1.rc)] = ([] : List (Bool × Int)) ++ [(true, (box (-2)).1.rc)] := rfl
+  rw [e]
+  exact .inc h₂ (ownStep hV) (fun _ => rfl) (fun _ => rfl) rfl rfl
+    (by show L₃ = [.stale 0x400 0x40] ++ _; rw [tempEntry_inc]; rfl)
+
+/-- The window of the labelled run's end, the box live at `-3` with the
+call's temporary open, is in `BigTempLive`: derived, not assumed. -/
+example : ∃ rd, BigTempLive 0x40 [(t₃ rd, [(true, (box (-2)).1.rc)])] (fun _ => []) := by
+  obtain ⟨rd, hV⟩ := wf₀
+  refine ⟨rd, TempRun.bigTempLive (A := A) (fun p hp => ?_) (discipline₀ rd) (show Q 0x40 from ?_)
+    (fun p hp => ?_)⟩
+  · simp only [List.mem_singleton] at hp; subst hp; exact run₃ hV
+  · exact Reachable.root (show (0x40 : Nat) = 0x40 ∧ ¬ IsScalar 0x40 from ⟨rfl, by decide⟩)
+  · simp only [List.mem_singleton] at hp; subst hp; exact LeanObjectModelTests.BigTemp.tempWord_small (.inr (.inl rfl))
+
+end LeanObjectModelTests.BigTempLabelled
+
+/-! ## A skipped drop in a labelled run
+
+The call's temporary increment of a box at `LEAN_RC_STICKY_DROP + 1`, a
+live count, writes and carries the count to `LEAN_RC_STICKY_DROP`; the
+call's drop then finds it there and skips. The run is a `TempRun` of
+two labelled steps (`TempRun.inc`, then `TempRun.dec` with the drop's
+count unchanged), and `TempRun.boundary` finds the residue: one
+`skippedDrop`, net `+1`, which the invariant needs. -/
+
+namespace LeanObjectModelTests.BigTempSticky
+
+open LeanObjectModel LeanObjectModelTests.GlobalInv
+open LeanObjectModelTests.RelySteps (setRcBytes setRcBytes_at setRcBytes_writes)
+
+/-- `RelySteps`' box of `7`, with the count `rc`. -/
+abbrev bx (rc : Int) : Obj := LeanObjectModelTests.RelySteps.box rc
+
+abbrev A : AddrProfile := .aarch64_va48
+
+/-- The box's count at entry, live, and after the increment. -/
+def r₀ : Int := Layout.rcStickyDrop + 1
+def r₁ : Int := Layout.rcStickyDrop
+
+/-- The references at `LEAN_RC_STICKY_DROP`. -/
+def N : Nat := 2 ^ 31 - 2 ^ 29
+
+example : rcKind r₀ = .mt (N - 1) ∧ rcKind r₁ = .mtStickyDrop := by decide
+
+def H (rc : Int) : LeanHeap := .ofList [(0x40, bx rc)]
+def V (rc : Int) : AllocView := ⟨H rc, [], [(0x40, 16)]⟩
+
+def caller : Nat → Nat := heldOf [(0x40, 1)]
+abbrev Q : Nat → Prop := (· = 0x40)
+
+theorem H_only (rc : Int) (a : Nat) (h : (H rc a).isSome) : a = 0x40 := by
+  by_cases e : a = 0x40
+  · exact e
+  · have hb : (a == 0x40) = false := beq_false_of_ne e
+    simp [H, LeanHeap.ofList, List.lookup, hb] at h
+
+theorem setRc_H (rc rc' : Int) : (H rc).setRc 0x40 rc' = H rc' := by
+  funext a
+  by_cases h : a = 0x40
+  · subst h; simp [LeanHeap.setRc, H, LeanHeap.ofList, bx, LeanObjectModelTests.RelySteps.box]
+  · have hb : (a == 0x40) = false := beq_false_of_ne h
+    simp [LeanHeap.setRc, H, LeanHeap.ofList, h, List.lookup, hb]
+
+theorem apart (rc : Int) : (V rc).CountApart 0x40 := by
+  refine ⟨fun d od hd hne => absurd (H_only rc d (by rw [show H rc d = some od from hd]; rfl)) hne,
+    fun q hq => ?_, fun b hb hne => ?_⟩
+  · simp [V] at hq
+  · simp [V] at hb; subst hb; exact absurd rfl hne
+
+theorem countWord (rd : ByteReader) (rc : Int) (hr : RcRange rc) :
+    CountWordAt A (V rc) (setRcBytes rd rc) 0x40 :=
+  ⟨bx rc, rfl, by decide, hr, setRcBytes_at rd rc, show Layout.hdrSize ≤ (bx 0).extent by decide,
+    fun _ => apart rc⟩
+
+theorem range₀ : RcRange r₀ := by unfold RcRange r₀; decide
+theorem range₁ : RcRange r₁ := by unfold RcRange r₁; decide
+
+theorem H_edges (rc : Int) (S : List Nat) : edgesFrom (H rc) S 0x40 = 0 := by
+  induction S with
+  | nil => rfl
+  | cons b S ih =>
+    rw [edgesFrom_cons, ih]
+    simp only [H, LeanHeap.ofList, List.lookup]
+    split <;> simp [bx, LeanObjectModelTests.RelySteps.box, ObjBody.refs, ObjBody.fields]
+
+/-- The states: entry (the caller's reference and `N - 2` others'), after
+the increment (the call's temporary), after the skipped drop. -/
+def t₀ (rd : ByteReader) : RunState :=
+  ⟨⟨V r₀, setRcBytes rd r₀, heldOf [(0x40, N - 1)], [], [], [], [], []⟩, fun _ => 0,
+    fun _ => False, fun _ => False⟩
+def t₁ (rd : ByteReader) : RunState :=
+  ⟨⟨V r₁, setRcBytes (setRcBytes rd r₀) r₁, heldOf [(0x40, N)], [], [], [], [], []⟩, single 0x40,
+    fun _ => False, fun _ => False⟩
+def t₂ (rd : ByteReader) : RunState :=
+  ⟨⟨V r₁, setRcBytes (setRcBytes rd r₀) r₁, heldOf [(0x40, N - 1)], [.skippedDrop 0x40], [], [], [], []⟩,
+    fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem inv₀ (rd : ByteReader) : (t₀ rd).g.Inv :=
+  ⟨globalCount_of_check (l := [(0x40, bx r₀)]) (hl := [(0x40, N - 1)]) (L := []) (D := [])
+    (by decide), fun _ h => nomatch h⟩
+theorem inv₁ (rd : ByteReader) : (t₁ rd).g.Inv :=
+  ⟨globalCount_of_check (l := [(0x40, bx r₁)]) (hl := [(0x40, N)]) (L := []) (D := [])
+    (by decide), fun _ h => nomatch h⟩
+theorem inv₂ (rd : ByteReader) : (t₂ rd).g.Inv :=
+  ⟨globalCount_of_check (l := [(0x40, bx r₁)]) (hl := [(0x40, N - 1)]) (L := [.skippedDrop 0x40])
+    (D := []) (by decide), fun _ h => nomatch h⟩
+
+theorem heldOf_ne {n q : Nat} (h : q ≠ 0x40) : heldOf [(0x40, n)] q = 0 := by
+  have hb : (q == 0x40) = false := beq_false_of_ne h
+  simp [heldOf, List.lookup, hb]
+
+theorem heldOf_self (n : Nat) : heldOf [(0x40, n)] 0x40 = n := by simp [heldOf, List.lookup]
+
+theorem discipline₀ (rd : ByteReader) : Discipline Q caller (t₀ rd) where
+  inv := inv₀ rd
+  held_ge q := by
+    show 0 + heldOf [(0x40, 1)] q ≤ heldOf [(0x40, N - 1)] q
+    by_cases h : q = 0x40
+    · subst h; rw [heldOf_self, heldOf_self]; decide
+    · rw [heldOf_ne h, heldOf_ne h]; omega
+  committed q hq _ := by
+    subst hq; show 0 + heldOf [(0x40, 1)] 0x40 + 0 ≤ heldOf [(0x40, N - 1)] 0x40
+    rw [heldOf_self, heldOf_self]; decide
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  skipped _ _ _ _ h := by cases h
+  undercount _ _ _ _ _ h := by cases h
+  retained a o ha _ _ := by subst ha; exact .root (by decide)
+  owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [t₀])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+
+theorem incr : incRefN r₀ 1 = r₁ := by decide
+
+/-- The call's increment: a primitive `lean_inc_ref`, which writes. -/
+theorem incStep (rd : ByteReader) :
+    OwnStep A Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (t₀ rd) (t₁ rd) := by
+  have hI : IncRefN 0x40 1 (V r₀) (setRcBytes rd r₀) (.ok (V r₁, setRcBytes (setRcBytes rd r₀) r₁)) := by
+    refine ⟨bx r₀, rfl, ?_, setRcBytes_writes _ _, ?_⟩
+    · show V r₁ = { V r₀ with heap := (H r₀).setRc 0x40 (incRefN r₀ 1) }
+      rw [incr, setRc_H]; rfl
+    · show BytesAt _ _ (rcBytes (incRefN r₀ 1)); rw [incr]; exact setRcBytes_at _ _
+  have hp := Prim.incRefN (A := A) (s := (t₀ rd).g) (fun h => by cases h) rfl range₀
+    (countWord rd r₀ range₀) (fun _ _ _ => apart r₀) (by decide) hI
+  have hL : (t₀ rd).g.L ++ List.replicate (incSkipped (bx r₀).1.rc 1) (.skippedInc 0x40) = [] := by
+    show ([] : List InFlight) ++ _ = []; decide
+  rw [hL] at hp
+  refine .prim ⟨hp, ?_, rfl, inv₁ rd, rfl, rfl, rfl⟩ (fun _ o hx ho h => ?_) (fun _ => Nat.zero_le _)
+    ?_ (fun x hx => ?_) rfl rfl
+  · funext q
+    show heldOf [(0x40, N)] q = heldOf [(0x40, N - 1)] q + (if q = 0x40 then 1 else 0) - 0
+    by_cases h : q = 0x40
+    · subst h; rw [heldOf_self, heldOf_self]; decide
+    · rw [heldOf_ne h, heldOf_ne h]; simp [h]
+  · subst hx; cases ho; exact absurd h (by decide)
+  · funext q; show single 0x40 q = 0 + (if q = 0x40 then 1 else 0) - 0; simp [single]
+  · have : x = 0x40 := by
+      rcases hx with hx | hx
+      · by_cases e : x = 0x40
+        · exact e
+        · simp [t₀, t₁, V, H, LeanHeap.ofList, List.lookup, beq_false_of_ne e] at hx
+      · by_cases e : x = 0x40
+        · exact e
+        · simp [e] at hx
+    subst this
+    exact .inr (.root (.inl (show 0 < 0 + caller 0x40 by decide)))
+
+theorem decr : decRef r₁ = some r₁ := by decide
+
+/-- The call's drop: a primitive `lean_dec_ref` at `LEAN_RC_STICKY_DROP`,
+which skips, recording a `skippedDrop`. -/
+theorem decStep (rd : ByteReader) :
+    OwnStep A Q caller (single 0x40) (fun _ => 0) (t₁ rd) (t₂ rd) := by
+  have hD : DecRefLive 0x40 (V r₁) (setRcBytes (setRcBytes rd r₀) r₁)
+      (.ok (V r₁, setRcBytes (setRcBytes rd r₀) r₁)) := by
+    refine ⟨bx r₁, r₁, rfl, decr, bx r₁, rfl, ?_, fun _ _ => rfl, setRcBytes_at _ _⟩
+    show V r₁ = { V r₁ with heap := (H r₁).setRc 0x40 r₁ }
+    rw [setRc_H]; rfl
+  have hp := Prim.decRefLive (A := A) (s := (t₁ rd).g) (by show 1 ≤ heldOf [(0x40, N)] 0x40; decide)
+    rfl decr (countWord _ r₁ range₁) hD
+  have hL : ((t₁ rd).g.L ++ if (rawCount (bx r₁).1.rc).isSome ∧ r₁ = (bx r₁).1.rc then
+      [.skippedDrop 0x40] else []) = [.skippedDrop 0x40] := by
+    show ([] : List InFlight) ++ _ = _; decide
+  rw [hL] at hp
+  refine .prim ⟨hp, ?_, rfl, inv₂ rd, rfl, rfl, rfl⟩ (fun _ o hx ho h => ?_) (fun q => ?_)
+    ?_ (fun x hx => ?_) rfl rfl
+  · funext q
+    show heldOf [(0x40, N - 1)] q = heldOf [(0x40, N)] q + 0 - single 0x40 q
+    by_cases h : q = 0x40
+    · subst h; rw [heldOf_self, heldOf_self, single_self]; decide
+    · rw [heldOf_ne h, heldOf_ne h]; simp [single, h]
+  · subst hx; cases ho; exact absurd h (by decide)
+  · exact Nat.le_refl _
+  · funext q; show (0 : Nat) = single 0x40 q + 0 - single 0x40 q; omega
+  · have : x = 0x40 := by
+      rcases hx with hx | hx
+      · exact absurd rfl hx
+      · simp at hx
+    subst this
+    exact .inr (.root (.inl (show 0 < single 0x40 0x40 + caller 0x40 by decide)))
+
+def logS : List (Bool × Int) := [(true, r₀), (false, r₁)]
+
+theorem skipsS : tempLogSkips 0x40 logS = [.skippedDrop 0x40] := by decide
+
+/-- The run: the increment, then the drop that skips. -/
+theorem run (rd : ByteReader) : TempRun A Q caller 0x40 (t₀ rd) logS (t₂ rd) := by
+  have h₁ : TempRun A Q caller 0x40 (t₀ rd) [(true, r₀)] (t₁ rd) :=
+    .inc (log := []) .done (incStep rd) (fun _ => rfl) (fun _ => rfl) rfl
+      (by show (V r₁).heap = (H r₀).setRc 0x40 (incRefN r₀ 1); rw [incr, setRc_H]; rfl)
+      (by show ([] : List InFlight) = [] ++ tempEntry 0x40 r₀ true; decide)
+  exact .dec (log := [(true, r₀)]) h₁ (decStep rd) (fun _ => rfl) (fun _ => rfl) rfl
+    ⟨r₁, decr, by show H r₁ = (H r₁).setRc 0x40 r₁; rw [setRc_H]⟩
+    (by show [InFlight.skippedDrop 0x40] = [] ++ tempEntry 0x40 r₁ false; decide)
+
+/-- The boundary of the labelled run: its residue is the one
+`skippedDrop`, net `+1`; the invariant holds with it, and not without
+it. -/
+example (rd : ByteReader) : ∃ L₀, (t₂ rd).g.L.Perm (L₀ ++ [.skippedDrop 0x40]) ∧
+    GlobalInv (t₂ rd).g.V (t₂ rd).g.held (L₀ ++ [.skippedDrop 0x40]) (t₂ rd).g.D ∧
+    ¬ GlobalInv (t₂ rd).g.V (t₂ rd).g.held L₀ (t₂ rd).g.D := by
+  obtain ⟨L₀, hL, hI, -, -, -⟩ := (run rd).boundary (discipline₀ rd) rfl
+    (LeanObjectModelTests.BigTemp.tempWord_small (.inr (.inr rfl)))
+  rw [skipsS] at hL hI
+  have e : ∀ n m : Nat, n = 0 → m = 1 →
+      List.replicate (n - min n m) (InFlight.skippedInc 0x40) ++
+        List.replicate (m - min n m) (InFlight.skippedDrop 0x40) = [.skippedDrop 0x40] := by
+    rintro _ _ rfl rfl; rfl
+  have hi : ([InFlight.skippedDrop 0x40]).count (.skippedInc 0x40) = 0 := by decide
+  have hd : ([InFlight.skippedDrop 0x40]).count (.skippedDrop 0x40) = 1 := by decide
+  rw [e _ _ hi hd] at hI
+  have hL₀ : L₀ = [] := by
+    have := hL.length_eq
+    simp only [t₂, List.length_append, List.length_cons, List.length_nil] at this
+    exact List.length_eq_zero_iff.mp (by omega)
+  subst hL₀
+  refine ⟨[], hL, hI.mp (inv₂ rd), fun h => ?_⟩
+  obtain ⟨⟨S, -, heq, -⟩, -⟩ := h
+  have := heq 0x40 (bx r₁) N rfl nofun (by decide)
+  rw [show (t₂ rd).g.V.heap = H r₁ from rfl, H_edges] at this
+  simp [t₂, heldOf, ledgerAt_nil, N] at this
+
+end LeanObjectModelTests.BigTempSticky
+
+/-! ## Two temporary pairs: a leak and a cancelled pair
+
+From `LEAN_RC_STICKY + 1` (the sticky-drop band) the call's first
+increment writes, carrying the count to `LEAN_RC_STICKY` (frozen), and
+its drop skips; its second increment and drop both skip. The log's
+three entries, a `skippedDrop`, a `skippedInc` and a `skippedDrop`,
+reduce at the boundary (`TempRun.boundary`) to one `skippedDrop`: the
+second pair cancels, the first's leak stays. -/
+
+namespace LeanObjectModelTests.BigTempCancel
+
+open LeanObjectModel LeanObjectModelTests.GlobalInv
+open LeanObjectModelTests.RelySteps (setRcBytes setRcBytes_at)
+open LeanObjectModelTests.BigTempSticky (A bx H V caller Q apart countWord setRc_H heldOf_ne heldOf_self)
+
+/-- The bytes with the box's count `rc`, nothing else. -/
+def rdOf (rc : Int) : ByteReader := setRcBytes (fun _ => none) rc
+
+theorem rdOf_writes (rc rc' : Int) : WritesOnly (rdOf rc) (rdOf rc') 0x40 4 := by
+  intro x hx
+  have hc : ¬(0x40 ≤ x ∧ x < 0x44) := by omega
+  simp [rdOf, setRcBytes, hc]
+
+def st (rc : Int) (h : Nat) (m : Nat → Nat) (L : List InFlight) : RunState :=
+  ⟨⟨V rc, rdOf rc, heldOf [(0x40, h)], L, [], [], [], []⟩, m, fun _ => False, fun _ => False⟩
+
+theorem only {rc rc' : Int} {x : Nat} (hx : (V rc').heap x ≠ (V rc).heap x) : x = 0x40 := by
+  by_cases e : x = 0x40
+  · exact e
+  · simp [V, H, LeanHeap.ofList, List.lookup, beq_false_of_ne e] at hx
+
+/-- The call's temporary increment, as a primitive step. -/
+theorem incG {rc : Int} {h : Nat} {L : List InFlight} (hr : RcRange rc) (hneg : rc < 0)
+    (hinv : (st (incRefN rc 1) (h + 1) (single 0x40)
+      (L ++ List.replicate (incSkipped rc 1) (.skippedInc 0x40))).g.Inv) :
+    OwnStep A Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (st rc h (fun _ => 0) L)
+      (st (incRefN rc 1) (h + 1) (single 0x40)
+        (L ++ List.replicate (incSkipped rc 1) (.skippedInc 0x40))) := by
+  have hI : IncRefN 0x40 1 (V rc) (rdOf rc) (.ok (V (incRefN rc 1), rdOf (incRefN rc 1))) := by
+    refine ⟨bx rc, rfl, ?_, rdOf_writes _ _, setRcBytes_at _ _⟩
+    show V (incRefN rc 1) = { V rc with heap := (H rc).setRc 0x40 (incRefN rc 1) }
+    rw [setRc_H]; rfl
+  have hp := Prim.incRefN (A := A) (s := (st rc h (fun _ => 0) L).g) (fun h => by cases h) rfl hr
+    (countWord _ rc hr) (fun _ _ _ => apart rc) (by decide) hI
+  refine .prim ⟨hp, ?_, rfl, hinv, rfl, rfl, rfl⟩ (fun _ o hx ho h => ?_) (fun _ => Nat.zero_le _)
+    ?_ (fun x hx => ?_) rfl rfl
+  · funext q
+    show heldOf [(0x40, h + 1)] q = heldOf [(0x40, h)] q + (if q = 0x40 then 1 else 0) - 0
+    by_cases e : q = 0x40
+    · subst e; rw [heldOf_self, heldOf_self]; simp
+    · rw [heldOf_ne e, heldOf_ne e]; simp [e]
+  · subst hx; cases ho; exact absurd h (show ¬ 0 < rc by omega)
+  · funext q; show single 0x40 q = 0 + (if q = 0x40 then 1 else 0) - 0; simp [single]
+  · have : x = 0x40 := by
+      rcases hx with hx | hx
+      · exact only hx
+      · by_cases e : x = 0x40
+        · exact e
+        · simp [e] at hx
+    subst this
+    exact .inr (.root (.inl (show 0 < 0 + caller 0x40 by decide)))
+
+/-- The call's temporary drop, freeing nothing, as a primitive step. -/
+theorem decG {rc rc' : Int} {h : Nat} {L : List InFlight} (hr : RcRange rc) (hneg : rc < 0)
+    (hd : decRef rc = some rc')
+    (hinv : (st rc' h (fun _ => 0)
+      (L ++ if (rawCount rc).isSome ∧ rc' = rc then [.skippedDrop 0x40] else [])).g.Inv) :
+    OwnStep A Q caller (single 0x40) (fun _ => 0) (st rc (h + 1) (single 0x40) L)
+      (st rc' h (fun _ => 0)
+        (L ++ if (rawCount rc).isSome ∧ rc' = rc then [.skippedDrop 0x40] else [])) := by
+  have hD : DecRefLive 0x40 (V rc) (rdOf rc) (.ok (V rc', rdOf rc')) := by
+    refine ⟨bx rc, rc', rfl, hd, bx rc, rfl, ?_, rdOf_writes _ _, setRcBytes_at _ _⟩
+    show V rc' = { V rc with heap := (H rc).setRc 0x40 rc' }
+    rw [setRc_H]; rfl
+  have hp := Prim.decRefLive (A := A) (s := (st rc (h + 1) (single 0x40) L).g)
+    (by show 1 ≤ heldOf [(0x40, h + 1)] 0x40; rw [heldOf_self]; omega) rfl hd (countWord _ rc hr) hD
+  refine .prim ⟨hp, ?_, rfl, hinv, rfl, rfl, rfl⟩ (fun _ o hx ho h => ?_) (fun q => Nat.le_refl _)
+    ?_ (fun x hx => ?_) rfl rfl
+  · funext q
+    show heldOf [(0x40, h)] q = heldOf [(0x40, h + 1)] q + 0 - single 0x40 q
+    by_cases e : q = 0x40
+    · subst e; rw [heldOf_self, heldOf_self, single_self]; omega
+    · rw [heldOf_ne e, heldOf_ne e]; simp [single, e]
+  · subst hx; cases ho; exact absurd h (show ¬ 0 < rc by omega)
+  · funext q; show (0 : Nat) = single 0x40 q + 0 - single 0x40 q; omega
+  · have : x = 0x40 := by
+      rcases hx with hx | hx
+      · exact only hx
+      · simp at hx
+    subst this
+    exact .inr (.root (.inl (show 0 < single 0x40 0x40 + caller 0x40 by decide)))
+
+def c₀ : Int := Layout.rcSticky + 1
+def c₁ : Int := Layout.rcSticky
+
+/-- The references at `LEAN_RC_STICKY`. -/
+def K : Nat := 2 ^ 31 - 2 ^ 28
+
+example : rcKind c₀ = .mtStickyDrop ∧ rcKind c₁ = .mtFrozen := by decide
+
+theorem inc₀ : incRefN c₀ 1 = c₁ := by decide
+theorem inc₁ : incRefN c₁ 1 = c₁ := by decide
+theorem dec₁ : decRef c₁ = some c₁ := by decide
+theorem range₀ : RcRange c₀ := by unfold RcRange c₀; decide
+theorem range₁ : RcRange c₁ := by unfold RcRange c₁; decide
+
+def sD : InFlight := .skippedDrop 0x40
+def sI : InFlight := .skippedInc 0x40
+
+theorem inv (rc : Int) (h : Nat) (m : Nat → Nat) (L : List InFlight)
+    (hc : Check [(0x40, bx rc)] [(0x40, h)] L []) : (st rc h m L).g.Inv :=
+  ⟨globalCount_of_check hc, fun _ h => nomatch h⟩
+
+theorem discipline₀ : Discipline Q caller (st c₀ (K - 1) (fun _ => 0) []) where
+  inv := inv _ _ _ _ (by decide)
+  held_ge q := by
+    show 0 + heldOf [(0x40, 1)] q ≤ heldOf [(0x40, K - 1)] q
+    by_cases h : q = 0x40
+    · subst h; rw [heldOf_self, heldOf_self]; decide
+    · rw [heldOf_ne h, heldOf_ne h]; omega
+  committed q hq _ := by
+    subst hq; show 0 + heldOf [(0x40, 1)] 0x40 + 0 ≤ heldOf [(0x40, K - 1)] 0x40
+    rw [heldOf_self, heldOf_self]; decide
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  skipped _ _ _ _ h := by cases h
+  undercount _ _ _ _ _ h := by cases h
+  retained a o ha _ _ := by subst ha; exact .root (by decide)
+  owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [st])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+
+def logC : List (Bool × Int) := [(true, c₀), (false, c₁), (true, c₁), (false, c₁)]
+
+theorem skipsC : tempLogSkips 0x40 logC = [sD, sI, sD] := by decide
+
+/-- The run of the two pairs. -/
+theorem run : TempRun A Q caller 0x40 (st c₀ (K - 1) (fun _ => 0) []) logC
+    (st c₁ (K - 1) (fun _ => 0) [sD, sI, sD]) := by
+  have hs₁ := incG (h := K - 1) (L := []) range₀ (by decide) (by rw [inc₀]; exact inv _ _ _ _ (by decide))
+  rw [inc₀, show K - 1 + 1 = K by decide,
+    show ([] : List InFlight) ++ List.replicate (incSkipped c₀ 1) (.skippedInc 0x40) = [] by decide] at hs₁
+  have hs₂ := decG (h := K - 1) (L := []) range₁ (by decide) dec₁ (inv _ _ _ _ (by decide))
+  rw [show K - 1 + 1 = K by decide,
+    show (([] : List InFlight) ++ if (rawCount c₁).isSome ∧ c₁ = c₁ then [.skippedDrop 0x40] else []) =
+      [sD] by decide] at hs₂
+  have hs₃ := incG (h := K - 1) (L := [sD]) range₁ (by decide) (by rw [inc₁]; exact inv _ _ _ _ (by decide))
+  rw [inc₁, show K - 1 + 1 = K by decide,
+    show [sD] ++ List.replicate (incSkipped c₁ 1) (.skippedInc 0x40) = [sD, sI] by decide] at hs₃
+  have hs₄ := decG (h := K - 1) (L := [sD, sI]) range₁ (by decide) dec₁ (inv _ _ _ _ (by decide))
+  rw [show K - 1 + 1 = K by decide,
+    show ([sD, sI] ++ if (rawCount c₁).isSome ∧ c₁ = c₁ then [.skippedDrop 0x40] else []) =
+      [sD, sI, sD] by decide] at hs₄
+  have r₁ : TempRun A Q caller 0x40 (st c₀ (K - 1) (fun _ => 0) []) [(true, c₀)]
+      (st c₁ K (single 0x40) []) :=
+    .inc (log := []) .done hs₁ (fun _ => rfl) (fun _ => rfl) rfl (by show (V c₁).heap = (H c₀).setRc 0x40 (incRefN c₀ 1); rw [inc₀, setRc_H]; rfl)
+      (by decide)
+  have r₂ : TempRun A Q caller 0x40 (st c₀ (K - 1) (fun _ => 0) []) [(true, c₀), (false, c₁)]
+      (st c₁ (K - 1) (fun _ => 0) [sD]) :=
+    .dec (log := [(true, c₀)]) r₁ hs₂ (fun _ => rfl) (fun _ => rfl) rfl ⟨c₁, dec₁, by show (V c₁).heap = (H c₁).setRc 0x40 c₁; rw [setRc_H]; rfl⟩ (by decide)
+  have r₃ : TempRun A Q caller 0x40 (st c₀ (K - 1) (fun _ => 0) [])
+      [(true, c₀), (false, c₁), (true, c₁)] (st c₁ K (single 0x40) [sD, sI]) :=
+    .inc (log := [(true, c₀), (false, c₁)]) r₂ hs₃ (fun _ => rfl) (fun _ => rfl) rfl
+      (by show (V c₁).heap = (H c₁).setRc 0x40 (incRefN c₁ 1); rw [inc₁, setRc_H]; rfl) (by decide)
+  exact .dec (log := [(true, c₀), (false, c₁), (true, c₁)]) r₃ hs₄ (fun _ => rfl) (fun _ => rfl) rfl
+    ⟨c₁, dec₁, by show (V c₁).heap = (H c₁).setRc 0x40 c₁; rw [setRc_H]; rfl⟩ (by decide)
+
+theorem tempWordC : TempWord (logC.map Prod.fst) := fun k => by
+  rcases k with _ | _ | _ | _ | _ | k <;> simp [logC, tempExcess, tempDepth] <;> decide
+
+/-- **The cancellation**: the boundary's residue of the three entries is
+one `skippedDrop` (the second pair erased), and the invariant holds with
+it in their place. -/
+example : ∃ L₀, L₀ = [] ∧
+    GlobalInv (V c₁) (heldOf [(0x40, K - 1)]) (L₀ ++ [sD]) [] := by
+  obtain ⟨L₀, hL, hI, -, -, hR⟩ := run.boundary discipline₀ rfl tempWordC
+  rw [skipsC] at hL hI hR
+  have hL₀ : L₀ = [] := by
+    have := hL.length_eq
+    simp only [st, List.length_append, List.length_cons, List.length_nil] at this
+    exact List.length_eq_zero_iff.mp (by omega)
+  have e : List.replicate ([sD, sI, sD].count (.skippedInc 0x40) -
+      min ([sD, sI, sD].count (.skippedInc 0x40)) ([sD, sI, sD].count (.skippedDrop 0x40)))
+      (InFlight.skippedInc 0x40) ++
+      List.replicate ([sD, sI, sD].count (.skippedDrop 0x40) -
+        min ([sD, sI, sD].count (.skippedInc 0x40)) ([sD, sI, sD].count (.skippedDrop 0x40)))
+        (InFlight.skippedDrop 0x40) = [sD] := by decide
+  rw [e] at hI
+  exact ⟨L₀, hL₀, hI.mp (inv _ _ _ _ (by decide))⟩
+
+end LeanObjectModelTests.BigTempCancel
