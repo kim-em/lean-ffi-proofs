@@ -249,7 +249,7 @@ example : ∃ s₁ : RunState,
       GRun (OwnStep A Q caller) (OtherStep A Q caller) c p s σ₃ ∧
       σ₃.g.V = { V.retire 0x40 24 with pending := (V.retire 0x40 24).pending.erase (0x40, 24) } ∧
       σ₃.g.V.heap 0x40 = none ∧ σ₃.g.V.pending = [] ∧ σ₃.mine 0x40 = 0 ∧ σ₃.mine 0x300 = 1 := by
-  obtain ⟨s₁, hV₁, hrd₁, hm₁, -, hmt₁, -, -, -, -, -, -, hk⟩ :=
+  obtain ⟨s₁, -, hV₁, hrd₁, hm₁, -, -, -, -, hmt₁, -, -, -, -, -, -, hk⟩ :=
     OverCall.nestRun (A := A) (Q := Q) (hf := caller) (k := 1) (args := [box 0, box 3]) s
       eOverCall rfl disc laid toks
       (fun q => by
@@ -271,7 +271,7 @@ example : ∃ s₁ : RunState,
     simp only [Bool.false_eq_true, ↓reduceIte]
     rw [iteT (show eHdr.rc = 1 from rfl)]
     exact ⟨by simp [AllocView.retire, V], fun _ _ => rfl, rfl, fun _ _ => rfl⟩
-  obtain ⟨σ₃, hV₃, -, -, hm₃, hrun⟩ := hk (GRun.done _) hret (fun _ h => absurd rfl h)
+  obtain ⟨σ₃, -, hV₃, -, -, hm₃, hrun⟩ := hk (GRun.done _) hret (fun _ h => absurd rfl h)
   refine ⟨s₁, ha 0x300, ?_, id, .inr htok, .inr htok, ?_, _, _, σ₃, hrun, hV₃,
     by rw [hV₃]; simp [AllocView.retire, LeanHeap.erase], by rw [hV₃]; simp [AllocView.retire, V],
     ?_, ?_⟩
@@ -343,7 +343,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
     σ₃.g.V = { VK with heap := VK.heap.setRc 0x100 1 } ∧
     σ₃.g.rd = writeBytes rdK 0x100 (rcBytes 1) ∧
     σ₃.mine 0x100 = 0 ∧ σ₃.mine 0x200 = 0 ∧ σ₃.mine 0x300 = 1 ∧ σ₃.mine 0x380 = 1 := by
-  obtain ⟨s₁, hV₁, hrd₁, hm₁, -, -, -, -, -, -, hdC, hlC, hk⟩ :=
+  obtain ⟨s₁, -, hV₁, hrd₁, hm₁, -, -, -, -, -, -, -, -, -, hdC, hlC, hk⟩ :=
     OverCall.nestRun (A := A) (Q := Q) (hf := caller) (k := 1) (args := [box 0, box 3]) s
       sOverCall rfl disc laid toks
       (fun q => by
@@ -392,7 +392,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
   have hno : ∀ c, ¬ DropExhausts VK.heap 0x100 c := fun c hc => by
     obtain ⟨o, ho, hn⟩ := hc.root
     rw [VK_f] at ho; cases ho; exact absurd hn (by decide)
-  obtain ⟨σ₃, hV₃, hrd₃, -, hm₃, hrun⟩ := hk hcal hdec (fun _ _ => by
+  obtain ⟨σ₃, -, hV₃, hrd₃, -, hm₃, hrun⟩ := hk hcal hdec (fun _ _ => by
     refine ⟨fun _ _ c hc => absurd hc (hno c), fun c hc => absurd hc (hno c),
       fun x ox hq hx hpos => ?_⟩
     rcases hq with rfl | rfl
@@ -420,7 +420,7 @@ example : ∃ (c p : Nat → Nat) (σ : RunState),
     ⟨eHdr, 0x1000, 1, [], rfl, by
       rw [iteT (show eHdr.rc = 1 from rfl)]
       exact ⟨eC, 24, rfl, by decide, rfl, fun _ _ => rfl⟩⟩
-  obtain ⟨s₁, hV₁, -, hm₁, -, -, -, -, -, -, -, hk⟩ :=
+  obtain ⟨s₁, -, hV₁, -, hm₁, -, -, -, -, -, -, -, hk⟩ :=
     ReleaseClosure.nestRun (A := A) (Q := Q) (hf := caller) (args := [box 0]) s hrel rfl disc laid
       (fun q => by
         rw [show argRefs [box 0] q = 0 from argRefs_take q]

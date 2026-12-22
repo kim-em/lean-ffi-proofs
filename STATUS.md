@@ -1328,9 +1328,10 @@ and its exit are on main.
     and produces, from a state of the ownership discipline (laid out,
     with well-formed tokens). Each primitive's domain is derived at the
     state it runs in (but where a run is stated without them: the
-    shared-number branch of `BigResult.ownRun`, below, and
-    `OverReturn.ownRun`'s shared drop, which takes `DropPreGlobal`,
-    derived by `OverCall.nestRun` at the code's end), from the
+    shared-number branch of `BigResult.ownRun`, below, derived by
+    `BigResult.ownRun_of_discipline`, and `OverReturn.ownRun`'s shared
+    drop, which takes `DropPreGlobal`, derived by `OverCall.nestRun` at
+    the code's end), from the
     discipline and the layout there
     (`Discipline.dropPreGlobal`, `Discipline.freeObjectPreGlobal`,
     `Discipline.incDomain`: what the call reaches is visible and off the
@@ -1359,12 +1360,15 @@ and its exit are on main.
     that it is not a protected single-threaded object; a string's drop
     exhausts only the string (`DropExhausts.eq_of_refs_nil`), so
     `DecodeDecimalLit` asks the same of the string. The shared-number
-    branch's increment (`BigResult.ownRun`'s `hsh`) still takes its
-    whole domain as a premise (off the deletion list, its count word
-    readable and apart, reached by the call): it is stated over the
-    global invariant, not the discipline and the layout, and the number
-    shared is one of the contract's arguments (`share`), which the
-    contract does not say the call holds. A fresh object (`NewObj`, `NewBig`,
+    branch's increment (`BigResult.ownRun`'s `hsh`, stated over the
+    global invariant, the form `BigTempRuns.lean` uses) has its domain
+    derived from the discipline and the layout
+    (`BigResult.ownRun_of_discipline`, `Discipline.incDomain_root`: an
+    object the call holds is visible, off the deletion list, its count
+    word readable and apart) when the call holds the shared result
+    (asked only when the result is shared, `SharedBig`: the contract
+    does not say the call holds its arguments), but for its not being a
+    protected single-threaded object. A fresh object (`NewObj`, `NewBig`,
     `StringResult`: `OwnStep.freshRun`) is scratch storage
     (`Prim.scratch`), `AllocStep.alloc` on a new token of the call's,
     `init` and `adopt`; `IncEach` is one `lean_inc_ref` per element
@@ -1456,7 +1460,8 @@ and its exit are on main.
     retired-block token, the caller's reference to a shared `f` and
     drop domain are derived along the run but for three conditions at
     the code's end (`hret`), which no run from the contract's start
-    keeps as stated: (1) no ledger entry about what the drop can exhaust
+    keeps as stated (`OverCall.composeRun` derives their parts decided
+    at entry, leaving `ResumeDropOK`, below): (1) no ledger entry about what the drop can exhaust
     is one without a source: no step adds or removes a pending increment
     (`LedgerStep.incPending`, `EnvStep.incPending_eq`), so one present
     at the start persists, but what the drop can exhaust at the code's
@@ -1469,18 +1474,22 @@ and its exit are on main.
     and not a task: neither the layout (`RunState.Laid`: blocks valid
     and sole, not every object backed by one) nor the discipline records
     allocator backing, and the set it ranges over grows as in (1) (that
-    `f` is still a closure, so not a task, follows from the bodies kept
-    along the run for what the call's frame retains, not derived here);
+    `f` is still a closure, so not a task, is derived: the caller keeps
+    its reference over the call, so the callee's frame holds it, and a
+    run keeps an object its frame holds there, its body unchanged when
+    no in-place update can touch it, as none touches a closure's
+    (`Obj.UpdateGuard`), `GRun.frameBody`, from `OtherStep.frame`);
     (3) it touches no single-threaded protected object: what it touches
     at the end is `f` and the references of what it can exhaust then,
     surviving children included; for `f` and its fixed arguments this
-    is decided at entry (a count at most 0 stays so under `Rely`, which
-    `GRun.call` gives on `Q`; not yet used to narrow `hret`), for the
-    rest by what the drop can exhaust at the end. The code's run is a hypothesis
-    from the state the contract's run reaches (no `CodeSpec` gives a
-    `GRun`), not tied to the code's outcome (`spec.Post`'s result and
-    returned references), so the rest of an over-application, another
-    application from the end, is not composed. Both compositions give
+    is decided at entry and derived (`OverCall.composeRun`: a count at
+    most 0 stays so under `Rely`, which `GRun.call` gives on `Q`,
+    `Rely.pos_back`; the entry premise `Q f → hdr.rc ≤ 0`, equivalent
+    to the old one at the end under `RelyCount`), for the rest by what
+    the drop can exhaust at the end (`ResumeDropOK`, on the objects
+    beyond `f` it can exhaust). The rest of an over-application is
+    composed (`LeanObjectModel/OwnApply.lean`, `ApplyAux.nestRun`, below),
+    the code's run tied to its contract by a hypothesis. Both compositions give
     the code's entry state in the callee's discipline and laid out, so a
     code run can be built from there. The nested callee's frame makes
     every reference the caller keeps `CallAccessible` to it, so a callee
@@ -1512,11 +1521,149 @@ and its exit are on main.
     from 2 to 1 on the bytes; `hret` met, the drop exhausting nothing
     and touching neither protected object), and `lean_apply_1` of the
     exclusive closure (`ReleaseClosure.nestRun`: freed, the code's run
-    nested) (`tests/LeanObjectModelTests/OwnNest.lean`). A resumed drop
-    that frees (a shared closure another thread releases during the
-    code's run, through an `OtherStep`; or a multi-threaded closure,
-    whose ledger at the code's end the composition does not expose) is
-    not tested.
+    nested) (`tests/LeanObjectModelTests/OwnNest.lean`).
+  - `lean_apply_n` as one caller run (`LeanObjectModel/OwnApply.lean`,
+    trusted hypothesis definitions, theorems otherwise):
+    `ApplyAux.nestRun`, by `ApplyAux`'s recursion, from a laid-out state
+    of the discipline with well-formed tokens holding `f` and the
+    arguments, a successful application is a caller run to its view and
+    bytes, the caller holding what it held less `f` and the arguments
+    plus the result: the scalar arm's drops (`DecEach.ownRun`, each
+    drop's domain derived but for `DropDom`), `fix_args`
+    (`FixArgs.ownRun`), the saturated call (`ReleaseClosure.nestRun`,
+    then the code's run) and the over-application
+    (`OverCall.composeRun`, the code's run, `OverReturn`, then the
+    application of the result to the rest, recursively), under
+    `ApplyDom`, recursive as `ApplyAux` is: each phase's domain beyond
+    the discipline and the layout at the state the composition has it
+    run in, and no other. The code's entry is the state the release or
+    `OverCall`'s own steps build (`ReleaseEntry`, `OverEntry`, named by
+    `ReleaseClosure.nestRun` and `OverCall.nestRun`: the entry's counts,
+    marks and tokens explicit, the ledger, for `apply_oversat`, the
+    entry's plus skips of untracked counts, and a run of the call's own
+    steps alone from the application's state); what runs after the
+    code's return is asked at the state `OverReturn`'s own step leaves
+    (`OverExit`, its ledger and tokens explicit) from the end of the
+    code run `CodeRunsAt` gives, carried in `CodeRunsAt`'s witness (`P`).
+    The code's run is tied to its contract by `CodeRunsAt`: from that
+    one entry, in the discipline and laid out, each successful
+    `spec.Post` outcome is the end of some run of the callee's frame
+    (`GRun` of `OwnStep`s and `OtherStep`s), at that outcome's view and
+    bytes, holding the reference to its result and no storage token, at
+    which `P` holds. It is an endpoint
+    claim, not a trace one: some run of the step rules reaches the
+    outcome, not necessarily the code's own operations. It is a
+    hypothesis: the sequential contract
+    (`CodeSpec.Legal`, a `LegalRun` of `CallStep`s) does not give it
+    yet. It is framed so that it can be derived as a theorem rather than
+    replaced (A3): stated of one entry, any of the discipline's, for a
+    `P` that holds at the lifted run's end. Beyond the step support
+    below, the lifting needs a premise relating the legal run to the
+    caller's protected objects `Q`: that it changes no single-threaded
+    object of `Q` (`OwnStep` forbids it, `CodeSpec.Legal` does not: a
+    legal callee may free an exclusive argument the discipline lets be
+    in `Q`, which no `GRun` matches, `GRun.call` keeping
+    `Discipline.present`), and one on reservations (on a profile wider
+    than 48 bits `CallStep.reserve` may reserve a free-only block at or
+    above `2^48`, where `AllocStep.reserve` asks `Packable`; this bars a
+    step-by-step lifting, not an endpoint-only witness).
+    Deriving it from `CodeSpec.Legal` would need: an own step for an
+    in-place write (`CallStep.write` has no `OwnStep`; item D adds
+    in-place own updates of protected objects, and unprotected
+    exclusive ones need the same); `CallStep.drop` with `OwnStep`'s
+    ledger and allocator-backing conditions on what the drop can
+    exhaust (`DropPreGlobal`; `CallStep.drop` has `TaskFree`, which
+    lacks them, though it excludes more tasks: any reachable task with a
+    tracked count, where `DropPreGlobal` excludes only those the drop
+    can exhaust), or those conditions derived at each step from the
+    discipline, and, on a profile wider than 48 bits, a premise that
+    what an own drop exhausts beyond its root is packable (`DropFrees`
+    asks `Packable` of it; `CallStep.drop` can delete an allocator-backed
+    argument's child at or above `2^48`); `CallStep.free` with an exclusive free's own-step
+    obligations (`FreeObjectPreGlobal`, `StaleOnly`, allocator
+    backing); a read rule (`CallState.Reads`) inside what the callee
+    reaches (`CallAccessible`, `CallState.Reads.callAccessible_of_discipline`);
+    and a theorem lifting each `CallStep` to `OwnStep`s from a state of
+    the discipline (none exists). Indexed so, the hypotheses no longer
+    range over other states of the same fields (Codex's round-3
+    examples, tested on reachable states: a `MarkSplit.start` parking a
+    reference after the return, which the next application's `hcom`
+    would count; a retain and a release moving a reference into the
+    callee's frame, after which `RelyCount` forbids a release the
+    contract names). For an exclusive closure through `apply_oversat`,
+    `OverEntry` and `OverExit` pin the retired block's token as taken
+    and spent (their unchanged-token branches exclude that case, as
+    `OverCall.ownRun` and `OverReturn.ownRun` now state). The
+    entries' ledgers are not pinned exactly (Codex round 6): the
+    release's at `ReleaseEntry` only as one a run of the call's own
+    steps alone leaves (`ReleaseClosure.ownRun` does not expose it), and
+    `apply_oversat`'s at `OverEntry` as the entry's plus some skips of
+    untracked counts, not the increments' or the retirement's own skips.
+    So another run of own steps to the same fields (for a closure
+    capturing a frozen object, retaining the capture then dropping the
+    closure, which adds a skipped increment and drop the release never
+    records) also meets them, and `CodeRunsAt` is asked there too.
+    Pinning them would expose the exact skips (`IncEachSkips`, none for
+    the retirement, the release's) from the run lemmas. The code's end
+    is pinned to the outcome's view and bytes, a sequential end. The
+    tested release during the code (`relSpec`) is an endpoint-only
+    hypothesis: its `Post` names the other thread's release, but no
+    legal sequential trace has that outcome (its observation is empty
+    while the heap changes); the missing link is a projection of a
+    concurrent execution onto the code's contract. A concurrent application (`OverReturn` and the recursion at the
+    code run's own end, the contract tied by the execution's trace) is
+    not stated. The composed run's form is `GRun` from the entry
+    (existential `c`, `p`, the end's references given by the additive
+    equation), so later results (item B's frame premises) can take it
+    as any other run. `OverCall.nestRun` (and `composeRun`) now expose
+    the held references and, for `apply_oversat`, the ledger at the
+    code's entry (the entry's plus skips of untracked counts,
+    `UntrackedSkips`), so a code run there can be built concretely.
+    Another thread's release as an `OtherStep`, from any laid-out state
+    of the discipline, markings in progress too (the released reference
+    not parked, the object not reserved and, seen through a shared count
+    alone, not marked): `OtherStep.releaseLive`, tested beside a
+    marking's parked reference (`markHeld` 1, the step keeping the
+    discipline and the reference parked). A drop's tail domain in
+    `DecEachDom` is asked at the state the drop leaves, its ledger the
+    entry's and the drop's skips (`OwnStep.decRefRun_skips`), and what
+    runs after a code's return under the code's precondition. Non-vacuity
+    (`tests/LeanObjectModelTests/OwnApply.lean`): two rounds of
+    `lean_apply_n` (`apply_oversat` of the exclusive identity closure to
+    two scalars, the identity's run tied to its outcome, then the
+    scalar result applied to the rest), every domain of `ApplyDom`
+    discharged, the second round's at the state `OverExit` names; and a resumed
+    drop that frees: a capture-free multi-threaded closure at `-2`, the
+    call's reference and another thread's, kept over the identity's
+    call, during which the other thread releases its reference
+    (`OtherStep.releaseLive`, the count to `-1`, on the bytes); the drop
+    after the call frees the closure and its block, `ResumeDropOK` met
+    at the code's end, the entry-decided rest derived; and
+    `lean_apply_2` of the shared captured closure end to end
+    (`ApplyAux.nestRun`: its code an own drop of the fixed argument,
+    tied to its contract at the entry `OverEntry` names; the closure dropped to 1; the
+    scalar result applied to a protected multi-threaded object, which
+    the scalar arm drops), its `ResumeDropOK` trivially met (the drop
+    exhausts nothing: a freeing one is tested through
+    `OverCall.composeRun` alone); and two drops in turn, the second
+    freeing (`DecEach.ownRun`, the second's domain at the first's
+    end); and `ApplyAux.nestRun` of a protected closure at `-3` whose
+    code's contract is another thread's release of it, `CodeRunsAt` met
+    at the entry `OverEntry` names, where an entry of the same view and
+    bytes, reached from the same state by the call's retain and that
+    release, with the callee's frame holding all three references,
+    admits no such run; and, from a laid-out state of the discipline,
+    the composed run of `apply_oversat` to the state `OverExit` names,
+    where the second round's commitment over a protected object with a
+    pending increment holds, and another thread's marking start there
+    (`MarkSplit.start` on a private object of its own, an `OtherStep`
+    appended to the composed run) parking a reference to it, after which
+    the commitment fails; and the exclusive closure's retired-block token
+    taken at every state `OverEntry` names and spent at every state
+    `OverExit` names. Not tested: the
+    shared-number branch's derived domain
+    (`BigResult.ownRun_of_discipline`, a corollary of
+    `BigResult.ownRun` and `Discipline.incDomain_root`).
   - Split marking (follow-up 4c; trusted definitions `GState.marks`,
     `Marking`, `MarkSplit`, `GState.Marked`, `GState.Reserved`,
     `GState.markHeld`, `GState.UnparkedReach`, `OtherAccessible`,
@@ -1837,10 +1984,12 @@ and its exit are on main.
       there), and an object other threads reach (on `Q` and on
       allocated objects they do not reach it is derived,
       `TRun.balanced_protected`); for an application through a closure
-      (nested in the caller's run, `OwnNest.lean`), the code's run (a
-      `GRun` of the callee's frame, a hypothesis, not tied to the
-      code's `spec.Post` outcome), `ApplyAux`'s recursion as one theorem
-      (the rest of an over-application appended), and the contracts'
+      (nested in the caller's run, `OwnNest.lean`, `OwnApply.lean`),
+      that the code's run is one of the step rules' tied to its
+      contract (`CodeRunsAt`, a hypothesis of `ApplyAux.nestRun`: see
+      its entry above for what deriving it from `CodeSpec.Legal` needs),
+      a concurrent application whose phases after the code run from
+      the code run's own end rather than the contract's outcome, and the contracts'
       domain conditions neither the discipline nor the layout gives,
       asked at the contracts' starts (a shared release's or a string
       drop's, about the root alone: its ledger entries `stale` ones and
@@ -1850,14 +1999,13 @@ and its exit are on main.
       end, where no run from the start keeps them (ledger entries
       without a source about what it can exhaust, what it frees
       allocator-backed, packable and not a task, no protected
-      single-threaded object touched: see the nesting entry above for
-      why; the parts of the last about `f` and its fixed arguments,
-      decided at entry, and that `f` is still a closure, could be
-      derived and are not), and that the caller's kept references to
+      single-threaded object touched beyond `f` and its fixed
+      arguments, `ResumeDropOK`: see the nesting entry above for why;
+      the rest, decided at entry, and that `f` is still a closure, is
+      derived), and that the caller's kept references to
       protected objects its frame does not hold are committed (`hcom`);
       a code run's access evidence (a nested callee `GRun` may acquire
-      what the caller kept, which compiled code may not read); and a
-      test of a resumed drop that frees;
+      what the caller kept, which compiled code may not read);
       for the call's in-place updates (`GRun.callMut`): a caller-lent
       object other than a borrowed single-threaded ref (a constructor
       or array the caller also holds is at a count of at least 2, so
