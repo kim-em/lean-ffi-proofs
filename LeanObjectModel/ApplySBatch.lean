@@ -803,4 +803,205 @@ theorem ApplyDomWalk.release {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
     exact RunState.eq_mk rfl rfl (fun q => by simp only [hh, hcl]) (by rw [hL, List.append_assoc])
       hD' hdl hraw hrv hmk hpd (fun q => by simp only [hm, hcl]) hmt hft
 
+/-! ## `OverCall` and `OverReturn` -/
+
+/-- `OverCall`'s operations (`ApplyPhaseProg`'s, for `.over`). -/
+def ApplyOverProg (rf : Bool) (f : Nat) (hdr : ObjHdr) (fn ar : Nat) (fixed : List Nat) (n : Nat) :
+    List ApplyPrim :=
+  if rf then ApplyReleaseProg f (hdr, .closure fn ar fixed)
+  else if hdr.rc = 1 then [.retire f n] else (ObjBody.closure fn ar fixed).refs.map .inc
+
+theorem ApplyPhaseProg.over_eq (f : Nat) (d : ApplyTarget) (m : ApplySaved) (s : ApplySnap) :
+    ApplyPhaseProg (.over f d m) s = some (ApplyOverProg m.rf f m.hdr d.fn d.ar d.fixed m.n) := by
+  simp only [ApplyPhaseProg, ApplyOverProg]
+  cases m.rf <;> by_cases h1 : m.hdr.rc = 1 <;> simp [h1]
+
+/-- **`OverCall` is its operations in order**, with no inner step. -/
+theorem OverCall.toSteps {E : RuntimeEnv A} {rf : Bool} {f : Nat} {hdr : ObjHdr} {fn ar : Nat}
+    {fixed : List Nat} {n : Nat} {V V₀ : AllocView} {rd rd₀ : ByteReader}
+    (h : OverCall rf f hdr fn ar fixed n V rd V₀ rd₀) (ho : V.heap f = some (hdr, .closure fn ar fixed))
+    (hlaid : hdr.rc ≠ 1 → IncLaid A V rd (ObjBody.closure fn ar fixed).refs) :
+    ∃ log, ApplyPhaseLog.NoInner log ∧
+      ApplyStepsI A E (ApplyOverProg rf f hdr fn ar fixed n) (V, rd) log (V₀, rd₀) := by
+  unfold OverCall at h
+  cases rf with
+  | true =>
+    simp only [↓reduceIte] at h
+    obtain ⟨hdr', fn', ar', fixed', ho', log, hn, hs⟩ :=
+      ReleaseClosure.toSteps (E := E) h fun o ho'' => by rw [ho] at ho''; cases ho''; exact hlaid
+    rw [ho] at ho'; cases ho'
+    exact ⟨log, hn, by simpa [ApplyOverProg] using hs⟩
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    by_cases h1 : hdr.rc = 1
+    · rw [iteT h1] at h
+      obtain ⟨hb, hn, hV, hrd⟩ := h
+      rw [hV, hrd]
+      refine ⟨[([], (V.retire f n, rd))], ApplyPhaseLog.NoInner.nil.cons, ?_⟩
+      simp only [ApplyOverProg, h1, Bool.false_eq_true, ↓reduceIte]
+      exact .cons ⟨hb, ⟨_, ho, hn⟩, rfl⟩ (.nil _)
+    · rw [iteF h1] at h
+      obtain ⟨log, hn, hs⟩ := IncEach.toSteps (E := E) h (hlaid h1)
+      exact ⟨log, hn, by simpa [ApplyOverProg, h1] using hs⟩
+
+/-- **`OverCall`'s operations in order, with no inner step, are
+`OverCall`.** -/
+theorem OverCall.ofSteps {E : RuntimeEnv A} {rf : Bool} {f : Nat} {hdr : ObjHdr} {fn ar : Nat}
+    {fixed : List Nat} {n : Nat} {V : AllocView} {rd : ByteReader} {log : ApplyPhaseLog} {t : ApplySnap}
+    (ho : V.heap f = some (hdr, .closure fn ar fixed))
+    (h : ApplyStepsI A E (ApplyOverProg rf f hdr fn ar fixed n) (V, rd) log t)
+    (hn : ApplyPhaseLog.NoInner log)
+    (hlaid : hdr.rc ≠ 1 → IncLaid A V rd (ObjBody.closure fn ar fixed).refs) :
+    OverCall rf f hdr fn ar fixed n V rd t.1 t.2 := by
+  unfold OverCall
+  cases rf with
+  | true =>
+    simp only [ApplyOverProg, ↓reduceIte] at h ⊢
+    exact ReleaseClosure.ofSteps ho h hn hlaid
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    by_cases h1 : hdr.rc = 1
+    · rw [iteT h1]
+      simp only [ApplyOverProg, h1, Bool.false_eq_true, ↓reduceIte] at h
+      cases h with
+      | cons hp hr =>
+        cases hr
+        obtain ⟨hg, -⟩ := hn.tail
+        subst hg
+        obtain ⟨hb, ⟨o, ho', hn'⟩, rfl⟩ := hp
+        simp only [ApplyGap.endAt] at hb ho' ⊢
+        rw [ho] at ho'; cases ho'
+        exact ⟨hb, hn', by simp, by simp⟩
+    · rw [iteF h1]
+      simp only [ApplyOverProg, h1, Bool.false_eq_true, ↓reduceIte] at h
+      exact IncEach.ofSteps h hn (hlaid h1)
+
+/-- `lean_apply_m`'s release's end is `OverCall`'s. -/
+theorem OverEntry.of_release {s u : RunState} {f : Nat} {hdr : ObjHdr} {fn ar : Nat}
+    {fixed : List Nat} {n : Nat} (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
+    (h : ReleaseEntry s f fixed u.g.V u.g.rd u) : OverEntry s true f hdr fixed n u.g.V u.g.rd u := by
+  obtain ⟨-, hRC, K, hK, he⟩ := h
+  refine ⟨⟨fn, ar, ho, by simpa [OverCall] using hRC⟩, K, s.g.raw, s.mineTok,
+    by simpa [OverSkips] using hK, .inl ⟨by simp, rfl, rfl⟩, ?_⟩
+  rw [he]; simp
+
+/-- An exclusive closure's retirement's end is `OverCall`'s. -/
+theorem OverEntry.of_retire {E : RuntimeEnv A} {s u : RunState} {f : Nat} {hdr : ObjHdr} {fn ar : Nat}
+    {fixed : List Nat} {n : Nat} {t : ApplySnap} (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
+    (h1 : hdr.rc = 1) (hp : ApplyPrimI A E (.retire f n) (s.g.V, s.g.rd) t)
+    (hP : ApplyPrimPost (.retire f n) s t u) : OverEntry s false f hdr fixed n u.g.V u.g.rd u := by
+  obtain ⟨hb, ⟨o', ho', hn⟩, rfl⟩ := hp
+  rw [ho] at ho'; cases ho'
+  obtain ⟨o, ho'', rfl⟩ := hP
+  rw [ho] at ho''; cases ho''
+  have hcl := closure_refs_count_eq fn ar fixed
+  refine ⟨⟨fn, ar, ho, by simp only [OverCall, Bool.false_eq_true, ↓reduceIte, h1]; exact ⟨hb, hn, by simp, by simp⟩⟩,
+    [], _, _, ⟨_, ho, by simp [h1]⟩, .inr ⟨rfl, h1, rfl, rfl⟩, ?_⟩
+  exact RunState.eq_mk rfl rfl (fun q => by simp [hcl, h1]) (by simp) rfl rfl rfl rfl rfl rfl
+    (fun q => by simp [hcl, h1]) rfl rfl
+
+/-- A shared closure's captures' increments' end is `OverCall`'s. -/
+theorem OverEntry.of_incs {s u : RunState} {f : Nat} {hdr : ObjHdr} {fn ar : Nat}
+    {fixed : List Nat} {n : Nat} (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
+    (h1 : hdr.rc ≠ 1) (h : ApplyIncsEnd (ObjBody.closure fn ar fixed).refs s u) :
+    OverEntry s false f hdr fixed n u.g.V u.g.rd u := by
+  obtain ⟨hinc, hh, hL, hm, hD', hdl, hraw, hrv, hmk, hpd, hmt, hft⟩ := h
+  have hcl := closure_refs_count_eq fn ar fixed
+  refine ⟨⟨fn, ar, ho, by simp only [OverCall, Bool.false_eq_true, ↓reduceIte, h1]; exact hinc⟩,
+    incEachList s.g.V.heap (ObjBody.closure fn ar fixed).refs, s.g.raw, s.mineTok,
+    ⟨_, ho, by simp [h1]⟩, .inl ⟨by simp [h1], rfl, rfl⟩, ?_⟩
+  exact RunState.eq_mk rfl rfl (fun q => by simp [hh, hcl, h1]) hL hD' hdl hraw hrv hmk hpd
+    (fun q => by simp [hm, hcl, h1]) hmt hft
+
+/-- `OverCall`'s post-states, with no inner step, compose to `OverEntry`. -/
+theorem ApplyPostWalk.over {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {s : RunState}
+    {rf : Bool} {f : Nat} {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat} {n : Nat}
+    {log : ApplyPhaseLog} {t : ApplySnap} {K : RunState → Prop} (hr : ApplyReady A Q hf s)
+    (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed)) (hf1 : 1 ≤ s.mine f)
+    (h : ApplyStepsI A E (ApplyOverProg rf f hdr fn ar fixed n) (s.g.V, s.g.rd) log t)
+    (hn : ApplyPhaseLog.NoInner log)
+    (hK : ∀ u, ApplyReady A Q hf u → OverEntry s rf f hdr fixed n u.g.V u.g.rd u → K u) :
+    ApplyPostWalk A Q hf (ApplyOverProg rf f hdr fn ar fixed n) log s K := by
+  have ⟨hd, hl, _⟩ := hr
+  have hlaid : hdr.rc ≠ 1 → IncLaid A s.g.V s.g.rd (ObjBody.closure fn ar fixed).refs :=
+    fun _ w hw => ⟨(hd.incDomain hl hf1 ho hw).2.1, (hd.incDomain hl hf1 ho hw).2.2.1⟩
+  cases rf with
+  | true =>
+    simp only [ApplyOverProg, ↓reduceIte] at h ⊢
+    exact ApplyPostWalk.release hr ho hf1 h hn fun u hru he => hK u hru (OverEntry.of_release ho he)
+  | false =>
+    by_cases h1 : hdr.rc = 1
+    · simp only [ApplyOverProg, h1, Bool.false_eq_true, ↓reduceIte] at h ⊢
+      cases h with
+      | cons hp hr' =>
+        cases hr'
+        obtain ⟨hg, -⟩ := hn.tail
+        subst hg
+        exact ⟨rfl, fun _ u hP hru => hK u hru (OverEntry.of_retire ho h1 hp hP)⟩
+    · simp only [ApplyOverProg, h1, Bool.false_eq_true, ↓reduceIte] at h ⊢
+      exact ApplyPostWalk.incs _ s h hn (hlaid h1)
+        (fun u hru he => hK u hru (OverEntry.of_incs ho h1 he)) hr
+
+/-- `OverCall`'s domains, from A3d-3a's (`ApplyDomI`'s over arm), with no
+inner step; the end `OverEntry`. -/
+theorem ApplyDomWalk.over {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {s : RunState}
+    {rf : Bool} {f : Nat} {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat} {n : Nat}
+    {K : RunState → Prop}
+    (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed)) (hf1 : 1 ≤ s.mine f)
+    (hQf : hdr.rc = 1 → ¬ Q₀ f)
+    (hex : hdr.rc = 1 → StaleOnly s.g.L f ∧ (rf = true → AllocBacked s.g.V f (hdr, .closure fn ar fixed)))
+    (hws : hdr.rc ≠ 1 → ∀ w ∈ (ObjBody.closure fn ar fixed).refs,
+      Q₀ w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0)
+    (hdrop : rf = true → hdr.rc ≠ 1 → (Q₀ f → hdr.rc ≤ 0) ∧
+      (DropExhausts (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f f →
+        AllocBacked s.g.V f (hdr, .closure fn ar fixed)))
+    (hK : ∀ u, ApplyReady A Q hf u → OverEntry s rf f hdr fixed n u.g.V u.g.rd u → K u) :
+    ApplyDomWalk A Q₀ Q hf E (ApplyOverProg rf f hdr fn ar fixed n) s K := by
+  refine ApplyDomWalk.of_ready fun hr => ?_
+  have ⟨hd, hl, _⟩ := hr
+  have hlaid : hdr.rc ≠ 1 → IncLaid A s.g.V s.g.rd (ObjBody.closure fn ar fixed).refs :=
+    fun _ w hw => ⟨(hd.incDomain hl hf1 ho hw).2.1, (hd.incDomain hl hf1 ho hw).2.2.1⟩
+  cases rf with
+  | true =>
+    simp only [ApplyOverProg, ↓reduceIte]
+    exact ApplyDomWalk.release ho hf1
+      ⟨fun h1 => ⟨(hex h1).1, (hex h1).2 rfl, hQf h1⟩,
+        fun h1 => ⟨hws h1, (hdrop rfl h1).1, (hdrop rfl h1).2⟩⟩
+      fun u hru he => hK u hru (OverEntry.of_release ho he)
+  | false =>
+    by_cases h1 : hdr.rc = 1
+    · simp only [ApplyOverProg, h1, Bool.false_eq_true, ↓reduceIte]
+      intro _ t hp
+      exact ⟨⟨(hex h1).1, hQf h1⟩, fun u hP hru _ => hK u hru (OverEntry.of_retire ho h1 hp hP)⟩
+    · simp only [ApplyOverProg, h1, Bool.false_eq_true, ↓reduceIte]
+      exact ApplyDomWalk.incs _ s (hlaid h1) (hws h1)
+        fun u hru he => hK u hru (OverEntry.of_incs ho h1 he)
+
+/-- **`OverReturn` is its operation**, the cleanup's (at most one, no
+inner step). -/
+theorem OverReturn.toPhaseS {E : RuntimeEnv A} {f : Nat} {m : ApplySaved} {V V' : AllocView}
+    {rd rd' : ByteReader} (h : OverReturn m.rf f m.hdr m.n m.bytes V rd V' rd') :
+    ∃ log, ApplyPhaseLog.NoInner log ∧ ApplyPhaseS A E (.cleanup f m) (V, rd) log (.ok (V', rd')) := by
+  unfold OverReturn at h
+  cases hrf : m.rf with
+  | true =>
+    rw [hrf] at h
+    simp only [↓reduceIte] at h
+    obtain ⟨hV, hrd⟩ := h
+    rw [hV, hrd]
+    exact ⟨[], .nil, [], (V, rd), by simp [ApplyPhaseProg, hrf], rfl, by simp, .nil _,
+      fun _ _ _ h => by cases h⟩
+  | false =>
+    rw [hrf] at h
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    by_cases h1 : m.hdr.rc = 1
+    · rw [iteT h1] at h
+      exact ⟨[([], (V', rd'))], ApplyPhaseLog.NoInner.nil.cons, _, (V', rd'),
+        by simp [ApplyPhaseProg, hrf, h1], rfl, by simp,
+        ApplyStepsI.cons (p := .freeRetired f m.n m.bytes) h (.nil _), fun _ _ _ h => by cases h⟩
+    · rw [iteF h1] at h
+      exact ⟨[([], (V', rd'))], ApplyPhaseLog.NoInner.nil.cons, _, (V', rd'),
+        by simp [ApplyPhaseProg, hrf, h1], rfl, by simp,
+        ApplyStepsI.cons (p := .dec f) h (.nil _), fun _ _ _ h => by cases h⟩
+
 end LeanObjectModel
