@@ -38,6 +38,11 @@ objects' children directly, but a statement that the result restricted
 to the reservation is the contract's on any interleaving needs a
 locality theorem for `MarkResults` (the walk reads only the reserved
 objects and the counts of the children it skips), which is a follow-up.
+It needs a byte frame or a weaker comparison besides: `OtherStep.reserved`
+keeps a reserved object's heap entry, not its bytes, and an assumed step
+may rewrite a byte no encoding pins (an array's unused capacity) of a
+reserved object, which `MarkWrites`' byte-for-byte comparison with the
+entry bytes would see.
 The realization theorems ask the starting heap to be encoded
 (`Encodes`), which gives the walk lemmas' premises: a scalar root is not
 in the heap (`Encodes.scalar_none`) and the objects' count words are
@@ -158,8 +163,9 @@ theorem Marking.Tracks.ret {V₀ : AllocView} {rd₀ : ByteReader} {r : Marking}
 
 /-- **An iteration of a tracked record whose pushes make a growth
 request is the contract's failure at that request**: the view and bytes
-after it are `MarkResults`' `failed` state for the first request it
-makes, the state a caller that catches `std::bad_alloc` sees. -/
+after it are `MarkResults`' `failed` state for the request that
+fails, any one the iteration makes (`k`, between the requests before it
+and those after its pushes), the state a caller that catches `std::bad_alloc` sees. -/
 theorem Marking.Tracks.failed {V₀ : AllocView} {rd₀ : ByteReader} {r : Marking} {V V' : AllocView}
     {rd rd' : ByteReader} {t' : MarkWalk} (hw : IsScalar r.root → V₀.heap r.root = none)
     (hsep : ∀ a b oa ob, V₀.heap a = some oa → V₀.heap b = some ob → a ≠ b →

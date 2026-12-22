@@ -1739,6 +1739,11 @@ and its exit are on main.
       cleanup of a caught failure's record (its parked references
       spent by `decRefLive`/`DelStep.start`, its reservation released);
       a split marking by the call's own steps (`OwnStep` has none);
+      a split marking of a borrowed root (`start` asks a parked
+      reference to the root itself, narrower than `MarkPre`); a byte
+      frame for reserved objects (`OtherStep.reserved` keeps heap
+      entries, not unpinned bytes, which an interleaved realization
+      comparing bytes needs);
       a marking history for the records at a run's entry (that each is
       a walk's from its start; `markedShared` gives only their counts);
     - for the global invariant, combining the global forms of a call's

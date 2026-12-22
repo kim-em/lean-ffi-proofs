@@ -1774,7 +1774,11 @@ docs/TRUST.md), a marking in progress recorded in `GState.marks`
   (`isUnshared`) object it holds a reference to, and parks its
   references (`Marking.parked`, `w`'s among them: `0 < parked w`),
   after the entry guard, which reads `w`'s count (object.cpp:687): its
-  count word reads as its count (`CountWordAt`). The
+  count word reads as its count (`CountWordAt`). The thread holds a
+  reference to `w` itself: a marking of a borrowed root, reached only
+  through another of its references (`lean_mark_mt` of a field of an
+  object it holds), is outside this rule, a narrower domain than
+  `MarkPre`'s. The
   objects the walk marks (`MarkSet`) are reserved: none of `Q`, none on
   the deletion list, none reserved by another marking, and private: none
   reached through a reference not parked (`GState.UnparkedReach`, after
