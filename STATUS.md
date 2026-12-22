@@ -2601,8 +2601,8 @@ and its exit are on main.
     `LEAN_RC_STICKY`, still frozen; at `LEAN_RC_STICKY` with one in
     flight the premise fails and the commit leaves the band). Open,
     QUIET-REST: `BigTempQuiet`'s other clauses, from the run rather than
-    assumed: `TempWord p.2` (the call's temporary steps on `a` never
-    drop more than they acquire), the privacy clause (`stored p`
+    assumed: `TempWord p.2` (no prefix of the call's temporary steps on
+    `a` drops more than it acquired, nor holds more than `tempDepth`), the privacy clause (`stored p`
     duplicate-free, each a `GlobalExclusive` object of the call, the
     owning edges to `a` from them at most the open temporaries, which
     are at most `mine a` plus those edges), and the ledger's

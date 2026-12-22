@@ -27,7 +27,12 @@ raised (`GState.KeepsSum`), and `GRun.frozenSum` composes.
 Nothing here is trusted: `FrozenSum`, `KeepsSum` and `KeepsBand` are
 proof devices. As every frozen-count result, this describes the runtime
 for runs whose release checks read the current count (RELAXRF-DROP,
-decision 53, docs/TRUST.md row 62).
+decision 53, docs/TRUST.md row 62) and, under the increment-headroom
+premise (`Headroom.lean`), whose increments' commits leave the count
+above `LEAN_RC_STUCK_ST`: without it, increments checked above
+`LEAN_RC_STICKY` and committed after it froze could take the count below
+`LEAN_RC_STUCK_ST` with no release in flight, which `Rely` excludes for a
+protected count.
 
 What it recovers of `BigTempQuiet` is its first clause and `a ∉ D`,
 for every state reached by a run from the entry
@@ -50,8 +55,11 @@ def KeepsBand (H H' : LeanHeap) : Prop :=
   ∀ a o o', H a = some o → H' a = some o' → Layout.rcStuckSt < o.1.rc → o.1.rc ≤ Layout.rcSticky →
     o'.1.rc ≤ o.1.rc ∨ o'.1.rc = 0
 
-/-- A step that never raises a frozen count's count with its releases in
-flight, but by writing 0 over it (not trusted: a proof device). -/
+/-- A step that never raises an object's count with its releases in
+flight, but by writing 0 over it, where that sum is already at most
+`LEAN_RC_STICKY` (and the count above `LEAN_RC_STUCK_ST`): a frozen count
+whose sum is above `LEAN_RC_STICKY` is not constrained (not trusted: a
+proof device). -/
 def GState.KeepsSum (g g' : GState) : Prop :=
   ∀ a o o', g.V.heap a = some o → g'.V.heap a = some o' → Layout.rcStuckSt < o.1.rc →
     o.1.rc + g.pendRel a ≤ Layout.rcSticky →
