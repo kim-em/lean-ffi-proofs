@@ -182,8 +182,9 @@ tokens, so for any protected objects (`Q''`: a run whose own steps
 protect fewer than its discipline, `GRun.callMut`'s, resumes too). The
 callee's marking parks at most its references and its frame's
 (`RunState.calleeHf`), which are the caller's and its frame's seen
-through `resume`; what it reserves is checked against fewer protected
-objects (`Qm ⊆ Qm'`). -/
+through `resume`; what it reserves is checked against the own steps'
+first index, fewer protected objects in the caller (`Q ⊆ Q'`, `hQ`;
+`Qm ⊆ Qm'` is no longer read, the walk checking `Q₀`). -/
 theorem OwnStepM.resume {Q Q' Q'' Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
     {a : Nat → Nat} {t t' : RunState} (hQ : ∀ x, Q x → Q' x) (_hQm : ∀ x, Qm x → Qm' x)
     (h : OwnStepM A ((Qm, hf) :: Ψ) Q' Qm' (σ.calleeHf hf a) c p t t') (hd : Discipline Q'' (σ.calleeHf hf a) t) (hht : t.hfTok = fun b => σ.hfTok b ∨ σ.mineTok b) :

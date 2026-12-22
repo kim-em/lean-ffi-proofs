@@ -729,7 +729,7 @@ example : StableReach hf τD.g 0x40 :=
   discDP'.retained 0x40 _ (.inr rfl) rfl (by decide)
 
 /-- At `P = ⊥` no discipline protects `g` with the window open. -/
-example : ¬ Discipline Q₂ hf τD := fun hd =>
+theorem not_disc : ¬ Discipline Q₂ hf τD := fun hd =>
   hd.winNotQ 0x100 0x40 false (.parked 0x100) (List.mem_singleton_self _) (.inl rfl)
 
 end NonVacuousWindow

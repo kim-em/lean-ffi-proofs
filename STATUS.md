@@ -1064,7 +1064,8 @@ and its exit are on main.
     `RelyAccess.lean`'s `SlotBytes`); a run whose own
     steps protect only `Q₀` within `Q` keeps the discipline on `Q`, is a
     `Rely` step on `Q₀`, and moves each lent object of `Q` by
-    `InPlaceRun` (`GRun.callMut`), its count floored by the caller's
+    `LentRun` (`GRun.callMut`; `InPlaceRun` for a run of idle-call own
+    steps, `GRun.callMutIdle`, and so of the application's witness), its count floored by the caller's
     references while it is positive (`Discipline.held_le_of_pos`; an
     overflow into the stuck band has no numeric floor), an owned argument the
     call holds privately stays so related until one of the call's own

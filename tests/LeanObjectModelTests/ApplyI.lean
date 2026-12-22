@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.CallLiftI
+import LeanObjectModelTests.EnvStepP
 
 /-!
 # The interleaved application (`ApplyI.lean`, `ApplyIRun.lean`)
@@ -1061,6 +1062,79 @@ theorem eFree_not_other {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunSta
   have h2 := List.count_pos_iff.mpr hp
   rw [he, List.count_erase_self] at h1
   omega
+
+/-! ## A boundary step at a write permission `Pw ≠ ⊥`
+
+The `P` forms thread `Pw` into the boundary's steps: another thread's
+opening of a get window on the protected ref `g` (`0x100`, in `Q₂ ∩ P₂`,
+`EnvStepP.lean`'s `NonVacuousWindow`) is a realizable boundary at `P₂`
+(`ApplyGapTraceP`, `ApplyGapTakeP`) whose end is in the discipline at
+`P₂`, the discipline component of `ApplyReadyP` there; at `Pw = ⊥` the
+step has no realization to `τD` (`ApplyGapTrace`), and `τD` fails
+`ApplyReady`'s discipline. -/
+
+section WindowGap
+
+open LeanObjectModelTests.GlobalInv LeanObjectModelTests.GetWindow
+  LeanObjectModelTests.EnvStepP.NonVacuousWindow
+
+/-- The window's opening as a boundary's listed step. -/
+abbrev wGap : ApplyGap := [(τD.g.V, τD.g.rd)]
+
+/-- `σD` is also a state of the discipline at `⊥` (no window open yet). -/
+theorem discD : Discipline Q₂ hf σD where
+  winNotQ _ _ _ _ h := by simp [σD, sD, sC, s] at h
+  inv := discDP.inv
+  markHeld_le := discDP.markHeld_le
+  committed := discDP.committed
+  pendWF := discDP.pendWF
+  pendPublic := discDP.pendPublic
+  ledgerWF := discDP.ledgerWF
+  sharedClosed := discDP.sharedClosed
+  present := discDP.present
+  notDeleting := discDP.notDeleting
+  retained := discDP.retained
+  owned := discDP.owned
+  staleSource := discDP.staleSource
+  deletions := discDP.deletions
+  tokens := discDP.tokens
+  reserved := discDP.reserved
+  marked := discDP.marked
+  reservedLive := discDP.reservedLive
+  disjoint := discDP.disjoint
+  reservedPrivate := discDP.reservedPrivate
+  markedShared := discDP.markedShared
+  pendingEdge := discDP.pendingEdge
+  markedHidden := discDP.markedHidden
+  callParked := discDP.callParked
+  callMark := discDP.callMark
+  callOne := discDP.callOne
+
+/-- At `P₂`, the boundary is realized from `σD` to `τD`. -/
+theorem wTraceP : ApplyGapTraceP .aarch64_va48 [] Q₂ P₂ hf σD wGap τD :=
+  .cons otherDP rfl rfl (.nil _)
+
+/-- At `P₂`, an admitted boundary taken, its end in the discipline at `P₂`. -/
+example : ApplyGapTakeP .aarch64_va48 [] Q₂ P₂ hf (fun _ _ => True) .dispatch wGap σD
+    (DisciplineP Q₂ P₂ hf) :=
+  ⟨trivial, τD, wTraceP, discDP'⟩
+
+/-- At `Pw = ⊥`, no realization of the boundary: its one step would keep
+the discipline at `⊥` (`OtherStep.discipline`), which fails at `τD`. -/
+theorem not_wTrace : ¬ ApplyGapTrace .aarch64_va48 [] Q₂ hf σD wGap τD := by
+  intro h
+  cases h with
+  | cons hs _ _ hr =>
+    cases hr with
+    | nil =>
+      have hs : OtherStep .aarch64_va48 [] Q₂ hf _ _ σD τD := hs
+      exact LeanObjectModelTests.EnvStepP.NonVacuousWindow.not_disc (hs.discipline discD).2.1
+
+/-- And `ApplyReady`'s discipline fails at the boundary's end. -/
+example : ¬ ApplyReady .aarch64_va48 Q₂ hf τD := fun h =>
+  LeanObjectModelTests.EnvStepP.NonVacuousWindow.not_disc h.1
+
+end WindowGap
 
 /-! ## The re-indexed trusted definitions at `Pw = ⊥` are main's (SC-2)
 

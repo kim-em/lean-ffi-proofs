@@ -5270,10 +5270,13 @@ def SharedStep (lent : Bool) (held : Nat) (o o' : Obj) : Prop :=
     SharedWrite o o'
 
 /-- The runs of an object of `Q` the other threads may write:
-`SharedStep`s one after the other (SC-2; trusted: docs/TRUST.md). A run
-of an object the call publishes (`OwnStepPublishes`) is a `LentRun` up
-to the publication and a `SharedRun` from it (SC-2P's
-`TRun.lentUntilPublished`). -/
+`SharedStep`s one after the other (SC-2; trusted: docs/TRUST.md). The
+planned split (SC-2P's `TRun.lentUntilPublished`): a run of an object
+the call publishes (`OwnStepPublishes`) is a `LentRun` up to the
+publication and a `SharedRun` from it, given that no other thread writes
+it before (an already shared, reachable ref of `P` may have a get window
+opened on it before the call's publication, a `SharedWrite` no
+`LentRun` admits; publication alone does not exclude that). -/
 inductive SharedRun (lent : Bool) (held : Nat) : Obj → Obj → Prop
   | refl (o : Obj) : SharedRun lent held o o
   | step {o o₁ o₂ : Obj} : SharedStep lent held o o₁ → SharedRun lent held o₁ o₂ →
