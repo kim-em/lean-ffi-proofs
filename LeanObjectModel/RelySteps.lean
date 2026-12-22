@@ -6644,15 +6644,20 @@ thread's step changes, acquires into or stores to. Within `Accessible`
 operation in flight and no increment pending (`Accessible.other_of_nil`).
 
 The other threads' access is through their own references and the
-owning edges from them (compiled Lean shares across threads only so:
-`Task.spawn` and `IO.asTask` move an owned closure, `lean_task_get`
-borrows the result from the task's `m_value`, `IO.Ref`'s operations
-take or give counted references, and borrowed parameters stay within
-one thread's calls): a reference the call, its caller, a marking or a
-paused operation holds backs no other thread's step. A pointer lent to
-another thread without an increment, backed only by such a reference,
-is a C/FFI pattern outside the claim (docs/TRUST.md;
-`tests/LeanObjectModelTests/CrossBorrow.lean`). What a paused
+owning edges from them (compiled Lean shares the modelled objects
+across threads only so: `Task.spawn` and `IO.asTask` move an owned
+closure, `lean_task_get` borrows the result from a completed task's
+`m_value`, `IO.Ref`'s operations take or give counted references, and
+borrowed parameters stay within one thread's calls): a reference the
+call, its caller, a marking or a paused operation holds backs no other
+thread's step. The task scheduler is the runtime's exception: a worker
+runs and resolves a pending task through a raw pointer it holds without
+a count (`lean_task_spawn` passes `keep_alive = false`; the scheduler
+manages the task's lifetime itself), and pending tasks, with the
+scheduler, are outside the model (PLAN.md: tasks only when completed).
+Otherwise a pointer lent to another thread without an increment, backed
+only by such a reference, is a C/FFI pattern outside the claim
+(docs/TRUST.md; `tests/LeanObjectModelTests/CrossBorrow.lean`). What a paused
 operation exposes is kept out of the markings meanwhile
 (`Discipline.pendPublic`). -/
 abbrev OtherAccessible (hf : Nat → Nat) (s : RunState) : Nat → Prop :=
@@ -6930,14 +6935,14 @@ theorem GState.pendPublic_of_marks {g : GState} (h : g.marks = [] := by rfl) :
     ∀ x, g.PendReach x → ¬ g.Marked x ∧ ¬ g.Reserved x :=
   fun x _ => ⟨GState.not_marked_nil h x, GState.not_reserved_nil h x⟩
 
-/-- An operation's parked references are among those in flight. -/
-theorem GState.parked_le_pendHeld {g : GState} {op : PendingOp} (h : op ∈ g.pend) (q : Nat) :
+/-- An operation in flight's parked references are among those all of them park. -/
+theorem PendingOp.parked_le_pendHeld {g : GState} {op : PendingOp} (h : op ∈ g.pend) (q : Nat) :
     op.parked q ≤ g.pendHeld q := by
   unfold GState.pendHeld
   generalize g.pend = l at h
   induction l with
   | nil => cases h
-  | cons a t ih =>
+  | cons x l ih =>
     simp only [List.map_cons, List.sum_cons]
     rcases List.mem_cons.mp h with rfl | h
     · omega
@@ -6972,7 +6977,7 @@ theorem GState.PendReach.of_roots {g : GState} {Rt : Nat → Prop} (hw : g.Pendi
     | parked q => simp [PendingOp.nodes, Lender.nodes] at hn
     | slot chain =>
       refine hchain hok (fun h0 => .root (h1 _ ?_)) r hn
-      have := GState.parked_le_pendHeld hop chain[0]
+      have := PendingOp.parked_le_pendHeld hop chain[0]
       cases chain with
       | nil => cases h0
       | cons c t => simp [PendingOp.parked, Lender.parkedAt] at this ⊢; omega
@@ -8900,19 +8905,6 @@ theorem Discipline.noSrc_of_visible {Q : Nat → Prop} {hf : Nat → Nat} {s : R
     · exact (Visible.live hd.inv.1 hd.held_ge hv).2 h
     · exact h hv
   | _ => simp [InFlight.src] at e
-
-/-- An operation in flight's parked references are among those all of them park. -/
-theorem PendingOp.parked_le_pendHeld {g : GState} {op : PendingOp} (h : op ∈ g.pend) (q : Nat) :
-    op.parked q ≤ g.pendHeld q := by
-  unfold GState.pendHeld
-  generalize g.pend = l at h
-  induction l with
-  | nil => cases h
-  | cons x l ih =>
-    simp only [List.map_cons, List.sum_cons]
-    rcases List.mem_cons.mp h with rfl | h
-    · omega
-    · have := ih h; omega
 
 /-- An acquisition in flight of `a` is one of the ledger's pending ones'
 records: with a pending acquisition of `a`, some operation in flight

@@ -251,8 +251,24 @@ theorem exposed : ¬ OtherAccessible hf x₀ 0x100 ∧ x₀.g.PendReach 0x100 �
     · change (LeanHeap.ofList _) r = some o at ho
       simp [LeanHeap.ofList, List.lookup, beq_false_of_ne e1, beq_false_of_ne e2] at ho
 
+/-- **`Discipline.reservedPrivate` holds at `x₀`**, in full: the one
+reserved object, `P`, is neither `OtherAccessible` nor reached from the
+(empty) deletion list. -/
+theorem reservedPrivate : ∀ x, x₀.g.Reserved x → ¬ OtherAccessible hf x₀ x ∧ ¬ DelAccess x₀ x := by
+  rintro x ⟨r, hr, hx⟩
+  simp only [x₀, List.mem_singleton] at hr; subst hr
+  simp only [mk, List.mem_singleton] at hx; subst hx
+  exact ⟨exposed.1, reach_false (fun r hr => List.not_mem_nil hr)⟩
+
 /-- **The state is outside the discipline**: the reservation is of what
-the paused acquisition exposes (`pendPublic`). -/
+the paused acquisition exposes (`pendPublic`).
+
+`x₀` is an abstract witness of independence, not a state a run reaches:
+it is in the global invariant and satisfies `reservedPrivate`, so
+`pendPublic` is not implied by these two. Its marking parks nothing
+(`mk.parked = 0`), so no `MarkSplit.start` creates it: a marking that
+parked `P`'s one reference would park it twice, the lender's too, which
+`Discipline.committed` excludes. -/
 theorem not_discipline : ¬ Discipline Q hf x₀ := fun hd =>
   (hd.pendPublic 0x100 exposed.2.1).2 exposed.2.2
 
