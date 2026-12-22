@@ -268,7 +268,7 @@ def ForceDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSp
     (∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
       ¬ OwnedReach σ.g.V.heap σ.g.L (fun _ => True) (· = c) a) ∧
     ∀ rd₁, WritesOnly σ.g.rd rd₁ (t + 16) 8 → WordAt rd₁ (t + 16) 0 →
-      ApplyDom A Q hf S E 2 (σ.thunkClaim t hdr size c rd₁) c [box 0] ∧
+      ApplyDom A Q Q hf S E 2 (σ.thunkClaim t hdr size c rd₁) c [box 0] ∧
       ∀ r V₂ rd₂, Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)) →
         IsScalar r → r < addrSpace
 
@@ -328,7 +328,9 @@ theorem ThunkForce.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} 
     rw [show c :: [box 0] = [c] ++ [box 0] from rfl, argRefs_append, argRefs_singleton (box 0)]
     simp [RunState.thunkClaim, resultRefs, box_isScalar]
   obtain ⟨c₂, p₂, u, hrun, huV, hurd, hum, huhf, hui⟩ :=
-    ApplyAux.nestRun (A := A) 2 (σ.thunkClaim t hdr size c rd₁) happ.2 hAD hd₁ hl₁ ht₁ hidle hargs
+    ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2
+      (σ.thunkClaim t hdr size c rd₁) happ.2 hAD hd₁ hl₁ ht₁ hidle hargs
+  replace hrun := hrun.of_above
   obtain ⟨hdu, -, -, -, hR⟩ := hrun.call hd₁
   have hlu := hrun.laid hd₁ hl₁
   have htu := hrun.tokens hd₁ hl₁ ht₁

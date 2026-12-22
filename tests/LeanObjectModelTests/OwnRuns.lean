@@ -90,9 +90,9 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
       (fun q => P.2.refs.count q) (s rd) s' ∧ s'.g.V.heap 0x400 = none ∧
       (0x400, 16) ∈ s'.g.V.pending ∧ (0x400, 16) ∈ s'.g.raw ∧ s'.mineTok (0x400, 16) ∧
       s'.mine 0x40 = 1 ∧ s'.mine 0x400 = 0 :=
-  ⟨_, OwnStep.retireRun (s rd) (discipline rd) (hV.laid.laidOff (X := fun _ => False)) (tokens rd) (o := P) rfl rfl
+  ⟨_, (OwnStep.retireRun (s rd) (discipline rd) (hV.laid.laidOff (X := fun _ => False)) (tokens rd) (o := P) rfl rfl
       (show (0x400, P.extent) ∈ V₀.blocks by decide) (StaleOnly.nil _)
-      (show 1 ≤ other 0x400 by decide) notQ (hV.1.objAt rfl) (GState.callIdle_nil rfl),
+      (show 1 ≤ other 0x400 by decide) notQ (hV.1.objAt rfl) (GState.callIdle_nil rfl)).anyM,
     by simp [AllocView.retire, LeanHeap.erase],
     by simp [AllocView.retire, P, Obj.extent, align8, Layout.ctorObjsOff],
     by simp [P, Obj.extent, align8, Layout.ctorObjsOff],
@@ -106,11 +106,13 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
     ∃ L', GRun (OwnStep A Q caller) (OtherStep A Q caller) (single 0x400) (fun _ => 0) (s rd)
       ⟨⟨V₁, setRcBytes rd (-2), fun q => held₀ q - single 0x400 q, L', [], [], [], [], [], []⟩,
         fun q => other q - single 0x400 q, fun _ => False, fun _ => False⟩ :=
-  OwnStep.decRefRun (s rd) (pre hV) (drop rd) (show 1 ≤ other 0x400 by decide)
+  let ⟨L', h⟩ := OwnStep.decRefRun (Q := Q) (hf := caller) (env := OtherStep A Q caller) (s rd)
+    (pre hV) (drop rd) (show 1 ≤ other 0x400 by decide)
     (fun x _ hq hx hpos => by
       obtain rfl := footprint hq
       have : (s rd).g.V.heap 0x40 = some (RelySteps.box (-3)) := show V₀.heap 0x40 = _ by decide
       rw [this] at hx; cases hx; exact absurd hpos (by decide)) (GState.callIdle_nil rfl)
+  ⟨L', h.anyM⟩
 
 /-- **The drop's domain derived** from the discipline and the layout
 (`Discipline.dropPreGlobal`): only that no ledger entry is about `P`
@@ -143,7 +145,7 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
         show V₀.heap 0x40 = _ by decide
       rw [this] at hx; cases hx; exact absurd hpos (by decide)) (GState.callIdle_nil rfl)
   refine ⟨_, GRun.nest (discipline rd) (fun _ => Nat.le_refl _) (GState.callIdle_nil rfl)
-    hrun, rfl, ?_, ?_⟩
+    hrun.anyM, rfl, ?_, ?_⟩
   · show other 0x400 - single 0x400 0x400 + (other 0x400 - other 0x400) = 0; decide
   · show other 0x40 - single 0x400 0x40 + (other 0x40 - other 0x40) = 0; decide
 

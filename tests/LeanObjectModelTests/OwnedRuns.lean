@@ -230,7 +230,7 @@ theorem nrun : ∃ (c p : Nat → Nat) (σ₃ : RunState),
     GRun (OwnStep A nQ nhf) (OtherStep A nQ nhf) c p ns σ₃ ∧ σ₃.g.V = nV₃ ∧ σ₃.g.rd = nrd₁ := by
   obtain ⟨s₁, hOE, hV, hrd, hm, hheld, hL, hmk₁, -, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
     OverCall.composeRun (A := A) (Q := nQ) (hf := nhf) (k := 1) (args := [box 0, box 3]) ns
-      nOverCall rfl ndisc nlaid ntoks (GState.callIdle_nil rfl)
+      nOverCall rfl ndisc (fun _ h => h) (fun _ h h' => absurd h h') nlaid ntoks (GState.callIdle_nil rfl)
       (fun q => by
         rw [argRefs_scalars]
         simp only [ns, mmine, heldOf, List.lookup, single]
@@ -284,7 +284,7 @@ theorem nrun : ∃ (c p : Nat → Nat) (σ₃ : RunState),
         rw [nV₁_at] at hoc; cases hoc
         exact ⟨by simp [AllocBacked, mC₁, nV₁, nV, Obj.extent]; decide, fun h => absurd rfl h⟩
       · exact absurd (DropExhausts.eq_of_refs_nil (oa := mC₁) nV₁_at (by decide) ‹_›) hb)
-  exact ⟨_, _, σ₃, hrun, hV₃, hrd₃⟩
+  exact ⟨_, _, σ₃, hrun.of_above, hV₃, hrd₃⟩
 
 /-- The box's footprint is the box. -/
 theorem n_foot {H : LeanHeap} (hH : ∀ o, H 0x80 = some o → o.2.refs = []) {y : Nat}
@@ -472,7 +472,7 @@ theorem eApply' (E : RuntimeEnv A) :
 
 theorem e_notQ40 (h : eQ 0x40) : False := by rcases h with h | h <;> cases h
 
-theorem eDom (E : RuntimeEnv A) : ApplyDom A eQ ehf idSpecs E 3 es 0x40 [box 0, box 3] := by
+theorem eDom (E : RuntimeEnv A) : ApplyDom A eQ eQ ehf idSpecs E 3 es 0x40 [box 0, box 3] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
   intro hdr fn ar fixed ho
@@ -539,12 +539,13 @@ example (E : RuntimeEnv A) :
         u.g.V = eV₃ ∧ u.g.rd = erd ∧ FootClean u.g.V.heap u.g.L 0x80 ∧ OwnedFootprint u.g.V.heap u.g.L 0x80 0xC0 ∧
         ValueAt A u.g.rd 0xC0 (7 : UInt64) := by
   have hw : ¬ IsScalar 0x80 → 0 < ehf 0x80 := fun _ => by decide
-  obtain ⟨h1, h2, -⟩ := ApplyAux.valueAt_kept (eApply' E) (eDom E) edisc elaid etoks
+  obtain ⟨h1, h2, -⟩ := ApplyAux.valueAt_kept (eApply' E) (fun _ h => h) (fun _ h h' => absurd h h') (eDom E) edisc elaid etoks
     (GState.callIdle_nil rfl) eHargs hw
     (fun _ => e_footQ) e_boxed
   refine ⟨h1, h2, by decide, ?_⟩
-  obtain ⟨c, p, u, hrun, huV, hurd, -, -⟩ := ApplyAux.nestRun 3 es (eApply' E) (eDom E) edisc elaid etoks
+  obtain ⟨c, p, u, hrun, huV, hurd, -, -⟩ := ApplyAux.nestRun (fun _ h => h) (fun _ h h' => absurd h h') 3 es (eApply' E) (eDom E) edisc elaid etoks
     (GState.callIdle_nil rfl) eHargs
+  replace hrun := hrun.of_above
   obtain ⟨-, -, -, hcl, hown⟩ := hrun.ownedKept edisc qid qnone hw (fun _ => e_footQ)
   have hC₀ : OwnedFootprint es.g.V.heap es.g.L 0x80 0xC0 :=
     .edge (OwnedFootprint.root (by decide)) (o := par) rfl (by decide) trivial

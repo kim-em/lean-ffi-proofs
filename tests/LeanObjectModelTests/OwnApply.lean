@@ -100,7 +100,7 @@ theorem eApply (E : RuntimeEnv A) :
 entry (`RunState.lift_entry`), where `P` is asked. -/
 theorem idLifts {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState}
     {P : Nat → RunState → Prop} {x : Nat} (hx : x < addrSpace) (hP : P x κ) (V₀ : AllocView)
-    (rd₀ : ByteReader) : CodeLiftsAt A Q hf E κ idSpec [x] V₀ rd₀ P := by
+    (rd₀ : ByteReader) : CodeLiftsAt A Q Q hf E κ idSpec [x] V₀ rd₀ P := by
   intro hd _ _ _ hV hrd hm hmt _
   refine ⟨fun obs out hx' => ?_, fun obs g V₂ rd₂ hex => ?_⟩
   · match out, hx' with
@@ -119,31 +119,35 @@ theorem idLifts {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : R
       funext q; rw [argRefs_cons_result]; simp [argRefs]
     rw [e, RunState.lift_entry hm (fun q => by have := hd.held_ge q; omega) hmt]; exact hP
 
+/-- Every domain of the two rounds, the caller lending nothing for
+in-place updates (`ApplyDom A Q Q`). -/
+theorem eDom (E : RuntimeEnv A) : ApplyDom A Q Q caller idSpecs E 3 s 0x40 [box 0, box 3] := by
+  simp only [ApplyDom]
+  rw [iteF (show ¬ IsScalar 0x40 by decide)]
+  intro hdr fn ar fixed ho
+  rw [show s.g.V.heap 0x40 = some eC from rfl] at ho
+  cases ho
+  simp only [show applyCase ([] : List Nat).length 1 [box 0, box 3].length = .over false by decide]
+  refine ⟨fun _ => notQ (by decide) (by decide),
+    fun _ => ⟨StaleOnly.nil _, fun h => nomatch h⟩, fun h => absurd rfl h, ?_⟩
+  refine ⟨fun h => (nomatch h), fun _ h => absurd rfl h, fun spec hS n V₀ rd₀ _ s₁ _ => ?_⟩
+  simp only [idSpecs, ↓reduceIte, Option.some.injEq] at hS
+  subst hS
+  refine idLifts (by decide) ⟨fun _ h => absurd rfl h, fun V₃' rd₃' _ τ _ => ?_⟩ V₀ rd₀
+  rw [iteT (box_isScalar 0)]
+  show DecEachDom A Q caller τ [box 3]
+  simp only [DecEachDom]
+  rw [iteT (box_isScalar 3)]
+  trivial
+
 /-- **Two rounds of `lean_apply_n` as one caller run**
 (`ApplyAux.nestRun`), every domain discharged. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     GRun (OwnStep A Q caller) (OtherStep A Q caller) c p s u ∧ u.g.V = V₃ ∧ u.g.rd = rd ∧
       (∀ q, u.mine q + argRefs [0x40, box 0, box 3] q = s.mine q + resultRefs (box 0) q) ∧
       u.g.V.heap 0x40 = none ∧ u.mine 0x40 = 0 ∧ u.mine 0x300 = 1 := by
-  have hdom : ApplyDom A Q caller idSpecs E 3 s 0x40 [box 0, box 3] := by
-    simp only [ApplyDom]
-    rw [iteF (show ¬ IsScalar 0x40 by decide)]
-    intro hdr fn ar fixed ho
-    rw [show s.g.V.heap 0x40 = some eC from rfl] at ho
-    cases ho
-    simp only [show applyCase ([] : List Nat).length 1 [box 0, box 3].length = .over false by decide]
-    refine ⟨fun _ => notQ (by decide) (by decide),
-      fun _ => ⟨StaleOnly.nil _, fun h => nomatch h⟩, fun h => absurd rfl h, ?_⟩
-    refine ⟨fun h => (nomatch h), fun _ h => absurd rfl h, fun spec hS n V₀ rd₀ _ s₁ _ => ?_⟩
-    simp only [idSpecs, ↓reduceIte, Option.some.injEq] at hS
-    subst hS
-    refine idLifts (by decide) ⟨fun _ h => absurd rfl h, fun V₃' rd₃' _ τ _ => ?_⟩ V₀ rd₀
-    rw [iteT (box_isScalar 0)]
-    show DecEachDom A Q caller τ [box 3]
-    simp only [DecEachDom]
-    rw [iteT (box_isScalar 3)]
-    trivial
-  obtain ⟨c, p, u, hrun, hV, hrd, hm, -⟩ := ApplyAux.nestRun 3 s (eApply E) hdom disc laid toks (GState.callIdle_nil rfl)
+  have hdom := eDom E
+  obtain ⟨c, p, u, hrun, hV, hrd, hm, -⟩ := ApplyAux.nestRun (fun _ h => h) (fun _ h h' => absurd h h') 3 s (eApply E) hdom disc laid toks (GState.callIdle_nil rfl)
     (fun q => by
       refine cases4 (P := fun q => argRefs [0x40, box 0, box 3] q ≤ s.mine q) (by decide)
         (by decide) (by decide) (by decide) (fun q h => ?_) q
@@ -151,7 +155,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
       rw [argRefs_cons_obj (by decide), argRefs_scalars]; simp [single, h1])
   have h40 := hm 0x40
   have h300 := hm 0x300
-  refine ⟨c, p, u, hrun, hV, hrd, hm, by rw [hV]; simp [V₃, AllocView.retire, LeanHeap.erase], ?_, ?_⟩
+  refine ⟨c, p, u, hrun.of_above, hV, hrd, hm, by rw [hV]; simp [V₃, AllocView.retire, LeanHeap.erase], ?_, ?_⟩
   · rw [argRefs_cons_obj (by decide), argRefs_scalars] at h40
     have : resultRefs (box 0) 0x40 = 0 := by simp [resultRefs, box_isScalar]
     have : s.mine 0x40 = 1 := by decide
@@ -160,6 +164,67 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     have : resultRefs (box 0) 0x300 = 0 := by simp [resultRefs, box_isScalar]
     have : s.mine 0x300 = 1 := by decide
     simp [single] at h300; omega
+
+/-- The call holds `f` and the arguments' references. -/
+theorem eArgs : ∀ q, argRefs [0x40, box 0, box 3] q ≤ s.mine q := fun q => by
+  refine cases4 (P := fun q => argRefs [0x40, box 0, box 3] q ≤ s.mine q) (by decide)
+    (by decide) (by decide) (by decide) (fun q h => ?_) q
+  obtain ⟨h1, -, -, -⟩ := h
+  rw [argRefs_cons_obj (by decide), argRefs_scalars]; simp [single, h1]
+
+/-- Nothing refers to `eC`: no owning edge reaches it. -/
+theorem not_reach_eC {roots : Nat → Prop} (hr : ¬ roots 0x40) :
+    ¬ OwnedReach V.heap [] (fun _ => True) roots 0x40 := by
+  have key : ∀ p ∈ l, p.2.2.refs.count 0x40 = 0 := by decide
+  intro h
+  cases h with
+  | root h => exact hr h
+  | edge _ hy hlt _ =>
+    rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
+
+/-- `eC` is the call's loan at the start: the call holds its only
+reference, which no other thread, deletion or marking reaches. -/
+theorem eLoan : LoanLive caller s 0x40 eC := by
+  refine ⟨rfl, by decide, not_reach_eC ?_, not_reach_eC (by simp [s]), GState.not_reserved_nil rfl _⟩
+  rintro (h | ⟨⟨o', ho', h0⟩, -⟩)
+  · exact absurd h (by decide)
+  · rw [show s.g.V.heap 0x40 = some eC from rfl] at ho'; cases ho'; exact absurd h0 (by decide)
+
+/-- **The loan of the applied closure ends at one of the application's
+own steps** (`ApplyAux.nestLoan`, `LoanTrace.outcome`): along the trace
+of the two rounds, `eC`, the call's loan at the start, is not live at the
+end, its block freed, so the trace stops it at an own step of the call's
+after which no loan of `0x40` is live (which step is not checked). -/
+example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState) (st : RunStep),
+    TRun (OwnStep A Q caller) (OtherStep A Q caller) tr c p s u ∧ u.g.V = V₃ ∧ st ∈ tr ∧
+      st.own = true ∧ ∀ ob, ¬ LoanLive caller st.post 0x40 ob := by
+  obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, hlt⟩ :=
+    ApplyAux.nestLoan 3 s (eApply E) (eDom E) disc laid toks (GState.callIdle_nil rfl) eArgs
+  rcases LoanTrace.outcome htr eLoan (hlt _ _ eLoan) with ⟨-, o', hl', -⟩ |
+      ⟨pre, tail, st, -, -, -, -, e, -, -, -, -, -, ho, hno⟩
+  · have h := hl'.1; rw [hV] at h; simp [V₃, AllocView.retire, LeanHeap.erase] at h
+  · exact ⟨tr, c, p, u, st, htr, hV, by rw [e]; simp, ho, hno⟩
+
+/-- `C` is a loan of the call's at the start too: its only reference
+the call's, which no other thread, deletion or marking reaches. -/
+theorem cLoan : LoanLive caller s 0x380 C := by
+  refine ⟨by decide, by decide, not_reach_C ?_, not_reach_C (by simp [s]), GState.not_reserved_nil rfl _⟩
+  rintro (h | ⟨⟨o', ho', h0⟩, -⟩)
+  · exact absurd h (by decide)
+  · rw [show s.g.V.heap 0x380 = some C by decide] at ho'; cases ho'; exact absurd h0 (by decide)
+
+/-- **A loan the call keeps survives the two rounds** (`ApplyAux.nestKept`):
+`C`, protected and held by the call but neither applied nor an argument,
+is live at every state of the witness's trace and at the end, related
+to the start by an `InPlaceRun`. -/
+example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+    TRun (OwnStep A Q caller) (OtherStep A Q caller) tr c p s u ∧ u.g.V = V₃ ∧
+      (∀ st ∈ tr, ∃ ob, LoanLive caller st.post 0x380 ob) ∧
+      ∃ o', LoanLive caller u 0x380 o' ∧ InPlaceRun 0 C o' := by
+  obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, hall, hend⟩ :=
+    ApplyAux.nestKept (fun _ h => h) (fun _ h h' => absurd h h') 3 s (eApply E) (eDom E) disc laid
+      toks (GState.callIdle_nil rfl) eArgs cLoan (by decide) (.inr rfl) (by decide)
+  exact ⟨tr, c, p, u, htr, hV, hall, hend⟩
 
 /-! ## A resumed drop that frees
 
@@ -321,7 +386,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
       σ₃.g.V.heap 0x40 = none ∧ σ₃.g.V.blocks = [] ∧ σ₃.mine 0x40 = 0 := by
   obtain ⟨s₁, hOE, hV, hrd, hm, hheld, hL, hmk₁, -, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
     OverCall.composeRun (A := A) (Q := mQ) (hf := mhf) (k := 1) (args := [box 0, box 3]) ms
-      mOverCall rfl mdisc mlaid mtoks (GState.callIdle_nil rfl)
+      mOverCall rfl mdisc (fun _ h => h) (fun _ h h' => absurd h h') mlaid mtoks (GState.callIdle_nil rfl)
       (fun q => by
         rw [argRefs_scalars]
         simp only [ms, mmine, heldOf, List.lookup, single]
@@ -375,7 +440,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
         rw [mV₁_at] at hoc; cases hoc
         exact ⟨by simp [AllocBacked, mC₁, mV₁, mV, Obj.extent]; decide, fun h => absurd rfl h⟩
       · exact absurd (mV₁_only hob) hb)
-  refine ⟨_, _, σ₃, hrun, hV₃, by rw [hV₃]; rfl, by rw [hV₃]; decide, ?_⟩
+  refine ⟨_, _, σ₃, hrun.of_above, hV₃, by rw [hV₃]; rfl, by rw [hV₃]; decide, ?_⟩
   rw [hm₃]
   show a 0x40 + (s₁.mine 0x40 - a 0x40) - _ = 0
   rw [ha, hm40]; decide
@@ -463,7 +528,7 @@ theorem dLifts {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState} {P : Nat �
     (rd₀ : ByteReader) (hL : κ.g.L = [])
     (hP : ∀ V₂ rd₂ t, DecRef 0x200 sInc rd₀ (.ok (V₂, rd₂)) → t.g.V = V₂ → t.g.rd = rd₂ →
       P (box 0) t) :
-    CodeLiftsAt A Q hf E κ dSpec ([0x200] ++ [box 0, 0x300].take 1) sInc rd₀ P := by
+    CodeLiftsAt A Q Q hf E κ dSpec ([0x200] ++ [box 0, 0x300].take 1) sInc rd₀ P := by
   intro hdC _ _ _ hV hrd hm htok _
   refine ⟨dLegal, fun obs g V₂ rd₂ hex => ?_⟩
   obtain ⟨w, hw, -, -, -, -, hdec, rfl⟩ := hex
@@ -556,7 +621,7 @@ theorem sApply (E : RuntimeEnv A) :
   exact ⟨sV₄, srd₄, sDecB, rfl, rfl⟩
 
 /-- Its domain, every arm's met. -/
-theorem sDom (E : RuntimeEnv A) : ApplyDom A Q caller dSpecs E 3 s 0x100 [box 0, 0x300] := by
+theorem sDom (E : RuntimeEnv A) : ApplyDom A Q Q caller dSpecs E 3 s 0x100 [box 0, 0x300] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x100 by decide)]
   intro hdr fn ar fixed ho
@@ -621,7 +686,7 @@ left at count 1 and the call holding none of the three. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     GRun (OwnStep A Q caller) (OtherStep A Q caller) c p s u ∧ u.g.V = sV₄ ∧ u.g.rd = srd₄ ∧
       u.mine 0x100 = 0 ∧ u.mine 0x300 = 0 ∧ u.mine 0x380 = 1 := by
-  obtain ⟨c, p, u, hrun, hV, hrd, hm, -⟩ := ApplyAux.nestRun 3 s (sApply E) (sDom E) disc laid toks (GState.callIdle_nil rfl)
+  obtain ⟨c, p, u, hrun, hV, hrd, hm, -⟩ := ApplyAux.nestRun (fun _ h => h) (fun _ h h' => absurd h h') 3 s (sApply E) (sDom E) disc laid toks (GState.callIdle_nil rfl)
     (fun q => by
       refine cases4 (P := fun q => argRefs [0x100, box 0, 0x300] q ≤ s.mine q) (by decide)
         (by decide) (by decide) (by decide) (fun q h => ?_) q
@@ -630,7 +695,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
         argRefs_cons_obj (by decide)]
       simp [argRefs, single, h2, h3])
   have hr : ∀ q, resultRefs (box 0) q = 0 := fun q => by simp [resultRefs, box_isScalar]
-  refine ⟨c, p, u, hrun, hV, hrd, ?_, ?_, ?_⟩
+  refine ⟨c, p, u, hrun.of_above, hV, hrd, ?_, ?_, ?_⟩
   · have := hm 0x100; rw [hr] at this
     have : argRefs [0x100, box 0, 0x300] 0x100 = 1 := by decide
     have : s.mine 0x100 = 1 := by decide
@@ -744,7 +809,7 @@ example : ∃ (c : Nat → Nat) (u : RunState),
       · subst e; decide
       · have e' : (0x40 : Nat) ≠ q := fun h => e h.symm
         simp [argRefs, e'])
-  refine ⟨c, u, hrun, hV, by rw [hV]; rfl, ?_⟩
+  refine ⟨c, u, hrun.anyM, hV, by rw [hV]; rfl, ?_⟩
   have := hm 0x40
   have : argRefs [0x40, 0x40] 0x40 = 2 := by decide
   have : qs.mine 0x40 = 2 := by decide
@@ -1086,6 +1151,7 @@ theorem rRetainRelease : ∃ (c p : Nat → Nat) (t : RunState),
         AllocView.LaidOff.countApart rlaid (rfl : rs.g.V.heap 0x40 = some rC),
         OwnedReach.root (Or.inl (by decide)), fun _ o ho => ?_⟩
       rw [show rs.g.V.heap 0x40 = some rC from rfl] at ho; cases ho; decide
+  replace hrun₁ := hrun₁.anyM (Qm := rQ)
   have hd₁ := (hrun₁.call rdisc).1
   have hl₁ := hrun₁.laid rdisc rlaid
   have ht₁ := hrun₁.tokens rdisc rlaid rtoks
@@ -1303,7 +1369,7 @@ def kV₃ : AllocView := { kV.retire 0x40 24 with pending := (kV.retire 0x40 24)
 /-- The second round's domain at a state of `gC` with `B`'s counts as
 at the return and no reference to it parked. -/
 theorem kDom₂ (E : RuntimeEnv A) {τ : RunState} (hV : τ.g.V.heap 0x100 = some gC) :
-    ApplyDom A kQ khf idSpecs E 1 τ 0x100 [box 3] := by
+    ApplyDom A kQ kQ khf idSpecs E 1 τ 0x100 [box 3] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x100 by decide)]
   intro hdr fn ar fixed ho
@@ -1322,7 +1388,7 @@ theorem kDom₂ (E : RuntimeEnv A) {τ : RunState} (hV : τ.g.V.heap 0x100 = som
 
 /-- The domain of `lean_apply_2(eC, gC, box 3)`, the second round's
 at the state `OverExit` names. -/
-theorem kDom (E : RuntimeEnv A) : ApplyDom A kQ khf idSpecs E 2 ks 0x40 [0x100, box 3] := by
+theorem kDom (E : RuntimeEnv A) : ApplyDom A kQ kQ khf idSpecs E 2 ks 0x40 [0x100, box 3] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
   intro hdr fn ar fixed ho
@@ -1472,13 +1538,13 @@ no other thread's step (`kStart_not_other`): the other threads' one
 reference to `B` is the one whose increment is pending. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (σ₃ : RunState),
     GRun (OwnStep A kQ khf) (OtherStep A kQ khf) c p ks σ₃ ∧
-      ApplyDom A kQ khf idSpecs E 1 σ₃ 0x100 [box 3] ∧
+      ApplyDom A kQ kQ khf idSpecs E 1 σ₃ 0x100 [box 3] ∧
       MarkSplit A kQ σ₃.g { σ₃.g with marks := σ₃.g.marks ++ [kmark] } ∧
       ¬ OtherStep A kQ khf (fun _ => 0) (fun _ => 0) σ₃
         ⟨{ σ₃.g with marks := σ₃.g.marks ++ [kmark] }, σ₃.mine, σ₃.mineTok, σ₃.hfTok⟩ := by
   obtain ⟨s₁, hOE, hV, hrd, -, -, hL, hmk₁, -, -, -, -, -, -, -, -, hk⟩ :=
     OverCall.composeRun (A := A) (Q := kQ) (hf := khf) (k := 1) (args := [0x100, box 3]) ks
-      kOverCall rfl kdisc klaid ktoks (GState.callIdle_nil rfl)
+      kOverCall rfl kdisc (fun _ h => h) (fun _ h h' => absurd h h') klaid ktoks (GState.callIdle_nil rfl)
       (fun q => by
         rw [argRefs_cons_obj (by decide), argRefs_cons_scalar (box_isScalar 3)]
         by_cases h : q ∈ [0x40, 0x100, 0x300, 0x380, 0x500]
@@ -1539,7 +1605,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (σ₃ : RunState),
       simp [argRefs]
   have hm₃' : σ₃.mine 0x300 = 1 := by rw [hmine]; decide
   have hh₃ : σ₃.g.held 0x300 = 2 := by rw [hheld]; decide
-  exact ⟨_, _, σ₃, hrun, kDom₂ E hg,
+  exact ⟨_, _, σ₃, hrun.of_above, kDom₂ E hg,
     kStart hV₃ hrd₃ (by rw [hheld]; decide) hD₃ hmk₃,
     kStart_not_other hmk₃ hm₃' hh₃ hK0⟩
 
@@ -1711,5 +1777,467 @@ example {σ s₁ : RunState} {f n : Nat} {hdr : ObjHdr} {V₀ : AllocView} {rd�
   have e : incEachList ordH [0x100, 0x200, 0x100] = [.skippedInc 0x200, .skippedInc 0x100] := by
     decide
   simp only [h1, ↓reduceIte, hr, hl _ hH, e]
+
+
+/-! ## An object lent for in-place updates, dropped by a phase
+
+`xX`, a single-threaded constructor at count 2, protected (`xQ`): the
+caller's frame holds one reference and the call the other. The caller
+lends it to the application for in-place updates: the application's own
+steps protect nothing (`xQ₀`), the other threads' steps and the
+discipline protect `xX`. `lean_apply_1` of a scalar to `xX` takes the
+scalar arm, whose drop of `xX` changes a protected single-threaded
+object: outside every domain that asks the phases at the discipline's
+protected objects (`ApplyDom A xQ xQ` fails), within the mixed one
+(`ApplyDom A xQ₀ xQ`), and `ApplyAux.nestRunMut` relates `xX` at the end
+to it at the start by an `InPlaceRun`, its count 2 to 1. -/
+def xX : Obj := (⟨2, 8, 0, 0⟩, .ctor [] [])
+
+def xl : List (Nat × Obj) := [(0x40, xX)]
+
+def xV : AllocView := ⟨.ofList xl, [], [(0x40, 8)]⟩
+
+def xrd : ByteReader := readerOf xl
+
+def xheld : Nat → Nat := heldOf [(0x40, 2)]
+
+def xmine : Nat → Nat := heldOf [(0x40, 1)]
+
+def xhf : Nat → Nat := heldOf [(0x40, 1)]
+
+def xQ : Nat → Prop := fun q => q = 0x40
+
+def xQ₀ : Nat → Prop := fun _ => False
+
+def xs : RunState := ⟨⟨xV, xrd, xheld, [], [], [], [], [], [], []⟩, xmine, fun _ => False, fun _ => False⟩
+
+theorem xwf : xV.WF A xrd := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  have key : ∀ b ∈ xV.blocks, ((LeanHeap.ofList xl b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ xl, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList xl b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [xV] at hq
+
+theorem not_reach_xX {roots : Nat → Prop} (hr : ¬ roots 0x40) :
+    ¬ OwnedReach xV.heap [] (fun _ => True) roots 0x40 := by
+  have key : ∀ p ∈ xl, p.2.2.refs.count 0x40 = 0 := by decide
+  intro h
+  cases h with
+  | root h => exact hr h
+  | edge _ hy hlt _ =>
+    rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
+
+theorem xs_at : xs.g.V.heap 0x40 = some xX := rfl
+
+theorem xsum (q : Nat) : heldOf [(0x40, 1)] q + heldOf [(0x40, 1)] q ≤ heldOf [(0x40, 2)] q := by
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp only [heldOf_one _ e]; omega
+
+theorem xdisc : Discipline xQ xhf xs where
+  inv := show GlobalInv xV xheld [] [] from
+    ⟨globalCount_of_check (l := xl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => xsum q
+  committed := RunState.committed_of_nil rfl fun q => xsum q
+  pendWF := GState.PendingWF.nil
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  skipped _ _ _ _ h := by cases h
+  undercount _ _ _ _ _ h := by cases h
+  retained a o ha hx hrc := by
+    subst ha; rw [xs_at] at hx; cases hx; exact absurd hrc (by decide)
+  owned a o ha ho h := by
+    subst ha
+    refine ⟨not_reach_xX ?_, not_reach_xX ?_⟩
+    · rintro (h | ⟨⟨o', ho', h0⟩, -⟩)
+      · exact absurd h (by decide)
+      · rw [xs_at] at ho'; cases ho'; exact absurd h0 (by decide)
+    · intro h; cases h
+  staleSource _ _ h := absurd h (by simp [xs])
+  pendingEdge _ _ h := absurd h (by simp [xs])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem xlaid : xs.Laid A xhf := xwf.laid.laidOff
+
+theorem xtoks : xs.g.TokensOK := by
+  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [xs, xV] at hb
+
+/-- `xX` after its drop, at count 1. -/
+def xV₁ : AllocView := { xV with heap := xV.heap.setRc 0x40 1 }
+
+def xrd₁ : ByteReader := writeBytes xrd 0x40 (rcBytes 1)
+
+theorem xdec : DecRef 0x40 xV xrd (.ok (xV₁, xrd₁)) := by
+  refine ⟨xX, rfl, ?_⟩
+  simp only [xX, decRef_st (show (1 : Int) < 2 by decide)]
+  simp only [show ¬ ((2 : Int) - 1 = 2) by decide, ↓reduceIte]
+  exact ⟨_, rfl, rfl, fun x hx => writeBytes_writesOnly _ 0x40 (rcBytes 1) x
+    (by simpa [rcBytes] using hx), writeBytes_bytesAt _ _ _⟩
+
+/-- `lean_apply_1(lean_box(0), xX)`: the scalar arm drops `xX`. -/
+theorem xApply (E : RuntimeEnv A) :
+    ApplyAux idSpecs E 1 (box 0) [0x40] xV xrd (.ok (box 0, xV₁, xrd₁)) := by
+  simp only [ApplyAux]
+  rw [iteT (box_isScalar 0)]
+  exact ⟨by trivial, show DecEach [0x40] xV xrd xV₁ xrd₁ from ⟨xV₁, xrd₁, xdec, rfl, rfl⟩⟩
+
+/-- The mixed domain holds: the drop touches no object the
+application's own steps protect (none). -/
+theorem xDom (E : RuntimeEnv A) : ApplyDom A xQ₀ xQ xhf idSpecs E 1 xs (box 0) [0x40] := by
+  have hno := no_exhaust (H := xV.heap) (a := 0x40) (o := xX) rfl (by decide)
+  simp only [ApplyDom]
+  rw [iteT (box_isScalar 0)]
+  simp only [DecEachDom]
+  rw [iteF (show ¬ IsScalar 0x40 by decide)]
+  exact ⟨⟨fun _ _ c hc => absurd hc (hno c), fun c hc => absurd hc (hno c), fun _ _ h => h.elim⟩,
+    fun _ _ _ _ _ => trivial⟩
+
+/-- The domain asking the phases at the discipline's protected objects
+fails: the scalar arm's drop touches `xX`, single-threaded and
+protected. -/
+theorem xDom_not (E : RuntimeEnv A) : ¬ ApplyDom A xQ xQ xhf idSpecs E 1 xs (box 0) [0x40] := by
+  simp only [ApplyDom]
+  rw [iteT (box_isScalar 0)]
+  simp only [DecEachDom]
+  rw [iteF (show ¬ IsScalar 0x40 by decide)]
+  rintro ⟨⟨-, -, hch⟩, -⟩
+  exact hch 0x40 xX rfl xs_at (by decide) (.inl rfl)
+
+/-- **The lent object across the application** (`ApplyAux.nestRunMut`):
+`xX` at the end is related to `xX` at the start by an `InPlaceRun` at
+the caller's frame's one reference, its count moved from 2 to 1. -/
+example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+    TRun (OwnStepM A xQ₀ xQ xhf) (OtherStep A xQ xhf) tr c p xs u ∧ u.g.V = xV₁ ∧
+      ∃ o', u.g.V.heap 0x40 = some o' ∧ InPlaceRun (xhf 0x40) xX o' ∧ o'.1.rc = 1 := by
+  obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, -, hip, -⟩ := ApplyAux.nestRunMut (A := A)
+    (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 xs (xApply E) (xDom E) xdisc xlaid
+    xtoks (GState.callIdle_nil rfl) fun q => by
+      rw [argRefs_cons_scalar (box_isScalar 0)]
+      show argRefs [0x40] q ≤ heldOf [(0x40, 1)] q
+      by_cases e : q = 0x40
+      · subst e; decide
+      · have e' : (0x40 : Nat) ≠ q := fun h => e h.symm
+        simp [argRefs, e']
+  obtain ⟨o, o', ho, ho', hrun⟩ := hip 0x40 rfl fun h => h
+  rw [xs_at] at ho; cases ho
+  refine ⟨tr, c, p, u, htr, hV, o', ho', hrun, ?_⟩
+  rw [hV, show xV₁.heap 0x40 = some (⟨1, 8, 0, 0⟩, .ctor [] []) by decide] at ho'
+  cases ho'; rfl
+
+/-! ## An object lent for in-place updates, dropped by a closure's code
+
+`yX`, a single-threaded constructor at count 3, protected (`xQ`) and
+lent to the application (`xQ₀`), the caller's frame holding one
+reference and the call two; `yC`, an exclusive closure of arity 2 whose
+code (`dSpec`) drops its first argument and returns its second, applied
+to `yX` and a scalar, passing one of the call's two references:
+`lean_apply_2` takes the saturated arm, frees `yC` and calls the code
+at its entry, from which the code drops `yX` from 3 to 2. The code's contract at the callee's entry,
+asked with the lift's read restriction at the application's own steps'
+protected objects, holds (`ApplyDom A xQ₀ xQ`); asked at the
+discipline's, it fails (`LiftEntry.protect`: the code reads `yX`,
+protected and single-threaded). `ApplyAux.nestRunMut` relates `yX` at
+the end to it at the start by an `InPlaceRun` through the code's run
+nested in the caller's, and, the call keeping its other reference,
+`yX` is its loan at every state of that run (`ApplyAux.nestKept`). -/
+def yX : Obj := (⟨3, 8, 0, 0⟩, .ctor [] [])
+
+def yHdr : ObjHdr := ⟨1, 0, 0, Layout.tagClosure⟩
+
+def yC : Obj := (yHdr, .closure 0x1000 2 [])
+
+def yl : List (Nat × Obj) := [(0x40, yX), (0x100, yC)]
+
+def yV : AllocView := ⟨.ofList yl, [], [(0x40, 8), (0x100, 24)]⟩
+
+def yrd : ByteReader := readerOf yl
+
+def yheld : Nat → Nat := heldOf [(0x40, 3), (0x100, 1)]
+
+def ymine : Nat → Nat := heldOf [(0x40, 2), (0x100, 1)]
+
+def ys : RunState := ⟨⟨yV, yrd, yheld, [], [], [], [], [], [], []⟩, ymine, fun _ => False, fun _ => False⟩
+
+theorem ywf : yV.WF A yrd := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  have key : ∀ b ∈ yV.blocks, ((LeanHeap.ofList yl b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ yl, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList yl b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [yV] at hq
+
+theorem not_reach_yX {roots : Nat → Prop} (hr : ¬ roots 0x40) :
+    ¬ OwnedReach yV.heap [] (fun _ => True) roots 0x40 := by
+  have key : ∀ p ∈ yl, p.2.2.refs.count 0x40 = 0 := by decide
+  intro h
+  cases h with
+  | root h => exact hr h
+  | edge _ hy hlt _ =>
+    rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
+
+theorem ys_at : ys.g.V.heap 0x40 = some yX := rfl
+
+theorem ysum (q : Nat) : ymine q + xhf q ≤ yheld q := by
+  by_cases e1 : q = 0x40
+  · subst e1; decide
+  by_cases e2 : q = 0x100
+  · subst e2; decide
+  have b1 : (q == 0x40) = false := by simpa using e1
+  have b2 : (q == 0x100) = false := by simpa using e2
+  have z : ∀ n m : Nat, heldOf [(0x40, n), (0x100, m)] q = 0 := fun n m => by
+    simp [heldOf, List.lookup, b1, b2]
+  simp only [ymine, yheld, xhf, z, heldOf_one _ e1]; omega
+
+theorem ydisc : Discipline xQ xhf ys where
+  inv := show GlobalInv yV yheld [] [] from
+    ⟨globalCount_of_check (l := yl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl ysum
+  committed := RunState.committed_of_nil rfl ysum
+  pendWF := GState.PendingWF.nil
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  skipped _ _ _ _ h := by cases h
+  undercount _ _ _ _ _ h := by cases h
+  retained a o ha hx hrc := by
+    subst ha; rw [ys_at] at hx; cases hx; exact absurd hrc (by decide)
+  owned a o ha ho h := by
+    subst ha
+    refine ⟨not_reach_yX ?_, not_reach_yX ?_⟩
+    · rintro (h | ⟨⟨o', ho', h0⟩, -⟩)
+      · exact absurd h (by decide)
+      · rw [ys_at] at ho'; cases ho'; exact absurd h0 (by decide)
+    · intro h; cases h
+  staleSource _ _ h := absurd h (by simp [ys])
+  pendingEdge _ _ h := absurd h (by simp [ys])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem ylaid : ys.Laid A xhf := ywf.laid.laidOff
+
+theorem ytoks : ys.g.TokensOK := by
+  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [ys, yV] at hb
+
+/-- After `yC`'s free, and after the code's drop of `yX`. -/
+def yV₁ : AllocView := yV.freeObj 0x100
+
+def yV₂ : AllocView := { yV₁ with heap := yV₁.heap.setRc 0x40 2 }
+
+def yrd₂ : ByteReader := writeBytes yrd 0x40 (rcBytes 2)
+
+theorem yV₁_X : yV₁.heap 0x40 = some yX := by decide
+
+theorem yrel : ReleaseClosure 0x100 ys.g.V ys.g.rd yV₁ yrd :=
+  ⟨yHdr, 0x1000, 2, [], rfl, by
+    rw [iteT (show yHdr.rc = 1 from rfl)]
+    exact ⟨yC, 24, rfl, by decide, rfl, fun _ _ => rfl⟩⟩
+
+/-- The only view the release of `yC` leaves. -/
+theorem yrel_view {V₁ : AllocView} {rd₁ : ByteReader} (h : ReleaseClosure 0x100 ys.g.V ys.g.rd V₁ rd₁) :
+    V₁ = yV₁ := by
+  obtain ⟨hdr, fn, ar, fixed, ho, h⟩ := h
+  rw [show ys.g.V.heap 0x100 = some yC from rfl] at ho
+  cases ho
+  rw [iteT (show yHdr.rc = 1 from rfl)] at h
+  obtain ⟨o, n, -, -, rfl, -⟩ := h
+  rfl
+
+theorem ydec : DecRef 0x40 yV₁ yrd (.ok (yV₂, yrd₂)) := by
+  refine ⟨yX, yV₁_X, ?_⟩
+  simp only [yX, decRef_st (show (1 : Int) < 3 by decide)]
+  simp only [show ¬ ((3 : Int) - 1 = 3) by decide, ↓reduceIte]
+  exact ⟨_, yV₁_X, rfl, fun x hx => writeBytes_writesOnly _ 0x40 (rcBytes 2) x
+    (by simpa [rcBytes] using hx), writeBytes_bytesAt _ _ _⟩
+
+theorem yTaskFree : TaskFree yV₁.heap 0x40 := fun c hc o ho _ size fs he => by
+  obtain rfl := reach_leaf yV₁_X rfl hc
+  rw [yV₁_X] at ho; cases ho; cases he
+
+/-- The code's execution: the drop of `yX`, the scalar returned. -/
+theorem yExec : dSpec.Exec ([] ++ [0x40, box 0]) yV₁ yrd ⟨[⟨yV₂, yrd₂, resultRefs (box 0), [], []⟩], none⟩
+    (.ok (box 0, yV₂, yrd₂)) :=
+  ⟨0x40, rfl, by decide, box_isScalar 0, by decide, yTaskFree, ydec, rfl⟩
+
+/-- `lean_apply_2(yC, yX, box 0)`: `yC` freed, then its code drops `yX`. -/
+theorem yApply (E : RuntimeEnv A) :
+    ApplyAux dSpecs E 1 0x100 [0x40, box 0] yV yrd (.ok (box 0, yV₂, yrd₂)) := by
+  simp only [ApplyAux]
+  rw [iteF (show ¬ IsScalar 0x100 by decide)]
+  refine ⟨yHdr, 0x1000, 2, [], rfl, ?_⟩
+  simp only [show applyCase ([] : List Nat).length 2 [0x40, box 0].length = .exact by decide]
+  exact ⟨dSpec, rfl, yV₁, yrd, yrel, trivial, _, yExec⟩
+
+/-- The release's domain at either protected set: `yC` exclusive, of no
+stale entry, allocator-backed and protected by neither. -/
+theorem yRelDom {P : Nat → Prop} (hP : ¬ P 0x100) : ReleaseDom P ys.g 0x100 yHdr 0x1000 2 [] :=
+  ⟨fun _ => ⟨StaleOnly.nil _, by unfold AllocBacked; decide, hP⟩, fun h => absurd rfl h⟩
+
+/-- The code's contract at the callee's entry after `yC`'s release, its
+read restriction at `xQ₀`: legal (`dLegal`), what it reads `yX` alone,
+a leaf, allocator-backed. -/
+theorem yLifts {E : RuntimeEnv A} {hf : Nat → Nat} {V₁ : AllocView} {rd₁ : ByteReader} {s₁ : RunState}
+    (hrel : ReleaseClosure 0x100 ys.g.V ys.g.rd V₁ rd₁) (hRE : ReleaseEntry ys 0x100 [] V₁ rd₁ s₁) :
+    CodeLiftsAt A xQ₀ xQ hf E (s₁.callee (argRefs ([] ++ [0x40, box 0]))) dSpec ([] ++ [0x40, box 0])
+      V₁ rd₁ fun _ _ => True := by
+  obtain rfl := yrel_view hrel
+  have hL : s₁.g.L = [] := by
+    obtain ⟨-, -, K, hK, rfl⟩ := hRE
+    obtain ⟨o, ho, h1, -⟩ := hK
+    rw [show ys.g.V.heap 0x100 = some yC from rfl] at ho
+    cases ho
+    rw [h1 rfl]; rfl
+  intro _ _ _ _ hV _ _ _ _
+  refine ⟨dLegal, fun obs g V₂ rd₂ _ => ⟨fun _ => ?_, fun _ _ => trivial⟩⟩
+  have hxs : ∀ q, argRefs ([] ++ [0x40, box 0]) q = single 0x40 q := fun q => by
+    show argRefs [0x40, box 0] q = _
+    rw [argRefs_cons_obj (by decide), argRefs_cons_scalar (box_isScalar 0)]
+    simp [argRefs]
+  have ha : ∀ a, 0 < argRefs ([] ++ [0x40, box 0]) a → a = 0x40 := fun a h => by
+    rw [hxs] at h; simp only [single] at h; split at h <;> first | assumption | omega
+  have hr : ∀ c, Reachable yV₁.heap
+      (fun q => 0 < argRefs ([] ++ [0x40, box 0]) q ∨ dSpec.globals q) c → c = 0x40 :=
+    fun c hc => hc.lift (P := (· = 0x40)) (fun q hq => hq.elim (ha q) fun h => h.elim)
+      fun a o b hao hb e => by subst e; rw [yV₁_X] at hao; cases hao; cases hb
+  refine ⟨⟨fun _ => False, (fun x hx => by simp only [RunState.callee, hL] at hx; cases hx),
+      fun _ h => h.elim⟩, fun c hc o ho _ => ?_, fun g hg => hg.elim, fun c _ hq => hq.elim,
+    fun c o ho => ?_⟩
+  · simp only [RunState.callee] at hV hc ho ⊢
+    rw [hV] at hc ho ⊢
+    obtain rfl := hr c hc
+    rw [yV₁_X] at ho; cases ho
+    exact ⟨⟨8, by decide⟩, by unfold Packable; decide⟩
+  · simp only [RunState.callee] at hV ho
+    rw [hV] at ho
+    simp only [yV₁, AllocView.freeObj, LeanHeap.erase] at ho
+    split at ho
+    · cases ho
+    · have := mem_of_lookup ho
+      simp only [yl, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at this
+      rcases this with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨by decide, by decide⟩
+
+/-- The mixed domain holds. -/
+theorem yDom (E : RuntimeEnv A) : ApplyDom A xQ₀ xQ xhf dSpecs E 1 ys 0x100 [0x40, box 0] := by
+  simp only [ApplyDom]
+  rw [iteF (show ¬ IsScalar 0x100 by decide)]
+  intro hdr fn ar fixed ho
+  rw [show ys.g.V.heap 0x100 = some yC from rfl] at ho
+  cases ho
+  simp only [show applyCase ([] : List Nat).length 2 [0x40, box 0].length = .exact by decide]
+  refine ⟨yRelDom fun h => h, fun spec hS V₁ rd₁ hrel s₁ hRE => ?_⟩
+  simp only [dSpecs, ↓reduceIte, Option.some.injEq] at hS
+  subst hS
+  exact yLifts hrel hRE
+
+/-- The domain asking the code's read restriction at the discipline's
+protected objects fails: at the callee's entry (of the discipline, laid
+out, `ReleaseClosure.nestRun`), the code reads `yX`, protected at
+count 3. -/
+theorem yDom_not (E : RuntimeEnv A) : ¬ ApplyDom A xQ xQ xhf dSpecs E 1 ys 0x100 [0x40, box 0] := by
+  intro h
+  simp only [ApplyDom] at h
+  rw [iteF (show ¬ IsScalar 0x100 by decide)] at h
+  have h := h yHdr 0x1000 2 [] rfl
+  simp only [show applyCase ([] : List Nat).length 2 [0x40, box 0].length = .exact by decide] at h
+  obtain ⟨hR, hC⟩ := h
+  obtain ⟨s₁, hRE, hV, hrd, -, -, -, hidle, -, -, -, hdc, hlc, -⟩ :=
+    ReleaseClosure.nestRun (args := [0x40, box 0]) ys yrel rfl ydisc (fun _ h => h)
+      (fun _ h h' => absurd h h') ylaid (GState.callIdle_nil rfl) (fun q => by
+        rw [argRefs_cons_obj (by decide), argRefs_cons_scalar (box_isScalar 0)]
+        by_cases e1 : q = 0x40
+        · subst e1; decide
+        by_cases e2 : q = 0x100
+        · subst e2; decide
+        simp [argRefs, single, e1, e2]) hR.1 hR.2
+  have htok : s₁.g.TokensOK := by
+    obtain ⟨-, -, K, -, rfl⟩ := hRE
+    refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [ys, yV₁, yV, AllocView.freeObj] at hb
+  obtain ⟨-, hX⟩ := hC dSpec rfl yV₁ yrd yrel s₁ hRE hdc hlc htok hidle hV hrd rfl (fun _ h => h) trivial
+  have hE := (hX _ (box 0) yV₂ yrd₂ yExec).1 (by simp)
+  exact absurd (hE.protect 0x40 (.root (.inl (show 0 < argRefs ([] ++ [0x40, box 0]) 0x40 by decide))) rfl yX
+    (show s₁.g.V.heap 0x40 = some yX by rw [hV]; exact yV₁_X))
+    (by decide)
+
+/-- The call's argument list's references: `yC` and one of `yX`'s. -/
+theorem yArgs (q : Nat) : argRefs [0x100, 0x40, box 0] q ≤ ys.mine q := by
+  rw [argRefs_cons_obj (by decide), argRefs_cons_obj (by decide),
+    argRefs_cons_scalar (box_isScalar 0)]
+  by_cases e1 : q = 0x40
+  · subst e1; decide
+  by_cases e2 : q = 0x100
+  · subst e2; decide
+  simp [argRefs, single, e1, e2]
+
+/-- `yX` is the call's loan at the start: the frame's reference and the
+call's two are all of them, and nothing refers to it. -/
+theorem yLoan : LoanLive xhf ys 0x40 yX := by
+  refine ⟨rfl, by decide, not_reach_yX ?_, not_reach_yX (by simp [ys]), GState.not_reserved_nil rfl _⟩
+  rintro (h | ⟨⟨o', ho', h0⟩, -⟩)
+  · exact absurd h (by decide)
+  · rw [ys_at] at ho'; cases ho'; exact absurd h0 (by decide)
+
+/-- **The lent object across a closure's code** (`ApplyAux.nestRunMut`):
+`yX` at the end, after the code's drop, is related to `yX` at the start
+by an `InPlaceRun` at the caller's frame's one reference, its count
+moved from 3 to 2. -/
+example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+    TRun (OwnStepM A xQ₀ xQ xhf) (OtherStep A xQ xhf) tr c p ys u ∧ u.g.V = yV₂ ∧
+      ∃ o', u.g.V.heap 0x40 = some o' ∧ InPlaceRun (xhf 0x40) yX o' ∧ o'.1.rc = 2 := by
+  obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, -, hip, -⟩ := ApplyAux.nestRunMut (A := A)
+    (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 ys (yApply E) (yDom E) ydisc ylaid
+    ytoks (GState.callIdle_nil rfl) yArgs
+  obtain ⟨o, o', ho, ho', hrun⟩ := hip 0x40 rfl fun h => h
+  rw [ys_at] at ho; cases ho
+  refine ⟨tr, c, p, u, htr, hV, o', ho', hrun, ?_⟩
+  rw [hV, show yV₂.heap 0x40 = some (⟨2, 8, 0, 0⟩, .ctor [] []) by decide] at ho'
+  cases ho'; rfl
+
+/-- **A passed and kept loan** (`ApplyAux.nestKept`): along one run, the
+code drops the reference to `yX` passed to it (the end at `yV₂`, `yX` at
+count 2), while `yX` stays the call's loan at every state and at the
+end, by its other reference, the end idle. -/
+example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+    TRun (OwnStepM A xQ₀ xQ xhf) (OtherStep A xQ xhf) tr c p ys u ∧ u.g.V = yV₂ ∧
+      u.g.CallIdle ∧ (∀ st ∈ tr, ∃ ob, LoanLive xhf st.post 0x40 ob) ∧
+      ∃ o', LoanLive xhf u 0x40 o' ∧ InPlaceRun 0 yX o' ∧ o'.1.rc = 2 := by
+  obtain ⟨tr, c, p, u, htr, hV, -, -, -, hui, hall, o', hl', hrun⟩ := ApplyAux.nestKept (A := A)
+    (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 ys (yApply E) (yDom E) ydisc ylaid
+    ytoks (GState.callIdle_nil rfl) yArgs yLoan (by decide) rfl (by decide)
+  refine ⟨tr, c, p, u, htr, hV, hui, hall, o', hl', hrun, ?_⟩
+  have ho' := hl'.1
+  rw [hV, show yV₂.heap 0x40 = some (⟨2, 8, 0, 0⟩, .ctor [] []) by decide] at ho'
+  cases ho'; rfl
 
 end LeanObjectModelTests.OwnApply

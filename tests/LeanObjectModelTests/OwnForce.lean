@@ -169,7 +169,7 @@ theorem liftsReturn {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ
     (x : Nat) (hx : x < addrSpace) (hxs : argRefs xs = resultRefs x)
     (hexec : ∀ obs out, spec.Exec xs Vc rdc obs out → obs = ⟨[], none⟩ ∧ out = .ok (x, Vc, rdc))
     (hbound : (⟨[], none⟩ : CallObs).demand (CallState.entry xs Vc rdc) ≤ spec.bound xs Vc.heap)
-    (hP : P x κ) : CodeLiftsAt A Q hf E κ spec xs Vc rdc P := by
+    (hP : P x κ) : CodeLiftsAt A Q Q hf E κ spec xs Vc rdc P := by
   intro hd _ _ _ hV hrd hm hmt _
   refine ⟨fun obs out h => ?_, fun obs g V₂ rd₂ h => ?_⟩
   · obtain ⟨rfl, rfl⟩ := hexec obs out h

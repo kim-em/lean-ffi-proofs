@@ -111,7 +111,7 @@ theorem SharedBig.tempRun {E : RuntimeEnv A} {s₀ s : RunState} {S₀ S : List 
   obtain ⟨L', hrun⟩ := SharedBig.ownRun (Q := fun x => Q x ∨ x ∈ S) (hf := hf)
     (env := OtherStep A Q hf) s h hinv hidle
     ⟨hr.1, hr.2.1, hr.2.2.1, hr.2.2.2.1, fun hq => hq.elim hr.2.2.2.2 fun hm => absurd hm hrS⟩
-  exact ⟨L', TempRun.ofGRun (fun _ => .inl) (fun _ => .inr) hrun (fun _ => rfl)
+  exact ⟨L', TempRun.ofGRun (fun _ => .inl) (fun _ => .inr) hrun.anyM (fun _ => rfl)
     (fun q hq => single_ne fun e => hrS (e ▸ hq)) h₀⟩
 
 /-- **`BigResult` among temporaries and other threads**: after a
@@ -136,7 +136,7 @@ theorem BigResult.tempRun {E : RuntimeEnv A} {small : Prop} [Decidable small] {w
     BigResult.ownRun (Q := fun x => Q x ∨ x ∈ S) (hf := hf) (env := OtherStep A Q hf) s h hE
       hinv hidle ht hext fun hb => let hr := hsh hb
         ⟨hr.1, hr.2.1, hr.2.2.1, hr.2.2.2.1, fun hq => hq.elim hr.2.2.2.2 fun hm => absurd hm hrS⟩
-  refine ⟨p, L', mt, h1, h2, TempRun.ofGRun (fun _ => .inl) (fun _ => .inr) hrun (fun _ => rfl)
+  refine ⟨p, L', mt, h1, h2, TempRun.ofGRun (fun _ => .inl) (fun _ => .inr) hrun.anyM (fun _ => rfl)
     (fun q hq => ?_) h₀⟩
   by_cases hs : small
   · rw [(h1 hs).2]

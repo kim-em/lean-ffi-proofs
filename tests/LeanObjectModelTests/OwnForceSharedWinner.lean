@@ -445,7 +445,7 @@ theorem liftsReturn {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ
     (x : Nat) (hx : x < addrSpace) (hxs : argRefs xs = resultRefs x)
     (hexec : ∀ obs out, spec.Exec xs Vc rdc obs out → obs = ⟨[], none⟩ ∧ out = .ok (x, Vc, rdc))
     (hbound : (⟨[], none⟩ : CallObs).demand (CallState.entry xs Vc rdc) ≤ spec.bound xs Vc.heap)
-    (hP : P x κ) : CodeLiftsAt A Q hf E κ spec xs Vc rdc P := by
+    (hP : P x κ) : CodeLiftsAt A Q Q hf E κ spec xs Vc rdc P := by
   intro hd _ _ _ hV hrd hm hmt _
   refine ⟨fun obs out h => ?_, fun obs g V₂ rd₂ h => ?_⟩
   · obtain ⟨rfl, rfl⟩ := hexec obs out h
@@ -468,7 +468,7 @@ theorem no_exhaust {H : LeanHeap} {a : Nat} {o : Obj} (ho : H a = some o)
 (`F` at `-2`: its capture `K` and itself unprotected, its drop
 exhausting nothing), the code's run the empty one, the capture's
 reference, the callee's after the release's increment, its result's. -/
-theorem hdom (E : RuntimeEnv A) : ApplyDom A Q caller kSpecs E 2 σ₁ 0x80 [box 0] := by
+theorem hdom (E : RuntimeEnv A) : ApplyDom A Q Q caller kSpecs E 2 σ₁ 0x80 [box 0] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
@@ -529,13 +529,14 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
   obtain ⟨_, _, _, _, σa, hinc, hTa, hdec⟩ := incDecLoop disc₁ laid₁ toks₁ σ₁_T (by decide)
     (GState.not_reserved_nil rfl _) (by decide) (by decide)
   obtain ⟨c₂, p₂, u, hrun, huV, hurd, hum, -, hui⟩ :=
-    ApplyAux.nestRun (A := A) 2 σ₁ (happ E).2 (hdom E) disc₁ laid₁ toks₁ (GState.callIdle_nil rfl)
+    ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2
+      σ₁ (happ E).2 (hdom E) disc₁ laid₁ toks₁ (GState.callIdle_nil rfl)
       (fun q => by
         rw [argRefs_F]
         show argRefs [0x80] q ≤ 0 + argRefs [0x80] q
         omega)
   have hmid : GRun (OwnStep A Q caller) (OtherStep A Q caller) _ _ σ₁ u :=
-    .env hinc (.env hdec hrun)
+    .env hinc (.env hdec hrun.of_above)
   have hmu : ∀ q, u.mine q = σ.mine q + resultRefs 0x100 q := fun q => by
     have := hum q
     rw [argRefs_F] at this

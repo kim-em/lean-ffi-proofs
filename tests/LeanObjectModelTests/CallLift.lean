@@ -339,8 +339,9 @@ theorem κQ_disc₀ : Discipline (fun _ => False) (fun _ => 0) κQ where
   callOne := (GState.callIdle_nil rfl).callOne
 
 example (E : RuntimeEnv A) (G : Nat → Prop) :
-    ∃ K₂, CallStepSkips s₀ t₀ K₂ ∧ ∃ c p, GRun (OwnStep A (fun _ => False) (fun _ => 0))
-      (OtherStep A (fun _ => False) (fun _ => 0)) c p (κQ.lift [] s₀) (κQ.lift ([] ++ K₂) t₀) := by
+    ∃ K₂, CallStepSkips s₀ t₀ K₂ ∧ ∃ c p, ∀ {Qm : Nat → Prop} {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
+      GRun (OwnStepM A (fun _ => False) Qm (fun _ => 0)) env c p (κQ.lift [] s₀)
+        (κQ.lift ([] ++ K₂) t₀) := by
   have hd : Discipline (fun _ => False) (fun _ => 0) (κQ.lift [] s₀) := by rw [κQ_lift]; exact κQ_disc₀
   have hl : (κQ.lift [] s₀).Laid A (fun _ => 0) := by rw [κQ_lift]; exact κQ_laid
   have ht : (κQ.lift [] s₀).g.TokensOK := by rw [κQ_lift]; exact κQ_tokens
@@ -875,9 +876,8 @@ example (G : Nat → Prop) : ¬ LiftEntry A (fun _ => False) (fun _ => 0) G κO 
 /-- **The entry's conditions hold at the string held by the call alone,
 protected by no one**, and its drop's run lifts from the entry
 (`LegalRun.liftOwn_entry`), the domain derived. -/
-example (E : RuntimeEnv A) : ∃ K, TraceSkips s₀ [t₀] K ∧ ∃ c p,
-    GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
-      c p κQ (κQ.lift K t₀) := by
+example (E : RuntimeEnv A) : ∃ K, TraceSkips s₀ [t₀] K ∧ ∃ c p, ∀ {Qm : Nat → Prop} {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
+    GRun (OwnStepM A (fun _ => False) Qm (fun _ => 0)) env c p κQ (κQ.lift K t₀) := by
   have he : LiftEntry A (fun _ => False) (fun _ => 0) (fun _ => False) κQ [0x40] := by
     refine ⟨⟨fun _ => False, (fun _ h => by cases h), fun _ h => h.elim⟩, fun c hc o ho _ => ?_,
       fun _ h => h.elim, fun _ _ h => h.elim, fun c o ho => ?_⟩

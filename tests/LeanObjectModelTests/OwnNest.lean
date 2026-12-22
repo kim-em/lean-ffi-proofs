@@ -244,7 +244,7 @@ example : ∃ s₁ : RunState,
       σ₃.g.V.heap 0x40 = none ∧ σ₃.g.V.pending = [] ∧ σ₃.mine 0x40 = 0 ∧ σ₃.mine 0x300 = 1 := by
   obtain ⟨s₁, -, hV₁, hrd₁, hm₁, -, -, hmk₁, -, hmt₁, -, -, -, -, -, -, hk⟩ :=
     OverCall.nestRun (A := A) (Q := Q) (hf := caller) (k := 1) (args := [box 0, box 3]) s
-      eOverCall rfl disc laid toks (GState.callIdle_nil rfl)
+      eOverCall rfl disc (fun _ h => h) (fun _ h h' => absurd h h') laid toks (GState.callIdle_nil rfl)
       (fun q => by
         rw [argRefs_scalars]
         refine cases4 (P := fun q => 0 + single 0x40 q ≤ s.mine q) (by decide) (by decide)
@@ -265,7 +265,7 @@ example : ∃ s₁ : RunState,
     exact ⟨by simp [AllocView.retire, V], fun _ _ => rfl, rfl, fun _ _ => rfl⟩
   have hidle₁ : s₁.g.CallIdle := GState.callIdle_nil (by rw [hmk₁]; rfl)
   obtain ⟨σ₃, -, hV₃, -, -, -, hm₃, hrun⟩ := hk (GRun.done _) hidle₁ hret (fun _ h => absurd rfl h)
-  refine ⟨s₁, ha 0x300, ?_, id, .inr htok, .inr htok, ?_, _, _, σ₃, hrun, hV₃,
+  refine ⟨s₁, ha 0x300, ?_, id, .inr htok, .inr htok, ?_, _, _, σ₃, hrun.of_above, hV₃,
     by rw [hV₃]; simp [AllocView.retire, LeanHeap.erase], by rw [hV₃]; simp [AllocView.retire, V],
     ?_, ?_⟩
   · show caller 0x300 + (s₁.mine 0x300 - aE 0x300) = 2; rw [hB, ha]; decide
@@ -338,7 +338,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
     σ₃.mine 0x100 = 0 ∧ σ₃.mine 0x200 = 0 ∧ σ₃.mine 0x300 = 1 ∧ σ₃.mine 0x380 = 1 := by
   obtain ⟨s₁, -, hV₁, hrd₁, hm₁, -, -, hmk₁, -, -, -, -, -, -, hdC, hlC, hk⟩ :=
     OverCall.nestRun (A := A) (Q := Q) (hf := caller) (k := 1) (args := [box 0, box 3]) s
-      sOverCall rfl disc laid toks (GState.callIdle_nil rfl)
+      sOverCall rfl disc (fun _ h => h) (fun _ h h' => absurd h h') laid toks (GState.callIdle_nil rfl)
       (fun q => by
         rw [argRefs_scalars]
         refine cases4 (P := fun q => 0 + single 0x100 q ≤ s.mine q) (by decide) (by decide)
@@ -385,7 +385,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
   have hno : ∀ c, ¬ DropExhausts VK.heap 0x100 c := fun c hc => by
     obtain ⟨o, ho, hn⟩ := hc.root
     rw [VK_f] at ho; cases ho; exact absurd hn (by decide)
-  obtain ⟨σ₃, -, hV₃, hrd₃, -, -, hm₃, hrun⟩ := hk hcal hidle₁ hdec (fun _ _ => by
+  obtain ⟨σ₃, -, hV₃, hrd₃, -, -, hm₃, hrun⟩ := hk hcal.anyM hidle₁ hdec (fun _ _ => by
     refine ⟨fun _ _ c hc => absurd hc (hno c), fun c hc => absurd hc (hno c),
       fun x ox hq hx hpos => ?_⟩
     rcases hq with rfl | rfl
@@ -394,7 +394,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
     · rintro (e | ⟨b, -, hb, -, -⟩)
       · exact absurd e (by decide)
       · exact hno b hb)
-  refine ⟨_, _, σ₃, hrun, hV₃, hrd₃, ?_, ?_, ?_, ?_⟩ <;>
+  refine ⟨_, _, σ₃, hrun.of_above, hV₃, hrd₃, ?_, ?_, ?_, ?_⟩ <;>
   · rw [hm₃]; simp only [RunState.resume, RunState.callee, hm₁]; decide
 
 /-! ## `lean_apply_1` of the exclusive closure, saturated -/
@@ -414,7 +414,7 @@ example : ∃ (c p : Nat → Nat) (σ : RunState),
       rw [iteT (show eHdr.rc = 1 from rfl)]
       exact ⟨eC, 24, rfl, by decide, rfl, fun _ _ => rfl⟩⟩
   obtain ⟨s₁, -, hV₁, -, hm₁, -, -, -, -, -, -, -, -, hk⟩ :=
-    ReleaseClosure.nestRun (A := A) (Q := Q) (hf := caller) (args := [box 0]) s hrel rfl disc laid
+    ReleaseClosure.nestRun (A := A) (Q := Q) (hf := caller) (args := [box 0]) s hrel rfl disc (fun _ h => h) (fun _ h h' => absurd h h') laid
       (GState.callIdle_nil rfl)
       (fun q => by
         rw [show argRefs [box 0] q = 0 from argRefs_take q]
@@ -424,7 +424,7 @@ example : ∃ (c p : Nat → Nat) (σ : RunState),
       (fun _ => ⟨StaleOnly.nil _, show (0x40, eC.extent) ∈ V.blocks by decide, notQ (by decide) (by decide)⟩)
       (fun h => absurd rfl h)
   obtain ⟨hrun, hm⟩ := hk (GRun.done _)
-  refine ⟨_, _, _, hrun, hV₁, ?_, ?_⟩
+  refine ⟨_, _, _, hrun.of_above, hV₁, ?_, ?_⟩
   · rw [hm]; simp only [RunState.callee]; decide
   · rw [hm]; simp only [RunState.callee]; decide
 
