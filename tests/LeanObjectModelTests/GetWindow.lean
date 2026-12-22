@@ -1179,10 +1179,13 @@ def wJm : GState :=
   { wJ with V := { wJ.V with heap := wJ.V.heap.set 0x100 (⟨-1, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0]) } }
 
 /-- **`PendingWF.step`'s premise that a window's persistent ref stays
-persistent is needed**: from the self-lent window `wJ`, a state whose ref
-is at count -1 meets every premise `PendingWF.step` had before PREF
-(the window's ref's body kept, its staying non-persistent, shared), yet
-its window is not well formed: its ref no longer lends itself. -/
+persistent is needed**: from the self-lent window `wJ` (well formed under
+PREF's `PendingOp.OK`; before PREF no window on a count-0 ref was), a
+state whose ref is at count -1 meets every other premise of the current
+`PendingWF.step` (its `hwin` without the new conjunct: the window's
+ref's body kept, its staying non-persistent; shared), yet its window is
+not well formed: its ref no longer lends itself. So dropping just the
+new conjunct breaks the lemma. -/
 theorem pendingWF_step_needs_persistent :
     ∃ g g' : GState, g.PendingWF ∧
       (∀ op ∈ g'.pend, op ∈ g.pend) ∧ (∀ a, g'.pendAcq a = g.pendAcq a) ∧

@@ -2463,7 +2463,9 @@ and its exit are on main.
     itself, `Lender.persistent []`, parking nothing), as an
     operation in flight, its window between the exchange with null and the
     store back, its receiver lent as an acquisition's object is (`Lender`:
-    parked, or a borrowed receiver through owning slots). Retention (`StableReach`,
+    parked, or a borrowed receiver through owning slots) or, a persistent
+    receiver reached directly, by itself, parking nothing
+    (`Lender.WinOK`). Retention (`StableReach`,
     `LRetained`, `UpdateStep.keepQ`) reads the heap with each window's
     ref refilled (`GState.logHeap`), so a path through the ref survives
     the window; `OtherStep.discipline` and the own steps keep the

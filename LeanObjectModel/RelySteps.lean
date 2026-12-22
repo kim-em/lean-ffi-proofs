@@ -3361,7 +3361,9 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   increment): `getOpen` is the `exchange(nullptr)`, the slot null, its
   reference to `w` the thread's (`p`), parked with the getter's lender's
   reference to `x` (a reference it parks, or a chain of owning slots
-  from one it holds, `Lender`) by the window it opens
+  from one it holds, `Lender`; or, `x` persistent, `x` itself, parking
+  nothing: a getter that reaches a persistent global directly,
+  `Lender.WinOK`) by the window it opens
   (`PendingOp.refGet`; no other window on `x`, no lender's slot on `x`),
   asking nothing of `w` (that it is shared follows from the discipline's
   shared closure, `PendStep.pendWF`'s premise);
@@ -8449,7 +8451,10 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   or persistent ref's is a window, `PendStep.getOpen`, a single-threaded
   one's a read and an increment, a stuck one's an unmodelled window, STREF; a
   thunk's forcing), on no ref with a get window
-  open (the runtime's ref primitives spin while its slot is null), its
+  open (take, swap and a get's own exchange spin while the slot is null;
+  `lean_st_ref_put`, io.cpp:1576-1585, exchanges once, unconditionally,
+  and asserts the slot it replaces was null: a valid put follows its own
+  take, whose null slot no get window opens on until the put), its
   header kept, of an object outside
   `Q`, or of one in `Q ∩ P` (`Q x → P x`: the run index `P` relaxes the
   target check alone; that a change to a protected object is to a shared
