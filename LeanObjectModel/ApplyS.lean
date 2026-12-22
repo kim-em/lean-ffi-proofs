@@ -369,12 +369,17 @@ closure, that a protected closure's count is at most 0 at its dispatch
 as A3d-3a asks. For `fix_args`, that its grant's base is packable (the
 deletion worklist's bound, which `AllocStep.alloc` asks), on a successful
 `fix_args` from the dispatch, its inner steps those `Bi` admits: A3d-3a's
-`ApplyDomI` asks it on `FixArgs`'s success. -/
+`ApplyDomI` asks it on `FixArgs`'s success. Each arm is asked when the
+call holds `f` and the arguments at its dispatch (`lean_apply_n` takes
+them owned, as `ApplyAuxI.nestRun` asks of its start): A3d-3a's
+`ApplyDomI` asks its scalar and `fix_args` continuations only at the end
+`ApplyEnd` names, whose accounting needs them held. -/
 def ApplyDomS (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
     (E : RuntimeEnv A) (B : ApplyBoundaryPolicy) (Bi : ApplyStepPolicy) (P : Nat → RunState → Prop) :
     Nat → RunState → Nat → List Nat → Prop
   | 0, _, _, _ => True
   | fuel + 1, σ, f, args => ApplyGapClose A Ψ Q hf B .dispatch σ fun s =>
+    (∀ q, argRefs (f :: args) q ≤ s.mine q) →
     if IsScalar f then ∀ ps, ApplyPhaseProg (.scalar args) (s.g.V, s.g.rd) = some ps →
       ApplyPhaseDom A Ψ Q₀ Q hf E Bi (.scalar args) 0 ps s fun u => ApplyGapClose A Ψ Q hf B .finish u (P f)
     else ∀ hdr fn ar fixed, s.g.V.heap f = some (hdr, .closure fn ar fixed) →

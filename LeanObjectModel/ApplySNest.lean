@@ -54,7 +54,7 @@ theorem ApplyAuxI.nestRunS₁_of {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S :
     intro σ r V' rd' hσ hout hdom henv hd hl ht hidle hw
     obtain ⟨hB₁, s, hg₁, hK⟩ := henv
     obtain ⟨⟨c₁, p₁, hr₁⟩, hd₁, hl₁, ht₁, hi₁, hm₁, -, hh₁, he₁⟩ := hg₁.facts hd hl ht hidle
-    have hdom' := hdom b.before s hB₁ hg₁
+    have hdom' := hdom b.before s hB₁ hg₁ fun q => by rw [hm₁]; exact hw q
     simp only [hfs, ↓reduceIte] at hdom'
     rw [← hσ, ← he₁] at hph
     have hready : ApplyReady A Q hf s := ⟨hd₁, hl₁, ht₁, hi₁⟩
@@ -78,7 +78,7 @@ theorem ApplyAuxI.nestRunS₁_of {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S :
     intro σ r V' rd' hσ hout hdom henv hd hl ht hidle hw
     obtain ⟨hB₁, s, hg₁, hadm, hK⟩ := henv
     obtain ⟨⟨c₁, p₁, hr₁⟩, hd₁, hl₁, ht₁, hi₁, hm₁, -, hh₁, he₁⟩ := hg₁.facts hd hl ht hidle
-    have hdom' := hdom b.before s hB₁ hg₁
+    have hdom' := hdom b.before s hB₁ hg₁ fun q => by rw [hm₁]; exact hw q
     simp only [hfs, ↓reduceIte] at hdom'
     rw [← hσ, ← he₁] at ho hph
     have hD := hdom' hdr d.fn d.ar d.fixed ho
@@ -111,7 +111,7 @@ theorem ApplyAuxI.nestRunS₁_of {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S :
     intro σ r V' rd' hσ hout hdom henv hd hl ht hidle hw
     obtain ⟨hB₁, s, hg₁, hK⟩ := henv
     obtain ⟨⟨c₁, p₁, hr₁⟩, hd₁, hl₁, ht₁, hi₁, hm₁, -, hh₁, he₁⟩ := hg₁.facts hd hl ht hidle
-    have hdom' := hdom b.before s hB₁ hg₁
+    have hdom' := hdom b.before s hB₁ hg₁ fun q => by rw [hm₁]; exact hw q
     simp only [hfs, ↓reduceIte] at hdom'
     rw [← hσ, ← he₁] at ho hph
     have hD := hdom' hdr d.fn d.ar d.fixed ho
@@ -177,7 +177,7 @@ theorem ApplyAuxI.nestRunS₁_of {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S :
     intro σ r V' rd' hσ hout hdom henv hd hl ht hidle hw
     obtain ⟨hB₁, s, hg₁, hK⟩ := henv
     obtain ⟨⟨c₁, p₁, hr₁⟩, hd₁, hl₁, ht₁, hi₁, hm₁, -, hh₁, he₁⟩ := hg₁.facts hd hl ht hidle
-    have hdom' := hdom b.before s hB₁ hg₁
+    have hdom' := hdom b.before s hB₁ hg₁ fun q => by rw [hm₁]; exact hw q
     simp only [hfs, ↓reduceIte] at hdom'
     rw [← hσ, ← he₁] at ho hph
     have hD := hdom' m.hdr d.fn d.ar d.fixed ho
