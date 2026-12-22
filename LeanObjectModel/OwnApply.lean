@@ -35,9 +35,11 @@ hypothesis about any run from the code's entry. Here:
   token, with what the rest of the application asks at that end (`P`).
   It is a theorem (`CodeLiftsAt.codeRunsAt`), from the code's
   sequential contract at that entry (`CodeLiftsAt`: `CodeSpec.Legal`,
-  each observed run's operations in their lifted domains, `LiftRunOK`,
-  and `P` at each lifted return state), by lifting the code's legal run
-  to steps of the callee's frame (`LegalRun.liftOwn`, `CallLift.lean`);
+  the entry's conditions for each observed execution with an
+  operation, `LiftEntry`, from which every operation's lifted domain
+  follows, and `P` at each lifted return state), by lifting the code's
+  legal run to steps of the callee's frame (`LegalRun.liftOwn_entry`,
+  `CallLift.lean`);
 - `lean_apply_n` as one caller run (`ApplyAux.nestRun`): the scalar
   arm's drops (`DecEach.ownRun`), `fix_args` (`FixArgs.ownRun`), the
   saturated call (`ReleaseClosure.nestRun`, then the code's run) and
@@ -470,22 +472,24 @@ out, with well-formed tokens, no marking of its own in progress
 (`GState.CallIdle`), holding the arguments' references and no storage
 token (`CodeRunsAt`'s entry): where the code's precondition
 holds, the code is legal there under the environment `E`
-(`CodeSpec.Legal`), and for each execution it returns from, each
-operation of its observed run is in its domain where it runs, at the
-lifted state (`LiftRunOK`, from `κ` with no skip), and at each lifted
-return state (`RunState.lift`, the ledger `κ`'s followed by skips the
-run records, `TraceSkips`), `P` holds of the result. Every part is a
-condition on the code's own legal run, not a witness: the domain is what
-the operation rules, the discipline and the layout leave out
-(`LiftStepOK`), and `P` is what the application asks after the code. It
-gives the code's run (`CodeLiftsAt.codeRunsAt`). -/
+(`CodeSpec.Legal`), and for each execution it returns from, the entry
+meets the lift's conditions (`LiftEntry`, asked only when the observed
+run has an operation: the ledger premise, the storage of what the code
+reads, its globals rooted, no object of `Q` read but a persistent one,
+the counts in range), from which each operation's domain where it runs
+follows (`LiftStepOK.of_entry`), and at each lifted return state
+(`RunState.lift`, the ledger `κ`'s followed by skips the run records,
+`TraceSkips`), `P` holds of the result. Every part is a condition on
+the code's entry or its own legal run, not a witness: `P` is what the
+application asks after the code. It gives the code's run
+(`CodeLiftsAt.codeRunsAt`). -/
 def CodeLiftsAt (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (E : RuntimeEnv A) (κ : RunState)
     (spec : CodeSpec) (xs : List Nat) (V : AllocView) (rd : ByteReader) (P : Nat → RunState → Prop) :
     Prop :=
   Discipline Q hf κ → κ.Laid A hf → κ.g.TokensOK → κ.g.CallIdle → κ.g.V = V → κ.g.rd = rd →
     κ.mine = argRefs xs → (∀ b, ¬ κ.mineTok b) → spec.Pre xs V rd → spec.Legal E xs V rd ∧
     ∀ obs g V₂ rd₂, spec.Exec xs V rd obs (.ok (g, V₂, rd₂)) →
-      LiftRunOK Q hf spec.globals κ [] (CallState.entry xs V rd) obs.states ∧
+      (obs.states ≠ [] → LiftEntry A Q hf spec.globals κ xs) ∧
       ∀ K, TraceSkips (CallState.entry xs V rd) obs.states K →
         P g (κ.lift K ⟨V₂, rd₂, resultRefs g, [], []⟩)
 
@@ -500,9 +504,9 @@ theorem CodeLiftsAt.codeRunsAt {Q : Nat → Prop} {hf : Nat → Nat} {E : Runtim
   intro hd hl ht hidle hV hrd hm hmt hpre g V₂ rd₂ ⟨obs, hex⟩
   obtain ⟨hleg, hrest⟩ := h hd hl ht hidle hV hrd hm hmt hpre
   obtain ⟨⟨-, -, u, hrun, huV, hurd, huh, hur, hus⟩, -⟩ := hleg obs _ hex
-  obtain ⟨hok, hP⟩ := hrest obs g V₂ rd₂ hex
+  obtain ⟨hent, hP⟩ := hrest obs g V₂ rd₂ hex
   subst hV hrd
-  obtain ⟨K, hK, c, p, hr⟩ := hrun.liftOwn_entry (Q := Q) (hf := hf) hd hl ht hidle hm hmt hok
+  obtain ⟨K, hK, c, p, hr⟩ := hrun.liftOwn_entry (Q := Q) (hf := hf) hd hl ht hidle hm hmt hent
   have hu : u = ⟨V₂, rd₂, resultRefs g, [], []⟩ := by
     obtain ⟨_, _, _, _, _⟩ := u; simp only at huV hurd huh hur hus; subst huV hurd huh hur hus; rfl
   subst hu

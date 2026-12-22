@@ -41,21 +41,30 @@ and reserved blocks, in front of `κ`'s, and the caller's tokens `κ`'s.
   exclusive while another thread's increment of it is pending), a
   free's object allocator-backed, and a write's lost references on no
   owning path to a multi-threaded object of `Q` (`UpdateStep.keepQ`).
-  `tests/LeanObjectModelTests/CallLift.lean` exercises each: a legal
-  operation outside it, from a laid-out lifted state of the discipline
-  with well-formed tokens; for the drop's ledger clause, the free's
+- **The domain from the entry** (`LiftEntry`, `LiftStepOK.of_entry`):
+  each clause follows, at every state of the run, from conditions on
+  the call's entry alone, which the run keeps: the ledger premise
+  (`CallReads`), the storage of what the call reads (`DropStorage`), the
+  declared globals rooted for the call, no object of `Q` read but a
+  persistent one, and the counts in range; what a later state reads its
+  entry read or is fresh (`StepBack`), and no operation changes a
+  persistent object (`CallStep.keep_persistent`).
+  `tests/LeanObjectModelTests/CallLift.lean` exercises each clause of
+  both: a legal operation outside the domain, from a laid-out lifted
+  state of the discipline with well-formed tokens, at an entry where the
+  matching condition fails; for the drop's ledger clause, the free's
   `StaleOnly` and the protection of `Q`, one from which no run of own
   steps reaches the lifted next state at all.
-- **A run** (`LegalRun.liftOwn`): a legal run each of whose steps is in
-  its domain at the state the lift reaches (`LiftRunOK`, over every
-  ledger the earlier steps may record) is a run of own steps to the
-  lifted last state, with the skips its steps record (`TraceSkips`).
+- **A run** (`LegalRun.liftOwn`, `LegalRun.liftOwn_entry`): a legal run
+  from an entry meeting those conditions (`LiftEntry`; none asked of a
+  run with no operation) is a run of own steps to the lifted last
+  state, with the skips its steps record (`TraceSkips`).
 - **A code's run tied to its contract** (`CodeLiftsAt`, and
   `CodeLiftsAt.codeRunsAt`): at the entry the application builds, the
-  code's legality (`CodeSpec.Legal`), each observed execution's steps
-  in their domains, and what the application asks after the code at
-  each lifted return state give the code's run (`CodeRunsAt`) as a
-  theorem.
+  code's legality (`CodeSpec.Legal`), the entry's conditions for each
+  observed execution with an operation, and what the application asks
+  after the code at each lifted return state give the code's run
+  (`CodeRunsAt`) as a theorem.
 -/
 
 @[expose] public section
@@ -630,33 +639,222 @@ theorem CallStep.liftOwn {K : List InFlight} {s t : CallState} (h : CallStep E G
     refine ⟨[], .inr (.inr (.inl ⟨rfl, rfl, rfl⟩)), fun _ => 0, fun _ => 0, ?_⟩
     rw [List.append_nil]; exact GRun.one (CallStep.liftFreeReservedOp hb hw hl ht)
 
-/-- **The domains of a run's operations**, from the state `s` with the
-skips `K` recorded, along the states `tr`: each step's (`LiftStepOK`) at
-the lifted state where it runs, for every ledger the steps before it
-may record (`CallStepSkips` relates a step to its skips, not uniquely:
-a drop's are a multiset). -/
-def LiftRunOK (Q : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop) (κ : RunState) :
-    List InFlight → CallState → List CallState → Prop
-  | _, _, [] => True
-  | K, s, t :: tr => LiftStepOK Q hf G (κ.lift K s) s t ∧
-      ∀ K₂, CallStepSkips s t K₂ → LiftRunOK Q hf G κ (K ++ K₂) t tr
+end Run
 
-/-- **A legal run is a run of the call's own steps**, from a laid-out
-lifted state of the discipline with well-formed tokens, each operation
-in its domain where it runs (`LiftRunOK`): to the lifted last state,
-the ledger gaining the skips the run records (`TraceSkips`). -/
-theorem LegalRun.liftOwn {s u : CallState} {tr : List CallState} (h : LegalRun E G s tr u) :
+/-! ## A run, from the call's entry -/
+
+section Entry
+
+variable {Q : Nat → Prop} {hf : Nat → Nat} {κ : RunState} {E : RuntimeEnv A} {G : Nat → Prop}
+
+/-- **No operation of a call removes a persistent object or changes its
+count**: a retain of one leaves its count (`incRefN_zero`), a drop of
+one does nothing (`DecRef.keep_untracked`), a write or a free is of an
+object at count 1, and a publication at an address with no object. -/
+theorem CallStep.keep_persistent {ext : Nat → Nat} {L K : List InFlight} {D : List Nat}
+    {s t : CallState} (h : CallStep E G s t) (hC : CallGlobal ext L D s K) {c : Nat} {o : Obj}
+    (hc : s.view.heap c = some o) (h0 : o.1.rc = 0) :
+    ∃ o', t.view.heap c = some o' ∧ o'.1.rc = 0 := by
+  cases h with
+  | @retain a n _ _ _ _ hi =>
+    obtain ⟨oa, ha, rfl, -⟩ := hi
+    by_cases e : c = a
+    · subst e; rw [ha] at hc; cases hc
+      refine ⟨({ o.1 with rc := incRefN o.1.rc n }, o.2), by simp [LeanHeap.setRc, ha], ?_⟩
+      show incRefN o.1.rc n = 0
+      rw [h0]; exact incRefN_zero n
+    · exact ⟨o, by simp only [LeanHeap.setRc, e, ite_false]; exact hc, h0⟩
+  | drop _ _ hd => exact ⟨o, hd.keep_untracked hc (logical_none_iff.mpr (.inl h0)), h0⟩
+  | alloc _ _ _ ha =>
+    obtain ⟨-, -, -, -, rfl, -⟩ := ha
+    exact ⟨o, hc, h0⟩
+  | init => exact ⟨o, hc, h0⟩
+  | @publish p o₁ hraw =>
+    have hcp : c ≠ p := fun e => by rw [e, hC.raw_free _ hraw] at hc; cases hc
+    exact ⟨o, by simp [AllocView.publish, hcp, hc], h0⟩
+  | @write a oa _ _ _ ha h1 =>
+    have hca : c ≠ a := fun e => by subst e; rw [ha] at hc; cases hc; omega
+    exact ⟨o, by simp [LeanHeap.set, hca, hc], h0⟩
+  | @free a oa _ _ _ ha h1 _ hfo =>
+    obtain ⟨_, _, -, -, rfl, -⟩ := hfo
+    have hca : c ≠ a := fun e => by subst e; rw [ha] at hc; cases hc; omega
+    exact ⟨o, by simp [AllocView.freeObj, LeanHeap.erase, hca, hc], h0⟩
+  | freeRaw => exact ⟨o, hc, h0⟩
+  | reserve hr =>
+    obtain ⟨-, -, -, -, rfl, -⟩ := hr
+    exact ⟨o, hc, h0⟩
+  | freeReserved => exact ⟨o, hc, h0⟩
+
+/-- **The skips an operation records are at untracked counts after it**
+(`UntrackedSkips`): a retain's, at the count its `lean_inc_ref_n` froze
+(`incRefN_le_stickyDrop`), a drop's (`DecRef.skips_untracked`). -/
+theorem CallStepSkips.untracked {s t : CallState} {K : List InFlight}
+    (hr : ∀ c o, s.view.heap c = some o → RcRange o.1.rc) (h : CallStepSkips s t K) :
+    UntrackedSkips t.view.heap K := by
+  rcases h with ⟨a, n, o, ho, hi, -, rfl⟩ | ⟨a, -, hd, -, hS⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
+  · obtain ⟨o₁, ho₁, hV, -⟩ := hi
+    rw [ho] at ho₁; cases ho₁
+    have hra := hr a o ho
+    intro x hx
+    obtain ⟨hpos, rfl⟩ := List.mem_replicate.mp hx
+    refine ⟨⟨a, .inl rfl⟩, ({ o.1 with rc := LeanObjectModel.incRefN o.1.rc n }, o.2),
+      by rw [hV]; show (s.view.heap.setRc a _) a = _; simp [LeanHeap.setRc, ho],
+      logical_none_iff.mpr (.inr (incRefN_le_stickyDrop hra (by omega))), ?_⟩
+    show (rawCount (LeanObjectModel.incRefN o.1.rc n)).isSome
+    unfold incSkipped at hpos
+    split at hpos
+    · next h2 => simp [h2]
+    · omega
+  · exact DecRef.skips_untracked hd hS
+  all_goals exact UntrackedSkips.nil _
+
+/-- **What a call's entry asks for its legal run to be a run of its own
+steps** (trusted, docs/TRUST.md), from the callee state `κ` (frame
+`hf`, protected objects `Q`) at which it is entered with the arguments
+`xs` and the declared globals `G`, beyond the discipline, the layout and
+the tokens: each operation's domain where it runs (`LiftStepOK`) follows
+(`LiftEntry.stepOK`), so no per-step premise remains. Each clause is one
+of the domain's that the entry alone does not give
+(`tests/LeanObjectModelTests/CallLift.lean` exercises each, a state of
+the discipline, laid out, with well-formed tokens, violating it alone
+from which a legal operation does not lift):
+- `reads`, the ledger premise (`CallReads`): no entry discounts an edge
+  of an object the call reads, and every entry about one at a tracked
+  count is a `stale` edge or about an object the references outside the
+  call and the ledger keep referenced, so no drop of the call exhausts
+  an object another thread's pending increment is on (`κP`), and a
+  write's or a free's object has only `stale` entries;
+- `storage`, the storage of what the call reads (`DropStorage`, as
+  `CallState.ReadsLaid` has it; its layout part the discipline and the
+  layout give, what the call reads being `Visible` and not being
+  deleted): every object the call reads at a tracked count
+  allocator-backed and packable, so what a drop or a free reaches is
+  storage the allocator handed out (`κB`, `κA`) at an address the
+  deletion worklist can link (`κV`);
+- `roots`, the declared globals rooted for the call: each held by the
+  caller or persistent and not being deleted, so what the call reads it
+  reaches (`CallState.Reads.callAccessible_of_discipline`; a global only
+  another thread holds is not, `κR`);
+- `protect`, no object of `Q` the call reads but a persistent one: so no
+  operation changes a single-threaded one (`κQ`), nor loses an owning
+  path to a multi-threaded one (`κK`);
+- `ranges`, every count in `m_rc`'s range, as an encoded object's is
+  (`CallGlobal.objs`; the objects the call does not read need not be
+  encoded).
+Every later state of the run keeps them: what it reads, its entry read
+or is fresh (`StepBack`, `CallStep.callGlobal`), no operation changes a
+persistent object (`CallStep.keep_persistent`), and an object of `Q` is
+present (`Discipline.present`), so not fresh. -/
+structure LiftEntry (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop)
+    (κ : RunState) (xs : List Nat) : Prop where
+  reads : ∃ R : Nat → Prop, CallReads G R κ.g.L (CallState.entry xs κ.g.V κ.g.rd) ∧
+    ∀ c, R c → 1 ≤ ((κ.g.held c - κ.mine c : Nat) : Int) + ledgerAt κ.g.L c
+  storage : DropStorage κ.g.V (fun q => 0 < argRefs xs q ∨ G q)
+  roots : ∀ g, G g → 0 < hf g ∨ (∃ o, κ.g.V.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D
+  protect : ∀ c, (CallState.entry xs κ.g.V κ.g.rd).Reads G c → Q c → ∀ o,
+    κ.g.V.heap c = some o → o.1.rc = 0
+  ranges : ∀ c o, κ.g.V.heap c = some o → RcRange o.1.rc
+
+/-- What the call reads from something it reads, it reads. -/
+theorem CallState.Reads.of_reach {s : CallState} {u b : Nat} (hu : s.Reads G u)
+    (h : Reachable s.view.heap (· = u) b) : s.Reads G b :=
+  h.lift (P := s.Reads G) (fun x (e : x = u) => e ▸ hu) fun _ _ _ ha hb ih => .edge ih ha hb
+
+/-- **The domain of an operation, from the entry's conditions carried to
+the state where it runs**: at a state over the global invariant (with
+the threads' references outside the call `κ.g.held - κ.mine` and the
+skips `K`, which the discipline at the lifted state gives), the ledger
+premise, the storage of what the call reads, its globals rooted and no
+object of `Q` it reads but a persistent one. -/
+theorem LiftStepOK.of_entry {R : Nat → Prop} {K : List InFlight} {s t : CallState}
+    (hC : CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s K)
+    (hR : CallReads G R κ.g.L s)
+    (hRq : ∀ c, R c → 1 ≤ ((κ.g.held c - κ.mine c : Nat) : Int) + ledgerAt κ.g.L c)
+    (hW : s.ReadsLaid A G [])
+    (hroots : ∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D)
+    (hP : ∀ c, s.Reads G c → Q c → ∀ o, s.view.heap c = some o → o.1.rc = 0) :
+    LiftStepOK Q hf G (κ.lift K s) s t := by
+  have held : ∀ {a}, 0 < s.held a → s.Reads G a := fun h => .root (.inl h)
+  refine ⟨fun a n hr _ _ => ⟨fun q hq => (hroots q hq).imp (fun h => by omega) id,
+      fun hq o ho => by rw [hP a hr hq o ho]; exact Int.le_refl 0⟩,
+    fun a ha _ _ => ⟨fun x hx c hE e => ?_, fun c hE o ho => ?_, fun x o hq ho hpos hT => ?_⟩,
+    fun a o o' ha ho h1 _ _ _ => ⟨fun hq => ?_, ?_, fun u hu _ b ob hq hb hneg hreach => ?_⟩,
+    fun a o ha ho h1 _ _ => ⟨fun hq => ?_, ?_, ?_⟩⟩
+  · exact ((hC.skips.dropLedgerOK (hC.dropLedgerOK hR hRq ha)) x hx c hE).1 e
+  · have hr : s.Reads G c := (held ha).of_reach hE.reachable
+    obtain ⟨h1, h2⟩ := hW.storage c hr o ho (hE.tracked ho)
+    exact ⟨h1, fun _ => h2⟩
+  · have := hP x ((held ha).of_reach hT.reachable) hq o ho; omega
+  · have := hP a (held ha) hq o ho; omega
+  · exact hC.skips.staleOnly ho (by rw [h1]; decide) (hC.exclusiveOK hR hRq ha ho h1).1
+  · have hru : s.Reads G u := .edge (held ha) ho (List.count_pos_iff.mp hu)
+    have := hP b (hru.of_reach hreach.reachable) hq ob hb; omega
+  · have := hP a (held ha) hq o ho; omega
+  · exact hC.skips.staleOnly ho (by rw [h1]; decide) (hC.exclusiveOK hR hRq ha ho h1).1
+  · exact (hW.storage a (held ha) o ho (by rw [h1]; decide)).1
+
+/-- **Each operation's ledger condition** (`StepLedgerOK`), where it
+runs, from the same conditions and the discipline at the lifted state:
+what a retain reads the call reaches, so it is not being deleted
+(`CallState.Reads.callAccessible_of_discipline`). -/
+theorem StepLedgerOK.of_entry {R : Nat → Prop} {K : List InFlight} {s t : CallState}
+    (hd : Discipline Q hf (κ.lift K s))
+    (hC : CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s K)
+    (hR : CallReads G R κ.g.L s)
+    (hRq : ∀ c, R c → 1 ≤ ((κ.g.held c - κ.mine c : Nat) : Int) + ledgerAt κ.g.L c)
+    (hroots : ∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D) :
+    StepLedgerOK G κ.g.L κ.g.D s t :=
+  ⟨fun _ _ hr _ _ => (CallState.Reads.callAccessible_of_discipline (s := κ.lift K s) hd rfl
+      (fun q hq => hq.elim (fun h => .inl (by simp only [RunState.lift]; omega))
+        fun h => (hroots q h).imp (fun h => by simp only [RunState.lift]; omega) id) hr).2,
+    fun _ ha _ _ => hC.dropLedgerOK hR hRq ha,
+    fun _ _ ha ho h1 _ => hC.exclusiveOK hR hRq ha ho h1⟩
+
+/-- **A legal run is a run of the call's own steps, from the entry's
+conditions carried to the state where it starts**: in the discipline
+at the lifted state, laid out, with well-formed tokens, over the global
+invariant with the skips the lift records, the ledger premise, the
+storage of what the call reads, the globals rooted and no object of `Q`
+read but a persistent one; each operation in its domain
+(`LiftStepOK.of_entry`) lifts (`CallStep.liftOwn`), and the conditions
+carry over to the next state (`CallStep.callGlobal`, `CallReads.next`,
+`CallStep.readsLaid`, `CallStep.keep_persistent`). -/
+theorem LegalRun.liftOwn {R : Nat → Prop}
+    (hRq : ∀ c, R c → 1 ≤ ((κ.g.held c - κ.mine c : Nat) : Int) + ledgerAt κ.g.L c)
+    {s u : CallState} {tr : List CallState} (h : LegalRun E G s tr u) :
     ∀ {K : List InFlight}, Discipline Q hf (κ.lift K s) → (κ.lift K s).Laid A hf →
-      (κ.lift K s).g.TokensOK → LiftRunOK Q hf G κ K s tr →
+      (κ.lift K s).g.TokensOK → CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s K →
+      CallReads G R κ.g.L s → s.ReadsLaid A G [] →
+      (∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D) →
+      (∀ c, s.Reads G c → Q c → ∀ o, s.view.heap c = some o → o.1.rc = 0) →
       ∃ K₂, TraceSkips s tr K₂ ∧ ∃ c p,
         GRun (OwnStep A Q hf) (OtherStep A Q hf) c p (κ.lift K s) (κ.lift (K ++ K₂) u) := by
   induction h with
-  | refl s => exact fun _ _ _ _ => ⟨[], .nil s, fun _ => 0, fun _ => 0, by rw [List.append_nil]; exact .done _⟩
-  | step hs _ ih =>
-    intro K hd hl ht hok
-    obtain ⟨K₁, hk₁, c, p, hr₁⟩ := hs.liftOwn hd hl ht hok.1
-    obtain ⟨K₂, hk₂, c', p', hr₂⟩ := ih (hr₁.call hd).1 (hr₁.laid hd hl) (hr₁.tokens hd hl ht)
-      (hok.2 K₁ hk₁)
+  | refl s =>
+    exact fun _ _ _ _ _ _ _ _ =>
+      ⟨[], .nil s, fun _ => 0, fun _ => 0, by rw [List.append_nil]; exact .done _⟩
+  | @step s t tr u hs _ ih =>
+    intro K hd hl ht hC hR hW hroots hP
+    obtain ⟨K₁, hk₁, c, p, hr₁⟩ := hs.liftOwn hd hl ht (LiftStepOK.of_entry hC hR hRq hW hroots hP)
+    obtain ⟨hd', -⟩ := hr₁.call hd
+    obtain ⟨Kc, -, hC', hb⟩ := hs.callGlobal (G := G) (fun _ h => h)
+      (StepLedgerOK.of_entry hd hC hR hRq hroots) hC
+    have hC₁ : CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D t (K ++ K₁) :=
+      { hC' with
+        inv := hd'.inv
+        skips := UntrackedSkips.append (fun x hx => hC'.skips x (List.mem_append_left _ hx))
+          (hk₁.untracked fun c o ho => (hC.objs c o ho).1) }
+    have hkeep := fun {c o} (hc : s.view.heap c = some o) (h0 : o.1.rc = 0) =>
+      hs.keep_persistent hC hc h0
+    obtain ⟨K₂, hk₂, c', p', hr₂⟩ := ih (hr₁.call hd).1 (hr₁.laid hd hl) (hr₁.tokens hd hl ht) hC₁
+      (CallReads.next hC.inv.1 hR hb) (hs.readsLaid hW hC hb)
+      (fun g hg => (hroots g hg).imp_right fun ⟨⟨o, ho, h0⟩, hD⟩ => ⟨hkeep ho h0, hD⟩)
+      (fun x hx hq o' ho' => by
+        rcases hb.1 x hx with hx' | hn
+        · obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.present x hq)
+          obtain ⟨o'', ho'', h0⟩ := hkeep ho (hP x hx' hq o ho)
+          rw [ho'] at ho''; cases ho''; exact h0
+        · have := hd.present x hq; simp only [RunState.lift] at this; rw [hn] at this; cases this)
     refine ⟨K₁ ++ K₂, .cons hk₁ hk₂, fun q => c q + c' q, fun q => p q + p' q, ?_⟩
     rw [← List.append_assoc]; exact hr₁.append hr₂
 
@@ -664,22 +862,46 @@ theorem LegalRun.liftOwn {s u : CallState} {tr : List CallState} (h : LegalRun E
 the entry run state**: from `κ`, in the discipline, laid out, with
 well-formed tokens, holding the arguments' references and no storage
 token (the entry state the lift of the call's entry state with no skip
-is, `RunState.lift_entry`), each operation in its domain where it runs
-(`LiftRunOK`), to the lifted last state, the ledger `κ`'s followed by
-the run's skips. -/
+is, `RunState.lift_entry`), under the entry's conditions (`LiftEntry`)
+when the run has an operation, to the lifted last state, the ledger
+`κ`'s followed by the run's skips. -/
 theorem LegalRun.liftOwn_entry {xs : List Nat} {tr : List CallState} {u : CallState}
     (h : LegalRun E G (CallState.entry xs κ.g.V κ.g.rd) tr u) (hd : Discipline Q hf κ)
     (hl : κ.Laid A hf) (ht : κ.g.TokensOK) (hm : κ.mine = argRefs xs) (hmt : ∀ b, ¬ κ.mineTok b)
-    (hok : LiftRunOK Q hf G κ [] (CallState.entry xs κ.g.V κ.g.rd) tr) :
+    (he : tr ≠ [] → LiftEntry A Q hf G κ xs) :
     ∃ K, TraceSkips (CallState.entry xs κ.g.V κ.g.rd) tr K ∧ ∃ c p,
       GRun (OwnStep A Q hf) (OtherStep A Q hf) c p κ (κ.lift K u) := by
-  have he : κ.lift [] (CallState.entry xs κ.g.V κ.g.rd) = κ :=
-    RunState.lift_entry hm (fun q => by have := hd.held_ge q; omega) hmt
-  obtain ⟨K, hK, c, p, hr⟩ := h.liftOwn (Q := Q) (hf := hf) (κ := κ) (K := [])
-    (by rw [he]; exact hd) (by rw [he]; exact hl) (by rw [he]; exact ht) hok
-  rw [he, List.nil_append] at hr
+  have hle : ∀ q, κ.mine q ≤ κ.g.held q := fun q => by have := hd.held_ge q; omega
+  have he₀ : κ.lift [] (CallState.entry xs κ.g.V κ.g.rd) = κ := RunState.lift_entry hm hle hmt
+  cases tr with
+  | nil =>
+    cases h
+    exact ⟨[], .nil _, fun _ => 0, fun _ => 0, by rw [he₀]; exact .done κ⟩
+  | cons t tr =>
+  have he := he (List.cons_ne_nil t tr)
+  obtain ⟨R, hR, hRq⟩ := he.reads
+  have hW : (CallState.entry xs κ.g.V κ.g.rd).ReadsLaid A G [] := by
+    refine ⟨⟨fun a => a ∈ κ.g.D ∨ ¬ Visible hf κ a, hl, fun c o hc _ hx => ?_⟩, he.storage,
+      (fun _ h => by cases h), (fun _ h => by cases h)⟩
+    obtain ⟨hca, hcD⟩ := CallState.Reads.callAccessible_of_discipline hd rfl
+      (fun q hq => hq.elim (fun h => .inl (by simp only [CallState.entry, ← hm] at h; omega))
+        fun h => (he.roots q h).imp (fun h => by omega) id) hc
+    exact hx.elim hcD fun hv => hv hca.visible
+  have hC : CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D
+      (CallState.entry xs κ.g.V κ.g.rd) [] := by
+    refine CallGlobal.entry ?_ (UntrackedSkips.nil _) fun c o ho =>
+      ⟨he.ranges c o ho, by have := (hl.1.ok ho).2; omega⟩
+    have hi := hd.inv
+    rw [List.append_nil]
+    refine GlobalInv.congr_held hi fun q => ?_
+    rw [← hm]; have := hle q; omega
+  obtain ⟨K, hK, c, p, hr⟩ := h.liftOwn (Q := Q) (hf := hf) (κ := κ) hRq (K := [])
+    (by rw [he₀]; exact hd) (by rw [he₀]; exact hl) (by rw [he₀]; exact ht) hC hR hW
+    he.roots he.protect
+  rw [he₀, List.nil_append] at hr
   exact ⟨K, hK, c, p, hr⟩
 
-end Run
+end Entry
+
 
 end LeanObjectModel
