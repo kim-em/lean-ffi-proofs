@@ -392,7 +392,15 @@ callee's frame from its entry, at that view and bytes, holding the
 reference to `g` and nothing else, at which `P` holds. A hypothesis:
 the sequential contract (`CodeSpec.Legal`) does not give it, its
 operations (`CallStep`) including in-place writes, which `OwnStep` does
-not have, and drops in a weaker domain than `OwnStep`'s. -/
+not have, and drops whose domain (`TaskFree`) lacks `OwnStep`'s ledger
+and allocator-backing conditions on what the drop can exhaust (though
+it excludes more tasks: any reachable task with a tracked count, where
+`DropPreGlobal` excludes only those the drop can exhaust). Its entries
+are every state a caller run from `σ` reaches at the call's view and
+bytes, not only the one the composition builds: a sufficient
+hypothesis, which can fail for a composable application (another
+thread's steps reaching the same view and bytes with a different frame
+split). -/
 def CodeRunsAt (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (σ : RunState) (spec : CodeSpec)
     (xs : List Nat) (V : AllocView) (rd : ByteReader) (P : RunState → Prop) : Prop :=
   ∀ c p τ, GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ τ → τ.g.V = V → τ.g.rd = rd →

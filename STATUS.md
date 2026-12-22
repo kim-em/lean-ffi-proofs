@@ -1552,16 +1552,30 @@ and its exit are on main.
     Deriving it from `CodeSpec.Legal` would need: an own step for an
     in-place write (`CallStep.write` has no `OwnStep`; item D adds
     in-place own updates of protected objects, and unprotected
-    exclusive ones need the same); `CallStep.drop` in a domain as
-    strong as `OwnStep`'s (`DropPreGlobal`: the ledger and
-    allocator-backing conditions on what the drop can exhaust, now only
-    `TaskFree`), or those conditions derived at each step from the
+    exclusive ones need the same); `CallStep.drop` with `OwnStep`'s
+    ledger and allocator-backing conditions on what the drop can
+    exhaust (`DropPreGlobal`; `CallStep.drop` has `TaskFree`, which
+    lacks them, though it excludes more tasks: any reachable task with a
+    tracked count, where `DropPreGlobal` excludes only those the drop
+    can exhaust), or those conditions derived at each step from the
     discipline; `CallStep.free` with an exclusive free's own-step
     obligations (`FreeObjectPreGlobal`, `StaleOnly`, allocator
     backing); a read rule (`CallState.Reads`) inside what the callee
     reaches (`CallAccessible`, `CallState.Reads.callAccessible_of_discipline`);
     and a theorem lifting each `CallStep` to `OwnStep`s from a state of
-    the discipline (none exists). The code's end is pinned to the
+    the discipline (none exists). `CodeRunsAt` and `ApplyDom`'s
+    over-return continuation are asked at every state a caller run from
+    the application's entry reaches with the matching fields, not at
+    the states the composition builds, so they are sufficient
+    hypotheses that can be unprovable for a composable application:
+    another thread's steps can reach the same fields with a different
+    split of the references (a `MarkSplit.start` parking a reference,
+    which the next application's `hcom` then counts; a retain and a
+    release moving a reference into the callee's frame, after which
+    `RelyCount` forbids a release the contract names). Indexing them by
+    the composed states (`OverCall.composeRun`'s continuation giving its
+    return state explicitly, the rest's domain carried by
+    `CodeRunsAt`'s witness) is not done. The code's end is pinned to the
     outcome's view and bytes, a sequential end: under interference
     during the code (a release by another thread, as tested) the end is
     the run's, which a contract over the entry view alone cannot name;
