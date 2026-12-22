@@ -1772,7 +1772,9 @@ docs/TRUST.md), a marking in progress recorded in `GState.marks`
 (`Marking`), so that other threads' steps interleave with it:
 - `start`: a thread starts marking `w`, a single-threaded or stuck
   (`isUnshared`) object it holds a reference to, and parks its
-  references (`Marking.parked`, `w`'s among them: `0 < parked w`). The
+  references (`Marking.parked`, `w`'s among them: `0 < parked w`),
+  after the entry guard, which reads `w`'s count (object.cpp:687): its
+  count word reads as its count (`CountWordAt`). The
   objects the walk marks (`MarkSet`) are reserved: none of `Q`, none on
   the deletion list, none reserved by another marking, and private: none
   reached through a reference not parked (`GState.UnparkedReach`, after
@@ -1815,6 +1817,7 @@ inductive MarkSplit (A : AddrProfile) (Q : Nat → Prop) : GState → GState →
       s'.V = s.V → s'.rd = s.rd → s'.held = s.held → s'.L = s.L → s'.D = s.D →
       s'.dels = s.dels → s'.raw = s.raw → s'.resv = s.resv →
       s'.marks = s.marks ++ [⟨w, M, [w], markWorklistInline, [], [], false, parked⟩] →
+      CountWordAt A s.V s.rd w →
       MarkSplit A Q s s'
   | step {s s' : GState} {i : Nat} {r : Marking} {t : MarkWalk} {x : Nat} {rest S : List Nat} :
       s.marks[i]? = some r → r.failed = false → r.todo = x :: rest →
@@ -5229,7 +5232,11 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   its increment (a paused array copy's) is the copying thread's, but is
   not among the references held, so an object of `Q` the caller holds
   with such an increment pending is outside the discipline; any other
-  object, of `Q` or not, may have one.
+  object, of `Q` or not, may have one. So too is such an object while
+  a marking's parked references to it are among `held`: its holders'
+  parking does not make room for the pending increment, and a `start`
+  parking them there is rejected (`OtherStep.notPending`), as a drop of
+  them would be.
 - `present`: every address of `Q` holds an object.
 - `notDeleting`: no object of `Q` is on the deletion worklist.
 - `skipped`: a skipped increment of an object of `Q` is at an untracked
@@ -5331,8 +5338,9 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   (`done`) it reserves; and the other threads reach none of it through
   the references they use (`OtherAccessible`), nor do the deletions in
   progress (`DelAccess`); and what they marked is shared by count
-  (`markedShared`: a record names only objects its walk marked, so a
-  `finish` publishes shared objects). At the call's entry with no
+  (`markedShared`: so a `finish` publishes only shared objects; a count
+  fact, not a provenance one: another step may have made a marked object
+  shared too). At the call's entry with no
   marking in progress these hold trivially.
 Persistent objects of `Q` need nothing: no step changes them. -/
 structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop where
@@ -5366,7 +5374,8 @@ structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop
   reach it through the references they use, nor do the deletions in progress. -/
   reservedPrivate : ∀ x, s.g.Reserved x → ¬ OtherAccessible hf s x ∧ ¬ DelAccess s x
   /-- What the markings marked is shared by count: its count is one `lean_mark_mt`
-  wrote, so a record names only objects its walk marked. -/
+  wrote or another step's sharing, so a `finish` publishes only shared
+  objects (a count fact, not a claim on who marked them). -/
   markedShared : ∀ x, s.g.Marked x → ∃ o, s.g.V.heap x = some o ∧ isUnshared o.1.rc = false
 
 /-- The call's and the caller's references are among the threads'. -/

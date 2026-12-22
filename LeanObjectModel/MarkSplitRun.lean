@@ -239,7 +239,8 @@ root, and either tracking the sequential walk (not failed) or failed in
 def MarkSplit.SoloAt (i root : Nat) (V₀ : AllocView) (rd₀ : ByteReader) (s : GState) : Prop :=
   ∃ r, s.marks[i]? = some r ∧ r.root = root ∧
     ((r.failed = false ∧ r.Tracks V₀ rd₀ s.V s.rd) ∨
-      (r.failed = true ∧ ∃ k, MarkResults isUnshared markMtRc root V₀ rd₀ (.failed k s.V s.rd)))
+      (r.failed = true ∧
+        MarkResults isUnshared markMtRc root V₀ rd₀ (.failed r.reqs.length s.V s.rd)))
 
 /-- A run alone keeps `SoloAt`: each iteration keeps the record tracked
 (`Marking.Tracks.iter`), a failing one leaves the `failed` state
@@ -264,7 +265,9 @@ theorem MarkSplit.Solo.soloAt {Q : Nat → Prop} {i root : Nat} {V₀ : AllocVie
       · exact ⟨_, hout, hroot, .inl ⟨hfl, (htr.iter hw' hsep hst hW).2.2⟩⟩
       · have := htr.failed hw' hsep hst hreq hW
         rw [hroot] at this
-        exact ⟨_, hout, hroot, .inr ⟨rfl, _, this⟩⟩
+        refine ⟨_, hout, hroot, .inr ⟨rfl, ?_⟩⟩
+        have hk : (t.reqs.take k).length = k := by rw [List.length_take]; omega
+        simp only [hk]; exact this
     · rw [hfl] at hf; cases hf
 
 /-- An encoded heap's objects' count words are apart: distinct objects
@@ -316,13 +319,14 @@ theorem MarkSplit.realize_ret {Q : Nat → Prop} {i : Nat} {s s' : GState} {r r'
 sequential contract's failure**: from a fresh record at `i` over `s.V`
 and `s.rd`, a run of its iterations alone reaching a failed record
 (`MarkSplit.fail`'s) leaves `MarkResults`' `failed` state for some
-request from `s.V` and `s.rd`, the state a caller catching
-`std::bad_alloc` sees. -/
+request the record names as its last (`r'.reqs.length`: `MarkSplit.fail`
+keeps the requests up to the failing one) from `s.V` and `s.rd`, the
+state a caller catching `std::bad_alloc` sees. -/
 theorem MarkSplit.realize_failed {Q : Nat → Prop} {i : Nat} {s s' : GState} {r r' : Marking}
     (hE : Encodes A s.V.heap s.rd)
     (hi : s.marks[i]? = some r) (hr : r.Fresh) (h : MarkSplit.Solo A Q i s s')
     (hi' : s'.marks[i]? = some r') (hf : r'.failed = true) :
-    ∃ k, MarkResults isUnshared markMtRc r.root s.V s.rd (.failed k s'.V s'.rd) := by
+    MarkResults isUnshared markMtRc r.root s.V s.rd (.failed r'.reqs.length s'.V s'.rd) := by
   obtain ⟨r₁, hi₁, -, hcase⟩ :=
     h.soloAt (hE.scalar_none) hE.countApart ⟨r, hi, rfl, .inl ⟨hr.2.2.2.2, hr.tracks s.V s.rd⟩⟩
   rw [hi'] at hi₁

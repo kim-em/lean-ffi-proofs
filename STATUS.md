@@ -1472,7 +1472,8 @@ and its exit are on main.
     references): another thread's
     `lean_mark_mt` split into the iterations of its loop
     (object.cpp:681-745), recorded in `GState.marks`, paused at any
-    iteration. `start` parks the marking thread's references and
+    iteration. `start`, after the entry guard's read of the root's
+    count (`CountWordAt`), parks the marking thread's references and
     reserves what the walk will mark, private to it (reached through no
     reference not parked, nor from the deletion list); `step` is one
     `MarkStep`, its count write and a sticky reset's correction in the
@@ -1481,8 +1482,8 @@ and its exit are on main.
     growth request, the record kept as failed with its reservation and
     parked references, its worklist freed and its requests those up to
     the `k`-th; `finish` publishes the marked objects, which the
-    discipline keeps shared by count (`markedShared`, so a record at run
-    entry names only objects its walk marked). Other threads' steps reach objects
+    discipline keeps shared by count (`markedShared`, so a `finish` publishes
+    only shared objects; a count fact, not who marked them). Other threads' steps reach objects
     through the references they use (`OtherAccessible`, the parked ones
     excluded), change no reserved object but by the marking's own step,
     and publish no `Marked` object; `GState.Sees` takes no marked object
@@ -1493,7 +1494,8 @@ and its exit are on main.
     premises the discipline's `reservedLive` and `reservedPrivate`
     (`MarkSplit.parking`, `OtherStep.reservedPrivate`); a run of a
     marking's own steps alone, from its start, realizes `MarkResults`'
-    `ret` state at its finish and its `failed` state at a caught failure
+    `ret` state at its finish and its `failed` state at a caught failure,
+    at the request the failed record names,
     (`MarkSplit.realize_ret`, `MarkSplit.realize_failed`,
     `MarkSplitRun.lean`), from a fresh record over a start whose whole
     heap is encoded (`Encodes A s.V.heap s.rd`, stronger than the run's
@@ -1504,7 +1506,9 @@ and its exit are on main.
     slot in a shared object by any `EnvStep` (`EnvStep.shares`), the walk
     resumed to its finish, after which `GState.Sees` reaches the root; a
     drop of a parked reference rejected; a caught failure realizing
-    `MarkResult.failed`, its array likewise unpublishable.
+    `MarkResult.failed`, its array likewise unpublishable; of two
+    growth requests in one iteration, the first failing, the record
+    naming that one alone and realizing `.failed 1` (`caught_first`).
   - A call's operations over the global invariant
     (`CallGlobal.lean`), sequential: each operation of a call
     (`CallStep`), under its own ledger condition at the state where it
