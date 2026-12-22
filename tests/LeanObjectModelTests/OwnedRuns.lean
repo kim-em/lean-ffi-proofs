@@ -16,9 +16,12 @@ Non-vacuity of `OwnedFootprint.lean`'s derived forms (`GRun.ownedKept`,
 holds beside it: the box of `7` at 0x80, multi-threaded at count `-1`,
 the caller's one reference, protected (`Q`). `apply_oversat` of the
 closure `mC` (count `-2`, the call's reference and another thread's) to
-two scalars nests the identity's run, and inside it, in the contract's
-own segment, the other thread releases its reference (`OtherStep`, the
-count to `-1`); the drop after the call frees `mC`. Over that run, with
+two scalars nests a callee frame's run (`OverCall.composeRun`), and
+inside it, in the contract's own segment, the other thread releases its
+reference (`OtherStep`, the count to `-1`); the drop after the call
+frees `mC`. (A composition with another thread's step, not a run
+witnessing the identity's contract outcome: the release changes the
+view, which `idSpec` keeps.) Over that run, with
 nothing assumed of the other threads nor of the reader:
 - the shapes of the box's owned footprint are kept, no `stale` entry
   from it is on the ledger, and its footprint is clean at both ends;

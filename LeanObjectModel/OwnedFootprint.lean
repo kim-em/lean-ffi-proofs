@@ -98,8 +98,10 @@ other threads needs over the owned reach.
   other threads' steps inside the code's run `CodeRunsAt` gives), interleaved with `OtherStep`s, from a
   state of the discipline, for a word the caller holds whose footprint
   it protects: the other threads' side (`henv`), the later ledger's
-  bound (`hs`) at every state reached, and the reader's publication at
-  the end (the run's own bytes) are derived, not assumed.
+  bound (`hs`) at every state reached, and, given the layout at entry
+  (`s₀.Laid`: the discipline constrains ownership, not the bytes), the
+  publication of the run's own bytes at the end are derived, not
+  assumed.
 
 The heap-level forms (`Interleaved`) do not carry the ledger: `EnvRC`
 picks each step's RC state afresh, so a later segment's ledger is not
@@ -615,8 +617,10 @@ derived, for a word `w` the caller holds whose footprint it protects
 - the bound on a later ledger (`hs`), at every state the run reaches
   (`GRun.stale_owned`), which is what the frame bridges ask
   (`GRun.sameShape_globalFrame`: a frame from a state the run reaches,
-  over that state's ledger, keeps the entry owned footprint's shapes);
-- the reader's publication at the end: the run's own bytes encode what
+  over that state's ledger, whose references outside the call count `w`,
+  keeps the entry owned footprint's shapes);
+- given the layout at entry (`s₀.Laid`), the publication at the end:
+  the run's own bytes encode what
   `w` reaches, and a field of it (`GRun.valueAt_owned_run`,
   `GRun.valueAt_field_run`, through `GRun.laid`), and for an application,
   its output bytes (`ApplyAux.valueAt_kept`);
@@ -697,7 +701,10 @@ footprint**: `GlobalFrame.sameShape_ownedFootprint` at the state `s₁` a
 run of the call's own steps among the other threads' reaches from `s₀`,
 the frame over `s₁`'s own ledger, with both its premises on the
 segment's state (the shapes at `s₁` those at entry, `hsh`; the `stale`
-bound, `hs`) derived from the run. -/
+bound, `hs`) derived from the run. The frame's own references outside
+the call (`ext`) must still count `w` (`hext`): the run's `hf` says
+nothing of an unrelated frame's, and a frame with `ext` zero protects
+nothing. -/
 theorem GRun.sameShape_globalFrame {ext : Nat → Nat} {resv : List (Nat × Nat)} {V' : AllocView}
     {rd' : ByteReader} {s₁ : RunState} (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s₀ s₁)
     (hd : Discipline Q hf s₀) (hw : ¬ IsScalar w → 0 < hf w)
