@@ -26,6 +26,36 @@ consumes and produces:
   call's new token), its bytes written (`AllocStep.init`) and the block
   adopted as the object (`AllocStep.adopt`), whose end view is the
   contract's `V.addObj r o` (`AllocView.publish_allocated`);
+- `IncEach` as one `lean_inc_ref` per element (`OwnStep.incEachRun`),
+  each an `IncRefN` primitive, and `SharedBig` (scratch, then the
+  result's increment) and `BigResult` (a small result, a fresh big
+  number or a shared one);
+- `ReleaseClosure`: an exclusive closure freed (`Prim.freeObject`), a
+  shared one's fixed arguments incremented and the closure dropped
+  (`Prim.decRef` with its deletion; `OwnStep.decRefRun`);
+- `OverCall` and `OverReturn`: the release before the call; or an
+  exclusive closure retired (`OwnStep.retireRun`, `AllocStep.retire`, one
+  atomic step, with no ledger entry from it by the discipline,
+  `Discipline.noSrc_of_mine`) and its block freed after the call
+  (`AllocStep.free`, the call's token); or a shared one's fixed arguments
+  incremented and the closure dropped after the call;
+- `DecodeDecimalLit`: the drop of the string, then the number and the
+  `some` cell, fresh;
+- `FixArgs` in the runtime's order (apply.cpp:13-37): the closure's block
+  allocated and written (`OwnStep.allocInitRun`), `f` released while the
+  block is pending, then the block adopted (`OwnStep.adoptRun`). The
+  contract states the release with the closure added; with the block
+  pending the release is the same (`ReleaseClosure.toPending`): the
+  deletion loop never reaches the fresh address, which no object the
+  drop can exhaust refers to (`Deletion.of_set`, `delLoop_set`).
+
+Each run's primitives' domains are premises at the states they run in.
+The big-number runs are at the call's granularity, its temporaries
+scratch storage: that rests on the trusted interference assumption for
+big-number calls (`BigTempQuiet`, through `BigTempQuiet.project`,
+`BigTemp.lean`), which concerns the finer model's window of states and
+so is not a premise of these lemmas, but the justification of the
+granularity they are stated at.
 -/
 
 @[expose] public section
