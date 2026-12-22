@@ -1297,6 +1297,36 @@ theorem incStep {rd : ByteReader} (hV : V₀.WF A rd) :
     subst this
     exact .inr (.root (.inl (show 0 < 0 + caller 0x40 by decide)))
 
+/-- The adoption of the block as `P`. -/
+theorem adoptStep {rd : ByteReader} (hV : V₀.WF A rd) :
+    AllocStep A (fun q => P.2.refs.count q) (single 0x400) (u₁ rd).g (u₂ rd).g := by
+  have hobj : ObjAt A rd 0x400 P := hV.1.objAt (show V₀.heap 0x400 = some P from rfl)
+  have hobj' : ObjAt A (setRcBytes rd (-4)) 0x400 P := hobj.frame fun x h1 _ => by
+    simp only [setRcBytes]; split
+    · omega
+    · rfl
+  have hcnt : ∀ q, P.2.refs.count q = if q = 0x40 then 1 else 0 := fun q => by
+    by_cases h : q = 0x40
+    · subst h; decide
+    · rw [show P.2.refs = [0x40] by decide, ite_eq_right_of_eq_false _ _ (eq_false h)]
+      exact List.count_eq_zero.mpr fun hm => h (List.mem_singleton.mp hm)
+  refine .adopt (p := 0x400) (o := P) (by simp [u₁, P_extent, blk]) (by simp [u₁, Wp, P_extent, blk])
+      (show Hb (-4) 0x400 = none from Hb_ne _ (by decide)) hobj.2.1 rfl (fun q => ?_) rfl rfl ?_ rfl rfl
+      rfl (show ([] : List (Nat × Nat)) = [blk].erase (0x400, P.extent) by rw [P_extent]; decide)
+      rfl trivial
+  · rw [hcnt]; show _ ≤ heldOf [(0x40, 4)] q
+    by_cases h : q = 0x40
+    · subst h; decide
+    · simp [h]
+  · funext q
+    show heldOf [(0x400, 1), (0x40, 3)] q = heldOf [(0x40, 4)] q + single 0x400 q - P.2.refs.count q
+    rw [hcnt]
+    by_cases h1 : q = 0x400
+    · subst h1; decide
+    by_cases h2 : q = 0x40
+    · subst h2; decide
+    · simp [heldOf2 h1 h2, heldOf1 h2, single_ne h1, h2]
+
 /-- The store: the block adopted as `P`, holding the call's temporary. -/
 theorem storeStep {rd : ByteReader} (hV : V₀.WF A rd) :
     OwnStep A Q caller (fun q => P.2.refs.count q) (single 0x400) (u₁ rd) (u₂ rd) := by
@@ -1310,23 +1340,8 @@ theorem storeStep {rd : ByteReader} (hV : V₀.WF A rd) :
     · subst h; decide
     · rw [show P.2.refs = [0x40] by decide, ite_eq_right_of_eq_false _ _ (eq_false h)]
       exact List.count_eq_zero.mpr fun hm => h (List.mem_singleton.mp hm)
-  refine .alloc (.adopt (p := 0x400) (o := P) (by simp [u₁, P_extent, blk]) (by simp [u₁, Wp, P_extent, blk])
-      (show Hb (-4) 0x400 = none from Hb_ne _ (by decide)) hobj.2.1 rfl (fun q => ?_) rfl rfl ?_ rfl rfl
-      rfl (show ([] : List (Nat × Nat)) = [blk].erase (0x400, P.extent) by rw [P_extent]; decide)
-      rfl trivial)
+  refine .alloc (adoptStep hV)
     (fun q => ?_) ?_ (fun b hb hnm => ?_) ?_ rfl (fun x o hx hx' => ?_) (fun x o hq _ _ => ?_) rfl
-  · rw [hcnt]; show _ ≤ heldOf [(0x40, 4)] q
-    by_cases h : q = 0x40
-    · subst h; decide
-    · simp [h]
-  · funext q
-    show heldOf [(0x400, 1), (0x40, 3)] q = heldOf [(0x40, 4)] q + single 0x400 q - P.2.refs.count q
-    rw [hcnt]
-    by_cases h1 : q = 0x400
-    · subst h1; decide
-    by_cases h2 : q = 0x40
-    · subst h2; decide
-    · simp [heldOf2 h1 h2, heldOf1 h2, single_ne h1, h2]
   · rw [hcnt]; show _ ≤ heldOf [(0x40, 1)] q
     by_cases h : q = 0x40
     · subst h; decide
@@ -1448,9 +1463,9 @@ theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
           rw [show incRefN (-3) 1 = -4 by decide, setRc_Hb])
       (by show ([] : List InFlight) = [] ++ tempEntry 0x40 (-3) true; decide)
   have r₂ : TempRun A Q caller 0x40 (u₀ rd) [] 0 log₁ [0x400] 0 (u₂ rd) :=
-    .store (n := 0) (k := 1) (o' := P) r₁ (storeStep hV) (by decide)
+    .store (n := 0) (k := 1) (o' := P) r₁ (storeStep hV) (adoptStep hV) (by decide)
       (show Hb (-4) 0x400 = none from Hb_ne _ (by decide)) rfl rfl
-      (fun _ => rfl) (fun _ => rfl) (by decide)
+      (fun _ => rfl) (fun _ => rfl) (by decide) (by decide)
       (fun x hx => by show V₂.heap x = Hb (-4) x; rw [V₂_heap, ite_eq_right_of_eq_false _ _ (eq_false hx)])
       rfl (fun _ h => nomatch h)
   exact .env r₂ (envStep hV)
@@ -1460,7 +1475,7 @@ theorem run {rd : ByteReader} (hV : V₀.WF A rd) :
     TempRun A Q caller 0x40 (u₀ rd) [] 0 log [] 0 (u₄ rd) := by
   have h := TempRun.dropStored (q := 0x400) (o := P) (oa := box (-3)) (run₃ hV) (dropStep hV)
     (List.mem_singleton_self _) (fun _ => rfl) (fun _ => rfl) rfl
-    (show H₁ 0x400 = none by decide) (fun _ h1 h2 => absurd (List.mem_singleton.mp h1) h2) rfl
+    (show H₁ 0x400 = none by decide) (by decide) (fun _ h1 h2 => absurd (List.mem_singleton.mp h1) h2) rfl
     ⟨box (-2), 0, show H₁ 0x40 = _ by decide, by decide⟩
     ⟨[], by simp [u₄, u₃], fun y => by
       rw [show tempLogSkips 0x40 (decLog (box (-3)).1.rc (P.2.refs.count 0x40)) = [] by decide]
@@ -1684,21 +1699,20 @@ theorem incStep {rd : ByteReader} (hV : Vd.WF A rd) :
     subst this
     exact .inr (.root (.inl (show 0 < 0 + caller 0x40 by decide)))
 
-/-- The store: the block adopted as `P`, holding the call's temporary. -/
-theorem storeStep {rd : ByteReader} (hV : Vd.WF A rd) :
-    OwnStep A Q caller (fun q => P.2.refs.count q) (single 0x400) (u₁ rd) (u₂ rd) := by
+/-- The adoption of the block as `P`. -/
+theorem adoptStep {rd : ByteReader} (hV : Vd.WF A rd) :
+    AllocStep A (fun q => P.2.refs.count q) (single 0x400) (u₁ rd).g (u₂ rd).g := by
   have hobj : ObjAt A rd 0x400 P := hV.1.objAt (show Vd.heap 0x400 = some P from rfl)
   have hcnt : ∀ q, P.2.refs.count q = if q = 0x40 then 1 else 0 := fun q => by
     by_cases h : q = 0x40
     · subst h; decide
     · rw [show P.2.refs = [0x40] by decide, ite_eq_right_of_eq_false _ _ (eq_false h)]
       exact List.count_eq_zero.mpr fun hm => h (List.mem_singleton.mp hm)
-  refine .alloc (.adopt (p := 0x400) (o := P) (by simp [u₁, P_extent, blk])
+  refine .adopt (p := 0x400) (o := P) (by simp [u₁, P_extent, blk])
       (by simp [u₁, Wp, P_extent, blk])
       (show Hb r₁ 0x400 = none from Hb_ne _ (by decide)) hobj.2.1 rfl (fun q => ?_) publish_eq.symm rfl
       ?_ rfl rfl rfl (show ([] : List (Nat × Nat)) = [blk].erase (0x400, P.extent) by rw [P_extent]; decide)
-      rfl trivial)
-    (fun q => ?_) ?_ (fun b hb hnm => ?_) ?_ rfl (fun x o hx hx' => ?_) (fun x o hq _ _ => ?_) rfl
+      rfl trivial
   · rw [hcnt]; show _ ≤ heldOf [(0x40, N)] q
     by_cases h : q = 0x40
     · subst h; rw [heldOf_self]; decide
@@ -1711,6 +1725,18 @@ theorem storeStep {rd : ByteReader} (hV : Vd.WF A rd) :
     by_cases h2 : q = 0x40
     · subst h2; decide
     · simp [heldOf2 h1 h2, heldOf1 h2, single_ne h1, h2]
+
+/-- The store: the block adopted as `P`, holding the call's temporary. -/
+theorem storeStep {rd : ByteReader} (hV : Vd.WF A rd) :
+    OwnStep A Q caller (fun q => P.2.refs.count q) (single 0x400) (u₁ rd) (u₂ rd) := by
+  have hobj : ObjAt A rd 0x400 P := hV.1.objAt (show Vd.heap 0x400 = some P from rfl)
+  have hcnt : ∀ q, P.2.refs.count q = if q = 0x40 then 1 else 0 := fun q => by
+    by_cases h : q = 0x40
+    · subst h; decide
+    · rw [show P.2.refs = [0x40] by decide, ite_eq_right_of_eq_false _ _ (eq_false h)]
+      exact List.count_eq_zero.mpr fun hm => h (List.mem_singleton.mp hm)
+  refine .alloc (adoptStep hV)
+    (fun q => ?_) ?_ (fun b hb hnm => ?_) ?_ rfl (fun x o hx hx' => ?_) (fun x o hq _ _ => ?_) rfl
   · rw [hcnt]; show _ ≤ heldOf [(0x40, 1)] q
     by_cases h : q = 0x40
     · subst h; decide
@@ -1848,15 +1874,15 @@ theorem run {rd : ByteReader} (hV : Vd.WF A rd) :
       (by show Hb r₁ = (Hb r₀).setRc 0x40 (incRefN r₀ 1); rw [incr, setRc_Hb])
       (by show ([] : List InFlight) = [] ++ tempEntry 0x40 r₀ true; decide)
   have r₂ : TempRun A Q caller 0x40 (u₀ rd) [] 0 log₁ [0x400] 0 (u₂ rd) :=
-    .store (n := 0) (k := 1) (o' := P) r₁' (storeStep hV) (by decide)
+    .store (n := 0) (k := 1) (o' := P) r₁' (storeStep hV) (adoptStep hV) (by decide)
       (show Hb r₁ 0x400 = none from Hb_ne _ (by decide)) rfl rfl
-      (fun _ => rfl) (fun _ => rfl) (by decide)
+      (fun _ => rfl) (fun _ => rfl) (by decide) (by decide)
       (fun x hx => by
         show Vd.heap x = Hb r₁ x; rw [Vd_heap, ite_eq_right_of_eq_false _ _ (eq_false hx)])
       rfl (fun _ h => nomatch h)
   have h := TempRun.dropStored (q := 0x400) (o := P) (oa := bx r₁) r₂ (dropStep hV)
     (List.mem_singleton_self _) (fun _ => rfl) (fun _ => rfl) rfl
-    (show Hb r₁ 0x400 = none from Hb_ne _ (by decide)) (fun _ h1 h2 => absurd (List.mem_singleton.mp h1) h2)
+    (show Hb r₁ 0x400 = none from Hb_ne _ (by decide)) (by decide) (fun _ h1 h2 => absurd (List.mem_singleton.mp h1) h2)
     rfl ⟨bx r₁, 0, rfl, by decide⟩
     ⟨[.skippedDrop 0x40], by simp [u₃, u₂], fun y => by
       rw [show tempLogSkips 0x40 (decLog (bx r₁).1.rc (P.2.refs.count 0x40)) = [.skippedDrop 0x40]
