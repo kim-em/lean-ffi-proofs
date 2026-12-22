@@ -54,7 +54,7 @@ state its executions obey the operation rules of decision 26 b′
 (`CallRules.lean`, through `CodeSpec.Legal`) within its resource bound,
 and each returns or ends in a resource failure (`CodeSpec.Progress`);
 under the allocator and termination premises it returns from an entry
-with room for its bound (`CodeSpec.returns`, `apply1_returns`). So code
+with room for its bound (`CodeSpec.returns_events`, `apply1_returns_events`). So code
 that allocates its result can be an `IsFun`. Its captures may be heap
 objects: the code may assume a capture invariant, local to what the
 captures reach (`CapturesLocal`), which holds now and which the release
@@ -66,7 +66,7 @@ there a compatible entry of the code (`CallEntry`) with room for the
 code's bound, which makes `AcceptsN` substantive
 (`IsFunN.accepts_of_callable`); a return at each call it makes asks for
 room at every callee entry its precondition reaches (`RoomAfter`,
-`applyN_returns_on`, `apply_overN_first_returns`). `apply1_callPost` derives the code's
+`applyN_returns_on_events`, `apply_overN_first_returns_events`). `apply1_callPost` derives the code's
 entry state from the caller's (`ReleaseClosure.entryOK`, at any count)
 and gives the rules' summary (`CallPost.summary`) at an application.
 `apply1_correct` is the statement an extern applying a closure argument
@@ -720,7 +720,7 @@ allocator premise (`AllocServesE`): from an entry with one free gap of
 its bound, an execution asking for at most the bound in total is
 served, and so returns or ends in a failed mark, whose worklist
 requests are `new[]`'s, which the premise does not promise
-(`CodeSpec.returns`; SPILLSERVE). Two blocks live together are counted
+(`CodeSpec.returns_events`; SPILLSERVE). Two blocks live together are counted
 together (`ICallObs.demand`), so a gap that holds each alone
 but not both is not room. The bound is relocation-invariant
 (`CodeSpec.bound_relocated`), so a spec cannot pick it from where its
@@ -989,7 +989,7 @@ premise here excludes; the C++ allocator's premise that discharges it,
 beside this theorem, is queued as SPILLSERVE. The execution is the
 code's actual one under the adapter's projection obligation, and exists
 under the termination premise (docs/TRUST.md). -/
-theorem CodeSpec.returns {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView} {rd : ByteReader}
+theorem CodeSpec.returns_events {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView} {rd : ByteReader}
     {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)} {M : AllocRel}
     (hL : spec.Legal E args V rd) (hP : spec.Progress A args V rd) (hx : spec.Exec args V rd io out)
     (hA : AllocServesE A (CallState.entry args V rd) spec.globals (spec.bound args V.heap) M)
@@ -1012,11 +1012,11 @@ theorem CodeSpec.returns {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} 
         (Nat.le_trans (ICallObs.grants_oom_le_demand hpost.2.1 he) hd) (hF.2 n he)).elim
 
 /-- **The return guarantee for an observation of operations**
-(`CodeSpec.returns` at `obs.toI`): an execution with no mark returns,
+(`CodeSpec.returns_events` at `obs.toI`): an execution with no mark returns,
 under the allocator premise over its operations (`AllocServes`) and its
 following the allocator (`CallObs.Follows`), with its observation the
 sequential contract's (`CallPost`). -/
-theorem CodeSpec.returns_toI {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView}
+theorem CodeSpec.returns {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView}
     {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)} {M : AllocRel}
     (hL : spec.Legal E args V rd) (hP : spec.Progress A args V rd)
     (hx : spec.Exec args V rd obs.toI out)
@@ -1050,7 +1050,7 @@ counts nothing, though its block is the allocator's minimum and live
 until freed), and an abort would be a refused request, an ordinary one
 or a mark's worklist growth (at least 256 bytes,
 `MarkFailRet.request_pos`). -/
-theorem CodeSpec.returns_of_bound_zero {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView}
+theorem CodeSpec.returns_of_bound_zero_events {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView}
     {rd : ByteReader} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
     (hL : spec.Legal E args V rd) (hP : spec.Progress A args V rd) (hx : spec.Exec args V rd io out)
     (h0 : spec.bound args V.heap = 0) :
@@ -1074,15 +1074,15 @@ theorem CodeSpec.returns_of_bound_zero {E : RuntimeEnv A} {spec : CodeSpec} {arg
           (hpost.1.requests_ok.2 n he).1
     omega
 
-/-- `CodeSpec.returns_of_bound_zero` for an observation of operations,
+/-- `CodeSpec.returns_of_bound_zero_events` for an observation of operations,
 with its observation the sequential contract's (`CallPost`). -/
-theorem CodeSpec.returns_of_bound_zero_toI {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat}
+theorem CodeSpec.returns_of_bound_zero {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat}
     {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
     (hL : spec.Legal E args V rd) (hP : spec.Progress A args V rd)
     (hx : spec.Exec args V rd obs.toI out) (h0 : spec.bound args V.heap = 0) :
     ∃ r V' rd', out = .ok (r, V', rd') ∧
       CallPost E spec.globals spec.policy args V rd obs (.ok (r, V', rd')) :=
-  let ⟨r, V', rd', e, h⟩ := CodeSpec.returns_of_bound_zero hL hP hx h0
+  let ⟨r, V', rd', e, h⟩ := CodeSpec.returns_of_bound_zero_events hL hP hx h0
   ⟨r, V', rd', e, h.callPost⟩
 
 /-- The code `spec` accepts the fixed arguments `fixed` and one more
@@ -2630,7 +2630,7 @@ count) is `io` (the termination premise), returns where the state after
 the release has one free gap of the code's bound and the allocator
 serves that execution (`AllocServesE`); its result represents `g`
 applied to `xs`. -/
-theorem applyN_returns {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
+theorem applyN_returns_events {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
     {F : CallFrame} {V V₁ : AllocView} {rd rd₁ : ByteReader} {f : Nat} {ws : List Nat}
     {g : ReprTy.Fun ts β} {xs : ReprTy.Args ts} {hdr : ObjHdr} {fn : Nat} {fixed : List Nat}
     {spec : CodeSpec} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
@@ -2658,15 +2658,15 @@ theorem applyN_returns {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRe
   obtain ⟨hE₁, hΓ₁, hw, hsh, hax₁⟩ :=
     ReleaseClosure.callEntry (H := V.heap) (xs := xs) hp ho (fun _ _ => rfl) hentry hΓ ha' ha hrel
   obtain ⟨-, hL, hP⟩ := hacc.2.2 xs ws V₁ rd₁ F hx hax₁ hw (hloc _ _ hsh hcap) hΓ₁ hE₁
-  rcases CodeSpec.returns hL hP hexec hA hF hroom with ⟨r, V', rd', rfl, hcp⟩ | hmf
+  rcases CodeSpec.returns_events hL hP hexec hA hF hroom with ⟨r, V', rd', rfl, hcp⟩ | hmf
   · exact .inl ⟨r, V', rd', rfl, hcp, hc xs ws V₁ rd₁ r V' rd' hx hax₁ (hloc _ _ hsh hcap) hΓ₁ ⟨io, hexec⟩⟩
   · exact .inr hmf
 
-/-- `applyN_returns` for an execution observed as operations alone
+/-- `applyN_returns_events` for an execution observed as operations alone
 (`obs.toI`), under the allocator premise over operations
 (`AllocServes`): no mark, so it returns, its observation a legal run's
 (`CallPost`). -/
-theorem applyN_returns_toI {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
+theorem applyN_returns {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
     {F : CallFrame} {V V₁ : AllocView} {rd rd₁ : ByteReader} {f : Nat} {ws : List Nat}
     {g : ReprTy.Fun ts β} {xs : ReprTy.Args ts} {hdr : ObjHdr} {fn : Nat} {fixed : List Nat}
     {spec : CodeSpec} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
@@ -2693,7 +2693,7 @@ theorem applyN_returns_toI {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [Le
   obtain ⟨hE₁, hΓ₁, hw, hsh, hax₁⟩ :=
     ReleaseClosure.callEntry (H := V.heap) (xs := xs) hp ho (fun _ _ => rfl) hentry hΓ ha' ha hrel
   obtain ⟨-, hL, hP⟩ := hacc.2.2 xs ws V₁ rd₁ F hx hax₁ hw (hloc _ _ hsh hcap) hΓ₁ hE₁
-  obtain ⟨r, V', rd', rfl, hcp⟩ := CodeSpec.returns_toI hL hP hexec hA hF hroom
+  obtain ⟨r, V', rd', rfl, hcp⟩ := CodeSpec.returns hL hP hexec hA hF hroom
   exact ⟨r, V', rd', rfl, hcp, hc xs ws V₁ rd₁ r V' rd' hx hax₁ (hloc _ _ hsh hcap) hΓ₁ ⟨obs.toI, hexec⟩⟩
 
 /-- **An application returns** (decision 45): `lean_apply_1(f, a)` on a
@@ -2705,7 +2705,7 @@ has one free gap of the code's bound and the allocator serves that
 execution (`AllocServesE`, the allocator premise); its result represents
 `g x`. Room is judged at the callee's entry, after the release, and is
 portable: the bound is relocation-invariant (`CodeSpec.bound_relocated`). -/
-theorem apply1_returns {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
+theorem apply1_returns_events {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
     {F : CallFrame} {V V₁ : AllocView} {rd rd₁ : ByteReader}
     {f a : Nat} {g : α → β} {x : α} {hdr : ObjHdr} {fn : Nat} {fixed : List Nat}
     {spec : CodeSpec} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
@@ -2723,14 +2723,14 @@ theorem apply1_returns {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr
       SCallPost E spec.globals spec.policy (fixed ++ [a]) V₁ rd₁ io (.ok (r, V', rd')) ∧
       LeanRepr.boxed V'.heap (g x) r) ∨
     ∃ w prior n V' rd', io.ending = some (.markFailed w prior n V' rd') :=
-  applyN_returns (ts := [ReprTy.of α]) (xs := (x, ())) (ws := [a]) hf ⟨hx, trivial⟩
+  applyN_returns_events (ts := [ReprTy.of α]) (xs := (x, ())) (ws := [a]) hf ⟨hx, trivial⟩
     (fun H hH => ⟨a, [], rfl, ha H fun d hd => hH d ⟨a, List.mem_singleton_self a, hd⟩, rfl⟩)
     (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') hentry hΓ ho hs hrel hexec
     hA hF hroom
 
-/-- `apply1_returns` for an execution observed as operations alone
+/-- `apply1_returns_events` for an execution observed as operations alone
 (`obs.toI`, `AllocServes`): it returns. -/
-theorem apply1_returns_toI {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
+theorem apply1_returns {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
     {F : CallFrame} {V V₁ : AllocView} {rd rd₁ : ByteReader}
     {f a : Nat} {g : α → β} {x : α} {hdr : ObjHdr} {fn : Nat} {fixed : List Nat}
     {spec : CodeSpec} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
@@ -2747,7 +2747,7 @@ theorem apply1_returns_toI {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [Lean
     ∃ r V' rd', out = .ok (r, V', rd') ∧
       CallPost E spec.globals spec.policy (fixed ++ [a]) V₁ rd₁ obs (.ok (r, V', rd')) ∧
       LeanRepr.boxed V'.heap (g x) r :=
-  applyN_returns_toI (ts := [ReprTy.of α]) (xs := (x, ())) (ws := [a]) hf ⟨hx, trivial⟩
+  applyN_returns (ts := [ReprTy.of α]) (xs := (x, ())) (ws := [a]) hf ⟨hx, trivial⟩
     (fun H hH => ⟨a, [], rfl, ha H fun d hd => hH d ⟨a, List.mem_singleton_self a, hd⟩, rfl⟩)
     (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') hentry hΓ ho hs hrel hexec
     hA hF hroom
@@ -2786,10 +2786,10 @@ def OverCallBound (rf : Bool) (S : CodeSpecs) (f : Nat) (args : List Nat) (V : A
     S fn = some spec ∧ OverCall rf f hdr fn (fixed.length + args.length) fixed n V rd V₀ rd₀ ∧
     B = spec.bound (fixed ++ args) V₀.heap
 
-/-- **A binding's return promise** (decision 45): `apply1_returns` from
+/-- **A binding's return promise** (decision 45): `apply1_returns_events` from
 any caller state the binding's precondition `P` admits, with the room
 from `RoomAfter` at the release the application makes. -/
-theorem apply1_returns_on {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
+theorem apply1_returns_on_events {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
     {F : CallFrame} {P : AllocView → ByteReader → Prop} {V V₁ : AllocView}
     {rd rd₁ : ByteReader} {f a : Nat} {g : α → β} {x : α} {hdr : ObjHdr} {fn : Nat}
     {fixed : List Nat} {spec : CodeSpec} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
@@ -2807,12 +2807,12 @@ theorem apply1_returns_on {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanR
       SCallPost E spec.globals spec.policy (fixed ++ [a]) V₁ rd₁ io (.ok (r, V', rd')) ∧
       LeanRepr.boxed V'.heap (g x) r) ∨
     ∃ w prior n V' rd', io.ending = some (.markFailed w prior n V' rd') :=
-  apply1_returns hf hx ha ha' hentry hΓ ho hs hrel hexec hA hF
+  apply1_returns_events hf hx ha ha' hentry hΓ ho hs hrel hexec hA hF
     (hroom V rd V₁ rd₁ _ hP ⟨hdr, fn, fixed, spec, ho, hs, hrel, rfl⟩)
 
-/-- `apply1_returns_on` for an execution observed as operations alone
+/-- `apply1_returns_on_events` for an execution observed as operations alone
 (`obs.toI`, `AllocServes`): it returns. -/
-theorem apply1_returns_on_toI {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
+theorem apply1_returns_on {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
     {F : CallFrame} {P : AllocView → ByteReader → Prop} {V V₁ : AllocView}
     {rd rd₁ : ByteReader} {f a : Nat} {g : α → β} {x : α} {hdr : ObjHdr} {fn : Nat}
     {fixed : List Nat} {spec : CodeSpec} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
@@ -2829,15 +2829,15 @@ theorem apply1_returns_on_toI {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [L
     ∃ r V' rd', out = .ok (r, V', rd') ∧
       CallPost E spec.globals spec.policy (fixed ++ [a]) V₁ rd₁ obs (.ok (r, V', rd')) ∧
       LeanRepr.boxed V'.heap (g x) r :=
-  apply1_returns_toI hf hx ha ha' hentry hΓ ho hs hrel hexec hA hF
+  apply1_returns hf hx ha ha' hentry hΓ ho hs hrel hexec hA hF
     (hroom V rd V₁ rd₁ _ hP ⟨hdr, fn, fixed, spec, ho, hs, hrel, rfl⟩)
 
 /-- **A binding's return promise, at any arity** (decision 45):
-`applyN_returns` from any caller state the binding's precondition `P`
+`applyN_returns_events` from any caller state the binding's precondition `P`
 admits, with the room from `RoomAfter` at the release the application
 makes (`ReleaseBound`, with the closure, persistent or shared, as it is
 after its release). -/
-theorem applyN_returns_on {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
+theorem applyN_returns_on_events {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
     {F : CallFrame} {P : AllocView → ByteReader → Prop} {V V₁ : AllocView} {rd rd₁ : ByteReader}
     {f : Nat} {ws : List Nat} {g : ReprTy.Fun ts β} {xs : ReprTy.Args ts} {hdr : ObjHdr} {fn : Nat}
     {fixed : List Nat} {spec : CodeSpec} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
@@ -2858,12 +2858,12 @@ theorem applyN_returns_on {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [Lea
     ∃ w prior n V' rd', io.ending = some (.markFailed w prior n V' rd') := by
   have hlen : ws.length = ts.length := (ha V.heap fun _ _ => rfl).length
   have ho' : V.heap f = some (hdr, .closure fn (fixed.length + ws.length) fixed) := by rw [hlen]; exact ho
-  exact applyN_returns hf hx ha ha' hentry hΓ ho hs hrel hexec hA hF
+  exact applyN_returns_events hf hx ha ha' hentry hΓ ho hs hrel hexec hA hF
     (hroom V rd V₁ rd₁ _ hP ⟨hdr, fn, fixed, spec, ho', hs, hrel, rfl⟩)
 
-/-- `applyN_returns_on` for an execution observed as operations alone
+/-- `applyN_returns_on_events` for an execution observed as operations alone
 (`obs.toI`, `AllocServes`): it returns. -/
-theorem applyN_returns_on_toI {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
+theorem applyN_returns_on {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
     {F : CallFrame} {P : AllocView → ByteReader → Prop} {V V₁ : AllocView} {rd rd₁ : ByteReader}
     {f : Nat} {ws : List Nat} {g : ReprTy.Fun ts β} {xs : ReprTy.Args ts} {hdr : ObjHdr} {fn : Nat}
     {fixed : List Nat} {spec : CodeSpec} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
@@ -2883,7 +2883,7 @@ theorem applyN_returns_on_toI {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} 
       LeanRepr.boxed V'.heap (g.app xs) r := by
   have hlen : ws.length = ts.length := (ha V.heap fun _ _ => rfl).length
   have ho' : V.heap f = some (hdr, .closure fn (fixed.length + ws.length) fixed) := by rw [hlen]; exact ho
-  exact applyN_returns_toI hf hx ha ha' hentry hΓ ho hs hrel hexec hA hF
+  exact applyN_returns hf hx ha ha' hentry hΓ ho hs hrel hexec hA hF
     (hroom V rd V₁ rd₁ _ hP ⟨hdr, fn, fixed, spec, ho', hs, hrel, rfl⟩)
 
 /-- **The callability bound covers a saturated application** (decision

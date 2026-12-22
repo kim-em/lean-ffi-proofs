@@ -484,7 +484,7 @@ example {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat ×
     {M : AllocRel} (hA : AllocServes A (CallState.entry [box 0] V rd) emptyStrSpec.globals 40 M)
     (hF : obs.Follows (CallState.entry [box 0] V rd) M) (hroom : V.Room A 40) :
     ∃ r V' rd', out = .ok (r, V', rd') :=
-  let ⟨r, V', rd', h, _⟩ := CodeSpec.returns_toI emptyStr_accepts.1 emptyStr_accepts.2 hx hA hF hroom
+  let ⟨r, V', rd', h, _⟩ := CodeSpec.returns emptyStr_accepts.1 emptyStr_accepts.2 hx hA hF hroom
   ⟨r, V', rd', h⟩
 
 /-! ## A closure capturing a heap object -/
@@ -1466,7 +1466,7 @@ theorem copyBound_relocated :
 def copySpec : CodeSpec := legalSpec copyBound copyBound_relocated
 
 /-- An exclusive argument: every execution returns, whatever the room
-and whatever the allocator does (`CodeSpec.returns_of_bound_zero`). An
+and whatever the allocator does (`CodeSpec.returns_of_bound_zero_events`). An
 abort on this path cannot cite the copy's size. -/
 theorem copy_exclusive_returns {V : AllocView} {rd : ByteReader} {obs : ICallObs}
     {out : Outcome (Nat × AllocView × ByteReader)} {h : ObjHdr} {b : ObjBody}
@@ -1474,7 +1474,7 @@ theorem copy_exclusive_returns {V : AllocView} {rd : ByteReader} {obs : ICallObs
     ∃ r V' rd', out = .ok (r, V', rd') :=
   have h0 : copySpec.bound [0x40] V.heap = 0 := by
     show copyBound [0x40] V.heap = 0; simp [copyBound, ha, h1]
-  let ⟨r, V', rd', e, _⟩ := CodeSpec.returns_of_bound_zero legalSpec_legal
+  let ⟨r, V', rd', e, _⟩ := CodeSpec.returns_of_bound_zero_events legalSpec_legal
     (legalSpec_progress (legalSpec_ret (l := []) (by simp) (by decide))) hx h0
   ⟨r, V', rd', e⟩
 
@@ -1501,7 +1501,7 @@ theorem copy_shared {V : AllocView} {rd : ByteReader} {h : ObjHdr} {b : ObjBody}
   · have hb' : copyBound [0x40] V.heap = 40 := hb
     rw [hb']; exact Nat.le_refl 40
   · rw [← hb] at hA hroom
-    obtain ⟨r, V', rd', e, -⟩ := CodeSpec.returns_toI legalSpec_legal
+    obtain ⟨r, V', rd', e, -⟩ := CodeSpec.returns legalSpec_legal
       (legalSpec_progress (legalSpec_ret (l := []) (by simp) (by decide))) hx hA hF hroom
     exact ⟨r, V', rd', e⟩
 
@@ -1670,7 +1670,7 @@ theorem twoObs_demand (rd : ByteReader) :
 
 /-- So at `gapView`, where each request alone fits, the second request's
 failure is an execution the spec admits (`Progress` holds through it),
-and no return is claimed: `CodeSpec.returns` asks for a 64-byte gap. A
+and no return is claimed: `CodeSpec.returns_events` asks for a 64-byte gap. A
 check of each size against the entry alone would count the gap at
 0x2000 for both requests. -/
 theorem two_overlap (rd : ByteReader) :

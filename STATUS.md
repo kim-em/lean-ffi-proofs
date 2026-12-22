@@ -1909,7 +1909,7 @@ and its exit are on main.
     objects (`Apply.globalInv`, `UntrackedResets`).
     Not yet covered: the C++ allocation service premise for a spilling
     walk's requests, so under the allocator premise a legal spec with
-    progress returns or ends in a failed mark (`CodeSpec.returns`;
+    progress returns or ends in a failed mark (`CodeSpec.returns_events`;
     queued as SPILLSERVE); a
     stuck single-threaded ref's exchange (STREF); the single-threaded
     path of `lean_st_ref_swap` as a contract operation (`CallStep.write`'s

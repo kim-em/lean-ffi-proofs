@@ -28,7 +28,7 @@ represented in every heap that keeps the shapes of what they reach:
 arguments to `args ++ rest`, through `lean_apply_m`, which releases
 first, or `apply_oversat`, which releases after the call; `apply_over1`
 its one-argument case), `apply_over2_correct`
-and `apply_over2_first_returns`. Without a caller's entry state,
+and `apply_over2_first_returns_events`. Without a caller's entry state,
 `apply1_scalar_of_counts` asks that the closure not be multi-threaded
 and, when exclusive, be unreferenced (`ReleaseClosure.capture_of`;
 `OwnsRef.noRefsTo` gives this from the domains' sound counts), or that
@@ -938,12 +938,12 @@ code's bound at every such state (`RoomAfter` through `OverCallBound`,
 with the retired block or the shared closure in the view) and the
 allocator serves it, and its result represents `g` applied to `xs`. The
 continuation, the returned value applied to the rest, is another
-application with its own return promise (`applyN_returns_on` or this,
+application with its own return promise (`applyN_returns_on_events` or this,
 again), from the state after `f`'s release; `apply_overN` recovers that
 entry state from an application already known to succeed as a whole,
 not from the first call's return alone. `rest` is nonempty, as in
 `apply_overN`: with none, the runtime saturates instead. -/
-theorem apply_overN_first_returns {E : RuntimeEnv A} {ts : List ReprTy} {δ : Type} [LeanRepr δ]
+theorem apply_overN_first_returns_events {E : RuntimeEnv A} {ts : List ReprTy} {δ : Type} [LeanRepr δ]
     {S : CodeSpecs} {F : CallFrame} {P : AllocView → ByteReader → Prop}
     {V V₀ : AllocView} {rd rd₀ : ByteReader} {f n : Nat} {args rest : List Nat} {g : ReprTy.Fun ts δ}
     {xs : ReprTy.Args ts} {hdr : ObjHdr} {fn : Nat} {fixed : List Nat} {spec : CodeSpec} {io : ICallObs}
@@ -978,14 +978,14 @@ theorem apply_overN_first_returns {E : RuntimeEnv A} {ts : List ReprTy} {δ : Ty
   have hlen : args.length = ts.length := (ha V.heap fun _ _ => rfl).length
   have hbd : OverCallBound (decide (Layout.closureMaxArgs < (args ++ rest).length)) S f args V rd V₀ rd₀ (spec.bound (fixed ++ args) V₀.heap) := by
     refine ⟨hdr, fn, fixed, spec, n, ?_, hs, ?_, rfl⟩ <;> rw [hlen] <;> assumption
-  rcases CodeSpec.returns hL hPr hexec hA hF (hroom V rd V₀ rd₀ _ hP hbd) with
+  rcases CodeSpec.returns_events hL hPr hexec hA hF (hroom V rd V₀ rd₀ _ hP hbd) with
     ⟨w, V₂, rd₂, rfl, hcp⟩ | hmf
   · exact .inl ⟨w, V₂, rd₂, rfl, hcp, hcomp xs args V₀ rd₀ w V₂ rd₂ hx hax₀ hcap₀ hΓ₀ ⟨io, hexec⟩⟩
   · exact .inr hmf
 
-/-- `apply_overN_first_returns` for an execution observed as operations
+/-- `apply_overN_first_returns_events` for an execution observed as operations
 alone (`obs.toI`, `AllocServes`): it returns. -/
-theorem apply_overN_first_returns_toI {E : RuntimeEnv A} {ts : List ReprTy} {δ : Type} [LeanRepr δ]
+theorem apply_overN_first_returns {E : RuntimeEnv A} {ts : List ReprTy} {δ : Type} [LeanRepr δ]
     {S : CodeSpecs} {F : CallFrame} {P : AllocView → ByteReader → Prop}
     {V V₀ : AllocView} {rd rd₀ : ByteReader} {f n : Nat} {args rest : List Nat} {g : ReprTy.Fun ts δ}
     {xs : ReprTy.Args ts} {hdr : ObjHdr} {fn : Nat} {fixed : List Nat} {spec : CodeSpec} {obs : CallObs}
@@ -1019,7 +1019,7 @@ theorem apply_overN_first_returns_toI {E : RuntimeEnv A} {ts : List ReprTy} {δ 
   have hlen : args.length = ts.length := (ha V.heap fun _ _ => rfl).length
   have hbd : OverCallBound (decide (Layout.closureMaxArgs < (args ++ rest).length)) S f args V rd V₀ rd₀ (spec.bound (fixed ++ args) V₀.heap) := by
     refine ⟨hdr, fn, fixed, spec, n, ?_, hs, ?_, rfl⟩ <;> rw [hlen] <;> assumption
-  obtain ⟨w, V₂, rd₂, rfl, hcp⟩ := CodeSpec.returns_toI hL hPr hexec hA hF (hroom V rd V₀ rd₀ _ hP hbd)
+  obtain ⟨w, V₂, rd₂, rfl, hcp⟩ := CodeSpec.returns hL hPr hexec hA hF (hroom V rd V₀ rd₀ _ hP hbd)
   exact ⟨w, V₂, rd₂, rfl, hcp, hcomp xs args V₀ rd₀ w V₂ rd₂ hx hax₀ hcap₀ hΓ₀ ⟨obs.toI, hexec⟩⟩
 
 /-- **An over-application's first call returns** (decision 45):
@@ -1036,7 +1036,7 @@ state (`RoomAfter` through `OverCallBound`, with the closure, its
 header and its code's bound in each admitted state) and the allocator
 serves it, and
 the returned closure represents `g x`. -/
-theorem apply_over2_first_returns {E : RuntimeEnv A} {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ]
+theorem apply_over2_first_returns_events {E : RuntimeEnv A} {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ]
     {S : CodeSpecs} {F : CallFrame} {P : AllocView → ByteReader → Prop}
     {V V₀ : AllocView} {rd rd₀ : ByteReader} {f a b n : Nat} {g : α → β → γ} {x : α}
     {hdr : ObjHdr} {fn : Nat} {fixed : List Nat} {spec : CodeSpec} {io : ICallObs}
@@ -1057,14 +1057,14 @@ theorem apply_over2_first_returns {E : RuntimeEnv A} {α β γ : Type} [LeanRepr
       IsFun E S Γ V₂.heap w (g x)) ∨
     ∃ w prior n V' rd', io.ending = some (.markFailed w prior n V' rd') := by
   letI : LeanRepr (β → γ) := LeanRepr.ofCode E S Γ
-  exact apply_overN_first_returns (ts := [ReprTy.of α]) (xs := (x, ())) (args := [a]) (rest := [b]) hf
+  exact apply_overN_first_returns_events (ts := [ReprTy.of α]) (xs := (x, ())) (args := [a]) (rest := [b]) hf
     ⟨hx, trivial⟩ (fun H hH => ⟨a, [], rfl, ha H fun d hd => hH d ⟨a, List.mem_singleton_self a, hd⟩, rfl⟩)
     (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') (by simp) hentry hΓ hP ho hs
       hroom hcall hexec hA hF
 
-/-- `apply_over2_first_returns` for an execution observed as operations
+/-- `apply_over2_first_returns_events` for an execution observed as operations
 alone (`obs.toI`, `AllocServes`): it returns. -/
-theorem apply_over2_first_returns_toI {E : RuntimeEnv A} {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ]
+theorem apply_over2_first_returns {E : RuntimeEnv A} {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ]
     {S : CodeSpecs} {F : CallFrame} {P : AllocView → ByteReader → Prop}
     {V V₀ : AllocView} {rd rd₀ : ByteReader} {f a b n : Nat} {g : α → β → γ} {x : α}
     {hdr : ObjHdr} {fn : Nat} {fixed : List Nat} {spec : CodeSpec} {obs : CallObs}
@@ -1084,7 +1084,7 @@ theorem apply_over2_first_returns_toI {E : RuntimeEnv A} {α β γ : Type} [Lean
       CallPost E spec.globals spec.policy (fixed ++ [a]) V₀ rd₀ obs (.ok (w, V₂, rd₂)) ∧
       IsFun E S Γ V₂.heap w (g x) := by
   letI : LeanRepr (β → γ) := LeanRepr.ofCode E S Γ
-  exact apply_overN_first_returns_toI (ts := [ReprTy.of α]) (xs := (x, ())) (args := [a]) (rest := [b]) hf
+  exact apply_overN_first_returns (ts := [ReprTy.of α]) (xs := (x, ())) (args := [a]) (rest := [b]) hf
     ⟨hx, trivial⟩ (fun H hH => ⟨a, [], rfl, ha H fun d hd => hH d ⟨a, List.mem_singleton_self a, hd⟩, rfl⟩)
     (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') (by simp) hentry hΓ hP ho hs
       hroom hcall hexec hA hF
