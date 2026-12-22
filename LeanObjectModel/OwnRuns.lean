@@ -2314,6 +2314,7 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
             AllocBacked s.g.V f (hdr, .closure fn ar fixed)))) :
     ∃ hdr fn ar fixed, s.g.V.heap f = some (hdr, .closure fn ar fixed) ∧
       ∃ (K : List InFlight) (mt : Nat × Nat → Prop),
+        ReleaseSkips s.g.V.heap (V'.heap.erase r) f K ∧
         (∀ b, mt b ↔ s.mineTok b ∧ b ∈ s.g.raw ++ s.g.resv) ∧
         GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Ψ Q (fun _ => True) hf c₀ p₀ u₀ u₁ ∧
             ∀ q, s.mine q - single f q - argRefs args q ≤ u₁.mine q) env
@@ -2371,7 +2372,7 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     s hE hmx ht hidle hfb hwA
   obtain ⟨hd₂, hl₂, -, -⟩ := r₁.anyM.ownFacts hd hl ht
   -- the release, the block pending
-  obtain ⟨o, ho₂, -, K, -, r₂⟩ := ReleaseClosure.ownRun (env := fun _ _ _ _ => False) _ hrel' hd₂ hl₂
+  obtain ⟨o, ho₂, -, K, hKS, r₂⟩ := ReleaseClosure.ownRun (env := fun _ _ _ _ => False) _ hrel' hd₂ hl₂
     hidle hf1
     (fun o ho' h1 => by
       have ho'' : s.g.V.heap f = some o := ho'
@@ -2424,8 +2425,12 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     (fun q => by
       show _ ≤ s.g.held q + _ - single f q
       rw [hR, hcl]; have := hargs q; have := hhm q; omega) hidle
+  have hUe : (U'.addObj r (fixArgsObj fn ar (fixed ++ args))).heap.erase r = U'.heap := funext fun c => by
+    by_cases e : c = r
+    · rw [e]; simp only [LeanHeap.erase, ↓reduceIte]; exact hr'.symm
+    · simp only [LeanHeap.erase, AllocView.addObj, LeanHeap.set, e, ↓reduceIte]
   refine ⟨K, fun b => (mt₃ b ∨ b ∉ (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw ++
-      s.g.resv) ∧ b ∈ s.g.raw ++ s.g.resv, fun b => ⟨fun ⟨h₃, hb⟩ => ?_, fun ⟨h₁, hb⟩ =>
+      s.g.resv) ∧ b ∈ s.g.raw ++ s.g.resv, by rw [hUe]; exact hKS, fun b => ⟨fun ⟨h₃, hb⟩ => ?_, fun ⟨h₁, hb⟩ =>
       ⟨.inl ⟨.inl ((hmt₂ b).2 ⟨.inl h₁, List.mem_cons_of_mem _ hb⟩), List.mem_cons_of_mem _ hb⟩, hb⟩⟩, ?_⟩
   · have hb' := List.mem_cons_of_mem (r, (fixArgsObj fn ar (fixed ++ args)).extent) hb
     rcases h₃ with ⟨h₂ | h₂, -⟩ | h₃

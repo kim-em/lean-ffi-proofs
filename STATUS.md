@@ -1964,7 +1964,8 @@ and its exit are on main.
     application's actual end (`ApplyEnd` for the scalar and `fix_args`
     arms, the code's lifted end resumed for a saturated call) and
     concluded by `ApplyAux.nestRun` (the scalar and `fix_args` ends
-    named up to their skips' list, `ApplyEnd`); `ResultPrivate`, the
+    named as their own steps leave them, `ApplyEnd`, their skips the
+    drops' `DecEachSkips` and the release's `ReleaseSkips`); `ResultPrivate`, the
     privacy side condition on the result, states that the result's
     unshared `MarkSet` is outside `Q`, not `OtherAccessible`, reached
     from no deletion or operation in flight (`GState.PendReach`) and in
@@ -1975,8 +1976,12 @@ and its exit are on main.
     application end, `MarkPrivate.lean`). Queued
     as A3d-1b: the forward solo `MarkSplit` completion (each iteration,
     the finish, from the start's state to an idle one with
-    `MarkMtCall.Ret`), `Publishable` (the frontier the walk does not
-    mark is shared, outside the deletion list and unmarked), derived if
+    `MarkMtCall.Ret`), `Publishable` (everything the result reaches by
+    owning edges beyond what the walk marks shared, transitively, not
+    only the walk's immediate frontier: in a chain `R → S → T` with `S`
+    alone shared the walk marks `R` and skips `S`, leaving `T`
+    unshared, which `ThunkForceShared.ownRun`'s store rules out; the
+    shared-root case too; and outside the deletion list, unmarked), derived if
     possible from a closure invariant of the discipline (a shared object
     points only to shared, persistent or scalar objects, as
     `lean_mark_mt` before publishing and every shared write maintain;
