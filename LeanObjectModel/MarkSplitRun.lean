@@ -34,17 +34,27 @@ is `MarkMtCall.lean`'s (`MarkMtCall.realize_ret`, compared on the objects
 it marks); for another thread's marking this file does not prove the
 interleaved case: the sequential contract fixes the heap `V₀`, while
 other threads' steps change the heap outside the marking's reservation
-between its iterations. Those steps leave the reserved objects alone
-(`OtherStep.reserved`), and `MarkSplit.finish` checks the marked
-objects' children directly, but a statement that the result restricted
-to the reservation is the contract's on any interleaving needs a
-locality theorem for `MarkResults` (the walk reads only the reserved
-objects and the counts of the children it skips), which is a follow-up.
-It needs a byte frame or a weaker comparison besides: `OtherStep.reserved`
-keeps a reserved object's heap entry, not its bytes, and an assumed step
-may rewrite a byte no encoding pins (an array's unused capacity) of a
-reserved object, which `MarkWrites`' byte-for-byte comparison with the
-entry bytes would see.
+between its iterations. Those steps, other than a marking step (of any
+record) and a failed record's cleanup, leave the reserved objects alone
+(`OtherStep.reserved`); a marking step leaves them alone only in a
+laid-out heap with disjoint reservations (below). `MarkSplit.finish`
+checks the marked objects' children directly, but a statement that the
+result restricted to the reservation is the contract's on any
+interleaving needs a locality theorem for `MarkResults` (the walk reads
+only the reserved objects and the counts of the children it skips),
+which is a follow-up.
+Its byte frame is stated: `OtherStep.reserved` is keyed to every byte of
+a reserved object's storage (`GState.Changed`), so a step other than a
+marking step and a failed record's cleanup keeps those bytes
+(`OtherStep.reserved_kept`). The rule does not exclude a marking step of
+another record: without a laid-out heap it may write a reserved object's
+bytes (an object of a disjoint reservation whose storage overlaps the
+reserved one's unused capacity), so its frame is a theorem with that
+premise: another record's marking step writes apart from the call's own
+records' reservation when the reservations are disjoint
+(`Discipline.disjoint`) and the heap laid out (`MarkSplit.callFree`,
+`MarkSplit.Writes.agree`; for another thread's reservation the same
+premises give the same frame, not stated here).
 The realization theorems ask the starting heap to be encoded
 (`Encodes`), which gives the walk lemmas' premises: a scalar root is not
 in the heap (`Encodes.scalar_none`) and the objects' count words are

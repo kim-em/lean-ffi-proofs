@@ -312,7 +312,7 @@ theorem OtherStep.keeps_reserved {c p : Nat → Nat} {s s' : RunState}
   rotate_left
   · have he : s'.g.V.heap b = s.g.V.heap b := Classical.byContradiction fun e => hne (.inl e)
     exact ⟨by rw [he], fun a => Classical.byContradiction fun e => hne (.inr (.inl ⟨a, e⟩))⟩
-  rcases h.reserved b hb hne with hw | hc
+  rcases h.reserved b hb (hne.imp_left .inl) with hw | hc
   rotate_left
   · exact hc.1.keeps hbl
   · obtain ⟨N, -, -, hMW, S, -, hL⟩ := hw.writes

@@ -1992,8 +1992,10 @@ and its exit are on main.
     discipline keeps shared by count (`markedShared`, so a `finish` publishes
     only shared objects; a count fact, not who marked them). Other threads' steps reach objects
     through the references they use (`OtherAccessible`, the parked ones
-    excluded), change no reserved object but by the marking's own step,
-    and publish no `Marked` object; `GState.Sees` takes no marked object
+    excluded), change no reserved object but by a marking step (of any
+    record: another record's writes apart only in a laid-out heap with
+    disjoint reservations, `MarkSplit.callFree`) or a failed record's
+    cleanup, and publish no `Marked` object; `GState.Sees` takes no marked object
     as a shared root. Proved: every modelled step keeps the discipline
     with markings in progress (`OwnStep.discipline`,
     `OtherStep.discipline`); the parked partition makes
@@ -2086,8 +2088,13 @@ and its exit are on main.
     (`OwnStepM.laid`, `OwnStepM.tokens`); another thread's step keeps
     the call's records (`OtherStep.callMarks`), what they reserve
     keeping its heap entry and its `stale` entries (`OtherStep.callFrame`,
-    through `MarkSplit.callFrame`; not its bytes beyond the heap entry,
-    as an unused slot's, which an `EnvStep.assumed` may write); the run-level results (`GRun.call`,
+    through `MarkSplit.callFrame`), and, in a laid-out heap, every byte
+    of its storage (`OtherStep.callBytes`: `OtherStep.reserved` is keyed
+    to a reserved object's bytes too, `GState.Changed`, and another
+    record's marking step writes apart, `MarkSplit.callFree`; a step that
+    is neither a marking's nor a cleanup keeps any reserved object's
+    entry and bytes, `OtherStep.reserved_kept`; `RelyAccess.lean`'s
+    `SlotBytesReserved`); the run-level results (`GRun.call`,
     `GRun.callMut`, `GRun.nest`, the big-number temporaries'
     `TempRun` and holders) take runs with walk steps; every own step is
     accounted (`OwnStepM.accounting`): a walk step as `MarkAccounted`, no
@@ -2142,8 +2149,9 @@ and its exit are on main.
     `markMtRc` of its count at the entry, its count word so written.
     Not claimed: the caught failure interleaved (the call's walk does
     not fail: the callers modelled let `std::bad_alloc` propagate),
-    every byte of the marked objects (a byte frame for reserved objects
-    is a follow-up).
+    every byte of the marked objects in the realization's comparison
+    (the byte frame for reserved objects is stated, `OtherStep.callBytes`;
+    carrying it into `MarkMtCall.Ret` is a follow-up).
   - The call's marking of what its suspended callers also hold
     (`LeanObjectModel/RelySteps.lean`; trusted definitions `OwnStepM`,
     `OwnStep`, `Discipline`): a walk parks the call's references and its

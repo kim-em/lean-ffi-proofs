@@ -20,9 +20,10 @@ written so (`MarkMtCall.realize_ret`).
 
 The comparison is local: the sequential contract (`MarkResults`' `ret`)
 fixes every other object's entry and byte too, which other threads'
-steps change meanwhile, and every byte of the marked objects, of which an
-assumed step may rewrite one no encoding pins (an unused capacity's), so
-what is compared is the contract's result projected to the marked
+steps change meanwhile, and every byte of the marked objects, which the
+reservation's byte frame keeps only while they are reserved and in a
+laid-out heap (`OtherStep.callBytes`; carrying it into the comparison is
+a follow-up), so what is compared is the contract's result projected to the marked
 objects' entries and count words (`MarkResults.ret_local`: the contract's
 return gives exactly this restriction). No other object's entry is
 written by the walk (each iteration writes what its record reserves,

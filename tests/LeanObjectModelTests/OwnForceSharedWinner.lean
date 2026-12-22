@@ -118,7 +118,7 @@ theorem otherIncShared {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
   · have hxa : x ≠ a := fun e => hres (e ▸ hx)
     exfalso
     rcases hch with h | ⟨z, hz⟩ | ⟨h1, h2⟩
-    · exact h (hheap x hxa)
+    · exact hxa (hcha rfl rfl h)
     · refine hz ?_
       simp only [List.count_append, List.count_replicate]
       simp
