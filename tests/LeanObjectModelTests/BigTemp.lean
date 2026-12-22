@@ -502,17 +502,17 @@ def M : Nat := 2 ^ 31 - 2 ^ 29
 example : rcKind (-3) = .mt 3 := by decide
 example : rcKind Layout.rcStickyDrop = .mtStickyDrop := by decide
 
-def u₀ : RunState := ⟨⟨lvView (-3), fun _ => none, heldOf [(0x40, 3)], [], [], [], [], []⟩, fun _ => 0,
+def u₀ : RunState := ⟨⟨lvView (-3), fun _ => none, heldOf [(0x40, 3)], [], [], [], [], [], []⟩, fun _ => 0,
     fun _ => False, fun _ => False⟩
 /-- The temporary increment, open; it wrote. -/
-def u₁ : RunState := ⟨⟨lvView (-4), fun _ => none, heldOf [(0x40, 4)], [], [], [], [], []⟩, single 0x40,
+def u₁ : RunState := ⟨⟨lvView (-4), fun _ => none, heldOf [(0x40, 4)], [], [], [], [], [], []⟩, single 0x40,
     fun _ => False, fun _ => False⟩
 /-- Other threads' increments carry the count into the sticky-drop band. -/
-def u₂ : RunState := ⟨⟨lvView Layout.rcStickyDrop, fun _ => none, heldOf [(0x40, M)], [], [], [], [], []⟩,
+def u₂ : RunState := ⟨⟨lvView Layout.rcStickyDrop, fun _ => none, heldOf [(0x40, M)], [], [], [], [], [], []⟩,
     single 0x40, fun _ => False, fun _ => False⟩
 /-- The temporary drop finds the count there and skips. -/
 def u₃ : RunState := ⟨⟨lvView Layout.rcStickyDrop, fun _ => none, heldOf [(0x40, M - 1)],
-    [.skippedDrop 0x40], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+    [.skippedDrop 0x40], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
 
 def log₁ : List (Bool × Int) := [(true, -3)]
 def log₃ : List (Bool × Int) := [(true, -3), (false, Layout.rcStickyDrop)]
@@ -602,7 +602,7 @@ transition, `RCEnvStep.commitDec`, is not exercised here: `u₃` has no
 which names a live count (so it is not an untracked skip,
 `UntrackedSkips`). -/
 def u₄ : RunState := ⟨⟨lvView (Layout.rcStickyDrop + 1), fun _ => none, heldOf [(0x40, M - 2)],
-    [.skippedDrop 0x40], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+    [.skippedDrop 0x40], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
 
 example : u₄.g.Inv ∧ (rcKind (Layout.rcStickyDrop + 1)).logical ≠ none :=
   ⟨⟨globalCount_of_check (l := [(0x40, lv (Layout.rcStickyDrop + 1))]) (by decide), fun _ h => nomatch h⟩,
@@ -635,9 +635,10 @@ theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
   have hinv₁ := (start rd hV).inv hinv₀ hsh₀
   have hsh₁ := (start rd hV).shape hinv₀ hsh₀
   have h₁ : TempRun A Q caller 0x40 (s₀ rd) [] (t₁ rd) := by
-    refine .env .done ((start rd hV).otherStep hinv₀ hsh₀ (fun q => ?_) (fun q hq _ => ?_) rfl
+    refine .env .done ((start rd hV).otherStep hinv₀ hsh₀ (RunState.consumed_of_nil rfl fun q => ?_) (fun q hq _ => ?_) rfl
       (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
-      rfl rfl rfl rfl fun _ h => by rcases h with h | h <;> cases h)
+      rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
+      (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _)))
     · have := le₁ q
       simp only [s₀, held₁] at this ⊢
       by_cases e : q = 0x400
@@ -648,9 +649,10 @@ theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
         held₀ 0x40
       decide
   have h₂ : TempRun A Q caller 0x40 (s₀ rd) [] (t₂ rd) := by
-    refine .env h₁ ((scan rd hV).otherStep hinv₁ hsh₁ (fun q => le₁ q) (fun q hq _ => ?_) rfl
+    refine .env h₁ ((scan rd hV).otherStep hinv₁ hsh₁ (RunState.consumed_of_nil rfl fun q => le₁ q) (fun q hq _ => ?_) rfl
       (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
-      rfl rfl rfl rfl fun _ h => by rcases h with h | h <;> cases h)
+      rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
+      (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _)))
     obtain rfl := footprint hq
     show 0 + mine 0x40 + caller 0x40 + List.count (InFlight.incPending 0x40) [] ≤ held₁ 0x40
     decide
@@ -743,13 +745,13 @@ theorem H_edges (rc : Int) (S : List Nat) : edgesFrom (H rc) S 0x40 = 0 := by
 /-- The states: entry (the caller's reference and `N - 2` others'), after
 the increment (the call's temporary), after the skipped drop. -/
 def t₀ (rd : ByteReader) : RunState :=
-  ⟨⟨V r₀, setRcBytes rd r₀, heldOf [(0x40, N - 1)], [], [], [], [], []⟩, fun _ => 0,
+  ⟨⟨V r₀, setRcBytes rd r₀, heldOf [(0x40, N - 1)], [], [], [], [], [], []⟩, fun _ => 0,
     fun _ => False, fun _ => False⟩
 def t₁ (rd : ByteReader) : RunState :=
-  ⟨⟨V r₁, setRcBytes (setRcBytes rd r₀) r₁, heldOf [(0x40, N)], [], [], [], [], []⟩, single 0x40,
+  ⟨⟨V r₁, setRcBytes (setRcBytes rd r₀) r₁, heldOf [(0x40, N)], [], [], [], [], [], []⟩, single 0x40,
     fun _ => False, fun _ => False⟩
 def t₂ (rd : ByteReader) : RunState :=
-  ⟨⟨V r₁, setRcBytes (setRcBytes rd r₀) r₁, heldOf [(0x40, N - 1)], [.skippedDrop 0x40], [], [], [], []⟩,
+  ⟨⟨V r₁, setRcBytes (setRcBytes rd r₀) r₁, heldOf [(0x40, N - 1)], [.skippedDrop 0x40], [], [], [], [], []⟩,
     fun _ => 0, fun _ => False, fun _ => False⟩
 
 theorem inv₀ (rd : ByteReader) : (t₀ rd).g.Inv :=
@@ -770,7 +772,7 @@ theorem heldOf_self (n : Nat) : heldOf [(0x40, n)] 0x40 = n := by simp [heldOf, 
 
 theorem discipline₀ (rd : ByteReader) : Discipline Q caller (t₀ rd) where
   inv := inv₀ rd
-  held_ge q := by
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + heldOf [(0x40, 1)] q ≤ heldOf [(0x40, N - 1)] q
     by_cases h : q = 0x40
     · subst h; rw [heldOf_self, heldOf_self]; decide
@@ -786,6 +788,11 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (t₀ rd) where
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [t₀])
   deletions := .empty rfl rfl
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 theorem incr : incRefN r₀ 1 = r₁ := by decide
@@ -803,7 +810,7 @@ theorem incStep (rd : ByteReader) :
   have hL : (t₀ rd).g.L ++ List.replicate (incSkipped (bx r₀).1.rc 1) (.skippedInc 0x40) = [] := by
     show ([] : List InFlight) ++ _ = []; decide
   rw [hL] at hp
-  refine .prim ⟨hp, ?_, rfl, inv₁ rd, rfl, rfl, rfl⟩ (fun _ o hx ho h => ?_) (fun _ => Nat.zero_le _)
+  refine .prim ⟨hp, ?_, rfl, inv₁ rd, rfl, rfl, rfl, rfl⟩ (fun _ o hx ho h => ?_) (fun _ => Nat.zero_le _)
     ?_ (fun x hx => ?_) rfl rfl
   · funext q
     show heldOf [(0x40, N)] q = heldOf [(0x40, N - 1)] q + (if q = 0x40 then 1 else 0) - 0
@@ -840,7 +847,7 @@ theorem decStep (rd : ByteReader) :
       [.skippedDrop 0x40] else []) = [.skippedDrop 0x40] := by
     show ([] : List InFlight) ++ _ = _; decide
   rw [hL] at hp
-  refine .prim ⟨hp, ?_, rfl, inv₂ rd, rfl, rfl, rfl⟩ (fun _ o hx ho h => ?_) (fun q => ?_)
+  refine .prim ⟨hp, ?_, rfl, inv₂ rd, rfl, rfl, rfl, rfl⟩ (fun _ o hx ho h => ?_) (fun q => ?_)
     ?_ (fun x hx => ?_) rfl rfl
   · funext q
     show heldOf [(0x40, N - 1)] q = heldOf [(0x40, N)] q + 0 - single 0x40 q
@@ -924,7 +931,7 @@ theorem rdOf_writes (rc rc' : Int) : WritesOnly (rdOf rc) (rdOf rc') 0x40 4 := b
   simp [rdOf, setRcBytes, hc]
 
 def st (rc : Int) (h : Nat) (m : Nat → Nat) (L : List InFlight) : RunState :=
-  ⟨⟨V rc, rdOf rc, heldOf [(0x40, h)], L, [], [], [], []⟩, m, fun _ => False, fun _ => False⟩
+  ⟨⟨V rc, rdOf rc, heldOf [(0x40, h)], L, [], [], [], [], []⟩, m, fun _ => False, fun _ => False⟩
 
 theorem only {rc rc' : Int} {x : Nat} (hx : (V rc').heap x ≠ (V rc).heap x) : x = 0x40 := by
   by_cases e : x = 0x40
@@ -944,7 +951,7 @@ theorem incG {rc : Int} {h : Nat} {L : List InFlight} (hr : RcRange rc) (hneg : 
     rw [setRc_H]; rfl
   have hp := Prim.incRefN (A := A) (s := (st rc h (fun _ => 0) L).g) (fun h => by cases h) rfl hr
     (countWord _ rc hr) (fun _ _ _ => apart rc) (by decide) hI
-  refine .prim ⟨hp, ?_, rfl, hinv, rfl, rfl, rfl⟩ (fun _ o hx ho h => ?_) (fun _ => Nat.zero_le _)
+  refine .prim ⟨hp, ?_, rfl, hinv, rfl, rfl, rfl, rfl⟩ (fun _ o hx ho h => ?_) (fun _ => Nat.zero_le _)
     ?_ (fun x hx => ?_) rfl rfl
   · funext q
     show heldOf [(0x40, h + 1)] q = heldOf [(0x40, h)] q + (if q = 0x40 then 1 else 0) - 0
@@ -976,7 +983,7 @@ theorem decG {rc rc' : Int} {h : Nat} {L : List InFlight} (hr : RcRange rc) (hne
     rw [setRc_H]; rfl
   have hp := Prim.decRefLive (A := A) (s := (st rc (h + 1) (single 0x40) L).g)
     (by show 1 ≤ heldOf [(0x40, h + 1)] 0x40; rw [heldOf_self]; omega) rfl hd (countWord _ rc hr) hD
-  refine .prim ⟨hp, ?_, rfl, hinv, rfl, rfl, rfl⟩ (fun _ o hx ho h => ?_) (fun q => Nat.le_refl _)
+  refine .prim ⟨hp, ?_, rfl, hinv, rfl, rfl, rfl, rfl⟩ (fun _ o hx ho h => ?_) (fun q => Nat.le_refl _)
     ?_ (fun x hx => ?_) rfl rfl
   · funext q
     show heldOf [(0x40, h)] q = heldOf [(0x40, h + 1)] q + 0 - single 0x40 q
@@ -1015,7 +1022,7 @@ theorem inv (rc : Int) (h : Nat) (m : Nat → Nat) (L : List InFlight)
 
 theorem discipline₀ : Discipline Q caller (st c₀ (K - 1) (fun _ => 0) []) where
   inv := inv _ _ _ _ (by decide)
-  held_ge q := by
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + heldOf [(0x40, 1)] q ≤ heldOf [(0x40, K - 1)] q
     by_cases h : q = 0x40
     · subst h; rw [heldOf_self, heldOf_self]; decide
@@ -1031,6 +1038,11 @@ theorem discipline₀ : Discipline Q caller (st c₀ (K - 1) (fun _ => 0) []) wh
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [st])
   deletions := .empty rfl rfl
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 def logC : List (Bool × Int) := [(true, c₀), (false, c₁), (true, c₁), (false, c₁)]
