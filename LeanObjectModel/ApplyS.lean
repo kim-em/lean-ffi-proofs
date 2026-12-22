@@ -280,18 +280,26 @@ previous operation leaves, and each operation's end named by
 `ApplyPrimPost` from the state it runs at, each asked only at a state
 the application's run reaches (`ApplyReady`); `K` at the last
 operation's end. A log of another length than the operations' is
-`False`. -/
-def ApplyPhaseEnv (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat)
+`False`. At a write permission `Pw` (SC-2): the other threads' steps and
+the discipline at `Pw`; `ApplyPhaseEnv` is the instance at `Pw = ⊥`. -/
+def ApplyPhaseEnvP (A : AddrProfile) (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf : Nat → Nat)
     (Bi : ApplyStepPolicy) (op : ApplyPhaseOp) :
     Nat → List ApplyPrim → ApplyPhaseLog → RunState → (RunState → Prop) → Prop
   | _, [], [], u, K => K u
   | k, p :: ps, (g, t) :: log, u, K =>
-    (if k = 0 then g = [] ∧ (ApplyReady A Q hf u → ∀ u', ApplyPrimPost p u t u' → ApplyReady A Q hf u' →
-        ApplyPhaseEnv A Ψ Q hf Bi op (k + 1) ps log u' K)
-      else Bi op k g ∧ ∃ e, ApplyGapTrace A Ψ Q hf u g e ∧ (ApplyReady A Q hf e →
-        ∀ u', ApplyPrimPost p e t u' → ApplyReady A Q hf u' →
-          ApplyPhaseEnv A Ψ Q hf Bi op (k + 1) ps log u' K))
+    (if k = 0 then g = [] ∧ (ApplyReadyP A Q Pw hf u → ∀ u', ApplyPrimPost p u t u' → ApplyReadyP A Q Pw hf u' →
+        ApplyPhaseEnvP A Ψ Q Pw hf Bi op (k + 1) ps log u' K)
+      else Bi op k g ∧ ∃ e, ApplyGapTraceP A Ψ Q Pw hf u g e ∧ (ApplyReadyP A Q Pw hf e →
+        ∀ u', ApplyPrimPost p e t u' → ApplyReadyP A Q Pw hf u' →
+          ApplyPhaseEnvP A Ψ Q Pw hf Bi op (k + 1) ps log u' K))
   | _, _, _, _, _ => False
+
+/-- `ApplyPhaseEnvP` with no slot of an object of `Q` written by the other
+threads (`Pw = ⊥`). -/
+abbrev ApplyPhaseEnv (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat)
+    (Bi : ApplyStepPolicy) (op : ApplyPhaseOp) :
+    Nat → List ApplyPrim → ApplyPhaseLog → RunState → (RunState → Prop) → Prop :=
+  ApplyPhaseEnvP A Ψ Q (fun _ => False) hf Bi op
 
 /-- **A phase's domain** (trusted: docs/TRUST.md), from the caller's
 state `u` at the phase's start: each operation's domain
@@ -300,16 +308,25 @@ realization of the other threads' steps before it (none before the
 first), for each of its outcomes there, and the rest from each state
 it can leave; `K` at every end, a phase of no operation's at its start.
 Each asked only at a state the application's run reaches
-(`ApplyReady`). -/
-def ApplyPhaseDom (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat)
+(`ApplyReady`). At a write permission `Pw` (SC-2): the other threads'
+steps and the discipline at `Pw`; `ApplyPhaseDom` is the instance at
+`Pw = ⊥`. -/
+def ApplyPhaseDomP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat)
     (E : RuntimeEnv A) (Bi : ApplyStepPolicy) (op : ApplyPhaseOp) :
     Nat → List ApplyPrim → RunState → (RunState → Prop) → Prop
-  | _, [], u, K => ApplyReady A Q hf u → K u
+  | _, [], u, K => ApplyReadyP A Q Pw hf u → K u
   | k, p :: ps, u, K =>
-    ∀ g e, (if k = 0 then g = [] else Bi op k g) → ApplyGapTrace A Ψ Q hf u g e → ApplyReady A Q hf e →
+    ∀ g e, (if k = 0 then g = [] else Bi op k g) → ApplyGapTraceP A Ψ Q Pw hf u g e → ApplyReadyP A Q Pw hf e →
       ∀ t, ApplyPrimI A E p (e.g.V, e.g.rd) t → ApplyPrimDom Q₀ p e t ∧
-        ∀ u', ApplyPrimPost p e t u' → ApplyReady A Q hf u' →
-          ApplyPhaseDom A Ψ Q₀ Q hf E Bi op (k + 1) ps u' K
+        ∀ u', ApplyPrimPost p e t u' → ApplyReadyP A Q Pw hf u' →
+          ApplyPhaseDomP A Ψ Q₀ Q Pw hf E Bi op (k + 1) ps u' K
+
+/-- `ApplyPhaseDomP` with no slot of an object of `Q` written by the other
+threads (`Pw = ⊥`). -/
+abbrev ApplyPhaseDom (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat)
+    (E : RuntimeEnv A) (Bi : ApplyStepPolicy) (op : ApplyPhaseOp) :
+    Nat → List ApplyPrim → RunState → (RunState → Prop) → Prop :=
+  ApplyPhaseDomP A Ψ Q₀ Q (fun _ => False) hf E Bi op
 
 /-- **The other threads' steps a transcript names, realized, inside the
 phases too** (trusted: docs/TRUST.md): A3d-3a's `ApplyEnvSteps` for
@@ -323,42 +340,51 @@ states the walk reaches), where `ApplyDomS` asks the grant's packable
 base. Each phase is walked where the call holds `f` and the arguments
 at its dispatch, as `ApplyDomS` asks its arms (A3d-3a's `ApplyEnvSteps`
 asks its scalar and `fix_args` continuations only at `ApplyEnd`).
-`False` at the three abort constructors. -/
-def ApplyEnvStepsS (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat)
+`False` at the three abort constructors. At a write permission `Pw`
+(SC-2): the other threads' steps, the discipline and the code's lift at
+`Pw`; `ApplyEnvStepsS` is the instance at `Pw = ⊥`. -/
+def ApplyEnvStepsSP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat)
     (B : ApplyBoundaryPolicy) (Bi : ApplyStepPolicy) :
     RunState → Nat → List Nat → ApplyObsI ApplyPhaseLog → Prop
-  | σ, f, args, .scalar b after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
-      ApplyReady A Q hf s → (∀ q, argRefs (f :: args) q ≤ s.mine q) →
+  | σ, f, args, .scalar b after => ApplyGapTakeP A Ψ Q Pw hf B .dispatch b.before σ fun s =>
+      ApplyReadyP A Q Pw hf s → (∀ q, argRefs (f :: args) q ≤ s.mine q) →
         ∀ ps, ApplyPhaseProg (.scalar args) (s.g.V, s.g.rd) = some ps →
-        ApplyPhaseEnv A Ψ Q hf Bi (.scalar args) 0 ps b.log s fun u =>
-          ApplyGapTake A Ψ Q hf B .finish after u fun _ => True
-  | σ, f, args, .under b r after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
+        ApplyPhaseEnvP A Ψ Q Pw hf Bi (.scalar args) 0 ps b.log s fun u =>
+          ApplyGapTakeP A Ψ Q Pw hf B .finish after u fun _ => True
+  | σ, f, args, .under b r after => ApplyGapTakeP A Ψ Q Pw hf B .dispatch b.before σ fun s =>
       (∀ i (hi : i < b.log.length), 0 < i → Bi (.under f args r) i b.log[i].1) ∧
-      (ApplyReady A Q hf s → (∀ q, argRefs (f :: args) q ≤ s.mine q) →
+      (ApplyReadyP A Q Pw hf s → (∀ q, argRefs (f :: args) q ≤ s.mine q) →
         ∀ ps, ApplyPhaseProg (.under f args r) (s.g.V, s.g.rd) = some ps →
-        ApplyPhaseEnv A Ψ Q hf Bi (.under f args r) 0 ps b.log s fun u =>
-          ApplyGapTake A Ψ Q hf B .finish after u fun _ => True)
-  | σ, f, args, .exact b d enter io _ _ after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
-      ApplyReady A Q hf s → (∀ q, argRefs (f :: args) q ≤ s.mine q) →
+        ApplyPhaseEnvP A Ψ Q Pw hf Bi (.under f args r) 0 ps b.log s fun u =>
+          ApplyGapTakeP A Ψ Q Pw hf B .finish after u fun _ => True)
+  | σ, f, args, .exact b d enter io _ _ after => ApplyGapTakeP A Ψ Q Pw hf B .dispatch b.before σ fun s =>
+      ApplyReadyP A Q Pw hf s → (∀ q, argRefs (f :: args) q ≤ s.mine q) →
         ∀ ps, ApplyPhaseProg (.exact f) (s.g.V, s.g.rd) = some ps →
-        ApplyPhaseEnv A Ψ Q hf Bi (.exact f) 0 ps b.log s fun u =>
-          ApplyGapTake A Ψ Q hf B .enter enter u fun e => ApplyReady A Q hf e →
-            ApplyCodePath A Ψ Q₀ Q hf e (d.fixed ++ args) io fun w => ApplyReady A Q hf w →
-              ApplyGapTake A Ψ Q hf B .finish after w fun _ => True
+        ApplyPhaseEnvP A Ψ Q Pw hf Bi (.exact f) 0 ps b.log s fun u =>
+          ApplyGapTakeP A Ψ Q Pw hf B .enter enter u fun e => ApplyReadyP A Q Pw hf e →
+            ApplyCodePathP A Ψ Q₀ Q Pw hf e (d.fixed ++ args) io fun w => ApplyReadyP A Q Pw hf w →
+              ApplyGapTakeP A Ψ Q Pw hf B .finish after w fun _ => True
   | σ, f, args, .over b d m enter io g _ c rest =>
-      ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
-      ApplyReady A Q hf s → (∀ q, argRefs (f :: args) q ≤ s.mine q) →
+      ApplyGapTakeP A Ψ Q Pw hf B .dispatch b.before σ fun s =>
+      ApplyReadyP A Q Pw hf s → (∀ q, argRefs (f :: args) q ≤ s.mine q) →
         ∀ ps, ApplyPhaseProg (.over f d m) (s.g.V, s.g.rd) = some ps →
-        ApplyPhaseEnv A Ψ Q hf Bi (.over f d m) 0 ps b.log s fun u =>
-          ApplyGapTake A Ψ Q hf B .enter enter u fun e => ApplyReady A Q hf e →
-            ApplyCodePath A Ψ Q₀ Q hf e (d.fixed ++ args.take (d.ar - d.fixed.length)) io fun w =>
-              ApplyReady A Q hf w →
-              ApplyGapTake A Ψ Q hf B .cleanup c.before w fun x => ApplyReady A Q hf x →
+        ApplyPhaseEnvP A Ψ Q Pw hf Bi (.over f d m) 0 ps b.log s fun u =>
+          ApplyGapTakeP A Ψ Q Pw hf B .enter enter u fun e => ApplyReadyP A Q Pw hf e →
+            ApplyCodePathP A Ψ Q₀ Q Pw hf e (d.fixed ++ args.take (d.ar - d.fixed.length)) io fun w =>
+              ApplyReadyP A Q Pw hf w →
+              ApplyGapTakeP A Ψ Q Pw hf B .cleanup c.before w fun x => ApplyReadyP A Q Pw hf x →
                 ∀ u₃, OverExit m.rf f m.hdr m.n x c.stop.1 c.stop.2 u₃ →
-                  ApplyEnvStepsS A Ψ Q₀ Q hf B Bi u₃ g (args.drop (d.ar - d.fixed.length)) rest
+                  ApplyEnvStepsSP A Ψ Q₀ Q Pw hf B Bi u₃ g (args.drop (d.ar - d.fixed.length)) rest
   | _, _, _, .underAbort _ _ => False
   | _, _, _, .exactAbort _ _ _ _ => False
   | _, _, _, .overAbort _ _ _ _ _ => False
+
+/-- `ApplyEnvStepsSP` with no slot of an object of `Q` written by the other
+threads (`Pw = ⊥`). -/
+abbrev ApplyEnvStepsS (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat)
+    (B : ApplyBoundaryPolicy) (Bi : ApplyStepPolicy) :
+    RunState → Nat → List Nat → ApplyObsI ApplyPhaseLog → Prop :=
+  ApplyEnvStepsSP A Ψ Q₀ Q (fun _ => False) hf B Bi
 
 /-- **The domain of `lean_apply_n(f, args)` with other threads' steps
 inside its phases** (trusted: docs/TRUST.md): A3d-3a's `ApplyDomI` with
@@ -380,45 +406,54 @@ deletion worklist's bound, which `AllocStep.alloc` asks), on a successful
 call holds `f` and the arguments at its dispatch (`lean_apply_n` takes
 them owned, as `ApplyAuxI.nestRun` asks of its start): A3d-3a's
 `ApplyDomI` asks its scalar and `fix_args` continuations only at the end
-`ApplyEnd` names, whose accounting needs them held. -/
-def ApplyDomS (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
+`ApplyEnd` names, whose accounting needs them held. At a write
+permission `Pw` (SC-2): the other threads' steps, the discipline and the
+code's lift at `Pw`; `ApplyDomS` is the instance at `Pw = ⊥`. -/
+def ApplyDomSP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
     (E : RuntimeEnv A) (B : ApplyBoundaryPolicy) (Bi : ApplyStepPolicy) (P : Nat → RunState → Prop) :
     Nat → RunState → Nat → List Nat → Prop
   | 0, _, _, _ => True
-  | fuel + 1, σ, f, args => ApplyGapClose A Ψ Q hf B .dispatch σ fun s =>
+  | fuel + 1, σ, f, args => ApplyGapCloseP A Ψ Q Pw hf B .dispatch σ fun s =>
     (∀ q, argRefs (f :: args) q ≤ s.mine q) →
     if IsScalar f then ∀ ps, ApplyPhaseProg (.scalar args) (s.g.V, s.g.rd) = some ps →
-      ApplyPhaseDom A Ψ Q₀ Q hf E Bi (.scalar args) 0 ps s fun u => ApplyGapClose A Ψ Q hf B .finish u (P f)
+      ApplyPhaseDomP A Ψ Q₀ Q Pw hf E Bi (.scalar args) 0 ps s fun u => ApplyGapCloseP A Ψ Q Pw hf B .finish u (P f)
     else ∀ hdr fn ar fixed, s.g.V.heap f = some (hdr, .closure fn ar fixed) →
       match applyCase fixed.length ar args.length with
       | .under =>
-        (∀ r log t, ApplyReady A Q hf s → ApplyPhaseS A E (.under f args r) (s.g.V, s.g.rd) log (.ok t) →
+        (∀ r log t, ApplyReadyP A Q Pw hf s → ApplyPhaseS A E (.under f args r) (s.g.V, s.g.rd) log (.ok t) →
           (∀ i (hi : i < log.length), 0 < i → Bi (.under f args r) i log[i].1) → Packable r) ∧
         ∀ r ps, ApplyPhaseProg (.under f args r) (s.g.V, s.g.rd) = some ps →
-          ApplyPhaseDom A Ψ Q₀ Q hf E Bi (.under f args r) 0 ps s fun u =>
-            ApplyGapClose A Ψ Q hf B .finish u (P r)
+          ApplyPhaseDomP A Ψ Q₀ Q Pw hf E Bi (.under f args r) 0 ps s fun u =>
+            ApplyGapCloseP A Ψ Q Pw hf B .finish u (P r)
       | .exact => ∀ ps, ApplyPhaseProg (.exact f) (s.g.V, s.g.rd) = some ps →
-          ApplyPhaseDom A Ψ Q₀ Q hf E Bi (.exact f) 0 ps s fun s₁ =>
+          ApplyPhaseDomP A Ψ Q₀ Q Pw hf E Bi (.exact f) 0 ps s fun s₁ =>
           ∀ spec, S fn = some spec →
-          ApplyGapClose A Ψ Q hf B .enter s₁ fun e =>
-          ILiftsAt A ((Q, hf) :: Ψ) Q₀ Q (e.calleeHf hf (argRefs (fixed ++ args))) E
+          ApplyGapCloseP A Ψ Q Pw hf B .enter s₁ fun e =>
+          ILiftsAtP A ((Q, hf) :: Ψ) Q₀ Q Pw (e.calleeHf hf (argRefs (fixed ++ args))) E
             (e.callee (argRefs (fixed ++ args))) spec (fixed ++ args) e.g.V e.g.rd fun g t =>
-              ApplyGapClose A Ψ Q hf B .finish (e.resume (argRefs (fixed ++ args)) t) (P g)
+              ApplyGapCloseP A Ψ Q Pw hf B .finish (e.resume (argRefs (fixed ++ args)) t) (P g)
       | .over rf =>
         (rf = false → hdr.rc ≠ 1 → Q₀ f → hdr.rc ≤ 0) ∧
         ∀ m : ApplySaved, m.rf = rf → m.hdr = hdr → ∀ ps,
           ApplyPhaseProg (.over f ⟨fn, ar, fixed⟩ m) (s.g.V, s.g.rd) = some ps →
-          ApplyPhaseDom A Ψ Q₀ Q hf E Bi (.over f ⟨fn, ar, fixed⟩ m) 0 ps s fun s₁ =>
+          ApplyPhaseDomP A Ψ Q₀ Q Pw hf E Bi (.over f ⟨fn, ar, fixed⟩ m) 0 ps s fun s₁ =>
           m.bytes = s₁.g.rd → ∀ spec, S fn = some spec →
-          ApplyGapClose A Ψ Q hf B .enter s₁ fun e =>
-          ILiftsAt A ((Q, hf) :: Ψ) Q₀ Q (e.calleeHf hf (argRefs (fixed ++ args.take (ar - fixed.length)))) E
+          ApplyGapCloseP A Ψ Q Pw hf B .enter s₁ fun e =>
+          ILiftsAtP A ((Q, hf) :: Ψ) Q₀ Q Pw (e.calleeHf hf (argRefs (fixed ++ args.take (ar - fixed.length)))) E
             (e.callee (argRefs (fixed ++ args.take (ar - fixed.length))))
             spec (fixed ++ args.take (ar - fixed.length)) e.g.V e.g.rd fun g t =>
-              ApplyGapClose A Ψ Q hf B .cleanup
+              ApplyGapCloseP A Ψ Q Pw hf B .cleanup
                 (e.resume (argRefs (fixed ++ args.take (ar - fixed.length))) t) fun w =>
                 (rf = false → hdr.rc ≠ 1 → ResumeDropOK Q₀ w.g f) ∧
                 ∀ V₃ rd₃, OverReturn rf f hdr m.n m.bytes w.g.V w.g.rd V₃ rd₃ →
                   ∀ σ₃, OverExit rf f hdr m.n w V₃ rd₃ σ₃ →
-                    ApplyDomS A Ψ Q₀ Q hf S E B Bi P fuel σ₃ g (args.drop (ar - fixed.length))
+                    ApplyDomSP A Ψ Q₀ Q Pw hf S E B Bi P fuel σ₃ g (args.drop (ar - fixed.length))
+
+/-- `ApplyDomSP` with no slot of an object of `Q` written by the other
+threads (`Pw = ⊥`). -/
+abbrev ApplyDomS (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
+    (E : RuntimeEnv A) (B : ApplyBoundaryPolicy) (Bi : ApplyStepPolicy) (P : Nat → RunState → Prop) :
+    Nat → RunState → Nat → List Nat → Prop :=
+  ApplyDomSP A Ψ Q₀ Q (fun _ => False) hf S E B Bi P
 
 end LeanObjectModel

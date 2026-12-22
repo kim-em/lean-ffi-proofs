@@ -377,10 +377,10 @@ theorem ApplyPhase.walk {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeE
           ApplyPhaseEnv A Ψ Q hf Bi op (k + 1) ps log u' K) := by
       by_cases hk : k = 0
       · subst hk
-        simp only [ApplyPhaseEnv, ↓reduceIte] at hE
+        simp only [ApplyPhaseEnvP, ↓reduceIte] at hE
         obtain ⟨rfl, hE⟩ := hE
         exact ⟨u, .nil u, by simp, hI, hE⟩
-      · simp only [ApplyPhaseEnv, hk, ↓reduceIte] at hE
+      · simp only [ApplyPhaseEnvP, hk, ↓reduceIte] at hE
         obtain ⟨hB, e, htr, hE⟩ := hE
         exact ⟨e, htr, by simp [hk, hB], hgap k p ps u g e hk hB hI hr htr, hE⟩
     obtain ⟨hd, hl, ht, hi⟩ := hr

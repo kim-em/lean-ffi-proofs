@@ -364,7 +364,7 @@ theorem FixArgs.ofSteps {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
     (fun x hx => by
       show (if r ≤ x ∧ x < r + _ then t₄.2 x else s.g.rd x) = rd₂ x
       rw [iteF (by omega), hout x hx]) hRC
-  obtain ⟨hnf, hno⟩ := hd.freshRefs hf1 hr0
+  obtain ⟨hnf, hno⟩ := Discipline.freshRefs hd hf1 hr0
   obtain ⟨U', hU', -, -, hrelA⟩ := ReleaseClosure.fromPending (R := fixArgsObj fn ar (fixed ++ args))
     hr0 hrf hnf hno hrel'
   refine ⟨hdr, fn, ar, fixed, ho, hfb, rd₁, fun x hx => by
@@ -401,7 +401,7 @@ theorem FixArgs.toPhaseS {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A
   have hr0 : s.g.V.heap r = Option.none := hfb.heap_none hext
   have hrf : r ≠ f := fun e => by rw [← e, hr0] at ho; cases ho
   have hextR := fixArgsObj_extent fn ar fixed args
-  obtain ⟨hnf, hno⟩ := hd.freshRefs hf1 hr0
+  obtain ⟨hnf, hno⟩ := Discipline.freshRefs hd hf1 hr0
   obtain ⟨U', rfl, -, hr', hag, hrel₁⟩ :=
     ReleaseClosure.toPending hr0 rfl hrf hfb.2.2.2 hext hnf hno hrc
   let pA := r + Layout.closureObjsOff + 8 * fixed.length

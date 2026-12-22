@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.ApplyI
+import LeanObjectModelTests.Closure
 
 /-!
 # Other threads' steps inside an application's phases (`ApplyS.lean`)
@@ -39,6 +40,14 @@ Non-vacuity of A3d-3b's stepped phases (`ApplyPhaseS`, `ApplyEnvStepsS`,
   (`relCheck_other`, `cEnv`), the call's drop then `-2` to `-1` with the
   record open (`cDom`, `cApplyS_run`); after it the commit's count
   premise fails and the abort closes the record (`cAfter`);
+- **another thread's release inside a saturated shared release**
+  (`kApplyS`): `lean_apply_1(kF, box 0)`, `kF` the shared closure of
+  `constSpec` capturing `w`; the other thread's release of `kF` between
+  the release's `lean_inc` of `w` and its `lean_dec_ref(kF)`, so the
+  call's drop frees `kF`, and the code returns `w`; no batch round with
+  the same boundary steps frees it (`k_not_batch`); its domain, the
+  code's contract at the release's actual end (`kDom`), realization
+  (`kEnv`) and nested run (`kApplyS_run`);
 - **an exclusive decision stays exclusive** (`xDecision`): from
   `ApplyI.lean`'s `xs`, after any realized other threads' steps the
   saturated arm's operations are still `eC`'s free;
@@ -770,5 +779,326 @@ theorem allocS (E : RuntimeEnv A) (hE : E.Fresh 0x100 32) :
   refine .cons (g := []) ⟨by decide, by decide, by decide, rfl, fun _ _ => rfl⟩ ?_
   refine .cons (g := []) ⟨by decide, by decide, hobj₁, ZeroPadded.of_not_ctor fun _ _ h => by
     simp [fixArgsObj] at h, rfl⟩ (.nil _)
+
+/-! ## Inside a saturated shared release
+
+`lean_apply_1(kF, box 0)` from `ks`: `kF` (`0x80`, at `-2`, held by the
+call and another thread) the closure of `constSpec` (`Closure.lean`:
+`fun () => w`) capturing `w` (`0x40`, at `-1`, its one reference `kF`'s
+edge). The saturated arm's release of the shared `kF` is `lean_inc` of
+`w`, then `lean_dec_ref(kF)`; another thread releases `kF` between them,
+so the call's drop frees `kF` (its edge to `w` dropped), and the code
+returns `w`. -/
+
+def kSpecs : CodeSpecs := fun fn => if fn = 0x4000 then some constSpec else none
+
+def kF : Obj := (⟨-2, 0, 0, Layout.tagClosure⟩, .closure 0x4000 2 [0x40])
+
+def kF₁ : Obj := (⟨-1, 0, 0, Layout.tagClosure⟩, .closure 0x4000 2 [0x40])
+
+def kl : List (Nat × Obj) := [(0x40, sO₁), (0x80, kF)]
+
+def kV : AllocView := ⟨.ofList kl, [], [(0x40, 8), (0x80, 32)]⟩
+
+def krd : ByteReader := readerOf kl
+
+def kheldL : List (Nat × Nat) := [(0x80, 2)]
+
+def kmineL : List (Nat × Nat) := [(0x80, 1)]
+
+def ks : RunState :=
+  ⟨⟨kV, krd, heldOf kheldL, [], [], [], [], [], [], []⟩, heldOf kmineL, fun _ => False, fun _ => False⟩
+
+theorem kwf : kV.WF A krd := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  have key : ∀ b ∈ kV.blocks, ((LeanHeap.ofList kl b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ kl, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList kl b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [kV] at hq
+
+theorem kle (q : Nat) : ks.mine q + thf q ≤ ks.g.held q := by
+  by_cases h : q ∈ [0x40, 0x80]
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+    rcases h with rfl | rfl <;> decide
+  · show heldOf kmineL q + 0 ≤ heldOf kheldL q
+    rw [xheldOf_keys (by decide) h]; exact Nat.zero_le _
+
+theorem kdisc : Discipline tQ thf ks where
+  inv := show GlobalInv kV (heldOf kheldL) [] [] from
+    ⟨globalCount_of_check (l := kl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl kle
+  committed := RunState.committed_of_nil rfl kle
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList kl
+  present _ ha := ha.elim
+  notDeleting _ _ h := by cases h
+  retained _ _ ha _ _ := ha.elim
+  owned _ _ ha _ _ := ha.elim
+  staleSource _ _ h := absurd h (by simp [ks])
+  pendingEdge := .of_nil (by simp [ks]) fun _ _ => by simp [ks]
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem klaid : ks.Laid A thf := kwf.laid.laidOff
+
+theorem ktoks : ks.g.TokensOK := by
+  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [ks, kV] at hb
+
+/-- After the call's `lean_inc` of `w` (`-2`). -/
+def kV₁ : AllocView := { kV with heap := kV.heap.setRc 0x40 (-2) }
+
+def krd₁ : ByteReader := writeBytes krd 0x40 (rcBytes (-2))
+
+/-- After the other thread's release of `kF` (`-1`). -/
+def kVo : AllocView := { kV₁ with heap := kV₁.heap.setRc 0x80 (-1) }
+
+def krdo : ByteReader := writeBytes krd₁ 0x80 (rcBytes (-1))
+
+/-- After the call's drop of `kF`, which frees it, `w` back at `-1`. -/
+def kH₂ : LeanHeap := fun c => if c = 0x80 then none else (kVo.heap.setRc 0x40 (-1)) c
+
+def kV₂ : AllocView := { kVo with heap := kH₂, blocks := kVo.blocks.filter fun b => b.1 ∉ [0x80] }
+
+def krd₂ : ByteReader := writeBytes krdo 0x40 (rcBytes (-1))
+
+theorem kVo_heap {c : Nat} {o : Obj} (h : kVo.heap c = some o) :
+    c = 0x40 ∧ o = sO ∨ c = 0x80 ∧ o = kF₁ := by
+  by_cases e1 : c = 0x40
+  · subst e1
+    rw [show kVo.heap 0x40 = some sO from rfl] at h
+    cases h; exact .inl ⟨rfl, rfl⟩
+  by_cases e2 : c = 0x80
+  · subst e2
+    rw [show kVo.heap 0x80 = some kF₁ from rfl] at h
+    cases h; exact .inr ⟨rfl, rfl⟩
+  have b1 : (c == 0x40) = false := beq_false_of_ne e1
+  have b2 : (c == 0x80) = false := beq_false_of_ne e2
+  simp [kVo, kV₁, kV, LeanHeap.setRc, LeanHeap.ofList, kl, e1, e2, List.lookup, b1, b2] at h
+
+theorem kinc : IncRefN 0x40 1 kV krd (.ok (kV₁, krd₁)) :=
+  ⟨sO₁, rfl, rfl, fun x hx => writeBytes_writesOnly krd 0x40 (rcBytes (-2)) x (by simpa [rcBytes] using hx),
+    writeBytes_bytesAt _ _ _⟩
+
+theorem krel : DecRefLive 0x80 kV₁ krd₁ (.ok (kVo, krdo)) :=
+  ⟨kF, -1, rfl, by decide, kF, rfl, rfl,
+    fun x hx => writeBytes_writesOnly krd₁ 0x80 (rcBytes (-1)) x (by simpa [rcBytes] using hx),
+    writeBytes_bytesAt _ _ _⟩
+
+/-- `kF`'s deletion at `-1`: `w`'s count loses `kF`'s edge. -/
+theorem kdel : Deletion kVo.heap 0x80 [0x80] kH₂ where
+  nodup := by decide
+  head := rfl
+  lifo := ⟨2, by decide⟩
+  order := by
+    intro i hi
+    simp only [List.length_singleton, Nat.lt_one_iff] at hi; subst hi
+    exact ⟨kF₁, rfl, by decide +revert⟩
+  freed c hc := by simp at hc; subst hc; rfl
+  survivors c o hc hcF := by
+    rcases kVo_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact ⟨-1, by decide, by decide⟩
+    · exact absurd (List.mem_singleton_self _) hcF
+  absent c hc := by
+    show (if c = 0x80 then none else (kVo.heap.setRc 0x40 (-1)) c) = none
+    split
+    · rfl
+    · unfold LeanHeap.setRc
+      split
+      · rename_i h; subst h; rw [hc]; rfl
+      · exact hc
+
+theorem kdec : DecRef 0x80 kVo krdo (.ok (kV₂, krd₂)) :=
+  ⟨kF₁, rfl, by
+    rw [show decRef kF₁.1.rc = none by decide]
+    refine ⟨[0x80], kH₂, kdel, rfl, fun x _ _ h3 => ?_, fun c o o' hc hc' hne => ?_⟩
+    · refine writeBytes_writesOnly krdo 0x40 (rcBytes (-1)) x ?_
+      have := h3 0x40 sO sO₁ rfl rfl (by decide)
+      simpa [rcBytes] using this
+    · rcases kVo_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · rw [show kH₂ 0x40 = some sO₁ from rfl] at hc'
+        cases hc'
+        exact writeBytes_bytesAt _ _ _
+      · cases hc'⟩
+
+/-- `kF` at `-1`, dropped, is freed. -/
+theorem kdec_free {t : ApplySnap} (h : DecRef 0x80 kVo krdo (.ok t)) : t.1.heap 0x80 = none := by
+  obtain ⟨o, ho, h⟩ := h
+  rw [show kVo.heap 0x80 = some kF₁ from rfl] at ho
+  cases ho
+  rw [show decRef kF₁.1.rc = none by decide] at h
+  obtain ⟨F, H', hD, hV, -⟩ := h
+  rw [hV]
+  exact hD.freed _ hD.root_mem
+
+def klog : ApplyPhaseLog := [([], (kV₁, krd₁)), ([(kVo, krdo)], (kV₂, krd₂))]
+
+def kObs : ApplyObsI ApplyPhaseLog :=
+  .exact ⟨[], klog, (kV₂, krd₂)⟩ ⟨0x4000, 2, [0x40]⟩ [] (CallObs.toI ⟨[], none⟩) 0x40 (kV₂, krd₂) []
+
+theorem kProg : ApplyPhaseProg (.exact 0x80) (kV, krd) = some [.inc 0x40, .dec 0x80] := rfl
+
+/-- **`lean_apply_1(kF, box 0)` with the other thread's release inside
+the shared release**: `kF` freed by the call's drop, `w` returned. -/
+theorem kApplyS (E : RuntimeEnv A) :
+    ApplyAuxI kSpecs (ApplyPhaseS A E) 1 0x80 [box 0] (kV, krd) kObs (.ok (0x40, kV₂, krd₂)) :=
+  .exact (hdr := kF.1) (by decide) rfl (by decide)
+    ⟨[.inc 0x40, .dec 0x80], (kV₂, krd₂), kProg, rfl, by simp [klog],
+      .cons kinc (.cons kdec (.nil _)), fun _ _ _ h => by cases h⟩
+    ⟨constSpec, rfl, trivial, ⟨[], none⟩, ⟨rfl, rfl, rfl, rfl⟩, rfl⟩
+
+/-- **No batch saturated round ends there**: with no step at the
+boundaries, the batch release leaves `kF` at `-1`, not freed. -/
+theorem k_not_batch (E : RuntimeEnv A) (st v : ApplySnap) (d : ApplyTarget) (io : ICallObs) (r r' : Nat)
+    {V : AllocView} {rd : ByteReader}
+    (h : ApplyAuxI kSpecs (ApplyPhaseB E) 1 0x80 [box 0] (kV, krd) (.exact ⟨[], (), st⟩ d [] io r v [])
+      (.ok (r', V, rd))) : V.heap 0x80 ≠ none := by
+  obtain ⟨fn, ar, fixed⟩ := d
+  cases h with
+  | exact _ ho _ hph hcode =>
+    rw [show (ApplyGap.endAt [] (kV, krd)).1.heap 0x80 = some kF from rfl] at ho
+    cases ho
+    obtain ⟨t, ht, hrel⟩ := hph
+    cases ht
+    obtain ⟨spec, hS, -, hx⟩ := hcode
+    simp only [kSpecs, ↓reduceIte, Option.some.injEq] at hS
+    subst hS
+    obtain ⟨obs, ⟨-, -, hv, -⟩, -⟩ := hx
+    show v.1.heap 0x80 ≠ none
+    rw [hv]
+    obtain ⟨hdr, fn, ar, fixed, ho, hrel⟩ := hrel
+    rw [show (ApplyGap.endAt [] (kV, krd)).1.heap 0x80 = some kF from rfl] at ho
+    cases ho
+    rw [iteF (by decide)] at hrel
+    obtain ⟨V₂, rd₂, hinc, hdec⟩ := hrel
+    have h2 : V₂.heap 0x80 = some kF := by rw [hinc.1]; rfl
+    obtain ⟨o, ho, hdec⟩ := hdec
+    rw [h2] at ho; cases ho
+    rw [show decRef kF.1.rc = some (-1) by decide] at hdec
+    dsimp only at hdec
+    rw [iteF (by decide)] at hdec
+    obtain ⟨o, ho, hst, -⟩ := hdec
+    show (ApplyGap.endAt [] st).1.heap 0x80 ≠ none
+    rw [show ApplyGap.endAt [] st = st from rfl, hst]
+    simp [LeanHeap.setRc, ho]
+
+/-- The inner policy: the other thread's release of `kF` before the
+release's drop, and nothing else. -/
+def kBi : ApplyStepPolicy := fun op k g => op = .exact 0x80 ∧ k = 1 ∧ g = [(kVo, krdo)]
+
+/-- The continuation: `kF` freed, which holds only after the inner step. -/
+def kP : Nat → RunState → Prop := fun _ u => u.g.V.heap 0x80 = none
+
+theorem kLegal (E : RuntimeEnv A) (V : AllocView) (rd : ByteReader) :
+    constSpec.Legal E [0x40, box 0] V rd := fun obs out hx =>
+  match out, hx with
+  | .ok (r, V', rd'), ⟨h0, h1, h2, h3⟩ => by
+    obtain ⟨rfl, -⟩ := List.cons.inj h1
+    subst h0 h2 h3
+    exact ⟨returnFixed_callPost _ _ _ (box_isScalar 0) (by decide) _ _, Nat.le_refl 0⟩
+
+/-- **Its domain**: the increment's (nothing: no protected object), the
+drop's `DropDom` after the admitted inner step (`kF` alone exhausted),
+the code's contract at the release's actual end, and the continuation
+(`kF` freed) at every end. -/
+theorem kDom (E : RuntimeEnv A) :
+    ApplyDomS A [] tQ tQ thf kSpecs E (fun _ es => es = []) kBi kP 1 ks 0x80 [box 0] := by
+  intro es s hB htr _
+  subst hB; cases htr
+  rw [iteF (show ¬ IsScalar 0x80 by decide)]
+  intro hdr fn ar fixed ho
+  rw [show ks.g.V.heap 0x80 = some kF from rfl] at ho
+  cases ho
+  simp only [show applyCase ([0x40] : List Nat).length 2 [box 0].length = .exact by decide]
+  intro ps hps
+  obtain rfl := Option.some.inj (kProg.symm.trans hps)
+  intro g e hg htr _ t _
+  simp only at hg
+  subst hg; cases htr
+  refine ⟨fun h => h.elim, fun u' _ _ g e hg htr _ t ht => ?_⟩
+  obtain ⟨-, -, rfl⟩ := hg
+  cases htr with
+  | cons _ hV hrd hn =>
+    cases hn
+    rw [ApplyPrimI, hV, hrd] at ht
+    refine ⟨⟨fun c hc oc hoc => ?_, fun _ _ hx => hx.elim⟩, fun u'' hpost _ _ spec hS es e' hB htr' => ?_⟩
+    · rw [hV] at hc hoc
+      obtain rfl := DropExhausts.eq_root (fun c hc o n ho hn => by
+        rcases kVo_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+        · rw [show (rcKind sO.1.rc).logical = some 2 by decide] at hn
+          cases hn; decide
+        · exact absurd rfl hc) hc
+      rw [show kVo.heap 0x80 = some kF₁ from rfl] at hoc
+      cases hoc
+      exact ⟨by rw [hV]; show (0x80, kF₁.extent) ∈ kVo.blocks; decide, fun h => absurd rfl h,
+        fun _ _ h => by cases h⟩
+    · subst hB; cases htr'
+      simp only [kSpecs, ↓reduceIte, Option.some.injEq] at hS
+      subst hS
+      refine CodeLiftsAt.iLiftsAt (fun _ _ _ _ _ => Iff.rfl) (fun _ h => h) ?_
+      intro _ _ _ _ _ _ _ _ _
+      refine ⟨kLegal E _ _, fun obs g V₂ rd₂ hx => ?_⟩
+      obtain ⟨rfl, -, rfl, rfl⟩ := hx
+      refine ⟨fun h => absurd rfl h, fun K _ es u hB htr => ?_⟩
+      subst hB; cases htr
+      obtain ⟨L₂, -, rfl⟩ := hpost
+      exact kdec_free ht
+
+/-- **The transcript realized**: no step at the boundaries, the other
+thread's release of `kF` a step of theirs at the state the call's
+increment of `w` leaves, and the code's observation (no event) a lifted
+run with no step. -/
+theorem kEnv : ApplyEnvStepsS A [] tQ tQ thf (fun _ es => es = []) kBi ks 0x80 [box 0] kObs := by
+  refine ⟨rfl, ks, .nil _, fun _ _ ps hps => ?_⟩
+  obtain rfl := Option.some.inj (kProg.symm.trans hps)
+  refine ⟨rfl, fun _ u' hpost hr => ?_⟩
+  obtain ⟨hd, hl, ht, -⟩ := hr
+  subst hpost
+  have hst := OtherStep.releaseLive (A := A) (Ψ := []) hd hl ht (a := 0x80) (o := kF) (rc' := -1)
+    (by rw [GState.markHeld_nil rfl, GState.pendHeld_nil rfl]; decide)
+    (GState.not_reserved_nil rfl _) rfl (by decide) (by decide) (.inl (by decide)) krel
+  exact ⟨⟨rfl, rfl, rfl⟩, _, .cons hst rfl rfl (.nil _), fun _ u'' _ _ =>
+    ⟨rfl, u'', .nil _, fun _ => ⟨_, ILiftTraceP.nil _ _, fun _ => ⟨rfl, _, .nil _, trivial⟩⟩⟩⟩
+
+/-- **The application as one run of the caller's**
+(`ApplyAuxI.nestRunS₁`): from `ks`, to `kF` freed, `w` returned. -/
+theorem kApplyS_run (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A [] tQ tQ thf c₀ p₀ u₀ u₁ ∧
+        ∀ q, ks.mine q - argRefs [0x80, box 0] q ≤ u₁.mine q) (OtherStep A [] tQ thf) c p ks u ∧
+      u.g.V = kV₂ ∧ u.g.rd = krd₂ ∧
+      (∀ q, u.mine q + argRefs [0x80, box 0] q = ks.mine q + resultRefs 0x40 q) ∧
+      u.g.CallIdle ∧ u.g.V.heap 0x80 = none := by
+  obtain ⟨c, p, u, hr, hV, hrd, hm, -, hi, hP⟩ :=
+    ApplyAuxI.nestRunS₁ (Ψ := []) (fun _ h => h) (fun _ h _ => h.elim) (fun _ _ _ _ _ h => nomatch h.1)
+      (fun _ _ _ _ _ h => nomatch h.1) (kApplyS E) ks rfl rfl (kDom E) kEnv kdisc klaid ktoks
+      (GState.callIdle_nil rfl) fun q => by
+        by_cases e2 : q = 0x80
+        · subst e2; decide
+        unfold argRefs
+        split
+        · exact Nat.zero_le _
+        · rename_i hq
+          have h0 : q ≠ box 0 := fun h => hq (h ▸ box_isScalar 0)
+          rw [List.count_eq_zero.mpr (by simp [h0, e2])]
+          exact Nat.zero_le _
+  exact ⟨c, p, u, hr, hV, hrd, hm, hi, hP⟩
 
 end LeanObjectModelTests.ApplyS

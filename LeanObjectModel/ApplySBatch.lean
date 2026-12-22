@@ -61,9 +61,9 @@ theorem ApplyPostWalk.env {Q : Nat → Prop} {hf : Nat → Nat} {op : ApplyPhase
   | _ :: _, (g, _) :: _, u, h, k => by
     obtain ⟨rfl, h⟩ := h
     by_cases hk : k = 0
-    · simp only [ApplyPhaseEnv, hk, ↓reduceIte]
+    · simp only [ApplyPhaseEnvP, hk, ↓reduceIte]
       exact ⟨trivial, fun hr u' hp hr' => (h hr u' hp hr').env _⟩
-    · simp only [ApplyPhaseEnv, hk, ↓reduceIte]
+    · simp only [ApplyPhaseEnvP, hk, ↓reduceIte]
       exact ⟨trivial, u, .nil u, fun hr u' hp hr' => (h hr u' hp hr').env _⟩
 
 theorem ApplyDomWalk.dom {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {op : ApplyPhaseOp}

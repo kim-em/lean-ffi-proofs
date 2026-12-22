@@ -23,27 +23,27 @@ namespace LeanObjectModel
 
 variable {A : AddrProfile} {Ψ : RetPolicy}
 
-theorem ILifts.mono {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Nat → Prop}
+theorem ILiftsP.mono {Q₀ Q Pw : Nat → Prop} {hf : Nat → Nat} {G : Nat → Prop}
     {Fin Fin' : RunState → CallState → Prop} (hF : ∀ σ s, Fin σ s → Fin' σ s) :
     ∀ (evs : List CallEvent) (σ : RunState) (s : CallState),
-      ILifts A Ψ Q₀ Q hf G Fin σ s evs → ILifts A Ψ Q₀ Q hf G Fin' σ s evs
+      ILiftsP A Ψ Q₀ Q Pw hf G Fin σ s evs → ILiftsP A Ψ Q₀ Q Pw hf G Fin' σ s evs
   | [], σ, s, h => hF σ s h
   | .own _ :: evs, _, _, h =>
-    ⟨h.1, h.2.1, fun K₂ hK hd hl ht => ILifts.mono hF evs _ _ (h.2.2 K₂ hK hd hl ht)⟩
+    ⟨h.1, h.2.1, fun K₂ hK hd hl ht => ILiftsP.mono hF evs _ _ (h.2.2 K₂ hK hd hl ht)⟩
   | .env _ _ :: evs, _, _, h =>
-    fun c p σ' hs hV hrd hd hl ht => ILifts.mono hF evs _ _ (h c p σ' hs hV hrd hd hl ht)
+    fun c p σ' hs hV hrd hd hl ht => ILiftsP.mono hF evs _ _ (h c p σ' hs hV hrd hd hl ht)
   | .mark _ _ _ _ :: evs, _, _, h =>
-    ⟨h.1, fun τ hm hV hrd hd hl ht => ILifts.mono hF evs _ _ (h.2 τ hm hV hrd hd hl ht)⟩
+    ⟨h.1, fun τ hm hV hrd hd hl ht => ILiftsP.mono hF evs _ _ (h.2 τ hm hV hrd hd hl ht)⟩
   | .refSwap _ _ :: evs, _, _, h =>
     ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1,
-      fun hd hl ht => ILifts.mono hF evs _ _ (h.2.2.2.2.2.2 hd hl ht)⟩
+      fun hd hl ht => ILiftsP.mono hF evs _ _ (h.2.2.2.2.2.2 hd hl ht)⟩
 
-theorem ILiftsAt.mono {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState}
+theorem ILiftsAtP.mono {Q₀ Q Pw : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState}
     {spec : CodeSpec} {xs : List Nat} {V : AllocView} {rd : ByteReader} {P P' : Nat → RunState → Prop}
-    (h : ILiftsAt A Ψ Q₀ Q hf E κ spec xs V rd P) (hP : ∀ g τ, P g τ → P' g τ) :
-    ILiftsAt A Ψ Q₀ Q hf E κ spec xs V rd P' := fun hd hl ht hi hV hrd hm hmt hpre => by
+    (h : ILiftsAtP A Ψ Q₀ Q Pw hf E κ spec xs V rd P) (hP : ∀ g τ, P g τ → P' g τ) :
+    ILiftsAtP A Ψ Q₀ Q Pw hf E κ spec xs V rd P' := fun hd hl ht hi hV hrd hm hmt hpre => by
   obtain ⟨hL, hall⟩ := h hd hl ht hi hV hrd hm hmt hpre
-  exact ⟨hL, fun io g V₂ rd₂ hx => ILifts.mono (fun τ _ h => ⟨h.1, hP g τ h.2⟩) _ _ _
+  exact ⟨hL, fun io g V₂ rd₂ hx => ILiftsP.mono (fun τ _ h => ⟨h.1, hP g τ h.2⟩) _ _ _
     (hall io g V₂ rd₂ hx)⟩
 
 /-- The scalar arm's drops' end, from a state holding the arguments, is
@@ -254,22 +254,22 @@ theorem ApplyAuxI.toS {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E :
 /-! ## A3d-3a's realized transcripts as A3d-3b's -/
 
 /-- A boundary's realization ends at the view and bytes its list ends at. -/
-theorem ApplyGapTrace.snap {Q : Nat → Prop} {hf : Nat → Nat} :
-    ∀ {s u : RunState} {es : ApplyGap}, ApplyGapTrace A Ψ Q hf s es u →
+theorem ApplyGapTraceP.snap {Q Pw : Nat → Prop} {hf : Nat → Nat} :
+    ∀ {s u : RunState} {es : ApplyGap}, ApplyGapTraceP A Ψ Q Pw hf s es u →
       (u.g.V, u.g.rd) = es.endAt (s.g.V, s.g.rd)
   | _, _, _, .nil _ => rfl
   | _, _, _, .cons _ hV hrd h => by rw [h.snap, hV, hrd]; rfl
 
-theorem ApplyGapTake.mono {Q : Nat → Prop} {hf : Nat → Nat} {B : ApplyBoundaryPolicy}
+theorem ApplyGapTakeP.mono {Q Pw : Nat → Prop} {hf : Nat → Nat} {B : ApplyBoundaryPolicy}
     {j : ApplyBoundary} {es : ApplyGap} {s : RunState} {K K' : RunState → Prop}
-    (h : ApplyGapTake A Ψ Q hf B j es s K) (hK : ∀ u, ApplyGapTrace A Ψ Q hf s es u → K u → K' u) :
-    ApplyGapTake A Ψ Q hf B j es s K' := by
+    (h : ApplyGapTakeP A Ψ Q Pw hf B j es s K) (hK : ∀ u, ApplyGapTraceP A Ψ Q Pw hf s es u → K u → K' u) :
+    ApplyGapTakeP A Ψ Q Pw hf B j es s K' := by
   obtain ⟨hB, u, htr, hk⟩ := h
   exact ⟨hB, u, htr, hK u htr hk⟩
 
-theorem ApplyCodePath.mono {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {b : RunState} {xs : List Nat}
-    {io : ICallObs} {K K' : RunState → Prop} (h : ApplyCodePath A Ψ Q₀ Q hf b xs io K)
-    (hK : ∀ u, K u → K' u) : ApplyCodePath A Ψ Q₀ Q hf b xs io K' := by
+theorem ApplyCodePathP.mono {Q₀ Q Pw : Nat → Prop} {hf : Nat → Nat} {b : RunState} {xs : List Nat}
+    {io : ICallObs} {K K' : RunState → Prop} (h : ApplyCodePathP A Ψ Q₀ Q Pw hf b xs io K)
+    (hK : ∀ u, K u → K' u) : ApplyCodePathP A Ψ Q₀ Q Pw hf b xs io K' := by
   obtain ⟨t, htr, hk⟩ := h
   exact ⟨t, htr, hK _ hk⟩
 
@@ -293,7 +293,7 @@ theorem ApplyEnvSteps.toS {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
   induction h with
   | @scalar fuel f args s₀ b after hfs hph =>
     intro σ hσ henv
-    simp only [ApplyObsI.map, ApplyBlock.map, ApplyEnvSteps] at henv
+    simp only [ApplyObsI.map, ApplyBlock.map, ApplyEnvStepsP] at henv
     refine henv.mono fun s htr hK hr hw ps hps => ?_
     have hsn : (s.g.V, s.g.rd) = b.before.endAt s₀ := by rw [htr.snap, hσ]
     obtain ⟨hn, hS⟩ := hph
@@ -309,7 +309,7 @@ theorem ApplyEnvSteps.toS {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
     exact hK hr u hE
   | @under fuel f r args s₀ b after hdr d hfs ho hcase hph =>
     intro σ hσ henv
-    simp only [ApplyObsI.map, ApplyBlock.map, ApplyEnvSteps] at henv
+    simp only [ApplyObsI.map, ApplyBlock.map, ApplyEnvStepsP] at henv
     refine henv.mono fun s htr hK => ⟨fun i hi _ => hph.1 _ (List.getElem_mem hi), fun hr hw ps hps => ?_⟩
     have hsn : (s.g.V, s.g.rd) = b.before.endAt s₀ := by rw [htr.snap, hσ]
     have hargs : ∀ q, argRefs args q + single f q ≤ s.mine q := fun q => by
@@ -324,10 +324,10 @@ theorem ApplyEnvSteps.toS {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
     exact (ApplyPostWalk.under hr hfs ho hargs hsteps hn fun u hend => hK hr u hend).env 0
   | @underAbort =>
     intro σ _ henv
-    simp only [ApplyObsI.map, ApplyEnvSteps] at henv
+    simp only [ApplyObsI.map, ApplyEnvStepsP] at henv
   | @exact fuel f r args s₀ v b enter after io hdr d hfs ho hcase hph hcode =>
     intro σ hσ henv
-    simp only [ApplyObsI.map, ApplyBlock.map, ApplyEnvSteps] at henv
+    simp only [ApplyObsI.map, ApplyBlock.map, ApplyEnvStepsP] at henv
     refine henv.mono fun s htr hK hr hw ps hps => ?_
     have hsn : (s.g.V, s.g.rd) = b.before.endAt s₀ := by rw [htr.snap, hσ]
     have hf1 : 1 ≤ s.mine f := by
@@ -347,10 +347,10 @@ theorem ApplyEnvSteps.toS {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
     exact hK hr u hRE hru
   | @exactAbort =>
     intro σ _ henv
-    simp only [ApplyObsI.map, ApplyEnvSteps] at henv
+    simp only [ApplyObsI.map, ApplyEnvStepsP] at henv
   | @over fuel f g args s₀ v b c enter io d m rest out hfs ho hcase hph hcode hcl _ ih =>
     intro σ hσ henv
-    simp only [ApplyObsI.map, ApplyBlock.map, ApplyEnvSteps] at henv
+    simp only [ApplyObsI.map, ApplyBlock.map, ApplyEnvStepsP] at henv
     refine henv.mono fun s htr hK hr hw ps hps => ?_
     have hsn : (s.g.V, s.g.rd) = b.before.endAt s₀ := by rw [htr.snap, hσ]
     have hf1 : 1 ≤ s.mine f := by
@@ -369,7 +369,7 @@ theorem ApplyEnvSteps.toS {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
     exact hox.snap
   | @overAbort =>
     intro σ _ henv
-    simp only [ApplyObsI.map, ApplyBlock.map, ApplyEnvSteps] at henv
+    simp only [ApplyObsI.map, ApplyBlock.map, ApplyEnvStepsP] at henv
 
 /-! ## `ApplyAuxI.nestRun` through the stepped phases -/
 

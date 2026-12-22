@@ -1990,7 +1990,9 @@ and its exit are on main.
     (`ApplyPhaseEnv`, `ApplyPhaseDom`, each operation's post-state
     `ApplyPrimPost` and domain `ApplyPrimDom` at the state it actually
     starts from, the inner steps an `ApplyStepPolicy` admits), in
-    `ApplyEnvStepsS` and `ApplyDomS`. The batch case embeds (`ApplyAuxI.toS`,
+    `ApplyEnvStepsS` and `ApplyDomS`, each at a write permission `Pw`
+    (`ApplyPhaseEnvP`, `ApplyPhaseDomP`, `ApplyEnvStepsSP`,
+    `ApplyDomSP`), the proofs at `Pw = ⊥`. The batch case embeds (`ApplyAuxI.toS`,
     `ApplyDomI.toS`, `ApplyEnvSteps.toS`), and `ApplyAuxI.nestRunS_batch`,
     `ApplyAuxI.nestRun`'s statement exactly, is proved through the
     stepped phases. `ApplyAuxI.nestRunS₁` (`ApplySNest.lean`) is the
@@ -2001,7 +2003,9 @@ and its exit are on main.
     between the scalar arm's drops, so the call's drop frees the object,
     which no batch round with the same boundary steps does
     (`t_not_batch`), with its domain, realization and nested run
-    (`tApplyS_run`); another thread's `relCheck` leaving a release record
+    (`tApplyS_run`); another thread's release of a shared closure inside
+    its saturated release, so the call's drop frees it (`kApplyS_run`);
+    another thread's `relCheck` leaving a release record
     open across the call's drop (`cApplyS_run`, `cAfter`); the domains'
     guard that the call holds `f` and the arguments at the dispatch
     (`gDom`, `gGuard_needed`); an exclusive decision kept across any
