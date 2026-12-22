@@ -1960,11 +1960,13 @@ and its exit are on main.
     For runs of the call's own steps (`OwnStep`, so the closure and
     big-number contracts and a whole `lean_apply_n`, `ApplyAux.nestRun`,
     whose code's runs, those `CodeRunsAt` gives for the contracts'
-    outcomes, may have the other threads' steps inside them) among the
-    other threads' (`OtherStep`), from a state of the discipline, the
-    premises of those forms are derived (`OwnedFootprint.lean`,
-    *Runs of the call's own steps*): for a word the caller holds whose
-    footprint it protects, its entry owned footprint keeps its shapes,
+    outcomes, may have the other threads' steps inside them, and the
+    in-place updates of what the caller lends the call, `OwnStep.update`
+    outside the own steps' protected `Q₀`, as in `GRun.callMut`) among the
+    other threads' (`OtherStep`, protecting `Q`), from a state of the
+    discipline, the premises of those forms are derived
+    (`OwnedFootprint.lean`, *Runs of the call's own steps*): for a word
+    the caller holds whose footprint the call's own steps protect, its entry owned footprint keeps its shapes,
     no `stale` entry from it is on the ledger at any state reached, its
     footprint is clean there and its owned footprint unchanged
     (`GRun.ownedKept`, `GRun.sameShape_owned_run`, `GRun.stale_owned`:
@@ -1995,7 +1997,11 @@ and its exit are on main.
     discharged), where a protected `some` constructor the caller holds
     is read as `some 7` through the application's output bytes
     (`ApplyAux.valueAt_kept`), its footprint, an edge in it, clean at
-    the end and its field read as `7` (`GRun.valueAt_field_run`).
+    the end and its field read as `7` (`GRun.valueAt_field_run`); and
+    on `PendingEdge`'s run, where the call sets in place the
+    single-threaded ref the caller lends it (no `Rely` step on all of
+    `Q`), the multi-threaded box the caller holds is kept and read as
+    `7` through the run's bytes (the layout carried by `GRun.laidMut`).
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is
@@ -2041,14 +2047,12 @@ and its exit are on main.
       reads the cached value and, for `ThunkGetOwn`, increments it,
       writing no slot) has no run of the call's own steps, since it
       writes the thunk's slots in place
-      (clearing `m_closure`, storing `m_value`), which no `OwnStep`
-      does (an own in-place write is the in-place-update entry below);
-      its run (the closure slot cleared, `lean_apply_1`'s run through
-      `ApplyAux.nestRun`, `m_value` stored, and for `ThunkGetOwn` the
-      result's increment) is a follow-up that depends on that entry's
-      in-place `OwnStep`; nor has a call's run whose own steps change a single-threaded
-      object the caller protects (`OwnStep`'s `stQ`). `FrameSeg` is kept
-      for these segments and for a parent with a `stale` edge (below):
+      (clearing `m_closure`, storing `m_value`): its run of the call's
+      own steps (the closure slot cleared and `m_value` stored as
+      `OwnStep.update`s, `lean_apply_1`'s run through
+      `ApplyAux.nestRun`, and for `ThunkGetOwn` the result's
+      increment) is a follow-up, not built. `FrameSeg` is kept for
+      forcing and for a parent with a `stale` edge (below):
       a fallback where no run of `OwnStep`s applies. For those, run as
       framed segments (`FrameSeg`), the other threads' side (the
       shapes of the entry owned footprint kept, no `stale` entry about
