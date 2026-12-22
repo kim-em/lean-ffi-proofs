@@ -41,7 +41,7 @@ import LeanObjectModelTests.RelySteps
 - a labelled run that stores the call's temporary in a new constructor
   of its own (`TempRun.store`), another thread's step, and the call's
   drop of the constructor (`TempRun.dropStored`): its window with the
-  holder list `[P]`.
+  holder list `[P]`, and its boundary.
 -/
 
 namespace LeanObjectModelTests.BigTemp
@@ -1471,5 +1471,21 @@ example : ∃ rd, BigTempLive 0x40 [(u₃ rd, log₁)] (fun _ => [0x400]) := by
     (fun p hp => ?_)⟩
   · simp only [List.mem_singleton] at hp; subst hp; exact ⟨0, run₃ hV⟩
   · simp only [List.mem_singleton] at hp; subst hp; exact tempWord₁
+
+/-- **The boundary after the holder's drop**: the log closed, the
+residue empty (no skip: every step found a live count), and the
+invariant holds of the end state with the residue. -/
+example : ∃ rd, ∃ L₀, (u₄ rd).g.L.Perm (L₀ ++ tempLogSkips 0x40 log) ∧ tempLogSkips 0x40 log = [] ∧
+    GlobalInv (u₄ rd).g.V (u₄ rd).g.held (L₀ ++ []) (u₄ rd).g.D := by
+  obtain ⟨rd, hV⟩ := wf₀
+  have hT : tempLogSkips 0x40 log = [] := by decide
+  obtain ⟨-, -, L₀, hL, hI, -⟩ := (run hV).boundary_sign (discipline₀ rd)
+    (Reachable.root (show (0x40 : Nat) = 0x40 ∧ ¬ IsScalar 0x40 from ⟨rfl, by decide⟩)) tempWord
+    (by decide)
+  simp only [hT, List.count_nil, Nat.sub_zero, List.replicate_zero] at hL hI
+  refine ⟨rd, L₀, by rw [hT]; exact hL, hT, hI.mp ?_⟩
+  show GlobalInv V₁ (fun q => held₀ q + 0 - single 0x400 q) [] []
+  rw [show (fun q => held₀ q + 0 - single 0x400 q) = heldOf [(0x40, 2)] from held₁]
+  exact ⟨globalCount_of_check (l := LeanObjectModelTests.RelySteps.l₁) (by decide), fun _ h => by cases h⟩
 
 end LeanObjectModelTests.BigTempStored

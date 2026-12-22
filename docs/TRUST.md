@@ -351,8 +351,11 @@ file, and to the definitions it lists, wait for the human
   # encoding heap reaches a closed part), part of no domain and assumed
   # by no whole-step fact
   ReachClosed
-  # a proof device of the stored temporaries, BigTempHolders.lean
+  # proof devices of the stored temporaries and the residue's sign,
+  # BigTempHolders.lean and BigTempSign.lean
   Holder
+  FrozenStays
+  IncSkipsFrozen
   # anonymous instances: decisions carry their proofs (the three that
   # trusted definitions compute with are named in their rows, which take
   # precedence over these patterns); Local is proved

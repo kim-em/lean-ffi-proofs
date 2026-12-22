@@ -1215,8 +1215,17 @@ and its exit are on main.
     steps labelled among its own and other threads' steps, each tied to
     its count move; a multi-threaded or persistent protected argument,
     since an `OwnStep` writes no protected single-threaded object;
-    `TempRun.bigTempLive`, from the discipline, the argument protected,
-    the log a `TempWord`). Every state projects (`RunState.tempLiveProject`,
+    indexed by the call's holders, the objects of its own in which it
+    has stored temporaries, and the temporaries it holds directly: a
+    temporary stored in a new object of the call's (`TempRun.store`,
+    `AllocStep.adopt`'s effect), taken back (`TempRun.retire`), or
+    dropped with the holder (`TempRun.dropStored`, one `Prim.decRef`
+    deleting it, its drops of the argument logged at the successive
+    counts, `decLog`); `TempRun.bigTempLive`, from the discipline, the
+    argument protected, the log a `TempWord`, each state's stored
+    temporaries in its holders, which stay the call's exclusively:
+    `Holder`, `OwnStep.keepHolder`, `OtherStep.keepHolder`,
+    `OwnStep.newHolder`, `TempRun.inv`). Every state projects (`RunState.tempLiveProject`,
     `BigTempLive.project`): completed pairs of skips erased, held
     temporaries erased against the remaining `skippedInc` entries (an
     algebraic cancellation; a held temporary whose increment wrote has
@@ -1230,11 +1239,21 @@ and its exit are on main.
     the call's boundary the residue is the skips' signed surplus
     (`BigTempLive.boundary`, `TempRun.boundary`, stated for any prefix,
     nothing held erased): the `skippedDrop` entries beyond the
-    `skippedInc` ones, the leaked increments, or the reverse, which the
-    counts' history would exclude for histories with no such transition
-    as a frozen argument marked persistent between a skipped increment
-    and its drop (`BigTempLive` does not rule it out) (Missing,
-    below); where the
+    `skippedInc` ones, the leaked increments, or the reverse. Its sign
+    is the counts' history's (`LeanObjectModel/BigTempSign.lean`): under
+    `SkipsOrdered` (trusted: each increment records at most one skip,
+    and every drop after a skipped increment skips), at a closed log the
+    skipped increments are at most the skipped drops
+    (`tempLogSkips_sign`), so the residue is `d - i` `skippedDrop`s
+    (`BigTempLive.boundary_sign`). The premise is needed: a frozen
+    argument marked persistent between a skipped increment and its drop
+    breaks it and leaves `d < i`, and a state does not record the
+    history. A labelled run supplies it for a protected argument
+    (`TempRun.history`, `SkipsOrdered.of_frozen`,
+    `TempRun.boundary_sign`, no premise on the history): a protected
+    frozen count stays frozen, no step marking a protected object
+    (`EnvStep.mark`), a holder's drop at a frozen count leaving it, and a
+    skipping increment finds a frozen count. Where the
     argument's count is a raw one (`rawCount`, the multi-threaded bands
     above `LEAN_RC_STUCK_ST` included) the invariant needs it, and at a
     persistent or stuck count, which the invariant does not balance, it
@@ -1246,7 +1265,15 @@ and its exit are on main.
     and the invariant exactly when with the residue in `T`'s place
     (`BigResult.tempBoundary`, a ledger statement at any later state of
     the run; the contract's segment uninterrupted, other threads' steps
-    inside it not covered). That the runtime's run is a labelled run is
+    inside it not covered). The holders are carried through the
+    contract's segment (`TempRun.ofGRun`: the contract's run consumes
+    nothing, so each of its steps leaves every object it produces no
+    reference to as it is, `OwnStep.heap_keep`; the result is no holder),
+    so a temporary stored before the contract stays stored through it
+    (`lean_nat_big_div`'s and `lean_nat_big_mod`'s private pair can hold
+    the dividend, as its remainder below the divisor, while the result
+    is retained before the pair's drop); no contract's own run stores a temporary (each consumes
+    no reference). That the runtime's run is a labelled run is
     trusted and limited to executions representable as whole primitives
     (two increments both checked at `LEAN_RC_STICKY + 1` before either
     commits both write, which no whole-primitive order gives). Tests
@@ -1263,7 +1290,13 @@ and its exit are on main.
     then skips (`TempRun.dec` at an unchanged count), its boundary
     residue one `skippedDrop` the invariant needs; and one of two pairs
     from `LEAN_RC_STICKY + 1`, a leak and then a pair skipped both ways,
-    whose three entries the boundary reduces to one `skippedDrop`. The calls that run
+    whose three entries the boundary reduces to one `skippedDrop`; and a
+    labelled run that stores the call's temporary of a live box in a new
+    constructor of its own (`TempRun.store`), then another thread's
+    drop of the box, then the call's drop of the constructor
+    (`TempRun.dropStored`), its window with the holder list `[P]`
+    derived (`TempRun.bigTempLive`) and its boundary's residue empty
+    (`TempRun.boundary_sign`). The calls that run
     a closure's code (`lean_apply_*`, thunk forcing) as whole steps
     compose these with the code's run (`ApplyGlobal.lean`, below).
   - The closure and big-number contracts as runs of the call's own
@@ -1817,17 +1850,13 @@ and its exit are on main.
       (`RCEnvStep`), with the attribution of the skips to the call's own
       checks (a check's observed value and the commit it resolves); that
       the runtime's run of a big-number call is a labelled run (`TempRun`,
-      trusted), its temporaries the steps labelled, and a temporary
-      stored in an object of the call's own in a labelled run (a stored
-      temporary is in `BigTempLive`'s window, not in `TempRun`'s, whose
-      derivation takes nothing stored); and that the residue at a
-      boundary has the leaked increments' sign (`d ≥ i`: no skipped
-      increment whose drop wrote, for histories with no transition such
-      as a frozen argument marked persistent between the two; `Headroom` with a `skippedInc` keeps
-      pending drops from raising the count above `LEAN_RC_STICKY_DROP`,
-      so from a return to a live count, though not from leaving the
-      frozen band for the sticky-drop one, and a trace argument is not
-      given);
+      trusted), its temporaries the steps labelled; a holder dropped by
+      a step other than one `Prim.decRef` (a holder stored in another
+      holder, whose drop cascades), which `TempRun` does not label; and
+      the residue's sign (`SkipsOrdered`) for a `BigTempLive` window not
+      given by a labelled run, in the atomic model below whole
+      primitives, where a commit checked before the count froze can
+      move it out of the frozen band;
     - task completion among other threads: a pending task's null
       result represented under `GlobalInv`, `resolve_core` as a step,
       and the scheduler's access to tasks it holds no reference to;
