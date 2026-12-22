@@ -23,8 +23,12 @@ contract's steps, other threads' steps anywhere, its result's
 (`TempRun.boundary`) the ledger is `L₀ ++ T`, `L₀` holding the contract's
 entries (the result's increment's skips) and the other threads', and the
 invariant holds exactly when with `T`'s residue `R` in its place: the
-contract's ledger with the temporaries' leaked increments accounted,
-`R` empty unless a drop skipped after its increment wrote. The
+contract's ledger with the temporaries' skips that do not cancel
+accounted. `R` is signed and the end is any prefix of the call's: a
+`skippedInc` of a temporary still open counts in it as much as a
+`skippedDrop` of a drop that skipped after its increment wrote (the
+leaked-increment reading, `R` all `skippedDrop`s, is for a closed log
+and needs the counts' history, STATUS, Missing). The
 temporaries interleaved with the contract's own steps are also labelled
 runs (`TempRun.ofGRun` of each part); the corollaries below state the
 common shape, the temporaries around the contract.

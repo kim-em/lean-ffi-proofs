@@ -608,7 +608,11 @@ ledger is `L₀ ++ T` with `T` the temporaries' skips, `a` an object off
 the deletion list, and the open temporaries the call holds (those not
 stored) among its references, so `RunState.tempLiveProject` applies with
 any `m` of them and `j` pairs (`m + j` at most the `skippedInc`, `j` at
-most the `skippedDrop` entries of `T`). -/
+most the `skippedDrop` entries of `T`). The projection also needs the
+call's references among the threads' (`mine a ≤ held a`), which the
+window does not constrain: the ownership partition gives it
+(`Discipline.held_ge`, as in `TempRun.boundary`), and
+`BigTempLive.boundary` takes it as a premise. -/
 theorem BigTempLive.project {a : Nat} {win : List (RunState × List (Bool × Int))}
     {stored : RunState × List (Bool × Int) → List Nat} (hq : BigTempLive a win stored)
     {p : RunState × List (Bool × Int)} (hp : p ∈ win) :
@@ -636,8 +640,12 @@ headroom bound and every drop's ledger condition carry over, and `R`'s
 net correction is the surplus `d - i`. A drop that skipped after its
 increment wrote (a live count carried into the sticky-drop band between
 them) is a `skippedDrop` no `skippedInc` matches: the count keeps the
-increment, and `R` accounts for it; erasing `R` too would break the
-invariant (`tests/LeanObjectModelTests/BigTemp.lean`). At a count frozen
+increment, and `R` accounts for it; where `a`'s count is a raw one
+(`rawCount` is `some`: a single-threaded count, or a multi-threaded one
+above `LEAN_RC_STUCK_ST`, the sticky-drop and frozen bands included), the
+invariant reads `a`'s ledger balance, and erasing a nonzero `R` too
+breaks it (`tests/LeanObjectModelTests/BigTemp.lean`); at a persistent or
+stuck count it reads none, and `R` is not needed. At a count frozen
 through the call, and at one live through it, `R` is empty. -/
 theorem BigTempLive.boundary {a : Nat} {win : List (RunState × List (Bool × Int))}
     {stored : RunState × List (Bool × Int) → List Nat} (hq : BigTempLive a win stored)
