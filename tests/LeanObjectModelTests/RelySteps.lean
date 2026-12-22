@@ -2761,9 +2761,10 @@ example : ∃ c p, UpdateAct ((⟨1, 24, 2, 0⟩ : ObjHdr), .ctor [0x100, 0x200]
 
 /-- **A free-only reservation at `2^48`** (`AllocStep.reserve`, on
 `aarch64_va52`): a block mimalloc's zero-size request may grant there,
-as `CallStep.reserve` admits, though no object may sit there
-(`Packable`): it is never an object, so never a deletion worklist's
-link. -/
+as `CallStep.reserve` admits, though the deletion worklist cannot link
+an object there (`Packable`; an object may sit at `2^48` on this
+profile, as `CallLift.lean`'s `pV_wf` lays one out): the reservation is
+free-only, never an object, so never enters that worklist. -/
 example (s : GState) (hap : s.V.Apart (2 ^ 48) (miMallocExtent 0)) :
     ¬ Packable (2 ^ 48) ∧ AllocStep .aarch64_va52 (fun _ => 0) (fun _ => 0) s
       { s with V := { s.V with pending := (2 ^ 48, miMallocExtent 0) :: s.V.pending },
