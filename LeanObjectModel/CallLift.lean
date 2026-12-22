@@ -1186,11 +1186,13 @@ the anchor `κ`'s ledger followed by the skips `K` the run records, the
 call's state `s`), from the discipline there, under the same interim
 premises stated at `κ`'s ledger and `s`'s heap: the lift's references
 outside the call are `κ`'s (`κ.g.held - κ.mine`), so the base is
-unchanged. It needs nothing of the other threads' steps: at a state
-reached through them, re-anchored at it (`RunState.eq_lift`), the
-discipline they keep (`OtherStep.discipline`) gives the premise again,
-which a code's run among other threads' steps is to use (STATUS.md,
-item A3d). -/
+unchanged; the premise is concluded on `κ`'s ledger, not the lift's.
+It asks nothing of the other threads' steps, and is not preserved by
+them: at a state reached through one, re-anchored as a lift
+(`RunState.eq_lift`), it applies again from the discipline the step
+keeps (`OtherStep.discipline`) once its other premises hold there (the
+step keeps neither the roots nor the interim premises), which a code's
+run among other threads' steps is to use (STATUS.md, item A3d). -/
 theorem Discipline.callReads_lift {K : List InFlight} {s : CallState}
     (hd : Discipline Q hf (κ.lift K s))
     (hroots : ∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D)
