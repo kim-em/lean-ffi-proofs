@@ -298,12 +298,13 @@ state `u` at the phase's start: each operation's domain
 (`ApplyPrimDom`) at every state it can start from, after every admitted
 realization of the other threads' steps before it (none before the
 first), for each of its outcomes there, and the rest from each state
-it can leave; `K` at every end. Each asked only at a state the
-application's run reaches (`ApplyReady`). -/
+it can leave; `K` at every end, a phase of no operation's at its start.
+Each asked only at a state the application's run reaches
+(`ApplyReady`). -/
 def ApplyPhaseDom (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat)
     (E : RuntimeEnv A) (Bi : ApplyStepPolicy) (op : ApplyPhaseOp) :
     Nat → List ApplyPrim → RunState → (RunState → Prop) → Prop
-  | _, [], u, K => K u
+  | _, [], u, K => ApplyReady A Q hf u → K u
   | k, p :: ps, u, K =>
     ∀ g e, (if k = 0 then g = [] else Bi op k g) → ApplyGapTrace A Ψ Q hf u g e → ApplyReady A Q hf e →
       ∀ t, ApplyPrimI A E p (e.g.V, e.g.rd) t → ApplyPrimDom Q₀ p e t ∧

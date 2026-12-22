@@ -367,7 +367,7 @@ theorem ApplyPhase.walk {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeE
   induction h with
   | nil s =>
     intro k u K K' hu hI hr hE hD
-    exact ⟨_, _, u, .done u, hu, hr, hI, hE, hD, rfl⟩
+    exact ⟨_, _, u, .done u, hu, hr, hI, hE, hD hr, rfl⟩
   | @cons p ps s t' t g log hp _ ih =>
     intro k u K K' hu hI hr hE hD
     -- the other threads' steps before the operation, realized
