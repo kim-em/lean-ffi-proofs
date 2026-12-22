@@ -58,7 +58,7 @@ it. -/
 theorem otherIncShared {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     (hd : Discipline Q hf s) (hl : s.Laid A hf) (ht : s.g.TokensOK) {a : Nat} {o : Obj}
     {V' : AllocView} {rd' : ByteReader}
-    (ha : s.mine a + hf a + s.g.markHeld a < s.g.held a) (hres : ¬ s.g.Reserved a)
+    (ha : s.mine a + hf a + s.g.parkedHeld a + s.g.L.count (.incPending a) < s.g.held a) (hres : ¬ s.g.Reserved a)
     (ho : s.g.V.heap a = some o) (hr : RcRange o.1.rc) (hsh : isUnshared o.1.rc = false)
     (hvis : 0 < s.mine a + hf a) (hinc : IncRefN a 1 s.g.V s.g.rd (.ok (V', rd'))) :
     OtherStep A Q hf (fun _ => 0) (fun q => if q = a then 1 else 0) s
@@ -273,7 +273,7 @@ theorem incDecLoop {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (hd : Di
       (.ok ({ s.g.V with heap := s.g.V.heap.setRc 0x40 rcA }, writeBytes s.g.rd 0x40 (rcBytes rcA))) :=
     ⟨_, ho, rfl, fun x hx => writeBytes_writesOnly _ 0x40 _ x (by simpa [rcBytes] using hx),
       writeBytes_bytesAt _ _ _⟩
-  have h1 := otherIncShared (o := (tHdr, b)) hd hl ht (by omega) hres ho
+  have h1 := otherIncShared (o := (tHdr, b)) hd hl ht (by simp only [GState.parkedHeld]; omega) hres ho
     (by simp [RcRange, tHdr, Layout.intMin, Layout.intMax]) (show isUnshared tHdr.rc = false by decide)
     hvis hinc
   have hdA := (h1.discipline hd).2.1

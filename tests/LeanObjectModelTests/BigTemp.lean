@@ -1479,7 +1479,7 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
       · exact hch x hx
       · simp at hx
     subst this
-    exact .inr (.inl (Accessible.other_of_nil rfl (.root (.inl (show other 0x40 + caller 0x40 <
+    exact .inr (.inl (Accessible.other_of_nil rfl rfl (fun _ => rfl) (.root (.inl (show other 0x40 + caller 0x40 <
       heldOf [(0x400, 1), (0x40, 3)] 0x40 by decide)))))
   · -- it gains no slot
     cases h : V₂.heap x with

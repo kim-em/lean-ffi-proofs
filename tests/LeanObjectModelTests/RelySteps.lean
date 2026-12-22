@@ -310,7 +310,7 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
     show mine 0x400 + caller 0x400 < held₀ 0x400; decide
   refine ⟨.prim ⟨.decRef (L₂ := []) (pre hV) (drop rd) (by simp) skips, rfl, rfl, ?_, rfl, rfl, rfl, rfl, rfl⟩,
     RunState.notCall_of_nil rfl rfl fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl,
-    fun x hx => .inr (.inl (Accessible.other_of_nil rfl ?_)), fun x o' y hx hy => ?_,
+    fun x hx => .inr (.inl (Accessible.other_of_nil rfl rfl (fun _ => rfl) ?_)), fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt _ _ => absurd hlt (by
       rw [Prim.no_gain (.decRef (L₂ := []) (pre hV) (drop rd) (by simp) skips) ho ho' y]
       exact Nat.lt_irrefl _), rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),

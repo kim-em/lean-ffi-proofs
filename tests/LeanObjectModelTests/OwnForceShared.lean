@@ -184,7 +184,7 @@ theorem step₁ : OtherStep A Q hf c₁ p₁ s₀ s₁ := by
     · rw [p₁_eq] at hx
       by_cases e : x = 0x80
       · subst e
-        exact .inr (.inl (.edge (.root (.inl (show 0 + hf 0x40 + 0 < heldOf hl 0x40 by decide)))
+        exact .inr (.inl (.edge (.root (.inl (show 0 + hf 0x40 + (0 + 0) + 0 < heldOf hl 0x40 by decide)))
           hv (by decide) trivial))
       · simp [e] at hx
   · -- no slot gains a reference

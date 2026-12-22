@@ -62,7 +62,9 @@ reads (`RelyAccess.lean`), and of the protected-write-set corollary:
   only through a constructor the call holds, rejected by the access
   rule's byte clause alone (`SlotBytesReach`); and the same byte change
   of the array reserved by another thread's marking, rejected by the
-  reservation's byte frame (`SlotBytesReserved`); a laid-out ref's `Ref.set` (`lean_st_ref_swap`), and a
+  reservation's byte frame (`SlotBytesReserved`);
+  the same byte change of the array whose one reference is parked as an
+  acquisition's lender, rejected by the access rule (`SlotBytesLender`); a laid-out ref's `Ref.set` (`lean_st_ref_swap`), and a
   same-word write keeping its every byte (`RefWriteBytes`); another thread's load of a compacted
   region of two persistent objects during the call (`RegionLoad`), an
   assumed step and an `OtherStep` into a state of the discipline, the
@@ -1315,14 +1317,14 @@ theorem giveUp (rd : ByteReader) :
   · rcases hx with hx | hx
     · exact absurd hx (GState.not_changed rfl rfl x)
     · by_cases e : x = 0x80
-      · subst e; exact .inr (.inl (.edge (.root (.inl (by (try dsimp only [r₀, r₁, GState.markHeld, List.map_nil, List.sum_nil]); decide))) hY (by (try dsimp only [r₀, r₁]); decide) trivial))
+      · subst e; exact .inr (.inl (.edge (.root (.inl (by (try dsimp only [r₀, r₁, GState.parkedHeld, GState.pendHeld, GState.markHeld, List.map_nil, List.sum_nil]); decide))) hY (by (try dsimp only [r₀, r₁]); decide) trivial))
       · rw [single_ne e] at hx; omega
   · rw [show (r₀ rd).g.V.heap x = (r₁ rd).g.V.heap x from rfl, hx] at hy
     exact absurd hy (Nat.lt_irrefl _)
   · rw [show (r₁ rd).g.V.heap x = (r₀ rd).g.V.heap x from rfl, ho] at ho'; cases ho'
     exact absurd hlt (Nat.lt_irrefl _)
   · obtain rfl := stale_at (L := []) (L' := L₁) (fun y' z' e => by simp [L₁, Ne.symm e]) hne
-    exact ⟨.root (.inl (by (try dsimp only [r₀, r₁, GState.markHeld, List.map_nil, List.sum_nil]); decide)), fun h => absurd (visible_only shape₀ rfl h) (by (try dsimp only [r₀, r₁]); decide)⟩
+    exact ⟨.root (.inl (by (try dsimp only [r₀, r₁, GState.parkedHeld, GState.pendHeld, GState.markHeld, List.map_nil, List.sum_nil]); decide)), fun h => absurd (visible_only shape₀ rfl h) (by (try dsimp only [r₀, r₁]); decide)⟩
 
 /-! The drop of `z`. -/
 
@@ -1495,7 +1497,7 @@ theorem dropStep {rd : ByteReader} (hV : V₀.WF A rd) :
     · rw [single_ne e]; omega
   · rcases hx with hx | hx
     · obtain rfl := changed (hx.heap_of_rd rfl)
-      exact .inr (.inl (.root (.inl (by (try dsimp only [r₁, r₄, GState.markHeld, List.map_nil, List.sum_nil]); decide))))
+      exact .inr (.inl (.root (.inl (by (try dsimp only [r₁, r₄, GState.parkedHeld, GState.pendHeld, GState.markHeld, List.map_nil, List.sum_nil]); decide))))
     · exact absurd hx (Nat.lt_irrefl 0)
   · cases hx0 : V₀.heap x with
     | none =>
@@ -1575,7 +1577,7 @@ theorem store (rd : ByteReader) : OtherStep A Q hf (fun _ => 0) (fun _ => 0) (r�
     rw [held₄_eq]; have := hf_le q; omega
   · rcases hx with hx | hx
     · obtain rfl : x = 0x100 := hch x hx
-      exact .inr (.inl (.root (.inl (by (try dsimp only [r₄, r₅, GState.markHeld, List.map_nil, List.sum_nil]); decide))))
+      exact .inr (.inl (.root (.inl (by (try dsimp only [r₄, r₅, GState.parkedHeld, GState.pendHeld, GState.markHeld, List.map_nil, List.sum_nil]); decide))))
     · exact absurd hx (Nat.lt_irrefl 0)
   · by_cases e : x = 0x100
     · subst e; cases hx; simp [Y₂, ObjBody.refs, ObjBody.fields, IsScalar] at hy
@@ -1586,7 +1588,7 @@ theorem store (rd : ByteReader) : OtherStep A Q hf (fun _ => 0) (fun _ => 0) (r�
     · subst e; cases ho'; simp [Y₂, ObjBody.refs, ObjBody.fields, IsScalar] at hlt
     · rw [hoff x e, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
   · obtain rfl := stale_at (L := L₁ ++ []) (L' := []) (fun y' z' e => by simp [L₁, Ne.symm e]) hne
-    exact ⟨.root (.inl (by (try dsimp only [r₄, r₅, GState.markHeld, List.map_nil, List.sum_nil]); decide)), fun h => absurd (visible_only (shape₄ rd) rfl h) (by (try dsimp only [r₄, r₅]); decide)⟩
+    exact ⟨.root (.inl (by (try dsimp only [r₄, r₅, GState.parkedHeld, GState.pendHeld, GState.markHeld, List.map_nil, List.sum_nil]); decide)), fun h => absurd (visible_only (shape₄ rd) rfl h) (by (try dsimp only [r₄, r₅]); decide)⟩
 
 /-- **The whole release, from a laid-out reader**: the give-up, the drop
 and the store are `OtherStep`s, each from a state of the discipline. In
@@ -2024,6 +2026,59 @@ example {c p : Nat → Nat}
   reserved_not_other (by decide) h
 
 end SlotBytesReserved
+
+/-! ## A parked lender reference is no other thread's root
+
+The `SlotBytes` array at `0x200`, the call and its caller holding
+nothing, its one reference parked as the lender of another thread's
+acquisition in flight (`PendingOp.acquire` with lender `.parked 0x200`).
+The other threads use no reference to it (`GState.parkedHeld` counts the
+parked one), so it is not `OtherAccessible` (`not_otherAccessible`), and
+no other thread's step changes its byte `0x220` (`lender_not_other`). With
+no operation in flight the same rewrite is another thread's step
+(`SlotBytes.bad_other_free`). The state is synthetic (the acquired
+address is absent): the claim is a rejection, for any step from it. -/
+
+namespace SlotBytesLender
+
+open SlotBytes (X rd₀ V₀ hl hf Q)
+open SlotBytesReach (reach_false)
+
+/-- An acquisition in flight lent by the parked reference to the array. -/
+def op : PendingOp := .acquire 0x300 1 (.parked 0x200)
+
+def v₀ : RunState := ⟨⟨V₀, rd₀, heldOf hl, [], [], [], [], [], [], [op]⟩, fun _ => 0,
+  fun _ => False, fun _ => False⟩
+
+/-- The one reference to the array is parked. -/
+example : v₀.g.parkedHeld 0x200 = 1 ∧ v₀.g.held 0x200 = 1 := by decide
+
+theorem not_otherAccessible {x : Nat} : ¬ OtherAccessible hf v₀ x := reach_false fun r hr => by
+  rcases hr with hr | ⟨⟨o, ho, h0⟩, -⟩
+  · by_cases e : r = 0x200
+    · subst e; exact absurd hr (by decide)
+    · have : heldOf hl r = 0 := by simp [hl, heldOf, beq_false_of_ne e]
+      change _ < heldOf hl r at hr; omega
+  · by_cases e : r = 0x200
+    · subst e; cases ho; exact absurd h0 (by decide)
+    · change (LeanHeap.ofList SlotBytes.l) r = some o at ho
+      simp [SlotBytes.l, LeanHeap.ofList, List.lookup, beq_false_of_ne e] at ho
+
+/-- **No step changing `0x220` is another thread's from `v₀`**: the array
+is reached by no reference the other threads use, and is not on or
+reached from the deletion list, reserved, or reached by a marking's
+parked references. -/
+theorem lender_not_other {c p : Nat → Nat} {s' : RunState} (hs : s'.g.rd 0x220 ≠ rd₀ 0x220)
+    (h : OtherStep A Q hf c p v₀ s') : False := by
+  rcases h.access 0x200 (.inl (.inr ⟨X, rfl, fun hA => hs (hA 0x220 (by decide) (by decide))⟩)) with
+    h0 | ho | ⟨-, hd⟩ | ⟨-, hr⟩ | ⟨-, hp⟩
+  · exact absurd h0 (by decide)
+  · exact not_otherAccessible ho
+  · exact reach_false (fun r hr => List.not_mem_nil hr) hd
+  · exact GState.not_reserved_nil rfl _ hr
+  · exact reach_false (fun r hr => Nat.lt_irrefl 0 hr) hp
+
+end SlotBytesLender
 
 /-! ## A ref's write, from a laid-out reader (`EnvStep.write`'s bytes)
 

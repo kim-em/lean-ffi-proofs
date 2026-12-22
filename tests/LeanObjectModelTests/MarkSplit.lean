@@ -294,7 +294,7 @@ theorem paused_private (rd' : ByteReader) : ¬ OtherAccessible (fun _ => 0) (rsp
   intro h
   have := reach_sub (S := (· = 0x300)) (fun r hr => by
     rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
-    · simp only [rsp, GState.markHeld, Marking.foreign, sp2, rp1, rp0, List.map_cons, List.map_nil, List.sum_cons,
+    · simp only [rsp, GState.parkedHeld, GState.pendHeld, GState.markHeld, Marking.foreign, sp2, rp1, rp0, List.map_cons, List.map_nil, List.sum_cons,
         List.sum_nil, Nat.add_zero, Nat.zero_add, hp, heldOf, hl, List.lookup] at h
       by_cases e1 : r = 0x100
       · subst e1; simp at h

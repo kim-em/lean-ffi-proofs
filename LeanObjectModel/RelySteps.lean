@@ -895,6 +895,23 @@ theorem GState.callParked_le_of_one {g : GState} {m : Nat → Nat}
 summed over them. -/
 def GState.pendHeld (g : GState) (q : Nat) : Nat := (g.pend.map fun op => op.parked q).sum
 
+/-- The references set aside from the other threads' use (trusted:
+docs/TRUST.md): the markings' parked ones (`markHeld`, a marking thread
+paused inside `lean_mark_mt`) and the operations in flight's
+(`pendHeld`, a lender's reference its paused operation will spend). -/
+def GState.parkedHeld (g : GState) (q : Nat) : Nat := g.markHeld q + g.pendHeld q
+
+/-- A step keeping the markings' and the operations' parked references
+keeps what is parked. -/
+theorem GState.parkedHeld_of {g g' : GState} (hm : ∀ q, g'.markHeld q = g.markHeld q)
+    (hp : g'.pend = g.pend) (q : Nat) : g'.parkedHeld q = g.parkedHeld q := by
+  simp only [GState.parkedHeld, GState.pendHeld, hm, hp]
+
+/-- A step keeping the operations in flight keeps what they park. -/
+theorem GState.pendHeld_of_eq {g g' : GState} (h : g'.pend = g.pend) (q : Nat) :
+    g'.pendHeld q = g.pendHeld q := by
+  simp only [GState.pendHeld, h]
+
 /-- The acquisitions of `a` in flight (`PendingOp.acquires`), summed. -/
 def GState.pendAcq (g : GState) (a : Nat) : Nat := (g.pend.map fun op => op.acquires a).sum
 
@@ -3485,6 +3502,17 @@ theorem MarkSplit.writes {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s
   | finish _ _ _ _ hV hrd _ hL => exact ⟨[], .nil hV hrd hL⟩
   | step hi _ he hst hx hy hS hW _ hL => exact ⟨_, .iter (List.mem_of_getElem? hi) he hst hx hy hS hW hL⟩
   | fail hi _ he hst _ hx hy hS hW _ hL => exact ⟨_, .iter (List.mem_of_getElem? hi) he hst hx hy hS hW hL⟩
+
+/-- A split marking's step adds no pending increment: its ledger gains
+resets only (`markResetLedger`). -/
+theorem MarkSplit.incPending_eq {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s') (a : Nat) :
+    s'.L.count (.incPending a) = s.L.count (.incPending a) := by
+  obtain ⟨N, -, -, -, S, -, hL⟩ := h.writes
+  rw [hL, List.count_append]
+  suffices (markResetLedger s.V.heap S s.held s.L N).count (.incPending a) = 0 by omega
+  refine List.count_eq_zero.mpr fun hm => ?_
+  obtain ⟨c, -, hc⟩ := List.mem_filterMap.mp hm
+  split at hc <;> simp at hc
 
 theorem MarkSplit.held {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s') : s'.held = s.held := by
   cases h with
@@ -6566,17 +6594,22 @@ abbrev Accessible (hf : Nat → Nat) (s : RunState) : Nat → Prop :=
 
 /-- What the other threads reach through references they use: by owning
 edges from an address of which the threads hold more references than the
-call, its caller and the markings' parked references (`mine r + hf r +
-markHeld r < held r`), or from a persistent object off the deletion list.
+call, its caller, the parked references (`GState.parkedHeld`: the
+markings' and the operations in flight's) and the results of the
+acquisitions pending on it (`incPending`: counted in `held`, not yet
+usable) together (`mine r + hf r + parkedHeld r + incPending r < held r`),
+or from a persistent object off the deletion list.
 A marking thread's parked references are set aside while it marks
 (`Marking.parked`): what it reaches only through them, its reservation,
 no step of another thread acquires, changes or stores (`OtherStep`), but
-the marking's own (`MarkSplit`). Within `Accessible`
+the marking's own (`MarkSplit`); a paused operation's lender reference
+likewise (`PendingOp.parked`): what is reached only through it no other
+thread's step changes, acquires into or stores to. Within `Accessible`
 (`OtherAccessible.accessible`), and equal to it with no marking
 (`Accessible.other_of_nil`). -/
 abbrev OtherAccessible (hf : Nat → Nat) (s : RunState) : Nat → Prop :=
   OwnedReach s.g.V.heap s.g.L (fun _ => True) fun r =>
-    s.mine r + hf r + s.g.markHeld r < s.g.held r ∨
+    s.mine r + hf r + s.g.parkedHeld r + s.g.L.count (.incPending r) < s.g.held r ∨
       (∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0) ∧ r ∉ s.g.D
 
 theorem OtherAccessible.accessible {hf : Nat → Nat} {s : RunState} {x : Nat}
@@ -6586,13 +6619,17 @@ theorem OtherAccessible.accessible {hf : Nat → Nat} {s : RunState} {x : Nat}
 theorem OtherAccessible.unparked {hf : Nat → Nat} {s : RunState} {x : Nat}
     (hc : ∀ q, s.g.callParked q ≤ s.mine q + hf q) (h : OtherAccessible hf s x) : s.g.UnparkedReach x :=
   h.trans_roots fun r hr => .root (hr.imp_left fun h => by
-    rw [GState.allParked_eq]; have := hc r; omega)
+    simp only [GState.parkedHeld] at h; rw [GState.allParked_eq]; have := hc r; omega)
 
-/-- With no marking in progress, nothing is parked: what the other
-threads reach is what they reach through all their references. -/
-theorem Accessible.other_of_nil {hf : Nat → Nat} {s : RunState} (h0 : s.g.marks = []) {x : Nat}
+/-- With no marking and no operation in flight, nothing is parked and
+nothing pending: what the other threads reach is what they reach through
+all their references. -/
+theorem Accessible.other_of_nil {hf : Nat → Nat} {s : RunState} (h0 : s.g.marks = [])
+    (hp : s.g.pend = []) (hi : ∀ r, s.g.L.count (.incPending r) = 0) {x : Nat}
     (h : Accessible hf s x) : OtherAccessible hf s x :=
-  h.trans_roots fun r hr => .root (hr.imp_left fun h => by rw [GState.markHeld_nil h0]; omega)
+  h.trans_roots fun r hr => .root (hr.imp_left fun h => by
+    simp only [GState.parkedHeld]
+    rw [GState.markHeld_nil h0, GState.pendHeld_nil hp, hi]; omega)
 
 /-- What the deletions in progress reach: by owning edges from the
 objects being deleted (the references of their nodes not yet dropped,
@@ -7480,10 +7517,10 @@ discipline's rules for it:
   heap entry or a byte of its storage, `GState.Changed`), or acquires a
   reference to, was absent before it or is reachable by
   owning edges from an address the other threads hold a reference to
-  that no marking parks (`markHeld`: an operation's parked lender
-  reference, `pendHeld`, is protected from consumption by `notPending`,
-  not excluded as a root), or from a persistent object off the deletion
-  list (`OtherAccessible`), or, for a split marking's step alone, one its
+  that is neither parked, by a marking or as an operation's lender
+  (`GState.parkedHeld`), nor the result of an acquisition still pending
+  (`incPending`), or from a persistent object off the deletion list
+  (`OtherAccessible`), or, for a split marking's step alone, one its
   marking reserves, or,
   for a deletion's step (`DelStep`) alone, from an object being deleted
   (`DelAccess`: its drops and frees act there; the paused deletion
@@ -8254,7 +8291,8 @@ theorem Accessible.of_thread {hf own : Nat → Nat} {s : RunState}
 threads' pooled reach through theirs**: as `Accessible.of_thread`, the
 thread's references beside the markings' parked ones too. -/
 theorem OtherAccessible.of_thread {hf own : Nat → Nat} {s : RunState}
-    (hown : ∀ r, s.mine r + hf r + s.g.markHeld r + own r ≤ s.g.held r) {x : Nat}
+    (hown : ∀ r, s.mine r + hf r + s.g.parkedHeld r + s.g.L.count (.incPending r) + own r ≤
+      s.g.held r) {x : Nat}
     (h : OwnedReach s.g.V.heap s.g.L (fun _ => True)
       (fun r => 1 ≤ own r ∨ (∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0) ∧ r ∉ s.g.D) x) :
     OtherAccessible hf s x := by
@@ -8516,7 +8554,9 @@ theorem OwnWalk.otherAccessible_back {Q : Nat → Prop} {c p : Nat → Nat} {s s
     (s.g.V.heap z).isSome ∧ OtherAccessible hf s z := by
   have h : OtherAccessible hf s z := hw.reach_roots (fun r hr => by
     rcases hr with hr | hr
-    · left; rw [hw.mine, hw.step.held, hw.markHeld] at hr; exact hr
+    · left; simp only [GState.parkedHeld] at hr ⊢
+      rw [hw.mine, hw.step.held, hw.markHeld, GState.pendHeld_of_eq hw.pend,
+        hw.step.incPending_eq] at hr; exact hr
     · exact .inr (hw.persistent_root hr)) hz
   refine ⟨OwnedReach.isSome hinv.1 (fun r hr => ?_) h, h⟩
   rcases hr with hr | ⟨⟨o, ho, -⟩, -⟩
@@ -9153,12 +9193,18 @@ theorem OwnStepM.otherAccessible_back {Qm : Nat → Prop} {c p : Nat → Nat} {s
   have hmh : ∀ q, s'.g.markHeld q = s.g.markHeld q := fun q => by
     unfold GState.markHeld; rw [hF.marks]
   have hG := hinv.1
-  obtain ⟨h1, h2⟩ := hF.reach_back (R := fun r => s.mine r + hf r + s.g.markHeld r < s.g.held r ∨
+  have hph : ∀ q, s'.g.pendHeld q = s.g.pendHeld q := GState.pendHeld_of_eq hF.pend
+  have hip : ∀ q, s'.g.L.count (.incPending q) = s.g.L.count (.incPending q) := fun q =>
+    (hF.ledger fun _ => True).incPending q
+  obtain ⟨h1, h2⟩ := hF.reach_back (R := fun r =>
+      s.mine r + hf r + s.g.parkedHeld r + s.g.L.count (.incPending r) < s.g.held r ∨
       (∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0) ∧ r ∉ s.g.D) (fun r hr => by
     rcases hr with hr | ⟨⟨o', ho', h0⟩, hrD⟩
-    · rw [hm, hheld, hmh] at hr
+    · simp only [GState.parkedHeld] at hr ⊢
+      rw [hm, hheld, hmh, hph, hip] at hr
       simp only at hr
-      have hlt : s.mine r + hf r + s.g.markHeld r < s.g.held r := by have := hcm r; omega
+      have hlt : s.mine r + hf r + (s.g.markHeld r + s.g.pendHeld r) +
+          s.g.L.count (.incPending r) < s.g.held r := by have := hcm r; omega
       refine ⟨.inl hlt, ?_⟩
       cases e : s.g.V.heap r with
       | none => have := (hG.unref (.inr e)).1; omega
@@ -9432,18 +9478,20 @@ theorem Discipline.st_back {s s' : RunState} (hd : Discipline Q hf s)
       · have := hm.2 h0; omega
       · omega
 
-/-- A lender's objects are reached by the other threads (`OtherAccessible`): a
-chain's root is parked beyond the call's, the caller's and the markings'
-references (`Discipline.committed`), or persistent, a root off the deletion list,
-and each next object is reached by an owning edge. -/
-theorem Discipline.lender_otherAccessible {Q₀ : Nat → Prop} {s : RunState}
+/-- A lender's objects are reached by the threads beside the call and its
+caller (`Accessible`): a chain's root is parked beyond the call's and the
+caller's references (`Discipline.committed`), or persistent, a root off the
+deletion list, and each next object is reached by an owning edge. (Not by the
+other threads' active references, `OtherAccessible`: a parked lender reference is
+set aside, `GState.parkedHeld`.) -/
+theorem Discipline.lender_accessible {Q₀ : Nat → Prop} {s : RunState}
     (hd : Discipline Q₀ hf s) {op : PendingOp} (hop : op ∈ s.g.pend) {y : Nat}
-    (hy : y ∈ op.nodes) : OtherAccessible hf s y := by
+    (hy : y ∈ op.nodes) : Accessible hf s y := by
   have hok := hd.pendWF.lender op hop
   cases op with
   | acquire t n l =>
     obtain ⟨⟨-, hD, hch, -⟩, hroot⟩ := hok.2.1.chain (List.ne_nil_of_mem hy)
-    refine chain_forall (P := fun y => OtherAccessible hf s y) (fun (h0 : 0 < l.nodes.length) => ?_)
+    refine chain_forall (P := fun y => Accessible hf s y) (fun (h0 : 0 < l.nodes.length) => ?_)
       (fun k (hk : k + 1 < l.nodes.length) ih => ?_) y hy
     · rcases hroot with hpk | hper
       · have hpk : 1 ≤ s.g.pendHeld l.nodes[0] := by
@@ -9465,7 +9513,7 @@ each next object keeps an owning edge from the one before, so is not freed
 (an address with no object has only `stale` edges to it); a primitive keeps
 every surviving object's body and a persistent count (`RCMove`), and an in-place
 update changes an object no other thread reaches, which a lender's is not
-(`Discipline.lender_otherAccessible`). -/
+(`Discipline.lender_accessible`). -/
 theorem OwnFacts.pendWF {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
     (hF : OwnFacts A Q₀ hf c p s s') (hd : Discipline Q hf s) : s'.g.PendingWF := by
   have hG' := hF.inv.1
@@ -9479,7 +9527,7 @@ theorem OwnFacts.pendWF {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunSta
     · obtain ⟨e, -⟩ := hmv.2.2 y o o' ho ho'
       refine ⟨o', ho', by rw [e], fun h0 => ?_⟩
       rw [hmv.2.1 y o ho h0, ho] at ho'; cases ho'; exact h0
-    · have hne : y ≠ y₀ := fun e => hna (e ▸ (hd.lender_otherAccessible hop hy).accessible)
+    · have hne : y ≠ y₀ := fun e => hna (e ▸ hd.lender_accessible hop hy)
       rw [hu.heap_ne hne, ho] at ho'; cases ho'
       exact ⟨o, by rw [hu.heap_ne hne, ho], rfl, id⟩
     · have hne : y ≠ y₀ := fun e => hd.pendWF.not_slotWrite hw.obj hw.write hw.isThunk op hop (e ▸ hy)
@@ -9505,8 +9553,8 @@ theorem OwnFacts.pendWF {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunSta
         · obtain ⟨o, ho, h0'⟩ := hper h0
           rcases hF.move with ⟨fresh, hmv⟩ | ⟨y₀, oy, oy', hu, hna, -, -⟩ | ⟨y₀, oy, bt, hw⟩
           · exact ⟨o, by rw [hmv.2.1 _ o ho h0', ho]⟩
-          · have hne : l.nodes[0] ≠ y₀ := fun e => hna (e ▸ (hd.lender_otherAccessible hop
-              (op := .acquire t n l) (List.getElem_mem h0)).accessible)
+          · have hne : l.nodes[0] ≠ y₀ := fun e => hna (e ▸ hd.lender_accessible hop
+              (op := .acquire t n l) (List.getElem_mem h0))
             exact ⟨o, by rw [hu.heap_ne hne, ho]⟩
           · have hne : l.nodes[0] ≠ y₀ := fun e =>
               hd.pendWF.not_slotWrite hw.obj hw.write hw.isThunk _ hop
@@ -9534,12 +9582,13 @@ theorem OwnFacts.pendWF {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunSta
 consumes is unparked. -/
 theorem OtherStep.unparked_of_unmark {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
     {D : List Nat} (hmk : s'.g.marks = s.g.marks.map (Marking.unmark D)) :
-    ∀ q, 0 < c q → s.mine q + hf q + s.g.markHeld q < s.g.held q := fun q hq => by
-  have := h.notCall q; rw [GState.markHeld_unmark hmk] at this; omega
+    ∀ q, 0 < c q → s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q := fun q hq => by
+  have := h.notPending q; rw [GState.markHeld_unmark hmk] at this
+  simp only [GState.parkedHeld]; omega
 
 /-- A step keeping the markings consumes no parked reference. -/
 theorem OtherStep.unparked_of_eq {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
-    (hmk : s'.g.marks = s.g.marks) : ∀ q, 0 < c q → s.mine q + hf q + s.g.markHeld q < s.g.held q :=
+    (hmk : s'.g.marks = s.g.marks) : ∀ q, 0 < c q → s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q :=
   h.unparked_of_unmark (D := []) (by rw [Marking.map_unmark_nil]; exact hmk)
 
 /-- An object another thread's step puts on the deletion list the other
@@ -9547,7 +9596,7 @@ threads reached, through the references they use, before it (`start`:
 the reference it drops is theirs, none parked), or was being deleted
 from (`scanFinal`: an owning edge from an object being deleted). -/
 theorem OtherStep.newD_other {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
-    (hsh : s.g.DelShape) (hcq : ∀ q, 0 < c q → s.mine q + hf q + s.g.markHeld q < s.g.held q) {x : Nat} (hx' : x ∈ s'.g.D) (hx : x ∉ s.g.D) :
+    (hsh : s.g.DelShape) (hcq : ∀ q, 0 < c q → s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q) {x : Nat} (hx' : x ∈ s'.g.D) (hx : x ∉ s.g.D) :
     OtherAccessible hf s x ∨ DelAccess s x := by
   rcases h.1.deleting with ⟨hD, -⟩ | hdl
   · rw [hD] at hx'; exact absurd hx' hx
@@ -9574,7 +9623,7 @@ only what the other threads so reach, and makes an edge owning that was
 `stale` only by storing a reference it consumes (`EnvStep.owning_back`),
 none parked. -/
 theorem OtherStep.reach_back_gen {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
-    (hsh : s.g.DelShape) (hcq : ∀ q, 0 < c q → s.mine q + hf q + s.g.markHeld q < s.g.held q)
+    (hsh : s.g.DelShape) (hcq : ∀ q, 0 < c q → s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q)
     {R roots : Nat → Prop}
     (hR : ∀ {y z : Nat} {o : Obj}, R y → s.g.V.heap y = some o →
       s.g.L.count (.stale y z) < o.2.refs.count z → R z)
@@ -9613,7 +9662,7 @@ what the other threads so reach, and makes an edge owning that was
 `stale` only by storing a reference it consumes (`EnvStep.owning_back`),
 none parked. -/
 theorem OtherStep.otherReach_back {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
-    (hsh : s.g.DelShape) (hcq : ∀ q, 0 < c q → s.mine q + hf q + s.g.markHeld q < s.g.held q) {roots : Nat → Prop}
+    (hsh : s.g.DelShape) (hcq : ∀ q, 0 < c q → s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q) {roots : Nat → Prop}
     (hroots : ∀ r, roots r → s.g.V.heap r = none ∨ OtherAccessible hf s r ∨ DelAccess s r) {z : Nat}
     (hz : OwnedReach s'.g.V.heap s'.g.L (fun _ => True) roots z) :
     s.g.V.heap z = none ∨ OtherAccessible hf s z ∨ DelAccess s z :=
@@ -9706,10 +9755,12 @@ theorem OtherStep.otherAccessible_back {c p : Nat → Nat} {s s' : RunState}
     s.g.V.heap z = none ∨ OtherAccessible hf s z ∨ DelAccess s z := by
   have hheld := h.1.held
   have hmh : ∀ q, s'.g.markHeld q = s.g.markHeld q := GState.markHeld_unmark hmk
+  have hpk := GState.parkedHeld_of hmh h.pend_eq
+  have hip := h.step.incPending_eq hsh
   refine h.otherReach_back hsh (h.unparked_of_unmark hmk) (fun r hr => ?_) hz
   rcases hr with hr | ⟨⟨o', ho', h0⟩, hrD⟩
-  · rw [h.mine_eq, hheld, hmh] at hr
-    by_cases h' : s.mine r + hf r + s.g.markHeld r < s.g.held r
+  · rw [h.mine_eq, hheld, hpk, hip] at hr
+    by_cases h' : s.mine r + hf r + s.g.parkedHeld r + s.g.L.count (.incPending r) < s.g.held r
     · exact .inr (.inl (.root (.inl h')))
     · have hp : 0 < p r := by omega
       rcases h.access_acquired r hp with h0 | ha | ⟨-, hda⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
@@ -9733,7 +9784,7 @@ theorem OtherStep.otherAccessible_back {c p : Nat → Nat} {s s' : RunState}
 deleted from, or reached by the other threads through the references
 they use, before it (`OtherStep.newD_other`). -/
 theorem OtherStep.delAccess_other {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Q hf c p s s') (hsh : s.g.DelShape) (hcq : ∀ q, 0 < c q → s.mine q + hf q + s.g.markHeld q < s.g.held q)
+    (h : OtherStep A Q hf c p s s') (hsh : s.g.DelShape) (hcq : ∀ q, 0 < c q → s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q)
     {z : Nat} (hz : DelAccess s' z) :
     s.g.V.heap z = none ∨ OtherAccessible hf s z ∨ DelAccess s z :=
   h.otherReach_back hsh hcq (fun r hr => by
@@ -9748,7 +9799,7 @@ references a finished marking returns reach nothing still reserved
 (`MarkSplit.finish`); it changes no owning edge and makes nothing
 persistent. -/
 theorem MarkSplit.reservedPrivate {s s' : RunState} (hw : MarkSplit A Q s.g s'.g)
-    (hm : s'.mine = s.mine)
+    (hm : s'.mine = s.mine) (hpd : s'.g.pend = s.g.pend)
     (hpriv : ∀ x, s.g.Reserved x → ¬ OtherAccessible hf s x ∧ ¬ DelAccess s x)
     (hcp : ∀ q, s'.g.callParked q ≤ s'.mine q + hf q) {z : Nat}
     (hz : s'.g.Reserved z) : ¬ OtherAccessible hf s' z ∧ ¬ DelAccess s' z := by
@@ -9763,7 +9814,9 @@ theorem MarkSplit.reservedPrivate {s s' : RunState} (hw : MarkSplit A Q s.g s'.g
   · have hback : ∀ {x : Nat}, OtherAccessible hf s' x → OtherAccessible hf s x := fun hx =>
       (hw.reach_back hx).trans_roots fun r hr => .root (by
         rcases hr with hr | hr
-        · rw [hm, hheld] at hr; have := hle r; exact .inl (by omega)
+        · simp only [GState.parkedHeld] at hr ⊢
+          rw [hm, hheld, GState.pendHeld_of_eq hpd, hw.incPending_eq] at hr
+          have := hle r; exact .inl (by omega)
         · exact .inr (hroot hr))
     rcases hres z hz with hz0 | ⟨hu, hdl⟩
     · have := hpriv z hz0
@@ -9773,15 +9826,16 @@ theorem MarkSplit.reservedPrivate {s s' : RunState} (hw : MarkSplit A Q s.g s'.g
     have := hpriv z hz0
     refine ⟨fun ha => ?_, fun ha => this.2 (hdel ha)⟩
     have ha' : OwnedReach s.g.V.heap s.g.L (fun _ => True) (fun q =>
-        (s.mine q + hf q + s.g.markHeld q < s.g.held q ∨
+        (s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q ∨
           (∃ o, s.g.V.heap q = some o ∧ o.1.rc = 0) ∧ q ∉ s.g.D) ∨ 0 < r.parked q) z :=
       (hw.reach_back ha).trans_roots fun q hq => .root (by
         rcases hq with hq | hq
-        · rw [hm, hheld] at hq
+        · simp only [GState.parkedHeld] at hq
+          rw [hm, hheld, GState.pendHeld_of_eq hpd, hw.incPending_eq] at hq
           have := hmh q; have := r.foreign_le q
           by_cases hp : 0 < r.parked q
           · exact .inr hp
-          · exact .inl (.inl (by omega))
+          · exact .inl (.inl (by simp only [GState.parkedHeld]; omega))
         · exact .inl (.inr (hroot hq)))
     rcases ha'.or_roots with h1 | h2
     · exact this.1 h1
@@ -9792,14 +9846,17 @@ it leaves reserved was reserved and private before it, the reference it
 spends parks no more and is gone, it changes no owning edge and makes
 nothing persistent, and its deletion's start releases what it reaches. -/
 theorem MarkCleanup.reservedPrivate {c : Nat → Nat} {s s' : RunState} (hc : MarkCleanup A c s.g s'.g)
-    (hm : s'.mine = s.mine)
+    (hm : s'.mine = s.mine) (hpd : s'.g.pend = s.g.pend)
+    (hip : ∀ q, s'.g.L.count (.incPending q) = s.g.L.count (.incPending q))
     (hpriv : ∀ x, s.g.Reserved x → ¬ OtherAccessible hf s x ∧ ¬ DelAccess s x) {z : Nat}
     (hz : s'.g.Reserved z) : ¬ OtherAccessible hf s' z ∧ ¬ DelAccess s' z := by
   have hz0 := hc.reserved_back hz
   refine ⟨fun ha => (hpriv z hz0).1 ?_, hc.reserved_notDel (fun x hx => (hpriv x hx).2) hz⟩
   refine (hc.reach_back ha).trans_roots fun r hr => .root ?_
   rcases hr with hr | ⟨⟨o', ho', h0⟩, hrD⟩
-  · left; rw [hm, hc.held] at hr; have := hc.markHeld r; have := hc.consumed_le r; omega
+  · left; simp only [GState.parkedHeld] at hr ⊢
+    rw [hm, hc.held, GState.pendHeld_of_eq hpd, hip] at hr
+    have := hc.markHeld r; have := hc.consumed_le r; omega
   · right; exact ⟨⟨o', hc.persistent_back ho' h0, h0⟩, fun h => hrD (hc.D_sub h)⟩
 
 /-- Replacing an element of a filtered-in kind by a different one changes the filter. -/
@@ -9969,9 +10026,9 @@ theorem OtherStep.reservedPrivate {c p : Nat → Nat} {s s' : RunState} (h : Oth
         · exact absurd ha hnd
     exact ⟨fun ha => hnot (h.otherAccessible_back hd.deletions hmk ha),
       fun ha => hnot (h.delAccess_other hd.deletions (h.unparked_of_unmark hmk) ha)⟩
-  · exact hw.reservedPrivate h.mine_eq hd.reservedPrivate
+  · exact hw.reservedPrivate h.mine_eq h.pend_eq hd.reservedPrivate
       (fun q => by rw [GState.callParked_congr h.callMarks, h.mine_eq]; exact hd.callParked q) hz
-  · exact hc.reservedPrivate h.mine_eq hd.reservedPrivate hz
+  · exact hc.reservedPrivate h.mine_eq h.pend_eq (h.step.incPending_eq hd.deletions) hd.reservedPrivate hz
 
 /-- What a step marks after it was marked before it, or reserved: a
 split marking's step marks only what its marking reserves. -/
@@ -10369,7 +10426,7 @@ theorem OwnWalk.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' :
     (by rw [hw.mineTok, hw.hfTok, hw.step.kept.2.2.1, hw.step.kept.2.2.2]; exact hd.tokens)
     hres (hw.step.marked_res hd.marked) hlive (hw.step.disjoint hd.disjoint)
     (fun q => by rw [hw.mine, hmh, hheld]; exact hd.markHeld_le q)
-    (fun x hx => hstep.reservedPrivate hw.mine hd.reservedPrivate hcp hx)
+    (fun x hx => hstep.reservedPrivate hw.mine hw.pend hd.reservedPrivate hcp hx)
     (hw.step.markedShared hd.markedShared) hpend hmhid hcp hcmk hw.one
     (hw.step.pendWF hd.pendWF hw.pend)
   exact ⟨h1, h2, hinv', h3⟩
@@ -10589,11 +10646,14 @@ theorem DelStep.shared_keep {c : Nat → Nat} {s s' : GState} (h : DelStep A c s
 failed marking's cleanup they reached before it: it spends a parked
 reference, changes no owning edge and makes nothing persistent. -/
 theorem MarkCleanup.otherAccessible_back {c : Nat → Nat} {s s' : RunState}
-    (hc : MarkCleanup A c s.g s'.g) (hm : s'.mine = s.mine) {z : Nat} (hz : OtherAccessible hf s' z) :
-    OtherAccessible hf s z := by
+    (hc : MarkCleanup A c s.g s'.g) (hm : s'.mine = s.mine) (hpd : s'.g.pend = s.g.pend)
+    (hip : ∀ q, s'.g.L.count (.incPending q) = s.g.L.count (.incPending q)) {z : Nat}
+    (hz : OtherAccessible hf s' z) : OtherAccessible hf s z := by
   refine (hc.reach_back hz).trans_roots fun r hr => .root ?_
   rcases hr with hr | ⟨⟨o', ho', h0⟩, hrD⟩
-  · left; rw [hm, hc.held] at hr; have := hc.markHeld r; have := hc.consumed_le r; omega
+  · left; simp only [GState.parkedHeld] at hr ⊢
+    rw [hm, hc.held, GState.pendHeld_of_eq hpd, hip] at hr
+    have := hc.markHeld r; have := hc.consumed_le r; omega
   · right; exact ⟨⟨o', hc.persistent_back ho' h0, h0⟩, fun h => hrD (hc.D_sub h)⟩
 
 /-- **A split marking's step keeps the marked objects private**: what is
@@ -10601,7 +10661,7 @@ marked after it was marked or reserved before it, so private, and the
 references a finished marking returns reach nothing still marked
 (`MarkSplit.finish`). -/
 theorem MarkSplit.markedPrivate {s s' : RunState} (hw : MarkSplit A Q s.g s'.g)
-    (hm : s'.mine = s.mine)
+    (hm : s'.mine = s.mine) (hpd : s'.g.pend = s.g.pend)
     (hhid : ∀ x, s.g.Marked x ∨ s.g.Reserved x → ¬ OtherAccessible hf s x) {z : Nat}
     (hz : s'.g.Marked z) : ¬ OtherAccessible hf s' z := by
   have hheld := hw.held
@@ -10616,19 +10676,22 @@ theorem MarkSplit.markedPrivate {s s' : RunState} (hw : MarkSplit A Q s.g s'.g)
   rcases hw.parking with ⟨hle, -⟩ | ⟨i, r, -, hmh, -, hnm⟩
   · exact fun ha => hna ((hw.reach_back ha).trans_roots fun r hr => .root (by
       rcases hr with hr | hr
-      · rw [hm, hheld] at hr; have := hle r; exact .inl (by omega)
+      · simp only [GState.parkedHeld] at hr ⊢
+        rw [hm, hheld, GState.pendHeld_of_eq hpd, hw.incPending_eq] at hr
+        have := hle r; exact .inl (by omega)
       · exact .inr (hroot hr)))
   · intro ha
     have ha' : OwnedReach s.g.V.heap s.g.L (fun _ => True) (fun q =>
-        (s.mine q + hf q + s.g.markHeld q < s.g.held q ∨
+        (s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q ∨
           (∃ o, s.g.V.heap q = some o ∧ o.1.rc = 0) ∧ q ∉ s.g.D) ∨ 0 < r.parked q) z :=
       (hw.reach_back ha).trans_roots fun q hq => .root (by
         rcases hq with hq | hq
-        · rw [hm, hheld] at hq
+        · simp only [GState.parkedHeld] at hq
+          rw [hm, hheld, GState.pendHeld_of_eq hpd, hw.incPending_eq] at hq
           have := hmh q; have := r.foreign_le q
           by_cases hp : 0 < r.parked q
           · exact .inr hp
-          · exact .inl (.inl (by omega))
+          · exact .inl (.inl (by simp only [GState.parkedHeld]; omega))
         · exact .inl (.inr (hroot hq)))
     rcases ha'.or_roots with h1 | h2
     · exact hna h1
@@ -10644,12 +10707,14 @@ theorem OtherStep.otherAccessible_tight {c p : Nat → Nat} {s s' : RunState}
     (hz : OtherAccessible hf s' z) : s.g.V.heap z = none ∨ OtherAccessible hf s z := by
   have hheld := h.1.held
   have hmh : ∀ q, s'.g.markHeld q = s.g.markHeld q := GState.markHeld_unmark hmk
+  have hpk := GState.parkedHeld_of hmh h.pend_eq
+  have hip := h.step.incPending_eq hsh
   have := h.reach_back_gen hsh (h.unparked_of_unmark hmk) (R := fun _ => False) (fun hy _ _ => hy)
     (fun r hr => ?_) hz
   · exact this.imp_right fun h' => h'.resolve_right id
   rcases hr with hr | ⟨⟨o', ho', h0⟩, hrD⟩
-  · rw [h.mine_eq, hheld, hmh] at hr
-    by_cases h' : s.mine r + hf r + s.g.markHeld r < s.g.held r
+  · rw [h.mine_eq, hheld, hpk, hip] at hr
+    by_cases h' : s.mine r + hf r + s.g.parkedHeld r + s.g.L.count (.incPending r) < s.g.held r
     · exact .inr (.inl (.root (.inl h')))
     · have hp : 0 < p r := by omega
       rcases h.access_acquired r hp with h0 | ha | ⟨hdl, -⟩ | ⟨hw, -⟩ | ⟨hc, -⟩
@@ -10974,8 +11039,8 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
       · rcases h.otherAccessible_tight hd.deletions hmk ha with h0 | ha0
         · have := hh.1; rw [h0] at this; cases this
         · exact hh.2.2.2.2 ha0
-      · exact hw.markedPrivate h.mine_eq (fun y hy => (hhid y hy).2.2.2.2) hx' ha
-      · exact hh.2.2.2.2 (hc.otherAccessible_back h.mine_eq ha)
+      · exact hw.markedPrivate h.mine_eq h.pend_eq (fun y hy => (hhid y hy).2.2.2.2) hx' ha
+      · exact hh.2.2.2.2 (hc.otherAccessible_back h.mine_eq h.pend_eq (h.step.incPending_eq hd.deletions) ha)
   have hps := h.pendingSrc
   -- the call's own records are kept, what they reserve and reach with them
   have hcp : ∀ q, s'.g.callParked q ≤ s'.mine q + hf q := fun q => by
@@ -11176,7 +11241,8 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} {X : Nat → Prop}
   -- a reserved object's references are all parked: the step consumes none of them
   have hres : ∀ x, s.g.Reserved x → (s.g.V.heap x).isSome ∧ c x = 0 ∧ ¬ DelAccess s x :=
     fun x hx => ⟨hlive x hx, Nat.eq_zero_of_not_pos fun hp =>
-      (hpriv x hx).1 (.root (.inl (by have := hc x; omega))), (hpriv x hx).2⟩
+      (hpriv x hx).1 (.root (.inl (by have := hcQ x; simp only [GState.parkedHeld]; omega))),
+      (hpriv x hx).2⟩
   -- a reserved object is not deleted: the call's records are kept
   have hresD : ∀ x, s.g.Reserved x → x ∉ s'.g.D := fun x hx hxD' => by
     obtain ⟨-, hcx, hdx⟩ := hres x hx
@@ -11249,8 +11315,8 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} {X : Nat → Prop}
     cases h with
     | @start _ _ a o ho _ _ _ hheld _ _ _ _ _ hw _ _ _ _ _ _ =>
       obtain rfl := hx.eq_of_writes hw (hlay.1.apart_obj ho (by have := (hlay.1.2.1 a o ho).2; omega))
-      have := hc x; simp only [single, ↓reduceIte] at this
-      refine .inr ⟨.inl (.root (.inl (by omega))), fun _ _ _ => by omega⟩
+      have := hcQ x; simp only [single, ↓reduceIte] at this
+      refine .inr ⟨.inl (.root (.inl (by simp only [GState.parkedHeld]; omega))), fun _ _ _ => by omega⟩
     | @scanLive _ _ i a k w r o ow rc' hr ha ho hw _ hwo _ _ hup =>
       obtain ⟨ow', hwo', -, hW, -⟩ := hup
       rw [hwo] at hwo'; cases hwo'
@@ -11388,7 +11454,7 @@ theorem AllocStep.otherStep {c p : Nat → Nat} {s s' : RunState}
   -- a reserved object's references are all parked: the step consumes none of them
   have hlive : ∀ x, s.g.Reserved x → (s.g.V.heap x).isSome ∧ c x = 0 :=
     fun x hx => ⟨hlive₀ x hx, Nat.eq_zero_of_not_pos fun hp =>
-      (hpriv x hx).1 (.root (.inl (by have := hc x; omega)))⟩
+      (hpriv x hx).1 (.root (.inl (by have := hcQ x; simp only [GState.parkedHeld]; omega)))⟩
   have hmh : ∀ q, s'.g.markHeld q = s.g.markHeld q := fun q => by
     unfold GState.markHeld; rw [hmk]
   have hc' : ∀ q, c q + s.mine q + hf q + s'.g.markHeld q ≤ s.g.held q :=
@@ -11398,7 +11464,7 @@ theorem AllocStep.otherStep {c p : Nat → Nat} {s s' : RunState}
     fun q => by rw [hmh]; exact hcQ q
   have hH := h.heap
   have hroot : ∀ a, c = single a → OtherAccessible hf s a := fun a hca =>
-    .root (.inl (by have := hc a; rw [hca, single_self] at this; omega))
+    .root (.inl (by have := hcQ a; rw [hca, single_self] at this; simp only [GState.parkedHeld]; omega))
   have hkeep : ∀ x o', s'.g.V.heap x = some o' → s.g.V.heap x = none ∨ s'.g.V.heap x = s.g.V.heap x :=
     fun x o' hx => by
       rcases hH x with e | ⟨h0, -⟩ | ⟨-, -, e, -⟩
@@ -11424,7 +11490,8 @@ theorem AllocStep.otherStep {c p : Nat → Nat} {s s' : RunState}
       rcases hH x with e | ⟨-, o₁, ho₁, -, hc', -⟩ | ⟨-, -, e, -⟩
       · rw [e, hx0] at hx; cases hx
       · rw [hx] at ho₁; cases ho₁
-        exact .inr (OtherAccessible.of_thread (own := c) (fun r => by have := hc r; omega)
+        exact .inr (OtherAccessible.of_thread (own := c) (fun r => by
+          have := hcQ r; simp only [GState.parkedHeld]; omega)
           (.root (.inl (by rw [← hc' y]; exact hy))))
       · rw [e] at hx; cases hx
     · rw [← e, hx] at hy; exact absurd hy (Nat.lt_irrefl _)

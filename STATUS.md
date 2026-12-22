@@ -1993,7 +1993,9 @@ and its exit are on main.
     discipline keeps shared by count (`markedShared`, so a `finish` publishes
     only shared objects; a count fact, not who marked them). Other threads' steps reach objects
     through the references they use (`OtherAccessible`, the parked ones
-    excluded), change no reserved object but by a marking step (of any
+    excluded: the markings' and, since PL, an operation in flight's lender
+    references, `GState.parkedHeld`, and the results of acquisitions still
+    pending; `RelyAccess.lean`'s `SlotBytesLender`), change no reserved object but by a marking step (of any
     record: another record's writes apart only in a laid-out heap with
     disjoint reservations, `MarkSplit.callFree`) or a failed record's
     cleanup, and publish no `Marked` object; `GState.Sees` takes no marked object
