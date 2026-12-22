@@ -56,8 +56,10 @@ Non-vacuity of `OwnApply.lean`:
   retirement leaves the caller's ledger (`ReleaseEntry`, `OverEntry`), so
   an alternative own-step run adding a skipped increment and drop reaches
   no entry state, a shared one's increments record `incEachList`, in
-  order (distinct objects, one crossing into the frozen band), and an
-  entry at a view the phase's transition cannot leave is none.
+  order (distinct objects, one crossing into the frozen band), a shared
+  release freeing a closure that captures a frozen object appends
+  exactly its skipped increment then its skipped drop, and an entry at a
+  view the phase's transition cannot leave is none.
 -/
 
 namespace LeanObjectModelTests.OwnApply
@@ -1589,6 +1591,63 @@ example {σ s₁ : RunState} {f n : Nat} {hdr : ObjHdr} {fixed : List Nat} {V₀
   obtain ⟨o', ho', rfl⟩ := hK
   rw [ho] at ho'; cases ho'
   simp [h1]
+
+/-- **A shared release's skips, exact**: the release of a shared closure
+capturing an object `c` at `LEAN_RC_STICKY`, the drop freeing the
+closure, appends exactly `c`'s skipped increment (`lean_inc` of the
+frozen count) then its skipped drop (the deletion's decrement of it), in
+that order (`ReleaseSkips`: the increments' `incEachList`, then the
+drop's `DropSkips`, here a single entry, so its order is fixed too). -/
+example {σ s₁ : RunState} {f c fn ar : Nat} {hdr : ObjHdr} {oc : Obj} {V₁ : AllocView}
+    {rd₁ : ByteReader} (ho : σ.g.V.heap f = some (hdr, .closure fn ar [c])) (h1 : hdr.rc ≠ 1)
+    (hcs : ¬ IsScalar c) (hcf : c ≠ f) (hc : σ.g.V.heap c = some oc)
+    (hrc : oc.1.rc = Layout.rcSticky) (hfree : V₁.heap f = none)
+    (h : ReleaseEntry σ f [c] V₁ rd₁ s₁) :
+    s₁.g.L = σ.g.L ++ [.skippedInc c, .skippedDrop c] := by
+  obtain ⟨-, -, K, ⟨o, ho', -, hsh⟩, rfl⟩ := h
+  rw [ho] at ho'; cases ho'
+  obtain ⟨L₂, rfl, hS⟩ := hsh h1
+  have hr : (ObjBody.closure fn ar [c]).refs = [c] := by simp [ObjBody.refs, ObjBody.fields, hcs]
+  have hinc : incEachList σ.g.V.heap [c] = [.skippedInc c] := by
+    simp only [incEachList, hc, hrc]
+    rw [show incSkipped Layout.rcSticky 1 = 1 by decide]; rfl
+  simp only [hr, hinc] at hS ⊢
+  rcases hS with ⟨-, o₂, -, h₂, -⟩ | ⟨F, hD, hall, hcnt⟩
+  · rw [hfree] at h₂; cases h₂
+  have hF : ∀ x ∈ F, x = f := fun x hx => by
+    refine DropExhausts.eq_of_incEach_refs (oa := (hdr, .closure fn ar [c])) ho (fun c' hc' oc' h' => ?_)
+      (by rw [hr]; exact hD.dropExhausts hx)
+    rw [hr, List.mem_singleton] at hc'; subst hc'; rw [hc] at h'; cases h'; rw [hrc]
+    exact ⟨by decide, by decide⟩
+  have hF1 : F = [f] := by
+    obtain ⟨hn, hh⟩ := And.intro hD.nodup hD.head
+    match F, hn, hh, hF with
+    | [_], _, rfl, _ => rfl
+    | x :: y :: _, hn, _, hF =>
+      have hxy : x = y := (hF x (by simp)).trans (hF y (by simp)).symm
+      exact absurd (hxy ▸ List.mem_cons_self) (List.nodup_cons.mp hn).1
+  subst hF1
+  have hH₁f : (σ.g.V.heap.incEach [c]) f = some ({ hdr with rc := incIter hdr.rc ([c].count f) },
+      .closure fn ar [c]) := by simp [LeanHeap.incEach, ho]
+  have hskip : ∀ x, deletionSkipped (σ.g.V.heap.incEach [c]) [f] x = if x = c then 1 else 0 := by
+    intro x
+    simp only [deletionSkipped, edgesFrom, List.map_cons, List.map_nil, List.sum_cons,
+      List.sum_nil, hH₁f, Option.map_some, Option.getD_some, hr]
+    by_cases e : x = c
+    · subst e
+      simp [LeanHeap.incEach, hc, hrc, hcf, incIter]
+      decide
+    · cases (σ.g.V.heap.incEach [c]) x <;> simp [Ne.symm e, e]
+  have hall' : ∀ b ∈ L₂, b = .skippedDrop c := fun b hb => by
+    obtain ⟨x, rfl⟩ := hall b hb
+    by_cases e : x = c
+    · rw [e]
+    · have := hcnt x; rw [hskip, iteF e] at this
+      exact absurd (List.count_pos_iff.mpr hb) (by omega)
+  have hlen : L₂.length = 1 := by
+    rw [← List.count_eq_length.mpr fun b hb => (hall' b hb).symm, hcnt, hskip, iteT rfl]
+  rw [List.eq_replicate_iff.mpr ⟨hlen, hall'⟩]
+  rfl
 
 /-- **The entries' transitions, checked**: `apply_oversat` of the
 exclusive `eC` from `ks` retires it, so no entry has `ks`'s own view
