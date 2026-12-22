@@ -847,15 +847,30 @@ theorem shdom (E : RuntimeEnv A) : ForceDom A Q caller iSpecs E ss 0x40 := by
 one caller run** (`ThunkForce.ownRun`): the single-threaded path, the
 claim and the store in-place updates (`Obj.UpdateGuard` at an unshared
 count), the thunk's count, `LEAN_RC_STUCK_ST`, kept through the
-application (`GRun.unshared_kept`). -/
+application (`GRun.unshared_kept`). Through `GRun.callMut`, the thunk
+before and after is related by an `InPlaceRun` at the caller's one
+reference: the claim and the store are `InPlaceStep`'s in-place updates
+at the stuck count, where the caller's floor is not asked. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     GRun (OwnStep A (fun a => Q a ∧ a ≠ 0x40) caller) (OtherStep A Q caller) c p ss u ∧
       u.g.V = sV' ∧ u.g.V.heap 0x40 = some (sHdr, .sealed .thunk 24 [box 0, 0]) ∧
-      u.g.V.heap 0x80 = none ∧ u.mine = ss.mine := by
+      u.g.V.heap 0x80 = none ∧ u.mine = ss.mine ∧
+      InPlaceRun (caller 0x40) sT (sHdr, .sealed .thunk 24 [box 0, 0]) := by
   obtain ⟨c, p, u, hrun, hV, -, hm, -⟩ :=
     ThunkForce.ownRun ss (shforce E) (shdom E) sdisc swf.laid.laidOff
       (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [ss, sV] at hb) rfl (by decide)
-  exact ⟨c, p, u, hrun, hV, by rw [hV]; decide, by rw [hV]; decide, hm⟩
+  have hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ 0x40) → 0 < caller a := fun a hq _ => by
+    unfold Q at hq; subst hq; decide
+  obtain ⟨o, o', ho, ho', hip⟩ :=
+    (hrun.callMut sdisc (fun _ h => h.1) hM).2.2.2.2.2 0x40 rfl (fun h => h.2 rfl)
+  have e1 : o = sT := by
+    have : ss.g.V.heap 0x40 = some sT := by decide
+    rw [this] at ho; cases ho; rfl
+  have e2 : o' = (sHdr, .sealed .thunk 24 [box 0, 0]) := by
+    have : u.g.V.heap 0x40 = some (sHdr, .sealed .thunk 24 [box 0, 0]) := by rw [hV]; decide
+    rw [this] at ho'; cases ho'; rfl
+  subst e1; subst e2
+  exact ⟨c, p, u, hrun, hV, by rw [hV]; decide, by rw [hV]; decide, hm, hip⟩
 
 /-! ## The guards with a nonempty protected remainder -/
 
