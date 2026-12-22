@@ -799,9 +799,13 @@ theorem GRun.frozenBound {c p : Nat → Nat} {s s' : RunState}
 /-- **Along a run of the call among other threads, from a state of the
 ownership discipline, a frozen protected object stays in the never-freed
 band** (`NeverFreedBand`: at or below `LEAN_RC_STICKY_DROP`, so no drop of
-it frees it), outside the deletion worklist (`GRun.frozenBound`). It need
-not stay frozen: a release checked before the count froze commits after
-(`RelMove`), so `BigTempQuiet`'s first clause does not follow. -/
+it frees it), outside the deletion worklist (`GRun.frozenBound`). From
+this premise alone it need not stay frozen: a release checked before the
+count froze commits after (`RelMove`). It stays frozen (`rcKind =
+.mtFrozen`, `BigTempQuiet`'s first clause) when its count with its
+releases in flight is at most `LEAN_RC_STICKY` at entry
+(`GState.FrozenSum`), as for a frozen count with no release in flight:
+`GRun.frozen_stays` (FrozenSum.lean). -/
 theorem GRun.frozen {c p : Nat → Nat} {s s' : RunState}
     (h : GRun (fun c p s s' => OwnStep A Ψ Q hf c p s s') (fun c p s s' => OtherStep A Ψ Q hf c p s s')
       c p s s')

@@ -411,6 +411,10 @@ LedgerClean
   NeverFreedBand
   GState.FrozenBound
   IncSkipsFrozen
+  # FROZEN-SUM's proof devices, FrozenSum.lean
+  KeepsBand
+  GState.KeepsSum
+  GState.FrozenSum
   # anonymous instances: decisions carry their proofs (the three that
   # trusted definitions compute with are named in their rows, which take
   # precedence over these patterns); Local is proved
