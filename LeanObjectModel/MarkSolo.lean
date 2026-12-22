@@ -14,15 +14,17 @@ public import LeanObjectModel.OwnForceShared
 own `lean_mark_mt` of a private result as one of its own steps. This
 file runs that marking forward, with no other thread's step between its
 iterations, to its finish: from a state of the discipline, laid out,
-the call idle and holding a reference to an object `r` whose `MarkSet`
+the call idle and it or its caller's frame holding a reference to an
+object `r` whose `MarkSet`
 `M` has no object of `Q` (the start asks besides `r` unshared, in
 `lean_mark_mt`'s domain, and `M` private), the start's state
 (`RunState.markStart`) reaches, by the call's own iterations alone
 (`MarkSplit.step` as `OwnStepM.walk`), a state whose record's worklist
 is empty, and one more own step (`MarkSplit.finish`) leaves the call
 idle again, the `MarkSet` `M` of `r` written (`MarkWrites`), every
-other part of the state the start's but the ledger, which gains only
-reset corrections (`markResetLedger`). So `ThunkForceShared.MarkPhase`'s
+other part of the state that of the idle state before the start (the
+finish erases the record the start appended) but the ledger, which gains
+only reset corrections (`markResetLedger`). So `ThunkForceShared.MarkPhase`'s
 marking disjunct holds with empty runs of the other threads
 (`ThunkForceShared.MarkPhase.of_private`).
 
@@ -92,7 +94,9 @@ on a heap with a finite support, from a root that is a tagged scalar or
 an object, every object the traversal reaches (`MarkReach`) referring
 only to allocated objects, some run reaches an empty worklist, its
 growth requests met (as `markRun_terminates`: a run may instead fail at
-one, which this does not exclude). The heap itself need not be closed
+one, which this does not exclude), given that a written count is no
+longer one the traversal marks (`hPf`; otherwise a self-referencing
+object would be pushed again forever). The heap itself need not be closed
 (`markRun_terminates`). -/
 theorem markRun_terminates_of {S : List Nat} (hPf : ∀ rc, P rc = true → P (f rc) = false)
     (hS : Support H S) (hw : IsScalar w ∨ H.Live w) (hw' : IsScalar w → H w = none)

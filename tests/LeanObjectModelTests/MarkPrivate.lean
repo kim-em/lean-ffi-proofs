@@ -228,9 +228,12 @@ example : ∃ (c p : Nat → Nat) (u : RunState),
 /-- **The marking runs to its finish** (`ThunkForceShared.MarkPhase.of_private`,
 `GRun.markSolo`): from `F`'s application end `u`, `R` private there, the
 call's own start, its iterations alone and the finish are a `MarkPhase`
-to `u` but for its view, bytes and ledger, `R`'s count written
+to `u` (the application run's actual end) but for its view, bytes and
+ledger, `R`'s count written
 multi-threaded (`markMtRc`): `R` shared at the end. -/
-example : ∃ (u v : RunState), u.g.V = V₂ ∧ ThunkForceShared.MarkPhase A [] Q caller 0x200 u v ∧
+example : ∃ (c p : Nat → Nat) (u v : RunState),
+    GRun (OwnStepM A [] Q Q caller) (OtherStep A [] Q caller) c p σ₁ u ∧ u.g.V = V₂ ∧
+    ThunkForceShared.MarkPhase A [] Q caller 0x200 u v ∧
     v.mine = u.mine ∧ v.g.CallIdle ∧
     ∃ o, v.g.V.heap 0x200 = some o ∧ isUnshared o.1.rc = false := by
   obtain ⟨c, p, u, hrun, huV, -, hum, -, hui, hP⟩ :=
@@ -255,7 +258,7 @@ example : ∃ (u v : RunState), u.g.V = V₂ ∧ ThunkForceShared.MarkPhase A []
   · rw [huR] at ho; cases ho; exact absurd h (by decide)
   obtain ⟨V, rd, K, hph, hW, -⟩ := ThunkForceShared.MarkPhase.of_private hd hl hui huR (by decide) hm hM
     (by rw [huV]; exact preR) (hP _ hM)
-  refine ⟨u, _, huV, hph, rfl, hui, ({ R.1 with rc := markMtRc R.1.rc }, R.2), ?_,
+  refine ⟨c, p, u, _, hr, huV, hph, rfl, hui, ({ R.1 with rc := markMtRc R.1.rc }, R.2), ?_,
     isUnshared_markMtRc_false R.1.rc⟩
   show V.heap 0x200 = _
   rw [hW.1]

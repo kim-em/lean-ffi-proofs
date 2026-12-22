@@ -2007,7 +2007,8 @@ and its exit are on main.
     reaches is reachable from the call's references (`CallAccessible`),
     so has no `stale` slot and refers only to allocated objects,
     `markRun_terminates_of`; it does not exclude a growth failure) and the finish (`OwnStep.markSolo_finish`)
-    reach the start state but for its view, `M`'s counts written
+    reach the idle state before the start (the finish erases the
+    start's record) but for its view, `M`'s counts written
     (`MarkWrites`), its bytes and its ledger, reset corrections
     appended (`GRun.markSolo`); with the start, a `MarkPhase`
     (`ThunkForceShared.MarkPhase.of_private`; tested at the same
