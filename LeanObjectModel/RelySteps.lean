@@ -3217,8 +3217,10 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   the move `PendStep.rcMove_or` names, `RelyCount`'s weakened floor, and
   the release headroom `threadBound` gives, `BigTempSign.lean`).
   `relAbort` closes the record with nothing else changed whenever the
-  count is not one `relCommit` adds to (`PendStep.release_total`: one of
-  the two always applies): at `-1`, the add's `fetch_add` returning `-1`,
+  count is not one `relCommit` adds to (`PendStep.release_total`, a split
+  on the count: either it is one `relCommit` adds to, or `relAbort`
+  applies; that a commit's word and update then exist is the layout's,
+  not shown there): at `-1`, the add's `fetch_add` returning `-1`,
   the thread then frees the object by its whole drop (`EnvPrim`'s
   `decRef` to zero, `DelStep.start`, `lean_del_core`), the record a ghost
   un-park. Other steps between the two are ones the model already admits
@@ -3231,14 +3233,22 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   unchanged, `MtMove`, and each commit asks `LEAN_RC_STUCK_ST <` its
   result, `Headroom`'s first clause), and a persistent or single-threaded
   one is not reached either while the reference is held; `relAbort`
-  covers each anyway, so a parked release is never stuck.
-  RELAXRF-DROP (open, PLAN.md decision 53, pending Kim's ruling):
+  covers each anyway.
+  RELAXRF-DROP (open, pending Kim's ruling: decision 53, RELAXRF-DROP;
+  scope: the `m_rc` premise, PLAN.md decision 32 b, and lean.h:667-676):
   `relCheck` reads the current count, not an older one a relaxed load may
   return. lean.h:667-676 argues the sticky-drop band is wide enough for
   checks that are only "slightly stale"; under C11 a holder whose thread
   read or wrote the count since it entered the band is bounded by
   coherence, a reference received from another thread by happens-before,
   and only a holder whose last access predates the freeze is unbounded.
+  Until it is ruled on, what this model gives of the runtime
+  (`GState.LedgerWF.bound`, `GState.FrozenBound`, `GRun.frozen`,
+  `FrozenStays`) holds for runs whose release checks read the current
+  count: a holder that reads a count from before a freeze (above
+  `LEAN_RC_STICKY_DROP`, no happens-before edge from the freezing
+  thread) passes a check `relCheck` rejects at the state, and its add
+  lands on the frozen count with no record in flight, a run not modelled.
 The writer named is the one in flight (`.writer w ∈ s.pend`); its record
 alone changes.
 
@@ -3807,10 +3817,14 @@ theorem heap_cases (h : PendStep A c p s s') (x : Nat) :
     · exact .inl (by rw [hV]; simp [LeanHeap.setRc, e])
   | relAbort _ _ hV => exact .inl (by rw [hV])
 
-/-- **A release in flight is never stuck**: at every state its commit's
-count premise holds (`relCommit`, a multi-threaded count above
+/-- **A release in flight splits on the count**: at every state its
+commit's count premise holds (`relCommit`, a multi-threaded count above
 `LEAN_RC_STUCK_ST` below `-1`), or its abort applies (`relAbort`), to the
-state with the record erased and nothing else changed. -/
+state with the record erased and nothing else changed. In the first case
+this does not show that the commit's other premises (its count word,
+`CountWordAt`, and its update) are met: those are the layout's, which a
+laid-out state gives, and a heap without bytes for the count admits no
+commit. -/
 theorem release_total {t a : Nat} (hm : .release t a ∈ s.pend) :
     (∃ o, s.V.heap a = some o ∧ Layout.rcStuckSt < o.1.rc ∧ o.1.rc < -1) ∨
       PendStep A (fun _ => 0) (fun _ => 0) s { s with pend := s.pend.erase (.release t a) } := by
@@ -18646,7 +18660,7 @@ a reader that is safely published (`SafelyPublished`, the premise of
 given with that premise, not derived from the run's bytes `s'.g.rd`; an
 object multi-threaded at the start with the caller's references counted
 stays multi-threaded, not exclusive, with at least those references while
-they are fewer than `LEAN_RC_STICKY_DROP`'s (`RelyCount`'s floor: a
+they are at most `-LEAN_RC_STICKY_DROP`'s (`RelyCount`'s floor: a
 release's commit raises a frozen count, `RelMove`). -/
 theorem GRun.valueAt {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s' : RunState}
     {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α} {w : Nat} {rd : ByteReader}
@@ -18656,7 +18670,7 @@ theorem GRun.valueAt {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {
     ValueAt A rd w x ∧ LeanRepr.boxed s'.g.V.heap x w ∧
       (¬ IsScalar w → ∀ o o', s.g.V.heap w = some o → s'.g.V.heap w = some o' → o.1.rc < 0 →
         (hf w : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧
-          ((hf w : Int) < -Layout.rcStickyDrop → (hf w : Int) ≤ -o'.1.rc)) := by
+          ((hf w : Int) ≤ -Layout.rcStickyDrop → (hf w : Int) ≤ -o'.1.rc)) := by
   have hr := (h.call hd).2.2.2.2.mono hQ
   have hb := LeanRepr.boxed_rely hr hx
   refine ⟨⟨s'.g.V.heap.footOf w, hpub,

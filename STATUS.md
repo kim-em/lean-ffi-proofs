@@ -2404,8 +2404,9 @@ and its exit are on main.
     `RelyCount`'s floor; devices `RelMove`, `CountMove`, `KeepsDown`,
     `GState.KeepsBound`, `NeverFreedBand`, `GState.FrozenBound`):
     `lean_dec_ref`'s multi-threaded path (lean.h:667-676) as an operation
-    in flight, its `lean_is_never_freed` test (`relCheck`, at a count in
-    the sticky-drop band, the reference parked) and its `fetch_add`
+    in flight, its `lean_is_never_freed` test failing (`relCheck`, at a
+    count above `LEAN_RC_STICKY_DROP` and below zero, the reference
+    parked; a test that passes is the whole drop, writing nothing) and its `fetch_add`
     (`relCommit`, `+1` with no sticky test above `LEAN_RC_STUCK_ST` and
     below `-1`; `relAbort` otherwise, the whole drop then
     over-approximating the thread, `PendStep.release_total`). One release
@@ -2414,14 +2415,17 @@ and its exit are on main.
     `LEAN_RC_STICKY_DROP - LEAN_RC_STICKY`. What changes: another
     thread's step moves a protected count by `CountMove` (`MtMove` or a
     release's `+1`), the caller's floor holding unless its references
-    already reach `-LEAN_RC_STICKY_DROP` (`RelyCount`, `GRun.valueAt`),
+    already exceed `-LEAN_RC_STICKY_DROP` (`RelyCount`, `GRun.valueAt`),
     and a frozen count stays in the never-freed band rather than frozen
     (`GRun.frozen`, `FrozenStays`). The atomic model keeps the floor
-    outright (`RelyCountStrict`, `RelyStrict`: its drops are whole,
-    `EnvRC.relyStrict`), so `Interleaved.valueAt_rc` and its corollaries
+    outright (`RelyCountStrict`, `RelyStrict`: a drop's commit there is
+    admitted only under `Protects`, `EnvRC.relyStrict`), so `Interleaved.valueAt_rc` and its corollaries
     keep their conclusions, asking `RelyStrict` of the call's own steps.
     RELAXRF-DROP (a stale relaxed load at
-    `relCheck`) is open (PLAN.md decision 53). Excluded: the call's own
+    `relCheck`) is open, pending Kim's ruling (decision 53, RELAXRF-DROP;
+    scope PLAN.md decision 32 b, lean.h:667-676): until then the ledger's
+    bound and the frozen-band results describe runs whose release checks
+    read the current count. Excluded: the call's own
     drops and retains (OPSPLIT 3, 4), `getInc`'s split (OPSPLIT 2). Tests:
     `tests/LeanObjectModelTests/BigTemp.lean` (`BigTempRelease`: the
     commit as a `PendStep`, the old floor's, old `FrozenStays`' and old

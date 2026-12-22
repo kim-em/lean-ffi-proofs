@@ -1028,7 +1028,7 @@ def OldRelyCount (held : Nat) (rc rc' : Int) : Prop :=
 /-- **(ii) The caller's references outnumber the count after the
 commit**: the caller holds `NF`, the count records `NF` before and
 `NF - 1` after, so the old floor fails, and the transitive one holds,
-the caller's references being at least `-LEAN_RC_STICKY_DROP`'s. -/
+the caller's references being more than `-LEAN_RC_STICKY_DROP`'s. -/
 theorem commit_floor :
     (NF : Int) ≤ -rF ∧ ¬ OldRelyCount NF rF (rF + 1) ∧ RelyCount NF rF (rF + 1) := by
   refine ⟨by decide, fun h => ?_, ?_⟩
@@ -1113,7 +1113,7 @@ The commit above as another thread's step (`OtherStep`, `EnvStep.pending`)
 from a state of the discipline, the caller holding the `NF` references
 the frozen count records: a one-step `GRun`. `GRun.valueAt` applies,
 and the floor without its guard fails on it, the caller's references
-being `-LEAN_RC_STICKY`'s, at least `-LEAN_RC_STICKY_DROP`'s. -/
+being `-LEAN_RC_STICKY`'s, more than `-LEAN_RC_STICKY_DROP`'s. -/
 
 open LeanObjectModelTests.BigTempSticky (Q)
 
@@ -1252,9 +1252,61 @@ more than it at the end, and `NF` is not below `-LEAN_RC_STICKY_DROP`. -/
 theorem runF_valueAt (rd : ByteReader) :
     ValueAt A LeanObjectModelTests.RelySteps.view 0x40 (7 : UInt64) ∧
       (callerF 0x40 : Int) ≤ -(bx rF).1.rc ∧ ¬ (callerF 0x40 : Int) ≤ -(bx (rF + 1)).1.rc ∧
-      ¬ (callerF 0x40 : Int) < -Layout.rcStickyDrop := by
+      ¬ (callerF 0x40 : Int) ≤ -Layout.rcStickyDrop := by
   obtain ⟨hv, -, -⟩ := (runF rd).valueAt (disciplineF rd) (fun _ h => footprintF h) boxedF publishedF
   exact ⟨hv, by decide, by decide, by decide⟩
+
+/-! ### The release's life from no operation in flight: check, then abort at `-1`
+
+At `-2`, held by thread `0` and one other: thread `0`'s drop tests the
+count, which is above `LEAN_RC_STICKY_DROP`, and parks its reference
+(`relCheck`, from an empty `pend`). The other reference is dropped
+(`-1`); the commit's count premise fails there (no `relCommit`), and the
+abort closes the record, its reference the last, unconsumed, for the
+thread's whole drop to free (`relAbort`). -/
+
+def gC₀ (rd : ByteReader) : GState :=
+  ⟨V (-2), setRcBytes rd (-2), heldOf [(0x40, 2)], [], [], [], [], [], [], []⟩
+def gC₁ (rd : ByteReader) : GState :=
+  ⟨V (-2), setRcBytes rd (-2), heldOf [(0x40, 2)], [], [], [], [], [], [], [.release 0 0x40]⟩
+def gA₀ (rd : ByteReader) : GState :=
+  ⟨V (-1), setRcBytes rd (-1), heldOf [(0x40, 1)], [], [], [], [], [], [], [.release 0 0x40]⟩
+def gA₁ (rd : ByteReader) : GState :=
+  ⟨V (-1), setRcBytes rd (-1), heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩
+
+theorem range₂ : RcRange (-2) := by unfold RcRange; decide
+
+theorem invC (rd : ByteReader) : (gC₁ rd).Inv :=
+  ⟨globalCount_of_check (l := [(0x40, bx (-2))]) (hl := [(0x40, 2)]) (L := []) (D := [])
+    (by decide), fun _ h => nomatch h⟩
+
+theorem invA (rd : ByteReader) : (gA₀ rd).Inv ∧ (gA₁ rd).Inv :=
+  ⟨⟨globalCount_of_check (l := [(0x40, bx (-1))]) (hl := [(0x40, 1)]) (L := []) (D := [])
+    (by decide), fun _ h => nomatch h⟩,
+   ⟨globalCount_of_check (l := [(0x40, bx (-1))]) (hl := [(0x40, 1)]) (L := []) (D := [])
+    (by decide), fun _ h => nomatch h⟩⟩
+
+theorem pendWF_C (rd : ByteReader) : (gC₁ rd).PendingWF :=
+  ⟨fun a => by simp [gC₁, GState.pendAcq, PendingOp.acquires],
+    fun op h => by
+      simp only [gC₁, List.mem_singleton] at h; subst h; show 0 < threadBound; decide,
+    List.nodup_cons.2 ⟨List.not_mem_nil, List.nodup_nil⟩⟩
+
+/-- **The check opens the record** from no operation in flight. -/
+theorem check_step (rd : ByteReader) : PendStep A (fun _ => 0) (fun _ => 0) (gC₀ rd) (gC₁ rd) :=
+  .relCheck (t := 0) (a := 0x40) (o := bx (-2)) (by decide) (fun _ h => nomatch h) List.not_mem_nil rfl
+    (countWord rd (-2) range₂) (by decide) (by decide) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+
+/-- At `-1` no commit applies (its count premise fails), and the abort
+closes the record, leaving the thread's reference, the last, held. -/
+theorem abort_step (rd : ByteReader) :
+    (¬ ∃ o, (gA₀ rd).V.heap 0x40 = some o ∧ Layout.rcStuckSt < o.1.rc ∧ o.1.rc < -1) ∧
+      PendStep A (fun _ => 0) (fun _ => 0) (gA₀ rd) (gA₁ rd) ∧ (gA₁ rd).held 0x40 = 1 ∧
+      (gA₁ rd).pend = [] := by
+  refine ⟨fun ⟨o, ho, _, h⟩ => ?_, .relAbort (t := 0) (a := 0x40) (List.mem_singleton_self _)
+    (fun o ho h => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl, heldOf_self 1, rfl⟩
+  · change H (-1) 0x40 = some o at ho; cases ho; exact absurd h (by decide)
+  · change H (-1) 0x40 = some o at ho; cases ho; exact absurd h.2 (by decide)
 
 end LeanObjectModelTests.BigTempRelease
 

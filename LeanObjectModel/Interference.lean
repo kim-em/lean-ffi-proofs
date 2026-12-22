@@ -67,7 +67,7 @@ and an increment's check at `LEAN_RC_STICKY` (above the band) leaves
 room for the increments in flight only under a bound on them (the
 atomic model's `Headroom`, from which `EnvRC.rely` derives it; the
 discipline's steps derive it from `MtMove`). The floor holds while
-the call's references are fewer than `-LEAN_RC_STICKY_DROP`'s: a release's
+the call's references are at most `-LEAN_RC_STICKY_DROP`'s: a release's
 commit raises a count, possibly one frozen at or below
 `LEAN_RC_STICKY_DROP` and short of its references (`RelMove`, its check
 having passed before the count froze), so a count that is exactly the
@@ -80,7 +80,7 @@ single-threaded one, to which no other thread holds a reference. -/
 def RelyCount (held : Nat) (rc rc' : Int) : Prop :=
   if Layout.rcStuckSt < rc ∧ rc < 0 then
     Layout.rcStuckSt < rc' ∧ rc' < 0 ∧
-      ((held : Int) ≤ -rc → (held : Int) ≤ -rc' ∨ -Layout.rcStickyDrop ≤ (held : Int))
+      ((held : Int) ≤ -rc → (held : Int) ≤ -rc' ∨ -Layout.rcStickyDrop < (held : Int))
   else rc' = rc
 
 theorem RelyCount.refl (held : Nat) (rc : Int) : RelyCount held rc rc := by
@@ -95,7 +95,7 @@ theorem RelyCount.trans {held : Nat} {rc₁ rc₂ rc₃ : Int} (h₁ : RelyCount
 /-- A multi-threaded count stays multi-threaded, with the call's
 references when it had them. -/
 theorem RelyCount.of_neg {held : Nat} {rc rc' : Int} (h : RelyCount held rc rc') (hneg : rc < 0) :
-    rc' < 0 ∧ ((held : Int) ≤ -rc → (held : Int) ≤ -rc' ∨ -Layout.rcStickyDrop ≤ (held : Int)) := by
+    rc' < 0 ∧ ((held : Int) ≤ -rc → (held : Int) ≤ -rc' ∨ -Layout.rcStickyDrop < (held : Int)) := by
   unfold RelyCount at h; split at h
   · exact ⟨h.2.1, h.2.2⟩
   · subst h; exact ⟨hneg, .inl⟩
@@ -162,10 +162,15 @@ theorem Rely.trans {Q : Nat → Prop} {H₁ H₂ H₃ : LeanHeap} (h₁ : Rely Q
 
 /-- `RelyCount` with the floor outright: the call's references stay at
 most the count's, whatever their number. The atomic model's other threads
-(`EnvRC`) take a drop whole, its check and its add in one step, so no
-release committed after the count froze raises it short of them
-(`RelMove`), and they move counts only so (`EnvRC.relyStrict`); this is
-the relation `Interleaved.valueAt_rc` asks of the call's own steps. -/
+(`EnvRC`) keep it (`EnvRC.relyStrict`): their increments only lower a
+count, and a drop's commit (`RCEnvStep.commitDec`, which has no sticky
+test either) is admitted only while `Protects` holds of the object, its
+committed references, the call's among them, outnumbering the drops
+pending, so the count after it still covers the call's
+(`GlobalCount.protects_count`). The split model's release commit
+(`RelMove`) is admitted by the discipline, which lets an undercounted
+count fall short of the caller's references. This is the relation
+`Interleaved.valueAt_rc` asks of the call's own steps. -/
 def RelyCountStrict (held : Nat) (rc rc' : Int) : Prop :=
   if Layout.rcStuckSt < rc ∧ rc < 0 then
     Layout.rcStuckSt < rc' ∧ rc' < 0 ∧ ((held : Int) ≤ -rc → (held : Int) ≤ -rc')
@@ -270,11 +275,11 @@ theorem Rely.not_exclusive {Q : Nat → Prop} {H H' : LeanHeap} {a : Nat} {o o' 
 
 /-- The other threads do not drop the call's references: a protected
 multi-threaded object of which the call holds `held a` references keeps
-at least that many, when they are fewer than `-LEAN_RC_STICKY_DROP`'s
+at least that many, when they are at most `-LEAN_RC_STICKY_DROP`'s
 (`RelyCount`'s floor). -/
 theorem Rely.keeps_held {Q : Nat → Prop} {H H' : LeanHeap} {a : Nat} {o o' : Obj}
     (h : Rely Q held H H') (ha : Q a) (ho : H a = some o) (ho' : H' a = some o') (hmt : o.1.rc < 0)
-    (hheld : (held a : Int) ≤ -o.1.rc) (hsd : (held a : Int) < -Layout.rcStickyDrop) :
+    (hheld : (held a : Int) ≤ -o.1.rc) (hsd : (held a : Int) ≤ -Layout.rcStickyDrop) :
     (held a : Int) ≤ -o'.1.rc := by
   have := ((h a ha).2 o o' ho ho').2
   exact ((this.of_neg hmt).2 hheld).resolve_right (by omega)

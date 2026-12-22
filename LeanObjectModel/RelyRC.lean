@@ -555,8 +555,9 @@ theorem Headroom.wrap32_commitInc {H : LeanHeap} {held : Nat → Nat} {D : List 
 
 /-- Each such step is a `RelyStrict` step for the call: increments only
 lower a multi-threaded count, and a drop's commit leaves a protected one
-multi-threaded with the call's references (a drop here is whole, its
-check and add one step, so no release commits after the count froze). -/
+multi-threaded with the call's references, `Protects` counting them among
+the committed ones, which outnumber the drops pending
+(`GlobalCount.protects_count`). -/
 theorem EnvRC.relyStrict {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap}
     (h : EnvRC Q hc H H') : RelyStrict Q hc H H' := by
   obtain ⟨held, L, D, hG, hH, hQ, hs⟩ := h
