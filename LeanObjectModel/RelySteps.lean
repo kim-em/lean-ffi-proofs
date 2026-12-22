@@ -56,8 +56,11 @@ references partitioned by thread, and on every object the call's and
 the caller's committed, beside the references the markings and the
 operations in flight park, every pending increment another thread's,
 each with a lender (`GState.PendingWF`); every object of `Q` allocated and off the deletion
-worklist; skipped increments of `Q`, and corrections that undercount
-it (`lean_mark_mt`'s resets), only at untracked counts; every
+worklist; skipped increments, and corrections that undercount
+(`lean_mark_mt`'s resets), of any allocated object, protected or not,
+only at counts with no logical value (`ledgerWF`: frozen, stuck,
+sticky-drop, or persistent, count 0, where a quiescent
+`lean_mark_persistent` may leave an inherited one); every
 multi-threaded object of `Q` retained by the caller's references through
 owning edges (`Retained`, `OwnedReach`: edges that are not all `stale`;
 the roots and the objects on the way need not be in `Q`); and every

@@ -2089,11 +2089,12 @@ and its exit are on main.
     body kept, and protected again (`ShareWalk.protect`, which needs
     only that it is shared: `Discipline.protect` has no ledger premise
     since PROTECT0). The walk's ledger facts stay proved and public
-    (`GRun.ledgerClean`: no step of the walk records a skipped increment
-    or an undercounting reset of a thunk it does not reset; another
-    thread's step keeps a call-reserved object's heap entry, so records
-    no reset of it, `EnvStep.reset_back_kept`, and records skipped
-    increments only at frozen counts, `SkipsUntracked`), but
+    (`GRun.ledgerClean`: an object of the walk's `MarkSet` clean at the
+    walk's start, at a starting count the walk does not reset, stays
+    clean through it; another thread's step keeps a call-reserved
+    object's heap entry, so records no reset of it,
+    `EnvStep.reset_back_kept`, and records skipped increments only at
+    frozen counts, `SkipsUntracked`), but
     `ShareWalk.protect` no longer uses them.
     `ThunkForceShared.mixedRunApply` has the closure's application by
     its contract (`ApplyAux.nestRun`) of whatever object is at the
@@ -2799,8 +2800,9 @@ and its exit are on main.
       `skipped` and `undercount` fields, which asked a frozen count of a
       protected object with a skip or a negative correction and so
       rejected that history, were removed (PROTECT0), so
-      `Discipline.protect` asks only that the object is held by the frame
-      and shared (its `hsk`, `hun` dropped; `Discipline.protect_nonzero`
+      `Discipline.protect` asks no separate ledger premise, only an idle
+      call (no reservation or mark of the call's own) whose frame holds
+      the object, shared (its `hsk`, `hun` dropped; `Discipline.protect_nonzero`
       kept as a wrapper), and `Discipline.step` takes no `hskip` or
       `hreset`: its proof used them only to rebuild the removed fields
       and to bound a protected multi-threaded count's corrections, which
