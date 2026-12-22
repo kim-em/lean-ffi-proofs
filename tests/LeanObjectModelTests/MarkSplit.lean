@@ -965,4 +965,28 @@ example : ∃ rd' : ByteReader, Discipline Q (fun _ => 0) (cr (cg2 rd')) ∧ ¬ 
     (h23.discipline hd₂).2.1, GState.callIdle_nil rfl⟩
   simp [GState.callParked, cr, cg2, rc1, rc0]
 
+/-- **The call's own `lean_mark_mt` realized** (`MarkMtCall.realize_ret`):
+the start, the iteration (the call still marking after it) and the
+finish (idle again) leave the sticky reset's object, the start's record's
+one reserved object, at `markMtRc` of its count at the entry, its count
+word so written. -/
+example : ∃ rd' : ByteReader, (ss3 rd').V.heap 0x100 = some (⟨markMtRc cs, 8, 0, 0⟩, .ctor [] []) ∧
+    BytesAt (ss3 rd').rd 0x100 (rcBytes (markMtRc cs)) := by
+  obtain ⟨rd, rd', -, -, -, h01, h12, h23, -⟩ := callRun_steps
+  have hn₁ : ¬ (cr (cg1 rd)).g.CallIdle := fun h => absurd (h rc0 (by simp [cr, cg1])) (by decide)
+  have hn₂ : ¬ (cr (cg2 rd')).g.CallIdle := fun h => absurd (h rc1 (by simp [cr, cg2])) (by decide)
+  obtain ⟨w, M, ⟨r, hr, -, hw, hM⟩, -, hH, hB⟩ :=
+    MarkMtCall.realize_ret (crDisc rd) (GState.callIdle_nil rfl) h01 hn₁
+      (.own ⟨h12, hn₂⟩ (.done _)) h23 (GState.callIdle_nil rfl)
+  simp only [cr, cg1, List.mem_singleton] at hr
+  subst hr
+  have hx : 0x100 ∈ M := by rw [← hM]; exact List.mem_singleton_self _
+  refine ⟨rd', ?_, hB 0x100 hx os os_at⟩
+  have h := hH 0x100 hx
+  simp only [cr] at h
+  have h0 : (ss0 rd).V.heap 0x100 = some os := os_at
+  rw [h]
+  simp only [LeanHeap.markRc, hx, ↓reduceIte, h0]
+  rfl
+
 end LeanObjectModelTests.MarkSplit

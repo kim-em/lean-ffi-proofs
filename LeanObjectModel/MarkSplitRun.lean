@@ -29,7 +29,9 @@ and bytes track the sequential walk (`Marking.Tracks`), so that
 The run is alone (`MarkSplit.Solo`): every step is one of its record's
 iterations, nothing else changing the view, as in the sequential walk;
 it starts from the fresh record `MarkSplit.start` appends
-(`MarkSplit.start_fresh`). What this file does not prove is the
+(`MarkSplit.start_fresh`). The interleaved case of the call's own walk
+is `MarkMtCall.lean`'s (`MarkMtCall.realize_ret`, compared on the objects
+it marks); for another thread's marking this file does not prove the
 interleaved case: the sequential contract fixes the heap `V₀`, while
 other threads' steps change the heap outside the marking's reservation
 between its iterations. Those steps leave the reserved objects alone
