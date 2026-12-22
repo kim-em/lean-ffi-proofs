@@ -80,7 +80,7 @@ theorem SharedBig.tempRun {E : RuntimeEnv A} {s₀ s : RunState} {log : List (Bo
     (hr : r ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd r ∧ s.g.V.CountApart r ∧ CallAccessible hf s r ∧
       (Q r → ∀ o, s.g.V.heap r = some o → o.1.rc ≤ 0)) :
     ∃ L', TempRun A Q hf a s₀ log
-      ⟨⟨V', rd', fun q => s.g.held q + single r q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
+      ⟨⟨V', rd', fun q => s.g.held q + single r q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩,
         fun q => s.mine q + single r q, s.mineTok, s.hfTok⟩ := by
   obtain ⟨L', hrun⟩ := SharedBig.ownRun (Q := Q) (hf := hf) (env := OtherStep A Q hf) s h hinv hr
   exact ⟨L', TempRun.ofGRun hrun rfl h₀⟩
@@ -100,7 +100,7 @@ theorem BigResult.tempRun {E : RuntimeEnv A} {small : Prop} [Decidable small] {w
     ∃ (p : Nat → Nat) (L' : List InFlight) (mt : Nat × Nat → Prop),
       (small → r = w ∧ p = fun _ => 0) ∧ (¬ small → p = single r) ∧
       TempRun A Q hf a s₀ log
-        ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
+        ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩,
           fun q => s.mine q + p q, mt, s.hfTok⟩ := by
   obtain ⟨p, L', mt, h1, h2, -, -, hrun⟩ :=
     BigResult.ownRun (Q := Q) (hf := hf) (env := OtherStep A Q hf) s h hE hinv ht hext hsh
@@ -131,7 +131,7 @@ theorem BigResult.tempBoundary {E : RuntimeEnv A} {small : Prop} [Decidable smal
       s.g.V.CountApart r ∧ CallAccessible hf s r ∧ (Q r → ∀ o, s.g.V.heap r = some o → o.1.rc ≤ 0)) :
     ∃ (p : Nat → Nat) (L' : List InFlight) (mt : Nat × Nat → Prop),
       (small → r = w ∧ p = fun _ => 0) ∧ (¬ small → p = single r) ∧
-      let s₁ : RunState := ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
+      let s₁ : RunState := ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩,
         fun q => s.mine q + p q, mt, s.hfTok⟩
       TempRun A Q hf a s₀ l₁ s₁ ∧
       ∀ (s₂ : RunState) (l₂ : List (Bool × Int)), TempRun A Q hf a s₁ l₂ s₂ →

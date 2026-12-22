@@ -32,13 +32,13 @@ open LeanObjectModel LeanObjectModelTests.GlobalInv LeanObjectModelTests.RelySte
 private abbrev A : AddrProfile := .aarch64_va48
 
 /-- The call holds `P`; its caller holds the box. -/
-def s (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₀, [], [], [], [], []⟩, other,
+def s (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₀, [], [], [], [], [], []⟩, other,
     fun _ => False, fun _ => False⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   inv := show GlobalInv V₀ (heldOf [(0x400, 1), (0x40, 2)]) [] [] from
     ⟨globalCount_of_check (l := l₀) (by decide), fun _ h => by cases h⟩
-  held_ge q := by
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     simp only [s, other, caller, held₀, heldOf, List.lookup]
     by_cases h1 : q = 0x400
     · subst h1; decide
@@ -47,7 +47,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
       · subst h2; decide
       · have e2 : (q == 0x40) = false := beq_false_of_ne h2
         simp [e1, e2]
-  committed q hq _ := by
+  committed := RunState.committed_of_nil rfl fun q hq _ => by
     obtain rfl := footprint hq; show other 0x40 + caller 0x40 + 0 ≤ held₀ 0x40; decide
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
@@ -58,6 +58,12 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   staleSource _ _ h := absurd h (by simp [s])
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem tokens (rd : ByteReader) : (s rd).g.TokensOK := by
   refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [s, V₀] at hb
@@ -85,7 +91,7 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
 (`Prim.decRef`, its deletion included) and decrements the box. -/
 example {rd : ByteReader} (hV : V₀.WF A rd) :
     ∃ L', GRun (OwnStep A Q caller) (OtherStep A Q caller) (single 0x400) (fun _ => 0) (s rd)
-      ⟨⟨V₁, setRcBytes rd (-2), fun q => held₀ q - single 0x400 q, L', [], [], [], []⟩,
+      ⟨⟨V₁, setRcBytes rd (-2), fun q => held₀ q - single 0x400 q, L', [], [], [], [], []⟩,
         fun q => other q - single 0x400 q, fun _ => False, fun _ => False⟩ :=
   OwnStep.decRefRun (s rd) (pre hV) (drop rd) (show 1 ≤ other 0x400 by decide)
     fun x _ hq hx hpos => by

@@ -83,7 +83,7 @@ the call holds `held a` references to `a`.
 This is the premise of PLAN.md's *Concurrency* for the objects the call
 protects, and it excludes, on those objects, the runtime steps that
 change a shared object's body: another thread's `lean_st_ref_get`,
-`lean_st_ref_set`, `lean_st_ref_swap` or `lean_st_ref_take` on a
+`lean_st_ref_swap` (`Ref.set`), `lean_st_ref_take` or `lean_st_ref_put` on a
 protected multi-threaded `IO.Ref` (`lean_st_ref_get` exchanges
 `m_value` with null and back, io.cpp:1531-1545), forcing a protected
 thunk (`lean_thunk_get_core` sets `m_value` and clears `m_closure`), and

@@ -252,7 +252,8 @@ theorem OtherStep.stale {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q
     {b : Nat} (hb : (s'.g.V.heap b).isSome) (hbD : b ∉ s.g.D)
     (hk : ¬ (Accessible hf s b ∧ ¬ Visible hf s b)) (a : Nat) :
     s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) :=
-  Classical.byContradiction fun e => hk (h.staleRule b a hbD hb e)
+  Classical.byContradiction fun e =>
+    hk ((h.staleRule b a hbD hb e).imp_left OtherAccessible.accessible)
 
 /-- An object of `Q`, in a state of the discipline, is visible or
 beyond the other threads' reach: a single-threaded one is not
@@ -264,7 +265,7 @@ theorem Discipline.protected_seen {s : RunState} (hd : Discipline Q hf s) {b : N
   obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.present b hb)
   rcases Int.lt_trichotomy o.1.rc 0 with hneg | h0 | hpos
   · exact hnv (hd.retained b o hb ho hneg).visible
-  · exact hnv (.root (.inr ⟨⟨o, ho, by rw [h0]; decide⟩, hd.notDeleting b hb⟩))
+  · exact hnv (.root (.inr ⟨⟨o, ho, by rw [h0]; decide, .inl h0⟩, hd.notDeleting b hb⟩))
   · exact (hd.owned b o hb ho hpos).1 ha
 
 /-- **Another thread's step keeps a protected object**, from a state of
@@ -280,23 +281,49 @@ theorem OtherStep.keeps_protected {c p : Nat → Nat} {s s' : RunState}
 allocated object that the other threads neither reach (`Accessible`)
 nor are deleting from (`DelAccess`; one the call holds exclusively,
 `GlobalExclusive.not_accessible`, `GlobalExclusive.not_delAccess`) is
-unchanged, and keeps its `stale` entries. -/
+unchanged, and keeps its `stale` entries, when no marking reserves it
+(a marking's own step writes the count of what it reserves,
+`OtherStep.keeps_reserved`). -/
 theorem OtherStep.keeps_unreached {c p : Nat → Nat} {s s' : RunState}
     (h : OtherStep A Q hf c p s s') (_hsh : s.g.DelShape) {b : Nat} (hb : (s.g.V.heap b).isSome)
-    (hna : ¬ Accessible hf s b) (hnd : ¬ DelAccess s b) :
+    (hna : ¬ Accessible hf s b) (hnd : ¬ DelAccess s b) (hnr : ¬ s.g.Reserved b) :
     s'.g.V.heap b = s.g.V.heap b ∧ ∀ a, s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) := by
   have he : s'.g.V.heap b = s.g.V.heap b := Classical.byContradiction fun hne => by
-    rcases h.access b (.inl hne) with h0 | ha | ha
+    rcases h.access b (.inl hne) with h0 | ha | ⟨-, ha⟩ | ⟨-, hr⟩
     · rw [h0] at hb; cases hb
-    · exact hna ha
-    · exact hnd ha.2
+    · exact hna ha.accessible
+    · exact hnd ha
+    · exact hnr hr
   exact ⟨he, h.stale (by rw [he]; exact hb) (fun hbD => hnd (.root hbD)) fun h => hna h.1⟩
 
-/-- An allocated object beyond the other threads' reach and deletions
-stays so across another thread's step. -/
+/-- **Another thread's step keeps the body and the `stale` entries of
+what a marking reserves**: only the marking's own steps change it
+(`OtherStep.reserved`), and those write its count alone. -/
+theorem OtherStep.keeps_reserved {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Q hf c p s s') {b : Nat} (hb : s.g.Reserved b) :
+    (s.g.V.heap b).map Prod.snd = (s'.g.V.heap b).map Prod.snd ∧
+      ∀ a, s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) := by
+  rcases h.step.marks_or with hmk | hw
+  · have hne := fun hc => h.reserved b hb hc hmk
+    have he : s'.g.V.heap b = s.g.V.heap b := Classical.byContradiction fun e => hne (.inl e)
+    exact ⟨by rw [he], fun a => Classical.byContradiction fun e => hne (.inr (.inl ⟨a, e⟩))⟩
+  · obtain ⟨N, -, -, hMW, S, -, hL⟩ := hw.writes
+    refine ⟨?_, fun a => ?_⟩
+    · rw [hMW.1]
+      simp only [LeanHeap.markRc]
+      split
+      · cases s.g.V.heap b <;> rfl
+      · rfl
+    · have h0 : (markResetLedger s.g.V.heap S s.g.held s.g.L N).count (.stale b a) = 0 :=
+        List.count_eq_zero_of_not_mem fun hm => by
+          obtain ⟨_, _, _, _, e⟩ := markResetLedger_mem hm; cases e
+      rw [hL, List.count_append, h0, Nat.add_zero]
+
+/-- An allocated object beyond the other threads' reach and deletions,
+and reserved by no marking, stays so across another thread's step. -/
 theorem OtherStep.unreached {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
     (hsh : s.g.DelShape) {b : Nat} (hb : (s.g.V.heap b).isSome) (hna : ¬ Accessible hf s b)
-    (hnd : ¬ DelAccess s b) :
+    (hnd : ¬ DelAccess s b) (hnr : ¬ s.g.Reserved b) :
     (s'.g.V.heap b).isSome ∧ ¬ Accessible hf s' b ∧ ¬ DelAccess s' b := by
   have hnot : ∀ {P : Prop}, (s.g.V.heap b = none ∨ Accessible hf s b ∨ DelAccess s b) → P :=
     fun h' => by
@@ -304,7 +331,7 @@ theorem OtherStep.unreached {c p : Nat → Nat} {s s' : RunState} (h : OtherStep
       · rw [h0] at hb; cases hb
       · exact absurd ha hna
       · exact absurd ha hnd
-  exact ⟨by rw [(h.keeps_unreached hsh hb hna hnd).1]; exact hb,
+  exact ⟨by rw [(h.keeps_unreached hsh hb hna hnd hnr).1]; exact hb,
     fun ha => hnot (h.accessible_back hsh ha), fun ha => hnot (h.delAccess_back hsh ha)⟩
 
 /-- What the other threads reach after one of the call's own steps they
@@ -347,31 +374,6 @@ theorem OwnStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
     cases ez : s.g.V.heap z with
     | none => have := (hG.unref (.inr ez)).2.2 y o ho; omega
     | some _ => rfl
-
-/-- What the other threads are deleting from after one of the call's own
-steps they were deleting from before it, allocated: the call's
-primitive keeps the deletion list, the bodies of what survives and the
-`stale` entries of what stays allocated. -/
-theorem OwnStep.delAccess_back {c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : DelAccess s' z) :
-    (s.g.V.heap z).isSome ∧ DelAccess s z := by
-  have hF := h.facts hinv
-  obtain ⟨fresh, hmv⟩ := hF.move
-  have hL := hF.ledger (fun _ => False)
-  have hG := hinv.1
-  induction hz with
-  | @root r hr =>
-    rw [hF.D] at hr
-    obtain ⟨o, ho⟩ := hG.deleting_live hr
-    exact ⟨by rw [ho]; rfl, .root hr⟩
-  | @edge y z o' _ ho' hlt _ ih =>
-    obtain ⟨hy, ihy⟩ := ih
-    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hy
-    have hb : o'.2 = o.2 := by rw [(hmv.2.2 y o o' ho ho').1]
-    have hst := hL.stale (show (s'.g.V.heap y).isSome by rw [ho']; rfl) z
-    have hlt' : s.g.L.count (.stale y z) < o.2.refs.count z := by
-      rw [← hst, ← hb]; exact hlt
-    exact ⟨(hG.owning_live ho hlt').1, .edge ihy ho hlt' trivial⟩
 
 /-- What the other threads neither reach nor are deleting from stays so
 across the call's own step. -/
@@ -451,8 +453,11 @@ reached by the other threads (`Accessible`) or reached from an object
 they are deleting (`DelAccess`). At an address of `Q` the step keeps
 the body and the `stale` entries (`OtherStep.keeps_protected`), and at
 an allocated one beyond the other threads' reach and deletions (one the
-call holds exclusively, a fresh result say) it changes nothing
-(`OtherStep.keeps_unreached`). -/
+call holds exclusively, a fresh result say) and reserved by no marking
+it changes nothing (`OtherStep.keeps_unreached`); at one a split
+marking reserves it keeps the body and the `stale` entries, the
+marking's own steps writing its count alone
+(`OtherStep.keeps_reserved`). -/
 theorem TRun.balanced_protected {Q : Nat → Prop} {hf : Nat → Nat} {W : List Nat} (hW : W.Nodup)
     {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState} (hd : Discipline Q hf s)
     (h : TRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧
@@ -472,12 +477,14 @@ theorem TRun.balanced_protected {Q : Nat → Prop} {hf : Nat → Nat} {W : List 
   · exact he.keeps_protected hd₁ hq
   by_cases hr : s₁.g.V.heap b = none ∨ Accessible hf s₁ b ∨ DelAccess s₁ b
   · exact hk b hb hq hr
+  by_cases hres : s₁.g.Reserved b
+  · exact he.keeps_reserved hres
   · have hs : (s₁.g.V.heap b).isSome := by
       cases e : s₁.g.V.heap b
       · exact absurd (.inl e) hr
       · rfl
     obtain ⟨e, hst⟩ := he.keeps_unreached hd₁.deletions hs (fun ha => hr (.inr (.inl ha)))
-      fun ha => hr (.inr (.inr ha))
+      (fun ha => hr (.inr (.inr ha))) hres
     exact ⟨by rw [e], hst⟩
 
 /-- **End to end on a protected write set**: for `W` within `Q`, from a

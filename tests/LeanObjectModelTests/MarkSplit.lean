@@ -1,0 +1,681 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import LeanObjectModel
+import LeanObjectModelTests.Mark
+
+/-!
+# Split marking on small heaps
+
+Non-vacuity of `MarkSplit` and of its realization (`MarkSplitRun.lean`),
+on the heaps of the marking tests:
+
+- a sticky reset run split, start, one iteration and finish: the
+  iteration's ledger has the reset's correction, and the run realizes
+  `MarkResults`' `ret` state (`MarkSplit.realize_ret`);
+- a pause between a parent and its child: after the iteration that marks
+  the parent, the parent's count reads shared, but the parent is
+  `Marked`, so `GState.Sees` does not reach it and no `EnvStep` gains a
+  slot to it in a shared object (`EnvStep.shares`); the walk resumed
+  skips the shared sibling, marks the child and finishes, after which
+  `GState.Sees` reaches the parent; no split step erases the record
+  before the walk ends; the marking thread's parked
+  reference is no other thread's to drop, and the child, reserved, is
+  reached through no reference the other threads use;
+- a caught failure: the iteration that makes the first growth request
+  fails, the record is kept, failed, its objects reserved, the child
+  reserved and not marked, no split step changes it, and the run
+  realizes `MarkResults`' `failed` state (`MarkSplit.realize_failed`).
+-/
+
+namespace LeanObjectModelTests.MarkSplit
+
+open LeanObjectModel LeanObjectModelTests.GlobalInv LeanObjectModelTests.Mark
+
+private abbrev A : AddrProfile := .aarch64_va48
+
+/-- No object of the call: the split marking is the other threads'. -/
+private abbrev Q : Nat → Prop := fun _ => False
+
+/-- Owning reach stays within a set holding the roots and closed under
+owning edges. -/
+theorem reach_sub {H : LeanHeap} {L : List InFlight} {P roots S : Nat → Prop}
+    (hr : ∀ r, roots r → S r)
+    (he : ∀ y o x, S y → H y = some o → L.count (.stale y x) < o.2.refs.count x → S x) {x : Nat}
+    (h : OwnedReach H L P roots x) : S x := by
+  induction h with
+  | root h => exact hr _ h
+  | edge _ ho hlt _ ih => exact he _ _ _ ih ho hlt
+
+/-- Nothing is reached from no root. -/
+theorem not_reach {H : LeanHeap} {L : List InFlight} {P roots : Nat → Prop} (hr : ∀ r, ¬ roots r)
+    {x : Nat} : ¬ OwnedReach H L P roots x :=
+  fun h => reach_sub (S := fun _ => False) (fun r h => hr r h) (fun _ _ _ h _ _ => h) h
+
+/-- Records other than the `0`-th of one-record lists agree. -/
+theorem one_other {r r' : Marking} : ∀ j, j ≠ 0 → [r'][j]? = [r][j]?
+  | 0, h => absurd rfl h
+  | _ + 1, _ => rfl
+
+/-! ## A sticky reset, split -/
+
+/-- The count `-LEAN_RC_STICKY_DROP`, which `lean_mark_mt` resets. -/
+def cs : Int := 0x60000000
+
+def hs : Nat → Nat := heldOf [(0x100, 0x60000000)]
+
+def os : Obj := (⟨cs, 8, 0, 0⟩, .ctor [] [])
+
+/-- The record `MarkSplit.start` appends for the lone object. -/
+def rs0 : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], false, hs⟩
+
+/-- The walk after its one iteration. -/
+def ts1 : MarkWalk := os.2.markPushList.foldl MarkWalk.push
+  ⟨(Vr cs).heap.setRc 0x100 (markMtRc os.1.rc), [], rs0.cap, rs0.reqs, rs0.done ++ [0x100]⟩
+
+def rs1 : Marking := { rs0 with todo := ts1.todo, cap := ts1.cap, reqs := ts1.reqs, done := ts1.done }
+
+def ss0 (rd : ByteReader) : GState := ⟨Vr cs, rd, hs, [], [], [], [], [], []⟩
+
+def ss1 (rd : ByteReader) : GState := { ss0 rd with marks := [rs0] }
+
+def Vs1 : AllocView := { Vr cs with heap := (Vr cs).heap.markRc [0x100] markMtRc }
+
+def ss2 (rd' : ByteReader) : GState :=
+  ⟨Vs1, rd', hs, [] ++ markResetLedger (Vr cs).heap [0x100] hs [] [0x100], [], [], [], [], [rs1]⟩
+
+def ss3 (rd' : ByteReader) : GState := { ss2 rd' with marks := [] }
+
+theorem os_at : (Vr cs).heap 0x100 = some os := rfl
+
+theorem wfS : ∃ rd, (Vr cs).WF A rd := by
+  obtain ⟨rd, hE, hW⟩ := HeapListOK.encodes_within (A := A) (l := lr cs) (by simp [lr]) (by decide)
+  exact ⟨rd, hE, List.nodup_nil, by simp [Vr, AllocView.ofHeap], by simp [Vr, AllocView.ofHeap],
+    by simp [Vr, AllocView.ofHeap], hW⟩
+
+theorem preS : MarkPre isUnshared 0x100 (Vr cs) := by
+  refine ⟨.inr rfl, fun M hM c hc o ho sz fs => ?_⟩
+  have h1 := mem_of_lookup (l := lr cs) ho
+  simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+  obtain ⟨-, rfl⟩ := h1; simp
+
+/-- **A sticky reset, split**: the start, the iteration that resets the
+count (its ledger has the correction, `0x10000000`), and the finish are
+split steps, and the start and iteration alone realize the sequential
+contract's return. -/
+theorem sticky : ∃ rd rd', MarkSplit A Q (ss0 rd) (ss1 rd) ∧ MarkSplit A Q (ss1 rd) (ss2 rd') ∧
+    MarkSplit A Q (ss2 rd') (ss3 rd') ∧ (ss2 rd').L = [.reset 0x100 0x10000000] ∧
+    MarkResults isUnshared markMtRc 0x100 (Vr cs) rd (.ret Vs1 rd') := by
+  obtain ⟨rd, hV⟩ := wfS
+  obtain ⟨rd', hw⟩ := markWrites_exists (Vr cs) rd markMtRc (M := [0x100]) (by decide)
+  have hV' : Vs1.WF A rd' := hV.markWrites (by simp [LeanHeap.Live, os_at])
+    (fun c hc o ho => by
+      simp only [List.mem_singleton] at hc; subst hc; rw [os_at] at ho; cases ho; unfold RcRange; decide) hw
+  -- the thread parks its one reference: nothing reaches the object through another
+  have hpriv : ∀ x, ¬ (ss1 rd).UnparkedReach x := fun x => not_reach fun r hr => by
+    rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
+    · simp [GState.markHeld, ss1, ss0, rs0] at h
+    · have h1 := mem_of_lookup (l := lr cs) ho
+      simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+      obtain ⟨-, rfl⟩ := h1; exact absurd h0 (by decide)
+  have h01 : MarkSplit A Q (ss0 rd) (ss1 rd) :=
+    .start (parked := hs) os_at (by decide) (show 0 < hs 0x100 by decide) (markSetR (by decide)) preS
+      (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x, hpriv x,
+        not_reach fun _ h => List.not_mem_nil h⟩)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt os_at)
+  have hst : MarkStep isUnshared markMtRc (rs0.walk (ss1 rd).V.heap) ts1 :=
+    .mark (x := 0x100) (rest := []) (o := os) rfl (by decide) os_at (by decide)
+  have h12 : MarkSplit A Q (ss1 rd) (ss2 rd') :=
+    .step (i := 0) rfl rfl rfl hst (fun _ => ⟨List.not_mem_nil, hV.countWordAt os_at⟩)
+      (fun y hy => by
+        simp only [ts1, rs0, os, ObjBody.markPushList, ObjBody.fields, List.foldl_nil,
+          List.nil_append, List.length_nil, List.drop_zero, List.mem_singleton] at hy
+        subst hy
+        exact ⟨List.mem_singleton_self _, id, fun o ho => ⟨hV.1.objAt ho, fun _ => rfl⟩⟩)
+      (supportR cs) hw rfl rfl rfl rfl rfl rfl rfl
+  have h23 : MarkSplit A Q (ss2 rd') (ss3 rd') :=
+    .finish (i := 0) rfl rfl rfl
+      (fun m hm => by
+        simp only [rs1, ts1, rs0, os, ObjBody.markPushList, ObjBody.fields, List.foldl_nil,
+          List.nil_append, List.mem_singleton] at hm
+        subst hm
+        have ho : Vs1.heap 0x100 = some (⟨markMtRc cs, 8, 0, 0⟩, .ctor [] []) := by decide
+        exact ⟨_, ho, hV'.1.objAt ho, fun _ => rfl, fun b hb => by
+          simp [ObjBody.refs, ObjBody.fields] at hb⟩)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl fun x h => absurd h (GState.not_reserved_nil rfl x)
+  have hret := MarkSplit.realize_ret (i := 0) (r' := rs1) hV.1 rfl ⟨rfl, rfl, rfl, rfl, rfl⟩
+    (.step h12 rfl one_other (.refl _)) rfl rfl rfl
+  exact ⟨rd, rd', h01, h12, h23,
+    show [] ++ _ = _ from (List.nil_append _).trans
+      (markResetLedger_single (o := os) os_at (by decide) (by decide) (by decide)), hret⟩
+
+/-! ## A pause between a parent and its child -/
+
+/-- A one-record state whose record's worklist is not empty: no split
+step erases the record (only `finish` erases one, at an empty worklist). -/
+theorem keeps_record {s : GState} {r : Marking} (hm : s.marks = [r]) (he : r.todo ≠ []) :
+    ∀ s', MarkSplit A Q s s' → s'.marks ≠ [] := fun s' h => by
+  cases h with
+  | start _ _ _ _ _ _ _ _ _ _ _ _ _ _ hmk => rw [hmk]; simp
+  | step _ _ _ _ _ _ _ _ _ _ _ _ _ _ hmk => rw [hmk, hm]; cases ‹Nat› <;> simp
+  | fail _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hmk => rw [hmk, hm]; cases ‹Nat› <;> simp
+  | @finish j r' hi _ ht _ _ _ _ _ _ _ _ _ =>
+    rw [hm] at hi
+    cases j with
+    | zero => cases hi; exact absurd ht he
+    | succ => cases hi
+
+def op : Obj := (⟨1, 24, 2, 0⟩, .ctor [0x200, 0x300] [])
+
+/-- The marking thread's references: the one to `R` (the other thread holds `S`). -/
+def hp : Nat → Nat := heldOf [(0x100, 1)]
+
+def rp0 : Marking := ⟨0x100, [0x100, 0x200], [0x100], markWorklistInline, [], [], false, hp⟩
+
+/-- The walk after the iteration that marks the parent `R`: `C` and `S`
+pushed, `C`'s count not yet written. -/
+def tp1 : MarkWalk := op.2.markPushList.foldl MarkWalk.push
+  ⟨V.heap.setRc 0x100 (markMtRc op.1.rc), [], rp0.cap, rp0.reqs, rp0.done ++ [0x100]⟩
+
+def rp1 : Marking := { rp0 with todo := tp1.todo, cap := tp1.cap, reqs := tp1.reqs, done := tp1.done }
+
+def sp0 (rd : ByteReader) : GState := ⟨V, rd, heldOf hl, [], [], [], [], [], []⟩
+
+def sp1 (rd : ByteReader) : GState := { sp0 rd with marks := [rp0] }
+
+def Vp1 : AllocView := { V with heap := V.heap.markRc [0x100] markMtRc }
+
+def sp2 (rd' : ByteReader) : GState :=
+  ⟨Vp1, rd', heldOf hl, [] ++ markResetLedger V.heap [0x100, 0x200, 0x300] (heldOf hl) [] [0x100],
+    [], [], [], [], [rp1]⟩
+
+theorem op_at : V.heap 0x100 = some op := rfl
+
+/-- The start and the iteration that marks `R`, from laid-out bytes. -/
+theorem pause_steps : ∃ rd, V.WF A rd ∧ MarkSplit A Q (sp0 rd) (sp1 rd) ∧
+    ∃ rd', MarkWrites [0x100] markMtRc V rd Vp1 rd' ∧ MarkSplit A Q (sp1 rd) (sp2 rd') := by
+  obtain ⟨rd, hV⟩ := wf
+  obtain ⟨rd', hw⟩ := markWrites_exists V rd markMtRc (M := [0x100]) (by decide)
+  have hS : Support V.heap [0x100, 0x200, 0x300] := ⟨by decide, fun a ha => lookup_isSome_mem (l := l) ha⟩
+  -- parked, `R` and `C` are reached through no reference in use: the other
+  -- thread's `S` has no slot
+  have hroots : ∀ r, ((sp1 rd).markHeld r < (sp1 rd).held r ∨
+      (∃ o, (sp1 rd).V.heap r = some o ∧ o.1.rc = 0) ∧ r ∉ (sp1 rd).D) → r = 0x300 := by
+    intro r hr
+    rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
+    · simp only [GState.markHeld, sp1, sp0, rp0, List.map_cons, List.map_nil, List.sum_cons,
+        List.sum_nil, Nat.add_zero, hp, heldOf, hl, List.lookup] at h
+      by_cases e1 : r = 0x100
+      · subst e1; simp at h
+      by_cases e3 : r = 0x300
+      · exact e3
+      simp [beq_false_of_ne e1, beq_false_of_ne e3] at h
+    · have h1 := mem_of_heap ho
+      simp only [l, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+      rcases h1 with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact absurd h0 (by decide)
+  have hpriv : ∀ x ∈ [0x100, 0x200], ¬ (sp1 rd).UnparkedReach x := fun x hx h => by
+    have := reach_sub (S := (· = 0x300)) hroots (fun y o z hy ho hlt => by
+      subst hy
+      change V.heap 0x300 = some o at ho
+      rw [show V.heap 0x300 = some (⟨-2, 8, 0, 0⟩, .ctor [] []) from rfl] at ho
+      cases ho; simp [ObjBody.refs, ObjBody.fields] at hlt) h
+    subst this; simp at hx
+  have h01 : MarkSplit A Q (sp0 rd) (sp1 rd) :=
+    .start (parked := hp) op_at (by decide) (show 0 < hp 0x100 by decide) markSetMt pre
+      (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x, hpriv x hx,
+        not_reach fun _ h => List.not_mem_nil h⟩)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt op_at)
+  have hst : MarkStep isUnshared markMtRc (rp0.walk (sp1 rd).V.heap) tp1 :=
+    .mark (x := 0x100) (rest := []) (o := op) rfl (by decide) op_at (by decide)
+  have h12 : MarkSplit A Q (sp1 rd) (sp2 rd') :=
+    .step (i := 0) rfl rfl rfl hst (fun _ => ⟨List.not_mem_nil, hV.countWordAt op_at⟩)
+      (fun y hy => by
+        have : tp1.done.drop rp0.done.length = [0x100] := by decide
+        rw [this, List.mem_singleton] at hy
+        subst hy
+        exact ⟨by decide, id, fun o ho => ⟨hV.1.objAt ho, fun _ => rfl⟩⟩)
+      hS hw rfl rfl rfl rfl rfl rfl rfl
+  exact ⟨rd, hV, h01, rd', hw, h12⟩
+
+/-- **A pause between a parent and its child**: the start and the
+iteration that marks `R` are split steps; after it `R`'s count reads
+shared (`-1`) and `C`'s is still `1`, `R` is marked and `C` reserved,
+not marked; and no split step erases the record before the walk ends
+(`resume` takes the walk on to its finish, with `GState.Sees` and the
+publication rule on `R` before and after). -/
+theorem pause : ∃ rd rd', MarkSplit A Q (sp0 rd) (sp1 rd) ∧ MarkSplit A Q (sp1 rd) (sp2 rd') ∧
+    (Vp1.heap 0x100).map (·.1.rc) = some (-1) ∧ (Vp1.heap 0x200).map (·.1.rc) = some 1 ∧
+    (sp2 rd').Marked 0x100 ∧ ¬ (sp2 rd').Marked 0x200 ∧ (sp2 rd').Reserved 0x200 ∧
+    0x200 ∈ rp1.todo ∧ ∀ s', MarkSplit A Q (sp2 rd') s' → s'.marks ≠ [] := by
+  obtain ⟨rd, hV, h01, rd', hw, h12⟩ := pause_steps
+  have hd : rp1.done = [0x100] := by decide
+  have hmk : (sp2 rd').Marked 0x100 := ⟨rp1, List.mem_singleton_self _, by rw [hd]; simp⟩
+  have hrc : Vp1.heap 0x100 = some (⟨-1, 24, 2, 0⟩, op.2) := by decide
+  refine ⟨rd, rd', h01, h12, by decide, by decide, hmk, ?_, ⟨rp1, List.mem_singleton_self _, by decide⟩,
+    by decide, keeps_record rfl (by decide)⟩
+  rintro ⟨r, hr, hx⟩
+  simp only [sp2, List.mem_singleton] at hr
+  subst hr; rw [hd] at hx; simp at hx
+
+/-- The paused state as a call's: the call holds nothing. -/
+def rsp (rd' : ByteReader) : RunState := ⟨sp2 rd', fun _ => 0, fun _ => False, fun _ => False⟩
+
+/-- **The parked reference is no other thread's to drop**: a step of
+another thread consuming the marking thread's reference to `R` is no
+`OtherStep` (`notCall`, the parked references beside the threads'). -/
+theorem parked_drop_rejected (rd' : ByteReader) {p : Nat → Nat} {s' : RunState} :
+    ¬ OtherStep A Q (fun _ => 0) (single 0x100) p (rsp rd') s' := by
+  intro h
+  have h1 := h.notCall 0x100
+  have h2 := Nat.le_max_left ((rsp rd').g.markHeld 0x100) (s'.g.markHeld 0x100)
+  have e : (rsp rd').g.markHeld 0x100 = 1 := by
+    simp [rsp, sp2, rp1, rp0, GState.markHeld, hp, heldOf, List.lookup]
+  have e' : (rsp rd').g.held 0x100 = 1 := by simp [rsp, sp2, heldOf, hl, List.lookup]
+  rw [single_self] at h1
+  omega
+
+/-- **The paused child is private**: `C`, reserved and not yet marked, is
+reached through no reference the other threads use (`OtherAccessible`),
+so no other thread's step changes it, acquires it or stores it
+(`OtherStep.access`, `OtherStep.stores`). -/
+theorem paused_private (rd' : ByteReader) : ¬ OtherAccessible (fun _ => 0) (rsp rd') 0x200 := by
+  intro h
+  have := reach_sub (S := (· = 0x300)) (fun r hr => by
+    rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
+    · simp only [rsp, GState.markHeld, sp2, rp1, rp0, List.map_cons, List.map_nil, List.sum_cons,
+        List.sum_nil, Nat.add_zero, Nat.zero_add, hp, heldOf, hl, List.lookup] at h
+      by_cases e1 : r = 0x100
+      · subst e1; simp at h
+      by_cases e3 : r = 0x300
+      · exact e3
+      simp [beq_false_of_ne e1, beq_false_of_ne e3] at h
+    · change Vp1.heap r = some o at ho
+      simp only [Vp1, LeanHeap.markRc] at ho
+      split at ho
+      · next hr =>
+        simp only [List.mem_singleton] at hr; subst hr
+        rw [op_at] at ho; cases ho; exact absurd h0 (by decide)
+      · have h1 := mem_of_heap ho
+        simp only [l, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+        rcases h1 with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact absurd h0 (by decide))
+    (fun y o z hy ho hlt => by
+      subst hy
+      change Vp1.heap 0x300 = some o at ho
+      rw [show Vp1.heap 0x300 = some (⟨-2, 8, 0, 0⟩, .ctor [] []) from rfl] at ho
+      cases ho; simp [ObjBody.refs, ObjBody.fields] at hlt) h
+  cases this
+
+/-! ## The pause resumed: the walk finishes and publishes `R` -/
+
+theorem support_markRc {H : LeanHeap} {S M : List Nat} {f : Int → Int} (h : Support H S) :
+    Support (H.markRc M f) S :=
+  ⟨h.1, fun a ha => h.2 a (by
+    cases e : H a with
+    | none => rw [← LeanHeap.markRc_none (M := M) (f := f)] at e; rw [e] at ha; cases ha
+    | some => rfl)⟩
+
+/-- The paused ledger is empty: marking `R` at count 1 resets nothing. -/
+theorem L2_nil {rd' : ByteReader} : (sp2 rd').L = [] := by
+  show [] ++ markResetLedger V.heap [0x100, 0x200, 0x300] (heldOf hl) [] [0x100] = []
+  rw [markResetLedger_eq_nil fun c hc o ho => by
+    simp only [List.mem_singleton] at hc; subst hc; rw [op_at] at ho; cases ho; decide]
+  rfl
+
+/-- The walk after `S`, shared, is popped and skipped. -/
+def tp2 : MarkWalk := ⟨Vp1.heap, [0x200], tp1.cap, tp1.reqs, tp1.done⟩
+
+def rp2 : Marking := { rp1 with todo := tp2.todo, cap := tp2.cap, reqs := tp2.reqs, done := tp2.done }
+
+def Vp2 : AllocView := { Vp1 with heap := Vp1.heap.markRc [] markMtRc }
+
+def sp3 (rd : ByteReader) : GState := ⟨Vp2, rd, heldOf hl, [], [], [], [], [], [rp2]⟩
+
+/-- The walk after `C` is popped and marked: the worklist empty. -/
+def tp3 : MarkWalk := ⟨Vp2.heap.setRc 0x200 (markMtRc 1), [], tp2.cap, tp2.reqs, tp2.done ++ [0x200]⟩
+
+def rp3 : Marking := { rp2 with todo := tp3.todo, cap := tp3.cap, reqs := tp3.reqs, done := tp3.done }
+
+def Vp3 : AllocView := { Vp2 with heap := Vp2.heap.markRc [0x200] markMtRc }
+
+def sp4 (rd : ByteReader) : GState := ⟨Vp3, rd, heldOf hl, [], [], [], [], [], [rp3]⟩
+
+/-- The finished state: the record gone. -/
+def sp5 (rd : ByteReader) : GState := { sp4 rd with marks := [] }
+
+/-- **The pause resumed, and the real rules on `R`**: from the paused
+state the walk skips `S`, marks `C` and finishes, publishing `R` and `C`.
+While paused, `R` (shared by count) is not what the empty references see
+(`GState.Sees`: no marked object is a shared root, and nothing reaches
+`R` from `S`), and no `EnvStep` gains a slot to `R` in a shared object
+(`EnvStep.shares`, from `EnvStep.write`'s and the other sharing kinds'
+premises). Once finished, `R` is a shared root of `GState.Sees`. -/
+theorem resume : ∃ rd rd' rd₂ rd₃, MarkSplit A Q (sp0 rd) (sp1 rd) ∧
+    MarkSplit A Q (sp1 rd) (sp2 rd') ∧ MarkSplit A Q (sp2 rd') (sp3 rd₂) ∧
+    MarkSplit A Q (sp3 rd₂) (sp4 rd₃) ∧ MarkSplit A Q (sp4 rd₃) (sp5 rd₃) ∧
+    ¬ (sp2 rd').Sees (fun _ => 0) 0x100 ∧
+    (∀ (hf c p : Nat → Nat) (s' : GState), EnvStep A Q hf c p (sp2 rd') s' →
+      ∀ x o o', (sp2 rd').V.heap x = some o → s'.V.heap x = some o' →
+        o.2.refs.count 0x100 < o'.2.refs.count 0x100 → isUnshared o.1.rc = false → False) ∧
+    (sp5 rd₃).Sees (fun _ => 0) 0x100 := by
+  obtain ⟨rd, hV, h01, rd', hw, h12⟩ := pause_steps
+  have hrc : Vp1.heap 0x100 = some (⟨-1, 24, 2, 0⟩, op.2) := by decide
+  have hV1 : Vp1.WF A rd' := hV.markWrites (by simp [LeanHeap.Live, op_at])
+    (fun c hc o ho => by
+      simp only [List.mem_singleton] at hc; subst hc; rw [op_at] at ho; cases ho; unfold RcRange; decide) hw
+  obtain ⟨rd₂, hw₂⟩ := markWrites_exists Vp1 rd' markMtRc (M := []) (by decide)
+  have hV2 : Vp2.WF A rd₂ := hV1.markWrites (fun _ h => by cases h) (fun _ h => by cases h) hw₂
+  obtain ⟨rd₃, hw₃⟩ := markWrites_exists Vp2 rd₂ markMtRc (M := [0x200]) (by decide)
+  have hC : Vp2.heap 0x200 = some (⟨1, 8, 0, 0⟩, .ctor [] []) := by decide
+  have hV3 : Vp3.WF A rd₃ := hV2.markWrites (by simp [LeanHeap.Live, hC])
+    (fun c hc o ho => by
+      simp only [List.mem_singleton] at hc; subst hc; rw [hC] at ho; cases ho; unfold RcRange; decide) hw₃
+  have hS : Support V.heap [0x100, 0x200, 0x300] := ⟨by decide, fun a ha => lookup_isSome_mem (l := l) ha⟩
+  have h23 : MarkSplit A Q (sp2 rd') (sp3 rd₂) :=
+    .step (i := 0) (x := 0x300) (rest := [0x200]) (t := tp2) (S := [0x100, 0x200, 0x300])
+      rfl rfl (by decide)
+      (.skip (x := 0x300) (rest := [0x200]) rfl
+        (.inr ⟨(⟨-2, 8, 0, 0⟩, .ctor [] []), by show Vp1.heap 0x300 = _; decide, by decide⟩))
+      (fun _ => ⟨List.not_mem_nil, hV1.countWordAt (by decide : Vp1.heap 0x300 = some (⟨-2, 8, 0, 0⟩, .ctor [] []))⟩)
+      (fun y hy => by
+        have : tp2.done.drop rp1.done.length = [] := by decide
+        change y ∈ tp2.done.drop rp1.done.length at hy
+        rw [this] at hy; cases hy)
+      (support_markRc hS) hw₂ rfl
+      (by rw [L2_nil]; rfl) rfl rfl rfl rfl rfl
+  have h34 : MarkSplit A Q (sp3 rd₂) (sp4 rd₃) :=
+    .step (i := 0) (x := 0x200) (rest := []) (t := tp3) (S := [0x100, 0x200, 0x300]) rfl rfl rfl
+      (.mark (o := (⟨1, 8, 0, 0⟩, .ctor [] [])) rfl (by decide) hC (by decide))
+      (fun _ => ⟨List.not_mem_nil, hV2.countWordAt hC⟩)
+      (fun y hy => by
+        have : tp3.done.drop rp2.done.length = [0x200] := by decide
+        change y ∈ tp3.done.drop rp2.done.length at hy
+        rw [this, List.mem_singleton] at hy
+        subst hy
+        exact ⟨by decide, id, fun o ho => ⟨hV2.1.objAt ho, fun _ => rfl⟩⟩)
+      (show Support (Vp1.heap.markRc [] markMtRc) _ from
+        support_markRc (M := []) (f := markMtRc) (support_markRc (M := [0x100]) (f := markMtRc) hS)) hw₃ rfl
+      (by
+        show [] = [] ++ markResetLedger Vp2.heap [0x100, 0x200, 0x300] (heldOf hl) []
+          (tp3.done.drop rp2.done.length)
+        rw [show tp3.done.drop rp2.done.length = [0x200] by decide, markResetLedger_eq_nil
+          fun c hc o ho => by
+            simp only [List.mem_singleton] at hc; subst hc; rw [hC] at ho; cases ho; decide]
+        rfl)
+      rfl rfl rfl rfl rfl
+  have hR3 : Vp3.heap 0x100 = some (⟨-1, 24, 2, 0⟩, op.2) := by decide
+  have hC3 : Vp3.heap 0x200 = some (⟨-1, 8, 0, 0⟩, .ctor [] []) := by decide
+  have hS3 : Vp3.heap 0x300 = some (⟨-2, 8, 0, 0⟩, .ctor [] []) := by decide
+  have h45 : MarkSplit A Q (sp4 rd₃) (sp5 rd₃) :=
+    .finish (i := 0) rfl rfl rfl
+      (fun m hm => by
+        have hd : rp3.done = [0x100, 0x200] := by decide
+        rw [hd] at hm
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+        rcases hm with rfl | rfl
+        · refine ⟨_, hR3, hV3.1.objAt hR3, fun _ => rfl, fun b hb => ?_⟩
+          rw [show op.2.refs = [0x200, 0x300] by decide] at hb
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+          rcases hb with rfl | rfl
+          · exact .inl (by rw [hd]; decide)
+          · refine .inr ⟨⟨_, hS3, by decide⟩, List.not_mem_nil, ?_⟩
+            rintro ⟨r, hr, hx⟩
+            simp only [sp4, List.mem_singleton] at hr
+            subst hr; rw [hd] at hx; simp at hx
+        · exact ⟨_, hC3, hV3.1.objAt hC3, fun _ => rfl, fun b hb => by
+            simp [ObjBody.refs, ObjBody.fields] at hb⟩)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl fun x h => absurd h (GState.not_reserved_nil rfl x)
+  have hmk : (sp2 rd').Marked 0x100 := ⟨rp1, List.mem_singleton_self _, by decide⟩
+  refine ⟨rd, rd', rd₂, rd₃, h01, h12, h23, h34, h45, fun h => ?_, fun hf c p s' he x o o' ho ho' hlt hx => ?_,
+    .root (.inr ⟨⟨_, hR3, by decide, .inr fun ⟨r, hr, _⟩ => by cases hr⟩, List.not_mem_nil⟩)⟩
+  · -- the roots are `S` alone, which has no slot
+    have := reach_sub (S := (· = 0x300)) (fun r hr => by
+      rcases hr with h | ⟨⟨o, ho, hu, h0⟩, -⟩
+      · exact absurd h (Nat.lt_irrefl 0)
+      · change Vp1.heap r = some o at ho
+        by_cases e1 : r = 0x100
+        · subst e1; rw [hrc] at ho; cases ho
+          rcases h0 with h0 | h0
+          · cases h0
+          · exact absurd hmk h0
+        rw [show Vp1.heap r = V.heap r from
+          LeanHeap.markRc_of_not_mem (by simpa using e1)] at ho
+        have h1 := mem_of_heap ho
+        simp only [l, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+        rcases h1 with ⟨rfl, -⟩ | ⟨rfl, rfl⟩ | ⟨rfl, -⟩
+        · exact absurd rfl e1
+        · exact absurd hu (by decide)
+        · rfl)
+      (fun y o z hy ho hlt => by
+        subst hy
+        change Vp1.heap 0x300 = some o at ho
+        rw [show Vp1.heap 0x300 = some (⟨-2, 8, 0, 0⟩, .ctor [] []) from rfl] at ho
+        cases ho; simp [ObjBody.refs, ObjBody.fields] at hlt) h
+    cases this
+  · obtain ⟨-, -, -, -, -, -, -, hgain, -⟩ := he.shares
+    obtain ⟨_, _, _, hn, -⟩ := hgain x o o' 0x100 ho ho' hlt hx
+    exact hn hmk
+
+/-! ## A caught failure -/
+
+/-- A one-record state whose record failed: no split step changes the
+record (each iteration and the finish ask for a record not failed). -/
+theorem failed_kept {s : GState} {r : Marking} (hm : s.marks = [r]) (hf : r.failed = true) :
+    ∀ s', MarkSplit A Q s s' → s'.marks[0]? = some r := fun s' h => by
+  cases h with
+  | start _ _ _ _ _ _ _ _ _ _ _ _ _ _ hmk => rw [hmk, hm]; rfl
+  | @step j r' _ _ _ _ hi hfl =>
+    rw [hm] at hi
+    cases j with
+    | zero => cases hi; rw [hf] at hfl; cases hfl
+    | succ => cases hi
+  | @fail j r' _ _ _ _ _ hi hfl =>
+    rw [hm] at hi
+    cases j with
+    | zero => cases hi; rw [hf] at hfl; cases hfl
+    | succ => cases hi
+  | @finish j r' hi hfl =>
+    rw [hm] at hi
+    cases j with
+    | zero => cases hi; rw [hf] at hfl; cases hfl
+    | succ => cases hi
+
+def ow : Obj := (⟨1, 0, 0, Layout.tagArray⟩, .array 17 (List.replicate 17 0x400))
+
+def Mw : List Nat := markClosure isUnshared W.heap 3 (markStart isUnshared W.heap 0x100)
+
+def hw : Nat → Nat := heldOf [(0x100, 1)]
+
+def rw0 : Marking := ⟨0x100, Mw, [0x100], markWorklistInline, [], [], false, hw⟩
+
+/-- The walk after the iteration that marks the array: its 17th push
+makes the first growth request. -/
+def tw1 : MarkWalk := ow.2.markPushList.foldl MarkWalk.push
+  ⟨W.heap.setRc 0x100 (markMtRc ow.1.rc), [], rw0.cap, rw0.reqs, rw0.done ++ [0x100]⟩
+
+/-- The record `MarkSplit.fail` leaves at the iteration's first request:
+failed, its worklist freed, the requests up to the failing one. -/
+def rw1 : Marking :=
+  { rw0 with todo := [], cap := 0, reqs := tw1.reqs.take 1, done := tw1.done, failed := true }
+
+def sw0 (rd : ByteReader) : GState := ⟨W, rd, hw, [], [], [], [], [], []⟩
+
+def sw1 (rd : ByteReader) : GState := { sw0 rd with marks := [rw0] }
+
+def Ww1 : AllocView := { W with heap := W.heap.markRc [0x100] markMtRc }
+
+def sw2 (rd' : ByteReader) : GState :=
+  ⟨Ww1, rd', hw, [] ++ markResetLedger W.heap [0x100, 0x400] hw [] [0x100], [], [], [], [], [rw1]⟩
+
+theorem ow_at : W.heap 0x100 = some ow := rfl
+
+/-- **A caught failure, split**: the start and the iteration whose
+pushes make the first growth request (`MarkSplit.fail`) are split steps;
+the record is kept, failed, the array marked and the child reserved and
+not marked, and no `EnvStep` gains a slot to the array in a shared
+object (`EnvStep.shares`); no split step changes the record;
+and the run realizes `MarkResults`' `failed` state, the state a caller
+catching `std::bad_alloc` sees. -/
+theorem caught : ∃ rd rd', MarkSplit A Q (sw0 rd) (sw1 rd) ∧ MarkSplit A Q (sw1 rd) (sw2 rd') ∧
+    (sw2 rd').Marked 0x100 ∧ (sw2 rd').Reserved 0x400 ∧ ¬ (sw2 rd').Marked 0x400 ∧
+    (∀ (hf c p : Nat → Nat) (s' : GState), EnvStep A Q hf c p (sw2 rd') s' →
+      ∀ x o o', (sw2 rd').V.heap x = some o → s'.V.heap x = some o' →
+        o.2.refs.count 0x100 < o'.2.refs.count 0x100 → isUnshared o.1.rc = false → False) ∧
+    (∀ s', MarkSplit A Q (sw2 rd') s' → s'.marks[0]? = some rw1) ∧
+    MarkResults isUnshared markMtRc 0x100 W rd (.failed 1 Ww1 rd') := by
+  obtain ⟨rd, hV⟩ := wfW
+  obtain ⟨rd', hwr⟩ := markWrites_exists W rd markMtRc (M := [0x100]) (by decide)
+  have hS : Support W.heap [0x100, 0x400] := ⟨by decide, fun a ha => lookup_isSome_mem (l := lw) ha⟩
+  -- the thread parks its one reference: nothing reaches the array or its child through another
+  have hpriv : ∀ x, ¬ (sw1 rd).UnparkedReach x := fun x => not_reach fun r hr => by
+    rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
+    · simp [GState.markHeld, sw1, sw0, rw0] at h
+    · have h1 := mem_of_lookup (l := lw) ho
+      simp only [lw, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+      rcases h1 with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact absurd h0 (by decide)
+  have h01 : MarkSplit A Q (sw0 rd) (sw1 rd) :=
+    .start (parked := hw) ow_at (by decide) (show 0 < hw 0x100 by decide) markSetW preW
+      (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x, hpriv x,
+        not_reach fun _ h => List.not_mem_nil h⟩)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt ow_at)
+  have hst : MarkStep isUnshared markMtRc (rw0.walk (sw1 rd).V.heap) tw1 :=
+    .mark (x := 0x100) (rest := []) (o := ow) rfl (by decide) ow_at (by decide)
+  have h12 : MarkSplit A Q (sw1 rd) (sw2 rd') :=
+    .fail (i := 0) (k := 1) rfl rfl rfl hst ⟨by decide, by decide⟩ (fun _ => ⟨List.not_mem_nil, hV.countWordAt ow_at⟩)
+      (fun y hy => by
+        have : tw1.done.drop rw0.done.length = [0x100] := by decide
+        rw [this, List.mem_singleton] at hy
+        subst hy
+        exact ⟨by decide, id, fun o ho => ⟨hV.1.objAt ho, fun _ => rfl⟩⟩)
+      hS hwr rfl rfl rfl rfl rfl rfl rfl
+  have hd : rw1.done = [0x100] := by decide
+  have hmk : (sw2 rd').Marked 0x100 := ⟨rw1, List.mem_singleton_self _, by rw [hd]; simp⟩
+  have hk := MarkSplit.realize_failed (i := 0) (r' := rw1) hV.1 rfl ⟨rfl, rfl, rfl, rfl, rfl⟩
+    (.step h12 rfl one_other (.refl _)) rfl rfl
+  refine ⟨rd, rd', h01, h12, hmk, ⟨rw1, List.mem_singleton_self _, by decide⟩, ?_,
+    fun _ _ _ _ he x o o' ho ho' hlt hx => by
+      obtain ⟨-, -, -, -, -, -, -, hgain, -⟩ := he.shares
+      obtain ⟨_, _, _, hn, -⟩ := hgain x o o' 0x100 ho ho' hlt hx
+      exact hn hmk, failed_kept rfl rfl, hk⟩
+  rintro ⟨r, hr, hx⟩
+  simp only [sw2, List.mem_singleton] at hr
+  subst hr; rw [hd] at hx; simp at hx
+
+/-! ## Two requests in one iteration, the first failing
+
+An array of 33 references to one child: the iteration that marks it
+pushes 33 words, the 17th into a full inline worklist (a request of 256
+bytes) and the 33rd into a full one of 32 slots (512 bytes). Either may
+fail; the record names the failing one as its last, and the run alone
+realizes `MarkResults`' `failed` state at that request, the first here
+(`k = 1`), with the second never made. -/
+
+def lw₂ : List (Nat × Obj) :=
+  [(0x100, (⟨1, 0, 0, Layout.tagArray⟩, .array 33 (List.replicate 33 0x400))),
+    (0x400, (⟨33, 8, 0, 0⟩, .ctor [] []))]
+
+def W₂ : AllocView := .ofHeap (.ofList lw₂)
+
+theorem wfW₂ : ∃ rd, W₂.WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := lw₂) (by decide) (by decide)
+  exact ⟨rd, h, List.nodup_nil, by simp [W₂, AllocView.ofHeap], by simp [W₂, AllocView.ofHeap],
+    by simp [W₂, AllocView.ofHeap], hW⟩
+
+def ow₂ : Obj := (⟨1, 0, 0, Layout.tagArray⟩, .array 33 (List.replicate 33 0x400))
+
+theorem ow₂_at : W₂.heap 0x100 = some ow₂ := rfl
+
+def Mw₂ : List Nat := markClosure isUnshared W₂.heap 3 (markStart isUnshared W₂.heap 0x100)
+
+theorem markSetW₂ : MarkSet isUnshared W₂.heap 0x100 Mw₂ := markSet_of_check (by decide)
+
+theorem preW₂ : MarkMtPre 0x100 W₂ := by
+  refine ⟨.inr rfl, fun M hM c hc o ho sz fs => ?_⟩
+  have h1 := mem_of_lookup (l := lw₂) ho
+  simp only [lw₂, List.mem_cons, List.not_mem_nil, or_false] at h1
+  rcases h1 with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> simp
+
+def rv0 : Marking := ⟨0x100, Mw₂, [0x100], markWorklistInline, [], [], false, hw⟩
+
+/-- The walk after the iteration that marks the array, had both requests
+been met. -/
+def tv1 : MarkWalk := ow₂.2.markPushList.foldl MarkWalk.push
+  ⟨W₂.heap.setRc 0x100 (markMtRc ow₂.1.rc), [], rv0.cap, rv0.reqs, rv0.done ++ [0x100]⟩
+
+/-- The iteration makes two requests, 256 and 512 bytes. -/
+theorem tv1_reqs : tv1.reqs = [256, 512] := by decide
+
+/-- The record a failure at the first request leaves: only that request. -/
+def rv1 : Marking :=
+  { rv0 with todo := [], cap := 0, reqs := tv1.reqs.take 1, done := tv1.done, failed := true }
+
+def sv0 (rd : ByteReader) : GState := ⟨W₂, rd, hw, [], [], [], [], [], []⟩
+
+def sv1 (rd : ByteReader) : GState := { sv0 rd with marks := [rv0] }
+
+def Wv1 : AllocView := { W₂ with heap := W₂.heap.markRc [0x100] markMtRc }
+
+def sv2 (rd' : ByteReader) : GState :=
+  ⟨Wv1, rd', hw, [] ++ markResetLedger W₂.heap [0x100, 0x400] hw [] [0x100], [], [], [], [], [rv1]⟩
+
+theorem rv1_reqs : rv1.reqs = [256] := by decide
+theorem hstv {rd : ByteReader} : MarkStep isUnshared markMtRc (rv0.walk (sv1 rd).V.heap) tv1 :=
+    .mark (x := 0x100) (rest := []) (o := ow₂) rfl (by decide) ow₂_at (by decide)
+theorem tv1_drop : tv1.done.drop rv0.done.length = [0x100] := by decide
+theorem startv {rd : ByteReader} (hV : W₂.WF A rd) : MarkSplit A Q (sv0 rd) (sv1 rd) := by
+  have hpriv : ∀ x, ¬ (sv1 rd).UnparkedReach x := fun x => not_reach fun r hr => by
+    rcases hr with h | ⟨⟨o, ho, h0⟩, -⟩
+    · simp [GState.markHeld, sv1, sv0, rv0] at h
+    · have h1 := mem_of_lookup (l := lw₂) ho
+      simp only [lw₂, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+      rcases h1 with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact absurd h0 (by decide)
+  exact .start (parked := hw) ow₂_at (by decide) (show 0 < hw 0x100 by decide) markSetW₂ preW₂
+      (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x, hpriv x,
+        not_reach fun _ h => List.not_mem_nil h⟩)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt ow₂_at)
+theorem failv₁ {rd rd' : ByteReader} (hV : W₂.WF A rd)
+    (hwr : MarkWrites [0x100] markMtRc W₂ rd Wv1 rd') : MarkSplit A Q (sv1 rd) (sv2 rd') := by
+  have hS : Support W₂.heap [0x100, 0x400] := ⟨by decide, fun a ha => lookup_isSome_mem (l := lw₂) ha⟩
+  have hy : ∀ y ∈ tv1.done.drop rv0.done.length, y ∈ rv0.res ∧ ¬ Q y ∧ ∀ o, (sv1 rd).V.heap y = some o →
+      ObjAt A (sv1 rd).rd y o ∧ ∀ z, (sv1 rd).L.count (.stale y z) = 0 := fun y hy => by
+    rw [tv1_drop, List.mem_singleton] at hy
+    subst hy
+    exact ⟨by decide, id, fun o ho => ⟨hV.1.objAt ho, fun _ => rfl⟩⟩
+  exact .fail (i := 0) (k := 1) rfl rfl rfl hstv ⟨by decide, by decide⟩
+      (fun _ => ⟨List.not_mem_nil, hV.countWordAt ow₂_at⟩) hy hS hwr rfl rfl rfl rfl rfl rfl rfl
+theorem realizev {rd rd' : ByteReader} (hV : W₂.WF A rd)
+    (hwr : MarkWrites [0x100] markMtRc W₂ rd Wv1 rd') :
+    MarkResults isUnshared markMtRc 0x100 W₂ rd (.failed 1 Wv1 rd') :=
+  MarkSplit.realize_failed (i := 0) (r' := rv1) hV.1 rfl ⟨rfl, rfl, rfl, rfl, rfl⟩
+    (.step (failv₁ hV hwr) rfl one_other (.refl _)) rfl rfl
+/-- The record a failure at the second request leaves: both requests. -/
+def rv2 : Marking :=
+  { rv0 with todo := [], cap := 0, reqs := tv1.reqs.take 2, done := tv1.done, failed := true }
+
+def sv3 (rd' : ByteReader) : GState :=
+  ⟨Wv1, rd', hw, [] ++ markResetLedger W₂.heap [0x100, 0x400] hw [] [0x100], [], [], [], [], [rv2]⟩
+
+theorem failv₂ {rd rd' : ByteReader} (hV : W₂.WF A rd)
+    (hwr : MarkWrites [0x100] markMtRc W₂ rd Wv1 rd') : MarkSplit A Q (sv1 rd) (sv3 rd') := by
+  have hS : Support W₂.heap [0x100, 0x400] := ⟨by decide, fun a ha => lookup_isSome_mem (l := lw₂) ha⟩
+  have hy : ∀ y ∈ tv1.done.drop rv0.done.length, y ∈ rv0.res ∧ ¬ Q y ∧ ∀ o, (sv1 rd).V.heap y = some o →
+      ObjAt A (sv1 rd).rd y o ∧ ∀ z, (sv1 rd).L.count (.stale y z) = 0 := fun y hy => by
+    rw [tv1_drop, List.mem_singleton] at hy
+    subst hy
+    exact ⟨by decide, id, fun o ho => ⟨hV.1.objAt ho, fun _ => rfl⟩⟩
+  exact .fail (i := 0) (k := 2) rfl rfl rfl hstv ⟨by decide, by decide⟩
+      (fun _ => ⟨List.not_mem_nil, hV.countWordAt ow₂_at⟩) hy hS hwr rfl rfl rfl rfl rfl rfl rfl
+
+theorem rv2_reqs : rv2.reqs = [256, 512] := by decide
+/-- **The first of two requests in one iteration fails**: the failed
+record names one request (`[256]`, not the 512 bytes never asked for),
+and the run alone realizes `MarkResults`' failure at request 1. A
+failure at the second is another step, its record naming both. -/
+theorem caught_first : ∃ rd rd', MarkSplit A Q (sv0 rd) (sv1 rd) ∧ MarkSplit A Q (sv1 rd) (sv2 rd') ∧
+    rv1.reqs = [256] ∧ MarkResults isUnshared markMtRc 0x100 W₂ rd (.failed 1 Wv1 rd') ∧
+    MarkSplit A Q (sv1 rd) (sv3 rd') ∧ rv2.reqs = [256, 512] := by
+  obtain ⟨rd, hV⟩ := wfW₂
+  obtain ⟨rd', hwr⟩ := markWrites_exists W₂ rd markMtRc (M := [0x100]) (by decide)
+  exact ⟨rd, rd', startv hV, failv₁ hV hwr, rv1_reqs, realizev hV hwr, failv₂ hV hwr, rv2_reqs⟩
+
+end LeanObjectModelTests.MarkSplit

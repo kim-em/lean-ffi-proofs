@@ -1462,6 +1462,53 @@ and its exit are on main.
     code's run, through an `OtherStep`; or a multi-threaded closure,
     whose ledger at the code's end the composition does not expose) is
     not tested.
+  - Split marking (follow-up 4c; trusted definitions `GState.marks`,
+    `Marking`, `MarkSplit`, `GState.Marked`, `GState.Reserved`,
+    `GState.markHeld`, `GState.UnparkedReach`, `OtherAccessible`,
+    `EnvStep.walk`, `OtherStep.reserved`, `OtherStep.newReserved`, and
+    the discipline's `markHeld_le`, `reserved`, `marked`,
+    `reservedLive`, `disjoint`, `reservedPrivate`, `markedShared`; and
+    `committed`, `notPending`, `staleRule` counting the parked
+    references): another thread's
+    `lean_mark_mt` split into the iterations of its loop
+    (object.cpp:681-745), recorded in `GState.marks`, paused at any
+    iteration. `start`, after the entry guard's read of the root's
+    count (`CountWordAt`), parks the marking thread's references and
+    reserves what the walk will mark, private to it (reached through no
+    reference not parked, nor from the deletion list); `step` is one
+    `MarkStep`, its count write and a sticky reset's correction in the
+    same step, so the global invariant holds at every pause
+    (`MarkSplit.inv`); `fail` is a caught failure of the walk's `k`-th
+    growth request, the record kept as failed with its reservation and
+    parked references, its worklist freed and its requests those up to
+    the `k`-th; `finish` publishes the marked objects, which the
+    discipline keeps shared by count (`markedShared`, so a `finish` publishes
+    only shared objects; a count fact, not who marked them). Other threads' steps reach objects
+    through the references they use (`OtherAccessible`, the parked ones
+    excluded), change no reserved object but by the marking's own step,
+    and publish no `Marked` object; `GState.Sees` takes no marked object
+    as a shared root. Proved: every modelled step keeps the discipline
+    with markings in progress (`OwnStep.discipline`,
+    `OtherStep.discipline`); the parked partition makes
+    `DelStep.otherStep`'s and `AllocStep.otherStep`'s reservation
+    premises the discipline's `reservedLive` and `reservedPrivate`
+    (`MarkSplit.parking`, `OtherStep.reservedPrivate`); a run of a
+    marking's own steps alone, from its start, realizes `MarkResults`'
+    `ret` state at its finish and its `failed` state at a caught failure,
+    at the request the failed record names,
+    (`MarkSplit.realize_ret`, `MarkSplit.realize_failed`,
+    `MarkSplitRun.lean`), from a fresh record over a start whose whole
+    heap is encoded (`Encodes A s.V.heap s.rd`, stronger than the run's
+    layout, `RunState.Laid`, which excepts what no reference sees). Tested
+    (`tests/LeanObjectModelTests/MarkSplit.lean`): a sticky reset
+    through start, step and finish with its ledger; a paused marking,
+    its root marked and reserved, outside `GState.Sees` and gaining no
+    slot in a shared object by any `EnvStep` (`EnvStep.shares`), the walk
+    resumed to its finish, after which `GState.Sees` reaches the root; a
+    drop of a parked reference rejected; a caught failure realizing
+    `MarkResult.failed`, its array likewise unpublishable; of two
+    growth requests in one iteration, the first failing, the record
+    naming that one alone and realizing `.failed 1` (`caught_first`).
   - A call's operations over the global invariant
     (`CallGlobal.lean`), sequential: each operation of a call
     (`CallStep`), under its own ledger condition at the state where it
@@ -1686,11 +1733,19 @@ and its exit are on main.
       other threads'; nor is the agreement with the ghost body of the
       slots the loop skips (boxed scalars, null optional slots), which
       no premise asks (to come with the atomic model, below);
-    - split marking: a marking is one whole step (`EnvMark`); a
-      `lean_mark_mt` paused part way (a parent marked, a child not yet
-      visited) is not represented, and `OtherStep`'s rule on visible
-      unshared objects, the call's thread's, holds only between whole
-      markings (follow-up 4);
+    - split marking: that a split marking interleaved with other
+      threads' steps realizes `MarkResults` (proved for its own steps
+      alone; it needs a locality theorem for `MarkResults`); the
+      cleanup of a caught failure's record (its parked references
+      spent by `decRefLive`/`DelStep.start`, its reservation released);
+      a split marking by the call's own steps (`OwnStep` has none);
+      a split marking of a borrowed root (`start` asks a parked
+      reference to the root itself, narrower than `MarkPre`); a byte
+      frame for reserved objects (`OtherStep.reserved` keeps heap
+      entries, not unpinned bytes, which an interleaved realization
+      comparing bytes needs);
+      a marking history for the records at a run's entry (that each is
+      a walk's from its start; `markedShared` gives only their counts);
     - for the global invariant, combining the global forms of a call's
       run, application and forcing with other threads' steps
       (`OwnedFootprint.lean`): the other threads' side of a run of

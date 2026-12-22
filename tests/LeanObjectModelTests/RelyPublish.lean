@@ -264,7 +264,7 @@ abbrev Q : Nat → Prop := (· = 0x40)
 
 /-- The state: the child on the deletion list. -/
 def s (rd : ByteReader) : RunState :=
-  ⟨⟨V, rd, heldOf [(0x40, 2)], [], [0x80], [⟨none, [0x80]⟩], [], []⟩, mine,
+  ⟨⟨V, rd, heldOf [(0x40, 2)], [], [0x80], [⟨none, [0x80]⟩], [], [], []⟩, mine,
       fun _ => False, fun _ => False⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
@@ -273,12 +273,12 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
       fun a h => by
         obtain rfl : a = 0x80 := List.mem_singleton.mp h
         exact ⟨8, by simp [V]⟩⟩
-  held_ge q := by
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show mine q + caller q ≤ heldOf [(0x40, 2)] q
     by_cases h : q = 0x40
     · subst h; decide
     · simp [mine, caller, heldOf, List.lookup, beq_false_of_ne h]
-  committed q hq _ := by subst hq; show mine 0x40 + caller 0x40 + 0 ≤ heldOf [(0x40, 2)] 0x40; decide
+  committed := RunState.committed_of_nil rfl fun q hq _ => by subst hq; show mine 0x40 + caller 0x40 + 0 ≤ heldOf [(0x40, 2)] 0x40; decide
   present a ha := by subst ha; rfl
   notDeleting a ha := by subst ha; show 0x40 ∉ [0x80]; decide
   skipped _ _ _ _ h := by cases h
@@ -295,6 +295,12 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
         simp only [s, List.mem_singleton] at ha; subst ha; cases ho
         exact fun _ _ => ⟨nofun, nofun⟩ }
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- No reader lays out the whole view: the child's header is no
 encoding (`Obj.WF` asks its `m_cs_sz` to be its size, 8). -/
@@ -377,19 +383,19 @@ at `0xa1`, `m_size` still 2. -/
 def rd : ByteReader := fun x => if x = 0xa1 then some 0x79 else readerOf l x
 
 /-- The state: the other thread holds its string's one reference. -/
-def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x40, 2), (0x80, 1)], [], [], [], [], []⟩, mine,
+def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x40, 2), (0x80, 1)], [], [], [], [], [], []⟩, mine,
     fun _ => False, fun _ => False⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   inv := show GlobalInv V (heldOf [(0x40, 2), (0x80, 1)]) [] [] from
     ⟨globalCount_of_check (l := l) (hl := [(0x40, 2), (0x80, 1)]) (D := []) (by decide),
       fun _ h => by cases h⟩
-  held_ge q := by
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show mine q + caller q ≤ heldOf [(0x40, 2), (0x80, 1)] q
     by_cases h : q = 0x40
     · subst h; decide
     · simp [mine, caller, heldOf, List.lookup, beq_false_of_ne h]
-  committed q hq _ := by
+  committed := RunState.committed_of_nil rfl fun q hq _ => by
     subst hq; show mine 0x40 + caller 0x40 + 0 ≤ heldOf [(0x40, 2), (0x80, 1)] 0x40; decide
   present a ha := by subst ha; rfl
   notDeleting a ha := by subst ha; show 0x40 ∉ ([] : List Nat); decide
@@ -400,6 +406,12 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   staleSource _ _ h := absurd h (by simp [s])
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- Every object of the state is the box or the string. -/
 theorem mem {a : Nat} {o : Obj} (ha : LeanHeap.ofList l a = some o) :
@@ -499,12 +511,12 @@ abbrev Q : Nat → Prop := (· = 0x40)
 
 def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩
 
-def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], []⟩, fun _ => 0,
+def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], [], []⟩, fun _ => 0,
     fun _ => False, fun _ => False⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   inv := RelySteps.Retain.discipline.inv
-  held_ge := RelySteps.Retain.discipline.held_ge
+  markHeld_le := RunState.markHeld_le_of_nil rfl RelySteps.Retain.discipline.held_ge
   committed := RelySteps.Retain.discipline.committed
   present := RelySteps.Retain.discipline.present
   notDeleting := RelySteps.Retain.discipline.notDeleting
@@ -515,6 +527,12 @@ theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   staleSource _ _ h := absurd h (by simp [s])
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem wf : ∃ rd, V.WF A rd := by
   obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l) (by decide) (by decide)
@@ -574,7 +592,7 @@ abbrev Q : Nat → Prop := (· = 0x40)
 
 def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩
 
-def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], []⟩, fun _ => 0,
+def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], [], []⟩, fun _ => 0,
     fun _ => False, fun _ => False⟩
 
 theorem heap_rc {a : Nat} {o : Obj} (ha : V.heap a = some o) : o.1.rc = 1 := by
@@ -605,10 +623,10 @@ theorem inv : GlobalInv V (heldOf [(0x400, 1)]) [] [] :=
 
 theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   inv := inv
-  held_ge q := by
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + heldOf [(0x400, 1)] q ≤ heldOf [(0x400, 1)] q
     omega
-  committed q hq h := by subst hq; exact absurd h (by decide)
+  committed := RunState.committed_of_nil rfl fun q hq h => by subst hq; exact absurd h (by decide)
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -618,6 +636,12 @@ theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   staleSource _ _ h := absurd h (by simp [s])
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem wf : ∃ rd, V.WF A rd := by
   obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l) (by decide) (by decide)
@@ -752,7 +776,7 @@ def rd : ByteReader := readerOf [(0x400, root), (0x40, inBytes)]
 
 def M : List Nat := [0x400]
 
-def g : GState := ⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], []⟩
+def g : GState := ⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], [], []⟩
 
 /-- The bytes encode the root, and the child with the count `1`. -/
 example : ObjAt A rd 0x400 root ∧ ObjAt A rd 0x40 inBytes := by decide
