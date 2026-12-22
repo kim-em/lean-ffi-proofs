@@ -230,6 +230,19 @@ theorem OwnStepM.resume {Q Q' Q'' Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} 
     · funext q; simp only [RunState.resume, mine]; have := consumed q; omega
     · exact publish z x hz hr
     · simp only [RunState.resume, mineTok]
+  | refx hrefx =>
+    obtain ⟨obj, write, ok, notQ, notD, noStale, reach, view, hc, hp, consumed, consumedHeld, mine,
+        held, ledger, D, dels, raw, resv, marks, writes, objAt, stutter, mineTok, hfTok, idle,
+        pend, nonnull, noWin⟩ := hrefx
+    -- the callee's exchange keeps what the caller's policy asks: the caller's level and the
+    -- levels below it are the callee's policy's tail
+    refine .refx ⟨obj, write, ok.mono fun P R hm => ⟨P, List.mem_cons_of_mem _ hm, fun _ h => h⟩,
+      fun hq => notQ (hQ _ hq), notD, noStale,
+      (by rw [CallAccessible.resume]; exact reach), view, hc, hp,
+      fun q => Nat.le_trans (consumed q) (Nat.le_add_right _ _), consumedHeld, ?_, held,
+      ledger, D, dels, raw, resv, marks, writes, objAt, stutter, ?_, rfl, idle, pend, nonnull, noWin⟩
+    · funext q; simp only [RunState.resume, mine]; have := consumed q; omega
+    · simp only [RunState.resume, mineTok]
   | walk step others calls one mine mineTok _ c0 p0 =>
     -- the callee's marking parks the callee's references and its frame's, which the caller
     -- holds: its own and its frame's
@@ -751,7 +764,7 @@ theorem LoanTrace.outcome {own env : (Nat → Nat) → (Nat → Nat) → RunStat
 /-- The call's own step keeps a live loan while the call holds a
 reference to the object after it, no marking reserves it (the call's
 own marking, `OwnStepM.walk`, may) and the step does not publish it (a
-shared thunk's value may, `OwnStepPublishes`, when the object is shared):
+shared thunk's or ref's value may, `OwnStepPublishes`, when the object is shared):
 the object is allocated (a reference the call holds is to one), and
 the call's own steps give the other threads and the deletions no other
 new access (`OwnStepM.unreached`). -/
@@ -767,7 +780,8 @@ theorem OwnStepM.loanLive_of_mine {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat}
 
 /-- A count a run of in-place steps moves stays unshared: an unshared
 count moves only to an unshared one (`RelyCount` leaves it, an update
-keeps it, a slot write is a shared thunk's). -/
+keeps it, a slot write is a shared thunk's or ref's, `InPlaceStep`'s
+guard `isUnshared` false). -/
 theorem InPlaceRun.unshared {held : Nat} {o o' : Obj} (h : InPlaceRun held o o')
     (hu : isUnshared o.1.rc = true) : isUnshared o'.1.rc = true := by
   induction h with
@@ -799,7 +813,8 @@ reference to the object, a marking reserves it, or which publishes it
 the call's own steps end a loan only by giving up its last reference,
 dropped or stored, by the call's own marking reserving the object,
 `OwnStepM.walk`, or, the object shared, by storing a reference reaching
-it as a shared thunk's value, `OwnStepM.thunk`). -/
+it as a shared thunk's value, `OwnStepM.thunk`, or a shared ref's,
+`OwnStepM.refx`). -/
 theorem TRun.loanOutcome {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {tr : List RunStep}
     {s s' : RunState} (h : TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p s s')
     (hd : Discipline Q hf s) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
@@ -853,9 +868,9 @@ discipline, a loan whose reference the call holds after each of its own
 steps, no marking reserving it there, is live at every state and at the
 end, the object related by an `InPlaceRun`; or the loan is live up to
 one of the call's own steps, which publishes it (`OwnStepPublishes`: a
-shared thunk's write whose consumed reference reaches it,
-`OwnStepM.thunk`, the object shared). A run with no such write, every
-run of the call's own steps before shared thunks were, keeps the loan. -/
+shared thunk's or ref's write whose consumed reference reaches it,
+`OwnStepM.thunk` or `OwnStepM.refx`, the object shared). A run with no
+such write keeps the loan. -/
 theorem TRun.loan_kept_or_published {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {tr : List RunStep}
     {s s' : RunState} (h : TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p s s')
     (hd : Discipline Q hf s) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)

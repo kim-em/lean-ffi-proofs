@@ -50,6 +50,8 @@ import LeanObjectModelTests.OwnedFootprint
 import LeanObjectModelTests.OwnRuns
 import LeanObjectModelTests.OwnNest
 import LeanObjectModelTests.MarkSplit
+import LeanObjectModelTests.MarkEvent
+import LeanObjectModelTests.MarkSpill
 import LeanObjectModelTests.CallLift
 import LeanObjectModelTests.CallLiftI
 import LeanObjectModelTests.OwnApply

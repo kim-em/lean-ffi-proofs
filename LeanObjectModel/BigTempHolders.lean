@@ -413,6 +413,13 @@ theorem OwnStepM.mono {Q Q' Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunSt
     exact .thunk obj write isThunk shared (fun hq => notQ (hQ _ hq)) notD noStale reach view hc hp
       consumed consumedHeld mine held publish ledger D dels raw resv marks writes objAt stutter
       mineTok hfTok idle pend
+  | refx hrefx =>
+    obtain ⟨obj, write, ok, notQ, notD, noStale, reach, view, hc, hp, consumed, consumedHeld, mine,
+        held, ledger, D, dels, raw, resv, marks, writes, objAt, stutter, mineTok, hfTok, idle,
+        pend, nonnull, noWin⟩ := hrefx
+    exact .refx ⟨obj, write, ok, fun hq => notQ (hQ _ hq), notD, noStale, reach, view, hc, hp,
+      consumed, consumedHeld, mine, held, ledger, D, dels, raw, resv, marks, writes, objAt, stutter,
+      mineTok, hfTok, idle, pend, nonnull, noWin⟩
   | walk step others calls one mine mineTok hfTok c0 p0 =>
     exact .walk step others calls one mine mineTok hfTok c0 p0
 
@@ -420,7 +427,7 @@ theorem OwnStepM.mono {Q Q' Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunSt
 allocated object of `Q` it produces no reference to**: a primitive's
 (`Prim.heap_keep`), or an allocator step's, which consuming nothing
 changes no object but a new one; an in-place update changes an object
-outside `Q` (`UpdateStep.notQ`), as a shared thunk's write does, so a run keeping the holders is one
+outside `Q` (`UpdateStep.notQ`), as a shared thunk's or ref's write does, so a run keeping the holders is one
 whose own steps' `Q` includes them (`TempRun.ofGRun`). -/
 theorem OwnStep.heap_keep {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Ψ Q hf c p s s')
     (hc : ∀ y, c y = 0) {q : Nat} (hp : p q = 0) (hq : Q q) : s'.g.V.heap q = s.g.V.heap q := by
@@ -433,6 +440,11 @@ theorem OwnStep.heap_keep {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A �
     · exact absurd (congrFun hcs q) (by rw [hc q]; simp [single])
   | update hu => exact hu.heap_ne fun e => hu.notQ (e ▸ hq)
   | @thunk t _ _ _ _ _ _ notQ _ _ _ view =>
+    have hne : q ≠ t := fun e => notQ (by rw [← e]; exact hq)
+    rw [view]; simp [LeanHeap.set, hne]
+  | @refx t _ _ hrefx =>
+    obtain ⟨_, _, _, notQ, _, _, _, view, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+        _⟩ := hrefx
     have hne : q ≠ t := fun e => notQ (by rw [← e]; exact hq)
     rw [view]; simp [LeanHeap.set, hne]
   | walk step =>

@@ -630,16 +630,19 @@ event (`ExecI` lists `obs.toI`, not merely some execution with the same
 outcome), and every such
 execution is observed as a run of the operation rules among other
 threads' changes to its outcome (`ICallPost`), its own allocation
-attempts (the observation's, `ICallObs.proj`: the other threads'
-events leave the call's tokens as they are) asking for at most the
-spec's bound, as `Legal`'s do. Which changes the other threads make is
+attempts (the observation's, `ICallObs.demand`: its operations' granted
+blocks, its marks' worklist growth requests and its end's failed
+request; the other threads' are not the call's) asking for at most the
+spec's bound, as `Legal`'s do (so the bound covers a mark's worklist
+requests, which `new[]`, the C++ allocator, serves, as well as the
+Lean allocator's blocks). Which changes the other threads make is
 the rely's (`OtherStep`), asked where the run is lifted (`ILifts`). -/
 def CodeSpec.LegalI (E : RuntimeEnv A) (spec : CodeSpec) (args : List Nat) (V : AllocView)
     (rd : ByteReader) : Prop :=
   (∀ obs out, spec.Exec args V rd obs out → spec.ExecI args V rd obs.toI out) ∧
   ∀ io out, spec.ExecI args V rd io out →
     ICallPost E spec.globals spec.policy args V rd io out ∧
-      (io.proj (CallState.entry args V rd)).demand (CallState.entry args V rd) ≤ spec.bound args V.heap
+      io.demand (CallState.entry args V rd) ≤ spec.bound args V.heap
 
 /-- The outcomes of `spec`'s executions among other threads. -/
 def CodeSpec.PostI (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader)
@@ -665,7 +668,7 @@ theorem CodeSpec.Legal.legalI {E : RuntimeEnv A} {spec : CodeSpec} {args : List 
   ⟨fun obs out hx => (hS _ _ _ _ _).mpr ⟨obs, hx, rfl⟩, fun io out hx => by
     obtain ⟨obs, hx', rfl⟩ := (hS _ _ _ _ _).mp hx
     obtain ⟨h1, h2⟩ := h obs out hx'
-    exact ⟨h1.iCallPost, by rw [CallObs.toI_proj]; exact h2⟩⟩
+    exact ⟨h1.iCallPost, by rw [CallObs.toI_demand]; exact h2⟩⟩
 
 /-- With the default executions among other threads, their outcomes are
 the sequential ones. -/

@@ -847,7 +847,8 @@ theorem callRun_steps : ∃ rd rd',
     OwnStep A [] Q (fun _ => 0) (fun _ => 0) (fun _ => 0) (cr (ss0 rd)) (cr (cg1 rd)) ∧
     OwnStep A [] Q (fun _ => 0) (fun _ => 0) (fun _ => 0) (cr (cg1 rd)) (cr (cg2 rd')) ∧
     OwnStep A [] Q (fun _ => 0) (fun _ => 0) (fun _ => 0) (cr (cg2 rd')) (cr (ss3 rd')) ∧
-    (cg2 rd').L = [.reset 0x100 0x10000000] := by
+    (cg2 rd').L = [.reset 0x100 0x10000000] ∧ (Vr cs).WF A rd ∧
+    ∀ x, (x < 0x100 ∨ 0x100 + 4 ≤ x) → rd' x = rd x := by
   obtain ⟨rd, hV⟩ := wfS
   obtain ⟨rd', hw⟩ := markWrites_exists (Vr cs) rd markMtRc (M := [0x100]) (by decide)
   have hV' : Vs1.WF A rd' := hV.markWrites (by simp [LeanHeap.Live, os_at])
@@ -890,7 +891,8 @@ theorem callRun_steps : ∃ rd rd',
   refine ⟨rd, rd', h01, h12, h23, walkStep h01 rfl ?_ (by simp [cg1, ss0, rc0]),
     walkStep h12 rfl ?_ (by simp [cg2, rc1, rc0]), walkStep h23 rfl ?_ (by simp [ss3, ss2]),
     show [] ++ _ = _ from (List.nil_append _).trans
-      (markResetLedger_single (o := os) os_at (by decide) (by decide) (by decide))⟩
+      (markResetLedger_single (o := os) os_at (by decide) (by decide) (by decide)), hV,
+      fun x hx => hw.2.1 x fun c hc => by simp only [List.mem_singleton] at hc; subst hc; exact hx⟩
   · intro r hr _; simp only [ss0, cg1, List.nil_append, List.mem_singleton] at hr; subst hr
     exact ⟨rfl, hc⟩
   · intro r hr _; simp only [cg1, cg2, ss0, List.mem_append, List.mem_singleton] at hr

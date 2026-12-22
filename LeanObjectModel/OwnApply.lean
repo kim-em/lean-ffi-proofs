@@ -102,7 +102,7 @@ touches (`Obj.UpdateGuard` fails at any header: a closure's, say),
 survives a step of the call, its body unchanged: it stays held
 (`Discipline.held_ge` after the step), so live, and a primitive changes
 only counts of what survives it (`RCMove`); an in-place update and a
-shared thunk's write change another object. The step's own checks may
+shared thunk's or ref's write change another object. The step's own checks may
 protect fewer objects (`Q₀`, `GRun.callMut`'s steps). -/
 theorem OwnStepM.frameBody {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hd : Discipline Q hf s) (hQ₀ : ∀ a, Q₀ a → Q a)
@@ -114,13 +114,13 @@ theorem OwnStepM.frameBody {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' 
   rcases h.facts_or hd.inv with hF | hw
   rotate_left
   · exact ⟨o', ho', hw.step.body_eq ho ho'⟩
-  rcases hF.move with ⟨_, hmv⟩ | ⟨y, oy, oy', hu, -⟩ | ⟨y, oy, b, hw⟩
+  rcases hF.move with ⟨_, hmv⟩ | ⟨y, oy, oy', hu, -⟩ | ⟨y, oy, b, hw, hk⟩
   · exact ⟨o', ho', by rw [(hmv.2.2 x o o' ho ho').1]⟩
   · exact ⟨o', ho', update_keeps hu ho ho' hg⟩
   · by_cases e : x = y
     · subst e
       have e2 : o = oy := Option.some.inj (ho.symm.trans hw.obj)
-      obtain ⟨size, w, hth⟩ := hw.isThunk
+      rcases hw.kind with ⟨size, w, hth⟩ | ⟨size, w, _, hth, -⟩ <;>
       exact absurd (show Obj.UpdateGuard ((⟨1, 0, 0, 0⟩ : ObjHdr), o.2) by
         simp [Obj.UpdateGuard, e2, hth, isUnshared]) (hg _)
     · exact ⟨o', ho', by rw [hw.heap_ne e, ho] at ho'; cases ho'; rfl⟩
@@ -547,11 +547,16 @@ laid out, with well-formed tokens, holding the arguments' references
 and no storage token, for each successful execution of the code among
 other threads (`spec.ExecI`, observed as `io`, returning `g` at `V₂` and
 `rd₂`; each sequential one is among them as itself, `obs.toI`, for a
-code legal there, `CodeSpec.LegalI`): along the other threads' steps
+code legal there, `CodeSpec.LegalI`; a sequential execution has no ref
+exchange and no mark, neither being a sequential operation, so a code
+whose sequential executions exchange a ref or mark is not yet legal so,
+queued as REFST and SEQMARK): along the other threads' steps
 its events take from `κ` (`IEnvSteps`: none for a sequential one,
 `IEnvSteps.own`), it has a lifted run (`ILiftTrace`: the callee's own
 steps alone for each operation, the other threads' step for each of
-their events, so no other threads' step the execution does not name), and every lifted run of it ends at a state `t` at that view
+their events, a mark segment, the callee's own steps among other
+threads', for each `mark`, so no other threads' step the execution does
+not name), and every lifted run of it ends at a state `t` at that view
 and bytes, holding the reference to `g` and no storage token, at which
 `P g t` holds. Each lifted run is a run of the callee's frame from `κ`
 (`ILiftTrace.grun`, `CodeRunsAt.run`). The application (`ApplyAux`)
@@ -561,7 +566,9 @@ run's end here, with this statement as it is; it covers the
 interleavings a lifted run represents: every other threads' step during
 the code observed as an event (one leaving the view and bytes as they
 were too) that `ExecI` lists, each a step of theirs at the callee's
-frame, and each of the code's operations atomic.
+frame, outside a `mark` event's walk, whose interleaved steps the event
+covers, and each of the code's other operations atomic (a ref exchange,
+`refSwap`, one own step).
 
 It is stated of one entry, any of the discipline's, and derived from
 the code's contract (`ILiftsAt.codeRunsAt`): the code's run among other
@@ -651,9 +658,10 @@ one entry and not at another of the same view and bytes is met at both
 (`rRetainRelease` of the tests). `P` is what the application asks after
 the code. Only the successful executions are asked: an aborting one's
 events, its other threads' ones among them, are not checked against the
-rely here, because no theorem reads an abort's run among other
-threads; a later theorem about aborts among other threads must add that
-check (an `ILifts` with a trivial end for the aborting executions). It
+rely here, because no theorem lifts an abort's run among other
+threads (a failing mark segment's end is read, `MarkFailSegment.permitted`,
+but no lift of an aborting execution reaches one); a later theorem about
+aborts among other threads must add that check (an `ILifts` with a trivial end for the aborting executions). It
 gives the code's run
 (`ILiftsAt.codeRunsAt`); a code no other thread interferes with meets
 it from its sequential contract (`CodeLiftsAt.iLiftsAt`). -/
@@ -1007,7 +1015,7 @@ trace along which:
   stored; for example `f` or an argument consumed by the application),
   or a marking reserves it (an object of `Q` none does,
   `Discipline.reserved`; `ApplyAux.nestKept`), or a shared thunk's
-  write publishes it (`OwnStepPublishes`, a shared object;
+  or ref's write publishes it (`OwnStepPublishes`, a shared object;
   `ApplyAux.nestKept_or_published`);
 - every own step leaves the call holding all the references it held at
   the start but `f`'s and the arguments' (`σ.mine - argRefs (f :: args)`):
@@ -1091,8 +1099,8 @@ application, or the application publishes it**, for an object of `Q`
 shared or not (`ApplyAux.nestKept`'s premises but `hu`,
 `TRun.loan_kept_or_published`): live at every state of the witness's
 trace and at the end; or live up to one of the run's own steps, which
-publishes it (`OwnStepPublishes`: a shared thunk's write whose consumed
-reference reaches it). -/
+publishes it (`OwnStepPublishes`: a shared thunk's or ref's write whose
+consumed reference reaches it). -/
 theorem ApplyAux.nestKept_or_published {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}

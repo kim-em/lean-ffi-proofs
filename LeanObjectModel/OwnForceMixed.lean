@@ -206,6 +206,9 @@ theorem OwnStep.ledgerClean {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Ru
   | alloc _ _ _ _ _ _ _ _ _ hid => exact absurd hid hni
   | update _ _ _ _ _ _ _ hid => exact absurd hid hni
   | thunk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hid _ => exact absurd hid hni
+  | refx hrefx =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hid, _, _⟩ := hrefx
+    exact absurd hid hni
   | walk step => exact step.ledgerClean hnr' hok
 
 /-- **The walk between its start and its finish keeps the ledger clean
@@ -319,7 +322,7 @@ theorem ThunkForceShared.ShareWalk.protect {Q : Nat → Prop} {hf : Nat → Nat}
     hpre.unshared_kept hd hQt (fun o ho => by rw [ht] at ho; cases ho; exact hu) _ ht₁
   have hd₁' := hd₁.mono hQ'
   -- the walk, its `MarkSet` holding `t`
-  obtain ⟨w, M, hI₀⟩ := hst.markMtCall_start hd₁'.inv hi₁ hb₀
+  obtain ⟨w, M, hI₀, -⟩ := hst.markMtCall_start hd₁'.inv hi₁ hb₀
   have htM : t ∈ M := by
     obtain ⟨r, hc, -, hres, -⟩ := hI₀
     have : rec ∈ s₀.g.marks.filter (·.byCall) := List.mem_filter.mpr ⟨hrec, by simpa using hby⟩
@@ -360,13 +363,8 @@ theorem OwnStepM.mine_of_busy {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s'
   | alloc => exact hk ‹s'.g.marks = s.g.marks› ‹s.g.CallIdle›
   | update step => exact hk step.marks ‹s.g.CallIdle›
   | thunk => exact hk ‹s'.g.marks = s.g.marks› ‹s.g.CallIdle›
+  | refx h => exact hk h.marks h.idle
   | walk _ _ _ _ mine => exact mine
-
-/-- Another thread's step keeps the call marking. -/
-theorem OtherStep.busy {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') (hb : ¬ s.g.CallIdle) : ¬ s'.g.CallIdle := fun hi =>
-  hb (GState.callIdle_of_filter (by
-    rw [← h.callMarks]; exact List.filter_eq_nil_iff.mpr fun r hr => by simp [hi r hr]))
 
 /-- **The result's marking keeps the call's references**: the other
 threads' steps alone keep them (`GRun.envOnly_mine`), and the call's own

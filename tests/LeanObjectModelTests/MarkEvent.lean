@@ -1,0 +1,561 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import LeanObjectModel
+import LeanObjectModelTests.MarkSplit
+import LeanObjectModelTests.RelyAccess
+import LeanObjectModelTests.CallRules
+
+/-!
+# The call's own `lean_mark_mt` and `lean_st_ref_swap` among other threads
+
+Non-vacuity of the contract's mark and ref exchange events (`IRun.mark`,
+`IRun.refSwap`, `RefSwapEffect`), of the lift's mark segment
+(`MarkSegment`) and of the call's own exchange of a shared ref
+(`OwnStepM.refx`), and what they tell apart:
+- the sticky reset run of `MarkSplit.lean` (`callRun_steps`: the call's
+  start, iteration and finish) is a mark segment; it realizes the
+  contract's return (`MarkSegment.ret`), and a lifted run of the
+  observation `[mark]` (`ILiftTrace.mark`) and the lift's end
+  (`ILifts.run`) take it;
+- a scalar root's mark is the fast path, its segment empty;
+- a mark event whose view leaves the marked count as it was is no run
+  of the contract (`MarkMtCall.Ret`'s count), and a mark whose root the
+  call's own steps protect has no segment (the start's reservation
+  check);
+- `Ref.set` of a scalar on a multi-threaded ref is a contract exchange
+  (`RefSwapEffect`), and the call's own exchange of a ref its caller
+  retains, under `RefSwapOK`, is an own step (`OwnStepM.refx`).
+The application-level `Ref.set` (mark, exchange, drop) is A3d's.
+-/
+
+namespace LeanObjectModelTests.MarkEvent
+
+open LeanObjectModel LeanObjectModelTests.GlobalInv LeanObjectModelTests.Mark
+  LeanObjectModelTests.MarkSplit
+
+private abbrev A : AddrProfile := .aarch64_va48
+
+private abbrev Q : Nat → Prop := fun _ => False
+
+/-- A traversal reaches nothing from a root with no object. -/
+theorem markReach_root {P : Int → Bool} {H : LeanHeap} {r c : Nat} (h : MarkReach P H r c) :
+    ∃ o, H r = some o := by
+  induction h with
+  | root ho => exact ⟨_, ho⟩
+  | child _ _ _ _ _ ih => exact ih
+
+/-! ## The sticky reset's mark as a segment -/
+
+/-- The call state at the sticky reset's entry: the call holds the
+object's one reference, no token. -/
+def cs₀ (rd : ByteReader) : CallState := ⟨Vr cs, rd, hs, [], []⟩
+
+/-- The marked object, at `markMtRc` of its count. -/
+def os' : Obj := (⟨markMtRc cs, 8, 0, 0⟩, .ctor [] [])
+
+theorem idle_ss0 (rd : ByteReader) : (cr (ss0 rd)).g.CallIdle := GState.callIdle_nil rfl
+
+theorem idle_ss3 (rd' : ByteReader) : (cr (ss3 rd')).g.CallIdle := GState.callIdle_nil rfl
+
+/-- **The call's start, iteration and finish are a mark segment** rooted
+at the object, the record asking no worklist growth. -/
+theorem segment : ∃ rd rd', MarkSegment A [] Q (fun _ => 0) 0x100 [] (cr (ss0 rd)) (cr (ss3 rd')) ∧
+    (Vr cs).WF A rd ∧ ∀ x, (x < 0x100 ∨ 0x100 + 4 ≤ x) → rd' x = rd x := by
+  obtain ⟨rd, rd', -, -, -, h01, h12, h23, -, hV, hB⟩ := callRun_steps
+  have hn₁ : ¬ (cr (cg1 rd)).g.CallIdle := fun h => absurd (h rc0 (by simp [cr, cg1])) (by decide)
+  have hn₂ : ¬ (cr (cg2 rd')).g.CallIdle := fun h => absurd (h rc1 (by simp [cr, cg2])) (by decide)
+  refine ⟨rd, rd', ⟨idle_ss0 rd, idle_ss3 rd', .inr ⟨_, _, _, _, _, _, _, _, h01, hn₁,
+    ⟨rc0, by simp [cr, cg1], rfl, rfl⟩, .own ⟨h12, hn₂⟩ (.done _), h23, fun r hr _ => ?_⟩⟩, hV, hB⟩
+  simp only [cr, cg2, List.mem_singleton] at hr
+  subst hr
+  decide
+
+/-- **The segment realizes the contract's return** (`MarkSegment.ret`,
+from the laid-out entry): the sequential walk from the root over the
+start's heap, run to its end, marked the root, and the segment's end is
+as it leaves it. -/
+example : ∃ (rd rd' : ByteReader) (t : MarkWalk),
+    MarkRun isUnshared markMtRc (.start (Vr cs).heap 0x100) t ∧ t.todo = [] ∧ 0x100 ∈ t.done ∧
+    MarkLocal (Vr cs).heap rd t.done t (ss3 rd').V.heap rd' := by
+  obtain ⟨rd, rd', hS, hV, -⟩ := segment
+  obtain ⟨-, -, t, hr, he, -, hL⟩ :=
+    hS.ret (crDisc rd) (RunState.Laid.of_laid hV.laid) fun _ h => hV.1.scalar_none h
+  have hM := (MarkRun.complete (fun _ h => isUnshared_markMtRc h) (fun h => absurd h (by decide)) hr he).1
+  exact ⟨rd, rd', t, hr, he, hM.root os os_at (by decide), hL⟩
+
+/-- **The observation `[mark]` has a lifted run through the segment**,
+a run of the call's own steps and the other threads'
+(`ILiftTrace.grun`). -/
+example : ∃ rd rd', ILiftTrace A [] Q Q (fun _ => 0) (cr (ss0 rd)) (cs₀ rd) [.mark 0x100 [] Vs1 rd']
+    (cr (ss3 rd')) ∧
+    ∃ c p, GRun (OwnStepM A [] Q Q (fun _ => 0)) (OtherStep A [] Q (fun _ => 0)) c p
+      (cr (ss0 rd)) (cr (ss3 rd')) := by
+  obtain ⟨rd, rd', hS, -⟩ := segment
+  have htr : ILiftTrace A [] Q Q (fun _ => 0) (cr (ss0 rd)) (cs₀ rd) [.mark 0x100 [] Vs1 rd']
+      (cr (ss3 rd')) := .mark hS rfl rfl (.nil _ _)
+  exact ⟨rd, rd', htr, htr.grun⟩
+
+/-- **The contract's mark event, as the segment leaves it**: the call
+reads the root, in `lean_mark_mt`'s domain, and the view and bytes at
+the segment's end are a return of it (`IRun.mark`). -/
+theorem iRun {E : RuntimeEnv A} : ∃ rd rd',
+    IRun E (fun _ => False) (cs₀ rd) [.mark 0x100 [] Vs1 rd'] ((cs₀ rd).withView Vs1 rd') ∧
+    MarkSegment A [] Q (fun _ => 0) 0x100 [] (cr (ss0 rd)) (cr (ss3 rd')) ∧ (Vr cs).WF A rd := by
+  obtain ⟨rd, rd', hS, hV, -⟩ := segment
+  have hA : (cr (ss0 rd)).At (cs₀ rd) :=
+    ⟨rfl, rfl, rfl, fun _ => by simp [cr, cs₀], fun _ h => absurd h List.not_mem_nil,
+      fun _ h => absurd h List.not_mem_nil, List.nodup_nil⟩
+  exact ⟨rd, rd', hS.iRun (crDisc rd) (RunState.Laid.of_laid hV.laid) (fun _ h => hV.1.scalar_none h) hA
+    (.inr (show 0 < hs 0x100 by decide)) preS (.nil _), hS, hV⟩
+
+/-- **The lift's end through the mark** (`ILifts.run`): from the entry,
+in the discipline, laid out, with no token, a call whose observation is
+`[mark]` runs as the call's own steps and the other threads', ending at
+the marked object, at its call state with the view the mark leaves. -/
+example {E : RuntimeEnv A} : ∃ rd rd' c p τ,
+    GRun (OwnStepM A [] Q Q (fun _ => 0)) (OtherStep A [] Q (fun _ => 0)) c p (cr (ss0 rd)) τ ∧
+    τ.At ((cs₀ rd).withView Vs1 rd') ∧ τ.g.V.heap 0x100 = some os' := by
+  obtain ⟨rd, rd', hI, hS, hV⟩ := iRun (E := E)
+  have hA : (cr (ss0 rd)).At (cs₀ rd) :=
+    ⟨rfl, rfl, rfl, fun _ => by simp [cr, cs₀], fun _ h => absurd h List.not_mem_nil,
+      fun _ h => absurd h List.not_mem_nil, List.nodup_nil⟩
+  have hl : (cr (ss0 rd)).Laid A (fun _ => 0) := RunState.Laid.of_laid hV.laid
+  have ht : (cr (ss0 rd)).g.TokensOK := by
+    refine ⟨List.nodup_nil, fun _ h => absurd h List.not_mem_nil, fun _ h => absurd h List.not_mem_nil,
+      fun b hb => ?_⟩
+    simp [cr, ss0, Vr, AllocView.ofHeap] at hb
+  obtain ⟨c, p, τ, hr, hτ, hF⟩ := ILifts.run (Fin := fun τ _ => τ.g.V.heap 0x100 = some os')
+    (G := fun _ => False) (fun _ h => h) (fun _ _ h => absurd ‹_› h) hI
+    ⟨idle_ss0 rd, fun τ _ hV _ _ _ _ => by show τ.g.V.heap 0x100 = some os'; rw [hV]; decide⟩
+    ⟨_, hS, rfl, rfl, fun _ _ _ => trivial⟩ hA (crDisc rd) hl ht
+  exact ⟨rd, rd', c, p, τ, hr, hτ, hF⟩
+
+/-- **The generic lift through the mark** (`IRun.iLifts`): what the lift
+asks of `[mark]` follows from the contract's run, the call's marking idle
+at the start (`IRun.iLifts`' premise, the run having a non-`env` event)
+and `IRestarts`' mark case, `Fin` at every segment's end leaving the
+mark's view, met here. -/
+example {E : RuntimeEnv A} : ∃ rd rd', ILifts A [] Q Q (fun _ => 0) (fun _ => False)
+    (fun τ _ => τ.g.V.heap 0x100 = some os') (cr (ss0 rd)) (cs₀ rd) [.mark 0x100 [] Vs1 rd'] := by
+  obtain ⟨rd, rd', hI, -, hV⟩ := iRun (E := E)
+  have hA : (cr (ss0 rd)).At (cs₀ rd) :=
+    ⟨rfl, rfl, rfl, fun _ => by simp [cr, cs₀], fun _ h => absurd h List.not_mem_nil,
+      fun _ h => absurd h List.not_mem_nil, List.nodup_nil⟩
+  have hl : (cr (ss0 rd)).Laid A (fun _ => 0) := RunState.Laid.of_laid hV.laid
+  have ht : (cr (ss0 rd)).g.TokensOK := by
+    refine ⟨List.nodup_nil, fun _ h => absurd h List.not_mem_nil, fun _ h => absurd h List.not_mem_nil,
+      fun b hb => ?_⟩
+    simp [cr, ss0, Vr, AllocView.ofHeap] at hb
+  have hno : ¬ ∃ t, CallEvent.own t ∈ [CallEvent.mark 0x100 [] Vs1 rd'] := fun ⟨t, ht⟩ => by
+    simp at ht
+  exact ⟨rd, rd', hI.iLifts (fun _ h => h) hA (crDisc rd) hl ht (fun _ => idle_ss0 rd)
+    (fun _ _ h => nomatch h) (fun h => absurd h hno)
+    fun τ _ hV _ _ _ _ _ =>
+      ⟨(fun _ _ h => nomatch h), by show τ.g.V.heap 0x100 = some os'; rw [hV]; decide⟩⟩
+
+/-! ## The fast path, and what the mark tells apart -/
+
+/-- **A scalar root's mark is the fast path**: the segment is empty, and
+its return marks nothing. -/
+example : ∃ rd, MarkSegment A [] Q (fun _ => 0) 1 [] (cr (ss0 rd)) (cr (ss0 rd)) ∧
+    MarkRet (Vr cs).heap rd 1 [] (Vr cs).heap rd := by
+  obtain ⟨rd, -, -, hV, -⟩ := segment
+  have hS : MarkSegment A [] Q (fun _ => 0) 1 [] (cr (ss0 rd)) (cr (ss0 rd)) :=
+    ⟨idle_ss0 rd, idle_ss0 rd, .inl ⟨.inl (by decide), by decide, rfl, rfl⟩⟩
+  obtain ⟨-, -, hR⟩ := hS.ret (crDisc rd) (RunState.Laid.of_laid hV.laid) fun _ h => hV.1.scalar_none h
+  exact ⟨rd, hS, hR⟩
+
+/-- **A mark event leaving the count as it was is no run of the
+contract**: the root is unshared, so in the `MarkSet`, and its count
+after the call is `markMtRc`'s (`MarkMtCall.Ret`). -/
+example {E : RuntimeEnv A} (rd : ByteReader) {u : CallState}
+    {reqs : List Nat} : ¬ IRun E (fun _ => False) (cs₀ rd) [.mark 0x100 reqs (Vr cs) rd] u := by
+  intro h
+  cases h with
+  | mark _ _ _ _ hR _ =>
+    obtain ⟨t, hr, he, -, hH, -, -⟩ := hR
+    obtain ⟨hM, ht⟩ := MarkRun.complete (fun _ h => isUnshared_markMtRc h) (fun h => absurd h (by decide))
+      hr he
+    have hx : 0x100 ∈ t.done := hM.root os os_at (by decide)
+    have := hH 0x100 hx
+    rw [ht] at this
+    simp only [cs₀, LeanHeap.markRc, hx, ↓reduceIte, os_at] at this
+    exact absurd this (by decide)
+
+/-- **A mark whose root the call's own steps protect has no segment**:
+the start's record reserves the root (`MarkSplit.start`'s `¬ Q`), and
+the call's own steps of the segment reserve against the protected set
+(`OwnStepM.walk`'s `MarkSplit A Qm`). -/
+example (rd : ByteReader) {τ : RunState} :
+    ¬ MarkSegment A [] (· = 0x100) (fun _ => 0) 0x100 [] (cr (ss0 rd)) τ := by
+  rintro ⟨-, -, ⟨hf, -⟩ | ⟨_, _, _, _, _, _, s₀, _, hst, hb₀, ⟨r, hr, hbc, hw⟩, -⟩⟩
+  · rcases hf with h | ⟨o, ho, hu⟩
+    · exact absurd h (by decide)
+    · rw [show (cr (ss0 rd)).g.V.heap 0x100 = some os from os_at] at ho; cases ho
+      exact absurd hu (by decide)
+  · -- the start's record reserves the root's `MarkSet`, the root in it
+    obtain ⟨-, -, step⟩ := hst.busy (.inr hb₀)
+    cases step with
+    | start hw0 hu0 _ hMS _ hall _ _ _ _ _ _ _ _ hmk _ _ =>
+      rw [hmk] at hr
+      simp only [cr, ss0, List.nil_append, List.mem_singleton] at hr
+      subst hr
+      subst hw
+      exact (hall _ (hMS.root _ hw0 hu0)).1 rfl
+    | step hi => simp [cr, ss0] at hi
+    | fail hi => simp [cr, ss0] at hi
+    | finish hi => simp [cr, ss0] at hi
+
+/-! ## A mark's requests in the observation's demand -/
+
+/-- **A mark's worklist growth requests are the call's**
+(`ICallObs.requests`): a mark event's `reqs` in order, then a failed
+mark's granted and refused requests at its end. -/
+example (s : CallState) (V : AllocView) (rd : ByteReader) :
+    ({ events := [.mark 0x100 [256] V rd], ending := some (.markFailed 0x200 [256] 512 V rd) } :
+      ICallObs).requests s = [256, 256, 512] := rfl
+
+/-- Each counted at its word-rounded size (`ICallObs.demand`). -/
+example (s : CallState) (V : AllocView) (rd : ByteReader) :
+    ({ events := [.mark 0x100 [256] V rd], ending := some (.markFailed 0x200 [256] 512 V rd) } :
+      ICallObs).demand s = 1024 := by
+  simp [ICallObs.demand, ICallObs.requests, CallEvent.requests, CallEvent.request, ICallEnd.request, align8]
+
+/-! ## A mark of a root the call only borrows (BROOT, ruling (A))
+
+Every v4.38.0-rc1 caller of `lean_mark_mt` marks an object whose reference
+the calling thread owns, so the contract's mark event asks the call to
+hold its root (`IRun.mark`'s `IsScalar w ∨ 0 < s.held w`). A root the
+call reads only through a field of an object it holds is no caller's. -/
+
+namespace BRoot
+
+/-- A parent at `0x200` whose one field is an unshared child at `0x400`. -/
+def fieldHeap : LeanHeap :=
+  .ofList [(0x200, (⟨1, 16, 1, 0⟩, .ctor [0x400] [])), (0x400, (⟨1, 8, 0, 0⟩, .ctor [] []))]
+
+/-- The call holds the parent's one reference and none to the child. -/
+def sField (rd : ByteReader) : CallState :=
+  ⟨.ofHeap fieldHeap, rd, fun q => if q = 0x200 then 1 else 0, [], []⟩
+
+/-- The call reads the child (through the parent's field): the old root
+premise, `CallState.Reads`, would have admitted a mark of it. -/
+example (rd : ByteReader) : (sField rd).Reads (fun _ => False) 0x400 :=
+  .edge (a := 0x200) (.root (.inl (by simp [sField]))) (o := (⟨1, 16, 1, 0⟩, .ctor [0x400] []))
+    rfl (by decide)
+
+/-- **A mark of a root reached only through a field is no contract run**:
+the child is not a tagged scalar, and the call holds no reference to it.
+Stated over any view, bytes and rest of the events, so it holds however the
+event is indexed. -/
+example {E : RuntimeEnv A} (rd : ByteReader) {V : AllocView} {rd' : ByteReader}
+    {evs : List CallEvent} {u : CallState} {reqs : List Nat} :
+    ¬ IRun E (fun _ => False) (sField rd) (.mark 0x400 reqs V rd' :: evs) u := by
+  intro h
+  cases h with
+  | mark hroot =>
+    rcases hroot with hs | hh
+    · exact absurd hs (by decide)
+    · exact absurd hh (by simp [sField])
+
+end BRoot
+
+/-! ## The ref exchange
+
+`Ref.set` of `lean_box(3)` on a multi-threaded ref holding `lean_box(1)`
+(`RelyAccess.lean`'s `RefWriteBytes`): a contract exchange
+(`RefSwapEffect`), its bytes the new word's. -/
+
+namespace RefSwapEvent
+
+open LeanObjectModelTests.RelyAccess.RefWriteBytes (R R₂ g₀)
+
+/-- The call state before the exchange: the call holds the ref. -/
+def s : CallState := ⟨g₀.V, g₀.rd, heldOf LeanObjectModelTests.RelyAccess.RefWriteBytes.hl, [], []⟩
+
+/-- The call state after it. -/
+def t : CallState :=
+  ⟨{ g₀.V with heap := g₀.V.heap.set 0x300 (R.1, .sealed .ref 16 [3]) }, readerOf [(0x300, R₂)],
+    fun q => heldOf LeanObjectModelTests.RelyAccess.RefWriteBytes.hl q + R.2.refs.count q - (ObjBody.sealed .ref 16 [3]).refs.count q, [], []⟩
+
+theorem writes : WritesOnly g₀.rd (readerOf [(0x300, R₂)]) 0x300 R.extent := fun x hx => by
+  have h1 : ¬ (0x300 ≤ x ∧ x < 0x300 + R.encode.length) := by
+    have : R.encode.length = 16 := by decide
+    have : R.extent = 16 := rfl
+    omega
+  have h2 : ¬ (0x300 ≤ x ∧ x < 0x300 + R₂.encode.length) := by
+    have : R₂.encode.length = 16 := by decide
+    have : R.extent = 16 := rfl
+    omega
+  show readerOf [(0x300, R₂)] x = readerOf LeanObjectModelTests.RelyAccess.RefWriteBytes.l x
+  simp [readerOf, LeanObjectModelTests.RelyAccess.RefWriteBytes.l, List.find?, h1, h2]
+
+/-- **`Ref.set` on a multi-threaded ref is the contract's exchange**. Its
+stored word is the scalar `3`, whose `lean_mark_mt` returns at once, so the
+observation elides that mark (`RefSwapEffect`'s convention): the swap
+alone is the event. -/
+theorem effect : RefSwapEffect A (fun _ => False) s 0x300 t :=
+  ⟨R, 16, 1, 3, readerOf [(0x300, R₂)], .root (.inl (show 0 < heldOf LeanObjectModelTests.RelyAccess.RefWriteBytes.hl 0x300 by decide)), rfl, rfl,
+    by decide, by decide, by decide, .inl (by decide), fun q => by
+      rw [show ObjBody.refs (.sealed .ref 16 [3]) = [] by decide]; exact Nat.zero_le _,
+    writes, by decide, rfl⟩
+
+/-- The observation `[refSwap]` is a run of the contract. -/
+example {E : RuntimeEnv A} : IRun E (fun _ => False) s [.refSwap 0x300 t] t := .refSwap effect (.nil _)
+
+/-- A single-threaded ref (count `1`) holding `lean_box(0)`, laid out by its
+encoding, and the same ref after its word is exchanged for `3`. -/
+def RS : Obj := (⟨1, 16, 0, OpaqueKind.ref.tag⟩, .sealed .ref 16 [1])
+
+def RS₂ : Obj := (RS.1, .sealed .ref 16 [3])
+
+def sST : CallState :=
+  ⟨⟨.ofList [(0x300, RS)], [], [(0x300, 16)]⟩, readerOf [(0x300, RS)],
+    heldOf LeanObjectModelTests.RelyAccess.RefWriteBytes.hl, [], []⟩
+
+def tST : CallState :=
+  ⟨{ sST.view with heap := sST.view.heap.set 0x300 RS₂ }, readerOf [(0x300, RS₂)],
+    fun q => heldOf LeanObjectModelTests.RelyAccess.RefWriteBytes.hl q + RS.2.refs.count q -
+      RS₂.2.refs.count q, [], []⟩
+
+theorem writesST : WritesOnly sST.bytes tST.bytes 0x300 RS.extent := fun x hx => by
+  have h1 : ¬ (0x300 ≤ x ∧ x < 0x300 + RS.encode.length) := by
+    have : RS.encode.length = 16 := by decide
+    have : RS.extent = 16 := rfl
+    omega
+  have h2 : ¬ (0x300 ≤ x ∧ x < 0x300 + RS₂.encode.length) := by
+    have : RS₂.encode.length = 16 := by decide
+    have : RS.extent = 16 := rfl
+    omega
+  show readerOf [(0x300, RS₂)] x = readerOf [(0x300, RS)] x
+  simp [readerOf, List.find?, h1, h2]
+
+/-- The single-threaded exchange meets every clause of `RefSwapEffect` but
+the atomic path's count guard: the ref read, both words not null, the
+stored word a scalar, its reference held, only the extent written, to
+bytes encoding the new ref, the next state the effect's. -/
+example : ∃ (o : Obj) (size v v' : Nat) (rd' : ByteReader),
+    sST.Reads (fun _ => False) 0x300 ∧ sST.view.heap 0x300 = some o ∧
+    o.2 = .sealed .ref size [v] ∧ ¬ o.1.rc ≤ 0 ∧ v ≠ 0 ∧ v' ≠ 0 ∧
+    (IsScalar v' ∨ ∃ o', sST.view.heap v' = some o' ∧ isUnshared o'.1.rc = false) ∧
+    (∀ q, (ObjBody.sealed .ref size [v']).refs.count q ≤ sST.held q) ∧
+    WritesOnly sST.bytes rd' 0x300 o.extent ∧ ObjAt A rd' 0x300 (o.1, .sealed .ref size [v']) ∧
+    tST = ⟨{ sST.view with heap := sST.view.heap.set 0x300 (o.1, .sealed .ref size [v']) }, rd',
+      fun q => sST.held q + o.2.refs.count q - (ObjBody.sealed .ref size [v']).refs.count q,
+      sST.raw, sST.resv⟩ :=
+  ⟨RS, 16, 1, 3, readerOf [(0x300, RS₂)],
+    .root (.inl (show 0 < heldOf LeanObjectModelTests.RelyAccess.RefWriteBytes.hl 0x300 by decide)),
+    rfl, rfl, by decide, by decide, by decide, .inl (by decide), fun q => by
+      rw [show ObjBody.refs (.sealed .ref 16 [3]) = [] by decide]; exact Nat.zero_le _,
+    writesST, by decide, rfl⟩
+
+/-- **A single-threaded ref's exchange is no atomic one**: at a positive
+count `lean_st_ref_swap` stores in place, with no compare-and-swap (a path
+with no contract operation yet: `CallStep.write`'s `InPlace` admits no
+ref, queued as REFST), so the same
+exchange, every other clause met (above), is no `RefSwapEffect`. -/
+example : ¬ RefSwapEffect A (fun _ => False) sST 0x300 tST := by
+  rintro ⟨o, _, _, _, _, -, ho, -, hrc, -⟩
+  have : some o = some RS := ho.symm.trans rfl
+  cases this
+  exact absurd hrc (by decide)
+
+end RefSwapEvent
+
+/-! ## The call's own exchange of a ref its caller retains
+
+In `RelySteps.lean`'s `RefSwapRetained` the caller's frame retains a
+multi-threaded ref `g` and the protected box; here the call holds the
+reference to `v` (`0x80`) it stores. Its exchange of `v` for `g`'s
+scalar is `RefSwapOK` (`swapOK`) and so an own step (`OwnStepM.refx`).
+In `OnlyPath` the slot is the caller's only path to the box: the lift's
+domain for the exchange fails (`not_ok`). -/
+
+namespace OwnRefx
+
+open LeanObjectModelTests.RelySteps.RefSwapRetained (s s' hf swapOK held_eq g₀)
+open LeanObjectModelTests.RelySteps.RefSet (g₁ c p c_eq)
+
+/-- The call's run state: it holds `v`. -/
+def sm : RunState := ⟨s.g, fun q => if q = 0x80 then 1 else 0, fun _ => False, fun _ => False⟩
+
+/-- After the exchange: it holds `g`'s old word's reference (none, a scalar). -/
+def sm' : RunState := ⟨s'.g, fun q => sm.mine q + p q - c q, fun _ => False, fun _ => False⟩
+
+/-- **The call's own exchange is an own step** (`OwnStepM.refx`). -/
+example : OwnStep A [] (· = 0x40) hf c p sm sm' :=
+  .refx (x := 0x100) (o := g₀) (b := g₁.2) ⟨rfl, .ref, swapOK, (by decide), List.not_mem_nil,
+    fun _ => rfl, .root (.inl (by decide)), rfl, fun _ => rfl, fun _ => rfl,
+    (fun q => by show c q ≤ (if q = 0x80 then 1 else 0); rw [c_eq]; exact Nat.le_refl _),
+    (fun q => by show c q ≤ heldOf _ q; rw [c_eq, held_eq]; (repeat' split) <;> omega),
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl,
+    (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])), .inr (by decide), rfl, rfl,
+    GState.callIdle_nil rfl, rfl, ⟨16, 1, 0x80, rfl, rfl, by decide, by decide⟩, fun _ h => nomatch h⟩
+
+end OwnRefx
+
+namespace OwnRefxOnlyPath
+
+open LeanObjectModelTests.RelySteps.RefSwapRetained.OnlyPath (s gb hf not_ok)
+open LeanObjectModelTests.RelySteps.RefSet (g₁)
+
+/-- The call state after an exchange of `v` for the box. -/
+def t : CallState :=
+  ⟨{ s.g.V with heap := s.g.V.heap.set 0x100 (gb.1, g₁.2) }, fun _ => none, fun _ => 0, [], []⟩
+
+/-- **The lift's domain rejects the exchange that loses the caller's
+only path to the box** (`ILifts`'s `RefSwapOK`). -/
+example {Q₀ : Nat → Prop} {G : Nat → Prop} {Fin : RunState → CallState → Prop} {cs : CallState}
+    {evs : List CallEvent} :
+    ¬ ILifts A [] Q₀ LeanObjectModelTests.RelySteps.RefSwapRetained.Q hf G Fin s cs
+      (.refSwap 0x100 t :: evs) := fun h =>
+  not_ok (h.2.2.2.2.2.1 gb g₁.2 rfl (by simp [t, LeanHeap.set]))
+
+end OwnRefxOnlyPath
+
+/-! ## The generic lift through a ref exchange
+
+`RefSwapRetained`'s heap (the caller retaining the ref `g` at `0x100`,
+multi-threaded, and the protected box at `0x40`), now laid out by its
+encoding, the call holding `v` (`0x80`) and reading `g` as a global: the
+contract's exchange of `g`'s scalar for `v` (`RefSwapEffect`) meets what
+the lift asks (`ILifts`) through the generic lift (`IRun.iLifts`), from
+`IRestarts`' ref-exchange case: the ref outside `Q₀`, the globals rooted
+and `RefSwapOK`, the rest of the exchange's domain derived. -/
+
+namespace SwapLift
+
+open LeanObjectModelTests.RelySteps (box)
+open LeanObjectModelTests.RelySteps.RefSwapRetained (g₀ hf V₀ hf_eq held_eq swapOK)
+
+abbrev lS : List (Nat × Obj) := LeanObjectModelTests.RelySteps.RefSwapRetained.l
+abbrev hlS : List (Nat × Nat) := LeanObjectModelTests.RelySteps.RefSwapRetained.hl
+abbrev QS : Nat → Prop := LeanObjectModelTests.RelySteps.RefSwapRetained.Q
+open LeanObjectModelTests.RelySteps.RefSet (g₁)
+
+/-- The call holds `v`. -/
+def mine₀ : Nat → Nat := fun q => if q = 0x80 then 1 else 0
+
+def σ : RunState :=
+  ⟨⟨V₀, readerOf lS, heldOf hlS, [], [], [], [], [], [], []⟩, mine₀, fun _ => False, fun _ => False⟩
+
+def cs : CallState := ⟨V₀, readerOf lS, mine₀, [], []⟩
+
+/-- `g`'s new encoding. -/
+def l₁ : List (Nat × Obj) := [(0x40, box (-1)), (0x80, box (-1)), (0x100, (g₀.1, g₁.2))]
+
+def t : CallState :=
+  ⟨{ V₀ with heap := V₀.heap.set 0x100 (g₀.1, g₁.2) }, readerOf l₁,
+    fun q => mine₀ q + g₀.2.refs.count q - (ObjBody.sealed .ref 16 [0x80]).refs.count q, [], []⟩
+
+abbrev G : Nat → Prop := (· = 0x100)
+
+theorem V₀_heap {c : Nat} {o : Obj} (h : V₀.heap c = some o) :
+    (c = 0x40 ∧ o = box (-1)) ∨ (c = 0x80 ∧ o = box (-1)) ∨ (c = 0x100 ∧ o = g₀) := by
+  simp only [V₀, LeanObjectModelTests.RelySteps.RefSwapRetained.l, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr (.inl ⟨by simpa using he, rfl⟩)
+    · split at h
+      · next he => cases h; exact .inr (.inr ⟨by simpa using he, rfl⟩)
+      · cases h
+
+theorem wf : V₀.WF A (readerOf lS) := by
+  have hok : HeapListOK A lS := by decide
+  refine ⟨encodes_readerOf (by decide) hok, List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, hok.readerOf_within⟩
+  simp only [V₀, List.mem_cons, List.not_mem_nil, or_false] at hb
+  rcases hb with rfl | rfl | rfl <;>
+  · refine ⟨⟨_, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+    rcases V₀_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    first | exact absurd rfl hne | decide
+
+theorem discipline : Discipline QS hf σ where
+  inv := ⟨globalCount_of_check (l := lS) (hl := hlS) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show mine₀ q + hf q ≤ heldOf hlS q
+    rw [hf_eq, held_eq]; unfold mine₀; (repeat' split) <;> omega
+  committed := RunState.committed_of_nil rfl fun q => by
+    show mine₀ q + hf q ≤ heldOf hlS q
+    rw [hf_eq, held_eq]; unfold mine₀; (repeat' split) <;> omega
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha _ _ := by subst ha; exact .root (by decide)
+  owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [σ])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil (by simp [σ]) fun _ _ => by simp [σ]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem writes : WritesOnly (readerOf lS) (readerOf l₁) 0x100 g₀.extent := fun x hx => by
+  have e1 : g₀.encode.length = 16 := by decide
+  have e2 : (Obj.encode (g₀.1, g₁.2)).length = 16 := by decide
+  have e3 : g₀.extent = 16 := rfl
+  show readerOf l₁ x = readerOf lS x
+  rcases hx with hx | hx
+  · have h : ¬ 256 ≤ x := by omega
+    simp [readerOf, LeanObjectModelTests.RelySteps.RefSwapRetained.l, l₁, List.find?, h]
+  · have h1 : ¬ x < 256 + g₀.encode.length := by omega
+    have h2 : ¬ x < 256 + (Obj.encode (g₀.1, g₁.2)).length := by omega
+    simp [readerOf, LeanObjectModelTests.RelySteps.RefSwapRetained.l, l₁, List.find?, h1, h2]
+
+/-- `Ref.set g v` on the multi-threaded ref: the contract's exchange. -/
+theorem effect : RefSwapEffect A G cs 0x100 t :=
+  ⟨g₀, 16, 1, 0x80, readerOf l₁, .root (.inr rfl), rfl, rfl, by decide, by decide, by decide,
+    .inr ⟨box (-1), rfl, by decide⟩, fun q => by
+      show (ObjBody.sealed .ref 16 [0x80]).refs.count q ≤ mine₀ q
+      rw [show ObjBody.refs (.sealed .ref 16 [0x80]) = [0x80] by decide]
+      by_cases h : q = 0x80
+      · subst h; decide
+      · simp [mine₀, h, Ne.symm h],
+    writes, by decide, rfl⟩
+
+/-- At the end the ref holds `v`. -/
+def Fin (τ : RunState) (_ : CallState) : Prop := τ.g.V.heap 0x100 = some (g₀.1, g₁.2)
+
+/-- **The generic lift through the exchange** (`IRun.iLifts`): from the
+contract's run `[refSwap]`, the discipline, the layout and `IRestarts`'
+ref-exchange case (`g` outside `Q`, the global `g` held by the caller's
+frame, `RefSwapOK`), `ILifts`, its domain for the exchange (reached by
+the call, off the deletion list, no `stale` slot) derived. -/
+example {E : RuntimeEnv A} : ILifts A [] QS QS hf G Fin σ cs [.refSwap 0x100 t] := by
+  have hA : σ.At cs :=
+    ⟨rfl, rfl, rfl, fun _ => by simp [σ, cs], (fun _ h => nomatch h), (fun _ h => nomatch h),
+      List.nodup_nil⟩
+  have ht : σ.g.TokensOK := by
+    refine ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ?_⟩
+    simp [σ, V₀] at hb
+  have hrun : IRun E G cs [.refSwap 0x100 t] t := .refSwap effect (.nil _)
+  refine hrun.iLifts (Ψ := []) (fun _ h => h) hA discipline (RunState.Laid.of_laid wf.laid) ht
+    (fun _ => GState.callIdle_nil rfl) (fun _ _ h => nomatch h) (fun _ _ h => nomatch h)
+    ⟨(by decide), fun g hg => .inl (by subst hg; decide), fun o b ho hb => ?_,
+      fun _ _ _ _ => ⟨(fun _ _ h => nomatch h), by
+        show (t.view.heap 0x100) = _; simp [t, LeanHeap.set]⟩⟩
+  have : o = g₀ := by
+    have : σ.g.V.heap 0x100 = some g₀ := rfl
+    rw [this] at ho; cases ho; rfl
+  subst this
+  have : b = g₁.2 := by
+    simp [t, LeanHeap.set] at hb; exact hb.symm
+  subst this
+  exact swapOK
+
+end SwapLift
+
+end LeanObjectModelTests.MarkEvent

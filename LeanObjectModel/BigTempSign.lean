@@ -276,6 +276,12 @@ theorem OwnStep.stQ {A : AddrProfile} {Q : Nat → Prop} {hf c p : Nat → Nat} 
     intro x _ hx _ _
     have hne : x ≠ t := fun e => notQ (by rw [← e]; exact hx)
     rw [view]; simp [LeanHeap.set, hne]
+  | @refx t _ _ hrefx =>
+    obtain ⟨_, _, _, notQ, _, _, _, view, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+        _⟩ := hrefx
+    intro x _ hx _ _
+    have hne : x ≠ t := fun e => notQ (by rw [← e]; exact hx)
+    rw [view]; simp [LeanHeap.set, hne]
   | walk hw =>
     intro x _ hx _ _
     obtain ⟨N, hW⟩ := hw.writes

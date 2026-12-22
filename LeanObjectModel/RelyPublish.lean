@@ -609,6 +609,10 @@ theorem OwnStepM.laid {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → N
       rw [hu.view]; exact hV.present.setObj hu.obj hu.act.extent hu.writes fun _ => hu.objAt
     | thunk obj write _ _ _ _ _ _ view _ _ _ _ _ _ _ _ _ _ _ _ _ writes objAt =>
       rw [view]; exact hV.present.slotWrite obj (SlotWrite.extent write) writes objAt
+    | refx hrefx =>
+      obtain ⟨obj, write, _, _, _, _, _, view, _, _, _, _, _, _, _, _, _, _, _, _, writes, objAt,
+          _, _, _, _, _, _⟩ := hrefx
+      rw [view]; exact hV.present.slotWrite obj (SlotWrite.extent write) writes objAt
     | walk step => exact absurd hF.marks step.marks_ne
   refine hl.mono_on fun a _ hX =>
     (Classical.em (Visible hf s' a)).elim (fun hv => .inl ?_) .inr
@@ -900,6 +904,10 @@ theorem OwnStepM.tokens {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat →
   | alloc ha => exact ha.tokens hV ht
   | update hu => exact ht.keep hu.raw hu.resv (by rw [hu.view])
   | thunk _ _ _ _ _ _ _ _ view _ _ _ _ _ _ _ _ _ _ raw resv =>
+    exact ht.keep raw resv (by rw [view])
+  | refx hrefx =>
+    obtain ⟨_, _, _, _, _, _, _, view, _, _, _, _, _, _, _, _, _, raw, resv, _, _, _, _, _, _, _,
+        _, _⟩ := hrefx
     exact ht.keep raw resv (by rw [view])
   | walk step =>
     obtain ⟨N, hW⟩ := step.writes
@@ -1228,6 +1236,10 @@ theorem OwnStepM.pendKept {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat �
   | alloc _ _ _ hoth => exact (hoth q (ht.2.2.2 q hq) hnm).2.2
   | update hu => exact hV.present.pendKept_obj hu.obj (Nat.le_refl _) hu.writes q hq
   | thunk obj _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ writes =>
+    exact hV.present.pendKept_obj obj (Nat.le_refl _) writes q hq
+  | refx hrefx =>
+    obtain ⟨obj, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, writes, _, _, _, _, _, _,
+        _⟩ := hrefx
     exact hV.present.pendKept_obj obj (Nat.le_refl _) writes q hq
   | walk step =>
     obtain ⟨N, hW⟩ := step.writes
