@@ -23,7 +23,7 @@ only the count words of what they mark, and other threads' steps write
 no byte of what the call's record reserves, in a laid-out heap.
 
 So a walk run to its finish returns as the contract's mark event says
-(`MarkRet`, `OwnStep.markMtTrack`), and a walk whose growth request is
+(`MarkRet`, `OwnStepM.markMtTrack`), and a walk whose growth request is
 refused fails as the contract's `markFailed` end says (`MarkFailRet`,
 `MarkMtCall.Track.fail`). The invariant is `MarkMtCall.Track`.
 -/
@@ -188,14 +188,15 @@ theorem OtherStep.markMtTrack {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : 
 tracked, or is the finish**, the call idle after it and the contract's
 mark event's return there (`MarkRet`, its requests the record's), from a
 laid-out state of the discipline. -/
-theorem OwnStep.markMtTrack {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) (hl : s.Laid A hf)
+theorem OwnStepM.markMtTrack {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a)
+    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : Discipline Q hf s) (hl : s.Laid A hf)
     {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat} {M : List Nat}
     (hT : MarkMtCall.Track H₀ rd₀ w M s) :
     MarkMtCall.Track H₀ rd₀ w M s' ∨
       (s'.g.CallIdle ∧ ∀ r ∈ s.g.marks, r.byCall = true →
         MarkRet H₀ rd₀ w r.reqs s'.g.V.heap s'.g.rd) := by
-  have hd' := (h.discipline hd).2.1
+  have hd' := (h.discipline_mut hQ₀ hM hd).2.1
   have hmc := h.markMtCall hd hT.1
   obtain ⟨hI, hR⟩ := hT
   have hni := hI.notIdle
@@ -345,13 +346,14 @@ theorem OwnStep.markMtTrack {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Ru
 /-- **The call's own walk starts tracked**: an own step from an idle
 state to one that is not starts the call's record, from the step's heap
 and bytes, its root an unshared object. -/
-theorem OwnStep.markMtTrack_start {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) (hidle : s.g.CallIdle)
+theorem OwnStepM.markMtTrack_start {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a)
+    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : Discipline Q hf s) (hidle : s.g.CallIdle)
     (hb : ¬ s'.g.CallIdle) (hsc : ∀ a, IsScalar a → s.g.V.heap a = none) :
     ∃ w M, MarkMtCall.Track s.g.V.heap s.g.rd w M s' ∧
       (∃ r ∈ s'.g.marks, r.byCall = true ∧ r.root = w) ∧
       ∃ o, s.g.V.heap w = some o ∧ isUnshared o.1.rc = true := by
-  have hd' := (h.discipline hd).2.1
+  have hd' := (h.discipline_mut hQ₀ hM hd).2.1
   obtain ⟨w, M, hI, o, ho, hu⟩ := h.markMtCall_start hd.inv hidle hb
   refine ⟨w, M, ⟨hI, fun r hc => ?_⟩, ?_, o, ho, hu⟩
   · obtain ⟨hw, hres, -, hM, hdn, -, hH⟩ := hI.rec hc
@@ -404,16 +406,17 @@ theorem OwnStep.markMtTrack_start {Q : Nat → Prop} {hf c p : Nat → Nat} {s s
 
 /-- **The walk between its start and its finish stays tracked**, laid
 out, in the discipline. -/
-theorem GRun.markMtTrack {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : GRun (fun c p a b => OwnStep A Ψ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf) c p s s')
-    (hd : Discipline Q hf s) (hl : s.Laid A hf) {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat}
+theorem GRun.markMtTrack {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
+      c p s s')
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : Discipline Q hf s) (hl : s.Laid A hf) {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat}
     {M : List Nat} (hT : MarkMtCall.Track H₀ rd₀ w M s) :
     Discipline Q hf s' ∧ s'.Laid A hf ∧ MarkMtCall.Track H₀ rd₀ w M s' := by
   induction h with
   | done => exact ⟨hd, hl, hT⟩
   | own hs _ ih =>
-    exact ih (hs.1.discipline hd).2.1 (OwnStepM.laid hs.1 hd hl)
-      ((hs.1.markMtTrack hd hl hT).resolve_right fun h => hs.2 h.1)
+    exact ih (hs.1.discipline_mut hQ₀ hM hd).2.1 (OwnStepM.laid hs.1 hd hl)
+      ((hs.1.markMtTrack hQ₀ hM hd hl hT).resolve_right fun h => hs.2 h.1)
   | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.laid hd hl) (hs.markMtTrack hd hl hT)
 
 /-- **The call's walk failing at a growth request is the contract's

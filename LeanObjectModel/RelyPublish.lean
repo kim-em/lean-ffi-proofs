@@ -626,8 +626,8 @@ theorem OwnWalk.laid {Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunS
   · exact .inl hX
   · exact .inr fun hv => hX (hw.visible_back hd hv).2
 
-theorem OwnStepM.laid {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStepM A Ψ Q Qm hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
+theorem OwnStepM.laid {Qm Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q Qm hf c p s s') (hd : Discipline Q₁ hf s) (hV : s.Laid A hf) :
     s'.Laid A hf := by
   rcases h.facts_or hd.inv with hF | hw
   rotate_left

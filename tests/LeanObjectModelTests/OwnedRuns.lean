@@ -470,7 +470,7 @@ theorem eApply' (E : RuntimeEnv A) :
 theorem e_notQ40 (h : eQ 0x40) : False := by rcases h with h | h <;> cases h
 
 theorem eDom (E : RuntimeEnv A) : ApplyDom A [] eQ eQ ehf idSpecs E (fun _ _ => True) 3 es 0x40 [box 0, box 3] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
   intro hdr fn ar fixed ho
   rw [show es.g.V.heap 0x40 = some OwnNest.eC from rfl] at ho

@@ -483,7 +483,7 @@ other thread's release's (`-2`), the drop of `rC` after the call has its
 domain (`ResumeDropOK`: it exhausts nothing) and the application of the
 scalar result to the rest drops a scalar. -/
 theorem rDom (E : RuntimeEnv A) : ApplyDom A [] rQ rQ rhf relSpecIs E (fun _ _ => True) 3 rs 0x40 [box 0, box 3] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
   intro hdr fn ar fixed ho
   rw [show rs.g.V.heap 0x40 = some rC from rfl] at ho

@@ -266,7 +266,11 @@ theorem Discipline.protected_seen {s : RunState} (hd : Discipline Q hf s) {b : N
   rintro ⟨ha, hnv⟩
   obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.present b hb)
   cases hu : isUnshared o.1.rc
-  · exact hnv (.root (.inr ⟨⟨o, ho, hu, .inr fun hm => (hd.markedHidden b hm).2.1 hb⟩,
+  · -- what the call's own marking reserves the call sees (a lent object it marks)
+    by_cases hc : s.g.CallReserved b
+    · obtain ⟨r, hr, hrb, hx⟩ := hc
+      exact hnv (hd.callReserved_visible hr hrb hx)
+    exact hnv (.root (.inr ⟨⟨o, ho, hu, .inr fun hm => (hd.markedHidden b hm).2.1 hc hb⟩,
       hd.notDeleting b hb⟩))
   · exact (hd.owned b o hb ho hu).1 ha
 

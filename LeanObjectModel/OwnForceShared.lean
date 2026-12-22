@@ -97,7 +97,7 @@ marked by no marking. A caller protects a shared thunk only for its own
 forcing (`ThunkForceShared.winnerRun`): before its claim another thread
 may claim and publish it, which a waiter's run admits (`t` unprotected). -/
 theorem Discipline.protect {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (hd : Discipline Q hf s)
-    {t : Nat} (hft : 1 ≤ hf t) (hidle : s.g.CallIdle)
+    {t : Nat} (hft : 1 ≤ hf t) (_hidle : s.g.CallIdle)
     (hsh : ∀ o, s.g.V.heap t = some o → isUnshared o.1.rc = false)
     (hnw : ∀ w b l, PendingOp.refGet t w b l ∉ s.g.pend := by
       first | (apply GState.noWindow_of_nil; rfl) | intro _ _ _ h; simp at h) :
@@ -114,11 +114,11 @@ theorem Discipline.protect {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} 
     markedHidden := fun x hx => ?_
     winNotQ := fun x w b l hm hq => hq.elim (hd.winNotQ x w b l hm) fun e => hnw w b l (e ▸ hm) }
   · obtain ⟨h1, h2, h3⟩ := hd.reserved x hx
-    refine ⟨h1, fun h => h.elim h2 fun e => ?_, h3⟩
-    subst e; exact h1 (hidle.not_callReserved x) hca.visible
+    refine ⟨h1, fun hc h => h.elim (h2 hc) fun e => ?_, h3⟩
+    subst e; exact h1 hc hca.visible
   · obtain ⟨h1, h2, h3, h4⟩ := hd.markedHidden x hx
-    refine ⟨h1, fun h => h.elim h2 fun e => ?_, h3, h4⟩
-    subst e; exact h1 (hidle.not_callReserved x) hca
+    refine ⟨h1, fun hc h => h.elim (h2 hc) fun e => ?_, h3, h4⟩
+    subst e; exact h1 hc hca
 
 /-- **Protecting one more object the caller's frame holds, at a nonzero
 count**: `Discipline.protect`, the nonzero count no longer needed (kept

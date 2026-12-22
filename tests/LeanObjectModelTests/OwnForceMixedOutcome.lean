@@ -73,7 +73,7 @@ example : (∃ hdr₂, m₃.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0, 
 theorem hdomQ (E : RuntimeEnv A) {P : Nat → RunState → Prop}
     (hP : ∀ u : RunState, u.g.V.heap 0x100 = some K₂ → P 0x100 u) :
     ApplyDom A [] Q Q caller kSpecs E P 2 m₃ 0x80 [box 0] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
   rw [m₃_F] at ho
@@ -461,7 +461,7 @@ theorem happκ (E : RuntimeEnv A) :
   exact ⟨kSpec, rfl, Vrκ, rdrκ, hrelκ, trivial, ⟨[], none⟩, rfl, rfl, rfl, rfl⟩
 
 theorem hdomκ (E : RuntimeEnv A) : ApplyDom A [] Q Q caller kSpecs E (fun _ _ => True) 2 κ 0x80 [box 0] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
   rw [κ_F] at ho

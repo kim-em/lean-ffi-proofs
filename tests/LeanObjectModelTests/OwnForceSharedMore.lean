@@ -215,7 +215,7 @@ nothing), the code's run the empty one, the argument `lean_box(0)` its
 result. -/
 theorem hdom (E : RuntimeEnv A) {P : Nat → RunState → Prop} (hP : ∀ u, P (box 0) u) :
     ApplyDom A [] Q Q caller iSpecs E P 2 σ₁ 0x80 [box 0] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
   rw [σ₁_F] at ho

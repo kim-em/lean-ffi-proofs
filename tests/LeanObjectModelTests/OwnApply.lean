@@ -130,7 +130,7 @@ theorem idLifts {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat} {E : Runt
 /-- Every domain of the two rounds, the caller lending nothing for
 in-place updates (`ApplyDom A [] Q Q`). -/
 theorem eDom (E : RuntimeEnv A) : ApplyDom A [] Q Q caller idSpecs E (fun _ _ => True) 3 s 0x40 [box 0, box 3] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
   intro hdr fn ar fixed ho
   rw [show s.g.V.heap 0x40 = some eC from rfl] at ho
@@ -634,7 +634,7 @@ theorem sApply (E : RuntimeEnv A) :
 
 /-- Its domain, every arm's met. -/
 theorem sDom (E : RuntimeEnv A) : ApplyDom A [] Q Q caller dSpecs E (fun _ _ => True) 3 s 0x100 [box 0, 0x300] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x100 by decide)]
   intro hdr fn ar fixed ho
   rw [show s.g.V.heap 0x100 = some sC from rfl] at ho
@@ -1406,7 +1406,7 @@ def kV₃ : AllocView := { kV.retire 0x40 24 with pending := (kV.retire 0x40 24)
 at the return and no reference to it parked. -/
 theorem kDom₂ (E : RuntimeEnv A) {τ : RunState} (hV : τ.g.V.heap 0x100 = some gC) :
     ApplyDom A [] kQ kQ khf idSpecs E (fun _ _ => True) 1 τ 0x100 [box 3] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x100 by decide)]
   intro hdr fn ar fixed ho
   have e := ho.symm.trans hV
@@ -1425,7 +1425,7 @@ theorem kDom₂ (E : RuntimeEnv A) {τ : RunState} (hV : τ.g.V.heap 0x100 = som
 /-- The domain of `lean_apply_2(eC, gC, box 3)`, the second round's
 at the state `OverExit` names. -/
 theorem kDom (E : RuntimeEnv A) : ApplyDom A [] kQ kQ khf idSpecs E (fun _ _ => True) 2 ks 0x40 [0x100, box 3] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
   intro hdr fn ar fixed ho
   rw [ks, kV_f] at ho
@@ -1940,7 +1940,7 @@ theorem xApply (E : RuntimeEnv A) :
 application's own steps protect (none). -/
 theorem xDom (E : RuntimeEnv A) : ApplyDom A [] xQ₀ xQ xhf idSpecs E (fun _ _ => True) 1 xs (box 0) [0x40] := by
   have hno := no_exhaust (H := xV.heap) (a := 0x40) (o := xX) rfl (by decide)
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteT (box_isScalar 0)]
   simp only [DecEachDom]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
@@ -1951,7 +1951,7 @@ theorem xDom (E : RuntimeEnv A) : ApplyDom A [] xQ₀ xQ xhf idSpecs E (fun _ _ 
 fails: the scalar arm's drop touches `xX`, single-threaded and
 protected. -/
 theorem xDom_not (E : RuntimeEnv A) : ¬ ApplyDom A [] xQ xQ xhf idSpecs E (fun _ _ => True) 1 xs (box 0) [0x40] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteT (box_isScalar 0)]
   simp only [DecEachDom]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
@@ -2195,7 +2195,7 @@ theorem yLifts {Ψ : RetPolicy} {E : RuntimeEnv A} {hf : Nat → Nat} {V₁ : Al
 
 /-- The mixed domain holds. -/
 theorem yDom (E : RuntimeEnv A) : ApplyDom A [] xQ₀ xQ xhf dSpecs E (fun _ _ => True) 1 ys 0x100 [0x40, box 0] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x100 by decide)]
   intro hdr fn ar fixed ho
   rw [show ys.g.V.heap 0x100 = some yC from rfl] at ho
@@ -2213,7 +2213,7 @@ count 3, touches it (`LiftStepOK`'s drop clause, which `ILifts` asks of
 the observed execution's operation). -/
 theorem yDom_not (E : RuntimeEnv A) : ¬ ApplyDom A [] xQ xQ xhf dSpecs E (fun _ _ => True) 1 ys 0x100 [0x40, box 0] := by
   intro h
-  simp only [ApplyDom] at h
+  simp only [ApplyDom, ApplyDomP] at h
   rw [iteF (show ¬ IsScalar 0x100 by decide)] at h
   have h := h yHdr 0x1000 2 [] rfl
   simp only [show applyCase ([] : List Nat).length 2 [0x40, box 0].length = .exact by decide] at h

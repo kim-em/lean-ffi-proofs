@@ -185,7 +185,7 @@ callee's marking parks at most its references and its frame's
 through `resume`; what it reserves is checked against fewer protected
 objects (`Qm ⊆ Qm'`). -/
 theorem OwnStepM.resume {Q Q' Q'' Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
-    {a : Nat → Nat} {t t' : RunState} (hQ : ∀ x, Q x → Q' x) (hQm : ∀ x, Qm x → Qm' x)
+    {a : Nat → Nat} {t t' : RunState} (hQ : ∀ x, Q x → Q' x) (_hQm : ∀ x, Qm x → Qm' x)
     (h : OwnStepM A ((Qm, hf) :: Ψ) Q' Qm' (σ.calleeHf hf a) c p t t') (hd : Discipline Q'' (σ.calleeHf hf a) t) (hht : t.hfTok = fun b => σ.hfTok b ∨ σ.mineTok b) :
     OwnStepM A Ψ Q Qm hf c p (σ.resume a t) (σ.resume a t') := by
   cases h with
@@ -253,7 +253,7 @@ theorem OwnStepM.resume {Q Q' Q'' Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} 
   | walk step others calls one mine mineTok _ c0 p0 =>
     -- the callee's marking parks the callee's references and its frame's, which the caller
     -- holds: its own and its frame's
-    refine .walk (step.mono hQm) others (fun r hr hb => ?_) one ?_ ?_ rfl c0 p0
+    refine .walk (step.mono hQ) others (fun r hr hb => ?_) one ?_ ?_ rfl c0 p0
     · obtain ⟨h1, h2⟩ := calls r hr hb
       refine ⟨h1, fun q => ?_⟩
       have := h2 q; simp only [RunState.calleeHf] at this; simp only [RunState.resume]; omega
@@ -488,9 +488,10 @@ theorem Discipline.mono {s : RunState} (hd : Discipline Q hf s) (hQ₀ : ∀ a, 
     winNotQ := fun x w b l hm hq => hd.winNotQ x w b l hm (hQ₀ x hq)
     retained := fun a o hq => hd.retained a o (hQ₀ a hq)
     owned := fun a o hq => hd.owned a o (hQ₀ a hq)
-    reserved := fun x hx => let ⟨h1, h2, h3⟩ := hd.reserved x hx; ⟨h1, fun h => h2 (hQ₀ x h), h3⟩
+    reserved := fun x hx => let ⟨h1, h2, h3⟩ := hd.reserved x hx
+      ⟨h1, fun hc h => h2 hc (hQ₀ x h), h3⟩
     markedHidden := fun x hx => let ⟨h1, h2, h3, h4⟩ := hd.markedHidden x hx
-      ⟨h1, fun h => h2 (hQ₀ x h), h3, h4⟩ }
+      ⟨h1, fun hc h => h2 hc (hQ₀ x h), h3, h4⟩ }
 
 /-- **The layout survives a run whose own steps protect fewer objects**
 (`GRun.callMut`'s runs: the call may update in place what the caller
@@ -530,6 +531,40 @@ theorem TRun.discipline_posts {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {tr
   | env hs _ ih =>
     have hd₁ := (hs.discipline hd).2.1
     exact fun st hst => (List.mem_cons.mp hst).elim (fun e => e ▸ hd₁) (ih hd₁ st)
+
+/-- **No state of a run reserves an object its own steps protect**, from
+a state of the discipline at which none of the call's records does (an
+idle one): the call's own walks reserve none of `Q₀` (`OwnStepM.walk`'s
+`MarkSplit A Q₀`, `MarkSplit.reserved_back`), and every other record's
+reservation is outside `Q` (`Discipline.reserved`), so outside `Q₀`. An
+object of `Q \ Q₀` the call's own marking may reserve (SC-2,
+`LentMark`). -/
+theorem TRun.reserved_notQ₀ {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {tr : List RunStep}
+    {s s' : RunState} (h : TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p s s')
+    (hd : Discipline Q hf s) (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (hJ : ∀ x, s.g.CallReserved x → ¬ Q₀ x) :
+    ∀ st ∈ tr, ∀ x, st.post.g.Reserved x → ¬ Q₀ x := by
+  have hres : ∀ {u : RunState}, Discipline Q hf u → (∀ x, u.g.CallReserved x → ¬ Q₀ x) →
+      ∀ x, u.g.Reserved x → ¬ Q₀ x := @fun u hu hJu x hx => by
+    by_cases hc : u.g.CallReserved x
+    · exact hJu x hc
+    · exact fun hq => (hu.reserved x hx).2.1 hc (hQ₀ x hq)
+  induction h with
+  | done => exact fun _ h => nomatch h
+  | @own _ _ _ _ _ s₀ s₁ _ hs _ ih =>
+    have hd₁ := (hs.discipline_mut hQ₀ hM hd).2.1
+    have hJ₁ : ∀ x, s₁.g.CallReserved x → ¬ Q₀ x := by
+      intro x ⟨r, hr, hb, hx⟩
+      rcases hs.facts_or hd.inv with hF | hw
+      · exact hJ x ⟨r, by rw [← hF.marks]; exact hr, hb, hx⟩
+      · rcases hw.step.reserved_back ⟨r, hr, hx⟩ with h0 | ⟨-, hq, -⟩
+        · exact hres hd hJ x h0
+        · exact hq
+    exact fun st hst => (List.mem_cons.mp hst).elim (fun e => e ▸ hres hd₁ hJ₁) (ih hd₁ hJ₁ st)
+  | env hs _ ih =>
+    have hd₁ := (hs.discipline hd).2.1
+    have hJ₁ := fun x hx => hJ x ((GState.callReserved_congr hs.callMarks x).mp hx)
+    exact fun st hst => (List.mem_cons.mp hst).elim (fun e => e ▸ hres hd₁ hJ₁) (ih hd₁ hJ₁ st)
 
 /-! ## Traced and mixed nesting, and the caller's loans
 
@@ -631,9 +666,10 @@ theorem GRun.nestAbove {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
 /-- **What a caller lends a callee to update in place, across the nested
 call** (`TRun.nest` with `GRun.callMut` at the caller): each object of
 `Q` outside `Q₀` (held by the caller's frame) is allocated at the call's
-entry and at the callee's end, related by an `InPlaceRun` at the
-caller's frame's references to it; the nested run is the caller's, and
-on `Q₀` a `Rely` step. -/
+entry and at the callee's end, related by a `LentRun` at the caller's
+frame's references to it (an `InPlaceRun`, but that the callee's own
+marking may mark it, `LentMark`); the nested run is the caller's, and on
+`Q₀` a `Rely` step. -/
 theorem GRun.nestInPlace {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
     {a : Nat → Nat} {t : RunState} (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q) (hidle : σ.g.CallIdle)
     (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
@@ -642,7 +678,7 @@ theorem GRun.nestInPlace {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : Ru
     GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p σ (σ.resume a t) ∧
       Rely Q₀ hf σ.g.V.heap t.g.V.heap ∧
       ∀ x, Q x → ¬ Q₀ x → ∃ o o', σ.g.V.heap x = some o ∧ t.g.V.heap x = some o' ∧
-        InPlaceRun (hf x) o o' := by
+        LentRun (hf x) o o' := by
   obtain ⟨tr, htr⟩ := GRun.iff_trace.mp h
   have hrun := (htr.nest hd ha hidle hQ₀ hM).grun
   obtain ⟨-, -, -, -, hr, hip⟩ := hrun.callMut hd hQ₀ hM

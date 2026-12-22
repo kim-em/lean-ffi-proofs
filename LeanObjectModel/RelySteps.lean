@@ -20239,12 +20239,13 @@ lets the call update in place (`OwnStepM.update` on an object outside
 `Q₀`), which the other threads leave as `Q` asks. At the end the
 discipline for `Q` holds, the call's references are accounted, the run
 is a `Rely` step on `Q₀`, and each object of `Q` outside `Q₀` is
-allocated before and after, related by an `InPlaceRun`: its body
+allocated before and after, related by a `LentRun`: its body
 changed only by in-place updates (`UpdateAct`: a slot exchanged, a
 retag, scalar data rewritten, its extent and count kept), its other
 steps keeping its body and header but for a count, single-threaded
-before the step, or moving as `RelyCount` allows. `GRun.call` is the
-case `Q₀ = Q`. -/
+before the step, or moving as `RelyCount` allows, or marked by the
+call's own `lean_mark_mt` (`LentMark`: the walk checks only `Q₀`, SC-2).
+`GRun.call` is the case `Q₀ = Q`. -/
 theorem GRun.callMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s' : RunState}
     (h : GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p s s') (hd : Discipline Q hf s)
     (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
