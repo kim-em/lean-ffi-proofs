@@ -160,6 +160,69 @@ theorem Rely.trans {Q : Nat → Prop} {H₁ H₂ H₃ : LeanHeap} (h₁ : Rely Q
     obtain ⟨e₂, r₂⟩ := c₂ o' o'' hm ho''
     exact ⟨e₂.trans e₁, r₁.trans r₂⟩
 
+/-- `RelyCount` with the floor outright: the call's references stay at
+most the count's, whatever their number. The atomic model's other threads
+(`EnvRC`) take a drop whole, its check and its add in one step, so no
+release committed after the count froze raises it short of them
+(`RelMove`), and they move counts only so (`EnvRC.relyStrict`); this is
+the relation `Interleaved.valueAt_rc` asks of the call's own steps. -/
+def RelyCountStrict (held : Nat) (rc rc' : Int) : Prop :=
+  if Layout.rcStuckSt < rc ∧ rc < 0 then
+    Layout.rcStuckSt < rc' ∧ rc' < 0 ∧ ((held : Int) ≤ -rc → (held : Int) ≤ -rc')
+  else rc' = rc
+
+theorem RelyCountStrict.refl (held : Nat) (rc : Int) : RelyCountStrict held rc rc := by
+  unfold RelyCountStrict; split
+  · exact ⟨by omega, by omega, id⟩
+  · rfl
+
+theorem RelyCountStrict.trans {held : Nat} {rc₁ rc₂ rc₃ : Int} (h₁ : RelyCountStrict held rc₁ rc₂)
+    (h₂ : RelyCountStrict held rc₂ rc₃) : RelyCountStrict held rc₁ rc₃ := by
+  unfold RelyCountStrict at *; split at h₁ <;> split at h₂ <;> split <;> omega
+
+theorem RelyCountStrict.relyCount {held : Nat} {rc rc' : Int} (h : RelyCountStrict held rc rc') :
+    RelyCount held rc rc' := by
+  unfold RelyCountStrict at h; unfold RelyCount
+  split at h <;> split
+  · exact ⟨h.1, h.2.1, fun hle => .inl (h.2.2 hle)⟩
+  · omega
+  · omega
+  · exact h
+
+theorem RelyCountStrict.of_neg {held : Nat} {rc rc' : Int} (h : RelyCountStrict held rc rc')
+    (hneg : rc < 0) : rc' < 0 ∧ ((held : Int) ≤ -rc → (held : Int) ≤ -rc') := by
+  unfold RelyCountStrict at h; split at h
+  · exact ⟨h.2.1, h.2.2⟩
+  · subst h; exact ⟨hneg, id⟩
+
+/-- `Rely` with `RelyCountStrict`'s floor: the atomic model's steps. -/
+def RelyStrict (Q : Nat → Prop) (held : Nat → Nat) (H H' : LeanHeap) : Prop :=
+  ∀ a, Q a → SameShape H H' a ∧
+    ∀ o o', H a = some o → H' a = some o' → o'.1.csSz = o.1.csSz ∧
+      RelyCountStrict (held a) o.1.rc o'.1.rc
+
+theorem RelyStrict.refl (Q : Nat → Prop) (H : LeanHeap) : RelyStrict Q held H H :=
+  fun _ _ => ⟨rfl, fun _ _ h h' => by rw [h] at h'; cases h'; exact ⟨rfl, RelyCountStrict.refl _ _⟩⟩
+
+theorem RelyStrict.rely {Q : Nat → Prop} {H H' : LeanHeap} (h : RelyStrict Q held H H') :
+    Rely Q held H H' :=
+  fun a ha => ⟨(h a ha).1, fun o o' ho ho' =>
+    ⟨((h a ha).2 o o' ho ho').1, ((h a ha).2 o o' ho ho').2.relyCount⟩⟩
+
+theorem RelyStrict.trans {Q : Nat → Prop} {H₁ H₂ H₃ : LeanHeap} (h₁ : RelyStrict Q held H₁ H₂)
+    (h₂ : RelyStrict Q held H₂ H₃) : RelyStrict Q held H₁ H₃ := by
+  intro a ha
+  obtain ⟨s₁, c₁⟩ := h₁ a ha
+  obtain ⟨s₂, c₂⟩ := h₂ a ha
+  refine ⟨s₁.trans s₂, fun o o'' ho ho'' => ?_⟩
+  cases hm : H₂ a with
+  | none =>
+    unfold SameShape at s₁; rw [ho, hm] at s₁; cases s₁
+  | some o' =>
+    obtain ⟨e₁, r₁⟩ := c₁ o o' ho hm
+    obtain ⟨e₂, r₂⟩ := c₂ o' o'' hm ho''
+    exact ⟨e₂.trans e₁, r₁.trans r₂⟩
+
 theorem Rely.mono {Q Q' : Nat → Prop} {H H' : LeanHeap} (h : Rely Q held H H') (hq : ∀ a, Q' a → Q a) :
     Rely Q' held H H' :=
   fun a ha => h a (hq a ha)
@@ -180,6 +243,22 @@ theorem Rely.setRc {Q : Nat → Prop} {H : LeanHeap} {a : Nat} {rc : Int}
     · unfold SameShape LeanHeap.setRc; simp [hb]
     · simp only [LeanHeap.setRc, hb, ite_false] at ho'; rw [ho] at ho'; cases ho'
       exact ⟨rfl, RelyCount.refl _ _⟩
+
+/-- `Rely.setRc` for `RelyStrict`. -/
+theorem RelyStrict.setRc {Q : Nat → Prop} {H : LeanHeap} {a : Nat} {rc : Int}
+    (hc : Q a → ∀ o, H a = some o → RelyCountStrict (held a) o.1.rc rc) :
+    RelyStrict Q held H (H.setRc a rc) := by
+  intro b hb'
+  by_cases hb : b = a
+  · subst hb
+    refine ⟨?_, fun o o' ho ho' => ?_⟩
+    · unfold SameShape LeanHeap.setRc; cases H b <;> simp
+    · simp only [LeanHeap.setRc, ite_true, ho, Option.map_some, Option.some.injEq] at ho'
+      subst ho'; exact ⟨rfl, hc hb' o ho⟩
+  · refine ⟨?_, fun o o' ho ho' => ?_⟩
+    · unfold SameShape LeanHeap.setRc; simp [hb]
+    · simp only [LeanHeap.setRc, hb, ite_false] at ho'; rw [ho] at ho'; cases ho'
+      exact ⟨rfl, RelyCountStrict.refl _ _⟩
 
 /-- A protected multi-threaded object stays non-exclusive under the
 other threads' steps. -/
@@ -248,6 +327,16 @@ theorem Interleaved.rely {own env : LeanHeap → LeanHeap → Prop} {Q : Nat →
     {H H' : LeanHeap} (h : Interleaved own env H H') : Rely Q held H H' := by
   induction h with
   | done H => exact Rely.refl Q H
+  | own hs _ ih => exact (hown _ _ hs).trans ih
+  | env hs _ ih => exact (henv _ _ hs).trans ih
+
+/-- `Interleaved.rely` for `RelyStrict` steps. -/
+theorem Interleaved.relyStrict {own env : LeanHeap → LeanHeap → Prop} {Q : Nat → Prop}
+    (hown : ∀ H H', own H H' → RelyStrict Q held H H')
+    (henv : ∀ H H', env H H' → RelyStrict Q held H H')
+    {H H' : LeanHeap} (h : Interleaved own env H H') : RelyStrict Q held H H' := by
+  induction h with
+  | done H => exact RelyStrict.refl Q H
   | own hs _ ih => exact (hown _ _ hs).trans ih
   | env hs _ ih => exact (henv _ _ hs).trans ih
 

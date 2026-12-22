@@ -147,8 +147,7 @@ multi-threaded, not exclusive, with its reference. -/
 example : ValueAt A view 0x40 (7 : UInt64) ∧ LeanRepr.boxed H₀ (7 : UInt64) 0x40 ∧
     (box (-3)).1.rc < 0 ∧ (box (-3)).1.rc ≠ 1 ∧ (hc 0x40 : Int) ≤ -(box (-3)).1.rc := by
   obtain ⟨hv, hb, hk⟩ := Interleaved.reads_valueAt run boxed₀ published
-  obtain ⟨h1, h2, h3⟩ := hk (by decide) _ _ rfl rfl (by decide) (by decide)
-  exact ⟨hv, hb, h1, h2, h3 (by decide)⟩
+  exact ⟨hv, hb, hk (by decide) _ _ rfl rfl (by decide) (by decide)⟩
 
 /-- The ledgers the steps' witnesses use are the ones the global
 invariant's step lemmas carry: the drop's commit (`commitDec_mt`) from

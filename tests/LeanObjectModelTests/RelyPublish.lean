@@ -240,7 +240,7 @@ example : ∃ rd rd', ReaderAgrees (H.footOf 0x40) 0x40 rd rd' ∧ ¬ ReaderAgre
     split at e <;> simp_all
   · have hE : Encodes A (H.footOf 0x40) rd' := by rw [footOf_H]; exact hE
     exact (Interleaved.valueAt_rc_agrees (own := fun H₁ H₂ => H₂ = H₁) (hc := fun _ => 0)
-      (fun H₁ H₂ (e : H₂ = H₁) => by subst e; exact Rely.refl _ _) (.done _) boxed hE hag).1
+      (fun H₁ H₂ (e : H₂ = H₁) => by subst e; exact RelyStrict.refl _ _) (.done _) boxed hE hag).1
 
 end Spurious
 

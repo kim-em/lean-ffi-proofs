@@ -1107,6 +1107,155 @@ theorem commitS_ledger (rd : ByteReader) :
     rw [show (gS rd).pendRel 0x40 = 1 from rfl] at this
     revert this; decide
 
+/-! ### (ii) in a run of the global state: `GRun.valueAt`'s guard
+
+The commit above as another thread's step (`OtherStep`, `EnvStep.pending`)
+from a state of the discipline, the caller holding the `NF` references
+the frozen count records: a one-step `GRun`. `GRun.valueAt` applies,
+and the floor without its guard fails on it, the caller's references
+being `-LEAN_RC_STICKY`'s, at least `-LEAN_RC_STICKY_DROP`'s. -/
+
+open LeanObjectModelTests.BigTempSticky (Q)
+
+def callerF : Nat → Nat := heldOf [(0x40, NF)]
+
+def tF (rd : ByteReader) : RunState := ⟨gF rd, fun _ => 0, fun _ => False, fun _ => False⟩
+def tF' (rd : ByteReader) : RunState := ⟨gF' rd, fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem heapF_ne (rc : Int) {x : Nat} (h : x ≠ 0x40) : H rc x = none := by
+  cases e : H rc x with
+  | none => rfl
+  | some o => exact absurd (H_only rc x (by rw [e]; rfl)) h
+
+theorem disciplineF (rd : ByteReader) : Discipline Q callerF (tF rd) where
+  inv := invF rd
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show 0 + heldOf [(0x40, NF)] q ≤ heldOf [(0x40, NF + 1)] q
+    by_cases h : q = 0x40
+    · subst h; rw [heldOf_self, heldOf_self]; omega
+    · rw [heldOf_ne h, heldOf_ne h]; omega
+  committed q := by
+    rw [GState.markHeld_nil rfl]
+    show 0 + heldOf [(0x40, NF)] q + 0 + (if q = 0x40 then 1 else 0 : Nat) + 0 + 0 ≤
+      heldOf [(0x40, NF + 1)] q
+    by_cases h : q = 0x40
+    · subst h; rw [heldOf_self, heldOf_self]; simp
+    · rw [heldOf_ne h, heldOf_ne h]; simp [h]
+  pendWF := pendWF_F rd
+  pendPublic := GState.pendPublic_of_marks
+  ledgerWF := ledgerWF_F rd
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha _ _ := by subst ha; exact .root (by decide)
+  owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [tF, gF])
+  deletions := .empty rfl rfl
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_noWriters rfl fun _ _ => by simp [tF, gF]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  winNotQ _ _ _ _ h := by simp [tF, gF] at h
+
+/-- The commit, another thread's step. -/
+theorem envStepF (rd : ByteReader) :
+    OtherStep A [] Q callerF (fun q => if q = 0x40 then 1 else 0) (fun _ => 0) (tF rd) (tF' rd) where
+  step := .pending (commit_step rd) fun _ _ _ _ h => by simp [tF, tF', gF, gF'] at h
+  notCall := RunState.notCall_of_nil rfl rfl fun q => by
+    show (if q = 0x40 then 1 else 0 : Nat) + 0 + heldOf [(0x40, NF)] q ≤ heldOf [(0x40, NF + 1)] q
+    by_cases h : q = 0x40
+    · subst h; rw [heldOf_self, heldOf_self]; split <;> omega
+    · rw [heldOf_ne h, heldOf_ne h]; simp [h]
+  notPending := RunState.notPending_of_nil rfl rfl fun q => by
+    show (if q = 0x40 then 1 else 0 : Nat) + 0 + heldOf [(0x40, NF)] q ≤ heldOf [(0x40, NF + 1)] q
+    by_cases h : q = 0x40
+    · subst h; rw [heldOf_self, heldOf_self]; split <;> omega
+    · rw [heldOf_ne h, heldOf_ne h]; simp [h]
+  mine_eq := rfl
+  access x _ := by
+    by_cases h : x = 0x40
+    · subst h
+      refine .inr (.inr (.inr (.inr (.inr ⟨commit_step rd, .release 0 0x40, List.mem_singleton_self _,
+        by simp [tF, tF', gF, gF'], .root (.inl (by decide))⟩))))
+    · exact .inl (heapF_ne rF h)
+  stores x o' y hx' hlt := by
+    by_cases h : x = 0x40
+    · subst h; change H (rF + 1) 0x40 = some o' at hx'; cases hx'
+      simp [bx, LeanObjectModelTests.RelySteps.box, ObjBody.refs, ObjBody.fields] at hlt
+    · change H (rF + 1) x = some o' at hx'; rw [heapF_ne _ h] at hx'; cases hx'
+  notHeld x o ho h _ := by
+    change H rF x = some o at ho
+    have e := H_only rF x (by rw [ho]; rfl); subst e; cases ho; exact absurd h (by decide)
+  visibleGain x o _ _ ho _ _ h _ := by
+    change H rF x = some o at ho
+    have e := H_only rF x (by rw [ho]; rfl); subst e; cases ho; exact absurd h (by decide)
+  mineTok_eq := rfl
+  hfTok_eq := rfl
+  tokens _ h := by rcases h with h | h <;> exact h.elim
+  staleRule := OtherStep.staleRule_of fun _ _ _ _ => rfl
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  newReserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  writerFrame w hw _ := by change w ∈ ([] : List EdgeWriter) at hw; cases hw
+  callMarks := rfl
+  pend_eq := .inr (commit_step rd)
+  pendFrame op hop y hy := by
+    simp only [tF, gF, List.mem_singleton] at hop; subst hop
+    simp [PendingOp.keptAt, PendingOp.nodes] at hy
+
+/-- The one-step run. -/
+theorem runF (rd : ByteReader) :
+    GRun (OwnStep A [] Q callerF) (OtherStep A [] Q callerF) (fun _ => 0) (fun _ => 0) (tF rd) (tF' rd) :=
+  .env (envStepF rd) (.done _)
+
+theorem footprintF {a : Nat} (h : Footprint (H rF) 0x40 a) : a = 0x40 := by
+  induction h with
+  | root h => exact h.1
+  | edge _ ho hb ih =>
+    subst ih
+    change H rF 0x40 = some _ at ho; cases ho
+    simp [bx, LeanObjectModelTests.RelySteps.box, ObjBody.refs, ObjBody.fields, IsScalar] at hb
+
+theorem footprintF' {a : Nat} (h : Footprint (H (rF + 1)) 0x40 a) : a = 0x40 := by
+  induction h with
+  | root h => exact h.1
+  | edge _ ho hb ih =>
+    subst ih
+    change H (rF + 1) 0x40 = some _ at ho; cases ho
+    simp [bx, LeanObjectModelTests.RelySteps.box, ObjBody.refs, ObjBody.fields, IsScalar] at hb
+
+theorem footOfF : (H (rF + 1)).footOf 0x40 = H (rF + 1) := by
+  funext a
+  unfold LeanHeap.footOf
+  by_cases h : a = 0x40
+  · subst h
+    have hf : Footprint (H (rF + 1)) 0x40 0x40 := Reachable.root ⟨rfl, by decide⟩
+    simp [hf]
+  · rw [heapF_ne _ h]; split <;> rfl
+
+theorem publishedF : SafelyPublished A (H (rF + 1)) 0x40 LeanObjectModelTests.RelySteps.view := by
+  unfold SafelyPublished; rw [footOfF]
+  exact EncodesViewList.toView (S := [0x40]) (by decide) (by decide) fun _ h => .inl (by simp [h])
+
+theorem boxedF : LeanRepr.boxed (H rF) (7 : UInt64) 0x40 :=
+  ⟨by decide, (bx rF).1, rfl, rfl, rfl⟩
+
+/-- **`GRun.valueAt` on the run**, and the floor without its guard failing
+there: the caller's `NF` references are the count's at the start and one
+more than it at the end, and `NF` is not below `-LEAN_RC_STICKY_DROP`. -/
+theorem runF_valueAt (rd : ByteReader) :
+    ValueAt A LeanObjectModelTests.RelySteps.view 0x40 (7 : UInt64) ∧
+      (callerF 0x40 : Int) ≤ -(bx rF).1.rc ∧ ¬ (callerF 0x40 : Int) ≤ -(bx (rF + 1)).1.rc ∧
+      ¬ (callerF 0x40 : Int) < -Layout.rcStickyDrop := by
+  obtain ⟨hv, -, -⟩ := (runF rd).valueAt (disciplineF rd) (fun _ h => footprintF h) boxedF publishedF
+  exact ⟨hv, by decide, by decide, by decide⟩
+
 end LeanObjectModelTests.BigTempRelease
 
 /-! ## Two temporary pairs: a leak and a cancelled pair

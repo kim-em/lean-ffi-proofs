@@ -2416,12 +2416,18 @@ and its exit are on main.
     release's `+1`), the caller's floor holding unless its references
     already reach `-LEAN_RC_STICKY_DROP` (`RelyCount`, `GRun.valueAt`),
     and a frozen count stays in the never-freed band rather than frozen
-    (`GRun.frozen`, `FrozenStays`). RELAXRF-DROP (a stale relaxed load at
+    (`GRun.frozen`, `FrozenStays`). The atomic model keeps the floor
+    outright (`RelyCountStrict`, `RelyStrict`: its drops are whole,
+    `EnvRC.relyStrict`), so `Interleaved.valueAt_rc` and its corollaries
+    keep their conclusions, asking `RelyStrict` of the call's own steps.
+    RELAXRF-DROP (a stale relaxed load at
     `relCheck`) is open (PLAN.md decision 53). Excluded: the call's own
     drops and retains (OPSPLIT 3, 4), `getInc`'s split (OPSPLIT 2). Tests:
     `tests/LeanObjectModelTests/BigTemp.lean` (`BigTempRelease`: the
     commit as a `PendStep`, the old floor's, old `FrozenStays`' and old
-    undercount clause's counterexamples).
+    undercount clause's counterexamples, and the commit as a one-step
+    `GRun` from a state of the discipline, `GRun.valueAt` applying and
+    the unguarded floor failing on it, `runF_valueAt`).
   - Split marking (follow-up 4c; trusted definitions `GState.marks`,
     `Marking`, `MarkSplit`, `GState.Marked`, `GState.Reserved`,
     `GState.markHeld`, `GState.UnparkedReach`, `OtherAccessible`,
