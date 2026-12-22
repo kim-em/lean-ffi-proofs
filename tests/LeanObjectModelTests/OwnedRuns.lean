@@ -6,6 +6,7 @@ import LeanObjectModel
 import LeanObjectModelTests.OwnApply
 import LeanObjectModelTests.RelyRC
 import LeanObjectModelTests.Closure
+import LeanObjectModelTests.PendingEdge
 
 /-!
 # The owned footprint's premises, derived for a run of the call's own steps
@@ -36,6 +37,10 @@ as `some 7` through the application's output bytes
 (`ApplyAux.valueAt_kept`); over the application's run its footprint, an
 edge in it, is clean at the end and its owned footprint unchanged, and
 the field is read as `7` (`GRun.valueAt_field_run`).
+
+And on `PendingEdge`'s run (`GRun.callMut`'s), where the call updates in
+place a ref the caller lends it: the held box, protected by the call's
+own steps, is kept and read as `7` through the run's bytes.
 -/
 
 namespace LeanObjectModelTests.OwnedRuns
@@ -44,6 +49,12 @@ open LeanObjectModel LeanObjectModelTests LeanObjectModelTests.GlobalInv
 open LeanObjectModelTests.OwnApply LeanObjectModelTests.OwnNest
 
 private abbrev A : AddrProfile := .aarch64_va48
+
+/-- A run whose own steps protect what the other threads' steps do. -/
+theorem qid {Q : Nat → Prop} : ∀ a, Q a → Q a := fun _ h => h
+
+theorem qnone {Q : Nat → Prop} {hf : Nat → Nat} : ∀ a, Q a → ¬ Q a → 0 < hf a :=
+  fun _ h h' => absurd h h'
 
 /-- The box of `7` at 0x80, multi-threaded, one reference. -/
 def bx : Obj := RelyRC.box (-1)
@@ -294,11 +305,11 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
       Interleaved (Rely nQ nhf) (Rely nQ nhf) ns.g.V.heap σ₃.g.V.heap := by
   obtain ⟨c, p, σ₃, hrun, hV, -⟩ := nrun
   have hw : ¬ IsScalar 0x80 → 0 < nhf 0x80 := fun _ => by decide
-  obtain ⟨h1, h2, -, h4, -⟩ := hrun.ownedKept ndisc hw (fun _ => n_footQ)
-  obtain ⟨hv, hb, -⟩ := hrun.valueAt_owned_run ndisc nlaid hw (fun _ => n_footQ) n_boxed
+  obtain ⟨h1, h2, -, h4, -⟩ := hrun.ownedKept ndisc qid qnone hw (fun _ => n_footQ)
+  obtain ⟨hv, hb, -⟩ := hrun.valueAt_owned_run ndisc qid qnone nlaid hw (fun _ => n_footQ) n_boxed
   refine ⟨c, p, σ₃, hrun, h1, fun y x hy => (h2 y x hy).1, h4,
-    hrun.stale_owned ndisc hw (fun _ => n_footQ), hv, hb, by rw [hV]; decide, by rw [hV]; decide,
-    hrun.interleaved_rely ndisc⟩
+    hrun.stale_owned ndisc qid qnone hw (fun _ => n_footQ), hv, hb, by rw [hV]; decide, by rw [hV]; decide,
+    hrun.interleaved_rely ndisc qid qnone⟩
 
 /-- **`Interleaved.valueAt_on`'s step premises, derived**: the heap-level
 read of the box at the end of `nrun`, through a reader safely published
@@ -308,7 +319,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
       ValueAt A σ₃.g.rd 0x80 (7 : UInt64) := by
   obtain ⟨c, p, σ₃, hrun, -, -⟩ := nrun
   have hpub := hrun.safelyPublished_run ndisc nlaid (w := 0x80) fun _ => .of_held (by decide)
-  exact ⟨c, p, σ₃, hrun, (hrun.valueAt_interleaved ndisc (fun _ => n_footQ) n_boxed hpub).1⟩
+  exact ⟨c, p, σ₃, hrun, (hrun.valueAt_interleaved ndisc qid qnone (fun _ => n_footQ) n_boxed hpub).1⟩
 
 /-! ## A whole `lean_apply_n`, a held parent and its field
 
@@ -530,11 +541,76 @@ example (E : RuntimeEnv A) :
   refine ⟨h1, h2, by decide, ?_⟩
   obtain ⟨c, p, u, hrun, -, -, -, -⟩ := ApplyAux.nestRun 3 es (eApply' E) (eDom E) edisc elaid etoks
     eHargs
-  obtain ⟨-, -, -, hcl, hown⟩ := hrun.ownedKept edisc hw (fun _ => e_footQ)
+  obtain ⟨-, -, -, hcl, hown⟩ := hrun.ownedKept edisc qid qnone hw (fun _ => e_footQ)
   have hC₀ : OwnedFootprint es.g.V.heap es.g.L 0x80 0xC0 :=
     .edge (OwnedFootprint.root (by decide)) (o := par) rfl (by decide) trivial
-  obtain ⟨hv, -⟩ := hrun.valueAt_field_run edisc elaid hw (fun _ => e_footQ)
+  obtain ⟨hv, -⟩ := hrun.valueAt_field_run edisc qid qnone elaid hw (fun _ => e_footQ)
     (fun a ha => by rw [e_foot_C ha]; exact hC₀) e_boxedC
   exact ⟨c, p, u, hrun, hcl, (hown 0xC0).mpr hC₀, hv⟩
+
+/-! ## A run whose own step updates in place what the caller lends
+
+`PendingEdge`'s run (`GRun.callMut`'s): another thread rewrites its own
+box in place, then the call sets the single-threaded ref the caller
+lends it (`OwnStep.update`, outside the own steps' `Q₀`), while the
+multi-threaded box the caller holds (`Q₀`) has an increment pending for
+another thread's written edge. The box's owned footprint keeps its
+shapes and is clean, no `stale` entry from it, and it is read as `7`
+through the run's own bytes at the end, while the ref, protected by the
+other threads' steps (`Q`) but not by the call's, changed in place (no
+`Rely` step on it). -/
+
+theorem pV₀_wf : PendingEdge.V₀.WF A (readerOf PendingEdge.l) := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  have key : ∀ b ∈ PendingEdge.V₀.blocks,
+      ((LeanHeap.ofList PendingEdge.l b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ PendingEdge.l, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧
+        ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList PendingEdge.l b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [PendingEdge.V₀] at hq
+
+theorem p_laid : PendingEdge.s₀.Laid A PendingEdge.hf := pV₀_wf.laid.laidOff
+
+theorem p_hM : ∀ a, PendingEdge.Q a → ¬ PendingEdge.Q₀ a → 0 < PendingEdge.hf a := fun a hq hq₀ => by
+  rcases hq with rfl | rfl
+  · exact absurd rfl hq₀
+  · decide
+
+theorem p_foot {y : Nat} (h : Footprint PendingEdge.s₀.g.V.heap 0x40 y) : PendingEdge.Q₀ y := by
+  induction h with
+  | root h => exact h.1
+  | @edge b c o _ ho hm ih =>
+    subst ih
+    rw [show PendingEdge.s₀.g.V.heap 0x40 = some (RelySteps.box (-2)) by decide] at ho; cases ho
+    simp [RelySteps.box, ObjBody.refs, ObjBody.fields] at hm
+
+theorem p_boxed : LeanRepr.boxed PendingEdge.s₀.g.V.heap (7 : UInt64) 0x40 :=
+  ⟨by decide, (RelySteps.box (-2)).1, rfl, rfl, rfl⟩
+
+/-- **The derived forms over an in-place update of the call's**: the
+box's footprint kept and clean with no `stale` entry from it at the end,
+and the box read as `7` through the run's own bytes, while the ref the
+call updated in place changed (no `Rely` step on all of `Q`). -/
+example : (∀ a, OwnedFootprint PendingEdge.s₀.g.V.heap PendingEdge.s₀.g.L 0x40 a →
+      SameShape PendingEdge.s₀.g.V.heap PendingEdge.s₂.g.V.heap a) ∧
+    (∀ y x, OwnedFootprint PendingEdge.s₀.g.V.heap PendingEdge.s₀.g.L 0x40 y →
+      PendingEdge.s₂.g.L.count (.stale y x) = 0) ∧
+    FootClean PendingEdge.s₂.g.V.heap PendingEdge.s₂.g.L 0x40 ∧
+    ValueAt A PendingEdge.s₂.g.rd 0x40 (7 : UInt64) ∧
+    ¬ Rely PendingEdge.Q PendingEdge.hf PendingEdge.V₀.heap PendingEdge.V₂.heap := by
+  have hw : ¬ IsScalar 0x40 → 0 < PendingEdge.hf 0x40 := fun _ => by decide
+  have hQ₀ : ∀ a, PendingEdge.Q₀ a → PendingEdge.Q a := fun _ h => .inl h
+  obtain ⟨h1, h2, -, h4, -⟩ :=
+    PendingEdge.run.ownedKept PendingEdge.discipline₀ hQ₀ p_hM hw (fun _ => p_foot)
+  obtain ⟨hv, -⟩ := PendingEdge.run.valueAt_owned_run PendingEdge.discipline₀ hQ₀ p_hM p_laid hw
+    (fun _ => p_foot) p_boxed
+  exact ⟨h1, fun y x hy => (h2 y x hy).1, h4, hv, PendingEdge.not_rely⟩
 
 end LeanObjectModelTests.OwnedRuns

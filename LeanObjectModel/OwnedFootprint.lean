@@ -114,9 +114,9 @@ discipline at each step's start, which a `FrameSeg` (a frame only) does
 not keep (`EnvStep.stale_eq` itself asks less: a state in deletion
 shape, and a surviving source off the deletion list, protected or
 retained, which a bare `FrameSeg` run does not guarantee either).
-`FrameSeg` is for segments with no run of `OwnStep`s: forcing an
-unforced thunk, whose in-place writes to the thunk no `OwnStep` makes, an own step that
-changes a single-threaded object of `Q` (`OwnStep`'s `stQ`), and a word
+`FrameSeg` is for segments with no run of `OwnStep`s yet: forcing an
+unforced thunk (its in-place writes to the thunk, as `OwnStep.update`s,
+are a run still to be built), and a word
 the call sees with a `stale` edge (the discipline has no `stale` source
 the call may see off the deletion list, `Discipline.staleSource`; a
 clean field of such a parent is read at the heap level,
@@ -624,6 +624,7 @@ derived, for a word `w` the caller holds whose footprint it protects
   `w` reaches, and a field of it (`GRun.valueAt_owned_run`,
   `GRun.valueAt_field_run`, through `GRun.laid`), and for an application,
   its output bytes (`ApplyAux.valueAt_kept`);
+- the layout at the end (`GRun.laidMut`, through `Discipline.mono`);
 - at the heap level, the run projects onto an `Interleaved` run whose
   own and other steps are those of states of the discipline
   (`GRun.interleaved`), each a `Rely` step on `Q`, so
@@ -631,31 +632,63 @@ derived, for a word `w` the caller holds whose footprint it protects
 
 Under the discipline the owned footprint of a visible word is its
 physical footprint (`Discipline.ownedFootprint_iff`): a word with a
-`stale` edge, the case `FrameSeg` is for, is outside it. `FrameSeg`
-stays the form of a segment with no run of `OwnStep`s: forcing (its
-in-place writes to the thunk) and an own step that changes a
-single-threaded object of `Q` (`OwnStep`'s `stQ`). -/
+`stale` edge, the case `FrameSeg` is for, is outside it. The runs are
+`GRun.callMut`'s: the call's own steps protect `Q₀`, the other threads'
+steps and the discipline `Q`, the rest of `Q` objects the caller lends
+the call to update in place (`OwnStep.update`), so an own step that
+changes a single-threaded object the caller holds is covered; `Q₀ = Q`
+is `GRun.call`'s case. `FrameSeg` stays the form of a segment with no
+run of `OwnStep`s yet: forcing. -/
 
 section Derived
 
-variable {Q : Nat → Prop} {hf c p : Nat → Nat} {s₀ s' : RunState} {w : Nat}
+variable {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s₀ s' : RunState} {w : Nat}
+
+/-- The discipline for fewer protected objects: each of its conditions
+on `Q` is asked of each object of `Q`, or (`reserved`) says a reserved
+object is none of `Q`. -/
+theorem Discipline.mono {s : RunState} (hd : Discipline Q hf s) (hQ₀ : ∀ a, Q₀ a → Q a) :
+    Discipline Q₀ hf s :=
+  { hd with
+    committed := fun q hq => hd.committed q (hQ₀ q hq)
+    present := fun a hq => hd.present a (hQ₀ a hq)
+    notDeleting := fun a hq => hd.notDeleting a (hQ₀ a hq)
+    skipped := fun a o hq => hd.skipped a o (hQ₀ a hq)
+    undercount := fun a o d hq => hd.undercount a o d (hQ₀ a hq)
+    retained := fun a o hq => hd.retained a o (hQ₀ a hq)
+    owned := fun a o hq => hd.owned a o (hQ₀ a hq)
+    reserved := fun x hx => let ⟨h1, h2, h3⟩ := hd.reserved x hx; ⟨h1, fun h => h2 (hQ₀ x h), h3⟩ }
+
+/-- **The layout survives a run whose own steps protect fewer objects**
+(`GRun.callMut`'s runs: the call may update in place what the caller
+lends it, outside `Q₀`): `GRun.laid` for them. -/
+theorem GRun.laidMut (h : GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) c p s₀ s')
+    (hd : Discipline Q hf s₀) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hV : s₀.Laid A hf) : s'.Laid A hf := by
+  induction h with
+  | done => exact hV
+  | own hs _ ih => exact ih (hs.discipline_mut hQ₀ hM hd).2.1 (hs.laid (hd.mono hQ₀) hV)
+  | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.laid hd hV)
 
 /-- **What a run keeps of a word the caller holds**: from a state of the
 discipline, for `w` held by the caller (unless a tagged scalar) with its
-footprint protected, the shapes of its owned footprint at entry are
-kept to the end, no `stale` entry from it is on the ledger at the end
-(nor at entry), its footprint is clean at both ends, and its owned
-footprint at the end is the one at entry. This is the conclusion of
-`GRun.sameShape_owned`, with the other threads' side derived. -/
-theorem GRun.ownedKept (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s₀ s')
-    (hd : Discipline Q hf s₀) (hw : ¬ IsScalar w → 0 < hf w)
-    (hQ : ∀ a, Footprint s₀.g.V.heap w a → Q a) :
+footprint protected by the call's own steps (`Q₀`; the other threads'
+steps and the discipline protect `Q`, its rest objects the caller lends
+the call to update in place, `GRun.callMut`), the shapes of its owned
+footprint at entry are kept to the end, no `stale` entry from it is on
+the ledger at the end (nor at entry), its footprint is clean at both
+ends, and its owned footprint at the end is the one at entry. This is
+the conclusion of `GRun.sameShape_owned`, with the other threads' side
+derived. A run of `GRun.call` is the case `Q₀ = Q`. -/
+theorem GRun.ownedKept (h : GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) c p s₀ s')
+    (hd : Discipline Q hf s₀) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hw : ¬ IsScalar w → 0 < hf w) (hQ : ∀ a, Footprint s₀.g.V.heap w a → Q₀ a) :
     (∀ a, OwnedFootprint s₀.g.V.heap s₀.g.L w a → SameShape s₀.g.V.heap s'.g.V.heap a) ∧
       (∀ y x, OwnedFootprint s₀.g.V.heap s₀.g.L w y →
         s'.g.L.count (.stale y x) = 0 ∧ s₀.g.L.count (.stale y x) = 0) ∧
       FootClean s₀.g.V.heap s₀.g.L w ∧ FootClean s'.g.V.heap s'.g.L w ∧
       ∀ a, OwnedFootprint s'.g.V.heap s'.g.L w a ↔ OwnedFootprint s₀.g.V.heap s₀.g.L w a := by
-  obtain ⟨hd', -, -, -, hr⟩ := h.call hd
+  obtain ⟨hd', -, -, -, hr, -⟩ := h.callMut hd hQ₀ hM
   have hsh : ∀ a, Footprint s₀.g.V.heap w a → SameShape s₀.g.V.heap s'.g.V.heap a :=
     fun a ha => (hr a (hQ a ha)).1
   have hfw : ∀ a, Footprint s'.g.V.heap w a ↔ Footprint s₀.g.V.heap w a :=
@@ -676,25 +709,25 @@ theorem GRun.ownedKept (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s₀ s'
 /-- **`GRun.sameShape_owned`'s conclusion, for a run of the call's own
 steps among the other threads'**, with no premise on the other threads
 (`henv`): the discipline at entry, `w` held by the caller with its
-footprint protected. -/
-theorem GRun.sameShape_owned_run (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s₀ s')
-    (hd : Discipline Q hf s₀) (hw : ¬ IsScalar w → 0 < hf w)
-    (hQ : ∀ a, Footprint s₀.g.V.heap w a → Q a) :
+footprint protected by the call's own steps. -/
+theorem GRun.sameShape_owned_run (h : GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) c p s₀ s')
+    (hd : Discipline Q hf s₀) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hw : ¬ IsScalar w → 0 < hf w) (hQ : ∀ a, Footprint s₀.g.V.heap w a → Q₀ a) :
     (∀ a, OwnedFootprint s₀.g.V.heap s₀.g.L w a → SameShape s₀.g.V.heap s'.g.V.heap a) ∧
       ∀ y x, OwnedFootprint s₀.g.V.heap s₀.g.L w y →
         s'.g.L.count (.stale y x) ≤ s₀.g.L.count (.stale y x) := by
-  obtain ⟨h1, h2, -⟩ := h.ownedKept hd hw hQ
+  obtain ⟨h1, h2, -⟩ := h.ownedKept hd hQ₀ hM hw hQ
   exact ⟨h1, fun y x hy => by rw [(h2 y x hy).1]; exact Nat.zero_le _⟩
 
 /-- **The later ledger's bound (`hs`), derived**: at a state the run
 reaches, the `stale` entries on the edges of the entry owned footprint
 are no more than at entry (none at either). -/
-theorem GRun.stale_owned (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s₀ s')
-    (hd : Discipline Q hf s₀) (hw : ¬ IsScalar w → 0 < hf w)
-    (hQ : ∀ a, Footprint s₀.g.V.heap w a → Q a) :
+theorem GRun.stale_owned (h : GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) c p s₀ s')
+    (hd : Discipline Q hf s₀) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hw : ¬ IsScalar w → 0 < hf w) (hQ : ∀ a, Footprint s₀.g.V.heap w a → Q₀ a) :
     ∀ y x, OwnedFootprint s₀.g.V.heap s₀.g.L w y →
       s'.g.L.count (.stale y x) ≤ s₀.g.L.count (.stale y x) :=
-  (h.sameShape_owned_run hd hw hQ).2
+  (h.sameShape_owned_run hd hQ₀ hM hw hQ).2
 
 /-- **A frame from a state a run reaches keeps the entry owned
 footprint**: `GlobalFrame.sameShape_ownedFootprint` at the state `s₁` a
@@ -706,26 +739,45 @@ the call (`ext`) must still count `w` (`hext`): the run's `hf` says
 nothing of an unrelated frame's, and a frame with `ext` zero protects
 nothing. -/
 theorem GRun.sameShape_globalFrame {ext : Nat → Nat} {resv : List (Nat × Nat)} {V' : AllocView}
-    {rd' : ByteReader} {s₁ : RunState} (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s₀ s₁)
-    (hd : Discipline Q hf s₀) (hw : ¬ IsScalar w → 0 < hf w)
-    (hQ : ∀ a, Footprint s₀.g.V.heap w a → Q a) (hext : ¬ IsScalar w → 0 < ext w)
+    {rd' : ByteReader} {s₁ : RunState} (h : GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) c p s₀ s₁)
+    (hd : Discipline Q hf s₀) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hw : ¬ IsScalar w → 0 < hf w) (hQ : ∀ a, Footprint s₀.g.V.heap w a → Q₀ a)
+    (hext : ¬ IsScalar w → 0 < ext w)
     (hf' : GlobalFrame ext s₁.g.L resv s₁.g.V s₁.g.rd V' rd') :
     ∀ a, OwnedFootprint s₀.g.V.heap s₀.g.L w a → SameShape s₁.g.V.heap V'.heap a := by
-  obtain ⟨hsh, hs⟩ := h.sameShape_owned_run hd hw hQ
+  obtain ⟨hsh, hs⟩ := h.sameShape_owned_run hd hQ₀ hM hw hQ
   exact hf'.sameShape_ownedFootprint hext hs hsh
+
+/-- **A value whose footprint the call's own steps protect, read at the
+end through the run's own bytes**, for a word `u` visible at the end
+(`GRun.valueAt_run` for a run of `GRun.callMut`), the layout at entry
+asked. -/
+theorem GRun.valueAt_runMut {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α} {u : Nat}
+    (h : GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) c p s₀ s')
+    (hd : Discipline Q hf s₀) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hV : s₀.Laid A hf) (hu : ¬ IsScalar u → Visible hf s' u)
+    (hQ : ∀ a, Footprint s₀.g.V.heap u a → Q₀ a) (hx : LeanRepr.boxed s₀.g.V.heap x u) :
+    ValueAt A s'.g.rd u x ∧ LeanRepr.boxed s'.g.V.heap x u := by
+  obtain ⟨hd', -, -, -, hr, -⟩ := h.callMut hd hQ₀ hM
+  have hb := LeanRepr.boxed_rely (hr.mono hQ) hx
+  have hpub : SafelyPublished A s'.g.V.heap u s'.g.rd :=
+    .of_encodes (hd'.footEncodes_visible (h.laidMut hd hQ₀ hM hV) hu)
+  exact ⟨⟨s'.g.V.heap.footOf u, hpub,
+    LeanRepr.Local.frame (fun _ ha => LeanHeap.footOf_sameShape ha) hb⟩, hb⟩
 
 /-- **A value the caller holds, read at the end through the run's own
 bytes**: `GRun.valueAt_owned` with neither the other threads' side nor
-the reader's publication a premise (`GRun.valueAt_run_held`, the
-layout at entry asked instead), and the owned footprint kept. -/
+the reader's publication a premise (the layout at entry asked instead),
+and the owned footprint kept. -/
 theorem GRun.valueAt_owned_run {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α}
-    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s₀ s') (hd : Discipline Q hf s₀)
+    (h : GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) c p s₀ s') (hd : Discipline Q hf s₀)
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
     (hV : s₀.Laid A hf) (hw : ¬ IsScalar w → 0 < hf w)
-    (hQ : ∀ a, Footprint s₀.g.V.heap w a → Q a) (hx : LeanRepr.boxed s₀.g.V.heap x w) :
+    (hQ : ∀ a, Footprint s₀.g.V.heap w a → Q₀ a) (hx : LeanRepr.boxed s₀.g.V.heap x w) :
     ValueAt A s'.g.rd w x ∧ LeanRepr.boxed s'.g.V.heap x w ∧
       ∀ a, OwnedFootprint s'.g.V.heap s'.g.L w a ↔ OwnedFootprint s₀.g.V.heap s₀.g.L w a := by
-  obtain ⟨h1, h2, -⟩ := h.valueAt_run_held hd hV hw hQ hx
-  exact ⟨h1, h2, (h.ownedKept hd hw hQ).2.2.2.2⟩
+  obtain ⟨h1, h2⟩ := h.valueAt_runMut hd hQ₀ hM hV (fun hs => .of_held (hw hs)) hQ hx
+  exact ⟨h1, h2, (h.ownedKept hd hQ₀ hM hw hQ).2.2.2.2⟩
 
 /-- **A field of a value the caller holds, read at the end through the
 run's own bytes**: `GRun.valueAt_on`'s read, of a word `u` whose
@@ -733,59 +785,61 @@ footprint at entry is inside the owned footprint of `w` (a field `w`
 owns), with no premise on the other threads nor on the reader: `u` is
 visible at the end, reached from `w` along the kept shapes. -/
 theorem GRun.valueAt_field_run {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α} {u : Nat}
-    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s₀ s') (hd : Discipline Q hf s₀)
+    (h : GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) c p s₀ s') (hd : Discipline Q hf s₀)
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
     (hV : s₀.Laid A hf) (hw : ¬ IsScalar w → 0 < hf w)
-    (hQ : ∀ a, Footprint s₀.g.V.heap w a → Q a)
+    (hQ : ∀ a, Footprint s₀.g.V.heap w a → Q₀ a)
     (hfp : ∀ a, Footprint s₀.g.V.heap u a → OwnedFootprint s₀.g.V.heap s₀.g.L w a)
     (hx : LeanRepr.boxed s₀.g.V.heap x u) :
     ValueAt A s'.g.rd u x ∧ LeanRepr.boxed s'.g.V.heap x u := by
-  obtain ⟨hd', -, -, -, hr⟩ := h.call hd
+  obtain ⟨hd', -, -, -, hr, -⟩ := h.callMut hd hQ₀ hM
   have hsh : ∀ a, Footprint s₀.g.V.heap w a → SameShape s₀.g.V.heap s'.g.V.heap a :=
     fun a ha => (hr a (hQ a ha)).1
   have hvis : ¬ IsScalar u → Visible hf s' u := fun hns => by
     have hu : Footprint s'.g.V.heap w u :=
       Footprint.sameShape_mono hsh (hfp u (Reachable.root ⟨rfl, hns⟩)).footprint
     exact hd'.footprint_visible (.of_held (hw hu.nonscalar)) hu
-  obtain ⟨h1, h2, -⟩ := h.valueAt_run hd hV hvis (fun a ha => hQ a (hfp a ha).footprint) hx
-  exact ⟨h1, h2⟩
+  exact h.valueAt_runMut hd hQ₀ hM hV hvis (fun a ha => hQ a (hfp a ha).footprint) hx
 
 /-- **The heap-level form of a run**: a run of the call's own steps
 among the other threads', from a state of the discipline, projects onto
 an `Interleaved` run of its heaps whose own and other steps are those of
-states of the discipline; each is a `Rely` step on `Q`
+states of the discipline; each is a `Rely` step on `Q₀`
 (`GRun.interleaved_rely`), which gives `Interleaved.sameShape`'s premises
 with no ledger: at the heap level `EnvRC` picks each step's RC state
 afresh, the projection keeps the run's. -/
-theorem GRun.interleaved (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s₀ s')
-    (hd : Discipline Q hf s₀) :
+theorem GRun.interleaved (h : GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) c p s₀ s')
+    (hd : Discipline Q hf s₀) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
     Interleaved
-      (fun H₁ H₂ => ∃ c p t t', Discipline Q hf t ∧ OwnStep A Q hf c p t t' ∧
+      (fun H₁ H₂ => ∃ c p t t', Discipline Q hf t ∧ OwnStep A Q₀ hf c p t t' ∧
         t.g.V.heap = H₁ ∧ t'.g.V.heap = H₂)
       (fun H₁ H₂ => ∃ c p t t', Discipline Q hf t ∧ OtherStep A Q hf c p t t' ∧
         t.g.V.heap = H₁ ∧ t'.g.V.heap = H₂)
       s₀.g.V.heap s'.g.V.heap := by
   induction h with
   | done => exact .done _
-  | own hs _ ih => exact .own ⟨_, _, _, _, hd, hs, rfl, rfl⟩ (ih (hs.discipline hd).2.1)
+  | own hs _ ih =>
+    exact .own ⟨_, _, _, _, hd, hs, rfl, rfl⟩ (ih (hs.discipline_mut hQ₀ hM hd).2.1)
   | env hs _ ih => exact .env ⟨_, _, _, _, hd, hs, rfl, rfl⟩ (ih (hs.discipline hd).2.1)
 
-/-- Each step of the projected run is a `Rely` step on `Q`. -/
-theorem GRun.interleaved_rely (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s₀ s')
-    (hd : Discipline Q hf s₀) :
-    Interleaved (Rely Q hf) (Rely Q hf) s₀.g.V.heap s'.g.V.heap :=
-  (h.interleaved hd).mono
-    (fun _ _ ⟨_, _, _, _, ht, hs, e₁, e₂⟩ => e₁ ▸ e₂ ▸ (hs.discipline ht).1)
-    (fun _ _ ⟨_, _, _, _, ht, hs, e₁, e₂⟩ => e₁ ▸ e₂ ▸ (hs.discipline ht).1)
+/-- Each step of the projected run is a `Rely` step on `Q₀`. -/
+theorem GRun.interleaved_rely (h : GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) c p s₀ s')
+    (hd : Discipline Q hf s₀) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
+    Interleaved (Rely Q₀ hf) (Rely Q₀ hf) s₀.g.V.heap s'.g.V.heap :=
+  (h.interleaved hd hQ₀ hM).mono
+    (fun _ _ ⟨_, _, _, _, ht, hs, e₁, e₂⟩ => e₁ ▸ e₂ ▸ (hs.discipline_mut hQ₀ hM ht).1)
+    (fun _ _ ⟨_, _, _, _, ht, hs, e₁, e₂⟩ => e₁ ▸ e₂ ▸ ((hs.discipline ht).1.mono hQ₀))
 
 /-- **`Interleaved.valueAt_on` with its step premises derived**: a value
-whose footprint at entry is protected, read through a safely published
-reader at the end of the projected run. -/
+whose footprint at entry the call's own steps protect, read through a
+safely published reader at the end of the projected run. -/
 theorem GRun.valueAt_interleaved {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α} {u : Nat}
-    {rd : ByteReader} (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s₀ s')
-    (hd : Discipline Q hf s₀) (hfp : ∀ a, Footprint s₀.g.V.heap u a → Q a)
+    {rd : ByteReader} (h : GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) c p s₀ s')
+    (hd : Discipline Q hf s₀) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hfp : ∀ a, Footprint s₀.g.V.heap u a → Q₀ a)
     (hx : LeanRepr.boxed s₀.g.V.heap x u) (hpub : SafelyPublished A s'.g.V.heap u rd) :
     ValueAt A rd u x ∧ LeanRepr.boxed s'.g.V.heap x u :=
-  (h.interleaved_rely hd).valueAt_on (fun _ _ _ hr a ha => (hr a ha).1)
+  (h.interleaved_rely hd hQ₀ hM).valueAt_on (fun _ _ _ hr a ha => (hr a ha).1)
     (fun _ _ hr a ha => (hr a ha).1) hfp hx hpub
 
 /-- **An application among other threads keeps a value the caller
@@ -794,11 +848,11 @@ run `ApplyAux.nestRun` gives, whose code's runs are those `CodeRunsAt`
 gives for the contracts' outcomes, the other threads' steps inside them
 as those runs have them (an application traced from the interleaving
 the scheduler picks, its phases after the code from the code's own end,
-is not this: see STATUS.md); from a laid-out state of the discipline with well-formed
-tokens in which the call holds `f` and the arguments, a word `w` the
-caller holds whose footprint it protects keeps its shapes and its
-representation, and its value is read through the application's own
-output bytes `rd'`, with no publication premise. -/
+is not this: see STATUS.md); from a laid-out state of the discipline
+with well-formed tokens in which the call holds `f` and the arguments, a
+word `w` the caller holds whose footprint it protects keeps its shapes
+and its representation, and its value is read through the application's
+own output bytes `rd'`, with no publication premise. -/
 theorem ApplyAux.valueAt_kept {S : CodeSpecs} {E : RuntimeEnv A} {α : Type} [LeanRepr α]
     [LeanRepr.Local α] {x : α} {fuel : Nat} {σ : RunState} {f : Nat} {args : List Nat} {r : Nat}
     {V' : AllocView} {rd' : ByteReader}
@@ -810,8 +864,10 @@ theorem ApplyAux.valueAt_kept {S : CodeSpecs} {E : RuntimeEnv A} {α : Type} [Le
     ValueAt A rd' w x ∧ LeanRepr.boxed V'.heap x w ∧
       ∀ a, OwnedFootprint σ.g.V.heap σ.g.L w a → SameShape σ.g.V.heap V'.heap a := by
   obtain ⟨c, p, u, hrun, huV, hurd, -, -⟩ := ApplyAux.nestRun fuel σ h hdom hd hl ht hargs
-  obtain ⟨h1, h2, -⟩ := hrun.valueAt_owned_run hd hl hw hQ hx
-  have h3 := (hrun.ownedKept hd hw hQ).1
+  have hQ₀ : ∀ a, Q a → Q a := fun _ h => h
+  have hM : ∀ a, Q a → ¬ Q a → 0 < hf a := fun _ h h' => absurd h h'
+  obtain ⟨h1, h2, -⟩ := hrun.valueAt_owned_run hd hQ₀ hM hl hw hQ hx
+  have h3 := (hrun.ownedKept hd hQ₀ hM hw hQ).1
   subst huV hurd
   exact ⟨h1, h2, h3⟩
 
