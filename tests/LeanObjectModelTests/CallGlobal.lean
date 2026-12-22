@@ -1427,7 +1427,8 @@ An unforced thunk at 0x80 at a stuck count (`LEAN_RC_STUCK_ST`: unshared,
 as `ThunkForcePre` asks, and untracked), its closure at 0x40 at count 1,
 the slot's reference its only one, with a pending increment of the
 closure and a pending drop of it in the ledger (`1 = 1 - 1 + 1`). The
-thunk is a root the caller keeps. Before forcing, the slot's edge from
+thunk is a root the caller keeps, holding a reference to it (`tkExt1`,
+as forcing asks). Before forcing, the slot's edge from
 the untracked thunk keeps the closure (`Kept.edge`), so the premise
 holds (`tk_reads`). Forcing clears the slot and hands its reference to
 the call (`ThunkForce.cleared`), whose drop of it would free the
@@ -1458,29 +1459,36 @@ theorem tkThunk_at (rc : Int) : (tkView rc).heap 0x80 = some (tkHdr, .sealed .th
 /-- The thunk is unshared, as `ThunkForcePre` asks. -/
 example : Unshared tkHdr.rc := by decide
 
+/-- The references outside the call: the caller's to the thunk, which
+forcing asks of its root (`ThunkForce.cleared`'s `hG`); and, in the
+second fixture, one more to the closure. -/
+def tkExt1 : Nat → Nat := heldOf [(0x80, 1)]
+
+def tkExt2 : Nat → Nat := heldOf [(0x40, 1), (0x80, 1)]
+
+/-- The thunk, the read root, is held outside the call in both. -/
+example : ∀ g, g = 0x80 → 0 < tkExt1 g := fun g hg => by subst hg; decide
+
+example : ∀ g, g = 0x80 → 0 < tkExt2 g := fun g hg => by subst hg; decide
+
 /-- The counts are the global invariant's: the closure's 1 is the slot's
 reference with the ledger's net zero; with one reference outside the
-call, 2. -/
-example : GlobalInv (tkView 1) (fun _ => 0) (tkL ++ []) [] :=
-  ⟨globalCount_of_check (l := tkList 1) (hl := []) (by decide), fun _ h => nomatch h⟩
+call, 2 (the thunk's stuck count is untracked). -/
+example : GlobalInv (tkView 1) tkExt1 (tkL ++ []) [] :=
+  ⟨globalCount_of_check (l := tkList 1) (hl := [(0x80, 1)]) (by decide), fun _ h => nomatch h⟩
 
-example : GlobalInv (tkView 2) (single 0x40) (tkL ++ []) [] := by
-  have e : heldOf [(0x40, 1)] = single 0x40 := funext fun q => by
-    by_cases h : q = 0x40
-    · subst h; decide
-    · have hb : (q == 0x40) = false := by simpa using h
-      simp [heldOf, single, List.lookup, hb, h]
-  rw [← e]
-  exact ⟨globalCount_of_check (l := tkList 2) (hl := [(0x40, 1)]) (by decide), fun _ h => nomatch h⟩
+example : GlobalInv (tkView 2) tkExt2 (tkL ++ []) [] :=
+  ⟨globalCount_of_check (l := tkList 2) (hl := [(0x40, 1), (0x80, 1)]) (by decide),
+    fun _ h => nomatch h⟩
 
 /-- On the thunk's heap the slot's edge keeps the closure: the thunk is
 untracked (`Kept.untracked`) and its edge to the closure owning. -/
-theorem tk_kept : Kept (fun _ => 0) tkL [] (tkView 1).heap 0x40 :=
+theorem tk_kept : Kept tkExt1 tkL [] (tkView 1).heap 0x40 :=
   .edge (.untracked (o := tkThunk) rfl (by decide)) (tkThunk_at 1) (by decide) (by simp) (by decide)
 
 /-- The premise holds before forcing, the thunk among the roots. -/
 theorem tk_reads (rd : ByteReader) :
-    CallReads (· = 0x80) (fun _ => 0) tkL [] (CallState.entry [] (tkView 1) rd) :=
+    CallReads (· = 0x80) tkExt1 tkL [] (CallState.entry [] (tkView 1) rd) :=
   ⟨fun x hx _ _ => by
       simp only [tkL, List.mem_cons, List.not_mem_nil, or_false] at hx
       rcases hx with rfl | rfl <;> exact ⟨by simp [InFlight.src], fun _ h => by cases h⟩,
@@ -1491,7 +1499,7 @@ theorem tk_reads (rd : ByteReader) :
 
 /-- On the cleared heap nothing keeps it: no balance, a tracked count,
 and no object with an edge to it. -/
-theorem tk_not_kept : ¬ Kept (fun _ => 0) tkL [] (tkCleared 1).heap 0x40 := fun h => by
+theorem tk_not_kept : ¬ Kept tkExt1 tkL [] (tkCleared 1).heap 0x40 := fun h => by
   have hrefs : ∀ y oy, (tkCleared 1).heap y = some oy → oy.2.refs = [] := fun y oy hy => by
     by_cases e : y = 0x80
     · subst e
@@ -1517,7 +1525,7 @@ entry, the closure's reference now the call's: the pending increment is
 about the closure, which the call reads at a tracked count and nothing
 keeps. -/
 theorem tk_not_reads (rd : ByteReader) :
-    ¬ CallReads (· = 0x80) (fun _ => 0) tkL [] (CallState.entry [0x40, box 0] (tkCleared 1) rd) :=
+    ¬ CallReads (· = 0x80) tkExt1 tkL [] (CallState.entry [0x40, box 0] (tkCleared 1) rd) :=
   fun h => by
     have hc : (tkCleared 1).heap 0x40 = some (tkClo 1) := by
       simp [AllocView.setThunk, LeanHeap.set, tkView, tkList, LeanHeap.ofList]
@@ -1528,13 +1536,13 @@ theorem tk_not_reads (rd : ByteReader) :
     · exact tk_not_kept hk
 
 /-- **So `ThunkKeptOff` fails**, which the forcing theorems ask. -/
-example : ¬ ThunkKeptOff (fun _ => 0) tkL [] 0x80 (tkView 1) := fun h =>
+example : ¬ ThunkKeptOff tkExt1 tkL [] 0x80 (tkView 1) := fun h =>
   tk_not_kept (h _ _ _ (tkThunk_at 1) (.incPending 0x40) (by simp [tkL]) rfl (tkClo 1) rfl
     (by decide) tk_kept)
 
 /-- **With a reference outside the call it holds**: the closure is then
 kept by its root on both heaps (`ThunkKeptOff.of_slot`). -/
-example : ThunkKeptOff (single 0x40) tkL [] 0x80 (tkView 2) :=
+example : ThunkKeptOff tkExt2 tkL [] 0x80 (tkView 2) :=
   ThunkKeptOff.of_slot fun _ _ _ ht _ => by
     rw [tkThunk_at] at ht; cases ht; exact .root (by simp) (by decide)
 
@@ -1542,7 +1550,7 @@ example : ThunkKeptOff (single 0x40) tkL [] 0x80 (tkView 2) :=
 empty ledger, the closure kept only by the slot (`Kept.untracked` of
 the stuck thunk) is not kept after clearing, but `ThunkKeptOff` asks
 nothing of it. -/
-example : ThunkKeptOff (fun _ => 0) [] [] 0x80 (tkView 1) :=
+example : ThunkKeptOff tkExt1 [] [] 0x80 (tkView 1) :=
   fun _ _ _ _ _ hx => nomatch hx
 
 /-! ## Application with more edges than counts -/
