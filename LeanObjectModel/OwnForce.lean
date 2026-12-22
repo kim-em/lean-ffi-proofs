@@ -520,4 +520,21 @@ theorem ThunkGetOwn.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
   exact ⟨_, _, w, hrun.append hrun₂, hwV, hwrd, fun q => by rw [hwm, hum], by rw [hwhf, huhf], hwinv,
     hwi⟩
 
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `OtherStep.unshared_eq` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.unshared_eq : type_of% @OtherStep.unshared_eq := @OtherStep.unshared_eq
+
+/-- `Discipline.held_clean` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.held_clean : type_of% @Discipline.held_clean := @Discipline.held_clean
+
+/-- `Discipline.incDomain_held` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.incDomain_held : type_of% @Discipline.incDomain_held := @Discipline.incDomain_held
+
 end LeanObjectModel

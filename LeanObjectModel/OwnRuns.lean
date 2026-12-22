@@ -310,7 +310,8 @@ s'.g.CallIdle`): no step of it is one of the call's `lean_mark_mt`
 not idle). The phases' runs and a code's operations lifted from
 `CallStep` are such runs (their `…Idle` forms), so their composite is
 (`ApplyAux.nestRunIdle`): the call's own marking reserves and marks
-nothing along it (`GRun.callMutIdle`, `TRun.reserved_notQ_idle`). -/
+nothing along it (`GRun.callMutIdle`; for the reservations, `TRun.idle_posts` with
+`GState.CallIdle.not_callReserved` and `Discipline.reserved`). -/
 
 /-- Forgetting that the call is idle. -/
 theorem GRun.ofIdle {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
@@ -2728,5 +2729,40 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
             fun q => s.mine q + single r q - single f q - argRefs args q, mt, s.hfTok⟩ :=
   let ⟨hdr, fn, ar, fixed, ho, K, mt, hK, hmt, h⟩ := FixArgs.ownRunIdle (Ψ := Ψ) (env := env) s h hE hd hl ht hidle hargs hrel
   ⟨hdr, fn, ar, fixed, ho, K, mt, hK, hmt, h.mono (fun _ _ _ _ h => ⟨h.1.1, h.2⟩) (fun _ _ _ _ h => h)⟩
+
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `OtherStep.idle` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.idle : type_of% @OtherStep.idle := @OtherStep.idle
+
+/-- `Discipline.callAccessible_ref` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.callAccessible_ref : type_of% @Discipline.callAccessible_ref := @Discipline.callAccessible_ref
+
+/-- `Discipline.dropPreGlobal` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.dropPreGlobal : type_of% @Discipline.dropPreGlobal := @Discipline.dropPreGlobal
+
+/-- `Discipline.freeObjectPreGlobal` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.freeObjectPreGlobal : type_of% @Discipline.freeObjectPreGlobal := @Discipline.freeObjectPreGlobal
+
+/-- `Discipline.incDomain` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.incDomain : type_of% @Discipline.incDomain := @Discipline.incDomain
+
+/-- `Discipline.incDomain_root` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.incDomain_root : type_of% @Discipline.incDomain_root := @Discipline.incDomain_root
+
+/-- `Discipline.noSrc_of_mine` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.noSrc_of_mine : type_of% @Discipline.noSrc_of_mine := @Discipline.noSrc_of_mine
+
+/-- `Discipline.objAt_of_mine` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.objAt_of_mine : type_of% @Discipline.objAt_of_mine := @Discipline.objAt_of_mine
+
+/-- `Discipline.visible_of_touches` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.visible_of_touches : type_of% @Discipline.visible_of_touches := @Discipline.visible_of_touches
 
 end LeanObjectModel

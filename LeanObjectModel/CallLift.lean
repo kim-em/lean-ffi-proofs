@@ -1529,5 +1529,42 @@ theorem LegalRun.liftOwn_entry {xs : List Nat} {tr : List CallState} {u : CallSt
 
 end Entry
 
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `Discipline.callReads` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.callReads : type_of% @Discipline.callReads := @Discipline.callReads
+
+/-- `Discipline.callReads_at` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.callReads_at : type_of% @Discipline.callReads_at := @Discipline.callReads_at
+
+/-- `Discipline.callReads_lift` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.callReads_lift : type_of% @Discipline.callReads_lift := @Discipline.callReads_lift
+
+/-- `Discipline.hedge_kept` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.hedge_kept : type_of% @Discipline.hedge_kept := @Discipline.hedge_kept
+
+/-- `Discipline.hedge_of_writers` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.hedge_of_writers : type_of% @Discipline.hedge_of_writers := @Discipline.hedge_of_writers
+
+/-- `Discipline.hedge_of_writers_held` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.hedge_of_writers_held : type_of% @Discipline.hedge_of_writers_held := @Discipline.hedge_of_writers_held
+
+/-- `Discipline.keptBalance_le` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.keptBalance_le : type_of% @Discipline.keptBalance_le := @Discipline.keptBalance_le
+
+/-- `Discipline.kept_edge` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.kept_edge : type_of% @Discipline.kept_edge := @Discipline.kept_edge
+
+/-- `Discipline.noUndercount_of_tracked` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.noUndercount_of_tracked : type_of% @Discipline.noUndercount_of_tracked := @Discipline.noUndercount_of_tracked
+
+/-- `Discipline.no_zero_reset` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.no_zero_reset : type_of% @Discipline.no_zero_reset := @Discipline.no_zero_reset
 
 end LeanObjectModel

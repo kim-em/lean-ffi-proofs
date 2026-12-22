@@ -80,7 +80,6 @@ public import LeanObjectModel.CallLiftI
 public import LeanObjectModel.OwnApply
 public import LeanObjectModel.ApplyI
 public import LeanObjectModel.ApplyIRun
-public import LeanObjectModel.PDot
 public import LeanObjectModel.MarkPrivate
 public import LeanObjectModel.MarkSolo
 public import LeanObjectModel.OwnForce

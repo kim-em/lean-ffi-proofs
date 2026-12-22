@@ -785,4 +785,18 @@ theorem ThunkForceShared.Outcome.waiter {Q : Nat → Prop} {hf : Nat → Nat} {S
     (hr : r ≠ 0) (hkeep : 1 ≤ hf t ∨ hdr₀.rc = 0) : ThunkForceShared.Outcome A Ψ Q hf S E t r σ u :=
   ⟨hr, h.envOnly_mine, ⟨hdr, size, ht⟩, .inr ⟨⟨hdr₀, size₀, w, h₀, hsh, hkeep⟩, c, p, h⟩⟩
 
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `Discipline.protect` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.protect : type_of% @Discipline.protect := @Discipline.protect
+
+/-- `Discipline.protect_nonzero` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.protect_nonzero : type_of% @Discipline.protect_nonzero := @Discipline.protect_nonzero
+
 end LeanObjectModel

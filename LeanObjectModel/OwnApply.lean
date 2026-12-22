@@ -1362,9 +1362,11 @@ The trace is the model's witness run, the one `ApplyAux.nestRun` builds
 from the code runs `CodeRunsAt` supplies, which match each code call's
 outcome at its end, not the steps the closure's code executed: where
 along it a loan ends is the witness's, not necessarily the execution's.
-The general form of `ApplyAux.nestRunMut`, over the run `ApplyAux.nestRun`
-states (whose call's own marking may mark a lent object, `LentMark`);
-`nestRunMut` states the `InPlaceRun` of the idle-call witness. -/
+The `LentRun` form of `ApplyAux.nestRunMut`: the same existential
+witness (`ApplyAux.nestRun`'s, now the idle-call one), with a conclusion
+that admits the call's own marking of a lent object (`LentMark`), the
+form `GRun.callMut` gives for every run; `nestRunMut` states the
+witness's `InPlaceRun`. -/
 theorem ApplyAux.nestRunMutLent {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
@@ -1404,7 +1406,9 @@ built here has no marking walk (its phases' runs have none, and its
 code runs are lifted from `CallStep`, which has no marking operation),
 but its trace's steps are not stated so; for such an object the loan's
 outcome is `nestRunMutLent`'s `LoanTrace`.
-The general form of `ApplyAux.nestKept`, for an object of `Q₀`. -/
+The `Q₀` form of `ApplyAux.nestKept`: the same existential witness, with
+a premise (`Q₀ x`) under which its proof route holds of every own run at
+`(Q₀, Q)` (`TRun.reserved_notQ₀`), not only of the idle-call one. -/
 theorem ApplyAux.nestKeptLent {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
@@ -1434,8 +1438,9 @@ shared or not (`ApplyAux.nestKeptLent`'s premises but `hu`,
 trace and at the end; or live up to one of the run's own steps, which
 publishes it (`OwnStepPublishes`: a shared thunk's or ref's write whose
 consumed reference reaches it).
-The general form of `ApplyAux.nestKept_or_published`, for an object of
-`Q₀` (`TRun.reserved_notQ₀`). -/
+The `Q₀` form of `ApplyAux.nestKept_or_published`: the same existential
+witness, with a premise (`Q₀ x`) under which its proof route holds of
+every own run at `(Q₀, Q)` (`TRun.reserved_notQ₀`). -/
 theorem ApplyAux.nestKeptLent_or_published {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
@@ -1482,5 +1487,31 @@ theorem ApplyAux.nestLoan {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} 
     ApplyAux.nestRun (fun _ h => h) (fun _ h h' => absurd h h') fuel σ h hdom hd hl ht hidle hw
   obtain ⟨tr, htr, hlt⟩ := hrun.of_above.loan hd (fun _ h => h) fun _ h h' => absurd h h'
   exact ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, hlt⟩
+
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `OtherStep.frameBody` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.frameBody : type_of% @OtherStep.frameBody := @OtherStep.frameBody
+
+/-- `CodeRunsAt.run` under the dot name of `CodeRunsAtP`, at `P = ⊥`. -/
+theorem CodeRunsAtP.run : type_of% @CodeRunsAt.run := @CodeRunsAt.run
+
+/-- `CodeLiftsAt.codeRunsAt` under the dot name of `CodeLiftsAtP`, at `P = ⊥`. -/
+theorem CodeLiftsAtP.codeRunsAt : type_of% @CodeLiftsAt.codeRunsAt := @CodeLiftsAt.codeRunsAt
+
+/-- `CodeLiftsAt.iLiftsAt` under the dot name of `CodeLiftsAtP`, at `P = ⊥`. -/
+theorem CodeLiftsAtP.iLiftsAt : type_of% @CodeLiftsAt.iLiftsAt := @CodeLiftsAt.iLiftsAt
+
+/-- `ILiftsAt.codeRunIdle` under the dot name of `ILiftsAtP`, at `P = ⊥`. -/
+theorem ILiftsAtP.codeRunIdle : type_of% @ILiftsAt.codeRunIdle := @ILiftsAt.codeRunIdle
+
+/-- `ILiftsAt.codeRunsAt` under the dot name of `ILiftsAtP`, at `P = ⊥`. -/
+theorem ILiftsAtP.codeRunsAt : type_of% @ILiftsAt.codeRunsAt := @ILiftsAt.codeRunsAt
 
 end LeanObjectModel

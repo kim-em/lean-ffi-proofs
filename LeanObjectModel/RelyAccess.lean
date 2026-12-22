@@ -485,4 +485,30 @@ theorem TRun.balanced_protected_of_sub {Q : Nat → Prop} {hf : Nat → Nat} {W 
   TRun.balanced_protected hW hd
     (h.mono (fun _ _ _ _ hs => hs) fun _ _ _ _ hs => ⟨hs, fun b hb hq _ => absurd (hWQ b hb) hq⟩)
 
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `OtherStep.keeps_protected` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.keeps_protected : type_of% @OtherStep.keeps_protected := @OtherStep.keeps_protected
+
+/-- `OtherStep.keeps_reserved` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.keeps_reserved : type_of% @OtherStep.keeps_reserved := @OtherStep.keeps_reserved
+
+/-- `OtherStep.keeps_unreached` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.keeps_unreached : type_of% @OtherStep.keeps_unreached := @OtherStep.keeps_unreached
+
+/-- `OtherStep.stale` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.stale : type_of% @OtherStep.stale := @OtherStep.stale
+
+/-- `OtherStep.unreached` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.unreached : type_of% @OtherStep.unreached := @OtherStep.unreached
+
+/-- `Discipline.protected_seen` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.protected_seen : type_of% @Discipline.protected_seen := @Discipline.protected_seen
+
 end LeanObjectModel

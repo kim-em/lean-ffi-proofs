@@ -299,7 +299,8 @@ docs/TRUST.md), in the caller's frame: from `s`, one other threads'
 step (`OtherStep`, at the caller's frame `hf` and policy `Ψ`) to a
 state at each listed view and bytes, in order, to `u`; each listed
 entry is one step, a step leaving the view and bytes as they were
-included. At a write permission `Pw` (SC-2): the other threads' steps, the discipline and the code's lift at `Pw`; `ApplyGapTrace` is the instance at `Pw = ⊥`. -/
+included. At a write permission `Pw` (SC-2): each step an `OtherStepP` at `Pw`;
+`ApplyGapTrace` is the instance at `Pw = ⊥`. -/
 inductive ApplyGapTraceP (A : AddrProfile) (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf : Nat → Nat) :
     RunState → ApplyGap → RunState → Prop
   | nil (s : RunState) : ApplyGapTraceP A Ψ Q Pw hf s [] s
@@ -385,7 +386,9 @@ application's run reaches (`ApplyReady`). `False` at the three abort
 constructors (`underAbort`, `exactAbort`, `overAbort`), so an abort
 propagated through an over-application's `rest` is `False` where that
 constructor is reached, unless an earlier `ApplyReady` guard fails
-first; `ApplyAuxI.nestRun` asks a successful outcome. At a write permission `Pw` (SC-2): the other threads' steps, the discipline and the code's lift at `Pw`; `ApplyEnvSteps` is the instance at `Pw = ⊥`. -/
+first; `ApplyAuxI.nestRun` asks a successful outcome.
+At a write permission `Pw` (SC-2): the other threads' steps, the discipline
+and the code's lift at `Pw`; `ApplyEnvSteps` is the instance at `Pw = ⊥`. -/
 def ApplyEnvStepsP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat)
     (B : ApplyBoundaryPolicy) : RunState → Nat → List Nat → ApplyObsI Unit → Prop
   | σ, f, args, .scalar b after => ApplyGapTakeP A Ψ Q Pw hf B .dispatch b.before σ fun s =>
@@ -437,7 +440,9 @@ the code reach, `OverReturn` then running there (`OverExit`); and the
 continuation `P r u` at every state the steps before the round's
 return reach from the end its last phase or code leaves (`ApplyEnd`,
 the code's lifted end resumed): at the application's actual end. What a
-phase asks of its own interior is `ApplyDom`'s (each phase a batch). At a write permission `Pw` (SC-2): the other threads' steps, the discipline and the code's lift at `Pw`; `ApplyDomI` is the instance at `Pw = ⊥`. -/
+phase asks of its own interior is `ApplyDom`'s (each phase a batch).
+At a write permission `Pw` (SC-2): the other threads' steps, the discipline
+and the code's lift at `Pw`; `ApplyDomI` is the instance at `Pw = ⊥`. -/
 def ApplyDomIP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
     (E : RuntimeEnv A) (B : ApplyBoundaryPolicy) (P : Nat → RunState → Prop) :
     Nat → RunState → Nat → List Nat → Prop

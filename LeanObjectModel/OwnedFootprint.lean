@@ -723,4 +723,18 @@ theorem ApplyAux.valueAt_kept {S : CodeSpecs} {E : RuntimeEnv A} {P : Nat → Ru
 
 end Derived
 
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `Discipline.footClean` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.footClean : type_of% @Discipline.footClean := @Discipline.footClean
+
+/-- `Discipline.ownedFootprint_iff` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.ownedFootprint_iff : type_of% @Discipline.ownedFootprint_iff := @Discipline.ownedFootprint_iff
+
 end LeanObjectModel

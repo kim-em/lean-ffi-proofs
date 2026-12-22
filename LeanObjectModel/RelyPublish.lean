@@ -1532,4 +1532,21 @@ theorem GRun.valueAt_agrees {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : �
 
 end Run
 
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `OtherStep.laid` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.laid : type_of% @OtherStep.laid := @OtherStep.laid
+
+/-- `Discipline.footEncodes_visible` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.footEncodes_visible : type_of% @Discipline.footEncodes_visible := @Discipline.footEncodes_visible
+
+/-- `Discipline.footprint_visible` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.footprint_visible : type_of% @Discipline.footprint_visible := @Discipline.footprint_visible
+
 end LeanObjectModel

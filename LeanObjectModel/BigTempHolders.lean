@@ -500,4 +500,15 @@ theorem OwnStep.newHolder {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A �
   rw [(hF.ledger fun _ => False).stale (by rw [hq1]; rfl) y]
   exact hd.inv.1.stale_none hq0 y
 
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `OtherStep.keepHolder` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.keepHolder : type_of% @OtherStep.keepHolder := @OtherStep.keepHolder
+
 end LeanObjectModel

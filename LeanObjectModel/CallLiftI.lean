@@ -1419,4 +1419,54 @@ theorem IRun.iLifts (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : Lis
 
 end Restart
 
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `OtherStep.busy` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.busy : type_of% @OtherStep.busy := @OtherStep.busy
+
+/-- `OtherStep.tok_mem` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.tok_mem : type_of% @OtherStep.tok_mem := @OtherStep.tok_mem
+
+/-- `Discipline.callReads_of_at` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.callReads_of_at : type_of% @Discipline.callReads_of_at := @Discipline.callReads_of_at
+
+/-- `ILifts.fin` under the dot name of `ILiftsP`, at `P = ⊥`. -/
+theorem ILiftsP.fin : type_of% @ILifts.fin := @ILifts.fin
+
+/-- `ILifts.run` under the dot name of `ILiftsP`, at `P = ⊥`. -/
+theorem ILiftsP.run : type_of% @ILifts.run := @ILifts.run
+
+/-- `ILifts.trace` under the dot name of `ILiftsP`, at `P = ⊥`. -/
+theorem ILiftsP.trace : type_of% @ILifts.trace := @ILifts.trace
+
+/-- `ILifts.traceIdle` under the dot name of `ILiftsP`, at `P = ⊥`. -/
+theorem ILiftsP.traceIdle : type_of% @ILifts.traceIdle := @ILifts.traceIdle
+
+/-- `ILiftTrace.grun` under the dot name of `ILiftTraceP`, at `P = ⊥`. -/
+theorem ILiftTraceP.grun : type_of% @ILiftTrace.grun := @ILiftTrace.grun
+
+/-- `ILiftTrace.grun_own` under the dot name of `ILiftTraceP`, at `P = ⊥`. -/
+theorem ILiftTraceP.grun_own : type_of% @ILiftTrace.grun_own := @ILiftTrace.grun_own
+
+/-- `MarkSegment.at` under the dot name of `MarkSegmentP`, at `P = ⊥`. -/
+theorem MarkSegmentP.at : type_of% @MarkSegment.at := @MarkSegment.at
+
+/-- `MarkSegment.grun` under the dot name of `MarkSegmentP`, at `P = ⊥`. -/
+theorem MarkSegmentP.grun : type_of% @MarkSegment.grun := @MarkSegment.grun
+
+/-- `MarkSegment.iRun` under the dot name of `MarkSegmentP`, at `P = ⊥`. -/
+theorem MarkSegmentP.iRun : type_of% @MarkSegment.iRun := @MarkSegment.iRun
+
+/-- `MarkSegment.ret` under the dot name of `MarkSegmentP`, at `P = ⊥`. -/
+theorem MarkSegmentP.ret : type_of% @MarkSegment.ret := @MarkSegment.ret
+
+/-- `MarkFailSegment.permitted` under the dot name of `MarkFailSegmentP`, at `P = ⊥`. -/
+theorem MarkFailSegmentP.permitted : type_of% @MarkFailSegment.permitted := @MarkFailSegment.permitted
+
 end LeanObjectModel

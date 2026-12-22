@@ -395,4 +395,15 @@ theorem OwnStep.markMtCall_start {Q : Nat → Prop} {hf c p : Nat → Nat} {s s'
     ∃ w M, MarkMtCall.Inv s.g.V.heap w M s' ∧ ∃ o, s.g.V.heap w = some o ∧ isUnshared o.1.rc = true :=
   OwnStepM.markMtCall_start h hinv hidle hb
 
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `OtherStep.markMtCall` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.markMtCall : type_of% @OtherStep.markMtCall := @OtherStep.markMtCall
+
 end LeanObjectModel

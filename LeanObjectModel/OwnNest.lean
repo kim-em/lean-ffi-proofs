@@ -1572,4 +1572,21 @@ theorem OverCall.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunStat
     OverCall.nestRunIdle (Ψ := Ψ) (A := A) (k := k) s h ho hd hQ₀ hM hl ht hidle hargs hQf hex hws hdrop
   ⟨s₁, hOE, hV, hrd, hm, hmh, hL, hmk, hhf, hmt, hd₁, hl₁, ht₁, hr.ofIdle, hdc, hlc, hk⟩
 
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `OtherStep.resume` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.resume : type_of% @OtherStep.resume := @OtherStep.resume
+
+/-- `Discipline.callee` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.callee : type_of% @Discipline.callee := @Discipline.callee
+
+/-- `Discipline.mono` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.mono : type_of% @Discipline.mono := @Discipline.mono
+
 end LeanObjectModel
