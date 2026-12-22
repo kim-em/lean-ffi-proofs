@@ -950,14 +950,14 @@ example {G : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight}
     (hK : UntrackedSkips V.heap K) (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
     (hR : CallReads G (fun _ => 0) L D (CallState.entry (f :: args) V rd))
     (hap : Apply (fun _ => some copySpec) (.anyRoom A) f args V rd (.ok (r, V', rd'))) :
-    ∃ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧
-      GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (K ++ K₂)) D ∧
-      CallReads G (fun _ => 0) L D (CallState.entry [r] V' rd') ∧
+    ∃ R₂ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧
+      GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (R₂ ++ (K ++ K₂))) D ∧
+      CallReads G (fun _ => 0) (L ++ R₂) D (CallState.entry [r] V' rd') ∧
       (CallState.entry [r] V' rd').ReadsLaid A G [] := by
-  obtain ⟨K₂, h1, h2, -, h4, h5⟩ := Apply.globalInv copySpecs_legalLaid
+  obtain ⟨R₂, K₂, -, h1, h2, -, h4, h5⟩ := Apply.globalInv copySpecs_legalLaid
     (RuntimeEnv.packable_of_le _ (by decide)) (fun _ _ h _ hq => by cases h; exact (hq : False).elim) hG (fun _ => Nat.zero_le _) hargs hW h hK
     hrange hR hap
-  exact ⟨K₂, h1, h2, h4, h5⟩
+  exact ⟨R₂, K₂, h1, h2, h4, h5⟩
 
 /-- **`lean_thunk_get_own` over the global invariant**: the thunk is a
 reference the caller keeps, among the roots with the globals. -/
@@ -970,13 +970,13 @@ example {G : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight}
     (hR : CallReads (fun q => G q ∨ q = t) (fun _ => 0) L D (CallState.entry [] V rd))
     (hoff : ThunkKeptOff (fun _ => 0) L D t V)
     (hg : ThunkGetOwn (fun _ => some copySpec) (.anyRoom A) t V rd (.ok (r, V', rd'))) :
-    ∃ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧
-      GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (K ++ K₂)) D :=
+    ∃ R₂ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧
+      GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (R₂ ++ (K ++ K₂))) D :=
   by
-    obtain ⟨K₂, hK₂, hG₂, -⟩ := ThunkGetOwn.globalInv copySpecs_legalLaid
+    obtain ⟨R₂, K₂, -, hK₂, hG₂, -⟩ := ThunkGetOwn.globalInv copySpecs_legalLaid
       (RuntimeEnv.packable_of_le _ (by decide)) (fun _ _ h _ hq => by cases h; exact (hq : False).elim) hG (fun _ => Nat.zero_le _) hW
       (.inr rfl) h hK hrange hR hoff hg
-    exact ⟨K₂, hK₂, hG₂⟩
+    exact ⟨R₂, K₂, hK₂, hG₂⟩
 
 
 /-! ## A retain of an object at count 1 with an entry from it -/
@@ -1164,18 +1164,18 @@ theorem idSpecs_globals : ∀ fn spec, idSpecs fn = some spec → ∀ q, spec.gl
 the identity closure applied from the invariant, the premise trivial on
 the empty ledger; the return leaves the invariant on the freed closure,
 with the scalar result's (no) reference. -/
-example (E : RuntimeEnv A) : ∃ K₂,
+example (E : RuntimeEnv A) : ∃ R₂ K₂,
     Apply1 idSpecs E 0x40 (box 3) idView (readerOf idList)
       (.ok (box 3, idView.freeObj 0x40, readerOf idList)) ∧
-    GlobalInv (idView.freeObj 0x40) (fun q => 0 + resultRefs (box 3) q) ([] ++ ([] ++ K₂)) [] := by
+    GlobalInv (idView.freeObj 0x40) (fun q => 0 + resultRefs (box 3) q) ([] ++ (R₂ ++ ([] ++ K₂))) [] := by
   have hap := id_apply E (readerOf idList)
-  obtain ⟨K₂, -, hG, -⟩ := Apply.globalInv (B := fun _ => 0) idSpecs_legalLaid
+  obtain ⟨R₂, K₂, -, -, hG, -⟩ := Apply.globalInv (B := fun _ => 0) idSpecs_legalLaid
     (RuntimeEnv.packable_of_le E (by decide)) idSpecs_globals (fun _ h => h.elim) (fun _ => Nat.zero_le _)
     (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; decide)
     (CallState.ReadsLaid.of_laid (resv := []) id_entry3.wf.laid id_entry3.storage
       (fun _ h => by cases h) fun _ h => by cases h) id_inv
     (UntrackedSkips.nil _) (rcRange_of_wf id_entry3.wf) CallReads.nil hap
-  exact ⟨K₂, hap, hG⟩
+  exact ⟨R₂, K₂, hap, hG⟩
 
 /-- With no ledger from before the call, clearing a thunk's slot asks
 nothing (`ThunkKeptOff`, vacuously). -/
@@ -1217,11 +1217,11 @@ return**: the lazy thunk, a reference the caller keeps and the read
 root, forced from the invariant; the return leaves the invariant with
 the references outside the call as they were, the value stored in the
 thunk and returned borrowed. -/
-example (E : RuntimeEnv A) : ∃ V' rd' K₂,
+example (E : RuntimeEnv A) : ∃ V' rd' R₂ K₂,
     ThunkForce idSpecs E 0x80 lazyView (readerOf lazyList) (.ok (box 0, V', rd')) ∧
-    GlobalInv V' lazyExt ([] ++ ([] ++ K₂)) [] := by
+    GlobalInv V' lazyExt ([] ++ (R₂ ++ ([] ++ K₂))) [] := by
   obtain ⟨-, rd', hf, -⟩ := lazy_force E (readerOf lazyList)
-  obtain ⟨K₂, -, hG, -⟩ := ThunkForce.globalInv (R := (· = 0x80)) (B := fun _ => 0)
+  obtain ⟨R₂, K₂, -, -, hG, -⟩ := ThunkForce.globalInv (R := (· = 0x80)) (B := fun _ => 0)
     idSpecs_legalLaid (RuntimeEnv.packable_of_le E (by decide))
     (fun fn spec h q hq => (idSpecs_globals fn spec h q hq).elim)
     (fun g hg => by subst hg; decide) (fun _ => Nat.zero_le _)
@@ -1229,7 +1229,7 @@ example (E : RuntimeEnv A) : ∃ V' rd' K₂,
       (fun _ h => by cases h) fun _ h => by cases h) rfl lazy_inv
     (UntrackedSkips.nil _) (rcRange_of_wf lazy_entry.wf) CallReads.nil
     keptOff_nil hf
-  exact ⟨_, rd', K₂, hf, hG⟩
+  exact ⟨_, rd', R₂, K₂, hf, hG⟩
 
 /-! ## Forcing a thunk whose value is a heap object -/
 
@@ -1375,23 +1375,39 @@ theorem ctForced_not_owned {K : List InFlight} (hK : UntrackedSkips ctForced.hea
   simp only [hr] at hc
   omega
 
+/-- And with resets at untracked counts in the ledger too: none is
+about the string, at a tracked count. -/
+theorem ctForced_not_owned_resets {R K : List InFlight} (hR : UntrackedResets ctForced.heap R)
+    (hK : UntrackedSkips ctForced.heap K) (ext : Nat → Nat) :
+    ¬ GlobalInv ctForced (fun q => ext q + resultRefs 0x40 q) ([] ++ (R ++ ([] ++ K))) [] :=
+  fun h => by
+  obtain ⟨S, hS, hcount, -⟩ := h.1
+  have hc := hcount 0x40 (strObj 1) 1 ctForced_40 List.not_mem_nil (by decide)
+  have he := edgesFrom_pos_of_mem (hS.2 0xC0 (by rw [ctForced_C0]; rfl)) ctForced_C0
+    (a := 0x40) (by decide)
+  rw [List.nil_append, List.nil_append, ledgerAt_append, hR.ledgerAt_tracked ctForced_40 (by decide),
+    hK.ledgerAt_tracked ctForced_40 (by decide)] at hc
+  have hr : resultRefs 0x40 0x40 = 1 := by decide
+  simp only [hr] at hc
+  omega
+
 /-- **`ThunkForce.globalInv` on a heap value**: forcing the thunk from
 the invariant leaves it with the references outside the call as they
 were, the string's reference being the thunk's; one more, for the
 caller, fails (`ctForced_not_owned`). -/
-example (E : RuntimeEnv A) : ∃ rd' K₂,
+example (E : RuntimeEnv A) : ∃ rd' R₂ K₂,
     ThunkForce constSpecs E 0xC0 ctView (readerOf ctList) (.ok (0x40, ctForced, rd')) ∧
-    GlobalInv ctForced ctExt ([] ++ ([] ++ K₂)) [] ∧
-    ¬ GlobalInv ctForced (fun q => ctExt q + resultRefs 0x40 q) ([] ++ ([] ++ K₂)) [] := by
+    GlobalInv ctForced ctExt ([] ++ (R₂ ++ ([] ++ K₂))) [] ∧
+    ¬ GlobalInv ctForced (fun q => ctExt q + resultRefs 0x40 q) ([] ++ (R₂ ++ ([] ++ K₂))) [] := by
   obtain ⟨rd', hf⟩ := ct_force E (readerOf ctList)
-  obtain ⟨K₂, hK, hG, -⟩ := ThunkForce.globalInv (R := (· = 0xC0)) (B := fun _ => 0)
+  obtain ⟨R₂, K₂, hF, hK, hG, -⟩ := ThunkForce.globalInv (R := (· = 0xC0)) (B := fun _ => 0)
     constSpecs_legalLaid (RuntimeEnv.packable_of_le E (by decide))
     (fun fn spec h q hq => (constSpecs_globals fn spec h q hq).elim)
     (fun g hg => by subst hg; decide) (fun _ => Nat.zero_le _)
     (CallState.ReadsLaid.of_laid (resv := []) ct_entry.wf.laid ct_storage
       (fun _ h => by cases h) fun _ h => by cases h) rfl ct_inv
     (UntrackedSkips.nil _) (rcRange_of_wf ct_entry.wf) CallReads.nil ct_keptOff hf
-  exact ⟨rd', K₂, hf, hG, ctForced_not_owned hK _⟩
+  exact ⟨rd', R₂, K₂, hf, hG, ctForced_not_owned_resets hF hK _⟩
 
 /-- The owned view: the string retained for the caller. -/
 abbrev ctOwned : AllocView := { ctForced with heap := ctForced.heap.setRc 0x40 2 }
@@ -1412,18 +1428,18 @@ theorem ct_getOwn (E : RuntimeEnv A) (rd : ByteReader) :
 /-- **`ThunkGetOwn.globalInv` on a heap value**: the return leaves the
 invariant with the caller's reference to the string added, at its count
 of 2. -/
-example (E : RuntimeEnv A) : ∃ rd' K₂,
+example (E : RuntimeEnv A) : ∃ rd' R₂ K₂,
     ThunkGetOwn constSpecs E 0xC0 ctView (readerOf ctList) (.ok (0x40, ctOwned, rd')) ∧
-    GlobalInv ctOwned (fun q => ctExt q + resultRefs 0x40 q) ([] ++ ([] ++ K₂)) [] := by
+    GlobalInv ctOwned (fun q => ctExt q + resultRefs 0x40 q) ([] ++ (R₂ ++ ([] ++ K₂))) [] := by
   obtain ⟨rd', hg⟩ := ct_getOwn E (readerOf ctList)
-  obtain ⟨K₂, -, hG, -⟩ := ThunkGetOwn.globalInv (R := (· = 0xC0)) (B := fun _ => 0)
+  obtain ⟨R₂, K₂, -, -, hG, -⟩ := ThunkGetOwn.globalInv (R := (· = 0xC0)) (B := fun _ => 0)
     constSpecs_legalLaid (RuntimeEnv.packable_of_le E (by decide))
     (fun fn spec h q hq => (constSpecs_globals fn spec h q hq).elim)
     (fun g hg => by subst hg; decide) (fun _ => Nat.zero_le _)
     (CallState.ReadsLaid.of_laid (resv := []) ct_entry.wf.laid ct_storage
       (fun _ h => by cases h) fun _ h => by cases h) rfl ct_inv
     (UntrackedSkips.nil _) (rcRange_of_wf ct_entry.wf) CallReads.nil ct_keptOff hg
-  exact ⟨rd', K₂, hg, hG⟩
+  exact ⟨rd', R₂, K₂, hg, hG⟩
 
 /-! ## Forcing: what the closure slot alone keeps (`ThunkKeptOff`)
 
@@ -1737,7 +1753,7 @@ example (E : RuntimeEnv A) : ∃ K₂,
       fun x hx c _ _ _ _ _ => by
         simp only [stL, List.mem_singleton] at hx; subst hx; exact .inl rfl⟩
   have hW₀ := st_readsLaid
-  obtain ⟨K₂, -, hG, -, hR', hW⟩ := Apply.globalInv (B := fun _ => 0) idSpecs_legalLaid
+  obtain ⟨R₂, K₂, -, -, hG, -, hR', hW⟩ := Apply.globalInv (B := fun _ => 0) idSpecs_legalLaid
     (RuntimeEnv.packable_of_le E (by decide)) idSpecs_globals (fun _ h => h.elim) (fun _ => Nat.zero_le _)
     (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; decide) hW₀ st_inv
     (UntrackedSkips.nil _) stView_rcRange hR hap
