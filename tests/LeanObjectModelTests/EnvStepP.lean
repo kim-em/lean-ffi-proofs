@@ -28,7 +28,8 @@ is weakened by SC-2 (3) (`discipline_of_old`: its `reserved` and
 assuming it is stronger and one concluding it weaker; and strengthened by
 THREADLOCAL (its field `threadLocal`, which `discipline_of_old` now takes
 as a premise: a statement assuming it is weaker and one concluding it
-stronger).
+stronger). `EnvStepOld` has `EnvStepP.stale` too (OPSPLIT 2, after the
+write permission), so `envStep_iff` compares the permission alone.
 -/
 
 namespace LeanObjectModelTests.EnvStepP
@@ -42,6 +43,7 @@ variable {A : AddrProfile}
 inductive EnvStepOld (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) :
     (Nat → Nat) → (Nat → Nat) → GState → GState → Prop
   | prim {c p : Nat → Nat} {s s' : GState} : EnvPrim A c p s s' → EnvStepOld A Ψ Q hf c p s s'
+  | stale {c p : Nat → Nat} {s s' : GState} : EnvStale A c p s s' → EnvStepOld A Ψ Q hf c p s s'
   | mark {M : List Nat} {s s' : GState} : EnvMark A M s s'.V s'.rd s'.L → s'.held = s.held →
       s'.D = s.D → (∀ x ∈ M, ¬ Q x) → (∀ m ∈ M, ∀ x, s.L.count (.stale m x) = 0) →
       s'.dels = s.dels → s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks →
@@ -356,6 +358,7 @@ theorem envStep_iff {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {
   · intro h
     cases h with
     | prim h => exact .prim h
+    | stale h => exact .stale h
     | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 => exact .mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11
     | assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 =>
       exact .assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20
@@ -370,6 +373,7 @@ theorem envStep_iff {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {
   · intro h
     cases h with
     | prim h => exact .prim h
+    | stale h => exact .stale h
     | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 => exact .mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11
     | assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 =>
       exact .assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20

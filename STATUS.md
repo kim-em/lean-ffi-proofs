@@ -2631,10 +2631,37 @@ and its exit are on main.
     disjunct, forced: `acquire_of_pending_needs_window`), and
     `LedgerStep.negSrcless_back`/`LedgerStepD.negSrcless_back` (the
     skip premise relaxed to `LEAN_RC_STICKY_DROP`, a strengthening).
-    The other increments other threads make (`EnvPrim`'s whole
-    `lean_inc_ref_n`, an acquisition's `begin`, a writer's `resolve`)
-    still read the current count (the coarse RC contract, `PendStep`'s
-    docstring). Tests: `tests/LeanObjectModelTests/GetSplit.lean` (the
+    The other increments other threads make read stale counts too
+    (trusted definitions `IncAdjust`, `IncAdjusts`, `EnvStale`,
+    `EnvStepP.stale`, `PendStep.resolve`'s adjusted after-state,
+    `PendStep.begin`'s premise; device `LedgerStepS`): another thread's
+    primitive is an `EnvPrim` step at the current count, then its
+    increments' counts adjusted (`EnvStale`, `IncAdjusts`, relative to
+    the state before it): a stale pass makes a skip the step recorded
+    the write `rc - 1` (`IncAdjust.pass`), a stale skip undoes a write
+    into a `skippedInc` entry at a count its releases in flight leave at
+    `LEAN_RC_STICKY_DROP` or below (`IncAdjust.skip`); a writer's
+    `resolve` is adjusted the same way, and `begin` admits a count frozen
+    since its test (`LEAN_RC_STUCK_ST < rc < 0`). RELAXRF is closed for
+    other threads' increments: a whole `lean_inc_ref_n`'s stale pass and
+    stale skip (`StaleInc.envInc_pass`, `envSkip`), a resolution's stale
+    pass (`resolve_r`) and an array copy's element pass
+    (`CopyF.envCopy_pass`, through `EnvPrim` alone: `Prim.copyArray` and
+    `CopyArraySkips` unchanged) are steps of the relation, with the
+    global invariant (`EnvStepP.inv`), the frozen bound, `LedgerWF`
+    (`EnvStepP.ledger`, `GState.LedgerWF.step_bounded`), `KeepsBound`
+    and `KeepsSum` (`EnvStepP.keepsBound`, `keepsSum`) across each
+    (`envInc_keeps`, `envSkip_keeps`, `resolve_keeps`,
+    `CopyF.envCopy_keeps`). Statements that change: `EnvStepP.ledger`'s
+    and `EnvStep.ledger`'s first disjunct (`LedgerStepD` to
+    `LedgerStepS`, a `LedgerStepD` up to the skipped increments, forced:
+    `CopyF.envCopy_not_ledgerD`). The call's own increments (its
+    temporaries', `OwnStep`'s) still read the current count: OPSPLIT 3,
+    which reuses `IncAdjust` and `IncAdjusts`. Nothing here waits on
+    lean-verified-c-compiler's milestone 10: these are statements about
+    the model's interference relation, and what a compiled program's
+    runs are is that milestone's. Tests: `tests/LeanObjectModelTests/StaleInc.lean`,
+    `tests/LeanObjectModelTests/GetSplit.lean` (the
     only reference at `-1` through a persistent ref lending itself,
     opened, checked and committed with the invariant and the records
     well formed, `open₁`, `check₁`, `commit₁`, `inv₀` to `inv₃`,

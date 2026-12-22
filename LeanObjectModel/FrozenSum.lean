@@ -296,6 +296,8 @@ theorem EnvStepP.keepsSum {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat �
   | pending h => exact h.keepsSum
   | prim h =>
     exact .of_band (by obtain ⟨_, hm⟩ := h.1.rcMove; exact hm.keepsBand) (pl h.pend h.dels h.marks)
+  | stale h =>
+    exact .of_band (by obtain ⟨_, hm⟩ := h.rcMove; exact hm.keepsBand) (pl h.pend h.dels h.marks)
   | mark hm => exact .of_band hm.keepsBand (pl (by assumption) (by assumption) (by assumption))
   | assumed _ _ _ _ _ _ _ _ _ _ _ _ hrc =>
     refine .of_band (fun a o o' ho ho' _ _ => ?_) (pl (by assumption) (by assumption) (by assumption))

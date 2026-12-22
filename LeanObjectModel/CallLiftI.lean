@@ -97,6 +97,7 @@ theorem EnvStepP.lists {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → N
     (s'.raw = s.raw ∧ s'.resv = s.resv) ∨ AllocStep A c p s s' := by
   cases h with
   | prim h => exact .inl h.store
+  | stale h => exact .inl h.store
   | mark _ _ _ _ _ _ hraw hresv => exact .inl ⟨hraw, hresv⟩
   | assumed _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hraw hresv => exact .inl ⟨hraw, hresv⟩
   | write _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hraw hresv => exact .inl ⟨hraw, hresv⟩

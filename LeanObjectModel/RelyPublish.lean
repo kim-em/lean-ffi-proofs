@@ -172,6 +172,32 @@ theorem AllocView.LaidOff.scratch {X : Nat → Prop} {V : AllocView} {rd rd' : B
   · exact hW x b (e ▸ hx)
   · exact (hw x e).2
 
+/-- A stale test's adjustment, a count write to a value in range, keeps
+the layout. -/
+theorem IncAdjust.rcUpdate {H₀ : LeanHeap} {L₀ : List InFlight} {pr : Nat → Nat} {D : List Nat}
+    {V V' : AllocView} {rd rd' : ByteReader} {L L' : List InFlight}
+    (h : IncAdjust A H₀ L₀ pr D V rd L V' rd' L') :
+    ∃ a r, RcUpdate (fun _ => r) a V rd V' rd' ∧ Layout.intMin ≤ r ∧ r ≤ Layout.intMax := by
+  have h1 : Layout.intMin ≤ Layout.rcStuckSt := by decide
+  have h2 : (0 : Int) ≤ Layout.intMax := by decide
+  obtain ⟨c, oc, -, hc, ⟨hV', -, hn, hs, -, hw, hb⟩ | ⟨hV', -, hs, hn, -, -, hw, hb⟩⟩ := h.shape
+  · exact ⟨c, _, ⟨oc, hc, hV', hw, hb⟩, by omega, by omega⟩
+  · exact ⟨c, _, ⟨oc, hc, hV', hw, hb⟩, by omega, by omega⟩
+
+theorem IncAdjust.laid {H₀ : LeanHeap} {L₀ : List InFlight} {pr : Nat → Nat} {D : List Nat}
+    {V V' : AllocView} {rd rd' : ByteReader} {L L' : List InFlight} {X : Nat → Prop}
+    (h : IncAdjust A H₀ L₀ pr D V rd L V' rd' L') (hV : V.LaidOff A X rd) : V'.LaidOff A X rd' := by
+  obtain ⟨_, r, hu, h1, h2⟩ := h.rcUpdate
+  exact hV.rcUpdate hu fun _ _ _ => ⟨h1, h2⟩
+
+/-- Stale tests' adjustments keep the layout. -/
+theorem IncAdjusts.laid {H₀ : LeanHeap} {L₀ : List InFlight} {pr : Nat → Nat} {D : List Nat}
+    {V V' : AllocView} {rd rd' : ByteReader} {L L' : List InFlight} {X : Nat → Prop}
+    (h : IncAdjusts A H₀ L₀ pr D V rd L V' rd' L') (hV : V.LaidOff A X rd) : V'.LaidOff A X rd' := by
+  induction h with
+  | refl => exact hV
+  | tail _ h₁ ih => exact h₁.laid (ih hV)
+
 /-- Every primitive keeps the layout, by its contract, whatever the
 exceptions. -/
 theorem Prim.laid {X : Nat → Prop} {c p : Nat → Nat} {s : GState} {V' : AllocView}
@@ -353,8 +379,8 @@ theorem PendStep.laidOff {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p
       (fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega))
       (fun hX _ => absurd (.inr rfl) hX)
     exact hl.mono fun b (hb : X b ∨ b = w.dst) => hb.imp_right fun e => ⟨_, hmem', e⟩
-  | resolve _ _ _ _ _ _ _ _ _ _ hinc =>
-    exact (hV.incRefN hinc).mono fun _ h => .inl h
+  | resolve _ _ _ _ _ _ _ _ _ _ hinc _ hadj =>
+    exact (hadj.laid (hV.incRefN hinc)).mono fun _ h => .inl h
   | finish _ _ _ _ _ hV' hrd => rw [hV', hrd]; exact hV.mono fun _ h => .inl h
   | begin _ _ _ _ _ _ _ hV' hrd => rw [hV', hrd]; exact hV.mono fun _ h => .inl h
   | @commit _ _ a n l o _ _ _ ho hrc hk _ _ hinc =>
@@ -562,6 +588,9 @@ theorem EnvStepP.laidOff {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat →
   cases h with
   | pending h => exact .inr (.inr h)
   | prim h => exact .inl fun _ hV => (h.1.laid hV).mono fun _ h => .inl h
+  | stale h =>
+    obtain ⟨g₁, hg, ha, -⟩ := h
+    exact .inl fun _ hV => (ha.laid (hg.1.laid hV)).mono fun _ h => .inl h
   | mark hm _ _ _ _ => exact .inl fun _ hV => (hm.laid hV).mono fun _ h => .inl h
   | assumed _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl => exact .inr (.inl hl)
   | @write _ _ _ _ x o b hx hsw _ _ _ hV' _ _ _ _ _ _ _ _ _ hw ho =>
@@ -936,6 +965,9 @@ theorem EnvStepP.tokens {P : Nat → Prop} {X Q : Nat → Prop} {hf c p : Nat �
     s'.TokensOK := by
   cases h with
   | prim h => exact ht.keep h.store.1 h.store.2 (h.1.pending_eq hV)
+  | stale h =>
+    obtain ⟨g₁, hg, ha, -⟩ := id h
+    exact ht.keep h.store.1 h.store.2 (by rw [ha.blocks.2]; exact hg.1.pending_eq hV)
   | mark hm _ _ _ _ _ hraw hresv => exact ht.keep hraw hresv hm.pending_eq
   | assumed _ _ _ _ _ _ _ _ _ _ _ hp _ _ _ _ hraw hresv => exact ht.keep hraw hresv hp
   | write _ _ _ _ _ hV' _ _ _ _ _ _ _ _ _ _ _ hraw hresv =>
@@ -1067,6 +1099,20 @@ theorem RcUpdate.pendKept {V V' : AllocView} {X : Nat → Prop} {rd rd' : ByteRe
     ∀ q ∈ V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = rd x := by
   obtain ⟨o, ho, -, hw, -⟩ := h
   exact hV.pendKept_obj ho (by have := (hV.1.ok ho).2; omega) hw
+
+/-- Stale tests' adjustments, count writes, keep the bytes of every pending
+block. -/
+theorem IncAdjusts.pendKept {H₀ : LeanHeap} {L₀ : List InFlight} {pr : Nat → Nat} {D : List Nat}
+    {V V' : AllocView} {rd rd' : ByteReader} {L L' : List InFlight} {X : Nat → Prop}
+    (h : IncAdjusts A H₀ L₀ pr D V rd L V' rd' L') (hV : V.LaidOff A X rd) :
+    ∀ q ∈ V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = rd x := by
+  induction h with
+  | refl => exact fun _ _ _ _ _ => rfl
+  | tail h₀ h₁ ih =>
+    intro q hq x hx1 hx2
+    obtain ⟨_, _, hu, -⟩ := h₁.rcUpdate
+    rw [RcUpdate.pendKept (h₀.laid hV) hu q (by rw [h₀.blocks.2]; exact hq) x hx1 hx2]
+    exact ih hV q hq x hx1 hx2
 
 /-- A drop keeps the bytes of every pending block: it writes counts and
 frees objects with their allocation records. -/
@@ -1205,7 +1251,11 @@ theorem PendStep.pendKept {c p : Nat → Nat} {s s' : GState} {X : Nat → Prop}
       (Nat.le_refl _) fun x hx => hw x (by simp only [Obj.extent, Layout.offSize, Layout.arrayDataOff] at hx ⊢; omega)
   | @store _ _ w hd cap xs a _ hcur hheap hlen _ _ _ _ _ _ _ _ _ _ _ _ _ hw _ _ _ hsz =>
     exact hV.pendKept_obj hheap (Nat.le_refl _) fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega)
-  | resolve _ _ _ _ _ _ _ _ _ _ hinc => exact RcUpdate.pendKept (f := fun rc => incRefN rc _) hV hinc
+  | resolve _ _ _ _ _ _ _ _ _ _ hinc _ hadj =>
+    intro q hq x h1 h2
+    obtain ⟨_, _, hV₁, -⟩ := id hinc
+    rw [hadj.pendKept (hV.incRefN hinc) q (by rw [hV₁]; exact hq) x h1 h2]
+    exact RcUpdate.pendKept (f := fun rc => incRefN rc _) hV hinc q hq x h1 h2
   | finish _ _ _ _ _ _ hrd => exact fun _ _ _ _ _ => by rw [hrd]
   | begin _ _ _ _ _ _ _ _ hrd => exact fun _ _ _ _ _ => by rw [hrd]
   | commit _ _ _ _ _ _ _ hinc => exact RcUpdate.pendKept hV hinc
@@ -1278,6 +1328,11 @@ theorem EnvStepP.pendWrites {P : Nat → Prop} {X Q : Nat → Prop} {hf c p : Na
     fun hall => ⟨0, 0, .inr s.V.apart_zero, fun b hb _ => hall b hb⟩
   cases h with
   | prim h => exact none (h.1.pendKept hV)
+  | stale h =>
+    obtain ⟨g₁, hg, ha, -⟩ := h
+    refine none fun q hq x h1 h2 => ?_
+    rw [ha.pendKept (hg.1.laid hV) q (by rw [hg.1.pending_eq hV]; exact hq) x h1 h2]
+    exact hg.1.pendKept hV q hq x h1 h2
   | mark hm => exact none (hm.pendKept hV)
   | assumed _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hpb => exact none hpb
   | write hx _ _ _ _ _ _ _ _ _ _ _ _ _ _ hw => exact none (hV.pendKept_obj hx (Nat.le_refl _) hw)

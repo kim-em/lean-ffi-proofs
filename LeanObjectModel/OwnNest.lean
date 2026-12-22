@@ -163,6 +163,7 @@ theorem EnvStepP.frame_mono {P : Nat → Prop} {Ψ' : RetPolicy} {Q Q' : Nat →
     EnvStepP A Ψ Q P hf c p s s' := by
   cases h with
   | prim h => exact .prim h
+  | stale h => exact .stale h
   | pending h hq => exact .pending h fun x w b l hc hx => hq x w b l hc (hQ x hx)
   | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
     exact .mark h1 h2 h3 (fun x hx hq => h4 x hx (hQ x hq)) h5 h6 h7 h8 h9 h10 h11

@@ -11,6 +11,7 @@ public import LeanObjectModel.Laid
 public import LeanObjectModel.Mark
 public import LeanObjectModel.RelyRC
 public import LeanObjectModel.RelySkips
+public import LeanObjectModel.StaleInc
 
 /-!
 # The runtime's RC primitives as interference, and calls among them (milestone 5)
@@ -1322,6 +1323,19 @@ theorem GState.pendRel_map_refGet {g g' : GState} {x w : Nat} {b b' : WinPhase} 
       · rfl
   rw [e]
 
+/-- Resolving an edge writer keeps the releases in flight. -/
+theorem GState.pendRel_map_writer {g g' : GState} {w w' : EdgeWriter}
+    (hp : g'.pend = g.pend.map (fun op => if op = .writer w then .writer w' else op))
+    (hd : g'.dels = g.dels) (hm : g'.marks = g.marks) (a : Nat) : g'.pendRel a = g.pendRel a := by
+  unfold GState.pendRel; rw [hp, hd, hm, List.map_map]
+  have e : ((fun op : PendingOp => op.releases a) ∘
+      fun op => if op = .writer w then .writer w' else op) = fun op => op.releases a :=
+    funext fun op => by
+      simp only [Function.comp]; split
+      · next e => rw [e]; rfl
+      · rfl
+  rw [e]
+
 /-- The threads with a release in flight, likewise. -/
 theorem GState.releasers_congr {g g' : GState} (hp : g'.pend = g.pend) (hd : g'.dels = g.dels)
     (hm : g'.marks.map (·.rel) = g.marks.map (·.rel)) : g'.releasers = g.releasers := by
@@ -2505,6 +2519,118 @@ def EnvPrim (A : AddrProfile) (c p : Nat → Nat) (s s' : GState) : Prop :=
 
 theorem EnvPrim.inv {c p : Nat → Nat} {s s' : GState} (h : EnvPrim A c p s s') : s'.Inv := h.2.2.2.1
 
+/-- **Another thread's primitive whose increments' relaxed tests read stale
+counts** (trusted, docs/TRUST.md; RELAXRF, OPSPLIT 2): the primitive as an
+`EnvPrim` step to `g₁`, the counts its increments touched then adjusted
+(`IncAdjusts`, relative to the state before it: a skip it recorded made
+the write a stale pass makes, a write it made undone into the skip a stale
+skip records), nothing else changed. A whole increment (`lean_inc_ref_n`),
+an array copy's or `ensure_exclusive`'s element increments: each relaxed
+test may read a count older than the one its add lands on. -/
+def EnvStale (A : AddrProfile) (c p : Nat → Nat) (s s' : GState) : Prop :=
+  ∃ g₁ : GState, EnvPrim A c p s g₁ ∧
+    IncAdjusts A s.V.heap s.L s.pendRel s.D g₁.V g₁.rd g₁.L s'.V s'.rd s'.L ∧
+    s'.held = g₁.held ∧ s'.D = g₁.D ∧ s'.dels = g₁.dels ∧ s'.raw = g₁.raw ∧ s'.resv = g₁.resv ∧
+    s'.marks = g₁.marks ∧ s'.pend = g₁.pend
+
+namespace EnvStale
+
+variable {c p : Nat → Nat} {s s' : GState}
+
+theorem inv (h : EnvStale A c p s s') : s'.Inv := by
+  obtain ⟨g₁, hp, ha, hh, hD, -⟩ := h
+  obtain ⟨hG, hb⟩ := hp.2.2.2.1
+  rw [hp.2.2.1] at hG hb
+  unfold GState.Inv GlobalInv; rw [hh, hD, hp.2.2.1, hp.2.1, ha.blocks.1]
+  rw [hp.2.1] at hG; exact ⟨ha.globalCount hG, hb⟩
+
+theorem held (h : EnvStale A c p s s') : s'.held = (fun q => s.held q + p q - c q) := by
+  obtain ⟨g₁, hp, -, hh, -⟩ := h; rw [hh, hp.2.1]
+
+theorem D (h : EnvStale A c p s s') : s'.D = s.D := by
+  obtain ⟨g₁, hp, -, -, hD, -⟩ := h; rw [hD, hp.2.2.1]
+
+theorem dels (h : EnvStale A c p s s') : s'.dels = s.dels := by
+  obtain ⟨g₁, hp, -, -, -, hd, -⟩ := h; rw [hd, hp.2.2.2.2.1]
+
+theorem store (h : EnvStale A c p s s') : s'.raw = s.raw ∧ s'.resv = s.resv := by
+  obtain ⟨g₁, hp, -, -, -, -, hr, hv, -⟩ := h; rw [hr, hv]; exact ⟨hp.2.2.2.2.2.1, hp.2.2.2.2.2.2.1⟩
+
+theorem marks (h : EnvStale A c p s s') : s'.marks = s.marks := by
+  obtain ⟨g₁, hp, -, -, -, -, -, -, hm, -⟩ := h; rw [hm, hp.2.2.2.2.2.2.2.1]
+
+theorem pend (h : EnvStale A c p s s') : s'.pend = s.pend := by
+  obtain ⟨g₁, hp, -, -, -, -, -, -, -, hq⟩ := h; rw [hq, hp.2.2.2.2.2.2.2.2]
+
+/-- The adjustments' blocks: the step's, as `Prim`'s. -/
+theorem blocks (h : EnvStale A c p s s') :
+    ∃ g₁ : GState, EnvPrim A c p s g₁ ∧ s'.V.blocks = g₁.V.blocks ∧ s'.V.pending = g₁.V.pending := by
+  obtain ⟨g₁, hp, ha, -⟩ := h; exact ⟨g₁, hp, ha.blocks⟩
+
+end EnvStale
+
+/-- Adjustments keep whether a count is shared: they move only a
+multi-threaded count above `LEAN_RC_STUCK_ST`, and keep it there. -/
+theorem IncAdjusts.isUnshared_eq {H₀ : LeanHeap} {L₀ : List InFlight} {pr : Nat → Nat}
+    {D : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {L L' : List InFlight}
+    (h : IncAdjusts A H₀ L₀ pr D V rd L V' rd' L') (x : Nat) {o o' : Obj}
+    (ho : V.heap x = some o) (ho' : V'.heap x = some o') : isUnshared o'.1.rc = isUnshared o.1.rc := by
+  by_cases hf : 0 ≤ o.1.rc ∨ o.1.rc ≤ Layout.rcStuckSt
+  · rw [h.fixed x ho hf ho']
+  · rcases h.rc_bound x ho ho' with rfl | ⟨-, hn, hs, -⟩
+    · rfl
+    · have h1 : ¬ 0 < o'.1.rc := by omega
+      have h2 : ¬ o'.1.rc ≤ Layout.rcStuckSt := by omega
+      have h3 : ¬ 0 < o.1.rc := by omega
+      have h4 : ¬ o.1.rc ≤ Layout.rcStuckSt := by omega
+      simp [isUnshared, h1, h2, h3, h4]
+
+
+/-- **A primitive's count moves, its increments' stale tests adjusted, are
+count moves**: an adjusted count stays multi-threaded above
+`LEAN_RC_STUCK_ST`, at or below the count before the step if that was at
+`LEAN_RC_STICKY_DROP` or below (`IncAdjusts.rc_bound`). -/
+theorem RCMove.incAdjusts {H₀ : LeanHeap} {L₀ : List InFlight} {pr : Nat → Nat} {D : List Nat}
+    {V₁ V' : AllocView} {rd₁ rd' : ByteReader} {L₁ L' : List InFlight} {fresh : Nat → Prop}
+    (hm : RCMove H₀ V₁.heap fresh) (ha : IncAdjusts A H₀ L₀ pr D V₁ rd₁ L₁ V' rd' L') :
+    RCMove H₀ V'.heap fresh := by
+  refine ⟨fun c hc hf => (ha.none_iff c).2 (hm.1 c hc hf), fun c o hc h0 => ?_,
+    fun c o o' hc hc' => ?_⟩
+  · have e := hm.2.1 c o hc h0; rw [hc] at e
+    cases e' : V'.heap c with
+    | none => rw [(ha.none_iff c).1 e'] at e; cases e
+    | some o' => rw [ha.fixed c e (.inl (by omega)) e', hc]
+  · obtain ⟨o₁, e₁⟩ := ha.some_of hc'
+    obtain ⟨hb₁, hmv₁⟩ := hm.2.2 c o o₁ hc e₁
+    obtain ⟨r, rfl⟩ := ha.body c e₁ hc'
+    refine ⟨by rw [hb₁], fun hn => ?_⟩
+    obtain ⟨hn₁, hs₁, hd₁⟩ := hmv₁ hn
+    rcases ha.rc_bound c e₁ hc' with e | ⟨-, hn', hs', hb'⟩
+    · rw [e]; exact ⟨hn₁, hs₁, hd₁⟩
+    · refine ⟨hn', .inr hs', fun hsd => ?_⟩
+      rcases hb' with hb' | ⟨o₀, h0, hle⟩
+      · have := hd₁ hsd; omega
+      · rw [hc] at h0; cases h0; exact hle
+
+namespace EnvStale
+
+variable {c p : Nat → Nat} {s s' : GState}
+
+/-- A stale primitive's count moves are count moves (`RCMove.incAdjusts`). -/
+theorem rcMove (h : EnvStale A c p s s') : ∃ fresh, RCMove s.V.heap s'.V.heap fresh := by
+  obtain ⟨g₁, hp, ha, -⟩ := h
+  obtain ⟨f, hm⟩ := hp.1.rcMove
+  exact ⟨f, hm.incAdjusts ha⟩
+
+/-- A stale primitive shares nothing new. -/
+theorem noNewShared (h : EnvStale A c p s s') : NoNewShared s.V.heap s'.V.heap := by
+  obtain ⟨g₁, hp, ha, -⟩ := h
+  intro r o' ho' hu
+  obtain ⟨o₁, e₁⟩ := ha.some_of ho'
+  exact hp.1.noNewShared r o₁ e₁ (by rw [← ha.isUnshared_eq r e₁ ho']; exact hu)
+
+end EnvStale
+
 theorem EnvPrim.dels {c p : Nat → Nat} {s s' : GState} (h : EnvPrim A c p s s') :
     s'.dels = s.dels := h.2.2.2.2.1
 
@@ -3162,6 +3288,109 @@ theorem LedgerStepD.negSrcless_back {S : Nat → Prop} {L L' : List InFlight} {H
     · obtain ⟨b, rfl⟩ := h₂ _ hx; simp [InFlight.weight] at hxw
     · cases hxs
 
+
+theorem LedgerStep.heap {L L' : List InFlight} {H H' : LeanHeap} (h : LedgerStep R L L' H)
+    (hn : ∀ x, H' x = none ↔ H x = none) : LedgerStep R L L' H' := by
+  rcases h with h | ⟨q, e, hq⟩
+  · exact .inl h
+  · exact .inr ⟨q, e, (hn q).2 hq⟩
+
+theorem LedgerStepD.heap {S : Nat → Prop} {L L' : List InFlight} {H H' : LeanHeap}
+    (h : LedgerStepD R S L L' H) (hn : ∀ x, H' x = none ↔ H x = none) : LedgerStepD R S L L' H' := by
+  rcases h with h | h
+  · exact .inl (h.heap hn)
+  · exact .inr h
+
+/-- A source-less entry of negative weight after a `LedgerStepD`, not a
+skipped increment, about an object outside `R`, was there before it. -/
+theorem LedgerStepD.mem_back {S : Nat → Prop} {L L' : List InFlight} {H' : LeanHeap}
+    (h : LedgerStepD R S L L' H') {a : Nat} (ha : ¬ R a) {x : InFlight} (hx : x ∈ L')
+    (hxa : x.target = a) (hxs : x.src = none) (hxw : x.weight < 0)
+    (hk : ∀ b, x ≠ .skippedInc b) : x ∈ L := by
+  rcases h with (⟨L₂, rfl, h₂⟩ | ⟨q, rfl, -⟩) | ⟨L₂, y, z, -, rfl, h₂⟩
+  · rcases List.mem_append.mp hx with hx | hx
+    · exact hx
+    · rcases h₂ _ hx with ⟨b, rfl⟩ | ⟨b, rfl⟩ | ⟨b, d, rfl, hR⟩
+      · simp [InFlight.weight] at hxw
+      · exact absurd rfl (hk b)
+      · cases hxa; exact absurd hR ha
+  · exact (List.mem_filter.mp hx).1
+  · simp only [List.mem_append, List.mem_singleton] at hx
+    rcases hx with (hx | hx) | rfl
+    · exact hx
+    · obtain ⟨b, rfl⟩ := h₂ _ hx; simp [InFlight.weight] at hxw
+    · cases hxs
+
+/-- **A `LedgerStepD` up to the skipped increments** (another thread's
+primitive whose increments' relaxed tests read stale counts, `EnvStale`):
+every entry but the skipped increments counted as after a `LedgerStepD`,
+and no skipped increment fewer than before (a stale pass drops only one
+the step recorded). -/
+def LedgerStepS (R S : Nat → Prop) (L L' : List InFlight) (H' : LeanHeap) : Prop :=
+  ∃ L₁, LedgerStepD R S L L₁ H' ∧ (∀ x, (∀ b, x ≠ .skippedInc b) → L'.count x = L₁.count x) ∧
+    ∀ b, L.count (.skippedInc b) ≤ L'.count (.skippedInc b)
+
+/-- A `LedgerStepD` records no fewer skipped increments. -/
+theorem LedgerStepD.skippedInc_le {S : Nat → Prop} {L L' : List InFlight} {H' : LeanHeap}
+    (h : LedgerStepD R S L L' H') (b : Nat) : L.count (.skippedInc b) ≤ L'.count (.skippedInc b) := by
+  have hy : (InFlight.skippedInc b).src = none := rfl
+  rcases h with (⟨L₂, rfl, -⟩ | ⟨q, rfl, -⟩) | ⟨L₂, y, z, -, rfl, -⟩
+  · rw [List.count_append]; omega
+  · rw [List.count_filter (by simp [hy])]; exact Nat.le_refl _
+  · rw [List.count_append, List.count_append]; omega
+
+theorem LedgerStepD.toS {S : Nat → Prop} {L L' : List InFlight} {H' : LeanHeap}
+    (h : LedgerStepD R S L L' H') : LedgerStepS R S L L' H' :=
+  ⟨L', h, fun _ _ => rfl, h.skippedInc_le⟩
+
+namespace LedgerStepS
+
+variable {S : Nat → Prop} {L L' : List InFlight} {H' : LeanHeap}
+
+theorem incPending (h : LedgerStepS R S L L' H') (a : Nat) :
+    L'.count (.incPending a) = L.count (.incPending a) := by
+  obtain ⟨L₁, h₁, hc, -⟩ := h; rw [hc _ fun _ e => by cases e]; exact h₁.incPending a
+
+theorem edgeInc (h : LedgerStepS R S L L' H') (r a : Nat) :
+    L'.count (.edgeInc r a) = L.count (.edgeInc r a) := by
+  obtain ⟨L₁, h₁, hc, -⟩ := h; rw [hc _ fun _ e => by cases e]; exact h₁.edgeInc r a
+
+theorem stale (h : LedgerStepS R S L L' H') {y : Nat} (hy : (H' y).isSome) (hyS : ¬ S y) (z : Nat) :
+    L'.count (.stale y z) = L.count (.stale y z) := by
+  obtain ⟨L₁, h₁, hc, -⟩ := h; rw [hc _ fun _ e => by cases e]; exact h₁.stale hy hyS z
+
+theorem stale_le (h : LedgerStepS R S L L' H') {y : Nat} (hy : (H' y).isSome) (z : Nat) :
+    L.count (.stale y z) ≤ L'.count (.stale y z) := by
+  obtain ⟨L₁, h₁, hc, -⟩ := h; rw [hc _ fun _ e => by cases e]; exact h₁.stale_le hy z
+
+theorem reset (h : LedgerStepS R S L L' H') {a : Nat} (ha : ¬ R a) {d : Int}
+    (hx : .reset a d ∈ L') : .reset a d ∈ L := by
+  obtain ⟨L₁, h₁, hc, -⟩ := h
+  refine h₁.reset ha (List.count_pos_iff.mp ?_)
+  rw [← hc _ fun _ e => by cases e]; exact List.count_pos_iff.mpr hx
+
+/-- `LedgerStepD.negSrcless_back` up to the skipped increments, those
+bounded by the step's (`hsk`). -/
+theorem negSrcless_back (h : LedgerStepS R S L L' H')
+    (hsk : ∀ b o, L.count (.skippedInc b) < L'.count (.skippedInc b) → H' b = some o →
+      o.1.rc ≤ Layout.rcStickyDrop) {a : Nat} (ha : ¬ R a)
+    {o : Obj} (ho : H' a = some o) (hrc : Layout.rcStickyDrop < o.1.rc) :
+    ∀ x ∈ L', x.target = a → x.src = none → x.weight < 0 → x ∈ L := by
+  intro x hx hxa hxs hxw
+  obtain ⟨L₁, h₁, hc, -⟩ := h
+  by_cases hk : ∃ b, x = .skippedInc b
+  · obtain ⟨b, rfl⟩ := hk
+    cases hxa
+    refine Classical.byContradiction fun hn => ?_
+    have hlt : L.count (.skippedInc b) < L'.count (.skippedInc b) := by
+      rw [List.count_eq_zero_of_not_mem hn]; exact List.count_pos_iff.mpr hx
+    exact absurd (hsk b o hlt ho) (Int.not_le.mpr hrc)
+  · have hk' : ∀ b, x ≠ .skippedInc b := fun b e => hk ⟨b, e⟩
+    have hx₁ : x ∈ L₁ := List.count_pos_iff.mp (by rw [← hc x hk']; exact List.count_pos_iff.mpr hx)
+    exact h₁.mem_back ha hx₁ hxa hxs hxw hk'
+
+end LedgerStepS
+
 /-- Skips of drops alone record no skipped increment. -/
 theorem SkipsUntracked.of_drops {L L₂ : List InFlight} {H' : LeanHeap}
     (h : ∀ x ∈ L₂, ∃ c, x = .skippedDrop c) : SkipsUntracked L (L ++ L₂) H' := by
@@ -3364,6 +3593,26 @@ theorem Prim.skipsUntracked {c p : Nat → Nat} {s : GState} {V' : AllocView} {r
       rw [h1 hrc, List.append_nil]; exact .refl _ _
     · next hrc => exact CopyArraySkips.skipsUntracked (hcp hrc) hext hrange hm hS
 
+/-- **A stale primitive's ledger**: the primitive's `LedgerStep` up to the
+skipped increments, those it records bounded: one the primitive records
+at an untracked count (`Prim.skipsUntracked`), one a stale skip records at
+a count its releases in flight leave at `LEAN_RC_STICKY_DROP` or below
+(`IncAdjusts.skips`). -/
+theorem EnvStale.ledger {c p : Nat → Nat} {s s' : GState} (h : EnvStale A c p s s') :
+    LedgerStepS (fun _ => False) (· ∈ s.D) s.L s'.L s'.V.heap ∧ s.SkipsBounded s' := by
+  obtain ⟨g₁, hp, ha, -, -, hd, -, -, hm, hq⟩ := h
+  have hD₁ : LedgerStepD (fun _ => False) (· ∈ s.D) s.L g₁.L g₁.V.heap := .inl hp.1.ledger
+  refine ⟨⟨g₁.L, hD₁.heap fun x => ha.none_iff x,
+    fun x hx => ha.count_other hx, fun b => ha.count_ge b (hD₁.skippedInc_le b)⟩, fun a o hlt ho => ?_⟩
+  have hpr : s'.pendRel = s.pendRel := by
+    funext a; simp only [GState.pendRel, hq, hp.pend, hd, hp.dels, hm, hp.marks]
+  by_cases hl : g₁.L.count (.skippedInc a) < s'.L.count (.skippedInc a)
+  · exact .inr (by rw [hpr]; exact ha.skips a ho hl)
+  · obtain ⟨o₁, e₁⟩ := ha.some_of ho
+    have h1 := hp.1.skipsUntracked a o₁ (by omega) e₁
+    have h2 := ha.rc_sub_count a e₁ ho
+    exact .inl (by omega)
+
 /-! ## Edge writers' steps -/
 
 /-- A fill's first store takes the pointer argument's reference
@@ -3393,7 +3642,10 @@ An acquisition, `lean_inc_ref_n(o, n)`'s multi-threaded path for
 again before each chunk):
 - `begin`: the check `lean_is_unstuck_mt(o)` reads the count of `a`, off
   the deletion list, and finds it multi-threaded and above
-  `LEAN_RC_STICKY`; the thread, reading `a` from its lender `l`
+  `LEAN_RC_STICKY`; that test is relaxed and may read a count older than
+  the state's, which may since have frozen (RELAXRF, OPSPLIT 2), so the
+  step asks only that the state's count be multi-threaded and above
+  `LEAN_RC_STUCK_ST`; the thread, reading `a` from its lender `l`
   (`Lender.OK`, through no unforced thunk's closure slot,
   `GState.NoClosureLender`: compiled code reads a thunk only through its
   value), acquires `n` references not yet counted: `n`
@@ -3450,7 +3702,10 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   `lean_inc_n(v, sz - 1)`), as one `lean_inc_ref_n` of the count it finds
   (`IncRefN`, as `Prim.incRefN`; a chunked huge increment is one step
   too): their `edgeInc` entries go, and the references the count does not
-  take are `skippedInc` entries (`incSkipped`);
+  take are `skippedInc` entries (`incSkipped`), then adjusted for the
+  relaxed test's stale reads as another thread's primitive's are
+  (`IncAdjusts`, RELAXRF, OPSPLIT 2: a skip made a stale pass's write, a
+  write undone into a stale skip);
 - `getOpen`, `getInc`, `getCheck`, `getCommit`, `getSkip`, `getClose`: a `lean_st_ref_get` on a shared ref
   `x` whose slot holds `w` (`ref_maybe_mt`'s branch, io.cpp:1531-1546),
   at a shared count, multi-threaded or persistent (`lean_st_ref_get` does
@@ -3578,17 +3833,20 @@ other threads may do around the call.
 
 Not over-approximations but the coarse RC contract's, as for `Prim`'s whole
 steps: a writer's `resolve` is one `IncRefN`, its check and its adds one
-step, so two copies' checks of one element at `LEAN_RC_STICKY + 1` both
-passing before either adds (leaving `LEAN_RC_STICKY - 1`), and a huge fill's
-`lean_inc_ref_huge_n` chunks interleaved with other steps, are runs this
-relation does not have; and `begin` and `getCheck` check the count the
-state holds, not an earlier one a relaxed load may still return. A get's
-increment is split: two windows' checks of one word at
+step, so a huge fill's `lean_inc_ref_huge_n` chunks interleaved with other
+steps are runs this relation does not have. Its test's stale reads are
+modelled (OPSPLIT 2): two copies' checks of one element at
+`LEAN_RC_STICKY + 1` both passing before either adds (leaving
+`LEAN_RC_STICKY - 1`) is the second's skip made a stale pass
+(`IncAdjust.pass`), and a test that read a frozen count a release has since
+raised is a stale skip (`IncAdjust.skip`). `begin` admits a frozen count
+(its test read an older, unfrozen one), and `getCheck`, `getSkip` and
+`getCommit` admit the get's: two windows' checks of one word at
 `LEAN_RC_STICKY + 1` both passing before either adds is a run of this
 relation (`getCommit` applies at the count it finds, frozen or not, above
 `LEAN_RC_STUCK_ST + 1`), and so is a skip whose test read a frozen count a
-release has since raised (`getSkip`). Those other interleavings are the
-atomic model's (`RelyRC.lean`). -/
+release has since raised (`getSkip`). Other interleavings are the atomic
+model's (`RelyRC.lean`). -/
 inductive PendStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GState → GState → Prop
   | start {s s' : GState} {w : EdgeWriter} {h : ObjHdr} {cap : Nat} :
       w.cursor = 0 → w.out = [] → s.V.heap w.dst = some (h, .array cap []) →
@@ -3620,14 +3878,16 @@ inductive PendStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GStat
       WordAt s'.rd (w.dst + Layout.arrayDataOff + 8 * w.cursor) a → w.dst ∉ s.D → h.rc = 1 →
       w.size ≤ cap → (w.owes a → ∃ y, (y = w.dst ∨ w.op = .copy y) ∧ s.OwnsEdge y a) →
       PendStep A (fun q => if w.movesIn a && q == a then 1 else 0) (fun _ => 0) s s'
-  | resolve {s s' : GState} {w : EdgeWriter} {a : Nat} {o : Obj} {L₀ : List InFlight} :
+  | resolve {s s' : GState} {w : EdgeWriter} {a : Nat} {o : Obj} {L₀ : List InFlight}
+      {V₁ : AllocView} {rd₁ : ByteReader} :
       .writer w ∈ s.pend → w.out ≠ [] → (∀ k ∈ w.out, s.slotWord w.dst k = a) →
       (∀ v, w.op = .fill v → w.cursor = w.size) →
       a ∉ s.D → s.V.heap a = some o → RcRange o.1.rc → CountWordAt A s.V s.rd a →
       IncCountApart s.V a → w.out.length < 2 ^ 64 →
-      IncRefN a w.out.length s.V s.rd (.ok (s'.V, s'.rd)) →
+      IncRefN a w.out.length s.V s.rd (.ok (V₁, rd₁)) →
       s.L.Perm (L₀ ++ List.replicate w.out.length (.edgeInc w.dst a)) →
-      s'.L = L₀ ++ List.replicate (incSkipped o.1.rc w.out.length) (.skippedInc a) →
+      IncAdjusts A s.V.heap s.L s.pendRel s.D V₁ rd₁
+        (L₀ ++ List.replicate (incSkipped o.1.rc w.out.length) (.skippedInc a)) s'.V s'.rd s'.L →
       s'.held = s.held → s'.D = s.D → s'.dels = s.dels → s'.raw = s.raw → s'.resv = s.resv →
       s'.marks = s.marks →
       s'.pend = s.pend.map (fun op => if op = .writer w then .writer { w with out := [] } else op) →
@@ -3640,7 +3900,7 @@ inductive PendStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GStat
       PendStep A (fun _ => 0) (fun _ => 0) s s'
   | begin {s s' : GState} {a n : Nat} {l : Lender} {o : Obj} :
       1 ≤ n → n ≤ Layout.rcIncMax → l.OK s a → a ∉ s.D → s.V.heap a = some o →
-      CountWordAt A s.V s.rd a → isUnstuckMt o.1.rc = true →
+      CountWordAt A s.V s.rd a → (Layout.rcStuckSt < o.1.rc ∧ o.1.rc < 0) →
       s'.V = s.V → s'.rd = s.rd → s'.held = (fun q => s.held q + if q = a then n else 0) →
       s'.L = s.L ++ List.replicate n (.incPending a) → s'.D = s.D → s'.dels = s.dels →
       s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks →
@@ -3769,6 +4029,99 @@ theorem ObjBody.ref_refs_count {size w : Nat} (hw : w ≠ 0) (y : Nat) :
 theorem ObjBody.ref_null_refs_count (size y : Nat) : (ObjBody.sealed .ref size [0]).refs.count y = 0 := by
   simp [ObjBody.refs]
 
+/-- **A resolution's increment with its stale tests** (`PendStep.resolve`): one
+count update of its target (`RcUpdate`, to `r'`), the count less its skips
+kept from the modelled increment's, a multi-threaded count's move an `MtMove`,
+an unshared count kept, and the ledger the modelled increment's but the
+target's skips. -/
+theorem resolve_upd {V V₁ V' : AllocView} {rd rd₁ rd' : ByteReader} {L L₀ L' : List InFlight}
+    {pr : Nat → Nat} {D : List Nat} {d a k : Nat} {o : Obj}
+    (ho : V.heap a = some o) (hr : RcRange o.1.rc) (hi : IncRefN a k V rd (.ok (V₁, rd₁)))
+    (hperm : L.Perm (L₀ ++ List.replicate k (.edgeInc d a)))
+    (hadj : IncAdjusts A V.heap L pr D V₁ rd₁
+      (L₀ ++ List.replicate (incSkipped o.1.rc k) (InFlight.skippedInc a)) V' rd' L') :
+    ∃ r', RcUpdate (fun _ => r') a V rd V' rd' ∧ MtMove o.1.rc r' ∧
+      (0 ≤ o.1.rc ∨ o.1.rc ≤ Layout.rcStuckSt → r' = incRefN o.1.rc k) ∧
+      (r' = incRefN o.1.rc k ∨ (a ∉ D ∧ r' < 0 ∧ Layout.rcStuckSt < r')) ∧
+      r' - (L'.count (InFlight.skippedInc a) : Int) = incRefN o.1.rc k - (incSkipped o.1.rc k : Int) -
+        (L₀.count (InFlight.skippedInc a) : Int) ∧
+      (∀ x, x ≠ a → L'.count (InFlight.skippedInc x) = L₀.count (InFlight.skippedInc x)) ∧
+      (∀ y, (∀ b, y ≠ .skippedInc b) →
+        L'.count y = (L₀ ++ List.replicate (incSkipped o.1.rc k) (InFlight.skippedInc a)).count y) ∧
+      RCMove V.heap V'.heap (fun _ => False) ∧
+      (∃ m, L'.Perm (L₀ ++ List.replicate m (InFlight.skippedInc a))) ∧
+      (L₀.count (InFlight.skippedInc a) < L'.count (InFlight.skippedInc a) →
+        r' ≤ Layout.rcSticky ∨ r' + pr a ≤ Layout.rcStickyDrop) := by
+  have hc₀ : ∀ x, x ≠ a →
+      (L₀ ++ List.replicate (incSkipped o.1.rc k) (InFlight.skippedInc a)).count (InFlight.skippedInc x) =
+        L.count (InFlight.skippedInc x) := fun x hx => by
+    rw [hperm.count_eq, List.count_append, List.count_append, List.count_replicate,
+      List.count_replicate]; simp [Ne.symm hx]
+  obtain ⟨o', r', ho', hu, hb, hsub, hx⟩ := hadj.single (f := fun rc => incRefN rc k) hi hc₀
+  rw [ho] at ho'; cases ho'
+  have hfix : 0 ≤ o.1.rc ∨ o.1.rc ≤ Layout.rcStuckSt → r' = incRefN o.1.rc k := fun hus => by
+    have hus' : 0 ≤ incRefN o.1.rc k ∨ incRefN o.1.rc k ≤ Layout.rcStuckSt := by
+      by_cases h0 : o.1.rc = 0
+      · rw [h0, incRefN_zero]; exact .inl (Int.le_refl _)
+      · have : isUnshared o.1.rc = true := by
+          simp only [isUnshared, Bool.or_eq_true, decide_eq_true_eq]; omega
+        have := isUnshared_incRefN k hr this
+        simp only [isUnshared, Bool.or_eq_true, decide_eq_true_eq] at this; omega
+    obtain ⟨o₂, ho₂, hV₁, -, -⟩ := hi
+    rw [ho] at ho₂; cases ho₂
+    have h1 : V₁.heap a = some ({ o.1 with rc := incRefN o.1.rc k }, o.2) := by
+      rw [hV₁]; simp [LeanHeap.setRc, ho]
+    obtain ⟨o₃, ho₃, hV', -, -⟩ := hu
+    rw [ho] at ho₃; cases ho₃
+    have h2 : V'.heap a = some ({ o.1 with rc := r' }, o.2) := by rw [hV']; simp [LeanHeap.setRc, ho]
+    have := hadj.fixed a h1 hus' h2
+    have := congrArg (fun o : Obj => o.1.rc) this; simpa using this
+  have hmv : MtMove o.1.rc r' := fun hn => by
+    obtain ⟨h1, h2, h3⟩ := mtMove_incRefN o.1.rc k hn
+    rcases hb with e | ⟨-, hn', hs, hb⟩
+    · subst e; exact ⟨h1, h2, h3⟩
+    · refine ⟨hn', .inr hs, fun hsd => ?_⟩
+      rcases hb with hb | hb
+      · have := h3 hsd; omega
+      · exact hb
+  have hsk : ∀ x, x ≠ a → L'.count (InFlight.skippedInc x) = L₀.count (InFlight.skippedInc x) := fun x hxa => by
+    rw [hx x hxa, List.count_append, List.count_replicate]; simp [Ne.symm hxa]
+  have hL₀ : L.count (InFlight.skippedInc a) = L₀.count (InFlight.skippedInc a) := by
+    rw [hperm.count_eq, List.count_append, List.count_replicate]; simp
+  have hge := hadj.count_ge a (by rw [hL₀, List.count_append]; omega)
+  rw [hL₀] at hge
+  have hsub' : r' - (L'.count (InFlight.skippedInc a) : Int) = incRefN o.1.rc k - (incSkipped o.1.rc k : Int) -
+      (L₀.count (InFlight.skippedInc a) : Int) := by
+    rw [hsub, List.count_append, List.count_replicate]; simp; omega
+  refine ⟨r', hu, hmv, hfix, hb.imp id fun ⟨hD, hn, hs, _⟩ => ⟨hD, hn, hs⟩, hsub', hsk,
+    fun y hy => hadj.count_other hy, ?_, ⟨L'.count (InFlight.skippedInc a) - L₀.count (InFlight.skippedInc a), ?_⟩,
+    fun hlt => ?_⟩
+  · obtain ⟨o₃, ho₃, hV', -, -⟩ := hu
+    rw [ho] at ho₃; cases ho₃
+    rw [hV']
+    exact RCMove.setRc ho hmv fun h0 => by
+      rw [hfix (.inl (by omega)), h0, incRefN_zero]
+  · refine List.perm_iff_count.2 fun y => ?_
+    rw [List.count_append, List.count_replicate]
+    by_cases hy : ∃ b, y = .skippedInc b
+    · obtain ⟨b, rfl⟩ := hy
+      by_cases e : b = a
+      · subst e; simp; omega
+      · rw [hsk b e]; simp [Ne.symm e]
+    · have hy' : ∀ b, y ≠ .skippedInc b := fun b e => hy ⟨b, e⟩
+      rw [hadj.count_other hy', List.count_append, List.count_replicate]
+      simp [show ∀ b, InFlight.skippedInc b ≠ y from fun b e => hy' b e.symm]
+  · by_cases hl : (L₀ ++ List.replicate (incSkipped o.1.rc k) (InFlight.skippedInc a)).count (InFlight.skippedInc a) <
+        L'.count (InFlight.skippedInc a)
+    · obtain ⟨o₃, ho₃, hV', -, -⟩ := hu
+      rw [ho] at ho₃; cases ho₃
+      have h2 : V'.heap a = some ({ o.1 with rc := r' }, o.2) := by rw [hV']; simp [LeanHeap.setRc, ho]
+      exact .inr (hadj.skips a h2 hl)
+    · rw [List.count_append, List.count_replicate] at hl; simp at hl
+      have hpos : 0 < incSkipped o.1.rc k := by omega
+      have := incRefN_le_sticky hr hpos
+      exact .inl (by omega)
+
 namespace PendStep
 
 variable {c p : Nat → Nat} {s s' : GState}
@@ -3800,7 +4153,8 @@ theorem blocks (h : PendStep A c p s s') : s'.V.blocks = s.V.blocks ∧ s'.V.pen
   cases h with
   | start _ _ _ _ _ _ _ _ _ _ _ _ _ _ hV => rw [hV]; exact ⟨rfl, rfl⟩
   | store _ _ _ _ _ _ _ _ hV => rw [hV]; exact ⟨rfl, rfl⟩
-  | resolve _ _ _ _ _ _ _ _ _ _ hi => obtain ⟨_, _, hV, -⟩ := hi; rw [hV]; exact ⟨rfl, rfl⟩
+  | resolve _ _ _ _ _ _ _ _ _ _ hi _ hadj =>
+    obtain ⟨_, _, hV, -⟩ := hi; rw [hadj.blocks.1, hadj.blocks.2, hV]; exact ⟨rfl, rfl⟩
   | finish _ _ _ _ _ hV => rw [hV]; exact ⟨rfl, rfl⟩
   | begin _ _ _ _ _ _ _ hV => rw [hV]; exact ⟨rfl, rfl⟩
   | commit _ _ _ _ _ _ _ hi => obtain ⟨_, _, hV, -⟩ := hi; rw [hV]; exact ⟨rfl, rfl⟩
@@ -3900,12 +4254,16 @@ theorem inv (h : PendStep A c p s s') (hinv : s.Inv) : s'.Inv := by
         have h1 := hG.publish hx haD ha (.array cap (xs ++ [a])) hb
         have h2 : GlobalCount _ s.held (.edgeInc w.dst a :: s.L) s.D := h1.swapEntry rfl rfl rfl rfl
         exact h2.perm (List.perm_append_singleton _ _).symm
-  | @resolve _ _ w a o L₀ _ _ _ _ haD ho hr _ _ _ hi hperm hL hh hD =>
+  | @resolve _ _ w a o L₀ V₁ _ _ _ _ _ haD ho hr _ _ _ hi hperm hL hh hD =>
     obtain ⟨hG, hblk⟩ := hinv
+    have hb := hL.blocks
     obtain ⟨o', ho', hV', -, -⟩ := hi
     rw [ho] at ho'; cases ho'
-    unfold GState.Inv; rw [hV', hh, hL, hD]
-    exact ⟨(hG.perm hperm).resolveEdges ho haD hr, hblk⟩
+    unfold GState.Inv GlobalInv; rw [hh, hD, hb.1]
+    have h1 : GlobalCount V₁.heap s.held
+        (L₀ ++ List.replicate (incSkipped o.1.rc w.out.length) (.skippedInc a)) s.D := by
+      rw [hV']; exact (hG.perm hperm).resolveEdges ho haD hr
+    exact ⟨hL.globalCount h1, by rw [hV']; exact hblk⟩
   | finish _ _ _ _ _ hV _ hh hL hD =>
     unfold GState.Inv; rw [hV, hh, hL, hD]; exact hinv
   | @begin _ _ a n _ o _ _ _ haD ho _ _ hV _ hh hL hD =>
@@ -4020,7 +4378,7 @@ theorem pend_ne (h : PendStep A c p s s') : s'.pend ≠ s.pend := by
     have := List.map_eq_self_of e _ hm
     simp only [ite_true, PendingOp.writer.injEq] at this
     have := congrArg EdgeWriter.cursor this; simp [EdgeWriter.stored] at this
-  | @resolve _ _ w _ _ _ hm hne _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+  | @resolve _ _ w _ _ _ _ _ hm hne _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
     rw [hp]; intro e
     have := List.map_eq_self_of e _ hm
     simp only [ite_true, PendingOp.writer.injEq] at this
@@ -4082,8 +4440,9 @@ theorem body_D (h : PendStep A c p s s') {a : Nat} (ha : a ∈ s.D) {o o' : Obj}
   | @store _ _ w _ _ _ _ _ _ _ _ _ _ _ _ hV _ _ _ _ _ _ _ _ _ _ hnD =>
     have : a ≠ w.dst := fun e => hnD (e ▸ ha)
     rw [hV] at ho'; simp only [LeanHeap.set, this, ite_false] at ho'; rw [ho] at ho'; cases ho'; rfl
-  | resolve _ _ _ _ _ _ _ _ _ _ hi =>
-    obtain ⟨_, _, hV, -⟩ := hi; rw [hV] at ho'; simp only [LeanHeap.setRc] at ho'
+  | resolve _ _ _ _ _ ho₀ hr _ _ _ hi hperm hadj =>
+    obtain ⟨_, ⟨_, _, hV, -⟩, -⟩ := resolve_upd ho₀ hr hi hperm hadj
+    rw [hV] at ho'; simp only [LeanHeap.setRc] at ho'
     split at ho'
     · next e => subst e; rw [ho] at ho'; simp at ho'; subst ho'; rfl
     · rw [ho] at ho'; cases ho'; rfl
@@ -4143,13 +4502,14 @@ theorem heap_cases (h : PendStep A c p s s') (x : Nat) :
     · subst e
       exact .inr (.inl ⟨hd, cap, xs, a, hx, by rw [hV]; simp [LeanHeap.set], hrc⟩)
     · exact .inl (by rw [hV]; simp [LeanHeap.set, e])
-  | @resolve _ _ w a o _ _ _ _ _ _ ho hr _ _ _ hi =>
-    obtain ⟨o₁, ho₁, hV, -⟩ := hi
+  | @resolve _ _ w a o _ _ _ _ _ _ _ _ ho hr _ _ _ hi hperm hadj =>
+    obtain ⟨r', ⟨o₁, ho₁, hV, -⟩, -, hfix, -⟩ := resolve_upd ho hr hi hperm hadj
     rw [ho] at ho₁; cases ho₁
     by_cases e : x = a
     · subst e
-      exact .inr (.inr (.inl ⟨o, _, ho, by rw [hV]; simp [LeanHeap.setRc, ho],
-        isUnshared_incRefN w.out.length hr⟩))
+      refine .inr (.inr (.inl ⟨o, r', ho, by rw [hV]; simp [LeanHeap.setRc, ho], fun hu => ?_⟩))
+      have hu' := hu; simp only [isUnshared, Bool.or_eq_true, decide_eq_true_eq] at hu'
+      rw [hfix (by omega)]; exact isUnshared_incRefN w.out.length hr hu
     · exact .inl (by rw [hV]; simp [LeanHeap.setRc, e])
   | finish _ _ _ _ _ hV => exact .inl (by rw [hV])
   | begin _ _ _ _ _ _ _ hV => exact .inl (by rw [hV])
@@ -4277,7 +4637,9 @@ theorem rcMove_or (h : PendStep A c p s s') :
   | @store _ _ w hd cap xs a hmem _ hx _ _ _ _ _ hV _ _ _ _ _ _ _ _ _ _ _ hrc =>
     exact .inr (.inl ⟨w, hd, cap, xs, hmem, hx, hrc, fun y hy => by
       rw [hV]; exact ite_eq_right_iff.mpr fun h => absurd h hy⟩)
-  | resolve _ _ _ _ _ _ _ _ _ _ hi => exact .inl hi.rcMove
+  | resolve _ _ _ _ _ ho hr _ _ _ hi hperm hadj =>
+    obtain ⟨_, -, -, -, -, -, -, -, hmv, -⟩ := resolve_upd ho hr hi hperm hadj
+    exact .inl hmv
   | finish _ _ _ _ _ hV => exact .inl (hsame hV rfl)
   | begin _ _ _ _ _ _ _ hV => exact .inl (hsame hV rfl)
   | @commit _ _ a n _ o _ _ _ ho hrc hk _ _ hi =>
@@ -8705,7 +9067,12 @@ theorem MarkCleanup.reserved_notDel {c : Nat → Nat} {s s' : GState} (h : MarkC
 /-- A step another thread takes, relative to the call's protected
 objects `Q`, consuming the thread's references `c` and producing `p`:
 - a modelled RC primitive (`EnvPrim`; its skipped increments are of
-  untracked counts, `Prim.skipsUntracked`);
+  untracked counts, `Prim.skipsUntracked`), or one whose increments'
+  relaxed tests read stale counts (`EnvStale`, RELAXRF, OPSPLIT 2: a
+  whole `lean_inc_ref_n` or an array copy's per-element increments, a
+  skip the model recorded made a stale pass's write `rc - 1`, a write
+  undone into a stale skip's `skippedInc` entry, at a count its releases
+  in flight leave at `LEAN_RC_STICKY_DROP` or below, `GState.SkipsBounded`);
 - a marking (`EnvMark`) whose marked objects are outside `Q` (the
   quiescence premise: no other thread reaches the marked graph, and the
   caller reaches `Q`) and have no `stale` slot (the traversal follows
@@ -8921,6 +9288,7 @@ the rules of `OtherStepP` (`OtherStepP.discipline`). -/
 inductive EnvStepP (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (hf : Nat → Nat) :
     (Nat → Nat) → (Nat → Nat) → GState → GState → Prop
   | prim {c p : Nat → Nat} {s s' : GState} : EnvPrim A c p s s' → EnvStepP A Ψ Q P hf c p s s'
+  | stale {c p : Nat → Nat} {s s' : GState} : EnvStale A c p s s' → EnvStepP A Ψ Q P hf c p s s'
   | mark {M : List Nat} {s s' : GState} : EnvMark A M s s'.V s'.rd s'.L → s'.held = s.held →
       s'.D = s.D → (∀ x ∈ M, ¬ Q x) → (∀ m ∈ M, ∀ x, s.L.count (.stale m x) = 0) →
       s'.dels = s.dels → s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks →
@@ -8994,6 +9362,7 @@ theorem EnvStepP.inv {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat
   | del h => exact h.inv hinv hsh
   | alloc h => exact h.inv hinv
   | prim h => exact h.inv
+  | stale h => exact h.inv
   | mark hm h1 h3 _ =>
     have := hm.inv hinv
     unfold GState.Inv; rw [h1, h3]; exact this
@@ -9033,6 +9402,7 @@ theorem EnvStepP.marks_or {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat �
       MarkCleanup A c s s' := by
   cases h
   case prim hp => exact .inl ⟨[], by rw [Marking.map_unmark_nil]; exact hp.marks⟩
+  case stale hp => exact .inl ⟨[], by rw [Marking.map_unmark_nil]; exact hp.marks⟩
   case walk hw => exact .inr (.inl ⟨hw, rfl⟩)
   case cleanup hc => exact .inr (.inr hc)
   case del => exact .inl ⟨_, by assumption⟩
@@ -9078,6 +9448,7 @@ theorem EnvStepP.pend_eq {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat →
     (h : EnvStepP A Ψ Q P hf c p s s') : s'.pend = s.pend ∨ PendStep A c p s s' := by
   cases h with
   | prim h => exact .inl h.pend
+  | stale h => exact .inl h.pend
   | walk h => exact .inl h.pend_eq
   | update h => exact .inl h.pend
   | cleanup h => exact .inl h.pend_eq
@@ -9099,6 +9470,7 @@ theorem EnvStepP.winNotQ {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat →
   intro x w b l hm
   cases h with
   | prim h => rw [h.pend] at hm; exact hq x w b l hm
+  | stale h => rw [h.pend] at hm; exact hq x w b l hm
   | walk h => rw [h.pend_eq] at hm; exact hq x w b l hm
   | update h => rw [h.pend] at hm; exact hq x w b l hm
   | cleanup h => rw [h.pend_eq] at hm; exact hq x w b l hm
@@ -9149,6 +9521,7 @@ theorem EnvStepP.zero_of_marks {P : Nat → Prop} {Q : Nat → Prop} {hf c p : N
     (h : EnvStepP A Ψ Q P hf c p s s') (hne : s'.marks ≠ s.marks) : p = (fun _ => 0) := by
   cases h
   case prim hp => exact absurd hp.marks hne
+  case stale hp => exact absurd hp.marks hne
   case walk => rfl
   case cleanup => rfl
   case del => rfl
@@ -9165,6 +9538,7 @@ theorem EnvStepP.held {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Na
     (h : EnvStepP A Ψ Q P hf c p s s') : ∀ q, s'.held q = s.held q + p q - c q := by
   cases h with
   | prim h => intro q; rw [h.2.1]
+  | stale h => intro q; rw [h.held]
   | mark _ h1 _ _ => intro q; rw [h1]; rfl
   | assumed _ _ h1 _ _ _ _ _ _ _ _ _ _ _ => intro q; rw [h1]
   | write _ _ _ _ _ _ _ _ _ h1 _ _ _ _ => intro q; rw [h1]
@@ -9185,6 +9559,7 @@ theorem EnvStepP.consumed_le {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat
     (h : EnvStepP A Ψ Q P hf c p s s') : ∀ q, c q ≤ s.held q := by
   cases h with
   | prim h => exact h.1.consumed_le
+  | stale h => obtain ⟨g₁, hp, -⟩ := h; exact hp.1.consumed_le
   | mark => intro q; exact Nat.zero_le _
   | assumed _ _ _ h _ _ _ _ _ _ _ _ _ _ => exact h
   | write _ _ _ _ _ _ _ _ h _ _ _ _ _ => exact h
@@ -9205,6 +9580,7 @@ theorem EnvStepP.deleting {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat �
     (h : EnvStepP A Ψ Q P hf c p s s') : (s'.D = s.D ∧ s'.dels = s.dels) ∨ DelStep A c s s' := by
   cases h with
   | prim h => exact .inl ⟨h.2.2.1, h.dels⟩
+  | stale h => exact .inl ⟨h.D, h.dels⟩
   | mark _ _ h _ _ hd => exact .inl ⟨h, hd⟩
   | assumed _ _ _ _ _ _ h hd _ _ _ _ _ _ _ _ => exact .inl ⟨h, hd⟩
   | write _ _ _ _ _ _ _ _ _ _ _ _ h hd _ => exact .inl ⟨h, hd⟩
@@ -9397,28 +9773,26 @@ theorem PendStep.ledger {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p 
     · split at hlt
       · simp at hlt
       · exact absurd hlt (Nat.lt_irrefl _)
-  | @resolve _ _ w a o L₀ _ _ _ _ _ ho hr _ _ _ hi hperm hL =>
-    obtain ⟨o', ho', hV', -, -⟩ := hi
-    rw [ho] at ho'; cases ho'
-    rw [hL, hV']
-    refine ⟨⟨L₀, _, _, hperm, .refl _, fun x hx => .inl ⟨_, _, List.eq_of_mem_replicate hx⟩,
+  | @resolve _ _ w a o L₀ _ _ _ _ _ _ _ ho hr _ _ _ hi hperm hL _ _ hdl _ _ hmk hpd =>
+    obtain ⟨r', ⟨o₃, ho₃, hV', -, -⟩, -, -, -, -, hx, -, -, ⟨m, hm⟩, hsk⟩ := resolve_upd ho hr hi hperm hL
+    rw [ho] at ho₃; cases ho₃
+    have hpr := GState.pendRel_map_writer hpd hdl hmk
+    have hc₀ : ∀ b, s.L.count (.skippedInc b) = L₀.count (.skippedInc b) := fun b => by
+      rw [hperm.count_eq, List.count_append, List.count_replicate]; simp
+    refine ⟨⟨L₀, _, _, hperm, hm, fun x hx => .inl ⟨_, _, List.eq_of_mem_replicate hx⟩,
         fun x hx => .inr (.inr ⟨_, List.eq_of_mem_replicate hx⟩)⟩,
-      fun y o₁ o₁' h1 h2 => .inr fun z => ?_, Or.inl fun b ob hlt hb => ?_⟩
-    · simp only [LeanHeap.setRc] at h2
+      fun y o₁ o₁' h1 h2 => .inr fun z => ?_, Or.inr fun b ob hlt hb => ?_⟩
+    · rw [hV'] at h2; simp only [LeanHeap.setRc] at h2
       split at h2
       · next e => subst e; rw [h1] at h2; simp at h2; subst h2; exact Nat.le_refl _
       · rw [h1] at h2; cases h2; exact Nat.le_refl _
-    · rw [hperm.count_eq, List.count_append, List.count_append, List.count_replicate,
-        List.count_replicate] at hlt
-      simp only [beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero] at hlt
-      split at hlt
-      · next e =>
-        have e : a = b := by simpa using e
-        subst e
-        simp only [LeanHeap.setRc, ite_true, ho, Option.map_some, Option.some.injEq] at hb
+    · rw [hc₀ b] at hlt
+      by_cases e : b = a
+      · subst e
+        rw [hV'] at hb; simp only [LeanHeap.setRc, ite_true, ho, Option.map_some, Option.some.injEq] at hb
         subst hb
-        exact incRefN_le_sticky hr (by omega)
-      · omega
+        rw [hpr]; exact hsk hlt
+      · rw [hx b e] at hlt; exact absurd hlt (Nat.lt_irrefl _)
   | finish _ _ _ _ _ hV _ _ hL =>
     rw [hL, hV]
     exact ⟨refl _, fun y o o' h1 h2 => .inr fun z => by rw [h1] at h2; cases h2; exact Nat.le_refl _,
@@ -9521,19 +9895,22 @@ theorem PendStep.ledger {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p 
   | relAbort _ _ hV _ _ hL =>
     rw [hL]; exact ⟨refl _, bodyEq hV rfl, Or.inl (SkipsUntracked.refl _ _)⟩
 
-/-- Another thread's step's ledger: a `LedgerStepD` adding corrections
+/-- Another thread's step's ledger: a `LedgerStepD` up to the skipped
+increments (`LedgerStepS`: a stale pass drops a skip the step recorded,
+`EnvStale`, OPSPLIT 2) adding corrections
 of objects outside `Q` alone (a marking's, of what it marks at a count it
 resets, `markMtResets`), `stale`
 entries only from objects being deleted (a deletion's), or a slot
 operation's (`EnvStepP.slot`), changing only the `stale` entries of its
 source, one off the deletion list, outside `Q` and not retained, whose
 owning edges after it are at most those before it and the references
-it consumes, the rest of the heap kept; recording skipped increments
-only at untracked counts. -/
+it consumes, the rest of the heap kept, or an operation's own step's
+(`PendStep`); recording skipped increments only at counts their releases
+in flight leave at `LEAN_RC_STICKY_DROP` or below (`GState.SkipsBounded`). -/
 theorem EnvStepP.ledger {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStepP A Ψ Q P hf c p s s') (hsh : s.DelShape) : ∃ R : Nat → Prop,
       (∀ a, R a → ¬ Q a ∧ (s.V.heap a).any (markMtResets ·.1.rc) = true) ∧
-      (LedgerStepD R (· ∈ s.D) s.L s'.L s'.V.heap ∨
+      (LedgerStepS R (· ∈ s.D) s.L s'.L s'.V.heap ∨
         (∃ y o o', y ∉ s.D ∧ ¬ Q y ∧ ¬ Retained hf s y ∧ s.V.heap y = some o ∧
           s'.V.heap y = some o' ∧ (∀ x, x ≠ y → s'.V.heap x = s.V.heap x) ∧
           (∀ z, o'.2.refs.count z + s.L.count (.stale y z) ≤
@@ -9553,13 +9930,22 @@ theorem EnvStepP.ledger {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → 
           ∀ x : InFlight, (∀ z, x ≠ .stale y z) → s'.L.count x = s.L.count x) ∨
         (PendStep A c p s s' ∧ PendLedger s.L s'.L ∧
           ∀ y o o', s.V.heap y = some o → s'.V.heap y = some o' →
-            (∃ size, o'.2 = .sealed .ref size [0]) ∨ ∀ z, o.2.refs.count z ≤ o'.2.refs.count z)) ∧
+            (∃ size, o'.2 = .sealed .ref size [0]) ∨ ∀ z, o.2.refs.count z ≤ o'.2.refs.count z) ∨
+        LedgerStepS R (· ∈ s.D) s.L s'.L s'.V.heap) ∧
       (SkipsUntracked s.L s'.L s'.V.heap ∨ s.SkipsBounded s') from
-    let ⟨R, h1, h2, h3⟩ := key; ⟨R, h1, h2, h3.elim SkipsUntracked.bounded id⟩
+    let ⟨R, h1, h2, h3⟩ := key
+    ⟨R, h1, match h2 with
+      | .inl h2 => .inl h2.toS
+      | .inr (.inl h2) => .inr (.inl h2)
+      | .inr (.inr (.inl h2)) => .inr (.inr h2)
+      | .inr (.inr (.inr h2)) => .inl h2,
+      h3.elim SkipsUntracked.bounded id⟩
   cases h with
+  | stale h =>
+    exact ⟨fun _ => False, fun _ h => h.elim, .inr (.inr (.inr h.ledger.1)), .inr h.ledger.2⟩
   | pending h =>
     obtain ⟨h1, h2, h3⟩ := h.ledger
-    exact ⟨fun _ => False, fun _ h => h.elim, .inr (.inr ⟨h, h1, h2⟩), .inr h3⟩
+    exact ⟨fun _ => False, fun _ h => h.elim, .inr (.inr (.inl ⟨h, h1, h2⟩)), .inr h3⟩
   | prim h => exact ⟨fun _ => False, fun _ h => h.elim, .inl (.inl h.1.ledger), .inl h.1.skipsUntracked⟩
   | mark hm _ _ hQ =>
     exact ⟨_, fun a ha => ⟨hQ a ha.1, ha.2⟩, .inl (.inl hm.ledgerReset), .inl hm.ledger.2⟩
@@ -9603,7 +9989,7 @@ theorem EnvStepP.ledger {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → 
 theorem EnvStep.ledger {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) : ∃ R : Nat → Prop,
       (∀ a, R a → ¬ Q a ∧ (s.V.heap a).any (markMtResets ·.1.rc) = true) ∧
-      (LedgerStepD R (· ∈ s.D) s.L s'.L s'.V.heap ∨
+      (LedgerStepS R (· ∈ s.D) s.L s'.L s'.V.heap ∨
         (∃ y o o', y ∉ s.D ∧ ¬ Q y ∧ ¬ Retained hf s y ∧ s.V.heap y = some o ∧
           s'.V.heap y = some o' ∧ (∀ x, x ≠ y → s'.V.heap x = s.V.heap x) ∧
           (∀ z, o'.2.refs.count z + s.L.count (.stale y z) ≤
@@ -9668,8 +10054,8 @@ theorem PendStep.incPending_le {c p : Nat → Nat} {s s' : GState} (h : PendStep
     · rw [List.count_append]; simp
     · omega
   | resolve _ _ _ _ _ _ _ _ _ _ _ hperm hL =>
-    rw [hL, hperm.count_eq, List.count_append, List.count_append, List.count_replicate,
-      List.count_replicate]; simp
+    rw [hL.count_other (fun _ e => by cases e), hperm.count_eq, List.count_append, List.count_append,
+      List.count_replicate, List.count_replicate]; simp
   | finish _ _ _ _ _ _ _ _ hL => rw [hL]; omega
   | begin _ _ _ _ _ _ _ _ _ _ hL =>
     rw [hL, List.count_append, List.count_replicate]
@@ -10332,6 +10718,8 @@ theorem EnvStepP.keepsBound {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat 
   | pending h => exact h.keepsBound
   | prim h =>
     exact .of_down (by obtain ⟨_, hm⟩ := h.1.rcMove; exact hm.keepsDown) (pl h.pend h.dels h.marks)
+  | stale h =>
+    exact .of_down (by obtain ⟨_, hm⟩ := h.rcMove; exact hm.keepsDown) (pl h.pend h.dels h.marks)
   | mark hm =>
     refine .of_down ?_ (pl (by assumption) (by assumption) (by assumption))
     rcases hm.heap with e | e <;> rw [e]
@@ -10375,6 +10763,7 @@ theorem EnvStepP.newResets {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat �
     exact .of_mem fun a d hx => List.count_pos_iff.mp (by
       rw [← ha.count_other fun z e => by cases e]; exact List.count_pos_iff.mpr hx)
   | prim h => exact .of_mem fun a d hx => (h.1.ledger (R := fun _ => False)).reset id hx
+  | stale h => exact .of_mem fun a d hx => h.ledger.1.reset id hx
   | del h => exact .of_mem fun a d hx => (h.ledger hsh).1.reset id hx
   | assumed _ _ _ _ _ hL => rw [hL]; exact .refl _ _
   | write _ _ _ _ _ _ _ _ _ _ _ hL => rw [hL]; exact .refl _ _
@@ -10554,6 +10943,21 @@ theorem EnvStepP.shape {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → N
         have e : o' = _ := (hmv.2.2 a o o' ho ho').1
         rw [e])
       fun a ha x => (h.1.ledger (R := fun _ => False)).stale (hpres (by rw [h.2.2.1]; exact ha)) x
+  | stale h =>
+    obtain ⟨fresh, hmv⟩ := h.rcMove
+    exact hsh.keep hinv hinv' h.D h.dels
+      (fun a _ o o' ho ho' => by
+        have e : o' = _ := (hmv.2.2 a o o' ho ho').1
+        rw [e])
+      fun a ha x => by
+        obtain ⟨g₁, hp, hj, -⟩ := id h
+        have hs : (g₁.V.heap a).isSome := by
+          cases e : g₁.V.heap a with
+          | some => rfl
+          | none =>
+            have := hpres (by rw [h.D]; exact ha); rw [(hj.none_iff a).2 e] at this; cases this
+        rw [hj.count_other fun _ e => by cases e]
+        exact (hp.1.ledger (R := fun _ => False)).stale hs x
   | mark hm _ hD _ _ hdl =>
     exact hsh.keep hinv hinv' hD hdl (fun a _ o o' ho ho' => hm.body ho ho')
       fun a ha x => hm.ledger.1.stale (hpres (by rw [hD]; exact ha)) x
@@ -10810,6 +11214,15 @@ theorem EnvStepP.shares {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → 
       fun _ _ _ => nofun, fun r o' _ ho' hs => .inr (.inl (hp.1.noNewShared r o' ho' hs)),
       fun r o' hr ho' hs => ?_, fun x o o' y ho ho' hlt _ => ?_, fun _ => nofun, fun _ => nofun, fun _ h1 h2 => absurd (GState.marked_of_eq hmk h1) h2, fun _ => nofun⟩
     · obtain ⟨o, ho, -⟩ := hp.1.noNewShared r o' ho' hs
+      rw [hr] at ho; cases ho
+    · rw [(hmv.2.2 x o o' ho ho').1] at hlt; exact absurd hlt (Nat.lt_irrefl _)
+  | stale hp =>
+    have hmk := hp.marks
+    obtain ⟨fresh, hmv⟩ := hp.rcMove
+    refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
+      fun _ _ _ => nofun, fun r o' _ ho' hs => .inr (.inl (hp.noNewShared r o' ho' hs)),
+      fun r o' hr ho' hs => ?_, fun x o o' y ho ho' hlt _ => ?_, fun _ => nofun, fun _ => nofun, fun _ h1 h2 => absurd (GState.marked_of_eq hmk h1) h2, fun _ => nofun⟩
+    · obtain ⟨o, ho, -⟩ := hp.noNewShared r o' ho' hs
       rw [hr] at ho; cases ho
     · rw [(hmv.2.2 x o o' ho ho').1] at hlt; exact absurd hlt (Nat.lt_irrefl _)
   | @mark M _ _ hm _ _ _ hst _ _ _ hmk hnm =>
@@ -11408,8 +11821,8 @@ theorem PendStep.incPending_drop {c p : Nat → Nat} {s s' : GState} (h : PendSt
     · rw [List.count_append] at hq; omega
     · omega
   | resolve _ _ _ _ _ _ _ _ _ _ _ hperm hL =>
-    rw [hL, hperm.count_eq, List.count_append, List.count_append, List.count_replicate,
-      List.count_replicate] at hq; simp at hq
+    rw [hL.count_other (fun _ e => by cases e), hperm.count_eq, List.count_append, List.count_append,
+      List.count_replicate, List.count_replicate] at hq; simp at hq
   | finish _ _ _ _ _ _ _ _ hL => rw [hL] at hq; omega
   | begin _ _ _ _ _ _ _ _ _ _ hL => rw [hL, List.count_append] at hq; omega
   | @commit _ _ a n l _ L₀ hop _ _ _ _ _ _ _ hperm hL =>
@@ -11468,15 +11881,19 @@ theorem PendStep.persistent_back_or {c p : Nat → Nat} {s s' : GState} (h : Pen
     split at ho'
     · cases ho'; rw [hrc] at h0; cases h0
     · exact .inl ho'
-  | @resolve _ _ w a o L₀ _ _ _ _ _ ho hr _ _ _ hi =>
-    obtain ⟨o₁, ho₁, hV', -, -⟩ := hi
+  | @resolve _ _ w a o L₀ _ _ _ _ _ _ _ ho hr _ _ _ hi hperm hadj =>
+    obtain ⟨r', ⟨o₁, ho₁, hV', -, -⟩, hmv, hfix, -⟩ := resolve_upd ho hr hi hperm hadj
     rw [ho] at ho₁; cases ho₁
     rw [hV'] at ho'; simp only [LeanHeap.setRc] at ho'
     split at ho'
     · subst r; rw [ho] at ho'; simp only [Option.map_some, Option.some.injEq] at ho'; subst ho'
+      have hr' : r' = 0 := h0
       by_cases hz : o.1.rc = 0
-      · exact .inl (by rw [ho, Obj.with_rc_eq (o := o) (by rw [hz, incRefN_zero])])
-      · exact absurd h0 (incRefN_ne_zero _ hr hz)
+      · exact .inl (by rw [ho, Obj.with_rc_eq (o := o) (by rw [hr', hz])])
+      · exfalso
+        by_cases hn : o.1.rc < 0
+        · have := (hmv hn).1; omega
+        · have e := hfix (.inl (by omega)); rw [e] at hr'; exact incRefN_ne_zero _ hr hz hr'
     · exact .inl ho'
   | finish _ _ _ _ _ hV => rw [hV] at ho'; exact .inl ho'
   | begin _ _ _ _ _ _ _ hV => rw [hV] at ho'; exact .inl ho'
@@ -11586,10 +12003,11 @@ theorem PendStep.persistent_fwd {c p : Nat → Nat} {s s' : GState} (h : PendSte
   cases h with
   | start _ _ _ _ _ _ _ _ _ _ _ _ _ _ hV => rw [hV]; exact ⟨o, ho, h0⟩
   | @store _ _ w hd cap xs a _ _ hx _ _ _ _ _ hV => rw [hV]; exact hset hx
-  | @resolve _ _ w a oa L₀ _ _ _ _ _ hoa hr _ _ _ hi =>
-    obtain ⟨o₁, ho₁, hV', -, -⟩ := hi
+  | @resolve _ _ w a oa L₀ _ _ _ _ _ _ _ hoa hr _ _ _ hi hperm hadj =>
+    obtain ⟨r', ⟨o₁, ho₁, hV', -, -⟩, -, hfix, -⟩ := resolve_upd hoa hr hi hperm hadj
     rw [hoa] at ho₁; cases ho₁
-    rw [hV']; exact hrc hoa fun e => by subst e; rw [ho] at hoa; cases hoa; show incRefN _ _ = 0; rw [h0, incRefN_zero]
+    rw [hV']; exact hrc hoa fun e => by
+      subst e; rw [ho] at hoa; cases hoa; rw [hfix (.inl (by omega)), h0, incRefN_zero]
   | finish _ _ _ _ _ hV => rw [hV]; exact ⟨o, ho, h0⟩
   | begin _ _ _ _ _ _ _ hV => rw [hV]; exact ⟨o, ho, h0⟩
   | @commit _ _ a n l oa L₀ _ _ hoa hlt _ _ _ hi =>
@@ -12189,6 +12607,7 @@ theorem EnvStepP.rel {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat
   | cleanup h => exact h.rel hw
   | pending h => exact hw.rel_of_eq hp h.dels h.marks
   | prim h => exact hw.rel_of_eq hp h.dels h.marks
+  | stale h => exact hw.rel_of_eq hp h.dels h.marks
   | update h => exact hw.rel_of_eq hp h.dels h.marks
   | alloc h hm => exact hw.rel_of_eq hp h.kept.2.2 hm
   | _ => exact hw.rel_of_eq hp (by assumption) (by assumption)
@@ -12866,11 +13285,11 @@ theorem PendStep.ownsEdge {c p : Nat → Nat} {g g' : GState} (h : PendStep A c 
         have : InFlight.edgeInc w.dst a ≠ .edgeInc y x := fun e' => by cases e'; exact e rfl
         simp [this]; exact hlt
       · exact hlt
-  | @resolve _ _ w a o₀ L₀ _ _ _ _ _ ho₀ _ _ _ _ hinc hperm hL =>
-    obtain ⟨o₁, ho₁, hV, -, -⟩ := hinc
+  | @resolve _ _ w a o₀ L₀ _ _ _ _ _ _ _ ho₀ hr₀ _ _ _ hinc hperm hL =>
+    obtain ⟨r', ⟨o₁, ho₁, hV, -, -⟩, -⟩ := resolve_upd ho₀ hr₀ hinc hperm hL
     rw [ho₀] at ho₁; cases ho₁
-    have hb := LeanHeap.setRc_snd g.V.heap a (incRefN o₀.1.rc w.out.length) y
-    rw [ho, show g.V.heap.setRc a (incRefN o₀.1.rc w.out.length) = g'.V.heap by rw [hV]] at hb
+    have hb := LeanHeap.setRc_snd g.V.heap a r' y
+    rw [ho, show g.V.heap.setRc a r' = g'.V.heap by rw [hV]] at hb
     cases e : g'.V.heap y with
     | none => rw [e] at hb; cases hb
     | some o₂ =>
@@ -12878,7 +13297,8 @@ theorem PendStep.ownsEdge {c p : Nat → Nat} {g g' : GState} (h : PendStep A c 
       refine ⟨o₂, e, ?_⟩
       rw [hb, hst]
       have hle : g'.L.count (.edgeInc y x) ≤ g.L.count (.edgeInc y x) := by
-        rw [hperm.count_eq, hL, List.count_append, List.count_append, List.count_replicate]
+        rw [hperm.count_eq, hL.count_other (fun _ e => by cases e), List.count_append,
+          List.count_append, List.count_replicate]
         simp
       omega
   | finish _ _ _ _ _ hV _ _ hL =>
@@ -13265,14 +13685,21 @@ theorem PendStep.pendingEdges {hf c p : Nat → Nat} {s s' : RunState} (h : Pend
         · next er => cases ho'; exact ⟨(hd, .array cap xs), by rw [er, hheap], hu, id⟩
         · exact ⟨o', ho', hu, id⟩
       · rw [hheap', ite_eq_right hz] at ho'; exact ⟨o', ho', rfl⟩
-  | @resolve _ _ w a o L₀ hmem hne0 hall _ _ ho hr _ _ _ hinc hperm hL hH _ _ _ _ _ hpd =>
+  | @resolve _ _ w a o L₀ _ _ hmem hne0 hall _ _ ho hr _ _ _ hinc hperm hL hH _ _ _ _ _ hpd =>
     subst hg hg'
-    obtain ⟨o₁, ho₁, hV, -, -⟩ := hinc
+    obtain ⟨r', ⟨o₁, ho₁, hV, -, -⟩, hmv, hfix, -, -, hxk, hoth, -⟩ := resolve_upd ho hr hinc hperm hL
     rw [ho] at ho₁; cases ho₁
+    have hz' : r' = 0 → o.1.rc = 0 := fun h0 => Classical.byContradiction fun hn => by
+      by_cases hn' : o.1.rc < 0
+      · have := (hmv hn').1; omega
+      · rw [hfix (.inl (by omega))] at h0; exact incRefN_ne_zero _ hr hn h0
+    have hu' : isUnshared o.1.rc = true → isUnshared r' = true := fun hu0 => by
+      have h' := hu0; simp only [isUnshared, Bool.or_eq_true, decide_eq_true_eq] at h'
+      rw [hfix (by omega)]; exact isUnshared_incRefN _ hr hu0
     have hwm : w ∈ s.g.writers := List.mem_filterMap.2 ⟨_, hmem, rfl⟩
     have hwr' : s'.g.writers = s.g.writers.map fun x => if x = w then { w with out := [] } else x := by
       unfold GState.writers; rw [hpd, PendingOp.writers_map]
-    have hheap' : ∀ y, s'.g.V.heap y = (s.g.V.heap.setRc a (incRefN o.1.rc w.out.length)) y :=
+    have hheap' : ∀ y, s'.g.V.heap y = (s.g.V.heap.setRc a (r')) y :=
       fun y => by rw [hV]
     have hsnd : ∀ y, (s'.g.V.heap y).map Prod.snd = (s.g.V.heap y).map Prod.snd := fun y => by
       rw [hheap', LeanHeap.setRc_snd]
@@ -13287,8 +13714,15 @@ theorem PendStep.pendingEdges {hf c p : Nat → Nat} {s s' : RunState} (h : Pend
       rw [hheap', LeanHeap.setRc_apply, ite_eq_right (Ne.symm (hane y hy))]
     have hneg' : ∀ y ∈ s.g.writers, ∀ x ∈ s'.g.L, x.target = y.dst → x.src = none →
         x.weight < 0 → x ∈ s.g.L := fun y hy x hx hxa _ _ => by
-      rw [hL] at hx
-      rcases List.mem_append.mp hx with hx | hx
+      have hx₀ : x ∈ L₀ ++ List.replicate (incSkipped o.1.rc w.out.length) (.skippedInc a) := by
+        by_cases hk : ∃ b, x = .skippedInc b
+        · obtain ⟨b, rfl⟩ := hk
+          have hb : b ≠ a := fun e => by subst e; exact hane y hy hxa
+          refine List.mem_append_left _ (List.count_pos_iff.mp ?_)
+          rw [← hxk b hb]; exact List.count_pos_iff.mpr hx
+        · refine List.count_pos_iff.mp ?_
+          rw [← hoth x fun b e => hk ⟨b, e⟩]; exact List.count_pos_iff.mpr hx
+      rcases List.mem_append.mp hx₀ with hx | hx
       · exact hperm.mem_iff.mpr (List.mem_append_left _ hx)
       · rw [(List.mem_replicate.mp hx).2] at hxa; exact absurd hxa (hane y hy)
     refine ⟨fun r b => ?_, ?_, fun x hx => ?_, fun x hx => ?_⟩
@@ -13309,7 +13743,7 @@ theorem PendStep.pendingEdges {hf c p : Nat → Nat} {s s' : RunState} (h : Pend
       rw [Nat.add_zero] at key
       have h1 := hperm.count_eq (InFlight.edgeInc r b)
       rw [List.count_append] at h1
-      rw [hL, List.count_append, List.count_replicate]
+      rw [hoth _ (fun _ e => by cases e), List.count_append, List.count_replicate]
       simp only [beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero]
       omega
     · rw [hwr', List.map_map]
@@ -13345,11 +13779,11 @@ theorem PendStep.pendingEdges {hf c p : Nat → Nat} {s s' : RunState} (h : Pend
           refine ⟨o, ho, ?_, fun h0 => ?_⟩
           · cases hu0 : isUnshared o.1.rc
             · rfl
-            · have := isUnshared_incRefN w.out.length hr hu0; simp only at hu; rw [this] at hu; cases hu
-          · exact Classical.byContradiction fun hn => incRefN_ne_zero _ hr hn h0
+            · have := hu' hu0; simp only at hu; rw [this] at hu; cases hu
+          · exact hz' h0
         · exact ⟨o', ho', hu, id⟩
       · rw [hheap'] at ho'
-        have := LeanHeap.setRc_snd s.g.V.heap a (incRefN o.1.rc w.out.length) z
+        have := LeanHeap.setRc_snd s.g.V.heap a (r') z
         rw [ho'] at this
         cases e : s.g.V.heap z with
         | none => rw [e] at this; cases this
@@ -13853,9 +14287,9 @@ theorem PendStep.logBody_of {c p : Nat → Nat} {s s' : GState} (h : PendStep A 
     exact GState.logHeap_body_of_win (GState.getWin_map hpd (PendingOp.getWord_writerMap _ _ _))
       (hphys w.dst (fun y hy => by rw [hV]; exact ite_eq_right_iff.mpr fun h => absurd h hy)
         hne) ho ho'
-  | resolve _ _ _ _ _ _ _ _ _ _ hi _ _ _ _ _ _ _ _ hpd =>
+  | resolve _ _ _ _ _ hoa hr _ _ _ hi hperm hadj _ _ _ _ _ _ hpd =>
     exact GState.logHeap_body_of_win (GState.getWin_map hpd (PendingOp.getWord_writerMap _ _ _))
-      (hmove hi.rcMove) ho ho'
+      (hmove (resolve_upd hoa hr hi hperm hadj).choose_spec.2.2.2.2.2.2.2.1) ho ho'
   | finish _ _ _ _ _ hV _ _ _ _ _ _ _ _ hpd =>
     exact GState.logHeap_body_of_win (GState.getWin_erase hpd rfl)
       (hmove (by rw [hV]; exact RCMove.refl _ _)) ho ho'
@@ -14270,14 +14704,14 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
       split at e
       · next e' => subst e'; cases e; exact hcarry harr w hop'
       · subst e; exact hcarry harr w' hop'
-  | @resolve _ _ w a o L₀ hmem _ hall _ _ ho hr _ _ _ hinc hperm hL _ _ _ _ _ _ hpd =>
-    obtain ⟨o₁, ho₁, hV, -, -⟩ := hinc
+  | @resolve _ _ w a o L₀ _ _ hmem _ hall _ _ ho hr _ _ _ hinc hperm hL _ _ _ _ _ _ hpd =>
+    obtain ⟨r', ⟨o₁, ho₁, hV, -, -⟩, -, hfix, -, -, -, hoth, -⟩ := resolve_upd ho hr hinc hperm hL
     rw [ho] at ho₁; cases ho₁
-    have hheap' : ∀ y, g'.V.heap y = (g.V.heap.setRc a (incRefN o.1.rc w.out.length)) y :=
+    have hheap' : ∀ y, g'.V.heap y = (g.V.heap.setRc a (r')) y :=
       fun y => by rw [hV]
     have hcnt : ∀ x, x ≠ InFlight.edgeInc w.dst a → (∀ b, x ≠ .skippedInc b) →
         g'.L.count x = g.L.count x := fun x h1 h2 => by
-      rw [hperm.count_eq, hL, List.count_append, List.count_append, List.count_replicate,
+      rw [hperm.count_eq, hoth x h2, List.count_append, List.count_append, List.count_replicate,
         List.count_replicate]
       have h3 : (InFlight.skippedInc a == x) = false := by
         simpa using fun e => h2 a e.symm
@@ -14299,7 +14733,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
       · next e => subst e; simp [PendingOp.writer?] at hn
       · exact hop'
     · unfold GState.pendAcq; rw [hpd]; exact PendingOp.acquires_map _ _ _ _
-    · have hb := LeanHeap.setRc_snd g.V.heap a (incRefN o.1.rc w.out.length) y
+    · have hb := LeanHeap.setRc_snd g.V.heap a (r') y
       rw [← hheap', ho'] at hb
       cases e : g'.V.heap y with
       | none => rw [e] at hb; cases hb
@@ -14308,13 +14742,14 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
         refine ⟨o₂, e, ?_⟩
         rw [hb, hst]
         have hle : g'.L.count (.edgeInc y x) ≤ g.L.count (.edgeInc y x) := by
-          rw [hperm.count_eq, hL, List.count_append, List.count_append, List.count_replicate]
+          rw [hperm.count_eq, hoth _ (fun _ e => by cases e), List.count_append, List.count_append,
+            List.count_replicate]
           simp
         omega
     · rw [hheap']; unfold LeanHeap.setRc
       split
       · next e => subst e; rw [ho'] at ho; cases ho; rw [ho']
-                  exact ⟨_, rfl, by simp [h0, incRefN_zero]⟩
+                  exact ⟨_, rfl, by show r' = 0; rw [hfix (.inl (by omega)), h0, incRefN_zero]⟩
       · exact ⟨o', ho', h0⟩
     · rw [hpd] at hw'
       obtain ⟨op', hop', e⟩ := List.mem_map.1 hw'
@@ -19636,6 +20071,7 @@ theorem EnvStepP.marked_D {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat �
   have hD : s'.D = s.D → x ∈ s.D := fun e => e ▸ hxD
   cases h with
   | prim h => exact hD h.2.2.1
+  | stale h => exact hD h.D
   | mark _ _ h _ _ _ => exact hD h
   | assumed _ _ _ _ _ _ h _ _ _ _ _ _ _ _ _ => exact hD h
   | write _ _ _ _ _ _ _ _ _ _ _ _ h _ _ => exact hD h
@@ -20047,6 +20483,7 @@ theorem EnvStepP.shared_fwd {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat 
     · rw [e] at ho'; cases ho'
   cases h with
   | prim hp => obtain ⟨fresh, hmv⟩ := hp.1.rcMove; exact hmv.shared_fwd ho ho' hu
+  | stale hp => obtain ⟨fresh, hmv⟩ := hp.rcMove; exact hmv.shared_fwd ho ho' hu
   | mark hm =>
     have hb : ∀ f : Int → Int, (∀ rc, isUnshared rc = false → isUnshared (f rc) = false) →
         ∀ M, s'.V.heap = s.V.heap.markRc M f → isUnshared o'.1.rc = false := fun f hf M e => by
@@ -20167,6 +20604,19 @@ theorem EnvPrim.shared_src {c p : Nat → Nat} {s t : GState} (hp : EnvPrim A c 
   exact ⟨oy, hy₀, hu₀, by rw [(hmv.2.2 y oy oy' hy₀ hy).1],
     fun x => (hp.1.ledger (R := fun _ => False)).stale (by rw [hy]; rfl) x⟩
 
+/-- `EnvPrim.shared_src` for a stale primitive: adjustments keep bodies,
+`stale` entries and whether a count is shared. -/
+theorem EnvStale.shared_src {c p : Nat → Nat} {s t : GState} (hp : EnvStale A c p s t) {y : Nat}
+    {oy' : Obj} (hy : t.V.heap y = some oy') (hu : isUnshared oy'.1.rc = false) :
+    ∃ oy, s.V.heap y = some oy ∧ isUnshared oy.1.rc = false ∧ oy'.2 = oy.2 ∧
+      ∀ x, t.L.count (.stale y x) = s.L.count (.stale y x) := by
+  obtain ⟨g₁, hg, ha, -⟩ := hp
+  obtain ⟨o₁, e₁⟩ := ha.some_of hy
+  obtain ⟨r, hr⟩ := ha.body y e₁ hy
+  have hu₁ : isUnshared o₁.1.rc = false := by rw [← ha.isUnshared_eq y e₁ hy]; exact hu
+  obtain ⟨oy, hy₀, hu₀, hb, hst⟩ := hg.shared_src e₁ hu₁
+  exact ⟨oy, hy₀, hu₀, by rw [hr]; exact hb, fun x => by rw [ha.count_other (y := .stale y x) (fun _ e => by cases e), hst x]⟩
+
 /-- A deletion's step's shared object off the deletion list after it was
 there before it, shared (`isUnshared_decRef_eq`), off the list
 (`DelStep.D_back`), with its body, and its `stale` entries not more
@@ -20209,6 +20659,10 @@ theorem EnvStepP.sharedClosed {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Na
   | prim hp =>
     obtain ⟨oy, hy₀, hu₀, hb, hst⟩ := hp.shared_src hy hu
     exact GState.SharedClosed.src_kept hy₀ hb hu₀ (by rw [← hp.2.2.1]; exact hyD)
+      (fun hm => hym (GState.marked_of_eq hp.marks hm)) (Nat.le_of_eq (by rw [hst])) hlt
+  | stale hp =>
+    obtain ⟨oy, hy₀, hu₀, hb, hst⟩ := hp.shared_src hy hu
+    exact GState.SharedClosed.src_kept hy₀ hb hu₀ (by rw [← hp.D]; exact hyD)
       (fun hm => hym (GState.marked_of_eq hp.marks hm)) (Nat.le_of_eq (by rw [hst])) hlt
   | @mark M _ _ hm _ hD _ hst₀ _ _ _ hmk =>
     by_cases hyM : y ∈ M
@@ -21246,6 +21700,13 @@ theorem OtherStepP.frame {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunStat
     cases he with
     | prim hp =>
       obtain ⟨fresh, hmv⟩ := hp.1.rcMove
+      refine ⟨fun a o o' _ ho ho' => .inl ((hmv.2.2 a o o' ho ho').imp_right .inl), fun a o hq ho h0 => .inl ?_,
+        .inl fun a o o' _ ho ho' => .inl (by rw [(hmv.2.2 a o o' ho ho').1])⟩
+      rcases Int.lt_or_eq_of_le h0 with hpos | h0
+      · exact hst a o hq ho hpos
+      · exact hmv.2.1 a o ho h0.symm
+    | stale hp =>
+      obtain ⟨fresh, hmv⟩ := hp.rcMove
       refine ⟨fun a o o' _ ho ho' => .inl ((hmv.2.2 a o o' ho ho').imp_right .inl), fun a o hq ho h0 => .inl ?_,
         .inl fun a o o' _ ho ho' => .inl (by rw [(hmv.2.2 a o o' ho ho').1])⟩
       rcases Int.lt_or_eq_of_le h0 with hpos | h0

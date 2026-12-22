@@ -831,10 +831,14 @@ theorem OtherStep.count_le {A : AddrProfile} {Q : Nat → Prop} {hf c p : Nat �
     (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) {y : InFlight} (hy : y.src = none)
     (he : ∀ r a, y ≠ .edgeInc r a) (hi : ∀ a, y ≠ .incPending a) :
     s.g.L.count y ≤ s'.g.L.count y := by
-  obtain ⟨R, -, hL | ⟨_, _, _, -, -, -, -, -, -, -, hc⟩ | ⟨-, hpl, -⟩, -⟩ := h.step.ledger hd.deletions
-  · rcases hL with hL | ⟨L₂, y', z, -, hL', -⟩
-    · exact hL.count_le hy
-    · rw [hL', List.count_append, List.count_append]; omega
+  obtain ⟨R, -, ⟨L₁, hL, hc₁, hsk⟩ | ⟨_, _, _, -, -, -, -, -, -, -, hc⟩ | ⟨-, hpl, -⟩, -⟩ :=
+    h.step.ledger hd.deletions
+  · by_cases hk : ∃ b, y = .skippedInc b
+    · obtain ⟨b, rfl⟩ := hk; exact hsk b
+    · rw [hc₁ y fun b e => hk ⟨b, e⟩]
+      rcases hL with hL | ⟨L₂, y', z, -, hL', -⟩
+      · exact hL.count_le hy
+      · rw [hL', List.count_append, List.count_append]; omega
   · exact Nat.le_of_eq (hc y fun z e => by subst e; cases hy).symm
   · exact hpl.count_le he hi
 

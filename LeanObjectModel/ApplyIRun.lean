@@ -115,6 +115,9 @@ theorem OtherStep.closureKept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : 
   | prim hp =>
     obtain ⟨fresh, hmv⟩ := hp.1.rcMove
     rw [(hmv.2.2 x _ o' ho ho').1]
+  | stale hp =>
+    obtain ⟨fresh, hmv⟩ := hp.rcMove
+    rw [(hmv.2.2 x _ o' ho ho').1]
   | mark hm => exact EnvMark.body hm ho ho'
   | assumed _ hx0 =>
     refine hsame (Classical.byContradiction fun hne => ?_)
