@@ -7098,9 +7098,12 @@ call takes it:
   protect more than the call's other own steps' `Q`: an object the
   caller lets the call update in place is outside `Q` but its frame's
   references to it, now parkable, do not keep the call's marking from
-  reserving it, so the walk asks it of `Qm` itself. As with another
-  thread's walk, a borrowed root, reached only through another
-  reference, is outside the rule.
+  reserving it, so the walk asks it of `Qm` itself. A root the caller
+  lends directly (`b_lean_obj_arg`: the parked references all the
+  frame's, `mine = 0 < hf`) is admitted, as the runtime marks it whoever
+  of the thread's frames holds it; as with another thread's walk, a
+  root reached only through a field of another object, held by no
+  frame, is outside the rule.
 The first three are taken only by an idle call (`GState.CallIdle`): a
 thread inside `lean_mark_mt` does nothing else until it returns. -/
 inductive OwnStepM (A : AddrProfile) (Q Qm : Nat → Prop) (hf c p : Nat → Nat) :

@@ -2004,7 +2004,10 @@ and its exit are on main.
     Nesting: a callee's walk parks its frame's references
     (`RunState.calleeHf`: the caller's frame and what the caller keeps),
     within the caller's `mine + hf` seen through `resume`
-    (`OwnStepM.resume`). Tested (`tests/LeanObjectModelTests/MarkSplit.lean`,
+    (`OwnStepM.resume`). A root the caller lends directly, every parked
+    reference the frame's (`mine = 0 < hf`), is admitted, as the
+    runtime marks it; a root reached only through a field of another
+    object stays outside the rule. Tested (`tests/LeanObjectModelTests/MarkSplit.lean`,
     `parks_frame`): a leaf at count 2, one reference the call's and one
     its frame's, nothing protected: the start of the call's marking of
     it is an own step parking both (`callParked` 2, `mine` 1) and keeps
