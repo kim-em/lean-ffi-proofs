@@ -227,13 +227,18 @@ example : ∃ (c p : Nat → Nat) (u : RunState),
 
 /-- **The marking runs to its finish** (`ThunkForceShared.MarkPhase.of_private`,
 `GRun.markSolo`): from `F`'s application end `u`, `R` private there, the
-call's own start, its iterations alone and the finish are a `MarkPhase`
+call's own start, its iterations alone and the finish (with no other
+threads' step: the empty relation) are a `MarkPhase`
 to `u` (the application run's actual end) but for its view, bytes and
 ledger, `R`'s count written
 multi-threaded (`markMtRc`): `R` shared at the end. -/
 example : ∃ (c p : Nat → Nat) (u v : RunState),
     GRun (OwnStepM A [] Q Q caller) (OtherStep A [] Q caller) c p σ₁ u ∧ u.g.V = V₂ ∧
     ThunkForceShared.MarkPhase A [] Q caller 0x200 u v ∧
+    (∃ (c₄ p₄ : Nat → Nat) (s₁ : RunState),
+      GRun (fun c p a b => OwnStep A [] Q caller c p a b ∧ ¬ b.g.CallIdle) (fun _ _ _ _ => False)
+        c₄ p₄ (u.markStart caller 0x200 [0x200]) s₁ ∧
+      OwnStep A [] Q caller (fun _ => 0) (fun _ => 0) s₁ v) ∧
     v.mine = u.mine ∧ v.g.CallIdle ∧
     ∃ o, v.g.V.heap 0x200 = some o ∧ isUnshared o.1.rc = false := by
   obtain ⟨c, p, u, hrun, huV, -, hum, -, hui, hP⟩ :=
@@ -256,9 +261,9 @@ example : ∃ (c p : Nat → Nat) (u v : RunState),
   rcases hP with h | ⟨o, ho, h⟩ | hP
   · exact absurd h (by decide)
   · rw [huR] at ho; cases ho; exact absurd h (by decide)
-  obtain ⟨V, rd, K, hph, hW, -⟩ := ThunkForceShared.MarkPhase.of_private hd hl hui huR (by decide) hm hM
+  obtain ⟨V, rd, K, hph, hsolo, hW, -⟩ := ThunkForceShared.MarkPhase.of_private hd hl hui huR (by decide) hm hM
     (by rw [huV]; exact preR) (hP _ hM)
-  refine ⟨c, p, u, _, hr, huV, hph, rfl, hui, ({ R.1 with rc := markMtRc R.1.rc }, R.2), ?_,
+  refine ⟨c, p, u, _, hr, huV, hph, hsolo, rfl, hui, ({ R.1 with rc := markMtRc R.1.rc }, R.2), ?_,
     isUnshared_markMtRc_false R.1.rc⟩
   show V.heap 0x200 = _
   rw [hW.1]

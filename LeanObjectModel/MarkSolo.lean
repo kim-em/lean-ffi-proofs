@@ -187,10 +187,11 @@ theorem LeanHeap.LaidOff.countApart {X : Nat → Prop} {H : LeanHeap} {rd : Byte
 
 /-- **One iteration of the call's own marking, run alone, is one of its
 own steps.** From `u₀`, a state of the discipline, laid out, the call
-idle and holding a reference to `r`, whose `MarkSet` `M` has no object
-of `Q`: a state that is `u₀` but for the call's record appended,
-tracking the sequential walk from `r` over `u₀`'s view and bytes
-(`Marking.Tracks`), and for the ledger, grown only by reset corrections,
+idle and it or its caller's frame holding a reference to `r`, whose
+`MarkSet` `M` has no object of `Q`: a state that is `u₀` but for the
+call's record appended, for its view and bytes, those the record tracks
+(`Marking.Tracks`: `u₀`'s with the counts the walk from `r` has marked so
+far written), and for the ledger, grown only by reset corrections,
 takes the walk's next iteration as an `OwnStepM.walk` of
 `MarkSplit.step`, to a state of the same form, its record the
 iteration's (`Marking.iter`). -/
@@ -312,10 +313,13 @@ theorem MarkWrites.congr {M M' : List Nat} {f : Int → Int} {V V' : AllocView}
 /-- **The finish of the call's own marking, run alone, is one of its own
 steps.** From `u₀` as in `OwnStep.markSolo_iter`, a state that is `u₀`
 but for the call's record appended, tracking the sequential walk with an
-empty worklist, and for the ledger, grown only by reset corrections,
-takes `MarkSplit.finish` as an `OwnStepM.walk` to the state with the
-record erased, `u₀`'s records again; its view and bytes are `u₀`'s with
-the counts of `M`, the `MarkSet` of `r`, written (`MarkWrites`). -/
+empty worklist, for its view and bytes, those the record tracks (the
+walk's count writes, already made by the iterations), and for the
+ledger, grown only by reset corrections, takes `MarkSplit.finish` as an
+`OwnStepM.walk` to the state with the record erased, `u₀`'s records
+again; the finish writes nothing, and the view and bytes it keeps are
+`u₀`'s with the counts of `M`, the `MarkSet` of `r`, written
+(`MarkWrites`). -/
 theorem OwnStep.markSolo_finish {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat}
     {M : List Nat} (hd : Discipline Q hf u₀) (hl : u₀.Laid A hf) (hidle : u₀.g.CallIdle)
     (hm : 0 < u₀.mine r + hf r) (hw : IsScalar r → u₀.g.V.heap r = none)
@@ -474,7 +478,9 @@ holding a reference to an unshared `r` in `lean_mark_mt`'s domain whose
 start (`OwnStep.markStart_of_private`), the call's iterations alone and
 the finish (`GRun.markSolo`) reach `u₀` but for its view and bytes,
 `M`'s counts written (`MarkWrites`), and its ledger, reset corrections
-appended; the start's record of the call's is rooted at `r`. -/
+appended; the start's record of the call's is rooted at `r`. The run
+from the start's state to the finish is also given alone, its other
+threads' relation empty (`GRun.markSolo`'s). -/
 theorem ThunkForceShared.MarkPhase.of_private {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState}
     {r : Nat} {o : Obj} {M : List Nat} (hd : Discipline Q hf u₀) (hl : u₀.Laid A hf)
     (hidle : u₀.g.CallIdle) (ho : u₀.g.V.heap r = some o) (hsh : isUnshared o.1.rc = true)
@@ -484,13 +490,19 @@ theorem ThunkForceShared.MarkPhase.of_private {Q : Nat → Prop} {hf : Nat → N
     ∃ (V : AllocView) (rd : ByteReader) (K : List InFlight),
       ThunkForceShared.MarkPhase A Ψ Q hf r u₀
         { u₀ with g := { u₀.g with V := V, rd := rd, L := u₀.g.L ++ K } } ∧
+      (∃ (c₄ p₄ : Nat → Nat) (s₁ : RunState),
+        GRun (fun c p a b => OwnStep A Ψ Q hf c p a b ∧ ¬ b.g.CallIdle) (fun _ _ _ _ => False)
+          c₄ p₄ (u₀.markStart hf r M) s₁ ∧
+        OwnStep A Ψ Q hf (fun _ => 0) (fun _ => 0) s₁
+          { u₀ with g := { u₀.g with V := V, rd := rd, L := u₀.g.L ++ K } }) ∧
       MarkWrites M markMtRc u₀.g.V u₀.g.rd V rd ∧ ∀ e ∈ K, ∃ a d, e = .reset a d := by
   obtain ⟨c₄, p₄, s₁, V, rd, K, hrun, hfin, hW, hK⟩ :=
     GRun.markSolo (Ψ := Ψ) hd hl hidle ho (by omega) hM fun x hx => (hP x hx).1
-  replace hrun := hrun.mono (env' := OtherStep A Ψ Q hf) (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim
+  have hrun' := hrun.mono (env' := OtherStep A Ψ Q hf) (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim
   have hst := OwnStep.markStart_of_private (Ψ := Ψ) hd hl hidle ho hsh hm hM hpre hP
   refine ⟨V, rd, K, .inr ⟨_, _, _, _, c₄, p₄, _, _, _, _, u₀, u₀.markStart hf r M, s₁, _,
-    .done u₀, hst, fun hi => ?_, hrun, hfin, hidle, .done _, fun rec hrec hb => ?_⟩, hW, hK⟩
+    .done u₀, hst, fun hi => ?_, hrun', hfin, hidle, .done _, fun rec hrec hb => ?_⟩,
+    ⟨c₄, p₄, s₁, hrun, hfin⟩, hW, hK⟩
   · have := hi (u₀.markRecord hf r M) (by simp [RunState.markStart])
     simp [RunState.markRecord] at this
   · simp only [RunState.markStart, List.mem_append, List.mem_singleton] at hrec
