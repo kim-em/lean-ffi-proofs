@@ -178,14 +178,14 @@ theorem keepQ_phys_converse_fails :
     ¬ (∀ u, 0 < outer.2.stable.refs.count u → outer'.2.stable.refs.count u = 0 →
       ∀ a oa, (· = 0x40) a → wO.V.heap a = some oa → oa.1.rc < 0 →
       ¬ OwnedReach wO.logHeap.stable wO.L (fun _ => True) (· = u) a) := by
-  refine ⟨rfl, .store .ref, by decide, by decide, List.not_mem_nil, fun _ => rfl,
+  refine ⟨rfl, .store .ref, (show (0 : Int) < 1 by decide), by decide, List.not_mem_nil, fun _ => rfl,
     fun q => by rw [cO_eq]; exact Nat.zero_le _, by rw [cO_eq]; decide,
     fun u hu hu' a _ hq _ _ hr => ?_, fun h => ?_⟩
   · subst hq
     have hu0 : u = 0x100 := by
       by_cases e : u = 0x100
       · exact e
-      · simp [outer, ObjBody.stable, ObjBody.refs, List.count_cons, Ne.symm e] at hu
+      · simp [outer, ObjBody.stable, ObjBody.refs] at hu; exact hu.1
     subst hu0
     have e := wO_phys_reach hr
     cases e
