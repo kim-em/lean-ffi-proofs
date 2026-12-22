@@ -318,12 +318,13 @@ theorem discipline {s : RunState} (hs : St s) (hinv : s.g.Inv) : Discipline Q hf
     rw [GState.markHeld_nil hs.marks, pendHeld hs, noInc hs, hs.mine, hs.held]
     have := hfW_le q; simp only; omega
   pendWF := ⟨fun a => by simp [noInc hs, GState.pendAcq, hs.pend, P, PendingOp.acquires],
-    fun op h => by
+    (fun op h => by
       rw [hs.pend, P, List.mem_singleton] at h; subst h
       intro y hy
       simp only [EdgeWriter.nodes, W, List.mem_singleton] at hy
       subst hy
-      exact ⟨by rw [hs.D]; exact List.not_mem_nil, _, _, _, hs.shape.at500⟩⟩
+      exact ⟨by rw [hs.D]; exact List.not_mem_nil, _, _, _, hs.shape.at500⟩),
+    by rw [GState.releasers, hs.pend]; exact List.nodup_nil⟩
   pendPublic := GState.pendPublic_of_marks hs.marks
   ledgerWF := GState.ledgerWF_of_clean (by rw [hs.L]; rfl)
   winNotQ _ _ _ _ h := by rw [hs.pend, P] at h; simp at h

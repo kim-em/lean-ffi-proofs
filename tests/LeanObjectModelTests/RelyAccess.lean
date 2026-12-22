@@ -2084,9 +2084,10 @@ theorem pendWF : v₀.g.PendingWF :=
       by_cases e : a = 0x200
       · subst e; decide
       · simp [v₀, GState.pendAcq, op, PendingOp.acquires, e, Ne.symm e],
-    fun op' hop => by
+    (fun op' hop => by
       simp only [v₀, List.mem_singleton] at hop; subst hop
-      exact ⟨by decide, rfl, fun _ h => nomatch h⟩⟩
+      exact ⟨by decide, rfl, fun _ h => nomatch h⟩),
+    List.nodup_nil⟩
 
 /-- Both discounts at once: the parked reference and the pending result
 are the array's two. -/

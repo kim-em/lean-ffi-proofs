@@ -1190,6 +1190,7 @@ theorem r_no_release {Ψ : RetPolicy} {hf c p : Nat → Nat} {κ t : RunState} (
   have h := (hrc.of_neg (by rw [show rC.1.rc = -3 from rfl]; decide)).2
   rw [h3, show rC.1.rc = -3 from rfl] at h
   have := h (by decide)
+  have : -Layout.rcStickyDrop > 3 := by decide
   omega
 
 /-- **An entry the code's run is not asked at**: a caller run from
@@ -1320,6 +1321,7 @@ theorem kcom (q : Nat) : ks.mine q + khf q + ks.g.markHeld q + ks.g.pendHeld q +
 /-- The slot lender: `kP` is off the deletion list and its edge to `B`
 an owning one. -/
 theorem kpendWF : ks.g.PendingWF where
+  relNodup := List.nodup_nil
   ledger a := by
     by_cases e : a = 0x300
     · subst e; decide

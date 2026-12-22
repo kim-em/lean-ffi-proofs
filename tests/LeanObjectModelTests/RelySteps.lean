@@ -729,7 +729,8 @@ theorem pendWF_of {s : RunState} (hp : s.g.pend = P) (hL : s.g.L = L)
       intro y hy
       simp only [EdgeWriter.nodes, W, List.mem_singleton] at hy
       subst hy
-      exact ⟨by rw [hD]; exact List.not_mem_nil, _, _, _, h2⟩⟩
+      exact ⟨by rw [hD]; exact List.not_mem_nil, _, _, _, h2⟩,
+    by rw [GState.releasers, hp]; exact List.nodup_nil⟩
 
 /-- The references held cover the call's, the caller's and the copier's
 parked ones, given the copier's fresh result `0x100` one and its source
@@ -1136,7 +1137,7 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
     · simp at hx
     · simp only [List.mem_singleton, InFlight.reset.injEq] at hx
       obtain ⟨rfl, -⟩ := hx
-      rw [frozen ho]; decide,
+      rw [frozen ho, GState.pendRel_nil rfl]; decide,
     fun a d hx => by
       simp only [List.mem_singleton, InFlight.reset.injEq] at hx
       obtain ⟨-, rfl⟩ := hx; decide⟩
@@ -1227,16 +1228,18 @@ def Vp : AllocView := { V' with heap := V'.heap.markRc [0x100] fun _ => 0 }
 /-- **An undercounted object made persistent keeps `ledgerWF`**: the frozen
 object's negative correction survives `lean_mark_persistent`, now of a count
 of 0, which has no logical count, so the state after is still well formed
-(`GState.LedgerWF.step`, the write keeping an untracked count untracked,
-`LeanHeap.markRc_keepsUntracked`). This is why `ledgerWF` asks no logical
+(`GState.LedgerWF.step`, the write moving an untracked count only down,
+`LeanHeap.markRc_keepsDown`). This is why `ledgerWF` asks no logical
 count rather than a frozen one. -/
 theorem persistent_ledgerWF {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
     (⟨Vp, rd, heldOf hl, [.reset 0x100 (-0x0fffffff)], [], [], [], [], [], []⟩ : GState).LedgerWF ∧
       ∀ o, Vp.heap 0x100 = some o → o.1.rc = 0 := by
   refine ⟨GState.LedgerWF.step (g := ⟨V', rd, heldOf hl, [.reset 0x100 (-0x0fffffff)], [], [], [], [], [], []⟩)
     (discipline hV).ledgerWF (inv' hV).1
-    (LeanHeap.markRc_keepsUntracked fun _ _ => logical_none_iff.mpr (.inl rfl))
-    (SkipsUntracked.refl _ _) (NewResetsUntracked.refl _ _), fun o ho => ?_⟩
+    (.of_down (LeanHeap.markRc_keepsDown fun _ _ => ⟨fun _ => rfl, .inr (.inr rfl)⟩)
+      fun _ _ _ _ => Nat.le_refl _)
+    (SkipsUntracked.refl _ _) (NewResetsUntracked.refl _ _)
+    fun a => by rw [GState.pendRel_nil rfl]; exact Nat.zero_le _, fun o ho => ?_⟩
   obtain ⟨o₀, -, -, -, -, -, hrc⟩ := LeanHeap.markRc_some (show V'.heap.markRc [0x100] (fun _ => 0) 0x100 = some o from ho)
   rw [hrc]; simp
 
@@ -1310,7 +1313,7 @@ theorem ledgerWF₀ (rd : ByteReader) : (g rd).LedgerWF := by
   have h1 := mem_of_lookup (l := lr Layout.rcSticky) ho
   simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
   obtain ⟨-, rfl⟩ := h1
-  decide
+  rw [GState.pendRel_nil rfl]; decide
 
 /-- **After it: the skip kept, the count 0, and the ledger well formed**
 (`EnvStep.ledgerWF`). -/
@@ -1320,7 +1323,7 @@ example : ∃ rd' : ByteReader, InFlight.skippedInc 0x100 ∈ (g' rd').L ∧
   obtain ⟨rd, hV⟩ := wf
   obtain ⟨rd', hs⟩ := step hV
   refine ⟨rd', List.mem_singleton_self _, fun o ho => ?_,
-    hs.ledgerWF (inv rd) (.empty rfl rfl) (ledgerWF₀ rd), .inl (List.mem_singleton_self _)⟩
+    hs.ledgerWF (inv rd) (.empty rfl rfl) (ledgerWF₀ rd) (GState.PendingWF.nil rfl), .inl (List.mem_singleton_self _)⟩
   obtain ⟨o₀, -, -, -, -, -, hrc⟩ :=
     LeanHeap.markRc_some (show (Vr Layout.rcSticky).heap.markRc [0x100] (fun _ => 0) 0x100 = some o from ho)
   rw [hrc]; simp
@@ -1352,7 +1355,7 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.rcSticky).WF A rd) :
     committed := RunState.committed_of_nil rfl hle
     pendWF := GState.PendingWF.nil
     pendPublic := GState.pendPublic_nil
-    ledgerWF := hs.ledgerWF (inv rd) (.empty rfl rfl) (ledgerWF₀ rd)
+    ledgerWF := hs.ledgerWF (inv rd) (.empty rfl rfl) (ledgerWF₀ rd) (GState.PendingWF.nil rfl)
     sharedClosed := hs.sharedClosed (inv rd) (.empty rfl rfl)
       (fun _ h => absurd h (GState.not_marked_nil rfl _))
       (GState.sharedClosed_of_ofList (lr Layout.rcSticky))
@@ -3658,7 +3661,8 @@ theorem disc' : Discipline (fun _ => False) (fun _ => 0) s' where
       by_cases e : a = 0x40
       · subst e; decide
       · simp [s', GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
-    fun op hop => by simp only [s', List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩⟩
+    fun op hop => by simp only [s', List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩,
+    List.nodup_nil⟩
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
   winNotQ _ _ _ _ h := by simp [s'] at h
@@ -3776,7 +3780,8 @@ example : s₂.g.PendingWF :=
       by_cases e : a = 0x40
       · subst e; decide
       · simp [s₂, GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
-    fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩⟩
+    fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩,
+    List.nodup_nil⟩
 
 example (q : Nat) : s₂.mine q + 0 + s₂.g.markHeld q + s₂.g.pendHeld q +
     s₂.g.L.count (.incPending q) ≤ s₂.g.held q := by
@@ -3808,7 +3813,8 @@ theorem disc₂ : Discipline (fun _ => False) (fun _ => 0) s₂ where
       by_cases e : a = 0x40
       · subst e; decide
       · simp [s₂, GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
-    fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩⟩
+    fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩,
+    List.nodup_nil⟩
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
   winNotQ _ _ _ _ h := by simp [s₂] at h
@@ -3893,7 +3899,7 @@ example : gP.PendingWF :=
       by_cases e : a = 0x40
       · subst e; decide
       · simp [gP, GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
-    fun op hop => by
+    (fun op hop => by
       simp only [gP, List.mem_singleton] at hop; subst hop
       refine ⟨by decide, ⟨⟨by simp, fun _ _ => List.not_mem_nil, fun k y x h1 h2 => ?_, 0x200, rfl, _, rfl,
         by decide⟩, 0x100, _, rfl, rfl, rfl⟩, fun y hy o size v cl ho hb => ?_⟩
@@ -3907,7 +3913,8 @@ example : gP.PendingWF :=
             from rfl] at ho
           cases ho; cases hb; rfl
         · rw [show gP.V.heap 0x200 = some (⟨-1, 16, 1, 0⟩, .ctor [0x40] []) from rfl] at ho
-          cases ho; cases hb⟩
+          cases ho; cases hb),
+    List.nodup_nil⟩
 
 end Hazard
 

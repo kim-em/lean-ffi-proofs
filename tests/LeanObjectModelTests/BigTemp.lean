@@ -934,6 +934,181 @@ example (rd : ByteReader) : ∃ L₀, (t₂ rd).g.L.Perm (L₀ ++ [.skippedDrop 
 
 end LeanObjectModelTests.BigTempSticky
 
+/-! ## A release checked before the count froze, committed after (OPSPLIT)
+
+Another thread's `lean_dec_ref` of the box, split at its test
+(`PendStep.relCheck`, `relCommit`): the test passed while the count was
+above `LEAN_RC_STICKY_DROP`, and the add lands after the count froze, at
+`LEAN_RC_STICKY`, with one increment skipped (`skippedInc`) and the
+caller holding every reference the count records. The commit is a
+`PendStep` from a well-formed state (`GlobalInv`, `LedgerWF`,
+`PendingWF`). It is no `MtMove` (it raises a frozen count), the caller's
+references are one more than the count after it (`RelyCount`'s floor in
+its transitive form), and the count it leaves is in the sticky-drop
+band, not frozen (`FrozenStays`, the band form). At
+`LEAN_RC_STICKY_DROP` the same commit thaws an undercounted count: the
+old `LedgerWF` (no undercounted object with a logical count) holds
+before it and fails after it, and the new one excludes the state before
+it (`rc + pendRel ≤ LEAN_RC_STICKY_DROP`). -/
+
+namespace LeanObjectModelTests.BigTempRelease
+
+open LeanObjectModel LeanObjectModelTests.GlobalInv
+open LeanObjectModelTests.RelySteps (setRcBytes setRcBytes_at setRcBytes_writes)
+open LeanObjectModelTests.BigTempSticky (bx A H V setRc_H apart countWord heldOf_self heldOf_ne H_only)
+
+/-- The frozen count, and the references it records. -/
+def rF : Int := Layout.rcSticky
+def NF : Nat := 2 ^ 31 - 2 ^ 28
+
+theorem rangeF : RcRange rF := by unfold RcRange rF; decide
+
+/-- Before the commit: the count frozen at `NF` references, the ledger's
+skipped increment one more, held by the caller (`NF`) and the releasing
+thread (one, parked by its release record). -/
+def gF (rd : ByteReader) : GState :=
+  ⟨V rF, setRcBytes rd rF, heldOf [(0x40, NF + 1)], [.skippedInc 0x40], [], [], [], [], [],
+    [.release 0 0x40]⟩
+
+/-- After it: the count one higher, the releaser's reference spent. -/
+def gF' (rd : ByteReader) : GState :=
+  ⟨V (rF + 1), setRcBytes (setRcBytes rd rF) (rF + 1), heldOf [(0x40, NF)], [.skippedInc 0x40], [], [],
+    [], [], [], []⟩
+
+theorem invF (rd : ByteReader) : (gF rd).Inv :=
+  ⟨globalCount_of_check (l := [(0x40, bx rF)]) (hl := [(0x40, NF + 1)]) (L := [.skippedInc 0x40])
+    (D := []) (by decide), fun _ h => nomatch h⟩
+
+theorem invF' (rd : ByteReader) : (gF' rd).Inv :=
+  ⟨globalCount_of_check (l := [(0x40, bx (rF + 1))]) (hl := [(0x40, NF)]) (L := [.skippedInc 0x40])
+    (D := []) (by decide), fun _ h => nomatch h⟩
+
+theorem pendWF_F (rd : ByteReader) : (gF rd).PendingWF :=
+  ⟨fun a => by simp [gF, GState.pendAcq, PendingOp.acquires],
+    fun op h => by
+      simp only [gF, List.mem_singleton] at h; subst h; show 0 < threadBound; decide,
+    List.nodup_cons.2 ⟨List.not_mem_nil, List.nodup_nil⟩⟩
+
+theorem ledgerWF_F (rd : ByteReader) : (gF rd).LedgerWF :=
+  ⟨fun a o ho _ => by
+    have e := H_only rF a (by rw [show H rF a = some o from ho]; rfl); subst e
+    cases ho; rw [show (gF rd).pendRel 0x40 = 1 from rfl]; exact .inr (by decide),
+   fun _ _ h => by simp [gF] at h⟩
+
+/-- **The commit is a `PendStep`** (`relCommit`): the count is above
+`LEAN_RC_STUCK_ST` and below `-1`, with no sticky test. -/
+theorem commit_step (rd : ByteReader) :
+    PendStep A (fun q => if q = 0x40 then 1 else 0) (fun _ => 0) (gF rd) (gF' rd) :=
+  .relCommit (t := 0) (a := 0x40) (o := bx rF) (List.mem_singleton_self _)
+    (by show 1 ≤ heldOf [(0x40, NF + 1)] 0x40; rw [heldOf_self]; omega) List.not_mem_nil rfl
+    (by decide) (by decide) (countWord rd rF rangeF) (apart rF)
+    ⟨bx rF, rfl, by show V (rF + 1) = { V rF with heap := (H rF).setRc 0x40 (rF + 1) }; rw [setRc_H]; rfl,
+      setRcBytes_writes _ _, setRcBytes_at _ _⟩
+    (funext fun q => by
+      show heldOf [(0x40, NF)] q = heldOf [(0x40, NF + 1)] q - if q = 0x40 then 1 else 0
+      by_cases h : q = 0x40
+      · subst h; rw [heldOf_self, heldOf_self]; simp
+      · rw [heldOf_ne h, heldOf_ne h]; simp [h])
+    rfl rfl rfl rfl rfl rfl (by simp [gF, gF'])
+
+/-- **(i) The commit is no `MtMove`**: it raises a count at or below
+`LEAN_RC_STICKY_DROP`, so another thread's step moves a protected count
+by `CountMove`, not `MtMove` (`OtherStep.frame`, `Discipline.step`). -/
+theorem commit_not_mtMove : RelMove rF (rF + 1) ∧ ¬ MtMove rF (rF + 1) :=
+  ⟨⟨by decide, by decide, rfl⟩, fun h => by
+    have := (h (by decide)).2.2 (by decide)
+    omega⟩
+
+/-- `RelyCount`'s floor before OPSPLIT. -/
+def OldRelyCount (held : Nat) (rc rc' : Int) : Prop :=
+  if Layout.rcStuckSt < rc ∧ rc < 0 then
+    Layout.rcStuckSt < rc' ∧ rc' < 0 ∧ ((held : Int) ≤ -rc → (held : Int) ≤ -rc')
+  else rc' = rc
+
+/-- **(ii) The caller's references outnumber the count after the
+commit**: the caller holds `NF`, the count records `NF` before and
+`NF - 1` after, so the old floor fails, and the transitive one holds,
+the caller's references being at least `-LEAN_RC_STICKY_DROP`'s. -/
+theorem commit_floor :
+    (NF : Int) ≤ -rF ∧ ¬ OldRelyCount NF rF (rF + 1) ∧ RelyCount NF rF (rF + 1) := by
+  refine ⟨by decide, fun h => ?_, ?_⟩
+  · unfold OldRelyCount at h; revert h; decide
+  · unfold RelyCount; decide
+
+/-- `FrozenStays` before OPSPLIT. -/
+def OldFrozenStays (log : List (Bool × Int)) : Prop :=
+  ∀ l₁ l₂, log = l₁ ++ l₂ → (∃ e ∈ l₁, rcKind e.2 = .mtFrozen) → ∀ e ∈ l₂, rcKind e.2 = .mtFrozen
+
+/-- Two drops of the box, around the commit. -/
+def logR : List (Bool × Int) := [(false, rF), (false, rF + 1)]
+
+/-- **The stale commit leaves the frozen band**: the count after it is in
+the sticky-drop band, so the old `FrozenStays` fails on the drops around
+it, and the band form holds. -/
+theorem stale_commit : ¬ OldFrozenStays logR ∧ FrozenStays logR := by
+  refine ⟨fun h => ?_, fun l₁ l₂ e _ x hx => ?_⟩
+  · have := h [(false, rF)] [(false, rF + 1)] rfl ⟨_, List.mem_singleton_self _, by decide⟩ _
+      (List.mem_singleton_self _)
+    revert this; decide
+  · have hx' : x ∈ logR := by rw [e]; exact List.mem_append_right _ hx
+    simp only [logR, List.mem_cons, List.not_mem_nil, or_false] at hx'
+    rcases hx' with rfl | rfl <;> exact ⟨by decide, by decide⟩
+
+/-! ### At `LEAN_RC_STICKY_DROP`: the ledger's bound -/
+
+def rS : Int := Layout.rcStickyDrop
+def NS : Nat := 2 ^ 31 - 2 ^ 29
+
+theorem rangeS : RcRange rS := by unfold RcRange rS; decide
+
+def gS (rd : ByteReader) : GState :=
+  ⟨V rS, setRcBytes rd rS, heldOf [(0x40, NS + 1)], [.skippedInc 0x40], [], [], [], [], [],
+    [.release 0 0x40]⟩
+
+def gS' (rd : ByteReader) : GState :=
+  ⟨V (rS + 1), setRcBytes (setRcBytes rd rS) (rS + 1), heldOf [(0x40, NS)], [.skippedInc 0x40], [], [],
+    [], [], [], []⟩
+
+theorem invS (rd : ByteReader) : (gS rd).Inv :=
+  ⟨globalCount_of_check (l := [(0x40, bx rS)]) (hl := [(0x40, NS + 1)]) (L := [.skippedInc 0x40])
+    (D := []) (by decide), fun _ h => nomatch h⟩
+
+theorem commitS (rd : ByteReader) :
+    PendStep A (fun q => if q = 0x40 then 1 else 0) (fun _ => 0) (gS rd) (gS' rd) :=
+  .relCommit (t := 0) (a := 0x40) (o := bx rS) (List.mem_singleton_self _)
+    (by show 1 ≤ heldOf [(0x40, NS + 1)] 0x40; rw [heldOf_self]; omega) List.not_mem_nil rfl
+    (by decide) (by decide) (countWord rd rS rangeS) (apart rS)
+    ⟨bx rS, rfl, by show V (rS + 1) = { V rS with heap := (H rS).setRc 0x40 (rS + 1) }; rw [setRc_H]; rfl,
+      setRcBytes_writes _ _, setRcBytes_at _ _⟩
+    (funext fun q => by
+      show heldOf [(0x40, NS)] q = heldOf [(0x40, NS + 1)] q - if q = 0x40 then 1 else 0
+      by_cases h : q = 0x40
+      · subst h; rw [heldOf_self, heldOf_self]; simp
+      · rw [heldOf_ne h, heldOf_ne h]; simp [h])
+    rfl rfl rfl rfl rfl rfl (by simp [gS, gS'])
+
+/-- `LedgerWF`'s undercount clause before OPSPLIT. -/
+def OldUndercount (g : GState) : Prop :=
+  ∀ a o, g.V.heap a = some o → Undercounts g.L a → (rcKind o.1.rc).logical = none
+
+/-- **The commit at `LEAN_RC_STICKY_DROP` thaws the undercounted count**:
+the old clause holds before it and fails after it, so no step lemma keeps
+it; the new clause (`GState.LedgerWF.bound`) excludes the state before
+it, whose count with its release in flight exceeds
+`LEAN_RC_STICKY_DROP`. -/
+theorem commitS_ledger (rd : ByteReader) :
+    OldUndercount (gS rd) ∧ ¬ OldUndercount (gS' rd) ∧ ¬ (gS rd).LedgerWF := by
+  refine ⟨fun a o ho _ => ?_, fun h => ?_, fun h => ?_⟩
+  · have e := H_only rS a (by rw [show H rS a = some o from ho]; rfl); subst e
+    cases ho; decide
+  · have := h 0x40 (bx (rS + 1)) rfl (.inl (List.mem_singleton_self _))
+    revert this; decide
+  · have := h.bound 0x40 (bx rS) rfl (.inl (List.mem_singleton_self _))
+    rw [show (gS rd).pendRel 0x40 = 1 from rfl] at this
+    revert this; decide
+
+end LeanObjectModelTests.BigTempRelease
+
 /-! ## Two temporary pairs: a leak and a cancelled pair
 
 From `LEAN_RC_STICKY + 1` (the sticky-drop band) the call's first
