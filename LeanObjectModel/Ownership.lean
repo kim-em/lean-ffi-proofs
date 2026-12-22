@@ -23,9 +23,9 @@ soundness against `RCSound`, `RCBalanced` and `FrameOK`:
   mutate `p` (an owned argument, whose reference the caller passed). The
   count check alone does not say who holds the one reference: a borrowed
   `p` at count 1 is the caller's, whose fact about `p` must survive;
-- `Uniq.not_borrowed`: under `BorrowKept` (a borrowed argument is kept
-  alive by a reference the call does not consume, a premise about the
-  compiler), an exclusive owned argument is not also passed borrowed, so
+- `Uniq.not_borrowed`: under `BorrowKept` (at entry, a borrowed
+  argument is counted by a reference the call does not consume, a
+  premise about the compiler), an exclusive owned argument is not also passed borrowed, so
   `exclusive_frame_borrowed` covers every borrowed argument;
 - `Reuses`: the no-allocation, in-place guarantee of `reuses`.
 
@@ -306,23 +306,36 @@ theorem exclusive_frame {α : Type} [LeanRepr α] [LeanRepr.Local α] {H H' : Le
 
 /-! ## Borrowed arguments of an exclusive call -/
 
-/-- `BorrowKept` from counted references: when every borrowed object's
-references held outside the heap (`ext`, as in `RCSound`) exceed those
-the call consumes, every borrowed object's count does. -/
+/-- `BorrowKept` from references: when every borrowed object's references
+in the heap (`edgesFrom`, over a support `S`) and held outside it
+(`ext`, as in `RCSound`) exceed those the call consumes, every borrowed
+object's count does. The heap edges are a derived borrow's reference. -/
+theorem BorrowKept.of_edges {H : LeanHeap} {ext : Nat → Nat} {own : List Own}
+    {args : List AbiVal} {S : List Nat} (hS : RCSound H ext) (hsup : Support H S)
+    (h : ∀ a, BorrowedArg own args a → ownedRefs own args a + 1 ≤ edgesFrom H S a + ext a) :
+    BorrowKept H own args := by
+  intro a hb o n ha hk
+  obtain ⟨S', hS', hbd⟩ := hS
+  have := hbd a o n ha hk
+  have := h a hb
+  rw [edgesFrom_support hsup hS' a] at this
+  omega
+
+/-- `BorrowKept` from counted references held outside the heap alone
+(`ext`): the case of a variable that stays live or a frame further up,
+not of a derived borrow, whose reference is a heap edge
+(`BorrowKept.of_edges`). -/
 theorem BorrowKept.of_refs {H : LeanHeap} {ext : Nat → Nat} {own : List Own}
     {args : List AbiVal} (hS : RCSound H ext)
     (h : ∀ a, BorrowedArg own args a → ownedRefs own args a + 1 ≤ ext a) :
     BorrowKept H own args := by
-  intro a hb o n ha hk
-  obtain ⟨S, -, hbd⟩ := hS
-  have := hbd a o n ha hk
-  have := h a hb
-  omega
+  obtain ⟨S, hsup, -⟩ := id hS
+  exact BorrowKept.of_edges hS hsup fun a hb => Nat.le_trans (h a hb) (Nat.le_add_left _ _)
 
 /-- An exclusive object the call has the right to mutate is not also
-passed borrowed: a borrowed argument is kept alive by a reference the
-call does not consume (`BorrowKept`), and a count of 1 leaves none
-besides the owned one. -/
+passed borrowed: a borrowed argument is counted by a reference the call
+does not consume (`BorrowKept`), and a count of 1 leaves none besides
+the owned one. `Uniq` is about the entry heap `BorrowKept` is about. -/
 theorem Uniq.not_borrowed {H : LeanHeap} {own : List Own} {args : List AbiVal} {p : Nat}
     (hu : Uniq H p) (hk : BorrowKept H own args) (hown : RightToMutate own args p) :
     ¬ BorrowedArg own args p := by

@@ -289,8 +289,10 @@ and its exit are on main.
       `exclusive_frame_borrowed`/`exclusive_frame_global_borrowed`: an
       exclusive owned argument is not also borrowed, and the facts at
       the borrowed arguments survive its write; and
-      `ValueAt.byteArray_write` (`PointsToWrite.lean`), a `ByteArray`'s
-      data written in place at the value level;
+      `ValueAt.byteArray_write`, `ValueAt.frame_exclusive` and
+      `ValueAt.frame_borrowed` (`PointsToWrite.lean`): a `ByteArray`'s
+      data written in place, and the other values kept, at the value
+      level;
     - `rc_balance` (`FreeFacts.lean`);
     - contract fixtures: spot checks of `lean_free_object`, the drops
       and the copies, with the allocator frees they make logged; and

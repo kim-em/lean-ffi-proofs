@@ -255,18 +255,27 @@ def BorrowedArg (own : List Own) (args : List AbiVal) (a : Nat) : Prop :=
 instance (own : List Own) (args : List AbiVal) (a : Nat) : Decidable (BorrowedArg own args a) :=
   inferInstanceAs (Decidable (_ ∈ _))
 
-/-- Each object passed borrowed is kept alive by a reference the call
-does not consume: its single-threaded count exceeds the references the
-call consumes (`ownedRefs`). The extra reference may be a variable of
-the caller that stays live, a field of an object the caller keeps (a
+/-- Each object passed borrowed is counted by a reference the call does
+not consume: at entry, its single-threaded count exceeds the references
+the call consumes (`ownedRefs`). The extra reference may be a variable
+of the caller that stays live, a field of an object the caller keeps (a
 derived borrow), or a reference of a frame further up (a borrowed
 parameter of the caller); the count counts each. So the caller's only
 reference to an object is never passed both owned and borrowed in one
-call. This is a premise about the compiler (Lean's `ExplicitRC` pass),
-not a consequence of `BorrowedLive`, which allows that pass:
-docs/TRUST.md gives the evidence. Objects whose count is not a tracked
-single-threaded one (persistent, multi-threaded, saturated) are not
-constrained. -/
+call. Only such mixed calls are constrained: an object passed borrowed
+and not owned has `ownedRefs = 0`, below any live count.
+
+It is a fact about the entry heap only. It does not say the borrowed
+object stays live through the call: the extra reference may be a field
+of an object the call consumes (a borrowed `c` referred to only by an
+owned `p`'s field), which the callee may drop. Nor does it survive the
+callee's own steps: exclusivity must be checked against the entry heap
+for `Uniq.not_borrowed` to apply.
+
+This is a premise about the compiler (Lean's `ExplicitRC` pass), not a
+consequence of `BorrowedLive`, which admits such a call: docs/TRUST.md
+gives the evidence. Objects whose count is not a tracked single-threaded
+one (persistent, multi-threaded, saturated) are not constrained. -/
 def BorrowKept (H : LeanHeap) (own : List Own) (args : List AbiVal) : Prop :=
   ∀ a, BorrowedArg own args a → ∀ o n, H a = some o → rcKind o.1.rc = .st n →
     ownedRefs own args a < n
