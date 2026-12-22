@@ -449,7 +449,7 @@ theorem upd₂ : UpdateStep A Q₀ (fun _ => 0) (fun _ => 0) s₁.g s₂.g 0x200
 single-threaded ref (`Ref.set`, `lean_st_ref_swap`): the ref is outside the own
 steps' `Q₀`, the call's thread's alone. -/
 theorem own₂ : OwnStep A Q₀ hf (fun _ => 0) (fun _ => 0) s₁ s₂ :=
-  .update upd₂ (.inr ⟨16, [1], rfl, by decide⟩)
+  .update upd₂ (.inr ⟨16, [1], .inl rfl, by decide⟩)
     ⟨fun h => accessible_not st₁ h rfl, not_delAccess st₁⟩ (fun _ => Nat.zero_le _) rfl rfl rfl
 
 theorem run : GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) (fun q => (fun _ => 0) q + (fun _ => 0) q)

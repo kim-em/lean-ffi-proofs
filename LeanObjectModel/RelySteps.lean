@@ -2314,13 +2314,24 @@ def ObjBody.refWord (b : ObjBody) (w : Nat) : Bool :=
 them: the word `u` in one slot replaced by `v`, a constructor's object
 field (`lean_ctor_release`'s `lean_box(0)`, reuse's `lean_ctor_set`), an
 array's element (`lean_array_uset`, `lean_array_uswap`), or a ref's
-`m_value` (`lean_st_ref_put`'s single-threaded path). -/
+`m_value` (`lean_st_ref_put`'s single-threaded path); and, as in-place
+updates only (`UpdateAct.store`: no slot operation on a `stale` source
+writes a thunk, `Obj.SlotGuard`), a thunk's two writes in
+`lean_thunk_get_core`'s single-threaded forcing, by the lifecycle
+`SlotWrite` gives a shared thunk's: `thunkClaim`, an unforced thunk's
+`m_closure` exchanged with null, its `m_value` null; `thunkValue`, the
+claimed thunk's `m_value` set to the closure's result, which is not
+null. -/
 inductive SlotStore : ObjBody → Nat → Nat → ObjBody → Prop
   | ctor {objs : List Nat} {sc : List UInt8} {i u v : Nat} : objs[i]? = some u →
       SlotStore (.ctor objs sc) u v (.ctor (objs.set i v) sc)
   | array {cap : Nat} {elems : List Nat} {i u v : Nat} : elems[i]? = some u →
       SlotStore (.array cap elems) u v (.array cap (elems.set i v))
   | ref {size u v : Nat} : SlotStore (.sealed .ref size [u]) u v (.sealed .ref size [v])
+  | thunkClaim {size cl : Nat} : cl ≠ 0 →
+      SlotStore (.sealed .thunk size [0, cl]) cl 0 (.sealed .thunk size [0, 0])
+  | thunkValue {size r : Nat} : r ≠ 0 →
+      SlotStore (.sealed .thunk size [0, 0]) 0 r (.sealed .thunk size [r, 0])
 
 /-- **The count guard of another thread's slot operations on `o`**
 (trusted: docs/TRUST.md): what the runtime asks before it writes a slot
@@ -2435,6 +2446,8 @@ theorem SlotStore.refs_count {b b' : ObjBody} {u v : Nat} (h : SlotStore b u v b
   | ctor hi => exact filter_set_count _ _ _ _ _ _ hi
   | array hi => exact filter_set_count _ _ _ _ _ _ hi
   | ref => exact filter_set_count _ [_] 0 _ _ _ rfl
+  | thunkClaim => exact filter_set_count _ [0, _] 1 _ _ _ rfl
+  | thunkValue => exact filter_set_count _ [0, 0] 0 _ _ _ rfl
 
 /-- A store keeps the word test. -/
 theorem SlotStore.refWord {b b' : ObjBody} {u v : Nat} (h : SlotStore b u v b') :
@@ -2452,6 +2465,8 @@ theorem SlotStore.mem_fields {b b' : ObjBody} {u v : Nat} (h : SlotStore b u v b
   | ctor hi => exact List.mem_of_getElem? hi
   | array hi => exact List.mem_of_getElem? hi
   | ref => exact List.mem_singleton_self _
+  | thunkClaim => simp [ObjBody.fields]
+  | thunkValue => simp [ObjBody.fields]
 
 section SlotActs
 
@@ -2682,12 +2697,16 @@ reset cell, `lean_ensure_exclusive_array` before `lean_array_uset` or
 `lean_byte_array_uset` and `lean_string_push`); a ref is
 single-threaded at a positive count (`lean_st_ref_swap`'s path, which
 `Ref.set` is, when `ref_maybe_mt` fails: a negative or persistent count
-takes the atomic path, `EnvStep.write`). No other kind of object is updated in place
-here. -/
+takes the atomic path, `EnvStep.write`); a thunk is single-threaded at a
+positive count (`lean_thunk_get_core`'s single-threaded forcing, which
+`is_unshared` decides: a shared thunk's writes are `EnvStep.write`'s,
+`SlotWrite`; one at an overflowed single-threaded count, `is_unshared`
+but negative, is outside this). No other kind of object is updated in
+place here. -/
 def Obj.UpdateGuard (o : Obj) : Prop :=
   match o.2 with
   | .ctor _ _ | .array _ _ | .sarray _ _ | .string _ _ _ => o.1.rc = 1
-  | .sealed .ref _ _ => 0 < o.1.rc
+  | .sealed .ref _ _ | .sealed .thunk _ _ => 0 < o.1.rc
   | _ => False
 
 /-- An updated object is unshared. -/
@@ -2712,9 +2731,11 @@ followed by the drop of the word it produced):
   is, its old value then dropped, and also `lean_st_ref_take`'s and
   `lean_st_ref_put`'s single-threaded exchanges, so an old or new word
   of null is admitted, where the swap alone would panic: an
-  over-approximation), `u`'s reference, if one, going to
-  the thread, `v`'s, if one, from it; the kind, the size and the header
-  kept;
+  over-approximation; a single-threaded thunk's `m_closure` exchanged
+  with null and then its `m_value` set, `lean_thunk_get_core`'s two
+  writes, `SlotStore.thunkClaim` and `SlotStore.thunkValue`), `u`'s
+  reference, if one, going to the thread, `v`'s, if one, from it; the
+  kind, the size and the header kept;
 - `layout`: a constructor retagged, to a constructor's tag
   (`lean_ctor_set_tag`, a reuse at another constructor of the same
   shape), its scalar fields rewritten (`lean_ctor_set_uint8` and the
@@ -5295,8 +5316,9 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
 - an in-place update (`UpdateStep`): a whole update of an object off the
   deletion list with no `stale` slot, outside `Q`, under the update's
   count guard (`Obj.UpdateGuard`), by the thread holding it: a slot's
-  word exchanged for one the thread holds, a reuse's retag and scalar
-  stores, a scalar array's or a string's bytes (`UpdateAct`); the
+  word exchanged for one the thread holds (a single-threaded thunk's
+  forcing included), a reuse's retag and scalar stores, a scalar
+  array's or a string's bytes (`UpdateAct`); the
   reference it takes out reaches no multi-threaded object of `Q`. The
   call's own in-place updates are these steps too (`OwnStep.update`),
   so the call's step is another call's;
@@ -6477,8 +6499,9 @@ call takes it:
   is single-threaded and is gone);
 - `update`: an in-place update (`UpdateStep`, the step another thread's
   update is, `EnvStep.update`) of an object outside `Q`, by the call:
-  an exclusive object the call holds (`0 < s.mine y`), or a ref the call
-  or its caller holds; the call's thread's alone (neither `Accessible`
+  an exclusive object the call holds (`0 < s.mine y`), or a ref or a
+  thunk the call or its caller holds (`lean_thunk_get` borrows its
+  thunk, `b_lean_obj_arg`); the call's thread's alone (neither `Accessible`
   to the other threads nor reached from the deletions); its exchanged
   references the call's (the new word's consumed, the old word's
   produced). An object of the caller's protected set that the caller
@@ -6507,7 +6530,8 @@ inductive OwnStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) :
       (marks : s'.g.marks = s.g.marks) :
       OwnStep A Q hf c p s s'
   | update {s s' : RunState} {y : Nat} {o o' : Obj} (step : UpdateStep A Q c p s.g s'.g y o o')
-      (own : 0 < s.mine y ∨ ∃ size w, o.2 = .sealed .ref size w ∧ 0 < hf y)
+      (own : 0 < s.mine y ∨
+        ∃ size w, (o.2 = .sealed .ref size w ∨ o.2 = .sealed .thunk size w) ∧ 0 < hf y)
       (priv : ¬ Accessible hf s y ∧ ¬ DelAccess s y)
       (consumed : ∀ q, c q ≤ s.mine q) (mine : s'.mine = fun q => s.mine q + p q - c q)
       (mineTok : s'.mineTok = s.mineTok) (hfTok : s'.hfTok = s.hfTok) : OwnStep A Q hf c p s s'

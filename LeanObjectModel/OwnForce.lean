@@ -1,0 +1,467 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+module
+
+public import LeanObjectModel.OwnApply
+public import LeanObjectModel.OwnedFootprint
+public import LeanObjectModel.Force
+public import LeanObjectModel.BigTempHolders
+
+/-!
+# Forcing a thunk as one run of the call's own steps (milestone 5)
+
+`lean_thunk_get_own(t)` (lean.h:1751-1755) is `lean_thunk_get(t)` then
+`lean_inc` of the result. `lean_thunk_get` reads a forced thunk's
+`m_value` (`ThunkGet`, no step) and otherwise calls
+`lean_thunk_get_core(t)` (v4.38.0-rc1, object.cpp:550-584), whose
+single-threaded path (`ThunkForce`) is, in the runtime's order:
+1. `m_closure` exchanged with null (`SlotStore.thunkClaim`, an in-place
+   update of the thunk, `OwnStep.update`: the closure's reference, the
+   thunk's, now the call's);
+2. `lean_apply_1(c, lean_box(0))`, which consumes `c`: its release (the
+   exclusive free, or the fixed arguments' increments and the drop) and
+   then the code, with other threads' steps anywhere
+   (`ApplyAux.nestRun`, the code's run tied to its contract by
+   `CodeRunsAt`);
+3. `m_value` set to the result (`SlotStore.thunkValue`, an in-place
+   update, the result's reference moving into the thunk), which is
+   returned borrowed.
+`ThunkForce` already states these in this order; it is unchanged. The
+closure is dropped or released inside `lean_apply_1`, before the code,
+not after the store.
+
+The thunk is lent by the caller, as `GRun.callMut` lends an object: it
+is in the caller's protected objects `Q` (single-threaded, so private to
+the call's thread: `Discipline.owned`), held by the caller's frame
+(`lean_thunk_get` borrows it), and outside the protected objects of the
+call's own steps (`fun a => Q a ∧ a ≠ t`), which update it. The
+closure's application runs with the thunk protected (its code does not
+touch it), so the thunk's count and body at the code's end are derived
+(`Rely`, a positive count kept), not asked. The shared path (a thunk
+with a multi-threaded or persistent count: the atomic exchange, the
+result's `mark_mt`, and waiting for another thread's `m_value`) and a
+thunk at an overflowed single-threaded count are outside this.
+
+- `ThunkForce.ownRun`: the forcing of an unforced thunk as one run;
+- `ThunkGetAny.ownRun`, `ThunkGetOwn.ownRun`: `lean_thunk_get` and
+  `lean_thunk_get_own` on either kind, a forced thunk's read being no
+  step, and the increment of a heap result one `lean_inc_ref`.
+-/
+
+@[expose] public section
+
+namespace LeanObjectModel
+
+variable {A : AddrProfile}
+
+/-- An object the call or its caller holds is visible, off the deletion
+list, with no `stale` entry from it. -/
+theorem Discipline.held_clean {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) {t : Nat} (ht : 0 < s.mine t + hf t) :
+    Visible hf s t ∧ (s.g.V.heap t).isSome ∧ t ∉ s.g.D ∧ ∀ z, s.g.L.count (.stale t z) = 0 := by
+  have hv : Visible hf s t := .root (.inl ht)
+  obtain ⟨hs, hD⟩ := Visible.live hd.inv.1 hd.held_ge hv
+  refine ⟨hv, hs, hD, fun z => Nat.eq_zero_of_not_pos fun hp => ?_⟩
+  rcases hd.staleSource t z hp with h | h
+  · exact hD h
+  · exact h hv
+
+/-! ## The thunk's two writes -/
+
+theorem thunk_refWord {size : Nat} {l : List Nat} {w : Nat} (hw : w ≠ 0) :
+    (if (ObjBody.sealed .thunk size l).refWord w = true then single w else fun _ => 0) =
+      argRefs [w] := by
+  funext q
+  rw [argRefs_singleton]
+  have e : (ObjBody.sealed .thunk size l).refWord w = (!decide (IsScalar w) && w != 0) := rfl
+  rw [e]
+  by_cases hs : IsScalar w
+  · simp [hs, resultRefs]
+  · simp [hs, hw, resultRefs, single]
+
+theorem thunk_refWord_zero {size : Nat} {l : List Nat} :
+    (if (ObjBody.sealed .thunk size l).refWord 0 = true then single 0 else fun _ => 0) =
+      fun _ => 0 := by
+  simp [ObjBody.refWord]
+
+/-- The state the exchange of `m_closure` with null leaves, from `σ`:
+the thunk at `t` (header `hdr`, struct size `size`) with both slots
+null, at the bytes `rd₁`, and the closure `c`'s reference, the thunk's
+before, the call's. -/
+def RunState.thunkClaim (σ : RunState) (t : Nat) (hdr : ObjHdr) (size c : Nat) (rd₁ : ByteReader) :
+    RunState :=
+  ⟨⟨σ.g.V.setThunk t hdr size 0 0, rd₁, fun q => σ.g.held q + argRefs [c] q, σ.g.L, σ.g.D,
+      σ.g.dels, σ.g.raw, σ.g.resv, σ.g.marks⟩,
+    fun q => σ.mine q + argRefs [c] q, σ.mineTok, σ.hfTok⟩
+
+/-- The state the store of `m_value` leaves, from `u`: the thunk at `t`
+(header `hdr`, struct size `size`) forced to `r`, at the bytes `rd'`,
+the result's reference, the call's before, the thunk's. -/
+def RunState.thunkStore (u : RunState) (t : Nat) (hdr : ObjHdr) (size r : Nat) (rd' : ByteReader) :
+    RunState :=
+  ⟨⟨u.g.V.setThunk t hdr size r 0, rd', fun q => u.g.held q - argRefs [r] q, u.g.L, u.g.D,
+      u.g.dels, u.g.raw, u.g.resv, u.g.marks⟩,
+    fun q => u.mine q - argRefs [r] q, u.mineTok, u.hfTok⟩
+
+/-- **The exchange of `m_closure` with null** (`lean_thunk_get_core`'s
+first write) as an own step: an in-place update of the thunk, lent by the
+caller (protected, `Q t`, single-threaded, held by the caller's frame),
+outside the protected objects of the call's own steps, the closure's
+reference the call's. -/
+theorem OwnStep.thunkClaim {Q : Nat → Prop} {hf : Nat → Nat} (σ : RunState) {t : Nat} {hdr : ObjHdr}
+    {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (hQt : Q t)
+    (hft : 1 ≤ hf t) (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
+    (hpos : 0 < hdr.rc)
+    (hkeep : ∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
+      ¬ OwnedReach σ.g.V.heap σ.g.L (fun _ => True) (· = c) a)
+    (hw : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz : WordAt rd₁ (t + 16) 0) :
+    OwnStep A (fun a => Q a ∧ a ≠ t) hf (fun _ => 0) (argRefs [c]) σ (σ.thunkClaim t hdr size c rd₁) := by
+  obtain ⟨-, -, hD, hst⟩ := hd.held_clean (t := t) (by omega)
+  have hX : ¬ (t ∈ σ.g.D ∨ ¬ Visible hf σ t) := fun h => h.elim hD fun h => h (.root (.inl (by omega)))
+  have hlaid := AllocView.LaidOff.clearThunkSlot hl hX ht hw hz
+  have hsz : size = 24 := (hl.1.objAt ht hX).2.1.2.2.2.2.2.2.2.2.1
+  have hss := SlotStore.thunkClaim (size := size) hc
+  have hact := UpdateAct.store (o := (hdr, .sealed .thunk size [0, c])) hss
+  simp only at hact
+  rw [thunk_refWord_zero, thunk_refWord hc] at hact
+  have hpriv := hd.owned t _ hQt ht hpos
+  refine .update (y := t) (o := (hdr, .sealed .thunk size [0, c])) (o' := (hdr, .sealed .thunk size [0, 0]))
+    { obj := ht, act := hact, guard := hpos, notQ := fun h => h.2 rfl, notD := hD, noStale := hst,
+      keepQ := fun u hu _ a oa hq hoa hneg => (by
+        have : u = c := by
+          rw [argRefs_singleton] at hu; simp only [resultRefs] at hu; split at hu
+          · exact (‹_ ∧ _›).1
+          · omega
+        subst this; exact hkeep a oa hq.1 hq.2 hoa hneg),
+      consumed_le := fun _ => Nat.zero_le _, view := rfl,
+      held := (by funext q; simp [RunState.thunkClaim]), ledger := rfl, D := rfl, dels := rfl,
+      raw := rfl, resv := rfl, marks := rfl,
+      writes := fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega),
+      objAt := fun _ => hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX,
+      padded := fun _ objs sc h => (by cases h),
+      stutter := .inr fun h => (by simp at h; exact hc h.symm) }
+    (.inr ⟨size, [0, c], .inr rfl, by omega⟩) hpriv (fun _ => Nat.zero_le _)
+    (by funext q; simp [RunState.thunkClaim]) rfl rfl
+
+/-- **The store of `m_value`** (`lean_thunk_get_core`'s second write) as
+an own step: an in-place update of the lent thunk, both slots null, its
+value set to the closure's result `r`, a non-null word whose reference
+(if one) is the call's and passes to the thunk. -/
+theorem OwnStep.thunkValue {Q : Nat → Prop} {hf : Nat → Nat} (u : RunState) {t : Nat} {hdr : ObjHdr}
+    {size r : Nat} {rd' : ByteReader} (hd : Discipline Q hf u) (hl : u.Laid A hf) (hQt : Q t)
+    (hft : 1 ≤ hf t) (ht : u.g.V.heap t = some (hdr, .sealed .thunk size [0, 0])) (hr0 : r ≠ 0)
+    (hrw : r < addrSpace) (hpos : 0 < hdr.rc) (hm : ∀ q, argRefs [r] q ≤ u.mine q)
+    (hw : WritesOnly u.g.rd rd' (t + 8) 8) (hv : WordAt rd' (t + 8) r) :
+    OwnStep A (fun a => Q a ∧ a ≠ t) hf (argRefs [r]) (fun _ => 0) u (u.thunkStore t hdr size r rd') := by
+  obtain ⟨-, -, hD, hst⟩ := hd.held_clean (t := t) (by omega)
+  have hX : ¬ (t ∈ u.g.D ∨ ¬ Visible hf u t) := fun h => h.elim hD fun h => h (.root (.inl (by omega)))
+  have hlaid := AllocView.LaidOff.setThunkValue hl hX ht hw hv hrw
+  have hsz : size = 24 := (hl.1.objAt ht hX).2.1.2.2.2.2.2.2.2.2.1
+  have hss := SlotStore.thunkValue (size := size) hr0
+  have hact := UpdateAct.store (o := (hdr, .sealed .thunk size [0, 0])) hss
+  simp only at hact
+  rw [thunk_refWord_zero, thunk_refWord hr0] at hact
+  have hpriv := hd.owned t _ hQt ht hpos
+  refine .update (y := t) (o := (hdr, .sealed .thunk size [0, 0])) (o' := (hdr, .sealed .thunk size [r, 0]))
+    { obj := ht, act := hact, guard := hpos, notQ := fun h => h.2 rfl, notD := hD, noStale := hst,
+      keepQ := fun _ hu => absurd hu (Nat.lt_irrefl 0),
+      consumed_le := fun q => Nat.le_trans (hm q) (Nat.le_trans (Nat.le_add_right _ _) (hd.held_ge q)),
+      view := rfl, held := (by funext q; simp [RunState.thunkStore]), ledger := rfl, D := rfl,
+      dels := rfl, raw := rfl, resv := rfl, marks := rfl,
+      writes := fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega),
+      objAt := fun _ => hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX,
+      padded := fun _ objs sc h => (by cases h),
+      stutter := .inr fun h => (by simp at h; exact hr0 h) }
+    (.inr ⟨size, [0, 0], .inr rfl, by omega⟩) hpriv hm
+    (by funext q; simp [RunState.thunkStore]) rfl rfl
+
+/-! ## Forcing as one run -/
+
+/-- **The domain of the forcing of the thunk `t` from the caller state
+`σ`** (`ThunkForce.ownRun`): what neither the discipline nor the layout
+gives, at the states where the steps run:
+- at `σ`, for the unforced thunk with closure `c`: a single-threaded
+  count, positive (`Obj.UpdateGuard`), and the exchange's rule for the
+  protected objects of the call's own steps (`UpdateStep.keepQ`): the
+  closure's reference, which the thunk gives up, reaches none of them at
+  a negative count (multi-threaded, or overflowed single-threaded)
+  through owning edges;
+- at the state the exchange leaves (`RunState.thunkClaim`, at the
+  exchange's bytes), the domain of `lean_apply_1(c, lean_box(0))`
+  (`ApplyDom`, its code's run tied to its contract there by
+  `CodeRunsAt`), the thunk protected;
+- of each return of that application, a scalar result is a 64-bit word
+  (a heap result's address is derived from the layout).
+The thunk's state at the code's end (still both slots null, its count
+positive) is derived: the thunk is protected through the application.
+
+It is the run's domain beyond the contract's, not a call domain on its
+own: `ThunkForce.ownRun` asks it beside a successful `ThunkForce`
+outcome, which gives a non-null closure word and a successful
+application of it to `lean_box(0)` (a tagged scalar there takes
+`lean_apply_1`'s erased-function arm, returned after the argument's
+drop, `ApplyDom`'s scalar arm). Alone it is met by states outside the
+runtime's domain: an unforced thunk whose closure slot is null (which
+the runtime would wait on) or holds a live non-closure, where `ApplyDom`
+is vacuous. -/
+def ForceDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs) (E : RuntimeEnv A)
+    (σ : RunState) (t : Nat) : Prop :=
+  ∀ hdr size c, σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c]) →
+    0 < hdr.rc ∧
+    (∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
+      ¬ OwnedReach σ.g.V.heap σ.g.L (fun _ => True) (· = c) a) ∧
+    ∀ rd₁, WritesOnly σ.g.rd rd₁ (t + 16) 8 → WordAt rd₁ (t + 16) 0 →
+      ApplyDom A Q hf S E 2 (σ.thunkClaim t hdr size c rd₁) c [box 0] ∧
+      ∀ r V₂ rd₂, Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)) →
+        IsScalar r → r < addrSpace
+
+/-- A held result's word is a non-null address of the profile; a scalar
+one is not null. -/
+theorem RunState.result_word {Q : Nat → Prop} {hf : Nat → Nat} {u : RunState} (hd : Discipline Q hf u)
+    (hl : u.Laid A hf) {r : Nat} (hm : ∀ q, resultRefs r q ≤ u.mine q)
+    (hsc : IsScalar r → r < addrSpace) : r ≠ 0 ∧ r < addrSpace := by
+  by_cases hs : IsScalar r
+  · refine ⟨fun e => ?_, hsc hs⟩
+    subst e; simp [IsScalar] at hs
+  · have h1 : 1 ≤ u.mine r := by have := hm r; simp [resultRefs, hs] at this; omega
+    obtain ⟨hv, hsome, hD, -⟩ := hd.held_clean (t := r) (by omega)
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hsome
+    obtain ⟨⟨h0, -, htop⟩, h8⟩ := hl.1.ok ho
+    have := A.top_le
+    exact ⟨h0, by simp only [addrSpace]; omega⟩
+
+/-- **The forcing of an unforced thunk as one run of the caller's**
+(`lean_thunk_get_core`'s single-threaded path, `ThunkForce`): from a
+laid-out state of the discipline with well-formed tokens, the thunk `t`
+protected (`Q t`) and lent by the caller's frame (`1 ≤ hf t`), under
+`ForceDom`, a forcing's return is the end of a run whose own steps
+protect `Q` but the thunk (the thunk's claim and store are in-place
+updates of it, `OwnStep.thunkClaim`, `OwnStep.thunkValue`) and whose other
+threads' steps protect `Q`, in the runtime's order: the claim, the
+application `lean_apply_1(c, lean_box(0))` (`ApplyAux.nestRun`: the
+closure's release, then the code's run, nested, the thunk protected),
+the store. It ends at the contract's view and bytes, the call holding
+what it held (the result's reference the thunk's, the result returned
+borrowed), in a laid-out state of the discipline with well-formed
+tokens; `GRun.callMut` gives the run's frame and the thunk's
+`InPlaceRun`. -/
+theorem ThunkForce.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
+    (σ : RunState) {t r : Nat} {V' : AllocView} {rd' : ByteReader}
+    (h : ThunkForce S E t σ.g.V σ.g.rd (.ok (r, V', rd'))) (hdom : ForceDom A Q hf S E σ t)
+    (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (htk : σ.g.TokensOK) (hQt : Q t) (hft : 1 ≤ hf t) :
+    ∃ (c p : Nat → Nat) (u : RunState),
+      GRun (OwnStep A (fun a => Q a ∧ a ≠ t) hf) (OtherStep A Q hf) c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧ u.mine = σ.mine ∧ u.hfTok = σ.hfTok ∧
+      Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK := by
+  obtain ⟨hdr, size, c, ht, hc0, rd₁, hw1, hz1, V₂, rd₂, hdr₂, happ, ht2, rfl, hw2, hv2⟩ := h
+  obtain ⟨hpos, hkeep, hrest⟩ := hdom hdr size c ht
+  obtain ⟨hAD, hscal⟩ := hrest rd₁ hw1 hz1
+  have hQ₀ : ∀ a, (fun a => Q a ∧ a ≠ t) a → Q a := fun a h => h.1
+  have hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ t) → 0 < hf a := fun a hq hn => by
+    have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
+    subst this; omega
+  -- the claim
+  have hs1 := OwnStep.thunkClaim (A := A) σ hd hl hQt hft ht hc0 hpos hkeep hw1 hz1
+  obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
+  have hl₁ := hs1.laid (hd.mono hQ₀) hl
+  have ht₁ := hs1.tokens hl htk
+  -- the application, the thunk protected
+  have hargs : ∀ q, argRefs (c :: [box 0]) q ≤ (σ.thunkClaim t hdr size c rd₁).mine q := fun q => by
+    rw [show c :: [box 0] = [c] ++ [box 0] from rfl, argRefs_append, argRefs_singleton (box 0)]
+    simp [RunState.thunkClaim, resultRefs, box_isScalar]
+  obtain ⟨c₂, p₂, u, hrun, huV, hurd, hum, huhf⟩ :=
+    ApplyAux.nestRun (A := A) 2 (σ.thunkClaim t hdr size c rd₁) happ.2 hAD hd₁ hl₁ ht₁ hargs
+  obtain ⟨hdu, -, -, -, hR⟩ := hrun.call hd₁
+  have hlu := hrun.laid hd₁ hl₁
+  have htu := hrun.tokens hd₁ hl₁ ht₁
+  have hmu : ∀ q, u.mine q = σ.mine q + resultRefs r q := fun q => by
+    have := hum q
+    have e : argRefs (c :: [box 0]) q = argRefs [c] q := by
+      rw [show c :: [box 0] = [c] ++ [box 0] from rfl, argRefs_append, argRefs_singleton (box 0)]
+      simp [resultRefs, box_isScalar]
+    rw [e] at this
+    simp only [RunState.thunkClaim] at this
+    omega
+  have ht2' : u.g.V.heap t = some (hdr₂, .sealed .thunk size [0, 0]) := by rw [huV]; exact ht2
+  have hpos₂ : 0 < hdr₂.rc := by
+    have hc := ((hR t hQt).2 _ _ (AllocView.setThunk_heap_self _ _ _ _ _ _) ht2').2
+    dsimp only at hc
+    unfold RelyCount at hc
+    split at hc <;> omega
+  obtain ⟨hr0, hrw⟩ := RunState.result_word hdu hlu (fun q => by rw [hmu q]; omega)
+    (hscal r V₂ rd₂ happ)
+  -- the store
+  have hs3 := OwnStep.thunkValue (A := A) u hdu hlu hQt hft ht2' hr0 hrw hpos₂
+    (fun q => by rw [argRefs_singleton, hmu q]; omega) (by rw [hurd]; exact hw2) hv2
+  obtain ⟨-, hd₃, -, -⟩ := hs3.discipline_mut hQ₀ hM hdu
+  refine ⟨_, _, _, .own hs1 ((hrun.mono (fun _ _ _ _ h => OwnStep.mono hQ₀ h) (fun _ _ _ _ h => h)).append
+    (.own hs3 (.done _))), by simp [RunState.thunkStore, huV], rfl, ?_, by simp [RunState.thunkStore, huhf, RunState.thunkClaim],
+    hd₃, hs3.laid (hdu.mono hQ₀) hlu, hs3.tokens hlu htu⟩
+  funext q
+  simp only [RunState.thunkStore, hmu q, argRefs_singleton]
+  omega
+
+/-! ## The increment of `lean_thunk_get_own` -/
+
+/-- **`lean_inc(w)` as an own step**, or none for a tagged scalar: from a
+state of the global invariant, `w` off the deletion list, its count word
+readable and apart, reached by the call, and no single-threaded
+protected object, the increment `Inc` is a run of at most one own step
+(`Prim.incRefN` of 1), the call holding one more reference to `w` (none
+for a scalar) and the ledger gaining the increment's skip, if any. -/
+theorem OwnStep.incRun {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} (s : RunState) {w : Nat}
+    {V' : AllocView} {rd' : ByteReader} (h : Inc w s.g.V s.g.rd (.ok (V', rd'))) (hinv : s.g.Inv)
+    (hwD : ¬ IsScalar w → w ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd w ∧ s.g.V.CountApart w ∧
+      CallAccessible hf s w ∧ (Q w → ∀ o, s.g.V.heap w = some o → o.1.rc ≤ 0)) :
+    ∃ (c p : Nat → Nat) (u : RunState), GRun (OwnStep A Q hf) env c p s u ∧ u.g.V = V' ∧
+      u.g.rd = rd' ∧ (∀ q, u.mine q = s.mine q + resultRefs w q) ∧ u.mineTok = s.mineTok ∧
+      u.hfTok = s.hfTok ∧ u.g.Inv := by
+  by_cases hs : IsScalar w
+  · simp only [Inc, hs, ite_true] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨_, _, s, .done s, rfl, rfl, fun q => by simp [resultRefs, hs], rfl, rfl, hinv⟩
+  simp only [Inc, hs, ite_false] at h
+  obtain ⟨hD, hcw, hca, hacc, hQ⟩ := hwD hs
+  obtain ⟨o, ho, hok, hrr, hbytes, hhdr, -⟩ := hcw
+  have hinc : IncRefN w 1 s.g.V s.g.rd (.ok (V', rd')) := h
+  obtain ⟨o', ho', hG⟩ := hinv.incRefN hD (fun o₁ h₁ => by rw [ho] at h₁; cases h₁; exact hrr) hinc
+  rw [ho] at ho'; cases ho'
+  obtain ⟨o₂, ho₂, hV', -, -⟩ := h
+  rw [ho] at ho₂; cases ho₂
+  let s₁ : RunState := ⟨⟨V', rd', fun q => s.g.held q + (if q = w then 1 else 0),
+    s.g.L ++ List.replicate (incSkipped o.1.rc 1) (.skippedInc w), s.g.D, s.g.dels, s.g.raw,
+    s.g.resv, s.g.marks⟩, fun q => s.mine q + (if q = w then 1 else 0), s.mineTok, s.hfTok⟩
+  have hinv₁ : s₁.g.Inv := by simpa [GState.Inv] using hG
+  have hst₁ : OwnStep A Q hf (fun _ => 0) (fun q => if q = w then 1 else 0) s s₁ :=
+    OwnPrimStep.ownStep ⟨⟨.incRefN hD ho hrr ⟨o, ho, hok, hrr, hbytes, hhdr, fun _ => hca⟩
+        (fun _ _ _ => hca) (by decide) hinc, rfl, rfl, hinv₁, rfl, rfl, rfl, rfl⟩,
+      fun x ox hq hx hpos => by
+        by_cases e : x = w
+        · subst e; rw [ho] at hx; cases hx; exact absurd (hQ hq o ho) (by omega)
+        · show V'.heap x = _; rw [hV']; simp [LeanHeap.setRc, e],
+      fun _ => Nat.zero_le _, rfl,
+      fun _ x hx => by
+        by_cases e : x = w
+        · subst e; exact hacc
+        · simp [e] at hx,
+      rfl, rfl⟩
+  refine ⟨_, _, s₁, .own hst₁ (.done _), rfl, rfl, fun q => ?_, rfl, rfl, hinv₁⟩
+  simp only [s₁, resultRefs, hs, not_false_eq_true, and_true]
+
+/-- In the discipline and laid out, what an object the call or its
+caller holds refers to through an edge is in an increment's domain but
+for `Q`: off the deletion list, its count word readable and apart,
+reached by the call. -/
+theorem Discipline.incDomain_held {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) (hl : s.Laid A hf) {t : Nat} (ht : 0 < s.mine t + hf t) {o : Obj}
+    (ho : s.g.V.heap t = some o) {w : Nat} (hw : w ∈ o.2.refs) :
+    w ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd w ∧ s.g.V.CountApart w ∧ CallAccessible hf s w := by
+  obtain ⟨-, -, -, hst⟩ := hd.held_clean ht
+  have hca : CallAccessible hf s w :=
+    .edge (.root (.inl ht)) ho (by rw [hst w]; exact List.count_pos_iff.mpr hw) trivial
+  obtain ⟨hs, hD⟩ := Visible.live hd.inv.1 hd.held_ge hca.visible
+  obtain ⟨ow, how⟩ := Option.isSome_iff_exists.mp hs
+  exact ⟨hD, AllocView.LaidOff.countWordAt hl how fun h => h.elim hD fun hn => hn hca.visible,
+    AllocView.LaidOff.countApart hl how, hca⟩
+
+/-! ## `lean_thunk_get` and `lean_thunk_get_own` -/
+
+/-- **`lean_thunk_get(t)` as one run of the caller's** (`ThunkGetAny`):
+a forced thunk's value read, with no step; an unforced one's forcing
+(`ThunkForce.ownRun`, under `ForceDom`). -/
+theorem ThunkGetAny.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
+    (σ : RunState) {t r : Nat} {V' : AllocView} {rd' : ByteReader}
+    (h : ThunkGetAny S E t σ.g.V σ.g.rd (.ok (r, V', rd')))
+    (hdom : ∀ hdr size c, σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c]) →
+      ForceDom A Q hf S E σ t)
+    (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (htk : σ.g.TokensOK) (hQt : Q t) (hft : 1 ≤ hf t) :
+    ∃ (c p : Nat → Nat) (u : RunState),
+      GRun (OwnStep A (fun a => Q a ∧ a ≠ t) hf) (OtherStep A Q hf) c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧ u.mine = σ.mine ∧ u.hfTok = σ.hfTok ∧
+      Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK := by
+  obtain ⟨hdr, size, v, c, ht, h⟩ := h
+  by_cases hv : v = 0
+  · subst hv
+    rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at h
+    exact ThunkForce.ownRun σ h (hdom hdr size c ht) hd hl htk hQt hft
+  · rw [ite_eq_right_of_eq_false _ _ (eq_false hv)] at h
+    obtain ⟨-, -, -, -, -, rfl, rfl⟩ := h
+    exact ⟨_, _, σ, .done σ, rfl, rfl, rfl, rfl, hd, hl, htk⟩
+
+/-- **The domain of `lean_thunk_get_own(t)` from `σ`**
+(`ThunkGetOwn.ownRun`): for an unforced thunk, the forcing's
+(`ForceDom`) and, of each return of the closure's application, that the
+result's increment is of no single-threaded object protected by the
+call's own steps (`Q` but the thunk); for a forced thunk, the same of
+its value at `σ`. Like `ForceDom`, it is asked beside a successful
+outcome (`ThunkGetOwn`), not as a call domain on its own. -/
+def ThunkGetOwnDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
+    (E : RuntimeEnv A) (σ : RunState) (t : Nat) : Prop :=
+  ∀ hdr size v c, σ.g.V.heap t = some (hdr, .sealed .thunk size [v, c]) →
+    (v = 0 → ForceDom A Q hf S E σ t ∧
+      ∀ rd₁, WritesOnly σ.g.rd rd₁ (t + 16) 8 → WordAt rd₁ (t + 16) 0 →
+        ∀ r V₂ rd₂, Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)) →
+          Q r → r ≠ t → ∀ o, V₂.heap r = some o → o.1.rc ≤ 0) ∧
+    (v ≠ 0 → Q v → v ≠ t → ∀ o, σ.g.V.heap v = some o → o.1.rc ≤ 0)
+
+/-- **`lean_thunk_get_own(t)` as one run of the caller's**
+(`ThunkGetOwn`, `Thunk.get`): `lean_thunk_get` (a forced thunk's read, or
+the forcing, `ThunkGetAny.ownRun`), then the result's `lean_inc`
+(`OwnStep.incRun`: one `lean_inc_ref` of a heap result, reached through
+the thunk's edge to it, its domain derived but for `ThunkGetOwnDom`'s
+clause on `Q`; none for a scalar). The call ends holding what it held
+and the returned reference. -/
+theorem ThunkGetOwn.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
+    (σ : RunState) {t r : Nat} {V' : AllocView} {rd' : ByteReader}
+    (h : ThunkGetOwn S E t σ.g.V σ.g.rd (.ok (r, V', rd'))) (hdom : ThunkGetOwnDom A Q hf S E σ t)
+    (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (htk : σ.g.TokensOK) (hQt : Q t) (hft : 1 ≤ hf t) :
+    ∃ (c p : Nat → Nat) (u : RunState),
+      GRun (OwnStep A (fun a => Q a ∧ a ≠ t) hf) (OtherStep A Q hf) c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧ (∀ q, u.mine q = σ.mine q + resultRefs r q) ∧
+      u.hfTok = σ.hfTok ∧ u.g.Inv := by
+  obtain ⟨V₁, rd₁, hget, hinc⟩ := h
+  have hget' := hget
+  obtain ⟨hdr, size, v, c, ht, hif⟩ := hget'
+  obtain ⟨hdomF, hdomV⟩ := hdom hdr size v c ht
+  obtain ⟨c₁, p₁, u, hrun, huV, hurd, hum, huhf, hdu, hlu, -⟩ :=
+    ThunkGetAny.ownRun σ hget (fun hdr' size' c' ht' => by
+      rw [ht] at ht'; cases ht'; exact (hdomF rfl).1) hd hl htk hQt hft
+  -- the thunk refers to the result, and the result is no single-threaded object of `Q` but `t`
+  have hdomR : ¬ IsScalar r → r ∉ u.g.D ∧ CountWordAt A u.g.V u.g.rd r ∧ u.g.V.CountApart r ∧
+      CallAccessible hf u r ∧ ((Q r ∧ r ≠ t) → ∀ o, u.g.V.heap r = some o → o.1.rc ≤ 0) := by
+    intro hs
+    have hthunk : ∃ o, u.g.V.heap t = some o ∧ r ∈ o.2.refs ∧
+        ((Q r ∧ r ≠ t) → ∀ o, u.g.V.heap r = some o → o.1.rc ≤ 0) := by
+      by_cases hv : v = 0
+      · subst hv
+        rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at hif
+        obtain ⟨hdr', size', c', ht', -, rd₂, hw₂, hz₂, V₂, rd₃, hdr₂, happ, -, hV₁, -, -⟩ := hif
+        rw [ht] at ht'; cases ht'
+        have hr0 : r ≠ 0 := by
+          have hinc' := hinc
+          simp only [Inc, hs, ite_false] at hinc'
+          obtain ⟨o, ho, -⟩ := hinc'
+          rw [← huV] at ho
+          exact (hlu.1.ok ho).1.1
+        refine ⟨_, by rw [huV, hV₁]; exact AllocView.setThunk_heap_self _ _ _ _ _ _,
+          by simp [ObjBody.refs, hs, hr0], fun ⟨hq, hrt⟩ o ho => ?_⟩
+        rw [huV, hV₁, AllocView.setThunk_heap_ne _ _ _ _ _ hrt] at ho
+        exact (hdomF rfl).2 rd₂ hw₂ hz₂ r V₂ rd₃ happ hq hrt o ho
+      · rw [ite_eq_right_of_eq_false _ _ (eq_false hv)] at hif
+        obtain ⟨hdr', size', c', ht', hr0, rfl, rfl⟩ := hif
+        rw [ht] at ht'; cases ht'
+        refine ⟨_, by rw [huV]; exact ht, by simp [ObjBody.refs, hs, hr0], fun ⟨hq, hrt⟩ o ho => ?_⟩
+        rw [huV] at ho
+        exact hdomV hv hq hrt o ho
+    obtain ⟨o, ho, hmem, hQr⟩ := hthunk
+    obtain ⟨h1, h2, h3, h4⟩ := hdu.incDomain_held hlu (t := t) (by omega) ho hmem
+    exact ⟨h1, h2, h3, h4, hQr⟩
+  obtain ⟨c₂, p₂, w, hrun₂, hwV, hwrd, hwm, -, hwhf, hwinv⟩ :=
+    OwnStep.incRun (Q := fun a => Q a ∧ a ≠ t) (hf := hf) (env := OtherStep A Q hf) u
+      (by rw [huV, hurd]; exact hinc) hdu.inv hdomR
+  exact ⟨_, _, w, hrun.append hrun₂, hwV, hwrd, fun q => by rw [hwm, hum], by rw [hwhf, huhf], hwinv⟩
+
+end LeanObjectModel

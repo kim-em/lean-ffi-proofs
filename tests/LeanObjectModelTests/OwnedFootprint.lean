@@ -26,21 +26,13 @@ import LeanObjectModelTests.RelyRC
   fixture, not a read-only call); the string the caller holds apart
   keeps its representation, and its value is read at the end through a
   reader encoding the cut-down heap.
-- **Non-vacuity of `GRun.valueAt_owned`**: the same run over run states,
-  the forcing a `FrameSeg` framed over the state's own ledger.
-- **The ledger carried across a change** (`GRun.sameShape_owned`): from
-  a state of the global invariant with the `stale` edge, a synthetic
-  step (not a modelled `EnvStep`) gives another thread a reference (the
-  invariant holding after it, on the new holdings and ledger), and the
-  application is framed over that state's own holdings and ledger, its
-  return a state of the invariant; the entry owned footprint keeps its shapes and gains no
-  `stale` entry, while the closure is freed.
 - **An owned read where the protection sets differ**: a parent with a
   `stale` slot (not clean, the slot's target outside the protected
   owned footprint, asked no protection by the other thread's committed
   drop, and freed by the call) and a clean field, the shared box, read as
-  `7` (`Interleaved.valueAt_owned_field`; and over run states, without
-  the free, `GRun.valueAt_on`).
+  `7` (`Interleaved.valueAt_owned_field`), the model's boundary's
+  example: over run states its state is of the global invariant and of
+  no discipline lending the call the parent (`Discipline.staleSource`).
 - **A count the call moves inside the owned footprint, among an actual
   commit**: the call increments the single-threaded constructor it holds
   (in the owned footprint, so its step is no `Rely` step on it), while
@@ -214,156 +206,6 @@ example (E : RuntimeEnv A) :
     (FootClean.of_noStale fun _ _ _ => rfl) kt_boxed kt_pub
   exact ⟨hv, hb, rfl, by simp [AllocView.setThunk, AllocView.freeObj, LeanHeap.erase, LeanHeap.set]⟩
 
-/-! ## Over run states, with the ledger carried -/
-
-/-- The run state at entry: the forcing fixture's view, holdings and
-(empty) ledger. -/
-def ks₀ : RunState := ⟨{ V := ktView, rd := readerOf ktList, held := ktExt, L := [], D := [] }, fun _ => 0,
-    fun _ => False, fun _ => False⟩
-
-/-- Another thread's RC step on the run state: an `EnvRC` step on the
-owned footprint of 0x100, keeping the ledger. -/
-def ktEnvS (_ _ : Nat → Nat) (s s' : RunState) : Prop :=
-  EnvRC (OwnedFootprint ktView.heap [] 0x100) ktExt s.g.V.heap s'.g.V.heap ∧ s'.g.L = s.g.L
-
-/-- **`GRun.valueAt_owned` applies**: a run of the other thread's step,
-then the forcing as a `FrameSeg` over the run state's ledger, reads the
-string the caller keeps. -/
-example (E : RuntimeEnv A) : ∃ rd' : ByteReader,
-    GRun (FrameSeg 0x100) ktEnvS (fun _ => 0 + 0) (fun _ => 0 + 0) ks₀
-      ⟨{ V := ktForced, rd := rd', held := ktExt, L := [], D := [] }, fun _ => 0,
-          fun _ => False, fun _ => False⟩ ∧
-    ValueAt A (readerOf [(0x100, strObj 1)]) 0x100 "" ∧ LeanRepr.boxed ktForced.heap "" 0x100 := by
-  obtain ⟨rd', hframe⟩ := kt_forceFrame E
-  have hseg : FrameSeg 0x100 (fun _ => 0) (fun _ => 0) ks₀ ⟨{ V := ktForced, rd := rd', held := ktExt, L := [], D := [] }, fun _ => 0,
-      fun _ => False, fun _ => False⟩ :=
-    .force (ext := ktExt) (resv := ktResv) (t := 0xC0) (fun _ ha => kt_inOff ha) hframe
-      fun _ _ => Nat.le_refl _
-  have hrun : GRun (FrameSeg 0x100) ktEnvS (fun _ => 0 + 0) (fun _ => 0 + 0) ks₀
-      ⟨{ V := ktForced, rd := rd', held := ktExt, L := [], D := [] }, fun _ => 0,
-          fun _ => False, fun _ => False⟩ :=
-    .env (c := fun _ => 0) (p := fun _ => 0) (s₁ := ks₀) ⟨kt_env, rfl⟩ (.own hseg (.done _))
-  refine ⟨rd', hrun, ?_⟩
-  exact hrun.valueAt_owned (fun _ _ _ _ _ _ he => ⟨fun a ha => (he.1.rely a ha).1,
-      fun y x _ => Nat.le_of_eq (by rw [he.2])⟩) (FootClean.of_noStale fun _ _ _ => rfl) kt_boxed kt_pub
-
-/-! ## Over run states, the ledger changing between segments -/
-
-/-- After another thread acquires a reference to the object at 0x100
-(its count unchanged, the increment pending): what the references
-outside the call hold, and the ledger. -/
-def stExt₁ : Nat → Nat := heldOf [(0x100, 2)]
-
-def stL₁ : List InFlight := stL ++ [.incPending 0x100]
-
-theorem stL₁_stale (y x : Nat) : stL₁.count (.stale y x) = stL.count (.stale y x) := by
-  simp [stL₁, List.count_append]
-
-def stHeld : Nat → Nat := fun q => stExt q + argRefs [0x40, 0x200] q
-def stHeld₁ : Nat → Nat := fun q => stExt₁ q + argRefs [0x40, 0x200] q
-
-theorem stHeld₁_eq : heldOf [(0x40, 1), (0x100, 2), (0x200, 1)] = stHeld₁ :=
-  funext fun q => by
-    by_cases h : q = 0x40
-    · subst h; decide
-    · by_cases h' : q = 0x100
-      · subst h'; decide
-      · by_cases h'' : q = 0x200
-        · subst h''; decide
-        · have hb : (q == 0x40) = false := by simpa using h
-          have hb' : (q == 0x100) = false := by simpa using h'
-          have hb'' : (q == 0x200) = false := by simpa using h''
-          have hm : q ∉ [0x40, 0x200] := by simp [h, h'']
-          by_cases hs : IsScalar q
-          · simp [stHeld₁, heldOf, argRefs, stExt₁, List.lookup, hb, hb', hb'', hs]
-          · simp [stHeld₁, heldOf, argRefs, stExt₁, List.lookup, hb, hb', hb'', hs,
-              List.count_eq_zero_of_not_mem hm]
-
-/-- The acquisition keeps the global invariant: the object at 0x100 has
-count 1, two references held and one increment pending. -/
-theorem st_inv₁ : GlobalInv stView stHeld₁ (stL₁ ++ []) [] := by
-  rw [← stHeld₁_eq, List.append_nil]
-  exact ⟨globalCount_of_check (l := stList) (by decide), fun _ h => nomatch h⟩
-
-/-- The application's frame from the state after the acquisition, over
-its own holdings and ledger. -/
-theorem st_frame₁ (E : RuntimeEnv A) :
-    GlobalFrame stExt₁ stL₁ [] stView (readerOf stEnc) (stView.freeObj 0x40) (readerOf stEnc) := by
-  have hR : CallReads (fun _ => False) (fun _ => False) stL₁
-      (CallState.entry [0x40, 0x200] stView (readerOf stEnc)) := fun x hx c hc => by
-    simp only [stL₁, stL, List.cons_append, List.nil_append, List.mem_cons,
-      List.not_mem_nil, or_false] at hx
-    rcases hx with rfl | rfl <;> rcases st_reads hc with rfl | rfl
-    · exact ⟨by decide, fun _ _ _ _ => .inl rfl⟩
-    · exact ⟨by decide, fun h => absurd h (by decide)⟩
-    · exact ⟨by decide, fun h => absurd h (by decide)⟩
-    · exact ⟨by decide, fun h => absurd h (by decide)⟩
-  exact Apply.globalFrame (Q := fun _ => False) idSpecs_legalLaid
-    (RuntimeEnv.packable_of_le E (by decide)) idSpecs_globals (fun _ h => h.elim) (fun _ h => h.elim)
-    (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; decide) st_readsLaid st_inv₁
-    (UntrackedSkips.nil _) stView_rcRange hR (st_apply E (readerOf stEnc))
-
-def ss₀ : RunState := ⟨{ V := stView, rd := readerOf stEnc, held := stHeld, L := stL, D := [] }, fun _ => 0,
-    fun _ => False, fun _ => False⟩
-def ss₁ : RunState := ⟨{ V := stView, rd := readerOf stEnc, held := stHeld₁, L := stL₁, D := [] }, fun _ => 0,
-    fun _ => False, fun _ => False⟩
-/-- The holdings at the application's return: the references outside,
-and the result, the string at 0x200. -/
-def stHeld₂ : Nat → Nat := heldOf [(0x100, 2), (0x200, 1)]
-
-def ss₂ : RunState :=
-  ⟨{ V := stView.freeObj 0x40, rd := readerOf stEnc, held := stHeld₂, L := stL₁, D := [] }, fun _ => 0,
-      fun _ => False, fun _ => False⟩
-
-theorem stFreed_heap : (stView.freeObj 0x40).heap = .ofList [(0x200, strObj 1), (0x100, stOther)] := by
-  funext a
-  by_cases h : a = 0x40
-  · subst h; simp [AllocView.freeObj, LeanHeap.erase, LeanHeap.ofList, List.lookup]
-  · have hb : (a == 0x40) = false := beq_false_of_ne h
-    simp [AllocView.freeObj, LeanHeap.erase, h, stView, stViewB, stList, stEnc, LeanHeap.ofList,
-      List.lookup, hb]
-
-/-- The return state is one of the invariant: the closure freed, its
-`stale` slot in the object at 0x100 outliving it. -/
-theorem st_inv₂ : GlobalInv ss₂.g.V ss₂.g.held (ss₂.g.L ++ []) ss₂.g.D := by
-  show GlobalCount (stView.freeObj 0x40).heap stHeld₂ (stL₁ ++ []) [] ∧ _
-  rw [stFreed_heap, List.append_nil]
-  exact ⟨globalCount_of_check (by decide), fun _ h => nomatch h⟩
-
-/-- A synthetic step of another thread: it leaves the heap and changes
-the ledger only off its `stale` entries. It is not a modelled `EnvStep`
-(no modelled step adds a pending increment here); it shows that a
-ledger change between two states of the invariant (an acquisition's,
-held and pending) is carried. -/
-def stEnvS (_ _ : Nat → Nat) (s s' : RunState) : Prop :=
-  s'.g.V.heap = s.g.V.heap ∧ ∀ y x, s'.g.L.count (.stale y x) = s.g.L.count (.stale y x)
-
-/-- **The ledger carried across a change**: from a state of the global
-invariant whose ledger has a `stale` entry, a synthetic step gives
-another thread a reference to the object at 0x100 (held, its increment
-pending: the invariant holds after it, with the new holdings and
-ledger); the
-application is then framed over that state's own holdings and ledger
-(`Apply.globalFrame` at it, `FrameSeg.frame`); the run keeps the shapes
-of the entry owned footprint of 0x100 and adds no `stale` entry about
-its edges, while the closure the `stale` edge points to is freed, and
-the return state, with the result held, is one of the invariant. -/
-example (E : RuntimeEnv A) : ∃ c p, GRun (FrameSeg 0x100) stEnvS c p ss₀ ss₂ ∧
-    GlobalInv ss₀.g.V ss₀.g.held (ss₀.g.L ++ []) ss₀.g.D ∧
-    GlobalInv ss₁.g.V ss₁.g.held (ss₁.g.L ++ []) ss₁.g.D ∧
-    GlobalInv ss₂.g.V ss₂.g.held (ss₂.g.L ++ []) ss₂.g.D ∧ ss₁.g.L ≠ ss₀.g.L ∧
-    (∀ a, OwnedFootprint stView.heap stL 0x100 a → SameShape stView.heap (stView.freeObj 0x40).heap a) ∧
-    (∀ y x, OwnedFootprint stView.heap stL 0x100 y → stL₁.count (.stale y x) ≤ stL.count (.stale y x)) ∧
-    ¬ SameShape stView.heap (stView.freeObj 0x40).heap 0x40 := by
-  have hseg : FrameSeg 0x100 (fun _ => 0) (fun _ => 0) ss₁ ss₂ :=
-    .frame (ext := stExt₁) (resv := []) (fun _ => by decide) (st_frame₁ E) fun _ _ => Nat.le_refl _
-  have hrun : GRun (FrameSeg 0x100) stEnvS (fun _ => 0 + 0) (fun _ => 0 + 0) ss₀ ss₂ :=
-    .env (c := fun _ => 0) (p := fun _ => 0) (s₁ := ss₁) ⟨rfl, stL₁_stale⟩ (.own hseg (.done _))
-  obtain ⟨h1, h2⟩ := hrun.sameShape_owned (w := 0x100)
-    (fun _ _ _ _ _ _ he => ⟨fun a _ => by unfold SameShape; rw [he.1], fun y x _ => Nat.le_of_eq (he.2 y x)⟩)
-  refine ⟨_, _, hrun, st_inv, st_inv₁, st_inv₂, by decide, h1, h2, ?_⟩
-  simp only [SameShape, AllocView.freeObj, LeanHeap.erase]; decide
-
 /-! ## A clean field of a parent with a `stale` edge -/
 
 /-- A single-threaded constructor at 0x80 with two fields: the shared box
@@ -510,81 +352,32 @@ example : Footprint D₀ 0x80 0xC0 ∧ ¬ DQ 0xC0 ∧ ¬ FootClean D₀ dL 0x80 
       subst this; simp [dL]) hx hpub
   exact ⟨hfc, hnq, fun hc => hnq (Footprint.ownedFootprint hc hfc), by simp [LeanHeap.erase], hv, hb⟩
 
-/-- The dirty parent's run over run states: another thread's committed
-drop of the box as a step keeping the `stale` entries. -/
-def dEnvS (_ _ : Nat → Nat) (s s' : RunState) : Prop :=
-  EnvRC DQ dhc s.g.V.heap s'.g.V.heap ∧ ∀ y x, s'.g.L.count (.stale y x) = s.g.L.count (.stale y x)
-
 /-- All the threads' references: the call's to the parent, another
 thread's to the box, and the one the `stale` slot's reference went to. -/
 def dHeld : Nat → Nat := heldOf [(0x80, 1), (0x40, 1), (0xC0, 1)]
 
 abbrev ds₀ : RunState := ⟨{ V := ⟨D₀, [], []⟩, rd := fun _ => none, held := dHeld, L := dL, D := [] }, fun _ => 0,
     fun _ => False, fun _ => False⟩
-abbrev ds₁ : RunState :=
-  ⟨{ V := ⟨.ofList (dl (-2)), [], []⟩, rd := fun _ => none, held := dHeld, L := [.stale 0x80 0xC0], D := [] },
-    fun _ => 0, fun _ => False, fun _ => False⟩
 
-theorem ds_inv : GlobalInv ds₀.g.V ds₀.g.held (ds₀.g.L ++ []) ds₀.g.D ∧
-    GlobalInv ds₁.g.V ds₁.g.held (ds₁.g.L ++ []) ds₁.g.D :=
-  ⟨⟨globalCount_of_check (by decide), fun _ h => nomatch h⟩,
-    ⟨globalCount_of_check (by decide), fun _ h => nomatch h⟩⟩
-
-theorem d1_footOf : (LeanHeap.ofList (dl (-2))).footOf 0x40 = .ofList (RelyRC.l (-2)) := by
-  funext a
-  unfold LeanHeap.footOf
-  by_cases h : a = 0x40
-  · subst h
-    have hf : Footprint (.ofList (dl (-2))) 0x40 0x40 := Reachable.root ⟨rfl, by decide⟩
-    rw [ite_eq_left_of_eq_true _ _ (eq_true hf)]; rfl
-  · have hn : ¬ Footprint (.ofList (dl (-2))) 0x40 a := fun hf => by
-      have : ∀ y, Footprint (.ofList (dl (-2))) 0x40 y → y = 0x40 := fun y hy => by
-        induction hy with
-        | root h => exact h.1
-        | edge _ ho hm ih =>
-          subst ih
-          rcases mem_dl ho with ⟨h, -⟩ | ⟨-, rfl⟩ | ⟨h, -⟩
-          · cases h
-          · simp [RelyRC.box, ObjBody.refs, ObjBody.fields] at hm
-          · cases h
-      exact h (this a hf)
-    have hb : (a == 0x40) = false := beq_false_of_ne h
-    rw [ite_eq_right_of_eq_false _ _ (eq_false hn)]; simp [LeanHeap.ofList, RelyRC.l, List.lookup, hb]
-
-/-- **`GRun.valueAt_on` with a dirty parent**: the protected set is the
-owned footprint of the parent at 0x80, whose footprint is not clean; the
-box, whose physical footprint is inside it, is read as `7` after the
-other thread's committed drop, both states of the invariant on all the
-threads' holdings. (No framed segment here: the free of the `stale`
-slot's target is in the heap-level test above.) -/
+/-- **The model's boundary: a parent with a `stale` edge, over run
+states.** The dirty parent's state is one of the global invariant on all
+the threads' holdings, but of no discipline whose caller's frame lends
+the call the parent (`0 < hf 0x80`), whatever is protected: the parent
+is `Visible` and a `stale` source off the deletion list, which
+`Discipline.staleSource` excludes. The run-state forms, which start from
+the discipline, so say nothing of it; its clean field is read at the
+heap level only (above). -/
 example : GlobalInv ds₀.g.V ds₀.g.held (ds₀.g.L ++ []) ds₀.g.D ∧
-    GlobalInv ds₁.g.V ds₁.g.held (ds₁.g.L ++ []) ds₁.g.D ∧ ¬ FootClean ds₀.g.V.heap ds₀.g.L 0x80 ∧
-    ValueAt A RelyRC.view 0x40 (7 : UInt64) ∧ LeanRepr.boxed ds₁.g.V.heap (7 : UInt64) 0x40 := by
+    ¬ FootClean ds₀.g.V.heap ds₀.g.L 0x80 ∧
+    ∀ (Q : Nat → Prop) (hf : Nat → Nat), 0 < hf 0x80 → ¬ Discipline Q hf ds₀ := by
   have hfc : Footprint D₀ 0x80 0xC0 :=
     .edge (Reachable.root ⟨rfl, by decide⟩) (o := dpar) rfl (by decide)
   have hnq : ¬ DQ 0xC0 := fun h => by rcases dq h with h | h <;> exact absurd h (by decide)
-  have hrun : GRun (FrameSeg 0x80) dEnvS (fun _ => 0) (fun _ => 0) ds₀ ds₁ :=
-    .env (c := fun _ => 0) (p := fun _ => 0) (s₁ := ds₁) ⟨d_env, fun y x => by simp [dL, List.count_cons]⟩
-      (.done _)
-  have hpub : SafelyPublished A ds₁.g.V.heap 0x40 RelyRC.view := by
-    unfold SafelyPublished; show EncodesView A ((LeanHeap.ofList (dl (-2))).footOf 0x40) _ _
-    rw [d1_footOf]
-    exact EncodesViewList.toView (S := [0x40]) (by decide) (by decide) fun _ h => .inl (by simp [h])
-  have hx : LeanRepr.boxed ds₀.g.V.heap (7 : UInt64) 0x40 := ⟨by decide, (RelyRC.box (-3)).1, rfl, rfl, rfl⟩
-  obtain ⟨hv, hb⟩ := hrun.valueAt_on (u := 0x40)
-    (fun _ _ _ _ _ _ he => ⟨fun a ha => (he.1.rely a ha).1, fun y x _ => Nat.le_of_eq (he.2 y x)⟩)
-    (fun a ha => by
-      have : a = 0x40 := by
-        induction ha with
-        | root h => exact h.1
-        | edge _ ho hm ih =>
-          subst ih
-          rcases mem_dl (rb := -3) (show LeanHeap.ofList (dl (-3)) 0x40 = some _ from ho) with ⟨h, -⟩ | ⟨-, rfl⟩ | ⟨h, -⟩
-          · cases h
-          · simp [RelyRC.box, ObjBody.refs, ObjBody.fields] at hm
-          · cases h
-      subst this; exact dq_40) hx hpub
-  exact ⟨ds_inv.1, ds_inv.2, fun hc => hnq (Footprint.ownedFootprint hc hfc), hv, hb⟩
+  refine ⟨⟨globalCount_of_check (by decide), fun _ h => nomatch h⟩,
+    fun hc => hnq (Footprint.ownedFootprint hc hfc), fun Q hf hpos hd => ?_⟩
+  rcases hd.staleSource 0x80 0xC0 (by decide) with h | h
+  · exact nomatch h
+  · exact h (.root (.inl (by simpa using hpos)))
 
 /-! ## A count the call moves inside the owned footprint, among a commit -/
 
