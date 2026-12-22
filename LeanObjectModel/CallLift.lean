@@ -49,8 +49,10 @@ and reserved blocks, in front of `κ`'s, and the caller's tokens `κ`'s.
   persistent one, and the counts in range; what a later state reads its
   entry read or is fresh (`StepBack`), and no operation changes a
   persistent object (`CallStep.keep_persistent`).
-  `tests/LeanObjectModelTests/CallLift.lean` exercises each entry
-  condition but the counts' range: a legal operation outside the domain,
+  `tests/LeanObjectModelTests/CallLift.lean` has each entry condition
+  fail at a fixture's entry (the counts' range at an object past
+  `m_rc`'s range, which only an object the call does not read could
+  have) and, for all but that one, a legal operation outside the domain,
   from a laid-out lifted state of the discipline with well-formed
   tokens, at an entry where that condition fails (a retain's roots; a
   drop's ledger, backing and packability; a free's backing, `StaleOnly`
@@ -719,9 +721,10 @@ steps** (trusted, docs/TRUST.md), from the callee state `κ` (frame
 the tokens: each operation's domain where it runs (`LiftStepOK`) follows
 (`LiftEntry.stepOK`), so no per-step premise remains. Each clause is one
 of the domain's that the entry alone does not give
-(`tests/LeanObjectModelTests/CallLift.lean` exercises each, a state of
-the discipline, laid out, with well-formed tokens, violating it alone
-from which a legal operation does not lift):
+(`tests/LeanObjectModelTests/CallLift.lean` has each fail at a
+fixture's entry and, but `ranges`, a legal operation there, from a
+state of the discipline, laid out, with well-formed tokens, outside the
+domain clause it gives):
 - `reads`, the ledger premise (`CallReads`): no entry discounts an edge
   of an object the call reads, and every entry about one at a tracked
   count is a `stale` edge or about an object the references outside the
@@ -744,7 +747,7 @@ from which a legal operation does not lift):
   path to a multi-threaded one (`κK`);
 - `ranges`, every count in `m_rc`'s range, as an encoded object's is
   (`CallGlobal.objs`; the objects the call does not read need not be
-  encoded).
+  encoded, so one may be past it, `κO`).
 Every later state of the run keeps them: what it reads, its entry read
 or is fresh (`StepBack`, `CallStep.callGlobal`), no operation changes a
 persistent object (`CallStep.keep_persistent`), and an object of `Q` is

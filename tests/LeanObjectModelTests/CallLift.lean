@@ -19,7 +19,8 @@ at an entry where the matching entry condition fails (the ledger
 premise `reads` at the pending acquisition; `protect` at the protected
 string and the shared protected constructor; `roots` at the global
 another thread holds; `storage` at the constructor with no allocator
-record, the oversized block and the child at `2 ^ 48`).
+record, the oversized block and the child at `2 ^ 48`; `ranges` at an
+object past `m_rc`'s range).
 
 - **No run of own steps reaches the lifted next state**, for any skips
   recorded, since every such run keeps the discipline (`GRun.call`):
@@ -846,6 +847,18 @@ reads the multi-threaded protected constructor through its own. -/
 example (G : Nat → Prop) : ¬ LiftEntry A kQ khf G κK [0x40] := fun h =>
   absurd (h.protect 0x80 (.edge (.root (.inl (by decide))) (show kV.heap 0x40 = some kO by decide)
     (by decide)) rfl kB (by decide)) (by decide)
+
+/-- The counts in range (`ranges`): an object at `2 ^ 31`, past `m_rc`'s
+range (`INT_MAX`), which no encoding holds, so only an object the call
+does not read could have it (the layout need not encode such an
+object); the condition is the global invariant's form
+(`CallGlobal.objs`), asked of every object. -/
+def κO : RunState :=
+  ⟨⟨⟨.ofList [(0x40, strObj (2 ^ 31))], [], [(0x40, 33)]⟩, rd₁, heldOf [(0x40, 1)], [], [], [], [], [],
+      []⟩, argRefs [0x40], fun _ => False, fun _ => False⟩
+
+example (G : Nat → Prop) : ¬ LiftEntry A (fun _ => False) (fun _ => 0) G κO [0x40] := fun h =>
+  absurd (h.ranges 0x40 (strObj (2 ^ 31)) rfl) (by unfold RcRange; decide)
 
 /-- **The entry's conditions hold at the string held by the call alone,
 protected by no one**, and its drop's run lifts from the entry
