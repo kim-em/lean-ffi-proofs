@@ -7601,10 +7601,14 @@ structure OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) 
   excluded) and the call does not see. -/
   staleRule : ∀ y z, y ∉ s.g.D → (s'.g.V.heap y).isSome →
     s'.g.L.count (.stale y z) ≠ s.g.L.count (.stale y z) → OtherAccessible hf s y ∧ ¬ Visible hf s y
-  /-- Only a marking's own steps (`MarkSplit`) change an object a marking in progress
-  reserves, and only those or a failed record's cleanup (`MarkCleanup`) one a failed
-  record reserves: its heap entry or a byte of its storage (`GState.Changed`), its
-  `stale` entries, or whether it is being deleted.
+  /-- Only a split marking's step (`MarkSplit`, whichever record it iterates) changes an
+  object a marking in progress reserves, and only such a step or a failed record's
+  cleanup (`MarkCleanup`) one a failed record reserves: its heap entry or a byte of its
+  storage (`GState.Changed`), its `stale` entries, or whether it is being deleted. That
+  another record's step leaves a reservation alone, bytes included, is derived, in a
+  laid-out heap with the reservations disjoint, for the call's own (`MarkSplit.callFree`,
+  `MarkSplit.Writes.agree`, `OtherStep.callBytes`): in a heap not laid out, one object's
+  count word may lie in another's storage.
   (An unshared object a marking in progress reserves is its thread's alone, and that
   thread, paused inside `lean_mark_mt`, runs no cleanup.) -/
   reserved : ∀ x, s.g.Reserved x → (s.g.Changed s'.g x ∨
@@ -9836,8 +9840,8 @@ theorem Marking.iter_ne {H : LeanHeap} {r : Marking} {t : MarkWalk}
     omega
 
 /-- **A split marking's step on another thread's record writes apart from
-the call's own reservation**: what it writes the counts of (`N`) is what its
-record reserves, which is none of what the call's records reserve. -/
+the call's own reservation**: what it writes the counts of (`N`) is among what
+its record reserves, which is none of what the call's records reserve. -/
 theorem MarkSplit.callFree {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s')
     (hcm : s'.marks.filter (·.byCall) = s.marks.filter (·.byCall))
     (hdisj : (s.marks.flatMap Marking.res).Nodup) {x : Nat} (hx : s.CallReserved x) :

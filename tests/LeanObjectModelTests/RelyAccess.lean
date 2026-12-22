@@ -1983,7 +1983,11 @@ marking in progress. No other thread's step changes `0x220` then
 reserved object to be the marking's own step, which writes only the
 count words of what it marks (`MarkSplit.writes`), and `0x220` is no
 count word; nor is it a failed record's cleanup, the record being in
-progress. -/
+progress. The state is synthetic, outside `Discipline`: the record parks
+no reference (`parked` zero), so the one held reference still makes the
+array `OtherAccessible`, against `Discipline.reservedPrivate`. That
+isolates `OtherStep.reserved`: the access rule alone would admit the
+rewrite, as from `SlotBytes.t₀`. -/
 
 namespace SlotBytesReserved
 
