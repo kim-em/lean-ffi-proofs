@@ -257,4 +257,192 @@ theorem ReleaseClosure.fromPending {U V' : AllocView} {rd rd' : ByteReader} {f r
     · rw [iteF h1]
       exact ⟨_, rd₂, hinc', hdec'⟩
 
+/-! ## `fix_args` both ways -/
+
+/-- The counts the increments read are laid out the same with a block
+apart from every object pending, the bytes outside it kept. -/
+theorem IncLaid.pend {V : AllocView} {rd rd' : ByteReader} {r n : Nat} {ws : List Nat}
+    (h : IncLaid A V rd ws) (hap : V.Apart r n)
+    (hagr : ∀ x, (x < r ∨ r + n ≤ x) → rd' x = rd x) :
+    IncLaid A { V with pending := (r, n) :: V.pending } rd' ws := by
+  intro w hw
+  obtain ⟨⟨o, ho, hok, hrr, hb, hh, -⟩, hca⟩ := h w hw
+  have hfar := hap.1 w o ho
+  have h8 : 8 ≤ o.extent := hh
+  have hca' : AllocView.CountApart { V with pending := (r, n) :: V.pending } w :=
+    ⟨hca.1, fun q hq => by
+      rcases List.mem_cons.mp hq with rfl | hq
+      · simp only; omega
+      · exact hca.2.1 q hq, hca.2.2⟩
+  refine ⟨⟨o, ho, hok, hrr, fun i hi => ?_, hh, fun _ => hca'⟩, hca'⟩
+  rw [rcBytes_length] at hi
+  rw [hagr (w + i) (by omega)]; exact hb i (by rw [rcBytes_length]; exact hi)
+
+/-- No reference from `f`, nor from what the drop of a shared `f` can
+exhaust after its captures' increments, is to an address with no
+object (`Unreferenced`; what the drop can exhaust is visible). -/
+theorem Discipline.freshRefs {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} {f r : Nat}
+    (hd : Discipline Q hf s) (hf1 : 1 ≤ s.mine f) (hr0 : s.g.V.heap r = Option.none) :
+    (∀ of, s.g.V.heap f = some of → of.2.refs.count r = 0) ∧
+    (∀ of, s.g.V.heap f = some of → of.1.rc ≠ 1 → ∀ b,
+      DropExhausts (s.g.V.heap.incEach of.2.refs) f b → ∀ ob, s.g.V.heap b = some ob →
+        ob.2.refs.count r = 0) := by
+  have hunr := hd.inv.1.unref (.inr hr0)
+  have hsrc := hd.noSrc_of_mine hf1
+  refine ⟨fun of hof => ?_, fun of _ _ b hb ob hob => ?_⟩
+  · rw [hunr.2.2 f of hof]; exact List.count_eq_zero.mpr fun hm => hsrc _ hm rfl
+  · have hv := hd.visible_of_exhausts hf1 (sameBodies_incEach _ _) hb
+    rw [hunr.2.2 b ob hob]
+    exact List.count_eq_zero.mpr fun hm => hd.noSrc_of_visible hv _ hm rfl
+
+theorem fixArgsObj_extent (fn ar : Nat) (fixed args : List Nat) :
+    (fixArgsObj fn ar (fixed ++ args)).extent =
+      Layout.closureObjsOff + 8 * fixed.length + 8 * args.length := by
+  simp [fixArgsObj, Obj.extent]; omega
+
+/-- **`fix_args`'s operations in order, with no inner step, are
+`FixArgs`**, from a reached state holding `f`: the release, run while
+the block is pending, is the release on the view with the closure added
+(`ReleaseClosure.fromPending`), from the bytes with the whole closure
+written (`ReleaseClosure.reframe`). -/
+theorem FixArgs.ofSteps {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {s : RunState}
+    {f r : Nat} {args : List Nat} {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat}
+    {log : ApplyPhaseLog} {t : ApplySnap}
+    (hr : ApplyReady A Q hf s) (hf1 : 1 ≤ s.mine f)
+    (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
+    (h : ApplyStepsI A E (.alloc r (fixArgsObj fn ar (fixed ++ args)).extent ::
+        .init r (fixArgsObj fn ar (fixed ++ args)).extent r (Layout.closureObjsOff + 8 * fixed.length) ::
+        (ApplyReleaseProg f (hdr, .closure fn ar fixed) ++ fixArgsTail r fn ar fixed args))
+      (s.g.V, s.g.rd) log t)
+    (hn : ApplyPhaseLog.NoInner log) :
+    FixArgs E f args s.g.V s.g.rd (.ok (r, t.1, t.2)) := by
+  obtain ⟨hd, hl, -, -⟩ := hr
+  have hext : ∀ c o, s.g.V.heap c = some o → 8 ≤ o.extent := fun c o hc => (hl.1.ok hc).2
+  have hextR := fixArgsObj_extent fn ar fixed args
+  cases h with
+  | @cons _ _ _ t₁ _ g₁ log₁ hp₁ h₁ =>
+  obtain ⟨hg₁, hn₁⟩ := hn.tail
+  subst hg₁
+  cases h₁ with
+  | @cons _ _ _ t₂ _ g₂ log₂ hp₂ h₂ =>
+  obtain ⟨hg₂, hn₂⟩ := hn₁.tail
+  subst hg₂
+  simp only [ApplyGap.endAt] at hp₁ hp₂
+  obtain ⟨hfb, -, hV₁, hw₁⟩ := hp₁
+  obtain ⟨-, -, -, hV₂, hw₂⟩ := hp₂
+  obtain ⟨t₃, l₁, l₂, rfl, hs₁, hs₂⟩ := h₂.split
+  obtain ⟨hn₃, hn₄⟩ := hn₂.of_append
+  simp only [fixArgsTail] at hs₂
+  cases hs₂ with
+  | @cons _ _ _ t₄ _ g₄ log₄ hp₄ h₄ =>
+  cases h₄ with
+  | @cons _ _ _ t₅ _ g₅ log₅ hp₅ h₅ =>
+  cases h₅
+  obtain ⟨hg₄, hn₅⟩ := hn₄.tail
+  obtain ⟨hg₅, -⟩ := hn₅.tail
+  subst hg₄ hg₅
+  simp only [ApplyGap.endAt] at hp₄ hp₅
+  obtain ⟨-, -, -, hV₄, hw₄⟩ := hp₄
+  obtain ⟨-, -, hobjA, -, rfl⟩ := hp₅
+  rcases t₂ with ⟨V₂, rd₂⟩
+  simp only at hV₂ hw₂
+  rw [hV₁] at hV₂
+  subst hV₂
+  have hr0 : s.g.V.heap r = Option.none := hfb.heap_none hext
+  have hrf : r ≠ f := fun e => by rw [← e, hr0] at ho; cases ho
+  have hout : ∀ x, (x < r ∨ r + (fixArgsObj fn ar (fixed ++ args)).extent ≤ x) → rd₂ x = s.g.rd x :=
+    fun x hx => by rw [hw₂ x (by omega), hw₁ x hx]
+  have hlaidS : IncLaid A s.g.V s.g.rd (ObjBody.closure fn ar fixed).refs :=
+    fun w hw => ⟨(hd.incDomain hl hf1 ho hw).2.1, (hd.incDomain hl hf1 ho hw).2.2.1⟩
+  have hRC := ReleaseClosure.ofSteps (V := { s.g.V with pending :=
+      (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.V.pending }) ho hs₁ hn₃
+    fun _ => hlaidS.pend hfb.2.2.2 hout
+  let rd₁ : ByteReader := fun x =>
+    if r ≤ x ∧ x < r + (fixArgsObj fn ar (fixed ++ args)).extent then t₄.2 x else s.g.rd x
+  have hrel' := ReleaseClosure.reframe (V := { s.g.V with pending := (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.V.pending }) (rdA := rd₁) (p := r) (m := (fixArgsObj fn ar (fixed ++ args)).extent)
+    (fun a o ha => hfb.2.2.2.1 a o ha) hext
+    (fun x hx => by
+      show (if r ≤ x ∧ x < r + _ then t₄.2 x else s.g.rd x) = rd₂ x
+      rw [iteF (by omega), hout x hx]) hRC
+  obtain ⟨hnf, hno⟩ := hd.freshRefs hf1 hr0
+  obtain ⟨U', hU', -, -, hrelA⟩ := ReleaseClosure.fromPending (R := fixArgsObj fn ar (fixed ++ args))
+    hr0 hrf hnf hno hrel'
+  refine ⟨hdr, fn, ar, fixed, ho, hfb, rd₁, fun x hx => by
+      show (if r ≤ x ∧ x < r + _ then t₄.2 x else s.g.rd x) = s.g.rd x
+      rw [iteF (by omega)],
+    hobjA.frame fun x h1 h2 => by
+      show (if r ≤ x ∧ x < r + _ then t₄.2 x else s.g.rd x) = t₄.2 x
+      rw [iteT ⟨h1, h2⟩], ?_⟩
+  simp only
+  rw [hV₄, hU', AllocView.publish_allocated]
+  have e : (fun x => if r ≤ x ∧ x < r + (fixArgsObj fn ar (fixed ++ args)).extent then rd₁ x
+      else t₃.2 x) = t₄.2 := funext fun x => by
+    by_cases hx : r ≤ x ∧ x < r + (fixArgsObj fn ar (fixed ++ args)).extent
+    · rw [iteT hx]; show (if r ≤ x ∧ x < r + _ then t₄.2 x else s.g.rd x) = t₄.2 x; rw [iteT hx]
+    · rw [iteF hx]; exact (hw₄ x (by omega)).symm
+  rw [e] at hrelA
+  exact hrelA
+
+/-- **`FixArgs` is its operations in order**, with no inner step, from
+a reached state holding `f`: the grant with the header and fixed
+arguments written (all of the closure's bytes but the new arguments'),
+the release with the block pending (`ReleaseClosure.toPending`, then
+`ReleaseClosure.reframe` to the bytes without the new arguments, as
+`FixArgs.ownRun`), the new arguments' stores and the adoption. -/
+theorem FixArgs.toPhaseS {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {s : RunState}
+    {f r : Nat} {args : List Nat} {V' : AllocView} {rd' : ByteReader}
+    (hr : ApplyReady A Q hf s) (hf1 : 1 ≤ s.mine f)
+    (h : FixArgs E f args s.g.V s.g.rd (.ok (r, V', rd'))) :
+    ∃ log, ApplyPhaseLog.NoInner log ∧
+      ApplyPhaseS A E (.under f args r) (s.g.V, s.g.rd) log (.ok (V', rd')) := by
+  obtain ⟨hd, hl, -, -⟩ := hr
+  obtain ⟨hdr, fn, ar, fixed, ho, hfb, rd₁, hw, hobj, hrc⟩ := h
+  have hext : ∀ c o, s.g.V.heap c = some o → 8 ≤ o.extent := fun c o hc => (hl.1.ok hc).2
+  have hr0 : s.g.V.heap r = Option.none := hfb.heap_none hext
+  have hrf : r ≠ f := fun e => by rw [← e, hr0] at ho; cases ho
+  have hextR := fixArgsObj_extent fn ar fixed args
+  obtain ⟨hnf, hno⟩ := hd.freshRefs hf1 hr0
+  obtain ⟨U', rfl, -, hr', hag, hrel₁⟩ :=
+    ReleaseClosure.toPending hr0 rfl hrf hfb.2.2.2 hext hnf hno hrc
+  let pA := r + Layout.closureObjsOff + 8 * fixed.length
+  let mA := 8 * args.length
+  let rdA : ByteReader := fun x => if pA ≤ x ∧ x < pA + mA then s.g.rd x else rd₁ x
+  have hwA : WritesOnly s.g.rd rdA r (fixArgsObj fn ar (fixed ++ args)).extent := fun x hx => by
+    show (if pA ≤ x ∧ x < pA + mA then s.g.rd x else rd₁ x) = _
+    rw [iteF (by simp only [pA, mA]; omega)]; exact hw x hx
+  have hrel' := ReleaseClosure.reframe (V := { s.g.V with pending := (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.V.pending }) (h := hrel₁) (rdA := rdA) (p := pA) (m := mA)
+    (fun a o ha => by
+      have := hfb.2.2.2.1 a o ha; simp only [pA, mA]; rw [hextR] at this; omega)
+    hext (fun x hx => iteF (by omega))
+  have hmx : (fixArgsObj fn ar (fixed ++ args)).extent ≤ mallocMax := by
+    have hwf := hobj.2.1
+    simp only [fixArgsObj, Obj.WF] at hwf
+    obtain ⟨-, -, -, -, -, -, -, -, har, hlt⟩ := hwf
+    rw [hextR]; simp only [List.length_append] at hlt
+    simp only [mallocMax, Layout.closureObjsOff]; omega
+  have hlaidS : IncLaid A s.g.V s.g.rd (ObjBody.closure fn ar fixed).refs :=
+    fun w hw => ⟨(hd.incDomain hl hf1 ho hw).2.1, (hd.incDomain hl hf1 ho hw).2.2.1⟩
+  obtain ⟨hdr', fn', ar', fixed', ho', rlog, hrn, hrs⟩ := ReleaseClosure.toSteps (E := E) hrel'
+    fun o ho'' _ => by
+      have e : s.g.V.heap f = some o := ho''
+      rw [ho] at e; cases e
+      exact hlaidS.pend hfb.2.2.2 hwA
+  have e : s.g.V.heap f = some (hdr', .closure fn' ar' fixed') := ho'
+  rw [ho] at e; cases e
+  let Vp : AllocView := { s.g.V with pending := (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.V.pending }
+  let Up : AllocView := { U' with pending := (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: U'.pending }
+  refine ⟨([], (Vp, rdA)) :: ([], (Vp, rdA)) :: (rlog ++ [([], (Up, rd')),
+      ([], (U'.addObj r (fixArgsObj fn ar (fixed ++ args)), rd'))]),
+    (hrn.append ApplyPhaseLog.NoInner.nil.cons.cons).cons.cons, _, _,
+    ApplyPhaseProg.under_eq ho, rfl, by simp, ?_, fun _ _ _ h => by cases h⟩
+  refine .cons ⟨hfb, hmx, rfl, hwA⟩ (.cons ⟨List.mem_cons_self, Nat.le_refl _, by omega, rfl,
+    fun _ _ => rfl⟩ (ApplyStepsI.append hrs ?_))
+  refine .cons ⟨List.mem_cons_self, show r ≤ r + Layout.closureObjsOff + 8 * fixed.length by omega,
+    show r + Layout.closureObjsOff + 8 * fixed.length + 8 * args.length ≤ r + _ by omega, rfl,
+    fun x hx => by
+      show rd' x = if pA ≤ x ∧ x < pA + mA then rdA x else rd' x
+      rw [iteF (by omega)]⟩ (.cons ⟨List.mem_cons_self, hr', hobj.frame hag,
+      ZeroPadded.of_not_ctor fun _ _ h => by simp [fixArgsObj] at h,
+      by simp only [ApplyGap.endAt, Up, AllocView.publish_allocated]⟩ (.nil _))
+
 end LeanObjectModel
