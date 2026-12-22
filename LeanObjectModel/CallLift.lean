@@ -1183,17 +1183,20 @@ theorem Discipline.callReads_at {L K : List InFlight} {s : CallState} (hd : Disc
 
 /-- **The ledger premise at a lifted state of a call** (`RunState.lift`:
 the anchor `κ`'s ledger followed by the skips `K` the run records, the
-call's state `s`), from the discipline there, under the same interim
-premises stated at `κ`'s ledger and `s`'s heap: the lift's references
+call's state `s`), from the discipline there, its globals rooted
+(`hroots`: held by the caller, or persistent and off the deletion list)
+and under the same interim premises, stated at `κ`'s ledger and `s`'s
+heap: the lift's references
 outside the call are `κ`'s (`κ.g.held - κ.mine`), so the base is
 unchanged; the premise is concluded on `κ`'s ledger, not the lift's.
 It asks nothing of the other threads' steps, and is not preserved by
 them: at a state reached through one, re-anchored as a lift
 (`RunState.eq_lift`), it applies again from the discipline the step
 keeps (`OtherStep.discipline`) once its other premises hold there (the
-interim premises must be established again: another thread may drop the
-last reference outside the call to an object the call reads whose one
-slot an `edgeInc` discounts, so `hedge` fails), which a code's
+interim premises must be established again: an object the call reads
+whose one incoming slot, a private writer's, an `edgeInc` discounts may
+lose the last reference outside the call to another thread's drop,
+leaving no witness that keeps it, so `hedge` fails), which a code's
 run among other threads' steps is to use (STATUS.md, item A3d). -/
 theorem Discipline.callReads_lift {K : List InFlight} {s : CallState}
     (hd : Discipline Q hf (κ.lift K s))
