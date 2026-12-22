@@ -235,14 +235,6 @@ theorem count_stale_append {H : LeanHeap} {K : List InFlight} (hK : UntrackedSki
     have := hK.src hm; simp [InFlight.src] at this
   omega
 
-/-- A call's resets record no `stale` entry either. -/
-theorem count_stale_resets {R : List InFlight} (hR : ∀ x ∈ R, ∃ c d, x = .reset c d)
-    (y x : Nat) : (L ++ R).count (.stale y x) = L.count (.stale y x) := by
-  rw [List.count_append]
-  have : R.count (.stale y x) = 0 := List.count_eq_zero_of_not_mem fun hm => by
-    obtain ⟨c, d, e⟩ := hR _ hm; cases e
-  omega
-
 end Frame
 
 /-! ## Apartness from the layout -/
@@ -1214,12 +1206,12 @@ theorem OverCall.globalFrame {rf : Bool} {f g n k : Nat} {args : List Nat}
       obtain ⟨hi, L₃, hC₀, hR₀, hW₀⟩ := OverCall.entry_shared (k := k) hG hB hW hp ho hC hR h1 hc₀
       have hf₁ : GlobalFrame ext L resv V rd V₀ rd₀ := IncEach.heapFrame hX hres hrange hi
       have hf₂ := CodeCall.globalFrame hW₀ hsub hL hpost hG hB hC₀ hR₀
-      obtain ⟨-, -, R₂, -, -, -, hC₂, hU₂, -, hR₂, hW₂, -⟩ :=
+      obtain ⟨-, -, R₂, K₂, -, -, hC₂, hU₂, -, hR₂, hW₂, -⟩ :=
         CodeCall.globalInv hW₀ hsub hL hpost hG hB hC₀ hR₀
       obtain ⟨X₂, hX₂⟩ := hW₂.laidOff
       have hf₂' : 0 < argRefs (g :: f :: args.drop k) f := argRefs_pos (by simp) hp
       exact hf₁.trans (hf₂.trans ((hC₂.dropFrame hR₂ hB hX₂ (fun b hb => (hW₂.reserved b hb).1)
-        hf₂' hret).congr (count_stale_resets fun x hx => (hU₂ x hx).1)))
+        hf₂' hret).congr (count_stale_resets hU₂)))
 
 /-- **Application keeps the caller's part** (`GlobalFrame`): every return
 of an application, through each arm of `apply.cpp` and at every depth of
@@ -1276,7 +1268,7 @@ theorem ApplyAux.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk
           (hSG fn spec hs) hcall hL hpost hret
         exact hf₁.trans ((ApplyAux.globalFrame hS hpk hSG hG hB fuel
           (fun w hw => hargs w (List.mem_of_mem_drop hw)) hW₃ hC₃ hR₃ happ).congr
-          (count_stale_resets fun x hx => (hF₁ x hx).1))
+          (count_stale_resets hF₁))
 
 /-- **`Apply` keeps the caller's part**, from the invariant with the
 closure's and the arguments' references among the threads', as in
@@ -1429,7 +1421,7 @@ theorem ThunkGetOwn.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (
     HeapFrame (GlobalProtectedOff t ext L V.heap) resv V rd V' rd' := by
   obtain ⟨V₁, rd₁, hget, hinc⟩ := h
   have hf₁ := ThunkGetAny.globalFrame hS hpk hSG hG hB hW hRt hC hR hoff hget
-  obtain ⟨-, -, -, hC₁, -, hW₁, -⟩ := ThunkGetAny.callGlobal hS hpk hSG hG hB hW hRt hC hR hoff hget
+  obtain ⟨R₂, K₂, -, hC₁, -, hW₁, -⟩ := ThunkGetAny.callGlobal hS hpk hSG hG hB hW hRt hC hR hoff hget
   refine hf₁.trans ?_
   by_cases hs : IsScalar r
   · simp only [Inc, hs, ite_true] at hinc

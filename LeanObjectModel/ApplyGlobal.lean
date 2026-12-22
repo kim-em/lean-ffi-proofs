@@ -957,7 +957,7 @@ theorem CodeCall.globalInv {E : RuntimeEnv A} {spec : CodeSpec}
     hW.mono rfl rfl (fun c hc => entry_reads_frame.mp hc) (fun _ h => by cases h)
       fun b hb => hW.reserved b hb
   obtain ⟨io, hx, hcp⟩ := CodeCall.post hW hsub hL hpost hG hB hC hR
-  obtain ⟨⟨hg, -, t, hrun, hv, hb, hheld, hraw, hresv⟩, hseq⟩ := hcp
+  obtain ⟨⟨hg, -, t, hrun, hv, hb, hheld, hraw, hresv⟩, hseq, -⟩ := hcp
   have hG₀ : ∀ q, spec.globals q → R q ∨ 0 < argRefs rest q := fun q hq => .inl (hsub q hq)
   have hR' : CallReads (fun q => R q ∨ 0 < argRefs rest q) B L D (CallState.entry l V₀ rd₀) :=
     CallReads.of_roots (t := CallState.entry l V₀ rd₀) hR rfl fun q hq => by
