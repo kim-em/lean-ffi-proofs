@@ -150,7 +150,7 @@ theorem OverCall.composeRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState)
         (∀ x ∈ s.g.L, x.target = f → x.src.isSome) ∧
           AllocBacked s.g.V f (hdr, .closure fn ar fixed)))
     (hQf' : rf = false → hdr.rc ≠ 1 → Q f → hdr.rc ≤ 0) :
-    ∃ s₁ : RunState, s₁.g.V = V₀ ∧ s₁.g.rd = rd₀ ∧
+    ∃ s₁ : RunState, OverEntry A Q hf s rf f hdr fixed n V₀ rd₀ s₁ ∧ s₁.g.V = V₀ ∧ s₁.g.rd = rd₀ ∧
       s₁.mine = (fun q => s.mine q + argRefs fixed q -
         (if rf = true ∨ hdr.rc = 1 then single f q else 0)) ∧
       s₁.g.held = (fun q => s.g.held q + argRefs fixed q -
@@ -171,16 +171,17 @@ theorem OverCall.composeRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState)
           (s₁.callee (argRefs (fixed ++ args.take k))) t →
         OverReturn rf f hdr n rd₀ t.g.V t.g.rd V₃ rd₃ →
         (rf = false → hdr.rc ≠ 1 → ResumeDropOK Q t.g f) →
-        ∃ σ₃ : RunState, σ₃.g.V = V₃ ∧ σ₃.g.rd = rd₃ ∧ σ₃.hfTok = s.hfTok ∧
+        ∃ σ₃ : RunState, OverExit rf f hdr n (s₁.resume (argRefs (fixed ++ args.take k)) t) V₃ rd₃ σ₃ ∧
+          σ₃.g.V = V₃ ∧ σ₃.g.rd = rd₃ ∧ σ₃.hfTok = s.hfTok ∧
           σ₃.mine = (fun q => (s₁.resume (argRefs (fixed ++ args.take k)) t).mine q -
             (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0)) ∧
           GRun (OwnStep A Q hf) (OtherStep A Q hf)
             (fun q => (if rf = true ∨ hdr.rc = 1 then single f q else 0) + c q +
               (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0))
             (fun q => argRefs fixed q + p q) s σ₃ := by
-  obtain ⟨s₁, hV, hrd, hmine, hheld, hL₁, hmk₁, hhfT, hmt, hd₁, hl₁, ht₁, hr₁, hdc, hlc, hk⟩ :=
+  obtain ⟨s₁, hOE, hV, hrd, hmine, hheld, hL₁, hmk₁, hhfT, hmt, hd₁, hl₁, ht₁, hr₁, hdc, hlc, hk⟩ :=
     OverCall.nestRun (A := A) s h ho hd hl ht hargs hcom hQf hex hws hdrop
-  refine ⟨s₁, hV, hrd, hmine, hheld, hL₁, hmk₁, hhfT, hmt, hd₁, hl₁, ht₁, hr₁, hdc, hlc,
+  refine ⟨s₁, hOE, hV, hrd, hmine, hheld, hL₁, hmk₁, hhfT, hmt, hd₁, hl₁, ht₁, hr₁, hdc, hlc,
     fun {c p t V₃ rd₃} hcal hret hdom => hk hcal hret fun h0 h1 => ?_⟩
   obtain ⟨hL, hfr, hch⟩ := hdom h0 h1
   let a := argRefs (fixed ++ args.take k)
@@ -381,36 +382,36 @@ theorem DecEach.ownRun {Q : Nat → Prop} {hf : Nat → Nat} :
 
 /-! ## `lean_apply_n` as one caller run -/
 
-/-- **A code's run tied to its contract**, for an application from the
-caller state `σ` (frame `hf`) calling the code of `spec` with the
-arguments `xs` at the view `V` and bytes `rd`: from every state `τ` a
-caller run from `σ` reaches there, holding the arguments, at which the
-callee's entry (`τ.callee (argRefs xs)`, frame `τ.calleeHf hf _`) is in
-the discipline and laid out, each successful outcome of `spec.Post` (the
-code returning `g` at `V₂` and `rd₂`) is the end `t` of a run of the
-callee's frame from its entry, at that view and bytes, holding the
-reference to `g` and nothing else, at which `P` holds. A hypothesis:
-the sequential contract (`CodeSpec.Legal`) does not give it, its
-operations (`CallStep`) including in-place writes, which `OwnStep` does
-not have, and drops whose domain (`TaskFree`) lacks `OwnStep`'s ledger
-and allocator-backing conditions on what the drop can exhaust (though
-it excludes more tasks: any reachable task with a tracked count, where
-`DropPreGlobal` excludes only those the drop can exhaust). Its entries
-are every state a caller run from `σ` reaches at the call's view and
-bytes, not only the one the composition builds: a sufficient
-hypothesis, which can fail for a composable application (another
-thread's steps reaching the same view and bytes with a different frame
-split). -/
-def CodeRunsAt (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (σ : RunState) (spec : CodeSpec)
-    (xs : List Nat) (V : AllocView) (rd : ByteReader) (P : RunState → Prop) : Prop :=
-  ∀ c p τ, GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ τ → τ.g.V = V → τ.g.rd = rd →
-    (∀ q, argRefs xs q ≤ τ.mine q) →
-    Discipline Q (τ.calleeHf hf (argRefs xs)) (τ.callee (argRefs xs)) →
-    (τ.callee (argRefs xs)).Laid A (τ.calleeHf hf (argRefs xs)) → spec.Pre xs V rd →
+/-- **A code's run tied to its contract, from one entry**: from the
+callee state `κ` (frame `hf`) at which the code of `spec` is called with
+the arguments `xs` at the view `V` and bytes `rd`, in the discipline,
+laid out, with well-formed tokens, holding the arguments' references
+and no storage token, each successful outcome of `spec.Post` (the code
+returning `g` at `V₂` and `rd₂`) is the end `t` of some run of the
+callee's frame from `κ`, at that view and bytes, holding the reference
+to `g` and no storage token, at which `P g t` holds. An endpoint claim:
+some run of the step rules reaches the outcome, not necessarily the
+code's own operations.
+
+It is stated of one entry, any of the discipline's, so that it can be
+derived as a theorem rather than replaced: from `CodeSpec.Legal`,
+lifting the `LegalRun` of `CallStep`s to `OwnStep`s from `κ` (A3), for a
+`P` that holds at the lifted run's end. That needs an own step for an
+in-place write (`CallStep.write` has none) and drops with `OwnStep`'s
+ledger and allocator-backing conditions on what they can exhaust, which
+`CallStep.drop`'s domain (`TaskFree`) lacks (though it excludes more
+tasks: any reachable task with a tracked count, where `DropPreGlobal`
+excludes only those the drop can exhaust). `ApplyDom` asks it only at
+the entries the composition builds (`ReleaseEntry`, `OverEntry`), and
+asks what runs after the code at the end of the run it names, through
+`P`. -/
+def CodeRunsAt (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (κ : RunState) (spec : CodeSpec)
+    (xs : List Nat) (V : AllocView) (rd : ByteReader) (P : Nat → RunState → Prop) : Prop :=
+  Discipline Q hf κ → κ.Laid A hf → κ.g.TokensOK → κ.g.V = V → κ.g.rd = rd →
+    κ.mine = argRefs xs → (∀ b, ¬ κ.mineTok b) → spec.Pre xs V rd →
     ∀ g V₂ rd₂, spec.Post xs V rd (.ok (g, V₂, rd₂)) →
-      ∃ c' p' t, GRun (OwnStep A Q (τ.calleeHf hf (argRefs xs)))
-          (OtherStep A Q (τ.calleeHf hf (argRefs xs))) c' p' (τ.callee (argRefs xs)) t ∧
-        t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ (∀ b, ¬ t.mineTok b) ∧ P t
+      ∃ c p t, GRun (OwnStep A Q hf) (OtherStep A Q hf) c p κ t ∧
+        t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ (∀ b, ¬ t.mineTok b) ∧ P g t
 
 /-- The domain of a release of the closure `f` (header `hdr`, body
 `closure fn ar fixed`) at the global state `g` that neither the
@@ -431,8 +432,11 @@ def ReleaseDom (Q : Nat → Prop) (g : GState) (f : Nat) (hdr : ObjHdr) (fn ar :
 /-- **The domain of `lean_apply_n(f, args)` from the caller state `σ`**,
 as `ApplyAux` recurses (`fuel` rounds of over-application): what each
 phase asks that neither the discipline nor the layout gives, at the
-state it runs in, and, for what runs after the code, at every state a
-caller run from `σ` reaches:
+state the composition has it run in, and no other: the code's run at
+the entry the release or `OverCall`'s own steps build (`ReleaseEntry`,
+`OverEntry`), and what runs after the code at the end of the code's run
+`CodeRunsAt` names, then at the state `OverReturn`'s own step leaves
+(`OverExit`):
 - a scalar `f`: the drops of the arguments (`DecEachDom`);
 - `fix_args`: a packable result and the release's domain (`ReleaseDom`);
 - a saturated call: the kept references to protected objects committed
@@ -440,9 +444,9 @@ caller run from `σ` reaches:
   code's run tied to its contract (`CodeRunsAt`);
 - an over-application: `OverCall.composeRun`'s premises at entry, the
   code's run tied to its contract, ending where the drop of a shared
-  `f` after the call has its domain (`ResumeDropOK`), and the domain of
-  the application of the result to the rest, from every state reached
-  at `OverReturn`'s view and bytes. -/
+  `f` after the call has its domain (`ResumeDropOK`), and where the
+  domain of the application of the result to the rest holds at the
+  state `OverReturn` leaves. -/
 def ApplyDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs) (E : RuntimeEnv A) :
     Nat → RunState → Nat → List Nat → Prop
   | 0, _, _, _ => True
@@ -457,7 +461,9 @@ def ApplyDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSp
           σ.mine q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q) ∧
         ReleaseDom Q σ.g f hdr fn ar fixed ∧
         ∀ spec, S fn = some spec → ∀ V₁ rd₁, ReleaseClosure f σ.g.V σ.g.rd V₁ rd₁ →
-          CodeRunsAt A Q hf σ spec (fixed ++ args) V₁ rd₁ fun _ => True
+          ∀ s₁, ReleaseEntry A Q hf σ f fixed V₁ rd₁ s₁ →
+          CodeRunsAt A Q (s₁.calleeHf hf (argRefs (fixed ++ args))) (s₁.callee (argRefs (fixed ++ args)))
+            spec (fixed ++ args) V₁ rd₁ fun _ _ => True
       | .over rf =>
         (∀ q, Q q → hf q = 0 →
           0 < σ.mine q - (if rf = true ∨ hdr.rc = 1 then single f q else 0) -
@@ -475,16 +481,15 @@ def ApplyDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSp
         (rf = false → hdr.rc ≠ 1 → Q f → hdr.rc ≤ 0) ∧
         ∀ spec, S fn = some spec → ∀ n V₀ rd₀,
           OverCall rf f hdr fn ar fixed n σ.g.V σ.g.rd V₀ rd₀ →
-          CodeRunsAt A Q hf σ spec (fixed ++ args.take (ar - fixed.length)) V₀ rd₀
-            (fun t => rf = false → hdr.rc ≠ 1 → ResumeDropOK Q t.g f) ∧
-          ∀ g V₂ rd₂ V₃ rd₃, spec.Pre (fixed ++ args.take (ar - fixed.length)) V₀ rd₀ →
-            spec.Post (fixed ++ args.take (ar - fixed.length)) V₀ rd₀ (.ok (g, V₂, rd₂)) →
-            OverReturn rf f hdr n rd₀ V₂ rd₂ V₃ rd₃ →
-            ∀ c p τ, GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ τ → τ.g.V = V₃ → τ.g.rd = rd₃ →
-              τ.hfTok = σ.hfTok →
-              (∀ q, τ.mine q + single f q + argRefs (args.take (ar - fixed.length)) q =
-                σ.mine q + resultRefs g q) →
-              ApplyDom A Q hf S E fuel τ g (args.drop (ar - fixed.length))
+          ∀ s₁, OverEntry A Q hf σ rf f hdr fixed n V₀ rd₀ s₁ →
+          CodeRunsAt A Q (s₁.calleeHf hf (argRefs (fixed ++ args.take (ar - fixed.length))))
+            (s₁.callee (argRefs (fixed ++ args.take (ar - fixed.length))))
+            spec (fixed ++ args.take (ar - fixed.length)) V₀ rd₀ fun g t =>
+              (rf = false → hdr.rc ≠ 1 → ResumeDropOK Q t.g f) ∧
+              ∀ V₃ rd₃, OverReturn rf f hdr n rd₀ t.g.V t.g.rd V₃ rd₃ →
+                ∀ σ₃, OverExit rf f hdr n
+                    (s₁.resume (argRefs (fixed ++ args.take (ar - fixed.length))) t) V₃ rd₃ σ₃ →
+                  ApplyDom A Q hf S E fuel σ₃ g (args.drop (ar - fixed.length))
 
 theorem argRefs_cons_result (g : Nat) (l : List Nat) (q : Nat) :
     argRefs (g :: l) q = argRefs l q + resultRefs g q := by
@@ -557,22 +562,19 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
     | exact =>
       obtain ⟨spec, hS, V₁, rd₁, hrel, hpre, hpost⟩ := h
       obtain ⟨hcom, ⟨hex, hsh⟩, hcode⟩ := hD
-      obtain ⟨s₁, hV, hrd, hm, -, hhf, hd₁, hl₁, hr₁, hdc, hlc, hk⟩ :=
+      obtain ⟨s₁, hRE, hV, hrd, hm, -, hhf, -, -, hr₁, hdc, hlc, hk⟩ :=
         ReleaseClosure.nestRun (A := A) σ hrel ho hd hl hargs hcom hex hsh
-      obtain ⟨c', p', t, hcal, htV, htrd, htm, -, -⟩ := hcode spec hS V₁ rd₁ hrel _ _ s₁ hr₁ hV hrd
-        (fun q => by
-          simp only [hm, argRefs_append]; have := hargs q; omega) hdc hlc
-        (by rw [← hV, ← hrd]; rw [hV, hrd]; exact hpre) r V' rd' hpost
+      obtain ⟨c', p', t, hcal, htV, htrd, htm, -, -⟩ := hcode spec hS V₁ rd₁ hrel s₁ hRE hdc hlc
+        (hr₁.tokens hd hl ht) hV hrd rfl (fun _ h => h) hpre r V' rd' hpost
       obtain ⟨hrun, hmres⟩ := hk hcal
       refine ⟨_, _, _, hrun, htV, htrd, fun q => ?_, hhf⟩
       simp only [hmres, htm, argRefs_cons_obj hfs]; have := hargs q; omega
     | over rf =>
       obtain ⟨spec, hS, n, V₀, rd₀, hoc, hpre, hrest⟩ := h
       obtain ⟨hcom, hQf, hex, hws, hdrop, hQf', hnext⟩ := hD
-      obtain ⟨hcode, hcont⟩ := hnext spec hS n V₀ rd₀ hoc
       rcases hrest with ⟨-, e⟩ | ⟨g, V₂, rd₂, V₃, rd₃, hpost, hret, hrec⟩
       · cases e
-      obtain ⟨s₁, hV, hrd, hm, -, -, -, hhf, -, hd₁, hl₁, ht₁, hr₁, hdc, hlc, hk⟩ :=
+      obtain ⟨s₁, hOE, hV, hrd, hm, -, -, -, hhf, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
         OverCall.composeRun (A := A) (k := ar - fixed.length) σ hoc ho hd hl ht hargs hcom hQf hex
           hws hdrop hQf'
       have hsub : ∀ q, (if rf = true ∨ hdr.rc = 1 then single f q else 0) +
@@ -581,11 +583,10 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
       have hle₁ : ∀ q, (if rf = true ∨ hdr.rc = 1 then single f q else 0) ≤ single f q :=
         fun q => by have := hsub q; omega
       have htk := fun q => argRefs_take_drop args (ar - fixed.length) q
-      obtain ⟨c', p', t, hcal, htV, htrd, htm, -, hP⟩ := hcode _ _ s₁ hr₁ hV hrd
-        (fun q => by
-          simp only [hm, argRefs_append]; have := hargs q; have := htk q; have := hle₁ q; omega)
-        hdc hlc (by rw [hV, hrd] at *; exact hpre) g V₂ rd₂ hpost
-      obtain ⟨σ₃, h3V, h3rd, h3hf, h3m, hrun₃⟩ := hk hcal (by rw [htV, htrd]; exact hret) hP
+      obtain ⟨c', p', t, hcal, htV, htrd, htm, -, hP, hcont⟩ := hnext spec hS n V₀ rd₀ hoc s₁ hOE
+        hdc hlc ht₁ hV hrd rfl (fun _ h => h) hpre g V₂ rd₂ hpost
+      have hret' : OverReturn rf f hdr n rd₀ t.g.V t.g.rd V₃ rd₃ := by rw [htV, htrd]; exact hret
+      obtain ⟨σ₃, hOX, h3V, h3rd, h3hf, h3m, hrun₃⟩ := hk hcal hret' hP
       obtain ⟨hd₃, -⟩ := hrun₃.call hd
       have hl₃ := hrun₃.laid hd hl
       have ht₃ := hrun₃.tokens hd hl ht
@@ -595,7 +596,7 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
         rw [h3m]; simp only [RunState.resume, htm, hm, argRefs_append]; omega
       obtain ⟨c₄, p₄, u, hrun₄, huV, hurd, hum, huhf⟩ := ApplyAux.nestRun fuel σ₃
         (by rw [h3V, h3rd]; exact hrec)
-        (hcont g V₂ rd₂ V₃ rd₃ hpre hpost hret _ _ σ₃ hrun₃ h3V h3rd h3hf hm₃) hd₃ hl₃ ht₃
+        (hcont V₃ rd₃ hret' σ₃ hOX) hd₃ hl₃ ht₃
         fun q => by
           rw [argRefs_cons_result]; have := hm₃ q; have := hargs q; have := htk q; omega
       refine ⟨_, _, u, hrun₃.append hrun₄, huV, hurd, fun q => ?_, by rw [huhf, h3hf]⟩
