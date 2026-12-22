@@ -320,28 +320,35 @@ end; `OverReturn`, which has at most one operation and no inner step,
 named by `OverExit` as in A3d-3a; for `fix_args`, that the policy admits
 each of its inner steps, asked of the transcript itself (not only at the
 states the walk reaches), where `ApplyDomS` asks the grant's packable
-base. `False` at the three abort constructors. -/
+base. Each phase is walked where the call holds `f` and the arguments
+at its dispatch, as `ApplyDomS` asks its arms (A3d-3a's `ApplyEnvSteps`
+asks its scalar and `fix_args` continuations only at `ApplyEnd`).
+`False` at the three abort constructors. -/
 def ApplyEnvStepsS (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat)
     (B : ApplyBoundaryPolicy) (Bi : ApplyStepPolicy) :
     RunState → Nat → List Nat → ApplyObsI ApplyPhaseLog → Prop
-  | σ, _, args, .scalar b after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
-      ApplyReady A Q hf s → ∀ ps, ApplyPhaseProg (.scalar args) (s.g.V, s.g.rd) = some ps →
+  | σ, f, args, .scalar b after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
+      ApplyReady A Q hf s → (∀ q, argRefs (f :: args) q ≤ s.mine q) →
+        ∀ ps, ApplyPhaseProg (.scalar args) (s.g.V, s.g.rd) = some ps →
         ApplyPhaseEnv A Ψ Q hf Bi (.scalar args) 0 ps b.log s fun u =>
           ApplyGapTake A Ψ Q hf B .finish after u fun _ => True
   | σ, f, args, .under b r after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
       (∀ i (hi : i < b.log.length), 0 < i → Bi (.under f args r) i b.log[i].1) ∧
-      (ApplyReady A Q hf s → ∀ ps, ApplyPhaseProg (.under f args r) (s.g.V, s.g.rd) = some ps →
+      (ApplyReady A Q hf s → (∀ q, argRefs (f :: args) q ≤ s.mine q) →
+        ∀ ps, ApplyPhaseProg (.under f args r) (s.g.V, s.g.rd) = some ps →
         ApplyPhaseEnv A Ψ Q hf Bi (.under f args r) 0 ps b.log s fun u =>
           ApplyGapTake A Ψ Q hf B .finish after u fun _ => True)
   | σ, f, args, .exact b d enter io _ _ after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
-      ApplyReady A Q hf s → ∀ ps, ApplyPhaseProg (.exact f) (s.g.V, s.g.rd) = some ps →
+      ApplyReady A Q hf s → (∀ q, argRefs (f :: args) q ≤ s.mine q) →
+        ∀ ps, ApplyPhaseProg (.exact f) (s.g.V, s.g.rd) = some ps →
         ApplyPhaseEnv A Ψ Q hf Bi (.exact f) 0 ps b.log s fun u =>
           ApplyGapTake A Ψ Q hf B .enter enter u fun e => ApplyReady A Q hf e →
             ApplyCodePath A Ψ Q₀ Q hf e (d.fixed ++ args) io fun w => ApplyReady A Q hf w →
               ApplyGapTake A Ψ Q hf B .finish after w fun _ => True
   | σ, f, args, .over b d m enter io g _ c rest =>
       ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
-      ApplyReady A Q hf s → ∀ ps, ApplyPhaseProg (.over f d m) (s.g.V, s.g.rd) = some ps →
+      ApplyReady A Q hf s → (∀ q, argRefs (f :: args) q ≤ s.mine q) →
+        ∀ ps, ApplyPhaseProg (.over f d m) (s.g.V, s.g.rd) = some ps →
         ApplyPhaseEnv A Ψ Q hf Bi (.over f d m) 0 ps b.log s fun u =>
           ApplyGapTake A Ψ Q hf B .enter enter u fun e => ApplyReady A Q hf e →
             ApplyCodePath A Ψ Q₀ Q hf e (d.fixed ++ args.take (d.ar - d.fixed.length)) io fun w =>
