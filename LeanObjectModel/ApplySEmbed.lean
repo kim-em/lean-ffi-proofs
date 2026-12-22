@@ -133,4 +133,122 @@ theorem ApplyDomI.toS {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
         exact ⟨hRD, fun V₃ rd₃ hret σ₃ hx =>
           ApplyDomI.toS fuel σ₃ _ _ (hcont V₃ rd₃ (by rw [← hb]; exact hret) σ₃ hx)⟩
 
+/-! ## A3d-3a's transcripts as A3d-3b's -/
+
+/-- A phase of a transcript converted from A3d-3a's: a log with no inner
+step, which is the phase's operations (`ApplyPhaseS`) wherever the
+application's run can reach its start, holding the closure it reads. -/
+def ApplyPhaseR (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (E : RuntimeEnv A) :
+    ApplyPhaseRel ApplyPhaseLog := fun op s log out =>
+  ApplyPhaseLog.NoInner log ∧ ∀ u : RunState, (u.g.V, u.g.rd) = s → ApplyReady A Q hf u →
+    op.Holds u → ApplyPhaseS A E op s log out
+
+/-- A phase's block with its log mapped. -/
+def ApplyBlock.map {Lg Lg' : Type} (h : Lg → Lg') (b : ApplyBlock Lg) : ApplyBlock Lg' :=
+  ⟨b.before, h b.log, b.stop⟩
+
+/-- A transcript with its phases' logs mapped. -/
+def ApplyObsI.map {Lg Lg' : Type} (h : Lg → Lg') : ApplyObsI Lg → ApplyObsI Lg'
+  | .scalar b after => .scalar (b.map h) after
+  | .under b r after => .under (b.map h) r after
+  | .underAbort before log => .underAbort before (h log)
+  | .exact b d enter io r v after => .exact (b.map h) d enter io r v after
+  | .exactAbort b d enter io => .exactAbort (b.map h) d enter io
+  | .over b d m enter io g v c rest => .over (b.map h) d m enter io g v (c.map h) (rest.map h)
+  | .overAbort b d m enter io => .overAbort (b.map h) d m enter io
+
+/-- A log for a phase, its operations wherever a reached state holding
+the closure starts it, when each such start has one. -/
+theorem ApplyPhaseR.choose {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {op : ApplyPhaseOp}
+    {s : ApplySnap} {out : Outcome ApplySnap}
+    (h : ∀ u : RunState, (u.g.V, u.g.rd) = s → ApplyReady A Q hf u → op.Holds u →
+      ∃ log, ApplyPhaseLog.NoInner log ∧ ApplyPhaseS A E op s log out) :
+    ∃ log, ApplyPhaseR A Q hf E op s log out := by
+  by_cases hex : ∃ log, ApplyPhaseLog.NoInner log ∧ ApplyPhaseS A E op s log out
+  · obtain ⟨log, hn, hs⟩ := hex; exact ⟨log, hn, fun _ _ _ _ => hs⟩
+  · exact ⟨[], .nil, fun u hu hr hh => absurd (h u hu hr hh) hex⟩
+
+theorem ApplyReady.incLaid {Q : Nat → Prop} {hf : Nat → Nat} {u : RunState} {f : Nat} {hdr : ObjHdr}
+    {fn ar : Nat} {fixed : List Nat} (hr : ApplyReady A Q hf u) (hf1 : 1 ≤ u.mine f)
+    (ho : u.g.V.heap f = some (hdr, .closure fn ar fixed)) :
+    IncLaid A u.g.V u.g.rd (ObjBody.closure fn ar fixed).refs :=
+  fun _ hw => ⟨(hr.1.incDomain hr.2.1 hf1 ho hw).2.1, (hr.1.incDomain hr.2.1 hf1 ho hw).2.2.1⟩
+
+theorem ApplyPhaseLog.NoInner.head {log : ApplyPhaseLog} (h : ApplyPhaseLog.NoInner log) :
+    ∀ e ∈ log.head?, e.1 = [] := fun e he => h e (List.mem_of_mem_head? he)
+
+/-- **Every A3d-3a transcript has an A3d-3b one**, with the same
+boundaries, codes and outcome, each batch phase's log its operations
+with no inner step wherever the run can reach the phase holding the
+closure (`FixArgs.toPhaseS`, `ReleaseClosure.toSteps`,
+`OverCall.toSteps`, `OverReturn.toPhaseS`, `DecEach.toSteps`). -/
+theorem ApplyAuxI.toS {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
+    {fuel f : Nat} {args : List Nat} {s₀ : ApplySnap} {obs : ApplyObsI Unit}
+    {out : Outcome (Nat × AllocView × ByteReader)}
+    (h : ApplyAuxI S (ApplyPhaseB E) fuel f args s₀ obs out) :
+    ∃ obs' : ApplyObsI ApplyPhaseLog, obs = obs'.map (fun _ => ()) ∧
+      ApplyAuxI S (ApplyPhaseR A Q hf E) fuel f args s₀ obs' out := by
+  induction h with
+  | @scalar fuel f args s₀ b after hfs hph =>
+    obtain ⟨log, hR⟩ := ApplyPhaseR.choose (Q := Q) (hf := hf) (E := E) (op := .scalar args) (s := b.before.endAt s₀) (out := .ok b.stop) (fun u hu _ _ => by
+      obtain ⟨t, et, hdec⟩ := hph; cases et
+      rw [← hu] at hdec ⊢
+      obtain ⟨log, hn, hs⟩ := DecEach.toSteps (E := E) hdec
+      exact ⟨log, hn, _, _, rfl, rfl, hn.head, hs, fun _ _ _ h => by cases h⟩)
+    exact ⟨.scalar ⟨b.before, log, b.stop⟩ after, rfl, .scalar hfs hR⟩
+  | @under fuel f r args s₀ b after hdr d hfs ho hcase hph =>
+    obtain ⟨log, hR⟩ := ApplyPhaseR.choose (Q := Q) (hf := hf) (E := E) (op := .under f args r) (s := b.before.endAt s₀) (out := .ok b.stop) (fun u hu hr hh => by
+      obtain ⟨t, et, hfa⟩ := hph; cases et
+      rw [← hu] at hfa ⊢
+      exact FixArgs.toPhaseS hr hh hfa)
+    exact ⟨.under ⟨b.before, log, b.stop⟩ r after, rfl, .under hfs ho hcase hR⟩
+  | @underAbort fuel f args s₀ before log hdr d hfs ho hcase hph =>
+    exact ⟨.underAbort before [], rfl, .underAbort hfs ho hcase
+      ⟨.nil, fun _ _ _ _ => ⟨hph.1, rfl⟩⟩⟩
+  | @exact fuel f r args s₀ v b enter after io hdr d hfs ho hcase hph hcode =>
+    obtain ⟨log, hR⟩ := ApplyPhaseR.choose (Q := Q) (hf := hf) (E := E) (op := .exact f) (s := b.before.endAt s₀) (out := .ok b.stop) (fun u hu hr hh => by
+      obtain ⟨t, et, hrel⟩ := hph; cases et
+      rw [← hu] at hrel ho ⊢
+      simp only at hrel ho
+      obtain ⟨hdr', fn', ar', fixed', ho', log, hn, hs⟩ := ReleaseClosure.toSteps (E := E) hrel
+        fun o ho'' _ => by rw [ho] at ho''; cases ho''; exact hr.incLaid hh ho
+      rw [ho] at ho'; cases ho'
+      exact ⟨log, hn, _, _, by simp only [ApplyPhaseProg]; rw [show u.g.V.heap f = _ from ho], rfl,
+        hn.head, hs, fun _ _ _ h => by cases h⟩)
+    exact ⟨.exact ⟨b.before, log, b.stop⟩ d enter io r v after, rfl, .exact hfs ho hcase hR hcode⟩
+  | @exactAbort fuel f args s₀ b enter io hdr d hfs ho hcase hph hcode =>
+    obtain ⟨log, hR⟩ := ApplyPhaseR.choose (Q := Q) (hf := hf) (E := E) (op := .exact f) (s := b.before.endAt s₀) (out := .ok b.stop) (fun u hu hr hh => by
+      obtain ⟨t, et, hrel⟩ := hph; cases et
+      rw [← hu] at hrel ho ⊢
+      simp only at hrel ho
+      obtain ⟨hdr', fn', ar', fixed', ho', log, hn, hs⟩ := ReleaseClosure.toSteps (E := E) hrel
+        fun o ho'' _ => by rw [ho] at ho''; cases ho''; exact hr.incLaid hh ho
+      rw [ho] at ho'; cases ho'
+      exact ⟨log, hn, _, _, by simp only [ApplyPhaseProg]; rw [show u.g.V.heap f = _ from ho], rfl,
+        hn.head, hs, fun _ _ _ h => by cases h⟩)
+    exact ⟨.exactAbort ⟨b.before, log, b.stop⟩ d enter io, rfl, .exactAbort hfs ho hcase hR hcode⟩
+  | @over fuel f g args s₀ v b c enter io d m rest out hfs ho hcase hph hcode hcl _ ih =>
+    obtain ⟨rest', hrest, hR'⟩ := ih
+    obtain ⟨log, hR⟩ := ApplyPhaseR.choose (Q := Q) (hf := hf) (E := E) (op := .over f d m) (s := b.before.endAt s₀) (out := .ok b.stop) (fun u hu hr hh => by
+      obtain ⟨t, et, hoc, hbt⟩ := hph; cases et
+      rw [← hu] at hoc ho ⊢
+      simp only at hoc ho
+      obtain ⟨log, hn, hs⟩ := OverCall.toSteps (E := E) hoc ho fun _ => hr.incLaid hh ho
+      exact ⟨log, hn, _, _, ApplyPhaseProg.over_eq _ _ _ _, rfl, hn.head, hs,
+        fun _ _ _ e => by cases e; exact hbt⟩)
+    obtain ⟨logc, hRc⟩ := ApplyPhaseR.choose (Q := Q) (hf := hf) (E := E) (op := .cleanup f m) (s := c.before.endAt v) (out := .ok c.stop) (fun _ _ _ _ => by
+      obtain ⟨t, et, hret⟩ := hcl; cases et
+      exact OverReturn.toPhaseS (E := E) hret)
+    exact ⟨.over ⟨b.before, log, b.stop⟩ d m enter io g v ⟨c.before, logc, c.stop⟩ rest',
+      by rw [hrest]; rfl, .over hfs ho hcase hR hcode hRc hR'⟩
+  | @overAbort fuel f args s₀ b enter io d m hfs ho hcase hph hcode =>
+    obtain ⟨log, hR⟩ := ApplyPhaseR.choose (Q := Q) (hf := hf) (E := E) (op := .over f d m) (s := b.before.endAt s₀) (out := .ok b.stop) (fun u hu hr hh => by
+      obtain ⟨t, et, hoc, hbt⟩ := hph; cases et
+      rw [← hu] at hoc ho ⊢
+      simp only at hoc ho
+      obtain ⟨log, hn, hs⟩ := OverCall.toSteps (E := E) hoc ho fun _ => hr.incLaid hh ho
+      exact ⟨log, hn, _, _, ApplyPhaseProg.over_eq _ _ _ _, rfl, hn.head, hs,
+        fun _ _ _ e => by cases e; exact hbt⟩)
+    exact ⟨.overAbort ⟨b.before, log, b.stop⟩ d m enter io, rfl, .overAbort hfs ho hcase hR hcode⟩
+
 end LeanObjectModel
