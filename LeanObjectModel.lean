@@ -6,6 +6,7 @@ module
 
 public import LeanObjectModel.Basic
 public import LeanObjectModel.Address
+public import LeanObjectModel.FrozenSum
 public import LeanObjectModel.Layout
 public import LeanObjectModel.Heap
 public import LeanObjectModel.FloatBits

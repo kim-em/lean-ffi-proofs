@@ -2582,11 +2582,34 @@ and its exit are on main.
     balanced fixtures, `inv₀`, `invA`), and the merged step lemmas
     carry it (`MarkCleanup.countMove`, `keepsBound`, `keepsDown` with
     its premise and `keepsDown_or`, `MarkCleanup.rel`,
-    `MarkSplit.rel`, `EnvStep.rel`). Queued after it: FROZEN-SUM, keeping a
-    protected count frozen (not only in the never-freed band) when its
+    `MarkSplit.rel`, `EnvStep.rel`). FROZEN-SUM
+    (`LeanObjectModel/FrozenSum.lean`, proof devices only) keeps a
+    protected count frozen, not only in the never-freed band, when its
     count with its releases in flight is at most `LEAN_RC_STICKY` at
-    entry, which recovers `BigTempQuiet`'s first clause for an argument
-    frozen with no release in flight. Then, at low priority,
+    entry (`GState.FrozenSum`): no step raises that sum
+    (`GState.KeepsSum`, `EnvStepP.keepsSum`: a check opens a release
+    only above `LEAN_RC_STICKY_DROP`, a commit spends the release it
+    adds, a marking rewrites only unshared counts or writes 0, every
+    other count move lowers a frozen count), so along a run from a
+    state of the discipline the count stays `.mtFrozen` and off the
+    deletion list (`GRun.frozenSum`, `GRun.frozen_stays`; over a window
+    of run prefixes, `GRun.frozen_window`). This recovers
+    `BigTempQuiet`'s first clause, and `a ∉ D`, for an argument frozen
+    with no release in flight (`GState.FrozenSum.of_frozen`). Tests:
+    `tests/LeanObjectModelTests/FrozenSum.lean` (a commit from
+    `LEAN_RC_STICKY - 1` with one release in flight to
+    `LEAN_RC_STICKY`, still frozen; at `LEAN_RC_STICKY` with one in
+    flight the premise fails and the commit leaves the band). Open,
+    QUIET-REST: `BigTempQuiet`'s other clauses, from the run rather than
+    assumed: `TempWord p.2` (no prefix of the call's temporary steps on
+    `a` drops more than it acquired, nor holds more than `tempDepth`), the privacy clause (`stored p`
+    duplicate-free, each a `GlobalExclusive` object of the call, the
+    owning edges to `a` from them at most the open temporaries, which
+    are at most `mine a` plus those edges), and the ledger's
+    `∃ L₀, p.1.g.L ~ L₀ ++ tempSkips a p.2` at each window state `p`
+    (its own `L₀`) (the skips the call's own
+    temporaries recorded, which the state cannot tell from another
+    thread's alike entries). Then, at low priority,
     OPSPLIT-TRACE: a labelled `TempRun` through `relCheck` above
     `LEAN_RC_STICKY_DROP`, the increments that freeze the count, a
     skipping temporary retain, `relCommit` and the temporary drop, the
