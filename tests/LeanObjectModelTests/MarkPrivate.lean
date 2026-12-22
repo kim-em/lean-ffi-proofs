@@ -17,7 +17,9 @@ caller's references. With `R` protected, `ResultPrivate` fails: what the
 start would reserve must be outside the protected set. Through the
 application's continuation: `F`'s application with `ResultPrivate` as
 `ApplyDom`'s `P` (`hdomP`, at the one release outcome, `rel_det`), and
-the marking started from the privacy `ApplyAux.nestRun` concludes.
+the marking started from the privacy `ApplyAux.nestRun` concludes, and
+run alone to its finish (`ThunkForceShared.MarkPhase.of_private`), `R`
+multi-threaded at the end.
 -/
 
 namespace LeanObjectModelTests.MarkPrivate
@@ -222,5 +224,40 @@ example : ∃ (c p : Nat → Nat) (u : RunState),
   · rw [huR] at ho; cases ho; exact absurd h (by decide)
   refine ⟨c, p, u, hr, huV, OwnStep.markStart_of_private hd hl hui huR (by decide) hm hM
     (by rw [huV]; exact preR) (hP _ hM)⟩
+
+/-- **The marking runs to its finish** (`ThunkForceShared.MarkPhase.of_private`,
+`GRun.markSolo`): from `F`'s application end `u`, `R` private there, the
+call's own start, its iterations alone and the finish are a `MarkPhase`
+to `u` but for its view, bytes and ledger, `R`'s count written
+multi-threaded (`markMtRc`): `R` shared at the end. -/
+example : ∃ (u v : RunState), u.g.V = V₂ ∧ ThunkForceShared.MarkPhase A [] Q caller 0x200 u v ∧
+    v.mine = u.mine ∧ v.g.CallIdle ∧
+    ∃ o, v.g.V.heap 0x200 = some o ∧ isUnshared o.1.rc = false := by
+  obtain ⟨c, p, u, hrun, huV, -, hum, -, hui, hP⟩ :=
+    ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2
+      σ₁ happA.2 hdomP disc₁ laid₁ toks₁ (GState.callIdle_nil rfl)
+      (fun q => by
+        rw [argRefs_F]
+        show argRefs [0x80] q ≤ 0 + argRefs [0x80] q
+        omega)
+  have hr := hrun.of_above
+  have hd := (hr.callMut disc₁ (fun _ h => h) (fun _ h h' => absurd h h')).1
+  have hl := hr.laidMut disc₁ (fun _ h => h) (fun _ h h' => absurd h h') laid₁
+  have huR : u.g.V.heap 0x200 = some R := by rw [huV]; exact V₂_R
+  have hm : 0 < u.mine 0x200 := by
+    have := hum 0x200
+    rw [argRefs_F] at this
+    change u.mine 0x200 + argRefs [0x80] 0x200 = (0 + argRefs [0x80] 0x200) + resultRefs 0x200 0x200 at this
+    simp [resultRefs, IsScalar, argRefs] at this; omega
+  have hM : MarkSet isUnshared u.g.V.heap 0x200 [0x200] := by rw [huV]; exact markSetR
+  rcases hP with h | ⟨o, ho, h⟩ | hP
+  · exact absurd h (by decide)
+  · rw [huR] at ho; cases ho; exact absurd h (by decide)
+  obtain ⟨V, rd, K, hph, hW, -⟩ := ThunkForceShared.MarkPhase.of_private hd hl hui huR (by decide) hm hM
+    (by rw [huV]; exact preR) (hP _ hM)
+  refine ⟨u, _, huV, hph, rfl, hui, _, ?_, isUnshared_markMtRc_false _⟩
+  show V.heap 0x200 = _
+  rw [hW.1]
+  simp [LeanHeap.markRc, huR]
 
 end LeanObjectModelTests.MarkPrivate

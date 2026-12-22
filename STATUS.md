@@ -1999,10 +1999,18 @@ and its exit are on main.
     in `lean_mark_mt`'s domain, the call's own start of the marking is
     an own step (`OwnStep.markStart_of_private`; tested through
     `ApplyAux.nestRun`'s continuation at `OwnForceSharedFresh`'s
-    application end, `MarkPrivate.lean`). Queued
-    as A3d-1b: the forward solo `MarkSplit` completion (each iteration,
-    the finish, from the start's state to an idle one with
-    `MarkMtCall.Ret`), `Publishable` (everything the result reaches by
+    application end, `MarkPrivate.lean`). The forward solo completion
+    (`MarkSolo.lean`): from such a state, the call's iterations alone
+    (`OwnStep.markSolo_iter`, each a `MarkSplit.step` of the call's
+    record, the sequential walk's, which terminates since every object
+    the walk reaches is the call's and so has no `stale` slot,
+    `markRun_terminates_of`) and the finish (`OwnStep.markSolo_finish`)
+    reach the start state but for its view, `M`'s counts written
+    (`MarkWrites`), its bytes and its ledger, reset corrections
+    appended (`GRun.markSolo`); with the start, a `MarkPhase`
+    (`ThunkForceShared.MarkPhase.of_private`; tested at the same
+    application end, `R` multi-threaded at the finish). Queued
+    as A3d-1b: `Publishable` (everything the result reaches by
     owning edges beyond what the walk marks shared, transitively, not
     only the walk's immediate frontier: in a chain `R → S → T` with `S`
     alone shared the walk marks `R` and skips `S`, leaving `T`
