@@ -7944,7 +7944,11 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   thunk's forcing), on no ref with a get window
   open (the runtime's ref primitives spin while its slot is null), its
   header kept, of an object outside
-  `Q`: one the caller does not retain, reading open get windows as their
+  `Q`, or of one in `Q ∩ P` (`Q x → P x`: the run index `P` relaxes the
+  target check alone; that a change to a protected object is to a shared
+  one, its header kept, a `SharedWrite`, comes from `OtherStepP`'s rules
+  with `DisciplineP.owned`, `OtherStepP.frame`, not from this premise): one
+  the caller does not retain, reading open get windows as their
   slots (`LRetained hf`), a shared ref
   the caller may retain whose exchange keeps what the caller's frame,
   and each suspended caller's in the retention policy `Ψ`
@@ -8225,9 +8229,10 @@ theorem EnvStep.pend_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
     (h : EnvStep A Ψ Q hf c p s s') : s'.pend = s.pend ∨ PendStep A c p s s' :=
   EnvStepP.pend_eq (P := fun _ => False) h
 
-/-- **No step opens or keeps a get window on a protected ref** from a state
-with none: only a get's own step changes a window's record, and it
-changes none on `Q` (`EnvStepP.pending`'s premise). -/
+/-- **No step opens or keeps a get window on a protected ref outside the run
+index** from a state with none: only a get's own step changes a window's
+record, and it changes none on `Q \ P` (`EnvStepP.pending`'s premise). At
+`P = ⊥` (`EnvStep.winNotQ`) none on `Q` at all. -/
 theorem EnvStepP.winNotQ {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStepP A Ψ Q P hf c p s s') (hq : ∀ x w b l, .refGet x w b l ∈ s.pend → Q x → P x) :
     ∀ x w b l, .refGet x w b l ∈ s'.pend → Q x → P x := by
@@ -13299,7 +13304,10 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   progress, a failed record's marked object entering the deletion list,
   `stale` edges). Every step keeps it (`EnvStep.sharedClosed`,
   `OwnStepM.sharedClosed`, from `markedShared`).
-Persistent objects of `Q` need nothing: no step changes them. -/
+Persistent objects of `Q \ P` need nothing: no step changes them; one of
+`Q ∩ P` may take another thread's `SharedWrite`, its count kept
+(`OtherStepP.frame`). At `P = ⊥` (`Discipline`) no get window is open on
+an object of `Q`; at `P`, none on one of `Q \ P` (`winNotQ`). -/
 structure DisciplineP (Q P : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop where
   inv : s.g.Inv
   /-- The call's, the caller's and the markings' parked references are among the
@@ -14009,6 +14017,231 @@ structure OtherStepP (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (hf
 abbrev OtherStep (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf c p : Nat → Nat)
     (s s' : RunState) : Prop :=
   OtherStepP A Ψ Q (fun _ => False) hf c p s s'
+
+/-! The structure projections under their names at `P = ⊥` (`Discipline.f`,
+`OtherStep.f`), each `DisciplineP.f` or `OtherStepP.f` at `P = ⊥`. -/
+
+theorem Discipline.inv {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    s.g.Inv :=
+  DisciplineP.inv h
+
+theorem Discipline.markHeld_le {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ q, s.mine q + hf q + s.g.markHeld q ≤ s.g.held q :=
+  DisciplineP.markHeld_le h
+
+theorem Discipline.committed {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ q,
+    s.mine q + hf q + s.g.markHeld q + s.g.pendHeld q + s.g.L.count (.incPending q) ≤ s.g.held q :=
+  DisciplineP.committed h
+
+theorem Discipline.present {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ a, Q a → (s.g.V.heap a).isSome :=
+  DisciplineP.present h
+
+theorem Discipline.notDeleting {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ a, Q a → a ∉ s.g.D :=
+  DisciplineP.notDeleting h
+
+theorem Discipline.retained {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ a o, Q a → s.g.V.heap a = some o → o.1.rc < 0 → StableReach hf s.g a :=
+  DisciplineP.retained h
+
+theorem Discipline.owned {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ a o, Q a → s.g.V.heap a = some o → isUnshared o.1.rc = true →
+    ¬ Accessible hf s a ∧ ¬ DelAccess s a :=
+  DisciplineP.owned h
+
+theorem Discipline.staleSource {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ y x, 0 < s.g.L.count (.stale y x) → y ∈ s.g.D ∨ ¬ Visible hf s y :=
+  DisciplineP.staleSource h
+
+theorem Discipline.deletions {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    s.g.DelShape :=
+  DisciplineP.deletions h
+
+theorem Discipline.tokens {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    (∀ b, s.mineTok b → ¬ s.hfTok b) ∧
+    ∀ b, s.mineTok b ∨ s.hfTok b → b ∈ s.g.raw ++ s.g.resv :=
+  DisciplineP.tokens h
+
+theorem Discipline.reserved {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ x, s.g.Reserved x → (¬ s.g.CallReserved x → ¬ Visible hf s x) ∧ ¬ Q x ∧ x ∉ s.g.D :=
+  DisciplineP.reserved h
+
+theorem Discipline.marked {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ r ∈ s.g.marks, r.failed = false → ∀ x ∈ r.done, x ∈ r.res :=
+  DisciplineP.marked h
+
+theorem Discipline.reservedLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ x, s.g.Reserved x → (s.g.V.heap x).isSome :=
+  DisciplineP.reservedLive h
+
+theorem Discipline.disjoint {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    (s.g.marks.flatMap Marking.res).Nodup :=
+  DisciplineP.disjoint h
+
+theorem Discipline.reservedPrivate {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ x, s.g.Reserved x → ¬ OtherAccessible hf s x ∧ ¬ DelAccess s x :=
+  DisciplineP.reservedPrivate h
+
+theorem Discipline.markedShared {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ x, s.g.Marked x → ∃ o, s.g.V.heap x = some o ∧ isUnshared o.1.rc = false :=
+  DisciplineP.markedShared h
+
+theorem Discipline.pendingEdge {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    PendingEdgesWF hf s :=
+  DisciplineP.pendingEdge h
+
+theorem Discipline.markedHidden {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ x, s.g.Marked x →
+    (¬ s.g.CallReserved x → ¬ CallAccessible hf s x) ∧ ¬ Q x ∧ x ∉ s.g.D ∧ ¬ OtherAccessible hf s x :=
+  DisciplineP.markedHidden h
+
+theorem Discipline.callParked {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ q, s.g.callParked q ≤ s.mine q + hf q :=
+  DisciplineP.callParked h
+
+theorem Discipline.callMark {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ r ∈ s.g.marks, r.byCall = true → r.failed = false ∧ ∀ x ∈ r.res,
+    OwnedReach s.g.V.heap s.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x :=
+  DisciplineP.callMark h
+
+theorem Discipline.callOne {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    (s.g.marks.filter (·.byCall)).length ≤ 1 :=
+  DisciplineP.callOne h
+
+theorem Discipline.pendWF {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    s.g.PendingWF :=
+  DisciplineP.pendWF h
+
+theorem Discipline.pendPublic {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ x, s.g.PendReach x → ¬ s.g.Marked x ∧ ¬ s.g.Reserved x :=
+  DisciplineP.pendPublic h
+
+theorem Discipline.ledgerWF {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    s.g.LedgerWF :=
+  DisciplineP.ledgerWF h
+
+theorem Discipline.winNotQ {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ x w b l, .refGet x w b l ∈ s.g.pend → ¬ Q x :=
+  DisciplineP.winNotQ h
+
+theorem Discipline.sharedClosed {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    s.g.SharedClosed :=
+  DisciplineP.sharedClosed h
+
+
+theorem OtherStep.step {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    EnvStep A Ψ Q hf c p s.g s'.g :=
+  OtherStepP.step h
+
+theorem OtherStep.notCall {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    ∀ q, c q + s.mine q + hf q + s'.g.markHeld q ≤ s.g.held q :=
+  OtherStepP.notCall h
+
+theorem OtherStep.notPending {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    ∀ q, c q + s.mine q + hf q + s'.g.markHeld q + s'.g.pendHeld q +
+    s.g.L.count (.incPending q) ≤ s.g.held q + min (p q) (s'.g.winHeld q - s.g.winHeld q) :=
+  OtherStepP.notPending h
+
+theorem OtherStep.mine_eq {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    s'.mine = s.mine :=
+  OtherStepP.mine_eq h
+
+theorem OtherStep.access {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    ∀ x, (s.g.Changed s'.g x ∨ 0 < p x) →
+    s.g.V.heap x = none ∨ OtherAccessible hf s x ∨ (DelStep A c s.g s'.g ∧ DelAccess s x) ∨
+      (MarkSplit A Q s.g s'.g ∧ s.g.Reserved x) ∨ (MarkCleanup A c s.g s'.g ∧ s.g.ParkedReach x) ∨
+      (PendStep A c p s.g s'.g ∧
+        ∃ op ∈ s.g.pend, s'.g.pend.count op ≠ s.g.pend.count op ∧ s.g.OpReach op x) :=
+  OtherStepP.access h
+
+theorem OtherStep.stores {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    ∀ x o' y, s'.g.V.heap x = some o' →
+    ((s.g.V.heap x).map fun o => o.2.refs.count y).getD 0 < o'.2.refs.count y →
+    s.g.V.heap y = none ∨ OtherAccessible hf s y ∨
+      (PendStep A c p s.g s'.g ∧
+        ∃ op ∈ s.g.pend, s'.g.pend.count op ≠ s.g.pend.count op ∧ s.g.OpReach op y) :=
+  OtherStepP.stores h
+
+theorem OtherStep.notHeld {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    ∀ x o, s.g.V.heap x = some o → isUnshared o.1.rc = true →
+    s.g.Changed s'.g x →
+    s.mine x + hf x = 0 :=
+  OtherStepP.notHeld h
+
+theorem OtherStep.visibleGain {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    ∀ x o o' y, s.g.V.heap x = some o → s'.g.V.heap x = some o' →
+    o.2.refs.count y < o'.2.refs.count y → isUnshared o.1.rc = true → Visible hf s x →
+    Visible hf s y :=
+  OtherStepP.visibleGain h
+
+theorem OtherStep.mineTok_eq {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    s'.mineTok = s.mineTok :=
+  OtherStepP.mineTok_eq h
+
+theorem OtherStep.hfTok_eq {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    s'.hfTok = s.hfTok :=
+  OtherStepP.hfTok_eq h
+
+theorem OtherStep.tokens {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    ∀ b, s.mineTok b ∨ s.hfTok b →
+    (s'.g.raw ++ s'.g.resv).count b = (s.g.raw ++ s.g.resv).count b ∧
+      s'.g.V.pending.count b = s.g.V.pending.count b ∧
+      ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x :=
+  OtherStepP.tokens h
+
+theorem OtherStep.staleRule {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    ∀ y z, y ∉ s.g.D → (s'.g.V.heap y).isSome →
+    s'.g.L.count (.stale y z) ≠ s.g.L.count (.stale y z) → OtherAccessible hf s y ∧ ¬ Visible hf s y :=
+  OtherStepP.staleRule h
+
+theorem OtherStep.reserved {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    ∀ x, s.g.Reserved x → (s.g.Changed s'.g x ∨
+    (∃ z, s'.g.L.count (.stale x z) ≠ s.g.L.count (.stale x z)) ∨ (x ∈ s'.g.D ∧ x ∉ s.g.D)) →
+    MarkSplit A Q s.g s'.g ∨
+      (MarkCleanup A c s.g s'.g ∧ ∀ r ∈ s.g.marks, r.failed = false → x ∉ r.res) :=
+  OtherStepP.reserved h
+
+theorem OtherStep.newReserved {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    ∀ x, s'.g.Reserved x → ¬ s.g.Reserved x → ¬ Visible hf s x :=
+  OtherStepP.newReserved h
+
+theorem OtherStep.writerFrame {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    ∀ w ∈ s.g.writers, w ∈ s'.g.writers →
+    s'.g.held w.dst = s.g.held w.dst ∧ w.dst ∉ s'.g.D ∧ ¬ s'.g.Reserved w.dst ∧
+      ∀ z, s'.g.L.count (.stale w.dst z) = s.g.L.count (.stale w.dst z) :=
+  OtherStepP.writerFrame h
+
+theorem OtherStep.callMarks {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    s'.g.marks.filter (·.byCall) = s.g.marks.filter (·.byCall) :=
+  OtherStepP.callMarks h
+
+theorem OtherStep.pend_eq {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    s'.g.pend = s.g.pend ∨ PendStep A c p s.g s'.g :=
+  OtherStepP.pend_eq h
+
+theorem OtherStep.pendFrame {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s') :
+    GState.PendKept s.g s'.g :=
+  OtherStepP.pendFrame h
 
 /-- With no marking in progress before or after a step, nothing is parked:
 `OtherStep.notCall` is that the step consumes none of the call's
@@ -16106,8 +16339,11 @@ theorem StableReach.update {Q : Nat → Prop} {c p : Nat → Nat} {g g' : GState
     · exact .inr (.edge ih ho₁ hlt trivial)
 
 /-- **The common core of the step theorems**, for a step whose own
-protected objects `Q₀` are among the discipline's `Q`, the rest of `Q`
-objects the caller holds (`hM`): a step from a state of the
+protected objects `Q₀` are among the discipline's `Q`, each of the rest
+of `Q` present after the step and, if its count turns negative there,
+retained through a stable path (`StableReach`; `hM`, which the caller's
+own reference to it meets, `Discipline.step`, but which asks no reference
+of the caller's: an object of `Q ∩ P` may have `hf a = 0`): a step from a state of the
 discipline into one of the global invariant and the deletions' shape,
 that puts no object of `Q` on the deletion list, keeps the partition
 and the committed references, moves the counts of `Q` only by
@@ -18550,10 +18786,12 @@ theorem OtherStep.writer_unchanged {c p : Nat → Nat} {s s' : RunState}
   OtherStepP.writer_unchanged (Pw := fun _ => False) h hd hpe hw
 
 /-- What another thread's step keeps, from a state of the discipline: the
-objects of `Q` up to `CountMove`s of their counts (an `MtMove`, or a
-release's commit; unchanged when not multi-threaded), and the bodies of what the caller retains unless the
-step is an in-place update (`UpdateStep`) (`OtherStep.discipline`'s
-frame). -/
+objects of `Q \ P` up to `CountMove`s of their counts (an `MtMove`, or a
+release's commit; unchanged when not multi-threaded), each object of
+`Q ∩ P` the same or with a `SharedWrite` (its header and count kept, a
+shared object; at a persistent count too), its unshared objects unchanged,
+and the bodies of what the caller retains unless the step is an in-place
+update (`UpdateStep`) (`OtherStepP.discipline`'s frame). -/
 theorem OtherStepP.frame {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
     (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineP Q Pw hf s) :
     (∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
@@ -18805,11 +19043,15 @@ theorem OtherStep.frame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A �
   obtain ⟨h1, h2, h3⟩ := OtherStepP.frame (Pw := fun _ => False) h hd
   exact ⟨fun a o o' hq ho ho' => (h1 a o o' hq ho ho').resolve_right fun h => h.1,
     fun a o hq ho h0 => (h2 a o hq ho h0).resolve_right fun h => h.1, h3⟩
-/-- **Other threads' steps keep the discipline.** An `OtherStep` from a
+/-- **Other threads' steps keep the discipline.** An `OtherStepP` from a
 state of the discipline is a `Rely` step on the caller's protected
-objects, into a state of the discipline (so of the global invariant):
-the count bound and the liveness that `Rely` asks follow from the
-step's rules, not from a premise about the state after it. -/
+objects outside the run index, `Q \ P` (their shape kept), into a state
+of the discipline (so of the global invariant), and keeps the count bound
+(`RelyCount`) of every object of `Q` at a negative count, `Q ∩ P`
+included: liveness, retention and counts hold on the whole of `Q`, the
+shape only on `Q \ P` (an object of `Q ∩ P` may take a `SharedWrite`).
+These follow from the step's rules, not from a premise about the state
+after it. -/
 theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
     (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineP Q Pw hf s) :
     Rely (fun a => Q a ∧ ¬ Pw a) hf s.g.V.heap s'.g.V.heap ∧ DisciplineP Q Pw hf s' ∧

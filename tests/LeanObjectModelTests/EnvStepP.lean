@@ -451,6 +451,23 @@ example : type_of% @Discipline.step =
       ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
         RelyCount (hf a) o.1.rc o'.1.rc := rfl
 
+/-! ## The projections under their merged names
+
+The structures' projections keep their names at `P = ⊥` (`OtherStep.step`,
+`Discipline.winNotQ`, …), at their merged types. -/
+
+example {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') : EnvStep A Ψ Q hf c p s.g s'.g := OtherStep.step h
+
+example {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ x w b l, .refGet x w b l ∈ s.g.pend → ¬ Q x := Discipline.winNotQ h
+
+example {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    s.g.SharedClosed := Discipline.sharedClosed h
+
+example {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') : s'.mine = s.mine := OtherStep.mine_eq h
+
 /-! ## Non-vacuity: a write of a protected shared object in `P`
 
 `OwnForceShared`'s heap with the thunk `T` (`0x40`, multi-threaded) among
@@ -564,6 +581,12 @@ theorem step₁P_shared : SharedWrite T₀ (tHdr, T₁.2) :=
 /-- After the claim, a state of the discipline at `P = {T}`. -/
 theorem disc₁P : DisciplineP Q' P₁ hf s₁ :=
   (step₁P.discipline (disc₀'.monoP fun _ h => h.elim)).2.1
+
+/-- The count bound on the claimed thunk, in `Q' ∩ P₁`, outside the step's
+`Rely` set: `OtherStepP.discipline`'s `RelyCount` on the whole of `Q'`. -/
+example : RelyCount (hf 0x40) T₀.1.rc (tHdr, T₁.2).1.rc :=
+  (step₁P.discipline (disc₀'.monoP fun _ h => h.elim)).2.2.2 0x40 T₀ (tHdr, T₁.2) (.inl rfl) rfl rfl
+    (by decide)
 
 end NonVacuous
 
