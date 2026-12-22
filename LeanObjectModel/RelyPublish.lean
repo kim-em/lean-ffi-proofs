@@ -41,13 +41,13 @@ address and apart from the others, the blocks and pending blocks as
 marking and a slot write keep the layout off any exceptions (`Prim.laid`,
 from `Laid.lean`'s lemmas; `EnvMark.laid`, from its domain, which has
 every object it reads encoded, the run's layout supplying all but the
-marked ones, `RunState.Laid.markTested`; `EnvStep.write`'s byte premises: it
+marked ones, `RunState.Laid.markTested`; `EnvStepP.write`'s byte premises: it
 writes only the object's storage, which encodes the new slots), and so
 off the exceptions present before the step that it does not mark; what
 is visible after a step is fresh, was visible before it or is marked by
 it (`OwnStepM.visible_back`, `OtherStep.visible_back`). An assumed step
 keeps the layout off what the call's and the caller's references do not
-see by its trusted premise (`EnvStep.assumed`, as its global invariant
+see by its trusted premise (`EnvStepP.assumed`, as its global invariant
 is). A deletion's step (`DelStep.laid`) writes only its object's count
 word or link, or frees it, and the deletion list's nodes after the
 step, whose headers it writes, are excepted (`EnvStep.laidOff`); a

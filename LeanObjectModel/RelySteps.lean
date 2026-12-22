@@ -29,7 +29,7 @@ deletion, `DecRefCold`), the frees (`FreeObject`, `MiFree` of an
 object), the three copies and the three `ensure_exclusive` functions;
 the marking helpers are `EnvMark`; another thread's writes of a shared
 object's slots (an `IO.Ref`'s, a thunk's, a task's) are
-`EnvStep.write`.
+`EnvStepP.write`.
 - Each keeps the global invariant: `Prim.envPrim` gives, from a state of
   the invariant, the state after it with the ledger the step lemma
   proves exists (`GlobalInv.incRefN`, `DropPreGlobal.decRef`,
@@ -96,7 +96,7 @@ deletion list). Each modelled step keeps it, given the steps' rules
   entry only from an object being deleted (`LedgerStepD`; a
   `LedgerStep` appends skips and corrections, or drops a freed object's
   entries), a holder's slot operation changes them only on a source the
-  other threads reach and the call does not see (`EnvStep.slot`,
+  other threads reach and the call does not see (`EnvStepP.slot`,
   `OtherStep.staleRule`), an object leaves the deletion list only when freed
   (`DelStep.D_back`), and no step makes an old object visible that was
   not (`OwnStepM.visible_back`,
@@ -112,7 +112,7 @@ deletion list). Each modelled step keeps it, given the steps' rules
   one.
 No step relation asks anything of the state after it about `Q`'s
 protection but one: another thread's exchange of a retained ref's slot
-(`EnvStep.write` through `RefSwapOK`) asks, as a premise, that each
+(`EnvStepP.write` through `RefSwapOK`) asks, as a premise, that each
 level of the retention policy (the call's `(Q, hf)` and each suspended
 caller's) keep its multi-threaded objects retained through stable slots
 in the state after the write (`RetPolicy.Keeps`), so such a write that
@@ -126,7 +126,7 @@ only references to what it can reach (a persistent object included),
 and links into an unshared object the call may see only what the call
 may see (such an object is the call's thread's; the holders of `stale`
 sources are beyond the call's sight, and their slot operations on them,
-`EnvStep.slot`, change `stale` entries only of sources the other
+`EnvStepP.slot`, change `stale` entries only of sources the other
 threads reach and the call does not see); a
 deletion's steps (`DelStep`) change what hangs from the deletion list,
 and they alone change what hangs only from it; a
@@ -134,7 +134,7 @@ marking marks nothing in `Q` (its quiescence) and no `stale` source; a
 slot write writes no object of `Q` and none the caller retains but a
 shared thunk's slots (its claim or publication, `lean_thunk_get_core`'s
 race), and stores into a shared object only shared ones
-(`EnvStep.write`); an
+(`EnvStepP.write`); an
 assumed step's fresh objects are unshared, or shared with only shared
 references off the deletion list; the call's own steps consume only its
 references, change no single-threaded object of `Q`, and change or
@@ -154,7 +154,7 @@ caller protects; a call that shares such an object with other threads is
 outside this. Every other slot write by another thread, to an object it
 reaches, by its kind's lifecycle (`SlotWrite`: a ref's slot, a thunk's
 claim and value) and publishing only shared objects into shared ones, is
-an `EnvStep.write`, whose global invariant is derived. Also excluded:
+an `EnvStepP.write`, whose global invariant is derived. Also excluded:
 runs with a pending task. Its null `m_value` is not represented (a
 task's slot is a mandatory edge, so a state of the global invariant has
 no pending task), and its completion (`resolve_core`), by a worker that
@@ -163,7 +163,7 @@ step here; were it one, it would need, as a slot write does, the task
 outside `Q` and not retained by the caller, but would replace the access
 rule by the scheduler's. Another thread's `lean_mark_mt` is one whole
 step (`EnvMark`) or split into the iterations of its loop
-(`MarkSplit`, `EnvStep.walk`), a marking in progress recorded in
+(`MarkSplit`, `EnvStepP.walk`), a marking in progress recorded in
 `GState.marks` and paused at any iteration, a parent's `m_rc` written
 -1 and a child not yet visited (`object.cpp` 689-702). What it marks is
 reserved and private to it (`Discipline.reserved`, `reservedPrivate`):
@@ -175,7 +175,7 @@ objects holds at every pause. That a split run's outcome is
 `MarkSplitRun.lean`), not for one interleaved with other steps. The
 call's own steps include no marking.
 
-What stays assumed: `EnvStep.assumed`, other threads' writes that are
+What stays assumed: `EnvStepP.assumed`, other threads' writes that are
 not RC primitives to objects they hold exclusively (a constructor's
 fields set, an in-place update after `ensure_exclusive`), and their
 allocation and initialisation of their own objects, trusted to keep the
@@ -789,7 +789,7 @@ def threadBound : Nat := 0x10000000
   record is the chunk in flight, not the rest of the request; on a
   single-threaded one it is one store, no pending state. Another thread
   begins and commits an acquisition within the run by its own steps
-  (`PendStep.begin`, `PendStep.commit`, `EnvStep.pending`); one begun and
+  (`PendStep.begin`, `PendStep.commit`, `EnvStepP.pending`); one begun and
   committed together is one primitive step (`Prim.incRefN`). The call's
   own steps add or remove none (`OtherStep.pend_eq`, the own steps'
   `pend`);
@@ -797,7 +797,7 @@ def threadBound : Nat := 0x10000000
   already written (`lean_mk_array`'s fill, a copy's) are not acquisitions
   but `edgeInc` entries, attributed to their slots by the writer's record
   (`PendingEdgesWF`). A writer starts, advances and finishes within the
-  run by its own steps (`PendStep`, `EnvStep.pending`);
+  run by its own steps (`PendStep`, `EnvStepP.pending`);
 - `refGet x w incd lender`, an open get window: `lean_st_ref_get` on a
   multi-threaded ref `x` at a nonzero count (`ref_maybe_mt`,
   io.cpp:1527-1555) has exchanged its `m_value` slot, which held `w`,
@@ -806,7 +806,7 @@ def threadBound : Nat := 0x10000000
   slot is null every other ref primitive on `x` spins (`get` and `take`
   loop on null, `swap`'s compare-exchange waits for a non-null word, `put`
   follows only a `take`), so no other step writes the slot
-  (`EnvStep.write`'s and `PendStep.getOpen`'s premises that no window is
+  (`EnvStepP.write`'s and `PendStep.getOpen`'s premises that no window is
   open on the ref they write). The getter's receiver `x` is lent as an
   acquisition's object is (`Lender`: a reference the getter parks, or a
   chain of owning slots from an object it holds, a borrowed receiver);
@@ -861,7 +861,7 @@ keeps them): an acquisition's lender's, an edge writer's source
 `OtherStep.writerFrame` instead; a get window's, its receiver's lender's
 (`Lender.nodes`: a borrowed receiver's chain of owning slots, empty for a
 parked receiver). The window's ref's own slot is not lent but held null
-by the window: no other step writes it (`EnvStep.write`'s and
+by the window: no other step writes it (`EnvStepP.write`'s and
 `PendStep.getOpen`'s no-window premises), and `GState.PendKept` keeps the
 ref itself (`PendingOp.keptAt`). -/
 def PendingOp.nodes : PendingOp → List Nat
@@ -4105,7 +4105,7 @@ once set, is never written again (`SlotWrite.thunkValue` writes it only
 from null). So the edges of a body's stable slots are the edges no step
 takes out of an object the caller holds, but a shared ref's swap, of a
 ref the caller does not retain or under `RefSwapOK`, which keeps what
-each level of the retention policy retains (`EnvStep.write`), and a single-threaded
+each level of the retention policy retains (`EnvStepP.write`), and a single-threaded
 update's, under its own rule (`UpdateStep.keepQ`). -/
 def ObjBody.stable : ObjBody → ObjBody
   | .sealed .thunk size [v, _] => .sealed .thunk size [v, 0]
@@ -4120,7 +4120,7 @@ owning edges (`OwnedReach`) of the bodies' stable slots
 the caller holds a reference (`1 ≤ hf r`). It is within what the caller
 retains (`StableReach.retained`), and is what the discipline asks of a
 protected multi-threaded object (`Discipline.retained`): another
-thread may claim a shared thunk the caller holds (`EnvStep.write`), so
+thread may claim a shared thunk the caller holds (`EnvStepP.write`), so
 an object the caller retains only through an unforced thunk's closure
 may lose that path at any step. The thunk's value, once published, is
 kept, so a path through it is stable. It reads the heap retention reads
@@ -4170,7 +4170,7 @@ theorem OwnedReach.of_stable {H : LeanHeap} {L : List InFlight} {P roots : Nat �
 the slots they empty** (trusted: docs/TRUST.md): by owning edges of the
 heap retention reads (`GState.logHeap`), from an address of which the
 caller holds a reference. The guard of another thread's slot write
-(`EnvStep.write`, `EnvStep.slot`): a ref reached only through an open
+(`EnvStepP.write`, `EnvStepP.slot`): a ref reached only through an open
 window is retained, as its path survives the window. -/
 abbrev LRetained (hf : Nat → Nat) (g : GState) : Nat → Prop :=
   OwnedReach g.logHeap g.L (fun _ => True) fun r => 1 ≤ hf r
@@ -4396,7 +4396,7 @@ are kept, and the header with them (the write is `(o.1, b')`):
   null; `lean_st_ref_put`'s exchange into a slot a take left null,
   io.cpp:1500-1603; `lean_st_ref_get`'s exchanges with null and back have
   this shape too, but are a window's steps, `PendStep.getOpen` and
-  `getClose`, not `EnvStep.write`);
+  `getClose`, not `EnvStepP.write`);
 - `thunkClaim`: an unforced thunk's `m_closure` taken (`m_closure`'s
   exchange with null in `lean_thunk_get_core`), its `m_value` null;
 - `thunkValue`: the claimed thunk's `m_value` set, once, to its result.
@@ -4475,7 +4475,7 @@ the suspended callers' levels:
   (`isUnshared` false; a stuck single-threaded ref, which `ref_maybe_mt`
   also sends down the atomic path, is not covered);
 - what the stored references reach is shared and no split marking's
-  unpublished mark (the published-value rule `EnvStep.write` asks of a
+  unpublished mark (the published-value rule `EnvStepP.write` asks of a
   thunk's);
 - what each level retains is kept (`RetPolicy.Keeps`): of the caller's
   level `(Q, hf)` and of each suspended caller's in `Ψ`, every
@@ -4492,7 +4492,7 @@ the suspended callers' levels:
   `Discipline.pendPublic`, which keeps the markings off what an
   operation exposes. Of another thread's step it follows from
   `OtherStep.pendFrame` too; the call's own exchange needs it.
-`EnvStep.write` asks it of another thread's exchange of a ref the
+`EnvStepP.write` asks it of another thread's exchange of a ref the
 caller retains (its third case; a ref the caller does not retain takes
 the first, `¬ Retained`, without it). The call's own exchange
 (`OwnStepM.refx`) asks the same at its marking's check and policy. -/
@@ -4513,7 +4513,7 @@ theorem RefSwapOK.mono {Ψ Ψ' : RetPolicy} {Q Q' : Nat → Prop} {hf hf' c : Na
 
 /-- An encoded ref's every byte is pinned by its encoding: a write of
 its own storage after which it is still encoded, with the same body,
-changes no byte. So `EnvStep.write`'s byte premise rules out nothing
+changes no byte. So `EnvStepP.write`'s byte premise rules out nothing
 for an object encoded before it; it rules out a same-word write's byte
 change at an object the reader does not encode. -/
 theorem ObjAt.bytes_eq_of_ref {A : AddrProfile} {rd rd' : ByteReader} {x size v : Nat} {o : Obj}
@@ -4578,7 +4578,7 @@ check, is outside the model), as is an array (`lean_array_uset` and
 `lean_array_uswap` after `lean_ensure_exclusive_array`); a ref is
 single-threaded at a positive count (`lean_st_ref_put`'s path when
 `ref_maybe_mt` fails: a negative or persistent count takes the atomic
-path, which is `EnvStep.write`). No other kind of object has a slot
+path, which is `EnvStepP.write`). No other kind of object has a slot
 operation here. -/
 def Obj.SlotGuard (o : Obj) : Prop :=
   match o.2 with
@@ -4630,7 +4630,7 @@ The actions are not tied to one another, an over-approximation of the
 runtime's sequences: a swap's second store may complete at any slot
 holding the copied word, and a store over a given-up edge need not
 follow that edge's own give-up. Their byte frame is the object's whole
-storage (`EnvStep.slot`), not the one word stored: an action may also
+storage (`EnvStepP.slot`), not the one word stored: an action may also
 change bytes the object's encoding does not fix, such as an array's
 unused capacity. -/
 inductive SlotAct (y : Nat) (o : Obj) (L : List InFlight) :
@@ -4932,12 +4932,12 @@ reset cell, `lean_ensure_exclusive_array` before `lean_array_uset` or
 `lean_byte_array_uset` and `lean_string_push`); a ref is
 single-threaded at a positive count (`lean_st_ref_swap`'s path, which
 `Ref.set` is, when `ref_maybe_mt` fails: a negative or persistent count
-takes the atomic path, `EnvStep.write`); a thunk is unshared
+takes the atomic path, `EnvStepP.write`); a thunk is unshared
 (`lean_thunk_get_core`'s single-threaded forcing, which `is_unshared`
 decides: a positive count, or one overflowed from a single-threaded
 count, at or below `LEAN_RC_STUCK_ST`, whose exchange is atomic but has
 one thread; a shared thunk's writes, at a multi-threaded, sticky or
-persistent count, are `EnvStep.write`'s, `SlotWrite`). No other kind of
+persistent count, are `EnvStepP.write`'s, `SlotWrite`). No other kind of
 object is updated in place here. -/
 def Obj.UpdateGuard (o : Obj) : Prop :=
   match o.2 with
@@ -5071,7 +5071,7 @@ byte of the object's storage no encoding pins (an array's or a string's
 unused capacity, say) may change while the object stays as it is: the
 step frames the bytes to the object's extent (`writes`) and keeps its
 encoding (`objAt`), not every byte of the extent (as for an assumed
-step, `EnvStep.assumed`; `EnvStep.slot`'s and `EnvStep.write`'s byte
+step, `EnvStepP.assumed`; `EnvStepP.slot`'s and `EnvStepP.write`'s byte
 premises are their own). Its rule
 for `Q`: it updates no object of `Q`, and a target whose last stable
 slot it empties (`ObjBody.stable`: a slot other than a thunk's closure
@@ -5183,6 +5183,18 @@ one after another. -/
 inductive InPlaceRun (held : Nat) : Obj → Obj → Prop
   | refl (o : Obj) : InPlaceRun held o o
   | step {o o₁ o₂ : Obj} : InPlaceStep held o o₁ → InPlaceRun held o₁ o₂ → InPlaceRun held o o₂
+
+/-- **Another thread's write of a protected object it may write**
+(trusted: docs/TRUST.md; `OtherStepP.frame`): a shared object's slot
+written as `SlotWrite` writes it, its header kept, any word stored (a
+ref's `m_value` exchanged, taken to null or put back, a get window's
+exchange with null and back, `PendStep.getOpen` and `getClose`; a
+thunk's closure claimed or its value published). Only an object of the
+write permission `P` (`EnvStepP`) is so written by the other threads,
+and only once shared: one single-threaded is the call's or its caller's
+alone (`Discipline.owned`, `OtherStep.notHeld`). -/
+def SharedWrite (o o' : Obj) : Prop :=
+  o' = (o.1, o'.2) ∧ SlotWrite o.2 o'.2 ∧ isUnshared o.1.rc = false
 
 theorem InPlaceStep.refl (held : Nat) (o : Obj) : InPlaceStep held o o :=
   .inl ⟨rfl, rfl, rfl, rfl, .inr (RelyCount.refl _ _)⟩
@@ -7365,7 +7377,7 @@ the references it parked, one at a time, and the record going:
   reservation is not deleted under it), and the marks of what enters the
   deletion list go (`Marking.unmark`); a marked object the deletion
   reaches but does not yet delete stays marked until it enters the
-  deletion list (`EnvStep.del`): no shared root of `GState.Sees`, though
+  deletion list (`EnvStepP.del`): no shared root of `GState.Sees`, though
   one may reach it; what the discipline keeps of it is `markedHidden`;
 - `release`: an object of a failed record's reservation that no parked
   reference of any record reaches (`GState.AllParkedReach`, the call's
@@ -8046,14 +8058,14 @@ write cutting the last such path is not a step,
 `RefSwapRetained.OnlyPath.not_ok`): that they leave `Q` as `Rely`
 allows is not assumed but follows from the ownership discipline
 (`Discipline`) and the rules of `OtherStep`. -/
-inductive EnvStep (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) :
+inductive EnvStepP (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (hf : Nat → Nat) :
     (Nat → Nat) → (Nat → Nat) → GState → GState → Prop
-  | prim {c p : Nat → Nat} {s s' : GState} : EnvPrim A c p s s' → EnvStep A Ψ Q hf c p s s'
+  | prim {c p : Nat → Nat} {s s' : GState} : EnvPrim A c p s s' → EnvStepP A Ψ Q P hf c p s s'
   | mark {M : List Nat} {s s' : GState} : EnvMark A M s s'.V s'.rd s'.L → s'.held = s.held →
       s'.D = s.D → (∀ x ∈ M, ¬ Q x) → (∀ m ∈ M, ∀ x, s.L.count (.stale m x) = 0) →
       s'.dels = s.dels → s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks →
       (∀ m ∈ M, ∀ o, s.V.heap m = some o → ∀ b ∈ o.2.refs, ¬ s.Marked b) → s'.pend = s.pend →
-      EnvStep A Ψ Q hf (fun _ => 0) (fun _ => 0) s s'
+      EnvStepP A Ψ Q P hf (fun _ => 0) (fun _ => 0) s s'
   | assumed {c p own : Nat → Nat} {s s' : GState} : (∀ q, own q ≤ s.held q) →
       (∀ x, s'.V.heap x ≠ s.V.heap x → s.V.heap x = none ∨ GlobalExclusive s.V.heap s.held own s.L x) →
       s'.held = (fun q => s.held q + p q - c q) → (∀ q, c q ≤ s.held q) → (s.Inv → s'.Inv) →
@@ -8070,9 +8082,9 @@ inductive EnvStep (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Na
         s'.V.LaidOff A (fun a => a ∈ s'.D ∨ ¬ s'.Sees R a) s'.rd) →
       (∀ b ∈ s.V.pending, ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.rd x = s.rd x) →
       s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks → s'.pend = s.pend →
-      EnvStep A Ψ Q hf c p s s'
+      EnvStepP A Ψ Q P hf c p s s'
   | write {c p : Nat → Nat} {s s' : GState} {x : Nat} {o : Obj} {b : ObjBody} :
-      s.V.heap x = some o → SlotWrite o.2 b → x ∉ s.D → ¬ Q x →
+      s.V.heap x = some o → SlotWrite o.2 b → x ∉ s.D → (Q x → P x) →
       (¬ LRetained hf s x ∨ ((∃ size w, o.2 = .sealed .thunk size w) ∧ isUnshared o.1.rc = false ∧
         ∀ y z, 0 < c y → OwnedReach s.V.heap s.L (fun _ => True) (· = y) z →
           ∃ oz, s.V.heap z = some oz ∧ isUnshared oz.1.rc = false ∧ ¬ s.Marked z) ∨
@@ -8086,12 +8098,12 @@ inductive EnvStep (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Na
       WritesOnly s.rd s'.rd x o.extent → (ObjAt A s.rd x o → ObjAt A s'.rd x (o.1, b)) →
       s'.raw = s.raw → s'.resv = s.resv → (s'.rd = s.rd ∨ b ≠ o.2) → s'.marks = s.marks →
       s'.pend = s.pend → ((∃ size v, o.2 = .sealed .ref size v) → ∀ op ∈ s.pend, op.getWord? x = none) →
-      EnvStep A Ψ Q hf c p s s'
+      EnvStepP A Ψ Q P hf c p s s'
   | del {c : Nat → Nat} {s s' : GState} : DelStep A c s s' → s'.raw = s.raw → s'.resv = s.resv →
       s'.marks = s.marks.map (Marking.unmark s'.D) → s'.pend = s.pend →
-      EnvStep A Ψ Q hf c (fun _ => 0) s s'
+      EnvStepP A Ψ Q P hf c (fun _ => 0) s s'
   | alloc {c p : Nat → Nat} {s s' : GState} : AllocStep A c p s s' → s'.marks = s.marks →
-      s'.pend = s.pend → EnvStep A Ψ Q hf c p s s'
+      s'.pend = s.pend → EnvStepP A Ψ Q P hf c p s s'
   | slot {c p : Nat → Nat} {s s' : GState} {y : Nat} {o o' : Obj} :
       s.V.heap y = some o → SlotAct y o s.L o' s'.L c p → y ∉ s.D → ¬ Q y → ¬ LRetained hf s y →
       o.SlotGuard → s'.V = { s.V with heap := s.V.heap.set y o' } →
@@ -8099,14 +8111,21 @@ inductive EnvStep (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Na
       s'.D = s.D → s'.dels = s.dels →
       WritesOnly s.rd s'.rd y o.extent → (ObjAt A s.rd y o → ObjAt A s'.rd y o') →
       s'.raw = s.raw → s'.resv = s.resv → (s'.rd = s.rd ∨ o' ≠ o) → s'.marks = s.marks →
-      s'.pend = s.pend → EnvStep A Ψ Q hf c p s s'
-  | walk {s s' : GState} : MarkSplit A Q s s' → EnvStep A Ψ Q hf (fun _ => 0) (fun _ => 0) s s'
+      s'.pend = s.pend → EnvStepP A Ψ Q P hf c p s s'
+  | walk {s s' : GState} : MarkSplit A Q s s' → EnvStepP A Ψ Q P hf (fun _ => 0) (fun _ => 0) s s'
   | update {c p : Nat → Nat} {s s' : GState} {y : Nat} {o o' : Obj} :
-      UpdateStep A Q c p s s' y o o' → EnvStep A Ψ Q hf c p s s'
-  | cleanup {c : Nat → Nat} {s s' : GState} : MarkCleanup A c s s' → EnvStep A Ψ Q hf c (fun _ => 0) s s'
+      UpdateStep A Q c p s s' y o o' → EnvStepP A Ψ Q P hf c p s s'
+  | cleanup {c : Nat → Nat} {s s' : GState} : MarkCleanup A c s s' → EnvStepP A Ψ Q P hf c (fun _ => 0) s s'
   | pending {c p : Nat → Nat} {s s' : GState} : PendStep A c p s s' →
-      (∀ x w b l, s'.pend.count (.refGet x w b l) ≠ s.pend.count (.refGet x w b l) → ¬ Q x) →
-      EnvStep A Ψ Q hf c p s s'
+      (∀ x w b l, s'.pend.count (.refGet x w b l) ≠ s.pend.count (.refGet x w b l) → Q x → P x) →
+      EnvStepP A Ψ Q P hf c p s s'
+
+/-- **The other threads' steps with no write permission on `Q`**: `EnvStepP`
+at `P = ⊥`, the steps of `EnvStep`'s docstring above (a write's or a get
+window's target outside `Q`: `Q x → False` is `¬ Q x`). -/
+abbrev EnvStep (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) :
+    (Nat → Nat) → (Nat → Nat) → GState → GState → Prop :=
+  EnvStepP A Ψ Q (fun _ => False) hf
 
 theorem EnvStep.inv {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState} (h : EnvStep A Ψ Q hf c p s s')
     (hinv : s.Inv) (hsh : s.DelShape) : s'.Inv := by
@@ -8175,7 +8194,7 @@ theorem MarkCleanup.pend_eq {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A
   | erase _ _ _ _ _ e => subst e; rfl
 
 /-- **Only an operation's own step begins, advances or ends an operation
-in flight**: every `EnvStep` but `EnvStep.pending` (a `PendStep`) keeps
+in flight**: every `EnvStep` but `EnvStepP.pending` (a `PendStep`) keeps
 `GState.pend`, each constructor stating it (a prim's `EnvPrim.pend`, an
 update's `UpdateStep.pend`, a walk's `MarkSplit.pend_eq`, a cleanup's
 `MarkCleanup.pend_eq`). -/
@@ -8191,7 +8210,7 @@ theorem EnvStep.pend_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
 
 /-- **No step opens or keeps a get window on a protected ref** from a state
 with none: only a get's own step changes a window's record, and it
-changes none on `Q` (`EnvStep.pending`'s premise). -/
+changes none on `Q` (`EnvStepP.pending`'s premise). -/
 theorem EnvStep.winNotQ {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Ψ Q hf c p s s') (hq : ∀ x w b l, .refGet x w b l ∈ s.pend → ¬ Q x) :
     ∀ x w b l, .refGet x w b l ∈ s'.pend → ¬ Q x := by
@@ -8529,7 +8548,7 @@ theorem PendStep.ledger {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p 
 of objects outside `Q` alone (a marking's, of what it marks at a count it
 resets, `markMtResets`), `stale`
 entries only from objects being deleted (a deletion's), or a slot
-operation's (`EnvStep.slot`), changing only the `stale` entries of its
+operation's (`EnvStepP.slot`), changing only the `stale` entries of its
 source, one off the deletion list, outside `Q` and not retained, whose
 owning edges after it are at most those before it and the references
 it consumes, the rest of the heap kept; recording skipped increments
@@ -13050,7 +13069,7 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   makes an old object visible that was not (`OwnStepM.visible_back`, `OtherStep.visible_back`): no
   primitive shares an object (`Prim.noNewShared`), and a copy's fresh
   result holds only its source's references; a marking shares only
-  objects with no `stale` slot (`EnvStep.mark`), whose children it
+  objects with no `stale` slot (`EnvStepP.mark`), whose children it
   marks or are shared already (`MarkSet.closed`); an assumed step's
   fresh objects are unshared, or shared with only shared references
   off the deletion list (a compacted region's); a slot write into a shared object stores
@@ -13060,11 +13079,11 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   remaining steps on their sources progress: a slot's give-up, store
   and copy, and a reuse's retag and scalar stores, as slot operations
   on a source off the deletion list, neither of `Q` nor retained, under
-  the runtime's count guard (`EnvStep.slot`, `SlotAct`,
+  the runtime's count guard (`EnvStepP.slot`, `SlotAct`,
   `Obj.SlotGuard`), whose `stale` entries
   change only on a source the other threads reach and the call does not
   see (`OtherStep.staleRule`); and a source's free, a `Prim`. The
-  deletions already running do too (`EnvStep.del`). A marking shares
+  deletions already running do too (`EnvStepP.del`). A marking shares
   only on completion: `EnvMark` as one step, or a split marking's
   `MarkSplit.finish`, publishing objects with no `stale` slot that it
   reserved, none of them visible until then (`reserved`).
@@ -13122,7 +13141,7 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   `stale` edges). Every step keeps it (`EnvStep.sharedClosed`,
   `OwnStepM.sharedClosed`, from `markedShared`).
 Persistent objects of `Q` need nothing: no step changes them. -/
-structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop where
+structure DisciplineP (Q P : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop where
   inv : s.g.Inv
   /-- The call's, the caller's and the markings' parked references are among the
   threads', apart. -/
@@ -13216,10 +13235,10 @@ structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop
   (`Discipline.callReads_at`). -/
   ledgerWF : s.g.LedgerWF
   /-- **No open get window is on a protected ref** (QREF): another thread's
-  get of a ref in `Q` is not a step (`EnvStep.pending`'s premise on the windows
+  get of a ref in `Q` is not a step (`EnvStepP.pending`'s premise on the windows
   a step opens, increments or closes), so none is open at the call's entry
   either, and none opens (`EnvStep.winNotQ`). -/
-  winNotQ : ∀ x w b l, .refGet x w b l ∈ s.g.pend → ¬ Q x := by
+  winNotQ : ∀ x w b l, .refGet x w b l ∈ s.g.pend → Q x → P x := by
     first | (apply GState.winNotQ_of_nil; rfl) | intro _ _ _ _ h; simp at h
   /-- **What a shared object owns is shared** (`GState.SharedClosed`): a shared
   object (multi-threaded or persistent) off the deletion list and no marking's
@@ -13230,6 +13249,12 @@ structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop
   address adopted again at count 1. It holds of the states the modelled steps
   leave (`EnvStep.sharedClosed`, `OwnStepM.sharedClosed`). -/
   sharedClosed : s.g.SharedClosed
+
+/-- **The ownership discipline with no write permission on `Q`**:
+`DisciplineP` at `P = ⊥`, no get window open on an object of `Q`
+(`winNotQ`: `Q x → False` is `¬ Q x`). -/
+abbrev Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop :=
+  DisciplineP Q (fun _ => False) hf s
 
 /-- What an operation in flight reaches the threads reach
 (`GState.PendReach.accessible`). -/
@@ -13304,7 +13329,7 @@ structure OwnRefx (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (hf c
   idle : s.g.CallIdle
   pend : s'.g.pend = s.g.pend
   nonnull : ∃ size v v', o.2 = .sealed .ref size [v] ∧ b = .sealed .ref size [v'] ∧ v ≠ 0 ∧ v' ≠ 0
-  /-- No get window is open on the ref (`EnvStep.write`'s last premise):
+  /-- No get window is open on the ref (`EnvStepP.write`'s last premise):
   an open window's ref holds null, and the exchanged word is not
   (`nonnull`; `GState.PendingWF.noWindow_of_body` derives it in the
   discipline). -/
@@ -13347,7 +13372,7 @@ call takes it:
   primitive, no single-threaded object of `Q` (`stQ`: a retired object
   is single-threaded and is gone);
 - `update`: an in-place update (`UpdateStep`, the step another thread's
-  update is, `EnvStep.update`) of an object outside `Q`, by the call:
+  update is, `EnvStepP.update`) of an object outside `Q`, by the call:
   an exclusive object the call holds beyond what the step consumes
   (`c y < s.mine y`), or a ref or a thunk the call or its caller holds
   (`lean_thunk_get` borrows its thunk, `b_lean_obj_arg`); the call's thread's alone (neither `Accessible`
@@ -13357,7 +13382,7 @@ call takes it:
   lets the call update is outside the `Q` of the call's own steps and in
   that of the other threads' (`GRun.callMut`);
 - `thunk`: a shared thunk's write by the call (`SlotWrite`, the step
-  another thread's is, `EnvStep.write`): `lean_thunk_get_core`'s path on
+  another thread's is, `EnvStepP.write`): `lean_thunk_get_core`'s path on
   a thunk that is not `is_unshared` (a multi-threaded, sticky or
   persistent count), the atomic exchange of `m_closure` with null
   (`SlotWrite.thunkClaim`, the closure's reference the call's) or the
@@ -13380,7 +13405,7 @@ call takes it:
   the other threads until its store (the thunk in their `Q`);
 - `refx`: a shared ref's exchange by the call (`OwnRefx`, its fields; `SlotWrite.ref`, the step
   another thread's exchange of a ref the caller retains is,
-  `EnvStep.write`'s third case): `lean_st_ref_swap`'s atomic path
+  `EnvStepP.write`'s third case): `lean_st_ref_swap`'s atomic path
   (io.cpp:1591, which `Ref.set` is, its result then dropped; the
   `compare_exchange` of a non-null `m_value` for the new word, the old
   word's reference the call's, the new one's the ref's; both words not
@@ -13403,7 +13428,7 @@ call takes it:
   a claimed thunk. A stuck single-threaded ref, which `ref_maybe_mt`
   sends down the atomic path too, is not covered (STREF);
 - `walk`: a step of the call's own `lean_mark_mt`, split as another
-  thread's is (`MarkSplit`, so an `EnvStep.walk` when another call takes
+  thread's is (`MarkSplit`, so an `EnvStepP.walk` when another call takes
   it): its start, an iteration or its finish on the call's own record
   (`Marking.byCall`), the other threads' records kept; at most one record
   is the call's after it (before it, at a state of the discipline,
@@ -13626,7 +13651,7 @@ discipline's rules for it:
   one, reached through the globals, included);
 - a single-threaded object it changes is not one the call or its
   caller holds;
-- a slot write (`EnvStep.write`, relative to the caller's `hf`) writes
+- a slot write (`EnvStepP.write`, relative to the caller's `hf`) writes
   no object of `Q`, and none the caller retains but a shared thunk,
   whose claim and publication another thread may make while the caller
   waits on it, what it publishes there shared throughout (a thunk the
@@ -13640,7 +13665,7 @@ discipline's rules for it:
   object is the call's thread's: what hangs by owning edges from a
   shared object is shared once a marking completes (`lean_mark_mt`
   marks what it reaches, and a shared object's slot takes only marked
-  values, `EnvStep.write`), so a visible unshared object is reached
+  values, `EnvStepP.write`), so a visible unshared object is reached
   from the call's or the caller's references through unshared objects,
   which no other thread writes, nor do the caller's suspended frames.
   A marking paused part way (`object.cpp` 689-702, a parent's `m_rc`
@@ -13649,7 +13674,7 @@ discipline's rules for it:
   shared root, and what a marking reserves is not visible
   (`Discipline.reserved`) nor written by another step
   (`OtherStep.reserved`), so the rule stands at every pause. (A write into a shared object stores only shared
-  references, which are visible, by `EnvStep.write`'s publication
+  references, which are visible, by `EnvStepP.write`'s publication
   rule; no other step adds a reference to an object it keeps, but an
   assumed step's, to an object another thread holds exclusively, which
   is not visible.) This keeps the call from coming to see a `stale`
@@ -13662,7 +13687,7 @@ discipline's rules for it:
   reached only through that thread's unshared objects (`SlotAct`, the
   discipline's `staleSource`).
 - an edge writer's destination, but by its writer's own step
-  (`PendStep`, through `EnvStep.pending`), keeps its references, its
+  (`PendStep`, through `EnvStepP.pending`), keeps its references, its
   deletion and reservation status and its `stale` entries
   (`writerFrame`), and its heap entry and every byte of its storage by the
   access rule (`OtherStep.writer_unchanged`); the writer's lenders' objects
@@ -13675,10 +13700,10 @@ references, and an assumed step's exclusive ones, are among all the
 other threads'). That only over-approximates them: each step of one
 thread, from what it holds and reaches (`Accessible.of_thread`,
 `GlobalExclusive.accessible`), is such a step. -/
-structure OtherStep (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf c p : Nat → Nat) (s s' : RunState) :
+structure OtherStepP (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (hf c p : Nat → Nat) (s s' : RunState) :
     Prop where
   /-- The modelled step of the other threads. -/
-  step : EnvStep A Ψ Q hf c p s.g s'.g
+  step : EnvStepP A Ψ Q P hf c p s.g s'.g
   /-- It consumes none of the call's references, nor the caller's, nor any a marking
   parks after it (a reference it consumes that was parked is one a failed marking's
   cleanup spends, `MarkCleanup`, which parks it no more). -/
@@ -13791,6 +13816,12 @@ structure OtherStep (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf c 
   Its count may move, but for a persistent one. -/
   pendFrame : GState.PendKept s.g s'.g
 
+/-- **The other threads' steps with no write permission on `Q`**:
+`OtherStepP` at `P = ⊥` (its step an `EnvStep`). -/
+abbrev OtherStep (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf c p : Nat → Nat)
+    (s s' : RunState) : Prop :=
+  OtherStepP A Ψ Q (fun _ => False) hf c p s s'
+
 /-- With no marking in progress before or after a step, nothing is parked:
 `OtherStep.notCall` is that the step consumes none of the call's
 references, nor the caller's. -/
@@ -13854,7 +13885,7 @@ theorem OtherStep.staleRule_of {hf : Nat → Nat} {s s' : RunState}
 /-- The call's own step as a step of another thread: each kind is an
 `EnvStep` of that kind, relative to the same protected objects and
 frame, under the same retention policy (the call's own ref exchange,
-`OwnStepM.refx`, asks `RefSwapOK` at it, as `EnvStep.write`'s third case
+`OwnStepM.refx`, asks `RefSwapOK` at it, as `EnvStepP.write`'s third case
 does). It
 is not one of another call's: that call's protected objects and frame
 are its own. -/
@@ -17019,7 +17050,7 @@ theorem MarkSplit.pendPublic {hf : Nat → Nat} {s s' : RunState} (hw : MarkSpli
   have hx0 : s.g.PendReach x :=
     (hw.reach_back hx).trans_roots fun r hr => .root ((GState.pendRoot_of_eq hw.pend_eq r).1 hr)
   refine ⟨fun hm => ?_, fun hr => ?_⟩
-  · rcases (EnvStep.walk (Ψ := []) (hf := hf) hw).marked_back hm with h | h
+  · rcases (EnvStepP.walk (Ψ := []) (hf := hf) hw).marked_back hm with h | h
     · exact (hpp x hx0).1 h
     · exact (hpp x hx0).2 h
   · rcases hw.parking with ⟨-, hr1⟩ | ⟨i, r, -, -, hr2, -⟩

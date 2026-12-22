@@ -421,7 +421,7 @@ end Frames
 /-- **Another thread's modelled step changes no `stale` entry from an
 object of `Q` or one the caller retains, off the deletion list, that
 survives it**: its ledger is a `LedgerStepD` whose new `stale` entry is
-from an object being deleted, or a slot operation's (`EnvStep.slot`),
+from an object being deleted, or a slot operation's (`EnvStepP.slot`),
 whose `stale` entries change only on a source neither of `Q` nor
 retained (`EnvStep.ledger`). -/
 theorem EnvStep.stale_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}

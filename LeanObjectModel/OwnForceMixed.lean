@@ -55,18 +55,18 @@ theorem EnvStep.mono {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
   | assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 =>
     exact .assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20
   | write h1 h2 h3 h4 h5 =>
-    apply EnvStep.write h1 h2 h3 (fun hq => h4 (hQ _ hq)) (h5.imp_right (Or.imp_right (RefSwapOK.mono
+    apply EnvStepP.write h1 h2 h3 (fun hq => h4 (hQ _ hq)) (h5.imp_right (Or.imp_right (RefSwapOK.mono
       fun P R hm => by
         rcases List.mem_cons.mp hm with e | hm
         · cases e; exact ⟨Q', List.mem_cons_self .., hQ⟩
         · exact ⟨P, .tail _ hm, fun _ h => h⟩))) <;> assumption
-  | del => apply EnvStep.del <;> assumption
-  | alloc => apply EnvStep.alloc <;> assumption
+  | del => apply EnvStepP.del <;> assumption
+  | alloc => apply EnvStepP.alloc <;> assumption
   | slot h1 h2 h3 h4 =>
-    apply EnvStep.slot h1 h2 h3 (fun hq => h4 (hQ _ hq)) <;> assumption
+    apply EnvStepP.slot h1 h2 h3 (fun hq => h4 (hQ _ hq)) <;> assumption
   | walk h => exact .walk (h.mono hQ)
   | update h => exact .update (h.mono hQ)
-  | cleanup => apply EnvStep.cleanup <;> assumption
+  | cleanup => apply EnvStepP.cleanup <;> assumption
   | pending h hq => exact .pending h fun x w b l hc hx => hq x w b l hc (hQ x hx)
 
 /-- **Another thread's step for the protected objects `Q'` is one for

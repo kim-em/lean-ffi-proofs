@@ -43,7 +43,7 @@ store rule (`Persistent`); another thread's `lean_mark_mt` with a
 sticky reset, its ledger's correction, and the discipline's clause on
 corrections of `Q` (`Reset`); another thread's `Ref.set` (`lean_st_ref_swap`) on a
 persistent global ref unrelated to the protected box, an
-`EnvStep.write` and a `Rely` step, its publication premise, and a
+`EnvStepP.write` and a `Rely` step, its publication premise, and a
 same-pointer swap's per-slot transfers (`RefSet`); the slot lifecycles,
 and a pending task outside the invariant; and the call's own steps
 reaching only what it holds (`OwnReach`).
@@ -1251,7 +1251,7 @@ end Reset
 An object frozen at `LEAN_RC_STICKY` (raw count `0x70000000`) whose
 holders hold one reference more than the count says: another thread's
 `lean_inc` skipped at the frozen count (`skippedInc`). A quiescent
-`lean_mark_persistent` (`EnvStep.mark`, `EnvMark.markPersistent`)
+`lean_mark_persistent` (`EnvStepP.mark`, `EnvMark.markPersistent`)
 rewrites the count to 0 and keeps the ledger, so the `skippedInc` entry
 survives at a persistent count. That state is still `LedgerWF`
 (`EnvStep.ledgerWF`), because 0 has no logical count. This is why
@@ -1402,7 +1402,7 @@ protects it. A persistent global `IO.Ref` `g` (`0x100`, count 0) holds a
 tagged scalar; another thread owns a multi-threaded object `v` (`0x80`)
 and runs `Ref.set g v` (`lean_st_ref_swap(g, v)`, the old scalar
 discarded): `g`'s slot becomes `v`, the thread's
-reference to `v` stored (consumed). That is an `EnvStep.write` obeying
+reference to `v` stored (consumed). That is an `EnvStepP.write` obeying
 `OtherStep`'s rules (`g` is reached through the globals, `v` from the
 thread's reference), and the step is a `Rely` step on `b`. -/
 
@@ -1657,7 +1657,7 @@ end RefSet
 
 As `RefSet`, but `g` (`0x100`) is a multi-threaded ref the caller holds
 through its frame (`hf`), and another thread holds a second reference
-to it: the caller retains `g`, so the step is not `EnvStep.write`'s
+to it: the caller retains `g`, so the step is not `EnvStepP.write`'s
 first case (`¬ Retained`). The frame retains the protected box directly,
 so the exchange keeps what it retains and is `RefSwapOK`, and the step
 keeps the discipline (`OtherStep.discipline`). Whether a swap that takes
@@ -1706,7 +1706,7 @@ theorem held_eq (y : Nat) : heldOf hl y =
       · simp [heldOf, hl, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2, beq_false_of_ne h3,
           h1, h2, h3]
 
-/-- The caller retains `g`: the first case of `EnvStep.write` is closed. -/
+/-- The caller retains `g`: the first case of `EnvStepP.write` is closed. -/
 theorem retained : Retained hf s.g 0x100 := .root (by decide)
 
 theorem heap_ne {x : Nat} (h : s'.g.V.heap x ≠ s.g.V.heap x) : x = 0x100 :=
@@ -2330,7 +2330,7 @@ theorem run {rd : ByteReader} (hV : V₀.WF A rd) :
   have hinv₁ := (start rd hV).inv hinv₀ hsh₀
   have hsh₁ := (start rd hV).shape hinv₀ hsh₀
   have hsh₂ := (scan rd hV).shape hinv₁ hsh₁
-  have hsh₃ := (EnvStep.prim (Ψ := []) (Q := Q) (hf := caller) (envPrim₃ hV)).shape (Ψ := []) (inv₂ hV) hsh₂
+  have hsh₃ := (EnvStepP.prim (Ψ := []) (Q := Q) (hf := caller) (envPrim₃ hV)).shape (Ψ := []) (inv₂ hV) hsh₂
   have hinv₄ := (free rd hV).inv (inv₃ hV) hsh₃
   have hsh₄ := (free rd hV).shape (inv₃ hV) hsh₃
   have hl₀ : (s₀ rd).g.V.LaidOff A (fun _ => True) (s₀ rd).g.rd := hV.laid.laidOff
@@ -2617,7 +2617,7 @@ end PushPop
 
 /-! ## Another thread's allocation lifecycle
 
-Non-vacuity of `AllocStep` (`EnvStep.alloc`): from an empty heap,
+Non-vacuity of `AllocStep` (`EnvStepP.alloc`): from an empty heap,
 another thread allocates a block (`mi_malloc`, its storage token in
 `raw`), initializes its bytes, adopts the object `C` there (the
 thread's one reference to it), reserves a zero-byte block (`resv`) and
@@ -3080,7 +3080,7 @@ example : ∃ rd tr c p d, ARun (OwnStep A [] (fun _ => False) (fun _ => 0))
 
 end AllocLifecycle
 
-/-! ## Another thread's slot completion on a stale source (`EnvStep.slot`)
+/-! ## Another thread's slot completion on a stale source (`EnvStepP.slot`)
 
 The caller holds a multi-threaded box `b` (at `0x40`) and protects it.
 Another thread holds a single-threaded constructor `y` (at `0x100`)

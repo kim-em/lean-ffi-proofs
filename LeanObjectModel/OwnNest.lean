@@ -146,12 +146,12 @@ theorem EnvStep.frame_mono {Ψ' : RetPolicy} {Q Q' : Nat → Prop} {hf hf' c p :
   | assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20 =>
     exact .assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20
   | write h1 h2 h3 h4 h5 =>
-    apply EnvStep.write h1 h2 h3 (fun hq => h4 (hQ _ hq)) (h5.imp (fun h hr => h (LRetained.mono hle hr)) (Or.imp_right (RefSwapOK.mono hs))) <;>
+    apply EnvStepP.write h1 h2 h3 (fun hq => h4 (hQ _ hq)) (h5.imp (fun h hr => h (LRetained.mono hle hr)) (Or.imp_right (RefSwapOK.mono hs))) <;>
       assumption
   | del h1 h2 h3 h4 h5 => exact .del h1 h2 h3 h4 h5
   | alloc h h' h'' => exact .alloc h h' h''
   | slot h1 h2 h3 h4 h5 =>
-    apply EnvStep.slot h1 h2 h3 (fun hq => h4 (hQ _ hq)) (fun hr => h5 (LRetained.mono hle hr)) <;>
+    apply EnvStepP.slot h1 h2 h3 (fun hq => h4 (hQ _ hq)) (fun hr => h5 (LRetained.mono hle hr)) <;>
       assumption
   | walk h =>
     -- a split marking's step names `Q` in what it reserves: fewer protected objects, fewer

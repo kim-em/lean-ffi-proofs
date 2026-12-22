@@ -359,7 +359,7 @@ state the walk skips `S`, marks `C` and finishes, publishing `R` and `C`.
 While paused, `R` (shared by count) is not what the empty references see
 (`GState.Sees`: no marked object is a shared root, and nothing reaches
 `R` from `S`), and no `EnvStep` gains a slot to `R` in a shared object
-(`EnvStep.shares`, from `EnvStep.write`'s and the other sharing kinds'
+(`EnvStep.shares`, from `EnvStepP.write`'s and the other sharing kinds'
 premises). Once finished, `R` is a shared root of `GState.Sees`. -/
 theorem resume : ∃ rd rd' rd₂ rd₃, MarkSplit A Q (sp0 rd) (sp1 rd) ∧
     MarkSplit A Q (sp1 rd) (sp2 rd') ∧ MarkSplit A Q (sp2 rd') (sp3 rd₂) ∧

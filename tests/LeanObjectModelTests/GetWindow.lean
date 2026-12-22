@@ -15,7 +15,7 @@ on `g` has exchanged the slot with null and not yet stored the word back
 - In the heap the frame no longer reaches the box (`not_retained_w`), but
   reading the window's ref as holding its saved word (`GState.logHeap`) it
   does (`lretained_w`, `stable_w`): the path survives the window.
-- No other thread's slot write of `g` is an `EnvStep.write` while the
+- No other thread's slot write of `g` is an `EnvStepP.write` while the
   window is open (`write_blocked`: the runtime's other ref primitives spin).
 - The word the window saves is shared, derived from the shared closure
   before the opening (`s_word_shared`), so the opening, which asks
@@ -25,7 +25,7 @@ on `g` has exchanged the slot with null and not yet stored the word back
   (`otherD`), and `OtherStep.discipline` derives the window's word shared
   from `sharedClosed` (`discD'`).
 - A second window on `g` is not well formed (`two_windows`), and a
-  window opened on a protected ref is not an `EnvStep.pending`
+  window opened on a protected ref is not an `EnvStepP.pending`
   (`protected_excluded`: QREF).
 -/
 
@@ -95,7 +95,7 @@ window's ref with its word. -/
 theorem stable_w : StableReach hf w 0x40 :=
   .edge (y := 0x100) (.root (by decide)) (LeanHeap.stable_eq_some w_log) (by decide) trivial
 
-/-- **No slot write of `g` while the window is open**: `EnvStep.write`'s
+/-- **No slot write of `g` while the window is open**: `EnvStepP.write`'s
 last premise fails for it. -/
 theorem write_blocked :
     ¬ ((∃ size v, g0.2 = .sealed .ref size v) → ∀ op ∈ w.pend, op.getWord? 0x100 = none) :=
@@ -112,7 +112,7 @@ theorem two_windows : ¬ (PendingOp.refGet 0x100 0x40 false (.parked 0x100)).OK 
   omega
 
 /-- **QREF**: with `g` protected, the window's opening, from `s` to `w`,
-fails `EnvStep.pending`'s premise on the windows a step changes. -/
+fails `EnvStepP.pending`'s premise on the windows a step changes. -/
 theorem protected_excluded :
     ¬ ∀ x v b l, w.pend.count (.refGet x v b l) ≠ s.pend.count (.refGet x v b l) → ¬ (x = 0x100) :=
   fun h => h 0x100 0x40 false (.parked 0x100) (by decide) rfl

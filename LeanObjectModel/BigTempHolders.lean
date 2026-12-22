@@ -113,7 +113,7 @@ theorem LedgerStep.newPos {R : Nat → Prop} {L L' : List InFlight} {H' : LeanHe
 
 /-- Another thread's step adds, about an object at the count 1 it leaves
 unchanged, no non-`stale` entry but positive corrections (a marking's
-steps, `EnvStep.mark` and `EnvStep.walk`, write a count they mark, so
+steps, `EnvStepP.mark` and `EnvStepP.walk`, write a count they mark, so
 such an object is not among them). An edge writer's step, for an
 object to which no object has an edge but `stale` ones (`hu`) and none
 gains one (`hng`), adds none either: a store would add the edge, and a

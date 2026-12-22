@@ -96,7 +96,7 @@ rest of the call. A marking resets no frozen count by `lean_mark_mt`
 `lean_mark_persistent` writes 0 over any count it marks, a frozen one
 included; a window with that write fails the first clause, and in the
 whole-primitive model a marking marks no protected object
-(`EnvStep.mark`).
+(`EnvStepP.mark`).
 
 At a live count, where that assumption fails, `BigTempLive.lean` records
 what each temporary step did instead, and erases up to the residue a

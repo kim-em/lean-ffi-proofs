@@ -20,15 +20,15 @@ thunk (`is_unshared` false: a multi-threaded count above
    marking, `MarkMtCall.realize_ret`) and stores it in `m_value`
    (`OwnStepM.thunk`, its publication `SlotWrite.thunkValue`);
 3. a thread that reads a null closure waits until `m_value` is non-null
-   (another thread's publication, `EnvStep.write`), then reads it.
+   (another thread's publication, `EnvStepP.write`), then reads it.
 
 The winner's thunk stays protected for the whole run (`Q t`, lent by the
 caller's frame, `1 ≤ hf t`), outside the protected objects of the call's
 own steps, as in `ThunkForce.ownRun`: no other thread's step changes its
-slots (`EnvStep.write`, `EnvStep.slot` and `UpdateStep` ask `¬ Q`), and
+slots (`EnvStepP.write`, `EnvStepP.slot` and `UpdateStep` ask `¬ Q`), and
 its count moves only as `RelyCount` allows another thread's increments
 and drops of a multi-threaded count. A waiter's thunk is not protected:
-another thread publishes it (`EnvStep.write` on a shared thunk the
+another thread publishes it (`EnvStepP.write` on a shared thunk the
 caller retains).
 
 - `OwnStepM.thunkClaimShared`, `OwnStepM.thunkValueShared`: the claim and
@@ -622,7 +622,7 @@ shared during the application takes a mixed path. With the thunk
 protected through the application, as `ThunkForce.ownRun` and
 `ThunkForceShared.winnerRun` run it, no step shares it: another
 thread's leaves a protected unshared object as it is
-(`Discipline.owned`; its marking marks nothing protected, `EnvStep.mark`,
+(`Discipline.owned`; its marking marks nothing protected, `EnvStepP.mark`,
 `MarkSplit`), and the call's own marking reserves nothing protected
 (`Discipline.reserved`). The runtime can share it there: the closure's
 code may reach the thunk through a ref the program stored it in after
@@ -721,14 +721,14 @@ theorem ThunkForceShared.mixedRun {Q : Nat → Prop} {hf : Nat → Nat} (σ : Ru
 /-- **A waiter's run** (`lean_thunk_get_core`'s loser, object.cpp:572-581):
 its exchange read a null closure, which changes nothing (a stutter, no
 step), and it spins until `m_value` is non-null: the other threads'
-steps alone, among which one publishes the value (`EnvStep.write` on a
+steps alone, among which one publishes the value (`EnvStepP.write` on a
 shared thunk the caller retains, the thunk unprotected). At the end it
 reads the published value (`ThunkGet`), borrowed, holding what it held,
 with the discipline kept (`GRun.call`, the run read as one of the
 call's with no step of its own; `GRun.laid` keeps the bytes' layout the
 same way).
 Which thread published, and whether it was the claimant, the model does
-not ask: `EnvStep.write` lets any other thread write a shared thunk's
+not ask: `EnvStepP.write` lets any other thread write a shared thunk's
 slot outside `Q`, an over-approximation of the runtime's (where only
 the thread that exchanged the closure out stores the value). -/
 theorem ThunkForceShared.waiterRun {Q : Nat → Prop} {hf c p : Nat → Nat} {σ σ' : RunState}
