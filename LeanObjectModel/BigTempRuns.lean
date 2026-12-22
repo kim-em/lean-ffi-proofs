@@ -106,7 +106,7 @@ theorem SharedBig.tempRun {E : RuntimeEnv A} {s₀ s : RunState} {S₀ S : List 
     (hr : r ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd r ∧ s.g.V.CountApart r ∧ CallAccessible hf s r ∧
       (Q r → ∀ o, s.g.V.heap r = some o → o.1.rc ≤ 0)) :
     ∃ L', TempRun A Q hf a s₀ S₀ n₀ log S n
-      ⟨⟨V', rd', fun q => s.g.held q + single r q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩,
+      ⟨⟨V', rd', fun q => s.g.held q + single r q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
         fun q => s.mine q + single r q, s.mineTok, s.hfTok⟩ := by
   obtain ⟨L', hrun⟩ := SharedBig.ownRun (Q := fun x => Q x ∨ x ∈ S) (hf := hf)
     (env := OtherStep A Q hf) s h hinv hidle
@@ -130,7 +130,7 @@ theorem BigResult.tempRun {E : RuntimeEnv A} {small : Prop} [Decidable small] {w
     ∃ (p : Nat → Nat) (L' : List InFlight) (mt : Nat × Nat → Prop),
       (small → r = w ∧ p = fun _ => 0) ∧ (¬ small → p = single r) ∧
       TempRun A Q hf a s₀ S₀ n₀ log S n
-        ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩,
+        ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
           fun q => s.mine q + p q, mt, s.hfTok⟩ := by
   obtain ⟨p, L', mt, h1, h2, -, -, hrun⟩ :=
     BigResult.ownRun (Q := fun x => Q x ∨ x ∈ S) (hf := hf) (env := OtherStep A Q hf) s h hE
@@ -168,7 +168,7 @@ theorem BigResult.tempBoundary {E : RuntimeEnv A} {small : Prop} [Decidable smal
       s.g.V.CountApart r ∧ CallAccessible hf s r ∧ (Q r → ∀ o, s.g.V.heap r = some o → o.1.rc ≤ 0)) :
     ∃ (p : Nat → Nat) (L' : List InFlight) (mt : Nat × Nat → Prop),
       (small → r = w ∧ p = fun _ => 0) ∧ (¬ small → p = single r) ∧
-      let s₁ : RunState := ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩,
+      let s₁ : RunState := ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
         fun q => s.mine q + p q, mt, s.hfTok⟩
       TempRun A Q hf a s₀ [] 0 l₁ S n s₁ ∧
       ∀ (s₂ : RunState) (S₂ : List Nat) (n₂ : Nat) (l₂ : List (Bool × Int)),

@@ -141,7 +141,7 @@ theorem OwnStep.thunkClaim {Q : Nat → Prop} {hf : Nat → Nat} (σ : RunState)
       consumed_le := fun _ => Nat.zero_le _,
       recv := (by have := hd.held_ge t; show 0 < σ.g.held t; omega), view := rfl,
       held := (by funext q; simp [RunState.thunkClaim]), ledger := rfl, D := rfl, dels := rfl,
-      raw := rfl, resv := rfl, marks := rfl,
+      raw := rfl, resv := rfl, marks := rfl, pend := rfl,
       writes := fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega),
       objAt := fun _ => hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX,
       padded := fun _ objs sc h => (by cases h) }
@@ -173,7 +173,7 @@ theorem OwnStep.thunkValue {Q : Nat → Prop} {hf : Nat → Nat} (u : RunState) 
       consumed_le := fun q => Nat.le_trans (hm q) (Nat.le_trans (Nat.le_add_right _ _) (hd.held_ge q)),
       recv := (by have := hd.held_ge t; have := hm t; omega),
       view := rfl, held := (by funext q; simp [RunState.thunkStore]), ledger := rfl, D := rfl,
-      dels := rfl, raw := rfl, resv := rfl, marks := rfl,
+      dels := rfl, raw := rfl, resv := rfl, marks := rfl, pend := rfl,
       writes := fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega),
       objAt := fun _ => hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX,
       padded := fun _ objs sc h => (by cases h) }
@@ -389,11 +389,11 @@ theorem OwnStep.incRun {Q : Nat → Prop} {hf : Nat → Nat}
   rw [ho] at ho₂; cases ho₂
   let s₁ : RunState := ⟨⟨V', rd', fun q => s.g.held q + (if q = w then 1 else 0),
     s.g.L ++ List.replicate (incSkipped o.1.rc 1) (.skippedInc w), s.g.D, s.g.dels, s.g.raw,
-    s.g.resv, s.g.marks⟩, fun q => s.mine q + (if q = w then 1 else 0), s.mineTok, s.hfTok⟩
+    s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + (if q = w then 1 else 0), s.mineTok, s.hfTok⟩
   have hinv₁ : s₁.g.Inv := by simpa [GState.Inv] using hG
   have hst₁ : OwnStep A Q hf (fun _ => 0) (fun q => if q = w then 1 else 0) s s₁ :=
     OwnPrimStep.ownStep ⟨⟨.incRefN hD ho hrr ⟨o, ho, hok, hrr, hbytes, hhdr, fun _ => hca⟩
-        (fun _ _ _ => hca) (by decide) hinc, rfl, rfl, hinv₁, rfl, rfl, rfl, rfl⟩,
+        (fun _ _ _ => hca) (by decide) hinc, rfl, rfl, hinv₁, rfl, rfl, rfl, rfl, rfl⟩,
       fun x ox hq hx hpos => by
         by_cases e : x = w
         · subst e; rw [ho] at hx; cases hx; exact absurd (hQ hq o ho) (by omega)

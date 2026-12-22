@@ -318,13 +318,13 @@ theorem OwnStep.mono {Q Q' : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
   cases h with
   | prim step stQ consumed mine access mineTok hfTok idle =>
     exact .prim step (fun x o hx => stQ x o (hQ x hx)) consumed mine access mineTok hfTok idle
-  | alloc step consumed mine others mineTok hfTok reads stQ marks idle =>
+  | alloc step consumed mine others mineTok hfTok reads stQ marks idle pend =>
     exact .alloc step consumed mine others mineTok hfTok reads (fun x o hx => stQ x o (hQ x hx))
-      marks idle
+      marks idle pend
   | update step own priv consumed mine mineTok hfTok idle =>
     exact .update (step.mono hQ) own priv consumed mine mineTok hfTok idle
-  | walk step others calls one mine mineTok hfTok c0 p0 =>
-    exact .walk (step.mono hQ) others calls one mine mineTok hfTok c0 p0
+  | walk step others calls one mine mineTok hfTok c0 p0 pend =>
+    exact .walk (step.mono hQ) others calls one mine mineTok hfTok c0 p0 pend
 
 /-- **The call's own step that consumes no reference keeps every
 allocated object of `Q` it produces no reference to**: a primitive's
