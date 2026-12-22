@@ -293,4 +293,242 @@ theorem GRun.nest {Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a :
   have := h.resume (fun _ h => h) (hd.callee ha hcom) rfl
   rwa [RunState.resume_callee ha] at this
 
+/-! ## Applications through a closure
+
+The calls that run a closure's code, as one run of the caller's: the
+contract's own run up to the code call (`ReleaseClosure.ownRun`,
+`OverCall.ownRun`), the code's run nested (`GRun.nest`), and for an
+over-application `OverReturn`'s run from the resumed state
+(`OverReturn.ownRun`). No `CodeSpec` gives a `GRun`, so the code's run
+is a hypothesis, from the state the contract's run reaches, which the
+lemmas expose (its view and bytes the contract's, the discipline and
+the layout there). -/
+
+/-- Along a run of the call's own steps, from a state of the discipline,
+no pending increment begins or ends, and what the threads hold beyond
+the call moves by nothing. -/
+theorem GRun.ownPending {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (OwnStep A Q hf) (fun _ _ _ _ => False) c p s s') (hd : Discipline Q hf s) (q : Nat) :
+    s'.g.L.count (.incPending q) = s.g.L.count (.incPending q) ∧
+      s'.g.held q + s.mine q = s.g.held q + s'.mine q := by
+  induction h with
+  | done => exact ⟨rfl, rfl⟩
+  | own hs _ ih =>
+    have hF := hs.facts hd.inv
+    obtain ⟨h1, h2⟩ := ih (hs.discipline hd).2.1
+    have hc := hF.consumed q
+    have hge := hd.held_ge q
+    refine ⟨by rw [h1, (hF.ledger fun _ => True).incPending], ?_⟩
+    rw [hF.held, hF.mine] at h2; simp only at h2; omega
+  | env hs => exact hs.elim
+
+/-- A run of the call's own steps keeps the call's references to the
+protected objects committed. -/
+theorem GRun.ownCommitted {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (OwnStep A Q hf) (fun _ _ _ _ => False) c p s s') (hd : Discipline Q hf s) {q : Nat}
+    (hq : s.mine q + hf q + s.g.L.count (.incPending q) ≤ s.g.held q) :
+    s'.mine q + hf q + s'.g.L.count (.incPending q) ≤ s'.g.held q := by
+  obtain ⟨h1, h2⟩ := h.ownPending hd q
+  rw [h1]; omega
+
+/-- **The saturated application as one run of the caller's**
+(`lean_apply_*`'s saturated arm, `ApplyAux`'s `.exact`): the closure `f`
+released (`ReleaseClosure.ownRun`, with its domains derived where they
+run, but what it asks at the start), then the code called with the fixed
+arguments followed by the arguments. From a laid-out state of the
+discipline in which the call holds `f` and the arguments, and its
+references to the protected objects are committed (`hcom`: the code
+runs with the call's kept references in its frame, whose references to
+protected objects its discipline asks to be committed; this can fail, a
+protected object the caller's frame does not hold, held once by the
+call with a pending increment, `hf q = 0`, `mine q = held q = 1`): the
+release's run reaches the state `s₁` at which the code is called (view
+`V₁` and bytes `rd₁`, the contract's; the call holding the fixed
+arguments' references instead of `f`'s), of the discipline and laid
+out; and every run of the code from its entry there
+(`s₁.callee (argRefs (fixed ++ args))`, with its frame,
+`s₁.calleeHf hf _`) is, after the release's, a run of the caller's to
+the code's end seen from the caller, where the caller holds the code's
+references and those it kept (`f`'s and the arguments' gone). -/
+theorem ReleaseClosure.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {f fn ar : Nat}
+    {hdr : ObjHdr} {fixed args : List Nat} {V₁ : AllocView} {rd₁ : ByteReader}
+    (h : ReleaseClosure f s.g.V s.g.rd V₁ rd₁) (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
+    (hd : Discipline Q hf s) (hl : s.Laid A hf)
+    (hargs : ∀ q, argRefs args q + single f q ≤ s.mine q)
+    (hcom : ∀ q, Q q → 0 < s.mine q →
+      s.mine q + hf q + s.g.L.count (.incPending q) ≤ s.g.held q)
+    (hex : hdr.rc = 1 → StaleOnly s.g.L f ∧ AllocBacked s.g.V f (hdr, .closure fn ar fixed) ∧ ¬ Q f)
+    (hsh : hdr.rc ≠ 1 →
+      (∀ w ∈ (ObjBody.closure fn ar fixed).refs, Q w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0) ∧
+      (∀ x ∈ s.g.L, ∀ c, DropExhausts (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f c →
+        x.target = c → x.src.isSome) ∧
+      (∀ c, DropExhausts (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f c →
+        ∀ oc, s.g.V.heap c = some oc → AllocBacked s.g.V c oc ∧ (c ≠ f → Packable c) ∧
+          ∀ size fs, oc.2 ≠ .sealed .task size fs ∧ oc.2 ≠ .sealed .external size fs) ∧
+      ∀ x ox, Q x → s.g.V.heap x = some ox → 0 < ox.1.rc → V₁.heap x = s.g.V.heap x) :
+    ∃ s₁ : RunState, s₁.g.V = V₁ ∧ s₁.g.rd = rd₁ ∧
+      s₁.mine = (fun q => s.mine q + argRefs fixed q - single f q) ∧
+      s₁.mineTok = s.mineTok ∧ s₁.hfTok = s.hfTok ∧ Discipline Q hf s₁ ∧ s₁.Laid A hf ∧
+      GRun (OwnStep A Q hf) (OtherStep A Q hf) (single f) (argRefs fixed) s s₁ ∧
+      ∀ {c p : Nat → Nat} {t : RunState},
+        GRun (OwnStep A Q (s₁.calleeHf hf (argRefs (fixed ++ args))))
+          (OtherStep A Q (s₁.calleeHf hf (argRefs (fixed ++ args)))) c p
+          (s₁.callee (argRefs (fixed ++ args))) t →
+        GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun q => single f q + c q)
+          (fun q => argRefs fixed q + p q) s (s₁.resume (argRefs (fixed ++ args)) t) ∧
+        (s₁.resume (argRefs (fixed ++ args)) t).mine =
+          fun q => t.mine q + (s.mine q - single f q - argRefs args q) := by
+  have hf1 : 1 ≤ s.mine f := by have := hargs f; simp at this; omega
+  obtain ⟨o, ho', -, L', hrun⟩ := ReleaseClosure.ownRun (env := fun _ _ _ _ => False) s h hd hl hf1
+    (fun o ho' h1 => by rw [ho] at ho'; cases ho'; exact hex h1)
+    (fun o ho' h1 => by rw [ho] at ho'; cases ho'; exact hsh h1)
+  rw [ho] at ho'; cases ho'
+  have hR : ∀ q, (ObjBody.closure fn ar fixed).refs.count q = argRefs fixed q :=
+    closure_refs_argRefs fn ar fixed
+  have hr' := hrun.ofOwn (env := OtherStep A Q hf)
+  have hd₁ := (hr'.call hd).1
+  refine ⟨⟨⟨V₁, rd₁, fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - single f q,
+    L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
+    fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, s.mineTok, s.hfTok⟩,
+    rfl, rfl, funext fun q => by simp only [hR], rfl, rfl, hd₁, hr'.laid hd hl,
+    hr'.cast (fun _ => rfl) hR, fun {c p t} hcal => ?_⟩
+  have ha : ∀ q, argRefs (fixed ++ args) q ≤ s.mine q + (ObjBody.closure fn ar fixed).refs.count q -
+      single f q := fun q => by
+    rw [argRefs_append, hR]; have := hargs q; omega
+  have hcom₁ := fun q (hq : Q q) (hpos : 0 < s.mine q + (ObjBody.closure fn ar fixed).refs.count q -
+      single f q - argRefs (fixed ++ args) q) =>
+    hrun.ownCommitted hd (hcom q hq (by rw [argRefs_append, hR] at hpos; omega))
+  have hnest := GRun.nest hd₁ ha hcom₁ hcal
+  refine ⟨(hr'.append hnest).cast (fun _ => rfl) (fun q => by rw [hR]), ?_⟩
+  funext q
+  simp only [RunState.resume]
+  rw [argRefs_append, hR]; have := hargs q; omega
+
+theorem argRefs_take_le (l : List Nat) (k q : Nat) : argRefs (l.take k) q ≤ argRefs l q := by
+  have := argRefs_append (l.take k) (l.drop k) q
+  rw [List.take_append_drop] at this; omega
+
+/-- **An over-application as one run of the caller's** (`ApplyAux`'s
+`.over`: `lean_apply_m`'s release first, `releaseFirst`, or
+`apply_oversat`'s retirement or increments): `OverCall`'s run
+(`OverCall.ownRun`), the code called with the fixed arguments followed
+by the `k` arguments it takes, and `OverReturn`'s run from the state the
+code returns to, seen from the caller. From a laid-out state of the
+discipline with well-formed tokens, in which the call holds `f` and the
+arguments, its references to the protected objects committed (`hcom`,
+as for `ReleaseClosure.nestRun`): `OverCall`'s run reaches the state
+`s₁` at which the code is called, of the discipline, laid out, with
+well-formed tokens, holding the retired block's token for an exclusive
+`f` through `apply_oversat`; and for every run of the code from its
+entry there to a state `t`, and `OverReturn` from `t`'s view and bytes
+to `V₃` and `rd₃`, the whole is a run of the caller's to a state at
+`V₃` and `rd₃`. `OverReturn`'s domain is derived at the state it runs
+in (the code's end seen from the caller): the layout, the tokens and the
+discipline there (`GRun.laid`, `GRun.tokens`, `GRun.call` of the
+caller's run so far), the retired block's token (the caller's, kept by
+`resume`), the caller's reference to a shared `f` (kept over the code
+call, so not the code's to spend) and the drop's domain
+(`Discipline.dropPreGlobal`), but for what neither the discipline nor
+the layout says, which the code's run decides and so is asked at its
+end (`hret`): no ledger entry about what the drop can exhaust is one
+without a source, what it can free is allocator-backed, packable unless
+it is `f` and neither a task nor an external object, and the drop
+leaves every single-threaded protected object as it was. The rest of
+an over-application (the result applied to `args.drop k`) is another
+application from the end state, appended (`GRun.append`). -/
+theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {rf : Bool} {f : Nat}
+    {hdr : ObjHdr} {fn ar : Nat} {fixed args : List Nat} {k n : Nat} {V₀ : AllocView}
+    {rd₀ : ByteReader}
+    (h : OverCall rf f hdr fn ar fixed n s.g.V s.g.rd V₀ rd₀)
+    (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
+    (hd : Discipline Q hf s) (hl : s.Laid A hf) (ht : s.g.TokensOK)
+    (hargs : ∀ q, argRefs args q + single f q ≤ s.mine q)
+    (hcom : ∀ q, Q q → 0 < s.mine q →
+      s.mine q + hf q + s.g.L.count (.incPending q) ≤ s.g.held q)
+    (hQf : hdr.rc = 1 → ¬ Q f)
+    (hex : hdr.rc = 1 → StaleOnly s.g.L f ∧
+      (rf = true → AllocBacked s.g.V f (hdr, .closure fn ar fixed)))
+    (hws : hdr.rc ≠ 1 → ∀ w ∈ (ObjBody.closure fn ar fixed).refs,
+      Q w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0)
+    (hdrop : rf = true → hdr.rc ≠ 1 →
+      (∀ x ∈ s.g.L, ∀ c, DropExhausts (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f c →
+        x.target = c → x.src.isSome) ∧
+      (∀ c, DropExhausts (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f c →
+        ∀ oc, s.g.V.heap c = some oc → AllocBacked s.g.V c oc ∧ (c ≠ f → Packable c) ∧
+          ∀ size fs, oc.2 ≠ .sealed .task size fs ∧ oc.2 ≠ .sealed .external size fs) ∧
+      ∀ x ox, Q x → s.g.V.heap x = some ox → 0 < ox.1.rc → V₀.heap x = s.g.V.heap x) :
+    ∃ s₁ : RunState, s₁.g.V = V₀ ∧ s₁.g.rd = rd₀ ∧
+      s₁.mine = (fun q => s.mine q + argRefs fixed q -
+        (if rf = true ∨ hdr.rc = 1 then single f q else 0)) ∧
+      s₁.hfTok = s.hfTok ∧ (rf = false → hdr.rc = 1 → s₁.mineTok (f, n)) ∧
+      Discipline Q hf s₁ ∧ s₁.Laid A hf ∧ s₁.g.TokensOK ∧
+      GRun (OwnStep A Q hf) (OtherStep A Q hf)
+        (fun q => if rf = true ∨ hdr.rc = 1 then single f q else 0) (argRefs fixed) s s₁ ∧
+      ∀ {c p : Nat → Nat} {t : RunState} {V₃ : AllocView} {rd₃ : ByteReader},
+        GRun (OwnStep A Q (s₁.calleeHf hf (argRefs (fixed ++ args.take k))))
+          (OtherStep A Q (s₁.calleeHf hf (argRefs (fixed ++ args.take k)))) c p
+          (s₁.callee (argRefs (fixed ++ args.take k))) t →
+        OverReturn rf f hdr n rd₀ t.g.V t.g.rd V₃ rd₃ →
+        (rf = false → hdr.rc ≠ 1 →
+          (∀ x ∈ t.g.L, ∀ c, DropExhausts t.g.V.heap f c → x.target = c → x.src.isSome) ∧
+          (∀ c, DropExhausts t.g.V.heap f c → ∀ oc, t.g.V.heap c = some oc →
+            AllocBacked t.g.V c oc ∧ (c ≠ f → Packable c) ∧
+              ∀ size fs, oc.2 ≠ .sealed .task size fs ∧ oc.2 ≠ .sealed .external size fs) ∧
+          ∀ x ox, Q x → t.g.V.heap x = some ox → 0 < ox.1.rc → V₃.heap x = t.g.V.heap x) →
+        ∃ σ₃ : RunState, σ₃.g.V = V₃ ∧ σ₃.g.rd = rd₃ ∧ σ₃.hfTok = s.hfTok ∧
+          σ₃.mine = (fun q => (s₁.resume (argRefs (fixed ++ args.take k)) t).mine q -
+            (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0)) ∧
+          GRun (OwnStep A Q hf) (OtherStep A Q hf)
+            (fun q => (if rf = true ∨ hdr.rc = 1 then single f q else 0) + c q +
+              (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0))
+            (fun q => argRefs fixed q + p q) s σ₃ := by
+  have hf1 : 1 ≤ s.mine f := by have := hargs f; simp at this; omega
+  obtain ⟨c₀, L', raw', mt, hc₀, -, hmt, hrun⟩ := OverCall.ownRun (env := fun _ _ _ _ => False)
+    s h ho hd hf1 hl ht hQf hex hws hdrop
+  have hR : ∀ q, (ObjBody.closure fn ar fixed).refs.count q = argRefs fixed q :=
+    closure_refs_argRefs fn ar fixed
+  have hc₀' : ∀ q, c₀ q = if rf = true ∨ hdr.rc = 1 then single f q else 0 := fun q => by
+    rw [hc₀]; split <;> rfl
+  have hr' := hrun.ofOwn (env := OtherStep A Q hf)
+  have hd₁ := (hr'.call hd).1
+  have hl₁ := hr'.laid hd hl
+  have ht₁ := hr'.tokens hd hl ht
+  let a := argRefs (fixed ++ args.take k)
+  have hc₀le : ∀ q, c₀ q ≤ single f q := fun q => by rw [hc₀']; split <;> omega
+  let s₁ : RunState := ⟨⟨V₀, rd₀, fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q -
+    c₀ q, L', s.g.D, s.g.dels, raw', s.g.resv⟩,
+    fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c₀ q, mt, s.hfTok⟩
+  refine ⟨s₁, rfl, rfl, funext fun q => by simp only [s₁, hR, hc₀'], rfl, hmt, hd₁, hl₁, ht₁,
+    hr'.cast hc₀' hR, fun {c p t V₃ rd₃} hcal hret hdom => ?_⟩
+  have ha : ∀ q, a q ≤ s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c₀ q := fun q => by
+    simp only [a]; rw [argRefs_append, hR]
+    have := hargs q; have := argRefs_take_le args k q; have := hc₀le q; omega
+  have hcom₁ := fun q (hq : Q q) (hpos : 0 < s.mine q + (ObjBody.closure fn ar fixed).refs.count q -
+      c₀ q - a q) =>
+    hrun.ownCommitted hd (hcom q hq (by
+      simp only [a] at hpos; rw [argRefs_append, hR] at hpos; omega))
+  have hnest := GRun.nest hd₁ ha hcom₁ hcal
+  have hpre := hr'.append hnest
+  obtain ⟨hd₂, -⟩ := hpre.call hd
+  have hl₂ := hpre.laid hd hl
+  have ht₂ := hpre.tokens hd hl ht
+  have hmf : rf = false → hdr.rc ≠ 1 → 1 ≤ (s₁.resume a t).mine f := fun h0 h1 => by
+    have e : c₀ f = 0 := by rw [hc₀']; simp [h0, h1]
+    have := hargs f; have := argRefs_take_le args k f
+    simp only [RunState.resume, s₁, a, e]; rw [argRefs_append, hR]
+    simp only [single_self] at *; omega
+  obtain ⟨c₃, L₃, raw₃, resv₃, mt₃, hc₃, -, hrun₃⟩ :=
+    OverReturn.ownRun (Q := Q) (hf := hf) (env := fun _ _ _ _ => False) (s₁.resume a t) hret hl₂ ht₂
+      (fun h0 h1 => .inr (hmt h0 h1))
+      (fun h0 h1 => ⟨hmf h0 h1, hd₂.dropPreGlobal hl₂ (hmf h0 h1) (hdom h0 h1).1 (hdom h0 h1).2.1,
+        (hdom h0 h1).2.2⟩)
+  have hc₃' : ∀ q, c₃ q = if rf = false ∧ hdr.rc ≠ 1 then single f q else 0 := fun q => by
+    rw [hc₃]; split <;> rfl
+  refine ⟨_, ?_, ?_, ?_, ?_,
+    (hpre.append hrun₃.ofOwn).cast (fun q => by rw [hc₀', hc₃']) (fun q => by simp [hR])⟩
+  · rfl
+  · rfl
+  · rfl
+  · funext q; simp only [hc₃']; rfl
+
 end LeanObjectModel
