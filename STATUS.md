@@ -1744,8 +1744,10 @@ and its exit are on main.
     `RunState.liftIn`, `tokNext`, as an other thread's allocation in
     front of the call's raw block leaves them; `OtherStep.tok_mem`).
     The generic lift (A3d-2b, `IRun.iLifts`) derives `ILifts` for any
-    run among other threads' changes from the lift's conditions at its
-    first state when it starts with an operation (`LiftAt`,
+    run among other threads' changes, for `Q₀ ⊆ Q`, from a state of
+    the discipline, laid out, with well-formed tokens, at the call's
+    first state (`RunState.At`), the lift's conditions there when it
+    starts with an operation (`LiftAt`,
     `LiftEntry`'s at any state at the call's; and, when the run has an
     operation, the call's marking idle and its raw blocks packable)
     and what `IRestarts` asks after each other threads' change and at

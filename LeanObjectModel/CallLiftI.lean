@@ -758,12 +758,13 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
     rwa [e] at this
 
 /-- **A run among other threads' changes meets what the lift asks**,
-from a run state `σ` at its first state (`RunState.At`), of the
-discipline, laid out, with well-formed tokens, and, when the run has an
-operation of the call's, the call's own marking idle and its raw blocks
-packable, under
-the lift's conditions there (`LiftAt`, at `Q₀`, the objects the call's
-own steps protect, asked when the run starts with an operation) and
+for `Q₀ ⊆ Q` (what the call's own steps protect, the other threads'
+steps protect too), from a run state `σ` at its first state
+(`RunState.At`), of the discipline, laid out, with well-formed tokens,
+and, when the run has an operation of the call's, the call's own
+marking idle and its raw blocks packable, under the lift's conditions
+there (`LiftAt`, at `Q₀`, asked when the run starts with an operation)
+and
 what `IRestarts` asks after each other threads' change and at the end:
 `IRun.iLifts_in` from `σ`, its own anchor. These are what the lift
 asks (`ILifts`), conditional on each event's other threads' steps; a
