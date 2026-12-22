@@ -1625,13 +1625,13 @@ An exclusive array (count 1, capacity 2, one boxed-scalar element) at
 `0x200`, laid out by its encoding (`readerOf`), held by the call alone.
 A same-word store (`SlotAct.store` of the element over itself) whose
 bytes overwrite the byte at `0x220` in the unused capacity slot, which
-no encoding pins, meets every premise of `EnvStep.slot` but its byte
+no encoding pins, meets every premise of `EnvStepP.slot` but its byte
 premise (`bad_of_premise`); the byte premise is false of it
 (`bad_premise`), so the slot rule admits no such step. A store that
 changes the element is a slot step (`store`; as another thread's step
 it is ruled out by `OtherStep.notHeld`, the call holding the array).
 The same byte change is an assumed step (`bad_assumed`):
-`EnvStep.assumed`'s byte rules are the encodings of what other
+`EnvStepP.assumed`'s byte rules are the encodings of what other
 references see and the pending blocks' bytes, so a byte beyond every
 encoding and outside the pending blocks may change under it, as its
 docstring says; it is an in-place update too (`bad_update`, the element
@@ -2124,7 +2124,7 @@ theorem lender_not_other {c p : Nat → Nat} {s' : RunState} (hs : s'.g.rd 0x220
 
 end SlotBytesLender
 
-/-! ## A ref's write, from a laid-out reader (`EnvStep.write`'s bytes)
+/-! ## A ref's write, from a laid-out reader (`EnvStepP.write`'s bytes)
 
 A multi-threaded ref at `0x300` holding `lean_box(0)`, laid out by its
 encoding. `Ref.set` of `lean_box(1)` (the compiled code's

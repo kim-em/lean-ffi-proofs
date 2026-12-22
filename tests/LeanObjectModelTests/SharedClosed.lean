@@ -295,7 +295,7 @@ unshared object at count 1. The state is `SharedClosed` (the edge is
 discounted), and the form that counts `stale` entries fails at it. This
 state is synthetic, built directly and reached by no run of the model's
 steps: a source with a `stale` entry is never marked (`MarkSplit.step`,
-`MarkSplit.fail` and `EnvStep.mark` ask it to have none). It shows the
+`MarkSplit.fail` and `EnvStepP.mark` ask it to have none). It shows the
 exclusion needed for
 the invariant over bare states only: no state of the discipline has it,
 `Y` being shared, off the deletion list and unmarked, so `Visible`, and

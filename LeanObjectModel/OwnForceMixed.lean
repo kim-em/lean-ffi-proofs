@@ -46,8 +46,8 @@ variable {A : AddrProfile} {Ψ : RetPolicy}
 
 /-- Another thread's step for the protected objects `Q'` is one for
 fewer, `Q`: each rule asks less of an object outside the protected set. -/
-theorem EnvStep.mono {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (hQ : ∀ x, Q x → Q' x) (h : EnvStep A Ψ Q' hf c p s s') : EnvStep A Ψ Q hf c p s s' := by
+theorem EnvStepP.mono {P : Nat → Prop} {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (hQ : ∀ x, Q x → Q' x) (h : EnvStepP A Ψ Q' P hf c p s s') : EnvStepP A Ψ Q P hf c p s s' := by
   cases h with
   | prim h => exact .prim h
   | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
@@ -55,19 +55,54 @@ theorem EnvStep.mono {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
   | assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 =>
     exact .assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20
   | write h1 h2 h3 h4 h5 =>
-    apply EnvStep.write h1 h2 h3 (fun hq => h4 (hQ _ hq)) (h5.imp_right (Or.imp_right (RefSwapOK.mono
+    apply EnvStepP.write h1 h2 h3 (fun hq => h4 (hQ _ hq)) (h5.imp_right (Or.imp_right (RefSwapOK.mono
       fun P R hm => by
         rcases List.mem_cons.mp hm with e | hm
         · cases e; exact ⟨Q', List.mem_cons_self .., hQ⟩
         · exact ⟨P, .tail _ hm, fun _ h => h⟩))) <;> assumption
-  | del => apply EnvStep.del <;> assumption
-  | alloc => apply EnvStep.alloc <;> assumption
+  | del => apply EnvStepP.del <;> assumption
+  | alloc => apply EnvStepP.alloc <;> assumption
   | slot h1 h2 h3 h4 =>
-    apply EnvStep.slot h1 h2 h3 (fun hq => h4 (hQ _ hq)) <;> assumption
+    apply EnvStepP.slot h1 h2 h3 (fun hq => h4 (hQ _ hq)) <;> assumption
   | walk h => exact .walk (h.mono hQ)
   | update h => exact .update (h.mono hQ)
-  | cleanup => apply EnvStep.cleanup <;> assumption
+  | cleanup => apply EnvStepP.cleanup <;> assumption
   | pending h hq => exact .pending h fun x w b l hc hx => hq x w b l hc (hQ x hx)
+
+/-- Another thread's step for the run index `P` is one for any larger
+index `P'`: the index only relaxes the rules (a write of a protected
+object, a pending get's window on one), so a larger one admits more. -/
+theorem EnvStepP.monoP {P P' Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (hP : ∀ x, P x → P' x) (h : EnvStepP A Ψ Q P hf c p s s') : EnvStepP A Ψ Q P' hf c p s s' := by
+  cases h with
+  | prim h => exact .prim h
+  | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 => exact .mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11
+  | assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 =>
+    exact .assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20
+  | write h1 h2 h3 h4 h5 =>
+    apply EnvStepP.write h1 h2 h3 (fun hq => hP _ (h4 hq)) h5 <;> assumption
+  | del => apply EnvStepP.del <;> assumption
+  | alloc => apply EnvStepP.alloc <;> assumption
+  | slot h1 h2 h3 h4 => apply EnvStepP.slot h1 h2 h3 h4 <;> assumption
+  | walk h => exact .walk h
+  | update h => exact .update h
+  | cleanup => apply EnvStepP.cleanup <;> assumption
+  | pending h hq => exact .pending h fun x w b l hc hx => hP x (hq x w b l hc hx)
+
+/-- The discipline at the run index `P` holds at any larger index. -/
+theorem DisciplineP.monoP {P P' Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hP : ∀ x, P x → P' x) (hd : DisciplineP Q P hf s) : DisciplineP Q P' hf s :=
+  { hd with winNotQ := fun x w b l hm hq => hP x (hd.winNotQ x w b l hm hq) }
+
+/-- Another thread's step for the run index `P` is one for any larger index. -/
+theorem OtherStepP.monoP {P P' Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (hP : ∀ x, P x → P' x) (h : OtherStepP A Ψ Q P hf c p s s') : OtherStepP A Ψ Q P' hf c p s s' :=
+  { h with step := h.step.monoP hP }
+
+/-- `EnvStep.mono` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.mono {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (hQ : ∀ x, Q x → Q' x) (h : EnvStep A Ψ Q' hf c p s s') : EnvStep A Ψ Q hf c p s s' :=
+  EnvStepP.mono (P := fun _ => False) hQ h
 
 /-- **Another thread's step for the protected objects `Q'` is one for
 fewer, `Q`.** -/
@@ -100,8 +135,8 @@ theorem MarkSplit.Writes.changes {Q : Nat → Prop} {s s' : GState} {N : List Na
 /-- **Another thread's step adds no reset about an object whose heap
 entry it keeps**: a reset is a marking's, which changes the count of
 what it marks (`EnvMark.changes`, `MarkSplit.Writes.changes`). -/
-theorem EnvStep.reset_back_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) {a : Nat} (hk : s'.V.heap a = s.V.heap a)
+theorem EnvStepP.reset_back_kept {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStepP A Ψ Q P hf c p s s') (hsh : s.DelShape) {a : Nat} (hk : s'.V.heap a = s.V.heap a)
     {d : Int} (hx : .reset a d ∈ s'.L) : .reset a d ∈ s.L := by
   cases h with
   | prim h => exact (h.1.ledger (R := fun _ => False)).reset (fun h => h) hx
@@ -125,6 +160,12 @@ theorem EnvStep.reset_back_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' 
     | release _ _ _ _ e => subst e; exact hx
     | erase _ _ _ _ _ e => subst e; exact hx
   | pending h => exact h.ledger.1.mem_back (InFlight.untouched_reset _ _) hx
+
+/-- `EnvStep.reset_back_kept` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.reset_back_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) {a : Nat} (hk : s'.V.heap a = s.V.heap a)
+    {d : Int} (hx : .reset a d ∈ s'.L) : .reset a d ∈ s.L :=
+  EnvStepP.reset_back_kept (P := fun _ => False) h hsh hk hx
 
 /-- An object the call's walk reserves, between its start and its finish. -/
 theorem MarkMtCall.Inv.callReserved {H₀ : LeanHeap} {w : Nat} {M : List Nat} {s : RunState}

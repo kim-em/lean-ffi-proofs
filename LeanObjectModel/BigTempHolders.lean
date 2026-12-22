@@ -113,13 +113,13 @@ theorem LedgerStep.newPos {R : Nat → Prop} {L L' : List InFlight} {H' : LeanHe
 
 /-- Another thread's step adds, about an object at the count 1 it leaves
 unchanged, no non-`stale` entry but positive corrections (a marking's
-steps, `EnvStep.mark` and `EnvStep.walk`, write a count they mark, so
+steps, `EnvStepP.mark` and `EnvStepP.walk`, write a count they mark, so
 such an object is not among them). An edge writer's step, for an
 object to which no object has an edge but `stale` ones (`hu`) and none
 gains one (`hng`), adds none either: a store would add the edge, and a
 resolution's target is an outstanding slot's, an edge from a destination
 with no `stale` slot (`EdgeWriter.WF`, `hwf`). -/
-theorem EnvStep.newPos {c p : Nat → Nat} {s s' : GState} (h : EnvStep A Ψ Q hf c p s s')
+theorem EnvStepP.newPos {P : Nat → Prop} {c p : Nat → Nat} {s s' : GState} (h : EnvStepP A Ψ Q P hf c p s s')
     (hsh : s.DelShape) {q : Nat} {o : Obj} (ho : s.V.heap q = some o) (hrc : o.1.rc = 1)
     (hH : s'.V.heap q = s.V.heap q) (hng : s.NoGain s' q)
     (hu : ∀ y oy, s.V.heap y = some oy → oy.2.refs.count q = s.L.count (.stale y q))
@@ -263,6 +263,15 @@ theorem EnvStep.newPos {c p : Nat → Nat} {s s' : GState} (h : EnvStep A Ψ Q h
         · rw [List.mem_singleton.mp hx] at hs; cases hs
     | release _ _ _ _ e => subst e; intro x hx _ _; exact .inl hx
     | erase _ _ _ _ _ e => subst e; intro x hx _ _; exact .inl hx
+
+/-- `EnvStep.newPos` at `P = ⊥` (the name kept for `EnvStep`). -/
+theorem EnvStep.newPos {c p : Nat → Nat} {s s' : GState} (h : EnvStep A Ψ Q hf c p s s')
+    (hsh : s.DelShape) {q : Nat} {o : Obj} (ho : s.V.heap q = some o) (hrc : o.1.rc = 1)
+    (hH : s'.V.heap q = s.V.heap q) (hng : s.NoGain s' q)
+    (hu : ∀ y oy, s.V.heap y = some oy → oy.2.refs.count q = s.L.count (.stale y q))
+    (hwf : ∀ w ∈ s.writers, w.WF s) :
+    ∀ x ∈ s'.L, x.target = q → x.src = none → x ∈ s.L ∨ 0 < x.weight :=
+  EnvStepP.newPos (P := fun _ => False) h hsh ho hrc hH hng hu hwf
 
 /-- **A holder of the call's**: an object the call holds exclusively,
 with no `stale` entry from it. -/

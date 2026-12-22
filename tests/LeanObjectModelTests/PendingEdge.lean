@@ -29,7 +29,7 @@ and the increment pending. `B`'s count is the caller's reference and
   increment only when the threads' references leave no room for it,
   as here, where the caller's is the only one.
 - The run: the third thread rewrites `E`'s scalars in place
-  (`EnvStep.update`, an `OtherStep`), then the call sets `S` to
+  (`EnvStepP.update`, an `OtherStep`), then the call sets `S` to
   `lean_box(1)` (`OwnStepM.update`, `Ref.set` (`lean_st_ref_swap`) on a borrowed
   ref). `GRun.callMut` gives the discipline at the end, a `Rely` step on
   `B` (the pending increment covered), and `S`'s in-place run, while no

@@ -9,7 +9,7 @@ import LeanObjectModelTests.GlobalInv
 # Another thread forcing a shared thunk the caller holds, on a small heap
 
 Non-vacuity and guards of `OwnForceShared.lean` and of the thunk rules of
-`EnvStep.write` and `Discipline.retained`, on one heap: a multi-threaded
+`EnvStepP.write` and `Discipline.retained`, on one heap: a multi-threaded
 unforced thunk `T` (`0x40`, count `-2`: one reference the caller's frame's,
 one another thread's), its closure `F` (`0x80`, multi-threaded, the
 thunk's edge), a multi-threaded constructor `P` (`0x200`) the caller
@@ -155,8 +155,8 @@ theorem V₁_ne' {x : Nat} (h : s₁.g.V.heap x ≠ s₀.g.V.heap x) : x = 0x40 
   Classical.byContradiction fun hx => h (V₁_ne hx)
 
 /-- **Another thread claims `T`, which the caller retains** (T3): the
-atomic exchange of `m_closure` with null, an `EnvStep.write` of a shared
-thunk outside `Q` that the caller holds (`Retained`, by `EnvStep.write`'s
+atomic exchange of `m_closure` with null, an `EnvStepP.write` of a shared
+thunk outside `Q` that the caller holds (`Retained`, by `EnvStepP.write`'s
 thunk disjunct), the closure's reference passing to the thread, as an
 `OtherStep`. -/
 theorem step₁ : OtherStep A [] Q hf c₁ p₁ s₀ s₁ := by
@@ -233,7 +233,7 @@ theorem held₁_eq (y : Nat) : held₁ y = heldOf hl y + if y = 0x80 then 1 else
   simp only [held₁, c₁_eq, p₁_eq, Nat.sub_zero]
 
 /-- **The thread's publication of `lean_box(0)`**: the store of
-`m_value` into the claimed thunk, an `EnvStep.write` of a shared thunk
+`m_value` into the claimed thunk, an `EnvStepP.write` of a shared thunk
 the caller retains, as an `OtherStep`; the scalar stores no reference. -/
 theorem step₂ : OtherStep A [] Q hf c₂ p₂ s₁ s₂ := by
   have hv : s₁.g.V.heap 0x40 = some (tHdr, T₁.2) := rfl
@@ -336,7 +336,7 @@ holds it, its count shared. -/
 theorem discP₀ : Discipline (fun a => Q a ∨ a = 0x40) hf s₀ :=
   disc₀.protect (by decide) (GState.callIdle_nil rfl) fun o ho => by cases ho; decide
 
-/-- **No other thread claims a protected thunk** (`EnvStep.write`'s
+/-- **No other thread claims a protected thunk** (`EnvStepP.write`'s
 `¬ Q`, through `Rely`): with `T` protected, no `OtherStep` leaves it
 claimed; in particular `step₁` is no `OtherStep` of that `Q`. -/
 theorem not_claim {c p : Nat → Nat} {s' : RunState} (h : OtherStep A [] (fun a => Q a ∨ a = 0x40) hf c p s₀ s')

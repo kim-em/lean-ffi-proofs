@@ -1109,7 +1109,7 @@ theorem commitS_ledger (rd : ByteReader) :
 
 /-! ### (ii) in a run of the global state: `GRun.valueAt`'s guard
 
-The commit above as another thread's step (`OtherStep`, `EnvStep.pending`)
+The commit above as another thread's step (`OtherStep`, `EnvStepP.pending`)
 from a state of the discipline, the caller holding the `NF` references
 the frozen count records: a one-step `GRun`. `GRun.valueAt` applies,
 and the floor without its guard fails on it, the caller's references

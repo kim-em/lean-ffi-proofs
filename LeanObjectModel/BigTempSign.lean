@@ -37,8 +37,8 @@ for a protected argument, so it is not assumed there
 (`TempRun.history`, `SkipsOrdered.of_frozen`, `TempRun.boundary_sign`):
 a protected frozen count stays in the never-freed band, at or below
 `LEAN_RC_STICKY_DROP` (`OwnStep.frozenBound`, `OtherStep.frozenBound`:
-no step marks a protected object, `EnvStep.mark` and a split marking's
-steps, `EnvStep.walk`, requiring their marked objects outside `Q`, every
+no step marks a protected object, `EnvStepP.mark` and a split marking's
+steps, `EnvStepP.walk`, requiring their marked objects outside `Q`, every
 other step moves its count by `MtMove`, which does not raise it there,
 or commits a release, at most `threadBound` of them in flight, the band's
 width above `LEAN_RC_STICKY`, `GState.FrozenBound`), a drop there skips
@@ -46,8 +46,8 @@ width above `LEAN_RC_STICKY`, `GState.FrozenBound`), a drop there skips
 count (at a positive count the protected object is single-threaded, and
 no `OwnStep` writes it, `OwnStep.stQ`; `FrozenStays`, `IncSkipsFrozen`). The persistent-marking history above
 is excluded only for a protected argument: `TempRun` admits an
-unprotected one, which another thread may mark (`EnvStep.mark` and
-`EnvStep.walk` ask only their marked objects outside `Q`), and `TempRun.history` is stated
+unprotected one, which another thread may mark (`EnvStepP.mark` and
+`EnvStepP.walk` ask only their marked objects outside `Q`), and `TempRun.history` is stated
 for a protected one. Apart from it, the atomic model's split check and
 commit (`RCEnvStep`) can move a count out of the frozen band (a drop
 checked before the count froze commits after); that is no `TempRun`.
@@ -360,8 +360,8 @@ for a protected argument, the history premises hold**: after a frozen
 count every count found is in the never-freed band (`OwnStep.frozenBound`,
 `OtherStep.frozenBound`: every step moves a protected count by `MtMove`,
 which does not raise it there, or commits one of at most `threadBound`
-releases in flight, and no step marks a protected object, `EnvStep.mark`,
-`EnvStep.walk`; a holder's drop writes nothing there, `decN_band`), and a
+releases in flight, and no step marks a protected object, `EnvStepP.mark`,
+`EnvStepP.walk`; a holder's drop writes nothing there, `decN_band`), and a
 temporary increment that skips finds a frozen count (at a positive count,
 the protected object is single-threaded and no `OwnStep` writes it). -/
 theorem TempRun.history {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a : Nat}
