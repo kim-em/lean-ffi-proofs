@@ -839,8 +839,8 @@ first object.
 Three premises are interim, for what the discipline does not yet give:
 - `hneg`, no negative correction (a skipped acquisition, an
   undercounting `reset`) of a tracked object the proof's balances read:
-  one the call reads, or a node of the lender of an acquisition of an
-  object the call reads: the
+  one the call reads, or a node of the lender of an acquisition of a
+  tracked object the call reads: the
   discipline bounds those of `Q` alone (`Discipline.skipped`,
   `Discipline.undercount`); to be discharged by extending those clauses
   to every object (D2e);
@@ -858,7 +858,8 @@ theorem Discipline.callReads {xs : List Nat} (hd : Discipline Q hf κ) (hm : κ.
     (hroots : ∀ g, G g → 0 < hf g ∨ (∃ o, κ.g.V.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D)
     (hneg : ∀ y o, κ.g.V.heap y = some o → (rcKind o.1.rc).logical.isSome →
       ((CallState.entry xs κ.g.V κ.g.rd).Reads G y ∨ ∃ a n l, PendingOp.acquire a n l ∈ κ.g.pend ∧
-        (CallState.entry xs κ.g.V κ.g.rd).Reads G a ∧ y ∈ l.nodes) →
+        (CallState.entry xs κ.g.V κ.g.rd).Reads G a ∧
+        (∃ oa, κ.g.V.heap a = some oa ∧ (rcKind oa.1.rc).logical.isSome) ∧ y ∈ l.nodes) →
       κ.g.L.count (.skippedInc y) = 0 ∧ resetDown κ.g.L y = 0)
     (hzero : ∀ c o, InFlight.reset c 0 ∈ κ.g.L →
       (CallState.entry xs κ.g.V κ.g.rd).Reads G c → κ.g.V.heap c = some o →
@@ -878,7 +879,8 @@ theorem Discipline.callReads {xs : List Nat} (hd : Discipline Q hf κ) (hm : κ.
   -- the balance of a tracked object: its lenders' parked references and its credits
   have hbal : ∀ y o, κ.g.V.heap y = some o → (rcKind o.1.rc).logical.isSome →
       ((CallState.entry xs κ.g.V κ.g.rd).Reads G y ∨ ∃ a n l, PendingOp.acquire a n l ∈ κ.g.pend ∧
-        (CallState.entry xs κ.g.V κ.g.rd).Reads G a ∧ y ∈ l.nodes) →
+        (CallState.entry xs κ.g.V κ.g.rd).Reads G a ∧
+        (∃ oa, κ.g.V.heap a = some oa ∧ (rcKind oa.1.rc).logical.isSome) ∧ y ∈ l.nodes) →
       ((κ.g.pendHeld y + κ.g.L.count (.decPending y) + κ.g.L.count (.skippedDrop y) +
         κ.g.L.count (.ghost y) + resetUp κ.g.L y : Nat) : Int) ≤
         keptBalance (fun q => κ.g.held q - κ.mine q) κ.g.L y := fun y o ho ht hrel => by
@@ -890,7 +892,8 @@ theorem Discipline.callReads {xs : List Nat} (hd : Discipline Q hf κ) (hm : κ.
   have hstep : ∀ y x ox, Kept (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D κ.g.V.heap y →
       κ.g.OwnsEdge y x → x ∉ κ.g.D → κ.g.V.heap x = some ox →
       ((CallState.entry xs κ.g.V κ.g.rd).Reads G x ∨ ∃ a n l, PendingOp.acquire a n l ∈ κ.g.pend ∧
-        (CallState.entry xs κ.g.V κ.g.rd).Reads G a ∧ x ∈ l.nodes) →
+        (CallState.entry xs κ.g.V κ.g.rd).Reads G a ∧
+        (∃ oa, κ.g.V.heap a = some oa ∧ (rcKind oa.1.rc).logical.isSome) ∧ x ∈ l.nodes) →
       Kept (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D κ.g.V.heap x := by
     intro y x ox hy ⟨oy, hoy, hlt⟩ hxD hox hrel
     cases hl : (rcKind ox.1.rc).logical with
@@ -901,7 +904,8 @@ theorem Discipline.callReads {xs : List Nat} (hd : Discipline Q hf κ) (hm : κ.
   -- a lender's chain keeps its target
   have hchain : ∀ c ox (l : Lender), l.nodes ≠ [] → l.OK κ.g c →
       (∀ y ∈ l.nodes, ∃ a n l, PendingOp.acquire a n l ∈ κ.g.pend ∧
-        (CallState.entry xs κ.g.V κ.g.rd).Reads G a ∧ y ∈ l.nodes) →
+        (CallState.entry xs κ.g.V κ.g.rd).Reads G a ∧
+        (∃ oa, κ.g.V.heap a = some oa ∧ (rcKind oa.1.rc).logical.isSome) ∧ y ∈ l.nodes) →
       (CallState.entry xs κ.g.V κ.g.rd).Reads G c →
       (∀ h0 : 0 < l.nodes.length, l.parkedAt l.nodes[0] = 1 → 1 ≤ κ.g.pendHeld l.nodes[0]) →
       c ∉ κ.g.D → κ.g.V.heap c = some ox →
@@ -975,10 +979,10 @@ theorem Discipline.callReads {xs : List Nat} (hd : Discipline Q hf κ) (hm : κ.
       have := hpk q; simp only [Lender.parkedAt, ite_true] at this
       exact .inr (.root hcD (by omega))
     | slot chain =>
-      exact .inr (hchain b o (.slot chain) hok.1 hok (fun y hy => ⟨_, _, _, hl, hc, hy⟩) hc
+      exact .inr (hchain b o (.slot chain) hok.1 hok (fun y hy => ⟨_, _, _, hl, hc, ⟨o, ho, htr⟩, hy⟩) hc
         (fun h0 h => by have := hpk (Lender.slot chain).nodes[0]; omega) hcD ho)
     | persistent chain =>
-      exact .inr (hchain b o (.persistent chain) hok.1.1 hok (fun y hy => ⟨_, _, _, hl, hc, hy⟩) hc
+      exact .inr (hchain b o (.persistent chain) hok.1.1 hok (fun y hy => ⟨_, _, _, hl, hc, ⟨o, ho, htr⟩, hy⟩) hc
         (fun h0 h => by have := hpk (Lender.persistent chain).nodes[0]; omega) hcD ho)
 
 /-- What the call reads from something it reads, it reads. -/
