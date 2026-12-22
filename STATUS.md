@@ -2442,7 +2442,12 @@ and its exit are on main.
     protected count frozen (not only in the never-freed band) when its
     count with its releases in flight is at most `LEAN_RC_STICKY` at
     entry, which recovers `BigTempQuiet`'s first clause for an argument
-    frozen with no release in flight.
+    frozen with no release in flight. Then, at low priority,
+    OPSPLIT-TRACE: a labelled `TempRun` through `relCheck` above
+    `LEAN_RC_STICKY_DROP`, the increments that freeze the count, a
+    skipping temporary retain, `relCommit` and the temporary drop, the
+    check, ledger and history results composed in one trace (the steps
+    are tested apart: `check_step`, `commit_step`, `runF`).
     Excluded: the call's own
     drops and retains (OPSPLIT 3, 4), `getInc`'s split (OPSPLIT 2). Tests:
     `tests/LeanObjectModelTests/BigTemp.lean` (`BigTempRelease`: the
