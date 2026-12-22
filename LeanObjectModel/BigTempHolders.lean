@@ -331,25 +331,6 @@ theorem OwnStepM.mono {Q Q' Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunSt
   | walk step others calls one mine mineTok hfTok c0 p0 pend =>
     exact .walk step others calls one mine mineTok hfTok c0 p0 pend
 
-/-- The call's own step whose marking checks the protected objects `Qm'`
-is one checking any fewer `Qm`. -/
-theorem OwnStepM.monoM {Q Qm Qm' : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (hQ : ∀ x, Qm x → Qm' x) (h : OwnStepM A Q Qm' hf c p s s') : OwnStepM A Q Qm hf c p s s' := by
-  cases h with
-  | prim step stQ consumed mine access mineTok hfTok idle =>
-    exact .prim step stQ consumed mine access mineTok hfTok idle
-  | alloc step consumed mine others mineTok hfTok reads stQ marks idle pend =>
-    exact .alloc step consumed mine others mineTok hfTok reads stQ marks idle pend
-  | update step own priv consumed mine mineTok hfTok idle =>
-    exact .update step own priv consumed mine mineTok hfTok idle
-  | thunk obj write isThunk shared notQ notD noStale reach view hc hp consumed consumedHeld mine held
-      publish ledger D dels raw resv marks writes objAt stutter mineTok hfTok idle pend =>
-    exact .thunk obj write isThunk shared notQ notD noStale reach view hc hp
-      consumed consumedHeld mine held publish ledger D dels raw resv marks writes objAt stutter
-      mineTok hfTok idle pend
-  | walk step others calls one mine mineTok hfTok c0 p0 pend =>
-    exact .walk (step.mono hQ) others calls one mine mineTok hfTok c0 p0 pend
-
 /-- **The call's own step that consumes no reference keeps every
 allocated object of `Q` it produces no reference to**: a primitive's
 (`Prim.heap_keep`), or an allocator step's, which consuming nothing

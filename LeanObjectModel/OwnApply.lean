@@ -426,11 +426,12 @@ def DecEachDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) : RunStat
 /-- **`DecEach` as the call's own steps**, from a laid-out state of the
 discipline in which the call holds the words' references, each drop's
 domain derived but for `DecEachDom` (`Discipline.dropPreGlobal`). -/
-theorem DecEach.ownRun {Q : Nat → Prop} {hf : Nat → Nat} :
+theorem DecEach.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} :
     ∀ {ws : List Nat} (σ : RunState) {V' : AllocView} {rd' : ByteReader},
       DecEach ws σ.g.V σ.g.rd V' rd' → DecEachDom A Q hf σ ws → Discipline Q hf σ → σ.Laid A hf →
       σ.g.CallIdle → (∀ q, argRefs ws q ≤ σ.mine q) →
-      ∃ (c : Nat → Nat) (u : RunState), GRun (OwnStep A Q hf) (OtherStep A Q hf) c (fun _ => 0) σ u ∧
+      ∃ (c : Nat → Nat) (u : RunState), GRun (OwnStepM A Q (fun _ => True) hf) env c (fun _ => 0) σ u ∧
         u.g.V = V' ∧ u.g.rd = rd' ∧ (∀ q, u.mine q + argRefs ws q = σ.mine q) ∧
         u.mineTok = σ.mineTok ∧ u.hfTok = σ.hfTok ∧ u.g.CallIdle
   | [], σ, V', rd', h, _, _, _, hidle, _ => by
@@ -451,9 +452,9 @@ theorem DecEach.ownRun {Q : Nat → Prop} {hf : Nat → Nat} :
       obtain ⟨L₂, hS, hr₁⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) σ
         (hd.dropPreGlobal hl hw1 (fun x hx c hc ht => .inl (hL x hx c hc ht)) hfr) hdec hw1
         (fun x ox hq hx hpos => DecRef.heap_eq_of_not_touches hdec (hch x ox hq hx hpos)) hidle
-      have hd₁ := (hr₁.call hd).1
-      have hl₁ := hr₁.laid hd hl
-      obtain ⟨c, u, hr, hV, hrd, hm, ht, hh, hui⟩ := DecEach.ownRun _ hrest (hnext _ _ _ hdec hS) hd₁ hl₁
+      have hd₁ := ((hr₁ (Qm := Q) (env := OtherStep A Q hf)).call hd).1
+      have hl₁ := (hr₁ (Qm := Q) (env := OtherStep A Q hf)).laid hd hl
+      obtain ⟨c, u, hr, hV, hrd, hm, ht, hh, hui⟩ := DecEach.ownRun (env := env) _ hrest (hnext _ _ _ hdec hS) hd₁ hl₁
         hidle fun q => by
           have := hw q; rw [argRefs_cons_obj hs] at this
           show argRefs ws q ≤ σ.mine q - single w q; omega
@@ -645,9 +646,9 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
     · simp only [ApplyAux, hfs, ↓reduceIte] at h
       simp only [ApplyDom, hfs, ↓reduceIte] at hdom
       obtain ⟨rfl, hdec⟩ := h
-      obtain ⟨c, u, hr, hV, hrd, hm, -, hh, hui⟩ := DecEach.ownRun σ hdec hdom hd hl hidle
-        fun q => by rw [← argRefs_cons_scalar hfs]; exact hw q
-      refine ⟨c, _, u, hr, hV, hrd, fun q => ?_, hh, hui⟩
+      obtain ⟨c, u, hr, hV, hrd, hm, -, hh, hui⟩ := DecEach.ownRun (env := OtherStep A Q hf) σ hdec hdom
+        hd hl hidle fun q => by rw [← argRefs_cons_scalar hfs]; exact hw q
+      refine ⟨c, _, u, hr.anyM, hV, hrd, fun q => ?_, hh, hui⟩
       rw [argRefs_cons_scalar hfs]; simp only [resultRefs, hfs, not_true_eq_false, and_false,
         ↓reduceIte]; have := hm q; omega
     simp only [ApplyAux, hfs, ↓reduceIte] at h
@@ -670,7 +671,7 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
       obtain ⟨_, _, _, _, _, L', mt, _, hrun⟩ := FixArgs.ownRun (env := OtherStep A Q hf) σ h
         (hE r V' rd' h) hd hl ht hidle hargs fun hdr' fn' ar' fixed' ho' => by
           rw [ho] at ho'; cases ho'; exact hrel
-      refine ⟨_, _, _, hrun, rfl, rfl, fun q => ?_, rfl, hidle⟩
+      refine ⟨_, _, _, hrun.anyM, rfl, rfl, fun q => ?_, rfl, hidle⟩
       have := hargs q
       rw [argRefs_cons_obj hfs]; simp only [resultRefs, hrs, not_false_eq_true, and_true]
       by_cases e : q = r

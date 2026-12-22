@@ -744,7 +744,7 @@ example : ∃ (c : Nat → Nat) (u : RunState),
       · subst e; decide
       · have e' : (0x40 : Nat) ≠ q := fun h => e h.symm
         simp [argRefs, e'])
-  refine ⟨c, u, hrun, hV, by rw [hV]; rfl, ?_⟩
+  refine ⟨c, u, hrun.anyM, hV, by rw [hV]; rfl, ?_⟩
   have := hm 0x40
   have : argRefs [0x40, 0x40] 0x40 = 2 := by decide
   have : qs.mine 0x40 = 2 := by decide
@@ -1086,6 +1086,7 @@ theorem rRetainRelease : ∃ (c p : Nat → Nat) (t : RunState),
         AllocView.LaidOff.countApart rlaid (rfl : rs.g.V.heap 0x40 = some rC),
         OwnedReach.root (Or.inl (by decide)), fun _ o ho => ?_⟩
       rw [show rs.g.V.heap 0x40 = some rC from rfl] at ho; cases ho; decide
+  replace hrun₁ := hrun₁.anyM (Qm := rQ)
   have hd₁ := (hrun₁.call rdisc).1
   have hl₁ := hrun₁.laid rdisc rlaid
   have ht₁ := hrun₁.tokens rdisc rlaid rtoks

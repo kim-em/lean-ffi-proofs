@@ -385,7 +385,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
   have hno : ∀ c, ¬ DropExhausts VK.heap 0x100 c := fun c hc => by
     obtain ⟨o, ho, hn⟩ := hc.root
     rw [VK_f] at ho; cases ho; exact absurd hn (by decide)
-  obtain ⟨σ₃, -, hV₃, hrd₃, -, -, hm₃, hrun⟩ := hk hcal hidle₁ hdec (fun _ _ => by
+  obtain ⟨σ₃, -, hV₃, hrd₃, -, -, hm₃, hrun⟩ := hk hcal.anyM hidle₁ hdec (fun _ _ => by
     refine ⟨fun _ _ c hc => absurd hc (hno c), fun c hc => absurd hc (hno c),
       fun x ox hq hx hpos => ?_⟩
     rcases hq with rfl | rfl

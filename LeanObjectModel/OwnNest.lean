@@ -1031,7 +1031,7 @@ theorem ReleaseClosure.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunSta
   rw [ho] at ho'; cases ho'
   have hR : ∀ q, (ObjBody.closure fn ar fixed).refs.count q = argRefs fixed q :=
     closure_refs_argRefs fn ar fixed
-  have hr' := hrun.ofOwn (env := OtherStep A Q hf)
+  have hr' := (hrun.anyM (Qm := Q)).ofOwn (env := OtherStep A Q hf)
   have hd₁ := (hr'.call hd).1
   have ha : ∀ q, argRefs (fixed ++ args) q ≤ s.mine q + (ObjBody.closure fn ar fixed).refs.count q -
       single f q := fun q => by
@@ -1146,7 +1146,7 @@ theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {r
     closure_refs_argRefs fn ar fixed
   have hc₀' : ∀ q, c₀ q = if rf = true ∨ hdr.rc = 1 then single f q else 0 := fun q => by
     rw [hc₀]; split <;> rfl
-  have hr' := hrun.ofOwn (env := OtherStep A Q hf)
+  have hr' := (hrun.anyM (Qm := Q)).ofOwn (env := OtherStep A Q hf)
   have hd₁ := (hr'.call hd).1
   have hl₁ := hr'.laid hd hl
   have ht₁ := hr'.tokens hd hl ht
@@ -1187,7 +1187,7 @@ theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {r
   have hc₃' : ∀ q, c₃ q = if rf = false ∧ hdr.rc ≠ 1 then single f q else 0 := fun q => by
     rw [hc₃]; split <;> rfl
   refine ⟨_, ⟨L₃, raw₃, resv₃, mt₃, hraw₃, hL₃, hL₃', by simp only [hc₃']; rfl⟩, ?_, ?_, ?_, ?_, ?_,
-    (hpre.append hrun₃.ofOwn).cast (fun q => by rw [hc₀', hc₃']) (fun q => by simp [hR])⟩
+    (hpre.append hrun₃.anyM.ofOwn).cast (fun q => by rw [hc₀', hc₃']) (fun q => by simp [hR])⟩
   · rfl
   · rfl
   · rfl
