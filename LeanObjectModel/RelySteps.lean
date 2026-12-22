@@ -2722,9 +2722,13 @@ followed by the drop of the word it produced):
 - `string`: a string's bytes and length rewritten within its capacity,
   with room for the terminating NUL `m_size` counts, its length in
   characters at most its bytes (`lean_string_push`,
-  `lean_string_utf8_set` in place), its header kept.
+  `lean_string_utf8_set` in place), its header kept; only the storage
+  is bounded: as in the encoding (`Obj.WF`), the length in characters
+  is not tied to the bytes' UTF-8 decoding.
 None changes the object's count or extent, nor a reference beyond the
-one slot a `store` writes. -/
+one slot a `store` writes. An object array's size does not change: the
+in-place path of `lean_array_push`, which stores a new element and
+increments `m_size`, is not modelled. -/
 inductive UpdateAct (o : Obj) : Obj → (Nat → Nat) → (Nat → Nat) → Prop
   | store {u v : Nat} {b' : ObjBody} : SlotStore o.2 u v b' →
       UpdateAct o (o.1, b') (if o.2.refWord v then single v else fun _ => 0)
@@ -2748,16 +2752,20 @@ of the updating thread's references (among those the threads hold);
 nothing else of the view, the ledger, the deletions, the tokens or
 the markings changes (an update is no marking's step, `EnvStep.marks_or`);
 its bytes change only in the object's own storage, an object
-encoded before it is encoded after it, and no byte changes unless the
-object does (as `EnvStep.slot`). Its rule for `Q`: it updates no object
-of `Q`, and the reference it takes out of the object (`p`) reaches no
+encoded before it is encoded after it, a constructor zero-padded before
+it is zero-padded after it (the runtime's stores and retags leave the
+padding alone; `CallStep.publish` asks it of a published object), and
+no byte changes unless the object does (as `EnvStep.slot`). Its rule
+for `Q`: it updates no object of `Q`, and a reference it takes out of
+the object (`p`) to which the object keeps no edge reaches no
 multi-threaded object of `Q` through owning edges, so what the caller
-retains of `Q` stays retained (`Retained.update`). That rule is
-frame-independent, so it holds of a frame's every enclosing frame
-(`OwnStep.resume`); it is stronger than what retention needs: an update
-taking out the one path from the object to a multi-threaded object of
-`Q` is outside it even when another path, or a reference of the caller,
-retains that object. Who may update `y` is the actor's rule
+retains of `Q` stays retained (`Retained.update`; a swap storing
+another reference to the same object loses no edge and is not
+constrained). That rule is frame-independent, so it holds of a frame's
+every enclosing frame (`OwnStep.resume`); it is stronger than what
+retention needs: an update taking out the object's last edge on a path
+to a multi-threaded object of `Q` is outside it even when another
+path, or a reference of the caller, retains that object. Who may update `y` is the actor's rule
 (`OwnStep.update`, `OtherStep`). -/
 structure UpdateStep (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s s' : GState)
     (y : Nat) (o o' : Obj) : Prop where
@@ -2767,7 +2775,7 @@ structure UpdateStep (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s
   notQ : ¬ Q y
   notD : y ∉ s.D
   noStale : ∀ z, s.L.count (.stale y z) = 0
-  keepQ : ∀ u, 0 < p u → ∀ a oa, Q a → s.V.heap a = some oa → oa.1.rc < 0 →
+  keepQ : ∀ u, 0 < p u → o'.2.refs.count u = 0 → ∀ a oa, Q a → s.V.heap a = some oa → oa.1.rc < 0 →
     ¬ OwnedReach s.V.heap s.L (fun _ => True) (· = u) a
   consumed_le : ∀ q, c q ≤ s.held q
   view : s'.V = { s.V with heap := s.V.heap.set y o' }
@@ -2780,18 +2788,22 @@ structure UpdateStep (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s
   marks : s'.marks = s.marks
   writes : WritesOnly s.rd s'.rd y o.extent
   objAt : ObjAt A s.rd y o → ObjAt A s'.rd y o'
+  padded : ZeroPadded s.rd y o → ZeroPadded s'.rd y o'
   stutter : s'.rd = s.rd ∨ o' ≠ o
 
 /-- **One step of an object the caller lets the call update in place**
 (trusted: docs/TRUST.md; `GRun.callMut`), the caller holding `held`
 references to it: it keeps its body, its tag, `m_other` and `m_cs_sz`,
-its count single-threaded before (the call's to move: the caller lent
-it) or moving as `RelyCount` allows; or it is updated in place
+its count single-threaded before and unshared after (the call's to
+move: the caller lent it; possibly overflowed to a stuck single-threaded
+count, never made persistent or multi-threaded), or moving as
+`RelyCount` allows; or it is updated in place
 under the runtime's guard (`Obj.UpdateGuard`, `UpdateAct`, its count
 kept). -/
 def InPlaceStep (held : Nat) (o o' : Obj) : Prop :=
   (o'.2 = o.2 ∧ o'.1.tag = o.1.tag ∧ o'.1.other = o.1.other ∧ o'.1.csSz = o.1.csSz ∧
-    (0 < o.1.rc ∨ RelyCount held o.1.rc o'.1.rc)) ∨ o.UpdateGuard ∧ ∃ c p, UpdateAct o o' c p
+    ((0 < o.1.rc ∧ isUnshared o'.1.rc = true) ∨ RelyCount held o.1.rc o'.1.rc)) ∨
+    o.UpdateGuard ∧ ∃ c p, UpdateAct o o' c p
 
 /-- **The steps of an object the caller lets the call update in place**
 (trusted: docs/TRUST.md; `GRun.callMut`), along a run: `InPlaceStep`s,
@@ -2889,7 +2901,7 @@ theorem UpdateStep.heap_y {Q : Nat → Prop} {s s' : GState} {y : Nat}
 theorem UpdateStep.mono {Q Q' : Nat → Prop} {s s' : GState} {y : Nat} (hQ : ∀ x, Q x → Q' x)
     (h : UpdateStep A Q' c p s s' y o o') : UpdateStep A Q c p s s' y o o' :=
   { h with notQ := fun hq => h.notQ (hQ y hq),
-           keepQ := fun u hu a oa hq => h.keepQ u hu a oa (hQ a hq) }
+           keepQ := fun u hu hz a oa hq => h.keepQ u hu hz a oa (hQ a hq) }
 
 theorem UpdateStep.heap_ne {Q : Nat → Prop} {s s' : GState} {y x : Nat}
     (h : UpdateStep A Q c p s s' y o o') (hx : x ≠ y) : s'.V.heap x = s.V.heap x := by
@@ -5861,9 +5873,10 @@ discipline's rules for it:
   discipline's `staleSource`).
 - an object with an edge whose pending increment is attributed to it
   (`edgeInc`) it leaves as it is, off the deletion list, its `stale`
-  entries kept: the writer of the edge is paused between the store and
-  the increment, and the object is its fresh one (the increment's
-  commit is not a step here).
+  entries kept: the writer of the edge is between the store and the
+  increment, and the object is its fresh one (the increment's commit is
+  not a step here); the writer's other references are not frozen, so
+  this over-approximates a paused writer.
 So another thread cannot adjust, acquire, write or link to an object
 reached only through the call's or the caller's references. The other
 threads are pooled: one step may act for several of them (its consumed
@@ -6669,7 +6682,8 @@ changes only its object's body, keeping its `stale` entries (none) and
 the ledger. -/
 theorem Retained.update {Q : Nat → Prop} {c p : Nat → Nat} {g g' : GState} {y : Nat} {o o' : Obj}
     (hu : UpdateStep A Q c p g g' y o o') {x : Nat} (h : Retained hf g x) :
-    Retained hf g' x ∨ OwnedReach g.V.heap g.L (fun _ => True) (fun u => 0 < p u) x := by
+    Retained hf g' x ∨
+      OwnedReach g.V.heap g.L (fun _ => True) (fun u => 0 < p u ∧ o'.2.refs.count u = 0) x := by
   induction h with
   | root hr => exact .inl (.root hr)
   | @edge y₁ x o₁ _ ho₁ hlt _ ih =>
@@ -6682,7 +6696,7 @@ theorem Retained.update {Q : Nat → Prop} {c p : Nat → Nat} {g g' : GState} {
         by_cases hx : 0 < o'.2.refs.count x
         · refine .inl (.edge ih hu.heap_y ?_ trivial)
           rw [hu.ledger, hu.noStale x]; exact hx
-        · exact .inr (.root (by omega))
+        · exact .inr (.root ⟨by omega, by omega⟩)
       · refine .inl (.edge ih (by rw [hu.heap_ne e]; exact ho₁) ?_ trivial)
         rw [hu.ledger]; exact hlt
     · exact .inr (.edge ih ho₁ hlt trivial)
@@ -6997,8 +7011,8 @@ theorem OwnStep.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' :
         exact ⟨h1, h2⟩
       · rcases Retained.update hu hr with h1 | h1
         · exact ⟨hlive h1, h1⟩
-        · obtain ⟨u, hu0, hreach⟩ := h1.exists_root
-          exact absurd hreach (hu.keepQ u hu0 a o hq₀ ho hneg)
+        · obtain ⟨u, ⟨hu0, hz⟩, hreach⟩ := h1.exists_root
+          exact absurd hreach (hu.keepQ u hu0 hz a o hq₀ ho hneg)
     · have hf0 := hM a hq hq₀
       obtain ⟨-, o', ho'⟩ := hF.inv.1.held_live (a := a) (by have := hge a; omega)
       exact ⟨⟨o', ho'⟩, .root hf0⟩
@@ -7535,8 +7549,8 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
     · rcases Retained.update hu hr with h1 | h1
       · refine ⟨Option.isSome_iff_exists.mp ?_, h1⟩
         exact Retained.isSome hinv'.1 (fun r => by have := hge r; omega) h1
-      · obtain ⟨u, hu0, hreach⟩ := h1.exists_root
-        exact absurd hreach (hu.keepQ u hu0 a o hq ho hneg)
+      · obtain ⟨u, ⟨hu0, hz⟩, hreach⟩ := h1.exists_root
+        exact absurd hreach (hu.keepQ u hu0 hz a o hq ho hneg)
   -- an edge an increment is attributed to stays as it was, private (`OtherStep.pendingSrc`)
   have hpend : ∀ r a, 0 < s'.g.L.count (.edgeInc r a) → r ∉ s'.g.D ∧ ¬ s'.g.Reserved r ∧
       ¬ Visible hf s' r ∧ ∃ o, s'.g.V.heap r = some o ∧
@@ -7890,7 +7904,12 @@ theorem GRun.callMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → N
       · exact .inr (hcnt a o o₁ hq ho ho₁ hneg)
       · have e' := h0 h0'
         refine .inr ?_; rw [h0', e']; exact RelyCount.refl _ _
-      · exact .inl hpos
+      · refine .inl ⟨hpos, ?_⟩
+        cases hsh : isUnshared o₁.1.rc
+        · obtain ⟨o₂, ho₂, hs₂⟩ := hF.noNewShared a o₁ ho₁ hsh
+          rw [ho] at ho₂; cases ho₂
+          simp [isUnshared, hpos] at hs₂
+        · rfl
     rcases hF.move with ⟨fresh, hmv⟩ | ⟨y, oy, oy', hu, -⟩
     · obtain ⟨e, hm⟩ := hmv.2.2 a o o₁ ho ho₁
       exact hcount e hm fun h0 => by rw [hmv.2.1 a o ho h0, ho] at ho₁; cases ho₁; exact h0

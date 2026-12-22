@@ -33,8 +33,10 @@ cancel in the count, and a protected multi-threaded count still covers
 the caller's references (`GlobalCount.staleTo_add_edgeIncTo_le`). The
 other threads' steps leave such an `r` as it is (`OtherStep.pendingSrc`)
 and attribute or settle no increment (`EnvStep.edgeInc_eq`), nor do the
-call's (`LedgerStep.edgeInc`): the writer stays paused across the run,
-and resumes after it by settling the entry (`GlobalCount.settleEdge`)
+call's (`LedgerStep.edgeInc`): the edge stays pending across the run
+(the writer's other references are not frozen, so other steps may
+spend them, which over-approximates a paused writer), and the writer
+resumes after it by settling the entry (`GlobalCount.settleEdge`)
 and committing the increment (`GlobalCount.commitEdge`, a balance
 lemma: that the writer's atomic add is in range is the headroom bound's,
 `Headroom`, which counts attributed increments as pending ones). Which
