@@ -3959,6 +3959,67 @@ theorem Retained.lretained {hf : Nat → Nat} {g : GState} {x : Nat} (h : Retain
     obtain ⟨o', ho', -, hge⟩ := GState.logHeap_some ho
     exact .edge ih ho' (Nat.lt_of_lt_of_le hlt (hge _)) hP
 
+/-- Refilling a window's slot keeps the body's stable edges: a ref has no
+closure slot. -/
+theorem ObjBody.stable_refill_count_ge (w : Nat) (b : ObjBody) (z : Nat) :
+    b.stable.refs.count z ≤ (b.refill w).stable.refs.count z := by
+  unfold ObjBody.refill
+  split
+  · simp [ObjBody.stable, ObjBody.refs]
+  · exact Nat.le_refl _
+
+/-- Owning reach through the heap's stable slots is owning reach through
+the stable slots of the heap retention reads. -/
+theorem OwnedReach.stable_logHeap {g : GState} {L : List InFlight} {P roots : Nat → Prop}
+    {x : Nat} (h : OwnedReach g.V.heap.stable L P roots x) :
+    OwnedReach g.logHeap.stable L P roots x := by
+  induction h with
+  | root h => exact .root h
+  | edge _ ho hlt hP ih =>
+    obtain ⟨o, hoV, rfl⟩ := LeanHeap.stable_some ho
+    obtain ⟨o', ho', -, -⟩ := GState.logHeap_some hoV
+    refine .edge ih (LeanHeap.stable_eq_some ho') (Nat.lt_of_lt_of_le hlt ?_) hP
+    unfold GState.logHeap at ho'
+    split at ho'
+    · next w _ => rw [hoV] at ho'; cases ho'; exact ObjBody.stable_refill_count_ge w _ _
+    · rw [hoV] at ho'; cases ho'; exact Nat.le_refl _
+
+/-- `UpdateStep.keepQ` looks the protected objects up in the heap and
+follows reach through the stable slots of the heap retention reads
+(`GState.logHeap`: an open get window's ref holding its saved word).
+Looking them up in the heap retention reads instead is the same rule:
+the two have the same objects and headers, the windows changing only a
+ref's slot (`GState.logHeap_some`, `GState.logHeap_some_inv`). -/
+theorem GState.keepQ_lookup_logHeap {g : GState} {Q : Nat → Prop} {o o' : Obj} :
+    (∀ u, 0 < o.2.stable.refs.count u → o'.2.stable.refs.count u = 0 →
+      ∀ a oa, Q a → g.V.heap a = some oa → oa.1.rc < 0 →
+      ¬ OwnedReach g.logHeap.stable g.L (fun _ => True) (· = u) a) ↔
+    (∀ u, 0 < o.2.stable.refs.count u → o'.2.stable.refs.count u = 0 →
+      ∀ a oa, Q a → g.logHeap a = some oa → oa.1.rc < 0 →
+      ¬ OwnedReach g.logHeap.stable g.L (fun _ => True) (· = u) a) := by
+  constructor
+  · intro h u h1 h2 a oa hq ho hn
+    obtain ⟨o₀, ho₀, he⟩ := GState.logHeap_some_inv ho
+    exact h u h1 h2 a o₀ hq ho₀ (by rw [← he]; exact hn)
+  · intro h u h1 h2 a oa hq ho hn
+    obtain ⟨o₁, ho₁, he, -⟩ := GState.logHeap_some ho
+    exact h u h1 h2 a o₁ hq ho₁ (by rw [he]; exact hn)
+
+/-- And it implies the rule read in the heap alone: reach through the
+heap's stable slots is reach through those of the heap retention reads
+(`OwnedReach.stable_logHeap`), so the heap retention reads admits no
+update the heap alone rejects. The converse need not hold while a
+window is open: the heap's ref then holds no edge to the word the window
+saved, which retention still reads (`StableReach`). -/
+theorem GState.keepQ_phys {g : GState} {Q : Nat → Prop} {o o' : Obj}
+    (h : ∀ u, 0 < o.2.stable.refs.count u → o'.2.stable.refs.count u = 0 →
+      ∀ a oa, Q a → g.V.heap a = some oa → oa.1.rc < 0 →
+      ¬ OwnedReach g.logHeap.stable g.L (fun _ => True) (· = u) a) :
+    ∀ u, 0 < o.2.stable.refs.count u → o'.2.stable.refs.count u = 0 →
+      ∀ a oa, Q a → g.V.heap a = some oa → oa.1.rc < 0 →
+      ¬ OwnedReach g.V.heap.stable g.L (fun _ => True) (· = u) a :=
+  fun u h1 h2 a oa hq ho hn hr => h u h1 h2 a oa hq ho hn hr.stable_logHeap
+
 /-- With no get window open, what the caller retains reading the windows
 as their slots it retains. -/
 theorem LRetained.retained_of_noWin {hf : Nat → Nat} {g : GState} (hw : ∀ y, g.getWin y = none)
@@ -4694,7 +4755,10 @@ closure (`SlotStore.thunkClaim`) empties no stable slot, so the rule
 asks nothing of it: the discipline never counts on a closure slot,
 which another thread may claim of a shared thunk at any step. The rule
 is implied by the same rule over every slot and owning edge
-(`UpdateAct.keepQ_of_refs`). That rule is frame-independent, so it
+(`UpdateAct.keepQ_of_refs`). It looks the protected objects up in the
+heap and follows reach in the heap retention reads; looking them up
+there too is the same rule (`GState.keepQ_lookup_logHeap`), and it
+implies the rule read in the heap alone (`GState.keepQ_phys`). That rule is frame-independent, so it
 holds of a frame's every enclosing frame (`OwnStepM.resume`); it is
 stronger than what retention needs: an update emptying the object's
 last stable slot on a path to a multi-threaded object of `Q` is outside
@@ -14389,13 +14453,13 @@ the object keeping no edge to it, reaches no multi-threaded object of
 slots: a stable slot an update empties is a reference it takes out
 (`UpdateAct.stable_lost`), and owning reach through stable slots is
 owning reach. -/
-theorem UpdateAct.keepQ_of_refs {Q : Nat → Prop} {H : LeanHeap} {L : List InFlight} {o o' : Obj}
+theorem UpdateAct.keepQ_of_refs {Q : Nat → Prop} {H G : LeanHeap} {L : List InFlight} {o o' : Obj}
     {c p : Nat → Nat} (hact : UpdateAct o o' c p)
     (h : ∀ u, 0 < p u → o'.2.refs.count u = 0 → ∀ a oa, Q a → H a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach H L (fun _ => True) (· = u) a) :
+      ¬ OwnedReach G L (fun _ => True) (· = u) a) :
     ∀ u, 0 < o.2.stable.refs.count u → o'.2.stable.refs.count u = 0 →
       ∀ a oa, Q a → H a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach H.stable L (fun _ => True) (· = u) a := fun u h1 h2 a oa hq ho hn hr =>
+      ¬ OwnedReach G.stable L (fun _ => True) (· = u) a := fun u h1 h2 a oa hq ho hn hr =>
   let ⟨hp, hz⟩ := hact.stable_lost h1 h2
   h u hp hz a oa hq ho hn (OwnedReach.of_stable hr)
 
