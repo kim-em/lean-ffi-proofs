@@ -1045,8 +1045,31 @@ and its exit are on main.
     references while it is positive (`Discipline.held_le_of_pos`; an
     overflow into the stuck band has no numeric floor), an owned argument the
     call holds privately stays so related until one of the call's own
-    steps ends the loan (`TRun.loan`, `LoanTrace`, through a nested
-    call `TRun.nestMut`), and a value the caller protects is read at
+    steps ends the loan (`TRun.loan`, `LoanTrace`), which the call's
+    own steps do only by giving up its last reference to it
+    (`TRun.loanOutcome`: live to the end, or ended at a first own step
+    after which the call holds none; `TRun.loan_kept`); composed at
+    the caller: a callee's traced run, mixed (`GRun.callMut`'s) or
+    not, is its caller's step for step (`TRun.resume`, `TRun.nest`,
+    `RunStep.resume`), so what the caller lends for in-place updates
+    is related by `InPlaceRun` across the whole nested call
+    (`GRun.nestInPlace`), a loan of the caller's is followed along the
+    nested trace at the caller's frame as well as the callee's
+    (`TRun.nestMut`; the two coincide when the caller keeps none of
+    the object's references, `LoanTrace.resume_iff`, and a caller that
+    keeps one keeps its loan through the whole call, `TRun.nestKept`),
+    and through a whole `lean_apply_n` (`ApplyAux.nestLoan`); a
+    `String` value's object is valid (`IsString.utf8Length`), so
+    `lean_string_append`'s and `lean_string_push`'s in-place effects
+    on `String` values are updates with the runtime's exact bytes and
+    lengths, their results the concatenation's and the push's objects
+    (`UpdateAct.stringAppend_of_isString`, `IsString.stringAppend`,
+    `IsString.stringPush`), and from a valid left operand the append
+    is an update exactly when the right operand is valid
+    (`UpdateAct.stringAppend_iff`: an operand built unchecked against
+    `String`'s invariant is no `String`'s,
+    `IsString.not_of_not_utf8Length`;
+    `LeanObjectModel/StringUpdate.lean`), and a value the caller protects is read at
     the end by a safely published reader (`GRun.valueAt`). Non-vacuity:
     another thread's drop of a constructor, freeing it and decrementing
     a shared box the call holds, between the call's entry and its own
@@ -2275,19 +2298,13 @@ and its exit are on main.
       protected objects its frame does not hold are committed (`hcom`);
       a code run's access evidence (a nested callee `GRun` may acquire
       what the caller kept, which compiled code may not read);
-      for the call's in-place updates (`GRun.callMut`, `TRun.loan`): an in-place append (`lean_string_append`) to a valid string of one whose bytes are not UTF-8 or whose cached length is not their characters' count (made unchecked against `String`'s invariant, which no Lean code does; `UpdateAct.string` keeps a valid string valid), an update taking out the one owning
+      for the call's in-place updates (`GRun.callMut`, `TRun.loan`): an in-place append (`lean_string_append`) or push from C code of a string built unchecked against `String`'s invariant (`lean_mk_string_unchecked` with a wrong length, bytes that are not UTF-8: no `String` value's object, `IsString.not_of_not_utf8Length`, so not Lean code's; from a valid left operand no `UpdateAct`, `UpdateAct.stringAppend_iff`), an update taking out the one owning
       path to a multi-threaded protected object while another path or a
       caller reference still retains it (`UpdateStep.keepQ` asks that
       a taken-out reference the object keeps no edge to reach none; the
       exact retention condition
       is not frame-independent, and `OwnStep.resume` needs the rule to
-      hold of every enclosing frame), and the caller-side
-      composition
-      (`InPlaceRun` is the lent object's frame and `TRun.loan` the
-      moved one's, `TRun.nestMut` following it along a nested call's
-      trace, the callee's, not the caller's, so a caller keeping
-      another reference is not followed past the callee's loan; no
-      caller theorem consumes them yet); for an increment pending on an edge (`edgeInc`):
+      hold of every enclosing frame); for an increment pending on an edge (`edgeInc`):
       its writer's steps within the run (`OtherStep.pendingSrc` keeps the
       edge's object and its entries, and `DelStep.otherStep` and
       `AllocStep.otherStep` take it as a premise; it does not freeze the
