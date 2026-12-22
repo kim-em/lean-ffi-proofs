@@ -1704,8 +1704,10 @@ list `D`, for the base `B` of references outside the call (`Kept`):
 - `cleanSource`: no entry discounts an edge of an object the call can
   read (`CallState.Reads`): neither a `stale` entry nor an attributed
   pending increment (`edgeInc`) is from one;
-- `edgeBacked`: each source's attributed pending increments and `stale`
-  entries to an object are within its slots to it;
+- `edgeBacked`: for each source and object with an attributed pending
+  increment (`edgeInc`), the source's attributed increments and `stale`
+  entries to it are within its slots to it (for a pair with `stale`
+  entries alone the global count bounds them, `GlobalCount.stale_le`);
 - `target`: every entry about an object the call can read at a tracked
   count is a `stale` edge, or about a kept object (`Kept`).
 
