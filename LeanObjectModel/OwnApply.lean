@@ -794,7 +794,9 @@ trace along which:
   `InPlaceRun` at the caller's frame's references to it
   (`GRun.callMut`); the application may change its count, not its
   body (no phase rewrites a body, and a code's write needs a count of
-  1, which the frame's reference beside the call's excludes).
+  1, which the frame's reference beside the call's excludes), but the
+  conclusion states only the `InPlaceRun`, which admits updates
+  (`InPlaceStep`), so it is no body-preservation lemma.
 The trace is the model's witness run, the one `ApplyAux.nestRun` builds
 from the code runs `CodeRunsAt` supplies, which match each code call's
 outcome at its end, not the steps the closure's code executed: where
@@ -810,14 +812,14 @@ theorem ApplyAux.nestRunMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Code
       TRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) tr c p σ u ∧
       u.g.V = V' ∧ u.g.rd = rd' ∧
       (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
-      (∀ x o, LoanLive hf σ x o → LoanTrace hf x o tr) ∧
+      u.g.CallIdle ∧ (∀ x o, LoanLive hf σ x o → LoanTrace hf x o tr) ∧
       (∀ x, Q x → ¬ Q₀ x → ∃ o o', σ.g.V.heap x = some o ∧ u.g.V.heap x = some o' ∧
         InPlaceRun (hf x) o o') ∧
       ∀ st ∈ tr, st.own = true → ∀ q, σ.mine q - argRefs (f :: args) q ≤ st.post.mine q := by
-  obtain ⟨c, p, u, hA, hV, hrd, hm, hh, -⟩ := ApplyAux.nestRun hQ₀ hM fuel σ h hdom hd hl ht hidle hw
+  obtain ⟨c, p, u, hA, hV, hrd, hm, hh, hui⟩ := ApplyAux.nestRun hQ₀ hM fuel σ h hdom hd hl ht hidle hw
   obtain ⟨tr, htrA⟩ := GRun.iff_trace.mp hA
   obtain ⟨htr, hfl⟩ := htrA.above_posts
-  exact ⟨tr, c, p, u, htr, hV, hrd, hm, hh, fun _ _ hl => htr.loan hd hQ₀ hM hl,
+  exact ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, fun _ _ hl => htr.loan hd hQ₀ hM hl,
     (hA.of_above.callMut hd hQ₀ hM).2.2.2.2.2, hfl⟩
 
 /-- **A loan the caller keeps a reference to survives the whole
@@ -825,10 +827,14 @@ application** (`ApplyAux.nestRunMut`, `TRun.loan_kept`): an object of
 `Q` the call holds privately at the start (`LoanLive`) with more
 references than `f` and the arguments take (`argRefs (f :: args) x <
 σ.mine x`) is live at every state of the witness's trace and at the
-end, related to the start by an `InPlaceRun`: no own step gives up its
+end, related to the start by an `InPlaceRun`, the end idle and its
+frame's tokens the start's (so the end is another application's
+entry): no own step gives up its
 last reference (`nestRunMut`'s floor), and no marking reserves an object
 of `Q` (`Discipline.reserved`, at each state of the trace,
-`TRun.discipline_posts`). -/
+`TRun.discipline_posts`). An object outside `Q` is not covered: the
+code's own marking walks check `Q` alone, so it may reserve such an
+object, ending the loan (`nestRunMut`'s `LoanTrace`). -/
 theorem ApplyAux.nestKept {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
@@ -839,15 +845,15 @@ theorem ApplyAux.nestKept {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
     ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
       TRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) tr c p σ u ∧
       u.g.V = V' ∧ u.g.rd = rd' ∧
-      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧
-      (∀ st ∈ tr, ∃ ob, LoanLive hf st.post x ob) ∧
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+      u.g.CallIdle ∧ (∀ st ∈ tr, ∃ ob, LoanLive hf st.post x ob) ∧
       ∃ o', LoanLive hf u x o' ∧ InPlaceRun 0 o o' := by
-  obtain ⟨tr, c, p, u, htr, hV, hrd, hm, -, -, -, hfl⟩ :=
+  obtain ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, -, -, hfl⟩ :=
     ApplyAux.nestRunMut hQ₀ hM fuel σ h hdom hd hl ht hidle hw
   have hdp := htr.discipline_posts hd hQ₀ hM
   obtain ⟨hall, hend⟩ := htr.loan_kept hd hQ₀ hM hx fun st hst ho =>
     ⟨by have := hfl st hst ho x; omega, fun hr => ((hdp st hst).reserved x hr).2.1 hQx⟩
-  exact ⟨tr, c, p, u, htr, hV, hrd, hm, hall, hend⟩
+  exact ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, hall, hend⟩
 
 /-- **The caller's loans across `lean_apply_n(f, args)`**
 (`ApplyAux.nestRunMut` lending nothing for in-place updates, `Q₀ = Q`),
