@@ -165,7 +165,8 @@ theorem sum_le_stickyDrop {rc : Int} {n : Nat} (hb : rc + n ≤ Layout.rcSticky)
 
 /-! ## Each kind of step -/
 
-/-- **A deletion's step keeps every sum**: a decrement skips at a frozen
+/-- **A deletion's step keeps every sum (`KeepsSum`), the operations in
+flight kept (`hp`)**: a decrement skips at a frozen
 count (`decRef`), its check opens a release only above
 `LEAN_RC_STICKY_DROP`, and its split add (`scanCommit`) spends the
 release it commits. -/
@@ -279,7 +280,12 @@ theorem PendStep.keepsSum {c p : Nat → Nat} {s s' : GState} (h : PendStep A c 
       simp only [PendingOp.releases, e, ite_false, Nat.add_zero] at hr
       exact .inr (by omega)
 
-/-- **Every step of the threads keeps every sum.** -/
+/-- **Every step of the threads keeps every sum** in `KeepsSum`'s guarded
+sense: of an object live before and after, above `LEAN_RC_STUCK_ST` with
+its sum at most `LEAN_RC_STICKY`, the sum does not rise, or the count is
+written 0 (persistence, on an object outside the protected set). That a
+protected count's sum stays at most `LEAN_RC_STICKY` along a run is
+`GRun.frozenSum`, where `Rely` excludes the 0. -/
 theorem EnvStepP.keepsSum {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStepP A Ψ Q P hf c p s s') : s.KeepsSum s' := by
   have pl : s'.pend = s.pend → s'.dels = s.dels → s'.marks = s.marks → ∀ a o, s.V.heap a = some o →

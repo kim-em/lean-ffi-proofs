@@ -2606,7 +2606,8 @@ and its exit are on main.
     duplicate-free, each a `GlobalExclusive` object of the call, the
     owning edges to `a` from them at most the open temporaries, which
     are at most `mine a` plus those edges), and the ledger's
-    `p.1.g.L ~ L₀ ++ tempSkips a p.2` (the skips the call's own
+    `∃ L₀, p.1.g.L ~ L₀ ++ tempSkips a p.2` at each window state `p`
+    (its own `L₀`) (the skips the call's own
     temporaries recorded, which the state cannot tell from another
     thread's alike entries). Then, at low priority,
     OPSPLIT-TRACE: a labelled `TempRun` through `relCheck` above
