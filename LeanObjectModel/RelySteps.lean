@@ -8039,11 +8039,15 @@ theorem AllocStep.keepsUntracked {c p : Nat → Nat} {s s' : GState} (h : AllocS
 destination, at count 1. -/
 theorem PendStep.keepsUntracked {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p s s') :
     KeepsUntracked s.V.heap s'.V.heap := by
-  rcases h.rcMove_or with hm | ⟨w, hd, cap, xs, -, hx, hrc, hne⟩
+  rcases h.rcMove_or with hm | ⟨w, hd, cap, xs, -, hx, hrc, hne⟩ | ⟨x, hd, size, v, v', hx, hx', -, hne, -⟩
   · exact hm.keepsUntracked
   · intro a o o' ho ho' hn
     by_cases e : a = w.dst
     · subst e; rw [hx] at ho; cases ho; simp [hrc, rcKind, RcKind.logical] at hn
+    · rw [hne a e, ho] at ho'; cases ho'; exact hn
+  · intro a o o' ho ho' hn
+    by_cases e : a = x
+    · subst e; rw [hx] at ho; rw [hx'] at ho'; cases ho; cases ho'; exact hn
     · rw [hne a e, ho] at ho'; cases ho'; exact hn
 
 /-- A failed marking's cleanup: a primitive's drop, a deletion's step, or no
@@ -12115,7 +12119,8 @@ theorem OwnStepM.envStep_some {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s'
       resv marks writes objAt stutter _ _ _ pend =>
     exact ⟨Q, .write obj write notD notQ (.inr (.inl ⟨isThunk, shared, publish⟩)) view hc hp hle held noStale ledger D dels
       (fun _ y hy => publish y y hy (.root rfl))
-      writes objAt raw resv stutter marks pend⟩
+      writes objAt raw resv stutter marks pend
+      (fun ⟨_, _, e⟩ => by obtain ⟨_, _, e'⟩ := isThunk; rw [e'] at e; cases e)⟩
 
 /-- **The call's own steps keep the ledger well formed** (`EnvStep.ledgerWF`). -/
 theorem OwnStepM.ledgerWF {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
