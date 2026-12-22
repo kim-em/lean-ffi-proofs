@@ -106,7 +106,7 @@ theorem LedgerStep.newPos {R : Nat → Prop} {L L' : List InFlight} {H' : LeanHe
         have hlt : L.count (.skippedInc c) < (L ++ L₂).count (.skippedInc c) := by
           rw [List.count_append]; have := List.count_pos_iff.mpr hx; omega
         have := hsk c o hlt ho
-        have : Layout.rcStickyDrop < 0 := by decide
+        have : Layout.rcSticky < 0 := by decide
         omega
       · cases hxq; exact absurd hc hR
   · exact .inl (List.mem_filter.mp hx).1
@@ -183,6 +183,9 @@ theorem EnvStep.newPos {c p : Nat → Nat} {s s' : GState} (h : EnvStep A Ψ Q h
       exact .inl ((hperm.mem_iff).2 (List.mem_append_left _ hx))
     | getOpen _ _ _ _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
     | getClose _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
+    | relCheck _ _ _ _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
+    | relCommit _ _ _ _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
+    | relAbort _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
     | @getInc _ _ _ w _ _ hsc hpt =>
       intro x hx hxq _
       by_cases hs : IsScalar w

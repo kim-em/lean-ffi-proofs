@@ -164,7 +164,7 @@ of the array started (its count word written `0`), the array on the
 deletion list. -/
 def sd (rd'' : ByteReader) : GState :=
   ⟨Wb1, rd'', fun q => hw q - single 0x100 q,
-    [] ++ markResetLedger Wb.heap [0x100, 0x400] hw [] [0x100], [0x100], [⟨some (0x100, 0), []⟩],
+    [] ++ markResetLedger Wb.heap [0x100, 0x400] hw [] [0x100], [0x100], [⟨some (0x100, 0), [], none⟩],
     [], [], [rd1], []⟩
 
 theorem sb2_L (rd' : ByteReader) : (sb2 rd').L = [] := by

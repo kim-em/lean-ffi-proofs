@@ -48,7 +48,7 @@ step for a call whose references protect what it reads.
   over-approximates the runtime (a commit of increments whose check has
   not run is admitted), which only strengthens what is proved; and it
   constrains each step's heap, choosing its RC state afresh.
-- `EnvRC.rely`: each such step is a `Rely` step. `RCEnvStep.globalCount`:
+- `EnvRC.relyStrict`, `EnvRC.rely`: each such step is a `RelyStrict` step, so a `Rely` one. `RCEnvStep.globalCount`:
   its two commits are the ledger's (`GlobalCount.commitInc_headroom`,
   `GlobalCount.commitDec_mt`), so the global invariant carries on
   through them; for a step that leaves `Q` alone (`away`), which may write
@@ -57,7 +57,7 @@ step for a call whose references protect what it reads.
   each concrete step.
 - `CallRun.balanced_rc`: the per-call accounting of `CallRun` holds
   among such steps. `Interleaved.valueAt_rc`: a call whose own steps are
-  `Rely` steps on what it reads (a call that only reads, say,
+  `RelyStrict` steps on what it reads (a call that only reads, say,
   `Interleaved.reads_valueAt`) reads the value it held at entry,
   whatever RC traffic other threads interleave; and an object that is
   multi-threaded at entry with a count covering the call's references
@@ -553,9 +553,40 @@ theorem Headroom.wrap32_commitInc {H : LeanHeap} {held : Nat → Nat} {D : List 
   simp only [wrap32, Layout.rcStuckSt, Layout.intMin] at this ⊢
   omega
 
-/-- Each such step is a `Rely` step for the call: increments only lower
-a multi-threaded count, and a drop's commit leaves a protected one
-multi-threaded with the call's references. -/
+/-- Each such step is a `RelyStrict` step for the call: increments only
+lower a multi-threaded count, and a drop's commit leaves a protected one
+multi-threaded with the call's references: `Protects` covers them by the
+committed references, and the raw count records the pending drop besides
+those (`GlobalCount.protects_count`). -/
+theorem EnvRC.relyStrict {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap}
+    (h : EnvRC Q hc H H') : RelyStrict Q hc H H' := by
+  obtain ⟨held, L, D, hG, hH, hQ, hs⟩ := h
+  cases hs with
+  | commitInc hL ho hrc hst _ =>
+    obtain ⟨hw, hst', hneg⟩ := (hH.perm hL).wrap32_commitInc (hG.perm hL) ho hrc hst
+    refine RelyStrict.setRc fun _ o' ho' => ?_
+    rw [ho] at ho'; cases ho'
+    unfold RelyCountStrict; rw [hw]; split
+    · exact ⟨hst', hneg, fun hle => by omega⟩
+    · omega
+  | @commitDec a o L₀ hL ho hrc hst =>
+    refine RelyStrict.setRc fun ha o' ho' => ?_
+    rw [ho] at ho'; cases ho'
+    obtain ⟨haD, hp⟩ := hQ a o ha ho
+    have hp := hp.resolve_left (by omega)
+    have hn := rawCount_neg (by omega) hst
+    have := hG.protects_count hp ho haD hn (hL.mem_iff.mpr List.mem_cons_self)
+    unfold RelyCountStrict; split
+    · exact ⟨by omega, by omega, fun _ => by omega⟩
+    · omega
+  | noWrite => exact RelyStrict.refl Q H
+  | away he =>
+    intro a ha
+    have e := he a ha
+    refine ⟨by unfold SameShape; rw [e], fun o o' ho ho' => ?_⟩
+    rw [e, ho] at ho'; cases ho'; exact ⟨rfl, RelyCountStrict.refl _ _⟩
+
+/-- Each such step is a `Rely` step for the call, as `EnvRC.relyStrict`. -/
 theorem EnvRC.rely {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap} (h : EnvRC Q hc H H') :
     Rely Q hc H H' := by
   obtain ⟨held, L, D, hG, hH, hQ, hs⟩ := h
@@ -565,7 +596,7 @@ theorem EnvRC.rely {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap} (h : 
     refine Rely.setRc fun _ o' ho' => ?_
     rw [ho] at ho'; cases ho'
     unfold RelyCount; rw [hw]; split
-    · exact ⟨hst', hneg, fun hle => by omega⟩
+    · exact ⟨hst', hneg, fun hle => hle.elim (fun _ => .inl (by omega)) fun _ => .inr (by omega)⟩
     · omega
   | @commitDec a o L₀ hL ho hrc hst =>
     refine Rely.setRc fun ha o' ho' => ?_
@@ -575,7 +606,7 @@ theorem EnvRC.rely {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap} (h : 
     have hn := rawCount_neg (by omega) hst
     have := hG.protects_count hp ho haD hn (hL.mem_iff.mpr List.mem_cons_self)
     unfold RelyCount; split
-    · exact ⟨by omega, by omega, fun _ => by omega⟩
+    · exact ⟨by omega, by omega, fun _ => .inl (by omega)⟩
     · omega
   | noWrite => exact Rely.refl Q H
   | away he =>
@@ -763,23 +794,25 @@ theorem SafelyPublished.of_encodes {H : LeanHeap} {p : Nat} {rd : ByteReader}
 
 /-- A call holding references to `p` reads, at the end of a run among
 other threads' RC steps, the value `p` held at entry, when its own steps
-are `Rely` steps on what `p` reaches (they keep those objects' shapes and
-`m_cs_sz`, and move their counts only as `RelyCount` allows: a call
-whose own steps move a count otherwise needs its own frame argument) and
+are `RelyStrict` steps on what `p` reaches (they keep those objects' shapes
+and `m_cs_sz`, and move their counts only as `RelyCountStrict` allows, the
+floor outright, as the atomic model's other threads do, `EnvRC.relyStrict`:
+a call whose own steps move a count otherwise needs its own frame
+argument) and
 its thread's reader is safely published; and `p`, multi-threaded at entry with the call's references
 counted, stays multi-threaded, never exclusive (`lean_is_exclusive` is
 false), with at least the call's references, whatever the other threads'
 increments and drops in between. -/
 theorem Interleaved.valueAt_rc {own : LeanHeap → LeanHeap → Prop} {α : Type} [LeanRepr α]
     [LeanRepr.Local α] {hc : Nat → Nat} {H H' : LeanHeap} {x : α} {p : Nat} {rd' : ByteReader}
-    (hown : ∀ H₁ H₂, own H₁ H₂ → Rely (Footprint H p) hc H₁ H₂)
+    (hown : ∀ H₁ H₂, own H₁ H₂ → RelyStrict (Footprint H p) hc H₁ H₂)
     (hrun : Interleaved own (EnvRC (Footprint H p) hc) H H')
     (hx : LeanRepr.boxed H x p) (hpub : SafelyPublished A H' p rd') :
     ValueAt A rd' p x ∧ LeanRepr.boxed H' x p ∧
       (¬ IsScalar p → ∀ o o', H p = some o → H' p = some o' → o.1.rc < 0 →
         (hc p : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧ (hc p : Int) ≤ -o'.1.rc) := by
-  have hr := hrun.rely hown fun _ _ he => he.rely
-  have hb := LeanRepr.boxed_rely hr hx
+  have hr := hrun.relyStrict hown fun _ _ he => he.relyStrict
+  have hb : LeanRepr.boxed H' x p := LeanRepr.Local.frame (fun a ha => (hr a ha).1) hx
   refine ⟨⟨H'.footOf p, hpub, LeanRepr.Local.frame (fun _ ha => LeanHeap.footOf_sameShape ha) hb⟩,
     hb, fun hp o o' ho ho' hmt hle => ?_⟩
   have hq : Footprint H p p := Reachable.root ⟨rfl, hp⟩
@@ -798,7 +831,7 @@ tagged scalar's address (which no layout allows, but the atomic model's
 heaps do not exclude) would put bytes the call never reads in `H'`'s. -/
 theorem Interleaved.valueAt_rc_agrees {own : LeanHeap → LeanHeap → Prop} {α : Type} [LeanRepr α]
     [LeanRepr.Local α] {hc : Nat → Nat} {H H' : LeanHeap} {x : α} {p : Nat} {rd rd' : ByteReader}
-    (hown : ∀ H₁ H₂, own H₁ H₂ → Rely (Footprint H p) hc H₁ H₂)
+    (hown : ∀ H₁ H₂, own H₁ H₂ → RelyStrict (Footprint H p) hc H₁ H₂)
     (hrun : Interleaved own (EnvRC (Footprint H p) hc) H H')
     (hx : LeanRepr.boxed H x p) (hE : Encodes A (H'.footOf p) rd')
     (hag : ReaderAgrees (H'.footOf p) p rd rd') :
@@ -815,6 +848,6 @@ theorem Interleaved.reads_valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] 
     ValueAt A rd' p x ∧ LeanRepr.boxed H' x p ∧
       (¬ IsScalar p → ∀ o o', H p = some o → H' p = some o' → o.1.rc < 0 →
         (hc p : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧ (hc p : Int) ≤ -o'.1.rc) :=
-  hrun.valueAt_rc (fun H₁ H₂ (e : H₂ = H₁) => by subst e; exact Rely.refl _ _) hx hpub
+  hrun.valueAt_rc (fun H₁ H₂ (e : H₂ = H₁) => by subst e; exact RelyStrict.refl _ _) hx hpub
 
 end LeanObjectModel

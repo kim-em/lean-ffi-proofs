@@ -415,7 +415,7 @@ theorem disc_of {g : GState} {mine : Nat → Nat} (hinv : g.Inv) (hle : ∀ q, m
   inv := hinv
   markHeld_le := RunState.markHeld_le_of_nil hm fun q => hle q
   committed := RunState.committed_of_nil hm (fun q => hle q) hp hi
-  pendWF := GState.PendingWF.nil hp hi
+  pendWF := GState.PendingWF.nil hp hi (by rw [hdels]; rfl)
   pendPublic := GState.pendPublic_nil hp
   ledgerWF := hlw
   winNotQ := GState.winNotQ_of_nil hp

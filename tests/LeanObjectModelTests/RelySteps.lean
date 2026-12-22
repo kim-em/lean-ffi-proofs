@@ -721,7 +721,8 @@ theorem committed_of {held : Nat → Nat} {s : RunState} (hm : s.g.marks = []) (
 /-- The copier's record, an edge writer, has no acquisition, and its source,
 its lender, is an array off the deletion list. -/
 theorem pendWF_of {s : RunState} (hp : s.g.pend = P) (hL : s.g.L = L)
-    (h2 : s.g.V.heap 0x200 = some (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [0x300])) (hD : s.g.D = []) :
+    (h2 : s.g.V.heap 0x200 = some (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [0x300])) (hD : s.g.D = [])
+    (hdl : s.g.dels = [] := by rfl) :
     s.g.PendingWF :=
   ⟨fun a => by simp [hL, L, GState.pendAcq, hp, P, PendingOp.acquires],
     fun op h => by
@@ -729,7 +730,8 @@ theorem pendWF_of {s : RunState} (hp : s.g.pend = P) (hL : s.g.L = L)
       intro y hy
       simp only [EdgeWriter.nodes, W, List.mem_singleton] at hy
       subst hy
-      exact ⟨by rw [hD]; exact List.not_mem_nil, _, _, _, h2⟩⟩
+      exact ⟨by rw [hD]; exact List.not_mem_nil, _, _, _, h2⟩,
+    by rw [GState.releasers, hp, hdl]; exact List.nodup_nil, by rw [hdl]; exact fun _ h => nomatch h⟩
 
 /-- The references held cover the call's, the caller's and the copier's
 parked ones, given the copier's fresh result `0x100` one and its source
@@ -1136,7 +1138,7 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
     · simp at hx
     · simp only [List.mem_singleton, InFlight.reset.injEq] at hx
       obtain ⟨rfl, -⟩ := hx
-      rw [frozen ho]; decide,
+      rw [frozen ho, GState.pendRel_nil rfl]; decide,
     fun a d hx => by
       simp only [List.mem_singleton, InFlight.reset.injEq] at hx
       obtain ⟨-, rfl⟩ := hx; decide⟩
@@ -1227,16 +1229,18 @@ def Vp : AllocView := { V' with heap := V'.heap.markRc [0x100] fun _ => 0 }
 /-- **An undercounted object made persistent keeps `ledgerWF`**: the frozen
 object's negative correction survives `lean_mark_persistent`, now of a count
 of 0, which has no logical count, so the state after is still well formed
-(`GState.LedgerWF.step`, the write keeping an untracked count untracked,
-`LeanHeap.markRc_keepsUntracked`). This is why `ledgerWF` asks no logical
+(`GState.LedgerWF.step`, the write moving an untracked count only down,
+`LeanHeap.markRc_keepsDown`). This is why `ledgerWF` asks no logical
 count rather than a frozen one. -/
 theorem persistent_ledgerWF {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
     (⟨Vp, rd, heldOf hl, [.reset 0x100 (-0x0fffffff)], [], [], [], [], [], []⟩ : GState).LedgerWF ∧
       ∀ o, Vp.heap 0x100 = some o → o.1.rc = 0 := by
   refine ⟨GState.LedgerWF.step (g := ⟨V', rd, heldOf hl, [.reset 0x100 (-0x0fffffff)], [], [], [], [], [], []⟩)
     (discipline hV).ledgerWF (inv' hV).1
-    (LeanHeap.markRc_keepsUntracked fun _ _ => logical_none_iff.mpr (.inl rfl))
-    (SkipsUntracked.refl _ _) (NewResetsUntracked.refl _ _), fun o ho => ?_⟩
+    (.of_down (LeanHeap.markRc_keepsDown fun _ _ => ⟨fun _ => rfl, .inr (.inr rfl)⟩)
+      fun _ _ _ _ => Nat.le_refl _)
+    (SkipsUntracked.refl _ _) (NewResetsUntracked.refl _ _)
+    fun a => by rw [GState.pendRel_nil rfl]; exact Nat.zero_le _, fun o ho => ?_⟩
   obtain ⟨o₀, -, -, -, -, -, hrc⟩ := LeanHeap.markRc_some (show V'.heap.markRc [0x100] (fun _ => 0) 0x100 = some o from ho)
   rw [hrc]; simp
 
@@ -1300,7 +1304,7 @@ theorem step {rd : ByteReader} (hV : (Vr Layout.rcSticky).WF A rd) :
         simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
         obtain ⟨-, rfl⟩ := h1; simp⟩
       (fun M _ => ⟨quietR _ M, fun c _ => by simp [g, L]⟩) markSet
-      (MarkPersistent.of_ok ⟨_, markSet, hw⟩)
+      (MarkPersistent.of_ok ⟨_, markSet, hw⟩) (fun c _ => GState.pendRel_nil rfl c)
   exact ⟨rd', .mark (s' := g' rd') hm rfl rfl (fun _ _ h => h) (fun _ _ _ => by simp [g, L]) rfl rfl rfl rfl
     (fun _ _ _ _ _ _ => GState.not_marked_nil rfl _) rfl⟩
 
@@ -1310,7 +1314,7 @@ theorem ledgerWF₀ (rd : ByteReader) : (g rd).LedgerWF := by
   have h1 := mem_of_lookup (l := lr Layout.rcSticky) ho
   simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
   obtain ⟨-, rfl⟩ := h1
-  decide
+  rw [GState.pendRel_nil rfl]; decide
 
 /-- **After it: the skip kept, the count 0, and the ledger well formed**
 (`EnvStep.ledgerWF`). -/
@@ -1320,7 +1324,7 @@ example : ∃ rd' : ByteReader, InFlight.skippedInc 0x100 ∈ (g' rd').L ∧
   obtain ⟨rd, hV⟩ := wf
   obtain ⟨rd', hs⟩ := step hV
   refine ⟨rd', List.mem_singleton_self _, fun o ho => ?_,
-    hs.ledgerWF (inv rd) (.empty rfl rfl) (ledgerWF₀ rd), .inl (List.mem_singleton_self _)⟩
+    hs.ledgerWF (inv rd) (.empty rfl rfl) (ledgerWF₀ rd) (GState.PendingWF.nil rfl), .inl (List.mem_singleton_self _)⟩
   obtain ⟨o₀, -, -, -, -, -, hrc⟩ :=
     LeanHeap.markRc_some (show (Vr Layout.rcSticky).heap.markRc [0x100] (fun _ => 0) 0x100 = some o from ho)
   rw [hrc]; simp
@@ -1352,7 +1356,7 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.rcSticky).WF A rd) :
     committed := RunState.committed_of_nil rfl hle
     pendWF := GState.PendingWF.nil
     pendPublic := GState.pendPublic_nil
-    ledgerWF := hs.ledgerWF (inv rd) (.empty rfl rfl) (ledgerWF₀ rd)
+    ledgerWF := hs.ledgerWF (inv rd) (.empty rfl rfl) (ledgerWF₀ rd) (GState.PendingWF.nil rfl)
     sharedClosed := hs.sharedClosed (inv rd) (.empty rfl rfl)
       (fun _ h => absurd h (GState.not_marked_nil rfl _))
       (GState.sharedClosed_of_ofList (lr Layout.rcSticky))
@@ -2179,19 +2183,19 @@ def mine₃ : Nat → Nat := fun q => mine q + (fun q => if q = 0x40 then 1 else
 
 def L₃ : List InFlight := [.stale 0x400 0x40] ++ List.replicate (incSkipped (box (-2)).1.rc 1) (.skippedInc 0x40)
 
-def t₁ (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₁, [], [0x400], [⟨some (0x400, 0), []⟩], [], [], [], []⟩, mine,
+def t₁ (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₁, [], [0x400], [⟨some (0x400, 0), [], none⟩], [], [], [], []⟩, mine,
     fun _ => False, fun _ => False⟩
 
 def t₂ (rd : ByteReader) : RunState :=
-  ⟨⟨W₂, setRcBytes rd (-2), held₁, [.stale 0x400 0x40], [0x400], [⟨some (0x400, 1), []⟩], [], [], [], []⟩, mine,
+  ⟨⟨W₂, setRcBytes rd (-2), held₁, [.stale 0x400 0x40], [0x400], [⟨some (0x400, 1), [], none⟩], [], [], [], []⟩, mine,
       fun _ => False, fun _ => False⟩
 
 def t₃ (rd : ByteReader) : RunState :=
-  ⟨⟨W₃, setRcBytes (setRcBytes rd (-2)) (-3), held₃, L₃, [0x400], [⟨some (0x400, 1), []⟩], [], [], [], []⟩, mine₃,
+  ⟨⟨W₃, setRcBytes (setRcBytes rd (-2)) (-3), held₃, L₃, [0x400], [⟨some (0x400, 1), [], none⟩], [], [], [], []⟩, mine₃,
       fun _ => False, fun _ => False⟩
 
 def t₄ (rd : ByteReader) : RunState :=
-  ⟨⟨W₄, setRcBytes (setRcBytes rd (-2)) (-3), held₃, [], [], [⟨none, []⟩], [], [], [], []⟩, mine₃,
+  ⟨⟨W₄, setRcBytes (setRcBytes rd (-2)) (-3), held₃, [], [], [⟨none, [], none⟩], [], [], [], []⟩, mine₃,
       fun _ => False, fun _ => False⟩
 
 def t₅ (rd : ByteReader) : RunState :=
@@ -2451,22 +2455,22 @@ def u₀ (rd : ByteReader) : RunState := ⟨⟨V, rd, held, [], [], [], [], [], 
     fun _ => False, fun _ => False⟩
 
 def u₁ (rd : ByteReader) : RunState :=
-  ⟨⟨V, rd, held₁, [], [0x400], [⟨some (0x400, 0), []⟩], [], [], [], []⟩, fun _ => 0,
+  ⟨⟨V, rd, held₁, [], [0x400], [⟨some (0x400, 0), [], none⟩], [], [], [], []⟩, fun _ => 0,
       fun _ => False, fun _ => False⟩
 
 def u₂ (rd : ByteReader) : RunState :=
-  ⟨⟨V, setLink rd, held₁, [.stale 0x400 0x80], [0x80, 0x400], [⟨some (0x400, 1), [0x80]⟩], [], [], [], []⟩,
+  ⟨⟨V, setLink rd, held₁, [.stale 0x400 0x80], [0x80, 0x400], [⟨some (0x400, 1), [0x80], none⟩], [], [], [], []⟩,
     fun _ => 0, fun _ => False, fun _ => False⟩
 
 def u₃ (rd : ByteReader) : RunState :=
-  ⟨⟨V₁, setLink rd, held₁, [], [0x80], [⟨none, [0x80]⟩], [], [], [], []⟩, fun _ => 0,
+  ⟨⟨V₁, setLink rd, held₁, [], [0x80], [⟨none, [0x80], none⟩], [], [], [], []⟩, fun _ => 0,
       fun _ => False, fun _ => False⟩
 
 def u₄ (rd : ByteReader) : RunState :=
-  ⟨⟨V₁, setLink rd, held₁, [], [0x80], [⟨some (0x80, 0), []⟩], [], [], [], []⟩, fun _ => 0,
+  ⟨⟨V₁, setLink rd, held₁, [], [0x80], [⟨some (0x80, 0), [], none⟩], [], [], [], []⟩, fun _ => 0,
       fun _ => False, fun _ => False⟩
 
-def u₅ (rd : ByteReader) : RunState := ⟨⟨V₂, setLink rd, held₁, [], [], [⟨none, []⟩], [], [], [], []⟩, fun _ => 0,
+def u₅ (rd : ByteReader) : RunState := ⟨⟨V₂, setLink rd, held₁, [], [], [⟨none, [], none⟩], [], [], [], []⟩, fun _ => 0,
     fun _ => False, fun _ => False⟩
 
 def u₆ (rd : ByteReader) : RunState := ⟨⟨V₂, setLink rd, held₁, [], [], [], [], [], [], []⟩, fun _ => 0,
@@ -3658,7 +3662,8 @@ theorem disc' : Discipline (fun _ => False) (fun _ => 0) s' where
       by_cases e : a = 0x40
       · subst e; decide
       · simp [s', GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
-    fun op hop => by simp only [s', List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩⟩
+    fun op hop => by simp only [s', List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩,
+    List.nodup_nil, fun _ h => nomatch h⟩
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
   winNotQ _ _ _ _ h := by simp [s'] at h
@@ -3776,7 +3781,8 @@ example : s₂.g.PendingWF :=
       by_cases e : a = 0x40
       · subst e; decide
       · simp [s₂, GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
-    fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩⟩
+    fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩,
+    List.nodup_nil, fun _ h => nomatch h⟩
 
 example (q : Nat) : s₂.mine q + 0 + s₂.g.markHeld q + s₂.g.pendHeld q +
     s₂.g.L.count (.incPending q) ≤ s₂.g.held q := by
@@ -3808,7 +3814,8 @@ theorem disc₂ : Discipline (fun _ => False) (fun _ => 0) s₂ where
       by_cases e : a = 0x40
       · subst e; decide
       · simp [s₂, GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
-    fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩⟩
+    fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩,
+    List.nodup_nil, fun _ h => nomatch h⟩
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
   winNotQ _ _ _ _ h := by simp [s₂] at h
@@ -3893,7 +3900,7 @@ example : gP.PendingWF :=
       by_cases e : a = 0x40
       · subst e; decide
       · simp [gP, GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
-    fun op hop => by
+    (fun op hop => by
       simp only [gP, List.mem_singleton] at hop; subst hop
       refine ⟨by decide, ⟨⟨by simp, fun _ _ => List.not_mem_nil, fun k y x h1 h2 => ?_, 0x200, rfl, _, rfl,
         by decide⟩, 0x100, _, rfl, rfl, rfl⟩, fun y hy o size v cl ho hb => ?_⟩
@@ -3907,7 +3914,8 @@ example : gP.PendingWF :=
             from rfl] at ho
           cases ho; cases hb; rfl
         · rw [show gP.V.heap 0x200 = some (⟨-1, 16, 1, 0⟩, .ctor [0x40] []) from rfl] at ho
-          cases ho; cases hb⟩
+          cases ho; cases hb),
+    List.nodup_nil, fun _ h => nomatch h⟩
 
 end Hazard
 

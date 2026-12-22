@@ -240,7 +240,7 @@ example : ∃ rd rd', ReaderAgrees (H.footOf 0x40) 0x40 rd rd' ∧ ¬ ReaderAgre
     split at e <;> simp_all
   · have hE : Encodes A (H.footOf 0x40) rd' := by rw [footOf_H]; exact hE
     exact (Interleaved.valueAt_rc_agrees (own := fun H₁ H₂ => H₂ = H₁) (hc := fun _ => 0)
-      (fun H₁ H₂ (e : H₂ = H₁) => by subst e; exact Rely.refl _ _) (.done _) boxed hE hag).1
+      (fun H₁ H₂ (e : H₂ = H₁) => by subst e; exact RelyStrict.refl _ _) (.done _) boxed hE hag).1
 
 end Spurious
 
@@ -264,7 +264,7 @@ abbrev Q : Nat → Prop := (· = 0x40)
 
 /-- The state: the child on the deletion list. -/
 def s (rd : ByteReader) : RunState :=
-  ⟨⟨V, rd, heldOf [(0x40, 2)], [], [0x80], [⟨none, [0x80]⟩], [], [], [], []⟩, mine,
+  ⟨⟨V, rd, heldOf [(0x40, 2)], [], [0x80], [⟨none, [0x80], none⟩], [], [], [], []⟩, mine,
       fun _ => False, fun _ => False⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
@@ -899,12 +899,13 @@ example : ∃ V₁ rd₁ V₂ rd₂,
     (g.V.LaidOff A (· ∉ M) g.rd ∧ MarkPre hasRc 0x400 g.V ∧
       (∀ M', MarkSet hasRc g.V.heap 0x400 M' → MarkQuiet g.V.heap g.D 0x400 M' ∧
         ∀ c ∈ M', .incPending c ∉ g.L ∧ .decPending c ∉ g.L) ∧
-      MarkSet hasRc g.V.heap 0x400 M ∧ MarkPersistent 0x400 g.V g.rd (.ok (V₂, rd₂))) := by
+      MarkSet hasRc g.V.heap 0x400 M ∧ MarkPersistent 0x400 g.V g.rd (.ok (V₂, rd₂)) ∧
+      ∀ c ∈ M, g.pendRel c = 0) := by
   obtain ⟨V₁, rd₁, V₂, rd₂, h₁, h₂⟩ := walks
   exact ⟨V₁, rd₁, V₂, rd₂,
     ⟨laid_marked, pre _, fun M' _ => quiet M', support, markSet _ (by decide) (by decide), h₁⟩,
     ⟨laid_marked, pre _, fun M' _ => ⟨quiet M', fun _ _ => ⟨List.not_mem_nil, List.not_mem_nil⟩⟩,
-      markSet _ (by decide) (by decide), h₂⟩⟩
+      markSet _ (by decide) (by decide), h₂, fun c _ => GState.pendRel_nil rfl c⟩⟩
 
 /-- **Rejected by `EnvMark`**, either helper, whatever its result: the
 skipped child is tested, and its bytes are not its ghost object's. -/

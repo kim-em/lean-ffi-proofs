@@ -710,8 +710,9 @@ and its exit are on main.
     whose references protect what it reads (`Protects`, the per-call
     count with pending and skipped acquisitions excluded, under which no
     drop of a protected object is the final one); a call among them
-    whose own steps are `Rely` steps on its footprint (a read-only call,
-    say) reads the value it held at entry (`Interleaved.valueAt_rc`),
+    whose own steps are `RelyStrict` steps on its footprint (the floor
+    outright, `Rely` with main's `RelyCount` before OPSPLIT 1; a
+    read-only call, say) reads the value it held at entry (`Interleaved.valueAt_rc`),
     given the named safe-publication premise (`SafelyPublished`, to be
     derived under the C memory model elsewhere), with a non-vacuity run.
     Accepted limitations (decision 35 a): the `ValueAt` stability is
@@ -1300,9 +1301,11 @@ and its exit are on main.
     of the call's window under the interference assumption for
     big-number calls (`BigTempQuiet`: the argument stays frozen through
     the temporaries' checks, the temporaries stay private and their
-    checks skipped; stated in docs/TRUST.md; its first clause is proved
-    in `RelySteps.lean`'s whole-primitive model for a protected
-    argument, `GRun.frozen`, and needed in the atomic one): `GlobalInv`
+    checks skipped; stated in docs/TRUST.md; its first clause does not
+    follow in `RelySteps.lean`'s whole-primitive model since OPSPLIT 1,
+    which keeps a frozen protected argument only in the never-freed
+    band, `GRun.frozen`, a release checked before the freeze committing
+    after it, `BigTempRelease.runF`; it is assumed in both): `GlobalInv`
     holds with the temporaries exactly when it holds without them, and
     so do `Headroom`, every `DropLedgerOK`, `StaleOnly` of every other
     object, the discipline's partition of the references and its
@@ -1376,7 +1379,9 @@ and its exit are on main.
     history. A labelled run supplies it for a protected argument
     (`TempRun.history`, `SkipsOrdered.of_frozen`,
     `TempRun.boundary_sign`, no premise on the history): a protected
-    frozen count stays frozen, no step marking a protected object
+    frozen count stays in the never-freed band (frozen, or raised into
+    the sticky-drop band by a release checked before the freeze, OPSPLIT
+    1), where a drop skips, no step marking a protected object
     (`EnvStep.mark`, a split marking's `EnvStep.walk`), a holder's drop at a frozen count leaving it, and a
     skipping increment finds a frozen count. Where the
     argument's count is a raw one (`rawCount`, the multi-threaded bands
@@ -2396,6 +2401,101 @@ and its exit are on main.
     `tests/LeanObjectModelTests/GetWindow.lean` (`s_word_shared`,
     `open_step`, `w_pendWF`; through `OtherStep.discipline` on a
     disciplined fixture with encoded bytes, `otherD`, `discD'`).
+  - Another thread's drop split (OPSPLIT 1; trusted definitions
+    `PendingOp.release`, `threadBound`, `PendingOp.releaser?`,
+    `PendingOp.releases`, `GState.releasers`, `GState.pendRel`,
+    `PendStep.relCheck`/`relCommit`/`relAbort`, `PendingOp.OK`'s and
+    `GState.PendingWF`'s release clauses, `GState.LedgerWF.bound`,
+    `RelyCount`'s floor; devices `RelMove`, `CountMove`, `KeepsDown`,
+    `GState.KeepsBound`, `NeverFreedBand`, `GState.FrozenBound`):
+    `lean_dec_ref`'s multi-threaded path (lean.h:667-676) as an operation
+    in flight, its `lean_is_never_freed` test failing (`relCheck`, at a
+    count above `LEAN_RC_STICKY_DROP` and below zero, the reference
+    parked; a test that passes is the whole drop, writing nothing) and its `fetch_add`
+    (`relCommit`, `+1` with no sticky test above `LEAN_RC_STUCK_ST` and
+    below `-1`; `relAbort` otherwise, the whole drop then
+    over-approximating the thread, `PendStep.release_total`). One release
+    in flight per thread (`relNodup`), so the releases on an object are at
+    most `threadBound` (`PendingWF.pendRel_le`), the margin
+    `LEAN_RC_STICKY_DROP - LEAN_RC_STICKY`. What changes: another
+    thread's step moves a protected count by `CountMove` (`MtMove` or a
+    release's `+1`), the caller's floor capped: the count covers its
+    references or is at or below `LEAN_RC_STICKY_DROP` (`RelyCount`, `GRun.valueAt`),
+    and a frozen count stays in the never-freed band rather than frozen
+    (`GRun.frozen`, `FrozenStays`). The atomic model keeps the floor
+    outright (`RelyCountStrict`, `RelyStrict`: a drop's commit there is
+    admitted only under `Protects`, `EnvRC.relyStrict`), so `Interleaved.valueAt_rc` and its corollaries
+    keep their conclusions, asking `RelyStrict` of the call's own steps.
+    RELAXRF-DROP (a stale relaxed load at
+    `relCheck`) is open, pending Kim's ruling (decision 53, RELAXRF-DROP;
+    scope PLAN.md decision 32 b, lean.h:667-676): until then the ledger's
+    bound and the frozen-band results describe runs whose release checks
+    read the current count (coherence bounds a relaxed load only by the
+    writes its thread observed, so this is a premise). With it, OPSPLIT
+    item (4): a deletion scan's drop of a multi-threaded child (`dec`,
+    object.cpp:340-350) split at its test as the deletion's own steps
+    (`DelStep.scanCheck`, `scanCommit`, `scanAbort`; the drop in flight
+    recorded in `DelRun.rel`, a thread below `threadBound` and no
+    releaser already, and counted with the threads' releases in
+    `GState.pendRel` and `GState.releasers`; `PendingWF.delLt`), so the
+    ledger's bound and the frozen-band results cover a scan whose add
+    lands after another thread froze the count (`DelStep.keepsBound`),
+    for runs whose checks read the current count and, under the
+    increment-headroom premise (`Headroom.lean`), whose increments'
+    commits leave the count above `LEAN_RC_STUCK_ST` (otherwise the
+    runtime's `dec` adds at a count `scanCommit` rejects);
+    `DelStep.heap`'s count move is a `DelMove` (a `decRef`, or the
+    commit's `RelMove`). `scanLive` stays whole too, a run more (with a
+    record open, a test again at the add, for the rely only); it leaves
+    a frozen count as it is. A persistent marking waits for every drop
+    in flight of what it marks (`EnvMark.markPersistent`: `pendRel` zero
+    on `M`; a drop's add would otherwise land on its 0: the program
+    rules out an RC operation spanning the walk). Statements that change
+    with item (4), by signature: `EnvMark.markPersistent` (that
+    premise), `DelRun` (the field `rel`, defaulted, so positional
+    fixtures gain a third component), the `DelStep` constructors
+    (`start`, `scanLive`, `scanFinal`, `free` and `pop` produce a record
+    with `rel := none`; `finish` asks for one: an inactive deletion with
+    an empty worklist and a drop open does not finish), `DelStep.heap`
+    (`DelMove`), `GState.PendingWF` (`delLt`) and `PendingWF.nil` (no
+    deletion's drop in flight, defaulted), `PendingWF.step` (`hrel`
+    replaced) and `PendingWF.step_eq` (`hrel` added),
+    `PendStep.relCheck` (`t ∉ s.releasers`), `GState.pendRel_nil` (no
+    deletion's drop in flight, defaulted) and `GState.pendRel_erase`
+    (the deletions kept), `DelStep.keepsDown` replaced by
+    `DelStep.keepsDown_or` and `DelStep.keepsBound`; in meaning, with
+    unchanged signatures: `GState.pendRel` and `GState.releasers` count
+    the deletions' drops too, so `LedgerWF.bound`, `FrozenBound` and
+    `relNodup` range over both kinds of release, and every `PendingWF`
+    or `Discipline` premise and conclusion carries the changed
+    invariant. Not split: a failed marking's cleanup
+    drop of a parked reference (`MarkCleanup.spendLive`), taken whole,
+    closed by OPSPLIT-1c. Queued after it: FROZEN-SUM, keeping a
+    protected count frozen (not only in the never-freed band) when its
+    count with its releases in flight is at most `LEAN_RC_STICKY` at
+    entry, which recovers `BigTempQuiet`'s first clause for an argument
+    frozen with no release in flight. Then, at low priority,
+    OPSPLIT-TRACE: a labelled `TempRun` through `relCheck` above
+    `LEAN_RC_STICKY_DROP`, the increments that freeze the count, a
+    skipping temporary retain, `relCommit` and the temporary drop, the
+    check, ledger and history results composed in one trace (the steps
+    are tested apart: `check_step`, `commit_step`, `runF`).
+    Excluded: the call's own
+    drops and retains (OPSPLIT 3, 4), `getInc`'s split (OPSPLIT 2). Tests:
+    `tests/LeanObjectModelTests/BigTemp.lean` (`BigTempRelease`: the
+    commit as a `PendStep`, the old floor's, old `FrozenStays`' and old
+    undercount clause's counterexamples, and the commit as a one-step
+    `GRun` from a state of the discipline, `GRun.valueAt` applying and
+    the unguarded floor failing on it, `runF_valueAt`; `BigTempCascade`:
+    a deletion's check as a `DelStep` at a tracked count, and its commit
+    after the count froze, with the invariant, `LedgerWF`, the frozen
+    bound and `PendingWF` before and after, the move no `decRef` makes;
+    one record from check to commit, an increment between, `runU`, and
+    from check to the exhausting add at `-1`, `runFinal`; no persistent
+    marking with a drop in flight, `noMarkU`;
+    `PendingWFFields`: a state with every other field but `relNodup`, and
+    one with every other but `delLt`, each with more than `threadBound`
+    releases in flight of one object).
   - Split marking (follow-up 4c; trusted definitions `GState.marks`,
     `Marking`, `MarkSplit`, `GState.Marked`, `GState.Reserved`,
     `GState.markHeld`, `GState.UnparkedReach`, `OtherAccessible`,
@@ -3004,15 +3104,15 @@ and its exit are on main.
       `ledgerWF` is kept by every step (`EnvStep.ledgerWF`,
       `OwnStepM.ledgerWF`): a skip is recorded only at an untracked
       count, a marking's corrections are nonzero and of objects it
-      leaves at `LEAN_RC_STICKY`, no step makes an untracked count
-      tracked (`EnvStep.keepsUntracked`: a step's modelled drop is
-      whole, test and write in one; a runtime drop that passed
+      leaves at `LEAN_RC_STICKY`, an undercounted count with its
+      releases in flight added stays at or below `LEAN_RC_STICKY_DROP`
+      (`GState.LedgerWF.bound`, kept by `EnvStep.keepsBound`; an untracked
+      count that is not undercounted may become tracked, a pending
+      release committing at `LEAN_RC_STICKY_DROP`; another
+      thread's drop is split, OPSPLIT 1, so a release that passed
       `lean_is_never_freed` before an increment froze the count and
-      commits after it raises the frozen count, by one at
-      `LEAN_RC_STICKY` with one drop pending, which this proof does not
-      cover; only the no-thaw clause of `Headroom.lean`'s trusted
-      margin bounds it, an undercounted count staying at or below
-      `LEAN_RC_STICKY_DROP` once its pending drops commit), and an
+      commits after it raises the frozen count, by at most
+      `threadBound` in all, `GState.PendingWF.pendRel_le`), and an
       address without an
       object carries no such entry (`GlobalCount.target_live`), so an
       adoption there starts clean. A persistent object may be

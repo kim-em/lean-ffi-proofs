@@ -187,6 +187,7 @@ theorem OtherStep.ledgerClean {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : 
   obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.reservedLive x hx.reserved)
   have := hsk x o (by rw [hok.1]; exact hp) (by rw [hk]; exact ho)
   have := hrc o ho
+  have : Layout.rcSticky ≤ Layout.rcStickyDrop := by decide
   omega
 
 /-- **The call's own step between its walk's start and its finish keeps
