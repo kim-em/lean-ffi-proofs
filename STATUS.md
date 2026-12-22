@@ -2431,14 +2431,20 @@ and its exit are on main.
     scope PLAN.md decision 32 b, lean.h:667-676): until then the ledger's
     bound and the frozen-band results describe runs whose release checks
     read the current count (coherence bounds a relaxed load only by the
-    writes its thread observed, so this is a premise). Also not split: a
-    deletion scan's drop of a child (`dec`, object.cpp:340-350,
-    `DelStep.scanLive`), its test and add apart in the runtime, whole
-    here, so the same results describe runs whose scans commit at the
-    count they tested, closed by OPSPLIT item (4) (the deletion
-    cascade's split, next after this); and a failed marking's cleanup
-    drop of a parked reference (`MarkCleanup.spendLive`), likewise,
-    closed by OPSPLIT-1c. Queued after them: FROZEN-SUM, keeping a
+    writes its thread observed, so this is a premise). With it, OPSPLIT
+    item (4): a deletion scan's drop of a multi-threaded child (`dec`,
+    object.cpp:340-350) split at its test as the deletion's own steps
+    (`DelStep.scanCheck`, `scanCommit`, `scanAbort`; the drop in flight
+    recorded in `DelRun.rel`, a thread below `threadBound` and no
+    releaser already, and counted with the threads' releases in
+    `GState.pendRel` and `GState.releasers`; `PendingWF.delLt`), so the
+    ledger's bound and the frozen-band results cover a scan whose add
+    lands after another thread froze the count (`DelStep.keepsBound`);
+    `DelStep.heap`'s count move is a `DelMove` (a `decRef`, or the
+    commit's `RelMove`). `scanLive` stays whole too, a run more; it
+    leaves a frozen count as it is. Not split: a failed marking's cleanup
+    drop of a parked reference (`MarkCleanup.spendLive`), taken whole,
+    closed by OPSPLIT-1c. Queued after it: FROZEN-SUM, keeping a
     protected count frozen (not only in the never-freed band) when its
     count with its releases in flight is at most `LEAN_RC_STICKY` at
     entry, which recovers `BigTempQuiet`'s first clause for an argument
@@ -2454,7 +2460,13 @@ and its exit are on main.
     commit as a `PendStep`, the old floor's, old `FrozenStays`' and old
     undercount clause's counterexamples, and the commit as a one-step
     `GRun` from a state of the discipline, `GRun.valueAt` applying and
-    the unguarded floor failing on it, `runF_valueAt`).
+    the unguarded floor failing on it, `runF_valueAt`; `BigTempCascade`:
+    a deletion's check as a `DelStep` at a tracked count, and its commit
+    after the count froze, with the invariant, `LedgerWF`, the frozen
+    bound and `PendingWF` before and after, the move no `decRef` makes;
+    `PendingWFFields`: a state with every other field but `relNodup`, and
+    one with every other but `delLt`, each with more than `threadBound`
+    releases in flight of one object).
   - Split marking (follow-up 4c; trusted definitions `GState.marks`,
     `Marking`, `MarkSplit`, `GState.Marked`, `GState.Reserved`,
     `GState.markHeld`, `GState.UnparkedReach`, `OtherAccessible`,
