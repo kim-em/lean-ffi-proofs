@@ -502,6 +502,7 @@ theorem discipline : Discipline QS hf σ where
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
   callOne := (GState.callIdle_nil rfl).callOne
+  sharedClosed := GState.sharedClosed_of_ofList _
 
 theorem writes : WritesOnly (readerOf lS) (readerOf l₁) 0x100 g₀.extent := fun x hx => by
   have e1 : g₀.encode.length = 16 := by decide
