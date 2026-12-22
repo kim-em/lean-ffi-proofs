@@ -95,10 +95,10 @@ def ApplyPrimI (A : AddrProfile) (E : RuntimeEnv A) : ApplyPrim → ApplySnap �
       ZeroPadded s.2 r o ∧ t = (s.1.publish r o, s.2)
 
 /-- The operations of the release of the closure `f`, read as `o`
-(`ReleaseClosure`, in the runtime's order): an exclusive one (a
-single-threaded count of 1) freed; otherwise `lean_inc` of each of its
-object captures in slot order, a capture twice in the slots incremented
-twice, then `lean_dec_ref(f)`. -/
+(trusted: docs/TRUST.md; `ReleaseClosure`, in the runtime's order): an
+exclusive one (a single-threaded count of 1) freed; otherwise `lean_inc`
+of each of its object captures in slot order, a capture twice in the
+slots incremented twice, then `lean_dec_ref(f)`. -/
 def ApplyReleaseProg (f : Nat) (o : Obj) : List ApplyPrim :=
   if o.1.rc = 1 then [.free f] else o.2.refs.map .inc ++ [.dec f]
 
