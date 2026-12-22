@@ -63,10 +63,11 @@ theorem TempRun.append {s₀ s₁ s₂ : RunState} {S₀ S₁ S₂ : List Nat} {
   | dec _ hs hc hp ho hH hL ih => rw [← List.append_assoc]; exact .dec ih hs hc hp ho hH hL
   | own _ hs hc hfr ih => exact .own ih hs hc hfr
   | env _ hs ih => exact .env ih hs
-  | store _ hs h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 ih => exact .store ih hs h1 h2 h3 h4 h5 h6 h7 h8 h9 h10
+  | store _ hs h0 h1 h2 h3 h4 h5 h6 h7 h8 hk h9 h10 ih =>
+    exact .store ih hs h0 h1 h2 h3 h4 h5 h6 h7 h8 hk h9 h10
   | retire _ hs h1 h2 h3 h4 h5 h6 ih => exact .retire ih hs h1 h2 h3 h4 h5 h6
-  | dropStored _ hs h1 h2 h3 h4 h5 h6 h7 h8 h9 ih =>
-    rw [← List.append_assoc]; exact .dropStored ih hs h1 h2 h3 h4 h5 h6 h7 h8 h9
+  | dropStored _ hs h1 h2 h3 h4 h5 hk h6 h7 h8 h9 ih =>
+    rw [← List.append_assoc]; exact .dropStored ih hs h1 h2 h3 h4 h5 hk h6 h7 h8 h9
 
 /-- **A run of the call's own steps and other threads' that consumes no
 reference, and produces none to a holder, extends a labelled run**, its

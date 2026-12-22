@@ -170,20 +170,24 @@ number `n` of open temporaries it holds directly:
   big-number primitive borrows its arguments, and a shared result's
   `lean_inc` produces one);
 - `env`: another thread's step;
-- `store`: the call stores `k` of its held temporaries in a new object
-  `q` of its own (`AllocStep.adopt`'s effect: `q` absent before, at the
-  count 1 after, the step consuming the references `q`'s slots hold and
-  producing the one to `q`, nothing else of the heap or the ledger
-  changed, so the references move into the slots and none is dropped or
-  acquired), `k` its slots to `a`, none of `q`'s slots to a holder; `q`
-  becomes a holder;
+- `store`: the call stores `k` of its held temporaries, at least one,
+  in a new object `q` of its own (an `AllocStep`, which with `q` absent
+  before and an object after is `AllocStep.adopt`; at the count 1, the
+  step consuming the references `q`'s slots hold and producing the one
+  to `q`, nothing else of the heap or the ledger changed, so the
+  references move into the slots and none is dropped or acquired: a
+  primitive's copy, which retains the slots and drops what it consumed,
+  is not one), `k` its slots to `a`, none of `q`'s slots to a holder;
+  `q` becomes a holder;
 - `retire`: the call takes the references stored in a holder `q` back
   (`AllocStep.retire`'s effect: `q`'s reference consumed, `q` gone, its
   slots' references produced), every other holder left as it is; its
   `k` slots to `a` become held temporaries;
 - `dropStored`: the call drops a holder `q` (`lean_dec` of `q`, one
   `Prim.decRef` deleting it): `q`'s reference consumed and none
-  produced, `q` gone, every other holder left as it is, and the count of
+  produced, `q` gone, every other holder left as it is, `q` with a slot
+  to `a` (so the step is no retirement, which produces the slots'
+  references), and the count of
   `a` moved by `q`'s `k` slots to it and by `m` drops from other objects
   the deletion frees (`decN`, as `Deletion.survivors` counts every freed
   object's edges), the `k` direct drops logged as temporary drops
@@ -234,9 +238,10 @@ inductive TempRun (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (a : N
       TempRun A Q hf a s₀ S₀ n₀ log S n s'
   | store {log : List (Bool × Int)} {S : List Nat} {n k q : Nat} {s s' : RunState}
       {c p : Nat → Nat} {o' : Obj} :
-      TempRun A Q hf a s₀ S₀ n₀ log S (n + k) s → OwnStep A Q hf c p s s' → q ≠ a →
+      TempRun A Q hf a s₀ S₀ n₀ log S (n + k) s → OwnStep A Q hf c p s s' →
+      AllocStep A c p s.g s'.g → q ≠ a →
       s.g.V.heap q = none → s'.g.V.heap q = some o' → o'.1.rc = 1 →
-      (∀ y, c y = o'.2.refs.count y) → (∀ y, p y = single q y) → o'.2.refs.count a = k →
+      (∀ y, c y = o'.2.refs.count y) → (∀ y, p y = single q y) → o'.2.refs.count a = k → 0 < k →
       (∀ x, x ≠ q → s'.g.V.heap x = s.g.V.heap x) → s'.g.L = s.g.L → (∀ q' ∈ S, c q' = 0) →
       TempRun A Q hf a s₀ S₀ n₀ log (q :: S) n s'
   | retire {log : List (Bool × Int)} {S : List Nat} {n q : Nat} {s s' : RunState}
@@ -249,6 +254,7 @@ inductive TempRun (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (a : N
       {c p : Nat → Nat} {o oa : Obj} :
       TempRun A Q hf a s₀ S₀ n₀ log S n s → OwnStep A Q hf c p s s' → q ∈ S →
       (∀ y, c y = single q y) → (∀ y, p y = 0) → s.g.V.heap q = some o → s'.g.V.heap q = none →
+      0 < o.2.refs.count a →
       (∀ q' ∈ S, q' ≠ q → s'.g.V.heap q' = s.g.V.heap q') →
       s.g.V.heap a = some oa →
       (∃ oa' m, s'.g.V.heap a = some oa' ∧ decN oa.1.rc (o.2.refs.count a + m) = some oa'.1.rc) →
@@ -930,7 +936,7 @@ theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a :
     refine ⟨(hs.discipline hd').2.1, tempLogSkips_count_le hT fun y hy => hs.count_le hd' hy,
       by rw [hs.mine_eq]; exact hm, ?_, hN, fun q hq => ⟨(hk q hq).1, (hS q hq).2⟩⟩
     rw [edgesFrom_of_eq fun q hq => (hk q hq).2]; exact hE
-  | @store log S n k q s s' c p o' _ hs hqa hq0 hq1 hrc hc hp hk hoff _ hfr ih =>
+  | @store log S n k q s s' c p o' _ hs _ hqa hq0 hq1 hrc hc hp hk _ hoff _ hfr ih =>
     obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
     have hF := hs.facts hd'.inv
     have h1 := hF.consumed a
@@ -968,7 +974,7 @@ theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a :
       refine ⟨hs.keepHolder hd' (hS q' h1).1 (by rw [hc, single_ne h2]) ?_ (hkeep q' h'),
         (hS q' h1).2⟩
       rw [hp]; exact (hS q' h1).1.refs_zero ho (hS q hqS).1.2
-  | @dropStored log S n q s s' c p o oa _ hs hqS hc hp ho hq0 hfr _ _ hL ih =>
+  | @dropStored log S n q s s' c p o oa _ hs hqS hc hp ho hq0 _ hfr _ _ hL ih =>
     obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
     have hF := hs.facts hd'.inv
     have hqa := (hS q hqS).2

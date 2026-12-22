@@ -393,7 +393,7 @@ theorem TempRun.history {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} 
     refine ⟨hF, hI, fun hl => ?_⟩
     obtain ⟨o₁, h₁, hf₁⟩ := hz hl
     exact hs.frozen (hr.inv hd hS₀).1 hQ h₁ hf₁
-  | store hr hs _ _ _ _ _ _ _ _ _ _ ih =>
+  | store hr hs _ _ _ _ _ _ _ _ _ _ _ _ ih =>
     obtain ⟨hF, hI, hz⟩ := ih
     refine ⟨hF, hI, fun hl => ?_⟩
     obtain ⟨o₁, h₁, hf₁⟩ := hz hl
@@ -403,7 +403,7 @@ theorem TempRun.history {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} 
     refine ⟨hF, hI, fun hl => ?_⟩
     obtain ⟨o₁, h₁, hf₁⟩ := hz hl
     exact hs.frozen (hr.inv hd hS₀).1 hQ h₁ hf₁
-  | @dropStored log S n q s s' c p o oa _ _ _ _ _ _ _ _ hoa hoa' _ ih =>
+  | @dropStored log S n q s s' c p o oa _ _ _ _ _ _ _ _ _ hoa hoa' _ ih =>
     obtain ⟨hF, hI, hz⟩ := ih
     obtain ⟨oa', m, hoa', hdn⟩ := hoa'
     rw [decN_add] at hdn
