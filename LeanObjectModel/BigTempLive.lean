@@ -142,7 +142,9 @@ def BigTempLive (a : Nat) (win : List (RunState × List (Bool × Int)))
 
 /-- `k` successive drops of a count `rc` (a deletion's drops of its `k`
 slots to one child, `decN`), each with the count it found: the `j`-th
-finds `decN rc j`. -/
+finds `decN rc j`. Meaningful when all `k` drops occur, `decN rc k` a
+count (`TempRun.dropStored` asks the child to survive them and more);
+past a drop that frees, the `getD 0` stands for no drop. -/
 def decLog (rc : Int) (k : Nat) : List (Bool × Int) :=
   (List.range k).map fun j => (false, (decN rc j).getD 0)
 
@@ -191,10 +193,11 @@ number `n` of open temporaries it holds directly:
   `a` moved by `q`'s `k` slots to it and by `m` drops from other objects
   the deletion frees (`decN`, as `Deletion.survivors` counts every freed
   object's edges), the `k` direct drops logged as temporary drops
-  (`decLog`, the `j`-th at `decN rc j`: in the deletion's order the
-  descendants' drops may come between, which leaves a drop's entry as it
-  is, since a drop moves a count within its band and records a skip only
-  where it leaves it), their entries among the step's new ones (the
+  (`decLog`, the `j`-th at `decN rc j`: the deletion's loop drops all of
+  the object it frees' slots before it pops a descendant, `delLoop`,
+  `decChildren`, so `q`'s direct drops come first, at the successive
+  counts from `rc`, and the descendants' after them), their entries
+  among the step's new ones (the
   deletion's further entries, those of its other children and the
   descendants' drops of `a`, are not temporaries of the call's and stay
   in `L₀`).
