@@ -464,8 +464,8 @@ theorem ThunkForceShared.MixedOutcome.run {Q : Nat → Prop} {hf : Nat → Nat} 
     ∃ c p, GRun (OwnStep A (fun a => Q a ∧ a ≠ t) hf) (OtherStep A (fun a => Q a ∧ a ≠ t) hf)
       c p σ u := by
   have hQ' : ∀ a, (fun a => Q a ∧ a ≠ t) a → Q a := fun _ h => h.1
-  obtain ⟨-, -, -, _, _, _, _, _, _, -, -, -, -, -, ⟨_, _, hs1⟩, hsw, ⟨_, _, hrun⟩, -, -, hph, -, -,
-    _, _, hs3⟩ := h
+  obtain ⟨-, -, -, -, _, _, _, _, _, _, -, -, -, -, -, ⟨_, _, hs1⟩, hsw, ⟨_, _, hrun⟩, -, -, hph, -, -,
+    -, _, _, hs3⟩ := h
   obtain ⟨_, _, hw⟩ := hsw.grun
   obtain ⟨_, _, hmk⟩ := hph.grun
   exact ⟨_, _, .own (hs1.monoM hQ') (hw.append (((hrun.append hmk).monoQ hQ').append
@@ -539,12 +539,12 @@ theorem ThunkForceShared.mixedRunAt {Q : Nat → Prop} {hf : Nat → Nat} (σ : 
   obtain ⟨-, hdu, -, -⟩ := hs3.discipline_mut hQ₀ hM hdV
   have hO : ThunkForceShared.MixedOutcome A Q hf t r σ v₁ u₀
       (v.thunkStore t hdr₂ size r (writeBytes v.g.rd (t + 8) (leBytes 8 r))) :=
-    ⟨hr0, funext fun q => by simp only [RunState.thunkStore, hmv q, argRefs_singleton]; omega,
+    ⟨hQt, hr0, funext fun q => by simp only [RunState.thunkStore, hmv q, argRefs_singleton]; omega,
       ⟨hdr₂, size, by simp [RunState.thunkStore, AllocView.setThunk, LeanHeap.set]⟩,
       hdr, size, c, rd₁, v, hdr₂, ht, hc, hpos, hw1, hz1, ⟨_, _, hs1⟩, hsw, ⟨_, _, hrun⟩, hmu, hui,
-      hph, ht2, rfl, _, _, hs3⟩
+      hph, ht2, hsh₂, rfl, _, _, hs3⟩
   obtain ⟨cr, pr, hR'⟩ := hO.run
-  exact ⟨cr, pr, _, hR', hO.2.1, ⟨hdr₂, by simp [RunState.thunkStore, AllocView.setThunk, LeanHeap.set]⟩, hdu,
+  exact ⟨cr, pr, _, hR', hO.2.2.1, ⟨hdr₂, by simp [RunState.thunkStore, AllocView.setThunk, LeanHeap.set]⟩, hdu,
     hs3.laid (hdV.mono hQ₀) hlV, hs3.tokens hlV htV, hvi, hO⟩
 
 /-- **The mixed path with the closure's application by its contract**:
@@ -563,7 +563,12 @@ runtime's, where the walk is the closure's code's own (as
 ref) inside the application. The model's code contracts have no marking
 step (`CallStep`), so that order is `mixedRunAt`'s, with the runs
 around the walk given rather than derived from the contract; deriving
-them needs code contracts with own-marking segments (queued as SC). -/
+them needs code contracts with own-marking segments (queued as SC).
+The callee is whatever object is at `c` at `v₁` (`happ`, `hAD` read
+`v₁`'s view): a `ShareWalk` prefix may drop the claimed closure and
+allocate another at the same address, and `hmv₁` counts references by
+address alone, so this does not establish that the closure applied is
+the one taken from the thunk. -/
 theorem ThunkForceShared.mixedRunApply {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
     {E : RuntimeEnv A} (σ : RunState) {t : Nat}
     {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
