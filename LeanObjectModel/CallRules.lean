@@ -822,4 +822,40 @@ theorem CallPost.sCallPost {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy
     (h : CallPost E G P args V rd obs out) : SCallPost E G P args V rd obs.toI out :=
   ⟨h.iCallPost, obs.toI_seq _⟩
 
+/-- A run of operations alone, as events, is a legal run. -/
+theorem IRun.legalRun_own {E : RuntimeEnv A} {G : Nat → Prop} :
+    ∀ {s u : CallState} {tr : List CallState}, IRun E G s (tr.map .own) u → LegalRun E G s tr u
+  | _, _, [], h => by cases h; exact .refl _
+  | _, _, _ :: _, h => by
+    cases h with
+    | own hs hr => exact .step hs (IRun.legalRun_own hr)
+
+/-- **The sequential contract on a sequential observation's events is
+its contract** (the converse of `CallPost.sCallPost`). -/
+theorem SCallPost.callPost {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (h : SCallPost E G P args V rd obs.toI out) : CallPost E G P args V rd obs out := by
+  match out, h with
+  | .ok (r, V', rd'), ⟨⟨hr, he, s, hrun, h1⟩, _⟩ =>
+    refine ⟨hr, ?_, s, IRun.legalRun_own hrun, h1⟩
+    cases h : obs.ending with
+    | none => rfl
+    | some _ => simp [CallObs.toI, h] at he
+  | .abort, ⟨⟨s, hrun, e, he, hp⟩, _⟩ =>
+    refine ⟨⟨s, IRun.legalRun_own hrun⟩, ?_⟩
+    cases h : obs.ending with
+    | none => simp [CallObs.toI, h] at he
+    | some why =>
+      simp only [CallObs.toI, h, Option.map_some, Option.some.injEq] at he
+      subst he
+      exact ⟨why, rfl, hp⟩
+
+/-- **An abort for lack of storage** among a call's ends: an ordinary
+resource failure (`outOfMemory`, a request the Lean allocator refused),
+or a failed mark (`markFailed`, a worklist growth request `new[]`
+refused). Neither is a size rejection, an internal failure or a panic. -/
+def ICallEnd.AllocFailure : ICallEnd → Prop
+  | .ordinary why => ∃ n, why = .outOfMemory n
+  | .markFailed _ _ _ _ _ => True
+
 end LeanObjectModel
