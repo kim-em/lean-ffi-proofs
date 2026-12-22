@@ -62,7 +62,9 @@ reads (`RelyAccess.lean`), and of the protected-write-set corollary:
   only through a constructor the call holds, rejected by the access
   rule's byte clause alone (`SlotBytesReach`); and the same byte change
   of the array reserved by another thread's marking, rejected by the
-  reservation's byte frame (`SlotBytesReserved`); a laid-out ref's `Ref.set` (`lean_st_ref_swap`), and a
+  reservation's byte frame (`SlotBytesReserved`);
+  the same byte change of the array whose one reference is parked as an
+  acquisition's lender, rejected by the access rule (`SlotBytesLender`); a laid-out ref's `Ref.set` (`lean_st_ref_swap`), and a
   same-word write keeping its every byte (`RefWriteBytes`); another thread's load of a compacted
   region of two persistent objects during the call (`RegionLoad`), an
   assumed step and an `OtherStep` into a state of the discipline, the
@@ -119,6 +121,7 @@ theorem disciplineD (rd : ByteReader) : Discipline (fun _ => False) caller (sD r
       · have e2 : (q == 0x40) = false := beq_false_of_ne h2
         simp [e1, e2, h1]
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -181,6 +184,7 @@ theorem disciplineC : Discipline (fun _ => False) (fun _ => 0) sC where
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => own_le q
   committed := RunState.committed_of_nil rfl fun q => own_le q
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -440,6 +444,7 @@ theorem disciplineX (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0)
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => Nat.le_trans (Nat.le_add_right _ _) (callLeaf_own q)
   committed := RunState.committed_of_nil rfl fun q => Nat.le_trans (Nat.le_add_right _ _) (callLeaf_own q)
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -634,6 +639,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   markHeld_le := RunState.markHeld_le_of_nil rfl callV_le
   committed := RunState.committed_of_nil rfl callV_le
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -776,6 +782,7 @@ theorem discipline_at {rc : Int} (hu : isUnshared rc = true) (rd : ByteReader)
   markHeld_le := RunState.markHeld_le_of_nil rfl callV_le
   committed := RunState.committed_of_nil rfl callV_le
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -922,6 +929,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   markHeld_le := RunState.markHeld_le_of_nil rfl fun _ => Nat.zero_le _
   committed := RunState.committed_of_nil rfl fun _ => Nat.zero_le _
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -1012,6 +1020,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   markHeld_le := RunState.markHeld_le_of_nil rfl fun _ => Nat.zero_le _
   committed := RunState.committed_of_nil rfl fun _ => Nat.zero_le _
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -1277,6 +1286,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q hf (r₀ rd) where
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by show 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   committed := RunState.committed_of_nil rfl fun q => by show 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1304,7 +1314,7 @@ theorem giveUp (rd : ByteReader) :
   have hY : (r₀ rd).g.V.heap 0x100 = some Y := rfl
   refine ⟨.slot (y := 0x100) hY (.giveUp (by (try dsimp only [r₀, r₁]); decide)) (by (try dsimp only [r₀, r₁]); decide) (by (try dsimp only [r₀, r₁]); decide)
       (fun h => absurd (retained_only shape₀ h) (by (try dsimp only [r₀, r₁]); decide)) (show (1 : Int) = 1 from rfl) V₀_eq
-      (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl) id rfl rfl (.inl rfl) rfl,
+      (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl) id rfl rfl (.inl rfl) rfl rfl,
     fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o _ _ hx => absurd hx (GState.not_changed rfl rfl x), fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_,
@@ -1315,14 +1325,14 @@ theorem giveUp (rd : ByteReader) :
   · rcases hx with hx | hx
     · exact absurd hx (GState.not_changed rfl rfl x)
     · by_cases e : x = 0x80
-      · subst e; exact .inr (.inl (.edge (.root (.inl (by (try dsimp only [r₀, r₁, GState.markHeld, List.map_nil, List.sum_nil]); decide))) hY (by (try dsimp only [r₀, r₁]); decide) trivial))
+      · subst e; exact .inr (.inl (.edge (.root (.inl (by (try dsimp only [r₀, r₁, GState.parkedHeld, GState.pendHeld, GState.markHeld, List.map_nil, List.sum_nil]); decide))) hY (by (try dsimp only [r₀, r₁]); decide) trivial))
       · rw [single_ne e] at hx; omega
   · rw [show (r₀ rd).g.V.heap x = (r₁ rd).g.V.heap x from rfl, hx] at hy
     exact absurd hy (Nat.lt_irrefl _)
   · rw [show (r₁ rd).g.V.heap x = (r₀ rd).g.V.heap x from rfl, ho] at ho'; cases ho'
     exact absurd hlt (Nat.lt_irrefl _)
   · obtain rfl := stale_at (L := []) (L' := L₁) (fun y' z' e => by simp [L₁, Ne.symm e]) hne
-    exact ⟨.root (.inl (by (try dsimp only [r₀, r₁, GState.markHeld, List.map_nil, List.sum_nil]); decide)), fun h => absurd (visible_only shape₀ rfl h) (by (try dsimp only [r₀, r₁]); decide)⟩
+    exact ⟨.root (.inl (by (try dsimp only [r₀, r₁, GState.parkedHeld, GState.pendHeld, GState.markHeld, List.map_nil, List.sum_nil]); decide)), fun h => absurd (visible_only shape₀ rfl h) (by (try dsimp only [r₀, r₁]); decide)⟩
 
 /-! The drop of `z`. -/
 
@@ -1495,7 +1505,7 @@ theorem dropStep {rd : ByteReader} (hV : V₀.WF A rd) :
     · rw [single_ne e]; omega
   · rcases hx with hx | hx
     · obtain rfl := changed (hx.heap_of_rd rfl)
-      exact .inr (.inl (.root (.inl (by (try dsimp only [r₁, r₄, GState.markHeld, List.map_nil, List.sum_nil]); decide))))
+      exact .inr (.inl (.root (.inl (by (try dsimp only [r₁, r₄, GState.parkedHeld, GState.pendHeld, GState.markHeld, List.map_nil, List.sum_nil]); decide))))
     · exact absurd hx (Nat.lt_irrefl 0)
   · cases hx0 : V₀.heap x with
     | none =>
@@ -1563,7 +1573,7 @@ theorem store (rd : ByteReader) : OtherStep A Q hf (fun _ => 0) (fun _ => 0) (r�
   refine ⟨.slot (y := 0x100) (o' := Y₂) hY hA
       (by (try dsimp only [r₄, r₅]); decide) (by (try dsimp only [r₄, r₅]); decide) (fun h => absurd (retained_only (shape₄ rd) h) (by (try dsimp only [r₄, r₅]); decide))
       (show (1 : Int) = 1 from rfl) rfl (fun _ => Nat.zero_le _) rfl rfl rfl (writes rd)
-      (objAt rd) rfl rfl (.inr (by (try dsimp only [r₄, r₅]); decide)) rfl,
+      (objAt rd) rfl rfl (.inr (by (try dsimp only [r₄, r₅]); decide)) rfl rfl,
     fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o _ _ hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_,
@@ -1575,7 +1585,7 @@ theorem store (rd : ByteReader) : OtherStep A Q hf (fun _ => 0) (fun _ => 0) (r�
     rw [held₄_eq]; have := hf_le q; omega
   · rcases hx with hx | hx
     · obtain rfl : x = 0x100 := hch x hx
-      exact .inr (.inl (.root (.inl (by (try dsimp only [r₄, r₅, GState.markHeld, List.map_nil, List.sum_nil]); decide))))
+      exact .inr (.inl (.root (.inl (by (try dsimp only [r₄, r₅, GState.parkedHeld, GState.pendHeld, GState.markHeld, List.map_nil, List.sum_nil]); decide))))
     · exact absurd hx (Nat.lt_irrefl 0)
   · by_cases e : x = 0x100
     · subst e; cases hx; simp [Y₂, ObjBody.refs, ObjBody.fields, IsScalar] at hy
@@ -1586,7 +1596,7 @@ theorem store (rd : ByteReader) : OtherStep A Q hf (fun _ => 0) (fun _ => 0) (r�
     · subst e; cases ho'; simp [Y₂, ObjBody.refs, ObjBody.fields, IsScalar] at hlt
     · rw [hoff x e, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
   · obtain rfl := stale_at (L := L₁ ++ []) (L' := []) (fun y' z' e => by simp [L₁, Ne.symm e]) hne
-    exact ⟨.root (.inl (by (try dsimp only [r₄, r₅, GState.markHeld, List.map_nil, List.sum_nil]); decide)), fun h => absurd (visible_only (shape₄ rd) rfl h) (by (try dsimp only [r₄, r₅]); decide)⟩
+    exact ⟨.root (.inl (by (try dsimp only [r₄, r₅, GState.parkedHeld, GState.pendHeld, GState.markHeld, List.map_nil, List.sum_nil]); decide)), fun h => absurd (visible_only (shape₄ rd) rfl h) (by (try dsimp only [r₄, r₅]); decide)⟩
 
 /-- **The whole release, from a laid-out reader**: the give-up, the drop
 and the store are `OtherStep`s, each from a state of the discipline. In
@@ -1682,6 +1692,7 @@ theorem discipline₀ : Discipline Q hf s₀ where
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by show heldOf hl q + 0 ≤ heldOf hl q; omega
   committed := RunState.committed_of_nil rfl fun q => by show heldOf hl q + 0 ≤ heldOf hl q; omega
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -1740,7 +1751,7 @@ theorem bad_of_premise (hb : sBad.g.rd = s₀.g.rd ∨ (X.1, .array 2 ([1].set 0
   have hX : s₀.g.V.heap 0x200 = some X := rfl
   refine .slot (y := 0x200) hX act (by decide) id
       (fun h => ?_) (show (1 : Int) = 1 from rfl) rfl (fun _ => Nat.zero_le _) rfl rfl rfl
-      bad_writes (fun _ => objAtBad) rfl rfl hb rfl
+      bad_writes (fun _ => objAtBad) rfl rfl hb rfl rfl
   exact not_retained h
 
 /-- The rewrite of `0x220` changes the array's storage
@@ -1765,7 +1776,7 @@ theorem store : EnvStep A Q hf (fun _ => 0) (fun _ => 0) s₀.g g₂ := by
     SlotAct.store (u := 1) (v := 3) (.array (i := 0) rfl) fun h => absurd h (by decide)
   refine .slot (y := 0x200) hX hA (by decide) id (fun h => ?_) (show (1 : Int) = 1 from rfl) rfl
     (fun _ => Nat.zero_le _) rfl rfl rfl (fun x hx => ?_) (fun _ => by decide) rfl rfl
-    (.inr (by decide)) rfl
+    (.inr (by decide)) rfl rfl
   · exact not_retained h
   · have h1 : ¬ (0x218 ≤ x ∧ x < 0x220) := by have : X.extent = 40 := rfl; omega
     show (if 0x218 ≤ x ∧ x < 0x220 then _ else rd₀ x) = rd₀ x
@@ -1786,7 +1797,7 @@ theorem bad_assumed : EnvStep A Q hf (fun _ => 0) (fun _ => 0) s₀.g gBad := by
       change s₀.g.V.heap _ = _ at h'; rw [h] at h'; cases h') (fun x o h => ⟨o, h⟩) rfl rfl (fun x o o' h h' => by
       change s₀.g.V.heap _ = _ at h'; rw [h] at h'; cases h'; rfl)
     (fun _ _ h h' => by change s₀.g.V.heap _ = _ at h'; rw [h] at h'; cases h')
-    (fun R _ hL => ?_) (fun _ h => by cases h) rfl rfl rfl
+    (fun R _ hL => ?_) (fun _ h => by cases h) rfl rfl rfl rfl
   obtain ⟨⟨hat, hok, hdis⟩, hrest⟩ := hL
   refine ⟨⟨fun a o ha _ => ?_, hok, hdis⟩, ?_⟩
   · have : a = 0x200 := by
@@ -1882,7 +1893,7 @@ theorem stutter : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₀ s₀ := by
       (funext fun q => by show heldOf hl q = heldOf hl q + 0 - 0; omega) (fun _ => Nat.zero_le _) id
       rfl rfl rfl (fun _ _ h h' => by rw [h] at h'; cases h') (fun x o h => ⟨o, h⟩) rfl rfl
       (fun x o o' h h' => by rw [h] at h'; cases h'; rfl) (fun _ _ h h' => by rw [h] at h'; cases h')
-      (fun _ _ h => h) (fun _ _ _ _ _ => rfl) rfl rfl rfl
+      (fun _ _ h => h) (fun _ _ _ _ _ => rfl) rfl rfl rfl rfl
   refine ⟨hE, fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_,
     fun x o' y hx hy => ?_, fun x _ _ _ hx => absurd hx (GState.not_changed rfl rfl x),
     fun x o o' y ho ho' hlt _ _ => ?_,
@@ -2025,6 +2036,87 @@ example {c p : Nat → Nat}
 
 end SlotBytesReserved
 
+/-! ## A parked lender reference is no other thread's root
+
+The `SlotBytes` array at `0x200`, multi-threaded at count `-1`, the call
+and its caller holding nothing: another thread is paused in its
+`lean_inc` of the array (`PendingOp.acquire 0x200 1 (.parked 0x200)`, one
+`incPending 0x200`), lent by its own reference. The state is in the
+global invariant (`inv`) with its operation well formed (`pendWF`); the
+array's two references are the parked lender's and the pending result
+(both discounts of `OtherAccessible`'s root). The other threads use no
+reference to it, so it is not `OtherAccessible` (`not_otherAccessible`),
+and no other thread's step changes its byte `0x220` (`lender_not_other`):
+a thread that did would use the paused thread's pointer without an
+increment of its own, outside the claim (`CrossBorrow.lean`). -/
+
+namespace SlotBytesLender
+
+open SlotBytes (hf Q)
+open SlotBytesReach (reach_false)
+
+/-- The array, multi-threaded at count `-1`. -/
+def Xm : Obj := (⟨-1, 0, 0, Layout.tagArray⟩, .array 2 [1])
+
+def l : List (Nat × Obj) := [(0x200, Xm)]
+
+/-- Its encoding, and a byte `0x00` left in its unused capacity at `0x220`. -/
+def rd : ByteReader := fun x => if x = 0x220 then some 0x00 else readerOf l x
+
+/-- Another thread's `lean_inc` of the array, paused after its guard,
+lent by that thread's own reference to it. -/
+def op : PendingOp := .acquire 0x200 1 (.parked 0x200)
+
+/-- The array's references: the paused thread's, parked, and its result,
+pending. -/
+def v₀ : RunState := ⟨⟨⟨.ofList l, [], [(0x200, 40)]⟩, rd, heldOf [(0x200, 2)], [.incPending 0x200],
+  [], [], [], [], [], [op]⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem inv : v₀.g.Inv :=
+  ⟨globalCount_of_check (l := l) (hl := [(0x200, 2)]) (L := [.incPending 0x200]) (by decide),
+    fun _ h => by cases h⟩
+
+theorem pendWF : v₀.g.PendingWF :=
+  ⟨fun a => by
+      by_cases e : a = 0x200
+      · subst e; decide
+      · simp [v₀, GState.pendAcq, op, PendingOp.acquires, e, Ne.symm e],
+    fun op' hop => by
+      simp only [v₀, List.mem_singleton] at hop; subst hop
+      exact ⟨by decide, rfl, fun _ h => nomatch h⟩⟩
+
+/-- Both discounts at once: the parked reference and the pending result
+are the array's two. -/
+example : v₀.g.parkedHeld 0x200 = 1 ∧ v₀.g.L.count (.incPending 0x200) = 1 ∧
+    v₀.g.held 0x200 = 2 := by decide
+
+theorem not_otherAccessible {x : Nat} : ¬ OtherAccessible hf v₀ x := reach_false fun r hr => by
+  rcases hr with hr | ⟨⟨o, ho, h0⟩, -⟩
+  · by_cases e : r = 0x200
+    · subst e; exact absurd hr (by decide)
+    · have : heldOf [(0x200, 2)] r = 0 := by simp [heldOf, List.lookup, beq_false_of_ne e]
+      change _ < heldOf [(0x200, 2)] r at hr; omega
+  · by_cases e : r = 0x200
+    · subst e; cases ho; exact absurd h0 (by decide)
+    · change (LeanHeap.ofList l) r = some o at ho
+      simp [l, LeanHeap.ofList, List.lookup, beq_false_of_ne e] at ho
+
+/-- **No step changing `0x220` is another thread's from `v₀`**: the array
+is reached by no reference the other threads use (its references are the
+paused thread's), and is not on or reached from the deletion list,
+reserved, or reached by a marking's parked references. -/
+theorem lender_not_other {c p : Nat → Nat} {s' : RunState} (hs : s'.g.rd 0x220 ≠ rd 0x220)
+    (h : OtherStep A Q hf c p v₀ s') : False := by
+  rcases h.access 0x200 (.inl (.inr ⟨Xm, rfl, fun hA => hs (hA 0x220 (by decide) (by decide))⟩)) with
+    h0 | ho | ⟨-, hd⟩ | ⟨-, hr⟩ | ⟨-, hp⟩
+  · exact absurd h0 (by decide)
+  · exact not_otherAccessible ho
+  · exact reach_false (fun r hr => List.not_mem_nil hr) hd
+  · exact GState.not_reserved_nil rfl _ hr
+  · exact reach_false (fun r hr => Nat.lt_irrefl 0 hr) hp
+
+end SlotBytesLender
+
 /-! ## A ref's write, from a laid-out reader (`EnvStep.write`'s bytes)
 
 A multi-threaded ref at `0x300` holding `lean_box(0)`, laid out by its
@@ -2061,7 +2153,7 @@ theorem set : EnvStep A Q hf (fun _ => 0) (fun _ => 0) g₀ g₁ := by
   refine .write (x := 0x300) (o := R) (b := R₂.2) rfl .ref (by decide) id (.inl not_retained) rfl
     (fun y => ?_) (fun y => ?_) (fun _ => Nat.zero_le _) rfl (fun _ => rfl) rfl rfl rfl
     (fun _ y h => absurd h (Nat.lt_irrefl 0)) (fun x hx => ?_) (fun _ => by decide) rfl rfl
-    (.inr (by decide)) rfl
+    (.inr (by decide)) rfl rfl
   · show 0 = (ObjBody.refs (.sealed .ref 16 [3])).count y
     rw [show ObjBody.refs (.sealed .ref 16 [3]) = [] by decide]; rfl
   · show 0 = (ObjBody.refs (.sealed .ref 16 [1])).count y
@@ -2219,7 +2311,7 @@ example : ∃ rd, (RefInStruct.sr rd).g.V.Laid A rd ∧ V'.Laid A rd ∧
     refine .assumed (own := fun _ => 0) (fun _ => Nat.zero_le _)
       (fun x hx => .inl (old_none (fresh hx))) rfl (fun _ => Nat.zero_le _) (fun _ => inv') rfl rfl rfl
       (fun x o' hx ho' => ?_) (fun x o ho => ⟨o, kept ho⟩) rfl rfl (fun x o o' ho ho' => ?_)
-      (fun x o' hx ho' => ?_) (fun _ _ _ => hV'.laid.laidOff) (fun _ _ _ _ _ => rfl) rfl rfl rfl
+      (fun x o' hx ho' => ?_) (fun _ _ _ => hV'.laid.laidOff) (fun _ _ _ _ _ => rfl) rfl rfl rfl rfl
     · change V'.heap x = some o' at ho'
       change RefInStruct.V.heap x = none at hx
       refine apart ?_ ho'
@@ -2307,6 +2399,7 @@ theorem discipline : Discipline (fun _ => False) (fun _ => 0) sd where
   markHeld_le := RunState.markHeld_le_of_nil rfl fun _ => Nat.zero_le _
   committed := RunState.committed_of_nil rfl fun _ => Nat.zero_le _
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -2401,6 +2494,7 @@ theorem discipline : Discipline (fun _ => False) (fun _ => 0) sd where
   markHeld_le := RunState.markHeld_le_of_nil rfl fun _ => Nat.le_refl _
   committed := RunState.committed_of_nil rfl fun _ => Nat.le_refl _
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim

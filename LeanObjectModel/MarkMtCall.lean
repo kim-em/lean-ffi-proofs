@@ -188,7 +188,7 @@ theorem OwnStep.markMtCall {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Run
   | alloc _ _ _ _ _ _ _ _ _ hid => exact absurd hid hni
   | update _ _ _ _ _ _ _ hid => exact absurd hid hni
   | thunk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hid _ => exact absurd hid hni
-  | walk step others calls one hmine hmt hht c0 p0 hpd =>
+  | walk step others calls one hmine hmt hht c0 p0 =>
     have hstep := step
     -- a step whose record is another thread's keeps the call's records and reservation
     have hframe : s'.g.marks.filter (·.byCall) = s.g.marks.filter (·.byCall) →
@@ -267,7 +267,7 @@ theorem OwnStep.markMtCall {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Run
     | @finish i ri hi hf0 he hpub hV hrd _ _ _ _ _ _ hmk _ hall =>
       right
       have hbc : ri.byCall = true :=
-        OwnWalk.erased_byCall ⟨hstep, others, calls, one, hmine, hmt, hht, c0, p0, hpd⟩ hi hmk
+        OwnWalk.erased_byCall ⟨hstep, others, calls, one, hmine, hmt, hht, c0, p0⟩ hi hmk
       have e := GState.callRecord hc hi hbc
       subst e
       have hidle : s'.g.CallIdle := by

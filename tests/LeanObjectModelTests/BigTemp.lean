@@ -800,6 +800,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (t₀ rd) where
     · subst h; rw [heldOf_self, heldOf_self]; decide
     · rw [heldOf_ne h, heldOf_ne h]; omega
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1059,6 +1060,7 @@ theorem discipline₀ : Discipline Q caller (st c₀ (K - 1) (fun _ => 0) []) wh
     · subst h; rw [heldOf_self, heldOf_self]; decide
     · rw [heldOf_ne h, heldOf_ne h]; omega
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1285,6 +1287,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
     · subst h; decide
     · simp only [caller, heldOf1 h]; omega
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1479,7 +1482,7 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
       · exact hch x hx
       · simp at hx
     subst this
-    exact .inr (.inl (Accessible.other_of_nil rfl (.root (.inl (show other 0x40 + caller 0x40 <
+    exact .inr (.inl (Accessible.other_of_nil rfl rfl (fun _ => rfl) (.root (.inl (show other 0x40 + caller 0x40 <
       heldOf [(0x400, 1), (0x40, 3)] 0x40 by decide)))))
   · -- it gains no slot
     cases h : V₂.heap x with
@@ -1704,6 +1707,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
     · subst h; rw [heldOf_self, heldOf_self]; decide
     · rw [heldOf_ne h, heldOf_ne h]; omega
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -2161,6 +2165,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
     · rw [heldOf_none (by simp; omega), heldOf_none (by simp; omega), heldOf_none (by simp; omega)]
       exact Nat.le_refl _
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h

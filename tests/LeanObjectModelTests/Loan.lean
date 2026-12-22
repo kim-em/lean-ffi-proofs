@@ -158,6 +158,7 @@ theorem discipline₀ : Discipline Q hf s₀ where
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => mine_le q
   committed := RunState.committed_of_nil rfl fun q => mine_le q
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim

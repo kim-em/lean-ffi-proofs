@@ -342,7 +342,7 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
     fun hV hrd hx => GState.Changed.eq_of_writes (n := 4) hl.1 ho
       (by have := (hl.1.2.1 a o ho).2; omega) (by rw [hrd]; exact hw)
       (fun y e => by rw [hV]; exact hheap y e) hx
-  have hroot : OtherAccessible hf s a := .root (.inl (by omega))
+  have hroot : OtherAccessible hf s a := .root (.inl (by simp only [GState.parkedHeld]; omega))
   refine ⟨.prim ⟨hprim, rfl, rfl, by simpa [GState.Inv] using hG, rfl, rfl, rfl, rfl, rfl⟩,
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x ox hx hpos hne => ?_, fun x ox o' y hx hx' hlt _ _ => ?_, rfl, rfl, fun b hb => ?_,

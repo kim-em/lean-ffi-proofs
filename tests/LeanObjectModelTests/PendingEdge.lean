@@ -273,6 +273,7 @@ theorem discipline {s : RunState} (hs : St s) (hinv : s.g.Inv) : Discipline Q hf
   committed := RunState.committed_of_nil hs.marks (fun q => by
     rw [hs.mine, hs.held]; have := hf_le q; simp only; omega) hs.pend (noInc hs)
   pendWF := GState.PendingWF.nil hs.pend (noInc hs)
+  pendPublic := GState.pendPublic_nil hs.pend
   present a ha := by
     rcases ha with rfl | rfl
     · rw [hs.shape.at40]; rfl

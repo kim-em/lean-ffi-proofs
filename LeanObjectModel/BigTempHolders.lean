@@ -328,8 +328,8 @@ theorem OwnStepM.mono {Q Q' Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunSt
     exact .thunk obj write isThunk shared (fun hq => notQ (hQ _ hq)) notD noStale reach view hc hp
       consumed consumedHeld mine held publish ledger D dels raw resv marks writes objAt stutter
       mineTok hfTok idle pend
-  | walk step others calls one mine mineTok hfTok c0 p0 pend =>
-    exact .walk step others calls one mine mineTok hfTok c0 p0 pend
+  | walk step others calls one mine mineTok hfTok c0 p0 =>
+    exact .walk step others calls one mine mineTok hfTok c0 p0
 
 /-- **The call's own step that consumes no reference keeps every
 allocated object of `Q` it produces no reference to**: a primitive's

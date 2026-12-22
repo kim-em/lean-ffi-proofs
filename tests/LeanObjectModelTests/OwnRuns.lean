@@ -57,6 +57,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
       · have e2 : (q == 0x40) = false := beq_false_of_ne h2
         simp [e1, e2]
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h

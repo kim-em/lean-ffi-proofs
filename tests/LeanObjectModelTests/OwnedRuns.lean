@@ -124,6 +124,7 @@ theorem ndisc : Discipline nQ nhf ns where
     obtain ⟨h1, h2, h3⟩ := heldOf2 q e e'
     omega
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present q hq := by cases hq; decide
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -413,6 +414,7 @@ theorem edisc : Discipline eQ ehf es where
     have e2 : (q == 0x80) = false := beq_false_of_ne e'
     simp [emine, ehf, eheld, heldOf, List.lookup, e1, e2]
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present q hq := by rcases hq with rfl | rfl <;> decide
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
