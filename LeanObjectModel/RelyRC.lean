@@ -555,9 +555,9 @@ theorem Headroom.wrap32_commitInc {H : LeanHeap} {held : Nat → Nat} {D : List 
 
 /-- Each such step is a `RelyStrict` step for the call: increments only
 lower a multi-threaded count, and a drop's commit leaves a protected one
-multi-threaded with the call's references, `Protects` counting them among
-the committed ones, which outnumber the drops pending
-(`GlobalCount.protects_count`). -/
+multi-threaded with the call's references: `Protects` covers them by the
+committed references, and the raw count records the pending drop besides
+those (`GlobalCount.protects_count`). -/
 theorem EnvRC.relyStrict {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap}
     (h : EnvRC Q hc H H') : RelyStrict Q hc H H' := by
   obtain ⟨held, L, D, hG, hH, hQ, hs⟩ := h
@@ -586,10 +586,34 @@ theorem EnvRC.relyStrict {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap}
     refine ⟨by unfold SameShape; rw [e], fun o o' ho ho' => ?_⟩
     rw [e, ho] at ho'; cases ho'; exact ⟨rfl, RelyCountStrict.refl _ _⟩
 
-/-- Each such step is a `Rely` step for the call (`EnvRC.relyStrict`). -/
+/-- Each such step is a `Rely` step for the call, as `EnvRC.relyStrict`. -/
 theorem EnvRC.rely {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap} (h : EnvRC Q hc H H') :
-    Rely Q hc H H' :=
-  h.relyStrict.rely
+    Rely Q hc H H' := by
+  obtain ⟨held, L, D, hG, hH, hQ, hs⟩ := h
+  cases hs with
+  | commitInc hL ho hrc hst _ =>
+    obtain ⟨hw, hst', hneg⟩ := (hH.perm hL).wrap32_commitInc (hG.perm hL) ho hrc hst
+    refine Rely.setRc fun _ o' ho' => ?_
+    rw [ho] at ho'; cases ho'
+    unfold RelyCount; rw [hw]; split
+    · exact ⟨hst', hneg, fun hle => hle.elim (fun _ => .inl (by omega)) fun _ => .inr (by omega)⟩
+    · omega
+  | @commitDec a o L₀ hL ho hrc hst =>
+    refine Rely.setRc fun ha o' ho' => ?_
+    rw [ho] at ho'; cases ho'
+    obtain ⟨haD, hp⟩ := hQ a o ha ho
+    have hp := hp.resolve_left (by omega)
+    have hn := rawCount_neg (by omega) hst
+    have := hG.protects_count hp ho haD hn (hL.mem_iff.mpr List.mem_cons_self)
+    unfold RelyCount; split
+    · exact ⟨by omega, by omega, fun _ => .inl (by omega)⟩
+    · omega
+  | noWrite => exact Rely.refl Q H
+  | away he =>
+    intro a ha
+    have e := he a ha
+    refine ⟨by unfold SameShape; rw [e], fun o o' ho ho' => ?_⟩
+    rw [e, ho] at ho'; cases ho'; exact ⟨rfl, RelyCount.refl _ _⟩
 
 /-- The two commits are the global invariant's steps: the commit of
 pending increments (`GlobalCount.commitInc_headroom`) or of a pending
@@ -788,7 +812,7 @@ theorem Interleaved.valueAt_rc {own : LeanHeap → LeanHeap → Prop} {α : Type
       (¬ IsScalar p → ∀ o o', H p = some o → H' p = some o' → o.1.rc < 0 →
         (hc p : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧ (hc p : Int) ≤ -o'.1.rc) := by
   have hr := hrun.relyStrict hown fun _ _ he => he.relyStrict
-  have hb := LeanRepr.boxed_rely hr.rely hx
+  have hb : LeanRepr.boxed H' x p := LeanRepr.Local.frame (fun a ha => (hr a ha).1) hx
   refine ⟨⟨H'.footOf p, hpub, LeanRepr.Local.frame (fun _ ha => LeanHeap.footOf_sameShape ha) hb⟩,
     hb, fun hp o o' ho ho' hmt hle => ?_⟩
   have hq : Footprint H p p := Reachable.root ⟨rfl, hp⟩

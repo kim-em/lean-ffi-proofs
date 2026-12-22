@@ -3249,6 +3249,15 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   `LEAN_RC_STICKY_DROP`, no happens-before edge from the freezing
   thread) passes a check `relCheck` rejects at the state, and its add
   lands on the frozen count with no record in flight, a run not modelled.
+  Not split either: a deletion's drop of a child (`dec`,
+  object.cpp:340-350, `DelStep.scanLive`/`scanFinal`), whose
+  `lean_is_never_freed` test and `fetch_add` are also apart; the model
+  takes it whole, at the count the state holds, so a scan whose test
+  passes above `LEAN_RC_STICKY_DROP` and whose add lands after another
+  thread's increment froze the count is outside the runs modelled, and
+  the same results describe the runtime only for runs whose deletion
+  scans commit at the count they tested (OPSPLIT, follow-up: the scan's
+  drop as a release in flight, spending the slot's reference).
 The writer named is the one in flight (`.writer w ∈ s.pend`); its record
 alone changes.
 
@@ -15227,13 +15236,11 @@ theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline
       · exact hexact a o' hq ho' hneg' hst hu
     · unfold RelyCount
       split
-      · refine ⟨by omega, by omega, fun hle => ?_⟩
+      · refine ⟨by omega, by omega, fun _ => ?_⟩
         by_cases hu : Undercounts s'.g.L a
         · rcases hfz a o' ho' hu with h | h
           · omega
-          · by_cases hl' : (hf a : Int) ≤ -o'.1.rc
-            · exact .inl hl'
-            · exact .inr (by omega)
+          · exact .inr h
         · exact .inl (hexact a o' hq ho' (by omega) (by omega) hu)
       · next hn => exact absurd ⟨hst, hneg⟩ hn
   refine ⟨fun a hq₀ => ?_, ⟨hinv', hmh, hcom, fun a hq => ?_, hQD,
@@ -18659,9 +18666,10 @@ a reader that is safely published (`SafelyPublished`, the premise of
 `Interleaved.valueAt_rc`); the reader `rd` is the reading thread's,
 given with that premise, not derived from the run's bytes `s'.g.rd`; an
 object multi-threaded at the start with the caller's references counted
-stays multi-threaded, not exclusive, with at least those references while
-they are at most `-LEAN_RC_STICKY_DROP`'s (`RelyCount`'s floor: a
-release's commit raises a frozen count, `RelMove`). -/
+stays multi-threaded, not exclusive, with at least those references or at
+or below `LEAN_RC_STICKY_DROP` (`RelyCount`'s capped floor: a release's
+commit raises a frozen count, `RelMove`; for references at most
+`-LEAN_RC_STICKY_DROP`'s, the plain floor). -/
 theorem GRun.valueAt {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s' : RunState}
     {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α} {w : Nat} {rd : ByteReader}
     (h : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p s s') (hd : Discipline Q hf s)
@@ -18670,7 +18678,7 @@ theorem GRun.valueAt {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {
     ValueAt A rd w x ∧ LeanRepr.boxed s'.g.V.heap x w ∧
       (¬ IsScalar w → ∀ o o', s.g.V.heap w = some o → s'.g.V.heap w = some o' → o.1.rc < 0 →
         (hf w : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧
-          ((hf w : Int) ≤ -Layout.rcStickyDrop → (hf w : Int) ≤ -o'.1.rc)) := by
+          ((hf w : Int) ≤ -o'.1.rc ∨ o'.1.rc ≤ Layout.rcStickyDrop)) := by
   have hr := (h.call hd).2.2.2.2.mono hQ
   have hb := LeanRepr.boxed_rely hr hx
   refine ⟨⟨s'.g.V.heap.footOf w, hpub,
@@ -18678,7 +18686,7 @@ theorem GRun.valueAt {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {
     fun hw o o' ho ho' hmt hle => ?_⟩
   have hc' := ((hr w (Reachable.root ⟨rfl, hw⟩)).2 o o' ho ho').2
   have hc' := hc'.of_neg hmt
-  exact ⟨hc'.1, by omega, fun hsd => (hc'.2 hle).resolve_right (by omega)⟩
+  exact ⟨hc'.1, by omega, hc'.2 (.inl hle)⟩
 
 /-! ## What a primitive touches: owning reach from its operands
 

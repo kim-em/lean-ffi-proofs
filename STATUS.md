@@ -1300,9 +1300,11 @@ and its exit are on main.
     of the call's window under the interference assumption for
     big-number calls (`BigTempQuiet`: the argument stays frozen through
     the temporaries' checks, the temporaries stay private and their
-    checks skipped; stated in docs/TRUST.md; its first clause is proved
-    in `RelySteps.lean`'s whole-primitive model for a protected
-    argument, `GRun.frozen`, and needed in the atomic one): `GlobalInv`
+    checks skipped; stated in docs/TRUST.md; its first clause does not
+    follow in `RelySteps.lean`'s whole-primitive model since OPSPLIT 1,
+    which keeps a frozen protected argument only in the never-freed
+    band, `GRun.frozen`, a release checked before the freeze committing
+    after it, `BigTempRelease.runF`; it is assumed in both): `GlobalInv`
     holds with the temporaries exactly when it holds without them, and
     so do `Headroom`, every `DropLedgerOK`, `StaleOnly` of every other
     object, the discipline's partition of the references and its
@@ -2414,8 +2416,8 @@ and its exit are on main.
     most `threadBound` (`PendingWF.pendRel_le`), the margin
     `LEAN_RC_STICKY_DROP - LEAN_RC_STICKY`. What changes: another
     thread's step moves a protected count by `CountMove` (`MtMove` or a
-    release's `+1`), the caller's floor holding unless its references
-    already exceed `-LEAN_RC_STICKY_DROP` (`RelyCount`, `GRun.valueAt`),
+    release's `+1`), the caller's floor capped: the count covers its
+    references or is at or below `LEAN_RC_STICKY_DROP` (`RelyCount`, `GRun.valueAt`),
     and a frozen count stays in the never-freed band rather than frozen
     (`GRun.frozen`, `FrozenStays`). The atomic model keeps the floor
     outright (`RelyCountStrict`, `RelyStrict`: a drop's commit there is
@@ -2425,7 +2427,11 @@ and its exit are on main.
     `relCheck`) is open, pending Kim's ruling (decision 53, RELAXRF-DROP;
     scope PLAN.md decision 32 b, lean.h:667-676): until then the ledger's
     bound and the frozen-band results describe runs whose release checks
-    read the current count. Excluded: the call's own
+    read the current count. Also not split: a deletion scan's drop of a
+    child (`dec`, object.cpp:340-350, `DelStep.scanLive`), its test and
+    add apart in the runtime, whole here, so the same results describe
+    runs whose scans commit at the count they tested (follow-up).
+    Excluded: the call's own
     drops and retains (OPSPLIT 3, 4), `getInc`'s split (OPSPLIT 2). Tests:
     `tests/LeanObjectModelTests/BigTemp.lean` (`BigTempRelease`: the
     commit as a `PendStep`, the old floor's, old `FrozenStays`' and old
@@ -3040,10 +3046,11 @@ and its exit are on main.
       `ledgerWF` is kept by every step (`EnvStep.ledgerWF`,
       `OwnStepM.ledgerWF`): a skip is recorded only at an untracked
       count, a marking's corrections are nonzero and of objects it
-      leaves at `LEAN_RC_STICKY`, no step makes an untracked count
-      tracked unless at or below `LEAN_RC_STICKY` (`EnvStep.keepsBound`:
-      an undercounted count with its releases in flight added stays at
-      or below `LEAN_RC_STICKY_DROP`, `GState.LedgerWF.bound`; another
+      leaves at `LEAN_RC_STICKY`, an undercounted count with its
+      releases in flight added stays at or below `LEAN_RC_STICKY_DROP`
+      (`GState.LedgerWF.bound`, kept by `EnvStep.keepsBound`; an untracked
+      count that is not undercounted may become tracked, a pending
+      release committing at `LEAN_RC_STICKY_DROP`; another
       thread's drop is split, OPSPLIT 1, so a release that passed
       `lean_is_never_freed` before an increment froze the count and
       commits after it raises the frozen count, by at most

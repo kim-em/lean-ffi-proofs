@@ -1027,8 +1027,8 @@ def OldRelyCount (held : Nat) (rc rc' : Int) : Prop :=
 
 /-- **(ii) The caller's references outnumber the count after the
 commit**: the caller holds `NF`, the count records `NF` before and
-`NF - 1` after, so the old floor fails, and the transitive one holds,
-the caller's references being more than `-LEAN_RC_STICKY_DROP`'s. -/
+`NF - 1` after, so the old floor fails, and the capped one holds, the
+count staying at or below `LEAN_RC_STICKY_DROP`. -/
 theorem commit_floor :
     (NF : Int) ≤ -rF ∧ ¬ OldRelyCount NF rF (rF + 1) ∧ RelyCount NF rF (rF + 1) := by
   refine ⟨by decide, fun h => ?_, ?_⟩
@@ -1246,22 +1246,32 @@ theorem publishedF : SafelyPublished A (H (rF + 1)) 0x40 LeanObjectModelTests.Re
 theorem boxedF : LeanRepr.boxed (H rF) (7 : UInt64) 0x40 :=
   ⟨by decide, (bx rF).1, rfl, rfl, rfl⟩
 
-/-- **`GRun.valueAt` on the run**, and the floor without its guard failing
-there: the caller's `NF` references are the count's at the start and one
-more than it at the end, and `NF` is not below `-LEAN_RC_STICKY_DROP`. -/
+/-- **`GRun.valueAt` on the run**, and the old floor failing there: the
+caller's `NF` references are the count's at the start and one more than
+it at the end; what the run keeps is the capped floor, the count at or
+below `LEAN_RC_STICKY_DROP` (`NF` being more than `-LEAN_RC_STICKY_DROP`). -/
 theorem runF_valueAt (rd : ByteReader) :
     ValueAt A LeanObjectModelTests.RelySteps.view 0x40 (7 : UInt64) ∧
       (callerF 0x40 : Int) ≤ -(bx rF).1.rc ∧ ¬ (callerF 0x40 : Int) ≤ -(bx (rF + 1)).1.rc ∧
-      ¬ (callerF 0x40 : Int) ≤ -Layout.rcStickyDrop := by
-  obtain ⟨hv, -, -⟩ := (runF rd).valueAt (disciplineF rd) (fun _ h => footprintF h) boxedF publishedF
-  exact ⟨hv, by decide, by decide, by decide⟩
+      ¬ (callerF 0x40 : Int) ≤ -Layout.rcStickyDrop ∧ (bx (rF + 1)).1.rc ≤ Layout.rcStickyDrop := by
+  obtain ⟨hv, -, hk⟩ := (runF rd).valueAt (disciplineF rd) (fun _ h => footprintF h) boxedF publishedF
+  obtain ⟨-, -, hfl⟩ := hk (by decide) _ _ rfl rfl (by decide) (by decide)
+  have h1 : ¬ (callerF 0x40 : Int) ≤ -(bx (rF + 1)).1.rc := by decide
+  exact ⟨hv, by decide, h1, by decide, hfl.resolve_left h1⟩
+
+/-- `RelyCount`'s floor is capped, not dropped: a count at or below
+`LEAN_RC_STICKY_DROP` (here one below it, recording all of the
+`-LEAN_RC_STICKY_DROP + 1` references the call holds) stays there or
+covers the references; it does not climb to `-1`. -/
+example : ¬ RelyCount 1610612737 (-1610612737) (-1) := by unfold RelyCount; decide
 
 /-! ### The release's life from no operation in flight: check, then abort at `-1`
 
 At `-2`, held by thread `0` and one other: thread `0`'s drop tests the
 count, which is above `LEAN_RC_STICKY_DROP`, and parks its reference
 (`relCheck`, from an empty `pend`). The other reference is dropped
-(`-1`); the commit's count premise fails there (no `relCommit`), and the
+(`-1`, `drop_step`, the record kept); the commit's count premise fails
+there (no `relCommit`), and the
 abort closes the record, its reference the last, unconsumed, for the
 thread's whole drop to free (`relAbort`). -/
 
@@ -1270,9 +1280,10 @@ def gC₀ (rd : ByteReader) : GState :=
 def gC₁ (rd : ByteReader) : GState :=
   ⟨V (-2), setRcBytes rd (-2), heldOf [(0x40, 2)], [], [], [], [], [], [], [.release 0 0x40]⟩
 def gA₀ (rd : ByteReader) : GState :=
-  ⟨V (-1), setRcBytes rd (-1), heldOf [(0x40, 1)], [], [], [], [], [], [], [.release 0 0x40]⟩
+  ⟨V (-1), setRcBytes (setRcBytes rd (-2)) (-1), heldOf [(0x40, 1)], [], [], [], [], [], [],
+    [.release 0 0x40]⟩
 def gA₁ (rd : ByteReader) : GState :=
-  ⟨V (-1), setRcBytes rd (-1), heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩
+  ⟨V (-1), setRcBytes (setRcBytes rd (-2)) (-1), heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩
 
 theorem range₂ : RcRange (-2) := by unfold RcRange; decide
 
@@ -1296,6 +1307,29 @@ theorem pendWF_C (rd : ByteReader) : (gC₁ rd).PendingWF :=
 theorem check_step (rd : ByteReader) : PendStep A (fun _ => 0) (fun _ => 0) (gC₀ rd) (gC₁ rd) :=
   .relCheck (t := 0) (a := 0x40) (o := bx (-2)) (by decide) (fun _ h => nomatch h) List.not_mem_nil rfl
     (countWord rd (-2) range₂) (by decide) (by decide) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+
+/-- **The other reference is dropped while the first stays parked**: a
+primitive `lean_dec_ref` of the other thread's reference, `-2` to `-1`,
+which writes and skips nothing, the record kept (`EnvPrim`). -/
+theorem drop_step (rd : ByteReader) : EnvPrim A (single 0x40) (fun _ => 0) (gC₁ rd) (gA₀ rd) := by
+  have hD : DecRefLive 0x40 (V (-2)) (setRcBytes rd (-2))
+      (.ok (V (-1), setRcBytes (setRcBytes rd (-2)) (-1))) := by
+    refine ⟨bx (-2), -1, rfl, by decide, bx (-2), rfl, ?_, setRcBytes_writes _ _, setRcBytes_at _ _⟩
+    show V (-1) = { V (-2) with heap := (H (-2)).setRc 0x40 (-1) }
+    rw [setRc_H]; rfl
+  have hp := Prim.decRefLive (A := A) (s := gC₁ rd) (a := 0x40)
+    (by show 1 ≤ heldOf [(0x40, 2)] 0x40; rw [heldOf_self]; omega) rfl (show decRef (bx (-2)).1.rc = some (-1) by decide)
+    (countWord rd (-2) range₂) hD
+  have hL : ((gC₁ rd).L ++ if (rawCount (bx (-2)).1.rc).isSome ∧ (-1 : Int) = (bx (-2)).1.rc then
+      [InFlight.skippedDrop 0x40] else []) = [] := by
+    show ([] : List InFlight) ++ _ = []; decide
+  rw [hL] at hp
+  refine ⟨hp, ?_, rfl, (invA rd).1, rfl, rfl, rfl, rfl, rfl⟩
+  funext q
+  show heldOf [(0x40, 1)] q = heldOf [(0x40, 2)] q + 0 - single 0x40 q
+  by_cases e : q = 0x40
+  · subst e; rw [heldOf_self, heldOf_self]; decide
+  · rw [heldOf_ne e, heldOf_ne e]; simp [single, e]
 
 /-- At `-1` no commit applies (its count premise fails), and the abort
 closes the record, leaving the thread's reference, the last, held. -/

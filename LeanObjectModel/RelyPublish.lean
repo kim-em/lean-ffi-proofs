@@ -1446,7 +1446,7 @@ theorem GRun.valueAt_run {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α} 
     ValueAt A s'.g.rd w x ∧ LeanRepr.boxed s'.g.V.heap x w ∧
       (¬ IsScalar w → ∀ o o', s.g.V.heap w = some o → s'.g.V.heap w = some o' → o.1.rc < 0 →
         (hf w : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧
-          ((hf w : Int) ≤ -Layout.rcStickyDrop → (hf w : Int) ≤ -o'.1.rc)) :=
+          ((hf w : Int) ≤ -o'.1.rc ∨ o'.1.rc ≤ Layout.rcStickyDrop)) :=
   h.valueAt hd hQ hx (h.safelyPublished_run hd hV hw)
 
 /-- `GRun.valueAt_run` for an object the caller holds a reference to. -/
@@ -1457,7 +1457,7 @@ theorem GRun.valueAt_run_held {α : Type} [LeanRepr α] [LeanRepr.Local α] {x :
     ValueAt A s'.g.rd w x ∧ LeanRepr.boxed s'.g.V.heap x w ∧
       (¬ IsScalar w → ∀ o o', s.g.V.heap w = some o → s'.g.V.heap w = some o' → o.1.rc < 0 →
         (hf w : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧
-          ((hf w : Int) ≤ -Layout.rcStickyDrop → (hf w : Int) ≤ -o'.1.rc)) :=
+          ((hf w : Int) ≤ -o'.1.rc ∨ o'.1.rc ≤ Layout.rcStickyDrop)) :=
   h.valueAt_run hd hV (fun hs => .of_held (hw hs)) hQ hx
 
 /-- In a run's end state, agreement along the cut-down heap's stable
@@ -1486,7 +1486,7 @@ theorem GRun.valueAt_agrees {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : �
     ValueAt A rd w x ∧ LeanRepr.boxed s'.g.V.heap x w ∧
       (¬ IsScalar w → ∀ o o', s.g.V.heap w = some o → s'.g.V.heap w = some o' → o.1.rc < 0 →
         (hf w : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧
-          ((hf w : Int) ≤ -Layout.rcStickyDrop → (hf w : Int) ≤ -o'.1.rc)) :=
+          ((hf w : Int) ≤ -o'.1.rc ∨ o'.1.rc ≤ Layout.rcStickyDrop)) :=
   h.valueAt hd hQ hx (.of_readerAgrees (h.footEncodes hd hV hw) hag)
 
 end Run
