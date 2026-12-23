@@ -24,8 +24,9 @@ The cut frame (`ProtectedCut`, `GlobalProtectedCut`, `StepFrameCut`,
 - test 6: where the full frame fails at an exchanged ref, the cut frame
   holds, and the bytes it lets change are the ref's slot (and the global
   cut frame likewise);
-- test 7 (the cut frame): `NeedGlobal`'s swap then drop, which
-  `SCallPostX.globalFrame_reads_cut` needs `RefSwapKeepsKept` to exclude;
+- test 7: `NeedGlobal`'s swap then drop, which
+  `SCallPostX.globalFrame_reads_cut` and `SCallPostX.globalFrame_reads`
+  need `RefSwapKeepsKept` to exclude;
 - test 8: `SCallPostX.globalsInv_cut`'s locality premise is needed;
 - test 9: `RefSwapKeepsKept`'s sufficient conditions;
 - test 10: a nested exchanging callee (`SCallPostX.nest`);
@@ -361,6 +362,148 @@ theorem reads_cut_needs_keeps (E : RuntimeEnv A) (P : CallPolicy) :
   · exact not_kept_t (h (.incPending 0x40) (List.mem_singleton_self _) rfl _ rfl (by decide)
       (kept_s 1 (.inl rfl)))
   · have := h.shape 0x40 (.root (by decide)) (by decide)
+    simp [SameShape, u, t, NeedGlobal.V, LeanHeap.erase, LeanHeap.set, LeanHeap.ofList, l,
+      List.lookup] at this
+
+/-! ### The full frame (test 7's second regression)
+
+The same swap and drop, the call now given `x`'s token as its argument
+(`Ref.set x 1` with `x` passed owned): the references outside hold only
+`c`, so the exchanged `x` is not the caller's (`¬ GlobalProtected`), and
+the code consumes `x`'s token (a drop of the persistent `x`, which
+changes nothing) before returning `box 0`. `c` stays an exterior root,
+and its deletion falsifies `SCallPostX.globalFrame_reads` with every
+premise but `RefSwapKeepsKept`. -/
+
+/-- The references outside: the other thread's to `c`. -/
+def extF : Nat → Nat := heldOf [(0x40, 1)]
+
+abbrev G₀ : Nat → Prop := fun _ => False
+
+/-- After the swap, the call holding `x`'s token and `x`'s reference to `c`. -/
+def tF : CallState :=
+  ⟨{ V 1 with heap := (V 1).heap.set 0x100 xP' }, readerOf (l' 1),
+    fun q => argRefs [0x100] q + xP.2.refs.count q - (ObjBody.sealed .ref 16 [1]).refs.count q,
+    [], []⟩
+
+/-- After the drop of `c`. -/
+def uF₁ : CallState := ⟨u.view, (t 1).bytes, fun q => tF.held q - if q = 0x40 then 1 else 0, [], []⟩
+
+/-- After the drop of `x`'s token. -/
+def uF₂ : CallState := ⟨u.view, (t 1).bytes, fun q => uF₁.held q - if q = 0x100 then 1 else 0, [], []⟩
+
+abbrev ioF : ICallObs := ⟨[.refSwap .swap 0x100 tF, .own uF₁, .own uF₂], none⟩
+
+theorem effectF : RefSwapEffect A G₀ .swap (CallState.entry [0x100] (V 1) (readerOf (l 1))) 0x100 tF :=
+  ⟨xP, 16, 0x40, 1, readerOf (l' 1), .root (.inl (by decide)), rfl, rfl, ⟨by decide, by decide⟩,
+    .inl ⟨by decide, .inr (.inl (by decide))⟩,
+    fun q => by simp [show ObjBody.refs (.sealed .ref 16 [1]) = [] by decide],
+    writes 1 (.inl rfl), by decide, rfl⟩
+
+theorem taskFreeX : TaskFree u.view.heap 0x100 := fun c _ o ho _ => by
+  simp only [u, LeanHeap.erase] at ho
+  split at ho
+  · cases ho
+  · rcases t_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> intro _ _ e <;> cases e
+
+/-- The drop of the persistent `x` changes nothing. -/
+theorem decx : DecRef 0x100 u.view (t 1).bytes (.ok (u.view, (t 1).bytes)) :=
+  ⟨xP', by simp [u, t, LeanHeap.erase, LeanHeap.set], by
+    rw [show decRef xP'.1.rc = some 0 by decide]
+    exact (if_pos (by decide : (0 : Int) = xP'.1.rc)).mpr ⟨rfl, rfl⟩⟩
+
+theorem uF₂_held : uF₂.held = resultRefs (box 0) := funext fun q => by
+  show (argRefs [0x100] q + xP.2.refs.count q - (ObjBody.sealed .ref 16 [1]).refs.count q -
+      (if q = 0x40 then 1 else 0)) - (if q = 0x100 then 1 else 0) = resultRefs (box 0) q
+  rw [show xP.2.refs = [0x40] by decide, show (ObjBody.sealed .ref 16 [1]).refs = [] by decide]
+  have h0 : resultRefs (box 0) q = 0 := by simp [resultRefs, box_isScalar 0]
+  rw [h0]
+  by_cases h1 : q = 0x40
+  · subst h1; decide
+  · by_cases h2 : q = 0x100
+    · subst h2; decide
+    · simp [argRefs, h1, h2]
+
+theorem postF (E : RuntimeEnv A) (P : CallPolicy) :
+    SCallPostX E G₀ P [0x100] (V 1) (readerOf (l 1)) ioF (.ok (box 0, u.view, (t 1).bytes)) :=
+  ⟨⟨by decide, rfl, uF₂,
+      .refSwap effectF (.own (.drop (by decide) taskFree decc)
+        (.own (.drop (by decide) taskFreeX decx) (.nil _))),
+      rfl, rfl, uF₂_held, rfl, rfl⟩,
+    ⟨trivial, fun _ h => nomatch h⟩⟩
+
+theorem callGlobalF : CallGlobal extF L [] (CallState.entry [0x100] (V 1) (readerOf (l 1))) [] where
+  inv := by
+    have hh : (fun q => extF q + (CallState.entry [0x100] (V 1) (readerOf (l 1))).held q) =
+        heldOf [(0x40, 1), (0x100, 1)] :=
+      funext fun q => by
+        show extF q + argRefs [0x100] q = _
+        by_cases h1 : q = 0x40
+        · subst h1; decide
+        · by_cases h2 : q = 0x100
+          · subst h2; decide
+          · simp [extF, heldOf, List.lookup, argRefs, beq_false_of_ne h1, beq_false_of_ne h2, h2]
+    rw [hh]
+    exact ⟨globalCount_of_check (l := l 1) (by decide), fun _ h => nomatch h⟩
+  skips := UntrackedSkips.nil _
+  objs c o ho := by
+    rcases V_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact ⟨by unfold RcRange; decide, by decide⟩
+    · exact ⟨by unfold RcRange; decide, by decide⟩
+  raw_pending _ h := nomatch h
+  raw_pos _ h := nomatch h
+  raw_free _ h := nomatch h
+  raw_nodup := List.nodup_nil
+  resv_pending _ h := nomatch h
+  resv_nodup := List.nodup_nil
+  resv_raw _ h := nomatch h
+
+theorem readsF : CallReads G₀ (B 1) L [] (CallState.entry [0x100] (V 1) (readerOf (l 1))) where
+  cleanSource e he _ _ := by
+    simp only [L, List.mem_singleton] at he; subst he
+    exact ⟨by simp [InFlight.src], fun _ h => by cases h⟩
+  edgeBacked _ _ h := by simp [L] at h
+  target e he c _ hc o _ _ := by
+    simp only [L, List.mem_singleton] at he; subst he
+    simp only [InFlight.target] at hc; subst hc
+    exact .inr (kept_s 1 (.inl rfl))
+
+theorem storageF : DropStorage (V 1) (fun q => 0 < argRefs [0x100] q ∨ G₀ q) :=
+  fun c _ o ho hl => by
+    rcases V_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact ⟨⟨16, by simp [V]⟩, by unfold Packable; decide⟩
+    · exact absurd hl (by decide)
+
+theorem readsLaidF : (CallState.entry [0x100] (V 1) (readerOf (l 1))).ReadsLaid A G₀ [] :=
+  CallState.ReadsLaid.of_laid (wf 1 (.inl rfl)).laid storageF (fun _ h => nomatch h)
+    (fun _ h => nomatch h)
+
+theorem not_protected_x : ¬ GlobalProtected extF L (V 1).heap 0x100 := fun h => by
+  cases h with
+  | root h => exact absurd h (by decide)
+  | edge _ ho hlt _ =>
+    rcases V_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact absurd hlt (by decide)
+
+/-- **`SCallPostX.globalFrame_reads`'s `RefSwapKeepsKept` premise is
+needed** (test 7, the full frame): every other premise holds, the
+exchanged `x` not the caller's, and the frame fails at `c`'s deletion. -/
+theorem reads_needs_keeps (E : RuntimeEnv A) (P : CallPolicy) :
+    (∀ g, G₀ g → 0 < extF g) ∧ (∀ q, B 1 q ≤ extF q) ∧
+      CallReads G₀ (B 1) L [] (CallState.entry [0x100] (V 1) (readerOf (l 1))) ∧
+      CallGlobal extF L [] (CallState.entry [0x100] (V 1) (readerOf (l 1))) [] ∧
+      (CallState.entry [0x100] (V 1) (readerOf (l 1))).ReadsLaid A G₀ [] ∧
+      SCallPostX E G₀ P [0x100] (V 1) (readerOf (l 1)) ioF (.ok (box 0, u.view, (t 1).bytes)) ∧
+      (∀ x ∈ CallEvent.refs ioF.events, ¬ GlobalProtected extF L (V 1).heap x) ∧
+      ¬ CallEvent.SwapsAll (RefSwapKeepsKept (B 1) L [])
+        (CallState.entry [0x100] (V 1) (readerOf (l 1))) ioF.events ∧
+      ¬ GlobalFrame extF L [] (V 1) (readerOf (l 1)) u.view (t 1).bytes := by
+  refine ⟨fun _ h => h.elim, fun q => Nat.le_refl _, readsF, callGlobalF, readsLaidF, postF E P,
+    fun x hx => ?_, fun ⟨h, _⟩ => ?_, fun h => ?_⟩
+  · have : x = 0x100 := by simpa [CallEvent.refs] using hx
+    subst this; exact not_protected_x
+  · exact not_kept_t (h (.incPending 0x40) (List.mem_singleton_self _) rfl _ rfl (by decide)
+      (kept_s 1 (.inl rfl)))
+  · have := h.shape 0x40 (.root (by decide))
     simp [SameShape, u, t, NeedGlobal.V, LeanHeap.erase, LeanHeap.set, LeanHeap.ofList, l,
       List.lookup] at this
 
