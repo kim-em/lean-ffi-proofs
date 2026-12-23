@@ -13,12 +13,14 @@ Non-vacuity of `GRun.callMutP` and `TRun.lentUntilPublished`, on
 caller's frame holding one reference to it (`hf`), `g` lent to the call
 (`Q \ Q₀`) and in the run index `P`:
 
-- `LentRef`: what a lent shared ref with a non-null word keeps along
-  `LentStep`s; a get window's null slot (`g0`) is none, so no `LentRun`
-  (`not_lentRun`) and no `LentStep` reaches it from `gb`;
+- `LentRef'`: what a lent shared ref keeps along `LentStep`s, and
+  `LentRef`, with its word not null, along those to a non-null word; the
+  call's own take of `g`'s word (`lentStep_take`, `lentRun_take`) is a
+  `LentStep` to `g0`, the same body as a get window's null slot, so no
+  body test excludes the window's null from a `LentRun`;
 - `Window`, `EnvStepP.lean`'s `NonVacuousWindow`: another thread, holding
   `g`, opens a window on it; `GRun.callMutP` relates `g` by a `SharedRun`
-  of a lent object, and by no `LentRun`. The opening keeps no body of
+  of a lent object. The opening keeps no body of
   `g`, which `TRun.lentUntilPublished` asks of the steps before the
   publication: publication alone does not exclude such a write;
 - `Published`: the call holds `g` and a shared thunk `T` (`0x200`) it
@@ -27,8 +29,7 @@ caller's frame holding one reference to it (`hf`), `g` lent to the call
   borrowing `g` from `T`'s value (`Lender.slot [T]`), opens a window on
   it, a `SharedWrite` (`OtherStepP` at `P`, no `OtherStep` at `P = ⊥`).
   `TRun.lentUntilPublished` splits `g`'s run at the publication: a
-  `LentRun` to it, a `SharedRun` of a lent object from it, which no
-  `LentRun` relates.
+  `LentRun` to it, a `SharedRun` of a lent object from it.
 - `Counted`: the call increments `g` (`lean_inc`, its own step) and then
   publishes it; `TRun.lentUntilPublished_trace` cuts at a state other
   than the entry's, `g`'s count changed and its body kept.
@@ -48,13 +49,22 @@ not null. -/
 def LentRef (o : Obj) : Prop :=
   Layout.rcStuckSt < o.1.rc ∧ o.1.rc < 0 ∧ ∃ v, o.2 = .sealed .ref 16 [v] ∧ v ≠ 0
 
-/-- A `LentStep` keeps `LentRef`: the count moves as `RelyCount` allows
+/-- A shared ref at a count above `LEAN_RC_STUCK_ST`, of size 16, its word
+any (`LentRef` but for its word's not being null). -/
+def LentRef' (o : Obj) : Prop :=
+  Layout.rcStuckSt < o.1.rc ∧ o.1.rc < 0 ∧ ∃ v, o.2 = .sealed .ref 16 [v]
+
+theorem LentRef.toLentRef' {o : Obj} (h : LentRef o) : LentRef' o :=
+  let ⟨h1, h2, v, hb, _⟩ := h; ⟨h1, h2, v, hb⟩
+
+/-- A `LentStep` keeps `LentRef'`: the count moves as `RelyCount` allows
 (the single-threaded branches excluded), an update asks a ref at a
-positive count (`Obj.UpdateGuard`), a slot write of a ref keeps its word
-not null (`SlotWriteKind`), and a lent mark an unshared object. -/
-theorem LentRef.step {held : Nat} {o o' : Obj} (hj : LentRef o) (h : LentStep held o o') :
-    LentRef o' := by
-  obtain ⟨h1, h2, v, hb, hv⟩ := hj
+positive count (`Obj.UpdateGuard`), a slot write of a ref keeps its
+shape and size (`SlotWriteKind`; its new word may be null, a take), and a
+lent mark an unshared object. -/
+theorem LentRef'.step {held : Nat} {o o' : Obj} (hj : LentRef' o) (h : LentStep held o o') :
+    LentRef' o' := by
+  obtain ⟨h1, h2, v, hb⟩ := hj
   rcases h with (⟨e2, -, -, -, hc⟩ | ⟨hg, -, -⟩ | ⟨e, -, hk, -⟩) | ⟨hu, -, -⟩
   · have hrc : Layout.rcStuckSt < o'.1.rc ∧ o'.1.rc < 0 := by
       rcases hc with ⟨hp, -⟩ | hc
@@ -63,32 +73,69 @@ theorem LentRef.step {held : Nat} {o o' : Obj} (hj : LentRef o) (h : LentStep he
         split at hc
         · exact ⟨hc.1, hc.2.1⟩
         · rename_i hn; exact absurd ⟨h1, h2⟩ hn
-    exact ⟨hrc.1, hrc.2, v, by rw [e2, hb], hv⟩
+    exact ⟨hrc.1, hrc.2, v, by rw [e2, hb]⟩
   · unfold Obj.UpdateGuard at hg; rw [hb] at hg; simp only at hg; omega
-  · rcases hk with ⟨size, w, hw⟩ | ⟨size, v₁, v', hb1, hb2, -, hv'⟩
+  · rcases hk with ⟨size, w, hw⟩ | ⟨size, v₁, v', hb1, hb2, -⟩
     · rw [hb] at hw; cases hw
     · rw [hb] at hb1; cases hb1
-      rw [e]; exact ⟨h1, h2, v', hb2, hv'⟩
+      rw [e]; exact ⟨h1, h2, v', hb2⟩
   · simp only [isUnshared, Bool.or_eq_true, decide_eq_true_eq] at hu; omega
 
-theorem LentRef.run {held : Nat} {o o' : Obj} (h : LentRun held o o') (hj : LentRef o) :
-    LentRef o' := by
+theorem LentRef'.run {held : Nat} {o o' : Obj} (h : LentRun held o o') (hj : LentRef' o) :
+    LentRef' o' := by
   induction h with
   | refl => exact hj
   | step hs _ ih => exact ih (hj.step hs)
 
-/-- **No `LentRun` takes `g`'s slot**: from `gb`, the ref holding the box,
-no `LentRun` reaches `g0`, its slot null (a get window's). -/
-theorem not_lentRun_of {held : Nat} {o o' : Obj} (hj : LentRef o)
-    (h0 : o'.2 = .sealed .ref 16 [0]) : ¬ LentRun held o o' := fun h => by
-  obtain ⟨-, -, v, hb, hv⟩ := LentRef.run h hj
-  rw [h0] at hb; cases hb; exact hv rfl
+/-- A `LentStep` to a ref whose word is not null keeps `LentRef`
+(`LentRef'.step`). Before OWN-TAKEPUT `InPlaceStep`'s slot write of a
+ref asked both words not null, so this held of every `LentStep`; a take
+is a slot write too now (`LentRef.step_take`). -/
+theorem LentRef.step {held : Nat} {o o' : Obj} (hj : LentRef o) (h : LentStep held o o')
+    (hnz : ∀ v', o'.2 = .sealed .ref 16 [v'] → v' ≠ 0) : LentRef o' :=
+  let ⟨h1, h2, v', hb'⟩ := hj.toLentRef'.step h; ⟨h1, h2, v', hb', hnz v' hb'⟩
 
-theorem not_lentRun (held : Nat) : ¬ LentRun held gb g0 :=
-  not_lentRun_of ⟨by decide, by decide, 0x40, rfl, by decide⟩ rfl
+/-- A `LentRun` to a ref whose word is not null keeps `LentRef`
+(`LentRef'.run`); its words between may be null (a take, then a put). -/
+theorem LentRef.run {held : Nat} {o o' : Obj} (h : LentRun held o o') (hj : LentRef o)
+    (hnz : ∀ v', o'.2 = .sealed .ref 16 [v'] → v' ≠ 0) : LentRef o' :=
+  let ⟨h1, h2, v', hb'⟩ := hj.toLentRef'.run h; ⟨h1, h2, v', hb', hnz v' hb'⟩
 
-theorem not_lentStep (held : Nat) : ¬ LentStep held gb g0 := fun h =>
-  not_lentRun held (.step h (.refl _))
+theorem gb_lentRef : LentRef gb := ⟨by decide, by decide, 0x40, rfl, by decide⟩
+
+/-- **The call's own take of `g`'s word is a `LentStep`**: from `gb`, the
+ref holding the box, to `g0`, its slot null, `InPlaceStep`'s slot write
+(`SlotWriteKind`'s words not both null, `RefSwapWords`; `g` on the
+atomic path, `SlotWriteGuard`). Taking from a borrowed ref is legal Lean
+(`lean_st_ref_take`), so a lent ref's word may be null after a lent step;
+the same body as a get window's null slot, which no body test can tell
+from it. -/
+theorem lentStep_take (held : Nat) : LentStep held gb g0 :=
+  .inl (.inr (.inr ⟨rfl, .ref, .inr ⟨16, 0x40, 0, rfl, rfl, .inl (by decide)⟩,
+    ⟨fun _ => by decide, fun ⟨_, _, h⟩ => nomatch h⟩⟩))
+
+theorem lentRun_take (held : Nat) : LentRun held gb g0 :=
+  .step (o₁ := g0) (lentStep_take held) (.refl _)
+
+theorem g0_not_lentRef : ¬ LentRef g0 := fun ⟨_, _, v, hv, hn⟩ => by
+  cases hv; exact hn rfl
+
+/-- `LentRef.step` without its premise on the new word is false: the take
+(`lentStep_take`). -/
+theorem LentRef.step_take :
+    ¬ ∀ (held : Nat) (o o' : Obj), LentRef o → LentStep held o o' → LentRef o' := fun h =>
+  g0_not_lentRef (h 0 gb g0 gb_lentRef (lentStep_take 0))
+
+/-- `LentRef.run` without its premise on the last word is false. -/
+theorem LentRef.run_take :
+    ¬ ∀ (held : Nat) (o o' : Obj), LentRun held o o' → LentRef o → LentRef o' := fun h =>
+  g0_not_lentRef (h 0 gb g0 (lentRun_take 0) gb_lentRef)
+
+/-- No `LentRun` from a `LentRef` to a null slot, the claim before
+OWN-TAKEPUT, is false: the take (`lentRun_take`). -/
+theorem not_lentRun_of_take :
+    ¬ ∀ (held : Nat) (o o' : Obj), LentRef o → o'.2 = .sealed .ref 16 [0] → ¬ LentRun held o o' :=
+  fun h => h 0 gb g0 gb_lentRef rfl (lentRun_take 0)
 
 /-! ## The premise before the publication: a window opened by a holder -/
 
@@ -117,13 +164,14 @@ theorem not_kept :
     ¬ ∀ o o', σD.g.V.heap 0x100 = some o → τD.g.V.heap 0x100 = some o' → o'.2 = o.2 :=
   fun h => absurd (h gb g0 rfl rfl) (by decide)
 
-/-- **The opening relates `g` by a `SharedRun`, by no `LentRun`**: its
-change of `g` is a `SharedWrite` (`OtherStepP.frame`), no `LentStep`;
-across the run `GRun.callMutP` relates `g` by a `SharedRun` of a lent
-object, which no `LentRun` is. -/
-example : SharedWrite gb g0 ∧ ¬ LentStep (hf 0x100) gb g0 ∧
+/-- **The opening relates `g` by a `SharedRun`**: its change of `g` is a
+`SharedWrite` (`OtherStepP.frame`); across the run `GRun.callMutP`
+relates `g` by a `SharedRun` of a lent object. (Before OWN-TAKEPUT this
+example also said the change was no `LentStep` and the run no `LentRun`;
+the call's own take of `g` has the same body change, `lentStep_take`.) -/
+example : SharedWrite gb g0 ∧
     ∃ o o', σD.g.V.heap 0x100 = some o ∧ τD.g.V.heap 0x100 = some o' ∧
-      SharedRun true (hf 0x100) o o' ∧ ¬ LentRun (hf 0x100) o o' := by
+      SharedRun true (hf 0x100) o o' := by
   have hsw : SharedWrite gb g0 :=
     (((otherDP.frame discDP).1 0x100 gb g0 (.inl rfl) rfl rfl).resolve_left
       fun ⟨e, _⟩ => absurd (congrArg Prod.snd e) (by decide)).2
@@ -131,7 +179,7 @@ example : SharedWrite gb g0 ∧ ¬ LentStep (hf 0x100) gb g0 ∧
   obtain ⟨o, o', ho, ho', hr⟩ := h7 0x100 (.inl rfl) (by decide) rfl
   rw [show σD.g.V.heap 0x100 = some gb from rfl] at ho; cases ho
   rw [show τD.g.V.heap 0x100 = some g0 from rfl] at ho'; cases ho'
-  exact ⟨hsw, not_lentStep _, gb, g0, rfl, rfl, hr, not_lentRun _⟩
+  exact ⟨hsw, gb, g0, rfl, rfl, hr⟩
 
 end Window
 
@@ -285,7 +333,7 @@ theorem hpub : OwnStepPublishes Q₀ hf c₁ σ₀ σ₁ 0x100 :=
     { obj := rfl
       write := .thunkValue (by decide)
       kind := .inl ⟨24, _, rfl⟩
-      shared := by decide
+      guard := ⟨(fun ⟨_, _, h⟩ => nomatch h), fun _ => by decide⟩
       notQ := id
       notD := List.not_mem_nil
       noStale := fun _ => rfl
@@ -470,10 +518,9 @@ theorem unreached₀ : ¬ Accessible hf σ₀ 0x100 ∧ ¬ DelAccess σ₀ 0x100
 (`TRun.lentUntilPublished_unreached`, the cut after another thread's
 step, at which the other threads reach no `g`): a `LentRun` up to the
 publication, `g` shared there, the publication a `LentStep` of it, and a
-`SharedRun` of a lent object from it to the window, which no `LentRun`
-relates. -/
+`SharedRun` of a lent object from it to the window. -/
 example : LentRun (hf 0x100) gb gb ∧ LentStep (hf 0x100) gb gb ∧ isUnshared gb.1.rc = false ∧
-    SharedRun true (hf 0x100) gb g0 ∧ ¬ LentRun (hf 0x100) gb g0 := by
+    SharedRun true (hf 0x100) gb g0 := by
   obtain ⟨o, om, op, ou, ho, hom, hop, hou, hr, hst, hsh, hsr⟩ :=
     TRun.lentUntilPublished_unreached (st := ⟨true, c₁, p₁, σ₁⟩)
       (.env ⟨stutter, unreached₀⟩ (.done σ₀)) pub hpub (.env other (.done σ₂)) disc₀ hQ₀ hM rfl id rfl
@@ -481,7 +528,7 @@ example : LentRun (hf 0x100) gb gb ∧ LentStep (hf 0x100) gb gb ∧ isUnshared 
   rw [show σ₀.g.V.heap 0x100 = some gb from rfl] at hom; cases hom
   rw [show σ₁.g.V.heap 0x100 = some gb from rfl] at hop; cases hop
   rw [show σ₂.g.V.heap 0x100 = some g0 from rfl] at hou; cases hou
-  exact ⟨hr, hst, hsh, hsr, not_lentRun _⟩
+  exact ⟨hr, hst, hsh, hsr⟩
 
 /-- The whole run as a traced run, `[stutter, publication, opening]`. -/
 theorem trun : TRun (OwnStepM A [] Q₀ Q hf) (OtherStepP A [] Q Q hf)
@@ -495,7 +542,7 @@ the prefix's last, `g` related by a `LentRun` up to it, the publication
 a `LentStep` of it, a `SharedRun` from it to the window. -/
 example : ((σ₀ :: [σ₀]).getLast (List.cons_ne_nil _ _)).g.V.heap 0x100 = some gb ∧
     LentRun (hf 0x100) gb gb ∧ LentStep (hf 0x100) gb gb ∧ isUnshared gb.1.rc = false ∧
-    SharedRun true (hf 0x100) gb g0 ∧ ¬ LentRun (hf 0x100) gb g0 := by
+    SharedRun true (hf 0x100) gb g0 := by
   obtain ⟨o, om, op, ou, ho, hom, hop, hou, hr, hst, hsh, hsr⟩ :=
     TRun.lentUntilPublished_trace trun rfl hpub
       (fun i hi _ o o' ho ho' => by
@@ -508,7 +555,7 @@ example : ((σ₀ :: [σ₀]).getLast (List.cons_ne_nil _ _)).g.V.heap 0x100 = s
       (List.cons_ne_nil _ _)).g.V.heap 0x100 = some gb from rfl] at hom; cases hom
   rw [show σ₁.g.V.heap 0x100 = some gb from rfl] at hop; cases hop
   rw [show σ₂.g.V.heap 0x100 = some g0 from rfl] at hou; cases hou
-  exact ⟨hom', hr, hst, hsh, hsr, not_lentRun _⟩
+  exact ⟨hom', hr, hst, hsh, hsr⟩
 
 end Published
 
@@ -522,8 +569,8 @@ thread the claimed thunk `T`. The other thread opens a window on `g`
 (`OwnStepPublishes`: its write of `T`'s value consumes its reference to
 `g`, which reaches no object with its slot null). The cut at the
 publication is one of the call's own steps, its prefix the opening, which
-keeps no body of `g`: across the prefix no `LentRun` relates `g`, while
-`GRun.callMutP` relates it by a `SharedRun` of a lent object. -/
+keeps no body of `g`, while `GRun.callMutP` relates it by a `SharedRun`
+of a lent object. -/
 
 namespace WindowFirst
 
@@ -707,7 +754,7 @@ theorem hpub : OwnStepPublishes Q₀ hf c₁ σ₁ σ₂ 0x100 :=
     { obj := rfl
       write := .thunkValue (by decide)
       kind := .inl ⟨24, _, rfl⟩
-      shared := by decide
+      guard := ⟨(fun ⟨_, _, h⟩ => nomatch h), fun _ => by decide⟩
       notQ := id
       notD := List.not_mem_nil
       noStale := fun _ => rfl
@@ -719,15 +766,14 @@ theorem hpub : OwnStepPublishes Q₀ hf c₁ σ₁ σ₂ 0x100 :=
 
 /-- **A window before the publication**: on the run `[opening,
 publication]`, the cut at the publication is one of the call's own steps
-publishing `g`; its prefix, the opening, keeps no body of `g`, and across
-it no `LentRun` relates `g`; across the whole run `GRun.callMutP`
+publishing `g`; its prefix, the opening, keeps no body of `g`; across the
+whole run `GRun.callMutP`
 relates `g` by a `SharedRun` of a lent object. -/
 example : TRun (OwnStepM A [] Q₀ Q hf) (OtherStepP A [] Q Q hf)
       ([⟨false, fun _ => 0, p₁', σ₁⟩] ++ ⟨true, c₁, p₁, σ₂⟩ :: []) (fun q => c₁ q + 0)
       (fun q => p₁ q + 0) σ₀ σ₂ ∧
     OwnStepPublishes Q₀ hf c₁ σ₁ σ₂ 0x100 ∧
     σ₀.g.V.heap 0x100 = some ga ∧ σ₁.g.V.heap 0x100 = some ga0 ∧ ga0.2 ≠ ga.2 ∧
-    ¬ LentRun (hf 0x100) ga ga0 ∧
     ∃ o', σ₂.g.V.heap 0x100 = some o' ∧ SharedRun true (hf 0x100) ga o' := by
   have hrun : TRun (OwnStepM A [] Q₀ Q hf) (OtherStepP A [] Q Q hf)
       ([⟨false, fun _ => 0, p₁', σ₁⟩] ++ ⟨true, c₁, p₁, σ₂⟩ :: []) (fun q => c₁ q + 0)
@@ -736,8 +782,7 @@ example : TRun (OwnStepM A [] Q₀ Q hf) (OtherStepP A [] Q Q hf)
   obtain ⟨-, -, -, -, -, -, h7, -⟩ := hrun.grun.callMutP disc₀ hQ₀ hM
   obtain ⟨o, o', ho, ho', hr⟩ := h7 0x100 rfl id rfl
   rw [show σ₀.g.V.heap 0x100 = some ga from rfl] at ho; cases ho
-  exact ⟨hrun, hpub, rfl, rfl, by decide, not_lentRun_of ⟨by decide, by decide, 0x40, rfl, by decide⟩ rfl,
-    o', ho', hr⟩
+  exact ⟨hrun, hpub, rfl, rfl, by decide, o', ho', hr⟩
 
 /-- The trace devices of `TRun.lentUntilPublished_trace` at a cut state
 distinct from the entry: `TRun.cut` at the publication returns the own
@@ -990,7 +1035,7 @@ theorem hpub : OwnStepPublishes Q₀ hf c₁ σ₁ σ₂ 0x100 :=
     { obj := rfl
       write := .thunkValue (by decide)
       kind := .inl ⟨24, _, rfl⟩
-      shared := by decide
+      guard := ⟨(fun ⟨_, _, h⟩ => nomatch h), fun _ => by decide⟩
       notQ := id
       notD := List.not_mem_nil
       noStale := fun _ => rfl
@@ -1056,8 +1101,8 @@ example : LentRun (RefSwapRetained.hf 0x100) RefSwapRetained.g₀ (RefSwapRetain
       rw [show RefSwapRetained.s.g.V.heap 0x100 = some RefSwapRetained.g₀ from rfl] at ho; cases ho
       rw [show RefSwapRetained.s'.g.V.heap 0x100 = some (RefSwapRetained.g₀.1, RefSet.g₁.2)
         from rfl] at ho'; cases ho'
-      exact .inl (.inr (.inr ⟨rfl, .ref, .inr ⟨16, 1, 0x80, rfl, rfl, by decide, by decide⟩,
-        by decide⟩)))
+      exact .inl (.inr (.inr ⟨rfl, .ref, .inr ⟨16, 1, 0x80, rfl, rfl, .inl (by decide)⟩,
+        ⟨fun _ => by decide, fun ⟨_, _, h⟩ => nomatch h⟩⟩)))
   rw [show RefSwapRetained.s.g.V.heap 0x100 = some RefSwapRetained.g₀ from rfl] at ho; cases ho
   rw [show RefSwapRetained.s'.g.V.heap 0x100 = some (RefSwapRetained.g₀.1, RefSet.g₁.2)
     from rfl] at ho'; cases ho'
