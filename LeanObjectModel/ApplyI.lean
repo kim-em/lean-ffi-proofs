@@ -277,10 +277,12 @@ def ApplyObsI.NoEnv : ApplyObsI Unit → Prop
       (∃ obs : CallObs, io = obs.toI) ∧ rest.NoEnv
   | .overAbort b _ _ enter io => b.before = [] ∧ enter = [] ∧ ∃ obs : CallObs, io = obs.toI
 
-/-- **A transcript with no other threads' step** (trusted,
-docs/TRUST.md, S2): no step at any boundary, every phase a batch, and
-every code's observation with no other thread's event
-(`ApplyObsI.NoEnvE.code`): a sequential application's whose codes'
+/-- **A transcript with no boundary step and no `.env` event** (trusted,
+docs/TRUST.md, S2): no step at any boundary and every code's
+observation with no other thread's event (`ApplyObsI.NoEnvE.code`; a
+`.mark` event's walk may still interleave other threads' steps in a
+run realizing it, and the phases' batching is `ApplyPhaseB`'s, not
+this condition's): a sequential application's whose codes'
 executions are observed as events (`ApplyAux.toInterleaved_events`).
 Against `ApplyObsI.NoEnv`, whose code observations are `CallObs.toI`'s,
 it drops exactly three things: that a code makes no `lean_mark_mt`

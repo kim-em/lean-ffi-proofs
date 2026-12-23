@@ -655,8 +655,10 @@ other threads (`spec.ExecI`, observed as `io`, returning `g` at `V₂` and
 there, `CodeSpec.LegalI`, its observation sequential, `ICallObs.Seq`:
 its operations and its own marks, no ref exchange, no sequential event
 exchanging one, REFST): along the other threads' steps
-its events take from `κ` (`IEnvSteps`: none for a sequential one,
-`IEnvSteps.own`), it has a lifted run (`ILiftTrace`: the callee's own
+its events take from `κ` (`IEnvSteps`: none for one of operations
+alone, `IEnvSteps.own`; a sequential one with marks still needs a mark
+segment for each `.mark`, which `ILiftsAt.codeRunSeq` constructs, solo,
+under its lift premises), it has a lifted run (`ILiftTrace`: the callee's own
 steps alone for each operation, the other threads' step for each of
 their events, a mark segment, the callee's own steps among other
 threads', for each `mark`, so no other threads' step the execution does

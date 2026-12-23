@@ -1922,8 +1922,8 @@ and its exit are on main.
     premise counts the marks' growth requests beside the grants
     (`AllocServesE`, `CallEvent.requests`). The merged statements over
     observations of operations keep their names under
-    `CodeSpecs.OpsOnly` (`ApplyAux.toInterleaved`, the nest family,
-    `CodeCall.post` and `CodeCall.globalInv`),
+    `CodeSpecs.OpsOnly` (`ApplyAux.toInterleaved`, the nest family) or
+    the callee's `CodeSpec.OpsOnly` (`CodeCall.post`, `CodeCall.globalInv`),
     each refuted without it (`SeqMarkSpec.lean`, `LentMark.lean`).
     Not yet covered: the C++ allocation service premise for a spilling
     walk's requests, so under the allocator premise a legal spec with

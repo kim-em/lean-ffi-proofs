@@ -1653,8 +1653,9 @@ be exact: an object may have more edges than its count, `stale` ones
 (the invariant's ledger), and the bytes of an object the call does not
 read need not encode it. The ledger gains the codes' marks' resets
 `R₂`, each at an untracked count after the application
-(`UntrackedResets`; a callee's mark corrects the ledger where it resets
-a count, `markMtResets`, by a nonzero `reset` entry, `MarkResets`: an
+(`UntrackedResets`; a callee's mark records a `reset` entry where it
+resets a count, `markMtResets`, and the correction is nonzero,
+`MarkResets`; none where the accounting already sums to `0x70000000`: an
 object at a count `n` the mark sets to `LEAN_RC_STICKY` other than
 `0x70000000`, say; one at an ordinary count `3`, marked `-3`, keeps its
 raw count and needs none), and some skips `K₂`, each at an untracked count after the
