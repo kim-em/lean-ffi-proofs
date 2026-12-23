@@ -1706,8 +1706,12 @@ and its exit are on main.
     of a block not in `pending` (a lifted freeRaw's block is pending,
     CallStep.liftFreeRawOp, so it changes `pending`) — is matched by the
     write clause with o' = o, which asks ¬Q ∧ StaleOnly of each count-1
-    object the call holds: conservative, and the gap LIFTSTEP-INIT
-    closes. The entry conditions are
+    object the call holds: conservative, and the gap LIFT-HP-RELAX
+    closes. The gap is unreachable under the merged lifts: every merged
+    lift builds LiftStepOK through LiftStepOK.of_entry, whose hP
+    (CallLift:1621) makes every object of Q the call reads persistent;
+    the clause fix and its direct LiftStepOK test are LIFT-HP-RELAX. The
+    entry conditions are
     sufficient, not exact (a run never touching an object of `Q` it can
     read fails `protect`, as Codex's round 2 has it; such runs still
     lift step by step through `CallStep.liftOwn`). Each entry condition
