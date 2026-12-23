@@ -2140,8 +2140,9 @@ and its exit are on main.
     (no fast path; one iteration marking `v` to `-1`, `MarkRet`), its
     segment realized as the call's walk alone (`MarkSegment.solo`, `v`
     private), and the lift's `RefSwapOK` discharged at every segment
-    end at the event's view and bytes, other threads' steps possibly
-    inside it (both realizations the walk alone): the new word shared
+    end at the event's view and bytes, of the discipline, laid out and
+    with well-formed tokens, other threads' steps possibly inside it
+    (both realizations the walk alone): the new word shared
     (count `-1` after the mark) and unmarked
     (`DisciplineP.callAccessible_unmarked`), and the lender-slot clause
     two ways, one witness each: with another thread holding `g`

@@ -51,8 +51,9 @@ lends through a ref, `GState.NoRefLender`;
 `Discipline.refSwap_notLender`). `MarkSegmentP.pendOff` reaches the
 clause another way, from the ref's privacy kept over the segment and
 what operations in flight may reach (`DisciplineP.pendAccessible`), not
-from `NoRefLender` at the ref; it still assumes the discipline, and the
-segment's steps are the rely's, which keeps `NoRefLender`.
+from `NoRefLender` at the ref; it still assumes the discipline, which
+the segment's steps keep (the call's busy walk steps and the other
+threads' steps under the rely, which asks `NoRefLender` of a begin).
 `tests/LeanObjectModelTests/ApplyRefSetWalk.lean` discharges the clause
 each way, once each.
 -/

@@ -378,7 +378,9 @@ theorem rLegal (E : RuntimeEnv A) (xs : List Nat) (V : AllocView) (rd : ByteRead
 discipline, laid out, with well-formed tokens, at the entry's view and
 bytes, holding exactly the arguments and no token, with no marking
 record, under a policy whose levels protect nothing: at **every** end
-`τ` of a segment of the mark (other threads' steps inside it), the
+`τ` of a segment of the mark (other threads' steps possibly inside it)
+at the event's view and bytes, of the discipline, laid out, with
+well-formed tokens and at the event's call state (`τ.At`), the
 exchange's `RefSwapOK` at `τ`: `v` shared at the event's view and
 unmarked (`DisciplineP.callAccessible_unmarked`: `τ` idle, `v` the
 call's), and no operation in flight borrowing through `g`'s slot,
@@ -863,8 +865,8 @@ theorem gPrivate {hf : Nat → Nat} {κ : RunState} (hV : κ.g.V = V₁)
 /-- **What the lift asks of the execution on the private `g`**
 (`ILifts`, through `IRun.iLifts`), under `Shared.rLifts`' premises with
 the call and its caller holding all of `g`'s references (`hg`) and
-nothing being deleted (`hD`): at every end `τ` of the mark's segment,
-the exchange's `RefSwapOK` at `τ`, its lender-slot clause from
+nothing being deleted (`hD`): at every end `τ` of the mark's segment
+under the same conditions as there, the exchange's `RefSwapOK` at `τ`, its lender-slot clause from
 `MarkSegmentP.pendOff` (`g` beyond the other threads' and the
 deletions' reach at the segment's start, `gPrivate`: so no operation in
 flight at `τ` has `g` among its nodes), deliberately not from
