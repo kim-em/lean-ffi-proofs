@@ -1148,7 +1148,7 @@ bkgid|bkg deepcopy: result object 1 is n1
 bkgregion|bkg compact: result object 0 is -
 bkgzero|bkg deepcopy: result object 0 at count 0
 bkgfree|bkg deepcopy: node 0 is freed
-bkcount|bk spush.room: the result at count 0
+bkcount|bk spush.room: the argument's count after the call 0, expected 1
 bkopmissing|bk bslice.room: operands [], expected [s]
 bkkidmissing|bk fdata: reached objects [], expected [c, c]
 bkarm|bk bslice.exact: the result's size and capacity 7 14, expected 7 7

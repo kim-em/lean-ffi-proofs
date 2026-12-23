@@ -2686,9 +2686,10 @@ static uintptr_t bk_rlo, bk_rhi;
 /* The objects reachable from r through constructor fields and array
    elements, r first, breadth first, each once: a node's fields read
    only when it is a live block (the block log) or inside the region,
-   covering the fields read. kids[i] lists node i's children's indices
-   or tagged scalars, in slot order), nk[i] their number. */
-enum { BKR = 256, BKF = 64 };
+   covering the fields read. With slots, kids[i] lists node i's
+   children's indices or tagged scalars, in slot order, nk[i] their
+   number; without, only the nodes are found (a state's wide arrays). */
+enum { BKR = 1024, BKF = 64 };
 static lean_object *bk_seen[BKR];
 /* a slot: >= 0 a node's index, < 0 the tagged scalar -slot */
 static long long bk_kids[BKR][BKF];
@@ -2702,7 +2703,7 @@ static int bk_readable(lean_object *o, size_t span) {
     if (b) return span <= b && mi_is_in_heap_region(o) && span <= mi_usable_size(o);
     return bk_rlo <= a && a < bk_rhi && span <= bk_rhi - a;
 }
-static void bk_walk(lean_object *r) {
+static void bk_walk(lean_object *r, int slots) {
     bk_nseen = 0;
     if (lean_is_scalar(r)) return;
     bk_seen[bk_nseen++] = r;
@@ -2713,8 +2714,8 @@ static void bk_walk(lean_object *r) {
         if (!bk_readable(o, span)) m = 0;
         for (size_t j = 0; j < m; j++) {
             lean_object *c = lean_is_ctor(o) ? lean_ctor_get(o, j) : lean_array_get_core(o, j);
-            if (bk_nk[k] == BKF) { fprintf(stderr, "contracts: a node of over %d fields\n", BKF); exit(1); }
-            if (lean_is_scalar(c)) { bk_kids[k][bk_nk[k]++] = -(long long)(uintptr_t)c; continue; }
+            if (slots && bk_nk[k] == BKF) { fprintf(stderr, "contracts: a node of over %d fields\n", BKF); exit(1); }
+            if (lean_is_scalar(c)) { if (slots) bk_kids[k][bk_nk[k]++] = -(long long)(uintptr_t)c; continue; }
             int at = -1;
             for (int i = 0; at < 0 && i < bk_nseen; i++) if (bk_seen[i] == c) at = i;
             if (at < 0) {
@@ -2722,7 +2723,7 @@ static void bk_walk(lean_object *r) {
                 at = bk_nseen;
                 bk_seen[bk_nseen++] = c;
             }
-            bk_kids[k][bk_nk[k]++] = at;
+            if (slots) bk_kids[k][bk_nk[k]++] = at;
         }
     }
 }
@@ -2824,7 +2825,7 @@ static void bk_end(lean_object *r, int borrowed) {
         bk_print(r);
         printf("@%c", !lean_is_scalar(r) && blk_seq(r) > bk_epoch ? '+' : '-');
     }
-    bk_walk(r);
+    bk_walk(r, 0);
     if (bk_nseen <= 1) printf(" -");
     for (int i = 1; i < bk_nseen; i++) { bk_desc(b, sizeof b, bk_seen[i]); printf("%s%s", i > 1 ? "," : " ", b); }
     if (bk_nop == 0) printf(" -");
@@ -2918,7 +2919,7 @@ static int bkg_end2(lean_object *r, lean_object *extra) {
         live &= bk_live(bkg_addr[i]);
         printf("%s%s/%s", i ? "," : " ", bkg_before[i], b);
     }
-    bk_walk(r);
+    bk_walk(r, 1);
     if (bk_nseen == 0) printf(" -");
     for (int i = 0; i < bk_nseen; i++) {
         uintptr_t a = (uintptr_t)bk_seen[i];
@@ -2938,7 +2939,7 @@ static int bkg_end2(lean_object *r, lean_object *extra) {
             else printf("%ss%llx", j ? "+" : "", (unsigned long long)-v);
         }
     }
-    if (extra) bk_walk(extra); else bk_nseen = 0;
+    if (extra) bk_walk(extra, 0); else bk_nseen = 0;
     if (bk_nseen == 0) printf(" -");
     for (int i = 0; i < bk_nseen; i++) { bk_desc(b, sizeof b, bk_seen[i]); printf("%s%s", i ? "," : " ", b); }
     frees(bkg_addr, bkg_n);
