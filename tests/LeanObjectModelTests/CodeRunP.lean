@@ -483,6 +483,27 @@ example : σc.calleeHf hf a₀ 0x100 = 2 ∧ hf 0x100 = 1 ∧
   rw [show σc.g.V.heap 0x100 = some g₃ from rfl] at ho; cases ho
   decide
 
+/-- **With `g` lent instead, at the distinct frames** (`LiftP.Q₀`: `g`
+of `Q \ Q₀`, a reference to it in the caller's frame, `hf 0x100 = 1`,
+the callee's frame holding two): the nested run relates `g` by a
+`LentRun` at the caller's frame count to the changed body. -/
+example : hf 0x100 = 1 ∧ ∃ o o', σc.g.V.heap 0x100 = some o ∧ τ₃.g.V.heap 0x100 = some o' ∧
+    o' = (g₃.1, g₁.2) ∧ o'.2 ≠ o.2 ∧ LentRun (hf 0x100) o o' := by
+  have hstep : OtherStepP A [(Q₃, hf)] Q₃ P₃ (σc.calleeHf hf a₀) c p (σc.callee a₀) τ₃ := by
+    rw [hfc]; exact stepD
+  have hrun : GRun (OwnStepM A [(Q₃, hf)] LiftP.Q₀ Q₃ (σc.calleeHf hf a₀))
+      (OtherStepP A [(Q₃, hf)] Q₃ P₃ (σc.calleeHf hf a₀)) (fun _ => 0) (fun _ => 0)
+      (σc.callee a₀) τ₃ :=
+    .env hstep (.done _)
+  obtain ⟨-, -, -, h6, -⟩ :=
+    GRun.nestInPlaceP discC (fun _ => Nat.zero_le _) (GState.callIdle_nil rfl) LiftP.hQ₀ LiftP.hM hrun
+  obtain ⟨o, o', ho, ho', hr⟩ := h6 0x100 (.inr rfl) (by decide)
+  have e' := ho'
+  rw [show τ₃.g.V.heap 0x100 = some (g₃.1, g₁.2) from rfl] at e'; cases e'
+  have e := ho
+  rw [show σc.g.V.heap 0x100 = some g₃ from rfl] at e; cases e
+  exact ⟨by decide, g₃, _, ho, ho', rfl, by decide, hr⟩
+
 end Frame
 
 end Nest

@@ -2942,14 +2942,20 @@ and its exit are on main.
     lifted at `P` and not at `⊥`; of a ref of `Q₀ ∩ P`, a body change no
     `Rely` step makes). The code contract at `P` is proved (SC-2P (3)):
     `ILiftsAtP.codeRunsAt` derives `CodeRunsAtP` from `ILiftsAtP`,
-    `CodeRunsAtP.run` gives, where the other threads' steps at `P` the
-    execution's events name exist (`IEnvStepsP`), the code's run along
-    some lifted run of those events, not necessarily through those
-    steps, and `CodeRunsAtP.runMut` its frame
+    `CodeRunsAtP.run` gives, where the execution's events meet the
+    full lift-existence premise `IEnvStepsP` (an other threads' step at
+    `P` for each `env` event, a mark segment for each `mark` event, the
+    rest after every skip list of each `own` event), the code's run along
+    some lifted run of those events, not necessarily through the steps
+    `hE` names, and `CodeRunsAtP.runMut` its frame
     (`GRun.callMutP_lent`); a callee's run at its caller's `P` is the
-    caller's (`OtherStepP.resume`, `DisciplineP.callee`, `TRun.nestP`,
-    `GRun.nestAboveP`), framed at the caller's frame when each lent
-    object has a reference in it (`GRun.nestInPlaceP`); the generalised
+    caller's when each lent object has a reference in the caller's
+    frame (`OtherStepP.resume`, `DisciplineP.callee`, `TRun.nestP`,
+    `GRun.nestAboveP`), and framed at the caller's frame then
+    (`GRun.nestInPlaceP`); one lent only through a reference the caller
+    keeps over the call needs `TRun.nestFromP`, the run alone from a
+    callee-entry discipline (`DisciplineP.callee`'s when the protected
+    set is unchanged); the generalised
     theorems' old names are their instances at `Pw = ⊥`, and the two
     frame results (`CodeRunsAtP.runMut`, `GRun.nestInPlaceP`) are new,
     with no `⊥` counterpart stating the discipline at the end
@@ -2958,7 +2964,8 @@ and its exit are on main.
     run relating it by a `SharedRun` to a body no `Rely` step reaches
     with the ref in `Q₀ ∩ P` and by a `LentRun` with it lent; the same
     write as a callee's step at the pushed policy, resumed and nested,
-    at the caller's frame and at a distinct caller frame;
+    at the caller's frame and at a distinct caller frame, the ref
+    protected and lent;
     and the `⊥` uses of the redefined dot names). The application at `P` is APPLYI-P's. SC-2P's run frame and publication
     are proved: `GRun.callMutP`, the call among other threads at a run
     index `P`, relates each object of `Q \ Q₀` outside `P` by a

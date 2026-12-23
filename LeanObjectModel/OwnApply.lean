@@ -909,9 +909,11 @@ among other threads' changes of each successful execution
 from the entry along the steps they take (`ILifts.trace`), and every
 such lift (`ILifts.fin`), ends at the outcome's view and bytes,
 holding the result's reference and no token (the return state's
-`resultRefs`, no raw or reserved block). A lift exists where the other
-threads' steps the execution's events name do (`IEnvStepsP`): a
-successful execution may name an event no step of theirs realizes from
+`resultRefs`, no raw or reserved block). A lift exists where the
+execution's events meet the full premise `IEnvStepsP` (an other threads'
+step for each `env` event, a mark segment for each `mark` event, the
+rest after every skip list of each `own` event): a successful execution
+may name an event no step of theirs realizes from
 this entry, which `ILiftsAtP` then asks nothing of; what holds at the
 end holds of every lift that exists.
 At a general run index `Pw`; `ILiftsAt.codeRunsAt` is its instance at `Pw = ⊥`. -/
