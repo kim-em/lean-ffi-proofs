@@ -2940,8 +2940,40 @@ and its exit are on main.
     (`tests/LeanObjectModelTests/LiftP.lean`: another thread's exchange
     of a lent ref in `P`, alone and after the code's own exchange of it,
     lifted at `P` and not at `⊥`; of a ref of `Q₀ ∩ P`, a body change no
-    `Rely` step makes). The code contract
-    and the application at `P` are SC-2P (3)'s and APPLYI-P's. SC-2P's run frame and publication
+    `Rely` step makes). The code contract at `P` is proved (SC-2P (3)):
+    `ILiftsAtP.codeRunsAt` derives `CodeRunsAtP` from `ILiftsAtP`,
+    `CodeRunsAtP.run` gives, where the execution's events meet the
+    full lift-existence premise `IEnvStepsP`, recursive along the
+    events from the states they lift to (an other threads' step at `P`
+    for each `env` event, a mark segment for each `mark` event, the rest
+    after every skip list of each `own` event and from each `refSwap`
+    event's lifted successor), the code's run along some lifted run of
+    those events, not necessarily through the steps `hE` names, and
+    `CodeRunsAtP.runMut` its frame given `Q₀ ⊆ Q` and a reference in the
+    callee's frame to each object of `Q \ Q₀` (`GRun.callMutP_lent`); a callee's run at its caller's `P` is the
+    caller's when each lent object has a reference in the caller's
+    frame (`OtherStepP.resume`, `DisciplineP.callee`, `TRun.nestP`,
+    `GRun.nestAboveP`), and framed at the caller's frame then
+    (`GRun.nestInPlaceP`); one lent only through a reference the caller
+    keeps over the call needs `TRun.nestFromP`, the run alone from a
+    callee-entry discipline (`DisciplineP.callee`'s when the protected
+    set is unchanged); the generalised
+    theorems' old names are their instances at `Pw = ⊥`, and the two
+    frame results (`CodeRunsAtP.runMut`, `GRun.nestInPlaceP`) are new,
+    with no `⊥` counterpart stating the discipline at the end
+    (`tests/LeanObjectModelTests/CodeRunP.lean`: a code whose contract
+    among other threads is another thread's write of a ref, the code's
+    run relating it by a `SharedRun` to a body no `Rely` step reaches
+    with the ref in `Q₀ ∩ P` and by a `LentRun` with it lent; the same
+    write as a callee's step at the pushed policy, resumed and nested,
+    at the caller's frame and at a distinct caller frame, the ref
+    protected and lent; `ILiftsAtP.codeRunIdle` at `P` with an own
+    step, the call's drop of a ref of `P`, from an entry with another
+    thread's get window open on it, of the discipline at `P` and of
+    none at `⊥` for the same `Q`, and from one with it single-threaded
+    at count 2, the drop's domain, so the contract, holding with it lent
+    and failing with it protected;
+    and the `⊥` uses of the redefined dot names). The application at `P` is APPLYI-P's. SC-2P's run frame and publication
     are proved: `GRun.callMutP`, the call among other threads at a run
     index `P`, relates each object of `Q \ Q₀` outside `P` by a
     `LentRun` and each of `Q ∩ P` by a `SharedRun` (`GRun.callMut` its
