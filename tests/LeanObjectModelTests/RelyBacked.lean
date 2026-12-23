@@ -35,7 +35,8 @@ of the seed `HeapBacked` (RelyBacked.lean):
 - `Window`: another thread's opening of a get window
   (`LentPublished.Published.other`, an `OtherStepP` step at the run
   index) keeps backing (`open_pb`). It is therefore an `OtherStepPB`
-  step and carries the seed.
+  step, and it carries the seed from the backed heap before it
+  (`backed₁`).
 - `Scope`: why the seed is heap-wide. Under an `.incd` get window on a
   persistent ref, the saved word, a box at `-2` with no allocator record
   held only by the window, is not `OtherAccessible`, so a seed scoped to
@@ -48,9 +49,12 @@ of the seed `HeapBacked` (RelyBacked.lean):
   `MarkSegmentR` at the backed rely step (`segmentPB`), and so a merged
   `MarkSegmentP`.
 - `Chain`: `LiftP`'s generic lift through the copies. `IRun.iLiftsR` at
-  `R = OtherStepP` is `IRun.iLiftsP`'s result (`iLiftsR_otherStepP`),
-  and at the backed rely step (`R = OtherStepPB`) it holds from the same
-  premises (`lift_pb`).
+  `R = OtherStepP` is `IRun.iLiftsP`'s result (`iLiftsR_otherStepP`).
+  At the backed rely step (`R = OtherStepPB`) the other thread's ref write
+  is a backed step (`step_pb`), the lift's other-threads clause
+  (`envs_pb`, `trace_pb`), and the run lifts to the change's call state
+  (`run_pb`). `Shrink.not_envs_pb` is that clause failing at a step
+  `OtherStepP` admits (`Shrink.envs_p`).
 -/
 
 namespace LeanObjectModelTests.RelyBacked
@@ -188,9 +192,12 @@ theorem shrink_other : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) t₀ t₁ :
 
 /-- **The shrink does not keep backing**: the string was its block's
 size and is no longer. -/
-theorem shrink_not_backed : ¬ g₀.BackingKept g₁ := fun h => by
-  have := h 0x40 S₀ S₁ rfl rfl (show (0x40, S₀.extent) ∈ V₀.blocks by decide)
+theorem not_backed_to {g' : GState} (hV : g'.V = V₁) : ¬ g₀.BackingKept g' := fun h => by
+  have := h 0x40 S₀ S₁ rfl (by rw [hV]; rfl) (show (0x40, S₀.extent) ∈ V₀.blocks by decide)
+  rw [hV] at this
   exact absurd (show (0x40, S₁.extent) ∈ V₁.blocks from this) (by decide)
+
+theorem shrink_not_backed : ¬ g₀.BackingKept g₁ := not_backed_to rfl
 
 /-- **So it is no backed rely step**, at any run index: `OtherStepPB` is
 strictly stronger than `OtherStepP`. -/
@@ -198,6 +205,20 @@ theorem shrink_not_pb {P : Nat → Prop} {c p : Nat → Nat} : ¬ OtherStepPB A 
   fun h => shrink_not_backed h.backed
 
 example : ¬ OtherStepB A [] Q hf (fun _ => 0) (fun _ => 0) t₀ t₁ := shrink_not_pb
+
+/-- **The lift's other-threads clause tells the rely steps apart**: the
+shrink's view is reached by an `OtherStepP` step (`IEnvStepsR` at the
+merged rely holds), and by no backed one, whatever the state after it
+(`IEnvStepsR` at `OtherStepPB` fails). -/
+theorem envs_p (s : CallState) :
+    IEnvStepsR A [] Q Q (fun _ => False) hf (OtherStepP A [] Q (fun _ => False) hf) t₀ s
+      [.env V₁ (readerOf l₁)] :=
+  ⟨_, _, t₁, shrink_other, rfl, rfl, fun _ _ _ => trivial⟩
+
+theorem not_envs_pb (s : CallState) :
+    ¬ IEnvStepsR A [] Q Q (fun _ => False) hf (OtherStepPB A [] Q (fun _ => False) hf) t₀ s
+      [.env V₁ (readerOf l₁)] :=
+  fun ⟨_, _, _, h, hV, _, _⟩ => not_backed_to hV h.backed
 
 /-- The heap before the shrink is backed. -/
 theorem backed₀ : HeapBacked t₀ := fun c o h _ => by
@@ -259,7 +280,8 @@ end Persistent
 namespace Window
 
 open LeanObjectModelTests.GetWindow (gb g0 hf)
-open LeanObjectModelTests.LentPublished.Published (Q σ₁ σ₂ p₂ other V₂_ne)
+open LeanObjectModelTests.RelySteps (box)
+open LeanObjectModelTests.LentPublished.Published (Q σ₁ σ₂ p₂ other V₂_ne tH T₁)
 
 /-- **The opening keeps backing**: the blocks are kept and `g` keeps its
 extent and its backing class, a ref of size 16 both before and after. -/
@@ -276,8 +298,30 @@ theorem open_backed : σ₁.g.BackingKept σ₂.g :=
 /-- **So it is a backed rely step** at the run index. -/
 theorem open_pb : OtherStepPB A [] Q Q hf (fun _ => 0) p₂ σ₁ σ₂ := ⟨other, open_backed⟩
 
-/-- It carries the seed. -/
-example (h : HeapBacked σ₁) : HeapBacked σ₂ := open_pb.heapBacked h
+/-- Before the opening the heap is backed: the box, `g` and the thunk
+`T`, a constructor, a ref and a thunk, each have an allocator record. -/
+theorem backed₁ : HeapBacked σ₁ := fun c o h _ => by
+  by_cases e1 : c = 0x40
+  · subst e1
+    rw [show σ₁.g.V.heap 0x40 = some (box (-1)) from rfl] at h; cases h
+    exact ⟨16, by decide⟩
+  by_cases e2 : c = 0x100
+  · subst e2
+    rw [show σ₁.g.V.heap 0x100 = some gb from rfl] at h; cases h
+    exact ⟨16, by decide⟩
+  by_cases e3 : c = 0x200
+  · subst e3
+    rw [show σ₁.g.V.heap 0x200 = some (tH, T₁.2) from rfl] at h; cases h
+    exact ⟨24, by decide⟩
+  · exfalso
+    have : σ₁.g.V.heap c = none := by
+      simp [σ₁, LeanObjectModelTests.LentPublished.Published.V₁,
+        LeanObjectModelTests.LentPublished.Published.V₀, LeanObjectModelTests.LentPublished.Published.l,
+        LeanHeap.set, LeanHeap.ofList, List.lookup, e1, e2, e3, beq_false_of_ne]
+    rw [this] at h; cases h
+
+/-- **It carries the seed**: the heap after the opening is backed. -/
+example : HeapBacked σ₂ := open_pb.heapBacked backed₁
 
 end Window
 
@@ -287,7 +331,9 @@ namespace Chain
 
 open LeanObjectModelTests.RelySteps.RefSwapRetained (hf)
 open LeanObjectModelTests.EnvStepP.NonVacuousRef (Q₃ P₃)
-open LeanObjectModelTests.LiftP (Q₀ σ σ' cs irun hQ₀ hA disc laid ht)
+open LeanObjectModelTests.LiftP (Q₀ σ σ' cs irun hQ₀ hM hA disc laid ht step heap_ne')
+open LeanObjectModelTests.RelySteps.RefSwapRetained (g₀)
+open LeanObjectModelTests.RelySteps.RefSet (g₁ c p)
 
 /-- The restart asking nothing past the change, at any rely step. -/
 theorem restarts {R : RelyStep} {G : Nat → Prop} :
@@ -307,12 +353,48 @@ theorem lift_eq (E : RuntimeEnv A) {G : Nat → Prop} :
     ILiftsP A [] Q₀ Q₃ P₃ hf G (fun _ _ => True) σ cs [.env σ'.g.V σ'.g.rd] := by
   rw [← iLiftsR_otherStepP]; exact lift_r (E := E)
 
-/-- **The lift at the backed rely step** from the same premises. -/
+/-- The lift's clause at the backed rely step from the same premises (a
+single other threads' event, its end asking nothing: what the run takes
+is in `envs_pb`, `trace_pb`, `run_pb`). -/
 theorem lift_pb {E : RuntimeEnv A} {G : Nat → Prop} :
     ILiftsR A [] Q₀ Q₃ P₃ hf (OtherStepPB A [] Q₃ P₃ hf) G (fun _ _ => True) σ cs
       [.env σ'.g.V σ'.g.rd] :=
   irun.iLiftsR (E := E) (fun _ _ _ _ h => h.otherStepP) hQ₀ hA disc laid ht
     (fun _ => GState.callIdle_nil rfl) (fun _ _ h => nomatch h) (fun ⟨_, h⟩ => nomatch h) restarts
+
+/-- **The other thread's ref write keeps backing**: `g` stays a ref of
+size 16, and the blocks are kept. -/
+theorem step_pb : OtherStepPB A [] Q₃ P₃ hf c p σ σ' :=
+  ⟨step, GState.BackingKept.of_blocks_extent rfl fun x o o' ho ho' => by
+    by_cases e : x = 0x100
+    · subst e
+      rw [show σ.g.V.heap 0x100 = some g₀ from rfl] at ho
+      rw [show σ'.g.V.heap 0x100 = some (g₀.1, g₁.2) from rfl] at ho'
+      cases ho; cases ho'; decide
+    · rw [heap_ne' e, ho] at ho'; cases ho'; exact ⟨rfl, rfl⟩⟩
+
+/-- **The write is the lift's other-threads step at the backed rely**
+(`IEnvStepsR`, `ILiftTraceR`), to the change's view and bytes. -/
+theorem envs_pb :
+    IEnvStepsR A [] Q₀ Q₃ P₃ hf (OtherStepPB A [] Q₃ P₃ hf) σ cs [.env σ'.g.V σ'.g.rd] :=
+  ⟨c, p, σ', step_pb, rfl, rfl, fun _ _ _ => trivial⟩
+
+theorem trace_pb : ILiftTraceR A [] Q₀ Q₃ P₃ hf (OtherStepPB A [] Q₃ P₃ hf) σ cs
+    [.env σ'.g.V σ'.g.rd] σ' :=
+  .env step_pb rfl rfl (.nil _ _)
+
+/-- **The run lifts at the backed rely step** (`ILiftsR.run`): a run of
+the call's own steps and backed steps of the other threads, from `σ` to a
+state at the call state the change leaves. -/
+theorem run_pb {E : RuntimeEnv A} : ∃ c p τ,
+    GRun (OwnStepM A [] Q₀ Q₃ hf) (OtherStepPB A [] Q₃ P₃ hf) c p σ τ ∧
+      τ.At (cs.withView σ'.g.V σ'.g.rd) := by
+  obtain ⟨c, p, τ, hr, hτ, -⟩ := ILiftsR.run (E := E) (G := fun _ => False) (fun _ _ _ _ h => h.otherStepP)
+    hQ₀ hM irun (lift_pb (E := E)) envs_pb hA disc laid ht
+  exact ⟨c, p, τ, hr, hτ⟩
+
+/-- The trace's run reaches the changed state. -/
+example : ∃ c p, GRun (OwnStepM A [] Q₀ Q₃ hf) (OtherStepPB A [] Q₃ P₃ hf) c p σ σ' := trace_pb.grun
 
 end Chain
 
@@ -643,12 +725,19 @@ theorem segmentPB : ∃ rd rd', MarkSegmentR A [] (fun _ => False) (fun _ => Fal
   subst hr
   exact tf1_reqs
 
-/-- It is a merged `MarkSegmentP` (`MarkSegmentR.toP`), and its run a
-`GRun` at the backed rely step (`MarkSegmentR.grun`). -/
+/-- It is a merged `MarkSegmentP` (`MarkSegmentR.toP`). -/
 example : ∃ rd rd', MarkSegmentP A [] (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => 0)
     0x100 [256] (crf (g0 rd)) (crf (gend rd')) := by
   obtain ⟨rd, rd', h⟩ := segmentPB
   exact ⟨rd, rd', h.toP fun _ _ _ _ h => h.otherStepP⟩
+
+/-- Its run is a `GRun` at the backed rely step (`MarkSegmentR.grun`),
+from the entry to the marked end. -/
+example : ∃ rd rd' c p, GRun (OwnStepM A [] (fun _ => False) (fun _ => False) (fun _ => 0))
+    (OtherStepPB A [] (fun _ => False) (fun _ => False) (fun _ => 0)) c p (crf (g0 rd)) (crf (gend rd')) := by
+  obtain ⟨rd, rd', h⟩ := segmentPB
+  obtain ⟨c, p, hr⟩ := h.grun
+  exact ⟨rd, rd', c, p, hr⟩
 
 end Busy
 

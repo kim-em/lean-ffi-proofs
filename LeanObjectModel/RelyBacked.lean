@@ -31,8 +31,9 @@ Untrusted, proved here:
 - the chain at `R = OtherStepP A Ψ Q P hf` is the merged one
   (`iLiftsR_otherStepP` and its siblings);
 - the merged lift theorems at any `R` implying `OtherStepP`
-  (`IRun.iLiftsR`, `ILiftsR.fin`, `ILiftsR.trace`, `ILiftsR.traceIdle`,
-  `ILiftsR.run`).
+  (`IRun.iLiftsR`, `ILiftsR.fin`, `ILiftsR.trace`, `ILiftsR.run`), and
+  at any `R` for a run of the call's own steps alone
+  (`ILiftsR.traceIdle`).
 
 **Why a nonzero count is an allocation** (the runtime justification of the
 seed `HeapBacked`, a client's premise at a run's entry): `lean.h`
@@ -518,7 +519,8 @@ end Chain
 
 `ILiftsP.fin`, `ILiftsP.trace`, `ILiftsP.traceIdle`, `ILiftsP.run`,
 `IRun.iLifts_inP` and `IRun.iLiftsP` (CallLiftI.lean), at a rely step `R`
-each of whose steps is an `OtherStepP` one (`hR`): the same proofs, the
+each of whose steps is an `OtherStepP` one (`hR`; `ILiftsR.traceIdle`,
+whose run has no other threads' step, at any `R`): the same proofs, the
 facts of each other threads' step read from its `OtherStepP` image, and
 of each mark segment from its `MarkSegmentP` image (`MarkSegmentR.toP`),
 the lifted run built from the `R` witnesses. -/
@@ -662,7 +664,7 @@ theorem ILiftsR.trace {Pw : Nat → Prop} (hR : ∀ c p σ σ', R c p σ σ' →
       obtain ⟨τ, htr⟩ := hgo (.own (.refx hstep) (.done _))
       exact ⟨τ, .refSwap hstep hwk htr⟩
 
-theorem ILiftsR.traceIdle {Pw : Nat → Prop} (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ') (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
+theorem ILiftsR.traceIdle {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
     ∀ {tr : List CallState} {s u : CallState}, IRun E G s (tr.map .own) u →
     ∀ {σ : RunState}, ILiftsR A Ψ Q₀ Q Pw hf R G Fin σ s (tr.map .own) → σ.At s →
       DisciplineP Q Pw hf σ → σ.Laid A hf → σ.g.TokensOK →
@@ -688,7 +690,7 @@ theorem ILiftsR.traceIdle {Pw : Nat → Prop} (hR : ∀ c p σ σ', R c p σ σ'
       have hl₁ := hr'.laidMutP hd hQ₀ hM hl
       have ht₁ := hr'.tokensMutP hd hQ₀ hM hl ht
       obtain ⟨τ, htr, c', p', hrun⟩ :=
-        ILiftsR.traceIdle hR hQ₀ hM hrest (hk K₂ hS hd₁ hl₁ ht₁) (hA.liftIn_next hnd) hd₁ hl₁ ht₁
+        ILiftsR.traceIdle hQ₀ hM hrest (hk K₂ hS hd₁ hl₁ ht₁) (hA.liftIn_next hnd) hd₁ hl₁ ht₁
       exact ⟨τ, .own hS hr₀.ofIdle htr, _, _, hr₀.append hrun⟩
 
 theorem ILiftsR.run {Pw : Nat → Prop} (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ') (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)

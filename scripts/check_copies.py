@@ -206,6 +206,12 @@ def find_decl(text, name, kind):
     for nl in re.finditer(r'\n(?=\S)', text[m.end():]):
         end = m.end() + nl.start() + 1
         break
+    # a suffix at column 0 (`where`, `termination_by`, `decreasing_by`) belongs
+    # to the declaration and can change how it elaborates: not compared, so
+    # refused
+    suf = re.match(r'(where|termination_by|decreasing_by)\b', text[end:])
+    if suf:
+        raise ValueError(f'{name}: a `{suf.group(1)}` suffix at column 0, not compared')
     return text[start:end]
 
 
@@ -323,6 +329,10 @@ def check(root, show=None):
                 if ch.count(sp['param']) != 1:
                     raise ValueError(f'{cp}: the parameter `{sp["param"]}` appears '
                                      f'{ch.count(sp["param"])} times in its header, expected once')
+                # the binder's place is fixed: right after the frame's `hf`
+                if norm('(hf : Nat → Nat) ' + sp['param']) not in ch:
+                    raise ValueError(f'{cp}: the parameter `{sp["param"]}` is not right after '
+                                     f'`(hf : Nat → Nat)`')
                 ch = norm(ch.replace(sp['param'], ''))
             # the renames must be one to one: a copy naming a rename's target
             # itself (`OtherStepP A Ψ Q P hf` where it should say `R`, or `Prim`
@@ -558,6 +568,14 @@ def self_test(root):
         ('the rely parameter dropped (ILiftsR)', 'ILiftsR: the parameter',
          sub(_RB, 'def ILiftsR (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf : Nat → Nat) (R : RelyStep)',
              'def ILiftsR (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf : Nat → Nat)')),
+        ('the rely parameter moved before the frame (MarkFailSegmentR)',
+         'MarkFailSegmentR: the parameter `(R : RelyStep)` is not right after',
+         sub(_RB, 'def MarkFailSegmentR (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (R : RelyStep) (w : Nat)',
+             'def MarkFailSegmentR (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (R : RelyStep) (hf : Nat → Nat) (w : Nat)')),
+        ('a suffix at column 0 after a copy by equations (IEnvStepsR)',
+         'IEnvStepsR: a `termination_by` suffix',
+         sub(_RB, '        IEnvStepsR A Ψ Q₀ Q P hf R (σ.liftIn [] t σ.g.raw σ.g.resv) t evs\n',
+             '        IEnvStepsR A Ψ Q₀ Q P hf R (σ.liftIn [] t σ.g.raw σ.g.resv) t evs\ntermination_by σ s evs => evs.length\n')),
         ('a stale TRUST row of a rely copy', 'no row for ILiftsR.<header>',
          sub('docs/TRUST.md', '| `ILiftsR` | `<header>` |', '| `ILiftsRX` | `<header>` |')),
         ('a copy naming its legacy relation, no parameter (PrimX, a constructor\'s result)',

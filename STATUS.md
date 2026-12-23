@@ -4436,7 +4436,8 @@ and its exit are on main.
   `EnvStepP.zero_keep`, new objects by `EnvStepP.fresh_backed`); the chain at
   `R = OtherStepP` is the merged one (`iLiftsR_otherStepP` and its
   siblings); the merged lift theorems hold at any `R` implying `OtherStepP`
-  (`IRun.iLiftsR`, `ILiftsR.fin`, `.trace`, `.traceIdle`, `.run`). The seed
+  (`IRun.iLiftsR`, `ILiftsR.fin`, `.trace`, `.run`; `.traceIdle`, own steps
+  alone, at any `R`). The seed
   `HeapBacked` is a client's premise at a run's entry, not derived: it
   rests on a nonzero count being an allocation (`lean_set_st_header` on
   allocator memory, lean.h:834, 881, 1003, 1049, 1260, 1581; `m_rc = 0` off
@@ -4499,9 +4500,12 @@ and its exit are on main.
   `lean_object_data_byte_size` (object.cpp:221, 245) compute an array's,
   scalar array's, string's and closure's size from its fields. A spawned
   task's `m_cs_sz` is 0 after `lean_set_task_header` (object.cpp:1233), so
-  `lean_object_byte_size` reports 0 for it; it is freed by `mi_free`
-  without a size, and is not a sized object of `AllocBacked`'s extent
-  class.
+  `lean_object_byte_size` reports 0 for it, and it is freed without a size;
+  that does not take it out of `AllocBacked`'s extent class. The model's
+  task is in that class (`Runtime.lean:507-510` exempts only constructors,
+  thunks and refs), and the record `HeapBacked` asks of it is the block of
+  its 24-byte struct, the allocation `alloc_task` makes (object.cpp:1236,
+  1247; Heap.lean:186-192), whatever `m_cs_sz` says.
 
 ## Available
 
