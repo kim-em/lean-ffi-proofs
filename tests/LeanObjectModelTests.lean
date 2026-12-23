@@ -109,3 +109,4 @@ import LeanObjectModelTests.LoanNest
 import LeanObjectModelTests.LoanKept
 import LeanObjectModelTests.MarkApply
 import LeanObjectModelTests.RelyBacked
+import LeanObjectModelTests.IRunBuild

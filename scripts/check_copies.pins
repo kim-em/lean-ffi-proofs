@@ -91,3 +91,11 @@ ILiftTraceP.refSwap 6fa76c22c1fac9d3
 ILiftTraceP.refSwapUpd f3e707c3cfb4ad5e
 IRestartsP.<header> a28cced89e7d531e
 IRestartsP.<body> 381c9de18c8f12b9
+LiftAt.<header> 0d8c01b01d8a2d6c
+LiftAt.reads df3ea2d240ebd597
+LiftAt.storage 9021aec4128cf6af
+LiftAt.roots 048c9d4860b97869
+LiftAt.protect a73237e8d78d6b5f
+LiftAt.ranges 75c43f9501335172
+IRestartsR.<header> b0b27d1e3b73529f
+IRestartsR.<body> fa8c51714e67b40b

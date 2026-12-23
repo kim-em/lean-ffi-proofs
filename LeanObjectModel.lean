@@ -114,3 +114,6 @@ public import LeanObjectModel.OwnForceLent
 public import LeanObjectModel.StringUpdate
 public import LeanObjectModel.PutFullSlot
 public import LeanObjectModel.RelyBacked
+public import LeanObjectModel.CallLiftLe
+public import LeanObjectModel.RangeKeep
+public import LeanObjectModel.IRunBuild

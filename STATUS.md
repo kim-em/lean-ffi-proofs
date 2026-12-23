@@ -1920,6 +1920,52 @@ and its exit are on main.
     the sticky reset's `[mark]`, of a `[refSwap]` (`SwapLift`) and of a
     fast-path mark followed by an own write (`CallLiftI.lean`,
     `RawBeside`, lifted end to end) from them.
+    IRUN-BUILD-1 (`LeanObjectModel/CallLiftLe.lean`, trusted
+    definitions; `LeanObjectModel/IRunBuild.lean`,
+    `LeanObjectModel/RangeKeep.lean`, theorems only) builds the restarts
+    of a run of the call's operations and the other threads' changes
+    (no mark, no ref exchange) at a rely step `R` (ASSUMED-BACKING's
+    chain) from the run itself: `IRun.iRestartsRLe_ownEnv` and
+    `IRun.iLiftsRLe_ownEnv` ask neither `LiftAt` nor a restart premise.
+    At the run's first state they ask the discipline, the layout, the
+    tokens, the globals rooted, what the call reads of `Q₀` at most at
+    count 0, every count in range, and every object at a nonzero count
+    allocator-backed (`RestartOK`, its `backed` field `HeapBacked` at
+    the run's entry). They also ask `Q₀ ⊆ Q`, an address profile no
+    wider than `2 ^ 48` (`A.top ≤ 2 ^ 48`), `Fin` at every state at
+    the run's last call state carrying what the run carries to its end
+    (a callback given the discipline, the layout, the tokens,
+    `RestartOK` there, and that state idle if the first is, for every
+    such state, reached or not; `IRun.iRestartsRLe_ownEnv_all` and
+    `IRun.iLiftsRLe_ownEnv_all` ask `Fin` at every state of the
+    discipline there instead), an `R` each of whose steps
+    is an `OtherStepP` one keeping `HeapBacked` (at `OtherStepPB`,
+    `OtherStepPB.heapBacked`), and, for the lift when the run has an
+    operation of the call's, the run's first state `CallIdle`.
+    `LiftAt`'s `protect` (count 0) cannot be carried: a shared object of
+    `Q₀` another thread reaches is read by the call at a negative count
+    after a realized step (a get window's saved word put back into a
+    global ref, `PendStep.getClose`; another thread's `Ref.set` of a
+    reference it holds into one), and no restart is then at `IRestartsP`
+    (`tests/LeanObjectModelTests/IRunBuild.lean`: `not_restarts`, at
+    `-3`, `not_restartsR`, at `-2`). `LiftAtLe` and `IRestartsRLe` are
+    `LiftAt` and `IRestartsR` with that clause at `rc ≤ 0`, checked to be
+    copies (docs/TRUST.md), all `LiftStepOK` asks of an object of `Q`;
+    `IRun.iLiftsRLe` derives `ILiftsR` from them (`LiftStepOK.of_entryLe`,
+    `CallStep.keep_nonpos`) and `IRun.iLiftsP_of_le` recovers
+    `IRun.iLiftsP`. The invariant is carried by the other threads' steps
+    (`RestartOK.other`: what the call reads after one it read before, or
+    the threads reach, through references they use or an operation in
+    flight's, where an object of `Q` at a positive count is not,
+    `DisciplineP.owned`; a count at most 0 stays so, `OtherStepP.nonpos`;
+    every count in range, `OtherStepP.ranges`, arm by arm in
+    `RangeKeep.lean`; the backing by `R`) and by the call's operations
+    (`RestartOK.callStep`: `CallStep.keep_nonpos`, `CallStep.backed`).
+    The same two runs are at `IRestartsRLe` at `OtherStepB` and lift
+    (`restartsLe`, `lifts`, `restartsLeR`, `liftsR`), each world's
+    other threads' steps `OtherStepB` ones from a state of the
+    discipline. Marks and ref exchanges among the events are
+    IRUN-BUILD-2's.
     Tests (`tests/LeanObjectModelTests/MarkEvent.lean`): the sticky
     reset's mark as a segment, its contract return, a lifted run of
     `[mark]` and `ILifts.run`'s end; a scalar root's fast path; a mark

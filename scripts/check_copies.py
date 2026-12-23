@@ -151,6 +151,20 @@ SPEC = [
         ('ILiftTraceR', 'ILiftTraceP', 'inductive', {}),
         ('IRestartsR', 'IRestartsP', 'eqns', {}),
     ]
+] + [
+    # IRUN-BUILD-1: the lift's conditions and the restarts with a shared
+    # protected object read (LeanObjectModel/CallLiftLe.lean): `LiftAt`'s
+    # `protect` at `rc ≤ 0`, and `IRestartsR` asking `LiftAtLe` for `LiftAt`.
+    dict(copy='LiftAtLe', file='LeanObjectModel/CallLiftLe.lean', legacy='LiftAt', kind='structure',
+         legacy_file='LeanObjectModel/CallLiftI.lean', renames=[('LiftAtLe', 'LiftAt')],
+         edits={'protect': [('o.1.rc = 0', 'o.1.rc ≤ 0')]}, drops=[], additions=[]),
+    dict(copy='IRestartsRLe', file='LeanObjectModel/CallLiftLe.lean', legacy='IRestartsR', kind='eqns',
+         legacy_file='LeanObjectModel/RelyBacked.lean', renames=[('IRestartsRLe', 'IRestartsR')],
+         edits={'<body>': [("→ LiftAt Q₀ hf G σ' (s.withView V rd))", "→ LiftAtLe Q₀ hf G σ' (s.withView V rd))"),
+                           ('→ LiftAt Q₀ hf G τ (s.withView V rd))', '→ LiftAtLe Q₀ hf G τ (s.withView V rd))'),
+                           ('→ LiftAt Q₀ hf G (σ.liftIn [] t σ.g.raw σ.g.resv) t)',
+                            '→ LiftAtLe Q₀ hf G (σ.liftIn [] t σ.g.raw σ.g.resv) t)')]},
+         drops=[], additions=[]),
 ]
 
 
@@ -648,6 +662,13 @@ def self_test(root):
          'PrimX.incRefN: names `Prim`',
          sub('LeanObjectModel/EnvStepX.lean', "      PrimX A (fun _ => 0) (fun q => if q = a then n else 0) s V' rd'",
              "      Prim A (fun _ => 0) (fun q => if q = a then n else 0) s V' rd'")),
+        ('a recursive call reverted to the legacy relation (IRestartsRLe, its env clause)',
+         'IRestartsRLe.<body>: names `IRestartsR`',
+         sub('LeanObjectModel/CallLiftLe.lean', "          IRestartsRLe A Ψ Q₀ Q P hf R G Fin σ' (s.withView V rd) evs",
+             "          IRestartsR A Ψ Q₀ Q P hf R G Fin σ' (s.withView V rd) evs")),
+        ('the relaxed protect reverted (LiftAtLe)', 'LiftAtLe.protect: differs',
+         sub('LeanObjectModel/CallLiftLe.lean', '  protect : ∀ c, s.Reads G c → Q c → ∀ o, s.view.heap c = some o → o.1.rc ≤ 0',
+             '  protect : ∀ c, s.Reads G c → Q c → ∀ o, s.view.heap c = some o → o.1.rc = 0')),
     ]
     # changes that are not meaning: accepted
     controls = [
