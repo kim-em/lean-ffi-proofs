@@ -16586,10 +16586,12 @@ structure OwnRefx (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (hf c
 /-- **The call's own store into a ref's slot on its single-threaded path**
 (trusted: docs/TRUST.md; `lean_st_ref_swap`, `lean_st_ref_take` or
 `lean_st_ref_put` when `ref_maybe_mt` fails, at `0 < rc`): the premises
-of `OwnStepM.update`, the updated object the ref `x` itself, so that a
-lifted contract exchange of `x` on that path (`ILiftTrace.refSwapUpd`)
-names this step (`OwnRefUpd.ownStepM`), as `OwnRefx` does on the atomic
-path. -/
+of `OwnStepM.update`, the updated object `x`, so that a lifted contract
+exchange of `x` on that path (`ILiftTrace.refSwapUpd`) names this step
+(`OwnRefUpd.ownStepM`), as `OwnRefx` does on the atomic path. Alone it
+admits any update with these premises (an exclusive array's, say):
+`ILiftTraceP.refSwapUpd`'s premise on the bodies, a ref's word for its
+helper's word (`RefOp.Words`), makes the witness a ref exchange. -/
 structure OwnRefUpd (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (hf c p : Nat → Nat)
     (s s' : RunState) (x : Nat) (o o' : Obj) : Prop where
   step : UpdateStep A Q c p s.g s'.g x o o'

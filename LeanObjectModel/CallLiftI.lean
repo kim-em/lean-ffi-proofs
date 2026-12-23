@@ -877,16 +877,21 @@ call's declared globals `G` and what is asked at the end, `Fin`:
   segment is not the lift's to build: its walk's iterations interleave
   with their steps;
 - the call's exchange of the ref `x` to `t` by the helper `k` (a swap,
-  set, take or put on the atomic path): the call's own marking idle at `σ`, `x` outside `Q₀`,
+  set, take or put): the call's own marking idle at `σ`, `x` outside `Q₀`,
   off the deletion list, with no `stale` slot, reached by the call
-  (`CallAccessible`), the exchange of `x`'s body for its body in `t`
-  `RefSwapOK` at `Q` (`OwnStepM.refx`'s domain; its other clauses follow
-  from the contract, `RefSwapEffect.ownStepPut`), for a put no get window
-  open on `x` (`k = .put → …`: of a swap or take it asks nothing), and the
-  rest asked at the
-  lift of `σ` to `t` with no skip and the global token lists kept. An
-  exchange on the single-threaded path (`0 < rc`) has no lift yet
-  (`RefSwapOK` asks `rc ≤ 0`; REFST).
+  (`CallAccessible`), the exchange's domain `RefSwapDom` at the call's
+  own references `σ.mine` (on the atomic path, `rc ≤ 0`, the exchange of
+  `x`'s body for its body in `t` `RefSwapOK` at `Q`, `OwnStepM.refx`'s
+  domain, its other clauses following from the contract,
+  `RefSwapEffect.ownStepPut`, and for a put no get window open on `x`,
+  `k = .put → …`, of a swap or take asking nothing; on the
+  single-threaded path, `0 < rc`, the store's authority, the call's
+  references or its caller's frame holding `x`, and `UpdateKeeps`,
+  `OwnStepM.update`'s domain, `RefSwapEffect.ownRefUpd`), and the rest
+  asked at the lift of `σ` to `t` with no skip and the global token lists
+  kept. A single-threaded ref the call reaches only through an owning
+  path, held by neither (a ref borrowed from a field, `@& Ref`), meets
+  no `RefSwapDom`: such an exchange has no lift (REFST-BORROW).
 Each rest is asked only of a state of the discipline at `Q`, laid out,
 with well-formed tokens, which every lifted run to it keeps (`ILifts.fin`).
 An event of the other threads' changes the call's references and
@@ -976,10 +981,12 @@ skips `K₂` the operation may leave, the global token lists as it leaves
 them, `tokNext`); for each other threads' event, a step of theirs
 (`OtherStep`, at `Q`) to a state at its view and bytes; for each of
 the call's marks, a mark segment (`MarkSegment`) to a state at its view
-and bytes; for each of its ref exchanges, its own exchange of that ref
-(`OwnRefx` at `x`, the step `OwnStepM.refx`), its words its helper's
-(`RefOp.Words` of the event's label), to the lift of `σ` to its next
-state with no skip.
+and bytes; for each of its ref exchanges, its own exchange of that ref, its words
+its helper's (`RefOp.Words` of the event's label), to the lift of `σ` to
+its next state with no skip: on the atomic path `OwnRefx` at `x` (the
+step `OwnStepM.refx`, `refSwap`), on the single-threaded path an
+`OwnRefUpd` at `x` (the step `OwnStepM.update`, `refSwapUpd`), whose
+words and bodies premise makes it the exchange of the ref.
 So every other threads'
 step of a lifted run is one the observation names, or one inside a
 mark, between its start and its finish: an operation's run admits none
@@ -1495,14 +1502,16 @@ asked: `IRun.iLifts` derives them from these. A mark (SC-1) is restarted
 as an other threads' event is, at the end of every mark segment
 (`MarkSegment`) leaving its view and bytes (the call's marking idle at
 its start is `IRun.iLifts`' premise, carried along the run). A ref
-exchange asks three clauses of the lift's domain for it that the
+exchange asks the clauses of the lift's domain for it that the
 contract's `RefSwapEffect` does not give: the ref outside `Q₀` (a
 persistent ref, at count 0, which `LiftAt.protect` admits in `Q₀`, is on
-the atomic path too), `RefSwapOK` at `Q` (the atomic path, `rc ≤ 0`, a
-stuck single-threaded count included; its caller and policy clauses are
-the client's), and, for a put, no get window open on the ref
-(`RefSwapEffect.ownStepPut`; `k = .put → …`, so of a swap or take it asks
-nothing); and the call's globals rooted, from which
+the atomic path too) and `RefSwapDom` at `Q` and the receiver's
+references `s.held` (on the atomic path, `rc ≤ 0`, a stuck
+single-threaded count included, `RefSwapOK`, its caller and policy
+clauses the client's, and, for a put, no get window open on the ref,
+`RefSwapEffect.ownStepPut`, `k = .put → …`, so of a swap or take it asks
+nothing; on the single-threaded path the store's authority and
+`UpdateKeeps`); and the call's globals rooted, from which
 `IRun.iLifts` derives the rest (the ref reached by the call, off the
 deletion list, with no `stale` slot, `CallState.Reads.callAccessible_of_discipline`);
 the rest restarted at its lifted next state. At a write permission `P` (SC-2), as `ILiftsP`; `IRestarts` is the instance at `P = ⊥`. -/

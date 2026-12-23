@@ -617,7 +617,9 @@ exchange, storing `v'`, over the heap `H` (`ref_maybe_mt`, io.cpp:1529:
   at the exchange it is null (a take), a scalar, or an allocated object
   whose count is not `is_unshared`;
 - the single-threaded path (`0 < rc`): a plain read and store, with no
-  marking, so nothing is asked of `v'`. This path has no lift yet (REFST). -/
+  marking, so nothing is asked of `v'`. It is lifted as the call's own
+  in-place store into the ref (`RefSwapEffect.ownRefUpd`), given the
+  store's authority (`RefSwapDom`). -/
 def RefSwapPath (H : LeanHeap) (rc : Int) (v' : Nat) : Prop :=
   (rc ≤ 0 ∧
     (v' = 0 ∨ IsScalar v' ∨
@@ -636,7 +638,10 @@ its count takes (`RefSwapPath`):
   included), where the stored word is shared or null; it is lifted as the
   call's own exchange (`RefSwapEffect.ownStepPut`), a put only with no get
   window open on the ref;
-- the single-threaded one, at `0 < rc`, which has no lift yet (REFST).
+- the single-threaded one, at `0 < rc`, lifted as the call's own in-place
+  store into the ref (`RefSwapEffect.ownRefUpd`) when the call or its
+  caller's frame holds the ref (`RefSwapDom`; a ref reached only through
+  an owning path is REFST-BORROW's).
 The ref's header is kept. Its reference to `v'` is the call's to give up,
 and its reference to `v` the call gains (`ObjBody.refs`: none for a null or
 a scalar). Only its extent is written, to bytes that encode it. The call's

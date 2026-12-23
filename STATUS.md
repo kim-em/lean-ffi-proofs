@@ -1897,7 +1897,8 @@ and its exit are on main.
     `RefSwapEffect`, a single-threaded one's a `RefSwapEffect` on its own
     path (`effectST`), lifted when the caller's frame holds the ref
     (`SwapLiftST`) and rejected by `ILifts` without the store's
-    authority; the call's own exchange
+    authority (a ref reached only through an owning path, held by
+    neither, has no lift: REFST-BORROW); the call's own exchange
     of a ref its caller retains an own step, and the lift's domain
     rejecting one that cuts the caller's only path to a protected object.
     Tests (`tests/LeanObjectModelTests/MarkSpill.lean`): a constructor
