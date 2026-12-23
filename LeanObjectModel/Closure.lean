@@ -1175,6 +1175,14 @@ theorem CodeSpec.Legal.callPost_events {E : RuntimeEnv A} {spec : CodeSpec} {arg
     ∃ io, SCallPost E spec.globals spec.policy args V rd io out :=
   let ⟨io, hx⟩ := h; ⟨io, (hL io out hx).1⟩
 
+/-- An outcome of a code legal with exchanges admitted has a legal
+observation with its exchanges: its execution's. -/
+theorem CodeSpec.LegalX.callPost_events {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hL : spec.LegalX E args V rd) (h : spec.Post args V rd out) :
+    ∃ io, SCallPostX E spec.globals spec.policy args V rd io out :=
+  let ⟨io, hx⟩ := h; ⟨io, (hL io out hx).1⟩
+
 /-- An outcome of a legal spec whose executions are observed as
 operations alone (`CodeSpec.OpsOnly`) has a legal observation of
 operations: its execution's (`CodeSpec.Legal.callPost_events` in
