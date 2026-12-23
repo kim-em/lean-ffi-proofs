@@ -70,6 +70,7 @@ import LeanObjectModelTests.ApplyRefSetWalk
 import LeanObjectModelTests.RefSwapSupport
 import LeanObjectModelTests.RefST
 import LeanObjectModelTests.ApplyRefSetST
+import LeanObjectModelTests.RefSTApply
 import LeanObjectModelTests.OwnApply
 import LeanObjectModelTests.OwnForce
 import LeanObjectModelTests.OwnForceShared
