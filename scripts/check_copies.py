@@ -16,7 +16,9 @@ lift chain over a rely step (`MarkSegmentR`, `MarkFailSegmentR`, `ILiftsR`,
 restates the `…P` definitions of LeanObjectModel/CallLiftI.lean, its
 parameter `R : RelyStep` standing for `OtherStepP A Ψ Q P hf` (its binder
 removed, then `R` renamed); a definition by equations is compared as its
-equations, in order, one part. No copy may name a rename's target itself
+equations, in order, one part. A declaration ends at the next line at column 0, which
+must start a known command (`NEXT_CMD`): a continuation there (`where`, `termination_by`,
+a constructor `|`, ...) would not be compared, and is refused. No copy may name a rename's target itself
 (`Prim` in a constructor of `PrimX`), since it would then be compared as if it
 named the rename's source. Lean does not
 see that they are copies, so a change to a legacy relation would leave its
@@ -192,6 +194,17 @@ FIELD = re.compile(r"^  ([A-Za-z_][A-Za-z0-9_'!?]*)\s*(?=[:({\[⦃])", re.M)
 ARM = re.compile(r"^  \| ([A-Za-z_][A-Za-z0-9_'!?]*)", re.M)
 
 
+# the commands that can follow a copied declaration at column 0 (comments are
+# blanked first); anything else at column 0 continues the declaration
+NEXT_CMD = re.compile(
+    r"(theorem|lemma|def|abbrev|structure|inductive|class|instance|example|"
+    r"attribute|public|private|protected|noncomputable|section|namespace|end|"
+    r"variable|open|set_option|universe|mutual|macro|syntax|local|scoped|unsafe|"
+    r"partial|deriving|opaque|axiom|initialize|builtin_initialize|notation|"
+    r"infix|infixl|infixr|prefix|postfix|elab|macro_rules|export|omit|include)\b"
+    r"|@\[|#")
+
+
 def find_decl(text, name, kind):
     """The declaration `name` of `kind` in `text` (comments blanked):
     from its keyword to the next line at column 0 that is not blank."""
@@ -206,12 +219,14 @@ def find_decl(text, name, kind):
     for nl in re.finditer(r'\n(?=\S)', text[m.end():]):
         end = m.end() + nl.start() + 1
         break
-    # a suffix at column 0 (`where`, `termination_by`, `decreasing_by`) belongs
-    # to the declaration and can change how it elaborates: not compared, so
-    # refused
-    suf = re.match(r'(where|termination_by|decreasing_by)\b', text[end:])
-    if suf:
-        raise ValueError(f'{name}: a `{suf.group(1)}` suffix at column 0, not compared')
+    # the line ending the declaration must start a new command: anything else at
+    # column 0 (`where`, `termination_by`, `decreasing_by`, `inductive_fixpoint`,
+    # a constructor `|`, ...) continues it, would not be compared, and is refused
+    nxt = text[end:].split('\n', 1)[0]
+    if end < len(text) and not NEXT_CMD.match(nxt):
+        raise ValueError(f'{name}: the line after it at column 0 does not start a known '
+                         f'command (a continuation, not compared): `{nxt.strip()[:60]}`; '
+                         f'if it is a new command, add its keyword to NEXT_CMD')
     return text[start:end]
 
 
@@ -573,9 +588,17 @@ def self_test(root):
          sub(_RB, 'def MarkFailSegmentR (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (R : RelyStep) (w : Nat)',
              'def MarkFailSegmentR (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (R : RelyStep) (hf : Nat → Nat) (w : Nat)')),
         ('a suffix at column 0 after a copy by equations (IEnvStepsR)',
-         'IEnvStepsR: a `termination_by` suffix',
+         'IEnvStepsR: the line after it at column 0 does not start a known command',
          sub(_RB, '        IEnvStepsR A Ψ Q₀ Q P hf R (σ.liftIn [] t σ.g.raw σ.g.resv) t evs\n',
              '        IEnvStepsR A Ψ Q₀ Q P hf R (σ.liftIn [] t σ.g.raw σ.g.resv) t evs\ntermination_by σ s evs => evs.length\n')),
+        ('an `inductive_fixpoint` at column 0 after a copy by equations (IEnvStepsR)',
+         'IEnvStepsR: the line after it at column 0 does not start a known command',
+         sub(_RB, '        IEnvStepsR A Ψ Q₀ Q P hf R (σ.liftIn [] t σ.g.raw σ.g.resv) t evs\n',
+             '        IEnvStepsR A Ψ Q₀ Q P hf R (σ.liftIn [] t σ.g.raw σ.g.resv) t evs\ninductive_fixpoint\n')),
+        ('a constructor at column 0 after a copied inductive (ILiftTraceR)',
+         'ILiftTraceR: the line after it at column 0 does not start a known command',
+         sub(_RB, '      ILiftTraceR A Ψ Q₀ Q P hf R σ s (.env V rd :: evs) τ\n',
+             '      ILiftTraceR A Ψ Q₀ Q P hf R σ s (.env V rd :: evs) τ\n| extra (σ : RunState) (s : CallState) : ILiftTraceR A Ψ Q₀ Q P hf R σ s [] σ\n')),
         ('a stale TRUST row of a rely copy', 'no row for ILiftsR.<header>',
          sub('docs/TRUST.md', '| `ILiftsR` | `<header>` |', '| `ILiftsRX` | `<header>` |')),
         ('a copy naming its legacy relation, no parameter (PrimX, a constructor\'s result)',
