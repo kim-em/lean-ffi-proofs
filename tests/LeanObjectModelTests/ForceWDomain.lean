@@ -942,9 +942,10 @@ the step is a `CallStep.init` (`iS_init`) that `LiftStepOK` refuses
 
 The example is pointwise only. It shows `LiftStepOK` refusing the step,
 but builds no lifted state meeting `CallStep.liftInitOp`'s premises.
-That full witness is LIFTSTEP-INIT's named acceptance test: a
-`κ.liftIn` meeting `Laid` and `TokensOK` at which `LiftStepOK` fails on
-the same step. The clause is conservative, and LIFTSTEP-INIT closes this
+That full witness is LIFTSTEP-INIT's named acceptance test: a `κ`, `K`,
+`R` and `Rv` meeting every premise of `CallStep.liftInitOp` for the same
+step (`κ.g.CallIdle`, the call's raw tokens in `R` and reserved ones in
+`Rv`, `Laid`, `TokensOK`), at which `LiftStepOK` fails on that step. The clause is conservative, and LIFTSTEP-INIT closes this
 gap. -/
 
 def iV : AllocView := ⟨.ofList hl₁, [(0x200, 8)], []⟩
