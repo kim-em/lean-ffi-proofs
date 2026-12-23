@@ -330,7 +330,7 @@ def t₃ : CallState := ⟨V₄, rd₄, fun q => t₂.held q - if q = 0x100 then
 
 /-- The code's events: the mark of `v` (returning at once), the exchange,
 the two drops. -/
-def rEvents : List CallEvent := [.mark 0x80 [] V₁ rd₁, .refSwap 0x100 t₁, .own t₂, .own t₃]
+def rEvents : List CallEvent := [.mark 0x80 [] V₁ rd₁, .refSwap .swap 0x100 t₁, .own t₂, .own t₃]
 
 def rIo : ICallObs := ⟨rEvents, none⟩
 
@@ -394,9 +394,9 @@ theorem swapWrites : WritesOnly rd₁ rd₂ 0x100 (gO (-2) 0x40).extent := fun x
 
 /-- **`Ref.set g v` on the multi-threaded `g`: the contract's exchange**
 of `w` for `v`, `v` shared (what its mark returns). -/
-theorem swapEffect : RefSwapEffect A (fun _ => False) (CallState.entry rxs V₁ rd₁) 0x100 t₁ :=
+theorem swapEffect : RefSwapEffect A (fun _ => False) .swap (CallState.entry rxs V₁ rd₁) 0x100 t₁ :=
   ⟨gO (-2) 0x40, 16, 0x40, 0x80, rd₂, .root (.inl (show 0 < argRefs rxs 0x100 by decide)), rfl, rfl,
-    by decide, by decide, by decide, .inr ⟨wO (-1), rfl, by decide⟩, fun q => by
+    ⟨by decide, by decide⟩, .inl ⟨by decide, .inr (.inr ⟨wO (-1), rfl, by decide⟩)⟩, fun q => by
       show (ObjBody.sealed .ref 16 [0x80]).refs.count q ≤ argRefs rxs q
       rw [refs_g80]
       by_cases h : q = 0x80
@@ -488,7 +488,7 @@ theorem rLifts {Ψ : RetPolicy} {hf : Nat → Nat} {κ : RunState} {E : RuntimeE
   obtain rfl := rSeg_fast hV hmk hS
   refine ⟨fun _ _ h => (by cases h), ?_⟩
   dsimp only [IRestartsP]
-  refine ⟨fun h => h, fun _ h => h.elim, fun o b ho hb => ?_,
+  refine ⟨fun h => h, fun _ h => h.elim, fun o b ho hb => ⟨fun _ => ⟨?_, fun e => nomatch e⟩, fun h => ?_⟩,
     fun hd₁ _ _ hA₁ => ⟨fun _ _ _ => ?_, fun _ _ _ _ _ _ _ _ _ _ => ⟨GState.callIdle_nil hmk, hK _ rfl⟩⟩⟩
   · rw [hV, show V₁.heap 0x100 = some (gO (-2) 0x40) from rfl] at ho
     cases ho
@@ -505,6 +505,8 @@ theorem rLifts {Ψ : RetPolicy} {hf : Nat → Nat} {κ : RunState} {E : RuntimeE
     · rcases List.mem_cons.mp hm with e | hm
       · cases e; exact hP.elim
       · exact (hΨ P R hm a hP).elim
+  · rw [hV, show V₁.heap 0x100 = some (gO (-2) 0x40) from rfl] at ho
+    cases ho; exact absurd h (by decide)
   · refine ⟨hd₁.callReads_of_at hA₁ (fun _ h => h.elim), fun c _ o ho _ => ?_, fun _ h => h.elim,
       fun _ _ h => h.elim, fun c o ho => ?_⟩
     · rw [show t₁.view.heap = V₂.heap from rfl, V₂_heap] at ho
@@ -727,6 +729,16 @@ theorem rSwapOK {Ψ : RetPolicy} {hf : Nat → Nat} {κ : RunState}
     · cases e; exact hP.elim
     · exact (hΨ P R hm a hP).elim
 
+/-- The exchange's domain (`RefSwapDom`): on the atomic path, `g` at a
+multi-threaded count, `RefSwapOK` (`rSwapOK`), a swap asking nothing of
+get windows. -/
+theorem rSwapDom {Ψ : RetPolicy} {hf : Nat → Nat} {κ : RunState}
+    (hΨ : ∀ P R, (P, R) ∈ Ψ → ∀ a, ¬ P a) (hV : κ.g.V = V₁) (hmk : κ.g.marks = [])
+    (hpend : κ.g.pend = []) (auth : Nat → Nat) : RefSwapDom Ψ tQ hf auth κ .swap 0x100 t₁ :=
+  fun o b ho hb => ⟨fun _ => ⟨rSwapOK hΨ hV hmk hpend o b ho hb, fun e => nomatch e⟩, fun h => by
+    rw [hV, show V₁.heap 0x100 = some (gO (-2) 0x40) from rfl] at ho
+    cases ho; exact absurd h (by decide)⟩
+
 /-- `w` freed: the heap after the call's drop of it at `-1`. -/
 def H₅ : LeanHeap := fun c => if c = 0x40 then none else V₃.heap c
 
@@ -807,7 +819,7 @@ def t₃e : CallState := ⟨V₆, rd₆, fun q => t₂e.held q - if q = 0x100 th
 /-- The code's events: the mark, the exchange, the other thread's
 release of `w`, the two drops. -/
 def rEventsE : List CallEvent :=
-  [.mark 0x80 [] V₁ rd₁, .refSwap 0x100 t₁, .env V₃ rd₃, .own t₂e, .own t₃e]
+  [.mark 0x80 [] V₁ rd₁, .refSwap .swap 0x100 t₁, .env V₃ rd₃, .own t₂e, .own t₃e]
 
 def rIoE : ICallObs := ⟨rEventsE, none⟩
 
@@ -860,7 +872,7 @@ theorem rLiftsE {Ψ : RetPolicy} {hf : Nat → Nat} {κ : RunState} {E : Runtime
   obtain rfl := rSeg_fast hV hmk hS
   refine ⟨fun _ _ h => (by cases h), ?_⟩
   dsimp only [IRestartsP]
-  refine ⟨fun h => h, fun _ h => h.elim, rSwapOK hΨ hV hmk hpend,
+  refine ⟨fun h => h, fun _ h => h.elim, rSwapDom hΨ hV hmk hpend _,
     fun _ _ _ _ => ⟨fun _ _ h => (by cases h), fun c p σ' hO hV' _ hd' _ _ hA' => ⟨fun _ _ _ =>
       ⟨hd'.callReads_of_at hA' (fun _ h => h.elim), rStorage V₃_heap rfl,
         fun _ h => h.elim, fun _ _ h => h.elim, fun c o ho => ?_⟩,
