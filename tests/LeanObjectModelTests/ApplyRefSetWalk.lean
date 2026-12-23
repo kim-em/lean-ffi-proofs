@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.ApplyRefSet
+import LeanObjectModelTests.RefSwapSupport
 
 /-!
 # `Ref.set` through `lean_apply_2` with a walking mark (`ApplyRefSetWalk.lean`)
@@ -445,20 +446,12 @@ theorem rLifts {Ψ : RetPolicy} {hf : Nat → Nat} {κ : RunState} {E : RuntimeE
     cases ho
     rw [show t₁.view.heap 0x100 = some (gO (-2) 0x80) by show V₂.heap 0x100 = _; rw [V₂_heap]; rfl] at hb
     cases hb
-    refine ⟨⟨16, [0x40], rfl⟩, by decide, fun y z hy hr => ?_, fun P R hm a _ hP => ?_,
-      hdτ.refSwap_notLender ho' rfl _⟩
-    · rw [refs_g80] at hy
-      obtain rfl := List.mem_singleton.mp (List.count_pos_iff.mp hy)
-      obtain rfl := ownedReach_leaf (fun o ho => by
-        rw [hVτ, show Vm.heap 0x80 = some (wO (-1)) by rw [Vm_heap]; rfl] at ho
-        cases ho; rfl) hr
-      exact ⟨wO (-1), by rw [hVτ, Vm_heap]; rfl, by decide,
+    refine RefSwapSupport.refSwapOK_word (by decide) (fun _ h => h) hΨ
+      (RefSwapSupport.reach_leaf (ov := wO (-1)) (by rw [hVτ, Vm_heap]; rfl) (by decide) (by decide)
         (hdτ.callAccessible_unmarked hτi (.root (.inl (by
           rw [hAτ.mine]
-          exact Nat.lt_of_lt_of_le (show 0 < argRefs rxs 0x80 by decide) (Nat.le_add_right _ _))))).1⟩
-    · rcases List.mem_cons.mp hm with e | hm
-      · cases e; exact hP.elim
-      · exact (hΨ P R hm a hP).elim
+          exact Nat.lt_of_lt_of_le (show 0 < argRefs rxs 0x80 by decide) (Nat.le_add_right _ _))))).1)
+      (hdτ.refSwap_notLender ho' rfl _)
   · rw [hVτ, show Vm.heap 0x100 = some (gO (-2) 0x40) by rw [Vm_heap]; rfl] at ho
     cases ho; exact absurd h (by decide)
   · refine ⟨hd₁.callReads_of_at hA₁ (fun _ h => h.elim), fun c _ o ho _ => ?_, fun _ h => h.elim,
@@ -964,20 +957,12 @@ theorem rLifts {Ψ : RetPolicy} {hf : Nat → Nat} {κ : RunState} {E : RuntimeE
     cases ho
     rw [show t₁.view.heap 0x100 = some (gO (-2) 0x80) by show V₂.heap 0x100 = _; rw [V₂_heap]; rfl] at hb
     cases hb
-    refine ⟨⟨16, [0x40], rfl⟩, by decide, fun y z hy hr => ?_, fun P R hm a _ hP => ?_,
-      fun _ => hS.pendOff (fun _ h => h) (fun _ h h' => (h' h).elim) hd hxg hAg hDg⟩
-    · rw [refs_g80] at hy
-      obtain rfl := List.mem_singleton.mp (List.count_pos_iff.mp hy)
-      obtain rfl := ownedReach_leaf (fun o ho => by
-        rw [hVτ, show Vm.heap 0x80 = some (wO (-1)) by rw [Vm_heap]; rfl] at ho
-        cases ho; rfl) hr
-      exact ⟨wO (-1), by rw [hVτ, Vm_heap]; rfl, by decide,
+    refine RefSwapSupport.refSwapOK_word (by decide) (fun _ h => h) hΨ
+      (RefSwapSupport.reach_leaf (ov := wO (-1)) (by rw [hVτ, Vm_heap]; rfl) (by decide) (by decide)
         (hdτ.callAccessible_unmarked hτi (.root (.inl (by
           rw [hAτ.mine]
-          exact Nat.lt_of_lt_of_le (show 0 < argRefs rxs 0x80 by decide) (Nat.le_add_right _ _))))).1⟩
-    · rcases List.mem_cons.mp hm with e | hm
-      · cases e; exact hP.elim
-      · exact (hΨ P R hm a hP).elim
+          exact Nat.lt_of_lt_of_le (show 0 < argRefs rxs 0x80 by decide) (Nat.le_add_right _ _))))).1)
+      (fun _ => hS.pendOff (fun _ h => h) (fun _ h h' => (h' h).elim) hd hxg hAg hDg)
   · rw [hVτ, show Vm.heap 0x100 = some (gO (-2) 0x40) by rw [Vm_heap]; rfl] at ho
     cases ho; exact absurd h (by decide)
   · refine ⟨hd₁.callReads_of_at hA₁ (fun _ h => h.elim), fun c _ o ho _ => ?_, fun _ h => h.elim,

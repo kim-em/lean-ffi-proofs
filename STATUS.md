@@ -2569,7 +2569,13 @@ and its exit are on main.
     `ThunkForce.ownRunLent` for a return leaving the thunk unshared, the
     claim and store `OwnStepM.thunkClaimLent`,
     `OwnStepM.thunkValueLent`; tests
-    `tests/LeanObjectModelTests/OwnForceLent.lean`). For a thunk borrowed from a
+    `tests/LeanObjectModelTests/OwnForceLent.lean`: the walk's root
+    allocated and returned, the ref escape itself, `p := ctor [t]`
+    marked and stored into a captured multi-threaded ref, `t` returned,
+    and an exclusive capture updated in place before the walk that
+    shares it, the ref exchange's obligations from
+    `tests/LeanObjectModelTests/RefSwapSupport.lean`, shared with
+    `ApplyRefSetWalk.lean`). For a thunk borrowed from a
     field the code's own sharing is proved (REFST-BORROW-FORCE,
     `ThunkForce.ownRunFieldShared`: the code's marking a marking
     segment of its lifted run). A spawned
