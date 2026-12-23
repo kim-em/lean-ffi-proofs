@@ -55,6 +55,7 @@ import LeanObjectModelTests.OwnedFootprint
 import LeanObjectModelTests.OwnRuns
 import LeanObjectModelTests.OwnNest
 import LeanObjectModelTests.MarkSplit
+import LeanObjectModelTests.MarkTodo
 import LeanObjectModelTests.MarkEvent
 import LeanObjectModelTests.MarkSpill
 import LeanObjectModelTests.EnvStepP
