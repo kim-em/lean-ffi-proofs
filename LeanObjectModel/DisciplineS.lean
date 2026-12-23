@@ -285,4 +285,89 @@ theorem DisciplineS.iff_nil {Q P : Nat → Prop} {hf : Nat → Nat} {s : RunStat
       threadLocal := RunState.threadLocalS_nil.mpr h.threadLocal
       writerStale := fun _ _ hw => absurd hw List.not_mem_nil }
 
+
+/-! ### `DisciplineS` through OP3-2a's ghost forms
+
+`AccessibleS` is `AccessibleX` at the call's writers' parks
+(`X = callPark (· ∈ W)`), and `ThreadLocalS` is `ThreadLocalX` at those
+parks and the call's writers' roots (`ρ`): the preservation lemmas of
+RelySteps.lean's `…X` forms serve `DisciplineS` with these instances. -/
+
+theorem AccessibleS.iff_X {hf : Nat → Nat} {W : List Nat} {s : RunState} {x : Nat} :
+    AccessibleS hf W s x ↔ AccessibleX hf (s.g.callPark (· ∈ W)) s x := Iff.rfl
+
+/-- What the call reaches, its writers' reach included, is `CallAccessibleR`
+at the call's writers' roots. -/
+theorem CallAccessibleR.iff_writers {hf : Nat → Nat} {W : List Nat} {s : RunState} {x : Nat} :
+    CallAccessibleR hf (fun r => ∃ w ∈ s.g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r) s x ↔
+      (CallAccessible hf s x ∨ ∃ w ∈ s.g.writers, w.dst ∈ W ∧ s.g.OpReach (.writer w) x) := by
+  constructor
+  · intro h
+    rcases OwnedReach.or_roots h with h | h
+    · exact .inl h
+    · obtain ⟨r, ⟨w, hw, hW, hr⟩, h'⟩ := h.exists_root
+      exact .inr ⟨w, hw, hW, h'.trans_roots fun _ e => .root (e ▸ hr)⟩
+  · rintro (h | ⟨w, hw, hW, h⟩)
+    · exact CallAccessibleR.of_call h
+    · exact h.trans_roots fun r hr => .root (.inr ⟨w, hw, hW, hr⟩)
+
+theorem RunState.threadLocalS_iff_X {hf : Nat → Nat} {W : List Nat} {s : RunState} :
+    s.ThreadLocalS hf W ↔ s.ThreadLocalX hf (s.g.callPark (· ∈ W))
+      (fun r => ∃ w ∈ s.g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r) :=
+  ⟨fun h x o hx ho hu => h x o (CallAccessibleR.iff_writers.1 hx) ho hu,
+    fun h x o hx ho hu => h x o (CallAccessibleR.iff_writers.2 hx) ho hu⟩
+
+/-- A `DisciplineS` state's `DisciplineB` fields. -/
+theorem DisciplineS.toB {Q P : Nat → Prop} {hf : Nat → Nat} {W : List Nat} {s : RunState}
+    (hd : DisciplineS Q P hf W s) : DisciplineB Q P hf s :=
+  ⟨hd.inv, hd.markHeld_le, hd.committed, hd.present, hd.notDeleting, hd.retained, hd.staleSource,
+    hd.deletions, hd.tokens, hd.reserved, hd.marked, hd.reservedLive, hd.disjoint, hd.reservedPrivate,
+    hd.markedShared, hd.pendingEdge, hd.markedHidden, hd.callParked, hd.callMark, hd.callOne, hd.pendWF,
+    hd.pendPublic, hd.ledgerWF, hd.winNotQ, hd.sharedClosed⟩
+
+/-- `DisciplineS.owned` as OP3-2a's `owned` at `X = callPark (· ∈ W)`. -/
+theorem DisciplineS.ownedX {Q P : Nat → Prop} {hf : Nat → Nat} {W : List Nat} {s : RunState}
+    (hd : DisciplineS Q P hf W s) :
+    ∀ a o, Q a → s.g.V.heap a = some o → isUnshared o.1.rc = true →
+      ¬ AccessibleX hf (s.g.callPark (· ∈ W)) s a ∧ ¬ DelAccess s a :=
+  hd.owned
+
+/-- `DisciplineS.threadLocal` as OP3-2a's `ThreadLocalX`. -/
+theorem DisciplineS.threadLocalX {Q P : Nat → Prop} {hf : Nat → Nat} {W : List Nat} {s : RunState}
+    (hd : DisciplineS Q P hf W s) : s.ThreadLocalX hf (s.g.callPark (· ∈ W))
+      (fun r => ∃ w ∈ s.g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r) :=
+  RunState.threadLocalS_iff_X.1 hd.threadLocal
+
+/-- A `DisciplineS` state from its `DisciplineB` fields, `owned` and
+`threadLocal` in OP3-2a's ghost forms, and `writerStale`. -/
+theorem DisciplineS.ofB {Q P : Nat → Prop} {hf : Nat → Nat} {W : List Nat} {s : RunState}
+    (hd : DisciplineB Q P hf s)
+    (hown : ∀ a o, Q a → s.g.V.heap a = some o → isUnshared o.1.rc = true →
+      ¬ AccessibleX hf (s.g.callPark (· ∈ W)) s a ∧ ¬ DelAccess s a)
+    (htl : s.ThreadLocalX hf (s.g.callPark (· ∈ W))
+      (fun r => ∃ w ∈ s.g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r))
+    (hws : ∀ w ∈ s.g.writers, w.dst ∈ W → ∀ y, s.g.OpReach (.writer w) y →
+      ∀ x, 0 < s.g.L.count (.stale y x) → y ∈ s.g.D) : DisciplineS Q P hf W s :=
+  ⟨hd.inv, hd.markHeld_le, hd.committed, hd.present, hd.notDeleting, hd.retained, hown, hd.staleSource,
+    hd.deletions, hd.tokens, hd.reserved, hd.marked, hd.reservedLive, hd.disjoint, hd.reservedPrivate,
+    hd.markedShared, hd.pendingEdge, hd.markedHidden, hd.callParked, hd.callMark, hd.callOne, hd.pendWF,
+    hd.pendPublic, hd.ledgerWF, hd.winNotQ, hd.sharedClosed, RunState.threadLocalS_iff_X.2 htl, hws⟩
+
+/-- The ghost forms depend on the state's writers alone: kept by a step
+keeping the call's writers. -/
+theorem GState.callPark_congr {g g' : GState} {W : List Nat}
+    (h : g'.writers.filter (fun w => decide (w.dst ∈ W)) = g.writers.filter (fun w => decide (w.dst ∈ W)))
+    (q : Nat) : g'.callPark (· ∈ W) q = g.callPark (· ∈ W) q := by
+  unfold GState.callPark; rw [h]
+
+theorem GState.writerRoot_congr {g g' : GState} {W : List Nat}
+    (h : g'.writers.filter (fun w => decide (w.dst ∈ W)) = g.writers.filter (fun w => decide (w.dst ∈ W)))
+    (r : Nat) : (∃ w ∈ g'.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r) ↔
+      (∃ w ∈ g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r) := by
+  have key : ∀ l : List EdgeWriter, (∃ w ∈ l, w.dst ∈ W ∧ (PendingOp.writer w).Root r) ↔
+      ∃ w ∈ l.filter (fun w => decide (w.dst ∈ W)), (PendingOp.writer w).Root r := fun l => by
+    simp only [List.mem_filter, decide_eq_true_eq]
+    exact ⟨fun ⟨w, hw, hW, hr⟩ => ⟨w, ⟨hw, hW⟩, hr⟩, fun ⟨w, ⟨hw, hW⟩, hr⟩ => ⟨w, hw, hW, hr⟩⟩
+  rw [key, key, h]
+
 end LeanObjectModel
