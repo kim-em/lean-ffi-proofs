@@ -26,7 +26,12 @@ Non-vacuity of the contract's mark and ref exchange events (`IRun.mark`,
   check);
 - `Ref.set` of a scalar on a multi-threaded ref is a contract exchange
   (`RefSwapEffect`), and the call's own exchange of a ref its caller
-  retains, under `RefSwapOK`, is an own step (`OwnStepM.refx`).
+  retains, under `RefSwapOK`, is an own step (`OwnStepM.refx`);
+- a code whose sequential observation is that exchange (`SwapSeq`):
+  its observation `ICallObs.SeqX` and not `ICallObs.Seq`, the code legal
+  among other threads (`CodeSpec.LegalI`) and not under that clause read
+  with `Seq`, its run the one `ILiftsAt.codeRunSeq` builds, and the
+  allocator premise (`AllocServesE`) serving after the exchange.
 The application-level `Ref.set` (mark, exchange, drop) is A3d's.
 -/
 
@@ -559,5 +564,185 @@ example {E : RuntimeEnv A} : ILifts A [] QS QS hf G Fin σ cs [.refSwap 0x100 t]
   exact swapOK
 
 end SwapLift
+
+/-! ## A code whose sequential observation exchanges a ref
+
+The exchange of `SwapLift` as a code's whole execution: called with `v`,
+it stores `v` in the global ref `g` (`Ref.set g v` on the
+multi-threaded ref, the atomic path of `lean_st_ref_swap`) and returns
+the scalar `1`. Its sequential observation is `[.refSwap 0x100 t]`,
+sequential with its exchanges admitted (`ICallObs.SeqX`) and not
+exchange-free (`ICallObs.Seq`): it is legal among other threads
+(`CodeSpec.LegalI`, whose first clause reads `SeqX`), not under that
+clause read with `Seq`, and its run is the one `ILiftsAt.codeRunSeq`
+builds from the observation alone. The allocator premise over events
+(`AllocServesE`) ranges over its exchanging prefix. -/
+
+namespace SwapSeq
+
+open SwapLift
+open LeanObjectModelTests.RelySteps.RefSwapRetained (g₀ hf V₀ swapOK)
+open LeanObjectModelTests.RelySteps.RefSet (g₁)
+
+/-- The code: from `[v]` at `V₀`, exchange `g`'s scalar for `v` and
+return `1`. -/
+def swapSpec : CodeSpec where
+  Pre _ _ _ := True
+  Exec args V rd io
+    | .ok (r, V', rd') => args = [0x80] ∧ V = V₀ ∧ rd = readerOf lS ∧
+        io = ⟨[.refSwap 0x100 t], none⟩ ∧ r = 1 ∧ V' = t.view ∧ rd' = t.bytes
+    | .abort => False
+  globals := G
+
+theorem entry_eq : CallState.entry [0x80] V₀ (readerOf lS) = SwapLift.cs := by
+  have : argRefs [0x80] = mine₀ := funext fun q => by
+    unfold argRefs mine₀
+    by_cases h : q = 0x80
+    · subst h; decide
+    · have : ([0x80] : List Nat).count q = 0 := List.count_eq_zero.mpr (by simpa using h)
+      simp [h, this]
+  simp [CallState.entry, SwapLift.cs, this]
+
+theorem t_held : t.held = resultRefs 1 := funext fun q => by
+  show mine₀ q + g₀.2.refs.count q - (ObjBody.sealed .ref 16 [0x80]).refs.count q = resultRefs 1 q
+  rw [show g₀.2.refs = [] by decide, show ObjBody.refs (.sealed .ref 16 [0x80]) = [0x80] by decide]
+  unfold mine₀ resultRefs
+  by_cases h : q = 0x80
+  · subst h; decide
+  · have : ([0x80] : List Nat).count q = 0 := List.count_eq_zero.mpr (by simpa using h)
+    simp [h, this, show IsScalar 1 by decide]
+
+/-- The observation is sequential with its exchanges admitted. -/
+theorem obs_seqX : ICallObs.SeqX ⟨[.refSwap 0x100 t], none⟩ SwapLift.cs :=
+  ⟨trivial, fun _ h => nomatch h⟩
+
+/-- It is not exchange-free. -/
+theorem obs_not_seq : ¬ ICallObs.Seq ⟨[.refSwap 0x100 t], none⟩ SwapLift.cs := fun h => h.1
+
+/-- **Legal among other threads** (`CodeSpec.LegalI`): its execution the
+one among other threads, its observation `SeqX`; its run the exchange
+(`IRun.refSwap`), ending holding nothing, demanding nothing. -/
+theorem swap_legalI (E : RuntimeEnv A) : swapSpec.LegalI E [0x80] V₀ (readerOf lS) := by
+  refine ⟨fun io out hx => ?_, fun io out hx => ?_⟩
+  · cases out with
+    | abort => exact hx.elim
+    | ok r =>
+      obtain ⟨r, V', rd'⟩ := r
+      have hio : io = ⟨[.refSwap 0x100 t], none⟩ := hx.2.2.2.1
+      subst hio
+      exact ⟨hx, entry_eq ▸ obs_seqX⟩
+  · cases out with
+    | abort => exact hx.elim
+    | ok r =>
+      obtain ⟨r, V', rd'⟩ := r
+      obtain ⟨-, -, -, rfl, rfl, rfl, rfl⟩ := hx
+      have hrun : IRun E G (CallState.entry [0x80] V₀ (readerOf lS)) [.refSwap 0x100 t] t := by
+        rw [entry_eq]; exact .refSwap effect (.nil _)
+      refine ⟨⟨by decide, rfl, t, hrun, rfl, rfl, t_held, rfl, rfl⟩, ?_⟩
+      simp [ICallObs.demand, ICallObs.requests, CallEvent.requests, CallEvent.request]
+
+/-- **Not legal with `LegalI`'s first clause read with `Seq`**: the
+clause as it read before the exchanges were admitted fails for this
+code. -/
+theorem swap_not_legal_seq : ¬ ∀ io out, swapSpec.Exec [0x80] V₀ (readerOf lS) io out →
+    swapSpec.ExecI [0x80] V₀ (readerOf lS) io out ∧ io.Seq (CallState.entry [0x80] V₀ (readerOf lS)) :=
+  fun h => by
+    have := (h ⟨[.refSwap 0x100 t], none⟩ (.ok (1, t.view, t.bytes))
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩).2
+    rw [entry_eq] at this
+    exact obs_not_seq this
+
+/-- At the end the ref holds `v`. -/
+def P : Nat → RunState → Prop := fun _ τ => τ.g.V.heap 0x100 = some (g₀.1, g₁.2)
+
+/-- **The code's contract among other threads at `σ`** (`ILiftsAt`): its
+one execution's run lifts (`IRun.iLifts`, `IRestarts`' ref-exchange
+case, `RefSwapOK` the caller's retaining of `g`, `swapOK`). -/
+theorem swap_iLiftsAt (E : RuntimeEnv A) : ILiftsAt A [] QS QS hf E σ swapSpec [0x80] V₀ (readerOf lS) P := by
+  intro _ _ _ _ _ _ _ _ _
+  refine ⟨swap_legalI E, fun io r V₂ rd₂ hex => ?_⟩
+  obtain ⟨-, -, -, rfl, rfl, rfl, rfl⟩ := hex
+  rw [entry_eq]
+  have hA : σ.At SwapLift.cs :=
+    ⟨rfl, rfl, rfl, fun _ => by simp [σ, SwapLift.cs], (fun _ h => nomatch h), (fun _ h => nomatch h),
+      List.nodup_nil⟩
+  have ht : σ.g.TokensOK := by
+    refine ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ?_⟩
+    simp [σ, V₀] at hb
+  have hrun : IRun E G SwapLift.cs [.refSwap 0x100 t] t := .refSwap effect (.nil _)
+  refine hrun.iLifts (Ψ := []) (fun _ h => h) hA discipline (RunState.Laid.of_laid wf.laid) ht
+    (fun _ => GState.callIdle_nil rfl) (fun _ _ h => nomatch h) (fun _ _ h => nomatch h)
+    ⟨(by decide), fun g hg => .inl (by subst hg; decide), fun o b ho hb => ?_,
+      fun _ _ _ _ => ⟨(fun _ _ h => nomatch h), GState.callIdle_nil rfl, by
+        show (t.view.heap 0x100) = _; simp [t, LeanHeap.set]⟩⟩
+  have : o = g₀ := by
+    have : σ.g.V.heap 0x100 = some g₀ := rfl
+    rw [this] at ho; cases ho; rfl
+  subst this
+  have : b = g₁.2 := by
+    simp [t, LeanHeap.set] at hb; exact hb.symm
+  subst this
+  exact swapOK
+
+/-- **The code's run from its sequential observation**
+(`ILiftsAt.codeRunSeq`, its observation `SeqX`): the call's own steps
+alone from `σ`, ending at the exchange's view and bytes, holding
+nothing, `g` holding `v`. -/
+theorem swap_codeRunSeq (E : RuntimeEnv A) :
+    ∃ c p τ, GRun (OwnStepM A [] QS QS hf) (fun _ _ _ _ => False) c p σ τ ∧
+      τ.g.V = t.view ∧ τ.g.rd = t.bytes ∧ τ.mine = resultRefs 1 ∧ (∀ b, ¬ τ.mineTok b) ∧
+      τ.g.CallIdle ∧ τ.g.V.heap 0x100 = some (g₀.1, g₁.2) := by
+  have hm : σ.mine = argRefs [0x80] := by
+    have := congrArg CallState.held entry_eq; exact this.symm
+  have ht : σ.g.TokensOK := by
+    refine ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ?_⟩
+    simp [σ, V₀] at hb
+  exact ILiftsAt.codeRunSeq (fun _ h => h) (fun _ h h' => absurd h h') (swap_iLiftsAt E) discipline
+    (RunState.Laid.of_laid wf.laid) ht (GState.callIdle_nil rfl) rfl rfl hm (fun _ h => h) trivial
+    ⟨[.refSwap 0x100 t], none⟩ 1 t.view t.bytes ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    (entry_eq ▸ obs_seqX)
+
+/-- The exchanging prefix is a run of the contract, sequential with its
+exchanges admitted: in `AllocServesE`'s domain. -/
+theorem swap_prefix : ∃ u, IRun (.anyRoom A) G SwapLift.cs [.refSwap 0x100 t] u ∧
+    CallEvent.SeqX SwapLift.cs [.refSwap 0x100 t] :=
+  ⟨t, .refSwap effect (.nil _), trivial⟩
+
+/-- The exchange's prefix is reachable under every allocator: it grants
+and reserves nothing. -/
+theorem swap_reaches (M : AllocRel) : M.Reaches SwapLift.cs [] (CallEvent.states SwapLift.cs [.refSwap 0x100 t]) :=
+  ⟨fun _ h => by simp [CallEvent.next, CallState.grant, SwapLift.cs, t] at h,
+    fun _ h => by simp [CallEvent.next, CallState.reservation, SwapLift.cs, t] at h, trivial⟩
+
+/-- **The allocator premise serves after the exchange**: an allocator
+meeting `AllocServesE` at the entry, with room for `B` bytes, refuses no
+positive request of at most `B` bytes after the call's exchange of `g`.
+Over `Seq`-prefixes alone the premise would promise nothing here. -/
+theorem allocServesE_swap {M : AllocRel} {B n : Nat} (hA : AllocServesE A SwapLift.cs G B M)
+    (hroom : V₀.Room A B) (hn : 0 < n) (hle : align8 n ≤ B) :
+    ¬ M [t] n none := by
+  have := hA hroom [.refSwap 0x100 t] n swap_prefix (swap_reaches M) hn (by
+    simpa [CallEvent.requests, CallEvent.request] using hle)
+  simpa [CallEvent.states, CallEvent.next] using this
+
+/-- The exchanging prefix is not exchange-free: outside the domain of
+the premise read over `CallEvent.Seq`. -/
+theorem swap_prefix_not_seq : ¬ CallEvent.Seq SwapLift.cs [.refSwap 0x100 t] := id
+
+/-- The entry has room for a 16-byte block. -/
+theorem room : V₀.Room A 16 := by
+  refine .inr ⟨0x1000, by decide, fun q _ h => show q < 2 ^ 48 by omega,
+    ⟨by decide, show 0x1000 + 16 ≤ 2 ^ 48 by decide, by decide, fun a o ho => ?_,
+      fun b hb => by simp [V₀] at hb, fun b hb => ?_⟩⟩
+  · rcases V₀_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact .inr (by decide)
+  · simp only [V₀, List.mem_cons, List.not_mem_nil, or_false] at hb
+    rcases hb with rfl | rfl | rfl <;> exact .inr (by decide)
+
+/-- An allocator meeting `AllocServesE` at the entry, with its 16 bytes
+of room, grants an 8-byte request after the exchange. -/
+example {M : AllocRel} (hA : AllocServesE A SwapLift.cs G 16 M) : ¬ M [t] 8 none :=
+  allocServesE_swap hA room (by decide) (by decide)
+
+end SwapSeq
 
 end LeanObjectModelTests.MarkEvent

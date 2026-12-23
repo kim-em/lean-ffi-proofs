@@ -9,11 +9,12 @@ public import LeanObjectModel.MarkSolo
 /-!
 # The lifted run of a sequential observation, its marks included (S2)
 
-A sequential execution (`CallEvent.Seq`: no other threads' event and no
-ref exchange, each mark returning as `lean_mark_mt` does alone) has a
-lifted run with no other threads' step (`ILifts.traceSeq`), under what
-the lift asks (`ILifts`): each operation lifted where it runs
-(`CallStep.liftOwnIn`), each mark the call's own walk alone
+A sequential execution, its own ref exchanges admitted
+(`CallEvent.SeqX`: no other threads' event, each mark returning as
+`lean_mark_mt` does alone), has a lifted run with no other threads' step
+(`ILifts.traceSeq`), under what the lift asks (`ILifts`): each operation
+lifted where it runs (`CallStep.liftOwnIn`), each exchange the call's
+own step (`RefSwapEffect.ownStep`, at `ILifts`' exchange domain), each mark the call's own walk alone
 (`MarkSegment.soloRun`), from the lifted state before it, whose
 `MarkSet` is outside the own steps' `Q₀` by `ILifts`' mark domain
 (`MarkDom`) and private by the discipline (`Discipline.markPrivate`:
@@ -138,11 +139,13 @@ each mark the call's own walk alone from the lifted state before it
 (`MarkSegment.soloRun`; on the fast path the segment that changes
 nothing), its `MarkSet` outside `Q₀` by `ILifts`' mark domain and
 private by the discipline (`Discipline.markPrivate`), its end the
-event's view and bytes (`MarkWrites.unique`). A sequential observation
-has no other threads' event and no ref exchange (`CallEvent.Seq`). -/
+event's view and bytes (`MarkWrites.unique`), and each exchange of a
+reference the call's own step (`RefSwapEffect.ownStep`, at `ILifts`'
+exchange domain). A sequential observation, its exchanges admitted, has
+no other threads' event (`CallEvent.SeqX`). -/
 theorem ILifts.traceSeq (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
     {s : CallState} {evs : List CallEvent} {u : CallState} (h : IRun E G s evs u) :
-    CallEvent.Seq s evs → ∀ {σ : RunState}, ILifts A Ψ Q₀ Q hf G Fin σ s evs → σ.At s →
+    CallEvent.SeqX s evs → ∀ {σ : RunState}, ILifts A Ψ Q₀ Q hf G Fin σ s evs → σ.At s →
       Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK →
       ∃ τ, ILiftTrace A Ψ Q₀ Q hf σ s evs τ ∧
         ∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (fun _ _ _ _ => False) c p σ τ := by
@@ -205,7 +208,18 @@ theorem ILifts.traceSeq (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ 
       ih hseq' (hk σ' hS hV hrd hd' hl' ht') (MarkSegment.at hS hA hV hrd) hd' hl' ht'
     obtain ⟨c₁, p₁, hr₁⟩ := hr
     exact ⟨τ, .mark hS hV hrd htr, _, _, hr₁.append hrun⟩
-  | refSwap _ _ _ => intro hseq; exact hseq.elim
+  | @refSwap s t u x evs hs _ ih =>
+    intro hseq σ hI hA hd hl ht
+    obtain ⟨hidle, hnQ, hnD, hst, hreach, hok, hk⟩ := hI
+    obtain ⟨o, b, hstep⟩ := hs.ownStep hA hd hl hidle hnQ hnD hst hreach hok
+    have hr₀ : GRun (OwnStepM A Ψ Q₀ Q hf) (fun _ _ _ _ => False) _ _ σ _ := .own (.refx hstep) (.done _)
+    have hr := hr₀.mono (env' := OtherStep A Ψ Q hf) (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim
+    have hd' := (hr.callMut hd hQ₀ hM).1
+    have hl' := hr.laidMut hd hQ₀ hM hl
+    have ht' := hr.tokensMut hd hQ₀ hM hl ht
+    obtain ⟨e1, e2⟩ := hs.lists
+    obtain ⟨τ, htr, c, p, hrun⟩ := ih hseq (hk hd' hl' ht') (hA.liftIn_same e1 e2) hd' hl' ht'
+    exact ⟨τ, .refSwap hstep htr, _, _, hr₀.append hrun⟩
 
 end Seq
 

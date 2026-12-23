@@ -287,14 +287,15 @@ executions are observed as events (`ApplyAux.toInterleaved_events`).
 Against `ApplyObsI.NoEnv`, whose code observations are `CallObs.toI`'s,
 it drops exactly three things: that a code makes no `lean_mark_mt`
 (`.mark` events), that it exchanges no reference (`.refSwap` events,
-admitted here ahead of REFST, though no sequential observation has one
-today, `CallEvent.Seq.not_refSwap`), and that its end is ordinary (a
+which a sequential observation with exchanges has, `ICallObs.SeqX`,
+though not one without, `CallEvent.Seq.not_refSwap`), and that its end
+is ordinary (a
 failed mark's `.markFailed` end is admitted). It keeps every boundary
 empty and admits no `.env` event (`ApplyObsI.NoEnv.noEnvE`). It is a
 condition on the transcript's events, not on a run realizing them: a
 lifted run of a `.mark` event is a mark segment (`MarkSegment`), whose
 walk may interleave other threads' steps, and `NoEnvE` does not ask a
-code's observation to be sequential (`ICallObs.Seq`), though
+code's observation to be sequential (`ICallObs.SeqX`), though
 `ApplyAux.toInterleaved_events` builds its witness from sequential
 ones. -/
 def ApplyObsI.NoEnvE : ApplyObsI Unit → Prop

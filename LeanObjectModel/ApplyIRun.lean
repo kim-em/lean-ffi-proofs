@@ -632,6 +632,22 @@ theorem ApplyObsI.NoEnvE.code_toI (obs : CallObs) : ApplyObsI.NoEnvE.code obs.to
     | none => exact .inl (by simp [CallObs.toI, h])
     | some why => exact .inr (.inl ⟨why, by simp [CallObs.toI, h]⟩)
 
+/-- An observation of a sequential execution, its exchanges admitted,
+has no other thread's event. -/
+theorem ApplyObsI.NoEnvE.code_of_seqX {io : ICallObs} {s : CallState} (h : io.SeqX s) :
+    ApplyObsI.NoEnvE.code io := by
+  refine ⟨fun e he => ?_, ?_⟩
+  · rcases h.1.kinds e he with h | h | h
+    · exact .inl h
+    · exact .inr (.inl h)
+    · exact .inr (.inr h)
+  · cases e : io.ending with
+    | none => exact .inl rfl
+    | some en =>
+      cases en with
+      | ordinary why => exact .inr (.inl ⟨why, rfl⟩)
+      | markFailed w prior n V rd => exact .inr (.inr ⟨w, prior, n, V, rd, rfl⟩)
+
 /-- An observation of a sequential execution has no other thread's
 event. -/
 theorem ApplyObsI.NoEnvE.code_of_seq {io : ICallObs} {s : CallState} (h : io.Seq s) :
@@ -661,8 +677,9 @@ theorem ApplyObsI.NoEnv.noEnvE : ∀ {obs : ApplyObsI Unit}, obs.NoEnv → obs.N
 events is an interleaved transcript with no boundary step and no `.env`
 event** (`ApplyObsI.NoEnvE`): `ApplyAux.toInterleaved` without `OpsOnly`,
 each code's observation its sequential one (`CodeSpec.LegalI`'s first
-clause: an execution's observation is sequential, `ICallObs.Seq`, so it
-has no `.env` event), marks and failed marks included. A claim about the
+clause: an execution's observation is sequential, its exchanges of a
+reference admitted, `ICallObs.SeqX`, so it has no `.env` event), marks,
+failed marks and exchanges included. A claim about the
 transcript's events, not about a run realizing them: a `.mark` event's
 lifted run may interleave other threads' steps inside its walk; a run of
 the code's own steps alone is `ILiftsAt.codeRunSeq`'s. -/
@@ -703,25 +720,25 @@ theorem ApplyAux.toInterleaved_events {S : CodeSpecs} {E : RuntimeEnv A}
       cases out with
       | abort =>
         exact ⟨.exactAbort ⟨[], (), (V₁, rd₁)⟩ ⟨fn, ar, fixed⟩ [] io,
-          ⟨rfl, rfl, ApplyObsI.NoEnvE.code_of_seq hseq⟩,
+          ⟨rfl, rfl, ApplyObsI.NoEnvE.code_of_seqX hseq⟩,
           .exactAbort (hdr := hdr) hfs ho hcase ⟨(V₁, rd₁), rfl, hrel⟩ ⟨spec, hS, hpre, hI⟩⟩
       | ok res =>
         obtain ⟨r, V', rd'⟩ := res
         exact ⟨.exact ⟨[], (), (V₁, rd₁)⟩ ⟨fn, ar, fixed⟩ [] io r (V', rd') [],
-          ⟨rfl, rfl, rfl, ApplyObsI.NoEnvE.code_of_seq hseq⟩,
+          ⟨rfl, rfl, rfl, ApplyObsI.NoEnvE.code_of_seqX hseq⟩,
           .exact (hdr := hdr) hfs ho hcase ⟨(V₁, rd₁), rfl, hrel⟩ ⟨spec, hS, hpre, hI⟩⟩
     | over rf =>
       obtain ⟨spec, hS, n, V₀, rd₀, hoc, hpre, hrest⟩ := h
       rcases hrest with ⟨⟨io, hobs⟩, rfl⟩ | ⟨g, V₂, rd₂, V₃, rd₃, ⟨io, hobs⟩, hret, hrec⟩
       · obtain ⟨hI, hseq⟩ := (hLegal fn spec hS _ _ _ hpre).1 _ _ hobs
         exact ⟨.overAbort ⟨[], (), (V₀, rd₀)⟩ ⟨fn, ar, fixed⟩ ⟨rf, hdr, n, rd₀⟩ [] io,
-          ⟨rfl, rfl, ApplyObsI.NoEnvE.code_of_seq hseq⟩,
+          ⟨rfl, rfl, ApplyObsI.NoEnvE.code_of_seqX hseq⟩,
           .overAbort (m := ⟨rf, hdr, n, rd₀⟩) hfs ho hcase ⟨(V₀, rd₀), rfl, hoc, rfl⟩
             ⟨spec, hS, hpre, hI⟩⟩
       · obtain ⟨hI, hseq⟩ := (hLegal fn spec hS _ _ _ hpre).1 _ _ hobs
         obtain ⟨rest, hne, hrest⟩ := ApplyAux.toInterleaved_events hLegal fuel g _ V₃ rd₃ out hrec
         exact ⟨.over ⟨[], (), (V₀, rd₀)⟩ ⟨fn, ar, fixed⟩ ⟨rf, hdr, n, rd₀⟩ [] io g (V₂, rd₂)
-            ⟨[], (), (V₃, rd₃)⟩ rest, ⟨rfl, rfl, rfl, ApplyObsI.NoEnvE.code_of_seq hseq, hne⟩,
+            ⟨[], (), (V₃, rd₃)⟩ rest, ⟨rfl, rfl, rfl, ApplyObsI.NoEnvE.code_of_seqX hseq, hne⟩,
           .over (m := ⟨rf, hdr, n, rd₀⟩) hfs ho hcase ⟨(V₀, rd₀), rfl, hoc, rfl⟩
             ⟨spec, hS, hpre, hI⟩ ⟨(V₃, rd₃), rfl, hret⟩ hrest⟩
 

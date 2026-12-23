@@ -1909,7 +1909,8 @@ and its exit are on main.
     objects (`Apply.globalInv_events`, `UntrackedResets`; the merged
     `Apply.globalInv` family keeps its statement, which asks only some
     skips, the resets padded as skips, `CallGlobal.pad_resets`). S2: such an
-    observation is sequential (`ICallObs.Seq`, which `CodeSpec.LegalI`
+    observation is sequential (`ICallObs.SeqX`, its own ref exchanges
+    admitted, which `CodeSpec.LegalI`
     asks of each sequential execution), so a marking code's run nests in
     its caller's (`ILiftsAt.codeRunSeq`: a run of the code's own steps
     alone, its marks' walks run solo, `MarkSegment.soloRun`, no other
@@ -1920,7 +1921,8 @@ and its exit are on main.
     the events, not on a run realizing them); a mark's lift asks its domain (`MarkDom`, every
     mark with a segment in it, `MarkSegmentP.markDom`); the allocator
     premise counts the marks' growth requests beside the grants
-    (`AllocServesE`, `CallEvent.requests`). The merged statements over
+    (`AllocServesE`, `CallEvent.requests`) and ranges over prefixes
+    with the call's own ref exchanges (`CallEvent.SeqX`). The merged statements over
     observations of operations keep their names under
     `CodeSpecs.OpsOnly` (`ApplyAux.toInterleaved`, the nest family) or
     the callee's `CodeSpec.OpsOnly` (`CodeCall.post`, `CodeCall.globalInv`),
@@ -1931,10 +1933,10 @@ and its exit are on main.
     queued as SPILLSERVE); a
     stuck single-threaded ref's exchange (STREF); the single-threaded
     path of `lean_st_ref_swap` as a contract operation (`CallStep.write`'s
-    `InPlace` admits no ref), and a ref exchange as a sequential event
-    (`CallEvent.Seq` admits no `refSwap`, so until then a code whose
-    sequential executions exchange a ref has no legal observation; both
-    queued as REFST); and the
+    `InPlace` admits no ref; queued as REFST; a ref exchange on the
+    atomic path is a sequential event, `CallEvent.SeqX`, which
+    `CodeSpec.LegalI` asks, S2, while `CallEvent.Seq` and `SCallPost`
+    stay exchange-free); and the
     application-level `Ref.set` (mark, exchange, drop of the old value),
     tested through `lean_apply_2` with the mark's fast path (A3d-4,
     `tests/LeanObjectModelTests/ApplyRefSet.lean`, below); the walking

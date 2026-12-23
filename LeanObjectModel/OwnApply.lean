@@ -652,9 +652,9 @@ laid out, with well-formed tokens, holding the arguments' references
 and no storage token, for each successful execution of the code among
 other threads (`spec.ExecI`, observed as `io`, returning `g` at `V₂` and
 `rd₂`; each sequential one is among them as itself for a code legal
-there, `CodeSpec.LegalI`, its observation sequential, `ICallObs.Seq`:
-its operations and its own marks, no ref exchange, no sequential event
-exchanging one, REFST): along the other threads' steps
+there, `CodeSpec.LegalI`, its observation sequential, its exchanges
+admitted, `ICallObs.SeqX`: its operations, its own marks and its own
+exchanges of a reference): along the other threads' steps
 its events take from `κ` (`IEnvSteps`: none for one of operations
 alone, `IEnvSteps.own`; a sequential one with marks still needs a mark
 segment for each `.mark`, which `ILiftsAt.codeRunSeq` constructs, solo,
@@ -917,7 +917,7 @@ theorem ILiftsAt.codeRunSeq {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Runt
     (ht : κ.g.TokensOK) (hidle : κ.g.CallIdle) (hV : κ.g.V = V) (hrd : κ.g.rd = rd)
     (hm : κ.mine = argRefs xs) (hmt : ∀ b, ¬ κ.mineTok b) (hpre : spec.Pre xs V rd)
     (io : ICallObs) (g : Nat) (V₂ : AllocView) (rd₂ : ByteReader)
-    (hex : spec.ExecI xs V rd io (.ok (g, V₂, rd₂))) (hseq : io.Seq (CallState.entry xs V rd)) :
+    (hex : spec.ExecI xs V rd io (.ok (g, V₂, rd₂))) (hseq : io.SeqX (CallState.entry xs V rd)) :
     ∃ c p t, GRun (OwnStepM A Ψ Q₀ Q hf) (fun _ _ _ _ => False) c p κ t ∧
       t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ (∀ b, ¬ t.mineTok b) ∧
       t.g.CallIdle ∧ P g t := by
