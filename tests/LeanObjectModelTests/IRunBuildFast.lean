@@ -26,6 +26,8 @@ open LeanObjectModel LeanObjectModelTests LeanObjectModelTests.GlobalInv
 open LeanObjectModelTests.IRunBuild
 open LeanObjectModelTests.RelySteps (box)
 
+private abbrev A : AddrProfile := .aarch64_va48
+
 /-- After the retain, `w` at `-3`. -/
 theorem tR_heap40 :
     tR.view.heap 0x40 = some ({ (box (-2)).1 with rc := incRefN (box (-2)).1.rc 1 }, (box (-2)).2) :=
@@ -41,8 +43,8 @@ theorem fastM : tR.FastMark 0x40 := .inr ⟨_, tR_heap40, by decide⟩
 /-- `w` is live and shared, so no member of its (empty) `MarkSet` is an
 external object. -/
 theorem markPreM : MarkMtPre 0x40 tR.view := by
-  refine ⟨.inr (by rw [tR_heap40]; rfl), fun M hM c hc => ?_⟩
-  obtain ⟨o, ho, hu⟩ := markReach_root (hM.sound c hc)
+  refine ⟨.inr (by unfold LeanHeap.Live; rw [tR_heap40]; rfl), fun M hM c hc => ?_⟩
+  obtain ⟨o, ho, hu⟩ := (hM.sound c hc).root_live
   rw [tR_heap40] at ho
   cases ho
   exact absurd hu (by decide)
