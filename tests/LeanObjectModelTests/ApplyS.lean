@@ -60,11 +60,26 @@ Non-vacuity of A3d-3b's stepped phases (`ApplyPhaseS`, `ApplyEnvStepsS`,
   store; the block is still adopted with the closure's bytes, and the
   other allocation is still pending; the gap is another thread's step
   (`aOther`, `AllocStep.otherStep`) from the call's state with its block
-  pending (a transcript with that step's witness; the realization along
-  the walk, and the nested run, are A3d-3b-2's).
-
-The realization of inner steps inside `fix_args` and `OverCall` (and
-their nested runs) is A3d-3b-2's.
+  pending; realized along the walk from `fs` (`aEnv`, through
+  `aOther_at` at the state the grant and the header's stores leave),
+  with its domain (`aDom`: the release's `DropDom` after the
+  allocation), and the phase as one run of the caller's (`aRun`,
+  `ApplyPhaseS.underRun`): the block adopted, the other allocation
+  pending, the call holding the new closure; and the application
+  `lean_apply_1(fC, box 0)` with that step inside `fix_args` (`aApplyS`),
+  its domain (`aDomS`: the grant's block packable on every realized
+  successful `fix_args`), realization (`aEnvS`) and nested run
+  (`aApplyS_run`, `ApplyAuxI.nestRunS`);
+- **another thread's release between the increments of a duplicate
+  capture** (`dPhase`): `apply_oversat` with a shared closure `dF`
+  capturing the protected `0x40` twice, the other thread's release of
+  `0x40` between the two `lean_inc`s, so the second runs at the count
+  the release leaves; realized (`dEnv`, `OtherStep.releaseLive`), its
+  domain (`dDom`: each increment of the protected capture at a count at
+  most 0 at the state it starts from), and the phase as one run of the
+  caller's (`dOverRun`, `ApplyPhaseS.overRun`): `0x40` at `-5`, not the
+  `-6` of the two increments alone, still at a count at most 0, the
+  call holding both of `dF`'s references to it.
 -/
 
 namespace LeanObjectModelTests.ApplyS
@@ -883,6 +898,232 @@ theorem aOther : OtherStep A [] rQ rhf (fun _ => 0) (fun _ => 0) aS₁ aS₂ ∧
     · exact ⟨by decide, by decide, fun _ _ _ => rfl⟩
     · exact h.elim
 
+/-- `aOther` from any state with `aS₁`'s global state, references and
+held-for-frame tokens, whose own tokens are at most the call's block:
+the same step, the token sets kept. -/
+theorem aOther_at {u : RunState} (hg : u.g = aS₁.g) (hm : u.mine = aS₁.mine)
+    (ht : ∀ b, u.mineTok b → b = (0x100, 32)) (hh : u.hfTok = aS₁.hfTok) :
+    OtherStep A [] rQ rhf (fun _ => 0) (fun _ => 0) u ⟨aS₂.g, u.mine, u.mineTok, u.hfTok⟩ := by
+  obtain ⟨g, m, t, h⟩ := u
+  simp only at hg hm hh ht ⊢
+  subst hg hm hh
+  have ho : fV.heap 0x40 = some (rHdr, .closure 0x1000 2 []) := rfl
+  have hal : AllocStep A (fun _ => 0) (fun _ => 0) aS₁.g aS₂.g := by
+    refine .alloc (p := 0x200) (n := 16) (by decide) (by decide) ⟨fun a o h => ?_, by decide, by decide⟩
+      rfl (fun _ _ => rfl) rfl rfl rfl rfl rfl rfl (by unfold Packable; decide) (by decide)
+    change fV.heap a = some o at h
+    by_cases ha : a = 0x40
+    · subst ha; rw [ho] at h; cases h; decide
+    · simp only [fV, fl, LeanHeap.ofList, List.lookup] at h
+      split at h
+      · simp_all
+      · cases h
+  have hb : ∀ q, aS₁.mine q + rhf q ≤ aS₁.g.held q := fun q => by
+    by_cases e : q = 0x40
+    · subst e; decide
+    · show heldOf [(0x40, 1)] q + heldOf [(0x40, 1)] q ≤ heldOf [(0x40, 3)] q
+      rw [heldOf_one 1 e, heldOf_one 3 e] <;> omega
+  refine hal.otherStep (s := ⟨aS₁.g, aS₁.mine, t, aS₁.hfTok⟩) (s' := ⟨aS₂.g, aS₁.mine, t, aS₁.hfTok⟩)
+    fdisc.inv (GState.not_byteChanged rfl) (fun q => ?_) (fun q => ?_) rfl rfl rfl
+    (fun b hb' => ?_) rfl (fun _ h => absurd h (GState.not_reserved_nil rfl _))
+    (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (.of_nil rfl fun _ _ => rfl)
+  · dsimp only; rw [GState.markHeld_nil rfl]; have := hb q; omega
+  · dsimp only; rw [GState.markHeld_nil rfl, GState.pendHeld_nil rfl]
+    have := hb q
+    have hL : aS₁.g.L.count (.incPending q) = 0 := rfl
+    omega
+  · rcases hb' with hb' | h
+    · obtain rfl := ht b hb'
+      dsimp only
+      exact ⟨by decide, by decide, fun _ _ _ => rfl⟩
+    · exact h.elim
+
+theorem aProg (r : Nat) : ApplyPhaseProg (.under 0x40 [box 0] r) (fV, frd) =
+    some (fixArgsProg 0x40 r false 0x1000 2 [] [box 0]) := rfl
+
+/-- The inner policy: the other thread's allocation before `fix_args`'s
+release of `fC` (operation 7), and nothing else. -/
+def aBi : ApplyStepPolicy := fun op k g =>
+  op = .under 0x40 [box 0] 0x100 ∧ g = if k = 7 then [(aVg, ra₆)] else []
+
+/-- **The allocation realized along the walk**: the grant and the
+header's stores from `fs`, the other thread's allocation from the state
+they leave (`aOther_at`), then the release, the new argument's store and
+the adoption. -/
+theorem aEnv {K : RunState → Prop} (hK : ∀ u, K u) :
+    ∀ ps, ApplyPhaseProg (.under 0x40 [box 0] 0x100) (fs.g.V, fs.g.rd) = some ps →
+    ApplyPhaseEnv A [] rQ rhf aBi (.under 0x40 [box 0] 0x100) 0 ps alog fs K := by
+  intro ps hps
+  obtain rfl := Option.some.inj ((aProg 0x100).symm.trans hps)
+  refine ⟨rfl, fun _ _ h _ => ?_⟩
+  subst h
+  refine ⟨⟨rfl, rfl⟩, _, .nil _, fun _ _ h _ => ?_⟩
+  subst h
+  refine ⟨⟨rfl, rfl⟩, _, .nil _, fun _ _ h _ => ?_⟩
+  subst h
+  refine ⟨⟨rfl, rfl⟩, _, .nil _, fun _ _ h _ => ?_⟩
+  subst h
+  refine ⟨⟨rfl, rfl⟩, _, .nil _, fun _ _ h _ => ?_⟩
+  subst h
+  refine ⟨⟨rfl, rfl⟩, _, .nil _, fun _ _ h _ => ?_⟩
+  subst h
+  refine ⟨⟨rfl, rfl⟩, _, .nil _, fun _ _ h _ => ?_⟩
+  subst h
+  refine ⟨⟨rfl, rfl⟩, _, .cons (aOther_at rfl rfl (fun b h => ?_) rfl) rfl rfl (.nil _),
+    fun _ _ h _ => ?_⟩
+  · exact (List.mem_singleton.mp
+      (show b ∈ [((0x100 : Nat), (fixArgsObj 0x1000 2 ([] ++ [box 0])).extent)] from h.2)).trans
+      (by decide)
+  obtain ⟨_, -, rfl⟩ := h
+  refine ⟨⟨rfl, rfl⟩, _, .nil _, fun _ _ h _ => ?_⟩
+  subst h
+  refine ⟨⟨rfl, rfl⟩, _, .nil _, fun _ _ h _ => ?_⟩
+  subst h
+  exact hK _
+
+/-- **Its domain**, at any block `r`: at another block than `0x100` the
+policy admits no gap after the grant, not even an empty one, so the
+obligations after the grant are vacuous there; at `0x100`, the
+release's `DropDom` after
+the other thread's allocation (`fC` at `-3`: nothing exhausted, no
+protected object of a positive count touched), nothing at the grant,
+the stores and the adoption. -/
+theorem aDom (E : RuntimeEnv A) (r : Nat) {K : RunState → Prop} (hK : ∀ u, K u) :
+    ∀ ps, ApplyPhaseProg (.under 0x40 [box 0] r) (fs.g.V, fs.g.rd) = some ps →
+    ApplyPhaseDom A [] rQ rQ rhf E aBi (.under 0x40 [box 0] r) 0 ps fs K := by
+  intro ps hps
+  obtain rfl := Option.some.inj ((aProg r).symm.trans hps)
+  intro g e hg htr _ t _
+  simp only at hg; subst hg; cases htr
+  refine ⟨trivial, fun _ _ _ => ?_⟩
+  intro g e hg htr _ t _
+  simp only [aBi, ApplyPhaseOp.policyView] at hg
+  obtain ⟨hr, rfl⟩ := hg
+  cases hr
+  cases htr
+  refine ⟨trivial, fun _ _ _ => ?_⟩
+  iterate 5
+    intro g e hg htr _ t _
+    simp only [aBi, ApplyPhaseOp.policyView] at hg
+    obtain ⟨-, rfl⟩ := hg
+    cases htr
+    refine ⟨trivial, fun _ _ _ => ?_⟩
+  intro g e hg htr _ t _
+  simp only [aBi, ApplyPhaseOp.policyView, ↓reduceIte] at hg
+  obtain ⟨-, rfl⟩ := hg
+  cases htr with
+  | cons _ hV _ hn =>
+    cases hn
+    refine ⟨?_, fun _ _ _ => ?_⟩
+    · show DropDom rQ _ 0x40
+      rw [DropDom, hV]
+      refine ⟨fun c hc => absurd hc (no_exhaust (o := fC) rfl (by decide) c), fun x ox hx ho hpos => ?_⟩
+      subst hx
+      rw [show aVg.heap 0x40 = some fC from rfl] at ho
+      cases ho
+      exact absurd hpos (by decide)
+    iterate 2
+      intro g e hg htr _ t _
+      simp only [aBi, ApplyPhaseOp.policyView] at hg
+      obtain ⟨-, rfl⟩ := hg
+      cases htr
+      refine ⟨trivial, fun _ _ _ => ?_⟩
+    exact fun _ => hK _
+
+/-- **`fix_args` with the other thread's allocation inside it, as one
+run of the caller's** (`ApplyPhaseS.underRun`): from `fs`, to `allocS`'s
+end, the block adopted with the closure's bytes and the other allocation
+still pending, the call holding the new closure for `fC`. -/
+theorem aRun (E : RuntimeEnv A) (hE : E.Fresh 0x100 32) : ∃ (c c' : Nat → Nat) (w : RunState),
+    GRun (fun c p s s' => OwnStepM A [] rQ rQ rhf c p s s' ∧ ∀ q, 0 ≤ s'.mine q)
+      (OtherStep A [] rQ rhf) c c' fs w ∧
+    w.g.V = aV₅ ∧ w.g.rd = ra₈ ∧ w.g.V.heap 0x100 = some fP ∧ (0x200, 16) ∈ w.g.V.pending ∧
+    ∀ q, w.mine q = fs.mine q + single 0x100 q - single 0x40 q - argRefs [box 0] q := by
+  obtain ⟨hph, -, -, hP, hpend⟩ := allocS E hE
+  obtain ⟨c, c', w, hrun, hw, -, hm, -, -, -, -⟩ :=
+    ApplyPhaseS.underRun (A := A) (Ψ := []) (Q₀ := rQ) (B := fun _ => 0) (fun _ h => h)
+      (fun _ h h' => absurd h h') (s := fs) ⟨fdisc, flaid, ftoks, GState.callIdle_nil rfl⟩
+      (show fs.g.V.heap 0x40 = some (rHdr, .closure 0x1000 2 []) from rfl) hph (aEnv (K := fun _ => True)
+        fun _ => trivial) (aDom E 0x100 (K := fun _ => True) fun _ => trivial)
+      (fun q => by
+        rw [argRefs_box0_zero]
+        simp only [fs, rmine, heldOf, List.lookup, single]
+        by_cases e : q = 0x40
+        · subst e; decide
+        · have e' : (q == 0x40) = false := beq_false_of_ne e
+          simp [e', e])
+      (fun _ => Nat.zero_le _) (by unfold Packable; decide)
+  have hV : w.g.V = aV₅ := congrArg Prod.fst hw
+  exact ⟨c, c', w, hrun, hV, congrArg Prod.snd hw, by rw [hV]; exact hP, by rw [hV]; exact hpend, hm⟩
+
+/-- No code is called: `fix_args` returns the closure. -/
+def aSpecs : CodeSpecs := fun _ => none
+
+def aObs : ApplyObsI ApplyPhaseLog := .under ⟨[], alog, (aV₅, ra₈)⟩ 0x100 []
+
+/-- **`lean_apply_1(fC, box 0)` with the other thread's allocation inside
+`fix_args`**: the application returns the closure at `0x100`. -/
+theorem aApplyS (E : RuntimeEnv A) (hE : E.Fresh 0x100 32) :
+    ApplyAuxI aSpecs (ApplyPhaseS A E) 1 0x40 [box 0] (fV, frd) aObs (.ok (0x100, aV₅, ra₈)) :=
+  .under (d := ⟨0x1000, 2, []⟩) (by decide) rfl (by decide) (allocS E hE).1
+
+theorem aSteps_len {E : RuntimeEnv A} {p₁ p₂ : ApplyPrim} {ps : List ApplyPrim} {s t : ApplySnap}
+    {log : ApplyPhaseLog} (h : ApplyStepsI A E (p₁ :: p₂ :: ps) s log t) : 1 < log.length := by
+  cases h with
+  | cons _ h => cases h with
+    | cons _ _ => simp
+
+/-- **Its domain**: the grant's block packable on every realized
+successful `fix_args` (the policy admits a step inside it only at
+`0x100`), the phase's domain (`aDom`) at every packable block, and no
+continuation. -/
+theorem aDomS (E : RuntimeEnv A) :
+    ApplyDomS A [] rQ rQ rhf aSpecs E (fun _ es => es = []) aBi (fun _ _ => True) 1 fs 0x40 [box 0] := by
+  intro es s hB htr _
+  subst hB; cases htr
+  rw [iteF (show ¬ IsScalar 0x40 by decide)]
+  intro hdr fn ar fixed ho
+  rw [show fs.g.V.heap 0x40 = some (rHdr, .closure 0x1000 2 []) from rfl] at ho
+  cases ho
+  simp only [show applyCase ([] : List Nat).length 2 [box 0].length = .under by decide]
+  refine ⟨fun r log t _ hph hBi _ => ?_, fun r _ => aDom E r fun _ _ _ _ _ => trivial⟩
+  obtain ⟨ps, t', hp, -, -, hst, -⟩ := hph
+  obtain rfl := Option.some.inj ((aProg r).symm.trans hp)
+  have h1 := aSteps_len hst
+  obtain ⟨hr, -⟩ := hBi 1 h1 Nat.one_pos
+  cases hr
+  unfold Packable; decide
+
+/-- **The transcript realized**: no step at the boundaries, the policy
+admitting the transcript's inner steps, and the phase realized along
+the walk (`aEnv`). -/
+theorem aEnvS : ApplyEnvStepsS A [] rQ rQ rhf (fun _ es => es = []) aBi fs 0x40 [box 0] aObs := by
+  refine ⟨rfl, fs, .nil _, fun i hi h0 => ?_, fun _ _ => aEnv fun u => ⟨rfl, u, .nil _, trivial⟩⟩
+  have : i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 ∨ i = 6 ∨ i = 7 ∨ i = 8 ∨ i = 9 := by
+    simp only [alog, List.length_cons, List.length_nil] at hi; omega
+  rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨rfl, rfl⟩
+
+/-- **The application as one run of the caller's** (`ApplyAuxI.nestRunS`,
+with a step inside `fix_args`): from `fs`, to `allocS`'s end, the closure
+at `0x100` returned with the other allocation still pending. -/
+theorem aApplyS_run (E : RuntimeEnv A) (hE : E.Fresh 0x100 32) : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A [] rQ rQ rhf c₀ p₀ u₀ u₁ ∧
+        ∀ q, fs.mine q - argRefs [0x40, box 0] q ≤ u₁.mine q) (OtherStep A [] rQ rhf) c p fs u ∧
+      u.g.V = aV₅ ∧ u.g.rd = ra₈ ∧
+      (∀ q, u.mine q + argRefs [0x40, box 0] q = fs.mine q + resultRefs 0x100 q) ∧
+      u.g.CallIdle ∧ u.g.V.heap 0x100 = some fP ∧ (0x200, 16) ∈ u.g.V.pending := by
+  obtain ⟨-, -, -, hP, hpend⟩ := allocS E hE
+  obtain ⟨c, p, u, hr, hV, hrd, hm, -, hi, -⟩ :=
+    ApplyAuxI.nestRunS (Ψ := []) (fun _ h => h) (fun _ h h' => absurd h h') (aApplyS E hE) fs rfl rfl
+      (aDomS E) aEnvS fdisc flaid ftoks (GState.callIdle_nil rfl) fun q => by
+        rw [argRefs_cons_obj (by decide), argRefs_box0_zero]
+        simp only [fs, rmine, heldOf, List.lookup, single]
+        by_cases e : q = 0x40
+        · subst e; decide
+        · have e' : (q == 0x40) = false := beq_false_of_ne e
+          simp [e', e]
+  exact ⟨c, p, u, hr, hV, hrd, hm, hi, by rw [hV]; exact hP, by rw [hV]; exact hpend⟩
+
 /-! ## Inside a saturated shared release
 
 `lean_apply_1(kF, box 0)` from `ks`: `kF` (`0x80`, at `-2`, held by the
@@ -1204,5 +1445,199 @@ theorem kApplyS_run (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
           rw [List.count_eq_zero.mpr (by simp [h0, e2])]
           exact Nat.zero_le _
   exact ⟨c, p, u, hr, hV, hrd, hm, hi, hP⟩
+
+/-! ## Between the increments of a duplicate capture
+
+`apply_oversat` with a shared closure `dF` (at `-2`, held by the call and
+another thread) capturing `0x40` twice: its captures incremented in slot
+order, a duplicate twice. `0x40` is protected (`rQ`), held for the
+caller's frame and by another thread. That thread releases its reference
+to `0x40` between the two increments, so the second increment runs at
+the count that release leaves (`-4` to `-5`), and the phase ends with
+`0x40` at `-5`, not the `-6` of the two increments alone, each
+increment's domain (a protected object's count at most 0) asked at the
+state it actually starts from (`dOverRun`, through
+`ApplyPhaseS.overRun`). -/
+
+def dX : Obj := (⟨-4, 8, 0, 0⟩, .ctor [] [])
+
+def dF : Obj := (⟨-2, 0, 0, Layout.tagClosure⟩, .closure 0x4000 3 [0x40, 0x40])
+
+def dl : List (Nat × Obj) := [(0x40, dX), (0x80, dF)]
+
+def dV : AllocView := ⟨.ofList dl, [], [(0x40, 8), (0x80, dF.extent)]⟩
+
+def drd : ByteReader := readerOf dl
+
+def dheldL : List (Nat × Nat) := [(0x40, 2), (0x80, 2)]
+
+def dmineL : List (Nat × Nat) := [(0x80, 1)]
+
+/-- `0x40` held for the caller's frame. -/
+def dhf : Nat → Nat := heldOf [(0x40, 1)]
+
+def ds : RunState :=
+  ⟨⟨dV, drd, heldOf dheldL, [], [], [], [], [], [], []⟩, heldOf dmineL, fun _ => False, fun _ => False⟩
+
+theorem dwf : dV.WF A drd := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  have key : ∀ b ∈ dV.blocks, ((LeanHeap.ofList dl b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ dl, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList dl b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [dV] at hq
+
+theorem dle (q : Nat) : ds.mine q + dhf q ≤ ds.g.held q := by
+  by_cases h : q ∈ [0x40, 0x80]
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+    rcases h with rfl | rfl <;> decide
+  · show heldOf dmineL q + heldOf [(0x40, 1)] q ≤ heldOf dheldL q
+    rw [xheldOf_keys (by decide) h, xheldOf_keys (by decide) h]; exact Nat.zero_le _
+
+theorem ddisc : Discipline rQ dhf ds where
+  inv := show GlobalInv dV (heldOf dheldL) [] [] from
+    ⟨globalCount_of_check (l := dl) (by decide), fun _ h => by cases h⟩
+  threadLocal := RunState.threadLocal_of_allShared dl
+  markHeld_le := RunState.markHeld_le_of_nil rfl dle
+  committed := RunState.committed_of_nil rfl dle
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList dl
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha _ _ := by
+    subst ha; exact .root (by decide)
+  owned a o ha ho h := by
+    subst ha; rw [show ds.g.V.heap 0x40 = some dX from rfl] at ho; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [ds])
+  pendingEdge := .of_nil (by simp [ds]) fun _ _ => by simp [ds]
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem dtoks : ds.g.TokensOK := by
+  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [ds, dV] at hb
+
+theorem dready : ApplyReady A rQ dhf ds :=
+  ⟨ddisc, dwf.laid.laidOff, dtoks, GState.callIdle_nil rfl⟩
+
+/-- After the call's first `lean_inc` of `0x40` (`-5`). -/
+def dV₁ : AllocView := { dV with heap := dV.heap.setRc 0x40 (-5) }
+
+def drd₁ : ByteReader := writeBytes drd 0x40 (rcBytes (-5))
+
+/-- After the other thread's release of `0x40` (`-4`). -/
+def dVo : AllocView := { dV₁ with heap := dV₁.heap.setRc 0x40 (-4) }
+
+def drdo : ByteReader := writeBytes drd₁ 0x40 (rcBytes (-4))
+
+/-- After the call's second `lean_inc` of `0x40`, at the count the
+release leaves (`-5`). -/
+def dV₂ : AllocView := { dVo with heap := dVo.heap.setRc 0x40 (-5) }
+
+def drd₂ : ByteReader := writeBytes drdo 0x40 (rcBytes (-5))
+
+theorem dinc₁ : IncRefN 0x40 1 dV drd (.ok (dV₁, drd₁)) :=
+  ⟨dX, rfl, rfl, fun x hx => writeBytes_writesOnly drd 0x40 (rcBytes (-5)) x (by simpa [rcBytes] using hx),
+    writeBytes_bytesAt _ _ _⟩
+
+theorem drel : DecRefLive 0x40 dV₁ drd₁ (.ok (dVo, drdo)) :=
+  ⟨(⟨-5, 8, 0, 0⟩, .ctor [] []), -4, rfl, by decide, (⟨-5, 8, 0, 0⟩, .ctor [] []), rfl, rfl,
+    fun x hx => writeBytes_writesOnly drd₁ 0x40 (rcBytes (-4)) x (by simpa [rcBytes] using hx),
+    writeBytes_bytesAt _ _ _⟩
+
+theorem dinc₂ : IncRefN 0x40 1 dVo drdo (.ok (dV₂, drd₂)) :=
+  ⟨dX, rfl, rfl, fun x hx => writeBytes_writesOnly drdo 0x40 (rcBytes (-5)) x (by simpa [rcBytes] using hx),
+    writeBytes_bytesAt _ _ _⟩
+
+def dT : ApplyTarget := ⟨0x4000, 3, [0x40, 0x40]⟩
+
+/-- The saved record: not through `lean_apply_m`, `dF`'s header, the
+bytes at the phase's actual end. -/
+def dM : ApplySaved := ⟨false, dF.1, 0, drd₂⟩
+
+def dlog : ApplyPhaseLog := [([], (dV₁, drd₁)), ([(dVo, drdo)], (dV₂, drd₂))]
+
+theorem dProg : ApplyPhaseProg (.over 0x80 dT dM) (dV, drd) = some [.inc 0x40, .inc 0x40] := rfl
+
+/-- **`OverCall`'s increments with the other thread's release between
+them**: a transcript of the stepped phase. -/
+theorem dPhase (E : RuntimeEnv A) : ApplyPhaseS A E (.over 0x80 dT dM) (dV, drd) dlog (.ok (dV₂, drd₂)) :=
+  ⟨_, _, dProg, rfl, by simp [dlog], .cons dinc₁ (.cons dinc₂ (.nil _)),
+    fun _ _ _ h => by cases h; rfl⟩
+
+/-- The inner policy: the other thread's release before the second
+increment, and nothing else. -/
+def dBi : ApplyStepPolicy := fun op k g =>
+  op = (ApplyPhaseOp.over 0x80 dT dM).policyView ∧ k = 1 ∧ g = [(dVo, drdo)]
+
+/-- **The release realized** at the state the first increment leaves. -/
+theorem dEnv : ∀ ps, ApplyPhaseProg (.over 0x80 dT dM) (ds.g.V, ds.g.rd) = some ps →
+    ApplyPhaseEnv A [] rQ dhf dBi (.over 0x80 dT dM) 0 ps dlog ds (fun _ => True) := by
+  intro ps hps
+  obtain rfl := Option.some.inj (dProg.symm.trans hps)
+  refine ⟨rfl, fun _ u' hpost hr => ?_⟩
+  obtain ⟨hd, hl, ht, -⟩ := hr
+  subst hpost
+  have hst := OtherStep.releaseLive (A := A) (Ψ := []) hd hl ht (a := 0x40)
+    (o := (⟨-5, 8, 0, 0⟩, .ctor [] [])) (rc' := -4)
+    (by rw [GState.markHeld_nil rfl, GState.pendHeld_nil rfl]; decide)
+    (GState.not_reserved_nil rfl _) rfl (by decide) (by decide) (.inl (by decide)) drel
+  exact ⟨⟨rfl, rfl, rfl⟩, _, .cons hst rfl rfl (.nil _), fun _ _ _ _ => trivial⟩
+
+/-- **Its domain**: each increment of the protected `0x40` at a count at
+most 0 at the state it starts from: `-4` at the phase's start, and `-4`
+after the admitted release. -/
+theorem dDom (E : RuntimeEnv A) : ∀ ps, ApplyPhaseProg (.over 0x80 dT dM) (ds.g.V, ds.g.rd) = some ps →
+    ApplyPhaseDom A [] rQ rQ dhf E dBi (.over 0x80 dT dM) 0 ps ds (fun _ => True) := by
+  intro ps hps
+  obtain rfl := Option.some.inj (dProg.symm.trans hps)
+  intro g e hg htr _ t _
+  simp only at hg; subst hg; cases htr
+  refine ⟨fun _ o ho => ?_, fun _ _ _ g e hg htr _ t _ => ?_⟩
+  · rw [show ds.g.V.heap 0x40 = some dX from rfl] at ho
+    cases ho; decide
+  obtain ⟨-, -, rfl⟩ := hg
+  cases htr with
+  | cons _ hV _ hn =>
+    cases hn
+    refine ⟨fun _ o ho => ?_, fun _ _ _ _ => trivial⟩
+    rw [hV, show dVo.heap 0x40 = some dX from rfl] at ho
+    cases ho; decide
+
+/-- **The phase as one run of the caller's** (`ApplyPhaseS.overRun`):
+from `ds`, with the other thread's release inside it, to `0x40` at
+`-5` (the two increments alone would leave `-6`), the protected capture
+at a count at most 0 at the end, the call holding both of `dF`'s
+references to it and `dF` still the closure. -/
+theorem dOverRun (E : RuntimeEnv A) : ∃ (c c' : Nat → Nat) (w : RunState),
+    GRun (fun c p s s' => OwnStepM A [] rQ rQ dhf c p s s' ∧ ∀ q, 0 ≤ s'.mine q)
+      (OtherStep A [] rQ dhf) c c' ds w ∧
+    w.g.V = dV₂ ∧ w.g.V.heap 0x40 = some (⟨-5, 8, 0, 0⟩, .ctor [] []) ∧ w.mine 0x40 = 2 ∧
+    (∃ h', w.g.V.heap 0x80 = some (h', .closure 0x4000 3 [0x40, 0x40])) ∧
+    ∀ o, w.g.V.heap 0x40 = some o → o.1.rc ≤ 0 := by
+  obtain ⟨c, c', w, hrun, hw, -, -, hm, -, hcl, -, -, -⟩ :=
+    ApplyPhaseS.overRun (A := A) (Ψ := []) (Q₀ := rQ) (B := fun _ => 0) (fun _ h => h)
+      (fun _ h h' => absurd h h') dready (f := 0x80) (d := dT) (m := dM) rfl (dPhase E) dEnv (dDom E)
+      (by decide) (fun _ => Nat.zero_le _)
+  obtain ⟨hof, hQ⟩ := hcl rfl (by decide)
+  have hV : w.g.V = dV₂ := congrArg Prod.fst hw
+  exact ⟨c, c', w, hrun, hV, by rw [hV]; rfl, by rw [hm]; decide, hof, hQ 0x40 (by decide) rfl⟩
 
 end LeanObjectModelTests.ApplyS

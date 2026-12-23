@@ -1998,11 +1998,19 @@ and its exit are on main.
     `ApplyDomSP`), the proofs at `Pw = ⊥`. The batch case embeds (`ApplyAuxI.toS`,
     `ApplyDomI.toS`, `ApplyEnvSteps.toS`), and `ApplyAuxI.nestRunS_batch`,
     `ApplyAuxI.nestRun`'s statement exactly, is proved through the
-    stepped phases. `ApplyAuxI.nestRunS₁` (`ApplySNest.lean`) is the
-    nested run under an inner policy admitting no step inside `fix_args`
-    or `OverCall`: the scalar arm's drops and a saturated call's release
-    take inner steps (`OverReturn` has at most one operation and no
-    inner step). `fix_args` is one operation per C statement
+    stepped phases. `ApplyAuxI.nestRunS` (`ApplySNest.lean`) is the
+    nested run with inner steps wherever the policy admits them: the
+    scalar arm's drops, a saturated call's release, `fix_args` between
+    any two of its operations (`ApplyPhaseS.underRun`: the call's
+    pending block kept as its raw token across other threads' steps,
+    and, until the call's release of `f`, `f` kept the closure, its
+    exclusive header kept) and
+    `apply_oversat`'s increments of a shared closure's captures
+    (`ApplyPhaseS.overRun`: `f` kept the closure, each protected capture
+    already incremented kept at a count at most 0); `OverReturn` has at
+    most one operation and no inner step. `ApplyAuxI.nestRunS₁`, the
+    nested run under a policy admitting no step inside `fix_args` or
+    `OverCall`, is its instance. `fix_args` is one operation per C statement
     (`fixArgsProg`: the grant, zeroing `m_cs_sz`, each header field's
     store, each slot's store with, `f` shared, its capture's `lean_inc`,
     the release of `f`, each new argument's store, the adoption). Tested
@@ -2021,9 +2029,13 @@ and its exit are on main.
     `fix_args`'s block is pending, between its header's stores and its
     release, each store writing its bytes (`allocS`), the allocation a
     step of theirs from the call's state with its block pending
-    (`aOther`; a transcript test, its realization along the walk
-    A3d-3b-2's). The gapped `fix_args` and
-    `OverCall` run lemmas and the full `nestRunS` are A3d-3b-2's; the
+    (`aOther`), realized along the walk with its domain and the phase
+    as one run of the caller's (`aEnv`, `aDom`, `aRun`), and the
+    application's nested run with that step inside `fix_args`
+    (`aApplyS_run`, through `ApplyAuxI.nestRunS`); another
+    thread's release between `apply_oversat`'s increments of a duplicate
+    capture, the second increment at the count the release leaves
+    (`dPhase`, `dEnv`, `dDom`, `dOverRun`). The
     P-indexed (`Pw ≠ ⊥`) proofs of the interleaved application are
     APPLYI-P's. The composed run's form is `GRun` from the entry
     (existential `c`, `p`, the end's references given by the additive

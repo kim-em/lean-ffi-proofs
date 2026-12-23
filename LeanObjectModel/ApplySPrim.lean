@@ -336,43 +336,45 @@ theorem ApplyPrim.ready {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (hQ₀ : ∀ 
 caller's.** For a phase whose operations are `ps`, logged as `log`
 (`ApplyStepsI`, from the view and bytes of the caller's state `u`), its
 walk realized (`ApplyPhaseEnv`, with the continuation `K`) and its
-domain (`ApplyPhaseDom`, with `K'`), and an invariant `I` of the
-remaining operations and the state, which the inner steps the policy
-admits keep (`hgap`), which gives each operation what its phase gives it
-(`hctx`), which each operation's end keeps (`hpost`), and under which
+domain (`ApplyPhaseDom`, with `K'`), and an invariant `I` of the index
+of the next operation (counted from 0), the remaining operations and
+the state, which the inner steps the policy admits before an operation
+`k ≥ 1` keep at the same index (`hgap`), which gives each operation what
+its phase gives it (`hctx`), which each operation's end keeps at the
+next index (`hpost`), and under which
 the call holds at least `B` (`hfloor`): from a state the application's
 run reaches, the phase is a run of the caller's own steps and the inner
 steps, every own step's state above `B`, to a state at the log's last
-view and bytes, which the run reaches, at which `I` holds of no
-operation left and both continuations hold. -/
+view and bytes, which the run reaches, at which `I` holds, at some
+index, of no operation left and both continuations hold. -/
 theorem ApplyPhase.walk {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
     {Bi : ApplyStepPolicy} {op : ApplyPhaseOp} {B : Nat → Nat}
     (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
-    (I : List ApplyPrim → RunState → Prop)
-    (hgap : ∀ k p ps u g e, k ≠ 0 → Bi op.policyView k g → I (p :: ps) u → ApplyReady A Q hf u →
-      ApplyGapTrace A Ψ Q hf u g e → I (p :: ps) e)
-    (hctx : ∀ p ps e, I (p :: ps) e → ApplyReady A Q hf e → ApplyPrimCtx p e)
-    (hpost : ∀ p ps e t u, I (p :: ps) e → ApplyReady A Q hf e → ApplyPrimI A E p (e.g.V, e.g.rd) t →
-      ApplyPrimDom Q₀ p e t → ApplyPrimPost p e t u → ApplyReady A Q hf u → I ps u)
-    (hfloor : ∀ ps u, I ps u → ∀ q, B q ≤ u.mine q) :
+    (I : Nat → List ApplyPrim → RunState → Prop)
+    (hgap : ∀ k p ps u g e, k ≠ 0 → Bi op.policyView k g → I k (p :: ps) u → ApplyReady A Q hf u →
+      ApplyGapTrace A Ψ Q hf u g e → I k (p :: ps) e)
+    (hctx : ∀ k p ps e, I k (p :: ps) e → ApplyReady A Q hf e → ApplyPrimCtx p e)
+    (hpost : ∀ k p ps e t u, I k (p :: ps) e → ApplyReady A Q hf e → ApplyPrimI A E p (e.g.V, e.g.rd) t →
+      ApplyPrimDom Q₀ p e t → ApplyPrimPost p e t u → ApplyReady A Q hf u → I (k + 1) ps u)
+    (hfloor : ∀ k ps u, I k ps u → ∀ q, B q ≤ u.mine q) :
     ∀ {ps : List ApplyPrim} {s₀ : ApplySnap} {log : ApplyPhaseLog} {t : ApplySnap},
       ApplyStepsI A E ps s₀ log t → ∀ (k : Nat) (u : RunState) (K K' : RunState → Prop),
-      (u.g.V, u.g.rd) = s₀ → I ps u → ApplyReady A Q hf u →
+      (u.g.V, u.g.rd) = s₀ → I k ps u → ApplyReady A Q hf u →
       ApplyPhaseEnv A Ψ Q hf Bi op k ps log u K → ApplyPhaseDom A Ψ Q₀ Q hf E Bi op k ps u K' →
       ∃ (c c' : Nat → Nat) (w : RunState),
         GRun (fun c p s s' => OwnStepM A Ψ Q₀ Q hf c p s s' ∧ ∀ q, B q ≤ s'.mine q)
           (OtherStep A Ψ Q hf) c c' u w ∧
-        (w.g.V, w.g.rd) = t ∧ ApplyReady A Q hf w ∧ I [] w ∧ K w ∧ K' w ∧ w.hfTok = u.hfTok := by
+        (w.g.V, w.g.rd) = t ∧ ApplyReady A Q hf w ∧ (∃ k', I k' [] w) ∧ K w ∧ K' w ∧ w.hfTok = u.hfTok := by
   intro ps s₀ log t h
   induction h with
   | nil s =>
     intro k u K K' hu hI hr hE hD
-    exact ⟨_, _, u, .done u, hu, hr, hI, hE, hD hr, rfl⟩
+    exact ⟨_, _, u, .done u, hu, hr, ⟨k, hI⟩, hE, hD hr, rfl⟩
   | @cons p ps s t' t g log hp _ ih =>
     intro k u K K' hu hI hr hE hD
     -- the other threads' steps before the operation, realized
     obtain ⟨e, htr, hpol, hIe, hEk⟩ : ∃ e, ApplyGapTrace A Ψ Q hf u g e ∧
-        (if k = 0 then g = [] else Bi op.policyView k g) ∧ I (p :: ps) e ∧
+        (if k = 0 then g = [] else Bi op.policyView k g) ∧ I k (p :: ps) e ∧
         (ApplyReady A Q hf e → ∀ u', ApplyPrimPost p e t' u' → ApplyReady A Q hf u' →
           ApplyPhaseEnv A Ψ Q hf Bi op (k + 1) ps log u' K) := by
       by_cases hk : k = 0
@@ -389,13 +391,13 @@ theorem ApplyPhase.walk {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeE
     have hp' : ApplyPrimI A E p (e.g.V, e.g.rd) t' := by rw [he₁, hu]; exact hp
     obtain ⟨hdom, hnext⟩ := hD g e hpol htr hre t' hp'
     obtain ⟨u', c, c', hP, hst⟩ := ApplyPrim.ownStep (Ψ := Ψ) (hd₁.mono hQ₀) hl₁ ht₁ hi₁ hp' hdom
-      (hctx p ps e hIe hre)
+      (hctx k p ps e hIe hre)
     have hru' := ApplyPrim.ready hQ₀ hM hre hst hP
-    have hI' := hpost p ps e t' u' hIe hre hp' hdom hP hru'
+    have hI' := hpost k p ps e t' u' hIe hre hp' hdom hP hru'
     obtain ⟨hmk, hhf, hV', hrd'⟩ := hP.kept
     obtain ⟨c₂, c₂', w, hrun, hw, hrw, hIw, hKw, hK'w, hhw⟩ :=
       ih (k + 1) u' K K' (by rw [hV', hrd']) hI' hru' (hEk hre u' hP hru') (hnext u' hP hru')
-    refine ⟨_, _, w, hr₁.envAbove.append (.own ⟨hst.monoM fun _ _ => trivial, hfloor ps u' hI'⟩ hrun),
+    refine ⟨_, _, w, hr₁.envAbove.append (.own ⟨hst.monoM fun _ _ => trivial, hfloor (k + 1) ps u' hI'⟩ hrun),
       hw, hrw, hIw, hKw, hK'w, by rw [hhw, hhf, hh₁]⟩
 
 

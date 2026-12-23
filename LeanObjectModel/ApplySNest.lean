@@ -9,12 +9,13 @@ public import LeanObjectModel.ApplySRun
 /-!
 # An application with other threads' steps inside its phases as one caller run (milestone 5, A3d-3b)
 
-`ApplyAuxI.nestRunS₁`: `ApplyAuxI.nestRun`'s conclusion for the stepped
-phases `ApplyPhaseS`, under `ApplyDomS` and `ApplyEnvStepsS`, when the
-inner policy admits no other threads' step inside `fix_args` or
-`OverCall` (`OverReturn` admits none by `ApplyPhaseS`). The scalar
-arm's drops and the release of a saturated call's closure take any
-inner steps the policy admits.
+`ApplyAuxI.nestRunS`: `ApplyAuxI.nestRun`'s conclusion for the stepped
+phases `ApplyPhaseS`, under `ApplyDomS` and `ApplyEnvStepsS`, with any
+inner steps the policy admits: between the scalar arm's drops, inside
+the release of a saturated call's closure, inside `fix_args` and inside
+`OverCall` (`OverReturn` admits none by `ApplyPhaseS`).
+`ApplyAuxI.nestRunS₁`, A3d-3b-1's statement under a policy admitting no
+step inside `fix_args` or `OverCall`, is its instance.
 -/
 
 @[expose] public section
@@ -28,15 +29,13 @@ def ApplyPhaseOp.Holds : ApplyPhaseOp → RunState → Prop
   | .under f _ _, u | .exact f, u | .over f _ _, u => 1 ≤ u.mine f
   | _, _ => True
 
-/-- `ApplyAuxI.nestRunS₁` for a transcript of any phase relation `Ph`
+/-- `ApplyAuxI.nestRunS` for a transcript of any phase relation `Ph`
 that is `ApplyPhaseS` at every state the application's run reaches
 (`hPh`), the call holding the closure the phase reads: the phases are
 read only there. -/
-theorem ApplyAuxI.nestRunS₁_of {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
+theorem ApplyAuxI.nestRunS_of {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
     {B : ApplyBoundaryPolicy} {Bi : ApplyStepPolicy} {P : Nat → RunState → Prop}
     (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
-    (hnogU : ∀ f args r k g, Bi (.under f args r) k g → g = [])
-    (hnogO : ∀ f d m k g, Bi (.over f d m) k g → g = [])
     {Ph : ApplyPhaseRel ApplyPhaseLog}
     (hPh : ∀ op (u : RunState) log out, ApplyReady A Q hf u → op.Holds u →
       Ph op (u.g.V, u.g.rd) log out → ApplyPhaseS A E op (u.g.V, u.g.rd) log out)
@@ -109,7 +108,7 @@ theorem ApplyAuxI.nestRunS₁_of {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S :
     obtain ⟨c, c', w, hrun, hwv, ⟨hd₂, hl₂, ht₂, hi₂'⟩, hmw, hKw, hK'w, hhw, hrs⟩ :=
       ApplyPhaseS.underRun (Ψ := Ψ) (B := fun q => σ.mine q - argRefs (f :: args) q) hQ₀ hM
         hready ho hph (hK hready hws) (hD r₀ hPr) hargs
-        (fun q => by rw [hm₁, argRefs_cons_obj hfs]; omega) (hnogU f args r₀) hPr
+        (fun q => by rw [hm₁, argRefs_cons_obj hfs]; omega) hPr
     obtain ⟨hB₂, w', hg₂, -⟩ := hKw
     obtain ⟨⟨c₂, p₂, hr₂⟩, -, -, -, hi₂, hm₂, -, hh₂, he₂⟩ := hg₂.facts hd₂ hl₂ ht₂ hi₂'
     have hP := hK'w after w' hB₂ hg₂
@@ -221,7 +220,7 @@ theorem ApplyAuxI.nestRunS₁_of {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S :
     obtain ⟨c₀', c₀'', s₁, hrun, hwv, hbytes, ⟨hd₂, hl₂, ht₂, hidle₁⟩, hmine₁, hmtk₁, hsh₁, hKw, hK'w,
         hhf₁⟩ :=
       ApplyPhaseS.overRun (Ψ := Ψ) (B := Bσ) hQ₀ hM hready ho hph (hK hready hws) hnext' hf1
-        (fun q => by simp only [Bσ]; rw [hm₁, argRefs_cons_obj hfs]; omega) (hnogO f d _)
+        (fun q => by simp only [Bσ]; rw [hm₁, argRefs_cons_obj hfs]; omega)
     have hrr := hrun.of_above
     have hV₁ : s₁.g.V = b.stop.1 := by rw [← hwv]
     have hrd₁ : s₁.g.rd = b.stop.2 := by rw [← hwv]
@@ -367,15 +366,14 @@ theorem ApplyAuxI.nestRunS₁_of {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S :
     · rw [huhf]; simp only; rw [hh₄]; simp only [RunState.resume]; rw [hh₃, hhf₁, hh₁]
 
 /-- **`lean_apply_n(f, args)` with other threads' steps inside its
-phases, as one caller run**, when none falls inside `fix_args` or
-`OverCall` (`hnogU`, `hnogO`): `ApplyAuxI.nestRun` for `ApplyPhaseS`'s
-transcripts, from the same state and to the same conclusion, its
-domain `ApplyDomS` and its transcript realized by `ApplyEnvStepsS`. -/
-theorem ApplyAuxI.nestRunS₁ {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
+phases, as one caller run**, wherever the inner policy `Bi` admits them,
+inside `fix_args` and `OverCall` included: `ApplyAuxI.nestRun` for
+`ApplyPhaseS`'s transcripts, from the same state and to the same
+conclusion, its domain `ApplyDomS` and its transcript realized by
+`ApplyEnvStepsS`. -/
+theorem ApplyAuxI.nestRunS {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
     {B : ApplyBoundaryPolicy} {Bi : ApplyStepPolicy} {P : Nat → RunState → Prop}
     (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
-    (hnogU : ∀ f args r k g, Bi (.under f args r) k g → g = [])
-    (hnogO : ∀ f d m k g, Bi (.over f d m) k g → g = [])
     {fuel : Nat} {f : Nat} {args : List Nat} {s₀ : ApplySnap} {obs : ApplyObsI ApplyPhaseLog}
     {out : Outcome (Nat × AllocView × ByteReader)}
     (h : ApplyAuxI S (ApplyPhaseS A E) fuel f args s₀ obs out) :
@@ -391,6 +389,60 @@ theorem ApplyAuxI.nestRunS₁ {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Co
         u.g.V = V' ∧ u.g.rd = rd' ∧
         (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
         u.g.CallIdle ∧ P r u :=
-  ApplyAuxI.nestRunS₁_of hQ₀ hM hnogU hnogO (fun _ _ _ _ _ _ h => h) h
+  ApplyAuxI.nestRunS_of hQ₀ hM (fun _ _ _ _ _ _ h => h) h
+
+/-- `ApplyAuxI.nestRunS_of` under an inner policy admitting no step
+inside `fix_args` or `OverCall` (`_hnogU`, `_hnogO`), A3d-3b-1's
+statement. -/
+theorem ApplyAuxI.nestRunS₁_of {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
+    {B : ApplyBoundaryPolicy} {Bi : ApplyStepPolicy} {P : Nat → RunState → Prop}
+    (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (_hnogU : ∀ f args r k g, Bi (.under f args r) k g → g = [])
+    (_hnogO : ∀ f d m k g, Bi (.over f d m) k g → g = [])
+    {Ph : ApplyPhaseRel ApplyPhaseLog}
+    (hPh : ∀ op (u : RunState) log out, ApplyReady A Q hf u → op.Holds u →
+      Ph op (u.g.V, u.g.rd) log out → ApplyPhaseS A E op (u.g.V, u.g.rd) log out)
+    {fuel : Nat} {f : Nat} {args : List Nat} {s₀ : ApplySnap} {obs : ApplyObsI ApplyPhaseLog}
+    {out : Outcome (Nat × AllocView × ByteReader)}
+    (h : ApplyAuxI S Ph fuel f args s₀ obs out) :
+    ∀ (σ : RunState) {r : Nat} {V' : AllocView} {rd' : ByteReader},
+      (σ.g.V, σ.g.rd) = s₀ → out = .ok (r, V', rd') →
+      ApplyDomS A Ψ Q₀ Q hf S E B Bi P fuel σ f args →
+      ApplyEnvStepsS A Ψ Q₀ Q hf B Bi σ f args obs →
+      Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → σ.g.CallIdle →
+      (∀ q, argRefs (f :: args) q ≤ σ.mine q) →
+      ∃ (c p : Nat → Nat) (u : RunState),
+        GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧
+            ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Ψ Q hf) c p σ u ∧
+        u.g.V = V' ∧ u.g.rd = rd' ∧
+        (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+        u.g.CallIdle ∧ P r u :=
+  ApplyAuxI.nestRunS_of hQ₀ hM hPh h
+
+/-- **`lean_apply_n(f, args)` with other threads' steps inside its
+phases, as one caller run**, when none falls inside `fix_args` or
+`OverCall` (`_hnogU`, `_hnogO`): `ApplyAuxI.nestRunS` at such a policy,
+A3d-3b-1's statement. -/
+theorem ApplyAuxI.nestRunS₁ {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
+    {B : ApplyBoundaryPolicy} {Bi : ApplyStepPolicy} {P : Nat → RunState → Prop}
+    (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (_hnogU : ∀ f args r k g, Bi (.under f args r) k g → g = [])
+    (_hnogO : ∀ f d m k g, Bi (.over f d m) k g → g = [])
+    {fuel : Nat} {f : Nat} {args : List Nat} {s₀ : ApplySnap} {obs : ApplyObsI ApplyPhaseLog}
+    {out : Outcome (Nat × AllocView × ByteReader)}
+    (h : ApplyAuxI S (ApplyPhaseS A E) fuel f args s₀ obs out) :
+    ∀ (σ : RunState) {r : Nat} {V' : AllocView} {rd' : ByteReader},
+      (σ.g.V, σ.g.rd) = s₀ → out = .ok (r, V', rd') →
+      ApplyDomS A Ψ Q₀ Q hf S E B Bi P fuel σ f args →
+      ApplyEnvStepsS A Ψ Q₀ Q hf B Bi σ f args obs →
+      Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → σ.g.CallIdle →
+      (∀ q, argRefs (f :: args) q ≤ σ.mine q) →
+      ∃ (c p : Nat → Nat) (u : RunState),
+        GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧
+            ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Ψ Q hf) c p σ u ∧
+        u.g.V = V' ∧ u.g.rd = rd' ∧
+        (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+        u.g.CallIdle ∧ P r u :=
+  ApplyAuxI.nestRunS hQ₀ hM h
 
 end LeanObjectModel
