@@ -315,7 +315,7 @@ def V₂ : AllocView := { V₁ with heap := V₁.heap.set 0x100 g0 }
 def p₂ : Nat → Nat := fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0
 
 def σ₂ : RunState := ⟨⟨V₂, fun _ => none, fun q => σ₁.g.held q + p₂ q, [], [], [], [], [], [],
-    [.refGet 0x100 0x40 false (.slot [0x200])]⟩, σ₁.mine, fun _ => False, fun _ => False⟩
+    [.refGet 0x100 0x40 .open (.slot [0x200])]⟩, σ₁.mine, fun _ => False, fun _ => False⟩
 
 theorem V₂_ne {x : Nat} (e : x ≠ 0x100) : σ₂.g.V.heap x = σ₁.g.V.heap x := by
   show (if x = 0x100 then _ else _) = _
@@ -364,7 +364,7 @@ theorem other : OtherStepP A [] Q Q hf (fun _ => 0) p₂ σ₁ σ₂ := by
     (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by simp [σ₁, GState.writers]), rfl, .inr openStep,
+    fun _ hw _ => absurd hw (by simp [σ₁, GState.writers]), rfl, .inr (.inl openStep),
     fun _ h => absurd h (by simp [σ₁])⟩
   · show 0 + σ₁.mine q + hf q ≤ σ₁.g.held q
     rw [mine₁_eq, hf_eq, held₁_eq]; split <;> split <;> omega
@@ -596,7 +596,7 @@ def p₁' : Nat → Nat := fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else
 def V₁ : AllocView := { V₀ with heap := V₀.heap.set 0x100 ga0 }
 
 def σ₁ : RunState := ⟨⟨V₁, fun _ => none, fun q => heldOf hl q + p₁' q, [], [], [], [], [], [],
-    [.refGet 0x100 0x40 false (.parked 0x100)]⟩, Published.mine₀, fun _ => False, fun _ => False⟩
+    [.refGet 0x100 0x40 .open (.parked 0x100)]⟩, Published.mine₀, fun _ => False, fun _ => False⟩
 
 theorem V₁_ne {x : Nat} (e : x ≠ 0x100) : σ₁.g.V.heap x = σ₀.g.V.heap x := by
   show (if x = 0x100 then _ else _) = _
@@ -631,7 +631,7 @@ theorem other : OtherStepP A [] Q Q hf (fun _ => 0) p₁' σ₀ σ₁ := by
     (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by simp [σ₀, GState.writers]), rfl, .inr openStep,
+    fun _ hw _ => absurd hw (by simp [σ₀, GState.writers]), rfl, .inr (.inl openStep),
     fun _ h => absurd h (by simp [σ₀])⟩
   · show 0 + Published.mine₀ q + hf q ≤ heldOf hl q
     rw [Published.mine₀_eq, hf_eq, held₀_eq]; split <;> split <;> omega
