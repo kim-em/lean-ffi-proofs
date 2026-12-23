@@ -2504,11 +2504,12 @@ and its exit are on main.
     `OwnStepM.discipline_mut`); `TRun.lentUntilPublished` cuts a lent
     object's run at the call's publication of it, a `LentRun` before and
     a `SharedRun` after, given that the other threads' steps before it
-    keep its body (`_unreached`: derived of an object beyond their
-    reach). Non-vacuity in `tests/LeanObjectModelTests/LentPublished.lean`:
-    a window opened by another thread holding a lent shared ref (the
-    premise is needed), and a publication into a shared thunk followed by
-    a window opened through it. Non-vacuity (`tests/LeanObjectModelTests/LentMark.lean`):
+    keep its body (`_of`: or are `LentStep`s of it; `_unreached`: derived
+    of an object beyond their reach; `_trace`: at a position of a traced
+    run). Non-vacuity in `tests/LeanObjectModelTests/LentPublished.lean`:
+    a window opened by another thread holding a lent shared ref, before
+    the call publishes it (the premise is needed), and a publication into
+    a shared thunk followed by a window opened through it. Non-vacuity (`tests/LeanObjectModelTests/LentMark.lean`):
     on a single-threaded object the caller lends (count 2, one reference
     each), the call's own marking is a segment, after which the caller
     sees a `LentRun` and no `InPlaceRun`; with the object in `Q₀` there is
