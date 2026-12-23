@@ -48,10 +48,13 @@ frame, reached by no other thread and no deletion. A ref another thread
 holds is outside it; for that one the discipline gives the lender-slot
 clause directly, at every ref (REFSWAP-PENDWALK: no operation in flight
 lends through a ref, `GState.NoRefLender`;
-`Discipline.refSwap_notLender`). `MarkSegmentP.pendOff` needs no such
-invariant on how operations begin, only the ref private at the
-segment's start. `tests/LeanObjectModelTests/ApplyRefSetWalk.lean`
-discharges the clause each way, once each.
+`Discipline.refSwap_notLender`). `MarkSegmentP.pendOff` reaches the
+clause another way, from the ref's privacy kept over the segment and
+what operations in flight may reach (`DisciplineP.pendAccessible`), not
+from `NoRefLender` at the ref; it still assumes the discipline, and the
+segment's steps are the rely's, which keeps `NoRefLender`.
+`tests/LeanObjectModelTests/ApplyRefSetWalk.lean` discharges the clause
+each way, once each.
 -/
 
 @[expose] public section

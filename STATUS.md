@@ -1965,9 +1965,10 @@ and its exit are on main.
     the C++ allocator premise for a spilling walk's requests too
     (`NewServesE`, `ICallObs.FollowsNew`, SPILLSERVE) it returns
     (`CodeSpec.returns_served` and the apply family's `_served` forms;
-    `CodeSpec.not_markFailed`). Not yet covered: the
-    application-level `Ref.set` (mark, exchange, drop of the old value),
-    tested through `lean_apply_2` with the mark's fast path (A3d-4,
+    `CodeSpec.not_markFailed`). The application-level `Ref.set` (mark,
+    exchange, drop of the old value) is covered only by model fixtures
+    through `lean_apply_2` (hand-written `ExecI` transcripts, no
+    sequential `Exec`, REFST-SETTEST): with the mark's fast path (A3d-4,
     `tests/LeanObjectModelTests/ApplyRefSet.lean`, below), and with the
     walking mark (A3d-4W, `tests/LeanObjectModelTests/ApplyRefSetWalk.lean`,
     below). Indexed so, the hypotheses no longer
@@ -2139,7 +2140,9 @@ and its exit are on main.
     (no fast path; one iteration marking `v` to `-1`, `MarkRet`), its
     segment realized as the call's walk alone (`MarkSegment.solo`, `v`
     private), and the lift's `RefSwapOK` discharged at every segment
-    end, other threads' steps inside it: the new word shared and unmarked
+    end at the event's view and bytes, other threads' steps possibly
+    inside it (both realizations the walk alone): the new word shared
+    (count `-1` after the mark) and unmarked
     (`DisciplineP.callAccessible_unmarked`), and the lender-slot clause
     two ways, one witness each: with another thread holding `g`
     (`Shared`) from the discipline at the end

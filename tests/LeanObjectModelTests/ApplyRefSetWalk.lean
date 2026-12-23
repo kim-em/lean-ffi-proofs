@@ -15,10 +15,13 @@ multi-threaded `g` first marks `v` (`lean_mark_mt`, an `IRun.mark` with
 no fast path, `notFast`), and the mark's walk is one iteration, marking
 `v` to `markMtRc 1 = -1` (`vWalk`, `MarkRet`); then the exchange of
 `w` for `v` and the drops. The lift asks `RefSwapOK` at **every** end
-of the mark's segment, other threads' steps inside it, not only at the
-end the realization builds (`MarkSegment.solo`, `v` private: the walk
-alone). At each end `τ` the new word's reach is shared and unmarked
-(`DisciplineP.callAccessible_unmarked`, `τ` idle); the lender-slot
+`τ` of the mark's segment at the event's view and bytes (`Vm`, `rdm`)
+that satisfies the discipline, the layout and the tokens, other
+threads' steps possibly inside the segment, not only at the end the
+realization builds (`MarkSegment.solo`, `v` private: the walk alone, in
+both witnesses). At each such `τ` the new word `v` is shared (its count
+`-1` in `Vm`) and unmarked (`DisciplineP.callAccessible_unmarked`, `τ`
+idle); the lender-slot
 clause (no operation in flight borrowing through `g`'s slot) is
 discharged two ways, one witness each:
 
@@ -34,8 +37,13 @@ discharged two ways, one witness each:
   it (a `Deletion`).
 
 Each witness ends in the application as one run of the caller's
-(`ApplyAuxI.nestRunS`, `rApplyS_run`). The code's sequential executions
-are none, as in `ApplyRefSet.lean` (REFST-SETTEST).
+(`ApplyAuxI.nestRunS`, `rApplyS_run`). As in `ApplyRefSet.lean`, these
+are model fixtures of the composition, not scheduling tests, and each
+`ExecI` is a hand-written transcript: that it is what compiled
+`Ref.set` code emits, its drop order included, is the separate
+projection obligation (`Closure.lean`, `CodeSpec`). The fixture's
+`Exec` is `False`, so `CodeSpec.LegalI`'s sequential clause holds
+vacuously; stating `Exec` with the exchange is REFST-SETTEST's.
 -/
 
 namespace LeanObjectModelTests.ApplyRefSetWalk
