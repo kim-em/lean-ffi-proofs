@@ -504,6 +504,125 @@ example : hf 0x100 = 1 ∧ ∃ o o', σc.g.V.heap 0x100 = some o ∧ τ₃.g.V.h
   rw [show σc.g.V.heap 0x100 = some g₃ from rfl] at e; cases e
   exact ⟨by decide, g₃, _, ho, ho', rfl, by decide, hr⟩
 
+/-! #### An own step at `P`: the call's drop of the lent `g`
+
+`ILiftsAtP.codeRunIdle` at the write permission `P₃ = {g}`, from `σc`:
+the code takes `g` (`0x100`, lent: of `Q₃ \ LiftP.Q₀`, and in `P₃`) as
+its argument and drops it (`lean_dec_ref`, `-3` to `-2`), returning a
+scalar. Its one own step is a real operation, in its domain
+(`LiftStepOK` at `LiftP.Q₀`) by the heap's counts and blocks, and the
+run `codeRunIdle` gives is of the caller's frame `hf` at `P₃`, its own
+step between idle states, ending at the drop's view. -/
+
+/-- After the call's drop of `g`: its count `-2`. -/
+def V₄ : AllocView := { V₃ with heap := V₃.heap.setRc 0x100 (-2) }
+
+def rd₄ : ByteReader := writeBytes (readerOf l₃) 0x100 (rcBytes (-2))
+
+/-- The call state after the drop: no reference held. -/
+def t₄ : CallState :=
+  ⟨V₄, rd₄, fun q => argRefs [0x100] q - if q = 0x100 then 1 else 0, [], []⟩
+
+theorem dec₄ : DecRef 0x100 V₃ (readerOf l₃) (.ok (V₄, rd₄)) := by
+  refine ⟨g₃, rfl, ?_⟩
+  rw [show decRef g₃.1.rc = some (-2) by decide]
+  simp only
+  split
+  next h => exact absurd h (by decide)
+  exact ⟨g₃, rfl, rfl,
+    fun x hx => writeBytes_writesOnly (readerOf l₃) 0x100 (rcBytes (-2)) x (by simpa [rcBytes] using hx),
+    writeBytes_bytesAt _ _ _⟩
+
+theorem taskFree₃ : TaskFree V₃.heap 0x100 := fun c _ o ho _ size fs h => by
+  rcases V₃_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;>
+    simp [LeanObjectModelTests.RelySteps.box, g₃] at h
+
+/-- `lean_dec_ref(g)`, the call's own step. -/
+theorem step₄ (E : RuntimeEnv A) :
+    CallStep E (fun _ => False) (CallState.entry [0x100] V₃ (readerOf l₃)) t₄ :=
+  .drop (by decide) taskFree₃ dec₄
+
+theorem held₄ (q : Nat) : t₄.held q = resultRefs (LeanObjectModel.box 0) q := by
+  show argRefs [0x100] q - (if q = 0x100 then 1 else 0) = resultRefs (LeanObjectModel.box 0) q
+  rw [show resultRefs (LeanObjectModel.box 0) q = 0 by simp [resultRefs, box_isScalar]]
+  by_cases h : q = 0x100
+  · subst h; decide
+  · simp only [argRefs, h, ite_false, Nat.sub_zero]
+    split
+    · rfl
+    · exact List.count_eq_zero.mpr (by simpa using h)
+
+/-- A code of one argument, `g`, which it drops, returning a scalar;
+it claims no sequential execution. -/
+def dropSpec : CodeSpec where
+  Pre _ _ _ := True
+  Exec _ _ _ _ _ := False
+  ExecI args V rd io
+    | .ok (r, V', rd') => args = [0x100] ∧ r = LeanObjectModel.box 0 ∧ V = V₃ ∧ rd = readerOf l₃ ∧
+        io = ⟨[.own t₄], none⟩ ∧ V' = V₄ ∧ rd' = rd₄
+    | .abort => False
+
+theorem dropLegalI (E : RuntimeEnv A) : dropSpec.LegalI E [0x100] V₃ (readerOf l₃) := by
+  refine ⟨fun _ _ h => h.elim, fun io out hx => ?_⟩
+  rcases out with ⟨r, V', rd'⟩ | _
+  · obtain ⟨-, rfl, -, -, rfl, rfl, rfl⟩ := hx
+    refine ⟨⟨by decide, rfl, t₄, .own (step₄ E) (.nil _), rfl, rfl, funext held₄, rfl, rfl⟩, ?_⟩
+    simp [ICallObs.demand, ICallObs.requests, CallEvent.requests, CallEvent.request, CallState.grant,
+      t₄, CallState.entry]
+  · exact hx.elim
+
+/-- **The drop is in its domain at `σc`** (`LiftStepOK` at `LiftP.Q₀`):
+the box, the one object of `Q₀`, has a nonpositive count; what the drop
+of `g` can exhaust is allocator-backed and packable; no object the call
+holds a reference to has a count of `1`. -/
+theorem stepOK₄ :
+    LiftStepOK LiftP.Q₀ hf (fun _ => False) σc (CallState.entry [0x100] V₃ (readerOf l₃)) t₄ := by
+  refine ⟨fun a n _ _ _ => ⟨fun _ h => h.elim, fun _ o ho => ?_⟩,
+    fun a _ _ _ => ⟨fun c _ o ho => ?_, fun x o _ ho hrc => ?_⟩,
+    fun a o o' _ ho hrc _ _ _ => ?_, fun a o _ ho hrc _ _ => ?_⟩
+  · rcases V₃_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> decide
+  · rcases V₃_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨⟨16, by decide⟩, fun _ => by unfold Packable; decide⟩
+  all_goals rcases V₃_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact absurd hrc (by decide)
+
+/-- **The code's contract among other threads at `P₃`**, from `σc`: its
+one execution's own step in its domain, and at the lifted end, idle,
+the drop's view. -/
+theorem dropLifts (E : RuntimeEnv A) :
+    ILiftsAtP A [] LiftP.Q₀ Q₃ P₃ hf E σc dropSpec [0x100] V₃ (readerOf l₃) (fun _ τ => τ.g.V = V₄) := by
+  intro _ _ _ hidle _ _ _ _ _
+  refine ⟨dropLegalI E, fun io g V₂ rd₂ hex => ?_⟩
+  obtain ⟨-, rfl, -, -, rfl, rfl, rfl⟩ := hex
+  exact ⟨hidle, stepOK₄, fun _ _ _ _ _ => ⟨GState.callIdle_nil rfl, rfl⟩⟩
+
+theorem ht₃ : σc.g.TokensOK := by
+  refine ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ?_⟩
+  simp [σc, V₃] at hb
+
+theorem hm₃ : σc.mine = argRefs [0x100] := funext fun q => by
+  show (if q = 0x100 then 1 else 0) = argRefs [0x100] q
+  by_cases h : q = 0x100
+  · subst h; decide
+  · simp only [argRefs, h, ite_false]
+    split
+    · rfl
+    · exact (List.count_eq_zero.mpr (by simpa using h)).symm
+
+/-- **`ILiftsAtP.codeRunIdle` at `P₃`, with an own step** (the call's
+drop of the lent `g`): a run of the caller's frame `hf` at `P₃` from
+`σc`, each own step between idle states, ending at the drop's view, at
+which `g`'s count is `-2`, the call holding the scalar result's
+references, none. -/
+example (E : RuntimeEnv A) : ∃ c p t,
+    GRun (fun c p u u' => OwnStepM A [] LiftP.Q₀ Q₃ hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle)
+      (OtherStepP A [] Q₃ P₃ hf) c p σc t ∧
+    t.g.V = V₄ ∧ t.g.V.heap 0x100 ≠ σc.g.V.heap 0x100 ∧
+    t.mine = resultRefs (LeanObjectModel.box 0) := by
+  obtain ⟨c, p, t, hr, hV, -, hmine, -, -, -⟩ :=
+    ILiftsAtP.codeRunIdle LiftP.hQ₀ LiftP.hM (dropLifts E) discC laid₃ ht₃ (GState.callIdle_nil rfl)
+      rfl rfl hm₃ (fun _ h => h) trivial ⟨[.own t₄], none⟩ (LeanObjectModel.box 0) V₄ rd₄
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (tr := [t₄]) rfl
+  exact ⟨c, p, t, hr, hV, by rw [hV]; decide, hmine⟩
+
 end Frame
 
 end Nest
