@@ -991,9 +991,10 @@ def ICallObs.FollowsNew (io : ICallObs) (N : NewRel) : Prop :=
 allocator `M`, both fixed at the call's entry state `s`: after the
 events so far `evs` of every sequential run of the rules from `s`
 (`IRun` under the profile's geometric room `.anyRoom A`, not an
-adapter's narrower environment, and the code's globals `G`,
-`CallEvent.Seq`: a prefix the rules admit, aborting ones' included, not
-only the code's own executions) whose states are reachable under `M` (`AllocRel.Reaches`)
+adapter's narrower environment, and the code's globals `G`, its events
+sequential with the call's own ref exchanges admitted, `CallEvent.SeqX`:
+a prefix the rules admit, aborting ones' included, not only the code's
+own executions) whose states are reachable under `M` (`AllocRel.Reaches`)
 and whose marks' requests were `N`'s grants (`NewRel.Grants`), in a
 `lean_mark_mt` the call can make at the state they reach (its root a
 scalar or held, a machine word, in `MarkMtPre`, as
@@ -1012,11 +1013,18 @@ discharger's). No room antecedent: the view's room says nothing about
 the C++ heap. The extra antecedents (reachability, the grants, the
 root's domain, the walk) are those a failed mark's end supplies
 (`ICallEnd.Permitted` at the after-state, `CodeSpec.not_markFailed`),
-so each only weakens the premise. Neither the Lean allocator's
-premise (`AllocServesE`) nor this one implies the other. -/
+so each only weakens the premise. The prefixes include those with the
+call's own exchanges of a reference (`refSwap`, the atomic path of
+`lean_st_ref_swap`), as `AllocServesE`'s do, which create no object,
+grant and free no Lean block, and make no growth request: after such a
+prefix, reachable under `M` and with its marks' requests granted, `N`
+refuses no growth request within the budget either. What `N` answers
+(a refusal beyond the budget) may still depend on the whole history,
+exchanges included. Neither the Lean allocator's premise (`AllocServesE`) nor this one
+implies the other. -/
 def NewServesE (A : AddrProfile) (s : CallState) (G : Nat → Prop) (B : Nat) (M : AllocRel)
     (N : NewRel) : Prop :=
-  ∀ evs prior n, (∃ t, IRun (.anyRoom A) G s evs t ∧ CallEvent.Seq s evs) →
+  ∀ evs prior n, (∃ t, IRun (.anyRoom A) G s evs t ∧ CallEvent.SeqX s evs) →
     M.Reaches s [] (CallEvent.states s evs) → N.Grants [] evs → N.GrantsAll evs [] prior →
     (∃ w u, (IsScalar w ∨ 0 < (CallEvent.after s evs).held w) ∧ w < addrSpace ∧
       MarkMtPre w (CallEvent.after s evs).view ∧
@@ -1351,7 +1359,7 @@ relation that serves each growth request whose mark requests through it
 serves the combined demand's form, which counts the operations' grants
 too, so is a weaker premise (strictly, tests/SpillServe.lean). -/
 theorem NewServesE.of_markReqs {s : CallState} {G : Nat → Prop} {B : Nat} {M : AllocRel} {N : NewRel}
-    (h : ∀ evs prior n, (∃ t, IRun (.anyRoom A) G s evs t ∧ CallEvent.Seq s evs) →
+    (h : ∀ evs prior n, (∃ t, IRun (.anyRoom A) G s evs t ∧ CallEvent.SeqX s evs) →
       M.Reaches s [] (CallEvent.states s evs) → N.Grants [] evs → N.GrantsAll evs [] prior →
       (∃ w u, (IsScalar w ∨ 0 < (CallEvent.after s evs).held w) ∧ w < addrSpace ∧
         MarkMtPre w (CallEvent.after s evs).view ∧
@@ -1406,7 +1414,7 @@ theorem CodeSpec.not_markFailed {E : RuntimeEnv A} {spec : CodeSpec} {args : Lis
         align8).sum = io.demand (CallState.entry args V rd) := by
       simp only [ICallObs.demand, ICallObs.requests, he, Option.map_some, Option.getD_some,
         ICallEnd.request, List.append_assoc]
-    refine hN io.events prior n ⟨t, hrun.anyRoom, hseq.1⟩ hF.1 hFN.1 hg ?_ (hdm ▸ hd) hp
+    refine hN io.events prior n ⟨t, hrun.anyRoom, hseq.1.seqX⟩ hF.1 hFN.1 hg ?_ (hdm ▸ hd) hp
     rw [hat]
     exact ⟨w, u, hdom, hlt, hpre, hfails, htake⟩
 

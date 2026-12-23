@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.SeqMarkSpec
+import LeanObjectModelTests.RelyAccess
 
 /-!
 # The C++ allocator premise (SPILLSERVE)
@@ -47,6 +48,12 @@ and `MarkSpill.lean`'s second fixture (two requests, 256 then 512):
 - **S2's D is strict:** a Lean allocator refusing an 8-byte request
   after `markSpec`'s mark serves at 8 counting the mark's request
   (`AllocServesE`), not counting grants alone.
+- **The prefixes admit the call's own ref exchanges** (`CallEvent.SeqX`):
+  after an exchange of a multi-threaded ref's word, the premise serves a
+  17-field root's 256-byte growth request (`newServesE_swap`); the
+  prefix is not `CallEvent.Seq`, and a relation refusing after any
+  exchange meets the premise read over `Seq` everywhere
+  (`seq_form_afterSwap`), not `NewServesE` (`not_newServesE_afterSwap`).
 - `align8` is the identity on a walk's requests, and an observation of
   operations follows any `new[]`.
 -/
@@ -272,7 +279,7 @@ theorem newServesE_after (s : CallState) (G : Nat → Prop) (M : AllocRel) :
 (`NewServesE.of_markReqs`'s hypothesis): after the 248-byte allocation,
 the growth alone is 256. -/
 theorem not_markReqs_after (rd : ByteReader) :
-    ¬ ∀ evs prior n, (∃ t, IRun (.anyRoom A) Q (s₀ rd) evs t ∧ CallEvent.Seq (s₀ rd) evs) →
+    ¬ ∀ evs prior n, (∃ t, IRun (.anyRoom A) Q (s₀ rd) evs t ∧ CallEvent.SeqX (s₀ rd) evs) →
       neverRefuse.Reaches (s₀ rd) [] (CallEvent.states (s₀ rd) evs) →
       (refuseAfter (s₀ rd)).Grants [] evs → (refuseAfter (s₀ rd)).GrantsAll evs [] prior →
       (∃ w u, (IsScalar w ∨ 0 < (CallEvent.after (s₀ rd) evs).held w) ∧ w < addrSpace ∧
@@ -479,7 +486,7 @@ theorem not_newServesE_afterSpill_512 : ∃ rd, ¬ NewServesE A (s2r rd) Q 512 n
           rw [of_at2r] at ho; cases ho; exact absurd hP (by decide))
       (markRet2r hw) (.nil _)
   have hseq : CallEvent.Seq (s2r rd) [.mark 0x100 [256] V2r1 rd'] := ⟨⟨[0x100], markSet2r, hw⟩, trivial⟩
-  exact h [.mark 0x100 [256] V2r1 rd'] [] 256 ⟨_, hI, hseq⟩ (by
+  exact h [.mark 0x100 [256] V2r1 rd'] [] 256 ⟨_, hI, hseq.seqX⟩ (by
       exact ⟨fun _ _ => rfl, fun _ _ => rfl, trivial⟩)
     ⟨⟨.inl rfl, trivial⟩, trivial⟩ trivial
     ⟨0x200, _, .inr (show 0 < argRefs [0x100, 0x200] 0x200 by decide), by decide, pre2r', fails2r, by decide⟩
@@ -519,7 +526,7 @@ theorem newServesE_afterGrant (s : CallState) (G : Nat → Prop) (B : Nat) :
 /-- **Without the reachability antecedent it does not serve**: after the
 248-byte grant. -/
 theorem not_afterGrant_unreached (rd : ByteReader) :
-    ¬ ∀ evs prior n, (∃ t, IRun (.anyRoom A) Q (s₀ rd) evs t ∧ CallEvent.Seq (s₀ rd) evs) →
+    ¬ ∀ evs prior n, (∃ t, IRun (.anyRoom A) Q (s₀ rd) evs t ∧ CallEvent.SeqX (s₀ rd) evs) →
       (refuseAfterGrant (s₀ rd)).Grants [] evs → (refuseAfterGrant (s₀ rd)).GrantsAll evs [] prior →
       (∃ w u, (IsScalar w ∨ 0 < (CallEvent.after (s₀ rd) evs).held w) ∧ w < addrSpace ∧
         MarkMtPre w (CallEvent.after (s₀ rd) evs).view ∧
@@ -544,7 +551,7 @@ theorem newServesE_ungranted (s : CallState) (G : Nat → Prop) (B : Nat) (M : A
 /-- **Without the granted-requests antecedent it does not serve** at
 `Vf2`'s second request. -/
 theorem not_ungranted (rd : ByteReader) :
-    ¬ ((∃ t, IRun (.anyRoom A) Q (s₂ rd) [] t ∧ CallEvent.Seq (s₂ rd) []) →
+    ¬ ((∃ t, IRun (.anyRoom A) Q (s₂ rd) [] t ∧ CallEvent.SeqX (s₂ rd) []) →
       (∃ w u, (IsScalar w ∨ 0 < (CallEvent.after (s₂ rd) []).held w) ∧ w < addrSpace ∧
         MarkMtPre w (CallEvent.after (s₂ rd) []).view ∧
         MarkFails isUnshared markMtRc (CallEvent.after (s₂ rd) []).view.heap w (([256] : List Nat).length + 1) u ∧
@@ -619,7 +626,8 @@ theorem Vf_ne_Vf1 : Vf ≠ Vf1 := fun h => by
 
 /-- **`AllocServesE` holds at 8**: the only run whose states are the
 mark's after-state made the mark's 256-byte request (no operation marks
-a count, `CallStep.heapRcOK`), so a word more exceeds 8. -/
+a count, `CallStep.heapRcOK`; no ref exchange applies, `Vf` holding no
+reference cell), so a word more exceeds 8. -/
 theorem allocServesE_afterMark (rd rd' : ByteReader) :
     AllocServesE A (s₀ rd) Q 8 (refuseAfterMark rd rd') := by
   intro _ evs n ⟨t, hI, hseq⟩ _ hn hle h
@@ -647,23 +655,162 @@ theorem allocServesE_afterMark (rd rd' : ByteReader) :
         List.sum_append, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil] at hle
       omega
   | [.env _ _], _, hseq, _ => exact hseq.elim
-  | [.refSwap _ _], _, hseq, _ => exact hseq.elim
+  | [.refSwap x _], .refSwap hsw _, _, _ =>
+    obtain ⟨o, _, _, _, _, -, ho, hr, -⟩ := hsw
+    have h1 := mem_of_lookup (l := MarkSpill.lf) ho
+    simp only [MarkSpill.lf, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+    obtain ⟨rfl, rfl⟩ := h1
+    cases hr
   | [], _, _, hst => cases hst
   | _ :: _ :: _, _, _, hst => simp [CallEvent.states] at hst
 
 /-- **The grants-only form fails at 8**: after the mark, which granted
 no Lean block, the allocator refuses a word. -/
 theorem not_grants_afterMark : ∃ rd rd', ¬ ((s₀ rd).view.Room A 8 → ∀ evs n,
-    (∃ t, IRun (.anyRoom A) Q (s₀ rd) evs t ∧ CallEvent.Seq (s₀ rd) evs) →
+    (∃ t, IRun (.anyRoom A) Q (s₀ rd) evs t ∧ CallEvent.SeqX (s₀ rd) evs) →
     (refuseAfterMark rd rd').Reaches (s₀ rd) [] (CallEvent.states (s₀ rd) evs) → 0 < n →
     (((((s₀ rd).grants (CallEvent.states (s₀ rd) evs)).map (·.2)) ++ [n]).map align8).sum ≤ 8 →
     ¬ refuseAfterMark rd rd' (CallEvent.states (s₀ rd) evs) n none) := by
   obtain ⟨rd, rd', hV, hw, hV'⟩ := writesF
   refine ⟨rd, rd', fun h => ?_⟩
   obtain ⟨⟨-, -, u, hrun, -⟩, hseq, -⟩ := sCallPost_ret (E := .anyRoom A) (P := (markSpec rd').policy) hV hw hV'
-  refine h (roomF.mono (by decide)) [.mark 0x100 [256] Vf1 rd'] 8 ⟨u, hrun, hseq⟩
+  refine h (roomF.mono (by decide)) [.mark 0x100 [256] Vf1 rd'] 8 ⟨u, hrun, hseq.seqX⟩
     ⟨fun _ _ => .inl rfl, fun _ _ => .inl rfl, trivial⟩ (by decide) ?_ (.inr ⟨rfl, rfl⟩)
   simp [CallEvent.states, CallEvent.next, CallState.grants, CallState.grant_withView, align8]
+
+/-! ## A ref exchange before a failed mark
+
+`NewServesE`'s prefixes are `CallEvent.SeqX`'s: the call's own exchanges
+of a reference admitted. On `MarkSpill.lean`'s 17-field root at `0x100`
+beside `RelyAccess.lean`'s multi-threaded ref at `0x300` (holding
+`lean_box(0)`), the call exchanges the ref's word for `lean_box(1)` and
+then marks the root, whose first growth request is 256 bytes. The
+prefix is not `CallEvent.Seq`, so the premise read over `Seq` promises
+nothing after it: a relation refusing every request after an exchange
+meets that form everywhere, and `NewServesE` excludes it. -/
+
+/-- The multi-threaded ref, and the same ref after its exchange. -/
+abbrev Rx : Obj := LeanObjectModelTests.RelyAccess.RefWriteBytes.R
+abbrev Rx₂ : Obj := LeanObjectModelTests.RelyAccess.RefWriteBytes.R₂
+
+def lx : List (Nat × Obj) := [(0x100, of), (0x300, Rx)]
+
+def lx₁ : List (Nat × Obj) := [(0x100, of), (0x300, Rx₂)]
+
+def Vx : AllocView := .ofHeap (.ofList lx)
+
+/-- The entry of a call holding the root and the ref. -/
+abbrev sx : CallState := CallState.entry [0x100, 0x300] Vx (readerOf lx)
+
+/-- The state after the exchange. -/
+def tx : CallState :=
+  ⟨{ Vx with heap := Vx.heap.set 0x300 (Rx.1, .sealed .ref 16 [3]) }, readerOf lx₁,
+    fun q => argRefs [0x100, 0x300] q + Rx.2.refs.count q - (ObjBody.sealed .ref 16 [3]).refs.count q,
+    [], []⟩
+
+theorem writesX : WritesOnly (readerOf lx) (readerOf lx₁) 0x300 Rx.extent := fun x hx => by
+  have h1 : ¬ (0x300 ≤ x ∧ x < 0x300 + Rx.encode.length) := by
+    have : Rx.encode.length = 16 := by decide
+    have : Rx.extent = 16 := rfl
+    omega
+  have h2 : ¬ (0x300 ≤ x ∧ x < 0x300 + Rx₂.encode.length) := by
+    have : Rx₂.encode.length = 16 := by decide
+    have : Rx.extent = 16 := rfl
+    omega
+  show readerOf lx₁ x = readerOf lx x
+  simp only [readerOf, lx, lx₁, List.find?]
+  rw [decide_eq_false h1, decide_eq_false h2]
+
+set_option maxRecDepth 8000 in
+/-- The exchange of the ref's word is the contract's (`RefSwapEffect`). -/
+theorem effectX : RefSwapEffect A Q sx 0x300 tx := by
+  refine ⟨Rx, 16, 1, 3, readerOf lx₁, .root (.inl (show 0 < argRefs [0x100, 0x300] 0x300 by decide)),
+    rfl, rfl, ?_, ?_, ?_, .inl ?_, fun q => ?_, writesX, ?_, rfl⟩
+  · show (-1 : Int) ≤ 0
+    decide
+  · decide
+  · decide
+  · decide
+  · rw [show ObjBody.refs (.sealed .ref 16 [3]) = [] by decide]; exact Nat.zero_le _
+  · decide
+
+/-- **The exchanging prefix is in `NewServesE`'s domain**: a run of the
+rules, sequential with its exchanges admitted. -/
+theorem swapX_prefix : ∃ u, IRun (.anyRoom A) Q sx [.refSwap 0x300 tx] u ∧
+    CallEvent.SeqX sx [.refSwap 0x300 tx] :=
+  ⟨tx, .refSwap effectX (.nil _), trivial⟩
+
+/-- **It is outside the domain read over `CallEvent.Seq`.** -/
+theorem swapX_not_seq : ¬ CallEvent.Seq sx [.refSwap 0x300 tx] := id
+
+theorem ofX : tx.view.heap 0x100 = some of := rfl
+
+theorem tx_held : 0 < tx.held 0x100 := by
+  show 0 < argRefs [0x100, 0x300] 0x100 + Rx.2.refs.count 0x100 -
+    (ObjBody.sealed .ref 16 [3]).refs.count 0x100
+  decide
+
+theorem preX : MarkMtPre 0x100 tx.view := by
+  refine ⟨.inr rfl, fun M _ c _ o ho sz fs => ?_⟩
+  have : tx.view.heap c = some o := ho
+  by_cases h1 : c = 0x300
+  · subst h1
+    have e : tx.view.heap 0x300 = some (Rx.1, .sealed .ref 16 [3]) := rfl
+    rw [e] at this; cases this; simp
+  · have h2 : tx.view.heap c = Vx.heap c := by simp [tx, LeanHeap.set, h1]
+    rw [h2] at this
+    have h3 := mem_of_lookup (l := lx) this
+    simp only [lx, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h3
+    rcases h3 with ⟨-, rfl⟩ | ⟨rfl, -⟩
+    · simp [of]
+    · exact absurd rfl h1
+
+/-- After the exchange the root's walk fails at its first request. -/
+theorem failsX : MarkFails isUnshared markMtRc tx.view.heap 0x100 1
+    (of.2.markPushList.foldl MarkWalk.push
+      ⟨tx.view.heap.setRc 0x100 (markMtRc of.1.rc), [], markWorklistInline, [], [0x100]⟩) :=
+  ⟨MarkWalk.start tx.view.heap 0x100, .refl _,
+    .mark (x := 0x100) (rest := []) (o := of) rfl (by decide) ofX (by decide), by decide, by decide⟩
+
+/-- The exchange's prefix is reachable under every Lean allocator: it
+grants and reserves nothing. -/
+theorem swapX_reaches (M : AllocRel) : M.Reaches sx [] (CallEvent.states sx [.refSwap 0x300 tx]) :=
+  ⟨fun _ h => by simp [CallEvent.next, CallState.grant, CallState.entry, tx] at h,
+    fun _ h => by simp [CallEvent.next, CallState.reservation, CallState.entry, tx] at h, trivial⟩
+
+/-- **`new[]`'s premise serves after the exchange**: a relation meeting
+`NewServesE` at the entry with budget 256 does not refuse the root's
+256-byte growth request after the call's exchange. -/
+theorem newServesE_swap {M : AllocRel} {N : NewRel} (hN : NewServesE A sx Q 256 M N) :
+    ¬ N [.refSwap 0x300 tx] [] 256 false :=
+  hN [.refSwap 0x300 tx] [] 256 swapX_prefix (swapX_reaches M) ⟨trivial, trivial⟩ trivial
+    ⟨0x100, _, .inr tx_held, by decide, preX, failsX, by decide⟩
+    (by simp [CallEvent.requests, CallEvent.request, align8])
+
+/-- A `new[]` that refuses every request after an exchange of a
+reference. -/
+def refuseAfterSwap : NewRel := fun evs _ _ b => b = true ∨ ∃ x t, CallEvent.refSwap x t ∈ evs
+
+/-- **The premise read over `CallEvent.Seq` admits it everywhere**: its
+prefixes have no exchange. -/
+theorem seq_form_afterSwap (s : CallState) (G : Nat → Prop) (B : Nat) (M : AllocRel) :
+    ∀ evs prior n, (∃ t, IRun (.anyRoom A) G s evs t ∧ CallEvent.Seq s evs) →
+      M.Reaches s [] (CallEvent.states s evs) → refuseAfterSwap.Grants [] evs →
+      refuseAfterSwap.GrantsAll evs [] prior →
+      (∃ w u, (IsScalar w ∨ 0 < (CallEvent.after s evs).held w) ∧ w < addrSpace ∧
+        MarkMtPre w (CallEvent.after s evs).view ∧
+        MarkFails isUnshared markMtRc (CallEvent.after s evs).view.heap w (prior.length + 1) u ∧
+        u.reqs.take (prior.length + 1) = prior ++ [n]) →
+      ((CallEvent.requests s evs ++ prior ++ [n]).map align8).sum ≤ B →
+      ¬ refuseAfterSwap evs prior n false := by
+  rintro evs prior n ⟨_, _, hseq⟩ _ _ _ _ _ (h | ⟨x, t, hm⟩)
+  · exact Bool.false_ne_true h
+  · exact hseq.not_refSwap x t hm
+
+/-- **`NewServesE` excludes it**: after the exchange it refuses the
+root's first request, within the budget. -/
+theorem not_newServesE_afterSwap : ¬ NewServesE A sx Q 256 neverRefuse refuseAfterSwap :=
+  fun h => newServesE_swap h (.inr ⟨0x300, tx, List.mem_singleton_self _⟩)
 
 /-! ## Lemmas -/
 
