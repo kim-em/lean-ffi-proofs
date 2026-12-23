@@ -7,6 +7,7 @@ module
 public import LeanObjectModel.MarkSegFrame
 public import LeanObjectModel.CallStableKeep
 public import LeanObjectModel.CallLiftLe
+public import LeanObjectModel.RangeKeep
 
 /-!
 # The restarts of a run among other threads, built (IRUN-BUILD)
@@ -125,14 +126,16 @@ count 0 (`RestartOK.protect`), one the threads reach too
 back by its `getClose`, is one an operation in flight exposed; another
 thread's store of a reference it holds, one the threads reached. A
 persistent object off the deletion list stays so
-(`EnvStepP.persistent_fwd`), so the globals stay rooted. -/
+(`EnvStepP.persistent_fwd`), so the globals stay rooted; every count
+stays in range (`OtherStepP.ranges`). -/
 theorem RestartOK.other {Pw : Nat → Prop} {c p : Nat → Nat} {σ σ' : RunState} {s : CallState}
     {V : AllocView} {rd : ByteReader} (hJ : RestartOK Q₀ hf G σ s) (hA : σ.At s)
     (h : OtherStepP A Ψ Q Pw hf c p σ σ') (hd : DisciplineP Q Pw hf σ) (hd' : DisciplineP Q Pw hf σ')
-    (hQ₀ : ∀ a, Q₀ a → Q a) (hA' : σ'.At (s.withView V rd))
-    (hr : ∀ c o, V.heap c = some o → RcRange o.1.rc) :
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hA' : σ'.At (s.withView V rd)) :
     RestartOK Q₀ hf G σ' (s.withView V rd) := by
   have hV : σ'.g.V = V := hA'.view
+  have hr : ∀ c o, V.heap c = some o → RcRange o.1.rc := by
+    rw [← hV]; exact h.ranges fun c o hc => hJ.ranges c o (by rw [← hA.view]; exact hc)
   have hsh := hd.deletions
   have hkeep : ∀ {a : Nat} {o : Obj}, σ.g.V.heap a = some o → o.1.rc = 0 → a ∉ σ.g.D →
       (∃ o', σ'.g.V.heap a = some o' ∧ o'.1.rc = 0) ∧ a ∉ σ'.g.D :=
@@ -186,13 +189,12 @@ def CallState.ReadsBacked (G : Nat → Prop) (s : CallState) : Prop :=
 
 /-- **What a run's restarts ask of its observed views** (IRUN-BUILD-1),
 along the events from the call state `s`: at each other threads'
-change, every count of its view in range and, when an operation of the
-call's follows, what the call reads there at a tracked count
-allocator-backed (`CallState.ReadsBacked`). -/
+change, when an operation of the call's follows, what the call reads
+there at a tracked count allocator-backed (`CallState.ReadsBacked`). -/
 def CallEvent.EnvRestarts (G : Nat → Prop) : CallState → List CallEvent → Prop
   | _, [] => True
   | _, .own t :: evs => CallEvent.EnvRestarts G t evs
-  | s, .env V rd :: evs => (∀ c o, V.heap c = some o → RcRange o.1.rc) ∧
+  | s, .env V rd :: evs =>
       (∀ t evs', evs = .own t :: evs' → (s.withView V rd).ReadsBacked G) ∧
       CallEvent.EnvRestarts G (s.withView V rd) evs
   | s, .mark _ _ V rd :: evs => CallEvent.EnvRestarts G (s.withView V rd) evs
@@ -269,8 +271,8 @@ theorem IRun.iRestartsPLe_ownEnv {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → 
       (hJ.callStep hd hl ht hA hQ₀ hs)
   | @env s u V rd evs _ ih =>
     intro hFin hev hres σ hA hd _ _ hJ c p σ' hO _ _ hd' hl' ht' hA'
-    obtain ⟨hr, hB, hres'⟩ := hres
-    have hJ' := hJ.other hA hO hd hd' hQ₀ hA' hr
+    obtain ⟨hB, hres'⟩ := hres
+    have hJ' := hJ.other hA hO hd hd' hQ₀ hA'
     exact ⟨fun t evs' he => hJ'.liftAtLe hd' hl' hA' htop (hB t evs' he),
       ih hFin (fun e he => hev e (List.mem_cons_of_mem _ he)) hres' hA' hd' hl' ht' hJ'⟩
   | mark =>
