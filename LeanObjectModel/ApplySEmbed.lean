@@ -35,8 +35,8 @@ theorem ILiftsP.mono {Q₀ Q Pw : Nat → Prop} {hf : Nat → Nat} {G : Nat → 
   | .mark _ _ _ _ :: evs, _, _, h =>
     ⟨h.1, h.2.1, fun τ hm hV hrd hd hl ht => ILiftsP.mono hF evs _ _ (h.2.2 τ hm hV hrd hd hl ht)⟩
   | .refSwap _ _ _ :: evs, _, _, h =>
-    ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, h.2.2.2.2.2.2.1,
-      fun hd hl ht => ILiftsP.mono hF evs _ _ (h.2.2.2.2.2.2.2 hd hl ht)⟩
+    ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1,
+      fun hd hl ht => ILiftsP.mono hF evs _ _ (h.2.2.2.2.2.2 hd hl ht)⟩
 
 theorem ILiftsAtP.mono {Q₀ Q Pw : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState}
     {spec : CodeSpec} {xs : List Nat} {V : AllocView} {rd : ByteReader} {P P' : Nat → RunState → Prop}

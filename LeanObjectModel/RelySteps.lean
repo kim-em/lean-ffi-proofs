@@ -16460,6 +16460,26 @@ structure OwnRefx (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (hf c
   lift's, not the runtime's (`RefSwapEffect.ownStepPut`). -/
   noWin : ∀ op ∈ s.g.pend, op.getWord? x = none
 
+/-- **The call's own store into a ref's slot on its single-threaded path**
+(trusted: docs/TRUST.md; `lean_st_ref_swap`, `lean_st_ref_take` or
+`lean_st_ref_put` when `ref_maybe_mt` fails, at `0 < rc`): the premises
+of `OwnStepM.update`, the updated object the ref `x` itself, so that a
+lifted contract exchange of `x` on that path (`ILiftTrace.refSwapUpd`)
+names this step (`OwnRefUpd.ownStepM`), as `OwnRefx` does on the atomic
+path. -/
+structure OwnRefUpd (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (hf c p : Nat → Nat)
+    (s s' : RunState) (x : Nat) (o o' : Obj) : Prop where
+  step : UpdateStep A Q c p s.g s'.g x o o'
+  own : c x < s.mine x ∨
+    ∃ size w, (o.2 = .sealed .ref size w ∨ o.2 = .sealed .thunk size w) ∧ 0 < hf x
+  priv : ¬ Accessible hf s x ∧ ¬ DelAccess s x
+  consumed : ∀ q, c q ≤ s.mine q
+  mine : s'.mine = fun q => s.mine q + p q - c q
+  mineTok : s'.mineTok = s.mineTok
+  hfTok : s'.hfTok = s.hfTok
+  idle : s.g.CallIdle
+  keeps : UpdateKeeps x hf ((Qm, hf) :: Ψ) s.g s'.g
+
 /-- A step of the call itself, one of five kinds, each an `EnvStep` of
 the same kind (`OwnStep.envStep`), so another thread's step when another
 call takes it:
@@ -16656,6 +16676,12 @@ inductive OwnStepM (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (hf 
       (mine : s'.mine = s.mine) (mineTok : s'.mineTok = s.mineTok) (hfTok : s'.hfTok = s.hfTok)
       (c0 : c = fun _ => 0) (p0 : p = fun _ => 0) :
       OwnStepM A Ψ Q Qm hf c p s s'
+
+/-- A store into a ref's slot on its single-threaded path is an own step
+(`OwnStepM.update` at the ref). -/
+theorem OwnRefUpd.ownStepM {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState} {x : Nat}
+    {o o' : Obj} (h : OwnRefUpd A Ψ Q Qm hf c p s s' x o o') : OwnStepM A Ψ Q Qm hf c p s s' :=
+  .update h.step h.own h.priv h.consumed h.mine h.mineTok h.hfTok h.idle h.keeps
 
 
 /-- The call's own steps with one protected set for both its own steps and
