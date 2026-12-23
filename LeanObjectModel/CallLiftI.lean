@@ -1092,10 +1092,15 @@ abbrev IEnvSteps (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf 
 
 /-- An observation of the call's operations alone takes no other
 threads' step. -/
-theorem IEnvSteps.own {Q₀ Q : Nat → Prop} {hf : Nat → Nat} :
-    ∀ (tr : List CallState) (σ : RunState) (s : CallState), IEnvSteps A Ψ Q₀ Q hf σ s (tr.map .own)
+theorem IEnvStepsP.own {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} :
+    ∀ (tr : List CallState) (σ : RunState) (s : CallState), IEnvStepsP A Ψ Q₀ Q Pw hf σ s (tr.map .own)
   | [], _, _ => trivial
-  | _ :: tr, _, _ => fun _ _ _ _ _ => IEnvSteps.own tr _ _
+  | _ :: tr, _, _ => fun _ _ _ _ _ => IEnvStepsP.own tr _ _
+
+/-- `IEnvStepsP.own` at `P = ⊥`. -/
+theorem IEnvSteps.own {Q₀ Q : Nat → Prop} {hf : Nat → Nat} :
+    ∀ (tr : List CallState) (σ : RunState) (s : CallState), IEnvSteps A Ψ Q₀ Q hf σ s (tr.map .own) :=
+  IEnvStepsP.own
 
 /-- **A lifted run of an observation**, from the run state `σ` the call
 state `s` lifts to, through the events `evs`, to `τ`: for each of the
