@@ -6550,10 +6550,9 @@ def SharedStep (lent : Bool) (held : Nat) (o o' : Obj) : Prop :=
 /-- The runs of an object of `Q` the other threads may write:
 `SharedStep`s one after the other (SC-2; trusted: docs/TRUST.md;
 `GRun.callMutP`). A run of a lent object (`lent = true`) is a `LentRun`
-(`SharedRun.lentRun`; since OWN-TAKEPUT a `SharedWrite` is an
-`InPlaceStep`, `SharedWrite.inPlaceStep`, a get window's null as the
-call's own take): for a lent object, that the other threads may write it
-means only as the call itself could (`GRun.callMutP_lent`). A run of an
+(`SharedRun.lentRun`, used by `GRun.callMutP_lent`): since OWN-TAKEPUT
+a `SharedWrite` is an `InPlaceStep` (`SharedWrite.inPlaceStep`), a get
+window's null included. A run of an
 object the call's own steps protect (`lent = false`) is its `Rely` steps
 and the other threads' `SharedWrite`s, which no `Rely` step admits. -/
 inductive SharedRun (lent : Bool) (held : Nat) : Obj → Obj → Prop
@@ -6582,8 +6581,8 @@ theorem SharedRun.of_lent {held : Nat} {o o' : Obj} (h : LentRun held o o') :
   | refl o => exact .refl o
   | step hs _ ih => exact .step (.inl hs) ih
 
-/-- **Another thread's write of a shared object is a write the call could
-make in place** (OWN-TAKEPUT): a `SharedWrite` is an `InPlaceStep` at
+/-- **Another thread's write of a shared object is an `InPlaceStep`**
+(OWN-TAKEPUT): a `SharedWrite` is an `InPlaceStep` at
 any `held`. Its count is not `is_unshared`, so `rc ≤ 0`, which
 `SlotWriteGuard` asks of a ref; a ref's words are `RefSwapWords` (a
 swap, set, take or put), or both null, the body kept; a thunk's write is
@@ -6618,8 +6617,8 @@ theorem SharedStep.lentStep {held : Nat} {o o' : Obj} (h : SharedStep true held 
   · exact .inl (SharedWrite.inPlaceStep h)
 
 /-- **A shared run of a lent object is a lent run** (OWN-TAKEPUT;
-`SharedRun.of_lent` the converse): for a lent object, that the other
-threads may write it means only as the call itself could. -/
+`SharedRun.of_lent` the converse): its other threads' `SharedWrite`s are `InPlaceStep`s
+(`SharedWrite.inPlaceStep`). -/
 theorem SharedRun.lentRun {held : Nat} {o o' : Obj} (h : SharedRun true held o o') :
     LentRun held o o' := by
   induction h with
@@ -24716,7 +24715,8 @@ theorem GRun.callMutP {Q₀ Q Pw : Nat → Prop} {hf : Nat → Nat} {c p : Nat �
 /-- **`GRun.callMutP` with each lent object a `LentRun`** (OWN-TAKEPUT):
 an object of `Q \ Q₀` is related by a `LentRun` whether or not the other
 threads may write it (`P`), since a `SharedRun` of a lent object is one
-(`SharedRun.lentRun`): the other threads write it only as the call could. -/
+(`SharedRun.lentRun`): each `SharedWrite` of a lent object is an
+`InPlaceStep` of it (`SharedWrite.inPlaceStep`). -/
 theorem GRun.callMutP_lent {Q₀ Q Pw : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s' : RunState}
     (h : GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) c p s s') (hd : DisciplineP Q Pw hf s)
     (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :

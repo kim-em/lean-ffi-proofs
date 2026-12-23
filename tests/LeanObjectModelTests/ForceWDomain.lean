@@ -58,11 +58,11 @@ new domains, or the new domain's two increment protections, on a state:
   `hreach` supplies it.
 - **The shared forms' continuation** (domain-level, pointwise): the
   result's marking set avoids `Q` where `ResultPrivate` fails.
-- **A raw-block initialization refused by `LiftStepOK`** (LIFTSTEP-INIT):
+- **A raw-block initialization refused by `LiftStepOK`** (LIFT-HP-RELAX):
   a `CallStep.init` that writes, of a block that is raw and pending,
   while the call holds a protected count-1 object at an aligned address
   (`iS_init`, `iS_liftStepOK_fails`); pointwise only, the full
-  liftability witness being LIFTSTEP-INIT's acceptance test.
+  liftability witness being LIFT-HP-RELAX's acceptance test.
 
 Guards that are localized but have no strictness witness. For each, the
 form shows only that the premise is not needed on the other branch:
@@ -924,7 +924,7 @@ example : (∀ M, MarkSet isUnshared ys.g.V.heap 0x100 M → ∀ x ∈ M, ¬ fQ 
   · exact (h _ (markSet_leaf (show ys.g.V.heap 0x100 = some hK from rfl) (by decide) rfl) 0x100
       (List.mem_singleton_self _)).2.1 (.root (.inl (by decide)))
 
-/-! ## A raw-block initialization under `LiftStepOK` (LIFTSTEP-INIT)
+/-! ## A raw-block initialization under `LiftStepOK` (LIFT-HP-RELAX)
 
 `LiftStepOK`'s write clause matches, with `o' = o`, any step that keeps
 the view and the held counts and changes bytes. A raw-block
@@ -942,10 +942,10 @@ the step is a `CallStep.init` (`iS_init`) that `LiftStepOK` refuses
 
 The example is pointwise only. It shows `LiftStepOK` refusing the step,
 but builds no lifted state meeting `CallStep.liftInitOp`'s premises.
-That full witness is LIFTSTEP-INIT's named acceptance test: a `κ`, `K`,
+That full witness is LIFT-HP-RELAX's named acceptance test: a `κ`, `K`,
 `R` and `Rv` meeting every premise of `CallStep.liftInitOp` for the same
 step (`κ.g.CallIdle`, the call's raw tokens in `R` and reserved ones in
-`Rv`, `Laid`, `TokensOK`), at which `LiftStepOK` fails on that step. The clause is conservative, and LIFTSTEP-INIT closes this
+`Rv`, `Laid`, `TokensOK`), at which `LiftStepOK` fails on that step. The clause is conservative, and LIFT-HP-RELAX closes this
 gap. -/
 
 def iV : AllocView := ⟨.ofList hl₁, [(0x200, 8)], []⟩

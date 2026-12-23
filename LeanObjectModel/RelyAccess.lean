@@ -530,7 +530,7 @@ relates the lent object by a `LentRun` across the whole run, with no
 premise on the other threads' steps, the stronger form. A get window
 opened on the lent ref before the publication
 (`tests/LeanObjectModelTests/LentPublished.lean`'s `WindowFirst`) writes
-its null as the call's own take could, a `LentStep`. The family below
+its null, a `SharedWrite` and so a `LentStep` (`SharedWrite.inPlaceStep`). The family below
 keeps its statements, the publication's cut and its `isUnshared` fact
 beside the `LentRun`. Its premise on the steps before the cut, one
 `TRun.lentUntilPublished_of` generalizes, is met by an
