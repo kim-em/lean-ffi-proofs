@@ -44,13 +44,23 @@ What is shown:
   lifted run (`rTrace`, `ILifts.trace`);
 - **the application** (`rApplyS`), its domain (`rDom`), its realization
   (`rEnv`) and **its nested run** (`rApplyS_run`): from `rs` to `g`
-  holding `v` at `-1`, the call holding none of its arguments, idle.
+  holding `v` at `-1`, the call holding none of its arguments, idle;
+- **the same with another thread's release of `w` inside the code**
+  (the last section): after the exchange, the other thread holding `w`
+  releases it (an `env` event at `-1`, realized by
+  `OtherStep.releaseLive`, `rEnvStepsE`), so the code's drop of the old
+  word frees `w` (a `Deletion`, `decw`); the lift (`rLiftsE`, for every
+  other threads' step to that view), the lifted run (`rTraceE`) and the
+  nested run (`rApplySE_run`) end with `g` holding `v` and `w` freed, an
+  end only that interleaving reaches.
 
-Other threads hold references here (to `w`, `g` and `f`), but they
-take no step in this witness: every boundary and phase gap is empty,
-the execution has no `env` event, and the mark's segment is empty. It is
-a model fixture of the composition, not a scheduling test (the tests of
-`ApplyS.lean` place other threads' steps inside phases). `ExecI` is a
+Other threads hold references here (to `w`, `g` and `f`). In the first
+witness they take no step: every boundary and phase gap is empty, the
+execution has no `env` event, and the mark's segment is empty. In the
+second, their one step is the release of `w` between the exchange and
+the code's drop; the boundaries, the phase and the mark's segment stay
+empty. Both are model fixtures of the composition, not scheduling tests
+(the tests of `ApplyS.lean` place other threads' steps inside phases). `ExecI` is a
 hand-written transcript: that it is what compiled `Ref.set` code
 emits, its drop order included, is the separate projection obligation
 (`Closure.lean`, `CodeSpec`).
@@ -656,5 +666,357 @@ theorem rApplyS_run (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     ApplyAuxI.nestRunS (Ψ := []) (fun _ h => h) (fun _ h _ => h.elim) (rApplyS E) rs rfl rfl (rDom E) (rEnv E)
       rdisc rlaid rtoks (GState.callIdle_nil rfl) rargs
   exact ⟨c, p, u, hr, hV, hrd, hm, htk, hi, hP⟩
+
+/-! ## Another thread's release of `w` after the exchange
+
+The same application, with one other threads' step inside the code's
+execution: after the exchange, the other thread holding `w` releases it
+(`OtherStep.releaseLive`, `-2` to `-1`: the view `V₃`, the bytes `rd₃`),
+so the call's drop of the old word, at `-1`, frees `w` (a `Deletion`);
+then the drop of `g`. The end differs from the solo run's: `w` is gone. -/
+
+/-- A step of another thread keeps the call's marking idle
+(`OtherStep.callMarks`). -/
+theorem callIdle_of_callMarks {g g' : GState}
+    (h : g'.marks.filter (·.byCall) = g.marks.filter (·.byCall)) (hi : g.CallIdle) : g'.CallIdle := by
+  intro r hr
+  cases hb : r.byCall with
+  | false => rfl
+  | true =>
+    have hm : r ∈ g'.marks.filter (·.byCall) := List.mem_filter.mpr ⟨hr, hb⟩
+    rw [h] at hm
+    have := hi r (List.mem_filter.mp hm).1
+    rw [hb] at this; cases this
+
+/-- Every object at a tracked count of a heap of the run is
+allocator-backed and packable, at the run's blocks. -/
+theorem rStorage {V : AllocView} {a b c d : Int} {x : Nat} {R : Nat → Prop}
+    (hH : V.heap = rH a b c d x) (hB : V.blocks = rblocks) : DropStorage V R := fun _ _ o ho _ => by
+  rw [hH] at ho
+  rcases rH_some ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · exact ⟨⟨8, by rw [hB]; decide⟩, by unfold Packable; decide⟩
+  · exact ⟨⟨8, by rw [hB]; decide⟩, by unfold Packable; decide⟩
+  · exact ⟨⟨16, by rw [hB]; decide⟩, by unfold Packable; decide⟩
+  · exact ⟨show (0x180, (fO 0).extent) ∈ V.blocks by rw [hB]; decide, by unfold Packable; decide⟩
+
+/-- `RefSwapOK` of the exchange, from a state at `V₁` with no marking
+record and no operation in flight, under a policy protecting nothing. -/
+theorem rSwapOK {Ψ : RetPolicy} {hf : Nat → Nat} {κ : RunState}
+    (hΨ : ∀ P R, (P, R) ∈ Ψ → ∀ a, ¬ P a) (hV : κ.g.V = V₁) (hmk : κ.g.marks = [])
+    (hpend : κ.g.pend = []) (o : Obj) (b : ObjBody) (ho : κ.g.V.heap 0x100 = some o)
+    (hb : t₁.view.heap 0x100 = some (o.1, b)) :
+    RefSwapOK Ψ tQ hf (fun y => b.refs.count y) κ.g 0x100 o b := by
+  rw [hV, show V₁.heap 0x100 = some (gO (-2) 0x40) from rfl] at ho
+  cases ho
+  rw [show t₁.view.heap 0x100 = some (gO (-2) 0x80) from rfl] at hb
+  cases hb
+  refine ⟨⟨16, [0x40], rfl⟩, by decide, fun y z hy hr => ?_, fun P R hm a _ hP => ?_,
+    fun _ op hop => by rw [hpend] at hop; cases hop⟩
+  · rw [refs_g80] at hy
+    obtain rfl := List.mem_singleton.mp (List.count_pos_iff.mp hy)
+    obtain rfl := ownedReach_leaf (fun o ho => by
+      rw [hV, show V₁.heap 0x80 = some (wO (-1)) from rfl] at ho
+      cases ho; rfl) hr
+    exact ⟨wO (-1), by rw [hV]; rfl, by decide, GState.not_marked_nil hmk _⟩
+  · rcases List.mem_cons.mp hm with e | hm
+    · cases e; exact hP.elim
+    · exact (hΨ P R hm a hP).elim
+
+/-- `w` freed: the heap after the call's drop of it at `-1`. -/
+def H₅ : LeanHeap := fun c => if c = 0x40 then none else V₃.heap c
+
+def V₅ : AllocView := { V₃ with heap := H₅, blocks := V₃.blocks.filter fun b => b.1 ∉ [0x40] }
+
+/-- After the code's drop of `g` (`-1`), `w` freed. -/
+def V₆ : AllocView := { V₅ with heap := V₅.heap.setRc 0x100 (-1) }
+
+def rd₆ : ByteReader := writeBytes rd₃ 0x100 (rcBytes (-1))
+
+theorem H₅_some {c : Nat} {o : Obj} (h : H₅ c = some o) :
+    (c = 0x80 ∧ o = wO (-1)) ∨ (c = 0x100 ∧ o = gO (-2) 0x80) ∨ (c = 0x180 ∧ o = fO (-1)) := by
+  unfold H₅ at h
+  split at h
+  · cases h
+  · next hc =>
+    rw [V₃_heap] at h
+    rcases rH_some h with ⟨e, -⟩ | h' | h' | h'
+    · exact absurd e hc
+    · exact .inl h'
+    · exact .inr (.inl h')
+    · exact .inr (.inr h')
+
+/-- The other thread's release of `w`, `-2` to `-1`. -/
+theorem relw : DecRefLive 0x40 V₂ rd₂ (.ok (V₃, rd₃)) :=
+  ⟨wO (-2), -1, rfl, by decide, wO (-2), rfl, rfl,
+    fun x hx => writeBytes_writesOnly rd₂ 0x40 (rcBytes (-1)) x (by simpa [rcBytes] using hx),
+    writeBytes_bytesAt _ _ _⟩
+
+/-- `w`'s deletion at `-1`: nothing else changes (`w` has no field). -/
+theorem delw : Deletion V₃.heap 0x40 [0x40] H₅ where
+  nodup := by decide
+  head := rfl
+  lifo := ⟨1, by decide⟩
+  order := by
+    intro i hi
+    simp only [List.length_singleton, Nat.lt_one_iff] at hi; subst hi
+    exact ⟨wO (-1), rfl, by decide +revert⟩
+  freed c hc := by simp at hc; subst hc; rfl
+  survivors c o hc hcF := by
+    have hc' := hc
+    rw [V₃_heap] at hc'
+    rcases rH_some hc' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd (List.mem_singleton_self _) hcF
+    · exact ⟨-1, by decide, by decide⟩
+    · exact ⟨-2, by decide, by decide⟩
+    · exact ⟨-1, by decide, by decide⟩
+  absent c hc := by
+    show (if c = 0x40 then none else V₃.heap c) = none
+    split
+    · rfl
+    · exact hc
+
+/-- The call's drop of `w` at `-1` frees it. -/
+theorem decw : DecRef 0x40 V₃ rd₃ (.ok (V₅, rd₃)) :=
+  ⟨wO (-1), rfl, by
+    rw [show decRef (wO (-1)).1.rc = none by decide]
+    refine ⟨[0x40], H₅, delw, rfl, fun x _ _ _ => rfl, fun c o o' hc hc' hne => ?_⟩
+    rcases H₅_some hc' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    · rw [V₃_heap] at hc; cases hc; exact absurd rfl hne⟩
+
+theorem dec100e : DecRef 0x100 V₅ rd₃ (.ok (V₆, rd₆)) :=
+  ⟨gO (-2) 0x80, rfl, by
+    rw [show decRef (gO (-2) 0x80).1.rc = some (-1) by decide]
+    exact (iteF (by decide)).mpr ⟨gO (-2) 0x80, rfl, rfl, fun x hx =>
+      writeBytes_writesOnly rd₃ 0x100 (rcBytes (-1)) x (by simpa [rcBytes] using hx),
+      writeBytes_bytesAt _ _ _⟩⟩
+
+theorem taskFree₅ : TaskFree V₅.heap 0x100 := fun _ _ o ho _ => by
+  rcases H₅_some ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> intro _ _ e <;> cases e
+
+/-- After the call's drop of `w`, freed. -/
+def t₂e : CallState := ⟨V₅, rd₃, fun q => t₁.held q - if q = 0x40 then 1 else 0, [], []⟩
+
+/-- After the code's drop of `g`: the call holds nothing. -/
+def t₃e : CallState := ⟨V₆, rd₆, fun q => t₂e.held q - if q = 0x100 then 1 else 0, [], []⟩
+
+/-- The code's events: the mark, the exchange, the other thread's
+release of `w`, the two drops. -/
+def rEventsE : List CallEvent :=
+  [.mark 0x80 [] V₁ rd₁, .refSwap 0x100 t₁, .env V₃ rd₃, .own t₂e, .own t₃e]
+
+def rIoE : ICallObs := ⟨rEventsE, none⟩
+
+/-- `fun g v => g.set v` with the other thread's release of `w` inside
+it: no sequential execution (REFST-SETTEST), the one execution among
+other threads `rIoE`. -/
+def refSetSpecE : CodeSpec where
+  Pre _ _ _ := True
+  Exec _ _ _ _ _ := False
+  ExecI xs V rd io out := xs = rxs ∧ V = V₁ ∧ rd = rd₁ ∧ io = rIoE ∧ out = .ok (box 0, V₆, rd₆)
+
+/-- **The execution with the other thread's release is a run of the
+contract from the entry**: the release an `env` event at `V₃`, the
+call's drop of `w` then a deletion. -/
+theorem rRunE {E : RuntimeEnv A} :
+    IRun E (fun _ => False) (CallState.entry rxs V₁ rd₁) rEventsE t₃e :=
+  .mark (.inr (show 0 < argRefs rxs 0x80 by decide)) (by decide) markPre (fun _ => ⟨rfl, rfl⟩) markRet
+    (.refSwap swapEffect
+      (.env (.own (.drop (show 0 < t₁.held 0x40 by decide) (taskFree_of V₃_heap) decw)
+        (.own (.drop (show 0 < t₂e.held 0x100 by decide) taskFree₅ dec100e) (.nil _)))))
+
+theorem rLegalE (E : RuntimeEnv A) (xs : List Nat) (V : AllocView) (rd : ByteReader) :
+    refSetSpecE.LegalI E xs V rd := by
+  refine ⟨fun _ _ h => h.elim, fun io out hx => ?_⟩
+  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hx
+  exact ⟨⟨by decide, rfl, t₃e, rRunE, rfl, rfl, t₃_held, rfl, rfl⟩, by decide⟩
+
+/-- **What the lift asks of the execution with the other thread's
+release** (`ILifts`, through `IRun.iLifts`), under `rLifts`' premises:
+as there up to the exchange; then, for every other threads' step from
+the state the exchange leaves to a state at `V₃` and `rd₃` (the release
+among them), the lift's conditions there from the discipline there,
+and the end `K` at every state whose view is the drops' (`V₆`), the
+call's marking idle as the other threads' step leaves it
+(`OtherStep.callMarks`). -/
+theorem rLiftsE {Ψ : RetPolicy} {hf : Nat → Nat} {κ : RunState} {E : RuntimeEnv A} {K : RunState → Prop}
+    (hK : ∀ τ : RunState, τ.g.V = V₆ → K τ) (hΨ : ∀ P R, (P, R) ∈ Ψ → ∀ a, ¬ P a)
+    (hV : κ.g.V = V₁) (hrd : κ.g.rd = rd₁) (hm : κ.mine = argRefs rxs) (hmt : ∀ b, ¬ κ.mineTok b)
+    (hmk : κ.g.marks = []) (hpend : κ.g.pend = [])
+    (hd : Discipline tQ hf κ) (hl : κ.Laid A hf) (ht : κ.g.TokensOK) :
+    ILifts A Ψ tQ tQ hf (fun _ => False) (fun τ _ => τ.g.CallIdle ∧ K τ) κ
+      (CallState.entry rxs κ.g.V κ.g.rd) rEventsE := by
+  rw [hV, hrd]
+  have hA : κ.At (CallState.entry rxs V₁ rd₁) :=
+    ⟨hV, hrd, hm, fun b => ⟨fun h => (hmt b h).elim, fun h => absurd h List.not_mem_nil⟩,
+      (fun _ h => nomatch h), (fun _ h => nomatch h), List.nodup_nil⟩
+  refine (rRunE (E := E)).iLifts (Ψ := Ψ) (fun _ h => h) hA hd hl ht (fun _ => GState.callIdle_nil hmk)
+    (fun _ _ h => by cases h) (fun _ _ h => nomatch h) ?_
+  intro τ hS _ _ _ _ _ _
+  obtain rfl := rSeg_fast hV hmk hS
+  refine ⟨fun _ _ h => (by cases h), ?_⟩
+  dsimp only [IRestartsP]
+  refine ⟨fun h => h, fun _ h => h.elim, rSwapOK hΨ hV hmk hpend,
+    fun _ _ _ _ => ⟨fun _ _ h => (by cases h), fun c p σ' hO hV' _ hd' _ _ hA' => ⟨fun _ _ _ =>
+      ⟨hd'.callReads_of_at hA' (fun _ h => h.elim), rStorage V₃_heap rfl,
+        fun _ h => h.elim, fun _ _ h => h.elim, fun c o ho => ?_⟩,
+      fun _ _ _ _ _ _ _ _ _ _ => ⟨callIdle_of_callMarks hO.callMarks (GState.callIdle_nil hmk), hK _ rfl⟩⟩⟩⟩
+  rw [show (t₁.withView V₃ rd₃).view.heap = V₃.heap from rfl, V₃_heap] at ho
+  rcases rH_some ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> (unfold RcRange; decide)
+
+/-- **The other thread's release realized** (`IEnvSteps`): at the state
+the exchange leaves, the release of `w` is a step of theirs
+(`OtherStep.releaseLive`) when another thread holds `w` there (`hw`). -/
+theorem rEnvStepsE {Ψ : RetPolicy} {hf : Nat → Nat} {κ : RunState} (hV : κ.g.V = V₁)
+    (hrd : κ.g.rd = rd₁) (hm : κ.mine = argRefs rxs) (hmk : κ.g.marks = []) (hpend : κ.g.pend = [])
+    (hw : hf 0x40 + κ.g.L.count (InFlight.incPending 0x40) < κ.g.held 0x40) :
+    IEnvSteps A Ψ tQ tQ hf κ (CallState.entry rxs κ.g.V κ.g.rd) rEventsE := by
+  rw [hV, hrd]
+  refine ⟨κ, ⟨GState.callIdle_nil hmk, GState.callIdle_nil hmk,
+      .inl ⟨.inr ⟨wO (-1), by rw [hV]; rfl, by decide⟩, by decide, rfl, rfl⟩⟩, hV, hrd,
+    fun _ _ _ hd₁ hl₁ ht₁ => ?_⟩
+  have h40 : t₁.held 0x40 = 1 := by decide
+  have hm40 : κ.mine 0x40 = 0 := by rw [hm]; decide
+  refine ⟨_, _, _, OtherStep.releaseLive (Ψ := Ψ) hd₁ hl₁ ht₁ (a := 0x40) (o := wO (-2)) (rc' := -1)
+    ?_ (GState.not_reserved_nil hmk _) rfl (by decide) (by decide) (.inl ?_) relw, rfl, rfl,
+    by intros; simp only [IEnvStepsP]; intros; trivial⟩
+  · show t₁.held 0x40 + hf 0x40 + (κ.liftIn [] t₁ κ.g.raw κ.g.resv).g.markHeld 0x40 +
+      (κ.liftIn [] t₁ κ.g.raw κ.g.resv).g.pendHeld 0x40 + (κ.g.L ++ []).count (InFlight.incPending 0x40) <
+      κ.g.held 0x40 - κ.mine 0x40 + t₁.held 0x40
+    rw [GState.markHeld_nil (show (κ.liftIn [] t₁ κ.g.raw κ.g.resv).g.marks = [] from hmk),
+      GState.pendHeld_nil (show (κ.liftIn [] t₁ κ.g.raw κ.g.resv).g.pend = [] from hpend),
+      List.append_nil, h40, hm40]
+    omega
+  · show 0 < t₁.held 0x40 + hf 0x40
+    rw [h40]; omega
+
+/-- **The lifted run of the execution with the other thread's release**
+(`ILifts.trace`), under `rLifts`' premises and another thread holding
+`w` (`hw`). -/
+theorem rTraceE {Ψ : RetPolicy} {hf : Nat → Nat} {κ : RunState} {E : RuntimeEnv A}
+    (hΨ : ∀ P R, (P, R) ∈ Ψ → ∀ a, ¬ P a)
+    (hV : κ.g.V = V₁) (hrd : κ.g.rd = rd₁) (hm : κ.mine = argRefs rxs) (hmt : ∀ b, ¬ κ.mineTok b)
+    (hmk : κ.g.marks = []) (hpend : κ.g.pend = [])
+    (hw : hf 0x40 + κ.g.L.count (InFlight.incPending 0x40) < κ.g.held 0x40)
+    (hd : Discipline tQ hf κ) (hl : κ.Laid A hf) (ht : κ.g.TokensOK) :
+    ∃ τ, ILiftTrace A Ψ tQ tQ hf κ (CallState.entry rxs κ.g.V κ.g.rd) rEventsE τ := by
+  have hA : κ.At (CallState.entry rxs κ.g.V κ.g.rd) :=
+    ⟨rfl, rfl, hm, fun b => ⟨fun h => (hmt b h).elim, fun h => absurd h List.not_mem_nil⟩,
+      (fun _ h => nomatch h), (fun _ h => nomatch h), List.nodup_nil⟩
+  have hI := rLiftsE (E := E) (K := fun _ => True) (fun _ _ => trivial) hΨ hV hrd hm hmt hmk hpend hd hl ht
+  have hR : IRun E (fun _ => False) (CallState.entry rxs κ.g.V κ.g.rd) rEventsE t₃e := by
+    rw [hV, hrd]; exact rRunE
+  exact ILifts.trace (fun _ h => h) (fun _ h => h.elim) hR hI (rEnvStepsE hV hrd hm hmk hpend hw) hA hd hl ht
+
+/-! ### The application with the other thread's release -/
+
+def rSpecsE : CodeSpecs := fun fn => if fn = 0x5000 then some refSetSpecE else none
+
+def rObsE : ApplyObsI ApplyPhaseLog :=
+  .exact ⟨[], rlog, (V₁, rd₁)⟩ ⟨0x5000, 2, []⟩ [] rIoE (box 0) (V₆, rd₆) []
+
+theorem rExecIE : refSetSpecE.ExecI ([] ++ rxs) V₁ rd₁ rIoE (.ok (box 0, V₆, rd₆)) :=
+  show rxs = rxs ∧ V₁ = V₁ ∧ rd₁ = rd₁ ∧ rIoE = rIoE ∧ _ = _ from ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-- **`lean_apply_2(f, g, v)` with the other thread's release of `w`
+inside the code**: `box 0` returned, `g` holding `v`, `w` freed. -/
+theorem rApplySE (E : RuntimeEnv A) :
+    ApplyAuxI rSpecsE (ApplyPhaseS A E) 1 0x180 rxs (V₀, rd₀) rObsE (.ok (box 0, V₆, rd₆)) :=
+  .exact (hdr := (fO (-2)).1) (by decide) rfl (by decide)
+    ⟨[.dec 0x180], (V₁, rd₁), rProg, rfl, by simp [rlog], .cons decf (.nil _), fun _ _ _ h => by cases h⟩
+    ⟨refSetSpecE, rfl, trivial, rExecIE⟩
+
+/-- The continuation: `g` holds `v`, at `-1`, and `w` is freed, which
+holds only after the other thread's release. -/
+def rPE : Nat → RunState → Prop := fun _ u =>
+  u.g.V.heap 0x100 = some (gO (-1) 0x80) ∧ u.g.V.heap 0x40 = none
+
+theorem rDomE (E : RuntimeEnv A) :
+    ApplyDomS A [] tQ tQ thf rSpecsE E (fun _ es => es = []) rBi rPE 1 rs 0x180 rxs := by
+  intro es s hB htr _
+  subst hB; cases htr
+  rw [iteF (show ¬ IsScalar 0x180 by decide)]
+  intro hdr fn ar fixed ho
+  rw [show rs.g.V.heap 0x180 = some (fO (-2)) from rfl] at ho
+  cases ho
+  simp only [show applyCase ([] : List Nat).length 2 rxs.length = .exact by decide]
+  intro ps hps
+  obtain rfl := Option.some.inj (rProg.symm.trans hps)
+  intro g e hg htr _ t _
+  simp only at hg
+  subst hg; cases htr
+  refine ⟨⟨fun c hc => absurd hc (no_exhaust (o := fO (-2)) rfl (by decide) c), fun _ _ hx => hx.elim⟩,
+    fun u' hpost _ _ spec hS es e' hB htr' => ?_⟩
+  subst hB; cases htr'
+  simp only [rSpecsE, ↓reduceIte, Option.some.injEq] at hS
+  subst hS
+  obtain ⟨L₂, -, rfl⟩ := hpost
+  intro hd hl ht _ _ _ _ hmt _
+  refine ⟨rLegalE E _ _ _, fun io g V₂ rd₂ hx => ?_⟩
+  obtain ⟨-, hV, hrd, rfl, -⟩ := hx
+  exact rLiftsE (E := E) (fun τ hτ es u hB htr => by
+      subst hB; cases htr
+      show τ.g.V.heap 0x100 = some (gO (-1) 0x80) ∧ τ.g.V.heap 0x40 = none
+      rw [hτ]; exact ⟨rfl, rfl⟩)
+    hΨ₁ hV hrd rfl hmt rfl rfl hd hl ht
+
+/-- **The transcript realized**: no other threads' step at the
+boundaries or in the phase; inside the code the other thread's release
+of `w`, a step of theirs at the state the exchange leaves (`rTraceE`:
+another thread holds `w` there, the release of `f` having recorded no
+pending increment of it). -/
+theorem rEnvE (E₀ : RuntimeEnv A) :
+    ApplyEnvStepsS A [] tQ tQ thf (fun _ es => es = []) rBi rs 0x180 rxs rObsE := by
+  refine ⟨rfl, rs, .nil _, fun _ _ ps hps => ?_⟩
+  obtain ⟨rfl⟩ := Option.some.inj (rProg.symm.trans hps)
+  refine ⟨rfl, fun _ u' hpost _ => ?_⟩
+  obtain ⟨L₂, hL₂, hu⟩ := hpost
+  have hK : L₂.count (InFlight.incPending 0x40) = 0 := by
+    rw [List.count_eq_zero]
+    intro hx
+    rcases hL₂ with ⟨o, o', -, -, rfl⟩ | ⟨F, -, hs, -⟩
+    · split at hx <;> simp at hx
+    · obtain ⟨c, hc⟩ := hs _ hx
+      cases hc
+  have hV : u'.g.V = V₁ := by rw [hu]
+  have hrd : u'.g.rd = rd₁ := by rw [hu]
+  have hmk : u'.g.marks = [] := by rw [hu]; rfl
+  have hpend : u'.g.pend = [] := by rw [hu]; rfl
+  have hm : u'.mine = fun q => rs.mine q - single 0x180 q := by rw [hu]
+  have hheld : u'.g.held 0x40 = 1 := by rw [hu]; rfl
+  have hL : u'.g.L = [] ++ L₂ := by rw [hu]; rfl
+  refine ⟨rfl, _, .nil _, fun ⟨hd, hl, ht, hi⟩ => ?_⟩
+  have ha : ∀ q, argRefs ([] ++ rxs) q ≤ u'.mine q := fun q => by
+    have := rargs q
+    rw [argRefs_cons_obj (by decide)] at this
+    rw [hm]
+    show argRefs rxs q ≤ rs.mine q - single 0x180 q
+    omega
+  have hdc := hd.callee ha hi
+  have hlc := (RunState.Laid.resume_iff _).mp (by rw [RunState.resume_callee ha]; exact hl)
+  have hw : u'.calleeHf thf (argRefs ([] ++ rxs)) 0x40 +
+      (u'.callee (argRefs ([] ++ rxs))).g.L.count (InFlight.incPending 0x40) <
+      (u'.callee (argRefs ([] ++ rxs))).g.held 0x40 := by
+    show thf 0x40 + (u'.mine 0x40 - argRefs rxs 0x40) + u'.g.L.count (InFlight.incPending 0x40) < u'.g.held 0x40
+    rw [hm, hL, List.nil_append, hK, hheld]
+    decide
+  obtain ⟨τ, htr⟩ := rTraceE (E := E₀) (κ := u'.callee (argRefs ([] ++ rxs))) hΨ₁ hV hrd rfl
+    (fun _ h => h) hmk hpend hw hdc hlc ht
+  exact ⟨τ, htr, fun _ => ⟨rfl, _, .nil _, trivial⟩⟩
+
+/-- **The application with the other thread's release as one run of the
+caller's** (`ApplyAuxI.nestRunS`): from `rs`, to `g` holding `v` at `-1`
+and `w` freed, the call holding none of its arguments, its frame's
+tokens its caller's, idle. -/
+theorem rApplySE_run (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A [] tQ tQ thf c₀ p₀ u₀ u₁ ∧
+        ∀ q, rs.mine q - argRefs (0x180 :: rxs) q ≤ u₁.mine q) (OtherStep A [] tQ thf) c p rs u ∧
+      u.g.V = V₆ ∧ u.g.rd = rd₆ ∧
+      (∀ q, u.mine q + argRefs (0x180 :: rxs) q = rs.mine q + resultRefs (box 0) q) ∧
+      u.hfTok = rs.hfTok ∧ u.g.CallIdle ∧ u.g.V.heap 0x100 = some (gO (-1) 0x80) ∧
+      u.g.V.heap 0x40 = none := by
+  obtain ⟨c, p, u, hr, hV, hrd, hm, htk, hi, hP⟩ :=
+    ApplyAuxI.nestRunS (Ψ := []) (fun _ h => h) (fun _ h _ => h.elim) (rApplySE E) rs rfl rfl (rDomE E)
+      (rEnvE E) rdisc rlaid rtoks (GState.callIdle_nil rfl) rargs
+  exact ⟨c, p, u, hr, hV, hrd, hm, htk, hi, hP.1, hP.2⟩
 
 end LeanObjectModelTests.ApplyRefSet

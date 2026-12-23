@@ -2040,8 +2040,8 @@ and its exit are on main.
     (`dPhase`, `dEnv`, `dDom`, `dOverRun`). `Ref.set g v` called
     through `lean_apply_2` (A3d-4, `tests/LeanObjectModelTests/ApplyRefSet.lean`):
     a model fixture of the composition, other threads holding references
-    but taking no step (every gap empty, no `env` event, the mark's
-    segment empty): a shared closure released, then the code's
+    (in the first witness taking no step: every gap empty, no `env`
+    event, the mark's segment empty): a shared closure released, then the code's
     hand-written execution among other threads (`ExecI`; its match with
     compiled `Ref.set` is the projection obligation), the mark of the
     shared `v` (its fast path), the exchange on
@@ -2054,7 +2054,14 @@ and its exit are on main.
     and no level protecting anything (`rLifts`, through `IRun.iLifts`, the
     exchange's `RefSwapOK` included) and its lifted run (`rTrace`), and
     the application's domain, realization and nested run
-    (`rDom`, `rEnv`, `rApplyS_run`). The code's sequential executions
+    (`rDom`, `rEnv`, `rApplyS_run`). A second witness puts another
+    thread's step inside the code: after the exchange, the other thread
+    holding `w` releases it (an `env` event, realized by
+    `OtherStep.releaseLive`, `rEnvStepsE`), so the code's drop of the old
+    word frees `w` through a `Deletion` (`decw`), and the lift (`rLiftsE`,
+    for every other threads' step to that view), the lifted run
+    (`rTraceE`) and the nested run (`rApplySE_run`, `g` holding `v`, `w`
+    freed) still hold. The code's sequential executions
     are none (`Exec := False`): a ref exchange is no sequential operation
     yet, so its `LegalI` sequential clause holds vacuously
     (REFST-SETTEST, with REFST). The walking mark (an unshared `v`) at the
