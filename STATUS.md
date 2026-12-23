@@ -2081,6 +2081,9 @@ and its exit are on main.
     merged and the exchange forms of `ThunkGetAny` and `ThunkGetOwn` that
     ask each premise their cached path does not use only of an unforced
     thunk, through one premise gated on the thunk's lookup at `[0, c]`
+    (`keeps_repr_global_orW` gating each disjunct's code fact in that
+    disjunct), the ungated premises and the gated one together the old
+    name's on an unforced thunk
     (`ThunkGetAny.globalFrameW`, `…globalFrameXW`, `…globalFrame_cutW`,
     every premise gated, the cached read using none;
     `ThunkGetOwn.globalFrameW`, `…globalFrameXW`, `…globalFrame_cutW`,
@@ -2093,7 +2096,9 @@ and its exit are on main.
     cache hit where the codes' globals are not among the roots, the base
     exceeds what is held outside, the thunk is not a root and, for one
     reserved list, the layout fails, so no old name applies, while the
-    `W` forms hold, and on `KeptAcross`'s unforced owned get. Tested (`tests/LeanObjectModelTests/RefSTThunk.lean`,
+    `W` forms hold and a string the caller holds apart from the thunk keeps
+    its shape through each of them, and on `KeptAcross`'s unforced owned
+    get. Tested (`tests/LeanObjectModelTests/RefSTThunk.lean`,
     test 3's code half): a two-entry over-application whose second callee
     exchanges a ref the first allocated, absent at the application's entry
     (`OverFresh`, `Apply.globalFrame_cut`); a forcing through a ref

@@ -30,14 +30,18 @@ unchanged.
   and what builds `CallGlobal` (the invariant, the skips, the counts in
   range); those stay ungated, the rest is in `hU`.
 - **Devices**: the Kept device (`CodeSpecs.SwapsKeepKept`) is in `hU` on
-  every exchange form, the frame device (`CodeSpecs.SwapsUnprotectedLaid`)
-  on the full frames only, as on the forms they strengthen. The footprint
-  premises of the representation forms are not gated: they are the
-  caller's, not a code's; `keeps_repr_global_orW` gates each disjunct's
-  code fact with that disjunct.
+  every exchange form but `ThunkGetOwn.keeps_repr_global_orW`, the frame
+  device (`CodeSpecs.SwapsUnprotectedLaid`) on the full frames only, as on
+  the forms they strengthen. The footprint premises of the representation
+  forms are not gated: they are the caller's, not a code's.
+  `ThunkGetOwn.keeps_repr_global_orW` gates each disjunct's code fact (the
+  Kept device, the table legal at the layout) in that disjunct, on the
+  same lookup, not in `hU`.
 
-Each conclusion is its old name's. An unforced thunk's `hU` is the old
-name's premises, so each `W` form implies its old name.
+Each conclusion is its old name's. On an unforced thunk, `hU` with the
+ungated premises (and, for `keeps_repr_global_orW`, the chosen disjunct's
+gated code fact) is the old name's premises, so each `W` form implies its
+old name.
 -/
 
 @[expose] public section
