@@ -370,8 +370,9 @@ spend its one reference twice, as the receiver and as the element
 put the count at 2, outside the in-place path. -/
 theorem not_self_push {g' : GState} :
     ¬ UpdateStep A Q (single 0x100) (fun _ => 0) s₁.g g' 0x100 (X []) (X [0x100]) := fun h => by
-  rcases h.recv with h | ⟨⟨_, _, e⟩, -⟩
+  rcases h.recv with h | ⟨⟨_, _, e | e⟩, -⟩
   · exact absurd h (by decide)
+  · cases e
   · cases e
 
 /-- The box's reference is the call's at entry, a loan too, -/

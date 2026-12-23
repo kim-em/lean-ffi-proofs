@@ -1312,7 +1312,7 @@ theorem envUpdate : UpdateStep A (fun _ => False) (fun _ => 0) (fun _ => 0) gE g
   notD := List.not_mem_nil
   noStale _ := rfl
   consumed_le _ := Nat.zero_le _
-  recv := .inr ⟨⟨16, [1], rfl⟩, 0x200, by decide, pP, rfl, by decide⟩
+  recv := .inr ⟨⟨16, [1], .inl rfl⟩, 0x200, by decide, pP, rfl, by decide⟩
   view := rfl
   held := rfl
   ledger := rfl

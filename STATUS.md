@@ -1908,7 +1908,15 @@ and its exit are on main.
     another thread's update changing no unshared object the call reaches
     (`OtherStepP.update_unreached`), and `OwnFacts.cases` and
     `OwnFacts.edge_back` in their forms before REFST-BORROW refuted
-    (`not_cases_old`, `not_edge_back_old`); the call's own exchange
+    (`not_cases_old`, `not_edge_back_old`); a thunk borrowed from a
+    field (`tests/LeanObjectModelTests/OwnForce.lean`, `Field`): its
+    claim the call's own step through the field's owning edge
+    (`OwnStepM.thunkClaimField`, beside `OwnStepM.thunkValueField`,
+    REFST-BORROW-THUNK), the old authority failing there and with no
+    edge, and another thread's claim an `UpdateStep` only through
+    `recv`'s widened disjunct, a slot write of the rely before
+    (`envWrite`); its forcing as one run is not yet lifted (queued as
+    REFST-BORROW-FORCE); the call's own exchange
     of a ref its caller retains an own step, and the lift's domain
     rejecting one that cuts the caller's only path to a protected object.
     Tests (`tests/LeanObjectModelTests/MarkSpill.lean`): a constructor

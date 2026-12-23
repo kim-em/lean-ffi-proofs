@@ -837,7 +837,7 @@ theorem RefSwapEffect.ownRefUpd {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : 
         rcases hauth' with h | h | ⟨z, hzx, -, hz⟩
         · exact .inl (Nat.lt_of_lt_of_le h (hle x))
         · exact .inl (by have := hd.held_ge x; have := hc x; omega)
-        · exact .inr ⟨⟨size, [v], rfl⟩, z, hzx, hz⟩
+        · exact .inr ⟨⟨size, [v], .inl rfl⟩, z, hzx, hz⟩
       view := by simp only [RunState.liftIn, hV]
       held := by
         funext q; simp only [RunState.liftIn]; rw [← hcc, ← hpc]

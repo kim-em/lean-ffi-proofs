@@ -6289,9 +6289,13 @@ reference to the object beyond them (`recv`: `c y < s.held y`, over the
 global holdings; who may update `y` is the actor's rule, below; a push or store of
 the object into itself spends a second reference, as
 `lean_array_push`'s two owned arguments, aliased, put the count at 2,
-outside the in-place path) or, for a ref, another object having an
-owning edge to it, which the update leaves
-(`recv`'s second disjunct, REFST-BORROW: `Ref.set` on a ref borrowed
+outside the in-place path) or, for a ref or a thunk, another object
+having an owning edge to it, which the update leaves
+(`recv`'s second disjunct, REFST-BORROW and REFST-BORROW-THUNK: a
+thunk borrowed from a field, `lean_thunk_get` of a projected field,
+`b_lean_obj_arg`, forced in place on its single-threaded path,
+object.cpp:550-584, its claim also a slot write before,
+`OwnForce`'s `Field.envWrite`; `Ref.set` on a ref borrowed
 from a field, `@& Ref`, of an object the thread holds, the ref's one
 reference that field's, stores in place at a positive count,
 io.cpp:1594-1611; its first disjunct alone is false for every
@@ -6341,7 +6345,7 @@ structure UpdateStep (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s
   noStale : ∀ z, s.L.count (.stale y z) = 0
   consumed_le : ∀ q, c q ≤ s.held q
   recv : c y < s.held y ∨
-    (∃ size w, o.2 = .sealed .ref size w) ∧ ∃ z, z ≠ y ∧ s.OwnsEdge z y
+    (∃ size w, o.2 = .sealed .ref size w ∨ o.2 = .sealed .thunk size w) ∧ ∃ z, z ≠ y ∧ s.OwnsEdge z y
   view : s'.V = { s.V with heap := s.V.heap.set y o' }
   held : s'.held = fun q => s.held q + p q - c q
   ledger : s'.L = s.L
@@ -16659,11 +16663,12 @@ call takes it:
   update is, `EnvStepP.update`) of an object outside `Q`, by the call:
   an exclusive object the call holds beyond what the step consumes
   (`c y < s.mine y`), a ref or a thunk the call or its caller holds
-  (`lean_thunk_get` borrows its thunk, `b_lean_obj_arg`), or a ref to
-  which an object the call reaches, other than the ref, has an owning
-  edge, which the update leaves (a ref
-  borrowed from a field, `@& Ref`, REFST-BORROW, as `UpdateStep.recv`'s
-  second disjunct admits for another thread); the call's thread's alone (neither `Accessible`
+  (`lean_thunk_get` borrows its thunk, `b_lean_obj_arg`), or a ref or a
+  thunk to which an object the call reaches, other than it, has an
+  owning edge, which the update leaves (one borrowed from a field, `@&`,
+  REFST-BORROW and REFST-BORROW-THUNK, as `UpdateStep.recv`'s second
+  disjunct admits for another thread: `OwnStepM.thunkClaimField`,
+  `OwnStepM.thunkValueField`); the call's thread's alone (neither `Accessible`
   to the other threads nor reached from the deletions); its exchanged
   references the call's (the new word's consumed, the old word's
   produced); keeping what each level of the policy retains whose frame
@@ -16784,7 +16789,7 @@ inductive OwnStepM (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (hf 
   | update {s s' : RunState} {y : Nat} {o o' : Obj} (step : UpdateStep A Q c p s.g s'.g y o o')
       (own : c y < s.mine y ∨
         (∃ size w, (o.2 = .sealed .ref size w ∨ o.2 = .sealed .thunk size w) ∧ 0 < hf y) ∨
-        (∃ size w, o.2 = .sealed .ref size w) ∧
+        (∃ size w, o.2 = .sealed .ref size w ∨ o.2 = .sealed .thunk size w) ∧
           ∃ z, z ≠ y ∧ CallAccessible hf s z ∧ s.g.OwnsEdge z y)
       (priv : ¬ Accessible hf s y ∧ ¬ DelAccess s y)
       (consumed : ∀ q, c q ≤ s.mine q) (mine : s'.mine = fun q => s.mine q + p q - c q)
@@ -16826,7 +16831,8 @@ inductive OwnStepM (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (hf 
 (`OwnStepM.update` at the ref). -/
 theorem OwnRefUpd.ownStepM {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState} {x : Nat}
     {o o' : Obj} (h : OwnRefUpd A Ψ Q Qm hf c p s s' x o o') : OwnStepM A Ψ Q Qm hf c p s s' :=
-  .update h.step h.own h.priv h.consumed h.mine h.mineTok h.hfTok h.idle h.keeps
+  .update h.step (h.own.imp_right (Or.imp_right fun ⟨⟨size, w, e⟩, hz⟩ => ⟨⟨size, w, .inl e⟩, hz⟩))
+    h.priv h.consumed h.mine h.mineTok h.hfTok h.idle h.keeps
 
 
 /-- The call's own steps with one protected set for both its own steps and

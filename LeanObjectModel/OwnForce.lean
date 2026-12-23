@@ -183,6 +183,101 @@ theorem OwnStepM.thunkValue {Q Qm : Nat → Prop} {hf : Nat → Nat} (u : RunSta
     (hu.updateKeeps_of_keepQ (hd.pendWF.getWin_none ht hpos)
       fun _ hu => by simp [ObjBody.stable, ObjBody.refs] at hu)
 
+/-! ## The thunk's two writes on a thunk borrowed from a field (REFST-BORROW-THUNK) -/
+
+/-- What the call reaches is visible, live, off the deletion list, with
+no `stale` slot, in the discipline. -/
+theorem Discipline.reach_clean {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) {t : Nat} (hr : CallAccessible hf s t) :
+    Visible hf s t ∧ (s.g.V.heap t).isSome ∧ t ∉ s.g.D ∧ ∀ z, s.g.L.count (.stale t z) = 0 := by
+  have hv : Visible hf s t := hr.visible
+  obtain ⟨hs, hD⟩ := Visible.live hd.inv.1 hd.held_ge hv
+  refine ⟨hv, hs, hD, fun z => Nat.eq_zero_of_not_pos fun hp => ?_⟩
+  rcases hd.staleSource t z hp with h | h
+  · exact hD h
+  · exact h hv
+
+/-- **The exchange of `m_closure` with null on a thunk borrowed from a
+field** (`lean_thunk_get` of a projected field, `b_lean_obj_arg`): an
+in-place update of an unshared thunk none of whose references the call
+or its caller holds, to which an object the call reaches, other than the
+thunk, has an owning edge (`OwnStepM.update`'s third `own` disjunct,
+REFST-BORROW-THUNK), outside the protected objects `Q'` of the call's own
+steps. `OwnStepM.thunkClaim` is the lent thunk's. -/
+theorem OwnStepM.thunkClaimField {Q Q' Qm : Nat → Prop} {hf : Nat → Nat} (σ : RunState) {t z : Nat}
+    {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (hnQ : ¬ Q' t) (hzt : z ≠ t) (hzr : CallAccessible hf σ z) (hze : σ.g.OwnsEdge z t)
+    (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
+    (hpos : isUnshared hdr.rc = true)
+    (hw : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz : WordAt rd₁ (t + 16) 0) (hidle : σ.g.CallIdle) :
+    OwnStepM A Ψ Q' Qm hf (fun _ => 0) (argRefs [c]) σ (σ.thunkClaim t hdr size c rd₁) := by
+  have hreach : CallAccessible hf σ t := by
+    obtain ⟨oz, hoz, hlt⟩ := hze
+    exact .edge hzr hoz (by omega) trivial
+  obtain ⟨hv, -, hD, hst⟩ := hd.reach_clean hreach
+  have hX : ¬ (t ∈ σ.g.D ∨ ¬ Visible hf σ t) := fun h => h.elim hD fun h => h hv
+  have hlaid := AllocView.LaidOff.clearThunkSlot hl hX ht hw hz
+  have hsz : size = 24 := (hl.1.objAt ht hX).2.1.2.2.2.2.2.2.2.2.1
+  have hss := SlotStore.thunkClaim (size := size) hc
+  have hact := UpdateAct.store (o := (hdr, .sealed .thunk size [0, c])) hss
+  simp only at hact
+  rw [thunk_refWord_zero, thunk_refWord hc] at hact
+  have hpriv := hd.threadLocal t _ hreach ht hpos
+  have hu : UpdateStep A Q' (fun _ => 0) (argRefs [c]) σ.g
+      (σ.thunkClaim t hdr size c rd₁).g t (hdr, .sealed .thunk size [0, c]) (hdr, .sealed .thunk size [0, 0]) :=
+    { obj := ht, act := hact, guard := hpos, notQ := hnQ, notD := hD, noStale := hst,
+      consumed_le := fun _ => Nat.zero_le _,
+      recv := .inr ⟨⟨size, [0, c], .inr rfl⟩, z, hzt, hze⟩, view := rfl,
+      held := (by funext q; simp [RunState.thunkClaim]), ledger := rfl, D := rfl, dels := rfl,
+      raw := rfl, resv := rfl, marks := rfl, pend := rfl,
+      writes := fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega),
+      objAt := fun _ => hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX,
+      padded := fun _ objs sc h => (by cases h) }
+  refine .update hu
+    (.inr (.inr ⟨⟨size, [0, c], .inr rfl⟩, z, hzt, hzr, hze⟩)) hpriv (fun _ => Nat.zero_le _)
+    (by funext q; simp [RunState.thunkClaim]) rfl rfl hidle
+    (hu.updateKeeps_of_keepQ (hd.pendWF.getWin_none ht hpos)
+      fun _ hu => by simp [ObjBody.stable, ObjBody.refs] at hu)
+
+/-- **The store of `m_value` into a thunk borrowed from a field**: as
+`OwnStepM.thunkValue`, the thunk's authority an owning edge from an
+object the call reaches, other than the thunk (REFST-BORROW-THUNK). The
+stored result may be the call's reference to the thunk itself. -/
+theorem OwnStepM.thunkValueField {Q Q' Qm : Nat → Prop} {hf : Nat → Nat} (u : RunState) {t z : Nat}
+    {hdr : ObjHdr} {size r : Nat} {rd' : ByteReader} (hd : Discipline Q hf u) (hl : u.Laid A hf)
+    (hnQ : ¬ Q' t) (hzt : z ≠ t) (hzr : CallAccessible hf u z) (hze : u.g.OwnsEdge z t)
+    (ht : u.g.V.heap t = some (hdr, .sealed .thunk size [0, 0])) (hr0 : r ≠ 0)
+    (hrw : r < addrSpace) (hpos : isUnshared hdr.rc = true) (hm : ∀ q, argRefs [r] q ≤ u.mine q)
+    (hw : WritesOnly u.g.rd rd' (t + 8) 8) (hv : WordAt rd' (t + 8) r) (hidle : u.g.CallIdle) :
+    OwnStepM A Ψ Q' Qm hf (argRefs [r]) (fun _ => 0) u (u.thunkStore t hdr size r rd') := by
+  have hreach : CallAccessible hf u t := by
+    obtain ⟨oz, hoz, hlt⟩ := hze
+    exact .edge hzr hoz (by omega) trivial
+  obtain ⟨hvis, -, hD, hst⟩ := hd.reach_clean hreach
+  have hX : ¬ (t ∈ u.g.D ∨ ¬ Visible hf u t) := fun h => h.elim hD fun h => h hvis
+  have hlaid := AllocView.LaidOff.setThunkValue hl hX ht hw hv hrw
+  have hsz : size = 24 := (hl.1.objAt ht hX).2.1.2.2.2.2.2.2.2.2.1
+  have hss := SlotStore.thunkValue (size := size) hr0
+  have hact := UpdateAct.store (o := (hdr, .sealed .thunk size [0, 0])) hss
+  simp only at hact
+  rw [thunk_refWord_zero, thunk_refWord hr0] at hact
+  have hpriv := hd.threadLocal t _ hreach ht hpos
+  have hu : UpdateStep A Q' (argRefs [r]) (fun _ => 0) u.g
+      (u.thunkStore t hdr size r rd').g t (hdr, .sealed .thunk size [0, 0]) (hdr, .sealed .thunk size [r, 0]) :=
+    { obj := ht, act := hact, guard := hpos, notQ := hnQ, notD := hD, noStale := hst,
+      consumed_le := fun q => Nat.le_trans (hm q) (Nat.le_trans (Nat.le_add_right _ _) (hd.held_ge q)),
+      recv := .inr ⟨⟨size, [0, 0], .inr rfl⟩, z, hzt, hze⟩,
+      view := rfl, held := (by funext q; simp [RunState.thunkStore]), ledger := rfl, D := rfl,
+      dels := rfl, raw := rfl, resv := rfl, marks := rfl, pend := rfl,
+      writes := fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega),
+      objAt := fun _ => hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX,
+      padded := fun _ objs sc h => (by cases h) }
+  refine .update hu
+    (.inr (.inr ⟨⟨size, [0, 0], .inr rfl⟩, z, hzt, hzr, hze⟩)) hpriv hm
+    (by funext q; simp [RunState.thunkStore]) rfl rfl hidle
+    (hu.updateKeeps_of_keepQ (hd.pendWF.getWin_none ht hpos)
+      fun _ hu => by simp [ObjBody.stable, ObjBody.refs] at hu)
+
 /-! ## An unshared protected object stays unshared -/
 
 /-- **Another thread's step leaves an unshared object of `Q` as it is**,
