@@ -15,8 +15,10 @@ lift chain over a rely step (`MarkSegmentR`, `MarkFailSegmentR`, `ILiftsR`,
 `IEnvStepsR`, `ILiftTraceR`, `IRestartsR`, LeanObjectModel/RelyBacked.lean)
 restates the `…P` definitions of LeanObjectModel/CallLiftI.lean, its
 parameter `R : RelyStep` standing for `OtherStepP A Ψ Q P hf` (its binder
-removed, then `R` renamed; a copy may not name a rename's target itself); a
-definition by equations is compared as its equations, in order, one part. Lean does not
+removed, then `R` renamed); a definition by equations is compared as its
+equations, in order, one part. No copy may name a rename's target itself
+(`Prim` in a constructor of `PrimX`), since it would then be compared as if it
+named the rename's source. Lean does not
 see that they are copies, so a change to a legacy relation would leave its
 copy behind unnoticed. This check makes that impossible:
 
@@ -322,14 +324,15 @@ def check(root, show=None):
                     raise ValueError(f'{cp}: the parameter `{sp["param"]}` appears '
                                      f'{ch.count(sp["param"])} times in its header, expected once')
                 ch = norm(ch.replace(sp['param'], ''))
-                # the renames must be one to one: a copy naming a rename's target
-                # itself (`OtherStepP A Ψ Q P hf` where it should say `R`) would be
-                # compared as if it said `R`
-                for a, b in sp['renames']:
-                    for p, t in [('<header>', ch)] + cparts:
-                        if re.search(r"(?<![\w.'])" + re.escape(b) + r"(?![\w'])", t):
-                            raise ValueError(f'{cp}.{p}: names `{b}`, which its rename of `{a}` '
-                                             f'stands for; write `{a}`')
+            # the renames must be one to one: a copy naming a rename's target
+            # itself (`OtherStepP A Ψ Q P hf` where it should say `R`, or `Prim`
+            # in a constructor of `PrimX`) would be compared as if it said the
+            # rename's source
+            for a, b in sp['renames']:
+                for p, t in [('<header>', ch)] + cparts:
+                    if re.search(r"(?<![\w.'])" + re.escape(b) + r"(?![\w'])", t):
+                        raise ValueError(f'{cp}.{p}: names `{b}`, which its rename of `{a}` '
+                                         f'stands for; write `{a}`')
         except (OSError, ValueError) as e:
             problems.append(str(e)); continue
         if show in (cp, lg):
@@ -557,6 +560,10 @@ def self_test(root):
              'def ILiftsR (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf : Nat → Nat)')),
         ('a stale TRUST row of a rely copy', 'no row for ILiftsR.<header>',
          sub('docs/TRUST.md', '| `ILiftsR` | `<header>` |', '| `ILiftsRX` | `<header>` |')),
+        ('a copy naming its legacy relation, no parameter (PrimX, a constructor\'s result)',
+         'PrimX.incRefN: names `Prim`',
+         sub('LeanObjectModel/EnvStepX.lean', "      PrimX A (fun _ => 0) (fun q => if q = a then n else 0) s V' rd'",
+             "      Prim A (fun _ => 0) (fun q => if q = a then n else 0) s V' rd'")),
     ]
     # changes that are not meaning: accepted
     controls = [
