@@ -2833,9 +2833,10 @@ and its exit are on main.
     `EnvStale.iff_incLand`); `CheckedLand t a n` lands thread `t`'s
     checked add of `n` to `a` and retires its record
     `.staleCheck t a` in the same step, every reference written
-    (`CheckedLand.rc_eq`). The legacy relation lands the same add as
-    `EnvStepP.prim` or `.stale` and, after an unfrozen landing, a
-    later `PendStep.staleAbort` (`CheckedLand.legacy`), passing through a
+    (`CheckedLand.rc_sub`: the count `n` lower). The legacy relation
+    lands the same add as an `EnvStale` step and, if no pass consumed
+    the record, a later `PendStep.staleAbort` (`CheckedLand.legacy`),
+    passing through a
     state with the add landed and its record still charged, which
     per-state `Headroom` rejects at the freeze (4094 checks at
     `LEAN_RC_STICKY + 1`, one landing a maximal add). No relation takes
@@ -2844,7 +2845,10 @@ and its exit are on main.
     and huge chunks) are OPSPLIT 3's part 2, and the proof that a run
     preserves `Headroom` (HEADROOM-INV, over disciplined runs, from a
     workload bound awaiting decision 55) its last part. Tests:
-    `tests/LeanObjectModelTests/CheckedLand.lean` (`writeFirst_fails`;
+    `tests/LeanObjectModelTests/CheckedLand.lean` (`max_land`,
+    `max_legacy`, `max_headroom`: the crossing with 4094 records, per-state
+    `Headroom` failing only at the legacy intermediate state;
+    `writeFirst_fails`;
     `land_u`, the crossing, and the legacy intermediate state
     `u₁_charged`; `land_e`, a frozen landing).
   - Another thread's drop split (OPSPLIT 1; trusted definitions

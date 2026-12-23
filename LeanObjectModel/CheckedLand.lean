@@ -44,9 +44,9 @@ This file defines:
 Both are trusted (docs/TRUST.md). They are not yet steps of any relation:
 the run relations that take them (`EnvStepX`, `OtherStepT`, `OwnStepS`,
 `GRunS`) are OPSPLIT 3's next part. Proved here: `CheckedLand` is the
-legacy segment `EnvStale` then (if the add landed unfrozen) `staleAbort`
-(`CheckedLand.legacy`), keeps the global invariant, writes exactly `n` at
-`a` (`CheckedLand.rc_eq`), and retires exactly its record
+legacy segment `EnvStale` then (if no pass consumed the record) `staleAbort`
+(`CheckedLand.legacy`), keeps the global invariant, lowers `a`'s count by exactly `n`
+(`CheckedLand.rc_sub`), and retires exactly its record
 (`CheckedLand.pend`).
 -/
 
@@ -65,7 +65,10 @@ before the step, the adjustments starting from `f` of the primitive's
 operations in flight (`EnvPrim` keeps them), nothing else changed.
 `EnvStale` is the instance `rec = PendingOp.staleCheck`, `f = id`
 (`EnvStale.iff_incLand`); a checked add's landing (`CheckedLand`) the
-instance at the landing thread's records, `f` retiring its record. -/
+instance at the landing thread's records, also at `f = id` (`f` acts
+before the adjustments, so it decides which records a pass may still find
+in the operations it erases from; `CheckedLand` retires its record after
+them). -/
 def IncLand (A : AddrProfile) (rec : Nat → Nat → PendingOp) (f : List PendingOp → List PendingOp)
     (c p : Nat → Nat) (s s' : GState) : Prop :=
   ∃ g₁ : GState, EnvPrim A c p s g₁ ∧
@@ -82,30 +85,72 @@ theorem EnvStale.iff_incLand {c p : Nat → Nat} {s s' : GState} :
 /-- **Thread `t`'s checked add landing** (trusted, docs/TRUST.md; OPSPLIT
 3, ruling Q3 (a)): `lean_inc_ref_n(a, n)`, `1 ≤ n ≤ LEAN_RC_INC_MAX`,
 whose relaxed test passed (lean.h:686-688, 733), its record
-`PendingOp.staleCheck t a` in flight (`PendStep.staleCheck`), its add
-(lean.h:735-739) landing as one step:
+`PendingOp.staleCheck t a` in flight (`PendStep.staleCheck`) and the only
+one of `t` for `a`, its add (lean.h:735-739) landing as one step on a
+multi-threaded count (below 0, above `LEAN_RC_STUCK_ST`: the
+`fetch_sub` of a count its test read as thread-shared, frozen since or
+not):
 - the increment read at the current count (`EnvPrim`, `Prim.incRefN`:
   nothing consumed, `n` produced at `a`, so the primitive is the
-  increment of `a` by `n`, `CheckedLand.prim`), its skips then made
+  increment of `a` by `n`, `CheckedLand.prim_inc`), its skips then made
   writes by passes (`IncAdjusts`, at thread `t`'s records only), all `n`
-  references written: `a`'s skipped increments as many after as before
-  (`CheckedLand.rc_eq`: the count `n` lower);
-- the record retired with the add: a pass at a frozen count landed it
-  (the adjustments' operations in flight are those before less it), or
-  none did (an unfrozen landing: they are those before), and either way the
-  operations in flight after are those before less the record.
-At an unfrozen count it is the legacy `EnvStepP.prim` step then
-`PendStep.staleAbort`, at a frozen count the legacy `EnvStepP.stale`
-step (`CheckedLand.legacy`); unlike the legacy segment it has no state at
-which the add has landed and its record is still charged (`Headroom`'s
-`S`). -/
+  references written: `a`'s skipped increments as many after as before,
+  so the count after is `n` lower (`CheckedLand.rc_sub`);
+- the record retired with the add: a pass landed it (the adjustments'
+  operations in flight are those before less it), or none did (they are
+  those before), and either way the operations in flight after are those
+  before less the record.
+At a frozen count the passes' guard (`IncAdjust.pass`: each write stays
+above `LEAN_RC_STUCK_ST`) is a premise here as it is there: a landing
+that would take the count to `LEAN_RC_STUCK_ST` or below has no step, the
+state before being one `Headroom` excludes (`IncAdjust.guard_of_headroom`).
+A zero-size call (`lean_inc_ref_n(a, 0)`, whose passed test is followed by
+`fetch_sub(0)`, a write of nothing) is not this step: its landing is
+`PendStep.staleAbort`, the record closed with no write.
+Against the legacy relation it is the `EnvStale` step and, if no pass
+consumed the record, `PendStep.staleAbort` after it
+(`CheckedLand.legacy`); unlike that segment it has no state at which the
+add has landed and its record is still charged (`Headroom`'s `S`). -/
 def CheckedLand (A : AddrProfile) (t a n : Nat) (s s' : GState) : Prop :=
-  .staleCheck t a ∈ s.pend ∧ 1 ≤ n ∧ n ≤ Layout.rcIncMax ∧
+  s.pend.count (.staleCheck t a) = 1 ∧ 1 ≤ n ∧ n ≤ Layout.rcIncMax ∧
+    (∃ o, s.V.heap a = some o ∧ o.1.rc < 0 ∧ Layout.rcStuckSt < o.1.rc) ∧
     ∃ s₂ : GState,
       IncLand A (fun _ c => .staleCheck t c) id (fun _ => 0) (fun q => if q = a then n else 0) s s₂ ∧
       (s₂.pend = s.pend ∨ s₂.pend = s.pend.erase (.staleCheck t a)) ∧
       s₂.L.count (.skippedInc a) = s.L.count (.skippedInc a) ∧
       s' = { s₂ with pend := s.pend.erase (.staleCheck t a) }
+
+/-- `lean_inc_ref_n`'s count less its skips, on a multi-threaded count and
+`n ≤ LEAN_RC_INC_MAX`: the count `n` lower, whether the increment wrote
+(unfrozen) or skipped (frozen). -/
+theorem incRefN_sub_incSkipped {rc : Int} {n : Nat} (h0 : rc < 0) (h1 : Layout.rcStuckSt < rc)
+    (hn : n ≤ Layout.rcIncMax) : incRefN rc n - (incSkipped rc n : Int) = rc - n := by
+  have hS : Layout.rcSticky = -2147483648 + 0x10000000 := by decide
+  have hU : Layout.rcStuckSt = -2147483648 + 0x10000 := by decide
+  have hM : Layout.rcIncMax = 0x10000 := by decide
+  rw [hU] at h1; rw [hM] at hn
+  have a1 : ¬ (65536 < n) := by omega
+  have a2 : ¬ (0 < rc) := by omega
+  by_cases hu : -2147483648 + 268435456 < rc
+  · have e1 : incRefN rc n = rc - n := by
+      have a3 : (decide (rc < 0) && decide (-2147483648 + 268435456 < rc)) = true := by simp; omega
+      unfold incRefN wrap32 isUnstuckMt; rw [hM, hS]; simp only [gt_iff_lt, a1, a2, a3, ↓reduceIte]
+      omega
+    have e2 : incSkipped rc n = 0 := by
+      have b1 : rc < 0 ∧ -2147483648 + 65536 < rc := ⟨h0, by omega⟩
+      have b2 : ¬ (0 < rc - n) := by omega
+      have b3 : rc - n < 0 ∧ -2147483648 + 65536 < rc - n := ⟨by omega, by omega⟩
+      unfold incSkipped; rw [e1]; unfold rawCount; rw [hU]
+      simp only [a2, b1, b2, b3, ↓reduceIte, and_self]; omega
+    rw [e1, e2]; simp
+  · have e1 : incRefN rc n = rc := by
+      have a3 : (decide (rc < 0) && decide (-2147483648 + 268435456 < rc)) = false := by simp; omega
+      unfold incRefN isUnstuckMt; rw [hM, hS]; simp only [gt_iff_lt, a1, a2, a3, ↓reduceIte, Bool.false_eq_true]
+    have e2 : incSkipped rc n = n := by
+      have b1 : rc < 0 ∧ -2147483648 + 65536 < rc := ⟨h0, by omega⟩
+      unfold incSkipped; rw [e1]; unfold rawCount; rw [hU]
+      simp only [a2, b1, ↓reduceIte, and_self]; omega
+    rw [e1, e2]
 
 /-- Adjustments landing one thread's records are adjustments landing any
 thread's. -/
@@ -137,7 +182,7 @@ theorem envStale (h : CheckedLand A t a n s s') :
       (s₂.pend = s.pend ∨ s₂.pend = s.pend.erase (.staleCheck t a)) ∧
       s₂.L.count (.skippedInc a) = s.L.count (.skippedInc a) ∧
       s' = { s₂ with pend := s.pend.erase (.staleCheck t a) } := by
-  obtain ⟨-, -, -, s₂, ⟨g₁, hp, ha, hrest⟩, hP, hk, e⟩ := h
+  obtain ⟨-, -, -, -, s₂, ⟨g₁, hp, ha, hrest⟩, hP, hk, e⟩ := h
   exact ⟨s₂, ⟨g₁, hp, ha.of_rec fun _ _ => ⟨t, rfl⟩, hrest⟩, hP, hk, e⟩
 
 /-- **The legacy segment** (`CheckedLand` against OPSPLIT 2's relation):
@@ -146,7 +191,7 @@ record, `PendStep.staleAbort` closing it. -/
 theorem legacy (h : CheckedLand A t a n s s') :
     ∃ s₂ : GState, EnvStale A (fun _ => 0) (fun q => if q = a then n else 0) s s₂ ∧
       (s' = s₂ ∨ PendStep A (fun _ => 0) (fun _ => 0) s₂ s') := by
-  have hm := h.1
+  have hm : .staleCheck t a ∈ s.pend := List.count_pos_iff.mp (by rw [h.1]; omega)
   obtain ⟨s₂, hs, hP, -, e⟩ := h.envStale
   refine ⟨s₂, hs, ?_⟩
   rcases hP with hP | hP
@@ -167,7 +212,7 @@ theorem held (h : CheckedLand A t a n s s') :
 /-- **It retires exactly its record**: the operations in flight after are
 those before less `.staleCheck t a`. -/
 theorem pend (h : CheckedLand A t a n s s') : s'.pend = s.pend.erase (.staleCheck t a) := by
-  obtain ⟨-, -, -, s₂, -, -, -, e⟩ := h; subst e; rfl
+  obtain ⟨-, -, -, -, s₂, -, -, -, e⟩ := h; subst e; rfl
 
 /-- The primitive is the increment of `a` by `n`. -/
 theorem prim_inc {c p : Nat → Nat} {g : GState} {V' : AllocView} {rd' : ByteReader}
@@ -221,3 +266,15 @@ theorem rc_eq (h : CheckedLand A t a n s s') {o o' : Obj} (ho : s.V.heap a = som
   rw [hk] at h2
   push_cast at h2
   omega
+
+/-- **The count `n` lower**: a checked landing on a multi-threaded count
+subtracts `n`, frozen count or not. -/
+theorem rc_sub (h : CheckedLand A t a n s s') {o o' : Obj} (ho : s.V.heap a = some o)
+    (ho' : s'.V.heap a = some o') : o'.1.rc = o.1.rc - n := by
+  obtain ⟨o₀, ho₀, h0, h1⟩ := h.2.2.2.1
+  rw [ho] at ho₀; cases ho₀
+  rw [h.rc_eq ho ho', incRefN_sub_incSkipped h0 h1 h.2.2.1]
+
+end CheckedLand
+
+end LeanObjectModel
