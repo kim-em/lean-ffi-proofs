@@ -2557,9 +2557,34 @@ and its exit are on main.
     via an IO.Ref set, `lean_st_ref_swap` marking what it stores before
     swapping it in) is not one of its runs. Code contracts do admit
     marking (`ILiftsP`'s `.mark` arm), and the call's exchange of a
-    shared ref is an own step (`OwnStepM.refx`, SC-1, below); whether a
-    real runtime run escapes the frame-lent mixed theorems on this
-    account is FORCE-ORDER's assessment. For a thunk borrowed from a
+    shared ref is an own step (`OwnStepM.refx`, SC-1, below). Real
+    runtime runs do escape the contract-derived mixed forms
+    (`mixedRunApply` and its family): a code whose walk's root it
+    allocates inside the application, or whose return depends on what
+    the walk shares (FORCE-ORDER's assessment). They are lifted in the
+    runtime's order from the closure's contract applied at the claim,
+    its selected outcome a sequential execution of the contract
+    (`Apply1`, `CodeSpec.Exec`; an outcome only among other threads,
+    `CodeSpec.ExecI`, is not lifted by it), its run lifted among other
+    threads' steps, the frame-lent thunk unprotected (FORCE-ORDER,
+    `OwnForceLent.lean`: `ThunkForce.ownRunLentShared`, the code's
+    marking a marking segment of its lifted run, at an outcome whose
+    result's marking reserves nothing protected, `ResultPrivate`, as
+    for `ThunkForce.ownRunFieldShared`: a return of an unshared object
+    of `Q` after the code shared the thunk is not lifted under the
+    unchanged policy, the discipline forbidding a protected object's
+    reservation; and
+    `ThunkForce.ownRunLent` for a return leaving the thunk unshared, the
+    claim and store `OwnStepM.thunkClaimLent`,
+    `OwnStepM.thunkValueLent`; tests
+    `tests/LeanObjectModelTests/OwnForceLent.lean`: the walk's root
+    allocated and returned, a distinct unshared result the forcing
+    marks, the ref escape itself, `p := ctor [t]`
+    marked and stored into a captured multi-threaded ref, `t` returned,
+    and an exclusive capture updated in place before the walk that
+    shares it, the ref exchange's obligations from
+    `tests/LeanObjectModelTests/RefSwapSupport.lean`, shared with
+    `ApplyRefSetWalk.lean`). For a thunk borrowed from a
     field the code's own sharing is proved (REFST-BORROW-FORCE,
     `ThunkForce.ownRunFieldShared`: the code's marking a marking
     segment of its lifted run). A spawned

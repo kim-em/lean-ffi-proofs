@@ -66,6 +66,7 @@ import LeanObjectModelTests.ApplyI
 import LeanObjectModelTests.ApplyS
 import LeanObjectModelTests.ApplyRefSet
 import LeanObjectModelTests.ApplyRefSetWalk
+import LeanObjectModelTests.RefSwapSupport
 import LeanObjectModelTests.RefST
 import LeanObjectModelTests.ApplyRefSetST
 import LeanObjectModelTests.OwnApply
@@ -85,6 +86,7 @@ import LeanObjectModelTests.OutcomeGuardMixed
 import LeanObjectModelTests.OwnForceSharedMixed
 import LeanObjectModelTests.OwnForceMixedOutcome
 import LeanObjectModelTests.OwnForceField
+import LeanObjectModelTests.OwnForceLent
 import LeanObjectModelTests.PendingEdge
 import LeanObjectModelTests.OwnedRuns
 import LeanObjectModelTests.InPlaceUpdates

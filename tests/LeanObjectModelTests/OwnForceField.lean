@@ -38,7 +38,7 @@ premises of the theorem; `ForceDom` itself is met here with neither).
   `T`, and returns it (`mSpec`). The release frees `mF`, moving the
   capture's reference to the callee; the code's mark takes `T` (a leaf
   once claimed, `[0, 0]`) to `markMtRc 2 = -2`, shared. The forcing then
-  follows the runtime's re-read (object.cpp:566): `lean_mark_mt` of the
+  follows the runtime's re-read (object.cpp:569): `lean_mark_mt` of the
   result, `T` itself, already shared (`MarkPhase.of_result_keep`), and
   the store of `m_value`. The run ends with `T` shared, its value itself
   (the code's result: the cycle `T.m_value = T` the model admits; counts
@@ -954,7 +954,7 @@ theorem mDom (E : RuntimeEnv A) : ApplyDom A [] Q Q held mSpecs E
 /-- **The forcing of `T`, borrowed from `P`'s field and made shared by
 its own closure's code, as one run of the caller's**
 (`ThunkForce.ownRunFieldShared`): the claim, `mF`'s release, the code's
-mark of `T`, the runtime's re-read finding `T` shared (object.cpp:566)
+mark of `T`, the runtime's re-read finding `T` shared (object.cpp:569)
 and `lean_mark_mt` of the result, `T`, already shared, then the store;
 the call holding what it held, `P` reached and its edge to `T` kept,
 `T` shared at the end and forced to itself. -/

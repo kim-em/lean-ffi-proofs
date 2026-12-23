@@ -10,7 +10,7 @@ public import LeanObjectModel.MarkMtCall
 /-!
 # Forcing a shared thunk among other threads (milestone 5)
 
-`lean_thunk_get_core(t)` (v4.38.0-rc1, object.cpp:543-583) on a shared
+`lean_thunk_get_core(t)` (v4.38.0-rc1, object.cpp:550-584) on a shared
 thunk (`is_unshared` false: a multi-threaded count above
 `LEAN_RC_STUCK_ST`, or a persistent one) takes the atomic path:
 1. `m_closure` is exchanged with null; the thread that reads a non-null
@@ -155,7 +155,7 @@ theorem Discipline.protect_nonzero {Q : Nat → Prop} {hf : Nat → Nat} {s : Ru
   hd.protect hft hidle hsh hnw
 
 /-- **The exchange of `m_closure` with null on a shared thunk** (the
-winner's claim, `lean_thunk_get_core`'s atomic exchange, object.cpp:556)
+winner's claim, `lean_thunk_get_core`'s atomic exchange, object.cpp:551)
 as an own step: a slot write of the thunk, lent by the caller's frame,
 outside the protected objects of the call's own steps, the closure's
 reference the call's. -/
@@ -181,7 +181,7 @@ theorem OwnStepM.thunkClaimShared {Q Qm : Nat → Prop} {hf : Nat → Nat} (σ :
     (.inr fun h => by simp at h; exact hc h.symm) rfl rfl hidle rfl
 
 /-- **The store of `m_value` on a shared thunk** (the winner's
-publication, object.cpp:566) as an own step: a slot write of the lent
+publication, object.cpp:573) as an own step: a slot write of the lent
 thunk, both slots null, its value set to the result `r`, the call's
 reference passing to the thunk. What a heap result `r` reaches by
 owning edges (none for a scalar, `0 < argRefs [r] r`) is shared (`hpub`, `lean_mark_mt`'s result: the call's marking,
@@ -347,7 +347,7 @@ theorem GRun.envOnly_mine {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunS
   | env hs _ ih => rw [ih, hs.mine_eq]
 
 /-- **The result's marking** (derived; `if (!is_unshared(t))
-mark_mt(r)`, object.cpp:566, the thunk shared): from `u₀`, the
+mark_mt(r)`, object.cpp:569-570, the thunk shared): from `u₀`, the
 application's end, to `v`, either nothing of the call's
 (`lean_mark_mt` returns at once on a scalar or a shared result,
 `is_unshared`), the other threads' steps alone meanwhile, or the call's
@@ -424,7 +424,7 @@ theorem ThunkForceShared.MarkPhase.run {Q : Nat → Prop} {hf : Nat → Nat} {r 
   exact ⟨u₁, v₁, M, hRet⟩
 
 /-- **The outcome of forcing a shared thunk** (derived; the two paths of
-`lean_thunk_get_core`, object.cpp:548-583): from `σ`, a run ending at
+`lean_thunk_get_core`, object.cpp:550-584): from `σ`, a run ending at
 `u` with the thunk `t` forced to `r` (never null: a null `m_value` is
 what a waiter spins on) and the call holding what it held, either
 
@@ -636,7 +636,7 @@ theorem ThunkForceShared.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeS
 
 /-- **A thunk unshared at its claim is unshared at its store, while
 protected**: the runtime decides `mark_mt` on the result after the
-application (`!is_unshared(t)` re-read, object.cpp:566), so a thunk
+application (`!is_unshared(t)` re-read, object.cpp:569), so a thunk
 shared during the application takes a mixed path. With the thunk
 protected through the application, as `ThunkForce.ownRun` and
 `ThunkForceShared.winnerRun` run it, no step shares it: another
@@ -657,9 +657,11 @@ marking (`OwnStepM.walk`'s `calls`, bounded by `mine + hf`):
 `ThunkForceShared.MixedOutcome` (`OwnForceMixed.lean`) takes the mixed
 path's phases, the call's own walk sharing the thunk among them, the
 thunk protected again at the walk's finish, derived by
-`ThunkForceShared.mixedRunAt`. The closure's own code running that walk
-requires code contracts with own-marking segments (queued as SC: a code
-contract has no marking step, `CallStep`); a spawned task's is outside
+`ThunkForceShared.mixedRunAt`. The closure's own code running that walk,
+from its contract applied at the claim, is
+`ThunkForce.ownRunLentShared`'s (`OwnForceLent.lean`, FORCE-ORDER: its
+marking segments lifted, `ILiftsP`'s `.mark` arm, the thunk
+unprotected); a spawned task's is outside
 the model (PLAN.md's `lean_apply_*`/`lean_task_get` row: tasks only when
 already completed). -/
 theorem ThunkForceShared.unshared_claim_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {σ u : RunState}
@@ -675,7 +677,7 @@ the call among other threads with the thunk no longer protected (its
 discipline's protected objects `Q` but `t`, so the call's own marking
 may reserve it, its frame's reference parked, `OwnStepM.walk`), and the
 publication of the shared path (`OwnStepM.thunkValueShared`): the
-runtime's re-read of `!is_unshared(t)` (object.cpp:566) after an
+runtime's re-read of `!is_unshared(t)` (object.cpp:569) after an
 application that shared the thunk. Unprotected, the thunk's state at
 the store is asked (`ht2`, `hsh₂`: its slots still null, as no other
 thread publishes a thunk whose closure the call claimed, its count
@@ -737,7 +739,7 @@ theorem ThunkForceShared.mixedRun {Q : Nat → Prop} {hf : Nat → Nat} (σ : Ru
   simp only [RunState.thunkStore, hum q, argRefs_singleton]
   omega
 
-/-- **A waiter's run** (`lean_thunk_get_core`'s loser, object.cpp:572-581):
+/-- **A waiter's run** (`lean_thunk_get_core`'s loser, object.cpp:575-583):
 its exchange read a null closure, which changes nothing (a stutter, no
 step), and it spins until `m_value` is non-null: the other threads'
 steps alone, among which one publishes the value (`EnvStepP.write` on a
