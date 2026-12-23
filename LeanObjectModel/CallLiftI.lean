@@ -91,8 +91,11 @@ hf) (OtherStep A Ψ Q hf)`):
   `P = ⊥`. `IRun.runMutP` composes the lift with the run frame
   (`GRun.callMutP_lent`): along the other threads' steps a run takes, it
   lifts to a run on which each object of `Q \ Q₀` the call borrows is
-  related by a `LentRun`, in `P` or not (the other threads write a lent
-  object only as the call could, `SharedRun.lentRun`), and each object
+  related by a `LentRun`, in `P` or not (an object-level relation: the
+  other threads' write of a shared lent object, `SharedWrite`, is an
+  `InPlaceStep` of it, `SharedWrite.inPlaceStep`, so its `SharedRun` is a
+  `LentRun`, `SharedRun.lentRun`; not that the call holds the authority
+  to make that write), and each object
   of `Q₀ ∩ P` by a `SharedRun`, the other threads' writes of it admitted;
   `ILiftTraceP.frameMut` frames a selected lifted run alike.
 -/
@@ -2135,9 +2138,11 @@ premises at `P` and along the other threads' steps it takes
 threads' at `P` (`ILiftsP.run`), ending at a state at the run's last call
 state where `Fin` holds; on it (`GRun.callMutP_lent`) the objects of `Q₀`
 outside `P` are related by a `Rely` step, each object of `Q \ Q₀` by a
-`LentRun`, in `P` or not (the other threads' writes of a lent object,
-once shared, `SharedWrite`, are steps the call could take,
-`SharedRun.lentRun`; a ref the code exchanges included), and each
+`LentRun`, in `P` or not (an object-level relation: the other threads'
+writes of a lent object, once shared, `SharedWrite`, are `InPlaceStep`s
+of it, `SharedWrite.inPlaceStep`, so its `SharedRun` is a `LentRun`,
+`SharedRun.lentRun`, not steps the call holds the references to make; a
+ref the code exchanges included), and each
 object of `Q₀ ∩ P` by a `SharedRun`, admitting the other threads'
 writes of it. -/
 theorem IRun.runMutP {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)

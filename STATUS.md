@@ -2848,9 +2848,11 @@ and its exit are on main.
     closing the client's assumption on a lent ref the code exchanges
     (docs/TRUST.md, `ApplyDom`'s row) at the lift: with the ref in `P`
     the other threads may write it, and the lifted run relates it by a
-    `LentRun`, as it relates a lent object outside `P` (the other
-    threads write a lent object only as the call could,
-    `SharedRun.lentRun`), and each object of `Q₀ ∩ P` by a `SharedRun`
+    `LentRun`, as it relates a lent object outside `P` (an
+    object-level relation: another thread's write of a shared lent
+    object is an `InPlaceStep` of it, `SharedWrite.inPlaceStep`,
+    `SharedRun.lentRun`, whichever thread holds the references it
+    takes), and each object of `Q₀ ∩ P` by a `SharedRun`
     (`tests/LeanObjectModelTests/LiftP.lean`: another thread's exchange
     of a lent ref in `P`, alone and after the code's own exchange of it,
     lifted at `P` and not at `⊥`; of a ref of `Q₀ ∩ P`, a body change no

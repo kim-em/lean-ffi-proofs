@@ -17,8 +17,9 @@ index `P`, which another thread exchanges during the call
 (`EnvStepP.NonVacuousRef`'s `Ref.set` of `g`, a `SharedWrite`). The run
 `[env]` of that change lifts through the generic lift at `P`, and its
 lifted run relates `g` by a `LentRun` to its changed slot: the other
-thread's write of the shared ref is a step the call could take
-(`SharedRun.lentRun`). With `g` instead among the objects the call's own
+thread's write of the shared ref is, as a change of the object, an
+`InPlaceStep` (`SharedWrite.inPlaceStep`, `SharedRun.lentRun`), though
+the call, holding no reference to `v`, could not make it itself. With `g` instead among the objects the call's own
 steps protect (`Q₀g`, `Q₀ ∩ P`), the lifted run relates it by a
 `SharedRun` to a body no `Rely` step reaches, the other threads' write
 admitted. At `P = ⊥` the change is no other threads' step, so no lifted
@@ -185,9 +186,11 @@ example {E : RuntimeEnv A} {G : Nat → Prop} :
     (fun _ _ h => nomatch h) (fun ⟨_, h⟩ => nomatch h)
     (fun _ _ _ _ _ _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), trivial⟩)
 
-/-- **The other thread's write of the lent ref is a step the call could
-take** (`SharedRun.lentRun`): `g`'s `SharedWrite` from `g₀` to the ref
-holding `v`, a `SharedRun` of a lent object, is a `LentRun`. -/
+/-- **The other thread's write of the lent ref is, as a change of the
+object, a `LentRun`** (`SharedRun.lentRun`): `g`'s `SharedWrite` from
+`g₀` to the ref holding `v`, a `SharedRun` of a lent object, is a
+`LentRun`. The relation is of the object alone: the call, holding no
+reference to `v` (`cs`), could not make the exchange itself. -/
 example : LentRun (hf 0x100) g₀ (g₀.1, g₁.2) :=
   SharedRun.lentRun (.step (o₁ := (g₀.1, g₁.2)) (.inr ⟨rfl, .ref, by decide⟩) (.refl _))
 
@@ -516,7 +519,8 @@ theorem restarts : IRestartsP A [] Q₀ Q₃ P₃ hf (· = 0x100) (fun _ _ => Tr
 `g` and another thread then writes it; the run lifts at `P₃`, and `g` is
 related by a `LentRun` from the entry's `g₀` to the other thread's ref,
 whose word is neither the entry's nor the code's: the call's own
-exchange and the other thread's write, each a step the call could take. -/
+exchange and the other thread's write, each an `InPlaceStep` of the
+object. -/
 example {E : RuntimeEnv A} : ∃ o o', σ.g.V.heap 0x100 = some o ∧ o' = (g₀.1, b₃) ∧
     o'.2 ≠ o.2 ∧ o'.2 ≠ g₁.2 ∧ LentRun (hf 0x100) o o' := by
   obtain ⟨-, -, τ, -, hτ, -, -, -, h6, -⟩ := irun.runMutP (E := E) (Ψ := []) hQ₀ hM hA disc laid ht
