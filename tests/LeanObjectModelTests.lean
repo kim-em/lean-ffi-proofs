@@ -116,4 +116,5 @@ import LeanObjectModelTests.RefSwapDomDerive
 import LeanObjectModelTests.IRunBuildFast
 import LeanObjectModelTests.IRunBuildSwap
 import LeanObjectModelTests.OwnRel
+import LeanObjectModelTests.BackedFixture
 import LeanObjectModelTests.IRunBuildSlow
