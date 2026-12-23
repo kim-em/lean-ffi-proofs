@@ -19,11 +19,14 @@ frozen count or not. OPSPLIT 2 split another thread's increment at
 its test: `PendStep.staleCheck` opens a record `PendingOp.staleCheck t a`
 at the test, and `EnvStale` (an `EnvPrim` step, its increments read at the
 current count, then `IncAdjusts`) lands the add, a stale pass consuming the
-record. An add that lands at an unfrozen count consumes nothing there: its
-record is closed by a separate `PendStep.staleAbort`.
+record. An add that lands at an unfrozen count by the write-first route
+(`EnvStepP.prim`, the primitive writing, no adjustment) consumes nothing
+there: its record is closed by a separate `PendStep.staleAbort`. (The
+legacy relation has another route near the freeze: a stale skip undoing
+the write and a pass redoing it, consuming the record.)
 
-That leaves a state between the add and the close at which the add has
-landed and its record is still charged (`Headroom`'s `S`,
+The write-first route leaves a state between the add and the close at
+which the add has landed and its record is still charged (`Headroom`'s `S`,
 `GState.pendStale`). At the freeze the legacy relation so admits a state
 that per-state `Headroom` rejects although the runtime never passes through
 it: 4094 checks open on a count at `LEAN_RC_STICKY + 1`, one of them
@@ -109,8 +112,10 @@ above `LEAN_RC_STUCK_ST`) is a premise here as it is there: a landing
 that would take the count to `LEAN_RC_STUCK_ST` or below has no step, the
 state before being one `Headroom` excludes (`IncAdjust.guard_of_headroom`).
 A zero-size call (`lean_inc_ref_n(a, 0)`, whose passed test is followed by
-`fetch_sub(0)`, a write of nothing) is not this step: its landing is
-`PendStep.staleAbort`, the record closed with no write.
+`fetch_sub(0)`, an atomic access of `m_rc` writing nothing) is outside this
+step's scope: the relations close its record only by `PendStep.staleAbort`,
+which asks nothing of the count word (an over-approximation, sound for the
+rely, as `staleAbort` is).
 Against the legacy relation it is the `EnvStale` step and, if no pass
 consumed the record, `PendStep.staleAbort` after it
 (`CheckedLand.legacy`); unlike that segment it has no state at which the
@@ -189,17 +194,19 @@ theorem envStale (h : CheckedLand A t a n s s') :
   exact ⟨s₂, ⟨g₁, hp, ha.of_rec fun _ _ => ⟨t, rfl⟩, hrest⟩, hP, hk, e⟩
 
 /-- **The legacy segment** (`CheckedLand` against OPSPLIT 2's relation):
-a checked landing is `EnvStepP.stale`'s step, then, if no pass landed the
-record, `PendStep.staleAbort` closing it. -/
+a checked landing is an `EnvStale` step, then, if no pass landed the
+record, a `PendStep` (the `staleAbort`) that only erases the record. -/
 theorem legacy (h : CheckedLand A t a n s s') :
     ∃ s₂ : GState, EnvStale A (fun _ => 0) (fun q => if q = a then n else 0) s s₂ ∧
-      (s' = s₂ ∨ PendStep A (fun _ => 0) (fun _ => 0) s₂ s') := by
+      (s' = s₂ ∨ PendStep A (fun _ => 0) (fun _ => 0) s₂ s' ∧ .staleCheck t a ∈ s₂.pend ∧
+        s' = { s₂ with pend := s₂.pend.erase (.staleCheck t a) }) := by
   have hm : .staleCheck t a ∈ s.pend := List.count_pos_iff.mp (by rw [h.1]; omega)
   obtain ⟨s₂, hs, hP, -, e⟩ := h.envStale
   refine ⟨s₂, hs, ?_⟩
   rcases hP with hP | hP
   · subst e
-    exact .inr (.staleAbort (by rw [hP]; exact hm) rfl rfl rfl rfl rfl rfl rfl rfl rfl (by rw [hP]))
+    exact .inr ⟨.staleAbort (by rw [hP]; exact hm) rfl rfl rfl rfl rfl rfl rfl rfl rfl (by rw [hP]),
+      by rw [hP]; exact hm, by rw [hP]⟩
   · subst e; rw [← hP]; exact .inl rfl
 
 theorem inv (h : CheckedLand A t a n s s') : s'.Inv := by

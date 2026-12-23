@@ -111,9 +111,15 @@ theorem land_u : CheckedLand A 0 0x40 1 u₀ u₂ :=
   ⟨by decide, Nat.le_refl _, by decide, ⟨_, rfl, by decide, by decide⟩, u₁,
     ⟨u₁, prim_u, .refl, rfl, rfl, rfl, rfl, rfl, rfl⟩, .inl rfl, by decide, rfl⟩
 
+/-- **The write-first route's abort leg**: from the legacy intermediate
+state, `PendStep.staleAbort` closes thread 0's record. -/
+theorem abort_u : PendStep A (fun _ => 0) (fun _ => 0) u₁ u₂ :=
+  .staleAbort (t := 0) (a := 0x40) List.mem_cons_self rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+
 /-- The landing's legacy segment (`CheckedLand.legacy`). -/
 theorem legacy_u : ∃ s₂ : GState, EnvStale A (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) u₀ s₂ ∧
-    (u₂ = s₂ ∨ PendStep A (fun _ => 0) (fun _ => 0) s₂ u₂) :=
+    (u₂ = s₂ ∨ PendStep A (fun _ => 0) (fun _ => 0) s₂ u₂ ∧ .staleCheck 0 0x40 ∈ s₂.pend ∧
+      u₂ = { s₂ with pend := s₂.pend.erase (.staleCheck 0 0x40) }) :=
   land_u.legacy
 
 /-- **The legacy relation's intermediate state**: after the legacy
