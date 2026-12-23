@@ -51,8 +51,9 @@ What is shown:
   `OtherStep.releaseLive`, `rEnvStepsE`), so the code's drop of the old
   word frees `w` (a `Deletion`, `decw`); the lift (`rLiftsE`, for every
   other threads' step to that view), the lifted run (`rTraceE`) and the
-  nested run (`rApplySE_run`) end with `g` holding `v` and `w` freed, an
-  end only that interleaving reaches.
+  nested run (`rApplySE_run`) end with `g` holding `v` and `w` freed,
+  unlike the solo witness's end (a release before the exchange would
+  free `w` too; the fixture fixes the release after it).
 
 Other threads hold references here (to `w`, `g` and `f`). In the first
 witness they take no step: every boundary and phase gap is empty, the
@@ -208,7 +209,9 @@ def V₂ : AllocView := { V₁ with heap := V₁.heap.set 0x100 (gO (-2) 0x80) }
 
 def rd₂ : ByteReader := writeBytes rd₁ 0x100 (gO (-2) 0x80).encode
 
-/-- After `Ref.set`'s drop of `w` (`-1`). -/
+/-- `w` live at `-1`, `g` holding `v`: in the solo witness after
+`Ref.set`'s drop of `w`, in the second after the other thread's release
+of it (before the call's drop). -/
 def V₃ : AllocView := { V₂ with heap := V₂.heap.setRc 0x40 (-1) }
 
 def rd₃ : ByteReader := writeBytes rd₂ 0x40 (rcBytes (-1))
@@ -925,8 +928,8 @@ theorem rApplySE (E : RuntimeEnv A) :
     ⟨[.dec 0x180], (V₁, rd₁), rProg, rfl, by simp [rlog], .cons decf (.nil _), fun _ _ _ h => by cases h⟩
     ⟨refSetSpecE, rfl, trivial, rExecIE⟩
 
-/-- The continuation: `g` holds `v`, at `-1`, and `w` is freed, which
-holds only after the other thread's release. -/
+/-- The continuation: `g` holds `v`, at `-1`, and `w` is freed (not
+the solo witness's end, where `w` stays live at `-1`). -/
 def rPE : Nat → RunState → Prop := fun _ u =>
   u.g.V.heap 0x100 = some (gO (-1) 0x80) ∧ u.g.V.heap 0x40 = none
 
@@ -1006,7 +1009,9 @@ theorem rEnvE (E₀ : RuntimeEnv A) :
 /-- **The application with the other thread's release as one run of the
 caller's** (`ApplyAuxI.nestRunS`): from `rs`, to `g` holding `v` at `-1`
 and `w` freed, the call holding none of its arguments, its frame's
-tokens its caller's, idle. -/
+tokens its caller's, idle. The statement exposes only the run's
+endpoints; the code-level order of the events (the release between the
+exchange and the drop) is what the composed trace carries (`rTraceE`). -/
 theorem rApplySE_run (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A [] tQ tQ thf c₀ p₀ u₀ u₁ ∧
         ∀ q, rs.mine q - argRefs (0x180 :: rxs) q ≤ u₁.mine q) (OtherStep A [] tQ thf) c p rs u ∧
