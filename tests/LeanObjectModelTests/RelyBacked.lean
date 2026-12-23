@@ -206,6 +206,12 @@ theorem shrink_not_pb {P : Nat → Prop} {c p : Nat → Nat} : ¬ OtherStepPB A 
 
 example : ¬ OtherStepB A [] Q hf (fun _ => 0) (fun _ => 0) t₀ t₁ := shrink_not_pb
 
+/-- **The shrink is the case `EnvStepP.backingKept_or_assumed` leaves**:
+not keeping backing, it is a private rewrite keeping the allocator
+records. -/
+theorem shrink_assumed : g₁.V.blocks = g₀.V.blocks :=
+  ((EnvStepP.backingKept_or_assumed shrink).resolve_left shrink_not_backed).1
+
 /-- **The lift's other-threads clause tells the rely steps apart**: the
 shrink's view is reached by an `OtherStepP` step (`IEnvStepsR` at the
 merged rely holds), and by no backed one, whatever the state after it

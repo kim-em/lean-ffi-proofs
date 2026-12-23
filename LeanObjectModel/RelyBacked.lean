@@ -14,20 +14,23 @@ public import LeanObjectModel.CallStableKeep
 an object that changes its extent inside the block the allocator recorded
 for it: a count-1 string at capacity 8 (extent 40, block `(x, 40)`)
 rewritten to capacity 1 (extent 33) is an `OtherStepP` step
-(tests/LeanObjectModelTests/RelyBacked.lean, `assumed_shrink_not_pb`), after
+(tests/LeanObjectModelTests/RelyBacked.lean, `Shrink.shrink_not_pb`), after
 which the object is not `AllocBacked`. The runtime makes no such rewrite:
 an object's `m_capacity` is written only when it is allocated, and its byte
 size is computed from the capacity (below). This file states the variant of
 the other threads' step that keeps allocator backing (`OtherStepPB`,
-trusted), and the lift chain of CallLiftI.lean written once over an
+trusted), the seed `HeapBacked` (trusted: every nonzero-count object in
+an allocator block), and the lift chain of CallLiftI.lean written once over an
 arbitrary rely step `R` (`MarkSegmentR`, `MarkFailSegmentR`, `ILiftsR`,
 `IEnvStepsR`, `ILiftTraceR`, `IRestartsR`, trusted: each the merged
 definition with `R` for `OtherStepP A Ψ Q P hf`, checked to be a copy by
 scripts/check_copies.py). The merged definitions are unchanged.
 
 Untrusted, proved here:
-- `HeapBacked σ`, every object at a nonzero count allocator-backed, carried
-  by every `OtherStepPB` step (`OtherStepPB.heapBacked`);
+- `HeapBacked σ` is carried by every `OtherStepPB` step
+  (`OtherStepPB.heapBacked`);
+- every `EnvStepP` step but an `assumed` one keeps backing
+  (`EnvStepP.backingKept_or_assumed`);
 - the chain at `R = OtherStepP A Ψ Q P hf` is the merged one
   (`iLiftsR_otherStepP` and its siblings);
 - the merged lift theorems at any `R` implying `OtherStepP`
@@ -75,8 +78,9 @@ is computed from its capacity (lean.h:1056, 1270, 1589); and no live
 object's storage is reallocated, a constructor's block being its
 allocation's for its lifetime. Of the other threads' steps (`EnvStepP`)
 only an `assumed` one can break it (a private rewrite to another extent
-inside the recorded block); an in-place update keeps the backing class
-and the extent (`InPlace`, `UpdateAct.rewrite`). -/
+inside the recorded block): every other step keeps it
+(`EnvStepP.backingKept_or_assumed`), an in-place update keeping the
+backing class and the extent (`InPlace`, `UpdateAct.rewrite`). -/
 def GState.BackingKept (g g' : GState) : Prop :=
   ∀ x o o', g.V.heap x = some o → g'.V.heap x = some o' → AllocBacked g.V x o →
     AllocBacked g'.V x o'
@@ -86,7 +90,8 @@ docs/TRUST.md; ASSUMED-BACKING): an `OtherStepP` step after which every
 object live before and after it and allocator-backed before is
 allocator-backed after (`GState.BackingKept`). It excludes only the
 `assumed` rewrites the runtime does not make (`GState.BackingKept`'s
-evidence). -/
+evidence): every other `EnvStepP` step keeps backing
+(`EnvStepP.backingKept_or_assumed`). -/
 structure OtherStepPB (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (hf c p : Nat → Nat)
     (s s' : RunState) : Prop extends OtherStepP A Ψ Q P hf c p s s' where
   /-- Every survivor allocator-backed before is after. -/
@@ -242,8 +247,10 @@ end, at a rely step `R`** (trusted, docs/TRUST.md): `IRestartsP`
 after every step `R` takes, in place of every `OtherStepP A Ψ Q P hf`
 step, and after every `MarkSegmentR` at `R`; every other clause as there
 (`iRestartsR_otherStepP`). At `R = OtherStepPB A Ψ Q P hf` a restart is
-asked only after a step that keeps allocator backing, so a client may
-carry `HeapBacked` along the run (`OtherStepPB.heapBacked`). -/
+asked only after a step that keeps allocator backing, so a client
+carries `HeapBacked` across the other threads' steps
+(`OtherStepPB.heapBacked`); across the call's own steps it is
+IRUN-BUILD-1's (`CallStep.backed`). -/
 def IRestartsR (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf : Nat → Nat) (R : RelyStep) (G : Nat → Prop)
     (Fin : RunState → CallState → Prop) : RunState → CallState → List CallEvent → Prop
   | σ, s, [] => Fin σ s
@@ -270,17 +277,20 @@ def IRestartsR (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf 
           (∀ t' evs', evs = .own t' :: evs' → LiftAt Q₀ hf G (σ.liftIn [] t σ.g.raw σ.g.resv) t) ∧
             IRestartsR A Ψ Q₀ Q P hf R G Fin (σ.liftIn [] t σ.g.raw σ.g.resv) t evs)
 
-/-! ## Not trusted: the chain's structure, its instance at `OtherStepP`
-
-Below, nothing is trusted (docs/TRUST.md, *Not trusted*). -/
-
-/-- **A heap backed by its allocator records**: every object at a
-nonzero count is allocator-backed (`AllocBacked`). The seed a client
-asks at a run's entry (this file's module docstring gives the runtime
-justification and what it excludes); carried by every `OtherStepPB`
+/-- **A heap backed by its allocator records** (trusted, docs/TRUST.md;
+ASSUMED-BACKING): every object at a nonzero count is allocator-backed
+(`AllocBacked`), that is, lies in an allocator block the view records.
+The seed a client asks at a run's entry (this file's module docstring
+gives the runtime justification); it excludes a view without an
+allocator record (a fixture's `AllocView.ofHeap`) and FFI code writing a
+counted header on storage of its own. Carried by every `OtherStepPB`
 step (`OtherStepPB.heapBacked`). -/
 def HeapBacked (σ : RunState) : Prop :=
   ∀ c o, σ.g.V.heap c = some o → o.1.rc ≠ 0 → AllocBacked σ.g.V c o
+
+/-! ## Not trusted: the chain's structure, its instance at `OtherStepP`
+
+Below, nothing is trusted (docs/TRUST.md, *Not trusted*). -/
 
 theorem GState.BackingKept.refl (g : GState) : g.BackingKept g :=
   fun x o o' ho ho' hb => by rw [ho] at ho'; cases ho'; exact hb
@@ -1176,6 +1186,298 @@ theorem OtherStepPB.heapBacked {σ σ' : RunState} (h : OtherStepPB A Ψ Q P hf 
   | some o =>
     have h0 : o.1.rc ≠ 0 := fun h0 => hrc (h.step.zero_keep hx h0 hx')
     exact h.backed x o o' hx hx' (hB x o hx h0)
+
+/-! ## Every step but `assumed` keeps backing
+
+`GState.BackingKept`'s and `OtherStepPB`'s docstrings say that, of the
+other threads' steps, only an `assumed` one can break backing. This is
+that claim: every `EnvStepP` step keeps backing or is a private,
+exclusive rewrite keeping the allocator records
+(`EnvStepP.backingKept_or_assumed`), proved per relation below. -/
+
+/-- **Backing kept across two views**: every object at its address in
+both, allocator-backed in the first, is allocator-backed in the second
+(`GState.BackingKept` at the views; not trusted: a proof device). -/
+def AllocView.BackKeep (V V' : AllocView) : Prop :=
+  ∀ x o o', V.heap x = some o → V'.heap x = some o' → AllocBacked V x o → AllocBacked V' x o'
+
+theorem AllocView.BackKeep.refl (V : AllocView) : V.BackKeep V := fun _ _ _ h h' hb => by
+  rw [h] at h'; cases h'; exact hb
+
+theorem AllocView.BackFwd.backKeep {V V' : AllocView} (h : V.BackFwd V') : V.BackKeep V' :=
+  fun x o o' ho ho' hb => by
+    obtain ⟨o₁, h₁, hb₁⟩ := h x o' ho'
+    rw [ho] at h₁; cases h₁; exact hb₁ hb
+
+theorem AllocView.BackKeep.trans_fwd {V₁ V₂ V₃ : AllocView} (h₁ : V₁.BackKeep V₂)
+    (h₂ : V₂.BackFwd V₃) : V₁.BackKeep V₃ := fun x o o₃ ho ho₃ hb => by
+  obtain ⟨o₂, h₂', hb₂⟩ := h₂ x o₃ ho₃
+  exact hb₂ (h₁ x o o₂ ho h₂' hb)
+
+/-- An object keeping its extent and backing class, and every block at
+its address, stays allocator-backed. -/
+theorem AllocBacked.keep {V V' : AllocView} {c : Nat} {o o' : Obj} (h : AllocBacked V c o)
+    (he : o'.extent = o.extent) (hs : o'.2.someBlock = o.2.someBlock)
+    (hkeep : ∀ n, (c, n) ∈ V.blocks → (c, n) ∈ V'.blocks) : AllocBacked V' c o' := by
+  rw [allocBacked_iff] at h ⊢
+  rw [he, hs]
+  split
+  · next hc => simp only [hc, ↓reduceIte] at h; obtain ⟨n, hn⟩ := h; exact ⟨n, hkeep n hn⟩
+  · next hc => simp only [hc, ↓reduceIte, Bool.false_eq_true] at h; exact hkeep _ h
+
+/-- A copy's block added (`AllocView.addObj`) keeps backing: the
+survivors keep their blocks, and an object it replaces is backed by the
+block it adds. -/
+theorem AllocView.BackKeep.addObj (V : AllocView) (r : Nat) (o : Obj) : V.BackKeep (V.addObj r o) :=
+  fun x o₁ o₂ ho ho' hb => by
+    simp only [AllocView.addObj, LeanHeap.set] at ho'
+    split at ho'
+    · next e => subst e; cases ho'; exact AllocBacked.of_extent (by simp [AllocView.addObj])
+    · rw [ho] at ho'; cases ho'
+      exact AllocBacked.transfer hb rfl rfl fun n hn => List.mem_cons_of_mem _ hn
+
+/-- A publication (`AllocView.publish`) keeps backing, as `addObj`. -/
+theorem AllocView.BackKeep.publish (V : AllocView) (p : Nat) (o : Obj) : V.BackKeep (V.publish p o) :=
+  fun x o₁ o₂ ho ho' hb => by
+    simp only [AllocView.publish] at ho'
+    split at ho'
+    · next e => subst e; cases ho'; exact AllocBacked.of_extent (by simp [AllocView.publish])
+    · rw [ho] at ho'; cases ho'
+      exact AllocBacked.transfer hb rfl rfl fun n hn => List.mem_cons_of_mem _ hn
+
+/-- One object replaced by one of the same extent and backing class,
+the blocks kept, keeps backing. -/
+theorem AllocView.BackKeep.set (V : AllocView) {y : Nat} {o o' : Obj} (hy : V.heap y = some o)
+    (he : o'.extent = o.extent) (hs : o'.2.someBlock = o.2.someBlock) :
+    V.BackKeep { V with heap := V.heap.set y o' } := fun x o₁ o₂ ho ho' hb => by
+  simp only [LeanHeap.set] at ho'
+  split at ho'
+  · next e => subst e; cases ho'; rw [hy] at ho; cases ho; exact hb.keep he hs fun _ hn => hn
+  · rw [ho] at ho'; cases ho'; exact hb.keep rfl rfl fun _ hn => hn
+
+/-- A retirement (`AllocView.retire`) frees only the retired object's
+blocks. -/
+theorem AllocView.BackFwd.retire (V : AllocView) (a n : Nat) : V.BackFwd (V.retire a n) :=
+  fun x o' h => by
+    simp only [AllocView.retire, LeanHeap.erase] at h
+    split at h
+    · cases h
+    · next hxa =>
+      refine ⟨o', h, fun hb => AllocBacked.transfer hb rfl rfl fun n hn => ?_⟩
+      exact List.mem_filter.mpr ⟨hn, by simpa using hxa⟩
+
+/-- A count rewrite of a marking (`LeanHeap.markRc`) keeps backing. -/
+theorem AllocView.BackFwd.markRc (V : AllocView) (M : List Nat) (f : Int → Int) :
+    V.BackFwd { V with heap := V.heap.markRc M f } := fun x o' h => by
+  obtain ⟨o, ho, hb, -, hot, -, -⟩ := LeanHeap.markRc_some h
+  refine ⟨o, ho, fun hk => AllocBacked.transfer hk hb ?_ fun _ hn => hn⟩
+  obtain ⟨⟨rc', cs', ot', tg'⟩, b'⟩ := o'
+  obtain ⟨⟨rc, cs, ot, tg⟩, b⟩ := o
+  simp only at hb hot; subst hb hot
+  cases b' <;> rfl
+
+theorem MarkWrites.backFwd {M : List Nat} {f : Int → Int} {V V' : AllocView} {rd rd' : ByteReader}
+    (h : MarkWrites M f V rd V' rd') : V.BackFwd V' := by
+  obtain ⟨rfl, -⟩ := h; exact AllocView.BackFwd.markRc V M f
+
+theorem EnvMark.backFwd {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
+    {L' : List InFlight} (h : EnvMark A M s V' rd' L') : s.V.BackFwd V' := by
+  cases h with
+  | markMt _ _ _ _ _ hm => obtain ⟨_, _, hw⟩ := hm.ok; exact hw.backFwd
+  | markPersistent _ _ _ _ hm => obtain ⟨_, _, hw⟩ := hm.ok; exact hw.backFwd
+
+theorem FreeObject.backFwd {a : Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (h : FreeObject a V rd (.ok (V', rd'))) : V.BackFwd V' := by
+  obtain ⟨o, n, -, -, rfl, -⟩ := h; exact AllocView.BackFwd.freeObj V a
+
+theorem MiFree.backFwd {a : Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (h : MiFree a V rd (.ok (V', rd'))) : V.BackFwd V' := by
+  rcases h with ⟨n, -, rfl, -⟩ | h
+  · exact fun _ o' h => ⟨o', h, id⟩
+  · exact h.backFwd
+
+theorem CopySarray.backKeep {E : RuntimeEnv A} {a cap r : Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (h : CopySarray E a cap V rd (.ok (r, V', rd'))) : V.BackKeep V' := by
+  obtain ⟨_, _, _, _, _, _, _, _, hd⟩ := h
+  exact (AllocView.BackKeep.addObj _ _ _).trans_fwd (DropBy.backFwd hd)
+
+theorem CopyString.backKeep {E : RuntimeEnv A} {a cap r : Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (h : CopyString E a cap V rd (.ok (r, V', rd'))) : V.BackKeep V' := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, hd⟩ := h
+  exact (AllocView.BackKeep.addObj _ _ _).trans_fwd (DropBy.backFwd hd)
+
+theorem CopyExpandArray.backKeep {E : RuntimeEnv A} {a r : Nat} {expand : Bool}
+    {V V' : AllocView} {rd rd' : ByteReader} (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
+    V.BackKeep V' := by
+  obtain ⟨_, _, _, _, _, _, _, _, hrest⟩ := h
+  split at hrest
+  · obtain ⟨rfl, -⟩ := hrest
+    exact (AllocView.BackKeep.addObj _ _ _).trans_fwd (AllocView.BackFwd.freeObj _ a)
+  · obtain ⟨_, _, hinc, hdec⟩ := hrest
+    exact (AllocView.BackKeep.addObj _ _ _).trans_fwd (hinc.backFwd.trans (DropBy.backFwd hdec))
+
+/-- **A primitive keeps backing**: a count write, a drop or a free keeps
+the survivors' blocks, and a copy adds its own block. -/
+theorem Prim.backKeep {s : GState} {V' : AllocView} {rd' : ByteReader} {L' : List InFlight}
+    (h : Prim A c p s V' rd' L') : s.V.BackKeep V' := by
+  cases h with
+  | scratch => exact AllocView.BackKeep.refl _
+  | incRefN _ _ _ _ _ _ hi => unfold IncRefN at hi; exact (RcUpdate.backFwd hi).backKeep
+  | decRefLive _ _ _ _ hd =>
+    obtain ⟨_, _, -, -, hu⟩ := hd; exact hu.backFwd.backKeep
+  | decRef _ hd _ _ => exact (DropBy.backFwd hd).backKeep
+  | decRefCold _ _ hd _ _ => exact (DropBy.backFwd hd).backKeep
+  | freeObject _ _ hf => exact hf.backFwd.backKeep
+  | miFree _ _ hf => exact hf.backFwd.backKeep
+  | copySarray _ _ hc _ _ => exact hc.backKeep
+  | copyString _ _ hc _ _ => exact hc.backKeep
+  | copyArray _ _ _ hc _ _ _ => exact hc.backKeep
+  | sarrayEnsure _ _ he _ _ _ =>
+    obtain ⟨o, -, hm⟩ := he
+    split at hm
+    · cases hm; exact AllocView.BackKeep.refl _
+    · exact hm.backKeep
+  | stringEnsure _ _ he _ _ _ =>
+    obtain ⟨o, -, hm⟩ := he
+    split at hm
+    · cases hm; exact AllocView.BackKeep.refl _
+    · exact hm.backKeep
+  | arrayEnsure _ _ _ he _ _ _ =>
+    obtain ⟨o, -, hm⟩ := he
+    split at hm
+    · cases hm; exact AllocView.BackKeep.refl _
+    · exact hm.backKeep
+
+theorem GState.BackingKept.of_V_eq {g g' : GState} (h : g'.V = g.V) : g.BackingKept g' := by
+  intro x o o' ho ho' hb; rw [h, ho] at ho'; cases ho'; rw [h]; exact hb
+
+theorem GState.BackingKept.of_rcUpdate {g g' : GState} {f : Int → Int} {a : Nat} {rd rd' : ByteReader}
+    (h : RcUpdate f a g.V rd g'.V rd') : g.BackingKept g' :=
+  (RcUpdate.backFwd h).backKeep
+
+theorem GState.BackingKept.of_set {g g' : GState} {y : Nat} {o o' : Obj}
+    (hV : g'.V = { g.V with heap := g.V.heap.set y o' }) (hy : g.V.heap y = some o)
+    (he : o'.extent = o.extent) (hs : o'.2.someBlock = o.2.someBlock) : g.BackingKept g' := by
+  intro x o₁ o₂ ho ho' hb; rw [hV] at ho' ⊢; exact AllocView.BackKeep.set _ hy he hs x o₁ o₂ ho ho' hb
+
+theorem GState.BackingKept.of_pending {g g' : GState} {P' : List (Nat × Nat)}
+    (hV : g'.V = { g.V with pending := P' }) : g.BackingKept g' := by
+  intro x o o' ho ho' hb; rw [hV] at ho' ⊢; rw [ho] at ho'; cases ho'; exact hb
+
+/-- A slot write keeps the backing class: a ref's or a thunk's. -/
+theorem SlotWrite.someBlock {b b' : ObjBody} (h : SlotWrite b b') : b'.someBlock = b.someBlock := by
+  cases h <;> rfl
+
+theorem SlotStore.someBlock {b b' : ObjBody} {u v : Nat} (h : SlotStore b u v b') :
+    b'.someBlock = b.someBlock := by
+  cases h <;> rfl
+
+theorem SlotAct.someBlock {y : Nat} {o o' : Obj} {L L' : List InFlight} (h : SlotAct y o L o' L' c p) :
+    o'.2.someBlock = o.2.someBlock := by
+  cases h with
+  | giveUp => rfl
+  | store hs => exact hs.someBlock
+  | copy _ hs => exact hs.someBlock
+  | layout he => simp only [he]; rfl
+
+/-- An update in place keeps the backing class: its kind is kept
+(`InPlace` relates bodies of one kind). -/
+theorem UpdateAct.someBlock {o o' : Obj} (h : UpdateAct o o' c p) : o'.2.someBlock = o.2.someBlock := by
+  cases h with
+  | push he => simp only [he]; rfl
+  | store hs => exact hs.someBlock
+  | layout he => simp only [he]; rfl
+  | sarray he => simp only [he]; rfl
+  | string he => simp only [he]; rfl
+  | rewrite hip =>
+    obtain ⟨-, hk⟩ := hip
+    revert hk
+    cases o.2 <;> cases o'.2 <;> simp [ObjBody.someBlock]
+
+theorem DelStep.backFwd {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') : s.V.BackFwd s'.V := by
+  cases h
+  all_goals first
+    | (have hV : s'.V = s.V := by assumption
+       rw [hV]; exact AllocView.BackFwd.refl _)
+    | exact RcUpdate.backFwd (by assumption)
+    | exact FreeObject.backFwd (by assumption)
+
+theorem AllocStep.backingKept {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') :
+    s.BackingKept s' := by
+  cases h with
+  | alloc _ _ _ hV => exact .of_pending hV
+  | reserve _ _ hV => exact .of_pending hV
+  | init _ _ _ _ hV => exact .of_V_eq hV
+  | free _ _ hV => exact .of_pending hV
+  | retire _ _ _ _ _ _ hV =>
+    intro x o o' ho ho' hb; rw [hV] at ho' ⊢
+    exact (AllocView.BackFwd.retire _ _ _).backKeep x o o' ho ho' hb
+  | adopt _ _ _ _ _ _ hV =>
+    intro x o o' ho ho' hb; rw [hV] at ho' ⊢
+    exact AllocView.BackKeep.publish _ _ _ x o o' ho ho' hb
+
+theorem PendStep.backingKept {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p s s') :
+    s.BackingKept s' := by
+  cases h with
+  | resolve _ _ _ _ _ _ _ _ _ _ hi _ hadj =>
+    unfold IncRefN at hi; exact ((RcUpdate.backFwd hi).trans hadj.backFwd).backKeep
+  | @getInc _ _ _ w _ _ hsc hns =>
+    by_cases e : IsScalar w
+    · exact .of_V_eq (hsc e).1
+    · obtain ⟨_, _, _, _, _, _, hi, _⟩ := hns e
+      unfold IncRefN at hi; exact .of_rcUpdate hi
+  | _ =>
+    first
+      | exact .of_V_eq (by assumption)
+      | exact .of_rcUpdate (by assumption)
+      | (refine .of_set (by assumption) (by assumption) ?_ ?_ <;> rfl)
+
+theorem MarkCleanup.backingKept {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') :
+    s.BackingKept s' := by
+  cases h with
+  | spendLive _ _ _ hp => exact hp.1.backKeep
+  | spendDel _ _ _ hdl => exact hdl.backFwd.backKeep
+  | release _ _ _ _ e => subst e; exact GState.BackingKept.refl _
+  | erase _ _ _ _ _ e => subst e; exact GState.BackingKept.refl _
+  | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => subst e; exact GState.BackingKept.refl _
+  | spendAbort _ _ _ _ e => subst e; exact GState.BackingKept.refl _
+  | spendCommit _ _ _ _ _ _ _ _ _ _ _ hup => exact .of_rcUpdate hup
+
+/-- **Every step of the other threads but `assumed` keeps backing**
+(ASSUMED-BACKING; `GState.BackingKept`'s and `OtherStepPB`'s docstrings):
+an `EnvStepP` step keeps backing, or it changes only objects that were
+absent or that a thread held exclusively, keeping the allocator records
+(the `assumed` rewrite, which may move an object to another extent inside
+its recorded block). Each relation's proof is above: a primitive's
+(`Prim.backKeep`), a stale test's adjustment (`IncAdjusts.backFwd`), a
+marking's (`EnvMark.backFwd`, `MarkWrites.backFwd`), a deletion's
+(`DelStep.backFwd`), an allocator step's (`AllocStep.backingKept`), a
+slot write's, slot action's and update's (the extent and backing class
+kept: `SlotWrite.extent`, `SlotAct.extent`, `UpdateAct.extent` and their
+`someBlock`), a pending operation's (`PendStep.backingKept`) and a mark
+cleanup's (`MarkCleanup.backingKept`). -/
+theorem EnvStepP.backingKept_or_assumed {g g' : GState} (h : EnvStepP A Ψ Q P hf c p g g') :
+    g.BackingKept g' ∨
+      g'.V.blocks = g.V.blocks ∧ ∃ own : Nat → Nat, (∀ q, own q ≤ g.held q) ∧
+        ∀ x, g'.V.heap x ≠ g.V.heap x → g.V.heap x = none ∨ GlobalExclusive g.V.heap g.held own g.L x := by
+  cases h with
+  | prim hp => exact .inl hp.1.backKeep
+  | stale hp =>
+    obtain ⟨g₁, hp, ha, -⟩ := hp
+    exact .inl (hp.1.backKeep.trans_fwd ha.backFwd)
+  | mark hm => exact .inl hm.backFwd.backKeep
+  | @assumed _ _ own _ _ hown hx _ _ _ _ _ _ _ _ hb => exact .inr ⟨hb, own, hown, hx⟩
+  | @write _ _ _ _ x o b hx hw _ _ _ hV =>
+    exact .inl (.of_set hV hx (SlotWrite.extent hw) hw.someBlock)
+  | del hdl => exact .inl hdl.backFwd.backKeep
+  | alloc ha => exact .inl ha.backingKept
+  | @slot _ _ _ _ y o o' hy ha _ _ _ _ hV => exact .inl (.of_set hV hy ha.extent ha.someBlock)
+  | walk hw =>
+    obtain ⟨N, hW⟩ := hw.writes
+    exact .inl hW.2.2.1.backFwd.backKeep
+  | update hu _ => exact .inl (.of_set hu.view hu.obj hu.act.extent hu.act.someBlock)
+  | cleanup hc => exact .inl hc.backingKept
+  | pending hp _ => exact .inl hp.backingKept
 
 end Backed
 

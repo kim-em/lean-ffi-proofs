@@ -4421,19 +4421,26 @@ and its exit are on main.
   step keeping allocator backing and the lift chain over a rely step.
   `EnvStepP.assumed` admits a private, exclusive rewrite of an object to
   another extent inside its recorded block (a count-1 string at capacity 8,
-  block `(x, 40)`, rewritten to capacity 1, `assumed_shrink_not_pb` in
+  block `(x, 40)`, rewritten to capacity 1, `Shrink.shrink_not_pb` in
   `tests/LeanObjectModelTests/RelyBacked.lean`), after which it is not
   `AllocBacked`; the runtime makes no such rewrite. Trusted:
   `GState.BackingKept` (every survivor allocator-backed before is after),
-  `OtherStepPB`/`OtherStepB` (`OtherStepP` keeping it), `RelyStep`, and
+  `OtherStepPB`/`OtherStepB` (`OtherStepP` keeping it), `RelyStep`, the
+  seed `HeapBacked` (every object at a nonzero count in an allocator
+  block), and
   `MarkSegmentR`, `MarkFailSegmentR`, `ILiftsR`, `IEnvStepsR`,
   `ILiftTraceR`, `IRestartsR`, CallLiftI's chain with a rely step `R` for
   `OtherStepP A Ψ Q P hf`, checked as copies by `scripts/check_copies.py`
   (now with equation-defined copies, a rely parameter and a legacy file per
-  entry); the merged definitions are unchanged. Proved: `HeapBacked`
-  (every object at a nonzero count allocator-backed) is carried by every
-  `OtherStepPB` step (`OtherStepPB.heapBacked`: survivors by `backed` and
-  `EnvStepP.zero_keep`, new objects by `EnvStepP.fresh_backed`); the chain at
+  entry); the merged definitions are unchanged. Proved: every
+  `EnvStepP` step but an `assumed` one keeps backing
+  (`EnvStepP.backingKept_or_assumed`: a primitive, a stale test's
+  adjustment, a marking, a deletion, an allocator step, a slot write or
+  action, an update, a pending operation and a mark cleanup each keep the
+  survivors' blocks, extents and backing classes); `HeapBacked` is carried
+  by every `OtherStepPB` step (`OtherStepPB.heapBacked`: survivors by
+  `backed` and `EnvStepP.zero_keep`, new objects by
+  `EnvStepP.fresh_backed`); the chain at
   `R = OtherStepP` is the merged one (`iLiftsR_otherStepP` and its
   siblings); the merged lift theorems hold at any `R` implying `OtherStepP`
   (`IRun.iLiftsR`, `ILiftsR.fin`, `.trace`, `.run`; `.traceIdle`, own steps
