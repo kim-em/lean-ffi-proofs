@@ -81,8 +81,8 @@ theorem segment : ∃ rd rd', MarkSegment A [] Q Q (fun _ => 0) 0x100 [] (cr (ss
   subst hr
   decide
 
-/-- **The segment realizes the contract's return** (`MarkSegment.ret`,
-from the laid-out entry): the sequential walk from the root over the
+/-- **The segment realizes the contract's return** (`MarkSegment.ret_of_laid`,
+from the laid-out entry, its scalar premise the layout's): the sequential walk from the root over the
 start's heap, run to its end, marked the root, and the segment's end is
 as it leaves it. -/
 example : ∃ (rd rd' : ByteReader) (t : MarkWalk),
@@ -90,7 +90,7 @@ example : ∃ (rd rd' : ByteReader) (t : MarkWalk),
     MarkLocal (Vr cs).heap rd t.done t (ss3 rd').V.heap rd' := by
   obtain ⟨rd, rd', hS, hV, -⟩ := segment
   obtain ⟨-, -, t, hr, he, -, hL⟩ :=
-    hS.ret (fun _ h => h) (fun _ h h' => absurd h h') (crDisc rd) (RunState.Laid.of_laid hV.laid) fun _ h => hV.1.scalar_none h
+    hS.ret_of_laid (fun _ h => h) (fun _ h h' => absurd h h') (crDisc rd) (RunState.Laid.of_laid hV.laid)
   have hM := (MarkRun.complete (fun _ h => isUnshared_markMtRc h) (fun h => absurd h (by decide)) hr he).1
   exact ⟨rd, rd', t, hr, he, hM.root os os_at (by decide), hL⟩
 

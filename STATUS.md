@@ -1886,8 +1886,10 @@ and its exit are on main.
     ask neither its scalar premise, the layout's
     (`RunState.Laid.scalar_none`), nor the root's `MarkMtPre`, the
     segment's (`MarkSegment.markMtPre`: the fast path's root a scalar or
-    shared, otherwise the walk's start's, `MarkSplit.start` asking it),
-    only that a root not a scalar is one the call holds; the lower-level
+    shared, otherwise the walk's start's, `MarkSplit.start` asking it;
+    `MarkFailSegment.markMtPre`: a failing segment's walk's start's),
+    their other premises kept, among them that a root not a scalar is
+    one the call holds (`hroot`); the lower-level
     `OwnStepM.markMtTrack_startP` and `OwnStepM.markMtTrack_start` still
     ask the scalar premise at every address, though they use it only at
     the walk's root, where their start step's `CountWordAt` rules a

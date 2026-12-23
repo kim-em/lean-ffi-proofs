@@ -46,7 +46,7 @@ theorem seqMark {E : RuntimeEnv A} : ∃ rd rd',
   have hI := hS.iRun_of_laid (E := E) (G := fun _ => False) (fun _ h => h) (fun _ h h' => absurd h h')
     (crDisc rd) (RunState.Laid.of_laid hV.laid) hA (.inr (show 0 < hs 0x100 by decide)) (.nil _)
   obtain ⟨-, -, t, hr, he, -, hL⟩ :=
-    hS.ret (fun _ h => h) (fun _ h h' => absurd h h') (crDisc rd) (RunState.Laid.of_laid hV.laid) fun _ h => hV.1.scalar_none h
+    hS.ret_of_laid (fun _ h => h) (fun _ h h' => absurd h h') (crDisc rd) (RunState.Laid.of_laid hV.laid)
   have hM := (MarkRun.complete (fun _ h => isUnshared_markMtRc h) (fun h => absurd h (by decide)) hr he).1
   have hdone : 0x100 ∈ t.done := hM.root os os_at (by decide)
   refine ⟨rd, rd', hI, ⟨⟨[0x100], markSetR (by decide), rfl, fun x hx => hB x (by simpa using hx),
