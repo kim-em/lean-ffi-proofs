@@ -168,6 +168,25 @@ theorem RunOK.walk {c p : Nat → Nat} {σ σ' : RunState} (hJ : RunOK Q₀ hf G
     · rw [hW.heap_eq hN] at ho'
       exact (hJ.backed x o' ho' h0).mono_blocks fun n hn => by rw [hV]; exact hn
 
+/-- **A run of the call's busy walk steps and the rely's steps keeps what
+a restart carries, and the discipline** (`MarkSegmentR.runOK`'s
+induction): each walk step by `OwnStepM.discipline_mut` under `hM` and
+`RunOK.walk`, each rely step by `OtherStepP.discipline` and `RunOK.other`,
+its backing the rely step's. -/
+theorem GRun.runOK {Pw : Nat → Prop} {R : RelyStep}
+    (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ' ∧ (HeapBacked σ → HeapBacked σ'))
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) {c p : Nat → Nat} {σ τ : RunState}
+    (hr : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ (¬ a.g.CallIdle ∨ ¬ b.g.CallIdle))
+      R c p σ τ) (hd : DisciplineP Q Pw hf σ) (hJ : RunOK Q₀ hf G σ) :
+    DisciplineP Q Pw hf τ ∧ RunOK Q₀ hf G τ := by
+  induction hr with
+  | done => exact ⟨hd, hJ⟩
+  | own hs _ ih =>
+    exact ih (hs.1.discipline_mut hQ₀ hM hd).2.1 (hJ.walk (hs.1.walk_of_busy hs.2))
+  | env hs _ ih =>
+    obtain ⟨hO, hHB⟩ := hR _ _ _ _ hs
+    exact ih (hO.discipline hd).2.1 (hJ.other hO hd hQ₀ (hHB hJ.backed))
+
 /-- **A mark segment keeps what a restart carries, and the discipline**:
 from an idle state of the discipline carrying `RunOK`, each of the
 segment's steps keeps both, the call's busy walk steps
@@ -186,14 +205,7 @@ theorem MarkSegmentR.runOK {Pw : Nat → Prop} {R : RelyStep}
       R _ _ σ τ :=
     .own ⟨hst, .inr hb₀⟩ ((hrun.mono (fun _ _ _ _ h => ⟨h.1, .inr h.2⟩) fun _ _ _ _ h => h).append
       (.own ⟨hfin, .inl (hrunP.busy_endP hb₀)⟩ (.done _)))
-  clear hrun hrunP hst hfin hb₀
-  induction hr with
-  | done => exact ⟨hd, hJ⟩
-  | own hs _ ih =>
-    exact ih (hs.1.discipline_mut hQ₀ hM hd).2.1 (hJ.walk (hs.1.walk_of_busy hs.2))
-  | env hs _ ih =>
-    obtain ⟨hO, hHB⟩ := hR _ _ _ _ hs
-    exact ih (hO.discipline hd).2.1 (hJ.other hO hd hQ₀ (hHB hJ.backed))
+  exact hr.runOK hR hQ₀ hM hd hJ
 
 variable {E : RuntimeEnv A} {Fin : RunState → CallState → Prop} {R : RelyStep}
 
