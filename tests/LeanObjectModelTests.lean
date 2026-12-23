@@ -64,6 +64,7 @@ import LeanObjectModelTests.LentPublished
 import LeanObjectModelTests.LiftP
 import LeanObjectModelTests.CallLift
 import LeanObjectModelTests.CallLiftI
+import LeanObjectModelTests.CodeRunP
 import LeanObjectModelTests.ApplyI
 import LeanObjectModelTests.ApplyS
 import LeanObjectModelTests.ApplyRefSet

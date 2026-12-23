@@ -210,10 +210,11 @@ callee's marking parks at most its references and its frame's
 (`RunState.calleeHf`), which are the caller's and its frame's seen
 through `resume`; what it reserves is checked against the own steps'
 first index, fewer protected objects in the caller (`Q ⊆ Q'`, `hQ`;
-`Qm ⊆ Qm'` is no longer read, the walk checking `Q₀`). -/
-theorem OwnStepM.resume {Q Q' Q'' Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
+`Qm ⊆ Qm'` is no longer read, the walk checking `Q₀`).
+At a general run index `P`; `OwnStepM.resume` is its instance at `P = ⊥`. -/
+theorem OwnStepM.resumeP {Pw : Nat → Prop} {Q Q' Q'' Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
     {a : Nat → Nat} {t t' : RunState} (hQ : ∀ x, Q x → Q' x) (_hQm : ∀ x, Qm x → Qm' x)
-    (h : OwnStepM A ((Qm, hf) :: Ψ) Q' Qm' (σ.calleeHf hf a) c p t t') (hd : Discipline Q'' (σ.calleeHf hf a) t) (hht : t.hfTok = fun b => σ.hfTok b ∨ σ.mineTok b) :
+    (h : OwnStepM A ((Qm, hf) :: Ψ) Q' Qm' (σ.calleeHf hf a) c p t t') (hd : DisciplineP Q'' Pw (σ.calleeHf hf a) t) (hht : t.hfTok = fun b => σ.hfTok b ∨ σ.mineTok b) :
     OwnStepM A Ψ Q Qm hf c p (σ.resume a t) (σ.resume a t') := by
   cases h with
   | prim step stQ consumed mine access mineTok hfTok idle =>
@@ -294,18 +295,39 @@ theorem OwnStepM.resume {Q Q' Q'' Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} 
     · simp only [RunState.resume, mine]
     · simp only [RunState.resume, mineTok]
 
+/-- **A callee's own step is its caller's own step.** From a callee state
+of the discipline (its tokens partitioned: a caller's token, among its
+frame's, is a token and not the callee's), a step of the callee, with
+the callee's frame, is one of the caller's, seen through `resume`: it
+consumes only the callee's references (so the caller's), reaches what
+the caller reaches, and keeps every token but the callee's, the
+caller's kept ones included. The discipline is asked only of the
+tokens, so for any protected objects (`Q''`: a run whose own steps
+protect fewer than its discipline, `GRun.callMut`'s, resumes too). The
+callee's marking parks at most its references and its frame's
+(`RunState.calleeHf`), which are the caller's and its frame's seen
+through `resume`; what it reserves is checked against the own steps'
+first index, fewer protected objects in the caller (`Q ⊆ Q'`, `hQ`;
+`Qm ⊆ Qm'` is no longer read, the walk checking `Q₀`). -/
+theorem OwnStepM.resume {Q Q' Q'' Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
+    {a : Nat → Nat} {t t' : RunState} (hQ : ∀ x, Q x → Q' x) (_hQm : ∀ x, Qm x → Qm' x)
+    (h : OwnStepM A ((Qm, hf) :: Ψ) Q' Qm' (σ.calleeHf hf a) c p t t') (hd : Discipline Q'' (σ.calleeHf hf a) t) (hht : t.hfTok = fun b => σ.hfTok b ∨ σ.mineTok b) :
+    OwnStepM A Ψ Q Qm hf c p (σ.resume a t) (σ.resume a t') :=
+  OwnStepM.resumeP hQ _hQm h hd hht
+
 /-- **Another thread's step relative to the callee's frame is one
 relative to the caller's**, seen through `resume`: the sums it reads are
 the same, the caller's frame retains less than the callee's, and the
 tokens it keeps (the callee's and its frame's) are the caller's and its
 frame's. The callee's policy is the caller's level on the caller's
 policy: a ref's exchange in the callee's run keeps what the caller's
-frame retains. -/
-theorem OtherStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a : Nat → Nat}
+frame retains.
+At a general run index `P`; `OtherStep.resume` is its instance at `P = ⊥`. -/
+theorem OtherStepP.resume {Pw : Nat → Prop} {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a : Nat → Nat}
     {t t' : RunState} (hQ : ∀ x, Q x → Q' x)
-    (h : OtherStep A ((Q, hf) :: Ψ) Q' (σ.calleeHf hf a) c p t t')
+    (h : OtherStepP A ((Q, hf) :: Ψ) Q' Pw (σ.calleeHf hf a) c p t t')
     (hht : t.hfTok = fun b => σ.hfTok b ∨ σ.mineTok b) :
-    OtherStep A Ψ Q hf c p (σ.resume a t) (σ.resume a t') where
+    OtherStepP A Ψ Q Pw hf c p (σ.resume a t) (σ.resume a t') where
   step := h.step.frame_mono hQ (fun q => Nat.le_add_right _ _) fun P R hm => ⟨P, .tail _ hm, fun _ h => h⟩
   notCall q := by
     have := h.notCall q; have := RunState.resume_sum hf σ a t q
@@ -351,6 +373,37 @@ theorem OtherStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
   pend_eq := h.pend_eq
   pendFrame := h.pendFrame
 
+/-- **Another thread's step relative to the callee's frame is one
+relative to the caller's**, seen through `resume`: the sums it reads are
+the same, the caller's frame retains less than the callee's, and the
+tokens it keeps (the callee's and its frame's) are the caller's and its
+frame's. The callee's policy is the caller's level on the caller's
+policy: a ref's exchange in the callee's run keeps what the caller's
+frame retains. -/
+theorem OtherStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a : Nat → Nat}
+    {t t' : RunState} (hQ : ∀ x, Q x → Q' x)
+    (h : OtherStep A ((Q, hf) :: Ψ) Q' (σ.calleeHf hf a) c p t t')
+    (hht : t.hfTok = fun b => σ.hfTok b ∨ σ.mineTok b) :
+    OtherStep A Ψ Q hf c p (σ.resume a t) (σ.resume a t') where
+  step := (OtherStepP.resume hQ h hht).step
+  notCall := (OtherStepP.resume hQ h hht).notCall
+  notPending := (OtherStepP.resume hQ h hht).notPending
+  mine_eq := (OtherStepP.resume hQ h hht).mine_eq
+  access := (OtherStepP.resume hQ h hht).access
+  stores := (OtherStepP.resume hQ h hht).stores
+  notHeld := (OtherStepP.resume hQ h hht).notHeld
+  visibleGain := (OtherStepP.resume hQ h hht).visibleGain
+  mineTok_eq := (OtherStepP.resume hQ h hht).mineTok_eq
+  hfTok_eq := (OtherStepP.resume hQ h hht).hfTok_eq
+  tokens := (OtherStepP.resume hQ h hht).tokens
+  staleRule := (OtherStepP.resume hQ h hht).staleRule
+  reserved := (OtherStepP.resume hQ h hht).reserved
+  newReserved := (OtherStepP.resume hQ h hht).newReserved
+  writerFrame := (OtherStepP.resume hQ h hht).writerFrame
+  callMarks := (OtherStepP.resume hQ h hht).callMarks
+  pend_eq := (OtherStepP.resume hQ h hht).pend_eq
+  pendFrame := (OtherStepP.resume hQ h hht).pendFrame
+
 /-! ## The callee's run is the caller's -/
 
 /-- A callee's run, from a callee state of the discipline whose frame's
@@ -376,10 +429,11 @@ callee's frame holds what the caller's does and what the caller keeps,
 so the callee's and its frame's references together are the caller's
 and its frame's, which `Discipline.committed` asks to be committed
 either way; the callee holds no token, and the caller's are its
-frame's. -/
-theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} {a : Nat → Nat}
-    (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q) (hidle : σ.g.CallIdle) :
-    Discipline Q (σ.calleeHf hf a) (σ.callee a) := by
+frame's.
+At a general run index `P`; `Discipline.callee` is its instance at `P = ⊥`. -/
+theorem DisciplineP.callee {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} {a : Nat → Nat}
+    (hd : DisciplineP Q Pw hf σ) (ha : ∀ q, a q ≤ σ.mine q) (hidle : σ.g.CallIdle) :
+    DisciplineP Q Pw (σ.calleeHf hf a) (σ.callee a) := by
   have hacc : Accessible (σ.calleeHf hf a) (σ.callee a) = Accessible hf σ := by
     rw [← Accessible.resume, RunState.resume_callee ha]
   have hvis : Visible (σ.calleeHf hf a) (σ.callee a) = Visible hf σ := by
@@ -432,6 +486,17 @@ theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} 
       rw [← Accessible.resume (σ := σ) (a := a) (σ.callee a),
         ← DelAccess.resume (σ := σ) (a := a) (σ.callee a), RunState.resume_callee ha]
       exact hd.threadLocal x o hca ho hu }
+
+/-- **The callee's discipline at its entry**, from the caller's: the
+callee's frame holds what the caller's does and what the caller keeps,
+so the callee's and its frame's references together are the caller's
+and its frame's, which `Discipline.committed` asks to be committed
+either way; the callee holds no token, and the caller's are its
+frame's. -/
+theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} {a : Nat → Nat}
+    (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q) (hidle : σ.g.CallIdle) :
+    Discipline Q (σ.calleeHf hf a) (σ.callee a) :=
+  DisciplineP.callee hd ha hidle
 
 /-- **A callee's run nested in its caller's.** From a state `σ` of the
 caller's discipline, a call passing the references `a` (at most the
@@ -661,6 +726,31 @@ own steps protecting `P₀`, other threads' steps and the discipline `P`,
 the rest of `P` held by the callee's frame); seen from the caller its
 own steps protect any `Q₀ ⊆ P₀` and the other threads' any `Q ⊆ P`
 (fewer protected objects, fewer constraints). With `Q₀ = Q = P₀ = P` it
+is `GRun.resume`, traced.
+At a general run index `P`; `TRun.resume` is its instance at `P = ⊥`. -/
+theorem TRun.resumeP {Pw : Nat → Prop} {P₀ P Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
+    {a : Nat → Nat} {tr : List RunStep} {t t' : RunState} (hP₀ : ∀ x, P₀ x → P x)
+    (hM : ∀ x, P x → ¬ P₀ x → 0 < σ.calleeHf hf a x)
+    (hQ₀ : ∀ x, Q₀ x → P₀ x) (hQ : ∀ x, Q x → P x)
+    (h : TRun (OwnStepM A ((Q, hf) :: Ψ) P₀ P (σ.calleeHf hf a)) (OtherStepP A ((Q, hf) :: Ψ) P Pw (σ.calleeHf hf a)) tr c p t t')
+    (hd : DisciplineP P Pw (σ.calleeHf hf a) t) (hht : t.hfTok = fun b => σ.hfTok b ∨ σ.mineTok b) :
+    TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) (tr.map (RunStep.resume σ a)) c p
+      (σ.resume a t) (σ.resume a t') := by
+  induction h with
+  | done => exact .done _
+  | own hs _ ih =>
+    exact .own (hs.resumeP hQ₀ hQ hd hht) (ih (hs.discipline_mut hP₀ hM hd).2.1
+      (by rw [hs.hfTok_eq hd.inv]; exact hht))
+  | env hs _ ih =>
+    exact .env (hs.resume hQ hht) (ih (hs.discipline hd).2.1
+      (by rw [hs.hfTok_eq]; exact hht))
+
+/-- **A callee's traced run is its caller's**, step for step, seen
+through `resume`. The callee's run may be a mixed one (`GRun.callMut`'s:
+own steps protecting `P₀`, other threads' steps and the discipline `P`,
+the rest of `P` held by the callee's frame); seen from the caller its
+own steps protect any `Q₀ ⊆ P₀` and the other threads' any `Q ⊆ P`
+(fewer protected objects, fewer constraints). With `Q₀ = Q = P₀ = P` it
 is `GRun.resume`, traced. -/
 theorem TRun.resume {P₀ P Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
     {a : Nat → Nat} {tr : List RunStep} {t t' : RunState} (hP₀ : ∀ x, P₀ x → P x)
@@ -669,15 +759,25 @@ theorem TRun.resume {P₀ P Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : 
     (h : TRun (OwnStepM A ((Q, hf) :: Ψ) P₀ P (σ.calleeHf hf a)) (OtherStep A ((Q, hf) :: Ψ) P (σ.calleeHf hf a)) tr c p t t')
     (hd : Discipline P (σ.calleeHf hf a) t) (hht : t.hfTok = fun b => σ.hfTok b ∨ σ.mineTok b) :
     TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) (tr.map (RunStep.resume σ a)) c p
-      (σ.resume a t) (σ.resume a t') := by
-  induction h with
-  | done => exact .done _
-  | own hs _ ih =>
-    exact .own (hs.resume hQ₀ hQ hd hht) (ih (hs.discipline_mut hP₀ hM hd).2.1
-      (by rw [hs.hfTok_eq hd.inv]; exact hht))
-  | env hs _ ih =>
-    exact .env (hs.resume hQ hht) (ih (hs.discipline hd).2.1
-      (by rw [hs.hfTok_eq]; exact hht))
+      (σ.resume a t) (σ.resume a t') :=
+  TRun.resumeP hP₀ hM hQ₀ hQ h hd hht
+
+/-- **A callee's traced run from its entry is its caller's**, from any
+discipline at the callee's entry (`P`, which may protect what the caller
+keeps over the call but does not protect itself); `TRun.nest` derives it
+from the caller's (`Discipline.callee`).
+At a general run index `P`; `TRun.nestFrom` is its instance at `P = ⊥`. -/
+theorem TRun.nestFromP {Pw : Nat → Prop} {P₀ P Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
+    {a : Nat → Nat} {tr : List RunStep} {t : RunState} (ha : ∀ q, a q ≤ σ.mine q)
+    (hd : DisciplineP P Pw (σ.calleeHf hf a) (σ.callee a)) (hP₀ : ∀ x, P₀ x → P x)
+    (hM : ∀ x, P x → ¬ P₀ x → 0 < σ.calleeHf hf a x)
+    (hQ₀ : ∀ x, Q₀ x → P₀ x) (hQ : ∀ x, Q x → P x)
+    (h : TRun (OwnStepM A ((Q, hf) :: Ψ) P₀ P (σ.calleeHf hf a)) (OtherStepP A ((Q, hf) :: Ψ) P Pw (σ.calleeHf hf a)) tr c p
+      (σ.callee a) t) :
+    TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) (tr.map (RunStep.resume σ a)) c p σ
+      (σ.resume a t) := by
+  have := h.resumeP hP₀ hM hQ₀ hQ hd rfl
+  rwa [RunState.resume_callee ha] at this
 
 /-- **A callee's traced run from its entry is its caller's**, from any
 discipline at the callee's entry (`P`, which may protect what the caller
@@ -691,9 +791,28 @@ theorem TRun.nestFrom {P₀ P Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ 
     (h : TRun (OwnStepM A ((Q, hf) :: Ψ) P₀ P (σ.calleeHf hf a)) (OtherStep A ((Q, hf) :: Ψ) P (σ.calleeHf hf a)) tr c p
       (σ.callee a) t) :
     TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) (tr.map (RunStep.resume σ a)) c p σ
-      (σ.resume a t) := by
-  have := h.resume hP₀ hM hQ₀ hQ hd rfl
-  rwa [RunState.resume_callee ha] at this
+      (σ.resume a t) :=
+  TRun.nestFromP ha hd hP₀ hM hQ₀ hQ h
+
+/-- **A callee's traced run nested in its caller's** (`GRun.nest`,
+traced, for `GRun.callMut`'s runs): from a state `σ` of the caller's
+discipline, a call passing `a` (at most the caller's references), the callee's
+traced run from its entry is the caller's from `σ`, its trace's states
+resumed. Each object the callee updates in place (`Q` outside `Q₀`)
+must have a reference in the caller's frame (`hM`, at `hf`): one lent
+only through a reference the caller keeps over the call (`0 <
+σ.calleeHf hf a x`, `hf x = 0`) needs `TRun.nestFrom`, from a
+separately established callee discipline.
+At a general run index `P`; `TRun.nest` is its instance at `P = ⊥`. -/
+theorem TRun.nestP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a : Nat → Nat}
+    {tr : List RunStep} {t : RunState} (hd : DisciplineP Q Pw hf σ) (ha : ∀ q, a q ≤ σ.mine q) (hidle : σ.g.CallIdle)
+    (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (h : TRun (OwnStepM A ((Q, hf) :: Ψ) Q₀ Q (σ.calleeHf hf a)) (OtherStepP A ((Q, hf) :: Ψ) Q Pw (σ.calleeHf hf a)) tr c p
+      (σ.callee a) t) :
+    TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) (tr.map (RunStep.resume σ a)) c p σ
+      (σ.resume a t) :=
+  h.nestFromP ha (hd.callee ha hidle) hQ₀ (fun x hq hq₀ => by
+    have := hM x hq hq₀; simp only [RunState.calleeHf]; omega) (fun _ h => h) (fun _ h => h)
 
 /-- **A callee's traced run nested in its caller's** (`GRun.nest`,
 traced, for `GRun.callMut`'s runs): from a state `σ` of the caller's
@@ -711,8 +830,23 @@ theorem TRun.nest {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
       (σ.callee a) t) :
     TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) (tr.map (RunStep.resume σ a)) c p σ
       (σ.resume a t) :=
-  h.nestFrom ha (hd.callee ha hidle) hQ₀ (fun x hq hq₀ => by
-    have := hM x hq hq₀; simp only [RunState.calleeHf]; omega) (fun _ h => h) (fun _ h => h)
+  TRun.nestP hd ha hidle hQ₀ hM h
+
+/-- **A nested callee's run keeps what its caller kept**: `GRun.nestInPlace`'s
+run, each own step's state above the caller's references less those
+passed (`σ.mine - a`, the part `resume` adds back).
+At a general run index `P`; `GRun.nestAbove` is its instance at `P = ⊥`. -/
+theorem GRun.nestAboveP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
+    {a : Nat → Nat} {t : RunState} (hd : DisciplineP Q Pw hf σ) (ha : ∀ q, a q ≤ σ.mine q)
+    (hidle : σ.g.CallIdle) (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (h : GRun (OwnStepM A ((Q, hf) :: Ψ) Q₀ Q (σ.calleeHf hf a)) (OtherStepP A ((Q, hf) :: Ψ) Q Pw (σ.calleeHf hf a)) c p
+      (σ.callee a) t) :
+    GRun (fun c p s s' => OwnStepM A Ψ Q₀ Q hf c p s s' ∧ ∀ q, σ.mine q - a q ≤ s'.mine q)
+      (OtherStepP A Ψ Q Pw hf) c p σ (σ.resume a t) := by
+  obtain ⟨tr, htr⟩ := GRun.iff_trace.mp h
+  refine (htr.nestP hd ha hidle hQ₀ hM).toAbove fun st hst _ q => ?_
+  obtain ⟨st₀, -, rfl⟩ := List.mem_map.mp hst
+  simp only [RunStep.resume_post, RunState.resume]; omega
 
 /-- **A nested callee's run keeps what its caller kept**: `GRun.nestInPlace`'s
 run, each own step's state above the caller's references less those
@@ -723,11 +857,30 @@ theorem GRun.nestAbove {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
     (h : GRun (OwnStepM A ((Q, hf) :: Ψ) Q₀ Q (σ.calleeHf hf a)) (OtherStep A ((Q, hf) :: Ψ) Q (σ.calleeHf hf a)) c p
       (σ.callee a) t) :
     GRun (fun c p s s' => OwnStepM A Ψ Q₀ Q hf c p s s' ∧ ∀ q, σ.mine q - a q ≤ s'.mine q)
-      (OtherStep A Ψ Q hf) c p σ (σ.resume a t) := by
+      (OtherStep A Ψ Q hf) c p σ (σ.resume a t) :=
+  GRun.nestAboveP hd ha hidle hQ₀ hM h
+
+/-- `GRun.nestAbove` for an idle callee's run: the caller's run is an
+idle call's (the resumed states are the callee's global states).
+At a general run index `P`; `GRun.nestAboveIdle` is its instance at `P = ⊥`. -/
+theorem GRun.nestAboveIdleP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
+    {a : Nat → Nat} {t : RunState} (hd : DisciplineP Q Pw hf σ) (ha : ∀ q, a q ≤ σ.mine q)
+    (hidle : σ.g.CallIdle) (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (h : GRun (fun c p u u' => OwnStepM A ((Q, hf) :: Ψ) Q₀ Q (σ.calleeHf hf a) c p u u' ∧
+        u.g.CallIdle ∧ u'.g.CallIdle)
+      (OtherStepP A ((Q, hf) :: Ψ) Q Pw (σ.calleeHf hf a)) c p (σ.callee a) t) :
+    GRun (fun c p s s' => (OwnStepM A Ψ Q₀ Q hf c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle) ∧
+        ∀ q, σ.mine q - a q ≤ s'.mine q)
+      (OtherStepP A Ψ Q Pw hf) c p σ (σ.resume a t) := by
   obtain ⟨tr, htr⟩ := GRun.iff_trace.mp h
-  refine (htr.nest hd ha hidle hQ₀ hM).toAbove fun st hst _ q => ?_
-  obtain ⟨st₀, -, rfl⟩ := List.mem_map.mp hst
-  simp only [RunStep.resume_post, RunState.resume]; omega
+  obtain ⟨htr', hip⟩ := htr.idle_posts
+  refine ((htr'.nestP hd ha hidle hQ₀ hM).toIdle (fun _ _ _ _ h hi => GState.callIdle_of_filter (by
+      rw [h.callMarks]; exact List.filter_eq_nil_iff.mpr fun r hr => by simp [hi r hr])) hidle
+    fun st hst ho => ?_).toAbove fun st hst _ q => ?_
+  · obtain ⟨st₀, hst₀, rfl⟩ := List.mem_map.mp hst
+    exact hip st₀ hst₀ (by simpa using ho)
+  · obtain ⟨st₀, -, rfl⟩ := List.mem_map.mp hst
+    simp only [RunStep.resume_post, RunState.resume]; omega
 
 /-- `GRun.nestAbove` for an idle callee's run: the caller's run is an
 idle call's (the resumed states are the callee's global states). -/
@@ -739,15 +892,8 @@ theorem GRun.nestAboveIdle {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : 
       (OtherStep A ((Q, hf) :: Ψ) Q (σ.calleeHf hf a)) c p (σ.callee a) t) :
     GRun (fun c p s s' => (OwnStepM A Ψ Q₀ Q hf c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle) ∧
         ∀ q, σ.mine q - a q ≤ s'.mine q)
-      (OtherStep A Ψ Q hf) c p σ (σ.resume a t) := by
-  obtain ⟨tr, htr⟩ := GRun.iff_trace.mp h
-  obtain ⟨htr', hip⟩ := htr.idle_posts
-  refine ((htr'.nest hd ha hidle hQ₀ hM).toIdle (fun _ _ _ _ h hi => h.idle hi) hidle
-    fun st hst ho => ?_).toAbove fun st hst _ q => ?_
-  · obtain ⟨st₀, hst₀, rfl⟩ := List.mem_map.mp hst
-    exact hip st₀ hst₀ (by simpa using ho)
-  · obtain ⟨st₀, -, rfl⟩ := List.mem_map.mp hst
-    simp only [RunStep.resume_post, RunState.resume]; omega
+      (OtherStep A Ψ Q hf) c p σ (σ.resume a t) :=
+  GRun.nestAboveIdleP hd ha hidle hQ₀ hM h
 
 /-- **What a caller lends a callee to update in place, across the nested
 call** (`TRun.nest` with `GRun.callMut` at the caller): each object of
@@ -769,6 +915,34 @@ theorem GRun.nestInPlace {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : Ru
   have hrun := (htr.nest hd ha hidle hQ₀ hM).grun
   obtain ⟨-, -, -, -, hr, hip⟩ := hrun.callMut hd hQ₀ hM
   exact ⟨hrun, hr, hip⟩
+
+/-- **What a caller lends a callee, across the nested call, at a run index
+`P`** (SC-2P (3); `TRun.nestP` with `GRun.callMutP_lent` at the caller):
+the callee's run at the caller's `P`, its other threads' steps
+`OtherStepP` at `P` under the callee's policy (the caller's level on the
+caller's), is the caller's, and on it, at the caller's frame `hf`: the
+discipline at `P` holds at the callee's end seen from the caller, the
+objects of `Q₀` outside `P` are related by a `Rely` step, each object of
+`Q \ Q₀` by a `LentRun`, in `P` or not (an object-level relation,
+`SharedRun.lentRun`), and each object of `Q₀ ∩ P` by a `SharedRun`, the
+other threads' writes of it admitted. `GRun.nestInPlace` is the frame
+at `P = ⊥`. -/
+theorem GRun.nestInPlaceP {Pw Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
+    {a : Nat → Nat} {t : RunState} (hd : DisciplineP Q Pw hf σ) (ha : ∀ q, a q ≤ σ.mine q)
+    (hidle : σ.g.CallIdle) (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (h : GRun (OwnStepM A ((Q, hf) :: Ψ) Q₀ Q (σ.calleeHf hf a))
+      (OtherStepP A ((Q, hf) :: Ψ) Q Pw (σ.calleeHf hf a)) c p (σ.callee a) t) :
+    GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) c p σ (σ.resume a t) ∧
+      DisciplineP Q Pw hf (σ.resume a t) ∧
+      Rely (fun x => Q₀ x ∧ ¬ Pw x) hf σ.g.V.heap t.g.V.heap ∧
+      (∀ x, Q x → ¬ Q₀ x → ∃ o o', σ.g.V.heap x = some o ∧ t.g.V.heap x = some o' ∧
+        LentRun (hf x) o o') ∧
+      (∀ x, Q₀ x → Pw x → ∃ o o', σ.g.V.heap x = some o ∧ t.g.V.heap x = some o' ∧
+        SharedRun false (hf x) o o') := by
+  obtain ⟨tr, htr⟩ := GRun.iff_trace.mp h
+  have hrun := (htr.nestP hd ha hidle hQ₀ hM).grun
+  obtain ⟨h1, -, -, -, h5, h6, h8⟩ := hrun.callMutP_lent hd hQ₀ hM
+  exact ⟨hrun, h1, h5, h6, h8⟩
 
 /-- With the caller keeping none of `x`'s references over the call, a
 loan of `x` is the caller's exactly when it is the callee's: the
@@ -1637,19 +1811,5 @@ theorem OverCall.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunStat
   let ⟨s₁, hOE, hV, hrd, hm, hmh, hL, hmk, hhf, hmt, hd₁, hl₁, ht₁, hr, hdc, hlc, hk, _⟩ :=
     OverCall.nestRunIdle (Ψ := Ψ) (A := A) (k := k) s h ho hd hQ₀ hM hl ht hidle hargs hQf hex hws hdrop
   ⟨s₁, hOE, hV, hrd, hm, hmh, hL, hmk, hhf, hmt, hd₁, hl₁, ht₁, hr.ofIdle, hdc, hlc, hk⟩
-
-/-! ### Dot names at `P = ⊥` (SC-2)
-
-This file's lemmas used with dot notation on a merged name that is an
-`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
-namespace at their merged types, so the dot name resolves on a
-hypothesis of the unfolded type too. A later theorem at a general `P`
-(SC-2P) takes the name in place of its entry here. -/
-
-/-- `OtherStep.resume` under the dot name of `OtherStepP`, at `P = ⊥`. -/
-theorem OtherStepP.resume : type_of% @OtherStep.resume := @OtherStep.resume
-
-/-- `Discipline.callee` under the dot name of `DisciplineP`, at `P = ⊥`. -/
-theorem DisciplineP.callee : type_of% @Discipline.callee := @Discipline.callee
 
 end LeanObjectModel

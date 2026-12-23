@@ -700,6 +700,26 @@ abbrev CodeRunsAt (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf
 
 /-- **The code's run from `CodeRunsAt`**, along the other threads' steps
 the execution takes: a run of the callee's frame from `κ` to the end of
+a lifted run, with what `CodeRunsAt` gives there.
+At a general run index `P`; `CodeRunsAt.run` is its instance at `P = ⊥`. -/
+theorem CodeRunsAtP.run {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {κ : RunState} {spec : CodeSpec}
+    {xs : List Nat} {V : AllocView} {rd : ByteReader} {P : Nat → RunState → Prop}
+    (h : CodeRunsAtP A Ψ Q₀ Q Pw hf κ spec xs V rd P) (hd : DisciplineP Q Pw hf κ) (hl : κ.Laid A hf)
+    (ht : κ.g.TokensOK) (hidle : κ.g.CallIdle) (hV : κ.g.V = V) (hrd : κ.g.rd = rd)
+    (hm : κ.mine = argRefs xs) (hmt : ∀ b, ¬ κ.mineTok b) (hpre : spec.Pre xs V rd)
+    (io : ICallObs) (g : Nat) (V₂ : AllocView) (rd₂ : ByteReader)
+    (hex : spec.ExecI xs V rd io (.ok (g, V₂, rd₂)))
+    (hE : IEnvStepsP A Ψ Q₀ Q Pw hf κ (CallState.entry xs V rd) io.events) :
+    ∃ c p t, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) c p κ t ∧
+      t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ (∀ b, ¬ t.mineTok b) ∧
+      t.g.CallIdle ∧ P g t := by
+  obtain ⟨hex1, hall⟩ := h hd hl ht hidle hV hrd hm hmt hpre io g V₂ rd₂ hex
+  obtain ⟨t, htr⟩ := hex1 hE
+  obtain ⟨c, p, hr⟩ := ILiftTraceP.grun htr
+  exact ⟨c, p, t, hr, hall t htr⟩
+
+/-- **The code's run from `CodeRunsAt`**, along the other threads' steps
+the execution takes: a run of the callee's frame from `κ` to the end of
 a lifted run, with what `CodeRunsAt` gives there. -/
 theorem CodeRunsAt.run {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {κ : RunState} {spec : CodeSpec}
     {xs : List Nat} {V : AllocView} {rd : ByteReader} {P : Nat → RunState → Prop}
@@ -711,11 +731,40 @@ theorem CodeRunsAt.run {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {κ : RunState
     (hE : IEnvSteps A Ψ Q₀ Q hf κ (CallState.entry xs V rd) io.events) :
     ∃ c p t, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p κ t ∧
       t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ (∀ b, ¬ t.mineTok b) ∧
-      t.g.CallIdle ∧ P g t := by
-  obtain ⟨hex1, hall⟩ := h hd hl ht hidle hV hrd hm hmt hpre io g V₂ rd₂ hex
-  obtain ⟨t, htr⟩ := hex1 hE
-  obtain ⟨c, p, hr⟩ := ILiftTrace.grun htr
-  exact ⟨c, p, t, hr, hall t htr⟩
+      t.g.CallIdle ∧ P g t :=
+  CodeRunsAtP.run h hd hl ht hidle hV hrd hm hmt hpre io g V₂ rd₂ hex hE
+
+/-- **The code's run from `CodeRunsAtP`, framed at the run index `P`**
+(SC-2P (3)): along the other threads' steps the execution takes, the run
+of the callee's frame from `κ` that `CodeRunsAtP.run` gives, to the end
+of a lifted run with what `CodeRunsAtP` gives there, on which
+(`GRun.callMutP_lent`) the discipline at `P` holds at the end, the
+objects of `Q₀` outside `P` are related by a `Rely` step, each object of
+`Q \ Q₀` by a `LentRun`, in `P` or not (an object-level relation: the
+other threads' writes of a shared lent object are `InPlaceStep`s of it,
+`SharedWrite.inPlaceStep`, `SharedRun.lentRun`), and each object of
+`Q₀ ∩ P` by a `SharedRun`, the other threads' writes of it admitted. -/
+theorem CodeRunsAtP.runMut {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {κ : RunState}
+    {spec : CodeSpec} {xs : List Nat} {V : AllocView} {rd : ByteReader} {P : Nat → RunState → Prop}
+    (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (h : CodeRunsAtP A Ψ Q₀ Q Pw hf κ spec xs V rd P) (hd : DisciplineP Q Pw hf κ) (hl : κ.Laid A hf)
+    (ht : κ.g.TokensOK) (hidle : κ.g.CallIdle) (hV : κ.g.V = V) (hrd : κ.g.rd = rd)
+    (hm : κ.mine = argRefs xs) (hmt : ∀ b, ¬ κ.mineTok b) (hpre : spec.Pre xs V rd)
+    (io : ICallObs) (g : Nat) (V₂ : AllocView) (rd₂ : ByteReader)
+    (hex : spec.ExecI xs V rd io (.ok (g, V₂, rd₂)))
+    (hE : IEnvStepsP A Ψ Q₀ Q Pw hf κ (CallState.entry xs V rd) io.events) :
+    ∃ c p t, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) c p κ t ∧
+      t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ (∀ b, ¬ t.mineTok b) ∧
+      t.g.CallIdle ∧ P g t ∧ DisciplineP Q Pw hf t ∧
+      Rely (fun a => Q₀ a ∧ ¬ Pw a) hf κ.g.V.heap t.g.V.heap ∧
+      (∀ a, Q a → ¬ Q₀ a → ∃ o o', κ.g.V.heap a = some o ∧ t.g.V.heap a = some o' ∧
+        LentRun (hf a) o o') ∧
+      (∀ a, Q₀ a → Pw a → ∃ o o', κ.g.V.heap a = some o ∧ t.g.V.heap a = some o' ∧
+        SharedRun false (hf a) o o') := by
+  obtain ⟨c, p, t, hr, hrest⟩ := CodeRunsAtP.run h hd hl ht hidle hV hrd hm hmt hpre io g V₂ rd₂ hex hE
+  obtain ⟨h1, -, -, -, h5, h6, h8⟩ := hr.callMutP_lent hd hQ₀ hM
+  exact ⟨c, p, t, hr, hrest.1, hrest.2.1, hrest.2.2.1, hrest.2.2.2.1, hrest.2.2.2.2.1,
+    hrest.2.2.2.2.2, h1, h5, h6, h8⟩
 
 /-- **A code's contract and its domain at one entry**, from the callee
 state `κ` (frame `hf`) at which the code of `spec` is called with the
@@ -853,21 +902,68 @@ among other threads' changes of each successful execution
 from the entry along the steps they take (`ILifts.trace`), and every
 such lift (`ILifts.fin`), ends at the outcome's view and bytes,
 holding the result's reference and no token (the return state's
-`resultRefs`, no raw or reserved block). -/
-theorem ILiftsAt.codeRunsAt {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
+`resultRefs`, no raw or reserved block).
+At a general run index `P`; `ILiftsAt.codeRunsAt` is its instance at `P = ⊥`. -/
+theorem ILiftsAtP.codeRunsAt {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
     {κ : RunState} {spec : CodeSpec} {xs : List Nat} {V : AllocView} {rd : ByteReader}
     {P : Nat → RunState → Prop} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
-    (h : ILiftsAt A Ψ Q₀ Q hf E κ spec xs V rd P) : CodeRunsAt A Ψ Q₀ Q hf κ spec xs V rd P := by
+    (h : ILiftsAtP A Ψ Q₀ Q Pw hf E κ spec xs V rd P) : CodeRunsAtP A Ψ Q₀ Q Pw hf κ spec xs V rd P := by
   intro hd hl ht hidle hV hrd hm hmt hpre io g V₂ rd₂ hex
   obtain ⟨hleg, hrest⟩ := h hd hl ht hidle hV hrd hm hmt hpre
   obtain ⟨⟨-, -, u, hrun, huV, hurd, huh, hur, hus⟩, -⟩ := hleg.2 io _ hex
   have hI := hrest io g V₂ rd₂ hex
   subst hV hrd
-  refine ⟨fun hE => ILifts.trace hQ₀ hM hrun hI hE (RunState.at_entry hm hmt) hd hl ht,
+  refine ⟨fun hE => ILiftsP.trace hQ₀ hM hrun hI hE (RunState.at_entry hm hmt) hd hl ht,
     fun τ htr => ?_⟩
-  obtain ⟨hτ, hidle', hP⟩ := ILifts.fin hQ₀ hM hrun hI htr (RunState.at_entry hm hmt) hd hl ht
+  obtain ⟨hτ, hidle', hP⟩ := ILiftsP.fin hQ₀ hM hrun hI htr (RunState.at_entry hm hmt) hd hl ht
   refine ⟨hτ.view.trans huV, hτ.bytes.trans hurd, hτ.mine.trans huh, fun b hb => ?_, hidle', hP⟩
   have := (hτ.mineTok b).mp hb
+  rw [hur, hus] at this; cases this
+
+/-- **The code's run, from its contract among other threads**: the run
+among other threads' changes of each successful execution
+(`ICallPost`), lifted to the callee's own steps and the other threads'
+from the entry along the steps they take (`ILifts.trace`), and every
+such lift (`ILifts.fin`), ends at the outcome's view and bytes,
+holding the result's reference and no token (the return state's
+`resultRefs`, no raw or reserved block). -/
+theorem ILiftsAt.codeRunsAt {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
+    {κ : RunState} {spec : CodeSpec} {xs : List Nat} {V : AllocView} {rd : ByteReader}
+    {P : Nat → RunState → Prop} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (h : ILiftsAt A Ψ Q₀ Q hf E κ spec xs V rd P) : CodeRunsAt A Ψ Q₀ Q hf κ spec xs V rd P :=
+  ILiftsAtP.codeRunsAt hQ₀ hM h
+
+/-- **The code's run, from its contract among other threads, at an
+observation of its operations alone, its own steps an idle call's**
+(`ILifts.traceIdle`, `ILifts.fin`): as `ILiftsAt.codeRunsAt` with
+`CodeRunsAt.run` there, the run built so that each of its own steps is
+from and to a state at which the call's own marking is idle, with no
+other threads' step.
+At a general run index `P`; `ILiftsAt.codeRunIdle` is its instance at `P = ⊥`. -/
+theorem ILiftsAtP.codeRunIdle {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
+    {κ : RunState} {spec : CodeSpec} {xs : List Nat} {V : AllocView} {rd : ByteReader}
+    {P : Nat → RunState → Prop} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (h : ILiftsAtP A Ψ Q₀ Q Pw hf E κ spec xs V rd P) (hd : DisciplineP Q Pw hf κ) (hl : κ.Laid A hf)
+    (ht : κ.g.TokensOK) (hidle : κ.g.CallIdle) (hV : κ.g.V = V) (hrd : κ.g.rd = rd)
+    (hm : κ.mine = argRefs xs) (hmt : ∀ b, ¬ κ.mineTok b) (hpre : spec.Pre xs V rd)
+    (io : ICallObs) (g : Nat) (V₂ : AllocView) (rd₂ : ByteReader)
+    (hex : spec.ExecI xs V rd io (.ok (g, V₂, rd₂))) {tr : List CallState}
+    (hev : io.events = tr.map .own) :
+    ∃ c p t, GRun (fun c p u u' => OwnStepM A Ψ Q₀ Q hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle)
+        (OtherStepP A Ψ Q Pw hf) c p κ t ∧
+      t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ (∀ b, ¬ t.mineTok b) ∧
+      t.g.CallIdle ∧ P g t := by
+  obtain ⟨hleg, hrest⟩ := h hd hl ht hidle hV hrd hm hmt hpre
+  obtain ⟨⟨-, -, u, hrun, huV, hurd, huh, hur, hus⟩, -⟩ := hleg.2 io _ hex
+  have hI := hrest io g V₂ rd₂ hex
+  subst hV hrd
+  rw [hev] at hrun hI
+  obtain ⟨τ, htr, c, p, hτ⟩ :=
+    ILiftsP.traceIdle hQ₀ hM hrun hI (RunState.at_entry hm hmt) hd hl ht
+  obtain ⟨hτ', hidle', hP⟩ := ILiftsP.fin hQ₀ hM hrun hI htr (RunState.at_entry hm hmt) hd hl ht
+  refine ⟨c, p, τ, hτ.mono (fun _ _ _ _ h => h) (fun _ _ _ _ h => h.elim), hτ'.view.trans huV,
+    hτ'.bytes.trans hurd, hτ'.mine.trans huh, fun b hb => ?_, hidle', hP⟩
+  have := (hτ'.mineTok b).mp hb
   rw [hur, hus] at this; cases this
 
 /-- **The code's run, from its contract among other threads, at an
@@ -888,19 +984,8 @@ theorem ILiftsAt.codeRunIdle {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
     ∃ c p t, GRun (fun c p u u' => OwnStepM A Ψ Q₀ Q hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle)
         (OtherStep A Ψ Q hf) c p κ t ∧
       t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ (∀ b, ¬ t.mineTok b) ∧
-      t.g.CallIdle ∧ P g t := by
-  obtain ⟨hleg, hrest⟩ := h hd hl ht hidle hV hrd hm hmt hpre
-  obtain ⟨⟨-, -, u, hrun, huV, hurd, huh, hur, hus⟩, -⟩ := hleg.2 io _ hex
-  have hI := hrest io g V₂ rd₂ hex
-  subst hV hrd
-  rw [hev] at hrun hI
-  obtain ⟨τ, htr, c, p, hτ⟩ :=
-    ILifts.traceIdle hQ₀ hM hrun hI (RunState.at_entry hm hmt) hd hl ht
-  obtain ⟨hτ', hidle', hP⟩ := ILifts.fin hQ₀ hM hrun hI htr (RunState.at_entry hm hmt) hd hl ht
-  refine ⟨c, p, τ, hτ.mono (fun _ _ _ _ h => h) (fun _ _ _ _ h => h.elim), hτ'.view.trans huV,
-    hτ'.bytes.trans hurd, hτ'.mine.trans huh, fun b hb => ?_, hidle', hP⟩
-  have := (hτ'.mineTok b).mp hb
-  rw [hur, hus] at this; cases this
+      t.g.CallIdle ∧ P g t :=
+  ILiftsAtP.codeRunIdle hQ₀ hM h hd hl ht hidle hV hrd hm hmt hpre io g V₂ rd₂ hex hev
 
 /-- **The code's run, from its contract among other threads, at a
 sequential observation, with no other threads' step** (S2,
@@ -1798,19 +1883,10 @@ hypothesis of the unfolded type too. A later theorem at a general `P`
 /-- `OtherStep.frameBody` under the dot name of `OtherStepP`, at `P = ⊥`. -/
 theorem OtherStepP.frameBody : type_of% @OtherStep.frameBody := @OtherStep.frameBody
 
-/-- `CodeRunsAt.run` under the dot name of `CodeRunsAtP`, at `P = ⊥`. -/
-theorem CodeRunsAtP.run : type_of% @CodeRunsAt.run := @CodeRunsAt.run
-
 /-- `CodeLiftsAt.codeRunsAt` under the dot name of `CodeLiftsAtP`, at `P = ⊥`. -/
 theorem CodeLiftsAtP.codeRunsAt : type_of% @CodeLiftsAt.codeRunsAt := @CodeLiftsAt.codeRunsAt
 
 /-- `CodeLiftsAt.iLiftsAt` under the dot name of `CodeLiftsAtP`, at `P = ⊥`. -/
 theorem CodeLiftsAtP.iLiftsAt : type_of% @CodeLiftsAt.iLiftsAt := @CodeLiftsAt.iLiftsAt
-
-/-- `ILiftsAt.codeRunIdle` under the dot name of `ILiftsAtP`, at `P = ⊥`. -/
-theorem ILiftsAtP.codeRunIdle : type_of% @ILiftsAt.codeRunIdle := @ILiftsAt.codeRunIdle
-
-/-- `ILiftsAt.codeRunsAt` under the dot name of `ILiftsAtP`, at `P = ⊥`. -/
-theorem ILiftsAtP.codeRunsAt : type_of% @ILiftsAt.codeRunsAt := @ILiftsAt.codeRunsAt
 
 end LeanObjectModel
