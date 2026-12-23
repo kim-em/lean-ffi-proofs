@@ -3458,8 +3458,12 @@ and its exit are on main.
     `LEAN_RC_STUCK_ST`. That the guard holds of the runtime is the
     headroom premise (`IncAdjust.guard_of_headroom`, HEADROOM-INV, Kim
     ledger 55). The split-step argument is not `TempRun.history`'s
-    `FrozenStays`: after a skip a count need not stay frozen, so the
-    band comes from the ledger at each drop. OP3-3 as shipped needs
+    (`IncSkipsFrozen`, `FrozenStays`, where every skipped increment
+    finds a frozen count and every later step the never-freed band):
+    a logged skipped retain need not find a currently frozen count (a
+    stale skip reads a possibly older one), so the history starts from
+    the logged skip, asks only that every later drop skip, and the band
+    comes from the ledger at each drop. OP3-3 as shipped needs
     nothing from ledger 55. #180's plan said OP3-3 and OP3-4 may add
     "only proofs, tests and non-trusted lemmas"; OP3-3 adds the trusted
     `TempEv` and `TempRunS` (docs/TRUST.md), beside the merged `TempRun`,
@@ -3473,8 +3477,10 @@ and its exit are on main.
     - a split retain at `LEAN_RC_STICKY + 1`;
     - a landing at a frozen count, landing only (the state frozen
       before it, the call's record already in flight);
-    - the race, sequenced: the call's test at `LEAN_RC_STICKY + 1`,
-      another thread's checked landing freezing the box (an
+    - the race, sequenced from no record in flight: another thread's
+      test and the call's at `LEAN_RC_STICKY + 1` (the other thread's an
+      `OtherStepT` reaching the box through a persistent constructor's
+      fixed field), its checked landing freezing the box (an
       `OtherStepT`), the call's landing at the frozen count, logged as a
       write with no skip in its entries or the ledger, where `TempRun`'s
       entry at the count found records a `skippedInc` the ledger lacks;

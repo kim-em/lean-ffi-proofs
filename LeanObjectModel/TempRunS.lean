@@ -52,8 +52,12 @@ the adapter), the boundary (`TempRunS.boundary`), composition
 premise (`TempRunS.history`) and, at a closed log (a `TempWord` with
 `tempExcess = 0`), the residue's sign with no separate premise on the
 history (`TempRunS.boundary_sign`). The history is not `TempRun`'s
-(`FrozenStays`): over the split steps a count frozen at a skip need not
-stay frozen, and the band a later drop finds comes from the ledger. The
+(`IncSkipsFrozen`, `FrozenStays`): there every skipped increment finds a
+frozen count, and every later step finds the never-freed band. Over the
+split steps a logged skipped retain need not find a currently frozen count
+(a stale skip, `StaleSkip`, reads a possibly older one), so the history
+starts from the logged skip and asks only that every later drop skip
+(`SkipsOrdered`), the band it finds coming from the ledger. The
 skip stays in the ledger, and `GState.LedgerWF.bound` puts the count at
 or below `LEAN_RC_STICKY_DROP`, while every step keeps it above
 `LEAN_RC_STUCK_ST`: `Rely` for the legacy forms, and for a landing the
