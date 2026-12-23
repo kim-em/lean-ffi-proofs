@@ -25,10 +25,12 @@ walk among other threads' steps) is IRUN-BUILD-2b's.
   the ref keeps its header and allocator block, and what the call reads
   after it read before (the old word through the ref's slot, the new one
   a reference it held).
-- The exchange's domain is the call's obligation (`SwapReady`): its ref
-  outside `Q₀` when at a nonpositive count (at a positive one,
-  `RestartOK.protect` gives it), and `RefSwapDom` at every state the run
-  reaches there.
+- The exchange's domain is the call's obligation: its ref outside `Q₀`
+  when at a nonpositive count (at a positive one, `RestartOK.protect`
+  gives it), and `RefSwapDom` at every state the run reaches there
+  (`SwapReadyDom`, the subsidiary `…_ofDom` builders). The headline
+  builders ask instead what REFSWAPDOM-DERIVE's core leaves of
+  `RefSwapDom` (its residuals).
 - A fast-path mark leaves the restart where it is.
 -/
 
@@ -58,7 +60,7 @@ nonpositive count before the exchange, and `RefSwapDom` at every run
 state at the call state before it of the discipline, laid out, with
 well-formed tokens, carrying what a restart carries (`RestartOK`) and
 idle. -/
-def SwapReady (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat)
+def SwapReadyDom (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat)
     (G : Nat → Prop) (s : CallState) (k : RefOp) (x : Nat) (t : CallState) : Prop :=
   ((∃ o, s.view.heap x = some o ∧ o.1.rc ≤ 0) → ¬ Q₀ x) ∧
     ∀ σ : RunState, σ.At s → DisciplineP Q Pw hf σ → σ.Laid A hf → σ.g.TokensOK →
@@ -210,7 +212,7 @@ variable {E : RuntimeEnv A} {Fin : RunState → CallState → Prop} {R : RelySte
 built, for a premise `I` of the run's first state that idles each state
 the run reaches** (IRUN-BUILD-2a): `IRun.iRestartsRLe_ownEnvI` for every
 event kind, each mark on the fast path (`CallState.FastMark`) and each
-ref exchange in its domain (`SwapReady`), the state idle wherever a
+ref exchange in its domain (`SwapReadyDom`), the state idle wherever a
 mark, an exchange or an operation follows (`hidle`, kept from the
 first: neither an operation nor another thread's change nor a fast mark
 changes the call's markings). A fast mark's segment is the empty one
@@ -219,14 +221,14 @@ it is in the mark domain (`CallState.FastMark.markDom`); an exchange
 keeps what a restart carries (`RestartOK.refSwap`), its ref outside
 `Q₀` (asked at a nonpositive count, `RestartOK.protect` at a positive
 one), its globals rooted (`RestartOK.roots`). -/
-theorem IRun.iRestartsRLe_fastI {Pw : Nat → Prop} {I : Prop}
+theorem IRun.iRestartsRLe_fast_ofDomI {Pw : Nat → Prop} {I : Prop}
     (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ' ∧ (HeapBacked σ → HeapBacked σ'))
     (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
     {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u) :
     (∀ τ : RunState, DisciplineP Q Pw hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At u →
       RestartOK Q₀ hf G τ u → (I → τ.g.CallIdle) → Fin τ u) →
     CallEvent.MarksAll CallState.FastMark s evs →
-    CallEvent.SwapsAll (SwapReady A Ψ Q₀ Q Pw hf G) s evs →
+    CallEvent.SwapsAll (SwapReadyDom A Ψ Q₀ Q Pw hf G) s evs →
     ∀ {σ : RunState}, σ.At s → DisciplineP Q Pw hf σ → σ.Laid A hf → σ.g.TokensOK →
       RestartOK Q₀ hf G σ s → (I → σ.g.CallIdle) →
       ((∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → σ.g.CallIdle) →
@@ -275,35 +277,35 @@ theorem IRun.iRestartsRLe_fastI {Pw : Nat → Prop} {I : Prop}
     · exact h0 (hJ.protect x hs.reads hq o ho)
 
 /-- **The restarts of a run with ref exchanges and fast-path marks,
-built** (IRUN-BUILD-2a): `IRun.iRestartsRLe_fastI` from a run state `σ`
+built** (IRUN-BUILD-2a): `IRun.iRestartsRLe_fast_ofDomI` from a run state `σ`
 idle wherever a mark, an exchange or an operation follows, `Fin` at
 every state the run reaches at its last call state (`hFin`: of the
 discipline, laid out, with well-formed tokens, carrying `RestartOK`, and
 idle if `σ` is). -/
-theorem IRun.iRestartsRLe_fast {Pw : Nat → Prop}
+theorem IRun.iRestartsRLe_fast_ofDom {Pw : Nat → Prop}
     (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ' ∧ (HeapBacked σ → HeapBacked σ'))
     (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
     {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u)
     (hfa : CallEvent.MarksAll CallState.FastMark s evs)
-    (hsw : CallEvent.SwapsAll (SwapReady A Ψ Q₀ Q Pw hf G) s evs) {σ : RunState}
+    (hsw : CallEvent.SwapsAll (SwapReadyDom A Ψ Q₀ Q Pw hf G) s evs) {σ : RunState}
     (hFin : ∀ τ : RunState, DisciplineP Q Pw hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At u →
       RestartOK Q₀ hf G τ u → (σ.g.CallIdle → τ.g.CallIdle) → Fin τ u)
     (hA : σ.At s) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK)
     (hJ : RestartOK Q₀ hf G σ s)
     (hidle : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → σ.g.CallIdle) :
     IRestartsRLe A Ψ Q₀ Q Pw hf R G Fin σ s evs :=
-  IRun.iRestartsRLe_fastI hR hQ₀ htop h hFin hfa hsw hA hd hl ht hJ id hidle
+  IRun.iRestartsRLe_fast_ofDomI hR hQ₀ htop h hFin hfa hsw hA hd hl ht hJ id hidle
 
 /-- **A run with ref exchanges and fast-path marks lifts**
 (IRUN-BUILD-2a): `IRun.iLiftsRLe` with neither its `LiftAtLe` premise
-nor its `IRestartsRLe` one, from `IRun.iRestartsRLe_fast`'s premises;
+nor its `IRestartsRLe` one, from `IRun.iRestartsRLe_fast_ofDom`'s premises;
 its raw blocks packable in a profile no wider than `2 ^ 48`. -/
-theorem IRun.iLiftsRLe_fast {Pw : Nat → Prop}
+theorem IRun.iLiftsRLe_fast_ofDom {Pw : Nat → Prop}
     (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ' ∧ (HeapBacked σ → HeapBacked σ'))
     (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
     {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u)
     (hfa : CallEvent.MarksAll CallState.FastMark s evs)
-    (hsw : CallEvent.SwapsAll (SwapReady A Ψ Q₀ Q Pw hf G) s evs) {σ : RunState}
+    (hsw : CallEvent.SwapsAll (SwapReadyDom A Ψ Q₀ Q Pw hf G) s evs) {σ : RunState}
     (hFin : ∀ τ : RunState, DisciplineP Q Pw hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At u →
       RestartOK Q₀ hf G τ u → (σ.g.CallIdle → τ.g.CallIdle) → Fin τ u)
     (hA : σ.At s) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK)
@@ -313,7 +315,7 @@ theorem IRun.iLiftsRLe_fast {Pw : Nat → Prop}
   have hC := CallGlobal.of_atP hd hl ht hA hJ.ranges
   refine IRun.iLiftsRLe (fun _ _ _ _ h => (hR _ _ _ _ h).1) hQ₀ h hA hd hl ht hidle
     (fun _ _ _ => hJ.liftAtLe hd hl hA htop) (fun _ b hb => ?_)
-    (IRun.iRestartsRLe_fast hR hQ₀ htop h hfa hsw hFin hA hd hl ht hJ hidle)
+    (IRun.iRestartsRLe_fast_ofDom hR hQ₀ htop h hfa hsw hFin hA hd hl ht hJ hidle)
   have hp : b ∈ σ.g.V.pending := by rw [hA.view]; exact hC.raw_pending b hb
   obtain ⟨hn, hok, -⟩ := hl.2.2.1 b hp
   exact AddrProfile.packable_of_le htop hn hok.rangeOK
