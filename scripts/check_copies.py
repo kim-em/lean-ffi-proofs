@@ -200,8 +200,9 @@ NEXT_CMD = re.compile(
     r"(theorem|lemma|def|abbrev|structure|inductive|class|instance|example|"
     r"attribute|public|private|protected|noncomputable|section|namespace|end|"
     r"variable|open|set_option|universe|mutual|macro|syntax|local|scoped|unsafe|"
-    r"partial|deriving|opaque|axiom|initialize|builtin_initialize|notation|"
-    r"infix|infixl|infixr|prefix|postfix|elab|macro_rules|export|omit|include)\b"
+    r"partial|opaque|axiom|initialize|builtin_initialize|notation|"
+    r"infix|infixl|infixr|prefix|postfix|elab|macro_rules|export|omit|include|"
+    r"deriving\s+(noncomputable\s+)?instance)(?![\w'!?.])"
     r"|@\[|#")
 
 
@@ -597,8 +598,19 @@ def self_test(root):
              '        IEnvStepsR A Ψ Q₀ Q P hf R (σ.liftIn [] t σ.g.raw σ.g.resv) t evs\ninductive_fixpoint\n')),
         ('a constructor at column 0 after a copied inductive (ILiftTraceR)',
          'ILiftTraceR: the line after it at column 0 does not start a known command',
-         sub(_RB, '      ILiftTraceR A Ψ Q₀ Q P hf R σ s (.env V rd :: evs) τ\n',
-             '      ILiftTraceR A Ψ Q₀ Q P hf R σ s (.env V rd :: evs) τ\n| extra (σ : RunState) (s : CallState) : ILiftTraceR A Ψ Q₀ Q P hf R σ s [] σ\n')),
+         sub(_RB, '      OwnRefUpd A Ψ Q₀ Q hf c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) x o o\' →\n'
+                  '      (∃ size v v\', o.2 = .sealed .ref size [v] ∧ o\'.2 = .sealed .ref size [v\'] ∧ k.Words v v\') →\n'
+                  '      ILiftTraceR A Ψ Q₀ Q P hf R (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ →\n'
+                  '      ILiftTraceR A Ψ Q₀ Q P hf R σ s (.refSwap k x t :: evs) τ\n',
+             '      OwnRefUpd A Ψ Q₀ Q hf c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) x o o\' →\n'
+             '      (∃ size v v\', o.2 = .sealed .ref size [v] ∧ o\'.2 = .sealed .ref size [v\'] ∧ k.Words v v\') →\n'
+             '      ILiftTraceR A Ψ Q₀ Q P hf R (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ →\n'
+             '      ILiftTraceR A Ψ Q₀ Q P hf R σ s (.refSwap k x t :: evs) τ\n'
+             '| extra (σ : RunState) (s : CallState) : ILiftTraceR A Ψ Q₀ Q P hf R σ s [] σ\n')),
+        ('a `deriving` clause at column 0 after a copied definition (MarkSegmentR)',
+         'MarkSegmentR: the line after it at column 0 does not start a known command',
+         sub(_RB, '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\n',
+             '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\nderiving Nonempty\n')),
         ('a stale TRUST row of a rely copy', 'no row for ILiftsR.<header>',
          sub('docs/TRUST.md', '| `ILiftsR` | `<header>` |', '| `ILiftsRX` | `<header>` |')),
         ('a copy naming its legacy relation, no parameter (PrimX, a constructor\'s result)',
