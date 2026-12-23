@@ -2045,13 +2045,40 @@ and its exit are on main.
     on the cut representation forms only, a sufficient condition that
     does not inspect the codes' executions, not an exact one (test 12,
     `tests/LeanObjectModelTests/RefSTApply2.lean`). REFST-APPLY-2b
-    (owner REFST) adds the thunk chain on these devices, unchanged, from
-    the forcing's cut frame here (`ThunkForce.heapFrameCutX`)
-    (`ThunkForce`/`ThunkGetAny`/`ThunkGetOwn` with exchanges: invariant,
-    full and cut frames, the cut and `_or` representation forms) and test
-    3's code half (a two-entry over-application where the second callee
-    exchanges a ref the first allocated; a force through a cleared
-    thunk). Typed over-application with exchanges (`AcceptsNX`, the
+    (`LeanObjectModel/ThunkGlobalX.lean`): the thunk chain on these
+    devices, unchanged, for a table legal at the layout with exchanges:
+    the invariant (`ThunkForce.globalInv_eventsX`,
+    `ThunkGetOwn.globalInv_eventsX`), the full frames off the thunk
+    (`ThunkForce`/`ThunkGetAny`/`ThunkGetOwn.globalFrameX`, and from the
+    invariant at entry `ThunkForce.globalFrame_invX`,
+    `ThunkGetOwn.globalFrame_invX`, the latter the form with exchanges
+    REFST-APPLY-2a left `ThunkGetOwn.globalFrame_inv` without), the cut frames off the thunk at the entry's refs
+    (`ThunkForce`/`ThunkGetAny`/`ThunkGetOwn.globalFrame_cut`,
+    `ThunkForce.globalFrame_inv_cut`, `ThunkGetOwn.globalFrame_inv_cut`,
+    through `ThunkForce.heapFrameCutX`), and the representation forms
+    (`ThunkForce`/`ThunkGetOwn.keeps_repr_globalX`, `…_global_cut`,
+    `…_global_or`), the footprint's exclusion of the entry's refs on the
+    `_cut` forms and `_or`'s cut disjunct only. As in the merged forms,
+    every premise is asked whether or not the thunk is forced: on a forced
+    thunk the code-running premises (the table's legality, `E.Packable`,
+    the globals among the roots, the base bound, the devices) and
+    `ThunkKeptOff` go unused, but are not dropped from the statements.
+    Forms asking them only of an unforced thunk, new-named cached-get
+    frames for both the merged and the exchange forms of `ThunkGetAny` and
+    `ThunkGetOwn` with the old names unchanged, and a cache-hit test where
+    the code-running premises are unavailable, are THUNK-GLOBAL-W's (owner
+    REFST, next after -2b). Tested (`tests/LeanObjectModelTests/RefSTThunk.lean`,
+    test 3's code half): a two-entry over-application whose second callee
+    exchanges a ref the first allocated, absent at the application's entry
+    (`OverFresh`, `Apply.globalFrame_cut`); a forcing through a ref
+    allocated and exchanged in the forcing (`ForceFresh`,
+    `ThunkForce.globalFrame_cut`); both conditional on the allocated
+    blocks' freshness in the environment (`E.Fresh`), a property of the
+    allocator environment, not of the fixture's view; and an owned get whose code
+    exchanges its global ref beside a kept target present at the entry,
+    kept by another ref's edge alone and carried across the actual
+    exchange, where the full frame off the thunk fails at the exchanged
+    ref (`KeptAcross`, `ThunkGetOwn.globalFrame_cut`). Typed over-application with exchanges (`AcceptsNX`, the
     `apply_over*_events` forms) is REFST-TYPED's (owner REFST), after it. The merged statements over
     observations of operations keep their names under
     `CodeSpecs.OpsOnly` (`ApplyAux.toInterleaved`, the nest family) or

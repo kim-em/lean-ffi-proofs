@@ -561,7 +561,11 @@ theorem ThunkForce.globalFrame_invX {S : CodeSpecs} (hS : CodeSpecs.LegalLaidX E
     (CallGlobal.entry_laid hW (h.congr_held fun q => by
       show ext q = ext q + argRefs [] q; rw [argRefs_nil, Nat.add_zero]) hK hrange) hR hoff hf
 
-/-- **`lean_thunk_get_own` with ref exchanges keeps the caller's part off the thunk, from the global invariant** (`ThunkGetOwn.globalFrame_inv` over `CodeSpecs.LegalLaidX`); a forced thunk's keeps the whole frame (`ThunkGetOwn.heapFrame_forced`, no device). This supersedes the plan's C-9, which gave it no form with exchanges. -/
+/-- **`lean_thunk_get_own` with ref exchanges keeps the caller's part
+off the thunk, from the global invariant** (`ThunkGetOwn.globalFrame_inv`
+over `CodeSpecs.LegalLaidX`); a forced thunk's keeps the whole frame
+(`ThunkGetOwn.heapFrame_forced`, no device). REFST-APPLY-2a left
+`ThunkGetOwn.globalFrame_inv` with no form with exchanges; this is it. -/
 theorem ThunkGetOwn.globalFrame_invX {S : CodeSpecs} (hS : CodeSpecs.LegalLaidX E S)
     (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
