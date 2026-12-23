@@ -60,7 +60,9 @@ at 2430 and before the loop) is kept raw through the header, size and mark write
 array's linearity mark), so the runtime's trace is the raw writes, the
 adoption and the start; for a sized adoption (a size above 0), adopting
 first and rewriting the mark with an own update is a trace `SeqT` rejects
-(`GState.AdoptsAhead` asks the next own step to start the writer), with
+(`GRunS.AdoptTie` asks, after an adoption `GState.AdoptsAhead`
+recognizes, that the call's next own step, `RunStep.NextOwn`, start the
+writer), with
 this one beside it. A destination of size 0 is adopted encoded, its word
 0, which `GState.AdoptsAhead` does not see: its writer's start is checked
 against the word (`GState.StartsSized`), but `SeqT` does not order it
