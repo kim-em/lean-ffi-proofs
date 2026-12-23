@@ -1916,7 +1916,9 @@ and its exit are on main.
     code whose sequential executions exchange a ref cannot meet
     `CodeSpec.LegalI`'s sequential clause; both queued as REFST); and the
     application-level `Ref.set` (mark, exchange, drop of the old value),
-    queued under A3d. Indexed so, the hypotheses no longer
+    tested through `lean_apply_2` with the mark's fast path (A3d-4,
+    `tests/LeanObjectModelTests/ApplyRefSet.lean`, below); the walking
+    mark at the application level is A3d-4W's. Indexed so, the hypotheses no longer
     range over other states of the same fields (Codex's round-3
     examples, tested on reachable states: a `MarkSplit.start` parking a
     reference after the return, which the next application's commitment
@@ -2035,7 +2037,28 @@ and its exit are on main.
     (`aApplyS_run`, through `ApplyAuxI.nestRunS`); another
     thread's release between `apply_oversat`'s increments of a duplicate
     capture, the second increment at the count the release leaves
-    (`dPhase`, `dEnv`, `dDom`, `dOverRun`). The
+    (`dPhase`, `dEnv`, `dDom`, `dOverRun`). `Ref.set g v` called
+    through `lean_apply_2` (A3d-4, `tests/LeanObjectModelTests/ApplyRefSet.lean`):
+    a model fixture of the composition, other threads holding references
+    but taking no step (every gap empty, no `env` event, the mark's
+    segment empty): a shared closure released, then the code's
+    hand-written execution among other threads (`ExecI`; its match with
+    compiled `Ref.set` is the projection obligation), the mark of the
+    shared `v` (its fast path), the exchange on
+    the multi-threaded `g` and the drops of the old word and of `g`, a
+    run of the contract from the entry (`rRun`), legal among other
+    threads (`rLegal`), what the lift asks from every callee state of the
+    discipline, laid out, with well-formed tokens, at the entry's view
+    and bytes, holding exactly the
+    arguments, with no token, no marking record, no operation in flight
+    and no level protecting anything (`rLifts`, through `IRun.iLifts`, the
+    exchange's `RefSwapOK` included) and its lifted run (`rTrace`), and
+    the application's domain, realization and nested run
+    (`rDom`, `rEnv`, `rApplyS_run`). The code's sequential executions
+    are none (`Exec := False`): a ref exchange is no sequential operation
+    yet, so its `LegalI` sequential clause holds vacuously
+    (REFST-SETTEST, with REFST). The walking mark (an unshared `v`) at the
+    application level stays untested until A3d-4W. The
     P-indexed (`Pw ≠ ⊥`) proofs of the interleaved application are
     APPLYI-P's. The composed run's form is `GRun` from the entry
     (existential `c`, `p`, the end's references given by the additive
