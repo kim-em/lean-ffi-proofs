@@ -23,6 +23,14 @@ callee's run of the same write at its caller's `P`, at the callee's
 policy (the caller's level pushed), resumed and nested in the caller's
 (`OtherStepP.resume`, `GRun.nestInPlaceP`).
 
+`Nest.Frame`'s last section is `ILiftsAtP.codeRunIdle` at `P₃` with an
+own step, the call's drop of `g` (`lean_dec_ref`), on two entries: one
+with another thread's get window open on `g`, of the discipline at `P₃`
+and of none at `⊥` (so only the statement at `P₃` applies), and one
+with `g` single-threaded at count 2, where the drop's domain holds at
+`LiftP.Q₀` (`g` lent) and fails at `Q₀g` (`g` protected), so the
+contract does.
+
 `BotUses` elaborates `⊥` uses of the names that were `type_of%` aliases
 and now state the theorems at a general `P`: `CodeRunsAtP.run`,
 `ILiftsAtP.codeRunsAt`, `ILiftsAtP.codeRunIdle`, `OtherStepP.resume`,
@@ -504,45 +512,41 @@ example : hf 0x100 = 1 ∧ ∃ o o', σc.g.V.heap 0x100 = some o ∧ τ₃.g.V.h
   rw [show σc.g.V.heap 0x100 = some g₃ from rfl] at e; cases e
   exact ⟨by decide, g₃, _, ho, ho', rfl, by decide, hr⟩
 
-/-! #### An own step at `P`: the call's drop of the lent `g`
+/-! #### An own step at `P`: the call's drop of `g`
 
-`ILiftsAtP.codeRunIdle` at the write permission `P₃ = {g}`, from `σc`:
-the code takes `g` (`0x100`, lent: of `Q₃ \ LiftP.Q₀`, and in `P₃`) as
-its argument and drops it (`lean_dec_ref`, `-3` to `-2`), returning a
-scalar. Its one own step is a real operation, in its domain
-(`LiftStepOK` at `LiftP.Q₀`) by the heap's counts and blocks, and the
-run `codeRunIdle` gives is of the caller's frame `hf` at `P₃`, its own
-step between idle states, ending at the drop's view. -/
+`ILiftsAtP.codeRunIdle` at the write permission `P₃ = {g}`, on a code of
+one argument, `g` (`0x100`, of `Q₃ \ LiftP.Q₀`, and in `P₃`), which it
+drops (`lean_dec_ref`), returning a scalar: its one own step is a real
+operation. Two entries, each witnessing one side of the statement:
 
-/-- After the call's drop of `g`: its count `-2`. -/
-def V₄ : AllocView := { V₃ with heap := V₃.heap.setRc 0x100 (-2) }
+- `σw`, `σc` (here the callee's entry, holding the argument's reference
+  to `g`) after another thread opened a get window on `g`
+  (`PendStep.getOpen`, a step of theirs at `P₃`, `otherW`): of the
+  discipline at `P₃` (`discW`) and of none at `⊥` (`not_discW`), the
+  window being open on `g ∈ Q₃`, so only the theorem at `P₃` applies.
+  The drop's lifted states keep the window open, so the discipline at
+  `P₃` they are asked in (`ILiftsP`'s own case) is not the one at `⊥`.
+- `σS`, `g` single-threaded at count 2 (the caller's frame's reference
+  and the call's): the drop touches it at a positive count, so the
+  drop's domain holds at `LiftP.Q₀` (`g` lent) and fails at `Q₀g` (`g`
+  protected): the contract holds at the first and fails at the second
+  (`not_liftsS`). -/
 
-def rd₄ : ByteReader := writeBytes (readerOf l₃) 0x100 (rcBytes (-2))
+/-- A code of one argument, `g`, which it drops, at the view `V` and
+bytes `rd`, to the call state `t`, returning a scalar; it claims no
+sequential execution. -/
+def dropSpec (V : AllocView) (rd : ByteReader) (t : CallState) : CodeSpec where
+  Pre _ _ _ := True
+  Exec _ _ _ _ _ := False
+  ExecI args V₀ rd₀ io
+    | .ok (r, V', rd') => args = [0x100] ∧ r = LeanObjectModel.box 0 ∧ V₀ = V ∧ rd₀ = rd ∧
+        io = ⟨[.own t], none⟩ ∧ V' = t.view ∧ rd' = t.bytes
+    | .abort => False
 
-/-- The call state after the drop: no reference held. -/
-def t₄ : CallState :=
-  ⟨V₄, rd₄, fun q => argRefs [0x100] q - if q = 0x100 then 1 else 0, [], []⟩
+/-- The call's references after its drop of its one reference to `g`. -/
+def heldD : Nat → Nat := fun q => argRefs [0x100] q - if q = 0x100 then 1 else 0
 
-theorem dec₄ : DecRef 0x100 V₃ (readerOf l₃) (.ok (V₄, rd₄)) := by
-  refine ⟨g₃, rfl, ?_⟩
-  rw [show decRef g₃.1.rc = some (-2) by decide]
-  simp only
-  split
-  next h => exact absurd h (by decide)
-  exact ⟨g₃, rfl, rfl,
-    fun x hx => writeBytes_writesOnly (readerOf l₃) 0x100 (rcBytes (-2)) x (by simpa [rcBytes] using hx),
-    writeBytes_bytesAt _ _ _⟩
-
-theorem taskFree₃ : TaskFree V₃.heap 0x100 := fun c _ o ho _ size fs h => by
-  rcases V₃_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;>
-    simp [LeanObjectModelTests.RelySteps.box, g₃] at h
-
-/-- `lean_dec_ref(g)`, the call's own step. -/
-theorem step₄ (E : RuntimeEnv A) :
-    CallStep E (fun _ => False) (CallState.entry [0x100] V₃ (readerOf l₃)) t₄ :=
-  .drop (by decide) taskFree₃ dec₄
-
-theorem held₄ (q : Nat) : t₄.held q = resultRefs (LeanObjectModel.box 0) q := by
+theorem heldD_eq (q : Nat) : heldD q = resultRefs (LeanObjectModel.box 0) q := by
   show argRefs [0x100] q - (if q = 0x100 then 1 else 0) = resultRefs (LeanObjectModel.box 0) q
   rw [show resultRefs (LeanObjectModel.box 0) q = 0 by simp [resultRefs, box_isScalar]]
   by_cases h : q = 0x100
@@ -552,53 +556,7 @@ theorem held₄ (q : Nat) : t₄.held q = resultRefs (LeanObjectModel.box 0) q :
     · rfl
     · exact List.count_eq_zero.mpr (by simpa using h)
 
-/-- A code of one argument, `g`, which it drops, returning a scalar;
-it claims no sequential execution. -/
-def dropSpec : CodeSpec where
-  Pre _ _ _ := True
-  Exec _ _ _ _ _ := False
-  ExecI args V rd io
-    | .ok (r, V', rd') => args = [0x100] ∧ r = LeanObjectModel.box 0 ∧ V = V₃ ∧ rd = readerOf l₃ ∧
-        io = ⟨[.own t₄], none⟩ ∧ V' = V₄ ∧ rd' = rd₄
-    | .abort => False
-
-theorem dropLegalI (E : RuntimeEnv A) : dropSpec.LegalI E [0x100] V₃ (readerOf l₃) := by
-  refine ⟨fun _ _ h => h.elim, fun io out hx => ?_⟩
-  rcases out with ⟨r, V', rd'⟩ | _
-  · obtain ⟨-, rfl, -, -, rfl, rfl, rfl⟩ := hx
-    refine ⟨⟨by decide, rfl, t₄, .own (step₄ E) (.nil _), rfl, rfl, funext held₄, rfl, rfl⟩, ?_⟩
-    simp [ICallObs.demand, ICallObs.requests, CallEvent.requests, CallEvent.request, CallState.grant,
-      t₄, CallState.entry]
-  · exact hx.elim
-
-/-- **The drop is in its domain at `σc`** (`LiftStepOK` at `LiftP.Q₀`):
-the box, the one object of `Q₀`, has a nonpositive count; what the drop
-of `g` can exhaust is allocator-backed and packable; no object the call
-holds a reference to has a count of `1`. -/
-theorem stepOK₄ :
-    LiftStepOK LiftP.Q₀ hf (fun _ => False) σc (CallState.entry [0x100] V₃ (readerOf l₃)) t₄ := by
-  refine ⟨fun a n _ _ _ => ⟨fun _ h => h.elim, fun _ o ho => ?_⟩,
-    fun a _ _ _ => ⟨fun c _ o ho => ?_, fun x o _ ho hrc => ?_⟩,
-    fun a o o' _ ho hrc _ _ _ => ?_, fun a o _ ho hrc _ _ => ?_⟩
-  · rcases V₃_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> decide
-  · rcases V₃_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨⟨16, by decide⟩, fun _ => by unfold Packable; decide⟩
-  all_goals rcases V₃_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact absurd hrc (by decide)
-
-/-- **The code's contract among other threads at `P₃`**, from `σc`: its
-one execution's own step in its domain, and at the lifted end, idle,
-the drop's view. -/
-theorem dropLifts (E : RuntimeEnv A) :
-    ILiftsAtP A [] LiftP.Q₀ Q₃ P₃ hf E σc dropSpec [0x100] V₃ (readerOf l₃) (fun _ τ => τ.g.V = V₄) := by
-  intro _ _ _ hidle _ _ _ _ _
-  refine ⟨dropLegalI E, fun io g V₂ rd₂ hex => ?_⟩
-  obtain ⟨-, rfl, -, -, rfl, rfl, rfl⟩ := hex
-  exact ⟨hidle, stepOK₄, fun _ _ _ _ _ => ⟨GState.callIdle_nil rfl, rfl⟩⟩
-
-theorem ht₃ : σc.g.TokensOK := by
-  refine ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ?_⟩
-  simp [σc, V₃] at hb
-
-theorem hm₃ : σc.mine = argRefs [0x100] := funext fun q => by
+theorem mc_eq : mc = argRefs [0x100] := funext fun q => by
   show (if q = 0x100 then 1 else 0) = argRefs [0x100] q
   by_cases h : q = 0x100
   · subst h; decide
@@ -607,21 +565,413 @@ theorem hm₃ : σc.mine = argRefs [0x100] := funext fun q => by
     · rfl
     · exact (List.count_eq_zero.mpr (by simpa using h)).symm
 
-/-- **`ILiftsAtP.codeRunIdle` at `P₃`, with an own step** (the call's
-drop of the lent `g`): a run of the caller's frame `hf` at `P₃` from
-`σc`, each own step between idle states, ending at the drop's view, at
-which `g`'s count is `-2`, the call holding the scalar result's
-references, none. -/
-example (E : RuntimeEnv A) : ∃ c p t,
+theorem dropLegalI (E : RuntimeEnv A) {V : AllocView} {rd : ByteReader} {t : CallState}
+    (hs : CallStep E (fun _ => False) (CallState.entry [0x100] V rd) t) (hh : t.held = heldD)
+    (hraw : t.raw = []) (hresv : t.resv = []) : (dropSpec V rd t).LegalI E [0x100] V rd := by
+  refine ⟨fun _ _ h => h.elim, fun io out hx => ?_⟩
+  rcases out with ⟨r, V', rd'⟩ | _
+  · obtain ⟨-, rfl, -, -, rfl, rfl, rfl⟩ := hx
+    refine ⟨⟨by decide, rfl, t, .own hs (.nil _), rfl, rfl, hh.trans (funext heldD_eq), hraw, hresv⟩,
+      ?_⟩
+    simp [ICallObs.demand, ICallObs.requests, CallEvent.requests, CallEvent.request, CallState.grant,
+      hraw, CallState.entry]
+  · exact hx.elim
+
+/-- **The drop's contract among other threads at `P₃`**, from `κ`: its
+one execution's own step in its domain at `Q₀`, and at the lifted end,
+idle. -/
+theorem dropLifts (E : RuntimeEnv A) {Q₀ : Nat → Prop} {κ : RunState} {V : AllocView}
+    {rd : ByteReader} {t : CallState}
+    (hs : CallStep E (fun _ => False) (CallState.entry [0x100] V rd) t) (hh : t.held = heldD)
+    (hraw : t.raw = []) (hresv : t.resv = [])
+    (hok : LiftStepOK Q₀ hf (fun _ => False) κ (CallState.entry [0x100] V rd) t)
+    (hmk : κ.g.marks = []) :
+    ILiftsAtP A [] Q₀ Q₃ P₃ hf E κ (dropSpec V rd t) [0x100] V rd (fun _ _ => True) := by
+  intro _ _ _ hidle _ _ _ _ _
+  refine ⟨dropLegalI E hs hh hraw hresv, fun io g V₂ rd₂ hex => ?_⟩
+  obtain ⟨-, rfl, -, -, rfl, rfl, rfl⟩ := hex
+  exact ⟨hidle, hok, fun _ _ _ _ _ => ⟨GState.callIdle_nil hmk, trivial⟩⟩
+
+/-! ##### Under another thread's open window on `g` -/
+
+/-- `g`, its slot taken by the window: the scalar it held saved. -/
+def g₅ : Obj := (g₃.1, .sealed .ref 16 [0])
+
+def l₅ : List (Nat × Obj) := [(0x40, box (-1)), (0x80, box (-1)), (0x100, g₅)]
+
+/-- Another thread's get window open on `g`, the reference it lends from
+parked. -/
+def w₅ : GState :=
+  { σc.g with
+    V := { V₃ with heap := V₃.heap.set 0x100 g₅ }
+    rd := readerOf l₅
+    pend := [.refGet 0x100 1 .open (.parked 0x100)] }
+
+/-- The callee's entry, `σc`'s state with the window open: the call
+holds the argument's reference to `g`. -/
+def σw : RunState := ⟨w₅, mc, fun _ => False, fun _ => False⟩
+
+def V₅ : AllocView := ⟨.ofList l₅, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩
+
+theorem w₅_V : w₅.V = V₅ := by
+  show { V₃ with heap := V₃.heap.set 0x100 g₅ } = V₅
+  have : V₃.heap.set 0x100 g₅ = LeanHeap.ofList l₅ := by
+    funext x
+    by_cases e : x = 0x100
+    · subst e; rfl
+    · by_cases e1 : x = 0x40
+      · subst e1; rfl
+      · by_cases e2 : x = 0x80
+        · subst e2; rfl
+        · simp [V₃, l₃, l₅, LeanHeap.set, LeanHeap.ofList, List.lookup, e,
+            beq_false_of_ne e, beq_false_of_ne e1, beq_false_of_ne e2]
+  rw [this]; rfl
+
+theorem V₅_heap {x : Nat} {o : Obj} (h : V₅.heap x = some o) :
+    (x = 0x40 ∧ o = box (-1)) ∨ (x = 0x80 ∧ o = box (-1)) ∨ (x = 0x100 ∧ o = g₅) := by
+  simp only [V₅, l₅, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr (.inl ⟨by simpa using he, rfl⟩)
+    · split at h
+      · next he => cases h; exact .inr (.inr ⟨by simpa using he, rfl⟩)
+      · cases h
+
+theorem wf₅ : V₅.WF A (readerOf l₅) := by
+  have hok : HeapListOK A l₅ := by decide
+  refine ⟨encodes_readerOf (by decide) hok, List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, hok.readerOf_within⟩
+  simp only [V₅, List.mem_cons, List.not_mem_nil, or_false] at hb
+  rcases hb with rfl | rfl | rfl <;>
+  · refine ⟨⟨_, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+    rcases V₅_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    first | exact absurd rfl hne | decide
+
+theorem laidW : σw.Laid A hf := by
+  apply RunState.Laid.of_laid
+  show w₅.V.Laid A (readerOf l₅)
+  rw [w₅_V]; exact wf₅.laid
+
+/-- The opening writes only `g`'s storage. -/
+theorem writes₅ : WritesOnly (readerOf l₃) (readerOf l₅) 0x100 g₃.extent := fun x hx => by
+  have e1 : g₃.encode.length = 16 := by decide
+  have e2 : g₅.encode.length = 16 := by decide
+  have e3 : g₃.extent = 16 := rfl
+  show readerOf l₅ x = readerOf l₃ x
+  rcases hx with hx | hx
+  · have h : ¬ 256 ≤ x := by omega
+    simp [readerOf, l₃, l₅, List.find?, h]
+  · have h1 : ¬ x < 256 + g₃.encode.length := by omega
+    have h2 : ¬ x < 256 + g₅.encode.length := by omega
+    simp [readerOf, l₃, l₅, List.find?, h1, h2]
+
+theorem heap₅_ne {x : Nat} (e : x ≠ 0x100) : σw.g.V.heap x = σc.g.V.heap x := by
+  show (if x = 0x100 then _ else _) = _
+  exact ite_eq_right_iff.mpr fun h => absurd h e
+
+theorem changed₅ {x : Nat} (hx : σc.g.Changed w₅ x) : x = 0x100 := by
+  rcases GState.Changed.heap_or_eq (s' := w₅) laid₃.1 (a := 0x100) rfl (Nat.le_refl _) writes₅ hx
+    with h | h
+  · exact Classical.byContradiction fun e => h (heap₅_ne e)
+  · exact h
+
+theorem pendHeld₅_eq (q : Nat) : w₅.pendHeld q = if q = 0x100 then 1 else 0 := by
+  simp [w₅, GState.pendHeld, PendingOp.parked, Lender.parkedAt, IsScalar]
+
+/-- The opening of the window on `g` from `σc`, with encoded bytes. -/
+theorem open₅ :
+    PendStep A (fun _ => 0) (fun q => if q = 1 ∧ ¬ IsScalar 1 then 1 else 0) σc.g w₅ := by
+  refine PendStep.getOpen (x := 0x100) (w := 1) (h := g₃.1) (size := 16) (l := .parked 0x100)
+    rfl (by decide) (by decide) List.not_mem_nil
+    ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
+    (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
+    writes₅ (fun _ => by decide)
+  funext q; simp [w₅, σc, IsScalar]
+
+/-- **The opening is another thread's step at `P₃`** (`EnvStepP.pending`):
+it changes `g` alone, of `Q₃ ∩ P₃`, which the opener holds a reference
+to beyond the call's and its caller's. -/
+theorem otherW : OtherStepP A [] Q₃ P₃ hf (fun _ => 0)
+    (fun q => if q = 1 ∧ ¬ IsScalar 1 then 1 else 0) σc σw := by
+  have hsc : IsScalar 1 := by decide
+  refine ⟨.pending open₅ (fun x _ _ _ hne hq => by
+    rcases hq with rfl | rfl
+    · exact absurd (by simp [σw, w₅, σc]) hne
+    · rfl), RunState.notCall_of_nil rfl rfl fun q => ?_,
+    fun q => ?_, rfl, fun x hx => ?_,
+    fun x o' y hx hy => ?_, fun x o ho hu hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
+    (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ hw _ => absurd hw (by simp [σc, GState.writers]), rfl, .inr (.inl open₅),
+    fun _ h => absurd h (by simp [σc])⟩
+  · show 0 + (if q = 0x100 then 1 else 0) + hf q ≤ heldOf hl₃ q
+    rw [hf_eq, held₃_eq]; (repeat' split) <;> omega
+  · rw [GState.markHeld_nil rfl]
+    have h : 0 + (if q = 0x100 then 1 else 0) + hf q + 0 + w₅.pendHeld q + 0 ≤ heldOf hl₃ q := by
+      rw [hf_eq, held₃_eq, pendHeld₅_eq]; (repeat' split) <;> omega
+    exact Nat.le_trans h (Nat.le_add_right _ _)
+  · rcases hx with hx | hx
+    · obtain rfl := changed₅ hx
+      exact .inr (.inl (.root (.inl (by decide))))
+    · simp [hsc] at hx
+  · by_cases e : x = 0x100
+    · subst e; cases hx; simp [g₅, ObjBody.refs, ObjBody.fields] at hy
+    · rw [heap₅_ne e] at hx; rw [hx] at hy
+      exact absurd hy (Nat.lt_irrefl _)
+  · obtain rfl := changed₅ hne
+    cases ho; exact absurd hu (by decide)
+  · by_cases e : x = 0x100
+    · subst e; cases ho'; simp [g₅, ObjBody.refs, ObjBody.fields] at hlt
+    · rw [heap₅_ne e, ho] at ho'; cases ho'
+      exact absurd hlt (Nat.lt_irrefl _)
+
+/-- With the window open, a state of the discipline at `P₃`. -/
+theorem discW : DisciplineP Q₃ P₃ hf σw := (otherW.discipline discC).2.1
+
+/-- At `P = ⊥` no discipline protects `g` with the window open. -/
+theorem not_discW : ¬ Discipline Q₃ hf σw := fun hd =>
+  hd.winNotQ 0x100 1 .open (.parked 0x100) (List.mem_singleton_self _) (.inr rfl)
+
+theorem htW : σw.g.TokensOK := by
+  refine ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ?_⟩
+  simp [σw, w₅, σc, V₃] at hb
+
+/-- After the call's drop of `g` under the window: its count `-2`. -/
+def V₆ : AllocView := { w₅.V with heap := w₅.V.heap.setRc 0x100 (-2) }
+
+def rd₆ : ByteReader := writeBytes (readerOf l₅) 0x100 (rcBytes (-2))
+
+def t₆ : CallState := ⟨V₆, rd₆, heldD, [], []⟩
+
+theorem dec₆ : DecRef 0x100 w₅.V (readerOf l₅) (.ok (V₆, rd₆)) := by
+  refine ⟨g₅, rfl, ?_⟩
+  rw [show decRef g₅.1.rc = some (-2) by decide]
+  simp only
+  split
+  next h => exact absurd h (by decide)
+  exact ⟨g₅, rfl, rfl,
+    fun x hx => writeBytes_writesOnly (readerOf l₅) 0x100 (rcBytes (-2)) x (by simpa [rcBytes] using hx),
+    writeBytes_bytesAt _ _ _⟩
+
+theorem taskFree₅ : TaskFree w₅.V.heap 0x100 := fun c _ o ho _ size fs h => by
+  rw [w₅_V] at ho
+  rcases V₅_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;>
+    simp [LeanObjectModelTests.RelySteps.box, g₅, g₃] at h
+
+/-- `lean_dec_ref(g)` under the window, the call's own step. -/
+theorem step₆ (E : RuntimeEnv A) :
+    CallStep E (fun _ => False) (CallState.entry [0x100] w₅.V (readerOf l₅)) t₆ :=
+  .drop (by decide) taskFree₅ dec₆
+
+/-- **The drop under the window is in its domain at `LiftP.Q₀`**: the
+heap is multi-threaded, the box of `Q₀` at a nonpositive count; what the
+drop can exhaust is allocator-backed and packable; no object has a count
+of `1`. -/
+theorem stepOK₆ :
+    LiftStepOK LiftP.Q₀ hf (fun _ => False) σw (CallState.entry [0x100] w₅.V (readerOf l₅)) t₆ := by
+  refine ⟨fun a n _ _ _ => ⟨fun _ h => h.elim, fun _ o ho => ?_⟩,
+    fun a _ _ _ => ⟨fun c _ o ho => ?_, fun x o _ ho hrc => ?_⟩,
+    fun a o o' _ ho hrc _ _ _ => ?_, fun a o _ ho hrc _ _ => ?_⟩
+  all_goals (simp only [CallState.entry] at ho; rw [w₅_V] at ho)
+  · rcases V₅_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> decide
+  · rw [show (CallState.entry [0x100] w₅.V (readerOf l₅)).view = V₅ from w₅_V]
+    rcases V₅_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      exact ⟨⟨16, by decide⟩, fun _ => by unfold Packable; decide⟩
+  all_goals rcases V₅_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact absurd hrc (by decide)
+
+/-- **`ILiftsAtP.codeRunIdle` at `P₃`, from an entry no discipline at
+`⊥` admits**: `σw`, with another thread's window open on `g`, is of the
+discipline at `P₃` and of none at `⊥`; from it the code's drop of `g`
+(the call's one reference, `1` to `0`: the other threads' steps keep
+the call's references, so the run takes the own step) gives a run of
+the caller's frame `hf` at `P₃`, each own step between idle states,
+ending idle at the drop's view, `g`'s count `-2`. -/
+example (E : RuntimeEnv A) : ¬ Discipline Q₃ hf σw ∧ DisciplineP Q₃ P₃ hf σw ∧
+    σw.mine 0x100 = 1 ∧ ∃ c p t,
     GRun (fun c p u u' => OwnStepM A [] LiftP.Q₀ Q₃ hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle)
-      (OtherStepP A [] Q₃ P₃ hf) c p σc t ∧
-    t.g.V = V₄ ∧ t.g.V.heap 0x100 ≠ σc.g.V.heap 0x100 ∧
-    t.mine = resultRefs (LeanObjectModel.box 0) := by
-  obtain ⟨c, p, t, hr, hV, -, hmine, -, -, -⟩ :=
-    ILiftsAtP.codeRunIdle LiftP.hQ₀ LiftP.hM (dropLifts E) discC laid₃ ht₃ (GState.callIdle_nil rfl)
-      rfl rfl hm₃ (fun _ h => h) trivial ⟨[.own t₄], none⟩ (LeanObjectModel.box 0) V₄ rd₄
-      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (tr := [t₄]) rfl
-  exact ⟨c, p, t, hr, hV, by rw [hV]; decide, hmine⟩
+      (OtherStepP A [] Q₃ P₃ hf) c p σw t ∧
+    t.g.V = V₆ ∧ t.g.V.heap 0x100 ≠ σw.g.V.heap 0x100 ∧ t.mine 0x100 = 0 ∧ t.g.CallIdle := by
+  obtain ⟨c, p, t, hr, hV, -, hmine, -, hidle, -⟩ :=
+    ILiftsAtP.codeRunIdle LiftP.hQ₀ LiftP.hM (dropLifts E (step₆ E) rfl rfl rfl stepOK₆ rfl) discW
+      laidW htW (GState.callIdle_nil rfl) rfl rfl mc_eq (fun _ h => h) trivial ⟨[.own t₆], none⟩
+      (LeanObjectModel.box 0) V₆ rd₆ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (tr := [t₆]) rfl
+  refine ⟨not_discW, discW, by decide, c, p, t, hr, hV, by rw [hV]; decide, ?_, hidle⟩
+  rw [hmine]; simp [resultRefs, box_isScalar]
+
+/-! ##### `g` single-threaded: the drop's domain decided by `Q₀` -/
+
+/-- `g` single-threaded at count 2: the caller's frame's reference and
+the call's. -/
+def gS : Obj := (⟨2, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [1])
+
+def lS : List (Nat × Obj) := [(0x40, box (-1)), (0x100, gS)]
+
+def hlS : List (Nat × Nat) := [(0x40, 1), (0x100, 2)]
+
+def VS : AllocView := ⟨.ofList lS, [], [(0x40, 16), (0x100, 16)]⟩
+
+/-- The callee's entry: the call holds the argument's reference to `g`,
+the caller's frame `hf` the other. -/
+def σS : RunState :=
+  ⟨⟨VS, readerOf lS, heldOf hlS, [], [], [], [], [], [], []⟩, mc, fun _ => False, fun _ => False⟩
+
+theorem heldS_eq (y : Nat) : heldOf hlS y = (if y = 0x40 then 1 else 0) + if y = 0x100 then 2 else 0 := by
+  by_cases h1 : y = 0x40
+  · subst h1; decide
+  · by_cases h2 : y = 0x100
+    · subst h2; decide
+    · simp [heldOf, hlS, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2, h1, h2]
+
+theorem VS_heap {x : Nat} {o : Obj} (h : VS.heap x = some o) :
+    (x = 0x40 ∧ o = box (-1)) ∨ (x = 0x100 ∧ o = gS) := by
+  simp only [VS, lS, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr ⟨by simpa using he, rfl⟩
+    · cases h
+
+theorem wfS : VS.WF A (readerOf lS) := by
+  have hok : HeapListOK A lS := by decide
+  refine ⟨encodes_readerOf (by decide) hok, List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, hok.readerOf_within⟩
+  simp only [VS, List.mem_cons, List.not_mem_nil, or_false] at hb
+  rcases hb with rfl | rfl <;>
+  · refine ⟨⟨_, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+    rcases VS_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    first | exact absurd rfl hne | decide
+
+theorem not_reachS {roots : Nat → Prop} (hr : ¬ roots 0x100) :
+    ¬ OwnedReach VS.heap [] (fun _ => True) roots 0x100 := by
+  have key : ∀ p ∈ lS, p.2.2.refs.count 0x100 = 0 := by decide
+  intro h
+  cases h with
+  | root h => exact hr h
+  | edge _ hy hlt _ =>
+    rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
+
+theorem discS : Discipline Q₃ hf σS where
+  inv := ⟨globalCount_of_check (l := lS) (hl := hlS) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show (if q = 0x100 then 1 else 0) + hf q ≤ heldOf hlS q
+    rw [hf_eq, heldS_eq]; (repeat' split) <;> omega
+  committed := RunState.committed_of_nil rfl fun q => by
+    show (if q = 0x100 then 1 else 0) + hf q ≤ heldOf hlS q
+    rw [hf_eq, heldS_eq]; (repeat' split) <;> omega
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList lS
+  present a ha := by rcases ha with rfl | rfl <;> rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha hx hrc := by
+    rcases ha with rfl | rfl
+    · exact .root (by decide)
+    · rw [show σS.g.V.heap 0x100 = some gS from rfl] at hx; cases hx; exact absurd hrc (by decide)
+  owned a o ha ho h := by
+    rcases ha with rfl | rfl
+    · cases ho; exact absurd h (by decide)
+    · refine ⟨not_reachS ?_, not_reachS ?_⟩
+      · rintro (h | ⟨⟨o', ho', h0⟩, -⟩)
+        · exact absurd h (by decide)
+        · rw [show σS.g.V.heap 0x100 = some gS from rfl] at ho'; cases ho'; exact absurd h0 (by decide)
+      · intro h; cases h
+  staleSource _ _ h := absurd h (by simp [σS])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil (by simp [σS]) fun _ _ => by simp [σS]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem htS : σS.g.TokensOK := by
+  refine ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ?_⟩
+  simp [σS, VS] at hb
+
+/-- After the call's drop of `g`: its count `1`. -/
+def VS' : AllocView := { VS with heap := VS.heap.setRc 0x100 1 }
+
+def rdS' : ByteReader := writeBytes (readerOf lS) 0x100 (rcBytes 1)
+
+def tS : CallState := ⟨VS', rdS', heldD, [], []⟩
+
+theorem decS : DecRef 0x100 VS (readerOf lS) (.ok (VS', rdS')) := by
+  refine ⟨gS, rfl, ?_⟩
+  rw [show decRef gS.1.rc = some 1 by decide]
+  simp only
+  split
+  next h => exact absurd h (by decide)
+  exact ⟨gS, rfl, rfl,
+    fun x hx => writeBytes_writesOnly (readerOf lS) 0x100 (rcBytes 1) x (by simpa [rcBytes] using hx),
+    writeBytes_bytesAt _ _ _⟩
+
+theorem taskFreeS : TaskFree VS.heap 0x100 := fun c _ o ho _ size fs h => by
+  rcases VS_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;>
+    simp [LeanObjectModelTests.RelySteps.box, gS] at h
+
+/-- `lean_dec_ref(g)`, `2` to `1`, the call's own step. -/
+theorem stepS (E : RuntimeEnv A) :
+    CallStep E (fun _ => False) (CallState.entry [0x100] VS (readerOf lS)) tS :=
+  .drop (by decide) taskFreeS decS
+
+/-- **The drop is in its domain at `LiftP.Q₀`**, `g` lent: the one
+object of `Q₀`, the box, is at a nonpositive count, so the drop touches
+none of `Q₀` at a positive count; what it can exhaust is
+allocator-backed and packable; no object has a count of `1`. -/
+theorem stepOKS :
+    LiftStepOK LiftP.Q₀ hf (fun _ => False) σS (CallState.entry [0x100] VS (readerOf lS)) tS := by
+  refine ⟨fun a n _ _ _ => ⟨fun _ h => h.elim, fun ha o ho => ?_⟩,
+    fun a _ _ _ => ⟨fun c _ o ho => ?_, fun x o hx ho hrc => ?_⟩,
+    fun a o o' _ ho hrc _ _ _ => ?_, fun a o _ ho hrc _ _ => ?_⟩
+  · subst ha; cases ho; decide
+  · rcases VS_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      exact ⟨⟨16, by decide⟩, fun _ => by unfold Packable; decide⟩
+  · subst hx; cases ho; exact absurd hrc (by decide)
+  all_goals rcases VS_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact absurd hrc (by decide)
+
+/-- **The drop is out of its domain at `Q₀g`**, `g` protected: it
+touches `g`, of `Q₀g`, at count 2. -/
+theorem not_stepOKS :
+    ¬ LiftStepOK Q₀g hf (fun _ => False) σS (CallState.entry [0x100] VS (readerOf lS)) tS :=
+  fun h => (h.2.1 0x100 (by decide) decS rfl).2 0x100 gS (.inr rfl) rfl (by decide) (.inl rfl)
+
+/-- **No contract at `Q₀g`**: at `σS` the code's one execution asks its
+drop's domain at `Q₀g`, which fails. -/
+theorem not_liftsS (E : RuntimeEnv A) :
+    ¬ ILiftsAtP A [] Q₀g Q₃ P₃ hf E σS (dropSpec VS (readerOf lS) tS) [0x100] VS (readerOf lS)
+      (fun _ _ => True) := fun h => by
+  obtain ⟨-, hX⟩ := h (discS.monoP fun _ h => h.elim) (RunState.Laid.of_laid wfS.laid) htS
+    (GState.callIdle_nil rfl) rfl rfl mc_eq (fun _ h => h) trivial
+  exact not_stepOKS (hX _ _ _ _ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩).2.1
+
+/-- **`ILiftsAtP.codeRunIdle` at `P₃` with `g` lent and touched**: the
+drop's domain holds at `LiftP.Q₀` and fails at `Q₀g`; the contract at
+`LiftP.Q₀` gives a run of the caller's frame `hf` at `P₃` from `σS`,
+each own step between idle states, ending idle at the drop's view, `g`
+single-threaded at count `1`, the call's reference to it spent. -/
+example (E : RuntimeEnv A) :
+    LiftStepOK LiftP.Q₀ hf (fun _ => False) σS (CallState.entry [0x100] VS (readerOf lS)) tS ∧
+    ¬ LiftStepOK Q₀g hf (fun _ => False) σS (CallState.entry [0x100] VS (readerOf lS)) tS ∧
+    σS.mine 0x100 = 1 ∧ ∃ c p t,
+    GRun (fun c p u u' => OwnStepM A [] LiftP.Q₀ Q₃ hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle)
+      (OtherStepP A [] Q₃ P₃ hf) c p σS t ∧
+    t.g.V = VS' ∧ t.g.V.heap 0x100 ≠ σS.g.V.heap 0x100 ∧ t.mine 0x100 = 0 ∧ t.g.CallIdle := by
+  obtain ⟨c, p, t, hr, hV, -, hmine, -, hidle, -⟩ :=
+    ILiftsAtP.codeRunIdle LiftP.hQ₀ LiftP.hM (dropLifts E (stepS E) rfl rfl rfl stepOKS rfl)
+      (discS.monoP fun _ h => h.elim) (RunState.Laid.of_laid wfS.laid) htS (GState.callIdle_nil rfl)
+      rfl rfl mc_eq (fun _ h => h) trivial ⟨[.own tS], none⟩ (LeanObjectModel.box 0) VS' rdS'
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (tr := [tS]) rfl
+  refine ⟨stepOKS, not_stepOKS, by decide, c, p, t, hr, hV, by rw [hV]; decide, ?_, hidle⟩
+  rw [hmine]; simp [resultRefs, box_isScalar]
 
 end Frame
 

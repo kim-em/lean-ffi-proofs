@@ -2968,7 +2968,10 @@ and its exit are on main.
     write as a callee's step at the pushed policy, resumed and nested,
     at the caller's frame and at a distinct caller frame, the ref
     protected and lent; `ILiftsAtP.codeRunIdle` at `P` with an own
-    step, the call's drop of a lent ref of `P`;
+    step, the call's drop of a ref of `P`, from an entry with another
+    thread's get window open on it, of the discipline at `P` and of
+    none at `⊥`, and from one with it single-threaded at count 2, the
+    drop's domain holding with it lent and failing with it protected;
     and the `⊥` uses of the redefined dot names). The application at `P` is APPLYI-P's. SC-2P's run frame and publication
     are proved: `GRun.callMutP`, the call among other threads at a run
     index `P`, relates each object of `Q \ Q₀` outside `P` by a
