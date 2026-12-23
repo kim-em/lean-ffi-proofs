@@ -337,6 +337,7 @@ OPSPLIT 3's relations restate legacy ones of `LeanObjectModel/RelySteps.lean` ar
 # the allocator-backing seed and its backing class, RelyBacked.lean
 HeapBacked
 ObjBody.someBlock
+AllocView.BackFwd
 # the discipline's generalized proof devices, RelySteps.lean
 DisciplineB
 AccessibleX

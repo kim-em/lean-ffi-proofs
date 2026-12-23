@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import LeanObjectModel.CallLiftI
+public import LeanObjectModel.CallStableKeep
 
 /-!
 # The other threads' steps keeping allocator backing (ASSUMED-BACKING)
@@ -839,5 +840,341 @@ theorem IRun.iLiftsR {Pw : Nat → Prop} (hR : ∀ c p σ σ', R c p σ σ' → 
   rwa [e] at this
 
 end Lift
+
+/-! ## The seed is carried by every step keeping backing -/
+
+section Backed
+
+variable {Q P : Nat → Prop} {hf c p : Nat → Nat}
+
+/-- **Every object after was before, its backing carried**: each object
+of `V'` is at its address in `V`, and allocator-backed in `V'` when it is
+in `V`. A count change (`RcUpdate`, `IncEach`, a stale test's
+adjustment) and a drop, which frees only what it deletes and keeps the
+survivors' blocks, are such moves. -/
+def AllocView.BackFwd (V V' : AllocView) : Prop :=
+  ∀ x o', V'.heap x = some o' → ∃ o, V.heap x = some o ∧ (AllocBacked V x o → AllocBacked V' x o')
+
+theorem AllocView.BackFwd.refl (V : AllocView) : V.BackFwd V :=
+  fun _ o' h => ⟨o', h, id⟩
+
+theorem AllocView.BackFwd.trans {V₁ V₂ V₃ : AllocView} (h₁ : V₁.BackFwd V₂) (h₂ : V₂.BackFwd V₃) :
+    V₁.BackFwd V₃ := fun x o₃ h₃ => by
+  obtain ⟨o₂, h₂', hb₂⟩ := h₂ x o₃ h₃
+  obtain ⟨o₁, h₁', hb₁⟩ := h₁ x o₂ h₂'
+  exact ⟨o₁, h₁', hb₂ ∘ hb₁⟩
+
+/-- Each count rewritten by `g`, the blocks kept. -/
+theorem AllocView.BackFwd.mapRc (V : AllocView) (g : Nat → Obj → Int) :
+    V.BackFwd { V with heap := fun c => (V.heap c).map fun o => ({ o.1 with rc := g c o }, o.2) } :=
+  fun x o' h => by
+    cases hx : V.heap x with
+    | none => simp [hx] at h
+    | some o =>
+      simp only [hx, Option.map_some, Option.some.injEq] at h
+      subst h
+      exact ⟨o, rfl, fun hb => AllocBacked.transfer hb rfl (Obj.extent_withRc o _) fun _ hn => hn⟩
+
+theorem AllocView.BackFwd.setRc (V : AllocView) (a : Nat) (v : Int) :
+    V.BackFwd { V with heap := V.heap.setRc a v } := fun x o' h => by
+  simp only [LeanHeap.setRc] at h
+  split at h
+  · next e =>
+    subst e
+    cases hx : V.heap x with
+    | none => simp [hx] at h
+    | some o =>
+      simp only [hx, Option.map_some, Option.some.injEq] at h
+      subst h
+      exact ⟨o, rfl, fun hb => AllocBacked.transfer hb rfl (Obj.extent_withRc o _) fun _ hn => hn⟩
+  · exact ⟨o', h, fun hb => AllocBacked.transfer hb rfl rfl fun _ hn => hn⟩
+
+theorem RcUpdate.backFwd {f : Int → Int} {a : Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (h : RcUpdate f a V rd V' rd') : V.BackFwd V' := by
+  obtain ⟨o, -, rfl, -, -⟩ := h
+  exact AllocView.BackFwd.setRc V a _
+
+theorem IncEach.backFwd {ws : List Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (h : IncEach ws V rd V' rd') : V.BackFwd V' := by
+  obtain ⟨rfl, -, -⟩ := h
+  exact AllocView.BackFwd.mapRc V fun c o => incIter o.1.rc (ws.count c)
+
+theorem AllocView.BackFwd.freeObj (V : AllocView) (a : Nat) : V.BackFwd (V.freeObj a) :=
+  fun x o' h => by
+    simp only [AllocView.freeObj, LeanHeap.erase] at h
+    split at h
+    · cases h
+    · next hxa =>
+      refine ⟨o', h, fun hb => AllocBacked.transfer hb rfl rfl fun n hn => ?_⟩
+      exact List.mem_filter.mpr ⟨hn, by simpa using hxa⟩
+
+/-- A drop keeps the survivors' blocks: a count write keeps every block,
+a deletion drops only its freed objects'. -/
+theorem DropBy.backFwd {f : Int → Option Int} {a : Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (h : DropBy f a V rd (.ok (V', rd'))) : V.BackFwd V' := by
+  obtain ⟨o, -, hm⟩ := h
+  split at hm
+  · split at hm
+    · obtain ⟨rfl, -⟩ := hm; exact AllocView.BackFwd.refl _
+    · exact RcUpdate.backFwd hm
+  · obtain ⟨F, H', hD, rfl, -⟩ := hm
+    intro x o' hx'
+    have hxF : x ∉ F := fun hm => by have := hD.freed x hm; simp at hx'; rw [this] at hx'; cases hx'
+    cases hx : V.heap x with
+    | none => have := hD.absent x hx; simp at hx'; rw [this] at hx'; cases hx'
+    | some o₀ =>
+      obtain ⟨rc', -, e⟩ := hD.survivors x o₀ hx hxF
+      simp only at hx'; rw [e] at hx'; cases hx'
+      exact ⟨o₀, rfl, fun hb => AllocBacked.transfer hb rfl (Obj.extent_withRc o₀ rc')
+        fun n hn => List.mem_filter.mpr ⟨hn, by simpa using hxF⟩⟩
+
+/-- A copy published at a fresh block `r` and then carried: every object
+of the end absent at the start is backed. -/
+theorem AllocView.BackFwd.addObj_fresh {V V' : AllocView} {r x : Nat} {o o' : Obj}
+    (h : (V.addObj r o).BackFwd V') (hx : V.heap x = none) (hx' : V'.heap x = some o') :
+    AllocBacked V' x o' := by
+  obtain ⟨o₁, h₁, hb⟩ := h x o' hx'
+  simp only [AllocView.addObj, LeanHeap.set] at h₁
+  split at h₁
+  · next e =>
+    subst e; cases h₁
+    exact hb (AllocBacked.of_extent (by simp [AllocView.addObj]))
+  · rw [hx] at h₁; cases h₁
+
+theorem CopySarray.fresh_backed {E : RuntimeEnv A} {a cap r : Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (h : CopySarray E a cap V rd (.ok (r, V', rd'))) {x : Nat} {o' : Obj}
+    (hx : V.heap x = none) (hx' : V'.heap x = some o') : AllocBacked V' x o' := by
+  obtain ⟨_, _, _, _, _, _, _, _, hd⟩ := h
+  exact (DropBy.backFwd hd).addObj_fresh hx hx'
+
+theorem CopyString.fresh_backed {E : RuntimeEnv A} {a cap r : Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (h : CopyString E a cap V rd (.ok (r, V', rd'))) {x : Nat} {o' : Obj}
+    (hx : V.heap x = none) (hx' : V'.heap x = some o') : AllocBacked V' x o' := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, hd⟩ := h
+  exact (DropBy.backFwd hd).addObj_fresh hx hx'
+
+theorem CopyExpandArray.fresh_backed {E : RuntimeEnv A} {a r : Nat} {expand : Bool}
+    {V V' : AllocView} {rd rd' : ByteReader} (h : CopyExpandArray E a expand V rd (.ok (r, V', rd')))
+    {x : Nat} {o' : Obj} (hx : V.heap x = none) (hx' : V'.heap x = some o') : AllocBacked V' x o' := by
+  obtain ⟨_, _, _, _, _, _, _, _, hrest⟩ := h
+  split at hrest
+  · obtain ⟨rfl, -⟩ := hrest
+    exact (AllocView.BackFwd.freeObj _ a).addObj_fresh hx hx'
+  · obtain ⟨_, _, hinc, hdec⟩ := hrest
+    exact (hinc.backFwd.trans (DropBy.backFwd hdec)).addObj_fresh hx hx'
+
+/-- **A primitive's new objects are allocator-backed**: only a copy makes
+one, published at its fresh block (`AllocView.addObj`), which the drop
+after it keeps. -/
+theorem Prim.fresh_backed {s : GState} {V' : AllocView} {rd' : ByteReader} {L' : List InFlight}
+    (h : Prim A c p s V' rd' L') {x : Nat} {o' : Obj} (hx : s.V.heap x = none)
+    (hx' : V'.heap x = some o') : AllocBacked V' x o' := by
+  have nf : ∀ {H : LeanHeap}, RCMove s.V.heap H (fun _ => False) → H = V'.heap →
+      AllocBacked V' x o' := fun hm e => by
+    have := hm.1 x hx id; rw [e, hx'] at this; cases this
+  cases h with
+  | scratch => rw [hx] at hx'; cases hx'
+  | incRefN _ _ _ _ _ _ hi => exact nf hi.rcMove rfl
+  | decRefLive _ _ _ _ hd => exact nf hd.rcMove rfl
+  | decRef _ hd _ _ => exact nf hd.rcMove rfl
+  | decRefCold _ _ hd _ _ => exact nf hd.rcMove rfl
+  | freeObject hp _ hf => exact nf (hf.rcMove hp.1.not_persistent) rfl
+  | miFree hp _ hf => exact nf (hf.rcMove hp) rfl
+  | copySarray _ _ hc _ _ => exact hc.fresh_backed hx hx'
+  | copyString _ _ hc _ _ => exact hc.fresh_backed hx hx'
+  | copyArray _ _ _ hc _ _ _ => exact hc.fresh_backed hx hx'
+  | sarrayEnsure _ _ he _ _ _ =>
+    obtain ⟨o, -, hm⟩ := he
+    split at hm
+    · cases hm; rw [hx] at hx'; cases hx'
+    · exact hm.fresh_backed hx hx'
+  | stringEnsure _ _ he _ _ _ =>
+    obtain ⟨o, -, hm⟩ := he
+    split at hm
+    · cases hm; rw [hx] at hx'; cases hx'
+    · exact hm.fresh_backed hx hx'
+  | arrayEnsure _ _ _ he _ _ _ =>
+    obtain ⟨o, -, hm⟩ := he
+    split at hm
+    · cases hm; rw [hx] at hx'; cases hx'
+    · exact hm.fresh_backed hx hx'
+
+theorem IncAdjusts.backFwd {H₀ : LeanHeap} {L₀ : List InFlight} {pr : Nat → Nat} {D : List Nat}
+    {ρ : Type} [DecidableEq ρ] {rec : Nat → Nat → ρ} {P₀ : List ρ} {V V' : AllocView}
+    {rd rd' : ByteReader} {L L' : List InFlight} {P P' : List ρ}
+    (h : IncAdjusts A H₀ L₀ pr D rec P₀ V rd L P V' rd' L' P') : V.BackFwd V' := by
+  induction h with
+  | refl => exact AllocView.BackFwd.refl _
+  | tail _ h₁ ih =>
+    obtain ⟨c, o, d, -, -, -, e, -⟩ := h₁.view
+    rw [e]; exact ih.trans (AllocView.BackFwd.setRc _ c _)
+
+/-- **No step but `assumed`, an allocation's adoption and a primitive's
+copy makes an object, and each of those it makes at a nonzero count is
+allocator-backed**: an adoption publishes its block of the object's
+extent (`AllocView.publish`), a copy its fresh block (`Prim.fresh_backed`),
+and `assumed`'s new objects are at count 0. -/
+theorem EnvStepP.fresh_backed {g g' : GState} (h : EnvStepP A Ψ Q P hf c p g g') {x : Nat} {o' : Obj}
+    (hx : g.V.heap x = none) (hx' : g'.V.heap x = some o') (hrc : o'.1.rc ≠ 0) :
+    AllocBacked g'.V x o' := by
+  have none_of : g'.V.heap x = g.V.heap x → AllocBacked g'.V x o' := fun e => by
+    rw [e, hx] at hx'; cases hx'
+  have set_of : ∀ {y : Nat} {oy oy' : Obj}, g.V.heap y = some oy → g'.V.heap = g.V.heap.set y oy' →
+      AllocBacked g'.V x o' := fun hy e => none_of (by
+    rw [e]; simp only [LeanHeap.set]; split
+    · next e' => subst e'; rw [hx] at hy; cases hy
+    · rfl)
+  have del_of : ∀ {c : Nat → Nat}, DelStep A c g g' → AllocBacked g'.V x o' := fun hdl => by
+    rcases hdl.heap x with e | ⟨_, _, h₁, -, -⟩ | e
+    · exact none_of e
+    · rw [hx] at h₁; cases h₁
+    · rw [hx'] at e; cases e
+  have fwd_of : g.V.BackFwd g'.V → AllocBacked g'.V x o' := fun hb => by
+    obtain ⟨_, h₁, -⟩ := hb x o' hx'; rw [hx] at h₁; cases h₁
+  cases h with
+  | prim hp => exact hp.1.fresh_backed hx hx'
+  | stale hp =>
+    obtain ⟨g₁, hp, ha, -⟩ := hp
+    obtain ⟨o₁, h₁, hb⟩ := ha.backFwd x o' hx'
+    exact hb (hp.1.fresh_backed hx h₁)
+  | mark hm =>
+    refine none_of ?_
+    rcases hm.heap with e | e <;> rw [e] <;> simp [LeanHeap.markRc, hx]
+  | assumed _ _ _ _ _ _ _ _ _ _ _ _ _ hnew => exact absurd (hnew x o' hx hx').1 hrc
+  | write hy _ _ _ _ hV => exact set_of hy (by rw [hV])
+  | del hdl => exact del_of hdl
+  | alloc ha =>
+    cases ha with
+    | alloc _ _ _ hV => exact none_of (by rw [hV])
+    | reserve _ _ hV => exact none_of (by rw [hV])
+    | init _ _ _ _ hV => exact none_of (by rw [hV])
+    | free _ _ hV => exact none_of (by rw [hV])
+    | @retire _ _ a o _ _ _ _ _ _ hV =>
+      refine none_of ?_
+      rw [hV]; simp only [AllocView.retire, LeanHeap.erase]; split
+      · next e => subst e; rw [hx]
+      · rfl
+    | @adopt _ _ a o _ _ ha _ _ _ hV =>
+      rw [hV] at hx' ⊢
+      simp only [AllocView.publish] at hx'
+      split at hx'
+      · next e =>
+        subst e; cases hx'
+        exact AllocBacked.of_extent (by simp [AllocView.publish])
+      · rw [hx] at hx'; cases hx'
+  | slot hy _ _ _ _ _ hV => exact set_of hy (by rw [hV])
+  | walk hw =>
+    obtain ⟨N, hW⟩ := hw.writes
+    refine none_of ?_
+    rw [hW.2.2.1.1]; simp [LeanHeap.markRc, hx]
+  | @update _ _ _ _ y oy oy' hu _ =>
+    by_cases e : x = y
+    · rw [e, hu.obj] at hx; cases hx
+    · exact none_of (hu.heap_ne e)
+  | cleanup hc =>
+    cases hc with
+    | spendLive _ _ _ _ hdom =>
+      have := hdom x; simp [hx, hx'] at this
+    | spendDel _ _ _ hdl => exact del_of hdl
+    | release _ _ _ _ e => exact none_of (by rw [e])
+    | erase _ _ _ _ _ e => exact none_of (by rw [e])
+    | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => exact none_of (by rw [e])
+    | spendAbort _ _ _ _ e => exact none_of (by rw [e])
+    | spendCommit _ _ _ _ _ _ _ _ _ _ _ hup => exact fwd_of hup.backFwd
+  | pending hp _ =>
+    rcases hp.rcMove_or with hm | ⟨w, hd, cap, xs, -, hw, -, he⟩ | ⟨y, hd, size, v, v', hy, -, -, he, -⟩ |
+        ⟨t, a, o, -, ha, -, -, -, he, -⟩
+    · have := hm.1 x hx id; rw [hx'] at this; cases this
+    · by_cases e : x = w.dst
+      · rw [e, hw] at hx; cases hx
+      · exact none_of (he x e)
+    · by_cases e : x = y
+      · rw [e, hy] at hx; cases hx
+      · exact none_of (he x e)
+    · by_cases e : x = a
+      · rw [e, ha] at hx; cases hx
+      · exact none_of (he x e)
+
+/-- **A persistent survivor stays persistent**: an object at count 0
+before a step and allocated after is at count 0 after
+(`EnvStepP.persistent_fwd`'s arms, without its deletion-list premises:
+an object a step frees is no survivor). -/
+theorem EnvStepP.zero_keep {g g' : GState} (h : EnvStepP A Ψ Q P hf c p g g') {r : Nat} {o o' : Obj}
+    (ho : g.V.heap r = some o) (h0 : o.1.rc = 0) (ho' : g'.V.heap r = some o') : o'.1.rc = 0 := by
+  suffices ∃ o', g'.V.heap r = some o' ∧ o'.1.rc = 0 by
+    obtain ⟨o'', h1, h2⟩ := this; rw [ho'] at h1; cases h1; exact h2
+  have hsame : g'.V.heap r = g.V.heap r → ∃ o', g'.V.heap r = some o' ∧ o'.1.rc = 0 :=
+    fun e => ⟨o, by rw [e, ho], h0⟩
+  have hdel : ∀ {c : Nat → Nat}, DelStep A c g g' → ∃ o', g'.V.heap r = some o' ∧ o'.1.rc = 0 :=
+    fun hdl => by
+      rcases hdl.heap r with e | ⟨o₁, rc', h₁, h₂, hdec⟩ | e
+      · exact hsame e
+      · rw [ho] at h₁; cases h₁
+        rw [h0] at hdec
+        exact ⟨_, h₂, hdec.zero⟩
+      · rw [ho'] at e; cases e
+  have hun : ∀ {o₁ : Obj}, g.V.heap r = some o₁ → isUnshared o₁.1.rc = true → False :=
+    fun h1 hu => by
+      rw [ho] at h1; cases h1; rw [h0] at hu; exact absurd hu (by decide)
+  cases h with
+  | prim hp => obtain ⟨_, hmv⟩ := hp.1.rcMove; exact hsame (hmv.2.1 r o ho h0)
+  | stale hp => obtain ⟨_, hmv⟩ := hp.rcMove; exact hsame (hmv.2.1 r o ho h0)
+  | mark hm' => exact ⟨o, hm'.persistent_fwd ho h0, h0⟩
+  | assumed _ _ _ _ _ _ _ _ _ hlive _ _ hrc =>
+    obtain ⟨o', ho'⟩ := hlive r o ho
+    exact ⟨o', ho', by rw [hrc r o o' ho ho']; exact h0⟩
+  | @write _ _ _ _ x ox b hx _ _ _ _ hV =>
+    rw [hV]
+    by_cases e : r = x
+    · subst e; rw [ho] at hx; cases hx
+      exact ⟨(o.1, b), by simp [LeanHeap.set], h0⟩
+    · exact ⟨o, by simp [LeanHeap.set, e, ho], h0⟩
+  | del hdl => exact hdel hdl
+  | alloc ha =>
+    rcases ha.heap r with e | ⟨e, -⟩ | ⟨o₁, ho₁, -, hrc, -⟩
+    · exact hsame e
+    · rw [ho] at e; cases e
+    · rw [ho] at ho₁; cases ho₁; omega
+  | @slot _ _ _ _ y oy oy' hy _ _ _ _ hg hV =>
+    by_cases e : r = y
+    · subst e; exact (hun hy hg.unshared).elim
+    · exact hsame (by rw [hV]; exact ite_eq_right_iff.mpr fun h => absurd h e)
+  | walk hw => exact ⟨o, hw.persistent_fwd ho h0, h0⟩
+  | @update _ _ _ _ y oy oy' hu _ =>
+    by_cases e : r = y
+    · subst e; exact (hun hu.obj hu.guard.unshared).elim
+    · exact hsame (hu.heap_ne e)
+  | cleanup hc =>
+    cases hc with
+    | spendLive _ _ _ hp => obtain ⟨_, hmv⟩ := hp.1.rcMove; exact hsame (hmv.2.1 r o ho h0)
+    | spendDel _ _ _ hdl => exact hdel hdl
+    | release _ _ _ _ e => exact hsame (by rw [e])
+    | erase _ _ _ _ _ e => exact hsame (by rw [e])
+    | spendCheck _ _ _ _ _ _ _ _ _ _ _ _ e => exact hsame (by rw [e])
+    | spendAbort _ _ _ _ e => exact hsame (by rw [e])
+    | @spendCommit _ _ _ b _ _ ob _ _ _ _ _ _ hob _ hrc _ _ hup =>
+      refine hsame ?_
+      rw [hup.heap_apply hob]
+      by_cases e : r = b
+      · subst e; rw [hob] at ho; cases ho; omega
+      · simp only [e, ↓reduceIte]
+  | pending hp _ => exact hp.persistent_fwd ho h0
+
+/-- **A step keeping backing carries the seed** (ASSUMED-BACKING): after
+an `OtherStepPB` step from a heap whose nonzero-count objects are
+allocator-backed, so is the heap after it. A survivor at a nonzero count
+after was at one before (`EnvStepP.zero_keep`), so backed, and stays
+backed (`OtherStepPB.backed`); a new object at a nonzero count is backed
+(`EnvStepP.fresh_backed`). -/
+theorem OtherStepPB.heapBacked {σ σ' : RunState} (h : OtherStepPB A Ψ Q P hf c p σ σ')
+    (hB : HeapBacked σ) : HeapBacked σ' := by
+  intro x o' hx' hrc
+  cases hx : σ.g.V.heap x with
+  | none => exact h.step.fresh_backed hx hx' hrc
+  | some o =>
+    have h0 : o.1.rc ≠ 0 := fun h0 => hrc (h.step.zero_keep hx h0 hx')
+    exact h.backed x o o' hx hx' (hB x o hx h0)
+
+end Backed
 
 end LeanObjectModel
