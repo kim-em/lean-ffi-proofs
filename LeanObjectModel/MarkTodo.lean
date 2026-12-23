@@ -32,10 +32,14 @@ thread's drop, after which it is neither reserved nor allocated
   owning edge to (`GState.OwnsEdge`) is shared;
 - (T) every object word on the worklist is reserved, or the target of an
   owning edge from a reserved object.
-The ruled form follows (`GState.MarkTodoOwned.covered`). A reserved
-object's owning edges are framed by every step but a marking's own
-(`OtherStepP.reserved_kept`, the call's own steps changing only what
-the call reaches, `DisciplineP.callAccessible_unmarked`), and a split
+The ruled form follows (`GState.MarkTodoOwned.covered`). The owning
+edges from an object a marking in progress reserves are framed by every
+other thread's step but a split marking's (`OtherStepP.reserved_kept`: a
+failed record's cleanup changes no object a marking in progress
+reserves), and by every own step but the call's walk (an idle call
+changes an existing heap entry only where it reaches,
+`OwnFacts.access`, which no marking reserves,
+`DisciplineP.callAccessible_unmarked`). A split
 marking's step keeps bodies, `stale` entries and the attributed pending
 increments (`MarkSplit.ownsEdge_iff`). A reserved object has no
 attributed pending increment (`PendingEdgesWF.edgeInc_reserved`). So

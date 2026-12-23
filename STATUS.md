@@ -3154,15 +3154,17 @@ and its exit are on main.
     naming that one alone and realizing `.failed 1` (`caught_first`).
     The iteration's premise that what it marks is reserved denies no
     marking iteration of the runs `GRun.markTodoOwned` covers
-    (MARK-TODO-COVERED, theorems only, `LeanObjectModel/MarkTodo.lean`).
+    (MARK-TODO-COVERED, proof-only definitions and theorems,
+    `LeanObjectModel/MarkTodo.lean`).
     Those are runs of the call's own steps at `Q₀ ⊆ Q` (with `0 < hf` on
-    `Q \ Q₀`) and the other threads' steps, from a state of the
+    `Q \ Q₀`) and the other threads' steps at `Pw`, from a state of the
     discipline that has the invariant `GState.MarkTodoOwned` (a state
     with no marking has it). Along such a run, what a marking in progress
     holds on its worklist is reserved by it or shared
-    (`GState.MarkTodoCovered`). The invariant has two clauses per record:
-    (B) an owning edge from the reservation to an object outside it is
-    to a shared object; (T) a worklist entry is reserved or the target of
+    (`GState.MarkTodoCovered`). The invariant has two clauses per record
+    with `failed = false`: (B) an owning edge from the reservation to an
+    object outside it is to a shared object; (T) a non-scalar worklist
+    entry is reserved or the target of
     an owning edge from the reservation. An iteration marks an unshared
     object alone, so the object an iteration pops and marks is reserved
     (`GState.MarkTodoCovered.popped_res`); one that skips may pop a
@@ -3170,7 +3172,7 @@ and its exit are on main.
     `tests/LeanObjectModelTests/MarkTodo.lean` shows. The ruled form
     alone fails when another thread's freeing drop of a stray shared
     worklist entry is a step under `OtherStepP` from a state of
-    `DisciplineP`. Draft (a) asks an outside worklist entry to be shared
+    `DisciplineP`. Draft (a) asks an outside non-scalar worklist entry to be shared
     and owned by a slot of an object the record marked (`done`), and has
     no boundary clause. It fails when an iteration pushes an unshared
     child outside the reservation. Draft (a) is an alternative to
