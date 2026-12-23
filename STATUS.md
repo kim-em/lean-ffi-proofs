@@ -1881,7 +1881,17 @@ and its exit are on main.
     `MarkMtCall.Track` (the record's lists the sequential walk's over the
     start's heap, every field of a marked object outside the `MarkSet`
     allocated and shared, the bytes the walk does not write kept), and
-    `MarkSegment.iRun` makes a segment the event), and a ref exchange
+    `MarkSegment.iRun` makes a segment the event; since IRUN-TIDY,
+    `MarkSegment.iRun_of_laid` and `MarkFailSegment.permitted_of_laid`
+    ask neither its scalar premise, the layout's
+    (`RunState.Laid.scalar_none`), nor the root's `MarkMtPre`, the
+    segment's (`MarkSegment.markMtPre`: the fast path's root a scalar or
+    shared, otherwise the walk's start's, `MarkSplit.start` asking it),
+    only that the root is the call's; the lower-level
+    `OwnStepM.markMtTrack_startP` and `OwnStepM.markMtTrack_start` still
+    ask the scalar premise, which their start step's `CountWordAt`
+    gives, and forms without it are queued as MARKTRACK-LAID, owner SC,
+    low priority), and a ref exchange
     (`RefSwapEffect`: since OWN-TAKEPUT, a swap, set, take or put on
     either path; on the atomic path lifted as the call's own
     `OwnStepM.refx` step under `RefSwapOK`, `RefSwapEffect.ownStepPut`, a

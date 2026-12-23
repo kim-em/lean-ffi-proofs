@@ -108,7 +108,9 @@ example : ∃ rd rd', ILiftTrace A [] Q Q (fun _ => 0) (cr (ss0 rd)) (cs₀ rd) 
 
 /-- **The contract's mark event, as the segment leaves it**: the call
 reads the root, in `lean_mark_mt`'s domain, and the view and bytes at
-the segment's end are a return of it (`IRun.mark`). -/
+the segment's end are a return of it (`IRun.mark`), through
+`MarkSegment.iRun_of_laid` at this walking mark: the root's
+`MarkMtPre` is the segment's start's, the scalar premise the layout's. -/
 theorem iRun {E : RuntimeEnv A} : ∃ rd rd',
     IRun E (fun _ => False) (cs₀ rd) [.mark 0x100 [] Vs1 rd'] ((cs₀ rd).withView Vs1 rd') ∧
     MarkSegment A [] Q Q (fun _ => 0) 0x100 [] (cr (ss0 rd)) (cr (ss3 rd')) ∧ (Vr cs).WF A rd := by
@@ -116,8 +118,8 @@ theorem iRun {E : RuntimeEnv A} : ∃ rd rd',
   have hA : (cr (ss0 rd)).At (cs₀ rd) :=
     ⟨rfl, rfl, rfl, fun _ => by simp [cr, cs₀], fun _ h => absurd h List.not_mem_nil,
       fun _ h => absurd h List.not_mem_nil, List.nodup_nil⟩
-  exact ⟨rd, rd', hS.iRun (fun _ h => h) (fun _ h h' => absurd h h') (crDisc rd) (RunState.Laid.of_laid hV.laid) (fun _ h => hV.1.scalar_none h) hA
-    (.inr (show 0 < hs 0x100 by decide)) preS (.nil _), hS, hV⟩
+  exact ⟨rd, rd', hS.iRun_of_laid (fun _ h => h) (fun _ h h' => absurd h h') (crDisc rd)
+    (RunState.Laid.of_laid hV.laid) hA (.inr (show 0 < hs 0x100 by decide)) (.nil _), hS, hV⟩
 
 /-- **The lift's end through the mark** (`ILifts.run`): from the entry,
 in the discipline, laid out, with no token, a call whose observation is

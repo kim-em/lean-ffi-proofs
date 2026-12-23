@@ -752,6 +752,191 @@ theorem MarkFailSegment.permitted {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w 
     (hpre : MarkMtPre w s.view) : ICallEnd.Permitted A P s (.markFailed w prior n g.V g.rd) :=
   MarkFailSegmentP.permitted h hQ₀ hM hd hl hsc hA hroot hpre
 
+/-! ### `MarkSegment.iRun` from the layout
+
+`MarkSegmentP.iRun` and `MarkFailSegmentP.permitted` ask, beside the
+layout, that no object is at a tagged scalar's address (`hsc`), and that
+the root is in `lean_mark_mt`'s domain at the call (`MarkMtPre`). Both
+follow from what they already ask: a laid-out object's address is a
+multiple of 8 (`RunState.Laid.scalar_none`), and a segment's root is in
+the domain (`MarkSegmentP.markMtPre`): on the fast path the root is a
+scalar or a shared object, whose `MarkSet` is empty; otherwise the
+segment starts with the walk's start, `MarkSplit.start`, which asks
+`MarkPre` of the root. The forms below (`_of_laid`) ask neither; the
+root's being the call's (`hroot`) stays a premise, since
+`MarkSplit.start` may park a reference of the caller's frame, a borrowed
+root. -/
+
+/-- **No object of a laid-out state is at a tagged scalar's address**:
+an object's address is a multiple of 8 (`ObjAddrOK`). -/
+theorem RunState.Laid.scalar_none {hf : Nat → Nat} {σ : RunState} (hl : σ.Laid A hf) {a : Nat}
+    (ha : IsScalar a) : σ.g.V.heap a = none := by
+  cases h : σ.g.V.heap a with
+  | none => rfl
+  | some o =>
+    have := (hl.1.ok h).1.2.1
+    simp only [IsScalar] at ha; omega
+
+/-- **The call's own start of a walk is in `lean_mark_mt`'s domain**: an
+own step from an idle state to one that is not is `MarkSplit.start`
+(`OwnStepM.walk`), which asks `MarkPre` of its root, the call's record's. -/
+theorem OwnStepM.start_markPre {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hinv : s.g.Inv) (hidle : s.g.CallIdle)
+    (hb : ¬ s'.g.CallIdle) {w : Nat} (hw : ∃ r ∈ s'.g.marks, r.byCall = true ∧ r.root = w) :
+    MarkMtPre w s.g.V := by
+  rcases h.facts_or hinv with hF | hwk
+  · exact absurd (by intro r hr; rw [hF.marks] at hr; exact hidle r hr) hb
+  have hnil := GState.callIdle_iff.mp hidle
+  obtain ⟨r, hr, hbc, hrw⟩ := hw
+  have hstep := hwk.step
+  cases hstep with
+  | @start w₁ o₁ M₁ parked b _ _ _ _ hPre _ _ _ _ _ _ _ _ _ hmk =>
+    have hr0 : r = ⟨w₁, M₁, [w₁], markWorklistInline, [], [], false, parked, b, none⟩ := by
+      have : r ∈ s'.g.marks.filter (·.byCall) := List.mem_filter.mpr ⟨hr, hbc⟩
+      rw [hmk, List.filter_append, hnil] at this
+      simp only [List.nil_append, List.mem_filter, List.mem_singleton] at this
+      exact this.1
+    subst hr0
+    subst hrw
+    exact hPre
+  | @step i ri t x rest S hi _ _ _ _ _ _ _ _ _ _ _ _ _ hmk =>
+    exfalso; apply hb
+    have hri : ri.byCall = false := hidle ri (List.mem_of_getElem? hi)
+    rw [GState.callIdle_iff, hmk, List.filter_set_of_false (p := fun r : Marking => r.byCall) hi ?_ hri,
+      hnil]
+    exact hri
+  | @fail i ri t x rest S k hi _ _ _ _ _ _ _ _ _ _ _ _ _ _ hmk =>
+    exfalso; apply hb
+    have hri : ri.byCall = false := hidle ri (List.mem_of_getElem? hi)
+    rw [GState.callIdle_iff, hmk, List.filter_set_of_false (p := fun r : Marking => r.byCall) hi ?_ hri,
+      hnil]
+    exact hri
+  | @finish i ri hi _ _ _ _ _ _ _ _ _ _ _ hmk _ _ =>
+    exfalso
+    have := hwk.erased_byCall hi hmk
+    rw [hidle ri (List.mem_of_getElem? hi)] at this; cases this
+
+/-- **A mark segment's root is in `lean_mark_mt`'s domain** (`MarkMtPre`)
+at the segment's start, from a laid-out state of the discipline: on the
+fast path the root is a scalar, or a shared object, and no object is in
+its `MarkSet` (the root of every object it reaches is an unshared
+object, `MarkReach.root_live`, and no object is at a scalar's address,
+`RunState.Laid.scalar_none`); otherwise the segment's first step is the
+walk's start (`OwnStepM.start_markPre`).
+At a general run index `P`; `MarkSegment.markMtPre` is its instance at `P = ⊥`. -/
+theorem MarkSegmentP.markMtPre {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat}
+    {reqs : List Nat} {σ τ : RunState}
+    (h : MarkSegmentP A Ψ Q₀ Q Pw hf w reqs σ τ) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) :
+    MarkMtPre w σ.g.V := by
+  obtain ⟨hidle, -, ⟨hfast, -, -, -⟩ | ⟨_, _, _, _, _, _, s₀, _, hst, hb₀, hw, -, -, -⟩⟩ := h
+  · refine ⟨?_, fun M hM c hc => ?_⟩
+    · rcases hfast with hs | ⟨o, ho, -⟩
+      · exact .inl hs
+      · exact .inr (by simp [LeanHeap.Live, ho])
+    · obtain ⟨o', ho', hu'⟩ := (hM.sound c hc).root_live
+      rcases hfast with hs | ⟨o, ho, hu⟩
+      · rw [hl.scalar_none hs] at ho'; cases ho'
+      · rw [ho] at ho'; cases ho'; rw [hu] at hu'; cases hu'
+  · exact hst.start_markPre hd.inv hidle hb₀ hw
+
+/-- `MarkSegmentP.markMtPre` at `P = ⊥`. -/
+theorem MarkSegment.markMtPre {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat}
+    {σ τ : RunState}
+    (h : MarkSegment A Ψ Q₀ Q hf w reqs σ τ) (hd : Discipline Q hf σ) (hl : σ.Laid A hf) :
+    MarkMtPre w σ.g.V :=
+  MarkSegmentP.markMtPre h hd hl
+
+/-- **A failing mark segment's root is in `lean_mark_mt`'s domain**
+(`MarkMtPre`) at the segment's start: its first step is the walk's
+start (`OwnStepM.start_markPre`).
+At a general run index `P`; `MarkFailSegment.markMtPre` is its instance at `P = ⊥`. -/
+theorem MarkFailSegmentP.markMtPre {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat}
+    {prior : List Nat} {n : Nat} {σ : RunState} {g : GState}
+    (h : MarkFailSegmentP A Ψ Q₀ Q Pw hf w prior n σ g) (hd : DisciplineP Q Pw hf σ) :
+    MarkMtPre w σ.g.V := by
+  obtain ⟨hidle, _, _, _, _, s₀, _, hst, hb₀, hw, -, -, -⟩ := h
+  exact hst.start_markPre hd.inv hidle hb₀ hw
+
+/-- `MarkFailSegmentP.markMtPre` at `P = ⊥`. -/
+theorem MarkFailSegment.markMtPre {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {prior : List Nat}
+    {n : Nat} {σ : RunState} {g : GState}
+    (h : MarkFailSegment A Ψ Q₀ Q hf w prior n σ g) (hd : Discipline Q hf σ) :
+    MarkMtPre w σ.g.V :=
+  MarkFailSegmentP.markMtPre h hd
+
+/-- **`MarkSegmentP.ret` from the layout**: its scalar premise is the
+layout's (`RunState.Laid.scalar_none`).
+At a general run index `P`; `MarkSegment.ret_of_laid` is its instance at `P = ⊥`. -/
+theorem MarkSegmentP.ret_of_laid {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat}
+    {reqs : List Nat} {σ τ : RunState}
+    (h : MarkSegmentP A Ψ Q₀ Q Pw hf w reqs σ τ) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) :
+    w < addrSpace ∧
+    ((IsScalar w ∨ ∃ o, σ.g.V.heap w = some o ∧ isUnshared o.1.rc = false) →
+      τ.g.V = σ.g.V ∧ τ.g.rd = σ.g.rd) ∧
+    MarkRet σ.g.V.heap σ.g.rd w reqs τ.g.V.heap τ.g.rd :=
+  h.ret hQ₀ hM hd hl fun _ ha => hl.scalar_none ha
+
+/-- `MarkSegmentP.ret_of_laid` at `P = ⊥`. -/
+theorem MarkSegment.ret_of_laid {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat}
+    {σ τ : RunState}
+    (h : MarkSegment A Ψ Q₀ Q hf w reqs σ τ) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hd : Discipline Q hf σ) (hl : σ.Laid A hf) :
+    w < addrSpace ∧
+    ((IsScalar w ∨ ∃ o, σ.g.V.heap w = some o ∧ isUnshared o.1.rc = false) →
+      τ.g.V = σ.g.V ∧ τ.g.rd = σ.g.rd) ∧
+    MarkRet σ.g.V.heap σ.g.rd w reqs τ.g.V.heap τ.g.rd :=
+  MarkSegmentP.ret_of_laid h hQ₀ hM hd hl
+
+/-- **`MarkSegmentP.iRun` from the layout**: a mark segment is the
+contract's mark event from a laid-out state of the discipline at the
+call state `s`, the root a scalar or one the call holds; the scalar
+premise is the layout's (`RunState.Laid.scalar_none`) and the root's
+being in `lean_mark_mt`'s domain the segment's (`MarkSegmentP.markMtPre`).
+At a general run index `P`; `MarkSegment.iRun_of_laid` is its instance at `P = ⊥`. -/
+theorem MarkSegmentP.iRun_of_laid {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat}
+    {reqs : List Nat} {σ τ : RunState}
+    {E : RuntimeEnv A} {G : Nat → Prop} {s u : CallState} {evs : List CallEvent}
+    (h : MarkSegmentP A Ψ Q₀ Q Pw hf w reqs σ τ) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) (hA : σ.At s) (hroot : IsScalar w ∨ 0 < s.held w)
+    (hrest : IRun E G (s.withView τ.g.V τ.g.rd) evs u) :
+    IRun E G s (.mark w reqs τ.g.V τ.g.rd :: evs) u :=
+  h.iRun hQ₀ hM hd hl (fun _ ha => hl.scalar_none ha) hA hroot
+    (by rw [← hA.view]; exact h.markMtPre hd hl) hrest
+
+/-- `MarkSegmentP.iRun_of_laid` at `P = ⊥`. -/
+theorem MarkSegment.iRun_of_laid {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat}
+    {σ τ : RunState}
+    {E : RuntimeEnv A} {G : Nat → Prop} {s u : CallState} {evs : List CallEvent}
+    (h : MarkSegment A Ψ Q₀ Q hf w reqs σ τ) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (hA : σ.At s) (hroot : IsScalar w ∨ 0 < s.held w)
+    (hrest : IRun E G (s.withView τ.g.V τ.g.rd) evs u) :
+    IRun E G s (.mark w reqs τ.g.V τ.g.rd :: evs) u :=
+  MarkSegmentP.iRun_of_laid h hQ₀ hM hd hl hA hroot hrest
+
+/-- **`MarkFailSegmentP.permitted` from the layout**: a failing mark
+segment is the contract's failed mark under `MarkSegmentP.iRun_of_laid`'s
+premises; the scalar premise is the layout's and the root's being in
+`lean_mark_mt`'s domain the segment's (`MarkFailSegmentP.markMtPre`).
+At a general run index `P`; `MarkFailSegment.permitted_of_laid` is its instance at `P = ⊥`. -/
+theorem MarkFailSegmentP.permitted_of_laid {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat}
+    {w : Nat} {prior : List Nat} {n : Nat} {σ : RunState} {g : GState} {P : CallPolicy} {s : CallState}
+    (h : MarkFailSegmentP A Ψ Q₀ Q Pw hf w prior n σ g) (hQ₀ : ∀ a, Q₀ a → Q a)
+    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf)
+    (hA : σ.At s) (hroot : IsScalar w ∨ 0 < s.held w) :
+    ICallEnd.Permitted A P s (.markFailed w prior n g.V g.rd) :=
+  h.permitted hQ₀ hM hd hl (fun _ ha => hl.scalar_none ha) hA hroot
+    (by rw [← hA.view]; exact h.markMtPre hd)
+
+/-- `MarkFailSegmentP.permitted_of_laid` at `P = ⊥`. -/
+theorem MarkFailSegment.permitted_of_laid {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat}
+    {prior : List Nat} {n : Nat} {σ : RunState} {g : GState} {P : CallPolicy} {s : CallState}
+    (h : MarkFailSegment A Ψ Q₀ Q hf w prior n σ g) (hQ₀ : ∀ a, Q₀ a → Q a)
+    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (hA : σ.At s) (hroot : IsScalar w ∨ 0 < s.held w) :
+    ICallEnd.Permitted A P s (.markFailed w prior n g.V g.rd) :=
+  MarkFailSegmentP.permitted_of_laid h hQ₀ hM hd hl hA hroot
+
 /-! ## The call's own exchange of a shared ref -/
 
 /-- The ref exchange keeps the call's tokens. -/
