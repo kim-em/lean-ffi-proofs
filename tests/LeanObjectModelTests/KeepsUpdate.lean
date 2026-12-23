@@ -83,7 +83,7 @@ theorem update_drop : UpdateStep A (· = 0x40) (fun _ => 0) (single 0x40) gD gD'
   notD := List.not_mem_nil
   noStale _ := rfl
   consumed_le _ := Nat.zero_le _
-  recv := by decide
+  recv := .inl (by decide)
   view := rfl
   held := funext fun q => by simp [gD', gD]
   ledger := rfl

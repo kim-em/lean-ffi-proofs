@@ -133,7 +133,7 @@ theorem OwnStepM.thunkClaim {Q Qm : Nat → Prop} {hf : Nat → Nat} (σ : RunSt
       (σ.thunkClaim t hdr size c rd₁).g t (hdr, .sealed .thunk size [0, c]) (hdr, .sealed .thunk size [0, 0]) :=
     { obj := ht, act := hact, guard := hpos, notQ := fun h => h.2 rfl, notD := hD, noStale := hst,
       consumed_le := fun _ => Nat.zero_le _,
-      recv := (by have := hd.held_ge t; show 0 < σ.g.held t; omega), view := rfl,
+      recv := .inl (by have := hd.held_ge t; show 0 < σ.g.held t; omega), view := rfl,
       held := (by funext q; simp [RunState.thunkClaim]), ledger := rfl, D := rfl, dels := rfl,
       raw := rfl, resv := rfl, marks := rfl, pend := rfl,
       writes := fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega),
@@ -142,7 +142,7 @@ theorem OwnStepM.thunkClaim {Q Qm : Nat → Prop} {hf : Nat → Nat} (σ : RunSt
   -- the claim empties no stable slot (`ObjBody.stable` nulls a thunk's closure slot), so it
   -- keeps what every level retains
   refine .update hu
-    (.inr ⟨size, [0, c], .inr rfl, by omega⟩) hpriv (fun _ => Nat.zero_le _)
+    (.inr (.inl ⟨size, [0, c], .inr rfl, by omega⟩)) hpriv (fun _ => Nat.zero_le _)
     (by funext q; simp [RunState.thunkClaim]) rfl rfl hidle
     (hu.updateKeeps_of_keepQ (hd.pendWF.getWin_none ht hpos)
       fun _ hu => by simp [ObjBody.stable, ObjBody.refs] at hu)
@@ -170,7 +170,7 @@ theorem OwnStepM.thunkValue {Q Qm : Nat → Prop} {hf : Nat → Nat} (u : RunSta
       (u.thunkStore t hdr size r rd').g t (hdr, .sealed .thunk size [0, 0]) (hdr, .sealed .thunk size [r, 0]) :=
     { obj := ht, act := hact, guard := hpos, notQ := fun h => h.2 rfl, notD := hD, noStale := hst,
       consumed_le := fun q => Nat.le_trans (hm q) (Nat.le_trans (Nat.le_add_right _ _) (hd.held_ge q)),
-      recv := (by have := hd.held_ge t; have := hm t; omega),
+      recv := .inl (by have := hd.held_ge t; have := hm t; omega),
       view := rfl, held := (by funext q; simp [RunState.thunkStore]), ledger := rfl, D := rfl,
       dels := rfl, raw := rfl, resv := rfl, marks := rfl, pend := rfl,
       writes := fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega),
@@ -178,7 +178,7 @@ theorem OwnStepM.thunkValue {Q Qm : Nat → Prop} {hf : Nat → Nat} (u : RunSta
       padded := fun _ objs sc h => (by cases h) }
   -- the store fills an empty slot, emptying none, so it keeps what every level retains
   refine .update hu
-    (.inr ⟨size, [0, 0], .inr rfl, by omega⟩) hpriv hm
+    (.inr (.inl ⟨size, [0, 0], .inr rfl, by omega⟩)) hpriv hm
     (by funext q; simp [RunState.thunkStore]) rfl rfl hidle
     (hu.updateKeeps_of_keepQ (hd.pendWF.getWin_none ht hpos)
       fun _ hu => by simp [ObjBody.stable, ObjBody.refs] at hu)

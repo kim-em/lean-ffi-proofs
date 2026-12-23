@@ -209,7 +209,7 @@ theorem upd₁ : UpdateStep A Q (fun _ => 0) (fun _ => 0) s₀.g s₁.g 0x300 (E
   notD := List.not_mem_nil
   noStale _ := rfl
   consumed_le _ := Nat.zero_le _
-  recv := by decide
+  recv := .inl (by decide)
   view := rfl
   held := funext fun _ => by simp [s₀, s₁, g₀]
   ledger := rfl
@@ -310,7 +310,7 @@ theorem upd₂ : UpdateStep A Q (single 0x40) (fun _ => 0) s₁.g s₂.g 0x100 (
     by_cases e : q = 0x40
     · subst e; decide
     · simp [single, e]
-  recv := by decide
+  recv := .inl (by decide)
   view := rfl
   held := held₂
   ledger := rfl
@@ -369,8 +369,10 @@ spend its one reference twice, as the receiver and as the element
 (`UpdateStep.recv`); aliased, `lean_array_push`'s two owned arguments
 put the count at 2, outside the in-place path. -/
 theorem not_self_push {g' : GState} :
-    ¬ UpdateStep A Q (single 0x100) (fun _ => 0) s₁.g g' 0x100 (X []) (X [0x100]) := fun h =>
-  absurd h.recv (by decide)
+    ¬ UpdateStep A Q (single 0x100) (fun _ => 0) s₁.g g' 0x100 (X []) (X [0x100]) := fun h => by
+  rcases h.recv with h | ⟨⟨_, _, e⟩, -⟩
+  · exact absurd h (by decide)
+  · cases e
 
 /-- The box's reference is the call's at entry, a loan too, -/
 theorem loanB₀ : LoanLive hf s₀ 0x40 Bx :=

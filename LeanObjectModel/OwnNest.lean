@@ -249,11 +249,15 @@ theorem OwnStepM.resume {Q Q' Q'' Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} 
     refine .update (step.mono hQ) ?_ ?_ (fun q => Nat.le_trans (consumed q) (Nat.le_add_right _ _))
       ?_ ?_ rfl idle (keeps.mono (show hf y ≤ σ.calleeHf hf a y from Nat.le_add_right _ _) fun P R hm => ⟨P, List.mem_cons_of_mem _ hm, fun _ h => h⟩)
     · have := consumed y
-      simp only [RunState.resume, RunState.calleeHf] at own ⊢
-      rcases own with h | ⟨size, w, hb, hpos⟩
+      rcases own with own | own | ⟨hr, h0, z, hzy, hz, he⟩
+      rotate_left 2
+      · refine .inr (.inr ⟨hr, h0, z, hzy, ?_, he⟩)
+        rw [CallAccessible.resume]; exact hz
+      all_goals simp only [RunState.resume, RunState.calleeHf] at own ⊢
       · exact .inl (by omega)
-      · by_cases h0 : 0 < hf y
-        · exact .inr ⟨size, w, hb, h0⟩
+      · obtain ⟨size, w, hb, hpos⟩ := own
+        by_cases h0 : 0 < hf y
+        · exact .inr (.inl ⟨size, w, hb, h0⟩)
         · exact .inl (by omega)
     · rw [Accessible.resume, DelAccess.resume]; exact priv
     · funext q; simp only [RunState.resume, mine]; have := consumed q; omega

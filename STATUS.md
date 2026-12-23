@@ -1896,9 +1896,15 @@ and its exit are on main.
     would mark a protected root no segment; `Ref.set` on a multi-threaded ref a
     `RefSwapEffect`, a single-threaded one's a `RefSwapEffect` on its own
     path (`effectST`), lifted when the caller's frame holds the ref
-    (`SwapLiftST`) and rejected by `ILifts` without the store's
-    authority (a ref reached only through an owning path, held by
-    neither, has no lift: REFST-BORROW); the call's own exchange
+    (`SwapLiftST`) and, held by no thread, when an object the call
+    reaches has an owning edge to it (`SwapLiftField`, a ref borrowed
+    from a parent's field, REFST-BORROW), and rejected by `ILifts`
+    without the store's authority (no reference and no owning edge to
+    it); the same borrowed store as another thread's step an
+    `UpdateStep` the merged rely's `recv` rejected (`envUpdate`,
+    `old_recv_fails`), and `OwnFacts.cases` and `OwnFacts.edge_back` in
+    their forms before REFST-BORROW refuted (`not_cases_old`,
+    `not_edge_back_old`); the call's own exchange
     of a ref its caller retains an own step, and the lift's domain
     rejecting one that cuts the caller's only path to a protected object.
     Tests (`tests/LeanObjectModelTests/MarkSpill.lean`): a constructor

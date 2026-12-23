@@ -640,8 +640,9 @@ its count takes (`RefSwapPath`):
   window open on the ref;
 - the single-threaded one, at `0 < rc`, lifted as the call's own in-place
   store into the ref (`RefSwapEffect.ownRefUpd`) when the call or its
-  caller's frame holds the ref (`RefSwapDom`; a ref reached only through
-  an owning path is REFST-BORROW's).
+  caller's frame holds the ref, or, held by neither, an object the call
+  reaches has an owning edge to it (a ref borrowed from a field, `@& Ref`,
+  REFST-BORROW; `RefSwapDom`).
 The ref's header is kept. Its reference to `v'` is the call's to give up,
 and its reference to `v` the call gains (`ObjBody.refs`: none for a null or
 a scalar). Only its extent is written, to bytes that encode it. The call's

@@ -1882,7 +1882,7 @@ theorem bad_update : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀.g sBad.g :
       notD := List.not_mem_nil
       noStale := fun _ => rfl
       consumed_le := fun _ => Nat.zero_le _
-      recv := by decide
+      recv := .inl (by decide)
       view := rfl
       held := rfl
       ledger := rfl

@@ -212,7 +212,7 @@ theorem upd₁ : UpdateStep A Q (fun _ => 0) (fun _ => 0) s₀.g s₁.g 0x300 (E
   notD := List.not_mem_nil
   noStale _ := rfl
   consumed_le _ := Nat.zero_le _
-  recv := by decide
+  recv := .inl (by decide)
   view := rfl
   held := funext fun _ => by simp [s₀, s₁, g₀]
   ledger := rfl
@@ -313,7 +313,7 @@ theorem upd₂ : UpdateStep A Q (single 0x40) (fun _ => 0) s₁.g s₂.g 0x100 (
     by_cases e : q = 0x40
     · subst e; decide
     · simp [single, e]
-  recv := by decide
+  recv := .inl (by decide)
   view := rfl
   held := held₂
   ledger := rfl

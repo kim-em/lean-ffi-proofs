@@ -533,7 +533,7 @@ theorem upd₁ : UpdateStep A Q (fun _ => 0) (fun _ => 0) s₀.g s₁.g 0x300 (E
   notD := List.not_mem_nil
   noStale z := by simp [s₀, g₀, L₀]
   consumed_le _ := Nat.zero_le _
-  recv := by decide
+  recv := .inl (by decide)
   view := rfl
   held := funext fun _ => by simp [s₀, s₁, g₀]
   ledger := rfl
@@ -621,7 +621,7 @@ theorem upd₂ : UpdateStep A Q₀ (fun _ => 0) (fun _ => 0) s₁.g s₂.g 0x200
   notD := List.not_mem_nil
   noStale z := by simp [s₁, g₀, L₀]
   consumed_le _ := Nat.zero_le _
-  recv := by decide
+  recv := .inl (by decide)
   view := rfl
   held := funext fun _ => by simp [s₁, s₂, g₀]
   ledger := rfl
@@ -639,7 +639,7 @@ theorem upd₂ : UpdateStep A Q₀ (fun _ => 0) (fun _ => 0) s₁.g s₂.g 0x200
 single-threaded ref (`Ref.set`, `lean_st_ref_swap`): the ref is outside the own
 steps' `Q₀`, the call's thread's alone. -/
 theorem own₂ {Ψ : RetPolicy} : OwnStepM A Ψ Q₀ Q hf (fun _ => 0) (fun _ => 0) s₁ s₂ :=
-  .update upd₂ (.inr ⟨16, [1], .inl rfl, by decide⟩)
+  .update upd₂ (.inr (.inl ⟨16, [1], .inl rfl, by decide⟩))
     ⟨fun h => accessible_not st₁ h rfl, not_delAccess st₁⟩ (fun _ => Nat.zero_le _) rfl rfl rfl
     (GState.callIdle_nil rfl)
     (upd₂.updateKeeps_of_keepQ rfl (UpdateAct.keepQ_of_refs upd₂.act fun _ hu => absurd hu (Nat.lt_irrefl 0)))

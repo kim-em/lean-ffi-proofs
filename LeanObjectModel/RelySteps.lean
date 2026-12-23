@@ -6289,7 +6289,14 @@ reference to the object beyond them (`recv`: `c y < s.held y`, over the
 global holdings; who may update `y` is the actor's rule, below; a push or store of
 the object into itself spends a second reference, as
 `lean_array_push`'s two owned arguments, aliased, put the count at 2,
-outside the in-place path);
+outside the in-place path) or, for a ref, the step consuming no
+reference to it and another object having an owning edge to it
+(`recv`'s second disjunct, REFST-BORROW: `Ref.set` on a ref borrowed
+from a field, `@& Ref`, of an object the thread holds, the ref's one
+reference that field's, stores in place at a positive count,
+io.cpp:1594-1611; the merged rely omitted this step, its first disjunct
+alone false for every consumption, `SwapLiftField.old_recv_fails`;
+`OtherStepP.update_touches` bounds what such a step touches);
 nothing else of the view, the ledger, the deletions, the tokens or
 the markings changes (an update is no marking's step, `EnvStep.marks_or`);
 its bytes change only in the object's own storage, an object
@@ -6329,7 +6336,8 @@ structure UpdateStep (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s
   notD : y ∉ s.D
   noStale : ∀ z, s.L.count (.stale y z) = 0
   consumed_le : ∀ q, c q ≤ s.held q
-  recv : c y < s.held y
+  recv : c y < s.held y ∨
+    (∃ size w, o.2 = .sealed .ref size w) ∧ c y = 0 ∧ ∃ z, z ≠ y ∧ s.OwnsEdge z y
   view : s'.V = { s.V with heap := s.V.heap.set y o' }
   held : s'.held = fun q => s.held q + p q - c q
   ledger : s'.L = s.L
@@ -16596,7 +16604,9 @@ structure OwnRefUpd (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (hf
     (s s' : RunState) (x : Nat) (o o' : Obj) : Prop where
   step : UpdateStep A Q c p s.g s'.g x o o'
   own : c x < s.mine x ∨
-    ∃ size w, (o.2 = .sealed .ref size w ∨ o.2 = .sealed .thunk size w) ∧ 0 < hf x
+    (∃ size w, (o.2 = .sealed .ref size w ∨ o.2 = .sealed .thunk size w) ∧ 0 < hf x) ∨
+    (∃ size w, o.2 = .sealed .ref size w) ∧ c x = 0 ∧
+      ∃ z, z ≠ x ∧ CallAccessible hf s z ∧ s.g.OwnsEdge z x
   priv : ¬ Accessible hf s x ∧ ¬ DelAccess s x
   consumed : ∀ q, c q ≤ s.mine q
   mine : s'.mine = fun q => s.mine q + p q - c q
@@ -16644,8 +16654,12 @@ call takes it:
 - `update`: an in-place update (`UpdateStep`, the step another thread's
   update is, `EnvStepP.update`) of an object outside `Q`, by the call:
   an exclusive object the call holds beyond what the step consumes
-  (`c y < s.mine y`), or a ref or a thunk the call or its caller holds
-  (`lean_thunk_get` borrows its thunk, `b_lean_obj_arg`); the call's thread's alone (neither `Accessible`
+  (`c y < s.mine y`), a ref or a thunk the call or its caller holds
+  (`lean_thunk_get` borrows its thunk, `b_lean_obj_arg`), or a ref held
+  by neither, none of whose references the step consumes, to which an
+  object the call reaches, other than the ref, has an owning edge (a ref
+  borrowed from a field, `@& Ref`, REFST-BORROW, as `UpdateStep.recv`'s
+  second disjunct admits for another thread); the call's thread's alone (neither `Accessible`
   to the other threads nor reached from the deletions); its exchanged
   references the call's (the new word's consumed, the old word's
   produced); keeping what each level of the policy retains whose frame
@@ -16765,7 +16779,9 @@ inductive OwnStepM (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (hf 
       OwnStepM A Ψ Q Qm hf c p s s'
   | update {s s' : RunState} {y : Nat} {o o' : Obj} (step : UpdateStep A Q c p s.g s'.g y o o')
       (own : c y < s.mine y ∨
-        ∃ size w, (o.2 = .sealed .ref size w ∨ o.2 = .sealed .thunk size w) ∧ 0 < hf y)
+        (∃ size w, (o.2 = .sealed .ref size w ∨ o.2 = .sealed .thunk size w) ∧ 0 < hf y) ∨
+        (∃ size w, o.2 = .sealed .ref size w) ∧ c y = 0 ∧
+          ∃ z, z ≠ y ∧ CallAccessible hf s z ∧ s.g.OwnsEdge z y)
       (priv : ¬ Accessible hf s y ∧ ¬ DelAccess s y)
       (consumed : ∀ q, c q ≤ s.mine q) (mine : s'.mine = fun q => s.mine q + p q - c q)
       (mineTok : s'.mineTok = s.mineTok) (hfTok : s'.hfTok = s.hfTok) (idle : s.g.CallIdle)
@@ -17641,7 +17657,8 @@ structure OwnFacts (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (hf 
   dels : s'.g.dels = s.g.dels
   move : (∃ fresh, RCMove s.g.V.heap s'.g.V.heap fresh) ∨
     (∃ y o o', UpdateStep A Q c p s.g s'.g y o o' ∧ ¬ Accessible hf s y ∧ ¬ DelAccess s y ∧
-      0 < s.mine y + hf y ∧ UpdateKeeps y hf ((Qm, hf) :: Ψ) s.g s'.g) ∨
+      (0 < s.mine y + hf y ∨ ∃ z, z ≠ y ∧ CallAccessible hf s z ∧ s.g.OwnsEdge z y) ∧
+      UpdateKeeps y hf ((Qm, hf) :: Ψ) s.g s'.g) ∨
     ∃ y o b, OwnSlotWrite Q hf c s s' y o b ∧
       ((∃ size w, o.2 = .sealed .thunk size w) ∨
         RefSwapOK Ψ Qm hf c s.g y o b ∧ ∀ op ∈ s.g.pend, op.getWord? y = none)
@@ -17835,8 +17852,15 @@ theorem OwnStepM.facts_or {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : R
           rw [List.count_eq_zero.mpr fun hm => hsrc _ hm rfl]; exact hz
   | @update y o o' hu hown hpriv hcm hm _ hhf hid hkeeps =>
     refine .inl ?_
-    have hpos : 0 < s.mine y + hf y := by
-      rcases hown with h | ⟨_, _, _, h⟩ <;> omega
+    have hpos : 0 < s.mine y + hf y ∨ ∃ z, z ≠ y ∧ CallAccessible hf s z ∧ s.g.OwnsEdge z y := by
+      rcases hown with h | ⟨_, _, _, h⟩ | ⟨-, -, h⟩
+      · exact .inl (by omega)
+      · exact .inl (by omega)
+      · exact .inr h
+    have hroot : CallAccessible hf s y := by
+      rcases hpos with h | ⟨z, -, hz, oz, hoz, hlt⟩
+      · exact .root (.inl h)
+      · exact .edge hz hoz (by omega) trivial
     have hrc := hu.act.rc
     have hgp := hu.guard.ne_zero
     refine { inv := hu.inv hinv, held := hu.held, D := hu.D, dels := hu.dels,
@@ -17858,8 +17882,7 @@ theorem OwnStepM.facts_or {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : R
       · subst e; rw [hu.obj] at hx; cases hx
       · rw [hu.heap_ne e, hx] at hx'; cases hx'
     · exact hu.heap_ne fun e => hu.notQ (e ▸ hq)
-    · have hroot : CallAccessible hf s y := .root (.inl hpos)
-      rcases hx with hx | hx
+    · rcases hx with hx | hx
       · by_cases e : x = y
         · subst e; exact .inr hroot
         · exact absurd (hu.heap_ne e) hx
@@ -17870,13 +17893,18 @@ theorem OwnStepM.facts_or {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : R
 allocator step does (an `RCMove`: its body kept, its count moved as
 `MtMove`, a persistent count kept), or, an in-place update's object,
 outside `Q`, off the deletion list, with no `stale` slot, the call's
-thread's alone, its count kept and positive, gaining only references the
-step consumes. -/
+thread's alone, held by the call or its caller's frame or, a ref borrowed
+from a field (REFST-BORROW), the target of an owning edge from another
+object the call reaches, its count kept and positive, gaining only
+references the step consumes. Before REFST-BORROW the update arm asked
+`0 < s.mine x + hf x` alone; the borrowed store refutes that form
+(`SwapLiftField.not_cases_old`). -/
 theorem OwnFacts.cases {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (hF : OwnFacts A Ψ Q Qm hf c p s s') {x : Nat} {o o' : Obj} (ho : s.g.V.heap x = some o)
     (ho' : s'.g.V.heap x = some o') :
     (o' = ({ o.1 with rc := o'.1.rc }, o.2) ∧ MtMove o.1.rc o'.1.rc ∧ (o.1.rc = 0 → o'.1.rc = 0)) ∨
-      (¬ Q x ∧ x ∉ s.g.D ∧ ¬ Accessible hf s x ∧ ¬ DelAccess s x ∧ 0 < s.mine x + hf x ∧
+      (¬ Q x ∧ x ∉ s.g.D ∧ ¬ Accessible hf s x ∧ ¬ DelAccess s x ∧
+        (0 < s.mine x + hf x ∨ ∃ z, z ≠ x ∧ CallAccessible hf s z ∧ s.g.OwnsEdge z x) ∧
         o'.1.rc = o.1.rc ∧ isUnshared o.1.rc = true ∧ (∀ z, s.g.L.count (.stale x z) = 0) ∧
         ∀ z, o'.2.refs.count z ≤ o.2.refs.count z + c z) ∨
       (o' = (o.1, o'.2) ∧ OwnSlotWrite Q hf c s s' x o o'.2) := by
@@ -17985,12 +18013,18 @@ theorem OwnFacts.persist {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : Ru
 
 /-- An owning edge after an own step, from an object allocated before
 it, was one before it, or is one the in-place update stored, or the
-shared thunk's or ref's write, to a reference the step consumed. -/
+shared thunk's or ref's write, to a reference the step consumed. The
+in-place update's object is held by the call or its caller's frame or,
+a ref borrowed from a field (REFST-BORROW), the target of an owning edge
+from another object the call reaches; before REFST-BORROW the arm asked
+`0 < s.mine y + hf y` alone, a form the borrowed store refutes
+(`SwapLiftField.not_edge_back_old`). -/
 theorem OwnFacts.edge_back {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (hF : OwnFacts A Ψ Q Qm hf c p s s') {y z : Nat} {o o' : Obj} (ho : s.g.V.heap y = some o)
     (ho' : s'.g.V.heap y = some o') (hlt : s'.g.L.count (.stale y z) < o'.2.refs.count z) :
     s.g.L.count (.stale y z) < o.2.refs.count z ∨
-      (0 < c z ∧ ¬ Accessible hf s y ∧ ¬ DelAccess s y ∧ 0 < s.mine y + hf y) ∨
+      (0 < c z ∧ ¬ Accessible hf s y ∧ ¬ DelAccess s y ∧
+        (0 < s.mine y + hf y ∨ ∃ z', z' ≠ y ∧ CallAccessible hf s z' ∧ s.g.OwnsEdge z' y)) ∨
       (0 < c z ∧ ∃ b, OwnSlotWrite Q hf c s s' y o b) := by
   have hst := (hF.ledger fun _ => False).stale (H' := s'.g.V.heap) (y := y) (by rw [ho']; rfl) z
   rcases hF.cases ho ho' with ⟨e, -⟩ | ⟨-, -, hna, hnd, hpos, -, -, h0, hle⟩ |
@@ -18161,6 +18195,70 @@ theorem OtherStep.notHeld_heap {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' :
     (h : OtherStep A Ψ Q hf c p s s') (x : Nat) (o : Obj) (ho : s.g.V.heap x = some o)
     (hu : isUnshared o.1.rc = true) (hx : s'.g.V.heap x ≠ s.g.V.heap x) : s.mine x + hf x = 0 :=
   OtherStepP.notHeld_heap (Pw := fun _ => False) h x o ho hu hx
+
+/-- Every deletion step changes the deletion runs: a start adds one, a
+finish removes one, and every other step changes its run's active
+object, worklist or release in flight. -/
+theorem DelStep.dels_ne {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') : s'.dels ≠ s.dels := by
+  intro e
+  have hset : ∀ {i : Nat} {r r' : DelRun}, s.dels[i]? = some r → s'.dels = s.dels.set i r' → r' = r := by
+    intro i r r' hi he
+    have h1 : i < s.dels.length := by
+      rcases List.getElem?_eq_some_iff.mp hi with ⟨h, -⟩; exact h
+    have := congrArg (·[i]?) (he.symm.trans e)
+    simp only [List.getElem?_set_self h1, hi, Option.some.injEq] at this
+    exact this
+  cases h
+  case start => exact List.cons_ne_self _ _ (‹s'.dels = _ :: s.dels›.symm.trans e)
+  case finish i hi _ _ _ _ _ hd _ =>
+    have h1 : i < s.dels.length := by
+      rcases List.getElem?_eq_some_iff.mp hi with ⟨h, -⟩; exact h
+    have := congrArg List.length (hd.symm.trans e)
+    rw [List.length_eraseIdx_of_lt h1] at this; omega
+  all_goals
+    have h0 := hset ‹s.dels[_]? = some _› ‹s'.dels = s.dels.set _ _›
+    have h2 := congrArg DelRun.rel h0
+    have h3 := congrArg DelRun.active h0
+    first
+      | (simp only at h3; rw [‹DelRun.active _ = none›] at h3; cases h3)
+      | simp_all
+
+/-- **Another thread's in-place update touches only what the other
+threads reach, and no unshared object the call or its caller holds**
+(REFST-BORROW): each object an other threads' step that is an
+`UpdateStep` changes was absent before it or is reached through
+references the other threads use (`OtherAccessible`), and, unshared, is
+held by neither the call nor its caller. The rely's own clauses
+(`OtherStepP.access`, `OtherStepP.notHeld`) bound every update, the
+borrowed one `UpdateStep.recv`'s second disjunct admits included (an
+owning edge to a ref none of whose references the step consumes): the
+deletion, marking, cleanup and in-flight alternatives of `access` are
+excluded, since an update keeps the deletion runs, the markings and the
+operations in flight. So the widening of `recv` is invisible to the call:
+what such a step may touch is what the call's results already allow
+another thread's step to touch. -/
+theorem OtherStepP.update_touches {Pw Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    {y : Nat} {o o' : Obj} (h : OtherStepP A Ψ Q Pw hf c p s s')
+    (hu : UpdateStep A Q' c p s.g s'.g y o o') {x : Nat} (hx : s.g.Changed s'.g x) :
+    (s.g.V.heap x = none ∨ OtherAccessible hf s x) ∧
+      ∀ ox, s.g.V.heap x = some ox → isUnshared ox.1.rc = true → s.mine x + hf x = 0 := by
+  refine ⟨?_, fun ox hox hun => h.notHeld x ox hox hun hx⟩
+  rcases h.access x (.inl hx) with h0 | h1 | ⟨hd, -⟩ | ⟨hm, -⟩ | ⟨hm, -⟩ | ⟨-, op, -, hne, -⟩
+  · exact .inl h0
+  · exact .inr h1
+  · exact absurd hu.dels hd.dels_ne
+  · exact absurd hu.marks hm.marks_ne
+  · exact absurd hu.marks hm.marks_ne
+  · exact absurd (by rw [hu.pend]) hne
+
+/-- `OtherStepP.update_touches` at the updated object: it is reached
+through references the other threads use. -/
+theorem OtherStepP.update_target {Pw Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    {y : Nat} {o o' : Obj} (h : OtherStepP A Ψ Q Pw hf c p s s')
+    (hu : UpdateStep A Q' c p s.g s'.g y o o') (hy : s.g.Changed s'.g y) :
+    OtherAccessible hf s y ∧ (isUnshared o.1.rc = true → s.mine y + hf y = 0) := by
+  obtain ⟨h1, h2⟩ := h.update_touches hu hy
+  exact ⟨h1.resolve_left (by rw [hu.obj]; exact Option.some_ne_none _), h2 o hu.obj⟩
 
 /-- **Another thread's step keeps what the call or its caller holds of an
 unshared object**: its heap entry and every byte of its storage
