@@ -1826,23 +1826,24 @@ theorem StepFrameCut.trans {X : Nat → Prop} {F : CallFrame} {s₁ s₂ s₃ : 
     obtain ⟨o₂, h₂', ht₂⟩ := h₂.tracked c o ((ProtectedCut.of_shape h₁.shape).mpr hc) ho ht
     exact h₁.tracked c o₂ hc h₂' ht₂
 
-/-- **An exchange of a ref of the cut keeps the cut frame**, whatever the
+/-- **An exchange keeps the cut frame when the cut holds the ref if the
+caller's references reach it without passing the cut**, whatever the
 ref: objects off the cut are not the ref and are unchanged; the ref keeps
 its ref shape, its block and its header, whose bytes after its count it
 rewrites with their own values (its encoding before and after); only its
 extent is written, which the other objects and the reserved blocks
 avoid. -/
-theorem CallInv.refSwap_cut {X : Nat → Prop} {F : CallFrame} {G : Nat → Prop} {s t : CallState}
-    {k : RefOp} {x : Nat} (hI : CallInv A F G s) (he : RefSwapEffect A G k s x t) (hXx : X x) :
-    StepFrameCut X F s t := by
+theorem CallInv.refSwap_cut_of {X : Nat → Prop} {F : CallFrame} {G : Nat → Prop}
+    {s t : CallState} {k : RefOp} {x : Nat} (hI : CallInv A F G s) (he : RefSwapEffect A G k s x t)
+    (hXx : ProtectedCut X F s.view.heap x → X x) : StepFrameCut X F s t := by
   obtain ⟨⟨hdr, body⟩, size, v, v', rd', -, ha, hb, -, -, -, hw, ho', rfl⟩ := he
   simp only at hb; subst hb
   have hH' : ∀ c, s.view.heap.set x (hdr, .sealed .ref size [v']) c =
       if c = x then some (hdr, .sealed .ref size [v']) else s.view.heap c := fun _ => rfl
   have h8 := hI.extent_ge
-  refine ⟨fun c _ hn => ?_, fun c _ hXc => ?_, fun y hy => ?_, fun _ _ _ h => h,
+  refine ⟨fun c hc hn => ?_, fun c _ hXc => ?_, fun y hy => ?_, fun _ _ _ h => h,
     fun c o'' _ ho'' ht => ?_⟩
-  · have hca : c ≠ x := fun e => hn (e ▸ hXx)
+  · have hca : c ≠ x := fun e => by subst e; exact hn (hXx hc)
     unfold SameShape; simp [hH', hca]
   · by_cases hca : c = x
     · subst hca
@@ -1850,14 +1851,14 @@ theorem CallInv.refSwap_cut {X : Nat → Prop} {F : CallFrame} {G : Nat → Prop
     · exact .inl (by unfold SameShape; simp [hH', hca])
   · show rd' y = s.bytes y
     have hxe := h8 x _ ha
-    rcases hy with ⟨b, hb, h1, h2⟩ | ⟨c, o, -, ho, hy⟩
+    rcases hy with ⟨b, hb, h1, h2⟩ | ⟨c, o, hcP, ho, hy⟩
     · refine hw y ?_
       rcases hI.reserved_apart hb ha with h | h <;> omega
     · by_cases hca : c = x
       · subst hca
         rw [ha] at ho; cases ho
         rcases hy with ⟨hn, -, -⟩ | ⟨-, h1, h2⟩
-        · exact absurd hXx hn
+        · exact absurd (hXx hcP) hn
         have hold := (hI.wf.1.1 c _ ha).2.2.1
         have hnew := ho'.2.2.1
         have hl : y - c < (hdrBytes hdr).length := by
@@ -1878,6 +1879,13 @@ theorem CallInv.refSwap_cut {X : Nat → Prop} {F : CallFrame} {G : Nat → Prop
       exact ⟨_, ha, ht⟩
     · dsimp only at ho''; rw [hH'] at ho''; simp only [hca, ite_false] at ho''
       exact ⟨o'', ho'', ht⟩
+
+/-- **An exchange of a ref of the cut keeps the cut frame**, whatever the
+ref (`CallInv.refSwap_cut_of`). -/
+theorem CallInv.refSwap_cut {X : Nat → Prop} {F : CallFrame} {G : Nat → Prop} {s t : CallState}
+    {k : RefOp} {x : Nat} (hI : CallInv A F G s) (he : RefSwapEffect A G k s x t) (hXx : X x) :
+    StepFrameCut X F s t :=
+  hI.refSwap_cut_of he fun _ => hXx
 
 /-- **The view and bytes a sequential run of events with ref exchanges
 leads to, and each of its states, keep the invariant and the caller's

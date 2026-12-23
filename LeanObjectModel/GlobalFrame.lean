@@ -2178,7 +2178,7 @@ nested call allocated after `V₀`, say: a ref the run exchanges that is
 in the slice was a ref at `V₀`, since the slice off the cut kept its
 shapes. Each operation and mark keeps the run's frame, which holds the
 slice; each exchange by `RefSwapEffect.heapFrameCut`. -/
-theorem IRun.heapFrameCut_from {G₀ : Nat → Prop} {X P₀ : Nat → Prop} {resv₀ : List (Nat × Nat)}
+theorem IRun.globalFrame_cutFrom {G₀ : Nat → Prop} {X P₀ : Nat → Prop} {resv₀ : List (Nat × Nat)}
     {V₀ : AllocView} {rd₀ : ByteReader} {s t : CallState} {evs : List CallEvent}
     (hr : IRun E G₀ s evs t) (hG₀ : ∀ g, G₀ g → R g) (hres : ∀ b ∈ resv₀, b ∈ resv)
     (hprot : ∀ H, (∀ c, P₀ c → ¬ X c → SameShape V₀.heap H c) → ∀ c, P₀ c → GlobalProtected ext L H c)
@@ -2239,6 +2239,60 @@ theorem IRun.heapFrameCut_from {G₀ : Nat → Prop} {X P₀ : Nat → Prop} {re
     refine ⟨hf, fun u hu => ?_⟩
     rcases List.mem_cons.mp hu with rfl | hu
     · exact hpre.trans hf₁
+    · exact hall u hu
+
+/-- **A run keeps the cut frame of the caller's references from an
+earlier state** (the fixed-entry cut induction, `IRun.seqSummary_cut`
+carried from `s₀`): with the cut frame from `s₀` to the run's start, the
+run keeps it when the cut holds every ref the caller's references reach
+at `s₀` without passing it (`hX`). The cut need not hold the run's other
+exchanged refs: a ref the run exchanges that those references reach was
+a ref at `s₀`, the objects they reach off the cut having kept their
+shapes. -/
+theorem IRun.seqSummary_cutFrom {F : CallFrame} {G : Nat → Prop} {X : Nat → Prop}
+    {s₀ s t : CallState} {evs : List CallEvent} (h : IRun E G s evs t)
+    (hX : ∀ x, ProtectedCut X F s₀.view.heap x → IsRefAt s₀.view.heap x → X x) :
+    CallInv A F G s → CallEvent.SeqX s evs → StepFrameCut X F s₀ s →
+      CallInv A F G t ∧ StepFrameCut X F s₀ t ∧
+        ∀ u ∈ CallEvent.states s evs, CallInv A F G u ∧ StepFrameCut X F s₀ u := by
+  induction h with
+  | nil => exact fun hI _ hpre => ⟨hI, hpre, fun _ h => nomatch h⟩
+  | own hst _ ih =>
+    intro hI hs hpre
+    obtain ⟨hI₂, hf₁⟩ := hst.inv hI
+    have hc₁ := hpre.trans (hf₁.cut (X := X) hI.extent_ge)
+    obtain ⟨hI₃, hf₂, hall⟩ := ih hI₂ hs hc₁
+    refine ⟨hI₃, hf₂, fun u hu => ?_⟩
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact ⟨hI₂, hc₁⟩
+    · exact hall u hu
+  | env _ _ => exact fun _ hs => hs.elim
+  | mark _ _ _ _ _ _ ih =>
+    intro hI hs hpre
+    obtain ⟨hm, hs'⟩ := hs
+    obtain ⟨hI₂, hf₁⟩ := hI.markMt hm
+    have hc₁ := hpre.trans (hf₁.cut (X := X) hI.extent_ge)
+    obtain ⟨hI₃, hf₂, hall⟩ := ih hI₂ hs' hc₁
+    refine ⟨hI₃, hf₂, fun u hu => ?_⟩
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact ⟨hI₂, hc₁⟩
+    · exact hall u hu
+  | @refSwap s₁ t₁ u₁ k x evs₁ hsw _ ih =>
+    intro hI hs hpre
+    have hxX : ProtectedCut X F s₁.view.heap x → X x := fun hp =>
+      Classical.byContradiction fun hn => by
+        have hp₀ := (ProtectedCut.of_shape hpre.shape).mp hp
+        obtain ⟨o, size, v, v', rd', -, ho, hb, -⟩ := hsw
+        obtain ⟨hd, bd⟩ := o
+        simp only at hb; subst hb
+        obtain ⟨hd₀, ho₀, -, -⟩ := SameShape.some (hpre.shape x hp₀ hn).symm ho
+        exact hn (hX x hp₀ ⟨hd₀, size, v, ho₀⟩)
+    have hI₂ := hI.refSwap_inv hsw
+    have hc₁ := hpre.trans (hI.refSwap_cut_of hsw hxX)
+    obtain ⟨hI₃, hf₂, hall⟩ := ih hI₂ hs hc₁
+    refine ⟨hI₃, hf₂, fun u hu => ?_⟩
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact ⟨hI₂, hc₁⟩
     · exact hall u hu
 
 /-- **A return of a sequential call with ref exchanges keeps the caller's
