@@ -4304,6 +4304,16 @@ and its exit are on main.
   every real run of a call that increments a shared count; milestone 5
   is not complete until they hold over the split runs (OPSPLIT 3,
   part 2's `GRunS`).
+- COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
+  steps change no single-threaded object of the caller's protected set
+  (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a
+  protected single-threaded source (`lean_copy_expand_array`'s shared
+  path, object.cpp:2424-2446, which drops the source after the loop) is
+  not a run of `GRun` or `GRunS`; the sequential call rules
+  (`CallRules.lean`) cover it, and they take the element's increment
+  whole (`CallStep`, `IRun`'s own step). With an element at a shared,
+  unfrozen count they miss its stale pass, as the lift and run families
+  do: OP3-LIFT carries the sequential contracts to split increments too.
 
 - `RCSoundMT`, the domain of a drop, assumes no reference is in flight
   between threads on the objects it bounds. The global invariant
