@@ -3267,15 +3267,28 @@ and its exit are on main.
     whose start writes it again, and the run does: `GRunS.SeqT`
     (`GRunS.Seq` with `GRunS.AdoptTie`) asks the call's next own step
     after such an adoption to start a writer there of the word's size
-    (`lean_mk_array` and `lean_copy_expand_array` run their loop after
-    `lean_alloc_array` with no other code of the call between,
-    object.cpp:2401-2445), with only other threads' steps between.
-    `GRunS.Seq` is the documented over-approximation, admitting an
-    adoption at capacity 1 with its word at 1 and then a copy of an empty
-    array, of size 0, into it (`OP3Writers.seqT_wrong_size`), and `SeqT` the faithful sequencing;
+    (the model keeps the block raw through the call's header writes
+    after `lean_alloc_array`, a copy's linearity mark at object.cpp:2431,
+    and adopts it just before the start, so the two are the call's
+    consecutive own steps: `lean_mk_array`, object.cpp:2402-2422;
+    `lean_copy_expand_array`, object.cpp:2424-2446), with only other
+    threads' steps between, and each own step starting a writer of a
+    size above 0 to find its size word already at that size
+    (`GState.StartsSized`): every writer's array is born with its size
+    (`lean_alloc_array` writes `m_size` as it allocates, lean.h:1050;
+    `lean_mk_array` allocates at object.cpp:2410, `lean_copy_expand_array`
+    at 2430, reached from `lean_array_push` and
+    `lean_ensure_exclusive_array`; no path adopts at size 0 and writes a
+    nonzero size later). `GRunS.Seq` is the documented
+    over-approximation, admitting an adoption at capacity 1 with its word
+    at 1 and then a copy of an empty array, of size 0, into it
+    (`OP3Writers.seqT_wrong_size`), and an encoded adoption, its word 0,
+    then a fill of size 1 whose start writes the word
+    (`OP3Writers.reuse_not_seqT`); its correspondence to the legacy run
+    (`GRunS.legacy`) stays on `Seq`, and `SeqT` is the faithful sequencing;
     every theorem about `Seq` applies to a `SeqT` run
     (`GRunS.SeqT.toSeq`). A copy's destination marked linear
-    (`lean_array_mark_linear_core`, object.cpp:2430) is kept raw through
+    (`lean_array_mark_linear_core`, object.cpp:2431) is kept raw through
     its header, size and mark writes and adopted with its mark just
     before the start (`AllocStep.init`, `AllocHeader`);
     the discipline is kept through it
@@ -4432,16 +4445,25 @@ and its exit are on main.
   start, `PendStepX.start`, or its adoption, `OwnStepS.alloc`'s widened
   `reads`), so OP3-LIFT needs a `Laid` form that exempts them.
   OP3-LIFT consumes the faithful sequencing `GRunS.SeqT` (its
-  `GRunS.AdoptTie`: a sized adoption's next own step starts its writer),
-  discharges that tie at a completed call's boundary (a run's prefix may
-  end between the adoption and the start; a completed call's may not), and
-  carries it across any cut between the adoption and the start.
+  `GRunS.AdoptTie`: a sized adoption's next own step starts its writer,
+  and a writer of a size above 0 starts on a sized adoption), discharges
+  that tie at a completed call's boundary (a run's prefix may end between
+  the adoption and the start; a completed call's may not), and carries it
+  across any cut between the adoption and the start. The adoption shape it
+  must produce for each of the call's split copies and fills of size `n`
+  above 0: the block kept raw through `lean_alloc_array`'s header and
+  size writes and a copy's linearity mark (`AllocStep.init`), then
+  adopted by `OwnStepS.alloc`'s widened `reads` as an empty array with its
+  size word at `n` (`GState.AdoptsAhead`), the writer's start its next own
+  step; at size 0, an encoded empty array (`ObjAt`, its word 0).
 - OP3-OWN-CHECK-TIE is closed by `GRunS.SeqT` (`GRunS.lean`): the tie
   spans two own steps, so it is the run's, stated as a new trusted
   witness beside `GRunS.Seq`, which stays as merged, so no merged
   theorem with a `Seq` premise is weakened. The tests are
   `OP3Writers.seqT_sized_run`, `seqT_sized_env`, `seqT_sized_prefix`,
-  `seqT_sized_no_start`, `seqT_wrong_size` and `adopts_ahead_unsized`.
+  `seqT_sized_no_start`, `seqT_wrong_size`, `reuse_not_seqT`,
+  `reuse_run_sized`, `adopts_ahead_unsized`, `nextOwn_post` and
+  `nextOwn_not_pre`.
 - OP3-CHECK-ASSOC (conditional; owner: Interference, the OPSPLIT 3 owner): the split relation
   does not tie another thread's checked landing to the test that opened
   its record (`EnvStepX.land`, `WriterLand`: a `.staleCheck t a` names no

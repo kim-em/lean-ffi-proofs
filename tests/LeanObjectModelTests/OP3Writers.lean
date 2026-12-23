@@ -1776,6 +1776,14 @@ theorem tie_start :
   ⟨by simp [GState.writers, sE₀S, sE₀, gE₀], Wf, by simp [GState.writers, sE₁, gE₁, PendingOp.writer?],
     rfl, rfl, rfl⟩
 
+/-- No writer is in flight after the sized adoption. -/
+theorem writers_sE₀ : sE₀S.g.writers = [] := by simp [GState.writers, sE₀S, sE₀, gE₀]
+
+/-- **The fill's start is sized**: its size word already reads 1. -/
+theorem startsS : sE₀S.g.StartsSized sE₁.g := fun w hw _ _ => by
+  obtain rfl : w = Wf := by simpa [GState.writers, sE₁, gE₁, PendingOp.writer?] using hw
+  decide
+
 /-- The trace of the sized adoption and the fill's start. -/
 def trS : List RunStep :=
   [⟨true, fun q => R₀.2.refs.count q, single 0x100, sE₀S⟩, ⟨true, fun _ => 0, fun _ => 0, sE₁⟩]
@@ -1783,7 +1791,8 @@ def trS : List RunStep :=
 /-- **The sized adoption, then the start, is a `SeqT` run.** -/
 theorem seqT_sized_run {Ψ : RetPolicy} {Qm P : Nat → Prop} :
     GRunS.SeqT A Ψ (fun _ => False) Qm P 1 (fun _ => 0) [] sU₄S trS := by
-  refine ⟨?_, (⟨fun _ x n h => ?_, fun _ _ _ h => absurd rfl h.heap_ne, trivial⟩ : _ ∧ _ ∧ True)⟩
+  refine ⟨?_, .own (fun x n h => ?_) (.of_nil writers_sE₀)
+    (.own (fun x n h => absurd h (.of_heap rfl x n)) startsS trivial)⟩
   · refine .own own_adopt_sized (fun a h => absurd h (noCheck _ (by simp [sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀]) a))
       (fun ⟨_, hw, _⟩ => by simp [GState.writers, sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀] at hw)
       (fun ⟨_, hw, _⟩ => by simp [GState.writers, sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀] at hw) ?_
@@ -1803,7 +1812,7 @@ theorem seqT_sized_prefix {Ψ : RetPolicy} {Qm P : Nat → Prop} :
   ⟨.own own_adopt_sized (fun a h => absurd h (noCheck _ (by simp [sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀]) a))
       (fun ⟨_, hw, _⟩ => by simp [GState.writers, sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀] at hw)
       (fun ⟨_, hw, _⟩ => by simp [GState.writers, sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀] at hw) (.done _ _),
-    (⟨fun _ _ _ _ => trivial, trivial⟩ : _ ∧ True)⟩
+    .own (fun _ _ _ => trivial) (.of_nil writers_sE₀) trivial⟩
 
 /-- **An own step after the sized adoption starting no writer at its
 address breaks the tie**, whatever the step and the rest of the run. -/
@@ -1814,9 +1823,9 @@ theorem seqT_sized_no_start {Ψ : RetPolicy} {Qm P : Nat → Prop} {c p : Nat �
   fun ⟨_, tie⟩ => by
     obtain ⟨b, c', p', s'⟩ := st
     cases hown
-    have tie' : _ ∧ _ := tie
     have h : 0x100 ∉ sE₀S.g.writers.map (·.dst) ∧
-        ∃ w ∈ s'.g.writers, w.dst = 0x100 ∧ w.cursor = 0 ∧ w.size = 1 := tie'.1 rfl 0x100 1 adoptsS
+        ∃ w ∈ s'.g.writers, w.dst = 0x100 ∧ w.cursor = 0 ∧ w.size = 1 :=
+      ((GRunS.AdoptTie.cons_iff.mp tie).1 rfl).1 0x100 1 adoptsS
     obtain ⟨-, w, hw', hd, -⟩ := h
     exact hw w hw' hd
 
@@ -1869,8 +1878,8 @@ theorem seqT_sized_env {Ψ : RetPolicy} {Qm P : Nat → Prop} :
     GRunS.SeqT A Ψ (fun _ => False) Qm P 1 (fun _ => 0) [] sU₄S
       [⟨true, fun q => R₀.2.refs.count q, single 0x100, sE₀S⟩, ⟨false, fun _ => 0, fun _ => 0, sE₀S⟩,
        ⟨true, fun _ => 0, fun _ => 0, sE₁⟩] := by
-  refine ⟨?_, And.intro (fun _ x n h => ?_)
-    (And.intro (fun h => nomatch h) (And.intro (fun _ _ _ h => absurd rfl h.heap_ne) trivial))⟩
+  refine ⟨?_, .own (fun x n h => ?_) (.of_nil writers_sE₀)
+    (.env (.own (fun x n h => absurd h (.of_heap rfl x n)) startsS trivial))⟩
   · refine .own own_adopt_sized (fun a h => absurd h (noCheck _ (by simp [sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀]) a))
       (fun ⟨_, hw, _⟩ => by simp [GState.writers, sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀] at hw)
       (fun ⟨_, hw, _⟩ => by simp [GState.writers, sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀] at hw) ?_
@@ -1991,12 +2000,157 @@ theorem seqT_wrong_size {Ψ : RetPolicy} {Qm P : Nat → Prop} :
       (fun a h => absurd h (noCheck _ (by simp [sE₀C, sE₀S, sE₀, gE₀]) a))
       (fun ⟨_, hw, _⟩ => by simp [GState.writers, sE₀C, sE₀S, sE₀, gE₀] at hw)
       (fun ⟨_, hw, _⟩ => by simp [GState.writers, sE₀C, sE₀S, sE₀, gE₀] at hw) (.done _ _)
-  · have tie' : _ ∧ _ := tie
-    have h : 0x100 ∉ sE₀C.g.writers.map (·.dst) ∧
-        ∃ w ∈ sU₀.g.writers, w.dst = 0x100 ∧ w.cursor = 0 ∧ w.size = 1 := tie'.1 rfl 0x100 1 adoptsS
+  · have h : 0x100 ∉ sE₀C.g.writers.map (·.dst) ∧
+        ∃ w ∈ sU₀.g.writers, w.dst = 0x100 ∧ w.cursor = 0 ∧ w.size = 1 :=
+      ((GRunS.AdoptTie.cons_iff.mp tie).1 rfl).1 0x100 1 adoptsS
     obtain ⟨-, w, hw, -, -, hs⟩ := h
     obtain rfl : w = Wo := by simpa [GState.writers, sU₀, gU₀, PendingOp.writer?] using hw
     exact absurd hs (by decide)
+
+/-! #### The lookahead from another thread's step's state
+
+`RunStep.NextOwn` asks its predicate of the state the call's next own
+step starts from, the last other thread's step's post-state: here `sE₁`
+(a writer in flight), not the state before it, `sE₀` (none). -/
+
+theorem nextOwn_post :
+    RunStep.NextOwn (fun t _ => t.g.writers = [Wf]) sE₀
+      [⟨false, fun _ => 0, fun _ => 0, sE₁⟩, ⟨true, fun _ => 0, fun _ => 0, sE₂⟩] := by
+  show sE₁.g.writers = [Wf]
+  decide
+
+theorem nextOwn_not_pre :
+    ¬ RunStep.NextOwn (fun t _ => t.g.writers = []) sE₀
+      [⟨false, fun _ => 0, fun _ => 0, sE₁⟩, ⟨true, fun _ => 0, fun _ => 0, sE₂⟩] := fun h => by
+  have h' : sE₁.g.writers = [] := h
+  exact absurd h' (by decide)
+
+/-! #### The reuse run, faithfully
+
+The reuse run's fill starts from the encoded adoption, its word 0, the
+start writing the word (`reuse_run`): a `GRunS.Seq` run, not a `SeqT` one
+(`reuse_not_seqT`), since `lean_mk_array`'s array is born with its size
+(`lean_alloc_array(1, 1)`, object.cpp:2410, lean.h:1050). With the call's
+allocation writing the size word into the raw block and the adoption
+taking it ahead (`own_adopt_sized`), the same run is a `SeqT` one
+(`reuse_run_sized`). -/
+
+/-- The trace of the reuse run. -/
+def trU : List RunStep :=
+  [⟨false, fun _ => 0, fun _ => 0, sU₁⟩,
+   ⟨false, single 0x100, fun q => R₀.2.refs.count q, sU₂⟩,
+   ⟨false, fun _ => 0, fun _ => 0, sU₃⟩,
+   ⟨true, fun _ => 0, fun _ => 0, sU₄⟩,
+   ⟨true, fun q => R₀.2.refs.count q, single 0x100, sE₀⟩,
+   ⟨true, fun _ => 0, fun _ => 0, sE₁⟩,
+   ⟨true, fun q => if Wf.movesIn 0x300 && q == 0x300 then 1 else 0, fun _ => 0, sE₂⟩,
+   ⟨true, fun _ => 0, fun _ => 0, sE₃⟩]
+
+/-- **The reuse run is a `Seq` run, not a `SeqT` one**: its fill of size
+1 starts at a size word of 0. -/
+theorem reuse_not_seqT {Ψ : RetPolicy} {Qm P : Nat → Prop} :
+    GRunS.Seq A Ψ (fun _ => False) Qm P 1 (fun _ => 0) [] sU₀ trU ∧
+      ¬ GRunS.SeqT A Ψ (fun _ => False) Qm P 1 (fun _ => 0) [] sU₀ trU := by
+  refine ⟨reuse_run, fun ⟨_, tie⟩ => ?_⟩
+  have h₅ := (GRunS.AdoptTie.cons_iff.mp (GRunS.AdoptTie.cons_iff.mp (GRunS.AdoptTie.cons_iff.mp
+    (GRunS.AdoptTie.cons_iff.mp (GRunS.AdoptTie.cons_iff.mp tie).2).2).2).2).2
+  have hs := ((GRunS.AdoptTie.cons_iff.mp h₅).1 rfl).2 Wf
+    (by simp [GState.writers, sE₁, gE₁, PendingOp.writer?]) (by simp [GState.writers, sE₀, gE₀])
+    (by decide)
+  have := WordAt.unique hs (show WordAt sE₀.g.rd (0x100 + Layout.offSize) 0 by decide)
+    (by decide) (by decide)
+  exact absurd this (by decide)
+
+/-- The call's allocation writing the size word into the raw block. -/
+theorem allocUS : AllocStep A (fun _ => 0) (fun _ => 0) gU₃ sU₄S.g :=
+  .alloc (p := 0x100) (n := 32) (by decide) (by decide)
+    ⟨fun a o h => by
+        change (if a = 0x100 then none else LeanHeap.ofList lE a) = some o at h
+        split at h
+        · cases h
+        · rename_i ha
+          exact (by decide : ∀ p ∈ lE, p.1 ≠ 0x100 → 0x100 + 32 ≤ p.1 ∨ p.1 + p.2.extent ≤ 0x100)
+            _ (mem_of_lookup h) ha,
+      fun b hb => by simp [gU₃, gU₂, gE₀, VE, AllocView.retire] at hb,
+      fun b hb => (by decide : ∀ b ∈ gU₃.V.blocks, 0x100 + 32 ≤ b.1 ∨ b.1 + b.2 ≤ 0x100) b hb⟩
+    rfl
+    (fun x hx => by
+      show rdE₁ x = readerOf lE x
+      unfold rdE₁
+      rw [ite_eq_right (by omega)])
+    rfl rfl rfl rfl rfl rfl (by unfold Packable; decide) (by decide)
+
+/-- **The call's allocation, its size word written.** -/
+theorem own_allocS {Ψ : RetPolicy} {Qm : Nat → Prop} {cw : Nat → Prop} [DecidablePred cw] :
+    OwnStepS A Ψ (fun _ => False) Qm 1 cw (fun _ => 0) (fun _ => 0) (fun _ => 0) sU₃ sU₄S :=
+  .alloc allocUS (fun _ => Nat.zero_le _) (funext fun _ => rfl)
+    (fun b hb => absurd hb (by
+      rw [show sU₃.g.raw ++ sU₃.g.resv = [] by decide]; exact List.not_mem_nil)) rfl rfl
+    (fun x o h h' => by
+      change gU₃.V.heap x = some o at h'
+      change gU₃.V.heap x = none at h
+      rw [h] at h'; cases h')
+    (fun _ _ h => h.elim) rfl (GState.callIdle_nil rfl) rfl
+
+/-- No adoption at the store: the array's body gains its slot. -/
+theorem store_no_adopt (x n : Nat) : ¬ sE₁.g.AdoptsAhead sE₂.g x n := fun h => by
+  obtain ⟨h0, ⟨_, _, h1, -⟩, -⟩ := h
+  change (if x = 0x100 then some (R₀.1, ObjBody.array 1 ([] ++ [0x300])) else VE.heap x) = _ at h1
+  change VE.heap x = none at h0
+  split at h1
+  · simp at h1
+  · rw [h0] at h1; cases h1
+
+/-- **The reuse run, its size word written at the allocation, is a
+`SeqT` run.** -/
+theorem reuse_run_sized {Ψ : RetPolicy} {Qm P : Nat → Prop} :
+    GRunS.SeqT A Ψ (fun _ => False) Qm P 1 (fun _ => 0) [] sU₀
+      [⟨false, fun _ => 0, fun _ => 0, sU₁⟩,
+       ⟨false, single 0x100, fun q => R₀.2.refs.count q, sU₂⟩,
+       ⟨false, fun _ => 0, fun _ => 0, sU₃⟩,
+       ⟨true, fun _ => 0, fun _ => 0, sU₄S⟩,
+       ⟨true, fun q => R₀.2.refs.count q, single 0x100, sE₀S⟩,
+       ⟨true, fun _ => 0, fun _ => 0, sE₁⟩,
+       ⟨true, fun q => if Wf.movesIn 0x300 && q == 0x300 then 1 else 0, fun _ => 0, sE₂⟩,
+       ⟨true, fun _ => 0, fun _ => 0, sE₃⟩] := by
+  refine ⟨?_, .env (.env (.env (.own (fun x n h => absurd h (.of_heap rfl x n))
+    (.of_nil (by simp [GState.writers, sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀]))
+    (.own (fun x n h => ?_) (.of_nil writers_sE₀)
+    (.own (fun x n h => absurd h (.of_heap rfl x n)) startsS
+    (.own (fun x n h => absurd h (store_no_adopt x n)) (.of_dst (by decide))
+    (.own (fun x n h => absurd h (.of_heap rfl x n)) (.of_nil rfl) trivial)))))))⟩
+  · refine .env env_finish ?_
+    rw [show sU₁.g.keepW [] = [] from keep_finishU]
+    refine .env env_retire ?_
+    rw [show sU₂.g.keepW [] = [] from keepW_nil _]
+    refine .env env_free ?_
+    rw [show sU₃.g.keepW [] = [] from keepW_nil _]
+    refine .own own_allocS (fun a h => absurd h (noCheck _ (by simp [sU₃, gU₃, gU₂, gE₀]) a))
+      (fun ⟨_, hw, _⟩ => by simp [GState.writers, sU₃, gU₃, gU₂, gE₀] at hw)
+      (fun ⟨_, hw, _⟩ => by simp [GState.writers, sU₃, gU₃, gU₂, gE₀] at hw) ?_
+    rw [show sU₃.g.callW [] sU₄S.g = [] from callW_nil_of rfl _]
+    refine .own own_adopt_sized (fun a h => absurd h (noCheck _ (by simp [sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀]) a))
+      (fun ⟨_, hw, _⟩ => by simp [GState.writers, sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀] at hw)
+      (fun ⟨_, hw, _⟩ => by simp [GState.writers, sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀] at hw) ?_
+    rw [show sU₄S.g.callW [] sE₀S.g = [] from callW_nil_of rfl _]
+    refine .own (own_startS fun d => by
+        rw [show sE₀S.g.callW [] sE₁.g = [0x100] by decide]; simp)
+      (fun a h => absurd h (noCheck _ (by simp [sE₀S, sE₀, gE₀]) a))
+      (fun ⟨_, hw, _⟩ => by simp [GState.writers, sE₀S, sE₀, gE₀] at hw)
+      (fun ⟨_, hw, _⟩ => by simp [GState.writers, sE₀S, sE₀, gE₀] at hw) ?_
+    rw [show sE₀S.g.callW [] sE₁.g = [0x100] by decide]
+    refine .own (own_store fun d => by rw [show sE₁.g.callW [0x100] sE₂.g = [0x100] from callW_store]; simp)
+      (fun a h => absurd h (noCheck _ (by simp [sE₁, gE₁, PendingOp.isStale]) a))
+      (fun _ => by decide)
+      (fun _ ⟨a, h⟩ => absurd h (noCheck _ (by simp [sE₁, gE₁, PendingOp.isStale]) a)) ?_
+    rw [show sE₁.g.callW [0x100] sE₂.g = [0x100] from callW_store]
+    refine .own (own_finish fun d => by rw [show sE₂.g.callW [0x100] sE₃.g = [] from callW_finish]; simp)
+      (fun a h => absurd h (noCheck _ (by simp [sE₂, gE₂, gE₁, PendingOp.isStale]) a))
+      (fun _ => by decide)
+      (fun _ ⟨a, h⟩ => absurd h (noCheck _ (by simp [sE₂, gE₂, gE₁, PendingOp.isStale]) a)) ?_
+    exact .done _ _
+  · obtain ⟨rfl, rfl⟩ := adoptsS_eq h
+    exact tie_start
 
 end Reuse
 

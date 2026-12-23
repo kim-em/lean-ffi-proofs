@@ -54,8 +54,8 @@ the array (the start writes the word again, `PendStepX.start`); the run
 does: `GRunS.SeqT`'s `GRunS.AdoptTie` asks the call's next own step to
 start a writer there of that size, while `GRunS.Seq` does not. The
 adoption sits just before that start: a copy's destination marked linear
-(`lean_array_mark_linear_core`, object.cpp:2430, after `lean_alloc_array`
-and before the loop) is kept raw through the header, size and mark writes
+(`lean_array_mark_linear_core`, object.cpp:2431, after `lean_alloc_array`
+at 2430 and before the loop) is kept raw through the header, size and mark writes
 (`AllocStep.init`) and adopted with its mark (`AllocHeader` admits an
 array's linearity mark), so the runtime's trace is the raw writes, the
 adoption and the start; adopting first and rewriting the mark with an own
