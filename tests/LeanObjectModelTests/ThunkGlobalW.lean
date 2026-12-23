@@ -25,6 +25,10 @@ Tests of `LeanObjectModel/ThunkGlobalW.lean`.
     from 1 to 2;
   - a string the caller holds apart from the thunk, protected off it,
     keeps its shape, read off the full and cut `W` frames of each get.
+  - at a second entry, with one root, a one-entry ledger and a deletion
+    of an empty address, neither `CallGlobal` (`not_hC`) nor `CallReads`
+    (`not_hR`) holds; `lean_thunk_get`'s full and cut `W` frames still do,
+    the string's shape read off each (`test_hit_get`).
 - **`Miss`, the unforced case**: `RefSTThunk`'s `KeptAcross`, whose owned
   get forces the thunk through a code exchanging its global ref:
   `ThunkGetOwn.globalFrame_cutW` with `hU` discharged by the old name's
@@ -221,6 +225,57 @@ theorem test_hit_forms (E : RuntimeEnv A) :
       (rcRange_of_wf wf) (fun _ _ _ h => (forced h).elim) (getOwn E)).2 _ _ _ _ V_C0 (by decide),
     (ThunkGetOwn.globalFrame_invXW (B := B) hW inv (UntrackedSkips.nil _)
       (rcRange_of_wf wf) (fun _ _ _ h => (forced h).elim) (getOwn E)).2 _ _ _ _ V_C0 (by decide)⟩
+
+/-! ### `lean_thunk_get` alone: `CallGlobal` and `CallReads` false
+
+The same heap and get, at a root set, ledger and deletion list where
+neither `CallGlobal` nor `CallReads` holds. `lean_thunk_get_own`'s `W`
+forms use `CallGlobal` ungated, so this state is for `lean_thunk_get`
+alone. -/
+
+/-- The string `s` is the one root. -/
+abbrev Rs : Nat → Prop := (· = 0x100)
+
+/-- One ledger entry: an edge from the root `s` to the value, its
+increment pending. -/
+abbrev Ls : List InFlight := [.edgeInc 0x100 0x40]
+
+/-- A deletion at an address with no object. -/
+abbrev Ds : List Nat := [0x200]
+
+/-- **`CallGlobal` fails**: its invariant needs an object at each address
+being deleted, and `0x200` has none. -/
+theorem not_hC : ¬ CallGlobal ext Ls Ds (CallState.entry [] V rd) [] := fun h => by
+  obtain ⟨_, _, _, _, hD, _⟩ := h.inv.1
+  have := hD 0x200 List.mem_cons_self
+  rw [show (CallState.entry [] V rd).view.heap 0x200 = none from rfl] at this
+  exact absurd this (by decide)
+
+/-- **`CallReads` fails**: the call reads the root `s`, and the ledger
+has an edge from it whose increment is pending. -/
+theorem not_hR : ¬ CallReads Rs B Ls Ds (CallState.entry [] V rd) := fun h =>
+  (h.cleanSource _ List.mem_cons_self 0x100 (.root (.inr rfl))).2 0x40 rfl
+
+theorem protS : GlobalProtectedOff 0xC0 ext Ls V.heap 0x100 := .root ⟨by decide, by decide⟩
+
+theorem protCutS : GlobalProtectedOffCut (IsRefAt V.heap) 0xC0 ext Ls V.heap 0x100 :=
+  .root ⟨by decide, by decide⟩
+
+/-- **The cache hit without `CallGlobal` or `CallReads`**: at an entry
+where neither holds, `lean_thunk_get`'s full and cut `W` frames hold, and
+the string `s` keeps its shape, read off each. -/
+theorem test_hit_get (E : RuntimeEnv A) :
+    ¬ CallGlobal ext Ls Ds (CallState.entry [] V rd) [] ∧
+      ¬ CallReads Rs B Ls Ds (CallState.entry [] V rd) ∧
+      HeapFrame (GlobalProtectedOff 0xC0 ext Ls V.heap) [] V rd V rd ∧
+      HeapFrameCut (IsRefAt V.heap) (GlobalProtectedOffCut (IsRefAt V.heap) 0xC0 ext Ls V.heap)
+        [] V rd V rd ∧
+      SameShape V.heap V.heap 0x100 ∧ SameShape V.heap V.heap 0x100 := by
+  have a1 := ThunkGetAny.globalFrameW (R := Rs) (B := B) (D := Ds) (K := []) (ext := ext)
+    (L := Ls) (resv := []) (fun _ _ _ h => (forced h).elim) (getAny E)
+  have a2 := ThunkGetAny.globalFrame_cutW (R := Rs) (B := B) (D := Ds) (K := []) (ext := ext)
+    (L := Ls) (resv := []) (fun _ _ _ h => (forced h).elim) (getAny E)
+  exact ⟨not_hC, not_hR, a1, a2, a1.shape _ protS, a2.shape _ protCutS not_ref⟩
 
 end Hit
 
