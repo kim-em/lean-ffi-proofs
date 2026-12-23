@@ -2351,8 +2351,8 @@ and its exit are on main.
     call's reach of the result, `hreach`); a field form asks the
     parent's reach of a cached read (`hzr`) only where the result is not
     the parent or is a scalar (a heap result that is the parent is
-    reached by `hreach`); this guard is stronger than `r ≠ z` alone,
-    asking `hzr` too of a scalar result equal to the parent's address,
+    reached by `hreach`); this guard is weaker than `r ≠ z` alone, so
+    the premise is stronger: it asks `hzr` too of a scalar result equal to the parent's address,
     which `hreach`, asked only of a heap value, does not reach. The cached increment is `OwnStepM.incRunKeep`
     (`OwnStepM.incRun` with `IncCountApart` for its count bytes'
     apartness, `CountApart` asked only for a count it changes; it keeps

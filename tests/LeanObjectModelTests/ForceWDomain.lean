@@ -894,12 +894,16 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
 `ThunkGetOwn.ownRunFieldSharedW`, `ownRunFieldSharedIncW` and
 `ownRunLentSharedIncW` ask of the application's continuation only that
 the result's marking set avoid `Q`, the merged forms `ResultPrivate`.
-Pointwise the first is strictly weaker: at a state where an unshared,
-unprotected result is held by another thread, its marking set avoids an
-empty `Q` but it is not private (`OtherAccessible`). At the
-application's end, a state of the discipline, idle, in which the call
-holds the result, the two agree (`ResultPrivate.of_threadLocal`), which
-is why the forms derive the rest there rather than ask it. -/
+At an arbitrary state neither implies the other. Below, an unshared,
+unprotected result held by another thread has a marking set avoiding
+an empty `Q` but is not private (`OtherAccessible`). Conversely, at
+`gs₁` with `Q₁` the scalar `box 0` is private by `ResultPrivate`'s
+scalar arm, while the count-1 object at its word, address 1, has the
+marking set `[1]`, which meets `Q₁`. At the application's end, a state
+of the discipline, idle, in which the call holds the result, disjointness
+gives `ResultPrivate` (`ResultPrivate.of_threadLocal`), and that is the
+only direction the forms use: they derive the rest there rather than
+ask it. -/
 
 def hl₁ : List (Nat × Obj) := [(0x100, hK)]
 
