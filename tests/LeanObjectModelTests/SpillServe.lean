@@ -34,6 +34,10 @@ and `MarkSpill.lean`'s second fixture (two requests, 256 then 512):
 - **A completed mark's requests are counted:** a relation refusing
   every request after a spilling mark serves at 511 (with a budget
   calculation on the reachable completed mark).
+- **The budget is the call's, not a root's:** on two 17-field roots,
+  after the first's spilling mark (256 granted), the same relation
+  does not serve at 512, the second root's 256-byte request reaching
+  the combined demand exactly (`not_newServesE_afterSpill_512`).
 - **Index alignment:** each mark's requests are granted after the
   events before it, the failed mark's after all of them
   (`NewRel.grants_iff`), on two marks in sequence.
@@ -356,8 +360,9 @@ theorem newServesE_afterSpill (s : CallState) (G : Nat → Prop) (M : AllocRel) 
 /-- A budget calculation on a reachable prefix: the completed spilling
 mark is one, the relation would refuse there, and its request counts 256
 toward a next request's budget. (No held root makes a next request
-here: the fixture's one root is marked; refusal exactly at the combined
-demand after a completed mark would need a second spilling root.) -/
+here, the fixture's one root being marked; on two roots,
+`not_newServesE_afterSpill_512` refuses exactly at the combined
+demand.) -/
 example : ∃ rd rd', (∃ t, IRun (.anyRoom A) Q (s₀ rd) [.mark 0x100 [256] Vf1 rd'] t ∧
       CallEvent.Seq (s₀ rd) [.mark 0x100 [256] Vf1 rd']) ∧
     refuseAfterSpill [.mark 0x100 [256] Vf1 rd'] [] 256 false ∧
@@ -367,6 +372,123 @@ example : ∃ rd rd', (∃ t, IRun (.anyRoom A) Q (s₀ rd) [.mark 0x100 [256] V
     sCallPost_ret (E := .anyRoom A) (P := (markSpec rd').policy) hV hw hV'
   exact ⟨rd, rd', ⟨u, hrun, hseq⟩, .inr (by simp [CallEvent.markReqs]),
     by simp [CallEvent.requests, CallEvent.request, align8]⟩
+
+/-! ## The budget is the call's, not a root's: two roots -/
+
+/-- Two 17-field roots, at `0x100` and `0x200`. -/
+def lf2r : List (Nat × Obj) := [(0x100, of), (0x200, of)]
+
+def V2r : AllocView := .ofHeap (.ofList lf2r)
+
+/-- The view after the first root's mark. -/
+def V2r1 : AllocView := { V2r with heap := V2r.heap.markRc [0x100] markMtRc }
+
+/-- The entry of a call on both roots. -/
+abbrev s2r (rd : ByteReader) : CallState := CallState.entry [0x100, 0x200] V2r rd
+
+theorem of_at2r : V2r.heap 0x100 = some of := rfl
+theorem of_at2r' : V2r1.heap 0x200 = some of := rfl
+
+theorem pre2r : MarkMtPre 0x100 V2r := by
+  refine ⟨.inr rfl, fun M hM c hc o ho sz fs => ?_⟩
+  have h1 := mem_of_lookup (l := lf2r) ho
+  simp only [lf2r, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+  rcases h1 with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> simp [of]
+
+theorem pre2r' : MarkMtPre 0x200 V2r1 := by
+  refine ⟨.inr rfl, fun M hM c hc o ho sz fs => ?_⟩
+  have : V2r1.heap c = some o := ho
+  by_cases h1 : c = 0x100
+  · subst h1
+    have e : V2r1.heap 0x100 = some (⟨markMtRc 1, 144, 17, 0⟩, of.2) := by decide
+    rw [e] at this; cases this; simp [of]
+  · have h2 : V2r1.heap c = V2r.heap c := by simp [V2r1, LeanHeap.markRc, h1]
+    rw [h2] at this
+    have h3 := mem_of_lookup (l := lf2r) this
+    simp only [lf2r, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h3
+    rcases h3 with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> simp [of]
+
+theorem markSet2r : MarkSet isUnshared V2r.heap 0x100 [0x100] := by
+  have h := markSet_of_check (P := isUnshared) (H := V2r.heap) (r := 0x100) (fuel := 1) (by decide)
+  rwa [show markClosure isUnshared V2r.heap 1 (markStart isUnshared V2r.heap 0x100) = [0x100] by decide]
+    at h
+
+/-- Pops of tagged scalars run the worklist down, changing nothing else. -/
+theorem skips : ∀ (xs : List Nat) (s : MarkWalk), s.todo = xs → (∀ x ∈ xs, IsScalar x) →
+    MarkRun isUnshared markMtRc s { s with todo := [] }
+  | [], s, h, _ => by
+    have : { s with todo := [] } = s := by cases s; simp_all
+    rw [this]; exact .refl _
+  | x :: xs, s, h, hs =>
+    .step (.skip (x := x) (rest := xs) h (.inl (hs x List.mem_cons_self)))
+      (skips xs { s with todo := xs } rfl fun y hy => hs y (List.mem_cons_of_mem _ hy))
+
+/-- The first root's walk, after its marking iteration. -/
+def tr1 : MarkWalk := of.2.markPushList.foldl MarkWalk.push
+  ⟨V2r.heap.setRc 0x100 (markMtRc of.1.rc), [], markWorklistInline, [], [0x100]⟩
+
+theorem tr1_reqs : tr1.reqs = [256] := by decide
+theorem tr1_todo : tr1.todo = List.replicate 17 1 := by decide
+theorem tr1_done : tr1.done = [0x100] := by decide
+
+/-- **The first root's mark returns**, its one request granted. -/
+theorem markRet2r {rd rd' : ByteReader} (hw : MarkWrites [0x100] markMtRc V2r rd V2r1 rd') :
+    MarkRet V2r.heap rd 0x100 [256] V2r1.heap rd' := by
+  refine ⟨{ tr1 with todo := [] },
+    .step (.mark (x := 0x100) (rest := []) (o := of) rfl (by decide) of_at2r (by decide))
+      (skips _ tr1 tr1_todo (by simp [IsScalar])), rfl, tr1_reqs, ?_, ?_, ?_⟩
+  · intro c hc
+    simp only [tr1_done, List.mem_singleton] at hc
+    subst hc
+    decide
+  · intro c hc o ho
+    simp only [tr1_done, List.mem_singleton] at hc
+    subst hc
+    exact hw.2.2 _ (List.mem_singleton_self _) o ho
+  · intro c hc o ho y h1 h2
+    simp only [tr1_done, List.mem_singleton] at hc
+    subst hc
+    exact hw.2.1 y fun c hc => by simp only [List.mem_singleton] at hc; subst hc; omega
+
+/-- The second root's walk fails at its first request, after the first
+root's mark. -/
+theorem fails2r : MarkFails isUnshared markMtRc V2r1.heap 0x200 1
+    (of.2.markPushList.foldl MarkWalk.push
+      ⟨V2r1.heap.setRc 0x200 (markMtRc of.1.rc), [], markWorklistInline, [], [0x200]⟩) :=
+  ⟨MarkWalk.start V2r1.heap 0x200, .refl _,
+    .mark (x := 0x200) (rest := []) (o := of) rfl (by decide) of_at2r' (by decide), by decide, by decide⟩
+
+theorem writes2r : ∃ rd rd', MarkWrites [0x100] markMtRc V2r rd V2r1 rd' := by
+  obtain ⟨rd', hw⟩ := markWrites_exists V2r (fun _ => none) markMtRc (M := [0x100]) (by decide)
+  exact ⟨_, rd', hw⟩
+
+/-- **Refused exactly at the combined demand**: a `new[]` refusing every
+request after a spilling mark serves at 511 (`newServesE_afterSpill`),
+but not at 512: after the first root's mark (its 256-byte request
+granted), the second root's first request, 256 bytes, totals 512. A
+budget per root (each mark's requests alone, 256) would not reach it. -/
+theorem not_newServesE_afterSpill_512 : ∃ rd, ¬ NewServesE A (s2r rd) Q 512 neverRefuse refuseAfterSpill := by
+  obtain ⟨rd, rd', hw⟩ := writes2r
+  refine ⟨rd, fun h => ?_⟩
+  have hI : IRun (.anyRoom A) Q (s2r rd) [.mark 0x100 [256] V2r1 rd'] ((s2r rd).withView V2r1 rd') :=
+    .mark (.inr (show 0 < argRefs [0x100, 0x200] 0x100 by decide)) (by decide) pre2r
+      (fun h => by
+        rcases h with h | ⟨o, ho, hP⟩
+        · exact absurd h (by decide)
+        · change V2r.heap 0x100 = some o at ho
+          rw [of_at2r] at ho; cases ho; exact absurd hP (by decide))
+      (markRet2r hw) (.nil _)
+  have hseq : CallEvent.Seq (s2r rd) [.mark 0x100 [256] V2r1 rd'] := ⟨⟨[0x100], markSet2r, hw⟩, trivial⟩
+  exact h [.mark 0x100 [256] V2r1 rd'] [] 256 ⟨_, hI, hseq⟩ (by
+      exact ⟨fun _ _ => rfl, fun _ _ => rfl, trivial⟩)
+    ⟨⟨.inl rfl, trivial⟩, trivial⟩ trivial
+    ⟨0x200, _, .inr (show 0 < argRefs [0x100, 0x200] 0x200 by decide), by decide, pre2r', fails2r, by decide⟩
+    (by simp [CallEvent.requests, CallEvent.request, align8]) (.inr (by simp [CallEvent.markReqs]))
+
+/-- **Each root's requests alone are within 256**: the first mark's, and
+the second's, so a budget per mark would promise the refused request at
+256; the combined one counts 512. -/
+example : ([256] : List Nat).sum ≤ 256 ∧ ([] ++ [256] : List Nat).sum ≤ 256 := by decide
 
 /-! ## Reachability -/
 
@@ -404,7 +526,7 @@ theorem not_afterGrant_unreached (rd : ByteReader) :
         MarkFails isUnshared markMtRc (CallEvent.after (s₀ rd) evs).view.heap w (prior.length + 1) u ∧
         u.reqs.take (prior.length + 1) = prior ++ [n]) →
       ((CallEvent.requests (s₀ rd) evs ++ prior ++ [n]).map align8).sum ≤ 1024 →
-      ¬ refuseAfterGrant (s₀ rd) [.own (t₄ rd)] prior n false :=
+      ¬ refuseAfterGrant (s₀ rd) evs prior n false :=
   fun h => h [.own (t₄ rd)] [] 256 ⟨_, iRun₄ rd, trivial⟩ ⟨trivial, trivial⟩ trivial (walk₄ rd)
     (by rw [requests₄]; decide)
     (.inr (by simp [CallEvent.states, CallEvent.next, CallState.grants, CallState.grant, t₄, CallState.entry]))
