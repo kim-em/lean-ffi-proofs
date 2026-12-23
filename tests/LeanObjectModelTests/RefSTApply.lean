@@ -196,7 +196,7 @@ theorem applyRS (E : RuntimeEnv A) : Apply rSpecs E 0x180 rxs V₀ rd₀ (.ok (b
   rw [applyAux_closure ho (by decide), hc]
   refine ⟨refSetSpec, rfl, V₁, rd₁, ⟨(fO (-2)).1, 0x5000, 2, [], ho, ?_⟩, trivial,
     ⟨rIo, show rxs = rxs ∧ V₁ = V₁ ∧ rd₁ = rd₁ ∧ rIo = rIo ∧ _ = _ from ⟨rfl, rfl, rfl, rfl, rfl⟩⟩⟩
-  rw [if_neg (by decide)]
+  rw [ite_eq_right_of_eq_false _ _ (eq_false (by decide))]
   exact ⟨V₀, rd₀, by rw [show (ObjBody.closure 0x5000 2 []).refs = [] by decide]; exact IncEach.nil _ _,
     decf⟩
 
@@ -279,10 +279,13 @@ open NeedGlobal
 abbrev X : Nat → Prop := (· = 0x100)
 
 /-- After the drop of `c`: freed, its block with it. -/
+def uV : AllocView :=
+  { (t 1).view with
+    heap := (t 1).view.heap.erase 0x40
+    blocks := (t 1).view.blocks.filter fun b => b.1 ∉ [0x40] }
+
 def u : CallState :=
-  ⟨{ (t 1).view with heap := (t 1).view.heap.erase 0x40,
-      blocks := (t 1).view.blocks.filter fun b => b.1 ∉ [0x40] }, (t 1).bytes,
-    fun q => (t 1).held q - if q = 0x40 then 1 else 0, [], []⟩
+  ⟨uV, (t 1).bytes, fun q => (t 1).held q - if q = 0x40 then 1 else 0, [], []⟩
 
 abbrev io : ICallObs := ⟨[.refSwap .swap 0x100 (t 1), .own u], none⟩
 
@@ -335,7 +338,7 @@ theorem u_held : u.held = resultRefs (box 0) := funext fun q => by
   rw [h0]
   by_cases h : q = 0x40
   · subst h; decide
-  · simp [h]
+  · simp [h, Ne.symm h]
 
 /-- **The execution meets the contract with exchanges** (`SCallPostX`). -/
 theorem post (E : RuntimeEnv A) (P : CallPolicy) :
@@ -362,7 +365,7 @@ theorem reads_cut_needs_keeps (E : RuntimeEnv A) (P : CallPolicy) :
   · exact not_kept_t (h (.incPending 0x40) (List.mem_singleton_self _) rfl _ rfl (by decide)
       (kept_s 1 (.inl rfl)))
   · have := h.shape 0x40 (.root (by decide)) (by decide)
-    simp [SameShape, u, t, NeedGlobal.V, LeanHeap.erase, LeanHeap.set, LeanHeap.ofList, l,
+    simp [SameShape, u, uV, t, NeedGlobal.V, LeanHeap.erase, LeanHeap.ofList, l,
       List.lookup] at this
 
 /-! ### The full frame (test 7's second regression)
@@ -401,16 +404,16 @@ theorem effectF : RefSwapEffect A G₀ .swap (CallState.entry [0x100] (V 1) (rea
     writes 1 (.inl rfl), by decide, rfl⟩
 
 theorem taskFreeX : TaskFree u.view.heap 0x100 := fun c _ o ho _ => by
-  simp only [u, LeanHeap.erase] at ho
+  simp only [u, uV, LeanHeap.erase] at ho
   split at ho
   · cases ho
   · rcases t_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> intro _ _ e <;> cases e
 
 /-- The drop of the persistent `x` changes nothing. -/
 theorem decx : DecRef 0x100 u.view (t 1).bytes (.ok (u.view, (t 1).bytes)) :=
-  ⟨xP', by simp [u, t, LeanHeap.erase, LeanHeap.set], by
+  ⟨xP', by simp [u, uV, t, LeanHeap.erase, LeanHeap.set], by
     rw [show decRef xP'.1.rc = some 0 by decide]
-    exact (if_pos (by decide : (0 : Int) = xP'.1.rc)).mpr ⟨rfl, rfl⟩⟩
+    exact (ite_eq_left_of_eq_true _ _ (eq_true (by decide : (0 : Int) = xP'.1.rc))).mpr ⟨rfl, rfl⟩⟩
 
 theorem uF₂_held : uF₂.held = resultRefs (box 0) := funext fun q => by
   show (argRefs [0x100] q + xP.2.refs.count q - (ObjBody.sealed .ref 16 [1]).refs.count q -
@@ -422,7 +425,7 @@ theorem uF₂_held : uF₂.held = resultRefs (box 0) := funext fun q => by
   · subst h1; decide
   · by_cases h2 : q = 0x100
     · subst h2; decide
-    · simp [argRefs, h1, h2]
+    · simp [argRefs, h1, h2, Ne.symm h1, Ne.symm h2]
 
 theorem postF (E : RuntimeEnv A) (P : CallPolicy) :
     SCallPostX E G₀ P [0x100] (V 1) (readerOf (l 1)) ioF (.ok (box 0, u.view, (t 1).bytes)) :=
@@ -442,7 +445,8 @@ theorem callGlobalF : CallGlobal extF L [] (CallState.entry [0x100] (V 1) (reade
         · subst h1; decide
         · by_cases h2 : q = 0x100
           · subst h2; decide
-          · simp [extF, heldOf, List.lookup, argRefs, beq_false_of_ne h1, beq_false_of_ne h2, h2]
+          · simp [extF, heldOf, List.lookup, argRefs, beq_false_of_ne h1, beq_false_of_ne h2,
+              Ne.symm h2]
     rw [hh]
     exact ⟨globalCount_of_check (l := l 1) (by decide), fun _ h => nomatch h⟩
   skips := UntrackedSkips.nil _
@@ -504,7 +508,7 @@ theorem reads_needs_keeps (E : RuntimeEnv A) (P : CallPolicy) :
   · exact not_kept_t (h (.incPending 0x40) (List.mem_singleton_self _) rfl _ rfl (by decide)
       (kept_s 1 (.inl rfl)))
   · have := h.shape 0x40 (.root (by decide))
-    simp [SameShape, u, t, NeedGlobal.V, LeanHeap.erase, LeanHeap.set, LeanHeap.ofList, l,
+    simp [SameShape, u, uV, t, NeedGlobal.V, LeanHeap.erase, LeanHeap.ofList, l,
       List.lookup] at this
 
 end PostSwapDrop
@@ -641,7 +645,7 @@ theorem allocRef_callPost (E : RuntimeEnv A) (P : CallPolicy) (V : AllocView) (r
   refine ⟨by unfold Packable at hpk; unfold addrSpace; omega, rfl, _,
     .step (.alloc hpk hu (by decide) ⟨hn, hE, hok, hap, rfl, fun _ _ => rfl⟩) <|
     .step (.init (p := p) (n := 16) (q := p) (m := gS.encode.length) List.mem_cons_self
-      (Nat.le_refl _) (by rw [show gS.encode.length = 16 by decide])
+      (Nat.le_refl _) (by rw [show gS.encode.length = 16 by decide]; exact Nat.le_refl _)
       (writeBytes_writesOnly rd p _)) <|
     .step (.publish (p := p) (o := gS) (by rw [gS_extent]; exact List.mem_cons_self)
       (ObjAt.of_encode (by rw [gS_extent]; exact hok) (by decide) (by decide)
@@ -699,14 +703,14 @@ def NoMark : List CallEvent → Prop
   | _ => False
 
 theorem stepLedgerOK_nil (s t : CallState) : StepLedgerOK G [] [] s t :=
-  ⟨fun _ _ _ _ _ => List.not_mem_nil, fun _ _ _ _ x hx => nomatch hx,
+  ⟨fun _ _ _ _ _ => List.not_mem_nil, fun _ _ _ _ _ hx => (nomatch hx),
     fun _ _ _ _ _ _ => ⟨StaleOnly.nil _, fun _ h => nomatch h⟩⟩
 
 theorem ledgerOK_nil : ∀ (s : CallState) (evs : List CallEvent), NoMark evs →
     EventLedgerOK G [] [] s evs
   | _, [], _ => trivial
   | s, .own t :: evs, h => ⟨stepLedgerOK_nil s t, ledgerOK_nil t evs h⟩
-  | _, .refSwap _ _ t :: evs, h => ⟨List.not_mem_nil, fun _ h => nomatch h, ledgerOK_nil t evs h⟩
+  | _, .refSwap _ _ t :: evs, h => ⟨List.not_mem_nil, fun _ h => (nomatch h), ledgerOK_nil t evs h⟩
   | _, .env _ _ :: _, h => h.elim
   | _, .mark _ _ _ _ :: _, h => h.elim
 
@@ -855,6 +859,9 @@ drop does not free it, and the cut frame keeps its shape. -/
 namespace Companion
 
 open LeanObjectModelTests.RelySteps (box)
+
+/-- `RelySteps`'s box object at a positive count. -/
+abbrev bx : Int → Obj := LeanObjectModelTests.RelySteps.box
 open LeanObjectModelTests.MarkEvent.SwapLift (mine₀ G)
 open PutFullST (gW refs_v)
 open Scoping (X argRefs_eq)
@@ -863,7 +870,7 @@ open Scoping (X argRefs_eq)
 def F : CallFrame := ⟨heldOf [(0x40, 1), (0x100, 1)], []⟩
 
 /-- `w` at count 2 (`g`'s slot and the caller's frame), `v`, `g`. -/
-def lW : List (Nat × Obj) := [(0x40, box 2), (0x80, box (-1)), (0x100, gW)]
+def lW : List (Nat × Obj) := [(0x40, bx 2), (0x80, box (-1)), (0x100, gW)]
 
 def VW : AllocView := ⟨.ofList lW, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩
 
@@ -891,7 +898,7 @@ def t₃ : CallState :=
     fun q => t₂.held q + gE.2.refs.count q - (ObjBody.sealed .ref 16 [0x80]).refs.count q, [], []⟩
 
 theorem VW_heap {c : Nat} {o : Obj} (h : VW.heap c = some o) :
-    (c = 0x40 ∧ o = box 2) ∨ (c = 0x80 ∧ o = box (-1)) ∨ (c = 0x100 ∧ o = gW) := by
+    (c = 0x40 ∧ o = bx 2) ∨ (c = 0x80 ∧ o = box (-1)) ∨ (c = 0x100 ∧ o = gW) := by
   simp only [VW, lW, LeanHeap.ofList, List.lookup] at h
   split at h
   · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
@@ -902,7 +909,7 @@ theorem VW_heap {c : Nat} {o : Obj} (h : VW.heap c = some o) :
       · cases h
 
 theorem H₁_some {c : Nat} {o : Obj} (h : t₁.view.heap c = some o) :
-    (c = 0x40 ∧ o = box 2) ∨ (c = 0x80 ∧ o = box (-1)) ∨ (c = 0x100 ∧ o = gE) := by
+    (c = 0x40 ∧ o = bx 2) ∨ (c = 0x80 ∧ o = box (-1)) ∨ (c = 0x100 ∧ o = gE) := by
   simp only [t₁, LeanHeap.set] at h
   split at h
   · next he => cases h; exact .inr (.inr ⟨he, rfl⟩)
@@ -955,9 +962,9 @@ theorem taskFree : TaskFree t₁.view.heap 0x40 := fun _ _ o ho _ => by
 
 /-- The call's drop of `w`, from 2 to 1. -/
 theorem decw : DecRef 0x40 t₁.view t₁.bytes (.ok (t₂.view, t₂.bytes)) :=
-  ⟨box 2, rfl, by
-    rw [show decRef (box 2).1.rc = some 1 by decide]
-    exact (iteF (by decide)).mpr ⟨box 2, rfl, rfl, fun x hx =>
+  ⟨bx 2, rfl, by
+    rw [show decRef (bx 2).1.rc = some 1 by decide]
+    exact (iteF (by decide)).mpr ⟨bx 2, rfl, rfl, fun x hx =>
       writeBytes_writesOnly t₁.bytes 0x40 (rcBytes 1) x (by simpa [rcBytes] using hx),
       writeBytes_bytesAt _ _ _⟩⟩
 
@@ -1016,7 +1023,8 @@ theorem swap_scalars (B : Nat → Nat) {V : AllocView} {rd : ByteReader} {p : Na
     RefSwapKeepsKept B [.incPending 0x40] [] (CallState.entry [p] V rd) .swap p
       (CutFrom.swapEnd V rd p) :=
   (CutFrom.swap_effect hp hok hpns).keepsKept_of_nil fun o ho => by
-    rw [hp] at ho; cases ho; exact CutFrom.gS_refs
+    have h' : (CallState.entry [p] V rd).view.heap p = some gS := hp
+    rw [h'] at ho; cases ho; exact CutFrom.gS_refs
 
 end Devices
 
