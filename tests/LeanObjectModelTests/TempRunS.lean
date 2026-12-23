@@ -243,7 +243,7 @@ theorem passR : IncAdjust A R2.V.heap R2.L R2.pendRel R2.D (fun _ c => PendingOp
     (by decide)
     ⟨RelySteps.box S, rfl, by
         show Vw (S - 1) gx = { Vw S gx with heap := (Vw S gx).heap.setRc 0x40 ((RelySteps.box S).1.rc - 1) }
-        rw [show (RelySteps.box S).1.rc - 1 = S - 1 from rfl, setRc_Vw],
+        rw [show (RelySteps.box S).1.rc - 1 = S - 1 from rfl, setRc_Vw]; rfl,
       setRcBytes_writes _ _, setRcBytes_at _ _⟩
     (by decide) ⟨RelySteps.box S, rfl, by decide⟩
 
@@ -262,8 +262,9 @@ theorem heap_none {rc : Int} {x : Nat} (h1 : x ≠ 0x40) (h2 : x ≠ 0x100) : (V
 theorem not_unshared {rc : Int} (hrc : rc < 0) (h : Layout.rcStuckSt < rc) {x : Nat} {o : Obj}
     (ho : (Vw rc gx).heap x = some o) : isUnshared o.1.rc = false := by
   rcases Vw_eq ho with ⟨-, rfl⟩ | ⟨-, rfl⟩
-  · simp only [isUnshared, RelySteps.box, Bool.or_eq_false_iff, decide_eq_false_iff_not]
-    exact ⟨by omega, by omega⟩
+  · have h1 : ¬ (0 < rc) := by omega
+    have h2 : ¬ (rc ≤ Layout.rcStuckSt) := by omega
+    simp [isUnshared, RelySteps.box, h1, h2]
   · decide
 
 /-- **Thread 1's landing as another thread's step** (`OtherStepT`, its
@@ -319,8 +320,8 @@ theorem envT1 {cw : Nat → Prop} :
       simp only [r, R1, R0, List.mem_cons, List.not_mem_nil, or_false] at hop
       rcases hop with rfl | rfl <;> rfl
     rw [this] at hy; cases hy
-  callChecks a := by simp [r, R2, R1, R1a, R0, List.count_erase]
-  callWriters w _ := by simp [r, R2, R1, R1a, R0, List.count_erase]
+  callChecks a := by simp [r, R2, R1, R1a, R0, List.count_cons]
+  callWriters w _ := by simp [r, R2, R1, R1a, R0]
   checkAccess _ _ h := absurd h (Nat.not_lt.mpr (List.erase_sublist.count_le _))
 
 theorem own_checkR {cw : Nat → Prop} [DecidablePred cw] :
