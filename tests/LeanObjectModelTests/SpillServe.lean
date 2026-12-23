@@ -32,7 +32,8 @@ and `MarkSpill.lean`'s second fixture (two requests, 256 then 512):
   allocation, a relation refusing the 256-byte growth serves at 256
   counting both, not counting the growth alone.
 - **A completed mark's requests are counted:** a relation refusing
-  every request after a spilling mark serves at 511.
+  every request after a spilling mark serves at 511 (with a budget
+  calculation on the reachable completed mark).
 - **Index alignment:** each mark's requests are granted after the
   events before it, the failed mark's after all of them
   (`NewRel.grants_iff`), on two marks in sequence.
@@ -352,8 +353,11 @@ theorem newServesE_afterSpill (s : CallState) (G : Nat → Prop) (M : AllocRel) 
       List.sum_nil] at hle h2
     omega
 
-/-- The completed spilling mark is a reachable prefix, where the
-relation refuses: its request counts 256 toward the next one's budget. -/
+/-- A budget calculation on a reachable prefix: the completed spilling
+mark is one, the relation would refuse there, and its request counts 256
+toward a next request's budget. (No held root makes a next request
+here: the fixture's one root is marked; refusal exactly at the combined
+demand after a completed mark would need a second spilling root.) -/
 example : ∃ rd rd', (∃ t, IRun (.anyRoom A) Q (s₀ rd) [.mark 0x100 [256] Vf1 rd'] t ∧
       CallEvent.Seq (s₀ rd) [.mark 0x100 [256] Vf1 rd']) ∧
     refuseAfterSpill [.mark 0x100 [256] Vf1 rd'] [] 256 false ∧

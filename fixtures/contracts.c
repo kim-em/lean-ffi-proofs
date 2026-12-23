@@ -592,8 +592,9 @@ static void mark(const char *call, const node *g, int n) {
     nlog = 0; logging = 1; nnew = 0; newstart();
 #ifdef MUTATE_MARKNEW
     /* fixtures.sh's self-test: an operator new during a marking, called
-       by its own symbol, so through the linker's --wrap */
-    { extern void *_Znwm(size_t); (void)_Znwm(8); }
+       by its own symbol, so through the linker's --wrap, and through a
+       volatile pointer, so the compiler cannot drop the unused call */
+    { extern void *_Znwm(size_t); void *(*volatile f)(size_t) = _Znwm; (void)f(8); }
 #endif
     if (call[0] == 'm') lean_mark_mt(objs[0]); else lean_mark_persistent(objs[0]);
     newlog = 0; logging = 0;
