@@ -174,4 +174,233 @@ structure OtherStepT (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (t 
   thread: its record's multiplicity is kept. -/
   callWriters : ∀ w : EdgeWriter, cw w.dst → s'.g.pend.count (.writer w) = s.g.pend.count (.writer w)
 
+/-! ### The projection to `OtherStepP` -/
+
+theorem PendingOp.StaleDrop.count_of_not_stale {P P' : List PendingOp} (h : PendingOp.StaleDrop P P')
+    {op : PendingOp} (hop : op.isStale = false) : P'.count op = P.count op := by
+  induction h with
+  | refl => rfl
+  | erase t a _ ih =>
+    rw [List.count_erase, ih]
+    have : (PendingOp.staleCheck t a == op) = false := by
+      rw [beq_eq_false_iff_ne]; intro e; rw [← e] at hop; simp [PendingOp.isStale] at hop
+    simp [this]
+
+/-- An operation's own step changing a record reached from `x` is a `PendStep`
+when the step is a legacy one. -/
+theorem EnvStepP.opStep {Ψ : RetPolicy} {Q P : Nat → Prop} {hf c p : Nat → Nat} {g g' : GState}
+    (hP : EnvStepP A Ψ Q P hf c p g g') {x : Nat}
+    (h : ∃ op ∈ g.pend, g'.pend.count op ≠ g.pend.count op ∧ g.OpReach op x) :
+    PendStep A c p g g' ∧ ∃ op ∈ g.pend, g'.pend.count op ≠ g.pend.count op ∧ g.OpReach op x := by
+  obtain ⟨op, hm, hne, hr⟩ := h
+  refine ⟨?_, op, hm, hne, hr⟩
+  rcases hP.pend_eq with e | e | e
+  · exact absurd (by rw [e]) hne
+  · exact e
+  · cases hs : op.isStale
+    · exact absurd (PendingOp.StaleDrop.count_of_not_stale e.pend hs) hne
+    · exact absurd hr (GState.not_opReach_of_stale hs x)
+
+variable {Ψ : RetPolicy} {Q P : Nat → Prop} {t : Nat} {cw : Nat → Prop} {hf c p : Nat → Nat}
+
+/-- **A step of `OtherStepT` whose step is a legacy one is an `OtherStepP`
+step.** -/
+theorem OtherStepT.toP {s s' : RunState} (h : OtherStepT A Ψ Q P t cw hf c p s s')
+    (hP : EnvStepP A Ψ Q P hf c p s.g s'.g) : OtherStepP A Ψ Q P hf c p s s' where
+  step := hP
+  notCall := h.notCall
+  notPending := h.notPending
+  mine_eq := h.mine_eq
+  access x hx := by
+    rcases h.access x hx with h1 | h1 | h1 | h1 | h1 | ⟨-, h1⟩
+    · exact .inl h1
+    · exact .inr (.inl h1)
+    · exact .inr (.inr (.inl h1))
+    · exact .inr (.inr (.inr (.inl h1)))
+    · exact .inr (.inr (.inr (.inr (.inl h1))))
+    · exact .inr (.inr (.inr (.inr (.inr (hP.opStep h1)))))
+  stores x o' y hx hlt := by
+    rcases h.stores x o' y hx hlt with h1 | h1 | ⟨-, h1⟩
+    · exact .inl h1
+    · exact .inr (.inl h1)
+    · exact .inr (.inr (hP.opStep h1))
+  notHeld := h.notHeld
+  visibleGain := h.visibleGain
+  mineTok_eq := h.mineTok_eq
+  hfTok_eq := h.hfTok_eq
+  tokens := h.tokens
+  staleRule := h.staleRule
+  reserved := h.reserved
+  newReserved := h.newReserved
+  writerFrame := h.writerFrame
+  callMarks := h.callMarks
+  pend_eq := hP.pend_eq
+  pendFrame := h.pendFrame
+
+/-- A deletion's step does not read the operations in flight after it. -/
+theorem DelStep.pend_any {c : Nat → Nat} {g g' : GState} (h : DelStep A c g g') (X : List PendingOp) :
+    DelStep A c g { g' with pend := X } := by
+  cases h
+  all_goals first
+    | (apply DelStep.start <;> assumption) | (apply DelStep.scanLive <;> assumption)
+    | (apply DelStep.scanFinal <;> assumption) | (apply DelStep.scanCheck <;> assumption)
+    | (apply DelStep.scanCommit <;> assumption) | (apply DelStep.scanAbort <;> assumption)
+    | (apply DelStep.free <;> assumption) | (apply DelStep.pop <;> assumption)
+    | (apply DelStep.finish <;> assumption)
+
+theorem staleCheck_parked (t a q : Nat) : (PendingOp.staleCheck t a).parked q = 0 := rfl
+theorem staleCheck_winParked (t a q : Nat) : (PendingOp.staleCheck t a).winParked q = 0 := rfl
+
+theorem pendHeld_erase_staleCheck {g : GState} {t a : Nat} (hm : .staleCheck t a ∈ g.pend) (q : Nat) :
+    GState.pendHeld { g with pend := g.pend.erase (.staleCheck t a) } q = g.pendHeld q := by
+  unfold GState.pendHeld
+  have := List.sum_map_erase (F := fun op => op.parked q) hm
+  simp only [staleCheck_parked] at this; simpa using this
+
+theorem winHeld_erase_staleCheck {g : GState} {t a : Nat} (hm : .staleCheck t a ∈ g.pend) (q : Nat) :
+    GState.winHeld { g with pend := g.pend.erase (.staleCheck t a) } q = g.winHeld q := by
+  unfold GState.winHeld
+  have := List.sum_map_erase (F := fun op => op.winParked q) hm
+  simp only [staleCheck_winParked] at this; simpa using this
+
+theorem writers_erase_staleCheck (g : GState) (t a : Nat) :
+    GState.writers { g with pend := g.pend.erase (.staleCheck t a) } = g.writers :=
+  List.filterMap_erase_of_none (f := PendingOp.writer?) rfl g.pend
+
+theorem keptAt_erase_staleCheck (g : GState) (t a : Nat) (op : PendingOp) :
+    op.keptAt { g with pend := g.pend.erase (.staleCheck t a) } = op.keptAt g := by
+  cases op with
+  | refGet x w b l =>
+    simp only [PendingOp.keptAt,
+      List.mem_erase_of_ne (show PendingOp.refGet x w b l ≠ PendingOp.staleCheck t a from fun e => by cases e)]
+  | _ => rfl
+
+/-- **A step of `OtherStepT` whose legacy image is two steps** (a checked
+landing whose adjustments kept its record): two `OtherStepP` steps, through
+the state after it with the record still in flight. -/
+theorem OtherStepT.toP₂ {s s' : RunState} (h : OtherStepT A Ψ Q P t cw hf c p s s') {g₂ : GState}
+    {t' a : Nat} (hP : EnvStepP A Ψ Q P hf c p s.g g₂) (hc : c = fun _ => 0)
+    (hab : PendStep A (fun _ => 0) (fun _ => 0) g₂ s'.g) (hm : .staleCheck t' a ∈ g₂.pend)
+    (e : s'.g = { g₂ with pend := g₂.pend.erase (.staleCheck t' a) })
+    (hne : s'.g.pend ≠ s.g.pend)
+    (hinc : ∀ q, s'.g.L.count (.incPending q) = s.g.L.count (.incPending q))
+    (hw : ∀ w ∈ g₂.writers, w.dst ∉ g₂.D ∧ ¬ g₂.Reserved w.dst)
+    (hkD : ∀ op ∈ g₂.pend, ∀ y ∈ op.keptAt s'.g, (g₂.V.heap y).isSome → y ∉ g₂.D) :
+    OtherStepP A Ψ Q P hf c p s { s' with g := g₂ } ∧
+      OtherStepP A Ψ Q P hf (fun _ => 0) (fun _ => 0) { s' with g := g₂ } s' := by
+  obtain ⟨g', m', mt', ht'⟩ := s'
+  simp only at e
+  subst e
+  subst hc
+  have hheld := hP.held
+  -- an operation changed by the step to the erased state, reached from `x`, is one changed to `g₂`
+  have hop : ∀ x, (∃ op ∈ s.g.pend, (g₂.pend.erase (.staleCheck t' a)).count op ≠ s.g.pend.count op ∧
+      s.g.OpReach op x) → ∃ op ∈ s.g.pend, g₂.pend.count op ≠ s.g.pend.count op ∧ s.g.OpReach op x := by
+    rintro x ⟨op, hm', hne', hr⟩
+    refine ⟨op, hm', ?_, hr⟩
+    cases hs : op.isStale
+    · rw [List.count_erase] at hne'
+      have : (PendingOp.staleCheck t' a == op) = false := by
+        rw [beq_eq_false_iff_ne]; intro e; rw [← e] at hs; simp [PendingOp.isStale] at hs
+      simpa [this] using hne'
+    · exact absurd hr (GState.not_opReach_of_stale hs x)
+  have hmark : ∀ {Q' : Nat → Prop}, ¬ MarkSplit A Q' s.g { g₂ with pend := g₂.pend.erase (.staleCheck t' a) } :=
+    fun hs => hne hs.pend_eq
+  have hclean : ¬ MarkCleanup A (fun _ => 0) s.g { g₂ with pend := g₂.pend.erase (.staleCheck t' a) } :=
+    fun hs => hne hs.pend_eq
+  refine ⟨?_, ?_⟩
+  · exact {
+      step := hP
+      notCall := h.notCall
+      notPending := fun q => by
+        have := h.notPending q
+        simp only [pendHeld_erase_staleCheck hm, winHeld_erase_staleCheck hm] at this
+        exact this
+      mine_eq := h.mine_eq
+      access := fun x hx => by
+        rcases h.access x hx with h1 | h1 | ⟨h1, h2⟩ | ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨-, h1⟩
+        · exact .inl h1
+        · exact .inr (.inl h1)
+        · exact .inr (.inr (.inl ⟨by simpa using h1.pend_any g₂.pend, h2⟩))
+        · exact absurd h1 hmark
+        · exact absurd h1 hclean
+        · exact .inr (.inr (.inr (.inr (.inr (hP.opStep (hop x h1))))))
+      stores := fun x o' y hx hlt => by
+        rcases h.stores x o' y hx hlt with h1 | h1 | ⟨-, h1⟩
+        · exact .inl h1
+        · exact .inr (.inl h1)
+        · exact .inr (.inr (hP.opStep (hop y h1)))
+      notHeld := h.notHeld
+      visibleGain := h.visibleGain
+      mineTok_eq := h.mineTok_eq
+      hfTok_eq := h.hfTok_eq
+      tokens := h.tokens
+      staleRule := h.staleRule
+      reserved := fun x hx hch => by
+        rcases h.reserved x hx hch with h1 | ⟨h1, -⟩
+        · exact absurd h1 hmark
+        · exact absurd h1 hclean
+      newReserved := h.newReserved
+      writerFrame := fun w hw hw' => h.writerFrame w hw (by rw [writers_erase_staleCheck]; exact hw')
+      callMarks := h.callMarks
+      pend_eq := hP.pend_eq
+      pendFrame := fun op hop' y hy => by
+        rw [← keptAt_erase_staleCheck g₂ t' a] at hy
+        exact h.pendFrame op hop' y hy }
+  · exact {
+      step := .pending hab fun x w b l hne' => absurd (by
+        show (g₂.pend.erase _).count _ = _
+        rw [List.count_erase]; simp) hne'
+      notCall := fun q => by
+        have h1 := h.notCall q; have h2 := hheld q
+        have hme : m' = s.mine := h.mine_eq
+        show 0 + m' q + hf q + _ ≤ g₂.held q
+        rw [hme]; dsimp only at h1 h2 ⊢; omega
+      notPending := fun q => by
+        have h1 := h.notPending q; have h2 := hheld q; have h3 := hinc q
+        have hme : m' = s.mine := h.mine_eq
+        simp only at h1 h3
+        rw [hme]
+        have hmin : ∀ u v : Nat, min u v ≤ u := fun u v => Nat.min_le_left u v
+        have := hmin (p q + (s.g.L.count (.incPending q) - g₂.L.count (.incPending q)))
+          ((GState.winHeld { g₂ with pend := g₂.pend.erase (.staleCheck t' a) } q) - s.g.winHeld q)
+        show _ ≤ g₂.held q + min (0 + (g₂.L.count (.incPending q) - g₂.L.count (.incPending q))) _
+        simp only [Nat.sub_self, Nat.add_zero, Nat.zero_le, Nat.min_eq_left, Nat.zero_add]
+        (try dsimp only at h1); (try dsimp only at h2); (try dsimp only at h3)
+        (try dsimp only at this); (try dsimp only)
+        omega
+      mine_eq := rfl
+      access := fun x hx => by
+        rcases hx with hx | hx
+        · rcases hx with hx | ⟨o, ho, hag⟩
+          · exact absurd rfl hx
+          · exact absurd (fun _ _ _ => rfl) hag
+        · exact absurd hx (Nat.lt_irrefl 0)
+      stores := fun x o' y hx hlt => by
+        have hx' : g₂.V.heap x = some o' := hx
+        rw [hx'] at hlt; simp at hlt
+      notHeld := fun x o _ _ hch => by
+        rcases hch with hch | ⟨o, _, hag⟩
+        · exact absurd rfl hch
+        · exact absurd (fun _ _ _ => rfl) hag
+      visibleGain := fun x o o' y hx hx' hlt _ _ => by
+        simp only at hx'; rw [hx] at hx'; cases hx'; exact absurd hlt (Nat.lt_irrefl _)
+      mineTok_eq := rfl
+      hfTok_eq := rfl
+      tokens := fun _ _ => ⟨rfl, rfl, fun _ _ _ => rfl⟩
+      staleRule := fun _ _ _ _ hne' => absurd rfl hne'
+      reserved := fun x _ hch => by
+        rcases hch with hch | ⟨_, e⟩ | ⟨h1, h2⟩
+        · rcases hch with hch | ⟨o, _, hag⟩
+          · exact absurd rfl hch
+          · exact absurd (fun _ _ _ => rfl) hag
+        · exact absurd rfl e
+        · exact absurd h1 h2
+      newReserved := fun _ hx hn => absurd hx hn
+      writerFrame := fun w hw₂ _ => ⟨rfl, (hw w hw₂).1, (hw w hw₂).2, fun _ => rfl⟩
+      callMarks := rfl
+      pend_eq := .inr (.inl hab)
+      pendFrame := fun op hop' y hy o ho =>
+        ⟨⟨o, ho, rfl, id, fun _ => id⟩, hkD op hop' y hy (by rw [ho]; rfl), fun _ => rfl⟩ }
+
 end LeanObjectModel
