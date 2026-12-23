@@ -2293,11 +2293,17 @@ and its exit are on main.
     `Discipline.thunk_closure_lt_reach`). The canonical forms ask
     `ForceDomW` (`ForceDom` without that clause) and `ThunkGetOwnDomW`
     (`ThunkForce.ownRunW`, `ThunkGetAny.ownRunW`, `ThunkGetOwn.ownRunW`,
-    the field and frame-lent families' `…W`), and the made-shared and
-    mixed paths' `…W` drop the merged scalar-word premise `hsc`
-    (`ThunkForceShared.ownRunW`, `ThunkForceShared.mixedRunApplyW`,
-    `ThunkForce.ownRunFieldSharedW`, `ThunkForce.ownRunLentSharedW`
-    and the theorems built on them, nineteen in all, and
+    the field and frame-lent families' `…W`), and three families' `…W`
+    drop the merged scalar-word premise `hsc`: the winner's forcing of a
+    thunk shared at entry (`ThunkForceShared.ownRunW`, from
+    `ThunkForceShared.ownRunWithW`, with its `Private` and `Disjoint`
+    forms), the mixed path, whose thunk the application's walk shares
+    (`ThunkForceShared.mixedRunApplyW`, from
+    `ThunkForceShared.mixedRunApplyWithW`, likewise), and the field and
+    frame-lent forcings of an unshared thunk the closure's code makes
+    shared (`ThunkForce.ownRunFieldSharedW`,
+    `ThunkForce.ownRunLentSharedW` and the theorems built on them),
+    nineteen in all; and
     `ThunkForceShared.winnerRun_markedW`, whose marking's root is a live
     object); each merged name is a compatibility wrapper of its
     `…W` form, its statement unchanged (`ForceDom.toW`,
