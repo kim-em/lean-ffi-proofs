@@ -3223,7 +3223,19 @@ and its exit are on main.
     outside it is not a step. The call's writers are those its own
     steps started (`GRunS.Seq`'s index), so an address reused after
     another thread's writer finished is attributed by who started each
-    writer. Over-approximation: a test
+    writer. The call's direct check stays the call's to land on: from a
+    state of `DisciplineS`, another thread's step keeps what the call
+    reaches through fixed slots (`OtherStepT.callStableReach_keep`), so
+    a run's prefix of other threads' steps keeps each of the call's
+    checks and its target's fixed reach (`GRunS.Seq.directCheck_keep`,
+    `LeanObjectModel/CallStableKeep.lean`), its seed a premise: the
+    fixed reach of each check of the call's in flight at entry, vacuous
+    with none (`GRunS.seed_of_none`) and holding just after a fresh
+    call's check opened (`GRunS.seed_opened`). `OtherStepT`'s fields
+    alone do not give it: another thread's slot copy over a borrowed
+    array's sole edge to the target is an `OtherStepT` step from a state
+    `DisciplineS.threadLocal` excludes
+    (`tests/LeanObjectModelTests/CallStableKeep.lean`). Over-approximation: a test
     may read any count its record admits (per-actor read-after-write
     coherence is part 5's witness's). **Gap, OP3-LIFT:** the merged
     `GRun` treats the call's own `lean_inc_ref_n` as atomic, so it
