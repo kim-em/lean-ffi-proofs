@@ -773,12 +773,50 @@ example : ¬ Headroom (H (Layout.rcSticky + 1)) [] [] (K 4095) := fun h => by
   have := (h 0x40 _ rfl (by simp) (by decide) (by decide)).1
   revert this; decide
 
-/-- What the bound guards against: 4094 maximal increments landed below
-`LEAN_RC_STICKY` leave the count `LEAN_RC_INC_MAX` above
-`LEAN_RC_STUCK_ST`, so a 4095th maximal one could reach `LEAN_RC_STUCK_ST + 1`,
-where a pass's guard fails. -/
+/-- What the bound guards against, from `LEAN_RC_STICKY`: 4094 maximal
+adds land `LEAN_RC_INC_MAX` above `LEAN_RC_STUCK_ST`, and the bound admits
+4094 checks in flight there; a 4095th maximal add lands at
+`LEAN_RC_STUCK_ST` itself, which a pass's guard rejects (its last
+reference's write `rc - 1` with `rc - 1 = LEAN_RC_STUCK_ST`), and the bound
+rejects 4095 checks in flight there. -/
 example : Layout.rcSticky - (4094 * Layout.rcIncMax : Nat) = Layout.rcStuckSt + Layout.rcIncMax ∧
-    ¬ Layout.rcStuckSt < (Layout.rcStuckSt + 1) - 1 := by decide
+    Headroom (H Layout.rcSticky) [] [] (K 4094) ∧
+    Layout.rcSticky - (4095 * Layout.rcIncMax : Nat) = Layout.rcStuckSt ∧
+    ¬ Layout.rcStuckSt < Layout.rcSticky - (4095 * Layout.rcIncMax : Nat) ∧
+    ¬ Headroom (H Layout.rcSticky) [] [] (K 4095) := by
+  refine ⟨by decide, fun c o hc _ _ _ => ?_, by decide, by decide, fun h => ?_⟩
+  · obtain ⟨rfl, rfl⟩ := H_eq hc
+    exact ⟨by decide, fun _ => by decide⟩
+  · have := (h 0x40 _ rfl (by simp) (by decide) (by decide)).1
+    revert this; decide
+
+/-- **The charge on a run's own states**: thread 0's check of the box opens
+its record (`PendStep.staleCheck`) at the frozen count `LEAN_RC_STICKY`,
+the test having read an older, unfrozen one (`LEAN_RC_STICKY + 1`); `e₀`,
+with it in flight, is within the bound charging the run's own records
+(`GState.pendStale`), the pass's guard follows from that, and the pass
+(`envInc_pass`) removes the charge. -/
+def eN : GState := { e₀ with pend := [] }
+
+theorem open_e : PendStep A (fun _ => 0) (fun _ => 0) eN e₀ :=
+  .staleCheck (t := 0) (a := 0x40) (o := RelySteps.box S) (by decide) List.not_mem_nil
+    List.not_mem_nil rfl (countWord_Vw _ _ gx_extent (by unfold RcRange; decide)) (by decide)
+    (by decide) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+
+theorem headroom_e₀ : Headroom e₀.V.heap e₀.L e₀.D e₀.pendStale := by
+  intro c o hc _ h1 _
+  have hm := mem_of_lookup (l := lw S gx) hc
+  simp only [lw, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm
+  rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · exact ⟨by decide, fun _ => by decide⟩
+  · exact absurd h1 (by decide)
+
+example : e₀.pendStale 0x40 = 1 ∧ e₂.pendStale 0x40 = 0 := by decide
+
+example {r : Int} (hcap : (RelySteps.box S).1.rc - Layout.rcIncMax ≤ r - 1) :
+    Layout.rcStuckSt < r - 1 :=
+  IncAdjust.guard_of_headroom headroom_e₀ (c := 0x40) (o₀ := RelySteps.box S) rfl List.not_mem_nil
+    (by decide) (by decide) (by decide) hcap
 
 /-- **Each pass is charged once** (`IncAdjusts.charged`): across the stale
 pass of `e₀`, the box's count fell, by consuming its record, to at most

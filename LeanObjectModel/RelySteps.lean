@@ -4115,14 +4115,21 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   reference still parked by it until the commit).
 - `staleCheck`, `staleAbort`: thread `t`'s `lean_inc_ref_n` of `a` split
   at its relaxed test (OPSPLIT 2, ruling (i′)): `staleCheck` is
-  `lean_is_unstuck_mt` passing (lean.h:713-718), at the count the state
-  holds, above `LEAN_RC_STICKY` and below 0, recording the check
+  `lean_is_unstuck_mt` passing (lean.h:713-718), the test having read a
+  count above `LEAN_RC_STICKY` and below 0, possibly older than the
+  state's (RELAXRF: the step asks only that the state's count be below 0
+  and above `LEAN_RC_STUCK_ST`, a count frozen since included, as
+  `begin`'s and `getCheck`'s), recording the check
   (`PendingOp.staleCheck t a`, one per thread and object), which parks,
   acquires and borrows nothing; `Headroom` charges one maximal increment
   for it until its add lands (`GState.pendStale`). The add is the
   increment's whole step as modelled (`EnvStale`, or the writer's
   `resolve`), whose stale pass consumes the record (`IncAdjust.pass`), or
-  `staleAbort` closes it with nothing else changed.
+  `staleAbort` closes it with nothing else changed: an add that landed
+  with no stale pass (the increment as modelled at the current count) is
+  its record's end, and `staleAbort` may end a record at any point, a
+  widening sound for the rely; a pass requires its record in flight, so a
+  pass is charged from its check to its landing.
 The writer named is the one in flight (`.writer w ∈ s.pend`); its record
 alone changes.
 
@@ -4312,7 +4319,7 @@ inductive PendStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GStat
       PendStep A (fun _ => 0) (fun _ => 0) s s'
   | staleCheck {s s' : GState} {t a : Nat} {o : Obj} :
       t < threadBound → .staleCheck t a ∉ s.pend → a ∉ s.D → s.V.heap a = some o →
-      CountWordAt A s.V s.rd a → Layout.rcSticky < o.1.rc → o.1.rc < 0 →
+      CountWordAt A s.V s.rd a → Layout.rcStuckSt < o.1.rc → o.1.rc < 0 →
       s'.V = s.V → s'.rd = s.rd → s'.held = s.held → s'.L = s.L → s'.D = s.D → s'.dels = s.dels →
       s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks → s'.pend = .staleCheck t a :: s.pend →
       PendStep A (fun _ => 0) (fun _ => 0) s s'
@@ -9812,10 +9819,13 @@ theorem MarkCleanup.pend_eq {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A
   | spendAbort _ _ _ _ e => subst e; rfl
 
 /-- **Only an operation's own step begins, advances or ends an operation
-in flight**: every `EnvStep` but `EnvStepP.pending` (a `PendStep`) keeps
-`GState.pend`, each constructor stating it (a prim's `EnvPrim.pend`, an
-update's `UpdateStep.pend`, a walk's `MarkSplit.pend_eq`, a cleanup's
-`MarkCleanup.pend_eq`). -/
+in flight, but for a stale pass's record**: every `EnvStep` but
+`EnvStepP.pending` (a `PendStep`) and `EnvStepP.stale` keeps `GState.pend`,
+each constructor stating it (a prim's `EnvPrim.pend`, an update's
+`UpdateStep.pend`, a walk's `MarkSplit.pend_eq`, a cleanup's
+`MarkCleanup.pend_eq`); a stale primitive (`EnvStale`) drops the
+`staleCheck` records its passes consume, and nothing else
+(`EnvStale.pend`, `PendingOp.StaleDrop`). -/
 theorem EnvStepP.pend_eq {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStepP A Ψ Q P hf c p s s') :
     s'.pend = s.pend ∨ PendStep A c p s s' ∨ EnvStale A c p s s' := by
