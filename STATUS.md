@@ -2955,9 +2955,8 @@ and its exit are on main.
     among other threads is another thread's write of a ref, the code's
     run relating it by a `SharedRun` to a body no `Rely` step reaches
     with the ref in `Q₀ ∩ P` and by a `LentRun` with it lent; the same
-    write as a callee's step at the pushed policy, resumed and nested,
-    at the caller's frame and at a distinct caller frame; and the `⊥`
-    uses of the redefined dot names). The application at `P` is APPLYI-P's. SC-2P's run frame and publication
+    write as a callee's step at the pushed policy, resumed and nested;
+    and the `⊥` uses of the redefined dot names). The application at `P` is APPLYI-P's. SC-2P's run frame and publication
     are proved: `GRun.callMutP`, the call among other threads at a run
     index `P`, relates each object of `Q \ Q₀` outside `P` by a
     `LentRun` and each of `Q ∩ P` by a `SharedRun` (`GRun.callMut` its

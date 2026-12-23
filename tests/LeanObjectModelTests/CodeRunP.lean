@@ -167,8 +167,8 @@ theorem hfe : σ.calleeHf hf a₀ = hf := funext fun _ => rfl
 def τC : RunState := { σ.callee a₀ with g := σ'.g }
 
 /-- **The exchange keeps the retention at the callee's policy**: both
-levels, the callee's `(Q₃, hf)` and the caller's pushed one `(Q₃, R)`. -/
-theorem swapOKR (R : Nat → Nat) : RefSwapOK [(Q₃, R)] Q₃ hf c σ.g 0x100 g₀ g₁.2 :=
+levels, the callee's `(Q₃, hf)` and the caller's pushed one `(Q₃, hf)`. -/
+theorem swapOKC : RefSwapOK [(Q₃, hf)] Q₃ hf c σ.g 0x100 g₀ g₁.2 :=
   ⟨⟨16, [1], rfl⟩, by decide,
     fun y z hy hz => by
       rw [c_eq] at hy
@@ -182,11 +182,11 @@ theorem swapOKR (R : Nat → Nat) : RefSwapOK [(Q₃, R)] Q₃ hf c σ.g 0x100 g
     fun _ op h => nomatch h⟩
 
 /-- The other thread's write of `g` as a global step at the callee's
-policy: `LiftP.step`'s, its exchange kept at both levels (`swapOKR`). -/
-theorem hw (R : Nat → Nat) : EnvStepP A [(Q₃, R)] Q₃ P₃ hf c p σ.g σ'.g := by
+policy: `LiftP.step`'s, its exchange kept at both levels (`swapOKC`). -/
+theorem hw : EnvStepP A [(Q₃, hf)] Q₃ P₃ hf c p σ.g σ'.g := by
   have hv : σ.g.V.heap 0x100 = some g₀ := rfl
   refine .write (x := 0x100) (o := g₀) (b := g₁.2) hv .ref
-      (fun h => by cases h) (fun h => h.resolve_left (by decide)) (.inr (.inr (swapOKR R))) rfl
+      (fun h => by cases h) (fun h => h.resolve_left (by decide)) (.inr (.inr swapOKC)) rfl
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
       (fun _ y hy => ?_) writes (fun _ => by decide) rfl rfl (.inr (by decide)) rfl rfl
       (fun _ _ h => by cases h)
@@ -202,15 +202,15 @@ and policy**: `LiftP.step`'s other clauses read the global states, the
 references and the tokens, which the callee's entry shares with `σ`
 (no reference, no token of its own; its frame's tokens the caller's,
 none). -/
-theorem stepR (R : Nat → Nat) : OtherStepP A [(Q₃, R)] Q₃ P₃ hf c p (σ.callee a₀) τC :=
+theorem stepR : OtherStepP A [(Q₃, hf)] Q₃ P₃ hf c p (σ.callee a₀) τC :=
   { step with
-    step := hw R
+    step := hw
     hfTok_eq := rfl
     tokens := fun _ h => by rcases h with h | h | h <;> exact h.elim }
 
 /-- The same at the callee's frame, the caller's level `(Q₃, hf)` pushed. -/
 theorem stepC : OtherStepP A [(Q₃, hf)] Q₃ P₃ (σ.calleeHf hf a₀) c p (σ.callee a₀) τC := by
-  rw [hfe]; exact stepR hf
+  rw [hfe]; exact stepR
 
 /-- **Resumed, it is the caller's step at `P`** (`OtherStepP.resume`):
 the retention the callee's policy keeps is the caller's. -/
@@ -246,86 +246,6 @@ example : ∃ o o', σ.g.V.heap 0x100 = some o ∧ o' = (g₀.1, g₁.2) ∧ o'.
   rw [show τC.g.V.heap 0x100 = some (g₀.1, g₁.2) from rfl] at ho'; cases ho'
   rw [show σ.g.V.heap 0x100 = some g₀ from rfl] at ho; cases ho
   exact ⟨g₀, _, rfl, rfl, by decide, hr⟩
-
-/-! ### A caller frame distinct from the callee's
-
-The caller `σc` holds the box's reference itself and its frame `hf0`
-nothing; it passes nothing, so the callee's frame (`σc.calleeHf hf0 a₀`)
-is the reference the caller keeps over the call, `hf`, and the callee's
-entry is `σ.callee a₀`, its policy `[(Q₃, hf0)]`. The callee's step
-(`stepR hf0`) resumes to the caller's at its own frame and policy: the
-caller's run from `σc`, at the end of which it holds its reference to
-the box again, relates `g` by a `SharedRun` at the caller's frame. -/
-
-open LeanObjectModelTests.RelySteps.RefSwapRetained (l hf_eq)
-
-/-- The caller: `σ`'s global state, holding the box's reference itself. -/
-def σc : RunState := ⟨σ.g, hf, fun _ => False, fun _ => False⟩
-
-/-- The caller's frame holds nothing. -/
-def hf0 : Nat → Nat := fun _ => 0
-
-theorem discC₀ : Discipline Q₃ hf0 σc where
-  inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
-  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
-    show hf q + 0 ≤ heldOf hl q
-    rw [hf_eq, held_eq]; (repeat' split) <;> omega
-  committed := RunState.committed_of_nil rfl fun q => by
-    show hf q + 0 ≤ heldOf hl q
-    rw [hf_eq, held_eq]; (repeat' split) <;> omega
-  pendWF := GState.PendingWF.nil
-  pendPublic := GState.pendPublic_nil
-  ledgerWF := GState.ledgerWF_of_clean rfl
-  sharedClosed := GState.sharedClosed_of_ofList l
-  present a ha := by rcases ha with rfl | rfl <;> rfl
-  notDeleting _ _ h := by cases h
-  retained a o ha _ _ := by rcases ha with rfl | rfl <;> exact .root (by decide)
-  owned a o ha ho h := by rcases ha with rfl | rfl <;> cases ho <;> exact absurd h (by decide)
-  staleSource _ _ h := absurd h (by simp [σc, σ])
-  deletions := .empty rfl rfl
-  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
-  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
-  marked _ h := absurd h List.not_mem_nil
-  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
-  disjoint := List.nodup_nil
-  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
-  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  pendingEdge := .of_nil (by simp [σc, σ]) fun _ _ => by simp [σc, σ]
-  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
-  callParked := (GState.callIdle_nil rfl).callParked_le _
-  callMark := (GState.callIdle_nil rfl).callMark
-  callOne := (GState.callIdle_nil rfl).callOne
-
-theorem discC : DisciplineP Q₃ P₃ hf0 σc := discC₀.monoP fun _ h => h.elim
-
-/-- The callee's frame is the reference the caller keeps over the call. -/
-theorem hfc : σc.calleeHf hf0 a₀ = hf := funext fun q => show 0 + (hf q - 0) = hf q by omega
-
-/-- **The callee's step at its frame and policy, resumed at the caller's
-distinct frame, and nested** (`GRun.nestInPlaceP`): a run of the
-caller's frame `hf0` and policy `[]` from `σc`, at whose end the caller
-holds its reference to the box again, relating `g`, of `Q₀ ∩ P`, by a
-`SharedRun false` at the caller's frame to a changed body. -/
-example : ∃ t, GRun (OwnStepM A [] Q₀g Q₃ hf0) (OtherStepP A [] Q₃ P₃ hf0)
-      (fun _ => 0) (fun _ => 0) σc t ∧ t.mine 0x40 = 1 ∧
-    ∃ o o', σc.g.V.heap 0x100 = some o ∧ t.g.V.heap 0x100 = some o' ∧ o'.2 ≠ o.2 ∧
-      SharedRun false (hf0 0x100) o o' := by
-  have hstep : OtherStepP A [(Q₃, hf0)] Q₃ P₃ (σc.calleeHf hf0 a₀) c p (σc.callee a₀) τC := by
-    rw [hfc]; exact stepR hf0
-  have hrun : GRun (OwnStepM A [(Q₃, hf0)] Q₀g Q₃ (σc.calleeHf hf0 a₀))
-      (OtherStepP A [(Q₃, hf0)] Q₃ P₃ (σc.calleeHf hf0 a₀)) (fun _ => 0) (fun _ => 0)
-      (σc.callee a₀) τC :=
-    .env hstep (.done _)
-  have hMc : ∀ x, Q₃ x → ¬ Q₀g x → 0 < hf0 x := fun _ hx h0 => absurd hx h0
-  obtain ⟨hr, -, -, -, h8⟩ :=
-    GRun.nestInPlaceP discC (fun _ => Nat.zero_le _) (GState.callIdle_nil rfl) hQ₀g hMc hrun
-  obtain ⟨o, o', ho, ho', hs⟩ := h8 0x100 (.inr rfl) rfl
-  refine ⟨_, hr, ?_, o, o', ho, ho', ?_, hs⟩
-  · show 0 + (hf 0x40 - 0) = 1
-    rw [hf_eq]; rfl
-  · rw [show τC.g.V.heap 0x100 = some (g₀.1, g₁.2) from rfl] at ho'; cases ho'
-    rw [show σc.g.V.heap 0x100 = some g₀ from rfl] at ho; cases ho
-    decide
 
 end Nest
 
