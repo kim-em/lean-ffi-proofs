@@ -37,7 +37,8 @@ its checked increment's test opens (`check_own`, `OwnStepS.check`) and
 its add lands (`land_own`, `OwnStepS.land`, `CheckedLand`). Another
 thread, which reaches the box by no path, cannot open a check on it
 (`env_check_rejected`, `OtherStepT.checkAccess`), though the record would
-charge the box's headroom (`env_check_charges`).
+charge the box's headroom (`env_check_charges`); nor can it when only a
+deletion reaches the box (`del_check_rejected`).
 -/
 
 namespace LeanObjectModelTests.CallStableKeep
@@ -369,21 +370,51 @@ theorem not_other (x : Nat) : ¬ OtherAccessible hf r₀ x := fun h => by
       rcases hm with e | e <;> cases e <;> revert h0 <;> decide
   | edge _ _ _ _ ih => exact ih
 
-/-- No object is being deleted. -/
-theorem not_del (x : Nat) : ¬ DelAccess r₀ x := fun h => by
-  induction h with
-  | root hr => exact absurd hr List.not_mem_nil
-  | edge _ _ _ _ ih => exact ih
-
 /-- **No other thread's step opens a check on an object only the call
 reaches** (`OtherStepT.checkAccess`): the box is reached through the
 call's ref alone, so another thread's test on it, which would charge its
 headroom (`env_check_charges`), is no `OtherStepT` step. -/
 theorem env_check_rejected {Ψ : RetPolicy} {Q P : Nat → Prop} {c p : Nat → Nat} :
     ¬ OtherStepT A Ψ Q P 0 (fun _ => False) hf c p r₀ rE := fun h => by
-  rcases h.checkAccess 1 0x40 (by decide) with h | h | ⟨_, hw, -⟩
+  rcases h.checkAccess 1 0x40 (by decide) with h | ⟨_, hw, -⟩
   · exact not_other _ h
-  · exact not_del _ h
+  · exact absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil)
+
+/-! ### Nor on one only a deletion reaches -/
+
+/-- The ref being deleted (on the deletion list), no thread holding
+anything: the box's one reference is the dying ref's word. -/
+def gD : GState := ⟨Vw (-1) refU, rdR (-1), heldOf [], [], [0x100], [], [], [], [], []⟩
+
+def rD : RunState := ⟨gD, fun _ => 0, fun _ => False, fun _ => False⟩
+
+def rDE : RunState := ⟨{ gD with pend := [.staleCheck 1 0x40] }, fun _ => 0, fun _ => False,
+  fun _ => False⟩
+
+/-- The box is reached from the deletion list, -/
+theorem del_reach : DelAccess rD 0x40 :=
+  .edge (y := 0x100) (o := refU) (.root (by decide)) rfl (by decide) trivial
+
+/-- and by no reference of the other threads. -/
+theorem not_otherD (x : Nat) : ¬ OtherAccessible hf rD x := fun h => by
+  induction h with
+  | root hr =>
+    rename_i r
+    rcases hr with hr | ⟨⟨o, ho, h0⟩, -⟩
+    · have e : rD.g.held r = 0 := rfl
+      omega
+    · have hm := mem_of_lookup ho
+      simp only [lw, List.mem_cons, List.not_mem_nil, or_false] at hm
+      rcases hm with e | e <;> cases e <;> revert h0 <;> decide
+  | edge _ _ _ _ ih => exact ih
+
+/-- **No other thread's step opens a check on an object only a deletion
+reaches** (`OtherStepT.checkAccess`): a deletion only decrements the
+children it reaches. -/
+theorem del_check_rejected {Ψ : RetPolicy} {Q P : Nat → Prop} {c p : Nat → Nat} :
+    ¬ OtherStepT A Ψ Q P 0 (fun _ => False) hf c p rD rDE := fun h => by
+  rcases h.checkAccess 1 0x40 (by decide) with h | ⟨_, hw, -⟩
+  · exact not_otherD _ h
   · exact absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil)
 
 end UnsharedRef

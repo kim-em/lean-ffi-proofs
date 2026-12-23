@@ -183,15 +183,15 @@ structure OtherStepT (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (t 
   (`PendStepX.staleCheck`) reads the count word of an object the testing
   thread holds or borrows, so the target of a check it opens
   (`PendingOp.staleCheck`, the record's multiplicity raised) is reached
-  through references the other threads use (`OtherAccessible`), or from an
-  object being deleted (`DelAccess`), or by one of the other threads'
-  edge writers (`GState.OpReach`, a destination not the call's: a copy's
-  element increment, through the source it parks). The access rule
-  (`access`) does not cover it: opening a check changes no object and
-  produces no reference. -/
+  through references the other threads use (`OtherAccessible`), or by one
+  of the other threads' edge writers (`GState.OpReach`, a destination not
+  the call's: a copy's element increment, through the source it parks).
+  Not from an object being deleted alone (`DelAccess`): a deletion only
+  decrements the children it reaches (`dec`, `lean_del_core_other`,
+  `lean_del_core`, object.cpp:340-350, 386-439), running no increment test. The access rule (`access`) does not
+  cover it: opening a check changes no object and produces no reference. -/
   checkAccess : ∀ t' a, s.g.pend.count (.staleCheck t' a) < s'.g.pend.count (.staleCheck t' a) →
-    OtherAccessible hf s a ∨ DelAccess s a ∨
-      ∃ w ∈ s.g.writers, ¬ cw w.dst ∧ s.g.OpReach (.writer w) a
+    OtherAccessible hf s a ∨ ∃ w ∈ s.g.writers, ¬ cw w.dst ∧ s.g.OpReach (.writer w) a
 
 /-! ### The projection to `OtherStepP` -/
 

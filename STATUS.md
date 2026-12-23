@@ -3211,7 +3211,11 @@ and its exit are on main.
     at a frozen count, `StaleSkip` at a stale frozen one, `WriterSettle`);
     no step closes a record without its add (`PendStep.staleAbort`
     survives only as the abort leg of the projections to the legacy
-    relations). A non-exclusive copy with an element at such a count is
+    relations). Excluded, as before: the call's own get of a shared ref
+    (GETWIN-2, `lean_st_ref_get`'s exchange window, io.cpp:1531-1545,
+    whose increment is checked inside the window): `OwnStepS` has no
+    window arms, and its `refx` keeps the operations in flight. A
+    non-exclusive copy with an element at such a count is
     an edge writer's steps, a fill's increments settled a chunk at a
     time. The edges the proved projections do not carry to the legacy
     relations, exactly (one way: such a step may have a legacy image too,
@@ -3231,9 +3235,11 @@ and its exit are on main.
     happen, which a persistent marking would leave at a count of 0, where
     `CheckedLand` cannot land. A check another thread opens is on an object
     it reaches (`OtherStepT.checkAccess`: through the other threads'
-    references, from an object being deleted, or by one of their edge
-    writers), so it charges no headroom of an object only the call
-    reaches (`env_check_rejected`). Fixed slots (`LeanHeap.fixed`) are a
+    references or by one of their edge writers; not from an object being
+    deleted alone, since a deletion only decrements the children it
+    reaches, object.cpp:340-350, 386-439), so it charges no headroom of an
+    object only the call reaches (`env_check_rejected`) or only a deletion
+    reaches (`del_check_rejected`). Fixed slots (`LeanHeap.fixed`) are a
     shared object's `ObjBody.fixed` (no ref's word, no thunk's closure)
     and an unshared object's every slot, so a check through an unshared
     `ST.Ref`'s word (`lean_st_ref_get`'s single-threaded path,

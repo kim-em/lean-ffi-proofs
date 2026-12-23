@@ -65,12 +65,14 @@ namespace LeanObjectModel
 
 variable {A : AddrProfile}
 
-/-- A shared body's fixed slots: those no other thread's step changes
-while the call holds the object (`ObjBody.stable`'s, a thunk's closure
-slot dropped, and a ref's word dropped too: another thread may swap a
-shared ref's word, `EnvStepP.write`, and an open get window exchanges it,
-`PendStep.getOpen`). An unshared body keeps all its slots
-(`LeanHeap.fixed`). -/
+/-- A shared body's fixed slots: those out of which no other thread's
+step loses an edge while the call holds the object (`ObjBody.stable`'s, a
+thunk's closure slot dropped, and a ref's word dropped too: another
+thread may swap a shared ref's word, `EnvStepP.write`, and an open get
+window exchanges it, `PendStep.getOpen`). The slots kept may still gain
+an edge: another thread may publish a shared thunk's value into its
+value slot (`SlotWrite.thunkValue`). An unshared body keeps all its
+slots (`LeanHeap.fixed`). -/
 def ObjBody.fixed : ObjBody → ObjBody
   | .sealed .thunk size [v, _] => .sealed .thunk size [v, 0]
   | .sealed .ref size [_] => .sealed .ref size [0]
@@ -79,7 +81,9 @@ def ObjBody.fixed : ObjBody → ObjBody
 /-- The heap with each body's fixed slots alone: a shared object's
 (`isUnshared` false) `ObjBody.fixed`, an unshared object's every slot (no
 other thread writes an unshared object the call reaches; it is the call's
-thread's alone, `DisciplineS.threadLocal`). -/
+thread's alone, `DisciplineS.threadLocal`). What is kept across other
+threads' steps is that no edge out of a fixed slot is lost, not that the
+slots are unchanged (`OtherStepP.fixed_le`). -/
 def LeanHeap.fixed (H : LeanHeap) : LeanHeap :=
   fun x => (H x).map fun o => (o.1, if isUnshared o.1.rc then o.2 else o.2.fixed)
 
@@ -93,9 +97,9 @@ passes to `lean_inc_ref_n` it holds, or borrows from what it holds
 through a constructor's field or a forced thunk's value, or through an
 unshared ref's word (`lean_st_ref_get`'s single-threaded path, io.cpp:1548-1553,
 reads the word and increments its target); a word read from a
-shared ref comes with its own reference (a get window). So
-the target of the call's direct check stays the call's to land on while
-other threads step. -/
+shared ref comes with its own reference (a get window). No edge out of a
+fixed slot is lost while other threads step, so the target of the call's
+direct check stays the call's to land on. -/
 abbrev CallStableReach (hf : Nat → Nat) (s : RunState) : Nat → Prop :=
   OwnedReach s.g.V.heap.fixed s.g.L (fun _ => True) fun r =>
     0 < s.mine r + hf r ∨ (∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0) ∧ r ∉ s.g.D

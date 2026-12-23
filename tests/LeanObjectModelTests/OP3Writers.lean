@@ -195,7 +195,7 @@ source it parks (`copier_reach`), a writer whose destination is not the call's.
 So the rule admits a real copier's element increment. -/
 theorem env_check_access : ∀ t' a,
     s₀.g.pend.count (.staleCheck t' a) < sK.g.pend.count (.staleCheck t' a) →
-    OtherAccessible (fun _ => 0) s₀ a ∨ DelAccess s₀ a ∨
+    OtherAccessible (fun _ => 0) s₀ a ∨
       ∃ w ∈ s₀.g.writers, ¬ (fun _ => False) w.dst ∧ s₀.g.OpReach (.writer w) a := fun t' a h => by
   have e : PendingOp.staleCheck t' a = .staleCheck 1 0x40 := Classical.byContradiction fun hne => by
     have hb : (PendingOp.staleCheck 1 0x40 == PendingOp.staleCheck t' a) = false :=
@@ -205,7 +205,7 @@ theorem env_check_access : ∀ t' a,
       rw [List.count_cons, hb]; simp
     omega
   cases e
-  exact .inr (.inr ⟨W, List.mem_singleton_self _, fun h => h, copier_reach⟩)
+  exact .inr ⟨W, List.mem_singleton_self _, fun h => h, copier_reach⟩
 
 /-- and the record is no writer arm's either (`OwnStepS.writer`'s `own`: the
 records it changes are call writers'). -/
