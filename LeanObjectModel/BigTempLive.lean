@@ -39,16 +39,21 @@ skip faithfully, and the erasure holds up to that residue:
 - `tempEntry a rc b`, the entries a temporary step records at the count
   `rc` it finds, by the functions the RC primitives' ledgers use
   (`incSkipped` for an increment, the live drop's skip for a drop), and
-  `tempLogSkips a log`, those of a log of temporary steps, each with the
-  count it found (trusted definitions, docs/TRUST.md);
+  `tempLogSkips a log`, those of a log of temporary steps, each with its
+  logged count (trusted definitions, docs/TRUST.md);
 - `BigTempLive a win stored`, the window assumption at any count
   (trusted): per state, the argument an object off the deletion list,
   the temporaries a `TempWord`, private as in `BigTempQuiet`, and the
   ledger, up to order, the other entries followed by the temporaries'
-  `tempLogSkips`. That each logged count is the one the call's own check
-  found is part of the assumption (the attribution: the predicate on
-  states cannot check it), as in `BigTempQuiet`. Nothing is assumed of
-  how the counts move between the steps;
+  `tempLogSkips`. That each log entry is attributable to a temporary step
+  of the call's, recording the entries that step recorded, is part of the
+  assumption (the attribution: the predicate on states cannot check it),
+  as in `BigTempQuiet`. For `TempRun`, the whole-primitive model, each
+  logged count is moreover the one the call's own step found;
+  `TempRunS.bigTempLive`, over the split steps, supplies instead a
+  representative count of each retain's effect (`TempEv.toLog`), not the
+  value its test read, so there only the entries and the kinds are the
+  step's. Nothing is assumed of how the counts move between the steps;
 - `TempRun`, a labelled run of `RelySteps.lean`'s whole-primitive model
   (trusted): the call's own steps and the other threads', the call's
   temporary steps on `a` labelled and logged with the counts they found,
@@ -106,14 +111,14 @@ def tempEntry (a : Nat) (rc : Int) (b : Bool) : List InFlight :=
   else if (rawCount rc).isSome ∧ decRef rc = some rc then [.skippedDrop a] else []
 
 /-- The entries the temporary steps `log` on `a` record, each step with
-the count it found. -/
+its logged count. -/
 def tempLogSkips (a : Nat) (log : List (Bool × Int)) : List InFlight :=
   log.flatMap fun e => tempEntry a e.2 e.1
 
 /-- **The window assumption for a big-number call at any count**
 (trusted, docs/TRUST.md), over the states `win` of the call's run, each
-with the temporary steps the call has made on `a` by then, each with the
-count its check found (`p.2`: its temporary references alone, not a
+with the temporary steps the call has made on `a` by then, each with a
+logged count (`p.2`: its temporary references alone, not a
 reference it keeps or returns, which its contract records, `SharedBig`;
 a `TempWord`, so never more drops than increments):
 - `a` is an object outside the deletion worklist, at any count;
@@ -123,13 +128,18 @@ a `TempWord`, so never more drops than increments):
   most the open temporaries);
 - the ledger is, up to order, the other entries followed by the
   temporaries' (`tempLogSkips`).
-That each logged count is the one the call's own check found, so that
-these entries are the call's own steps' and not another thread's alike
-ones, is part of the assumption: the predicate on states cannot check
-it. Nothing is assumed of how other threads move the count between the
-steps: a live count carried into the sticky-drop band between an
-increment and its drop is in the window, the drop logged at the count it
-found and its skip recorded. -/
+That each log entry is attributable to a temporary step of the call's,
+recording the entries that step recorded, so that these entries are the
+call's own steps' and not another thread's alike ones, is part of the
+assumption (the attribution): the predicate on states cannot check it.
+For `TempRun`, the whole-primitive model, each logged count is moreover
+the one the call's own step found; `TempRunS.bigTempLive`, over the split
+steps, supplies instead a representative count of each retain's effect
+(`TempEv.toLog`), not the value its test read, so there only the entries
+and the kinds are the step's. Nothing is assumed of how other threads
+move the count between the steps: a live count carried into the
+sticky-drop band between an increment and its drop is in the window, the
+drop logged at the count it found and its skip recorded. -/
 def BigTempLive (a : Nat) (win : List (RunState × List (Bool × Int)))
     (stored : RunState × List (Bool × Int) → List Nat) : Prop :=
   ∀ p ∈ win,

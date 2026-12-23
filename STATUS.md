@@ -1328,7 +1328,10 @@ and its exit are on main.
     (`tests/LeanObjectModelTests/ClosureGlobal.lean`). At any count, a
     live shared one included (`LeanObjectModel/BigTempLive.lean`,
     trusted definitions): each temporary step is recorded with the count
-    its check found and the entries the RC primitives record there
+    it found (in `TempRun`'s whole-primitive model; over the split steps
+    `TempRunS` logs a retain by its effect and its adapter's count is
+    representative, OPSPLIT 3 part 3) and the entries the RC primitives
+    record there
     (`tempEntry`: a live count none, the sticky-drop band a drop's
     `skippedDrop`, the frozen band one skip each; each step exactly
     accounted, `tempEntry_accounts`). Other threads' increments can carry
@@ -3457,7 +3460,8 @@ and its exit are on main.
     nothing from ledger 55. #180's plan said OP3-3 and OP3-4 may add
     "only proofs, tests and non-trusted lemmas"; OP3-3 adds the trusted
     `TempEv` and `TempRunS` (docs/TRUST.md), beside the merged `TempRun`,
-    which is unchanged, and widens no merged relation. TRUST row 80 no
+    whose statements are identical (one docstring narrowed: `BigTempLive`'s
+    attribution, as TRUST row 80), and widens no merged relation. TRUST row 80 no
     longer says each logged count is the one "the check found": it says
     each entry is attributable to the call's step, and that only in the
     whole-primitive model is the logged count the one the step found
