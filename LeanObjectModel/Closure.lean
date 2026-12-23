@@ -989,9 +989,11 @@ def ICallObs.FollowsNew (io : ICallObs) (N : NewRel) : Prop :=
 /-- **The C++ allocator premise over a sequential call's events**
 (SPILLSERVE, docs/TRUST.md), on `new[]`'s relation `N` and the Lean
 allocator `M`, both fixed at the call's entry state `s`: after the
-events so far `evs` of every sequential execution from `s` (`IRun`
-under the code's globals `G`, `CallEvent.Seq`: a prefix, aborting ones'
-included) whose states are reachable under `M` (`AllocRel.Reaches`)
+events so far `evs` of every sequential run of the rules from `s`
+(`IRun` under the profile's geometric room `.anyRoom A`, not an
+adapter's narrower environment, and the code's globals `G`,
+`CallEvent.Seq`: a prefix the rules admit, aborting ones' included, not
+only the code's own executions) whose states are reachable under `M` (`AllocRel.Reaches`)
 and whose marks' requests were `N`'s grants (`NewRel.Grants`), in a
 `lean_mark_mt` the call can make at the state they reach (its root a
 scalar or held, a machine word, in `MarkMtPre`, as

@@ -31,6 +31,8 @@ and `MarkSpill.lean`'s second fixture (two requests, 256 then 512):
   requests alone** (`NewServesE.of_markReqs`): after a 248-byte Lean
   allocation, a relation refusing the 256-byte growth serves at 256
   counting both, not counting the growth alone.
+- **A completed mark's requests are counted:** a relation refusing
+  every request after a spilling mark serves at 511.
 - **Index alignment:** each mark's requests are granted after the
   events before it, the failed mark's after all of them
   (`NewRel.grants_iff`), on two marks in sequence.
@@ -309,6 +311,58 @@ event before it. -/
 example : atIndex.Grants [] [ev₁, ev₂] ↔
     ∀ i (h : i < [ev₁, ev₂].length), atIndex.GrantsAll ([] ++ [ev₁, ev₂].take i) [] [ev₁, ev₂][i].markReqs :=
   NewRel.grants_iff _ _ _
+
+/-! ## A completed mark's requests are counted -/
+
+/-- A run's marks' growth requests are at least 256 bytes. -/
+theorem iRun_markReqs_ge {E : RuntimeEnv A} {G : Nat → Prop} {s u : CallState} {evs : List CallEvent}
+    (h : IRun E G s evs u) : ∀ r ∈ evs.flatMap CallEvent.markReqs, 256 ≤ r := by
+  induction h with
+  | nil => simp
+  | own _ _ ih => simpa [CallEvent.markReqs] using ih
+  | env _ ih => simpa [CallEvent.markReqs] using ih
+  | mark _ _ _ _ hret _ ih =>
+    obtain ⟨t, hr, -, rfl, -⟩ := hret
+    intro r hr'
+    simp only [List.flatMap_cons, CallEvent.markReqs, List.mem_append] at hr'
+    rcases hr' with hr' | hr'
+    · exact (hr.cap (by simp [MarkWalk.start, markWorklistInline]) (by simp [MarkWalk.start])).2 r hr'
+    · exact ih r hr'
+  | refSwap _ _ ih => simpa [CallEvent.markReqs] using ih
+
+/-- A `new[]` that refuses every growth request after a mark that grew
+its worklist. -/
+def refuseAfterSpill : NewRel := fun evs _ _ b => b = true ∨ evs.flatMap CallEvent.markReqs ≠ []
+
+/-- **It serves at 511**: the completed mark's requests (at least 256
+bytes) count in the budget, beside the refused one's (at least 256). -/
+theorem newServesE_afterSpill (s : CallState) (G : Nat → Prop) (M : AllocRel) :
+    NewServesE A s G 511 M refuseAfterSpill := by
+  rintro evs prior n ⟨t, hI, -⟩ - - - ⟨w, u, -, -, -, hf, htake⟩ hle h
+  rcases h with h | h
+  · exact Bool.false_ne_true h
+  · obtain ⟨r, hr⟩ := List.exists_mem_of_ne_nil _ h
+    have h1 := iRun_markReqs_ge hI r hr
+    have h2 : (([r].map align8).sum) ≤ ((CallEvent.requests s evs).map align8).sum :=
+      sum_le_of_sublist (((List.singleton_sublist.mpr hr).trans (CallEvent.markReqs_sublist s evs)).map align8)
+    have hn : 256 ≤ n := markFails_ge hf n (List.mem_of_mem_take (by rw [htake]; simp))
+    have := le_align8 n
+    have := le_align8 r
+    simp only [List.map_append, List.sum_append, List.map_cons, List.map_nil, List.sum_cons,
+      List.sum_nil] at hle h2
+    omega
+
+/-- The completed spilling mark is a reachable prefix, where the
+relation refuses: its request counts 256 toward the next one's budget. -/
+example : ∃ rd rd', (∃ t, IRun (.anyRoom A) Q (s₀ rd) [.mark 0x100 [256] Vf1 rd'] t ∧
+      CallEvent.Seq (s₀ rd) [.mark 0x100 [256] Vf1 rd']) ∧
+    refuseAfterSpill [.mark 0x100 [256] Vf1 rd'] [] 256 false ∧
+    ((CallEvent.requests (s₀ rd) [.mark 0x100 [256] Vf1 rd'] ++ [] ++ [256]).map align8).sum = 512 := by
+  obtain ⟨rd, rd', hV, hw, hV'⟩ := writesF
+  obtain ⟨⟨-, -, u, hrun, -⟩, hseq, -⟩ :=
+    sCallPost_ret (E := .anyRoom A) (P := (markSpec rd').policy) hV hw hV'
+  exact ⟨rd, rd', ⟨u, hrun, hseq⟩, .inr (by simp [CallEvent.markReqs]),
+    by simp [CallEvent.requests, CallEvent.request, align8]⟩
 
 /-! ## Reachability -/
 
