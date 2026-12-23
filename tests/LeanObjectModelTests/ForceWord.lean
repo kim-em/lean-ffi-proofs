@@ -14,7 +14,8 @@ canonical domain `ForceDomW` drops it. Dropping it changes what the
 domain says of an arbitrary state, which is why `ForceDom` is kept
 byte-identical beside it and the canonical domain is a new name: a
 thunk whose closure slot holds the tagged scalar `addrSpace + 1`, at
-bytes whose value slot already reads 0 (no layout asked), meets
+bytes whose closure slot (at `t + 16`) already reads 0, so that the
+exchange's write leaves the bytes as they are (no layout asked), meets
 `ForceDomW` (the application's domain at a scalar closure asks nothing
 of the argument `lean_box(0)`, its continuation trivial) and not
 `ForceDom` (`lean_apply_1` of a scalar returns it,
@@ -37,7 +38,8 @@ theorem cBig_scalar : IsScalar cBig := by
 
 /-- **`ForceDomW` without `ForceDom`**: at a state whose unforced thunk
 `t`, at an unshared count, has the closure word `addrSpace + 1`, its
-value slot reading 0, `ForceDomW` holds and `ForceDom` does not. -/
+closure slot's bytes (at `t + 16`) reading 0, `ForceDomW` holds and
+`ForceDom` does not. -/
 theorem forceDom_not_of_W {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat}
     {S : CodeSpecs} {E : RuntimeEnv A} (σ : RunState) (t : Nat) (hdr : ObjHdr) (size : Nat)
     (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, cBig])) (hu : isUnshared hdr.rc = true)

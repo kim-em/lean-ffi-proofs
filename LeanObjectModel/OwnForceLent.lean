@@ -265,7 +265,7 @@ theorem ThunkGetAny.ownRunLent {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
   ThunkGetAny.ownRunLentW σ h (fun hdr size c ht => (hdom hdr size c ht).toW) hu' hd hl htk hidle
     htQ hft
 
-/-- **`ThunkGetOwn.ownRunLent` under `ForceDomW`** (FORCE-WORD-BOUND): the
+/-- **`ThunkGetOwn.ownRunLent` under `ThunkGetOwnDomW`** (FORCE-WORD-BOUND): the
 canonical form, the result's word derived (`ApplyAux.nestRunWord`, the
 closure a field of the thunk); `ThunkGetOwn.ownRunLent` is its
 compatibility form. -/

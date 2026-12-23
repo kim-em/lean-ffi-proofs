@@ -2303,8 +2303,9 @@ and its exit are on main.
     `…W` form, its statement unchanged (`ForceDom.toW`,
     `ThunkGetOwnDom.toW`). `ForceDomW` is strictly weaker on an
     arbitrary state (`tests/LeanObjectModelTests/ForceWord.lean`,
-    `forceDom_not_of_W`). Five helpers handed a run rather than an
-    application keep `hsc` as a real premise
+    `forceDom_not_of_W`). Five helpers handed a supplied run (and, for
+    `ownRunAt` and `shareThenWin`, a bare `Apply1` outcome) but no
+    `ApplyDom`, so no code's legality, keep `hsc` as a real premise
     (`ThunkForceShared.winnerRun`, `ThunkForceShared.ownRunAt`,
     `ThunkForceShared.mixedRun`, `ThunkForceShared.mixedRunAt`,
     `ThunkForceShared.shareThenWin`). Non-vacuity

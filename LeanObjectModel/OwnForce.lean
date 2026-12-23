@@ -378,13 +378,17 @@ word derived** (FORCE-WORD-BOUND): `ForceDom` without its last clause.
 At `σ`, for the unforced thunk with closure `c`: an unshared count; at
 the state the exchange leaves (`RunState.thunkClaim`, at the exchange's
 bytes), the domain of `lean_apply_1(c, lean_box(0))` (`ApplyDom`, its
-code's contract among other threads there), the thunk protected. A
+code's contract among other threads there). Whether the thunk is
+protected is the theorems' premise, not this domain's
+(`ThunkForce.ownRunW` asks `Q t`; the field and frame-lent forms,
+`ThunkForce.ownRunFieldW` and `ThunkForce.ownRunLentW`, `¬ Q t`). A
 scalar result's word is derived where the forcing runs
 (`ThunkForce.ownRunW`): `ApplyAux.nestRunWord` gives the result `c` or
 below `addrSpace`, and the layout bounds `c`, a field of the thunk
 (`Discipline.thunk_closure_lt_held`). It is weaker than `ForceDom`
 (`ForceDom.toW`), strictly on arbitrary states: a thunk whose closure
-slot holds a scalar above the word, at bytes that lay out nothing, meets
+slot holds a scalar above the word, its closure slot's bytes already
+reading 0 (so the exchange's write leaves the bytes as they are), meets
 it and not `ForceDom` (`forceDom_not_of_W` in the tests). As `ForceDom`,
 it is asked beside a successful outcome, not as a call domain on its
 own. -/

@@ -386,7 +386,7 @@ theorem ThunkGetAny.ownRunField_direct {Q : Nat → Prop} {hf : Nat → Nat} {S 
   ThunkGetAny.ownRunField_directW σ h (fun hdr size c ht => (hdom hdr size c ht).toW) hu' hd hl htk
     hidle hqz hz hedge htQ
 
-/-- **`ThunkGetOwn.ownRunField` under `ForceDomW`** (FORCE-WORD-BOUND): the
+/-- **`ThunkGetOwn.ownRunField` under `ThunkGetOwnDomW`** (FORCE-WORD-BOUND): the
 canonical form, the result's word derived (`ApplyAux.nestRunWord`, the
 closure a field of the thunk); `ThunkGetOwn.ownRunField` is its
 compatibility form. -/
@@ -481,7 +481,7 @@ theorem ThunkGetOwn.ownRunField {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeS
       CallAccessible hf u z ∧ u.g.OwnsEdge z t :=
   ThunkGetOwn.ownRunFieldW σ hget hinc hdom.toW hu' hd hl htk hidle hpath hedge htQ
 
-/-- **`ThunkGetOwn.ownRunField_direct` under `ForceDomW`**
+/-- **`ThunkGetOwn.ownRunField_direct` under `ThunkGetOwnDomW`**
 (FORCE-WORD-BOUND): the canonical form, the result's word derived
 (`ApplyAux.nestRunWord`, the closure a field of the thunk);
 `ThunkGetOwn.ownRunField_direct` is its compatibility form. -/
