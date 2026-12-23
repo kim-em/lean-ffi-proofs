@@ -19,8 +19,12 @@ exchange's write leaves the bytes as they are (no layout asked), meets
 `ForceDomW` (the application's domain at a scalar closure asks nothing
 of the argument `lean_box(0)`, its continuation trivial) and not
 `ForceDom` (`lean_apply_1` of a scalar returns it,
-`forceDom_not_of_W`). The layout the forcing theorems assume excludes
-that slot (`Discipline.thunk_closure_lt_held`). The merged forcing
+`forceDom_not_of_W`). The forcing theorems exclude that slot: their
+discipline and their premise that the call or its frame holds the
+thunk, or reaches it, put it off the deletion list and visible, where
+the layout (`RunState.Laid`, which leaves other objects' slots
+unchecked) bounds its fields (`Discipline.thunk_closure_lt_held`,
+`Discipline.thunk_closure_lt_reach`). The merged forcing
 tests (`OwnForce.lean`, `OwnForceField.lean`, `OwnForceLent.lean`)
 run through the canonical forms: each merged name is a
 wrapper of its `…W` form.
