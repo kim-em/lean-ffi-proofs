@@ -6,6 +6,7 @@ import LeanObjectModel
 import LeanObjectModelTests.CallLift
 import LeanObjectModelTests.LentPublished
 import LeanObjectModelTests.LiftP
+import LeanObjectModelTests.MarkSpill
 
 /-!
 # The backed rely step and the allocator-backing seed (ASSUMED-BACKING)
@@ -35,6 +36,17 @@ of the seed `HeapBacked` (RelyBacked.lean):
   (`LentPublished.Published.other`, an `OtherStepP` step at the run
   index) keeps backing (`open_pb`). It is therefore an `OtherStepPB`
   step and carries the seed.
+- `Scope`: why the seed is heap-wide. Under an `.incd` get window on a
+  persistent ref, the saved word, a box at `-2` with no allocator record
+  held only by the window, is not `OtherAccessible`, so a seed scoped to
+  what the other threads reach holds (`narrow₂`). The window's close is
+  a backed rely step (`close_pb`) after which the box is reached and not
+  backed (`not_narrow₃`). The heap-wide seed excludes the state
+  (`not_backed₂`).
+- `Busy`: another thread's step inside the call's busy mark segment.
+  `MarkSpill`'s spilling mark with a stutter after its iteration is a
+  `MarkSegmentR` at the backed rely step (`segmentPB`), and so a merged
+  `MarkSegmentP`.
 - `Chain`: `LiftP`'s generic lift through the copies. `IRun.iLiftsR` at
   `R = OtherStepP` is `IRun.iLiftsP`'s result (`iLiftsR_otherStepP`),
   and at the backed rely step (`R = OtherStepPB`) it holds from the same
@@ -303,5 +315,341 @@ theorem lift_pb {E : RuntimeEnv A} {G : Nat → Prop} :
     (fun _ => GState.callIdle_nil rfl) (fun _ _ h => nomatch h) (fun ⟨_, h⟩ => nomatch h) restarts
 
 end Chain
+
+/-! ## The seed's scope: a get window's close makes a blockless word reachable
+
+A persistent global ref `x` (`0x100`) whose slot is null under an `.incd`
+get window, its saved word `w` (`0x40`) a box at `-2` with no allocator
+record, held only by the window (its two references parked). The other
+threads reach `x` alone (`reach₂`): `w` is not `OtherAccessible`, so a
+seed scoped to what the other threads reach (`OtherBacked`) holds
+(`narrow₂`). The close, another thread's step keeping backing (`close_pb`),
+stores `w` back into `x`'s slot and hands the getter its reference: after
+it `w` is reached and not backed (`not_narrow₃`). A seed narrower than
+the heap is not carried by the backed rely step; the heap-wide one rules
+the state out at the entry (`not_backed₂`). -/
+
+namespace Scope
+
+open LeanObjectModelTests.RelySteps (box)
+open LeanObjectModelTests.GetWindow (gPHdr gbP g0P)
+
+/-- Only `x`'s allocator record: `w` has none. -/
+def blk : List (Nat × Nat) := [(0x100, 16)]
+
+def VK (l : List (Nat × Obj)) : AllocView := ⟨.ofList l, [], blk⟩
+
+/-- The window incremented: `x`'s slot null, `w` at `-2`. -/
+def l₂ : List (Nat × Obj) := [(0x40, box (-2)), (0x100, g0P)]
+
+/-- The close: `w` back in `x`'s slot. -/
+def l₃ : List (Nat × Obj) := [(0x40, box (-2)), (0x100, gbP)]
+
+def hf : Nat → Nat := fun _ => 0
+
+abbrev Q : Nat → Prop := fun _ => False
+
+def g₂ : GState :=
+  { (⟨VK l₂, readerOf l₂, heldOf [(0x40, 2)], [], [], [], [], [], [], []⟩ : GState) with
+    pend := [.refGet 0x100 0x40 .incd (.persistent [])] }
+
+def g₃ : GState := { g₂ with V := VK l₃, rd := readerOf l₃, held := heldOf [(0x40, 1)], pend := [] }
+
+def σ₂ : RunState := ⟨g₂, fun _ => 0, fun _ => False, fun _ => False⟩
+
+def σ₃ : RunState := ⟨g₃, fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem heap_cases {a b : Obj} {x : Nat} {o : Obj}
+    (h : LeanHeap.ofList [(0x40, a), (0x100, b)] x = some o) :
+    (x = 0x40 ∧ o = a) ∨ (x = 0x100 ∧ o = b) := by
+  simp only [LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr ⟨by simpa using he, rfl⟩
+    · cases h
+
+theorem wfK {a b : Obj} (hok : HeapListOK A [(0x40, a), (0x100, b)]) (ha : a.extent ≤ 16)
+    (hb : b.extent ≤ 16) : (VK [(0x40, a), (0x100, b)]).WF A (readerOf [(0x40, a), (0x100, b)]) := by
+  refine ⟨encodes_readerOf (by simp) hok, List.nodup_nil, (fun _ h => nomatch h), by simp [VK, blk],
+    fun bl hbl => ?_, hok.readerOf_within⟩
+  simp only [VK, blk, List.mem_cons, List.not_mem_nil, or_false] at hbl
+  subst hbl
+  refine ⟨⟨b, rfl, hb⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+  rcases heap_cases hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · exact .inr (by omega)
+  · exact absurd rfl hne
+
+theorem wf₂ : (VK l₂).WF A (readerOf l₂) := wfK (a := box (-2)) (b := g0P) (by decide) (by decide) (by decide)
+theorem wf₃ : (VK l₃).WF A (readerOf l₃) := wfK (a := box (-2)) (b := gbP) (by decide) (by decide) (by decide)
+
+theorem laid₂ : σ₂.Laid A hf := RunState.Laid.of_laid wf₂.laid
+
+theorem VK₃_eq : VK l₃ = { VK l₂ with heap := (VK l₂).heap.set 0x100 gbP } := by
+  simp only [VK]
+  congr 1
+  funext x
+  by_cases e : x = 0x100
+  · subst e; rfl
+  · by_cases e1 : x = 0x40
+    · subst e1; rfl
+    · simp [l₂, l₃, LeanHeap.set, LeanHeap.ofList, List.lookup, e, beq_false_of_ne e,
+        beq_false_of_ne e1]
+
+theorem writes₂₃ : WritesOnly (readerOf l₂) (readerOf l₃) 0x100 (Obj.extent g0P) := fun x hx => by
+  have e0 : (box (-2)).encode.length = 16 := by decide
+  have e1 : gbP.encode.length = 16 := by decide
+  have e2 : g0P.encode.length = 16 := by decide
+  have e3 : g0P.extent = 16 := by decide
+  show readerOf l₃ x = readerOf l₂ x
+  rw [e3] at hx
+  rcases hx with hx | hx
+  · have h : ¬ 256 ≤ x := by omega
+    simp [readerOf, l₂, l₃, List.find?, h]
+  · have h0 : ¬ x < 64 + 16 := by omega
+    have h1 : ¬ x < 256 + 16 := by omega
+    simp [readerOf, l₂, l₃, List.find?, e0, e1, e2, h0, h1]
+
+/-- The close: `w` back in `x`'s slot, the getter keeping the
+increment's reference. -/
+theorem closeK :
+    PendStep A (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) (fun _ => 0) g₂ g₃ := by
+  refine PendStep.getClose (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .persistent [])
+    (List.mem_singleton_self _) rfl List.not_mem_nil (by decide)
+    (fun _ => ⟨List.not_mem_nil, rfl, by decide⟩) VK₃_eq ?_ rfl rfl rfl rfl rfl rfl ?_ writes₂₃
+    (fun _ => wf₃.1.1 0x100 gbP rfl) (by decide)
+    (fun _ => ⟨box (-2), rfl, by decide, GState.not_marked_nil rfl _⟩)
+  · funext q
+    by_cases e : q = 0x40
+    · subst e; decide
+    · simp [g₃, g₂, heldOf, List.lookup, e, beq_false_of_ne e]
+  · simp [g₃, g₂]
+
+theorem changed₂₃ {x : Nat} (hx : g₂.Changed g₃ x) : x = 0x100 := by
+  rcases GState.Changed.heap_or_eq (s' := g₃) laid₂.1 (a := 0x100) rfl (Nat.le_refl _) writes₂₃ hx
+    with h | h
+  · refine Classical.byContradiction fun e => h ?_
+    show (VK l₃).heap x = (VK l₂).heap x
+    rw [VK₃_eq]; simp [LeanHeap.set, e]
+  · exact h
+
+/-- `x`, persistent, is a root every thread reaches. -/
+theorem x_other (σ : RunState) (o : Obj) (ho : σ.g.V.heap 0x100 = some o) (h0 : o.1.rc = 0)
+    (hD : 0x100 ∉ σ.g.D) : OtherAccessible hf σ 0x100 :=
+  .root (.inr ⟨⟨o, ho, h0⟩, hD⟩)
+
+theorem win_reach (g : GState) : g.OpReach (.refGet 0x100 0x40 .incd (.persistent [])) 0x40 :=
+  .root (.inl (by decide))
+
+/-- **The close is another thread's step**: it changes the persistent
+`x`, storing into its slot the word its window reaches. -/
+theorem otherClose : OtherStep A [] Q hf (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0)
+    (fun _ => 0) σ₂ σ₃ := by
+  have hop : ∃ op ∈ g₂.pend, g₃.pend.count op ≠ g₂.pend.count op ∧ g₂.OpReach op 0x40 :=
+    ⟨_, List.mem_singleton_self _, by decide, win_reach g₂⟩
+  refine ⟨.pending closeK (fun _ _ _ _ _ hq => hq.elim),
+    RunState.notCall_of_nil rfl rfl fun q => ?_,
+    fun q => ?_, rfl, fun x hx => ?_,
+    fun x o' y hx hy => ?_, fun x o ho hu hne => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl,
+    (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ hw _ => absurd hw (by simp [σ₂, g₂, GState.writers, PendingOp.writer?]), rfl, .inr (.inl closeK),
+    fun op hop y hy => ?_⟩
+  · show (if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) + 0 + 0 ≤ heldOf [(0x40, 2)] q
+    by_cases e : q = 0x40
+    · subst e; decide
+    · simp [e]
+  · rw [GState.markHeld_nil rfl]
+    by_cases e : q = 0x40
+    · subst e; decide
+    · simp [σ₂, σ₃, g₂, g₃, hf, GState.pendHeld, GState.winHeld, PendingOp.parked,
+        PendingOp.winParked, Lender.parkedAt, e]
+  · have hx' : x = 0x100 := by
+      rcases hx with hx | hx
+      · exact changed₂₃ hx
+      · exact absurd hx (by decide)
+    subst hx'
+    exact .inr (.inl (x_other σ₂ g0P rfl rfl List.not_mem_nil))
+  · by_cases e : x = 0x100
+    · subst e
+      have h3 : σ₃.g.V.heap 0x100 = some gbP := rfl
+      have h2 : σ₂.g.V.heap 0x100 = some g0P := rfl
+      rw [h3] at hx; cases hx; rw [h2] at hy
+      have hy' : y = 0x40 := by
+        by_cases ey : y = 0x40
+        · exact ey
+        · simp [gbP, g0P, ObjBody.refs, IsScalar, Ne.symm ey] at hy
+      subst hy'
+      exact .inr (.inr ⟨closeK, hop⟩)
+    · have : σ₃.g.V.heap x = σ₂.g.V.heap x := by
+        show (VK l₃).heap x = (VK l₂).heap x
+        rw [VK₃_eq]; simp [LeanHeap.set, e]
+      rw [this] at hx; rw [hx] at hy
+      exact absurd hy (Nat.lt_irrefl _)
+  · obtain rfl : x = 0x100 := changed₂₃ hne
+    cases ho; exact absurd hu (by decide)
+  · by_cases e : x = 0x100
+    · subst e; cases ho; exact absurd hu (by decide)
+    · have : σ₃.g.V.heap x = σ₂.g.V.heap x := by
+        show (VK l₃).heap x = (VK l₂).heap x
+        rw [VK₃_eq]; simp [LeanHeap.set, e]
+      rw [this, ho] at ho'; cases ho'
+      exact absurd hlt (Nat.lt_irrefl _)
+  · simp only [σ₂, g₂, List.mem_singleton] at hop; subst hop
+    simp [PendingOp.keptAt, σ₃, g₃, g₂, Lender.nodes] at hy
+
+/-- **The close keeps backing**: `x` keeps its extent and kind, `w` its
+box. -/
+theorem close_pb : OtherStepB A [] Q hf (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0)
+    (fun _ => 0) σ₂ σ₃ :=
+  ⟨otherClose, GState.BackingKept.of_blocks_extent rfl fun x o o' ho ho' => by
+    rcases heap_cases ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases ho' <;> decide⟩
+
+/-- A seed narrower than the heap: every object at a nonzero count the
+other threads reach (`OtherAccessible`) is allocator-backed. -/
+def OtherBacked (σ : RunState) : Prop :=
+  ∀ c o, σ.g.V.heap c = some o → o.1.rc ≠ 0 → OtherAccessible hf σ c → AllocBacked σ.g.V c o
+
+/-- Before the close the other threads reach `x` alone: `w`'s two
+references are the window's, parked, and `x`'s slot is null. -/
+theorem reach₂ {x : Nat} (h : OtherAccessible hf σ₂ x) : x = 0x100 := by
+  induction h with
+  | root h =>
+    rename_i r
+    rcases h with h | ⟨⟨o, ho, h0⟩, -⟩
+    · by_cases e : r = 0x40
+      · subst e; exact absurd h (by decide)
+      · have : heldOf [(0x40, 2)] r = 0 := by simp [heldOf, List.lookup, beq_false_of_ne e]
+        exact absurd h (by show ¬ (_ < heldOf [(0x40, 2)] r); rw [this]; exact Nat.not_lt_zero _)
+    · rcases heap_cases ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · exact absurd h0 (by decide)
+      · rfl
+  | edge _ hy hlt _ ih =>
+    subst ih
+    rw [show σ₂.g.V.heap 0x100 = some g0P from rfl] at hy; cases hy
+    rw [show g0P.2.refs = [] by decide] at hlt; simp at hlt
+
+theorem narrow₂ : OtherBacked σ₂ := fun c o hc hrc hacc => by
+  obtain rfl := reach₂ hacc
+  rw [show σ₂.g.V.heap 0x100 = some g0P from rfl] at hc; cases hc
+  exact absurd rfl hrc
+
+/-- **After the close, `w` is reached and not backed**: the getter holds
+its reference, and `w` has no allocator record. -/
+theorem not_narrow₃ : ¬ OtherBacked σ₃ := fun h => by
+  obtain ⟨n, hn⟩ := h 0x40 (box (-2)) rfl (by decide) (.root (.inl (by decide)))
+  simp [σ₃, g₃, VK, blk] at hn
+
+/-- The heap-wide seed rules the state out before the close. -/
+theorem not_backed₂ : ¬ HeapBacked σ₂ := fun h => by
+  obtain ⟨n, hn⟩ := h 0x40 (box (-2)) rfl (by decide)
+  simp [σ₂, g₂, VK, blk] at hn
+
+end Scope
+
+/-! ## Another thread's step inside the call's busy mark segment
+
+`MarkSpill`'s spilling mark (the call's start, iteration, 17 skips and
+finish), with another thread's stutter after the iteration, while the
+call's marking is in progress: a busy `MarkSegmentR` at the backed rely
+step. -/
+
+namespace Busy
+
+open LeanObjectModelTests.MarkSplit LeanObjectModelTests.MarkSpill
+
+/-- **A stutter is another thread's step** at a state with no operation
+in flight, its references beside the call's, the frame's, the markings'
+and the operations' parked ones. -/
+theorem stutter_of {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) (hp : s.g.pend = [])
+    (hle : ∀ q, s.mine q + hf q + s.g.markHeld q + s.g.pendHeld q + s.g.L.count (.incPending q) ≤
+      s.g.held q) :
+    OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) s s := by
+  have hE : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s.g s.g :=
+    .assumed (own := fun _ => 0) (fun _ => Nat.zero_le _) (fun x h => absurd rfl h)
+      (funext fun q => by simp) (fun _ => Nat.zero_le _) id
+      rfl rfl rfl (fun _ _ h h' => by rw [h] at h'; cases h') (fun x o h => ⟨o, h⟩) rfl rfl
+      (fun x o o' h h' => by rw [h] at h'; cases h'; rfl) (fun _ _ h h' => by rw [h] at h'; cases h')
+      (fun _ _ h => h) (fun _ _ _ _ _ => rfl) rfl rfl rfl rfl
+  refine ⟨hE, fun q => ?_, fun q => ?_, rfl, fun x hx => ?_,
+    fun x o' y hx hy => ?_, fun x _ _ _ hx => absurd hx (GState.not_changed rfl rfl x),
+    fun x o o' y ho ho' hlt _ _ => ?_,
+    rfl, rfl, (fun _ _ => ⟨rfl, rfl, fun _ _ _ => rfl⟩),
+    OtherStep.staleRule_of fun _ _ _ _ => rfl,
+    fun x _ h => ?_, fun _ h h' => absurd h h',
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil hp]; exact List.not_mem_nil), rfl, .inl rfl,
+    GState.PendKept.of_nil hp⟩
+  · have := hle q; omega
+  · have := hle q
+    simp only [Nat.sub_self, Nat.add_zero, Nat.min_self]; omega
+  · rcases hx with hx | hx
+    · exact absurd hx (GState.not_changed rfl rfl x)
+    · exact absurd hx (Nat.lt_irrefl 0)
+  · rw [hx] at hy; exact absurd hy (Nat.lt_irrefl _)
+  · rw [ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+  · rcases h with h | ⟨z, hz⟩ | ⟨h1, h2⟩
+    · exact absurd h (GState.not_changed rfl rfl x)
+    · exact absurd rfl hz
+    · exact absurd h1 h2
+
+/-- The stutter at the busy states of the spilling mark, backed. -/
+theorem busy_pb (rd' : ByteReader) (n : Nat) :
+    OtherStepPB A [] (fun _ => False) (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0)
+      (crf (gk rd' n)) (crf (gk rd' n)) :=
+  ⟨stutter_of _ rfl fun q => by
+    have hL : (gk rd' n).L.count (.incPending q) = 0 := by
+      simp only [gk, L₁, List.nil_append]
+      exact List.count_eq_zero.mpr fun h => by
+        obtain ⟨_, _, _, _, he⟩ := markResetLedger_mem h
+        cases he
+    simp only [crf] at hL ⊢
+    rw [hL]
+    simp [GState.markHeld, Marking.foreign, GState.pendHeld, gk, rk, r0],
+    GState.BackingKept.refl _⟩
+
+/-- The skips at any rely step: the call's own steps alone. -/
+theorem skipsR {R : RelyStep} (rd' : ByteReader) : ∀ n, ∃ c p,
+    GRun (fun c p a b => OwnStepM A [] (fun _ => False) (fun _ => False) (fun _ => 0) c p a b ∧
+      ¬ b.g.CallIdle) R c p (crf (gk rd' n)) (crf (gk rd' 0))
+  | 0 => ⟨_, _, .done _⟩
+  | n + 1 => by
+    obtain ⟨c, p, h⟩ := skipsR rd' n
+    refine ⟨_, _, .own ⟨walkF (skipF rd' n) rfl (fun r hr _ => ?_) (by simp [gk, rk, r0]), busy_gk rd' n⟩ h⟩
+    simp only [gk, List.mem_append, List.mem_singleton] at hr
+    rcases hr with rfl | rfl <;> exact ⟨rfl, fun _ => Nat.le_refl _⟩
+
+/-- **A busy mark segment at the backed rely step**, another thread's
+step inside it: the call's start, its iteration, the other thread's
+stutter, the 17 skips and the finish. -/
+theorem segmentPB : ∃ rd rd', MarkSegmentR A [] (fun _ => False) (fun _ => False) (fun _ => 0)
+    (OtherStepPB A [] (fun _ => False) (fun _ => False) (fun _ => 0)) 0x100 [256] (crf (g0 rd))
+    (crf (gend rd')) := by
+  obtain ⟨rd, rd', hV, hw, hV'⟩ := writesF
+  have h01 := walkF (startF hV) rfl (fun r hr _ => by
+      simp only [g0, g1, List.nil_append, List.mem_singleton] at hr; subst hr
+      exact ⟨rfl, fun _ => Nat.le_refl _⟩) (by simp [g1, r0])
+  have h12 := walkF (markF hV hw) rfl (fun r hr _ => by
+      simp only [g1, gk, g0, List.mem_append, List.mem_singleton] at hr
+      rcases hr with rfl | rfl <;> exact ⟨rfl, fun _ => Nat.le_refl _⟩) (by simp [gk, rk, r0])
+  have h23 := walkF (finishF hV') rfl (fun r hr _ => by
+      simp only [gk, gend, List.append_nil, List.mem_singleton] at hr; subst hr
+      exact ⟨rfl, fun _ => Nat.le_refl _⟩) (by simp [gend])
+  obtain ⟨c, p, hsk⟩ := skipsR (R := OtherStepPB A [] (fun _ => False) (fun _ => False) (fun _ => 0)) rd' 17
+  refine ⟨rd, rd', GState.callIdle_nil rfl, GState.callIdle_nil rfl, .inr ⟨_, _, _, _, _, _, _, _, h01,
+    busy_g1 rd, ⟨r0, List.mem_singleton_self _, rfl, rfl⟩,
+    .own ⟨h12, busy_gk rd' 17⟩ (.env (busy_pb rd' 17) hsk), h23, fun r hr _ => ?_⟩⟩
+  simp only [crf, gk, List.mem_singleton] at hr
+  subst hr
+  exact tf1_reqs
+
+/-- It is a merged `MarkSegmentP` (`MarkSegmentR.toP`), and its run a
+`GRun` at the backed rely step (`MarkSegmentR.grun`). -/
+example : ∃ rd rd', MarkSegmentP A [] (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => 0)
+    0x100 [256] (crf (g0 rd)) (crf (gend rd')) := by
+  obtain ⟨rd, rd', h⟩ := segmentPB
+  exact ⟨rd, rd', h.toP fun _ _ _ _ h => h.otherStepP⟩
+
+end Busy
 
 end LeanObjectModelTests.RelyBacked

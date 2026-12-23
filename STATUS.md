@@ -4477,7 +4477,15 @@ and its exit are on main.
   - max sharing: `visit_string` (runtime/sharecommon.cpp:204-211, header
     and `m_capacity` rewritten after `lean_alloc_string` with the same
     values), `visit_array`/`visit_sarray`/`visit_ctor` (188, 199, 233,
-    402, 417);
+    402, 417); the justification depends on `m_check_set` being false:
+    with it set, `check_cache`'s hit in `m_set` (sharecommon.cpp:332-337)
+    runs `inc_st` on its result, which can be a terminal at `m_rc = 0`
+    (compacted or static), so it writes a nonzero header off allocator
+    memory. At v4.38.0-rc1 nothing sets it: `set_check_set`
+    (runtime/sharecommon.h:52, 66) has no caller, both constructors default
+    to false (sharecommon.h:51, 65), and the one use,
+    `sharecommon_persistent_fn share` (kernel/environment.cpp:201), takes
+    the default. A toolchain bump rechecks these lines;
   - compaction, every object at `m_rc = 0`: `object_compactor::alloc`
     (runtime/compact.cpp:163-176), `copy_object` (256-261),
     `insert_sarray` (268-275), `insert_string` (280-288), `insert_array`
