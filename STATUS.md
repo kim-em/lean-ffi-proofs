@@ -2091,7 +2091,23 @@ and its exit are on main.
     admits the call's own exchanges (`ICallObs.SeqX`, S2,
     `MarkEvent.lean`'s `SwapSeq`), and stating this code's `Exec` with
     its exchange is REFST-SETTEST's (with REFST). The walking mark (an unshared `v`) at the
-    application level stays untested until A3d-4W. The
+    application level stays untested until A3d-4W. Its library part
+    (A3d-4W-a, `LeanObjectModel/MarkSegFrame.lean`, theorems only): at
+    an idle state of the discipline what the call reaches is neither
+    marked nor reserved (`DisciplineP.callAccessible_unmarked`, both ends
+    of a segment; the new word's reach shared and unmarked,
+    `DisciplineP.reach_shared`, now at any write permission), and a mark
+    segment keeps an object the call or its caller's frame holds that no
+    other thread and no deletion reaches so, the discipline kept
+    (`GRun.private_busy`, `MarkSegmentP.private`), so that no operation
+    in flight borrows through it at the segment's end
+    (`MarkSegmentP.pendOff`: `RefSwapOK`'s lender-slot clause for a ref
+    so held, at every segment end). A ref another thread holds is
+    outside it: the model admits a schedule in which that thread starts
+    an acquisition of the ref's word through its slot (the generic
+    `PendStep.begin`, view and bytes unchanged) while the call's mark
+    runs, after which a word-changing exchange fails the clause (whether
+    to relax the clause is REFSWAP-PENDWALK). The
     P-indexed (`Pw ≠ ⊥`) proofs of the interleaved application are
     APPLYI-P's. The composed run's form is `GRun` from the entry
     (existential `c`, `p`, the end's references given by the additive

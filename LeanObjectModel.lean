@@ -93,6 +93,7 @@ public import LeanObjectModel.ApplySEmbed
 public import LeanObjectModel.MarkPrivate
 public import LeanObjectModel.MarkSolo
 public import LeanObjectModel.CallLiftSeq
+public import LeanObjectModel.MarkSegFrame
 public import LeanObjectModel.OwnForce
 public import LeanObjectModel.OwnForceShared
 public import LeanObjectModel.OwnForceMixed
