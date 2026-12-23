@@ -2290,24 +2290,32 @@ and its exit are on main.
     contract's `ICallPost`, recursively over an over-application), and
     the closure word is a field of the laid-out thunk
     (`Discipline.thunk_closure_lt_held`,
-    `Discipline.thunk_closure_lt_reach`). The canonical forms ask
+    `Discipline.thunk_closure_lt_reach`). The canonical forms over
     `ForceDomW` (`ForceDom` without that clause) and `ThunkGetOwnDomW`
-    (`ThunkForce.ownRunW`, `ThunkGetAny.ownRunW`, `ThunkGetOwn.ownRunW`,
-    the field and frame-lent families' `…W`), and three families' `…W`
-    drop the merged scalar-word premise `hsc`: the winner's forcing of a
-    thunk shared at entry (`ThunkForceShared.ownRunW`, from
-    `ThunkForceShared.ownRunWithW`, with its `Private` and `Disjoint`
-    forms), the mixed path, whose thunk the application's walk shares
-    (`ThunkForceShared.mixedRunApplyW`, from
-    `ThunkForceShared.mixedRunApplyWithW`, likewise), and the field and
-    frame-lent forcings of an unshared thunk the closure's code makes
-    shared (`ThunkForce.ownRunFieldSharedW`,
-    `ThunkForce.ownRunLentSharedW` and the theorems built on them),
-    nineteen in all; and
-    `ThunkForceShared.winnerRun_markedW`, whose marking's root is a live
-    object); each merged name is a compatibility wrapper of its
-    `…W` form, its statement unchanged (`ForceDom.toW`,
-    `ThunkGetOwnDom.toW`). `ForceDomW` is strictly weaker on an
+    are `ThunkForce.ownRunW`, `ThunkGetAny.ownRunW`,
+    `ThunkGetOwn.ownRunW` and the field and frame-lent families' `…W`,
+    twelve in all; the merged names are wrappers of them through
+    `ForceDom.toW` and `ThunkGetOwnDom.toW`. Nineteen theorems that take
+    `ApplyDom` directly drop the merged scalar-word premise `hsc` in
+    their `…W` forms, in three families: the winner's forcing of a thunk
+    shared at entry (`ThunkForceShared.ownRunWithW`, `ownRunW`,
+    `ownRunPrivateW`, `ownRunDisjointW`); the mixed path, whose
+    `ShareWalk` shares the thunk before the application, which runs from
+    the walk's end (`ThunkForceShared.mixedRunApplyWithW`,
+    `mixedRunApplyW`, `mixedRunApplyPrivateW`,
+    `mixedRunApplyDisjointW`); and the field and frame-lent forcings of
+    an unshared thunk the closure's code makes shared, each from its
+    `SharedWithW` root (`ThunkForce.ownRunFieldSharedWithW`,
+    `ThunkForce.ownRunFieldSharedW`,
+    `ThunkForce.ownRunFieldSharedDisjointW`,
+    `ThunkGetAny.ownRunFieldSharedW`, `ThunkGetOwn.ownRunFieldSharedW`,
+    `ThunkGetOwn.ownRunFieldSharedIncW`;
+    `ThunkForce.ownRunLentSharedWithW`, `ThunkForce.ownRunLentSharedW`,
+    `ThunkForce.ownRunLentSharedDisjointW`,
+    `ThunkGetAny.ownRunLentSharedW`, `ThunkGetOwn.ownRunLentSharedIncW`).
+    So does `ThunkForceShared.winnerRun_markedW`, whose marking's root
+    is a live object. Their merged names are wrappers that ignore
+    `hsc`, each merged statement unchanged. `ForceDomW` is strictly weaker on an
     arbitrary state (`tests/LeanObjectModelTests/ForceWord.lean`,
     `forceDom_not_of_W`). Five helpers handed a supplied run (and, for
     `ownRunAt` and `shareThenWin`, a bare `Apply1` outcome) but no
