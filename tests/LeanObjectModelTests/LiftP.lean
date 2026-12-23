@@ -563,4 +563,67 @@ example : ¬ IEnvSteps A [] Q₀ Q₃ hf σ cs [.refSwap .swap 0x100 t, .env σ�
 
 end SwapThenWrite
 
+/-! ## The redefined dot names, used at `P = ⊥`
+
+The `P`-namespace names that were `type_of%` aliases of their `⊥` forms
+(`DisciplineP.callReads_at`, `ILiftsP.run`, `MarkSegmentP.grun`,
+`OtherStepP.busy`, ...) now name the theorems at a general `P`. A use of
+one at `⊥`, by its full name on hypotheses of the `⊥` abbreviations or by
+dot notation on a hypothesis of the unfolded type, still elaborates, at
+its `⊥` statement. -/
+
+section BotUses
+
+variable {A : AddrProfile} {Ψ : RetPolicy} {Q₀ Q G : Nat → Prop} {hf : Nat → Nat}
+
+/-- `DisciplineP.callReads_at` on a `Discipline` hypothesis. -/
+example {κ : RunState} {L K : List InFlight} {s : CallState} (hd : Discipline Q hf κ)
+    (hL : κ.g.L = L ++ K) (hV : s.view = κ.g.V) (hheld : s.held = κ.mine)
+    (hroots : ∀ g, G g → 0 < s.held g + hf g ∨ (∃ o, κ.g.V.heap g = some o ∧ o.1.rc = 0) ∧
+      g ∉ κ.g.D) :
+    CallReads G (fun q => κ.g.held q - κ.mine q) L κ.g.D s :=
+  DisciplineP.callReads_at hd hL hV hheld hroots
+
+/-- The same by dot notation, on a hypothesis of the unfolded type. -/
+example {κ : RunState} {L K : List InFlight} {s : CallState}
+    (hd : DisciplineP Q (fun _ => False) hf κ)
+    (hL : κ.g.L = L ++ K) (hV : s.view = κ.g.V) (hheld : s.held = κ.mine)
+    (hroots : ∀ g, G g → 0 < s.held g + hf g ∨ (∃ o, κ.g.V.heap g = some o ∧ o.1.rc = 0) ∧
+      g ∉ κ.g.D) :
+    CallReads G (fun q => κ.g.held q - κ.mine q) L κ.g.D s :=
+  hd.callReads_at hL hV hheld hroots
+
+/-- `ILiftsP.run` on `ILifts`, `IEnvSteps` and `Discipline` hypotheses,
+at its `⊥` conclusion (`OtherStep`). -/
+example {E : RuntimeEnv A} {Fin : RunState → CallState → Prop} (hQ₀ : ∀ a, Q₀ a → Q a)
+    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) {s u : CallState} {evs : List CallEvent}
+    (h : IRun E G s evs u) {σ : RunState} (hI : ILifts A Ψ Q₀ Q hf G Fin σ s evs)
+    (hE : IEnvSteps A Ψ Q₀ Q hf σ s evs) (hA : σ.At s) (hd : Discipline Q hf σ)
+    (hl : σ.Laid A hf) (ht : σ.g.TokensOK) :
+    ∃ c p τ, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p σ τ ∧ τ.At u ∧ Fin τ u :=
+  ILiftsP.run hQ₀ hM h hI hE hA hd hl ht
+
+/-- `MarkSegmentP.grun` on a `MarkSegment` hypothesis, and by dot
+notation on the unfolded type. -/
+example {w : Nat} {reqs : List Nat} {σ τ : RunState} (h : MarkSegment A Ψ Q₀ Q hf w reqs σ τ) :
+    ∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p σ τ :=
+  MarkSegmentP.grun h
+
+example {w : Nat} {reqs : List Nat} {σ τ : RunState}
+    (h : MarkSegmentP A Ψ Q₀ Q (fun _ => False) hf w reqs σ τ) :
+    ∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p σ τ :=
+  h.grun
+
+/-- `OtherStepP.busy` on an `OtherStep` hypothesis, and by dot notation
+on the unfolded type. -/
+example {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    (hb : ¬ s.g.CallIdle) : ¬ s'.g.CallIdle :=
+  OtherStepP.busy h hb
+
+example {c p : Nat → Nat} {s s' : RunState} (h : OtherStepP A Ψ Q (fun _ => False) hf c p s s')
+    (hb : ¬ s.g.CallIdle) : ¬ s'.g.CallIdle :=
+  h.busy hb
+
+end BotUses
+
 end LeanObjectModelTests.LiftP
