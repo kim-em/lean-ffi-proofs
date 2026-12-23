@@ -752,21 +752,6 @@ theorem MarkFailSegment.permitted {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w 
     (hpre : MarkMtPre w s.view) : ICallEnd.Permitted A P s (.markFailed w prior n g.V g.rd) :=
   MarkFailSegmentP.permitted h hQ₀ hM hd hl hsc hA hroot hpre
 
-/-! ### `MarkSegment.iRun` from the layout
-
-`MarkSegmentP.iRun` and `MarkFailSegmentP.permitted` ask, beside the
-layout, that no object is at a tagged scalar's address (`hsc`), and that
-the root is in `lean_mark_mt`'s domain at the call (`MarkMtPre`). Both
-follow from what they already ask: a laid-out object's address is a
-multiple of 8 (`RunState.Laid.scalar_none`), and a segment's root is in
-the domain (`MarkSegmentP.markMtPre`): on the fast path the root is a
-scalar or a shared object, whose `MarkSet` is empty; otherwise the
-segment starts with the walk's start, `MarkSplit.start`, which asks
-`MarkPre` of the root. The forms below (`_of_laid`) ask neither; the
-root's being the call's (`hroot`) stays a premise, since
-`MarkSplit.start` may park a reference of the caller's frame, a borrowed
-root. -/
-
 /-- **No object of a laid-out state is at a tagged scalar's address**:
 an object's address is a multiple of 8 (`ObjAddrOK`). -/
 theorem RunState.Laid.scalar_none {hf : Nat → Nat} {σ : RunState} (hl : σ.Laid A hf) {a : Nat}
@@ -893,6 +878,9 @@ contract's mark event from a laid-out state of the discipline at the
 call state `s`, the root a scalar or one the call holds; the scalar
 premise is the layout's (`RunState.Laid.scalar_none`) and the root's
 being in `lean_mark_mt`'s domain the segment's (`MarkSegmentP.markMtPre`).
+`MarkSegmentP.iRun` asks both; the root's being the call's (`hroot`)
+stays a premise, since `MarkSplit.start` may park a reference of the
+caller's frame, a borrowed root.
 At a general run index `P`; `MarkSegment.iRun_of_laid` is its instance at `P = ⊥`. -/
 theorem MarkSegmentP.iRun_of_laid {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat}
     {reqs : List Nat} {σ τ : RunState}
