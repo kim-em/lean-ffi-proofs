@@ -3420,6 +3420,48 @@ and its exit are on main.
     `CallLift`) therefore do not cover every real run of a call that
     increments a shared count, and milestone 5 is not complete until
     OP3-LIFT carries them to the split runs.
+  - A big-number call's temporaries over the split steps (OPSPLIT 3,
+    part 3; trusted definitions `TempEv`, `TempEv.kind`, `tempEvEntry`,
+    `tempEvSkips` and `TempRunS` in `LeanObjectModel/TempRunS.lean`):
+    `TempRun`'s labelled run with the call's own steps `OwnStepS` at
+    `cw = ⊥` (a big-number call's primitives run no object-array writer,
+    object.cpp:1427-1516) and the other threads' `OtherStepTAny`,
+    sequenced by `GRunS.Seq` from no writer of the call's. A retain is
+    logged by its effect (`TempEv.inc b`: written or skipped), not by a
+    count: its test may read an older count than its add lands on. So a
+    retain is a whole primitive (`incImm`), a passed test then its
+    landing (`incCheck`, `incLand`, paired through the open-retain index
+    `k`), or a stale skip (`incStale`). Proved, at `Q₀ = Q` and
+    `P = ⊥`: `TempRunS.inv`, `.bigTempLive` (through the adapter
+    `TempEv.toLog`), `.boundary`, `.append`, `.history` and
+    `.boundary_sign`, the residue's sign with no premise on the history.
+    After a skip the count stays multi-threaded above
+    `LEAN_RC_STUCK_ST`: `Rely` for the legacy forms, and for a landing
+    the passes' guard (`CheckedLand.stuck_lt`). The skip stays in the
+    ledger, so by `GState.LedgerWF.bound` every later drop finds the
+    count in the never-freed band. The sign holds of the model because
+    `IncAdjust.pass`'s guard keeps every landing above
+    `LEAN_RC_STUCK_ST`. That the guard holds of the runtime is the
+    headroom premise (`IncAdjust.guard_of_headroom`, HEADROOM-INV, Kim
+    ledger 55). The split-step argument is not `TempRun.history`'s
+    `FrozenStays`: after a skip a count need not stay frozen, so the
+    band comes from the ledger at each drop. OP3-3 as shipped needs
+    nothing from ledger 55. #180's plan said OP3-3 and OP3-4 may add
+    "only proofs, tests and non-trusted lemmas"; OP3-3 adds the trusted
+    `TempEv` and `TempRunS` (docs/TRUST.md), beside the merged `TempRun`,
+    which is unchanged, and widens no merged relation. TRUST row 80 no
+    longer says each logged count is the one "the check found": in the
+    whole-primitive model it is the state's count at the step. Tests:
+    `tests/LeanObjectModelTests/TempRunS.lean`:
+    - a split retain at `LEAN_RC_STICKY + 1`;
+    - the landing at a count frozen since its test, which no `TempRun`
+      has;
+    - a stale skip at a released count, and its empty residue after a
+      drop in the band;
+    - a fill parking a temporary, and any writer start, which are no
+      step of the call's;
+    - a landing whose pass would cross `LEAN_RC_STUCK_ST`, which has no
+      step. This is where the real-C stuck scenario is excluded.
   - Another thread's drop split (OPSPLIT 1; trusted definitions
     `PendingOp.release`, `threadBound`, `PendingOp.releaser?`,
     `PendingOp.releases`, `GState.releasers`, `GState.pendRel`,
@@ -4646,6 +4688,31 @@ and its exit are on main.
   a thread may hold check records on several targets at once, where a
   runtime thread has one test in flight. Opened only if a later OPSPLIT 3
   consumer needs the association.
+- OP3-TEMP-PLACE (owner: Interference, under OP3-LIFT): what `TempRunS`
+  (OPSPLIT 3, part 3) leaves to the lift.
+  - The correspondence with the merged `TempRun`. A `TempRun`'s whole
+    retain at a shared, unfrozen count is no `OwnStepS` step, and becomes
+    a test and a landing. So the correspondence needs embeddings
+    `OwnStepM` → `OwnStepS` and `OtherStep` → `OtherStepT`, which OP3-2
+    does not provide: it provides only the projections back.
+  - The contract placements over `GRunS`: `TempRun.ofGRun`,
+    `SharedBig.tempRun`, `BigResult.tempRun` and `BigResult.tempBoundary`
+    (`BigTempRuns.lean`), for split contract runs.
+- TEMPRUNS-PARK (owner: Interference; trigger: the first consumer that
+  needs `TempRunS` outside a big-number call). `TempRunS` attributes the
+  call no writer (`cw = ⊥`), so a call handing a temporary to an
+  object-array writer is outside it: `lean_mk_array`'s value, stored at
+  object.cpp:2413-2415, then `lean_inc_n(v, sz - 1)` at 2419. The plan
+  when triggered is a `TempRunS` whose own steps attribute the call's
+  writers (`cw` from `GRunS.Seq`). The temporaries a writer of the
+  call's parks would then be tracked by `GState.callPark`, beside
+  `mine`. No consumer uses `TempRun` or `TempRunS` outside big-number
+  calls today.
+- OP3-5 also takes a split retain's exact reads: `TempRunS` logs a retain
+  by its effect, written or skipped, so it does not record which count
+  its test read. Recording the read value of each test, the counts' read
+  history, belongs to part 5's witness, alongside per-actor
+  read-after-write coherence.
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
   (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a
