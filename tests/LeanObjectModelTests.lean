@@ -85,6 +85,7 @@ import LeanObjectModelTests.OutcomeGuardMixed
 import LeanObjectModelTests.OwnForceSharedMixed
 import LeanObjectModelTests.OwnForceMixedOutcome
 import LeanObjectModelTests.OwnForceField
+import LeanObjectModelTests.OwnForceLent
 import LeanObjectModelTests.PendingEdge
 import LeanObjectModelTests.OwnedRuns
 import LeanObjectModelTests.InPlaceUpdates

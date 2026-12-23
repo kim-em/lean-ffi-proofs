@@ -657,9 +657,11 @@ marking (`OwnStepM.walk`'s `calls`, bounded by `mine + hf`):
 `ThunkForceShared.MixedOutcome` (`OwnForceMixed.lean`) takes the mixed
 path's phases, the call's own walk sharing the thunk among them, the
 thunk protected again at the walk's finish, derived by
-`ThunkForceShared.mixedRunAt`. The closure's own code running that walk
-requires code contracts with own-marking segments (queued as SC: a code
-contract has no marking step, `CallStep`); a spawned task's is outside
+`ThunkForceShared.mixedRunAt`. The closure's own code running that walk,
+from its contract applied at the claim, is
+`ThunkForce.ownRunLentShared`'s (`OwnForceLent.lean`, FORCE-ORDER: its
+marking segments lifted, `ILiftsP`'s `.mark` arm, the thunk
+unprotected); a spawned task's is outside
 the model (PLAN.md's `lean_apply_*`/`lean_task_get` row: tasks only when
 already completed). -/
 theorem ThunkForceShared.unshared_claim_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {σ u : RunState}

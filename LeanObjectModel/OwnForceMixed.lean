@@ -316,9 +316,9 @@ call or its caller's frame holds a reference to (`MarkSplit.start`'s
 `0 < parked w`, bounded by `mine w + hf w`), whose `MarkSet` contains
 `t`: `t` itself, or an object whose graph includes it, as
 `lean_st_ref_swap` (`IO.Ref.set`) on a multi-threaded ref marks the
-value it stores before swapping it in. Only the walk is described here:
-the swap itself, the call's slot write of a shared ref, is not one of
-the model's own steps (`OwnStepM.thunk` writes a thunk's slots alone). -/
+value it stores before swapping it in. Only the walk is described here;
+the swap itself is the call's own exchange, `OwnStepM.refx`, a step of
+the run before or after it. -/
 def ThunkForceShared.ShareWalk (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) (t : Nat)
     (κ v₁ : RunState) : Prop :=
   ∃ (c₀ p₀ c₃ p₃ c₄ p₄ c₅ p₅ : Nat → Nat) (u₁ s₀ s₁ : RunState),
@@ -471,15 +471,16 @@ closure: the runs before and after the walk (`ShareWalk`'s prefix and
 the run to `u₀`) are any runs of the call among other threads, so the
 runtime's order (`lean_apply_1` entered after the claim, the closure's
 code sharing `t` part way through) is an instance when both segments
-are modelled runs (not, for instance, a code whose walk is
-`lean_st_ref_swap`'s on a shared ref: the swap after it is not an own
-step of the model), but nothing here ties
-those runs to one application of `c` returning `r`. A code contract has
-no marking step (`CallStep`), so tying them needs code contracts with
-own-marking segments (queued as SC); `ThunkForceShared.mixedRunApply`
-ties the run after the walk to a whole application by its contract, an
-order (the walk before the closure's release) the runtime does not
-take. -/
+are modelled runs (a code whose walk is `lean_st_ref_swap`'s on a
+shared ref included: the swap after it is the call's own exchange,
+`OwnStepM.refx`), but nothing here ties those runs to one application
+of `c` returning `r`. `ThunkForceShared.mixedRunApply` ties the run
+after the walk to a whole application by its contract, an order (the
+walk before the closure's release) the runtime does not take;
+`ThunkForce.ownRunLentShared` (`OwnForceLent.lean`, FORCE-ORDER) ties
+the whole forcing to the closure's contract applied at the claim, its
+marking segments lifted (`ILiftsP`'s `.mark` arm), the thunk
+unprotected. -/
 def ThunkForceShared.MixedOutcome (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) (t r : Nat)
     (σ v₁ u₀ u : RunState) : Prop :=
   Q t ∧ r ≠ 0 ∧ u.mine = σ.mine ∧ (∃ hdr size, u.g.V.heap t = some (hdr, .sealed .thunk size [r, 0])) ∧
@@ -663,10 +664,13 @@ after the walk, from `v₁`'s view: `lean_thunk_get_core` itself runs no
 walk between the exchange and `lean_apply_1`, so this order is not the
 runtime's, where the walk is the closure's code's own (as
 `lean_st_ref_swap` marking the value it stores into a multi-threaded
-ref) inside the application. The model's code contracts have no marking
-step (`CallStep`), so that order is `mixedRunAt`'s, with the runs
-around the walk given rather than derived from the contract; deriving
-them needs code contracts with own-marking segments (queued as SC).
+ref) inside the application: a code whose walk's root it allocates
+itself, or whose return depends on what the walk shares, has runs that
+are no instance here. That order is `mixedRunAt`'s with the runs around
+the walk given, and, derived from the closure's contract applied at the
+claim (whose marking segments `ILiftsP`'s `.mark` arm lifts), the
+frame-lent thunk unprotected, `ThunkForce.ownRunLentShared`'s
+(`OwnForceLent.lean`, FORCE-ORDER).
 The callee is whatever object is at `c` at `v₁` (`happ`, `hAD` read
 `v₁`'s view): a `ShareWalk` prefix may drop the claimed closure and
 allocate another at the same address, and `hmv₁` counts references by
@@ -709,8 +713,7 @@ value it stores into a multi-threaded ref, an object reaching `t`)
 leaves `t` shared at `σ₁`, in the discipline for `Q` again
 (`ShareWalk.protect`); after a run of the call among other threads with
 `t` protected (`hpre`, to `σ`, idle: whatever the call does between the
-walk and the forcing; the ref's swap itself is not an own step of the
-model, so a run through it is not an instance) `t` is still shared and
+walk and the forcing, the ref's swap, `OwnStepM.refx`, included) `t` is still shared and
 unforced at `σ`, and the forcing then takes the shared path from `σ`:
 the claim, the application, the result's marking and the store
 (`ThunkForceShared.ownRunAt`, its premises about the forcing from `σ`).
