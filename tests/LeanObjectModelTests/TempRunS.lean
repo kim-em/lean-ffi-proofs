@@ -34,6 +34,8 @@ import LeanObjectModelTests.OP3Writers
   while `TempRun`'s entry at the count the landing found records a
   `skippedInc` the ledger lacks. Its views are `Vw`'s, one block per
   object at its extent; no backing is needed (`OtherStepT` asks none).
+  Thread 1 reaches the box through the persistent ref at `0x100`, not a
+  reference of its own (`envT1`).
 - **A stale skip at a released count** (`run_f`): the call's failed test
   that read an older frozen count, the box now at
   `LEAN_RC_STICKY_DROP` (`StaleInc.f₀`, `f₂`): an `incStale` step, one
@@ -266,7 +268,11 @@ theorem not_unshared {rc : Int} (hrc : rc < 0) (h : Layout.rcStuckSt < rc) {x : 
 
 /-- **Thread 1's landing as another thread's step** (`OtherStepT`, its
 step `EnvStepX.land`): it changes the state, moving the box into the
-frozen band, and leaves the call's records as they are. -/
+frozen band, and leaves the call's records as they are. Thread 1 holds no
+reference of its own to the box before it (the one held reference is the
+call's, `m₀`): its access (`OtherStepT.access`) is through the persistent
+ref at `0x100`, a root of `OtherAccessible` (count 0), whose slot reaches
+the box. The reference its landing produces is its own. -/
 theorem envT1 {cw : Nat → Prop} :
     OtherStepT A [] Q Q 0 cw hf (fun _ => 0) pInc (r R1 m₀) (r R2 m₀) where
   step := .land landT1
