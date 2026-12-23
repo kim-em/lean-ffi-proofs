@@ -762,6 +762,52 @@ theorem CodeSpecs.LegalLaid.legal {E : RuntimeEnv A} {S : CodeSpecs} (h : CodeSp
       (CallState.ReadsLaid.of_laid hE.wf.laid hE.storage (fun _ h => by cases h) fun _ h => by cases h)
       hpre
 
+/-- **Every code spec of `S` is legal at every entry whose bytes lay out
+what it reads, its exchanges admitted** (trusted, docs/TRUST.md):
+`CodeSpecs.LegalLaid` with `CodeSpec.LegalX` for `CodeSpec.Legal`, at the
+same entries. `CodeSpecs.LegalLaid` gives it
+(`CodeSpecs.LegalLaid.legalLaidX`), and it gives `CodeSpecs.LegalX`
+(`CodeSpecs.LegalLaidX.legalX`). -/
+def CodeSpecs.LegalLaidX (E : RuntimeEnv A) (S : CodeSpecs) : Prop :=
+  ∀ fn spec, S fn = some spec → ∀ args V rd, (∀ w ∈ args, w < addrSpace) →
+    (∀ c, (CallState.entry args V rd).Reads spec.globals c → V.heap.Live c) →
+    (∀ c o, V.heap c = some o → o.1.rc = 1 → argRefs args c ≤ 1) →
+    (CallState.entry args V rd).ReadsLaid A spec.globals [] → spec.Pre args V rd →
+      spec.LegalX E args V rd
+
+/-- A table legal at the layout is legal there with exchanges admitted. -/
+theorem CodeSpecs.LegalLaid.legalLaidX {E : RuntimeEnv A} {S : CodeSpecs}
+    (h : CodeSpecs.LegalLaid E S) : CodeSpecs.LegalLaidX E S :=
+  fun fn spec hs args V rd hw hl hu hW hpre => (h fn spec hs args V rd hw hl hu hW hpre).legalX
+
+/-- Legal at the layout with exchanges, legal at the sequential entry
+with exchanges (`CodeSpecs.LegalLaid.legal`'s argument). -/
+theorem CodeSpecs.LegalLaidX.legalX {E : RuntimeEnv A} {S : CodeSpecs}
+    (h : CodeSpecs.LegalLaidX E S) : CodeSpecs.LegalX E S :=
+  fun fn spec hs _ args V rd hw hE hpre =>
+    h fn spec hs args V rd hw
+      (fun c hc => hc.live hE.wf.1.2.1
+        fun q hq => hq.elim (hE.held_live q) fun hg => hE.ext_live q (hE.globals q hg))
+      (fun c o ho h1 => by
+        obtain ⟨S, -, hb⟩ := hE.sound
+        have := hb c o 1 ho (by rw [h1]; rfl)
+        simp only [CallState.entry] at this
+        omega)
+      (CallState.ReadsLaid.of_laid hE.wf.laid hE.storage (fun _ h => by cases h) fun _ h => by cases h)
+      hpre
+
+/-- **A table legal at the layout with exchanges, whose codes are
+observed as operations alone, is legal at the layout** (`OpsOnly`
+observations exchange nothing). -/
+theorem CodeSpecs.LegalLaidX.legalLaid_of_opsOnly {E : RuntimeEnv A} {S : CodeSpecs}
+    (h : CodeSpecs.LegalLaidX E S) (hops : CodeSpecs.OpsOnly S) : CodeSpecs.LegalLaid E S :=
+  fun fn spec hs args V rd hw hl hu hW hpre io out hx =>
+    let ⟨hp, hb⟩ := h fn spec hs args V rd hw hl hu hW hpre io out hx
+    ⟨hp.sCallPost (by
+      obtain ⟨obs, rfl⟩ := hops fn spec hs args V rd io out hx
+      intro k x t hm
+      simp [CallObs.toI] at hm), hb⟩
+
 /-! ## The code's run -/
 
 section Code
@@ -919,6 +965,77 @@ theorem CodeCall.post_events {E : RuntimeEnv A} {spec : CodeSpec}
       SCallPost E spec.globals spec.policy l V₀ rd₀ io (.ok (g, V₂, rd₂)) := by
   obtain ⟨io, hx⟩ := hpost
   exact ⟨io, hx, (CodeCall.legal hW hsub hL hG hB hC hR io _ hx).1⟩
+
+
+/-- `CodeCall.legal` for a code whose executions may exchange references
+(`CodeSpec.LegalX`). -/
+theorem CodeCall.legalX {E : RuntimeEnv A} {spec : CodeSpec}
+    {l rest : List Nat} {V₀ : AllocView} {rd₀ : ByteReader}
+    (hW : (CallState.entry (l ++ rest) V₀ rd₀).ReadsLaid A R resv)
+    (hsub : ∀ q, spec.globals q → R q)
+    (hL : (∀ c, (CallState.entry l V₀ rd₀).Reads spec.globals c → V₀.heap.Live c) →
+      (∀ c o, V₀.heap c = some o → o.1.rc = 1 → argRefs l c ≤ 1) →
+      (CallState.entry l V₀ rd₀).ReadsLaid A spec.globals [] → spec.LegalX E l V₀ rd₀)
+    (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
+    (hC : CallGlobal ext L D (CallState.entry (l ++ rest) V₀ rd₀) K)
+    (hR : CallReads R B L D (CallState.entry (l ++ rest) V₀ rd₀)) :
+    spec.LegalX E l V₀ rd₀ := by
+  have hW' : (CallState.entry l V₀ rd₀).ReadsLaid A (fun q => R q ∨ 0 < argRefs rest q) resv :=
+    hW.mono rfl rfl (fun c hc => entry_reads_frame.mp hc) (fun _ h => by cases h)
+      fun b hb => hW.reserved b hb
+  have hWg : (CallState.entry l V₀ rd₀).ReadsLaid A spec.globals [] :=
+    hW'.mono rfl rfl (fun c hc => hc.mono_roots fun q hq => hq.imp id fun h => .inl (hsub q h))
+      (fun _ h => by cases h) fun _ h => by cases h
+  have hlive : ∀ q, 0 < argRefs l q ∨ spec.globals q → V₀.heap.Live q := fun q hq => by
+    have hpos : 0 < ext q + argRefs (l ++ rest) q := by
+      rw [argRefs_append]
+      rcases hq with hq | hq
+      · omega
+      · have := hG q (hsub q hq); omega
+    exact hC.live hpos
+  have hup : ∀ {c}, (CallState.entry l V₀ rd₀).Reads spec.globals c →
+      (CallState.entry (l ++ rest) V₀ rd₀).Reads R c := fun hc =>
+    entry_reads_frame.mp (hc.mono_roots fun q hq => hq.imp id fun h => .inl (hsub q h))
+  have hlive' : ∀ c, (CallState.entry l V₀ rd₀).Reads spec.globals c → V₀.heap.Live c :=
+    fun c hc => by
+      cases hc with
+      | root hq => exact hlive c hq
+      | edge hb hob hm =>
+        obtain ⟨-, ow, how, -⟩ := hC.refs_live_reads hG hR (hup hb) hob _ hm
+        have how : V₀.heap c = some ow := how
+        simp [LeanHeap.Live, how]
+  have hown : ∀ c o, V₀.heap c = some o → o.1.rc = 1 → argRefs l c ≤ 1 := fun c o ho h1 => by
+    by_cases hpos : 0 < argRefs l c
+    · have ha : 0 < (CallState.entry (l ++ rest) V₀ rd₀).held c := by
+        show 0 < argRefs (l ++ rest) c; rw [argRefs_append]; omega
+      obtain ⟨hst, -⟩ := hC.exclusiveOK hB hR ha ho h1
+      have hta : (rcKind o.1.rc).logical.isSome := by rw [h1]; decide
+      have hst' := hC.skips.staleOnly ho hta hst
+      have h1' := (hC.inv.exclusive (own := fun q => ext q + argRefs (l ++ rest) q)
+        (fun _ => Nat.le_refl _)
+        (show 1 ≤ ext c + argRefs (l ++ rest) c by rw [argRefs_append]; omega) hst' ho h1).2.2.1
+      have h1' : ext c + argRefs (l ++ rest) c = 1 := h1'
+      rw [argRefs_append] at h1'; omega
+    · omega
+  exact hL hlive' hown hWg
+
+/-- `CodeCall.post_events` for a code whose executions may exchange
+references (`SCallPostX`). -/
+theorem CodeCall.post_eventsX {E : RuntimeEnv A} {spec : CodeSpec}
+    {l rest : List Nat} {V₀ V₂ : AllocView} {rd₀ rd₂ : ByteReader} {g : Nat}
+    (hW : (CallState.entry (l ++ rest) V₀ rd₀).ReadsLaid A R resv)
+    (hsub : ∀ q, spec.globals q → R q)
+    (hL : (∀ c, (CallState.entry l V₀ rd₀).Reads spec.globals c → V₀.heap.Live c) →
+      (∀ c o, V₀.heap c = some o → o.1.rc = 1 → argRefs l c ≤ 1) →
+      (CallState.entry l V₀ rd₀).ReadsLaid A spec.globals [] → spec.LegalX E l V₀ rd₀)
+    (hpost : spec.Post l V₀ rd₀ (.ok (g, V₂, rd₂)))
+    (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
+    (hC : CallGlobal ext L D (CallState.entry (l ++ rest) V₀ rd₀) K)
+    (hR : CallReads R B L D (CallState.entry (l ++ rest) V₀ rd₀)) :
+    ∃ io, spec.Exec l V₀ rd₀ io (.ok (g, V₂, rd₂)) ∧
+      SCallPostX E spec.globals spec.policy l V₀ rd₀ io (.ok (g, V₂, rd₂)) := by
+  obtain ⟨io, hx⟩ := hpost
+  exact ⟨io, hx, (CodeCall.legalX hW hsub hL hG hB hC hR io _ hx).1⟩
 
 /-- **A closure's code's return, as a call obeying the rules**: from an
 application's state on `l ++ rest` over the invariant, with the premise

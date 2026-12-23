@@ -644,6 +644,27 @@ def CodeSpec.Legal (E : RuntimeEnv A) (spec : CodeSpec) (args : List Nat) (V : A
     SCallPost E spec.globals spec.policy args V rd io out ∧
       io.demand (CallState.entry args V rd) ≤ spec.bound args V.heap
 
+/-- **The code's sequential executions are legal, their own exchanges of
+a reference admitted** (trusted, docs/TRUST.md): each execution
+(`Exec`) is observed as a sequential run of the operation rules that may
+exchange references (`SCallPostX`, `ICallObs.SeqX`), its own allocation
+attempts asking for at most the spec's bound, as `Legal`'s do. `Legal`
+is its case with no exchange (`CodeSpec.Legal.legalX`), and
+`LegalI`'s sequential executions meet it (`CodeSpec.LegalI.legalX`).
+The frame a caller keeps across such a code is the one off the refs it
+exchanges, or the one reached without passing an exchanged slot (the
+`…X` and `…_cut` theorems), not `Legal`'s. -/
+def CodeSpec.LegalX (E : RuntimeEnv A) (spec : CodeSpec) (args : List Nat) (V : AllocView)
+    (rd : ByteReader) : Prop :=
+  ∀ io out, spec.Exec args V rd io out →
+    SCallPostX E spec.globals spec.policy args V rd io out ∧
+      io.demand (CallState.entry args V rd) ≤ spec.bound args V.heap
+
+/-- A legal code is legal with exchanges admitted. -/
+theorem CodeSpec.Legal.legalX {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView}
+    {rd : ByteReader} (h : spec.Legal E args V rd) : spec.LegalX E args V rd :=
+  fun io out hx => let ⟨h1, h2⟩ := h io out hx; ⟨h1.sCallPostX, h2⟩
+
 /-- **The code's executions among other threads are legal**: each
 sequential execution (`Exec`, what `lean_apply_n` and the contracts
 read through `Post`, observed as events with no other thread's) is one
@@ -720,6 +741,17 @@ theorem CodeSpec.LegalI.seq_old {E : RuntimeEnv A} {spec : CodeSpec} {args : Lis
       ICallPost E spec.globals spec.policy args V rd io out ∧
         io.demand (CallState.entry args V rd) ≤ spec.bound args V.heap :=
   ⟨fun io out hx => ⟨(h.1.1 io out hx).1, h.2 io out hx⟩, h.1.2⟩
+
+/-- **A code legal among other threads is legal sequentially with its
+exchanges** (`CodeSpec.LegalX`): each sequential execution is one among
+other threads (`LegalI`'s first clause), observed sequentially with its
+exchanges, whose contract and bound `LegalI`'s second clause gives. -/
+theorem CodeSpec.LegalI.legalX {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} (h : spec.LegalI E args V rd) : spec.LegalX E args V rd :=
+  fun io out hx =>
+    let ⟨hi, hs⟩ := h.1 io out hx
+    let ⟨hp, hb⟩ := h.2 io out hi
+    ⟨⟨hp, hs⟩, hb⟩
 
 /-- With the default executions among other threads, their outcomes are
 the sequential ones. -/
@@ -1141,6 +1173,14 @@ theorem CodeSpec.Legal.callPost_events {E : RuntimeEnv A} {spec : CodeSpec} {arg
     {V : AllocView} {rd : ByteReader} {out : Outcome (Nat × AllocView × ByteReader)}
     (hL : spec.Legal E args V rd) (h : spec.Post args V rd out) :
     ∃ io, SCallPost E spec.globals spec.policy args V rd io out :=
+  let ⟨io, hx⟩ := h; ⟨io, (hL io out hx).1⟩
+
+/-- An outcome of a code legal with exchanges admitted has a legal
+observation with its exchanges: its execution's. -/
+theorem CodeSpec.LegalX.callPost_events {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hL : spec.LegalX E args V rd) (h : spec.Post args V rd out) :
+    ∃ io, SCallPostX E spec.globals spec.policy args V rd io out :=
   let ⟨io, hx⟩ := h; ⟨io, (hL io out hx).1⟩
 
 /-- An outcome of a legal spec whose executions are observed as
@@ -2402,6 +2442,40 @@ theorem SCallPost.globalsInv {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPoli
     (hentry : EntryOK A F G args V rd) (hG : ∀ g, Γ.roots g → 0 < F.ext g)
     (h : SCallPost E G P args V rd io (.ok (r, V', rd'))) (hΓ : Γ.inv V.heap) : Γ.inv V'.heap :=
   GlobalEnv.inv_of_protected hG (h.summary hentry).2.2.2.2.2.1 hΓ
+
+/-- `SCallPost.globalsInv` with ref exchanges, none of a ref the caller's
+references reach at the call's entry (`SCallPostX.summary`). An exchange
+of a global ref may falsify an invariant that reads its slot word. -/
+theorem SCallPostX.globalsInv {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
+    {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs}
+    (hentry : EntryOK A F G args V rd) (hG : ∀ g, Γ.roots g → 0 < F.ext g)
+    (h : SCallPostX E G P args V rd io (.ok (r, V', rd')))
+    (hX : ∀ x ∈ CallEvent.refs io.events, ¬ Protected F V.heap x) (hΓ : Γ.inv V.heap) :
+    Γ.inv V'.heap :=
+  GlobalEnv.inv_of_protected hG (h.summary hentry hX).2.2.2.2.2.1 hΓ
+
+theorem ReachOff.mono_roots {H : LeanHeap} {X R R' : Nat → Prop} (hR : ∀ c, R c → R' c) {c : Nat}
+    (h : ReachOff H X R c) : ReachOff H X R' c := by
+  induction h with
+  | root h => exact .root (hR _ h)
+  | edge _ hn ha hb ih => exact .edge ih hn ha hb
+
+/-- **A callee with ref exchanges keeps the invariant of its caller's
+globals when that invariant is local to what the globals reach without
+passing the cut** (`SCallPostX.summary_cut`): an invariant that reads a
+global ref's slot word is not, and an exchange of the ref falsifies it
+(`RefSTApply.lean`). -/
+theorem SCallPostX.globalsInv_cut {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy}
+    {F : CallFrame} {X : Nat → Prop} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    {r : Nat} {io : ICallObs} (hentry : EntryOK A F G args V rd) (hG : ∀ g, Γ.roots g → 0 < F.ext g)
+    (h : SCallPostX E G P args V rd io (.ok (r, V', rd')))
+    (hX : ∀ x ∈ CallEvent.refs io.events, X x)
+    (hloc : ∀ H H', (∀ a, ReachOff H X Γ.roots a → ¬ X a → SameShape H H' a) →
+      (∀ a, ReachOff H X Γ.roots a → X a → RefShape H H' a) → Γ.inv H → Γ.inv H')
+    (hΓ : Γ.inv V.heap) : Γ.inv V'.heap := by
+  obtain ⟨-, -, -, -, -, hsh, href, -⟩ := h.summary_cut hentry hX
+  exact hloc _ _ (fun a ha hn => hsh a (ha.mono_roots hG) hn)
+    (fun a ha hx => href a (ha.mono_roots hG) hx) hΓ
 
 /-- So the release keeps the invariant of a caller's globals. -/
 theorem ReleaseClosure.globalsInv {F : CallFrame} {f : Nat} {args : List Nat}

@@ -1982,9 +1982,34 @@ and its exit are on main.
     counted reference besides the dropped one meets the clause
     (`Deletion.keeps_reach`, `Deletion.reslot_held`), which is sufficient,
     not necessary (`PutCycleST`: a cascade cycling back to the receiver, a
-    derived borrow, and a receiver kept by a parent's own edge). The sequential application
-    results over such runs (the `SCallPost` forms and the nesting) are
-    REFST-APPLY's. The merged statements over
+    derived borrow, and a receiver kept by a parent's own edge). REFST-APPLY-1: a sequential
+    call's contract with exchanges (`SCallPostX`) and a code's and a
+    table's legality with them (`CodeSpec.LegalX`, `CodeSpecs.LegalX`,
+    `CodeSpecs.LegalLaidX`) carry the `SCallPost` results that need no
+    premise on the exchanged refs (the invariants, the storage, the
+    layout, the nesting, the application's entry invariant,
+    `Apply.entryOKX`) and, under the frame exclusions, the frames; with
+    no exclusion of the exchanged refs, the cut frames (`StepFrameCut`,
+    `HeapFrameCut`: what the caller's references reach without passing
+    an exchanged ref, a ref's slot excluded) hold for a cut set holding
+    the exchanged refs (`IRun.seqSummary_cut`, `IRun.globalFrame_cut`)
+    or, fixed at an application's entry refs (`IsRefAt`), the refs a
+    slice of the entry reaches (`IRun.globalFrame_cutFrom`, over a ref
+    one callee allocates and the next exchanges). The global cut frames
+    keep their ledger conditions on the exchanges: `EventLedgerOK`'s
+    exchange clause, or, in the `CallReads` forms, that each exchange
+    keeps every kept target kept (`SwapsAll (RefSwapKeepsKept …)`),
+    without which the frame fails (`PostSwapDrop`). The sequential
+    representation form (`SCallPostX.keeps_repr_cut`) needs the footprint
+    outside the exchanged refs; the global one
+    (`SCallPostX.keeps_repr_global_cut`) needs it also in the owning cut
+    part (`GlobalProtectedCut`), since a footprint meeting no exchanged
+    ref may reach, through a `stale` edge, what the call frees
+    (`StaleFoot`, `tests/LeanObjectModelTests/RefSTApply.lean`). The
+    application wrappers over the global invariant with the cut (the
+    `…keeps_repr_global_or` forms) are REFST-APPLY-2's (owner REFST);
+    typed over-application with exchanges (`AcceptsNX`, the
+    `apply_over*_events` forms) is REFST-TYPED's (owner REFST), after it. The merged statements over
     observations of operations keep their names under
     `CodeSpecs.OpsOnly` (`ApplyAux.toInterleaved`, the nest family) or
     the callee's `CodeSpec.OpsOnly` (`CodeCall.post`, `CodeCall.globalInv`),

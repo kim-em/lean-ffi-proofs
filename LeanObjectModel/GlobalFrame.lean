@@ -113,6 +113,62 @@ abbrev GlobalFrame (ext : Nat → Nat) (L : List InFlight) (resv : List (Nat × 
     (V : AllocView) (rd : ByteReader) (V' : AllocView) (rd' : ByteReader) : Prop :=
   HeapFrame (GlobalProtected ext L V.heap) resv V rd V' rd'
 
+/-- **Owning-edge reach (`OwnedReach`) that does not leave `X`**: an
+object of `X` is reached, but no edge out of it is followed. -/
+inductive OwnedReachOff (H : LeanHeap) (L : List InFlight) (P X roots : Nat → Prop) : Nat → Prop
+  | root {a : Nat} : roots a → OwnedReachOff H L P X roots a
+  | edge {y x : Nat} {o : Obj} : OwnedReachOff H L P X roots y → ¬ X y → H y = some o →
+      L.count (.stale y x) < o.2.refs.count x → P x → OwnedReachOff H L P X roots x
+
+/-- **The objects the caller keeps reached without passing an object of
+`X`** (`GlobalProtected` with the cut `X`). -/
+def GlobalProtectedCut (X : Nat → Prop) (ext : Nat → Nat) (L : List InFlight) (H : LeanHeap) :
+    Nat → Prop :=
+  OwnedReachOff H L (fun _ => True) X (0 < ext ·)
+
+/-- **The objects the caller keeps across forcing `t`, reached without
+passing an object of `X`** (`GlobalProtectedOff` with the cut `X`). -/
+def GlobalProtectedOffCut (X : Nat → Prop) (t : Nat) (ext : Nat → Nat) (L : List InFlight)
+    (H : LeanHeap) : Nat → Prop :=
+  OwnedReachOff H L (· ≠ t) X (fun q => 0 < ext q ∧ q ≠ t)
+
+/-- **The refs of `H`**: the objects whose body is a ref's (ST or MT, any
+count). The cut set of the application frames with ref exchanges,
+which do not see their codes' events. -/
+def IsRefAt (H : LeanHeap) (c : Nat) : Prop :=
+  ∃ (hd : ObjHdr) (size v : Nat), H c = some (hd, .sealed .ref size [v])
+
+/-- The bytes kept with the objects of `P` across a change that may
+exchange the refs of `X`: those of the reserved blocks `resv`; of each
+object of `P` off `X` but its count; and of each object of `P` in `X`
+only the four bytes after its count, not its slot. -/
+def FrameByteCut (X P : Nat → Prop) (resv : List (Nat × Nat)) (V : AllocView) (x : Nat) : Prop :=
+  (∃ b ∈ resv, b.1 ≤ x ∧ x < b.1 + b.2) ∨
+    ∃ c o, P c ∧ V.heap c = some o ∧
+      ((¬ X c ∧ c + 4 ≤ x ∧ x < c + o.extent) ∨ (X c ∧ c + 4 ≤ x ∧ x < c + 8))
+
+/-- **The objects of `P` are unchanged but the slots of the refs of `X`**
+from `V`, `rd` to `V'`, `rd'` (`HeapFrame` with the cut `X`): each off
+`X` keeps its shape, each in `X` its ref shape (`RefShape`), all their
+allocator blocks, none starts being tracked, and the bytes kept
+(`FrameByteCut`) their values. -/
+structure HeapFrameCut (X P : Nat → Prop) (resv : List (Nat × Nat)) (V : AllocView)
+    (rd : ByteReader) (V' : AllocView) (rd' : ByteReader) : Prop where
+  shape : ∀ c, P c → ¬ X c → SameShape V.heap V'.heap c
+  refShape : ∀ c, P c → X c → RefShape V.heap V'.heap c
+  bytes : ∀ x, FrameByteCut X P resv V x → rd' x = rd x
+  blocks : ∀ c n, P c → (c, n) ∈ V.blocks → (c, n) ∈ V'.blocks
+  tracked : ∀ c o', P c → V'.heap c = some o' →
+    (rcKind o'.1.rc).logical.isSome → ∃ o, V.heap c = some o ∧ (rcKind o.1.rc).logical.isSome
+
+/-- **The caller's part reached without passing a ref of `X` is
+unchanged** from `V`, `rd` to `V'`, `rd'` (`GlobalFrame` with the cut
+`X`): the cut frame on `GlobalProtectedCut` at `V`. -/
+abbrev GlobalFrameCut (X : Nat → Prop) (ext : Nat → Nat) (L : List InFlight)
+    (resv : List (Nat × Nat)) (V : AllocView) (rd : ByteReader) (V' : AllocView)
+    (rd' : ByteReader) : Prop :=
+  HeapFrameCut X (GlobalProtectedCut X ext L V.heap) resv V rd V' rd'
+
 section Frame
 
 variable {ext ext' : Nat → Nat} {L L' : List InFlight} {resv resv' : List (Nat × Nat)}
@@ -236,6 +292,152 @@ theorem count_stale_append {H : LeanHeap} {K : List InFlight} (hK : UntrackedSki
   omega
 
 end Frame
+
+/-! ### The cut frame -/
+
+section FrameCut
+
+variable {ext ext' : Nat → Nat} {L L' : List InFlight} {resv resv' : List (Nat × Nat)}
+  {P P' X X' : Nat → Prop}
+
+theorem OwnedReachOff.ownedReach {H : LeanHeap} {roots : Nat → Prop} {c : Nat}
+    (h : OwnedReachOff H L P X roots c) : OwnedReach H L P roots c := by
+  induction h with
+  | root h => exact .root h
+  | edge _ _ ho hlt hP ih => exact .edge ih ho hlt hP
+
+theorem ownedReachOff_bot {H : LeanHeap} {roots : Nat → Prop} {c : Nat} :
+    OwnedReachOff H L P (fun _ => False) roots c ↔ OwnedReach H L P roots c := by
+  refine ⟨OwnedReachOff.ownedReach, fun h => ?_⟩
+  induction h with
+  | root h => exact .root h
+  | edge _ ho hlt hP ih => exact .edge ih (fun h => h) ho hlt hP
+
+theorem OwnedReachOff.mono_cut {H : LeanHeap} {roots : Nat → Prop} (hX : ∀ c, X c → X' c) {c : Nat}
+    (h : OwnedReachOff H L P X' roots c) : OwnedReachOff H L P X roots c := by
+  induction h with
+  | root h => exact .root h
+  | edge _ hn ho hlt hP ih => exact .edge ih (fun h => hn (hX _ h)) ho hlt hP
+
+/-- The cut reach depends on the ledger only through its `stale` entries,
+and grows with the roots. -/
+theorem OwnedReachOff.congr_stale {H : LeanHeap} {roots roots' : Nat → Prop}
+    (hs : ∀ y x, L.count (.stale y x) = L'.count (.stale y x)) (hr : ∀ r, roots r → roots' r)
+    {x : Nat} (h : OwnedReachOff H L P X roots x) : OwnedReachOff H L' P X roots' x := by
+  induction h with
+  | root h => exact .root (hr _ h)
+  | edge _ hn ho hlt hP ih => exact .edge ih hn ho (by rw [← hs]; exact hlt) hP
+
+theorem GlobalProtectedCut.globalProtected {H : LeanHeap} {c : Nat}
+    (h : GlobalProtectedCut X ext L H c) : GlobalProtected ext L H c :=
+  OwnedReachOff.ownedReach h
+
+/-- The cut reach of a later heap is that of the earlier one, when the
+earlier one's objects off the cut keep their shapes. -/
+theorem OwnedReachOff.of_shape {H H' : LeanHeap} {roots : Nat → Prop}
+    (hsh : ∀ c, OwnedReachOff H L P X roots c → ¬ X c → SameShape H H' c) {c : Nat} :
+    OwnedReachOff H' L P X roots c ↔ OwnedReachOff H L P X roots c := by
+  constructor
+  · intro h
+    induction h with
+    | root h => exact .root h
+    | @edge y x o' _ hn ho' hlt hP ih =>
+      obtain ⟨hd, b⟩ := o'
+      obtain ⟨hd', hy, -, -⟩ := SameShape.some (H := H') (H' := H) (hsh y ih hn).symm ho'
+      exact .edge ih hn hy hlt hP
+  · intro h
+    induction h with
+    | root h => exact .root h
+    | @edge y x o hy hn ho hlt hP ih =>
+      obtain ⟨hd, b⟩ := o
+      obtain ⟨hd', hy', -, -⟩ := (hsh y hy hn).some ho
+      exact .edge ih hn hy' hlt hP
+
+theorem FrameByteCut.mono {V : AllocView} (hP : ∀ c, P c → P' c) (hres : ∀ b ∈ resv, b ∈ resv')
+    {x : Nat} (h : FrameByteCut X P resv V x) : FrameByteCut X P' resv' V x :=
+  h.elim (fun ⟨b, hb, h1⟩ => .inl ⟨b, hres b hb, h1⟩)
+    fun ⟨c, o, hc, ho, h1⟩ => .inr ⟨c, o, hP c hc, ho, h1⟩
+
+/-- The bytes kept with the cut at `V` are kept with it at `V'`, when the
+change keeps the cut's shapes. -/
+theorem FrameByteCut.of_frame {V V' : AllocView} {rd rd' : ByteReader}
+    (h : HeapFrameCut X P resv V rd V' rd') {x : Nat} (hx : FrameByteCut X P resv V x) :
+    FrameByteCut X P resv V' x := by
+  rcases hx with hx | ⟨c, o, hc, ho, hx⟩
+  · exact .inl hx
+  · rcases hx with ⟨hn, h1, h2⟩ | ⟨hX, h1, h2⟩
+    · obtain ⟨o', ho', he⟩ := SameShape.extent' (h.shape c hc hn) ho
+      exact .inr ⟨c, o', hc, ho', .inl ⟨hn, h1, by rw [he]; exact h2⟩⟩
+    · rcases h.refShape c hc hX with hs | ⟨hd, hd', size, v, v', -, e', -, -⟩
+      · obtain ⟨o', ho', -⟩ := SameShape.extent' hs ho
+        exact .inr ⟨c, o', hc, ho', .inr ⟨hX, h1, h2⟩⟩
+      · exact .inr ⟨c, _, hc, e', .inr ⟨hX, h1, h2⟩⟩
+
+theorem HeapFrameCut.refl (X P : Nat → Prop) (resv : List (Nat × Nat)) (V : AllocView)
+    (rd : ByteReader) : HeapFrameCut X P resv V rd V rd :=
+  ⟨fun _ _ _ => rfl, fun _ _ _ => .inl rfl, fun _ _ => rfl, fun _ _ _ h => h,
+    fun _ o _ h ht => ⟨o, h, ht⟩⟩
+
+theorem HeapFrameCut.trans {V₁ V₂ V₃ : AllocView} {rd₁ rd₂ rd₃ : ByteReader}
+    (h₁ : HeapFrameCut X P resv V₁ rd₁ V₂ rd₂) (h₂ : HeapFrameCut X P resv V₂ rd₂ V₃ rd₃) :
+    HeapFrameCut X P resv V₁ rd₁ V₃ rd₃ where
+  shape c hc hn := (h₁.shape c hc hn).trans (h₂.shape c hc hn)
+  refShape c hc hX := (h₁.refShape c hc hX).trans (h₂.refShape c hc hX)
+  bytes x hx := (h₂.bytes x (FrameByteCut.of_frame h₁ hx)).trans (h₁.bytes x hx)
+  blocks c n hc hn := h₂.blocks c n hc (h₁.blocks c n hc hn)
+  tracked c o hc ho ht := by
+    obtain ⟨o₂, h₂', ht₂⟩ := h₂.tracked c o hc ho ht
+    exact h₁.tracked c o₂ hc h₂' ht₂
+
+theorem HeapFrameCut.mono {V V' : AllocView} {rd rd' : ByteReader} (hP : ∀ c, P c → P' c)
+    (hres : ∀ b ∈ resv, b ∈ resv') (h : HeapFrameCut X P' resv' V rd V' rd') :
+    HeapFrameCut X P resv V rd V' rd' :=
+  ⟨fun c hc hn => h.shape c (hP c hc) hn, fun c hc hX => h.refShape c (hP c hc) hX,
+    fun x hx => h.bytes x (hx.mono hP hres), fun c n hc hn => h.blocks c n (hP c hc) hn,
+    fun c o hc ho ht => h.tracked c o (hP c hc) ho ht⟩
+
+/-- A full frame on more objects is a cut frame on fewer, the cut's
+objects spanning their headers. -/
+theorem HeapFrame.cut {V V' : AllocView} {rd rd' : ByteReader} (hP : ∀ c, P c → P' c)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (h : HeapFrame P' resv V rd V' rd') :
+    HeapFrameCut X P resv V rd V' rd' where
+  shape c hc _ := h.shape c (hP c hc)
+  refShape c hc _ := .inl (h.shape c (hP c hc))
+  bytes x hx := h.bytes x (by
+    rcases hx with hx | ⟨c, o, hc, ho, hx⟩
+    · exact .inl hx
+    · refine .inr ⟨c, o, hP c hc, ho, ?_⟩
+      have := hext c o ho
+      rcases hx with ⟨-, h1, h2⟩ | ⟨-, h1, h2⟩ <;> exact ⟨h1, by omega⟩)
+  blocks c n hc hn := h.blocks c n (hP c hc) hn
+  tracked c o' hc ho' ht := h.tracked c o' (hP c hc) ho' ht
+
+theorem GlobalFrameCut.refl (X : Nat → Prop) (ext : Nat → Nat) (L : List InFlight)
+    (resv : List (Nat × Nat)) (V : AllocView) (rd : ByteReader) :
+    GlobalFrameCut X ext L resv V rd V rd :=
+  HeapFrameCut.refl _ _ _ _ _
+
+theorem GlobalFrameCut.trans {V₁ V₂ V₃ : AllocView} {rd₁ rd₂ rd₃ : ByteReader}
+    (h₁ : GlobalFrameCut X ext L resv V₁ rd₁ V₂ rd₂) (h₂ : GlobalFrameCut X ext L resv V₂ rd₂ V₃ rd₃) :
+    GlobalFrameCut X ext L resv V₁ rd₁ V₃ rd₃ :=
+  HeapFrameCut.trans h₁ (h₂.mono (fun _ hc => (OwnedReachOff.of_shape h₁.shape).mpr hc)
+    fun _ h => h)
+
+/-- The cut frame depends on the ledger only through its `stale` entries. -/
+theorem GlobalFrameCut.congr {V V' : AllocView} {rd rd' : ByteReader}
+    (hs : ∀ y x, L.count (.stale y x) = L'.count (.stale y x))
+    (h : GlobalFrameCut X ext L resv V rd V' rd') : GlobalFrameCut X ext L' resv V rd V' rd' :=
+  HeapFrameCut.mono (fun _ hc => OwnedReachOff.congr_stale (fun y x => (hs y x).symm)
+    (fun _ h => h) hc) (fun _ h => h) h
+
+/-- A full frame is a cut frame, the cut's objects spanning their
+headers. -/
+theorem GlobalFrame.cut {V V' : AllocView} {rd rd' : ByteReader}
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (h : GlobalFrame ext L resv V rd V' rd') :
+    GlobalFrameCut X ext L resv V rd V' rd' :=
+  HeapFrame.cut (fun _ hc => GlobalProtectedCut.globalProtected hc) hext h
+
+end FrameCut
 
 /-! ## Apartness from the layout -/
 
@@ -1392,6 +1594,16 @@ def GlobalProtectedOff (t : Nat) (ext : Nat → Nat) (L : List InFlight) (H : Le
     Nat → Prop :=
   OwnedReach H L (· ≠ t) (fun q => 0 < ext q ∧ q ≠ t)
 
+theorem GlobalProtectedOffCut.globalProtectedOff {X : Nat → Prop} {ext : Nat → Nat}
+    {L : List InFlight} {t : Nat} {H : LeanHeap} {c : Nat}
+    (h : GlobalProtectedOffCut X t ext L H c) : GlobalProtectedOff t ext L H c :=
+  OwnedReachOff.ownedReach h
+
+theorem globalProtectedOffCut_bot {ext : Nat → Nat} {L : List InFlight} {t : Nat} {H : LeanHeap}
+    {c : Nat} :
+    GlobalProtectedOffCut (fun _ => False) t ext L H c ↔ GlobalProtectedOff t ext L H c :=
+  ownedReachOff_bot
+
 section ForceFrame
 
 variable {E : RuntimeEnv A} {R : Nat → Prop} {B : Nat → Nat} {ext : Nat → Nat} {L K : List InFlight}
@@ -1606,6 +1818,69 @@ theorem ThunkGetOwn.globalFrame_inv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E 
   exact ⟨ThunkGetOwn.globalFrame hS hpk hSG hG hB hW hRt hC hR hoff hg,
     fun _ _ _ _ ht hv => ThunkGetOwn.heapFrame_forced hW hC ht hv hg⟩
 
+/-! ### With ref exchanges: the cut forms -/
+
+theorem GlobalProtectedOffCut.ne {X : Nat → Prop} {t : Nat} {H : LeanHeap} {c : Nat}
+    (h : GlobalProtectedOffCut X t ext L H c) : c ≠ t := by
+  cases h with
+  | root h => exact h.2
+  | edge _ _ _ _ h => exact h
+
+/-- The cut reach off `t` of a later heap is that of the earlier one, when
+the earlier one's objects of it off the cut keep their shapes. -/
+theorem GlobalProtectedOffCut.of_shape {X : Nat → Prop} {t : Nat} {H H' : LeanHeap}
+    (hsh : ∀ c, GlobalProtectedOffCut X t ext L H c → ¬ X c → SameShape H H' c) {c : Nat} :
+    GlobalProtectedOffCut X t ext L H' c ↔ GlobalProtectedOffCut X t ext L H c :=
+  OwnedReachOff.of_shape hsh
+
+/-- **The objects kept across the forcing, reached without passing the
+cut, are kept with the cut in a heap that differs from `H` only at `t`**,
+at the cleared thunk say (`GlobalProtectedOff.protected_of` with the
+cut). -/
+theorem GlobalProtectedOffCut.protectedCut_of {X : Nat → Prop} {t : Nat} {H H' : LeanHeap}
+    (hH : ∀ y, y ≠ t → H' y = H y) {c : Nat} (h : GlobalProtectedOffCut X t ext L H c) :
+    GlobalProtectedCut X ext L H' c := by
+  induction h with
+  | root h => exact .root h.1
+  | @edge y x o hy hn ho hlt _ ih =>
+    exact .edge ih hn (by rw [hH y (GlobalProtectedOffCut.ne hy)]; exact ho) hlt trivial
+
+/-- **Forcing a thunk keeps a cut frame off the thunk, given the
+application's** (the clear-and-set transport, `ThunkForce.globalFrame`
+with the cut, the code call abstracted): clearing the closure slot and
+storing the value each write only `t`, which the objects kept across the
+forcing (`GlobalProtectedOffCut`) avoid; so the cut frame on them from
+`V` to the cleared view carries to `V'` whenever the application, from
+that frame, keeps it to its result (`happ`) and lays its result view
+out with the reserved blocks pending. -/
+theorem ThunkForce.heapFrameCut_of {S : CodeSpecs} {X : Nat → Prop} {t r : Nat}
+    {V V' : AllocView} {rd rd' : ByteReader}
+    (hW : (CallState.entry [] V rd).ReadsLaid A R resv) (hRt : R t)
+    (happ : ∀ hdr size c rd₁ V₂ rd₂, V.heap t = some (hdr, .sealed .thunk size [0, c]) →
+      Apply1 S E c (box 0) (V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)) →
+      HeapFrameCut X (GlobalProtectedOffCut X t ext L V.heap) resv V rd
+        (V.setThunk t hdr size 0 0) rd₁ →
+      HeapFrameCut X (GlobalProtectedOffCut X t ext L V.heap) resv V rd V₂ rd₂ ∧
+        (∃ X₂, V₂.LaidOff A X₂ rd₂) ∧ ∀ b ∈ resv, b ∈ V₂.pending)
+    (h : ThunkForce S E t V rd (.ok (r, V', rd'))) :
+    HeapFrameCut X (GlobalProtectedOffCut X t ext L V.heap) resv V rd V' rd' := by
+  obtain ⟨hdr, size, c, ht, -, rd₁, hw1, -, V₂, rd₂, hdr₂, happ₁, ht2, rfl, hw2, -⟩ := h
+  have htR : (CallState.entry [] V rd).Reads R t := .root (.inr hRt)
+  have hsz : size = 24 := (hW.objAt htR ht).2.1.2.2.2.2.2.2.2.2.1
+  obtain ⟨X₀, hX₀⟩ := hW.laidOff
+  have hres : ∀ b ∈ resv, b ∈ V.pending := fun b hb => (hW.reserved b hb).1
+  have hnt : ¬ GlobalProtectedOffCut X t ext L V.heap t := fun h => h.ne rfl
+  have hf₁ : HeapFrameCut X (GlobalProtectedOffCut X t ext L V.heap) resv V rd
+      (V.setThunk t hdr size 0 0) rd₁ :=
+    (HeapFrame.setThunk hX₀ hres hnt ht (Nat.le_add_right _ _)
+      (by simp only [Obj.extent]; omega) hw1).cut (fun _ h => h) fun c o ho => (hX₀.1.ok ho).2
+  obtain ⟨hf₂, ⟨X₂, hX₂⟩, hres₂⟩ := happ hdr size c rd₁ V₂ rd₂ ht happ₁ hf₁
+  have hf₃ : HeapFrameCut X (GlobalProtectedOffCut X t ext L V.heap) resv V₂ rd₂
+      (V₂.setThunk t hdr₂ size r 0) rd' :=
+    (HeapFrame.setThunk hX₂ hres₂ hnt ht2 (Nat.le_add_right _ _)
+      (by simp only [Obj.extent]; omega) hw2).cut (fun _ h => h) fun c o ho => (hX₂.1.ok ho).2
+  exact hf₂.trans hf₃
+
 end ForceFrame
 
 /-! ## Representations kept -/
@@ -1728,5 +2003,483 @@ theorem ThunkGetOwn.keeps_repr_global {α : Type} [LeanRepr α] [LeanRepr.Local 
     (hfp : ∀ a, Footprint V.heap w a → GlobalProtectedOff t ext L V.heap a)
     (hx : LeanRepr.boxed V.heap x w) : LeanRepr.boxed V'.heap x w :=
   HeapFrame.keeps_repr (ThunkGetOwn.globalFrame hS hpk hSG hG hB hW hRt hC hR hoff h) hfp hx
+
+/-! ## Sequential calls with ref exchanges (REFST-APPLY) -/
+
+section RunX
+
+variable {E : RuntimeEnv A} {R : Nat → Prop} {B : Nat → Nat} {ext : Nat → Nat} {L K : List InFlight}
+  {D : List Nat} {resv : List (Nat × Nat)}
+
+/-- **A return of a sequential call with ref exchanges keeps the
+caller's part** (`SCallPost.globalFrame`), each event under its
+condition, when no ref it exchanges is one the caller keeps at its entry
+(`IRun.globalFrameX`). -/
+theorem SCallPostX.globalFrame {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs} (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPostX E G₀ P args V rd io (.ok (r, V', rd')))
+    (hX : ∀ x ∈ CallEvent.refs io.events, ¬ GlobalProtected ext L V.heap x) :
+    GlobalFrame ext L resv V rd V' rd' := by
+  obtain ⟨⟨-, -, t, hrun, rfl, rfl, -⟩, hseq, -⟩ := h
+  exact (hrun.globalFrameX hG₀ hseq hX hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl).1
+
+/-- **And from the ledger premise at entry** (`SCallPost.globalFrame_reads`),
+when moreover each exchange keeps every kept target kept
+(`RefSwapKeepsKept`, `IRun.callGlobal_readsX`): an exchange cutting a
+kept target's only kept path lets a later drop delete it, an object
+the caller keeps (`RefSTApply.lean`). -/
+theorem SCallPostX.globalFrame_reads {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs} (hG₀ : ∀ g, G₀ g → R g)
+    (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
+    (hR : CallReads R B L D (CallState.entry args V rd))
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPostX E G₀ P args V rd io (.ok (r, V', rd')))
+    (hX : ∀ x ∈ CallEvent.refs io.events, ¬ GlobalProtected ext L V.heap x)
+    (hsw : CallEvent.SwapsAll (RefSwapKeepsKept B L D) (CallState.entry args V rd) io.events) :
+    GlobalFrame ext L resv V rd V' rd' := by
+  have h' := h
+  obtain ⟨⟨-, -, t, hrun, rfl, rfl, -⟩, hseq, -⟩ := h'
+  exact h.globalFrame hG₀ (hrun.callGlobal_readsX hG₀ hG hB hseq hsw hR (R := []) (by simpa using h₀)
+    (UntrackedResets.nil _)).1 h₀ hl hX
+
+/-- Every observed state of a sequential call with ref exchanges keeps
+the caller's part as it was at entry (`SCallPost.globalFrame_trace`),
+when no ref it exchanges is one the caller keeps there. -/
+theorem SCallPostX.globalFrame_trace {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPostX E G₀ P args V rd io out)
+    (hX : ∀ x ∈ CallEvent.refs io.events, ¬ GlobalProtected ext L V.heap x) :
+    ∀ u ∈ CallEvent.states (CallState.entry args V rd) io.events,
+      GlobalFrame ext L resv V rd u.view u.bytes := by
+  obtain ⟨h, hseq, -⟩ := h
+  match out, h with
+  | .ok _, ⟨_, _, _, hrun, _⟩ =>
+    exact (hrun.globalFrameX hG₀ hseq hX hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl).2
+  | .abort, ⟨_, hrun, _⟩ =>
+    exact (hrun.globalFrameX hG₀ hseq hX hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl).2
+
+/-- **A sequential call with ref exchanges ending in a failed mark keeps
+the caller's part at the failure** (`SCallPost.globalFrame_markFailed`),
+when no ref it exchanges is one the caller keeps at its entry. -/
+theorem SCallPostX.globalFrame_markFailed {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {io : ICallObs} (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPostX E G₀ P args V rd io .abort)
+    (hX : ∀ x ∈ CallEvent.refs io.events, ¬ GlobalProtected ext L V.heap x)
+    {w : Nat} {prior : List Nat} {n : Nat}
+    {Vf : AllocView} {rdf : ByteReader} (he : io.ending = some (.markFailed w prior n Vf rdf)) :
+    GlobalFrame ext L resv V rd Vf rdf := by
+  obtain ⟨⟨t, hrun, e, he', -⟩, hseq, hend⟩ := h
+  rw [he] at he'; cases he'
+  have hm := hend _ he
+  rw [hrun.after] at hm
+  have hf := (hrun.globalFrameX hG₀ hseq hX hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl).1
+  have hlt := hrun.readsLaidX hG₀ hseq hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl
+  exact hf.trans (hlt.globalFrame_markFailed hm)
+
+/-- The objects of a state whose bytes lay out what it reads span their
+headers. -/
+theorem CallState.ReadsLaid.extent_ge {s : CallState} (hl : s.ReadsLaid A R resv) :
+    ∀ c o, s.view.heap c = some o → 8 ≤ o.extent := fun c o h => by
+  obtain ⟨X, hX⟩ := hl.laidOff
+  exact (hX.1.ok h).2
+
+/-- **An exchange keeps a cut frame on any objects `P`, when the cut
+holds the ref if `P` does** (`RefSwapEffect.globalFrame` with the cut):
+objects of `P` off the cut are not the ref and are unchanged;
+the ref keeps its ref shape, its block and its header, whose bytes after
+its count it rewrites with their own values (its encoding before and
+after, the ref being one the call reads); only its extent is written,
+which the other objects and the reserved blocks avoid. -/
+theorem RefSwapEffect.heapFrameCut {G₀ : Nat → Prop} {X P : Nat → Prop} {s t : CallState}
+    {k : RefOp} {x : Nat} (he : RefSwapEffect A G₀ k s x t) (hl : s.ReadsLaid A R resv)
+    (hG₀ : ∀ g, G₀ g → R g) (hXx : P x → X x) :
+    HeapFrameCut X P resv s.view s.bytes t.view t.bytes := by
+  obtain ⟨X', hV⟩ := hl.laidOff
+  have hres : ∀ b ∈ resv, b ∈ s.view.pending := fun b hb => (hl.reserved b hb).1
+  obtain ⟨⟨hdr, body⟩, size, v, v', rd', hx, ho, hb, -, -, -, hw, ho', rfl⟩ := he
+  simp only at hb; subst hb
+  have hxR : s.Reads R x := Reachable.mono_roots (fun q hq => hq.imp id (hG₀ q)) hx
+  have hold := (hl.objAt hxR ho).2.2.1
+  have hnew := ho'.2.2.1
+  have hH' : ∀ c, s.view.heap.set x (hdr, .sealed .ref size [v']) c =
+      if c = x then some (hdr, .sealed .ref size [v']) else s.view.heap c := fun _ => rfl
+  have hxe := (hV.1.ok ho).2
+  refine ⟨fun c hc hn => ?_, fun c _ hXc => ?_, fun y hy => ?_, fun _ _ _ h => h,
+    fun c o'' _ ho'' ht => ?_⟩
+  · have hca : c ≠ x := fun e => by subst e; exact hn (hXx hc)
+    unfold SameShape; simp [hH', hca]
+  · by_cases hca : c = x
+    · subst hca
+      exact .inr ⟨hdr, hdr, size, v, v', ho, by simp [hH'], rfl, rfl⟩
+    · exact .inl (by unfold SameShape; simp [hH', hca])
+  · show rd' y = s.bytes y
+    rcases hy with ⟨b, hb, h1, h2⟩ | ⟨c, o, hcP, hoc, hy⟩
+    · refine hw y ?_
+      rcases (hV.2.2.1 b (hres b hb)).2.2.1 x _ ho with h | h <;> omega
+    · by_cases hca : c = x
+      · subst hca
+        rw [ho] at hoc; cases hoc
+        rcases hy with ⟨hn, -, -⟩ | ⟨-, h1, h2⟩
+        · exact absurd (hXx hcP) hn
+        have hl8 : y - c < (hdrBytes hdr).length := by
+          rw [(hdrBytes_offsets hdr).1]; simp only [Layout.hdrSize]; omega
+        have e1 := hold (y - c) hl8
+        have e2 := hnew (y - c) hl8
+        have hy' : c + (y - c) = y := by omega
+        rw [hy'] at e1 e2
+        exact e2.trans e1.symm
+      · have hc8 := (hV.1.ok hoc).2
+        refine hw y ?_
+        rcases hV.1.2.2 x c _ o ho hoc (Ne.symm hca) with h | h <;>
+          rcases hy with ⟨-, h1, h2⟩ | ⟨-, h1, h2⟩ <;> omega
+  · by_cases hca : c = x
+    · subst hca
+      dsimp only at ho''; rw [hH'] at ho''; simp only [ite_true, Option.some.injEq] at ho''
+      subst ho''
+      exact ⟨_, ho, ht⟩
+    · dsimp only at ho''; rw [hH'] at ho''; simp only [hca, ite_false] at ho''
+      exact ⟨o'', ho'', ht⟩
+
+
+/-- **An exchange of a ref of the cut keeps the caller's part reached
+without passing the cut** (`RefSwapEffect.heapFrameCut` on
+`GlobalProtectedCut`). -/
+theorem RefSwapEffect.globalFrame_cut {G₀ : Nat → Prop} {X : Nat → Prop} {s t : CallState}
+    {k : RefOp} {x : Nat} (he : RefSwapEffect A G₀ k s x t) (hl : s.ReadsLaid A R resv)
+    (hG₀ : ∀ g, G₀ g → R g) (hXx : X x) :
+    GlobalFrameCut X ext L resv s.view s.bytes t.view t.bytes :=
+  he.heapFrameCut hl hG₀ fun _ => hXx
+
+/-- **Every state of a sequential run of events with ref exchanges keeps
+the caller's part reached without passing an exchanged ref**
+(`IRun.globalFrameX` with no premise on the refs), for a cut `X` holding
+every ref the run exchanges: each operation and mark keeps the whole
+caller's part at its state, of which the cut part is a part
+(`GlobalFrame.cut`); each exchange by `RefSwapEffect.globalFrame_cut`. -/
+theorem IRun.globalFrame_cut {G₀ : Nat → Prop} {X : Nat → Prop} {s t : CallState}
+    {evs : List CallEvent} (hr : IRun E G₀ s evs t) (hG₀ : ∀ g, G₀ g → R g) :
+    ∀ {Rs K : List InFlight}, CallEvent.SeqX s evs → (∀ x ∈ CallEvent.refs evs, X x) →
+      EventLedgerOK G₀ L D s evs →
+      CallGlobal ext (L ++ Rs) D s K → UntrackedResets s.view.heap Rs → s.ReadsLaid A R resv →
+      GlobalFrameCut X ext L resv s.view s.bytes t.view t.bytes ∧
+        ∀ u ∈ CallEvent.states s evs, GlobalFrameCut X ext L resv s.view s.bytes u.view u.bytes := by
+  induction hr with
+  | nil s => exact fun _ _ _ _ _ _ => ⟨GlobalFrameCut.refl _ _ _ _ _ _, fun _ h => nomatch h⟩
+  | own hs _ ih =>
+    intro Rs K hseq hX hok h hRs hl
+    obtain ⟨hok₁, hok₂⟩ := hok
+    have hf₁ : GlobalFrameCut X ext L resv _ _ _ _ :=
+      ((hs.globalFrame (hok₁.resets hRs) h hl).congr (count_stale_resets hRs)).cut hl.extent_ge
+    obtain ⟨K₁, -, h₁, hb⟩ := hs.callGlobal hG₀ (hok₁.resets hRs) h
+    obtain ⟨hf, hall⟩ := ih hseq hX hok₂ h₁ (hRs.mono hb.2) (hs.readsLaid hl h hb)
+    refine ⟨hf₁.trans hf, fun u hu => ?_⟩
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact hf₁
+    · exact hf₁.trans (hall u hu)
+  | env _ _ => exact fun h _ _ _ _ _ => h.elim
+  | mark _ _ _ _ _ _ ih =>
+    intro Rs K hseq hX hok h hRs hl
+    obtain ⟨hm, hseq'⟩ := hseq
+    obtain ⟨hq, hok₂⟩ := hok
+    have hf₁ : GlobalFrameCut X ext L resv _ _ _ _ :=
+      (hl.globalFrame_markMt (ext := ext) (L := L) hm).cut hl.extent_ge
+    obtain ⟨M, R₁, -, -, h₁, hU₁⟩ := h.markMt hm hq
+    rw [List.append_assoc] at h₁
+    obtain ⟨hf, hall⟩ := ih hseq' hX hok₂ h₁ ((hRs.mono (StepBack.markMt (G := G₀) hm).2).append hU₁)
+      (hl.markMt hm)
+    refine ⟨hf₁.trans hf, fun u hu => ?_⟩
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact hf₁
+    · exact hf₁.trans (hall u hu)
+  | refSwap hs _ ih =>
+    intro Rs K hseq hX hok h hRs hl
+    obtain ⟨hxD, hcl, hok₂⟩ := hok
+    have hf₁ : GlobalFrameCut X ext L resv _ _ _ _ :=
+      hs.globalFrame_cut hl hG₀ (hX _ List.mem_cons_self)
+    obtain ⟨h₁, hb⟩ := h.refSwap hs hxD (fun e he => by
+      rcases List.mem_append.mp he with he | he
+      · exact (hcl e he).1
+      · rw [hRs.src he]; simp) hG₀
+    obtain ⟨hf, hall⟩ := ih hseq (fun x hx => hX x (List.mem_cons_of_mem _ hx))
+      hok₂ h₁ (hRs.mono hb.2) (hl.refSwap hs hb)
+    refine ⟨hf₁.trans hf, fun u hu => ?_⟩
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact hf₁
+    · exact hf₁.trans (hall u hu)
+
+/-- **The swap lemma: a receiver in the image of a slice carried from an
+earlier view is in the cut**, when the cut holds the slice's refs at that
+view: the slice's objects off the cut kept their shapes, so a receiver
+of it off the cut, a ref now, was a ref then (`IsRefAt`). -/
+theorem RefSwapEffect.cut_of_frame {G₀ X P₀ : Nat → Prop} {H₀ : LeanHeap} {s t : CallState}
+    {k : RefOp} {x : Nat} (he : RefSwapEffect A G₀ k s x t)
+    (hsh : ∀ c, P₀ c → ¬ X c → SameShape H₀ s.view.heap c)
+    (hX : ∀ x, P₀ x → IsRefAt H₀ x → X x) (hp : P₀ x) : X x :=
+  Classical.byContradiction fun hn => by
+    obtain ⟨o, size, v, v', rd', -, ho, hb, -⟩ := he
+    obtain ⟨hd, bd⟩ := o
+    simp only at hb; subst hb
+    obtain ⟨hd₀, ho₀, -, -⟩ := SameShape.some (hsh x hp hn).symm ho
+    exact hn (hX x hp ⟨hd₀, size, v, ho₀⟩)
+
+/-- **The slice kept from an earlier view stays kept**: the objects the
+caller kept at `H₀` reached without passing the cut are kept, by
+references outside of which there are at least as many, on a ledger with
+the same `stale` entries, at any heap where those off the cut kept their
+shapes. -/
+theorem GlobalProtectedCut.protected_of_shape {X : Nat → Prop} {ext₀ : Nat → Nat}
+    {L₀ : List InFlight} {H₀ H : LeanHeap} (hext : ∀ q, 0 < ext₀ q → 0 < ext q)
+    (hs : ∀ y x, L₀.count (.stale y x) = L.count (.stale y x))
+    (hsh : ∀ c, GlobalProtectedCut X ext₀ L₀ H₀ c → ¬ X c → SameShape H₀ H c) {c : Nat}
+    (h : GlobalProtectedCut X ext₀ L₀ H₀ c) : GlobalProtected ext L H c :=
+  GlobalProtectedCut.globalProtected (X := X)
+    (OwnedReachOff.congr_stale hs hext ((OwnedReachOff.of_shape hsh).mpr h))
+
+/-- **A run keeps a cut frame carried from an earlier view** (the
+fixed-entry cut induction): a slice `P₀` of objects at `V₀`, with the cut
+frame from `V₀` to the run's start, stays framed through the run when
+the run's frame keeps the slice at every heap that keeps its shapes off
+the cut (`hprot`), and the cut holds every ref of the slice at `V₀`
+(`hX`). The cut need not hold the run's other exchanged refs, ones a
+nested call allocated after `V₀`, say: a ref the run exchanges that is
+in the slice was a ref at `V₀`, since the slice off the cut kept its
+shapes. Each operation and mark keeps the run's frame, which holds the
+slice; each exchange by `RefSwapEffect.heapFrameCut`. -/
+theorem IRun.globalFrame_cutFrom {G₀ : Nat → Prop} {X P₀ : Nat → Prop} {resv₀ : List (Nat × Nat)}
+    {V₀ : AllocView} {rd₀ : ByteReader} {s t : CallState} {evs : List CallEvent}
+    (hr : IRun E G₀ s evs t) (hG₀ : ∀ g, G₀ g → R g) (hres : ∀ b ∈ resv₀, b ∈ resv)
+    (hprot : ∀ H, (∀ c, P₀ c → ¬ X c → SameShape V₀.heap H c) → ∀ c, P₀ c → GlobalProtected ext L H c)
+    (hX : ∀ x, P₀ x → IsRefAt V₀.heap x → X x) :
+    ∀ {Rs K : List InFlight}, CallEvent.SeqX s evs → EventLedgerOK G₀ L D s evs →
+      CallGlobal ext (L ++ Rs) D s K → UntrackedResets s.view.heap Rs → s.ReadsLaid A R resv →
+      HeapFrameCut X P₀ resv₀ V₀ rd₀ s.view s.bytes →
+      HeapFrameCut X P₀ resv₀ V₀ rd₀ t.view t.bytes ∧
+        ∀ u ∈ CallEvent.states s evs, HeapFrameCut X P₀ resv₀ V₀ rd₀ u.view u.bytes := by
+  induction hr with
+  | nil s => exact fun _ _ _ _ _ h => ⟨h, fun _ h => nomatch h⟩
+  | own hs _ ih =>
+    intro Rs K hseq hok h hRs hl hpre
+    obtain ⟨hok₁, hok₂⟩ := hok
+    have hf₀ := (hs.globalFrame (hok₁.resets hRs) h hl).congr (count_stale_resets hRs)
+    have hf₁ : HeapFrameCut X P₀ resv₀ _ _ _ _ :=
+      (HeapFrame.cut (P := P₀) (fun c hc => hprot _ hpre.shape c hc) hl.extent_ge hf₀).mono
+        (fun _ h => h) hres
+    obtain ⟨K₁, -, h₁, hb⟩ := hs.callGlobal hG₀ (hok₁.resets hRs) h
+    obtain ⟨hf, hall⟩ := ih hseq hok₂ h₁ (hRs.mono hb.2) (hs.readsLaid hl h hb) (hpre.trans hf₁)
+    refine ⟨hf, fun u hu => ?_⟩
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact hpre.trans hf₁
+    · exact hall u hu
+  | env _ _ => exact fun h _ _ _ _ _ => h.elim
+  | mark _ _ _ _ _ _ ih =>
+    intro Rs K hseq hok h hRs hl hpre
+    obtain ⟨hm, hseq'⟩ := hseq
+    obtain ⟨hq, hok₂⟩ := hok
+    have hf₀ : GlobalFrame ext L resv _ _ _ _ := hl.globalFrame_markMt hm
+    have hf₁ : HeapFrameCut X P₀ resv₀ _ _ _ _ :=
+      (HeapFrame.cut (P := P₀) (fun c hc => hprot _ hpre.shape c hc) hl.extent_ge hf₀).mono
+        (fun _ h => h) hres
+    obtain ⟨M, R₁, -, -, h₁, hU₁⟩ := h.markMt hm hq
+    rw [List.append_assoc] at h₁
+    obtain ⟨hf, hall⟩ := ih hseq' hok₂ h₁ ((hRs.mono (StepBack.markMt (G := G₀) hm).2).append hU₁)
+      (hl.markMt hm) (hpre.trans hf₁)
+    refine ⟨hf, fun u hu => ?_⟩
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact hpre.trans hf₁
+    · exact hall u hu
+  | @refSwap s₁ t₁ u₁ k x evs₁ hs _ ih =>
+    intro Rs K hseq hok h hRs hl hpre
+    obtain ⟨hxD, hcl, hok₂⟩ := hok
+    have hxX : P₀ x → X x := fun hp => hs.cut_of_frame hpre.shape hX hp
+    have hf₁ : HeapFrameCut X P₀ resv₀ _ _ _ _ :=
+      (hs.heapFrameCut (P := P₀) (X := X) hl hG₀ hxX).mono (fun _ h => h) hres
+    obtain ⟨h₁, hb⟩ := h.refSwap hs hxD (fun e he => by
+      rcases List.mem_append.mp he with he | he
+      · exact (hcl e he).1
+      · rw [hRs.src he]; simp) hG₀
+    obtain ⟨hf, hall⟩ := ih hseq hok₂ h₁ (hRs.mono hb.2) (hl.refSwap hs hb) (hpre.trans hf₁)
+    refine ⟨hf, fun u hu => ?_⟩
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact hpre.trans hf₁
+    · exact hall u hu
+
+/-- **A run keeps the cut frame of the caller's references from an
+earlier state** (the fixed-entry cut induction, `IRun.seqSummary_cut`
+carried from `s₀`): with the cut frame from `s₀` to the run's start, the
+run keeps it when the cut holds every ref the caller's references reach
+at `s₀` without passing it (`hX`). The cut need not hold the run's other
+exchanged refs: a ref the run exchanges that those references reach was
+a ref at `s₀`, the objects they reach off the cut having kept their
+shapes. -/
+theorem IRun.seqSummary_cutFrom {F : CallFrame} {G : Nat → Prop} {X : Nat → Prop}
+    {s₀ s t : CallState} {evs : List CallEvent} (h : IRun E G s evs t)
+    (hX : ∀ x, ProtectedCut X F s₀.view.heap x → IsRefAt s₀.view.heap x → X x) :
+    CallInv A F G s → CallEvent.SeqX s evs → StepFrameCut X F s₀ s →
+      CallInv A F G t ∧ StepFrameCut X F s₀ t ∧
+        ∀ u ∈ CallEvent.states s evs, CallInv A F G u ∧ StepFrameCut X F s₀ u := by
+  induction h with
+  | nil => exact fun hI _ hpre => ⟨hI, hpre, fun _ h => nomatch h⟩
+  | own hst _ ih =>
+    intro hI hs hpre
+    obtain ⟨hI₂, hf₁⟩ := hst.inv hI
+    have hc₁ := hpre.trans (hf₁.cut (X := X) hI.extent_ge)
+    obtain ⟨hI₃, hf₂, hall⟩ := ih hI₂ hs hc₁
+    refine ⟨hI₃, hf₂, fun u hu => ?_⟩
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact ⟨hI₂, hc₁⟩
+    · exact hall u hu
+  | env _ _ => exact fun _ hs => hs.elim
+  | mark _ _ _ _ _ _ ih =>
+    intro hI hs hpre
+    obtain ⟨hm, hs'⟩ := hs
+    obtain ⟨hI₂, hf₁⟩ := hI.markMt hm
+    have hc₁ := hpre.trans (hf₁.cut (X := X) hI.extent_ge)
+    obtain ⟨hI₃, hf₂, hall⟩ := ih hI₂ hs' hc₁
+    refine ⟨hI₃, hf₂, fun u hu => ?_⟩
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact ⟨hI₂, hc₁⟩
+    · exact hall u hu
+  | @refSwap s₁ t₁ u₁ k x evs₁ hsw _ ih =>
+    intro hI hs hpre
+    have hxX : ProtectedCut X F s₁.view.heap x → X x := fun hp =>
+      hsw.cut_of_frame hpre.shape hX ((ProtectedCut.of_shape hpre.shape).mp hp)
+    have hI₂ := hI.refSwap_inv hsw
+    have hc₁ := hpre.trans (hI.refSwap_cut_of hsw hxX)
+    obtain ⟨hI₃, hf₂, hall⟩ := ih hI₂ hs hc₁
+    refine ⟨hI₃, hf₂, fun u hu => ?_⟩
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact ⟨hI₂, hc₁⟩
+    · exact hall u hu
+
+/-- **A return of a sequential call with ref exchanges keeps the caller's
+part reached without passing an exchanged ref** (`SCallPostX.globalFrame`
+with the cut, no premise on the refs), each event under its condition. -/
+theorem SCallPostX.globalFrame_cut {G₀ : Nat → Prop} {X : Nat → Prop} {P : CallPolicy}
+    {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs}
+    (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPostX E G₀ P args V rd io (.ok (r, V', rd')))
+    (hX : ∀ x ∈ CallEvent.refs io.events, X x) : GlobalFrameCut X ext L resv V rd V' rd' := by
+  obtain ⟨⟨-, -, t, hrun, rfl, rfl, -⟩, hseq, -⟩ := h
+  exact (hrun.globalFrame_cut hG₀ hseq hX hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl).1
+
+/-- **And from the ledger premise at entry**, when each exchange keeps
+every kept target kept: without that, an exchange cutting a kept
+target's only kept path lets a later drop delete it, though it is a root
+of the cut (`RefSTApply.lean`). -/
+theorem SCallPostX.globalFrame_reads_cut {G₀ : Nat → Prop} {X : Nat → Prop} {P : CallPolicy}
+    {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs}
+    (hG₀ : ∀ g, G₀ g → R g) (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
+    (hR : CallReads R B L D (CallState.entry args V rd))
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPostX E G₀ P args V rd io (.ok (r, V', rd')))
+    (hX : ∀ x ∈ CallEvent.refs io.events, X x)
+    (hsw : CallEvent.SwapsAll (RefSwapKeepsKept B L D) (CallState.entry args V rd) io.events) :
+    GlobalFrameCut X ext L resv V rd V' rd' := by
+  have h' := h
+  obtain ⟨⟨-, -, t, hrun, rfl, rfl, -⟩, hseq, -⟩ := h'
+  exact h.globalFrame_cut hG₀ (hrun.callGlobal_readsX hG₀ hG hB hseq hsw hR (R := []) (by simpa using h₀)
+    (UntrackedResets.nil _)).1 h₀ hl hX
+
+/-- Every observed state of a sequential call with ref exchanges keeps
+the caller's part reached without passing an exchanged ref. -/
+theorem SCallPostX.globalFrame_trace_cut {G₀ : Nat → Prop} {X : Nat → Prop} {P : CallPolicy}
+    {args : List Nat} {V : AllocView} {rd : ByteReader} {io : ICallObs}
+    {out : Outcome (Nat × AllocView × ByteReader)} (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPostX E G₀ P args V rd io out) (hX : ∀ x ∈ CallEvent.refs io.events, X x) :
+    ∀ u ∈ CallEvent.states (CallState.entry args V rd) io.events,
+      GlobalFrameCut X ext L resv V rd u.view u.bytes := by
+  obtain ⟨h, hseq, -⟩ := h
+  match out, h with
+  | .ok _, ⟨_, _, _, hrun, _⟩ =>
+    exact (hrun.globalFrame_cut hG₀ hseq hX hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl).2
+  | .abort, ⟨_, hrun, _⟩ =>
+    exact (hrun.globalFrame_cut hG₀ hseq hX hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl).2
+
+/-- A sequential call with ref exchanges ending in a failed mark keeps
+the caller's part reached without passing an exchanged ref at the
+failure. -/
+theorem SCallPostX.globalFrame_markFailed_cut {G₀ : Nat → Prop} {X : Nat → Prop} {P : CallPolicy}
+    {args : List Nat} {V : AllocView} {rd : ByteReader} {io : ICallObs} (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPostX E G₀ P args V rd io .abort) (hX : ∀ x ∈ CallEvent.refs io.events, X x)
+    {w : Nat} {prior : List Nat} {n : Nat}
+    {Vf : AllocView} {rdf : ByteReader} (he : io.ending = some (.markFailed w prior n Vf rdf)) :
+    GlobalFrameCut X ext L resv V rd Vf rdf := by
+  obtain ⟨⟨t, hrun, e, he', -⟩, hseq, hend⟩ := h
+  rw [he] at he'; cases he'
+  have hm := hend _ he
+  rw [hrun.after] at hm
+  have hf := (hrun.globalFrame_cut hG₀ hseq hX hok (Rs := []) (by simpa using h₀)
+    (UntrackedResets.nil _) hl).1
+  have hlt := hrun.readsLaidX hG₀ hseq hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl
+  exact hf.trans ((hlt.globalFrame_markFailed (ext := ext) (L := L) hm).cut hlt.extent_ge)
+
+end RunX
+
+/-- `SCallPost.keeps_repr_global` with ref exchanges, none of a ref the
+caller keeps at the call's entry (`SCallPostX.globalFrame`). -/
+theorem SCallPostX.keeps_repr_global {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv A}
+    {G₀ R : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight} {D : List Nat}
+    {resv : List (Nat × Nat)} {P : CallPolicy} {args : List Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} {r w : Nat} {x : α} {io : ICallObs} (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPostX E G₀ P args V rd io (.ok (r, V', rd')))
+    (hX : ∀ x ∈ CallEvent.refs io.events, ¬ GlobalProtected ext L V.heap x)
+    (hfp : ∀ a, Footprint V.heap w a → GlobalProtected ext L V.heap a)
+    (hx : LeanRepr.boxed V.heap x w) : LeanRepr.boxed V'.heap x w :=
+  HeapFrame.keeps_repr (h.globalFrame hG₀ hok h₀ hl hX) hfp hx
+
+/-- A representation whose footprint lies in the cut part of a cut frame,
+off the cut, survives it. -/
+theorem HeapFrameCut.keeps_repr {α : Type} [LeanRepr α] [LeanRepr.Local α] {X P : Nat → Prop}
+    {resv : List (Nat × Nat)} {V V' : AllocView} {rd rd' : ByteReader}
+    {w : Nat} {x : α} (hf : HeapFrameCut X P resv V rd V' rd')
+    (hfp : ∀ a, Footprint V.heap w a → P a ∧ ¬ X a)
+    (hx : LeanRepr.boxed V.heap x w) : LeanRepr.boxed V'.heap x w :=
+  LeanRepr.Local.frame (fun a ha => hf.shape a (hfp a ha).1 (hfp a ha).2) hx
+
+/-- **A representation the caller holds survives a sequential call with
+ref exchanges over the global invariant** (`SCallPostX.keeps_repr_global`
+with no premise on the frame), when its footprint lies in the caller's
+part reached without passing an exchanged ref, off the exchanged refs.
+Meeting no exchanged ref is not enough: the footprint follows the heap's
+edges, the kept part only owning ones; through a `stale` edge, a
+footprint meeting no exchanged ref may hold what the call frees
+(`StaleFoot.keeps_repr_needs_owning`,
+`tests/LeanObjectModelTests/RefSTApply.lean`). -/
+theorem SCallPostX.keeps_repr_global_cut {α : Type} [LeanRepr α] [LeanRepr.Local α]
+    {E : RuntimeEnv A} {G₀ R : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight} {D : List Nat}
+    {resv : List (Nat × Nat)} {P : CallPolicy} {args : List Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} {r w : Nat} {x : α} {io : ICallObs} (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPostX E G₀ P args V rd io (.ok (r, V', rd')))
+    (hfp : ∀ a, Footprint V.heap w a →
+      GlobalProtectedCut (· ∈ CallEvent.refs io.events) ext L V.heap a ∧ a ∉ CallEvent.refs io.events)
+    (hx : LeanRepr.boxed V.heap x w) : LeanRepr.boxed V'.heap x w :=
+  HeapFrameCut.keeps_repr (h.globalFrame_cut hG₀ hok h₀ hl fun _ h => h) hfp hx
 
 end LeanObjectModel

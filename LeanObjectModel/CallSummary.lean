@@ -125,6 +125,53 @@ structure StepFrame (F : CallFrame) (s s' : CallState) : Prop where
   tracked : ∀ c o', Protected F s.view.heap c → s'.view.heap c = some o' →
     (rcKind o'.1.rc).logical.isSome → ∃ o, s.view.heap c = some o ∧ (rcKind o.1.rc).logical.isSome
 
+
+/-- **What `roots` reach in `H` without passing through an object of
+`X`**: an object of `X` is reached, but no edge out of it is followed.
+With `X` the refs a call exchanges, an exchanged ref's slot is the cut:
+what only that slot reaches may be exchanged out and freed. -/
+inductive ReachOff (H : LeanHeap) (X roots : Nat → Prop) : Nat → Prop
+  | root {a : Nat} : roots a → ReachOff H X roots a
+  | edge {a b : Nat} {o : Obj} : ReachOff H X roots a → ¬ X a → H a = some o → b ∈ o.2.refs →
+      ReachOff H X roots b
+
+/-- **The objects the caller's references reach without passing an
+object of `X`** (`ReachOff`; `Protected` with no cut). -/
+def ProtectedCut (X : Nat → Prop) (F : CallFrame) (H : LeanHeap) : Nat → Prop :=
+  ReachOff H X fun q => 0 < F.ext q
+
+/-- **`H'` keeps `H`'s shape at `c`, or `c` is a ref in both, of the
+same size, tag and `m_other`**, its slot's word free to change. -/
+def RefShape (H H' : LeanHeap) (c : Nat) : Prop :=
+  SameShape H H' c ∨
+    ∃ (hd hd' : ObjHdr) (size v v' : Nat), H c = some (hd, .sealed .ref size [v]) ∧
+      H' c = some (hd', .sealed .ref size [v']) ∧ hd'.tag = hd.tag ∧ hd'.other = hd.other
+
+/-- The bytes the caller keeps across a call that may exchange the refs
+of `X`: those of its reserved blocks; those of each object off `X` its
+references reach without passing `X` (`ProtectedCut`) but its count;
+and of each such object of `X`, only the four bytes after its count
+(its header's tag, `m_other` and `m_cs_sz`), not its count nor its
+slot. -/
+def ProtByteCut (X : Nat → Prop) (F : CallFrame) (V : AllocView) (x : Nat) : Prop :=
+  (∃ b ∈ F.reserved, b.1 ≤ x ∧ x < b.1 + b.2) ∨
+    ∃ c o, ProtectedCut X F V.heap c ∧ V.heap c = some o ∧
+      ((¬ X c ∧ c + 4 ≤ x ∧ x < c + o.extent) ∨ (X c ∧ c + 4 ≤ x ∧ x < c + 8))
+
+/-- **The caller's part reached without passing a ref of `X` is
+unchanged** from `s` to `s'` (`StepFrame` with the cut `X`): the objects
+of `ProtectedCut` off `X` keep their shapes, those of `X` among them
+their ref shape (`RefShape`), all of them their allocator blocks and
+none starts being tracked, and the bytes kept (`ProtByteCut`) their
+values. -/
+structure StepFrameCut (X : Nat → Prop) (F : CallFrame) (s s' : CallState) : Prop where
+  shape : ∀ c, ProtectedCut X F s.view.heap c → ¬ X c → SameShape s.view.heap s'.view.heap c
+  refShape : ∀ c, ProtectedCut X F s.view.heap c → X c → RefShape s.view.heap s'.view.heap c
+  bytes : ∀ x, ProtByteCut X F s.view x → s'.bytes x = s.bytes x
+  blocks : ∀ c n, ProtectedCut X F s.view.heap c → (c, n) ∈ s.view.blocks → (c, n) ∈ s'.view.blocks
+  tracked : ∀ c o', ProtectedCut X F s.view.heap c → s'.view.heap c = some o' →
+    (rcKind o'.1.rc).logical.isSome → ∃ o, s.view.heap c = some o ∧ (rcKind o.1.rc).logical.isSome
+
 /-! ## Generic facts -/
 
 theorem RCSoundMT.mono {H : LeanHeap} {e e' : Nat → Nat} (h : RCSoundMT H e)
@@ -1461,6 +1508,92 @@ theorem CallInv.refSwap {F : CallFrame} {G : Nat → Prop} {s t : CallState} {k 
     dsimp only at ho''; rw [hH'] at ho''; simp only [hca, ite_false] at ho''
     exact ⟨o'', ho'', ht⟩
 
+/-- **An exchange keeps the invariant**, whatever ref it exchanges
+(`CallInv.refSwap`'s invariant part, which asks nothing of the ref): no
+count changes, the ref's references balance the call's tokens, the new
+word is live, and the reach of the call's tokens and globals is the one
+before, the old word through the ref's slot. -/
+theorem CallInv.refSwap_inv {F : CallFrame} {G : Nat → Prop} {s t : CallState} {k : RefOp} {x : Nat}
+    (hI : CallInv A F G s) (he : RefSwapEffect A G k s x t) : CallInv A F G t := by
+  obtain ⟨⟨hdr, body⟩, size, v, v', rd', hx, ha, hb, -, -, hheld, hw, ho', rfl⟩ := he
+  simp only at hb; subst hb
+  have hcl := hI.wf.1.2.1
+  have hlive_of : ∀ q, 0 < s.held q + (ObjBody.sealed .ref size [v]).refs.count q -
+      (ObjBody.sealed .ref size [v']).refs.count q → s.view.heap.Live q := fun q hq => by
+    by_cases hq0 : 0 < s.held q
+    · exact hI.held_live q hq0
+    · exact hcl x _ ha q (List.count_pos_iff.mp
+        (show 0 < List.count q (ObjBody.sealed .ref size [v]).refs by omega))
+  have hrefs : ∀ r ∈ (ObjBody.sealed .ref size [v']).refs, s.view.heap.Live r := fun r hr => by
+    have := List.count_pos_iff.mpr hr
+    have := hheld r
+    exact hI.held_live r (by omega)
+  have hwf := hI.wf.replace (o' := (hdr, .sealed .ref size [v'])) ha rfl hw ho' hrefs
+  have hH' : ∀ c, s.view.heap.set x (hdr, .sealed .ref size [v']) c =
+      if c = x then some (hdr, .sealed .ref size [v']) else s.view.heap c := fun _ => rfl
+  have hlive' : ∀ c, s.view.heap.Live c → (s.view.heap.set x (hdr, .sealed .ref size [v'])).Live c :=
+    fun c hc => by
+      by_cases hca : c = x
+      · subst hca; simp [LeanHeap.Live, hH']
+      · simpa [LeanHeap.Live, hH', hca] using hc
+  refine ⟨hwf, ?_, fun q hq => hlive' q (hlive_of q hq), fun q hq => hlive' q (hI.ext_live q hq),
+    hI.globals, hI.raw_nodup, hI.raw_pending, hI.raw_packable, hI.reserved, ?_, hI.resv_nodup,
+    hI.resv_pending, hI.resv_raw, hI.reserved_resv⟩
+  · obtain ⟨S, hS, hbd⟩ := hI.sound
+    have haS : x ∈ S := hS.2 x (by simp [ha])
+    have hS' : Support (s.view.heap.set x (hdr, .sealed .ref size [v'])) S := ⟨hS.1, fun c hc => by
+      by_cases hca : c = x
+      · subst hca; exact haS
+      · exact hS.2 c (by simpa [hH', hca] using hc)⟩
+    have hedge : ∀ y, edgesFrom (s.view.heap.set x (hdr, .sealed .ref size [v'])) S y +
+        (ObjBody.sealed .ref size [v]).refs.count y =
+        edgesFrom s.view.heap S y + (ObjBody.sealed .ref size [v']).refs.count y := fun y => by
+      have := edgesFrom_update (H := s.view.heap) (H' := s.view.heap.set x (hdr, .sealed .ref size [v']))
+        (x := y) hS.1 haS fun b hba => by simp [hH', hba]
+      simpa [ha, hH'] using this
+    refine ⟨S, hS', fun c oc n hc hn => ?_⟩
+    have hec := hedge c
+    have h3 := hheld c
+    dsimp only at hc ⊢
+    rw [hH'] at hc
+    split at hc
+    · next hca =>
+      subst hca; cases hc
+      have h2 := hbd c _ n ha hn
+      dsimp only at h2 ⊢
+      omega
+    · have h2 := hbd c oc n hc hn
+      dsimp only at h2 ⊢
+      omega
+  · refine hI.storage.transfer (Q := (· = x)) (fun c hc => ?_) (fun c oc hq hoc ht => ?_)
+      (fun c oc hoc _ _ hq => ?_) fun c n _ _ hn => hn
+    · refine hc.lift (P := fun c => Reachable s.view.heap _ c ∨ c = x) (fun c hc => ?_)
+        fun a' oc b ha' hb hp => ?_
+      · simp only at hc
+        rcases hc with hc | hc
+        · by_cases hc0 : 0 < s.held c
+          · exact .inl (.root (.inl hc0))
+          · exact .inl (.edge hx ha (List.count_pos_iff.mp
+              (show 0 < List.count c (ObjBody.sealed .ref size [v]).refs by omega)))
+        · exact .inl (.root (.inr hc))
+      · dsimp only at ha'
+        rw [hH'] at ha'
+        split at ha'
+        · next hea =>
+          subst hea; cases ha'
+          have := List.count_pos_iff.mpr (show b ∈ (ObjBody.sealed .ref size [v']).refs from hb)
+          have := hheld b
+          exact .inl (.root (.inl (by omega)))
+        · next hea => exact .inl (.edge (hp.resolve_right hea) ha' hb)
+    · subst hq
+      dsimp only at hoc
+      rw [hH'] at hoc; simp only [ite_true, Option.some.injEq] at hoc; subst hoc
+      have := hI.storage c hx _ ha ht
+      exact this
+    · dsimp only at hoc
+      rw [hH'] at hoc; simp only [hq, ite_false] at hoc
+      exact ⟨oc, hoc, ‹_›, rfl, rfl⟩
+
 /-- **The view and bytes a sequential run of events with ref exchanges
 leads to, and each of its states, keep the invariant and the caller's
 part** as it was at the run's start (`IRun.seqSummary`), when no ref it
@@ -1568,5 +1701,349 @@ theorem SCallPost.trace {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {
   match out, h with
   | .ok _, ⟨_, _, _, hrun, _⟩ => exact (hrun.seqSummary hentry hseq).2.2
   | .abort, ⟨_, hrun, _⟩ => exact (hrun.seqSummary hentry hseq).2.2
+
+/-! ## Sequential calls with ref exchanges (REFST-APPLY) -/
+
+/-- The reach that never passes `X` is reach. -/
+theorem ReachOff.reachable {H : LeanHeap} {X R : Nat → Prop} {c : Nat} (h : ReachOff H X R c) :
+    Reachable H R c := by
+  induction h with
+  | root h => exact .root h
+  | edge _ _ ha hb ih => exact .edge ih ha hb
+
+/-- With no cut, it is all of the reach. -/
+theorem reachOff_bot {H : LeanHeap} {R : Nat → Prop} {c : Nat} :
+    ReachOff H (fun _ => False) R c ↔ Reachable H R c := by
+  refine ⟨ReachOff.reachable, fun h => ?_⟩
+  induction h with
+  | root h => exact .root h
+  | edge _ ha hb ih => exact .edge ih (fun h => h) ha hb
+
+/-- A larger cut reaches less. -/
+theorem ReachOff.mono_cut {H : LeanHeap} {X X' R : Nat → Prop} (hX : ∀ c, X c → X' c) {c : Nat}
+    (h : ReachOff H X' R c) : ReachOff H X R c := by
+  induction h with
+  | root h => exact .root h
+  | edge _ hn ha hb ih => exact .edge ih (fun h => hn (hX _ h)) ha hb
+
+theorem ProtectedCut.protected {X : Nat → Prop} {F : CallFrame} {H : LeanHeap} {c : Nat}
+    (h : ProtectedCut X F H c) : Protected F H c :=
+  ReachOff.reachable h
+
+theorem RefShape.of_sameShape {H H' : LeanHeap} {c : Nat} (h : SameShape H H' c) : RefShape H H' c :=
+  .inl h
+
+theorem RefShape.trans {H₁ H₂ H₃ : LeanHeap} {c : Nat} (h₁ : RefShape H₁ H₂ c)
+    (h₂ : RefShape H₂ H₃ c) : RefShape H₁ H₃ c := by
+  rcases h₁ with h₁ | ⟨hd, hd', size, v, v', e₁, e₂, ht, ho⟩
+  · rcases h₂ with h₂ | ⟨hd₂, hd₃, size₂, v₂, v₃, e₂, e₃, ht₂, ho₂⟩
+    · exact .inl (h₁.trans h₂)
+    · obtain ⟨hd₁, e₁, ht₁, ho₁⟩ := SameShape.some h₁.symm e₂
+      exact .inr ⟨hd₁, hd₃, size₂, v₂, v₃, e₁, e₃, by rw [ht₂, ht₁], by rw [ho₂, ho₁]⟩
+  · rcases h₂ with h₂ | ⟨hd₂, hd₃, size₂, v₂, v₃, e₂', e₃, ht₂, ho₂⟩
+    · obtain ⟨hd₃, e₃, ht₃, ho₃⟩ := SameShape.some h₂ e₂
+      exact .inr ⟨hd, hd₃, size, v, v', e₁, e₃, by rw [ht₃, ht], by rw [ho₃, ho]⟩
+    · rw [e₂] at e₂'; cases e₂'
+      exact .inr ⟨hd, hd₃, size, v, v₃, e₁, e₃, by rw [ht₂, ht], by rw [ho₂, ho]⟩
+
+/-- An edge `ReachOff` follows (out of an object off `X`) is one in
+every heap that keeps that object's shape; so the cut reach is the same
+set in a later heap keeping the shapes of its objects off `X`. -/
+theorem ProtectedCut.of_shape {X : Nat → Prop} {F : CallFrame} {H H' : LeanHeap}
+    (hsh : ∀ c, ProtectedCut X F H c → ¬ X c → SameShape H H' c) {c : Nat} :
+    ProtectedCut X F H' c ↔ ProtectedCut X F H c := by
+  constructor
+  · intro h
+    induction h with
+    | root h => exact .root h
+    | @edge a b o _ hn ha hb ih =>
+      obtain ⟨hd, bd⟩ := o
+      obtain ⟨hd', ha', -⟩ := SameShape.some (hsh a ih hn).symm ha
+      exact .edge ih hn ha' hb
+  · intro h
+    induction h with
+    | root h => exact .root h
+    | @edge a b o hr hn ha hb ih =>
+      obtain ⟨hd, bd⟩ := o
+      obtain ⟨hd', ha', -⟩ := SameShape.some (hsh a hr hn) ha
+      exact .edge ih hn ha' hb
+
+/-- A full frame is a cut frame, the cut's objects being reached. -/
+theorem StepFrame.cut {X : Nat → Prop} {F : CallFrame} {s s' : CallState}
+    (hext : ∀ c o, s.view.heap c = some o → 8 ≤ o.extent) (h : StepFrame F s s') :
+    StepFrameCut X F s s' where
+  shape c hc _ := h.shape c hc.protected
+  refShape c hc _ := .inl (h.shape c hc.protected)
+  bytes x hx := h.bytes x (by
+    rcases hx with hx | ⟨c, o, hc, ho, hx⟩
+    · exact .inl hx
+    · refine .inr ⟨c, o, hc.protected, ho, ?_⟩
+      have := hext c o ho
+      rcases hx with ⟨-, h1, h2⟩ | ⟨-, h1, h2⟩ <;> exact ⟨h1, by omega⟩)
+  blocks c n hc hn := h.blocks c n hc.protected hn
+  tracked c o' hc ho' ht := h.tracked c o' hc.protected ho' ht
+
+theorem StepFrameCut.refl (X : Nat → Prop) (F : CallFrame) (s : CallState) : StepFrameCut X F s s :=
+  ⟨fun _ _ _ => rfl, fun _ _ _ => .inl rfl, fun _ _ => rfl, fun _ _ _ h => h,
+    fun _ o _ h ht => ⟨o, h, ht⟩⟩
+
+/-- Every object of a call's view spans at least its header. -/
+theorem CallInv.extent_ge {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv A F G s) :
+    ∀ c o, s.view.heap c = some o → 8 ≤ o.extent :=
+  fun c o h => Obj.extent_ge (hI.wf.1.1 c o h).2.1
+
+/-- An object of the same shape in a later heap spans as much. -/
+theorem SameShape.extent_some {H H' : LeanHeap} {c : Nat} {o : Obj} (h : SameShape H H' c)
+    (ho : H c = Option.some o) : ∃ o', H' c = Option.some o' ∧ o'.extent = o.extent := by
+  obtain ⟨hd, b⟩ := o
+  obtain ⟨hd', ho', -, -⟩ := h.some ho
+  exact ⟨_, ho', h.extent ho ho'⟩
+
+/-- The bytes kept with the cut at `s` are kept with it at `s'`, when the
+step keeps the cut's shapes. -/
+theorem ProtByteCut.of_frame {X : Nat → Prop} {F : CallFrame} {s s' : CallState}
+    (h : StepFrameCut X F s s') {x : Nat} (hx : ProtByteCut X F s.view x) :
+    ProtByteCut X F s'.view x := by
+  rcases hx with hx | ⟨c, o, hc, ho, hx⟩
+  · exact .inl hx
+  · have hc' : ProtectedCut X F s'.view.heap c := (ProtectedCut.of_shape h.shape).mpr hc
+    rcases hx with ⟨hn, h1, h2⟩ | ⟨hX, h1, h2⟩
+    · obtain ⟨o', ho', he⟩ := SameShape.extent_some (h.shape c hc hn) ho
+      exact .inr ⟨c, o', hc', ho', .inl ⟨hn, h1, by rw [he]; exact h2⟩⟩
+    · rcases h.refShape c hc hX with hs | ⟨hd, hd', size, v, v', -, e', -, -⟩
+      · obtain ⟨o', ho', -⟩ := SameShape.extent_some hs ho
+        exact .inr ⟨c, o', hc', ho', .inr ⟨hX, h1, h2⟩⟩
+      · exact .inr ⟨c, _, hc', e', .inr ⟨hX, h1, h2⟩⟩
+
+theorem StepFrameCut.trans {X : Nat → Prop} {F : CallFrame} {s₁ s₂ s₃ : CallState}
+    (h₁ : StepFrameCut X F s₁ s₂) (h₂ : StepFrameCut X F s₂ s₃) : StepFrameCut X F s₁ s₃ where
+  shape c hc hn := (h₁.shape c hc hn).trans (h₂.shape c ((ProtectedCut.of_shape h₁.shape).mpr hc) hn)
+  refShape c hc hX :=
+    (h₁.refShape c hc hX).trans (h₂.refShape c ((ProtectedCut.of_shape h₁.shape).mpr hc) hX)
+  bytes x hx := (h₂.bytes x (ProtByteCut.of_frame h₁ hx)).trans (h₁.bytes x hx)
+  blocks c n hc hn := h₂.blocks c n ((ProtectedCut.of_shape h₁.shape).mpr hc) (h₁.blocks c n hc hn)
+  tracked c o hc ho ht := by
+    obtain ⟨o₂, h₂', ht₂⟩ := h₂.tracked c o ((ProtectedCut.of_shape h₁.shape).mpr hc) ho ht
+    exact h₁.tracked c o₂ hc h₂' ht₂
+
+/-- **An exchange keeps the cut frame when the cut holds the ref if the
+caller's references reach it without passing the cut**, whatever the
+ref: objects off the cut are not the ref and are unchanged; the ref keeps
+its ref shape, its block and its header, whose bytes after its count it
+rewrites with their own values (its encoding before and after); only its
+extent is written, which the other objects and the reserved blocks
+avoid. -/
+theorem CallInv.refSwap_cut_of {X : Nat → Prop} {F : CallFrame} {G : Nat → Prop}
+    {s t : CallState} {k : RefOp} {x : Nat} (hI : CallInv A F G s) (he : RefSwapEffect A G k s x t)
+    (hXx : ProtectedCut X F s.view.heap x → X x) : StepFrameCut X F s t := by
+  obtain ⟨⟨hdr, body⟩, size, v, v', rd', -, ha, hb, -, -, -, hw, ho', rfl⟩ := he
+  simp only at hb; subst hb
+  have hH' : ∀ c, s.view.heap.set x (hdr, .sealed .ref size [v']) c =
+      if c = x then some (hdr, .sealed .ref size [v']) else s.view.heap c := fun _ => rfl
+  have h8 := hI.extent_ge
+  refine ⟨fun c hc hn => ?_, fun c _ hXc => ?_, fun y hy => ?_, fun _ _ _ h => h,
+    fun c o'' _ ho'' ht => ?_⟩
+  · have hca : c ≠ x := fun e => by subst e; exact hn (hXx hc)
+    unfold SameShape; simp [hH', hca]
+  · by_cases hca : c = x
+    · subst hca
+      exact .inr ⟨hdr, hdr, size, v, v', ha, by simp [hH'], rfl, rfl⟩
+    · exact .inl (by unfold SameShape; simp [hH', hca])
+  · show rd' y = s.bytes y
+    have hxe := h8 x _ ha
+    rcases hy with ⟨b, hb, h1, h2⟩ | ⟨c, o, hcP, ho, hy⟩
+    · refine hw y ?_
+      rcases hI.reserved_apart hb ha with h | h <;> omega
+    · by_cases hca : c = x
+      · subst hca
+        rw [ha] at ho; cases ho
+        rcases hy with ⟨hn, -, -⟩ | ⟨-, h1, h2⟩
+        · exact absurd (hXx hcP) hn
+        have hold := (hI.wf.1.1 c _ ha).2.2.1
+        have hnew := ho'.2.2.1
+        have hl : y - c < (hdrBytes hdr).length := by
+          rw [(hdrBytes_offsets hdr).1]; simp only [Layout.hdrSize]; omega
+        have e1 := hold (y - c) hl
+        have e2 := hnew (y - c) hl
+        have hy' : c + (y - c) = y := by omega
+        rw [hy'] at e1 e2
+        exact e2.trans e1.symm
+      · have hc8 := h8 c o ho
+        refine hw y ?_
+        rcases hI.wf.1.2.2 x c _ o ha ho (Ne.symm hca) with h | h <;>
+          rcases hy with ⟨-, h1, h2⟩ | ⟨-, h1, h2⟩ <;> omega
+  · by_cases hca : c = x
+    · subst hca
+      dsimp only at ho''; rw [hH'] at ho''; simp only [ite_true, Option.some.injEq] at ho''
+      subst ho''
+      exact ⟨_, ha, ht⟩
+    · dsimp only at ho''; rw [hH'] at ho''; simp only [hca, ite_false] at ho''
+      exact ⟨o'', ho'', ht⟩
+
+/-- **An exchange of a ref of the cut keeps the cut frame**, whatever the
+ref (`CallInv.refSwap_cut_of`). -/
+theorem CallInv.refSwap_cut {X : Nat → Prop} {F : CallFrame} {G : Nat → Prop} {s t : CallState}
+    {k : RefOp} {x : Nat} (hI : CallInv A F G s) (he : RefSwapEffect A G k s x t) (hXx : X x) :
+    StepFrameCut X F s t :=
+  hI.refSwap_cut_of he fun _ => hXx
+
+/-- **The view and bytes a sequential run of events with ref exchanges
+leads to, and each of its states, keep the invariant and the caller's
+part reached without passing an exchanged ref** (`IRun.seqSummaryX`
+with no premise on the refs): for a cut `X` holding every ref the run
+exchanges, the objects the caller's references reach without passing
+`X` (`ProtectedCut`) keep their shapes off `X` and their ref shapes on
+it, with their blocks, and the bytes kept (`ProtByteCut`) their values.
+Every operation and mark keeps the whole caller's part at its state
+(`CallStep.inv`, `CallInv.markMt`), which the cut part is of; every
+exchange keeps the invariant (`CallInv.refSwap_inv`) and the cut frame
+(`CallInv.refSwap_cut`). -/
+theorem IRun.seqSummary_cut {E : RuntimeEnv A} {F : CallFrame} {G : Nat → Prop} {X : Nat → Prop}
+    {s₀ s : CallState} {evs : List CallEvent} (hI : CallInv A F G s₀) (h : IRun E G s₀ evs s)
+    (hs : CallEvent.SeqX s₀ evs) (hX : ∀ x ∈ CallEvent.refs evs, X x) :
+    CallInv A F G s ∧ StepFrameCut X F s₀ s ∧
+      ∀ t ∈ CallEvent.states s₀ evs, CallInv A F G t ∧ StepFrameCut X F s₀ t := by
+  induction h with
+  | nil => exact ⟨hI, StepFrameCut.refl X F _, fun _ h => nomatch h⟩
+  | own hst _ ih =>
+    obtain ⟨hI₂, hf₁⟩ := hst.inv hI
+    have hc₁ := hf₁.cut (X := X) hI.extent_ge
+    obtain ⟨hI₃, hf₂, hall⟩ := ih hI₂ hs hX
+    refine ⟨hI₃, hc₁.trans hf₂, fun t ht => ?_⟩
+    rcases List.mem_cons.mp ht with rfl | ht
+    · exact ⟨hI₂, hc₁⟩
+    · obtain ⟨hIt, hft⟩ := hall t ht
+      exact ⟨hIt, hc₁.trans hft⟩
+  | env _ _ => exact hs.elim
+  | mark _ _ _ _ _ _ ih =>
+    obtain ⟨hm, hs'⟩ := hs
+    obtain ⟨hI₂, hf₁⟩ := hI.markMt hm
+    have hc₁ := hf₁.cut (X := X) hI.extent_ge
+    obtain ⟨hI₃, hf₂, hall⟩ := ih hI₂ hs' hX
+    refine ⟨hI₃, hc₁.trans hf₂, fun t ht => ?_⟩
+    rcases List.mem_cons.mp ht with rfl | ht
+    · exact ⟨hI₂, hc₁⟩
+    · obtain ⟨hIt, hft⟩ := hall t ht
+      exact ⟨hIt, hc₁.trans hft⟩
+  | refSwap hsw _ ih =>
+    have hI₂ := hI.refSwap_inv hsw
+    have hc₁ := hI.refSwap_cut hsw (hX _ List.mem_cons_self)
+    obtain ⟨hI₃, hf₂, hall⟩ := ih hI₂ hs fun x hx => hX x (List.mem_cons_of_mem _ hx)
+    refine ⟨hI₃, hc₁.trans hf₂, fun t ht => ?_⟩
+    rcases List.mem_cons.mp ht with rfl | ht
+    · exact ⟨hI₂, hc₁⟩
+    · obtain ⟨hIt, hft⟩ := hall t ht
+      exact ⟨hIt, hc₁.trans hft⟩
+
+/-- **A return of a sequential call with ref exchanges** keeps what
+`SCallPost.summary` gives, when no ref it exchanges is one the caller's
+references reach at its entry (`IRun.seqSummaryX`). -/
+theorem SCallPostX.summary {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
+    {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs}
+    (hentry : EntryOK A F G args V rd) (h : SCallPostX E G P args V rd io (.ok (r, V', rd')))
+    (hX : ∀ x ∈ CallEvent.refs io.events, ¬ Protected F V.heap x) :
+    V'.WF A rd' ∧ RCSoundMT V'.heap (fun q => F.ext q + resultRefs r q) ∧
+      (¬ IsScalar r → V'.heap.Live r ∧
+        (TaskFree V'.heap r → DropPre (fun q => F.ext q + resultRefs r q) (resultRefs r) r V')) ∧
+      (∀ q, 0 < F.ext q → V'.heap.Live q) ∧ (∀ b ∈ F.reserved, b ∈ V'.pending) ∧
+      (∀ c, Protected F V.heap c → SameShape V.heap V'.heap c) ∧
+      (∀ x, ProtByte F V x → rd' x = rd x) ∧
+      (∀ c n, Protected F V.heap c → (c, n) ∈ V.blocks → (c, n) ∈ V'.blocks) := by
+  obtain ⟨⟨-, -, s, hrun, rfl, rfl, hheld, -⟩, hseq, -⟩ := h
+  obtain ⟨hI, hf, -⟩ := hrun.seqSummaryX hentry hseq hX
+  refine ⟨hI.wf, hheld ▸ hI.sound, fun hr => ?_, hI.ext_live, fun b hb => (hI.reserved b hb).1,
+    hf.shape, hf.bytes, hf.blocks⟩
+  have hpos : 0 < s.held r := by rw [hheld]; simp [resultRefs, hr]
+  exact ⟨hI.held_live r hpos, fun hT => hheld ▸ hI.dropPre hpos hT⟩
+
+/-- `SCallPost.keeps_repr` with ref exchanges, none of a ref the
+caller's references reach (`SCallPostX.summary`). -/
+theorem SCallPostX.keeps_repr {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv A}
+    {G : Nat → Prop} {P : CallPolicy} {F : CallFrame} {args : List Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} {r w : Nat} {x : α} {io : ICallObs} (hentry : EntryOK A F G args V rd)
+    (h : SCallPostX E G P args V rd io (.ok (r, V', rd')))
+    (hX : ∀ x ∈ CallEvent.refs io.events, ¬ Protected F V.heap x) (hw : ¬ IsScalar w → 0 < F.ext w)
+    (hx : LeanRepr.boxed V.heap x w) : LeanRepr.boxed V'.heap x w := by
+  have hsh := (h.summary hentry hX).2.2.2.2.2.1
+  refine LeanRepr.Local.frame (fun c hc => hsh c ?_) hx
+  exact hc.mono_roots fun q ⟨hq, hns⟩ => hq ▸ hw (hq ▸ hns)
+
+/-- **Every observed state** of a sequential call with ref exchanges
+keeps the invariant and the caller's part (`SCallPost.trace`), when no
+ref it exchanges is one the caller's references reach at its entry. -/
+theorem SCallPostX.trace {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
+    {args : List Nat} {V : AllocView} {rd : ByteReader} {io : ICallObs}
+    {out : Outcome (Nat × AllocView × ByteReader)} (hentry : EntryOK A F G args V rd)
+    (h : SCallPostX E G P args V rd io out)
+    (hX : ∀ x ∈ CallEvent.refs io.events, ¬ Protected F V.heap x) :
+    ∀ t ∈ CallEvent.states (CallState.entry args V rd) io.events,
+      CallInv A F G t ∧ StepFrame F (CallState.entry args V rd) t := by
+  obtain ⟨h, hseq, -⟩ := h
+  match out, h with
+  | .ok _, ⟨_, _, _, hrun, _⟩ => exact (hrun.seqSummaryX hentry hseq hX).2.2
+  | .abort, ⟨_, hrun, _⟩ => exact (hrun.seqSummaryX hentry hseq hX).2.2
+
+/-- **A return of a sequential call with ref exchanges keeps the
+caller's part reached without passing an exchanged ref**, with no
+premise on the refs (`SCallPostX.summary` with the cut `X`, any set
+holding every ref the call exchanges; `IRun.seqSummary_cut`). -/
+theorem SCallPostX.summary_cut {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
+    {X : Nat → Prop} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat}
+    {io : ICallObs} (hentry : EntryOK A F G args V rd)
+    (h : SCallPostX E G P args V rd io (.ok (r, V', rd')))
+    (hX : ∀ x ∈ CallEvent.refs io.events, X x) :
+    V'.WF A rd' ∧ RCSoundMT V'.heap (fun q => F.ext q + resultRefs r q) ∧
+      (¬ IsScalar r → V'.heap.Live r ∧
+        (TaskFree V'.heap r → DropPre (fun q => F.ext q + resultRefs r q) (resultRefs r) r V')) ∧
+      (∀ q, 0 < F.ext q → V'.heap.Live q) ∧ (∀ b ∈ F.reserved, b ∈ V'.pending) ∧
+      (∀ c, ProtectedCut X F V.heap c → ¬ X c → SameShape V.heap V'.heap c) ∧
+      (∀ c, ProtectedCut X F V.heap c → X c → RefShape V.heap V'.heap c) ∧
+      (∀ x, ProtByteCut X F V x → rd' x = rd x) ∧
+      (∀ c n, ProtectedCut X F V.heap c → (c, n) ∈ V.blocks → (c, n) ∈ V'.blocks) := by
+  obtain ⟨⟨-, -, s, hrun, rfl, rfl, hheld, -⟩, hseq, -⟩ := h
+  obtain ⟨hI, hf, -⟩ := hrun.seqSummary_cut hentry hseq hX
+  refine ⟨hI.wf, hheld ▸ hI.sound, fun hr => ?_, hI.ext_live, fun b hb => (hI.reserved b hb).1,
+    hf.shape, hf.refShape, hf.bytes, hf.blocks⟩
+  have hpos : 0 < s.held r := by rw [hheld]; simp [resultRefs, hr]
+  exact ⟨hI.held_live r hpos, fun hT => hheld ▸ hI.dropPre hpos hT⟩
+
+/-- **Every observed state** of a sequential call with ref exchanges
+keeps the invariant and the caller's part reached without passing an
+exchanged ref (`SCallPostX.trace` with the cut, no premise on the
+refs). -/
+theorem SCallPostX.trace_cut {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
+    {X : Nat → Prop} {args : List Nat} {V : AllocView} {rd : ByteReader} {io : ICallObs}
+    {out : Outcome (Nat × AllocView × ByteReader)} (hentry : EntryOK A F G args V rd)
+    (h : SCallPostX E G P args V rd io out) (hX : ∀ x ∈ CallEvent.refs io.events, X x) :
+    ∀ t ∈ CallEvent.states (CallState.entry args V rd) io.events,
+      CallInv A F G t ∧ StepFrameCut X F (CallState.entry args V rd) t := by
+  obtain ⟨h, hseq, -⟩ := h
+  match out, h with
+  | .ok _, ⟨_, _, _, hrun, _⟩ => exact (hrun.seqSummary_cut hentry hseq hX).2.2
+  | .abort, ⟨_, hrun, _⟩ => exact (hrun.seqSummary_cut hentry hseq hX).2.2
+
+/-- A footprint, from a word the caller holds, that meets no object of
+`X` is in the caller's part reached without passing `X`. -/
+theorem Footprint.protectedCut {X : Nat → Prop} {F : CallFrame} {H : LeanHeap} {w : Nat}
+    (hw : ¬ IsScalar w → 0 < F.ext w) (hfp : ∀ a, Footprint H w a → ¬ X a) {a : Nat}
+    (ha : Footprint H w a) : ProtectedCut X F H a := by
+  induction ha with
+  | root hr => obtain ⟨rfl, hns⟩ := hr; exact .root (hw hns)
+  | @edge y b o hy ho hm ih => exact .edge ih (hfp y hy) ho hm
+
+/-- **A representation the caller holds through a reference survives a
+sequential call with ref exchanges** (`SCallPostX.keeps_repr` with no
+premise on the frame), when its footprint meets no ref the call
+exchanges. The premise cannot be dropped: a representation local to its
+footprint may read a ref's slot word, which an exchange of that ref
+changes (`RefSTApply.lean`). -/
+theorem SCallPostX.keeps_repr_cut {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv A}
+    {G : Nat → Prop} {P : CallPolicy} {F : CallFrame} {args : List Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} {r w : Nat} {x : α} {io : ICallObs} (hentry : EntryOK A F G args V rd)
+    (h : SCallPostX E G P args V rd io (.ok (r, V', rd'))) (hw : ¬ IsScalar w → 0 < F.ext w)
+    (hfp : ∀ a, Footprint V.heap w a → a ∉ CallEvent.refs io.events)
+    (hx : LeanRepr.boxed V.heap x w) : LeanRepr.boxed V'.heap x w := by
+  have hsh := (h.summary_cut (X := (· ∈ CallEvent.refs io.events)) hentry fun _ h => h).2.2.2.2.2.1
+  exact LeanRepr.Local.frame (fun a ha => hsh a (Footprint.protectedCut hw hfp ha) (hfp a ha)) hx
 
 end LeanObjectModel
