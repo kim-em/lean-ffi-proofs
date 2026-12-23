@@ -1759,12 +1759,12 @@ theorem adoptsS : sU₄S.g.AdoptsAhead sE₀S.g 0x100 1 :=
 
 /-- and the only one. -/
 theorem adoptsS_eq {x n : Nat} (h : sU₄S.g.AdoptsAhead sE₀S.g x n) : x = 0x100 ∧ n = 1 := by
-  obtain rfl := adopt_x rfl rfl h
+  obtain rfl := adopt_x (g := sU₄S.g) (g' := sE₀S.g) rfl rfl h
   exact ⟨rfl, h.unique adoptsS⟩
 
 /-- **The plain adoption is no sized adoption**: its word reads 0. -/
 theorem adopts_ahead_unsized (x n : Nat) : ¬ sU₄.g.AdoptsAhead sE₀.g x n := fun h => by
-  obtain rfl := adopt_x rfl rfl h
+  obtain rfl := adopt_x (g := sU₄.g) (g' := sE₀.g) rfl rfl h
   have := WordAt.unique h.2.2.2.2 (show WordAt sE₀.g.rd (0x100 + Layout.offSize) 0 by decide)
     h.2.2.2.1 (by decide)
   exact absurd this (Nat.pos_iff_ne_zero.mp h.2.2.1)
@@ -1869,8 +1869,8 @@ theorem seqT_sized_env {Ψ : RetPolicy} {Qm P : Nat → Prop} :
     GRunS.SeqT A Ψ (fun _ => False) Qm P 1 (fun _ => 0) [] sU₄S
       [⟨true, fun q => R₀.2.refs.count q, single 0x100, sE₀S⟩, ⟨false, fun _ => 0, fun _ => 0, sE₀S⟩,
        ⟨true, fun _ => 0, fun _ => 0, sE₁⟩] := by
-  refine ⟨?_, (⟨fun _ x n h => ?_, fun h => nomatch h, fun _ _ _ h => absurd rfl h.heap_ne, trivial⟩ :
-    _ ∧ _ ∧ _ ∧ True)⟩
+  refine ⟨?_, And.intro (fun _ x n h => ?_)
+    (And.intro (fun h => nomatch h) (And.intro (fun _ _ _ h => absurd rfl h.heap_ne) trivial))⟩
   · refine .own own_adopt_sized (fun a h => absurd h (noCheck _ (by simp [sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀]) a))
       (fun ⟨_, hw, _⟩ => by simp [GState.writers, sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀] at hw)
       (fun ⟨_, hw, _⟩ => by simp [GState.writers, sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀] at hw) ?_
