@@ -24,7 +24,7 @@ Tests of `LeanObjectModel/ThunkGlobalW.lean`.
     alone, the whole `GlobalFrame` included, while the value's count moves
     from 1 to 2;
   - a string the caller holds apart from the thunk, protected off it,
-    keeps its shape, read off each of those frames.
+    keeps its shape, read off the full and cut `W` frames of each get.
 - **`Miss`, the unforced case**: `RefSTThunk`'s `KeptAcross`, whose owned
   get forces the thunk through a code exchanging its global ref:
   `ThunkGetOwn.globalFrame_cutW` with `hU` discharged by the old name's

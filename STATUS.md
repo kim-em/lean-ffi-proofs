@@ -2097,8 +2097,8 @@ and its exit are on main.
     exceeds what is held outside, the thunk is not a root and, for one
     reserved list, the layout fails, so no old name applies, while the
     `W` forms hold and a string the caller holds apart from the thunk keeps
-    its shape through each of them, and on `KeptAcross`'s unforced owned
-    get. Tested (`tests/LeanObjectModelTests/RefSTThunk.lean`,
+    its shape through the full and cut `W` frames of each get, and on
+    `KeptAcross`'s unforced owned get. Tested (`tests/LeanObjectModelTests/RefSTThunk.lean`,
     test 3's code half): a two-entry over-application whose second callee
     exchanges a ref the first allocated, absent at the application's entry
     (`OverFresh`, `Apply.globalFrame_cut`); a forcing through a ref
