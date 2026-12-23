@@ -36,7 +36,7 @@ caller holds, through protected objects (`Q`), and `z`'s owning edge to
   code has shared the thunk: the result's marking (`ThunkForceShared.MarkPhase`, derived from the
   result's privacy) and the shared store
   (`OwnStepM.thunkValueSharedField`), as `lean_thunk_get_core` takes it
-  after its re-read of `!is_unshared(t)` (object.cpp:566).
+  after its re-read of `!is_unshared(t)` (object.cpp:569).
 -/
 
 @[expose] public section
@@ -165,7 +165,7 @@ well-formed tokens, the call idle, an owning path through `Q` to a parent
 to the thunk `t` (`hedge`), the thunk unprotected (`htQ`), under
 `ForceDom`, a forcing's return at which the thunk is still unshared
 (`hu'`, of the selected outcome: `lean_thunk_get_core` re-reads
-`!lean_is_unshared(t)` after the application, object.cpp:566, and only
+`!lean_is_unshared(t)` after the application, object.cpp:569, and only
 an unshared thunk is stored with no marking, as `ThunkForce`'s outcome
 is) is the end of a run of the call among other threads, both
 protecting `Q`: the claim (`OwnStepM.thunkClaimField`), the application
@@ -399,7 +399,7 @@ theorem ThunkGetOwn.ownRunField_direct {Q : Nat → Prop} {hf : Nat → Nat} {S 
 
 /-- **The store of `m_value` on a shared thunk borrowed from a field**
 (`lean_thunk_get_core`'s store after its re-read found the thunk shared,
-object.cpp:566): `OwnStepM.thunkValueShared`, the thunk reached by the
+object.cpp:573): `OwnStepM.thunkValueShared`, the thunk reached by the
 call (through the parent's edge, `hreach`) rather than lent by the
 caller's frame, outside the protected objects `Q'` of the call's own
 steps. -/
@@ -597,7 +597,7 @@ theorem ThunkForce.ownRunFieldSharedWith {Q : Nat → Prop} {hf : Nat → Nat} {
 code shares, as one run of the caller's** (REFST-BORROW-FORCE, the
 made-shared return): `lean_thunk_get_core` (object.cpp:550-584) claims
 the closure on the single-threaded path, applies it, then re-reads
-`!is_unshared(t)` (object.cpp:566). At a return at which the thunk is
+`!is_unshared(t)` (object.cpp:569). At a return at which the thunk is
 still unshared, `ThunkForce`'s outcome (the store, no marking) is the
 runtime's, and `ThunkForce.ownRunField` lifts it (its premise `hu'`, of
 that outcome); a return at which the code has shared the thunk

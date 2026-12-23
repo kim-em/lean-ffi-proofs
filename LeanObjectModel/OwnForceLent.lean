@@ -10,7 +10,7 @@ public import LeanObjectModel.OwnForceField
 # Forcing a frame-lent thunk its own closure may share, in the runtime's order (FORCE-ORDER)
 
 `lean_thunk_get_core` (object.cpp:550-584) claims the closure, applies
-it, and only then re-reads `!is_unshared(t)` (object.cpp:566) and marks
+it, and only then re-reads `!is_unshared(t)` (object.cpp:569) and marks
 the result if the thunk is shared. A closure's own code may share the
 thunk during the application: say it allocates `p := ctor [t]` and
 stores `p` into a multi-threaded `IO.Ref`, whose `lean_st_ref_swap`
@@ -402,7 +402,7 @@ its continuation the result's privacy at the selected outcome,
 `ResultPrivate`), the code sharing the thunk inside the application
 (`hsh₂`: say it stores an object reaching the thunk into a
 multi-threaded ref, whose swap marks it, the thunk unprotected,
-`¬ Q t`), then re-reads `!is_unshared(t)` (object.cpp:566), runs the
+`¬ Q t`), then re-reads `!is_unshared(t)` (object.cpp:569), runs the
 result's `mark_mt` (`ThunkForceShared.MarkPhase`, derived,
 `ThunkForceShared.MarkPhase.of_result_keep`, keeping the shared thunk)
 and the shared store (`OwnStepM.thunkValueSharedField`, the thunk

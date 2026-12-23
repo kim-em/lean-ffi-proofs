@@ -2565,7 +2565,12 @@ and its exit are on main.
     runtime's order from the closure's contract applied at the claim,
     the frame-lent thunk unprotected (FORCE-ORDER,
     `OwnForceLent.lean`: `ThunkForce.ownRunLentShared`, the code's
-    marking a marking segment of its lifted run, and
+    marking a marking segment of its lifted run, at an outcome whose
+    result's marking reserves nothing protected, `ResultPrivate`, as
+    for `ThunkForce.ownRunFieldShared`: a return of an unshared object
+    of `Q` after the code shared the thunk is not lifted under the
+    unchanged policy, the discipline forbidding a protected object's
+    reservation; and
     `ThunkForce.ownRunLent` for a return leaving the thunk unshared, the
     claim and store `OwnStepM.thunkClaimLent`,
     `OwnStepM.thunkValueLent`; tests

@@ -9,9 +9,9 @@ public import LeanObjectModel.OwnForceShared
 /-!
 # Forcing a thunk shared during its forcing (milestone 5)
 
-`lean_thunk_get_core(t)` (v4.38.0-rc1, object.cpp:543-583) decides
+`lean_thunk_get_core(t)` (v4.38.0-rc1, object.cpp:550-584) decides
 `mark_mt` on the result by re-reading `!is_unshared(t)` after the
-application (object.cpp:566). A thunk unshared at its claim and shared
+application (object.cpp:569). A thunk unshared at its claim and shared
 at its store takes a mixed path: the single-threaded claim
 (`OwnStepM.thunkClaim`), then something the call does shares the thunk
 (its own `lean_mark_mt` of an object reaching it, the frame's
@@ -318,7 +318,8 @@ call or its caller's frame holds a reference to (`MarkSplit.start`'s
 `lean_st_ref_swap` (`IO.Ref.set`) on a multi-threaded ref marks the
 value it stores before swapping it in. Only the walk is described here;
 the swap itself is the call's own exchange, `OwnStepM.refx`, a step of
-the run before or after it. -/
+the run after it (io.cpp:1595-1604: `lean_st_ref_swap` marks the value,
+then exchanges it in). -/
 def ThunkForceShared.ShareWalk (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) (t : Nat)
     (κ v₁ : RunState) : Prop :=
   ∃ (c₀ p₀ c₃ p₃ c₄ p₄ c₅ p₅ : Nat → Nat) (u₁ s₀ s₁ : RunState),

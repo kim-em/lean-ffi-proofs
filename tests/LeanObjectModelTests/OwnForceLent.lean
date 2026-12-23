@@ -27,7 +27,7 @@ capture), its closure `mF` (`OwnForceField.lean`'s) capturing `T`.
   the constructor's bytes, its publication moving the capture's
   reference to `T` into `p`), runs `lean_mark_mt(p)` (the walk marking
   `p` and `T`: `p` to `-1`, `T` to `markMtRc 2 = -2`) and returns `p`.
-  `lean_thunk_get_core` then re-reads `T`, shared (object.cpp:566),
+  `lean_thunk_get_core` then re-reads `T`, shared (object.cpp:569),
   runs `lean_mark_mt(p)` (a no-op: `p` is shared) and stores `p` on the
   shared path. The whole is `ThunkForce.ownRunLentShared`'s run, from
   the closure's contract applied at the claim. It is no run of
@@ -44,8 +44,8 @@ capture), its closure `mF` (`OwnForceField.lean`'s) capturing `T`.
   its execution `ICallObs.SeqX`: the exchange is outside
   `ICallObs.Seq`); the exchange's `RefSwapOK` at every end of the mark's
   segment from `RefSwapSupport.lean` (what `p` reaches shared and
-  unmarked, the lender-slot clause from the discipline, another thread
-  holding `g`). The run ends with `T` forced to itself.
+  unmarked, the lender-slot clause from the discipline,
+  `Discipline.refSwap_notLender`, whoever holds `g`). The run ends with `T` forced to itself.
 - **An exclusive capture updated in place before the walk** (`Excl`):
   `T` at count 2 (the frame's reference and `X`'s field), its closure
   capturing `X := ctor [T, lean_box(0)]` (`0x200`, exclusive). The code
@@ -1047,7 +1047,9 @@ allocation's conditions; the mark of `p` reserving nothing of `lQ`; at
 (`RefSwapSupport.refSwapOK_word`): what `p` reaches (`p`, `T`) shared
 and unmarked (`RefSwapSupport.reach_closed`,
 `DisciplineP.callAccessible_unmarked`), the lender-slot clause from the
-discipline (`Discipline.refSwap_notLender`: another thread holds `g`);
+discipline (`Discipline.refSwap_notLender`: no operation in flight lends
+through a ref's slot, whoever holds it; that another thread holds `g`
+makes the exchange a publication, and is not what discharges it);
 the lift's conditions before the drop; the continuation at the code's
 end view. -/
 theorem eDomP {Pc : Nat → RunState → Prop} (hPc : ∀ u : RunState, u.g.V = eV₆ → Pc 0x40 u) :
