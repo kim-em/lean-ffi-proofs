@@ -2034,9 +2034,11 @@ and its exit are on main.
     `Apply.keeps_repr_global_cut`, `Apply.keeps_repr_global_or`, the
     application layer only). Each code's exchanges are under untrusted
     table devices at the callee's actual entry: the Kept device
-    (`CodeSpecs.SwapsKeepKept`) on every form, as the run layer asks; the
-    frame device (`CodeSpecs.SwapsUnprotectedLaid`) on the full frames
-    only; the footprint's exclusion of the entry's refs (`¬ IsRefAt`)
+    (`CodeSpecs.SwapsKeepKept`) on every form, as the run layer asks,
+    but `Apply.keeps_repr_global_or`'s exchange-free disjunct (a table
+    legal at the layout, `CodeSpecs.LegalLaid`), which asks for neither
+    device; the frame device (`CodeSpecs.SwapsUnprotectedLaid`) on the
+    full frames only; the footprint's exclusion of the entry's refs (`¬ IsRefAt`)
     on the cut representation forms only, a sufficient condition that
     does not inspect the codes' executions, not an exact one (test 12,
     `tests/LeanObjectModelTests/RefSTApply2.lean`). REFST-APPLY-2b

@@ -21,7 +21,9 @@ import LeanObjectModelTests.FreshSwap
   whose code exchanges a ref it allocated (`FreshSwap.lean`) meets both
   frame devices, `SwapsUnprotectedLaid` at the nonempty ledger `Lf`,
   through `CodeSpecs.swapsUnprotectedLaid_of_absent` and
-  `CodeSpecs.swapsUnprotected_of_absent`;
+  `CodeSpecs.swapsUnprotected_of_absent`, each applied to the code's
+  actual exchange at an admissible entry (`FreshSwap.laid_at_entry`,
+  `FreshSwap.seq_at_entry`);
 - test 2: `ApplyRefSet.lean`'s `refSetSpec` applied, the exchanged ref
   `g` held by the caller: the application's cut frame holds
   (`Apply.globalFrame_cut`, every premise discharged) and the full frame
@@ -57,15 +59,15 @@ def L₁ : List InFlight := [.decPending 0x40]
 
 /-- **An operations-only table meets every device**, here at a nonempty
 ledger. -/
-example : CodeSpecs.SwapsKeepKept idSpecs (fun _ => 0) L₁ [] ∧
-    CodeSpecs.SwapsUnprotectedLaid idSpecs (fun _ => 0) L₁ [] ∧
+example : CodeSpecs.SwapsKeepKept (A := A) idSpecs (fun _ => 0) L₁ [] ∧
+    CodeSpecs.SwapsUnprotectedLaid (A := A) idSpecs (fun _ => 0) L₁ [] ∧
     CodeSpecs.SwapsUnprotected (A := A) idSpecs :=
   ⟨idSpecs_opsOnly.swapsKeepKept _ _ _, idSpecs_opsOnly.swapsUnprotectedLaid _ _ _,
     idSpecs_opsOnly.swapsUnprotected⟩
 
 /-- **Every table meets the Kept device on the empty ledger**, an
 exchanging one too. -/
-example : CodeSpecs.SwapsKeepKept ApplyRefSet.rSpecs (fun _ => 0) [] [] :=
+example : CodeSpecs.SwapsKeepKept (A := A) ApplyRefSet.rSpecs (fun _ => 0) [] [] :=
   CodeSpecs.swapsKeepKept_nil _ _ _
 
 /-! ## A ledger whose one target is a funded root -/
@@ -92,8 +94,8 @@ theorem callReads_f {G : Nat → Prop} (s : CallState) : CallReads G (fun _ => 0
 
 /-- **Every table meets the Kept device on `Lf`**: its one target is a
 funded root on every heap, which no exchange can cut. -/
-theorem keepsKept_f (S : CodeSpecs) : CodeSpecs.SwapsKeepKept S (fun _ => 0) Lf [] :=
-  fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ io _ _ =>
+theorem keepsKept_f (S : CodeSpecs) : CodeSpecs.SwapsKeepKept (A := A) S (fun _ => 0) Lf [] :=
+  fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ io _ _ =>
     CallEvent.swapsAll_of (fun _ _ _ _ e he _ _ _ _ _ => by
       simp only [Lf, List.mem_singleton] at he; subst he; exact kept_f _) _ io.events
 
@@ -106,7 +108,7 @@ at the nonempty ledger `Lf` (`CodeSpecs.swapsUnprotectedLaid_of_absent`):
 every ref its executions exchange is absent at the entry
 (`FreshSwap.absent`), and its execution is a real exchange
 (`FreshSwap.post`). -/
-example : CodeSpecs.SwapsUnprotectedLaid FreshSwap.specs (fun _ => 0) Lf [] :=
+example : CodeSpecs.SwapsUnprotectedLaid (A := A) FreshSwap.specs (fun _ => 0) Lf [] :=
   CodeSpecs.swapsUnprotectedLaid_of_absent FreshSwap.absent
 
 /-- **The sequential frame device of the same table**
@@ -402,7 +404,7 @@ theorem hSG : ∀ fn spec, sSpecs fn = some spec → ∀ q, spec.globals q → (
 (`CodeSpecs.swapsKeepKept_of_refs`): its exchange takes no edge out of
 `g`, both words scalars. -/
 theorem keepsKept (B : Nat → Nat) (L : List InFlight) (D : List Nat) :
-    CodeSpecs.SwapsKeepKept sSpecs B L D := by
+    CodeSpecs.SwapsKeepKept (A := A) sSpecs B L D := by
   refine CodeSpecs.swapsKeepKept_of_refs (A := A) fun fn spec h args V rd io out hx => ?_
   simp only [sSpecs] at h
   split at h
@@ -856,9 +858,10 @@ theorem inv : GlobalInv Z₀ (fun q => extZ q + argRefs (0x180 :: [0x100]) q) (L
 /-- **The Kept device fails on `LZ`**: at the code's entry, in the
 admissible context (`callGlobal`, `reads`), the exchange cuts `c`'s only
 kept path. -/
-theorem not_keepsKept : ¬ CodeSpecs.SwapsKeepKept zSpecs BZ LZ [] := fun h => by
-  have hs := h 0x6000 zSpec rfl G₀ extZ [] [] [0x100] Z₀ zd₀ (by decide) (fun _ h => h.elim)
-    (fun _ => Nat.le_refl _) callGlobal (UntrackedResets.nil _) (reads _) trivial zIo
+theorem not_keepsKept : ¬ CodeSpecs.SwapsKeepKept (A := A) zSpecs BZ LZ [] := fun h => by
+  have hs := h 0x6000 zSpec rfl [0x100] Z₀ zd₀ G₀ extZ [] [] [] (by decide) (fun _ h => h.elim)
+    (fun _ => Nat.le_refl _) callGlobal (UntrackedResets.nil _) (reads _) (fun _ h => h)
+    (readsLaid _) trivial zIo
     (.ok (box 0, Z₂, zd₁)) ⟨rfl, rfl, rfl, rfl, rfl⟩
   exact not_kept (hs.1 (.incPending 0x40) (List.mem_singleton_self _) rfl _ rfl (by decide) kept_c)
 
@@ -911,7 +914,7 @@ theorem test13 (E : RuntimeEnv A) :
       (∀ a, Footprint Z₀.heap 0x40 a →
         GlobalProtectedCut (IsRefAt Z₀.heap) extZ LZ Z₀.heap a ∧ ¬ IsRefAt Z₀.heap a) ∧
       LeanRepr.boxed Z₀.heap (⟨⟩ : Presence) 0x40 ∧
-      ¬ CodeSpecs.SwapsKeepKept zSpecs BZ LZ [] ∧
+      ¬ CodeSpecs.SwapsKeepKept (A := A) zSpecs BZ LZ [] ∧
       ¬ GlobalFrameCut (IsRefAt Z₀.heap) extZ LZ [] Z₀ zd₀ Z₂ zd₁ ∧
       ¬ GlobalFrame extZ LZ [] Z₀ zd₀ Z₂ zd₁ ∧
       ¬ LeanRepr.boxed Z₂.heap (⟨⟩ : Presence) 0x40 := by

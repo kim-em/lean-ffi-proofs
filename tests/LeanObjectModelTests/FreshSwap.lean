@@ -16,8 +16,9 @@ states of `RefSTApply.lean`'s `CutFrom.allocRefObs`), then exchanges
 path), and returns `p`. Every ref its executions exchange is absent at
 its entry, so the table meets the frame devices through their
 sufficient conditions (`CodeSpecs.swapsUnprotectedLaid_of_absent`,
-`CodeSpecs.swapsUnprotected_of_absent`; the device tests are
-`RefSTApply2.lean`'s). Its execution is a run of the contract with
+`CodeSpecs.swapsUnprotected_of_absent`), and each device applies at an
+admissible entry, over a nonempty ledger, to the code's actual exchange
+(`laid_at_entry`, `seq_at_entry`). Its execution is a run of the contract with
 exchanges from the entry (`post`), so the table's `Exec` is not vacuous
 and its exchange is a real one; as in `CutFrom`, the block's freshness
 in the environment (`AllocView.FreshBlock`) is a hypothesis on `E`.
@@ -28,7 +29,7 @@ REFST-APPLY-2b's tests. `ExecI` is a hand-written transcript.
 
 namespace LeanObjectModelTests.FreshSwap
 
-open LeanObjectModel LeanObjectModelTests
+open LeanObjectModel LeanObjectModelTests LeanObjectModelTests.GlobalInv
 open LeanObjectModelTests.RefSTApply.CutFrom (Va gS3 gS_extent gS_refs refs3 argRefs_box)
 open LeanObjectModelTests.MarkEvent.SwapLiftST (gS)
 
@@ -144,5 +145,126 @@ theorem post (E : RuntimeEnv A) (P : CallPolicy) {V : AllocView} {rd : ByteReade
     · simp [hq]
   · show [(p, 16)].erase (p, gS.extent) = []
     simp [gS_extent]
+
+/-! ## The devices at an admissible entry
+
+`CutFrom`'s entry view `V₀` (the box `c` at `0x40`, at `-2`), the code
+called on `lean_box(0)` over the nonempty ledger `LE` (another thread's
+pending drop of `c`, a funded root), `c`'s other reference outside: the
+context of both frame devices holds there, and each applies to the
+code's actual execution from a fresh block, its exchanged ref `p` not
+one the references outside keep. -/
+
+section AtEntry
+
+open LeanObjectModelTests.RefSTApply.CutFrom (V₀ rd₀ l₀ V₀_heap wf₀)
+
+/-- Another thread's pending drop of `c`. -/
+def LE : List InFlight := [.decPending 0x40]
+
+/-- The references outside: the other thread's to `c`. -/
+def extE : Nat → Nat := heldOf [(0x40, 1)]
+
+/-- `c` is a funded root on `LE`, on any heap. -/
+theorem keptE (H : LeanHeap) : Kept (fun _ => 0) LE [] H 0x40 :=
+  .root List.not_mem_nil (by decide)
+
+theorem readsE {G : Nat → Prop} (s : CallState) : CallReads G (fun _ => 0) LE [] s where
+  cleanSource e he _ _ := by
+    simp only [LE, List.mem_singleton] at he; subst he
+    exact ⟨by simp [InFlight.src], fun _ h => by cases h⟩
+  edgeBacked _ _ h := by simp [LE] at h
+  target e he c _ hc _ _ _ := by
+    simp only [LE, List.mem_singleton] at he; subst he
+    simp only [InFlight.target] at hc; subst hc
+    exact .inr (keptE _)
+
+/-- **The code's entry over the global invariant**: `c`'s count `2` is
+its reference outside and the pending drop. -/
+theorem callGlobalE : CallGlobal extE (LE ++ []) [] (CallState.entry [box 0] V₀ rd₀) [] where
+  inv := by
+    have hh : (fun q => extE q + (CallState.entry [box 0] V₀ rd₀).held q) = heldOf [(0x40, 1)] :=
+      funext fun q => by
+        show extE q + argRefs [box 0] q = _
+        rw [argRefs_box]; rfl
+    rw [hh]
+    exact ⟨globalCount_of_check (l := l₀) (by decide), fun _ h => nomatch h⟩
+  skips := UntrackedSkips.nil _
+  objs c o ho := by
+    obtain ⟨rfl, rfl⟩ := V₀_heap ho
+    exact ⟨by unfold RcRange; decide, by decide⟩
+  raw_pending _ h := nomatch h
+  raw_pos _ h := nomatch h
+  raw_free _ h := nomatch h
+  raw_nodup := List.nodup_nil
+  resv_pending _ h := nomatch h
+  resv_nodup := List.nodup_nil
+  resv_raw _ h := nomatch h
+
+theorem storageE : DropStorage V₀ (fun q => 0 < argRefs [box 0] q ∨ G₀ q) := fun c _ o ho _ => by
+  obtain ⟨rfl, rfl⟩ := V₀_heap ho
+  exact ⟨⟨16, by simp [V₀]⟩, by unfold Packable; decide⟩
+
+theorem readsLaidE : (CallState.entry [box 0] V₀ rd₀).ReadsLaid A G₀ [] :=
+  CallState.ReadsLaid.of_laid wf₀.laid storageE (fun _ h => nomatch h) (fun _ h => nomatch h)
+
+/-- The sequential frame: `c`'s two references outside. -/
+def FE : CallFrame := ⟨heldOf [(0x40, 2)], []⟩
+
+theorem entryE : EntryOK A FE G₀ [box 0] V₀ rd₀ :=
+  entryOK_of wf₀
+    (RCChecks.rcSoundMT_of_B (RCChecks.support_ofList (l := l₀) (by decide)) (by decide))
+    (fun a ha hns => by
+      simp only [List.mem_singleton] at ha; subst ha; exact absurd (box_isScalar 0) hns)
+    (fun q hq => by
+      by_cases h : q = 0x40
+      · subst h; rfl
+      · simp [FE, heldOf, List.lookup, beq_false_of_ne h] at hq)
+    (fun _ h => h.elim) (fun _ h => nomatch h) storageE
+
+/-- A fresh block's address holds no object of `V₀`. -/
+theorem absent_of_apart {p : Nat} (hap : V₀.Apart p 16) : V₀.heap p = none := by
+  cases h : V₀.heap p with
+  | none => rfl
+  | some o =>
+    obtain ⟨rfl, rfl⟩ := V₀_heap h
+    have := hap.1 0x40 _ h
+    revert this; decide
+
+theorem exec_at {E : RuntimeEnv A} {p : Nat} (hfresh : V₀.FreshBlock E 16 p) :
+    spec.Exec [box 0] V₀ rd₀ (obs V₀ rd₀ p)
+      (.ok (p, (swapEnd V₀ rd₀ p).view, (swapEnd V₀ rd₀ p).bytes)) :=
+  ⟨p, rfl, absent_of_apart hfresh.2.2.2, rfl, rfl⟩
+
+theorem mem_refs (V : AllocView) (rd : ByteReader) (p : Nat) :
+    p ∈ CallEvent.refs (obs V rd p).events := by
+  rw [show (obs V rd p).events = events V rd p from rfl, refs_events]
+  exact List.mem_singleton_self _
+
+/-- **The frame device at an admissible entry, on a real exchange**:
+the context of `CodeSpec.SwapsUnprotectedLaidAt` holds at the code's
+entry on `V₀` over the nonempty ledger `LE`, and the device
+(`CodeSpecs.swapsUnprotectedLaid_of_absent`) applied to the code's
+execution from a fresh block says its exchanged `p` is not one the
+references outside keep. -/
+theorem laid_at_entry {E : RuntimeEnv A} {p : Nat} (hfresh : V₀.FreshBlock E 16 p) :
+    spec.Exec [box 0] V₀ rd₀ (obs V₀ rd₀ p)
+        (.ok (p, (swapEnd V₀ rd₀ p).view, (swapEnd V₀ rd₀ p).bytes)) ∧
+      p ∈ CallEvent.refs (obs V₀ rd₀ p).events ∧ ¬ GlobalProtected extE LE V₀.heap p :=
+  ⟨exec_at hfresh, mem_refs _ _ _,
+    CodeSpecs.swapsUnprotectedLaid_of_absent (A := A) (B := fun _ => 0) (L := LE) (D := []) absent
+      0x7000 spec rfl [box 0] V₀ rd₀ G₀ extE [] [] [] (by decide) (fun _ h => h.elim)
+      (fun _ => Nat.zero_le _) callGlobalE (UntrackedResets.nil _) (readsE _) (fun _ h => h)
+      readsLaidE trivial _ _ (exec_at hfresh) p (mem_refs _ _ _)⟩
+
+/-- **The sequential frame device at an admissible entry, on a real
+exchange** (`CodeSpecs.swapsUnprotected_of_absent`, at `EntryOK`). -/
+theorem seq_at_entry {E : RuntimeEnv A} {p : Nat} (hfresh : V₀.FreshBlock E 16 p) :
+    p ∈ CallEvent.refs (obs V₀ rd₀ p).events ∧ ¬ Protected FE V₀.heap p :=
+  ⟨mem_refs _ _ _,
+    CodeSpecs.swapsUnprotected_of_absent (A := A) absent 0x7000 spec rfl FE [box 0] V₀ rd₀
+      (by decide) entryE trivial _ _ (exec_at hfresh) p (mem_refs _ _ _)⟩
+
+end AtEntry
 
 end LeanObjectModelTests.FreshSwap
