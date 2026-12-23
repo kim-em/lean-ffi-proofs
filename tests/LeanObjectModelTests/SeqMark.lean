@@ -43,8 +43,8 @@ theorem seqMark {E : RuntimeEnv A} : ∃ rd rd',
   have hA : (cr (ss0 rd)).At (cs₀ rd) :=
     ⟨rfl, rfl, rfl, fun _ => by simp [cr, cs₀], fun _ h => absurd h List.not_mem_nil,
       fun _ h => absurd h List.not_mem_nil, List.nodup_nil⟩
-  have hI := hS.iRun (E := E) (G := fun _ => False) (fun _ h => h) (fun _ h h' => absurd h h') (crDisc rd) (RunState.Laid.of_laid hV.laid)
-    (fun _ h => hV.1.scalar_none h) hA (.inr (show 0 < hs 0x100 by decide)) preS (.nil _)
+  have hI := hS.iRun_of_laid (E := E) (G := fun _ => False) (fun _ h => h) (fun _ h h' => absurd h h')
+    (crDisc rd) (RunState.Laid.of_laid hV.laid) hA (.inr (show 0 < hs 0x100 by decide)) (.nil _)
   obtain ⟨-, -, t, hr, he, -, hL⟩ :=
     hS.ret (fun _ h => h) (fun _ h h' => absurd h h') (crDisc rd) (RunState.Laid.of_laid hV.laid) fun _ h => hV.1.scalar_none h
   have hM := (MarkRun.complete (fun _ h => isUnshared_markMtRc h) (fun h => absurd h (by decide)) hr he).1
@@ -178,7 +178,7 @@ example {E : RuntimeEnv A} {P : CallPolicy} : ∃ rd rd',
 section Failed
 
 open LeanObjectModelTests.MarkSpill (Vf2 Vf21 wfF2 startF2 failF2 walkF g02 g12 gfail2 r02 rfail2
-  discF2 csF2 crf preF2 of2 oc2 of2_at lf2 tf2 tf2_done tf2_reqs heldF)
+  discF2 csF2 crf of2 oc2 of2_at lf2 tf2 tf2_done tf2_reqs heldF)
 
 /-- The walk's failure at its second request, from the fixture's root. -/
 theorem failsF2 : MarkFails isUnshared markMtRc Vf2.heap 0x100 2 tf2 :=
@@ -215,8 +215,8 @@ example {E : RuntimeEnv A} {P : CallPolicy} : ∃ rd rd',
   have hA : (crf (g02 rd)).At (csF2 rd) :=
     ⟨rfl, rfl, rfl, fun _ => by simp [crf, csF2], fun _ h => absurd h List.not_mem_nil,
       fun _ h => absurd h List.not_mem_nil, List.nodup_nil⟩
-  obtain ⟨-, h1, h2, h3⟩ := hS.permitted (P := P) (fun _ h => h) (fun _ h h' => absurd h h') (discF2 rd) (RunState.Laid.of_laid hV.laid)
-    (fun _ h => hV.1.scalar_none h) hA (.inr (show 0 < heldF 0x100 by decide)) preF2
+  obtain ⟨-, h1, h2, h3⟩ := hS.permitted_of_laid (P := P) (fun _ h => h) (fun _ h h' => absurd h h')
+    (discF2 rd) (RunState.Laid.of_laid hV.laid) hA (.inr (show 0 < heldF 0x100 by decide))
   have hPost : SCallPost E (fun _ => False) P [0x100] Vf2 rd
       ⟨[], some (.markFailed 0x100 [256] 512 Vf21 rd')⟩ .abort :=
     ⟨⟨_, .nil _, _, rfl, .inr (show 0 < argRefs [0x100] 0x100 by decide), h1, h2, h3⟩, trivial,

@@ -878,9 +878,9 @@ contract's mark event from a laid-out state of the discipline at the
 call state `s`, the root a scalar or one the call holds; the scalar
 premise is the layout's (`RunState.Laid.scalar_none`) and the root's
 being in `lean_mark_mt`'s domain the segment's (`MarkSegmentP.markMtPre`).
-`MarkSegmentP.iRun` asks both; the root's being the call's (`hroot`)
-stays a premise, since `MarkSplit.start` may park a reference of the
-caller's frame, a borrowed root.
+`MarkSegmentP.iRun` asks both; that a root not a scalar is one the call
+holds (`hroot`) stays a premise, since `MarkSplit.start` may park a
+reference of the caller's frame, a borrowed root.
 At a general run index `P`; `MarkSegment.iRun_of_laid` is its instance at `P = ⊥`. -/
 theorem MarkSegmentP.iRun_of_laid {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat}
     {reqs : List Nat} {σ τ : RunState}

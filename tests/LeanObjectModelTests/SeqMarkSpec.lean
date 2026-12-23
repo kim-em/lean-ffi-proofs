@@ -84,8 +84,8 @@ theorem permittedAt {P : CallPolicy} {rd rd' : ByteReader} (hV : Vf.WF A rd)
   have hS : MarkFailSegment A [] Q Q (fun _ => 0) 0x100 [] 256 (crf (g0 rd)) (gfail rd') :=
     ⟨GState.callIdle_nil rfl, _, _, _, _, _, _, h01, busy_g1 rd, ⟨r0, List.mem_singleton_self _, rfl, rfl⟩,
       .done _, failF hV hw, rfail, List.mem_singleton_self _, rfl, rfl, by decide⟩
-  exact hS.permitted (fun _ h => h) (fun _ h h' => absurd h h') (discF rd) (RunState.Laid.of_laid hV.laid) (fun _ h => hV.1.scalar_none h) (atF rd)
-    (.inr (show 0 < heldF 0x100 by decide)) preF
+  exact hS.permitted_of_laid (fun _ h => h) (fun _ h h' => absurd h h') (discF rd)
+    (RunState.Laid.of_laid hV.laid) (atF rd) (.inr (show 0 < heldF 0x100 by decide))
 
 /-- The walk fails at its first request. -/
 theorem failsF : MarkFails isUnshared markMtRc Vf.heap 0x100 1 tf1 :=
@@ -110,8 +110,8 @@ theorem sCallPost_ret {E : RuntimeEnv A} {P : CallPolicy} {rd rd' : ByteReader} 
     (hw : MarkWrites [0x100] markMtRc Vf rd Vf1 rd') (hV' : Vf1.WF A rd') :
     SCallPost E (fun _ => False) P [0x100] Vf rd (obsRet rd') (.ok (0x100, Vf1, rd')) := by
   have hI : IRun E (fun _ => False) (csF rd) [.mark 0x100 [256] Vf1 rd'] ((csF rd).withView Vf1 rd') :=
-    (segmentAt hV hw hV').iRun (fun _ h => h) (fun _ h h' => absurd h h') (discF rd) (RunState.Laid.of_laid hV.laid)
-      (fun _ h => hV.1.scalar_none h) (atF rd) (.inr (show 0 < heldF 0x100 by decide)) preF (.nil _)
+    (segmentAt hV hw hV').iRun_of_laid (fun _ h => h) (fun _ h h' => absurd h h') (discF rd)
+      (RunState.Laid.of_laid hV.laid) (atF rd) (.inr (show 0 < heldF 0x100 by decide)) (.nil _)
   cases hI with
   | mark _ hlt hpre hsame hret _ =>
     exact ⟨⟨by decide, rfl, _,

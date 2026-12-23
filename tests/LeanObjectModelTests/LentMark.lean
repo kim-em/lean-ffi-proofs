@@ -163,7 +163,7 @@ theorem xs_at_cs : xs.At xcs :=
     fun _ h => absurd h List.not_mem_nil, List.nodup_nil⟩
 
 /-- **The lift of `[mark xX]` at `Q₀ ≠ Q`** (`IRun.iLifts`, `ILifts.run`):
-the contract's mark event, as the segment leaves it (`MarkSegment.iRun`),
+the contract's mark event, as the segment leaves it (`MarkSegment.iRun_of_laid`),
 and `IRestarts`' mark case give what the lift asks, at the own steps'
 `xQ₀ = ∅` and the discipline's `xQ`, `Fin` at every segment's end leaving
 the mark's view (`xX` at `-2`). The segment itself, which exists only at
@@ -178,8 +178,8 @@ example {E : RuntimeEnv A} : ∃ reqs V rd, ∃ c p τ,
         (fun τ _ => τ.g.V.heap 0x40 = some ({ xX.1 with rc := -2 }, xX.2)) xs xcs [.mark 0x40 reqs V rd] := by
   obtain ⟨reqs, τ, hS, hτ⟩ := segment
   have hI : IRun E (fun _ => False) xcs [.mark 0x40 reqs τ.g.V τ.g.rd] (xcs.withView τ.g.V τ.g.rd) :=
-    hS.iRun (fun _ h => h.elim) xM xdisc xlaid (fun _ h => xwf.1.scalar_none h) xs_at_cs
-      (.inr (show 0 < xmine 0x40 by decide)) preX (.nil _)
+    hS.iRun_of_laid (fun _ h => h.elim) xM xdisc xlaid xs_at_cs
+      (.inr (show 0 < xmine 0x40 by decide)) (.nil _)
   have hno : ¬ ∃ t, CallEvent.own t ∈ [CallEvent.mark 0x40 reqs τ.g.V τ.g.rd] := fun ⟨t, ht⟩ => by
     simp at ht
   have hL : ILifts A [] xQ₀ xQ xhf (fun _ => False)

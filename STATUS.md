@@ -1887,7 +1887,7 @@ and its exit are on main.
     (`RunState.Laid.scalar_none`), nor the root's `MarkMtPre`, the
     segment's (`MarkSegment.markMtPre`: the fast path's root a scalar or
     shared, otherwise the walk's start's, `MarkSplit.start` asking it),
-    only that the root is the call's; the lower-level
+    only that a root not a scalar is one the call holds; the lower-level
     `OwnStepM.markMtTrack_startP` and `OwnStepM.markMtTrack_start` still
     ask the scalar premise at every address, though they use it only at
     the walk's root, where their start step's `CountWordAt` rules a
