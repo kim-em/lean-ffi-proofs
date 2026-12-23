@@ -308,46 +308,47 @@ theorem RestartOK.callStep {Pw : Nat → Prop} {E : RuntimeEnv A} {σ : RunState
 variable {E : RuntimeEnv A} {Fin : RunState → CallState → Prop} {R : RelyStep}
 
 /-- **The restarts of a run of the call's operations and the other
-threads' changes, built** (IRUN-BUILD-1): what `IRestartsRLe` asks at a
-rely step `R` each of whose steps is an `OtherStepP` one keeping
-`HeapBacked` (at `R = OtherStepPB A Ψ Q Pw hf`,
-`OtherStepPB.heapBacked`), from a run state at its first state of the
-discipline, laid out, with well-formed tokens, carrying what a restart
-carries (`RestartOK`), for a run whose events are the call's operations
-and the other threads' changes alone (no mark, no ref exchange), in a
-profile no wider than `2 ^ 48`, and `Fin` at every state of the
-discipline at its last call state. Each other threads' change carries
-`RestartOK` (`RestartOK.other`: a shared object of `Q₀` another thread
-reaches, read after a window's saved word is put back or after another
-thread's store, included; the backing by `R`), each operation
-(`RestartOK.callStep`), and `LiftAtLe` is its consequence there
-(`RestartOK.liftAtLe`). -/
-theorem IRun.iRestartsRLe_ownEnv {Pw : Nat → Prop}
+threads' changes, built, for a premise `I` of the run's first state that
+idles each state the run reaches** (IRUN-BUILD-1): what `IRestartsRLe`
+asks at a rely step `R` each of whose steps is an `OtherStepP` one
+keeping `HeapBacked`, from a run state of the discipline, laid out, with
+well-formed tokens, carrying `RestartOK`, idle under `I`, for a run of
+the call's operations and the other threads' changes alone, and `Fin`
+at every state the run reaches at its last call state (`hFin`: one of
+the discipline, laid out, with well-formed tokens, carrying `RestartOK`,
+idle under `I`). Each other threads' change keeps the call's markings
+(`OtherStepP.callMarks`), and an operation's lifted state has its run
+state's. -/
+theorem IRun.iRestartsRLe_ownEnvI {Pw : Nat → Prop} {I : Prop}
     (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ' ∧ (HeapBacked σ → HeapBacked σ'))
     (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
     {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u) :
-    (∀ τ : RunState, DisciplineP Q Pw hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At u → Fin τ u) →
+    (∀ τ : RunState, DisciplineP Q Pw hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At u →
+      RestartOK Q₀ hf G τ u → (I → τ.g.CallIdle) → Fin τ u) →
     (∀ e ∈ evs, (∃ t, e = .own t) ∨ ∃ V rd, e = .env V rd) →
     ∀ {σ : RunState}, σ.At s → DisciplineP Q Pw hf σ → σ.Laid A hf → σ.g.TokensOK →
-      RestartOK Q₀ hf G σ s → IRestartsRLe A Ψ Q₀ Q Pw hf R G Fin σ s evs := by
+      RestartOK Q₀ hf G σ s → (I → σ.g.CallIdle) → IRestartsRLe A Ψ Q₀ Q Pw hf R G Fin σ s evs := by
   induction h with
-  | nil s => intro hFin _ σ hA hd hl ht _; exact hFin σ hd hl ht hA
+  | nil s => intro hFin _ σ hA hd hl ht hJ hi; exact hFin σ hd hl ht hA hJ hi
   | @own s t u evs hs _ ih =>
-    intro hFin hev σ hA hd hl ht hJ K₂ _ hd₂ hl₂ ht₂
+    intro hFin hev σ hA hd hl ht hJ hi K₂ _ hd₂ hl₂ ht₂
     have e := hA.eq_liftIn fun q => by have := hd.held_ge q; omega
     have hnd := hs.nodup_next (κ := σ) (K := []) hA.raw hA.resv hA.nodup (by rw [e]; exact ht)
     exact ih hFin (fun e he => hev e (List.mem_cons_of_mem _ he)) (hA.liftIn_next hnd) hd₂ hl₂ ht₂
-      (hJ.callStep hd hl ht hA hQ₀ hs)
+      (hJ.callStep hd hl ht hA hQ₀ hs) hi
   | @env s u V rd evs _ ih =>
-    intro hFin hev σ hA hd _ _ hJ c p σ' hO hV _ hd' hl' ht' hA'
+    intro hFin hev σ hA hd _ _ hJ hi c p σ' hO hV _ hd' hl' ht' hA'
     obtain ⟨hO', hHB⟩ := hR _ _ _ _ hO
     have hB' : V.Backed := by
       have hσ : HeapBacked σ := by unfold HeapBacked; rw [hA.view]; exact hJ.backed
       have := hHB hσ
       rw [← hV]; exact this
     have hJ' := hJ.other hA hO' hd hd' hQ₀ hA' hB'
+    have hi' : I → σ'.g.CallIdle := fun hI => GState.callIdle_of_filter (by
+      rw [hO'.callMarks]
+      exact List.filter_eq_nil_iff.mpr fun r hr => by simp [hi hI r hr])
     exact ⟨fun _ _ _ => hJ'.liftAtLe hd' hl' hA' htop,
-      ih hFin (fun e he => hev e (List.mem_cons_of_mem _ he)) hA' hd' hl' ht' hJ'⟩
+      ih hFin (fun e he => hev e (List.mem_cons_of_mem _ he)) hA' hd' hl' ht' hJ' hi'⟩
   | mark =>
     intro _ hev
     rcases hev _ List.mem_cons_self with ⟨_, he⟩ | ⟨_, _, he⟩ <;> cases he
@@ -355,14 +356,78 @@ theorem IRun.iRestartsRLe_ownEnv {Pw : Nat → Prop}
     intro _ hev
     rcases hev _ List.mem_cons_self with ⟨_, he⟩ | ⟨_, _, he⟩ <;> cases he
 
+/-- **The restarts of a run of the call's operations and the other
+threads' changes, built** (IRUN-BUILD-1): what `IRestartsRLe` asks at a
+rely step `R` each of whose steps is an `OtherStepP` one keeping
+`HeapBacked` (at `R = OtherStepPB A Ψ Q Pw hf`,
+`OtherStepPB.heapBacked`), from a run state `σ` at its first state of
+the discipline, laid out, with well-formed tokens, carrying what a
+restart carries (`RestartOK`), for a run whose events are the call's
+operations and the other threads' changes alone (no mark, no ref
+exchange), in a profile no wider than `2 ^ 48`, and `Fin` at every state
+the run reaches at its last call state (`hFin`: one of the discipline,
+laid out, with well-formed tokens, carrying `RestartOK`, and idle if `σ`
+is). Each other threads' change carries `RestartOK` (`RestartOK.other`:
+a shared object of `Q₀` another thread reaches, read after a window's
+saved word is put back or after another thread's store, included; the
+backing by `R`), each operation (`RestartOK.callStep`), and `LiftAtLe`
+is its consequence there (`RestartOK.liftAtLe`).
+`IRun.iRestartsRLe_ownEnv_all` asks `Fin` at every state of the
+discipline at the last call state instead. -/
+theorem IRun.iRestartsRLe_ownEnv {Pw : Nat → Prop}
+    (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ' ∧ (HeapBacked σ → HeapBacked σ'))
+    (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
+    {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u)
+    (hev : ∀ e ∈ evs, (∃ t, e = .own t) ∨ ∃ V rd, e = .env V rd) {σ : RunState}
+    (hFin : ∀ τ : RunState, DisciplineP Q Pw hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At u →
+      RestartOK Q₀ hf G τ u → (σ.g.CallIdle → τ.g.CallIdle) → Fin τ u)
+    (hA : σ.At s) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK)
+    (hJ : RestartOK Q₀ hf G σ s) : IRestartsRLe A Ψ Q₀ Q Pw hf R G Fin σ s evs :=
+  IRun.iRestartsRLe_ownEnvI hR hQ₀ htop h hFin hev hA hd hl ht hJ id
+
+/-- `IRun.iRestartsRLe_ownEnv` with `Fin` at every state of the
+discipline, laid out, with well-formed tokens, at the last call state. -/
+theorem IRun.iRestartsRLe_ownEnv_all {Pw : Nat → Prop}
+    (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ' ∧ (HeapBacked σ → HeapBacked σ'))
+    (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
+    {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u)
+    (hFin : ∀ τ : RunState, DisciplineP Q Pw hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At u → Fin τ u)
+    (hev : ∀ e ∈ evs, (∃ t, e = .own t) ∨ ∃ V rd, e = .env V rd) {σ : RunState}
+    (hA : σ.At s) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK)
+    (hJ : RestartOK Q₀ hf G σ s) : IRestartsRLe A Ψ Q₀ Q Pw hf R G Fin σ s evs :=
+  IRun.iRestartsRLe_ownEnv hR hQ₀ htop h hev (fun τ hd hl ht hA _ _ => hFin τ hd hl ht hA) hA hd hl ht hJ
+
 /-- **A run of the call's operations and the other threads' changes
 lifts** (IRUN-BUILD-1): `IRun.iLiftsRLe` with neither its `LiftAtLe`
 premise nor its `IRestartsRLe` one, from what a restart carries at the
 run's first state (`RestartOK`, its `backed` field `HeapBacked` there:
 every object at a nonzero count allocator-backed) and
-`IRun.iRestartsRLe_ownEnv`'s premises; its raw blocks packable in a
-profile no wider than `2 ^ 48`. -/
+`IRun.iRestartsRLe_ownEnv`'s premises, `Fin` at every state the run
+reaches at its last call state; its raw blocks packable in a profile no
+wider than `2 ^ 48`. `IRun.iLiftsRLe_ownEnv_all` asks `Fin` at every
+state of the discipline at the last call state instead. -/
 theorem IRun.iLiftsRLe_ownEnv {Pw : Nat → Prop}
+    (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ' ∧ (HeapBacked σ → HeapBacked σ'))
+    (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
+    {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u)
+    (hev : ∀ e ∈ evs, (∃ t, e = .own t) ∨ ∃ V rd, e = .env V rd) {σ : RunState}
+    (hFin : ∀ τ : RunState, DisciplineP Q Pw hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At u →
+      RestartOK Q₀ hf G τ u → (σ.g.CallIdle → τ.g.CallIdle) → Fin τ u)
+    (hA : σ.At s) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK)
+    (hJ : RestartOK Q₀ hf G σ s)
+    (hidle : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → σ.g.CallIdle) :
+    ILiftsR A Ψ Q₀ Q Pw hf R G Fin σ s evs := by
+  have hC := CallGlobal.of_atP hd hl ht hA hJ.ranges
+  refine IRun.iLiftsRLe (fun _ _ _ _ h => (hR _ _ _ _ h).1) hQ₀ h hA hd hl ht hidle
+    (fun _ _ _ => hJ.liftAtLe hd hl hA htop) (fun _ b hb => ?_)
+    (IRun.iRestartsRLe_ownEnv hR hQ₀ htop h hev hFin hA hd hl ht hJ)
+  have hp : b ∈ σ.g.V.pending := by rw [hA.view]; exact hC.raw_pending b hb
+  obtain ⟨hn, hok, -⟩ := hl.2.2.1 b hp
+  exact AddrProfile.packable_of_le htop hn hok.rangeOK
+
+/-- `IRun.iLiftsRLe_ownEnv` with `Fin` at every state of the discipline,
+laid out, with well-formed tokens, at the last call state. -/
+theorem IRun.iLiftsRLe_ownEnv_all {Pw : Nat → Prop}
     (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ' ∧ (HeapBacked σ → HeapBacked σ'))
     (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
     {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u)
@@ -371,14 +436,8 @@ theorem IRun.iLiftsRLe_ownEnv {Pw : Nat → Prop}
     {σ : RunState} (hA : σ.At s) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK)
     (hJ : RestartOK Q₀ hf G σ s)
     (hidle : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → σ.g.CallIdle) :
-    ILiftsR A Ψ Q₀ Q Pw hf R G Fin σ s evs := by
-  have hC := CallGlobal.of_atP hd hl ht hA hJ.ranges
-  refine IRun.iLiftsRLe (fun _ _ _ _ h => (hR _ _ _ _ h).1) hQ₀ h hA hd hl ht hidle
-    (fun _ _ _ => hJ.liftAtLe hd hl hA htop) (fun _ b hb => ?_)
-    (IRun.iRestartsRLe_ownEnv hR hQ₀ htop h hFin hev hA hd hl ht hJ)
-  have hp : b ∈ σ.g.V.pending := by rw [hA.view]; exact hC.raw_pending b hb
-  obtain ⟨hn, hok, -⟩ := hl.2.2.1 b hp
-  exact AddrProfile.packable_of_le htop hn hok.rangeOK
+    ILiftsR A Ψ Q₀ Q Pw hf R G Fin σ s evs :=
+  IRun.iLiftsRLe_ownEnv hR hQ₀ htop h hev (fun τ hd hl ht hA _ _ => hFin τ hd hl ht hA) hA hd hl ht hJ hidle
 
 end Restart
 

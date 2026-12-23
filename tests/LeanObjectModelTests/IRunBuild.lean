@@ -595,14 +595,14 @@ reads after the close at `-3`, at most 0. -/
 theorem restartsLe (E : RuntimeEnv A) :
     IRestartsRLe A [] QK QK (fun _ => False) hfK (OtherStepB A [] QK hfK) GK (fun _ _ => True) σ₂ sK
       evsK :=
-  IRun.iRestartsRLe_ownEnv hRB (fun _ h => h) (by decide) (runK E) (fun _ _ _ _ _ => trivial) hevK
+  IRun.iRestartsRLe_ownEnv hRB (fun _ h => h) (by decide) (runK E) hevK (fun _ _ _ _ _ _ _ => trivial)
     at₂ disc₂ laid₂ (toks _ rfl rfl rfl) restartOK₂
 
 /-- **The run lifts** (`IRun.iLiftsRLe_ownEnv`), its restart not at
 `IRestartsP` (`not_restarts`). -/
 theorem lifts (E : RuntimeEnv A) :
     ILiftsR A [] QK QK (fun _ => False) hfK (OtherStepB A [] QK hfK) GK (fun _ _ => True) σ₂ sK evsK :=
-  IRun.iLiftsRLe_ownEnv hRB (fun _ h => h) (by decide) (runK E) hevK (fun _ _ _ _ _ => trivial)
+  IRun.iLiftsRLe_ownEnv_all hRB (fun _ h => h) (by decide) (runK E) hevK (fun _ _ _ _ _ => trivial)
     at₂ disc₂ laid₂ (toks _ rfl rfl rfl) restartOK₂ (fun _ => GState.callIdle_nil rfl)
 
 /-! ## Another thread's `Ref.set` of a reference to `w` into `x` (`-2`)
@@ -851,12 +851,23 @@ theorem pbSet : OtherStepB A [] QK hfK cR pR σR σ₀ :=
 theorem restartsLeR (E : RuntimeEnv A) :
     IRestartsRLe A [] QK QK (fun _ => False) hfK (OtherStepB A [] QK hfK) GK (fun _ _ => True) σR sR
       evsR :=
-  IRun.iRestartsRLe_ownEnv hRB (fun _ h => h) (by decide) (runR E) (fun _ _ _ _ _ => trivial) hevR
+  IRun.iRestartsRLe_ownEnv hRB (fun _ h => h) (by decide) (runR E) hevR (fun _ _ _ _ _ _ _ => trivial)
     atR disc_R laidR (toks _ rfl rfl rfl) restartOKR
 
 theorem liftsR (E : RuntimeEnv A) :
     ILiftsR A [] QK QK (fun _ => False) hfK (OtherStepB A [] QK hfK) GK (fun _ _ => True) σR sR evsR :=
-  IRun.iLiftsRLe_ownEnv hRB (fun _ h => h) (by decide) (runR E) hevR (fun _ _ _ _ _ => trivial)
+  IRun.iLiftsRLe_ownEnv_all hRB (fun _ h => h) (by decide) (runR E) hevR (fun _ _ _ _ _ => trivial)
+    atR disc_R laidR (toks _ rfl rfl rfl) restartOKR (fun _ => GState.callIdle_nil rfl)
+
+/-- **The end is reached idle** (`IRun.iLiftsRLe_ownEnv`, its `Fin` a
+callback on the states the run reaches): from the idle `σR`, every state
+the run reaches at its end is idle, which `Fin` at every state of the
+discipline there would not give. -/
+theorem liftsR_idle (E : RuntimeEnv A) :
+    ILiftsR A [] QK QK (fun _ => False) hfK (OtherStepB A [] QK hfK) GK (fun τ _ => τ.g.CallIdle) σR sR
+      evsR :=
+  IRun.iLiftsRLe_ownEnv hRB (fun _ h => h) (by decide) (runR E) hevR
+    (fun _ _ _ _ _ _ hi => hi (GState.callIdle_nil rfl))
     atR disc_R laidR (toks _ rfl rfl rfl) restartOKR (fun _ => GState.callIdle_nil rfl)
 
 end LeanObjectModelTests.IRunBuild

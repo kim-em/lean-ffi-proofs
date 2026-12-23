@@ -1932,8 +1932,12 @@ and its exit are on main.
     count 0, every count in range, and every object at a nonzero count
     allocator-backed (`RestartOK`, its `backed` field `HeapBacked` at
     the run's entry). They also ask `Q₀ ⊆ Q`, an address profile no
-    wider than `2 ^ 48` (`A.top ≤ 2 ^ 48`), `Fin` at every state of the
-    discipline at the run's last call state, an `R` each of whose steps
+    wider than `2 ^ 48` (`A.top ≤ 2 ^ 48`), `Fin` at every state the
+    run reaches at its last call state (a callback given the discipline,
+    the layout, the tokens, `RestartOK` there, and that state idle if
+    the first is; `IRun.iRestartsRLe_ownEnv_all` and
+    `IRun.iLiftsRLe_ownEnv_all` ask `Fin` at every state of the
+    discipline there instead), an `R` each of whose steps
     is an `OtherStepP` one keeping `HeapBacked` (at `OtherStepPB`,
     `OtherStepPB.heapBacked`), and, for the lift when the run has an
     operation of the call's, the run's first state `CallIdle`.
