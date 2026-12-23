@@ -2406,7 +2406,22 @@ and its exit are on main.
     `ThunkForceShared.mixedRunApplyDisjoint` (RESULTPRIV-SPLIT) take
     that disjointness alone as the application's continuation, beside
     the `…Private` forms, kept (tested: `MarkPrivate.lean`'s winner
-    forcing, `OwnForceMixedOutcome.lean`'s mixed path). In
+    forcing, `OwnForceMixedOutcome.lean`'s mixed path). The guard on
+    the continuation, `ResultPrivate` asked only at the outcome `happ`
+    selects, is needed (GUARD2-TEST, realized: `OutcomeGuard.lean`; an
+    earlier sketch that no legal code could reach a non-private outcome
+    missed declared globals): a closure whose code declares a caller's
+    unshared constructor `Y` a global, its one field an unshared object
+    of `Q₀`, has two legal executions, one returning `lean_box(0)`, one
+    retaining and returning `Y`; the unguarded continuation's `ApplyDom`
+    is refuted through `ApplyAux.nestRun` at the second outcome, whose
+    `MarkSet` meets `Q`, and the guarded one holds. `ApplyDomP`'s `.exact`
+    case asks `ILiftsAtP`, i.e. `ILiftsP`, whose `.own` case asks
+    `LiftStepOK` alone, with no counterpart of `LiftEntry`'s or
+    `LiftAt`'s `protect` (every object of `Q₀` the entry reads
+    persistent); the sequential route (`CodeLiftsAt`, through
+    `LiftEntry`) and `IRun.iLifts` (through `LiftAt`) exclude the second
+    execution, a direct `ILiftsP` proof admits it. In
     `ownRunPrivate` and `mixedRunApplyPrivate`, what the store publishes
     is never stated as a premise (no `Publishable`; `ownRun` and
     `mixedRunApply`, kept, still take it within `hmark`): what

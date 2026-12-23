@@ -80,6 +80,7 @@ import LeanObjectModelTests.StaleInc
 import LeanObjectModelTests.CheckedLand
 import LeanObjectModelTests.SharedClosed
 import LeanObjectModelTests.OwnForceSharedMore
+import LeanObjectModelTests.OutcomeGuard
 import LeanObjectModelTests.OwnForceSharedMixed
 import LeanObjectModelTests.OwnForceMixedOutcome
 import LeanObjectModelTests.OwnForceField
