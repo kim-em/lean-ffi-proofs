@@ -86,6 +86,7 @@ import LeanObjectModelTests.GetWindow
 import LeanObjectModelTests.GetSplit
 import LeanObjectModelTests.StaleInc
 import LeanObjectModelTests.CheckedLand
+import LeanObjectModelTests.SplitRuns
 import LeanObjectModelTests.SharedClosed
 import LeanObjectModelTests.OwnForceSharedMore
 import LeanObjectModelTests.OutcomeGuard

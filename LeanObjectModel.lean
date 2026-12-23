@@ -58,6 +58,10 @@ public import LeanObjectModel.OwnershipGlobal
 public import LeanObjectModel.RelySkips
 public import LeanObjectModel.StaleInc
 public import LeanObjectModel.CheckedLand
+public import LeanObjectModel.EnvStepX
+public import LeanObjectModel.OtherStepT
+public import LeanObjectModel.OwnStepS
+public import LeanObjectModel.GRunS
 public import LeanObjectModel.RelySteps
 public import LeanObjectModel.PendingEdge
 public import LeanObjectModel.MarkSplitRun
