@@ -593,8 +593,11 @@ slot's old word `v` and new word `v'` (io.cpp:1557-1612, v4.38.0-rc1):
   not this effect. On the atomic path, `v = 0` is the put's **empty-slot
   precondition** (REFST-PUTFULL-MT), the caller's: the runtime asserts it
   (io.cpp:1576-1585, `lean_assert(old == nullptr)`; unchecked in a release
-  build, which would leak the displaced word), and compiled `Ref.put`
-  meets it by the protocol. The single-threaded put decrements the old word before its store
+  build, which would leak the displaced word). A call following the
+  `Ref.take`/`Ref.put` protocol meets it; `Ref.put` is `unsafe` and leaves
+  the protocol to its caller (Init/System/ST.lean), so a compiled call
+  outside the protocol, like a foreign one, must meet it too. The
+  single-threaded put decrements the old word before its store
   (io.cpp:1587-1591); the adapter projects it as three events (REFST-PUTFULL):
   a take of the old word (to null), the call's drop of it (`CallStep.drop`),
   and a put into the null slot. An old word that is a scalar carries no
@@ -606,9 +609,9 @@ slot's old word `v` and new word `v'` (io.cpp:1557-1612, v4.38.0-rc1):
   nothing reading its slot until the store (the path is single-threaded,
   and a drop runs no mark), the drop non-reentrant (`DropPre`'s
   domain, whose deletion runs no finalizer), and the old word reaching no
-  task (`TaskFree`, which `CallStep.drop` asks: a put whose old word
-  reaches a task, even one its decrement leaves alive, is outside the
-  projection).
+  task at a tracked count (`TaskFree`, which `CallStep.drop` asks: a put
+  whose old word reaches such a task, even one its decrement leaves alive,
+  is outside the projection).
 The words are checked locally, at the slot: a slot is null after a take,
 or while another thread's `lean_st_ref_get` holds its word out (its
 window); a put into such a slot meets these words, and it is the lift

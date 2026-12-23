@@ -1962,9 +1962,10 @@ and its exit are on main.
     sequential run with the call's own ref exchanges keeps the global
     invariant (`IRun.callGlobalX`, each exchange's ledger condition the ref
     off the deletion list with no entry from it, `EventLedgerOK`, and no
-    skip recorded, `EventSkips`), `CallReads` when each exchange keeps every
-    ledger target kept (`IRun.callGlobal_readsX`, `RefSwapKeepsKept`), the
-    untracked counts (`IRun.keepsUntrackedX`, `CallFresh`), the layout
+    skip recorded, `EventSkips`), `CallReads` when each exchange keeps kept each
+    tracked target of a ledger entry discounting no edge
+    (`IRun.callGlobal_readsX`, `RefSwapKeepsKept`), objects at untracked
+    counts at untracked ones (`IRun.keepsUntrackedX`, `CallFresh`), the layout
     (`IRun.readsLaidX`), and the frames when no exchanged ref is the
     caller's (`IRun.seqSummaryX`, `IRun.globalFrameX`). Three of these
     premises (`RefSwapKeepsKept` and the two frame exclusions) are each

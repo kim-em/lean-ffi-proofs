@@ -376,7 +376,9 @@ word, then stores the new one (io.cpp:1587-1591). That order is outside
 projects it as a take of the old word, the call's drop of it, and the put
 into the now null slot. The projection is exact when the receiver is
 single-threaded and live, its slot unread between the decrement and the
-store, and the drop non-reentrant (no finalizer reaches the ref). Here the
+store, the drop non-reentrant (no finalizer reaches the ref), and the old
+word reaching no task at a tracked count (`TaskFree`, which `CallStep.drop`
+asks). Here the
 old word is an object `w` at count 1, reached only through the slot, so
 the drop frees it. The call ends with the effect of `lean_st_ref_put`: `w`
 freed, the slot holding `v`, the call's reference to `v` given up. -/
