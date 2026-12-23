@@ -182,8 +182,8 @@ example {E : RuntimeEnv A} : ∃ reqs V rd, ∃ c p τ,
       [.mark 0x40 reqs τ.g.V τ.g.rd] :=
     hI.iLifts (fun _ h => h.elim) xs_at_cs xdisc xlaid xtoks (fun _ => xidle)
       (fun _ _ h => nomatch h) (fun h => absurd h hno)
-      fun τ' _ hV _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), by
-        show τ'.g.V.heap 0x40 = _; rw [hV]; exact hτ⟩
+      ⟨.inr fun _ _ _ _ h => h, fun τ' _ hV _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), by
+        show τ'.g.V.heap 0x40 = _; rw [hV]; exact hτ⟩⟩
   have hE : IEnvSteps A [] xQ₀ xQ xhf xs xcs [.mark 0x40 reqs τ.g.V τ.g.rd] :=
     ⟨τ, hS, rfl, rfl, fun _ _ _ => trivial⟩
   obtain ⟨c, p, τ', hrun, hA, hfin⟩ :=

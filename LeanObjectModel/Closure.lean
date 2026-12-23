@@ -642,7 +642,9 @@ def CodeSpec.Legal (E : RuntimeEnv A) (spec : CodeSpec) (args : List Nat) (V : A
 sequential execution (`Exec`, what `lean_apply_n` and the contracts
 read through `Post`, observed as events with no other thread's) is one
 among other threads (`ExecI` lists the same observation, not merely
-some execution with the same outcome), and every such
+some execution with the same outcome) and observed as a sequential one
+(`ICallObs.Seq`, at the entry: its marks returning as `lean_mark_mt`
+does alone, as `Legal`'s `SCallPost` asks), and every such
 execution is observed as a run of the operation rules among other
 threads' changes to its outcome (`ICallPost`), its own allocation
 attempts (the observation's, `ICallObs.demand`: its operations' granted
@@ -654,7 +656,8 @@ Lean allocator's blocks). Which changes the other threads make is
 the rely's (`OtherStep`), asked where the run is lifted (`ILifts`). -/
 def CodeSpec.LegalI (E : RuntimeEnv A) (spec : CodeSpec) (args : List Nat) (V : AllocView)
     (rd : ByteReader) : Prop :=
-  (∀ io out, spec.Exec args V rd io out → spec.ExecI args V rd io out) ∧
+  (∀ io out, spec.Exec args V rd io out →
+    spec.ExecI args V rd io out ∧ io.Seq (CallState.entry args V rd)) ∧
   ∀ io out, spec.ExecI args V rd io out →
     ICallPost E spec.globals spec.policy args V rd io out ∧
       io.demand (CallState.entry args V rd) ≤ spec.bound args V.heap
@@ -669,7 +672,7 @@ among other threads. -/
 theorem CodeSpec.LegalI.postI {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat}
     {V : AllocView} {rd : ByteReader} {out : Outcome (Nat × AllocView × ByteReader)}
     (h : spec.LegalI E args V rd) (hp : spec.Post args V rd out) : spec.PostI args V rd out :=
-  let ⟨io, hx⟩ := hp; ⟨io, h.1 io out hx⟩
+  let ⟨io, hx⟩ := hp; ⟨io, (h.1 io out hx).1⟩
 
 /-- `spec`'s executions among other threads are its sequential ones
 (`ExecI`'s default). -/
@@ -680,7 +683,7 @@ def CodeSpec.SeqI (spec : CodeSpec) : Prop :=
 other thread's event. -/
 theorem CodeSpec.Legal.legalI {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView}
     {rd : ByteReader} (hS : spec.SeqI) (h : spec.Legal E args V rd) : spec.LegalI E args V rd :=
-  ⟨fun _ _ hx => (hS _ _ _ _ _).mpr hx, fun io out hx =>
+  ⟨fun io out hx => ⟨(hS _ _ _ _ _).mpr hx, (h io out hx).1.2⟩, fun io out hx =>
     let ⟨h1, h2⟩ := h io out ((hS _ _ _ _ _).mp hx); ⟨h1.1, h2⟩⟩
 
 /-- With the default executions among other threads, their outcomes are
@@ -867,15 +870,21 @@ has one free gap of `B` bytes, after the events so far of every
 sequential execution from `s` (`IRun` under the code's globals `G`, its
 events sequential, `CallEvent.Seq`: a prefix, aborting ones' included)
 whose states are reachable under `M`, `M` refuses no positive request
-that, with the run's earlier grants, totals at most `B` bytes. A mark
-grants no Lean block, so its states add no grant; its worklist requests
-are `new[]`'s, not `M`'s, and not promised here: a refused one ends the
-call in a failed mark (SPILLSERVE). -/
+that, with the run's earlier requests (`CallEvent.requests`: its
+operations' grants and its marks' worklist growth requests, as
+`ICallObs.demand` counts them), totals at most `B` bytes. A mark
+grants no Lean block, so its states add no grant, but its worklist
+requests share the bound (`CodeSpec.Legal`'s `demand`), so they count
+against `M`'s promise too: a request the bound covers only with the
+marks' requests left out is not promised (a weaker premise than counting
+the grants alone, `CallEvent.Seq.grants_sublist`). The worklist requests
+themselves are `new[]`'s, not `M`'s, and not promised here: a refused
+one ends the call in a failed mark (SPILLSERVE). -/
 def AllocServesE (A : AddrProfile) (s : CallState) (G : Nat → Prop) (B : Nat) (M : AllocRel) :
     Prop :=
   s.view.Room A B → ∀ evs n, (∃ t, IRun (.anyRoom A) G s evs t ∧ CallEvent.Seq s evs) →
     M.Reaches s [] (CallEvent.states s evs) → 0 < n →
-    ((((s.grants (CallEvent.states s evs)).map (·.2)) ++ [n]).map align8).sum ≤ B →
+    ((CallEvent.requests s evs ++ [n]).map align8).sum ≤ B →
     ¬ M (CallEvent.states s evs) n none
 
 /-- The observation as events from the entry state `s` follows the
@@ -905,8 +914,8 @@ theorem AllocServesE.allocServes {s : CallState} {G : Nat → Prop} {B : Nat} {M
   intro hroom tr n ⟨t, ht⟩ hR hn hle
   have hst : CallEvent.states s (tr.map .own) = tr := CallEvent.states_own s tr
   have hR' : M.Reaches s [] (CallEvent.states s (tr.map .own)) := by rw [hst]; exact hR
-  have hle' : ((((s.grants (CallEvent.states s (tr.map .own))).map (·.2)) ++ [n]).map align8).sum ≤ B := by
-    rw [hst]; exact hle
+  have hle' : ((CallEvent.requests s (tr.map .own) ++ [n]).map align8).sum ≤ B := by
+    rw [CallEvent.requests_own]; exact hle
   have := h hroom (tr.map .own) n ⟨t, ht.iRun, CallEvent.seq_own s tr⟩ hR' hn hle'
   rwa [hst] at this
 
@@ -1012,16 +1021,19 @@ theorem CallObs.oom_le_demand {obs : CallObs} {s : CallState} {n : Nat}
     List.sum_cons, List.sum_nil, align8]
   omega
 
-/-- An ordinary resource failure's request, with the operations' grants
-before it, is within the demand of a sequential observation: its marks'
-requests count besides. -/
-theorem ICallObs.grants_oom_le_demand {io : ICallObs} {s : CallState} {n : Nat}
-    (hs : CallEvent.Seq s io.events) (h : io.ending = some (.ordinary (.outOfMemory n))) :
-    ((((s.grants (CallEvent.states s io.events)).map (·.2)) ++ [n]).map align8).sum ≤
-      io.demand s := by
-  simp only [ICallObs.demand, ICallObs.requests, h, Option.map_some, Option.getD_some,
-    ICallEnd.request, CallEnd.request]
-  exact sum_le_of_sublist ((hs.grants_sublist.append (List.Sublist.refl [n])).map align8)
+/-- **`AllocServesE` is weaker than its form counting the operations'
+grants alone** (S2, D1): a request within the bound with the run's
+earlier requests, its marks' worklist requests included, is within it
+with its grants alone (`CallEvent.Seq.grants_sublist`), so an allocator
+that serves the latter serves the former. -/
+theorem AllocServesE.of_grants {s : CallState} {G : Nat → Prop} {B : Nat} {M : AllocRel}
+    (h : s.view.Room A B → ∀ evs n, (∃ t, IRun (.anyRoom A) G s evs t ∧ CallEvent.Seq s evs) →
+      M.Reaches s [] (CallEvent.states s evs) → 0 < n →
+      ((((s.grants (CallEvent.states s evs)).map (·.2)) ++ [n]).map align8).sum ≤ B →
+      ¬ M (CallEvent.states s evs) n none) :
+    AllocServesE A s G B M := fun hroom evs n hrun hR hn hle =>
+  h hroom evs n hrun hR hn (Nat.le_trans (sum_le_of_sublist
+    (((Exists.choose_spec hrun).2.grants_sublist.append (List.Sublist.refl [n])).map align8)) hle)
 
 /-- An end with a positive request makes the demand at least a word. -/
 theorem ICallObs.le_demand_of_request {io : ICallObs} {s : CallState} {e : ICallEnd} {n : Nat}
@@ -1064,8 +1076,11 @@ theorem CodeSpec.returns_events {E : RuntimeEnv A} {spec : CodeSpec} {args : Lis
       obtain ⟨n, rfl⟩ := hae
       have hpos := (hpost.1.requests_ok.2 n he).1
       obtain ⟨t, hrun, -⟩ := hpost.1
-      exact (hA hroom _ n ⟨t, hrun.anyRoom, hpost.2.1⟩ hF.1 hpos
-        (Nat.le_trans (ICallObs.grants_oom_le_demand hpost.2.1 he) hd) (hF.2 n he)).elim
+      have hdm : ((CallEvent.requests (CallState.entry args V rd) io.events ++ [n]).map align8).sum =
+          io.demand (CallState.entry args V rd) := by
+        simp only [ICallObs.demand, ICallObs.requests, he, Option.map_some, Option.getD_some,
+          ICallEnd.request, CallEnd.request]
+      exact (hA hroom _ n ⟨t, hrun.anyRoom, hpost.2.1⟩ hF.1 hpos (hdm ▸ hd) (hF.2 n he)).elim
 
 /-- **The return guarantee for an observation of operations**
 (`CodeSpec.returns_events` at `obs.toI`): an execution with no mark returns,

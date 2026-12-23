@@ -6,6 +6,7 @@ module
 
 public import LeanObjectModel.OwnNest
 public import LeanObjectModel.CallLiftI
+public import LeanObjectModel.CallLiftSeq
 
 /-!
 # Applications through a closure as one caller run (milestone 5)
@@ -723,7 +724,11 @@ out, with well-formed tokens, no marking of its own in progress
 (`GState.CallIdle`), holding the arguments' references and no storage
 token (`CodeRunsAt`'s entry): where the code's precondition
 holds, the code is legal there under the environment `E`
-(`CodeSpec.Legal`), and for each execution it returns from, the entry
+(`CodeSpec.Legal`), and each execution it returns from is observed as
+operations alone (`CallObs.toI`: a code whose execution there marks or
+exchanges a ref does not meet `CodeLiftsAt`, whose clauses read the
+operations' states; its contract among other threads is `ILiftsAt`,
+met directly, `CodeLiftsAtP.iff`), at which the entry
 meets the lift's conditions (`LiftEntry`, asked only when the observed
 run has an operation: the ledger premise, the storage of what the code
 reads, its globals rooted, no object of `Q₀` (the objects the code's
@@ -740,10 +745,55 @@ def CodeLiftsAtP (A : AddrProfile) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat)
     (P : Nat → RunState → Prop) : Prop :=
   DisciplineP Q Pw hf κ → κ.Laid A hf → κ.g.TokensOK → κ.g.CallIdle → κ.g.V = V → κ.g.rd = rd →
     κ.mine = argRefs xs → (∀ b, ¬ κ.mineTok b) → spec.Pre xs V rd → spec.Legal E xs V rd ∧
-    ∀ obs g V₂ rd₂, spec.Exec xs V rd obs (.ok (g, V₂, rd₂)) →
+    ∀ io g V₂ rd₂, spec.Exec xs V rd io (.ok (g, V₂, rd₂)) → ∃ obs : CallObs, io = obs.toI ∧
       (obs.states ≠ [] → LiftEntry A Q₀ hf spec.globals κ xs) ∧
       ∀ K, TraceSkips (CallState.entry xs V rd) obs.states K →
         P g (κ.lift K ⟨V₂, rd₂, resultRefs g, [], []⟩)
+
+/-- A sequential observation of operations alone is determined by its
+events and end (`CallObs.toI` is injective). -/
+theorem CallObs.toI_injective {obs obs' : CallObs} (h : obs.toI = obs'.toI) : obs = obs' := by
+  obtain ⟨st, e⟩ := obs
+  obtain ⟨st', e'⟩ := obs'
+  simp only [CallObs.toI, ICallObs.mk.injEq] at h
+  obtain ⟨h1, h2⟩ := h
+  have h1' : st = st' := (List.map_inj_right (fun _ _ h => by cases h; rfl)).mp h1
+  have h2' : e = e' := by
+    cases e <;> cases e' <;> simp only [Option.map_none, Option.map_some, reduceCtorEq,
+      Option.some.injEq, ICallEnd.ordinary.injEq] at h2 ⊢ <;> first | rfl | exact h2
+  subst h1' h2'; rfl
+
+/-- **`CodeLiftsAtP` is its pre-S2 meaning plus operations alone at the
+entry** (S2, L1): each successful execution is observed as operations
+alone (`CallObs.toI`, so a code whose execution marks or exchanges a ref
+does not meet it there, rather than meeting it vacuously), and the
+pre-S2 clauses, over the operations' observations `obs` (the old
+`CodeSpec.Exec` over `CallObs`, embedded as `Exec · obs.toI`), as they
+were. -/
+theorem CodeLiftsAtP.iff {Q₀ Q Pw : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
+    {κ : RunState} {spec : CodeSpec} {xs : List Nat} {V : AllocView} {rd : ByteReader}
+    {P : Nat → RunState → Prop} :
+    CodeLiftsAtP A Q₀ Q Pw hf E κ spec xs V rd P ↔
+      (DisciplineP Q Pw hf κ → κ.Laid A hf → κ.g.TokensOK → κ.g.CallIdle → κ.g.V = V →
+        κ.g.rd = rd → κ.mine = argRefs xs → (∀ b, ¬ κ.mineTok b) → spec.Pre xs V rd →
+        spec.Legal E xs V rd ∧
+        (∀ io g V₂ rd₂, spec.Exec xs V rd io (.ok (g, V₂, rd₂)) → ∃ obs : CallObs, io = obs.toI) ∧
+        ∀ (obs : CallObs) g V₂ rd₂, spec.Exec xs V rd obs.toI (.ok (g, V₂, rd₂)) →
+          (obs.states ≠ [] → LiftEntry A Q₀ hf spec.globals κ xs) ∧
+          ∀ K, TraceSkips (CallState.entry xs V rd) obs.states K →
+            P g (κ.lift K ⟨V₂, rd₂, resultRefs g, [], []⟩)) := by
+  constructor
+  · intro h hd hl ht hi hV hrd hm hmt hpre
+    obtain ⟨hleg, hall⟩ := h hd hl ht hi hV hrd hm hmt hpre
+    refine ⟨hleg, fun io g V₂ rd₂ hx => (hall io g V₂ rd₂ hx).imp fun _ h => h.1,
+      fun obs g V₂ rd₂ hx => ?_⟩
+    obtain ⟨obs', he, h⟩ := hall _ g V₂ rd₂ hx
+    rw [CallObs.toI_injective he]; exact h
+  · intro h hd hl ht hi hV hrd hm hmt hpre
+    obtain ⟨hleg, hops, hall⟩ := h hd hl ht hi hV hrd hm hmt hpre
+    refine ⟨hleg, fun io g V₂ rd₂ hx => ?_⟩
+    obtain ⟨obs, rfl⟩ := hops io g V₂ rd₂ hx
+    exact ⟨obs, rfl, hall obs g V₂ rd₂ hx⟩
 
 /-- `CodeLiftsAtP` with no slot of an object of `Q` written by the other threads (`Pw = ⊥`). -/
 abbrev CodeLiftsAt (A : AddrProfile) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (E : RuntimeEnv A)
@@ -851,6 +901,37 @@ theorem ILiftsAt.codeRunIdle {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
   have := (hτ'.mineTok b).mp hb
   rw [hur, hus] at this; cases this
 
+/-- **The code's run, from its contract among other threads, at a
+sequential observation, with no other threads' step** (S2,
+`ILifts.traceSeq`, `ILifts.fin`): as `ILiftsAt.codeRunsAt` with
+`CodeRunsAt.run` there, the run built from the observation alone: each
+operation's own steps, and each mark the call's own walk alone
+(`MarkSegment.soloRun`), its `MarkSet` outside `Q₀` by `ILifts`' mark
+domain. A sequential execution is one among other threads observed as
+itself and sequential (`CodeSpec.LegalI`'s first clause). -/
+theorem ILiftsAt.codeRunSeq {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
+    {κ : RunState} {spec : CodeSpec} {xs : List Nat} {V : AllocView} {rd : ByteReader}
+    {P : Nat → RunState → Prop} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (h : ILiftsAt A Ψ Q₀ Q hf E κ spec xs V rd P) (hd : Discipline Q hf κ) (hl : κ.Laid A hf)
+    (ht : κ.g.TokensOK) (hidle : κ.g.CallIdle) (hV : κ.g.V = V) (hrd : κ.g.rd = rd)
+    (hm : κ.mine = argRefs xs) (hmt : ∀ b, ¬ κ.mineTok b) (hpre : spec.Pre xs V rd)
+    (io : ICallObs) (g : Nat) (V₂ : AllocView) (rd₂ : ByteReader)
+    (hex : spec.ExecI xs V rd io (.ok (g, V₂, rd₂))) (hseq : io.Seq (CallState.entry xs V rd)) :
+    ∃ c p t, GRun (OwnStepM A Ψ Q₀ Q hf) (fun _ _ _ _ => False) c p κ t ∧
+      t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ (∀ b, ¬ t.mineTok b) ∧
+      t.g.CallIdle ∧ P g t := by
+  obtain ⟨hleg, hrest⟩ := h hd hl ht hidle hV hrd hm hmt hpre
+  obtain ⟨⟨-, -, u, hrun, huV, hurd, huh, hur, hus⟩, -⟩ := hleg.2 io _ hex
+  have hI := hrest io g V₂ rd₂ hex
+  subst hV hrd
+  obtain ⟨τ, htr, c, p, hτ⟩ :=
+    ILifts.traceSeq hQ₀ hM hrun hseq.1 hI (RunState.at_entry hm hmt) hd hl ht
+  obtain ⟨hτ', hidle', hP⟩ := ILifts.fin hQ₀ hM hrun hI htr (RunState.at_entry hm hmt) hd hl ht
+  refine ⟨c, p, τ, hτ, hτ'.view.trans huV, hτ'.bytes.trans hurd, hτ'.mine.trans huh,
+    fun b hb => ?_, hidle', hP⟩
+  have := (hτ'.mineTok b).mp hb
+  rw [hur, hus] at this; cases this
+
 /-- **A sequential contract is one among other threads**, for a code no
 other thread interferes with (`CodeSpec.SeqI`): each execution among
 other threads a sequential one with no other thread's event, legal
@@ -863,9 +944,9 @@ theorem CodeLiftsAt.iLiftsAt {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
   intro hd hl ht hidle hV hrd hm hmt hpre
   obtain ⟨hleg, hrest⟩ := h hd hl ht hidle hV hrd hm hmt hpre
   refine ⟨hleg.legalI hS, fun io g V₂ rd₂ hex => ?_⟩
-  obtain ⟨obs, hex', rfl⟩ := (hS _ _ _ _ _).mp hex
-  obtain ⟨⟨-, -, u, hrun, huV, hurd, huh, hur, hus⟩, -⟩ := hleg obs _ hex'
-  obtain ⟨hent, hP⟩ := hrest obs g V₂ rd₂ hex'
+  have hex' := (hS _ _ _ _ _).mp hex
+  obtain ⟨obs, rfl, hent, hP⟩ := hrest io g V₂ rd₂ hex'
+  obtain ⟨-, -, u, hrun, huV, hurd, huh, hur, hus⟩ := (hleg obs.toI _ hex').1.callPost
   subst hV hrd
   have hu : u = ⟨V₂, rd₂, resultRefs g, [], []⟩ := by
     obtain ⟨_, _, _, _, _⟩ := u; simp only at huV hurd huh hur hus; subst huV hurd huh hur hus; rfl
@@ -1028,7 +1109,7 @@ nested, `OverReturn`'s), followed by the application of the code's
 result to the rest, recursively. Its own steps are an idle call's, to idle states (`ApplyAux.nestRunIdle`): each phase's (`…Idle`) and each code's, lifted from its operations (`ILiftsAt.codeRunIdle`), so its call marks nothing. -/
 theorem ApplyAux.nestRunIdle {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
     {P : Nat → RunState → Prop}
-    (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x) :
+    (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x) (hops : CodeSpecs.OpsOnly S) :
     ∀ (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
       {rd' : ByteReader},
       ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')) →
@@ -1108,10 +1189,11 @@ theorem ApplyAux.nestRunIdle {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Cod
         ReleaseClosure.nestRunIdle (Ψ := Ψ) (A := A) σ hrel ho hd hQ₀ hM hl hidle hargs hex hsh
       have ht₁ := hr₁.ofIdle.tokensMut hd hQ₀ hM hl ht
       have hc := hcode spec hS V₁ rd₁ hrel s₁ hRE
-      obtain ⟨obs, hobs⟩ := hpost
+      obtain ⟨io, hio⟩ := hpost
+      obtain ⟨obs, rfl⟩ := hops _ spec hS _ _ _ _ _ hio
       obtain ⟨c', p', t, hcal, htV, htrd, htm, -, hti, hPt⟩ :=
         ILiftsAt.codeRunIdle hQ₀ (calleeHf_pos hM) hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h) hpre
-          obs.toI r V' rd' ((hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h) hpre).1.1 obs _ hobs)
+          obs.toI r V' rd' ((hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h) hpre).1.1 obs.toI _ hio).1
           rfl
       obtain ⟨-, hmres⟩ := hk₀ hcal.ofIdle
       have hrun := hk hcal
@@ -1134,10 +1216,11 @@ theorem ApplyAux.nestRunIdle {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Cod
         fun q => by have := hsub q; omega
       have htk := fun q => argRefs_take_drop args (ar - fixed.length) q
       have hc := hnext spec hS n V₀ rd₀ hoc s₁ hOE
-      obtain ⟨obs, hobs⟩ := hpost
+      obtain ⟨io, hio⟩ := hpost
+      obtain ⟨obs, rfl⟩ := hops _ spec hS _ _ _ _ _ hio
       obtain ⟨c', p', t, hcal, htV, htrd, htm, -, hti, hP, hcont⟩ :=
         ILiftsAt.codeRunIdle hQ₀ (calleeHf_pos hM) hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h)
-          hpre obs.toI g V₂ rd₂ ((hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h) hpre).1.1 obs _ hobs)
+          hpre obs.toI g V₂ rd₂ ((hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h) hpre).1.1 obs.toI _ hio).1
           rfl
       have hret' : OverReturn rf f hdr n rd₀ t.g.V t.g.rd V₃ rd₃ := by rw [htV, htrd]; exact hret
       obtain ⟨σ₃, hOX, h3V, h3rd, h3hf, h3idle, h3m, hA₃⟩ := hk hcal hti hret' hP
@@ -1149,7 +1232,7 @@ theorem ApplyAux.nestRunIdle {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Cod
           σ.mine q + resultRefs g q := fun q => by
         have := hargs q; have := htk q; have := hsub q; have := hle₁ q
         rw [h3m]; simp only [RunState.resume, htm, hm, argRefs_append]; omega
-      obtain ⟨c₄, p₄, u, hrun₄, huV, hurd, hum, huhf, hui, hPu⟩ := ApplyAux.nestRunIdle hQ₀ hM fuel σ₃
+      obtain ⟨c₄, p₄, u, hrun₄, huV, hurd, hum, huhf, hui, hPu⟩ := ApplyAux.nestRunIdle hQ₀ hM hops fuel σ₃
         (by rw [h3V, h3rd]; exact hrec)
         (hcont V₃ rd₃ hret' σ₃ hOX) hd₃ hl₃ ht₃ h3idle
         fun q => by
@@ -1165,7 +1248,13 @@ theorem ApplyAux.nestRunIdle {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Cod
       rw [argRefs_cons_result] at hu
       rw [argRefs_cons_obj hfs]; omega
 
-/-- `ApplyAux.nestRunIdle` without the idle states. -/
+/-- **`lean_apply_n(f, args)` as one caller run, its codes' marks
+included** (S2): `ApplyAux.nestRunIdle`'s run without the idle states
+and with no premise on the codes' observations, each code's run built
+from its sequential execution (`ILiftsAt.codeRunSeq`: its operations'
+own steps and its marks' walks alone, no other threads' step), the
+phases' as `ApplyAux.nestRunIdle`'s (`…Idle`, its idle states
+dropped). -/
 theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
     {P : Nat → RunState → Prop}
     (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x) :
@@ -1180,10 +1269,131 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
             ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Ψ Q hf) c p σ u ∧
         u.g.V = V' ∧ u.g.rd = rd' ∧
         (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
-        u.g.CallIdle ∧ P r u :=
-  fun fuel σ _ _ _ _ _ h hdom hd hl ht hidle hw =>
-    let ⟨c, p, u, hr, hrest⟩ := ApplyAux.nestRunIdle (Ψ := Ψ) hQ₀ hM fuel σ h hdom hd hl ht hidle hw
-    ⟨c, p, u, hr.mono (fun _ _ _ _ h => ⟨h.1.1, h.2⟩) (fun _ _ _ _ h => h), hrest⟩
+        u.g.CallIdle ∧ P r u
+  | 0, _, _, _, _, _, _, h, _, _, _, _, _, _ => h.elim
+  | fuel + 1, σ, f, args, r, V', rd', h, hdom, hd, hl, ht, hidle, hw => by
+    by_cases hfs : IsScalar f
+    · simp only [ApplyAux, hfs, ↓reduceIte] at h
+      simp only [ApplyDom, ApplyDomP, hfs, ↓reduceIte] at hdom
+      obtain ⟨rfl, hdec⟩ := h
+      obtain ⟨hdom, hPd⟩ := hdom
+      obtain ⟨c, u, hr, hV, hrd, hm, hmt, hh, hui, hhe, hK, hD, hdl, hra, hrv, hmk, hpd⟩ :=
+        DecEach.ownRunIdle (Ψ := Ψ) (Q := Q₀) (env := OtherStep A Ψ Q hf)
+        σ hdec hdom (hd.mono hQ₀) hl hidle fun q => by rw [← argRefs_cons_scalar hfs]; exact hw q
+      have hrQ := (hr.anyMIdle (Qm := Q)).ofIdle
+      have hc := (hrQ.callMut hd hQ₀ hM).2.2.2.1
+      have hmeq : ∀ q, u.mine q + argRefs (r :: args) q = σ.mine q + resultRefs r q := fun q => by
+        rw [argRefs_cons_scalar hfs]; simp only [resultRefs, hfs, not_true_eq_false, and_false,
+          ↓reduceIte]; have := hm q; omega
+      refine ⟨c, _, u, ((hr.anyMIdle.aboveMIdle fun q => ?_).mono (fun _ _ _ _ h => ⟨h.1.1, h.2⟩)
+        (fun _ _ _ _ h => h)), hV, hrd, hmeq, hh, hui,
+        hPd _ _ hdec u ⟨(hrQ.callMut hd hQ₀ hM).1, hrQ.laidMut hd hQ₀ hM hl, hrQ.tokensMut hd hQ₀ hM hl ht,
+          hui, hV, hrd, hmeq, hh, fun q => ?_, hK, hD, hdl, hra, hrv, hmk, hpd, hmt⟩⟩
+      · have := hc q; have := hm q; rw [argRefs_cons_scalar hfs]; omega
+      · rw [argRefs_cons_scalar hfs]; simp only [resultRefs, hfs, not_true_eq_false, and_false,
+          ↓reduceIte]; have := hhe q; omega
+    simp only [ApplyAux, hfs, ↓reduceIte] at h
+    simp only [ApplyDom, ApplyDomP, hfs, ↓reduceIte] at hdom
+    obtain ⟨hdr, fn, ar, fixed, ho, h⟩ := h
+    have hD := hdom hdr fn ar fixed ho
+    have hargs : ∀ q, argRefs args q + single f q ≤ σ.mine q := fun q => by
+      rw [← argRefs_cons_obj hfs]; exact hw q
+    revert h hD
+    generalize applyCase fixed.length ar args.length = ac
+    intro h hD
+    cases ac with
+    | under =>
+      obtain ⟨hE, hrel, hPu⟩ := hD
+      have hfa := h
+      simp only [FixArgs] at hfa
+      obtain ⟨_, _, _, _, _, hfb, _⟩ := hfa
+      have hrs : ¬ IsScalar r := fun hs => by
+        have := hfb.2.2.1.2.1; unfold IsScalar at hs; omega
+      obtain ⟨_, _, _, _, _, K, mt, hKS, hmt, hrun⟩ := FixArgs.ownRunIdle (Ψ := Ψ) (Q := Q₀) (env := OtherStep A Ψ Q hf) σ h
+        (hE r V' rd' h) (hd.mono hQ₀) hl ht hidle hargs fun hdr' fn' ar' fixed' ho' => by
+          rw [ho] at ho'; cases ho'; exact hrel
+      have hrun' : GRun (fun c₀ p₀ u₀ u₁ => (OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧ u₀.g.CallIdle ∧
+          u₁.g.CallIdle) ∧ ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Ψ Q hf) _ _ σ _ :=
+        hrun.anyM_aboveIdle.above_mono (fun q => by rw [argRefs_cons_obj hfs]; omega)
+      have hrQ := hrun'.of_above.ofIdle
+      refine ⟨_, _, _, hrun'.mono (fun _ _ _ _ h => ⟨h.1.1, h.2⟩) (fun _ _ _ _ h => h), rfl, rfl, ?hm, rfl, hidle,
+        hPu r V' rd' h _ ⟨(hrQ.callMut hd hQ₀ hM).1, hrQ.laidMut hd hQ₀ hM hl, hrQ.tokensMut hd hQ₀ hM hl ht,
+          hidle, rfl, rfl, ?hm, rfl, fun q => ?_, ⟨K, hKS, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl,
+          funext fun b => propext ⟨fun h => ((hmt b).1 h).1, fun h => (hmt b).2 ⟨h, hd.tokens.2 b (.inl h)⟩⟩⟩⟩
+      · intro q
+        have := hargs q
+        rw [argRefs_cons_obj hfs]; simp only [resultRefs, hrs, not_false_eq_true, and_true]
+        by_cases e : q = r
+        · subst e; simp only [single_self, ↓reduceIte]; omega
+        · simp only [e, ↓reduceIte, single_ne e]; omega
+      · have := hargs q; have := hd.held_ge q
+        rw [argRefs_cons_obj hfs]; simp only [resultRefs, hrs, not_false_eq_true, and_true]
+        by_cases e : q = r
+        · subst e; simp only [single_self, ↓reduceIte]; omega
+        · simp only [e, ↓reduceIte, single_ne e]; omega
+    | exact =>
+      obtain ⟨spec, hS, V₁, rd₁, hrel, hpre, hpost⟩ := h
+      obtain ⟨⟨hex, hsh⟩, hcode⟩ := hD
+      obtain ⟨s₁, hRE, hV, hrd, hm, -, hhf, hidle₁, -, -, hr₁, hdc, hlc, hk⟩ :=
+        ReleaseClosure.nestRun (Ψ := Ψ) (A := A) σ hrel ho hd hQ₀ hM hl hidle hargs hex hsh
+      have ht₁ := hr₁.tokensMut hd hQ₀ hM hl ht
+      have hc := hcode spec hS V₁ rd₁ hrel s₁ hRE
+      obtain ⟨io, hio⟩ := hpost
+      obtain ⟨hioI, hseq⟩ := (hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h) hpre).1.1 io _ hio
+      obtain ⟨c', p', t, hcal, htV, htrd, htm, -, hti, hPt⟩ :=
+        ILiftsAt.codeRunSeq hQ₀ (calleeHf_pos hM) hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h) hpre
+          io r V' rd' hioI hseq
+      obtain ⟨hrun, hmres⟩ := hk (hcal.mono (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim)
+      refine ⟨_, _, _, hrun.above_mono (fun q => by rw [argRefs_cons_obj hfs]; omega), htV, htrd,
+        fun q => ?_, hhf, hti, hPt⟩
+      simp only [hmres, htm, argRefs_cons_obj hfs]; have := hargs q; omega
+    | over rf =>
+      obtain ⟨spec, hS, n, V₀, rd₀, hoc, hpre, hrest⟩ := h
+      obtain ⟨hQf, hex, hws, hdrop, hQf', hnext⟩ := hD
+      rcases hrest with ⟨-, e⟩ | ⟨g, V₂, rd₂, V₃, rd₃, hpost, hret, hrec⟩
+      · cases e
+      obtain ⟨s₁, hOE, hV, hrd, hm, -, -, hmk₁, hhf, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
+        OverCall.composeRun (Ψ := Ψ) (A := A) (k := ar - fixed.length) σ hoc ho hd hQ₀ hM hl ht hidle hargs hQf
+          hex hws hdrop hQf'
+      have hidle₁ : s₁.g.CallIdle := fun r hr => hidle r (by rw [← hmk₁]; exact hr)
+      have hsub : ∀ q, (if rf = true ∨ hdr.rc = 1 then single f q else 0) +
+          (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0) = single f q := fun q => by
+        cases rf <;> by_cases h1 : hdr.rc = 1 <;> simp [h1]
+      have hle₁ : ∀ q, (if rf = true ∨ hdr.rc = 1 then single f q else 0) ≤ single f q :=
+        fun q => by have := hsub q; omega
+      have htk := fun q => argRefs_take_drop args (ar - fixed.length) q
+      have hc := hnext spec hS n V₀ rd₀ hoc s₁ hOE
+      obtain ⟨io, hio⟩ := hpost
+      obtain ⟨hioI, hseq⟩ := (hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h) hpre).1.1 io _ hio
+      obtain ⟨c', p', t, hcal, htV, htrd, htm, -, hti, hP, hcont⟩ :=
+        ILiftsAt.codeRunSeq hQ₀ (calleeHf_pos hM) hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h)
+          hpre io g V₂ rd₂ hioI hseq
+      have hret' : OverReturn rf f hdr n rd₀ t.g.V t.g.rd V₃ rd₃ := by rw [htV, htrd]; exact hret
+      obtain ⟨σ₃, hOX, h3V, h3rd, h3hf, h3idle, h3m, hA₃⟩ :=
+        hk (hcal.mono (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim) hti hret' hP
+      have hrun₃ := hA₃.of_above
+      obtain ⟨hd₃, -⟩ := hrun₃.callMut hd hQ₀ hM
+      have hl₃ := hrun₃.laidMut hd hQ₀ hM hl
+      have ht₃ := hrun₃.tokensMut hd hQ₀ hM hl ht
+      have hm₃ : ∀ q, σ₃.mine q + single f q + argRefs (args.take (ar - fixed.length)) q =
+          σ.mine q + resultRefs g q := fun q => by
+        have := hargs q; have := htk q; have := hsub q; have := hle₁ q
+        rw [h3m]; simp only [RunState.resume, htm, hm, argRefs_append]; omega
+      obtain ⟨c₄, p₄, u, hrun₄, huV, hurd, hum, huhf, hui, hPu⟩ := ApplyAux.nestRun hQ₀ hM fuel σ₃
+        (by rw [h3V, h3rd]; exact hrec)
+        (hcont V₃ rd₃ hret' σ₃ hOX) hd₃ hl₃ ht₃ h3idle
+        fun q => by
+          rw [argRefs_cons_result]; have := hm₃ q; have := hargs q; have := htk q; omega
+      have hA : GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧
+          ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Ψ Q hf) _ _ σ u :=
+        (hA₃.above_mono fun q => by
+            rw [argRefs_cons_obj hfs]; have := htk q; omega).append
+          (hrun₄.above_mono fun q => by
+            rw [argRefs_cons_obj hfs, argRefs_cons_result]; have := hm₃ q; have := htk q; omega)
+      refine ⟨_, _, u, hA, huV, hurd, fun q => ?_, by rw [huhf, h3hf], hui, hPu⟩
+      have hu := hum q; have := hm₃ q; have := htk q
+      rw [argRefs_cons_result] at hu
+      rw [argRefs_cons_obj hfs]; omega
 
 /-- **`lean_apply_n(f, args)` lending the caller's objects for in-place
 updates** (`GRun.callMut`'s runs: the application's own steps protect
@@ -1225,7 +1435,7 @@ along it a loan ends is the witness's, not necessarily the execution's.
 -/
 theorem ApplyAux.nestRunMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
-    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    (hops : CodeSpecs.OpsOnly S) (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
     {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
     (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q) :
@@ -1237,7 +1447,7 @@ theorem ApplyAux.nestRunMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Code
       (∀ x, Q x → ¬ Q₀ x → ∃ o o', σ.g.V.heap x = some o ∧ u.g.V.heap x = some o' ∧
         InPlaceRun (hf x) o o') ∧
       ∀ st ∈ tr, st.own = true → ∀ q, σ.mine q - argRefs (f :: args) q ≤ st.post.mine q := by
-  obtain ⟨c, p, u, hA, hV, hrd, hm, hh, hui, -⟩ := ApplyAux.nestRunIdle hQ₀ hM fuel σ h hdom hd hl ht hidle hw
+  obtain ⟨c, p, u, hA, hV, hrd, hm, hh, hui, -⟩ := ApplyAux.nestRunIdle hQ₀ hM hops fuel σ h hdom hd hl ht hidle hw
   obtain ⟨tr, htrA⟩ := GRun.iff_trace.mp hA
   obtain ⟨htrI, hfl⟩ := htrA.above_posts
   have htr := htrI.idle_posts.1
@@ -1266,7 +1476,7 @@ of its trace; for an object outside `Q` the loan's outcome is
 marking may mark a lent object, is `ApplyAux.nestKeptLent` (at `Q₀`). -/
 theorem ApplyAux.nestKept {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
-    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    (hops : CodeSpecs.OpsOnly S) (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
     {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
     (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
@@ -1278,7 +1488,7 @@ theorem ApplyAux.nestKept {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
       (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
       u.g.CallIdle ∧ (∀ st ∈ tr, ∃ ob, LoanLive hf st.post x ob) ∧
       ∃ o', LoanLive hf u x o' ∧ InPlaceRun 0 o o' := by
-  obtain ⟨c, p, u, hA, hV, hrd, hm, hh, hui, -⟩ := ApplyAux.nestRunIdle hQ₀ hM fuel σ h hdom hd hl ht hidle hw
+  obtain ⟨c, p, u, hA, hV, hrd, hm, hh, hui, -⟩ := ApplyAux.nestRunIdle hQ₀ hM hops fuel σ h hdom hd hl ht hidle hw
   obtain ⟨tr, htrA⟩ := GRun.iff_trace.mp hA
   obtain ⟨htrI, hfl⟩ := htrA.above_posts
   obtain ⟨htr, hip⟩ := htrI.idle_posts
@@ -1297,7 +1507,7 @@ publishes it (`OwnStepPublishes`: a shared thunk's or ref's write whose
 consumed reference reaches it). -/
 theorem ApplyAux.nestKept_or_published {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
-    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    (hops : CodeSpecs.OpsOnly S) (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
     {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
     (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
@@ -1316,7 +1526,7 @@ theorem ApplyAux.nestKept_or_published {Q₀ Q : Nat → Prop} {hf : Nat → Nat
           (∀ st' ∈ pre, ∃ ob, LoanLive hf st'.post x ob) ∧ LoanLive hf w x om ∧
           InPlaceRun 0 o om ∧ OwnStepPublishes Q₀ hf st.c w st.post x ∧
           isUnshared om.1.rc = false) := by
-  obtain ⟨c, p, u, hA, hV, hrd, hm, hh, hui, -⟩ := ApplyAux.nestRunIdle hQ₀ hM fuel σ h hdom hd hl ht hidle hw
+  obtain ⟨c, p, u, hA, hV, hrd, hm, hh, hui, -⟩ := ApplyAux.nestRunIdle hQ₀ hM hops fuel σ h hdom hd hl ht hidle hw
   obtain ⟨tr, htrA⟩ := GRun.iff_trace.mp hA
   obtain ⟨htrI, hfl⟩ := htrA.above_posts
   obtain ⟨htr, hip⟩ := htrI.idle_posts

@@ -128,7 +128,8 @@ example {E : RuntimeEnv A} : ∃ rd rd' c p τ,
     simp [cr, ss0, Vr, AllocView.ofHeap] at hb
   obtain ⟨c, p, τ, hr, hτ, hF⟩ := ILifts.run (Fin := fun τ _ => τ.g.V.heap 0x100 = some os')
     (G := fun _ => False) (fun _ h => h) (fun _ _ h => absurd ‹_› h) hI
-    ⟨idle_ss0 rd, fun τ _ hV _ _ _ _ => by show τ.g.V.heap 0x100 = some os'; rw [hV]; decide⟩
+    ⟨idle_ss0 rd, .inr fun _ _ _ _ h => h, fun τ _ hV _ _ _ _ => by
+      show τ.g.V.heap 0x100 = some os'; rw [hV]; decide⟩
     ⟨_, hS, rfl, rfl, fun _ _ _ => trivial⟩ hA (crDisc rd) hl ht
   exact ⟨rd, rd', c, p, τ, hr, hτ, hF⟩
 
@@ -152,8 +153,8 @@ example {E : RuntimeEnv A} : ∃ rd rd', ILifts A [] Q Q (fun _ => 0) (fun _ => 
     simp at ht
   exact ⟨rd, rd', hI.iLifts (fun _ h => h) hA (crDisc rd) hl ht (fun _ => idle_ss0 rd)
     (fun _ _ h => nomatch h) (fun h => absurd h hno)
-    fun τ _ hV _ _ _ _ _ =>
-      ⟨(fun _ _ h => nomatch h), by show τ.g.V.heap 0x100 = some os'; rw [hV]; decide⟩⟩
+    ⟨.inr fun _ _ _ _ h => h, fun τ _ hV _ _ _ _ _ =>
+      ⟨(fun _ _ h => nomatch h), by show τ.g.V.heap 0x100 = some os'; rw [hV]; decide⟩⟩⟩
 
 /-! ## The fast path, and what the mark tells apart -/
 

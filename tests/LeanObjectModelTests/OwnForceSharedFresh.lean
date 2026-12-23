@@ -63,7 +63,7 @@ def aSpec : CodeSpec where
   Pre _ _ _ := True
   Exec args V rd obs
     | .ok (r, V', rd') => args = [0x100, box 0] ∧ V.Apart 0x200 16 ∧ r = 0x200 ∧
-        obs = ⟨[aS₁ V rd, aS₂ V rd, aS₃ V rd], none⟩ ∧ V' = (aV V).publish 0x200 R ∧ rd' = aRd rd
+        obs = (⟨[aS₁ V rd, aS₂ V rd, aS₃ V rd], none⟩ : CallObs).toI ∧ V' = (aV V).publish 0x200 R ∧ rd' = aRd rd
     | .abort => False
   bound _ _ := 16
 
@@ -116,7 +116,9 @@ theorem aLegal {args : List Nat} {V : AllocView} {rd : ByteReader} :
   match out, hx with
   | .ok (r, V', rd'), ⟨hargs, hap, hr, hobs, hV', hrd'⟩ =>
     subst hargs hr hobs hV' hrd'
-    refine ⟨⟨by decide, rfl, _, aRun V rd hap, rfl, rfl, aHeld_eq, by simp [aS₃, R_extent], rfl⟩, ?_⟩
+    refine ⟨CallPost.sCallPost ⟨by decide, rfl, _, aRun V rd hap, rfl, rfl, aHeld_eq,
+      by simp [aS₃, R_extent], rfl⟩, ?_⟩
+    rw [CallObs.toI_demand]
     simp [CallObs.demand, CallObs.requests, CallState.grants, CallState.grant, CallState.entry,
       aS₁, aS₂, aS₃, align8, aSpec, R_extent]
 

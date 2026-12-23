@@ -48,7 +48,7 @@ private abbrev Q : Nat → Prop := fun _ => False
 /-- `MarkSpill.segmentF` at given bytes. -/
 theorem segmentAt {rd rd' : ByteReader} (hV : Vf.WF A rd)
     (hw : MarkWrites [0x100] markMtRc Vf rd Vf1 rd') (hV' : Vf1.WF A rd') :
-    MarkSegment A [] Q (fun _ => 0) 0x100 [256] (crf (g0 rd)) (crf (gend rd')) := by
+    MarkSegment A [] Q Q (fun _ => 0) 0x100 [256] (crf (g0 rd)) (crf (gend rd')) := by
   have h01 := walkF (startF hV) rfl (fun r hr _ => by
       simp only [g0, g1, List.nil_append, List.mem_singleton] at hr; subst hr
       exact ⟨rfl, fun _ => Nat.le_refl _⟩) (by simp [g1, r0])
@@ -73,10 +73,10 @@ theorem permittedAt {P : CallPolicy} {rd rd' : ByteReader} (hV : Vf.WF A rd)
   have h01 := walkF (startF hV) rfl (fun r hr _ => by
       simp only [g0, g1, List.nil_append, List.mem_singleton] at hr; subst hr
       exact ⟨rfl, fun _ => Nat.le_refl _⟩) (by simp [g1, r0])
-  have hS : MarkFailSegment A [] Q (fun _ => 0) 0x100 [] 256 (crf (g0 rd)) (gfail rd') :=
+  have hS : MarkFailSegment A [] Q Q (fun _ => 0) 0x100 [] 256 (crf (g0 rd)) (gfail rd') :=
     ⟨GState.callIdle_nil rfl, _, _, _, _, _, _, h01, busy_g1 rd, ⟨r0, List.mem_singleton_self _, rfl, rfl⟩,
       .done _, failF hV hw, rfail, List.mem_singleton_self _, rfl, rfl, by decide⟩
-  exact hS.permitted (discF rd) (RunState.Laid.of_laid hV.laid) (fun _ h => hV.1.scalar_none h) (atF rd)
+  exact hS.permitted (fun _ h => h) (fun _ h h' => absurd h h') (discF rd) (RunState.Laid.of_laid hV.laid) (fun _ h => hV.1.scalar_none h) (atF rd)
     (.inr (show 0 < heldF 0x100 by decide)) preF
 
 /-- The walk fails at its first request. -/
@@ -102,7 +102,7 @@ theorem sCallPost_ret {E : RuntimeEnv A} {P : CallPolicy} {rd rd' : ByteReader} 
     (hw : MarkWrites [0x100] markMtRc Vf rd Vf1 rd') (hV' : Vf1.WF A rd') :
     SCallPost E (fun _ => False) P [0x100] Vf rd (obsRet rd') (.ok (0x100, Vf1, rd')) := by
   have hI : IRun E (fun _ => False) (csF rd) [.mark 0x100 [256] Vf1 rd'] ((csF rd).withView Vf1 rd') :=
-    (segmentAt hV hw hV').iRun (discF rd) (RunState.Laid.of_laid hV.laid)
+    (segmentAt hV hw hV').iRun (fun _ h => h) (fun _ h h' => absurd h h') (discF rd) (RunState.Laid.of_laid hV.laid)
       (fun _ h => hV.1.scalar_none h) (atF rd) (.inr (show 0 < heldF 0x100 by decide)) preF (.nil _)
   cases hI with
   | mark _ hlt hpre hsame hret _ =>

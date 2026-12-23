@@ -1308,7 +1308,7 @@ theorem kApplyS (E : RuntimeEnv A) :
   .exact (hdr := kF.1) (by decide) rfl (by decide)
     ⟨[.inc 0x40, .dec 0x80], (kV₂, krd₂), kProg, rfl, by simp [klog],
       .cons kinc (.cons kdec (.nil _)), fun _ _ _ h => by cases h⟩
-    ⟨constSpec, rfl, trivial, ⟨[], none⟩, ⟨rfl, rfl, rfl, rfl⟩, rfl⟩
+    ⟨constSpec, rfl, trivial, ⟨rfl, rfl, rfl, rfl⟩⟩
 
 /-- **No batch saturated round ends there**: with no step at the
 boundaries, the batch release leaves `kF` at `-1`, not freed. -/
@@ -1326,7 +1326,7 @@ theorem k_not_batch (E : RuntimeEnv A) (st v : ApplySnap) (d : ApplyTarget) (io 
     obtain ⟨spec, hS, -, hx⟩ := hcode
     simp only [kSpecs, ↓reduceIte, Option.some.injEq] at hS
     subst hS
-    obtain ⟨obs, ⟨-, -, hv, -⟩, -⟩ := hx
+    obtain ⟨-, -, hv, -⟩ := hx
     show v.1.heap 0x80 ≠ none
     rw [hv]
     obtain ⟨hdr, fn, ar, fixed, ho, hrel⟩ := hrel
@@ -1358,7 +1358,8 @@ theorem kLegal (E : RuntimeEnv A) (V : AllocView) (rd : ByteReader) :
   | .ok (r, V', rd'), ⟨h0, h1, h2, h3⟩ => by
     obtain ⟨rfl, -⟩ := List.cons.inj h1
     subst h0 h2 h3
-    exact ⟨returnFixed_callPost _ _ _ (box_isScalar 0) (by decide) _ _, Nat.le_refl 0⟩
+    exact ⟨(returnFixed_callPost _ _ _ (box_isScalar 0) (by decide) _ _).sCallPost (obs := ⟨[], none⟩),
+      Nat.le_refl 0⟩
 
 /-- **Its domain**: the increment's (nothing: no protected object), the
 drop's `DropDom` after the admitted inner step (`kF` alone exhausted),
@@ -1402,7 +1403,7 @@ theorem kDom (E : RuntimeEnv A) :
       intro _ _ _ _ _ _ _ _ _
       refine ⟨kLegal E _ _, fun obs g V₂ rd₂ hx => ?_⟩
       obtain ⟨rfl, -, rfl, rfl⟩ := hx
-      refine ⟨fun h => absurd rfl h, fun K _ es u hB htr => ?_⟩
+      refine ⟨⟨[], none⟩, rfl, fun h => absurd rfl h, fun K _ es u hB htr => ?_⟩
       subst hB; cases htr
       obtain ⟨L₂, -, rfl⟩ := hpost
       exact kdec_free ht

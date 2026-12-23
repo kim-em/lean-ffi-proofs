@@ -707,17 +707,18 @@ theorem CallEvent.states_own (s : CallState) (tr : List CallState) :
   | nil => rfl
   | cons t tr ih => simp only [List.map_cons, CallEvent.states, CallEvent.next, ih]
 
+/-- The requests of operations alone, as events, are their grants. -/
+theorem CallEvent.requests_own (s : CallState) (tr : List CallState) :
+    CallEvent.requests s (tr.map .own) = (s.grants tr).map (·.2) := by
+  induction tr generalizing s with
+  | nil => rfl
+  | cons t tr ih =>
+    simp only [List.map_cons, CallEvent.requests, CallEvent.request, CallEvent.next, ih,
+      CallState.grants, List.map_append]
+
 /-- The sequential observation's requests are its interleaved form's. -/
 theorem CallObs.toI_requests (obs : CallObs) (s : CallState) : obs.toI.requests s = obs.requests s := by
-  have h : ∀ (s : CallState) (tr : List CallState),
-      CallEvent.requests s (tr.map .own) = (s.grants tr).map (·.2) := by
-    intro s tr
-    induction tr generalizing s with
-    | nil => rfl
-    | cons t tr ih =>
-      simp only [List.map_cons, CallEvent.requests, CallEvent.request, CallEvent.next, ih,
-        CallState.grants, List.map_append]
-  simp only [ICallObs.requests, CallObs.toI, CallObs.requests, h]
+  simp only [ICallObs.requests, CallObs.toI, CallObs.requests, CallEvent.requests_own]
   congr 1
   cases obs.ending <;> rfl
 

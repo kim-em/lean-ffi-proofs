@@ -5,7 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import LeanObjectModel.MarkPrivate
-public import LeanObjectModel.OwnForceShared
+public import LeanObjectModel.CallLiftI
+public import LeanObjectModel.BigTemp
 
 /-!
 # The call's own marking of a private result, run alone to its end
@@ -24,9 +25,10 @@ is empty, and one more own step (`MarkSplit.finish`) leaves the call
 idle again, the `MarkSet` `M` of `r` written (`MarkWrites`), every
 other part of the state that of the idle state before the start (the
 finish erases the record the start appended) but the ledger, which gains
-only reset corrections (`markResetLedger`). So `ThunkForceShared.MarkPhase`'s
+only reset corrections (`markResetLedger`). So the call's marking alone
+is a mark segment (`MarkSegment.solo`), and `ThunkForceShared.MarkPhase`'s
 marking disjunct holds with empty runs of the other threads
-(`ThunkForceShared.MarkPhase.of_private`).
+(`ThunkForceShared.MarkPhase.of_private`, `MarkPublish.lean`).
 
 The iterations' premises come from the start's state: what the walk
 pops and marks is reached from `r` through the call's owning edges
@@ -498,46 +500,6 @@ theorem GRun.markSolo {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r
   exact ⟨c, p, s₁, V, rd, K, hrun, hfin, hW, hK⟩
 
 
-
-/-- **The result's marking, run alone, is a `ThunkForceShared.MarkPhase`**
-(its marking disjunct, the other threads' runs before and after it
-empty): from `u₀`, a state of the discipline, laid out, the call idle and
-holding a reference to an unshared `r` in `lean_mark_mt`'s domain whose
-`MarkSet` `M` is private (`OwnStep.markStart_of_private`'s premise), the
-start (`OwnStep.markStart_of_private`), the call's iterations alone and
-the finish (`GRun.markSolo`) reach `u₀` but for its view and bytes,
-`M`'s counts written (`MarkWrites`), and its ledger, reset corrections
-appended; the start's record of the call's is rooted at `r`. The run
-from the start's state to the finish is also given alone, its other
-threads' relation empty (`GRun.markSolo`'s). -/
-theorem ThunkForceShared.MarkPhase.of_private {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState}
-    {r : Nat} {o : Obj} {M : List Nat} (hd : Discipline Q hf u₀) (hl : u₀.Laid A hf)
-    (hidle : u₀.g.CallIdle) (ho : u₀.g.V.heap r = some o) (hsh : isUnshared o.1.rc = true)
-    (hm : 0 < u₀.mine r) (hM : MarkSet isUnshared u₀.g.V.heap r M) (hpre : MarkMtPre r u₀.g.V)
-    (hP : ∀ x ∈ M, ¬ Q x ∧ ¬ OtherAccessible hf u₀ x ∧ ¬ DelAccess u₀ x ∧ ¬ u₀.g.Reserved x ∧
-      ¬ u₀.g.PendReach x) :
-    ∃ (V : AllocView) (rd : ByteReader) (K : List InFlight),
-      ThunkForceShared.MarkPhase A Ψ Q hf r u₀
-        { u₀ with g := { u₀.g with V := V, rd := rd, L := u₀.g.L ++ K } } ∧
-      (∃ (c₄ p₄ : Nat → Nat) (s₁ : RunState),
-        GRun (fun c p a b => OwnStep A Ψ Q hf c p a b ∧ ¬ b.g.CallIdle) (fun _ _ _ _ => False)
-          c₄ p₄ (u₀.markStart hf r M) s₁ ∧
-        OwnStep A Ψ Q hf (fun _ => 0) (fun _ => 0) s₁
-          { u₀ with g := { u₀.g with V := V, rd := rd, L := u₀.g.L ++ K } }) ∧
-      MarkWrites M markMtRc u₀.g.V u₀.g.rd V rd ∧ ∀ e ∈ K, ∃ a d, e = .reset a d := by
-  obtain ⟨c₄, p₄, s₁, V, rd, K, hrun, hfin, hW, hK⟩ :=
-    GRun.markSolo (Ψ := Ψ) hd hl hidle ho (by omega) hM fun x hx => (hP x hx).1
-  have hrun' := hrun.mono (env' := OtherStep A Ψ Q hf) (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim
-  have hst := OwnStep.markStart_of_private (Ψ := Ψ) hd hl hidle ho hsh hm hM hpre hP
-  refine ⟨V, rd, K, .inr ⟨_, _, _, _, c₄, p₄, _, _, _, _, u₀, u₀.markStart hf r M, s₁, _,
-    .done u₀, hst, fun hi => ?_, hrun', hfin, hidle, .done _, fun rec hrec hb => ?_⟩,
-    ⟨c₄, p₄, s₁, hrun, hfin⟩, hW, hK⟩
-  · have := hi (u₀.markRecord hf r M) (by simp [RunState.markStart])
-    simp [RunState.markRecord] at this
-  · simp only [RunState.markStart, List.mem_append, List.mem_singleton] at hrec
-    rcases hrec with h | h
-    · rw [hidle rec h] at hb; cases hb
-    · subst h; rfl
 
 /-- **The call's own `lean_mark_mt(r)` of a private object, run alone, is
 a mark segment** (`MarkSegment`'s walk, its own steps protecting `Q₀`, no

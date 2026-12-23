@@ -465,10 +465,12 @@ theorem liftsReturnSeq {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} 
   intro hd _ _ _ hV hrd hm hmt _
   refine ⟨fun obs out h => ?_, fun obs g V₂ rd₂ h => ?_⟩
   · obtain ⟨rfl, rfl⟩ := hexec obs out h
-    exact ⟨⟨hx, rfl, _, .refl _, rfl, rfl, hxs, rfl, rfl⟩, hbound⟩
+    refine ⟨⟨⟨hx, rfl, _, .nil _, rfl, rfl, hxs, rfl, rfl⟩, trivial, fun _ h => nomatch h⟩, ?_⟩
+    rw [show (⟨[], none⟩ : ICallObs) = (⟨[], none⟩ : CallObs).toI from rfl, CallObs.toI_demand]
+    exact hbound
   · obtain ⟨rfl, he⟩ := hexec obs _ h
     cases he
-    refine ⟨fun h => absurd rfl h, fun K hK => ?_⟩
+    refine ⟨⟨[], none⟩, rfl, fun h => absurd rfl h, fun K hK => ?_⟩
     cases hK
     have e : (⟨Vc, rdc, resultRefs x, [], []⟩ : CallState) = CallState.entry xs κ.g.V κ.g.rd := by
       rw [hV, hrd, CallState.entry, hxs]

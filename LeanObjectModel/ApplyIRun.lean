@@ -548,7 +548,8 @@ sequential execution its execution among other threads as itself
 (`CodeSpec.LegalI`'s first clause, asked at every entry the
 precondition admits), aborts included. -/
 theorem ApplyAux.toInterleaved {S : CodeSpecs} {E : RuntimeEnv A}
-    (hLegal : ∀ fn spec, S fn = some spec → ∀ xs V rd, spec.Pre xs V rd → spec.LegalI E xs V rd) :
+    (hLegal : ∀ fn spec, S fn = some spec → ∀ xs V rd, spec.Pre xs V rd → spec.LegalI E xs V rd)
+    (hops : CodeSpecs.OpsOnly S) :
     ∀ (fuel f : Nat) (args : List Nat) (V : AllocView) (rd : ByteReader)
       (out : Outcome (Nat × AllocView × ByteReader)),
       ApplyAux S E fuel f args V rd out →
@@ -579,8 +580,9 @@ theorem ApplyAux.toInterleaved {S : CodeSpecs} {E : RuntimeEnv A}
         exact ⟨.under ⟨[], (), (V', rd')⟩ r [], ⟨rfl, rfl⟩,
           .under (hdr := hdr) (d := ⟨fn, ar, fixed⟩) hfs ho hcase ⟨(V', rd'), rfl, h⟩⟩
     | exact =>
-      obtain ⟨spec, hS, V₁, rd₁, hrel, hpre, obs, hobs⟩ := h
-      have hI := (hLegal fn spec hS _ _ _ hpre).1 obs _ hobs
+      obtain ⟨spec, hS, V₁, rd₁, hrel, hpre, io, hobs⟩ := h
+      obtain ⟨obs, rfl⟩ := hops _ spec hS _ _ _ _ _ hobs
+      have hI := ((hLegal fn spec hS _ _ _ hpre).1 _ _ hobs).1
       cases out with
       | abort =>
         exact ⟨.exactAbort ⟨[], (), (V₁, rd₁)⟩ ⟨fn, ar, fixed⟩ [] obs.toI, ⟨rfl, rfl, obs, rfl⟩,
@@ -592,14 +594,16 @@ theorem ApplyAux.toInterleaved {S : CodeSpecs} {E : RuntimeEnv A}
           .exact (hdr := hdr) hfs ho hcase ⟨(V₁, rd₁), rfl, hrel⟩ ⟨spec, hS, hpre, hI⟩⟩
     | over rf =>
       obtain ⟨spec, hS, n, V₀, rd₀, hoc, hpre, hrest⟩ := h
-      rcases hrest with ⟨⟨obs, hobs⟩, rfl⟩ | ⟨g, V₂, rd₂, V₃, rd₃, ⟨obs, hobs⟩, hret, hrec⟩
-      · have hI := (hLegal fn spec hS _ _ _ hpre).1 obs _ hobs
+      rcases hrest with ⟨⟨io, hobs⟩, rfl⟩ | ⟨g, V₂, rd₂, V₃, rd₃, ⟨io, hobs⟩, hret, hrec⟩
+      · obtain ⟨obs, rfl⟩ := hops _ spec hS _ _ _ _ _ hobs
+        have hI := ((hLegal fn spec hS _ _ _ hpre).1 _ _ hobs).1
         exact ⟨.overAbort ⟨[], (), (V₀, rd₀)⟩ ⟨fn, ar, fixed⟩ ⟨rf, hdr, n, rd₀⟩ [] obs.toI,
           ⟨rfl, rfl, obs, rfl⟩,
           .overAbort (m := ⟨rf, hdr, n, rd₀⟩) hfs ho hcase ⟨(V₀, rd₀), rfl, hoc, rfl⟩
             ⟨spec, hS, hpre, hI⟩⟩
-      · have hI := (hLegal fn spec hS _ _ _ hpre).1 obs _ hobs
-        obtain ⟨rest, hne, hrest⟩ := ApplyAux.toInterleaved hLegal fuel g _ V₃ rd₃ out hrec
+      · obtain ⟨obs, rfl⟩ := hops _ spec hS _ _ _ _ _ hobs
+        have hI := ((hLegal fn spec hS _ _ _ hpre).1 _ _ hobs).1
+        obtain ⟨rest, hne, hrest⟩ := ApplyAux.toInterleaved hLegal hops fuel g _ V₃ rd₃ out hrec
         exact ⟨.over ⟨[], (), (V₀, rd₀)⟩ ⟨fn, ar, fixed⟩ ⟨rf, hdr, n, rd₀⟩ [] obs.toI g (V₂, rd₂)
             ⟨[], (), (V₃, rd₃)⟩ rest, ⟨rfl, rfl, rfl, ⟨obs, rfl⟩, hne⟩,
           .over (m := ⟨rf, hdr, n, rd₀⟩) hfs ho hcase ⟨(V₀, rd₀), rfl, hoc, rfl⟩
@@ -609,10 +613,10 @@ theorem ApplyAux.toInterleaved {S : CodeSpecs} {E : RuntimeEnv A}
 (`ApplyAux.toInterleaved`), the argument kept. -/
 theorem Apply.toInterleaved {S : CodeSpecs} {E : RuntimeEnv A}
     (hLegal : ∀ fn spec, S fn = some spec → ∀ xs V rd, spec.Pre xs V rd → spec.LegalI E xs V rd)
-    {f : Nat} {args : List Nat} {V : AllocView} {rd : ByteReader}
+    (hops : CodeSpecs.OpsOnly S) {f : Nat} {args : List Nat} {V : AllocView} {rd : ByteReader}
     {out : Outcome (Nat × AllocView × ByteReader)} (h : Apply S E f args V rd out) :
     ∃ obs : ApplyObsI Unit, obs.NoEnv ∧ ApplyI S (ApplyPhaseB E) f args (V, rd) obs out := by
-  obtain ⟨obs, hn, ha⟩ := ApplyAux.toInterleaved hLegal _ f args V rd out h.2
+  obtain ⟨obs, hn, ha⟩ := ApplyAux.toInterleaved hLegal hops _ f args V rd out h.2
   exact ⟨obs, hn, h.1, ha⟩
 
 /-! ## With no other threads' step at the boundaries, the domain is `ApplyDom` -/
