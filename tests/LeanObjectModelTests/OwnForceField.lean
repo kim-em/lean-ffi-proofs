@@ -13,7 +13,8 @@ concrete heap and bytes. In both fixtures the caller's frame holds a
 parent `P` (`0x200`, count 1, protected: `Q = {P}`) whose one field is
 an unforced thunk `T` (`0x40`), which no thread holds a reference to and
 which is not protected: the merged `ThunkForce.ownRun` does not apply
-(its `ForceDom` asks `Q t` and the caller's reference to `t`).
+(beside `ForceDom` it asks `Q t` and the caller's reference to `t`,
+premises of the theorem; `ForceDom` itself is met here with neither).
 - **Unshared to the end** (`ThunkForce.ownRunField_direct`,
   `ThunkGetAny.ownRunField_direct`): `T` at count 1 (`P`'s field), its
   closure `F` (`0x80`, exclusive, the identity code `OwnForce.mSpec`)
@@ -21,6 +22,9 @@ which is not protected: the merged `ThunkForce.ownRun` does not apply
   the selected outcome (`hu'`). The run ends with `T` forced to `box 0`,
   `P` still reached and its edge to `T` kept. Without the caller's
   reference to `P` the path premise fails (`no_path`).
+- **A path with an edge** (`Edge`, `ThunkForce.ownRunField`,
+  `GRun.fieldReach`): the parent reached through a held protected root's
+  edge, the path again at the run's end.
 - **A heap result** (`ThunkGetOwn.ownRunField_direct`): `T`'s closure
   captures `K` and returns it; `lean_thunk_get_own` moves `K`'s
   reference into `T`, then increments it (`ThunkGetOwnDom` met); were
@@ -281,6 +285,220 @@ theorem no_path : ¬ OwnedReach s.g.V.heap s.g.L Q (fun a => Q a ∧ 0 < s.mine 
   | edge _ hy hlt _ =>
     have key : ∀ p ∈ l, p.2.2.refs.count 0x200 = 0 := by decide
     rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
+
+/-! ## A protected path with an edge
+
+The caller's frame holds a root `R` (`0x300`, protected) whose field is
+`P` (count 1, protected, held by no one), whose field is `T`: the path
+to the parent is `R`'s edge to `P` (`OwnedReach.edge`), not a root.
+`ThunkForce.ownRunField` lifts the forcing, and `GRun.fieldReach` gives
+the protected path at the run's end, again through `R`'s edge (`P` no
+root there: neither the call nor its frame holds it), so a further
+field lift from `P` can follow. -/
+
+section Edge
+
+def R : Obj := (⟨1, 16, 1, 0⟩, .ctor [0x200] [])
+
+def eQ : Nat → Prop := fun q => q = 0x200 ∨ q = 0x300
+
+def eheld : Nat → Nat := heldOf [(0x300, 1)]
+
+def el : List (Nat × Obj) := [(0x40, OwnForce.T), (0x80, OwnForce.F), (0x200, P), (0x300, R)]
+
+def eV : AllocView := ⟨.ofList el, [], [(0x40, 24), (0x80, 24), (0x200, 16), (0x300, 16)]⟩
+
+def erd : ByteReader := readerOf el
+
+def es : RunState := ⟨⟨eV, erd, eheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem ewf : eV.WF A erd := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  have key : ∀ b ∈ eV.blocks, ((LeanHeap.ofList el b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ el, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList el b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [eV] at hq
+
+/-- What owning edges reach from roots the call does not hold: neither
+`R` (nothing refers to it) nor `P` (only `R` does). -/
+theorem e_not_reach {roots : Nat → Prop} {a : Nat} (ha : a = 0x200 ∨ a = 0x300)
+    (hr : ¬ roots 0x200) (hr' : ¬ roots 0x300) :
+    ¬ OwnedReach eV.heap [] (fun _ => True) roots a := by
+  have kR : ∀ p ∈ el, p.2.2.refs.count 0x300 = 0 := by decide
+  have nR : ¬ OwnedReach eV.heap [] (fun _ => True) roots 0x300 := fun h => by
+    cases h with
+    | root h => exact hr' h
+    | edge _ hy hlt _ => rw [kR _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
+  rcases ha with rfl | rfl
+  · intro h
+    cases h with
+    | root h => exact hr h
+    | @edge y _ o hy' hy hlt _ =>
+      have hp : 0 < o.2.refs.count 0x200 := by omega
+      have hm := mem_of_lookup hy
+      simp only [el, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
+      rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · exact absurd hp (by decide)
+      · exact absurd hp (by decide)
+      · exact absurd hp (by decide)
+      · exact nR hy'
+  · exact nR
+
+theorem edisc : Discipline eQ eheld es where
+  inv := show GlobalInv eV eheld [] [] from
+    ⟨globalCount_of_check (l := el) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show 0 + eheld q ≤ eheld q; omega
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + eheld q ≤ eheld q; omega
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList el
+  present a ha := by rcases ha with rfl | rfl <;> rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha hx hrc := by
+    rcases ha with rfl | rfl <;> simp only [show es.g.V.heap 0x200 = some P from rfl,
+      show es.g.V.heap 0x300 = some R from rfl, Option.some.injEq] at hx <;> subst hx <;>
+      exact absurd hrc (by decide)
+  owned a o ha ho h := by
+    have hroot : ∀ q, q = 0x200 ∨ q = 0x300 → ¬ (es.mine q + eheld q < es.g.held q ∨
+        (∃ o, es.g.V.heap q = some o ∧ o.1.rc = 0) ∧ q ∉ es.g.D) := by
+      rintro q hq (h' | ⟨⟨o', ho', h0⟩, -⟩)
+      · rcases hq with rfl | rfl <;> exact absurd h' (by decide)
+      · rcases hq with rfl | rfl <;>
+          simp only [show es.g.V.heap 0x200 = some P from rfl, show es.g.V.heap 0x300 = some R from rfl,
+            Option.some.injEq] at ho' <;> subst ho' <;> exact absurd h0 (by decide)
+    refine ⟨e_not_reach ha (hroot _ (.inl rfl)) (hroot _ (.inr rfl)), e_not_reach ha ?_ ?_⟩ <;>
+      intro h <;> cases h
+  staleSource _ _ h := absurd h (by simp [es])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil (by simp [es]) fun _ _ => by simp [es]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem etoks : es.g.TokensOK := by
+  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [es, eV] at hb
+
+/-- The path to `P`: `R`, held, then its edge. -/
+theorem epath : OwnedReach es.g.V.heap es.g.L eQ (fun a => eQ a ∧ 0 < es.mine a + eheld a) 0x200 :=
+  .edge (.root ⟨.inr rfl, by decide⟩) (show es.g.V.heap 0x300 = some R from rfl) (by decide) (.inl rfl)
+
+theorem eedge : es.g.OwnsEdge 0x200 0x40 := ⟨P, rfl, by decide⟩
+
+def eV' : AllocView := ((eV.setThunk 0x40 OwnForce.tHdr 24 0 0).freeObj 0x80).setThunk 0x40 OwnForce.tHdr 24
+  (box 0) 0
+
+def erd' : ByteReader := writeBytes (writeBytes erd 0x50 (leBytes 8 0)) 0x48 (leBytes 8 (box 0))
+
+theorem eforce (E : RuntimeEnv A) : ThunkForce OwnForce.mSpecs E 0x40 es.g.V es.g.rd (.ok (box 0, eV', erd')) := by
+  have hrel : ReleaseClosure 0x80 (eV.setThunk 0x40 OwnForce.tHdr 24 0 0) (writeBytes erd 0x50 (leBytes 8 0))
+      ((eV.setThunk 0x40 OwnForce.tHdr 24 0 0).freeObj 0x80) (writeBytes erd 0x50 (leBytes 8 0)) :=
+    ⟨OwnForce.fHdr, 0x1000, 1, [], by decide, by
+      rw [iteT (show OwnForce.fHdr.rc = 1 from rfl)]
+      exact ⟨OwnForce.F, 24, by decide, by decide, rfl, fun _ _ => rfl⟩⟩
+  have happ : Apply1 OwnForce.mSpecs E 0x80 (box 0) (eV.setThunk 0x40 OwnForce.tHdr 24 0 0)
+      (writeBytes erd 0x50 (leBytes 8 0))
+      (.ok (box 0, (eV.setThunk 0x40 OwnForce.tHdr 24 0 0).freeObj 0x80, writeBytes erd 0x50 (leBytes 8 0))) := by
+    refine ⟨by simp, ?_⟩
+    simp only [ApplyAux]
+    rw [iteF (show ¬ IsScalar 0x80 by decide)]
+    refine ⟨OwnForce.fHdr, 0x1000, 1, [], by decide, ?_⟩
+    simp only [show applyCase ([] : List Nat).length 1 [box 0].length = .exact by decide]
+    exact ⟨OwnForce.mSpec, rfl, _, _, hrel, trivial, ⟨[], none⟩, rfl, rfl, box_isScalar 0, rfl, rfl⟩
+  exact ⟨OwnForce.tHdr, 24, 0x80, rfl, by decide, _,
+    fun x hx => writeBytes_writesOnly erd 0x50 (leBytes 8 0) x (by simpa using hx),
+    writeBytes_bytesAt _ _ _, _, _, OwnForce.tHdr, happ, by decide, rfl,
+    fun x hx => writeBytes_writesOnly _ 0x48 (leBytes 8 (box 0)) x (by simpa using hx),
+    writeBytes_bytesAt _ _ _⟩
+
+theorem eapp_result {E : RuntimeEnv A} {rdc : ByteReader} {r : Nat} {W : AllocView} {rdw : ByteReader}
+    (h : Apply1 OwnForce.mSpecs E 0x80 (box 0) (es.g.V.setThunk 0x40 OwnForce.tHdr 24 0 0) rdc
+      (.ok (r, W, rdw))) :
+    r = box 0 := by
+  obtain ⟨-, h⟩ := h
+  simp only [ApplyAux] at h
+  rw [iteF (show ¬ IsScalar 0x80 by decide)] at h
+  obtain ⟨hdr, fn, ar, fixed, ho, h⟩ := h
+  rw [show (es.g.V.setThunk 0x40 OwnForce.tHdr 24 0 0).heap 0x80 = some OwnForce.F by decide] at ho
+  cases ho
+  simp only [show applyCase ([] : List Nat).length 1 [box 0].length = .exact by decide] at h
+  obtain ⟨spec, hS, V₁', rd₁', -, -, hpost⟩ := h
+  simp only [OwnForce.mSpecs, ↓reduceIte, Option.some.injEq] at hS
+  subst hS
+  obtain ⟨obs, -, hg, -⟩ := hpost
+  have hg' : [box 0] = [r] := hg
+  simp only [List.cons.injEq, and_true] at hg'
+  exact hg'.symm
+
+theorem edom (E : RuntimeEnv A) : ForceDom A [] eQ eheld OwnForce.mSpecs E es 0x40 := by
+  intro hdr size c ht
+  rw [show es.g.V.heap 0x40 = some OwnForce.T from rfl] at ht
+  cases ht
+  refine ⟨by decide, fun rdc _ _ => ⟨?_, fun r W rdw h _ => ?_⟩⟩
+  rotate_left
+  · rw [eapp_result h]; decide
+  simp only [ApplyDom, ApplyDomP]
+  rw [iteF (show ¬ IsScalar 0x80 by decide)]
+  intro hdr fn ar fixed ho
+  rw [show (es.thunkClaim 0x40 OwnForce.tHdr 24 0x80 rdc).g.V.heap 0x80 = some OwnForce.F from
+    (by decide : (eV.setThunk 0x40 OwnForce.tHdr 24 0 0).heap 0x80 = some OwnForce.F)] at ho
+  cases ho
+  simp only [show applyCase ([] : List Nat).length 1 [box 0].length = .exact by decide]
+  refine ⟨⟨fun _ => ⟨StaleOnly.nil _,
+      (show (0x80, OwnForce.F.extent) ∈ (eV.setThunk 0x40 OwnForce.tHdr 24 0 0).blocks by decide),
+      fun h => absurd h (by unfold eQ; decide)⟩,
+      fun h => absurd rfl h⟩,
+    fun spec hS Vc rdc' _ s₁ _ => ?_⟩
+  simp only [OwnForce.mSpecs, ↓reduceIte, Option.some.injEq] at hS
+  subst hS
+  have ha : argRefs ([] ++ [box 0]) = resultRefs (box 0) := funext fun q => by
+    simp only [List.nil_append, argRefs, resultRefs, List.count_singleton]
+    by_cases hs : IsScalar q
+    · simp [hs, box_isScalar]
+    · have hb : q ≠ box 0 := fun e => hs (e ▸ box_isScalar 0)
+      simp [hs, box_isScalar, Ne.symm hb]
+  refine OwnForce.liftsReturn (box 0) (by decide) ha (fun obs out h => ?_) (Nat.le_refl 0) trivial
+  match out, h with
+  | .ok (r, W, rdw), ⟨h0, hg, _, h1, h2⟩ =>
+    have hg' : [] ++ [box 0] = [r] := hg
+    simp only [List.nil_append, List.cons.injEq, and_true] at hg'
+    subst h0 hg' h1 h2; exact ⟨rfl, rfl⟩
+
+/-- **The forcing through a protected path with an edge**
+(`ThunkForce.ownRunField`), and **the path at the run's end**
+(`GRun.fieldReach`): `P`, not held by the call or its frame there, is
+reached through `R`'s edge, a premise for a further lift. -/
+example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (OwnStep A [] eQ eheld) (OtherStep A [] eQ eheld) c p es u ∧ u.g.V = eV' ∧
+      OwnedReach u.g.V.heap u.g.L eQ (fun a => eQ a ∧ 0 < u.mine a + eheld a) 0x200 ∧
+      ¬ (0 < u.mine 0x200 + eheld 0x200) ∧ u.g.OwnsEdge 0x200 0x40 := by
+  obtain ⟨c, p, u, hrun, hV, -, hm, -, -, -, -, -, -, he⟩ :=
+    ThunkForce.ownRunField es (eforce E) (edom E)
+      (fun o ho => by
+        rw [show eV'.heap 0x40 = some (OwnForce.tHdr, .sealed .thunk 24 [box 0, 0]) by decide] at ho
+        cases ho; decide)
+      edisc ewf.laid.laidOff etoks (GState.callIdle_nil rfl) epath eedge (by unfold eQ; decide)
+  exact ⟨c, p, u, hrun, hV, GRun.fieldReach hrun edisc (fun q => by rw [hm]; exact Nat.le_refl _) epath,
+    by rw [hm]; decide, he⟩
+
+end Edge
 
 /-! ## `lean_thunk_get_own` of a thunk borrowed from a field, a heap result -/
 
@@ -754,26 +972,38 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
 
 /-- **`lean_thunk_get` and `lean_thunk_get_own` of the same thunk**
 (`ThunkGetAny.ownRunFieldShared`, `ThunkGetOwn.ownRunFieldSharedInc`):
-the same premises, the forcing's run; for `lean_thunk_get_own`, the
-result's `lean_inc` (`T`, shared: an atomic increment) taken, the run
-ending holding the returned reference. -/
+the forcing's run ends with `T` forced to itself at `-2`; for
+`lean_thunk_get_own`, the run continues from that state through the
+result's `lean_inc` (`T`, shared: an atomic increment, `-2` to `-3`) to
+one ending holding the returned reference. -/
 example (E : RuntimeEnv A) :
     (∃ (c p : Nat → Nat) (u : RunState), GRun (OwnStep A [] Q held) (OtherStep A [] Q held) c p ms u ∧
-      u.g.OwnsEdge 0x200 0x40) ∧
-    ∃ (c p : Nat → Nat) (u w : RunState), GRun (OwnStep A [] Q held) (OtherStep A [] Q held) c p ms w ∧
-      Inc 0x40 u.g.V u.g.rd (.ok (w.g.V, w.g.rd)) ∧
+      u.g.V.heap 0x40 = some (mHdr₂, .sealed .thunk 24 [0x40, 0]) ∧ u.g.OwnsEdge 0x200 0x40) ∧
+    ∃ (c₀ p₀ c p : Nat → Nat) (u w : RunState),
+      GRun (OwnStep A [] Q held) (OtherStep A [] Q held) c₀ p₀ ms u ∧
+      u.g.V.heap 0x40 = some (mHdr₂, .sealed .thunk 24 [0x40, 0]) ∧
+      (∃ c' p' : Nat → Nat, GRun (OwnStep A [] Q held) (OtherStep A [] Q held) c' p' u w) ∧
+      GRun (OwnStep A [] Q held) (OtherStep A [] Q held) c p ms w ∧
+      w.g.V.heap 0x40 = some ({ mHdr₂ with rc := -3 }, .sealed .thunk 24 [0x40, 0]) ∧
       (∀ q, w.mine q = ms.mine q + resultRefs 0x40 q) ∧ w.g.OwnsEdge 0x200 0x40 := by
   refine ⟨?_, ?_⟩
-  · obtain ⟨c, p, -, -, u, hrun, -, -, -, -, -, -, -, -, -, -, -, -, he, -⟩ :=
+  · obtain ⟨c, p, -, v, u, hrun, -, -, -, -, hu, -, -, -, -, -, -, -, he, -⟩ :=
       ThunkGetAny.ownRunFieldShared (Ψ := []) (A := A) (E := E) ms mdisc mlaid mtoks
         (GState.callIdle_nil rfl) (.root ⟨rfl, by decide⟩) medge tQ rfl (by decide) (by decide) mw₁ mz₁
         (mapp E) mV₂_T (by decide) (mDom E) (fun h => absurd h (by decide))
-    exact ⟨c, p, u, hrun, he⟩
-  · obtain ⟨c, p, u, w, hrun, hinc, hm, -, -, -, -, -, -, he⟩ :=
+    exact ⟨c, p, u, hrun, by rw [hu]; exact AllocView.setThunk_heap_self _ _ _ _ _ _, he⟩
+  · obtain ⟨c₀, p₀, c, p, u, w, hru, hut, huw, hrun, hinc, hm, -, -, -, -, -, -, he⟩ :=
       ThunkGetOwn.ownRunFieldSharedInc (Ψ := []) (A := A) (E := E) ms mdisc mlaid mtoks
         (GState.callIdle_nil rfl) (.root ⟨rfl, by decide⟩) medge tQ rfl (by decide) (by decide) mw₁ mz₁
         (mapp E) mV₂_T (by decide) (mDom E) (fun h => absurd h (by decide))
-    exact ⟨c, p, u, w, hrun, hinc, hm, he⟩
+    have hw : w.g.V.heap 0x40 = some ({ mHdr₂ with rc := -3 }, .sealed .thunk 24 [0x40, 0]) := by
+      simp only [Inc, show ¬ IsScalar 0x40 by decide, ↓reduceIte] at hinc
+      obtain ⟨o, ho, hV, -⟩ := hinc
+      rw [hut] at ho; cases ho
+      rw [hV]
+      simp only [LeanHeap.setRc_apply, ↓reduceIte, hut, Option.map_some]
+      rfl
+    exact ⟨c₀, p₀, c, p, u, w, hru, hut, huw, hrun, hw, hm, he⟩
 
 /-- **The same forcing with the result's continuation its `MarkSet`'s
 disjointness from `Q`** (`ThunkForce.ownRunFieldSharedDisjoint`: the
