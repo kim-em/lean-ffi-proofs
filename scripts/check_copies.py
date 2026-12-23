@@ -17,7 +17,8 @@ restates the `…P` definitions of LeanObjectModel/CallLiftI.lean, its
 parameter `R : RelyStep` standing for `OtherStepP A Ψ Q P hf` (its binder
 removed, then `R` renamed); a definition by equations is compared as its
 equations, in order, one part. A declaration ends at the next line at column 0, which
-must start a known command (`NEXT_CMD`): a continuation there (`where`, `termination_by`,
+must start a known command (`NEXT_CMD`, its keyword followed by a space, a `:` or the
+line's end, so an identifier extending a keyword is not one): a continuation there (`where`, `termination_by`,
 a constructor `|`, ...) would not be compared, and is refused. No copy may name a rename's target itself
 (`Prim` in a constructor of `PrimX`), since it would then be compared as if it
 named the rename's source. Lean does not
@@ -202,7 +203,7 @@ NEXT_CMD = re.compile(
     r"variable|open|set_option|universe|mutual|macro|syntax|local|scoped|unsafe|"
     r"partial|opaque|axiom|initialize|builtin_initialize|notation|"
     r"infix|infixl|infixr|prefix|postfix|elab|macro_rules|export|omit|include|"
-    r"deriving\s+(noncomputable\s+)?instance)(?![\w'!?.])"
+    r"deriving\s+(noncomputable\s+)?instance)(?=[\s:]|$)"
     r"|@\[|#")
 
 
@@ -611,6 +612,10 @@ def self_test(root):
          'MarkSegmentR: the line after it at column 0 does not start a known command',
          sub(_RB, '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\n',
              '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\nderiving Nonempty\n')),
+        ('a `deriving` clause at column 0 naming a class with a letter-like character (MarkSegmentR)',
+         'MarkSegmentR: the line after it at column 0 does not start a known command',
+         sub(_RB, '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\n',
+             '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\nderiving instance℘\n')),
         ('a stale TRUST row of a rely copy', 'no row for ILiftsR.<header>',
          sub('docs/TRUST.md', '| `ILiftsR` | `<header>` |', '| `ILiftsRX` | `<header>` |')),
         ('a copy naming its legacy relation, no parameter (PrimX, a constructor\'s result)',
