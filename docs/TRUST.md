@@ -326,6 +326,10 @@ LedgerClean
   CallFresh
   CallEvent.refs
   CallEvent.SwapsAll
+  # the application devices with exchanges, ApplyGlobalX.lean (REFST-APPLY-2a)
+  CodeSpecs.SwapsKeepKept
+  CodeSpecs.SwapsUnprotectedLaid
+  CodeSpecs.SwapsUnprotected
   # proof devices of FreeFacts.lean, BigNum.lean and RuntimeFacts.lean
   NoRefsTo
   tempShift
