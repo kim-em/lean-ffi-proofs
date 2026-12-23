@@ -49,9 +49,25 @@ destination of the call's own split copy: an adopted empty array
 writer of it will fill (`lean_alloc_array` writes the final `m_size`
 before the first element's store, lean.h:1047-1052), encoded but for
 that word, as `PendStepX.start` reads it, the word a size within the
-capacity. Which writer fills it is not tied to the adoption (the start
-writes the size word again, `PendStepX.start`; OP3-OWN-CHECK-TIE,
-STATUS.md *Open items*). Compiled code reaches
+capacity. A step alone does not tie the word to the writer that fills
+the array (the start writes the word again, `PendStepX.start`); the run
+does: `GRunS.SeqT`'s `GRunS.AdoptTie` asks the call's next own step to
+start a writer there of that size, while `GRunS.Seq` does not. The
+adoption sits just before that start: a copy's destination marked linear
+(`lean_array_mark_linear_core`, object.cpp:2431, after `lean_alloc_array`
+at 2430 and before the loop) is kept raw through the header, size and mark writes
+(`AllocStep.init`) and adopted with its mark (`AllocHeader` admits an
+array's linearity mark), so the runtime's trace is the raw writes, the
+adoption and the start; for a sized adoption (a size above 0), adopting
+first and rewriting the mark with an own update is a trace `SeqT` rejects
+(`GRunS.AdoptTie` asks, after an adoption `GState.AdoptsAhead`
+recognizes, that the call's next own step, `RunStep.NextOwn`, start the
+writer), with
+this one beside it. A destination of size 0 is adopted encoded, its word
+0, which `GState.AdoptsAhead` does not see: its writer's start is checked
+against the word (`GState.StartsSized`), but `SeqT` does not order it
+against the mark's write, so an own update setting the mark between the
+adoption and the start is admitted there. Compiled code reaches
 `lean_alloc_array` only at size 0 (`lean_mk_empty_array_with_capacity`,
 lean.h:1105-1110), so `OwnStepM`'s whole primitives need no such form. No step of the call closes a passed test's record
 without its add. That the call's own landing follows its check with only
