@@ -259,6 +259,7 @@ inductive PendStepX (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GSta
       s'.L = s.L ++ List.replicate n (.incPending a) → s'.D = s.D → s'.dels = s.dels →
       s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks →
       s'.pend = .acquire a n l :: s.pend → (∀ y ∈ l.nodes, s.NoClosureLender y) →
+      (∀ y ∈ l.nodes, s.NoRefLender y) →
       PendStepX A (fun _ => 0) (fun q => if q = a then n else 0) s s'
   | commit {s s' : GState} {a n : Nat} {l : Lender} {o : Obj} {L₀ : List InFlight} :
       .acquire a n l ∈ s.pend → a ∉ s.D → s.V.heap a = some o → o.1.rc < 0 →
@@ -270,7 +271,8 @@ inductive PendStepX (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GSta
       PendStepX A (fun _ => 0) (fun _ => 0) s s'
   | getOpen {s s' : GState} {x w : Nat} {h : ObjHdr} {size : Nat} {l : Lender} :
       s.V.heap x = some (h, .sealed .ref size [w]) → w ≠ 0 → isUnshared h.rc = false →
-      x ∉ s.D → (l.WinOK s x ∧ (∀ y ∈ l.nodes, s.NoClosureLender y) ∧ x ∉ l.nodes) →
+      x ∉ s.D → (l.WinOK s x ∧ (∀ y ∈ l.nodes, s.NoClosureLender y) ∧ x ∉ l.nodes ∧
+        ∀ y ∈ l.nodes, s.NoRefLender y) →
       (∀ op ∈ s.pend, op.getWord? x = none) →
       (∀ op ∈ s.pend, x ∉ op.nodes) → (∀ z, s.L.count (.stale x z) = 0) →
       s'.V = { s.V with heap := s.V.heap.set x (h, .sealed .ref size [0]) } →
