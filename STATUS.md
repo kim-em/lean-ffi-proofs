@@ -4671,15 +4671,27 @@ and its exit are on main.
   `m_capacity` is written only at an allocation. Each path is marked
   **verified-by-contract**, **verified-by-review** or **open**.
   - Verified-by-contract: the `bk` and `bkg` records (`fixtures/contracts.c`
-    `backing`, `tests/ContractCheck.lean` `checkBk`, `checkBkg`). Each call
-    runs at counts 1, 2 and -1. The checks: its argument is backed before
-    the call. A surviving argument keeps its block, capacity and backing.
-    An argument that does not survive is freed once, at its extent. Its
-    result and every object reachable from it is backed at a nonzero
-    count. Backing is `AllocBacked` read off the allocator's records, which
-    come from a `--wrap` of `mi_malloc`. Ten mutations in
-    `scripts/fixtures.sh` must each be reported by their own diagnostic.
-    This is evidence only for the arms these calls drive.
+    `backing`, `tests/ContractCheck.lean` `checkBk`, `checkBkg`).
+    - Each one-object call runs at its argument's counts 1, 2 and -1. The
+      graph calls run at their root's counts 1 and 2; the stateful max
+      sharing, which consumes its argument, runs at 2 and 3.
+    - Backing is `AllocBacked` read off the allocator's records: a
+      `--wrap` of `mi_malloc` and of `lean_alloc_small_object_core` logs
+      every live block with its requested size.
+    - Each record is checked against what its path does (`bkExpect`,
+      `bkgExpect`). That covers whether the result is the argument,
+      whether the argument is freed, the kinds of its result, and, for a
+      graph, its shape, its sharing and its objects' identities.
+    - The checks: the argument is backed before the call. A surviving
+      argument keeps its block, capacity and backing, and so does every
+      borrowed operand. An argument that does not survive is freed once,
+      at its extent. Its result and every object reachable from it is
+      backed at a nonzero count, except a compacted region's objects,
+      which are at 0 and in the region.
+    - Coverage asks for every case at every count.
+    - Twenty-two mutations in `scripts/fixtures.sh` must each be reported
+      by their own diagnostic.
+    - This is evidence only for the arms these calls drive.
   - Verified-by-review: an independent read-only Codex review, given only
     the C sources and the three claims, nothing of this repository. It is
     posted on the ASSUMED-BACKING-C pull request. It covers the arms no
@@ -4691,15 +4703,21 @@ and its exit are on main.
       - `lean_alloc_object` (object.cpp:366): every array, scalar array,
         string and closure result is at a block of exactly its extent.
       - `lean_alloc_small_object_core` (mimalloc.cpp:39): every
-        constructor and ref result is in mimalloc's heap.
+        constructor, ref and task result is at a live block of the
+        allocator's covering it.
       - `lean_dealloc` (object.cpp:269): each freed argument is freed at
         its extent.
     - Review:
       - `lean_alloc_memory` (object.cpp:354).
       - The null arms, which panic before any header is written.
-  - Tasks and promises (`lean_set_task_header`, `alloc_task`,
-    `lean_promise_new`): review. Each header is written on a fresh
-    small-object allocation (object.cpp:1230-1249, 1388-1394).
+  - Tasks:
+    - Contract: both `alloc_task` arms (object.cpp:1236, 1247) are at a
+      block asked for with exactly the model task's 24 bytes. That holds
+      for a spawned task (`bk kspawn`), whose `m_cs_sz` is 0 after
+      `lean_set_task_header` (1229-1234), and for a completed one
+      (`bk kpure`).
+  - Promises (`lean_promise_new`, object.cpp:1377, 1389, 1394): review.
+    The header is written on a fresh small-object allocation.
   - Refs: `lean_st_mk_ref` (io.cpp:1507-1509): contract (`bk rmk`).
   - Strings:
     - Contract:
@@ -4740,18 +4758,27 @@ and its exit are on main.
         under the same bound.
   - Deep copy (`lean_runtime_deep_copy`, io.cpp:1721-1836):
     - Contract: the constructor, array, scalar array and string arms
-      (`bkg deepcopy`).
+      (`bkg deepcopy`). Every copy is new, and the source's shape and
+      sharing are kept.
     - Review: the task, thunk, closure, promise and error arms
       (io.cpp:1734-1844).
   - Max sharing:
-    - Contract: `lean_sharecommon_quick`'s `visit_string`, `visit_array`,
-      `visit_sarray` and `visit_ctor` (`bkg share`).
+    - Contract:
+      - `lean_sharecommon_quick` (`bkg share`): its `visit_terminal`
+        reuses the source's strings and byte array (sharecommon.cpp:386-395),
+        and its `visit_array` and `visit_ctor` allocate (402, 417).
+      - `lean_state_sharecommon` at `Lean.ShareCommon.objectFactory`
+        (`bkg sharestate`): its `visit_string` and `visit_sarray` allocate
+        (188-211), and so do its `visit_array` and `visit_ctor` (199, 233).
+        That includes `visit_string`'s rewrite of the header and
+        `m_capacity` (208-211): the result's string is at a block of its
+        extent.
     - Review:
-      - `lean_state_sharecommon` and `sharecommon_persistent_fn`, the same
-        visitors from other entry points.
+      - `sharecommon_persistent_fn` (kernel/environment.cpp:201), the
+        stateless visitors from another entry point.
       - `visit_string`'s rewrite of `m_capacity` (sharecommon.cpp:210).
-        The review's one C3 finding: it stores the same value into the
-        fresh object from 207, not into a live object.
+        This is the review's one C3 finding: it stores the same value
+        into the fresh object from 207, not into a live object.
       - The `m_check_set` dependence: with it set, `check_cache`'s hit in
         `m_set` (sharecommon.cpp:332-337) runs `inc_st` on its result,
         which can be a terminal at `m_rc = 0` (compacted or static). That
@@ -4766,7 +4793,8 @@ and its exit are on main.
     - Contract: every object of the region read back is at `m_rc = 0`.
       The records call `lean_compacted_region_save`, `_read` and `_free`
       over constructors, an array, a byte array and strings
-      (`bkg compact`, in a child that runs `lean_initialize_minimal`).
+      (`bkg compact`, in a child that runs `lean_initialize_minimal`). The
+      result has the source's shape with its equal strings merged.
     - Review:
       - `copy_object`'s `memcpy` (compact.cpp:259). It copies the source's
         header, nonzero count included, into a slot of the compactor's own
@@ -4783,9 +4811,22 @@ and its exit are on main.
     is a new array, and the overflow arms return before allocating.
   - Compiler-emitted static literals (`src/Lean/Compiler/LCNF/EmitC.lean`:342,
     364, 373, 447-454): review. They are at `m_rc = 0`.
-  - Open: none of these paths. The review did not see the libuv socket
-    wrapper, `owned_ref` or `start_tracked` (headers outside its input).
-    The paths above call them for native storage, not Lean objects.
+  - The libuv helpers that hold Lean objects for libuv callbacks: review.
+    A second independent review, given every file of `runtime/uv/`,
+    `runtime/libuv.cpp`, `runtime/object.h`, `runtime/object_ref.h` and
+    `lean.h`, covered these:
+    - `owned_ref` and the tracked-request list (uv/util.h:25-129). They
+      store pointers in native storage and leave the pointee untouched.
+    - `mk_mt_promise` and `start_tracked` (80-81, 137-152), which create
+      the promise through `lean_promise_new` (see Promises).
+    - `resolve_with_code` (88-95), which makes a fresh `Except`.
+    - The socket, timer, signal, process, DNS and address wrappers.
+    It found no counterexample. Its UNCERTAIN verdicts are only for
+    callees outside its input: `lean_array_push`, the array and string
+    operations, `lean_promise_new` and `lean_promise_resolve`,
+    `io_wrap_handle` and the marking and count helpers. The contracts and
+    the first review above cover those.
+  - Open: none of these paths.
   The byte size functions `lean_object_byte_size` and
   `lean_object_data_byte_size` (object.cpp:221, 245) compute an array's,
   scalar array's, string's and closure's size from its fields. A spawned

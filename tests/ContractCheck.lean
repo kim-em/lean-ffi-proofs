@@ -1439,12 +1439,15 @@ a fixture can call, the runtime evidence of `GState.BackingKept` and
 before a call is after it, with its capacity and block unchanged (no
 in-place reallocation, growth or capacity shrink), and every object at a
 nonzero count the call leaves is allocator-backed (`AllocBacked`, read
-off mi_malloc's records). -/
+off the allocator's records, contracts.c's block log). Each record is
+checked against what its path does (`bkExpect`, `bkgExpect`): whether
+its result is its argument, whether its argument is freed, the kinds of
+its result and the graph it reaches. -/
 
 /-- An object's description in a `bk` or `bkg` record (contracts.c,
 `bk_desc`): its kind, count, the per-kind fields E, SZ and CAP, the size
-mi_malloc was asked for at its block (`none` for no block of mi_malloc
-there), and its usable size (`none` outside mimalloc's heap). -/
+the allocator was asked for at the live block starting at it (`none`
+for none), and its usable size (`none` outside mimalloc's heap). -/
 structure BkDesc where
   kind : String
   rc : Int
@@ -1454,18 +1457,23 @@ structure BkDesc where
   blk : Option Nat
   usable : Option Nat
 
+/-- A description, rejected when an array's, scalar array's or string's
+size exceeds its capacity. -/
 def parseBk (s : String) : Option BkDesc :=
   let opt (x : String) : Option (Option Nat) := if x == "-" then some none else (hexVal x).map some
   match s.splitOn "." with
   | [k, rc, e, sz, cap, blk, u] => do
-    pure ⟨k, ← rc.toInt?, ← hexVal e, ← hexVal sz, ← hexVal cap, ← opt blk, ← opt u⟩
+    let d : BkDesc := ⟨k, ← rc.toInt?, ← hexVal e, ← hexVal sz, ← hexVal cap, ← opt blk, ← opt u⟩
+    if (k == "a" || k == "s" || k == "t") && d.cap < d.sz then none
+    pure d
   | _ => none
 
 /-- The model object a description records, for its extent and its
 backing class (`ObjBody.someBlock`): a constructor of E object fields
 and `m_cs_sz` SZ, an array, scalar array of element size E or string of
 length E, each of size SZ and capacity CAP, a closure of arity SZ with E
-fixed arguments, a ref. Only the extent and the class are checked. -/
+fixed arguments, a ref, a task. Only the extent and the class are
+checked. -/
 def BkDesc.obj (d : BkDesc) : Option Obj :=
   match d.kind with
   | "c" => some (⟨d.rc, d.sz, d.e, 0⟩, .ctor (List.replicate d.e 0) [])
@@ -1474,26 +1482,34 @@ def BkDesc.obj (d : BkDesc) : Option Obj :=
   | "t" => some (⟨d.rc, 0, 0, Layout.tagString⟩, .string d.cap d.e (List.replicate d.sz 0))
   | "l" => some (⟨d.rc, 0, 0, Layout.tagClosure⟩, .closure 0 d.sz (List.replicate d.e 0))
   | "r" => some (⟨d.rc, 0, 0, Layout.tagRef⟩, .sealed .ref 16 [0])
+  | "k" => some (⟨d.rc, d.sz, 0, Layout.tagTask⟩, .sealed .task 24 [0])
   | _ => none
 
-/-- `AllocBacked` read off the records: an object `AllocBacked` asks
-some block of (`ObjBody.someBlock`: a constructor, a ref) in mimalloc's
-heap, its usable size covering its `m_cs_sz`; any other at a live block
-mi_malloc was asked for with exactly its extent (`(c, o.extent) ∈
-V.blocks`), its usable size covering that extent. -/
+/-- `AllocBacked` read off the records, at a live block of the
+allocator's starting at the object: for an object `AllocBacked` asks
+some block of (`ObjBody.someBlock`: a constructor, a ref), a block
+covering its extent and a constructor's `m_cs_sz`; for any other, a
+block asked for with exactly its extent (`(c, o.extent) ∈ V.blocks`);
+mimalloc's usable size covering both. -/
 def BkDesc.backed (d : BkDesc) (o : Obj) : Bool :=
-  if o.2.someBlock then d.usable.any fun u => decide (d.sz ≤ u)
-  else d.blk == some o.extent && d.usable.any fun u => decide (o.extent ≤ u)
+  let need := if o.2.someBlock then max o.extent d.sz else o.extent
+  (if o.2.someBlock then d.blk.any fun b => decide (need ≤ b) else d.blk == some o.extent) &&
+    d.usable.any fun u => decide (need ≤ u)
 
 /-- A parsed description and its model object. -/
 def parseBkObj (s : String) : Option (BkDesc × Obj) := do
   let d ← parseBk s
   pure (d, ← d.obj)
 
-/-- A survivor's backing kept (`GState.BackingKept`): its kind, capacity
-and block unchanged, and allocator-backed after when it was before. -/
-def bkKept (d : BkDesc) (o : Obj) (d' : BkDesc) (o' : Obj) : Bool :=
-  d'.kind == d.kind && d'.cap == d.cap && d'.blk == d.blk && (!d.backed o || d'.backed o')
+/-- Why a survivor's backing is not kept (`GState.BackingKept`), if it is
+not: its kind, its capacity, its block changed, or allocator-backed
+before and not after. -/
+def bkKept (d : BkDesc) (o : Obj) (d' : BkDesc) (o' : Obj) : Option String :=
+  if d'.kind != d.kind then some "kind changed"
+  else if d'.cap != d.cap then some "capacity changed"
+  else if d'.blk != d.blk then some "block changed"
+  else if d.backed o && !d'.backed o' then some "backing lost"
+  else none
 
 /-- A free in a `bk` or `bkg` record: the node (`none` for another
 block, `?`) and the size passed to `mi_free_size` (`none` for
@@ -1503,78 +1519,179 @@ def parseBkFree (s : String) : Option (Option Nat × Option Nat) :=
   | ["?", sz] => (parseFree s!"0.{sz}").map fun (_, z) => (none, z)
   | _ => (parseFree s).map fun (i, z) => (some i, z)
 
-/-- A `bk` record: the argument allocator-backed at its count (the
-`HeapBacked` seed), its backing kept when it survives, freed once at its
-extent (`freeSize`, `lean_dealloc`) when it does not; a result other than
-the argument allocator-backed at a nonzero count; any other block freed
-only by `mi_free` (a constructor's), never by a sized free, which only
-the extent-class objects take. -/
-def checkBk (name bef aft res frees : String) : Option String :=
+/-- What a `bk` record's path does at its argument's entry count (`none`
+for a name or count the fixture does not run): its result (`=` the
+argument, else the result's kind), whether the argument is freed, and
+its kind (`-` for a call without one). In place, at count 1, when its
+capacity suffices: the pushes and appends with room, the ASCII
+`utf8_set`, the slice into room, the shrink, the pop
+(`string_ensure_capacity`, `lean_sarray_ensure_capacity`,
+`lean_array_push`'s exclusive arms); the slice from past the source's
+end returns its destination at every count (object.cpp:2341); the
+extract borrows its argument. Every other call makes a new object,
+freeing an argument at count 1 or -1 (its last reference, which
+`lean_is_exclusive` does not take for -1) and leaving one at count 2
+(one reference the fixture's). -/
+def bkExpect (name : String) (rc : Int) : Option (String × Bool × String) :=
+  let inPlace := ["spush.room", "spush.wide", "sappend.room", "sset.ascii", "bpush.room",
+    "fpush.room", "bslice.room", "bshrink", "apush.room", "apop"]
+  let arg : List (String × String × String) := [
+    ("spush.room", "t", "t"), ("spush.full", "t", "t"), ("spush.wide", "t", "t"),
+    ("spushcold", "t", "t"), ("sappend.room", "t", "t"), ("sappend.full", "t", "t"),
+    ("sset.ascii", "t", "t"), ("sset.wide", "t", "t"), ("scopy", "t", "t"), ("scopynl", "t", "t"),
+    ("stoutf8", "t", "s"), ("sextract", "t", "t"), ("sfromutf8", "s", "t"),
+    ("bcopy", "s", "s"), ("bcopynl", "s", "s"), ("bpush.room", "s", "s"), ("bpush.full", "s", "s"),
+    ("fpush.room", "s", "s"), ("fpush.full", "s", "s"), ("bslice.room", "s", "s"),
+    ("bslice.grow", "s", "s"), ("bslice.exact", "s", "s"), ("bslice.off", "s", "s"),
+    ("bshrink", "s", "s"), ("bdata", "s", "a"), ("fdata", "s", "a"), ("bmk", "a", "s"),
+    ("fmk", "a", "s"), ("acopy", "a", "a"), ("acopy.exp", "a", "a"), ("acopynl.exp", "a", "a"),
+    ("apush.room", "a", "a"), ("apush.full", "a", "a"), ("apop", "a", "a"), ("lapply", "l", "l")]
+  let noArg : List (String × String) := [("smk.unchecked", "t"), ("smk", "t"), ("smk.bytes", "t"),
+    ("smk.list", "t"), ("smk.ascii", "t"), ("bmk.unchecked", "s"), ("breplicate", "s"),
+    ("bmkempty", "s"), ("amk", "a"), ("rmk", "r"), ("kpure", "k"), ("kspawn", "k")]
+  match arg.find? (·.1 == name), noArg.find? (·.1 == name) with
+  | some (_, ak, rk), _ =>
+    if !(rc == 1 || rc == 2 || rc == -1) then none
+    else if name == "bslice.off" then some ("=", false, ak)
+    else if name == "sextract" then some (rk, false, ak)
+    else if rc == 1 && inPlace.contains name then some ("=", false, ak)
+    else some (rk, rc != 2, ak)
+  | none, some (_, rk) => if rc == 1 then some (rk, false, "-") else none
+  | none, none => none
+
+/-- Every `bk` case the fixture runs, as its name and entry count. -/
+def bkCases : List (String × Int) :=
+  let arg := ["spush.room", "spush.full", "spush.wide", "spushcold", "sappend.room", "sappend.full",
+    "sset.ascii", "sset.wide", "scopy", "scopynl", "stoutf8", "sextract", "sfromutf8", "bcopy",
+    "bcopynl", "bpush.room", "bpush.full", "fpush.room", "fpush.full", "bslice.room", "bslice.grow",
+    "bslice.exact", "bslice.off", "bshrink", "bdata", "fdata", "bmk", "fmk", "acopy", "acopy.exp",
+    "acopynl.exp", "apush.room", "apush.full", "apop", "lapply"]
+  let noArg := ["smk.unchecked", "smk", "smk.bytes", "smk.list", "smk.ascii", "bmk.unchecked",
+    "breplicate", "bmkempty", "amk", "rmk", "kpure", "kspawn"]
+  arg.flatMap (fun n => [(n, 1), (n, 2), (n, -1)]) ++ noArg.map (·, 1)
+
+/-- An object a call leaves that the fixture expects counted: at a
+nonzero count and allocator-backed. -/
+def bkCounted (what : String) (d : BkDesc) (o : Obj) : Option String :=
+  if d.rc == 0 then some s!"{what} at count 0"
+  else if !d.backed o then some s!"{what} is not allocator-backed"
+  else none
+
+/-- A `bk` record: the path's expectation (`bkExpect`); the argument
+allocator-backed at its count (the `HeapBacked` seed), freed once at its
+extent (`freeSize`, `lean_dealloc`) when expected, else surviving with
+its backing kept; each borrowed operand's backing kept, none freed; the
+result and every object it reaches counted and allocator-backed; any
+other block freed only by `mi_free` (a constructor's), never by a sized
+free, which only the extent-class objects take. -/
+def checkBk (name bef aft res kids ops frees : String) : Option String :=
   let fail (m : String) : Option String := some s!"bk {name}: {m}"
   let arg : Option (Option (BkDesc × Obj)) := if bef == "-" then some none else (parseBkObj bef).map some
   let result : Option (Option (BkDesc × Obj)) := if res == "=" then some none else (parseBkObj res).map some
-  match arg, result, parseList frees parseBkFree with
-  | some arg, some result, some fs =>
+  let opPair (s : String) : Option ((BkDesc × Obj) × String) :=
+    match s.splitOn "/" with
+    | [a, b] => do pure (← parseBkObj a, b)
+    | _ => none
+  match arg, result, parseList kids parseBkObj, parseList ops opPair, parseList frees parseBkFree with
+  | some arg, some result, some ks, some os, some fs =>
     let own := fs.filterMap fun (i, z) => if i == some 0 then some z else none
-    -- the argument: backed at entry, then freed once at its extent or
-    -- surviving with its backing kept
-    let argBad : Option String := match arg with
-      | some (d, o) =>
-        if d.rc != 0 && !d.backed o then fail "the argument is not allocator-backed before the call"
-        else if aft == "F" then
-          if result.isNone then fail "the result is the argument, freed"
-          else if own == [freeSize o] then none
-          else fail s!"the argument's frees {own}, model {[freeSize o]}"
-        else if !own.isEmpty then fail "the argument survives a free"
-        else match parseBkObj aft with
-          | none => some s!"bad line bk {name}"
-          | some (d', o') =>
-            if bkKept d o d' o' then none
-            else fail "the argument's capacity, block or kind changed, or its backing"
-      | none => if aft != "-" || result.isNone || !own.isEmpty then some s!"bad line bk {name}" else none
-    if fs.any fun (i, z) => (i.isNone && z.isSome) || (i.isSome && i != some 0) then
-      fail "a sized free of another block"
-    else match argBad, result with
-      | some m, _ => some m
-      | none, some (r, ro) => if r.rc != 0 && !r.backed ro then fail "the result is not allocator-backed" else none
-      | none, none => none
-  | _, _, _ => some s!"bad line bk {name}"
+    let rc := match arg with | some (d, _) => d.rc | none => 1
+    match bkExpect name rc with
+    | none => fail s!"no such case at count {rc}"
+    | some (wantRes, wantFreed, wantArg) =>
+      let argKind := match arg with | some (d, _) => d.kind | none => "-"
+      let resKind := match result with | some (r, _) => r.kind | none => "="
+      -- the argument: backed at entry, then freed once at its extent or
+      -- surviving with its backing kept
+      let argBad : Option String := match arg with
+        | some (d, o) =>
+          if d.rc != 0 && !d.backed o then some "the argument is not allocator-backed before the call"
+          else if aft == "F" then
+            if !wantFreed then some "the argument is freed, expected to survive"
+            else if own == [freeSize o] then none
+            else some s!"the argument's frees {own}, model {[freeSize o]}"
+          else if wantFreed then some "the argument survives, expected freed"
+          else if !own.isEmpty then some "the argument survives a free"
+          else match parseBkObj aft with
+            | none => some s!"the argument after the call is {aft}"
+            | some (d', o') => (bkKept d o d' o').map (s!"the argument's " ++ ·)
+        | none => if aft != "-" || !own.isEmpty then some "an argument record without an argument" else none
+      let opBad := (os.zipIdx).findSome? fun (((d, o), after), i) =>
+        if d.rc != 0 && !d.backed o then some s!"operand {i + 1} is not allocator-backed before the call"
+        else if fs.any (·.1 == some (i + 1)) then some s!"operand {i + 1} is freed"
+        else match parseBkObj after with
+          | none => some s!"operand {i + 1} after the call is {after}"
+          | some (d', o') => (bkKept d o d' o').map (s!"operand {i + 1}'s " ++ ·)
+      let resBad : Option String := match result with
+        | some (r, ro) => bkCounted "the result" r ro
+        | none => none
+      let kidBad := (ks.zipIdx).findSome? fun ((k, ko), i) => bkCounted s!"reached object {i + 1}" k ko
+      if argKind != wantArg then fail s!"an argument of kind {argKind}, expected {wantArg}"
+      else if resKind != wantRes then fail s!"the result {resKind}, expected {wantRes}"
+      else if fs.any fun (i, z) => (i.isNone && z.isSome) || (i.isSome && i != some 0 && !(i.any (· ≤ os.length))) then
+        fail "a sized free of another block"
+      else match argBad <|> opBad <|> resBad <|> kidBad with
+        | some m => fail m
+        | none => none
+  | _, _, _, _, _ => some s!"bad line bk {name}"
 
-/-- A `bkg` record: each source node allocator-backed at its count, its
-backing kept when it survives, freed once at its extent when it does
-not; every object reachable from the result allocator-backed at a
-nonzero count, and, for a compaction (`compact...`), at count 0, the
-compacted region's objects not being the allocator's. Other blocks
-(the call's tables and buffers, and objects it allocates and frees)
-may be freed. -/
+/-- A `bkg` result object: its description, its identity (`nI` source
+node I, `r` in the compacted region, `-` neither) and its children's
+indices. -/
+def parseBkgRes (s : String) : Option ((BkDesc × Obj) × String × List Nat) :=
+  match s.splitOn "@" with
+  | [d, rest] => match rest.splitOn ">" with
+    | [id, ks] => do pure (← parseBkObj d, id, ← parseList (ks.replace "+" ",") String.toNat?)
+    | _ => none
+  | _ => none
+
+/-- The graph a `bkg` call leaves, by kind and children (`bk_walk`'s
+breadth-first order), and the identities its objects must have: a deep
+copy copies the source's shape, its sharing kept (the byte array once),
+every object new; a max sharing and a compaction merge the two equal
+strings, the compaction's objects all in its region. -/
+def bkgExpect (name : String) : Option (List (String × List Nat) × (String → Bool)) :=
+  let copy := [("c", [1, 2, 3, 4]), ("t", []), ("a", [5, 3]), ("s", []), ("c", []), ("t", [])]
+  let shared := [("c", [1, 2, 3, 4]), ("t", []), ("a", [1, 3]), ("s", []), ("c", [])]
+  if name == "deepcopy" || name == "deepcopy.held" then some (copy, (· == "-"))
+  else if name == "compact" || name == "compact.held" then some (shared, (· == "r"))
+  else if ["share", "share.held", "sharestate", "sharestate.held"].contains name then
+    some (shared, (· != "r"))
+  else none
+
+/-- A `bkg` record: each source node allocator-backed at its count, none
+freed (each call borrows its graph or the fixture keeps a reference),
+each keeping its backing; the result graph the call's (`bkgExpect`),
+each of its objects counted and allocator-backed, or, for a compaction,
+at count 0 in its region; other blocks (the call's tables and buffers,
+and objects it allocates and frees) may be freed. -/
 def checkBkg (name src res frees : String) : Option String :=
   let fail (m : String) : Option String := some s!"bkg {name}: {m}"
-  let pair (s : String) : Option ((BkDesc × Obj) × Option (BkDesc × Obj)) :=
+  let pair (s : String) : Option ((BkDesc × Obj) × String) :=
     match s.splitOn "/" with
-    | [a, "F"] => do pure (← parseBkObj a, none)
-    | [a, b] => do pure (← parseBkObj a, some (← parseBkObj b))
+    | [a, b] => do pure (← parseBkObj a, b)
     | _ => none
-  match parseList src pair, parseList res parseBkObj, parseList frees parseBkFree with
-  | some ns, some rs, some fs =>
+  match bkgExpect name, parseList src pair, parseList res parseBkgRes, parseList frees parseBkFree with
+  | none, _, _, _ => fail "no such case"
+  | some (shape, idOk), some ns, some rs, some fs =>
     let bad := (ns.zipIdx).findSome? fun (((d, o), after), i) =>
-      let own := fs.filterMap fun (j, z) => if j == some i then some z else none
       if d.rc != 0 && !d.backed o then some s!"node {i} is not allocator-backed before the call"
-      else match after with
-      | none => if own == [freeSize o] then none else some s!"node {i}'s frees {own}, model {[freeSize o]}"
-      | some (d', o') =>
-        if !own.isEmpty then some s!"node {i} survives a free"
-        else if !bkKept d o d' o' then some s!"node {i}'s capacity, block or kind changed, or its backing"
-        else none
+      else if fs.any (·.1 == some i) then some s!"node {i} is freed"
+      else match parseBkObj after with
+        | none => some s!"node {i} after the call is {after}"
+        | some (d', o') => (bkKept d o d' o').map (s!"node {i}'s " ++ ·)
     let compact := name.startsWith "compact"
-    let badRes := (rs.zipIdx).findSome? fun ((r, ro), j) =>
-      if compact && r.rc != 0 then some s!"result object {j} at count {r.rc}"
-      else if r.rc != 0 && !r.backed ro then some s!"result object {j} is not allocator-backed"
-      else none
-    if ns.isEmpty || rs.isEmpty then fail "no source or no result objects"
-    else match bad, badRes with
-    | some m, _ | none, some m => fail m
-    | none, none => none
-  | _, _, _ => some s!"bad line bkg {name}"
+    let got := rs.map fun ((r, _), _, ks) => (r.kind, ks)
+    let badRes := (rs.zipIdx).findSome? fun (((r, ro), id, _), j) =>
+      if !idOk id then some s!"result object {j} is {id}"
+      else if compact then (if r.rc != 0 then some s!"result object {j} at count {r.rc}" else none)
+      else bkCounted s!"result object {j}" r ro
+    if ns.length != 6 then fail "a source not of six nodes"
+    else if got != shape then fail s!"the result graph {got}, expected {shape}"
+    else match bad <|> badRes with
+      | some m => fail m
+      | none => none
+  | _, _, _, _ => some s!"bad line bkg {name}"
 
 /-- The failure a line shows, if any. -/
 def checkLine (line : String) : Option String :=
@@ -1756,7 +1873,7 @@ def checkLine (line : String) : Option String :=
         | _ => none), parseLive init with
     | some nodes, some ext, some init => checkRcRun nodes ext init steps
     | _, _, _ => some s!"bad line {line}"
-  | ["bk", name, bef, aft, res, frees] => checkBk name bef aft res frees
+  | ["bk", name, bef, aft, res, kids, ops, frees] => checkBk name bef aft res kids ops frees
   | ["bkg", name, src, res, frees] => checkBkg name src res frees
   | [""] => none
   | _ => some s!"unparsed line {line}"
@@ -1772,7 +1889,7 @@ def coverage (lines : List String) : List String := Id.run do
       ("apply", 57), ("apchain", 44), ("apfreetest", 3), ("mframe", 2), ("malloc", 18), ("mifree", 12),
       ("heartbeat", 2), ("panic", 6), ("incobj", 40), ("tget", 8), ("taskget", 8), ("rcrun", 4),
       ("mark", 49), ("markfail", 26), ("markcaught", 26),
-      ("thunk", 24), ("thunkmt", 1), ("iowait", 12), ("own", 100), ("bk", 115), ("bkg", 6)] do
+      ("thunk", 24), ("thunkmt", 1), ("iowait", 12), ("own", 100), ("bk", 117), ("bkg", 8)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
   -- markings whose worklist grows three times, a lean_mark_persistent
   -- one that grows, a failed growth after an earlier one succeeded, and
@@ -1991,12 +2108,16 @@ def coverage (lines : List String) : List String := Id.run do
       "mark mt c.1.0.n1.n2.n3,h.1.0.z.n4,h.1.0.n5.z,r.1.0.z,", "mark mt r.1.0.n1,k.1.0.n2,",
       "mark per k.-1.0.n1,h."] do
     unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
-  -- the backing records: each fixture's paths at each count, the graphs
-  -- deep-copied, max-shared and compacted
-  for p in ["bk spush.full t.1.", "bk spush.full t.2.", "bk spush.full t.-1.", "bk sset.wide t.1.",
-      "bk bslice.exact s.1.", "bk acopy.exp a.1.", "bk lapply l.1.", "bk rmk - ", "bkg deepcopy ",
-      "bkg deepcopy.held ", "bkg share ", "bkg share.held ", "bkg compact ", "bkg compact.held "] do
-    unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
+  -- the backing records: each path at each entry count, each graph
+  -- call
+  for (n, rc) in bkCases do
+    let p := if (bkExpect n rc).any (·.2.2 == "-") then s!"bk {n} - " else s!"bk {n} "
+    unless lines.any fun l => l.startsWith p &&
+        ((l.splitOn " ")[2]?.bind fun d => (parseBk d).map (·.rc)) == (if p.endsWith " - " then none else some rc) do
+      bad := bad ++ [s!"no bk {n} record at count {rc}"]
+  for n in ["deepcopy", "deepcopy.held", "share", "share.held", "sharestate", "sharestate.held",
+      "compact", "compact.held"] do
+    unless lines.any (·.startsWith s!"bkg {n} ") do bad := bad ++ [s!"no record starting bkg {n} "]
   for w in ["1", "b", "ffffffffffffffff"] do
     unless lines.contains s!"incscalar {w}" do bad := bad ++ [s!"no incscalar {w} record"]
   return bad

@@ -26,6 +26,8 @@ tc=$(lake env printenv LEAN_SYSROOT 2>/dev/null || true)
 [ -n "$tc" ] || tc=$(dirname "$(dirname "$(elan which lean)")")
 cc=${CC:-cc}
 work=$(mktemp -d -p /var/tmp lean-object-model-fixtures.XXXXXX); trap 'rm -rf "$work"' EXIT
+# contracts.c writes its compaction files here, removed with it
+export CONTRACTS_WORK="$work"
 (cd fixtures && TMPDIR="$work" "$tc/bin/lean" -c "$work/Values.c" Values.lean)
 # The derived types: Values.lean's copy is the tests' (the instances are
 # derived there).
@@ -451,9 +453,10 @@ EOF2
 newwraps="-Wl,--wrap=_Znwm -Wl,--wrap=_ZnamRKSt9nothrow_t -Wl,--wrap=_ZnwmRKSt9nothrow_t"
 newwraps+=" -Wl,--wrap=_ZnamSt11align_val_t -Wl,--wrap=_ZnwmSt11align_val_t"
 newwraps+=" -Wl,--wrap=_ZnamSt11align_val_tRKSt9nothrow_t -Wl,--wrap=_ZnwmSt11align_val_tRKSt9nothrow_t"
-# And mi_malloc, whose blocks the fixture records for the bk and bkg
-# records (the allocator's `AllocView.blocks`, contracts.c `blk_size`).
-newwraps+=" -Wl,--wrap=mi_malloc"
+# And mi_malloc and lean_alloc_small_object_core, whose blocks the
+# fixture records for the bk and bkg records (the allocator's
+# `AllocView.blocks`, contracts.c `blk_size`).
+newwraps+=" -Wl,--wrap=mi_malloc -Wl,--wrap=lean_alloc_small_object_core"
 # contracts.c is compiled with unwind tables: a caught failure's
 # exception unwinds through its callbacks (mark_mt_fn, mark_per_fn) to
 # the catching frame, which a host compiler defaulting to no tables
@@ -1022,11 +1025,8 @@ tgetfree|tget t 1: frees 1.-
 tgetvalue|tget t 1: the value changed
 taskimp|taskget s 1: the object is not ObjAt its bytes
 MUT
-# ASSUMED-BACKING-C: a result off its block, a survivor's capacity
-# changed, a ref outside the heap, a wrong free size, a missing free, a
-# sized free of another block, an argument not backed at entry, a
-# compacted object at a nonzero count, a deep-copy source's capacity
-# changed and a copy off its block must each be reported by its record.
+# ASSUMED-BACKING-C: each backing check must be reported by its own
+# diagnostic, on the record it is about.
 python3 -I - "$work" <<'PY'
 import sys
 work = sys.argv[1]
@@ -1035,30 +1035,55 @@ def mutate(name, prefix, i, g):
     out, done = [], False
     for l in lines:
         if not done and l.startswith(prefix):
-            ps = l.split(" "); m = g(ps[i]); assert m != ps[i], name
+            ps = l.split(" "); m = g(ps[i], ps); assert m != ps[i], name
             ps[i] = m; l = " ".join(ps); done = True
         out.append(l)
     assert done, name
     open(f"{work}/cmut-{name}.txt", "w").write("\n".join(out))
-# a description's field k (K.RC.E.SZ.CAP.BLK.U) set by g
-def d(k, g):
-    return lambda p: ".".join(g(x) if j == k else x for j, x in enumerate(p.split(".")))
+# a description's fields (K.RC.E.SZ.CAP.BLK.U) k set by g
+def d(g, *ks):
+    return lambda p, ps=None: ".".join(g(x) if j in ks else x for j, x in enumerate(p.split(".")))
 def item(n, g):
-    return lambda p: ",".join(g(x) if j == n else x for j, x in enumerate(p.split(",")))
+    return lambda p, ps=None: ",".join(g(x) if j == n else x for j, x in enumerate(p.split(",")))
 def side(n, g):
     return lambda p: "/".join(g(x) if j == n else x for j, x in enumerate(p.split("/")))
 def plus8(x):
     return format(int(x, 16) + 8, "x")
-mutate("bkblk", "bk spush.full t.1.", 4, d(5, plus8))
-mutate("bkcap", "bk spush.room t.1.", 3, d(4, plus8))
-mutate("bkheap", "bk rmk - ", 4, d(6, lambda x: "-"))
-mutate("bkfreesz", "bk spush.full t.1.", 5, lambda p: p.replace("0." + p.split(".")[1], "0." + plus8(p.split(".")[1]), 1))
-mutate("bknofree", "bk spush.full t.1.", 5, lambda p: "-")
-mutate("bkother", "bk spush.room t.1.", 5, lambda p: "?.18")
-mutate("bkseed", "bk spush.room t.1.", 2, d(5, lambda x: "-"))
-mutate("bkgcompact", "bkg compact ", 3, item(0, d(1, lambda x: "1")))
-mutate("bkgsrc", "bkg deepcopy ", 2, item(1, side(1, d(4, plus8))))
-mutate("bkgres", "bkg deepcopy ", 3, item(1, d(5, plus8)))
+def const(v):
+    return lambda p, ps=None: v
+# the result off its block, a survivor's capacity changed with its
+# backing kept, its block changed, its backing lost, a ref off a block,
+# a wrong free size, an argument surviving a call that frees it, a sized
+# free of another block, an argument not backed at entry, a new result
+# where the call works in place, a reached object off its block, a
+# borrowed operand's capacity changed, a result at count 0, a count the
+# fixture does not run
+mutate("bkblk", "bk spush.full t.1.", 4, d(plus8, 5))
+mutate("bkcap", "bk spush.room t.1.", 3, d(plus8, 4, 5, 6))
+mutate("bkblock", "bk spush.room t.1.", 3, d(plus8, 5, 6))
+mutate("bkbacking", "bk spush.room t.1.", 3, d(const("-"), 6))
+mutate("bkheap", "bk rmk - ", 4, d(const("-"), 5))
+mutate("bkfreesz", "bk spush.full t.1.", 7, lambda p, ps: p.replace("0." + p.split(".")[1], "0." + plus8(p.split(".")[1]), 1))
+mutate("bksurvive", "bk spush.full t.1.", 3, lambda p, ps: ps[2])
+mutate("bkother", "bk spush.room t.1.", 7, const("?.18"))
+mutate("bkseed", "bk spush.room t.1.", 2, d(const("-"), 5))
+mutate("bkres", "bk spush.room t.1.", 4, lambda p, ps: ps[2])
+mutate("bkkid", "bk fdata s.1.", 5, item(0, d(const("-"), 5)))
+mutate("bkop", "bk bslice.room s.1.", 6, item(0, side(1, d(plus8, 4, 5, 6))))
+mutate("bkzero", "bk rmk - ", 4, d(const("0"), 1))
+mutate("bkcase", "bk spush.room t.1.", 2, d(const("3"), 1))
+# the bkg records: a compacted object at a nonzero count, a deep-copy
+# source's capacity changed, a copy off its block, a max sharing's array
+# with its children swapped, a deep copy returning a source node, a
+# compacted object outside the region, a copy at count 0, a source freed
+mutate("bkgcompact", "bkg compact ", 3, item(0, d(const("1"), 1)))
+mutate("bkgsrc", "bkg deepcopy ", 2, item(1, side(1, d(plus8, 4, 5, 6))))
+mutate("bkgres", "bkg deepcopy ", 3, item(1, d(plus8, 5)))
+mutate("bkgtopo", "bkg share ", 3, item(2, lambda x: x.replace(">1+3", ">3+1")))
+mutate("bkgid", "bkg deepcopy ", 3, item(1, lambda x: x.replace("@-", "@n1")))
+mutate("bkgregion", "bkg compact ", 3, item(0, lambda x: x.replace("@r", "@-")))
+mutate("bkgzero", "bkg deepcopy ", 3, item(0, d(const("0"), 1)))
+mutate("bkgfree", "bkg deepcopy ", 4, const("0.-"))
 PY
 while IFS='|' read -r m want; do
   if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1); then
@@ -1068,15 +1093,27 @@ while IFS='|' read -r m want; do
     { echo "contracts self-test: the $m mutation was not reported as: $want"; exit 1; }
 done <<'MUT'
 bkblk|bk spush.full: the result is not allocator-backed
-bkcap|bk spush.room: the argument's capacity, block or kind changed, or its backing
+bkcap|bk spush.room: the argument's capacity changed
+bkblock|bk spush.room: the argument's block changed
+bkbacking|bk spush.room: the argument's backing lost
 bkheap|bk rmk: the result is not allocator-backed
 bkfreesz|bk spush.full: the argument's frees
-bknofree|bk spush.full: the argument's frees [], model
+bksurvive|bk spush.full: the argument survives, expected freed
 bkother|bk spush.room: a sized free of another block
 bkseed|bk spush.room: the argument is not allocator-backed before the call
+bkres|bk spush.room: the result t, expected =
+bkkid|bk fdata: reached object 1 is not allocator-backed
+bkop|bk bslice.room: operand 1's capacity changed
+bkzero|bk rmk: the result at count 0
+bkcase|bk spush.room: no such case at count 3
 bkgcompact|bkg compact: result object 0 at count 1
-bkgsrc|bkg deepcopy: node 1's capacity, block or kind changed, or its backing
+bkgsrc|bkg deepcopy: node 1's capacity changed
 bkgres|bkg deepcopy: result object 1 is not allocator-backed
+bkgtopo|bkg share: the result graph
+bkgid|bkg deepcopy: result object 1 is n1
+bkgregion|bkg compact: result object 0 is -
+bkgzero|bkg deepcopy: result object 0 at count 0
+bkgfree|bkg deepcopy: node 0 is freed
 MUT
 # A raw word in a surviving array argument equal to a node's checker
 # address must be reported, not taken for that node.
