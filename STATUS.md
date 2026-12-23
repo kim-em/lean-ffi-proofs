@@ -3213,7 +3213,9 @@ and its exit are on main.
     survives only as the abort leg of the projections to the legacy
     relations). A non-exclusive copy with an element at such a count is
     an edge writer's steps, a fill's increments settled a chunk at a
-    time. The edges with no image in the legacy relations, exactly:
+    time. The edges the proved projections do not carry to the legacy
+    relations, exactly (one way: such a step may have a legacy image too,
+    a stale skip at a count already frozen also being `OwnStepM.prim`'s):
     another thread's partial writer landing (`EnvStepX.legacy`,
     `OtherStepT.legacy`), and the call's own split steps, `OwnStepS`'s
     `check`, `land`, `staleSkip`, `writer`, `writerSettle` and
@@ -3231,7 +3233,10 @@ and its exit are on main.
     `LeanObjectModel/CallStableKeep.lean`), its seed a premise: the
     fixed reach of each check of the call's in flight at entry, vacuous
     with none (`GRunS.seed_of_none`) and holding just after a fresh
-    call's check opened (`GRunS.seed_opened`). `OtherStepT`'s fields
+    call's check opened on an address it reaches through fixed slots
+    (`GRunS.seed_opened`); so a direct landing of such a check
+    (`OwnStepS.land`) has its `access` (not proved: that the call's
+    next own step is that landing rather than a writer's). `OtherStepT`'s fields
     alone do not give it: another thread's slot copy over a borrowed
     array's sole edge to the target is an `OtherStepT` step from a state
     `DisciplineS.threadLocal` excludes

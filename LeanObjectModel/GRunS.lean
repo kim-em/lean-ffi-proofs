@@ -225,7 +225,10 @@ list and reserved by no marking (`EdgeWriter.WF`'s `notD`, `notReserved`)
 is a legacy run with the same references consumed and produced, unless
 the trace has a step with no legacy image: one of the call's split steps
 (`OwnStepS.Split`), or another thread's partial writer landing
-(`PartialWriterLand`). Exactly these are the non-projecting edges. -/
+(`PartialWriterLand`). These are the edges the projection does not carry,
+exactly; it is a one-way guarantee: such a step may have a legacy image
+too (a stale skip at a count already frozen is also an `OwnStepM.prim`'s
+skip), which the projection does not use. -/
 theorem GRunS.legacy {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat}
     {W : List Nat} {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState}
     (h : GRunS A Ψ Q₀ Q P tid hf W tr c p s s')

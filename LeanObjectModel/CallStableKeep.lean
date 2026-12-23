@@ -16,7 +16,7 @@ references or a persistent object off the deletion list). Its landing
 (`OwnStepS.land`) asks that the call still reach the address
 (`CallAccessible`). Between the two only other threads step
 (`GRunS.Seq.own.seqCheck`, `OtherStepT.callChecks`). This file derives
-that the premise holds at the landing: another thread's step from a
+that the premise holds at a direct landing: another thread's step from a
 state of `DisciplineS` keeps what the call reaches through fixed slots
 (`OtherStepT.callStableReach_keep`), so a run's environment-only prefix
 keeps it (`GRunS.Seq.directCheck_keep`).
@@ -406,9 +406,10 @@ are each on an address the call reaches through fixed slots (the seed),
 every state a prefix of the other threads' steps reaches has the same
 checks of the call's (`OtherStepT.callChecks`), each still on such an
 address (`OtherStepT.callStableReach_keep`; the discipline at each
-state, `DisciplineS.otherStepT`). The call's next own step, a landing of
-one of them (`OwnStepS.land`), has its `access` premise:
-`CallStableReach.callAccessible`. -/
+state, `DisciplineS.otherStepT`). If the call's next own step is a direct
+landing of one of them (`OwnStepS.land`), its `access` premise follows
+(`CallStableReach.callAccessible`); that it is one, rather than a writer's
+landing of the same record (`OwnStepS.writerLand`), is not proved here. -/
 theorem GRunS.Seq.directCheck_keep {W : List Nat} {s : RunState} {tr pre tail : List RunStep}
     (run : GRunS.Seq A Ψ Q₀ Q P tid hf W s tr) (hd : DisciplineS Q P hf W s)
     (seed : ∀ a, .staleCheck tid a ∈ s.g.pend → CallStableReach hf s a)
