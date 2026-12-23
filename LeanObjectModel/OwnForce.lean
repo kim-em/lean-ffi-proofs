@@ -583,6 +583,72 @@ theorem OwnStepM.incRun {Q Qm : Nat → Prop} {hf : Nat → Nat}
   refine ⟨_, _, s₁, .own hst₁ (.done _), rfl, rfl, fun q => ?_, rfl, rfl, hinv₁, hidle⟩
   simp only [s₁, resultRefs, hs, not_false_eq_true, and_true]
 
+/-- **`OwnStepM.incRun`, what the call reaches and the owning edges
+kept** (FORCE-WORD-BOUND, for a cached read's increment): the run of
+`lean_inc(w)` as `OwnStepM.incRun`'s, and what the call reaches at its
+start, and each owning edge there, it reaches and is at its end. The
+increment changes only `w`'s count (a persistent one stays so), adds
+only skipped-increment entries, and takes none of the call's
+references (`CallAccessible.keep`). -/
+theorem OwnStepM.incRunKeep {Q Qm : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} (s : RunState) {w : Nat}
+    {V' : AllocView} {rd' : ByteReader} (h : Inc w s.g.V s.g.rd (.ok (V', rd'))) (hinv : s.g.Inv)
+    (hidle : s.g.CallIdle) (hwD : ¬ IsScalar w → w ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd w ∧ s.g.V.CountApart w ∧
+      CallAccessible hf s w ∧ (Q w → ∀ o, s.g.V.heap w = some o → o.1.rc ≤ 0)) :
+    ∃ (c p : Nat → Nat) (u : RunState), GRun (OwnStepM A Ψ Q Qm hf) env c p s u ∧ u.g.V = V' ∧
+      u.g.rd = rd' ∧ (∀ q, u.mine q = s.mine q + resultRefs w q) ∧ u.mineTok = s.mineTok ∧
+      u.hfTok = s.hfTok ∧ u.g.Inv ∧ u.g.CallIdle ∧
+      (∀ x, CallAccessible hf s x → CallAccessible hf u x) ∧
+      (∀ y x, s.g.OwnsEdge y x → u.g.OwnsEdge y x) := by
+  by_cases hs : IsScalar w
+  · simp only [Inc, hs, ite_true] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨_, _, s, .done s, rfl, rfl, fun q => by simp [resultRefs, hs], rfl, rfl, hinv, hidle,
+      fun _ hx => hx, fun _ _ he => he⟩
+  simp only [Inc, hs, ite_false] at h
+  obtain ⟨hD, hcw, hca, hacc, hQ⟩ := hwD hs
+  obtain ⟨o, ho, hok, hrr, hbytes, hhdr, -⟩ := hcw
+  have hinc : IncRefN w 1 s.g.V s.g.rd (.ok (V', rd')) := h
+  obtain ⟨o', ho', hG⟩ := hinv.incRefN hD (fun o₁ h₁ => by rw [ho] at h₁; cases h₁; exact hrr) hinc
+  rw [ho] at ho'; cases ho'
+  obtain ⟨o₂, ho₂, hV', -, -⟩ := h
+  rw [ho] at ho₂; cases ho₂
+  let s₁ : RunState := ⟨⟨V', rd', fun q => s.g.held q + (if q = w then 1 else 0),
+    s.g.L ++ List.replicate (incSkipped o.1.rc 1) (.skippedInc w), s.g.D, s.g.dels, s.g.raw,
+    s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + (if q = w then 1 else 0), s.mineTok, s.hfTok⟩
+  have hinv₁ : s₁.g.Inv := by simpa [GState.Inv] using hG
+  have hst₁ : OwnStepM A Ψ Q Qm hf (fun _ => 0) (fun q => if q = w then 1 else 0) s s₁ :=
+    OwnPrimStep.ownStep ⟨⟨.incRefN hD ho hrr ⟨o, ho, hok, hrr, hbytes, hhdr, fun _ => hca⟩
+        (fun _ _ _ => hca) (by decide) hinc, rfl, rfl, hinv₁, rfl, rfl, rfl, rfl, rfl⟩,
+      fun x ox hq hx hpos => by
+        by_cases e : x = w
+        · subst e; rw [ho] at hx; cases hx; exact absurd (hQ hq o ho) (by omega)
+        · show V'.heap x = _; rw [hV']; simp [LeanHeap.setRc, e],
+      fun _ => Nat.zero_le _, rfl,
+      fun _ x hx => by
+        by_cases e : x = w
+        · subst e; exact hacc
+        · simp [e] at hx,
+      rfl, rfl, hidle⟩
+  have hH : ∀ y oy, s.g.V.heap y = some oy → ∃ o', s₁.g.V.heap y = some o' ∧ o'.2.refs = oy.2.refs ∧
+      (oy.1.rc = 0 → o'.1.rc = 0) := by
+    intro y oy hy
+    by_cases e : y = w
+    · subst e; rw [ho] at hy; cases hy
+      refine ⟨({ o.1 with rc := incRefN o.1.rc 1 }, o.2), ?_, rfl, fun h0 => ?_⟩
+      · show V'.heap y = _; rw [hV']; simp [LeanHeap.setRc, ho]
+      · show incRefN o.1.rc 1 = 0; rw [h0, incRefN_zero]
+    · exact ⟨oy, by show V'.heap y = _; rw [hV']; simp [LeanHeap.setRc, e, hy], rfl, id⟩
+  have hL : ∀ y x, s₁.g.L.count (.stale y x) ≤ s.g.L.count (.stale y x) := by
+    intro y x; simp [s₁, List.count_append, List.count_replicate]
+  refine ⟨_, _, s₁, .own hst₁ (.done _), rfl, rfl, fun q => ?_, rfl, rfl, hinv₁, hidle,
+    fun x hx => hx.keep hH hL (fun q => Nat.le_add_right (s.mine q) _) rfl, fun y x ⟨oy, hy, hlt⟩ => ?_⟩
+  · simp only [s₁, resultRefs, hs, not_false_eq_true, and_true]
+  · obtain ⟨o', ho', hr, -⟩ := hH y oy hy
+    refine ⟨o', ho', ?_⟩
+    rw [hr]
+    simpa [s₁, List.count_append, List.count_replicate] using hlt
+
 /-- In the discipline and laid out, what an object the call or its
 caller holds refers to through an edge is in an increment's domain but
 for `Q`: off the deletion list, its count word readable and apart,

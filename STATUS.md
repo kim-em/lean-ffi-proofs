@@ -2297,23 +2297,35 @@ and its exit are on main.
     twelve in all; the merged names are wrappers of them through
     `ForceDom.toW` and `ThunkGetOwnDom.toW`, but for
     `ThunkGetOwn.ownRun`, which keeps its own proof in `OwnForce.lean`
-    (its canonical form is downstream, in `OwnForceField.lean`). In the `ThunkGetAny` and
-    `ThunkGetOwn` forms the forcing-only premises are asked only of an
-    unforced thunk, so a cached read asks no forcing loan:
-    `ThunkGetAny.ownRunW` guards `Q t` and `1 ≤ hf t`,
-    `ThunkGetAny.ownRunFieldW` and `ThunkGetAny.ownRunField_directW`
-    guard `¬ Q t`, and `ThunkGetAny.ownRunLentW` guards `¬ Q t` and
-    `1 ≤ hf t`, their forced branch, a read with no step, using none of
-    them. `ThunkGetOwn.ownRunW` (in `OwnForceField.lean`, after
-    `Discipline.incDomain_reach`) guards `Q t` and `1 ≤ hf t`, and
-    `ThunkGetOwn.ownRunLentW` `1 ≤ hf t`; both take instead the call's
-    reach of the thunk (`CallAccessible hf σ t`), which a forced
-    thunk's increment uses (`Discipline.incDomain_reach`).
-    `ThunkGetOwn.ownRunFieldW`, `ThunkGetOwn.ownRunField_directW` and
-    `ThunkGetOwn.ownRunLentW` ask `¬ Q t` only of an unforced thunk or a
-    forced one whose value is the thunk, which their forced branch uses
-    to tell the value from the thunk (`ThunkGetOwnDomW`'s clause on `Q`
-    excepting a result that is the thunk). Nineteen theorems that take
+    (its canonical form is downstream, in `OwnForceField.lean`). In the
+    `ThunkGetAny` and `ThunkGetOwn` forms each premise is used on the branch it binds
+    (Codex r5/r6), so a cached read asks no forcing loan.
+    `ThunkGetAny.ownRunW` asks `Q t` and `1 ≤ hf t`, and
+    `ThunkGetAny.ownRunLentW` `¬ Q t` and `1 ≤ hf t`, only of an
+    unforced thunk. `ThunkGetAny.ownRunFieldW` asks the parent's
+    protected path and `¬ Q t` only of an unforced thunk, taking the
+    parent's reach (`CallAccessible hf σ z`) for the forced branch, a
+    read with no step that returns it; `ThunkGetAny.ownRunField_directW`
+    asks the parent protected only of an unforced thunk, its holding
+    giving the reach. `ThunkGetOwn.ownRunW` (in `OwnForceField.lean`,
+    after `Discipline.incDomain_reach`) asks `Q t`, `1 ≤ hf t` and
+    well-formed tokens only of an unforced thunk, the layout of an
+    unforced thunk or of a forced one whose value is a heap object, and
+    the call's reach of the thunk or of that value only of such a
+    forced thunk (for the value's increment, `Discipline.incDomain_reach`
+    and `Discipline.incDomain_of_reach`); a forced thunk with a scalar
+    value is a read and an increment with no step.
+    `ThunkGetOwn.ownRunLentW` asks `1 ≤ hf t` only of an unforced thunk
+    and the same reach of a forced thunk with a heap value.
+    `ThunkGetOwn.ownRunFieldW` and `ThunkGetOwn.ownRunField_directW`
+    ask the parent's protected path (or its protection) only of an
+    unforced thunk, a forced one's branch keeping the parent's reach and
+    edge across the increment (`OwnStepM.incRunKeep`). The three
+    `ThunkGetOwn` field and lent forms ask `¬ Q t` of an unforced thunk
+    and of a forced one whose value is the thunk itself at a positive
+    count, which the increment's clause on `Q` would otherwise reject
+    (`ThunkGetOwnDomW`'s clause excepts a result that is the thunk).
+    Nineteen theorems that take
     `ApplyDom` directly drop the merged scalar-word premise `hsc` in
     their `…W` forms, in three families: the winner's forcing of a thunk
     shared at entry (`ThunkForceShared.ownRunWithW`, `ownRunW`,
