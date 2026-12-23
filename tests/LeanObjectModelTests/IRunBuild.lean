@@ -28,9 +28,10 @@ of `w`, a retain of an object of `Q` the lift's domain admits
 (`LiftStepOK`: `rc ≤ 0`):
 - `not_restarts`: no restart from `g₂` is at `IRestartsP` (`LiftAt`'s
   `protect` asks count 0 of what the call reads in `Q₀`);
-- `restartsLe`: from `g₂` the run is at `IRestartsPLe`
-  (`IRun.iRestartsPLe_ownEnv`), and `lifts` lifts it
-  (`IRun.iLiftsLe_ownEnv₀`), the shared object of `Q₀` read at `-3`.
+- `restartsLe`: from `g₂` the run is at `IRestartsRLe` at the rely step
+  keeping allocator backing (`OtherStepB`, which each step of the get is:
+  `pbOpen`, `pbInc`, `pbClose`; `IRun.iRestartsRLe_ownEnv`), and `lifts`
+  lifts it (`IRun.iLiftsRLe_ownEnv`), the shared object of `Q₀` read at `-3`.
 -/
 
 namespace LeanObjectModelTests.IRunBuild
@@ -535,8 +536,8 @@ theorem not_restarts (Fin : RunState → CallState → Prop) :
   have hL := (h _ _ σ₃ otherClose rfl rfl disc₃ laid₃ (toks _ rfl rfl rfl) at₃).1 tK [] rfl
   exact absurd (hL.protect 0x40 reads₃ rfl (box (-3)) rfl) (by decide)
 
-/-- What the call reads at `g₃` is allocator-backed: every object is. -/
-theorem backed₃ : sK₃.ReadsBacked GK := fun c _ o ho _ => by
+/-- At `g₂` every object is allocator-backed. -/
+theorem backed₂ : sK.view.Backed := fun c o ho _ => by
   rcases heap_cases ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact ⟨16, by decide⟩
   · exact ⟨16, by decide⟩
@@ -549,6 +550,7 @@ theorem restartOK₂ : RestartOK QK hfK GK σ₂ sK where
     subst hq; cases ho; decide
   ranges c o ho := by
     rcases heap_cases ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨by decide, by decide⟩
+  backed := backed₂
 
 theorem hevK : ∀ e ∈ evsK, (∃ t, e = .own t) ∨ ∃ V rd, e = .env V rd := by
   intro e he
@@ -557,19 +559,51 @@ theorem hevK : ∀ e ∈ evsK, (∃ t, e = .own t) ∨ ∃ V rd, e = .env V rd :
   · exact .inr ⟨_, _, rfl⟩
   · exact .inl ⟨_, rfl⟩
 
-/-- **From `g₂` the run is at `IRestartsPLe`** (`IRun.iRestartsPLe_ownEnv`):
-the shared `w` the call reads after the close at `-3`, at most 0. -/
-theorem restartsLe (E : RuntimeEnv A) :
-    IRestartsPLe A [] QK QK (fun _ => False) hfK GK (fun _ _ => True) σ₂ sK evsK :=
-  IRun.iRestartsPLe_ownEnv (fun _ h => h) (by decide) (runK E) (fun _ _ _ _ _ => trivial) hevK
-    ⟨fun _ _ _ => backed₃, trivial⟩ at₂ disc₂ laid₂ (toks _ rfl rfl rfl) restartOK₂
+/-- Each step of this file's worlds keeps the allocator records, each
+object its extent and kind. -/
+theorem keptK {g g' : GState} (hb : g'.V.blocks = g.V.blocks)
+    (he : ∀ x o o', g.V.heap x = some o → g'.V.heap x = some o' →
+      o'.extent = o.extent ∧ o'.2.someBlock = o.2.someBlock) : g.BackingKept g' :=
+  GState.BackingKept.of_blocks_extent hb he
 
-/-- **The run lifts** (`IRun.iLiftsLe_ownEnv₀`), its restart not at
+/-- The get's steps keep allocator backing (`OtherStepB`): the boxes and
+refs keep their extents and kinds. -/
+theorem pbOpen : OtherStepB A [] QK hfK (fun _ => 0)
+    (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) σ₀ σ₁ :=
+  ⟨otherOpen, keptK rfl fun x o o' ho ho' => by
+    rcases heap_cases ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases ho' <;> decide⟩
+
+theorem pbInc : OtherStepB A [] QK hfK (fun _ => 0)
+    (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) σ₁ σ₂ :=
+  ⟨otherInc, keptK rfl fun x o o' ho ho' => by
+    rcases heap_cases ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases ho' <;> decide⟩
+
+theorem pbClose : OtherStepB A [] QK hfK (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0)
+    (fun _ => 0) σ₂ σ₃ :=
+  ⟨otherClose, keptK rfl fun x o o' ho ho' => by
+    rcases heap_cases ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases ho' <;> decide⟩
+
+/-- The rely step keeping allocator backing gives what the restarts ask
+of it: an `OtherStepP` step, `HeapBacked` kept. -/
+theorem hRB : ∀ c p σ σ', OtherStepB A [] QK hfK c p σ σ' →
+    OtherStep A [] QK hfK c p σ σ' ∧ (HeapBacked σ → HeapBacked σ') :=
+  fun _ _ _ _ h => ⟨OtherStepPB.toOtherStepP h, OtherStepPB.heapBacked h⟩
+
+/-- **From `g₂` the run is at `IRestartsRLe`** at the rely step keeping
+allocator backing (`IRun.iRestartsRLe_ownEnv`): the shared `w` the call
+reads after the close at `-3`, at most 0. -/
+theorem restartsLe (E : RuntimeEnv A) :
+    IRestartsRLe A [] QK QK (fun _ => False) hfK (OtherStepB A [] QK hfK) GK (fun _ _ => True) σ₂ sK
+      evsK :=
+  IRun.iRestartsRLe_ownEnv hRB (fun _ h => h) (by decide) (runK E) (fun _ _ _ _ _ => trivial) hevK
+    at₂ disc₂ laid₂ (toks _ rfl rfl rfl) restartOK₂
+
+/-- **The run lifts** (`IRun.iLiftsRLe_ownEnv`), its restart not at
 `IRestartsP` (`not_restarts`). -/
-theorem lifts (E : RuntimeEnv A) : ILifts A [] QK QK hfK GK (fun _ _ => True) σ₂ sK evsK :=
-  IRun.iLiftsLe_ownEnv₀ (fun _ h => h) (by decide) (runK E) hevK ⟨fun _ _ _ => backed₃, trivial⟩
-    (fun _ _ _ _ _ => trivial) at₂ disc₂ laid₂ (toks _ rfl rfl rfl) restartOK₂
-    (fun _ _ h => by cases h) (fun _ => GState.callIdle_nil rfl)
+theorem lifts (E : RuntimeEnv A) :
+    ILiftsR A [] QK QK (fun _ => False) hfK (OtherStepB A [] QK hfK) GK (fun _ _ => True) σ₂ sK evsK :=
+  IRun.iLiftsRLe_ownEnv hRB (fun _ h => h) (by decide) (runK E) hevK (fun _ _ _ _ _ => trivial)
+    at₂ disc₂ laid₂ (toks _ rfl rfl rfl) restartOK₂ (fun _ => GState.callIdle_nil rfl)
 
 /-! ## Another thread's `Ref.set` of a reference to `w` into `x` (`-2`)
 
@@ -788,7 +822,7 @@ theorem atR : σR.At sR :=
   ⟨rfl, rfl, rfl, (fun b => by simp [σR, sR]), (fun _ h => by cases h), (fun _ h => by cases h),
     List.nodup_nil⟩
 
-theorem backedR₀ : sR₀.ReadsBacked GK := fun c _ o ho _ => by
+theorem backedR : sR.view.Backed := fun c o ho _ => by
   rcases heap_cases ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact ⟨16, by decide⟩
   · exact ⟨16, by decide⟩
@@ -799,6 +833,7 @@ theorem restartOKR : RestartOK QK hfK GK σR sR where
     subst hq; cases ho; decide
   ranges c o ho := by
     rcases heap_cases ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨by decide, by decide⟩
+  backed := backedR
 
 theorem hevR : ∀ e ∈ evsR, (∃ t, e = .own t) ∨ ∃ V rd, e = .env V rd := by
   intro e he
@@ -807,15 +842,21 @@ theorem hevR : ∀ e ∈ evsR, (∃ t, e = .own t) ∨ ∃ V rd, e = .env V rd :
   · exact .inr ⟨_, _, rfl⟩
   · exact .inl ⟨_, rfl⟩
 
-/-- **From before the set the run is at `IRestartsPLe`**, and lifts. -/
-theorem restartsLeR (E : RuntimeEnv A) :
-    IRestartsPLe A [] QK QK (fun _ => False) hfK GK (fun _ _ => True) σR sR evsR :=
-  IRun.iRestartsPLe_ownEnv (fun _ h => h) (by decide) (runR E) (fun _ _ _ _ _ => trivial) hevR
-    ⟨fun _ _ _ => backedR₀, trivial⟩ atR disc_R laidR (toks _ rfl rfl rfl) restartOKR
+/-- The set keeps allocator backing: `x` keeps its extent and kind. -/
+theorem pbSet : OtherStepB A [] QK hfK cR pR σR σ₀ :=
+  ⟨otherSet, keptK rfl fun x o o' ho ho' => by
+    rcases heap_cases ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases ho' <;> decide⟩
 
-theorem liftsR (E : RuntimeEnv A) : ILifts A [] QK QK hfK GK (fun _ _ => True) σR sR evsR :=
-  IRun.iLiftsLe_ownEnv₀ (fun _ h => h) (by decide) (runR E) hevR ⟨fun _ _ _ => backedR₀, trivial⟩
-    (fun _ _ _ _ _ => trivial) atR disc_R laidR (toks _ rfl rfl rfl) restartOKR
-    (fun _ _ h => by cases h) (fun _ => GState.callIdle_nil rfl)
+/-- **From before the set the run is at `IRestartsRLe`**, and lifts. -/
+theorem restartsLeR (E : RuntimeEnv A) :
+    IRestartsRLe A [] QK QK (fun _ => False) hfK (OtherStepB A [] QK hfK) GK (fun _ _ => True) σR sR
+      evsR :=
+  IRun.iRestartsRLe_ownEnv hRB (fun _ h => h) (by decide) (runR E) (fun _ _ _ _ _ => trivial) hevR
+    atR disc_R laidR (toks _ rfl rfl rfl) restartOKR
+
+theorem liftsR (E : RuntimeEnv A) :
+    ILiftsR A [] QK QK (fun _ => False) hfK (OtherStepB A [] QK hfK) GK (fun _ _ => True) σR sR evsR :=
+  IRun.iLiftsRLe_ownEnv hRB (fun _ h => h) (by decide) (runR E) hevR (fun _ _ _ _ _ => trivial)
+    atR disc_R laidR (toks _ rfl rfl rfl) restartOKR (fun _ => GState.callIdle_nil rfl)
 
 end LeanObjectModelTests.IRunBuild

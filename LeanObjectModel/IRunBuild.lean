@@ -12,18 +12,22 @@ public import LeanObjectModel.RangeKeep
 /-!
 # The restarts of a run among other threads, built (IRUN-BUILD)
 
-`IRun.iLiftsLe` asks what `IRestartsPLe` asks after each other threads'
+`IRun.iLiftsRLe` asks what `IRestartsRLe` asks after each other threads'
 change, each mark and each ref exchange (`LiftAtLe` where an operation
-of the call's follows). This file derives those conditions, for a run of
-the call's operations and the other threads' changes (IRUN-BUILD-1),
-from the run itself and an invariant carried along it (`RestartOK`):
-what the call reads of `Q₀` at most at count 0. A shared object of `Q₀`
-another thread reaches is admitted, read by the call after a window's
-saved word is put back or another thread stores a reference to it; the
-other threads' steps keep a count at most 0 so (`OtherStepP.nonpos`), as
-do the call's (`CallStep.keep_nonpos`), and what the call reads after
-another thread's step it read before, or the threads reached, where an
-object of `Q` at a positive count is not (`DisciplineP.owned`).
+of the call's follows), at a rely step `R`. This file derives those
+conditions, for a run of the call's operations and the other threads'
+changes (IRUN-BUILD-1), from the run itself and an invariant carried
+along it (`RestartOK`): what the call reads of `Q₀` at most at count 0,
+and every object at a nonzero count allocator-backed (`HeapBacked`, the
+run's entry premise, carried by the call's operations,
+`CallStep.backed`, and by each step of `R`: at `R = OtherStepPB`,
+`OtherStepPB.heapBacked`). A shared object of `Q₀` another thread
+reaches is admitted, read by the call after a window's saved word is put
+back or another thread stores a reference to it; the other threads'
+steps keep a count at most 0 so (`OtherStepP.nonpos`), as do the call's
+(`CallStep.keep_nonpos`), and what the call reads after another thread's
+step it read before, or the threads reached, where an object of `Q` at a
+positive count is not (`DisciplineP.owned`).
 -/
 
 @[expose] public section
@@ -32,15 +36,23 @@ namespace LeanObjectModel
 
 variable {A : AddrProfile} {Ψ : RetPolicy}
 
+/-- **Every object at a nonzero count allocator-backed**, in a view
+(`HeapBacked`, RelyBacked.lean, at a run state's view). -/
+def AllocView.Backed (V : AllocView) : Prop :=
+  ∀ c o, V.heap c = some o → o.1.rc ≠ 0 → AllocBacked V c o
+
 /-- **What a restart of the call's run carries** at the run state `σ`
 and the call state `s`: the globals rooted, what the call reads of `Q₀`
-at most at count 0 (persistent or multi-threaded), and every count in
-range (`LiftAtLe`'s `roots`, `protect`, `ranges`). -/
+at most at count 0 (persistent or multi-threaded), every count in range
+(`LiftAtLe`'s `roots`, `protect`, `ranges`), and every object at a
+nonzero count allocator-backed (`HeapBacked σ` at `σ.At s`), from which
+`LiftAtLe`'s `storage` follows. -/
 structure RestartOK (Q₀ : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop) (σ : RunState)
     (s : CallState) : Prop where
   roots : ∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ σ.g.D
   protect : ∀ c, s.Reads G c → Q₀ c → ∀ o, s.view.heap c = some o → o.1.rc ≤ 0
   ranges : ∀ c o, s.view.heap c = some o → RcRange o.1.rc
+  backed : s.view.Backed
 
 section Restart
 
@@ -131,7 +143,7 @@ stays in range (`OtherStepP.ranges`). -/
 theorem RestartOK.other {Pw : Nat → Prop} {c p : Nat → Nat} {σ σ' : RunState} {s : CallState}
     {V : AllocView} {rd : ByteReader} (hJ : RestartOK Q₀ hf G σ s) (hA : σ.At s)
     (h : OtherStepP A Ψ Q Pw hf c p σ σ') (hd : DisciplineP Q Pw hf σ) (hd' : DisciplineP Q Pw hf σ')
-    (hQ₀ : ∀ a, Q₀ a → Q a) (hA' : σ'.At (s.withView V rd)) :
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hA' : σ'.At (s.withView V rd)) (hB' : V.Backed) :
     RestartOK Q₀ hf G σ' (s.withView V rd) := by
   have hV : σ'.g.V = V := hA'.view
   have hr : ∀ c o, V.heap c = some o → RcRange o.1.rc := by
@@ -144,7 +156,7 @@ theorem RestartOK.other {Pw : Nat → Prop} {c p : Nat → Nat} {σ σ' : RunSta
       g ∉ σ'.g.D := fun g hg => (hJ.roots g hg).imp_right fun ⟨⟨o, ho, h0⟩, hD⟩ => by
     obtain ⟨⟨o', ho', h0'⟩, hD'⟩ := hkeep (by rw [hA.view]; exact ho) h0 hD
     exact ⟨⟨o', by rw [← hV]; exact ho', h0'⟩, hD'⟩
-  refine ⟨hroots, fun x hx hq o' ho' => ?_, hr⟩
+  refine ⟨hroots, fun x hx hq o' ho' => ?_, hr, hB'⟩
   obtain ⟨hreach, -⟩ := CallState.Reads.ownedReach hd' (cs := s.withView V rd)
     (by rw [hV]; rfl) (by rw [hA'.mine])
     (fun g hg => (hroots g hg).imp_right fun ⟨⟨o, ho, h0⟩, hD⟩ => ⟨⟨o, by rw [hV]; exact ho, h0⟩, hD⟩) hx
@@ -178,47 +190,99 @@ theorem RestartOK.other {Pw : Nat → Prop} {c p : Nat → Nat} {σ σ' : RunSta
     · exact hd.nonpos_of_accessible (hQ₀ x hq) ho (GState.PendReach.accessible hd.pendWF hd.committed hpr)
   exact h.nonpos hd (hQ₀ x hq) ho h0 (by rw [hV]; exact ho')
 
-/-- **What the call reads at a tracked count is allocator-backed**, at a
-call state: `DropStorage`'s backing clause over what it reads. Not
-derived at a restart: the other threads' in-place rewrite
-(`EnvStepP.assumed`) admits a sized object's extent shrinking in its
-block, which no runtime path does (`STATUS.md`, ASSUMED-BACKING). -/
-def CallState.ReadsBacked (G : Nat → Prop) (s : CallState) : Prop :=
-  ∀ c, s.Reads G c → ∀ o, s.view.heap c = some o → (rcKind o.1.rc).logical.isSome →
-    AllocBacked s.view c o
-
-/-- **What a run's restarts ask of its observed views** (IRUN-BUILD-1),
-along the events from the call state `s`: at each other threads'
-change, when an operation of the call's follows, what the call reads
-there at a tracked count allocator-backed (`CallState.ReadsBacked`). -/
-def CallEvent.EnvRestarts (G : Nat → Prop) : CallState → List CallEvent → Prop
-  | _, [] => True
-  | _, .own t :: evs => CallEvent.EnvRestarts G t evs
-  | s, .env V rd :: evs =>
-      (∀ t evs', evs = .own t :: evs' → (s.withView V rd).ReadsBacked G) ∧
-      CallEvent.EnvRestarts G (s.withView V rd) evs
-  | s, .mark _ _ V rd :: evs => CallEvent.EnvRestarts G (s.withView V rd) evs
-  | _, .refSwap _ _ t :: evs => CallEvent.EnvRestarts G t evs
+/-- A tracked count is not 0: a persistent object's is not tracked. -/
+theorem rc_ne_zero_of_logical {rc : Int} (h : (rcKind rc).logical.isSome) : rc ≠ 0 := fun h0 => by
+  subst h0; exact absurd h (by decide)
 
 /-- **The lift's conditions at a restart** (`LiftAtLe`), from what a
 restart carries (`RestartOK`), the discipline and the layout, in a
 profile no wider than `2 ^ 48` (so every object packable,
-`AddrProfile.packable_of_le`), what the call reads at a tracked count
-allocator-backed. -/
+`AddrProfile.packable_of_le`): what the call reads at a tracked count is
+at a nonzero count, so allocator-backed (`RestartOK.backed`). -/
 theorem RestartOK.liftAtLe {Pw : Nat → Prop} {σ : RunState} {s : CallState}
     (hJ : RestartOK Q₀ hf G σ s) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) (hA : σ.At s)
-    (htop : A.top ≤ 2 ^ 48) (hB : s.ReadsBacked G) : LiftAtLe Q₀ hf G σ s := by
+    (htop : A.top ≤ 2 ^ 48) : LiftAtLe Q₀ hf G σ s := by
   refine ⟨hd.callReads_of_at hA fun g hg => (hJ.roots g hg).imp (fun h => by omega)
       fun ⟨⟨o, ho, h0⟩, hD⟩ => ⟨⟨o, by rw [hA.view]; exact ho, h0⟩, hD⟩,
-    fun c hc o ho ht => ⟨hB c hc o ho ht, ?_⟩, hJ.roots, hJ.protect, hJ.ranges⟩
+    fun c _ o ho ht => ⟨hJ.backed c o ho (rc_ne_zero_of_logical ht), ?_⟩, hJ.roots, hJ.protect,
+    hJ.ranges⟩
   have hok := hl.1.ok (show σ.g.V.heap c = some o by rw [hA.view]; exact ho)
   exact AddrProfile.packable_of_le htop (by omega) hok.1.rangeOK
+
+/-- Allocator backing kept by a view whose blocks keep the object's. -/
+theorem AllocBacked.mono_blocks {V V' : AllocView} {c : Nat} {o : Obj} (h : AllocBacked V c o)
+    (hk : ∀ n, (c, n) ∈ V.blocks → (c, n) ∈ V'.blocks) : AllocBacked V' c o :=
+  AllocBacked.transfer h rfl rfl hk
+
+/-- **A heap move of the count primitives keeps a backed view backed**,
+the survivors' blocks kept: a persistent object is untouched, and an
+object at a nonzero count after it was at one before, its body and extent
+unchanged. -/
+theorem AllocView.Backed.rcMove {V V' : AllocView} (hB : V.Backed)
+    (hm : RCMove V.heap V'.heap (fun _ => False))
+    (hk : ∀ c n, (c, n) ∈ V.blocks → V'.heap c ≠ none → (c, n) ∈ V'.blocks) : V'.Backed := by
+  intro c o' ho' h0
+  cases hc : V.heap c with
+  | none => rw [hm.1 c hc id] at ho'; cases ho'
+  | some o =>
+    by_cases hz : o.1.rc = 0
+    · rw [hm.2.1 c o hc hz, hc] at ho'; cases ho'; exact absurd hz h0
+    · obtain ⟨e, -⟩ := hm.2.2 c o o' hc ho'
+      have hb2 : o'.2 = o.2 := by rw [e]
+      have hex : o'.extent = o.extent := by rw [e]; exact Obj.extent_of_other o.2 rfl
+      exact AllocBacked.transfer (hB c o hc hz) hb2 hex fun n hn => hk c n hn (by rw [ho']; simp)
+
+/-- **No operation of a call leaves an object at a nonzero count without
+its allocator block**: a retain or a drop is a heap move of the count
+primitives keeping the survivors' blocks (`DecRef.blocks_of_live`); an
+allocation or a reservation adds a pending block alone; a publication
+adds the published object's block of its extent; an in-place update's
+result is allocator-backed as its kind requires (`CallStep.write`); a
+free erases its object and that object's blocks alone. -/
+theorem CallStep.backed {E : RuntimeEnv A} {s t : CallState} (h : CallStep E G s t)
+    (hB : s.view.Backed) : t.view.Backed := by
+  cases h with
+  | @retain a n _ _ _ _ hi =>
+    exact hB.rcMove hi.rcMove fun c n hn _ => by obtain ⟨o, -, e, -, -⟩ := hi; rw [e]; exact hn
+  | drop _ _ hd => exact hB.rcMove hd.rcMove fun c n hn hl => DecRef.blocks_of_live hd (b := (c, n)) hn hl
+  | alloc _ _ _ ha =>
+    obtain ⟨-, -, -, -, rfl, -⟩ := ha
+    exact hB
+  | init => exact hB
+  | @publish p o₁ hraw =>
+    intro c o ho h0
+    by_cases e : c = p
+    · subst e
+      simp only [AllocView.publish, if_pos rfl] at ho; cases ho
+      exact AllocBacked.of_extent (by simp [AllocView.publish])
+    · have ho' : s.view.heap c = some o := by simpa [AllocView.publish, e] using ho
+      exact (hB c o ho' h0).mono_blocks fun n hn => by simp [AllocView.publish, hn]
+  | @write a oa o' _ _ _ _ _ _ _ hbk =>
+    intro c o ho h0
+    by_cases e : c = a
+    · subst e
+      simp only [LeanHeap.set, if_pos rfl] at ho; cases ho
+      exact hbk
+    · have ho' : s.view.heap c = some o := by simpa [LeanHeap.set, e] using ho
+      exact hB c o ho' h0
+  | @free a oa _ _ _ _ _ _ hfo =>
+    obtain ⟨_, _, -, -, rfl, -⟩ := hfo
+    intro c o ho h0
+    have hca : c ≠ a := fun e => by subst e; simp [AllocView.freeObj, LeanHeap.erase] at ho
+    have ho' : s.view.heap c = some o := by simpa [AllocView.freeObj, LeanHeap.erase, hca] using ho
+    exact (hB c o ho' h0).mono_blocks fun n hn => by simp [AllocView.freeObj, hn, hca]
+  | freeRaw => exact hB
+  | reserve hr =>
+    obtain ⟨-, -, -, -, rfl, -⟩ := hr
+    exact hB
+  | freeReserved => exact hB
 
 /-- **What a restart carries, after an operation of the call's**, at
 its lifted next state: the globals rooted (`CallStep.keep_persistent`),
 what the call reads of `Q₀` at most at count 0 (`StepBack`: read before
 it, or new and so not of `Q₀`; `CallStep.keep_nonpos`), every count in
-range (`CallGlobal`'s `objs`). -/
+range (`CallGlobal`'s `objs`), every object at a nonzero count
+allocator-backed (`CallStep.backed`). -/
 theorem RestartOK.callStep {Pw : Nat → Prop} {E : RuntimeEnv A} {σ : RunState} {s t : CallState}
     {K₂ : List InFlight} {R' Rv' : List (Nat × Nat)} (hJ : RestartOK Q₀ hf G σ s)
     (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK) (hA : σ.At s)
@@ -233,48 +297,56 @@ theorem RestartOK.callStep {Pw : Nat → Prop} {E : RuntimeEnv A} {σ : RunState
     (StepLedgerOK.of_entryP hd₀ hC hR hJ.roots) hC
   refine ⟨fun g hg => (hJ.roots g hg).imp_right fun ⟨⟨o, ho, h0⟩, hD⟩ =>
       ⟨h.keep_persistent hC ho h0, hD⟩,
-    fun x hx hq o' ho' => ?_, fun c o hc => (hC'.objs c o hc).1⟩
+    fun x hx hq o' ho' => ?_, fun c o hc => (hC'.objs c o hc).1, h.backed hJ.backed⟩
   obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.present x (hQ₀ x hq))
   rw [hA.view] at ho
   rcases hb.1 x hx with hx' | hn
   · exact h.keep_nonpos hC ho (hJ.protect x hx' hq o ho) ho'
   · rw [hn] at ho; cases ho
 
-variable {E : RuntimeEnv A} {Fin : RunState → CallState → Prop}
+variable {E : RuntimeEnv A} {Fin : RunState → CallState → Prop} {R : RelyStep}
 
 /-- **The restarts of a run of the call's operations and the other
-threads' changes, built** (IRUN-BUILD-1): what `IRestartsPLe` asks, from
-a run state at its first state of the discipline, laid out, with
-well-formed tokens, carrying what a restart carries (`RestartOK`), for
-a run whose events are the call's operations and the other threads'
-changes alone (no mark, no ref exchange), in a profile no wider than
-`2 ^ 48`, its observed views as `CallEvent.EnvRestarts` asks, and `Fin`
-at every state of the discipline at its last call state. Each other
-threads' change carries `RestartOK` (`RestartOK.other`: a shared object
-of `Q₀` another thread reaches, read after a window's saved word is put
-back or after another thread's store, included), each operation
+threads' changes, built** (IRUN-BUILD-1): what `IRestartsRLe` asks at a
+rely step `R` each of whose steps is an `OtherStepP` one keeping
+`HeapBacked` (at `R = OtherStepPB A Ψ Q Pw hf`,
+`OtherStepPB.heapBacked`), from a run state at its first state of the
+discipline, laid out, with well-formed tokens, carrying what a restart
+carries (`RestartOK`), for a run whose events are the call's operations
+and the other threads' changes alone (no mark, no ref exchange), in a
+profile no wider than `2 ^ 48`, and `Fin` at every state of the
+discipline at its last call state. Each other threads' change carries
+`RestartOK` (`RestartOK.other`: a shared object of `Q₀` another thread
+reaches, read after a window's saved word is put back or after another
+thread's store, included; the backing by `R`), each operation
 (`RestartOK.callStep`), and `LiftAtLe` is its consequence there
 (`RestartOK.liftAtLe`). -/
-theorem IRun.iRestartsPLe_ownEnv {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
+theorem IRun.iRestartsRLe_ownEnv {Pw : Nat → Prop}
+    (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ' ∧ (HeapBacked σ → HeapBacked σ'))
+    (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
     {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u) :
     (∀ τ : RunState, DisciplineP Q Pw hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At u → Fin τ u) →
-    (∀ e ∈ evs, (∃ t, e = .own t) ∨ ∃ V rd, e = .env V rd) → CallEvent.EnvRestarts G s evs →
+    (∀ e ∈ evs, (∃ t, e = .own t) ∨ ∃ V rd, e = .env V rd) →
     ∀ {σ : RunState}, σ.At s → DisciplineP Q Pw hf σ → σ.Laid A hf → σ.g.TokensOK →
-      RestartOK Q₀ hf G σ s → IRestartsPLe A Ψ Q₀ Q Pw hf G Fin σ s evs := by
+      RestartOK Q₀ hf G σ s → IRestartsRLe A Ψ Q₀ Q Pw hf R G Fin σ s evs := by
   induction h with
-  | nil s => intro hFin _ _ σ hA hd hl ht _; exact hFin σ hd hl ht hA
+  | nil s => intro hFin _ σ hA hd hl ht _; exact hFin σ hd hl ht hA
   | @own s t u evs hs _ ih =>
-    intro hFin hev hres σ hA hd hl ht hJ K₂ _ hd₂ hl₂ ht₂
+    intro hFin hev σ hA hd hl ht hJ K₂ _ hd₂ hl₂ ht₂
     have e := hA.eq_liftIn fun q => by have := hd.held_ge q; omega
     have hnd := hs.nodup_next (κ := σ) (K := []) hA.raw hA.resv hA.nodup (by rw [e]; exact ht)
-    exact ih hFin (fun e he => hev e (List.mem_cons_of_mem _ he)) hres (hA.liftIn_next hnd) hd₂ hl₂ ht₂
+    exact ih hFin (fun e he => hev e (List.mem_cons_of_mem _ he)) (hA.liftIn_next hnd) hd₂ hl₂ ht₂
       (hJ.callStep hd hl ht hA hQ₀ hs)
   | @env s u V rd evs _ ih =>
-    intro hFin hev hres σ hA hd _ _ hJ c p σ' hO _ _ hd' hl' ht' hA'
-    obtain ⟨hB, hres'⟩ := hres
-    have hJ' := hJ.other hA hO hd hd' hQ₀ hA'
-    exact ⟨fun t evs' he => hJ'.liftAtLe hd' hl' hA' htop (hB t evs' he),
-      ih hFin (fun e he => hev e (List.mem_cons_of_mem _ he)) hres' hA' hd' hl' ht' hJ'⟩
+    intro hFin hev σ hA hd _ _ hJ c p σ' hO hV _ hd' hl' ht' hA'
+    obtain ⟨hO', hHB⟩ := hR _ _ _ _ hO
+    have hB' : V.Backed := by
+      have hσ : HeapBacked σ := by unfold HeapBacked; rw [hA.view]; exact hJ.backed
+      have := hHB hσ
+      rw [← hV]; exact this
+    have hJ' := hJ.other hA hO' hd hd' hQ₀ hA' hB'
+    exact ⟨fun _ _ _ => hJ'.liftAtLe hd' hl' hA' htop,
+      ih hFin (fun e he => hev e (List.mem_cons_of_mem _ he)) hA' hd' hl' ht' hJ'⟩
   | mark =>
     intro _ hev
     rcases hev _ List.mem_cons_self with ⟨_, he⟩ | ⟨_, _, he⟩ <;> cases he
@@ -283,37 +355,29 @@ theorem IRun.iRestartsPLe_ownEnv {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → 
     rcases hev _ List.mem_cons_self with ⟨_, he⟩ | ⟨_, _, he⟩ <;> cases he
 
 /-- **A run of the call's operations and the other threads' changes
-lifts** (IRUN-BUILD-1): `IRun.iLiftsLe` with neither its `LiftAtLe`
-premise nor its `IRestartsPLe` one, from what a restart carries at the
-run's first state (`RestartOK`: what the call reads of `Q₀` at most at
-count 0), what the call reads there at a tracked count allocator-backed
-when an operation comes first, and `IRun.iRestartsPLe_ownEnv`'s
-premises; its raw blocks packable in a profile no wider than `2 ^ 48`. -/
-theorem IRun.iLiftsLe_ownEnv {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
+lifts** (IRUN-BUILD-1): `IRun.iLiftsRLe` with neither its `LiftAtLe`
+premise nor its `IRestartsRLe` one, from what a restart carries at the
+run's first state (`RestartOK`, its `backed` field `HeapBacked` there:
+every object at a nonzero count allocator-backed) and
+`IRun.iRestartsRLe_ownEnv`'s premises; its raw blocks packable in a
+profile no wider than `2 ^ 48`. -/
+theorem IRun.iLiftsRLe_ownEnv {Pw : Nat → Prop}
+    (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ' ∧ (HeapBacked σ → HeapBacked σ'))
+    (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
     {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u)
-    (hev : ∀ e ∈ evs, (∃ t, e = .own t) ∨ ∃ V rd, e = .env V rd) (hres : CallEvent.EnvRestarts G s evs)
+    (hev : ∀ e ∈ evs, (∃ t, e = .own t) ∨ ∃ V rd, e = .env V rd)
     (hFin : ∀ τ : RunState, DisciplineP Q Pw hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At u → Fin τ u)
     {σ : RunState} (hA : σ.At s) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK)
-    (hJ : RestartOK Q₀ hf G σ s) (hB : ∀ t evs', evs = .own t :: evs' → s.ReadsBacked G)
+    (hJ : RestartOK Q₀ hf G σ s)
     (hidle : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → σ.g.CallIdle) :
-    ILiftsP A Ψ Q₀ Q Pw hf G Fin σ s evs := by
+    ILiftsR A Ψ Q₀ Q Pw hf R G Fin σ s evs := by
   have hC := CallGlobal.of_atP hd hl ht hA hJ.ranges
-  refine IRun.iLiftsLe hQ₀ h hA hd hl ht hidle (fun t evs' he => hJ.liftAtLe hd hl hA htop (hB t evs' he))
-    (fun _ b hb => ?_) (IRun.iRestartsPLe_ownEnv hQ₀ htop h hFin hev hres hA hd hl ht hJ)
+  refine IRun.iLiftsRLe (fun _ _ _ _ h => (hR _ _ _ _ h).1) hQ₀ h hA hd hl ht hidle
+    (fun _ _ _ => hJ.liftAtLe hd hl hA htop) (fun _ b hb => ?_)
+    (IRun.iRestartsRLe_ownEnv hR hQ₀ htop h hFin hev hA hd hl ht hJ)
   have hp : b ∈ σ.g.V.pending := by rw [hA.view]; exact hC.raw_pending b hb
   obtain ⟨hn, hok, -⟩ := hl.2.2.1 b hp
   exact AddrProfile.packable_of_le htop hn hok.rangeOK
-
-/-- `IRun.iLiftsLe_ownEnv` at `P = ⊥` (`ILifts`). -/
-theorem IRun.iLiftsLe_ownEnv₀ (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
-    {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u)
-    (hev : ∀ e ∈ evs, (∃ t, e = .own t) ∨ ∃ V rd, e = .env V rd) (hres : CallEvent.EnvRestarts G s evs)
-    (hFin : ∀ τ : RunState, Discipline Q hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At u → Fin τ u)
-    {σ : RunState} (hA : σ.At s) (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK)
-    (hJ : RestartOK Q₀ hf G σ s) (hB : ∀ t evs', evs = .own t :: evs' → s.ReadsBacked G)
-    (hidle : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → σ.g.CallIdle) :
-    ILifts A Ψ Q₀ Q hf G Fin σ s evs :=
-  IRun.iLiftsLe_ownEnv hQ₀ htop h hev hres hFin hA hd hl ht hJ hB hidle
 
 end Restart
 
