@@ -2305,12 +2305,14 @@ and its exit are on main.
     step, returns it with the edge; `ThunkGetAny.ownRunField_directW`
     asks the parent held and protected only of an unforced thunk and
     its reach only of a forced one. Further localizations are listed
-    under FORCE-W-DOMAIN. The `ThunkGetOwn` names (`ownRun`,
-    `ownRunField`, `ownRunField_direct`, `ownRunLent`,
-    `ownRunFieldShared`, `ownRunFieldSharedInc`, `ownRunLentSharedInc`)
-    have no `…W` forms yet: they keep their merged proofs over
-    `ThunkGetOwnDom` and, where they had it, the scalar-word premise
-    `hsc`, until FORCE-W-DOMAIN designs their domain. Sixteen theorems
+    under FORCE-W-DOMAIN. The `ThunkGetOwn` names have no `…W` forms
+    yet and keep their merged proofs until FORCE-W-DOMAIN designs their
+    domain: `ownRun`, `ownRunField`, `ownRunField_direct` and
+    `ownRunLent` over `ThunkGetOwnDom`, through the `ThunkGetAny`
+    wrappers; `ownRunFieldShared`, `ownRunFieldSharedInc` and
+    `ownRunLentSharedInc` over `ApplyDom` with the scalar-word premise
+    `hsc`, through the shared `ThunkForce` wrappers
+    (`ThunkForce.ownRunFieldShared`, `ThunkForce.ownRunLentShared`). Sixteen theorems
     that take `ApplyDom` directly drop the merged scalar-word premise
     `hsc` in their `…W` forms, in three families: the winner's forcing
     of a thunk shared at entry (`ThunkForceShared.ownRunWithW`,
@@ -4086,7 +4088,11 @@ and its exit are on main.
   cached clause asked only of a heap (non-scalar) value; and, on a cached branch, local premises
   (the invariant and idle state for a scalar value, the increment's
   own facts for a heap one) in place of the full discipline and
-  layout.
+  layout. From round 7: on the cached field and lent paths, which
+  increment under `Q`, `¬ Q t` asked only when the cached result is
+  the thunk itself at a positive count; and the `ThunkGetAny` forms'
+  remaining premises re-examined against the same cached/forced split
+  (none known after round 7).
 - MARK-MEMBER-FACTOR is closed by #188's `GRun.markTodoOwned`.
   Factoring the membership premise into the state was rejected as a
   premise trade: a `DisciplineP` strengthening would weaken merged
