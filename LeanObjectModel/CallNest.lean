@@ -304,4 +304,45 @@ theorem SCallPost.nest_abort {E : RuntimeEnv A} {G G' : Nat → Prop} {P : CallP
   rw [hrun.after] at hes
   exact ⟨t, hrun, ⟨e, he, hp, hp.lift _ _ _, hes.lift _ _ _⟩, this, hseq'⟩
 
+/-! ## Nested calls with ref exchanges (REFST-APPLY) -/
+
+/-- **A nested call with ref exchanges** (`SCallPost.nest`): the callee's
+run, its exchanges among its events, lifted into the caller's, itself
+sequential with exchanges. -/
+theorem SCallPostX.nest {E : RuntimeEnv A} {G G' : Nat → Prop} {P : CallPolicy} (hG : ∀ q, G q → G' q)
+    {s : CallState} {args : List Nat} {io : ICallObs} {r : Nat} {V' : AllocView} {rd' : ByteReader}
+    (hle : ∀ q, argRefs args q ≤ s.held q)
+    (h : SCallPostX E G P args s.view s.bytes io (.ok (r, V', rd'))) :
+    IRun E G' s (io.events.map (CallEvent.lift (fun q => s.held q - argRefs args q) s.raw s.resv))
+      ⟨V', rd', fun q => s.held q - argRefs args q + resultRefs r q, s.raw, s.resv⟩ ∧
+    CallEvent.SeqX s (io.events.map (CallEvent.lift (fun q => s.held q - argRefs args q) s.raw s.resv)) := by
+  obtain ⟨⟨-, -, t, hrun, hv, hb, hh, hr, hs⟩, hseq, -⟩ := h
+  have := hrun.lift hG (fun q => s.held q - argRefs args q) s.raw s.resv
+  have hseq' := hseq.lift (fun q => s.held q - argRefs args q) s.raw s.resv
+  rw [CallState.entry_lift hle] at this hseq'
+  have e : t.lift (fun q => s.held q - argRefs args q) s.raw s.resv =
+      ⟨V', rd', fun q => s.held q - argRefs args q + resultRefs r q, s.raw, s.resv⟩ := by
+    simp only [CallState.lift, hv, hb, hh, hr, hs, List.nil_append]
+  exact ⟨e ▸ this, hseq'⟩
+
+/-- An abort of a nested call with ref exchanges ends a prefix of the
+caller's run (`SCallPost.nest_abort`). -/
+theorem SCallPostX.nest_abort {E : RuntimeEnv A} {G G' : Nat → Prop} {P : CallPolicy}
+    (hG : ∀ q, G q → G' q) {s : CallState} {args : List Nat} {io : ICallObs}
+    (hle : ∀ q, argRefs args q ≤ s.held q) (h : SCallPostX E G P args s.view s.bytes io .abort) :
+    ∃ t, IRun E G (CallState.entry args s.view s.bytes) io.events t ∧
+      (∃ e, io.ending = some e ∧ e.Permitted A P t ∧
+        e.Permitted A P (t.lift (fun q => s.held q - argRefs args q) s.raw s.resv) ∧
+        e.Seq (t.lift (fun q => s.held q - argRefs args q) s.raw s.resv)) ∧
+      IRun E G' s (io.events.map (CallEvent.lift (fun q => s.held q - argRefs args q) s.raw s.resv))
+        (t.lift (fun q => s.held q - argRefs args q) s.raw s.resv) ∧
+      CallEvent.SeqX s (io.events.map (CallEvent.lift (fun q => s.held q - argRefs args q) s.raw s.resv)) := by
+  obtain ⟨⟨t, hrun, e, he, hp⟩, hseq, hend⟩ := h
+  have := hrun.lift hG (fun q => s.held q - argRefs args q) s.raw s.resv
+  have hseq' := hseq.lift (fun q => s.held q - argRefs args q) s.raw s.resv
+  rw [CallState.entry_lift hle] at this hseq'
+  have hes := hend e he
+  rw [hrun.after] at hes
+  exact ⟨t, hrun, ⟨e, he, hp, hp.lift _ _ _, hes.lift _ _ _⟩, this, hseq'⟩
+
 end LeanObjectModel

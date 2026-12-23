@@ -404,4 +404,149 @@ theorem ICallPost.requests_ok {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPol
     refine ⟨hrun.grants_ok, fun n hn => ?_⟩
     rw [he] at hn; cases hn; exact hp
 
+/-! ## Sequential calls with ref exchanges (REFST-APPLY)
+
+The results above for a sequential call that may exchange references
+(`SCallPostX`). They ask nothing of the refs exchanged: an exchange keeps
+the invariant (`CallInv.refSwap_inv`), and a drop's storage over the
+reach of roots the frame holds (`CallInv.refSwap_storage`). -/
+
+/-- **A step keeping the caller's part keeps a drop's storage over the
+reach of roots the frame holds** (`SCallPost.keeps_dropStorage_of`'s
+argument, at one step). -/
+theorem StepFrame.keeps_dropStorage {F : CallFrame} {s s' : CallState} {R : Nat → Prop}
+    (hR : ∀ q, R q → 0 < F.ext q) (hf : StepFrame F s s') (hS : DropStorage s.view R) :
+    DropStorage s'.view R := by
+  intro c hc o' ho' ht
+  have hback : Reachable s.view.heap R c := by
+    refine hc.lift (P := fun c => Reachable s.view.heap R c) (fun q hq => .root hq)
+      fun a o b ha hb ih => ?_
+    have hpa : Protected F s.view.heap a := ih.mono_roots hR
+    obtain ⟨o₀, h0, -, -⟩ := SameShape.some (H := s'.view.heap) (H' := s.view.heap) (hf.shape a hpa).symm ha
+    exact .edge ih h0 hb
+  have hc0 : Protected F s.view.heap c := hback.mono_roots hR
+  obtain ⟨o, ho, hto⟩ := hf.tracked c o' hc0 ho' ht
+  have hsh := hf.shape c hc0
+  have he := hsh.extent ho ho'
+  have hb : o'.2 = o.2 := by
+    unfold SameShape at hsh; rw [ho, ho'] at hsh
+    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hsh
+    exact hsh.2.2.symm
+  obtain ⟨hab, hpk⟩ := hS c hback o ho hto
+  exact ⟨hab.transfer hb he fun n hn => hf.blocks c n hc0 hn, hpk⟩
+
+/-- **An exchange keeps a drop's storage over the reach of any roots**,
+whatever ref it exchanges: a path through the ref's new slot continues
+at the new word, which the call held, so its reach was in the call's
+storage (`CallInv.storage`); the ref itself keeps its block record and
+its kind; nothing else changes. -/
+theorem CallInv.refSwap_storage {F : CallFrame} {G : Nat → Prop} {s t : CallState} {k : RefOp}
+    {x : Nat} {R : Nat → Prop} (hI : CallInv A F G s) (he : RefSwapEffect A G k s x t)
+    (hS : DropStorage s.view R) : DropStorage t.view R := by
+  have hU : DropStorage s.view (fun q => R q ∨ (0 < s.held q ∨ G q)) := fun c hc o ho ht => by
+    rcases Reachable.or_roots hc with h | h
+    · exact hS c h o ho ht
+    · exact hI.storage c h o ho ht
+  obtain ⟨⟨hdr, body⟩, size, v, v', rd', hx, ha, hb, -, -, hheld, -, -, rfl⟩ := he
+  simp only at hb; subst hb
+  have hH' : ∀ c, s.view.heap.set x (hdr, .sealed .ref size [v']) c =
+      if c = x then some (hdr, .sealed .ref size [v']) else s.view.heap c := fun _ => rfl
+  refine hU.transfer (Q := (· = x)) (fun c hc => ?_) (fun c oc hq hoc ht => ?_)
+    (fun c oc hoc _ _ hq => ?_) fun c n _ _ hn => hn
+  · refine hc.lift (P := fun c => Reachable s.view.heap _ c ∨ c = x) (fun c hc => .inl (.root (.inl hc)))
+      fun a' oc b ha' hb hp => ?_
+    dsimp only at ha'
+    rw [hH'] at ha'
+    split at ha'
+    · next hea =>
+      subst hea; cases ha'
+      have := List.count_pos_iff.mpr (show b ∈ (ObjBody.sealed .ref size [v']).refs from hb)
+      have := hheld b
+      exact .inl (.root (.inr (.inl (by omega))))
+    · next hea => exact .inl (.edge (hp.resolve_right hea) ha' hb)
+  · subst hq
+    dsimp only at hoc
+    rw [hH'] at hoc; simp only [ite_true, Option.some.injEq] at hoc; subst hoc
+    exact hI.storage c hx _ ha ht
+  · dsimp only at hoc
+    rw [hH'] at hoc; simp only [hq, ite_false] at hoc
+    exact ⟨oc, hoc, ‹_›, rfl, rfl⟩
+
+/-- **A sequential run with ref exchanges keeps the invariant and a
+drop's storage over the reach of roots the frame holds**, whatever refs
+it exchanges: each operation and mark by the caller's part it keeps at
+its state (`StepFrame.keeps_dropStorage`), each exchange by
+`CallInv.refSwap_inv` and `CallInv.refSwap_storage`. -/
+theorem IRun.keepsStorageX {E : RuntimeEnv A} {F : CallFrame} {G : Nat → Prop} {R : Nat → Prop}
+    {s₀ s : CallState} {evs : List CallEvent} (hR : ∀ q, R q → 0 < F.ext q)
+    (hI : CallInv A F G s₀) (h : IRun E G s₀ evs s) (hs : CallEvent.SeqX s₀ evs)
+    (hS : DropStorage s₀.view R) : CallInv A F G s ∧ DropStorage s.view R := by
+  induction h with
+  | nil => exact ⟨hI, hS⟩
+  | own hst _ ih =>
+    obtain ⟨hI₂, hf₁⟩ := hst.inv hI
+    exact ih hI₂ hs (hf₁.keeps_dropStorage hR hS)
+  | env _ _ => exact hs.elim
+  | mark _ _ _ _ _ _ ih =>
+    obtain ⟨hm, hs'⟩ := hs
+    obtain ⟨hI₂, hf₁⟩ := hI.markMt hm
+    exact ih hI₂ hs' (hf₁.keeps_dropStorage hR hS)
+  | refSwap hsw _ ih => exact ih (hI.refSwap_inv hsw) hs (hI.refSwap_storage hsw hS)
+
+/-- `SCallPost.entryOK_result` with ref exchanges, whatever refs. -/
+theorem SCallPostX.entryOK_result {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy}
+    {F : CallFrame} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat}
+    {io : ICallObs} (hentry : EntryOK A F G args V rd)
+    (h : SCallPostX E G P args V rd io (.ok (r, V', rd'))) : EntryOK A F G [r] V' rd' := by
+  obtain ⟨⟨-, -, s, hrun, rfl, rfl, hheld, hraw, hresv⟩, hseq, -⟩ := h
+  obtain ⟨hI, -⟩ := hrun.keepsStorageX (R := fun _ => False) (fun _ h => h.elim) hentry hseq
+    fun _ hc => by
+      exfalso
+      induction hc with
+      | root h => exact h
+      | edge _ _ _ ih => exact ih
+  have e : s = ⟨s.view, s.bytes, s.held, s.raw, s.resv⟩ := rfl
+  rw [e, hheld, hraw, hresv] at hI
+  exact CallInv.of_held (fun q => by
+    simp only [argRefs, resultRefs, List.count_singleton]
+    by_cases hq : IsScalar q
+    · have : ¬ (q = r ∧ ¬ IsScalar r) := fun ⟨e, h⟩ => h (e ▸ hq)
+      simp [hq, this]
+    · by_cases hqr : q = r
+      · subst hqr; simp [hq]
+      · simp [hq, hqr, Ne.symm hqr]) hI
+
+/-- `SCallPost.keeps_dropStorage_of` with ref exchanges, whatever refs:
+a drop's storage over the reach of roots `R` the frame holds (not all of
+the frame's: an object outside the call need not be in a drop's
+storage). -/
+theorem SCallPostX.keeps_dropStorage_of {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy}
+    {F : CallFrame} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat}
+    {io : ICallObs} {R : Nat → Prop} (hR : ∀ q, R q → 0 < F.ext q) (hentry : EntryOK A F G args V rd)
+    (h : SCallPostX E G P args V rd io (.ok (r, V', rd'))) (hS : DropStorage V R) :
+    DropStorage V' R := by
+  obtain ⟨⟨-, -, s, hrun, rfl, rfl, -, -⟩, hseq, -⟩ := h
+  exact (hrun.keepsStorageX hR hentry hseq hS).2
+
+/-- `SCallPost.keeps_dropStorage` with ref exchanges, whatever refs
+(`SCallPostX.keeps_dropStorage_of` at all of the frame's roots). -/
+theorem SCallPostX.keeps_dropStorage {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy}
+    {F : CallFrame} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat}
+    {io : ICallObs} (hentry : EntryOK A F G args V rd)
+    (h : SCallPostX E G P args V rd io (.ok (r, V', rd'))) (hS : DropStorage V (0 < F.ext ·)) :
+    DropStorage V' (0 < F.ext ·) :=
+  SCallPostX.keeps_dropStorage_of (fun _ h => h) hentry h hS
+
+/-- `SCallPost.entryOK_result_of` with ref exchanges, whatever refs: the
+caller's globals widened back over the storage the call keeps on the
+callee's. -/
+theorem SCallPostX.entryOK_result_of {E : RuntimeEnv A} {G G' : Nat → Prop} {P : CallPolicy}
+    {F : CallFrame} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs}
+    (hentry : EntryOK A F G args V rd) (hsub : ∀ g, G' g → G g)
+    (h : SCallPostX E G' P args V rd io (.ok (r, V', rd'))) : EntryOK A F G [r] V' rd' := by
+  have hE' : EntryOK A F G' args V rd := hentry.restrictGlobals hsub
+  refine CallInv.widenGlobals (SCallPostX.entryOK_result hE' h) hentry.globals ?_
+  exact SCallPostX.keeps_dropStorage_of hentry.globals hE' h fun c hc =>
+    hentry.storage c (hc.mono_roots fun _ hq => .inr hq)
+
 end LeanObjectModel

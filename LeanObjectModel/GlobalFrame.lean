@@ -1729,4 +1729,104 @@ theorem ThunkGetOwn.keeps_repr_global {α : Type} [LeanRepr α] [LeanRepr.Local 
     (hx : LeanRepr.boxed V.heap x w) : LeanRepr.boxed V'.heap x w :=
   HeapFrame.keeps_repr (ThunkGetOwn.globalFrame hS hpk hSG hG hB hW hRt hC hR hoff h) hfp hx
 
+/-! ## Sequential calls with ref exchanges (REFST-APPLY) -/
+
+section RunX
+
+variable {E : RuntimeEnv A} {R : Nat → Prop} {B : Nat → Nat} {ext : Nat → Nat} {L K : List InFlight}
+  {D : List Nat} {resv : List (Nat × Nat)}
+
+/-- **A return of a sequential call with ref exchanges keeps the
+caller's part** (`SCallPost.globalFrame`), each event under its
+condition, when no ref it exchanges is one the caller keeps at its entry
+(`IRun.globalFrameX`). -/
+theorem SCallPostX.globalFrame {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs} (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPostX E G₀ P args V rd io (.ok (r, V', rd')))
+    (hX : ∀ x ∈ CallEvent.refs io.events, ¬ GlobalProtected ext L V.heap x) :
+    GlobalFrame ext L resv V rd V' rd' := by
+  obtain ⟨⟨-, -, t, hrun, rfl, rfl, -⟩, hseq, -⟩ := h
+  exact (hrun.globalFrameX hG₀ hseq hX hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl).1
+
+/-- **And from the ledger premise at entry** (`SCallPost.globalFrame_reads`),
+when moreover each exchange keeps every kept target kept
+(`RefSwapKeepsKept`, `IRun.callGlobal_readsX`): an exchange cutting a
+kept target's only kept path lets a later drop delete it, an object
+the caller keeps (`RefSTApply.lean`). -/
+theorem SCallPostX.globalFrame_reads {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs} (hG₀ : ∀ g, G₀ g → R g)
+    (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
+    (hR : CallReads R B L D (CallState.entry args V rd))
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPostX E G₀ P args V rd io (.ok (r, V', rd')))
+    (hX : ∀ x ∈ CallEvent.refs io.events, ¬ GlobalProtected ext L V.heap x)
+    (hsw : CallEvent.SwapsAll (RefSwapKeepsKept B L D) (CallState.entry args V rd) io.events) :
+    GlobalFrame ext L resv V rd V' rd' := by
+  have h' := h
+  obtain ⟨⟨-, -, t, hrun, rfl, rfl, -⟩, hseq, -⟩ := h'
+  exact h.globalFrame hG₀ (hrun.callGlobal_readsX hG₀ hG hB hseq hsw hR (R := []) (by simpa using h₀)
+    (UntrackedResets.nil _)).1 h₀ hl hX
+
+/-- Every observed state of a sequential call with ref exchanges keeps
+the caller's part as it was at entry (`SCallPost.globalFrame_trace`),
+when no ref it exchanges is one the caller keeps there. -/
+theorem SCallPostX.globalFrame_trace {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPostX E G₀ P args V rd io out)
+    (hX : ∀ x ∈ CallEvent.refs io.events, ¬ GlobalProtected ext L V.heap x) :
+    ∀ u ∈ CallEvent.states (CallState.entry args V rd) io.events,
+      GlobalFrame ext L resv V rd u.view u.bytes := by
+  obtain ⟨h, hseq, -⟩ := h
+  match out, h with
+  | .ok _, ⟨_, _, _, hrun, _⟩ =>
+    exact (hrun.globalFrameX hG₀ hseq hX hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl).2
+  | .abort, ⟨_, hrun, _⟩ =>
+    exact (hrun.globalFrameX hG₀ hseq hX hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl).2
+
+/-- **A sequential call with ref exchanges ending in a failed mark keeps
+the caller's part at the failure** (`SCallPost.globalFrame_markFailed`),
+when no ref it exchanges is one the caller keeps at its entry. -/
+theorem SCallPostX.globalFrame_markFailed {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {io : ICallObs} (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPostX E G₀ P args V rd io .abort)
+    (hX : ∀ x ∈ CallEvent.refs io.events, ¬ GlobalProtected ext L V.heap x)
+    {w : Nat} {prior : List Nat} {n : Nat}
+    {Vf : AllocView} {rdf : ByteReader} (he : io.ending = some (.markFailed w prior n Vf rdf)) :
+    GlobalFrame ext L resv V rd Vf rdf := by
+  obtain ⟨⟨t, hrun, e, he', -⟩, hseq, hend⟩ := h
+  rw [he] at he'; cases he'
+  have hm := hend _ he
+  rw [hrun.after] at hm
+  have hf := (hrun.globalFrameX hG₀ hseq hX hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl).1
+  have hlt := hrun.readsLaidX hG₀ hseq hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl
+  exact hf.trans (hlt.globalFrame_markFailed hm)
+
+end RunX
+
+/-- `SCallPost.keeps_repr_global` with ref exchanges, none of a ref the
+caller keeps at the call's entry (`SCallPostX.globalFrame`). -/
+theorem SCallPostX.keeps_repr_global {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv A}
+    {G₀ R : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight} {D : List Nat}
+    {resv : List (Nat × Nat)} {P : CallPolicy} {args : List Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} {r w : Nat} {x : α} {io : ICallObs} (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPostX E G₀ P args V rd io (.ok (r, V', rd')))
+    (hX : ∀ x ∈ CallEvent.refs io.events, ¬ GlobalProtected ext L V.heap x)
+    (hfp : ∀ a, Footprint V.heap w a → GlobalProtected ext L V.heap a)
+    (hx : LeanRepr.boxed V.heap x w) : LeanRepr.boxed V'.heap x w :=
+  HeapFrame.keeps_repr (h.globalFrame hG₀ hok h₀ hl hX) hfp hx
+
 end LeanObjectModel

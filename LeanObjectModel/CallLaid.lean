@@ -678,6 +678,22 @@ theorem IRun.readsLaidX {G₀ : Nat → Prop} {s t : CallState} {evs : List Call
       · rw [hRs.src he]; simp) hG₀
     exact ih hseq hok₂ h₁ (hRs.mono hb.2) (hl.refSwap hs hb)
 
+/-- `SCallPost.readsLaid` with ref exchanges, whatever refs
+(`IRun.readsLaidX`). -/
+theorem SCallPostX.readsLaid {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs} (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPostX E G₀ P args V rd io (.ok (r, V', rd'))) :
+    (⟨V', rd', resultRefs r, [], []⟩ : CallState).ReadsLaid A R resv := by
+  obtain ⟨⟨-, -, t, hrun, rfl, rfl, hheld, hraw, hresv⟩, hseq, -⟩ := h
+  have ht := hrun.readsLaidX hG₀ hseq hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl
+  refine ht.mono rfl rfl (fun c hc => ?_) (fun _ h => by cases h) fun b hb => ?_
+  · unfold CallState.Reads at hc ⊢; rw [hheld]; exact hc
+  · obtain ⟨h1, -, -⟩ := ht.reserved b hb
+    exact ⟨h1, List.not_mem_nil, List.not_mem_nil⟩
+
 end Run
 
 end LeanObjectModel

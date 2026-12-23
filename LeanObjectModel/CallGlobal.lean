@@ -3508,6 +3508,119 @@ theorem IRun.callGlobal_readsX {B : Nat → Nat} {G₀ : Nat → Prop} {s t : Ca
     obtain ⟨hok₂, R₂, K₂, hk₂, h₂, hR₂, hRd₂⟩ := ih hseq hsw' hRd₁ h₁ (hR.mono hb.2)
     exact ⟨⟨hxD, hcl, hok₂⟩, R₂, K₂, .refSwap hk₂, h₂, hR₂, hRd₂⟩
 
+/-! ### Sequential calls with ref exchanges (REFST-APPLY) -/
+
+/-- **A return of a sequential call with ref exchanges over the global
+invariant** (`SCallPost.globalInv`), each event under its condition
+(`EventLedgerOK`'s exchange clause), whatever refs it exchanges
+(`IRun.callGlobalX`). -/
+theorem SCallPostX.globalInv {P : CallPolicy} {args : List Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} {r : Nat} {io : ICallObs}
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hok : EventLedgerOK G L D (CallState.entry args V rd) io.events)
+    (h : SCallPostX E G P args V rd io (.ok (r, V', rd'))) :
+    ∃ R₂ K₂, EventSkips (CallState.entry args V rd) io.events R₂ K₂ ∧
+      UntrackedResets V'.heap R₂ ∧ UntrackedSkips V'.heap (K ++ K₂) ∧
+      GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (R₂ ++ (K ++ K₂))) D := by
+  obtain ⟨⟨-, -, t, hrun, rfl, -, hheld, -⟩, hseq, -⟩ := h
+  obtain ⟨R₂, K₂, hk, ht, hR⟩ := hrun.callGlobalX hseq hok (by simpa using h₀) (UntrackedResets.nil _)
+  simp only [List.nil_append] at ht hR
+  refine ⟨R₂, K₂, hk, hR, ht.skips, ?_⟩
+  have := ht.inv; rw [hheld, List.append_assoc] at this; exact this
+
+/-- **And from the premise at entry** (`SCallPost.globalInv_reads`), when
+each exchange keeps every kept target kept (`RefSwapKeepsKept`,
+`IRun.callGlobal_readsX`). -/
+theorem SCallPostX.globalInv_reads {B : Nat → Nat} {G₀ : Nat → Prop} {P : CallPolicy}
+    {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs}
+    (hG₀ : ∀ g, G₀ g → G g) (hG : ∀ g, G g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
+    (hR : CallReads G B L D (CallState.entry args V rd))
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (h : SCallPostX E G₀ P args V rd io (.ok (r, V', rd')))
+    (hsw : CallEvent.SwapsAll (RefSwapKeepsKept B L D) (CallState.entry args V rd) io.events) :
+    EventLedgerOK G₀ L D (CallState.entry args V rd) io.events ∧
+      ∃ R₂ K₂, EventSkips (CallState.entry args V rd) io.events R₂ K₂ ∧
+        UntrackedResets V'.heap R₂ ∧ UntrackedSkips V'.heap (K ++ K₂) ∧
+        GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (R₂ ++ (K ++ K₂))) D ∧
+        CallReads G B L D ⟨V', rd', resultRefs r, [], []⟩ := by
+  obtain ⟨⟨-, -, t, hrun, rfl, -, hheld, -⟩, hseq, -⟩ := h
+  obtain ⟨hok, R₂, K₂, hk, ht, hRs, hRt⟩ :=
+    hrun.callGlobal_readsX hG₀ hG hB hseq hsw hR (by simpa using h₀) (UntrackedResets.nil _)
+  simp only [List.nil_append] at ht hRs
+  refine ⟨hok, R₂, K₂, hk, hRs, ht.skips, ?_, hRt.congr rfl hheld.symm⟩
+  have := ht.inv; rw [hheld, List.append_assoc] at this; exact this
+
+/-- An aborted sequential call with ref exchanges ends in a state over
+the global invariant (`SCallPost.globalInv_abort`), whatever refs. -/
+theorem SCallPostX.globalInv_abort {P : CallPolicy} {args : List Nat} {V : AllocView}
+    {rd : ByteReader} {io : ICallObs}
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hok : EventLedgerOK G L D (CallState.entry args V rd) io.events)
+    (h : SCallPostX E G P args V rd io .abort) :
+    ∃ t R₂ K₂, IRun E G (CallState.entry args V rd) io.events t ∧
+      EventSkips (CallState.entry args V rd) io.events R₂ K₂ ∧
+      CallGlobal ext (L ++ R₂) D t (K ++ K₂) ∧ UntrackedResets t.view.heap R₂ := by
+  obtain ⟨⟨t, hrun, -⟩, hseq, -⟩ := h
+  obtain ⟨R₂, K₂, hk, ht, hR⟩ := hrun.callGlobalX hseq hok (by simpa using h₀) (UntrackedResets.nil _)
+  simp only [List.nil_append] at ht hR
+  exact ⟨t, R₂, K₂, hrun, hk, ht, hR⟩
+
+/-- A sequential call with ref exchanges ending in a failed mark leaves a
+state over the global invariant at the failure
+(`SCallPost.globalInv_markFailed_of`), whatever refs. -/
+theorem SCallPostX.globalInv_markFailed_of {P : CallPolicy} {args : List Nat} {V : AllocView}
+    {rd : ByteReader} {io : ICallObs}
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hok : EventLedgerOK G L D (CallState.entry args V rd) io.events)
+    (h : SCallPostX E G P args V rd io .abort) {w : Nat} {prior : List Nat} {n : Nat}
+    {Vf : AllocView} {rdf : ByteReader} (he : io.ending = some (.markFailed w prior n Vf rdf))
+    (hq : ∀ tw, MarkFails isUnshared markMtRc
+      (CallEvent.after (CallState.entry args V rd) io.events).view.heap w (prior.length + 1) tw →
+        ∀ c ∈ tw.done, c ∉ D) :
+    ∃ t R₂ K₂ N R₃, IRun E G (CallState.entry args V rd) io.events t ∧
+      EventSkips (CallState.entry args V rd) io.events R₂ K₂ ∧
+      (∃ tw, MarkFails isUnshared markMtRc t.view.heap w (prior.length + 1) tw ∧ tw.done = N) ∧
+      MarkResets t.view.heap N R₃ ∧
+      CallGlobal ext (L ++ (R₂ ++ R₃)) D (t.withView Vf rdf) (K ++ K₂) ∧
+      UntrackedResets Vf.heap (R₂ ++ R₃) := by
+  obtain ⟨⟨t, hrun, e, he', -⟩, hseq, hend⟩ := h
+  rw [he] at he'; cases he'
+  have hm := hend _ he
+  rw [hrun.after] at hm hq
+  obtain ⟨R₂, K₂, hk, ht, hRs⟩ := hrun.callGlobalX hseq hok (by simpa using h₀) (UntrackedResets.nil _)
+  simp only [List.nil_append] at ht hRs
+  obtain ⟨N, R₃, hN, hR₃, h₃, hU₃⟩ := ht.markFailed_of hRs hq hm
+  rw [List.append_assoc] at h₃
+  exact ⟨t, R₂, K₂, N, R₃, hrun, hk, hN, hR₃, h₃, hU₃⟩
+
+/-- **And from the premise at entry** (`SCallPost.globalInv_markFailed`),
+when each exchange keeps every kept target kept. -/
+theorem SCallPostX.globalInv_markFailed {B : Nat → Nat} {G₀ : Nat → Prop} {P : CallPolicy}
+    {args : List Nat} {V : AllocView} {rd : ByteReader} {io : ICallObs}
+    (hG₀ : ∀ g, G₀ g → G g) (hG : ∀ g, G g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
+    (hR : CallReads G B L D (CallState.entry args V rd))
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (h : SCallPostX E G₀ P args V rd io .abort)
+    (hsw : CallEvent.SwapsAll (RefSwapKeepsKept B L D) (CallState.entry args V rd) io.events)
+    {w : Nat} {prior : List Nat} {n : Nat}
+    {Vf : AllocView} {rdf : ByteReader} (he : io.ending = some (.markFailed w prior n Vf rdf)) :
+    ∃ t R₂ K₂ N R₃, IRun E G₀ (CallState.entry args V rd) io.events t ∧
+      EventSkips (CallState.entry args V rd) io.events R₂ K₂ ∧
+      (∃ tw, MarkFails isUnshared markMtRc t.view.heap w (prior.length + 1) tw ∧ tw.done = N) ∧
+      MarkResets t.view.heap N R₃ ∧
+      CallGlobal ext (L ++ (R₂ ++ R₃)) D (t.withView Vf rdf) (K ++ K₂) ∧
+      UntrackedResets Vf.heap (R₂ ++ R₃) := by
+  obtain ⟨⟨t, hrun, e, he', hP⟩, hseq, hend⟩ := h
+  rw [he] at he'; cases he'
+  have hm := hend _ he
+  rw [hrun.after] at hm
+  obtain ⟨-, R₂, K₂, hk, ht, hRs, hRt⟩ :=
+    hrun.callGlobal_readsX hG₀ hG hB hseq hsw hR (by simpa using h₀) (UntrackedResets.nil _)
+  simp only [List.nil_append] at ht hRs
+  obtain ⟨N, R₃, hN, hR₃, h₃, hU₃⟩ := ht.markFailed hRs hG hRt hP.1 hm
+  rw [List.append_assoc] at h₃
+  exact ⟨t, R₂, K₂, N, R₃, hrun, hk, hN, hR₃, h₃, hU₃⟩
+
 end Exchanges
 
 end Run

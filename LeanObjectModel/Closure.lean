@@ -2435,6 +2435,40 @@ theorem SCallPost.globalsInv {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPoli
     (h : SCallPost E G P args V rd io (.ok (r, V', rd'))) (hΓ : Γ.inv V.heap) : Γ.inv V'.heap :=
   GlobalEnv.inv_of_protected hG (h.summary hentry).2.2.2.2.2.1 hΓ
 
+/-- `SCallPost.globalsInv` with ref exchanges, none of a ref the caller's
+references reach at the call's entry (`SCallPostX.summary`). An exchange
+of a global ref may falsify an invariant that reads its slot word. -/
+theorem SCallPostX.globalsInv {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
+    {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs}
+    (hentry : EntryOK A F G args V rd) (hG : ∀ g, Γ.roots g → 0 < F.ext g)
+    (h : SCallPostX E G P args V rd io (.ok (r, V', rd')))
+    (hX : ∀ x ∈ CallEvent.refs io.events, ¬ Protected F V.heap x) (hΓ : Γ.inv V.heap) :
+    Γ.inv V'.heap :=
+  GlobalEnv.inv_of_protected hG (h.summary hentry hX).2.2.2.2.2.1 hΓ
+
+theorem ReachOff.mono_roots {H : LeanHeap} {X R R' : Nat → Prop} (hR : ∀ c, R c → R' c) {c : Nat}
+    (h : ReachOff H X R c) : ReachOff H X R' c := by
+  induction h with
+  | root h => exact .root (hR _ h)
+  | edge _ hn ha hb ih => exact .edge ih hn ha hb
+
+/-- **A callee with ref exchanges keeps the invariant of its caller's
+globals when that invariant is local to what the globals reach without
+passing the cut** (`SCallPostX.summary_cut`): an invariant that reads a
+global ref's slot word is not, and an exchange of the ref falsifies it
+(`RefSTApply.lean`). -/
+theorem SCallPostX.globalsInv_cut {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy}
+    {F : CallFrame} {X : Nat → Prop} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    {r : Nat} {io : ICallObs} (hentry : EntryOK A F G args V rd) (hG : ∀ g, Γ.roots g → 0 < F.ext g)
+    (h : SCallPostX E G P args V rd io (.ok (r, V', rd')))
+    (hX : ∀ x ∈ CallEvent.refs io.events, X x)
+    (hloc : ∀ H H', (∀ a, ReachOff H X Γ.roots a → ¬ X a → SameShape H H' a) →
+      (∀ a, ReachOff H X Γ.roots a → X a → RefShape H H' a) → Γ.inv H → Γ.inv H')
+    (hΓ : Γ.inv V.heap) : Γ.inv V'.heap := by
+  obtain ⟨-, -, -, -, -, hsh, href, -⟩ := h.summary_cut hentry hX
+  exact hloc _ _ (fun a ha hn => hsh a (ha.mono_roots hG) hn)
+    (fun a ha hx => href a (ha.mono_roots hG) hx) hΓ
+
 /-- So the release keeps the invariant of a caller's globals. -/
 theorem ReleaseClosure.globalsInv {F : CallFrame} {f : Nat} {args : List Nat}
     {V V₁ : AllocView} {rd rd₁ : ByteReader} {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat}
