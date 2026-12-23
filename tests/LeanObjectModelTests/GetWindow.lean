@@ -1149,7 +1149,7 @@ theorem put_not_ownRefx :
       (¬ ∀ op ∈ τJ.g.pend, op.getWord? 0x100 = none) ∧
       ∀ (Q₀ : Nat → Prop) (c p : Nat → Nat) (σ' : RunState),
         ¬ ∃ o b, OwnRefx A [] Q₀ (fun _ => False) hfJ c p τJ σ' 0x100 o b := by
-  have hop : PendingOp.refGet 0x100 0x40 false (.persistent []) ∈ τJ.g.pend := List.mem_singleton_self _
+  have hop : PendingOp.refGet 0x100 0x40 .open (.persistent []) ∈ τJ.g.pend := List.mem_singleton_self _
   refine ⟨putEffect, ⟨rfl, rfl, rfl, fun _ => by simp [τJ, cJ], (fun _ h => nomatch h),
     (fun _ h => nomatch h), List.nodup_nil⟩, discJ', RunState.Laid.of_laid wJ_wf.laid,
     GState.callIdle_nil rfl, id, List.not_mem_nil, fun _ => rfl,
@@ -1167,7 +1167,7 @@ theorem put_not_ownRefx :
   · simp only [List.mem_singleton, Prod.mk.injEq] at hm
     obtain ⟨rfl, rfl⟩ := hm
     exact fun _ _ h => h.elim
-  · have : op = .refGet 0x100 0x40 false (.persistent []) := List.mem_singleton.mp hop'
+  · have : op = .refGet 0x100 0x40 .open (.persistent []) := List.mem_singleton.mp hop'
     subst this; simp [PendingOp.nodes, Lender.nodes]
 
 /-! ## A persistent ref's whole get (PREF)
