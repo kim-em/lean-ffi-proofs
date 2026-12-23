@@ -40,7 +40,12 @@ with no marking premise. They and `ThunkForceShared.ownRun`,
 `ThunkForceShared.mixedRunApply` (`OwnForceShared.lean`,
 `OwnForceMixed.lean`; the marking given at every application end) are
 instances of `ThunkForceShared.ownRunWith` and
-`ThunkForceShared.mixedRunApplyWith`.
+`ThunkForceShared.mixedRunApplyWith`. With the discipline's
+`threadLocal`, the result's `MarkSet` being none of `Q` suffices for the
+privacy at the application's end (`ResultPrivate.of_threadLocal`):
+`ThunkForceShared.ownRunDisjoint` and
+`ThunkForceShared.mixedRunApplyDisjoint` take that alone as the
+continuation, beside the `…Private` forms, kept.
 -/
 
 @[expose] public section
@@ -226,6 +231,104 @@ theorem ThunkForceShared.mixedRunApplyPrivate {Q : Nat → Prop} {hf : Nat → N
     hAD hsc fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
       let ⟨v, hph, _, hpub⟩ := ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
         (fun hs => by rw [hmu r]; simp [resultRefs, hs]) (hP rfl huV hurd)
+      ⟨v, hph, hpub⟩
+
+/-- **The result's privacy, from the discipline**: at a state of the
+discipline with the call idle and the call or its caller holding the
+result `r` when it is an object (`hm`), its `MarkSet` being none of `Q`
+suffices for `ResultPrivate` (a sufficient condition, not an equivalence:
+an address `ResultPrivate`'s scalar case admits may still have a
+`MarkSet` meeting `Q` on a heap that is not laid out). Each object of the `MarkSet` the call reaches
+(`MarkReach.callAccessible`) and is unshared and allocated (`MarkReach`),
+so the discipline's `threadLocal` puts it beyond every other reference of
+the threads (`Accessible`: so not `OtherAccessible`,
+`OtherAccessible.accessible`, nor reached from an operation in flight,
+`GState.PendReach.accessible`) and every deletion (`DelAccess`); and an
+idle call reserves nothing, while what another thread's marking reserves
+is not `Visible` (`DisciplineP.reserved`), which what the call reaches is
+(`CallAccessible.visible`). -/
+theorem ResultPrivate.of_threadLocal {Q : Nat → Prop} {hf : Nat → Nat} {u : RunState} {r : Nat}
+    (hd : Discipline Q hf u) (hidle : u.g.CallIdle) (hm : ¬ IsScalar r → 0 < u.mine r + hf r)
+    (hQ : ∀ M, MarkSet isUnshared u.g.V.heap r M → ∀ x ∈ M, ¬ Q x) : ResultPrivate Q hf r u := by
+  by_cases hs : IsScalar r
+  · exact .inl hs
+  refine .inr (.inr fun M hM x hx => ?_)
+  have hmr := hM.sound x hx
+  have hca := MarkReach.callAccessible hd (hm hs) hmr
+  obtain ⟨o, ho, hu⟩ : ∃ o, u.g.V.heap x = some o ∧ isUnshared o.1.rc = true := by
+    cases hmr with
+    | root ho hp => exact ⟨_, ho, hp⟩
+    | child _ _ _ hb hp => exact ⟨_, hb, hp⟩
+  have htl := hd.threadLocal x o hca ho hu
+  exact ⟨hQ M hM x hx, fun h => htl.1 h.accessible, htl.2,
+    fun hr => (hd.reserved x hr).1 (hidle.not_callReserved x) hca.visible,
+    fun hp => htl.1 (hp.accessible hd.pendWF hd.committed)⟩
+
+/-- **The winner's forcing of a shared thunk, the result's continuation
+its `MarkSet`'s disjointness from `Q`**: `ThunkForceShared.ownRunPrivate`
+with the application's continuation asking only that the result's
+`MarkSet` be none of `Q` at the outcome `happ` selects; the rest of
+`ResultPrivate` is the discipline's at the application's end
+(`ResultPrivate.of_threadLocal`). -/
+theorem ThunkForceShared.ownRunDisjoint {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
+    {E : RuntimeEnv A} (σ : RunState) {t : Nat}
+    {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
+    (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
+    (hsh : isUnshared hdr.rc = false)
+    (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0)
+    {r : Nat} {V₂ : AllocView} {rd₂ : ByteReader}
+    (happ : Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)))
+    (hAD : ApplyDom A Ψ Q Q hf S E
+      (fun w u => w = r → u.g.V = V₂ → u.g.rd = rd₂ →
+        ∀ M, MarkSet isUnshared u.g.V.heap w M → ∀ x ∈ M, ¬ Q x)
+      2 (σ.thunkClaim t hdr size c rd₁) c [box 0])
+    (hsc : IsScalar r → r < addrSpace) :
+    ∃ (c p : Nat → Nat) (u : RunState),
+      GRun (OwnStepM A Ψ (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Ψ Q hf) c p σ u ∧
+      u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
+      Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
+      ThunkForceShared.Outcome A Ψ Q hf S E t r σ u :=
+  ThunkForceShared.ownRunWith σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 happ hAD hsc
+    fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
+      ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
+        (fun hs => by rw [hmu r]; simp [resultRefs, hs])
+        (ResultPrivate.of_threadLocal hd₀ hui
+          (fun hs => Nat.lt_of_lt_of_le (by rw [hmu r]; simp [resultRefs, hs]) (Nat.le_add_right _ _))
+          (hP rfl huV hurd))
+
+/-- **The mixed path with the closure's application by its contract, the
+result's continuation its `MarkSet`'s disjointness from `Q`**:
+`ThunkForceShared.mixedRunApplyPrivate` with the application's
+continuation asking only that the result's `MarkSet` be none of `Q`
+(`ResultPrivate.of_threadLocal`). -/
+theorem ThunkForceShared.mixedRunApplyDisjoint {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
+    {E : RuntimeEnv A} (σ : RunState) {t : Nat}
+    {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
+    (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
+    (hpos : isUnshared hdr.rc = true)
+    (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0) {v₁ : RunState}
+    (hsw : ThunkForceShared.ShareWalk A Ψ Q hf t (σ.thunkClaim t hdr size c rd₁) v₁)
+    (hmv₁ : ∀ q, v₁.mine q = σ.mine q + argRefs [c] q)
+    {r : Nat} {V₂ : AllocView} {rd₂ : ByteReader}
+    (happ : Apply1 S E c (box 0) v₁.g.V v₁.g.rd (.ok (r, V₂, rd₂)))
+    (hAD : ApplyDom A Ψ Q Q hf S E
+      (fun w u => w = r → u.g.V = V₂ → u.g.rd = rd₂ →
+        ∀ M, MarkSet isUnshared u.g.V.heap w M → ∀ x ∈ M, ¬ Q x)
+      2 v₁ c [box 0]) (hsc : IsScalar r → r < addrSpace) :
+    ∃ (c p : Nat → Nat) (u₀ u : RunState),
+      GRun (OwnStep A Ψ (fun a => Q a ∧ a ≠ t) hf) (OtherStep A Ψ (fun a => Q a ∧ a ≠ t) hf) c p σ u ∧
+      u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
+      Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
+      ThunkForceShared.MixedOutcome A Ψ Q hf t r σ v₁ u₀ u ∧ u₀.g.V = V₂ ∧ u₀.g.rd = rd₂ :=
+  ThunkForceShared.mixedRunApplyWith σ hd hl htk hidle hQt hft ht hc hpos hw1 hz1 hsw hmv₁ happ
+    hAD hsc fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
+      let ⟨v, hph, _, hpub⟩ := ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
+        (fun hs => by rw [hmu r]; simp [resultRefs, hs])
+        (ResultPrivate.of_threadLocal hd₀ hui
+          (fun hs => Nat.lt_of_lt_of_le (by rw [hmu r]; simp [resultRefs, hs]) (Nat.le_add_right _ _))
+          (hP rfl huV hurd))
       ⟨v, hph, hpub⟩
 
 /-! ### Dot names at `P = ⊥` (SC-2)

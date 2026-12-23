@@ -2228,7 +2228,16 @@ and its exit are on main.
     run alone (`MarkPhase.of_private`), the result shared at the finish.
     All four are instances of one run each
     (`ThunkForceShared.ownRunWith`, `ThunkForceShared.mixedRunApplyWith`:
-    any continuation, the marking given where it holds). In
+    any continuation, the marking given where it holds). With the
+    discipline's `threadLocal` (THREADLOCAL), at an idle call whose
+    references or its caller's hold the result, its `MarkSet` being none
+    of `Q` suffices for `ResultPrivate` (`ResultPrivate.of_threadLocal`: the rest from `threadLocal`,
+    `reserved` and `CallAccessible.visible`), and
+    `ThunkForceShared.ownRunDisjoint` and
+    `ThunkForceShared.mixedRunApplyDisjoint` (RESULTPRIV-SPLIT) take
+    that disjointness alone as the application's continuation, beside
+    the `…Private` forms, kept (tested: `MarkPrivate.lean`'s winner
+    forcing, `OwnForceMixedOutcome.lean`'s mixed path). In
     `ownRunPrivate` and `mixedRunApplyPrivate`, what the store publishes
     is never stated as a premise (no `Publishable`; `ownRun` and
     `mixedRunApply`, kept, still take it within `hmark`): what

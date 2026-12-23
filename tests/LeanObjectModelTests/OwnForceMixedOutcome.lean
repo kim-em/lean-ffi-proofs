@@ -134,6 +134,28 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u₀ u : RunState),
     (hdomQ E fun _ hu _ _ _ => .inr (.inl ⟨K₂, hu, by decide⟩))
     (fun h => absurd h (by decide))
 
+/-- **The same, the continuation only `K`'s `MarkSet` none of `Q`**
+(`ThunkForceShared.mixedRunApplyDisjoint`): `K` is multi-threaded at the
+selected outcome, so its `MarkSet` is empty (a `MarkReach` starts at an
+unshared root); the rest of `ResultPrivate` is the discipline's
+(`ResultPrivate.of_threadLocal`). -/
+example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u₀ u : RunState),
+    GRun (OwnStep A [] Qt caller) (OtherStep A [] Qt caller) c p σ u ∧ u.mine = σ.mine ∧
+      (∃ hdr₂, u.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0x100, 0])) ∧
+      Discipline Q caller u ∧ u.Laid A caller ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
+      ThunkForceShared.MixedOutcome A [] Q caller 0x40 0x100 σ m₃ u₀ u ∧ u₀.g.V = Vr ∧
+      u₀.g.rd = rdr :=
+  ThunkForceShared.mixedRunApplyDisjoint (A := A) σ disc laid toks (GState.callIdle_nil rfl) rfl
+    (by decide) rfl (by decide) (by decide) hw₁ hz₁ share (fun _ => rfl) (happ E)
+    (hdomQ E fun _ hu _ _ _ M hM x hx => by
+      have hr := hM.sound x hx
+      suffices ∀ y, MarkReach isUnshared _ 0x100 y → False from (this x hr).elim
+      intro y hy
+      induction hy with
+      | root ho hp => rw [hu] at ho; cases ho; exact absurd hp (by decide)
+      | child _ _ _ _ _ ih => exact ih)
+    (fun h => absurd h (by decide))
+
 /-- **The mixed path at a given application end**
 (`ThunkForceShared.mixedRunAt`): the run from the walk's finish to the
 application's end built here (`ApplyAux.nestRun` from the discipline
