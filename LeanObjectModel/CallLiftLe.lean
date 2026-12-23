@@ -122,9 +122,11 @@ end Entry
 
 /-- **The lift's conditions at a state, a shared protected object read**
 (trusted, docs/TRUST.md): `LiftAt` with its `protect` clause at
-`rc ≤ 0`, what the call reads in `Q` persistent or multi-threaded (a
-shared object of the caller's another thread reaches, a window's saved
-word put back or another thread's stored reference, included), its other
+`rc ≤ 0`, what the call reads in `Q` at a nonpositive count
+(persistent, multi-threaded, or single-threaded stuck at or below
+`Layout.rcStuckSt`; a shared object of the caller's another thread
+reaches, a window's saved word put back or another thread's stored
+reference, included), its other
 clauses `LiftAt`'s: the ledger premise (`CallReads`), every object at a
 tracked count the call reaches allocator-backed and packable
 (`DropStorage`), its globals rooted, and every count in range. -/
@@ -356,7 +358,7 @@ theorem IRun.iLiftsRLe_in {Pw : Nat → Prop} (hR : ∀ c p σ σ', R c p σ σ'
 /-- **A run among other threads' changes meets what the lift asks, a
 shared protected object read** (IRUN-BUILD-1): `IRun.iLiftsR` with
 `LiftAtLe` and `IRestartsRLe` for `LiftAt` and `IRestartsR`, what the
-call reads of `Q₀` at each restart persistent or multi-threaded
+call reads of `Q₀` at each restart at a nonpositive count
 (`IRun.iLiftsRLe_in` from `σ`, its own anchor). -/
 theorem IRun.iLiftsRLe {Pw : Nat → Prop} (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ')
     (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : List CallEvent}

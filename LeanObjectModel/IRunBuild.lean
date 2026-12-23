@@ -43,7 +43,8 @@ def AllocView.Backed (V : AllocView) : Prop :=
 
 /-- **What a restart of the call's run carries** at the run state `σ`
 and the call state `s`: the globals rooted, what the call reads of `Q₀`
-at most at count 0 (persistent or multi-threaded), every count in range
+at most at count 0 (persistent, multi-threaded, or single-threaded
+stuck at or below `Layout.rcStuckSt`), every count in range
 (`LiftAtLe`'s `roots`, `protect`, `ranges`), and every object at a
 nonzero count allocator-backed (`HeapBacked σ` at `σ.At s`), from which
 `LiftAtLe`'s `storage` follows. -/

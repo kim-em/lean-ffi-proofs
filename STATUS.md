@@ -1926,13 +1926,17 @@ and its exit are on main.
     of a run of the call's operations and the other threads' changes
     (no mark, no ref exchange) at a rely step `R` (ASSUMED-BACKING's
     chain) from the run itself: `IRun.iRestartsRLe_ownEnv` and
-    `IRun.iLiftsRLe_ownEnv` ask neither `LiftAt` nor a restart premise,
-    only, at the run's first state, the discipline, the layout, the
+    `IRun.iLiftsRLe_ownEnv` ask neither `LiftAt` nor a restart premise.
+    At the run's first state they ask the discipline, the layout, the
     tokens, the globals rooted, what the call reads of `Q₀` at most at
     count 0, every count in range, and every object at a nonzero count
     allocator-backed (`RestartOK`, its `backed` field `HeapBacked` at
-    the run's entry), for an `R` each of whose steps is an `OtherStepP`
-    one keeping `HeapBacked` (at `OtherStepPB`, `OtherStepPB.heapBacked`).
+    the run's entry). They also ask `Q₀ ⊆ Q`, an address profile no
+    wider than `2 ^ 48` (`A.top ≤ 2 ^ 48`), `Fin` at every state of the
+    discipline at the run's last call state, an `R` each of whose steps
+    is an `OtherStepP` one keeping `HeapBacked` (at `OtherStepPB`,
+    `OtherStepPB.heapBacked`), and, for the lift when the run has an
+    operation of the call's, the run's first state `CallIdle`.
     `LiftAt`'s `protect` (count 0) cannot be carried: a shared object of
     `Q₀` another thread reaches is read by the call at a negative count
     after a realized step (a get window's saved word put back into a

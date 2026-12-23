@@ -662,6 +662,13 @@ def self_test(root):
          'PrimX.incRefN: names `Prim`',
          sub('LeanObjectModel/EnvStepX.lean', "      PrimX A (fun _ => 0) (fun q => if q = a then n else 0) s V' rd'",
              "      Prim A (fun _ => 0) (fun q => if q = a then n else 0) s V' rd'")),
+        ('a recursive call reverted to the legacy relation (IRestartsRLe, its env clause)',
+         'IRestartsRLe.<body>: names `IRestartsR`',
+         sub('LeanObjectModel/CallLiftLe.lean', "          IRestartsRLe A Ψ Q₀ Q P hf R G Fin σ' (s.withView V rd) evs",
+             "          IRestartsR A Ψ Q₀ Q P hf R G Fin σ' (s.withView V rd) evs")),
+        ('the relaxed protect reverted (LiftAtLe)', 'LiftAtLe.protect: differs',
+         sub('LeanObjectModel/CallLiftLe.lean', '  protect : ∀ c, s.Reads G c → Q c → ∀ o, s.view.heap c = some o → o.1.rc ≤ 0',
+             '  protect : ∀ c, s.Reads G c → Q c → ∀ o, s.view.heap c = some o → o.1.rc = 0')),
     ]
     # changes that are not meaning: accepted
     controls = [
