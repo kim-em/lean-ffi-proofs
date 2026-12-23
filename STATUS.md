@@ -3220,8 +3220,10 @@ and its exit are on main.
     `writerLand` (`OwnStepM` takes the call's increments and copies
     whole). Narrowings and premises: on an address profile wider than
     the packable range, a copy with such an element into a fresh block
-    outside it is not a step; the call's writers are named by
-    destination (`cw`), fixed for the run. Over-approximation: a test
+    outside it is not a step. The call's writers are those its own
+    steps started (`GRunS.Seq`'s index), so an address reused after
+    another thread's writer finished is attributed by who started each
+    writer. Over-approximation: a test
     may read any count its record admits (per-actor read-after-write
     coherence is part 5's witness's). **Gap, OP3-LIFT:** the merged
     `GRun` treats the call's own `lean_inc_ref_n` as atomic, so it

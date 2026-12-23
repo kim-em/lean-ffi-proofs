@@ -19,14 +19,10 @@ split increments itself (`OwnStepS`): the call's thread `t`'s checks
 (`callChecks`) and the call's edge writers, by destination (`cw`,
 `callWriters`), are no other thread's to open, land, advance or close.
 `EdgeWriter` names no thread, so which writers are the call's is the
-parameter `cw`, a premise of the run. `cw` classifies destinations for the
-whole run, not for one allocation's lifetime: a run in which another thread's
-writer to an address finishes, the array is freed, and the call reuses the
-address for a writer of its own has no `cw` (counting the address in rejects
-the earlier writer's steps by `callWriters`, leaving it out leaves the call's
-writer unprotected). Writer destinations disjoint between the call and the
-other threads across the run are a premise of the run, not a consequence of a
-live writer being one thread's.
+parameter `cw`, at each step: the run (`GRunS`) sets it to the destinations
+of the writers the call's own steps started and that are still in flight,
+so an address another thread's writer used, freed and reused by the call
+for a writer of its own is the call's only from the call's start.
 
 The definitions are trusted (docs/TRUST.md); the lemmas are proved.
 -/
