@@ -45,16 +45,13 @@ only at the one it builds:
 
 The premise is on the ref itself: held by the call or its caller's
 frame, reached by no other thread and no deletion. A ref another thread
-holds is outside it, and the model admits a schedule in which the clause
-fails: that thread starts an acquisition of the word the ref stores,
-borrowing through its slot (`PendStep.begin` with `Lender.slot [g]`,
-the generic acquisition rule; it changes neither the view nor the
-bytes), while the call's mark of a disjoint object runs to its end; a
-word-changing exchange then fails the lender-slot clause at an end with
-the event's view and bytes. (`Ref.get` itself takes a get window, whose
-lender excludes the ref, `PendStep.getOpen`.) Whether the clause can be
-relaxed for a shared ref is a separate design question
-(REFSWAP-PENDWALK).
+holds is outside it; for that one the discipline gives the lender-slot
+clause directly, at every ref (REFSWAP-PENDWALK: no operation in flight
+lends through a ref, `GState.NoRefLender`;
+`Discipline.refSwap_notLender`). `MarkSegmentP.pendOff` needs no such
+invariant on how operations begin, only the ref private at the
+segment's start. `tests/LeanObjectModelTests/ApplyRefSetWalk.lean`
+discharges the clause each way, once each.
 -/
 
 @[expose] public section

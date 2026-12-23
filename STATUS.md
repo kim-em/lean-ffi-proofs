@@ -1968,8 +1968,9 @@ and its exit are on main.
     `CodeSpec.not_markFailed`). Not yet covered: the
     application-level `Ref.set` (mark, exchange, drop of the old value),
     tested through `lean_apply_2` with the mark's fast path (A3d-4,
-    `tests/LeanObjectModelTests/ApplyRefSet.lean`, below); the walking
-    mark at the application level is A3d-4W's. Indexed so, the hypotheses no longer
+    `tests/LeanObjectModelTests/ApplyRefSet.lean`, below), and with the
+    walking mark (A3d-4W, `tests/LeanObjectModelTests/ApplyRefSetWalk.lean`,
+    below). Indexed so, the hypotheses no longer
     range over other states of the same fields (Codex's round-3
     examples, tested on reachable states: a `MarkSplit.start` parking a
     reference after the return, which the next application's commitment
@@ -2118,7 +2119,7 @@ and its exit are on main.
     admits the call's own exchanges (`ICallObs.SeqX`, S2,
     `MarkEvent.lean`'s `SwapSeq`), and stating this code's `Exec` with
     its exchange is REFST-SETTEST's (with REFST). The walking mark (an unshared `v`) at the
-    application level stays untested until A3d-4W. Its library part
+    application level is A3d-4W's. Its library part
     (A3d-4W-a, `LeanObjectModel/MarkSegFrame.lean`, theorems only): at
     an idle state of the discipline what the call reaches is neither
     marked nor reserved (`DisciplineP.callAccessible_unmarked`, both ends
@@ -2130,11 +2131,24 @@ and its exit are on main.
     in flight borrows through it at the segment's end
     (`MarkSegmentP.pendOff`: `RefSwapOK`'s lender-slot clause for a ref
     so held, at every segment end). A ref another thread holds is
-    outside it: the model admits a schedule in which that thread starts
-    an acquisition of the ref's word through its slot (the generic
-    `PendStep.begin`, view and bytes unchanged) while the call's mark
-    runs, after which a word-changing exchange fails the clause (whether
-    to relax the clause is REFSWAP-PENDWALK). The
+    outside it; for it the discipline gives the clause at every ref
+    (`Discipline.refSwap_notLender`, REFSWAP-PENDWALK, below). Its
+    application test (A3d-4W-b,
+    `tests/LeanObjectModelTests/ApplyRefSetWalk.lean`): the same
+    `lean_apply_2(f, g, v)` with `v` unshared, so `Ref.set`'s mark walks
+    (no fast path; one iteration marking `v` to `-1`, `MarkRet`), its
+    segment realized as the call's walk alone (`MarkSegment.solo`, `v`
+    private), and the lift's `RefSwapOK` discharged at every segment
+    end, other threads' steps inside it: the new word shared and unmarked
+    (`DisciplineP.callAccessible_unmarked`), and the lender-slot clause
+    two ways, one witness each: with another thread holding `g`
+    (`Shared`) from the discipline at the end
+    (`Discipline.refSwap_notLender`); with only the call and its
+    caller's frame holding `g` (`Private`, `w` held only through `g`'s
+    field and freed by the call's drop) from the segment
+    (`MarkSegmentP.pendOff`, deliberately: the non-vacuity witness for
+    A3d-4W-a's private-segment lemmas). Each ends in the nested run of
+    the caller's (`rApplyS_run`). The
     P-indexed (`Pw ≠ ⊥`) proofs of the interleaved application are
     APPLYI-P's. The composed run's form is `GRun` from the entry
     (existential `c`, `p`, the end's references given by the additive
