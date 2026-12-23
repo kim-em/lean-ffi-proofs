@@ -3191,10 +3191,8 @@ and its exit are on main.
     it). The two-step (write-first) route, `max_legacy`, passes through a
     state with the add landed and its record still charged, which
     per-state `Headroom` rejects at the freeze (4094 checks at
-    `LEAN_RC_STICKY + 1`, one landing a maximal add). No relation takes
-    `CheckedLand` yet: `EnvStepX`, `OtherStepT`, `OwnStepS` and `GRunS`
-    (the call's own increments split at their test, the phased copies
-    and huge chunks) are OPSPLIT 3's part 2, and the proof that a run
+    `LEAN_RC_STICKY + 1`, one landing a maximal add). The relations
+    taking `CheckedLand` are OPSPLIT 3's part 2 (below), and the proof that a run
     preserves `Headroom` (HEADROOM-INV, over disciplined runs, from a
     workload bound awaiting decision 55) its last part. Tests:
     `tests/LeanObjectModelTests/CheckedLand.lean` (`max_land`,
@@ -3203,6 +3201,36 @@ and its exit are on main.
     `writeFirst_fails`;
     `land_u`, the crossing, and the legacy intermediate state
     `u₁_charged`; `land_e`, a frozen landing).
+  - Every checked increment split at its relaxed test (OPSPLIT 3,
+    part 2; trusted definitions in `LeanObjectModel/EnvStepX.lean`,
+    `OtherStepT.lean`, `OwnStepS.lean`): another thread's steps
+    (`EnvStepX`, as a call sees them `OtherStepT`) and the call's own
+    (`OwnStepS`) open a record at a passed test at a shared, unfrozen
+    count and land it with its add (`CheckedLand`, or `WriterLand` for an
+    edge writer's owed slots); a failed test opens none (`PrimX.incRefN`
+    at a frozen count, `StaleSkip` at a stale frozen one, `WriterSettle`);
+    no step closes a record without its add (`PendStep.staleAbort`
+    survives only as the abort leg of the projections to the legacy
+    relations). A non-exclusive copy with an element at such a count is
+    an edge writer's steps, a fill's increments settled a chunk at a
+    time. The edges with no image in the legacy relations, exactly:
+    another thread's partial writer landing (`EnvStepX.legacy`,
+    `OtherStepT.legacy`), and the call's own split steps, `OwnStepS`'s
+    `check`, `land`, `staleSkip`, `writer`, `writerSettle` and
+    `writerLand` (`OwnStepM` takes the call's increments and copies
+    whole). Narrowings and premises: on an address profile wider than
+    the packable range, a copy with such an element into a fresh block
+    outside it is not a step; the call's writers are named by
+    destination (`cw`), fixed for the run. Over-approximation: a test
+    may read any count its record admits (per-actor read-after-write
+    coherence is part 5's witness's). **Gap, OP3-LIFT:** the merged
+    `GRun` treats the call's own `lean_inc_ref_n` as atomic, so it
+    misses a real outcome, the call's increment landing by a stale pass
+    after a freeze where `OwnStepM.prim` would skip; the merged lift and
+    run theorems (`ILifts`, `CodeRunsAt`, `OwnRuns`, `OwnNest`,
+    `CallLift`) therefore do not cover every real run of a call that
+    increments a shared count, and milestone 5 is not complete until
+    OP3-LIFT carries them to the split runs.
   - Another thread's drop split (OPSPLIT 1; trusted definitions
     `PendingOp.release`, `threadBound`, `PendingOp.releaser?`,
     `PendingOp.releases`, `GState.releasers`, `GState.pendRel`,
@@ -4267,6 +4295,14 @@ and its exit are on main.
   premise trade: a `DisciplineP` strengthening would weaken merged
   theorems. The assessment is at
   https://github.com/kim-em/lean-object-model/pull/188#issuecomment-7991567097.
+- OP3-LIFT: the merged lift and run theorems (`ILifts`, `CodeRunsAt`,
+  `OwnRuns`, `OwnNest`, `CallLift`) are over `GRun`, whose call's own
+  `lean_inc_ref_n` is atomic (`OwnStepM.prim`), and so miss the call's
+  increment landing by a stale pass after a freeze. They do not cover
+  every real run of a call that increments a shared count; milestone 5
+  is not complete until they hold over the split runs (OPSPLIT 3,
+  part 2's `GRunS`).
+
 - `RCSoundMT`, the domain of a drop, assumes no reference is in flight
   between threads on the objects it bounds. The global invariant
   (`GlobalCount`) records such transfers, and gives `RCSoundMT` when

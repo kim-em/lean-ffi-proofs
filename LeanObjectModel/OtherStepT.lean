@@ -19,7 +19,14 @@ split increments itself (`OwnStepS`): the call's thread `t`'s checks
 (`callChecks`) and the call's edge writers, by destination (`cw`,
 `callWriters`), are no other thread's to open, land, advance or close.
 `EdgeWriter` names no thread, so which writers are the call's is the
-parameter `cw`, a premise of the run.
+parameter `cw`, a premise of the run. `cw` classifies destinations for the
+whole run, not for one allocation's lifetime: a run in which another thread's
+writer to an address finishes, the array is freed, and the call reuses the
+address for a writer of its own has no `cw` (counting the address in rejects
+the earlier writer's steps by `callWriters`, leaving it out leaves the call's
+writer unprotected). Writer destinations disjoint between the call and the
+other threads across the run are a premise of the run, not a consequence of a
+live writer being one thread's.
 
 The definitions are trusted (docs/TRUST.md); the lemmas are proved.
 -/
@@ -156,9 +163,10 @@ structure OtherStepT (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (t 
   call's thread alone starts, iterates and finishes its marking (`OwnStepM.walk`). -/
   callMarks : s'.g.marks.filter (·.byCall) = s.g.marks.filter (·.byCall)
   /-- The operations in flight are unchanged, their threads paused part way, but by an
-  operation's own step (`OpStepX`), which changes its record alone, or by a checked
-  add's landing (`CheckedLand`), which retires its `staleCheck` record alone
-  (`CheckedLand.pend`). -/
+  operation's own step (`OpStepX`): a `PendStepX` step or `WriterSettle` changes its
+  record alone, a `WriterLand` both advances its writer's `out` and retires the
+  `staleCheck` record of its checked add; or by a checked add's landing
+  (`CheckedLand`), which retires its `staleCheck` record alone (`CheckedLand.pend`). -/
   pend_eq : s'.g.pend = s.g.pend ∨ OpStepX A c p s.g s'.g ∨ ∃ t' a n, CheckedLand A t' a n s.g s'.g
   /-- What an operation in flight's lender hangs from (`PendingOp.nodes`: a chain's
   objects) keeps its body, stays off the deletion list and keeps its `stale` entries:
