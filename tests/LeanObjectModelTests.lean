@@ -91,6 +91,7 @@ import LeanObjectModelTests.OwnForceMixedOutcome
 import LeanObjectModelTests.OwnForceField
 import LeanObjectModelTests.OwnForceLent
 import LeanObjectModelTests.ForceWord
+import LeanObjectModelTests.ForceWDomain
 import LeanObjectModelTests.PendingEdge
 import LeanObjectModelTests.OwnedRuns
 import LeanObjectModelTests.InPlaceUpdates
