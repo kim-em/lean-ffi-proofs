@@ -20,6 +20,10 @@ copy behind unnoticed. This check makes that impossible:
   name and in order; comments and docstrings are dropped and whitespace is
   collapsed (formatting is not meaning, and a docstring is not trusted
   text the copy needs to repeat);
+- each copied part, literal or edited, and each header is compared with
+  the *current* legacy text (an edited part: the current legacy text with
+  its edits applied, each of which must still apply exactly once), so a
+  copy that has not followed a change on main fails whatever the pins say;
 - every legacy part and header is pinned: its normalized text's SHA-256 is
   recorded below, so any change on main to an arm or field that a copy
   depends on, copied literally or intentionally modified or dropped, fails
@@ -31,6 +35,11 @@ copy behind unnoticed. This check makes that impossible:
   must equal the legacy part's text after its declared edits;
 - docs/TRUST.md's *Copied relations* table lists exactly the declared
   edits, drops and additions.
+
+A changed `scripts/check_copies.pins` in a change is a review signal: a
+legacy relation changed, and every copy of it is to be re-read against
+it, its edited and dropped parts included (which a literal comparison
+cannot judge). `--write-pins` refuses while a copy fails the comparison.
 
 Edits are exact substring replacements on the normalized text, each of
 which must apply exactly once. Prints a line per relation and `OK` and
@@ -347,7 +356,14 @@ EDITS_LONG = {
 
 
 def write_pins(root):
-    """Record the current legacy pins (after a reviewed change on main)."""
+    """Record the current legacy pins (after a reviewed change on main).
+    Refuses while any copy fails against the current legacy text: a pin
+    records a reviewed legacy text, not a way past the comparison."""
+    probs, _ = check(root)
+    other = [q for q in probs if 'changed on main' not in q and 'no pin' not in q
+             and 'a pin of no legacy part' not in q]
+    if other:
+        raise ValueError('refusing to write pins while the copies fail:\n' + '\n'.join(other))
     cache, lines = {}, ['# SHA-256 (first 16 hex digits) of each legacy part copied by an',
                         '# OPSPLIT 3 relation, normalized (scripts/check_copies.py).',
                         '# Regenerate with `--write-pins` only after reviewing the copy.']
@@ -393,6 +409,20 @@ def self_test(root):
         with open(p, 'w', encoding='utf-8', newline='') as fh:
             fh.write(t[:a] + t[b:c] + t[a:b] + t[c:])
 
+    def repin_after(mut):
+        """`mut`, then the pins rewritten as `--write-pins` would, bypassing
+        its refusal: the comparison alone must still reject the copy."""
+        def f(d):
+            mut(d)
+            cache, lines = {}, []
+            for sp in SPEC:
+                lh, lparts = load(d, LEGACY, sp['legacy'], sp['kind'], cache)
+                for p, t in [('<header>', lh)] + lparts:
+                    lines.append(f'{sp["legacy"]}.{p} {pin(t)}')
+            with open(os.path.join(d, 'scripts', 'check_copies.pins'), 'w', encoding='utf-8') as fh:
+                fh.write('\n'.join(lines) + '\n')
+        return f
+
     mutations = [
         ('the #179 drift of OwnStepS.update re-created', 'OwnStepS.update: differs',
          sub('LeanObjectModel/OwnStepS.lean',
@@ -428,6 +458,14 @@ def self_test(root):
         ('a copied arm renamed (PrimX.decRefLive)', 'PrimX: parts',
          sub('LeanObjectModel/EnvStepX.lean', '  | decRefLive ', '  | decRefLive_ ')),
         ('two copied arms swapped (PrimX.decRefLive, incRefN)', 'PrimX: parts', swap_prim),
+        ('a change on main to a literal arm, re-pinned, the copy not followed (PendStep.begin)',
+         'PendStepX.begin: differs', repin_after(sub(LEGACY,
+             '      1 ≤ n → n ≤ Layout.rcIncMax → l.OK s a → a ∉ s.D → s.V.heap a = some o →',
+             '      1 ≤ n → n < Layout.rcIncMax → l.OK s a → a ∉ s.D → s.V.heap a = some o →'))),
+        ('a change on main inside an edited arm\'s edit, re-pinned (Prim.incRefN)',
+         'PrimX.incRefN: the edit', repin_after(sub(LEGACY,
+             'CountWordAt A s.V s.rd a → IncCountApart s.V a → n < 2 ^ 64 →',
+             'CountWordAt A s.V s.rd a → IncCountApart s.V a → n < 2 ^ 63 →'))),
         ('a stale TRUST row', 'is no declared difference', sub('docs/TRUST.md', '| `PendStepX` | `staleAbort` |', '| `PendStepX` | `staleAbortX` |')),
         ('a pin edited', 'OwnStepM.update: no pin', sub('scripts/check_copies.pins', 'OwnStepM.update ', 'OwnStepM.update0 ')),
     ]
@@ -478,10 +516,24 @@ def self_test(root):
             print(f'self-test: rejected for another reason: {desc}: {probs[0][:140]}'); failed += 1
         else:
             print(f'self-test: ACCEPTED: {desc}'); failed += 1
+    # `--write-pins` refuses while a copy fails
+    d = tempfile.mkdtemp(prefix='check-copies-', dir=os.environ.get('TMPDIR', '/var/tmp'))
+    try:
+        for rel in files:
+            os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+            shutil.copyfile(os.path.join(root, rel), os.path.join(d, rel))
+        mutations[0][2](d)
+        try:
+            write_pins(d)
+            print('self-test: --write-pins ACCEPTED a drifted copy'); failed += 1
+        except ValueError:
+            print('self-test: --write-pins refuses a drifted copy')
+    finally:
+        shutil.rmtree(d)
     if failed:
         return 1
     print(f'self-test: check_copies rejects each of {len(mutations)} mutations, each for its reason, '
-          f'and accepts {len(controls)} changes of form')
+          f'and accepts {len(controls)} changes of form; --write-pins refuses a drifted copy')
     return 0
 
 
@@ -490,7 +542,11 @@ def main(argv):
     if args and args[0] == '--self-test':
         return self_test(args[1] if len(args) > 1 else '.')
     if args and args[0] == '--write-pins':
-        write_pins(args[1] if len(args) > 1 else '.'); return 0
+        try:
+            write_pins(args[1] if len(args) > 1 else '.')
+        except ValueError as e:
+            print(e); return 1
+        return 0
     show = None
     if args and args[0] == '--show':
         show, args = args[1], args[2:]
