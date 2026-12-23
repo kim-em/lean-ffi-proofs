@@ -980,4 +980,184 @@ example {E : RuntimeEnv A} : ILifts A [] QS QS hf G Fin σ cs [.refSwap .swap 0x
 
 end SwapLiftST
 
+/-! ## No acquisition borrows through a ref's slot (REFSWAP-PENDWALK)
+
+`SwapLift`'s state with `g` holding the box `0x40` (its slot an owning
+edge), the call holding `v`: shared `g`, shared box, no marks, as a
+walking mark's segment leaves them. Before OWN-TAKEPUT, `PendStep.begin`
+and `PendingOp.OK` asked a lender's objects only to be no unforced
+thunks (`GState.NoClosureLender`), so another thread's `lean_inc_ref` of
+the box could begin with `g`'s slot its lender (`.slot [0x100]`): the old
+premises all hold (`begin_old`, `old_ok`). Its record lends through `g`,
+so at the state after it `RefSwapOK`'s last clause fails at `g` for every
+exchange that changes the slot (`not_refSwapOK`): the call's own
+`Ref.set g v` (`SwapLift`) would have no `RefSwapOK` there, under a rely
+that admits the step. Compiled code and the runtime acquire through a
+ref's slot only in `lean_st_ref_get`, which on a shared ref exchanges
+the slot rather than borrow through it (io.cpp:1531-1546); the begin is
+no runtime behaviour. `GState.NoRefLender` excludes it (`not_noRefLender`, `not_ok`),
+and with it the discipline gives the clause at every ref
+(`DisciplineP.refSwap_notLender`), so no other thread's step reaches that
+state from a disciplined one (`no_other`, through
+`OtherStepP.discipline`). -/
+
+namespace SwapLender
+
+open LeanObjectModelTests.RelySteps (box)
+open LeanObjectModelTests.RelySteps.RefSet (g₁)
+
+/-- `g`, multi-threaded, holding the box. -/
+def gL : Obj := (⟨-2, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0x40])
+
+def lL : List (Nat × Obj) := [(0x40, box (-1)), (0x80, box (-1)), (0x100, gL)]
+
+def hlL : List (Nat × Nat) := [(0x80, 1), (0x100, 2)]
+
+/-- The caller's frame holds `g`. -/
+def hfL : Nat → Nat := heldOf [(0x100, 1)]
+
+def VL : AllocView := ⟨.ofList lL, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩
+
+def σ : RunState :=
+  ⟨⟨VL, readerOf lL, heldOf hlL, [], [], [], [], [], [], []⟩, SwapLift.mine₀, fun _ => False,
+    fun _ => False⟩
+
+/-- After the other thread's check: its record, lending through `g`'s
+slot, and its pending increment of the box. -/
+def gB : GState :=
+  ⟨VL, readerOf lL, fun q => heldOf hlL q + if q = 0x40 then 1 else 0,
+    [] ++ List.replicate 1 (.incPending 0x40), [], [], [], [], [], [.acquire 0x40 1 (.slot [0x100])]⟩
+
+theorem VL_heap {c : Nat} {o : Obj} (h : VL.heap c = some o) :
+    (c = 0x40 ∧ o = box (-1)) ∨ (c = 0x80 ∧ o = box (-1)) ∨ (c = 0x100 ∧ o = gL) := by
+  simp only [VL, lL, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr (.inl ⟨by simpa using he, rfl⟩)
+    · split at h
+      · next he => cases h; exact .inr (.inr ⟨by simpa using he, rfl⟩)
+      · cases h
+
+theorem wf : VL.WF A (readerOf lL) := by
+  have hok : HeapListOK A lL := by decide
+  refine ⟨encodes_readerOf (by decide) hok, List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, hok.readerOf_within⟩
+  simp only [VL, List.mem_cons, List.not_mem_nil, or_false] at hb
+  rcases hb with rfl | rfl | rfl <;>
+  · refine ⟨⟨_, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+    rcases VL_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    first | exact absurd rfl hne | decide
+
+theorem held_le (q : Nat) : SwapLift.mine₀ q + hfL q ≤ heldOf hlL q := by
+  by_cases h1 : q = 0x80
+  · subst h1; decide
+  · by_cases h2 : q = 0x100
+    · subst h2; decide
+    · simp [SwapLift.mine₀, hfL, hlL, heldOf, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2,
+        h1]
+
+theorem discipline : Discipline (fun _ => False) hfL σ where
+  inv := ⟨globalCount_of_check (l := lL) (hl := hlL) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl held_le
+  committed := RunState.committed_of_nil rfl held_le
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  present _ ha := ha.elim
+  notDeleting _ _ h := by cases h
+  retained _ _ ha _ _ := ha.elim
+  owned _ _ ha _ _ := ha.elim
+  staleSource _ _ h := absurd h (by simp [σ])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil (by simp [σ]) fun _ _ => by simp [σ]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+  sharedClosed := GState.sharedClosed_of_ofList _
+
+/-- `g`'s slot is a lender of the box: one owning edge, no entry against it. -/
+theorem lender : (Lender.slot [0x100]).OK σ.g 0x40 :=
+  ⟨by simp, by simp [σ], fun k y x h1 h2 => by cases k <;> simp at h1 h2, 0x100, rfl, gL, rfl,
+    by decide⟩
+
+theorem lender_B : (Lender.slot [0x100]).OK gB 0x40 :=
+  ⟨by simp, by simp [gB], fun k y x h1 h2 => by cases k <;> simp at h1 h2, 0x100, rfl, gL, rfl,
+    by decide⟩
+
+theorem countWord : CountWordAt A VL (readerOf lL) 0x40 := by
+  refine ⟨box (-1), rfl, by decide, by unfold RcRange; decide,
+    (wf.1.objAt (show VL.heap 0x40 = some (box (-1)) from rfl)).rcBytes, by decide,
+    fun _ => ⟨fun d od hd hne => ?_, (fun _ h => nomatch h), fun b hb hne => ?_⟩⟩
+  · rcases VL_heap hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd rfl hne
+    · decide
+    · decide
+  · simp only [VL, List.mem_cons, List.not_mem_nil, or_false] at hb
+    rcases hb with rfl | rfl | rfl
+    · exact absurd rfl hne
+    · decide
+    · decide
+
+/-- `g` is no unforced thunk. -/
+theorem noClosure : ∀ y ∈ (Lender.slot [0x100]).nodes, σ.g.NoClosureLender y := by
+  intro y hy o size v cl ho hb
+  simp only [Lender.nodes, List.mem_singleton] at hy; subst hy
+  rw [show σ.g.V.heap 0x100 = some gL from rfl] at ho; cases ho; cases hb
+
+/-- **The old rule admits the begin**: every premise of `PendStep.begin`
+but OWN-TAKEPUT's new one, `GState.NoRefLender` of the lender's
+objects. -/
+theorem begin_old : (∀ y ∈ (Lender.slot [0x100]).nodes, σ.g.NoRefLender y) →
+    PendStep A (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) σ.g gB :=
+  .begin (a := 0x40) (n := 1) (l := .slot [0x100]) (o := box (-1)) (Nat.le_refl _) (by decide) lender
+    List.not_mem_nil rfl countWord (by decide) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl noClosure
+
+/-- **The new premise fails**: `g` is a ref. -/
+theorem not_noRefLender : ¬ ∀ y ∈ (Lender.slot [0x100]).nodes, σ.g.NoRefLender y :=
+  fun h => h 0x100 (List.mem_singleton_self _) gL 16 [0x40] rfl rfl
+
+/-- The record is well formed by the old `PendingOp.OK` (its count, its
+lender, no closure lender) and not by the new (`GState.NoRefLender`). -/
+theorem old_ok : 1 ≤ Layout.rcIncMax ∧ (Lender.slot [0x100]).OK gB 0x40 ∧
+    ∀ y ∈ (Lender.slot [0x100]).nodes, gB.NoClosureLender y :=
+  ⟨by decide, lender_B, noClosure⟩
+
+theorem not_ok : ¬ (PendingOp.acquire 0x40 1 (.slot [0x100])).OK gB :=
+  fun h => h.2.2.2 0x100 (List.mem_singleton_self _) gL 16 [0x40] rfl rfl
+
+/-- **`RefSwapOK`'s last clause fails after the begin**: the record lends
+through `g`. -/
+theorem clause_fails : ¬ ∀ op ∈ gB.pend, 0x100 ∉ op.nodes :=
+  fun h => h _ (List.mem_singleton_self _) (List.mem_singleton_self _)
+
+/-- So no exchange changing `g`'s slot is `RefSwapOK` there: `Ref.set g v`
+(`SwapLift`'s exchange, `g₁`'s body) among them. -/
+theorem not_refSwapOK (Ψ : RetPolicy) (Q : Nat → Prop) (hf c : Nat → Nat) (b : ObjBody)
+    (hb : b ≠ gL.2) : ¬ RefSwapOK Ψ Q hf c gB 0x100 gL b :=
+  fun h => clause_fails (h.2.2.2.2 hb)
+
+example : g₁.2 ≠ gL.2 := by decide
+
+/-- **No other thread's step reaches that state under the discipline**:
+`OtherStepP.discipline` keeps the discipline, which gives the clause
+(`DisciplineP.refSwap_notLender`). -/
+theorem no_other {c p : Nat → Nat} (σB : RunState) (hB : σB.g = gB) :
+    ¬ OtherStepP A [] (fun _ => False) (fun _ => False) hfL c p σ σB := fun h => by
+  have hd := (h.discipline discipline).2.1
+  have hx : σB.g.V.heap 0x100 = some gL := by rw [hB]; rfl
+  have := hd.refSwap_notLender hx rfl g₁.2 (by decide)
+  rw [hB] at this
+  exact clause_fails this
+
+end SwapLender
+
 end LeanObjectModelTests.MarkEvent

@@ -2528,6 +2528,18 @@ and its exit are on main.
     clauses, `k = .put → …`, asking nothing of a swap or take),
     forced by `GetWindow.put_not_ownRefx`; `OwnFacts.move` carries
     `noWin` beside `RefSwapOK` for `OwnFacts.pendKept`.
+    REFSWAP-PENDWALK: no operation in flight lends through a ref
+    (`GState.NoRefLender`, asked by `PendStep.begin` and `getOpen` and
+    kept in `PendingOp.OK`; the runtime acquires through a ref's slot
+    only in `lean_st_ref_get`, which exchanges it on a shared ref,
+    io.cpp:1531-1546, and on a single-threaded one reads and increments
+    it with no other thread reaching the ref, io.cpp:1548-1553, an
+    `EnvPrim` increment, a stale pass `staleCheck`'s; foreign code must
+    keep to the helpers), so the discipline gives `RefSwapOK`'s clause on operations in
+    flight at every ref (`DisciplineP.refSwap_notLender`). Before it the
+    rely admitted a begin lending through a shared ref's slot, after
+    which no exchange changing the ref's word is `RefSwapOK`
+    (`MarkEvent.lean`'s `SwapLender`).
   - The run index `P` beside `Ψ` (SC-2, the other threads' side;
     trusted `EnvStepP`, `OtherStepP`, `DisciplineP`, `SharedWrite`).
     Another thread may write a slot of a shared object of `Q ∩ P`, or

@@ -2018,7 +2018,7 @@ theorem begin_step {rd : ByteReader} (hV : V₀.WF A rd) :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (u₀ rd).g (gB rd) :=
   .begin (a := 0x40) (n := 1) (l := .parked 0x40) (o := box (-3)) (Nat.le_refl _) (by decide) rfl
     List.not_mem_nil rfl (countWord hV) (by decide) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-    (fun _ h => by cases h)
+    (fun _ h => by cases h) (fun _ h => by cases h)
 
 /-- **The atomic add commits it** (`PendStep.commit`), the count well above
 `LEAN_RC_STUCK_ST` (the headroom premise). -/

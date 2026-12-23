@@ -1352,8 +1352,10 @@ theorem kpendWF : ks.g.PendingWF where
   lender op hop := by
     simp only [ks, kpend, List.mem_singleton] at hop; subst hop
     refine ⟨by decide, ⟨by simp, fun y _ => List.not_mem_nil, fun k y x _ h2 => ?_, 0x500, rfl, kP, by decide,
-      by decide⟩, fun y hy o size v cl ho hb => ?_⟩
+      by decide⟩, fun y hy o size v cl ho hb => ?_, fun y hy o size w ho hb => ?_⟩
     · cases k <;> simp at h2
+    · simp only [Lender.nodes, List.mem_singleton] at hy; subst hy
+      rw [show ks.g.V.heap 0x500 = some kP from rfl] at ho; cases ho; cases hb
     · simp only [Lender.nodes, List.mem_singleton] at hy; subst hy
       rw [show ks.g.V.heap 0x500 = some kP from rfl] at ho; cases ho; cases hb
 

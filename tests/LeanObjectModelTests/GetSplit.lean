@@ -186,7 +186,7 @@ theorem open₁ :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) g₀ g₁ := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .persistent [])
     rfl (by decide) (by decide) List.not_mem_nil ⟨.inr ⟨rfl, gx, rfl, rfl⟩, (fun _ h => by cases h),
-      List.not_mem_nil⟩
+      List.not_mem_nil, fun _ h => by cases h⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) ?_ (funext held_g₁) rfl rfl rfl rfl
     rfl rfl rfl (fun _ _ => rfl) (fun h => absurd h (not_objAt_x _ _))
   show Vw (-1) gx0 = { Vw (-1) gx with heap := (Vw (-1) gx).heap.set 0x100 gx0 }
@@ -400,7 +400,7 @@ theorem openS :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) k₀ k₁ := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .persistent [])
     rfl (by decide) (by decide) List.not_mem_nil ⟨.inr ⟨rfl, gx, rfl, rfl⟩, (fun _ h => by cases h),
-      List.not_mem_nil⟩
+      List.not_mem_nil, fun _ h => by cases h⟩
     (fun _ h => by simp [k₀] at h; subst h; rfl) (fun _ h => by simp [k₀] at h; subst h; simp [PendingOp.nodes])
     (fun _ => rfl) ?_ (funext held_k₁) rfl rfl rfl rfl rfl rfl rfl (fun _ _ => rfl)
     (fun h => absurd h (not_objAt_x _ _))
@@ -539,7 +539,7 @@ theorem okT (x : Nat) (hx : x = 0x100 ∨ x = 0x200) : (PendingOp.refGet x 0x40 
   rcases hx with rfl | rfl <;>
   exact ⟨by decide, List.not_mem_nil, ⟨gPHdr, 16, rfl, by decide⟩, by decide,
     fun _ => ⟨_, rfl, by decide⟩, .inr ⟨rfl, gx0, rfl, rfl⟩, (fun _ h => by cases h), List.not_mem_nil,
-    fun h => nomatch h⟩
+    (fun h => nomatch h), fun _ h => by cases h⟩
 
 /-- **The records are well formed at entry**: two open windows. -/
 theorem pendWF_t₀ : t₀.PendingWF :=

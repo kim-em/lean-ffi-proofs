@@ -242,7 +242,7 @@ longer asks that the saved word be shared. -/
 theorem open_step :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) s w := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gHdr) (size := 16) (l := .parked 0x100)
-    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
   funext q
@@ -294,7 +294,7 @@ theorem borrowed_open :
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gHdr) (size := 16) (l := .slot [0x200])
     rfl (by decide) (by decide) List.not_mem_nil
     ⟨.inl ⟨by simp, by simp [sB, s], fun k y x h1 h2 => ?_, 0x200, rfl, pr, rfl, by decide⟩,
-      fun y hy => ?_, by decide⟩
+      fun y hy => ?_, by decide, fun y hy => ?_⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
   · cases k with
@@ -302,6 +302,9 @@ theorem borrowed_open :
     | succ k => simp at h1
   · simp only [Lender.nodes, List.mem_singleton] at hy; subst hy
     intro o size v cl ho hb
+    rw [show sB.V.heap 0x200 = some pr from rfl] at ho; cases ho; cases hb
+  · simp only [Lender.nodes, List.mem_singleton] at hy; subst hy
+    intro o size w ho hb
     rw [show sB.V.heap 0x200 = some pr from rfl] at ho; cases ho; cases hb
   · funext q
     by_cases e : q = 0x40
@@ -316,12 +319,15 @@ theorem borrowed_ok : (PendingOp.refGet 0x100 0x40 .open (.slot [0x200])).OK wB 
   refine ⟨by decide, List.not_mem_nil, ⟨gHdr, 16, rfl, by decide⟩, by decide,
     fun _ => ⟨box (-1), rfl, by decide⟩,
     .inl ⟨by simp, by simp [wB, sB, s], fun k y x h1 h2 => ?_, 0x200, rfl, pr, rfl, by decide⟩,
-    fun y hy => ?_, by decide⟩
+    fun y hy => ?_, by decide, (fun h => nomatch h), fun y hy => ?_⟩
   · cases k with
     | zero => simp at h2
     | succ k => simp at h1
   · simp only [Lender.nodes, List.mem_singleton] at hy; subst hy
     intro o size v cl ho hb
+    rw [show wB.V.heap 0x200 = some pr from rfl] at ho; cases ho; cases hb
+  · simp only [Lender.nodes, List.mem_singleton] at hy; subst hy
+    intro o size w ho hb
     rw [show wB.V.heap 0x200 = some pr from rfl] at ho; cases ho; cases hb
 
 /-- **The opening's new park is credited**: with the slot's the only
@@ -360,7 +366,7 @@ def wP : GState :=
 theorem persistent_open :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sP wP := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .parked 0x100)
-    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
   funext q
@@ -463,7 +469,7 @@ theorem changedD {x : Nat} (hx : sD.Changed wD x) : x = 0x100 :=
 theorem openD :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sD wD := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gHdr) (size := 16) (l := .parked 0x100)
-    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     writesD (fun _ => by decide)
   funext q
@@ -639,7 +645,7 @@ encoded bytes: a `PendStep`, its ref at count 0. -/
 theorem openP :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sDP wDP := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .parked 0x100)
-    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     writesP (fun _ => by decide)
   funext q
@@ -828,7 +834,7 @@ after. -/
 theorem openI :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sI wI := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .parked 0x100)
-    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     writesI (fun _ => by decide)
   funext q
@@ -890,7 +896,7 @@ theorem openJ :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sJ wJ := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .persistent [])
     rfl (by decide) (by decide) List.not_mem_nil
-    ⟨.inr ⟨rfl, lI.gbI, rfl, rfl⟩, (fun _ h => by cases h), List.not_mem_nil⟩
+    ⟨.inr ⟨rfl, lI.gbI, rfl, rfl⟩, (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     writesI (fun _ => by decide)
   funext q
@@ -1197,7 +1203,7 @@ def wS₃ : GState :=
 theorem openS :
     PendStep A (fun _ => 0) (fun q => if q = 0x81 ∧ ¬ IsScalar 0x81 then 1 else 0) sS wS₁ := by
   refine PendStep.getOpen (x := 0x100) (w := 0x81) (h := gPHdr) (size := 16) (l := .parked 0x100)
-    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
   funext q; simp [wS₁, IsScalar]
@@ -1282,7 +1288,7 @@ theorem rdU_none {x : Nat} (h : ¬ (0x40 ≤ x ∧ x < 0x44)) : rdU x = none := 
 theorem openU :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sU wU₁ := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .parked 0x100)
-    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     (fun _ _ => rfl) (fun h => by
       have := h.2.2.1 0 (by simp [hdrBytes_length]); simp [sU, rdU, setRcBytes] at this)
@@ -1403,13 +1409,13 @@ def wK : GState := { wS₁ with pend := [.refGet 0x100 0x81 .open (.persistent [
 theorem wK_ok : (PendingOp.refGet 0x100 0x81 .open (.persistent [])).OK wK :=
   ⟨by decide, List.not_mem_nil, ⟨gPHdr, 16, rfl, by decide⟩, by decide,
     fun h => absurd (by decide) h, .inr ⟨rfl, _, rfl, rfl⟩, (fun _ h => by cases h), List.not_mem_nil,
-    fun h => nomatch h⟩
+    (fun h => nomatch h), fun _ h => by cases h⟩
 
 /-- A checked window on the scalar is not well formed (`PendingOp.OK`):
 its test passed at no count, and no add (`getCommit`) or close
 (`getClose`, from `incd`) applies to it. -/
 theorem wK_checked_not_ok : ¬ (PendingOp.refGet 0x100 0x81 .checked (.persistent [])).OK wK :=
-  fun h => h.2.2.2.2.2.2.2.2 rfl (by decide)
+  fun h => h.2.2.2.2.2.2.2.2.1 rfl (by decide)
 
 /-- **`PendingOp.OK.lender_or`'s third disjunct is needed**: the
 self-lent window `wK`, saving a scalar, is well formed, yet parks

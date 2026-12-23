@@ -3860,7 +3860,7 @@ theorem disc' : Discipline (fun _ => False) (fun _ => 0) s' where
       by_cases e : a = 0x40
       · subst e; decide
       · simp [s', GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
-    fun op hop => by simp only [s', List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩,
+    fun op hop => by simp only [s', List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, (fun _ h => nomatch h), fun _ h => nomatch h⟩,
     List.nodup_nil, fun _ h => (nomatch h), fun _ h => nomatch h⟩
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
@@ -3979,7 +3979,7 @@ example : s₂.g.PendingWF :=
       by_cases e : a = 0x40
       · subst e; decide
       · simp [s₂, GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
-    fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩,
+    fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, (fun _ h => nomatch h), fun _ h => nomatch h⟩,
     List.nodup_nil, fun _ h => (nomatch h), fun _ h => nomatch h⟩
 
 example (q : Nat) : s₂.mine q + 0 + s₂.g.markHeld q + s₂.g.pendHeld q +
@@ -4012,7 +4012,7 @@ theorem disc₂ : Discipline (fun _ => False) (fun _ => 0) s₂ where
       by_cases e : a = 0x40
       · subst e; decide
       · simp [s₂, GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
-    fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩,
+    fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, (fun _ h => nomatch h), fun _ h => nomatch h⟩,
     List.nodup_nil, fun _ h => (nomatch h), fun _ h => nomatch h⟩
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
@@ -4101,7 +4101,8 @@ example : gP.PendingWF :=
     (fun op hop => by
       simp only [gP, List.mem_singleton] at hop; subst hop
       refine ⟨by decide, ⟨⟨by simp, fun _ _ => List.not_mem_nil, fun k y x h1 h2 => ?_, 0x200, rfl, _, rfl,
-        by decide⟩, 0x100, _, rfl, rfl, rfl⟩, fun y hy o size v cl ho hb => ?_⟩
+        by decide⟩, 0x100, _, rfl, rfl, rfl⟩, fun y hy o size v cl ho hb => ?_,
+        fun y hy o size w ho hb => ?_⟩
       · cases k with
         | zero => simp at h1 h2; subst h1; subst h2; exact ⟨_, rfl, by decide⟩
         | succ k => simp at h2
@@ -4111,6 +4112,13 @@ example : gP.PendingWF :=
         · rw [show gP.V.heap 0x100 = some (⟨0, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [0x200, 0])
             from rfl] at ho
           cases ho; cases hb; rfl
+        · rw [show gP.V.heap 0x200 = some (⟨-1, 16, 1, 0⟩, .ctor [0x40] []) from rfl] at ho
+          cases ho; cases hb
+      · simp only [Lender.nodes, List.mem_cons, List.not_mem_nil, or_false] at hy
+        rcases hy with rfl | rfl
+        · rw [show gP.V.heap 0x100 = some (⟨0, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [0x200, 0])
+            from rfl] at ho
+          cases ho; cases hb
         · rw [show gP.V.heap 0x200 = some (⟨-1, 16, 1, 0⟩, .ctor [0x40] []) from rfl] at ho
           cases ho; cases hb),
     List.nodup_nil, fun _ h => (nomatch h), fun _ h => nomatch h⟩

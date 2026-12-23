@@ -399,7 +399,7 @@ theorem openStep : PendStep A (fun _ => 0) p₂ σ₁.g σ₂.g := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gHdr) (size := 16) (l := .slot [0x200])
     rfl (by decide) (by decide) List.not_mem_nil
     ⟨.inl ⟨by simp, by simp [σ₁], fun k y x h1 h2 => ?_, 0x200, rfl, (tH, T₁.2), rfl, by decide⟩,
-      fun y hy => ?_, by decide⟩
+      fun y hy => ?_, by decide, fun y hy => ?_⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl rfl rfl rfl rfl rfl rfl rfl
     rfl (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
   · cases k with
@@ -408,6 +408,9 @@ theorem openStep : PendStep A (fun _ => 0) p₂ σ₁.g σ₂.g := by
   · simp only [Lender.nodes, List.mem_singleton] at hy; subst hy
     intro o size v cl ho hb
     rw [show σ₁.g.V.heap 0x200 = some (tH, T₁.2) from rfl] at ho; cases ho; cases hb; rfl
+  · simp only [Lender.nodes, List.mem_singleton] at hy; subst hy
+    intro o size w ho hb
+    rw [show σ₁.g.V.heap 0x200 = some (tH, T₁.2) from rfl] at ho; cases ho; cases hb
 
 /-- **The opening is another thread's step at the run index** (`OtherStepP`,
 its `EnvStepP.pending`, the window on `g` of `Q ∩ P`): it changes `g`
@@ -676,7 +679,7 @@ theorem winHeld₁_eq (q : Nat) : σ₁.g.winHeld q = if q = 0x40 then 1 else 0 
 
 theorem openStep : PendStep A (fun _ => 0) p₁' σ₀.g σ₁.g :=
   PendStep.getOpen (x := 0x100) (w := 0x40) (h := gH) (size := 16) (l := .parked 0x100)
-    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl rfl rfl rfl rfl rfl rfl rfl
     rfl (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
 
