@@ -335,11 +335,11 @@ theorem envC1 {cw : Nat → Prop} :
     · exact absurd hx (GState.not_changed rfl rfl x)
     · exact absurd hx (Nat.lt_irrefl 0)
   stores x o' y hx hlt := by
-    change Rm.V.heap x = some o' at hx
+    change (r Rm m₀).g.V.heap x = some o' at hx
     rw [hx] at hlt; exact absurd hlt (Nat.lt_irrefl _)
   notHeld x _ _ _ hne := absurd hne (GState.not_changed rfl rfl x)
   visibleGain x o o' y ho ho' hlt _ _ := by
-    change Rm.V.heap x = some o' at ho'
+    change (r Rm m₀).g.V.heap x = some o' at ho'
     rw [ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
   mineTok_eq := rfl
   hfTok_eq := rfl
