@@ -36,8 +36,9 @@ and `mixedRunApplyPrivate` applies with `happ` (the last example).
 
 `F` is `OutcomeGuard`'s closure rather than `OwnForceSharedMixed`'s
 (which captures a `K` its code returns), so that `gSpec`, its legality
-(`OutcomeGuard.gLegal`) and the guarded domain are shared; a captured
-argument would add a drop to each execution. The heap and walk lemmas
+(`OutcomeGuard.gLegal`) and the guarded domain are shared; with `K`
+captured, the execution returning `Y` would have to drop `K`, and the
+domain be proved again. The heap and walk lemmas
 are `OwnForceSharedMixed`'s, restated on this heap: each is decided on
 the concrete list of objects, and the protected set differs (`q` is of
 `Q` but `T` throughout the walk), so the discipline statements are not
@@ -72,7 +73,8 @@ def caller : Nat → Nat := heldOf [(0x40, 1), (0xC0, 1)]
 /-- The protected objects: `T`, lent by the caller, and `q`. -/
 def Q : Nat → Prop := fun a => a = 0x40 ∨ a = 0x100
 
-/-- The protected objects after the claim: `q`. -/
+/-- The protected objects of the marking steps (`T` unprotected for the
+walk's span): `q`. -/
 def Qt : Nat → Prop := fun a => Q a ∧ a ≠ 0x40
 
 def σ : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩

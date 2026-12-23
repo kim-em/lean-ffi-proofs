@@ -324,7 +324,8 @@ exists (the sequential walk's end, `markRun_terminates_of`,
 it), contains `y` and so `q`, and `ResultPrivate`'s third case fails at
 `q`. Nothing is asked of who held `y` before the application (a
 caller's frame's object a code declares a global, in the instances): that
-is the guarded domain's concern (`LiftStepOK`'s global roots). -/
+the code may retain it is a condition of the code's contract
+(`LiftStepOK`'s global roots), independent of the continuation. -/
 theorem ApplyDom.unguarded_false_of_field {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
     {E : RuntimeEnv A} {fuel : Nat} {σ : RunState} {f : Nat} {args : List Nat} {y q : Nat}
     {V₂ : AllocView} {rd₂ : ByteReader} {oy oq : Obj}

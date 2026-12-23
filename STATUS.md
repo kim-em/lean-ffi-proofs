@@ -2424,8 +2424,9 @@ and its exit are on main.
     word alone; no separate need for the guard's view and byte equalities
     is shown. `ApplyDomP`'s `.exact` case asks `ILiftsAtP` (`LegalI`, then
     `ILiftsP` over each successful execution's events), whose `.own`
-    case asks the call idle, `LiftStepOK` and the rest; `LiftStepOK`
-    checks the global roots and `Q` only at the incremented object, with
+    case asks the call idle, `LiftStepOK` and the rest; `LiftStepOK`'s
+    increment clause checks every declared global root and restricts the
+    count of an object of `Q` only at the incremented object, with
     no entry-wide counterpart of `LiftEntry`'s or `LiftAt`'s `protect`
     (every object of `Q₀` the entry reads persistent). So a direct
     `ILiftsP` proof admits the second execution; `CodeLiftsAt`, asking

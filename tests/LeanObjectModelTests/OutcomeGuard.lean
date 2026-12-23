@@ -56,8 +56,9 @@ refuted (`unguarded_false`, an instance of
 `ILiftsAtP`: the code's `LegalI`, and for each successful execution
 `ILiftsP` over its events, ending idle with the continuation. `ILiftsP`'s
 `.own` case asks the call idle, `LiftStepOK`, and the rest after each
-record of skips. `LiftStepOK`'s increment clause checks the global roots
-and `Q` only at the incremented object: there is no entry-wide check of
+record of skips. `LiftStepOK`'s increment clause checks every declared
+global root (held, or persistent off the deletion list) and restricts
+the count of an object of `Q` only at the incremented object: there is no entry-wide check of
 what the entry reads, as `LiftEntry.protect` and `LiftAt`'s `protect`
 make (every object of `Q₀` the entry reads, through its references or
 its declared globals, persistent). `ILiftsP` proved directly (`hdomG`)
