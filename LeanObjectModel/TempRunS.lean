@@ -18,7 +18,8 @@ trace a `GRunS.Seq` witness sequences), where the call's increment at a
 multi-threaded count is its relaxed test (`lean_is_unstuck_mt`,
 lean.h:686-688) and then, if it passed, its add (lean.h:733-739):
 - `TempEv`, what a temporary step did (trusted, docs/TRUST.md): a retain
-  that wrote or skipped (`inc`), a drop at the count it found (`dec`),
+  that wrote or skipped (`inc`) or left an untracked count as it is
+  (`noop`), a drop at the count it found (`dec`),
   with the entries each records (`tempEvEntry`, the retain's from its
   effect; `tempEvSkips`); an adapter to `TempRun`'s logs
   (`TempEv.toLog`, not trusted: a representative count of the effect)
@@ -58,6 +59,15 @@ therefore holds of the model because `IncAdjust.pass`'s guard keeps
 every landing above `LEAN_RC_STUCK_ST`. That the guard holds of the
 runtime is the headroom premise (`IncAdjust.guard_of_headroom`,
 HEADROOM-INV).
+
+Only the call's retains are split. Its own drops stay whole (`dec`,
+`dropStored`: the count a drop finds is the count it acts on), while in
+the runtime `lean_dec_ref_cold` tests the never-freed band before its
+`fetch_add` (object.cpp:469-476): a call's drop can pass at
+`LEAN_RC_STICKY_DROP + 1`, another thread's retain lower the count to
+`LEAN_RC_STICKY_DROP`, and the drop still write. The sign theorem is for
+this model, the call's own drops atomic; splitting them, and restating or
+extending the sign theorem for it, is OP3-5's (STATUS).
 -/
 
 @[expose] public section
@@ -65,25 +75,40 @@ HEADROOM-INV).
 namespace LeanObjectModel
 
 /-- **What a temporary step on the argument did** (trusted,
-docs/TRUST.md; OPSPLIT 3): a retain, which wrote (`inc false`) or
-skipped (`inc true`, one `skippedInc`), or a drop at the count it found
-(`dec rc`, current-count release test). The retain's event is its
-effect, not the value its relaxed test read (that is OP3-5's witness). -/
+docs/TRUST.md; OPSPLIT 3): a retain, which wrote a tracked count
+(`inc false`), skipped at a frozen one (`inc true`, one `skippedInc`), or
+left an untracked count as it is (`noop`: a persistent count, 0, or an
+overflow-stuck one, `LEAN_RC_STUCK_ST` and below, which `lean_inc_ref_n`
+does not write, lean.h:722-739, and the global invariant does not read,
+`rawCount`), or a drop at the count it found (`dec rc`, current-count
+release test). The retain's event is its effect, not the value its
+relaxed test read (that is OP3-5's witness). -/
 inductive TempEv where
   | inc (skipped : Bool)
+  | noop
   | dec (rc : Int)
   deriving DecidableEq
 
 /-- Whether an event is a retain (`true`) or a drop. -/
 def TempEv.kind : TempEv → Bool
   | .inc _ => true
+  | .noop => true
   | .dec _ => false
+
+/-- **The event of a whole-primitive retain at the count `rc` it found**
+(trusted, docs/TRUST.md; OPSPLIT 3): at a tracked count (`rawCount`) a
+skip if `lean_inc_ref`'s one reference is not taken (`incSkipped rc 1`, a
+frozen count), else a write; at an untracked one a `noop`. -/
+def TempEv.ofInc (rc : Int) : TempEv :=
+  if (rawCount rc).isSome then .inc (decide (incSkipped rc 1 = 1)) else .noop
 
 /-- **The entries a temporary step on `a` records** (trusted,
 docs/TRUST.md; OPSPLIT 3): a retain that skipped one `skippedInc a`, one
-that wrote none; a drop `tempEntry`'s at the count it found. -/
+that wrote or left an untracked count none; a drop `tempEntry`'s at the
+count it found. -/
 def tempEvEntry (a : Nat) : TempEv → List InFlight
   | .inc b => if b then [.skippedInc a] else []
+  | .noop => []
   | .dec rc => tempEntry a rc false
 
 /-- The entries of a log of temporary steps on `a`. -/
@@ -92,9 +117,11 @@ def tempEvSkips (a : Nat) (log : List TempEv) : List InFlight :=
 
 /-- `TempRun`'s log of an event (not trusted: a representative count of
 the effect, `LEAN_RC_STICKY` for a skip and the count above it for a
-write, a drop's count its own), so that `TempRun`'s algebra applies. -/
+write or a `noop`, whose accounting is a write's, `TempEv.toLog_noop`; a
+drop's count its own), so that `TempRun`'s algebra applies. -/
 def TempEv.toLog : TempEv → Bool × Int
   | .inc b => (true, if b then Layout.rcSticky else Layout.rcSticky + 1)
+  | .noop => (true, Layout.rcSticky + 1)
   | .dec rc => (false, rc)
 
 /-- **A big-number call's labelled run over the split steps**
@@ -106,9 +133,13 @@ references to `a` are labelled and logged with what each did
 (`TempEv`). As `TempRun`, it is indexed by the call's holders `S`
 (objects of its own in which it has stored temporaries) and the number
 `n` of open temporaries it holds directly, and also by whether a
-temporary retain's passed test is open (`k`: its `.staleCheck tid a`
-record in flight, its landing to come). `[]`, `0` and `false` at a
-call's start. The run is a big-number call's (module docstring): its own
+temporary retain's passed test is open (`k`: its landing to come).
+`[]`, `0` and `false` at a call's start. From such a closed start the
+flag pairs each landing with the call's own passed test: `incCheck`
+opens the `.staleCheck tid a` record, the sequencing witness keeps it in
+flight, and `incLand` consumes it. A fragment starting at `k₀ = true`
+(and `done` there) asserts no record; its pairing relies on its entry
+state or a preceding fragment's run (`TempRunS.append`). The run is a big-number call's (module docstring): its own
 steps are `OwnStepS` ones attributing it no writer (`cw = ⊥`), so it
 starts, advances and settles none and parks nothing (`OwnStepS.writer`,
 `writerSettle` and `writerLand` need a writer of the call's), so the
@@ -117,8 +148,10 @@ handing a temporary to an object-array writer is outside it. Its
 sequencing is `GRunS.Seq`'s, from no writer of the call's (`W = []`), a
 separate premise of the theorems.
 - `incImm`: the call's `lean_inc` of `a` as a whole primitive
-  (`EnvPrimX`: a single-threaded count, written, or a frozen one,
-  skipped), `TempRun.inc`'s premises, logged by its effect;
+  (`EnvPrimX` producing one reference to `a`: a single-threaded count,
+  written, a frozen one, skipped, or an untracked one, left as it is),
+  logged by its effect at the count it found (`TempEv.ofInc`); the heap
+  update and the ledger are the primitive's (`EnvPrimX.incOne`);
 - `incCheck`: the call's passed relaxed test of `a` for a temporary
   retain (`PendStepX`, the record `.staleCheck tid a` opened), nothing
   else changed; the retain open;
@@ -126,13 +159,18 @@ separate premise of the theorems.
   writes; one more held temporary, logged as a write;
 - `incStale`: the call's failed test of `a` at an older frozen count
   (`StaleSkip a 1`), one `skippedInc a`; one more, logged as a skip;
-- `dec`: `TempRun.dec`'s, logged with the count found;
+- `dec`: `TempRun.dec`'s, logged with the count found: a whole drop, its
+  never-freed test and its add one step (not split here: OP3-5);
 - `own`: any other step of the call, no temporary retain open, that
   consumes no reference to `a` and leaves every holder as it is (no
   reference to it consumed or produced, its heap entry unchanged), as
   `TempRun.own`; it parks none (no writer of the call's);
 - `env`: another thread's step;
-- `store`, `retire`, `dropStored`: `TempRun`'s, no retain open. -/
+- `store`, `retire`, `dropStored`: `TempRun`'s, no retain open; a
+  store's new object, count, consumed and produced references, frame
+  and ledger are the allocator's adoption's (`AllocStep.adopt_new`), the
+  arm keeping only what is the temporary's: the object at a fresh `q`
+  other than `a`, `k > 0` of its slots to `a`, and no holder consumed. -/
 inductive TempRunS (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (tid : Nat) (hf : Nat → Nat)
     (a : Nat) (s₀ : RunState) (S₀ : List Nat) (n₀ : Nat) (k₀ : Bool) :
     List RunStep → List TempEv → List Nat → Nat → Bool → RunState → Prop
@@ -141,11 +179,9 @@ inductive TempRunS (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) 
       {c p : Nat → Nat} {o : Obj} :
       TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ tr log S n false s →
       OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p s s' → EnvPrimX A c p s.g s'.g →
-      (∀ q, c q = 0) → (∀ q, p q = single a q) →
-      s.g.V.heap a = some o → s'.g.V.heap = s.g.V.heap.setRc a (incRefN o.1.rc 1) →
-      s'.g.L = s.g.L ++ tempEntry a o.1.rc true →
+      (∀ q, c q = 0) → (∀ q, p q = single a q) → s.g.V.heap a = some o →
       TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ (tr ++ [⟨true, c, p, s'⟩])
-        (log ++ [.inc (decide (incSkipped o.1.rc 1 = 1))]) S (n + 1) false s'
+        (log ++ [TempEv.ofInc o.1.rc]) S (n + 1) false s'
   | incCheck {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {s s' : RunState}
       {c p : Nat → Nat} :
       TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ tr log S n false s →
@@ -191,9 +227,8 @@ inductive TempRunS (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) 
       TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ tr log S (n + k) false s →
       OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p s s' →
       AllocStep A c p s.g s'.g → q ≠ a →
-      s.g.V.heap q = none → s'.g.V.heap q = some o' → o'.1.rc = 1 →
-      (∀ y, c y = o'.2.refs.count y) → (∀ y, p y = single q y) → o'.2.refs.count a = k → 0 < k →
-      (∀ x, x ≠ q → s'.g.V.heap x = s.g.V.heap x) → s'.g.L = s.g.L → (∀ q' ∈ S, c q' = 0) →
+      s.g.V.heap q = none → s'.g.V.heap q = some o' → o'.2.refs.count a = k → 0 < k →
+      (∀ q' ∈ S, c q' = 0) →
       TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ (tr ++ [⟨true, c, p, s'⟩]) log (q :: S) n false s'
   | retire {tr : List RunStep} {log : List TempEv} {S : List Nat} {n q : Nat} {s s' : RunState}
       {c p : Nat → Nat} {o : Obj} :
@@ -239,6 +274,9 @@ theorem tempEntry_toLog (a : Nat) (e : TempEv) : tempEntry a e.toLog.2 e.toLog.1
         incSkipped_sticky_succ, List.replicate_zero]
     · simp only [TempEv.toLog, tempEvEntry, tempEntry, ↓reduceIte, incSkipped_sticky,
         List.replicate_one]
+  | noop =>
+    simp only [TempEv.toLog, tempEvEntry, tempEntry, ↓reduceIte, incSkipped_sticky_succ,
+      List.replicate_zero]
   | dec rc => rfl
 
 theorem tempLogSkips_toLog (a : Nat) (log : List TempEv) :
@@ -254,6 +292,34 @@ theorem toLog_fst (log : List TempEv) : (log.map TempEv.toLog).map Prod.fst = lo
   induction log with
   | nil => rfl
   | cons e log ih => cases e <;> simp [TempEv.toLog, TempEv.kind, ih]
+
+/-- A `noop`'s accounting is a write's: the same kind, entries and adapter
+log. -/
+theorem TempEv.toLog_noop (a : Nat) :
+    TempEv.noop.kind = (TempEv.inc false).kind ∧ tempEvEntry a .noop = tempEvEntry a (.inc false) ∧
+      TempEv.noop.toLog = (TempEv.inc false).toLog := ⟨rfl, rfl, rfl⟩
+
+/-- A whole-primitive retain's event records no more than the primitive's
+entries. -/
+theorem tempEvEntry_ofInc_count_le (a : Nat) (rc : Int) (y : InFlight) :
+    (tempEvEntry a (TempEv.ofInc rc)).count y ≤ (tempEntry a rc true).count y := by
+  unfold TempEv.ofInc
+  by_cases hr : (rawCount rc).isSome
+  · by_cases e : incSkipped rc 1 = 1 <;> simp [hr, e, tempEvEntry, tempEntry]
+  · simp [hr, tempEvEntry]
+
+/-- A whole-primitive retain's event that skipped: one reference not taken. -/
+theorem incSkipped_of_mem_ofInc {a : Nat} {rc : Int}
+    (h : InFlight.skippedInc a ∈ tempEvEntry a (TempEv.ofInc rc)) : incSkipped rc 1 = 1 := by
+  unfold TempEv.ofInc at h
+  by_cases hr : (rawCount rc).isSome
+  · by_cases e : incSkipped rc 1 = 1
+    · exact e
+    · simp [hr, e, tempEvEntry] at h
+  · simp [hr, tempEvEntry] at h
+
+theorem TempEv.ofInc_kind (rc : Int) : (TempEv.ofInc rc).kind = true := by
+  unfold TempEv.ofInc; split <;> rfl
 
 /-- The adapter on a drop's events: `decLog`. -/
 theorem decLog_toLog (rc : Int) (k : Nat) :
@@ -346,6 +412,47 @@ theorem List.count_map_ite_ne {α : Type} [DecidableEq α] {l : List α} {x y : 
   rw [h0]; exact Nat.ne_of_lt (List.count_pos_iff.mpr hx)
 
 variable {A : AddrProfile}
+
+/-- A whole-primitive retain of one reference to `a` (the primitive is
+`PrimX.incRefN` at `a`, `n = 1`): its heap update and its ledger. -/
+theorem EnvPrimX.incOne {a : Nat} {c p : Nat → Nat} {s s' : GState} {o : Obj}
+    (h : EnvPrimX A c p s s') (hc : ∀ q, c q = 0) (hp : ∀ q, p q = single a q)
+    (ho : s.V.heap a = some o) :
+    s'.V.heap = s.V.heap.setRc a (incRefN o.1.rc 1) ∧ s'.L = s.L ++ tempEntry a o.1.rc true := by
+  obtain ⟨o', -, ho', -, -, -, -, hi, hL⟩ :=
+    prim_incRefN (k := 1) (funext hc) (funext fun q => by rw [hp]; rfl) (Nat.le_refl 1) h.1.toPrim
+  rw [ho] at ho'; cases ho'
+  obtain ⟨o'', ho'', hV, -, -⟩ := hi
+  rw [ho] at ho''; cases ho''
+  refine ⟨by rw [hV], ?_⟩
+  rw [hL]; simp [tempEntry]
+
+/-- An allocator step that makes an object at a fresh `q` is the adoption
+of it: a count of 1, its slots' references consumed, one to it produced,
+every other address and the ledger as they were. -/
+theorem AllocStep.adopt_new {c p : Nat → Nat} {s s' : GState} {q : Nat} {o' : Obj}
+    (h : AllocStep A c p s s') (hq : s.V.heap q = none) (hq' : s'.V.heap q = some o') :
+    o'.1.rc = 1 ∧ (∀ y, c y = o'.2.refs.count y) ∧ (∀ y, p y = single q y) ∧
+      (∀ x, x ≠ q → s'.V.heap x = s.V.heap x) ∧ s'.L = s.L := by
+  cases h with
+  | alloc _ _ _ hV => rw [hV] at hq'; exact absurd (hq'.symm.trans hq) (by simp)
+  | reserve _ _ hV => rw [hV] at hq'; exact absurd (hq'.symm.trans hq) (by simp)
+  | init _ _ _ _ hV => rw [hV] at hq'; exact absurd (hq'.symm.trans hq) (by simp)
+  | free _ _ hV => rw [hV] at hq'; exact absurd (hq'.symm.trans hq) (by simp)
+  | @retire _ _ r _ _ _ _ _ _ _ hV =>
+    rw [hV] at hq'
+    by_cases e : q = r
+    · subst e; simp [AllocView.retire, LeanHeap.erase] at hq'
+    · simp [AllocView.retire, LeanHeap.erase, e, hq] at hq'
+  | @adopt _ _ r o _ _ _ _ hrc _ hV _ _ hL =>
+    rw [hV, AllocView.publish_heap] at hq' ⊢
+    by_cases e : q = r
+    · subst e
+      simp only [LeanHeap.set, ↓reduceIte, Option.some.injEq] at hq'
+      subst hq'
+      refine ⟨hrc, fun _ => rfl, fun _ => rfl, fun x hx => ?_, hL⟩
+      simp [LeanHeap.set, hx]
+    · simp [LeanHeap.set, e, hq] at hq'
 
 /-- A `PendStepX` step changes the operations in flight. -/
 theorem PendStepX.pend_ne {c p : Nat → Nat} {g g' : GState} (h : PendStepX A c p g g') :
@@ -803,22 +910,21 @@ theorem TempRunS.invW {tr : List RunStep} {log : List TempEv} {S : List Nat} {n 
       S.Nodup ∧ ∀ q ∈ S, Holder s q ∧ q ≠ a := by
   induction h with
   | done => intro _; exact ⟨rfl, hd, by simp [tempEvSkips], by omega, by simp [tempExcess], hS₀⟩
-  | @incImm tr log S n s s' c p o hr hs _ hc hp _ hH hL ih =>
+  | @incImm tr log S n s s' c p o hr hs hx hc hp ho ih =>
     intro hseq
     obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih (GRunS.Seq.append_iff.mp hseq).1
     obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hd'
+    obtain ⟨hH, hL⟩ := hx.incOne hc hp ho
     have hkeep : ∀ q ∈ S, s'.g.V.heap q = s.g.V.heap q := fun q hq => by
       rw [hH]; simp [LeanHeap.setRc, (hS q hq).2]
     refine ⟨hW', hd'', fun y => ?_, ?_, ?_, hN, fun q hq => ⟨?_, (hS q hq).2⟩⟩
     · rw [tempEvSkips_append, tempEvSkips_singleton, hL, List.count_append, List.count_append]
       have := hT y
-      have : (tempEvEntry a (.inc (decide (incSkipped o.1.rc 1 = 1)))).count y ≤
-          (tempEntry a o.1.rc true).count y := by
-        by_cases e : incSkipped o.1.rc 1 = 1 <;> simp [tempEvEntry, tempEntry, e]
+      have := tempEvEntry_ofInc_count_le a o.1.rc y
       omega
     · rw [hs.nil_mine]; simp only [hc, hp, single_self]; omega
     · rw [edgesFrom_of_eq hkeep, List.map_append, tempExcess_append]
-      simp [tempExcess, TempEv.kind] at hE ⊢; omega
+      simp [tempExcess, TempEv.ofInc_kind] at hE ⊢; omega
     · exact hs.nil_keepHolder hd' (hS q hq).1 (hc q) (by rw [hp, single_ne (hS q hq).2]) (hkeep q hq)
   | @incCheck tr log S n s s' c p hr hs hx hrec ih =>
     intro hseq
@@ -889,9 +995,10 @@ theorem TempRunS.invW {tr : List RunStep} {log : List TempEv} {S : List Nat} {n 
     refine ⟨hW', hd'', tempEvSkips_count_le hT hcount, by rw [hmine]; exact hm, ?_, hN,
       fun q hq => ⟨(hk q (hS q hq).1).1, (hS q hq).2⟩⟩
     rw [edgesFrom_of_eq fun q hq => (hk q (hS q hq).1).2]; exact hE
-  | @store tr log S n k q s s' c p o' hr hs _ hqa hq0 hq1 hrc hc hp hk _ hoff _ hfr ih =>
+  | @store tr log S n k q s s' c p o' hr hs hal hqa hq0 hq1 hk _ hfr ih =>
     intro hseq
     obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih (GRunS.Seq.append_iff.mp hseq).1
+    obtain ⟨hrc, hc, hp, hoff, -⟩ := hal.adopt_new hq0 hq1
     obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hd'
     have h1 := hs.nil_consumed a
     rw [hc, hk] at h1
@@ -971,16 +1078,16 @@ theorem TempRunS.append {tr tr' : List RunStep} {l l' : List TempEv} {S₁ S₂ 
     TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ (tr ++ tr') (l ++ l') S₂ n₂ k₂ s₂ := by
   induction h₂ with
   | done => simpa using h₁
-  | incImm _ hs hx hc hp ho hH hL ih =>
-    simp only [← List.append_assoc]; exact .incImm ih hs hx hc hp ho hH hL
+  | incImm _ hs hx hc hp ho ih =>
+    simp only [← List.append_assoc]; exact .incImm ih hs hx hc hp ho
   | incCheck _ hs hx hrec ih => simp only [← List.append_assoc]; exact .incCheck ih hs hx hrec
   | incLand _ hs hl hc hp ih => simp only [← List.append_assoc]; exact .incLand ih hs hl hc hp
   | incStale _ hs hl hc hp ih => simp only [← List.append_assoc]; exact .incStale ih hs hl hc hp
   | dec _ hs hc hp ho hH hL ih => simp only [← List.append_assoc]; exact .dec ih hs hc hp ho hH hL
   | own _ hs hca hfr ih => simp only [← List.append_assoc]; exact .own ih hs hca hfr
   | env _ hs ih => simp only [← List.append_assoc]; exact .env ih hs
-  | store _ hs h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 ih =>
-    simp only [← List.append_assoc]; exact .store ih hs h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12
+  | store _ hs h1 h2 h3 h4 h5 h6 h7 ih =>
+    simp only [← List.append_assoc]; exact .store ih hs h1 h2 h3 h4 h5 h6 h7
   | retire _ hs h1 h2 h3 h4 h5 h6 ih =>
     simp only [← List.append_assoc]; exact .retire ih hs h1 h2 h3 h4 h5 h6
   | dropStored _ hs h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 ih =>
@@ -1098,12 +1205,14 @@ theorem SkipsOrdered.of_dropsSkip {a : Nat} {log : List TempEv} (h : DropsSkip a
   · obtain ⟨x, -, rfl⟩ := List.mem_map.mp he
     cases x with
     | inc b => cases b <;> simp [TempEv.toLog, incSkipped_sticky, incSkipped_sticky_succ]
+    | noop => simp [TempEv.toLog, incSkipped_sticky_succ]
     | dec rc => simp [TempEv.toLog] at hb
   · obtain ⟨l₁, l₂, rfl, rfl, rfl⟩ := List.map_eq_append_iff.mp eq
     rw [tempLogSkips_toLog] at hs
     obtain ⟨x, hx, rfl⟩ := List.mem_map.mp he
     cases x with
     | inc b => simp [TempEv.toLog] at hb
+    | noop => simp [TempEv.toLog] at hb
     | dec rc => exact h l₁ l₂ rfl hs rc hx
 
 /-- At a state of the discipline whose ledger has a skipped increment of
@@ -1152,8 +1261,9 @@ theorem TempRunS.history {tr : List RunStep} {log : List TempEv} {S : List Nat} 
       InFlight.skippedInc a ∈ tempEvSkips a log → s'.g.MtBand a := fun hk hB hs => hk (hB hs)
   induction h with
   | done => intro _; exact ⟨DropsSkip.nil a, fun h => by cases h⟩
-  | @incImm tr log S n s s' c p o hr hs _ _ _ ho hH _ ih =>
+  | @incImm tr log S n s s' c p o hr hs hx hc hp ho ih =>
     intro hseq
+    obtain ⟨hH, -⟩ := hx.incOne hc hp ho
     have hseq₁ := (GRunS.Seq.append_iff.mp hseq).1
     obtain ⟨hD, hB⟩ := ih hseq₁
     have hd' := (hr.inv hseq₁ hd hS₀).1
@@ -1162,10 +1272,8 @@ theorem TempRunS.history {tr : List RunStep} {log : List TempEv} {S : List Nat} 
     rcases hm with hm | hm
     · exact hs.nil_mtBand hd' hQ (hB hm)
     · -- the increment skipped: the count frozen, kept by the increment
-      have hsk : incSkipped o.1.rc 1 = 1 := by
-        by_cases e : incSkipped o.1.rc 1 = 1
-        · exact e
-        · simp [tempEvSkips, tempEvEntry, e] at hm
+      have hsk : incSkipped o.1.rc 1 = 1 :=
+        incSkipped_of_mem_ofInc (by simpa [tempEvSkips] using hm)
       by_cases h0 : o.1.rc ≤ 0
       · obtain ⟨h1, h2⟩ := rcKind_frozen_iff.mp (incSkipped_frozen_of_nonpos h0 (by omega))
         have hneg : o.1.rc < 0 := by
@@ -1225,7 +1333,7 @@ theorem TempRunS.history {tr : List RunStep} {log : List TempEv} {S : List Nat} 
     obtain ⟨hD, hB⟩ := ih hseq₁
     obtain ⟨cw, hs⟩ := hs
     exact ⟨hD, keep (hs.nil_mtBand (hr.inv hseq₁ hd hS₀).1 hQ) hB⟩
-  | @store tr log S n k q s s' c p o' hr hs _ _ _ _ _ _ _ _ _ _ _ _ ih =>
+  | @store tr log S n k q s s' c p o' hr hs _ _ _ _ _ _ _ ih =>
     intro hseq
     have hseq₁ := (GRunS.Seq.append_iff.mp hseq).1
     obtain ⟨hD, hB⟩ := ih hseq₁

@@ -3421,20 +3421,28 @@ and its exit are on main.
     increments a shared count, and milestone 5 is not complete until
     OP3-LIFT carries them to the split runs.
   - A big-number call's temporaries over the split steps (OPSPLIT 3,
-    part 3; trusted definitions `TempEv`, `TempEv.kind`, `tempEvEntry`,
-    `tempEvSkips` and `TempRunS` in `LeanObjectModel/TempRunS.lean`):
+    part 3; trusted definitions `TempEv`, `TempEv.kind`, `TempEv.ofInc`,
+    `tempEvEntry`, `tempEvSkips` and `TempRunS` in
+    `LeanObjectModel/TempRunS.lean`):
     `TempRun`'s labelled run with the call's own steps `OwnStepS` at
     `cw = ⊥` (a big-number call's primitives run no object-array writer,
     object.cpp:1427-1516) and the other threads' `OtherStepTAny`,
     sequenced by `GRunS.Seq` from no writer of the call's. A retain is
-    logged by its effect (`TempEv.inc b`: written or skipped), not by a
-    count: its test may read an older count than its add lands on. So a
+    logged by its effect (`TempEv.inc b`: written or skipped; `noop`: an
+    untracked count, persistent or overflow-stuck, left as it is), not by
+    a count: its test may read an older count than its add lands on. So a
     retain is a whole primitive (`incImm`), a passed test then its
     landing (`incCheck`, `incLand`, paired through the open-retain index
-    `k`), or a stale skip (`incStale`). Proved, at `Q₀ = Q` and
+    `k`, from a closed start), or a stale skip (`incStale`). A whole
+    retain's and a store's effects are derived from the primitive and the
+    allocator (`EnvPrimX.incOne`, `AllocStep.adopt_new`), not restated.
+    Only the call's retains are split; its own drops stay whole (OP3-5,
+    below). Proved, at `Q₀ = Q` and
     `P = ⊥`: `TempRunS.inv`, `.bigTempLive` (through the adapter
     `TempEv.toLog`), `.boundary`, `.append`, `.history` and
-    `.boundary_sign`, the residue's sign with no premise on the history.
+    `.boundary_sign`, the residue's sign with no premise on the history,
+    in the model where the call's own drops are atomic and only its
+    retains are split (the split drop is OP3-5's).
     After a skip the count stays multi-threaded above
     `LEAN_RC_STUCK_ST`: `Rely` for the legacy forms, and for a landing
     the passes' guard (`CheckedLand.stuck_lt`). The skip stays in the
@@ -3450,18 +3458,24 @@ and its exit are on main.
     "only proofs, tests and non-trusted lemmas"; OP3-3 adds the trusted
     `TempEv` and `TempRunS` (docs/TRUST.md), beside the merged `TempRun`,
     which is unchanged, and widens no merged relation. TRUST row 80 no
-    longer says each logged count is the one "the check found": in the
-    whole-primitive model it is the state's count at the step. Tests:
+    longer says each logged count is the one "the check found": it says
+    each entry is attributable to the call's step, and that only in the
+    whole-primitive model is the logged count the one the step found
+    (over the split steps the adapter's count is representative). Tests:
     `tests/LeanObjectModelTests/TempRunS.lean`:
     - a split retain at `LEAN_RC_STICKY + 1`;
     - the landing at a count frozen since its test, which no `TempRun`
       has;
-    - a stale skip at a released count, and its empty residue after a
-      drop in the band;
-    - a fill parking a temporary, and any writer start, which are no
-      step of the call's;
-    - a landing whose pass would cross `LEAN_RC_STUCK_ST`, which has no
-      step. This is where the real-C stuck scenario is excluded.
+    - a stale skip at a released count;
+    - that skip then the call's drop in the band, sequenced from a state
+      of the discipline, its empty residue from `boundary_sign`;
+    - retains of a persistent and an overflow-stuck box, logged `noop`;
+    - a valid fill start of a temporary, an own step at the writer's
+      attribution and none at `cw = ⊥`, and any writer start at
+      `cw = ⊥`, which is no step of the call's;
+    - a landing whose pass would cross `LEAN_RC_STUCK_ST`, from a state
+      of the global invariant, which has no step. This is where the
+      real-C stuck scenario is excluded.
   - Another thread's drop split (OPSPLIT 1; trusted definitions
     `PendingOp.release`, `threadBound`, `PendingOp.releaser?`,
     `PendingOp.releases`, `GState.releasers`, `GState.pendRel`,
@@ -4709,10 +4723,20 @@ and its exit are on main.
   `mine`. No consumer uses `TempRun` or `TempRunS` outside big-number
   calls today.
 - OP3-5 also takes a split retain's exact reads: `TempRunS` logs a retain
-  by its effect, written or skipped, so it does not record which count
-  its test read. Recording the read value of each test, the counts' read
-  history, belongs to part 5's witness, alongside per-actor
+  by its effect, written, skipped or a `noop`, so it does not record which
+  count its test read. Recording the read value of each test, the counts'
+  read history, belongs to part 5's witness, alongside per-actor
   read-after-write coherence.
+- OP3-5 also takes the call's own drop split. `TempRunS` keeps the call's
+  drops whole (`dec`, `dropStored`: the count a drop finds is the one it
+  acts on). The runtime's `lean_dec_ref_cold` tests the never-freed band
+  (`lean_is_never_freed`) and then does its `fetch_add`
+  (object.cpp:469-476), so another thread's retain may move the count
+  between the two: a drop passing at `LEAN_RC_STICKY_DROP + 1` writes at
+  `LEAN_RC_STICKY_DROP`. `TempRunS.boundary_sign` covers only the model
+  where the call's own drops are atomic. Exit condition: `TempRunS`'s drop
+  split; sign theorem restated or extended for it. Milestone 5 is not
+  complete until OP3-5 closes it.
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
   (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a

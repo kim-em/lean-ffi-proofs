@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanObjectModel
 import LeanObjectModelTests.StaleInc
 import LeanObjectModelTests.CheckedLand
+import LeanObjectModelTests.OP3Writers
 
 /-!
 # Tests for `TempRunS` (OPSPLIT 3, part 3)
@@ -26,24 +27,40 @@ import LeanObjectModelTests.CheckedLand
   `LEAN_RC_STICKY_DROP` (`StaleInc.f₀`, `f₂`): an `incStale` step, one
   `skippedInc`, the one the ledger gains. `TempRun`'s log at the count
   found records none (`count_log_f`).
-- **Its residue** (`residue_f`): that skipped increment, then a drop in
-  the never-freed band, which skips: `i = d = 1`, the residue empty.
-- **No writer of the call's** (`start_rejected`, `fill_rejected`): an own
-  step attributing the call no writer (`cw = ⊥`) starts none, so a fill
-  parking a temporary, or any writer start parking a temporary or a
-  holder, is no `TempRunS` step.
+- **Its residue, from `boundary_sign`** (`run_fD`, `seq_fD`,
+  `residue_fD`): the box an argument the caller holds (`Q`, `hf`), the
+  stale skip, then the call's drop of that temporary at
+  `LEAN_RC_STICKY_DROP`, which skips (`TempRunS.dec`, a whole
+  `PrimX.decRefLive`), sequenced (`GRunS.Seq`) from a state of the
+  discipline (`discA`): `i = d = 1`, the residue empty, the invariant
+  the one on the ledger without the pair.
+- **Untracked counts** (`run_persistent`, `run_stuck`): a whole-primitive
+  retain of a persistent box (count 0) and of an overflow-stuck one
+  (`LEAN_RC_STUCK_ST`), which `lean_inc_ref_n` leaves as they are, are
+  `incImm` steps logged `noop`, recording nothing.
+- **No writer of the call's** (`start_rejected`, `fill_start_call`,
+  `fill_rejected`): a valid fill start of a temporary into an empty array
+  (`OP3Writers.own_startA`) is an own step attributing the call the
+  writer, and the same transition is no own step attributing it none
+  (`cw = ⊥`), so no `TempRunS` step; an own step at `cw = ⊥` starts no
+  writer at all.
 - **Where the stuck scenario is excluded** (`cross_rejected`,
   `cross_stuck`): a checked landing whose pass would take the count to
   `LEAN_RC_STUCK_ST` or below has no step: the pass's guard
   (`IncAdjust.pass`), whose faithfulness to the runtime is the headroom
-  premise (`IncAdjust.guard_of_headroom`).
+  premise (`IncAdjust.guard_of_headroom`). The fixture (`gX`) is a state
+  of the global invariant (`inv_gX`), the box frozen one above
+  `LEAN_RC_STUCK_ST` with its bytes and correction, and the call's record
+  in flight; the same state at `LEAN_RC_STICKY` lands (`run_e`).
 -/
 
 namespace LeanObjectModelTests.TempRunS
 
 open LeanObjectModel LeanObjectModelTests LeanObjectModelTests.GlobalInv
-open LeanObjectModelTests.GetSplit (Vw rdR countWord_Vw gx gx_extent)
-open LeanObjectModelTests.StaleInc (S SD pInc e₀ e₂ f₀ f₁ f₂ inv_e₀ inv_f₀ envSkip_prim skip_f)
+open LeanObjectModelTests.GetSplit (Vw rdR countWord_Vw apart_Vw setRc_Vw gx gx_extent lw)
+open LeanObjectModelTests.RelySteps (setRcBytes setRcBytes_at setRcBytes_writes)
+open LeanObjectModelTests.StaleInc (S SD pInc e₀ e₂ f₀ f₁ f₂ inv_e₀ inv_f₀ envSkip_prim skip_f held_inc LS
+  ledgerWF_LS)
 open LeanObjectModelTests.CheckedLand (u₀ u₂ land_u land_e)
 
 private abbrev A : AddrProfile := .aarch64_va48
@@ -135,12 +152,213 @@ theorem run_f_ledger :
 none. -/
 theorem count_log_f : tempEntry 0x40 (RelySteps.box SD).1.rc true = [] := by decide
 
-/-- **The residue after the stale skip and a drop in the band**: the drop
-skips too, `i = d = 1`, nothing left. -/
-theorem residue_f :
-    (tempEvSkips 0x40 [.inc true, .dec SD]).count (.skippedInc 0x40) = 1 ∧
-      (tempEvSkips 0x40 [.inc true, .dec SD]).count (.skippedDrop 0x40) = 1 := by
+/-! ## The residue, sequenced, from `boundary_sign` -/
+
+/-- The box, the argument the caller holds. -/
+abbrev Qa : Nat → Prop := (· = 0x40)
+
+/-- The caller's reference to the box. -/
+def hfa : Nat → Nat := heldOf [(0x40, 1)]
+
+/-- The call holding nothing of its own. -/
+def mz : Nat → Nat := fun _ => 0
+
+theorem accessA (g : GState) (m : Nat → Nat) : CallAccessible hfa (r g m) 0x40 :=
+  .root (.inl (by simp [hfa, heldOf]))
+
+theorem own_staleA {cw : Nat → Prop} [DecidablePred cw] :
+    OwnStepS A [] Qa Qa 0 cw hfa (fun _ => 0) pInc (r f₀ mz) (r f₂ pInc) :=
+  .staleSkip stale_f rfl rfl (accessA f₀ mz) (funext fun q => by simp [r, mz]) rfl rfl
+    (GState.callIdle_nil rfl)
+
+/-- After the call's drop of its temporary at `LEAN_RC_STICKY_DROP`: the
+count as it was, one `skippedDrop` recorded. -/
+def fD : GState :=
+  ⟨Vw SD gx, setRcBytes f₂.rd SD, heldOf [(0x40, 1)], f₂.L ++ [.skippedDrop 0x40], [], [], [], [], [], []⟩
+
+theorem decD : DecRefLive 0x40 f₂.V f₂.rd (.ok (fD.V, fD.rd)) :=
+  ⟨RelySteps.box SD, SD, rfl, by decide, RelySteps.box SD, rfl, by
+      show Vw SD gx = { Vw SD gx with heap := (Vw SD gx).heap.setRc 0x40 SD }
+      rw [setRc_Vw],
+    setRcBytes_writes _ _, setRcBytes_at _ _⟩
+
+theorem inv_fD : fD.Inv :=
+  ⟨globalCount_of_check (l := lw SD gx) (hl := [(0x40, 1)]) (L := fD.L) (by decide), fun _ h => by cases h⟩
+
+theorem entry_SD : tempEntry 0x40 (RelySteps.box SD).1.rc false = [.skippedDrop 0x40] := by decide
+
+theorem prim_dropD : EnvPrimX A (single 0x40) (fun _ => 0) f₂ fD := by
+  have hp := PrimX.decRefLive (A := A) (s := f₂) (a := 0x40) (o := RelySteps.box SD)
+    (by show 1 ≤ heldOf [(0x40, 2)] 0x40; decide) rfl
+    (show decRef (RelySteps.box SD).1.rc = some SD by decide)
+    (countWord_Vw (rd := setRcBytes (rdR SD) (SD - 1)) SD gx gx_extent (by unfold RcRange; decide)) decD
+  have hL : (f₂.L ++ if (rawCount (RelySteps.box SD).1.rc).isSome ∧ SD = (RelySteps.box SD).1.rc then
+      [InFlight.skippedDrop 0x40] else []) = fD.L := by
+    rw [show (if (rawCount (RelySteps.box SD).1.rc).isSome ∧ SD = (RelySteps.box SD).1.rc then
+      [InFlight.skippedDrop 0x40] else []) = [InFlight.skippedDrop 0x40] by decide]
+    rfl
+  rw [hL] at hp
+  refine ⟨hp, ?_, rfl, inv_fD, rfl, rfl, rfl, rfl, rfl⟩
+  funext q
+  show heldOf [(0x40, 1)] q = heldOf [(0x40, 2)] q + 0 - single 0x40 q
+  by_cases h : q = 0x40
+  · subst h; decide
+  · simp [heldOf, List.lookup, single, h, beq_false_of_ne h]
+
+theorem own_dropA {cw : Nat → Prop} [DecidablePred cw] :
+    OwnStepS A [] Qa Qa 0 cw hfa (single 0x40) (fun _ => 0) (r f₂ pInc) (r fD mz) :=
+  .prim prim_dropD (fun _ _ _ _ _ => rfl) (fun q => Nat.le_of_eq (pInc_single q).symm)
+    (funext fun q => by show 0 = pInc q + 0 - single 0x40 q; rw [pInc_single]; omega)
+    (fun _ h => by
+      rcases h with h | h
+      · exact (h rfl).elim
+      · exact absurd h (Nat.lt_irrefl 0))
+    rfl rfl (GState.callIdle_nil rfl)
+
+/-- **The stale skip, then the call's drop of that temporary**, as a
+labelled run: a skip, then a drop at `LEAN_RC_STICKY_DROP`, which skips. -/
+theorem run_fD : TempRunS A [] Qa Qa (fun _ => False) 0 hfa 0x40 (r f₀ mz) [] 0 false
+    [⟨true, fun _ => 0, pInc, r f₂ pInc⟩, ⟨true, single 0x40, fun _ => 0, r fD mz⟩] [.inc true, .dec SD]
+    [] 0 false (r fD mz) :=
+  .dec (o := RelySteps.box SD) (.incStale .done own_staleA stale_f (fun _ => rfl) pInc_single) own_dropA
+    (fun _ => rfl) (fun _ => rfl) rfl ⟨SD, by decide, (setRc_Vw SD SD gx).symm⟩
+    (by rw [entry_SD]; rfl)
+
+/-- **Its sequencing witness**: no record of the call's and no writer in
+flight at either step. -/
+theorem seq_fD : GRunS.Seq A [] Qa Qa (fun _ => False) 0 hfa [] (r f₀ mz)
+    [⟨true, fun _ => 0, pInc, r f₂ pInc⟩, ⟨true, single 0x40, fun _ => 0, r fD mz⟩] :=
+  .own own_staleA (fun _ h => absurd h (by simp [r, f₀]))
+    (fun ⟨_, hw, _⟩ => by simp [r, f₀, GState.writers] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [r, f₀, GState.writers] at hw)
+    (.own own_dropA (fun _ h => absurd h (by simp [r, f₂]))
+      (fun ⟨_, hw, _⟩ => by simp [r, f₂, GState.writers] at hw)
+      (fun ⟨_, hw, _⟩ => by simp [r, f₂, GState.writers] at hw) (.done _ _))
+
+theorem leA (q : Nat) : (r f₀ mz).mine q + hfa q ≤ (r f₀ mz).g.held q := by
+  simp [r, mz, hfa, f₀]
+
+/-- The start, a state of the discipline: the box protected, multi-threaded
+at `LEAN_RC_STICKY_DROP`, retained through the caller's reference. -/
+theorem discA : Discipline Qa hfa (r f₀ mz) where
+  inv := inv_f₀
+  markHeld_le := RunState.markHeld_le_of_nil rfl leA
+  committed := RunState.committed_of_nil rfl leA
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := ledgerWF_LS f₀ SD (by decide) 0x40 (by decide) fun _ _ h => absurd h (by decide)
+  sharedClosed := GState.sharedClosed_of_ofList (lw SD gx)
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  retained a _ ha _ _ := by subst ha; exact .root (by decide)
+  owned a o ha ho h := by
+    subst ha
+    rw [show (r f₀ mz).g.V.heap 0x40 = some (RelySteps.box SD) from rfl] at ho
+    cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [r, f₀, LS])
+  pendingEdge := .of_nil (by simp [r, f₀]) fun _ _ => by simp [r, f₀]
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem tw_fD : TempWord ([TempEv.inc true, .dec SD].map TempEv.kind) := fun k => by
+  show 0 ≤ tempExcess ([true, false].take k) ∧ tempExcess ([true, false].take k) ≤ tempDepth
+  rcases k with _ | _ | _ | k <;> simp [tempExcess, tempDepth] <;> decide
+
+theorem skips_fD : tempEvSkips 0x40 [.inc true, .dec SD] = [.skippedInc 0x40, .skippedDrop 0x40] := by
   decide
+
+/-- **The residue after the stale skip and the drop, from
+`TempRunS.boundary_sign`**: the skips ordered, `i = d = 1`, the residue
+empty: the state's invariant is the one on the ledger without the pair. -/
+theorem residue_fD : SkipsOrdered 0x40 ([TempEv.inc true, .dec SD].map TempEv.toLog) ∧
+    ∃ L₀, fD.L.Perm (L₀ ++ [.skippedInc 0x40, .skippedDrop 0x40]) ∧
+      (fD.Inv ↔ GlobalInv fD.V fD.held L₀ fD.D) := by
+  obtain ⟨hSO, -, L₀, hP, hI⟩ := run_fD.boundary_sign seq_fD discA rfl tw_fD (by decide)
+  obtain ⟨hI, -⟩ := hI
+  rw [skips_fD] at hP hI
+  have hc : [InFlight.skippedInc 0x40, .skippedDrop 0x40].count (.skippedDrop 0x40) -
+      [InFlight.skippedInc 0x40, .skippedDrop 0x40].count (.skippedInc 0x40) = 0 := by decide
+  rw [hc, List.replicate_zero, List.append_nil] at hI
+  exact ⟨hSO, L₀, hP, hI⟩
+
+/-! ## Untracked counts: a `noop` -/
+
+/-- The box at an untracked count `rc`, the call holding one reference. -/
+def gN (rc : Int) : GState := ⟨Vw rc gx, rdR rc, heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩
+
+/-- After the call's whole-primitive retain: the count as it was. -/
+def gN' (rc : Int) : GState :=
+  ⟨Vw rc gx, setRcBytes (rdR rc) rc, heldOf [(0x40, 2)], List.replicate (incSkipped rc 1) (.skippedInc 0x40),
+    [], [], [], [], [], []⟩
+
+theorem incN (rc : Int) (h : incRefN rc 1 = rc) :
+    IncRefN 0x40 1 (gN rc).V (gN rc).rd (.ok ((gN' rc).V, (gN' rc).rd)) :=
+  ⟨RelySteps.box rc, rfl, by
+      show Vw rc gx = { Vw rc gx with heap := (Vw rc gx).heap.setRc 0x40 (incRefN rc 1) }
+      rw [h, setRc_Vw],
+    setRcBytes_writes _ _, by show BytesAt _ 0x40 (rcBytes (incRefN rc 1)); rw [h]; exact setRcBytes_at _ _⟩
+
+theorem primN (rc : Int) (h : incRefN rc 1 = rc) (hR : RcRange rc) (hz : ¬ (Layout.rcSticky < rc ∧ rc < 0))
+    (hinv : (gN' rc).Inv) : EnvPrimX A (fun _ => 0) pInc (gN rc) (gN' rc) :=
+  ⟨.incRefN (o := RelySteps.box rc) List.not_mem_nil rfl hR (countWord_Vw _ _ gx_extent hR)
+      (fun _ _ _ => apart_Vw _ _ gx_extent) (by decide) (.inr hz) (incN rc h),
+    funext held_inc, rfl, hinv, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem own_N (rc : Int) (h : incRefN rc 1 = rc) (hR : RcRange rc) (hz : ¬ (Layout.rcSticky < rc ∧ rc < 0))
+    (hinv : (gN' rc).Inv) :
+    OwnStepS A [] Q Q 0 (fun _ => False) hf (fun _ => 0) pInc (r (gN rc) m₀) (r (gN' rc) m₁) :=
+  .prim (primN rc h hR hz hinv) (fun _ _ h => h.elim) (fun _ => Nat.zero_le _)
+    (funext fun q => by simp [r, m₁])
+    (fun x hx => by
+      by_cases e : x = 0x40
+      · subst e; exact .inr (access _)
+      · rcases hx with hx | hx
+        · exact (hx rfl).elim
+        · simp [pInc, e] at hx)
+    rfl rfl (GState.callIdle_nil rfl)
+
+theorem run_N (rc : Int) (h : incRefN rc 1 = rc) (hR : RcRange rc) (hz : ¬ (Layout.rcSticky < rc ∧ rc < 0))
+    (hinv : (gN' rc).Inv) :
+    TempRunS A [] Q Q Q 0 hf 0x40 (r (gN rc) m₀) [] 0 false [⟨true, fun _ => 0, pInc, r (gN' rc) m₁⟩]
+      [TempEv.ofInc rc] [] 1 false (r (gN' rc) m₁) :=
+  .incImm (o := RelySteps.box rc) .done (own_N rc h hR hz hinv) (primN rc h hR hz hinv) (fun _ => rfl)
+    pInc_single rfl
+
+theorem inv_N0 : (gN' 0).Inv :=
+  ⟨globalCount_of_check (l := lw 0 gx) (hl := [(0x40, 2)]) (L := List.replicate (incSkipped 0 1) (.skippedInc 0x40))
+    (by decide), fun _ h => by cases h⟩
+
+theorem inv_NX : (gN' Layout.rcStuckSt).Inv :=
+  ⟨globalCount_of_check (l := lw Layout.rcStuckSt gx) (hl := [(0x40, 2)])
+    (L := List.replicate (incSkipped Layout.rcStuckSt 1) (.skippedInc 0x40)) (by decide), fun _ h => by cases h⟩
+
+/-- **A retain of a persistent box**: an `incImm` step logged `noop`. -/
+theorem run_persistent : TempRunS A [] Q Q Q 0 hf 0x40 (r (gN 0) m₀) [] 0 false
+    [⟨true, fun _ => 0, pInc, r (gN' 0) m₁⟩] [.noop] [] 1 false (r (gN' 0) m₁) := by
+  have := run_N 0 (by decide) (by unfold RcRange; decide) (by decide) inv_N0
+  rwa [show TempEv.ofInc 0 = .noop by decide] at this
+
+/-- **A retain of an overflow-stuck box** (`LEAN_RC_STUCK_ST`): an
+`incImm` step logged `noop`. -/
+theorem run_stuck : TempRunS A [] Q Q Q 0 hf 0x40 (r (gN Layout.rcStuckSt) m₀) [] 0 false
+    [⟨true, fun _ => 0, pInc, r (gN' Layout.rcStuckSt) m₁⟩] [.noop] [] 1 false
+    (r (gN' Layout.rcStuckSt) m₁) := by
+  have := run_N Layout.rcStuckSt (by decide) (by unfold RcRange; decide) (by decide) inv_NX
+  rwa [show TempEv.ofInc Layout.rcStuckSt = .noop by decide] at this
+
+/-- A `noop` records nothing, and the adapter accounts it as a write. -/
+theorem noop_skips : tempEvSkips 0x40 [.noop] = [] ∧ TempEv.noop.toLog = (TempEv.inc false).toLog :=
+  ⟨rfl, (TempEv.toLog_noop 0x40).2.2⟩
 
 /-! ## No writer of the call's -/
 
@@ -152,14 +370,27 @@ theorem start_rejected {Ψ : RetPolicy} {Q₀ Q' : Nat → Prop} {t : Nat} {hf' 
     (hn : w.dst ∉ s.g.writers.map (·.dst)) : ¬ OwnStepS A Ψ Q₀ Q' t (fun _ => False) hf' c p s s' :=
   fun h => hn (h.nil_noStart hinv w hw)
 
-/-- A fill of the box, a temporary, into `0x100`. -/
-def wT : EdgeWriter := ⟨0x100, .fill 0x40, 1, 0, []⟩
+section Fill
+open LeanObjectModelTests.OP3Writers (gAS gA0 hA0 rA WA0 lA own_startA)
 
-/-- **A fill parking a temporary is no step of the call's.** -/
-theorem fill_rejected {c p : Nat → Nat} (m m' : Nat → Nat) :
-    ¬ OwnStepS A [] Q Q 0 (fun _ => False) hf c p (r f₀ m) (r { f₀ with pend := [.writer wT] } m') :=
-  start_rejected (w := wT) inv_f₀ (by simp [r, GState.writers, PendingOp.writer?])
-    (by simp [r, f₀, GState.writers])
+/-- **A valid fill start of the box, a temporary, into an empty array**
+(`OP3Writers.own_startA`): an own step attributing the call the writer. -/
+theorem fill_start_call : OwnStepS A [] (fun _ => False) Q 1 (· = 0x100) (fun _ => 0) (fun _ => 0) (fun _ => 0)
+    ⟨gAS, hA0, fun _ => False, fun _ => False⟩ (rA gA0) :=
+  own_startA
+
+theorem inv_gAS : gAS.Inv :=
+  ⟨globalCount_of_check (l := lA 0) (hl := [(0x40, 1), (0x100, 1)]) (L := []) (by decide),
+    fun _ h => by cases h⟩
+
+/-- **The same fill start is no step of the call's at `cw = ⊥`.** -/
+theorem fill_rejected :
+    ¬ OwnStepS A [] (fun _ => False) Q 1 (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0)
+      ⟨gAS, hA0, fun _ => False, fun _ => False⟩ (rA gA0) :=
+  start_rejected (w := WA0) inv_gAS (by simp [rA, gA0, GState.writers, PendingOp.writer?])
+    (by simp [gAS, GState.writers])
+
+end Fill
 
 /-! ## Where the stuck scenario is excluded -/
 
@@ -172,8 +403,16 @@ theorem cross_rejected {t a n : Nat} {g g' : GState} {o : Obj} (ho : g.V.heap a 
   simp only at this
   omega
 
-/-- The box frozen one above `LEAN_RC_STUCK_ST`, the call's record of it in flight. -/
-def gX : GState := { e₀ with V := Vw (Layout.rcStuckSt + 1) gx }
+/-- The box frozen one above `LEAN_RC_STUCK_ST`, its bytes and correction
+with it (`e₀`'s shape), the call's record of it in flight. -/
+def gX : GState :=
+  ⟨Vw (Layout.rcStuckSt + 1) gx, rdR (Layout.rcStuckSt + 1), heldOf [(0x40, 1)], LS (Layout.rcStuckSt + 1),
+    [], [], [], [], [], [.staleCheck 0 0x40]⟩
+
+/-- It is a state of the global invariant. -/
+theorem inv_gX : gX.Inv :=
+  ⟨globalCount_of_check (l := lw (Layout.rcStuckSt + 1) gx) (hl := [(0x40, 1)]) (L := LS (Layout.rcStuckSt + 1))
+    (by decide), fun _ h => by cases h⟩
 
 /-- **No retain lands on it**: the real-C crossing to a stuck count is no
 step of the model. -/
