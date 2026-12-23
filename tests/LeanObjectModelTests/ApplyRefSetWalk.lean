@@ -41,9 +41,12 @@ Each witness ends in the application as one run of the caller's
 are model fixtures of the composition, not scheduling tests, and each
 `ExecI` is a hand-written transcript: that it is what compiled
 `Ref.set` code emits, its drop order included, is the separate
-projection obligation (`Closure.lean`, `CodeSpec`). The fixture's
-`Exec` is `False`, so `CodeSpec.LegalI`'s sequential clause holds
-vacuously; stating `Exec` with the exchange is REFST-SETTEST's.
+projection obligation (`Closure.lean`, `CodeSpec`). Each fixture's
+sequential execution is that execution (REFST-SETTEST): observed as one
+with its walking mark and its exchange (`ICallObs.SeqX`, `rSeqX`), the
+mark's whole-view result as `lean_mark_mt` returns alone
+(`MarkMtResult`, `markMtRetW`), so `CodeSpec.LegalI`'s sequential clause
+holds of it, not vacuously.
 -/
 
 namespace LeanObjectModelTests.ApplyRefSetWalk
@@ -289,13 +292,14 @@ def rEvents : List CallEvent := [.mark 0x80 [] Vm rdm, .refSwap .swap 0x100 t₁
 
 def rIo : ICallObs := ⟨rEvents, none⟩
 
-/-- **`fun g v => g.set v` among other threads, `v` unshared**: no
-sequential execution (REFST-SETTEST), the one execution among other
-threads `rIo`. -/
+/-- **`fun g v => g.set v` among other threads, `v` unshared**: the one
+execution `rIo` from the entry at `V₁` and `rd₁`, returning `box 0`,
+sequential (the walking mark as `lean_mark_mt` returns alone, the
+exchange the call's own, `ICallObs.SeqX`, `rSeqX`) and so among other
+threads. -/
 def refSetSpec : CodeSpec where
   Pre _ _ _ := True
-  Exec _ _ _ _ _ := False
-  ExecI xs V rd io out := xs = rxs ∧ V = V₁ ∧ rd = rd₁ ∧ io = rIo ∧ out = .ok (box 0, V₄, rd₄)
+  Exec xs V rd io out := xs = rxs ∧ V = V₁ ∧ rd = rd₁ ∧ io = rIo ∧ out = .ok (box 0, V₄, rd₄)
 
 /-- `v` is unshared: the mark is no fast path. -/
 theorem notFast (h : IsScalar 0x80 ∨ ∃ o, V₁.heap 0x80 = some o ∧ isUnshared o.1.rc = false) : False := by
@@ -365,11 +369,41 @@ theorem rRun {E : RuntimeEnv A} : IRun E (fun _ => False) (CallState.entry rxs V
         (.own (.drop (show 0 < ApplyRefSet.t₂.held 0x100 by decide) (ApplyRefSet.taskFree_of V₃_heap) dec100)
           (.nil _))))
 
+/-- **The walking mark's whole-view result** (`MarkMtResult`, what
+`CallEvent.SeqX` asks of a mark event): `v`, unshared with no field,
+the one object marked (`MarkSet`), its count word written to
+`markMtRc 1` (`MarkWrites`), as `lean_mark_mt` returns alone. -/
+theorem markMtRetW : MarkMtResult 0x80 V₁ rd₁ (.ret Vm rdm) := by
+  have hv : V₁.heap 0x80 = some (wO 1) := rfl
+  have hr : (wO 1).2.refs = [] := by decide
+  refine ⟨[0x80], ⟨by decide, fun c hc => ?_, fun _ _ _ => List.mem_singleton_self _,
+    fun c hc o ho b hb => ?_⟩, rfl, fun x hx => ?_, fun c hc o ho => ?_⟩
+  · obtain rfl := List.mem_singleton.mp hc
+    exact .root hv (by decide)
+  · obtain rfl := List.mem_singleton.mp hc
+    rw [hv] at ho; cases ho; rw [hr] at hb; cases hb
+  · exact writeBytes_writesOnly rd₁ 0x80 _ x (by
+      rw [rcBytes_length]; exact hx 0x80 (List.mem_singleton_self _))
+  · obtain rfl := List.mem_singleton.mp hc
+    rw [hv] at ho; cases ho; exact writeBytes_bytesAt _ _ _
+
+/-- **The execution is a sequential one, its exchange admitted**
+(`ICallObs.SeqX`): the walking mark returns as `lean_mark_mt` does alone
+(`markMtRetW`), then the exchange and the two drops, the call's own; no
+end. -/
+theorem rSeqX : rIo.SeqX (CallState.entry rxs V₁ rd₁) :=
+  ⟨⟨markMtRetW, trivial⟩, fun _ h => nomatch h⟩
+
+/-- **The code is legal among other threads** (`CodeSpec.LegalI`): its
+one execution is sequential with its mark and exchange (`rSeqX`), and
+ends as `ICallPost` asks, asking for no storage. -/
 theorem rLegal (E : RuntimeEnv A) (xs : List Nat) (V : AllocView) (rd : ByteReader) :
     refSetSpec.LegalI E xs V rd := by
-  refine ⟨fun _ _ h => h.elim, fun io out hx => ?_⟩
-  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hx
-  exact ⟨⟨by decide, rfl, t₃, rRun, rfl, rfl, ApplyRefSet.t₃_held, rfl, rfl⟩, by decide⟩
+  refine ⟨fun io out hx => ⟨hx, ?_⟩, fun io out hx => ?_⟩
+  · obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hx
+    exact rSeqX
+  · obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hx
+    exact ⟨⟨by decide, rfl, t₃, rRun, rfl, rfl, ApplyRefSet.t₃_held, rfl, rfl⟩, by decide⟩
 
 /-! ### What the lift asks of it -/
 
@@ -742,13 +776,14 @@ def rEvents : List CallEvent := [.mark 0x80 [] Vm rdm, .refSwap .swap 0x100 t₁
 
 def rIo : ICallObs := ⟨rEvents, none⟩
 
-/-- **`fun g v => g.set v` on the private `g`, `v` unshared**: no
-sequential execution (REFST-SETTEST), the one execution among other
-threads `rIo`. -/
+/-- **`fun g v => g.set v` on the private `g`, `v` unshared**: the one
+execution `rIo` from the entry at `V₁` and `rd₁`, returning `box 0`,
+sequential (the walking mark as `lean_mark_mt` returns alone, the
+exchange the call's own, `ICallObs.SeqX`, `rSeqX`) and so among other
+threads. -/
 def refSetSpec : CodeSpec where
   Pre _ _ _ := True
-  Exec _ _ _ _ _ := False
-  ExecI xs V rd io out := xs = rxs ∧ V = V₁ ∧ rd = rd₁ ∧ io = rIo ∧ out = .ok (box 0, V₄, rd₄)
+  Exec xs V rd io out := xs = rxs ∧ V = V₁ ∧ rd = rd₁ ∧ io = rIo ∧ out = .ok (box 0, V₄, rd₄)
 
 theorem notFast (h : IsScalar 0x80 ∨ ∃ o, V₁.heap 0x80 = some o ∧ isUnshared o.1.rc = false) : False := by
   rcases h with h | ⟨o, ho, hu⟩
@@ -839,11 +874,41 @@ theorem rRun {E : RuntimeEnv A} : IRun E (fun _ => False) (CallState.entry rxs V
         (.own (.drop (show 0 < ApplyRefSet.t₂.held 0x100 by decide) taskFree₃ dec100)
           (.nil _))))
 
+/-- **The walking mark's whole-view result** (`MarkMtResult`, what
+`CallEvent.SeqX` asks of a mark event): `v`, unshared with no field,
+the one object marked (`MarkSet`), its count word written to
+`markMtRc 1` (`MarkWrites`), as `lean_mark_mt` returns alone. -/
+theorem markMtRetW : MarkMtResult 0x80 V₁ rd₁ (.ret Vm rdm) := by
+  have hv : V₁.heap 0x80 = some (wO 1) := rfl
+  have hr : (wO 1).2.refs = [] := by decide
+  refine ⟨[0x80], ⟨by decide, fun c hc => ?_, fun _ _ _ => List.mem_singleton_self _,
+    fun c hc o ho b hb => ?_⟩, rfl, fun x hx => ?_, fun c hc o ho => ?_⟩
+  · obtain rfl := List.mem_singleton.mp hc
+    exact .root hv (by decide)
+  · obtain rfl := List.mem_singleton.mp hc
+    rw [hv] at ho; cases ho; rw [hr] at hb; cases hb
+  · exact writeBytes_writesOnly rd₁ 0x80 _ x (by
+      rw [rcBytes_length]; exact hx 0x80 (List.mem_singleton_self _))
+  · obtain rfl := List.mem_singleton.mp hc
+    rw [hv] at ho; cases ho; exact writeBytes_bytesAt _ _ _
+
+/-- **The execution is a sequential one, its exchange admitted**
+(`ICallObs.SeqX`): the walking mark returns as `lean_mark_mt` does alone
+(`markMtRetW`), then the exchange and the two drops, the call's own; no
+end. -/
+theorem rSeqX : rIo.SeqX (CallState.entry rxs V₁ rd₁) :=
+  ⟨⟨markMtRetW, trivial⟩, fun _ h => nomatch h⟩
+
+/-- **The code is legal among other threads** (`CodeSpec.LegalI`): its
+one execution is sequential with its mark and exchange (`rSeqX`), and
+ends as `ICallPost` asks, asking for no storage. -/
 theorem rLegal (E : RuntimeEnv A) (xs : List Nat) (V : AllocView) (rd : ByteReader) :
     refSetSpec.LegalI E xs V rd := by
-  refine ⟨fun _ _ h => h.elim, fun io out hx => ?_⟩
-  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hx
-  exact ⟨⟨by decide, rfl, t₃, rRun, rfl, rfl, ApplyRefSet.t₃_held, rfl, rfl⟩, by decide⟩
+  refine ⟨fun io out hx => ⟨hx, ?_⟩, fun io out hx => ?_⟩
+  · obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hx
+    exact rSeqX
+  · obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hx
+    exact ⟨⟨by decide, rfl, t₃, rRun, rfl, rfl, ApplyRefSet.t₃_held, rfl, rfl⟩, by decide⟩
 
 /-! ### What the lift asks of it -/
 

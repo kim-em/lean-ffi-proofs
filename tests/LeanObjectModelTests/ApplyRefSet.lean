@@ -32,7 +32,8 @@ What is shown:
 - **the code's execution among other threads is a run of the contract
   from its entry** (`rRun`: `IRun` of the four events from
   `CallState.entry`), so the interleaved side is not vacuous; it meets
-  `CodeSpec.LegalI` (`rLegal`) and, from every callee state of the
+  `CodeSpec.LegalI` (`rLegal`: it is also the code's sequential
+  execution, observed as one with its exchange, `rSeqX`) and, from every callee state of the
   discipline, laid out, with well-formed tokens, at the entry's view
   and bytes, holding exactly the
   arguments, with no token, no marking record, no operation in flight
@@ -66,21 +67,23 @@ hand-written transcript: that it is what compiled `Ref.set` code
 emits, its drop order included, is the separate projection obligation
 (`Closure.lean`, `CodeSpec`).
 
-The code's sequential executions are none (`refSetSpec.Exec` is
-`False`): a ref exchange is no sequential operation (`CallStep` has
-none) and no `obs.toI` carries one. Its `ExecI` is given directly, and
-`CodeSpec.LegalI`'s sequential clause holds vacuously. That clause
-admits a sequential observation with the call's own exchanges
-(`ICallObs.SeqX`, S2; a code whose `Exec` is one exchange is
-`MarkEvent.lean`'s `SwapSeq`); stating this code's `Exec` so, and
-`obs.toI` carrying an exchange, are queued as REFST-SETTEST (with
-REFST).
+The code's sequential execution is `rIo` (`refSetSpec.Exec`, its
+`ExecI` the default, the same): a sequential observation with the
+call's own exchanges (`ICallObs.SeqX`, REFST-SETTEST: the mark returning
+as `lean_mark_mt` does alone, the exchange, the drops; `rSeqX`), so
+`CodeSpec.LegalI`'s sequential clause holds of it, not vacuously. The
+code of the second witness is the same code: its sequential execution
+is the same (`refSetSpecE.Exec` is `refSetSpec.Exec`), and its
+executions among other threads are that one and the interleaving with
+the release (`refSetSpecE.ExecI`). The single-threaded `Ref.set`, the
+exchange an in-place store into an unshared ref
+(`RefSwapEffect.ownRefUpd`), is `RefST.lean`'s as a code and
+`ApplyRefSetST.lean`'s through `lean_apply_2`.
 
 The mark is the fast path only: `v` is shared, so `lean_mark_mt` returns
 at once and the segment is empty (`MarkSegment`'s first case). The
 walking case, a mark of an unshared `v` whose walk interleaves with the
-other threads' steps, is A3d-4W's: at the application level it stays
-untested until that lands.
+other threads' steps, is A3d-4W-b's (`ApplyRefSetWalk.lean`, PR #182).
 -/
 
 namespace LeanObjectModelTests.ApplyRefSet
@@ -334,14 +337,12 @@ def rEvents : List CallEvent := [.mark 0x80 [] V₁ rd₁, .refSwap .swap 0x100 
 
 def rIo : ICallObs := ⟨rEvents, none⟩
 
-/-- **`fun g v => g.set v` among other threads**: no sequential
-execution (a ref exchange is none: REFST-SETTEST), the one execution
-among other threads `rIo` from the entry at `V₁` and `rd₁`, returning
-`box 0`. -/
+/-- **`fun g v => g.set v`**: the one execution `rIo` from the entry at
+`V₁` and `rd₁`, returning `box 0`, sequential (its exchange the call's
+own, `ICallObs.SeqX`) and so among other threads (`ExecI`'s default). -/
 def refSetSpec : CodeSpec where
   Pre _ _ _ := True
-  Exec _ _ _ _ _ := False
-  ExecI xs V rd io out := xs = rxs ∧ V = V₁ ∧ rd = rd₁ ∧ io = rIo ∧ out = .ok (box 0, V₄, rd₄)
+  Exec xs V rd io out := xs = rxs ∧ V = V₁ ∧ rd = rd₁ ∧ io = rIo ∧ out = .ok (box 0, V₄, rd₄)
 
 theorem refs_g80 : (ObjBody.sealed .ref 16 [0x80]).refs = [0x80] := by decide
 
@@ -428,14 +429,32 @@ theorem rRun {E : RuntimeEnv A} : IRun E (fun _ => False) (CallState.entry rxs V
       (.own (.drop (show 0 < t₁.held 0x40 by decide) (taskFree_of V₂_heap) dec40)
         (.own (.drop (show 0 < t₂.held 0x100 by decide) (taskFree_of V₃_heap) dec100) (.nil _))))
 
+/-- `lean_mark_mt` of the shared `v`, alone: it marks nothing and
+returns the view and bytes it started at. -/
+theorem markMtRet : MarkMtResult 0x80 V₁ rd₁ (.ret V₁ rd₁) :=
+  ⟨[], ⟨List.nodup_nil, fun _ h => absurd h List.not_mem_nil, fun o ho hu => by
+      rw [show V₁.heap 0x80 = some (wO (-1)) from rfl] at ho
+      cases ho; exact absurd hu (by decide),
+    fun _ h => absurd h List.not_mem_nil⟩,
+    by rw [LeanHeap.markRc_nil], fun _ _ => rfl, fun _ h => absurd h List.not_mem_nil⟩
+
+/-- **The execution is a sequential one, its exchange admitted**
+(`ICallObs.SeqX`): the mark returns as `lean_mark_mt` does alone
+(`markMtRet`), then the exchange and the two drops, the call's own; no
+end. -/
+theorem rSeqX : rIo.SeqX (CallState.entry rxs V₁ rd₁) :=
+  ⟨⟨markMtRet, trivial⟩, fun _ h => nomatch h⟩
+
 /-- **The code is legal among other threads** (`CodeSpec.LegalI`): its
-one execution among other threads ends as `ICallPost` asks, asking for
-no storage; the sequential clause holds of no execution. -/
+one execution is sequential with its exchange (`rSeqX`), and ends as
+`ICallPost` asks, asking for no storage. -/
 theorem rLegal (E : RuntimeEnv A) (xs : List Nat) (V : AllocView) (rd : ByteReader) :
     refSetSpec.LegalI E xs V rd := by
-  refine ⟨fun _ _ h => h.elim, fun io out hx => ?_⟩
-  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hx
-  exact ⟨⟨by decide, rfl, t₃, rRun, rfl, rfl, t₃_held, rfl, rfl⟩, by decide⟩
+  refine ⟨fun io out hx => ⟨hx, ?_⟩, fun io out hx => ?_⟩
+  · obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hx
+    exact rSeqX
+  · obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hx
+    exact ⟨⟨by decide, rfl, t₃, rRun, rfl, rfl, t₃_held, rfl, rfl⟩, by decide⟩
 
 /-! ## What the lift asks of it -/
 
@@ -824,12 +843,13 @@ def rEventsE : List CallEvent :=
 def rIoE : ICallObs := ⟨rEventsE, none⟩
 
 /-- `fun g v => g.set v` with the other thread's release of `w` inside
-it: no sequential execution (REFST-SETTEST), the one execution among
-other threads `rIoE`. -/
+it: the same code, its sequential execution `refSetSpec`'s (`rIo`), its
+executions among other threads that one and `rIoE`. -/
 def refSetSpecE : CodeSpec where
   Pre _ _ _ := True
-  Exec _ _ _ _ _ := False
-  ExecI xs V rd io out := xs = rxs ∧ V = V₁ ∧ rd = rd₁ ∧ io = rIoE ∧ out = .ok (box 0, V₆, rd₆)
+  Exec := refSetSpec.Exec
+  ExecI xs V rd io out := refSetSpec.Exec xs V rd io out ∨
+    (xs = rxs ∧ V = V₁ ∧ rd = rd₁ ∧ io = rIoE ∧ out = .ok (box 0, V₆, rd₆))
 
 /-- **The execution with the other thread's release is a run of the
 contract from the entry**: the release an `env` event at `V₃`, the
@@ -841,11 +861,16 @@ theorem rRunE {E : RuntimeEnv A} :
       (.env (.own (.drop (show 0 < t₁.held 0x40 by decide) (taskFree_of V₃_heap) decw)
         (.own (.drop (show 0 < t₂e.held 0x100 by decide) taskFree₅ dec100e) (.nil _)))))
 
+/-- **The code is legal among other threads** (`CodeSpec.LegalI`): its
+sequential execution is `refSetSpec`'s (`rLegal`), one among other
+threads; each of these ends as `ICallPost` asks, asking for no storage. -/
 theorem rLegalE (E : RuntimeEnv A) (xs : List Nat) (V : AllocView) (rd : ByteReader) :
     refSetSpecE.LegalI E xs V rd := by
-  refine ⟨fun _ _ h => h.elim, fun io out hx => ?_⟩
-  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hx
-  exact ⟨⟨by decide, rfl, t₃e, rRunE, rfl, rfl, t₃_held, rfl, rfl⟩, by decide⟩
+  refine ⟨fun io out hx => ⟨.inl hx, ((rLegal E xs V rd).1 io out hx).2⟩, fun io out hx => ?_⟩
+  rcases hx with hx | hx
+  · exact (rLegal E xs V rd).2 io out hx
+  · obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hx
+    exact ⟨⟨by decide, rfl, t₃e, rRunE, rfl, rfl, t₃_held, rfl, rfl⟩, by decide⟩
 
 /-- **What the lift asks of the execution with the other thread's
 release** (`ILifts`, through `IRun.iLifts`), under `rLifts`' premises:
@@ -932,7 +957,7 @@ def rObsE : ApplyObsI ApplyPhaseLog :=
   .exact ⟨[], rlog, (V₁, rd₁)⟩ ⟨0x5000, 2, []⟩ [] rIoE (box 0) (V₆, rd₆) []
 
 theorem rExecIE : refSetSpecE.ExecI ([] ++ rxs) V₁ rd₁ rIoE (.ok (box 0, V₆, rd₆)) :=
-  show rxs = rxs ∧ V₁ = V₁ ∧ rd₁ = rd₁ ∧ rIoE = rIoE ∧ _ = _ from ⟨rfl, rfl, rfl, rfl, rfl⟩
+  .inr ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **`lean_apply_2(f, g, v)` with the other thread's release of `w`
 inside the code**: `box 0` returned, `g` holding `v`, `w` freed. -/
@@ -942,10 +967,13 @@ theorem rApplySE (E : RuntimeEnv A) :
     ⟨[.dec 0x180], (V₁, rd₁), rProg, rfl, by simp [rlog], .cons decf (.nil _), fun _ _ _ h => by cases h⟩
     ⟨refSetSpecE, rfl, trivial, rExecIE⟩
 
-/-- The continuation: `g` holds `v`, at `-1`, and `w` is freed (not
-the solo witness's end, where `w` stays live at `-1`). -/
-def rPE : Nat → RunState → Prop := fun _ u =>
-  u.g.V.heap 0x100 = some (gO (-1) 0x80) ∧ u.g.V.heap 0x40 = none
+/-- The continuation: `g` holds `v`, at `-1`. `ApplyDomS` asks it at the
+end of every execution among other threads (`ExecI`), and the code's
+sequential execution `rIo` is one of them (`CodeSpec.LegalI` asks
+`Exec ⊆ ExecI`), so the solo end `V₄`, where `w` stays live at `-1`, is
+reached through `ExecI` too: the continuation does not say `w` is freed.
+That is the end's view (`V₆`, by `rfl`, in `rApplySE_run`). -/
+def rPE : Nat → RunState → Prop := fun _ u => u.g.V.heap 0x100 = some (gO (-1) 0x80)
 
 theorem rDomE (E : RuntimeEnv A) :
     ApplyDomS A [] tQ tQ thf rSpecsE E (fun _ es => es = []) rBi rPE 1 rs 0x180 rxs := by
@@ -969,12 +997,17 @@ theorem rDomE (E : RuntimeEnv A) :
   obtain ⟨L₂, -, rfl⟩ := hpost
   intro hd hl ht _ _ _ _ hmt _
   refine ⟨rLegalE E _ _ _, fun io g V₂ rd₂ hx => ?_⟩
-  obtain ⟨-, hV, hrd, rfl, -⟩ := hx
-  exact rLiftsE (E := E) (fun τ hτ es u hB htr => by
-      subst hB; cases htr
-      show τ.g.V.heap 0x100 = some (gO (-1) 0x80) ∧ τ.g.V.heap 0x40 = none
-      rw [hτ]; exact ⟨rfl, rfl⟩)
-    hΨ₁ hV hrd rfl hmt rfl rfl hd hl ht
+  rcases hx with ⟨-, hV, hrd, rfl, -⟩ | ⟨-, hV, hrd, rfl, -⟩
+  · exact rLifts (E := E) (fun τ hτ es u hB htr => by
+        subst hB; cases htr
+        show τ.g.V.heap 0x100 = some (gO (-1) 0x80)
+        rw [hτ]; rfl)
+      hΨ₁ hV hrd rfl hmt rfl rfl hd hl ht
+  · exact rLiftsE (E := E) (fun τ hτ es u hB htr => by
+        subst hB; cases htr
+        show τ.g.V.heap 0x100 = some (gO (-1) 0x80)
+        rw [hτ]; rfl)
+      hΨ₁ hV hrd rfl hmt rfl rfl hd hl ht
 
 /-- **The transcript realized**: no other threads' step at the
 boundaries or in the phase; inside the code the other thread's release
@@ -1036,6 +1069,6 @@ theorem rApplySE_run (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState)
   obtain ⟨c, p, u, hr, hV, hrd, hm, htk, hi, hP⟩ :=
     ApplyAuxI.nestRunS (Ψ := []) (fun _ h => h) (fun _ h _ => h.elim) (rApplySE E) rs rfl rfl (rDomE E)
       (rEnvE E) rdisc rlaid rtoks (GState.callIdle_nil rfl) rargs
-  exact ⟨c, p, u, hr, hV, hrd, hm, htk, hi, hP.1, hP.2⟩
+  exact ⟨c, p, u, hr, hV, hrd, hm, htk, hi, hP, by rw [hV]; rfl⟩
 
 end LeanObjectModelTests.ApplyRefSet

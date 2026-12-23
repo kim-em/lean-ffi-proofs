@@ -619,6 +619,65 @@ theorem SCallPost.readsLaid {G₀ : Nat → Prop} {P : CallPolicy} {args : List 
   · obtain ⟨h1, -, -⟩ := ht.reserved b hb
     exact ⟨h1, List.not_mem_nil, List.not_mem_nil⟩
 
+/-! ### Sequential calls with ref exchanges (REFST) -/
+
+/-- **An exchange keeps the layout and storage of what the call reads**:
+it replaces the ref by one of the same header and extent, written to
+bytes that encode it (`AllocView.LaidOff.replace`), keeps every block,
+and what the state after it reads, the state before it read
+(`CallGlobal.refSwap`). -/
+theorem CallState.ReadsLaid.refSwap {G₀ : Nat → Prop} {s t : CallState} {k : RefOp} {x : Nat}
+    (hl : s.ReadsLaid A R resv) (he : RefSwapEffect A G₀ k s x t) (hb : StepBack R s t) :
+    t.ReadsLaid A R resv := by
+  obtain ⟨⟨hdr, body⟩, size, v, v', rd', -, ho, hbd, -, -, -, hw, hW, rfl⟩ := he
+  simp only at hbd; subst hbd
+  refine hl.next (fun X _ hV => hV.replace ho rfl hw hW) hb.1 (fun c o' hn ho' _ => ?_)
+    (fun c o₀ o' _ hc ho' ht => ?_) hl.raw_packable hl.reserved
+  · simp only [LeanHeap.set] at ho'
+    split at ho'
+    · next e => subst e; rw [ho] at hn; cases hn
+    · rw [hn] at ho'; cases ho'
+  · simp only [LeanHeap.set] at ho'
+    split at ho'
+    · next e =>
+      subst e; rw [ho] at hc; cases hc; cases ho'
+      exact ⟨ht, fun hab => hab⟩
+    · rw [hc] at ho'; cases ho'
+      exact ⟨ht, fun h => h⟩
+
+/-- **A sequential run of events with ref exchanges keeps the layout and
+storage of what the call reads** (`IRun.readsLaid`), each event meeting
+its condition (`EventLedgerOK`), each exchange by
+`CallState.ReadsLaid.refSwap`. -/
+theorem IRun.readsLaidX {G₀ : Nat → Prop} {s t : CallState} {evs : List CallEvent}
+    (hr : IRun E G₀ s evs t) (hG₀ : ∀ g, G₀ g → R g) :
+    ∀ {Rs K : List InFlight}, CallEvent.SeqX s evs → EventLedgerOK G₀ L D s evs →
+      CallGlobal ext (L ++ Rs) D s K → UntrackedResets s.view.heap Rs →
+      s.ReadsLaid A R resv → t.ReadsLaid A R resv := by
+  induction hr with
+  | nil s => exact fun _ _ _ _ h => h
+  | own hs _ ih =>
+    intro Rs K hseq hok h hRs hl
+    obtain ⟨hok₁, hok₂⟩ := hok
+    obtain ⟨K₁, -, h₁, hb⟩ := hs.callGlobal hG₀ (hok₁.resets hRs) h
+    exact ih hseq hok₂ h₁ (hRs.mono hb.2) (hs.readsLaid hl h hb)
+  | env _ _ => exact fun h _ _ _ _ => h.elim
+  | mark _ _ _ _ _ _ ih =>
+    intro Rs K hseq hok h hRs hl
+    obtain ⟨hm, hseq'⟩ := hseq
+    obtain ⟨hq, hok₂⟩ := hok
+    obtain ⟨M, R₁, -, -, h₁, hU₁⟩ := h.markMt hm hq
+    rw [List.append_assoc] at h₁
+    exact ih hseq' hok₂ h₁ ((hRs.mono (StepBack.markMt (G := G₀) hm).2).append hU₁) (hl.markMt hm)
+  | refSwap hs _ ih =>
+    intro Rs K hseq hok h hRs hl
+    obtain ⟨hxD, hcl, hok₂⟩ := hok
+    obtain ⟨h₁, hb⟩ := h.refSwap hs hxD (fun e he => by
+      rcases List.mem_append.mp he with he | he
+      · exact (hcl e he).1
+      · rw [hRs.src he]; simp) hG₀
+    exact ih hseq hok₂ h₁ (hRs.mono hb.2) (hl.refSwap hs hb)
+
 end Run
 
 end LeanObjectModel

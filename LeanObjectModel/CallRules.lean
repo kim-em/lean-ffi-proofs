@@ -72,8 +72,11 @@ compiled code projects onto these operations, its allocator events
 included, and that the adapter's observation is that projection. A
 projected state agrees with the execution's on every object and byte
 outside the storage the call holds exclusively (objects it holds at
-count 1, and its raw blocks); inside it, the projection follows these
-conventions:
+count 1, and its raw blocks); an observation with ref exchanges has one
+exception of its own, the slot of a single-threaded full-slot put between
+its projected take and its store, on REFST-PUTFULL's domain
+(`RefOp.Words`). Inside the exclusive storage, the projection follows
+these conventions:
 - a call of a primitive helper (`lean_inc_ref_n`, `lean_dec_ref` and
   its `_known` form, the allocators, `lean_free_object`) is one step,
   recorded by its effect: the order of the frees inside one
@@ -457,7 +460,10 @@ def CallPost (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPolicy) (args : List
 Init/System/ST.lean, io.cpp:1557-1612 in v4.38.0-rc1): `lean_st_ref_swap`
 (`Ref.swap`; `Ref.set` is the swap with its result dropped), `lean_st_ref_take`
 (`Ref.take`) or `lean_st_ref_put` (`Ref.put`). The adapter takes it from the
-helper that ran; the exchange's words are the helper's (`RefOp.Words`). -/
+helper that ran, but for a single-threaded put into a full slot, which it
+projects as a `take` of the old word, the call's drop of it, and a `put`
+into the null slot (REFST-PUTFULL, `RefOp.Words`). The exchange's words are
+the helper's (`RefOp.Words`). -/
 inductive RefOp where
   | swap
   | take
@@ -587,9 +593,49 @@ slot's old word `v` and new word `v'` (io.cpp:1557-1612, v4.38.0-rc1):
 - a put fills a null slot (`Ref.put` follows a `Ref.take`, the protocol
   of `Ref.modify`, so no other thread's swap, take or put, and no get
   window, intervenes). A put into a full slot is outside the protocol and
-  not this effect: the atomic put asserts the old word null (unchecked in
-  a release build, which leaks the displaced word), and the
-  single-threaded put decrements it before its store (REFST-PUTFULL).
+  not this effect. On the atomic path, `v = 0` is the put's **empty-slot
+  precondition** (REFST-PUTFULL-MT), the caller's: the runtime asserts it
+  (io.cpp:1576-1585, `lean_assert(old == nullptr)`; unchecked in a release
+  build, which would leak the displaced word). A call following the
+  `Ref.take`/`Ref.put` protocol meets it; `Ref.put` is `unsafe` and leaves
+  the protocol to its caller (Init/System/ST.lean), so a compiled call
+  outside the protocol, like a foreign one, must meet it too. The
+  single-threaded put decrements the old word before its store
+  (io.cpp:1587-1591); the adapter projects it as three events (REFST-PUTFULL):
+  a take of the old word (to null), the call's drop of it (`CallStep.drop`),
+  and a put into the null slot. An old word that is a scalar carries no
+  reference and its decrement does nothing, so that case is the take and
+  the put, with no drop. The projected null is not a physical write: the
+  slot still holds the old word until the store. The projection is the
+  adapter's, not the get window's stale-slot protocol, and it is exact on
+  its domain: the receiver single-threaded; for an old word that is an
+  object (a scalar one has no drop), the drop not freeing the receiver
+  (the deletion's freed objects `F`, `r ∉ F`), the drop non-reentrant
+  (`DropPre`'s domain, whose deletion runs no finalizer), and the old word
+  reaching no task at a tracked count (`TaskFree`, which `CallStep.drop`
+  asks: a put whose old word reaches such a task, even one its decrement
+  leaves alive, is outside the projection). The clause `r ∉ F` excludes no
+  defined execution: a drop that freed the receiver would leave
+  `lean_st_ref_put` storing into freed storage. Proved sufficient
+  conditions for it: the receiver reachable, in the projected heap, from a
+  reference counted outside the heap besides the dropped one, the dropped
+  one counted too (`Deletion.keeps_reach`, `Deletion.reslot_held`, under
+  `RCSoundMT`: a receiver with its own counted reference, or borrowed
+  through a counted chain of parents' fields); they are not necessary (a
+  parent kept only by its own edge, `PutCycleST.selfEdge`). On the domain
+  nothing reads the slot until the store: the path is single-threaded, a
+  drop runs no mark, and the drop's deletion (no finalizer, task or
+  promise handling on this domain), even through a cycle from the old
+  word back to the receiver, reads only the bodies of the objects it
+  frees, so the deletion on the execution's heap, whose slot still holds
+  the old word, is the projected one with the slot put back
+  (`Deletion.reslot`, proved of the heaps, not the bytes). The slot,
+  between the take and the store, is then the one further exception, for
+  an observation with ref exchanges (`ICallObs`; a `CallPost` run records
+  none), to the byte agreement outside the storage the call holds
+  exclusively (`CallPost`), the receiver not being the call's
+  exclusively; that agreement is the adapter's trusted convention, which
+  the lemma does not prove.
 The words are checked locally, at the slot: a slot is null after a take,
 or while another thread's `lean_st_ref_get` holds its word out (its
 window); a put into such a slot meets these words, and it is the lift
@@ -656,11 +702,14 @@ the adapter may leave it out.
 
 On the single-threaded path, a null old word is an abort for a swap, set
 or take (`lean_internal_panic`), so it is not this effect. A put into a
-full slot, on either path, is not this effect (`RefOp.Words`): the
-single-threaded put decrements the old word before its store
-(io.cpp:1587-1591), an order no exchange followed by a drop models (its
-lift is REFST-PUTFULL's), and the atomic put asserts the old word null.
-Both are outside the `Ref.take`/`Ref.put` protocol.
+full slot, on either path, is not this effect (`RefOp.Words`); both are
+outside the `Ref.take`/`Ref.put` protocol. The single-threaded put
+decrements the old word before its store (io.cpp:1587-1591), an order no
+exchange followed by a drop models: the adapter projects it as a take of
+the old word, the call's drop of it and a put into the null slot, on the
+domain `RefOp.Words` states (REFST-PUTFULL). On the atomic path an empty
+slot is the put's precondition (`RefOp.Words`, REFST-PUTFULL-MT), which the
+runtime asserts.
 
 No ref exchange is a sequential operation (`CallStep`), so an
 observation of operations alone (`obs.toI`, all `own` events) has no
@@ -831,8 +880,8 @@ def CallEvent.after : CallState → List CallEvent → CallState
   | s, e :: evs => CallEvent.after (e.next s) evs
 
 /-- **The events of a sequential execution** (trusted, docs/TRUST.md),
-from `s`: no other thread's step (`env`) and no ref exchange (`refSwap`,
-queued as REFST), and each of the call's marks the sequential
+from `s`: no other thread's step (`env`) and no ref exchange (`refSwap`;
+`CallEvent.SeqX` is the form with the call's own exchanges), and each of the call's marks the sequential
 `lean_mark_mt` (`MarkMtResult`'s return, the whole view and bytes: only
 the marked objects' counts written, everything else as at the mark's
 start), not merely `IRun.mark`'s, which leaves what the walk does not

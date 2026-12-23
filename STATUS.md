@@ -1958,7 +1958,33 @@ and its exit are on main.
     mark with a segment in it, `MarkSegmentP.markDom`); the allocator
     premise counts the marks' growth requests beside the grants
     (`AllocServesE`, `CallEvent.requests`) and ranges over prefixes
-    with the call's own ref exchanges (`CallEvent.SeqX`). The merged statements over
+    with the call's own ref exchanges (`CallEvent.SeqX`). REFST: a
+    sequential run with the call's own ref exchanges keeps the global
+    invariant (`IRun.callGlobalX`, each exchange's ledger condition the ref
+    off the deletion list with no entry from it, `EventLedgerOK`, and no
+    skip recorded, `EventSkips`), `CallReads` when each exchange keeps kept each
+    tracked target of a ledger entry discounting no edge
+    (`IRun.callGlobal_readsX`, `RefSwapKeepsKept`), objects at untracked
+    counts at untracked ones (`IRun.keepsUntrackedX`, `CallFresh`), the layout
+    (`IRun.readsLaidX`), and the frames when no exchanged ref is the
+    caller's (`IRun.seqSummaryX`, `IRun.globalFrameX`). Three of these
+    premises (`RefSwapKeepsKept` and the two frame exclusions) are each
+    refuted without it by a run meeting the others; the single-threaded
+    `Ref.set` as a code, a take then a put, and the full-slot put's
+    projection as a take, a drop and a put (REFST-PUTFULL) are lifted runs
+    (`tests/LeanObjectModelTests/RefST.lean`); on the domain's clause that
+    the drop not free the receiver (`r ∉ F`, which excludes no defined
+    execution: otherwise the store writes freed storage), the projected
+    drop's deletion reads no slot of it, so the deletion on the
+    execution's heap (the slot still holding the old word) is the
+    projected one with the slot put back, as heaps (`Deletion.reslot`,
+    `LeanObjectModel/PutFullSlot.lean`); a receiver reachable from a
+    counted reference besides the dropped one meets the clause
+    (`Deletion.keeps_reach`, `Deletion.reslot_held`), which is sufficient,
+    not necessary (`PutCycleST`: a cascade cycling back to the receiver, a
+    derived borrow, and a receiver kept by a parent's own edge). The sequential application
+    results over such runs (the `SCallPost` forms and the nesting) are
+    REFST-APPLY's. The merged statements over
     observations of operations keep their names under
     `CodeSpecs.OpsOnly` (`ApplyAux.toInterleaved`, the nest family) or
     the callee's `CodeSpec.OpsOnly` (`CodeCall.post`, `CodeCall.globalInv`),
@@ -2117,12 +2143,20 @@ and its exit are on main.
     word frees `w` through a `Deletion` (`decw`), and the lift (`rLiftsE`,
     for every other threads' step to that view), the lifted run
     (`rTraceE`) and the nested run (`rApplySE_run`, `g` holding `v`, `w`
-    freed) still hold. The code's sequential executions
-    are none (`Exec := False`): a ref exchange is no sequential operation
-    yet, so its `LegalI` sequential clause holds vacuously; that clause
-    admits the call's own exchanges (`ICallObs.SeqX`, S2,
-    `MarkEvent.lean`'s `SwapSeq`), and stating this code's `Exec` with
-    its exchange is REFST-SETTEST's (with REFST). The walking mark (an unshared `v`) at the
+    freed) still hold. The code's sequential execution is the first
+    witness's (REFST-SETTEST): observed as one with its exchange
+    (`ICallObs.SeqX`, `rSeqX`), so `LegalI`'s sequential clause holds of
+    it, not vacuously; the second witness's code has the same sequential
+    execution, its executions among other threads that one and the
+    interleaving with the release (`refSetSpecE.ExecI`), its end's
+    continuation asked of `g` alone, `w` freed being the nested run's
+    end by its view. The single-threaded twin
+    (`tests/LeanObjectModelTests/ApplyRefSetST.lean`): `g` single-threaded
+    at count 2 (the call's and its caller's frame's), the exchange a
+    plain store with no mark, lifted as the callee's own in-place update
+    through `RefSwapDom`'s single-threaded branch, and the application's
+    domain, realization and nested run (`rApplyS_run`, `g` holding `v`
+    at count 1). The walking mark (an unshared `v`) at the
     application level is A3d-4W's. Its library part
     (A3d-4W-a, `LeanObjectModel/MarkSegFrame.lean`, theorems only): at
     an idle state of the discipline what the call reaches is neither
@@ -2566,7 +2600,9 @@ and its exit are on main.
     OWN-TAKEPUT + STREF-own: the exchange is labelled by its helper
     (`RefOp`: swap, set as a swap, take or put; `CallEvent.refSwap k x t`),
     its words the helper's (`RefOp.Words`: a put fills a null slot; a
-    full-slot put is REFST-PUTFULL's), on the path its count
+    single-threaded full-slot put is projected as a take, the call's drop
+    and a put, REFST-PUTFULL; on the atomic path an empty slot is the
+    put's precondition, REFST-PUTFULL-MT), on the path its count
     takes (`RefSwapPath`), and `RefSwapOK`, `SlotWriteGuard` and
     `InPlaceStep` take the atomic path at `rc ≤ 0`, a stuck
     single-threaded ref included. A put's no-window premise is the lift's

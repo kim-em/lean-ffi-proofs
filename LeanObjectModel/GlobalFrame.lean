@@ -901,6 +901,83 @@ theorem SCallPost.globalFrame_markFailed {G₀ : Nat → Prop} {P : CallPolicy} 
   have hlt := hrun.readsLaid hG₀ hseq hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl
   exact hf.trans (hlt.globalFrame_markFailed hm)
 
+/-! ### Sequential calls with ref exchanges (REFST) -/
+
+/-- **An exchange of a ref the caller does not keep keeps the caller's
+part**: it replaces only the ref, header, extent and block kept, writing
+only the ref's extent, which the kept objects and the reserved blocks
+avoid (`FrameByte.obj_apart`). An exchange of a kept ref changes a kept
+object's shape (`RefST.lean`). -/
+theorem RefSwapEffect.globalFrame {G₀ : Nat → Prop} {s t : CallState} {k : RefOp} {x : Nat}
+    (he : RefSwapEffect A G₀ k s x t) (hl : s.ReadsLaid A R resv)
+    (hnp : ¬ GlobalProtected ext L s.view.heap x) :
+    GlobalFrame ext L resv s.view s.bytes t.view t.bytes := by
+  obtain ⟨X, hX⟩ := hl.laidOff
+  have hres : ∀ b ∈ resv, b ∈ s.view.pending := fun b hb => (hl.reserved b hb).1
+  obtain ⟨o, size, v, v', rd', -, ho, -, -, -, -, hw, -, rfl⟩ := he
+  have hne : ∀ c, GlobalProtected ext L s.view.heap c → c ≠ x := fun c hc e => hnp (e ▸ hc)
+  refine ⟨fun c hc => ?_, fun y hy => hw y (hy.obj_apart hX hres ho hnp), fun c n _ hn => hn,
+    fun c o₂ hc ho₂ ht => ?_⟩
+  · simp [SameShape, LeanHeap.set, hne c hc]
+  · simp only [LeanHeap.set, hne c hc, ite_false] at ho₂
+    exact ⟨o₂, ho₂, ht⟩
+
+/-- **Every state of a sequential run of events with ref exchanges keeps
+the caller's part as it was at the run's start** (`IRun.globalFrame`),
+when no ref it exchanges is one the caller keeps at the start
+(`GlobalProtected`; the kept objects keep their shapes, so the same ones
+are kept at each state): each exchange by `RefSwapEffect.globalFrame`. -/
+theorem IRun.globalFrameX {G₀ : Nat → Prop} {s t : CallState} {evs : List CallEvent}
+    (hr : IRun E G₀ s evs t) (hG₀ : ∀ g, G₀ g → R g) :
+    ∀ {Rs K : List InFlight}, CallEvent.SeqX s evs →
+      (∀ x ∈ CallEvent.refs evs, ¬ GlobalProtected ext L s.view.heap x) →
+      EventLedgerOK G₀ L D s evs →
+      CallGlobal ext (L ++ Rs) D s K → UntrackedResets s.view.heap Rs → s.ReadsLaid A R resv →
+      GlobalFrame ext L resv s.view s.bytes t.view t.bytes ∧
+        ∀ u ∈ CallEvent.states s evs, GlobalFrame ext L resv s.view s.bytes u.view u.bytes := by
+  induction hr with
+  | nil s => exact fun _ _ _ _ _ _ => ⟨GlobalFrame.refl _ _ _ _ _, fun _ h => nomatch h⟩
+  | own hs _ ih =>
+    intro Rs K hseq hX hok h hRs hl
+    obtain ⟨hok₁, hok₂⟩ := hok
+    have hf₁ := (hs.globalFrame (hok₁.resets hRs) h hl).congr (count_stale_resets hRs)
+    obtain ⟨K₁, -, h₁, hb⟩ := hs.callGlobal hG₀ (hok₁.resets hRs) h
+    obtain ⟨hf, hall⟩ := ih hseq (fun x hx hp => hX x hx ((GlobalProtected.of_shape hf₁.shape).mp hp))
+      hok₂ h₁ (hRs.mono hb.2) (hs.readsLaid hl h hb)
+    refine ⟨hf₁.trans hf, fun u hu => ?_⟩
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact hf₁
+    · exact hf₁.trans (hall u hu)
+  | env _ _ => exact fun h _ _ _ _ _ => h.elim
+  | mark _ _ _ _ _ _ ih =>
+    intro Rs K hseq hX hok h hRs hl
+    obtain ⟨hm, hseq'⟩ := hseq
+    obtain ⟨hq, hok₂⟩ := hok
+    have hf₁ : GlobalFrame ext L resv _ _ _ _ := hl.globalFrame_markMt hm
+    obtain ⟨M, R₁, -, -, h₁, hU₁⟩ := h.markMt hm hq
+    rw [List.append_assoc] at h₁
+    obtain ⟨hf, hall⟩ := ih hseq' (fun x hx hp => hX x hx ((GlobalProtected.of_shape hf₁.shape).mp hp))
+      hok₂ h₁ ((hRs.mono (StepBack.markMt (G := G₀) hm).2).append hU₁) (hl.markMt hm)
+    refine ⟨hf₁.trans hf, fun u hu => ?_⟩
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact hf₁
+    · exact hf₁.trans (hall u hu)
+  | refSwap hs _ ih =>
+    intro Rs K hseq hX hok h hRs hl
+    obtain ⟨hxD, hcl, hok₂⟩ := hok
+    have hf₁ := hs.globalFrame hl (hX _ List.mem_cons_self)
+    obtain ⟨h₁, hb⟩ := h.refSwap hs hxD (fun e he => by
+      rcases List.mem_append.mp he with he | he
+      · exact (hcl e he).1
+      · rw [hRs.src he]; simp) hG₀
+    obtain ⟨hf, hall⟩ := ih hseq
+      (fun x hx hp => hX x (List.mem_cons_of_mem _ hx) ((GlobalProtected.of_shape hf₁.shape).mp hp))
+      hok₂ h₁ (hRs.mono hb.2) (hl.refSwap hs hb)
+    refine ⟨hf₁.trans hf, fun u hu => ?_⟩
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact hf₁
+    · exact hf₁.trans (hall u hu)
+
 end Run
 
 /-! ## Application -/
