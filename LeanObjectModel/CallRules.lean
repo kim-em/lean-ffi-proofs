@@ -1032,6 +1032,35 @@ def SCallPost (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPolicy) (args : Lis
     (rd : ByteReader) (io : ICallObs) (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ICallPost E G P args V rd io out ∧ io.Seq (CallState.entry args V rd)
 
+/-- **The trusted effect contract of a sequential call that may exchange
+references** (trusted, docs/TRUST.md), on `args` from `V` and `rd`, for
+the observation `io` of its execution: the contract among other threads
+(`ICallPost`) of an observation of a sequential execution with its own
+ref exchanges (`ICallObs.SeqX`). `SCallPost` is its case with no
+exchange (`SCallPost.sCallPostX`); `CodeSpec.LegalI`'s sequential
+executions meet it (`CodeSpec.LegalI.legalX`). What an exchange keeps of
+the caller's part is not this contract's but its frame theorems': the
+caller's part off the exchanged refs (`SCallPostX.summary`,
+`SCallPostX.globalFrame`), or the part reached without passing an
+exchanged ref's slot (`SCallPostX.summary_cut`,
+`SCallPostX.globalFrame_cut`). -/
+def SCallPostX (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPolicy) (args : List Nat) (V : AllocView)
+    (rd : ByteReader) (io : ICallObs) (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
+  ICallPost E G P args V rd io out ∧ io.SeqX (CallState.entry args V rd)
+
+/-- A sequential call's contract is the one with exchanges. -/
+theorem SCallPost.sCallPostX {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (h : SCallPost E G P args V rd io out) : SCallPostX E G P args V rd io out :=
+  ⟨h.1, h.2.seqX⟩
+
+/-- **`SCallPost` is `SCallPostX` with no exchange.** -/
+theorem SCallPostX.sCallPost {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (h : SCallPostX E G P args V rd io out) (hno : ∀ k x t, CallEvent.refSwap k x t ∉ io.events) :
+    SCallPost E G P args V rd io out :=
+  ⟨h.1, ICallObs.seq_iff_seqX.mpr ⟨h.2, hno⟩⟩
+
 /-- A run's last state is where its events lead. -/
 theorem IRun.after {E : RuntimeEnv A} {G : Nat → Prop} {s u : CallState} {evs : List CallEvent}
     (h : IRun E G s evs u) : CallEvent.after s evs = u := by

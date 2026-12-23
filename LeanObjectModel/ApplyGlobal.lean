@@ -762,6 +762,52 @@ theorem CodeSpecs.LegalLaid.legal {E : RuntimeEnv A} {S : CodeSpecs} (h : CodeSp
       (CallState.ReadsLaid.of_laid hE.wf.laid hE.storage (fun _ h => by cases h) fun _ h => by cases h)
       hpre
 
+/-- **Every code spec of `S` is legal at every entry whose bytes lay out
+what it reads, its exchanges admitted** (trusted, docs/TRUST.md):
+`CodeSpecs.LegalLaid` with `CodeSpec.LegalX` for `CodeSpec.Legal`, at the
+same entries. `CodeSpecs.LegalLaid` gives it
+(`CodeSpecs.LegalLaid.legalLaidX`), and it gives `CodeSpecs.LegalX`
+(`CodeSpecs.LegalLaidX.legalX`). -/
+def CodeSpecs.LegalLaidX (E : RuntimeEnv A) (S : CodeSpecs) : Prop :=
+  ∀ fn spec, S fn = some spec → ∀ args V rd, (∀ w ∈ args, w < addrSpace) →
+    (∀ c, (CallState.entry args V rd).Reads spec.globals c → V.heap.Live c) →
+    (∀ c o, V.heap c = some o → o.1.rc = 1 → argRefs args c ≤ 1) →
+    (CallState.entry args V rd).ReadsLaid A spec.globals [] → spec.Pre args V rd →
+      spec.LegalX E args V rd
+
+/-- A table legal at the layout is legal there with exchanges admitted. -/
+theorem CodeSpecs.LegalLaid.legalLaidX {E : RuntimeEnv A} {S : CodeSpecs}
+    (h : CodeSpecs.LegalLaid E S) : CodeSpecs.LegalLaidX E S :=
+  fun fn spec hs args V rd hw hl hu hW hpre => (h fn spec hs args V rd hw hl hu hW hpre).legalX
+
+/-- Legal at the layout with exchanges, legal at the sequential entry
+with exchanges (`CodeSpecs.LegalLaid.legal`'s argument). -/
+theorem CodeSpecs.LegalLaidX.legalX {E : RuntimeEnv A} {S : CodeSpecs}
+    (h : CodeSpecs.LegalLaidX E S) : CodeSpecs.LegalX E S :=
+  fun fn spec hs _ args V rd hw hE hpre =>
+    h fn spec hs args V rd hw
+      (fun c hc => hc.live hE.wf.1.2.1
+        fun q hq => hq.elim (hE.held_live q) fun hg => hE.ext_live q (hE.globals q hg))
+      (fun c o ho h1 => by
+        obtain ⟨S, -, hb⟩ := hE.sound
+        have := hb c o 1 ho (by rw [h1]; rfl)
+        simp only [CallState.entry] at this
+        omega)
+      (CallState.ReadsLaid.of_laid hE.wf.laid hE.storage (fun _ h => by cases h) fun _ h => by cases h)
+      hpre
+
+/-- **A table legal at the layout with exchanges, whose codes are
+observed as operations alone, is legal at the layout** (`OpsOnly`
+observations exchange nothing). -/
+theorem CodeSpecs.LegalLaidX.legalLaid_of_opsOnly {E : RuntimeEnv A} {S : CodeSpecs}
+    (h : CodeSpecs.LegalLaidX E S) (hops : CodeSpecs.OpsOnly S) : CodeSpecs.LegalLaid E S :=
+  fun fn spec hs args V rd hw hl hu hW hpre io out hx =>
+    let ⟨hp, hb⟩ := h fn spec hs args V rd hw hl hu hW hpre io out hx
+    ⟨hp.sCallPost (by
+      obtain ⟨obs, rfl⟩ := hops fn spec hs args V rd io out hx
+      intro k x t hm
+      simp [CallObs.toI] at hm), hb⟩
+
 /-! ## The code's run -/
 
 section Code

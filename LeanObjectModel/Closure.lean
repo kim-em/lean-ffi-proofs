@@ -644,6 +644,27 @@ def CodeSpec.Legal (E : RuntimeEnv A) (spec : CodeSpec) (args : List Nat) (V : A
     SCallPost E spec.globals spec.policy args V rd io out ∧
       io.demand (CallState.entry args V rd) ≤ spec.bound args V.heap
 
+/-- **The code's sequential executions are legal, their own exchanges of
+a reference admitted** (trusted, docs/TRUST.md): each execution
+(`Exec`) is observed as a sequential run of the operation rules that may
+exchange references (`SCallPostX`, `ICallObs.SeqX`), its own allocation
+attempts asking for at most the spec's bound, as `Legal`'s do. `Legal`
+is its case with no exchange (`CodeSpec.Legal.legalX`), and
+`LegalI`'s sequential executions meet it (`CodeSpec.LegalI.legalX`).
+The frame a caller keeps across such a code is the one off the refs it
+exchanges, or the one reached without passing an exchanged slot (the
+`…X` and `…_cut` theorems), not `Legal`'s. -/
+def CodeSpec.LegalX (E : RuntimeEnv A) (spec : CodeSpec) (args : List Nat) (V : AllocView)
+    (rd : ByteReader) : Prop :=
+  ∀ io out, spec.Exec args V rd io out →
+    SCallPostX E spec.globals spec.policy args V rd io out ∧
+      io.demand (CallState.entry args V rd) ≤ spec.bound args V.heap
+
+/-- A legal code is legal with exchanges admitted. -/
+theorem CodeSpec.Legal.legalX {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView}
+    {rd : ByteReader} (h : spec.Legal E args V rd) : spec.LegalX E args V rd :=
+  fun io out hx => let ⟨h1, h2⟩ := h io out hx; ⟨h1.sCallPostX, h2⟩
+
 /-- **The code's executions among other threads are legal**: each
 sequential execution (`Exec`, what `lean_apply_n` and the contracts
 read through `Post`, observed as events with no other thread's) is one
@@ -720,6 +741,17 @@ theorem CodeSpec.LegalI.seq_old {E : RuntimeEnv A} {spec : CodeSpec} {args : Lis
       ICallPost E spec.globals spec.policy args V rd io out ∧
         io.demand (CallState.entry args V rd) ≤ spec.bound args V.heap :=
   ⟨fun io out hx => ⟨(h.1.1 io out hx).1, h.2 io out hx⟩, h.1.2⟩
+
+/-- **A code legal among other threads is legal sequentially with its
+exchanges** (`CodeSpec.LegalX`): each sequential execution is one among
+other threads (`LegalI`'s first clause), observed sequentially with its
+exchanges, whose contract and bound `LegalI`'s second clause gives. -/
+theorem CodeSpec.LegalI.legalX {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} (h : spec.LegalI E args V rd) : spec.LegalX E args V rd :=
+  fun io out hx =>
+    let ⟨hi, hs⟩ := h.1 io out hx
+    let ⟨hp, hb⟩ := h.2 io out hi
+    ⟨⟨hp, hs⟩, hb⟩
 
 /-- With the default executions among other threads, their outcomes are
 the sequential ones. -/

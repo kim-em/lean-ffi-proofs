@@ -54,6 +54,20 @@ def CodeSpecs.Legal (E : RuntimeEnv A) (S : CodeSpecs) : Prop :=
   ∀ fn spec, S fn = some spec → ∀ (F : CallFrame) args V rd, (∀ w ∈ args, w < addrSpace) →
     EntryOK A F spec.globals args V rd → spec.Pre args V rd → spec.Legal E args V rd
 
+/-- **Every code spec of `S` is legal with its exchanges admitted**
+(trusted, docs/TRUST.md), at every entry state in its domain, as
+`CodeSpecs.Legal` asks with `CodeSpec.LegalX` for `CodeSpec.Legal`: the
+closure-argument premise for codes that may exchange references.
+`CodeSpecs.Legal` gives it (`CodeSpecs.Legal.legalX`). -/
+def CodeSpecs.LegalX (E : RuntimeEnv A) (S : CodeSpecs) : Prop :=
+  ∀ fn spec, S fn = some spec → ∀ (F : CallFrame) args V rd, (∀ w ∈ args, w < addrSpace) →
+    EntryOK A F spec.globals args V rd → spec.Pre args V rd → spec.LegalX E args V rd
+
+/-- A legal table is legal with exchanges admitted. -/
+theorem CodeSpecs.Legal.legalX {E : RuntimeEnv A} {S : CodeSpecs} (h : CodeSpecs.Legal E S) :
+    CodeSpecs.LegalX E S :=
+  fun fn spec hs F args V rd hw hE hpre => (h fn spec hs F args V rd hw hE hpre).legalX
+
 /-- An environment whose fresh grants are packable: every positive-size
 block `E.Fresh` hands out (`CallStep.alloc`'s, which a call may publish)
 has a base the runtime's worklist can link (`Packable`). Its free-only
