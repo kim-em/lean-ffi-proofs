@@ -253,7 +253,7 @@ theorem CallStep.backed {E : RuntimeEnv A} {s t : CallState} (h : CallStep E G s
     intro c o ho h0
     by_cases e : c = p
     · subst e
-      simp only [AllocView.publish, if_pos rfl] at ho; cases ho
+      simp [AllocView.publish] at ho; subst ho
       exact AllocBacked.of_extent (by simp [AllocView.publish])
     · have ho' : s.view.heap c = some o := by simpa [AllocView.publish, e] using ho
       exact (hB c o ho' h0).mono_blocks fun n hn => by simp [AllocView.publish, hn]
@@ -261,7 +261,7 @@ theorem CallStep.backed {E : RuntimeEnv A} {s t : CallState} (h : CallStep E G s
     intro c o ho h0
     by_cases e : c = a
     · subst e
-      simp only [LeanHeap.set, if_pos rfl] at ho; cases ho
+      simp [LeanHeap.set] at ho; subst ho
       exact hbk
     · have ho' : s.view.heap c = some o := by simpa [LeanHeap.set, e] using ho
       exact hB c o ho' h0
