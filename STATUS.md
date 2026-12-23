@@ -4417,6 +4417,84 @@ and its exit are on main.
       which would tie a compiled call's execution to such a run, waits
       on `lean-verified-c-compiler` milestone 10 (*Waiting on*).
 
+- ASSUMED-BACKING (`LeanObjectModel/RelyBacked.lean`): the other threads'
+  step keeping allocator backing and the lift chain over a rely step.
+  `EnvStepP.assumed` admits a private, exclusive rewrite of an object to
+  another extent inside its recorded block (a count-1 string at capacity 8,
+  block `(x, 40)`, rewritten to capacity 1, `assumed_shrink_not_pb` in
+  `tests/LeanObjectModelTests/RelyBacked.lean`), after which it is not
+  `AllocBacked`; the runtime makes no such rewrite. Trusted:
+  `GState.BackingKept` (every survivor allocator-backed before is after),
+  `OtherStepPB`/`OtherStepB` (`OtherStepP` keeping it), `RelyStep`, and
+  `MarkSegmentR`, `MarkFailSegmentR`, `ILiftsR`, `IEnvStepsR`,
+  `ILiftTraceR`, `IRestartsR`, CallLiftI's chain with a rely step `R` for
+  `OtherStepP A Ψ Q P hf`, checked as copies by `scripts/check_copies.py`
+  (now with equation-defined copies, a rely parameter and a legacy file per
+  entry); the merged definitions are unchanged. Proved: `HeapBacked`
+  (every object at a nonzero count allocator-backed) is carried by every
+  `OtherStepPB` step (`OtherStepPB.heapBacked`: survivors by `backed` and
+  `EnvStepP.zero_keep`, new objects by `EnvStepP.fresh_backed`); the chain at
+  `R = OtherStepP` is the merged one (`iLiftsR_otherStepP` and its
+  siblings); the merged lift theorems hold at any `R` implying `OtherStepP`
+  (`IRun.iLiftsR`, `ILiftsR.fin`, `.trace`, `.traceIdle`, `.run`). The seed
+  `HeapBacked` is a client's premise at a run's entry, not derived: it
+  rests on a nonzero count being an allocation (`lean_set_st_header` on
+  allocator memory, lean.h:834, 881, 1003, 1049, 1260, 1581; `m_rc = 0` off
+  the heap, lean.h:844-857), and excludes views without an allocator
+  record (`AllocView.ofHeap` fixtures) and FFI code writing a counted header
+  on storage of its own (handed to lean-c-ffi-proofs, Kim ledger 56).
+  IRUN-BUILD-1 states its restarts over `OtherStepPB` and carries the seed.
+  *Unverified allocation paths* (v4.38.0-rc1, `src/` of the Lean
+  repository; read once, by a model, for this item; neither proved nor
+  reviewed against the model; ASSUMED-BACKING-C below closes them): no path
+  reallocates or grows a Lean object in place, every nonzero-count header
+  is written on allocator memory, and `m_capacity` is written only at an
+  allocation, on these paths outside `lean.h`'s inline functions:
+  - allocator primitives: `lean_alloc_object` (runtime/object.cpp:366,
+    `m_cs_sz = 0` at 372), `lean_alloc_memory` (object.cpp:354),
+    `lean_alloc_small_object_core` (runtime/mimalloc.cpp:39, `m_cs_sz` at
+    50), `lean_dealloc` (object.cpp:269);
+  - tasks and promises: `lean_set_task_header` (object.cpp:1229-1234,
+    `m_rc = -1`, `m_cs_sz = 0`), `alloc_task` (object.cpp:1236, 1247),
+    `lean_promise_new` (object.cpp:1377, 1389, 1394); refs:
+    `lean_st_mk_ref` (runtime/io.cpp:1507-1509);
+  - strings: `string_ensure_capacity` (object.cpp:1663-1672, a copy then
+    `lean_dealloc`), `lean_mk_string_unchecked` (object.cpp:1679) and its
+    callers (1687, 1703, 1716, 1720), `lean_string_to_utf8` (1736),
+    `lean_copy_string` (1768), `lean_string_push_cold` (1784),
+    `lean_string_append` (1795, in place `m_size`/`m_length` at
+    1810-1811), `lean_string_utf8_set` (2130, in place 2140-2141, else
+    2155);
+  - scalar arrays and arrays: `lean_copy_sarray` (object.cpp:2249),
+    `lean_sarray_ensure_capacity` (2273), `lean_byte_array_push` (2310),
+    `lean_float_array_push` (2390), `lean_byte_array_copy_slice` (2337,
+    `m_size` at 2348), the constructors at 2286, 2299, 2322, 2355, 2366,
+    2379, 2410, `lean_copy_expand_array` (2424-2438), `lean_array_push`
+    (2458), `initialize_object` (2572); `lean_mark_persistent` (602, `m_rc`
+    at 609) and `lean_mark_mt` (681, at 697) rewrite counts only;
+    `fix_args` (runtime/apply.cpp:19);
+  - deep copy: `lean_runtime_deep_copy` (runtime/io.cpp:1721-1836);
+  - max sharing: `visit_string` (runtime/sharecommon.cpp:204-211, header
+    and `m_capacity` rewritten after `lean_alloc_string` with the same
+    values), `visit_array`/`visit_sarray`/`visit_ctor` (188, 199, 233,
+    402, 417);
+  - compaction, every object at `m_rc = 0`: `object_compactor::alloc`
+    (runtime/compact.cpp:163-176), `copy_object` (256-261),
+    `insert_sarray` (268-275), `insert_string` (280-288), `insert_array`
+    (313-325), `save_max_sharing`'s rollback (192-196);
+  - read buffers: io.cpp:616, 623, 627, 908, 953; uv/system.cpp:382, 391;
+    uv/tcp.cpp:223; uv/udp.cpp:243; `fit_read_buffer` (uv/buffer.h:39, 45),
+    sizes set within an unchanged capacity;
+  - compiler-emitted static literals (`src/Lean/Compiler/LCNF/EmitC.lean`:342,
+    364, 373, 454), at `m_rc = 0`.
+  The byte size functions `lean_object_byte_size` and
+  `lean_object_data_byte_size` (object.cpp:221, 245) compute an array's,
+  scalar array's, string's and closure's size from its fields. A spawned
+  task's `m_cs_sz` is 0 after `lean_set_task_header` (object.cpp:1233), so
+  `lean_object_byte_size` reports 0 for it; it is freed by `mi_free`
+  without a size, and is not a sized object of `AllocBacked`'s extent
+  class.
+
 ## Available
 
 - The package (`lean_object_model`) builds with no dependencies, and CI
@@ -4433,6 +4511,20 @@ and its exit are on main.
 
 ## Open items
 
+- BACKED-APPLY (owner: REFST; triggered when a client first needs an
+  apply-level lift at `OtherStepPB`): the apply- and code-level trusted
+  definitions that inline `OtherStepP` or the lift chain, restated over a
+  rely step as ASSUMED-BACKING restates the chain: ApplyI's
+  `ApplyGapTraceP`, `ApplyGapTakeP`, `ApplyGapCloseP`, `ApplyCodePathP`,
+  `ApplyEnvStepsP`, `ApplyDomIP`; ApplyS's `ApplyPhaseEnvP`,
+  `ApplyPhaseDomP`, `ApplyEnvStepsSP`, `ApplyDomSP`; OwnApply's
+  `CodeRunsAtP`, `ILiftsAtP` (about 212 declaration lines before
+  docstrings).
+- ASSUMED-BACKING-C (owner: A3): the allocation paths ASSUMED-BACKING
+  lists as unverified (*In progress*, ASSUMED-BACKING), each checked
+  against `GState.BackingKept`'s and the seed's evidence by a contract of
+  the path or by a review independent of the one that listed them, and
+  marked verified-by-contract, verified-by-review, or open with a reason.
 - MARK-MEMBER-FACTOR is closed by #188's `GRun.markTodoOwned`.
   Factoring the membership premise into the state was rejected as a
   premise trade: a `DisciplineP` strengthening would weaken merged
