@@ -1867,18 +1867,24 @@ and its exit are on main.
     (`RefSwapEffect`: since OWN-TAKEPUT, a swap, set, take or put on
     either path; on the atomic path lifted as the call's own
     `OwnStepM.refx` step under `RefSwapOK`, `RefSwapEffect.ownStepPut`, a
-    put only with no get window open; the single-threaded path has no
-    lift yet, REFST; the
-    step's fields are `OwnRefx`, indexed by the ref, which
-    `ILiftTrace.refSwap` asks, so a lifted exchange of `x` is that
-    exchange, not another own step with the same transfers). The
+    put only with no get window open; on the single-threaded path, since
+    OWN-TAKEPUT e1, as the call's own in-place store into the ref, an
+    `OwnStepM.update` step (`OwnRefUpd`, `RefSwapEffect.ownRefUpd`) under
+    the store's authority and `UpdateKeeps`, the two clauses one
+    predicate split on the count, `RefSwapDom`; the
+    steps' fields are `OwnRefx` and `OwnRefUpd`, indexed by the ref, which
+    `ILiftTrace.refSwap` and `ILiftTrace.refSwapUpd` ask, so a lifted
+    exchange of `x` is that exchange, not another own step with the same
+    transfers). The
     generic lift (`IRun.iLifts`, A3d-2b) covers both: its idleness
     premise now holds when the run has any non-`env` event, and the run
     keeps it; `IRestarts` (trusted) restarts after a mark at every
     segment's end, and at a ref exchange asks only what `RefSwapEffect`
     does not give (the ref outside `Q₀`, a persistent ref being on the
-    atomic path too; `RefSwapOK` at `Q`; for a null slot, a put's, no get
-    window open on it) and the call's globals rooted,
+    atomic path too; `RefSwapDom` at `Q` and the receiver's authority:
+    on the atomic path `RefSwapOK` and, for a put, no get window open on
+    it, on the single-threaded path the store's authority and
+    `UpdateKeeps`) and the call's globals rooted,
     the rest of the exchange's domain derived; tests derive `ILifts` of
     the sticky reset's `[mark]`, of a `[refSwap]` (`SwapLift`) and of a
     fast-path mark followed by an own write (`CallLiftI.lean`,
@@ -1889,7 +1895,9 @@ and its exit are on main.
     event leaving its count unmarked no contract run, and one whose walk
     would mark a protected root no segment; `Ref.set` on a multi-threaded ref a
     `RefSwapEffect`, a single-threaded one's a `RefSwapEffect` on its own
-    path (`effectST`) that `ILifts` rejects; the call's own exchange
+    path (`effectST`), lifted when the caller's frame holds the ref
+    (`SwapLiftST`) and rejected by `ILifts` without the store's
+    authority; the call's own exchange
     of a ref its caller retains an own step, and the lift's domain
     rejecting one that cuts the caller's only path to a protected object.
     Tests (`tests/LeanObjectModelTests/MarkSpill.lean`): a constructor
@@ -1937,13 +1945,7 @@ and its exit are on main.
     the C++ allocator premise for a spilling walk's requests too
     (`NewServesE`, `ICallObs.FollowsNew`, SPILLSERVE) it returns
     (`CodeSpec.returns_served` and the apply family's `_served` forms;
-    `CodeSpec.not_markFailed`). Not yet covered: a lift of the
-    single-threaded path of a ref
-    exchange (OWN-TAKEPUT made it a contract exchange, `RefSwapPath`,
-    which the lift's `RefSwapOK` rejects: `rc ≤ 0`; queued as REFST; a
-    ref exchange, on either path, is a sequential event, `CallEvent.SeqX`,
-    which `CodeSpec.LegalI` asks, S2, while `CallEvent.Seq` and `SCallPost`
-    stay exchange-free); and the
+    `CodeSpec.not_markFailed`). Not yet covered: the
     application-level `Ref.set` (mark, exchange, drop of the old value),
     tested through `lean_apply_2` with the mark's fast path (A3d-4,
     `tests/LeanObjectModelTests/ApplyRefSet.lean`, below); the walking
