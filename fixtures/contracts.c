@@ -2601,8 +2601,28 @@ static void rcruns(void) {
    for the rest), BLK the size the allocator was asked for at the live
    block starting at it (`-` for none, from the block log), U
    mi_usable_size when mimalloc's heap holds it (`-` when not). */
+static int bk_readable(lean_object *o, size_t span);
+/* The bytes of an object's header struct, by its tag (its first 8
+   bytes read). */
+static size_t bk_hdr(lean_object *o) {
+    switch (lean_ptr_tag(o)) {
+    case LeanArray: return sizeof(lean_array_object);
+    case LeanScalarArray: return sizeof(lean_sarray_object);
+    case LeanString: return sizeof(lean_string_object);
+    case LeanClosure: return sizeof(lean_closure_object);
+    default: return sizeof(lean_object);
+    }
+}
+/* Whether the walk and the descriptions may read an object's header:
+   its first 8 bytes, then its header struct, inside a live block or the
+   region. */
+static int bk_hdr_ok(lean_object *o) {
+    return bk_readable(o, sizeof(lean_object)) && bk_readable(o, bk_hdr(o));
+}
 static void bk_desc(char *buf, size_t n, lean_object *o) {
     if (lean_is_scalar(o)) { snprintf(buf, n, "-"); return; }
+    /* unreadable: a description contractcheck rejects */
+    if (!bk_hdr_ok(o)) { snprintf(buf, n, "unreadable"); return; }
     unsigned t = lean_ptr_tag(o);
     char k = 'x';
     size_t e = 0, sz = 0, cap = 0;
@@ -2628,11 +2648,15 @@ static void bk_desc(char *buf, size_t n, lean_object *o) {
    rejected past its capacity: 0), else 0. */
 static size_t bk_span(lean_object *o, size_t *nf) {
     *nf = 0;
+    if (!bk_hdr_ok(o)) return 0;
     if (lean_is_ctor(o)) { *nf = lean_ctor_num_objs(o); return sizeof(lean_ctor_object) + 8 * *nf; }
     if (lean_is_array(o)) {
-        if (lean_array_size(o) > lean_array_capacity(o)) return 0;
-        *nf = lean_array_size(o);
-        return sizeof(lean_array_object) + 8 * *nf;
+        size_t sz = lean_array_size(o);
+        /* a size past the capacity, or past 2^20 elements, read nothing
+           (the span's product cannot overflow) */
+        if (sz > lean_array_capacity(o) || sz > ((size_t)1 << 20)) return 0;
+        *nf = sz;
+        return sizeof(lean_array_object) + 8 * sz;
     }
     return 0;
 }
@@ -2644,10 +2668,11 @@ static uintptr_t bk_rlo, bk_rhi;
    only when it is a live block (the block log) or inside the region,
    covering the fields read. kids[i] lists node i's children's indices
    (scalars skipped), nk[i] their number. */
-enum { BKR = 64, BKF = 8 };
+enum { BKR = 256, BKF = 64 };
 static lean_object *bk_seen[BKR];
 static int bk_nseen, bk_kids[BKR][BKF], bk_nk[BKR];
 static int bk_readable(lean_object *o, size_t span) {
+    if (lean_is_scalar(o)) return 0;
     uintptr_t a = (uintptr_t)o;
     size_t b = blk_size(o);
     if (b) return span <= b;
@@ -2770,6 +2795,14 @@ static void bk_end(lean_object *r, int borrowed) {
     }
     frees(bk_addr, 1 + bk_nop);
     printf("\n");
+    /* a borrowed operand gone: the later calls would read it, so stop
+       (the record above already fails the check) */
+    for (int i = 0; i < bk_nop; i++)
+        if (!bk_live(bk_addr[1 + i])) {
+            fflush(stdout);
+            fprintf(stderr, "contracts: bk: a borrowed operand was freed\n");
+            _exit(1);
+        }
     if (lean_is_scalar(r) || bk_live((uintptr_t)r)) lean_dec(r);
     if (live && bk_held) lean_dec(bk_a);
     if (live && borrowed) lean_dec(bk_a);
@@ -2783,12 +2816,14 @@ static void bk_end(lean_object *r, int borrowed) {
 #define BKO1(name, mkarg, rc, op, call) \
     do { bk_op[0] = (op); bk_nop = 1; BK(name, mkarg, rc, call); } while (0)
 
-/* `bkg NAME SRC RES FREES`: a call on a graph: SRC each source node's
-   descriptions before and after the call, D/D' (D' as `bk_after`), RES
-   each object reachable from the result (`bk_walk`) as D@ID>KIDS, ID nI
-   when it is source node I, r when it is in the compacted region, else
-   -, KIDS its children's indices in RES joined by + (- for none), FREES
-   as for del, the nodes the source's. */
+/* `bkg NAME SRC RES EXTRA FREES`: a call on a graph: SRC each source
+   node's descriptions before and after the call, D/D' (D' as
+   `bk_after`), RES each object reachable from the result (`bk_walk`) as
+   D@ID>KIDS, ID nI when it is source node I, r when it is in the
+   compacted region, else -, KIDS its children's indices in RES joined
+   by + (- for none), EXTRA the descriptions of the objects reachable
+   from the other object the call returns (the stateful max sharing's
+   state; - for none), FREES as for del, the nodes the source's. */
 enum { BKN = 8 };
 static lean_object *bkg_src[BKN];
 static uintptr_t bkg_addr[BKN];
@@ -2826,7 +2861,7 @@ static void bkg_begin(const char *name, lean_object *root, int refs) {
     nlog = 0; logging = 1;
 }
 /* Whether every source node is live, so that the fixture may drop it. */
-static int bkg_end(lean_object *r) {
+static int bkg_end2(lean_object *r, lean_object *extra) {
     logging = 0;
     int live = 1;
     char b[128];
@@ -2850,10 +2885,14 @@ static int bkg_end(lean_object *r) {
         if (bk_nk[i] == 0) printf("-");
         for (int j = 0; j < bk_nk[i]; j++) printf("%s%d", j ? "+" : "", bk_kids[i][j]);
     }
+    if (extra) bk_walk(extra); else bk_nseen = 0;
+    if (bk_nseen == 0) printf(" -");
+    for (int i = 0; i < bk_nseen; i++) { bk_desc(b, sizeof b, bk_seen[i]); printf("%s%s", i ? "," : " ", b); }
     frees(bkg_addr, bkg_n);
     printf("\n");
     return live;
 }
+static int bkg_end(lean_object *r) { return bkg_end2(r, NULL); }
 
 /* Not declared by lean.h: `Runtime.deepCopy` (io.cpp:1704), the
    compacted regions' `CompactedRegion.save`, `read` and `free`
@@ -2909,8 +2948,9 @@ static void bk_compact(int refs) {
     lean_object *f = lean_mk_string(fn), *deps = lean_mk_empty_array();
     lean_object *root = bkg_build();
     bkg_begin(refs ? "compact.held" : "compact", root, refs);
+    /* the free log kept on across the save and the read-back, so that a
+       source node freed by either is reported */
     lean_object *saved = lean_compacted_region_save(f, lean_box(0), root, deps, lean_box(0), 0);
-    logging = 0;
     if (!lean_io_result_is_ok(saved)) { unlink(fn); bk_ok(saved, "compacted_region_save"); }
     lean_object *rd = lean_compacted_region_read(f, deps);
     if (!lean_io_result_is_ok(rd)) { unlink(fn); bk_ok(rd, "compacted_region_read"); }
@@ -2918,7 +2958,6 @@ static void bk_compact(int refs) {
     lean_object *region = lean_ctor_get(pr, 1), *croot = lean_ctor_get(pr, 0);
     bk_rlo = (uintptr_t)croot - lean_ctor_get_usize(region, 4);
     bk_rhi = bk_rlo + lean_ctor_get_usize(region, 2);
-    logging = 1;
     int live = bkg_end(croot);
     bk_rlo = bk_rhi = 0;
     lean_inc(region);
@@ -2934,7 +2973,8 @@ static void bk_compact(int refs) {
 /* The stateful max sharing (`State.shareCommon`, sharecommon_fn, whose
    visit_string and visit_sarray allocate, sharecommon.cpp:188-211) at
    `Lean.ShareCommon.objectFactory`: it consumes its argument, so the
-   fixture keeps a reference (and one more, `refs`). */
+   fixture keeps a reference (and one more, `refs`); EXTRA the returned
+   state's objects. */
 static void bk_sharestate(int refs) {
     lean_object *tc = l_Lean_ShareCommon_objectFactory;
     lean_inc(tc);
@@ -2942,7 +2982,7 @@ static void bk_sharestate(int refs) {
     lean_object *root = bkg_build();
     bkg_begin(refs > 1 ? "sharestate.held" : "sharestate", root, refs);
     lean_object *p = lean_state_sharecommon(tc, st, root);
-    int live = bkg_end(lean_ctor_get(p, 0));
+    int live = bkg_end2(lean_ctor_get(p, 0), lean_ctor_get(p, 1));
     lean_dec(p);
     if (live) for (int i = 0; i < refs; i++) lean_dec(root);
 }
@@ -2976,16 +3016,22 @@ static void bk_fork(void) {
         lean_initialize_minimal();
         if (!lean_io_result_is_ok(initialize_Lean_Util_ShareCommon(1))) _exit(3);
         lean_io_mark_end_initialization();
-        lean_init_task_manager();
         bk_compact(0);
         bk_compact(1);
         bk_sharestate(1);
         bk_sharestate(2);
         /* a spawned task: lean_set_task_header's m_cs_sz = 0 over the
-           24-byte block alloc_task asks for (object.cpp:1238) */
-        lean_object *t = NULL;
-        BK("kspawn", NULL, 1,
-           (t = lean_task_spawn_core(lean_alloc_closure((void *)bk_taskfn, 1, 0), 0, false), lean_inc(t), t));
+           24-byte block alloc_task asks for (object.cpp:1238), on a
+           worker (a manager of two, not the synchronous fallback). The
+           free log stays off: the worker frees the task's closure and
+           implementation concurrently, and the record is of the
+           allocation alone (its FREES -, none logged); nothing writes
+           `logging` while the worker runs. */
+        lean_init_task_manager_using(2);
+        printf("bk kspawn - -");
+        lean_object *t = lean_task_spawn_core(lean_alloc_closure((void *)bk_taskfn, 1, 0), 0, false);
+        bk_print(t);
+        printf(" - - -\n");
         lean_task_get(t);
         lean_dec(t);
         fflush(stdout);

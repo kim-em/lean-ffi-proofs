@@ -1072,7 +1072,8 @@ mutate("bkkid", "bk fdata s.1.", 5, item(0, d(const("-"), 5)))
 mutate("bkop", "bk bslice.room s.1.", 6, item(0, side(1, d(plus8, 4, 5, 6))))
 mutate("bkzero", "bk rmk - ", 4, d(const("0"), 1))
 mutate("bkcase", "bk spush.room t.1.", 2, d(const("3"), 1))
-# the bkg records: a compacted object at a nonzero count, a deep-copy
+# the bkg records (fields: 2 SRC, 3 RES, 4 EXTRA, 5 FREES): a compacted
+# object at a nonzero count, a deep-copy
 # source's capacity changed, a copy off its block, a max sharing's array
 # with its children swapped, a deep copy returning a source node, a
 # compacted object outside the region, a copy at count 0, a source freed
@@ -1083,7 +1084,22 @@ mutate("bkgtopo", "bkg share ", 3, item(2, lambda x: x.replace(">1+3", ">3+1")))
 mutate("bkgid", "bkg deepcopy ", 3, item(1, lambda x: x.replace("@-", "@n1")))
 mutate("bkgregion", "bkg compact ", 3, item(0, lambda x: x.replace("@r", "@-")))
 mutate("bkgzero", "bkg deepcopy ", 3, item(0, d(const("0"), 1)))
-mutate("bkgfree", "bkg deepcopy ", 4, const("0.-"))
+mutate("bkgfree", "bkg deepcopy ", 5, const("0.-"))
+# an in-place result at count 0, a missing operand, missing reached
+# objects, a slice's exact growth doubled, a quick sharing's string
+# copied, a held root at count 1, a returned state object off its block
+mutate("bkcount", "bk spush.room t.1.", 3, d(const("0"), 1))
+mutate("bkopmissing", "bk bslice.room s.1.", 6, const("-"))
+mutate("bkkidmissing", "bk fdata s.1.", 5, const("-"))
+mutate("bkarm", "bk bslice.exact s.1.", 4, d(lambda x: "e", 4))
+mutate("bkgshareid", "bkg share ", 3, item(1, lambda x: x.replace("@n1", "@-")))
+mutate("bkgroot", "bkg deepcopy.held ", 2, item(0, lambda x: x.replace("c.2.", "c.1.")))
+def first_counted(p, ps=None):
+    xs = p.split(",")
+    k = next(j for j, x in enumerate(xs) if x.split(".")[1] != "0")
+    xs[k] = d(const("-"), 5)(xs[k])
+    return ",".join(xs)
+mutate("bkgstate", "bkg sharestate ", 4, first_counted)
 PY
 while IFS='|' read -r m want; do
   if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1); then
@@ -1114,6 +1130,13 @@ bkgid|bkg deepcopy: result object 1 is n1
 bkgregion|bkg compact: result object 0 is -
 bkgzero|bkg deepcopy: result object 0 at count 0
 bkgfree|bkg deepcopy: node 0 is freed
+bkcount|bk spush.room: the result at count 0
+bkopmissing|bk bslice.room: operands [], expected [s]
+bkkidmissing|bk fdata: reached objects [], expected [c, c]
+bkarm|bk bslice.exact: the result's size and capacity 7 14, expected 7 7
+bkgshareid|bkg share: result object 1 is -, expected n1
+bkgroot|bkg deepcopy.held: the root at count 1, expected 2
+bkgstate|bkg sharestate: returned state object
 MUT
 # A raw word in a surviving array argument equal to a node's checker
 # address must be reported, not taken for that node.

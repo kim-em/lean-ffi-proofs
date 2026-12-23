@@ -4680,8 +4680,12 @@ and its exit are on main.
       every live block with its requested size.
     - Each record is checked against what its path does (`bkExpect`,
       `bkgExpect`). That covers whether the result is the argument,
-      whether the argument is freed, the kinds of its result, and, for a
-      graph, its shape, its sharing and its objects' identities.
+      whether the argument is freed, the kinds of its result, its borrowed
+      operands and the objects it reaches, and the result's size and
+      capacity, which tell its arm (for example a slice's exact or
+      doubled growth). For a graph, they also cover the root's count at
+      entry, the result's shape and sharing, and each object's identity
+      (new, a reused source node, or in the region).
     - The checks: the argument is backed before the call. A surviving
       argument keeps its block, capacity and backing, and so does every
       borrowed operand. An argument that does not survive is freed once,
@@ -4689,7 +4693,7 @@ and its exit are on main.
       backed at a nonzero count, except a compacted region's objects,
       which are at 0 and in the region.
     - Coverage asks for every case at every count.
-    - Twenty-two mutations in `scripts/fixtures.sh` must each be reported
+    - Twenty-nine mutations in `scripts/fixtures.sh` must each be reported
       by their own diagnostic.
     - This is evidence only for the arms these calls drive.
   - Verified-by-review: an independent read-only Codex review, given only
@@ -4713,7 +4717,8 @@ and its exit are on main.
   - Tasks:
     - Contract: both `alloc_task` arms (object.cpp:1236, 1247) are at a
       block asked for with exactly the model task's 24 bytes. That holds
-      for a spawned task (`bk kspawn`), whose `m_cs_sz` is 0 after
+      for a spawned task (`bk kspawn`, run on a worker), whose `m_cs_sz`
+      is 0 after
       `lean_set_task_header` (1229-1234), and for a completed one
       (`bk kpure`).
   - Promises (`lean_promise_new`, object.cpp:1377, 1389, 1394): review.
@@ -4770,6 +4775,8 @@ and its exit are on main.
       - `lean_state_sharecommon` at `Lean.ShareCommon.objectFactory`
         (`bkg sharestate`): its `visit_string` and `visit_sarray` allocate
         (188-211), and so do its `visit_array` and `visit_ctor` (199, 233).
+        Every object reachable from the returned state is backed at a
+        nonzero count.
         That includes `visit_string`'s rewrite of the header and
         `m_capacity` (208-211): the result's string is at a block of its
         extent.

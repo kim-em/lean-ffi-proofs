@@ -1519,12 +1519,66 @@ def parseBkFree (s : String) : Option (Option Nat × Option Nat) :=
   | ["?", sz] => (parseFree s!"0.{sz}").map fun (_, z) => (none, z)
   | _ => (parseFree s).map fun (i, z) => (some i, z)
 
+/-- What a `bk` case does: its argument's kind (`-` for none), its
+result's kind, the kinds of its borrowed operands and of the objects
+reachable from its result, and the result's size and capacity (the
+`SZ` and `CAP` of its description) at its argument's count 1 and at
+counts 2 and -1. -/
+structure BkCase where
+  name : String
+  arg : String
+  res : String
+  ops : List String
+  kids : List String
+  sz : Nat
+  cap1 : Nat
+  cap2 : Nat
+
+/-- Every `bk` case, from the v4.38.0-rc1 source arms (object.cpp,
+lean.h; the fixture's inputs in contracts.c `backing`): a string of
+length 3 has size 4; `string_ensure_capacity` grows to `cap + sz +
+extra` (object.cpp:1668), a shared string's push or append copies to
+`2 * (sz + 5)` or `2 * new_sz` (`mk_capacity`, 1758, 1788, 1800);
+`lean_sarray_ensure_capacity` grows to `min_cap`, doubled unless exact
+(2278-2280); `lean_copy_expand_array` to `2 * (cap + 1)` when expanding
+(2428); `lean_array_push` on a shared array expands only when `cap <
+2 * sz + 1` (2466); an ensure-exclusive copy keeps the capacity; the
+conversions and constructors allocate exactly their size (a string's
+with its NUL); a spawned task's `m_cs_sz` is 0 (1233), a completed
+one's its 24-byte request (mimalloc.cpp:50); a partial application's
+closure has the arity and one more fixed argument. -/
+def bkCaseTable : List BkCase := [
+  ⟨"spush.room", "t", "t", [], [], 5, 8, 0x12⟩, ⟨"spush.full", "t", "t", [], [], 5, 0xd, 0x12⟩,
+  ⟨"spush.wide", "t", "t", [], [], 8, 8, 0x12⟩, ⟨"spushcold", "t", "t", [], [], 5, 0x11, 0x12⟩,
+  ⟨"sappend.room", "t", "t", ["t"], [], 7, 0x10, 0xe⟩, ⟨"sappend.full", "t", "t", ["t"], [], 7, 0xb, 0xe⟩,
+  ⟨"sset.ascii", "t", "t", [], [], 6, 8, 8⟩, ⟨"sset.wide", "t", "t", [], [], 7, 7, 7⟩,
+  ⟨"scopy", "t", "t", [], [], 4, 0x20, 0x20⟩, ⟨"scopynl", "t", "t", [], [], 4, 0x20, 0x20⟩,
+  ⟨"stoutf8", "t", "s", [], [], 3, 3, 3⟩, ⟨"sextract", "t", "t", [], [], 3, 3, 3⟩,
+  ⟨"sfromutf8", "s", "t", [], [], 4, 4, 4⟩,
+  ⟨"bcopy", "s", "s", [], [], 3, 0x20, 0x20⟩, ⟨"bcopynl", "s", "s", [], [], 3, 0x20, 0x20⟩,
+  ⟨"bpush.room", "s", "s", [], [], 4, 8, 8⟩, ⟨"bpush.full", "s", "s", [], [], 4, 8, 8⟩,
+  ⟨"fpush.room", "s", "s", [], [], 3, 4, 4⟩, ⟨"fpush.full", "s", "s", [], [], 3, 6, 6⟩,
+  ⟨"bslice.room", "s", "s", ["s"], [], 7, 0x10, 0x10⟩, ⟨"bslice.grow", "s", "s", ["s"], [], 7, 0xe, 0xe⟩,
+  ⟨"bslice.exact", "s", "s", ["s"], [], 7, 7, 7⟩, ⟨"bslice.off", "s", "s", ["s"], [], 3, 4, 4⟩,
+  ⟨"bshrink", "s", "s", [], [], 1, 8, 8⟩, ⟨"bdata", "s", "a", [], [], 3, 3, 3⟩,
+  ⟨"fdata", "s", "a", [], ["c", "c"], 2, 2, 2⟩, ⟨"bmk", "a", "s", [], [], 3, 3, 3⟩,
+  ⟨"fmk", "a", "s", [], [], 2, 2, 2⟩,
+  ⟨"acopy", "a", "a", [], [], 3, 4, 4⟩, ⟨"acopy.exp", "a", "a", [], [], 3, 0xa, 0xa⟩,
+  ⟨"acopynl.exp", "a", "a", [], [], 3, 0xa, 0xa⟩, ⟨"apush.room", "a", "a", [], [], 4, 8, 8⟩,
+  ⟨"apush.full", "a", "a", [], [], 4, 8, 8⟩, ⟨"apop", "a", "a", [], [], 2, 4, 4⟩,
+  ⟨"lapply", "l", "l", [], [], 3, 0, 0⟩,
+  ⟨"smk.unchecked", "-", "t", [], [], 4, 4, 4⟩, ⟨"smk", "-", "t", [], [], 7, 7, 7⟩,
+  ⟨"smk.bytes", "-", "t", [], [], 6, 6, 6⟩, ⟨"smk.list", "-", "t", [], [], 4, 4, 4⟩,
+  ⟨"smk.ascii", "-", "t", [], [], 4, 4, 4⟩, ⟨"bmk.unchecked", "-", "s", [], [], 3, 3, 3⟩,
+  ⟨"breplicate", "-", "s", [], [], 5, 5, 5⟩, ⟨"bmkempty", "-", "s", [], [], 0, 6, 6⟩,
+  ⟨"amk", "-", "a", [], [], 5, 5, 5⟩, ⟨"rmk", "-", "r", [], [], 0, 0, 0⟩,
+  ⟨"kpure", "-", "k", [], [], 0x18, 0, 0⟩, ⟨"kspawn", "-", "k", [], [], 0, 0, 0⟩]
+
 /-- What a `bk` record's path does at its argument's entry count (`none`
-for a name or count the fixture does not run): its result (`=` the
-argument, else the result's kind), whether the argument is freed, and
-its kind (`-` for a call without one). In place, at count 1, when its
-capacity suffices: the pushes and appends with room, the ASCII
-`utf8_set`, the slice into room, the shrink, the pop
+for a name or count the fixture does not run): its case, whether its
+result is its argument, and whether the argument is freed. In place, at
+count 1, when its capacity suffices: the pushes and appends with room,
+the ASCII `utf8_set`, the slice into room, the shrink, the pop
 (`string_ensure_capacity`, `lean_sarray_ensure_capacity`,
 `lean_array_push`'s exclusive arms); the slice from past the source's
 end returns its destination at every count (object.cpp:2341); the
@@ -1532,43 +1586,22 @@ extract borrows its argument. Every other call makes a new object,
 freeing an argument at count 1 or -1 (its last reference, which
 `lean_is_exclusive` does not take for -1) and leaving one at count 2
 (one reference the fixture's). -/
-def bkExpect (name : String) (rc : Int) : Option (String × Bool × String) :=
+def bkExpect (name : String) (rc : Int) : Option (BkCase × Bool × Bool) :=
   let inPlace := ["spush.room", "spush.wide", "sappend.room", "sset.ascii", "bpush.room",
     "fpush.room", "bslice.room", "bshrink", "apush.room", "apop"]
-  let arg : List (String × String × String) := [
-    ("spush.room", "t", "t"), ("spush.full", "t", "t"), ("spush.wide", "t", "t"),
-    ("spushcold", "t", "t"), ("sappend.room", "t", "t"), ("sappend.full", "t", "t"),
-    ("sset.ascii", "t", "t"), ("sset.wide", "t", "t"), ("scopy", "t", "t"), ("scopynl", "t", "t"),
-    ("stoutf8", "t", "s"), ("sextract", "t", "t"), ("sfromutf8", "s", "t"),
-    ("bcopy", "s", "s"), ("bcopynl", "s", "s"), ("bpush.room", "s", "s"), ("bpush.full", "s", "s"),
-    ("fpush.room", "s", "s"), ("fpush.full", "s", "s"), ("bslice.room", "s", "s"),
-    ("bslice.grow", "s", "s"), ("bslice.exact", "s", "s"), ("bslice.off", "s", "s"),
-    ("bshrink", "s", "s"), ("bdata", "s", "a"), ("fdata", "s", "a"), ("bmk", "a", "s"),
-    ("fmk", "a", "s"), ("acopy", "a", "a"), ("acopy.exp", "a", "a"), ("acopynl.exp", "a", "a"),
-    ("apush.room", "a", "a"), ("apush.full", "a", "a"), ("apop", "a", "a"), ("lapply", "l", "l")]
-  let noArg : List (String × String) := [("smk.unchecked", "t"), ("smk", "t"), ("smk.bytes", "t"),
-    ("smk.list", "t"), ("smk.ascii", "t"), ("bmk.unchecked", "s"), ("breplicate", "s"),
-    ("bmkempty", "s"), ("amk", "a"), ("rmk", "r"), ("kpure", "k"), ("kspawn", "k")]
-  match arg.find? (·.1 == name), noArg.find? (·.1 == name) with
-  | some (_, ak, rk), _ =>
-    if !(rc == 1 || rc == 2 || rc == -1) then none
-    else if name == "bslice.off" then some ("=", false, ak)
-    else if name == "sextract" then some (rk, false, ak)
-    else if rc == 1 && inPlace.contains name then some ("=", false, ak)
-    else some (rk, rc != 2, ak)
-  | none, some (_, rk) => if rc == 1 then some (rk, false, "-") else none
-  | none, none => none
+  match bkCaseTable.find? (·.name == name) with
+  | none => none
+  | some c =>
+    if c.arg == "-" then (if rc == 1 then some (c, false, false) else none)
+    else if !(rc == 1 || rc == 2 || rc == -1) then none
+    else if name == "bslice.off" then some (c, true, false)
+    else if name == "sextract" then some (c, false, false)
+    else if rc == 1 && inPlace.contains name then some (c, true, false)
+    else some (c, false, rc != 2)
 
 /-- Every `bk` case the fixture runs, as its name and entry count. -/
 def bkCases : List (String × Int) :=
-  let arg := ["spush.room", "spush.full", "spush.wide", "spushcold", "sappend.room", "sappend.full",
-    "sset.ascii", "sset.wide", "scopy", "scopynl", "stoutf8", "sextract", "sfromutf8", "bcopy",
-    "bcopynl", "bpush.room", "bpush.full", "fpush.room", "fpush.full", "bslice.room", "bslice.grow",
-    "bslice.exact", "bslice.off", "bshrink", "bdata", "fdata", "bmk", "fmk", "acopy", "acopy.exp",
-    "acopynl.exp", "apush.room", "apush.full", "apop", "lapply"]
-  let noArg := ["smk.unchecked", "smk", "smk.bytes", "smk.list", "smk.ascii", "bmk.unchecked",
-    "breplicate", "bmkempty", "amk", "rmk", "kpure", "kspawn"]
-  arg.flatMap (fun n => [(n, 1), (n, 2), (n, -1)]) ++ noArg.map (·, 1)
+  bkCaseTable.flatMap fun c => if c.arg == "-" then [(c.name, 1)] else [(c.name, 1), (c.name, 2), (c.name, -1)]
 
 /-- An object a call leaves that the fixture expects counted: at a
 nonzero count and allocator-backed. -/
@@ -1598,9 +1631,16 @@ def checkBk (name bef aft res kids ops frees : String) : Option String :=
     let rc := match arg with | some (d, _) => d.rc | none => 1
     match bkExpect name rc with
     | none => fail s!"no such case at count {rc}"
-    | some (wantRes, wantFreed, wantArg) =>
+    | some (c, wantSame, wantFreed) =>
+      let wantArg := c.arg
+      let wantRes := if wantSame then "=" else c.res
       let argKind := match arg with | some (d, _) => d.kind | none => "-"
       let resKind := match result with | some (r, _) => r.kind | none => "="
+      -- the object returned: the result, or the argument after the call
+      let returned : Option (BkDesc × Obj) := match result with
+        | some r => some r
+        | none => parseBkObj aft
+      let wantCap := if rc == 1 then c.cap1 else c.cap2
       -- the argument: backed at entry, then freed once at its extent or
       -- surviving with its backing kept
       let argBad : Option String := match arg with
@@ -1622,12 +1662,17 @@ def checkBk (name bef aft res kids ops frees : String) : Option String :=
         else match parseBkObj after with
           | none => some s!"operand {i + 1} after the call is {after}"
           | some (d', o') => (bkKept d o d' o').map (s!"operand {i + 1}'s " ++ ·)
-      let resBad : Option String := match result with
-        | some (r, ro) => bkCounted "the result" r ro
-        | none => none
+      let resBad : Option String := match returned with
+        | some (r, ro) =>
+          if r.sz != c.sz || r.cap != wantCap then
+            some s!"the result's size and capacity {r.sz} {r.cap}, expected {c.sz} {wantCap}"
+          else bkCounted "the result" r ro
+        | none => some "no result"
       let kidBad := (ks.zipIdx).findSome? fun ((k, ko), i) => bkCounted s!"reached object {i + 1}" k ko
       if argKind != wantArg then fail s!"an argument of kind {argKind}, expected {wantArg}"
       else if resKind != wantRes then fail s!"the result {resKind}, expected {wantRes}"
+      else if os.map (·.1.1.kind) != c.ops then fail s!"operands {os.map (·.1.1.kind)}, expected {c.ops}"
+      else if ks.map (·.1.kind) != c.kids then fail s!"reached objects {ks.map (·.1.kind)}, expected {c.kids}"
       else if fs.any fun (i, z) => (i.isNone && z.isSome) || (i.isSome && i != some 0 && !(i.any (· ≤ os.length))) then
         fail "a sized free of another block"
       else match argBad <|> opBad <|> resBad <|> kidBad with
@@ -1646,18 +1691,29 @@ def parseBkgRes (s : String) : Option ((BkDesc × Obj) × String × List Nat) :=
   | _ => none
 
 /-- The graph a `bkg` call leaves, by kind and children (`bk_walk`'s
-breadth-first order), and the identities its objects must have: a deep
-copy copies the source's shape, its sharing kept (the byte array once),
-every object new; a max sharing and a compaction merge the two equal
-strings, the compaction's objects all in its region. -/
-def bkgExpect (name : String) : Option (List (String × List Nat) × (String → Bool)) :=
+breadth-first order), the identity each of its objects has, and the
+root's count at entry: a deep copy copies the source's shape, its
+sharing kept (the byte array once), every object new; a max sharing and
+a compaction merge the two equal strings. The quick max sharing's
+`visit_terminal` reuses the source's first string and its byte array
+(sharecommon.cpp:386-395), its array and constructors new; the stateful
+one's visitors allocate every object (188-233); the compaction's
+objects are all in its region. The deep copy, the quick max sharing and
+the compaction borrow the root, at count 1 (`.held` 2); the stateful
+max sharing consumes it, the fixture keeping one (2) or two (3). -/
+def bkgExpect (name : String) : Option (List (String × List Nat) × List String × Int) :=
   let copy := [("c", [1, 2, 3, 4]), ("t", []), ("a", [5, 3]), ("s", []), ("c", []), ("t", [])]
   let shared := [("c", [1, 2, 3, 4]), ("t", []), ("a", [1, 3]), ("s", []), ("c", [])]
-  if name == "deepcopy" || name == "deepcopy.held" then some (copy, (· == "-"))
-  else if name == "compact" || name == "compact.held" then some (shared, (· == "r"))
-  else if ["share", "share.held", "sharestate", "sharestate.held"].contains name then
-    some (shared, (· != "r"))
-  else none
+  match name with
+  | "deepcopy" => some (copy, List.replicate 6 "-", 1)
+  | "deepcopy.held" => some (copy, List.replicate 6 "-", 2)
+  | "share" => some (shared, ["-", "n1", "-", "n4", "-"], 1)
+  | "share.held" => some (shared, ["-", "n1", "-", "n4", "-"], 2)
+  | "sharestate" => some (shared, List.replicate 5 "-", 2)
+  | "sharestate.held" => some (shared, List.replicate 5 "-", 3)
+  | "compact" => some (shared, List.replicate 5 "r", 1)
+  | "compact.held" => some (shared, List.replicate 5 "r", 2)
+  | _ => none
 
 /-- A `bkg` record: each source node allocator-backed at its count, none
 freed (each call borrows its graph or the fixture keeps a reference),
@@ -1665,17 +1721,18 @@ each keeping its backing; the result graph the call's (`bkgExpect`),
 each of its objects counted and allocator-backed, or, for a compaction,
 at count 0 in its region; other blocks (the call's tables and buffers,
 and objects it allocates and frees) may be freed. -/
-def checkBkg (name src res frees : String) : Option String :=
+def checkBkg (name src res extra frees : String) : Option String :=
   let fail (m : String) : Option String := some s!"bkg {name}: {m}"
   let pair (s : String) : Option ((BkDesc × Obj) × String) :=
     match s.splitOn "/" with
     | [a, b] => do pure (← parseBkObj a, b)
     | _ => none
-  match bkgExpect name, parseList src pair, parseList res parseBkgRes, parseList frees parseBkFree with
-  | none, _, _, _ => fail "no such case"
-  | some (shape, idOk), some ns, some rs, some fs =>
+  match bkgExpect name, parseList src pair, parseList res parseBkgRes, parseList extra parseBkObj,
+      parseList frees parseBkFree with
+  | none, _, _, _, _ => fail "no such case"
+  | some (shape, ids, rootRc), some ns, some rs, some xs, some fs =>
     let bad := (ns.zipIdx).findSome? fun (((d, o), after), i) =>
-      if d.rc != 0 && !d.backed o then some s!"node {i} is not allocator-backed before the call"
+      if d.rc == 0 || !d.backed o then some s!"node {i} is not counted and allocator-backed before the call"
       else if fs.any (·.1 == some i) then some s!"node {i} is freed"
       else match parseBkObj after with
         | none => some s!"node {i} after the call is {after}"
@@ -1683,15 +1740,21 @@ def checkBkg (name src res frees : String) : Option String :=
     let compact := name.startsWith "compact"
     let got := rs.map fun ((r, _), _, ks) => (r.kind, ks)
     let badRes := (rs.zipIdx).findSome? fun (((r, ro), id, _), j) =>
-      if !idOk id then some s!"result object {j} is {id}"
+      if ids[j]? != some id then some s!"result object {j} is {id}, expected {ids[j]?.getD "none"}"
       else if compact then (if r.rc != 0 then some s!"result object {j} at count {r.rc}" else none)
       else bkCounted s!"result object {j}" r ro
+    -- the other returned object's: `HeapBacked`, a persistent one at 0
+    let badExtra := (xs.zipIdx).findSome? fun ((x, xo), j) =>
+      if x.rc != 0 && !x.backed xo then some s!"returned state object {j} is not allocator-backed" else none
+    let root := ns.head?.map (·.1.1.rc)
     if ns.length != 6 then fail "a source not of six nodes"
+    else if root != some rootRc then fail s!"the root at count {root.getD 0}, expected {rootRc}"
     else if got != shape then fail s!"the result graph {got}, expected {shape}"
-    else match bad <|> badRes with
+    else if name.startsWith "sharestate" && xs.isEmpty then fail "no returned state"
+    else match bad <|> badRes <|> badExtra with
       | some m => fail m
       | none => none
-  | _, _, _, _ => some s!"bad line bkg {name}"
+  | _, _, _, _, _ => some s!"bad line bkg {name}"
 
 /-- The failure a line shows, if any. -/
 def checkLine (line : String) : Option String :=
@@ -1874,7 +1937,7 @@ def checkLine (line : String) : Option String :=
     | some nodes, some ext, some init => checkRcRun nodes ext init steps
     | _, _, _ => some s!"bad line {line}"
   | ["bk", name, bef, aft, res, kids, ops, frees] => checkBk name bef aft res kids ops frees
-  | ["bkg", name, src, res, frees] => checkBkg name src res frees
+  | ["bkg", name, src, res, extra, frees] => checkBkg name src res extra frees
   | [""] => none
   | _ => some s!"unparsed line {line}"
 
@@ -2111,7 +2174,7 @@ def coverage (lines : List String) : List String := Id.run do
   -- the backing records: each path at each entry count, each graph
   -- call
   for (n, rc) in bkCases do
-    let p := if (bkExpect n rc).any (·.2.2 == "-") then s!"bk {n} - " else s!"bk {n} "
+    let p := if (bkExpect n rc).any (·.1.arg == "-") then s!"bk {n} - " else s!"bk {n} "
     unless lines.any fun l => l.startsWith p &&
         ((l.splitOn " ")[2]?.bind fun d => (parseBk d).map (·.rc)) == (if p.endsWith " - " then none else some rc) do
       bad := bad ++ [s!"no bk {n} record at count {rc}"]
