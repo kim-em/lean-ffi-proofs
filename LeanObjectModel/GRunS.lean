@@ -38,10 +38,20 @@ call's own code adds (`GRunS.grun` forgets the trace, to a `GRun`):
   between their steps. An over-approximation, sound for the rely: such a
   step may be a check and landing of another address, or of another of
   the call's writers, which the runtime's copy loop does not interleave.
+  Nor does the sequencing pair a writer's slot check with its writer's
+  landing: a check of an address the call also reaches may be landed as a
+  direct add (`OwnStepS.land`), the references the call's and the slot
+  still owed (`OwnStepS`'s module docstring: a run as if the call had made
+  a direct increment there).
 
 The entry index is the run's argument; `GRunS.EntryOK` states what it is
 (the destinations of writers in flight, each once), and a run from a state
-with none of the call's writers starts at `W = []`.
+with none of the call's writers starts at `W = []`. `GRunS` does not ask
+`EntryOK`: the attribution is exact when the entry index is truthful and
+complete (every writer of the call's in flight at entry, no other
+thread's: a caller's account `EntryOK` cannot check) and the live writers'
+destinations are distinct (`PendingEdgesWF`'s, part of the discipline;
+`callPark` sums every writer at a destination of `W`).
 
 The definitions are trusted (docs/TRUST.md); the lemmas are proved.
 -/
