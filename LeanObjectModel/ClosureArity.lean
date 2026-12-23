@@ -936,7 +936,8 @@ release or `apply_oversat`'s retirement or increments, an entry state by
 `OverCall.entryOK`) returns, where the binding established room for the
 code's bound at every such state (`RoomAfter` through `OverCallBound`,
 with the retired block or the shared closure in the view) and the
-allocator serves it, and its result represents `g` applied to `xs`. The
+allocator serves it, or ends in a failed mark (`markFailed`: `new[]` refused a worklist growth request of one of the code's `lean_mark_mt`s, which `AllocServesE` does not promise, SPILLSERVE); a return's result represents `g`
+applied to `xs`. The
 continuation, the returned value applied to the rest, is another
 application with its own return promise (`applyN_returns_on_events` or this,
 again), from the state after `f`'s release; `apply_overN_events` recovers that
@@ -1034,8 +1035,7 @@ by `OverCall.entryOK`) returns,
 where the binding established room for the code's bound at every such
 state (`RoomAfter` through `OverCallBound`, with the closure, its
 header and its code's bound in each admitted state) and the allocator
-serves it, and
-the returned closure represents `g x`. -/
+serves it, or ends in a failed mark (`markFailed`: `new[]` refused a worklist growth request of one of the code's `lean_mark_mt`s, which `AllocServesE` does not promise, SPILLSERVE), and a returned closure represents `g x`. -/
 theorem apply_over2_first_returns_events {E : RuntimeEnv A} {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ]
     {S : CodeSpecs} {F : CallFrame} {P : AllocView → ByteReader → Prop}
     {V V₀ : AllocView} {rd rd₀ : ByteReader} {f a b n : Nat} {g : α → β → γ} {x : α}

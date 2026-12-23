@@ -2091,6 +2091,18 @@ theorem TraceSkips.eventSkips {s : CallState} {tr : List CallState} {K : List In
   | nil s => exact .nil s
   | cons h₁ _ ih => exact .own h₁ ih
 
+/-- And conversely: the entries of a run of operations alone are no
+resets and its steps' skips. -/
+theorem EventSkips.traceSkips_own :
+    ∀ {s : CallState} {tr : List CallState} {R K : List InFlight},
+      EventSkips s (tr.map .own) R K → R = [] ∧ TraceSkips s tr K
+  | _, [], _, _, h => by cases h; exact ⟨rfl, .nil _⟩
+  | _, _ :: _, _, _, h => by
+    cases h with
+    | own h₁ h₂ =>
+      obtain ⟨hR, hT⟩ := EventSkips.traceSkips_own h₂
+      exact ⟨hR, .cons h₁ hT⟩
+
 theorem UntrackedResets.nil (H : LeanHeap) : UntrackedResets H [] := fun _ h => by cases h
 
 theorem UntrackedResets.append {H : LeanHeap} {R R' : List InFlight} (h : UntrackedResets H R)

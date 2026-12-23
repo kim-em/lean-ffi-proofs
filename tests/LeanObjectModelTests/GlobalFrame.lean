@@ -266,7 +266,7 @@ example (E : RuntimeEnv A) : ∃ rd' rd'',
     CallGlobal.entry_laid hW (kt_inv.congr_held fun q => by
       show ktExt q = ktExt q + argRefs [] q; rw [argRefs_nil, Nat.add_zero])
       (UntrackedSkips.nil _) (rcRange_of_wf ktView_wf)
-  obtain ⟨R₂, K₂, -, hC', -, hW', -⟩ := ThunkForce.callGlobal (B := fun _ => 0) constSpecs_legalLaid
+  obtain ⟨R₂, K₂, -, -, hC', -, hW', -⟩ := ThunkForce.callGlobal_events (B := fun _ => 0) constSpecs_legalLaid
     (RuntimeEnv.packable_of_le E (by decide))
     (fun fn spec h q hq => (constSpecs_globals fn spec h q hq).elim)
     (fun g hg => by subst hg; decide) (fun _ => Nat.zero_le _) hW rfl hC CallReads.nil kt_keptOff hf

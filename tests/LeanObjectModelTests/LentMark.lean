@@ -747,6 +747,33 @@ theorem nestKept_marking_false : ¬ ∀ {Ψ : RetPolicy} {Q₀ Q : Nat → Prop}
   exact nNoInPlace hV 0 ⟨o', hl'.1, hip⟩
 
 set_option linter.unusedVariables false in
+/-- **`ApplyAux.nestRunIdle` without `OpsOnly` is false**: its run of
+own steps between idle states would relate `yX` at the end to `yX` by
+an `InPlaceRun` (`GRun.callMutIdle`), which none at `-3` is. -/
+theorem nestRunIdle_marking_false : ¬ ∀ {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {hf : Nat → Nat}
+    {S : CodeSpecs} {E : RuntimeEnv A} {P : Nat → RunState → Prop}
+    (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    {rd' : ByteReader},
+    ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')) →
+    ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args →
+    Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → σ.g.CallIdle →
+    (∀ q, argRefs (f :: args) q ≤ σ.mine q) →
+    ∃ (c p : Nat → Nat) (u : RunState),
+      GRun (fun c₀ p₀ u₀ u₁ => (OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧ u₀.g.CallIdle ∧ u₁.g.CallIdle) ∧
+          ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Ψ Q hf) c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+      u.g.CallIdle ∧ P r u := fun h => by
+  obtain ⟨c, p, u, hA, hV, -⟩ := h (Ψ := []) (Q₀ := xQ₀) (Q := xQ) (hf := xhf)
+    (P := fun _ _ => True) (E := .anyRoom A) (fun _ h => h.elim) (fun x hx _ => by subst hx; decide)
+    1 OwnApply.ys (nApply _) (nDom _) ydisc ylaid ytoks (GState.callIdle_nil rfl) yArgs
+  obtain ⟨o, o', ho, ho', hr⟩ := hA.of_above.callMutIdle ydisc (fun _ h => h.elim)
+    (fun x hx _ => by subst hx; decide) 0x40 rfl id
+  rw [OwnApply.ys_at] at ho; cases ho
+  exact nNoInPlace hV _ ⟨o', ho', hr⟩
+
+set_option linter.unusedVariables false in
 /-- **`ApplyAux.nestRunMut` without `OpsOnly` is false**: its
 `InPlaceRun` clause, at `yX`. -/
 theorem nestRunMut_marking_false : ¬ ∀ {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}

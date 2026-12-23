@@ -2783,8 +2783,8 @@ heap keeping the shapes of what they reach, from a caller's entry state,
 whose code's execution after the release (`ReleaseClosure`, at any
 count) is `io` (the termination premise), returns where the state after
 the release has one free gap of the code's bound and the allocator
-serves that execution (`AllocServesE`); its result represents `g`
-applied to `xs`. -/
+serves that execution (`AllocServesE`), or ends in a failed mark (`markFailed`: `new[]` refused a worklist growth request of one of the code's `lean_mark_mt`s, which `AllocServesE` does not promise, SPILLSERVE); a return's
+result represents `g` applied to `xs`. -/
 theorem applyN_returns_events {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
     {F : CallFrame} {V V₁ : AllocView} {rd rd₁ : ByteReader} {f : Nat} {ws : List Nat}
     {g : ReprTy.Fun ts β} {xs : ReprTy.Args ts} {hdr : ObjHdr} {fn : Nat} {fixed : List Nat}
@@ -2857,8 +2857,8 @@ code's execution after the release (`ReleaseClosure`, at any count)
 is `io` (the termination premise, and the adapter's projection
 obligation, docs/TRUST.md), returns where the state after the release
 has one free gap of the code's bound and the allocator serves that
-execution (`AllocServesE`, the allocator premise); its result represents
-`g x`. Room is judged at the callee's entry, after the release, and is
+execution (`AllocServesE`, the allocator premise), or ends in a failed mark (`markFailed`: `new[]` refused a worklist growth request of one of the code's `lean_mark_mt`s, which `AllocServesE` does not promise, SPILLSERVE); a
+return's result represents `g x`. Room is judged at the callee's entry, after the release, and is
 portable: the bound is relocation-invariant (`CodeSpec.bound_relocated`). -/
 theorem apply1_returns_events {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
     {F : CallFrame} {V V₁ : AllocView} {rd rd₁ : ByteReader}
@@ -2943,7 +2943,8 @@ def OverCallBound (rf : Bool) (S : CodeSpecs) (f : Nat) (args : List Nat) (V : A
 
 /-- **A binding's return promise** (decision 45): `apply1_returns_events` from
 any caller state the binding's precondition `P` admits, with the room
-from `RoomAfter` at the release the application makes. -/
+from `RoomAfter` at the release the application makes: a return, or a
+failed mark (`new[]`'s refusal, SPILLSERVE). -/
 theorem apply1_returns_on_events {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
     {F : CallFrame} {P : AllocView → ByteReader → Prop} {V V₁ : AllocView}
     {rd rd₁ : ByteReader} {f a : Nat} {g : α → β} {x : α} {hdr : ObjHdr} {fn : Nat}
@@ -2991,7 +2992,8 @@ theorem apply1_returns_on {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanR
 `applyN_returns_events` from any caller state the binding's precondition `P`
 admits, with the room from `RoomAfter` at the release the application
 makes (`ReleaseBound`, with the closure, persistent or shared, as it is
-after its release). -/
+after its release): a return, or a failed mark (`new[]`'s refusal,
+SPILLSERVE). -/
 theorem applyN_returns_on_events {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
     {F : CallFrame} {P : AllocView → ByteReader → Prop} {V V₁ : AllocView} {rd rd₁ : ByteReader}
     {f : Nat} {ws : List Nat} {g : ReprTy.Fun ts β} {xs : ReprTy.Args ts} {hdr : ObjHdr} {fn : Nat}

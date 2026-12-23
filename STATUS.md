@@ -1909,8 +1909,9 @@ and its exit are on main.
     objects (`Apply.globalInv`, `UntrackedResets`). S2: such an
     observation is sequential (`ICallObs.Seq`, which `CodeSpec.LegalI`
     asks of each sequential execution), so a marking code's run nests in
-    its caller's (`ILiftsAt.codeRunSeq`, its only other threads' steps
-    inside its marks' walks; `ApplyAux.nestRun`, no premise on the codes'
+    its caller's (`ILiftsAt.codeRunSeq`: a run of the code's own steps
+    alone, its marks' walks run solo, `MarkSegment.soloRun`, no other
+    threads' step; `ApplyAux.nestRun`, no premise on the codes'
     observations) and a sequential application is an interleaved one
     with no other threads' step (`ApplyAux.toInterleaved_events`, at
     `ApplyObsI.NoEnvE`); a mark's lift asks its domain (`MarkDom`, every
