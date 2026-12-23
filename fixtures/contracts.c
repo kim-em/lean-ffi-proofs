@@ -278,17 +278,66 @@ void *__real__Znam(size_t n);
 enum { MAXNEW = 64 };
 static int newlog, nnew, newfail, newfd = -1, newfailed;
 static size_t newsz[MAXNEW];
+/* the depth of wrapped operator new calls, so that one the C++ library
+   makes inside another (the pinned libc++'s new[] tail-calls its new,
+   which the linker routes to __wrap__Znwm) is the outer call's, not
+   counted again. NEWCALL raises it for the scope of the real call and
+   lowers it on leaving the scope, by a return or by the exception a
+   refused request throws (a cleanup, which runs on unwinding:
+   fixtures.sh compiles this file with -fexceptions). */
+static int newdepth;
+static void newdepth_down(int *unused) { (void)unused; newdepth--; }
+#define NEWCALL(call) \
+    do { __attribute__((cleanup(newdepth_down))) int newguard_ = (newdepth++, 0); \
+         (void)newguard_; return call; } while (0)
 void *__wrap__Znam(size_t n) {
-    if (newlog) {
+    if (newlog && newdepth == 0) {
         if (nnew == MAXNEW) { fprintf(stderr, "contracts: the new[] log is full\n"); exit(1); }
         newsz[nnew++] = n;
         if (newfail == nnew) {
             newfailed = nnew;
             if (newfd >= 0 && write(newfd, &nnew, sizeof nnew) != sizeof nnew) _exit(3);
-            return __real__Znam(SIZE_MAX);
+            NEWCALL(__real__Znam(SIZE_MAX));
         }
     }
-    return __real__Znam(n);
+    NEWCALL(__real__Znam(n));
+}
+
+/* Every other operator new and new[] (plain, nothrow, aligned, aligned
+   nothrow), through the linker's --wrap: a marking's only C++
+   allocation is its worklist's growth, `new char[]` (_Znam; SPILLSERVE,
+   docs/TRUST.md), so one of these called while `newlog` is set, other
+   than inside a wrapped call, fails the run (in a markfail child, its
+   end is then "other", not "abort"). */
+static void othernew(const char *name) {
+    if (newlog && newdepth == 0) {
+        fprintf(stderr, "contracts: %s called during a marking\n", name);
+        exit(1);
+    }
+}
+void *__real__Znwm(size_t n);
+void *__real__ZnamRKSt9nothrow_t(size_t n, const void *t);
+void *__real__ZnwmRKSt9nothrow_t(size_t n, const void *t);
+void *__real__ZnamSt11align_val_t(size_t n, size_t a);
+void *__real__ZnwmSt11align_val_t(size_t n, size_t a);
+void *__real__ZnamSt11align_val_tRKSt9nothrow_t(size_t n, size_t a, const void *t);
+void *__real__ZnwmSt11align_val_tRKSt9nothrow_t(size_t n, size_t a, const void *t);
+#define WRAPNEW(name, params, args) \
+    void *__wrap_##name params { \
+        othernew(#name); \
+        NEWCALL(__real_##name args); \
+    }
+WRAPNEW(_Znwm, (size_t n), (n))
+WRAPNEW(_ZnamRKSt9nothrow_t, (size_t n, const void *t), (n, t))
+WRAPNEW(_ZnwmRKSt9nothrow_t, (size_t n, const void *t), (n, t))
+WRAPNEW(_ZnamSt11align_val_t, (size_t n, size_t a), (n, a))
+WRAPNEW(_ZnwmSt11align_val_t, (size_t n, size_t a), (n, a))
+WRAPNEW(_ZnamSt11align_val_tRKSt9nothrow_t, (size_t n, size_t a, const void *t), (n, a, t))
+WRAPNEW(_ZnwmSt11align_val_tRKSt9nothrow_t, (size_t n, size_t a, const void *t), (n, a, t))
+/* Start logging a marking's allocations: no wrapped call is active. */
+static void newstart(void) {
+    if (newdepth != 0) { fprintf(stderr, "contracts: operator new depth %d at a marking\n", newdepth); exit(1); }
+    newlog = 1;
 }
 static void news(void) {
     if (nnew == 0) { printf(" -"); return; }
@@ -540,7 +589,13 @@ static void mark(const char *call, const node *g, int n) {
     }
     printf("mark %s ", call);
     print_nodes(g, n);
-    nlog = 0; logging = 1; nnew = 0; newlog = 1;
+    nlog = 0; logging = 1; nnew = 0; newstart();
+#ifdef MUTATE_MARKNEW
+    /* fixtures.sh's self-test: an operator new during a marking, called
+       by its own symbol, so through the linker's --wrap, and through a
+       volatile pointer, so the compiler cannot drop the unused call */
+    { extern void *_Znwm(size_t); void *(*volatile f)(size_t) = _Znwm; (void)f(8); }
+#endif
     if (call[0] == 'm') lean_mark_mt(objs[0]); else lean_mark_persistent(objs[0]);
     newlog = 0; logging = 0;
 #ifdef MUTATE_MARKSPARE
@@ -577,7 +632,7 @@ static void markfail(const char *call, const node *g, int n, int k) {
         int nul = open("/dev/null", O_WRONLY);
         if (nul >= 0) dup2(nul, 2);
         build(g, n, objs);
-        nnew = 0; newfail = k; newlog = 1;
+        nnew = 0; newfail = k; newstart();
         if (call[0] == 'm') lean_mark_mt(objs[0]); else lean_mark_persistent(objs[0]);
         newlog = 0;
         _exit(0);
@@ -615,7 +670,7 @@ static void markcaught(const char *call, const node *g, int n, int k) {
     }
     printf("markcaught %s ", call);
     print_nodes(g, n);
-    nlog = 0; logging = 1; nnew = 0; newfail = k; newfailed = 0; newlog = 1;
+    nlog = 0; logging = 1; nnew = 0; newfail = k; newfailed = 0; newstart();
     int caught = lom_catch(call[0] == 'm' ? mark_mt_fn : mark_per_fn, objs[0]);
     newlog = 0; newfail = 0; logging = 0;
     printf(" %d %d %d", k, newfailed, caught);

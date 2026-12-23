@@ -1927,10 +1927,12 @@ and its exit are on main.
     `CodeSpecs.OpsOnly` (`ApplyAux.toInterleaved`, the nest family) or
     the callee's `CodeSpec.OpsOnly` (`CodeCall.post`, `CodeCall.globalInv`),
     each refuted without it (`SeqMarkSpec.lean`, `LentMark.lean`).
-    Not yet covered: the C++ allocation service premise for a spilling
-    walk's requests, so under the allocator premise a legal spec with
-    progress returns or ends in a failed mark (`CodeSpec.returns_events`;
-    queued as SPILLSERVE); a
+    Under the Lean allocator premise alone a legal spec with progress
+    returns or ends in a failed mark (`CodeSpec.returns_events`); with
+    the C++ allocator premise for a spilling walk's requests too
+    (`NewServesE`, `ICallObs.FollowsNew`, SPILLSERVE) it returns
+    (`CodeSpec.returns_served` and the apply family's `_served` forms;
+    `CodeSpec.not_markFailed`). Not yet covered: a
     stuck single-threaded ref's exchange (STREF); the single-threaded
     path of `lean_st_ref_swap` as a contract operation (`CallStep.write`'s
     `InPlace` admits no ref; queued as REFST; a ref exchange on the
