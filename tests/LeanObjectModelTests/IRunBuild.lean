@@ -98,7 +98,7 @@ theorem heap_cases {a b : Obj} {x : Nat} {o : Obj}
 
 theorem wfK {a b : Obj} (hok : HeapListOK A [(0x40, a), (0x100, b)]) (ha : a.extent ≤ 16)
     (hb : b.extent ≤ 16) : (VK [(0x40, a), (0x100, b)]).WF A (readerOf [(0x40, a), (0x100, b)]) := by
-  refine ⟨encodes_readerOf (by decide) hok, List.nodup_nil, (fun _ h => nomatch h), by decide,
+  refine ⟨encodes_readerOf (by simp) hok, List.nodup_nil, (fun _ h => nomatch h), by simp [VK, blk],
     fun bl hbl => ?_, hok.readerOf_within⟩
   simp only [VK, blk, List.mem_cons, List.not_mem_nil, or_false] at hbl
   rcases hbl with rfl | rfl
@@ -283,6 +283,14 @@ theorem disc₀ : Discipline QK hfK σ₀ where
   callMark := (GState.callIdle_nil rfl).callMark
   callOne := (GState.callIdle_nil rfl).callOne
 
+theorem incSk : incSkipped (-2) 1 = 0 := by decide
+
+theorem hL₂ : g₂.L = [] := by
+  show [] ++ List.replicate (incSkipped (-2) 1) (InFlight.skippedInc 0x40) = []
+  rw [show incSkipped (-2) 1 = 0 by decide]; rfl
+
+theorem hL₃ : g₃.L = [] := hL₂
+
 theorem hfK_ne {q : Nat} (e : q ≠ 0x40) : hfK q = 0 := by
   simp [hfK, heldOf, List.lookup, beq_false_of_ne e]
 
@@ -320,7 +328,7 @@ theorem x_other (σ : RunState) (o : Obj) (ho : σ.g.V.heap 0x100 = some o) (h0 
 `x`'s slot. -/
 theorem otherOpen : OtherStep A [] QK hfK (fun _ => 0)
     (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) σ₀ σ₁ := by
-  refine ⟨.pending openK (fun x _ _ _ hne hq => absurd (by subst hq; simp [g₁, g₀]) hne),
+  refine ⟨.pending openK (fun x _ _ _ hne hq => by subst hq; exact (hne (by simp [σ₀, σ₁, g₁, g₀])).elim),
     RunState.notCall_of_nil rfl rfl fun q => ?_,
     fun q => ?_, rfl, fun x hx => ?_,
     fun x o' y hx hy => ?_, fun x o ho hu hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
@@ -375,14 +383,14 @@ theorem otherInc : OtherStep A [] QK hfK (fun _ => 0)
     (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) σ₁ σ₂ := by
   have hop : ∃ op ∈ g₁.pend, g₂.pend.count op ≠ g₁.pend.count op ∧ g₁.OpReach op 0x40 :=
     ⟨_, List.mem_singleton_self _, by decide, win_reach .open g₁⟩
-  refine ⟨.pending incK (fun x _ _ _ hne hq => absurd (by subst hq; simp [g₂, g₁]) hne),
+  refine ⟨.pending incK (fun x _ _ _ hne hq => by subst hq; exact (hne (by simp [σ₁, σ₂, g₂, g₁])).elim),
     RunState.notCall_of_nil rfl rfl fun q => ?_,
     fun q => ?_, rfl, fun x hx => ?_,
     fun x o' y hx hy => ?_, fun x o ho hu hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by simp [σ₁, g₁, g₀, GState.writers]), rfl, .inr (.inl incK),
+    fun _ hw _ => absurd hw (by simp [σ₁, g₁, g₀, GState.writers, PendingOp.writer?]), rfl, .inr (.inl incK),
     fun op hop y hy => ?_⟩
   · show 0 + 0 + hfK q ≤ heldOf [(0x40, 2)] q
     by_cases e : q = 0x40
@@ -391,7 +399,7 @@ theorem otherInc : OtherStep A [] QK hfK (fun _ => 0)
   · rw [GState.markHeld_nil rfl]
     by_cases e : q = 0x40
     · subst e; decide
-    · simp [σ₁, σ₂, g₁, g₂, hfK_ne e, GState.pendHeld, GState.winHeld, PendingOp.parked,
+    · simp [σ₁, σ₂, g₀, g₁, g₂, hfK_ne e, GState.pendHeld, GState.winHeld, PendingOp.parked,
         PendingOp.winParked, Lender.parkedAt, e]
   · have hx' : x = 0x40 := by
       rcases hx with hx | hx
@@ -402,7 +410,7 @@ theorem otherInc : OtherStep A [] QK hfK (fun _ => 0)
     subst hx'
     exact .inr (.inr (.inr (.inr (.inr ⟨incK, hop⟩))))
   · by_cases e : x = 0x40
-    · subst e; cases hx; simp [box, ObjBody.refs, ObjBody.fields] at hy
+    · subst e; cases hx; simp [RelySteps.box, ObjBody.refs, ObjBody.fields] at hy
     · have : σ₂.g.V.heap x = σ₁.g.V.heap x := by
         show (VK l₂).heap x = (VK l₁).heap x
         rw [VK₂_eq]; simp [LeanHeap.setRc, e]
@@ -411,7 +419,7 @@ theorem otherInc : OtherStep A [] QK hfK (fun _ => 0)
   · obtain rfl : x = 0x40 := changed₁₂ hne
     cases ho; exact absurd hu (by decide)
   · by_cases e : x = 0x40
-    · subst e; cases ho'; simp [box, ObjBody.refs, ObjBody.fields] at hlt
+    · subst e; cases ho'; simp [RelySteps.box, ObjBody.refs, ObjBody.fields] at hlt
     · have : σ₂.g.V.heap x = σ₁.g.V.heap x := by
         show (VK l₂).heap x = (VK l₁).heap x
         rw [VK₂_eq]; simp [LeanHeap.setRc, e]
@@ -428,14 +436,14 @@ theorem otherClose : OtherStep A [] QK hfK (fun q => if q = 0x40 ∧ ¬ IsScalar
     (fun _ => 0) σ₂ σ₃ := by
   have hop : ∃ op ∈ g₂.pend, g₃.pend.count op ≠ g₂.pend.count op ∧ g₂.OpReach op 0x40 :=
     ⟨_, List.mem_singleton_self _, by decide, win_reach .incd g₂⟩
-  refine ⟨.pending closeK (fun x _ _ _ hne hq => absurd (by subst hq; simp [g₃, g₂, g₁]) hne),
+  refine ⟨.pending closeK (fun x _ _ _ hne hq => by subst hq; exact (hne (by simp [σ₂, σ₃, g₃, g₂, g₁])).elim),
     RunState.notCall_of_nil rfl rfl fun q => ?_,
     fun q => ?_, rfl, fun x hx => ?_,
     fun x o' y hx hy => ?_, fun x o ho hu hne => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by simp [σ₂, g₂, g₁, g₀, GState.writers]), rfl, .inr (.inl closeK),
+    fun _ hw _ => absurd hw (by simp [σ₂, g₂, g₁, g₀, GState.writers, PendingOp.writer?]), rfl, .inr (.inl closeK),
     fun op hop y hy => ?_⟩
   · show (if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) + 0 + hfK q ≤ heldOf [(0x40, 3)] q
     by_cases e : q = 0x40
@@ -444,7 +452,7 @@ theorem otherClose : OtherStep A [] QK hfK (fun q => if q = 0x40 ∧ ¬ IsScalar
   · rw [GState.markHeld_nil rfl]
     by_cases e : q = 0x40
     · subst e; decide
-    · simp [σ₂, σ₃, g₂, g₃, hfK_ne e, GState.pendHeld, GState.winHeld, PendingOp.parked,
+    · simp [σ₂, σ₃, g₀, g₁, g₂, g₃, incSk, hfK_ne e, GState.pendHeld, GState.winHeld, PendingOp.parked,
         PendingOp.winParked, Lender.parkedAt, e]
   · have hx' : x = 0x100 := by
       rcases hx with hx | hx
@@ -454,8 +462,13 @@ theorem otherClose : OtherStep A [] QK hfK (fun q => if q = 0x40 ∧ ¬ IsScalar
     exact .inr (.inl (x_other σ₂ g0P rfl rfl List.not_mem_nil))
   · by_cases e : x = 0x100
     · subst e
+      have h3 : σ₃.g.V.heap 0x100 = some gbP := rfl
+      have h2 : σ₂.g.V.heap 0x100 = some g0P := rfl
+      rw [h3] at hx; cases hx; rw [h2] at hy
       have hy' : y = 0x40 := by
-        cases hx; simp [gbP, g0P, ObjBody.refs] at hy; omega
+        by_cases ey : y = 0x40
+        · exact ey
+        · simp [gbP, g0P, ObjBody.refs, IsScalar, Ne.symm ey] at hy
       subst hy'
       exact .inr (.inr ⟨closeK, hop⟩)
     · have : σ₃.g.V.heap x = σ₂.g.V.heap x := by
@@ -507,12 +520,12 @@ theorem runK (E : RuntimeEnv A) : IRun E GK sK evsK tK :=
   .env (.own (.retain reads₃ (by decide) incK₃) (.nil _))
 
 theorem at₂ : σ₂.At sK :=
-  ⟨rfl, rfl, rfl, fun b => by simp [σ₂, sK], fun _ h => by cases h, fun _ h => by cases h,
+  ⟨rfl, rfl, rfl, (fun b => by simp [σ₂, sK]), (fun _ h => by cases h), (fun _ h => by cases h),
     List.nodup_nil⟩
 
 theorem at₃ : σ₃.At sK₃ :=
-  ⟨rfl, rfl, rfl, fun b => by simp [σ₃, sK₃, sK, CallState.withView],
-    fun _ h => by cases h, fun _ h => by cases h, List.nodup_nil⟩
+  ⟨rfl, rfl, rfl, (fun b => by simp [σ₃, sK₃, sK, CallState.withView]),
+    (fun _ h => by cases h), (fun _ h => by cases h), List.nodup_nil⟩
 
 /-- **No restart from `g₂` is at `IRestartsP`**: after the close, a step
 of another thread's from a state of the discipline, the call reads `w`,
@@ -628,7 +641,7 @@ theorem retainedR {x : Nat} (h : Retained hfK gR x) : x = 0x40 := by
     · rw [hfK_ne e] at hr; exact absurd hr (by decide)
   | edge _ ho hlt _ ih =>
     subst ih; cases ho
-    simp [box, ObjBody.refs, ObjBody.fields] at hlt
+    simp [RelySteps.box, ObjBody.refs, ObjBody.fields] at hlt
 
 theorem disc_R : Discipline QK hfK σR where
   inv := ⟨globalCount_of_check (l := lR) (hl := [(0x40, 2)]) (by decide), fun _ h => by cases h⟩
@@ -682,7 +695,7 @@ persistent, is not one the caller retains, and the stored `w` is
 shared, the thread's own reference to it consumed. -/
 theorem otherSet : OtherStep A [] QK hfK cR pR σR σ₀ := by
   refine ⟨.write (x := 0x100) (o := gR₀) (b := gbP.2) rfl .ref
-      (fun h => by cases h) (fun h => absurd h (by decide))
+      (fun h => by cases h) (fun h => by simp [QK] at h)
       (.inl fun h => absurd (retainedR (LRetained.retained_of_nil h rfl)) (by decide)) VR_eq
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) ?_ (fun _ => rfl) rfl rfl rfl
       (fun _ y hy => ?_) writesR (fun _ => wf₀.1.1 0x100 gbP rfl) rfl rfl (.inr (by decide)) rfl rfl
@@ -699,10 +712,11 @@ theorem otherSet : OtherStep A [] QK hfK cR pR σR σ₀ := by
     · subst e; decide
     · simp [e]
   · funext y
+    show heldOf [(0x40, 1)] y = heldOf [(0x40, 2)] y + pR y - cR y
     rw [pR_eq, cR_eq]
     by_cases e : y = 0x40
     · subst e; decide
-    · simp [g₀, gR, heldOf, List.lookup, e, beq_false_of_ne e]
+    · simp [heldOf, List.lookup, e, beq_false_of_ne e]
   · rw [cR_eq] at hy
     by_cases e : y = 0x40
     · subst e; exact ⟨box (-2), rfl, by decide, GState.not_marked_nil rfl _⟩
@@ -752,8 +766,8 @@ theorem readsR : sR₀.Reads GK 0x40 :=
   .edge (.root (.inr rfl)) rfl (by decide)
 
 theorem atR₀ : σ₀.At sR₀ :=
-  ⟨rfl, rfl, rfl, fun b => by simp [σ₀, sR₀, sR, CallState.withView],
-    fun _ h => by cases h, fun _ h => by cases h, List.nodup_nil⟩
+  ⟨rfl, rfl, rfl, (fun b => by simp [σ₀, sR₀, sR, CallState.withView]),
+    (fun _ h => by cases h), (fun _ h => by cases h), List.nodup_nil⟩
 
 /-- **No restart from before the set is at `IRestartsP`**: after it the
 call reads `w`, of `Q₀`, at `-2`. -/
@@ -771,7 +785,7 @@ theorem runR (E : RuntimeEnv A) : IRun E GK sR evsR tR :=
   .env (.own (.retain readsR (by decide) incR) (.nil _))
 
 theorem atR : σR.At sR :=
-  ⟨rfl, rfl, rfl, fun b => by simp [σR, sR], fun _ h => by cases h, fun _ h => by cases h,
+  ⟨rfl, rfl, rfl, (fun b => by simp [σR, sR]), (fun _ h => by cases h), (fun _ h => by cases h),
     List.nodup_nil⟩
 
 theorem backedR₀ : sR₀.ReadsBacked GK := fun c _ o ho _ => by
