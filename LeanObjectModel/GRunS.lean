@@ -341,12 +341,12 @@ adoption and the start are the call's consecutive own steps. `GRunS.SeqT` is `GR
 (`GRunS.AdoptTie`): after an own step adopts `x` with its size word at
 `n` (`GState.AdoptsAhead`), the call's next own step (`RunStep.NextOwn`)
 starts a writer at `x` of size `n`, only other threads' steps between;
-and each own step starting a writer of a size above 0 finds its size
-word already at that size (`GState.StartsSized`): every writer's array is
-born with its size (`lean_alloc_array` writes `m_size` as it allocates,
-lean.h:1050), so the call's split copy or fill is adopted with its word
-ahead at the writer's size just before its start (or, at size 0, as an
-encoded empty array). `GRunS.Seq`, which asks neither, is the documented
+and each own step starting a writer, of any size, 0 included, finds its
+size word already at that size (`GState.StartsSized`): every writer's
+array is born with its size (`lean_alloc_array` writes `m_size` as it
+allocates, lean.h:1050), so the call's split copy or fill is adopted with
+its word ahead at the writer's size just before its start (or, at size 0,
+as an encoded empty array, its word 0). `GRunS.Seq`, which asks neither, is the documented
 over-approximation: a run may adopt an empty array of capacity 1 with its
 word at 1 and then start a copy of size 0 into it
 (`OP3Writers.seqT_wrong_size`), or adopt it encoded, its word 0, and then
@@ -377,15 +377,16 @@ def RunStep.NextOwn (P : RunState → RunState → Prop) : RunState → List Run
 
 /-- **A writer started sized** (trusted, docs/TRUST.md; OPSPLIT 3): each
 writer in flight after the step at a destination with none before it, of
-a size above 0, finds its destination's size word already at that size
-before the step (`lean_alloc_array` writes `m_size` as it allocates,
+any size, 0 included, finds its destination's size word already at that
+size before the step (`lean_alloc_array` writes `m_size` as it allocates,
 lean.h:1050, so every writer's array is born with its size: `lean_mk_array`,
-object.cpp:2410; `lean_copy_expand_array`, object.cpp:2430). An empty
-array encoded by `ObjAt` reads 0, so after such an adoption only a writer
-of size 0 starts; a word ahead comes from `OwnStepS.alloc`'s widened
-`reads`. -/
+`lean_alloc_array(n, n)` at object.cpp:2410; `lean_copy_expand_array`,
+`lean_alloc_array(sz, cap)` at object.cpp:2430, `sz` the source's size,
+object.cpp:2425, before its loop). An empty array encoded by `ObjAt` reads
+0, so after such an adoption only a writer of size 0 starts; a word ahead
+comes from `OwnStepS.alloc`'s widened `reads`. -/
 def GState.StartsSized (g g' : GState) : Prop :=
-  ∀ w ∈ g'.writers, w.dst ∉ g.writers.map (·.dst) → 0 < w.size →
+  ∀ w ∈ g'.writers, w.dst ∉ g.writers.map (·.dst) →
     WordAt g.rd (w.dst + Layout.offSize) w.size
 
 /-- **The call's sized adoptions and its writers' starts, tied** (trusted,
@@ -393,8 +394,8 @@ docs/TRUST.md; OPSPLIT 3): along the trace `tr` from `s`, after each own
 step adopting `x` with its size word at `n` (`GState.AdoptsAhead`), the
 call's next own step (`RunStep.NextOwn`) starts a writer at `x` (none in
 flight there before it) at cursor 0 of size `n`; and each own step
-starting a writer of a size above 0 finds its size word already written
-(`GState.StartsSized`). It does not show that the destination was adopted
+starting a writer, of any size, 0 included, finds its size word already
+at that size (`GState.StartsSized`). It does not show that the destination was adopted
 inside the trace: a trace beginning after the adoption has only the
 size word already written (a run cut between the adoption and the start
 carries the adoption across the cut itself). -/
@@ -410,7 +411,7 @@ def GRunS.AdoptTie : RunState → List RunStep → Prop
 /-- **The run's faithful sequencing witness** (trusted, docs/TRUST.md;
 OPSPLIT 3): `GRunS.Seq` with each sized adoption of the call's in the
 trace tied to the writer its next own step starts, and each writer of the
-call's of a size above 0 started on a destination whose size word is
+call's, of any size, started on a destination whose size word is
 already that size (`GRunS.AdoptTie`); it does not show that the adoption
 happened inside the trace. -/
 def GRunS.SeqT (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (tid : Nat) (hf : Nat → Nat)

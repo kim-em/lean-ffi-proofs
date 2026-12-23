@@ -3272,17 +3272,19 @@ and its exit are on main.
     and adopts it just before the start, so the two are the call's
     consecutive own steps: `lean_mk_array`, object.cpp:2402-2422;
     `lean_copy_expand_array`, object.cpp:2424-2446), with only other
-    threads' steps between, and each own step starting a writer of a
-    size above 0 to find its size word already at that size
+    threads' steps between, and each own step starting a writer, of any
+    size, 0 included, to find its size word already at that size
     (`GState.StartsSized`): every writer's array is born with its size
     (`lean_alloc_array` writes `m_size` as it allocates, lean.h:1050;
     `lean_mk_array` allocates at object.cpp:2410, `lean_copy_expand_array`
     at 2430, reached from `lean_array_push` and
-    `lean_ensure_exclusive_array`; no copy or fill writer of a size above
-    0 starts on an array allocated at another size: `lean_array_push` of
-    an empty source copies it at size 0, object.cpp:2425-2430, and then
-    stores the element and raises `m_size` to 1, object.cpp:2466-2472, an
-    update, not a writer's start). `GRunS.Seq` is the documented
+    `lean_ensure_exclusive_array`; no copy or fill writer starts on an
+    array allocated at another size: `lean_array_push` of an empty
+    source, on its copy paths (object.cpp:2464, 2466), copies it at size
+    0, object.cpp:2425-2430, and of an exclusive one with spare capacity
+    appends in place (`r = a`, object.cpp:2460-2462), and then on either
+    path stores the element and raises `m_size` to 1,
+    object.cpp:2469-2472, an update, not a writer's start). `GRunS.Seq` is the documented
     over-approximation, admitting an adoption at capacity 1 with its word
     at 1 and then a copy of an empty array, of size 0, into it
     (`OP3Writers.seqT_wrong_size`), and an encoded adoption, its word 0,
@@ -4449,7 +4451,7 @@ and its exit are on main.
   `reads`), so OP3-LIFT needs a `Laid` form that exempts them.
   OP3-LIFT consumes the faithful sequencing `GRunS.SeqT` (its
   `GRunS.AdoptTie`: each sized adoption in the trace has its next own step
-  start its writer, and a writer of a size above 0 starts on a
+  start its writer, and a writer of any size, 0 included, starts on a
   destination whose size word is already that size; `SeqT` does not show
   that the adoption happened inside the trace, so across a cut OP3-LIFT
   carries the adoption itself), discharges
@@ -4469,7 +4471,8 @@ and its exit are on main.
   witness beside `GRunS.Seq`, which stays as merged, so no merged
   theorem with a `Seq` premise is weakened. The tests are
   `OP3Writers.seqT_sized_run`, `seqT_sized_env`, `seqT_sized_prefix`,
-  `seqT_sized_no_start`, `seqT_wrong_size`, `reuse_not_seqT`,
+  `seqT_sized_no_start`, `seqT_wrong_size`, `seqT_wrong_size_suffix`,
+  `seqT_empty_copy`, `reuse_not_seqT`,
   `reuse_run_sized`, `adopts_ahead_unsized`, `nextOwn_post` and
   `nextOwn_not_pre`.
 - OP3-CHECK-ASSOC (conditional; owner: Interference, the OPSPLIT 3 owner): the split relation
