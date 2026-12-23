@@ -4677,7 +4677,12 @@ and its exit are on main.
       sharing, which consumes its argument, runs at 2 and 3.
     - Backing is `AllocBacked` read off the allocator's records: a
       `--wrap` of `mi_malloc` and of `lean_alloc_small_object_core` logs
-      every live block with its requested size.
+      each block they return to a caller outside `mimalloc.cpp.o`, with
+      its requested size, until a wrapped `mi_free` or `mi_free_size`
+      frees it. The allocator scan below shows these are the only
+      allocation and free entry points the link references, but for
+      `mi_new_n` (the runtime's C++ containers; a Lean object there would
+      fail its backing check).
     - Each record is checked against what its path does (`bkExpect`,
       `bkgExpect`). That covers whether the result is the argument,
       whether the argument is freed, the kinds of its result, its borrowed
@@ -4699,24 +4704,35 @@ and its exit are on main.
       backed at a nonzero count, except a compacted region's objects,
       which are at 0 with their whole extent in the region. So is every
       object reachable from a returned state.
-    - Coverage asks for every case at every count.
-    - Forty-four mutations in `scripts/fixtures.sh` must each be reported
-      by their own diagnostic.
+    - Coverage asks for every case at every count, and for every graph,
+      second-call and task record.
+    - Forty-eight mutations in `scripts/fixtures.sh` must each be reported
+      by their own diagnostic, four of them the coverage's (a missing
+      record, the forked child's failure line).
     - This is evidence only for the arms these calls drive.
   - Verified-by-review: an independent read-only Codex review, given only
     the C sources and the three claims, nothing of this repository. It is
     posted on the ASSUMED-BACKING-C pull request. It covers the arms no
     fixture calls, every overflow and panic arm among them.
-  - No resize (`scripts/fixtures.sh`'s resize scan, with its self-test):
-    no object of any archive in leanc's link has an undefined reference
-    to one of mimalloc's resize entry points (`mi_realloc`, `mi_expand`,
-    `mi_rezalloc`, `mi_recalloc` and their variants), and inside
+  - No resize (`scripts/fixtures.sh`'s allocator scan, with its
+    self-test): every toolchain archive in `leanc --print-ldflags`'s link
+    is read with `nm`, which must read each and find symbols in it, with
+    a positive control. Outside `mimalloc.cpp.o` their only undefined
+    mimalloc references are `mi_malloc`, `mi_free`, `mi_free_size`,
+    `mi_new_n` and `mi_collect`, so none calls a resize entry point
+    (`mi_realloc`, `mi_expand`, `mi_rezalloc`, `mi_recalloc`,
+    `mi_new_realloc` and their variants) or an unlogged free. Inside
     `mimalloc.cpp.o`, which defines them, only the heap profiler's
-    snapshot buffer code has a relocation against one. The block log
-    sees only allocations and frees, so this scan, not the log, is the
-    evidence that no block changes size in place. The libc `realloc`
-    referenced by `libcadical.a` is on cadical's own `malloc` storage,
-    never a Lean object.
+    snapshot buffer code and the resize entry points themselves have a
+    relocation against one (checked on x86-64). A resize inlined into a
+    caller leaves no relocation: Lean's own code there
+    (`runtime/mimalloc.cpp`, which allocates through
+    `mi_theap_malloc_small` alone) is covered by the first review. The
+    block log sees only allocations and frees, so this scan, not the
+    log, is the evidence that no block changes size in place. The libc
+    `realloc` is referenced only by `libcadical.a`, on cadical's own
+    `malloc` storage; a Lean object is a mimalloc block, never one of
+    libc's.
   - Allocator primitives:
     - Contract:
       - `lean_alloc_object` (object.cpp:366): every array, scalar array,
@@ -4730,7 +4746,8 @@ and its exit are on main.
       - `lean_alloc_memory` (object.cpp:354).
       - The null arms, which panic before any header is written.
   - Tasks:
-    - Contract: both `alloc_task` arms (object.cpp:1236, 1247) are at a
+    - Contract: both `alloc_task` arms (object.cpp:1236, 1247, allocating
+      at 1238, 1248) are at a
       block asked for with exactly the model task's 24 bytes. That holds
       for a spawned task (`bk kspawn`; `bktask`: its closure ran on a
       worker and gave the task's value), whose `m_cs_sz`
@@ -4764,8 +4781,8 @@ and its exit are on main.
       - `lean_byte_array_copy_slice`: room, growth, exact growth, and the
         early return; `m_size` is written at 2348.
       - The constructors at 2286, 2299, 2322, 2355, 2366, 2379 and 2410.
-      - `lean_copy_expand_array` and its nonlinear form, with and without
-        expansion.
+      - `lean_copy_expand_array`, with and without expansion, and its
+        nonlinear form with expansion.
       - `lean_array_push`.
       - `lean.h`'s `lean_array_pop` and `lean_byte_array_shrink`, which
         lower the size and keep the capacity.

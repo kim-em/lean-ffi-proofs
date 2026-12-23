@@ -1584,8 +1584,8 @@ def bkCaseTable : List BkCase := [
 def bkKid (d : BkDesc) : String := s!"{d.kind}.{hexs d.e}.{hexs d.sz}"
 
 /-- A new result's count: 1, its only reference the caller's, but a
-spawned task's -1 (`alloc_task` marks it multi-threaded, object.cpp
-1238). -/
+spawned task's -1 (`lean_set_task_header`, object.cpp:1230, from
+`alloc_task`'s 1239). -/
 def bkResRc (name : String) : Int := if name == "kspawn" then -1 else 1
 
 /-- Each `bk` case's result's E (contracts.c `bk_desc`): a string's

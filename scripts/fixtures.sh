@@ -457,45 +457,84 @@ newwraps+=" -Wl,--wrap=_ZnamSt11align_val_tRKSt9nothrow_t -Wl,--wrap=_ZnwmSt11al
 # fixture records for the bk and bkg records (the allocator's
 # `AllocView.blocks`, contracts.c `blk_size`).
 newwraps+=" -Wl,--wrap=mi_malloc -Wl,--wrap=lean_alloc_small_object_core"
-# No object the fixtures link resizes a block: no undefined reference,
-# in any archive of leanc's link (`leanc --print-ldflags`), to one of
-# mimalloc's resize entry points, the only calls that could keep a
-# block's address while changing its size; and inside libleanrt's
-# mimalloc.cpp.o, which defines them, only its heap profiler's buffer
-# code (on_snapshot, mi_pb_len_field, mi_pb_strings_intern: the
-# profiler's own snapshot buffers) has a relocation against one. A
-# Lean object is a block of mi_malloc's or the small allocator's (the
-# block log above), so no runtime path grows or shrinks one in place.
+# The allocator entry points the link reaches (ASSUMED-BACKING-C). Every
+# archive of the toolchain's own (lib/lean) in leanc's link
+# (`leanc --print-ldflags`) is read with nm, failing when nm cannot read
+# one or finds no symbol in it, with a positive control (object.cpp's
+# mi_malloc). Outside mimalloc.cpp.o, which defines mimalloc and Lean's
+# small allocator, their only undefined mimalloc references are
+# mi_malloc, mi_free and mi_free_size (wrapped: the block log above),
+# mi_new_n (the runtime's C++ containers' storage, unlogged: a Lean
+# object allocated there would fail its backing check) and mi_collect.
+# So no other allocation or free entry point (mi_free_aligned, mi_cfree)
+# escapes the log, and no resize entry point (mi_realloc, mi_expand,
+# mi_rezalloc, mi_recalloc, mi_new_realloc and their variants), the only
+# calls that could keep a block's address while changing its size, is
+# called from outside mimalloc.cpp.o. Inside it, only its heap
+# profiler's buffer code (on_snapshot, mi_pb_len_field,
+# mi_pb_strings_intern: the profiler's own snapshot buffers) and the
+# resize entry points themselves have a relocation against one; Lean's own code there
+# (runtime/mimalloc.cpp, which calls mi_theap_malloc_small alone) is
+# covered by the independent review, as a resize inlined into a caller
+# leaves no relocation. libc's realloc is referenced only by
+# libcadical.a, on cadical's own storage; a Lean object is a mimalloc
+# block, which libc's realloc cannot take. Checked on x86-64 (the
+# relocation scan's function list is this toolchain build's).
 command -v nm >/dev/null && command -v objdump >/dev/null ||
-  { echo "resize scan: needs nm and objdump"; exit 1; }
-resize_re=' U (mi_(realloc|reallocn|reallocf|reallocarr|reallocarray|rezalloc|recalloc|expand)(_aligned(_at)?)?|mi_heap_(realloc|reallocn|reallocf|rezalloc|recalloc)(_aligned(_at)?)?)$'
-resize_refs() { nm -A "$@" 2>/dev/null | grep -E "$resize_re" || true; }
-resize_libs=()
-for l in leancpp Lean Std Init leanrt cadical Lake LeanExport; do
-  [ -f "$tc/lib/lean/lib$l.a" ] || { echo "resize scan: no lib$l.a"; exit 1; }
-  resize_libs+=("$tc/lib/lean/lib$l.a")
+  { echo "alloc scan: needs nm and objdump"; exit 1; }
+link_libs=()
+for l in $("$tc/bin/leanc" --print-ldflags | tr ' ' '\n' | sed -n 's/^-l//p'); do
+  [ -f "$tc/lib/lean/lib$l.a" ] && link_libs+=("$tc/lib/lean/lib$l.a")
 done
-found=$(resize_refs "${resize_libs[@]}")
-[ -z "$found" ] || { echo "resize scan: references to a resize entry point:"; echo "$found"; exit 1; }
-resize_sym='(mi_(realloc|reallocn|reallocf|reallocarr|reallocarray|rezalloc|recalloc|expand)|mi_heap_(realloc|reallocn|reallocf|rezalloc|recalloc)|_mi_heap_realloc_zero)'
+for l in leanrt leancpp Init; do
+  [[ " ${link_libs[*]} " == *" $tc/lib/lean/lib$l.a "* ]] || { echo "alloc scan: lib$l.a not in leanc's link"; exit 1; }
+done
+# each archive's undefined references as `ARCHIVE:MEMBER: SYMBOL`
+undef_refs() {
+  local f
+  for f in "$@"; do
+    nm -A "$f" > "$work/nm.txt" 2>"$work/nm.err" || { echo "alloc scan: nm cannot read $f" >&2; return 1; }
+    [ -s "$work/nm.txt" ] || { echo "alloc scan: no symbols in $f" >&2; return 1; }
+    awk '$(NF-1) == "U" { print $1, $NF }' "$work/nm.txt"
+  done
+}
+mi_allowed='^(mi_malloc|mi_free|mi_free_size|mi_new_n|mi_collect)$'
+mi_bad() { awk -v ok="$mi_allowed" '$2 ~ /^_?mi_/ && $2 !~ ok' "$1"; }
+libc_bad() { awk '$2 ~ /^(realloc|reallocf|reallocarray)$/ && $1 !~ /\/libcadical\.a:/' "$1"; }
+undef_refs "${link_libs[@]}" > "$work/undef.txt"
+grep -q "/libleanrt\.a:object\.cpp\.o: mi_malloc$" "$work/undef.txt" ||
+  { echo "alloc scan: no positive control (object.cpp's mi_malloc)"; exit 1; }
+found=$(mi_bad "$work/undef.txt"; libc_bad "$work/undef.txt")
+[ -z "$found" ] || { echo "alloc scan: references outside the logged entry points:"; echo "$found"; exit 1; }
+resize_sym='(mi_(realloc|reallocn|reallocf|reallocarr|reallocarray|rezalloc|recalloc|expand)|mi_new_(realloc|reallocn)|mi_heap_(realloc|reallocn|reallocf|rezalloc|recalloc)|_mi_heap_realloc_zero)'
 resize_callers() {
   objdump -dr "$1" | awk -v re="$resize_sym" '
     /^[0-9a-f]+ <.*>:$/ { fn = $2 }
-    /R_X86_64_/ { s = $NF; sub(/[-+]0x[0-9a-f]+$/, "", s); if (s ~ ("^" re "(_aligned(_at)?)?$")) print fn }' | sort -u
+    /R_(X86_64|AARCH64)_/ { s = $NF; sub(/[-+]0x[0-9a-f]+$/, "", s)
+      if (s ~ ("^" re "(_aligned(_at)?)?$") && fn !~ ("^<" re "(_aligned(_at)?)?>:$")) print fn }' | sort -u
 }
 (cd "$work" && "$tc/bin/llvm-ar" x "$tc/lib/lean/libleanrt.a" mimalloc.cpp.o)
 callers=$(resize_callers "$work/mimalloc.cpp.o")
 want='<_ZL11on_snapshotP13mi_profiler_s>:
 <_ZL15mi_pb_len_fieldP11mi_pb_buf_tjPKvm>:
 <_ZL20mi_pb_strings_internP15mi_pb_strings_tPKc>:'
-[ "$callers" = "$want" ] || { echo "resize scan: mimalloc.cpp.o's callers of a resize entry point:"; echo "$callers"; exit 1; }
-# its self-test: an object calling mi_realloc is reported
-printf 'void *mi_realloc(void *, unsigned long);\nvoid *rz(void *p) { return mi_realloc(p, 64); }\n' > "$work/rz.c"
+[ "$callers" = "$want" ] || { echo "alloc scan: mimalloc.cpp.o's callers of a resize entry point:"; echo "$callers"; exit 1; }
+# its self-test: an object calling mi_realloc, mi_free_aligned and libc's
+# realloc is reported by each check, and a file nm cannot read fails
+printf '%s\n' '#include <stddef.h>' 'void *mi_realloc(void *, size_t); void mi_free_aligned(void *, size_t);' \
+  'void *realloc(void *, size_t);' \
+  'void *rz(void *p) { mi_free_aligned(p, 16); return realloc(mi_realloc(p, 64), 8); }' > "$work/rz.c"
 "$cc" -std=gnu17 -O1 -c "$work/rz.c" -o "$work/rz.o"
-[ -n "$(resize_refs "${resize_libs[@]}" "$work/rz.o")" ] ||
-  { echo "resize scan self-test: a reference to mi_realloc was not reported"; exit 1; }
+undef_refs "$work/rz.o" > "$work/undef-rz.txt"
+[ "$(mi_bad "$work/undef-rz.txt" | awk '{print $2}' | sort | tr '\n' ' ')" = "mi_free_aligned mi_realloc " ] ||
+  { echo "alloc scan self-test: rz's mimalloc references were not reported"; exit 1; }
+[ "$(libc_bad "$work/undef-rz.txt" | awk '{print $2}')" = "realloc" ] ||
+  { echo "alloc scan self-test: rz's realloc was not reported"; exit 1; }
 [ "$(resize_callers "$work/rz.o")" = "<rz>:" ] ||
-  { echo "resize scan self-test: rz's call of mi_realloc was not found"; exit 1; }
+  { echo "alloc scan self-test: rz's call of mi_realloc was not found"; exit 1; }
+if undef_refs "$work/rz.c" >/dev/null 2>&1; then
+  echo "alloc scan self-test: a file nm cannot read was not reported"; exit 1
+fi
 # contracts.c is compiled with unwind tables: a caught failure's
 # exception unwinds through its callbacks (mark_mt_fn, mark_per_fn) to
 # the catching frame, which a host compiler defaulting to no tables
@@ -1169,6 +1208,23 @@ mutate("bkgroom", "bkg compact ", 3, item(0, lambda x: x.split("@")[0] + "@r1>" 
 mutate("bkgrootafter", "bkg deepcopy.held ", 2, item(0, side(1, d(const("1"), 1))))
 mutate("bkgstate0", "bkg sharestate ", 4, item(0, d(const("0"), 1)))
 mutate("bkbound", "bk spush.room t.1.", 2, d(const("200000"), 3, 4))
+# the coverage: a case's record at one count missing, the spawned
+# task's value record missing, a second-call record missing, a graph
+# record replaced by the forked child's failure line
+def lineset(name, prefix, new):
+    out, done = [], False
+    for l in lines:
+        if not done and l.startswith(prefix):
+            done = True
+            if new is None: continue
+            l = new
+        out.append(l)
+    assert done, name
+    open(f"{work}/cmut-{name}.txt", "w").write("\n".join(out))
+lineset("covbk", "bk spush.room t.-1.", None)
+lineset("covtask", "bktask ", None)
+lineset("covstate", "bkgstate sharestate.held ", None)
+lineset("covchild", "bkg compact ", "bkg child status 1.0")
 PY
 while IFS='|' read -r m want; do
   if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1); then
@@ -1189,7 +1245,7 @@ bkseed|bk spush.room: the argument is not allocator-backed before the call
 bkres|bk spush.room: the result t, expected =
 bkkid|bk fdata: reached object 1 is not allocator-backed
 bkop|bk bslice.room: operand 1's capacity changed
-bkzero|bk rmk: the result at count 0
+bkzero|bk rmk: the result at count 0, expected 1
 bkcase|bk spush.room: no such case at count 3
 bkgcompact|bkg compact: result object 0 at count 1
 bkgsrc|bkg deepcopy: node 1's capacity changed
@@ -1205,7 +1261,7 @@ bkkidmissing|bk fdata: reached objects [], expected [c.0.10, c.0.10]
 bkarm|bk bslice.exact: the result's size and capacity 7 14, expected 7 7
 bkgshareid|bkg share: result object 1 is +, expected n1
 bkgroot|bkg deepcopy.held: the root at count 1, expected 2
-bkgstate|bkg sharestate: returned state object
+bkgstate|bkg sharestate: returned state object 0 is not allocator-backed
 bkaftercount|bk bslice.off: the argument's count after the call 1, expected 2
 bkfresh|bk spush.full: the result's block was not allocated by the call
 bke|bk fmk: the result's E 1, expected 8
@@ -1221,6 +1277,10 @@ bkgroom|bkg compact: result object 0's extent 40 past the region's 1 bytes
 bkgrootafter|bkg deepcopy.held: the root's count after the call 1, expected 2
 bkgstate0|bkg sharestate: returned state object 0 at count 0
 bkbound|bad line bk spush.room
+covbk|no bk spush.room record at count -1
+covtask|no record starting bktask 
+covstate|no record starting bkgstate sharestate.held 
+covchild|unparsed line bkg child status 1.0
 MUT
 # A raw word in a surviving array argument equal to a node's checker
 # address must be reported, not taken for that node.

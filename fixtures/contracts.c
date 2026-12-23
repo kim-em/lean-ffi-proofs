@@ -212,13 +212,21 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         fixture's): each STEP OP/FREES/AFTER, OP iN (lean_inc), dN
         (lean_dec) or cN (lean_dec_ref_cold) of node N, FREES as for del,
         AFTER I.RC for every node still live after the step
-  bk NAME BEFORE AFTER RES FREES   a call on one object argument
-        (ASSUMED-BACKING-C, `backing`): its description before and after
-        (F freed), the result's (= the argument), the frees as for del;
+  bk NAME BEFORE AFTER RES KIDS OPS FREES   a call on one object
+        argument (ASSUMED-BACKING-C, `backing`): its description before
+        and after (F freed), the result's (= the argument) with its
+        freshness, the objects the result reaches, each borrowed
+        operand's descriptions before and after, the frees as for del;
         an object's description K.RC.E.SZ.CAP.BLK.U (`bk_desc`)
-  bkg NAME SRC RES FREES   a deep copy, max sharing or compaction of a
-        graph: each source node's descriptions before and after (D/D'),
-        those of the objects reachable from the result, the frees
+  bkg NAME SRC RES EXTRA FREES   a deep copy, max sharing or compaction
+        of a graph: each source node's descriptions before and after
+        (D/D'), the objects reachable from the result with their
+        identities and slots, those reachable from a returned state, the
+        frees (`bkg_end2`)
+  bkgstate NAME SAME   whether a second stateful max sharing on the
+        returned state gives the first call's root
+  bktask WORKER VALUE   whether a spawned task ran on a worker and gave
+        its value
 */
 #include <lean/lean.h>
 #include <stdio.h>
@@ -261,9 +269,10 @@ static void note(void *p, long long n) {
     if (nlog == MAXLOG) { fprintf(stderr, "contracts: the free log is full\n"); exit(1); }
     logp[nlog] = (uintptr_t)p; logsz[nlog] = n; nlog++;
 }
-/* mimalloc's mi_free_size calls mi_free, through the wrapper too: that
-   inner call is the same free, and is not logged again. */
-static int inner;
+/* Were mi_free_size's inner mi_free call wrapped, it would be the same
+   free, not logged again (it is not: the call is inside mimalloc.cpp.o);
+   per thread, as task workers free too. */
+static _Thread_local int inner;
 #if defined(MUTATE_RCNOFREE) || defined(MUTATE_DELNOFREE)
 /* fixtures.sh's self-test: the free of this block logged but not made */
 static uintptr_t nofree;
@@ -297,7 +306,8 @@ static uintptr_t blkp[BLKCAP];
 static size_t blkszs[BLKCAP];
 /* each block's allocation number, from 1 in allocation order */
 static unsigned long long blkseqs[BLKCAP], blkseq;
-static int blklock, blkn;
+static char blklock;
+static int blkn;
 static size_t blk_slot(uintptr_t a) { return (size_t)((a >> 4) * 0x9e3779b97f4a7c15ull >> (64 - BLKBITS)); }
 static void blk_lock(void) { while (__atomic_test_and_set(&blklock, __ATOMIC_ACQUIRE)) { } }
 static void blk_unlock(void) { __atomic_clear(&blklock, __ATOMIC_RELEASE); }
@@ -3127,11 +3137,14 @@ static void bk_fork(void) {
         printf("bk kspawn - -");
         bk_epoch = blk_now();
         lean_object *t = lean_task_spawn_core(lean_alloc_closure((void *)bk_taskfn, 1, 0), 0, false);
+        int fresh = blk_seq(t) > bk_epoch;
+        /* its header read once the worker is done with it (lean_task_get
+           waits), not while the worker may write it */
+        lean_object *v = lean_task_get(t);
         bk_print(t);
-        printf("@%c - - -\n", blk_seq(t) > bk_epoch ? '+' : '-');
+        printf("@%c - - -\n", fresh ? '+' : '-');
         /* `bktask WORKER VALUE`: the closure ran on another thread
            (WORKER 1) and the task's value is its result (VALUE 1) */
-        lean_object *v = lean_task_get(t);
         printf("bktask %d %d\n", __atomic_load_n(&bk_onworker, __ATOMIC_ACQUIRE), v == lean_box(3));
         lean_dec(t);
         fflush(stdout);
