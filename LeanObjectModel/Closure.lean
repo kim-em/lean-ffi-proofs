@@ -2396,7 +2396,9 @@ theorem IsFunN.returns_of_callable_events {E : RuntimeEnv A} {ts : List ReprTy} 
 
 /-- `IsFunN.returns_of_callable_events` for a table whose codes are observed as operations
 alone (`CodeSpecs.OpsOnly`): its observation one of operations, a legal
-run's (`CallPost`). -/
+run's (`CallPost`). Without `OpsOnly` it is false: a
+code that marks its capture is observed with a mark event
+(`isFunN_returns_of_callable_marking_false`, tests). -/
 theorem IsFunN.returns_of_callable {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β]
     {S : CodeSpecs} {H : LeanHeap} {w : Nat} {g : ReprTy.Fun ts β} {D : ReprTy.Args ts → Prop}
     (hf : IsFunN E S Γ ts H w g) (hc : CallableOnN A S Γ ts H w D) {xs : ReprTy.Args ts}
@@ -2446,7 +2448,9 @@ theorem IsFun.returns_of_callable_events {E : RuntimeEnv A} {α β : Type} [Lean
 
 /-- `IsFun.returns_of_callable_events` for a table whose codes are observed as operations
 alone (`CodeSpecs.OpsOnly`): its observation one of operations, a legal
-run's (`CallPost`). -/
+run's (`CallPost`). Without `OpsOnly` it is false: a
+code that marks its capture is observed with a mark event
+(`isFun_returns_of_callable_marking_false`, tests). -/
 theorem IsFun.returns_of_callable {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
     {H : LeanHeap} {w : Nat} {g : α → β} {D : α → Prop} (hf : IsFun E S Γ H w g) (hc : CallableOn A S Γ H w D)
     {x : α} (hx : LeanRepr.Dom x) (hD : D x)
@@ -2701,7 +2705,9 @@ theorem applyN_callPost_of_events {ts : List ReprTy} {β : Type} [LeanRepr β] {
 
 /-- `applyN_callPost_of_events` for a table whose codes are observed as operations
 alone (`CodeSpecs.OpsOnly`): its observation one of operations, a legal
-run's (`CallPost`). -/
+run's (`CallPost`). Without `OpsOnly` it is false: a
+code that marks its capture is observed with a mark event
+(`applyN_callPost_of_marking_false`, tests). -/
 theorem applyN_callPost_of {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
     {E : RuntimeEnv A} {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader} {f r fuel : Nat}
     {ws : List Nat} {g : ReprTy.Fun ts β} {xs : ReprTy.Args ts} (hf : IsFunN E S Γ ts V.heap f g)
@@ -2759,7 +2765,9 @@ theorem apply1_callPost_of_events {α β : Type} [LeanRepr α] [LeanRepr β] {S 
 
 /-- `apply1_callPost_of_events` for a table whose codes are observed as operations
 alone (`CodeSpecs.OpsOnly`): its observation one of operations, a legal
-run's (`CallPost`). -/
+run's (`CallPost`). Without `OpsOnly` it is false: a
+code that marks its capture is observed with a mark event
+(`apply1_callPost_of_marking_false`, tests). -/
 theorem apply1_callPost_of {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
     {E : RuntimeEnv A} {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader}
     {f a r : Nat} {g : α → β} {x : α} (hf : IsFun E S Γ V.heap f g) (hx : LeanRepr.Dom x)
@@ -3092,7 +3100,9 @@ theorem apply1_callPost_events {α β : Type} [LeanRepr α] [LeanRepr.Local α] 
 
 /-- `apply1_callPost_events` for a table whose codes are observed as operations
 alone (`CodeSpecs.OpsOnly`): its observation one of operations, a legal
-run's (`CallPost`). -/
+run's (`CallPost`). Without `OpsOnly` it is false: a
+code that marks its capture is observed with a mark event
+(`apply1_callPost_marking_false`, tests). -/
 theorem apply1_callPost {α β : Type} [LeanRepr α] [LeanRepr.Local α] [LeanRepr β] {S : CodeSpecs}
     {E : RuntimeEnv A} {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader}
     {f a r : Nat} {g : α → β} {x : α} (hf : IsFun E S Γ V.heap f g) (hx : LeanRepr.Dom x)

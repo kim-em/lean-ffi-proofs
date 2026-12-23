@@ -1322,7 +1322,9 @@ theorem apply_overN_events {ts : List ReprTy} {δ : Type} [LeanRepr δ] {S : Cod
 
 /-- `apply_overN_events` for a table whose codes are observed as operations
 alone (`CodeSpecs.OpsOnly`): its observation one of operations, a legal
-run's (`CallPost`). -/
+run's (`CallPost`). Without `OpsOnly` it is false: a
+code that marks its capture is observed with a mark event
+(`apply_overN_marking_false`, tests). -/
 theorem apply_overN {ts : List ReprTy} {δ : Type} [LeanRepr δ] {S : CodeSpecs} {E : RuntimeEnv A}
     {F : CallFrame} {V : AllocView} {rd : ByteReader} {f fuel : Nat} {args rest : List Nat}
     {g : ReprTy.Fun ts δ} {xs : ReprTy.Args ts} {out : Nat × AllocView × ByteReader}
@@ -1425,7 +1427,9 @@ theorem apply_over1_events {α δ : Type} [LeanRepr α] [LeanRepr δ] {S : CodeS
 
 /-- `apply_over1_events` for a table whose codes are observed as operations
 alone (`CodeSpecs.OpsOnly`): its observation one of operations, a legal
-run's (`CallPost`). -/
+run's (`CallPost`). Without `OpsOnly` it is false: a
+code that marks its capture is observed with a mark event
+(`apply_over1_marking_false`, tests). -/
 theorem apply_over1 {α δ : Type} [LeanRepr α] [LeanRepr δ] {S : CodeSpecs} {E : RuntimeEnv A}
     {F : CallFrame} {V : AllocView} {rd : ByteReader} {f a : Nat} {rest : List Nat}
     {g : α → δ} {x : α} {out : Nat × AllocView × ByteReader}
