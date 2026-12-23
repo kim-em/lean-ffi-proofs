@@ -3349,10 +3349,11 @@ reach relation reaches after it, it reached before (`WriterSettle.*_back`),
 and a writer's destination and roots do not depend on its outstanding
 slots. The invariants of the operations and the ledger are its legacy
 image's (`WriterSettle.resolve`, `PendStep.resolve`). -/
-theorem DisciplineS.writerSettle {W : List Nat} (hd : DisciplineS Q P hf W s)
+theorem DisciplineS.writerSettle {Q₀ : Nat → Prop} {W : List Nat} (hd : DisciplineS Q P hf W s)
     (h : WriterSettle A w a k s.g s'.g) (hm : s'.mine = s.mine)
     (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok)
-    (stQ : ∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x = s.g.V.heap x) :
+    (stQ : ∀ x o, Q₀ x → s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x = s.g.V.heap x)
+    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
     DisciplineS Q P hf W s' := by
   obtain ⟨-, -, hheld, hD, hmarks, hdels, hraw, hresv, -, -⟩ := h.facts
   -- a writer after the landing is one before it, the landing writer's `out`
@@ -3374,10 +3375,12 @@ theorem DisciplineS.writerSettle {W : List Nat} (hd : DisciplineS Q P hf W s)
     notDeleting := fun b hQ => by rw [hD]; exact hd.notDeleting b hQ
     retained := fun b o' hQ ho' hn => by
       obtain ⟨o, ho, -, -, -, h6⟩ := h.heap_back ho'
-      refine h.stableReach_fwd (hd.retained b o hQ ho ?_)
-      rcases h6 with hpos | e
-      · rw [stQ b o hQ ho hpos, ho] at ho'; cases ho'; exact hn
-      · rw [← e]; exact hn
+      by_cases hQ0 : Q₀ b
+      · refine h.stableReach_fwd (hd.retained b o hQ ho ?_)
+        rcases h6 with hpos | e
+        · rw [stQ b o hQ0 ho hpos, ho] at ho'; cases ho'; exact hn
+        · rw [← e]; exact hn
+      · exact .root (hM b hQ hQ0)
     owned := fun b o' hQ ho' hu => by
       obtain ⟨o, ho, -, -, hu', -⟩ := h.heap_back ho'
       have := hd.owned b o hQ ho (by rw [← hu']; exact hu)
@@ -4623,6 +4626,114 @@ theorem DisciplineS.ownWriter {P : Nat → Prop} {W : List Nat} {c p : Nat → N
 end OwnWriterStep
 
 end OwnWriter
+
+section OwnStepSDiscipline
+
+variable {Q : Nat → Prop} {hf : Nat → Nat}
+
+/-- A step whose writers have the destinations of those before it keeps the
+call's writers. -/
+theorem GState.writers_dst_map {g g' : GState} {w w' : EdgeWriter} (hd : w'.dst = w.dst)
+    (h : g'.writers = g.writers.map fun v => if v = w then w' else v) :
+    ∀ v ∈ g'.writers, v.dst ∈ g.writers.map (·.dst) := fun v hv => by
+  rw [h] at hv
+  obtain ⟨u, hu, rfl⟩ := List.mem_map.mp hv
+  by_cases e : u = w
+  · subst e; simp only [↓reduceIte, hd]; exact List.mem_map_of_mem hu
+  · simp only [e, ↓reduceIte]; exact List.mem_map_of_mem hu
+
+/-- **The call's own step keeps the discipline at the next index**
+(`GRunS.Seq.own`'s): a legacy step (`DisciplineS.ownStepM`), a check
+opened (`DisciplineS.ownCheck`), a checked landing (`DisciplineS.ownLand`),
+a stale skip (`DisciplineS.ownStaleSkip`), a writer's step
+(`DisciplineS.ownWriter`), its settling (`DisciplineS.writerSettle`) or
+its landing (`DisciplineS.writerLand`); only a writer's start adds a
+destination (`DisciplineS.callW_of_noStart`). -/
+theorem DisciplineS.ownStepS {Ψ : RetPolicy} {Q₀ P : Nat → Prop} {tid : Nat} {W : List Nat}
+    {c p : Nat → Nat} {s s₁ : RunState} (hd : DisciplineS Q P hf W s)
+    (h : OwnStepS A Ψ Q₀ Q tid (fun d => d ∈ W ∨ d ∈ s.g.callW W s₁.g) hf c p s s₁)
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
+    DisciplineS Q P hf (s.g.callW W s₁.g) s₁ := by
+  have same : s₁.g.writers = s.g.writers → DisciplineS Q P hf W s₁ →
+      DisciplineS Q P hf (s.g.callW W s₁.g) s₁ := fun e hd' =>
+    hd'.callW_of_noStart fun w hw => List.mem_map_of_mem (e ▸ hw)
+  have leg : OwnStepM A Ψ Q₀ Q hf c p s s₁ → DisciplineS Q P hf (s.g.callW W s₁.g) s₁ := fun hm =>
+    same (by unfold GState.writers; rw [hm.pend_eq hd.inv]) (hd.ownStepM hm hQ₀ hM).2.1
+  cases h with
+  | prim step stQ consumed mine access mineTok hfTok idle =>
+    exact leg (.prim step.envPrim stQ consumed mine access mineTok hfTok idle)
+  | alloc step consumed mine others mineTok hfTok reads stQ marks idle pend =>
+    exact leg (.alloc step consumed mine others mineTok hfTok reads stQ marks idle pend)
+  | update step own priv consumed mine mineTok hfTok idle keeps =>
+    exact leg (.update step own priv consumed mine mineTok hfTok idle keeps)
+  | thunk obj write isThunk shared notQ notD noStale reach view consumedEq producedEq consumed
+      consumedHeld mine held publish ledger D dels raw resv marks writes objAt stutter mineTok hfTok
+      idle pend =>
+    exact leg (.thunk obj write isThunk shared notQ notD noStale reach view consumedEq producedEq
+      consumed consumedHeld mine held publish ledger D dels raw resv marks writes objAt stutter mineTok
+      hfTok idle pend)
+  | refx h => exact leg (.refx h)
+  | walk step others calls one mine mineTok hfTok c0 p0 =>
+    exact leg (.walk step others calls one mine mineTok hfTok c0 p0)
+  | check step rec _ mine mineTok hfTok _ =>
+    exact same (by unfold GState.writers; rw [rec]; rfl) (hd.ownCheck step rec mine mineTok hfTok)
+  | land step _ hp access mine mineTok hfTok _ =>
+    subst hp
+    exact same step.writers (hd.ownLand step access mine mineTok hfTok)
+  | staleSkip step _ hp access mine mineTok hfTok _ =>
+    subst hp
+    exact same step.writers (hd.ownStaleSkip step access mine mineTok hfTok)
+  | writer step own consumed _ mine _ _ mineTok hfTok idle =>
+    exact hd.ownWriter step own consumed mine mineTok hfTok idle
+  | @writerSettle w a k step _ _ _ mine stQ mineTok hfTok _ =>
+    obtain ⟨-, -, -, -, -, -, -, -, -, hpend⟩ := step.facts
+    have hwr : s₁.g.writers = s.g.writers.map fun v => if v = w then { w with out := w.out.drop k } else v := by
+      unfold GState.writers; rw [hpend, PendingOp.writers_map]
+    exact (hd.writerSettle step mine mineTok hfTok stQ hM).callW_of_noStart
+      (GState.writers_dst_map (w := w) (w' := { w with out := w.out.drop k }) rfl hwr)
+  | @writerLand w a k step _ _ _ mine mineTok hfTok _ =>
+    exact (hd.writerLand step mine mineTok hfTok).callW_of_noStart
+      (GState.writers_dst_map (w := w) (w' := { w with out := w.out.drop k }) rfl step.writers)
+
+/-- **A run keeps the discipline at every state** (`GRunS.Seq`): each own
+step at the next index (`DisciplineS.ownStepS`), each other thread's
+(`DisciplineS.otherStepT`, at `GState.keepW`). -/
+theorem DisciplineS.seq {Ψ : RetPolicy} {Q₀ P : Nat → Prop} {tid : Nat} {W : List Nat}
+    {s : RunState} {tr : List RunStep} (h : GRunS.Seq A Ψ Q₀ Q P tid hf W s tr)
+    (hd : DisciplineS Q P hf W s) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
+    ∀ u ∈ tr.map RunStep.post, ∃ W', DisciplineS Q P hf W' u := by
+  induction h with
+  | done => intro u hu; cases hu
+  | own step _ _ _ _ ih =>
+    have hd' := hd.ownStepS step hQ₀ hM
+    intro u hu
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact ⟨_, hd'⟩
+    · exact ih hd' u hu
+  | env step _ ih =>
+    have hd' := hd.otherStepT step
+    intro u hu
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact ⟨_, hd'⟩
+    · exact ih hd' u hu
+
+/-- **A run's last state keeps the discipline.** -/
+theorem DisciplineS.grunS {Ψ : RetPolicy} {Q₀ P : Nat → Prop} {tid : Nat} {W : List Nat}
+    {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState}
+    (h : GRunS A Ψ Q₀ Q P tid hf W tr c p s s') (hd : DisciplineS Q P hf W s)
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
+    ∃ W', DisciplineS Q P hf W' s' := by
+  obtain ⟨ht, hs⟩ := h
+  induction ht generalizing W with
+  | done s => exact ⟨W, hd⟩
+  | own _ _ ih =>
+    cases hs with
+    | own step _ _ _ rest => exact ih (hd.ownStepS step hQ₀ hM) rest
+  | env _ _ ih =>
+    cases hs with
+    | env step rest => exact ih (hd.otherStepT step) rest
+
+end OwnStepSDiscipline
 
 end OwnSteps
 
