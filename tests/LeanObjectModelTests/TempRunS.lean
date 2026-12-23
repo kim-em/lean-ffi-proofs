@@ -12,7 +12,7 @@ import LeanObjectModelTests.OP3Writers
 
 - **A split retain at `LEAN_RC_STICKY + 1`** (`run_u`): the call's passed
   test of the box (`incCheck`, `PendStepX.staleCheck`), then its add
-  landing at `LEAN_RC_STICKY`, the crossing (`incLand`,
+  landing on `LEAN_RC_STICKY + 1` and moving it to `LEAN_RC_STICKY`, the crossing (`incLand`,
   `CheckedLand.land_u`): a `TempRunS` run whose log is one written
   retain, with no skip (`run_u_skips`).
 - **A landing at a frozen count, landing only** (`run_e`,

@@ -3428,8 +3428,14 @@ and its exit are on main.
     `tempEvEntry`, `tempEvSkips` and `TempRunS` in
     `LeanObjectModel/TempRunS.lean`):
     `TempRun`'s labelled run with the call's own steps `OwnStepS` at
-    `cw = ⊥` (a big-number call's primitives run no object-array writer,
-    object.cpp:1427-1516) and the other threads' `OtherStepTAny`,
+    `cw = ⊥` (a big-number call that runs no object-array writer: the C
+    wrappers, object.cpp:1427-1516, call none, and the primitives written
+    in Lean use only fresh, exclusive object arrays, to print and parse,
+    but for `lean_nat_big_to_decimal` of a number of at least
+    `decimalSplitDigits` = 160 words, whose `toDecimal` split path ends
+    in `chunksPadded`'s `Array.replicate`, a `lean_mk_array` fill,
+    Div.lean:359-362, 380-383: excluded, TEMPRUNS-WRITERS) and the other
+    threads' `OtherStepTAny`,
     sequenced by `GRunS.Seq` from no writer of the call's. A retain is
     logged by its effect (`TempEv.inc b`: written or skipped; `noop`: an
     untracked count, persistent or overflow-stuck, left as it is), not by
@@ -4755,6 +4761,27 @@ and its exit are on main.
   where the call's own drops are atomic. Exit condition: `TempRunS`'s drop
   split; sign theorem restated or extended for it. Milestone 5 is not
   complete until OP3-5 closes it.
+- TEMPRUNS-WRITERS (owner: Interference). `TempRunS` attributes the call
+  no writer (`cw = ⊥`), so a big-number call that runs one is outside it.
+  The survey of v4.38.0-rc1's big-number primitives (the C wrappers,
+  object.cpp:1427-1516; `Init/Data/Nat/Big/{Basic,Div,Int,Mul}.lean` and
+  `BigRuntime.lean`, with their compiled code in `stage0/stdlib`) finds
+  one such path. `lean_nat_big_to_decimal` (BigRuntime.lean:453-454,
+  `natToDecimal`, 212) of a number with `BigNat.n a ≥ decimalSplitDigits`
+  (160 64-bit words, Div.lean:348, 381) takes `toDecimal`'s split path
+  (382-383); its `chunksRec` (369-378) ends in `chunksPadded`, whose
+  `Array.replicate` is a `lean_mk_array` fill (Div.lean:359-362; compiled,
+  `Div.c`'s `lean_mk_array` in `l_Lean_Runtime_Big_chunksPadded`). Every
+  other object array of the primitives is fresh, threaded owned and read
+  borrowed, so its pushes and pops take the exclusive paths: `chunksLoop`
+  (Basic.lean:681-690), `renderDecimal` (693-699), `decimalPows`
+  (Div.lean:351-356), `parsePows` (394-400), `ofDigitsDC` (422-425), and
+  `Array.append` in `chunksPadded`; the C wrappers that call into Lean,
+  `lean_cstr_to_nat` and `lean_cstr_to_int` (object.cpp:1455-1457,
+  1504-1506), parse. Exit condition: the excluded calls representable at
+  `cw ≠ ⊥` (the call's fill a writer of the call's, `GRunS.Seq` from its
+  start), and `TempRunS.boundary_sign` restated or extended for them.
+  Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
   (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a

@@ -34,15 +34,32 @@ lean.h:686-688) and then, if it passed, its add (lean.h:733-739):
   one `skippedInc`; the step does not establish an older read, a skip at
   the current frozen count being one too).
 
-It is the run of a big-number call: big numbers are byte arrays
-(`ByteArray`, Lean's `Init.Data.Nat.BigRuntime`), whose primitives run no
-object-array writer (object.cpp:1427-1516 call none of `lean_mk_array`,
-object.cpp:2402-2422, `lean_copy_expand_array`, 2424-2444, `lean_array_push`'s
-copying paths, 2460-2464, or `lean_ensure_exclusive_array`, lean.h:1168-1171),
-so the call's own steps attribute it no writer (`OwnStepS` at `cw = ⊥`): no
-writer phase of the call's parks a temporary or a holder. A call handing a
-temporary to `lean_mk_array` as its value (object.cpp:2402, stored at
-2413-2415) is outside it (STATUS: TEMPRUNS-PARK).
+It is the run of a big-number call that runs no object-array writer, so
+the call's own steps attribute it no writer (`OwnStepS` at `cw = ⊥`): no
+writer phase of the call's parks a temporary or a holder. The writers are
+`lean_mk_array` (object.cpp:2402-2422) and `lean_copy_expand_array`'s
+shared path (2439-2445), reached from `lean_array_push`'s shared path
+(2465-2466) and `lean_ensure_exclusive_array`'s (lean.h:1168-1171, so
+`lean_array_pop`'s, 1207-1208). Big numbers are byte arrays (`ByteArray`,
+Lean's `Init.Data.Nat.BigRuntime`). The C wrappers (object.cpp:1427-1516)
+call no writer; the ones that call into Lean, `lean_cstr_to_nat` and
+`lean_cstr_to_int` (1455-1457, 1504-1506), parse. The primitives written
+in Lean (`Init/Data/Nat/Big/{Basic,Div,Int,Mul}.lean`, `BigRuntime.lean`,
+v4.38.0-rc1) build object arrays only to print and parse, each array the
+call's own: fresh (`lean_mk_empty_array_with_capacity`), threaded owned,
+read borrowed, so its pushes (`chunksLoop`, Basic.lean:681-690;
+`decimalPows`, Div.lean:351-356; `parsePows`, 394-400; `ofDigitsDC`,
+422-425; `Array.append` in `chunksPadded`) and `renderDecimal`'s pop
+(Basic.lean:693-699) take the exclusive paths, in place or the exclusive
+copy (the compiled code, `stage0/stdlib/Init/Data/Nat/Big/{Basic,Div}.c`
+at the tag). One path runs a writer, and is outside this run (STATUS:
+TEMPRUNS-WRITERS): `lean_nat_big_to_decimal` (BigRuntime.lean:453-454,
+`natToDecimal`, 212) of a number with `BigNat.n a ≥ decimalSplitDigits`
+(160 64-bit words, Div.lean:348, 381) takes `toDecimal`'s split path
+(382-383), whose `chunksRec` (369-378) ends in `chunksPadded`'s
+`Array.replicate`, a `lean_mk_array` fill (Div.lean:359-362). A call
+handing a temporary to `lean_mk_array` as its value (object.cpp:2402,
+stored at 2413-2415) is outside it too (STATUS: TEMPRUNS-PARK).
 
 Proved, from a state of the ownership discipline and the sequencing
 witness from no writer of the call's (`Q₀ = Q`, `P = ⊥`): `TempRun.inv`'s
@@ -146,12 +163,14 @@ flag pairs each landing with the call's own passed test: `incCheck`
 opens the `.staleCheck tid a` record, the sequencing witness keeps it in
 flight, and `incLand` consumes it. A fragment starting at `k₀ = true`
 (and `done` there) asserts no record; its pairing relies on its entry
-state or a preceding fragment's run (`TempRunS.append`). The run is a big-number call's (module docstring): its own
+state or a preceding fragment's run (`TempRunS.append`). The run is a writer-free big-number call's (module docstring;
+`lean_nat_big_to_decimal`'s split path is outside it, STATUS:
+TEMPRUNS-WRITERS): its own
 steps are `OwnStepS` ones attributing it no writer (`cw = ⊥`), so it
 starts, advances and settles none and parks nothing (`OwnStepS.writer`,
 `writerSettle` and `writerLand` need a writer of the call's), so the
 call's references move only by what its steps consume and produce. A call
-handing a temporary to an object-array writer is outside it. Its
+running an object-array writer, or handing it a temporary, is outside it. Its
 sequencing is `GRunS.Seq`'s, from no writer of the call's (`W = []`), a
 separate premise of the theorems.
 - `incImm`: the call's `lean_inc` of `a` as a whole primitive
@@ -903,7 +922,8 @@ theorem TempRunS.envSeq {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState
       (step.nil_frame hd).1, (step.nil_frame hd).2, step.mine_eq⟩
 
 /-- **Along a labelled run over the split steps, from a state of the
-ownership discipline, sequenced from no writer of the call's** (the
+ownership discipline whose incoming holders are distinct holders other
+than `a` (`hS₀`), sequenced from no writer of the call's** (the
 statement of `TempRun.inv`, the events' entries for the counts' ones):
 no writer of the call's at any cut, the discipline holds, the
 temporaries' skips are entries of the ledger, the call holds its open
@@ -1134,8 +1154,9 @@ theorem TempRunS.bigTempLive {win : List (RunState × List TempEv)}
   · dsimp only; rw [hO, toLog_fst]; unfold edgesFrom; omega
 
 /-- **At the end of a labelled run over the split steps**
-(`TempRun.boundary`): the state's ledger is `L₀ ++ T`, `T` the events'
-entries, and the invariant holds with `T` exactly when with its residue
+(`TempRun.boundary`): the state's ledger is `L₀ ++ T` up to permutation
+(`List.Perm`; another thread's entries may follow the temporaries'), `T`
+the events' entries, and the invariant holds with `T` exactly when with its residue
 (`BigTempLive.boundary`). The residue's sign is not stated here
 (STATUS: TEMPRUNS-SIGN). -/
 theorem TempRunS.boundary {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {k : Bool}
@@ -1239,7 +1260,8 @@ theorem Discipline.band_of_skip {Q : Nat → Prop} {hf : Nat → Nat} {s : RunSt
   · exact ⟨h1, by omega⟩
 
 /-- **Along a labelled run over the split steps, from a state of the
-ownership discipline, for a protected argument, the history premise
+ownership discipline whose incoming holders are distinct holders other
+than `a` (`hS₀`), for a protected argument, the history premise
 holds**: once a temporary increment has skipped, `a`'s count is
 multi-threaded above `LEAN_RC_STUCK_ST` (a skip finds it so,
 `StaleSkip.band`, or frozen; every step keeps it so: `Rely` for the legacy
@@ -1373,8 +1395,9 @@ theorem TempRunS.history {tr : List RunStep} {log : List TempEv} {S : List Nat} 
       · exact absurd hm (skippedInc_not_mem_decEv a _ _)
 
 /-- **At the boundary of a labelled run over the split steps the residue
-is the leaked increments** (`TempRun.boundary_sign`): with every
-temporary closed, from a state of the ownership discipline, for a
+is the leaked increments** (`TempRun.boundary_sign`): at a closed log
+(a `TempWord` with `tempExcess = 0`; the open-retain flag is not
+restricted, so a checked add may still be in flight), from a state of the ownership discipline, for a
 protected argument, sequenced from no writer of the call's, the skipped
 increments are at most the skipped drops, so the residue is `d - i`
 `skippedDrop`s and no `skippedInc`. No premise on the history: the run
