@@ -2839,9 +2839,19 @@ and its exit are on main.
     `MarkFailSegment.permitted` given `Q₀ ⊆ Q` and the frame's references
     on `Q \ Q₀`), and `MarkSegment.solo`: the call's own marking of a
     private object, run alone, is a segment. Every lift theorem is proved
-    at `P = ⊥`; at `P ≠ ⊥` (`IRun.iLifts` at general `P`) is SC-2P's,
-    which closes the client's assumption on a lent ref the code exchanges
-    (docs/TRUST.md, `ApplyDom`'s row). SC-2P's run frame and publication
+    at a general `P` under a `P` name (SC-2P (2): `IRun.iLiftsP`,
+    `ILiftsP.fin`, `.trace`, `.run`, `ILiftTraceP.grun`,
+    `MarkSegmentP.ret`, `.iRun`, `MarkFailSegmentP.permitted`, and the
+    own-step helpers they use), the merged names their instances at
+    `P = ⊥`; `IRun.runMutP` composes the lift with `GRun.callMutP`
+    (`ILiftTraceP.frameMut` at a lifted run already taken),
+    closing the client's assumption on a lent ref the code exchanges
+    (docs/TRUST.md, `ApplyDom`'s row) at the lift: with the ref in `P`
+    the other threads may write it, and the lifted run relates it by a
+    `SharedRun` (`tests/LeanObjectModelTests/LiftP.lean`: another
+    thread's exchange of a lent ref in `P`, alone and after the code's
+    own exchange of it, lifted at `P` and not at `⊥`). The code contract
+    and the application at `P` are SC-2P (3)'s and APPLYI-P's. SC-2P's run frame and publication
     are proved: `GRun.callMutP`, the call among other threads at a run
     index `P`, relates each object of `Q \ Q₀` outside `P` by a
     `LentRun` and each of `Q ∩ P` by a `SharedRun` (`GRun.callMut` its

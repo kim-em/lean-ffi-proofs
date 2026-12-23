@@ -2008,6 +2008,37 @@ theorem IRun.runMutP {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → Q a) (hM : �
   obtain ⟨h1, -, -, -, h5, h6, h7, h8⟩ := hr.callMutP hd hQ₀ hM
   exact ⟨c, p, τ, hr, hτ, hF, h1, h5, h6, h7, h8⟩
 
+/-- **The lifted run an application took, framed at a run index `P`**
+(SC-2P): for a lifted run of the observation (`ILiftTraceP`) from a
+state of the discipline at `P`, laid out, with well-formed tokens, at
+the run's first call state, under what the lift asks (`ILiftsP`), the
+run's end is at the run's last call state where `Fin` holds
+(`ILiftsP.fin`), the lifted run is a run of the call's own steps and the
+other threads' at `P` (`ILiftTraceP.grun`), and on it (`GRun.callMutP`)
+the objects of `Q₀` outside `P` are related by a `Rely` step, each
+object of `Q \ Q₀` outside `P` by a `LentRun`, and each object of
+`Q ∩ P` by a `SharedRun`, at that same end: the frame of the
+interleaving the client selected, not of some lifted run
+(`IRun.runMutP`). -/
+theorem ILiftTraceP.frameMut {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → Q a)
+    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) {s u : CallState} {evs : List CallEvent}
+    (h : IRun E G s evs u) {σ τ : RunState} (hI : ILiftsP A Ψ Q₀ Q Pw hf G Fin σ s evs)
+    (htr : ILiftTraceP A Ψ Q₀ Q Pw hf σ s evs τ) (ha : σ.At s) (hd : DisciplineP Q Pw hf σ)
+    (hl : σ.Laid A hf) (ht : σ.g.TokensOK) :
+    τ.At u ∧ Fin τ u ∧ (∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) c p σ τ) ∧
+      DisciplineP Q Pw hf τ ∧
+      Rely (fun a => Q₀ a ∧ ¬ Pw a) hf σ.g.V.heap τ.g.V.heap ∧
+      (∀ a, Q a → ¬ Q₀ a → ¬ Pw a → ∃ o o', σ.g.V.heap a = some o ∧ τ.g.V.heap a = some o' ∧
+        LentRun (hf a) o o') ∧
+      (∀ a, Q a → ¬ Q₀ a → Pw a → ∃ o o', σ.g.V.heap a = some o ∧ τ.g.V.heap a = some o' ∧
+        SharedRun true (hf a) o o') ∧
+      (∀ a, Q₀ a → Pw a → ∃ o o', σ.g.V.heap a = some o ∧ τ.g.V.heap a = some o' ∧
+        SharedRun false (hf a) o o') := by
+  obtain ⟨hτ, hF⟩ := ILiftsP.fin hQ₀ hM h hI htr ha hd hl ht
+  obtain ⟨c, p, hr⟩ := htr.grun
+  obtain ⟨h1, -, -, -, h5, h6, h7, h8⟩ := hr.callMutP hd hQ₀ hM
+  exact ⟨hτ, hF, ⟨c, p, hr⟩, h1, h5, h6, h7, h8⟩
+
 end Restart
 
 end LeanObjectModel

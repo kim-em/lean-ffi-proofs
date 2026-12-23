@@ -19,6 +19,12 @@ index `P`, which another thread exchanges during the call
 lifted run relates `g` by a `SharedRun` of a lent object to its changed
 slot; at `P = ⊥` the change is no other threads' step, so no lifted run
 takes it (`IEnvSteps` fails).
+
+`SwapThenWrite` is the row-48 case itself, the run `[refSwap g, env]`:
+the code exchanges the lent `g` (`RefSwapOK` at the full `Q`), then
+another thread writes it from the lifted state; `IRun.runMutP` relates
+`g` by a `SharedRun` to a word neither the entry's nor the code's, and at
+`P = ⊥` no lifted run takes the other thread's change.
 -/
 
 namespace LeanObjectModelTests.LiftP
@@ -193,9 +199,322 @@ example {E : RuntimeEnv A} {G : Nat → Prop} : ∃ o o', σ.g.V.heap 0x100 = so
   rw [show σ.g.V.heap 0x100 = some g₀ from rfl] at ho; cases ho
   exact ⟨g₀, _, rfl, rfl, by decide, hr⟩
 
+/-- **The frame at the lifted run taken** (`ILiftTraceP.frameMut`): the
+lifted run of the change through `step` ends at `σ'`, where `g` is
+related by a `SharedRun` of a lent object from `g₀`. -/
+example {E : RuntimeEnv A} {G : Nat → Prop} : ∃ o, σ'.g.V.heap 0x100 = some o ∧
+    o.2 ≠ g₀.2 ∧ SharedRun true (hf 0x100) g₀ o := by
+  have hI : ILiftsP A [] Q₀ Q₃ P₃ hf G (fun _ _ => True) σ cs [.env σ'.g.V σ'.g.rd] :=
+    irun.iLiftsP (E := E) hQ₀ hA disc laid ht (fun _ => GState.callIdle_nil rfl)
+      (fun _ _ h => nomatch h) (fun ⟨_, h⟩ => nomatch h)
+      (fun _ _ _ _ _ _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), trivial⟩)
+  have htr : ILiftTraceP A [] Q₀ Q₃ P₃ hf σ cs [.env σ'.g.V σ'.g.rd] σ' :=
+    .env step rfl rfl (.nil _ _)
+  obtain ⟨-, -, -, -, -, -, h7, -⟩ := ILiftTraceP.frameMut (E := E) hQ₀ hM irun hI htr hA disc laid ht
+  obtain ⟨o, o', ho, ho', hr⟩ := h7 0x100 (.inr rfl) (by decide) rfl
+  rw [show σ.g.V.heap 0x100 = some g₀ from rfl] at ho; cases ho
+  exact ⟨o', ho', by rw [show σ'.g.V.heap 0x100 = some (g₀.1, g₁.2) from rfl] at ho'; cases ho'; decide, hr⟩
+
 /-- **At `P = ⊥` no lifted run takes the change**: `IEnvSteps` asks an
 `OtherStep` at `⊥` to the change's view, which would keep `g`'s body. -/
 example : ¬ IEnvSteps A [] Q₀ Q₃ hf σ cs [.env σ'.g.V σ'.g.rd] := fun ⟨_, _, _, h, hV, _, _⟩ =>
   not_step h hV
+
+/-! ## The code exchanges the lent ref, then another thread writes it
+
+TRUST.md's row-48 case itself: the run `[refSwap g, env]` from
+`MarkEvent.SwapLift`'s state, `g` lent (`Q₃ \ Q₀`) and in `P₃`. The code's
+own `Ref.set g v` (its contract's exchange, `RefSwapOK` at the full `Q₃`)
+is lifted to the call's own exchange; then another thread's `Ref.set g 3`
+(a `SharedWrite` of `g`, at the full `Q₃` too) is an `OtherStepP` from the
+lifted state. `IRun.runMutP` relates `g` by a `SharedRun` of a lent object
+to the other thread's ref, holding neither the entry's word nor the
+code's; at `P = ⊥` no lifted run takes the other thread's change. -/
+
+namespace SwapThenWrite
+
+open LeanObjectModelTests.MarkEvent.SwapLift (t effect)
+
+abbrev cs : CallState := LeanObjectModelTests.MarkEvent.SwapLift.cs
+
+/-- `SwapLift`'s state: the call holds `v` (`0x80`). -/
+abbrev σ : RunState := LeanObjectModelTests.MarkEvent.SwapLift.σ
+
+theorem disc₀ : Discipline Q₃ hf σ where
+  inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show LeanObjectModelTests.MarkEvent.SwapLift.mine₀ q + hf q ≤ heldOf hl q
+    rw [hf_eq, held_eq]; unfold LeanObjectModelTests.MarkEvent.SwapLift.mine₀; (repeat' split) <;> omega
+  committed := RunState.committed_of_nil rfl fun q => by
+    show LeanObjectModelTests.MarkEvent.SwapLift.mine₀ q + hf q ≤ heldOf hl q
+    rw [hf_eq, held_eq]; unfold LeanObjectModelTests.MarkEvent.SwapLift.mine₀; (repeat' split) <;> omega
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
+  present a ha := by rcases ha with rfl | rfl <;> rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha _ _ := by rcases ha with rfl | rfl <;> exact .root (by decide)
+  owned a o ha ho h := by rcases ha with rfl | rfl <;> cases ho <;> exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [σ, LeanObjectModelTests.MarkEvent.SwapLift.σ])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil (by simp [σ, LeanObjectModelTests.MarkEvent.SwapLift.σ])
+    fun _ _ => by simp [σ, LeanObjectModelTests.MarkEvent.SwapLift.σ]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem disc : DisciplineP Q₃ P₃ hf σ := disc₀.monoP fun _ h => h.elim
+
+theorem laid : σ.Laid A hf := RunState.Laid.of_laid wf.laid
+
+theorem ht : σ.g.TokensOK := by
+  refine ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ?_⟩
+  simp [σ, LeanObjectModelTests.MarkEvent.SwapLift.σ, V₀] at hb
+
+theorem hA : σ.At cs :=
+  ⟨rfl, rfl, rfl, fun _ => by simp [σ, LeanObjectModelTests.MarkEvent.SwapLift.σ, cs,
+    LeanObjectModelTests.MarkEvent.SwapLift.cs], (fun _ h => nomatch h), (fun _ h => nomatch h),
+    List.nodup_nil⟩
+
+/-- What `v` reaches is itself. -/
+theorem reach_v' {z : Nat} (h : OwnedReach σ.g.V.heap σ.g.L (fun _ => True) (· = 0x80) z) :
+    z = 0x80 := by
+  induction h with
+  | root h => exact h
+  | edge _ ho hlt _ ih =>
+    subst ih; cases ho
+    simp [LeanObjectModelTests.RelySteps.box, ObjBody.refs, ObjBody.fields] at hlt
+
+/-- The code's exchange keeps the caller's retention at the full `Q₃`. -/
+theorem swapOK₁ : RefSwapOK [] Q₃ hf c σ.g 0x100 g₀ g₁.2 :=
+  ⟨⟨16, [1], rfl⟩, by decide,
+    fun y z hy hz => by
+      rw [c_eq] at hy
+      by_cases e : y = 0x80
+      · subst e; obtain rfl := reach_v' hz
+        exact ⟨LeanObjectModelTests.RelySteps.box (-1), rfl, by decide, GState.not_marked_nil rfl _⟩
+      · simp [e] at hy,
+    fun P R hm a oa hP _ _ _ => by
+      simp only [List.mem_singleton, Prod.mk.injEq] at hm; obtain ⟨rfl, rfl⟩ := hm
+      rcases hP with rfl | rfl <;> exact .root (by decide),
+    fun _ op h => nomatch h⟩
+
+/-- The state the code's exchange is lifted to. -/
+abbrev σ₁ : RunState := σ.liftIn [] t σ.g.raw σ.g.resv
+
+/-- The other thread's stored word: the scalar `3`. -/
+def b₃ : ObjBody := .sealed .ref 16 [3]
+
+/-- `g` holding `3`, encoded. -/
+def l₂ : List (Nat × Obj) := [(0x40, LeanObjectModelTests.RelySteps.box (-1)),
+  (0x80, LeanObjectModelTests.RelySteps.box (-1)), (0x100, (g₀.1, b₃))]
+
+/-- What the other thread's exchange takes out of `g`: the code's `v`. -/
+def p₂ : Nat → Nat := fun y => g₁.2.refs.count y
+
+/-- After the other thread's `Ref.set g 3`. -/
+def σ₂ : RunState :=
+  ⟨⟨{ σ₁.g.V with heap := σ₁.g.V.heap.set 0x100 (g₀.1, b₃) }, readerOf l₂,
+    fun y => σ₁.g.held y + p₂ y - 0, σ₁.g.L, σ₁.g.D, σ₁.g.dels, σ₁.g.raw, σ₁.g.resv, σ₁.g.marks,
+    σ₁.g.pend⟩, σ₁.mine, σ₁.mineTok, σ₁.hfTok⟩
+
+theorem mine₁_eq (q : Nat) : σ₁.mine q = 0 := by
+  show LeanObjectModelTests.MarkEvent.SwapLift.mine₀ q + g₀.2.refs.count q -
+    (ObjBody.sealed .ref 16 [0x80]).refs.count q = 0
+  unfold LeanObjectModelTests.MarkEvent.SwapLift.mine₀
+  have e0 : g₀.2.refs.count q = 0 := by simp [g₀, ObjBody.refs, IsScalar]
+  rw [e0, show ObjBody.refs (.sealed .ref 16 [0x80]) = [0x80] by decide]
+  by_cases h : q = 0x80
+  · subst h; decide
+  · simp [h, Ne.symm h]
+
+theorem held₁_eq (q : Nat) : σ₁.g.held q =
+    (if q = 0x40 then 1 else 0) + if q = 0x100 then 2 else 0 := by
+  show heldOf hl q - LeanObjectModelTests.MarkEvent.SwapLift.mine₀ q + σ₁.mine q = _
+  rw [mine₁_eq, held_eq]; unfold LeanObjectModelTests.MarkEvent.SwapLift.mine₀
+  (repeat' split) <;> omega
+
+theorem heap₁ : σ₁.g.V.heap 0x100 = some (g₀.1, g₁.2) := rfl
+
+theorem heap₂_ne {x : Nat} (e : x ≠ 0x100) : σ₂.g.V.heap x = σ₁.g.V.heap x := by
+  show (if x = 0x100 then _ else _) = _
+  exact ite_eq_right_iff.mpr fun h => absurd h e
+
+theorem heap₁_ne {x : Nat} (e : x ≠ 0x100) : σ₁.g.V.heap x = σ.g.V.heap x := by
+  show (if x = 0x100 then _ else _) = _
+  exact ite_eq_right_iff.mpr fun h => absurd h e
+
+/-- The lifted state's bytes encode its heap. -/
+theorem wf₁ : σ₁.g.V.WF A σ₁.g.rd := by
+  have hok : HeapListOK A l₁ := by decide
+  have hh : V₀.heap.set 0x100 (g₀.1, g₁.2) = LeanHeap.ofList l₁ := by
+    funext a
+    by_cases h1 : a = 0x100
+    · subst h1; rfl
+    · simp only [LeanHeap.set, h1, ↓reduceIte]
+      by_cases h2 : a = 0x40
+      · subst h2; rfl
+      · by_cases h3 : a = 0x80
+        · subst h3; rfl
+        · simp [V₀, l, l₁, LeanObjectModelTests.MarkEvent.SwapLift.l₁, LeanHeap.ofList, List.lookup,
+            beq_false_of_ne h1, beq_false_of_ne h2, beq_false_of_ne h3]
+  have e : σ₁.g.V = ⟨.ofList l₁, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩ := by
+    show ({ V₀ with heap := V₀.heap.set 0x100 (g₀.1, g₁.2) } : AllocView) = _
+    rw [hh]; rfl
+  rw [e]
+  refine ⟨encodes_readerOf (by decide) hok, List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, hok.readerOf_within⟩
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+  rcases hb with rfl | rfl | rfl <;>
+  · refine ⟨⟨_, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+    have hm := mem_of_lookup hc
+    simp only [l₁, LeanObjectModelTests.MarkEvent.SwapLift.l₁, List.mem_cons, Prod.mk.injEq,
+      List.not_mem_nil, or_false] at hm
+    rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> first | exact absurd rfl hne | decide
+
+theorem laid₁ : σ₁.Laid A hf := RunState.Laid.of_laid wf₁.laid
+
+theorem writes₂ : WritesOnly (readerOf l₁) (readerOf l₂) 0x100 (Obj.extent (g₀.1, g₁.2)) :=
+    fun x hx => by
+  have e1 : (Obj.encode (g₀.1, g₁.2)).length = 16 := by decide
+  have e2 : (Obj.encode (g₀.1, b₃)).length = 16 := by decide
+  have e3 : Obj.extent (g₀.1, g₁.2) = 16 := rfl
+  rcases hx with hx | hx
+  · have h : ¬ 256 ≤ x := by omega
+    simp [readerOf, l₁, LeanObjectModelTests.MarkEvent.SwapLift.l₁, l₂, List.find?, h]
+  · have h1 : ¬ x < 256 + (Obj.encode (g₀.1, g₁.2)).length := by omega
+    have h2 : ¬ x < 256 + (Obj.encode (g₀.1, b₃)).length := by omega
+    simp [readerOf, l₁, LeanObjectModelTests.MarkEvent.SwapLift.l₁, l₂, List.find?, h1, h2]
+
+/-- What the other thread's exchange changes is `g`. -/
+theorem changed₂ {x : Nat} (hx : σ₁.g.Changed σ₂.g x) : x = 0x100 := by
+  rcases GState.Changed.heap_or_eq (s' := σ₂.g) laid₁.1 (a := 0x100) heap₁ (Nat.le_refl _) writes₂ hx
+    with h | h
+  · exact Classical.byContradiction fun e => h (heap₂_ne e)
+  · exact h
+
+/-- The other thread's exchange keeps the retention at the full `Q₃`. -/
+theorem swapOK₂ : RefSwapOK [] Q₃ hf (fun _ => 0) σ₁.g 0x100 (g₀.1, g₁.2) b₃ :=
+  ⟨⟨16, [0x80], rfl⟩, by decide,
+    fun _ _ hy _ => absurd hy (Nat.lt_irrefl 0),
+    fun P R hm a oa hP _ _ _ => by
+      simp only [List.mem_singleton, Prod.mk.injEq] at hm; obtain ⟨rfl, rfl⟩ := hm
+      rcases hP with rfl | rfl <;> exact .root (by decide),
+    fun _ op h => nomatch h⟩
+
+/-- **The other thread's `Ref.set g 3` from the lifted state, at `P₃`**. -/
+theorem step₂ : OtherStepP A [] Q₃ P₃ hf (fun _ => 0) p₂ σ₁ σ₂ := by
+  refine ⟨.write (x := 0x100) (o := (g₀.1, g₁.2)) (b := b₃) heap₁ .ref
+      (fun h => by cases h) (fun h => h.resolve_left (by decide)) (.inr (.inr swapOK₂)) rfl
+      (fun y => by simp [b₃, ObjBody.refs, IsScalar]) (fun _ => rfl) (fun y => Nat.zero_le _) rfl
+      (fun y => rfl) rfl rfl rfl
+      (fun _ y hy => absurd hy (Nat.lt_irrefl 0)) writes₂ (fun _ => by decide) rfl rfl
+      (.inr (by decide)) rfl rfl (fun _ _ h => by cases h),
+    fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+    fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl,
+    (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl,
+    GState.PendKept.of_nil rfl⟩
+  · show 0 + σ₁.mine q + hf q ≤ σ₁.g.held q
+    rw [mine₁_eq, hf_eq, held₁_eq]; (repeat' split) <;> omega
+  · show 0 + σ₁.mine q + hf q + 0 + 0 + 0 ≤ σ₁.g.held q + min (p₂ q) (0 - 0)
+    rw [mine₁_eq, hf_eq, held₁_eq, Nat.sub_self, Nat.min_zero]; (repeat' split) <;> omega
+  · rcases hx with hx | hx
+    · obtain rfl := changed₂ hx
+      exact .inr (.inl (.root (.inl (by decide))))
+    · -- the reference taken out is `v`, reached through `g`'s old slot
+      have e : x = 0x80 := by
+        simp only [p₂] at hx
+        rw [show g₁.2.refs = [0x80] by decide] at hx
+        simp only [List.count_singleton] at hx
+        split at hx <;> first | omega | (rename_i h; exact (beq_iff_eq.mp h).symm)
+      subst e
+      exact .inr (.inl (.edge (y := 0x100) (.root (.inl (by decide))) heap₁ (by decide) trivial))
+  · by_cases e : x = 0x100
+    · subst e; cases hx
+      simp [b₃, ObjBody.refs, ObjBody.fields, IsScalar] at hy
+    · rw [heap₂_ne e] at hx; rw [hx] at hy; simp at hy
+  · obtain rfl := changed₂ hx
+    rw [heap₁] at ho; cases ho; exact absurd hrc (by decide)
+  · by_cases e : x = 0x100
+    · subst e; rw [heap₁] at ho; cases ho; exact absurd hu (by decide)
+    · rw [heap₂_ne e, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+
+/-- The run: the code's exchange, then the other thread's. -/
+theorem irun {E : RuntimeEnv A} :
+    IRun E (· = 0x100) cs [.refSwap 0x100 t, .env σ₂.g.V σ₂.g.rd] (t.withView σ₂.g.V σ₂.g.rd) :=
+  .refSwap effect (.env (.nil _))
+
+/-- What the generic lift asks at the exchange and after it: `g` outside
+`Q₀`, the global `g` held by the caller's frame, `RefSwapOK` at `Q₃`; then
+nothing past the other thread's change. -/
+theorem restarts : IRestartsP A [] Q₀ Q₃ P₃ hf (· = 0x100) (fun _ _ => True) σ cs
+    [.refSwap 0x100 t, .env σ₂.g.V σ₂.g.rd] :=
+  ⟨by decide, fun g hg => .inl (by subst hg; decide), fun o b ho hb => by
+      have : o = g₀ := by
+        have : σ.g.V.heap 0x100 = some g₀ := rfl
+        rw [this] at ho; cases ho; rfl
+      subst this
+      have : b = g₁.2 := by simp [t, LeanObjectModelTests.MarkEvent.SwapLift.t, LeanHeap.set] at hb; exact hb.symm
+      subst this
+      exact swapOK₁,
+    fun _ _ _ _ => ⟨(fun _ _ h => nomatch h),
+      fun _ _ _ _ _ _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), trivial⟩⟩⟩
+
+/-- **The row-48 case lifted** (`IRun.runMutP`): the code exchanges the lent
+`g` and another thread then writes it; the run lifts at `P₃`, and `g` is
+related by a `SharedRun` of a lent object from the entry's `g₀` to the
+other thread's ref, whose word is neither the entry's nor the code's. -/
+example {E : RuntimeEnv A} : ∃ o o', σ.g.V.heap 0x100 = some o ∧ o' = (g₀.1, b₃) ∧
+    o'.2 ≠ o.2 ∧ o'.2 ≠ g₁.2 ∧ SharedRun true (hf 0x100) o o' := by
+  obtain ⟨-, -, τ, -, hτ, -, -, -, -, h7, -⟩ := irun.runMutP (E := E) (Ψ := []) hQ₀ hM hA disc laid ht
+    (fun _ => GState.callIdle_nil rfl) (fun _ _ h => nomatch h) (fun ⟨_, h⟩ => by simp at h)
+    restarts (fun _ _ _ => ⟨fun _ => 0, p₂, σ₂, step₂, rfl, rfl, fun _ _ _ => trivial⟩)
+  obtain ⟨o, o', ho, ho', hr⟩ := h7 0x100 (.inr rfl) (by decide) rfl
+  have e : τ.g.V.heap 0x100 = some (g₀.1, b₃) := by rw [hτ.view]; rfl
+  rw [e] at ho'; cases ho'
+  rw [show σ.g.V.heap 0x100 = some g₀ from rfl] at ho; cases ho
+  exact ⟨g₀, _, rfl, rfl, by decide, by decide, hr⟩
+
+/-- The lifted state is one of the discipline at `⊥`: the code's exchange
+as the call's own step (`RefSwapEffect.ownStep`), whose run keeps it. -/
+theorem disc₁ : Discipline Q₃ hf σ₁ := by
+  obtain ⟨o, b, hst⟩ := effect.ownStep (Q₀ := Q₀) (Ψ := []) hA disc₀ laid (GState.callIdle_nil rfl)
+    (by decide) List.not_mem_nil (fun _ => rfl) (.root (.inl (by decide))) fun o b ho hb => by
+      have : o = g₀ := by
+        have : σ.g.V.heap 0x100 = some g₀ := rfl
+        rw [this] at ho; cases ho; rfl
+      subst this
+      have : b = g₁.2 := by simp [t, LeanObjectModelTests.MarkEvent.SwapLift.t, LeanHeap.set] at hb; exact hb.symm
+      subst this
+      exact swapOK₁
+  have hr : GRun (OwnStepM A [] Q₀ Q₃ hf) (OtherStep A [] Q₃ hf) _ _ σ σ₁ := .own (.refx hst) (.done _)
+  exact (hr.callMut disc₀ hQ₀ hM).1
+
+/-- **At `P = ⊥` no lifted run takes the other thread's change**: the
+lifted exchange's state is of the discipline at `⊥`, laid out, with
+well-formed tokens, and any `OtherStep` at `⊥` from it would keep `g`'s
+body, which the change replaces. -/
+example : ¬ IEnvSteps A [] Q₀ Q₃ hf σ cs [.refSwap 0x100 t, .env σ₂.g.V σ₂.g.rd] := fun h => by
+  have ht₁ : σ₁.g.TokensOK := by
+    refine ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ?_⟩
+    simp [σ₁, RunState.liftIn, t, LeanObjectModelTests.MarkEvent.SwapLift.t, V₀] at hb
+  obtain ⟨_, _, τ, hs, hV, _, _⟩ := h disc₁ laid₁ ht₁
+  have hs' : OtherStep A [] Q₃ hf _ _ σ₁ τ := hs
+  have := ((hs'.frame disc₁).1 0x100 (g₀.1, g₁.2) (g₀.1, b₃) (.inr rfl) heap₁
+    (by rw [hV]; rfl)).1
+  exact absurd (congrArg Prod.snd this) (by decide)
+
+end SwapThenWrite
 
 end LeanObjectModelTests.LiftP
