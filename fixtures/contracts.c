@@ -2620,7 +2620,8 @@ static void rcruns(void) {
    string's m_size, a closure's arity (else 0), CAP its m_capacity (0
    for the rest), BLK the size the allocator was asked for at the live
    block starting at it (`-` for none, from the block log), U
-   mi_usable_size when mimalloc's heap holds it (`-` when not). */
+   mi_usable_size at such a block when mimalloc's heap holds it (`-`
+   when not, or no block). */
 static int bk_readable(lean_object *o, size_t span);
 /* The bytes of an object's header struct, by its tag (its first 8
    bytes read). */
@@ -2659,13 +2660,15 @@ static void bk_desc(char *buf, size_t n, lean_object *o) {
     int w = snprintf(buf, n, "%c.%d.%zx.%zx.%zx.", k, o->m_rc, e, sz, cap);
     size_t b = blk_size(o);
     if (b) w += snprintf(buf + w, n - w, "%zx", b); else w += snprintf(buf + w, n - w, "-");
-    if (mi_is_in_heap_region(o)) snprintf(buf + w, n - w, ".%zx", mi_usable_size(o));
+    /* mi_usable_size only at a logged block's base (not at an interior
+       address, a compacted region's objects) */
+    if (b && mi_is_in_heap_region(o)) snprintf(buf + w, n - w, ".%zx", mi_usable_size(o));
     else snprintf(buf + w, n - w, ".-");
 }
 
 /* The bytes an object's fields that the walk reads span, from its
    header: a constructor's object fields, an array's elements (its size,
-   rejected past its capacity: 0), else 0. */
+   rejected past its capacity: 0), a closure's fixed arguments, else 0. */
 static size_t bk_span(lean_object *o, size_t *nf) {
     *nf = 0;
     if (!bk_hdr_ok(o)) return 0;
@@ -2678,21 +2681,24 @@ static size_t bk_span(lean_object *o, size_t *nf) {
         *nf = sz;
         return sizeof(lean_array_object) + 8 * sz;
     }
+    if (lean_is_closure(o)) { *nf = lean_closure_num_fixed(o); return sizeof(lean_closure_object) + 8 * *nf; }
     return 0;
 }
 /* The region the walk may read outside the block log: a compacted
    region's buffer while its records are printed, else empty. */
 static uintptr_t bk_rlo, bk_rhi;
-/* The objects reachable from r through constructor fields and array
-   elements, r first, breadth first, each once: a node's fields read
+/* The objects reachable from r through constructor fields, array
+   elements and closures' fixed arguments, r first, breadth first, each once: a node's fields read
    only when it is a live block (the block log) or inside the region,
    covering the fields read. With slots, kids[i] lists node i's
-   children's indices or tagged scalars, in slot order, nk[i] their
-   number; without, only the nodes are found (a state's wide arrays). */
+   children's indices or tagged scalars' words, in slot order, sc[i]
+   which are scalars, nk[i] their number; without, only the nodes are
+   found (a state's wide arrays). */
 enum { BKR = 1024, BKF = 64 };
 static lean_object *bk_seen[BKR];
-/* a slot: >= 0 a node's index, < 0 the tagged scalar -slot */
-static long long bk_kids[BKR][BKF];
+/* a slot: a node's index, or (bk_sc) a tagged scalar's word */
+static uintptr_t bk_kids[BKR][BKF];
+static unsigned char bk_sc[BKR][BKF];
 static int bk_nseen, bk_nk[BKR];
 static int bk_readable(lean_object *o, size_t span) {
     if (lean_is_scalar(o)) return 0;
@@ -2713,9 +2719,13 @@ static void bk_walk(lean_object *r, int slots) {
         size_t m, span = bk_span(o, &m);
         if (!bk_readable(o, span)) m = 0;
         for (size_t j = 0; j < m; j++) {
-            lean_object *c = lean_is_ctor(o) ? lean_ctor_get(o, j) : lean_array_get_core(o, j);
+            lean_object *c = lean_is_ctor(o) ? lean_ctor_get(o, j)
+                : lean_is_array(o) ? lean_array_get_core(o, j) : lean_closure_get(o, j);
             if (slots && bk_nk[k] == BKF) { fprintf(stderr, "contracts: a node of over %d fields\n", BKF); exit(1); }
-            if (lean_is_scalar(c)) { if (slots) bk_kids[k][bk_nk[k]++] = -(long long)(uintptr_t)c; continue; }
+            if (lean_is_scalar(c)) {
+                if (slots) { bk_sc[k][bk_nk[k]] = 1; bk_kids[k][bk_nk[k]++] = (uintptr_t)c; }
+                continue;
+            }
             int at = -1;
             for (int i = 0; at < 0 && i < bk_nseen; i++) if (bk_seen[i] == c) at = i;
             if (at < 0) {
@@ -2723,7 +2733,7 @@ static void bk_walk(lean_object *r, int slots) {
                 at = bk_nseen;
                 bk_seen[bk_nseen++] = c;
             }
-            if (slots) bk_kids[k][bk_nk[k]++] = at;
+            if (slots) { bk_sc[k][bk_nk[k]] = 0; bk_kids[k][bk_nk[k]++] = (uintptr_t)at; }
         }
     }
 }
@@ -2847,7 +2857,7 @@ static void bk_end(lean_object *r, int borrowed) {
        its count covers them (else leak, the record failing its count) */
     int drops = same + (live && bk_held) + (live && borrowed);
     if (live && drops) {
-        int c = ((lean_object *)bk_addr[0])->m_rc;
+        long long c = ((lean_object *)bk_addr[0])->m_rc;
         if (c < 0) c = -c;
         if (c < drops) drops = 0;
         for (int i = 0; i < drops; i++) lean_dec((lean_object *)bk_addr[0]);
@@ -2866,8 +2876,9 @@ static void bk_end(lean_object *r, int borrowed) {
 /* `bkg NAME SRC RES EXTRA FREES`: a call on a graph: SRC each source
    node's descriptions before and after the call, D/D' (D' as
    `bk_after`), RES each object reachable from the result (`bk_walk`) as
-   D@ID>SLOTS, ID nI when it is source node I, r when it is in the
-   compacted region, + when its block was allocated during the call,
+   D@ID>SLOTS, ID nI when it is source node I, rW when it starts in the
+   compacted region, W (hex) the region's bytes from its start, + when
+   its block was allocated during the call,
    else -, SLOTS its fields in order, each a child's index in RES or sW
    the tagged scalar W, joined by + (- for none), EXTRA the descriptions of the objects reachable
    from the other object the call returns (the stateful max sharing's
@@ -2877,6 +2888,9 @@ static lean_object *bkg_src[BKN];
 static uintptr_t bkg_addr[BKN];
 static char bkg_before[BKN][128];
 static int bkg_n;
+/* the root's count at entry, and whether every result object in the
+   compacted region is at count 0 (the read-back's invariant) */
+static int bkg_rc0, bkg_rzero;
 /* The source graph: a constructor (node 0) of a string, an array of an
    equal string and a byte array, the byte array again (shared), and a
    constructor of a scalar. */
@@ -2901,6 +2915,7 @@ static lean_object *bkg_build(void) {
 /* `refs`: the fixture's references to the root beyond the one built */
 static void bkg_begin(const char *name, lean_object *root, int refs) {
     for (int i = 0; i < refs; i++) lean_inc(root);
+    bkg_rc0 = root->m_rc;
     for (int i = 0; i < bkg_n; i++) {
         bkg_addr[i] = (uintptr_t)bkg_src[i];
         bk_desc(bkg_before[i], sizeof bkg_before[i], bkg_src[i]);
@@ -2909,16 +2924,21 @@ static void bkg_begin(const char *name, lean_object *root, int refs) {
     bk_epoch = blk_now();
     nlog = 0; logging = 1;
 }
-/* Whether every source node is live, so that the fixture may drop it. */
+/* Whether every source node is live and the root at its entry count
+   (every call keeps it: the borrowing ones, and the stateful max
+   sharing's state the reference it consumes), so that the fixture may
+   drop its references. */
 static int bkg_end2(lean_object *r, lean_object *extra) {
     logging = 0;
     int live = 1;
+    bkg_rzero = 1;
     char b[128];
     for (int i = 0; i < bkg_n; i++) {
         bk_after(b, sizeof b, bkg_addr[i]);
         live &= bk_live(bkg_addr[i]);
         printf("%s%s/%s", i ? "," : " ", bkg_before[i], b);
     }
+    if (live && bkg_src[0]->m_rc != bkg_rc0) live = 0;
     bk_walk(r, 1);
     if (bk_nseen == 0) printf(" -");
     for (int i = 0; i < bk_nseen; i++) {
@@ -2928,15 +2948,18 @@ static int bkg_end2(lean_object *r, lean_object *extra) {
         int src = -1;
         for (int j = 0; j < bkg_n; j++) if (bkg_addr[j] == a) src = j;
         if (src >= 0) printf("n%d", src);
-        else if (bk_rlo <= a && a < bk_rhi) printf("r");
+        else if (bk_rlo <= a && a < bk_rhi) {
+            printf("r%zx", (size_t)(bk_rhi - a));
+            if (bk_seen[i]->m_rc != 0) bkg_rzero = 0;
+        }
         else if (blk_seq(bk_seen[i]) > bk_epoch) printf("+");
         else printf("-");
         printf(">");
         if (bk_nk[i] == 0) printf("-");
         for (int j = 0; j < bk_nk[i]; j++) {
-            long long v = bk_kids[i][j];
-            if (v >= 0) printf("%s%lld", j ? "+" : "", v);
-            else printf("%ss%llx", j ? "+" : "", (unsigned long long)-v);
+            uintptr_t v = bk_kids[i][j];
+            if (!bk_sc[i][j]) printf("%s%zu", j ? "+" : "", (size_t)v);
+            else printf("%ss%zx", j ? "+" : "", (size_t)v);
         }
     }
     if (extra) bk_walk(extra, 0); else bk_nseen = 0;
@@ -2990,8 +3013,9 @@ static void bk_ok(lean_object *res, const char *what) {
    directory (CONTRACTS_WORK, which fixtures.sh sets to its directory
    under /var/tmp and removes on exit; else /var/tmp), read back
    (`compacted_region_read`): RES the region's objects from its root,
-   `r` those inside the region's buffer (module.cpp's region constructor:
-   its size at usize field 2, the root's offset in the buffer at 4). */
+   `r` those starting inside the region's buffer (module.cpp's region
+   constructor: its size at usize field 2, the root's offset in the
+   buffer at 4). */
 static void bk_compact(int refs) {
     const char *dir = getenv("CONTRACTS_WORK");
     char fn[4096];
@@ -3014,6 +3038,13 @@ static void bk_compact(int refs) {
     bk_rhi = bk_rlo + lean_ctor_get_usize(region, 2);
     int live = bkg_end(croot);
     bk_rlo = bk_rhi = 0;
+    /* a read-back object at a nonzero count: the region's destruction
+       would free into it, so stop (the record above already fails) */
+    if (!bkg_rzero) {
+        fflush(stdout);
+        fprintf(stderr, "contracts: bkg: a compacted object at a nonzero count\n");
+        _exit(1);
+    }
     lean_inc(region);
     lean_dec(rd);
     lean_dec(lean_compacted_region_free(region));
@@ -3174,9 +3205,10 @@ static void backing(void) {
         BK("apush.room", bk_arr(3, 8), rc, lean_array_push(A, lean_box(9)));
         BK("apush.full", bk_arr(3, 3), rc, lean_array_push(A, lean_box(9)));
         BK("apop", bk_arr(3, 4), rc, lean_array_pop(A));
-        /* a closure's partial application: fix_args (apply.cpp:19) */
+        /* a closure's partial application: fix_args (apply.cpp:19), its
+           captured string carried into the new closure */
         lean_object *cl = lean_alloc_closure((void *)bk_f3, 3, 1);
-        lean_closure_set(cl, 0, lean_box(1));
+        lean_closure_set(cl, 0, bk_str(3, 4));
         BK("lapply", cl, rc, lean_apply_1(A, lean_box(2)));
     }
     /* calls without an object argument */

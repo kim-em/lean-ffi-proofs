@@ -457,6 +457,45 @@ newwraps+=" -Wl,--wrap=_ZnamSt11align_val_tRKSt9nothrow_t -Wl,--wrap=_ZnwmSt11al
 # fixture records for the bk and bkg records (the allocator's
 # `AllocView.blocks`, contracts.c `blk_size`).
 newwraps+=" -Wl,--wrap=mi_malloc -Wl,--wrap=lean_alloc_small_object_core"
+# No object the fixtures link resizes a block: no undefined reference,
+# in any archive of leanc's link (`leanc --print-ldflags`), to one of
+# mimalloc's resize entry points, the only calls that could keep a
+# block's address while changing its size; and inside libleanrt's
+# mimalloc.cpp.o, which defines them, only its heap profiler's buffer
+# code (on_snapshot, mi_pb_len_field, mi_pb_strings_intern: the
+# profiler's own snapshot buffers) has a relocation against one. A
+# Lean object is a block of mi_malloc's or the small allocator's (the
+# block log above), so no runtime path grows or shrinks one in place.
+command -v nm >/dev/null && command -v objdump >/dev/null ||
+  { echo "resize scan: needs nm and objdump"; exit 1; }
+resize_re=' U (mi_(realloc|reallocn|reallocf|reallocarr|reallocarray|rezalloc|recalloc|expand)(_aligned(_at)?)?|mi_heap_(realloc|reallocn|reallocf|rezalloc|recalloc)(_aligned(_at)?)?)$'
+resize_refs() { nm -A "$@" 2>/dev/null | grep -E "$resize_re" || true; }
+resize_libs=()
+for l in leancpp Lean Std Init leanrt cadical Lake LeanExport; do
+  [ -f "$tc/lib/lean/lib$l.a" ] || { echo "resize scan: no lib$l.a"; exit 1; }
+  resize_libs+=("$tc/lib/lean/lib$l.a")
+done
+found=$(resize_refs "${resize_libs[@]}")
+[ -z "$found" ] || { echo "resize scan: references to a resize entry point:"; echo "$found"; exit 1; }
+resize_sym='(mi_(realloc|reallocn|reallocf|reallocarr|reallocarray|rezalloc|recalloc|expand)|mi_heap_(realloc|reallocn|reallocf|rezalloc|recalloc)|_mi_heap_realloc_zero)'
+resize_callers() {
+  objdump -dr "$1" | awk -v re="$resize_sym" '
+    /^[0-9a-f]+ <.*>:$/ { fn = $2 }
+    /R_X86_64_/ { s = $NF; sub(/[-+]0x[0-9a-f]+$/, "", s); if (s ~ ("^" re "(_aligned(_at)?)?$")) print fn }' | sort -u
+}
+(cd "$work" && "$tc/bin/llvm-ar" x "$tc/lib/lean/libleanrt.a" mimalloc.cpp.o)
+callers=$(resize_callers "$work/mimalloc.cpp.o")
+want='<_ZL11on_snapshotP13mi_profiler_s>:
+<_ZL15mi_pb_len_fieldP11mi_pb_buf_tjPKvm>:
+<_ZL20mi_pb_strings_internP15mi_pb_strings_tPKc>:'
+[ "$callers" = "$want" ] || { echo "resize scan: mimalloc.cpp.o's callers of a resize entry point:"; echo "$callers"; exit 1; }
+# its self-test: an object calling mi_realloc is reported
+printf 'void *mi_realloc(void *, unsigned long);\nvoid *rz(void *p) { return mi_realloc(p, 64); }\n' > "$work/rz.c"
+"$cc" -std=gnu17 -O1 -c "$work/rz.c" -o "$work/rz.o"
+[ -n "$(resize_refs "${resize_libs[@]}" "$work/rz.o")" ] ||
+  { echo "resize scan self-test: a reference to mi_realloc was not reported"; exit 1; }
+[ "$(resize_callers "$work/rz.o")" = "<rz>:" ] ||
+  { echo "resize scan self-test: rz's call of mi_realloc was not found"; exit 1; }
 # contracts.c is compiled with unwind tables: a caught failure's
 # exception unwinds through its callbacks (mark_mt_fn, mark_per_fn) to
 # the catching frame, which a host compiler defaulting to no tables
@@ -1088,7 +1127,7 @@ mutate("bkgsrc", "bkg deepcopy ", 2, item(1, side(1, d(plus8, 4, 5, 6))))
 mutate("bkgres", "bkg deepcopy ", 3, item(1, d(plus8, 5)))
 mutate("bkgtopo", "bkg share ", 3, item(2, lambda x: x.replace(">1+3", ">3+1")))
 mutate("bkgid", "bkg deepcopy ", 3, item(1, lambda x: x.replace("@+", "@n1")))
-mutate("bkgregion", "bkg compact ", 3, item(0, lambda x: x.replace("@r", "@-")))
+mutate("bkgregion", "bkg compact ", 3, item(0, lambda x: x.split("@")[0] + "@->" + x.split(">", 1)[1]))
 mutate("bkgzero", "bkg deepcopy ", 3, item(0, d(const("0"), 1)))
 mutate("bkgfree", "bkg deepcopy ", 5, const("0.-"))
 # an in-place result at count 0, a missing operand, missing reached
@@ -1099,7 +1138,7 @@ mutate("bkopmissing", "bk bslice.room s.1.", 6, const("-"))
 mutate("bkkidmissing", "bk fdata s.1.", 5, const("-"))
 mutate("bkarm", "bk bslice.exact s.1.", 4,
        res(lambda p: ".".join({4: "e", 5: "26", 6: "28"}.get(j, x) for j, x in enumerate(p.split(".")))))
-mutate("bkgshareid", "bkg share ", 3, item(1, lambda x: x.replace("@n1", "@-")))
+mutate("bkgshareid", "bkg share ", 3, item(1, lambda x: x.replace("@n1", "@+")))
 mutate("bkgroot", "bkg deepcopy.held ", 2, item(0, lambda x: x.replace("c.2.", "c.1.")))
 def first_counted(p, ps=None):
     xs = p.split(",")
@@ -1118,6 +1157,18 @@ mutate("bkgslot", "bkg deepcopy ", 3, item(4, lambda x: x.replace(">sb", ">-")))
 mutate("bkgfresh", "bkg deepcopy ", 3, item(0, lambda x: x.replace("@+", "@-")))
 mutate("bkgstatesame", "bkgstate sharestate ", 2, const("0"))
 mutate("bktask", "bktask ", 1, const("0"))
+# a spawned task single-threaded, a float box of one word, a closure's
+# capture not reached, a compacted string's capacity changed, a
+# compacted root past its region, a borrowed root left one reference
+# short, a returned state object at count 0, a size past the bound
+mutate("bkspawnrc", "bk kspawn ", 4, res(d(const("1"), 1)))
+mutate("bkfbox", "bk fdata s.1.", 5, item(0, d(const("8"), 3)))
+mutate("bkcapture", "bk lapply l.1.", 5, const("-"))
+mutate("bkgcap", "bkg compact ", 3, item(1, d(const("8"), 4)))
+mutate("bkgroom", "bkg compact ", 3, item(0, lambda x: x.split("@")[0] + "@r1>" + x.split(">", 1)[1]))
+mutate("bkgrootafter", "bkg deepcopy.held ", 2, item(0, side(1, d(const("1"), 1))))
+mutate("bkgstate0", "bkg sharestate ", 4, item(0, d(const("0"), 1)))
+mutate("bkbound", "bk spush.room t.1.", 2, d(const("200000"), 3, 4))
 PY
 while IFS='|' read -r m want; do
   if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1); then
@@ -1145,14 +1196,14 @@ bkgsrc|bkg deepcopy: node 1's capacity changed
 bkgres|bkg deepcopy: result object 1 is not allocator-backed
 bkgtopo|bkg share: the result graph
 bkgid|bkg deepcopy: result object 1 is n1
-bkgregion|bkg compact: result object 0 is -
+bkgregion|bkg compact: result object 0 is -, expected r
 bkgzero|bkg deepcopy: result object 0 at count 0
 bkgfree|bkg deepcopy: node 0 is freed
 bkcount|bk spush.room: the argument's count after the call 0, expected 1
 bkopmissing|bk bslice.room: operands [], expected [s]
 bkkidmissing|bk fdata: reached objects [], expected [c, c]
 bkarm|bk bslice.exact: the result's size and capacity 7 14, expected 7 7
-bkgshareid|bkg share: result object 1 is -, expected n1
+bkgshareid|bkg share: result object 1 is +, expected n1
 bkgroot|bkg deepcopy.held: the root at count 1, expected 2
 bkgstate|bkg sharestate: returned state object
 bkaftercount|bk bslice.off: the argument's count after the call 1, expected 2
@@ -1162,6 +1213,14 @@ bkgslot|bkg deepcopy: the result graph
 bkgfresh|bkg deepcopy: result object 0 is -, expected +
 bkgstatesame|bkgstate sharestate: the returned state does not give a second call the first call's root
 bktask|bktask: on a worker 0
+bkspawnrc|bk kspawn: the result at count 1, expected -1
+bkfbox|bk fdata: reached objects [c.0.8, c.0.10], expected [c.0.10, c.0.10]
+bkcapture|bk lapply: reached objects [], expected [t.3.4]
+bkgcap|bkg compact: the result graph
+bkgroom|bkg compact: result object 0's extent 40 past the region's 1 bytes
+bkgrootafter|bkg deepcopy.held: the root's count after the call 1, expected 2
+bkgstate0|bkg sharestate: returned state object 0 at count 0
+bkbound|bad line bk spush.room
 MUT
 # A raw word in a surviving array argument equal to a node's checker
 # address must be reported, not taken for that node.

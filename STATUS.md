@@ -4684,27 +4684,39 @@ and its exit are on main.
       operands and the objects it reaches, and the result's size and
       capacity, which tell its arm (for example a slice's exact or
       doubled growth), its element size or fixed arguments, the
-      argument's count after the call, and that a new result's block was
-      allocated during the call. For a graph, they also cover the root's
-      count at entry, the result's shape, slots and sharing, and each
-      object's identity (allocated during the call, a reused source node,
-      or in the region).
+      argument's count after the call, a new result's count (1, a spawned
+      task's -1), that a new result's block was allocated during the
+      call, and the kind, E and size of each object it reaches (a float
+      box's 16 bytes, a closure's captures). For a graph, they also cover
+      the root's count at entry and after the call, the result's shape,
+      capacities, slots and sharing, and each object's identity
+      (allocated during the call, a reused source node, or in the
+      region).
     - The checks: the argument is backed before the call. A surviving
       argument keeps its block, capacity and backing, and so does every
       borrowed operand. An argument that does not survive is freed once,
       at its extent. Its result and every object reachable from it is
       backed at a nonzero count, except a compacted region's objects,
-      which are at 0 and in the region.
+      which are at 0 with their whole extent in the region. So is every
+      object reachable from a returned state.
     - Coverage asks for every case at every count.
-    - Thirty-six mutations in `scripts/fixtures.sh` must each be reported
+    - Forty-four mutations in `scripts/fixtures.sh` must each be reported
       by their own diagnostic.
     - This is evidence only for the arms these calls drive.
   - Verified-by-review: an independent read-only Codex review, given only
     the C sources and the three claims, nothing of this repository. It is
     posted on the ASSUMED-BACKING-C pull request. It covers the arms no
     fixture calls, every overflow and panic arm among them.
-  - No object of the toolchain's `libleanrt.a` or `libleancpp.a`
-    references a `realloc` (an `nm` scan).
+  - No resize (`scripts/fixtures.sh`'s resize scan, with its self-test):
+    no object of any archive in leanc's link has an undefined reference
+    to one of mimalloc's resize entry points (`mi_realloc`, `mi_expand`,
+    `mi_rezalloc`, `mi_recalloc` and their variants), and inside
+    `mimalloc.cpp.o`, which defines them, only the heap profiler's
+    snapshot buffer code has a relocation against one. The block log
+    sees only allocations and frees, so this scan, not the log, is the
+    evidence that no block changes size in place. The libc `realloc`
+    referenced by `libcadical.a` is on cadical's own `malloc` storage,
+    never a Lean object.
   - Allocator primitives:
     - Contract:
       - `lean_alloc_object` (object.cpp:366): every array, scalar array,
@@ -4780,7 +4792,7 @@ and its exit are on main.
         (`bkg sharestate`): its `visit_string` and `visit_sarray` allocate
         (188-211), and so do its `visit_array` and `visit_ctor` (199, 233).
         Every object reachable from the returned state is backed at a
-        nonzero count. That state is the populated one: a second call on
+        nonzero count (none is at 0). That state is the populated one: a second call on
         an equal graph returns the first call's root (`bkgstate`).
         That includes `visit_string`'s rewrite of the header and
         `m_capacity` (208-211): the result's string is at a block of its
@@ -4803,8 +4815,9 @@ and its exit are on main.
         rechecks these lines.
   - Compaction:
     - Contract: every object reachable from the read-back root is at
-      `m_rc = 0` and in the region. Objects of the region not reachable
-      from the root are not inspected.
+      `m_rc = 0`, with its capacity pinned and its whole extent in the
+      region. Objects of the region not reachable from the root are not
+      inspected.
       The records call `lean_compacted_region_save`, `_read` and `_free`
       over constructors, an array, a byte array and strings
       (`bkg compact`, in a child that runs `lean_initialize_minimal`). The
