@@ -8,9 +8,10 @@ import LeanObjectModelTests.OwnForce
 /-!
 # `ThunkGetOwnDomW` and the `ThunkGetOwn` `…W` forms, on small heaps
 
-Witnesses for FORCE-W-DOMAIN's localizations. In each one the localized
-premise is false, and so is the merged one it replaces, while the new
-form still gives its run or domain:
+Witnesses for FORCE-W-DOMAIN's localizations. In each run witness the
+merged premise the localization replaces is false while the new form
+still gives its run; the domain-level ones compare the merged and the
+new domains, or the new domain's two increment protections, on a state:
 - **The forcing's premises, cached** (`ThunkGetOwn.ownRunW`,
   `ThunkGetOwn.ownRunLentW`). `cs` is a thunk forced to `box 0`, held by
   a thread but neither by the call nor by its frame. `Q₀` protects an
@@ -48,13 +49,22 @@ form still gives its run or domain:
   publishes. The merged domain fails on the return of `K`
   (`sel_old_fails`). The selected domain is met at `B`, where the run
   exists, and refused at `K` (`sel_K_fails`), whose forcing alone runs.
+- **A cached read with the thunk protected** (`ThunkGetOwn.ownRunLentW`):
+  `cs` under `Q t`; the merged lent form's `¬ Q t` fails, the run exists.
+- **The cached result is the parent** (`ThunkGetOwn.ownRunFieldW`,
+  `ThunkGetOwn.ownRunField_directW`): a scalar result at the parent's
+  address (a parent at address 1), where `hzr` supplies the reach; and
+  a heap result that is the parent, where `hzr`'s guard is false and
+  `hreach` supplies it.
+- **The shared forms' continuation** (domain-level, pointwise): the
+  result's marking set avoids `Q` where `ResultPrivate` fails.
 
 Guards that are localized but have no strictness witness. For each, the
-form shows only that the premise is not needed on the other branch;
-the guarded premise is not false anywhere it is asked:
-- `hinv`, the entry invariant of a cached read: on the forced branch it
-  follows from `hforce`'s discipline, and a cached read needs it
-  itself, so no state meets the guard's premise and falsifies it;
+form shows only that the premise is not needed on the other branch:
+- `hinv`, the entry invariant, asked of a cached read: a cached state
+  need not meet it, but the cached branch's increment requires it, and
+  on the forced branch it follows from `hforce`'s discipline, so the
+  guard drops nothing either branch could do without;
 - `hzr`'s unforced side: where the thunk is unforced, the parent's
   reach follows from `hpath` and the edge
   (`Discipline.fieldPath_of_rely`), so asking it there would be
@@ -728,5 +738,181 @@ example : (∃ (c p : Nat → Nat) (u : RunState),
       (fun ⟨_, _, _, _, ht, hv, _⟩ => absurd (hT ht) hv) (fun ⟨_, _, _, _, ht, hv, _⟩ => absurd (hT ht) hv)
       (fun _ => .inl rfl) (fun _ => by decide)
   exact ⟨⟨c, p, u, hrun, hV, by rw [hm]; simp [hs, resultRefs]; decide⟩, sel_old_fails⟩
+
+/-! ## A cached read with the thunk protected
+
+The field and frame-lent forms ask `¬ Q t` only of an unforced thunk.
+`cs` again, now with the thunk protected (`Qt`): the merged
+`ThunkGetOwn.ownRunLent` asks `¬ Q t`, which fails; the cached lent run
+exists, its increment's domain met (the result a scalar). -/
+
+def Qt : Nat → Prop := fun q => q = 0x40
+
+example (E : RuntimeEnv A) : (∃ (c p : Nat → Nat) (u : RunState),
+      GRun (OwnStep A [] Qt hf₀) (OtherStep A [] Qt hf₀) c p cs u ∧ u.g.V = csV) ∧ Qt 0x40 := by
+  obtain ⟨c, p, u, hrun, hV, -⟩ :=
+    ThunkGetOwn.ownRunLentW (A := A) (Ψ := []) cs (cs_get E) cs_inc (cs_dom E Qt Qt hf₀)
+      (GState.callIdle_nil rfl) (fun h => absurd h cs_not_unforced) (fun _ => cs_inv)
+      (fun h => absurd h cs_not_heap) (fun h => absurd h cs_not_heap)
+      (fun h => absurd h cs_not_unforced) (fun h => absurd h cs_not_unforced)
+      (fun h => absurd h cs_not_unforced)
+  exact ⟨⟨c, p, u, hrun, hV⟩, rfl⟩
+
+/-! ## The cached result is the parent
+
+`ThunkGetOwn.ownRunFieldW`'s `hzr` is guarded by `r ≠ z ∨ IsScalar r`.
+- **A scalar result at the parent's address.** The parent `Z₁` sits at
+  address 1, `box 0`'s word: the invariant checks counts, not
+  alignment, and an owning edge asks no aligned source. The thunk is
+  cached at `box 0`, so the result is the parent's address but a
+  scalar: `hreach` is asked only of a heap value, and `hzr` gives the
+  parent's reach the run returns.
+- **A heap result that is the parent** (`ThunkGetOwn.ownRunField_directW`).
+  The thunk caches its own parent `P₂`: `hzr`'s guard is false, and
+  the parent's reach is the result's, `hreach`. -/
+
+/-- The parent at address 1, its one field the thunk. -/
+def zP : Obj := (⟨1, 16, 1, 0⟩, .ctor [0x40] [])
+
+def zl : List (Nat × Obj) := [(1, zP), (0x40, csT)]
+
+def zV : AllocView := ⟨.ofList zl, [], []⟩
+
+def zrd : ByteReader := readerOf zl
+
+/-- The caller's frame's reference, to the parent. -/
+def zheld : Nat → Nat := heldOf [(1, 1)]
+
+def zs : RunState := ⟨⟨zV, zrd, zheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False,
+  fun _ => False⟩
+
+theorem zs_cached {hdr : ObjHdr} {size v c : Nat}
+    (h : zs.g.V.heap 0x40 = some (hdr, .sealed .thunk size [v, c])) : v = box 0 := by
+  rw [show zs.g.V.heap 0x40 = some csT from rfl] at h; cases h; rfl
+
+theorem zs_not_unforced : ¬ ∃ hdr size c, zs.g.V.heap 0x40 = some (hdr, .sealed .thunk size [0, c]) :=
+  fun ⟨_, _, _, h⟩ => absurd (zs_cached h) (by decide)
+
+theorem zs_not_heap : ¬ ∃ hdr size v c, zs.g.V.heap 0x40 = some (hdr, .sealed .thunk size [v, c]) ∧
+    v ≠ 0 ∧ ¬ IsScalar v :=
+  fun ⟨_, _, _, _, h, _, hs⟩ => hs (zs_cached h ▸ box_isScalar 0)
+
+theorem zs_inv : zs.g.Inv :=
+  show GlobalInv zV zheld [] [] from ⟨globalCount_of_check (l := zl) (by decide), fun _ h => by cases h⟩
+
+/-- **The cached scalar result is the parent's address** (`box 0 = 1`):
+`hzr` is asked (`IsScalar r`), and the run returns the parent's reach
+and its edge. -/
+example (E : RuntimeEnv A) : (∃ (c p : Nat → Nat) (u : RunState),
+      GRun (OwnStep A [] fQ zheld) (OtherStep A [] fQ zheld) c p zs u ∧ u.g.V = zV ∧
+        CallAccessible zheld u 1 ∧ u.g.OwnsEdge 1 0x40) ∧ box 0 = 1 := by
+  have hget : ThunkGetAny mSpecs E 0x40 zs.g.V zs.g.rd (.ok (box 0, zV, zrd)) :=
+    ⟨tHdr, 24, box 0, 0, rfl, by
+      rw [iteF (show box 0 ≠ 0 by decide)]; exact ⟨tHdr, 24, 0, rfl, by decide, rfl, rfl⟩⟩
+  have hdom : ThunkGetOwnDomW A [] fQ fQ zheld mSpecs E zs 0x40 (box 0) zV :=
+    ⟨fun hdr size c ht => absurd ⟨hdr, size, c, ht⟩ zs_not_unforced, fun hs => absurd (box_isScalar 0) hs⟩
+  obtain ⟨c, p, u, hrun, hV, -, -, -, -, -, -, -, -, hz, he⟩ :=
+    ThunkGetOwn.ownRunFieldW (A := A) (Ψ := []) (z := 1) zs hget
+      (show Inc (box 0) zV zrd (.ok (zV, zrd)) by simp [Inc, box_isScalar]) hdom
+      (GState.callIdle_nil rfl) (fun h => absurd h zs_not_unforced) (fun _ => zs_inv)
+      (fun h => absurd h zs_not_heap) (fun h => absurd h zs_not_heap)
+      (fun h => absurd h zs_not_unforced)
+      (fun _ _ => .root (.inl (by decide))) ⟨zP, rfl, by decide⟩
+      (fun h => absurd h zs_not_unforced) (fun h => absurd h zs_not_unforced)
+  exact ⟨⟨c, p, u, hrun, hV, hz, he⟩, by decide⟩
+
+/-- The parent `P₂` at count 2: the caller's frame's reference and the
+thunk's value. -/
+def pP : Obj := (⟨2, 16, 1, 0⟩, .ctor [0x40] [])
+
+/-- The thunk, its one reference `P₂`'s field, cached at `P₂`. -/
+def pT : Obj := (tHdr, .sealed .thunk 24 [0x200, 0])
+
+def ql : List (Nat × Obj) := [(0x40, pT), (0x200, pP)]
+
+def qV : AllocView := ⟨.ofList ql, [], []⟩
+
+def qrd : ByteReader := readerOf ql
+
+def qheld : Nat → Nat := heldOf [(0x200, 1)]
+
+def qs : RunState := ⟨⟨qV, qrd, qheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False,
+  fun _ => False⟩
+
+theorem qs_cached {hdr : ObjHdr} {size v c : Nat}
+    (h : qs.g.V.heap 0x40 = some (hdr, .sealed .thunk size [v, c])) : v = 0x200 := by
+  rw [show qs.g.V.heap 0x40 = some pT from rfl] at h; cases h; rfl
+
+theorem qs_not_unforced : ¬ ∃ hdr size c, qs.g.V.heap 0x40 = some (hdr, .sealed .thunk size [0, c]) :=
+  fun ⟨_, _, _, h⟩ => absurd (qs_cached h) (by decide)
+
+theorem qs_inv : qs.g.Inv :=
+  show GlobalInv qV qheld [] [] from ⟨globalCount_of_check (l := ql) (by decide), fun _ h => by cases h⟩
+
+theorem qs_countApart : qs.g.V.CountApart 0x200 := by
+  refine ⟨fun d od h hne => ?_, fun q hq => ?_, fun b hb => ?_⟩
+  · have key : ∀ p ∈ ql, p.1 ≠ 0x200 → 0x200 + 4 ≤ p.1 ∨ p.1 + p.2.extent ≤ 0x200 := by decide
+    exact key _ (mem_of_lookup h) hne
+  · simp [qs, qV] at hq
+  · simp [qs, qV] at hb
+
+theorem qs_countWord : CountWordAt A qs.g.V qs.g.rd 0x200 :=
+  ⟨pP, rfl, by decide, by unfold RcRange; decide, by decide, by decide, fun _ => qs_countApart⟩
+
+def qV' : AllocView := { qV with heap := qV.heap.setRc 0x200 (incRefN 2 1) }
+
+def qrd' : ByteReader := writeBytes qrd 0x200 (rcBytes (incRefN 2 1))
+
+/-- **The cached heap result is the parent** (`ThunkGetOwn.ownRunField_directW`):
+`hzr`'s guard is false, the parent's reach the result's (`hreach`, the
+caller's frame's reference); the run takes the parent's increment and
+returns its reach and its edge. -/
+example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (OwnStep A [] fQ qheld) (OtherStep A [] fQ qheld) c p qs u ∧ u.g.V = qV' ∧
+      CallAccessible qheld u 0x200 ∧ u.g.OwnsEdge 0x200 0x40 := by
+  have hget : ThunkGetAny mSpecs E 0x40 qs.g.V qs.g.rd (.ok (0x200, qV, qrd)) :=
+    ⟨tHdr, 24, 0x200, 0, rfl, by
+      rw [iteF (show (0x200 : Nat) ≠ 0 by decide)]; exact ⟨tHdr, 24, 0, rfl, by decide, rfl, rfl⟩⟩
+  have hinc : Inc 0x200 qV qrd (.ok (qV', qrd')) := by
+    simp only [Inc, show ¬ IsScalar 0x200 by decide, ↓reduceIte]
+    exact ⟨pP, rfl, rfl, fun x hx => writeBytes_writesOnly qrd 0x200 _ x (by simpa [rcBytes] using hx),
+      writeBytes_bytesAt _ _ _⟩
+  have hdom : ThunkGetOwnDomW A [] fQ fQ qheld mSpecs E qs 0x40 0x200 qV :=
+    ⟨fun hdr size c ht => absurd ⟨hdr, size, c, ht⟩ qs_not_unforced, fun _ hq => hq.elim⟩
+  have hreach : CallAccessible qheld qs 0x200 := .root (.inl (by decide))
+  obtain ⟨c, p, u, hrun, hV, -, -, -, -, -, -, -, -, hz, he⟩ :=
+    ThunkGetOwn.ownRunField_directW (A := A) (Ψ := []) (z := 0x200) qs hget hinc hdom
+      (GState.callIdle_nil rfl) (fun h => absurd h qs_not_unforced) (fun _ => qs_inv)
+      (fun _ => ⟨List.not_mem_nil, qs_countWord, fun _ _ _ => qs_countApart⟩) (fun _ => hreach)
+      (fun h => absurd h qs_not_unforced) (fun h => absurd h qs_not_unforced)
+      (fun _ h => absurd h (by decide)) ⟨pP, rfl, by decide⟩
+      (fun h => absurd h qs_not_unforced) (fun h => absurd h qs_not_unforced)
+  exact ⟨c, p, u, hrun, hV, hz, he⟩
+
+/-! ## The shared forms' continuation
+
+`ThunkGetOwn.ownRunFieldSharedW`, `ownRunFieldSharedIncW` and
+`ownRunLentSharedIncW` ask of the application's continuation only that
+the result's marking set avoid `Q`, the merged forms `ResultPrivate`.
+Pointwise the first is strictly weaker: at a state where an unshared,
+unprotected result is held by another thread, its marking set avoids an
+empty `Q` but it is not private (`OtherAccessible`). At the
+application's end, a state of the discipline, idle, in which the call
+holds the result, the two agree (`ResultPrivate.of_threadLocal`), which
+is why the forms derive the rest there rather than ask it. -/
+
+def hl₁ : List (Nat × Obj) := [(0x100, hK)]
+
+def ys : RunState := ⟨⟨⟨.ofList hl₁, [], []⟩, readerOf hl₁, heldOf [(0x100, 1)], [], [], [], [], [], [], []⟩,
+  fun _ => 0, fun _ => False, fun _ => False⟩
+
+example : (∀ M, MarkSet isUnshared ys.g.V.heap 0x100 M → ∀ x ∈ M, ¬ fQ x) ∧
+    ¬ ResultPrivate fQ (fun _ => 0) 0x100 ys := by
+  refine ⟨fun _ _ _ _ h => h, ?_⟩
+  rintro (h | ⟨o, ho, h⟩ | h)
+  · exact absurd h (by decide)
+  · rw [show ys.g.V.heap 0x100 = some hK from rfl] at ho; cases ho; exact absurd h (by decide)
+  · exact (h _ (markSet_leaf (show ys.g.V.heap 0x100 = some hK from rfl) (by decide) rfl) 0x100
+      (List.mem_singleton_self _)).2.1 (.root (.inl (by decide)))
 
 end LeanObjectModelTests.ForceWDomain

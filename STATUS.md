@@ -2357,16 +2357,26 @@ and its exit are on main.
     (`OwnStepM.incRun` with `IncCountApart` for its count bytes'
     apartness, `CountApart` asked only for a count it changes; it keeps
     the call's reach, owning edges and well-formed tokens). The field,
-    direct and lent forms return the discipline, the layout and the
-    tokens where they held at entry. `¬ Q t` is not asked of a cached
-    field or lent read: the selected clause on `Q` rules out a result
-    that is the thunk at a positive count. The merged `ThunkGetOwn`
+    direct and lent forms return the discipline where it held at entry,
+    the layout where the discipline and the layout did, and the tokens
+    where they did. `¬ Q t` is not asked of a cached field or lent read:
+    where the thunk is protected, the selected clause on `Q` rules out a
+    heap result that is the thunk at a positive count; an unprotected
+    thunk's self-result is admitted, subject to the increment's local
+    premises. The merged `ThunkGetOwn`
     names are wrappers (`ThunkGetOwnDom.toW_plain`,
     `ThunkGetOwnDom.toW_unprot`), their statements unchanged. The
     shared `ThunkGetOwn` names (`ownRunFieldShared`,
     `ownRunFieldSharedInc`, `ownRunLentSharedInc`) have `…W` forms
-    without the scalar-word premise `hsc`, over the shared `ThunkForce`
-    `…W` forms; the merged names ignore `hsc`. Sixteen theorems
+    without the scalar-word premise `hsc` whose application
+    continuation is the result's `MarkSet` disjointness from `Q`, not
+    `ResultPrivate` (the rest derived at the application's end,
+    `ResultPrivate.of_threadLocal`, as
+    `ThunkForce.ownRunFieldSharedDisjointW` and
+    `ThunkForce.ownRunLentSharedDisjointW` do), through `…WithW` forms
+    at any continuation turned into `ResultPrivate` at that end; the
+    merged names are their `ResultPrivate` instances and ignore `hsc`.
+    LiftStepOK asks nothing of storage operations, and that's sound: each lifted `.own` event is one CallStep (ILiftsAtP → LegalI → ICallPost → IRun.own; IRun.legalRun_own), every LiftStepOK antecedent keeps `pending`, and publish's slot was empty (CallStep.liftPublishOp). Sixteen theorems
     that take `ApplyDom` directly drop the merged scalar-word premise
     `hsc` in their `…W` forms, in three families: the winner's forcing
     of a thunk shared at entry (`ThunkForceShared.ownRunWithW`,

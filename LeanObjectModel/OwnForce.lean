@@ -755,10 +755,11 @@ def ThunkGetOwnDom (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : N
 forcing's under `ForceDomW`** (FORCE-W-DOMAIN): at the selected
 `lean_thunk_get`'s result `r` and view `Vget` (the state just before the
 result's `lean_inc`), the forcing's domain (`ForceDomW`, itself asked
-only of an unforced thunk at `t`), and, of a heap result, that it is no
-single-threaded object protected by the increment's own step (`Qinc`:
+only of an unforced thunk at `t`), and, of a heap result, that it is not
+at a positive count where protected by the increment's own step (`Qinc`:
 `Q` but the thunk for `ThunkGetOwn.ownRunW`, `Q` for the field and
-frame-lent forms). Unlike `ThunkGetOwnDom`, it asks the result's clause
+frame-lent forms; a count at or below zero, persistent, multi-threaded or
+an overflowed single-threaded one, is admitted). Unlike `ThunkGetOwnDom`, it asks the result's clause
 of the selected result alone, not of every return of the closure's
 application, and not of a scalar result. Like `ThunkGetOwnDom`, it is
 asked beside a successful outcome, not as a call domain on its own. -/
