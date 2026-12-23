@@ -86,9 +86,12 @@ passes to `lean_inc_ref_n` it holds, or borrows from what it holds
 through a constructor's field or a forced thunk's value, or through an
 unshared ref's word (`lean_st_ref_get`'s single-threaded path, io.cpp:1548-1553,
 reads the word and increments its target); a word read from a
-shared ref comes with its own reference (a get window). No edge out of a
-fixed slot is lost while other threads step, so the target of the call's
-direct check stays the call's to land on. -/
+shared ref comes with its own reference (a get window). From a state of
+`DisciplineS`, no edge out of a fixed slot is lost while other threads
+step (`OtherStepT.callStableReach_keep`), so the target of the call's
+direct check stays the call's to land on; without it, another thread's
+step may remove the sole fixed path (`CallStableKeep.lean`,
+`fields_alone`, `no_discipline`). -/
 abbrev CallStableReach (hf : Nat → Nat) (s : RunState) : Nat → Prop :=
   OwnedReach s.g.V.heap.fixed s.g.L (fun _ => True) fun r =>
     0 < s.mine r + hf r ∨ (∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0) ∧ r ∉ s.g.D

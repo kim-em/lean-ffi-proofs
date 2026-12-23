@@ -38,11 +38,14 @@ call's own code adds (`GRunS.grun` forgets the trace, to a `GRun`):
   between their steps. An over-approximation, sound for the rely: such a
   step may be a check and landing of another address, or of another of
   the call's writers, which the runtime's copy loop does not interleave.
-- **a slot's check lands in its writer** (`seqSlot`): while one of the
+- **a slot's check lands in a writer** (`seqSlot`): while one of the
   call's writers is in flight, a check of the call's is one of a slot's,
   and the own step retiring it advances the call's writers (`writerLand`),
-  not a direct add (`OwnStepS.land`, which leaves the writers as they are):
-  the record names no writer, the run's sequencing does.
+  not a direct add (`OwnStepS.land`, which leaves the writers as they are).
+  Which writer is not fixed: the record names none and `seqSlot` asks only
+  that the writers change, so with two of the call's writers owing slots
+  to the same target either may land it (an over-approximation, sound for
+  the rely).
 
 The entry index is the run's argument; `GRunS.EntryOK` states what it is
 (the destinations of writers in flight, each once), and a run from a state
