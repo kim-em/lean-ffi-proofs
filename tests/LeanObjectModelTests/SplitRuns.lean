@@ -169,7 +169,7 @@ theorem finish_call_rejected {Ψ : RetPolicy} {Q' P : Nat → Prop} {t : Nat} {h
 
 end CallWriters
 
-/-! ## A direct check's target: a stable path, not a ref's word -/
+/-! ## A direct check's target: a stable path, not a shared ref's word -/
 
 section Stable
 open LeanObjectModelTests.GlobalInv (heldOf mem_of_lookup)
@@ -179,6 +179,9 @@ def refO (w : Nat) : Obj := (⟨-1, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [w]
 
 /-- A box of the target, and the target, a shared box. -/
 def boxO : Obj := (⟨1, 8, 0, 0⟩, .ctor [0x40] [])
+
+theorem refO_shared (w : Nat) : isUnshared (refO w).1.rc = false := by
+  simp only [refO]; decide
 
 def lst (w : Nat) : List (Nat × Obj) := [(0x200, refO w), (0x100, boxO), (0x40, RelySteps.box (-1))]
 
@@ -218,7 +221,8 @@ theorem ref_path_not_stable : ¬ CallStableReach (fun _ => 0) (st 0x40 mineR) 0x
     simp only [LeanHeap.fixed] at hy
     rw [show LeanHeap.ofList (lst 0x40) 0x200 = some (refO 0x40) from rfl] at hy
     cases hy
-    exfalso; revert hlt; simp [refO, ObjBody.fixed, ObjBody.refs]
+    exfalso; revert hlt; simp only [refO_shared, Bool.false_eq_true, ↓reduceIte]
+    simp [refO, ObjBody.fixed, ObjBody.refs]
 
 /-- and the swap takes the path away. -/
 theorem ref_path_gone : ¬ CallStableReach (fun _ => 0) (st 0x300 mineR) 0x40 ∧
@@ -244,13 +248,15 @@ theorem ref_path_gone : ¬ CallStableReach (fun _ => 0) (st 0x300 mineR) 0x40 �
     simp only [LeanHeap.fixed] at hy
     rw [show LeanHeap.ofList (lst 0x300) 0x200 = some (refO 0x300) from rfl] at hy
     cases hy
-    exfalso; revert hlt; simp [refO, ObjBody.fixed, ObjBody.refs]
+    exfalso; revert hlt; simp only [refO_shared, Bool.false_eq_true, ↓reduceIte]
+    simp [refO, ObjBody.fixed, ObjBody.refs]
 
 /-- **A stable path survives the swap**: the call holding the box reaches
 the target through the box's field, before and after. -/
 theorem box_path_stable (w : Nat) : CallStableReach (fun _ => 0) (st w mineB) 0x40 :=
-  .edge (y := 0x100) (o := (boxO.1, boxO.2.fixed)) (.root (.inl (by simp [st, mineB, heldOf]))) rfl
-    (by simp [st, boxO, ObjBody.fixed, ObjBody.refs, ObjBody.fields, IsScalar]) trivial
+  .edge (y := 0x100) (o := (boxO.1, if isUnshared boxO.1.rc then boxO.2 else boxO.2.fixed))
+    (.root (.inl (by simp [st, mineB, heldOf]))) rfl
+    (by simp [st, boxO, isUnshared, ObjBody.refs, ObjBody.fields, IsScalar]) trivial
 
 example : CallStableReach (fun _ => 0) (st 0x40 mineB) 0x40 ∧ CallStableReach (fun _ => 0) (st 0x300 mineB) 0x40 :=
   ⟨box_path_stable _, box_path_stable _⟩

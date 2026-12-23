@@ -441,7 +441,13 @@ def WriterSettle (A : AddrProfile) (w : EdgeWriter) (a k : Nat) (s s' : GState) 
 thread `t`'s passed test for the writer's selected slots, its record
 `.staleCheck t a` in flight, the add landing and retiring it
 (`CheckedLand t a k`, `k ≤ LEAN_RC_INC_MAX`), the references then the
-writer's (`WriterTake`). -/
+writer's (`WriterTake`). Which test opened the record is not tracked (a
+`.staleCheck t a` names no writer), so the landing may retire any check of
+`t`'s on `a`, a direct increment's or another writer's, and `EnvStepX.land`
+a writer's, though the runtime pairs each copy store with its own
+increment (object.cpp:2440-2443): for the other threads a sound
+over-approximation, admitting more of their behaviour, which only
+strengthens what the call's proofs give (OP3-CHECK-ASSOC, STATUS.md). -/
 def WriterLand (A : AddrProfile) (t : Nat) (w : EdgeWriter) (a k : Nat) (s s' : GState) : Prop :=
   WriterPre s w a k ∧ ∃ s₁ : GState, CheckedLand A t a k s s₁ ∧ WriterTake w a k s s₁ s'
 
@@ -457,8 +463,15 @@ with these in their place (the module docstring):
 - `pending`: an operation in flight's step (`PendStepX`, a passed test's
   record opened by `PendStepX.staleCheck`), under `EnvStepP.pending`'s rule
   on get windows.
-`mark`, `assumed`, `write`, `del`, `alloc`, `slot`, `walk`, `update` and
-`cleanup` are `EnvStepP`'s, premises copied literally. -/
+`assumed`, `write`, `del`, `alloc`, `slot`, `walk`, `update` and
+`cleanup` are `EnvStepP`'s, premises copied literally; `mark` is
+`EnvStepP`'s with one premise added: no passed test's record in flight
+(`PendingOp.staleCheck`, of any thread) is on an object it marks. A
+marking assumes quiescence (decision 35 a, STATUS.md:705-706: documented
+rather than stated as a hypothesis); this states it for the checks in
+flight, each an add that must happen: a persistent marking would
+otherwise write the count to 0, where the add cannot land (`CheckedLand`
+asks for a count below 0). -/
 inductive EnvStepX (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (hf : Nat → Nat) :
     (Nat → Nat) → (Nat → Nat) → GState → GState → Prop
   | prim {c p : Nat → Nat} {s s' : GState} : EnvPrimX A c p s s' → EnvStepX A Ψ Q P hf c p s s'
@@ -473,7 +486,8 @@ inductive EnvStepX (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (hf :
   | mark {M : List Nat} {s s' : GState} : EnvMark A M s s'.V s'.rd s'.L → s'.held = s.held →
       s'.D = s.D → (∀ x ∈ M, ¬ Q x) → (∀ m ∈ M, ∀ x, s.L.count (.stale m x) = 0) →
       s'.dels = s.dels → s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks →
-      (∀ m ∈ M, ∀ o, s.V.heap m = some o → ∀ b ∈ o.2.refs, ¬ s.Marked b) → s'.pend = s.pend →
+      (∀ m ∈ M, ∀ o, s.V.heap m = some o → ∀ b ∈ o.2.refs, ¬ s.Marked b) →
+      (∀ t, ∀ m ∈ M, .staleCheck t m ∉ s.pend) → s'.pend = s.pend →
       EnvStepX A Ψ Q P hf (fun _ => 0) (fun _ => 0) s s'
   | assumed {c p own : Nat → Nat} {s s' : GState} : (∀ q, own q ≤ s.held q) →
       (∀ x, s'.V.heap x ≠ s.V.heap x → s.V.heap x = none ∨ GlobalExclusive s.V.heap s.held own s.L x) →
@@ -875,7 +889,7 @@ theorem EnvStepX.legacy {Ψ : RetPolicy} {Q P : Nat → Prop} {hf c p : Nat → 
         exact .inr (.inl ⟨s₃, t, a, .pending hres fun x v b l hne => absurd (hcnt x v b l) hne, rfl,
           hab, hm, e, .inr ⟨w, hp3, h⟩⟩)
     · exact .inr (.inr ⟨t, w, a, k, Nat.lt_of_le_of_ne h.1.2.1.2.1 hk, h⟩)
-  | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 => exact .inl (.mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11)
+  | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 _ h11 => exact .inl (.mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11)
   | assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20 =>
     exact .inl (.assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20)
   | write h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20 h21 h22 h23 =>

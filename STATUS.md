@@ -3225,7 +3225,20 @@ and its exit are on main.
     outside it is not a step. The call's writers are those its own
     steps started (`GRunS.Seq`'s index), so an address reused after
     another thread's writer finished is attributed by who started each
-    writer. The call's direct check stays the call's to land on: from a
+    writer. A marking's step (`EnvStepX.mark`) marks no object with a
+    check in flight: a marking assumes quiescence (decision 35 a,
+    STATUS.md:705-706), stated here for the checks, each an add that must
+    happen, which a persistent marking would leave at a count of 0, where
+    `CheckedLand` cannot land. A check another thread opens is on an object
+    it reaches (`OtherStepT.checkAccess`: through the other threads'
+    references, from an object being deleted, or by one of their edge
+    writers), so it charges no headroom of an object only the call
+    reaches (`env_check_rejected`). Fixed slots (`LeanHeap.fixed`) are a
+    shared object's `ObjBody.fixed` (no ref's word, no thunk's closure)
+    and an unshared object's every slot, so a check through an unshared
+    `ST.Ref`'s word (`lean_st_ref_get`'s single-threaded path,
+    io.cpp:1548-1553) opens and lands as the call's own steps (`check_own`,
+    `land_own`). The call's direct check stays the call's to land on: from a
     state of `DisciplineS`, another thread's step keeps what the call
     reaches through fixed slots (`OtherStepT.callStableReach_keep`), so
     a run's prefix of other threads' steps keeps each of the call's
@@ -3240,9 +3253,15 @@ and its exit are on main.
     alone do not give it: another thread's slot copy over a borrowed
     array's sole edge to the target is an `OtherStepT` step from a state
     `DisciplineS.threadLocal` excludes
-    (`tests/LeanObjectModelTests/CallStableKeep.lean`). Over-approximation: a test
+    (`tests/LeanObjectModelTests/CallStableKeep.lean`). Over-approximations: a test
     may read any count its record admits (per-actor read-after-write
-    coherence is part 5's witness's). **Gap, OP3-LIFT:** the merged
+    coherence is part 5's witness's); and which test opened a record is
+    not tracked, so another thread's `WriterLand` may retire any of the
+    other threads' checks on its target and `EnvStepX.land` a writer's,
+    though the runtime pairs each copy store with its own increment
+    (object.cpp:2440-2443). Each admits more of the other threads'
+    behaviour, which only strengthens what the call's proofs give
+    (OP3-CHECK-ASSOC, *Open items*). **Gap, OP3-LIFT:** the merged
     `GRun` treats the call's own `lean_inc_ref_n` as atomic, so it
     misses a real outcome, the call's increment landing by a stale pass
     after a freeze where `OwnStepM.prim` would skip; the merged lift and
@@ -4321,6 +4340,12 @@ and its exit are on main.
   every real run of a call that increments a shared count; milestone 5
   is not complete until they hold over the split runs (OPSPLIT 3,
   part 2's `GRunS`).
+- OP3-CHECK-ASSOC (conditional; owner: Interference, the OPSPLIT 3 owner): the split relation
+  does not tie another thread's checked landing to the test that opened
+  its record (`EnvStepX.land`, `WriterLand`: a `.staleCheck t a` names no
+  writer), a sound over-approximation of the other threads (the runtime
+  pairs each copy store with its own increment, object.cpp:2440-2443).
+  Opened only if a later OPSPLIT 3 consumer needs the association.
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
   (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a

@@ -14,10 +14,12 @@ for field, with the step an `EnvStepX` one, an operation in flight's own step
 (the access, stores and `pend_eq` rules' exception) an `OpStepX` (a
 `PendStepX` step, or an edge writer's settling step, `WriterSettle`,
 `WriterLand`), a checked landing (`CheckedLand`) among the steps that change
-the operations in flight, and two rules more, for the call running the
-split increments itself (`OwnStepS`): the call's thread `t`'s checks
+the operations in flight, and three rules more: two for the call running
+the split increments itself (`OwnStepS`): the call's thread `t`'s checks
 (`callChecks`) and the call's edge writers, by destination (`cw`,
-`callWriters`), are no other thread's to open, land, advance or close.
+`callWriters`), are no other thread's to open, land, advance or close; and
+one for the split tests: a check another thread opens is on an object it
+reaches (`checkAccess`).
 `EdgeWriter` names no thread, so which writers are the call's is the
 parameter `cw`, at each step: the run (`GRunS`) sets it to the destinations
 of the writers the call's own steps started and that are still in flight,
@@ -177,6 +179,19 @@ structure OtherStepT (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (t 
   call's (`cw`) is neither started, stored to, settled nor finished by another
   thread: its record's multiplicity is kept. -/
   callWriters : ∀ w : EdgeWriter, cw w.dst → s'.g.pend.count (.writer w) = s.g.pend.count (.writer w)
+  /-- **A check it opens is on an object it reaches**: a passed test
+  (`PendStepX.staleCheck`) reads the count word of an object the testing
+  thread holds or borrows, so the target of a check it opens
+  (`PendingOp.staleCheck`, the record's multiplicity raised) is reached
+  through references the other threads use (`OtherAccessible`), or from an
+  object being deleted (`DelAccess`), or by one of the other threads'
+  edge writers (`GState.OpReach`, a destination not the call's: a copy's
+  element increment, through the source it parks). The access rule
+  (`access`) does not cover it: opening a check changes no object and
+  produces no reference. -/
+  checkAccess : ∀ t' a, s.g.pend.count (.staleCheck t' a) < s'.g.pend.count (.staleCheck t' a) →
+    OtherAccessible hf s a ∨ DelAccess s a ∨
+      ∃ w ∈ s.g.writers, ¬ cw w.dst ∧ s.g.OpReach (.writer w) a
 
 /-! ### The projection to `OtherStepP` -/
 

@@ -88,7 +88,9 @@ SPEC = [
     dict(copy='EnvStepX', file='LeanObjectModel/EnvStepX.lean', legacy='EnvStepP', kind='inductive',
          renames=[('EnvStepX', 'EnvStepP')],
          edits={'prim': [('EnvPrim A c p s s\'', 'EnvPrimX A c p s s\'')],
-                'pending': [('PendStep A c p s s\'', 'PendStepX A c p s s\'')]},
+                'pending': [('PendStep A c p s s\'', 'PendStepX A c p s s\'')],
+                'mark': [('¬ s.Marked b) → s\'.pend = s.pend →',
+                          '¬ s.Marked b) → (∀ t, ∀ m ∈ M, .staleCheck t m ∉ s.pend) → s\'.pend = s.pend →')]},
          drops=['stale'], additions=['staleSkip', 'land', 'writerSettle', 'writerLand']),
     dict(copy='OwnStepS', file='LeanObjectModel/OwnStepS.lean', legacy='OwnStepM', kind='inductive',
          renames=[('OwnStepS A Ψ Q Qm tid cw hf c p', 'OwnStepM A Ψ Q Qm hf c p'), ('OwnStepS', 'OwnStepM')],
@@ -106,7 +108,7 @@ SPEC = [
                 'stores': [("(PendStep A c p s.g s'.g ∧", "(OpStepX A c p s.g s'.g ∧")],
                 'pend_eq': [("PendStep A c p s.g s'.g ∨ EnvStale A c p s.g s'.g",
                              "OpStepX A c p s.g s'.g ∨ ∃ t' a n, CheckedLand A t' a n s.g s'.g")]},
-         drops=[], additions=['callChecks', 'callWriters']),
+         drops=[], additions=['callChecks', 'callWriters', 'checkAccess']),
 ]
 
 

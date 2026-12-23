@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
+import LeanObjectModelTests.GetSplit
 
 /-!
 # The call's fixed reach needs `DisciplineS.threadLocal`
@@ -25,6 +26,18 @@ the call does not reach `a` at all (`lost`). `DisciplineS.threadLocal`
 excludes the state before it: `y` is single-threaded, the call reaches
 it, and the other thread reaches it too (`not_threadLocal`), so no
 `DisciplineS` holds there (`no_discipline`).
+
+**An unshared ref's word is a fixed slot** (`UnsharedRef`): the call
+holds a single-threaded `ST.Ref` (at `0x100`, count 1) whose word is its
+only path to a multi-threaded, unfrozen box (at `0x40`, count -1), the
+`lean_st_ref_get` single-threaded path (io.cpp:1548-1553: read the word,
+increment its target). The call reaches the box through fixed slots
+(`reachU`; `ObjBody.fixed` alone would drop the word, `word_dropped`), so
+its checked increment's test opens (`check_own`, `OwnStepS.check`) and
+its add lands (`land_own`, `OwnStepS.land`, `CheckedLand`). Another
+thread, which reaches the box by no path, cannot open a check on it
+(`env_check_rejected`, `OtherStepT.checkAccess`), though the record would
+charge the box's headroom (`env_check_charges`).
 -/
 
 namespace LeanObjectModelTests.CallStableKeep
@@ -76,8 +89,8 @@ theorem reachY : CallAccessible hf s₀ 0x200 :=
 
 /-- **The call reaches `a` through fixed slots**, `r → y → a`. -/
 theorem reach₀ : CallStableReach hf s₀ 0x300 :=
-  .edge (y := 0x200) (o := (Yarr.1, Yarr.2.fixed))
-    (.edge (y := 0x100) (o := (R.1, R.2.fixed)) (.root (.inl (by decide)))
+  .edge (y := 0x200) (o := (Yarr.1, if isUnshared Yarr.1.rc then Yarr.2 else Yarr.2.fixed))
+    (.edge (y := 0x100) (o := (R.1, if isUnshared R.1.rc then R.2 else R.2.fixed)) (.root (.inl (by decide)))
       (LeanHeap.fixed_eq_some (rfl : s₀.g.V.heap 0x100 = some R)) (by decide) trivial)
     (LeanHeap.fixed_eq_some (rfl : s₀.g.V.heap 0x200 = some Yarr)) (by decide) trivial
 
@@ -170,6 +183,7 @@ theorem step : OtherStepT A [] (fun _ => False) (fun _ => False) 1 (· ∈ ([] :
   pendFrame := GState.PendKept.of_nil rfl
   callChecks _ := rfl
   callWriters _ _ := rfl
+  checkAccess _ _ h := absurd h (Nat.lt_irrefl _)
 
 /-! ## After the step: the call does not reach `a` -/
 
@@ -232,5 +246,146 @@ theorem not_threadLocal : ¬ s₀.ThreadLocalS hf [] := fun htl =>
 `OtherStepT.callStableReach_keep` does not apply to it. -/
 theorem no_discipline (Q P : Nat → Prop) : ¬ DisciplineS Q P hf [] s₀ := fun hd =>
   not_threadLocal hd.threadLocal
+
+/-! ## An unshared ref's word: the check opens and lands -/
+
+namespace UnsharedRef
+
+open LeanObjectModelTests.GlobalInv (heldOf globalCount_of_check mem_of_lookup)
+open LeanObjectModelTests.RelySteps (setRcBytes setRcBytes_writes setRcBytes_at)
+open LeanObjectModelTests.GetSplit (Vw rdR lw setRc_Vw countWord_Vw apart_Vw)
+
+/-- A single-threaded `ST.Ref`, its word the box at `0x40`. -/
+def refU : Obj := (⟨1, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0x40])
+
+theorem refU_extent : refU.extent = 16 := by decide
+
+/-- The projection of every body to `ObjBody.fixed` would drop the word. -/
+theorem word_dropped : refU.2.fixed.refs = [] := by decide
+
+/-- The call holds the ref alone; the box at `-1`, its one reference the
+ref's word. -/
+def g₀ : GState := ⟨Vw (-1) refU, rdR (-1), heldOf [(0x100, 1)], [], [], [], [], [], [], []⟩
+
+/-- The call's test passed, its record open. -/
+def g₁ : GState := { g₀ with pend := [.staleCheck 0 0x40] }
+
+/-- The add at the current count: a write, to `-2`, the record in flight. -/
+def gI : GState :=
+  ⟨Vw (-2) refU, setRcBytes (rdR (-1)) (-2), heldOf [(0x100, 1), (0x40, 1)],
+    [] ++ List.replicate (incSkipped (RelySteps.box (-1)).1.rc 1) (.skippedInc 0x40),
+    [], [], [], [], [], [.staleCheck 0 0x40]⟩
+
+/-- The add landed, its record retired. -/
+def g₂ : GState := { gI with pend := [] }
+
+def mineU : Nat → Nat := heldOf [(0x100, 1)]
+
+def pU : Nat → Nat := fun q => if q = 0x40 then 1 else 0
+
+def r₀ : RunState := ⟨g₀, mineU, fun _ => False, fun _ => False⟩
+def r₁ : RunState := ⟨g₁, mineU, fun _ => False, fun _ => False⟩
+def r₂ : RunState := ⟨g₂, fun q => mineU q + pU q, fun _ => False, fun _ => False⟩
+
+/-- **The call reaches the box through fixed slots**: the ref is
+unshared, so its word is fixed. -/
+theorem reachU : CallStableReach hf r₀ 0x40 :=
+  .edge (y := 0x100) (o := (refU.1, if isUnshared refU.1.rc then refU.2 else refU.2.fixed))
+    (.root (.inl (by decide))) rfl (by decide) trivial
+
+theorem check_step : PendStepX A (fun _ => 0) (fun _ => 0) g₀ g₁ :=
+  .staleCheck (o := RelySteps.box (-1)) (by decide) (by decide) List.not_mem_nil rfl
+    (countWord_Vw _ _ refU_extent (by unfold RcRange; decide)) (by decide) (by decide)
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+
+/-- **The test opens as the call's own step** (`OwnStepS.check`), its
+`access` the fixed reach through the ref's word. -/
+theorem check_own {Ψ : RetPolicy} {Q Qm : Nat → Prop} :
+    OwnStepS A Ψ Q Qm 0 (fun _ => False) hf (fun _ => 0) (fun _ => 0) r₀ r₁ :=
+  .check check_step rfl (.inl reachU) rfl rfl rfl (GState.callIdle_nil rfl)
+
+theorem held_I (q : Nat) : heldOf [(0x100, 1), (0x40, 1)] q = heldOf [(0x100, 1)] q + pU q - 0 := by
+  by_cases e : q = 0x40
+  · subst e; decide
+  · by_cases e' : q = 0x100
+    · subst e'; decide
+    · simp [heldOf, List.lookup, pU, e, beq_false_of_ne e, beq_false_of_ne e']
+
+theorem inc_I : IncRefN 0x40 1 g₁.V g₁.rd (.ok (gI.V, gI.rd)) :=
+  ⟨RelySteps.box (-1), rfl, by
+      show Vw (-2) refU = { Vw (-1) refU with
+        heap := (Vw (-1) refU).heap.setRc 0x40 (incRefN (RelySteps.box (-1)).1.rc 1) }
+      rw [show incRefN (RelySteps.box (-1)).1.rc 1 = -2 by decide, setRc_Vw]; rfl,
+    setRcBytes_writes _ _, setRcBytes_at _ _⟩
+
+theorem prim_I : EnvPrim A (fun _ => 0) pU g₁ gI :=
+  ⟨.incRefN (o := RelySteps.box (-1)) List.not_mem_nil rfl (by unfold RcRange; decide)
+      (countWord_Vw _ _ refU_extent (by unfold RcRange; decide))
+      (fun _ _ _ => apart_Vw _ _ refU_extent) (by decide) inc_I,
+    funext held_I, rfl,
+    ⟨globalCount_of_check (l := lw (-2) refU) (hl := [(0x100, 1), (0x40, 1)]) (by decide),
+      fun _ h => by cases h⟩,
+    rfl, rfl, rfl, rfl, rfl⟩
+
+/-- The add lands with its record retired (`CheckedLand`). -/
+theorem land_step : CheckedLand A 0 0x40 1 g₁ g₂ :=
+  ⟨by decide, Nat.le_refl _, by decide, ⟨_, rfl, by decide, by decide⟩, gI,
+    ⟨gI, prim_I, .refl, rfl, rfl, rfl, rfl, rfl, rfl⟩, .inl rfl, by decide, rfl⟩
+
+/-- **The add lands as the call's own step** (`OwnStepS.land`), its
+`access` the fixed reach kept by the check's opening
+(`CallStableReach.check`). -/
+theorem land_own {Ψ : RetPolicy} {Q Qm : Nat → Prop} :
+    OwnStepS A Ψ Q Qm 0 (fun _ => False) hf (fun _ => 0) pU r₁ r₂ :=
+  .land land_step rfl rfl (CallStableReach.check (s := r₀) (s' := r₁) check_step rfl rfl reachU).callAccessible rfl rfl rfl
+    (GState.callIdle_nil rfl)
+
+/-! ### Another thread cannot open a check on the box -/
+
+/-- Another thread's test on the box, from `r₀`. -/
+def gE : GState := { g₀ with pend := [.staleCheck 1 0x40] }
+
+def rE : RunState := ⟨gE, mineU, fun _ => False, fun _ => False⟩
+
+theorem env_check_step : PendStepX A (fun _ => 0) (fun _ => 0) g₀ gE :=
+  .staleCheck (o := RelySteps.box (-1)) (by decide) (by decide) List.not_mem_nil rfl
+    (countWord_Vw _ _ refU_extent (by unfold RcRange; decide)) (by decide) (by decide)
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+
+/-- The record would be charged against the box's headroom. -/
+theorem env_check_charges : g₀.pendStale 0x40 = 0 ∧ gE.pendStale 0x40 = 1 :=
+  ⟨by decide, by decide⟩
+
+/-- The other threads hold nothing and no object is persistent. -/
+theorem not_other (x : Nat) : ¬ OtherAccessible hf r₀ x := fun h => by
+  induction h with
+  | root hr =>
+    rename_i r
+    rcases hr with hr | ⟨⟨o, ho, h0⟩, -⟩
+    · have e : r₀.g.held r = r₀.mine r := rfl
+      omega
+    · have hm := mem_of_lookup ho
+      simp only [lw, List.mem_cons, List.not_mem_nil, or_false] at hm
+      rcases hm with e | e <;> cases e <;> revert h0 <;> decide
+  | edge _ _ _ _ ih => exact ih
+
+/-- No object is being deleted. -/
+theorem not_del (x : Nat) : ¬ DelAccess r₀ x := fun h => by
+  induction h with
+  | root hr => exact absurd hr List.not_mem_nil
+  | edge _ _ _ _ ih => exact ih
+
+/-- **No other thread's step opens a check on an object only the call
+reaches** (`OtherStepT.checkAccess`): the box is reached through the
+call's ref alone, so another thread's test on it, which would charge its
+headroom (`env_check_charges`), is no `OtherStepT` step. -/
+theorem env_check_rejected {Ψ : RetPolicy} {Q P : Nat → Prop} {c p : Nat → Nat} :
+    ¬ OtherStepT A Ψ Q P 0 (fun _ => False) hf c p r₀ rE := fun h => by
+  rcases h.checkAccess 1 0x40 (by decide) with h | h | ⟨_, hw, -⟩
+  · exact not_other _ h
+  · exact not_del _ h
+  · exact absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil)
+
+end UnsharedRef
 
 end LeanObjectModelTests.CallStableKeep

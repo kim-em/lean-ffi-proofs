@@ -189,6 +189,24 @@ theorem check_access_rejected :
   · exact not_stable _ h
   · exact h
 
+/-- **With the copier another thread's, its check meets `OtherStepT.checkAccess`**:
+the opened record's target is the box, which the copier reaches through the
+source it parks (`copier_reach`), a writer whose destination is not the call's.
+So the rule admits a real copier's element increment. -/
+theorem env_check_access : ∀ t' a,
+    s₀.g.pend.count (.staleCheck t' a) < sK.g.pend.count (.staleCheck t' a) →
+    OtherAccessible (fun _ => 0) s₀ a ∨ DelAccess s₀ a ∨
+      ∃ w ∈ s₀.g.writers, ¬ (fun _ => False) w.dst ∧ s₀.g.OpReach (.writer w) a := fun t' a h => by
+  have e : PendingOp.staleCheck t' a = .staleCheck 1 0x40 := Classical.byContradiction fun hne => by
+    have hb : (PendingOp.staleCheck 1 0x40 == PendingOp.staleCheck t' a) = false :=
+      beq_false_of_ne (Ne.symm hne)
+    have hc : sK.g.pend.count (.staleCheck t' a) = s₀.g.pend.count (.staleCheck t' a) := by
+      show (PendingOp.staleCheck 1 0x40 :: P).count _ = P.count _
+      rw [List.count_cons, hb]; simp
+    omega
+  cases e
+  exact .inr (.inr ⟨W, List.mem_singleton_self _, fun h => h, copier_reach⟩)
+
 /-- and the record is no writer arm's either (`OwnStepS.writer`'s `own`: the
 records it changes are call writers'). -/
 theorem writer_own_rejected : ¬ ∀ op, sK.g.pend.count op ≠ s₀.g.pend.count op →
@@ -598,6 +616,7 @@ theorem env_finish {Ψ : RetPolicy} {Q P : Nat → Prop} :
   pendFrame := fun _ _ _ _ o ho => ⟨⟨o, ho, rfl, id, fun _ => id⟩, List.not_mem_nil, fun _ => rfl⟩
   callChecks _ := by simp [sU₀, sU₁, gU₀, gE₀]
   callWriters _ h := absurd h List.not_mem_nil
+  checkAccess _ _ h := by simp [sU₀, sU₁, gU₀, gE₀] at h
 
 theorem heapU₂ {x : Nat} (hx : x ≠ 0x100) : gU₂.V.heap x = gE₀.V.heap x := by
   simp [gU₂, gE₀, AllocView.retire, LeanHeap.erase, hx]
@@ -655,6 +674,7 @@ theorem env_retire {Ψ : RetPolicy} {Q P : Nat → Prop} :
   pendFrame := GState.PendKept.of_nil rfl
   callChecks _ := rfl
   callWriters _ _ := rfl
+  checkAccess _ _ h := absurd h (Nat.lt_irrefl _)
 
 theorem freeU : AllocStep A (fun _ => 0) (fun _ => 0) gU₂ gU₃ :=
   .free (p := 0x100) (n := R₀.extent) (.inl (by decide)) (by decide) rfl (fun _ _ => rfl)
@@ -696,6 +716,7 @@ theorem env_free {Ψ : RetPolicy} {Q P : Nat → Prop} :
   pendFrame := GState.PendKept.of_nil rfl
   callChecks _ := rfl
   callWriters _ _ := rfl
+  checkAccess _ _ h := absurd h (Nat.lt_irrefl _)
 
 /-! ### The call's allocation -/
 

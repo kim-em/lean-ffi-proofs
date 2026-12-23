@@ -17,7 +17,7 @@ destinations satisfy `cw`:
   `EnvPrimX` one (no test and add at a shared, unfrozen count at once);
 - `check`: the call's passed test, its record `.staleCheck tid a` opened,
   at an address the call reaches through fixed slots (`CallStableReach`:
-  no ref's word, which another thread may swap before the add) or one of
+  no shared ref's word, which another thread may swap before the add) or one of
   its writers reaches (a copy parks the source, which may hold the call's
   only way to an element);
 - `land`: the call's add landing and retiring that record (`CheckedLand tid`),
@@ -65,26 +65,35 @@ namespace LeanObjectModel
 
 variable {A : AddrProfile}
 
-/-- A body's fixed slots: those no other thread's step changes while the
-call holds the object (`ObjBody.stable`'s, a thunk's closure slot dropped,
-and a ref's word dropped too: another thread may swap a shared ref's word,
-`EnvStepP.write`, and an open get window exchanges it, `PendStep.getOpen`). -/
+/-- A shared body's fixed slots: those no other thread's step changes
+while the call holds the object (`ObjBody.stable`'s, a thunk's closure
+slot dropped, and a ref's word dropped too: another thread may swap a
+shared ref's word, `EnvStepP.write`, and an open get window exchanges it,
+`PendStep.getOpen`). An unshared body keeps all its slots
+(`LeanHeap.fixed`). -/
 def ObjBody.fixed : ObjBody → ObjBody
   | .sealed .thunk size [v, _] => .sealed .thunk size [v, 0]
   | .sealed .ref size [_] => .sealed .ref size [0]
   | b => b
 
-/-- The heap with each body's fixed slots alone (`ObjBody.fixed`). -/
-def LeanHeap.fixed (H : LeanHeap) : LeanHeap := fun x => (H x).map fun o => (o.1, o.2.fixed)
+/-- The heap with each body's fixed slots alone: a shared object's
+(`isUnshared` false) `ObjBody.fixed`, an unshared object's every slot (no
+other thread writes an unshared object the call reaches; it is the call's
+thread's alone, `DisciplineS.threadLocal`). -/
+def LeanHeap.fixed (H : LeanHeap) : LeanHeap :=
+  fun x => (H x).map fun o => (o.1, if isUnshared o.1.rc then o.2 else o.2.fixed)
 
 /-- **What the call reaches through fixed slots** (trusted, docs/TRUST.md;
 OPSPLIT 3): by owning edges (`OwnedReach`) of the bodies' fixed slots
-(`LeanHeap.fixed`: no ref's word, no thunk's closure), from an address of
+(`LeanHeap.fixed`: no shared ref's word, no shared thunk's closure; an
+unshared body's every slot), from an address of
 which the call or its caller holds a reference, or from a persistent
 object off the deletion list (`CallAccessible`'s roots). What the call
 passes to `lean_inc_ref_n` it holds, or borrows from what it holds
-through a constructor's field or a forced thunk's value: a word read from
-a ref comes with its own reference (`lean_st_ref_get`, a get window). So
+through a constructor's field or a forced thunk's value, or through an
+unshared ref's word (`lean_st_ref_get`'s single-threaded path, io.cpp:1548-1553,
+reads the word and increments its target); a word read from a
+shared ref comes with its own reference (a get window). So
 the target of the call's direct check stays the call's to land on while
 other threads step. -/
 abbrev CallStableReach (hf : Nat → Nat) (s : RunState) : Nat → Prop :=

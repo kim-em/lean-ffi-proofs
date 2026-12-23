@@ -26,7 +26,9 @@ is lost only if another thread changes the object's body. A shared
 object's body changes only by a slot write (`SlotWrite`: a ref's word,
 which `fixed` drops, or a thunk's closure claimed, also dropped, or its
 value published, which adds a slot) or a get window's exchange of a
-ref's word (`EnvStepP.fixed_le_shared`). An unshared object the call
+ref's word (`EnvStepP.fixed_le_shared`), and it stays shared
+(`EnvStepP.shared_fwd`). An unshared object's slots are all fixed, a ref's
+word and a thunk's closure included: an unshared object the call
 reaches is the call's thread's alone (`DisciplineS.threadLocal`): every
 case of `OtherStepT.access` under which another thread may change it
 contradicts the discipline (`OtherStepP.callAccessible_unshared`).
@@ -68,15 +70,22 @@ theorem ObjBody.fixed_count_le (b : ObjBody) (z : Nat) : b.fixed.refs.count z �
   · exact Nat.le_refl _
 
 theorem LeanHeap.fixed_eq_some {H : LeanHeap} {x : Nat} {o : Obj} (h : H x = some o) :
-    H.fixed x = some (o.1, o.2.fixed) := by
+    H.fixed x = some (o.1, if isUnshared o.1.rc then o.2 else o.2.fixed) := by
   simp [LeanHeap.fixed, h]
 
 theorem LeanHeap.fixed_some {H : LeanHeap} {x : Nat} {o' : Obj} (h : H.fixed x = some o') :
-    ∃ o, H x = some o ∧ o' = (o.1, o.2.fixed) := by
+    ∃ o, H x = some o ∧ o' = (o.1, if isUnshared o.1.rc then o.2 else o.2.fixed) := by
   simp only [LeanHeap.fixed] at h
   cases e : H x with
   | none => rw [e] at h; cases h
   | some o => rw [e] at h; cases h; exact ⟨o, rfl, rfl⟩
+
+/-- An object's fixed slots (`LeanHeap.fixed`) are among its slots. -/
+theorem LeanHeap.fixed_count_le (o : Obj) (z : Nat) :
+    (if isUnshared o.1.rc then o.2 else o.2.fixed).refs.count z ≤ o.2.refs.count z := by
+  cases isUnshared o.1.rc
+  · exact ObjBody.fixed_count_le o.2 z
+  · exact Nat.le_refl _
 
 /-- Owning reach through fixed slots is owning reach. -/
 theorem OwnedReach.of_fixed {H : LeanHeap} {L : List InFlight} {P roots : Nat → Prop} {x : Nat}
@@ -85,7 +94,7 @@ theorem OwnedReach.of_fixed {H : LeanHeap} {L : List InFlight} {P roots : Nat �
   | root h => exact .root h
   | edge _ ho hlt hP ih =>
     obtain ⟨o, ho', rfl⟩ := LeanHeap.fixed_some ho
-    exact .edge ih ho' (Nat.lt_of_lt_of_le hlt (ObjBody.fixed_count_le _ _)) hP
+    exact .edge ih ho' (Nat.lt_of_lt_of_le hlt (LeanHeap.fixed_count_le _ _)) hP
 
 /-- What the call reaches through fixed slots it reaches. -/
 theorem CallStableReach.callAccessible {hf : Nat → Nat} {s : RunState} {a : Nat}
@@ -295,16 +304,22 @@ theorem OtherStepP.callAccessible_unshared {Pw : Nat → Prop} {c p : Nat → Na
   · exact htl.1 (h.hopX_callPark hd.toB hkeep hps op hop hch x hx)
 
 /-- Another thread's step loses no fixed slot of an object the call
-reaches: a shared one's by `EnvStepP.fixed_le_shared`, an unshared one
-it leaves as it is (`OtherStepP.callAccessible_unshared`). -/
+reaches: a shared one stays shared (`EnvStepP.shared_fwd`) and keeps its
+fixed slots (`EnvStepP.fixed_le_shared`); an unshared one, all of whose
+slots are fixed, it leaves as it is (`OtherStepP.callAccessible_unshared`). -/
 theorem OtherStepP.fixed_le {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} {W : List Nat}
     (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineS Q Pw hf W s)
     (hkeep : ∀ w : EdgeWriter, w.dst ∈ W → s'.g.pend.count (.writer w) = s.g.pend.count (.writer w))
     {x : Nat} {o o' : Obj} (hca : CallAccessible hf s x) (ho : s.g.V.heap x = some o)
-    (ho' : s'.g.V.heap x = some o') (z : Nat) : o.2.fixed.refs.count z ≤ o'.2.fixed.refs.count z := by
+    (ho' : s'.g.V.heap x = some o') (z : Nat) :
+    (if isUnshared o.1.rc then o.2 else o.2.fixed).refs.count z ≤
+      (if isUnshared o'.1.rc then o'.2 else o'.2.fixed).refs.count z := by
   cases hu : isUnshared o.1.rc
-  · exact h.step.fixed_le_shared ho ho' hu z
-  · rw [h.callAccessible_unshared hd hkeep hca ho hu, ho] at ho'; cases ho'; exact Nat.le_refl _
+  · have hu' := h.step.shared_fwd ho ho' hu
+    simp only [hu', Bool.false_eq_true, ↓reduceIte]
+    exact h.step.fixed_le_shared ho ho' hu z
+  · rw [h.callAccessible_unshared hd hkeep hca ho hu, ho] at ho'; cases ho'
+    simp only [hu, ↓reduceIte, Nat.le_refl]
 
 /-- **Another thread's legacy step keeps what the call reaches through
 fixed slots**, from a state of `DisciplineS` with the call's writers kept:
@@ -340,8 +355,8 @@ theorem OtherStepP.callStableReach_keep {Pw : Nat → Prop} {c p : Nat → Nat} 
       have hs : s'.g.L.count (.stale y x) = s.g.L.count (.stale y x) :=
         Classical.byContradiction fun e =>
           (h.staleRule y x hyD (by rw [ho']; rfl) e).2 (CallAccessible.visible hca)
-      have hle := ObjBody.fixed_count_le o.2 x
-      have hle' := ObjBody.fixed_count_le o'.2 x
+      have hle := LeanHeap.fixed_count_le o x
+      have hle' := LeanHeap.fixed_count_le o' x
       simp only at hlt
       refine ⟨fun hxD => ?_, ?_, .edge hy' (LeanHeap.fixed_eq_some ho') (by simp only; omega) trivial⟩
       · have := (hG.unref (.inl hxD)).2.2 y o ho; omega
@@ -359,8 +374,8 @@ theorem WriterLand.callStableReach_fwd {t : Nat} {w : EdgeWriter} {a k : Nat} {s
   obtain ⟨-, -, -, hD, -⟩ := h.facts
   refine OwnedReach.frame (fun y o hy => ?_) (fun y z => h.stale y z) (fun r hr => ?_) hx
   · obtain ⟨o₀, ho₀, rfl⟩ := LeanHeap.fixed_some hy
-    obtain ⟨o', ho', hb, -⟩ := h.heap_fwd ho₀
-    exact ⟨_, LeanHeap.fixed_eq_some ho', by simp [hb]⟩
+    obtain ⟨o', ho', hb, -, hun, -⟩ := h.heap_fwd ho₀
+    exact ⟨_, LeanHeap.fixed_eq_some ho', by simp [hb, hun]⟩
   · rcases hr with hr | ⟨⟨o, ho, h0⟩, hrD⟩
     · exact .inl (by rw [hm]; exact hr)
     · exact .inr ⟨h.persistent_fwd r o ho h0, by rw [hD]; exact hrD⟩
