@@ -34,10 +34,12 @@ destinations satisfy `cw`:
   call's references and those its writers park cover what the step
   consumes and what its writers park after it), a writer it starts on a
   destination outside the caller's protected objects (`fresh`: the start
-  writes the destination's size word), and a fill it starts on an empty
-  array of capacity exactly its size (`fillCap`: `lean_mk_array` allocates
-  `lean_alloc_array(sz, sz)`, object.cpp:2410; `PendStepX.start`, as the
-  other threads', admits any capacity at least the size);
+  writes the destination's size word), and a fill it starts on an empty,
+  unmarked array of capacity exactly its size (`fillCap`: `lean_mk_array`
+  allocates `lean_alloc_array(sz, sz)`, object.cpp:2410, whose header
+  `lean_set_st_header(o, LeanArray, 0)` writes `m_other = 0`, lean.h:1049,
+  834-837; `PendStepX.start`, as the other threads', admits any capacity at
+  least the size and any mark);
 - `writerSettle`, `writerLand`: the call's writer's outstanding slots
   settled (`WriterSettle`, `WriterLand tid`), the references the slots'.
 `update`, `thunk`, `refx` and `walk` are `OwnStepM`'s, premises copied
@@ -196,7 +198,7 @@ inductive OwnStepS (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (tid
       (consumed : ∀ q, c q + s'.g.callPark cw q ≤ s.mine q + s.g.callPark cw q + p q)
       (fresh : ∀ w ∈ s'.g.writers, w.dst ∉ s.g.writers.map (·.dst) → ¬ Q w.dst)
       (fillCap : ∀ w v, .writer w ∈ s'.g.pend → .writer w ∉ s.g.pend → w.cursor = 0 →
-        w.op = .fill v → ∃ h, s.g.V.heap w.dst = some (h, .array w.size []))
+        w.op = .fill v → ∃ h, h.other = 0 ∧ s.g.V.heap w.dst = some (h, .array w.size []))
       (mine : s'.mine = fun q => s.mine q + s.g.callPark cw q + p q - c q - s'.g.callPark cw q)
       (access : ∀ x, (s'.g.V.heap x ≠ s.g.V.heap x ∨ 0 < p x) →
         s.g.V.heap x = none ∨ CallAccessible hf s x ∨

@@ -141,12 +141,12 @@ example {Ψ : RetPolicy} :
 
 end CallWriter
 
-/-! ## A check's target: a stable path, or a call writer's reach -/
+/-! ## A check's target: a stable path, or a slot a call writer is ready to test -/
 
 section Check
 
 open LeanObjectModelTests.PendingEdge (l g₀ s₀ W P SA countWord₀ W₀ gS₀)
-open LeanObjectModelTests.GlobalInv (mem_of_lookup)
+open LeanObjectModelTests.GlobalInv (heldOf mem_of_lookup)
 
 /-- `PendingEdge`'s state, the call's thread `1`'s passed test on the box
 recorded. -/
@@ -170,7 +170,8 @@ theorem not_stable (x : Nat) : ¬ CallStableReach (fun _ => 0) s₀ x := fun h =
       rcases hm with e | e | e | e | e <;> cases e <;> revert h0 <;> decide
   | edge _ _ _ _ ih => exact ih
 
-/-- The copier reaches the box: its source `SA`, which it parks, holds it. -/
+/-- The copier reaches the box: its source `SA`, which it parks, holds it
+(a contrast: the rules ask for a slot ready to test, `EdgeWriter.CheckReady`). -/
 theorem copier_reach : g₀.OpReach (.writer W) 0x40 :=
   .edge (y := 0x500) (o := SA) (.root (.inl (by decide))) rfl (by decide) trivial
 
@@ -224,15 +225,21 @@ theorem src_not_ready : ¬ W.CheckReady g₀ 0x500 := by
   simp only [W, List.mem_singleton] at hk
   subst hk; revert he; decide
 
+/-- The call holding `0x300` itself, reached through fixed slots. -/
+def s₀C : RunState := { s₀ with mine := heldOf [(0x300, 1)] }
+
+theorem copy_direct_reach : CallStableReach (fun _ => 0) s₀C 0x300 := .root (.inl (by decide))
+
 /-- **A direct check of the call's while its copier is in flight is no own
 check** (`OwnStepS.check`): the call's thread is inside the copy loop, so
-the direct disjunct is closed, and no slot holds the unrelated `0x300`. -/
+the direct disjunct is closed though the call reaches `0x300` through fixed
+slots (`copy_direct_reach`), and no slot holds it. -/
 theorem copy_direct_rejected :
-    ¬ (((∀ w ∈ s₀.g.writers, ¬ (· = 0x100) w.dst) ∧ CallStableReach (fun _ => 0) s₀ 0x300) ∨
-      ∃ w ∈ s₀.g.writers, (· = 0x100) w.dst ∧ w.CheckReady s₀.g 0x300) := by
+    ¬ (((∀ w ∈ s₀C.g.writers, ¬ (· = 0x100) w.dst) ∧ CallStableReach (fun _ => 0) s₀C 0x300) ∨
+      ∃ w ∈ s₀C.g.writers, (· = 0x100) w.dst ∧ w.CheckReady s₀C.g 0x300) := by
   rintro (⟨h, -⟩ | ⟨w, hw, -, ⟨k, hk, he⟩, -⟩)
   · exact h W (List.mem_singleton_self _) rfl
-  · have e : w = W := by simpa [GState.writers, s₀, g₀, P, PendingOp.writer?] using hw
+  · have e : w = W := by simpa [GState.writers, s₀C, s₀, g₀, P, PendingOp.writer?] using hw
     subst e
     simp only [W, List.mem_singleton] at hk
     subst hk; revert he; decide
@@ -477,7 +484,7 @@ theorem own_start {Ψ : RetPolicy} {Qm : Nat → Prop} (hcw : ∀ d, cw d ↔ d 
     (fun _ _ _ h => h)
     (fun w _ hw _ _ _ => by
       obtain rfl : w = Wf := by simpa [sE₁, gE₁] using hw
-      exact ⟨R₀.1, rfl⟩)
+      exact ⟨R₀.1, rfl, rfl⟩)
     (funext fun q => by
       show 0 = mineE q + gE₀.callPark _ q + 0 - 0 - gE₁.callPark _ q
       rw [park₁ hcw, park₀, mineE_eq]; omega)
@@ -606,12 +613,14 @@ def WF₃ : EdgeWriter := ⟨0x100, .fill 0x40, 3, 3, [1, 2]⟩
 
 def gF (n : Nat) (w : EdgeWriter) : GState :=
   ⟨⟨.ofList [(0x100, fillO n), (0x40, RelySteps.box (-2))], [], []⟩, fun _ => none,
-    heldOf [(0x40, 1)], [], [], [], [], [], [], [.writer w]⟩
+    heldOf [(0x40, 1), (0x100, 1)], [], [], [], [], [], [], [.writer w]⟩
 
 theorem fill_ready : WF₃.CheckReady (gF 3 WF₃) 0x40 :=
   ⟨⟨1, by decide, by decide⟩, fun _ _ => rfl⟩
 
-/-- After a first chunk settled slot 1, the second chunk's test. -/
+/-- `CheckReady` with the writer's owed slots partly settled (a fill of three
+settles both at once; a fill above `LEAN_RC_INC_MAX + 1` slots settles in
+chunks, each tested at the full cursor). -/
 theorem fill_chunk_ready :
     ({ WF₃ with out := [2] } : EdgeWriter).CheckReady (gF 3 { WF₃ with out := [2] }) 0x40 :=
   ⟨⟨2, by decide, by decide⟩, fun _ _ => rfl⟩
@@ -657,7 +666,7 @@ def rdW : ByteReader := fun x => if 0x108 ≤ x ∧ x < 0x110 then readerOf lW�
 def gW₀ : GState := ⟨VW, readerOf lW, heldOf hlE, [], [], [], [], [], [], []⟩
 def gW₁ : GState := { gW₀ with rd := rdW, pend := [.writer Wf] }
 
-/-- **Another thread's fill at a larger capacity is a step** (`PendStepX.start`'s
+/-- **Another thread's fill at a larger capacity is a `PendStepX.start` step** (its
 `w.size ≤ cap`; the rely's documented widening, docs/TRUST.md), -/
 theorem start_wide : PendStepX A (fun _ => 0) (fun _ => 0) gW₀ gW₁ :=
   .start (w := Wf) (h := R₀.1) (cap := 2) rfl rfl rfl
@@ -676,8 +685,8 @@ theorem start_wide : PendStepX A (fun _ => 0) (fun _ => 0) gW₀ gW₁ :=
 allocates exactly the fill's size. -/
 theorem own_wide_rejected :
     ¬ ∀ w v, .writer w ∈ gW₁.pend → .writer w ∉ gW₀.pend → w.cursor = 0 →
-      w.op = .fill v → ∃ h, gW₀.V.heap w.dst = some (h, .array w.size []) := fun h => by
-  obtain ⟨_, e⟩ := h Wf 0x300 (List.mem_singleton_self _) List.not_mem_nil rfl rfl
+      w.op = .fill v → ∃ h, h.other = 0 ∧ gW₀.V.heap w.dst = some (h, .array w.size []) := fun h => by
+  obtain ⟨_, -, e⟩ := h Wf 0x300 (List.mem_singleton_self _) List.not_mem_nil rfl rfl
   have e' : LeanHeap.ofList lW 0x100 = some R₂ := rfl
   change LeanHeap.ofList lW 0x100 = _ at e
   rw [e'] at e
@@ -686,13 +695,15 @@ theorem own_wide_rejected :
 /-! ### The fill of three, step by step
 
 `lean_mk_array(3, v)` by the call, `v` the shared, unfrozen box `0x40`
-(`-1`), its writer started (`WA0`: the array's reference and `v`'s parked):
-three stores (`own_storeA0`, `own_storeA1`, `own_storeA2`; the first moves
+(`-1`): its writer's start on the fresh array (`WA0`: the array's
+reference and `v`'s parked), three stores (`own_storeA0`, `own_storeA1`, `own_storeA2`; the first moves
 `v`'s reference into slot 0, the others owe an increment each), the test
 of `v` once every slot is stored (`own_checkA`, `OwnStepS.check` through
 `EdgeWriter.CheckReady`), and its add landing in the writer, both owed
 slots at once (`own_landA`, `OwnStepS.writerLand`): the tightened rules
-admit the runtime's run. -/
+admit the runtime's run end to end, from its start at the fill's exact
+capacity (`own_startA`, `OwnStepS.writer`'s `fillCap`) to its finish
+(`own_finishA`). -/
 
 open LeanObjectModelTests.GlobalInv (globalCount_of_check)
 open LeanObjectModelTests.RelySteps (setRcBytes setRcBytes_writes setRcBytes_at)
@@ -778,6 +789,59 @@ theorem pkA {w : EdgeWriter} (hw : w = WA1 ∨ w = WA2 ∨ w = WF₃) (q : Nat) 
     simp [WA1, WA2, WF₃, EdgeWriter.parked, a]
 
 def rA (g : GState) : RunState := ⟨g, fun _ => 0, fun _ => False, fun _ => False⟩
+
+/-- Before the start: the call holds the fresh empty array (capacity 3,
+unmarked, its size word 0) and `v`. -/
+def rdAS : ByteReader := fun x => if 0x108 ≤ x ∧ x < 0x110 then readerOf (lA 0) x else rdA 0 x
+
+def gAS : GState := ⟨VA0, rdAS, hA0, [], [], [], [], [], [], []⟩
+
+theorem startA : PendStepX A (fun _ => 0) (fun _ => 0) gAS gA0 :=
+  .start (w := WA0) (h := (fillO 0).1) (cap := 3) rfl rfl rfl ⟨rdAS, fun _ _ => rfl, by decide⟩ rfl
+    (by decide) List.not_mem_nil (fun h => GState.not_reserved_nil rfl _ h) rfl (fun _ => rfl)
+    (fun _ h => nomatch h) (fun _ h => nomatch h) (fun _ h => nomatch h)
+    (fun v hv _ => by cases hv; exact ⟨by decide, List.not_mem_nil, rfl⟩)
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    (fun x hx => by
+      show rdA 0 x = rdAS x
+      unfold rdAS
+      rw [ite_eq_right (by simp only [Layout.offSize, WA0] at hx; omega)])
+    (by decide)
+
+theorem hA0_eq (q : Nat) : hA0 q = (if q = 0x100 then 1 else 0) + if q = 0x40 then 1 else 0 := by
+  by_cases a : q = 0x100
+  · subst a; decide
+  by_cases b : q = 0x40
+  · subst b; decide
+  simp [hA0, heldOf, List.lookup, beq_false_of_ne a, beq_false_of_ne b, a, b]
+
+theorem parkAS (q : Nat) : gAS.callPark (· = 0x100) q = 0 := by
+  simp [GState.callPark, GState.writers, gAS]
+
+/-- **The start, at the fill's exact capacity** (`OwnStepS.writer`'s
+`fillCap` used: capacity 3, unmarked): the array's and `v`'s references
+parked. -/
+theorem own_startA {Ψ : RetPolicy} {Qm : Nat → Prop} :
+    OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0) (fun _ => 0) (fun _ => 0)
+      ⟨gAS, hA0, fun _ => False, fun _ => False⟩ (rA gA0) :=
+  .writer startA (own_of (cw := (· = 0x100)) (fun _ => Iff.rfl) fun op hop => by
+      simp only [rA, gAS, gA0, List.nil_append, List.mem_singleton] at hop
+      exact ⟨_, hop, rfl⟩)
+    (fun q => by
+      show 0 + gA0.callPark (· = 0x100) q ≤ hA0 q + gAS.callPark (· = 0x100) q + 0
+      rw [parkA (g := gA0) rfl rfl, parkAS, pkA0, hA0_eq]; omega)
+    (fun _ _ _ h => h)
+    (fun w _ hw _ _ _ => by
+      obtain rfl : w = WA0 := by simpa [rA, gA0] using hw
+      exact ⟨(fillO 0).1, rfl, rfl⟩)
+    (funext fun q => by
+      show 0 = hA0 q + gAS.callPark (· = 0x100) q + 0 - 0 - gA0.callPark (· = 0x100) q
+      rw [parkA (g := gA0) rfl rfl, parkAS, pkA0, hA0_eq]; omega)
+    (fun _ h => by
+      rcases h with h | h
+      · exact absurd rfl h
+      · exact absurd h (Nat.lt_irrefl 0))
+    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl)
 
 theorem own_storeA0 {Ψ : RetPolicy} {Qm : Nat → Prop} :
     OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0)
@@ -994,9 +1058,49 @@ theorem own_landA {Ψ : RetPolicy} {Qm : Nat → Prop} :
       (rA gAC) (rA gAL) :=
   .writerLand landA rfl rfl rfl rfl rfl rfl (GState.callIdle_nil rfl)
 
-/-- **The fill of three is admitted end to end**: its stores, its test once
-every slot is stored, and its add landing in the writer. -/
+/-- The finish: the array back to the call (`v`'s references in its slots). -/
+def gAF : GState := { gAL with pend := [] }
+
+theorem finishA : PendStepX A (fun _ => 0) (fun _ => 0) gAL gAF :=
+  .finish (w := { WF₃ with out := [] }) (o := fillO 3) (List.mem_singleton_self _) rfl rfl
+    (by rw [show gAL.V = gB.V from rfl, heapB]; rfl) (by decide)
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl (by decide)
+
+theorem pkAL (q : Nat) : ({ WF₃ with out := [] } : EdgeWriter).parked q = if q = 0x100 then 1 else 0 := by
+  by_cases a : q = 0x100 <;> simp [WF₃, EdgeWriter.parked, a]
+
+theorem own_finishA {Ψ : RetPolicy} {Qm : Nat → Prop} :
+    OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0) (fun _ => 0) (fun _ => 0)
+      (rA gAL) ⟨gAF, heldOf [(0x100, 1)], fun _ => False, fun _ => False⟩ :=
+  .writer finishA (own_of (cw := (· = 0x100)) (fun _ => Iff.rfl) fun op hop => by
+      simp only [rA, gAL, gAF, List.append_nil, List.mem_singleton] at hop
+      exact ⟨_, hop, rfl⟩)
+    (fun q => by
+      show 0 + gAF.callPark (· = 0x100) q ≤ 0 + gAL.callPark (· = 0x100) q + 0
+      rw [parkA (g := gAL) rfl rfl]
+      simp [GState.callPark, GState.writers, gAF])
+    (fun _ h => by simp [GState.writers, gAF] at h)
+    (fun _ _ hw => by simp [gAF] at hw)
+    (funext fun q => by
+      show heldOf [(0x100, 1)] q = 0 + gAL.callPark (· = 0x100) q + 0 - 0 - gAF.callPark (· = 0x100) q
+      rw [parkA (g := gAL) rfl rfl, pkAL]
+      have : gAF.callPark (· = 0x100) q = 0 := by simp [GState.callPark, GState.writers, gAF]
+      rw [this]
+      by_cases a : q = 0x100
+      · subst a; decide
+      · simp [heldOf, a])
+    (fun _ h => by
+      rcases h with h | h
+      · exact absurd rfl h
+      · exact absurd h (Nat.lt_irrefl 0))
+    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl)
+
+/-- **The fill of three is admitted end to end**: its start at the fill's
+exact capacity, its three stores, its test once every slot is stored, its
+add landing in the writer, and its finish. -/
 theorem fill_run {Ψ : RetPolicy} {Qm : Nat → Prop} :
+    OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0) (fun _ => 0) (fun _ => 0)
+      ⟨gAS, hA0, fun _ => False, fun _ => False⟩ (rA gA0) ∧
     OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0)
       (fun q => if WA0.movesIn 0x40 && q == 0x40 then 1 else 0) (fun _ => 0) (rA gA0) (rA gA1) ∧
     OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0)
@@ -1006,8 +1110,10 @@ theorem fill_run {Ψ : RetPolicy} {Qm : Nat → Prop} :
     OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0) (fun _ => 0) (fun _ => 0)
       (rA gA3) (rA gAC) ∧
     OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0) (fun _ => 0) (fun _ => 0)
-      (rA gAC) (rA gAL) :=
-  ⟨own_storeA0, own_storeA1, own_storeA2, own_checkA, own_landA⟩
+      (rA gAC) (rA gAL) ∧
+    OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0) (fun _ => 0) (fun _ => 0)
+      (rA gAL) ⟨gAF, heldOf [(0x100, 1)], fun _ => False, fun _ => False⟩ :=
+  ⟨own_startA, own_storeA0, own_storeA1, own_storeA2, own_checkA, own_landA, own_finishA⟩
 
 end Ready
 

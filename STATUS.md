@@ -4400,8 +4400,10 @@ and its exit are on main.
   that justified it: several other threads may each open a
   `.staleCheck t' a` justified by the same writer slot
   (`OtherStepT.checkAccess`, `EdgeWriter.CheckReady`), and `Headroom`
-  charges each of them, though the runtime opens one test per slot; direct
-  checks over-approximate the same way. Opened only if a later OPSPLIT 3
+  charges each of them, though the runtime's writer tests once per copied
+  slot, once per fill or per fill chunk. Direct checks over-approximate too:
+  a thread may hold check records on several targets at once, where a
+  runtime thread has one test in flight. Opened only if a later OPSPLIT 3
   consumer needs the association.
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
