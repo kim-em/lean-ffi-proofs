@@ -23,7 +23,9 @@ makes one 256-byte worklist growth request:
   observation of events. `CodeSpec.returns_events` concludes a return or
   a failed mark. A mark's growth request is a `new char[]`, not a Lean
   allocator request: `AllocServesE` counts it against the bound but does
-  not promise it (SPILLSERVE).
+  not promise it. `new[]`'s premise does (`NewServesE`, with the
+  execution following it, `ICallObs.FollowsNew`), and excludes this
+  execution (`CodeSpec.returns_served`; `SpillServe.lean`).
 - **The contract theorems need `OpsOnly` for a `CallObs`.** The same
   spec's return is a legal outcome, but no observation of operations
   alone (`CallObs`) reaches it under `CallPost`. No operation moves a

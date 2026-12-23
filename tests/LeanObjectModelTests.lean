@@ -7,6 +7,7 @@ import LeanObjectModelTests.FrozenSum
 import LeanObjectModelTests.Scalars
 import LeanObjectModelTests.SeqMark
 import LeanObjectModelTests.SeqMarkSpec
+import LeanObjectModelTests.SpillServe
 import LeanObjectModelTests.RCModel
 import LeanObjectModelTests.RCChecks
 import LeanObjectModelTests.RCAgree
