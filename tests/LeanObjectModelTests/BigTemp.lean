@@ -187,7 +187,7 @@ theorem preHeap_eq {c : Nat} {o : Obj} (h : preHeap c = some o) : c = 0x40 ∧ o
   · cases h
 
 /-- The state before the commit is within the headroom bound. -/
-theorem pre_headroom : Headroom preHeap preL [] := by
+theorem pre_headroom : Headroom preHeap preL [] (fun _ => 0) := by
   intro c o hc _ _ _
   obtain ⟨rfl, rfl⟩ := preHeap_eq hc
   exact ⟨by decide, fun _ => by decide⟩
@@ -197,7 +197,7 @@ and keeps the bound (`Headroom.commitDec`), -/
 example (Q : Nat → Prop) : RCEnvStep Q preL preHeap (preHeap.setRc 0x40 sd) :=
   .commitDec (L₀ := [.skippedInc 0x40]) (o := fz) (List.Perm.refl _) rfl (by decide) (by decide)
 
-example : Headroom (preHeap.setRc 0x40 sd) [.skippedInc 0x40] [] :=
+example : Headroom (preHeap.setRc 0x40 sd) [.skippedInc 0x40] [] (fun _ => 0) :=
   pre_headroom.commitDec (o := fz) rfl (by decide)
 
 /-- but leaves the argument in the sticky-drop band, where the call's
@@ -233,7 +233,7 @@ theorem sdHeap_eq {c : Nat} {o : Obj} (h : sdHeap c = some o) :
 /-- Above `LEAN_RC_STICKY`, without an open skip, the headroom bound
 admits any number of other threads' pending drops: nothing undercounts
 the argument. -/
-example (n : Nat) : Headroom sdHeap (List.replicate n (.decPending 0x40)) [] := by
+example (n : Nat) : Headroom sdHeap (List.replicate n (.decPending 0x40)) [] (fun _ => 0) := by
   intro c o hc _ _ _
   obtain ⟨rfl, rfl⟩ := sdHeap_eq hc
   refine ⟨?_, fun h => ?_⟩
@@ -250,7 +250,7 @@ changes which states the bound admits. (A state with that many pending
 drops is not reached by a commit from a state within the bound; the
 legal mid-call commit is above.) -/
 example (n : Nat) (hn : 2 ^ 28 ≤ n) :
-    ¬ Headroom sdHeap (List.replicate n (.decPending 0x40) ++ [.skippedInc 0x40]) [] := by
+    ¬ Headroom sdHeap (List.replicate n (.decPending 0x40) ++ [.skippedInc 0x40]) [] (fun _ => 0) := by
   intro hH
   obtain ⟨-, h2⟩ := hH 0x40 _ rfl (by simp) (by decide) (by decide)
   have := h2 (.inr (.inl (List.mem_append_right _ (List.mem_singleton_self _))))
@@ -1205,7 +1205,7 @@ theorem envStepF (rd : ByteReader) :
   newReserved _ h := absurd h (GState.not_reserved_nil rfl _)
   writerFrame w hw _ := by change w ∈ ([] : List EdgeWriter) at hw; cases hw
   callMarks := rfl
-  pend_eq := .inr (commit_step rd)
+  pend_eq := .inr (.inl (commit_step rd))
   pendFrame op hop y hy := by
     simp only [tF, gF, List.mem_singleton] at hop; subst hop
     simp [PendingOp.keptAt, PendingOp.nodes] at hy

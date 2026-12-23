@@ -163,6 +163,7 @@ theorem EnvStepP.frame_mono {P : Nat → Prop} {Ψ' : RetPolicy} {Q Q' : Nat →
     EnvStepP A Ψ Q P hf c p s s' := by
   cases h with
   | prim h => exact .prim h
+  | stale h => exact .stale h
   | pending h hq => exact .pending h fun x w b l hc hx => hq x w b l hc (hQ x hx)
   | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
     exact .mark h1 h2 h3 (fun x hx hq => h4 x hx (hQ x hq)) h5 h6 h7 h8 h9 h10 h11
@@ -310,7 +311,9 @@ theorem OtherStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
     have := h.notPending q
     have := RunState.resume_sum hf σ a t q
     show c q + (σ.resume a t).mine q + hf q + t'.g.markHeld q + t'.g.pendHeld q +
-      t.g.L.count (.incPending q) ≤ t.g.held q + min (p q) (t'.g.winHeld q - t.g.winHeld q)
+      t.g.L.count (.incPending q) ≤ t.g.held q +
+        min (p q + (t.g.L.count (.incPending q) - t'.g.L.count (.incPending q)))
+          (t'.g.winHeld q - t.g.winHeld q)
     omega
   mine_eq := by simp only [RunState.resume, h.mine_eq]
   access x hx := by

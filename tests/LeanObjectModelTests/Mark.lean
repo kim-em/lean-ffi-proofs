@@ -179,19 +179,20 @@ example : ∃ rd V' rd', MarkPersistent 0x100 V rd (.ok (V', rd')) ∧
 /-! ## The headroom bound -/
 
 /-- `Headroom` on a finite heap, as a check. -/
-def HeadroomCheck (l : List (Nat × Obj)) (L : List InFlight) (D : List Nat) : Prop :=
+def HeadroomCheck (l : List (Nat × Obj)) (L : List InFlight) (D : List Nat)
+    (S : Nat → Nat := fun _ => 0) : Prop :=
   ∀ p ∈ l, p.1 ∉ D → p.2.1.rc < 0 → Layout.rcStuckSt < p.2.1.rc →
     Layout.rcSticky - headroomIncs * Layout.rcIncMax ≤
-      p.2.1.rc - L.count (.incPending p.1) ∧
+      p.2.1.rc - L.count (.incPending p.1) - (Layout.rcIncMax * S p.1 : Nat) ∧
     (p.2.1.rc ≤ Layout.rcSticky ∨ Undercounts L p.1 →
       p.2.1.rc + L.count (.decPending p.1) ≤ Layout.rcStickyDrop)
 
-instance (l : List (Nat × Obj)) (L : List InFlight) (D : List Nat) :
-    Decidable (HeadroomCheck l L D) := by
+instance (l : List (Nat × Obj)) (L : List InFlight) (D : List Nat) (S : Nat → Nat) :
+    Decidable (HeadroomCheck l L D S) := by
   unfold HeadroomCheck; exact inferInstance
 
-theorem headroom_of_check {l : List (Nat × Obj)} {L : List InFlight} {D : List Nat}
-    (h : HeadroomCheck l L D) : Headroom (.ofList l) L D :=
+theorem headroom_of_check {l : List (Nat × Obj)} {L : List InFlight} {D : List Nat} {S : Nat → Nat}
+    (h : HeadroomCheck l L D S) : Headroom (.ofList l) L D S :=
   fun a o ha => h (a, o) (mem_of_lookup ha)
 
 /-- `S` with a drop and two increments in flight: the other thread
@@ -199,13 +200,13 @@ released its reference (the add of 1 pending), then acquired two, held
 from their check, whose atomic add is pending. -/
 example : GlobalCount (.ofList l) (heldOf [(0x100, 1), (0x300, 2)])
     ([.decPending 0x300] ++ List.replicate 2 (.incPending 0x300)) [] ∧
-    Headroom (.ofList l) ([.decPending 0x300] ++ List.replicate 2 (.incPending 0x300)) [] :=
+    Headroom (.ofList l) ([.decPending 0x300] ++ List.replicate 2 (.incPending 0x300)) [] (fun _ => 0) :=
   ⟨globalCount_of_check (by decide), headroom_of_check (by decide)⟩
 
 /-- The increments commit, as one atomic add of 2, with no headroom
 hypothesis left to discharge (`GlobalCount.commitInc_headroom`), and the
 bound still holds after (`Headroom.commitInc`). -/
-example : Headroom ((LeanHeap.ofList l).setRc 0x300 (-2 - 2)) [.decPending 0x300] [] := by
+example : Headroom ((LeanHeap.ofList l).setRc 0x300 (-2 - 2)) [.decPending 0x300] [] (fun _ => 0) := by
   have hc : HeadroomCheck l ([.decPending 0x300] ++ List.replicate 2 (.incPending 0x300)) [] := by
     decide
   have hH := headroom_of_check hc
@@ -218,9 +219,9 @@ a drop in flight: the bound holds, and the drop's commit leaves the count
 where no drop frees it. -/
 def lf : List (Nat × Obj) := [(0x300, (⟨Layout.rcSticky - 5, 8, 0, 0⟩, .ctor [] []))]
 
-example : Headroom (.ofList lf) [.skippedInc 0x300, .decPending 0x300] [] ∧
+example : Headroom (.ofList lf) [.skippedInc 0x300, .decPending 0x300] [] (fun _ => 0) ∧
     decRefCold (Layout.rcSticky - 5 + 1) = some (Layout.rcSticky - 5 + 1) := by
-  have hH := headroom_of_check (l := lf) (L := [.skippedInc 0x300, .decPending 0x300]) (D := [])
+  have hH := headroom_of_check (l := lf) (L := [.skippedInc 0x300, .decPending 0x300]) (D := []) (S := fun _ => 0)
     (by decide)
   exact ⟨hH, (hH.commitDec_frozen (a := 0x300) (o := (⟨Layout.rcSticky - 5, 8, 0, 0⟩, .ctor [] [])) rfl
     (by simp) (by decide) (by decide) (.inl (by decide)) (by simp)).2.2⟩
@@ -230,8 +231,8 @@ pending at `LEAN_RC_STICKY`. The bound already covers the drop, and the
 increment's check, which skips it, keeps the bound (`Headroom.skipInc`). -/
 def lz : List (Nat × Obj) := [(0x300, (⟨Layout.rcSticky, 8, 0, 0⟩, .ctor [] []))]
 
-example : Headroom (.ofList lz) [.skippedInc 0x300, .decPending 0x300] [] :=
-  (headroom_of_check (l := lz) (L := [.incPending 0x300, .decPending 0x300]) (D := [])
+example : Headroom (.ofList lz) [.skippedInc 0x300, .decPending 0x300] [] (fun _ => 0) :=
+  (headroom_of_check (l := lz) (L := [.incPending 0x300, .decPending 0x300]) (D := []) (S := fun _ => 0)
     (by decide)).skipInc (o := (⟨Layout.rcSticky, 8, 0, 0⟩, .ctor [] [])) rfl (by decide)
 
 /-- An object being deleted is not bound: its header is the worklist's
@@ -239,7 +240,7 @@ link, here a word that reads as a count too close to `LEAN_RC_STUCK_ST`,
 which would break the bound on a live object. -/
 def ld : List (Nat × Obj) := [(0x300, (⟨Layout.rcStuckSt + 1, 8, 0, 0⟩, .ctor [] []))]
 
-example : Headroom (.ofList ld) [] [0x300] ∧ ¬ Headroom (.ofList ld) [] [] := by
+example : Headroom (.ofList ld) [] [0x300] (fun _ => 0) ∧ ¬ Headroom (.ofList ld) [] [] (fun _ => 0) := by
   refine ⟨headroom_of_check (by decide), fun h => ?_⟩
   have := (h 0x300 _ rfl (by simp) (by decide) (by decide)).1
   revert this; decide
@@ -251,8 +252,8 @@ not an undercount, so the bound holds; a negative one is, and the drop
 would take the count past `LEAN_RC_STICKY_DROP`. -/
 def lsd : List (Nat × Obj) := [(0x300, (⟨Layout.rcStickyDrop, 8, 0, 0⟩, .ctor [] []))]
 
-example : Headroom (.ofList lsd) [.reset 0x300 1, .decPending 0x300] [] ∧
-    ¬ Headroom (.ofList lsd) [.reset 0x300 (-1), .decPending 0x300] [] := by
+example : Headroom (.ofList lsd) [.reset 0x300 1, .decPending 0x300] [] (fun _ => 0) ∧
+    ¬ Headroom (.ofList lsd) [.reset 0x300 (-1), .decPending 0x300] [] (fun _ => 0) := by
   refine ⟨headroom_of_check (by decide), fun h => ?_⟩
   have := (h 0x300 _ rfl (by simp) (by decide) (by decide)).2 (.inr (by decide))
   revert this; decide
@@ -410,7 +411,7 @@ theorem resetCase {rc : Int} {hl : List (Nat × Nat)} (hu : isUnshared rc = true
     (hgap : ((0x70000000 : Int) = edgesFrom (Vr rc).heap [0x100] 0x100 + heldOf hl 0x100) → False) :
     ∃ rd V' rd', (Vr rc).WF A rd ∧ MarkMtPre 0x100 (Vr rc) ∧ MarkMt 0x100 (Vr rc) rd (.ok (V', rd')) ∧
       GlobalInv V' (heldOf hl) (markResetLedger (Vr rc).heap [0x100] (heldOf hl) [] [0x100]) [] ∧
-      Headroom V'.heap (markResetLedger (Vr rc).heap [0x100] (heldOf hl) [] [0x100]) [] ∧
+      Headroom V'.heap (markResetLedger (Vr rc).heap [0x100] (heldOf hl) [] [0x100]) [] (fun _ => 0) ∧
       ¬ GlobalCount V'.heap (heldOf hl) [] [] := by
   obtain ⟨rd, hE, hW⟩ := HeapListOK.encodes_within (l := lr rc) (by simp [lr]) hok
   have hV : (Vr rc).WF A rd := ⟨hE, List.nodup_nil, by simp [Vr, AllocView.ofHeap],
@@ -477,8 +478,8 @@ the ledger: the bound holds after. -/
 def Lp : List InFlight := [.incPending 0x100, .decPending 0x100, .skippedInc 0x100]
 
 example : Headroom ((Vr 0x60000000).heap.markRc [0x100] markMtRc)
-    (Lp ++ markResetLedger (Vr 0x60000000).heap [0x100] (heldOf []) Lp [0x100]) [] :=
-  Headroom.markMt (L := Lp) (headroom_of_check (l := lr 0x60000000) (by decide))
+    (Lp ++ markResetLedger (Vr 0x60000000).heap [0x100] (heldOf []) Lp [0x100]) [] (fun _ => 0) :=
+  Headroom.markMt (L := Lp) (headroom_of_check (l := lr 0x60000000) (S := fun _ => 0) (by decide))
     (markSetR (by decide))
     (fun c hc _ o ho => by
       have h1 := mem_of_lookup (l := lr 0x60000000) ho
@@ -495,7 +496,7 @@ def Lb : List InFlight :=
     List.replicate 0x10000000 (.decPending 0x100)
 
 example : Headroom ((Vr 0x60000000).heap.markRc [0x100] markMtRc)
-    (Lb ++ markResetLedger (Vr 0x60000000).heap [0x100] (heldOf []) Lb [0x100]) [] :=
+    (Lb ++ markResetLedger (Vr 0x60000000).heap [0x100] (heldOf []) Lb [0x100]) [] (fun _ => 0) :=
   Headroom.markMt (L := Lb)
     (fun a o ho _ hneg => by
       have h1 := mem_of_lookup (l := lr 0x60000000) ho
@@ -539,9 +540,9 @@ def HeadroomWithEdges (H : LeanHeap) (L : List InFlight) (D : List Nat) : Prop :
 
 /-- The old bound implies the new one. -/
 theorem HeadroomWithEdges.headroom {H : LeanHeap} {L : List InFlight} {D : List Nat}
-    (h : HeadroomWithEdges H L D) : Headroom H L D := fun a o ho haD h0 h1 => by
+    (h : HeadroomWithEdges H L D) : Headroom H L D (fun _ => 0) := fun a o ho haD h0 h1 => by
   obtain ⟨k1, k2⟩ := h a o ho haD h0 h1
-  exact ⟨by omega, k2⟩
+  exact ⟨by simp only [Nat.mul_zero]; omega, k2⟩
 
 /-- The edge writer's outstanding slots: `headroomIncs * LEAN_RC_INC_MAX`
 edges from `0x200` to `0x100`, each awaiting its increment. -/
@@ -554,9 +555,9 @@ theorem count_Le (x : InFlight) (hx : ∀ r b, x ≠ .edgeInc r b) : Le.count x 
   List.count_eq_zero_of_not_mem fun hm => hx 0x200 0x100 (List.eq_of_mem_replicate hm)
 
 /-- The new bound admits the fill. -/
-theorem headroom_Le : Headroom (Vr (Layout.rcSticky - 2)).heap Le [] :=
+theorem headroom_Le : Headroom (Vr (Layout.rcSticky - 2)).heap Le [] (fun _ => 0) :=
   (Headroom.edgeInc_irrel (L := []) fun x hx => (count_Le x hx).symm).mp
-    (headroom_of_check (l := lr (Layout.rcSticky - 2)) (by decide))
+    (headroom_of_check (l := lr (Layout.rcSticky - 2)) (S := fun _ => 0) (by decide))
 
 /-- The old bound rejects it. -/
 theorem not_headroomWithEdges_Le : ¬ HeadroomWithEdges (Vr (Layout.rcSticky - 2)).heap Le [] :=
@@ -566,12 +567,12 @@ theorem not_headroomWithEdges_Le : ¬ HeadroomWithEdges (Vr (Layout.rcSticky - 2
     exact absurd this (by decide)
 
 /-- So the weakening is strict. -/
-example : ∃ H L D, Headroom H L D ∧ ¬ HeadroomWithEdges H L D :=
+example : ∃ H L D, Headroom H L D (fun _ => 0) ∧ ¬ HeadroomWithEdges H L D :=
   ⟨_, _, _, headroom_Le, not_headroomWithEdges_Le⟩
 
 /-- A count `1` negated to `-1` with a skipped increment on the ledger:
 the hypothesis fails, and so does the bound. -/
-example : ¬ Headroom ((Vr 1).heap.markRc [0x100] markMtRc) [.skippedInc 0x100] [] := fun h => by
+example : ¬ Headroom ((Vr 1).heap.markRc [0x100] markMtRc) [.skippedInc 0x100] [] (fun _ => 0) := fun h => by
   have := (h 0x100 _ (LeanHeap.markRc_of_mem (List.mem_singleton_self _) rfl) (by simp)
     (by decide) (by decide)).2 (.inr (by decide))
   revert this; decide

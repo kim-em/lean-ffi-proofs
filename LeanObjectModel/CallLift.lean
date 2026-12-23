@@ -1339,8 +1339,14 @@ theorem Discipline.callReads_at {L K : List InFlight} {s : CallState} (hd : Disc
     exact .inr (.root hcD (by omega))
   | incPending b =>
     simp only [InFlight.target] at ht; subst ht
-    obtain ⟨n, l, hl⟩ := hd.pendWF.acquire_of_pending (a := b) (by
-      rw [hL, List.count_append]; have := List.count_pos_iff.mpr hx; omega)
+    rcases hd.pendWF.acquire_of_pending (a := b) (by
+      rw [hL, List.count_append]; have := List.count_pos_iff.mpr hx; omega) with
+      ⟨n, l, hl⟩ | ⟨y, l, hl, hs⟩
+    rotate_left
+    · -- a get window's checked increment: the window parks the slot's reference
+      have := PendingOp.parked_le_pendHeld hl b
+      simp only [PendingOp.parked, hs, and_self, not_false_eq_true, ↓reduceIte, reduceCtorEq] at this
+      exact .inr (.root hcD (by omega))
     have hok := (hd.pendWF.lender _ hl).2.1
     have hpk : ∀ q, l.parkedAt q ≤ κ.g.pendHeld q := fun q => by
       have := PendingOp.parked_le_pendHeld hl q; simpa only [PendingOp.parked] using this

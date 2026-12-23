@@ -28,7 +28,10 @@ is weakened by SC-2 (3) (`discipline_of_old`: its `reserved` and
 assuming it is stronger and one concluding it weaker; and strengthened by
 THREADLOCAL (its field `threadLocal`, which `discipline_of_old` now takes
 as a premise: a statement assuming it is weaker and one concluding it
-stronger).
+stronger). `EnvStepOld` has `EnvStepP.stale` too (OPSPLIT 2, after the
+write permission), so `envStep_iff` compares the permission alone, and
+`OtherStepOld.pend_eq` has the stale primitive's disjunct (`EnvStale`,
+OPSPLIT 2's check-time record, also after it).
 -/
 
 namespace LeanObjectModelTests.EnvStepP
@@ -42,6 +45,7 @@ variable {A : AddrProfile}
 inductive EnvStepOld (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) :
     (Nat → Nat) → (Nat → Nat) → GState → GState → Prop
   | prim {c p : Nat → Nat} {s s' : GState} : EnvPrim A c p s s' → EnvStepOld A Ψ Q hf c p s s'
+  | stale {c p : Nat → Nat} {s s' : GState} : EnvStale A c p s s' → EnvStepOld A Ψ Q hf c p s s'
   | mark {M : List Nat} {s s' : GState} : EnvMark A M s s'.V s'.rd s'.L → s'.held = s.held →
       s'.D = s.D → (∀ x ∈ M, ¬ Q x) → (∀ m ∈ M, ∀ x, s.L.count (.stale m x) = 0) →
       s'.dels = s.dels → s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks →
@@ -226,12 +230,17 @@ structure OtherStepOld (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf
   parks its destination and source as it starts, `PendStep.start`, and its
   first fill store spends the argument's reference it parked). A get's own
   steps park the references to its word they produce (`PendStep.getOpen`,
-  the slot's, which the exchange hands the thread; `getInc`, the
-  increment's): those are not among the references held before the step,
-  so the newly parked word references (`GState.winHeld`'s increase, at most
-  the step's produced ones) are credited. -/
+  the slot's, which the exchange hands the thread; `getInc` and `getSkip`,
+  the increment's) or whose increment they commit (`getCommit`, the
+  reference `getCheck` produced, its `incPending` entry spent): those are
+  not among the references held before the step, or are the pending ones
+  it commits, so the newly parked word references (`GState.winHeld`'s
+  increase, at most the step's produced ones and its spent `incPending`
+  entries) are credited. -/
   notPending : ∀ q, c q + s.mine q + hf q + s'.g.markHeld q + s'.g.pendHeld q +
-    s.g.L.count (.incPending q) ≤ s.g.held q + min (p q) (s'.g.winHeld q - s.g.winHeld q)
+    s.g.L.count (.incPending q) ≤
+      s.g.held q + min (p q + (s.g.L.count (.incPending q) - s'.g.L.count (.incPending q)))
+        (s'.g.winHeld q - s.g.winHeld q)
   /-- The call's references are unchanged. -/
   mine_eq : s'.mine = s.mine
   /-- Each object it changes (`GState.Changed`: its heap entry or a byte of its storage),
@@ -320,7 +329,7 @@ structure OtherStepOld (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf
   callMarks : s'.g.marks.filter (·.byCall) = s.g.marks.filter (·.byCall)
   /-- The operations in flight are unchanged, their threads paused part way, but by an
   edge writer's own step (`PendStep`), which changes its record alone. -/
-  pend_eq : s'.g.pend = s.g.pend ∨ PendStep A c p s.g s'.g
+  pend_eq : s'.g.pend = s.g.pend ∨ PendStep A c p s.g s'.g ∨ EnvStale A c p s.g s'.g
   /-- What an operation in flight's lender hangs from (`PendingOp.nodes`: a chain's
   objects) keeps its body, stays off the deletion list and keeps its `stale` entries:
   the paused thread holds the chain's root, or it is persistent, and reads through it.
@@ -351,6 +360,7 @@ theorem envStep_iff {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {
   · intro h
     cases h with
     | prim h => exact .prim h
+    | stale h => exact .stale h
     | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 => exact .mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11
     | assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 =>
       exact .assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20
@@ -365,6 +375,7 @@ theorem envStep_iff {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {
   · intro h
     cases h with
     | prim h => exact .prim h
+    | stale h => exact .stale h
     | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 => exact .mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11
     | assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 =>
       exact .assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20
@@ -701,7 +712,7 @@ theorem otherDP : OtherStepP A₀ [] Q₂ P₂ hf (fun _ => 0)
     (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by simp [σD, sD, sC, s, GState.writers]), rfl, .inr openD,
+    fun _ hw _ => absurd hw (by simp [σD, sD, sC, s, GState.writers]), rfl, .inr (.inl openD),
     fun _ h => absurd h (by simp [σD, sD, sC, s])⟩
   · show 0 + 0 + hf q ≤ sD.held q
     rw [hf_eq, heldD_eq]; split <;> omega
@@ -737,7 +748,7 @@ theorem otherDP : OtherStepP A₀ [] Q₂ P₂ hf (fun _ => 0)
 /-- After the opening, a state of the discipline at `P₂`, the window open on `g`. -/
 theorem discDP' : DisciplineP Q₂ P₂ hf τD := (otherDP.discipline discDP).2.1
 
-example : PendingOp.refGet 0x100 0x40 false (.parked 0x100) ∈ τD.g.pend ∧ Q₂ 0x100 ∧ P₂ 0x100 :=
+example : PendingOp.refGet 0x100 0x40 .open (.parked 0x100) ∈ τD.g.pend ∧ Q₂ 0x100 ∧ P₂ 0x100 :=
   ⟨List.mem_singleton_self _, .inl rfl, rfl⟩
 
 /-- The box stays retained through the window, read with its saved word. -/
@@ -746,7 +757,7 @@ example : StableReach hf τD.g 0x40 :=
 
 /-- At `P = ⊥` no discipline protects `g` with the window open. -/
 theorem not_disc : ¬ Discipline Q₂ hf τD := fun hd =>
-  hd.winNotQ 0x100 0x40 false (.parked 0x100) (List.mem_singleton_self _) (.inl rfl)
+  hd.winNotQ 0x100 0x40 .open (.parked 0x100) (List.mem_singleton_self _) (.inl rfl)
 
 end NonVacuousWindow
 

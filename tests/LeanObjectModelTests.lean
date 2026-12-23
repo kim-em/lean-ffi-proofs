@@ -69,6 +69,8 @@ import LeanObjectModelTests.OwnForceSharedWinner
 import LeanObjectModelTests.OwnForceSharedFresh
 import LeanObjectModelTests.MarkPrivate
 import LeanObjectModelTests.GetWindow
+import LeanObjectModelTests.GetSplit
+import LeanObjectModelTests.StaleInc
 import LeanObjectModelTests.SharedClosed
 import LeanObjectModelTests.OwnForceSharedMore
 import LeanObjectModelTests.OwnForceSharedMixed

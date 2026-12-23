@@ -12,7 +12,7 @@ import LeanObjectModelTests.CallRules
 The caller's frame holds the multi-threaded ref `g` (`0x100`), whose slot
 holds the multi-threaded box `0x40`. Another thread's `lean_st_ref_get`
 on `g` has exchanged the slot with null and not yet stored the word back
-(`w`: `g`'s slot null, the window `refGet 0x100 0x40 false` in flight).
+(`w`: `g`'s slot null, the window `refGet 0x100 0x40 .open` in flight).
 - In the heap the frame no longer reaches the box (`not_retained_w`), but
   reading the window's ref as holding its saved word (`GState.logHeap`) it
   does (`lretained_w`, `stable_w`): the path survives the window.
@@ -80,7 +80,7 @@ def w : GState :=
   { s with
     V := { s.V with heap := s.V.heap.set 0x100 g0 }
     held := heldOf [(0x40, 2), (0x100, 2)]
-    pend := [.refGet 0x100 0x40 false (.parked 0x100)] }
+    pend := [.refGet 0x100 0x40 .open (.parked 0x100)] }
 
 theorem w_g : w.V.heap 0x100 = some g0 := rfl
 
@@ -202,9 +202,9 @@ theorem write_blocked :
     simp [PendingOp.getWord?] at this
 
 /-- Two windows on `g`. -/
-def w2 : GState := { w with pend := [.refGet 0x100 0x40 false (.parked 0x100), .refGet 0x100 0x40 true (.parked 0x100)] }
+def w2 : GState := { w with pend := [.refGet 0x100 0x40 .open (.parked 0x100), .refGet 0x100 0x40 .incd (.parked 0x100)] }
 
-theorem two_windows : ¬ (PendingOp.refGet 0x100 0x40 false (.parked 0x100)).OK w2 := fun h => by
+theorem two_windows : ¬ (PendingOp.refGet 0x100 0x40 .open (.parked 0x100)).OK w2 := fun h => by
   have h1 := h.2.2.2.1
   have : w2.winCount 0x100 = 2 := rfl
   omega
@@ -213,7 +213,7 @@ theorem two_windows : ¬ (PendingOp.refGet 0x100 0x40 false (.parked 0x100)).OK 
 fails `EnvStepP.pending`'s premise on the windows a step changes. -/
 theorem protected_excluded :
     ¬ ∀ x v b l, w.pend.count (.refGet x v b l) ≠ s.pend.count (.refGet x v b l) → ¬ (x = 0x100) :=
-  fun h => h 0x100 0x40 false (.parked 0x100) (by decide) rfl
+  fun h => h 0x100 0x40 .open (.parked 0x100) (by decide) rfl
 
 /-- **A ref with an open window cannot be protected**: no discipline
 protects `g` at `w` (`Discipline.winNotQ`), whatever the caller's frame
@@ -221,7 +221,7 @@ holds, so `Discipline.protect` asks that no window be open on the object it
 protects. -/
 theorem protect_forced {Q : Nat → Prop} {hf' : Nat → Nat} {mine : Nat → Nat} {res mk : Nat × Nat → Prop} :
     ¬ Discipline (fun a => Q a ∨ a = 0x100) hf' ⟨w, mine, res, mk⟩ :=
-  fun hd => hd.winNotQ 0x100 0x40 false (.parked 0x100) (List.mem_singleton_self _) (.inr rfl)
+  fun hd => hd.winNotQ 0x100 0x40 .open (.parked 0x100) (List.mem_singleton_self _) (.inr rfl)
 
 /-! ## The saved word shared, from the shared closure -/
 
@@ -284,7 +284,7 @@ def wB : GState :=
   { sB with
     V := { sB.V with heap := sB.V.heap.set 0x100 g0 }
     held := heldOf [(0x40, 1), (0x100, 1), (0x200, 1)]
-    pend := [.refGet 0x100 0x40 false (.slot [0x200])] }
+    pend := [.refGet 0x100 0x40 .open (.slot [0x200])] }
 
 /-- The opening, from the borrowed receiver, is a `PendStep` (`getOpen`):
 the getter parks the pair (`Lender.parkedAt`), not `g`, and the box's
@@ -312,7 +312,7 @@ theorem borrowed_open :
 count is the frame's and the pair's field's alone. -/
 example : wB.pendHeld 0x200 = 1 ∧ wB.pendHeld 0x40 = 1 ∧ wB.pendHeld 0x100 = 0 := by decide
 
-theorem borrowed_ok : (PendingOp.refGet 0x100 0x40 false (.slot [0x200])).OK wB := by
+theorem borrowed_ok : (PendingOp.refGet 0x100 0x40 .open (.slot [0x200])).OK wB := by
   refine ⟨by decide, List.not_mem_nil, ⟨gHdr, 16, rfl, by decide⟩, by decide,
     fun _ => ⟨box (-1), rfl, by decide⟩,
     .inl ⟨by simp, by simp [wB, sB, s], fun k y x h1 h2 => ?_, 0x200, rfl, pr, rfl, by decide⟩,
@@ -353,7 +353,7 @@ def wP : GState :=
   { sP with
     V := { sP.V with heap := sP.V.heap.set 0x100 (gPHdr, .sealed .ref 16 [0]) }
     held := heldOf [(0x40, 2), (0x100, 2)]
-    pend := [.refGet 0x100 0x40 false (.parked 0x100)] }
+    pend := [.refGet 0x100 0x40 .open (.parked 0x100)] }
 
 /-- **The opening of a persistent ref's window is a `PendStep`**
 (`getOpen`, which asks the ref's count shared, not nonzero). -/
@@ -378,7 +378,7 @@ theorem wP_pendWF : wP.PendingWF :=
 
 /-- **A persistent ref's window is well formed** (`PendingOp.OK`): its ref
 is shared at count 0. -/
-theorem persistent_ok : (PendingOp.refGet 0x100 0x40 false (.parked 0x100)).OK wP :=
+theorem persistent_ok : (PendingOp.refGet 0x100 0x40 .open (.parked 0x100)).OK wP :=
   wP_pendWF.lender _ (List.mem_singleton_self _)
 
 /-- The window's ref, as retention reads it, holds the saved word. -/
@@ -515,7 +515,7 @@ theorem otherD : OtherStep A [] (fun _ => False) hf (fun _ => 0)
     (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by simp [σD, sD, sC, s, GState.writers]), rfl, .inr openD,
+    fun _ hw _ => absurd hw (by simp [σD, sD, sC, s, GState.writers]), rfl, .inr (.inl openD),
     fun _ h => absurd h (by simp [σD, sD, sC, s])⟩
   · show 0 + 0 + hf q ≤ sD.held q
     rw [hf_eq, heldD_eq]; split <;> omega
@@ -588,7 +588,7 @@ def wDP : GState :=
     V := { sDP.V with heap := sDP.V.heap.set 0x100 g0P }
     rd := readerOf lWP
     held := heldOf [(0x40, 1), (0x100, 2)]
-    pend := [.refGet 0x100 0x40 false (.parked 0x100)] }
+    pend := [.refGet 0x100 0x40 .open (.parked 0x100)] }
 
 def σP : RunState := ⟨sDP, fun _ => 0, fun _ => False, fun _ => False⟩
 
@@ -692,7 +692,7 @@ theorem otherP : OtherStep A [] (fun _ => False) hf (fun _ => 0)
     (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by simp [σP, sDP, GState.writers]), rfl, .inr openP,
+    fun _ hw _ => absurd hw (by simp [σP, sDP, GState.writers]), rfl, .inr (.inl openP),
     fun _ h => absurd h (by simp [σP, sDP])⟩
   · show 0 + 0 + hf q ≤ sDP.held q
     rw [hf_eq, heldP_eq]; split <;> omega
@@ -808,7 +808,7 @@ def wI : GState :=
     V := { sI.V with heap := sI.V.heap.set 0x100 (gPHdr, .sealed .ref 16 [0]) }
     rd := readerOf lWI
     held := heldOf [(0x40, 1), (0x100, 1)]
-    pend := [.refGet 0x100 0x40 false (.parked 0x100)] }
+    pend := [.refGet 0x100 0x40 .open (.parked 0x100)] }
 
 /-- The opening writes only `g`'s storage. -/
 theorem writesI : WritesOnly sI.rd wI.rd 0x100 (Obj.extent lI.gbI) := by
@@ -865,14 +865,14 @@ def wJ : GState :=
     V := { sJ.V with heap := sJ.V.heap.set 0x100 (gPHdr, .sealed .ref 16 [0]) }
     rd := readerOf lWI
     held := heldOf [(0x40, 1)]
-    pend := [.refGet 0x100 0x40 false (.persistent [])] }
+    pend := [.refGet 0x100 0x40 .open (.persistent [])] }
 
 def wJ₂ : GState :=
   { wJ with
     V := { wJ.V with heap := wJ.V.heap.setRc 0x40 (incRefN 0 1) }
     held := heldOf [(0x40, 2)]
     L := [] ++ List.replicate (incSkipped 0 1) (.skippedInc 0x40)
-    pend := [.refGet 0x100 0x40 true (.persistent [])] }
+    pend := [.refGet 0x100 0x40 .incd (.persistent [])] }
 
 def wJ₃ : GState :=
   { wJ₂ with
@@ -905,7 +905,7 @@ theorem wJ_pendWF : wJ.PendingWF :=
     exact ⟨RelySteps.box 0, rfl, by decide⟩
 
 /-- The self-lent window is well formed: `g` persistent, its own lender. -/
-example : (PendingOp.refGet 0x100 0x40 false (.persistent [])).OK wJ :=
+example : (PendingOp.refGet 0x100 0x40 .open (.persistent [])).OK wJ :=
   wJ_pendWF.lender _ (List.mem_singleton_self _)
 
 /-- The increment of the persistent `u`, a no-op. -/
@@ -1041,7 +1041,7 @@ theorem otherJ : OtherStep A [] (fun _ => False) hfJ (fun _ => 0)
     (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by simp [σJ, sJ, sI, GState.writers]), rfl, .inr openJ,
+    fun _ hw _ => absurd hw (by simp [σJ, sJ, sI, GState.writers]), rfl, .inr (.inl openJ),
     fun _ h => absurd h (by simp [σJ, sJ, sI])⟩
   · exact Nat.zero_le _
   · rw [GState.markHeld_nil rfl]
@@ -1090,9 +1090,9 @@ def sS : GState :=
 def wS₁ : GState :=
   { sS with
     V := { sS.V with heap := sS.V.heap.set 0x100 (gPHdr, .sealed .ref 16 [0]) }
-    pend := [.refGet 0x100 0x81 false (.parked 0x100)] }
+    pend := [.refGet 0x100 0x81 .open (.parked 0x100)] }
 
-def wS₂ : GState := { wS₁ with pend := [.refGet 0x100 0x81 true (.parked 0x100)] }
+def wS₂ : GState := { wS₁ with pend := [.refGet 0x100 0x81 .incd (.parked 0x100)] }
 
 def wS₃ : GState :=
   { wS₂ with
@@ -1166,14 +1166,14 @@ def wU₁ : GState :=
   { sU with
     V := { sU.V with heap := sU.V.heap.set 0x100 (gPHdr, .sealed .ref 16 [0]) }
     held := heldOf [(0x40, 1), (0x100, 1)]
-    pend := [.refGet 0x100 0x40 false (.parked 0x100)] }
+    pend := [.refGet 0x100 0x40 .open (.parked 0x100)] }
 
 def wU₂ : GState :=
   { wU₁ with
     V := { wU₁.V with heap := wU₁.V.heap.setRc 0x40 (incRefN 0 1) }
     held := heldOf [(0x40, 2), (0x100, 1)]
     L := [] ++ List.replicate (incSkipped 0 1) (.skippedInc 0x40)
-    pend := [.refGet 0x100 0x40 true (.parked 0x100)] }
+    pend := [.refGet 0x100 0x40 .incd (.parked 0x100)] }
 
 def wU₃ : GState :=
   { wU₂ with
@@ -1303,11 +1303,18 @@ theorem pendingWF_step_needs_persistent :
 
 /-- A self-lent window saving a scalar: the persistent `g` holding
 `0x81`, opened with `g` its own lender. -/
-def wK : GState := { wS₁ with pend := [.refGet 0x100 0x81 false (.persistent [])] }
+def wK : GState := { wS₁ with pend := [.refGet 0x100 0x81 .open (.persistent [])] }
 
-theorem wK_ok : (PendingOp.refGet 0x100 0x81 false (.persistent [])).OK wK :=
+theorem wK_ok : (PendingOp.refGet 0x100 0x81 .open (.persistent [])).OK wK :=
   ⟨by decide, List.not_mem_nil, ⟨gPHdr, 16, rfl, by decide⟩, by decide,
-    fun h => absurd (by decide) h, .inr ⟨rfl, _, rfl, rfl⟩, (fun _ h => by cases h), List.not_mem_nil⟩
+    fun h => absurd (by decide) h, .inr ⟨rfl, _, rfl, rfl⟩, (fun _ h => by cases h), List.not_mem_nil,
+    fun h => nomatch h⟩
+
+/-- A checked window on the scalar is not well formed (`PendingOp.OK`):
+its test passed at no count, and no add (`getCommit`) or close
+(`getClose`, from `incd`) applies to it. -/
+theorem wK_checked_not_ok : ¬ (PendingOp.refGet 0x100 0x81 .checked (.persistent [])).OK wK :=
+  fun h => h.2.2.2.2.2.2.2.2 rfl (by decide)
 
 /-- **`PendingOp.OK.lender_or`'s third disjunct is needed**: the
 self-lent window `wK`, saving a scalar, is well formed, yet parks

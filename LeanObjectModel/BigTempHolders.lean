@@ -147,10 +147,10 @@ theorem EnvStepP.newPos {P : Nat → Prop} {c p : Nat → Nat} {s s' : GState} (
           simp [hs] at this
           omega
       · exact .inl hx
-    | @resolve _ _ w a o₁ L₀ hmem hne hall _ _ ho₁ _ _ _ _ _ hperm hL =>
+    | @resolve _ _ w a o₁ L₀ _ _ _ hmem hne hall _ _ ho₁ hr₁ _ _ _ hi hperm hL =>
       intro x hx hxq _
-      rw [hL] at hx
-      rcases List.mem_append.mp hx with hx | hx
+      obtain ⟨_, -, -, -, -, -, -, -, -, ⟨m, hm⟩, -⟩ := resolve_upd ho₁ hr₁ hi hperm hL
+      rcases List.mem_append.mp (hm.mem_iff.1 hx) with hx | hx
       · exact .inl ((hperm.mem_iff).2 (List.mem_append_left _ hx))
       · obtain ⟨-, rfl⟩ := List.mem_replicate.1 hx
         simp only [InFlight.target] at hxq; subst hxq
@@ -176,16 +176,40 @@ theorem EnvStepP.newPos {P : Nat → Prop} {c p : Nat → Nat} {s s' : GState} (
       · obtain ⟨-, rfl⟩ := List.mem_replicate.1 hx
         simp only [InFlight.target] at hxq; subst hxq
         rw [ho] at ho₁; cases ho₁
-        simp [isUnstuckMt, hrc] at hun
+        have := hun.2; omega
     | commit _ _ _ _ _ _ _ _ hperm hL =>
       intro x hx _ _
       rw [hL] at hx
       exact .inl ((hperm.mem_iff).2 (List.mem_append_left _ hx))
     | getOpen _ _ _ _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
+    | @getCheck _ _ _ w _ o₁ _ _ _ ho₁ _ _ hneg _ _ _ hL =>
+      intro x hx hxq _
+      rw [hL] at hx
+      rcases List.mem_append.mp hx with hx | hx
+      · exact .inl hx
+      · -- a check of a count at 1 is none: it is multi-threaded
+        rw [List.mem_singleton] at hx; subst hx
+        simp only [InFlight.target] at hxq; subst hxq
+        rw [ho] at ho₁; cases ho₁; omega
+    | getCommit _ _ _ _ _ _ _ _ _ hperm hL =>
+      intro x hx _ _
+      rw [hL] at hx
+      exact .inl ((hperm.mem_iff).2 (List.mem_append_left _ hx))
+    | @getSkip _ _ _ w _ o₁ _ _ _ ho₁ hneg _ _ _ _ hL =>
+      intro x hx hxq _
+      rw [hL] at hx
+      rcases List.mem_append.mp hx with hx | hx
+      · exact .inl hx
+      · -- a skip of a count at 1 is none: it is multi-threaded
+        rw [List.mem_singleton] at hx; subst hx
+        simp only [InFlight.target] at hxq; subst hxq
+        rw [ho] at ho₁; cases ho₁; omega
     | getClose _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
     | relCheck _ _ _ _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
+    | staleCheck _ _ _ _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
     | relCommit _ _ _ _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
     | relAbort _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
+    | staleAbort _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
     | @getInc _ _ _ w _ _ hsc hpt =>
       intro x hx hxq _
       by_cases hs : IsScalar w
@@ -201,6 +225,26 @@ theorem EnvStepP.newPos {P : Nat → Prop} {c p : Nat → Nat} {s s' : GState} (
           rw [hrc] at hn
           exact absurd hn (by decide)
   | prim hp => exact hp.1.ledger.newPos (R := fun _ => False) hp.1.skipsUntracked id ho' hrc
+  | stale hp =>
+    intro x hx hxq hxs
+    obtain ⟨-, hB⟩ := hp.ledger
+    obtain ⟨g₁, hg, ha, -⟩ := hp
+    obtain ⟨o₁, e₁⟩ := ha.some_of ho'
+    have hu₁ : isUnshared o₁.1.rc = true := by rw [← ha.isUnshared_eq q e₁ ho', hrc]; decide
+    have he : o = o₁ := ha.fixed q e₁
+      (by simp only [isUnshared, Bool.or_eq_true, decide_eq_true_eq] at hu₁; omega) ho'
+    subst he
+    by_cases hk : ∃ b, x = .skippedInc b
+    · obtain ⟨b, rfl⟩ := hk
+      cases hxq
+      by_cases hlt : s.L.count (.skippedInc b) < s'.L.count (.skippedInc b)
+      · have := hB.le_sd b o hlt ho'
+        have : Layout.rcStickyDrop < 0 := by decide
+        omega
+      · exact .inl (List.count_pos_iff.mp (by have := List.count_pos_iff.mpr hx; omega))
+    · have hx₁ : x ∈ g₁.L := List.count_pos_iff.mp (by
+        rw [← ha.count_other fun b e => hk ⟨b, e⟩]; exact List.count_pos_iff.mpr hx)
+      exact hg.1.ledger.newPos (R := fun _ => False) hg.1.skipsUntracked id e₁ hrc x hx₁ hxq hxs
   | @mark M _ _ hm =>
     have hqM : q ∉ M := fun hqM => by
       rcases hm.heap with e | e

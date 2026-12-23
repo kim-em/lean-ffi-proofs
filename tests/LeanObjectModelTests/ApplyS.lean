@@ -584,7 +584,7 @@ theorem relCheck_other {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} {t a
     newReserved := fun x h => absurd h (GState.not_reserved_nil hm x)
     writerFrame := fun w hw _ => by simp [GState.writers, hp] at hw
     callMarks := rfl
-    pend_eq := .inr hst
+    pend_eq := .inr (.inl hst)
     pendFrame := fun op hop => by rw [hp] at hop; cases hop }
 
 /-- The transcript: the inner step a stutter (`(tV₁, trd₁)`), the
