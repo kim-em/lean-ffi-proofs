@@ -229,6 +229,20 @@ theorem CallEvent.Seq.lift {s : CallState} {evs : List CallEvent} (h : CallEvent
     | mark w reqs V rd => exact ⟨h.1, ih h.2⟩
     | refSwap _ _ _ => exact h.elim
 
+/-- And a sequential observation with ref exchanges (`CallEvent.Seq.lift`):
+an exchange restricts nothing beyond the run. -/
+theorem CallEvent.SeqX.lift {s : CallState} {evs : List CallEvent} (h : CallEvent.SeqX s evs)
+    (rest : Nat → Nat) (rraw rresv : List (Nat × Nat)) :
+    CallEvent.SeqX (s.lift rest rraw rresv) (evs.map (CallEvent.lift rest rraw rresv)) := by
+  induction evs generalizing s with
+  | nil => trivial
+  | cons e evs ih =>
+    cases e with
+    | own t => exact ih h
+    | env _ _ => exact h.elim
+    | mark w reqs V rd => exact ⟨h.1, ih h.2⟩
+    | refSwap _ _ t => exact ih h
+
 /-- **A nested call with marks** (`CallPost.nest`): a caller holding a
 reference per occurrence of each non-scalar argument word calls code
 that returns `r`, observed as events; its run, from the caller's state,

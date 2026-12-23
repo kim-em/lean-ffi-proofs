@@ -2022,8 +2022,12 @@ ledger `L` the call started with, at the state where it runs; a mark's
 (`lean_mark_mt(w)` from the state `s` it starts at), that every object
 it marks, and each object a marked one refers to, is live and not being
 deleted, and so is `w` if it is an object (`MarkQuiet`, the premise of
-`GlobalInv.markMt`). Other threads' changes and ref exchanges are not
-events of a sequential call (`CallEvent.Seq`). -/
+`GlobalInv.markMt`); a ref exchange's (`RefSwapEffect`, either path, on
+the ref `x`), that `x` is not being deleted and no entry is from it (no
+`stale` edge of its slot nor attributed pending increment of one), so the
+slot's owning edge moves to the call and the call's to the slot, every
+count untouched (`CallGlobal.refSwap`). Other threads' changes are not
+events of a sequential call (`CallEvent.SeqX`). -/
 def EventLedgerOK (G : Nat → Prop) (L : List InFlight) (D : List Nat) :
     CallState → List CallEvent → Prop
   | _, [] => True
@@ -2032,7 +2036,8 @@ def EventLedgerOK (G : Nat → Prop) (L : List InFlight) (D : List Nat) :
   | s, .mark w _ V rd :: evs =>
       (∀ M, MarkSet isUnshared s.view.heap w M → MarkQuiet s.view.heap D w M) ∧
         EventLedgerOK G L D (s.withView V rd) evs
-  | _, .refSwap _ _ _ :: _ => False
+  | _, .refSwap _ x t :: evs =>
+      x ∉ D ∧ (∀ e ∈ L, e.src ≠ some x ∧ ∀ b, e ≠ .edgeInc x b) ∧ EventLedgerOK G L D t evs
 
 /-- **A mark's resets** (trusted, docs/TRUST.md), of the objects `M` it
 marks in the heap `H` at its start (`markResetLedger`, `GlobalInv.markMt`):
@@ -2059,7 +2064,7 @@ def MarkResets (H : LeanHeap) (M : List Nat) (R₁ : List InFlight) : Prop :=
 docs/TRUST.md), from `s`: `R` its marks' resets, in order, and `K` its
 operations' skips, in order (`CallStepSkips`, as `TraceSkips`). A
 mark's resets are its `MarkResets` over the objects it marks (its
-`MarkSet`). -/
+`MarkSet`); a ref exchange records nothing: it changes no count. -/
 inductive EventSkips : CallState → List CallEvent → List InFlight → List InFlight → Prop
   | nil (s : CallState) : EventSkips s [] [] []
   | own {s t : CallState} {evs : List CallEvent} {R K₁ K₂ : List InFlight} :
@@ -2068,6 +2073,8 @@ inductive EventSkips : CallState → List CallEvent → List InFlight → List I
       {evs : List CallEvent} {M : List Nat} {R₁ R K : List InFlight} :
       MarkSet isUnshared s.view.heap w M → MarkResets s.view.heap M R₁ →
       EventSkips (s.withView V rd) evs R K → EventSkips s (.mark w reqs V rd :: evs) (R₁ ++ R) K
+  | refSwap {s t : CallState} {k : RefOp} {x : Nat} {evs : List CallEvent} {R K : List InFlight} :
+      EventSkips t evs R K → EventSkips s (.refSwap k x t :: evs) R K
 
 /-- **The old layer is the mark-free case**: a sequential observation's
 ledger conditions are its events' (`CallObs.toI`). -/
@@ -3057,6 +3064,451 @@ theorem SCallPost.globalInv_markFailed {B : Nat → Nat} {G₀ : Nat → Prop} {
   exact ⟨t, R₂, K₂, N, R₃, hrun, hk, hN, hR₃, h₃, hU₃⟩
 
 end Resets
+
+/-! ## Sequential calls with ref exchanges (REFST)
+
+A sequential call's own exchanges of a reference (`CallEvent.SeqX`,
+`RefSwapEffect`, either path) among its operations and marks. An
+exchange changes no count: the ref's owning edge to its old word moves
+to the call, and the call's reference to the new word to the slot
+(`CallGlobal.refSwap`), under its condition (`EventLedgerOK`: the ref
+not being deleted, no entry from it). Its effect on the premise at entry
+(`CallReads`) is a cut, not a count: a kept path through the ref's slot
+ends at it, so the premise carries over only where each exchange keeps
+every kept target kept (`RefSwapKeepsKept`, `IRun.callGlobal_readsX`). -/
+
+section Exchanges
+
+variable {R : List InFlight}
+
+/-- **An exchange keeps kept every kept target of an entry without a
+source** at a tracked count (`CallReads.next_kept`'s `hkt` at it): the
+cut it makes in the slot ends no kept path a target of the ledger needs. -/
+def RefSwapKeepsKept (B : Nat → Nat) (L : List InFlight) (D : List Nat)
+    (s : CallState) (_ : RefOp) (_ : Nat) (t : CallState) : Prop :=
+  ∀ e ∈ L, e.src = none → ∀ o, s.view.heap e.target = some o → (rcKind o.1.rc).logical.isSome →
+    Kept B L D s.view.heap e.target → Kept B L D t.view.heap e.target
+
+/-- An exchange is of a ref the call reads. -/
+theorem RefSwapEffect.reads {k : RefOp} {x : Nat} {t : CallState} (he : RefSwapEffect A G k s x t) :
+    s.Reads G x := by
+  obtain ⟨-, -, -, -, -, hx, -⟩ := he; exact hx
+
+/-- **A ref exchange keeps the call's state over the global invariant**,
+the ref not being deleted and no entry from it (`EventLedgerOK`'s
+exchange clause): the ref's edge to the old word moves to the call and
+the call's reference to the new word to the slot, so every count is its
+references, held and ledger still; no count, header or extent changes;
+and what the state after it reads, the state before it read (the old
+word through the ref's slot). -/
+theorem CallGlobal.refSwap {L' : List InFlight} {G' : Nat → Prop} (h : CallGlobal ext L' D s K)
+    {k : RefOp} {x : Nat} {t : CallState} (he : RefSwapEffect A G k s x t) (hxD : x ∉ D)
+    (hsrc : ∀ e ∈ L', e.src ≠ some x) (hG' : ∀ g, G g → G' g) :
+    CallGlobal ext L' D t K ∧ StepBack G' s t := by
+  obtain ⟨⟨hdr, body⟩, size, v, v', rd', hx, ho, hb, -, -, hheld, -, -, rfl⟩ := he
+  simp only at hb; subst hb
+  have hx' : s.Reads G' x := Reachable.mono_roots (fun q hq => hq.imp id (hG' q)) hx
+  have hsrcK : ∀ e ∈ L' ++ K, e.src ≠ some x := fun e hm => by
+    rcases List.mem_append.mp hm with hm | hm
+    · exact hsrc e hm
+    · rw [h.skips.src hm]; simp
+  have hst0 : ∀ c, (L' ++ K).count (.stale x c) = 0 := fun c =>
+    List.count_eq_zero_of_not_mem fun hm => hsrcK _ hm rfl
+  have hB := h.inv.1.setBody ho (.sealed .ref size [v'])
+    (held' := fun q => ext q + (s.held q + (ObjBody.sealed .ref size [v]).refs.count q -
+      (ObjBody.sealed .ref size [v']).refs.count q)) (L' := L' ++ K)
+    (fun c => by have := hheld c; push_cast; omega)
+    (fun c _ hU => by
+      have h0 : ext c + s.held c = 0 := hU.1
+      have k := hU.2.2 x _ ho
+      rw [hst0] at k
+      have := hheld c
+      simp only at k ⊢
+      exact ⟨by omega, by omega, fun x hx _ => .inl hx, fun _ => trivial⟩)
+    (fun src c => by
+      by_cases e : src = x
+      · subst e; rw [hst0]; exact Nat.zero_le _
+      · simp only [LeanHeap.set, e, ite_false]; exact h.inv.1.stale_le src c)
+  refine ⟨⟨⟨hB, h.inv.2⟩, h.skips.mono fun c o hc hu hr => ?_, fun c o₂ hc => ?_, h.raw_pending,
+    h.raw_pos, fun b hb => ?_, h.raw_nodup, h.resv_pending, h.resv_nodup, h.resv_raw⟩,
+    fun c hc => ?_, fun c o hc hu => ?_⟩
+  · by_cases e : c = x
+    · subst e; rw [ho] at hc; cases hc
+      exact ⟨(hdr, .sealed .ref size [v']), by simp [LeanHeap.set], hu, hr⟩
+    · exact ⟨o, by simp only [LeanHeap.set, e, ite_false]; exact hc, hu, hr⟩
+  · by_cases e : c = x
+    · subst e
+      simp only [LeanHeap.set, ite_true, Option.some.injEq] at hc; subst hc
+      have := h.objs _ _ ho; exact this
+    · simp only [LeanHeap.set, e, ite_false] at hc; exact h.objs c o₂ hc
+  · have e : b.1 ≠ x := fun e => by have := h.raw_free b hb; rw [e, ho] at this; cases this
+    show (if b.1 = x then some _ else s.view.heap b.1) = none
+    simp only [e, ite_false]; exact h.raw_free b hb
+  · refine Reachable.back_fresh (fun q hq => ?_) (fun b ob' c hb hob' hm => ?_) hc
+    · rcases hq with hq | hq
+      · by_cases hq' : 0 < s.held q
+        · exact .inl (.root (.inl hq'))
+        · simp only at hq
+          exact .inl (.edge hx' ho (List.count_pos_iff.mp
+            (show 0 < List.count q (ObjBody.sealed .ref size [v]).refs by omega)))
+      · exact .inl (.root (.inr hq))
+    · by_cases e : b = x
+      · subst e
+        simp only [LeanHeap.set, ite_true, Option.some.injEq] at hob'; subst hob'
+        have := hheld c
+        have := List.count_pos_iff.mpr (show c ∈ (ObjBody.sealed .ref size [v']).refs from hm)
+        exact .inl (.root (.inl (by omega)))
+      · simp only [LeanHeap.set, e, ite_false] at hob'
+        rcases hb with hb | hb
+        · exact .inl (.edge hb hob' hm)
+        · rw [hb] at hob'; cases hob'
+  · by_cases e : c = x
+    · subst e; rw [ho] at hc; cases hc
+      exact ⟨(hdr, .sealed .ref size [v']), by simp [LeanHeap.set], hu⟩
+    · exact ⟨o, by simp only [LeanHeap.set, e, ite_false]; exact hc, hu⟩
+
+/-- **The premise carries over an exchange** (`CallReads`) that keeps
+every kept target kept (`RefSwapKeepsKept`): no attributed pending
+increment is from the ref (`EventLedgerOK`'s exchange clause), so every
+source of one keeps its body. -/
+theorem CallReads.refSwap {B held : Nat → Nat} {K' : List InFlight} {G₀ : Nat → Prop}
+    (hG : GlobalCount s.view.heap held (L ++ K') D) (hR : CallReads G B L D s) {k : RefOp} {x : Nat}
+    {t : CallState} (he : RefSwapEffect A G₀ k s x t) (hb : StepBack G s t)
+    (hinc : ∀ e ∈ L, ∀ b, e ≠ .edgeInc x b) (hkk : RefSwapKeepsKept B L D s k x t) :
+    CallReads G B L D t := by
+  refine hR.next_kept hG hb hkk fun c o b hp ho => ?_
+  have e : c ≠ x := fun e => by subst e; exact hinc _ (List.count_pos_iff.mp hp) b rfl
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, rfl⟩ := he
+  exact ⟨o, by simp only [LeanHeap.set, e, ite_false]; exact ho, rfl⟩
+
+/-- **The ledger-free part of `CallGlobal`**: every object's count in
+`m_rc`'s range and its extent positive, and the raw and reserved blocks
+as `CallGlobal` has them. Every operation, mark and exchange keeps it
+whatever the ledger (`CallStep.fresh`), with every object at an
+untracked count. -/
+structure CallFresh (s : CallState) : Prop where
+  objs : ∀ c o, s.view.heap c = some o → RcRange o.1.rc ∧ 0 < o.extent
+  raw_pending : ∀ b ∈ s.raw, b ∈ s.view.pending
+  raw_pos : ∀ b ∈ s.raw, 0 < b.2
+  raw_free : ∀ b ∈ s.raw, s.view.heap b.1 = none
+  raw_nodup : (s.raw.map (·.1)).Nodup
+  resv_pending : ∀ b ∈ s.resv, b ∈ s.view.pending
+  resv_nodup : s.resv.Nodup
+  resv_raw : ∀ b ∈ s.resv, b ∉ s.raw
+
+theorem CallGlobal.fresh {L' : List InFlight} (h : CallGlobal ext L' D s K) : CallFresh s :=
+  ⟨h.objs, h.raw_pending, h.raw_pos, h.raw_free, h.raw_nodup, h.resv_pending, h.resv_nodup,
+    h.resv_raw⟩
+
+/-- **Every operation keeps the ledger-free part of the call's state**,
+whatever the ledger, and every object at an untracked count at one: a
+retain's count stays untracked (`setRc_incRefN_keep`), a drop leaves it
+(`DecRef.keep_untracked`), a write or a free is of an object at count
+1, and a publication at an address with no object. -/
+theorem CallStep.fresh {t : CallState} (hs : CallStep E G s t) (h : CallFresh s) :
+    CallFresh t ∧ ∀ c o, s.view.heap c = some o → (rcKind o.1.rc).logical = none →
+      ∃ o', t.view.heap c = some o' ∧ (rcKind o'.1.rc).logical = none := by
+  cases hs with
+  | @retain a n V' rd' _ _ hi =>
+    obtain ⟨o, ho, rfl, -, -⟩ := hi
+    have hra := (h.objs a o ho).1
+    refine ⟨⟨fun c o' hc => ?_, h.raw_pending, h.raw_pos,
+      fun b hb => LeanHeap.setRc_none.mpr (h.raw_free b hb), h.raw_nodup, h.resv_pending,
+      h.resv_nodup, h.resv_raw⟩, setRc_incRefN_keep (n := n) ho hra⟩
+    obtain ⟨o₀, h₀, -, he, hne⟩ := setRc_some hc
+    refine ⟨?_, he ▸ (h.objs c o₀ h₀).2⟩
+    by_cases e : c = a
+    · subst e
+      simp only [LeanHeap.setRc, ite_true, ho, Option.map_some, Option.some.injEq] at hc
+      subst hc
+      exact incRefN_range n hra
+    · rw [hne e]; exact (h.objs c o₀ h₀).1
+  | drop _ _ hd =>
+    have hp := hd.pending
+    refine ⟨⟨fun c o' hc => ?_, fun b hb => by simp only [hp]; exact h.raw_pending b hb, h.raw_pos,
+      fun b hb => hd.none (h.raw_free b hb), h.raw_nodup,
+      fun b hb => by simp only [hp]; exact h.resv_pending b hb, h.resv_nodup, h.resv_raw⟩,
+      fun c o hc hu => ⟨o, hd.keep_untracked hc hu, hu⟩⟩
+    obtain ⟨o, ho, -, he, k, hk⟩ := hd.back hc
+    exact ⟨decN_range (h.objs c o ho).1 hk, he ▸ (h.objs c o ho).2⟩
+  | @alloc n p V' rd' _ _ _ ha =>
+    obtain ⟨hn, -, -, hap, rfl, -⟩ := ha
+    refine ⟨⟨h.objs, fun b hb => ?_, fun b hb => ?_, fun b hb => ?_, ?_,
+      fun b hb => List.mem_cons_of_mem _ (h.resv_pending b hb), h.resv_nodup, fun b hb hm => ?_⟩,
+      fun c o hc hu => ⟨o, hc, hu⟩⟩
+    · rcases List.mem_cons.mp hb with rfl | hb
+      · exact List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (h.raw_pending b hb)
+    · rcases List.mem_cons.mp hb with rfl | hb
+      · exact hn
+      · exact h.raw_pos b hb
+    · rcases List.mem_cons.mp hb with rfl | hb
+      · show s.view.heap p = none
+        cases hp : s.view.heap p with
+        | none => rfl
+        | some o =>
+          have := hap.1 _ o hp; have := (h.objs _ o hp).2; omega
+      · exact h.raw_free b hb
+    · refine List.nodup_cons.mpr ⟨fun hm => ?_, h.raw_nodup⟩
+      obtain ⟨b, hb, hb1⟩ := List.mem_map.mp hm
+      have := hap.2.1 b (h.raw_pending b hb); have := h.raw_pos b hb
+      simp only at hb1 this; omega
+    · rcases List.mem_cons.mp hm with rfl | hm
+      · have := hap.2.1 _ (h.resv_pending _ hb); omega
+      · exact h.resv_raw b hb hm
+  | init => exact ⟨⟨h.objs, h.raw_pending, h.raw_pos, h.raw_free, h.raw_nodup, h.resv_pending,
+      h.resv_nodup, h.resv_raw⟩, fun c o hc hu => ⟨o, hc, hu⟩⟩
+  | @publish p o hraw _ h1 =>
+    have hp : s.view.heap p = none := h.raw_free _ hraw
+    have hnd := nodup_of_fst h.raw_nodup
+    refine ⟨⟨fun c o' hc => ?_, fun b hb => ?_, fun b hb => h.raw_pos b (List.mem_of_mem_erase hb),
+      fun b hb => ?_, List.Nodup.sublist (List.erase_sublist.map _) h.raw_nodup, fun b hb => ?_,
+      h.resv_nodup, fun b hb hm => h.resv_raw b hb (List.mem_of_mem_erase hm)⟩,
+      fun c oc hc hu => ?_⟩
+    · by_cases e : c = p
+      · subst e
+        simp only [AllocView.publish, ite_true, Option.some.injEq] at hc; subst hc
+        exact ⟨by rw [h1]; exact ⟨by decide, by decide⟩, h.raw_pos _ hraw⟩
+      · simp only [AllocView.publish, e, ite_false] at hc; exact h.objs c o' hc
+    · obtain ⟨hne, hb⟩ := (List.Nodup.mem_erase_iff hnd).mp hb
+      exact (List.mem_erase_of_ne hne).mpr (h.raw_pending b hb)
+    · obtain ⟨hne, hb⟩ := (List.Nodup.mem_erase_iff hnd).mp hb
+      have e : b.1 ≠ p := fun e => hne (nodup_fst_inj h.raw_nodup hb hraw e)
+      show (if b.1 = p then some o else s.view.heap b.1) = none
+      simp only [e, ite_false]; exact h.raw_free b hb
+    · have hne : b ≠ (p, o.extent) := fun e => h.resv_raw b hb (e ▸ hraw)
+      exact (List.mem_erase_of_ne hne).mpr (h.resv_pending b hb)
+    · have e : c ≠ p := fun e => by rw [e, hp] at hc; cases hc
+      exact ⟨oc, by simp only [AllocView.publish, e, ite_false]; exact hc, hu⟩
+  | @write a o o' rd' _ ho h1 h1' hext =>
+    have hta : (rcKind o.1.rc).logical.isSome := by rw [h1]; decide
+    refine ⟨⟨fun c o₂ hc => ?_, h.raw_pending, h.raw_pos, fun b hb => ?_, h.raw_nodup,
+      h.resv_pending, h.resv_nodup, h.resv_raw⟩, fun c oc hc hu => ?_⟩
+    · by_cases e : c = a
+      · subst e
+        simp only [LeanHeap.set, ite_true, Option.some.injEq] at hc; subst hc
+        exact ⟨by rw [h1']; exact ⟨by decide, by decide⟩, hext ▸ (h.objs _ o ho).2⟩
+      · simp only [LeanHeap.set, e, ite_false] at hc; exact h.objs c o₂ hc
+    · have e : b.1 ≠ a := fun e => by have := h.raw_free b hb; rw [e, ho] at this; cases this
+      show (if b.1 = a then some o' else s.view.heap b.1) = none
+      simp only [e, ite_false]; exact h.raw_free b hb
+    · have e : c ≠ a := fun e => by subst e; rw [ho] at hc; cases hc; rw [hu] at hta; cases hta
+      exact ⟨oc, by simp only [LeanHeap.set, e, ite_false]; exact hc, hu⟩
+  | @free a o V' rd' _ ho h1 _ hf =>
+    obtain ⟨o₂, n, -, -, rfl, -⟩ := hf
+    have hta : (rcKind o.1.rc).logical.isSome := by rw [h1]; decide
+    refine ⟨⟨fun c o₃ hc => ?_, h.raw_pending, h.raw_pos, fun b hb => ?_, h.raw_nodup,
+      h.resv_pending, h.resv_nodup, h.resv_raw⟩, fun c oc hc hu => ?_⟩
+    · have e : c ≠ a := fun e => by subst e; simp [AllocView.freeObj, LeanHeap.erase] at hc
+      simp only [AllocView.freeObj, LeanHeap.erase, e, ite_false] at hc; exact h.objs c o₃ hc
+    · show (if b.1 = a then none else s.view.heap b.1) = none
+      split
+      · rfl
+      · exact h.raw_free b hb
+    · have e : c ≠ a := fun e => by subst e; rw [ho] at hc; cases hc; rw [hu] at hta; cases hta
+      exact ⟨oc, by simp only [AllocView.freeObj, LeanHeap.erase, e, ite_false]; exact hc, hu⟩
+  | @freeRaw p n rd' hraw =>
+    have hnd := nodup_of_fst h.raw_nodup
+    refine ⟨⟨h.objs, fun b hb => ?_, fun b hb => h.raw_pos b (List.mem_of_mem_erase hb),
+      fun b hb => h.raw_free b (List.mem_of_mem_erase hb),
+      List.Nodup.sublist (List.erase_sublist.map _) h.raw_nodup, fun b hb => ?_, h.resv_nodup,
+      fun b hb hm => h.resv_raw b hb (List.mem_of_mem_erase hm)⟩, fun c o hc hu => ⟨o, hc, hu⟩⟩
+    · obtain ⟨hne, hb⟩ := (List.Nodup.mem_erase_iff hnd).mp hb
+      exact (List.mem_erase_of_ne hne).mpr (h.raw_pending b hb)
+    · have hne : b ≠ (p, n) := fun e => h.resv_raw b hb (e ▸ hraw)
+      exact (List.mem_erase_of_ne hne).mpr (h.resv_pending b hb)
+  | @reserve p V' rd' hr =>
+    obtain ⟨hn, -, -, hap, rfl, -⟩ := hr
+    refine ⟨⟨h.objs, fun b hb => List.mem_cons_of_mem _ (h.raw_pending b hb), h.raw_pos, h.raw_free,
+      h.raw_nodup, fun b hb => ?_, List.nodup_cons.mpr ⟨fun hm => ?_, h.resv_nodup⟩,
+      fun b hb hm => ?_⟩, fun c o hc hu => ⟨o, hc, hu⟩⟩
+    · rcases List.mem_cons.mp hb with rfl | hb
+      · exact List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (h.resv_pending b hb)
+    · have := hap.2.1 _ (h.resv_pending _ hm); omega
+    · rcases List.mem_cons.mp hb with rfl | hb
+      · have := hap.2.1 _ (h.raw_pending _ hm); omega
+      · exact h.resv_raw b hb hm
+  | @freeReserved p n rd' hres =>
+    refine ⟨⟨h.objs, fun b hb => ?_, h.raw_pos, h.raw_free, h.raw_nodup, fun b hb => ?_,
+      h.resv_nodup.erase _, fun b hb => h.resv_raw b (List.mem_of_mem_erase hb)⟩,
+      fun c o hc hu => ⟨o, hc, hu⟩⟩
+    · have hne : b ≠ (p, n) := fun e => h.resv_raw _ hres (e ▸ hb)
+      exact (List.mem_erase_of_ne hne).mpr (h.raw_pending b hb)
+    · obtain ⟨hne, hb⟩ := (List.Nodup.mem_erase_iff h.resv_nodup).mp hb
+      exact (List.mem_erase_of_ne hne).mpr (h.resv_pending b hb)
+
+/-- A mark keeps the ledger-free part (`CallGlobal.markWrites`'s): it
+writes counts only, each into `m_rc`'s range. -/
+theorem CallFresh.markMt (h : CallFresh s) {w : Nat} {V : AllocView} {rd : ByteReader}
+    (hm : MarkMtResult w s.view s.bytes (.ret V rd)) : CallFresh (s.withView V rd) := by
+  obtain ⟨M, -, hW⟩ := hm
+  have hheap : V.heap = s.view.heap.markRc M markMtRc := by rw [hW.1]
+  have hpend : V.pending = s.view.pending := by rw [hW.1]
+  refine ⟨fun c o' hc => ?_, ?_, h.raw_pos, ?_, h.raw_nodup, ?_, h.resv_nodup, h.resv_raw⟩
+  · simp only [CallState.withView] at hc
+    rw [hheap] at hc
+    obtain ⟨o, h0, -, -, -, -, hrc⟩ := LeanHeap.markRc_some hc
+    obtain ⟨o₁, h1, he⟩ := LeanHeap.markRc_extent hc
+    rw [h0] at h1; cases h1
+    refine ⟨?_, by rw [he]; exact (h.objs c o h0).2⟩
+    rw [hrc]; split
+    · exact markMtRc_range (h.objs c o h0).1
+    · exact (h.objs c o h0).1
+  · intro b hb; simp only [CallState.withView]; rw [hpend]; exact h.raw_pending b hb
+  · intro b hb; simp only [CallState.withView]; rw [hheap]
+    exact LeanHeap.markRc_none.mpr (h.raw_free b hb)
+  · intro b hb; simp only [CallState.withView]; rw [hpend]; exact h.resv_pending b hb
+
+/-- An exchange keeps it, and every object at an untracked count at one:
+it replaces only the ref, header and extent kept. -/
+theorem CallFresh.refSwap (h : CallFresh s) {k : RefOp} {x : Nat} {t : CallState}
+    (he : RefSwapEffect A G k s x t) :
+    CallFresh t ∧ ∀ c o, s.view.heap c = some o → (rcKind o.1.rc).logical = none →
+      ∃ o', t.view.heap c = some o' ∧ (rcKind o'.1.rc).logical = none := by
+  obtain ⟨⟨hdr, body⟩, size, v, v', rd', -, ho, hb, -, -, -, -, -, rfl⟩ := he
+  simp only at hb; subst hb
+  refine ⟨⟨fun c o₂ hc => ?_, h.raw_pending, h.raw_pos, fun b hb => ?_, h.raw_nodup,
+    h.resv_pending, h.resv_nodup, h.resv_raw⟩, fun c o hc hu => ?_⟩
+  · by_cases e : c = x
+    · subst e
+      simp only [LeanHeap.set, ite_true, Option.some.injEq] at hc; subst hc
+      have := h.objs _ _ ho; exact this
+    · simp only [LeanHeap.set, e, ite_false] at hc; exact h.objs c o₂ hc
+  · have e : b.1 ≠ x := fun e => by have := h.raw_free b hb; rw [e, ho] at this; cases this
+    show (if b.1 = x then some _ else s.view.heap b.1) = none
+    simp only [e, ite_false]; exact h.raw_free b hb
+  · by_cases e : c = x
+    · subst e; rw [ho] at hc; cases hc
+      exact ⟨(hdr, .sealed .ref size [v']), by simp [LeanHeap.set], hu⟩
+    · exact ⟨o, by simp only [LeanHeap.set, e, ite_false]; exact hc, hu⟩
+
+/-- **A sequential run with ref exchanges keeps every object at an
+untracked count so** (`IRun.keepsUntracked_reads`), whatever the ledger:
+no operation frees or retracks such an object (`CallStep.fresh`), a mark
+leaves its count untracked (`StepBack.markMt`), and an exchange its
+header. -/
+theorem IRun.keepsUntrackedX {s t : CallState} {evs : List CallEvent} (hr : IRun E G s evs t) :
+    CallEvent.SeqX s evs → CallFresh s →
+      ∀ c o, s.view.heap c = some o → (rcKind o.1.rc).logical = none →
+        ∃ o', t.view.heap c = some o' ∧ (rcKind o'.1.rc).logical = none := by
+  induction hr with
+  | nil s => exact fun _ _ c o hc hu => ⟨o, hc, hu⟩
+  | own hs _ ih =>
+    intro hseq h c o hc hu
+    obtain ⟨h₁, hk⟩ := hs.fresh h
+    obtain ⟨o₁, hc₁, hu₁⟩ := hk c o hc hu
+    exact ih hseq h₁ c o₁ hc₁ hu₁
+  | env _ _ => exact fun h _ => h.elim
+  | mark _ _ _ _ _ _ ih =>
+    intro hseq h c o hc hu
+    obtain ⟨hm, hseq'⟩ := hseq
+    obtain ⟨o₁, hc₁, hu₁⟩ := (StepBack.markMt (G := G) hm).2 c o hc hu
+    exact ih hseq' (h.markMt hm) c o₁ hc₁ hu₁
+  | refSwap hs _ ih =>
+    intro hseq h c o hc hu
+    obtain ⟨h₁, hk⟩ := h.refSwap hs
+    obtain ⟨o₁, hc₁, hu₁⟩ := hk c o hc hu
+    exact ih hseq h₁ c o₁ hc₁ hu₁
+
+/-- **A sequential run of events with ref exchanges keeps the call's
+state over the global invariant** (`IRun.callGlobal`), each event under
+its condition (`EventLedgerOK`), each exchange by `CallGlobal.refSwap`,
+recording nothing (`EventSkips.refSwap`). -/
+theorem IRun.callGlobalX {s t : CallState} {evs : List CallEvent} (hr : IRun E G s evs t) :
+    ∀ {R K : List InFlight}, CallEvent.SeqX s evs → EventLedgerOK G L D s evs →
+      CallGlobal ext (L ++ R) D s K → UntrackedResets s.view.heap R →
+      ∃ R₂ K₂, EventSkips s evs R₂ K₂ ∧ CallGlobal ext (L ++ (R ++ R₂)) D t (K ++ K₂) ∧
+        UntrackedResets t.view.heap (R ++ R₂) := by
+  induction hr with
+  | nil s => exact fun _ _ h hR => ⟨[], [], .nil s, by simpa using h, by simpa using hR⟩
+  | own hs _ ih =>
+    intro R K hseq hok h hR
+    obtain ⟨hok₁, hok₂⟩ := hok
+    obtain ⟨K₁, hk₁, h₁, hb⟩ := hs.callGlobal (G := G) (fun _ h => h) (hok₁.resets hR) h
+    obtain ⟨R₂, K₂, hk₂, h₂, hR₂⟩ := ih hseq hok₂ h₁ (hR.mono hb.2)
+    exact ⟨R₂, K₁ ++ K₂, .own hk₁ hk₂, by rwa [List.append_assoc] at h₂, hR₂⟩
+  | env _ _ => exact fun h _ _ _ => h.elim
+  | mark _ _ _ _ _ _ ih =>
+    intro R K hseq hok h hR
+    obtain ⟨hm, hseq'⟩ := hseq
+    obtain ⟨hq, hok₂⟩ := hok
+    obtain ⟨M, R₁, hM, hR₁, h₁, hU₁⟩ := h.markMt hm hq
+    rw [List.append_assoc] at h₁
+    obtain ⟨R₂, K₂, hk₂, h₂, hR₂⟩ := ih hseq' hok₂ h₁
+      ((hR.mono (StepBack.markMt (G := G) hm).2).append hU₁)
+    refine ⟨R₁ ++ R₂, K₂, .mark hM hR₁ hk₂, ?_, ?_⟩
+    · rwa [List.append_assoc] at h₂
+    · rwa [List.append_assoc] at hR₂
+  | refSwap hs _ ih =>
+    intro R K hseq hok h hR
+    obtain ⟨hxD, hcl, hok₂⟩ := hok
+    obtain ⟨h₁, hb⟩ := h.refSwap hs hxD (fun e he => by
+      rcases List.mem_append.mp he with he | he
+      · exact (hcl e he).1
+      · rw [hR.src he]; simp) (G' := G) fun _ h => h
+    obtain ⟨R₂, K₂, hk₂, h₂, hR₂⟩ := ih hseq hok₂ h₁ (hR.mono hb.2)
+    exact ⟨R₂, K₂, .refSwap hk₂, h₂, hR₂⟩
+
+/-- **From the premise at entry, with ref exchanges**
+(`IRun.callGlobal_reads`): where each exchange keeps every kept target
+kept (`RefSwapKeepsKept`), every event meets its condition
+(`EventLedgerOK`), an exchange's from the premise (`cleanSource`: no
+entry from a ref the call reads; `CallGlobal.reads_live_resets`: nor is
+it being deleted), and the premise holds at the last state. Without
+the exchanges' premise the conclusion fails: an exchange can cut the
+only kept path to a ledger target (`RefST.lean`). -/
+theorem IRun.callGlobal_readsX {B : Nat → Nat} {G₀ : Nat → Prop} {s t : CallState}
+    {evs : List CallEvent}
+    (hr : IRun E G₀ s evs t) (hG₀ : ∀ g, G₀ g → G g) (hG : ∀ g, G g → 0 < ext g)
+    (hB : ∀ q, B q ≤ ext q) :
+    ∀ {R K : List InFlight}, CallEvent.SeqX s evs → CallEvent.SwapsAll (RefSwapKeepsKept B L D) s evs →
+      CallReads G B L D s → CallGlobal ext (L ++ R) D s K → UntrackedResets s.view.heap R →
+      EventLedgerOK G₀ L D s evs ∧
+        ∃ R₂ K₂, EventSkips s evs R₂ K₂ ∧ CallGlobal ext (L ++ (R ++ R₂)) D t (K ++ K₂) ∧
+          UntrackedResets t.view.heap (R ++ R₂) ∧ CallReads G B L D t := by
+  induction hr with
+  | nil s =>
+    exact fun _ _ hRd h hR => ⟨trivial, [], [], .nil s, by simpa using h, by simpa using hR, hRd⟩
+  | @own s₁ t₁ u₁ evs₁ hs _ ih =>
+    intro R K hseq hsw hRd h hR
+    have hok₁ : StepLedgerOK G₀ L D s₁ t₁ := h.stepLedgerOK_resets hR hG₀ hG hB hRd
+    obtain ⟨K₁, hk₁, h₁, hb⟩ := hs.callGlobal hG₀ (hok₁.resets hR) h
+    have hRd₁ := hRd.next_gen h.count_resets hb fun c o hc ho =>
+      hs.keeps h c o ho fun _ ha => h.premise_not_exhausts_resets hR hB hRd ha hc
+    obtain ⟨hok₂, R₂, K₂, hk₂, h₂, hR₂, hRd₂⟩ := ih hseq hsw hRd₁ h₁ (hR.mono hb.2)
+    exact ⟨⟨hok₁, hok₂⟩, R₂, K₁ ++ K₂, .own hk₁ hk₂, by rwa [List.append_assoc] at h₂, hR₂, hRd₂⟩
+  | env _ _ => exact fun h _ _ _ _ => h.elim
+  | mark hw _ _ hsame _ _ ih =>
+    intro R K hseq hsw hRd h hR
+    obtain ⟨hm, hseq'⟩ := hseq
+    have hq := h.markQuiet_resets hR hG hRd (fun hs => hw.resolve_left hs) fun hs => by
+      obtain ⟨hV, hrd⟩ := hsame (.inl hs)
+      subst hV hrd
+      exact MarkMtResult.nil_of_same hm
+    obtain ⟨M, R₁, hM, hR₁, h₁, hU₁⟩ := h.markMt hm hq
+    rw [List.append_assoc] at h₁
+    have hb := StepBack.markMt (G := G) hm
+    have hRd₁ := hRd.next_gen h.count_resets hb fun c o _ ho => MarkMtResult.keeps hm c o ho
+    obtain ⟨hok₂, R₂, K₂, hk₂, h₂, hR₂, hRd₂⟩ := ih hseq' hsw hRd₁ h₁ ((hR.mono hb.2).append hU₁)
+    refine ⟨⟨hq, hok₂⟩, R₁ ++ R₂, K₂, .mark hM hR₁ hk₂, ?_, ?_, hRd₂⟩
+    · rwa [List.append_assoc] at h₂
+    · rwa [List.append_assoc] at hR₂
+  | refSwap hs _ ih =>
+    intro R K hseq hsw hRd h hR
+    obtain ⟨hkk, hsw'⟩ := hsw
+    have hx := Reachable.mono_roots (fun q hq => hq.imp id (hG₀ q)) hs.reads
+    have hxD := (h.reads_live_resets hR hG hRd hx).1
+    have hcl : ∀ e ∈ L, e.src ≠ some _ ∧ ∀ b, e ≠ .edgeInc _ b := fun e he => hRd.cleanSource e he _ hx
+    obtain ⟨h₁, hb⟩ := h.refSwap hs hxD (fun e he => by
+      rcases List.mem_append.mp he with he | he
+      · exact (hcl e he).1
+      · rw [hR.src he]; simp) hG₀
+    have hRd₁ := hRd.refSwap h.count_resets hs hb (fun e he => (hcl e he).2) hkk
+    obtain ⟨hok₂, R₂, K₂, hk₂, h₂, hR₂, hRd₂⟩ := ih hseq hsw' hRd₁ h₁ (hR.mono hb.2)
+    exact ⟨⟨hxD, hcl, hok₂⟩, R₂, K₂, .refSwap hk₂, h₂, hR₂, hRd₂⟩
+
+end Exchanges
 
 end Run
 

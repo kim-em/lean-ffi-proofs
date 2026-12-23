@@ -1333,6 +1333,177 @@ theorem IRun.seqSummary {E : RuntimeEnv A} {F : CallFrame} {G : Nat → Prop} {s
       exact ⟨hIt, hf₁.trans hft⟩
   | refSwap _ _ _ => exact hs.elim
 
+/-! ### Sequential calls with ref exchanges (REFST) -/
+
+/-- **The refs a run's events exchange**, in order. -/
+def CallEvent.refs : List CallEvent → List Nat
+  | [] => []
+  | .refSwap _ x _ :: evs => x :: CallEvent.refs evs
+  | _ :: evs => CallEvent.refs evs
+
+/-- **`P` at each exchange of a run's events**, from the state before it
+to the one after it. -/
+def CallEvent.SwapsAll (P : CallState → RefOp → Nat → CallState → Prop) :
+    CallState → List CallEvent → Prop
+  | _, [] => True
+  | s, .refSwap k x t :: evs => P s k x t ∧ CallEvent.SwapsAll P t evs
+  | s, e :: evs => CallEvent.SwapsAll P (e.next s) evs
+
+/-- The objects the caller's references reach at a later heap were
+reached at the earlier one, when the earlier ones keep their shapes. -/
+theorem Protected.back_of_shape {F : CallFrame} {H H' : LeanHeap}
+    (hsh : ∀ c, Protected F H c → SameShape H H' c) {c : Nat} (h : Protected F H' c) :
+    Protected F H c := by
+  induction h with
+  | root e => exact .root e
+  | @edge b c ob _ hb hm ih =>
+    obtain ⟨hd, bd⟩ := ob
+    obtain ⟨hd', hb', -⟩ := SameShape.some (H := H') (H' := H) (hsh b ih).symm hb
+    exact .edge ih hb' hm
+
+/-- **An exchange of a ref the caller's references do not reach keeps
+the invariant and the caller's part**: it changes no count, and the
+ref's references balance the call's tokens (the old word's edge to the
+call, the call's token for the new word to the slot), so every count
+still bounds its references and the references outside the call; the
+new word, a token the call held, is live; the ref keeps its header,
+extent and block; and only its extent is written, which the caller's
+objects avoid (`CallInv.obj_apart`). -/
+theorem CallInv.refSwap {F : CallFrame} {G : Nat → Prop} {s t : CallState} {k : RefOp} {x : Nat}
+    (hI : CallInv A F G s) (he : RefSwapEffect A G k s x t) (hnp : ¬ Protected F s.view.heap x) :
+    CallInv A F G t ∧ StepFrame F s t := by
+  obtain ⟨⟨hdr, body⟩, size, v, v', rd', hx, ha, hb, -, -, hheld, hw, ho', rfl⟩ := he
+  simp only at hb; subst hb
+  have hcl := hI.wf.1.2.1
+  have hlive_of : ∀ q, 0 < s.held q + (ObjBody.sealed .ref size [v]).refs.count q -
+      (ObjBody.sealed .ref size [v']).refs.count q → s.view.heap.Live q := fun q hq => by
+    by_cases hq0 : 0 < s.held q
+    · exact hI.held_live q hq0
+    · exact hcl x _ ha q (List.count_pos_iff.mp
+        (show 0 < List.count q (ObjBody.sealed .ref size [v]).refs by omega))
+  have hrefs : ∀ r ∈ (ObjBody.sealed .ref size [v']).refs, s.view.heap.Live r := fun r hr => by
+    have := List.count_pos_iff.mpr hr
+    have := hheld r
+    exact hI.held_live r (by omega)
+  have hwf := hI.wf.replace (o' := (hdr, .sealed .ref size [v'])) ha rfl hw ho' hrefs
+  have hH' : ∀ c, s.view.heap.set x (hdr, .sealed .ref size [v']) c =
+      if c = x then some (hdr, .sealed .ref size [v']) else s.view.heap c := fun _ => rfl
+  have hlive' : ∀ c, s.view.heap.Live c → (s.view.heap.set x (hdr, .sealed .ref size [v'])).Live c :=
+    fun c hc => by
+      by_cases hca : c = x
+      · subst hca; simp [LeanHeap.Live, hH']
+      · simpa [LeanHeap.Live, hH', hca] using hc
+  refine ⟨⟨hwf, ?_, fun q hq => hlive' q (hlive_of q hq), fun q hq => hlive' q (hI.ext_live q hq),
+    hI.globals, hI.raw_nodup, hI.raw_pending, hI.raw_packable, hI.reserved, ?_, hI.resv_nodup,
+    hI.resv_pending, hI.resv_raw, hI.reserved_resv⟩,
+    ⟨fun c hc => ?_, fun y hy => hw y (hy.out (fun b hb => ?_) (hI.obj_apart ha hnp)),
+      fun _ _ _ h => h, fun c o'' hc ho'' ht => ?_⟩⟩
+  · obtain ⟨S, hS, hbd⟩ := hI.sound
+    have haS : x ∈ S := hS.2 x (by simp [ha])
+    have hS' : Support (s.view.heap.set x (hdr, .sealed .ref size [v'])) S := ⟨hS.1, fun c hc => by
+      by_cases hca : c = x
+      · subst hca; exact haS
+      · exact hS.2 c (by simpa [hH', hca] using hc)⟩
+    have hedge : ∀ y, edgesFrom (s.view.heap.set x (hdr, .sealed .ref size [v'])) S y +
+        (ObjBody.sealed .ref size [v]).refs.count y =
+        edgesFrom s.view.heap S y + (ObjBody.sealed .ref size [v']).refs.count y := fun y => by
+      have := edgesFrom_update (H := s.view.heap) (H' := s.view.heap.set x (hdr, .sealed .ref size [v']))
+        (x := y) hS.1 haS fun b hba => by simp [hH', hba]
+      simpa [ha, hH'] using this
+    refine ⟨S, hS', fun c oc n hc hn => ?_⟩
+    have hec := hedge c
+    have h3 := hheld c
+    dsimp only at hc ⊢
+    rw [hH'] at hc
+    split at hc
+    · next hca =>
+      subst hca; cases hc
+      have h2 := hbd c _ n ha hn
+      dsimp only at h2 ⊢
+      omega
+    · have h2 := hbd c oc n hc hn
+      dsimp only at h2 ⊢
+      omega
+  · refine hI.storage.transfer (Q := (· = x)) (fun c hc => ?_) (fun c oc hq hoc ht => ?_)
+      (fun c oc hoc _ _ hq => ?_) fun c n _ _ hn => hn
+    · refine hc.lift (P := fun c => Reachable s.view.heap _ c ∨ c = x) (fun c hc => ?_)
+        fun a' oc b ha' hb hp => ?_
+      · simp only at hc
+        rcases hc with hc | hc
+        · by_cases hc0 : 0 < s.held c
+          · exact .inl (.root (.inl hc0))
+          · exact .inl (.edge hx ha (List.count_pos_iff.mp
+              (show 0 < List.count c (ObjBody.sealed .ref size [v]).refs by omega)))
+        · exact .inl (.root (.inr hc))
+      · dsimp only at ha'
+        rw [hH'] at ha'
+        split at ha'
+        · next hea =>
+          subst hea; cases ha'
+          have := List.count_pos_iff.mpr (show b ∈ (ObjBody.sealed .ref size [v']).refs from hb)
+          have := hheld b
+          exact .inl (.root (.inl (by omega)))
+        · next hea => exact .inl (.edge (hp.resolve_right hea) ha' hb)
+    · subst hq
+      dsimp only at hoc
+      rw [hH'] at hoc; simp only [ite_true, Option.some.injEq] at hoc; subst hoc
+      have := hI.storage c hx _ ha ht
+      exact this
+    · dsimp only at hoc
+      rw [hH'] at hoc; simp only [hq, ite_false] at hoc
+      exact ⟨oc, hoc, ‹_›, rfl, rfl⟩
+  · have hca : c ≠ x := fun e => hnp (e ▸ hc)
+    unfold SameShape; simp [hH', hca]
+  · rcases hI.reserved_apart hb ha with h | h
+    · exact .inr h
+    · exact .inl h
+  · have hca : c ≠ x := fun e => hnp (e ▸ hc)
+    dsimp only at ho''; rw [hH'] at ho''; simp only [hca, ite_false] at ho''
+    exact ⟨o'', ho'', ht⟩
+
+/-- **The view and bytes a sequential run of events with ref exchanges
+leads to, and each of its states, keep the invariant and the caller's
+part** as it was at the run's start (`IRun.seqSummary`), when no ref it
+exchanges is one the caller's references reach at the start
+(`Protected`; the caller's objects keep their shapes, so the same ones
+are reached at each state): each exchange by `CallInv.refSwap`. An
+exchange of a reached ref changes a protected object's shape
+(`RefST.lean`). -/
+theorem IRun.seqSummaryX {E : RuntimeEnv A} {F : CallFrame} {G : Nat → Prop} {s₀ s : CallState}
+    {evs : List CallEvent} (hI : CallInv A F G s₀) (h : IRun E G s₀ evs s)
+    (hs : CallEvent.SeqX s₀ evs) (hX : ∀ x ∈ CallEvent.refs evs, ¬ Protected F s₀.view.heap x) :
+    CallInv A F G s ∧ StepFrame F s₀ s ∧
+      ∀ t ∈ CallEvent.states s₀ evs, CallInv A F G t ∧ StepFrame F s₀ t := by
+  induction h with
+  | nil => exact ⟨hI, StepFrame.refl F _, fun _ h => nomatch h⟩
+  | own hst _ ih =>
+    obtain ⟨hI₂, hf₁⟩ := hst.inv hI
+    obtain ⟨hI₃, hf₂, hall⟩ := ih hI₂ hs fun x hx hp => hX x hx (Protected.back_of_shape hf₁.shape hp)
+    refine ⟨hI₃, hf₁.trans hf₂, fun t ht => ?_⟩
+    rcases List.mem_cons.mp ht with rfl | ht
+    · exact ⟨hI₂, hf₁⟩
+    · obtain ⟨hIt, hft⟩ := hall t ht
+      exact ⟨hIt, hf₁.trans hft⟩
+  | env _ _ => exact hs.elim
+  | mark _ _ _ _ _ _ ih =>
+    obtain ⟨hm, hs'⟩ := hs
+    obtain ⟨hI₂, hf₁⟩ := hI.markMt hm
+    obtain ⟨hI₃, hf₂, hall⟩ := ih hI₂ hs' fun x hx hp => hX x hx (Protected.back_of_shape hf₁.shape hp)
+    refine ⟨hI₃, hf₁.trans hf₂, fun t ht => ?_⟩
+    rcases List.mem_cons.mp ht with rfl | ht
+    · exact ⟨hI₂, hf₁⟩
+    · obtain ⟨hIt, hft⟩ := hall t ht
+      exact ⟨hIt, hf₁.trans hft⟩
+  | refSwap hsw _ ih =>
+    obtain ⟨hI₂, hf₁⟩ := hI.refSwap hsw (hX _ List.mem_cons_self)
+    obtain ⟨hI₃, hf₂, hall⟩ := ih hI₂ hs fun x hx hp =>
+      hX x (List.mem_cons_of_mem _ hx) (Protected.back_of_shape hf₁.shape hp)
+    refine ⟨hI₃, hf₁.trans hf₂, fun t ht => ?_⟩
+    rcases List.mem_cons.mp ht with rfl | ht
+    · exact ⟨hI₂, hf₁⟩
+    · obtain ⟨hIt, hft⟩ := hall t ht
+      exact ⟨hIt, hf₁.trans hft⟩
+
 /-- **A return of a sequential call** keeps what `CallPost.summary`
 gives, for observations whose events include the call's own marks. -/
 theorem SCallPost.summary {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}

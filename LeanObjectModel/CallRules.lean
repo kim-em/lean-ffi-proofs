@@ -457,7 +457,10 @@ def CallPost (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPolicy) (args : List
 Init/System/ST.lean, io.cpp:1557-1612 in v4.38.0-rc1): `lean_st_ref_swap`
 (`Ref.swap`; `Ref.set` is the swap with its result dropped), `lean_st_ref_take`
 (`Ref.take`) or `lean_st_ref_put` (`Ref.put`). The adapter takes it from the
-helper that ran; the exchange's words are the helper's (`RefOp.Words`). -/
+helper that ran, but for a single-threaded put into a full slot, which it
+projects as a `take` of the old word, the call's drop of it, and a `put`
+into the null slot (REFST-PUTFULL, `RefOp.Words`). The exchange's words are
+the helper's (`RefOp.Words`). -/
 inductive RefOp where
   | swap
   | take
@@ -587,9 +590,20 @@ slot's old word `v` and new word `v'` (io.cpp:1557-1612, v4.38.0-rc1):
 - a put fills a null slot (`Ref.put` follows a `Ref.take`, the protocol
   of `Ref.modify`, so no other thread's swap, take or put, and no get
   window, intervenes). A put into a full slot is outside the protocol and
-  not this effect: the atomic put asserts the old word null (unchecked in
-  a release build, which leaks the displaced word), and the
-  single-threaded put decrements it before its store (REFST-PUTFULL).
+  not this effect. The atomic put asserts the old word null (unchecked in
+  a release build, which leaks the displaced word), and is not covered.
+  The single-threaded put decrements the old word before its store
+  (io.cpp:1587-1591); the adapter projects it as three events (REFST-PUTFULL):
+  a take of the old word (to null), the call's drop of it (`CallStep.drop`),
+  and a put into the null slot. An old word that is a scalar carries no
+  reference and its decrement does nothing, so that case is the take and
+  the put, with no drop. The projected null is not a physical write: the
+  slot still holds the old word until the store. The projection is the
+  adapter's, not the get window's stale-slot protocol, and it is exact on
+  its domain: the receiver single-threaded and live through the drop,
+  nothing reading its slot until the store (the path is single-threaded,
+  and a drop runs no mark), and the drop non-reentrant (`DropPre`'s
+  domain, whose deletion runs no finalizer).
 The words are checked locally, at the slot: a slot is null after a take,
 or while another thread's `lean_st_ref_get` holds its word out (its
 window); a put into such a slot meets these words, and it is the lift
@@ -656,11 +670,13 @@ the adapter may leave it out.
 
 On the single-threaded path, a null old word is an abort for a swap, set
 or take (`lean_internal_panic`), so it is not this effect. A put into a
-full slot, on either path, is not this effect (`RefOp.Words`): the
-single-threaded put decrements the old word before its store
-(io.cpp:1587-1591), an order no exchange followed by a drop models (its
-lift is REFST-PUTFULL's), and the atomic put asserts the old word null.
-Both are outside the `Ref.take`/`Ref.put` protocol.
+full slot, on either path, is not this effect (`RefOp.Words`); both are
+outside the `Ref.take`/`Ref.put` protocol. The single-threaded put
+decrements the old word before its store (io.cpp:1587-1591), an order no
+exchange followed by a drop models: the adapter projects it as a take of
+the old word, the call's drop of it and a put into the null slot, on the
+domain `RefOp.Words` states (REFST-PUTFULL). The atomic put asserts the old
+word null, and is not covered.
 
 No ref exchange is a sequential operation (`CallStep`), so an
 observation of operations alone (`obs.toI`, all `own` events) has no
@@ -831,8 +847,8 @@ def CallEvent.after : CallState → List CallEvent → CallState
   | s, e :: evs => CallEvent.after (e.next s) evs
 
 /-- **The events of a sequential execution** (trusted, docs/TRUST.md),
-from `s`: no other thread's step (`env`) and no ref exchange (`refSwap`,
-queued as REFST), and each of the call's marks the sequential
+from `s`: no other thread's step (`env`) and no ref exchange (`refSwap`;
+`CallEvent.SeqX` is the form with the call's own exchanges), and each of the call's marks the sequential
 `lean_mark_mt` (`MarkMtResult`'s return, the whole view and bytes: only
 the marked objects' counts written, everything else as at the mark's
 start), not merely `IRun.mark`'s, which leaves what the walk does not
