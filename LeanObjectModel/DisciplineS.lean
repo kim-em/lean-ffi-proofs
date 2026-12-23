@@ -1477,21 +1477,26 @@ theorem WriterLand.pendingEdges (h : WriterLand A t w a k s.g s'.g) (hm : s'.min
     · exact hp.hidden v hv (h.visible_back hm hvis)
     · exact hp.hidden w hw (h.visible_back hm hvis)
 
-/-- **Another thread's writer's partial checked landing keeps the
-discipline** (the case `DisciplineS.otherStepT_or` leaves open): the landing
-writer none of the call's, the call's references and tokens kept. The
+/-- **A writer's checked landing keeps the discipline**, whole or partial,
+another thread's writer's (the case `DisciplineS.otherStepT_or` leaves
+open) or the call's (`OwnStepS.writerLand`): the call's references and
+tokens kept. The
 step changes only the target's count (shared before and after, `k`
 lower), `k` of the writer's `edgeInc` entries, the writer's `out` and the
 retired check: what each reach relation reaches after it, it reached
-before (`WriterLand.*_back`), and the call's writers are untouched. -/
+before (`WriterLand.*_back`), and a writer's destination and roots do not
+depend on its outstanding slots. -/
 theorem DisciplineS.writerLand {W : List Nat} (hd : DisciplineS Q P hf W s)
-    (h : WriterLand A t w a k s.g s'.g) (hW : w.dst ∉ W) (hm : s'.mine = s.mine)
+    (h : WriterLand A t w a k s.g s'.g) (hm : s'.mine = s.mine)
     (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok) : DisciplineS Q P hf W s' := by
   obtain ⟨-, -, hheld, hD, hmarks, hdels, hraw, hresv, -, -⟩ := h.facts
-  have hwback : ∀ v ∈ s'.g.writers, v.dst ∈ W → v ∈ s.g.writers := fun v hv hvW => by
-    rcases h.mem_writers hv with ⟨hv, -⟩ | ⟨rfl, -⟩
-    · exact hv
-    · exact absurd hvW hW
+  -- a writer after the landing is one before it, the landing writer's `out`
+  -- shortened: its destination and its roots (parked, acquired, borrowed) kept
+  have hwback : ∀ v ∈ s'.g.writers, ∃ v₀ ∈ s.g.writers, v₀.dst = v.dst ∧
+      ∀ r, (PendingOp.writer v).Root r → (PendingOp.writer v₀).Root r := fun v hv => by
+    rcases h.mem_writers hv with ⟨hv, -⟩ | ⟨rfl, hw⟩
+    · exact ⟨v, hv, rfl, fun _ hq => hq⟩
+    · exact ⟨w, hw, rfl, fun _ hq => hq⟩
   exact
   { inv := h.inv
     markHeld_le := fun q => by rw [hm, h.markHeld, hheld]; exact hd.markHeld_le q
@@ -1568,11 +1573,13 @@ theorem DisciplineS.writerLand {W : List Nat} (hd : DisciplineS Q P hf W s)
           ∃ v ∈ s.g.writers, v.dst ∈ W ∧ s.g.OpReach (.writer v) x := by
         rcases hpre with hc | ⟨v, hv, hvW, hr⟩
         · exact .inl (h.callAccessible_back hm hc)
-        · exact .inr ⟨v, hwback v hv hvW, hvW, h.opReach_back (fun _ hq => hq) hr⟩
+        · obtain ⟨v₀, hv₀, hd₀, hR⟩ := hwback v hv
+          exact .inr ⟨v₀, hv₀, by rw [hd₀]; exact hvW, h.opReach_back hR hr⟩
       have := hd.threadLocal x o hpre' ho (by rw [← hu']; exact hu)
       exact ⟨fun hx => this.1 (h.accessibleS_back hm hx), fun hx => this.2 (h.delAccess_back hx)⟩
     writerStale := fun v hv hvW y hy x hc => by
-      have := hd.writerStale v (hwback v hv hvW) hvW y (h.opReach_back (fun _ hq => hq) hy) x
+      obtain ⟨v₀, hv₀, hd₀, hR⟩ := hwback v hv
+      have := hd.writerStale v₀ hv₀ (by rw [hd₀]; exact hvW) y (h.opReach_back hR hy) x
         (by rw [← h.stale]; exact hc)
       rw [hD]; exact this }
 
@@ -1583,12 +1590,1871 @@ or another thread's writer's partial checked landing
 theorem DisciplineS.otherStepT {Ψ : RetPolicy} {c p : Nat → Nat} {W : List Nat}
     (h : OtherStepT A Ψ Q P t (· ∈ W) hf c p s s') (hd : DisciplineS Q P hf W s) :
     DisciplineS Q P hf (s'.g.keepW W) s' := by
-  rcases hd.otherStepT_or h with hd' | ⟨t', w, a, k, -, hl, hW⟩
+  rcases hd.otherStepT_or h with hd' | ⟨t', w, a, k, -, hl, -⟩
   · exact hd'
-  · exact (hd.writerLand hl hW h.mine_eq h.mineTok_eq h.hfTok_eq).keepW
+  · exact (hd.writerLand hl h.mine_eq h.mineTok_eq h.hfTok_eq).keepW
 
 end WriterLandDiscipline
 
 end PartialLand
+
+/-! ### The call's own steps -/
+
+section OwnSteps
+
+variable {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat}
+
+/-- The call's legacy own steps keep the operations in flight. -/
+theorem OwnStepM.pend_eq {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hinv : s.g.Inv) : s'.g.pend = s.g.pend :=
+  (h.facts_or hinv).elim (·.pend) (·.pend)
+
+/-- … and the deletion list. -/
+theorem OwnStepM.D_eq {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hinv : s.g.Inv) : s'.g.D = s.g.D :=
+  (h.facts_or hinv).elim (·.D) (fun hw => hw.step.kept.1)
+
+/-- … and the `stale` entries of what is allocated after them. -/
+theorem OwnStepM.stale_kept {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hinv : s.g.Inv) {y : Nat} (hy : (s'.g.V.heap y).isSome)
+    (z : Nat) : s'.g.L.count (.stale y z) = s.g.L.count (.stale y z) := by
+  rcases h.facts_or hinv with hF | hw
+  · exact (hF.ledger (fun _ => False)).stale hy z
+  · obtain ⟨N, hW⟩ := hw.step.writes
+    exact hW.ledger.1.stale hy z
+
+/-- **The call's legacy own step keeps `DisciplineS`** (`OwnStepM.discipline_mutX`
+at the call's writers' parks and roots, which it keeps with the operations
+in flight): what the call's writers reach after it with a `stale` entry,
+it reached before it (`OwnStepM.callAccessible_backR`), with the entry,
+through the call's references (so on the deletion list, `staleSource`) or
+the writers' (`writerStale`). -/
+theorem DisciplineS.ownStepM {Pw Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} {W : List Nat}
+    (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hd : DisciplineS Q Pw hf W s) :
+    Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧ DisciplineS Q Pw hf W s' ∧ s'.g.Inv ∧
+      ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
+        RelyCount (hf a) o.1.rc o'.1.rc ∨
+          (¬ Q₀ a ∧ LentMark (hf a) o o' ∧ ¬ CountMove o.1.rc o'.1.rc) := by
+  have hpe := h.pend_eq hd.inv
+  have hwe : s'.g.writers = s.g.writers := by unfold GState.writers; rw [hpe]
+  have hXe : s'.g.callPark (· ∈ W) = s.g.callPark (· ∈ W) :=
+    funext (GState.callPark_congr (by rw [hwe]))
+  have hρe : (fun r => ∃ w ∈ s'.g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r) =
+      (fun r => ∃ w ∈ s.g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r) := by rw [hwe]
+  obtain ⟨hr, hdB', hown', htl', hinv', hc⟩ :=
+    h.discipline_mutX hQ₀ hM hd.toB hd.ownedX hd.threadLocalX
+  refine ⟨hr, DisciplineS.ofB hdB' (by rw [hXe]; exact hown') (by rw [hXe, hρe]; exact htl') ?_,
+    hinv', hc⟩
+  intro w hw hW y hy x hpos'
+  have hya : (s'.g.V.heap y).isSome := by
+    have := hinv'.1.stale_le y x
+    cases e : s'.g.V.heap y with
+    | none => rw [e] at this; simp only [Option.map_none, Option.getD_none] at this; omega
+    | some _ => rfl
+  rw [h.stale_kept hd.inv hya x] at hpos'
+  rw [h.D_eq hd.inv]
+  have hcaR : CallAccessibleR hf (fun r => ∃ w ∈ s.g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r)
+      s' y := by
+    rw [← hρe]; exact CallAccessibleR.iff_writers.2 (.inr ⟨w, hw, hW, hy⟩)
+  rcases h.callAccessible_backR hd.toB hcaR with h0 | hca
+  · exfalso
+    have := hd.inv.1.stale_le y x
+    rw [h0] at this; simp only [Option.map_none, Option.getD_none] at this; omega
+  · rcases CallAccessibleR.iff_writers.1 hca with hca | ⟨w', hw', hW', hy'⟩
+    · exact (hd.staleSource y x hpos').resolve_right fun hn => hn hca.visible
+    · exact hd.writerStale w' hw' hW' y hy' x hpos'
+
+/-- **The index after an own step that starts no writer**: the call's
+writers after it (`GState.callW`) are those of `W` still in flight, so
+`DisciplineS` at `W` is `DisciplineS` at them (`DisciplineS.congrW`). -/
+theorem DisciplineS.callW_of_noStart {P : Nat → Prop} {W : List Nat} {s s' : RunState}
+    (hd : DisciplineS Q P hf W s')
+    (hst : ∀ w ∈ s'.g.writers, w.dst ∈ s.g.writers.map (·.dst)) :
+    DisciplineS Q P hf (s.g.callW W s'.g) s' :=
+  hd.congrW fun w hw => by
+    unfold GState.callW
+    simp only [List.mem_filter, List.mem_map, decide_eq_true_eq]
+    exact ⟨fun ⟨_, h⟩ => h.resolve_right fun hn => hn (List.mem_map.mp (hst w hw)),
+      fun h => ⟨⟨w, hw, rfl⟩, .inl h⟩⟩
+
+/-- **A step opening a check is `PendStepX.staleCheck`'s**: of the
+operations' steps, only it adds a stale check to the front of the
+operations in flight; every other part of the state is kept. -/
+theorem PendStepX.check_frame {c p : Nat → Nat} {g g' : GState} {t a : Nat}
+    (h : PendStepX A c p g g') (rec : g'.pend = .staleCheck t a :: g.pend) :
+    g' = { g with pend := .staleCheck t a :: g.pend } ∧ t < threadBound := by
+  have hl := congrArg List.length rec
+  simp only [List.length_cons] at hl
+  cases h
+  case staleCheck t' a' o ht _ _ _ _ _ _ hV hrd hheld hL hD hdels hraw hresv hmarks hpend =>
+    rw [rec] at hpend
+    simp only [List.cons.injEq, PendingOp.staleCheck.injEq] at hpend
+    obtain ⟨⟨rfl, rfl⟩, -⟩ := hpend
+    refine ⟨?_, ht⟩
+    cases g'; cases g
+    simp only at hV hrd hheld hL hD hdels hraw hresv hmarks rec
+    subst hV hrd hheld hL hD hdels hraw hresv hmarks rec
+    rfl
+  all_goals exfalso
+  all_goals first
+    | (simp_all only [List.cons.injEq, reduceCtorEq]; done)
+    | (simp_all only; have e := congrArg List.length rec
+       simp only [List.length_map, List.length_cons] at e; omega)
+    | (simp_all only; have e := congrArg List.length rec
+       simp only [List.length_erase, List.length_cons] at e; split at e <;> omega)
+
+/-! #### A check opened (`OwnStepS.check`) -/
+
+section OwnCheck
+
+variable {Q : Nat → Prop} {hf : Nat → Nat}
+
+theorem RunState.withCheck_writers (s : RunState) (t a : Nat) :
+    ({ s with g := { s.g with pend := .staleCheck t a :: s.g.pend } } : RunState).g.writers = s.g.writers := rfl
+
+theorem RunState.withCheck_pendHeld (s : RunState) (t a q : Nat) :
+    ({ s with g := { s.g with pend := .staleCheck t a :: s.g.pend } } : RunState).g.pendHeld q = s.g.pendHeld q := by
+  simp [GState.pendHeld, PendingOp.parked]
+
+theorem RunState.withCheck_pendAcq (s : RunState) (t a q : Nat) :
+    ({ s with g := { s.g with pend := .staleCheck t a :: s.g.pend } } : RunState).g.pendAcq q = s.g.pendAcq q := by
+  simp [GState.pendAcq, PendingOp.acquires]
+
+theorem RunState.withCheck_parkedHeld (s : RunState) (t a q : Nat) :
+    ({ s with g := { s.g with pend := .staleCheck t a :: s.g.pend } } : RunState).g.parkedHeld q = s.g.parkedHeld q := by
+  unfold GState.parkedHeld; rw [(RunState.withCheck_pendHeld s t a)]; rfl
+
+theorem RunState.withCheck_pendRel (s : RunState) (t a b : Nat) :
+    ({ s with g := { s.g with pend := .staleCheck t a :: s.g.pend } } : RunState).g.pendRel b = s.g.pendRel b := by
+  simp [GState.pendRel, PendingOp.releases]
+
+theorem RunState.withCheck_winCount (s : RunState) (t a x : Nat) :
+    ({ s with g := { s.g with pend := .staleCheck t a :: s.g.pend } } : RunState).g.winCount x = s.g.winCount x := by
+  simp [GState.winCount, PendingOp.getWord?]
+
+theorem RunState.withCheck_getWin (s : RunState) (t a x : Nat) :
+    ({ s with g := { s.g with pend := .staleCheck t a :: s.g.pend } } : RunState).g.getWin x = s.g.getWin x :=
+  GState.getWin_cons (g := s.g) rfl rfl
+
+theorem RunState.withCheck_otherAccessible_back (s : RunState) (t a : Nat) {x : Nat}
+    (h : OtherAccessible hf ({ s with g := { s.g with pend := .staleCheck t a :: s.g.pend } } : RunState) x) :
+    OtherAccessible hf s x :=
+  OwnedReach.frame (fun _ o ho => ⟨o, ho, rfl⟩) (fun _ _ => rfl) (fun r hr => hr.imp_left fun h' => by
+    simpa [GState.parkedHeld, GState.pendHeld, GState.markHeld, PendingOp.parked] using h') h
+
+theorem RunState.withCheck_pendReach (s : RunState) (t a : Nat) :
+    ({ s with g := { s.g with pend := .staleCheck t a :: s.g.pend } } : RunState).g.PendReach = s.g.PendReach := by
+  funext x
+  show OwnedReach s.g.V.heap s.g.L _ _ x = OwnedReach s.g.V.heap s.g.L _ _ x
+  have : ({ s with g := { s.g with pend := .staleCheck t a :: s.g.pend } } : RunState).g.PendRoot = s.g.PendRoot := funext fun r => by
+    unfold GState.PendRoot
+    rw [(RunState.withCheck_pendHeld s t a), (RunState.withCheck_pendAcq s t a)]
+    simp [PendingOp.nodes]
+  rw [this]
+
+/-- **A stale check opened keeps `DisciplineS`**: it parks, acquires,
+borrows, releases and windows nothing, so every relation the discipline
+reads of the operations in flight is as before. -/
+theorem DisciplineS.withCheck {P : Nat → Prop} {W : List Nat} {s : RunState} {t a : Nat}
+    (hd : DisciplineS Q P hf W s) (ht : t < threadBound) : DisciplineS Q P hf W ({ s with g := { s.g with pend := .staleCheck t a :: s.g.pend } } : RunState) where
+  inv := hd.inv
+  markHeld_le := hd.markHeld_le
+  committed q := by rw [(RunState.withCheck_pendHeld s t a)]; exact hd.committed q
+  present := hd.present
+  notDeleting := hd.notDeleting
+  retained b o hQ ho hn := by
+    have := hd.retained b o hQ ho hn
+    show OwnedReach ({ s with g := { s.g with pend := .staleCheck t a :: s.g.pend } } : RunState).g.logHeap.stable _ _ _ _
+    have e : ({ s with g := { s.g with pend := .staleCheck t a :: s.g.pend } } : RunState).g.logHeap = s.g.logHeap := funext fun y => by
+      unfold GState.logHeap; rw [(RunState.withCheck_getWin s t a)]
+    rw [e]; exact this
+  owned := hd.owned
+  staleSource := hd.staleSource
+  deletions := ⟨hd.deletions.perm, hd.deletions.active, hd.deletions.queued, hd.deletions.kind,
+    hd.deletions.packed⟩
+  tokens := hd.tokens
+  reserved := hd.reserved
+  marked := hd.marked
+  reservedLive := hd.reservedLive
+  disjoint := hd.disjoint
+  reservedPrivate x hx := ⟨fun ho => (hd.reservedPrivate x hx).1 (RunState.withCheck_otherAccessible_back s t a ho),
+    (hd.reservedPrivate x hx).2⟩
+  markedShared := hd.markedShared
+  pendingEdge := ⟨hd.pendingEdge.ledger, hd.pendingEdge.dsts, fun w hw =>
+    let h := hd.pendingEdge.wf w hw
+    ⟨h.body, h.notD, h.notReserved, h.noStale, h.outNodup, h.out, h.held, h.rc, h.noNeg, h.srcClean,
+      h.fill, h.lend⟩, hd.pendingEdge.hidden⟩
+  markedHidden x hx := let h := hd.markedHidden x hx
+    ⟨h.1, h.2.1, h.2.2.1, fun ho => h.2.2.2 (RunState.withCheck_otherAccessible_back s t a ho)⟩
+  callParked := hd.callParked
+  callMark := hd.callMark
+  callOne := hd.callOne
+  pendWF :=
+    { ledger := fun b => by rw [(RunState.withCheck_pendAcq s t a)]; exact hd.pendWF.ledger b
+      lender := fun op hop => by
+        rcases List.mem_cons.mp hop with rfl | hop
+        · exact ht
+        · have hok := hd.pendWF.lender op hop
+          cases op with
+          | refGet x v b l =>
+            obtain ⟨h1, h2, h3, h4, h5⟩ := hok
+            exact ⟨h1, h2, h3, by rw [(RunState.withCheck_winCount s t a)]; exact h4, h5⟩
+          | _ => exact hok
+      relNodup := hd.pendWF.relNodup
+      delLt := hd.pendWF.delLt
+      markRel := hd.pendWF.markRel }
+  pendPublic x hx := by rw [(RunState.withCheck_pendReach s t a)] at hx; exact hd.pendPublic x hx
+  ledgerWF :=
+    { bound := fun b o ho hU => by rw [(RunState.withCheck_pendRel s t a)]; exact hd.ledgerWF.bound b o ho hU
+      resetNonzero := hd.ledgerWF.resetNonzero }
+  winNotQ x v b l hm hQ := by
+    rcases List.mem_cons.mp hm with e | hm
+    · cases e
+    · exact hd.winNotQ x v b l hm hQ
+  sharedClosed := hd.sharedClosed
+  threadLocal := hd.threadLocal
+  writerStale := hd.writerStale
+
+/-- **The call's check opened keeps `DisciplineS`** (`OwnStepS.check`). -/
+theorem DisciplineS.ownCheck {P : Nat → Prop} {W : List Nat} {c p : Nat → Nat} {s s' : RunState}
+    {t a : Nat} (hd : DisciplineS Q P hf W s) (step : PendStepX A c p s.g s'.g)
+    (rec : s'.g.pend = .staleCheck t a :: s.g.pend) (hm : s'.mine = s.mine)
+    (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok) : DisciplineS Q P hf W s' := by
+  obtain ⟨hg, ht⟩ := step.check_frame rec
+  have e : s' = { s with g := { s.g with pend := .staleCheck t a :: s.g.pend } } := by
+    cases s'; cases s
+    simp only at hg hm hmt hht ⊢
+    subst hg hm hmt hht; rfl
+  subst e; exact hd.withCheck ht
+
+end OwnCheck
+
+/-! #### The call's checked landing (`OwnStepS.land`) -/
+
+section OwnLand
+
+variable {Q : Nat → Prop} {hf : Nat → Nat} {t a n : Nat}
+
+/-- **A checked landing, as a frame**: no object but the target changes,
+the target's count `n` lower and still shared; `n` references to it
+produced; the deletions, markings, tokens and ledger kept; the record
+retired. -/
+theorem CheckedLand.facts {g g' : GState} (h : CheckedLand A t a n g g') :
+    (∀ x, x ≠ a → g'.V.heap x = g.V.heap x) ∧
+    (∀ o, g.V.heap a = some o →
+      g'.V.heap a = some ({ o.1 with rc := o.1.rc - n }, o.2) ∧ o.1.rc < 0 ∧
+        isUnshared o.1.rc = false ∧ isUnshared (o.1.rc - n) = false) ∧
+    g'.held = (fun q => g.held q + if q = a then n else 0) ∧ g'.D = g.D ∧ g'.marks = g.marks ∧
+    g'.dels = g.dels ∧ g'.raw = g.raw ∧ g'.resv = g.resv ∧ g'.L = g.L ∧
+    g'.pend = g.pend.erase (.staleCheck t a) := by
+  have hfr := CheckedLand.frame h
+  obtain ⟨s₂, hs, -, -, e⟩ := h.envStale
+  refine ⟨fun x hx => h.heap_other hx, fun o ho => h.heap_self ho, h.held, hfr.1, hfr.2.1,
+    ?_, ?_, ?_, hfr.2.2.1, h.pend⟩
+  · rw [e]; exact hs.dels
+  · rw [e]; exact hs.store.1
+  · rw [e]; exact hs.store.2
+
+theorem CheckedLand.none_iff' {g g' : GState} (h : CheckedLand A t a n g g') (y : Nat) :
+    g'.V.heap y = none ↔ g.V.heap y = none := (CheckedLand.frame h).2.2.2 y
+
+theorem CheckedLand.heap_back {g g' : GState} (h : CheckedLand A t a n g g') {y : Nat} {o' : Obj}
+    (hy : g'.V.heap y = some o') :
+    ∃ o, g.V.heap y = some o ∧ o'.2 = o.2 ∧ (o'.1.rc = 0 ↔ o.1.rc = 0) ∧
+      isUnshared o'.1.rc = isUnshared o.1.rc ∧ o'.1.rc ≤ o.1.rc ∧ (o'.1.rc < 0 → o.1.rc < 0) := by
+  obtain ⟨hoth, hself, -⟩ := h.facts
+  by_cases e : y = a
+  · subst e
+    cases ho : g.V.heap y with
+    | none => rw [(h.none_iff' y).mpr ho] at hy; cases hy
+    | some o =>
+      obtain ⟨h1, h2, h3, h4⟩ := hself o ho
+      rw [h1] at hy; cases hy
+      exact ⟨o, rfl, rfl, by simp only; omega, by simp only [h3, h4], by simp only; omega,
+        fun _ => h2⟩
+  · rw [hoth y e] at hy
+    exact ⟨o', hy, rfl, Iff.rfl, rfl, Int.le_refl _, id⟩
+
+theorem CheckedLand.heap_fwd {g g' : GState} (h : CheckedLand A t a n g g') {y : Nat} {o : Obj}
+    (hy : g.V.heap y = some o) :
+    ∃ o', g'.V.heap y = some o' ∧ o'.2 = o.2 ∧ (o'.1.rc = 0 ↔ o.1.rc = 0) ∧
+      isUnshared o'.1.rc = isUnshared o.1.rc ∧ o'.1.rc ≤ o.1.rc := by
+  cases e : g'.V.heap y with
+  | none => rw [(h.none_iff' y).mp e] at hy; cases hy
+  | some o' =>
+    obtain ⟨o₀, h₀, h'⟩ := h.heap_back e
+    rw [hy] at h₀; cases h₀
+    exact ⟨o', rfl, h'.1, h'.2.1, h'.2.2.1, h'.2.2.2.1⟩
+
+theorem CheckedLand.staleCheck_mem {g g' : GState} (h : CheckedLand A t a n g g') :
+    .staleCheck t a ∈ g.pend := List.count_pos_iff.mp (by rw [h.1]; omega)
+
+theorem CheckedLand.sum_pend {g g' : GState} (h : CheckedLand A t a n g g') (F : PendingOp → Nat)
+    (h0 : F (.staleCheck t a) = 0) : (g'.pend.map F).sum = (g.pend.map F).sum := by
+  rw [h.pend, ← List.sum_map_erase h.staleCheck_mem, h0, Nat.add_zero]
+
+theorem CheckedLand.pendHeld' {g g' : GState} (h : CheckedLand A t a n g g') (q : Nat) :
+    g'.pendHeld q = g.pendHeld q := h.sum_pend (fun op => op.parked q) rfl
+
+theorem CheckedLand.pendAcq {g g' : GState} (h : CheckedLand A t a n g g') (q : Nat) :
+    g'.pendAcq q = g.pendAcq q := h.sum_pend (fun op => op.acquires q) rfl
+
+theorem CheckedLand.markHeld {g g' : GState} (h : CheckedLand A t a n g g') (q : Nat) :
+    g'.markHeld q = g.markHeld q := by
+  unfold GState.markHeld; rw [(CheckedLand.frame h).2.1]
+
+theorem CheckedLand.parkedHeld {g g' : GState} (h : CheckedLand A t a n g g') (q : Nat) :
+    g'.parkedHeld q = g.parkedHeld q := by
+  unfold GState.parkedHeld; rw [h.markHeld, h.pendHeld']
+
+theorem CheckedLand.marked_iff {g g' : GState} (h : CheckedLand A t a n g g') (x : Nat) :
+    g'.Marked x ↔ g.Marked x := by unfold GState.Marked; rw [(CheckedLand.frame h).2.1]
+
+theorem CheckedLand.reserved_iff {g g' : GState} (h : CheckedLand A t a n g g') (x : Nat) :
+    g'.Reserved x ↔ g.Reserved x := by unfold GState.Reserved; rw [(CheckedLand.frame h).2.1]
+
+theorem CheckedLand.callReserved_iff {g g' : GState} (h : CheckedLand A t a n g g') (x : Nat) :
+    g'.CallReserved x ↔ g.CallReserved x :=
+  GState.callReserved_congr (by rw [(CheckedLand.frame h).2.1]) x
+
+theorem CheckedLand.writers {g g' : GState} (h : CheckedLand A t a n g g') : g'.writers = g.writers := by
+  unfold GState.writers; rw [h.pend]; exact writers_erase_staleCheck g t a
+
+theorem CheckedLand.callPark {g g' : GState} (h : CheckedLand A t a n g g') (cw : Nat → Prop)
+    [DecidablePred cw] (q : Nat) : g'.callPark cw q = g.callPark cw q := by
+  unfold GState.callPark; rw [h.writers]
+
+theorem CheckedLand.stale {g g' : GState} (h : CheckedLand A t a n g g') (y x : Nat) :
+    g'.L.count (.stale y x) = g.L.count (.stale y x) := by rw [(CheckedLand.frame h).2.2.1]
+
+theorem CheckedLand.getWin {g g' : GState} (h : CheckedLand A t a n g g') (y : Nat) :
+    g'.getWin y = g.getWin y := GState.getWin_erase h.pend rfl
+
+theorem CheckedLand.mem_pend {g g' : GState} (h : CheckedLand A t a n g g') {op : PendingOp}
+    (hop : op ∈ g'.pend) : op ∈ g.pend := by
+  rw [h.pend] at hop; exact List.mem_of_mem_erase hop
+
+theorem CheckedLand.notD {g g' : GState} (h : CheckedLand A t a n g g') : ∀ y, y ∉ g.D → y ∉ g'.D :=
+  fun y hy => by rw [(CheckedLand.frame h).1]; exact hy
+
+theorem CheckedLand.ownsEdge {g g' : GState} (h : CheckedLand A t a n g g') {y x : Nat}
+    (he : g.OwnsEdge y x) : g'.OwnsEdge y x := by
+  obtain ⟨o, ho, hlt⟩ := he
+  obtain ⟨o', ho', hb, -⟩ := h.heap_fwd ho
+  exact ⟨o', ho', by rw [(CheckedLand.frame h).2.2.1, hb]; exact hlt⟩
+
+theorem CheckedLand.slotWord {g g' : GState} (h : CheckedLand A t a n g g') (r i : Nat) :
+    g'.slotWord r i = g.slotWord r i := by
+  unfold GState.slotWord
+  cases e : g.V.heap r with
+  | none => rw [(h.none_iff' r).mpr e]
+  | some o =>
+    obtain ⟨o', ho', hb, -⟩ := h.heap_fwd e
+    rw [ho', Option.map_some, Option.map_some, hb]
+
+variable {s s' : RunState}
+
+/-- Under the landing, the call's references and the threads' move up together by
+`n` at the target, which the call reached: each reach relation after it reached
+before it. -/
+theorem CheckedLand.roots_back (h : CheckedLand A t a n s.g s'.g) (ha : CallAccessible hf s a)
+    {Rt Rt' : Nat → Prop}
+    (hr : ∀ r, Rt' r → Rt r ∨ (r = a ∧ 0 < n)) (hRa : ∀ x, CallAccessible hf s x → OwnedReach s.g.V.heap s.g.L (fun _ => True) Rt x)
+    {x : Nat} (hx : OwnedReach s'.g.V.heap s'.g.L (fun _ => True) Rt' x) :
+    OwnedReach s.g.V.heap s.g.L (fun _ => True) Rt x := by
+  have h1 := OwnedReach.frame (roots' := OwnedReach s.g.V.heap s.g.L (fun _ => True) Rt)
+    (fun y o' hy => let ⟨o, ho, e, _⟩ := h.heap_back hy; ⟨o, ho, e.symm⟩)
+    (fun y z => (h.stale y z).symm)
+    (fun r hr' => (hr r hr').elim (fun h => .root h) fun ⟨e, _⟩ => e ▸ hRa a ha) hx
+  exact h1.trans_roots fun _ h => h
+
+theorem CheckedLand.hb_back (h : CheckedLand A t a n s.g s'.g) :
+    ∀ y o', s'.g.V.heap y = some o' → ∃ o, s.g.V.heap y = some o ∧ o.2 = o'.2 :=
+  fun _ _ hy => let ⟨o, ho, e, _⟩ := h.heap_back hy; ⟨o, ho, e.symm⟩
+
+theorem CheckedLand.hb_fwd (h : CheckedLand A t a n s.g s'.g) :
+    ∀ y o, s.g.V.heap y = some o → ∃ o', s'.g.V.heap y = some o' ∧ o'.2 = o.2 :=
+  fun _ _ hy => let ⟨o', ho', e, _⟩ := h.heap_fwd hy; ⟨o', ho', e⟩
+
+theorem CheckedLand.persistent_back (h : CheckedLand A t a n s.g s'.g) {r : Nat}
+    (hr : ∃ o, s'.g.V.heap r = some o ∧ o.1.rc = 0) : ∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0 :=
+  let ⟨_, ho', h0⟩ := hr
+  let ⟨o, ho, _, e, _⟩ := h.heap_back ho'
+  ⟨o, ho, e.mp h0⟩
+
+theorem CheckedLand.mine_root (hm : s'.mine = fun q => s.mine q + if q = a then n else 0) {r : Nat}
+    (hr : 0 < s'.mine r + hf r) : 0 < s.mine r + hf r ∨ (r = a ∧ 0 < n) := by
+  rw [hm] at hr
+  by_cases e : r = a
+  · subst e; simp only [↓reduceIte] at hr
+    by_cases h0 : 0 < s.mine r + hf r
+    · exact .inl h0
+    · exact .inr ⟨rfl, by omega⟩
+  · simp only [e, ↓reduceIte, Nat.add_zero] at hr; exact .inl hr
+
+theorem CheckedLand.visible_back (h : CheckedLand A t a n s.g s'.g) (ha : CallAccessible hf s a)
+    (hm : s'.mine = fun q => s.mine q + if q = a then n else 0) {x : Nat}
+    (hx : Visible hf s' x) : Visible hf s x := by
+  refine h.roots_back ha (fun r hr => ?_) (fun _ hc => hc.visible) hx
+  rcases hr with hr | ⟨⟨o', ho', hu, hz⟩, hrD⟩
+  · exact (CheckedLand.mine_root hm hr).imp_left .inl
+  · obtain ⟨o, ho, -, h0, hu', -⟩ := h.heap_back ho'
+    refine .inl (.inr ⟨⟨o, ho, by rw [← hu']; exact hu, ?_⟩,
+      by rw [(CheckedLand.frame h).1] at hrD; exact hrD⟩)
+    rcases hz with hz | hz
+    · exact .inl (h0.mp hz)
+    · exact .inr fun hmk => hz ((h.marked_iff r).mpr hmk)
+
+theorem CheckedLand.callAccessible_back (h : CheckedLand A t a n s.g s'.g) (ha : CallAccessible hf s a)
+    (hm : s'.mine = fun q => s.mine q + if q = a then n else 0) {x : Nat}
+    (hx : CallAccessible hf s' x) : CallAccessible hf s x := by
+  refine h.roots_back ha (fun r hr => ?_) (fun _ hc => hc) hx
+  rcases hr with hr | ⟨hp, hrD⟩
+  · exact (CheckedLand.mine_root hm hr).imp_left .inl
+  · exact .inl (.inr ⟨h.persistent_back hp, by rw [(CheckedLand.frame h).1] at hrD; exact hrD⟩)
+
+theorem CheckedLand.otherAccessible_back (h : CheckedLand A t a n s.g s'.g)
+    (hm : s'.mine = fun q => s.mine q + if q = a then n else 0) {x : Nat}
+    (hx : OtherAccessible hf s' x) : OtherAccessible hf s x := by
+  refine OwnedReach.frame h.hb_back (fun y z => (h.stale y z).symm) (fun r hr => ?_) hx
+  rcases hr with hr | ⟨hp, hrD⟩
+  · refine .inl ?_
+    rw [hm, h.parkedHeld, (CheckedLand.frame h).2.2.1, h.held] at hr
+    simp only at hr; omega
+  · exact .inr ⟨h.persistent_back hp, by rw [(CheckedLand.frame h).1] at hrD; exact hrD⟩
+
+theorem CheckedLand.accessibleS_back (h : CheckedLand A t a n s.g s'.g)
+    (hm : s'.mine = fun q => s.mine q + if q = a then n else 0) {W : List Nat} {x : Nat}
+    (hx : AccessibleS hf W s' x) : AccessibleS hf W s x := by
+  refine OwnedReach.frame h.hb_back (fun y z => (h.stale y z).symm) (fun r hr => ?_) hx
+  rcases hr with hr | ⟨hp, hrD⟩
+  · refine .inl ?_
+    rw [hm, h.callPark, h.held] at hr
+    simp only at hr; omega
+  · exact .inr ⟨h.persistent_back hp, by rw [(CheckedLand.frame h).1] at hrD; exact hrD⟩
+
+theorem CheckedLand.delAccess_back (h : CheckedLand A t a n s.g s'.g) {x : Nat}
+    (hx : DelAccess s' x) : DelAccess s x :=
+  OwnedReach.frame h.hb_back (fun y z => (h.stale y z).symm)
+    (fun r hr => by rw [(CheckedLand.frame h).1] at hr; exact hr) hx
+
+theorem CheckedLand.pendReach_back (h : CheckedLand A t a n s.g s'.g) {x : Nat}
+    (hx : s'.g.PendReach x) : s.g.PendReach x := by
+  refine OwnedReach.frame h.hb_back (fun y z => (h.stale y z).symm) (fun r hr => ?_) hx
+  rcases hr with hr | hr | ⟨op, hop, hr⟩
+  · exact .inl (by rw [h.pendHeld'] at hr; exact hr)
+  · exact .inr (.inl (by rw [h.pendAcq] at hr; exact hr))
+  · exact .inr (.inr ⟨op, h.mem_pend hop, hr⟩)
+
+theorem CheckedLand.opReach_back (h : CheckedLand A t a n s.g s'.g) {op : PendingOp} {x : Nat}
+    (hx : s'.g.OpReach op x) : s.g.OpReach op x :=
+  OwnedReach.frame h.hb_back (fun y z => (h.stale y z).symm) (fun _ hq => hq) hx
+
+theorem CheckedLand.stableReach_fwd (h : CheckedLand A t a n s.g s'.g) {x : Nat}
+    (hx : StableReach hf s.g x) : StableReach hf s'.g x := by
+  refine OwnedReach.frame (fun y o hy => ?_) (fun y z => h.stale y z) (fun r hr => hr) hx
+  unfold LeanHeap.stable GState.logHeap at hy ⊢
+  rw [h.getWin y]
+  cases hw : s.g.getWin y with
+  | none =>
+    simp only [hw] at hy ⊢
+    cases e : s.g.V.heap y with
+    | none => rw [e] at hy; cases hy
+    | some o₀ =>
+      rw [e] at hy; cases hy
+      obtain ⟨o', ho', hb, -⟩ := h.heap_fwd e
+      rw [ho']; exact ⟨_, rfl, by simp [hb]⟩
+  | some v =>
+    simp only [hw] at hy ⊢
+    cases e : s.g.V.heap y with
+    | none => rw [e] at hy; cases hy
+    | some o₀ =>
+      rw [e] at hy; cases hy
+      obtain ⟨o', ho', hb, -⟩ := h.heap_fwd e
+      rw [ho']; exact ⟨_, rfl, by simp [hb]⟩
+
+theorem CheckedLand.mem_L {g g' : GState} (h : CheckedLand A t a n g g') {x : InFlight}
+    (hx : x ∈ g'.L) : x ∈ g.L := by rw [(CheckedLand.frame h).2.2.1] at hx; exact hx
+
+theorem CheckedLand.persistent_fwd {g g' : GState} (h : CheckedLand A t a n g g') :
+    ∀ r o, g.V.heap r = some o → o.1.rc = 0 → ∃ o', g'.V.heap r = some o' ∧ o'.1.rc = 0 :=
+  fun _ _ ho h0 => let ⟨o', ho', _, e, _⟩ := h.heap_fwd ho; ⟨o', ho', e.mpr h0⟩
+
+theorem CheckedLand.noClosureLender {g g' : GState} (h : CheckedLand A t a n g g') {y : Nat}
+    (hy : g.NoClosureLender y) : g'.NoClosureLender y := fun o' size v cl ho' hb => by
+  obtain ⟨o, ho, e, -⟩ := h.heap_back ho'
+  exact hy o size v cl ho (by rw [← e]; exact hb)
+
+theorem CheckedLand.noRefLender {g g' : GState} (h : CheckedLand A t a n g g') {y : Nat}
+    (hy : g.NoRefLender y) : g'.NoRefLender y := fun o' size v ho' hb => by
+  obtain ⟨o, ho, e, -⟩ := h.heap_back ho'
+  exact hy o size v ho (by rw [← e]; exact hb)
+
+theorem CheckedLand.winCount_le {g g' : GState} (h : CheckedLand A t a n g g') (x : Nat) :
+    g'.winCount x ≤ g.winCount x := by
+  unfold GState.winCount; rw [h.pend]; exact (List.erase_sublist).countP_le
+
+theorem CheckedLand.releasers {g g' : GState} (h : CheckedLand A t a n g g') :
+    g'.releasers = g.releasers := by
+  obtain ⟨-, -, -, -, hmarks, hdels, -, -, -, hpend⟩ := h.facts
+  unfold GState.releasers
+  rw [hpend, hmarks, hdels, List.filterMap_erase_of_none rfl]
+
+theorem CheckedLand.pendRel {g g' : GState} (h : CheckedLand A t a n g g') (b : Nat) :
+    g'.pendRel b = g.pendRel b := by
+  obtain ⟨-, -, -, -, hmarks, hdels, -⟩ := h.facts
+  unfold GState.pendRel
+  rw [h.sum_pend (fun op => op.releases b) rfl, hmarks, hdels]
+
+theorem CheckedLand.opOK {g g' : GState} (h : CheckedLand A t a n g g') {op : PendingOp}
+    (hok : op.OK g) : op.OK g' := by
+  cases op with
+  | acquire t' n l =>
+    obtain ⟨hnb, hok, hncl, hnr⟩ := hok
+    exact ⟨hnb, hok.mono h.notD (fun _ _ => h.ownsEdge) h.persistent_fwd,
+      fun y hy => h.noClosureLender (hncl y hy), fun y hy => h.noRefLender (hnr y hy)⟩
+  | writer v =>
+    intro y hy
+    obtain ⟨hyD, hd, cap, ys, hys⟩ := hok y hy
+    obtain ⟨o', ho', hb, -⟩ := h.heap_fwd hys
+    exact ⟨h.notD y hyD, o'.1, cap, ys, by rw [ho']; exact congrArg some (Prod.ext rfl hb)⟩
+  | refGet x v b l =>
+    obtain ⟨hw0, hxD, ⟨hd, size, hx, hxs⟩, hc, hws, hok, hncl, hxn, hph, hnr⟩ := hok
+    obtain ⟨o', ho', hb, -, hu, -⟩ := h.heap_fwd hx
+    refine ⟨hw0, h.notD x hxD, ⟨o'.1, size, by rw [ho']; exact congrArg some (Prod.ext rfl hb),
+      by rw [hu]; exact hxs⟩, Nat.le_trans (h.winCount_le x) hc, fun hs => ?_,
+      hok.mono h.notD (fun _ _ => h.ownsEdge) h.persistent_fwd,
+      fun y hy => h.noClosureLender (hncl y hy), hxn, hph, fun y hy => h.noRefLender (hnr y hy)⟩
+    obtain ⟨ow, how, hwu⟩ := hws hs
+    obtain ⟨ow', how', -, -, hu', -⟩ := h.heap_fwd how
+    exact ⟨ow', how', by rw [hu']; exact hwu⟩
+  | release t' b => exact hok
+  | staleCheck t' b => exact hok
+
+theorem CheckedLand.pendingWF {g g' : GState} (h : CheckedLand A t a n g g') (hw : g.PendingWF) :
+    g'.PendingWF := by
+  obtain ⟨-, -, -, -, hmarks, hdels, -, -, hL, -⟩ := h.facts
+  exact ⟨fun b => by rw [hL, hw.ledger, h.pendAcq], fun op hop => h.opOK (hw.lender op (h.mem_pend hop)),
+    by rw [h.releasers]; exact hw.relNodup, by rw [hdels]; exact hw.delLt,
+    by rw [hmarks]; exact hw.markRel⟩
+
+theorem CheckedLand.ledgerWF {g g' : GState} (h : CheckedLand A t a n g g') (hw : g.LedgerWF) :
+    g'.LedgerWF where
+  bound b o' ho' hU := by
+    obtain ⟨o, ho, -, h0, -, hle, -⟩ := h.heap_back ho'
+    have hU' : Undercounts g.L b := by
+      rcases hU with hU | ⟨d, hd, hU⟩
+      · exact .inl (h.mem_L hU)
+      · exact .inr ⟨d, hd, h.mem_L hU⟩
+    rw [h.pendRel]
+    rcases hw.bound b o ho hU' with h1 | h1
+    · exact .inl (h0.mpr h1)
+    · exact .inr (by omega)
+  resetNonzero b d hm := hw.resetNonzero b d (h.mem_L hm)
+
+theorem CheckedLand.sharedClosed {g g' : GState} (h : CheckedLand A t a n g g') (hs : g.SharedClosed) :
+    g'.SharedClosed := by
+  obtain ⟨-, -, -, hD, -⟩ := h.facts
+  intro y oy' x hy hu hyD hym hlt
+  obtain ⟨oy, hy₀, hb, -, hu', -⟩ := h.heap_back hy
+  obtain ⟨ox, hx, hxu⟩ := hs y oy x hy₀ (by rw [← hu']; exact hu) (by rw [hD] at hyD; exact hyD)
+    (fun hm => hym ((h.marked_iff y).mpr hm)) (by rw [← h.stale, ← hb]; exact hlt)
+  obtain ⟨ox', hx', -, -, hxu', -⟩ := h.heap_fwd hx
+  exact ⟨ox', hx', by rw [hxu']; exact hxu⟩
+
+/-- A writer's well-formedness carries over the landing: its destination, at
+a count of one, is not the landing's target, at a multi-threaded one. -/
+theorem CheckedLand.writerWF {g g' : GState} (h : CheckedLand A t a n g g') {v : EdgeWriter}
+    (hv : v.WF g) : v.WF g' := by
+  obtain ⟨hoth, hself, hheld, -⟩ := h.facts
+  have hne : v.dst ≠ a := fun e => by
+    obtain ⟨hd, cap, xs, hb, -⟩ := hv.body
+    have h1 := hv.rc _ hb
+    rw [e] at hb
+    have h2 := (hself _ hb).2.1
+    simp only at h1 h2; omega
+  exact
+    { body := by
+        obtain ⟨hd, cap, xs, hb, h1, h2, h3⟩ := hv.body
+        obtain ⟨o', ho', hb', -⟩ := h.heap_fwd hb
+        exact ⟨o'.1, cap, xs, by rw [ho']; exact congrArg some (Prod.ext rfl hb'), h1, h2, h3⟩
+      notD := h.notD _ hv.notD
+      notReserved := fun hr => hv.notReserved ((h.reserved_iff _).mp hr)
+      noStale := fun z => by rw [h.stale]; exact hv.noStale z
+      outNodup := hv.outNodup
+      out := fun i hi => by rw [h.slotWord]; exact hv.out i hi
+      held := by rw [hheld]; simp only [hne, ↓reduceIte, Nat.add_zero]; exact hv.held
+      rc := fun o' ho' => by rw [hoth _ hne] at ho'; exact hv.rc o' ho'
+      noNeg := fun x hx => hv.noNeg x (h.mem_L hx)
+      srcClean := fun y hop => by
+        obtain ⟨hs, hz⟩ := hv.srcClean y hop
+        obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hs
+        obtain ⟨o', ho', -⟩ := h.heap_fwd ho
+        exact ⟨by rw [ho']; rfl, fun z => by rw [h.stale]; exact hz z⟩
+      fill := fun v' hop i hi => by rw [h.slotWord]; exact hv.fill v' hop i hi
+      lend := fun i hi => by
+        obtain ⟨y, hy, he⟩ := hv.lend i hi
+        exact ⟨y, hy, by rw [h.slotWord]; exact h.ownsEdge he⟩ }
+
+theorem CheckedLand.writerEntries {g g' : GState} (h : CheckedLand A t a n g g') :
+    g'.writerEntries = g.writerEntries := by
+  unfold GState.writerEntries; rw [h.writers]; simp only [h.slotWord]
+
+theorem CheckedLand.pendingEdges (h : CheckedLand A t a n s.g s'.g) (ha : CallAccessible hf s a)
+    (hm : s'.mine = fun q => s.mine q + if q = a then n else 0)
+    (hp : PendingEdgesWF hf s) : PendingEdgesWF hf s' where
+  ledger r b := by rw [h.writerEntries, (CheckedLand.frame h).2.2.1]; exact hp.ledger r b
+  dsts := by rw [h.writers]; exact hp.dsts
+  wf v hv := h.writerWF (hp.wf v (by rw [← h.writers]; exact hv))
+  hidden v hv hvis := hp.hidden v (by rw [← h.writers]; exact hv) (h.visible_back ha hm hvis)
+
+/-- **The call's checked landing keeps the discipline** (`OwnStepS.land`):
+the target's count `n` lower and shared before and after, the `n`
+references it produces the call's and the threads' alike, at a target
+the call reached. What each reach relation reaches after it, it reached
+before (`CheckedLand.*_back`); the call's writers are kept. -/
+theorem DisciplineS.ownLand {P : Nat → Prop} {W : List Nat} (hd : DisciplineS Q P hf W s)
+    (h : CheckedLand A t a n s.g s'.g) (ha : CallAccessible hf s a)
+    (hm : s'.mine = fun q => s.mine q + if q = a then n else 0)
+    (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok) : DisciplineS Q P hf W s' := by
+  obtain ⟨-, -, hheld, hD, hmarks, hdels, hraw, hresv, hL, -⟩ := h.facts
+  have hw := h.writers
+  exact
+  { inv := h.inv
+    markHeld_le := fun q => by
+      rw [hm, h.markHeld, hheld]; have := hd.markHeld_le q; simp only; omega
+    committed := fun q => by
+      rw [hm, h.markHeld, h.pendHeld', hL, hheld]; have := hd.committed q; simp only; omega
+    present := fun b hQ => by
+      obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.present b hQ)
+      obtain ⟨o', ho', -⟩ := h.heap_fwd ho
+      rw [ho']; rfl
+    notDeleting := fun b hQ => by rw [hD]; exact hd.notDeleting b hQ
+    retained := fun b o' hQ ho' hn => by
+      obtain ⟨o, ho, -, -, -, -, hneg⟩ := h.heap_back ho'
+      exact h.stableReach_fwd (hd.retained b o hQ ho (hneg hn))
+    owned := fun b o' hQ ho' hu => by
+      obtain ⟨o, ho, -, -, hu', -⟩ := h.heap_back ho'
+      have := hd.owned b o hQ ho (by rw [← hu']; exact hu)
+      exact ⟨fun hx => this.1 (h.accessibleS_back hm hx), fun hx => this.2 (h.delAccess_back hx)⟩
+    staleSource := fun y x hc => by
+      rw [h.stale] at hc
+      rcases hd.staleSource y x hc with hy | hy
+      · exact .inl (by rw [hD]; exact hy)
+      · exact .inr fun hv => hy (h.visible_back ha hm hv)
+    deletions := GState.DelShape.keep hd.deletions hd.inv h.inv hD hdels
+      (fun b _ o o' ho ho' => by
+        obtain ⟨o₀, ho₀, e, -⟩ := h.heap_back ho'
+        rw [ho] at ho₀; cases ho₀; exact e)
+      (fun b _ x => h.stale b x)
+    tokens := by rw [hmt, hht, hraw, hresv]; exact hd.tokens
+    reserved := fun x hx => by
+      obtain ⟨h1, h2, h3⟩ := hd.reserved x ((h.reserved_iff x).mp hx)
+      exact ⟨fun hc hv => h1 (fun hc' => hc ((h.callReserved_iff x).mpr hc'))
+          (h.visible_back ha hm hv),
+        fun hc => h2 fun hc' => hc ((h.callReserved_iff x).mpr hc'), by rw [hD]; exact h3⟩
+    marked := by rw [hmarks]; exact hd.marked
+    reservedLive := fun x hx => by
+      obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.reservedLive x ((h.reserved_iff x).mp hx))
+      obtain ⟨o', ho', -⟩ := h.heap_fwd ho
+      rw [ho']; rfl
+    disjoint := by rw [hmarks]; exact hd.disjoint
+    reservedPrivate := fun x hx => by
+      have := hd.reservedPrivate x ((h.reserved_iff x).mp hx)
+      exact ⟨fun ho => this.1 (h.otherAccessible_back hm ho), fun ho => this.2 (h.delAccess_back ho)⟩
+    markedShared := fun x hx => by
+      obtain ⟨o, ho, hu⟩ := hd.markedShared x ((h.marked_iff x).mp hx)
+      obtain ⟨o', ho', -, -, hu', -⟩ := h.heap_fwd ho
+      exact ⟨o', ho', by rw [hu']; exact hu⟩
+    pendingEdge := h.pendingEdges ha hm hd.pendingEdge
+    markedHidden := fun x hx => by
+      obtain ⟨h1, h2, h3, h4⟩ := hd.markedHidden x ((h.marked_iff x).mp hx)
+      exact ⟨fun hc hv => h1 (fun hc' => hc ((h.callReserved_iff x).mpr hc'))
+          (h.callAccessible_back ha hm hv),
+        fun hc => h2 fun hc' => hc ((h.callReserved_iff x).mpr hc'), by rw [hD]; exact h3,
+        fun ho => h4 (h.otherAccessible_back hm ho)⟩
+    callParked := fun q => by
+      have := hd.callParked q
+      unfold GState.callParked at this ⊢; rw [hmarks, hm]; simp only; omega
+    callMark := fun r hr hb => by
+      rw [hmarks] at hr
+      obtain ⟨h1, h2⟩ := hd.callMark r hr hb
+      exact ⟨h1, fun x hx => OwnedReach.frame h.hb_fwd (fun y z => h.stale y z) (fun _ hq => hq)
+        (h2 x hx)⟩
+    callOne := by rw [hmarks]; exact hd.callOne
+    pendWF := h.pendingWF hd.pendWF
+    pendPublic := fun x hx => by
+      have := hd.pendPublic x (h.pendReach_back hx)
+      exact ⟨fun hmk => this.1 ((h.marked_iff x).mp hmk), fun hr => this.2 ((h.reserved_iff x).mp hr)⟩
+    ledgerWF := h.ledgerWF hd.ledgerWF
+    winNotQ := fun x v b l hmem hQ => hd.winNotQ x v b l (h.mem_pend hmem) hQ
+    sharedClosed := h.sharedClosed hd.sharedClosed
+    threadLocal := fun x o' hpre ho' hu => by
+      obtain ⟨o, ho, -, -, hu', -⟩ := h.heap_back ho'
+      have hpre' : CallAccessible hf s x ∨
+          ∃ v ∈ s.g.writers, v.dst ∈ W ∧ s.g.OpReach (.writer v) x := by
+        rcases hpre with hc | ⟨v, hv, hvW, hr⟩
+        · exact .inl (h.callAccessible_back ha hm hc)
+        · exact .inr ⟨v, by rw [← hw]; exact hv, hvW, h.opReach_back hr⟩
+      have := hd.threadLocal x o hpre' ho (by rw [← hu']; exact hu)
+      exact ⟨fun hx => this.1 (h.accessibleS_back hm hx), fun hx => this.2 (h.delAccess_back hx)⟩
+    writerStale := fun v hv hvW y hy x hc => by
+      have := hd.writerStale v (by rw [← hw]; exact hv) hvW y (h.opReach_back hy) x
+        (by rw [← h.stale]; exact hc)
+      rw [hD]; exact this }
+
+end OwnLand
+
+/-! #### The call's stale skip (`OwnStepS.staleSkip`) -/
+
+section OwnStale
+
+variable {a n : Nat}
+
+theorem rawCount_none_of_le {r : Int} (h : r ≤ Layout.rcStuckSt) : rawCount r = none := by
+  have hS : Layout.rcStuckSt = -2147483648 + 65536 := by decide
+  have h1 : ¬ (0 < r) := by omega
+  have h2 : ¬ (r < 0 ∧ Layout.rcStuckSt < r) := by omega
+  unfold rawCount; simp only [h1, h2, ↓reduceIte]
+
+/-- **A stale skip's target is shared, above `LEAN_RC_STUCK_ST`**: elsewhere
+the increment moves the count to no shared one, so no skip of the
+adjustments applies to it and the increment itself skips nothing,
+against the `n` skips the step records. -/
+theorem StaleSkip.band {g g' : GState} (h : StaleSkip A a n g g') :
+    ∃ o, g.V.heap a = some o ∧ o.1.rc < 0 ∧ Layout.rcStuckSt < o.1.rc := by
+  have hS : Layout.rcStuckSt = -2147483648 + 65536 := by decide
+  have hT : Layout.rcSticky = -2147483648 + 268435456 := by decide
+  obtain ⟨hn, g₁, hp, ha, -, -, -, -, -, -, hL⟩ := h
+  obtain ⟨o, -, ho, hR, -, -, -, hi, hL₁⟩ := prim_incRefN rfl rfl hn hp.1
+  obtain ⟨o₂, hb, hV, -⟩ := hi
+  rw [ho] at hb; cases hb
+  have hg1 : g₁.V.heap a = some ({ o.1 with rc := incRefN o.1.rc n }, o.2) := by
+    rw [hV]; simp [LeanHeap.setRc, ho]
+  refine ⟨o, ho, ?_⟩
+  cases e₂ : g'.V.heap a with
+  | none => rw [ha.none_iff, hg1] at e₂; cases e₂
+  | some o' =>
+    have hr := ha.rc_sub_count a hg1 e₂
+    rw [hL, hL₁, List.count_append, List.count_append, List.count_replicate_self,
+      List.count_replicate_self] at hr
+    simp only at hr
+    by_cases hb : o.1.rc < 0 ∧ Layout.rcStuckSt < o.1.rc
+    · exact hb
+    exfalso
+    have hf : 0 ≤ o.1.rc ∨ o.1.rc ≤ Layout.rcStuckSt := by omega
+    have hf₁ : 0 ≤ incRefN o.1.rc n ∨ incRefN o.1.rc n ≤ Layout.rcStuckSt := by
+      by_cases h0 : o.1.rc = 0
+      · rw [h0, incRefN_zero]; exact .inl (Int.le_refl _)
+      · have hu : isUnshared o.1.rc = true := by simp [isUnshared]; omega
+        have := isUnshared_incRefN n hR hu
+        simp [isUnshared] at this; omega
+    have e := ha.fixed a hg1 hf₁ e₂
+    subst e
+    have hs0 : incSkipped o.1.rc n = 0 := by
+      rcases Nat.eq_zero_or_pos (incSkipped o.1.rc n) with h0 | hpos
+      · exact h0
+      · have hle := incRefN_le_sticky hR hpos
+        have hnone : rawCount (incRefN o.1.rc n) = none := rawCount_none_of_le (by omega)
+        unfold incSkipped; rw [hnone]; cases rawCount o.1.rc <;> rfl
+    simp only at hr; omega
+
+/-- **A stale skip leaves the heap as it was**: the increment's moves, all
+skipped, are undone. -/
+theorem StaleSkip.heap_eq {g g' : GState} (h : StaleSkip A a n g g') : g'.V.heap = g.V.heap := by
+  obtain ⟨ob, hob, hb0, hb1⟩ := h.band
+  obtain ⟨hn, g₁, hp, ha, -, -, -, -, -, -, hL⟩ := h
+  obtain ⟨o, -, ho, hR, -, -, -, hi, hL₁⟩ := prim_incRefN rfl rfl hn hp.1
+  obtain ⟨o₂, hb, hV, -⟩ := hi
+  rw [ho] at hb; cases hb
+  have eo : ob = o := Option.some.inj (hob.symm.trans ho)
+  rw [eo] at hb0 hb1
+  funext x
+  by_cases hx : x = a
+  · subst hx
+    have hg1 : g₁.V.heap x = some ({ o.1 with rc := incRefN o.1.rc n }, o.2) := by
+      rw [hV]; simp [LeanHeap.setRc, ho]
+    cases e₂ : g'.V.heap x with
+    | none => rw [ha.none_iff, hg1] at e₂; cases e₂
+    | some o' =>
+      obtain ⟨r, rfl⟩ := ha.body x hg1 e₂
+      have hr := ha.rc_sub_count x hg1 e₂
+      rw [hL, hL₁, List.count_append, List.count_append, List.count_replicate_self,
+        List.count_replicate_self] at hr
+      simp only at hr
+      obtain ⟨hn₁, hm₁, -⟩ := mtMove_incRefN o.1.rc n hb0
+      have hb₁ : Layout.rcStuckSt < incRefN o.1.rc n := by
+        rcases hm₁ with hm₁ | hm₁
+        · rw [hm₁]; exact hb1
+        · exact hm₁
+      have e0 := rawCount_neg hb0 hb1
+      have e1 := rawCount_neg hn₁ hb₁
+      obtain ⟨-, hle⟩ := (rawCount_incRefN hR n).2 _ _ e0 e1
+      have hk : incSkipped o.1.rc n = (-o.1.rc).toNat + n - (-incRefN o.1.rc n).toNat := by
+        unfold incSkipped; rw [e0, e1]
+      have t0 : ((-o.1.rc).toNat : Int) = -o.1.rc := Int.toNat_of_nonneg (by omega)
+      have t1 : ((-incRefN o.1.rc n).toNat : Int) = -incRefN o.1.rc n := Int.toNat_of_nonneg (by omega)
+      have hr' : r = o.1.rc := by rw [hk] at hr; omega
+      subst hr'
+      rw [ho]
+  · have hg : g₁.V.heap x = g.V.heap x := by rw [hV]; simp [LeanHeap.setRc, hx]
+    cases e₁ : g.V.heap x with
+    | none => rw [ha.none_iff, hg, e₁]
+    | some o₁ =>
+      have hg1 : g₁.V.heap x = some o₁ := hg.trans e₁
+      cases e₂ : g'.V.heap x with
+      | none => rw [ha.none_iff, hg1] at e₂; cases e₂
+      | some o' =>
+        obtain ⟨r, rfl⟩ := ha.body x hg1 e₂
+        have hr := ha.rc_sub_count x hg1 e₂
+        have h0 : ∀ k, (List.replicate k (InFlight.skippedInc a)).count (.skippedInc x) = 0 :=
+          fun k => List.count_eq_zero.mpr fun hm => hx (by cases List.eq_of_mem_replicate hm; rfl)
+        rw [hL, hL₁, List.count_append, List.count_append, h0, h0] at hr
+        have : r = o₁.1.rc := by simpa using hr
+        subst this; rfl
+
+/-- **A stale skip, as a frame**: the heap kept, `n` references to the
+target produced and as many skips recorded; nothing else changed. -/
+theorem StaleSkip.facts {g g' : GState} (h : StaleSkip A a n g g') :
+    g'.V.heap = g.V.heap ∧ g'.held = (fun q => g.held q + if q = a then n else 0) ∧ g'.D = g.D ∧
+    g'.marks = g.marks ∧ g'.dels = g.dels ∧ g'.raw = g.raw ∧ g'.resv = g.resv ∧
+    g'.L = g.L ++ List.replicate n (.skippedInc a) ∧ g'.pend = g.pend := by
+  have he := h.envStale
+  have hL : g'.L = g.L ++ List.replicate n (.skippedInc a) := by
+    obtain ⟨-, g₁, -, -, -, -, -, -, -, -, hL⟩ := h; exact hL
+  exact ⟨h.heap_eq, by rw [he.held]; simp, he.D, he.marks, he.dels, he.store.1, he.store.2,
+    hL, h.pend⟩
+
+theorem StaleSkip.count_L {g g' : GState} (h : StaleSkip A a n g g') {x : InFlight}
+    (hx : x ≠ .skippedInc a) : g'.L.count x = g.L.count x := by
+  rw [h.facts.2.2.2.2.2.2.2.1, List.count_append,
+    List.count_eq_zero.mpr fun hm => hx (List.eq_of_mem_replicate hm), Nat.add_zero]
+
+theorem StaleSkip.stale {g g' : GState} (h : StaleSkip A a n g g') (y x : Nat) :
+    g'.L.count (.stale y x) = g.L.count (.stale y x) := h.count_L (by simp)
+
+theorem StaleSkip.mem_L {g g' : GState} (h : StaleSkip A a n g g') {x : InFlight} (hx : x ∈ g'.L) :
+    x ∈ g.L ∨ x = .skippedInc a := by
+  rw [h.facts.2.2.2.2.2.2.2.1, List.mem_append] at hx
+  exact hx.imp_right List.eq_of_mem_replicate
+
+theorem StaleSkip.writers {g g' : GState} (h : StaleSkip A a n g g') : g'.writers = g.writers := by
+  unfold GState.writers; rw [h.pend]
+
+theorem StaleSkip.callPark {g g' : GState} (h : StaleSkip A a n g g') (cw : Nat → Prop)
+    [DecidablePred cw] (q : Nat) : g'.callPark cw q = g.callPark cw q := by
+  unfold GState.callPark; rw [h.writers]
+
+theorem StaleSkip.pendHeld {g g' : GState} (h : StaleSkip A a n g g') (q : Nat) :
+    g'.pendHeld q = g.pendHeld q := by unfold GState.pendHeld; rw [h.pend]
+
+theorem StaleSkip.pendAcq {g g' : GState} (h : StaleSkip A a n g g') (q : Nat) :
+    g'.pendAcq q = g.pendAcq q := by unfold GState.pendAcq; rw [h.pend]
+
+theorem StaleSkip.markHeld {g g' : GState} (h : StaleSkip A a n g g') (q : Nat) :
+    g'.markHeld q = g.markHeld q := by unfold GState.markHeld; rw [h.facts.2.2.2.1]
+
+theorem StaleSkip.parkedHeld {g g' : GState} (h : StaleSkip A a n g g') (q : Nat) :
+    g'.parkedHeld q = g.parkedHeld q := by
+  unfold GState.parkedHeld; rw [h.markHeld, h.pendHeld]
+
+theorem StaleSkip.marked_iff {g g' : GState} (h : StaleSkip A a n g g') (x : Nat) :
+    g'.Marked x ↔ g.Marked x := by unfold GState.Marked; rw [h.facts.2.2.2.1]
+
+theorem StaleSkip.reserved_iff {g g' : GState} (h : StaleSkip A a n g g') (x : Nat) :
+    g'.Reserved x ↔ g.Reserved x := by unfold GState.Reserved; rw [h.facts.2.2.2.1]
+
+theorem StaleSkip.callReserved_iff {g g' : GState} (h : StaleSkip A a n g g') (x : Nat) :
+    g'.CallReserved x ↔ g.CallReserved x :=
+  GState.callReserved_congr (by rw [h.facts.2.2.2.1]) x
+
+theorem StaleSkip.getWin {g g' : GState} (h : StaleSkip A a n g g') (y : Nat) :
+    g'.getWin y = g.getWin y := by unfold GState.getWin; rw [h.pend]
+
+theorem StaleSkip.slotWord {g g' : GState} (h : StaleSkip A a n g g') (r i : Nat) :
+    g'.slotWord r i = g.slotWord r i := by unfold GState.slotWord; rw [h.heap_eq]
+
+theorem StaleSkip.ownsEdge {g g' : GState} (h : StaleSkip A a n g g') {y x : Nat}
+    (he : g.OwnsEdge y x) : g'.OwnsEdge y x := by
+  obtain ⟨o, ho, hlt⟩ := he
+  exact ⟨o, by rw [h.heap_eq]; exact ho, by rw [h.stale, h.count_L (x := .edgeInc y x) (by simp)]; exact hlt⟩
+
+theorem StaleSkip.notD {g g' : GState} (h : StaleSkip A a n g g') : ∀ y, y ∉ g.D → y ∉ g'.D :=
+  fun y hy => by rw [h.facts.2.2.1]; exact hy
+
+theorem StaleSkip.persistent_fwd {g g' : GState} (h : StaleSkip A a n g g') :
+    ∀ r o, g.V.heap r = some o → o.1.rc = 0 → ∃ o', g'.V.heap r = some o' ∧ o'.1.rc = 0 :=
+  fun _ o ho h0 => ⟨o, by rw [h.heap_eq]; exact ho, h0⟩
+
+theorem StaleSkip.winCount {g g' : GState} (h : StaleSkip A a n g g') (x : Nat) :
+    g'.winCount x = g.winCount x := by unfold GState.winCount; rw [h.pend]
+
+theorem StaleSkip.releasers {g g' : GState} (h : StaleSkip A a n g g') :
+    g'.releasers = g.releasers := by
+  obtain ⟨-, -, -, hmarks, hdels, -, -, -, hpend⟩ := h.facts
+  unfold GState.releasers; rw [hpend, hmarks, hdels]
+
+theorem StaleSkip.opOK {g g' : GState} (h : StaleSkip A a n g g') {op : PendingOp}
+    (hok : op.OK g) : op.OK g' := by
+  have hH := h.heap_eq
+  cases op with
+  | acquire t' n l =>
+    obtain ⟨hnb, hok, hncl, hnr⟩ := hok
+    exact ⟨hnb, hok.mono h.notD (fun _ _ => h.ownsEdge) h.persistent_fwd,
+      fun y hy => by unfold GState.NoClosureLender; rw [hH]; exact hncl y hy,
+      fun y hy => by unfold GState.NoRefLender; rw [hH]; exact hnr y hy⟩
+  | writer v =>
+    intro y hy
+    obtain ⟨hyD, hd, cap, ys, hys⟩ := hok y hy
+    exact ⟨h.notD y hyD, hd, cap, ys, by rw [hH]; exact hys⟩
+  | refGet x v b l =>
+    obtain ⟨hw0, hxD, ⟨hd, size, hx, hxs⟩, hc, hws, hok, hncl, hxn, hph, hnr⟩ := hok
+    refine ⟨hw0, h.notD x hxD, ⟨hd, size, by rw [hH]; exact hx, hxs⟩, by rw [h.winCount]; exact hc,
+      fun hs => by rw [hH]; exact hws hs,
+      hok.mono h.notD (fun _ _ => h.ownsEdge) h.persistent_fwd,
+      fun y hy => by unfold GState.NoClosureLender; rw [hH]; exact hncl y hy, hxn, hph,
+      fun y hy => by unfold GState.NoRefLender; rw [hH]; exact hnr y hy⟩
+  | release t' b => exact hok
+  | staleCheck t' b => exact hok
+
+theorem StaleSkip.pendingWF {g g' : GState} (h : StaleSkip A a n g g') (hw : g.PendingWF) :
+    g'.PendingWF := by
+  obtain ⟨-, -, -, hmarks, hdels, -, -, -, hpend⟩ := h.facts
+  exact ⟨fun b => by rw [h.count_L (x := .incPending b) (by simp), hw.ledger, h.pendAcq],
+    fun op hop => h.opOK (hw.lender op (by rw [← hpend]; exact hop)),
+    by rw [h.releasers]; exact hw.relNodup, by rw [hdels]; exact hw.delLt,
+    by rw [hmarks]; exact hw.markRel⟩
+
+theorem StaleSkip.sharedClosed {g g' : GState} (h : StaleSkip A a n g g') (hs : g.SharedClosed) :
+    g'.SharedClosed := by
+  obtain ⟨hH, -, hD, -⟩ := h.facts
+  intro y oy x hy hu hyD hym hlt
+  rw [hH] at hy
+  obtain ⟨ox, hx, hxu⟩ := hs y oy x hy hu (by rw [hD] at hyD; exact hyD)
+    (fun hm => hym ((h.marked_iff y).mpr hm)) (by rw [← h.stale]; exact hlt)
+  exact ⟨ox, by rw [hH]; exact hx, hxu⟩
+
+/-- A writer's well-formedness carries over the skip: its destination, at
+a count of one, is not the skip's target, shared. -/
+theorem StaleSkip.writerWF {g g' : GState} (h : StaleSkip A a n g g') {v : EdgeWriter}
+    (hv : v.WF g) : v.WF g' := by
+  obtain ⟨hH, hheld, -⟩ := h.facts
+  have hne : v.dst ≠ a := fun e => by
+    obtain ⟨hd, cap, xs, hb, -⟩ := hv.body
+    have h1 := hv.rc _ hb
+    obtain ⟨o, ho, h2, -⟩ := h.band
+    rw [e, ho] at hb; cases hb
+    simp only at h1 h2; omega
+  exact
+    { body := by rw [hH]; exact hv.body
+      notD := h.notD _ hv.notD
+      notReserved := fun hr => hv.notReserved ((h.reserved_iff _).mp hr)
+      noStale := fun z => by rw [h.stale]; exact hv.noStale z
+      outNodup := hv.outNodup
+      out := fun i hi => by rw [h.slotWord]; exact hv.out i hi
+      held := by rw [hheld]; simp only [hne, ↓reduceIte, Nat.add_zero]; exact hv.held
+      rc := fun o' ho' => by rw [hH] at ho'; exact hv.rc o' ho'
+      noNeg := fun x hx ht => by
+        rcases h.mem_L hx with hx | rfl
+        · exact hv.noNeg x hx ht
+        · exact absurd ht.symm (by simpa [InFlight.target] using hne)
+      srcClean := fun y hop => by
+        obtain ⟨hs, hz⟩ := hv.srcClean y hop
+        exact ⟨by rw [hH]; exact hs, fun z => by rw [h.stale]; exact hz z⟩
+      fill := fun v' hop i hi => by rw [h.slotWord]; exact hv.fill v' hop i hi
+      lend := fun i hi => by
+        obtain ⟨y, hy, he⟩ := hv.lend i hi
+        exact ⟨y, hy, by rw [h.slotWord]; exact h.ownsEdge he⟩ }
+
+theorem StaleSkip.writerEntries {g g' : GState} (h : StaleSkip A a n g g') :
+    g'.writerEntries = g.writerEntries := by
+  unfold GState.writerEntries; rw [h.writers]; simp only [h.slotWord]
+
+variable {s s' : RunState}
+
+theorem StaleSkip.reach_back (h : StaleSkip A a n s.g s'.g) {R : Nat → Prop}
+    {Rt Rt' : Nat → Prop} (hr : ∀ r, Rt' r → Rt r) {x : Nat}
+    (hx : OwnedReach s'.g.V.heap s'.g.L R Rt' x) : OwnedReach s.g.V.heap s.g.L R Rt x :=
+  OwnedReach.frame (fun y o hy => ⟨o, (congrFun h.heap_eq y).symm.trans hy, rfl⟩)
+    (fun y z => (h.stale y z).symm) hr hx
+
+/-- Under the skip, the call's references and the threads' move up together
+by `n` at the target, which the call reached: each reach relation after it
+reached before it. -/
+theorem StaleSkip.roots_back (h : StaleSkip A a n s.g s'.g) (ha : CallAccessible hf s a)
+    {Rt Rt' : Nat → Prop}
+    (hr : ∀ r, Rt' r → Rt r ∨ (r = a ∧ 0 < n))
+    (hRa : ∀ x, CallAccessible hf s x → OwnedReach s.g.V.heap s.g.L (fun _ => True) Rt x)
+    {x : Nat} (hx : OwnedReach s'.g.V.heap s'.g.L (fun _ => True) Rt' x) :
+    OwnedReach s.g.V.heap s.g.L (fun _ => True) Rt x := by
+  have h1 := OwnedReach.frame (roots' := OwnedReach s.g.V.heap s.g.L (fun _ => True) Rt)
+    (fun y o hy => ⟨o, (congrFun h.heap_eq y).symm.trans hy, rfl⟩)
+    (fun y z => (h.stale y z).symm)
+    (fun r hr' => (hr r hr').elim (fun h => .root h) fun ⟨e, _⟩ => e ▸ hRa a ha) hx
+  exact h1.trans_roots fun _ h => h
+
+theorem StaleSkip.visible_back (h : StaleSkip A a n s.g s'.g) (ha : CallAccessible hf s a)
+    (hm : s'.mine = fun q => s.mine q + if q = a then n else 0) {x : Nat}
+    (hx : Visible hf s' x) : Visible hf s x := by
+  refine h.roots_back ha (fun r hr => ?_) (fun _ hc => hc.visible) hx
+  rcases hr with hr | ⟨⟨o', ho', hu, hz⟩, hrD⟩
+  · exact (CheckedLand.mine_root hm hr).imp_left .inl
+  · rw [h.heap_eq] at ho'
+    refine .inl (.inr ⟨⟨o', ho', hu, ?_⟩, by rw [h.facts.2.2.1] at hrD; exact hrD⟩)
+    rcases hz with hz | hz
+    · exact .inl hz
+    · exact .inr fun hmk => hz ((h.marked_iff r).mpr hmk)
+
+theorem StaleSkip.callAccessible_back (h : StaleSkip A a n s.g s'.g) (ha : CallAccessible hf s a)
+    (hm : s'.mine = fun q => s.mine q + if q = a then n else 0) {x : Nat}
+    (hx : CallAccessible hf s' x) : CallAccessible hf s x := by
+  refine h.roots_back ha (fun r hr => ?_) (fun _ hc => hc) hx
+  rcases hr with hr | ⟨⟨o, ho, h0⟩, hrD⟩
+  · exact (CheckedLand.mine_root hm hr).imp_left .inl
+  · exact .inl (.inr ⟨⟨o, by rw [← h.heap_eq]; exact ho, h0⟩,
+      by rw [h.facts.2.2.1] at hrD; exact hrD⟩)
+
+theorem StaleSkip.otherAccessible_back (h : StaleSkip A a n s.g s'.g)
+    (hm : s'.mine = fun q => s.mine q + if q = a then n else 0) {x : Nat}
+    (hx : OtherAccessible hf s' x) : OtherAccessible hf s x := by
+  refine h.reach_back (fun r hr => ?_) hx
+  rcases hr with hr | ⟨⟨o, ho, h0⟩, hrD⟩
+  · refine .inl ?_
+    rw [hm, h.parkedHeld, h.count_L (x := .incPending r) (by simp), h.facts.2.1] at hr
+    simp only at hr; omega
+  · exact .inr ⟨⟨o, by rw [← h.heap_eq]; exact ho, h0⟩, by rw [h.facts.2.2.1] at hrD; exact hrD⟩
+
+theorem StaleSkip.accessibleS_back (h : StaleSkip A a n s.g s'.g)
+    (hm : s'.mine = fun q => s.mine q + if q = a then n else 0) {W : List Nat} {x : Nat}
+    (hx : AccessibleS hf W s' x) : AccessibleS hf W s x := by
+  refine h.reach_back (fun r hr => ?_) hx
+  rcases hr with hr | ⟨⟨o, ho, h0⟩, hrD⟩
+  · refine .inl ?_
+    rw [hm, h.callPark, h.facts.2.1] at hr
+    simp only at hr; omega
+  · exact .inr ⟨⟨o, by rw [← h.heap_eq]; exact ho, h0⟩, by rw [h.facts.2.2.1] at hrD; exact hrD⟩
+
+theorem StaleSkip.delAccess_back (h : StaleSkip A a n s.g s'.g) {x : Nat}
+    (hx : DelAccess s' x) : DelAccess s x :=
+  h.reach_back (fun r hr => by rw [h.facts.2.2.1] at hr; exact hr) hx
+
+theorem StaleSkip.pendReach_back (h : StaleSkip A a n s.g s'.g) {x : Nat}
+    (hx : s'.g.PendReach x) : s.g.PendReach x := by
+  refine h.reach_back (fun r hr => ?_) hx
+  rcases hr with hr | hr | ⟨op, hop, hr⟩
+  · exact .inl (by rw [h.pendHeld] at hr; exact hr)
+  · exact .inr (.inl (by rw [h.pendAcq] at hr; exact hr))
+  · exact .inr (.inr ⟨op, by rw [← h.pend]; exact hop, hr⟩)
+
+theorem StaleSkip.opReach_back (h : StaleSkip A a n s.g s'.g) {op : PendingOp} {x : Nat}
+    (hx : s'.g.OpReach op x) : s.g.OpReach op x := h.reach_back (fun _ hq => hq) hx
+
+theorem StaleSkip.stableReach_fwd (h : StaleSkip A a n s.g s'.g) {x : Nat}
+    (hx : StableReach hf s.g x) : StableReach hf s'.g x := by
+  have e : s'.g.logHeap = s.g.logHeap := funext fun y => by
+    unfold GState.logHeap; rw [h.getWin, h.heap_eq]
+  unfold StableReach; rw [e]
+  exact OwnedReach.frame (fun y o hy => ⟨o, hy, rfl⟩) (fun y z => h.stale y z) (fun _ hq => hq) hx
+
+theorem StaleSkip.pendingEdges (h : StaleSkip A a n s.g s'.g) (ha : CallAccessible hf s a)
+    (hm : s'.mine = fun q => s.mine q + if q = a then n else 0)
+    (hp : PendingEdgesWF hf s) : PendingEdgesWF hf s' where
+  ledger r b := by rw [h.writerEntries, h.count_L (x := .edgeInc r b) (by simp)]; exact hp.ledger r b
+  dsts := by rw [h.writers]; exact hp.dsts
+  wf v hv := h.writerWF (hp.wf v (by rw [← h.writers]; exact hv))
+  hidden v hv hvis := hp.hidden v (by rw [← h.writers]; exact hv) (h.visible_back ha hm hvis)
+
+/-- **The call's stale skip keeps the discipline** (`OwnStepS.staleSkip`):
+the heap kept (`StaleSkip.heap_eq`), the `n` references it produces the
+call's and the threads' alike, at a target the call reached, and the
+skips it records bounded (`EnvStepP.ledgerWF` of its legacy image,
+`StaleSkip.envStale`). -/
+theorem DisciplineS.ownStaleSkip {P : Nat → Prop} {W : List Nat} (hd : DisciplineS Q P hf W s)
+    (h : StaleSkip A a n s.g s'.g) (ha : CallAccessible hf s a)
+    (hm : s'.mine = fun q => s.mine q + if q = a then n else 0)
+    (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok) : DisciplineS Q P hf W s' := by
+  obtain ⟨hH, hheld, hD, hmarks, hdels, hraw, hresv, -, hpend⟩ := h.facts
+  have hw := h.writers
+  exact
+  { inv := h.envStale.inv
+    markHeld_le := fun q => by
+      rw [hm, h.markHeld, hheld]; have := hd.markHeld_le q; simp only; omega
+    committed := fun q => by
+      rw [hm, h.markHeld, h.pendHeld, h.count_L (x := .incPending q) (by simp), hheld]
+      have := hd.committed q
+      simp only; omega
+    present := fun b hQ => by rw [hH]; exact hd.present b hQ
+    notDeleting := fun b hQ => by rw [hD]; exact hd.notDeleting b hQ
+    retained := fun b o hQ ho hn => by
+      rw [hH] at ho; exact h.stableReach_fwd (hd.retained b o hQ ho hn)
+    owned := fun b o hQ ho hu => by
+      rw [hH] at ho
+      have := hd.owned b o hQ ho hu
+      exact ⟨fun hx => this.1 (h.accessibleS_back hm hx), fun hx => this.2 (h.delAccess_back hx)⟩
+    staleSource := fun y x hc => by
+      rw [h.stale] at hc
+      rcases hd.staleSource y x hc with hy | hy
+      · exact .inl (by rw [hD]; exact hy)
+      · exact .inr fun hv => hy (h.visible_back ha hm hv)
+    deletions := GState.DelShape.keep hd.deletions hd.inv h.envStale.inv hD hdels
+      (fun b _ o o' ho ho' => by rw [hH, ho] at ho'; cases ho'; rfl)
+      (fun b _ x => h.stale b x)
+    tokens := by rw [hmt, hht, hraw, hresv]; exact hd.tokens
+    reserved := fun x hx => by
+      obtain ⟨h1, h2, h3⟩ := hd.reserved x ((h.reserved_iff x).mp hx)
+      exact ⟨fun hc hv => h1 (fun hc' => hc ((h.callReserved_iff x).mpr hc'))
+          (h.visible_back ha hm hv),
+        fun hc => h2 fun hc' => hc ((h.callReserved_iff x).mpr hc'), by rw [hD]; exact h3⟩
+    marked := by rw [hmarks]; exact hd.marked
+    reservedLive := fun x hx => by rw [hH]; exact hd.reservedLive x ((h.reserved_iff x).mp hx)
+    disjoint := by rw [hmarks]; exact hd.disjoint
+    reservedPrivate := fun x hx => by
+      have := hd.reservedPrivate x ((h.reserved_iff x).mp hx)
+      exact ⟨fun ho => this.1 (h.otherAccessible_back hm ho), fun ho => this.2 (h.delAccess_back ho)⟩
+    markedShared := fun x hx => by rw [hH]; exact hd.markedShared x ((h.marked_iff x).mp hx)
+    pendingEdge := h.pendingEdges ha hm hd.pendingEdge
+    markedHidden := fun x hx => by
+      obtain ⟨h1, h2, h3, h4⟩ := hd.markedHidden x ((h.marked_iff x).mp hx)
+      exact ⟨fun hc hv => h1 (fun hc' => hc ((h.callReserved_iff x).mpr hc'))
+          (h.callAccessible_back ha hm hv),
+        fun hc => h2 fun hc' => hc ((h.callReserved_iff x).mpr hc'), by rw [hD]; exact h3,
+        fun ho => h4 (h.otherAccessible_back hm ho)⟩
+    callParked := fun q => by
+      have := hd.callParked q
+      unfold GState.callParked at this ⊢; rw [hmarks, hm]; simp only; omega
+    callMark := fun r hr hb => by
+      rw [hmarks] at hr
+      obtain ⟨h1, h2⟩ := hd.callMark r hr hb
+      exact ⟨h1, fun x hx => OwnedReach.frame (fun y o hy => ⟨o, by rw [hH]; exact hy, rfl⟩)
+        (fun y z => h.stale y z) (fun _ hq => hq) (h2 x hx)⟩
+    callOne := by rw [hmarks]; exact hd.callOne
+    pendWF := h.pendingWF hd.pendWF
+    pendPublic := fun x hx => by
+      have := hd.pendPublic x (h.pendReach_back hx)
+      exact ⟨fun hmk => this.1 ((h.marked_iff x).mp hmk), fun hr => this.2 ((h.reserved_iff x).mp hr)⟩
+    ledgerWF := EnvStepP.ledgerWF (Ψ := []) (Q := fun _ => False) (P := fun _ => False) (hf := hf)
+      (.stale h.envStale) hd.inv hd.deletions hd.ledgerWF hd.pendWF
+    winNotQ := fun x v b l hmem hQ => hd.winNotQ x v b l (by rw [← hpend]; exact hmem) hQ
+    sharedClosed := h.sharedClosed hd.sharedClosed
+    threadLocal := fun x o hpre ho hu => by
+      rw [hH] at ho
+      have hpre' : CallAccessible hf s x ∨
+          ∃ v ∈ s.g.writers, v.dst ∈ W ∧ s.g.OpReach (.writer v) x := by
+        rcases hpre with hc | ⟨v, hv, hvW, hr⟩
+        · exact .inl (h.callAccessible_back ha hm hc)
+        · exact .inr ⟨v, by rw [← hw]; exact hv, hvW, h.opReach_back hr⟩
+      have := hd.threadLocal x o hpre' ho hu
+      exact ⟨fun hx => this.1 (h.accessibleS_back hm hx), fun hx => this.2 (h.delAccess_back hx)⟩
+    writerStale := fun v hv hvW y hy x hc => by
+      have := hd.writerStale v (by rw [← hw]; exact hv) hvW y (h.opReach_back hy) x
+        (by rw [← h.stale]; exact hc)
+      rw [hD]; exact this }
+
+end OwnStale
+
+/-! #### A writer's whole settlement without a record (`OwnStepS.writerSettle`) -/
+
+/-- `lean_inc_ref_n` keeps a count that is neither single-threaded nor
+shared and unfrozen. -/
+theorem incRefN_fixed {rc : Int} (n : Nat) (h0 : ¬ 0 < rc) (hu : ¬ (Layout.rcSticky < rc ∧ rc < 0)) :
+    incRefN rc n = rc := by
+  have hu' : ¬ isUnstuckMt rc = true := by
+    unfold isUnstuckMt; intro h; simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    exact hu ⟨h.2, h.1⟩
+  unfold incRefN incRefHugeN
+  split
+  · simp [incRefHugeMt_of_not hu']
+  · simp
+
+section WriterSettleBase
+
+variable {w : EdgeWriter} {a k : Nat} {g g' : GState}
+
+/-- **A writer's whole settlement, as a frame**: no object but the target
+changes, its count kept or (single-threaded) raised to a count still not
+shared; the threads' references, the deletions, markings and tokens kept;
+the ledger less `k` of the writer's `edgeInc` entries, with the skips the
+increment recorded; the writer's `out` dropped by `k`. -/
+theorem WriterSettle.facts (h : WriterSettle A w a k g g') :
+    (∀ x, x ≠ a → g'.V.heap x = g.V.heap x) ∧
+    (∃ o r, g.V.heap a = some o ∧ g'.V.heap a = some ({ o.1 with rc := r }, o.2) ∧
+      (r = o.1.rc ∨ (0 < o.1.rc ∧ (0 < r ∨ r ≤ Layout.rcStuckSt)))) ∧
+    g'.held = g.held ∧ g'.D = g.D ∧ g'.marks = g.marks ∧ g'.dels = g.dels ∧ g'.raw = g.raw ∧
+    g'.resv = g.resv ∧
+    (∃ j, g'.L = eraseN (.edgeInc w.dst a) k g.L ++ List.replicate j (.skippedInc a)) ∧
+    g'.pend = mapWriter w { w with out := w.out.drop k } g.pend := by
+  obtain ⟨⟨-, hsel, -⟩, s₁, -, hinc, hV, -, hheld, hL, hD, hdels, hraw, hresv, hmarks, hpend⟩ := h
+  change g'.L = eraseN (.edgeInc w.dst a) k s₁.L at hL
+  rcases hinc with ⟨hp, hnsl⟩ | hss
+  · obtain ⟨o, -, ho, hR, -, -, -, hi, hL₁⟩ := prim_incRefN rfl rfl hsel.1 hp.1
+    obtain ⟨-, -, hD₁, -, hdels₁, hraw₁, hresv₁, hmarks₁, hpend₁⟩ := hp
+    obtain ⟨o₂, hb, hV₁, -⟩ := hi
+    rw [ho] at hb; cases hb
+    refine ⟨fun x hx => by rw [hV, hV₁]; simp [LeanHeap.setRc, hx],
+      ⟨o, incRefN o.1.rc k, ho, by rw [hV, hV₁]; simp [LeanHeap.setRc, ho], ?_⟩, hheld,
+      by rw [hD, hD₁], by rw [hmarks, hmarks₁], by rw [hdels, hdels₁], by rw [hraw, hraw₁],
+      by rw [hresv, hresv₁], ⟨_, by rw [hL, hL₁, eraseN_append (edgeInc_not_mem_replicate _ _ _ _)]⟩,
+      by rw [hpend, hpend₁]⟩
+    by_cases h0 : 0 < o.1.rc
+    · have hu : isUnshared o.1.rc = true := by simp [isUnshared, h0]
+      have := isUnshared_incRefN k hR hu
+      simp [isUnshared] at this
+      exact .inr ⟨h0, this⟩
+    · exact .inl (incRefN_fixed k h0 fun hh => hnsl ⟨o, ho, hh⟩)
+  · obtain ⟨o, ho, -⟩ := hss.band
+    obtain ⟨hH, -, hD₁, hmarks₁, hdels₁, hraw₁, hresv₁, hL₁, hpend₁⟩ := hss.facts
+    refine ⟨fun x _ => by rw [hV, hH], ⟨o, o.1.rc, ho, by rw [hV, hH, ho, Obj.with_rc_self], .inl rfl⟩,
+      hheld, by rw [hD, hD₁], by rw [hmarks, hmarks₁], by rw [hdels, hdels₁], by rw [hraw, hraw₁],
+      by rw [hresv, hresv₁], ⟨_, by rw [hL, hL₁, eraseN_append (edgeInc_not_mem_replicate _ _ _ _)]⟩,
+      by rw [hpend, hpend₁]⟩
+
+theorem WriterSettle.none_iff (h : WriterSettle A w a k g g') (y : Nat) :
+    g'.V.heap y = none ↔ g.V.heap y = none := by
+  obtain ⟨hoth, ⟨o, r, ho, ho', -⟩, -⟩ := h.facts
+  by_cases e : y = a
+  · subst e; rw [ho, ho']; simp
+  · rw [hoth y e]
+
+/-- An object after the settlement, as before it: its body kept, persistent
+and shared as it was, its count kept unless single-threaded. -/
+theorem WriterSettle.heap_back (h : WriterSettle A w a k g g') {y : Nat} {o' : Obj}
+    (hy : g'.V.heap y = some o') :
+    ∃ o, g.V.heap y = some o ∧ o'.2 = o.2 ∧ (o'.1.rc = 0 ↔ o.1.rc = 0) ∧
+      isUnshared o'.1.rc = isUnshared o.1.rc ∧ (0 < o.1.rc ∨ o'.1.rc = o.1.rc) := by
+  have hS : Layout.rcStuckSt = -2147483648 + 65536 := by decide
+  obtain ⟨hoth, ⟨o, r, ho, ho', hr⟩, -⟩ := h.facts
+  by_cases e : y = a
+  · subst e
+    rw [ho'] at hy; cases hy
+    refine ⟨o, ho, rfl, ?_, ?_, ?_⟩
+    · simp only; omega
+    · rcases hr with rfl | ⟨h0, h1⟩
+      · rfl
+      · simp only [isUnshared]; simp only [h0, decide_true, Bool.true_or]
+        rcases h1 with h1 | h1 <;> simp [h1]
+    · rcases hr with rfl | ⟨h0, -⟩
+      · exact .inr rfl
+      · exact .inl h0
+  · rw [hoth y e] at hy
+    exact ⟨o', hy, rfl, Iff.rfl, rfl, .inr rfl⟩
+
+theorem WriterSettle.heap_fwd (h : WriterSettle A w a k g g') {y : Nat} {o : Obj}
+    (hy : g.V.heap y = some o) :
+    ∃ o', g'.V.heap y = some o' ∧ o'.2 = o.2 ∧ (o'.1.rc = 0 ↔ o.1.rc = 0) ∧
+      isUnshared o'.1.rc = isUnshared o.1.rc ∧ (0 < o.1.rc ∨ o'.1.rc = o.1.rc) := by
+  cases e : g'.V.heap y with
+  | none => rw [(h.none_iff y).mp e] at hy; cases hy
+  | some o' =>
+    obtain ⟨o₀, h₀, h'⟩ := h.heap_back e
+    rw [hy] at h₀; cases h₀
+    exact ⟨o', rfl, h'⟩
+
+theorem WriterSettle.count_L (h : WriterSettle A w a k g g') {x : InFlight}
+    (hx : x ≠ .edgeInc w.dst a) (hx' : x ≠ .skippedInc a) : g'.L.count x = g.L.count x := by
+  obtain ⟨-, -, -, -, -, -, -, -, ⟨j, hL⟩, -⟩ := h.facts
+  rw [hL, List.count_append, count_eraseN,
+    List.count_eq_zero.mpr fun hm => hx' (List.eq_of_mem_replicate hm)]
+  simp [Ne.symm hx]
+
+theorem WriterSettle.mem_L (h : WriterSettle A w a k g g') {x : InFlight} (hx : x ∈ g'.L) :
+    x ∈ g.L ∨ x = .skippedInc a := by
+  obtain ⟨-, -, -, -, -, -, -, -, ⟨j, hL⟩, -⟩ := h.facts
+  rw [hL, List.mem_append] at hx
+  rcases hx with hx | hx
+  · left
+    have hp := List.count_pos_iff.mpr hx
+    rw [count_eraseN] at hp
+    exact List.count_pos_iff.mp (by omega)
+  · exact .inr (List.eq_of_mem_replicate hx)
+
+theorem WriterSettle.edgeInc_le (h : WriterSettle A w a k g g') (y x : Nat) :
+    g'.L.count (.edgeInc y x) ≤ g.L.count (.edgeInc y x) := by
+  obtain ⟨-, -, -, -, -, -, -, -, ⟨j, hL⟩, -⟩ := h.facts
+  rw [hL, List.count_append, count_eraseN,
+    List.count_eq_zero.mpr fun hm => edgeInc_ne_skippedInc _ _ _ (List.eq_of_mem_replicate hm)]
+  omega
+
+/-- What the operations in flight sum to, at a measure the writer's
+shortened record keeps, is kept. -/
+theorem WriterSettle.sum_pend (h : WriterSettle A w a k g g') (F : PendingOp → Nat)
+    (hF : F (.writer { w with out := w.out.drop k }) = F (.writer w)) :
+    (g'.pend.map F).sum = (g.pend.map F).sum := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, hpend⟩ := h.facts
+  rw [hpend, List.map_map]
+  have e : (F ∘ fun op => if op = .writer w then .writer { w with out := w.out.drop k } else op) = F := by
+    funext op
+    by_cases e : op = .writer w
+    · subst e; simp [hF]
+    · simp [e]
+  rw [e]
+
+/-- The writers after: the settling writer's `out` dropped by `k`. -/
+theorem WriterSettle.writers (h : WriterSettle A w a k g g') :
+    g'.writers = g.writers.map fun v => if v = w then { w with out := w.out.drop k } else v := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, hpend⟩ := h.facts
+  unfold GState.writers
+  rw [hpend, PendingOp.writers_map]
+
+theorem WriterSettle.mem_pend_back (h : WriterSettle A w a k g g') {op' : PendingOp}
+    (hop : op' ∈ g'.pend) :
+    ∃ op ∈ g.pend, (op' = op ∨ op = .writer w ∧ op' = .writer { w with out := w.out.drop k }) := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, hpend⟩ := h.facts
+  rw [hpend] at hop
+  obtain ⟨op, hop, e⟩ := List.mem_map.mp hop
+  refine ⟨op, hop, ?_⟩
+  by_cases e₀ : op = .writer w
+  · simp only [e₀, ↓reduceIte] at e; exact .inr ⟨e₀, e.symm⟩
+  · simp only [e₀, ↓reduceIte] at e; exact .inl e.symm
+
+theorem WriterSettle.mem_pend_back' (h : WriterSettle A w a k g g') {op' : PendingOp}
+    (hop : op' ∈ g'.pend) :
+    ∃ op ∈ g.pend, (op' = op ∨ op = .writer w ∧ op' = .writer { w with out := w.out.drop k }) :=
+  h.mem_pend_back hop
+
+theorem WriterSettle.getWin (h : WriterSettle A w a k g g') (y : Nat) :
+    g'.getWin y = g.getWin y := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, hpend⟩ := h.facts
+  refine GState.getWin_map (g := g) hpend fun op => ?_
+  by_cases e : op = .writer w
+  · subst e; simp [PendingOp.getWord?]
+  · simp [e]
+
+theorem WriterSettle.winCount (h : WriterSettle A w a k g g') (x : Nat) :
+    g'.winCount x = g.winCount x := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, hpend⟩ := h.facts
+  unfold GState.winCount
+  rw [hpend, List.countP_map]
+  have e : ((fun op : PendingOp => (op.getWord? x).isSome) ∘
+      fun op => if op = .writer w then .writer { w with out := w.out.drop k } else op) =
+      fun op => (op.getWord? x).isSome := by
+    funext op; by_cases e : op = .writer w
+    · subst e; simp [PendingOp.getWord?]
+    · simp [e]
+  rw [e]
+
+theorem WriterSettle.winCount_le (h : WriterSettle A w a k g g') (x : Nat) :
+    g'.winCount x ≤ g.winCount x := Nat.le_of_eq (h.winCount x)
+
+/-- Its legacy image: another thread's `resolve` (`WriterSettle.resolve`). -/
+theorem WriterSettle.envStepP {Ψ : RetPolicy} {Q P : Nat → Prop} {hf : Nat → Nat}
+    (h : WriterSettle A w a k g g') : EnvStepP A Ψ Q P hf (fun _ => 0) (fun _ => 0) g g' :=
+  .pending h.resolve fun x v b l hne => absurd
+    (by rw [h.facts.2.2.2.2.2.2.2.2.2, count_mapWriter_refGet]) hne
+
+theorem WriterSettle.inv (h : WriterSettle A w a k g g') (hinv : g.Inv) (hsh : g.DelShape) : g'.Inv :=
+  (h.envStepP (Ψ := []) (Q := fun _ => False) (P := fun _ => False) (hf := fun _ => 0)).inv hinv hsh
+
+theorem WriterSettle.pendingWF (h : WriterSettle A w a k g g') (hw : g.PendingWF) : g'.PendingWF :=
+  PendStep.pendWF h.resolve hw fun x v l he _ => by
+    have e := congrArg List.length he
+    rw [h.facts.2.2.2.2.2.2.2.2.2] at e
+    simp at e
+
+theorem WriterSettle.releasers (h : WriterSettle A w a k g g') : g'.releasers = g.releasers := by
+  obtain ⟨-, -, -, -, hmarks, hdels, -, -, -, hpend⟩ := h.facts
+  unfold GState.releasers
+  rw [hpend, hmarks, hdels, List.filterMap_map]
+  have e : (PendingOp.releaser? ∘
+      fun op => if op = .writer w then .writer { w with out := w.out.drop k } else op) =
+      PendingOp.releaser? := by
+    funext op; by_cases e : op = .writer w
+    · subst e; simp [PendingOp.releaser?]
+    · simp [e]
+  rw [e]
+
+theorem WriterSettle.pendRel (h : WriterSettle A w a k g g') (b : Nat) : g'.pendRel b = g.pendRel b := by
+  obtain ⟨-, -, -, -, hmarks, hdels, -⟩ := h.facts
+  unfold GState.pendRel
+  rw [h.sum_pend (fun op => op.releases b) rfl, hmarks, hdels]
+
+end WriterSettleBase
+
+section WriterSettleFrame
+
+variable {t : Nat} {w : EdgeWriter} {a k : Nat} {g g' : GState}
+
+theorem WriterSettle.pendHeld (h : WriterSettle A w a k g g') (q : Nat) : g'.pendHeld q = g.pendHeld q :=
+  h.sum_pend (fun op => op.parked q) rfl
+
+theorem WriterSettle.pendAcq (h : WriterSettle A w a k g g') (q : Nat) : g'.pendAcq q = g.pendAcq q :=
+  h.sum_pend (fun op => op.acquires q) rfl
+
+theorem WriterSettle.markHeld (h : WriterSettle A w a k g g') (q : Nat) : g'.markHeld q = g.markHeld q := by
+  obtain ⟨-, -, -, -, hmarks, -⟩ := h.facts
+  unfold GState.markHeld; rw [hmarks]
+
+theorem WriterSettle.parkedHeld (h : WriterSettle A w a k g g') (q : Nat) :
+    g'.parkedHeld q = g.parkedHeld q := by
+  unfold GState.parkedHeld; rw [h.markHeld, h.pendHeld]
+
+theorem WriterSettle.marked_iff (h : WriterSettle A w a k g g') (x : Nat) : g'.Marked x ↔ g.Marked x := by
+  obtain ⟨-, -, -, -, hmarks, -⟩ := h.facts
+  unfold GState.Marked; rw [hmarks]
+
+theorem WriterSettle.reserved_iff (h : WriterSettle A w a k g g') (x : Nat) :
+    g'.Reserved x ↔ g.Reserved x := by
+  obtain ⟨-, -, -, -, hmarks, -⟩ := h.facts
+  unfold GState.Reserved; rw [hmarks]
+
+theorem WriterSettle.mem_writers (h : WriterSettle A w a k g g') {v : EdgeWriter} (hv : v ∈ g'.writers) :
+    (v ∈ g.writers ∧ v ≠ w) ∨ (v = { w with out := w.out.drop k } ∧ w ∈ g.writers) := by
+  rw [h.writers] at hv
+  obtain ⟨v₀, hv₀, e⟩ := List.mem_map.mp hv
+  by_cases e₀ : v₀ = w
+  · subst e₀; simp only [↓reduceIte] at e; exact .inr ⟨e.symm, hv₀⟩
+  · simp only [e₀, ↓reduceIte] at e; subst e
+    exact .inl ⟨hv₀, e₀⟩
+
+/-- The references the call's writers park are kept. -/
+theorem WriterSettle.callPark (h : WriterSettle A w a k g g') (cw : Nat → Prop) [DecidablePred cw]
+    (q : Nat) : g'.callPark cw q = g.callPark cw q := by
+  unfold GState.callPark
+  rw [h.writers, List.filter_map, List.map_map]
+  have hp : ((fun v : EdgeWriter => decide (cw v.dst)) ∘
+      fun v => if v = w then { w with out := w.out.drop k } else v) = fun v => decide (cw v.dst) := by
+    funext v; by_cases e : v = w
+    · subst e; simp
+    · simp [e]
+  have hF : ((fun v : EdgeWriter => v.parked q) ∘
+      fun v => if v = w then { w with out := w.out.drop k } else v) = fun v => v.parked q := by
+    funext v; by_cases e : v = w
+    · subst e; simp [EdgeWriter.parked]
+    · simp [e]
+  rw [hp, hF]
+
+theorem WriterSettle.stale (h : WriterSettle A w a k g g') (y x : Nat) :
+    g'.L.count (.stale y x) = g.L.count (.stale y x) := h.count_L (by simp) (by simp)
+
+end WriterSettleFrame
+
+section WriterSettleReach
+
+variable {t : Nat} {w : EdgeWriter} {a k : Nat} {hf : Nat → Nat} {s s' : RunState}
+
+theorem WriterSettle.hb_back (h : WriterSettle A w a k s.g s'.g) :
+    ∀ y o', s'.g.V.heap y = some o' → ∃ o, s.g.V.heap y = some o ∧ o.2 = o'.2 :=
+  fun _ _ hy => let ⟨o, ho, e, _⟩ := h.heap_back hy; ⟨o, ho, e.symm⟩
+
+theorem WriterSettle.hb_fwd (h : WriterSettle A w a k s.g s'.g) :
+    ∀ y o, s.g.V.heap y = some o → ∃ o', s'.g.V.heap y = some o' ∧ o'.2 = o.2 :=
+  fun _ _ hy => let ⟨o', ho', e, _⟩ := h.heap_fwd hy; ⟨o', ho', e⟩
+
+theorem WriterSettle.persistent_back (h : WriterSettle A w a k s.g s'.g) {r : Nat}
+    (hr : ∃ o, s'.g.V.heap r = some o ∧ o.1.rc = 0) : ∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0 :=
+  let ⟨_, ho', h0⟩ := hr
+  let ⟨o, ho, _, e, _⟩ := h.heap_back ho'
+  ⟨o, ho, e.mp h0⟩
+
+theorem WriterSettle.visible_back (h : WriterSettle A w a k s.g s'.g) (hm : s'.mine = s.mine) {x : Nat}
+    (hx : Visible hf s' x) : Visible hf s x := by
+  obtain ⟨-, -, -, hD, -⟩ := h.facts
+  refine OwnedReach.frame h.hb_back (fun y z => (h.stale y z).symm) (fun r hr => ?_) hx
+  rcases hr with hr | ⟨⟨o', ho', hu, hz⟩, hrD⟩
+  · exact .inl (by rw [hm] at hr; exact hr)
+  · obtain ⟨o, ho, -, h0, hu', -⟩ := h.heap_back ho'
+    refine .inr ⟨⟨o, ho, by rw [← hu']; exact hu, ?_⟩, by rw [hD] at hrD; exact hrD⟩
+    rcases hz with hz | hz
+    · exact .inl (h0.mp hz)
+    · exact .inr fun hmk => hz ((h.marked_iff r).mpr hmk)
+
+theorem WriterSettle.callAccessible_back (h : WriterSettle A w a k s.g s'.g) (hm : s'.mine = s.mine)
+    {x : Nat} (hx : CallAccessible hf s' x) : CallAccessible hf s x := by
+  obtain ⟨-, -, -, hD, -⟩ := h.facts
+  refine OwnedReach.frame h.hb_back (fun y z => (h.stale y z).symm) (fun r hr => ?_) hx
+  rcases hr with hr | ⟨hp, hrD⟩
+  · exact .inl (by rw [hm] at hr; exact hr)
+  · exact .inr ⟨h.persistent_back hp, by rw [hD] at hrD; exact hrD⟩
+
+theorem WriterSettle.otherAccessible_back (h : WriterSettle A w a k s.g s'.g) (hm : s'.mine = s.mine)
+    {x : Nat} (hx : OtherAccessible hf s' x) : OtherAccessible hf s x := by
+  obtain ⟨-, -, hheld, hD, -⟩ := h.facts
+  refine OwnedReach.frame h.hb_back (fun y z => (h.stale y z).symm) (fun r hr => ?_) hx
+  rcases hr with hr | ⟨hp, hrD⟩
+  · refine .inl ?_
+    rw [hm, h.parkedHeld, h.count_L (by simp) (by simp), hheld] at hr; exact hr
+  · exact .inr ⟨h.persistent_back hp, by rw [hD] at hrD; exact hrD⟩
+
+theorem WriterSettle.accessibleS_back (h : WriterSettle A w a k s.g s'.g) (hm : s'.mine = s.mine)
+    {W : List Nat} {x : Nat} (hx : AccessibleS hf W s' x) : AccessibleS hf W s x := by
+  obtain ⟨-, -, hheld, hD, -⟩ := h.facts
+  refine OwnedReach.frame h.hb_back (fun y z => (h.stale y z).symm) (fun r hr => ?_) hx
+  rcases hr with hr | ⟨hp, hrD⟩
+  · refine .inl ?_
+    rw [hm, h.callPark, hheld] at hr; exact hr
+  · exact .inr ⟨h.persistent_back hp, by rw [hD] at hrD; exact hrD⟩
+
+theorem WriterSettle.delAccess_back (h : WriterSettle A w a k s.g s'.g) {x : Nat}
+    (hx : DelAccess s' x) : DelAccess s x := by
+  obtain ⟨-, -, -, hD, -⟩ := h.facts
+  exact OwnedReach.frame h.hb_back (fun y z => (h.stale y z).symm)
+    (fun r hr => by rw [hD] at hr; exact hr) hx
+
+theorem WriterSettle.pendReach_back (h : WriterSettle A w a k s.g s'.g) {x : Nat}
+    (hx : s'.g.PendReach x) : s.g.PendReach x := by
+  refine OwnedReach.frame h.hb_back (fun y z => (h.stale y z).symm) (fun r hr => ?_) hx
+  rcases hr with hr | hr | ⟨op', hop', hr⟩
+  · exact .inl (by rw [h.pendHeld] at hr; exact hr)
+  · exact .inr (.inl (by rw [h.pendAcq] at hr; exact hr))
+  · obtain ⟨op, hop, e | ⟨rfl, rfl⟩⟩ := h.mem_pend_back hop'
+    · subst e; exact .inr (.inr ⟨op', hop, hr⟩)
+    · exact .inr (.inr ⟨_, hop, hr⟩)
+
+theorem WriterSettle.opReach_back (h : WriterSettle A w a k s.g s'.g) {op op' : PendingOp}
+    (hr : ∀ r, op'.Root r → op.Root r) {x : Nat} (hx : s'.g.OpReach op' x) : s.g.OpReach op x :=
+  OwnedReach.frame h.hb_back (fun y z => (h.stale y z).symm) hr hx
+
+theorem WriterSettle.stableReach_fwd (h : WriterSettle A w a k s.g s'.g) {x : Nat}
+    (hx : StableReach hf s.g x) : StableReach hf s'.g x := by
+  refine OwnedReach.frame (fun y o hy => ?_) (fun y z => h.stale y z) (fun r hr => hr) hx
+  unfold LeanHeap.stable GState.logHeap at hy ⊢
+  rw [h.getWin y]
+  cases hw : s.g.getWin y with
+  | none =>
+    simp only [hw] at hy ⊢
+    cases e : s.g.V.heap y with
+    | none => rw [e] at hy; cases hy
+    | some o₀ =>
+      rw [e] at hy; cases hy
+      obtain ⟨o', ho', hb, -⟩ := h.heap_fwd e
+      rw [ho']; exact ⟨_, rfl, by simp [hb]⟩
+  | some v =>
+    simp only [hw] at hy ⊢
+    cases e : s.g.V.heap y with
+    | none => rw [e] at hy; cases hy
+    | some o₀ =>
+      rw [e] at hy; cases hy
+      obtain ⟨o', ho', hb, -⟩ := h.heap_fwd e
+      rw [ho']; exact ⟨_, rfl, by simp [hb]⟩
+
+end WriterSettleReach
+
+section WriterSettleInv
+
+variable {t : Nat} {w : EdgeWriter} {a k : Nat} {g g' : GState}
+
+theorem WriterSettle.callReserved_iff (h : WriterSettle A w a k g g') (x : Nat) :
+    g'.CallReserved x ↔ g.CallReserved x := by
+  obtain ⟨-, -, -, -, hmarks, -⟩ := h.facts
+  exact GState.callReserved_congr (by rw [hmarks]) x
+
+/-- An object off the landing's target is unchanged. -/
+theorem WriterSettle.heap_eq_of_ne (h : WriterSettle A w a k g g') {y : Nat} (hy : y ≠ a) :
+    g'.V.heap y = g.V.heap y := (h.facts).1 y hy
+
+theorem WriterSettle.slotWord (h : WriterSettle A w a k g g') (r i : Nat) :
+    g'.slotWord r i = g.slotWord r i := by
+  unfold GState.slotWord
+  cases e : g.V.heap r with
+  | none => rw [(h.none_iff r).mpr e]
+  | some o =>
+    obtain ⟨o', ho', hb, -⟩ := h.heap_fwd e
+    rw [ho', Option.map_some, Option.map_some, hb]
+
+theorem WriterSettle.ownsEdge (h : WriterSettle A w a k g g') {y x : Nat} (he : g.OwnsEdge y x) :
+    g'.OwnsEdge y x := by
+  obtain ⟨o, ho, hlt⟩ := he
+  obtain ⟨o', ho', hb, -⟩ := h.heap_fwd ho
+  exact ⟨o', ho', by rw [h.stale, hb]; have := h.edgeInc_le y x; omega⟩
+
+theorem WriterSettle.persistent_fwd (h : WriterSettle A w a k g g') :
+    ∀ r o, g.V.heap r = some o → o.1.rc = 0 → ∃ o', g'.V.heap r = some o' ∧ o'.1.rc = 0 :=
+  fun _ _ ho h0 => let ⟨o', ho', _, e, _⟩ := h.heap_fwd ho; ⟨o', ho', e.mpr h0⟩
+
+theorem WriterSettle.notD (h : WriterSettle A w a k g g') : ∀ y, y ∉ g.D → y ∉ g'.D := by
+  obtain ⟨-, -, -, hD, -⟩ := h.facts
+  exact fun y hy => by rw [hD]; exact hy
+
+theorem WriterSettle.noClosureLender (h : WriterSettle A w a k g g') {y : Nat}
+    (hy : g.NoClosureLender y) : g'.NoClosureLender y := fun o' size v cl ho' hb => by
+  obtain ⟨o, ho, e, -⟩ := h.heap_back ho'
+  exact hy o size v cl ho (by rw [← e]; exact hb)
+
+theorem WriterSettle.noRefLender (h : WriterSettle A w a k g g') {y : Nat}
+    (hy : g.NoRefLender y) : g'.NoRefLender y := fun o' size v ho' hb => by
+  obtain ⟨o, ho, e, -⟩ := h.heap_back ho'
+  exact hy o size v ho (by rw [← e]; exact hb)
+
+/-- The lenders' and operations' well-formedness, kept. -/
+theorem WriterSettle.opOK (h : WriterSettle A w a k g g') {op : PendingOp} (hok : op.OK g) : op.OK g' := by
+  cases op with
+  | acquire t' n l =>
+    obtain ⟨hnb, hok, hncl, hnr⟩ := hok
+    exact ⟨hnb, hok.mono h.notD (fun _ _ => h.ownsEdge) h.persistent_fwd,
+      fun y hy => h.noClosureLender (hncl y hy), fun y hy => h.noRefLender (hnr y hy)⟩
+  | writer v =>
+    intro y hy
+    obtain ⟨hyD, hd, cap, ys, hys⟩ := hok y hy
+    obtain ⟨o', ho', hb, -⟩ := h.heap_fwd hys
+    exact ⟨h.notD y hyD, o'.1, cap, ys, by rw [ho']; exact congrArg some (Prod.ext rfl hb)⟩
+  | refGet x v b l =>
+    obtain ⟨hw0, hxD, ⟨hd, size, hx, hxs⟩, hc, hws, hok, hncl, hxn, hph, hnr⟩ := hok
+    obtain ⟨o', ho', hb, -, hu, -⟩ := h.heap_fwd hx
+    refine ⟨hw0, h.notD x hxD, ⟨o'.1, size, by rw [ho']; exact congrArg some (Prod.ext rfl hb),
+      by rw [hu]; exact hxs⟩, Nat.le_trans (h.winCount_le x) hc, fun hs => ?_,
+      hok.mono h.notD (fun _ _ => h.ownsEdge) h.persistent_fwd,
+      fun y hy => h.noClosureLender (hncl y hy), hxn, hph, fun y hy => h.noRefLender (hnr y hy)⟩
+    obtain ⟨ow, how, hwu⟩ := hws hs
+    obtain ⟨ow', how', -, -, hu', -⟩ := h.heap_fwd how
+    exact ⟨ow', how', by rw [hu']; exact hwu⟩
+  | release t' b => exact hok
+  | staleCheck t' b => exact hok
+
+theorem WriterSettle.sharedClosed (h : WriterSettle A w a k g g') (hs : g.SharedClosed) :
+    g'.SharedClosed := by
+  obtain ⟨-, -, -, hD, -⟩ := h.facts
+  intro y oy' x hy hu hyD hym hlt
+  obtain ⟨oy, hy₀, hb, -, hu', -⟩ := h.heap_back hy
+  obtain ⟨ox, hx, hxu⟩ := hs y oy x hy₀ (by rw [← hu']; exact hu) (by rw [hD] at hyD; exact hyD)
+    (fun hm => hym ((h.marked_iff y).mpr hm)) (by rw [← h.stale, ← hb]; exact hlt)
+  obtain ⟨ox', hx', -, -, hxu', -⟩ := h.heap_fwd hx
+  exact ⟨ox', hx', by rw [hxu']; exact hxu⟩
+
+end WriterSettleInv
+
+section WriterSettleEdges
+
+variable {t : Nat} {w : EdgeWriter} {a k : Nat} {g g' : GState}
+
+theorem WriterSettle.mem_writer (h : WriterSettle A w a k g g') : w ∈ g.writers :=
+  List.mem_filterMap.mpr ⟨.writer w, h.1.1, rfl⟩
+
+/-- The writers' outstanding slots after the landing, as entries: those
+before less the landing writer's `k` selected ones, each `w.dst`'s to `a`. -/
+theorem WriterSettle.writerEntries (h : WriterSettle A w a k g g') (hnd : (g.writers.map (·.dst)).Nodup)
+    (x : InFlight) :
+    g'.writerEntries.count x + (if InFlight.edgeInc w.dst a = x then k else 0) =
+      g.writerEntries.count x := by
+  obtain ⟨-, hsel, hslot, -⟩ := h.1
+  have hnd' : g.writers.Nodup := List.Pairwise.of_map (·.dst) (fun _ _ hne e => hne (congrArg _ e)) hnd
+  have hw1 : g.writers.count w = 1 := hnd'.count_of_mem h.mem_writer
+  let E : EdgeWriter → List InFlight := fun v => v.out.map fun i => .edgeInc v.dst (g.slotWord v.dst i)
+  have hE : (fun v : EdgeWriter => v.out.map fun i => InFlight.edgeInc v.dst (g'.slotWord v.dst i)) = E :=
+    funext fun v => by simp only [E, h.slotWord]
+  have htake : ((w.out.take k).map fun i => InFlight.edgeInc w.dst (g.slotWord w.dst i)).count x =
+      if InFlight.edgeInc w.dst a = x then k else 0 := by
+    rw [List.map_congr_left (g := fun _ => InFlight.edgeInc w.dst a) (fun i hi => by rw [hslot i hi]),
+      List.map_const', List.count_replicate, List.length_take, Nat.min_eq_left hsel.2.1]
+    by_cases e : InFlight.edgeInc w.dst a = x <;> simp [e]
+  have hw : (E w).count x =
+      (if InFlight.edgeInc w.dst a = x then k else 0) + (E { w with out := w.out.drop k }).count x := by
+    show (w.out.map _).count x = _ + ((w.out.drop k).map _).count x
+    conv => lhs; rw [← List.take_append_drop k w.out]
+    rw [List.map_append, List.count_append, htake]
+  unfold GState.writerEntries
+  rw [hE, h.writers]
+  have := count_flatMap_mapWriter hw g.writers (by omega)
+  rw [hw1, Nat.one_mul] at this
+  exact this
+
+end WriterSettleEdges
+
+
+section WriterSettleWF
+
+variable {w : EdgeWriter} {a k : Nat} {g g' : GState}
+
+/-- No writer's destination is the settled target: the settling writer's
+slots lend it (`EdgeWriter.WF.lend`), and no owning edge reaches a writer's
+destination (`EdgeWriter.WF.not_owned`). -/
+theorem WriterSettle.dst_ne (h : WriterSettle A w a k g g') (hG : GlobalCount g.V.heap g.held g.L g.D)
+    (hw : w.WF g) {v : EdgeWriter} (hv : v.WF g) : v.dst ≠ a := by
+  intro e
+  obtain ⟨-, hsel, hslot, -⟩ := h.1
+  have hlen : 0 < (w.out.take k).length := by rw [List.length_take]; have := hsel.1; have := hsel.2.1; omega
+  obtain ⟨i, hi⟩ := List.exists_mem_of_length_pos hlen
+  obtain ⟨y, -, oy, hy, hlt⟩ := hw.lend i (List.mem_of_mem_take hi)
+  rw [hslot i hi, ← e] at hlt
+  exact hv.not_owned hG hy (by omega)
+
+/-- A writer's well-formedness carries over the settlement, its
+outstanding slots any sublist of what they were. -/
+theorem WriterSettle.writerWF (h : WriterSettle A w a k g g') {v : EdgeWriter} (hv : v.WF g)
+    (hne : v.dst ≠ a) {out' : List Nat} (hout : ∀ i ∈ out', i ∈ v.out) (hnd : out'.Nodup) :
+    ({ v with out := out' } : EdgeWriter).WF g' := by
+  obtain ⟨-, -, hheld, -⟩ := h.facts
+  refine
+    { body := ?_
+      notD := h.notD _ hv.notD
+      notReserved := fun hr => hv.notReserved ((h.reserved_iff _).mp hr)
+      noStale := fun z => by rw [h.stale]; exact hv.noStale z
+      outNodup := hnd
+      out := fun i hi => by rw [h.slotWord]; exact hv.out i (hout i hi)
+      held := by rw [hheld]; exact hv.held
+      rc := fun o' ho' => by rw [h.heap_eq_of_ne hne] at ho'; exact hv.rc o' ho'
+      noNeg := fun x hx ht => ?_
+      srcClean := fun y hop => ?_
+      fill := fun v' hop i hi => by rw [h.slotWord]; exact hv.fill v' hop i hi
+      lend := fun i hi => ?_ }
+  · obtain ⟨hd, cap, xs, hb, h1, h2, h3⟩ := hv.body
+    obtain ⟨o', ho', hb', -⟩ := h.heap_fwd hb
+    exact ⟨o'.1, cap, xs, by rw [ho']; exact congrArg some (Prod.ext rfl hb'), h1, h2, h3⟩
+  · rcases h.mem_L hx with hx | rfl
+    · exact hv.noNeg x hx ht
+    · exact absurd ht.symm (by simpa [InFlight.target] using hne)
+  · obtain ⟨hs, hz⟩ := hv.srcClean y hop
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hs
+    obtain ⟨o', ho', -⟩ := h.heap_fwd ho
+    exact ⟨by rw [ho']; rfl, fun z => by rw [h.stale]; exact hz z⟩
+  · obtain ⟨y, hy, he⟩ := hv.lend i (hout i hi)
+    exact ⟨y, hy, by rw [h.slotWord]; exact h.ownsEdge he⟩
+
+end WriterSettleWF
+
+section WriterSettleEdgesWF
+
+variable {w : EdgeWriter} {a k : Nat} {hf : Nat → Nat} {s s' : RunState}
+
+theorem WriterSettle.pendingEdges (h : WriterSettle A w a k s.g s'.g) (hm : s'.mine = s.mine)
+    (hG : GlobalCount s.g.V.heap s.g.held s.g.L s.g.D)
+    (hp : PendingEdgesWF hf s) : PendingEdgesWF hf s' where
+  ledger r b := by
+    have h1 := h.writerEntries hp.dsts (.edgeInc r b)
+    have h2 := hp.ledger r b
+    obtain ⟨-, -, -, -, -, -, -, -, ⟨j, hL⟩, -⟩ := h.facts
+    rw [hL, List.count_append, count_eraseN,
+      List.count_eq_zero.mpr fun hm => edgeInc_ne_skippedInc _ _ _ (List.eq_of_mem_replicate hm)]
+    omega
+  dsts := by
+    rw [h.writers, List.map_map]
+    have e : ((fun v : EdgeWriter => v.dst) ∘ fun v => if v = w then { w with out := w.out.drop k } else v) =
+        fun v : EdgeWriter => v.dst := funext fun v => by
+      by_cases e : v = w
+      · subst e; simp
+      · simp [e]
+    rw [e]; exact hp.dsts
+  wf v hv := by
+    have hw := hp.wf w h.mem_writer
+    rcases h.mem_writers hv with ⟨hv, -⟩ | ⟨rfl, hw'⟩
+    · exact h.writerWF (hp.wf v hv) (h.dst_ne hG hw (hp.wf v hv)) (fun i hi => hi) (hp.wf v hv).outNodup
+    · exact h.writerWF hw (h.dst_ne hG hw hw) (fun i hi => List.mem_of_mem_drop hi)
+        (hw.outNodup.sublist (List.drop_sublist _ _))
+  hidden v hv hvis := by
+    rcases h.mem_writers hv with ⟨hv, -⟩ | ⟨rfl, hw⟩
+    · exact hp.hidden v hv (h.visible_back hm hvis)
+    · exact hp.hidden w hw (h.visible_back hm hvis)
+
+end WriterSettleEdgesWF
+
+section WriterSettleDiscipline
+
+variable {t : Nat} {w : EdgeWriter} {a k : Nat} {Q P : Nat → Prop} {hf : Nat → Nat} {s s' : RunState}
+
+/-- **The call's writer's whole settlement without a record keeps the
+discipline** (`OwnStepS.writerSettle`): the call's references and tokens
+kept. The step changes only the target's count (kept, or a single-threaded
+count raised, which `stQ` keeps off `Q`), the writer's `edgeInc` entries
+(and records skips at a frozen count), and the writer's `out`: what each
+reach relation reaches after it, it reached before (`WriterSettle.*_back`),
+and a writer's destination and roots do not depend on its outstanding
+slots. The invariants of the operations and the ledger are its legacy
+image's (`WriterSettle.resolve`, `PendStep.resolve`). -/
+theorem DisciplineS.writerSettle {W : List Nat} (hd : DisciplineS Q P hf W s)
+    (h : WriterSettle A w a k s.g s'.g) (hm : s'.mine = s.mine)
+    (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok)
+    (stQ : ∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x = s.g.V.heap x) :
+    DisciplineS Q P hf W s' := by
+  obtain ⟨-, -, hheld, hD, hmarks, hdels, hraw, hresv, -, -⟩ := h.facts
+  -- a writer after the landing is one before it, the landing writer's `out`
+  -- shortened: its destination and its roots (parked, acquired, borrowed) kept
+  have hwback : ∀ v ∈ s'.g.writers, ∃ v₀ ∈ s.g.writers, v₀.dst = v.dst ∧
+      ∀ r, (PendingOp.writer v).Root r → (PendingOp.writer v₀).Root r := fun v hv => by
+    rcases h.mem_writers hv with ⟨hv, -⟩ | ⟨rfl, hw⟩
+    · exact ⟨v, hv, rfl, fun _ hq => hq⟩
+    · exact ⟨w, hw, rfl, fun _ hq => hq⟩
+  exact
+  { inv := h.inv hd.inv hd.deletions
+    markHeld_le := fun q => by rw [hm, h.markHeld, hheld]; exact hd.markHeld_le q
+    committed := fun q => by
+      rw [hm, h.markHeld, h.pendHeld, h.count_L (by simp) (by simp), hheld]; exact hd.committed q
+    present := fun b hQ => by
+      obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.present b hQ)
+      obtain ⟨o', ho', -⟩ := h.heap_fwd ho
+      rw [ho']; rfl
+    notDeleting := fun b hQ => by rw [hD]; exact hd.notDeleting b hQ
+    retained := fun b o' hQ ho' hn => by
+      obtain ⟨o, ho, -, -, -, h6⟩ := h.heap_back ho'
+      refine h.stableReach_fwd (hd.retained b o hQ ho ?_)
+      rcases h6 with hpos | e
+      · rw [stQ b o hQ ho hpos, ho] at ho'; cases ho'; exact hn
+      · rw [← e]; exact hn
+    owned := fun b o' hQ ho' hu => by
+      obtain ⟨o, ho, -, -, hu', -⟩ := h.heap_back ho'
+      have := hd.owned b o hQ ho (by rw [← hu']; exact hu)
+      exact ⟨fun hx => this.1 (h.accessibleS_back hm hx), fun hx => this.2 (h.delAccess_back hx)⟩
+    staleSource := fun y x hc => by
+      rw [h.stale] at hc
+      rcases hd.staleSource y x hc with hy | hy
+      · exact .inl (by rw [hD]; exact hy)
+      · exact .inr fun hv => hy (h.visible_back hm hv)
+    deletions := GState.DelShape.keep hd.deletions hd.inv (h.inv hd.inv hd.deletions) hD hdels
+      (fun b _ o o' ho ho' => by
+        obtain ⟨o₀, ho₀, e, -⟩ := h.heap_back ho'
+        rw [ho] at ho₀; cases ho₀; exact e)
+      (fun b _ x => h.stale b x)
+    tokens := by rw [hmt, hht, hraw, hresv]; exact hd.tokens
+    reserved := fun x hx => by
+      obtain ⟨h1, h2, h3⟩ := hd.reserved x ((h.reserved_iff x).mp hx)
+      exact ⟨fun hc hv => h1 (fun hc' => hc ((h.callReserved_iff x).mpr hc')) (h.visible_back hm hv),
+        fun hc => h2 fun hc' => hc ((h.callReserved_iff x).mpr hc'), by rw [hD]; exact h3⟩
+    marked := by rw [hmarks]; exact hd.marked
+    reservedLive := fun x hx => by
+      obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.reservedLive x ((h.reserved_iff x).mp hx))
+      obtain ⟨o', ho', -⟩ := h.heap_fwd ho
+      rw [ho']; rfl
+    disjoint := by rw [hmarks]; exact hd.disjoint
+    reservedPrivate := fun x hx => by
+      have := hd.reservedPrivate x ((h.reserved_iff x).mp hx)
+      exact ⟨fun ho => this.1 (h.otherAccessible_back hm ho), fun ho => this.2 (h.delAccess_back ho)⟩
+    markedShared := fun x hx => by
+      obtain ⟨o, ho, hu⟩ := hd.markedShared x ((h.marked_iff x).mp hx)
+      obtain ⟨o', ho', -, -, hu', -⟩ := h.heap_fwd ho
+      exact ⟨o', ho', by rw [hu']; exact hu⟩
+    pendingEdge := h.pendingEdges hm hd.inv.1 hd.pendingEdge
+    markedHidden := fun x hx => by
+      obtain ⟨h1, h2, h3, h4⟩ := hd.markedHidden x ((h.marked_iff x).mp hx)
+      exact ⟨fun hc hv => h1 (fun hc' => hc ((h.callReserved_iff x).mpr hc'))
+          (h.callAccessible_back hm hv),
+        fun hc => h2 fun hc' => hc ((h.callReserved_iff x).mpr hc'), by rw [hD]; exact h3,
+        fun ho => h4 (h.otherAccessible_back hm ho)⟩
+    callParked := fun q => by
+      unfold GState.callParked; rw [hmarks, hm]; exact hd.callParked q
+    callMark := fun r hr hb => by
+      rw [hmarks] at hr
+      obtain ⟨h1, h2⟩ := hd.callMark r hr hb
+      exact ⟨h1, fun x hx => OwnedReach.frame h.hb_fwd (fun y z => h.stale y z) (fun _ hq => hq)
+        (h2 x hx)⟩
+    callOne := by rw [hmarks]; exact hd.callOne
+    pendWF := h.pendingWF hd.pendWF
+    pendPublic := fun x hx => by
+      have := hd.pendPublic x (h.pendReach_back hx)
+      exact ⟨fun hmk => this.1 ((h.marked_iff x).mp hmk), fun hr => this.2 ((h.reserved_iff x).mp hr)⟩
+    ledgerWF := EnvStepP.ledgerWF (h.envStepP (Ψ := []) (Q := fun _ => False) (P := fun _ => False)
+      (hf := hf)) hd.inv hd.deletions hd.ledgerWF hd.pendWF
+    winNotQ := fun x v b l hmem hQ => by
+      obtain ⟨op, hop, e | ⟨-, e⟩⟩ := h.mem_pend_back hmem
+      · rw [e] at hmem; subst e; exact hd.winNotQ x v b l hop hQ
+      · cases e
+    sharedClosed := h.sharedClosed hd.sharedClosed
+    threadLocal := fun x o' hpre ho' hu => by
+      obtain ⟨o, ho, -, -, hu', -⟩ := h.heap_back ho'
+      have hpre' : CallAccessible hf s x ∨
+          ∃ v ∈ s.g.writers, v.dst ∈ W ∧ s.g.OpReach (.writer v) x := by
+        rcases hpre with hc | ⟨v, hv, hvW, hr⟩
+        · exact .inl (h.callAccessible_back hm hc)
+        · obtain ⟨v₀, hv₀, hd₀, hR⟩ := hwback v hv
+          exact .inr ⟨v₀, hv₀, by rw [hd₀]; exact hvW, h.opReach_back hR hr⟩
+      have := hd.threadLocal x o hpre' ho (by rw [← hu']; exact hu)
+      exact ⟨fun hx => this.1 (h.accessibleS_back hm hx), fun hx => this.2 (h.delAccess_back hx)⟩
+    writerStale := fun v hv hvW y hy x hc => by
+      obtain ⟨v₀, hv₀, hd₀, hR⟩ := hwback v hv
+      have := hd.writerStale v₀ hv₀ (by rw [hd₀]; exact hvW) y (h.opReach_back hR hy) x
+        (by rw [← h.stale]; exact hc)
+      rw [hD]; exact this }
+
+
+end WriterSettleDiscipline
+
+end OwnSteps
 
 end LeanObjectModel
