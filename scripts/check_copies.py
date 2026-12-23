@@ -10,7 +10,20 @@ OPSPLIT 3's relations (`PrimX`, `EnvPrimX`, `PendStepX`, `EnvStepX`,
 `OwnStepS`, `OtherStepT`) restate the legacy relations of
 LeanObjectModel/RelySteps.lean (`Prim`, `EnvPrim`, `PendStep`, `EnvStepP`,
 `OwnStepM`, `OtherStepP`) arm by arm and field by field, with a few
-intended differences (docs/TRUST.md, *Copied relations*). Lean does not
+intended differences (docs/TRUST.md, *Copied relations*). ASSUMED-BACKING's
+lift chain over a rely step (`MarkSegmentR`, `MarkFailSegmentR`, `ILiftsR`,
+`IEnvStepsR`, `ILiftTraceR`, `IRestartsR`, LeanObjectModel/RelyBacked.lean)
+restates the `…P` definitions of LeanObjectModel/CallLiftI.lean, its
+parameter `R : RelyStep` standing for `OtherStepP A Ψ Q P hf` (its binder
+removed, then `R` renamed); a definition by equations is compared as its
+equations, in order, one part, the column of each line starting with `|`
+kept (Lean attaches an alternative by its column). A declaration holding a
+string or char literal is refused (a literal's contents are not compared). A declaration ends at the next line at column 0, which
+must start a known command (`NEXT_CMD`, its keyword followed by a space, a `:` or the
+line's end, so an identifier extending a keyword is not one): a continuation there (`where`, `termination_by`,
+a constructor `|`, ...) would not be compared, and is refused. No copy may name a rename's target itself
+(`Prim` in a constructor of `PrimX`), since it would then be compared as if it
+named the rename's source. Lean does not
 see that they are copies, so a change to a legacy relation would leave its
 copy behind unnoticed. This check makes that impossible:
 
@@ -66,6 +79,11 @@ LEGACY = 'LeanObjectModel/RelySteps.lean'
 # part name (or `<header>`) to (old, new) replacements applied to the
 # legacy text. `drops` are legacy parts the copy leaves out; `additions`
 # are the copy's own parts, after the copied ones.
+# A mark segment's copy drops `P` (it enters only through `R`), and `GRun`'s
+# environment argument is `R` where the legacy text parenthesizes `OtherStepP`.
+_SEG_EDITS = {'<header>': [('(Q₀ Q P : Nat → Prop)', '(Q₀ Q : Nat → Prop)')],
+              '<body>': [('(OtherStepP A Ψ Q P hf)', 'OtherStepP A Ψ Q P hf')]}
+
 SPEC = [
     dict(copy='PrimX', file='LeanObjectModel/EnvStepX.lean', legacy='Prim', kind='inductive',
          renames=[('PrimX', 'Prim')],
@@ -114,12 +132,32 @@ SPEC = [
                 'pend_eq': [("PendStep A c p s.g s'.g ∨ EnvStale A c p s.g s'.g",
                              "OpStepX A c p s.g s'.g ∨ ∃ t' a n, CheckedLand A t' a n s.g s'.g")]},
          drops=[], additions=['callChecks', 'callWriters', 'checkAccess']),
+] + [
+    # ASSUMED-BACKING: the lift chain of CallLiftI.lean over a rely step `R`
+    # (LeanObjectModel/RelyBacked.lean). The parameter `R : RelyStep` stands for
+    # `OtherStepP A Ψ Q P hf`: its binder is removed from the copy's header and `R`
+    # renamed to that, last.
+    dict(copy=cp, file='LeanObjectModel/RelyBacked.lean', legacy=lg, kind=kind,
+         legacy_file='LeanObjectModel/CallLiftI.lean', param='(R : RelyStep)',
+         renames=[(f'{cp} A Ψ Q₀ Q P hf R', f'{lg} A Ψ Q₀ Q P hf'),
+                  ('MarkSegmentR A Ψ Q₀ Q hf R', 'MarkSegmentP A Ψ Q₀ Q P hf'),
+                  (cp, lg), ('R', 'OtherStepP A Ψ Q P hf')],
+         edits=edits, drops=[], additions=[])
+    for cp, lg, kind, edits in [
+        ('MarkSegmentR', 'MarkSegmentP', 'def', _SEG_EDITS),
+        ('MarkFailSegmentR', 'MarkFailSegmentP', 'def', _SEG_EDITS),
+        ('ILiftsR', 'ILiftsP', 'eqns', {}),
+        ('IEnvStepsR', 'IEnvStepsP', 'eqns', {}),
+        ('ILiftTraceR', 'ILiftTraceP', 'inductive', {}),
+        ('IRestartsR', 'IRestartsP', 'eqns', {}),
+    ]
 ]
 
 
 def strip_comments(text):
     """Blank out comments (nested block comments, docstrings, line
-    comments) and string literals, keeping line structure."""
+    comments) and the contents of string literals, keeping line structure
+    outside strings; `find_decl` refuses a copied declaration holding a `"`."""
     out = []
     i, n, depth = 0, len(text), 0
     while i < n:
@@ -160,6 +198,18 @@ FIELD = re.compile(r"^  ([A-Za-z_][A-Za-z0-9_'!?]*)\s*(?=[:({\[⦃])", re.M)
 ARM = re.compile(r"^  \| ([A-Za-z_][A-Za-z0-9_'!?]*)", re.M)
 
 
+# the commands that can follow a copied declaration at column 0 (comments are
+# blanked first); anything else at column 0 continues the declaration
+NEXT_CMD = re.compile(
+    r"(theorem|def|abbrev|structure|inductive|class|instance|example|"
+    r"attribute|public|private|protected|noncomputable|section|namespace|end|"
+    r"variable|open|set_option|universe|mutual|macro|syntax|local|scoped|unsafe|"
+    r"partial|opaque|axiom|initialize|builtin_initialize|notation|"
+    r"infix|infixl|infixr|prefix|postfix|elab|macro_rules|export|omit|include|"
+    r"deriving\s+(noncomputable\s+)?instance)(?=[\s:]|$)"
+    r"|@\[|#[A-Za-z_]+(?=[\s:]|$)")
+
+
 def find_decl(text, name, kind):
     """The declaration `name` of `kind` in `text` (comments blanked):
     from its keyword to the next line at column 0 that is not blank."""
@@ -167,18 +217,43 @@ def find_decl(text, name, kind):
     if len(found) != 1:
         raise ValueError(f'{name}: {len(found)} declarations found, expected 1')
     m = found[0]
-    if m.group(1) != kind:
+    if m.group(1) != ('def' if kind == 'eqns' else kind):
         raise ValueError(f'{name}: a {m.group(1)}, expected a {kind}')
     start = m.start()
     end = len(text)
     for nl in re.finditer(r'\n(?=\S)', text[m.end():]):
         end = m.end() + nl.start() + 1
         break
+    # the line ending the declaration must start a new command: anything else at
+    # column 0 (`where`, `termination_by`, `decreasing_by`, `inductive_fixpoint`,
+    # a constructor `|`, ...) continues it, would not be compared, and is refused
+    nxt = text[end:].split('\n', 1)[0]
+    if end < len(text) and not NEXT_CMD.match(nxt):
+        raise ValueError(f'{name}: the line after it at column 0 does not start a known '
+                         f'command (a continuation, not compared): `{nxt.strip()[:60]}`; '
+                         f'if it is a new command, add its keyword to NEXT_CMD')
+    # string literals are blanked (their contents not compared), and a char
+    # literal `'"'` would open one hiding the code after it: refuse both
+    if '"' in text[start:end]:
+        raise ValueError(f'{name}: a string or char literal (`"`), whose contents '
+                         f'would not be compared')
     return text[start:end]
 
 
 def parts_of(decl, kind, name):
-    """The header and the named parts, in order."""
+    """The header and the named parts, in order. A definition by equations
+    (`eqns`) has its header, up to its first equation, and its equations,
+    in order, as one part `<body>`."""
+    if kind == 'eqns':
+        m = re.search(r'\n  \| ', decl)
+        if not m:
+            raise ValueError(f'{name}: no equations')
+        if re.search(r':=\s*$', decl[:m.start()]):
+            raise ValueError(f'{name}: a `:=` before the equations')
+        # the column of each line starting with `|` is kept (`⟦n⟧`): Lean
+        # attaches an alternative by its column, which `norm` would erase
+        body = re.sub(r'\n( *)(?=\|)', lambda c: f'\n⟦{len(c.group(1))}⟧', decl[m.start():])
+        return norm(decl[:m.start()]), [('<body>', norm(body))]
     if kind == 'def':
         i = decl.find(':=')
         if i < 0:
@@ -276,8 +351,26 @@ def check(root, show=None):
     for sp in SPEC:
         cp, lg = sp['copy'], sp['legacy']
         try:
-            lh, lparts = load(root, LEGACY, lg, sp['kind'], cache)
+            lh, lparts = load(root, sp.get('legacy_file', LEGACY), lg, sp['kind'], cache)
             ch, cparts = load(root, sp['file'], cp, sp['kind'], cache)
+            if 'param' in sp:
+                if ch.count(sp['param']) != 1:
+                    raise ValueError(f'{cp}: the parameter `{sp["param"]}` appears '
+                                     f'{ch.count(sp["param"])} times in its header, expected once')
+                # the binder's place is fixed: right after the frame's `hf`
+                if norm('(hf : Nat → Nat) ' + sp['param']) not in ch:
+                    raise ValueError(f'{cp}: the parameter `{sp["param"]}` is not right after '
+                                     f'`(hf : Nat → Nat)`')
+                ch = norm(ch.replace(sp['param'], ''))
+            # the renames must be one to one: a copy naming a rename's target
+            # itself (`OtherStepP A Ψ Q P hf` where it should say `R`, or `Prim`
+            # in a constructor of `PrimX`) would be compared as if it said the
+            # rename's source
+            for a, b in sp['renames']:
+                for p, t in [('<header>', ch)] + cparts:
+                    if re.search(r"(?<![\w.'])" + re.escape(b) + r"(?![\w'])", t):
+                        raise ValueError(f'{cp}.{p}: names `{b}`, which its rename of `{a}` '
+                                         f'stands for; write `{a}`')
         except (OSError, ValueError) as e:
             problems.append(str(e)); continue
         if show in (cp, lg):
@@ -329,6 +422,8 @@ def check(root, show=None):
                                 f'`…{got[max(0, i - 30):i + 40]}…` (the copy)')
         for p in ed:
             want_rows.add((cp, p, 'edit'))
+        if 'param' in sp:
+            want_rows.add((cp, '<header>', 'edit'))
         for p in sp['drops']:
             want_rows.add((cp, p, 'drop'))
         for p in sp['additions']:
@@ -372,19 +467,24 @@ def write_pins(root):
     if other:
         raise ValueError('refusing to write pins while the copies fail:\n' + '\n'.join(other))
     cache, lines = {}, ['# SHA-256 (first 16 hex digits) of each legacy part copied by an',
-                        '# OPSPLIT 3 relation, normalized (scripts/check_copies.py).',
+                        '# OPSPLIT 3 or ASSUMED-BACKING relation, normalized (scripts/check_copies.py).',
                         '# Regenerate with `--write-pins` only after reviewing the copy.']
     for sp in SPEC:
-        lh, lparts = load(root, LEGACY, sp['legacy'], sp['kind'], cache)
+        lh, lparts = load(root, sp.get('legacy_file', LEGACY), sp['legacy'], sp['kind'], cache)
         for p, t in [('<header>', lh)] + lparts:
             lines.append(f'{sp["legacy"]}.{p} {pin(t)}')
     with open(os.path.join(root, 'scripts', 'check_copies.pins'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
 
 
+_CL = 'LeanObjectModel/CallLiftI.lean'
+_RB = 'LeanObjectModel/RelyBacked.lean'
+
+
 def self_test(root):
     """Each mutation of a scratch copy of the relevant files must be rejected."""
-    files = sorted({LEGACY, 'docs/TRUST.md', 'scripts/check_copies.pins'} | {sp['file'] for sp in SPEC})
+    files = sorted({LEGACY, 'docs/TRUST.md', 'scripts/check_copies.pins'} | {sp['file'] for sp in SPEC} |
+                   {sp.get('legacy_file', LEGACY) for sp in SPEC})
     base, _ = check(root)
     if base:
         print('self-test: the tree itself fails:'); print('\n'.join(base)); return 1
@@ -423,7 +523,7 @@ def self_test(root):
             mut(d)
             cache, lines = {}, []
             for sp in SPEC:
-                lh, lparts = load(d, LEGACY, sp['legacy'], sp['kind'], cache)
+                lh, lparts = load(d, sp.get('legacy_file', LEGACY), sp['legacy'], sp['kind'], cache)
                 for p, t in [('<header>', lh)] + lparts:
                     lines.append(f'{sp["legacy"]}.{p} {pin(t)}')
             with open(os.path.join(d, 'scripts', 'check_copies.pins'), 'w', encoding='utf-8') as fh:
@@ -475,6 +575,79 @@ def self_test(root):
              'CountWordAt A s.V s.rd a → IncCountApart s.V a → n < 2 ^ 63 →'))),
         ('a stale TRUST row', 'is no declared difference', sub('docs/TRUST.md', '| `PendStepX` | `staleAbort` |', '| `PendStepX` | `staleAbortX` |')),
         ('a pin edited', 'OwnStepM.update: no pin', sub('scripts/check_copies.pins', 'OwnStepM.update ', 'OwnStepM.update0 ')),
+        ('a change on main to an equation (ILiftsP, its env clause)', 'ILiftsP.<body>: changed on main',
+         sub(_CL, '  | σ, s, .env V rd :: evs => ∀ c p σ\', OtherStepP A Ψ Q P hf c p σ σ\' → σ\'.g.V = V → σ\'.g.rd = rd →\n'
+             '      DisciplineP Q P hf σ\' → σ\'.Laid A hf → σ\'.g.TokensOK →\n        ILiftsP',
+             '  | σ, s, .env V rd :: evs => ∀ c p σ\', OtherStepP A Ψ Q P hf c p σ σ\' → σ\'.g.V = V → σ\'.g.rd = rd →\n'
+             '      DisciplineP Q P hf σ\' → σ\'.Laid A hf →\n        ILiftsP')),
+        ('a change on main to an equation, re-pinned, the copy not followed (IRestartsP)',
+         'IRestartsR.<body>: differs', repin_after(sub(_CL,
+             '  | σ, s, .mark w reqs V rd :: evs => MarkDom Q₀ σ.g.V.heap w ∧',
+             '  | σ, s, .mark w reqs V rd :: evs => σ.g.CallIdle ∧ MarkDom Q₀ σ.g.V.heap w ∧'))),
+        ('a change on main to a segment, re-pinned (MarkSegmentP)', 'MarkSegmentR.<body>: differs',
+         repin_after(sub(_CL, '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)',
+                         '        ∀ r ∈ s₁.g.marks, r.reqs = reqs)'))),
+        ('the rely hard-coded in a copied equation (IEnvStepsR, its env step)', 'IEnvStepsR.<body>: names',
+         sub(_RB, '  | σ, s, .env V rd :: evs => ∃ c p σ\', R c p σ σ\' ∧',
+             '  | σ, s, .env V rd :: evs => ∃ c p σ\', OtherStepP A Ψ Q P hf c p σ σ\' ∧')),
+        ('a drift of a copied arm (ILiftTraceR.env)', 'ILiftTraceR.env: differs',
+         sub(_RB, '      R c p σ σ\' → σ\'.g.V = V → σ\'.g.rd = rd →\n      ILiftTraceR',
+             '      R c p σ σ\' → σ\'.g.V = V →\n      ILiftTraceR')),
+        ('the rely parameter dropped (ILiftsR)', 'ILiftsR: the parameter',
+         sub(_RB, 'def ILiftsR (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf : Nat → Nat) (R : RelyStep)',
+             'def ILiftsR (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf : Nat → Nat)')),
+        ('the rely parameter moved before the frame (MarkFailSegmentR)',
+         'MarkFailSegmentR: the parameter `(R : RelyStep)` is not right after',
+         sub(_RB, 'def MarkFailSegmentR (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (R : RelyStep) (w : Nat)',
+             'def MarkFailSegmentR (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (R : RelyStep) (hf : Nat → Nat) (w : Nat)')),
+        ('a suffix at column 0 after a copy by equations (IEnvStepsR)',
+         'IEnvStepsR: the line after it at column 0 does not start a known command',
+         sub(_RB, '        IEnvStepsR A Ψ Q₀ Q P hf R (σ.liftIn [] t σ.g.raw σ.g.resv) t evs\n',
+             '        IEnvStepsR A Ψ Q₀ Q P hf R (σ.liftIn [] t σ.g.raw σ.g.resv) t evs\ntermination_by σ s evs => evs.length\n')),
+        ('an `inductive_fixpoint` at column 0 after a copy by equations (IEnvStepsR)',
+         'IEnvStepsR: the line after it at column 0 does not start a known command',
+         sub(_RB, '        IEnvStepsR A Ψ Q₀ Q P hf R (σ.liftIn [] t σ.g.raw σ.g.resv) t evs\n',
+             '        IEnvStepsR A Ψ Q₀ Q P hf R (σ.liftIn [] t σ.g.raw σ.g.resv) t evs\ninductive_fixpoint\n')),
+        ('a constructor at column 0 after a copied inductive (ILiftTraceR)',
+         'ILiftTraceR: the line after it at column 0 does not start a known command',
+         sub(_RB, '      OwnRefUpd A Ψ Q₀ Q hf c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) x o o\' →\n'
+                  '      (∃ size v v\', o.2 = .sealed .ref size [v] ∧ o\'.2 = .sealed .ref size [v\'] ∧ k.Words v v\') →\n'
+                  '      ILiftTraceR A Ψ Q₀ Q P hf R (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ →\n'
+                  '      ILiftTraceR A Ψ Q₀ Q P hf R σ s (.refSwap k x t :: evs) τ\n',
+             '      OwnRefUpd A Ψ Q₀ Q hf c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) x o o\' →\n'
+             '      (∃ size v v\', o.2 = .sealed .ref size [v] ∧ o\'.2 = .sealed .ref size [v\'] ∧ k.Words v v\') →\n'
+             '      ILiftTraceR A Ψ Q₀ Q P hf R (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ →\n'
+             '      ILiftTraceR A Ψ Q₀ Q P hf R σ s (.refSwap k x t :: evs) τ\n'
+             '| extra (σ : RunState) (s : CallState) : ILiftTraceR A Ψ Q₀ Q P hf R σ s [] σ\n')),
+        ('a `deriving` clause at column 0 after a copied definition (MarkSegmentR)',
+         'MarkSegmentR: the line after it at column 0 does not start a known command',
+         sub(_RB, '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\n',
+             '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\nderiving Nonempty\n')),
+        ('a `deriving` clause at column 0 naming a class with a letter-like character (MarkSegmentR)',
+         'MarkSegmentR: the line after it at column 0 does not start a known command',
+         sub(_RB, '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\n',
+             '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\nderiving instance℘\n')),
+        ('an array literal at column 0 after a copied definition (MarkSegmentR)',
+         'MarkSegmentR: the line after it at column 0 does not start a known command',
+         sub(_RB, '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\n',
+             '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\n#[]\n')),
+        ('a string literal in a copy (MarkSegmentR)', 'MarkSegmentR: a string or char literal',
+         sub(_RB, '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\n',
+             '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs ∧ "a" = "a")\n')),
+        ('a char literal opening a fake string in a copy (MarkSegmentR)', 'MarkSegmentR: a string or char literal',
+         sub(_RB, '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\n',
+             '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs ∧ \'"\' = \'"\')\n')),
+        ('an equation re-indented (IRestartsR)', 'IRestartsR.<body>: differs',
+         sub(_RB, '  | σ, s, .env V rd :: evs => ∀ c p σ\', R c p σ σ\' → σ\'.g.V = V → σ\'.g.rd = rd →\n'
+                  '      DisciplineP Q P hf σ\' → σ\'.Laid A hf → σ\'.g.TokensOK → σ\'.At (s.withView V rd) →',
+             '    | σ, s, .env V rd :: evs => ∀ c p σ\', R c p σ σ\' → σ\'.g.V = V → σ\'.g.rd = rd →\n'
+                  '      DisciplineP Q P hf σ\' → σ\'.Laid A hf → σ\'.g.TokensOK → σ\'.At (s.withView V rd) →')),
+        ('a stale TRUST row of a rely copy', 'no row for ILiftsR.<header>',
+         sub('docs/TRUST.md', '| `ILiftsR` | `<header>` |', '| `ILiftsRX` | `<header>` |')),
+        ('a copy naming its legacy relation, no parameter (PrimX, a constructor\'s result)',
+         'PrimX.incRefN: names `Prim`',
+         sub('LeanObjectModel/EnvStepX.lean', "      PrimX A (fun _ => 0) (fun q => if q = a then n else 0) s V' rd'",
+             "      Prim A (fun _ => 0) (fun q => if q = a then n else 0) s V' rd'")),
     ]
     # changes that are not meaning: accepted
     controls = [
@@ -486,6 +659,9 @@ def self_test(root):
              'None whose increment is pending, nor any that an operation in flight parks after it')),
         ('a comment in a copy (PrimX.scratch)',
          sub('LeanObjectModel/EnvStepX.lean', '  | scratch ', '  -- a comment\n  | scratch ')),
+        ('a copied equation rewrapped (IRestartsR)',
+         sub(_RB, '  | σ, s, .mark w reqs V rd :: evs => MarkDom Q₀ σ.g.V.heap w ∧',
+             '  | σ, s, .mark w reqs V rd :: evs =>\n      MarkDom Q₀ σ.g.V.heap w ∧')),
     ]
     failed = 0
     for desc, mut in controls:
