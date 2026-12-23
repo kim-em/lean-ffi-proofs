@@ -6,6 +6,7 @@ module
 
 public import LeanObjectModel.IRunBuild
 public import LeanObjectModel.CallSummary
+public import LeanObjectModel.RefSwapDomDerive
 
 /-!
 # The restarts built for runs with ref exchanges and fast-path marks (IRUN-BUILD-2a)
@@ -30,8 +31,9 @@ walk among other threads' steps) is IRUN-BUILD-2b's.
   gives it), and `RefSwapDom` at every state there carrying what a
   restart carries, reached or not
   (`SwapReadyDom`, the subsidiary `…_ofDom` builders). The headline
-  builders ask instead what REFSWAPDOM-DERIVE's core leaves of
-  `RefSwapDom` (its residuals).
+  builders (`IRun.iRestartsRLe_fast`, `IRun.iLiftsRLe_fast`) ask instead
+  what REFSWAPDOM-DERIVE's core (`RefSwapEffect.refSwapDom`) leaves of
+  `RefSwapDom`, its four residuals (`RefSwapResid`, `SwapReady`).
 - A fast-path mark leaves the restart where it is.
 -/
 
@@ -66,6 +68,59 @@ def SwapReadyDom (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (
   ((∃ o, s.view.heap x = some o ∧ o.1.rc ≤ 0) → ¬ Q₀ x) ∧
     ∀ σ : RunState, σ.At s → DisciplineP Q Pw hf σ → σ.Laid A hf → σ.g.TokensOK →
       RestartOK Q₀ hf G σ s → σ.g.CallIdle → RefSwapDom Ψ Q hf s.held σ k x t
+
+/-- **What a ref exchange leaves its call** (REFST's residuals, the
+domain `RefSwapEffect.refSwapDom` keeps of `RefSwapDom`), at the run
+state `σ` at the call state `s` before the exchange `k` of `x` to `t`:
+- `hself`: a ref at a positive count that holds a reference to itself
+  the call is owed, with no frame authority, owned by an edge from an
+  object the call reaches other than itself;
+- `hput`: a put into a shared ref at a nonpositive count, written where
+  the call writes, with no pending operation writing its word;
+- `hkeep`: an exchange other than a put into a ref at a nonpositive
+  count keeps retained each object a checked level retains, holds at no
+  count, reaches the ref from, and reaches by a stable path through a
+  target the exchange drops a slot to;
+- `hupd`: as `hkeep`, for the store into a ref at a positive count that
+  is not exclusive, at a checked level holding the ref within the frame's
+  authority, the retention after the lift. -/
+structure RefSwapResid (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf : Nat → Nat) (s : CallState)
+    (σ : RunState) (k : RefOp) (x : Nat) (t : CallState) : Prop where
+  hself : ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) → 0 < o.1.rc →
+    0 < b.refs.count x → s.held x ≤ b.refs.count x → hf x = 0 →
+      ∃ z, z ≠ x ∧ CallAccessible hf σ z ∧ σ.g.OwnsEdge z x
+  hput : ∀ o, σ.g.V.heap x = some o → o.1.rc ≤ 0 → isUnshared o.1.rc = false →
+    (Q x → Pw x) → k = .put → ∀ op ∈ σ.g.pend, op.getWord? x = none
+  hkeep : ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+    o.1.rc ≤ 0 → k ≠ .put →
+    ∀ P R, (P, R) ∈ ((Q, hf) :: Ψ) → ∀ a oa,
+      P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
+      StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
+      (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+        OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
+      StableReach R {σ.g with V := {σ.g.V with heap := σ.g.V.heap.set x (o.1, b)}} a
+  hupd : ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+    0 < o.1.rc →
+    ¬ (hf x = 0 ∧ ∀ z oz, σ.g.V.heap z = some oz →
+      oz.2.stable.refs.count x ≤ σ.g.L.count (.stale z x)) →
+    ∀ P R, (P, R) ∈ ((Q, hf) :: Ψ) → R x ≤ hf x → ∀ a oa,
+      P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
+      StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
+      (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+        OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
+      StableReach R (σ.liftIn [] t σ.g.raw σ.g.resv).g a
+
+/-- **A ref exchange's domain, the call's obligation** (`IRun.Dom`'s ref
+exchange clause): the ref outside `Q₀` when at a nonpositive count
+before the exchange, and what the exchange leaves the call
+(`RefSwapResid`) at every run state at the call state before it of the
+discipline, laid out, with well-formed tokens, carrying `RestartOK` and
+idle. -/
+def SwapReady (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat)
+    (G : Nat → Prop) (s : CallState) (k : RefOp) (x : Nat) (t : CallState) : Prop :=
+  ((∃ o, s.view.heap x = some o ∧ o.1.rc ≤ 0) → ¬ Q₀ x) ∧
+    ∀ σ : RunState, σ.At s → DisciplineP Q Pw hf σ → σ.Laid A hf → σ.g.TokensOK →
+      RestartOK Q₀ hf G σ s → σ.g.CallIdle → RefSwapResid Ψ Q Pw hf s σ k x t
 
 section Fast
 
@@ -315,6 +370,65 @@ theorem IRun.iLiftsRLe_fast_ofDom {Pw : Nat → Prop}
   have hp : b ∈ σ.g.V.pending := by rw [hA.view]; exact hC.raw_pending b hb
   obtain ⟨hn, hok, -⟩ := hl.2.2.1 b hp
   exact AddrProfile.packable_of_le htop hn hok.rangeOK
+
+/-- A run's exchanges are its effects (`IRun.refSwap`): a condition on
+each exchange of a run gives any condition it gives with the exchange's
+effect. -/
+theorem IRun.swapsAll_of {P P' : CallState → RefOp → Nat → CallState → Prop}
+    (hP : ∀ s k x t, RefSwapEffect A G k s x t → P s k x t → P' s k x t)
+    {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u)
+    (hp : CallEvent.SwapsAll P s evs) : CallEvent.SwapsAll P' s evs := by
+  induction h with
+  | nil => trivial
+  | own _ _ ih => exact ih hp
+  | env _ ih => exact ih hp
+  | mark _ _ _ _ _ _ ih => exact ih hp
+  | refSwap he _ ih => exact ⟨hP _ _ _ _ he hp.1, ih hp.2⟩
+
+/-- **An exchange's domain from what it leaves the call**: REFST's core
+(`RefSwapEffect.refSwapDom`) at each state `SwapReady` asks. -/
+theorem SwapReady.dom {Pw : Nat → Prop} {s t : CallState} {k : RefOp} {x : Nat}
+    (he : RefSwapEffect A G k s x t) (h : SwapReady A Ψ Q₀ Q Pw hf G s k x t) :
+    SwapReadyDom A Ψ Q₀ Q Pw hf G s k x t := by
+  refine ⟨h.1, fun σ hA hd hl ht hJ hidle => ?_⟩
+  have hr := h.2 σ hA hd hl ht hJ hidle
+  exact RefSwapEffect.refSwapDom he hA hd hidle hJ.roots hr.hself hr.hput hr.hkeep hr.hupd
+
+/-- **The restarts of a run with ref exchanges and fast-path marks,
+built** (IRUN-BUILD-2a): `IRun.iRestartsRLe_fast_ofDom` with each
+exchange's domain from what it leaves the call (`SwapReady`). -/
+theorem IRun.iRestartsRLe_fast {Pw : Nat → Prop}
+    (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ' ∧ (HeapBacked σ → HeapBacked σ'))
+    (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
+    {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u)
+    (hfa : CallEvent.MarksAll CallState.FastMark s evs)
+    (hsw : CallEvent.SwapsAll (SwapReady A Ψ Q₀ Q Pw hf G) s evs) {σ : RunState}
+    (hFin : ∀ τ : RunState, DisciplineP Q Pw hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At u →
+      RestartOK Q₀ hf G τ u → (σ.g.CallIdle → τ.g.CallIdle) → Fin τ u)
+    (hA : σ.At s) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK)
+    (hJ : RestartOK Q₀ hf G σ s)
+    (hidle : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → σ.g.CallIdle) :
+    IRestartsRLe A Ψ Q₀ Q Pw hf R G Fin σ s evs :=
+  IRun.iRestartsRLe_fast_ofDom hR hQ₀ htop h hfa
+    (h.swapsAll_of (fun _ _ _ _ he hp => SwapReady.dom he hp) hsw) hFin hA hd hl ht hJ hidle
+
+/-- **A run with ref exchanges and fast-path marks lifts**
+(IRUN-BUILD-2a): `IRun.iLiftsRLe_fast_ofDom` with each exchange's domain
+from what it leaves the call (`SwapReady`). -/
+theorem IRun.iLiftsRLe_fast {Pw : Nat → Prop}
+    (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ' ∧ (HeapBacked σ → HeapBacked σ'))
+    (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
+    {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u)
+    (hfa : CallEvent.MarksAll CallState.FastMark s evs)
+    (hsw : CallEvent.SwapsAll (SwapReady A Ψ Q₀ Q Pw hf G) s evs) {σ : RunState}
+    (hFin : ∀ τ : RunState, DisciplineP Q Pw hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At u →
+      RestartOK Q₀ hf G τ u → (σ.g.CallIdle → τ.g.CallIdle) → Fin τ u)
+    (hA : σ.At s) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK)
+    (hJ : RestartOK Q₀ hf G σ s)
+    (hidle : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → σ.g.CallIdle) :
+    ILiftsR A Ψ Q₀ Q Pw hf R G Fin σ s evs :=
+  IRun.iLiftsRLe_fast_ofDom hR hQ₀ htop h hfa
+    (h.swapsAll_of (fun _ _ _ _ he hp => SwapReady.dom he hp) hsw) hFin hA hd hl ht hJ hidle
 
 end Fast
 
