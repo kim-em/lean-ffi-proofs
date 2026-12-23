@@ -1818,6 +1818,69 @@ theorem ThunkGetOwn.globalFrame_inv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E 
   exact ⟨ThunkGetOwn.globalFrame hS hpk hSG hG hB hW hRt hC hR hoff hg,
     fun _ _ _ _ ht hv => ThunkGetOwn.heapFrame_forced hW hC ht hv hg⟩
 
+/-! ### With ref exchanges: the cut forms -/
+
+theorem GlobalProtectedOffCut.ne {X : Nat → Prop} {t : Nat} {H : LeanHeap} {c : Nat}
+    (h : GlobalProtectedOffCut X t ext L H c) : c ≠ t := by
+  cases h with
+  | root h => exact h.2
+  | edge _ _ _ _ h => exact h
+
+/-- The cut reach off `t` of a later heap is that of the earlier one, when
+the earlier one's objects of it off the cut keep their shapes. -/
+theorem GlobalProtectedOffCut.of_shape {X : Nat → Prop} {t : Nat} {H H' : LeanHeap}
+    (hsh : ∀ c, GlobalProtectedOffCut X t ext L H c → ¬ X c → SameShape H H' c) {c : Nat} :
+    GlobalProtectedOffCut X t ext L H' c ↔ GlobalProtectedOffCut X t ext L H c :=
+  OwnedReachOff.of_shape hsh
+
+/-- **The objects kept across the forcing, reached without passing the
+cut, are kept with the cut in a heap that differs from `H` only at `t`**,
+at the cleared thunk say (`GlobalProtectedOff.protected_of` with the
+cut). -/
+theorem GlobalProtectedOffCut.protectedCut_of {X : Nat → Prop} {t : Nat} {H H' : LeanHeap}
+    (hH : ∀ y, y ≠ t → H' y = H y) {c : Nat} (h : GlobalProtectedOffCut X t ext L H c) :
+    GlobalProtectedCut X ext L H' c := by
+  induction h with
+  | root h => exact .root h.1
+  | @edge y x o hy hn ho hlt _ ih =>
+    exact .edge ih hn (by rw [hH y (GlobalProtectedOffCut.ne hy)]; exact ho) hlt trivial
+
+/-- **Forcing a thunk keeps a cut frame off the thunk, given the
+application's** (the clear-and-set transport, `ThunkForce.globalFrame`
+with the cut, the code call abstracted): clearing the closure slot and
+storing the value each write only `t`, which the objects kept across the
+forcing (`GlobalProtectedOffCut`) avoid; so the cut frame on them from
+`V` to the cleared view carries to `V'` whenever the application, from
+that frame, keeps it to its result (`happ`) and lays its result view
+out with the reserved blocks pending. -/
+theorem ThunkForce.heapFrameCut_of {S : CodeSpecs} {X : Nat → Prop} {t r : Nat}
+    {V V' : AllocView} {rd rd' : ByteReader}
+    (hW : (CallState.entry [] V rd).ReadsLaid A R resv) (hRt : R t)
+    (happ : ∀ hdr size c rd₁ V₂ rd₂, V.heap t = some (hdr, .sealed .thunk size [0, c]) →
+      Apply1 S E c (box 0) (V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)) →
+      HeapFrameCut X (GlobalProtectedOffCut X t ext L V.heap) resv V rd
+        (V.setThunk t hdr size 0 0) rd₁ →
+      HeapFrameCut X (GlobalProtectedOffCut X t ext L V.heap) resv V rd V₂ rd₂ ∧
+        (∃ X₂, V₂.LaidOff A X₂ rd₂) ∧ ∀ b ∈ resv, b ∈ V₂.pending)
+    (h : ThunkForce S E t V rd (.ok (r, V', rd'))) :
+    HeapFrameCut X (GlobalProtectedOffCut X t ext L V.heap) resv V rd V' rd' := by
+  obtain ⟨hdr, size, c, ht, -, rd₁, hw1, -, V₂, rd₂, hdr₂, happ₁, ht2, rfl, hw2, -⟩ := h
+  have htR : (CallState.entry [] V rd).Reads R t := .root (.inr hRt)
+  have hsz : size = 24 := (hW.objAt htR ht).2.1.2.2.2.2.2.2.2.2.1
+  obtain ⟨X₀, hX₀⟩ := hW.laidOff
+  have hres : ∀ b ∈ resv, b ∈ V.pending := fun b hb => (hW.reserved b hb).1
+  have hnt : ¬ GlobalProtectedOffCut X t ext L V.heap t := fun h => h.ne rfl
+  have hf₁ : HeapFrameCut X (GlobalProtectedOffCut X t ext L V.heap) resv V rd
+      (V.setThunk t hdr size 0 0) rd₁ :=
+    (HeapFrame.setThunk hX₀ hres hnt ht (Nat.le_add_right _ _)
+      (by simp only [Obj.extent]; omega) hw1).cut (fun _ h => h) fun c o ho => (hX₀.1.ok ho).2
+  obtain ⟨hf₂, ⟨X₂, hX₂⟩, hres₂⟩ := happ hdr size c rd₁ V₂ rd₂ ht happ₁ hf₁
+  have hf₃ : HeapFrameCut X (GlobalProtectedOffCut X t ext L V.heap) resv V₂ rd₂
+      (V₂.setThunk t hdr₂ size r 0) rd' :=
+    (HeapFrame.setThunk hX₂ hres₂ hnt ht2 (Nat.le_add_right _ _)
+      (by simp only [Obj.extent]; omega) hw2).cut (fun _ h => h) fun c o ho => (hX₂.1.ok ho).2
+  exact hf₂.trans hf₃
+
 end ForceFrame
 
 /-! ## Representations kept -/
@@ -2155,6 +2218,21 @@ theorem IRun.globalFrame_cut {G₀ : Nat → Prop} {X : Nat → Prop} {s t : Cal
     · exact hf₁
     · exact hf₁.trans (hall u hu)
 
+/-- **The swap lemma: a receiver in the image of a slice carried from an
+earlier view is in the cut**, when the cut holds the slice's refs at that
+view: the slice's objects off the cut kept their shapes, so a receiver
+of it off the cut, a ref now, was a ref then (`IsRefAt`). -/
+theorem RefSwapEffect.cut_of_frame {G₀ X P₀ : Nat → Prop} {H₀ : LeanHeap} {s t : CallState}
+    {k : RefOp} {x : Nat} (he : RefSwapEffect A G₀ k s x t)
+    (hsh : ∀ c, P₀ c → ¬ X c → SameShape H₀ s.view.heap c)
+    (hX : ∀ x, P₀ x → IsRefAt H₀ x → X x) (hp : P₀ x) : X x :=
+  Classical.byContradiction fun hn => by
+    obtain ⟨o, size, v, v', rd', -, ho, hb, -⟩ := he
+    obtain ⟨hd, bd⟩ := o
+    simp only at hb; subst hb
+    obtain ⟨hd₀, ho₀, -, -⟩ := SameShape.some (hsh x hp hn).symm ho
+    exact hn (hX x hp ⟨hd₀, size, v, ho₀⟩)
+
 /-- **The slice kept from an earlier view stays kept**: the objects the
 caller kept at `H₀` reached without passing the cut are kept, by
 references outside of which there are at least as many, on a ledger with
@@ -2223,12 +2301,7 @@ theorem IRun.globalFrame_cutFrom {G₀ : Nat → Prop} {X P₀ : Nat → Prop} {
   | @refSwap s₁ t₁ u₁ k x evs₁ hs _ ih =>
     intro Rs K hseq hok h hRs hl hpre
     obtain ⟨hxD, hcl, hok₂⟩ := hok
-    have hxX : P₀ x → X x := fun hp => Classical.byContradiction fun hn => by
-      obtain ⟨o, size, v, v', rd', -, ho, hb, -⟩ := hs
-      obtain ⟨hd, bd⟩ := o
-      simp only at hb; subst hb
-      obtain ⟨hd₀, ho₀, -, -⟩ := SameShape.some (hpre.shape x hp hn).symm ho
-      exact hn (hX x hp ⟨hd₀, size, v, ho₀⟩)
+    have hxX : P₀ x → X x := fun hp => hs.cut_of_frame hpre.shape hX hp
     have hf₁ : HeapFrameCut X P₀ resv₀ _ _ _ _ :=
       (hs.heapFrameCut (P := P₀) (X := X) hl hG₀ hxX).mono (fun _ h => h) hres
     obtain ⟨h₁, hb⟩ := h.refSwap hs hxD (fun e he => by
@@ -2280,13 +2353,7 @@ theorem IRun.seqSummary_cutFrom {F : CallFrame} {G : Nat → Prop} {X : Nat → 
   | @refSwap s₁ t₁ u₁ k x evs₁ hsw _ ih =>
     intro hI hs hpre
     have hxX : ProtectedCut X F s₁.view.heap x → X x := fun hp =>
-      Classical.byContradiction fun hn => by
-        have hp₀ := (ProtectedCut.of_shape hpre.shape).mp hp
-        obtain ⟨o, size, v, v', rd', -, ho, hb, -⟩ := hsw
-        obtain ⟨hd, bd⟩ := o
-        simp only at hb; subst hb
-        obtain ⟨hd₀, ho₀, -, -⟩ := SameShape.some (hpre.shape x hp₀ hn).symm ho
-        exact hn (hX x hp₀ ⟨hd₀, size, v, ho₀⟩)
+      hsw.cut_of_frame hpre.shape hX ((ProtectedCut.of_shape hpre.shape).mp hp)
     have hI₂ := hI.refSwap_inv hsw
     have hc₁ := hpre.trans (hI.refSwap_cut_of hsw hxX)
     obtain ⟨hI₃, hf₂, hall⟩ := ih hI₂ hs hc₁
