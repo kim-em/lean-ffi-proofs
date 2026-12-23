@@ -75,6 +75,7 @@ import LeanObjectModelTests.MarkPrivate
 import LeanObjectModelTests.GetWindow
 import LeanObjectModelTests.GetSplit
 import LeanObjectModelTests.StaleInc
+import LeanObjectModelTests.CheckedLand
 import LeanObjectModelTests.SharedClosed
 import LeanObjectModelTests.OwnForceSharedMore
 import LeanObjectModelTests.OwnForceSharedMixed
