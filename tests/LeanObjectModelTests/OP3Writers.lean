@@ -1792,7 +1792,7 @@ def trS : List RunStep :=
 theorem seqT_sized_run {Ψ : RetPolicy} {Qm P : Nat → Prop} :
     GRunS.SeqT A Ψ (fun _ => False) Qm P 1 (fun _ => 0) [] sU₄S trS := by
   refine ⟨?_, .own (fun x n h => ?_) (.of_nil writers_sE₀)
-    (.own (fun x n h => absurd h (.of_heap rfl x n)) startsS trivial)⟩
+    (.own (fun _ _ h => absurd rfl h.heap_ne) startsS trivial)⟩
   · refine .own own_adopt_sized (fun a h => absurd h (noCheck _ (by simp [sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀]) a))
       (fun ⟨_, hw, _⟩ => by simp [GState.writers, sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀] at hw)
       (fun ⟨_, hw, _⟩ => by simp [GState.writers, sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀] at hw) ?_
@@ -1879,7 +1879,7 @@ theorem seqT_sized_env {Ψ : RetPolicy} {Qm P : Nat → Prop} :
       [⟨true, fun q => R₀.2.refs.count q, single 0x100, sE₀S⟩, ⟨false, fun _ => 0, fun _ => 0, sE₀S⟩,
        ⟨true, fun _ => 0, fun _ => 0, sE₁⟩] := by
   refine ⟨?_, .own (fun x n h => ?_) (.of_nil writers_sE₀)
-    (.env (.own (fun x n h => absurd h (.of_heap rfl x n)) startsS trivial))⟩
+    (.env (.own (fun _ _ h => absurd rfl h.heap_ne) startsS trivial))⟩
   · refine .own own_adopt_sized (fun a h => absurd h (noCheck _ (by simp [sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀]) a))
       (fun ⟨_, hw, _⟩ => by simp [GState.writers, sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀] at hw)
       (fun ⟨_, hw, _⟩ => by simp [GState.writers, sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀] at hw) ?_
@@ -2113,12 +2113,12 @@ theorem reuse_run_sized {Ψ : RetPolicy} {Qm P : Nat → Prop} :
        ⟨true, fun _ => 0, fun _ => 0, sE₁⟩,
        ⟨true, fun q => if Wf.movesIn 0x300 && q == 0x300 then 1 else 0, fun _ => 0, sE₂⟩,
        ⟨true, fun _ => 0, fun _ => 0, sE₃⟩] := by
-  refine ⟨?_, .env (.env (.env (.own (fun x n h => absurd h (.of_heap rfl x n))
+  refine ⟨?_, .env (.env (.env (.own (fun _ _ h => absurd rfl h.heap_ne)
     (.of_nil (by simp [GState.writers, sU₄S, sU₄, gU₄, gU₃, gU₂, gE₀]))
     (.own (fun x n h => ?_) (.of_nil writers_sE₀)
-    (.own (fun x n h => absurd h (.of_heap rfl x n)) startsS
+    (.own (fun _ _ h => absurd rfl h.heap_ne) startsS
     (.own (fun x n h => absurd h (store_no_adopt x n)) (.of_dst (by decide))
-    (.own (fun x n h => absurd h (.of_heap rfl x n)) (.of_nil rfl) trivial)))))))⟩
+    (.own (fun _ _ h => absurd rfl h.heap_ne) (.of_nil rfl) trivial)))))))⟩
   · refine .env env_finish ?_
     rw [show sU₁.g.keepW [] = [] from keep_finishU]
     refine .env env_retire ?_

@@ -452,7 +452,7 @@ theorem GRunS.AdoptTie.own {s s' : RunState} {c p : Nat → Nat} {tr : List RunS
 /-- `GRunS.AdoptTie` across another thread's step. -/
 theorem GRunS.AdoptTie.env {s s' : RunState} {c p : Nat → Nat} {tr : List RunStep}
     (h : GRunS.AdoptTie s' tr) : GRunS.AdoptTie s (⟨false, c, p, s'⟩ :: tr) :=
-  GRunS.AdoptTie.cons_iff.mpr ⟨fun e => nomatch e, h⟩
+  GRunS.AdoptTie.cons_iff.mpr ⟨(fun e => nomatch e), h⟩
 
 /-- A step keeping the heap adopts nothing. -/
 theorem GState.AdoptsAhead.of_heap {g g' : GState} (h : g'.V.heap = g.V.heap) (x n : Nat) :
@@ -460,11 +460,11 @@ theorem GState.AdoptsAhead.of_heap {g g' : GState} (h : g'.V.heap = g.V.heap) (x
 
 /-- A step after which no writer is in flight starts none. -/
 theorem GState.StartsSized.of_nil {g g' : GState} (h : g'.writers = []) : g.StartsSized g' :=
-  fun w hw => by rw [h] at hw; exact absurd hw List.not_mem_nil
+  fun _ hw => by rw [h] at hw; exact absurd hw List.not_mem_nil
 
 /-- A step keeping the writers' destinations starts none. -/
 theorem GState.StartsSized.of_dst {g g' : GState}
     (h : g'.writers.map (·.dst) = g.writers.map (·.dst)) : g.StartsSized g' :=
-  fun w hw hn => absurd (h ▸ List.mem_map_of_mem (f := (·.dst)) hw) hn
+  fun _ hw hn => absurd (h ▸ List.mem_map_of_mem (f := (·.dst)) hw) hn
 
 end LeanObjectModel
