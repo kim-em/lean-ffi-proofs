@@ -2825,6 +2825,34 @@ and its exit are on main.
     to `LEAN_RC_STICKY` and `LEAN_RC_STICKY - 1`, `checkA`, `checkB`,
     `commitB`, `commitA`; a release committing to
     `LEAN_RC_STICKY + 1` before a stale skip, `openS`, `relS`, `skipS`).
+  - A checked increment's landing as one step (OPSPLIT 3, part 1;
+    trusted definitions `IncLand`, `CheckedLand`,
+    `LeanObjectModel/CheckedLand.lean`): `IncLand` is the shared shape
+    of a whole primitive followed by its increments' stale adjustments,
+    generic in the record a pass consumes (`EnvStale` its instance,
+    `EnvStale.iff_incLand`); `CheckedLand t a n` lands thread `t`'s
+    checked add of `n` to `a` and retires its record
+    `.staleCheck t a` in the same step, every reference written
+    (`CheckedLand.rc_sub`: the count `n` lower). The legacy relation
+    lands the same add as an `EnvStale` step and, if no pass consumed
+    the record, a later `PendStep.staleAbort` (`CheckedLand.legacy`,
+    which gives some legacy segment, not this route: near the freeze one
+    `EnvStale` step, a skip undone and redone by a pass, can also land
+    it). The two-step (write-first) route, `max_legacy`, passes through a
+    state with the add landed and its record still charged, which
+    per-state `Headroom` rejects at the freeze (4094 checks at
+    `LEAN_RC_STICKY + 1`, one landing a maximal add). No relation takes
+    `CheckedLand` yet: `EnvStepX`, `OtherStepT`, `OwnStepS` and `GRunS`
+    (the call's own increments split at their test, the phased copies
+    and huge chunks) are OPSPLIT 3's part 2, and the proof that a run
+    preserves `Headroom` (HEADROOM-INV, over disciplined runs, from a
+    workload bound awaiting decision 55) its last part. Tests:
+    `tests/LeanObjectModelTests/CheckedLand.lean` (`max_land`,
+    `max_legacy`, `max_headroom`: the crossing with 4094 records, per-state
+    `Headroom` failing only at the legacy intermediate state;
+    `writeFirst_fails`;
+    `land_u`, the crossing, and the legacy intermediate state
+    `u₁_charged`; `land_e`, a frozen landing).
   - Another thread's drop split (OPSPLIT 1; trusted definitions
     `PendingOp.release`, `threadBound`, `PendingOp.releaser?`,
     `PendingOp.releases`, `GState.releasers`, `GState.pendRel`,

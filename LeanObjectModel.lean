@@ -57,6 +57,7 @@ public import LeanObjectModel.ArrayGlobal
 public import LeanObjectModel.OwnershipGlobal
 public import LeanObjectModel.RelySkips
 public import LeanObjectModel.StaleInc
+public import LeanObjectModel.CheckedLand
 public import LeanObjectModel.RelySteps
 public import LeanObjectModel.PendingEdge
 public import LeanObjectModel.MarkSplitRun
