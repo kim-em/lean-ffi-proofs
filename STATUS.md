@@ -1889,8 +1889,9 @@ and its exit are on main.
     shared, otherwise the walk's start's, `MarkSplit.start` asking it),
     only that the root is the call's; the lower-level
     `OwnStepM.markMtTrack_startP` and `OwnStepM.markMtTrack_start` still
-    ask the scalar premise, which their start step's `CountWordAt`
-    gives, and forms without it are queued as MARKTRACK-LAID, owner SC,
+    ask the scalar premise at every address, though they use it only at
+    the walk's root, where their start step's `CountWordAt` rules a
+    scalar out; forms without it are queued as MARKTRACK-LAID, owner SC,
     low priority), and a ref exchange
     (`RefSwapEffect`: since OWN-TAKEPUT, a swap, set, take or put on
     either path; on the atomic path lifted as the call's own
