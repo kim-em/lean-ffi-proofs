@@ -99,4 +99,5 @@ public import LeanObjectModel.OwnForce
 public import LeanObjectModel.OwnForceShared
 public import LeanObjectModel.OwnForceMixed
 public import LeanObjectModel.MarkPublish
+public import LeanObjectModel.OwnForceField
 public import LeanObjectModel.StringUpdate

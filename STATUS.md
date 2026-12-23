@@ -1916,8 +1916,11 @@ and its exit are on main.
     REFST-BORROW-THUNK), the old authority failing there and with no
     edge, and another thread's claim an `UpdateStep` only through
     `recv`'s widened disjunct, a slot write of the rely before
-    (`envWrite`); its forcing as one run is not yet lifted (queued as
-    REFST-BORROW-FORCE); the call's own exchange
+    (`envWrite`); its forcing as one run (REFST-BORROW-FORCE,
+    `OwnForceField.lean`: `ThunkForce.ownRunField` under
+    `ForceDomField`, the thunk unshared at the application's end, and
+    `ThunkForce.ownRunFieldShared`, the closure's code sharing it;
+    tests `tests/LeanObjectModelTests/OwnForceField.lean`); the call's own exchange
     of a ref its caller retains an own step, and the lift's domain
     rejecting one that cuts the caller's only path to a protected object.
     Tests (`tests/LeanObjectModelTests/MarkSpill.lean`): a constructor

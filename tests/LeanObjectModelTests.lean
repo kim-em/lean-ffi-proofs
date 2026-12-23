@@ -80,6 +80,7 @@ import LeanObjectModelTests.SharedClosed
 import LeanObjectModelTests.OwnForceSharedMore
 import LeanObjectModelTests.OwnForceSharedMixed
 import LeanObjectModelTests.OwnForceMixedOutcome
+import LeanObjectModelTests.OwnForceField
 import LeanObjectModelTests.PendingEdge
 import LeanObjectModelTests.OwnedRuns
 import LeanObjectModelTests.InPlaceUpdates
