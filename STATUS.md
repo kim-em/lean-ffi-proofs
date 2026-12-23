@@ -2023,10 +2023,29 @@ and its exit are on main.
     (`SCallPostX.keeps_repr_global_cut`) needs it also in the owning cut
     part (`GlobalProtectedCut`), since a footprint meeting no exchanged
     ref may reach, through a `stale` edge, what the call frees
-    (`StaleFoot`, `tests/LeanObjectModelTests/RefSTApply.lean`). The
-    application wrappers over the global invariant with the cut (the
-    `…keeps_repr_global_or` forms) are REFST-APPLY-2's (owner REFST);
-    typed over-application with exchanges (`AcceptsNX`, the
+    (`StaleFoot`, `tests/LeanObjectModelTests/RefSTApply.lean`).
+    REFST-APPLY-2a (`LeanObjectModel/ApplyGlobalX.lean`): application
+    over the global invariant with exchanges, for a table legal at the
+    layout with them (`CodeSpecs.LegalLaidX`), every arm of `apply.cpp`
+    at every depth: the invariant (`Apply.globalInv_eventsX`), the full
+    frame (`Apply.globalFrameX`) and the cut frame at the entry's refs
+    (`Apply.globalFrame_cut`, through the fixed-entry induction), with
+    their representation forms (`Apply.keeps_repr_globalX`,
+    `Apply.keeps_repr_global_cut`, `Apply.keeps_repr_global_or`, the
+    application layer only). Each code's exchanges are under untrusted
+    table devices at the callee's actual entry: the Kept device
+    (`CodeSpecs.SwapsKeepKept`) on every form, as the run layer asks; the
+    frame device (`CodeSpecs.SwapsUnprotectedLaid`) on the full frames
+    only; the footprint's exclusion of the entry's refs (`¬ IsRefAt`)
+    on the cut representation forms only, a sufficient condition that
+    does not inspect the codes' executions, not an exact one (test 12,
+    `tests/LeanObjectModelTests/RefSTApply2.lean`). REFST-APPLY-2b
+    (owner REFST) adds the thunk chain on these devices, unchanged
+    (`ThunkForce`/`ThunkGetAny`/`ThunkGetOwn` with exchanges: invariant,
+    full and cut frames, the cut and `_or` representation forms) and test
+    3's code half (a two-entry over-application where the second callee
+    exchanges a ref the first allocated; a force through a cleared
+    thunk). Typed over-application with exchanges (`AcceptsNX`, the
     `apply_over*_events` forms) is REFST-TYPED's (owner REFST), after it. The merged statements over
     observations of operations keep their names under
     `CodeSpecs.OpsOnly` (`ApplyAux.toInterleaved`, the nest family) or

@@ -25,9 +25,9 @@ the devices below, stated at the callee's actual entry.
   over raw states, where the frame device is unsatisfiable. Each holds of
   a table whose codes exchange nothing (`CodeSpecs.OpsOnly`).
 - **The resets.** An over-application's later calls run over the ledger
-  with the earlier calls' resets (`L ++ Rs`); a device at the base `L`
-  gives its exchanges' condition there (`IRun.swapsAll_resets`), the
-  reset targets staying untracked along the run.
+  with the earlier calls' resets `Rs` at untracked counts; the wrappers
+  thread `Rs` beside the base ledger `L`, `CallGlobal` over `L ++ Rs` and
+  the premise and the devices on `L` (`IRun.callGlobal_readsX`'s form).
 -/
 
 @[expose] public section
@@ -177,50 +177,6 @@ theorem CodeSpecs.swapsKeepKept_nil (S : CodeSpecs) (B : Nat → Nat) (D : List 
     CodeSpecs.SwapsKeepKept S B [] D :=
   fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ io _ _ =>
     CallEvent.swapsAll_of (fun _ _ _ _ _ he => nomatch he) _ io.events
-
-/-! ## The resets -/
-
-/-- **An exchange's Kept condition on the base ledger holds on the
-ledger with resets at untracked counts** before and after it: a reset
-target is at no tracked count, and `Kept` transports across the resets
-(`Kept.of_resets`, `Kept.resets`). -/
-theorem RefSwapKeepsKept.resets {B : Nat → Nat} {L : List InFlight} {D : List Nat}
-    {s t : CallState} {k : RefOp} {x : Nat} {Rs : List InFlight}
-    (h : RefSwapKeepsKept B L D s k x t) (hs : UntrackedResets s.view.heap Rs)
-    (ht : UntrackedResets t.view.heap Rs) : RefSwapKeepsKept B (L ++ Rs) D s k x t := by
-  intro e he hsrc o ho htr hk
-  rcases List.mem_append.mp he with he | he
-  · exact Kept.resets ht (h e he hsrc o ho htr (Kept.of_resets hs hk))
-  · obtain ⟨-, o', ho', hu⟩ := hs e he
-    rw [ho] at ho'; cases ho'
-    simp [hu] at htr
-
-/-- **Along a sequential run, the exchanges' Kept condition on the base
-ledger holds on the ledger with resets** at untracked counts: each
-event keeps every untracked object untracked (`CallStep.fresh`,
-`StepBack.markMt`, `CallFresh.refSwap`). -/
-theorem IRun.swapsAll_resets {E : RuntimeEnv A} {G : Nat → Prop} {B : Nat → Nat}
-    {L : List InFlight} {D : List Nat} {s t : CallState} {evs : List CallEvent}
-    (hr : IRun E G s evs t) :
-    CallEvent.SeqX s evs → CallFresh s → ∀ {Rs : List InFlight}, UntrackedResets s.view.heap Rs →
-      CallEvent.SwapsAll (RefSwapKeepsKept B L D) s evs →
-      CallEvent.SwapsAll (RefSwapKeepsKept B (L ++ Rs) D) s evs := by
-  induction hr with
-  | nil s => exact fun _ _ _ _ _ => trivial
-  | own hs _ ih =>
-    intro hseq h Rs hU hsw
-    obtain ⟨h₁, hk⟩ := hs.fresh h
-    exact ih hseq h₁ (hU.mono hk) hsw
-  | env _ _ => intro h; simp only [CallEvent.SeqX] at h
-  | mark _ _ _ _ _ _ ih =>
-    intro hseq h Rs hU hsw
-    obtain ⟨hm, hseq'⟩ := hseq
-    exact ih hseq' (h.markMt hm) (hU.mono (StepBack.markMt (G := G) hm).2) hsw
-  | refSwap hs _ ih =>
-    intro hseq h Rs hU hsw
-    obtain ⟨h₁, hk⟩ := h.refSwap hs
-    obtain ⟨hsw₁, hsw₂⟩ := hsw
-    exact ⟨hsw₁.resets hU (hU.mono hk), ih hseq h₁ (hU.mono hk) hsw₂⟩
 
 /-! ## At a code's entry -/
 
