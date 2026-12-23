@@ -451,6 +451,9 @@ EOF2
 newwraps="-Wl,--wrap=_Znwm -Wl,--wrap=_ZnamRKSt9nothrow_t -Wl,--wrap=_ZnwmRKSt9nothrow_t"
 newwraps+=" -Wl,--wrap=_ZnamSt11align_val_t -Wl,--wrap=_ZnwmSt11align_val_t"
 newwraps+=" -Wl,--wrap=_ZnamSt11align_val_tRKSt9nothrow_t -Wl,--wrap=_ZnwmSt11align_val_tRKSt9nothrow_t"
+# And mi_malloc, whose blocks the fixture records for the bk and bkg
+# records (the allocator's `AllocView.blocks`, contracts.c `blk_size`).
+newwraps+=" -Wl,--wrap=mi_malloc"
 # contracts.c is compiled with unwind tables: a caught failure's
 # exception unwinds through its callbacks (mark_mt_fn, mark_per_fn) to
 # the catching frame, which a host compiler defaulting to no tables
@@ -1018,6 +1021,62 @@ tgetres|tget t 1: returned s11
 tgetfree|tget t 1: frees 1.-
 tgetvalue|tget t 1: the value changed
 taskimp|taskget s 1: the object is not ObjAt its bytes
+MUT
+# ASSUMED-BACKING-C: a result off its block, a survivor's capacity
+# changed, a ref outside the heap, a wrong free size, a missing free, a
+# sized free of another block, an argument not backed at entry, a
+# compacted object at a nonzero count, a deep-copy source's capacity
+# changed and a copy off its block must each be reported by its record.
+python3 -I - "$work" <<'PY'
+import sys
+work = sys.argv[1]
+lines = open(f"{work}/contracts.txt").read().split("\n")
+def mutate(name, prefix, i, g):
+    out, done = [], False
+    for l in lines:
+        if not done and l.startswith(prefix):
+            ps = l.split(" "); m = g(ps[i]); assert m != ps[i], name
+            ps[i] = m; l = " ".join(ps); done = True
+        out.append(l)
+    assert done, name
+    open(f"{work}/cmut-{name}.txt", "w").write("\n".join(out))
+# a description's field k (K.RC.E.SZ.CAP.BLK.U) set by g
+def d(k, g):
+    return lambda p: ".".join(g(x) if j == k else x for j, x in enumerate(p.split(".")))
+def item(n, g):
+    return lambda p: ",".join(g(x) if j == n else x for j, x in enumerate(p.split(",")))
+def side(n, g):
+    return lambda p: "/".join(g(x) if j == n else x for j, x in enumerate(p.split("/")))
+def plus8(x):
+    return format(int(x, 16) + 8, "x")
+mutate("bkblk", "bk spush.full t.1.", 4, d(5, plus8))
+mutate("bkcap", "bk spush.room t.1.", 3, d(4, plus8))
+mutate("bkheap", "bk rmk - ", 4, d(6, lambda x: "-"))
+mutate("bkfreesz", "bk spush.full t.1.", 5, lambda p: p.replace("0." + p.split(".")[1], "0." + plus8(p.split(".")[1]), 1))
+mutate("bknofree", "bk spush.full t.1.", 5, lambda p: "-")
+mutate("bkother", "bk spush.room t.1.", 5, lambda p: "?.18")
+mutate("bkseed", "bk spush.room t.1.", 2, d(5, lambda x: "-"))
+mutate("bkgcompact", "bkg compact ", 3, item(0, d(1, lambda x: "1")))
+mutate("bkgsrc", "bkg deepcopy ", 2, item(1, side(1, d(4, plus8))))
+mutate("bkgres", "bkg deepcopy ", 3, item(1, d(5, plus8)))
+PY
+while IFS='|' read -r m want; do
+  if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1); then
+    echo "contracts self-test: the $m mutation was not reported"; exit 1
+  fi
+  grep -qF "contractcheck: $want" <<<"$out" ||
+    { echo "contracts self-test: the $m mutation was not reported as: $want"; exit 1; }
+done <<'MUT'
+bkblk|bk spush.full: the result is not allocator-backed
+bkcap|bk spush.room: the argument's capacity, block or kind changed, or its backing
+bkheap|bk rmk: the result is not allocator-backed
+bkfreesz|bk spush.full: the argument's frees
+bknofree|bk spush.full: the argument's frees [], model
+bkother|bk spush.room: a sized free of another block
+bkseed|bk spush.room: the argument is not allocator-backed before the call
+bkgcompact|bkg compact: result object 0 at count 1
+bkgsrc|bkg deepcopy: node 1's capacity, block or kind changed, or its backing
+bkgres|bkg deepcopy: result object 1 is not allocator-backed
 MUT
 # A raw word in a surviving array argument equal to a node's checker
 # address must be reported, not taken for that node.

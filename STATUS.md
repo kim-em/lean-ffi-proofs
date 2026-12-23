@@ -4665,57 +4665,127 @@ and its exit are on main.
   record (`AllocView.ofHeap` fixtures) and FFI code writing a counted header
   on storage of its own (handed to lean-c-ffi-proofs, Kim ledger 56).
   IRUN-BUILD-1 states its restarts over `OtherStepPB` and carries the seed.
-  *Unverified allocation paths* (v4.38.0-rc1, `src/` of the Lean
-  repository; read once, by a model, for this item; neither proved nor
-  reviewed against the model; ASSUMED-BACKING-C below closes them): no path
-  reallocates or grows a Lean object in place, every nonzero-count header
-  is written on allocator memory, and `m_capacity` is written only at an
-  allocation, on these paths outside `lean.h`'s inline functions:
-  - allocator primitives: `lean_alloc_object` (runtime/object.cpp:366,
-    `m_cs_sz = 0` at 372), `lean_alloc_memory` (object.cpp:354),
-    `lean_alloc_small_object_core` (runtime/mimalloc.cpp:39, `m_cs_sz` at
-    50), `lean_dealloc` (object.cpp:269);
-  - tasks and promises: `lean_set_task_header` (object.cpp:1229-1234,
-    `m_rc = -1`, `m_cs_sz = 0`), `alloc_task` (object.cpp:1236, 1247),
-    `lean_promise_new` (object.cpp:1377, 1389, 1394); refs:
-    `lean_st_mk_ref` (runtime/io.cpp:1507-1509);
-  - strings: `string_ensure_capacity` (object.cpp:1663-1672, a copy then
-    `lean_dealloc`), `lean_mk_string_unchecked` (object.cpp:1679) and its
-    callers (1687, 1703, 1716, 1720), `lean_string_to_utf8` (1736),
-    `lean_copy_string` (1768), `lean_string_push_cold` (1784),
-    `lean_string_append` (1795, in place `m_size`/`m_length` at
-    1810-1811), `lean_string_utf8_set` (2130, in place 2140-2141, else
-    2155);
-  - scalar arrays and arrays: `lean_copy_sarray` (object.cpp:2249),
-    `lean_sarray_ensure_capacity` (2273), `lean_byte_array_push` (2310),
-    `lean_float_array_push` (2390), `lean_byte_array_copy_slice` (2337,
-    `m_size` at 2348), the constructors at 2286, 2299, 2322, 2355, 2366,
-    2379, 2410, `lean_copy_expand_array` (2424-2438), `lean_array_push`
-    (2458), `initialize_object` (2572); `lean_mark_persistent` (602, `m_rc`
-    at 609) and `lean_mark_mt` (681, at 697) rewrite counts only;
-    `fix_args` (runtime/apply.cpp:19);
-  - deep copy: `lean_runtime_deep_copy` (runtime/io.cpp:1721-1836);
-  - max sharing: `visit_string` (runtime/sharecommon.cpp:204-211, header
-    and `m_capacity` rewritten after `lean_alloc_string` with the same
-    values), `visit_array`/`visit_sarray`/`visit_ctor` (188, 199, 233,
-    402, 417); the justification depends on `m_check_set` being false:
-    with it set, `check_cache`'s hit in `m_set` (sharecommon.cpp:332-337)
-    runs `inc_st` on its result, which can be a terminal at `m_rc = 0`
-    (compacted or static), so it writes a nonzero header off allocator
-    memory. At v4.38.0-rc1 nothing sets it: `set_check_set`
-    (runtime/sharecommon.h:52, 66) has no caller, both constructors default
-    to false (sharecommon.h:51, 65), and the one use,
-    `sharecommon_persistent_fn share` (kernel/environment.cpp:201), takes
-    the default. A toolchain bump rechecks these lines;
-  - compaction, every object at `m_rc = 0`: `object_compactor::alloc`
-    (runtime/compact.cpp:163-176), `copy_object` (256-261),
-    `insert_sarray` (268-275), `insert_string` (280-288), `insert_array`
-    (313-325), `save_max_sharing`'s rollback (192-196);
-  - read buffers: io.cpp:616, 623, 627, 908, 953; uv/system.cpp:382, 391;
-    uv/tcp.cpp:223; uv/udp.cpp:243; `fit_read_buffer` (uv/buffer.h:39, 45),
-    sizes set within an unchanged capacity;
-  - compiler-emitted static literals (`src/Lean/Compiler/LCNF/EmitC.lean`:342,
-    364, 373, 454), at `m_rc = 0`.
+  *Allocation paths* (v4.38.0-rc1, `src/` of the Lean repository;
+  ASSUMED-BACKING-C): no path reallocates or grows a Lean object in place,
+  every nonzero-count header is written on allocator memory, and
+  `m_capacity` is written only at an allocation. Each path is marked
+  **verified-by-contract**, **verified-by-review** or **open**.
+  - Verified-by-contract: the `bk` and `bkg` records (`fixtures/contracts.c`
+    `backing`, `tests/ContractCheck.lean` `checkBk`, `checkBkg`). Each call
+    runs at counts 1, 2 and -1. The checks: its argument is backed before
+    the call. A surviving argument keeps its block, capacity and backing.
+    An argument that does not survive is freed once, at its extent. Its
+    result and every object reachable from it is backed at a nonzero
+    count. Backing is `AllocBacked` read off the allocator's records, which
+    come from a `--wrap` of `mi_malloc`. Ten mutations in
+    `scripts/fixtures.sh` must each be reported by their own diagnostic.
+    This is evidence only for the arms these calls drive.
+  - Verified-by-review: an independent read-only Codex review, given only
+    the C sources and the three claims, nothing of this repository. It is
+    posted on the ASSUMED-BACKING-C pull request. It covers the arms no
+    fixture calls, every overflow and panic arm among them.
+  - No object of the toolchain's `libleanrt.a` or `libleancpp.a`
+    references a `realloc` (an `nm` scan).
+  - Allocator primitives:
+    - Contract:
+      - `lean_alloc_object` (object.cpp:366): every array, scalar array,
+        string and closure result is at a block of exactly its extent.
+      - `lean_alloc_small_object_core` (mimalloc.cpp:39): every
+        constructor and ref result is in mimalloc's heap.
+      - `lean_dealloc` (object.cpp:269): each freed argument is freed at
+        its extent.
+    - Review:
+      - `lean_alloc_memory` (object.cpp:354).
+      - The null arms, which panic before any header is written.
+  - Tasks and promises (`lean_set_task_header`, `alloc_task`,
+    `lean_promise_new`): review. Each header is written on a fresh
+    small-object allocation (object.cpp:1230-1249, 1388-1394).
+  - Refs: `lean_st_mk_ref` (io.cpp:1507-1509): contract (`bk rmk`).
+  - Strings:
+    - Contract:
+      - `string_ensure_capacity`, both arms.
+      - `lean_mk_string_unchecked` and its callers at 1687 (the lossy
+        recovery), 1703, 1716 and 1720.
+      - `lean_string_to_utf8`, `lean_string_from_utf8_unchecked`,
+        `lean_string_mk` and `lean_string_utf8_extract`.
+      - `lean_copy_string` and its nonlinear form, and
+        `lean_string_push_cold`.
+      - `lean_string_append`, both arms; `m_size` and `m_length` are
+        written in place at 1810-1811.
+      - `lean_string_utf8_set`: in place at 2140-2141, rebuilt at 2155.
+    - Review: the unchecked size sums (object.cpp:1667-1668, 1680, 1758,
+      1788, 1800-1801). They wrap only at sizes near 2^64, which no object
+      in memory has.
+  - Scalar arrays and arrays:
+    - Contract:
+      - `lean_copy_sarray` and its nonlinear form.
+      - `lean_sarray_ensure_capacity`, both the exact and the doubling
+        arm.
+      - `lean_byte_array_push` and `lean_float_array_push`.
+      - `lean_byte_array_copy_slice`: room, growth, exact growth, and the
+        early return; `m_size` is written at 2348.
+      - The constructors at 2286, 2299, 2322, 2355, 2366, 2379 and 2410.
+      - `lean_copy_expand_array` and its nonlinear form, with and without
+        expansion.
+      - `lean_array_push`.
+      - `lean.h`'s `lean_array_pop` and `lean_byte_array_shrink`, which
+        lower the size and keep the capacity.
+      - `fix_args` (apply.cpp:19, `bk lapply`).
+      - `lean_mark_persistent` and `lean_mark_mt`: the `mark` records.
+        Every byte other than `m_rc` is unchanged.
+    - Review:
+      - `initialize_object` (object.cpp:2572): the cached empty array,
+        allocated and then made persistent.
+      - The unchecked sums at 2278-2280, 2311, 2346, 2391, 2428 and 2466,
+        under the same bound.
+  - Deep copy (`lean_runtime_deep_copy`, io.cpp:1721-1836):
+    - Contract: the constructor, array, scalar array and string arms
+      (`bkg deepcopy`).
+    - Review: the task, thunk, closure, promise and error arms
+      (io.cpp:1734-1844).
+  - Max sharing:
+    - Contract: `lean_sharecommon_quick`'s `visit_string`, `visit_array`,
+      `visit_sarray` and `visit_ctor` (`bkg share`).
+    - Review:
+      - `lean_state_sharecommon` and `sharecommon_persistent_fn`, the same
+        visitors from other entry points.
+      - `visit_string`'s rewrite of `m_capacity` (sharecommon.cpp:210).
+        The review's one C3 finding: it stores the same value into the
+        fresh object from 207, not into a live object.
+      - The `m_check_set` dependence: with it set, `check_cache`'s hit in
+        `m_set` (sharecommon.cpp:332-337) runs `inc_st` on its result,
+        which can be a terminal at `m_rc = 0` (compacted or static). That
+        writes a nonzero header off allocator memory. The review flagged
+        this independently. At v4.38.0-rc1 nothing sets the flag:
+        `set_check_set` (runtime/sharecommon.h:52, 66) has no caller,
+        both constructors default to false (sharecommon.h:51, 65), and the
+        one use, `sharecommon_persistent_fn share`
+        (kernel/environment.cpp:201), takes the default. A toolchain bump
+        rechecks these lines.
+  - Compaction:
+    - Contract: every object of the region read back is at `m_rc = 0`.
+      The records call `lean_compacted_region_save`, `_read` and `_free`
+      over constructors, an array, a byte array and strings
+      (`bkg compact`, in a child that runs `lean_initialize_minimal`).
+    - Review:
+      - `copy_object`'s `memcpy` (compact.cpp:259). It copies the source's
+        header, nonzero count included, into a slot of the compactor's own
+        buffer (`lean_alloc_memory`), and 261 clears the count before the
+        slot is an object. No other thread sees the buffer. This is the
+        review's C2 finding.
+      - `object_compactor::alloc` (163-176) grows the buffer by copying it
+        into a new allocation. Every entry keeps its size.
+      - The rollback (192-196) discards an unsaved candidate.
+      - The closure, thunk, ref, task and promise arms.
+  - Read buffers (io.cpp:616, 623, 627, 908, 953; uv/system.cpp:382, 391;
+    uv/tcp.cpp:223; uv/udp.cpp:243; `fit_read_buffer`, uv/buffer.h:39,
+    45): review. Sizes are set within an unchanged capacity, or the result
+    is a new array, and the overflow arms return before allocating.
+  - Compiler-emitted static literals (`src/Lean/Compiler/LCNF/EmitC.lean`:342,
+    364, 373, 447-454): review. They are at `m_rc = 0`.
+  - Open: none of these paths. The review did not see the libuv socket
+    wrapper, `owned_ref` or `start_tracked` (headers outside its input).
+    The paths above call them for native storage, not Lean objects.
   The byte size functions `lean_object_byte_size` and
   `lean_object_data_byte_size` (object.cpp:221, 245) compute an array's,
   scalar array's, string's and closure's size from its fields. A spawned
@@ -4752,11 +4822,6 @@ and its exit are on main.
   `ApplyPhaseDomP`, `ApplyEnvStepsSP`, `ApplyDomSP`; OwnApply's
   `CodeRunsAtP`, `ILiftsAtP` (about 212 declaration lines before
   docstrings).
-- ASSUMED-BACKING-C (owner: A3): the allocation paths ASSUMED-BACKING
-  lists as unverified (*In progress*, ASSUMED-BACKING), each checked
-  against `GState.BackingKept`'s and the seed's evidence by a contract of
-  the path or by a review independent of the one that listed them, and
-  marked verified-by-contract, verified-by-review, or open with a reason.
 - MARK-MEMBER-FACTOR is closed by #188's `GRun.markTodoOwned`.
   Factoring the membership premise into the state was rejected as a
   premise trade: a `DisciplineP` strengthening would weaken merged
