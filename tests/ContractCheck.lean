@@ -1574,6 +1574,22 @@ def bkCaseTable : List BkCase := [
   ⟨"amk", "-", "a", [], [], 5, 5, 5⟩, ⟨"rmk", "-", "r", [], [], 0, 0, 0⟩,
   ⟨"kpure", "-", "k", [], [], 0x18, 0, 0⟩, ⟨"kspawn", "-", "k", [], [], 0, 0, 0⟩]
 
+/-- Each `bk` case's result's E (contracts.c `bk_desc`): a string's
+length, a scalar array's element size, a closure's fixed arguments, 0
+for an array, a ref or a task; pinned, as the extent `AllocBacked`
+asks follows from it. -/
+def bkCaseE (name : String) : Nat :=
+  match name with
+  | "spush.room" | "spush.full" | "spush.wide" | "spushcold" => 4
+  | "sappend.room" | "sappend.full" => 6
+  | "sset.ascii" | "sset.wide" | "smk" => 5
+  | "scopy" | "scopynl" | "sfromutf8" | "smk.unchecked" | "smk.bytes" | "smk.list" | "smk.ascii" => 3
+  | "sextract" | "lapply" => 2
+  | "fpush.room" | "fpush.full" | "fmk" => 8
+  | "stoutf8" | "bcopy" | "bcopynl" | "bpush.room" | "bpush.full" | "bslice.room" | "bslice.grow"
+  | "bslice.exact" | "bslice.off" | "bshrink" | "bmk" | "bmk.unchecked" | "breplicate" | "bmkempty" => 1
+  | _ => 0
+
 /-- What a `bk` record's path does at its argument's entry count (`none`
 for a name or count the fixture does not run): its case, whether its
 result is its argument, and whether the argument is freed. In place, at
@@ -1620,7 +1636,14 @@ free, which only the extent-class objects take. -/
 def checkBk (name bef aft res kids ops frees : String) : Option String :=
   let fail (m : String) : Option String := some s!"bk {name}: {m}"
   let arg : Option (Option (BkDesc × Obj)) := if bef == "-" then some none else (parseBkObj bef).map some
-  let result : Option (Option (BkDesc × Obj)) := if res == "=" then some none else (parseBkObj res).map some
+  -- a new result: its description and whether its block was allocated
+  -- during the call (`+`)
+  let result : Option (Option ((BkDesc × Obj) × Bool)) :=
+    if res == "=" then some none
+    else match res.splitOn "@" with
+      | [d, f] => (parseBkObj d).bind fun r => if f == "+" then some (some (r, true))
+          else if f == "-" then some (some (r, false)) else none
+      | _ => none
   let opPair (s : String) : Option ((BkDesc × Obj) × String) :=
     match s.splitOn "/" with
     | [a, b] => do pure (← parseBkObj a, b)
@@ -1635,11 +1658,15 @@ def checkBk (name bef aft res kids ops frees : String) : Option String :=
       let wantArg := c.arg
       let wantRes := if wantSame then "=" else c.res
       let argKind := match arg with | some (d, _) => d.kind | none => "-"
-      let resKind := match result with | some (r, _) => r.kind | none => "="
+      let resKind := match result with | some ((r, _), _) => r.kind | none => "="
       -- the object returned: the result, or the argument after the call
       let returned : Option (BkDesc × Obj) := match result with
-        | some r => some r
+        | some (r, _) => some r
         | none => parseBkObj aft
+      -- the argument's count after the call, when it survives: the
+      -- call's reference returned with it (`=`), or kept by a borrowing
+      -- call, else dropped
+      let afterRc := if wantSame || name == "sextract" then rc else rc - 1
       let wantCap := if rc == 1 then c.cap1 else c.cap2
       -- the argument: backed at entry, then freed once at its extent or
       -- surviving with its backing kept
@@ -1654,7 +1681,9 @@ def checkBk (name bef aft res kids ops frees : String) : Option String :=
           else if !own.isEmpty then some "the argument survives a free"
           else match parseBkObj aft with
             | none => some s!"the argument after the call is {aft}"
-            | some (d', o') => (bkKept d o d' o').map (s!"the argument's " ++ ·)
+            | some (d', o') =>
+              if d'.rc != afterRc then some s!"the argument's count after the call {d'.rc}, expected {afterRc}"
+              else (bkKept d o d' o').map (s!"the argument's " ++ ·)
         | none => if aft != "-" || !own.isEmpty then some "an argument record without an argument" else none
       let opBad := (os.zipIdx).findSome? fun (((d, o), after), i) =>
         if d.rc != 0 && !d.backed o then some s!"operand {i + 1} is not allocator-backed before the call"
@@ -1666,6 +1695,8 @@ def checkBk (name bef aft res kids ops frees : String) : Option String :=
         | some (r, ro) =>
           if r.sz != c.sz || r.cap != wantCap then
             some s!"the result's size and capacity {r.sz} {r.cap}, expected {c.sz} {wantCap}"
+          else if r.e != bkCaseE name then some s!"the result's E {r.e}, expected {bkCaseE name}"
+          else if result.any (!·.2) then some "the result's block was not allocated by the call"
           else bkCounted "the result" r ro
         | none => some "no result"
       let kidBad := (ks.zipIdx).findSome? fun ((k, ko), i) => bkCounted s!"reached object {i + 1}" k ko
@@ -1683,10 +1714,10 @@ def checkBk (name bef aft res kids ops frees : String) : Option String :=
 /-- A `bkg` result object: its description, its identity (`nI` source
 node I, `r` in the compacted region, `-` neither) and its children's
 indices. -/
-def parseBkgRes (s : String) : Option ((BkDesc × Obj) × String × List Nat) :=
+def parseBkgRes (s : String) : Option ((BkDesc × Obj) × String × List String) :=
   match s.splitOn "@" with
   | [d, rest] => match rest.splitOn ">" with
-    | [id, ks] => do pure (← parseBkObj d, id, ← parseList (ks.replace "+" ",") String.toNat?)
+    | [id, ks] => do pure (← parseBkObj d, id, ← parseList (ks.replace "+" ",") some)
     | _ => none
   | _ => none
 
@@ -1701,16 +1732,20 @@ one's visitors allocate every object (188-233); the compaction's
 objects are all in its region. The deep copy, the quick max sharing and
 the compaction borrow the root, at count 1 (`.held` 2); the stateful
 max sharing consumes it, the fixture keeping one (2) or two (3). -/
-def bkgExpect (name : String) : Option (List (String × List Nat) × List String × Int) :=
-  let copy := [("c", [1, 2, 3, 4]), ("t", []), ("a", [5, 3]), ("s", []), ("c", []), ("t", [])]
-  let shared := [("c", [1, 2, 3, 4]), ("t", []), ("a", [1, 3]), ("s", []), ("c", [])]
+def bkgExpect (name : String) : Option (List (String × Nat × Nat × List String) × List String × Int) :=
+  -- each object's kind, E, SZ and slots (a child's index, or sW the
+  -- tagged scalar W: c2's lean_box(5))
+  let copy := [("c", 4, 0x28, ["1", "2", "3", "4"]), ("t", 5, 6, []), ("a", 0, 2, ["5", "3"]),
+    ("s", 1, 3, []), ("c", 1, 0x10, ["sb"]), ("t", 5, 6, [])]
+  let shared := [("c", 4, 0x28, ["1", "2", "3", "4"]), ("t", 5, 6, []), ("a", 0, 2, ["1", "3"]),
+    ("s", 1, 3, []), ("c", 1, 0x10, ["sb"])]
   match name with
-  | "deepcopy" => some (copy, List.replicate 6 "-", 1)
-  | "deepcopy.held" => some (copy, List.replicate 6 "-", 2)
-  | "share" => some (shared, ["-", "n1", "-", "n4", "-"], 1)
-  | "share.held" => some (shared, ["-", "n1", "-", "n4", "-"], 2)
-  | "sharestate" => some (shared, List.replicate 5 "-", 2)
-  | "sharestate.held" => some (shared, List.replicate 5 "-", 3)
+  | "deepcopy" => some (copy, List.replicate 6 "+", 1)
+  | "deepcopy.held" => some (copy, List.replicate 6 "+", 2)
+  | "share" => some (shared, ["+", "n1", "+", "n4", "+"], 1)
+  | "share.held" => some (shared, ["+", "n1", "+", "n4", "+"], 2)
+  | "sharestate" => some (shared, List.replicate 5 "+", 2)
+  | "sharestate.held" => some (shared, List.replicate 5 "+", 3)
   | "compact" => some (shared, List.replicate 5 "r", 1)
   | "compact.held" => some (shared, List.replicate 5 "r", 2)
   | _ => none
@@ -1738,7 +1773,7 @@ def checkBkg (name src res extra frees : String) : Option String :=
         | none => some s!"node {i} after the call is {after}"
         | some (d', o') => (bkKept d o d' o').map (s!"node {i}'s " ++ ·)
     let compact := name.startsWith "compact"
-    let got := rs.map fun ((r, _), _, ks) => (r.kind, ks)
+    let got := rs.map fun ((r, _), _, ks) => (r.kind, r.e, r.sz, ks)
     let badRes := (rs.zipIdx).findSome? fun (((r, ro), id, _), j) =>
       if ids[j]? != some id then some s!"result object {j} is {id}, expected {ids[j]?.getD "none"}"
       else if compact then (if r.rc != 0 then some s!"result object {j} at count {r.rc}" else none)
@@ -1938,6 +1973,16 @@ def checkLine (line : String) : Option String :=
     | _, _, _ => some s!"bad line {line}"
   | ["bk", name, bef, aft, res, kids, ops, frees] => checkBk name bef aft res kids ops frees
   | ["bkg", name, src, res, extra, frees] => checkBkg name src res extra frees
+  -- the stateful max sharing's returned state reused: a second call on
+  -- an equal graph returns the first call's root
+  | ["bkgstate", name, same] =>
+    if !(name == "sharestate" || name == "sharestate.held") then some s!"bad line {line}"
+    else if same == "1" then none
+    else some s!"bkgstate {name}: the returned state does not give a second call the first call's root"
+  -- the spawned task's closure ran on a worker, its value the task's
+  | ["bktask", worker, value] =>
+    if worker == "1" && value == "1" then none
+    else some s!"bktask: on a worker {worker}, its value {value}"
   | [""] => none
   | _ => some s!"unparsed line {line}"
 
@@ -2181,6 +2226,8 @@ def coverage (lines : List String) : List String := Id.run do
   for n in ["deepcopy", "deepcopy.held", "share", "share.held", "sharestate", "sharestate.held",
       "compact", "compact.held"] do
     unless lines.any (·.startsWith s!"bkg {n} ") do bad := bad ++ [s!"no record starting bkg {n} "]
+  for p in ["bkgstate sharestate ", "bkgstate sharestate.held ", "bktask "] do
+    unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
   for w in ["1", "b", "ffffffffffffffff"] do
     unless lines.contains s!"incscalar {w}" do bad := bad ++ [s!"no incscalar {w} record"]
   return bad

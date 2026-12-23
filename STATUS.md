@@ -4683,9 +4683,12 @@ and its exit are on main.
       whether the argument is freed, the kinds of its result, its borrowed
       operands and the objects it reaches, and the result's size and
       capacity, which tell its arm (for example a slice's exact or
-      doubled growth). For a graph, they also cover the root's count at
-      entry, the result's shape and sharing, and each object's identity
-      (new, a reused source node, or in the region).
+      doubled growth), its element size or fixed arguments, the
+      argument's count after the call, and that a new result's block was
+      allocated during the call. For a graph, they also cover the root's
+      count at entry, the result's shape, slots and sharing, and each
+      object's identity (allocated during the call, a reused source node,
+      or in the region).
     - The checks: the argument is backed before the call. A surviving
       argument keeps its block, capacity and backing, and so does every
       borrowed operand. An argument that does not survive is freed once,
@@ -4693,7 +4696,7 @@ and its exit are on main.
       backed at a nonzero count, except a compacted region's objects,
       which are at 0 and in the region.
     - Coverage asks for every case at every count.
-    - Twenty-nine mutations in `scripts/fixtures.sh` must each be reported
+    - Thirty-six mutations in `scripts/fixtures.sh` must each be reported
       by their own diagnostic.
     - This is evidence only for the arms these calls drive.
   - Verified-by-review: an independent read-only Codex review, given only
@@ -4717,7 +4720,8 @@ and its exit are on main.
   - Tasks:
     - Contract: both `alloc_task` arms (object.cpp:1236, 1247) are at a
       block asked for with exactly the model task's 24 bytes. That holds
-      for a spawned task (`bk kspawn`, run on a worker), whose `m_cs_sz`
+      for a spawned task (`bk kspawn`; `bktask`: its closure ran on a
+      worker and gave the task's value), whose `m_cs_sz`
       is 0 after
       `lean_set_task_header` (1229-1234), and for a completed one
       (`bk kpure`).
@@ -4776,7 +4780,8 @@ and its exit are on main.
         (`bkg sharestate`): its `visit_string` and `visit_sarray` allocate
         (188-211), and so do its `visit_array` and `visit_ctor` (199, 233).
         Every object reachable from the returned state is backed at a
-        nonzero count.
+        nonzero count. That state is the populated one: a second call on
+        an equal graph returns the first call's root (`bkgstate`).
         That includes `visit_string`'s rewrite of the header and
         `m_capacity` (208-211): the result's string is at a block of its
         extent.
@@ -4797,7 +4802,9 @@ and its exit are on main.
         (kernel/environment.cpp:201), takes the default. A toolchain bump
         rechecks these lines.
   - Compaction:
-    - Contract: every object of the region read back is at `m_rc = 0`.
+    - Contract: every object reachable from the read-back root is at
+      `m_rc = 0` and in the region. Objects of the region not reachable
+      from the root are not inspected.
       The records call `lean_compacted_region_save`, `_read` and `_free`
       over constructors, an array, a byte array and strings
       (`bkg compact`, in a child that runs `lean_initialize_minimal`). The

@@ -232,6 +232,7 @@ Output, one record per line, numbers in hex (counts as signed decimal):
 #include <signal.h>
 #include <sys/prctl.h>
 #include <errno.h>
+#include <pthread.h>
 
 void lean_initialize_runtime_module(void);
 /* Not declared by lean.h: the export of `NumRepr.decodeDecimalLit`
@@ -294,6 +295,8 @@ lean_object *__real_lean_alloc_small_object_core(unsigned sz);
 enum { BLKBITS = 22, BLKCAP = 1 << BLKBITS };
 static uintptr_t blkp[BLKCAP];
 static size_t blkszs[BLKCAP];
+/* each block's allocation number, from 1 in allocation order */
+static unsigned long long blkseqs[BLKCAP], blkseq;
 static int blklock, blkn;
 static size_t blk_slot(uintptr_t a) { return (size_t)((a >> 4) * 0x9e3779b97f4a7c15ull >> (64 - BLKBITS)); }
 static void blk_lock(void) { while (__atomic_test_and_set(&blklock, __ATOMIC_ACQUIRE)) { } }
@@ -305,7 +308,7 @@ static void blk_add(void *p, size_t n) {
     size_t i = blk_slot((uintptr_t)p);
     while (blkp[i] && blkp[i] != (uintptr_t)p) i = (i + 1) & (BLKCAP - 1);
     if (!blkp[i]) blkn++;
-    blkp[i] = (uintptr_t)p; blkszs[i] = n;
+    blkp[i] = (uintptr_t)p; blkszs[i] = n; blkseqs[i] = ++blkseq;
     blk_unlock();
 }
 void *__wrap_mi_malloc(size_t n) {
@@ -335,7 +338,7 @@ static void blk_del(void *p) {
                 size_t h = blk_slot(blkp[j]);
                 if (i <= j ? (h <= i || h > j) : (h <= i && h > j)) break;
             }
-            blkp[i] = blkp[j]; blkszs[i] = blkszs[j]; i = j;
+            blkp[i] = blkp[j]; blkszs[i] = blkszs[j]; blkseqs[i] = blkseqs[j]; i = j;
         }
     }
     blk_unlock();
@@ -347,6 +350,23 @@ static size_t blk_size(const void *p) {
     size_t i = blk_slot((uintptr_t)p), r = 0;
     while (blkp[i] && blkp[i] != (uintptr_t)p) i = (i + 1) & (BLKCAP - 1);
     if (blkp[i]) r = blkszs[i];
+    blk_unlock();
+    return r;
+}
+/* The allocation number of the live block starting at p (0 for none),
+   and the number of the last allocation so far. */
+static unsigned long long blk_seq(const void *p) {
+    blk_lock();
+    size_t i = blk_slot((uintptr_t)p);
+    unsigned long long r = 0;
+    while (blkp[i] && blkp[i] != (uintptr_t)p) i = (i + 1) & (BLKCAP - 1);
+    if (blkp[i]) r = blkseqs[i];
+    blk_unlock();
+    return r;
+}
+static unsigned long long blk_now(void) {
+    blk_lock();
+    unsigned long long r = blkseq;
     blk_unlock();
     return r;
 }
@@ -2667,15 +2687,19 @@ static uintptr_t bk_rlo, bk_rhi;
    elements, r first, breadth first, each once: a node's fields read
    only when it is a live block (the block log) or inside the region,
    covering the fields read. kids[i] lists node i's children's indices
-   (scalars skipped), nk[i] their number. */
+   or tagged scalars, in slot order), nk[i] their number. */
 enum { BKR = 256, BKF = 64 };
 static lean_object *bk_seen[BKR];
-static int bk_nseen, bk_kids[BKR][BKF], bk_nk[BKR];
+/* a slot: >= 0 a node's index, < 0 the tagged scalar -slot */
+static long long bk_kids[BKR][BKF];
+static int bk_nseen, bk_nk[BKR];
 static int bk_readable(lean_object *o, size_t span) {
     if (lean_is_scalar(o)) return 0;
     uintptr_t a = (uintptr_t)o;
     size_t b = blk_size(o);
-    if (b) return span <= b;
+    /* a live block's base: both its request and mimalloc's usable size
+       cover the span (mi_usable_size only on a block's base) */
+    if (b) return span <= b && mi_is_in_heap_region(o) && span <= mi_usable_size(o);
     return bk_rlo <= a && a < bk_rhi && span <= bk_rhi - a;
 }
 static void bk_walk(lean_object *r) {
@@ -2689,7 +2713,8 @@ static void bk_walk(lean_object *r) {
         if (!bk_readable(o, span)) m = 0;
         for (size_t j = 0; j < m; j++) {
             lean_object *c = lean_is_ctor(o) ? lean_ctor_get(o, j) : lean_array_get_core(o, j);
-            if (lean_is_scalar(c)) continue;
+            if (bk_nk[k] == BKF) { fprintf(stderr, "contracts: a node of over %d fields\n", BKF); exit(1); }
+            if (lean_is_scalar(c)) { bk_kids[k][bk_nk[k]++] = -(long long)(uintptr_t)c; continue; }
             int at = -1;
             for (int i = 0; at < 0 && i < bk_nseen; i++) if (bk_seen[i] == c) at = i;
             if (at < 0) {
@@ -2697,7 +2722,6 @@ static void bk_walk(lean_object *r) {
                 at = bk_nseen;
                 bk_seen[bk_nseen++] = c;
             }
-            if (bk_nk[k] == BKF) { fprintf(stderr, "contracts: a node of over %d children\n", BKF); exit(1); }
             bk_kids[k][bk_nk[k]++] = at;
         }
     }
@@ -2746,7 +2770,14 @@ static lean_object *bk_list(const char *s) {
     return l;
 }
 static lean_object *bk_f3(lean_object *a, lean_object *b, lean_object *c) { (void)b; (void)c; return a; }
-static lean_object *bk_taskfn(lean_object *u) { (void)u; return lean_box(3); }
+/* the thread the spawned task's closure ran on, for `bktask` */
+static pthread_t bk_main;
+static int bk_onworker = -1;
+static lean_object *bk_taskfn(lean_object *u) {
+    (void)u;
+    __atomic_store_n(&bk_onworker, !pthread_equal(pthread_self(), bk_main), __ATOMIC_RELEASE);
+    return lean_box(3);
+}
 
 /* `bk NAME BEFORE AFTER RES KIDS OPS FREES`: a call on one object
    argument (node 0; - for a call without one). BEFORE its description
@@ -2762,6 +2793,7 @@ static lean_object *bk_a, *bk_op[BKO];
 static uintptr_t bk_addr[1 + BKO];
 static char bk_opbefore[BKO][128];
 static int bk_held, bk_nop;
+static unsigned long long bk_epoch;
 static void bk_print(lean_object *o) { char b[128]; bk_desc(b, sizeof b, o); printf(" %s", b); }
 static void bk_begin(const char *name, lean_object *a, int rc) {
     bk_a = a; bk_addr[0] = (uintptr_t)a; bk_held = 0;
@@ -2775,6 +2807,7 @@ static void bk_begin(const char *name, lean_object *a, int rc) {
     }
     printf("bk %s", name);
     if (a) bk_print(a); else printf(" -");
+    bk_epoch = blk_now();
     nlog = 0; logging = 1;
 }
 /* `borrowed`: the call borrowed the argument, the fixture's reference
@@ -2782,9 +2815,15 @@ static void bk_begin(const char *name, lean_object *a, int rc) {
 static void bk_end(lean_object *r, int borrowed) {
     logging = 0;
     char b[128];
-    int live = bk_a && bk_live(bk_addr[0]);
-    if (!bk_a) printf(" -"); else { bk_after(b, sizeof b, bk_addr[0]); printf(" %s", b); }
-    if (live && (uintptr_t)r == bk_addr[0]) printf(" ="); else bk_print(r);
+    int live = bk_addr[0] && bk_live(bk_addr[0]);
+    if (!bk_addr[0]) printf(" -"); else { bk_after(b, sizeof b, bk_addr[0]); printf(" %s", b); }
+    int same = live && (uintptr_t)r == bk_addr[0];
+    if (same) printf(" =");
+    else {
+        /* + when the result's block was allocated during the call */
+        bk_print(r);
+        printf("@%c", !lean_is_scalar(r) && blk_seq(r) > bk_epoch ? '+' : '-');
+    }
     bk_walk(r);
     if (bk_nseen <= 1) printf(" -");
     for (int i = 1; i < bk_nseen; i++) { bk_desc(b, sizeof b, bk_seen[i]); printf("%s%s", i > 1 ? "," : " ", b); }
@@ -2803,9 +2842,16 @@ static void bk_end(lean_object *r, int borrowed) {
             fprintf(stderr, "contracts: bk: a borrowed operand was freed\n");
             _exit(1);
         }
-    if (lean_is_scalar(r) || bk_live((uintptr_t)r)) lean_dec(r);
-    if (live && bk_held) lean_dec(bk_a);
-    if (live && borrowed) lean_dec(bk_a);
+    /* drop the references the record shows: the argument's only when
+       its count covers them (else leak, the record failing its count) */
+    int drops = same + (live && bk_held) + (live && borrowed);
+    if (live && drops) {
+        int c = ((lean_object *)bk_addr[0])->m_rc;
+        if (c < 0) c = -c;
+        if (c < drops) drops = 0;
+        for (int i = 0; i < drops; i++) lean_dec((lean_object *)bk_addr[0]);
+    }
+    if (!same && (lean_is_scalar(r) || bk_live((uintptr_t)r))) lean_dec(r);
     bk_nop = 0;
 }
 #define BK(name, mkarg, rc, call) \
@@ -2819,9 +2865,10 @@ static void bk_end(lean_object *r, int borrowed) {
 /* `bkg NAME SRC RES EXTRA FREES`: a call on a graph: SRC each source
    node's descriptions before and after the call, D/D' (D' as
    `bk_after`), RES each object reachable from the result (`bk_walk`) as
-   D@ID>KIDS, ID nI when it is source node I, r when it is in the
-   compacted region, else -, KIDS its children's indices in RES joined
-   by + (- for none), EXTRA the descriptions of the objects reachable
+   D@ID>SLOTS, ID nI when it is source node I, r when it is in the
+   compacted region, + when its block was allocated during the call,
+   else -, SLOTS its fields in order, each a child's index in RES or sW
+   the tagged scalar W, joined by + (- for none), EXTRA the descriptions of the objects reachable
    from the other object the call returns (the stateful max sharing's
    state; - for none), FREES as for del, the nodes the source's. */
 enum { BKN = 8 };
@@ -2858,6 +2905,7 @@ static void bkg_begin(const char *name, lean_object *root, int refs) {
         bk_desc(bkg_before[i], sizeof bkg_before[i], bkg_src[i]);
     }
     printf("bkg %s", name);
+    bk_epoch = blk_now();
     nlog = 0; logging = 1;
 }
 /* Whether every source node is live, so that the fixture may drop it. */
@@ -2880,10 +2928,15 @@ static int bkg_end2(lean_object *r, lean_object *extra) {
         for (int j = 0; j < bkg_n; j++) if (bkg_addr[j] == a) src = j;
         if (src >= 0) printf("n%d", src);
         else if (bk_rlo <= a && a < bk_rhi) printf("r");
+        else if (blk_seq(bk_seen[i]) > bk_epoch) printf("+");
         else printf("-");
         printf(">");
         if (bk_nk[i] == 0) printf("-");
-        for (int j = 0; j < bk_nk[i]; j++) printf("%s%d", j ? "+" : "", bk_kids[i][j]);
+        for (int j = 0; j < bk_nk[i]; j++) {
+            long long v = bk_kids[i][j];
+            if (v >= 0) printf("%s%lld", j ? "+" : "", v);
+            else printf("%ss%llx", j ? "+" : "", (unsigned long long)-v);
+        }
     }
     if (extra) bk_walk(extra); else bk_nseen = 0;
     if (bk_nseen == 0) printf(" -");
@@ -2983,6 +3036,16 @@ static void bk_sharestate(int refs) {
     bkg_begin(refs > 1 ? "sharestate.held" : "sharestate", root, refs);
     lean_object *p = lean_state_sharecommon(tc, st, root);
     int live = bkg_end2(lean_ctor_get(p, 0), lean_ctor_get(p, 1));
+    /* `bkgstate NAME SAME`: the returned state is the populated one: a
+       second call on an equal graph returns the first call's root
+       (SAME 1) */
+    lean_object *st2 = lean_ctor_get(p, 1);
+    lean_inc(st2);
+    lean_object *root2 = bkg_build();
+    lean_object *p2 = lean_state_sharecommon(tc, st2, root2);
+    printf("bkgstate %s %d\n", refs > 1 ? "sharestate.held" : "sharestate",
+           lean_ctor_get(p2, 0) == lean_ctor_get(p, 0));
+    lean_dec(p2);
     lean_dec(p);
     if (live) for (int i = 0; i < refs; i++) lean_dec(root);
 }
@@ -3028,11 +3091,16 @@ static void bk_fork(void) {
            allocation alone (its FREES -, none logged); nothing writes
            `logging` while the worker runs. */
         lean_init_task_manager_using(2);
+        bk_main = pthread_self();
         printf("bk kspawn - -");
+        bk_epoch = blk_now();
         lean_object *t = lean_task_spawn_core(lean_alloc_closure((void *)bk_taskfn, 1, 0), 0, false);
         bk_print(t);
-        printf(" - - -\n");
-        lean_task_get(t);
+        printf("@%c - - -\n", blk_seq(t) > bk_epoch ? '+' : '-');
+        /* `bktask WORKER VALUE`: the closure ran on another thread
+           (WORKER 1) and the task's value is its result (VALUE 1) */
+        lean_object *v = lean_task_get(t);
+        printf("bktask %d %d\n", __atomic_load_n(&bk_onworker, __ATOMIC_ACQUIRE), v == lean_box(3));
         lean_dec(t);
         fflush(stdout);
         _exit(0);

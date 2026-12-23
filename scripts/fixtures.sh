@@ -1051,6 +1051,12 @@ def plus8(x):
     return format(int(x, 16) + 8, "x")
 def const(v):
     return lambda p, ps=None: v
+# a bk result's description, its freshness suffix (@+ or @-) kept
+def res(g):
+    def f(p, ps=None):
+        dsc, rest = p.split("@", 1)
+        return g(dsc) + "@" + rest
+    return f
 # the result off its block, a survivor's capacity changed with its
 # backing kept, its block changed, its backing lost, a ref off a block,
 # a wrong free size, an argument surviving a call that frees it, a sized
@@ -1058,19 +1064,19 @@ def const(v):
 # where the call works in place, a reached object off its block, a
 # borrowed operand's capacity changed, a result at count 0, a count the
 # fixture does not run
-mutate("bkblk", "bk spush.full t.1.", 4, d(plus8, 5))
+mutate("bkblk", "bk spush.full t.1.", 4, res(d(plus8, 5)))
 mutate("bkcap", "bk spush.room t.1.", 3, d(plus8, 4, 5, 6))
 mutate("bkblock", "bk spush.room t.1.", 3, d(plus8, 5, 6))
 mutate("bkbacking", "bk spush.room t.1.", 3, d(const("-"), 6))
-mutate("bkheap", "bk rmk - ", 4, d(const("-"), 5))
+mutate("bkheap", "bk rmk - ", 4, res(d(const("-"), 5)))
 mutate("bkfreesz", "bk spush.full t.1.", 7, lambda p, ps: p.replace("0." + p.split(".")[1], "0." + plus8(p.split(".")[1]), 1))
 mutate("bksurvive", "bk spush.full t.1.", 3, lambda p, ps: ps[2])
 mutate("bkother", "bk spush.room t.1.", 7, const("?.18"))
 mutate("bkseed", "bk spush.room t.1.", 2, d(const("-"), 5))
-mutate("bkres", "bk spush.room t.1.", 4, lambda p, ps: ps[2])
+mutate("bkres", "bk spush.room t.1.", 4, lambda p, ps: ps[2] + "@+")
 mutate("bkkid", "bk fdata s.1.", 5, item(0, d(const("-"), 5)))
 mutate("bkop", "bk bslice.room s.1.", 6, item(0, side(1, d(plus8, 4, 5, 6))))
-mutate("bkzero", "bk rmk - ", 4, d(const("0"), 1))
+mutate("bkzero", "bk rmk - ", 4, res(d(const("0"), 1)))
 mutate("bkcase", "bk spush.room t.1.", 2, d(const("3"), 1))
 # the bkg records (fields: 2 SRC, 3 RES, 4 EXTRA, 5 FREES): a compacted
 # object at a nonzero count, a deep-copy
@@ -1081,7 +1087,7 @@ mutate("bkgcompact", "bkg compact ", 3, item(0, d(const("1"), 1)))
 mutate("bkgsrc", "bkg deepcopy ", 2, item(1, side(1, d(plus8, 4, 5, 6))))
 mutate("bkgres", "bkg deepcopy ", 3, item(1, d(plus8, 5)))
 mutate("bkgtopo", "bkg share ", 3, item(2, lambda x: x.replace(">1+3", ">3+1")))
-mutate("bkgid", "bkg deepcopy ", 3, item(1, lambda x: x.replace("@-", "@n1")))
+mutate("bkgid", "bkg deepcopy ", 3, item(1, lambda x: x.replace("@+", "@n1")))
 mutate("bkgregion", "bkg compact ", 3, item(0, lambda x: x.replace("@r", "@-")))
 mutate("bkgzero", "bkg deepcopy ", 3, item(0, d(const("0"), 1)))
 mutate("bkgfree", "bkg deepcopy ", 5, const("0.-"))
@@ -1091,7 +1097,8 @@ mutate("bkgfree", "bkg deepcopy ", 5, const("0.-"))
 mutate("bkcount", "bk spush.room t.1.", 3, d(const("0"), 1))
 mutate("bkopmissing", "bk bslice.room s.1.", 6, const("-"))
 mutate("bkkidmissing", "bk fdata s.1.", 5, const("-"))
-mutate("bkarm", "bk bslice.exact s.1.", 4, d(lambda x: "e", 4))
+mutate("bkarm", "bk bslice.exact s.1.", 4,
+       res(lambda p: ".".join({4: "e", 5: "26", 6: "28"}.get(j, x) for j, x in enumerate(p.split(".")))))
 mutate("bkgshareid", "bkg share ", 3, item(1, lambda x: x.replace("@n1", "@-")))
 mutate("bkgroot", "bkg deepcopy.held ", 2, item(0, lambda x: x.replace("c.2.", "c.1.")))
 def first_counted(p, ps=None):
@@ -1100,6 +1107,17 @@ def first_counted(p, ps=None):
     xs[k] = d(const("-"), 5)(xs[k])
     return ",".join(xs)
 mutate("bkgstate", "bkg sharestate ", 4, first_counted)
+# a survivor's count not the call's, a result block that predates the
+# call, a result's element size changed, a deep copy's scalar slot
+# dropped, a copy that predates the call, a returned state that does not
+# share a second call's result, a spawned task run inline
+mutate("bkaftercount", "bk bslice.off s.2.", 3, d(const("1"), 1))
+mutate("bkfresh", "bk spush.full t.1.", 4, lambda p, ps: p.replace("@+", "@-"))
+mutate("bke", "bk fmk a.1.", 4, res(d(const("1"), 2)))
+mutate("bkgslot", "bkg deepcopy ", 3, item(4, lambda x: x.replace(">sb", ">-")))
+mutate("bkgfresh", "bkg deepcopy ", 3, item(0, lambda x: x.replace("@+", "@-")))
+mutate("bkgstatesame", "bkgstate sharestate ", 2, const("0"))
+mutate("bktask", "bktask ", 1, const("0"))
 PY
 while IFS='|' read -r m want; do
   if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1); then
@@ -1137,6 +1155,13 @@ bkarm|bk bslice.exact: the result's size and capacity 7 14, expected 7 7
 bkgshareid|bkg share: result object 1 is -, expected n1
 bkgroot|bkg deepcopy.held: the root at count 1, expected 2
 bkgstate|bkg sharestate: returned state object
+bkaftercount|bk bslice.off: the argument's count after the call 1, expected 2
+bkfresh|bk spush.full: the result's block was not allocated by the call
+bke|bk fmk: the result's E 1, expected 8
+bkgslot|bkg deepcopy: the result graph
+bkgfresh|bkg deepcopy: result object 0 is -, expected +
+bkgstatesame|bkgstate sharestate: the returned state does not give a second call the first call's root
+bktask|bktask: on a worker 0
 MUT
 # A raw word in a surviving array argument equal to a node's checker
 # address must be reported, not taken for that node.
