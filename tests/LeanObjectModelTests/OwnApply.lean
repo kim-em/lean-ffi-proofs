@@ -2194,7 +2194,7 @@ theorem yLiftsSeq {E : RuntimeEnv A} {hf : Nat → Nat} {V₁ : AllocView} {rd�
     fun c hc => hc.lift (P := (· = 0x40)) (fun q hq => hq.elim (ha q) fun h => h.elim)
       fun a o b hao hb e => by subst e; rw [yV₁_X] at hao; cases hao; cases hb
   refine ⟨by simp only [RunState.callee, hL]; exact CallReads.nil, fun c hc o ho _ => ?_, fun g hg => hg.elim, fun c _ hq => hq.elim,
-    fun c o ho => ?_, fun _ => by obtain ⟨-, -, K, hK, rfl⟩ := hRE; rfl⟩
+    fun c o ho => ?_⟩
   · simp only [RunState.callee] at hV hc ho ⊢
     rw [hV] at hc ho ⊢
     obtain rfl := hr c hc
