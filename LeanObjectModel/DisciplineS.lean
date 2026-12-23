@@ -370,4 +370,266 @@ theorem GState.writerRoot_congr {g g' : GState} {W : List Nat}
     exact ⟨fun ⟨w, hw, hW, hr⟩ => ⟨w, ⟨hw, hW⟩, hr⟩, fun ⟨w, ⟨hw, hW⟩, hr⟩ => ⟨w, hw, hW, hr⟩⟩
   rw [key, key, h]
 
+
+/-! ### The call's writers' parks among the operations' -/
+
+/-- What the call's writers park, summed over the operations in flight. -/
+theorem GState.callPark_eq_sum (g : GState) (W : List Nat) (q : Nat) :
+    g.callPark (· ∈ W) q = (g.pend.map fun op => match op with
+      | .writer w => if w.dst ∈ W then w.parked q else 0
+      | _ => 0).sum := by
+  unfold GState.callPark GState.writers
+  induction g.pend with
+  | nil => rfl
+  | cons op l ih =>
+    simp only at ih
+    cases op <;> simp only [List.filterMap_cons, PendingOp.writer?, List.map_cons, List.sum_cons, ih,
+      List.filter_cons, Nat.zero_add]
+    rename_i w
+    by_cases h : w.dst ∈ W <;> simp [h, ih]
+
+/-- An operation's share of what the call's writers park is at most what
+it parks, and nothing of what the get windows park. -/
+theorem PendingOp.callPark_le (op : PendingOp) (W : List Nat) (q : Nat) :
+    (match op with
+      | .writer w => if w.dst ∈ W then w.parked q else 0
+      | _ => 0) + op.winParked q ≤ op.parked q := by
+  cases op with
+  | writer w => by_cases h : w.dst ∈ W <;> simp [h, PendingOp.winParked, PendingOp.parked]
+  | refGet x w ph l =>
+    simp only [PendingOp.winParked, PendingOp.parked, Nat.zero_add]; omega
+  | _ => simp [PendingOp.winParked, PendingOp.parked]
+
+theorem List.sum_map_le_map {α : Type} (l : List α) (F G : α → Nat) (h : ∀ a ∈ l, F a ≤ G a) :
+    (l.map F).sum ≤ (l.map G).sum := by
+  induction l with
+  | nil => exact Nat.le_refl _
+  | cons a t ih =>
+    simp only [List.map_cons, List.sum_cons]
+    exact Nat.add_le_add (h a List.mem_cons_self) (ih fun b hb => h b (List.mem_cons_of_mem _ hb))
+
+theorem List.sum_map_add' {α : Type} (l : List α) (F G : α → Nat) :
+    (l.map fun a => F a + G a).sum = (l.map F).sum + (l.map G).sum := by
+  induction l with
+  | nil => rfl
+  | cons a t ih => simp only [List.map_cons, List.sum_cons, ih]; omega
+
+/-- What the call's writers park and what the get windows park are apart
+among what the operations park. -/
+theorem GState.callPark_add_winHeld_le (g : GState) (W : List Nat) (q : Nat) :
+    g.callPark (· ∈ W) q + g.winHeld q ≤ g.pendHeld q := by
+  rw [GState.callPark_eq_sum]
+  unfold GState.winHeld GState.pendHeld
+  rw [← List.sum_map_add']
+  exact List.sum_map_le_map _ _ _ fun op _ => op.callPark_le W q
+
+theorem GState.callPark_le_pendHeld (g : GState) (W : List Nat) (q : Nat) :
+    g.callPark (· ∈ W) q ≤ g.pendHeld q := by
+  have := g.callPark_add_winHeld_le W q; omega
+
+/-- What the call's writers park and what another operation in flight
+parks are apart among what the operations park. -/
+theorem List.sum_map_add_le_of_mem {α : Type} [DecidableEq α] {l : List α} {a : α} (F G : α → Nat)
+    (ha : a ∈ l) (h0 : F a = 0) (hle : ∀ b, F b ≤ G b) : (l.map F).sum + G a ≤ (l.map G).sum := by
+  have e1 := List.sum_map_erase (F := F) ha
+  have e2 := List.sum_map_erase (F := G) ha
+  have := List.sum_map_le_map (l.erase a) F G fun b _ => hle b
+  omega
+
+theorem GState.callPark_add_parked_le {g : GState} {W : List Nat} {op : PendingOp} (hop : op ∈ g.pend)
+    (hW : ∀ w, op = .writer w → w.dst ∉ W) (q : Nat) :
+    g.callPark (· ∈ W) q + op.parked q ≤ g.pendHeld q := by
+  rw [GState.callPark_eq_sum]
+  unfold GState.pendHeld
+  refine List.sum_map_add_le_of_mem _ (fun op : PendingOp => op.parked q) hop ?_ fun o =>
+    Nat.le_trans (Nat.le_add_right _ _) (o.callPark_le W q)
+  cases op with
+  | writer w => simp [hW w rfl]
+  | _ => rfl
+
+/-- A sum over a list depends on the multiplicities of the elements it
+counts alone. -/
+theorem List.sum_map_eq_zero_of {α : Type} {l : List α} {F : α → Nat} (h : ∀ a ∈ l, F a = 0) :
+    (l.map F).sum = 0 := by
+  induction l with
+  | nil => rfl
+  | cons b t ih =>
+    simp only [List.map_cons, List.sum_cons, h b List.mem_cons_self, Nat.zero_add]
+    exact ih fun a ha => h a (List.mem_cons_of_mem _ ha)
+
+theorem List.sum_map_congr_count {α : Type} [DecidableEq α] {l l' : List α} {F : α → Nat}
+    (h : ∀ a, F a ≠ 0 → l'.count a = l.count a) : (l'.map F).sum = (l.map F).sum := by
+  induction l' generalizing l with
+  | nil =>
+    refine (List.sum_map_eq_zero_of fun a ha => Classical.byContradiction fun hne => ?_).symm
+    have h1 := h a hne
+    have h2 := List.count_pos_iff.mpr ha
+    simp only [List.count_nil] at h1
+    omega
+  | cons a t ih =>
+    simp only [List.map_cons, List.sum_cons]
+    by_cases ha : F a = 0
+    · rw [ha, Nat.zero_add]
+      exact ih fun b hb => by
+        have := h b hb
+        have hab : b ≠ a := fun e => hb (e ▸ ha)
+        rw [List.count_cons] at this
+        simpa [Ne.symm hab] using this
+    · have hmem : a ∈ l := by
+        have := h a ha
+        rw [List.count_cons_self] at this
+        exact List.count_pos_iff.mp (by omega)
+      have e := List.sum_map_erase (F := F) hmem
+      rw [ih (l := l.erase a) fun b hb => by
+        have := h b hb
+        rw [List.count_erase, List.count_cons] at *
+        by_cases e : b = a
+        · subst e; simp at this ⊢; omega
+        · simp [Ne.symm e] at this ⊢; omega]
+      omega
+
+/-- The call's writers' parks after another thread's step are those
+before: it keeps each of the call's writers' records
+(`OtherStepT.callWriters`). -/
+theorem GState.callPark_of_counts {g g' : GState} {W : List Nat}
+    (h : ∀ w : EdgeWriter, w.dst ∈ W → g'.pend.count (.writer w) = g.pend.count (.writer w)) (q : Nat) :
+    g'.callPark (· ∈ W) q = g.callPark (· ∈ W) q := by
+  rw [GState.callPark_eq_sum, GState.callPark_eq_sum]
+  exact List.sum_map_congr_count (fun op hne => by
+    cases op with
+    | writer w =>
+      by_cases hw : w.dst ∈ W
+      · exact h w hw
+      · simp [hw] at hne
+    | _ => simp at hne)
+
+/-- The call's writers' roots after another thread's step are those
+before. -/
+theorem GState.writerRoot_of_counts {g g' : GState} {W : List Nat}
+    (h : ∀ w : EdgeWriter, w.dst ∈ W → g'.pend.count (.writer w) = g.pend.count (.writer w)) (r : Nat) :
+    (∃ w ∈ g'.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r) ↔
+      (∃ w ∈ g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r) := by
+  have hm : ∀ {g : GState} {w : EdgeWriter}, w ∈ g.writers ↔ 0 < g.pend.count (.writer w) := by
+    intro g w
+    unfold GState.writers
+    rw [List.count_pos_iff, List.mem_filterMap]
+    constructor
+    · rintro ⟨op, hop, e⟩
+      cases op <;> simp [PendingOp.writer?] at e
+      subst e; exact hop
+    · intro hw; exact ⟨_, hw, rfl⟩
+  constructor
+  · rintro ⟨w, hw, hW, hr⟩; exact ⟨w, hm.2 (h w hW ▸ hm.1 hw), hW, hr⟩
+  · rintro ⟨w, hw, hW, hr⟩; exact ⟨w, hm.2 ((h w hW).symm ▸ hm.1 hw), hW, hr⟩
+
+/-- A writer's roots are among the roots the operations in flight expose. -/
+theorem GState.writerRoot_pendRoot {g : GState} {w : EdgeWriter} (hw : w ∈ g.writers) {r : Nat}
+    (hr : (PendingOp.writer w).Root r) : g.PendRoot r := by
+  have hop : PendingOp.writer w ∈ g.pend := by
+    unfold GState.writers at hw
+    obtain ⟨op, hop, e⟩ := List.mem_filterMap.mp hw
+    cases op <;> simp [PendingOp.writer?] at e
+    subst e; exact hop
+  rcases hr with h | h | h
+  · exact .inl (Nat.lt_of_lt_of_le h (PendingOp.parked_le_pendHeld hop r))
+  · exact .inr (.inl (Nat.lt_of_lt_of_le h (GState.acquires_le_pendAcq hop r)))
+  · exact .inr (.inr ⟨_, hop, h⟩)
+
+
+/-! ### What another operation in flight reaches the other threads reach,
+the call's writers' parks the call's -/
+
+/-- **What one operation in flight reaches is reached from its parked
+references, its acquisitions or a persistent object**: `PendReach.of_roots`
+for one operation, its lender's chain from a reference it parks. -/
+theorem GState.OpReach.of_roots {g : GState} {op : PendingOp} {Rt : Nat → Prop} (hw : g.PendingWF)
+    (hop : op ∈ g.pend)
+    (h1 : ∀ r, 0 < op.parked r → Rt r) (h2 : ∀ r, 0 < op.acquires r → Rt r)
+    (h3 : ∀ r o, g.V.heap r = some o → o.1.rc = 0 → r ∉ g.D → Rt r) {x : Nat}
+    (hx : g.OpReach op x) : OwnedReach g.V.heap g.L (fun _ => True) Rt x := by
+  refine hx.trans_roots fun r hr => ?_
+  rcases hr with hr | hr | hn
+  · exact .root (h1 r hr)
+  · exact .root (h2 r hr)
+  · rcases (hw.lender _ hop).lender_or with ⟨a, l, hok, hnl, hpk⟩ | ⟨w, rfl⟩ | ⟨x₀, w₀, b₀, rfl⟩ | ⟨t₀, a₀, rfl⟩
+    rotate_left
+    · exact .root (h1 r (by have := EdgeWriter.parked_node (w := w) hn; simp only [PendingOp.parked]; omega))
+    · simp [PendingOp.nodes, Lender.nodes] at hn
+    · simp [PendingOp.nodes] at hn
+    rw [hnl] at hn
+    have hchain : ∀ {chain : List Nat}, g.ChainTo chain a →
+        (∀ h : 0 < chain.length, OwnedReach g.V.heap g.L (fun _ => True) Rt chain[0]) →
+        ∀ y ∈ chain, OwnedReach g.V.heap g.L (fun _ => True) Rt y := fun {chain} hc h0 =>
+      chain_forall h0 fun k hk ih => by
+        obtain ⟨o, ho, hlt⟩ := hc.2.2.1 k chain[k] chain[k + 1]
+          (List.getElem?_eq_getElem (by omega)) (List.getElem?_eq_getElem hk)
+        exact .edge ih ho (by omega) trivial
+    cases l with
+    | parked q => simp [Lender.nodes] at hn
+    | slot chain =>
+      refine hchain hok (fun h0 => .root (h1 _ ?_)) r hn
+      cases chain with
+      | nil => cases h0
+      | cons c t =>
+        have h₂ := hpk c
+        simp [Lender.parkedAt] at h₂ ⊢; omega
+    | persistent chain =>
+      obtain ⟨hc, r0, o, hh, ho, h0⟩ := hok
+      refine hchain hc (fun hl => .root ?_) r hn
+      cases chain with
+      | nil => cases hl
+      | cons c t =>
+        simp only [List.head?_cons, Option.some.injEq] at hh; subst hh
+        exact h3 _ o ho h0 (hc.2.1 _ List.mem_cons_self)
+
+/-- **What an operation in flight but the call's writers reaches, the
+other threads reach with the call's writers' parks the call's**
+(`AccessibleX` at `callPark`): its parked references are among the
+threads' beside the call's, its caller's and the call's writers'
+(`committed`, `GState.callPark_add_parked_le`), and so are its
+acquisitions' (`committed`'s pending increments). -/
+theorem GState.OpReach.accessibleX {hf : Nat → Nat} {s : RunState} {W : List Nat} {op : PendingOp}
+    (hw : s.g.PendingWF)
+    (hcom : ∀ q, s.mine q + hf q + s.g.markHeld q + s.g.pendHeld q + s.g.L.count (.incPending q) ≤
+      s.g.held q)
+    (hop : op ∈ s.g.pend) (hW : ∀ w, op = .writer w → w.dst ∉ W) {x : Nat} (hx : s.g.OpReach op x) :
+    AccessibleX hf (s.g.callPark (· ∈ W)) s x :=
+  GState.OpReach.of_roots hw hop
+    (fun r h => .inl (by
+      have := hcom r; have := GState.callPark_add_parked_le hop hW r; omega))
+    (fun r h => .inl (by
+      have := hcom r; have := s.g.callPark_le_pendHeld W r
+      have := GState.acquires_le_pendAcq hop r; have := hw.ledger r; omega))
+    (fun r o ho h0 hrD => .inr ⟨⟨o, ho, h0⟩, hrD⟩) hx
+
+section
+variable {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat}
+
+/-- `OtherStepP.disciplineX`'s `hcX` at the call's writers' parks: a step
+of another thread keeping the call's writers consumes only references
+beside the call's, its caller's and the call's writers' (`notPending`). -/
+theorem OtherStepP.hcX_callPark {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} {W : List Nat}
+    (h : OtherStepP A Ψ Q Pw hf c p s s')
+    (hkeep : ∀ w : EdgeWriter, w.dst ∈ W → s'.g.pend.count (.writer w) = s.g.pend.count (.writer w)) :
+    ∀ q, 0 < c q → s.mine q + s.g.callPark (· ∈ W) q + hf q < s.g.held q := fun q hq => by
+  have h1 := h.notPending q
+  have h2 := s'.g.callPark_add_winHeld_le W q
+  have h3 := GState.callPark_of_counts hkeep q
+  have h4 := Nat.min_le_right (p q + (s.g.L.count (.incPending q) - s'.g.L.count (.incPending q)))
+    (s'.g.winHeld q - s.g.winHeld q)
+  omega
+
+/-- `OtherStepP.disciplineX`'s `hopX` at the call's writers' parks: the
+operation a step of another thread's operation advances is none of the
+call's writers (`hkeep`). -/
+theorem OtherStepP.hopX_callPark {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} {W : List Nat}
+    (_h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineB Q Pw hf s)
+    (hkeep : ∀ w : EdgeWriter, w.dst ∈ W → s'.g.pend.count (.writer w) = s.g.pend.count (.writer w)) :
+    PendStep A c p s.g s'.g → ∀ op ∈ s.g.pend, s'.g.pend.count op ≠ s.g.pend.count op →
+      ∀ x, s.g.OpReach op x → AccessibleX hf (s.g.callPark (· ∈ W)) s x :=
+  fun _ _ hop hne _ hx => GState.OpReach.accessibleX hd.pendWF hd.committed hop
+    (fun w e hW => hne (e ▸ hkeep w hW)) hx
+
+end
+
 end LeanObjectModel
