@@ -789,7 +789,7 @@ theorem own_adopt {Ψ : RetPolicy} {Qm : Nat → Prop} {cw : Nat → Prop} [Deci
       · subst e
         change LeanHeap.ofList lE 0x100 = some o at h'
         cases h'
-        exact ⟨by decide, ZeroPadded.of_not_ctor fun _ _ h => by cases h⟩
+        exact .inl ⟨by decide, ZeroPadded.of_not_ctor fun _ _ h => by cases h⟩
       · change LeanHeap.ofList lE x = some o at h'
         change gU₄.V.heap x = none at h
         rw [show gU₄.V.heap x = LeanHeap.ofList lE x by

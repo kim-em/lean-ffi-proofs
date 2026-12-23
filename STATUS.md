@@ -3224,7 +3224,20 @@ and its exit are on main.
     `OtherStepT.legacy`), and the call's own split steps, `OwnStepS`'s
     `check`, `land`, `staleSkip`, `writer`, `writerSettle` and
     `writerLand` (`OwnStepM` takes the call's increments and copies
-    whole). Narrowings and premises: on an address profile wider than
+    whole), and an adoption at `OwnStepS.alloc`'s widened `reads`. That
+    widening: the destination of the call's own split copy, an adopted
+    empty array, may be encoded but for its size word, already the size
+    its writer fills, since `lean_alloc_array` writes the final `m_size`
+    before the first element's store (lean.h:1047-1052), as
+    `PendStepX.start` reads it; the discipline is kept through it
+    (`DisciplineS.withRd`: the discipline reads no byte). It is no gap of
+    `OwnStepM.alloc`: compiled code reaches `lean_alloc_array` only as
+    `lean_mk_empty_array_with_capacity`, at size 0 (lean.h:1105-1110; no
+    other call in the compiler at v4.38.0-rc1), and its nonzero-size
+    calls lie inside primitives `OwnStepM` takes whole; an FFI extern
+    calling `lean_alloc_array` at a nonzero size directly is outside
+    `OwnStepM.alloc`, under its own extern contract, where
+    kim-em/lean-c-ffi-proofs sees the boundary. Narrowings and premises: on an address profile wider than
     the packable range, a copy with such an element into a fresh block
     outside it is not a step. The call's writers are those its own
     steps started (`GRunS.Seq`'s index), so an address reused after
@@ -4345,7 +4358,11 @@ and its exit are on main.
   increment landing by a stale pass after a freeze. They do not cover
   every real run of a call that increments a shared count; milestone 5
   is not complete until they hold over the split runs (OPSPLIT 3,
-  part 2's `GRunS`).
+  part 2's `GRunS`). `OwnStepS` does not keep `RunState.Laid` at the
+  call's own writers' destinations: visible to the call, each is
+  encoded with its size word ahead of its body's elements (from its
+  start, `PendStepX.start`, or its adoption, `OwnStepS.alloc`'s widened
+  `reads`), so OP3-LIFT needs a `Laid` form that exempts them.
 - OP3-CHECK-ASSOC (conditional; owner: Interference, the OPSPLIT 3 owner): the split relation
   does not tie another thread's checked landing to the test that opened
   its record (`EnvStepX.land`, `WriterLand`: a `.staleCheck t a` names no

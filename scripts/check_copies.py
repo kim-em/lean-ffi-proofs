@@ -97,7 +97,11 @@ SPEC = [
          edits={'<header>': [('(Q Qm : Nat → Prop) (hf c p : Nat → Nat)',
                               '(Q Qm : Nat → Prop) (tid : Nat) (cw : Nat → Prop) [DecidablePred cw] '
                               '(hf c p : Nat → Nat)')],
-                'prim': [('(step : EnvPrim A c p s.g s\'.g)', '(step : EnvPrimX A c p s.g s\'.g)')]},
+                'prim': [('(step : EnvPrim A c p s.g s\'.g)', '(step : EnvPrimX A c p s.g s\'.g)')],
+                'alloc': [('ObjAt A s\'.g.rd x o ∧ ZeroPadded s\'.g.rd x o)',
+                           'ObjAt A s\'.g.rd x o ∧ ZeroPadded s\'.g.rd x o ∨ '
+                           '∃ cap rd₀, o.2 = .array cap [] ∧ WritesOnly rd₀ s\'.g.rd (x + Layout.offSize) 8 ∧ '
+                           'ObjAt A rd₀ x o ∧ ZeroPadded rd₀ x o)')]},
          drops=[], additions=['check', 'land', 'staleSkip', 'writer', 'writerSettle', 'writerLand']),
     dict(copy='OtherStepT', file='LeanObjectModel/OtherStepT.lean', legacy='OtherStepP', kind='structure',
          renames=[('OtherStepT', 'OtherStepP')],

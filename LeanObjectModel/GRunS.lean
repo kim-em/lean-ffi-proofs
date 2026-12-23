@@ -164,11 +164,53 @@ theorem GRunS.entryOK_nil (s : RunState) : GRunS.EntryOK [] s :=
 
 /-- The call's split steps (`OwnStepS`'s arms with no `OwnStepM`
 counterpart): a check opened, a checked landing, a stale skip, a writer's
-step, a writer's settling. -/
+step, a writer's settling, and an adoption of an empty array encoded but
+for its size word, already the size a writer of it will fill
+(`OwnStepS.alloc`'s widened `reads`). -/
 def OwnStepS.Split (A : AddrProfile) (tid : Nat) (c p : Nat → Nat) (s s' : RunState) : Prop :=
   (∃ a, s'.g.pend = .staleCheck tid a :: s.g.pend) ∨ (∃ a n, CheckedLand A tid a n s.g s'.g) ∨
     (∃ a n, StaleSkip A a n s.g s'.g) ∨ PendStepX A c p s.g s'.g ∨
-    (∃ w a k, WriterSettle A w a k s.g s'.g) ∨ ∃ w a k, WriterLand A tid w a k s.g s'.g
+    (∃ w a k, WriterSettle A w a k s.g s'.g) ∨ (∃ w a k, WriterLand A tid w a k s.g s'.g) ∨
+    AllocStep A c p s.g s'.g ∧ ∃ x o cap, s.g.V.heap x = none ∧ s'.g.V.heap x = some o ∧
+      o.2 = .array cap [] ∧ ¬ (ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o)
+
+/-- An allocator step that adds an object is an adoption: it keeps the
+bytes, and with any bytes in their place, the same on both sides, it is
+one still. -/
+theorem AllocStep.withRd {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') {x : Nat}
+    {o : Obj} (hx : s.V.heap x = none) (hx' : s'.V.heap x = some o) :
+    s'.rd = s.rd ∧ ∀ r : ByteReader, AllocStep A c p { s with rd := r } { s' with rd := r } := by
+  cases h with
+  | alloc _ _ _ hV => rw [hV] at hx'; exact absurd (hx'.symm.trans hx) (by simp)
+  | reserve _ _ hV => rw [hV] at hx'; exact absurd (hx'.symm.trans hx) (by simp)
+  | init _ _ _ _ hV => rw [hV] at hx'; exact absurd (hx'.symm.trans hx) (by simp)
+  | free _ _ hV => rw [hV] at hx'; exact absurd (hx'.symm.trans hx) (by simp)
+  | @retire _ _ a _ _ _ _ _ _ _ hV =>
+    rw [hV] at hx'
+    by_cases e : x = a
+    · subst e; simp [AllocView.retire, LeanHeap.erase] at hx'
+    · simp [AllocView.retire, LeanHeap.erase, e, hx] at hx'
+  | adopt h1 h2 h3 h4 h5 h6 hV hrd h9 h10 h11 h12 h13 h14 h15 =>
+    exact ⟨hrd, fun _ => .adopt h1 h2 h3 h4 h5 h6 hV rfl h9 h10 h11 h12 h13 h14 h15⟩
+
+/-- An allocator step adds at most one object. -/
+theorem AllocStep.new_unique {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s')
+    {x y : Nat} {o o' : Obj} (hx : s.V.heap x = none) (hx' : s'.V.heap x = some o)
+    (hy : s.V.heap y = none) (hy' : s'.V.heap y = some o') : y = x := by
+  have px : p = single x := by
+    rcases h.heap x with e | ⟨-, _, -, -, -, e⟩ | ⟨_, e, -⟩
+    · rw [e, hx] at hx'; cases hx'
+    · exact e
+    · rw [hx] at e; cases e
+  have py : p = single y := by
+    rcases h.heap y with e | ⟨-, _, -, -, -, e⟩ | ⟨_, e, -⟩
+    · rw [e, hy] at hy'; cases hy'
+    · exact e
+    · rw [hy] at e; cases e
+  have := congrFun (px.symm.trans py) x
+  by_cases e : x = y
+  · exact e.symm
+  · simp [single, e] at this
 
 /-- A partial checked landing of an edge writer's outstanding slots. -/
 def PartialWriterLand (A : AddrProfile) (s s' : RunState) : Prop :=
@@ -200,7 +242,14 @@ theorem OwnStepS.toM {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : 
   | prim step stQ consumed mine access mineTok hfTok idle =>
     exact .inl (.prim step.envPrim stQ consumed mine access mineTok hfTok idle)
   | alloc step consumed mine others mineTok hfTok reads stQ marks idle pend =>
-    exact .inl (.alloc step consumed mine others mineTok hfTok reads stQ marks idle pend)
+    by_cases hr : ∀ x o, s.g.V.heap x = none → s'.g.V.heap x = some o →
+        ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o
+    · exact .inl (.alloc step consumed mine others mineTok hfTok hr stQ marks idle pend)
+    · refine .inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨step, ?_⟩))))))
+      refine Classical.byContradiction fun hn => hr fun x o hx hx' => ?_
+      rcases reads x o hx hx' with h | ⟨cap, _, hb, -⟩
+      · exact h
+      · exact Classical.byContradiction fun hno => hn ⟨x, o, cap, hx, hx', hb, hno⟩
   | update step own priv consumed mine mineTok hfTok idle keeps =>
     exact .inl (.update step own priv consumed mine mineTok hfTok idle keeps)
   | thunk obj write isThunk shared notQ notD noStale reach view consumedEq producedEq consumed
@@ -217,7 +266,7 @@ theorem OwnStepS.toM {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : 
   | staleSkip step => exact .inr (.inr (.inr (.inl ⟨_, _, step⟩)))
   | writer step => exact .inr (.inr (.inr (.inr (.inl step))))
   | writerSettle step => exact .inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, _, step⟩)))))
-  | writerLand step => exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, _, step⟩)))))
+  | writerLand step => exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, _, step⟩))))))
 
 /-- **The projection to the legacy run** (`GRun` over `OwnStepM` and
 `OtherStepP`): a `GRunS` run whose states' writers are off the deletion

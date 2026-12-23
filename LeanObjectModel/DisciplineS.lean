@@ -4642,6 +4642,44 @@ theorem GState.writers_dst_map {g g' : GState} {w w' : EdgeWriter} (hd : w'.dst 
   · subst e; simp only [↓reduceIte, hd]; exact List.mem_map_of_mem hu
   · simp only [e, ↓reduceIte]; exact List.mem_map_of_mem hu
 
+/-- **The discipline reads no byte**: with any bytes in the state's
+place, it holds still. -/
+theorem DisciplineS.withRd {Q P : Nat → Prop} {hf : Nat → Nat} {W : List Nat} {s : RunState}
+    (hd : DisciplineS Q P hf W s) (r : ByteReader) :
+    DisciplineS Q P hf W { s with g := { s.g with rd := r } } where
+  inv := hd.inv
+  markHeld_le := hd.markHeld_le
+  committed := hd.committed
+  present := hd.present
+  notDeleting := hd.notDeleting
+  retained := hd.retained
+  owned := hd.owned
+  staleSource := hd.staleSource
+  deletions := ⟨hd.deletions.perm, hd.deletions.active, hd.deletions.queued, hd.deletions.kind,
+    hd.deletions.packed⟩
+  tokens := hd.tokens
+  reserved := hd.reserved
+  marked := hd.marked
+  reservedLive := hd.reservedLive
+  disjoint := hd.disjoint
+  reservedPrivate := hd.reservedPrivate
+  markedShared := hd.markedShared
+  pendingEdge := ⟨hd.pendingEdge.ledger, hd.pendingEdge.dsts, fun w hw =>
+    have h := hd.pendingEdge.wf w hw
+    ⟨h.body, h.notD, h.notReserved, h.noStale, h.outNodup, h.out, h.held, h.rc, h.noNeg, h.srcClean,
+      h.fill, h.lend⟩, hd.pendingEdge.hidden⟩
+  markedHidden := hd.markedHidden
+  callParked := hd.callParked
+  callMark := hd.callMark
+  callOne := hd.callOne
+  pendWF := ⟨hd.pendWF.ledger, hd.pendWF.lender, hd.pendWF.relNodup, hd.pendWF.delLt, hd.pendWF.markRel⟩
+  pendPublic := hd.pendPublic
+  ledgerWF := ⟨hd.ledgerWF.bound, hd.ledgerWF.resetNonzero⟩
+  winNotQ := hd.winNotQ
+  sharedClosed := hd.sharedClosed
+  threadLocal := hd.threadLocal
+  writerStale := hd.writerStale
+
 /-- **The call's own step keeps the discipline at the next index**
 (`GRunS.Seq.own`'s): a legacy step (`DisciplineS.ownStepM`), a check
 opened (`DisciplineS.ownCheck`), a checked landing (`DisciplineS.ownLand`),
@@ -4663,7 +4701,33 @@ theorem DisciplineS.ownStepS {Ψ : RetPolicy} {Q₀ P : Nat → Prop} {tid : Nat
   | prim step stQ consumed mine access mineTok hfTok idle =>
     exact leg (.prim step.envPrim stQ consumed mine access mineTok hfTok idle)
   | alloc step consumed mine others mineTok hfTok reads stQ marks idle pend =>
-    exact leg (.alloc step consumed mine others mineTok hfTok reads stQ marks idle pend)
+    by_cases hr : ∀ x o, s.g.V.heap x = none → s₁.g.V.heap x = some o →
+        ObjAt A s₁.g.rd x o ∧ ZeroPadded s₁.g.rd x o
+    · exact leg (.alloc step consumed mine others mineTok hfTok hr stQ marks idle pend)
+    · -- An adoption with the size word ahead: the legacy step at the bytes
+      -- with that word as `OwnStepM.alloc` reads it, the discipline reading
+      -- no byte (`DisciplineS.withRd`).
+      obtain ⟨x₀, o₀, hx₀, hx₀', hn⟩ : ∃ x o, s.g.V.heap x = none ∧ s₁.g.V.heap x = some o ∧
+          ¬ (ObjAt A s₁.g.rd x o ∧ ZeroPadded s₁.g.rd x o) :=
+        Classical.byContradiction fun hc => hr fun x o hx hx' =>
+          Classical.byContradiction fun hno => hc ⟨x, o, hx, hx', hno⟩
+      obtain ⟨_, rd₀, -, -, hobj, hzp⟩ := (reads x₀ o₀ hx₀ hx₀').resolve_left hn
+      obtain ⟨-, hstep⟩ := step.withRd hx₀ hx₀'
+      have hm : OwnStepM A Ψ Q₀ Q hf c p { s with g := { s.g with rd := rd₀ } }
+          { s₁ with g := { s₁.g with rd := rd₀ } } :=
+        .alloc (hstep rd₀) consumed mine
+          (fun b hb hnm => ⟨(others b hb hnm).1, (others b hb hnm).2.1, fun _ _ _ => rfl⟩)
+          mineTok hfTok
+          (fun x o hx hx' => by
+            have hx₁ : s.g.V.heap x = none := hx
+            have hx₁' : s₁.g.V.heap x = some o := hx'
+            have e := step.new_unique hx₀ hx₀' hx₁ hx₁'
+            subst e
+            rw [hx₀'] at hx₁'; cases hx₁'
+            exact ⟨hobj, hzp⟩)
+          stQ marks idle pend
+      have hd₁ := (DisciplineS.ownStepM hm hQ₀ hM (hd.withRd rd₀)).2.1
+      exact same (by unfold GState.writers; rw [pend]) (hd₁.withRd s₁.g.rd)
   | update step own priv consumed mine mineTok hfTok idle keeps =>
     exact leg (.update step own priv consumed mine mineTok hfTok idle keeps)
   | thunk obj write isThunk shared notQ notD noStale reach view consumedEq producedEq consumed

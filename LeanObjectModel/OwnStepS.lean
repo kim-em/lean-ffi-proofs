@@ -34,8 +34,15 @@ destinations satisfy `cw`:
   writes the destination's size word);
 - `writerSettle`, `writerLand`: the call's writer's outstanding slots
   settled (`WriterSettle`, `WriterLand tid`), the references the slots'.
-`alloc`, `update`, `thunk`, `refx` and `walk` are `OwnStepM`'s, premises
-copied literally. No step of the call closes a passed test's record
+`update`, `thunk`, `refx` and `walk` are `OwnStepM`'s, premises copied
+literally; `alloc` is `OwnStepM`'s with its `reads` widened for the
+destination of the call's own split copy: an adopted empty array
+(`.array cap []`) may be encoded with its size word already the size a
+writer of it will fill (`lean_alloc_array` writes the final `m_size`
+before the first element's store, lean.h:1047-1052), encoded but for
+that word, as `PendStepX.start` reads it. Compiled code reaches
+`lean_alloc_array` only at size 0 (`lean_mk_empty_array_with_capacity`,
+lean.h:1105-1110), so `OwnStepM`'s whole primitives need no such form. No step of the call closes a passed test's record
 without its add. That the call's own landing follows its check with only
 other threads' steps between, and that its writers' steps come in the
 runtime's order, is the run's (`GRunS`); which writers are the call's
@@ -131,7 +138,9 @@ inductive OwnStepS (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (tid
         (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ s'.g.raw ++ s'.g.resv)
       (hfTok : s'.hfTok = s.hfTok)
       (reads : ∀ x o, s.g.V.heap x = none → s'.g.V.heap x = some o →
-        ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o)
+        ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o ∨
+          ∃ cap rd₀, o.2 = .array cap [] ∧ WritesOnly rd₀ s'.g.rd (x + Layout.offSize) 8 ∧
+            ObjAt A rd₀ x o ∧ ZeroPadded rd₀ x o)
       (stQ : ∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x = s.g.V.heap x)
       (marks : s'.g.marks = s.g.marks) (idle : s.g.CallIdle) (pend : s'.g.pend = s.g.pend) :
       OwnStepS A Ψ Q Qm tid cw hf c p s s'
