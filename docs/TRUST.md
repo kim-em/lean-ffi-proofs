@@ -351,6 +351,10 @@ OPSPLIT 3's relations restate legacy ones of `LeanObjectModel/RelySteps.lean` ar
 AllocView.Backed
 RestartOK
 HeapRanges
+# the restarts built with ref exchanges and fast-path marks, IRUN-BUILD-2a: IRunBuildFast.lean
+CallState.FastMark
+CallEvent.MarksAll
+SwapReady
 # the allocator-backing seed's backing class and its carriers, RelyBacked.lean
 ObjBody.someBlock
 AllocView.BackFwd
