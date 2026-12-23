@@ -101,3 +101,4 @@ public import LeanObjectModel.OwnForceMixed
 public import LeanObjectModel.MarkPublish
 public import LeanObjectModel.OwnForceField
 public import LeanObjectModel.StringUpdate
+public import LeanObjectModel.PutFullSlot

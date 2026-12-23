@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.MarkEvent
+import LeanObjectModelTests.RCChecks
 
 /-!
 # Sequential ref exchanges (REFST)
@@ -30,7 +31,11 @@ results over them ask (`IRun.callGlobalX`, `IRun.callGlobal_readsX`,
 - **the full-slot put, projected as a take, a drop and a put**
   (`PutFullST`, REFST-PUTFULL), with an object old word whose drop frees
   it: a run of the contract, sequential, lifted, ending as
-  `lean_st_ref_put` does;
+  `lean_st_ref_put` does; and through a cycle (`PutCycleST`): the old
+  word's field back to the ref, whose count the cascade only decrements,
+  the ref surviving with its new word, and the execution's deletion (its
+  slot still holding the old word) the projected one
+  (`Deletion.reslot_held`);
 - **what the sequential results ask of an exchange**, each premise shown
   needed by a run meeting every other premise:
   - `IRun.seqSummaryX`'s exclusion of the caller's refs (`NeedFrame`: the
@@ -375,10 +380,11 @@ word, then stores the new one (io.cpp:1587-1591). That order is outside
 `RefOp.Words` (a put fills a null slot, `not_put_full`); the adapter
 projects it as a take of the old word, the call's drop of it, and the put
 into the now null slot. The projection is exact when the receiver is
-single-threaded and live, its slot unread between the decrement and the
-store, the drop non-reentrant (no finalizer reaches the ref), and the old
-word reaching no task at a tracked count (`TaskFree`, which `CallStep.drop`
-asks). Here the
+single-threaded and held besides the dropped reference (so the drop's
+cascade neither frees it nor reads its slot, `Deletion.reslot_held`; a
+cascade back to it is `PutCycleST`), the drop non-reentrant (no finalizer
+reaches the ref), and the old word reaching no task at a tracked count
+(`TaskFree`, which `CallStep.drop` asks). Here the
 old word is an object `w` at count 1, reached only through the slot, so
 the drop frees it. The call ends with the effect of `lean_st_ref_put`: `w`
 freed, the slot holding `v`, the call's reference to `v` given up. -/
@@ -688,6 +694,236 @@ theorem not_put_full (u : CallState) : ¬ RefSwapEffect A G .put sW 0x100 u := b
   exact absurd hw.1 (by decide)
 
 end PutFullST
+
+/-! ## The full-slot put through a cycle (REFST-PUTFULL)
+
+The old word `w` owns an edge back to the ref `r`: `r` at count 2 (the
+caller's frame's reference and `w`'s field) holds `w` at count 1. The
+projected drop of `w` frees `w`, and its cascade walks back to `r`, which
+it only decrements, `2` to `1`: `r` is held besides the dropped reference
+(by the caller's frame), so the cascade stops at it (`Deletion.keeps_held`).
+`r` survives holding its new word `v` (`end_eq`). The execution's
+deletion, on the heap whose `r` still holds `w` (`lean_st_ref_put` stores
+`v` only after the decrement), frees the same objects, not `r`, and ends
+as the projected one but for `r`'s slot (`execution`,
+`Deletion.reslot_held`): the cascade never reads `r`'s slot. -/
+
+namespace PutCycleST
+
+open LeanObjectModelTests.RelySteps (box)
+open LeanObjectModelTests.MarkEvent.SwapLift (mine₀ G)
+
+/-- `w`, single-threaded at count 1, its one field `r`. -/
+def wC : Obj := (⟨1, 16, 1, 0⟩, .ctor [0x100] [])
+
+/-- `r`, single-threaded at count 2, holding `w`. -/
+def rW : Obj := (⟨2, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0x40])
+
+/-- `r` after the take: its slot null. -/
+def rN : Obj := (rW.1, .sealed .ref 16 [0])
+
+/-- `r` after the drop of `w`: count 1, its slot null. -/
+def rN1 : Obj := (⟨1, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0])
+
+/-- `w` at `0x40` (held only by `r`'s slot), `v` at `0x80`, `r` at `0x100`
+(held by the caller's frame and by `w`'s field). -/
+def lW : List (Nat × Obj) := [(0x40, wC), (0x80, box (-1)), (0x100, rW)]
+
+def lK : List (Nat × Obj) := [(0x40, wC), (0x80, box (-1)), (0x100, rN)]
+
+/-- After the put: `w`'s bytes stale (its block freed), `r` at count 1
+holding `v`. -/
+def lP : List (Nat × Obj) :=
+  [(0x40, wC), (0x80, box (-1)), (0x100, (rN1.1, .sealed .ref 16 [0x80]))]
+
+def VW : AllocView := ⟨.ofList lW, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩
+
+/-- The call holds `v`; `r` is a global. -/
+def sW : CallState := ⟨VW, readerOf lW, mine₀, [], []⟩
+
+/-- After `Ref.take r`: the slot null, the call holding `w`. -/
+def t₁ : CallState :=
+  ⟨{ VW with heap := VW.heap.set 0x100 rN }, readerOf lK,
+    fun q => mine₀ q + rW.2.refs.count q - (ObjBody.sealed .ref 16 [0]).refs.count q, [], []⟩
+
+/-- `w` freed, `r` decremented by its field. -/
+def H₂ : LeanHeap := (t₁.view.heap.erase 0x40).set 0x100 rN1
+
+def rd₂ : ByteReader := writeBytes (readerOf lK) 0x100 (rcBytes 1)
+
+def V₂ : AllocView :=
+  { t₁.view with heap := H₂, blocks := t₁.view.blocks.filter fun b => b.1 ∉ [0x40] }
+
+/-- After the call's drop of `w`. -/
+def t₂ : CallState := ⟨V₂, rd₂, fun q => t₁.held q - if q = 0x40 then 1 else 0, [], []⟩
+
+/-- After `Ref.put r v` into the null slot. -/
+def t₃ : CallState :=
+  ⟨{ V₂ with heap := V₂.heap.set 0x100 (rN1.1, .sealed .ref 16 [0x80]) }, readerOf lP,
+    fun q => t₂.held q + rN1.2.refs.count q - (ObjBody.sealed .ref 16 [0x80]).refs.count q, [], []⟩
+
+theorem t₁_heap : t₁.view.heap = LeanHeap.ofList lK := funext fun c => by
+  show (if c = 0x100 then some rN else LeanHeap.ofList lW c) = LeanHeap.ofList lK c
+  by_cases h : c = 0x100
+  · subst h; rfl
+  · simp [LeanHeap.ofList, lW, lK, List.lookup, beq_false_of_ne h, h]
+
+theorem H₁_some {c : Nat} {o : Obj} (h : t₁.view.heap c = some o) :
+    (c = 0x40 ∧ o = wC) ∨ (c = 0x80 ∧ o = box (-1)) ∨ (c = 0x100 ∧ o = rN) := by
+  rw [t₁_heap] at h
+  simp only [LeanHeap.ofList, lK, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr (.inl ⟨by simpa using he, rfl⟩)
+    · split at h
+      · next he => cases h; exact .inr (.inr ⟨by simpa using he, rfl⟩)
+      · cases h
+
+theorem writesK : WritesOnly (readerOf lW) (readerOf lK) 0x100 rW.extent := fun x hx => by
+  have e1 : rW.encode.length = 16 := by decide
+  have e2 : rN.encode.length = 16 := by decide
+  have e3 : rW.extent = 16 := rfl
+  show readerOf lK x = readerOf lW x
+  rcases hx with hx | hx
+  · have h : ¬ 256 ≤ x := by omega
+    simp [readerOf, lW, lK, List.find?, h]
+  · have h1 : ¬ x < 256 + rW.encode.length := by omega
+    have h2 : ¬ x < 256 + rN.encode.length := by omega
+    simp [readerOf, lW, lK, List.find?, h1, h2]
+
+/-- The take of `w`, on the single-threaded path: the call gains `r`'s
+reference to `w`. -/
+theorem effK : RefSwapEffect A G .take sW 0x100 t₁ :=
+  ⟨rW, 16, 0x40, 0, readerOf lK, .root (.inr rfl), rfl, rfl, ⟨by decide, rfl⟩, .inr (by decide),
+    fun q => by simp [show ObjBody.refs (.sealed .ref 16 [0]) = [] by decide],
+    writesK, by decide, rfl⟩
+
+/-- `w`'s deletion at count 1, its field's drop leaving `r` at 1. -/
+theorem delC : Deletion t₁.view.heap 0x40 [0x40] H₂ where
+  nodup := by decide
+  head := rfl
+  lifo := ⟨1, by decide⟩
+  order := by
+    intro i hi
+    simp only [List.length_singleton, Nat.lt_one_iff] at hi; subst hi
+    exact ⟨wC, rfl, by decide +revert⟩
+  freed c hc := by simp at hc; subst hc; rfl
+  survivors c o hc hcF := by
+    rcases H₁_some hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd (List.mem_singleton_self _) hcF
+    · exact ⟨-1, by decide, by decide⟩
+    · exact ⟨1, by decide, by decide⟩
+  absent c hc := by
+    have hc' : c ≠ 0x100 := by rintro rfl; rw [t₁_heap] at hc; cases hc
+    show (if c = 0x100 then some rN1 else if c = 0x40 then none else t₁.view.heap c) = none
+    simp only [hc', ite_false]
+    split
+    · rfl
+    · exact hc
+
+theorem rcB1 : (rcBytes 1).length = 4 := by decide
+
+/-- The call's drop of `w` frees it (`lean_dec_ref` at count 1), and its
+cascade decrements `r`. -/
+theorem decw : DecRef 0x40 t₁.view t₁.bytes (.ok (V₂, rd₂)) :=
+  ⟨wC, rfl, by
+    rw [show decRef (wC).1.rc = none by decide]
+    refine ⟨[0x40], H₂, delC, rfl, fun x _ _ h3 => ?_, fun c o o' hc hc' hne => ?_⟩
+    · have hx := h3 0x100 rN rN1 (by rw [t₁_heap]; rfl) rfl (by decide)
+      exact writeBytes_writesOnly (readerOf lK) 0x100 (rcBytes 1) x (by rw [rcB1]; exact hx)
+    · rcases H₁_some hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · cases hc'
+      · cases hc'; exact absurd rfl hne
+      · cases hc'
+        show BytesAt (writeBytes (readerOf lK) 0x100 (rcBytes 1)) 0x100 (rcBytes 1)
+        exact writeBytes_bytesAt _ _ _⟩
+
+theorem taskFree : TaskFree t₁.view.heap 0x40 := fun _ _ o ho _ => by
+  rcases H₁_some ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> intro _ _ e <;> cases e
+
+theorem refs_v : ObjBody.refs (.sealed .ref 16 [0x80]) = [0x80] := by decide
+
+theorem writesP : WritesOnly rd₂ (readerOf lP) 0x100 rN1.extent := fun x hx => by
+  have e1 : rN.encode.length = 16 := by decide
+  have e2 : (Obj.encode (rN1.1, .sealed .ref 16 [0x80])).length = 16 := by decide
+  have e3 : rN1.extent = 16 := rfl
+  have hw : rd₂ x = readerOf lK x :=
+    writeBytes_writesOnly (readerOf lK) 0x100 (rcBytes 1) x (by rw [rcB1]; omega)
+  rw [hw]
+  show readerOf lP x = readerOf lK x
+  rcases hx with hx | hx
+  · have h : ¬ 256 ≤ x := by omega
+    simp [readerOf, lK, lP, List.find?, h]
+  · have h1 : ¬ x < 256 + rN.encode.length := by omega
+    have h2 : ¬ x < 256 + (Obj.encode (rN1.1, .sealed .ref 16 [0x80])).length := by omega
+    simp [readerOf, lK, lP, List.find?, h1, h2]
+
+/-- The put of `v` into the null slot, on the single-threaded path (`r`
+at count 1). -/
+theorem effP : RefSwapEffect A G .put t₂ 0x100 t₃ :=
+  ⟨rN1, 16, 0, 0x80, readerOf lP, .root (.inr rfl), rfl, rfl, ⟨rfl, by decide⟩, .inr (by decide),
+    fun q => by
+      rw [refs_v]
+      by_cases h : q = 0x80
+      · subst h; decide
+      · rw [List.count_eq_zero.mpr (by simpa using h)]; exact Nat.zero_le _,
+    writesP, by decide, rfl⟩
+
+/-- **The projection is a run of the contract** (`IRun`): the take, the
+call's freeing drop through the cycle (`CallStep.drop`), the put. -/
+theorem run {E : RuntimeEnv A} :
+    IRun E G sW [.refSwap .take 0x100 t₁, .own t₂, .refSwap .put 0x100 t₃] t₃ :=
+  .refSwap effK (.own (.drop (by decide) taskFree decw) (.refSwap effP (.nil _)))
+
+theorem seqX : CallEvent.SeqX sW [.refSwap .take 0x100 t₁, .own t₂, .refSwap .put 0x100 t₃] := trivial
+
+/-- **`r` survives holding its new word**: `w` freed, `r` at count 1
+holding `v`, and the call holding nothing. -/
+theorem end_eq : t₃.view.heap 0x40 = none ∧
+    t₃.view.heap 0x100 = some (⟨1, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0x80]) ∧
+    ∀ q, t₃.held q = 0 := by
+  refine ⟨rfl, rfl, fun q => ?_⟩
+  show mine₀ q + rW.2.refs.count q - (ObjBody.sealed .ref 16 [0]).refs.count q -
+      (if q = 0x40 then 1 else 0) + rN1.2.refs.count q - (ObjBody.sealed .ref 16 [0x80]).refs.count q = 0
+  rw [refs_v, show rW.2.refs = [0x40] by decide, show rN1.2.refs = [] by decide,
+    show ObjBody.refs (.sealed .ref 16 [0]) = [] by decide]
+  unfold mine₀
+  by_cases h1 : q = 0x40
+  · subst h1; decide
+  · by_cases h2 : q = 0x80
+    · subst h2; decide
+    · simp [h1, h2, Ne.symm h1, Ne.symm h2]
+
+/-! ### The execution's deletion
+
+The references outside the heap after the take: the call's to `w` and
+to `v`, the caller's frame's to `r`. -/
+
+def extC : Nat → Nat := heldOf [(0x40, 1), (0x80, 1), (0x100, 1)]
+
+theorem sound₁ : RCSoundMT t₁.view.heap extC := by
+  rw [t₁_heap]
+  exact RCChecks.rcSoundMT_of_B (RCChecks.support_ofList (l := lK) (by decide)) (by decide)
+
+/-- The execution's heap at the drop is the projected one with `r`'s slot
+holding `w`: `lean_st_ref_put` has not stored yet. -/
+theorem real_heap : t₁.view.heap.set 0x100 rW = sW.view.heap := funext fun c => by
+  by_cases h : c = 0x100
+  · subst h; rfl
+  · show (if c = 0x100 then some rW else if c = 0x100 then some rN else VW.heap c) = VW.heap c
+    simp [h]
+
+/-- **The execution's deletion is the projected one** (`Deletion.reslot_held`):
+on the heap whose `r` still holds `w`, the drop of `w` frees `w` only,
+its cascade decrementing `r` and not freeing it, and ends as the
+projected deletion with `r`'s slot holding `w` until the store. -/
+theorem execution : 0x100 ∉ [0x40] ∧ ∃ rc', H₂ 0x100 = some ({ rN.1 with rc := rc' }, rN.2) ∧
+    Deletion sW.view.heap 0x40 [0x40] (H₂.set 0x100 ({ rW.1 with rc := rc' }, rW.2)) := by
+  rw [← real_heap]
+  exact Deletion.reslot_held sound₁ delC (by decide) (by rw [t₁_heap]; rfl) rfl
+
+end PutCycleST
 
 /-! ## What the sequential frame asks of an exchange (`IRun.seqSummaryX`)
 

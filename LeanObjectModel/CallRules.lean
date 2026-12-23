@@ -72,14 +72,11 @@ compiled code projects onto these operations, its allocator events
 included, and that the adapter's observation is that projection. A
 projected state agrees with the execution's on every object and byte
 outside the storage the call holds exclusively (objects it holds at
-count 1, and its raw blocks), but for one slot: a single-threaded
-`lean_st_ref_put` into a full slot, whose receiver the call need not hold
-exclusively (it may be borrowed from the caller's frame), is projected
-with its slot null from the synthetic take until the store (REFST-PUTFULL,
-`RefOp.Words`), while the execution's slot still holds the old word; on
-that projection's domain nothing reads the slot in between, so nothing
-can tell. Inside the exclusive storage, the projection follows these
-conventions:
+count 1, and its raw blocks); an observation with ref exchanges has one
+exception of its own, the slot of a single-threaded full-slot put between
+its projected take and its store, on REFST-PUTFULL's domain
+(`RefOp.Words`). Inside the exclusive storage, the projection follows
+these conventions:
 - a call of a primitive helper (`lean_inc_ref_n`, `lean_dec_ref` and
   its `_known` form, the allocators, `lean_free_object`) is one step,
   recorded by its effect: the order of the frees inside one
@@ -611,13 +608,25 @@ slot's old word `v` and new word `v'` (io.cpp:1557-1612, v4.38.0-rc1):
   the put, with no drop. The projected null is not a physical write: the
   slot still holds the old word until the store. The projection is the
   adapter's, not the get window's stale-slot protocol, and it is exact on
-  its domain: the receiver single-threaded and live through the drop,
-  nothing reading its slot until the store (the path is single-threaded,
-  and a drop runs no mark), the drop non-reentrant (`DropPre`'s
-  domain, whose deletion runs no finalizer), and the old word reaching no
-  task at a tracked count (`TaskFree`, which `CallStep.drop` asks: a put
-  whose old word reaches such a task, even one its decrement leaves alive,
-  is outside the projection).
+  its domain: the receiver single-threaded and held besides the dropped
+  reference (by the receiver argument, borrowed or owned, which is counted
+  outside the heap: `single w r < ext r` under `RCSoundMT`), the drop
+  non-reentrant (`DropPre`'s domain, whose deletion runs no finalizer),
+  and the old word reaching no task at a tracked count (`TaskFree`, which
+  `CallStep.drop` asks: a put whose old word reaches such a task, even one
+  its decrement leaves alive, is outside the projection). On it nothing
+  reads the slot until the store: the path is single-threaded, a drop
+  runs no mark, and the drop's cascade, even through a cycle from the old
+  word back to the receiver, does not free the held receiver and reads
+  only the bodies of the objects it frees, so the execution's deletion,
+  on the heap whose slot still holds the old word, is the projected one
+  with the slot put back (`Deletion.reslot_held`, proved). So the
+  projected state differs from the execution's at that slot alone,
+  between the take and the store, and nothing can tell: this is the one
+  exception, for an observation with ref exchanges (`ICallObs`; a
+  `CallPost` run records none), to the agreement outside the storage the
+  call holds exclusively (`CallPost`), the receiver not being the call's
+  exclusively.
 The words are checked locally, at the slot: a slot is null after a take,
 or while another thread's `lean_st_ref_get` holds its word out (its
 window); a put into such a slot meets these words, and it is the lift

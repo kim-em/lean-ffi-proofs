@@ -1,0 +1,121 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+module
+
+public import LeanObjectModel.OwnRuns
+
+/-!
+# The full-slot put's slot during its drop (REFST-PUTFULL)
+
+The single-threaded `lean_st_ref_put` into a full slot runs `lean_dec` on
+the old word before it stores the new one (io.cpp:1587-1591). The
+adapter projects it as a take of the old word (the slot null), the
+call's drop of it, and a put into the null slot (`RefOp.Words`). So the
+projected drop runs on a heap whose ref `r` has a null slot, while the
+execution's runs on one whose `r` still holds the old word.
+
+The deletion cascade is the same on both, and frees neither `r` nor
+reads its slot, when the ref is held besides the dropped reference (the
+receiver argument of `lean_st_ref_put`, borrowed or owned, counted in
+`ext`): such an object is not freed (`Deletion.keeps_held`), and the
+deletion loop reads only the bodies of the objects it frees
+(`delLoop_reslot`). A cycle through the old word back to `r` therefore
+ends at `r`, whose count the cascade only decrements
+(`Deletion.reslot_held`; `tests/LeanObjectModelTests/RefST.lean`,
+`PutCycleST`). The deletion of the execution's heap is the projected
+deletion with `r`'s body put back, its count the same.
+-/
+
+@[expose] public section
+
+namespace LeanObjectModel
+
+/-- **The deletion loop reads only the bodies of the objects it frees**:
+on a heap whose object at `r`, which the loop does not free, has another
+body, the loop runs the same. -/
+theorem delLoop_reslot {H : LeanHeap} {r : Nat} {R₀ : Obj} :
+    ∀ (fuel : Nat) (cnt : Nat → Int) (o : Nat) (todo F : List Nat), r ∉ F →
+      delLoop H fuel cnt o todo = some F → delLoop (H.set r R₀) fuel cnt o todo = some F
+  | 0, _, _, _, _, _, h => by simp [delLoop] at h
+  | fuel + 1, cnt, o, todo, F, hr, h => by
+    simp only [delLoop] at h ⊢
+    cases hob : H o with
+    | none => simp [hob] at h
+    | some ob =>
+      simp only [hob, bind, Option.bind] at h
+      have hoF : o ∈ F := by
+        split at h
+        · cases h; exact List.mem_cons_self
+        · obtain ⟨F', -, rfl⟩ := Option.map_eq_some_iff.mp h; exact List.mem_cons_self
+      have hor : o ≠ r := fun e => hr (e ▸ hoF)
+      have hset : (H.set r R₀) o = some ob := by simp [LeanHeap.set, hor, hob]
+      simp only [hset, bind, Option.bind]
+      generalize decChildren cnt todo (delRefs ob.2) = d at h ⊢
+      obtain ⟨k, l⟩ := d
+      cases l with
+      | nil => exact h
+      | cons o' rest =>
+        simp only at h ⊢
+        obtain ⟨F', hF', rfl⟩ := Option.map_eq_some_iff.mp h
+        rw [delLoop_reslot fuel k o' rest F' (fun hm => hr (List.mem_cons_of_mem _ hm)) hF']
+        rfl
+
+/-- **A deletion that keeps `r` is the same with `r`'s body replaced**,
+its header kept: the same objects freed, in the same order, every other
+object as it was, and `r` left at the count the deletion gives it, with
+the new body. -/
+theorem Deletion.reslot {H H' : LeanHeap} {a r : Nat} {F : List Nat} {R R₀ : Obj}
+    (hD : Deletion H a F H') (hrF : r ∉ F) (hr : H r = some R) (hR : R₀.1 = R.1) :
+    ∃ rc', H' r = some ({ R.1 with rc := rc' }, R.2) ∧
+      Deletion (H.set r R₀) a F (H'.set r ({ R₀.1 with rc := rc' }, R₀.2)) := by
+  have hFr : ∀ c ∈ F, c ≠ r := fun c hc e => hrF (e ▸ hc)
+  have hsetne : ∀ c, c ≠ r → (H.set r R₀) c = H c := fun c hc => by simp [LeanHeap.set, hc]
+  have hE : ∀ S : List Nat, (∀ c ∈ S, c ≠ r) → ∀ c, edgesFrom (H.set r R₀) S c = edgesFrom H S c :=
+    fun S hS c => edgesFrom_set_off hS c
+  obtain ⟨rc', hdec, hH'⟩ := hD.survivors r R hr hrF
+  refine ⟨rc', hH', hD.nodup, hD.head, ?_, ?_, ?_, ?_, ?_⟩
+  · obtain ⟨fuel, hl⟩ := hD.lifo
+    have hcnt : (fun c => (((H.set r R₀) c).map (·.1.rc)).getD 0) =
+        (fun c => ((H c).map (·.1.rc)).getD 0) := by
+      funext c
+      by_cases e : c = r
+      · subst e; simp [LeanHeap.set, hr, hR]
+      · rw [hsetne c e]
+    exact ⟨fuel, by rw [hcnt]; exact delLoop_reslot fuel _ a [] F hrF hl⟩
+  · intro i hi
+    obtain ⟨o, ho, hd⟩ := hD.order i hi
+    refine ⟨o, by rw [hsetne _ (hFr _ (List.getElem_mem hi))]; exact ho, ?_⟩
+    rwa [hE _ (fun c hc => hFr c (List.mem_of_mem_take hc))]
+  · intro c hc; simp [LeanHeap.set, hFr c hc, hD.freed c hc]
+  · intro c o hc hcF
+    by_cases e : c = r
+    · subst e
+      simp only [LeanHeap.set, ite_true, Option.some.injEq] at hc
+      subst hc
+      refine ⟨rc', ?_, by simp [LeanHeap.set]⟩
+      rw [hE F hFr, hR]; exact hdec
+    · obtain ⟨rc'', h1, h2⟩ := hD.survivors c o (by rwa [hsetne c e] at hc) hcF
+      exact ⟨rc'', by rwa [hE F hFr], by simp [LeanHeap.set, e, h2]⟩
+  · intro c hc
+    by_cases e : c = r
+    · subst e; simp [LeanHeap.set] at hc
+    · simp only [LeanHeap.set, e, ite_false] at hc ⊢; exact hD.absent c hc
+
+/-- **The full-slot put's drop neither frees its ref nor reads its slot**
+(REFST-PUTFULL): when the ref `r` is held besides the dropped reference
+(`single a r < ext r`, the receiver argument of `lean_st_ref_put`), the
+deletion from the old word `a` on the projected heap (`r`'s slot null,
+`R`) does not free `r`, even through a cycle back to it, and it is the
+execution's deletion, on the heap with `r`'s body `R₀` (its slot still
+holding the old word), with `r`'s body put back and its count the
+same. -/
+theorem Deletion.reslot_held {H H' : LeanHeap} {ext : Nat → Nat} {a r : Nat} {F : List Nat}
+    {R R₀ : Obj} (hS : RCSoundMT H ext) (hD : Deletion H a F H') (hq : single a r < ext r)
+    (hr : H r = some R) (hR : R₀.1 = R.1) :
+    r ∉ F ∧ ∃ rc', H' r = some ({ R.1 with rc := rc' }, R.2) ∧
+      Deletion (H.set r R₀) a F (H'.set r ({ R₀.1 with rc := rc' }, R₀.2)) :=
+  ⟨hD.keeps_held hS hq, hD.reslot (hD.keeps_held hS hq) hr hR⟩
+
+end LeanObjectModel
