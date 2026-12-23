@@ -321,6 +321,9 @@ theorem incSkipped_of_mem_ofInc {a : Nat} {rc : Int}
 theorem TempEv.ofInc_kind (rc : Int) : (TempEv.ofInc rc).kind = true := by
   unfold TempEv.ofInc; split <;> rfl
 
+theorem TempEv.ofInc_ne_dec (rc rc' : Int) : TempEv.dec rc' ≠ TempEv.ofInc rc := by
+  unfold TempEv.ofInc; split <;> exact fun e => by cases e
+
 /-- The adapter on a drop's events: `decLog`. -/
 theorem decLog_toLog (rc : Int) (k : Nat) :
     ((decLog rc k).map fun e => TempEv.dec e.2).map TempEv.toLog = decLog rc k := by
@@ -1267,7 +1270,8 @@ theorem TempRunS.history {tr : List RunStep} {log : List TempEv} {S : List Nat} 
     have hseq₁ := (GRunS.Seq.append_iff.mp hseq).1
     obtain ⟨hD, hB⟩ := ih hseq₁
     have hd' := (hr.inv hseq₁ hd hS₀).1
-    refine ⟨hD.append (.single a _) fun _ _ hm => (by cases List.mem_singleton.mp hm), fun hm => ?_⟩
+    refine ⟨hD.append (.single a _) fun _ _ hm =>
+      absurd (List.mem_singleton.mp hm) (TempEv.ofInc_ne_dec _ _), fun hm => ?_⟩
     rw [tempEvSkips_append, List.mem_append] at hm
     rcases hm with hm | hm
     · exact hs.nil_mtBand hd' hQ (hB hm)

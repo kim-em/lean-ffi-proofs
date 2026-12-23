@@ -256,7 +256,7 @@ theorem discA : Discipline Qa hfa (r f₀ mz) where
     rw [show (r f₀ mz).g.V.heap 0x40 = some (RelySteps.box SD) from rfl] at ho
     cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [r, f₀, LS])
-  pendingEdge := .of_nil (by simp [r, f₀]) fun _ _ => by simp [r, f₀]
+  pendingEdge := .of_nil (by simp [r, f₀]) fun _ _ => by simp [r, f₀, LS]
   deletions := .empty rfl rfl
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
   reserved _ h := absurd h (GState.not_reserved_nil rfl _)
