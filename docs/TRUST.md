@@ -243,6 +243,17 @@ file, and to the definitions it lists, wait for the human
   (`T.leanBoxed`, `T.leanCidx` and the instance are short and read as
   the layout), or the handler is trusted for that agreement, as the
   derived `LeanRepr` row of PLAN.md's *The trust story* says.
+- The discipline's generalized proof devices (`LeanObjectModel/RelySteps.lean`):
+  `DisciplineB` (`DisciplineP`'s fields but `owned` and `threadLocal`),
+  `AccessibleX` (the other threads' reach with a ghost share `X` of the
+  threads' references counted as the call's), `CallAccessibleR` (the call's
+  reach with extra roots `ρ`) and `RunState.ThreadLocalX`. The discipline's
+  step lemmas are proved over them (`OtherStepP.disciplineX`,
+  `OwnStepM.discipline_mutX`, `OwnWalk.discipline_mutX` and their helpers),
+  and the merged lemmas, their statements unchanged, are their instances at
+  `X = 0`, `ρ = ⊥` (`DisciplineP.toB`, `DisciplineP.ofB`, `AccessibleX.zero`,
+  `CallAccessibleR.bot`, `RunState.threadLocalX_zero`). No trusted definition
+  mentions them.
 - The axiom check (`tools/AxiomCheck.lean`) and `scripts/audit.sh` are checks, not
   definitions. They have self-tests (`scripts/check.sh`).
 
@@ -263,6 +274,11 @@ file, and to the definitions it lists, wait for the human
   not trusted, by class:
 
   ```trust-coverage
+# the discipline's generalized proof devices, RelySteps.lean
+DisciplineB
+AccessibleX
+CallAccessibleR
+RunState.ThreadLocalX
 # the thread-local field's fixture checker, RelySteps.lean
 ofListReachStep
 ofListReach
