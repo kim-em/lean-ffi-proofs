@@ -367,6 +367,9 @@ CallEvent.MarksAll
 SwapReadyDom
 RefSwapResid
 SwapReady
+# the restarts built with marks on either path, IRUN-BUILD-2b: IRunBuildSlow.lean
+CallState.MarkReady
+RunOK
 # the allocator-backing seed's backing class and its carriers, RelyBacked.lean
 ObjBody.someBlock
 AllocView.BackFwd
