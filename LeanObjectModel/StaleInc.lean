@@ -32,7 +32,11 @@ increment of one object:
 
 `IncAdjusts` is a sequence of them after a modelled step, relative to the
 state before it (`H₀`, `L₀`): a pass replaces a skip the step recorded,
-and a skip undoes a write the step made. Each keeps the count less its
+and a skip undoes a write the step made. Each is one reference: a batch
+`lean_inc_ref_n(o, n)`, which the runtime decides whole at one test, is
+`n` of them, and a sequence may also mix passes and skips within one
+batch, a run the runtime does not make (a sound over-approximation of
+other threads' steps, which only widens the rely). Each keeps the count less its
 `skippedInc` entries (`IncAdjusts.rc_sub_count`), so the global invariant
 (`IncAdjusts.globalCount`). These shapes are shared: another thread's
 whole increments (`EnvStale`, `PendStep.resolve`) use them now, and the

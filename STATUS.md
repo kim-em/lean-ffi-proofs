@@ -2594,7 +2594,9 @@ and its exit are on main.
     `getClose`'s phase, `OtherStepP.notPending`'s credit; device
     `GState.SkipsBounded`): `lean_st_ref_get`'s `lean_inc_ref` of the
     word it saves, split at its relaxed test. `getCheck` is the test
-    passing at a count above `LEAN_RC_STUCK_ST` (the window `checked`,
+    passing (it read a count above `LEAN_RC_STICKY`, possibly stale), at
+    a state's count above `LEAN_RC_STUCK_ST` (the window `checked`, its
+    word an object, `PendingOp.OK`,
     one `incPending` entry, an acquisition, `PendingOp.acquires`, so
     `PendingWF.ledger` keeps its statement); `getCommit` is the add at
     the count the state then holds, `rc - 1` above `LEAN_RC_STUCK_ST`;

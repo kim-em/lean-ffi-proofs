@@ -1632,18 +1632,21 @@ shared (as `lean_st_ref_get` reads it from a multi-threaded ref: at the
 opening, from the shared closure, `GState.SharedClosed.ref_word`, the
 window then carrying it while the slot is null), and the window is the
 ref's only one (`GState.winCount`), its lender a window's
-(`Lender.WinOK`); a release's thread is below
+(`Lender.WinOK`), a checked window's word an object (its check passed at a
+count, so a pending add, `PendStep.getCommit`, has a word to land on); a
+release's thread is below
 `threadBound` (its object needs nothing: its parked reference keeps its
 object allocated and off the deletion list, `GlobalCount`'s `held_live`,
 through `OtherStep.notPending`'s `pendHeld` charge). -/
 def PendingOp.OK (g : GState) : PendingOp → Prop
   | .acquire a n l => n ≤ Layout.rcIncMax ∧ l.OK g a ∧ ∀ y ∈ l.nodes, g.NoClosureLender y
   | .writer w => ∀ y ∈ w.nodes, y ∉ g.D ∧ ∃ h cap ys, g.V.heap y = some (h, .array cap ys)
-  | .refGet x w _ l => w ≠ 0 ∧ x ∉ g.D ∧
+  | .refGet x w ph l => w ≠ 0 ∧ x ∉ g.D ∧
       (∃ h size, g.V.heap x = some (h, .sealed .ref size [0]) ∧ isUnshared h.rc = false) ∧
       g.winCount x ≤ 1 ∧
       (¬ IsScalar w → ∃ ow, g.V.heap w = some ow ∧ isUnshared ow.1.rc = false) ∧
-      l.WinOK g x ∧ (∀ y ∈ l.nodes, g.NoClosureLender y) ∧ x ∉ l.nodes
+      l.WinOK g x ∧ (∀ y ∈ l.nodes, g.NoClosureLender y) ∧ x ∉ l.nodes ∧
+      (ph = .checked → ¬ IsScalar w)
   | .release t _ => t < threadBound
 
 /-- With no marking in progress nothing is parked. -/
@@ -2526,7 +2529,13 @@ counts** (trusted, docs/TRUST.md; RELAXRF, OPSPLIT 2): the primitive as an
 the write a stale pass makes, a write it made undone into the skip a stale
 skip records), nothing else changed. A whole increment (`lean_inc_ref_n`),
 an array copy's or `ensure_exclusive`'s element increments: each relaxed
-test may read a count older than the one its add lands on. -/
+test may read a count older than the one its add lands on. A sound over-approximation: `lean_inc_ref_n(o, n)` makes one sticky
+decision for its whole batch (lean.h:722-739: all `n` subtracted at once,
+or nothing written), while `IncAdjusts` adjusts one reference at a time,
+so it also admits a batch partly passed and partly skipped, a run the
+runtime does not make, admitted as a rely only widens what other threads
+may do; the batch's own outcomes, all passed or all skipped, are chains of
+`n` adjustments. -/
 def EnvStale (A : AddrProfile) (c p : Nat → Nat) (s s' : GState) : Prop :=
   ∃ g₁ : GState, EnvPrim A c p s g₁ ∧
     IncAdjusts A s.V.heap s.L s.pendRel s.D g₁.V g₁.rd g₁.L s'.V s'.rd s'.L ∧
@@ -3723,12 +3732,14 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   `inc(val)` is `getInc`, as one `lean_inc_ref` of the count it finds
   (`IncRefN`, as `resolve`), its reference (`p`) parked too, or that
   `lean_inc_ref` split at its relaxed test (lean.h, `lean_inc_ref`'s
-  multi-threaded path): `getCheck` is the test passing, at a count it
-  reads above `LEAN_RC_STUCK_ST`, the new reference the thread's (`p`)
+  multi-threaded path): `getCheck` is the test passing (the count it
+  read below 0 and above `LEAN_RC_STICKY`, possibly older than the
+  state's: the step asks only that the state's count be below 0 and above
+  `LEAN_RC_STUCK_ST`, a count frozen since included), the new reference the thread's (`p`)
   with its increment pending (one `incPending` entry, the window
   `checked`, its acquisition, `PendingOp.acquires`), parking only the
   saved word; `getCommit` is the atomic add, at the count the state then
-  holds, a stale test's included (a count since frozen), below `-1` and
+  holds, a stale test's included (a count since frozen), below 0 and
   whose decrement stays above `LEAN_RC_STUCK_ST`, the entry spent and the
   new reference parked too (`OtherStepP.notPending` credits it); and
   `getSkip` is the test finding the count frozen: no write, one
@@ -3828,7 +3839,10 @@ at a run's entry need not be one `begin` makes or `commit` resumes
 copy's record one with a single outstanding slot (the runtime increments
 each slot before it writes the next, `resolve` batching several at one
 target): `PendingEdgesWF` checks the ledger's consistency with the
-records, not a record's runtime phase or provenance. Each only widens what
+records, not a record's runtime phase or provenance; and `resolve`'s stale
+adjustments (`IncAdjusts`) are per reference, admitting a batch
+`lean_inc_ref_n` partly passed and partly skipped, where the runtime
+decides the whole batch at one test. Each only widens what
 other threads may do around the call.
 
 Not over-approximations but the coarse RC contract's, as for `Prim`'s whole
@@ -14532,18 +14546,19 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
       g'.PendingWF := fun hpend ha hi hown hper hcl hwk hrk =>
     keep' hpend (fun a => by rw [hi, hw.ledger, ha]) hown hper hcl hwk hrk
   -- a get window kept, its ref's body kept up to its header
-  have hrk_of : ∀ {x w : Nat} {b : WinPhase} {l : Lender} (b' : WinPhase), .refGet x w b l ∈ g.pend →
+  have hrk_of : ∀ {x w : Nat} {b : WinPhase} {l : Lender} (b' : WinPhase),
+      (b' = .checked → b = .checked ∨ ¬ IsScalar w) → .refGet x w b l ∈ g.pend →
       (∀ h size, g.V.heap x = some (h, .sealed .ref size [0]) →
         ∃ h', g'.V.heap x = some (h', .sealed .ref size [0])) →
       g'.winCount x ≤ g.winCount x →
       ((l.WinOK g' x ∧ ∀ y ∈ l.nodes, g'.NoClosureLender y) → (PendingOp.refGet x w b' l).OK g') ∧
         ((∃ b₀, PendingOp.refGet x w b₀ l ∈ g.pend) ∨
-          (l.WinOK g' x ∧ ∀ y ∈ l.nodes, g'.NoClosureLender y)) := fun b' hm hb hwc => by
+          (l.WinOK g' x ∧ ∀ y ∈ l.nodes, g'.NoClosureLender y)) := fun b' hsc hm hb hwc => by
     refine ⟨fun hl => ?_, .inl ⟨_, hm⟩⟩
     obtain ⟨hw0, hxD, ⟨h₀, size, hx, hxs⟩, hc, hws, -, -, hxn⟩ := hw.lender _ hm
     obtain ⟨h', hx'⟩ := hb h₀ size hx
     refine ⟨hw0, hDc _ hxD, ⟨h', size, hx', h.shared_fwd hx hx' hxs⟩, Nat.le_trans hwc hc,
-      fun hs => ?_, hl.1, hl.2, hxn⟩
+      fun hs => ?_, hl.1, hl.2, hxn.1, fun hc => (hsc hc).elim hxn.2 id⟩
     obtain ⟨ow, how, hwu⟩ := hws hs
     obtain ⟨ow', how'⟩ := h.isSome_fwd how
     exact ⟨ow', how', h.shared_fwd how how' hwu⟩
@@ -14589,13 +14604,14 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
         ∃ h', g'.V.heap y = some (h', .sealed .ref size [0])) →
       (∀ y h cap ys, g.V.heap y = some (h, .array cap ys) →
         ∃ h' cap' ys', g'.V.heap y = some (h', .array cap' ys')) →
+      (b' = .checked → ¬ IsScalar w) →
       (∀ op ∈ g'.pend, op.writer? = none → (∀ x w b l, op ≠ .refGet x w b l) → op ∈ g.pend) ∧
       (∀ w', .writer w' ∈ g'.pend → (PendingOp.writer w').OK g') ∧
       (∀ x' w' b l', .refGet x' w' b l' ∈ g'.pend →
         ((l'.WinOK g' x' ∧ ∀ y ∈ l'.nodes, g'.NoClosureLender y) → (PendingOp.refGet x' w' b l').OK g') ∧
         ((∃ b₀, PendingOp.refGet x' w' b₀ l' ∈ g.pend) ∨
           (l'.WinOK g' x' ∧ ∀ y ∈ l'.nodes, g'.NoClosureLender y))) := by
-    intro x w l b b' hpd hb harr
+    intro x w l b b' hpd hb harr hsc
     have hwc : ∀ y, g'.winCount y = g.winCount y := fun y =>
       GState.winCount_map hpd (PendingOp.getWord_getMap x w y l)
     refine ⟨fun op hop _ hn => ?_, fun w' hw' => ?_, fun x' w' b₁ l' hm => ?_⟩
@@ -14612,14 +14628,14 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
     · rw [hpd] at hm
       obtain ⟨op', hop', e⟩ := List.mem_map.1 hm
       split at e
-      · next e' => subst e'; cases e; exact hrk_of _ hop' (hb _) (Nat.le_of_eq (hwc _))
-      · subst e; exact hrk_of _ hop' (hb _) (Nat.le_of_eq (hwc _))
+      · next e' => subst e'; cases e; exact hrk_of _ (fun h => .inr (hsc h)) hop' (hb _) (Nat.le_of_eq (hwc _))
+      · subst e; exact hrk_of _ .inl hop' (hb _) (Nat.le_of_eq (hwc _))
   cases h with
   | start _ _ _ _ _ _ _ _ _ _ _ _ hcopy _ hV _ hL _ _ _ _ _ hpd =>
     obtain ⟨h1, h2⟩ := hsame hV rfl hst (fun y x => by rw [hL])
     refine keep (fun op hop hn _ => ?_) (fun a => ?_) (fun a => by rw [hL]) (fun _ _ y _ => h1 y)
       (fun _ _ r _ => h2 r) (fun y hy => hy.of_snd (by rw [hV])) (fun w' hw' => ?_)
-      (fun x w b l hm => hrk_of b (by rw [hpd] at hm; simpa using hm)
+      (fun x w b l hm => hrk_of b .inl (by rw [hpd] at hm; simpa using hm)
         (fun h size hx => ⟨h, by rw [hV]; exact hx⟩)
         (by rw [GState.winCount_cons hpd]; simp [PendingOp.getWord?]))
     · rw [hpd] at hop
@@ -14651,7 +14667,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
       obtain ⟨op', hop', e⟩ := List.mem_map.1 hm
       have hop'' : op' = .refGet x w' b l := by split at e <;> first | exact e | cases e
       subst hop''
-      refine hrk_of b hop' (fun h size hx => ⟨h, ?_⟩)
+      refine hrk_of b .inl hop' (fun h size hx => ⟨h, ?_⟩)
         (Nat.le_of_eq (GState.winCount_map hpd (PendingOp.getWord_writerMap _ _ x)))
       rw [hheap', ite_eq_right fun e => by rw [e, hheap] at hx; cases hx]; exact hx
     · rw [hpd] at hop
@@ -14725,7 +14741,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
         obtain ⟨op', hop', e⟩ := List.mem_map.1 hm
         have hop'' : op' = .refGet x w' b l := by split at e <;> first | exact e | cases e
         subst hop''
-        exact hrk_of b hop' (fun h size hx => hrefRc hheap' x h size hx)
+        exact hrk_of b .inl hop' (fun h size hx => hrefRc hheap' x h size hx)
           (Nat.le_of_eq (GState.winCount_map hpd (PendingOp.getWord_writerMap _ _ x))))
     · rw [hpd] at hop
       obtain ⟨op', hop', rfl⟩ := List.mem_map.1 hop
@@ -14761,7 +14777,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
     refine keep (fun op hop hn _ => ?_) (fun b => ?_) (fun a => by rw [hL]) (fun _ _ y _ => h1 y)
       (fun _ _ r _ => h2 r) (fun y hy => hy.of_snd (by rw [hV]))
       (fun w' hw' => by rw [hpd] at hw'; exact hcarry (harrV hV) w' (List.mem_of_mem_erase hw'))
-      (fun x w' b l hm => hrk_of b (by rw [hpd] at hm; exact List.mem_of_mem_erase hm)
+      (fun x w' b l hm => hrk_of b .inl (by rw [hpd] at hm; exact List.mem_of_mem_erase hm)
         (fun h size hx => ⟨h, by rw [hV]; exact hx⟩)
         (by have := GState.winCount_erase hmem hpd x; simp [PendingOp.getWord?] at this; omega))
     · rw [hpd] at hop; exact List.mem_of_mem_erase hop
@@ -14785,7 +14801,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
         | writer w => exact hcarry (harrV hV) w hop
         | refGet x w b l =>
           obtain ⟨-, -, -, -, -, hlk, hncl', -⟩ := hw.lender _ hop
-          exact (hrk_of b hop (fun h size hx => ⟨h, by rw [hV]; exact hx⟩)
+          exact (hrk_of b .inl hop (fun h size hx => ⟨h, by rw [hV]; exact hx⟩)
             (by rw [GState.winCount_cons hpd]; simp [PendingOp.getWord?])).1
             ⟨hlk.mono hDc h1 h2, fun y hy => (hncl' y hy).of_snd (by rw [hV])⟩
         | acquire t m l' =>
@@ -14828,7 +14844,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
       | writer w => exact hcarry (harrRc hheap') w hop
       | refGet x w b l =>
         obtain ⟨-, -, -, -, -, hlk, hncl', -⟩ := hw.lender _ hop
-        refine (hrk_of b hop (hrefRc hheap' x)
+        refine (hrk_of b .inl hop (hrefRc hheap' x)
           (by have := GState.winCount_erase hmem hpd x; simp [PendingOp.getWord?] at this; omega)).1
           ⟨hlk.mono hDc h1 fun r o' ho' h0 => ?_,
             fun y hy => (hncl' y hy).of_snd (by rw [hheap']; exact LeanHeap.setRc_snd _ _ _ _)⟩
@@ -14880,7 +14896,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
       · cases e
         have hnl : ∀ y ∈ l.nodes, y ≠ x := fun y hy e => hlend.2.2 (e ▸ hy)
         refine ⟨fun hl => ⟨hw0, by rw [hD]; exact hxD, ⟨hd, size, hx', hxsh⟩, by omega, fun hs => ?_,
-          hl.1, hl.2, hlend.2.2⟩, .inr ⟨hlend.1.mono_nodes hDc
+          hl.1, hl.2, hlend.2.2, fun h => nomatch h⟩, .inr ⟨hlend.1.mono_nodes hDc
             (fun y hy z ⟨o, ho, hlt⟩ => ⟨o, by rw [hsame' y (hnl y hy)]; exact ho, by rw [hL]; exact hlt⟩)
             (fun r hr o ho h0 => ⟨o, by rw [hsame' r (hnl r hr)]; exact ho, h0⟩)
             (fun o ho h0 => by rw [hx] at ho; cases ho; exact ⟨_, hx', h0⟩),
@@ -14889,7 +14905,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
         exact hshf w ow how hwu
       · have hne : x' ≠ x := fun e => by
           have := hnowin _ hm; subst e; simp [PendingOp.getWord?] at this
-        exact hrk_of b hm (fun h size hy => ⟨h, by rw [hsame' x' hne]; exact hy⟩)
+        exact hrk_of b .inl hm (fun h size hy => ⟨h, by rw [hsame' x' hne]; exact hy⟩)
           (by rw [GState.winCount_cons hpd]; simp [PendingOp.getWord?, Ne.symm hne])
   | @getInc _ _ x w l hmem hsc hpt _ _ _ _ _ _ hpd =>
     have hwc : ∀ y, g'.winCount y = g.winCount y := fun y =>
@@ -14917,8 +14933,8 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
         rw [hpd] at hm
         obtain ⟨op', hop', e⟩ := List.mem_map.1 hm
         split at e
-        · next e' => subst e'; cases e; exact hrk_of _ hop' (hb _) (Nat.le_of_eq (hwc _))
-        · subst e; exact hrk_of _ hop' (hb _) (Nat.le_of_eq (hwc _))
+        · next e' => subst e'; cases e; exact hrk_of _ (fun h => nomatch h) hop' (hb _) (Nat.le_of_eq (hwc _))
+        · subst e; exact hrk_of _ .inl hop' (hb _) (Nat.le_of_eq (hwc _))
     have hwk : (∀ y h cap ys, g.V.heap y = some (h, .array cap ys) →
         ∃ h' cap' ys', g'.V.heap y = some (h', .array cap' ys')) →
         ∀ w', .writer w' ∈ g'.pend → (PendingOp.writer w').OK g' := fun harr w' hw' => by
@@ -14958,7 +14974,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
                     exact ⟨_, rfl, by simp [h0, incRefN_zero]⟩
         · exact ⟨o', ho', h0⟩
   | @getCheck _ _ x w l o hmem hns _ _ _ _ _ hV _ _ hL _ _ _ _ _ hpd =>
-    obtain ⟨hpend, hwk, hrk⟩ := hmapGet hpd (fun y h size hy => ⟨h, by rw [hV]; exact hy⟩) (harrV hV)
+    obtain ⟨hpend, hwk, hrk⟩ := hmapGet hpd (fun y h size hy => ⟨h, by rw [hV]; exact hy⟩) (harrV hV) (fun _ => hns)
     obtain ⟨h1, h2⟩ := hsame hV rfl hst (fun y x => by rw [hL, List.count_append]; simp)
     have h1c := GState.count_refGet hmem (hw.lender _ hmem).2.2.2.1
     refine keep' hpend (fun a => ?_) (fun _ _ y _ => h1 y) (fun _ _ r _ => h2 r)
@@ -14970,7 +14986,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
     · subst e; simp [PendingOp.acquires, hns] at hacq ⊢; omega
     · simp [PendingOp.acquires, e, Ne.symm e] at hacq ⊢; omega
   | @getSkip _ _ x w l o hmem hns _ _ _ _ hV _ _ hL _ _ _ _ _ hpd =>
-    obtain ⟨hpend, hwk, hrk⟩ := hmapGet hpd (fun y h size hy => ⟨h, by rw [hV]; exact hy⟩) (harrV hV)
+    obtain ⟨hpend, hwk, hrk⟩ := hmapGet hpd (fun y h size hy => ⟨h, by rw [hV]; exact hy⟩) (harrV hV) (fun _ => hns)
     obtain ⟨h1, h2⟩ := hsame hV rfl hst (fun y x => by rw [hL, List.count_append]; simp)
     have h1c := GState.count_refGet hmem (hw.lender _ hmem).2.2.2.1
     exact keep hpend (fun a => by simpa [PendingOp.acquires] using GState.pendAcq_map hpd h1c a)
@@ -14980,7 +14996,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
     obtain ⟨o₁, ho₁, hV, -, -⟩ := hinc
     rw [ho] at ho₁; cases ho₁
     have hheap' : ∀ y, g'.V.heap y = (g.V.heap.setRc w (o.1.rc - 1)) y := fun y => by rw [hV]
-    obtain ⟨hpend, hwk, hrk⟩ := hmapGet hpd (hrefRc hheap') (harrRc hheap')
+    obtain ⟨hpend, hwk, hrk⟩ := hmapGet hpd (hrefRc hheap') (harrRc hheap') (fun _ => hns)
     have hcnt : ∀ x, x ≠ InFlight.incPending w → g'.L.count x = g.L.count x := fun x h1 => by
       rw [hperm.count_eq, hL, List.count_append]; simp [Ne.symm h1]
     have h1c := GState.count_refGet hmem (hw.lender _ hmem).2.2.2.1
@@ -15039,7 +15055,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
     · have hne : x' ≠ x := fun e => by
         subst e; have := GState.winCount_pos hm; omega
       rw [hpd] at hm
-      exact hrk_of b (List.mem_of_mem_erase hm)
+      exact hrk_of b .inl (List.mem_of_mem_erase hm)
         (fun h size hy => ⟨h, by rw [hsame' x' hne]; exact hy⟩)
         (by have := GState.winCount_erase hmem hpd x'
             simp [PendingOp.getWord?, Ne.symm hne] at this; omega)
@@ -15054,7 +15070,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
         | writer w => exact hcarry (harrV hV) w hop
         | refGet x w b l =>
           obtain ⟨-, -, -, -, -, hlk, hncl', -⟩ := hw.lender _ hop
-          exact (hrk_of b hop (fun h size hx => ⟨h, by rw [hV]; exact hx⟩)
+          exact (hrk_of b .inl hop (fun h size hx => ⟨h, by rw [hV]; exact hx⟩)
             (by rw [GState.winCount_cons hpd]; simp [PendingOp.getWord?])).1
             ⟨hlk.mono hDc h1 h2, fun y hy => (hncl' y hy).of_snd (by rw [hV])⟩
         | acquire t m l' =>
@@ -15069,7 +15085,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
       (fun b => by rw [hL]) (fun _ _ y _ z ⟨o', ho', hlt⟩ => ?_) (fun _ _ r _ o' ho' h0 => ?_)
       (fun y hy => hy.of_snd (by rw [hheap']; exact LeanHeap.setRc_snd _ _ _ _))
       (fun w' hw' => by rw [hpd] at hw'; exact hcarry (harrRc hheap') w' (List.mem_of_mem_erase hw'))
-      (fun x' w' b l hm => hrk_of b (by rw [hpd] at hm; exact List.mem_of_mem_erase hm)
+      (fun x' w' b l hm => hrk_of b .inl (by rw [hpd] at hm; exact List.mem_of_mem_erase hm)
         (hrefRc hheap' x')
         (by have := GState.winCount_erase hmem hpd x'; simp [PendingOp.getWord?] at this; omega))
     · unfold GState.pendAcq; rw [hpd]
@@ -15092,7 +15108,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
       (fun b => by rw [hL]) (fun _ _ y _ => h1 y) (fun _ _ r _ => h2 r)
       (fun y hy => hy.of_snd (by rw [hV]))
       (fun w' hw' => by rw [hpd] at hw'; exact hcarry (harrV hV) w' (List.mem_of_mem_erase hw'))
-      (fun x' w' b l hm => hrk_of b (by rw [hpd] at hm; exact List.mem_of_mem_erase hm)
+      (fun x' w' b l hm => hrk_of b .inl (by rw [hpd] at hm; exact List.mem_of_mem_erase hm)
         (fun h size hx => ⟨h, by rw [hV]; exact hx⟩)
         (by have := GState.winCount_erase hmem hpd x'; simp [PendingOp.getWord?] at this; omega))
     · unfold GState.pendAcq; rw [hpd]
@@ -19285,7 +19301,7 @@ theorem OwnFacts.pendKept {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunS
     | refGet x w b l =>
       simp only [PendingOp.getWord?] at hw0
       split at hw0
-      · next e => subst e; exact absurd hy (hd.pendWF.lender _ hop).2.2.2.2.2.2.2
+      · next e => subst e; exact absurd hy (hd.pendWF.lender _ hop).2.2.2.2.2.2.2.1
       · cases hw0
     | _ => simp [PendingOp.getWord?] at hw0
   intro op hop y hy o ho

@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanObjectModel
 import LeanObjectModelTests.RelySteps
 import LeanObjectModelTests.GetWindow
+import LeanObjectModelTests.ArrayGlobal
 
 /-!
 # A get window's increment split at its sticky test (OPSPLIT 2)
@@ -25,7 +26,9 @@ the current count.
   `inv₃`). A checked window parks only the saved word
   (`PendingOp.parked`): parking 2 there fails `OtherStepP.notPending`
   at the commit (`old_parking_fails`), the split passes it
-  (`commit_notPending`), and the old credit (`min (p q) …`) fails it
+  (`commit_notPending`, and the production premise itself,
+  `commit_notPending_full`, pinned to `OtherStepP.notPending` by
+  `notPending_pinned`), and the old credit (`min (p q) …`) fails it
   (`old_credit_fails`).
 - **`GState.PendingWF.acquire_of_pending`'s forced change**: at the
   checked state the ledger has an `incPending` entry of `w` and no
@@ -37,7 +40,9 @@ the current count.
   `skippedInc` is of a count above `LEAN_RC_STICKY`
   (`skip_not_untracked`: the old ledger conjunct `SkipsUntracked` fails),
   bounded with its releases in flight (`skip_bounded`, `GState.SkipsBounded`),
-  and `LedgerWF` holds at every state (`ledgerWF_S`).
+  and the global invariant, the records and `LedgerWF` hold at every state
+  (`inv_S`, `pendWF_S`, `ledgerWF_S`; the box's count reconciled with its
+  references by a `reset` correction).
 - **A stale check** (two windows on `w`, at `LEAN_RC_STICKY + 1`): both
   check, the second commits to `LEAN_RC_STICKY`, and the first commits
   at that frozen count to `LEAN_RC_STICKY - 1` (`checkA`, `checkB`,
@@ -45,7 +50,9 @@ the current count.
   decides: it holds at the frozen count and fails at a stuck one
   (`commit_guard_stuck`). The frozen bound (`frozenBound_T`), the
   undercount bound (`ledgerWF_T`), `GState.KeepsBound` and
-  `GState.KeepsSum` hold across the commit (`keeps_T`).
+  `GState.KeepsSum` hold across the commit (`keeps_T`), and the global
+  invariant and the records at every state (`inv_T`, `pendWF_T`; both
+  refs allocated, the box reconciled by a `reset` correction).
 -/
 
 namespace LeanObjectModelTests.GetSplit
@@ -232,6 +239,30 @@ def oldWinHeld (g : GState) (q : Nat) : Nat := (g.pend.map fun op => oldWinParke
 theorem commit_notPending : NotPendingAt (fun _ => 0) (fun _ => 0) GState.pendHeld GState.winHeld g₂ g₃ 0x40 := by
   unfold NotPendingAt; decide
 
+/-- `OtherStepP.notPending` at `q`, with the call's references `mine` and
+the caller's `hf`: the production premise, pinned by `notPending_pinned`. -/
+def NotPendingFull (c p mine hf : Nat → Nat) (s s' : GState) (q : Nat) : Prop :=
+  c q + mine q + hf q + s'.markHeld q + s'.pendHeld q + s.L.count (.incPending q) ≤
+    s.held q + min (p q + (s.L.count (.incPending q) - s'.L.count (.incPending q)))
+      (s'.winHeld q - s.winHeld q)
+
+/-- **`NotPendingFull` is `OtherStepP.notPending`'s premise**, by
+definitional unfolding both ways: a change to the production credit breaks
+these. -/
+theorem notPending_pinned {Ψ : RetPolicy} {Q P : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q P hf c p s s') : ∀ q, NotPendingFull c p s.mine hf s.g s'.g q :=
+  h.notPending
+
+theorem notPending_pinned' {Ψ : RetPolicy} {Q P : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : ∀ q, NotPendingFull c p s.mine hf s.g s'.g q) :
+    type_of% (@OtherStepP.notPending A Ψ Q P hf c p s s') := fun _ => h
+
+/-- **The production premise at the commit**, the call and its caller
+holding nothing: the split passes it, the spent `incPending` entry credited. -/
+theorem commit_notPending_full :
+    NotPendingFull (fun _ => 0) (fun _ => 0) (fun _ => 0) (fun _ => 0) g₂ g₃ 0x40 := by
+  unfold NotPendingFull; decide
+
 /-- And at the check. -/
 theorem check_notPending :
     NotPendingAt (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) GState.pendHeld GState.winHeld g₁ g₂ 0x40 := by
@@ -275,19 +306,69 @@ commit, skips (`skipS`). -/
 
 def S : Int := Layout.rcSticky
 
-def k₀ : GState := ⟨Vw S gx, rdR S, heldOf [(0x40, 1)], [], [], [], [], [], [], [.release 0 0x40]⟩
+/-- The box's correction: its count `-LEAN_RC_STICKY` against its two
+references (the releaser's and `x`'s slot). -/
+def RS : InFlight := .reset 0x40 (-S - 2)
+
+/-- `LedgerWF` of a state whose ledger holds only the box's correction
+`.reset 0x40 (-rc - 2)`, its skips and its pending increments, from the
+bound on the box's count with its releases in flight when it has a skip. -/
+theorem ledgerWF_R (g : GState) (rc : Int) (hrc : rc < -2)
+    (hL : ∀ x ∈ g.L, x = .reset 0x40 (-rc - 2) ∨ x = .skippedInc 0x40 ∨ x = .incPending 0x40)
+    (hb : ∀ o, g.V.heap 0x40 = some o → .skippedInc 0x40 ∈ g.L →
+      o.1.rc + g.pendRel 0x40 ≤ Layout.rcStickyDrop) :
+    g.LedgerWF := by
+  refine ⟨fun a o ho hu => ?_, fun a d hx => ?_⟩
+  · rcases hu with hx | ⟨d, hd, hx⟩
+    · rcases hL _ hx with e | e | e <;> cases e
+      exact .inr (hb o ho hx)
+    · rcases hL _ hx with e | e | e <;> cases e
+      omega
+  · rcases hL _ hx with e | e | e <;> cases e
+    omega
+
+theorem pendRel_T (g : GState) (h : g.pend.all (fun op => match op with | .release _ _ => false | _ => true))
+    (hd : g.dels = []) (hm : g.marks = []) (a : Nat) : g.pendRel a = 0 := by
+  have : (g.pend.map fun op => op.releases a).sum = 0 := by
+    generalize g.pend = l at h
+    induction l with
+    | nil => rfl
+    | cons op t ih =>
+      simp only [List.all_cons, Bool.and_eq_true] at h
+      cases op <;> simp_all [PendingOp.releases]
+  simp [GState.pendRel, this, hd, hm]
+
+def k₀ : GState := ⟨Vw S gx, rdR S, heldOf [(0x40, 1)], [RS], [], [], [], [], [], [.release 0 0x40]⟩
 
 def k₁ : GState :=
-  ⟨Vw S gx0, rdR S, heldOf [(0x40, 2)], [], [], [], [], [], [],
+  ⟨Vw S gx0, rdR S, heldOf [(0x40, 2)], [RS], [], [], [], [], [],
     [.refGet 0x100 0x40 .open (.persistent []), .release 0 0x40]⟩
 
 def k₂ : GState :=
-  ⟨Vw (S + 1) gx0, setRcBytes (rdR S) (S + 1), heldOf [(0x40, 1)], [], [], [], [], [], [],
+  ⟨Vw (S + 1) gx0, setRcBytes (rdR S) (S + 1), heldOf [(0x40, 1)], [RS], [], [], [], [], [],
     [.refGet 0x100 0x40 .open (.persistent [])]⟩
 
 def k₃ : GState :=
-  ⟨Vw (S + 1) gx0, setRcBytes (rdR S) (S + 1), heldOf [(0x40, 2)], [.skippedInc 0x40], [], [], [], [],
-    [], [.refGet 0x100 0x40 .incd (.persistent [])]⟩
+  ⟨Vw (S + 1) gx0, setRcBytes (rdR S) (S + 1), heldOf [(0x40, 2)], [RS, .skippedInc 0x40], [], [], [],
+    [], [], [.refGet 0x100 0x40 .incd (.persistent [])]⟩
+
+/-- **The global invariant at every state of the run**. -/
+theorem inv_S : k₀.Inv ∧ k₁.Inv ∧ k₂.Inv ∧ k₃.Inv :=
+  ⟨⟨globalCount_of_check (l := lw S gx) (hl := [(0x40, 1)]) (L := [RS]) (by decide), fun _ h => by cases h⟩,
+    ⟨globalCount_of_check (l := lw S gx0) (hl := [(0x40, 2)]) (L := [RS]) (by decide), fun _ h => by cases h⟩,
+    ⟨globalCount_of_check (l := lw (S + 1) gx0) (hl := [(0x40, 1)]) (L := [RS]) (by decide),
+      fun _ h => by cases h⟩,
+    ⟨globalCount_of_check (l := lw (S + 1) gx0) (hl := [(0x40, 2)]) (L := [RS, .skippedInc 0x40])
+      (by decide), fun _ h => by cases h⟩⟩
+
+/-- The release record at entry is well formed (its thread below
+`threadBound`, no other release in flight). -/
+theorem pendWF_k₀ : k₀.PendingWF :=
+  ⟨fun a => by simp [k₀, RS, GState.pendAcq, PendingOp.acquires],
+    fun op h => by
+      simp only [k₀, List.mem_singleton] at h; subst h
+      exact (by decide : (0 : Nat) < threadBound),
+    by simp [GState.releasers, k₀, PendingOp.releaser?], by simp [k₀], by simp [k₀]⟩
 
 theorem held_k₁ (q : Nat) :
     heldOf [(0x40, 2)] q = heldOf [(0x40, 1)] q + if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0 := by
@@ -337,8 +418,19 @@ theorem skip_not_untracked : ¬ SkipsUntracked k₂.L k₃.L k₃.V.heap := fun 
   have := h 0x40 (RelySteps.box (S + 1)) (by decide) rfl
   revert this; decide
 
+/-- **The records are well formed at every state of the run**
+(`PendStep.pendWF`). -/
+theorem pendWF_S : k₀.PendingWF ∧ k₁.PendingWF ∧ k₂.PendingWF ∧ k₃.PendingWF :=
+  have h1 : k₁.PendingWF := openS.pendWF pendWF_k₀ fun x v l' h _ => by
+    simp only [k₁, k₀, List.cons.injEq, PendingOp.refGet.injEq, and_true] at h
+    obtain ⟨rfl, rfl, -, -⟩ := h
+    exact ⟨RelySteps.box S, rfl, by decide⟩
+  have h2 : k₂.PendingWF := relS.pendWF h1 fun _ _ _ h _ => by simp [k₂, k₁] at h
+  ⟨pendWF_k₀, h1, h2, skipS.pendWF h2 fun _ _ _ h _ => by simp [k₃, k₂] at h⟩
+
 /-- The new conjunct holds (`PendStep.ledger`), and the count with its
 releases in flight is at most `LEAN_RC_STICKY_DROP` after the skip. -/
+
 theorem skip_bounded : k₂.SkipsBounded k₃ ∧
     ∃ o, k₃.V.heap 0x40 = some o ∧ o.1.rc + k₃.pendRel 0x40 ≤ Layout.rcStickyDrop :=
   ⟨skipS.ledger.2.2, RelySteps.box (S + 1), rfl, by decide⟩
@@ -346,12 +438,12 @@ theorem skip_bounded : k₂.SkipsBounded k₃ ∧
 /-- **`LedgerWF` holds at every state of the run**: only the box is ever
 undercounted, after the skip, at `LEAN_RC_STICKY + 1` with no release in
 flight. -/
-theorem ledgerWF_S : k₀.LedgerWF ∧ k₁.LedgerWF ∧ k₂.LedgerWF ∧ k₃.LedgerWF := by
-  refine ⟨GState.ledgerWF_of_clean, GState.ledgerWF_of_clean, GState.ledgerWF_of_clean,
-    ⟨fun a o ho hu => ?_, fun _ _ h => by simp [k₃] at h⟩⟩
-  have ha : a = 0x40 := by
-    rcases hu with hx | ⟨d, -, hx⟩ <;> simp [k₃] at hx; exact hx
-  subst ha; cases ho; exact .inr (by decide)
+theorem ledgerWF_S : k₀.LedgerWF ∧ k₁.LedgerWF ∧ k₂.LedgerWF ∧ k₃.LedgerWF :=
+  ⟨ledgerWF_R k₀ S (by decide) (by decide) fun _ _ h => absurd h (by decide),
+    ledgerWF_R k₁ S (by decide) (by decide) fun _ _ h => absurd h (by decide),
+    ledgerWF_R k₂ S (by decide) (by decide) fun _ _ h => absurd h (by decide),
+    ledgerWF_R k₃ S (by decide) (by decide) fun o ho _ => by
+      cases ho; rw [pendRel_T k₃ (by decide) rfl rfl]; decide⟩
 
 /-! ## A stale check: two windows, both checked at `LEAN_RC_STICKY + 1`
 
@@ -367,21 +459,80 @@ count (`commit_guard_stuck`). -/
 def wA (ph : WinPhase) : PendingOp := .refGet 0x100 0x40 ph (.persistent [])
 def wB (ph : WinPhase) : PendingOp := .refGet 0x200 0x40 ph (.persistent [])
 
+/-- The box, and both refs with their slots taken by the windows. -/
+def lt (rc : Int) : List (Nat × Obj) := [(0x40, RelySteps.box rc), (0x100, gx0), (0x200, gx0)]
+
+def VT (rc : Int) : AllocView := ⟨.ofList (lt rc), [], [(0x40, 16), (0x100, 16), (0x200, 16)]⟩
+
+theorem setRc_VT (rc rc' : Int) : (VT rc).heap.setRc 0x40 rc' = (VT rc').heap := by
+  funext a
+  by_cases h : a = 0x40
+  · subst h; simp [LeanHeap.setRc, VT, lt, LeanHeap.ofList, List.lookup]; rfl
+  · have hb : (a == 0x40) = false := beq_false_of_ne h
+    simp [LeanHeap.setRc, VT, lt, LeanHeap.ofList, h, List.lookup, hb]
+
+theorem lt_apart (rc : Int) : ∀ p ∈ lt rc, p.1 ≠ 0x40 → 0x40 + 4 ≤ p.1 ∨ p.1 + p.2.extent ≤ 0x40 :=
+  fun p hp hne => by
+    simp only [lt, List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl | rfl
+    · exact absurd rfl hne
+    · exact .inl (by decide)
+    · exact .inl (by decide)
+
+theorem apart_VT (rc : Int) : (VT rc).CountApart 0x40 :=
+  ArrayGlobal.countApart_ofList (lt_apart rc) (by decide) (by decide)
+
+theorem countWord_VT {rd : ByteReader} (rc : Int) (hr : RcRange rc) :
+    CountWordAt A (VT rc) (setRcBytes rd rc) 0x40 :=
+  ArrayGlobal.countWordAt_ofList (o := RelySteps.box rc) rfl (by decide) hr (setRcBytes_at _ rc)
+    (show Layout.hdrSize ≤ (RelySteps.box 0).extent by decide) (lt_apart rc) (by decide) (by decide)
+
+/-- The two windows' correction of the box, with its earlier skip, at
+`LEAN_RC_STICKY + 1` against its two parked references. -/
+def RT : InFlight := .reset 0x40 (-S - 2)
+
 def t₀ : GState :=
-  ⟨Vw (S + 1) gx0, rdR (S + 1), heldOf [(0x40, 2)], [.skippedInc 0x40], [], [], [], [], [],
+  ⟨VT (S + 1), rdR (S + 1), heldOf [(0x40, 2)], [RT, .skippedInc 0x40], [], [], [], [], [],
     [wA .open, wB .open]⟩
 def t₁ : GState :=
-  ⟨Vw (S + 1) gx0, rdR (S + 1), heldOf [(0x40, 3)], [.skippedInc 0x40, .incPending 0x40], [], [], [],
+  ⟨VT (S + 1), rdR (S + 1), heldOf [(0x40, 3)], [RT, .skippedInc 0x40, .incPending 0x40], [], [], [],
     [], [], [wA .checked, wB .open]⟩
 def t₂ : GState :=
-  ⟨Vw (S + 1) gx0, rdR (S + 1), heldOf [(0x40, 4)],
-    [.skippedInc 0x40, .incPending 0x40, .incPending 0x40], [], [], [], [], [], [wA .checked, wB .checked]⟩
+  ⟨VT (S + 1), rdR (S + 1), heldOf [(0x40, 4)],
+    [RT, .skippedInc 0x40, .incPending 0x40, .incPending 0x40], [], [], [], [], [],
+    [wA .checked, wB .checked]⟩
 def t₃ : GState :=
-  ⟨Vw S gx0, setRcBytes (rdR (S + 1)) S, heldOf [(0x40, 4)], [.skippedInc 0x40, .incPending 0x40], [],
+  ⟨VT S, setRcBytes (rdR (S + 1)) S, heldOf [(0x40, 4)], [RT, .skippedInc 0x40, .incPending 0x40], [],
     [], [], [], [], [wA .checked, wB .incd]⟩
 def t₄ : GState :=
-  ⟨Vw (S - 1) gx0, setRcBytes (setRcBytes (rdR (S + 1)) S) (S - 1), heldOf [(0x40, 4)],
-    [.skippedInc 0x40], [], [], [], [], [], [wA .incd, wB .incd]⟩
+  ⟨VT (S - 1), setRcBytes (setRcBytes (rdR (S + 1)) S) (S - 1), heldOf [(0x40, 4)],
+    [RT, .skippedInc 0x40], [], [], [], [], [], [wA .incd, wB .incd]⟩
+
+/-- **The global invariant at every state of the run**. -/
+theorem inv_T : t₀.Inv ∧ t₁.Inv ∧ t₂.Inv ∧ t₃.Inv ∧ t₄.Inv :=
+  ⟨⟨globalCount_of_check (l := lt (S + 1)) (hl := [(0x40, 2)]) (L := t₀.L) (by decide), fun _ h => by cases h⟩,
+    ⟨globalCount_of_check (l := lt (S + 1)) (hl := [(0x40, 3)]) (L := t₁.L) (by decide), fun _ h => by cases h⟩,
+    ⟨globalCount_of_check (l := lt (S + 1)) (hl := [(0x40, 4)]) (L := t₂.L) (by decide), fun _ h => by cases h⟩,
+    ⟨globalCount_of_check (l := lt S) (hl := [(0x40, 4)]) (L := t₃.L) (by decide), fun _ h => by cases h⟩,
+    ⟨globalCount_of_check (l := lt (S - 1)) (hl := [(0x40, 4)]) (L := t₄.L) (by decide), fun _ h => by cases h⟩⟩
+
+/-- A window on `x`, its own lender, saving the box, is well formed at
+`t₀`. -/
+theorem okT (x : Nat) (hx : x = 0x100 ∨ x = 0x200) : (PendingOp.refGet x 0x40 .open (.persistent [])).OK t₀ := by
+  rcases hx with rfl | rfl <;>
+  exact ⟨by decide, List.not_mem_nil, ⟨gPHdr, 16, rfl, by decide⟩, by decide,
+    fun _ => ⟨_, rfl, by decide⟩, .inr ⟨rfl, gx0, rfl, rfl⟩, (fun _ h => by cases h), List.not_mem_nil,
+    fun h => nomatch h⟩
+
+/-- **The records are well formed at entry**: two open windows. -/
+theorem pendWF_t₀ : t₀.PendingWF :=
+  ⟨fun a => by simp [t₀, RT, wA, wB, GState.pendAcq, PendingOp.acquires],
+    fun op h => by
+      simp only [t₀, wA, wB, List.mem_cons, List.not_mem_nil, or_false] at h
+      rcases h with rfl | rfl
+      · exact okT _ (.inl rfl)
+      · exact okT _ (.inr rfl),
+    by simp [GState.releasers, t₀, wA, wB]; decide, by simp [t₀], by simp [t₀]⟩
 
 theorem held_up (n : Nat) (q : Nat) :
     heldOf [(0x40, n + 1)] q = heldOf [(0x40, n)] q + if q = 0x40 then 1 else 0 := by
@@ -391,23 +542,23 @@ theorem held_up (n : Nat) (q : Nat) :
 
 theorem checkA : PendStep A (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) t₀ t₁ :=
   .getCheck (x := 0x100) (w := 0x40) (l := .persistent []) (o := RelySteps.box (S + 1)) (by simp [t₀, wA])
-    (by decide) List.not_mem_nil rfl (countWord_Vw _ _ gx0_extent (by unfold RcRange; decide))
+    (by decide) List.not_mem_nil rfl (countWord_VT _ (by unfold RcRange; decide))
     (by decide) (by decide) rfl rfl (funext (held_up 2)) rfl rfl rfl rfl rfl rfl (by decide)
 
 theorem checkB : PendStep A (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) t₁ t₂ :=
   .getCheck (x := 0x200) (w := 0x40) (l := .persistent []) (o := RelySteps.box (S + 1)) (by simp [t₁, wB])
-    (by decide) List.not_mem_nil rfl (countWord_Vw _ _ gx0_extent (by unfold RcRange; decide))
+    (by decide) List.not_mem_nil rfl (countWord_VT _ (by unfold RcRange; decide))
     (by decide) (by decide) rfl rfl (funext (held_up 3)) rfl rfl rfl rfl rfl rfl (by decide)
 
 /-- **The second window's add** (`getCommit`), to `LEAN_RC_STICKY`. -/
 theorem commitB : PendStep A (fun _ => 0) (fun _ => 0) t₂ t₃ :=
   .getCommit (x := 0x200) (w := 0x40) (l := .persistent []) (o := RelySteps.box (S + 1))
-    (L₀ := [.skippedInc 0x40, .incPending 0x40])
+    (L₀ := [RT, .skippedInc 0x40, .incPending 0x40])
     (by simp [t₂, wB]) (by decide) List.not_mem_nil rfl (by decide) (by decide)
-    (countWord_Vw _ _ gx0_extent (by unfold RcRange; decide)) (apart_Vw _ _ gx0_extent)
+    (countWord_VT _ (by unfold RcRange; decide)) (apart_VT _)
     ⟨RelySteps.box (S + 1), rfl, by
-        show Vw S gx0 = { Vw (S + 1) gx0 with heap := (Vw (S + 1) gx0).heap.setRc 0x40 ((RelySteps.box (S + 1)).1.rc - 1) }
-        rw [show (RelySteps.box (S + 1)).1.rc - 1 = S by decide, setRc_Vw]; rfl,
+        show VT S = { VT (S + 1) with heap := (VT (S + 1)).heap.setRc 0x40 ((RelySteps.box (S + 1)).1.rc - 1) }
+        rw [show (RelySteps.box (S + 1)).1.rc - 1 = S by decide, setRc_VT]; rfl,
       setRcBytes_writes _ _, setRcBytes_at _ _⟩
     (List.Perm.refl _) rfl rfl rfl rfl rfl rfl rfl (by decide)
 
@@ -416,12 +567,12 @@ theorem commitB : PendStep A (fun _ => 0) (fun _ => 0) t₂ t₃ :=
 `LEAN_RC_STUCK_ST + 1` (the guard), and brings it to `LEAN_RC_STICKY - 1`. -/
 theorem commitA : PendStep A (fun _ => 0) (fun _ => 0) t₃ t₄ :=
   .getCommit (x := 0x100) (w := 0x40) (l := .persistent []) (o := RelySteps.box S)
-    (L₀ := [.skippedInc 0x40])
+    (L₀ := [RT, .skippedInc 0x40])
     (by simp [t₃, wA]) (by decide) List.not_mem_nil rfl (by decide) (by decide)
-    (countWord_Vw _ _ gx0_extent (by unfold RcRange; decide)) (apart_Vw _ _ gx0_extent)
+    (countWord_VT _ (by unfold RcRange; decide)) (apart_VT _)
     ⟨RelySteps.box S, rfl, by
-        show Vw (S - 1) gx0 = { Vw S gx0 with heap := (Vw S gx0).heap.setRc 0x40 ((RelySteps.box S).1.rc - 1) }
-        rw [show (RelySteps.box S).1.rc - 1 = S - 1 from rfl, setRc_Vw]; rfl,
+        show VT (S - 1) = { VT S with heap := (VT S).heap.setRc 0x40 ((RelySteps.box S).1.rc - 1) }
+        rw [show (RelySteps.box S).1.rc - 1 = S - 1 from rfl, setRc_VT]; rfl,
       setRcBytes_writes _ _, setRcBytes_at _ _⟩
     (List.Perm.refl _) rfl rfl rfl rfl rfl rfl rfl (by decide)
 
@@ -435,17 +586,6 @@ theorem commit_guard_stuck :
     (∀ o, (Vw (Layout.rcStuckSt + 1) gx0).heap 0x40 = some o → ¬ Layout.rcStuckSt < o.1.rc - 1) ∧
       ∀ o, t₃.V.heap 0x40 = some o → Layout.rcStuckSt < o.1.rc - 1 :=
   ⟨fun o ho => by cases ho; decide, fun o ho => by cases ho; decide⟩
-
-theorem pendRel_T (g : GState) (h : g.pend.all (fun op => match op with | .release _ _ => false | _ => true))
-    (hd : g.dels = []) (hm : g.marks = []) (a : Nat) : g.pendRel a = 0 := by
-  have : (g.pend.map fun op => op.releases a).sum = 0 := by
-    generalize g.pend = l at h
-    induction l with
-    | nil => rfl
-    | cons op t ih =>
-      simp only [List.all_cons, Bool.and_eq_true] at h
-      cases op <;> simp_all [PendingOp.releases]
-  simp [GState.pendRel, this, hd, hm]
 
 /-- **The frozen bound holds across the stale add**, before and after. -/
 theorem frozenBound_T : t₃.FrozenBound 0x40 ∧ t₄.FrozenBound 0x40 :=
@@ -463,22 +603,26 @@ theorem keeps_T : t₃.KeepsBound t₄ ∧ t₃.KeepsSum t₄ ∧
 /-- **The undercount bound holds at every state** (`GState.LedgerWF`):
 `w`, undercounted throughout, with no release in flight, is at most
 `LEAN_RC_STICKY + 1`. -/
-theorem ledgerWF_T : t₀.LedgerWF ∧ t₁.LedgerWF ∧ t₂.LedgerWF ∧ t₃.LedgerWF ∧ t₄.LedgerWF := by
-  have key : ∀ g : GState, (∀ x ∈ g.L, x = .skippedInc 0x40 ∨ x = .incPending 0x40) →
-      g.pendRel 0x40 = 0 → (∀ o, g.V.heap 0x40 = some o → o.1.rc ≤ S + 1) → g.LedgerWF := by
-    intro g hL hr hb
-    refine ⟨fun a o ho hu => ?_, fun a d hx => by rcases hL _ hx with h | h <;> cases h⟩
-    have ha : a = 0x40 := by
-      rcases hu with hx | ⟨d, -, hx⟩
-      · rcases hL _ hx with h | h <;> cases h; rfl
-      · rcases hL _ hx with h | h <;> cases h
-    subst ha
-    have := hb o ho
-    rw [hr]; exact .inr (by simp only [S, Layout.rcSticky, Layout.rcStickyDrop, Layout.intMin] at this ⊢; omega)
-  refine ⟨key t₀ (by decide) (pendRel_T t₀ (by decide) rfl rfl _) (fun o ho => by cases ho; decide),
-    key t₁ (by decide) (pendRel_T t₁ (by decide) rfl rfl _) (fun o ho => by cases ho; decide),
-    key t₂ (by decide) (pendRel_T t₂ (by decide) rfl rfl _) (fun o ho => by cases ho; decide),
-    key t₃ (by decide) (pendRel_T t₃ (by decide) rfl rfl _) (fun o ho => by cases ho; decide),
-    key t₄ (by decide) (pendRel_T t₄ (by decide) rfl rfl _) (fun o ho => by cases ho; decide)⟩
+theorem ledgerWF_T : t₀.LedgerWF ∧ t₁.LedgerWF ∧ t₂.LedgerWF ∧ t₃.LedgerWF ∧ t₄.LedgerWF :=
+  have hb : ∀ g : GState, g.pend.all (fun op => match op with | .release _ _ => false | _ => true) →
+      g.dels = [] → g.marks = [] → (∀ o, g.V.heap 0x40 = some o → o.1.rc ≤ S + 1) →
+      ∀ o, g.V.heap 0x40 = some o → .skippedInc 0x40 ∈ g.L →
+        o.1.rc + g.pendRel 0x40 ≤ Layout.rcStickyDrop := fun g hp hd hm hr o ho _ => by
+    have := hr o ho
+    rw [pendRel_T g hp hd hm]
+    simp only [S, Layout.rcSticky, Layout.rcStickyDrop, Layout.intMin] at this ⊢; omega
+  ⟨ledgerWF_R t₀ S (by decide) (by decide) (hb t₀ (by decide) rfl rfl fun o ho => by cases ho; decide),
+    ledgerWF_R t₁ S (by decide) (by decide) (hb t₁ (by decide) rfl rfl fun o ho => by cases ho; decide),
+    ledgerWF_R t₂ S (by decide) (by decide) (hb t₂ (by decide) rfl rfl fun o ho => by cases ho; decide),
+    ledgerWF_R t₃ S (by decide) (by decide) (hb t₃ (by decide) rfl rfl fun o ho => by cases ho; decide),
+    ledgerWF_R t₄ S (by decide) (by decide) (hb t₄ (by decide) rfl rfl fun o ho => by cases ho; decide)⟩
+
+/-- **The records are well formed at every state of the run**
+(`PendStep.pendWF`): the checked windows' words objects (`PendingOp.OK`). -/
+theorem pendWF_T : t₀.PendingWF ∧ t₁.PendingWF ∧ t₂.PendingWF ∧ t₃.PendingWF ∧ t₄.PendingWF :=
+  have h1 := checkA.pendWF pendWF_t₀ fun _ _ _ h _ => by simp [t₁, t₀, wA, wB] at h
+  have h2 := checkB.pendWF h1 fun _ _ _ h _ => by simp [t₂, t₁, wA, wB] at h
+  have h3 := commitB.pendWF h2 fun _ _ _ h _ => by simp [t₃, t₂, wA, wB] at h
+  ⟨pendWF_t₀, h1, h2, h3, commitA.pendWF h3 fun _ _ _ h _ => by simp [t₄, t₃, wA, wB] at h⟩
 
 end LeanObjectModelTests.GetSplit

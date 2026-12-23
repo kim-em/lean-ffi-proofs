@@ -1307,7 +1307,14 @@ def wK : GState := { wS₁ with pend := [.refGet 0x100 0x81 .open (.persistent [
 
 theorem wK_ok : (PendingOp.refGet 0x100 0x81 .open (.persistent [])).OK wK :=
   ⟨by decide, List.not_mem_nil, ⟨gPHdr, 16, rfl, by decide⟩, by decide,
-    fun h => absurd (by decide) h, .inr ⟨rfl, _, rfl, rfl⟩, (fun _ h => by cases h), List.not_mem_nil⟩
+    fun h => absurd (by decide) h, .inr ⟨rfl, _, rfl, rfl⟩, (fun _ h => by cases h), List.not_mem_nil,
+    fun h => nomatch h⟩
+
+/-- A checked window on the scalar is not well formed (`PendingOp.OK`):
+its test passed at no count, and no add (`getCommit`) or close
+(`getClose`, from `incd`) applies to it. -/
+theorem wK_checked_not_ok : ¬ (PendingOp.refGet 0x100 0x81 .checked (.persistent [])).OK wK :=
+  fun h => h.2.2.2.2.2.2.2.2 rfl (by decide)
 
 /-- **`PendingOp.OK.lender_or`'s third disjunct is needed**: the
 self-lent window `wK`, saving a scalar, is well formed, yet parks
