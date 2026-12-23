@@ -137,6 +137,98 @@ theorem Discipline.reach_shared {Q : Nat → Prop} {hf : Nat → Nat} {u : RunSt
       ∃ ox, u.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false ∧ ¬ u.g.Marked x ∧ x ∉ u.g.D :=
   DisciplineP.reach_shared (Pw := fun _ => False) hd hidle hm hr
 
+/-- **`ThunkForceShared.winnerRun_marked` with its result's word and its
+publication derived** (FORCE-WORD-BOUND): the canonical form, without
+the premise that a scalar result is below `addrSpace` (the call's
+marking starts at the result, `hroot`, a live object at the
+application's end, `OwnStepM.markMtCall_start`, whose address the
+layout puts below the profile's top) and without the premise `hpub`
+that what the result reaches is shared at the end: the marking's root
+is unshared at its start, so in its `MarkSet`, which the marking leaves
+at a shared count (`MarkMtCall.Ret`), and the call holds it, so
+everything it reaches is shared (`Discipline.reach_shared`).
+`ThunkForceShared.winnerRun_marked` is its compatibility form, with its
+proof in `OwnForceShared.lean`. -/
+theorem ThunkForceShared.winnerRun_markedW {Q : Nat → Prop} {hf : Nat → Nat} (σ : RunState) {t : Nat}
+    {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
+    (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
+    (hsh : isUnshared hdr.rc = false)
+    (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0)
+    {c₂ p₂ c₃ p₃ c₄ p₄ c₅ p₅ : Nat → Nat} {u₀ s₀ s₁ u : RunState}
+    (hApp : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c₂ p₂ (σ.thunkClaim t hdr size c rd₁) u₀)
+    (hidle₀ : u₀.g.CallIdle) (hst : OwnStep A Ψ Q hf c₃ p₃ u₀ s₀) (hb₀ : ¬ s₀.g.CallIdle)
+    (hrun : GRun (fun c p a b => OwnStep A Ψ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
+      c₄ p₄ s₀ s₁)
+    (hfin : OwnStep A Ψ Q hf c₅ p₅ s₁ u) (hui : u.g.CallIdle)
+    {r : Nat} (hroot : ∀ rec ∈ s₀.g.marks, rec.byCall = true → rec.root = r) (hum : ∀ q, u.mine q = σ.mine q + resultRefs r q)
+    {rd' : ByteReader} (hw2 : WritesOnly u.g.rd rd' (t + 8) 8) (hv2 : WordAt rd' (t + 8) r) :
+    (∃ M, (∃ rec ∈ s₀.g.marks, rec.byCall = true ∧ rec.root = r ∧ rec.res = M) ∧
+      MarkMtCall.Ret u₀.g.V.heap r M u.g.V.heap u.g.rd) ∧
+    ∃ (c p : Nat → Nat) (hdr₂ : ObjHdr), u.g.V.heap t = some (hdr₂, .sealed .thunk size [0, 0]) ∧
+      isUnshared hdr₂.rc = false ∧
+      GRun (OwnStepM A Ψ (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Ψ Q hf) c p σ
+        (u.thunkStore t hdr₂ size r rd') ∧
+      (u.thunkStore t hdr₂ size r rd').mine = σ.mine ∧
+      (u.thunkStore t hdr₂ size r rd').g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0]) ∧
+      Discipline Q hf (u.thunkStore t hdr₂ size r rd') ∧ (u.thunkStore t hdr₂ size r rd').Laid A hf ∧
+      (u.thunkStore t hdr₂ size r rd').g.TokensOK ∧ (u.thunkStore t hdr₂ size r rd').g.CallIdle := by
+  have hQ₀ : ∀ a, (fun a => Q a ∧ a ≠ t) a → Q a := fun a h => h.1
+  have hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ t) → 0 < hf a := fun a hq hn => by
+    have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
+    subst this; omega
+  have hsc : IsScalar r → r < addrSpace := fun _ => by
+    have hs1 := OwnStepM.thunkClaimShared (Ψ := Ψ) (A := A) (Qm := Q) σ hd hl hft ht hc hsh hw1 hz1 hidle
+    obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
+    have hl₀ := hApp.laid hd₁ (hs1.laid (hd.mono hQ₀) hl)
+    obtain ⟨w, M, ⟨rec, hc', hw, -⟩, o, ho, -⟩ := hst.markMtCall_start (hApp.call hd₁).1.inv hidle₀ hb₀
+    have hr := List.mem_filter.mp (by rw [hc']; exact List.mem_singleton_self rec)
+    have e : w = r := hw ▸ hroot rec hr.1 hr.2
+    subst e
+    obtain ⟨⟨-, -, htop⟩, h8⟩ := hl₀.1.ok ho
+    have := A.top_le
+    simp only [addrSpace]; omega
+  have hpub : 0 < argRefs [r] r → ∀ x, OwnedReach u.g.V.heap u.g.L (fun _ => True) (· = r) x →
+      ∃ ox, u.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false := by
+    intro hpos x hx
+    have hs : ¬ IsScalar r := fun hs => by simp [argRefs, hs] at hpos
+    have hs1 := OwnStepM.thunkClaimShared (Ψ := Ψ) (A := A) (Qm := Q) σ hd hl hft ht hc hsh hw1 hz1 hidle
+    obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
+    have hd₀ := (hApp.call hd₁).1
+    have hdu := ((hApp.append (.own hst ((hrun.mono (fun _ _ _ _ h => h.1) (fun _ _ _ _ h => h)).append
+      (.own hfin (.done _))))).call hd₁).1
+    -- the marking's root is the result, unshared at its start and in its `MarkSet`
+    obtain ⟨w, M, ⟨rec, hrec, hby, hw, -⟩, hRet⟩ :=
+      MarkMtCall.realize_ret hd₀ hidle₀ hst hb₀ hrun hfin hui
+    have e : w = r := hw ▸ hroot rec hrec hby
+    rw [e] at hRet
+    obtain ⟨w', M', ⟨rec', hc', hw', -⟩, o, ho, hou⟩ := hst.markMtCall_start hd₀.inv hidle₀ hb₀
+    have hr' := List.mem_filter.mp (by rw [hc']; exact List.mem_singleton_self rec')
+    have e' : w' = r := hw' ▸ hroot rec' hr'.1 hr'.2
+    rw [e'] at ho
+    have hmem : r ∈ M := hRet.1.root _ ho hou
+    -- marked, so shared at the end, and the call holds it
+    have hur := hRet.2.1 r hmem
+    simp only [LeanHeap.markRc, hmem, ↓reduceIte, ho, Option.map_some] at hur
+    have hm : 0 < u.mine r + hf r := by
+      have := hum r
+      simp only [resultRefs, hs, not_false_eq_true, true_and, ↓reduceIte] at this
+      omega
+    obtain ⟨ox, hox, hsx, -⟩ := hdu.reach_shared hui hm ⟨_, hur, isUnshared_markMtRc hou⟩ x hx
+    exact ⟨ox, hox, hsx⟩
+  have hs1 := OwnStepM.thunkClaimShared (Ψ := Ψ) (A := A) (Qm := Q) σ hd hl hft ht hc hsh hw1 hz1 hidle
+  obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
+  have hd₀ := (hApp.call hd₁).1
+  refine ⟨?_, ?_⟩
+  · obtain ⟨w, M, ⟨rec, hrec, hby, hw, hM'⟩, hRet⟩ :=
+      MarkMtCall.realize_ret hd₀ hidle₀ hst hb₀ hrun hfin hui
+    have e : w = r := hw ▸ hroot rec hrec hby
+    subst e
+    exact ⟨M, ⟨rec, hrec, hby, hw, hM'⟩, hRet⟩
+  exact ThunkForceShared.winnerRun σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1
+    (hApp.append (.own hst ((hrun.mono (fun _ _ _ _ h => h.1) (fun _ _ _ _ h => h)).append
+      (.own hfin (.done _))))) hum hui hsc hpub hw2 hv2
+
 /-- **`lean_mark_mt`'s domain at an object the call holds** (and
 `lean_mark_persistent`'s, any count test `P`): in a laid-out state of
 the discipline, from an object `r` the call or its caller's frame holds
@@ -230,8 +322,9 @@ theorem ThunkForceShared.ownRunPrivateW {Q : Nat → Prop} {hf : Nat → Nat} {S
       ThunkForceShared.Outcome A Ψ Q hf S E t r σ u :=
   ThunkForceShared.ownRunWithW σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 happ hAD
     fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
-      ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
+      let ⟨v, hph, _, hpub⟩ := ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
         (fun hs => by rw [hmu r]; simp [resultRefs, hs]) (hP rfl huV hurd)
+      ⟨v, hph, hpub⟩
 
 /-- **The winner's forcing of a shared thunk, from the closure's
 application, the marking derived**: `ThunkForceShared.ownRun` with no
@@ -463,11 +556,12 @@ theorem ThunkForceShared.ownRunDisjointW {Q : Nat → Prop} {hf : Nat → Nat} {
       ThunkForceShared.Outcome A Ψ Q hf S E t r σ u :=
   ThunkForceShared.ownRunWithW σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 happ hAD
     fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
-      ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
+      let ⟨v, hph, _, hpub⟩ := ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
         (fun hs => by rw [hmu r]; simp [resultRefs, hs])
         (ResultPrivate.of_threadLocal hd₀ hui
           (fun hs => Nat.lt_of_lt_of_le (by rw [hmu r]; simp [resultRefs, hs]) (Nat.le_add_right _ _))
           (hP rfl huV hurd))
+      ⟨v, hph, hpub⟩
 
 /-- **The winner's forcing of a shared thunk, the result's continuation
 its `MarkSet`'s disjointness from `Q`**: `ThunkForceShared.ownRunPrivate`

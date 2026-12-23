@@ -2295,7 +2295,23 @@ and its exit are on main.
     are `ThunkForce.ownRunW`, `ThunkGetAny.ownRunW`,
     `ThunkGetOwn.ownRunW` and the field and frame-lent families' `…W`,
     twelve in all; the merged names are wrappers of them through
-    `ForceDom.toW` and `ThunkGetOwnDom.toW`. Nineteen theorems that take
+    `ForceDom.toW` and `ThunkGetOwnDom.toW`. In the `ThunkGetAny` and
+    `ThunkGetOwn` forms the forcing-only premises are asked only of an
+    unforced thunk, so a cached read asks no forcing loan:
+    `ThunkGetAny.ownRunW` guards `Q t` and `1 ≤ hf t`,
+    `ThunkGetAny.ownRunFieldW` and `ThunkGetAny.ownRunField_directW`
+    guard `¬ Q t`, and `ThunkGetAny.ownRunLentW` guards `¬ Q t` and
+    `1 ≤ hf t`, their forced branch, a read with no step, using none of
+    them. `ThunkGetOwn.ownRunW` (in `OwnForceField.lean`, after
+    `Discipline.incDomain_reach`) guards `Q t` and `1 ≤ hf t`, and
+    `ThunkGetOwn.ownRunLentW` `1 ≤ hf t`; both take instead the call's
+    reach of the thunk (`CallAccessible hf σ t`), which a forced
+    thunk's increment uses (`Discipline.incDomain_reach`).
+    `ThunkGetOwn.ownRunFieldW`, `ThunkGetOwn.ownRunField_directW` and
+    `ThunkGetOwn.ownRunLentW` ask `¬ Q t` only of an unforced thunk or a
+    forced one whose value is the thunk, which their forced branch uses
+    to tell the value from the thunk (`ThunkGetOwnDomW`'s clause on `Q`
+    excepting a result that is the thunk). Nineteen theorems that take
     `ApplyDom` directly drop the merged scalar-word premise `hsc` in
     their `…W` forms, in three families: the winner's forcing of a thunk
     shared at entry (`ThunkForceShared.ownRunWithW`, `ownRunW`,
@@ -2313,8 +2329,14 @@ and its exit are on main.
     `ThunkForce.ownRunLentSharedWithW`, `ThunkForce.ownRunLentSharedW`,
     `ThunkForce.ownRunLentSharedDisjointW`,
     `ThunkGetAny.ownRunLentSharedW`, `ThunkGetOwn.ownRunLentSharedIncW`).
-    So does `ThunkForceShared.winnerRun_markedW`, whose marking's root
-    is a live object. Their merged names are wrappers that ignore
+    So does `ThunkForceShared.winnerRun_markedW` (in `MarkPublish.lean`),
+    whose marking's root is a live object, and which derives the
+    marking's `hpub` as well (the root unshared at the marking's start
+    and shared at its idle end, `Discipline.reach_shared`);
+    `ThunkForceShared.ownRunWithW` and `ThunkForceShared.ownRunW` (in
+    `OwnForceMixed.lean`) also drop the equality `v.mine = u₀.mine` from
+    their marking callbacks (`ThunkForceShared.MarkPhase.mine_eq`).
+    Their merged names are wrappers that ignore
     `hsc`, each merged statement unchanged. `ForceDomW` is strictly weaker on an
     arbitrary state (`tests/LeanObjectModelTests/ForceWord.lean`,
     `forceDom_not_of_W`). Five helpers handed a supplied run (and, for
@@ -4053,17 +4075,6 @@ and its exit are on main.
 
 ## Open items
 
-- FORCE-W-GENERAL (owner: HKEEP), generalizations of the forcing's
-  canonical `…W` forms beyond FORCE-WORD-BOUND, each a further form
-  beside them, the merged names unchanged: `hpub` derived in
-  `ThunkForceShared.winnerRun_markedW` (the marking's root unshared at
-  its start, shared at the idle end, `Discipline.reach_shared`); the
-  equality `v.mine = u₀.mine` dropped from the marking callbacks of
-  `ThunkForceShared.ownRunWithW` and `ThunkForceShared.ownRunW`
-  (`ThunkForceShared.MarkPhase.mine_eq`); and the forcing-only premises
-  (`Q t`, `1 ≤ hf t`, `¬ Q t`) guarded by the unforced branch in the
-  `ThunkGetAny` and `ThunkGetOwn` forms, so a cached read asks no
-  forcing loan.
 - `RCSoundMT`, the domain of a drop, assumes no reference is in flight
   between threads on the objects it bounds. The global invariant
   (`GlobalCount`) records such transfers, and gives `RCSoundMT` when

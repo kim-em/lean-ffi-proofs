@@ -603,14 +603,17 @@ theorem Discipline.incDomain_held {Q : Nat → Prop} {hf : Nat → Nat} {s : Run
 
 /-- **`lean_thunk_get(t)` as one run of the caller's, under
 `ForceDomW`** (FORCE-WORD-BOUND): the canonical form of
-`ThunkGetAny.ownRun`, the forcing `ThunkForce.ownRunW`. -/
+`ThunkGetAny.ownRun`, the forcing `ThunkForce.ownRunW`. The forcing's
+premises (`Q t`, the frame's loan `1 ≤ hf t`) are asked only of an
+unforced thunk: the forced branch, a read with no step, uses neither. -/
 theorem ThunkGetAny.ownRunW {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
     (σ : RunState) {t r : Nat} {V' : AllocView} {rd' : ByteReader}
     (h : ThunkGetAny S E t σ.g.V σ.g.rd (.ok (r, V', rd')))
     (hdom : ∀ hdr size c, σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c]) →
       ForceDomW A Ψ Q hf S E σ t)
     (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle)
-    (hQt : Q t) (hft : 1 ≤ hf t) :
+    (hQt : (∃ hdr size c, σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) → Q t)
+    (hft : (∃ hdr size c, σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) → 1 ≤ hf t) :
     ∃ (c p : Nat → Nat) (u : RunState),
       GRun (OwnStepM A Ψ (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Ψ Q hf) c p σ u ∧
       u.g.V = V' ∧ u.g.rd = rd' ∧ u.mine = σ.mine ∧ u.hfTok = σ.hfTok ∧
@@ -619,7 +622,8 @@ theorem ThunkGetAny.ownRunW {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs
   by_cases hv : v = 0
   · subst hv
     rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at h
-    exact ThunkForce.ownRunW σ h (hdom hdr size c ht) hd hl htk hidle hQt hft
+    exact ThunkForce.ownRunW σ h (hdom hdr size c ht) hd hl htk hidle (hQt ⟨hdr, size, c, ht⟩)
+      (hft ⟨hdr, size, c, ht⟩)
   · rw [ite_eq_right_of_eq_false _ _ (eq_false hv)] at h
     obtain ⟨-, -, -, -, -, rfl, rfl⟩ := h
     exact ⟨_, _, σ, .done σ, rfl, rfl, rfl, rfl, hd, hl, htk, hidle⟩
@@ -638,7 +642,8 @@ theorem ThunkGetAny.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
       GRun (OwnStepM A Ψ (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Ψ Q hf) c p σ u ∧
       u.g.V = V' ∧ u.g.rd = rd' ∧ u.mine = σ.mine ∧ u.hfTok = σ.hfTok ∧
       Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle :=
-  ThunkGetAny.ownRunW σ h (fun hdr size c ht => (hdom hdr size c ht).toW) hd hl htk hidle hQt hft
+  ThunkGetAny.ownRunW σ h (fun hdr size c ht => (hdom hdr size c ht).toW) hd hl htk hidle
+    (fun _ => hQt) (fun _ => hft)
 
 /-- **The domain of `lean_thunk_get_own(t)` from `σ`**
 (`ThunkGetOwn.ownRun`): for an unforced thunk, the forcing's
@@ -675,12 +680,16 @@ theorem ThunkGetOwnDom.toW {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
   fun hdr size v c ht => ⟨fun hv => ⟨((h hdr size v c ht).1 hv).1.toW, ((h hdr size v c ht).1 hv).2⟩,
     (h hdr size v c ht).2⟩
 
-/-- **`lean_thunk_get_own(t)` as one run of the caller's, under
-`ThunkGetOwnDomW`** (FORCE-WORD-BOUND): the canonical form of
-`ThunkGetOwn.ownRun`, the forcing `ThunkGetAny.ownRunW`. -/
-theorem ThunkGetOwn.ownRunW {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
+/-- **`lean_thunk_get_own(t)` as one run of the caller's**
+(`ThunkGetOwn`, `Thunk.get`): `lean_thunk_get` (a forced thunk's read, or
+the forcing, `ThunkGetAny.ownRun`), then the result's `lean_inc`
+(`OwnStepM.incRun`: one `lean_inc_ref` of a heap result, reached through
+the thunk's edge to it, its domain derived but for `ThunkGetOwnDom`'s
+clause on `Q`; none for a scalar). The call ends holding what it held
+and the returned reference. -/
+theorem ThunkGetOwn.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
     (σ : RunState) {t r : Nat} {V' : AllocView} {rd' : ByteReader}
-    (h : ThunkGetOwn S E t σ.g.V σ.g.rd (.ok (r, V', rd'))) (hdom : ThunkGetOwnDomW A Ψ Q hf S E σ t)
+    (h : ThunkGetOwn S E t σ.g.V σ.g.rd (.ok (r, V', rd'))) (hdom : ThunkGetOwnDom A Ψ Q hf S E σ t)
     (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle)
     (hQt : Q t) (hft : 1 ≤ hf t) :
     ∃ (c p : Nat → Nat) (u : RunState),
@@ -692,7 +701,7 @@ theorem ThunkGetOwn.ownRunW {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs
   obtain ⟨hdr, size, v, c, ht, hif⟩ := hget'
   obtain ⟨hdomF, hdomV⟩ := hdom hdr size v c ht
   obtain ⟨c₁, p₁, u, hrun, huV, hurd, hum, huhf, hdu, hlu, -, hui⟩ :=
-    ThunkGetAny.ownRunW σ hget (fun hdr' size' c' ht' => by
+    ThunkGetAny.ownRun σ hget (fun hdr' size' c' ht' => by
       rw [ht] at ht'; cases ht'; exact (hdomF rfl).1) hd hl htk hidle hQt hft
   -- the thunk refers to the result, and the result is no single-threaded object of `Q` but `t`
   have hdomR : ¬ IsScalar r → r ∉ u.g.D ∧ CountWordAt A u.g.V u.g.rd r ∧ u.g.V.CountApart r ∧
@@ -729,24 +738,6 @@ theorem ThunkGetOwn.ownRunW {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs
       (by rw [huV, hurd]; exact hinc) hdu.inv hui hdomR
   exact ⟨_, _, w, hrun.append hrun₂, hwV, hwrd, fun q => by rw [hwm, hum], by rw [hwhf, huhf], hwinv,
     hwi⟩
-
-/-- **`lean_thunk_get_own(t)` as one run of the caller's**
-(`ThunkGetOwn`, `Thunk.get`): `lean_thunk_get` (a forced thunk's read, or
-the forcing, `ThunkGetAny.ownRun`), then the result's `lean_inc`
-(`OwnStepM.incRun`: one `lean_inc_ref` of a heap result, reached through
-the thunk's edge to it, its domain derived but for `ThunkGetOwnDom`'s
-clause on `Q`; none for a scalar). The call ends holding what it held
-and the returned reference. -/
-theorem ThunkGetOwn.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
-    (σ : RunState) {t r : Nat} {V' : AllocView} {rd' : ByteReader}
-    (h : ThunkGetOwn S E t σ.g.V σ.g.rd (.ok (r, V', rd'))) (hdom : ThunkGetOwnDom A Ψ Q hf S E σ t)
-    (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle)
-    (hQt : Q t) (hft : 1 ≤ hf t) :
-    ∃ (c p : Nat → Nat) (u : RunState),
-      GRun (OwnStepM A Ψ (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Ψ Q hf) c p σ u ∧
-      u.g.V = V' ∧ u.g.rd = rd' ∧ (∀ q, u.mine q = σ.mine q + resultRefs r q) ∧
-      u.hfTok = σ.hfTok ∧ u.g.Inv ∧ u.g.CallIdle :=
-  ThunkGetOwn.ownRunW σ h hdom.toW hd hl htk hidle hQt hft
 
 /-! ### Dot names at `P = ⊥` (SC-2)
 
