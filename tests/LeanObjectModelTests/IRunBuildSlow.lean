@@ -37,7 +37,11 @@ mark takes the slow path: its walk writes `xX` to `-2`.
   state after the call's start is a backed rely step, `RunOK.other`
   keeps what a restart carries across it, and the segment with it inside
   keeps the discipline and `RunOK` (`MarkSegmentR.runOK`) and is one the
-  mark lifts and runs through. `MarkSpill`'s busy segment
+  mark lifts and runs through. The in-walk rely step is a stutter: it
+  changes nothing, so `RunOK.other`'s frame reasoning (what the call
+  reaches after the step it reached before) is taken only at an
+  unchanged state; a rely step changing the state inside the walk is not
+  built here. `MarkSpill`'s busy segment
   (`RelyBacked.Busy.segmentPB`) cannot serve: its view has no allocator
   record, so `HeapBacked`, which `RunOK` carries, fails there.
 -/
@@ -221,7 +225,8 @@ theorem segmentS : ∃ reqs τ, MarkSegmentR A [] xQ₀ xQ xhf (OtherStepB A [] 
     GRun.markSoloRun (A := A) (Ψ := []) (Q₀ := xQ₀) xdisc xlaid xidle xs_at xhm markSetX
       (fun _ _ h => h) ht hte
   obtain ⟨c, p, hst⟩ := hstM
-  refine ⟨_, _, ⟨xidle, xidle, .inr ⟨_, _, _, _, _, _, sM, s₁, hst, busyM,
+  refine ⟨_, { xs with g := { xs.g with V := V, rd := rd, L := xs.g.L ++ K } },
+    ⟨xidle, xidle, .inr ⟨_, _, _, _, _, _, sM, s₁, hst, busyM,
     ⟨xs.markRecord xhf 0x40 [0x40], by simp [RunState.markStart], rfl, rfl⟩,
     .env stutterM (hrun.mono (fun _ _ _ _ h => h) (fun _ _ _ _ h => h.elim)), hfin, hrq⟩⟩, ?_⟩
   show V.heap 0x40 = _
