@@ -3429,7 +3429,7 @@ and its exit are on main.
     `LeanObjectModel/TempRunS.lean`):
     `TempRun`'s labelled run with the call's own steps `OwnStepS` at
     `cw = ⊥` (a big-number call that runs no object-array writer: the C
-    wrappers, object.cpp:1427-1516, call none, and the primitives written
+    wrappers, object.cpp:1427-1544, call none, and the primitives written
     in Lean use only fresh, exclusive object arrays, to print and parse,
     but for `lean_nat_big_to_decimal` of a number of at least
     `decimalSplitDigits` = 160 words, whose `toDecimal` split path ends
@@ -4763,43 +4763,51 @@ and its exit are on main.
   complete until OP3-5 closes it.
 - TEMPRUNS-WRITERS (owner: Interference). `TempRunS` attributes the call
   no writer (`cw = ⊥`), so a big-number call that runs one is outside it.
-  The survey of v4.38.0-rc1's big-number primitives (the C wrappers,
-  object.cpp:1427-1516; `Init/Data/Nat/Big/{Basic,Div,Int,Mul}.lean` and
-  `BigRuntime.lean`, with the release toolchain's IR from its
-  v4.38.0-rc1 `.olean`s) finds
-  one such path. `lean_nat_big_to_decimal` (BigRuntime.lean:453-454,
-  `natToDecimal`, 212) of a number with `BigNat.n a ≥ decimalSplitDigits`
-  (160 64-bit words, Div.lean:348, 381) takes `toDecimal`'s split path
-  (382-383); its `chunksRec` (369-378) ends in `chunksPadded`, whose
-  `Array.replicate` is a `lean_mk_array` fill (Div.lean:359-362; in the
-  IR, `Array.replicate` in `Lean.Runtime.Big.chunksPadded`). Every other
-  object array of the primitives is fresh, threaded owned and read
-  borrowed, with no `inc` before its push or pop in the IR, so they take
-  the exclusive paths (`chunksLoop`'s loop state is built fresh by
-  `Prod.mk` each iteration and its `ForInStep` wrapper dropped first, so
-  the IR's branch for a shared state, which increments the array, is
-  never taken): `chunksLoop`
-  (Basic.lean:681-690), `renderDecimal` (693-699), `decimalPows`
-  (Div.lean:351-356), `parsePows` (394-400) and `ofDigitsDC` (422-425)
-  (on the excluded path, the `Array.append` after the fill is exclusive
-  too; `chunksPadded` has no caller but `chunksRec`, nor `toDecimal` but
-  `natToDecimal`'s export); the C wrappers that call into Lean,
-  `lean_cstr_to_nat` and `lean_cstr_to_int` (object.cpp:1455-1457,
-  1504-1506), parse. Exit condition: the excluded calls representable at
-  `cw ≠ ⊥` (the call's fill a writer of the call's, `GRunS.Seq` from its
-  start), and `TempRunS.boundary_sign` restated or extended for them.
   A writer, as `cw` tracks it, is an edge writer's record
   (`PendingOp.writer`; OwnStepS.lean:122-126, 195-233), opened only by
   `PendStepX.start` for a fill or a shared-path copy (`EdgeOp`,
   RelySteps.lean:731-740). The in-place pushes and pops are
   `UpdateAct.push` and `UpdateAct.rewrite` (RelySteps.lean:6260-6263;
-  `InPlace`, CallRules.lean:187-194), `UpdateStep`s taken as
-  `OwnStepS.update` (155-164), private to the call (`priv`) and outside
-  `Q` (`notQ`), and an exclusive copy is `PrimX.copyArray` at `rc = 1`
-  (EnvStepX.lean:141-147): none opens a record.
-  Re-check trigger: the modelled runtime version moving past
-  v4.38.0-rc1 (the survey is pinned to it). Milestone 5 is not complete
-  until TEMPRUNS-WRITERS closes it.
+  `InPlace`, CallRules.lean:187-194), `UpdateStep`s exclusive by their
+  `guard` (`Obj.UpdateGuard`, RelySteps.lean:6170-6172) and outside `Q`
+  by their `notQ`, taken as `OwnStepS.update` (OwnStepS.lean:155-164,
+  private to the call by `priv`); a copy at `rc = 1` is
+  `PrimX.copyArray` (EnvStepX.lean:141-150): none opens a record.
+  The survey of v4.38.0-rc1's big-number primitives (the C wrappers,
+  object.cpp:1427-1544; `Init/Data/Nat/Big/{Basic,Div,Int,Mul}.lean` and
+  `BigRuntime.lean`, with the release toolchain's IR from its
+  v4.38.0-rc1 `.olean`s) finds one such path. `lean_nat_big_to_decimal`
+  (BigRuntime.lean:453-454, `natToDecimal`, 212) of a number with
+  `BigNat.n a ≥ decimalSplitDigits` (160 64-bit words, Div.lean:348,
+  381) takes `toDecimal`'s split path (382-383); its `chunksRec`
+  (369-377) ends in `chunksPadded` (no other caller), whose
+  `Array.replicate` is a `lean_mk_array` fill (Div.lean:359-362; in the
+  IR, `Array.replicate` in `Lean.Runtime.Big.chunksPadded`). Every other
+  object array of the primitives is fresh, threaded owned and read
+  borrowed, and in the IR every `inc` of an array, or of the loop state
+  holding it, before a push or pop is undone first by freeing an
+  `rc = 1` parent (`chunksLoop`'s loop state is built fresh by
+  `Prod.mk` each iteration, its `ForInStep` wrapper dropped before the
+  next and its final `Prod` after the result's `inc`, so the IR's
+  branch for a shared state, which increments the array, is never
+  taken), so they take the exclusive paths. Inside the run:
+  `chunksLoop`'s pushes (Basic.lean:681-690) and `renderDecimal`'s pop
+  (693-699) on `toDecimal`'s short path, and the parser's,
+  `ofDigitsDC`'s literal (Div.lean:424) and `parsePows`'s pushes
+  (394-400). On the excluded path: `toDecimal`'s literal (382),
+  `decimalPows`'s pushes (351-356) and the `Array.append` after the
+  fill. The C wrappers that call into Lean (`lean_nat_big_eq`, `le`,
+  `lt`, object.cpp:1460-1475; `lean_cstr_to_nat`, `lean_cstr_to_int`,
+  1455-1457, 1504-1506, which parse; `lean_big_int_to_int`,
+  `lean_big_int64_to_int`, 1508-1514; `lean_intN_of_big_int`,
+  1526-1544) reach Lean code that builds no object array but the
+  parser's; `ByteArray.replicate` is the C `lean_byte_array_replicate`
+  (`Init/Data/ByteArray/Extra.lean:76`). Exit condition: the excluded
+  calls representable at `cw ≠ ⊥` (the call's fill a writer of the
+  call's, `GRunS.Seq` from its start), and `TempRunS.boundary_sign`
+  restated or extended for them. Re-check trigger: the modelled runtime
+  version moving past v4.38.0-rc1 (the survey is pinned to it).
+  Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
   (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a

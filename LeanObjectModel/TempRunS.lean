@@ -44,40 +44,51 @@ writer arms, OwnStepS.lean:122-126, 195-233), opened only by
 (RelySteps.lean:731-740). An in-place push or pop on an exclusive array
 writes a slot but opens no record: a push is `UpdateAct.push`
 (RelySteps.lean:6260-6263) and a pop an `UpdateAct.rewrite` of the array
-(`InPlace`, CallRules.lean:187-194), each an `UpdateStep` taken as
+(`InPlace`, CallRules.lean:187-194), each an `UpdateStep`, whose
+`guard` (`Obj.UpdateGuard`: an array at `rc = 1`, RelySteps.lean:6170-6172)
+makes it exclusive and whose `notQ` keeps it outside `Q`, taken as
 `OwnStepS.update` (OwnStepS.lean:155-164), private to the call (`priv`:
-not `Accessible` to another thread) and outside `Q` (`notQ`); an
-exclusive copy (`lean_copy_expand_array` at `rc = 1`, its slots moved)
-is `PrimX.copyArray` (EnvStepX.lean:141-147), a whole primitive
-(`OwnStepS.prim`). The writers are
-`lean_mk_array` (object.cpp:2402-2422) and `lean_copy_expand_array`'s
+neither `Accessible` to another thread nor `DelAccess`); a copy at
+`rc = 1` (`lean_copy_expand_array`'s exclusive path, its slots moved) is
+`PrimX.copyArray` (EnvStepX.lean:141-150), a whole primitive
+(`OwnStepS.prim`), the restriction used here being `rc = 1`. The writers
+are `lean_mk_array` (object.cpp:2402-2422) and `lean_copy_expand_array`'s
 shared path (2439-2445), reached from `lean_array_push`'s shared path
 (2465-2466) and `lean_ensure_exclusive_array`'s (lean.h:1168-1171, so
 `lean_array_pop`'s, 1207-1208). Big numbers are byte arrays (`ByteArray`,
-Lean's `Init.Data.Nat.BigRuntime`). The C wrappers (object.cpp:1427-1516)
-call no writer; the ones that call into Lean, `lean_cstr_to_nat` and
-`lean_cstr_to_int` (1455-1457, 1504-1506), parse. The primitives written
-in Lean (`Init/Data/Nat/Big/{Basic,Div,Int,Mul}.lean`, `BigRuntime.lean`,
+Lean's `Init.Data.Nat.BigRuntime`; `ByteArray.replicate` is the C
+`lean_byte_array_replicate`, `Init/Data/ByteArray/Extra.lean:76`). The C
+wrappers (object.cpp:1427-1544) call no writer. Those that call into
+Lean (`lean_nat_big_eq`, `le`, `lt`, 1460-1475; `lean_cstr_to_nat` and
+`lean_cstr_to_int`, 1455-1457, 1504-1506, which parse;
+`lean_big_int_to_int`, `lean_big_int64_to_int`, 1508-1514; the
+`lean_intN_of_big_int` conversions, 1526-1544) reach Lean code that
+builds no object array but the parser's. The primitives written in Lean
+(`Init/Data/Nat/Big/{Basic,Div,Int,Mul}.lean`, `BigRuntime.lean`,
 v4.38.0-rc1) build object arrays only to print and parse, each array the
 call's own: fresh (`lean_mk_empty_array_with_capacity`), threaded owned,
-read borrowed, so its pushes (`chunksLoop`, Basic.lean:681-690;
-`decimalPows`, Div.lean:351-356; `parsePows`, 394-400; `ofDigitsDC`,
-422-425) and `renderDecimal`'s pop
-(Basic.lean:693-699) take the exclusive paths, in place or the exclusive
-copy (the release toolchain's IR, v4.38.0-rc1 `.olean`: no `inc` of an
-array before its push or pop; `chunksLoop`'s loop state is built fresh by
-`Prod.mk` each iteration and its `ForInStep` wrapper dropped first, so the
-branch for a shared state, which increments the array, is never taken).
-One path runs a writer, and is outside this run (STATUS:
-TEMPRUNS-WRITERS): `lean_nat_big_to_decimal` (BigRuntime.lean:453-454,
-`natToDecimal`, 212) of a number with `BigNat.n a ≥ decimalSplitDigits`
-(160 64-bit words, Div.lean:348, 381) takes `toDecimal`'s split path
-(382-383), whose `chunksRec` (369-378) ends in `chunksPadded`'s
-`Array.replicate`, a `lean_mk_array` fill (Div.lean:359-362; the
-`Array.append` after it, onto the owned `acc`, is exclusive, and
-`chunksPadded` has no other caller). A call
-handing a temporary to `lean_mk_array` as its value (object.cpp:2402,
-stored at 2413-2415) is outside it too (STATUS: TEMPRUNS-PARK).
+read borrowed. On the paths inside this run they are `chunksLoop`'s
+pushes (Basic.lean:681-690) and `renderDecimal`'s pop (693-699), on
+`toDecimal`'s short path (381), and the parser's: `ofDigitsDC`'s push of
+its literal (Div.lean:424) and `parsePows`'s pushes (394-400). These
+take the exclusive paths, in place or the exclusive copy (the release
+toolchain's IR, v4.38.0-rc1 `.olean`: every `inc` of an array, or of the
+loop state holding it, before a push or pop is undone first by freeing
+an `rc = 1` parent; `chunksLoop`'s loop state is built fresh by `Prod.mk`
+each iteration and its `ForInStep` wrapper dropped before the next, and
+its final `Prod` dropped after the result's `inc`, so the branch for a
+shared state, which increments the array, is never taken). One path runs
+a writer, and is outside this run (STATUS: TEMPRUNS-WRITERS):
+`lean_nat_big_to_decimal` (BigRuntime.lean:453-454, `natToDecimal`, 212)
+of a number with `BigNat.n a ≥ decimalSplitDigits` (160 64-bit words,
+Div.lean:348, 381) takes `toDecimal`'s split path (382-383), whose
+`chunksRec` (369-377) ends in `chunksPadded`'s `Array.replicate`, a
+`lean_mk_array` fill (Div.lean:359-362; `chunksPadded` has no other
+caller). Its other arrays, `toDecimal`'s literal (382), `decimalPows`'s
+pushes (351-356) and the `Array.append` after the fill, are exclusive
+too. A call handing a temporary to `lean_mk_array` as its value
+(object.cpp:2402, stored at 2413-2415) is outside it too (STATUS:
+TEMPRUNS-PARK).
 
 Proved, from a state of the ownership discipline and the sequencing
 witness from no writer of the call's (`Q₀ = Q`, `P = ⊥`): `TempRun.inv`'s
