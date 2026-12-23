@@ -2282,7 +2282,32 @@ and its exit are on main.
     `ThunkGetOwn.ownRun` (`ThunkGetOwnDom`: the forcing's domain on the
     unforced path, and the result's increment, `OwnStepM.incRun`, the
     value not a protected object at a positive count other than `t`)
-    follow; the result's reference is the call's. Non-vacuity
+    follow; the result's reference is the call's. The scalar word bound
+    is derived where the forcing runs (FORCE-WORD-BOUND): an
+    application's result is its closure word or below `addrSpace`
+    (`ApplyAux.nestRunWord`, of which `ApplyAux.nestRun` is the
+    projection: `fix_args`'s fresh block, a code's normal return by its
+    contract's `ICallPost`, recursively over an over-application), and
+    the closure word is a field of the laid-out thunk
+    (`Discipline.thunk_closure_lt_held`,
+    `Discipline.thunk_closure_lt_reach`). The canonical forms ask
+    `ForceDomW` (`ForceDom` without that clause) and `ThunkGetOwnDomW`
+    (`ThunkForce.ownRunW`, `ThunkGetAny.ownRunW`, `ThunkGetOwn.ownRunW`,
+    the field and frame-lent families' `…W`), and the made-shared and
+    mixed paths' `…W` drop the merged scalar-word premise `hsc`
+    (`ThunkForceShared.ownRunW`, `ThunkForceShared.mixedRunApplyW`,
+    `ThunkForce.ownRunFieldSharedW`, `ThunkForce.ownRunLentSharedW`
+    and the theorems built on them, nineteen in all, and
+    `ThunkForceShared.winnerRun_markedW`, whose marking's root is a live
+    object); each merged name is a compatibility wrapper of its
+    `…W` form, its statement unchanged (`ForceDom.toW`,
+    `ThunkGetOwnDom.toW`). `ForceDomW` is strictly weaker on an
+    arbitrary state (`tests/LeanObjectModelTests/ForceWord.lean`,
+    `forceDom_not_of_W`). Five helpers handed a run rather than an
+    application keep `hsc` as a real premise
+    (`ThunkForceShared.winnerRun`, `ThunkForceShared.ownRunAt`,
+    `ThunkForceShared.mixedRun`, `ThunkForceShared.mixedRunAt`,
+    `ThunkForceShared.shareThenWin`). Non-vacuity
     (`tests/LeanObjectModelTests/OwnForce.lean`): an unforced thunk
     whose exclusive closure's code returns its scalar argument with no
     step (its sequential contract met, `CodeLiftsAt`, and so its

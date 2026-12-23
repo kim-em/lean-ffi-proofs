@@ -206,6 +206,33 @@ theorem ThunkForceShared.MarkPhase.of_result {Q : Nat → Prop} {hf : Nat → Na
     ⟨_, hrv, isUnshared_markMtRc hu⟩ x hx
   exact ⟨ox, h1, h2⟩
 
+/-- **`ThunkForceShared.ownRunPrivate` with its result's word derived**
+(FORCE-WORD-BOUND): the canonical form, without the premise that a
+scalar result is below `addrSpace` (`ApplyAux.nestRunWord` and the
+layout give it); `ThunkForceShared.ownRunPrivate` is its compatibility
+form. -/
+theorem ThunkForceShared.ownRunPrivateW {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
+    {E : RuntimeEnv A} (σ : RunState) {t : Nat}
+    {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
+    (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
+    (hsh : isUnshared hdr.rc = false)
+    (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0)
+    {r : Nat} {V₂ : AllocView} {rd₂ : ByteReader}
+    (happ : Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)))
+    (hAD : ApplyDom A Ψ Q Q hf S E
+      (fun w u => w = r → u.g.V = V₂ → u.g.rd = rd₂ → ResultPrivate Q hf w u)
+      2 (σ.thunkClaim t hdr size c rd₁) c [box 0]) :
+    ∃ (c p : Nat → Nat) (u : RunState),
+      GRun (OwnStepM A Ψ (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Ψ Q hf) c p σ u ∧
+      u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
+      Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
+      ThunkForceShared.Outcome A Ψ Q hf S E t r σ u :=
+  ThunkForceShared.ownRunWithW σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 happ hAD
+    fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
+      ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
+        (fun hs => by rw [hmu r]; simp [resultRefs, hs]) (hP rfl huV hurd)
+
 /-- **The winner's forcing of a shared thunk, from the closure's
 application, the marking derived**: `ThunkForceShared.ownRun` with no
 marking premise (`ThunkForceShared.ownRunWith`). The claim exchanges the
@@ -244,10 +271,38 @@ theorem ThunkForceShared.ownRunPrivate {Q : Nat → Prop} {hf : Nat → Nat} {S 
       u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
       Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
       ThunkForceShared.Outcome A Ψ Q hf S E t r σ u :=
-  ThunkForceShared.ownRunWith σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 happ hAD hsc
-    fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
-      ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
+  have _ := hsc
+  ThunkForceShared.ownRunPrivateW σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 happ hAD
+
+/-- **`ThunkForceShared.mixedRunApplyPrivate` with its result's word
+derived** (FORCE-WORD-BOUND): the canonical form, without the premise
+that a scalar result is below `addrSpace` (`ApplyAux.nestRunWord` and
+the layout give it); `ThunkForceShared.mixedRunApplyPrivate` is its
+compatibility form. -/
+theorem ThunkForceShared.mixedRunApplyPrivateW {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
+    {E : RuntimeEnv A} (σ : RunState) {t : Nat}
+    {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
+    (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
+    (hpos : isUnshared hdr.rc = true)
+    (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0) {v₁ : RunState}
+    (hsw : ThunkForceShared.ShareWalk A Ψ Q hf t (σ.thunkClaim t hdr size c rd₁) v₁)
+    (hmv₁ : ∀ q, v₁.mine q = σ.mine q + argRefs [c] q)
+    {r : Nat} {V₂ : AllocView} {rd₂ : ByteReader}
+    (happ : Apply1 S E c (box 0) v₁.g.V v₁.g.rd (.ok (r, V₂, rd₂)))
+    (hAD : ApplyDom A Ψ Q Q hf S E
+      (fun w u => w = r → u.g.V = V₂ → u.g.rd = rd₂ → ResultPrivate Q hf w u)
+      2 v₁ c [box 0]) :
+    ∃ (c p : Nat → Nat) (u₀ u : RunState),
+      GRun (OwnStep A Ψ (fun a => Q a ∧ a ≠ t) hf) (OtherStep A Ψ (fun a => Q a ∧ a ≠ t) hf) c p σ u ∧
+      u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
+      Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
+      ThunkForceShared.MixedOutcome A Ψ Q hf t r σ v₁ u₀ u ∧ u₀.g.V = V₂ ∧ u₀.g.rd = rd₂ :=
+  ThunkForceShared.mixedRunApplyWithW σ hd hl htk hidle hQt hft ht hc hpos hw1 hz1 hsw hmv₁ happ
+    hAD fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
+      let ⟨v, hph, _, hpub⟩ := ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
         (fun hs => by rw [hmu r]; simp [resultRefs, hs]) (hP rfl huV hurd)
+      ⟨v, hph, hpub⟩
 
 /-- **The mixed path with the closure's application by its contract, the
 marking derived**: `ThunkForceShared.mixedRunApply` with no marking
@@ -280,11 +335,9 @@ theorem ThunkForceShared.mixedRunApplyPrivate {Q : Nat → Prop} {hf : Nat → N
       u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
       Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
       ThunkForceShared.MixedOutcome A Ψ Q hf t r σ v₁ u₀ u ∧ u₀.g.V = V₂ ∧ u₀.g.rd = rd₂ :=
-  ThunkForceShared.mixedRunApplyWith σ hd hl htk hidle hQt hft ht hc hpos hw1 hz1 hsw hmv₁ happ
-    hAD hsc fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
-      let ⟨v, hph, _, hpub⟩ := ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
-        (fun hs => by rw [hmu r]; simp [resultRefs, hs]) (hP rfl huV hurd)
-      ⟨v, hph, hpub⟩
+  have _ := hsc
+  ThunkForceShared.mixedRunApplyPrivateW σ hd hl htk hidle hQt hft ht hc hpos hw1 hz1 hsw hmv₁ happ
+    hAD
 
 /-- **An unguarded privacy continuation is refuted by one non-private
 outcome** (GUARD2-TEST, not trusted): if the application of `f` to `args`
@@ -385,6 +438,37 @@ theorem ResultPrivate.of_threadLocal {Q : Nat → Prop} {hf : Nat → Nat} {u : 
     fun hr => (hd.reserved x hr).1 (hidle.not_callReserved x) hca.visible,
     fun hp => htl.1 (hp.accessible hd.pendWF hd.committed)⟩
 
+/-- **`ThunkForceShared.ownRunDisjoint` with its result's word derived**
+(FORCE-WORD-BOUND): the canonical form, without the premise that a
+scalar result is below `addrSpace` (`ApplyAux.nestRunWord` and the
+layout give it); `ThunkForceShared.ownRunDisjoint` is its compatibility
+form. -/
+theorem ThunkForceShared.ownRunDisjointW {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
+    {E : RuntimeEnv A} (σ : RunState) {t : Nat}
+    {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
+    (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
+    (hsh : isUnshared hdr.rc = false)
+    (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0)
+    {r : Nat} {V₂ : AllocView} {rd₂ : ByteReader}
+    (happ : Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)))
+    (hAD : ApplyDom A Ψ Q Q hf S E
+      (fun w u => w = r → u.g.V = V₂ → u.g.rd = rd₂ →
+        ∀ M, MarkSet isUnshared u.g.V.heap w M → ∀ x ∈ M, ¬ Q x)
+      2 (σ.thunkClaim t hdr size c rd₁) c [box 0]) :
+    ∃ (c p : Nat → Nat) (u : RunState),
+      GRun (OwnStepM A Ψ (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Ψ Q hf) c p σ u ∧
+      u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
+      Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
+      ThunkForceShared.Outcome A Ψ Q hf S E t r σ u :=
+  ThunkForceShared.ownRunWithW σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 happ hAD
+    fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
+      ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
+        (fun hs => by rw [hmu r]; simp [resultRefs, hs])
+        (ResultPrivate.of_threadLocal hd₀ hui
+          (fun hs => Nat.lt_of_lt_of_le (by rw [hmu r]; simp [resultRefs, hs]) (Nat.le_add_right _ _))
+          (hP rfl huV hurd))
+
 /-- **The winner's forcing of a shared thunk, the result's continuation
 its `MarkSet`'s disjointness from `Q`**: `ThunkForceShared.ownRunPrivate`
 with the application's continuation asking only that the result's
@@ -410,13 +494,42 @@ theorem ThunkForceShared.ownRunDisjoint {Q : Nat → Prop} {hf : Nat → Nat} {S
       u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
       Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
       ThunkForceShared.Outcome A Ψ Q hf S E t r σ u :=
-  ThunkForceShared.ownRunWith σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 happ hAD hsc
-    fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
-      ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
+  have _ := hsc
+  ThunkForceShared.ownRunDisjointW σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 happ hAD
+
+/-- **`ThunkForceShared.mixedRunApplyDisjoint` with its result's word
+derived** (FORCE-WORD-BOUND): the canonical form, without the premise
+that a scalar result is below `addrSpace` (`ApplyAux.nestRunWord` and
+the layout give it); `ThunkForceShared.mixedRunApplyDisjoint` is its
+compatibility form. -/
+theorem ThunkForceShared.mixedRunApplyDisjointW {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
+    {E : RuntimeEnv A} (σ : RunState) {t : Nat}
+    {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
+    (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
+    (hpos : isUnshared hdr.rc = true)
+    (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0) {v₁ : RunState}
+    (hsw : ThunkForceShared.ShareWalk A Ψ Q hf t (σ.thunkClaim t hdr size c rd₁) v₁)
+    (hmv₁ : ∀ q, v₁.mine q = σ.mine q + argRefs [c] q)
+    {r : Nat} {V₂ : AllocView} {rd₂ : ByteReader}
+    (happ : Apply1 S E c (box 0) v₁.g.V v₁.g.rd (.ok (r, V₂, rd₂)))
+    (hAD : ApplyDom A Ψ Q Q hf S E
+      (fun w u => w = r → u.g.V = V₂ → u.g.rd = rd₂ →
+        ∀ M, MarkSet isUnshared u.g.V.heap w M → ∀ x ∈ M, ¬ Q x)
+      2 v₁ c [box 0]) :
+    ∃ (c p : Nat → Nat) (u₀ u : RunState),
+      GRun (OwnStep A Ψ (fun a => Q a ∧ a ≠ t) hf) (OtherStep A Ψ (fun a => Q a ∧ a ≠ t) hf) c p σ u ∧
+      u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
+      Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
+      ThunkForceShared.MixedOutcome A Ψ Q hf t r σ v₁ u₀ u ∧ u₀.g.V = V₂ ∧ u₀.g.rd = rd₂ :=
+  ThunkForceShared.mixedRunApplyWithW σ hd hl htk hidle hQt hft ht hc hpos hw1 hz1 hsw hmv₁ happ
+    hAD fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
+      let ⟨v, hph, _, hpub⟩ := ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
         (fun hs => by rw [hmu r]; simp [resultRefs, hs])
         (ResultPrivate.of_threadLocal hd₀ hui
           (fun hs => Nat.lt_of_lt_of_le (by rw [hmu r]; simp [resultRefs, hs]) (Nat.le_add_right _ _))
           (hP rfl huV hurd))
+      ⟨v, hph, hpub⟩
 
 /-- **The mixed path with the closure's application by its contract, the
 result's continuation its `MarkSet`'s disjointness from `Q`**:
@@ -443,14 +556,9 @@ theorem ThunkForceShared.mixedRunApplyDisjoint {Q : Nat → Prop} {hf : Nat → 
       u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
       Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
       ThunkForceShared.MixedOutcome A Ψ Q hf t r σ v₁ u₀ u ∧ u₀.g.V = V₂ ∧ u₀.g.rd = rd₂ :=
-  ThunkForceShared.mixedRunApplyWith σ hd hl htk hidle hQt hft ht hc hpos hw1 hz1 hsw hmv₁ happ
-    hAD hsc fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
-      let ⟨v, hph, _, hpub⟩ := ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
-        (fun hs => by rw [hmu r]; simp [resultRefs, hs])
-        (ResultPrivate.of_threadLocal hd₀ hui
-          (fun hs => Nat.lt_of_lt_of_le (by rw [hmu r]; simp [resultRefs, hs]) (Nat.le_add_right _ _))
-          (hP rfl huV hurd))
-      ⟨v, hph, hpub⟩
+  have _ := hsc
+  ThunkForceShared.mixedRunApplyDisjointW σ hd hl htk hidle hQt hft ht hc hpos hw1 hz1 hsw hmv₁ happ
+    hAD
 
 /-! ### Dot names at `P = ⊥` (SC-2)
 
