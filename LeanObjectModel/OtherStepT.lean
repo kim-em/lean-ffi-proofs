@@ -403,4 +403,115 @@ theorem OtherStepT.toP₂ {s s' : RunState} (h : OtherStepT A Ψ Q P t cw hf c p
       pendFrame := fun op hop' y hy o ho =>
         ⟨⟨o, ho, rfl, id, fun _ => id⟩, hkD op hop' y hy (by rw [ho]; rfl), fun _ => rfl⟩ }
 
+/-- What a checked landing keeps: the deletion list, the markings, the ledger,
+and which addresses are live. -/
+theorem CheckedLand.frame {t a n : Nat} {s s' : GState} (h : CheckedLand A t a n s s') :
+    s'.D = s.D ∧ s'.marks = s.marks ∧ s'.L = s.L ∧ ∀ y, (s'.V.heap y = none ↔ s.V.heap y = none) := by
+  obtain ⟨-, hk1, -, -, s₂, ⟨g₁, hp, ha, -, hD, -, -, -, hmarks⟩, -, hL, e⟩ := h
+  subst e
+  obtain ⟨o, -, -, -, -, -, -, hi, -⟩ := prim_incRefN rfl rfl hk1 hp.1
+  refine ⟨by rw [show s₂.D = _ from hD, hp.2.2.1], by rw [show s₂.marks = _ from hmarks, hp.2.2.2.2.2.2.2.1],
+    hL, fun y => ?_⟩
+  show s₂.V.heap y = none ↔ _
+  rw [ha.none_iff]
+  obtain ⟨o', -, hV, -⟩ := hi
+  rw [hV]; exact LeanHeap.setRc_none
+
+/-- What a writer's checked landing keeps: the deletion list, the markings,
+the pending acquisitions, and which addresses are live. -/
+theorem WriterLand.frame {t : Nat} {w : EdgeWriter} {a k : Nat} {s s' : GState}
+    (h : WriterLand A t w a k s s') :
+    s'.D = s.D ∧ s'.marks = s.marks ∧ (∀ q, s'.L.count (.incPending q) = s.L.count (.incPending q)) ∧
+      ∀ y, (s'.V.heap y = none ↔ s.V.heap y = none) := by
+  obtain ⟨-, s₁, hcl, hV, -, -, hL, hD, -, -, -, hmarks, -⟩ := h
+  obtain ⟨h1, h2, h3, h4⟩ := hcl.frame
+  refine ⟨by rw [hD, h1], by rw [hmarks, h2], fun q => ?_, fun y => by rw [hV]; exact h4 y⟩
+  change s'.L = eraseN (.edgeInc w.dst a) k s₁.L at hL
+  rw [hL, count_eraseN, h3]; simp
+
+theorem keptAt_mapWriter {w w' : EdgeWriter} (hop : w'.op = w.op) (g : GState) (op₀ : PendingOp) :
+    (if op₀ = .writer w then .writer w' else op₀).keptAt g = op₀.keptAt g := by
+  by_cases h : op₀ = .writer w
+  · subst h; simp [PendingOp.keptAt, PendingOp.nodes, EdgeWriter.nodes, hop]
+  · simp [h]
+
+theorem writers_mapWriter {w w' w₁ : EdgeWriter} {P : List PendingOp}
+    (h : w₁ ∈ (mapWriter w w' P).filterMap PendingOp.writer?) :
+    w₁ ∈ P.filterMap PendingOp.writer? ∨ (w₁ = w' ∧ PendingOp.writer w ∈ P) := by
+  obtain ⟨op, hm, hw⟩ := List.mem_filterMap.mp h
+  obtain ⟨op₀, hm₀, rfl⟩ := List.mem_map.mp hm
+  by_cases e : op₀ = .writer w
+  · subst e; simp only [↓reduceIte, PendingOp.writer?, Option.some.injEq] at hw
+    exact .inr ⟨hw.symm, hm₀⟩
+  · simp only [e, ↓reduceIte] at hw
+    exact .inl (List.mem_filterMap.mpr ⟨op₀, hm₀, hw⟩)
+
+theorem pend_ne_of_erase {P P₂ : List PendingOp} {r : PendingOp} (hm : r ∈ P₂)
+    (hl : P₂.length = P.length) : P₂.erase r ≠ P := fun e => by
+  have := List.length_erase_of_mem hm
+  rw [e, hl] at this
+  have : 0 < P.length := by rw [← hl]; exact List.length_pos_of_mem hm
+  omega
+
+/-- **A step of `OtherStepT` as steps of `OtherStepP`**: one; or two, through
+the state after it with its record still in flight, for a checked landing
+whose adjustments kept the record (`EnvStepX.legacy`); or, for a writer's
+checked landing of part of its outstanding slots, none. From a state whose
+writers' destinations are off the deletion list and reserved by no marking
+(`EdgeWriter.WF`'s `notD`, `notReserved`). -/
+theorem OtherStepT.legacy {s s' : RunState} (h : OtherStepT A Ψ Q P t cw hf c p s s')
+    (hwf : ∀ w ∈ s.g.writers, w.dst ∉ s.g.D ∧ ¬ s.g.Reserved w.dst) :
+    OtherStepP A Ψ Q P hf c p s s' ∨
+      (∃ s₂ : RunState, OtherStepP A Ψ Q P hf c p s s₂ ∧
+        OtherStepP A Ψ Q P hf (fun _ => 0) (fun _ => 0) s₂ s') ∨
+      (∃ t' w a k, k < w.out.length ∧ WriterLand A t' w a k s.g s'.g) := by
+  rcases h.step.legacy with hP | ⟨g₂, t', a, hP, hc, hab, hm, e, hk⟩ | hpart
+  · exact .inl (h.toP hP)
+  · refine .inr (.inl ⟨_, h.toP₂ hP hc hab hm e ?_ ?_ ?_ ?_⟩)
+    · rw [e]
+      rcases hk with ⟨hp2, -⟩ | ⟨w, hp2, -⟩
+      · exact pend_ne_of_erase hm (by rw [hp2])
+      · exact pend_ne_of_erase hm (by rw [hp2, List.length_map])
+    · rcases hk with ⟨-, n, hcl⟩ | ⟨w, -, hwl⟩
+      · intro q; rw [hcl.frame.2.2.1]
+      · exact hwl.frame.2.2.1
+    · -- the writers' destinations at `g₂`
+      have hDm : g₂.D = s.g.D ∧ g₂.marks = s.g.marks := by
+        have hD' : g₂.D = s'.g.D := by rw [e]
+        have hm' : g₂.marks = s'.g.marks := by rw [e]
+        rcases hk with ⟨-, n, hcl⟩ | ⟨w, -, hwl⟩
+        · exact ⟨hD'.trans hcl.frame.1, hm'.trans hcl.frame.2.1⟩
+        · exact ⟨hD'.trans hwl.frame.1, hm'.trans hwl.frame.2.1⟩
+      intro w₁ hw₁
+      have hres : g₂.Reserved w₁.dst ↔ s.g.Reserved w₁.dst := by
+        unfold GState.Reserved; rw [hDm.2]
+      rw [hDm.1, hres]
+      rcases hk with ⟨hp2, -⟩ | ⟨w, hp2, -⟩
+      · exact hwf w₁ (by unfold GState.writers; rw [← hp2]; exact hw₁)
+      · unfold GState.writers at hw₁; rw [hp2] at hw₁
+        rcases writers_mapWriter hw₁ with h1 | ⟨rfl, h2⟩
+        · exact hwf w₁ h1
+        · exact hwf w (List.mem_filterMap.mpr ⟨_, h2, rfl⟩)
+    · -- the lenders' objects at `g₂`
+      intro op hop y hy hsome
+      have hD' : g₂.D = s'.g.D := by rw [e]
+      have hV' : g₂.V = s'.g.V := by rw [e]
+      rw [hD']
+      have hdom : ∀ y, (s'.g.V.heap y = none ↔ s.g.V.heap y = none) := by
+        rcases hk with ⟨-, n, hcl⟩ | ⟨w, -, hwl⟩
+        · exact hcl.frame.2.2.2
+        · exact hwl.frame.2.2.2
+      have hs : ∃ o, s.g.V.heap y = some o := by
+        cases hsv : s.g.V.heap y with
+        | none => have := (hdom y).mpr hsv; rw [hV', this] at hsome; simp at hsome
+        | some o => exact ⟨o, rfl⟩
+      obtain ⟨o, ho⟩ := hs
+      rcases hk with ⟨hp2, -⟩ | ⟨w, hp2, -⟩
+      · rw [hp2] at hop; exact (h.pendFrame op hop y hy o ho).2.1
+      · rw [hp2] at hop
+        obtain ⟨op₀, hm₀, rfl⟩ := List.mem_map.mp hop
+        rw [keptAt_mapWriter (w := w) (w' := { w with out := [] }) rfl] at hy
+        exact (h.pendFrame op₀ hm₀ y hy o ho).2.1
+  · exact .inr (.inr hpart)
+
 end LeanObjectModel

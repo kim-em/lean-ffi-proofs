@@ -771,7 +771,8 @@ theorem WriterLand.resolve {t : Nat} {w : EdgeWriter} {a k : Nat} {s s' : GState
     ∃ s₃ : GState, PendStep A (fun _ => 0) (fun _ => 0) s s₃ ∧
       (∀ x v b l, s₃.pend.count (.refGet x v b l) = s.pend.count (.refGet x v b l)) ∧
       (s' = s₃ ∨ (PendStep A (fun _ => 0) (fun _ => 0) s₃ s' ∧ .staleCheck t a ∈ s₃.pend ∧
-        s' = { s₃ with pend := s₃.pend.erase (.staleCheck t a) })) := by
+        s' = { s₃ with pend := s₃.pend.erase (.staleCheck t a) } ∧
+        s₃.pend = mapWriter w { w with out := [] } s.pend)) := by
   obtain ⟨⟨hw, hsel, hslot, hcnt⟩, s₁, hcl, hV, hrd, hheld, hL, hD, hdels, hraw, hresv, hmarks, hpend⟩ := h
   subst hk
   change s'.L = eraseN (.edgeInc w.dst a) w.out.length s₁.L at hL
@@ -811,10 +812,11 @@ theorem WriterLand.resolve {t : Nat} {w : EdgeWriter} {a k : Nat} {s s' : GState
     · have hm3 : PendingOp.staleCheck t a ∈ s₃.pend := by
         show _ ∈ mapWriter _ _ s₂.pend
         rw [hP]; exact List.mem_map.mpr ⟨_, hrm, by simp⟩
-      refine .inr ⟨.staleAbort (t := t) (a := a) hm3 rfl rfl rfl rfl rfl rfl rfl rfl rfl ?_, hm3, ?_⟩
+      refine .inr ⟨.staleAbort (t := t) (a := a) hm3 rfl rfl rfl rfl rfl rfl rfl rfl rfl ?_, hm3, ?_, ?_⟩
       · show s'.pend = (mapWriter _ _ s₂.pend).erase _; rw [hP]; exact hpe
       · show s' = { s' with pend := (mapWriter _ _ s₂.pend).erase _ }
         rw [hP, ← hpe]
+      · show mapWriter _ _ s₂.pend = _; rw [hP]
     · refine .inl ?_
       show s' = { s' with pend := mapWriter w { w with out := [] } s₂.pend }
       rw [hP, ← mapWriter_erase (fun w₀ => staleCheck_ne_writer t a w₀), ← hpe]
@@ -837,15 +839,25 @@ theorem EnvStepX.legacy {Ψ : RetPolicy} {Q P : Nat → Prop} {hf c p : Nat → 
     EnvStepP A Ψ Q P hf c p s s' ∨
       (∃ (s₂ : GState) (t a : Nat), EnvStepP A Ψ Q P hf c p s s₂ ∧ c = (fun _ => 0) ∧
         PendStep A (fun _ => 0) (fun _ => 0) s₂ s' ∧ .staleCheck t a ∈ s₂.pend ∧
-        s' = { s₂ with pend := s₂.pend.erase (.staleCheck t a) }) ∨
+        s' = { s₂ with pend := s₂.pend.erase (.staleCheck t a) } ∧
+        ((s₂.pend = s.pend ∧ ∃ n, CheckedLand A t a n s s') ∨
+          ∃ w, s₂.pend = mapWriter w { w with out := [] } s.pend ∧
+            WriterLand A t w a w.out.length s s')) ∨
       (∃ t w a k, k < w.out.length ∧ WriterLand A t w a k s s') := by
   cases h with
   | prim h => exact .inl (.prim h.envPrim)
   | staleSkip h => exact .inl (.stale h.envStale)
   | @land _ _ t a n h =>
-    obtain ⟨s₂, hs, e | ⟨hp, hm, e⟩⟩ := h.legacy
-    · subst e; exact .inl (.stale hs)
-    · exact .inr (.inl ⟨s₂, t, a, .stale hs, rfl, hp, hm, e⟩)
+    have hm : PendingOp.staleCheck t a ∈ s.pend := List.count_pos_iff.mp (by rw [h.1]; omega)
+    obtain ⟨s₂, hs, hP, -, e⟩ := h.envStale
+    rcases hP with hP | hP
+    · have h' := h
+      rw [e] at h'
+      subst e
+      refine .inr (.inl ⟨s₂, t, a, .stale hs, rfl,
+        .staleAbort (by rw [hP]; exact hm) rfl rfl rfl rfl rfl rfl rfl rfl rfl (by rw [hP]),
+        by rw [hP]; exact hm, by rw [hP], .inl ⟨hP, n, h'⟩⟩)
+    · rw [← hP] at e; subst e; exact .inl (.stale hs)
   | @writerSettle _ _ w a k h =>
     exact .inl (.pending h.resolve fun x v b l hne => absurd (by
       obtain ⟨-, s₁, -, hinc, -, -, -, -, -, -, -, -, -, hpend⟩ := h
@@ -855,10 +867,11 @@ theorem EnvStepX.legacy {Ψ : RetPolicy} {Q P : Nat → Prop} {hf c p : Nat → 
       · rw [count_mapWriter_refGet, hss.pend]) hne)
   | @writerLand _ _ t w a k h =>
     by_cases hk : k = w.out.length
-    · obtain ⟨s₃, hres, hcnt, e | ⟨hab, hm, e⟩⟩ := h.resolve hk
+    · obtain ⟨s₃, hres, hcnt, e | ⟨hab, hm, e, hp3⟩⟩ := h.resolve hk
       · subst e; exact .inl (.pending hres fun x v b l hne => absurd (hcnt x v b l) hne)
-      · exact .inr (.inl ⟨s₃, t, a, .pending hres fun x v b l hne => absurd (hcnt x v b l) hne, rfl,
-          hab, hm, e⟩)
+      · subst hk
+        exact .inr (.inl ⟨s₃, t, a, .pending hres fun x v b l hne => absurd (hcnt x v b l) hne, rfl,
+          hab, hm, e, .inr ⟨w, hp3, h⟩⟩)
     · exact .inr (.inr ⟨t, w, a, k, Nat.lt_of_le_of_ne h.1.2.1.2.1 hk, h⟩)
   | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 => exact .inl (.mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11)
   | assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20 =>
