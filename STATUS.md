@@ -3229,7 +3229,9 @@ and its exit are on main.
     empty array, may be encoded but for its size word, already the size
     its writer fills, since `lean_alloc_array` writes the final `m_size`
     before the first element's store (lean.h:1047-1052), as
-    `PendStepX.start` reads it; the discipline is kept through it
+    `PendStepX.start` reads it, the word a size within the capacity (not
+    tied to the writer that fills it: OP3-OWN-CHECK-TIE, *Open items*);
+    the discipline is kept through it
     (`DisciplineS.withRd`: the discipline reads no byte). It is no gap of
     `OwnStepM.alloc`: compiled code reaches `lean_alloc_array` only as
     `lean_mk_empty_array_with_capacity`, at size 0 (lean.h:1105-1110; no
@@ -3247,17 +3249,22 @@ and its exit are on main.
     STATUS.md:705-706), stated here for the checks, each an add that must
     happen, which a persistent marking would leave at a count of 0, where
     `CheckedLand` cannot land. A check another thread opens is on an object
-    it reaches (`OtherStepT.checkAccess`: through the other threads'
-    references or by one of their edge writers; not from an object being
+    it reaches (`OtherStepT.checkAccess`: through fixed slots from the
+    other threads' references, `OtherStableReach`, not through a shared
+    ref's word, read with its own reference in a get window whose
+    increment is `PendStepX.getCheck`'s pending one, io.cpp:1531-1545,
+    `env_word_check_rejected`; or by one of their edge writers; not from an object being
     deleted alone, since a deletion only decrements the children it
     reaches, object.cpp:340-350, 386-439), so it charges no headroom of an
     object only the call reaches (`env_check_rejected`) or only a deletion
     reaches (`del_check_rejected`). Fixed slots (`LeanHeap.fixed`) are a
     shared object's `ObjBody.fixed` (no ref's word, no thunk's closure)
-    and an unshared object's every slot, so a check through an unshared
-    `ST.Ref`'s word (`lean_st_ref_get`'s single-threaded path,
+    and an unshared object's every slot, so a check through the word of an
+    `ST.Ref` at a positive count (`lean_st_ref_get`'s single-threaded path,
     io.cpp:1548-1553) opens and lands as the call's own steps (`check_own`,
-    `land_own`). The call's direct check stays the call's to land on: from a
+    `land_own`); a stuck unshared ref (`rc ≤ rcStuckSt`, negative) is read
+    through the exchange window instead (`lean_is_mt` holds there,
+    lean.h:646-648), GETWIN-2's exclusion. The call's direct check stays the call's to land on: from a
     state of `DisciplineS`, another thread's step keeps what the call
     reaches through fixed slots (`OtherStepT.callStableReach_keep`), so
     a run's prefix of other threads' steps keeps each of the call's
@@ -3268,7 +3275,12 @@ and its exit are on main.
     call's check opened on an address it reaches through fixed slots
     (`GRunS.seed_opened`); so a direct landing of such a check
     (`OwnStepS.land`) has its `access` (not proved: that the call's
-    next own step is that landing rather than a writer's). `OtherStepT`'s fields
+    next own step is that landing rather than a writer's). The call's
+    own writer check (`OwnStepS.check`'s second disjunct) is on a slot
+    its writer already stored and owes (`EdgeWriter.out`): a copy
+    stores each slot before its element's increment
+    (object.cpp:2440-2443), so no writer check opens before its store
+    (`OP3Writers.early_check_unowed`). `OtherStepT`'s fields
     alone do not give it: another thread's slot copy over a borrowed
     array's sole edge to the target is an `OtherStepT` step from a state
     `DisciplineS.threadLocal` excludes
@@ -4363,6 +4375,13 @@ and its exit are on main.
   encoded with its size word ahead of its body's elements (from its
   start, `PendStepX.start`, or its adoption, `OwnStepS.alloc`'s widened
   `reads`), so OP3-LIFT needs a `Laid` form that exempts them.
+- OP3-OWN-CHECK-TIE (owner: Interference, the OPSPLIT 3 owner;
+  scheduled before OP3-LIFT): `OwnStepS.alloc`'s widened `reads` (an
+  adopted empty array with its size word ahead) bounds the word by the
+  capacity but does not tie it to the call's writer that fills the
+  array, whose start writes the word again (`PendStepX.start`): the tie
+  is across steps (the adoption, then the writer's start), so it is the
+  run's (`GRunS.Seq`) to state, not one step's.
 - OP3-CHECK-ASSOC (conditional; owner: Interference, the OPSPLIT 3 owner): the split relation
   does not tie another thread's checked landing to the test that opened
   its record (`EnvStepX.land`, `WriterLand`: a `.staleCheck t a` names no

@@ -17,9 +17,10 @@ destinations satisfy `cw`:
   `EnvPrimX` one (no test and add at a shared, unfrozen count at once);
 - `check`: the call's passed test, its record `.staleCheck tid a` opened,
   at an address the call reaches through fixed slots (`CallStableReach`:
-  no shared ref's word, which another thread may swap before the add) or one of
-  its writers reaches (a copy parks the source, which may hold the call's
-  only way to an element);
+  no shared ref's word, which another thread may swap before the add) or
+  held by an outstanding slot of one of its writers (`EdgeWriter.out`: a
+  copy stores each slot before its element's increment, object.cpp:2440-2443,
+  so a writer's test is on a slot already stored and owed);
 - `land`: the call's add landing and retiring that record (`CheckedLand tid`),
   its `n` references the call's;
 - `staleSkip`: the call's test failing at a stale frozen count, its batch
@@ -40,7 +41,10 @@ destination of the call's own split copy: an adopted empty array
 (`.array cap []`) may be encoded with its size word already the size a
 writer of it will fill (`lean_alloc_array` writes the final `m_size`
 before the first element's store, lean.h:1047-1052), encoded but for
-that word, as `PendStepX.start` reads it. Compiled code reaches
+that word, as `PendStepX.start` reads it, the word a size within the
+capacity. Which writer fills it is not tied to the adoption (the start
+writes the size word again, `PendStepX.start`; OP3-OWN-CHECK-TIE,
+STATUS.md *Open items*). Compiled code reaches
 `lean_alloc_array` only at size 0 (`lean_mk_empty_array_with_capacity`,
 lean.h:1105-1110), so `OwnStepM`'s whole primitives need no such form. No step of the call closes a passed test's record
 without its add. That the call's own landing follows its check with only
@@ -71,28 +75,6 @@ The definitions are trusted (docs/TRUST.md); the lemmas are proved.
 namespace LeanObjectModel
 
 variable {A : AddrProfile}
-
-/-- A shared body's fixed slots: those out of which no other thread's
-step loses an edge while the call holds the object (`ObjBody.stable`'s, a
-thunk's closure slot dropped, and a ref's word dropped too: another
-thread may swap a shared ref's word, `EnvStepP.write`, and an open get
-window exchanges it, `PendStep.getOpen`). The slots kept may still gain
-an edge: another thread may publish a shared thunk's value into its
-value slot (`SlotWrite.thunkValue`). An unshared body keeps all its
-slots (`LeanHeap.fixed`). -/
-def ObjBody.fixed : ObjBody → ObjBody
-  | .sealed .thunk size [v, _] => .sealed .thunk size [v, 0]
-  | .sealed .ref size [_] => .sealed .ref size [0]
-  | b => b
-
-/-- The heap with each body's fixed slots alone: a shared object's
-(`isUnshared` false) `ObjBody.fixed`, an unshared object's every slot (no
-other thread writes an unshared object the call reaches; it is the call's
-thread's alone, `DisciplineS.threadLocal`). What is kept across other
-threads' steps is that no edge out of a fixed slot is lost, not that the
-slots are unchanged (`OtherStepP.fixed_le`). -/
-def LeanHeap.fixed (H : LeanHeap) : LeanHeap :=
-  fun x => (H x).map fun o => (o.1, if isUnshared o.1.rc then o.2 else o.2.fixed)
 
 /-- **What the call reaches through fixed slots** (trusted, docs/TRUST.md;
 OPSPLIT 3): by owning edges (`OwnedReach`) of the bodies' fixed slots
@@ -139,8 +121,8 @@ inductive OwnStepS (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (tid
       (hfTok : s'.hfTok = s.hfTok)
       (reads : ∀ x o, s.g.V.heap x = none → s'.g.V.heap x = some o →
         ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o ∨
-          ∃ cap rd₀, o.2 = .array cap [] ∧ WritesOnly rd₀ s'.g.rd (x + Layout.offSize) 8 ∧
-            ObjAt A rd₀ x o ∧ ZeroPadded rd₀ x o)
+          ∃ cap rd₀, o.2 = .array cap [] ∧ (∃ n ≤ cap, WordAt s'.g.rd (x + Layout.offSize) n) ∧
+            WritesOnly rd₀ s'.g.rd (x + Layout.offSize) 8 ∧ ObjAt A rd₀ x o ∧ ZeroPadded rd₀ x o)
       (stQ : ∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x = s.g.V.heap x)
       (marks : s'.g.marks = s.g.marks) (idle : s.g.CallIdle) (pend : s'.g.pend = s.g.pend) :
       OwnStepS A Ψ Q Qm tid cw hf c p s s'
@@ -186,7 +168,8 @@ inductive OwnStepS (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (tid
       OwnStepS A Ψ Q Qm tid cw hf c p s s'
   | check {s s' : RunState} {a : Nat} (step : PendStepX A c p s.g s'.g)
       (rec : s'.g.pend = .staleCheck tid a :: s.g.pend)
-      (access : CallStableReach hf s a ∨ ∃ w ∈ s.g.writers, cw w.dst ∧ s.g.OpReach (.writer w) a)
+      (access : CallStableReach hf s a ∨
+        ∃ w ∈ s.g.writers, cw w.dst ∧ ∃ k ∈ w.out, s.g.slotWord w.dst k = a)
       (mine : s'.mine = s.mine) (mineTok : s'.mineTok = s.mineTok) (hfTok : s'.hfTok = s.hfTok)
       (idle : s.g.CallIdle) :
       OwnStepS A Ψ Q Qm tid cw hf c p s s'

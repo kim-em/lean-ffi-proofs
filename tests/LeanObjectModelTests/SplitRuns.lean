@@ -40,7 +40,10 @@ import LeanObjectModelTests.PendingEdge
   target (`ref_path`, `CallAccessible`) but by no fixed slot
   (`ref_path_not_stable`), and another thread's swap of the word takes the
   path away (`ref_path_gone`); through a box's field the path is fixed and
-  survives the swap (`box_path_stable`).
+  survives the swap (`box_path_stable`). Another thread's check through a
+  shared ref's word is no `OtherStepT` step (`env_word_check_rejected`,
+  `OtherStepT.checkAccess`), though the ref's word reaches the target
+  (`word_other`).
 -/
 
 namespace LeanObjectModelTests.SplitRuns
@@ -260,6 +263,59 @@ theorem box_path_stable (w : Nat) : CallStableReach (fun _ => 0) (st w mineB) 0x
 
 example : CallStableReach (fun _ => 0) (st 0x40 mineB) 0x40 ∧ CallStableReach (fun _ => 0) (st 0x300 mineB) 0x40 :=
   ⟨box_path_stable _, box_path_stable _⟩
+
+/-! ### Another thread's check through a shared ref's word -/
+
+/-- Another thread holds the shared ref; the target's one reference is the
+ref's word. -/
+def lsw : List (Nat × Obj) := [(0x200, refO 0x40), (0x40, RelySteps.box (-1))]
+
+def sw : RunState :=
+  ⟨⟨⟨.ofList lsw, [], []⟩, fun _ => none, heldOf [(0x200, 1)], [], [], [], [], [], [], []⟩,
+    fun _ => 0, fun _ => False, fun _ => False⟩
+
+/-- Its test on the target, recorded. -/
+def swC : RunState := ⟨{ sw.g with pend := [.staleCheck 1 0x40] }, fun _ => 0, fun _ => False,
+  fun _ => False⟩
+
+/-- Through the ref's word the other threads reach the target, -/
+theorem word_other : OtherAccessible (fun _ => 0) sw 0x40 :=
+  .edge (y := 0x200) (o := refO 0x40) (.root (.inl (by decide))) rfl (by decide) trivial
+
+/-- but not by a fixed slot, -/
+theorem word_not_stable : ¬ OtherStableReach (fun _ => 0) sw 0x40 := by
+  suffices h : ∀ x, OtherStableReach (fun _ => 0) sw x → x = 0x200 by
+    intro hx; exact absurd (h _ hx) (by decide)
+  intro x hx
+  induction hx with
+  | root hr =>
+    rename_i a
+    rcases hr with hr | ⟨⟨o, ho, h0⟩, -⟩
+    · by_cases e : a = 0x200
+      · exact e
+      · exfalso; revert hr; simp [sw, heldOf, e]
+    · exfalso
+      have hm := mem_of_lookup ho
+      simp only [lsw, List.mem_cons, List.not_mem_nil, or_false] at hm
+      rcases hm with e | e <;> cases e <;> revert h0 <;> decide
+  | edge _ hy hlt _ ih =>
+    subst ih
+    change (LeanHeap.ofList lsw).fixed 0x200 = _ at hy
+    simp only [LeanHeap.fixed] at hy
+    rw [show LeanHeap.ofList lsw 0x200 = some (refO 0x40) from rfl] at hy
+    cases hy
+    exfalso; revert hlt; simp only [refO_shared, Bool.false_eq_true, ↓reduceIte]
+    simp [refO, ObjBody.fixed, ObjBody.refs]
+
+/-- **so no other thread's step opens a check through a shared ref's word**
+(`OtherStepT.checkAccess`): a word read from a shared ref comes with its own
+reference, the get window's (`lean_st_ref_get`, io.cpp:1531-1545), whose
+increment is a pending one (`PendStepX.getCheck`), not a check. -/
+theorem env_word_check_rejected {Ψ : RetPolicy} {Q P : Nat → Prop} {c p : Nat → Nat} :
+    ¬ OtherStepT A Ψ Q P 0 (fun _ => False) (fun _ => 0) c p sw swC := fun h => by
+  rcases h.checkAccess 1 0x40 (by decide) with h | ⟨_, hw, -⟩
+  · exact word_not_stable h
+  · exact absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil)
 
 end Stable
 

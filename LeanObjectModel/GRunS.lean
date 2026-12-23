@@ -172,7 +172,8 @@ def OwnStepS.Split (A : AddrProfile) (tid : Nat) (c p : Nat → Nat) (s s' : Run
     (∃ a n, StaleSkip A a n s.g s'.g) ∨ PendStepX A c p s.g s'.g ∨
     (∃ w a k, WriterSettle A w a k s.g s'.g) ∨ (∃ w a k, WriterLand A tid w a k s.g s'.g) ∨
     AllocStep A c p s.g s'.g ∧ ∃ x o cap, s.g.V.heap x = none ∧ s'.g.V.heap x = some o ∧
-      o.2 = .array cap [] ∧ ¬ (ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o)
+      o.2 = .array cap [] ∧ (∃ n ≤ cap, WordAt s'.g.rd (x + Layout.offSize) n) ∧
+      ¬ (ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o)
 
 /-- An allocator step that adds an object is an adoption: it keeps the
 bytes, and with any bytes in their place, the same on both sides, it is
@@ -247,9 +248,9 @@ theorem OwnStepS.toM {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : 
     · exact .inl (.alloc step consumed mine others mineTok hfTok hr stQ marks idle pend)
     · refine .inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨step, ?_⟩))))))
       refine Classical.byContradiction fun hn => hr fun x o hx hx' => ?_
-      rcases reads x o hx hx' with h | ⟨cap, _, hb, -⟩
+      rcases reads x o hx hx' with h | ⟨cap, _, hb, hsz, -⟩
       · exact h
-      · exact Classical.byContradiction fun hno => hn ⟨x, o, cap, hx, hx', hb, hno⟩
+      · exact Classical.byContradiction fun hno => hn ⟨x, o, cap, hx, hx', hb, hsz, hno⟩
   | update step own priv consumed mine mineTok hfTok idle keeps =>
     exact .inl (.update step own priv consumed mine mineTok hfTok idle keeps)
   | thunk obj write isThunk shared notQ notD noStale reach view consumedEq producedEq consumed

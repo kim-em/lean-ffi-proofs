@@ -101,6 +101,10 @@ theorem CallStableReach.callAccessible {hf : Nat → Nat} {s : RunState} {a : Na
     (ha : CallStableReach hf s a) : CallAccessible hf s a :=
   OwnedReach.of_fixed ha
 
+theorem OtherStableReach.otherAccessible {hf : Nat → Nat} {s : RunState} {a : Nat}
+    (ha : OtherStableReach hf s a) : OtherAccessible hf s a :=
+  OwnedReach.of_fixed ha
+
 /-- A slot write loses no fixed slot: a ref's word and a thunk's closure
 are not fixed, and a thunk's publication fills its value slot. -/
 theorem SlotWrite.fixed_count_mono {b b' : ObjBody} (h : SlotWrite b b') (z : Nat) :

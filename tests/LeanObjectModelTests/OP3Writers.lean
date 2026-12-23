@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanObjectModel
 import LeanObjectModelTests.SplitRuns
 import LeanObjectModelTests.ArrayGlobal
+import LeanObjectModelTests.OwnApply
 
 /-!
 # OP3-2: the writer rules on concrete states
@@ -144,7 +145,7 @@ end CallWriter
 
 section Check
 
-open LeanObjectModelTests.PendingEdge (l g₀ s₀ W P SA countWord₀)
+open LeanObjectModelTests.PendingEdge (l g₀ s₀ W P SA countWord₀ W₀ gS₀)
 open LeanObjectModelTests.GlobalInv (mem_of_lookup)
 
 /-- `PendingEdge`'s state, the call's thread `1`'s passed test on the box
@@ -174,20 +175,37 @@ theorem copier_reach : g₀.OpReach (.writer W) 0x40 :=
   .edge (y := 0x500) (o := SA) (.root (.inl (by decide))) rfl (by decide) trivial
 
 /-- **With the copier the call's, the check is the call's step**: its target
-reached only through the call writer's `OpReach`. -/
+held by the call writer's outstanding slot `0` (and reached through no fixed
+slot, `not_stable`). -/
 theorem check_accepted {Ψ : RetPolicy} {Q Qm : Nat → Prop} :
     OwnStepS A Ψ Q Qm 1 (· = 0x100) (fun _ => 0) (fun _ => 0) (fun _ => 0) s₀ sK :=
-  .check check_step rfl (.inr ⟨W, List.mem_singleton_self _, rfl, copier_reach⟩) rfl rfl rfl
+  .check check_step rfl (.inr ⟨W, List.mem_singleton_self _, rfl, 0, List.mem_singleton_self _,
+    by decide⟩) rfl rfl rfl
     (GState.callIdle_nil rfl)
 
 /-- **With the copier another thread's, the target is reached by neither**:
 no stable path and no call writer, so the check's access premise fails, -/
 theorem check_access_rejected :
     ¬ (CallStableReach (fun _ => 0) s₀ 0x40 ∨
-      ∃ w ∈ s₀.g.writers, (fun _ => False) w.dst ∧ s₀.g.OpReach (.writer w) 0x40) := by
+      ∃ w ∈ s₀.g.writers, (fun _ => False) w.dst ∧ ∃ k ∈ w.out, s₀.g.slotWord w.dst k = 0x40) := by
   rintro (h | ⟨_, _, h, _⟩)
   · exact not_stable _ h
   · exact h
+
+/-- **Before its store, the call's copier owes no slot to test**
+(`OwnStepS.check`'s writer access): at `PendingEdge.gS₀` the copier `W₀` has
+stored nothing, so a check of the box is no writer check of the call's,
+though the copier reaches the box through the source it parks
+(`early_reach`): a copy stores each slot before its element's increment
+(object.cpp:2440-2443). -/
+theorem early_reach : gS₀.OpReach (.writer W₀) 0x40 :=
+  .edge (y := 0x500) (o := SA) (.root (.inl (by decide))) rfl (by decide) trivial
+
+theorem early_check_unowed :
+    ¬ ∃ w ∈ gS₀.writers, (· = 0x100) w.dst ∧ ∃ k ∈ w.out, gS₀.slotWord w.dst k = 0x40 := by
+  rintro ⟨w, hw, -, k, hk, -⟩
+  have e : w = W₀ := by simpa [GState.writers, gS₀, PendingOp.writer?] using hw
+  subst e; exact absurd hk List.not_mem_nil
 
 /-- **With the copier another thread's, its check meets `OtherStepT.checkAccess`**:
 the opened record's target is the box, which the copier reaches through the
@@ -195,7 +213,7 @@ source it parks (`copier_reach`), a writer whose destination is not the call's.
 So the rule admits a real copier's element increment. -/
 theorem env_check_access : ∀ t' a,
     s₀.g.pend.count (.staleCheck t' a) < sK.g.pend.count (.staleCheck t' a) →
-    OtherAccessible (fun _ => 0) s₀ a ∨
+    OtherStableReach (fun _ => 0) s₀ a ∨
       ∃ w ∈ s₀.g.writers, ¬ (fun _ => False) w.dst ∧ s₀.g.OpReach (.writer w) a := fun t' a h => by
   have e : PendingOp.staleCheck t' a = .staleCheck 1 0x40 := Classical.byContradiction fun hne => by
     have hb : (PendingOp.staleCheck 1 0x40 == PendingOp.staleCheck t' a) = false :=
@@ -514,7 +532,8 @@ writer before it), `[0x100]` after its store, `[]` after its finish. -/
 section Reuse
 
 open LeanObjectModelTests.PendingEdge (R₀)
-open LeanObjectModelTests.GlobalInv (heldOf mem_of_lookup)
+open LeanObjectModelTests.GlobalInv (heldOf mem_of_lookup globalCount_of_check)
+open LeanObjectModelTests.ArrayGlobal (leaf)
 
 /-- The other thread's copier: `SE`'s no elements, done. -/
 def Wo : EdgeWriter := ⟨0x100, .copy 0x500, 0, 0, []⟩
@@ -796,6 +815,183 @@ theorem own_adopt {Ψ : RetPolicy} {Qm : Nat → Prop} {cw : Nat → Prop} [Deci
           simp [gU₄, gU₃, gU₂, gE₀, VE, AllocView.retire, LeanHeap.erase, e]] at h
         rw [h] at h'; cases h')
     (fun _ _ h => h.elim) rfl (GState.callIdle_nil rfl) rfl
+
+/-! ### The adoption with its size word already written
+
+`lean_alloc_array` writes the final `m_size` before the first element's
+store (lean.h:1047-1052), so right after it the fresh array's bytes hold
+the size its fill will reach, here 1 (`rdE₁`, the bytes after the fill's
+start). `OwnStepS.alloc` adopts it there by its widened `reads`
+(`own_adopt_sized`), which the legacy form rejects (`not_objAt_sized`);
+the projection makes it a split step (`adopt_sized_split`), and the
+discipline is carried across it (`discipline_sized`, through
+`DisciplineS.withRd`). -/
+
+def sU₄S : RunState := { sU₄ with g := { sU₄.g with rd := rdE₁ } }
+def sE₀S : RunState := { sE₀ with g := { sE₀.g with rd := rdE₁ } }
+
+/-- At those bytes the empty array is not encoded: its size word reads 1. -/
+theorem not_objAt_sized : ¬ ObjAt A rdE₁ 0x100 R₀ := by decide
+
+theorem adoptU_sized : AllocStep A (fun q => R₀.2.refs.count q) (single 0x100) sU₄S.g sE₀S.g :=
+  (adoptU.withRd (x := 0x100) (by decide) rfl).2 rdE₁
+
+theorem writesOnly_sized : WritesOnly (readerOf lE) rdE₁ (0x100 + Layout.offSize) 8 := fun x hx => by
+  unfold rdE₁
+  rw [ite_eq_right (by simp only [Layout.offSize] at hx; omega)]
+
+/-- **The adoption at the runtime's bytes** (`OwnStepS.alloc`, the ghost
+disjunct of `reads`). -/
+theorem own_adopt_sized {Ψ : RetPolicy} {Qm : Nat → Prop} {cw : Nat → Prop} [DecidablePred cw] :
+    OwnStepS A Ψ (fun _ => False) Qm 1 cw (fun _ => 0) (fun q => R₀.2.refs.count q) (single 0x100)
+      sU₄S sE₀S :=
+  .alloc adoptU_sized (fun q => by rw [R₀_refs]; exact Nat.zero_le _)
+    (funext fun q => by
+      show mineE q = mineV q + single 0x100 q - R₀.2.refs.count q
+      rw [R₀_refs, mineE_eq]
+      by_cases a : q = 0x100
+      · subst a; decide
+      by_cases b : q = 0x300
+      · subst b; decide
+      simp [mineV, heldOf, List.lookup, single, beq_false_of_ne b, a, b])
+    (fun b hb hn => absurd ⟨.inr (by simp [gU₃, gU₂, gE₀]), hb⟩ hn)
+    (funext fun b => propext ⟨False.elim, fun h => by simp [sE₀S, sE₀, gE₀] at h⟩) rfl
+    (fun x o h h' => by
+      by_cases e : x = 0x100
+      · subst e
+        change LeanHeap.ofList lE 0x100 = some o at h'
+        cases h'
+        exact .inr ⟨1, readerOf lE, rfl, ⟨1, Nat.le_refl _, by decide⟩, writesOnly_sized, by decide,
+          ZeroPadded.of_not_ctor fun _ _ h => by cases h⟩
+      · change LeanHeap.ofList lE x = some o at h'
+        change gU₄.V.heap x = none at h
+        rw [show gU₄.V.heap x = LeanHeap.ofList lE x by
+          simp [gU₄, gU₃, gU₂, gE₀, VE, AllocView.retire, LeanHeap.erase, e]] at h
+        rw [h] at h'; cases h')
+    (fun _ _ h => h.elim) rfl (GState.callIdle_nil rfl) rfl
+
+/-- **Its image in the projection is the new split step**: an adoption of an
+empty array not encoded at the step's bytes. -/
+theorem adopt_sized_split :
+    OwnStepS.Split A 1 (fun q => R₀.2.refs.count q) (single 0x100) sU₄S sE₀S :=
+  .inr (.inr (.inr (.inr (.inr (.inr ⟨adoptU_sized, 0x100, R₀, 1, by decide, rfl, rfl,
+    ⟨1, Nat.le_refl _, by decide⟩, fun h => not_objAt_sized h.1⟩)))))
+
+/-- **The discipline carried across it**: from the state before at any
+bytes (`DisciplineS.withRd`) to the state after. -/
+theorem discipline_sized {Ψ : RetPolicy} {P : Nat → Prop} {W : List Nat}
+    (hd : DisciplineS (fun _ => False) P (fun _ => 0) W sU₄) :
+    DisciplineS (fun _ => False) P (fun _ => 0) (sU₄S.g.callW W sE₀S.g) sE₀S :=
+  DisciplineS.ownStepS (A := A) (Ψ := Ψ) (Q₀ := fun _ => False) (tid := 1) (hd.withRd rdE₁)
+    own_adopt_sized (fun _ h => h) (fun _ h => h.elim)
+
+/-! ### The discipline at concrete states
+
+`DisciplineS` holds: at no writer of the call's it is `DisciplineP`
+(`DisciplineS.iff_nil`), so a merged concrete `Discipline` is one
+(`OwnApply.rdisc`, `rdiscS`); at the reuse run's state before the
+adoption, the discipline holds outright (`discU₄`), so the discipline
+across the sized adoption holds unconditionally (`discipline_sized_nil`);
+and the call's fill writer's start from the state after it gives a state
+of `DisciplineS` with a writer of the call's in flight (`disc_writer`,
+`DisciplineS.ownStart`). -/
+
+/-- **A merged discipline is one at no writer of the call's.** -/
+theorem rdiscS : DisciplineS OwnApply.rQ (fun _ => False) OwnApply.rhf [] OwnApply.rs :=
+  DisciplineS.iff_nil.mpr OwnApply.rdisc
+
+/-- The heap before the adoption: the fill argument and the other thread's
+empty array, the freed block's address empty. -/
+def lU : List (Nat × Obj) := [(0x300, leaf 1), (0x500, SE)]
+
+def hlU : List (Nat × Nat) := [(0x300, 1), (0x500, 1)]
+
+theorem heapU₄ : gU₄.V.heap = LeanHeap.ofList lU := funext fun a => by
+  show (if a = 0x100 then none else LeanHeap.ofList lE a) = LeanHeap.ofList lU a
+  by_cases e : a = 0x100
+  · subst e; decide
+  · simp only [e, ↓reduceIte]
+    simp [LeanHeap.ofList, lE, lU, List.lookup, beq_false_of_ne e]
+
+theorem heldU₄ : gU₄.held = heldOf hlU := funext fun q => by
+  show heldOf hlE q + R₀.2.refs.count q - single 0x100 q = heldOf hlU q
+  rw [R₀_refs]
+  by_cases a : q = 0x100
+  · subst a; decide
+  · simp [heldOf, hlE, hlU, List.lookup, single, a, beq_false_of_ne a]
+
+theorem mineV_le (q : Nat) : mineV q + 0 ≤ gU₄.held q := by
+  have := held_mineV q
+  show mineV q + 0 ≤ heldOf hlE q + R₀.2.refs.count q - single 0x100 q
+  rw [R₀_refs]; omega
+
+/-- **The discipline before the adoption**: the call holds the fill
+argument `0x300`, unshared and reached by no other thread; the other
+thread holds the shared empty array; the freed block is the call's token. -/
+theorem discU₄ : Discipline (fun _ => False) (fun _ => 0) sU₄ where
+  inv := show GlobalInv gU₄.V gU₄.held [] [] from
+    ⟨by rw [heapU₄, heldU₄]; exact globalCount_of_check (l := lU) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl mineV_le
+  committed := RunState.committed_of_nil rfl mineV_le
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList lU heapU₄
+  threadLocal := RunState.threadLocal_of_ofList lU heapU₄
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [sU₄, gU₄, gU₃, gU₂, gE₀])
+  pendingEdge := .of_nil rfl fun _ _ => by simp [sU₄, gU₄, gU₃, gU₂, gE₀]
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ _ h => h, fun _ h => by
+    rcases h with h | h
+    · exact h.2
+    · exact h.elim⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-- **The discipline across the sized adoption, unconditionally**: from
+`discU₄` at no writer of the call's. -/
+theorem discipline_sized_nil :
+    DisciplineS (fun _ => False) (fun _ => False) (fun _ => 0) [] sE₀S := by
+  have h := discipline_sized (Ψ := []) (DisciplineS.iff_nil.mpr discU₄)
+  rwa [callW_nil_of (g := sU₄S.g) (g' := sE₀S.g) rfl []] at h
+
+theorem parkedWf (q : Nat) : Wf.parked q = (if q = 0x100 then 1 else 0) + if q = 0x300 then 1 else 0 := by
+  by_cases a : q = 0x100
+  · subst a; decide
+  by_cases b : q = 0x300
+  · subst b; decide
+  simp [Wf, EdgeWriter.parked, a, b]
+
+/-- **A state of `DisciplineS` with a writer of the call's in flight**: the
+fill writer `Wf` started (`start_f`) from the state after the adoption
+(its bytes those before the size write, `DisciplineS.withRd`), its
+destination indexed. -/
+theorem disc_writer :
+    DisciplineS (fun _ => False) (fun _ => False) (fun _ => 0) [0x100] sE₁ :=
+  DisciplineS.ownStart (A := A) (w := Wf) (h := R₀.1) (cap := 1)
+    (discipline_sized_nil.withRd (readerOf lE)) start_f rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    rfl rfl rfl rfl (by decide) List.not_mem_nil (GState.not_reserved_nil rfl _) rfl
+    (fun _ => rfl) (fun _ h => nomatch h)
+    (fun _ h => absurd h (by rw [GState.writers_nil rfl]; exact List.not_mem_nil)) (fun _ h => by cases h)
+    (funext fun q => by
+      show 0 = mineE q - Wf.parked q
+      rw [parkedWf, mineE_eq]; omega)
+    (fun q => by
+      show Wf.parked q ≤ mineE q
+      rw [parkedWf, mineE_eq]; omega)
+    rfl rfl (GState.callIdle_nil rfl)
 
 /-! ### The run -/
 

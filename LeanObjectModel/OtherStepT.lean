@@ -35,6 +35,42 @@ namespace LeanObjectModel
 
 variable {A : AddrProfile}
 
+/-- A shared body's fixed slots: those out of which no other thread's
+step loses an edge while the call holds the object (`ObjBody.stable`'s, a
+thunk's closure slot dropped, and a ref's word dropped too: another
+thread may swap a shared ref's word, `EnvStepP.write`, and an open get
+window exchanges it, `PendStep.getOpen`). The slots kept may still gain
+an edge: another thread may publish a shared thunk's value into its
+value slot (`SlotWrite.thunkValue`). An unshared body keeps all its
+slots (`LeanHeap.fixed`). -/
+def ObjBody.fixed : ObjBody → ObjBody
+  | .sealed .thunk size [v, _] => .sealed .thunk size [v, 0]
+  | .sealed .ref size [_] => .sealed .ref size [0]
+  | b => b
+
+/-- The heap with each body's fixed slots alone: a shared object's
+(`isUnshared` false) `ObjBody.fixed`, an unshared object's every slot (no
+other thread writes an unshared object the call reaches; it is the call's
+thread's alone, `DisciplineS.threadLocal`). What is kept across other
+threads' steps is that no edge out of a fixed slot is lost, not that the
+slots are unchanged (`OtherStepP.fixed_le`). -/
+def LeanHeap.fixed (H : LeanHeap) : LeanHeap :=
+  fun x => (H x).map fun o => (o.1, if isUnshared o.1.rc then o.2 else o.2.fixed)
+
+/-- **What the other threads reach through fixed slots** (trusted,
+docs/TRUST.md; OPSPLIT 3): `OtherAccessible` over the bodies' fixed slots
+(`LeanHeap.fixed`), its roots unchanged: the references the other threads
+use, and persistent objects off the deletion list. A thread's passed test
+reads the count of an object it holds or borrows through a constructor's
+field, a forced thunk's value or an unshared ref's word; a word read from a
+shared ref comes with its own reference (`lean_st_ref_get`'s exchange
+window, io.cpp:1531-1545: its increment is `PendStepX.getCheck`'s, a
+pending increment, no check record), so no check is opened through it. -/
+abbrev OtherStableReach (hf : Nat → Nat) (s : RunState) : Nat → Prop :=
+  OwnedReach s.g.V.heap.fixed s.g.L (fun _ => True) fun r =>
+    s.mine r + hf r + s.g.parkedHeld r + s.g.L.count (.incPending r) < s.g.held r ∨
+      (∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0) ∧ r ∉ s.g.D
+
 /-- **An operation in flight's own step, increments split** (trusted,
 docs/TRUST.md; OPSPLIT 3): a `PendStepX` step, or an edge writer's settling
 step (`WriterSettle`, `WriterLand`), which consumes and produces none of the
@@ -183,7 +219,9 @@ structure OtherStepT (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (t 
   (`PendStepX.staleCheck`) reads the count word of an object the testing
   thread holds or borrows, so the target of a check it opens
   (`PendingOp.staleCheck`, the record's multiplicity raised) is reached
-  through references the other threads use (`OtherAccessible`), or by one
+  through fixed slots from references the other threads use
+  (`OtherStableReach`: not through a shared ref's word, read with its own
+  reference in a get window), or by one
   of the other threads' edge writers (`GState.OpReach`, a destination not
   the call's: a copy's element increment, through the source it parks).
   Not from an object being deleted alone (`DelAccess`): a deletion only
@@ -191,7 +229,7 @@ structure OtherStepT (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (t 
   `lean_del_core`, object.cpp:340-350, 386-439), running no increment test. The access rule (`access`) does not
   cover it: opening a check changes no object and produces no reference. -/
   checkAccess : ∀ t' a, s.g.pend.count (.staleCheck t' a) < s'.g.pend.count (.staleCheck t' a) →
-    OtherAccessible hf s a ∨ ∃ w ∈ s.g.writers, ¬ cw w.dst ∧ s.g.OpReach (.writer w) a
+    OtherStableReach hf s a ∨ ∃ w ∈ s.g.writers, ¬ cw w.dst ∧ s.g.OpReach (.writer w) a
 
 /-! ### The projection to `OtherStepP` -/
 

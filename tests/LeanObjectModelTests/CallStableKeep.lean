@@ -377,7 +377,7 @@ headroom (`env_check_charges`), is no `OtherStepT` step. -/
 theorem env_check_rejected {Ψ : RetPolicy} {Q P : Nat → Prop} {c p : Nat → Nat} :
     ¬ OtherStepT A Ψ Q P 0 (fun _ => False) hf c p r₀ rE := fun h => by
   rcases h.checkAccess 1 0x40 (by decide) with h | ⟨_, hw, -⟩
-  · exact not_other _ h
+  · exact not_other _ h.otherAccessible
   · exact absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil)
 
 /-! ### Nor on one only a deletion reaches -/
@@ -414,7 +414,7 @@ children it reaches. -/
 theorem del_check_rejected {Ψ : RetPolicy} {Q P : Nat → Prop} {c p : Nat → Nat} :
     ¬ OtherStepT A Ψ Q P 0 (fun _ => False) hf c p rD rDE := fun h => by
   rcases h.checkAccess 1 0x40 (by decide) with h | ⟨_, hw, -⟩
-  · exact not_otherD _ h
+  · exact not_otherD _ h.otherAccessible
   · exact absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil)
 
 end UnsharedRef

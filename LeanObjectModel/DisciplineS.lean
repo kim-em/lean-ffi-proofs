@@ -14,8 +14,9 @@ call has edge writers of its own in flight (`GRunS`'s index `W`, their
 destinations). A writer of the call's parks the call's references
 (`GState.callPark`): at its start they leave the call's (`OwnStepS.writer`),
 and at its finish they come back. They are still the call's to keep from
-the other threads: a copy's source parked by the call's writer is reached
-by no other thread. So the other threads' reach counts them as the call's:
+the other threads: a reference the call's writer parks is no other thread's
+to use (parking does not make the object private: another thread may
+still reach it through references of its own). So the other threads' reach counts them as the call's:
 `AccessibleS` roots at `M r + hf r < held r`, `M = mine + callPark W`, where
 `Accessible` roots at `mine r + hf r < held r`; `owned` and `threadLocal`
 use it, the call's side of `threadLocal` including what the call's
@@ -4711,7 +4712,7 @@ theorem DisciplineS.ownStepS {Ψ : RetPolicy} {Q₀ P : Nat → Prop} {tid : Nat
           ¬ (ObjAt A s₁.g.rd x o ∧ ZeroPadded s₁.g.rd x o) :=
         Classical.byContradiction fun hc => hr fun x o hx hx' =>
           Classical.byContradiction fun hno => hc ⟨x, o, hx, hx', hno⟩
-      obtain ⟨_, rd₀, -, -, hobj, hzp⟩ := (reads x₀ o₀ hx₀ hx₀').resolve_left hn
+      obtain ⟨_, rd₀, -, -, -, hobj, hzp⟩ := (reads x₀ o₀ hx₀ hx₀').resolve_left hn
       obtain ⟨-, hstep⟩ := step.withRd hx₀ hx₀'
       have hm : OwnStepM A Ψ Q₀ Q hf c p { s with g := { s.g with rd := rd₀ } }
           { s₁ with g := { s₁.g with rd := rd₀ } } :=
