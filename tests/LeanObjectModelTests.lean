@@ -76,6 +76,7 @@ import LeanObjectModelTests.RefSTApply
 import LeanObjectModelTests.FreshSwap
 import LeanObjectModelTests.RefSTApply2
 import LeanObjectModelTests.RefSTThunk
+import LeanObjectModelTests.ThunkGlobalW
 import LeanObjectModelTests.OwnApply
 import LeanObjectModelTests.OwnForce
 import LeanObjectModelTests.OwnForceShared

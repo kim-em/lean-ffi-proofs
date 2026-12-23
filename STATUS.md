@@ -2076,11 +2076,31 @@ and its exit are on main.
     thunk the code-running premises (the table's legality, `E.Packable`,
     the globals among the roots, the base bound, the devices) and
     `ThunkKeptOff` go unused, but are not dropped from the statements.
-    Forms asking them only of an unforced thunk, new-named cached-get
-    frames for both the merged and the exchange forms of `ThunkGetAny` and
-    `ThunkGetOwn` with the old names unchanged, and a cache-hit test where
-    the code-running premises are unavailable, are THUNK-GLOBAL-W's (owner
-    REFST, next after -2b). Tested (`tests/LeanObjectModelTests/RefSTThunk.lean`,
+    THUNK-GLOBAL-W (`LeanObjectModel/ThunkGlobalW.lean`) adds, under new
+    names with the old ones unchanged, cached-get frames for both the
+    merged and the exchange forms of `ThunkGetAny` and `ThunkGetOwn` that
+    ask each premise their cached path does not use only of an unforced
+    thunk, through one premise gated on the thunk's lookup at `[0, c]`
+    (`keeps_repr_global_orW` gating each disjunct's code fact in that
+    disjunct), the ungated premises and the gated one together the old
+    name's on an unforced thunk
+    (`ThunkGetAny.globalFrameW`, `…globalFrameXW`, `…globalFrame_cutW`,
+    every premise gated, the cached read using none;
+    `ThunkGetOwn.globalFrameW`, `…globalFrameXW`, `…globalFrame_cutW`,
+    `…globalFrame_invW`, `…globalFrame_invXW`, `…globalFrame_inv_cutW`
+    and the representation forms `…keeps_repr_globalW`,
+    `…keeps_repr_globalXW`, `…keeps_repr_global_cutW`,
+    `…keeps_repr_global_orW`, the layout and `CallGlobal`, or what builds
+    it, ungated, as the increment uses them), each conclusion its old
+    name's. Tested (`tests/LeanObjectModelTests/ThunkGlobalW.lean`) on a
+    cache hit where the codes' globals are not among the roots, the base
+    exceeds what is held outside, the thunk is not a root and, for one
+    reserved list, the layout fails, so no old name applies, while the
+    `W` forms hold and a string the caller holds apart from the thunk keeps
+    its shape through the full and cut `W` frames of each get; at a
+    second entry where neither `CallGlobal` nor `CallReads` holds,
+    `lean_thunk_get`'s full and cut `W` frames hold, the string's shape
+    read off each; and on `KeptAcross`'s unforced owned get. Tested (`tests/LeanObjectModelTests/RefSTThunk.lean`,
     test 3's code half): a two-entry over-application whose second callee
     exchanges a ref the first allocated, absent at the application's entry
     (`OverFresh`, `Apply.globalFrame_cut`); a forcing through a ref
