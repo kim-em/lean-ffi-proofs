@@ -12,9 +12,11 @@ public import LeanObjectModel.ApplySPrim
 Each phase of `ApplyPhaseS`, walked operation by operation
 (`ApplyPhase.walk`), with the invariant its operations need: the scalar
 arm's drops (`ApplyPhaseS.scalarRun`), the release of a closure
-(`ApplyPhaseS.releaseRun`), and, with no other threads' step inside,
-`fix_args` (`ApplyPhaseS.underRun`) and `OverCall`
-(`ApplyPhaseS.overRun`).
+(`ApplyPhaseS.releaseRun`), `fix_args` (`ApplyPhaseS.underRun`) and
+`OverCall` (`ApplyPhaseS.overRun`), each with the other threads' steps
+its inner policy admits between its operations; what those steps keep
+is `ApplyGapTrace.closureKept`, `ApplyGapTrace.nonpos_kept` and
+`ApplyGapTrace.rawKept`.
 -/
 
 @[expose] public section
@@ -72,14 +74,14 @@ theorem ApplyPhaseS.scalarRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Ru
     ∀ q, u.mine q + argRefs args q = s.mine q + argRefs rest q
   have hI0 : I ps s := ⟨args, List.suffix_refl _, by simpa [ApplyPhaseProg] using hp.symm,
     fun _ => rfl⟩
-  obtain ⟨c, c', w, hrun, hw', hrw, ⟨rest, -, hps, hm⟩, hK, hK', hh⟩ :=
-    ApplyPhase.walk (Ψ := Ψ) (Bi := Bi) (op := .scalar args) (B := B) hQ₀ hM I
+  obtain ⟨c, c', w, hrun, hw', hrw, ⟨_, rest, -, hps, hm⟩, hK, hK', hh⟩ :=
+    ApplyPhase.walk (Ψ := Ψ) (Bi := Bi) (op := .scalar args) (B := B) hQ₀ hM (fun _ => I)
       (fun k p ps u g e _ _ hI hr htr => by
         obtain ⟨rest, hsuf, hps, hm⟩ := hI
         obtain ⟨hd, hl, ht, hi⟩ := hr
         have hme := (htr.facts hd hl ht hi).2.2.2.2.2.1
         exact ⟨rest, hsuf, hps, fun q => by rw [hme]; exact hm q⟩)
-      (fun p ps e hI _ => by
+      (fun _ p ps e hI _ => by
         obtain ⟨rest, -, hps, hm⟩ := hI
         obtain ⟨w, ws, hpw, rfl, hmap⟩ := List.map_eq_cons_iff.mp hps.symm
         obtain ⟨l₁, l₂, rfl, -, hws, -⟩ := List.filter_eq_cons_iff.mp hpw
@@ -87,7 +89,7 @@ theorem ApplyPhaseS.scalarRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Ru
         have h1 := hm w; have h2 := hw w
         have h3 : 0 < argRefs (l₁ ++ w :: l₂) w := argRefs_pos (by simp) (by simpa using hws)
         omega)
-      (fun p ps e t u hI _ _ _ hP _ => by
+      (fun _ p ps e t u hI _ _ _ hP _ => by
         obtain ⟨rest, hsuf, hps, hm⟩ := hI
         obtain ⟨w, ws, hpw, rfl, hmap⟩ := List.map_eq_cons_iff.mp hps.symm
         obtain ⟨l₁, l₂, rfl, hl₁, hws, hl₂⟩ := List.filter_eq_cons_iff.mp hpw
@@ -105,7 +107,7 @@ theorem ApplyPhaseS.scalarRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Ru
             omega
           · simp [single_ne e']
         simp only; omega)
-      (fun ps u hI q => by
+      (fun _ ps u hI q => by
         obtain ⟨rest, hsuf, -, hm⟩ := hI
         have h1 := hm q; have h2 := hB q
         omega)
@@ -250,16 +252,16 @@ theorem ApplyPhaseS.releaseRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : R
         (OtherStep A Ψ Q hf) c c' s w ∧
       (w.g.V, w.g.rd) = t ∧ ApplyReady A Q hf w ∧
       (∀ q, w.mine q = s.mine q + argRefs fixed q - single f q) ∧ K w ∧ K' w ∧ w.hfTok = s.hfTok := by
-  obtain ⟨c, c', w, hrun, hw', hrw, hI, hK, hK', hh⟩ :=
+  obtain ⟨c, c', w, hrun, hw', hrw, ⟨_, hI⟩, hK, hK', hh⟩ :=
     ApplyPhase.walk (Ψ := Ψ) (Bi := Bi) (op := op) (B := B) hQ₀ hM
-      (ApplyRelInv f fn ar fixed s.mine)
+      (fun _ => ApplyRelInv f fn ar fixed s.mine)
       (fun _ _ _ u _ _ _ _ hI hr htr => by
         obtain ⟨hd, hl, ht, hi⟩ := hr
         obtain ⟨⟨c₁, p₁, hr₁⟩, -, -, -, -, hme, -⟩ := htr.facts hd hl ht hi
         exact hI.gap hf1 hd hr₁ hme)
-      (fun _ _ _ hI _ => hI.ctx hf1)
-      (fun _ _ _ _ _ hI _ hp _ hP _ => hI.post hp hP)
-      (fun ps u hI q => by
+      (fun _ _ _ _ hI _ => hI.ctx hf1)
+      (fun _ _ _ _ _ _ hI _ hp _ hP _ => hI.post hp hP)
+      (fun _ ps u hI q => by
         have := hB q
         rcases hI with ⟨-, hm, -⟩ | ⟨done, ws, -, -, hm, -⟩ | ⟨-, hm⟩ <;> rw [hm q] <;> omega)
       hsteps 0 s K K' rfl (ApplyRelInv.start ho fun _ => rfl) hr hE hD
@@ -268,6 +270,69 @@ theorem ApplyPhaseS.releaseRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : R
   · cases h
   · cases ws <;> simp at h
   · rw [hm q, closure_refs_count_eq]
+
+/-! ## What other threads' steps inside a phase keep -/
+
+/-- **A closure the call holds keeps its body across a gap**, exclusive
+(count `1`) exactly when it was, and an exclusive one kept whole
+(`OtherStep.closureKept`, `OtherStep.held_kept`, `EnvStep.shared_fwd`). -/
+theorem ApplyGapTrace.closureKept {Q : Nat → Prop} {hf : Nat → Nat} {s u : RunState} {es : ApplyGap}
+    (h : ApplyGapTrace A Ψ Q hf s es u) (hd : Discipline Q hf s) {x : Nat} (hx : 1 ≤ s.mine x)
+    {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat}
+    (ho : s.g.V.heap x = some (hdr, .closure fn ar fixed)) :
+    ∃ hdr', u.g.V.heap x = some (hdr', .closure fn ar fixed) ∧ (hdr'.rc = 1 ↔ hdr.rc = 1) ∧
+      (hdr.rc = 1 → hdr' = hdr) := by
+  induction h generalizing hdr with
+  | nil s => exact ⟨hdr, ho, Iff.rfl, fun _ => rfl⟩
+  | @cons s t u v es c p hs _ _ _ ih =>
+    have hs : OtherStep A Ψ Q hf c p s t := hs
+    obtain ⟨h₁, ho₁⟩ := hs.closureKept hd hx ho
+    have hstep : (h₁.rc = 1 ↔ hdr.rc = 1) ∧ (hdr.rc = 1 → h₁ = hdr) := by
+      by_cases hu : isUnshared hdr.rc = true
+      · have e := (hs.held_kept ho hu (by omega)).1
+        rw [e] at ho₁; cases ho₁; exact ⟨Iff.rfl, fun _ => rfl⟩
+      · have hu' := hs.step.shared_fwd ho ho₁ (by simpa using hu)
+        have h1 : hdr.rc ≠ 1 := fun h1 => hu (by simp [isUnshared, h1])
+        have h1' : h₁.rc ≠ 1 := fun h1 => by simp [isUnshared, h1] at hu'
+        exact ⟨⟨fun h => absurd h h1', fun h => absurd h h1⟩, fun h => absurd h h1⟩
+    obtain ⟨h₂, ho₂, hiff₂, heq₂⟩ :=
+      ih (hs.discipline hd).2.1 (by rw [hs.mine_eq]; exact hx) ho₁
+    exact ⟨h₂, ho₂, hiff₂.trans hstep.1, fun h1 => by
+      rw [heq₂ (hstep.1.mpr h1), hstep.2 h1]⟩
+
+/-- **An object the call holds at a count at most 0 stays so across a
+gap**: one the call holds stays allocated (`held_live`); an unshared one
+is kept whole (`OtherStep.held_kept`), a shared one stays shared
+(`EnvStep.shared_fwd`), a count at most 0. -/
+theorem ApplyGapTrace.nonpos_kept {Q : Nat → Prop} {hf : Nat → Nat} {s u : RunState} {es : ApplyGap}
+    (h : ApplyGapTrace A Ψ Q hf s es u) (hd : Discipline Q hf s) {y : Nat} (hy : 1 ≤ s.mine y)
+    (hn : ∀ o, s.g.V.heap y = some o → o.1.rc ≤ 0) : ∀ o, u.g.V.heap y = some o → o.1.rc ≤ 0 := by
+  induction h with
+  | nil s => exact hn
+  | @cons s t u v es c p hs _ _ _ ih =>
+    have hs : OtherStep A Ψ Q hf c p s t := hs
+    refine ih (hs.discipline hd).2.1 (by rw [hs.mine_eq]; exact hy) fun o' ho' => ?_
+    obtain ⟨-, o, ho⟩ := hd.inv.1.held_live (a := y) (by have := hd.held_ge y; omega)
+    by_cases hu : isUnshared o.1.rc = true
+    · have e := (hs.held_kept ho hu (by omega)).1
+      rw [e] at ho'; obtain rfl := Option.some.inj ho'; exact hn _ ho
+    · have hu' := hs.step.shared_fwd ho ho' (by simpa using hu)
+      simp only [isUnshared, Bool.or_eq_false_iff, decide_eq_false_iff_not] at hu'
+      omega
+
+/-- **The call's raw token stays its raw block across a gap**: a token
+keeps its count among the raw and reserved lists (`ApplyGapTrace.tokKept`),
+and a block of another size than a reservation's is not reserved. -/
+theorem ApplyGapTrace.rawKept {Q : Nat → Prop} {hf : Nat → Nat} {s u : RunState} {es : ApplyGap}
+    (h : ApplyGapTrace A Ψ Q hf s es u) (ht : u.g.TokensOK) {b : Nat × Nat} (hb : s.mineTok b)
+    (hr : b ∈ s.g.raw) (hn : b.2 ≠ miMallocExtent 0) : b ∈ u.g.raw := by
+  have hc := (h.tokKept (.inl hb)).1
+  have hm : b ∈ u.g.raw ++ u.g.resv := by
+    apply List.count_pos_iff.mp
+    rw [hc]; exact List.count_pos_iff.mpr (List.mem_append_left _ hr)
+  rcases List.mem_append.mp hm with hm | hm
+  · exact hm
+  · exact absurd (ht.2.2.1 b hm) hn
 
 /-! ## `fix_args` -/
 
@@ -338,14 +403,15 @@ stores and the adoption, the call holding the fixed arguments instead
 of `f`; nothing, the call holding the fresh closure `r` instead of `f`
 and the arguments. -/
 def ApplyUnderInv (s : RunState) (f r : Nat) (hdr : ObjHdr) (fn ar : Nat) (fixed args : List Nat)
-    (ps : List ApplyPrim) (u : RunState) : Prop :=
-  (ps = fixArgsProg f r (decide (hdr.rc = 1)) fn ar fixed args ∧ u = s) ∨
+    (k : Nat) (ps : List ApplyPrim) (u : RunState) : Prop :=
+  (k = 0 ∧ ps = fixArgsProg f r (decide (hdr.rc = 1)) fn ar fixed args ∧ u = s) ∨
   ((r, (fixArgsObj fn ar (fixed ++ args)).extent) ∈ u.g.raw ∧
     u.mineTok (r, (fixArgsObj fn ar (fixed ++ args)).extent) ∧
     ((∃ x pre, ApplyStores r (fixArgsObj fn ar (fixed ++ args)).extent (x :: pre) ∧
         ps = x :: (pre ++ fixArgsSlotsProg r (fixArgsObj fn ar (fixed ++ args)).extent
           (!decide (hdr.rc = 1)) 0 fixed ++ fixArgsRest f r (decide (hdr.rc = 1)) fn ar fixed args) ∧
-        (∀ q, u.mine q = s.mine q) ∧ u.g.V.heap f = some (hdr, .closure fn ar fixed)) ∨
+        (∀ q, u.mine q = s.mine q) ∧
+        ∃ hdr', u.g.V.heap f = some (hdr', .closure fn ar fixed) ∧ (hdr.rc = 1 → hdr' = hdr)) ∨
     (∃ done ws, fixed = done ++ ws ∧
       (ps = fixArgsSlotsProg r (fixArgsObj fn ar (fixed ++ args)).extent (!decide (hdr.rc = 1))
           done.length ws ++ fixArgsRest f r (decide (hdr.rc = 1)) fn ar fixed args ∨
@@ -359,8 +425,11 @@ def ApplyUnderInv (s : RunState) (f r : Nat) (hdr : ObjHdr) (fn ar : Nat) (fixed
       ∀ q, u.mine q = s.mine q + argRefs fixed q - single f q))) ∨
   (ps = [] ∧ ∀ q, u.mine q = s.mine q + single r q - single f q - argRefs args q)
 
-/-- **`fix_args` as one run of the caller's**, with no other threads'
-step inside it (the policy `Bi` admits none there): from a state the
+/-- **`fix_args` as one run of the caller's**, among the other threads'
+steps its policy `Bi` admits inside it (each keeping the call's block,
+its token and its references, and, until the call's release of `f`,
+`f`'s closure, `ApplyGapTrace.rawKept`, `ApplyGapTrace.closureKept`):
+from a state the
 application's run reaches, in which the call holds `f` and the
 arguments, each operation's domain at the state it runs at, the grant,
 the stores, the increments, the release of `f`'s reference and the
@@ -379,7 +448,7 @@ theorem ApplyPhaseS.underRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
       ApplyPhaseDom A Ψ Q₀ Q hf E Bi (.under f args r) 0 ps s K')
     (hargs : ∀ q, argRefs args q + single f q ≤ s.mine q)
     (hB : ∀ q, B q ≤ s.mine q - single f q - argRefs args q)
-    (hnog : ∀ k g, Bi (.under f args r) k g → g = []) (hPk : Packable r) :
+    (hPk : Packable r) :
     ∃ (c c' : Nat → Nat) (w : RunState),
       GRun (fun c p s s' => OwnStepM A Ψ Q₀ Q hf c p s s' ∧ ∀ q, B q ≤ s'.mine q)
         (OtherStep A Ψ Q hf) c c' s w ∧
@@ -410,14 +479,36 @@ theorem ApplyPhaseS.underRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
     intro p bs e t u hP hraw hmt
     subst hP
     exact ⟨hraw, ⟨.inl hmt, List.mem_append_left _ hraw⟩, fun _ => rfl, rfl⟩
-  obtain ⟨c, c', w, hrun, hw', hrw, hI, hK, hK', hh⟩ :=
+  obtain ⟨c, c', w, hrun, hw', hrw, ⟨_, hI⟩, hK, hK', hh⟩ :=
     ApplyPhase.walk (Ψ := Ψ) (Bi := Bi) (op := .under f args r) (B := B) hQ₀ hM
       (ApplyUnderInv s f r hdr fn ar fixed args)
-      (fun k _ _ u g e _ hB' hI _ htr => by
-        obtain rfl := hnog k g hB'
-        cases htr; exact hI)
-      (fun p ps e hI _ => by
-        rcases hI with ⟨hp, -⟩ | ⟨hraw, hmt, ⟨x, pre, hst, hp, -⟩ |
+      (fun k _ _ u g e hk _ hI hre htr => by
+        obtain ⟨hd, hl, ht, hi⟩ := hre
+        obtain ⟨-, -, -, ht', -, hme, hmte, -⟩ := htr.facts hd hl ht hi
+        have hraw : ∀ {u'}, ApplyGapTrace A Ψ Q hf u g u' → u'.g.TokensOK →
+            u.mineTok (r, (fixArgsObj fn ar (fixed ++ args)).extent) →
+            (r, (fixArgsObj fn ar (fixed ++ args)).extent) ∈ u.g.raw →
+            (r, (fixArgsObj fn ar (fixed ++ args)).extent) ∈ u'.g.raw := fun htr' ht'' hmt hr =>
+          htr'.rawKept ht'' hmt hr (by
+            simp only [fixArgsObj, Obj.extent, miMallocExtent, ↓reduceIte, Layout.miMinBlock,
+              Layout.closureObjsOff]; omega)
+        rcases hI with ⟨hk0, -⟩ | ⟨hr', hmt, hJ⟩ | ⟨hp, hm⟩
+        · exact absurd hk0 hk
+        · refine .inr (.inl ⟨hraw htr ht' hmt hr', by rw [hmte]; exact hmt, ?_⟩)
+          rcases hJ with ⟨x, pre, hst, hp, hm, hdr', hof, hex⟩ |
+              ⟨done, ws, hfx, hjb, hm, hdr', hof, hex⟩ | ⟨pre, hst, hp, hm⟩
+          · have hf1' : 1 ≤ u.mine f := by rw [hm]; exact hf1
+            obtain ⟨h₂, ho₂, -, he₂⟩ := htr.closureKept hd hf1' hof
+            exact .inl ⟨x, pre, hst, hp, fun q => by rw [hme, hm], h₂, ho₂, fun h1 => by
+              rw [he₂ (by rw [hex h1]; exact h1), hex h1]⟩
+          · have hf1' : 1 ≤ u.mine f := by rw [hm]; split <;> omega
+            obtain ⟨h₂, ho₂, -, he₂⟩ := htr.closureKept hd hf1' hof
+            exact .inr (.inl ⟨done, ws, hfx, hjb, fun q => by rw [hme, hm], h₂, ho₂, fun h1 => by
+              rw [he₂ (by rw [hex h1]; exact h1), hex h1]⟩)
+          · exact .inr (.inr ⟨pre, hst, hp, fun q => by rw [hme, hm]⟩)
+        · exact .inr (.inr ⟨hp, fun q => by rw [hme, hm]⟩))
+      (fun _ p ps e hI _ => by
+        rcases hI with ⟨-, hp, -⟩ | ⟨hraw, hmt, ⟨x, pre, hst, hp, -⟩ |
             ⟨done, ws, hfx, hjb, hm, hdr', hof, hex⟩ | ⟨pre, hst, hp, hm⟩⟩ | ⟨hp, -⟩
         rotate_left 2
         rcases hjb with hp | ⟨w, ws', hwe, h1, hws, hp⟩
@@ -458,8 +549,8 @@ theorem ApplyPhaseS.underRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
             obtain ⟨_, _, rfl⟩ := hst p List.mem_cons_self
             exact ⟨hraw, hmt⟩
         · cases hp)
-      (fun p ps e t u hI hre hpI _ hP _ => by
-        rcases hI with ⟨hp, rfl⟩ | ⟨hraw, hmt, ⟨x, pre, hst, hp, hm, hof⟩ |
+      (fun _ p ps e t u hI hre hpI _ hP _ => by
+        rcases hI with ⟨-, hp, rfl⟩ | ⟨hraw, hmt, ⟨x, pre, hst, hp, hm, hdr₀, hof, hex₀⟩ |
             ⟨done, ws, hfx, hjb, hm, hdr', hof, hex⟩ | ⟨pre, hst, hp, hm⟩⟩ | ⟨hp, -⟩
         rotate_left 2
         rcases hjb with hp | ⟨w, ws', hwe, h1, hws, hp⟩
@@ -475,20 +566,21 @@ theorem ApplyPhaseS.underRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
             rcases hfb.2.2.2.2.1 _ (hre.2.2.1.2.1 _ hm) with h | h <;> simp at h <;> have := hfb.1 <;>
               omega
           refine .inr (.inl ⟨List.mem_cons_self, ⟨.inr hnot, by simp⟩, .inl ⟨_, _,
-            ApplyStores.hdr _ _ _ _ _, rfl, fun _ => rfl, ?_⟩⟩)
+            ApplyStores.hdr _ _ _ _ _, rfl, fun _ => rfl, hdr, ?_, fun _ => rfl⟩⟩)
           show t.1.heap f = _; rw [hV]; exact ho
         · -- a header store
           simp only [List.cons.injEq] at hp; obtain ⟨rfl, rfl⟩ := hp
           obtain ⟨_, _, rfl⟩ := hst p List.mem_cons_self
           obtain ⟨hraw', hmt', hm', hV'⟩ := hstok hP hraw hmt
           obtain ⟨-, -, -, rfl⟩ := hpI
-          have hof' : u.g.V.heap f = some (hdr, .closure fn ar fixed) := by rw [hV']; exact hof
+          have hof' : u.g.V.heap f = some (hdr₀, .closure fn ar fixed) := by rw [hV']; exact hof
           cases pre with
           | nil =>
             exact .inr (.inl ⟨hraw', hmt', .inr (.inl ⟨[], fixed, rfl, .inl rfl,
-              fun q => by rw [hm', hm]; simp [argRefs], hdr, hof', fun _ => rfl⟩)⟩)
+              fun q => by rw [hm', hm]; simp [argRefs], hdr₀, hof', hex₀⟩)⟩)
           | cons y pre =>
-            exact .inr (.inl ⟨hraw', hmt', .inl ⟨y, pre, hst.tail, rfl, fun q => by rw [hm', hm], hof'⟩⟩)
+            exact .inr (.inl ⟨hraw', hmt', .inl ⟨y, pre, hst.tail, rfl, fun q => by rw [hm', hm],
+              hdr₀, hof', hex₀⟩⟩)
         · cases ws with
           | nil =>
             -- the release of `f`'s reference
@@ -555,18 +647,18 @@ theorem ApplyPhaseS.underRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
             obtain ⟨hraw', hmt', hm', -⟩ := hstok hP hraw hmt
             exact .inr (.inl ⟨hraw', hmt', .inr (.inr ⟨pre, hst.tail, rfl, fun q => by rw [hm', hm]⟩)⟩)
         · cases hp)
-      (fun ps u hI q => by
+      (fun _ ps u hI q => by
         have := hB q; have := hargs q
-        rcases hI with ⟨-, rfl⟩ | ⟨-, -, ⟨-, -, -, -, hm, -⟩ | ⟨done, ws, -, -, hm, -⟩ |
+        rcases hI with ⟨-, -, rfl⟩ | ⟨-, -, ⟨-, -, -, -, hm, -⟩ | ⟨done, ws, -, -, hm, -⟩ |
             ⟨-, -, -, hm⟩⟩ | ⟨-, hm⟩
         · omega
         · rw [hm]; omega
         · rw [hm]; split <;> omega
         · rw [hm]; omega
         · rw [hm]; omega)
-      hsteps 0 s K K' rfl (.inl ⟨rfl, rfl⟩) hr (hE _ hpe) (hD _ hpe)
+      hsteps 0 s K K' rfl (.inl ⟨rfl, rfl, rfl⟩) hr (hE _ hpe) (hD _ hpe)
   refine ⟨c, c', w, hrun, hw', hrw, fun q => ?_, hK, hK', hh, hrs⟩
-  rcases hI with ⟨h, -⟩ | ⟨-, -, hJ⟩ | ⟨-, hm⟩
+  rcases hI with ⟨-, h, -⟩ | ⟨-, -, hJ⟩ | ⟨-, hm⟩
   · rw [fixArgsProg_eq] at h; cases h
   · exfalso
     rcases hJ with ⟨_, _, _, h, _⟩ | ⟨_, _, _, hjb, _⟩ | ⟨_, _, h, _⟩
@@ -591,8 +683,8 @@ def ApplyOverIncInv (Q₀ : Nat → Prop) (f fn ar : Nat) (fixed : List Nat) (m�
     (∀ q, u.mine q = m₀ q + done.count q) ∧ (∃ hdr, u.g.V.heap f = some (hdr, .closure fn ar fixed)) ∧
     ∀ y ∈ done, Q₀ y → ∀ o, u.g.V.heap y = some o → o.1.rc ≤ 0
 
-/-- **`OverCall` as one run of the caller's**, with no other threads'
-step inside it (the policy `Bi` admits none there): through
+/-- **`OverCall` as one run of the caller's**, other threads' steps
+inside it wherever the policy `Bi` admits them: through
 `lean_apply_m` the release (`ApplyPhaseS.releaseRun`), through
 `apply_oversat` an exclusive `f` retired, its block the call's token, a
 shared one's captures incremented, each protected one at a count at most
@@ -609,8 +701,7 @@ theorem ApplyPhaseS.overRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Runt
       ApplyPhaseEnv A Ψ Q hf Bi (.over f d m) 0 ps log s K)
     (hD : ∀ ps, ApplyPhaseProg (.over f d m) (s.g.V, s.g.rd) = some ps →
       ApplyPhaseDom A Ψ Q₀ Q hf E Bi (.over f d m) 0 ps s K')
-    (hf1 : 1 ≤ s.mine f) (hB : ∀ q, B q ≤ s.mine q - single f q)
-    (hnog : ∀ k g, Bi (ApplyPhaseOp.policyView (.over f d m)) k g → g = []) :
+    (hf1 : 1 ≤ s.mine f) (hB : ∀ q, B q ≤ s.mine q - single f q) :
     ∃ (c c' : Nat → Nat) (w : RunState),
       GRun (fun c p s s' => OwnStepM A Ψ Q₀ Q hf c p s s' ∧ ∀ q, B q ≤ s'.mine q)
         (OtherStep A Ψ Q hf) c c' s w ∧
@@ -641,21 +732,22 @@ theorem ApplyPhaseS.overRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Runt
       subst hp
       have hp' : ApplyPhaseProg (.over f d m) (s.g.V, s.g.rd) = some [.retire f m.n] := by
         simp [ApplyPhaseProg, hrf, h1]
-      let I : List ApplyPrim → RunState → Prop := fun ps u =>
-        (ps = [.retire f m.n] ∧ u = s) ∨
+      let I : Nat → List ApplyPrim → RunState → Prop := fun k ps u =>
+        (k = 0 ∧ ps = [.retire f m.n] ∧ u = s) ∨
         (ps = [] ∧ (∀ q, u.mine q = s.mine q + argRefs d.fixed q - single f q) ∧ u.mineTok (f, m.n))
-      obtain ⟨c, c', w, hrun, hw', hrw, hI, hK, hK', hh⟩ :=
+      obtain ⟨c, c', w, hrun, hw', hrw, ⟨_, hI⟩, hK, hK', hh⟩ :=
         ApplyPhase.walk (Ψ := Ψ) (Bi := Bi) (op := .over f d m) (B := B) hQ₀ hM I
-          (fun k _ _ u g e _ hB' hI _ htr => by
-            obtain rfl := hnog k g hB'
-            cases htr; exact hI)
-          (fun p ps e hI _ => by
-            rcases hI with ⟨hp, rfl⟩ | ⟨hp, -⟩
+          (fun _ _ _ _ _ _ hk _ hI _ _ => by
+            rcases hI with ⟨hk0, -⟩ | ⟨hp, -⟩
+            · exact absurd hk0 hk
+            · cases hp)
+          (fun _ p ps e hI _ => by
+            rcases hI with ⟨-, hp, rfl⟩ | ⟨hp, -⟩
             · simp only [List.cons.injEq] at hp; obtain ⟨rfl, -⟩ := hp
               exact ⟨hf1, _, ho, h1⟩
             · cases hp)
-          (fun p ps e t u hI hre hpI _ hP _ => by
-            rcases hI with ⟨hp, rfl⟩ | ⟨hp, -⟩
+          (fun _ p ps e t u hI hre hpI _ hP _ => by
+            rcases hI with ⟨-, hp, rfl⟩ | ⟨hp, -⟩
             · simp only [List.cons.injEq] at hp; obtain ⟨rfl, rfl⟩ := hp
               obtain ⟨hb, ⟨o', ho', hn⟩, -⟩ := hpI
               rw [ho] at ho'; cases ho'
@@ -665,13 +757,13 @@ theorem ApplyPhaseS.overRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Runt
               refine .inr ⟨rfl, fun q => by simp only; rw [hcl], ?_, by simp⟩
               exact .inr fun hm => hnp (by rw [← hn]; exact hre.2.2.1.2.1 _ hm)
             · cases hp)
-          (fun ps u hI q => by
+          (fun _ ps u hI q => by
             have := hB q
-            rcases hI with ⟨-, rfl⟩ | ⟨-, hm, -⟩
+            rcases hI with ⟨-, -, rfl⟩ | ⟨-, hm, -⟩
             · omega
             · rw [hm]; omega)
-          hsteps 0 s K K' rfl (.inl ⟨rfl, rfl⟩) hr (hE _ hp') (hD _ hp')
-      rcases hI with ⟨h, -⟩ | ⟨-, hm, hmt⟩
+          hsteps 0 s K K' rfl (.inl ⟨rfl, rfl, rfl⟩) hr (hE _ hp') (hD _ hp')
+      rcases hI with ⟨-, h, -⟩ | ⟨-, hm, hmt⟩
       · cases h
       exact ⟨c, c', w, hrun, hw', hbt, hrw, fun q => by rw [hm]; simp [h1], fun _ _ => hmt,
         fun _ h => absurd h1 h, hK, hK', hh⟩
@@ -680,20 +772,25 @@ theorem ApplyPhaseS.overRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Runt
       have hp' : ApplyPhaseProg (.over f d m) (s.g.V, s.g.rd) =
           some ((ObjBody.closure d.fn d.ar d.fixed).refs.map .inc) := by
         simp [ApplyPhaseProg, hrf, h1]
-      obtain ⟨c, c', w, hrun, hw', hrw, ⟨done, ws, hrefs, hps, hm, hof, hQy⟩, hK, hK', hh⟩ :=
+      obtain ⟨c, c', w, hrun, hw', hrw, ⟨_, done, ws, hrefs, hps, hm, hof, hQy⟩, hK, hK', hh⟩ :=
         ApplyPhase.walk (Ψ := Ψ) (Bi := Bi) (op := .over f d m) (B := B) hQ₀ hM
-          (ApplyOverIncInv Q₀ f d.fn d.ar d.fixed s.mine)
-          (fun k _ _ u g e _ hB' hI _ htr => by
-            obtain rfl := hnog k g hB'
-            cases htr; exact hI)
-          (fun p ps e hI _ => by
+          (fun _ => ApplyOverIncInv Q₀ f d.fn d.ar d.fixed s.mine)
+          (fun _ _ _ u _ _ _ _ hI hre htr => by
+            obtain ⟨hd, hl, ht, hi⟩ := hre
+            obtain ⟨-, -, -, -, -, hme, -⟩ := htr.facts hd hl ht hi
+            obtain ⟨done, ws, hrefs, hp, hm, ⟨hdr', hof⟩, hQy⟩ := hI
+            obtain ⟨h₂, ho₂, -⟩ := htr.closureKept hd (by rw [hm]; omega) hof
+            exact ⟨done, ws, hrefs, hp, fun q => by rw [hme, hm], ⟨h₂, ho₂⟩,
+              fun y hy hq => htr.nonpos_kept hd (by
+                have := List.count_pos_iff.mpr hy; rw [hm]; omega) (hQy y hy hq)⟩)
+          (fun _ p ps e hI _ => by
             obtain ⟨done, ws, hrefs, hp, hm, ⟨hdr', hof⟩, -⟩ := hI
             cases ws with
             | nil => cases hp
             | cons w ws =>
               simp only [List.map_cons, List.cons.injEq] at hp; obtain ⟨rfl, -⟩ := hp
               exact ⟨f, _, by rw [hm]; omega, hof, by rw [hrefs]; simp⟩)
-          (fun p ps e t u hI hre hpI hdom hP _ => by
+          (fun _ p ps e t u hI hre hpI hdom hP _ => by
             obtain ⟨done, ws, hrefs, hp, hm, ⟨hdr', hof⟩, hQy⟩ := hI
             cases ws with
             | nil => cases hp
@@ -729,7 +826,7 @@ theorem ApplyPhaseS.overRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Runt
                   rcases hy with hy | hy
                   · exact hQy y hy hq oy hoy'
                   · contradiction)
-          (fun ps u hI q => by
+          (fun _ ps u hI q => by
             obtain ⟨done, ws, -, -, hm, -⟩ := hI
             have := hB q; rw [hm]; omega)
           hsteps 0 s K K' rfl ⟨[], _, rfl, rfl, fun _ => by simp, ⟨_, ho⟩, fun _ h => by cases h⟩ hr
