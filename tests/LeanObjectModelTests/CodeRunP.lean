@@ -26,7 +26,8 @@ policy (the caller's level pushed), resumed and nested in the caller's
 `Nest.Frame`'s last section is `ILiftsAtP.codeRunIdle` at `P₃` with an
 own step, the call's drop of `g` (`lean_dec_ref`), on two entries: one
 with another thread's get window open on `g`, of the discipline at `P₃`
-and of none at `⊥` (so only the statement at `P₃` applies), and one
+and of none at `⊥` for `Q₃` (so with `g` protected only the statement at
+`P₃` applies), and one
 with `g` single-threaded at count 2, where the drop's domain holds at
 `LiftP.Q₀` (`g` lent) and fails at `Q₀g` (`g` protected), so the
 contract does.
@@ -290,7 +291,8 @@ def l₃' : List (Nat × Obj) := [(0x40, box (-1)), (0x80, box (-1)), (0x100, (g
 
 def V₃ : AllocView := ⟨.ofList l₃, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩
 
-/-- The caller's own reference, to `g`. -/
+/-- The caller's own reference, to `g` (in the last section, the call's
+argument reference to it). -/
 def mc : Nat → Nat := fun y => if y = 0x100 then 1 else 0
 
 /-- The caller: holding one reference to `g` itself. -/
@@ -515,17 +517,21 @@ example : hf 0x100 = 1 ∧ ∃ o o', σc.g.V.heap 0x100 = some o ∧ τ₃.g.V.h
 /-! #### An own step at `P`: the call's drop of `g`
 
 `ILiftsAtP.codeRunIdle` at the write permission `P₃ = {g}`, on a code of
-one argument, `g` (`0x100`, of `Q₃ \ LiftP.Q₀`, and in `P₃`), which it
-drops (`lean_dec_ref`), returning a scalar: its one own step is a real
-operation. Two entries, each witnessing one side of the statement:
+one argument, `g` (`0x100`, of `Q₃` and in `P₃`), which it drops
+(`lean_dec_ref`), returning a scalar: its one own step is a real
+operation. Two entries, each witnessing one side of the statement; no
+one entry witnesses both, since a get window opens only on a shared
+object (`PendStep.getOpen`) and the part of the drop's domain that
+depends on `Q₀` sees only positive counts:
 
-- `σw`, `σc` (here the callee's entry, holding the argument's reference
-  to `g`) after another thread opened a get window on `g`
+- `σw`: `σc`, read here as the callee's entry (holding the argument's
+  reference to `g`), after another thread opened a get window on `g`
   (`PendStep.getOpen`, a step of theirs at `P₃`, `otherW`): of the
-  discipline at `P₃` (`discW`) and of none at `⊥` (`not_discW`), the
-  window being open on `g ∈ Q₃`, so only the theorem at `P₃` applies.
-  The drop's lifted states keep the window open, so the discipline at
-  `P₃` they are asked in (`ILiftsP`'s own case) is not the one at `⊥`.
+  discipline at `P₃` (`discW`) and of none at `⊥` for `Q₃`
+  (`not_discW`), the window being open on `g ∈ Q₃`, so only the theorem
+  at `P₃` applies. The heap is multi-threaded, so the drop is in its
+  domain at every `Q₀` (`stepOK₆`): the run is given with `g` lent
+  (`LiftP.Q₀`) and with `g` protected (`Q₀g`, `g ∈ Q₀ ∩ P₃`).
 - `σS`, `g` single-threaded at count 2 (the caller's frame's reference
   and the call's): the drop touches it at a positive count, so the
   drop's domain holds at `LiftP.Q₀` (`g` lent) and fails at `Q₀g` (`g`
@@ -765,12 +771,12 @@ theorem step₆ (E : RuntimeEnv A) :
     CallStep E (fun _ => False) (CallState.entry [0x100] w₅.V (readerOf l₅)) t₆ :=
   .drop (by decide) taskFree₅ dec₆
 
-/-- **The drop under the window is in its domain at `LiftP.Q₀`**: the
-heap is multi-threaded, the box of `Q₀` at a nonpositive count; what the
-drop can exhaust is allocator-backed and packable; no object has a count
-of `1`. -/
-theorem stepOK₆ :
-    LiftStepOK LiftP.Q₀ hf (fun _ => False) σw (CallState.entry [0x100] w₅.V (readerOf l₅)) t₆ := by
+/-- **The drop under the window is in its domain at every `Q₀`**: the
+heap is multi-threaded, every object at a nonpositive count, so the
+drop touches none at a positive count and no object has a count of `1`;
+what the drop can exhaust is allocator-backed and packable. -/
+theorem stepOK₆ {Q₀ : Nat → Prop} :
+    LiftStepOK Q₀ hf (fun _ => False) σw (CallState.entry [0x100] w₅.V (readerOf l₅)) t₆ := by
   refine ⟨fun a n _ _ _ => ⟨fun _ h => h.elim, fun _ o ho => ?_⟩,
     fun a _ _ _ => ⟨fun c _ o ho => ?_, fun x o _ ho hrc => ?_⟩,
     fun a o o' _ ho hrc _ _ _ => ?_, fun a o _ ho hrc _ _ => ?_⟩
@@ -782,8 +788,8 @@ theorem stepOK₆ :
   all_goals rcases V₅_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact absurd hrc (by decide)
 
 /-- **`ILiftsAtP.codeRunIdle` at `P₃`, from an entry no discipline at
-`⊥` admits**: `σw`, with another thread's window open on `g`, is of the
-discipline at `P₃` and of none at `⊥`; from it the code's drop of `g`
+`⊥` admits for `Q₃`**: `σw`, with another thread's window open on `g`,
+is of the discipline at `P₃` and of none at `⊥` for `Q₃`; from it the code's drop of `g`
 (the call's one reference, `1` to `0`: the other threads' steps keep
 the call's references, so the run takes the own step) gives a run of
 the caller's frame `hf` at `P₃`, each own step between idle states,
@@ -798,6 +804,20 @@ example (E : RuntimeEnv A) : ¬ Discipline Q₃ hf σw ∧ DisciplineP Q₃ P₃
       laidW htW (GState.callIdle_nil rfl) rfl rfl mc_eq (fun _ h => h) trivial ⟨[.own t₆], none⟩
       (LeanObjectModel.box 0) V₆ rd₆ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (tr := [t₆]) rfl
   refine ⟨not_discW, discW, by decide, c, p, t, hr, hV, by rw [hV]; decide, ?_, hidle⟩
+  rw [hmine]; simp [resultRefs, box_isScalar]
+
+/-- **The same with `g` protected** (`Q₀g`, `g ∈ Q₀ ∩ P₃`): the drop is
+in its domain there too (`stepOK₆`), and the run's own steps are at
+`Q₀g`. -/
+example (E : RuntimeEnv A) : ∃ c p t,
+    GRun (fun c p u u' => OwnStepM A [] Q₀g Q₃ hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle)
+      (OtherStepP A [] Q₃ P₃ hf) c p σw t ∧
+    t.g.V = V₆ ∧ t.mine 0x100 = 0 ∧ t.g.CallIdle := by
+  obtain ⟨c, p, t, hr, hV, -, hmine, -, hidle, -⟩ :=
+    ILiftsAtP.codeRunIdle hQ₀g hMg (dropLifts E (step₆ E) rfl rfl rfl stepOK₆ rfl) discW
+      laidW htW (GState.callIdle_nil rfl) rfl rfl mc_eq (fun _ h => h) trivial ⟨[.own t₆], none⟩
+      (LeanObjectModel.box 0) V₆ rd₆ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (tr := [t₆]) rfl
+  refine ⟨c, p, t, hr, hV, ?_, hidle⟩
   rw [hmine]; simp [resultRefs, box_isScalar]
 
 /-! ##### `g` single-threaded: the drop's domain decided by `Q₀` -/
