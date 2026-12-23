@@ -2465,7 +2465,10 @@ ref exchanges over the global invariant** (`SCallPostX.keeps_repr_global`
 with no premise on the frame), when its footprint lies in the caller's
 part reached without passing an exchanged ref, off the exchanged refs.
 Meeting no exchanged ref is not enough: the footprint follows the heap's
-edges, the kept part only owning ones (`RefSTApply.lean`). -/
+edges, the kept part only owning ones; through a `stale` edge, a
+footprint meeting no exchanged ref may hold what the call frees
+(`StaleFoot.keeps_repr_needs_owning`,
+`tests/LeanObjectModelTests/RefSTApply.lean`). -/
 theorem SCallPostX.keeps_repr_global_cut {α : Type} [LeanRepr α] [LeanRepr.Local α]
     {E : RuntimeEnv A} {G₀ R : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight} {D : List Nat}
     {resv : List (Nat × Nat)} {P : CallPolicy} {args : List Nat} {V V' : AllocView}

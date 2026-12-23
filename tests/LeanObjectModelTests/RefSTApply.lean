@@ -19,7 +19,7 @@ The cut frame (`ProtectedCut`, `GlobalProtectedCut`, `StepFrameCut`,
 - test 3, the run-layer half: the fixed-entry cut induction
   (`IRun.globalFrame_cutFrom`) over a ref one callee allocates and the
   next exchanges, outside the entry's cut set;
-- test 4: what only an exchanged slot reaches is outside the cut part,
+- test 4: a ref only an exchanged slot reaches is outside the cut part,
   and may be freed; test 5: kept by a root too, it is kept;
 - test 6: where the full frame fails at an exchanged ref, the cut frame
   holds, and the bytes it lets change are the ref's slot (and the global
@@ -30,7 +30,10 @@ The cut frame (`ProtectedCut`, `GlobalProtectedCut`, `StepFrameCut`,
 - test 8: `SCallPostX.globalsInv_cut`'s locality premise is needed;
 - test 9: `RefSwapKeepsKept`'s sufficient conditions;
 - test 10: a nested exchanging callee (`SCallPostX.nest`);
-- test 11: `SCallPostX.keeps_repr_cut`'s footprint premise is needed.
+- test 11: `SCallPostX.keeps_repr_cut`'s footprint premise is needed;
+- `SCallPostX.keeps_repr_global_cut`'s owning coverage is needed: a
+  footprint meeting no exchanged ref, through a `stale` edge, loses what
+  the call frees.
 -/
 
 namespace LeanObjectModelTests.RefSTApply
@@ -778,19 +781,206 @@ theorem frame_from (E : RuntimeEnv A) (P : CallPolicy) {p : Nat} (hfresh : V₀.
 
 end CutFrom
 
+/-! ## `PutFullST` with a ref taken out (tests 4 and 5)
+
+`RefST.lean`'s `PutFullST` run, with the object in `g`'s slot a ref
+`x₂` (count 1, its own slot null) in place of a box: `Ref.take g`
+takes `x₂` out, the call's drop frees it, and `Ref.put g v` stores `v`. -/
+
+namespace PutRefST
+
+open LeanObjectModelTests.RelySteps (box)
+open LeanObjectModelTests.MarkEvent.SwapLift (mine₀ G)
+open TakePutST (gN)
+open PutFullST (gW refs_v)
+
+/-- `x₂`, a ref, single-threaded at count 1, its slot null. -/
+def xR : Obj := (⟨1, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0])
+
+/-- `x₂` at `0x40` (count 1, held only by `g`'s slot), `v` at `0x80`, `g`
+at `0x100`. -/
+def lW : List (Nat × Obj) := [(0x40, xR), (0x80, box (-1)), (0x100, gW)]
+
+def lK : List (Nat × Obj) := [(0x40, xR), (0x80, box (-1)), (0x100, gN)]
+
+/-- After the put: `x₂`'s bytes stale (its block freed), `g` holding `v`. -/
+def lP : List (Nat × Obj) := [(0x40, xR), (0x80, box (-1)), (0x100, (gN.1, .sealed .ref 16 [0x80]))]
+
+def VW : AllocView := ⟨.ofList lW, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩
+
+/-- The call holds `v`; `g` is a global. -/
+def sW : CallState := ⟨VW, readerOf lW, mine₀, [], []⟩
+
+/-- After `Ref.take g`: the slot null, the call holding `x₂`. -/
+def t₁ : CallState :=
+  ⟨{ VW with heap := VW.heap.set 0x100 gN }, readerOf lK,
+    fun q => mine₀ q + gW.2.refs.count q - (ObjBody.sealed .ref 16 [0]).refs.count q, [], []⟩
+
+/-- `x₂` freed. -/
+def V₂ : AllocView :=
+  { t₁.view with heap := t₁.view.heap.erase 0x40, blocks := t₁.view.blocks.filter fun b => b.1 ∉ [0x40] }
+
+/-- After the call's drop of `x₂`. -/
+def t₂ : CallState := ⟨V₂, t₁.bytes, fun q => t₁.held q - if q = 0x40 then 1 else 0, [], []⟩
+
+/-- After `Ref.put g v` into the null slot. -/
+def t₃ : CallState :=
+  ⟨{ V₂ with heap := V₂.heap.set 0x100 (gN.1, .sealed .ref 16 [0x80]) }, readerOf lP,
+    fun q => t₂.held q + gN.2.refs.count q - (ObjBody.sealed .ref 16 [0x80]).refs.count q, [], []⟩
+
+theorem H₁_some {c : Nat} {o : Obj} (h : t₁.view.heap c = some o) :
+    (c = 0x40 ∧ o = xR) ∨ (c = 0x80 ∧ o = box (-1)) ∨ (c = 0x100 ∧ o = gN) := by
+  simp only [t₁, LeanHeap.set] at h
+  split at h
+  · next he => cases h; exact .inr (.inr ⟨he, rfl⟩)
+  · next hne =>
+    simp only [VW, lW, LeanHeap.ofList, List.lookup] at h
+    split at h
+    · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+    · split at h
+      · next he => cases h; exact .inr (.inl ⟨by simpa using he, rfl⟩)
+      · split at h
+        · next he => exact absurd (by simpa using he) hne
+        · cases h
+
+theorem writesK : WritesOnly (readerOf lW) (readerOf lK) 0x100 gW.extent := fun x hx => by
+  have e1 : gW.encode.length = 16 := by decide
+  have e2 : gN.encode.length = 16 := by decide
+  have e3 : gW.extent = 16 := rfl
+  show readerOf lK x = readerOf lW x
+  rcases hx with hx | hx
+  · have h : ¬ 256 ≤ x := by omega
+    simp [readerOf, lW, lK, List.find?, h]
+  · have h1 : ¬ x < 256 + gW.encode.length := by omega
+    have h2 : ¬ x < 256 + gN.encode.length := by omega
+    simp [readerOf, lW, lK, List.find?, h1, h2]
+
+theorem writesP : WritesOnly (readerOf lK) (readerOf lP) 0x100 gN.extent := fun x hx => by
+  have e1 : gN.encode.length = 16 := by decide
+  have e2 : (Obj.encode (gN.1, .sealed .ref 16 [0x80])).length = 16 := by decide
+  have e3 : gN.extent = 16 := rfl
+  show readerOf lP x = readerOf lK x
+  rcases hx with hx | hx
+  · have h : ¬ 256 ≤ x := by omega
+    simp [readerOf, lK, lP, List.find?, h]
+  · have h1 : ¬ x < 256 + gN.encode.length := by omega
+    have h2 : ¬ x < 256 + (Obj.encode (gN.1, .sealed .ref 16 [0x80])).length := by omega
+    simp [readerOf, lK, lP, List.find?, h1, h2]
+
+/-- The take of `x₂`, on the single-threaded path: the call gains `g`'s
+reference to `x₂`. -/
+theorem effK : RefSwapEffect A G .take sW 0x100 t₁ :=
+  ⟨gW, 16, 0x40, 0, readerOf lK, .root (.inr rfl), rfl, rfl, ⟨by decide, rfl⟩, .inr (by decide),
+    fun q => by simp [show ObjBody.refs (.sealed .ref 16 [0]) = [] by decide],
+    writesK, by decide, rfl⟩
+
+/-- `x₂`'s deletion at count 1: nothing else changes (`x₂`'s slot is null,
+and nothing else refers to it). -/
+theorem delw : Deletion t₁.view.heap 0x40 [0x40] (t₁.view.heap.erase 0x40) where
+  nodup := by decide
+  head := rfl
+  lifo := ⟨1, by decide⟩
+  order := by
+    intro i hi
+    simp only [List.length_singleton, Nat.lt_one_iff] at hi; subst hi
+    exact ⟨xR, rfl, by decide +revert⟩
+  freed c hc := by simp at hc; subst hc; rfl
+  survivors c o hc hcF := by
+    rcases H₁_some hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd (List.mem_singleton_self _) hcF
+    · exact ⟨-1, by decide, by decide⟩
+    · exact ⟨1, by decide, by decide⟩
+  absent c hc := by
+    show (if c = 0x40 then none else t₁.view.heap c) = none
+    split
+    · rfl
+    · exact hc
+
+/-- The call's drop of `x₂` frees it (`lean_dec_ref` at count 1). -/
+theorem decw : DecRef 0x40 t₁.view t₁.bytes (.ok (V₂, t₁.bytes)) :=
+  ⟨xR, rfl, by
+    rw [show decRef (xR).1.rc = none by decide]
+    refine ⟨[0x40], _, delw, rfl, fun x _ _ _ => rfl, fun c o o' hc hc' hne => ?_⟩
+    have hc'' : t₁.view.heap c = some o' := by
+      have : c ≠ 0x40 := by rintro rfl; cases hc'
+      simpa [LeanHeap.erase, this] using hc'
+    rw [hc] at hc''; cases hc''; exact absurd rfl hne⟩
+
+theorem taskFree : TaskFree t₁.view.heap 0x40 := fun _ _ o ho _ => by
+  rcases H₁_some ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> intro _ _ e <;> cases e
+
+/-- The put of `v` into the null slot, on the single-threaded path. -/
+theorem effP : RefSwapEffect A G .put t₂ 0x100 t₃ :=
+  ⟨gN, 16, 0, 0x80, readerOf lP, .root (.inr rfl), rfl, rfl, ⟨rfl, by decide⟩, .inr (by decide),
+    fun q => by
+      rw [refs_v]
+      by_cases h : q = 0x80
+      · subst h; decide
+      · rw [List.count_eq_zero.mpr (by simpa using h)]; exact Nat.zero_le _,
+    writesP, by decide, rfl⟩
+
+/-- **The projection is a run of the contract** (`IRun`): the take, the
+call's freeing drop (`CallStep.drop`), the put. -/
+theorem run {E : RuntimeEnv A} :
+    IRun E G sW [.refSwap .take 0x100 t₁, .own t₂, .refSwap .put 0x100 t₃] t₃ :=
+  .refSwap effK (.own (.drop (by decide) taskFree decw) (.refSwap effP (.nil _)))
+
+/-- **It is a sequential execution with its exchanges** (`CallEvent.SeqX`). -/
+theorem seqX : CallEvent.SeqX sW [.refSwap .take 0x100 t₁, .own t₂, .refSwap .put 0x100 t₃] := trivial
+
+/-- **Its end is the full-slot put's**: `x₂` freed (its object and its
+block), `g` holding `v`, and the call holding nothing. -/
+theorem end_eq : t₃.view.heap 0x40 = none ∧ (0x40, 16) ∉ t₃.view.blocks ∧
+    t₃.view.heap 0x100 = some (gW.1, .sealed .ref 16 [0x80]) ∧ ∀ q, t₃.held q = 0 := by
+  refine ⟨rfl, by decide, rfl, fun q => ?_⟩
+  show mine₀ q + gW.2.refs.count q - (ObjBody.sealed .ref 16 [0]).refs.count q -
+      (if q = 0x40 then 1 else 0) + gN.2.refs.count q - (ObjBody.sealed .ref 16 [0x80]).refs.count q = 0
+  rw [refs_v, show gW.2.refs = [0x40] by decide, show gN.2.refs = [] by decide,
+    show ObjBody.refs (.sealed .ref 16 [0]) = [] by decide]
+  unfold mine₀
+  by_cases h1 : q = 0x40
+  · subst h1; decide
+  · by_cases h2 : q = 0x80
+    · subst h2; decide
+    · simp [h1, h2, Ne.symm h1, Ne.symm h2]
+
+theorem VW_heap {c : Nat} {o : Obj} (h : VW.heap c = some o) :
+    (c = 0x40 ∧ o = xR) ∨ (c = 0x80 ∧ o = box (-1)) ∨ (c = 0x100 ∧ o = gW) := by
+  simp only [VW, lW, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr (.inl ⟨by simpa using he, rfl⟩)
+    · split at h
+      · next he => cases h; exact .inr (.inr ⟨by simpa using he, rfl⟩)
+      · cases h
+
+theorem wfW : VW.WF A (readerOf lW) := by
+  have hok : HeapListOK A lW := by decide
+  refine ⟨encodes_readerOf (by decide) hok, List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, hok.readerOf_within⟩
+  simp only [VW, List.mem_cons, List.not_mem_nil, or_false] at hb
+  rcases hb with rfl | rfl | rfl <;>
+  · refine ⟨⟨_, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+    rcases VW_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    first | exact absurd rfl hne | decide
+
+end PutRefST
+
 /-! ## Scoping: what only an exchanged slot reaches may be freed (test 4)
 
-`PutFullST`'s run, from a state meeting the call's invariant: `Ref.take`
-of `g` (the caller's, at `0x100`) takes out `w` (`0x40`, count 1, held
-only by `g`'s slot), the call drops and frees `w`, and `Ref.put` stores
-`v`. `w` was the caller's at entry (`Protected`, through `g`'s slot) but
-is not reached without passing the cut `{g}` (`ProtectedCut`), so the
-cut frame, which holds, says nothing of it. -/
+`PutRefST`'s run, from a state meeting the call's invariant: `Ref.take`
+of `g` (the caller's, at `0x100`) takes out the ref `x₂` (`0x40`, count
+1, held only by `g`'s slot), the call drops and frees `x₂`, and
+`Ref.put` stores `v`. `x₂` was the caller's at entry (`Protected`,
+through `g`'s slot) but is not reached without passing the cut `{g}`
+(`ProtectedCut`), so the cut frame, which holds, says nothing of it. -/
 
 namespace Scoping
 
 open LeanObjectModelTests.MarkEvent.SwapLift (mine₀ G)
-open PutFullST
+open PutRefST
+open PutFullST (gW)
 
 /-- The caller's frame: `g`'s variable. -/
 def F : CallFrame := ⟨heldOf [(0x100, 1)], []⟩
@@ -822,12 +1012,12 @@ theorem inv : CallInv A F G sW :=
       · simp [F, heldOf, List.lookup, beq_false_of_ne h2] at hq)
     (fun g hg => by subst hg; decide) (fun _ h => nomatch h) storage
 
-/-- `w` is the caller's at entry, through `g`'s slot. -/
+/-- `x₂` is the caller's at entry, through `g`'s slot. -/
 theorem protected_w : Protected F VW.heap 0x40 :=
   .edge (.root (by decide)) (rfl : VW.heap 0x100 = some gW) (by decide)
 
-/-- `w` is not reached without passing `g`: no root, and the only edge to
-it is `g`'s. -/
+/-- `x₂` is not reached without passing `g`: no root, and the only edge
+to it is `g`'s. -/
 theorem not_cut_w : ¬ ProtectedCut X F VW.heap 0x40 := fun h => by
   cases h with
   | root h => exact absurd h (by decide)
@@ -837,13 +1027,13 @@ theorem not_cut_w : ¬ ProtectedCut X F VW.heap 0x40 := fun h => by
     · exact absurd hm (by decide)
     · exact hn rfl
 
-/-- **Scoping** (test 4): `w`, the caller's at entry but outside the cut
-part, is freed by the run, and the cut frame holds over it
-(`IRun.seqSummary_cut`). -/
+/-- **Scoping** (test 4): the ref `x₂`, the caller's at entry but outside
+the cut part, is freed by the run (its object and its block), and the
+cut frame holds over it (`IRun.seqSummary_cut`). -/
 theorem scoping {E : RuntimeEnv A} :
-    Protected F VW.heap 0x40 ∧ ¬ ProtectedCut X F VW.heap 0x40 ∧ t₃.view.heap 0x40 = none ∧
-      StepFrameCut X F sW t₃ :=
-  ⟨protected_w, not_cut_w, end_eq.1,
+    VW.heap 0x40 = some xR ∧ Protected F VW.heap 0x40 ∧ ¬ ProtectedCut X F VW.heap 0x40 ∧
+      t₃.view.heap 0x40 = none ∧ (0x40, 16) ∉ t₃.view.blocks ∧ StepFrameCut X F sW t₃ :=
+  ⟨rfl, protected_w, not_cut_w, end_eq.1, end_eq.2.1,
     (IRun.seqSummary_cut (E := E) inv run seqX fun x hx => by
       simpa [CallEvent.refs] using hx).2.1⟩
 
@@ -851,26 +1041,26 @@ end Scoping
 
 /-! ## The companion: the same object kept by a root (test 5)
 
-As in the scoping test, `Ref.take` of the caller's `g` takes out `w`,
-the call drops it and `Ref.put` stores `v`; but here the caller also
-holds `w` (count 2). `w` is then in the cut part (a root), the call's
-drop does not free it, and the cut frame keeps its shape. -/
+As in the scoping test, `Ref.take` of the caller's `g` takes out the ref
+`x₂`, the call drops it and `Ref.put` stores `v`; but here the caller
+also holds `x₂` (count 2). `x₂` is then in the cut part (a root), the
+call's drop does not free it, and the cut frame keeps its shape. -/
 
 namespace Companion
 
 open LeanObjectModelTests.RelySteps (box)
 
-/-- `RelySteps`'s box object at a positive count. -/
-abbrev bx : Int → Obj := LeanObjectModelTests.RelySteps.box
+/-- The ref `x₂` (its slot null) at count 2. -/
+def xR₂ : Obj := (⟨2, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0])
 open LeanObjectModelTests.MarkEvent.SwapLift (mine₀ G)
 open PutFullST (gW refs_v)
 open Scoping (X argRefs_eq)
 
-/-- The caller's frame: `g`'s variable and a reference to `w`. -/
+/-- The caller's frame: `g`'s variable and a reference to `x₂`. -/
 def F : CallFrame := ⟨heldOf [(0x40, 1), (0x100, 1)], []⟩
 
-/-- `w` at count 2 (`g`'s slot and the caller's frame), `v`, `g`. -/
-def lW : List (Nat × Obj) := [(0x40, bx 2), (0x80, box (-1)), (0x100, gW)]
+/-- `x₂` at count 2 (`g`'s slot and the caller's frame), `v`, `g`. -/
+def lW : List (Nat × Obj) := [(0x40, xR₂), (0x80, box (-1)), (0x100, gW)]
 
 def VW : AllocView := ⟨.ofList lW, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩
 
@@ -882,12 +1072,12 @@ def gE : Obj := (gW.1, .sealed .ref 16 [0])
 /-- `g` holding `v`. -/
 def gV : Obj := (gW.1, .sealed .ref 16 [0x80])
 
-/-- After `Ref.take g`: the call holding `w`. -/
+/-- After `Ref.take g`: the call holding `x₂`. -/
 def t₁ : CallState :=
   ⟨{ VW with heap := VW.heap.set 0x100 gE }, writeBytes (readerOf lW) 0x100 gE.encode,
     fun q => mine₀ q + gW.2.refs.count q - (ObjBody.sealed .ref 16 [0]).refs.count q, [], []⟩
 
-/-- After the call's drop of `w`, to count 1. -/
+/-- After the call's drop of `x₂`, to count 1. -/
 def t₂ : CallState :=
   ⟨{ t₁.view with heap := t₁.view.heap.setRc 0x40 1 }, writeBytes t₁.bytes 0x40 (rcBytes 1),
     fun q => t₁.held q - if q = 0x40 then 1 else 0, [], []⟩
@@ -898,7 +1088,7 @@ def t₃ : CallState :=
     fun q => t₂.held q + gE.2.refs.count q - (ObjBody.sealed .ref 16 [0x80]).refs.count q, [], []⟩
 
 theorem VW_heap {c : Nat} {o : Obj} (h : VW.heap c = some o) :
-    (c = 0x40 ∧ o = bx 2) ∨ (c = 0x80 ∧ o = box (-1)) ∨ (c = 0x100 ∧ o = gW) := by
+    (c = 0x40 ∧ o = xR₂) ∨ (c = 0x80 ∧ o = box (-1)) ∨ (c = 0x100 ∧ o = gW) := by
   simp only [VW, lW, LeanHeap.ofList, List.lookup] at h
   split at h
   · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
@@ -909,7 +1099,7 @@ theorem VW_heap {c : Nat} {o : Obj} (h : VW.heap c = some o) :
       · cases h
 
 theorem H₁_some {c : Nat} {o : Obj} (h : t₁.view.heap c = some o) :
-    (c = 0x40 ∧ o = bx 2) ∨ (c = 0x80 ∧ o = box (-1)) ∨ (c = 0x100 ∧ o = gE) := by
+    (c = 0x40 ∧ o = xR₂) ∨ (c = 0x80 ∧ o = box (-1)) ∨ (c = 0x100 ∧ o = gE) := by
   simp only [t₁, LeanHeap.set] at h
   split at h
   · next he => cases h; exact .inr (.inr ⟨he, rfl⟩)
@@ -960,11 +1150,11 @@ theorem effK : RefSwapEffect A G .take sW 0x100 t₁ :=
 theorem taskFree : TaskFree t₁.view.heap 0x40 := fun _ _ o ho _ => by
   rcases H₁_some ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> intro _ _ e <;> cases e
 
-/-- The call's drop of `w`, from 2 to 1. -/
+/-- The call's drop of `x₂`, from 2 to 1. -/
 theorem decw : DecRef 0x40 t₁.view t₁.bytes (.ok (t₂.view, t₂.bytes)) :=
-  ⟨bx 2, rfl, by
-    rw [show decRef (bx 2).1.rc = some 1 by decide]
-    exact (iteF (by decide)).mpr ⟨bx 2, rfl, rfl, fun x hx =>
+  ⟨xR₂, rfl, by
+    rw [show decRef (xR₂).1.rc = some 1 by decide]
+    exact (iteF (by decide)).mpr ⟨xR₂, rfl, rfl, fun x hx =>
       writeBytes_writesOnly t₁.bytes 0x40 (rcBytes 1) x (by simpa [rcBytes] using hx),
       writeBytes_bytesAt _ _ _⟩⟩
 
@@ -984,25 +1174,231 @@ theorem run {E : RuntimeEnv A} :
     IRun E G sW [.refSwap .take 0x100 t₁, .own t₂, .refSwap .put 0x100 t₃] t₃ :=
   .refSwap effK (.own (.drop (by decide) taskFree decw) (.refSwap effP (.nil _)))
 
-/-- **The companion** (test 5): `w` is in the cut part (the caller's
-root), survives the run, and the cut frame keeps its shape. -/
+/-- **The companion** (test 5): the ref `x₂` is in the cut part (the
+caller's root), survives the run, and the cut frame keeps its shape. -/
 theorem companion {E : RuntimeEnv A} :
-    ProtectedCut X F VW.heap 0x40 ∧ (t₃.view.heap 0x40).isSome ∧
+    VW.heap 0x40 = some xR₂ ∧ ProtectedCut X F VW.heap 0x40 ∧ (t₃.view.heap 0x40).isSome ∧
       SameShape VW.heap t₃.view.heap 0x40 := by
   have hf := (IRun.seqSummary_cut (E := E) inv run trivial fun x hx => by
     simpa [CallEvent.refs] using hx).2.1
   have hc : ProtectedCut X F VW.heap 0x40 := .root (by decide)
-  exact ⟨hc, by simp [t₃, t₂, t₁, LeanHeap.setRc, LeanHeap.set, VW, lW, LeanHeap.ofList],
+  exact ⟨rfl, hc, by simp [t₃, t₂, t₁, LeanHeap.setRc, LeanHeap.set, VW, lW, LeanHeap.ofList],
     hf.shape 0x40 hc (by decide)⟩
 
 end Companion
+
+/-! ## Avoiding the exchanged refs is not enough over the global invariant
+
+`SCallPostX.keeps_repr_global_cut` asks the footprint to be in the
+caller's owning cut part (`GlobalProtectedCut`), not only off the
+exchanged refs: the footprint follows the heap's edges, the cut part
+only owning ones. Here `PutFullST`'s heap, with `g` at `0x100` held
+outside the call and its edge to the box `w` at `0x40` `stale` (its
+reference passed to the call): the call drops `w`, which frees it, and
+exchanges nothing. `g`'s footprint, which holds `w`, meets no exchanged
+ref, every other premise holds, and the representation reading `w`
+through `g`'s slot is lost. -/
+
+namespace StaleFoot
+
+open LeanObjectModelTests.MarkEvent.SwapLift (G)
+open PutFullST (wB gW lW VW VW_heap wfW)
+
+/-- A ref whose slot holds the object at `a`. -/
+structure SlotObj where
+  a : Nat
+
+/-- `w` is a ref whose slot holds `x.a`, an object: the instance reads
+`w`'s body and the object its slot points to, both in its footprint. -/
+instance : LeanRepr SlotObj where
+  repr _ _ _ := False
+  boxed H x w := ¬ IsScalar w ∧
+    (∃ hd size, H w = some (hd, .sealed .ref size [x.a]) ∧ x.a ∈ (ObjBody.sealed .ref size [x.a]).refs) ∧
+    (H x.a).isSome
+
+instance : LeanRepr.Local SlotObj where
+  frame {H H' x w} hfp hx := by
+    obtain ⟨hns, ⟨hd, size, hw, hm⟩, ha⟩ := hx
+    have hfw : Footprint H w w := Reachable.root ⟨rfl, hns⟩
+    obtain ⟨hd', hw', -, -⟩ := (hfp w hfw).some hw
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp ha
+    obtain ⟨hd'', ho', -, -⟩ := (hfp x.a (Reachable.edge hfw hw hm)).some
+      (show H x.a = some (o.1, o.2) from ho)
+    exact ⟨hns, ⟨hd', size, hw', hm⟩, by rw [ho']; rfl⟩
+
+/-- The references outside the call: `v` and `g`. -/
+def sExt : Nat → Nat := heldOf [(0x80, 1), (0x100, 1)]
+
+/-- `g`'s edge to `w` is `stale`: its reference is the call's. -/
+def sL : List InFlight := [.stale 0x100 0x40]
+
+abbrev s₀ : CallState := CallState.entry [0x40] VW (readerOf lW)
+
+/-- After the drop of `w`: freed, its block with it. -/
+def uV : AllocView :=
+  { VW with heap := VW.heap.erase 0x40, blocks := VW.blocks.filter fun b => b.1 ∉ [0x40] }
+
+def u : CallState := ⟨uV, readerOf lW, fun q => argRefs [0x40] q - if q = 0x40 then 1 else 0, [], []⟩
+
+abbrev io : ICallObs := ⟨[.own u], none⟩
+
+theorem held_pos {a : Nat} (h : 0 < s₀.held a) : a = 0x40 := by
+  have h : 0 < argRefs [0x40] a := h
+  by_cases hs : IsScalar a
+  · simp [argRefs, hs] at h
+  · simp only [argRefs, hs, ite_false] at h
+    simpa using List.count_pos_iff.mp h
+
+/-- What `w` reaches is `w`: it has no field. -/
+theorem reach_w {c : Nat} (h : Reachable VW.heap (· = 0x40) c) : c = 0x40 := by
+  induction h with
+  | root h => exact h
+  | edge _ ho hm ih =>
+    subst ih
+    rcases VW_heap ho with ⟨-, rfl⟩ | ⟨h, -⟩ | ⟨h, -⟩
+    · rw [show wB.2.refs = [] by decide] at hm; cases hm
+    · exact absurd h (by decide)
+    · exact absurd h (by decide)
+
+/-- `w`'s deletion at count 1: `g` keeps its (now dangling) edge. -/
+theorem delw : Deletion VW.heap 0x40 [0x40] (VW.heap.erase 0x40) where
+  nodup := by decide
+  head := rfl
+  lifo := ⟨1, by decide⟩
+  order := by
+    intro i hi
+    simp only [List.length_singleton, Nat.lt_one_iff] at hi; subst hi
+    exact ⟨wB, rfl, by decide +revert⟩
+  freed c hc := by simp at hc; subst hc; rfl
+  survivors c o hc hcF := by
+    rcases VW_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd (List.mem_singleton_self _) hcF
+    · exact ⟨-1, by decide, by decide⟩
+    · exact ⟨1, by decide, by decide⟩
+  absent c hc := by
+    show (if c = 0x40 then none else VW.heap c) = none
+    split
+    · rfl
+    · exact hc
+
+theorem decw : DecRef 0x40 VW (readerOf lW) (.ok (uV, readerOf lW)) :=
+  ⟨wB, rfl, by
+    rw [show decRef (wB).1.rc = none by decide]
+    refine ⟨[0x40], _, delw, rfl, fun x _ _ _ => rfl, fun c o o' hc hc' hne => ?_⟩
+    have hc'' : VW.heap c = some o' := by
+      have : c ≠ 0x40 := by rintro rfl; cases hc'
+      simpa [LeanHeap.erase, this] using hc'
+    rw [hc] at hc''; cases hc''; exact absurd rfl hne⟩
+
+theorem taskFree : TaskFree VW.heap 0x40 := fun _ _ o ho _ => by
+  rcases VW_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> intro _ _ e <;> cases e
+
+theorem run {E : RuntimeEnv A} : IRun E G s₀ io.events u :=
+  .own (.drop (by decide) taskFree decw) (.nil _)
+
+theorem u_held : u.held = resultRefs (box 0) := funext fun q => by
+  show argRefs [0x40] q - (if q = 0x40 then 1 else 0) = resultRefs (box 0) q
+  have h0 : resultRefs (box 0) q = 0 := by simp [resultRefs, box_isScalar 0]
+  rw [h0]
+  by_cases h : q = 0x40
+  · subst h; decide
+  · by_cases hs : IsScalar q
+    · simp [argRefs, hs]
+    · simp [argRefs, hs, h, Ne.symm h]
+
+/-- **The execution meets the contract with exchanges** (`SCallPostX`),
+with none. -/
+theorem post (E : RuntimeEnv A) (P : CallPolicy) :
+    SCallPostX E G P [0x40] VW (readerOf lW) io (.ok (box 0, u.view, u.bytes)) :=
+  ⟨⟨by decide, rfl, u, run, rfl, rfl, u_held, rfl, rfl⟩, ⟨trivial, fun _ h => nomatch h⟩⟩
+
+/-- **The drop meets its ledger conditions** (`EventLedgerOK`): what it
+frees is `w`, about which the ledger has only the `stale` edge, from `g`,
+which it does not exhaust. -/
+theorem ledgerOK : EventLedgerOK G sL [] s₀ io.events := by
+  refine ⟨⟨fun _ _ _ _ _ => List.not_mem_nil, fun a ha _ _ => ?_, fun a o ha _ _ _ => ?_⟩, trivial⟩
+  · obtain rfl := held_pos ha
+    intro x hx c hE
+    simp only [sL, List.mem_singleton] at hx; subst hx
+    refine ⟨fun _ => rfl, ?_⟩
+    rw [reach_w hE.reachable]; decide
+  · obtain rfl := held_pos ha
+    refine ⟨fun x hx _ => ?_, fun x hx => ?_⟩ <;>
+    · simp only [sL, List.mem_singleton] at hx; subst hx; decide
+
+theorem callGlobal : CallGlobal sExt sL [] s₀ [] where
+  inv := by
+    have hh : (fun q => sExt q + s₀.held q) = heldOf [(0x40, 1), (0x80, 1), (0x100, 1)] :=
+      funext fun q => by
+        show sExt q + argRefs [0x40] q = _
+        by_cases h1 : q = 0x40
+        · subst h1; decide
+        · by_cases h2 : q = 0x80
+          · subst h2; decide
+          · by_cases h3 : q = 0x100
+            · subst h3; decide
+            · by_cases hs : IsScalar q
+              · simp [sExt, heldOf, List.lookup, argRefs, hs, beq_false_of_ne h1,
+                  beq_false_of_ne h2, beq_false_of_ne h3]
+              · simp [sExt, heldOf, List.lookup, argRefs, hs, beq_false_of_ne h1,
+                  beq_false_of_ne h2, beq_false_of_ne h3, Ne.symm h1]
+    rw [hh]
+    exact ⟨globalCount_of_check (l := lW) (by decide), fun _ h => nomatch h⟩
+  skips := UntrackedSkips.nil _
+  objs c o ho := by
+    rcases VW_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    exact ⟨by unfold RcRange; decide, by decide⟩
+  raw_pending _ h := nomatch h
+  raw_pos _ h := nomatch h
+  raw_free _ h := nomatch h
+  raw_nodup := List.nodup_nil
+  resv_pending _ h := nomatch h
+  resv_nodup := List.nodup_nil
+  resv_raw _ h := nomatch h
+
+theorem storage : DropStorage VW (fun q => 0 < argRefs [0x40] q ∨ G q) := fun c _ o ho _ => by
+  rcases VW_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+  exact ⟨⟨16, by decide⟩, by unfold Packable; decide⟩
+
+theorem readsLaid : s₀.ReadsLaid A G [] :=
+  CallState.ReadsLaid.of_laid wfW.laid storage (fun _ h => nomatch h) (fun _ h => nomatch h)
+
+/-- `w` is not in the owning cut part: no root holds it, and `g`'s one
+edge to it is `stale`. -/
+theorem not_cut_w : ¬ GlobalProtectedCut (· ∈ CallEvent.refs io.events) sExt sL VW.heap 0x40 :=
+  fun h => by
+    cases h with
+    | root h => exact absurd h (by decide)
+    | edge _ _ ho hlt _ =>
+      rcases VW_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact absurd hlt (by decide)
+
+/-- **`SCallPostX.keeps_repr_global_cut`'s owning coverage is needed**:
+every other premise holds, `g`'s footprint meets no exchanged ref (there
+is none) but holds `w`, outside the owning cut part, and the
+representation of `g` is lost. -/
+theorem keeps_repr_needs_owning (E : RuntimeEnv A) (P : CallPolicy) :
+    EventLedgerOK G sL [] s₀ io.events ∧ CallGlobal sExt sL [] s₀ [] ∧ s₀.ReadsLaid A G [] ∧
+      SCallPostX E G P [0x40] VW (readerOf lW) io (.ok (box 0, u.view, u.bytes)) ∧
+      LeanRepr.boxed VW.heap (⟨0x40⟩ : SlotObj) 0x100 ∧
+      (∀ a, Footprint VW.heap 0x100 a → a ∉ CallEvent.refs io.events) ∧
+      Footprint VW.heap 0x100 0x40 ∧
+      ¬ GlobalProtectedCut (· ∈ CallEvent.refs io.events) sExt sL VW.heap 0x40 ∧
+      ¬ LeanRepr.boxed u.view.heap (⟨0x40⟩ : SlotObj) 0x100 := by
+  refine ⟨ledgerOK, callGlobal, readsLaid, post E P, ⟨by decide, ⟨gW.1, 16, rfl, by decide⟩, rfl⟩,
+    fun a _ h => by simp [CallEvent.refs] at h,
+    .edge (Reachable.root ⟨rfl, by decide⟩) (o := gW) rfl (by decide), not_cut_w, ?_⟩
+  rintro ⟨-, -, h⟩
+  have : u.view.heap 0x40 = none := by simp [u, uV, LeanHeap.erase]
+  rw [this] at h; cases h
+
+end StaleFoot
 
 /-! ## The device's sufficient conditions (test 9)
 
 An exchange out of a slot holding no reference keeps every kept object
 kept (`RefSwapEffect.keepsKept_of_nil`), at any ledger: here
-`TakePutST`'s put into the slot its take emptied, at a ledger with a
-pending increment of the box it puts. -/
+`TakePutST`'s put into the slot its take emptied, and a target the
+premise is about that is kept. -/
 
 namespace Devices
 
@@ -1010,11 +1406,32 @@ open LeanObjectModelTests.MarkEvent.SwapLift (G)
 open LeanObjectModelTests.MarkEvent.SwapLiftST (gS)
 open TakePutST
 
-theorem put_empty (B : Nat → Nat) :
-    RefSwapKeepsKept B [.incPending 0x80] [] tK .put 0x100 tP :=
+theorem put_empty (B : Nat → Nat) (L : List InFlight) :
+    RefSwapKeepsKept B L [] tK .put 0x100 tP :=
   effP.keepsKept_of_nil fun o ho => by
     have : tK.view.heap 0x100 = some gN := by simp [tK, LeanHeap.set]
     rw [this] at ho; cases ho; decide
+
+/-- The references outside the call: two to the box at `0x40`. -/
+def Bk : Nat → Nat := heldOf [(0x40, 2)]
+
+/-- One of them acquired, its increment pending. -/
+def Lk : List InFlight := [.incPending 0x40]
+
+/-- **The put keeps a kept target kept**, the premise met: the box at
+`0x40`, at the multi-threaded count 1, is the two references outside the
+call less the pending increment (`Bk`, `Lk`), so its balance is 1 and
+it is kept at the put's start (a funded root); the device gives that it
+is kept at its end. -/
+theorem put_kept :
+    tK.view.heap 0x40 = some (LeanObjectModelTests.RelySteps.box (-1)) ∧
+      rawCount (LeanObjectModelTests.RelySteps.box (-1)).1.rc = some 1 ∧
+      (Bk 0x40 : Int) + ledgerAt Lk 0x40 = 1 ∧
+      Kept Bk Lk [] tK.view.heap 0x40 ∧ Kept Bk Lk [] tP.view.heap 0x40 := by
+  have h40 : tK.view.heap 0x40 = some (LeanObjectModelTests.RelySteps.box (-1)) := rfl
+  have hk : Kept Bk Lk [] tK.view.heap 0x40 := .root List.not_mem_nil (by decide)
+  exact ⟨h40, by decide, by decide, hk,
+    put_empty Bk Lk (.incPending 0x40) (List.mem_singleton_self _) rfl _ h40 (by decide) hk⟩
 
 /-- **A scalar-for-scalar swap** (`CutFrom.swap_effect`, `1` out, `3`
 in) keeps every kept object kept, at a ledger with a pending increment. -/
