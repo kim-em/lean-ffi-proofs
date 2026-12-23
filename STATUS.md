@@ -2485,11 +2485,14 @@ and its exit are on main.
     shared-path winner (`ThunkForceShared.shareThenWin`: the walk, a
     run with the thunk protected, then `ownRunAt`'s `Outcome`).
     Non-vacuity: `tests/LeanObjectModelTests/OwnForceMixedOutcome.lean`.
-    The closure's own code sharing its thunk (e.g. via an IO.Ref set,
-    `lean_st_ref_swap` marking what it stores before swapping it in)
-    requires code contracts with own-marking segments: queued as SC (a
-    code contract's executions are `CallStep` runs, with no marking
-    step). The swap itself, the call's slot write of a shared ref, is
+    On this frame-lent mixed construction, the closure's own code
+    sharing its thunk (e.g. via an IO.Ref set, `lean_st_ref_swap`
+    marking what it stores before swapping it in) requires code
+    contracts with own-marking segments: queued as SC (a code contract's
+    executions are `CallStep` runs, with no marking step). For a thunk
+    borrowed from a field it is proved (REFST-BORROW-FORCE,
+    `ThunkForce.ownRunFieldShared`: the code's marking a marking segment
+    of its lifted run, `ILiftsP`'s `.mark` arm). The swap itself, the call's slot write of a shared ref, is
     not an own step of the model (`OwnStepM.thunk` writes a thunk's
     slots alone), so only the walk of such a store is described. A spawned
     task's sharing is outside the model: PLAN.md's

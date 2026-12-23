@@ -9,8 +9,9 @@ import LeanObjectModelTests.OwnForce
 # Forcing a thunk borrowed from a field, on a small heap
 
 Non-vacuity of `OwnForceField.lean`, every premise discharged on a
-concrete heap and bytes. In both fixtures the caller's frame holds a
-parent `P` (`0x200`, count 1, protected: `Q = {P}`) whose one field is
+concrete heap and bytes. In the direct fixtures (all but `Edge`, which
+holds only a root `R` whose field is `P`, `Q = {P, R}`) the caller's
+frame holds a parent `P` (`0x200`, count 1, protected: `Q = {P}`) whose one field is
 an unforced thunk `T` (`0x40`), which no thread holds a reference to and
 which is not protected: the merged `ThunkForce.ownRun` does not apply
 (beside `ForceDom` it asks `Q t` and the caller's reference to `t`,
@@ -963,7 +964,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
         o.2 = .sealed .thunk 24 [0x40, 0]) ∧
       u.mine = ms.mine ∧ Discipline Q held u ∧
       CallAccessible held u 0x200 ∧ u.g.OwnsEdge 0x200 0x40 := by
-  obtain ⟨c, p, u₀, v, u, hrun, -, -, -, hvt, rfl, hm, -, hd, -, -, -, hz, he, -⟩ :=
+  obtain ⟨c, p, u₀, v, u, hrun, -, -, -, -, hvt, rfl, hm, -, hd, -, -, -, hz, he, -⟩ :=
     ThunkForce.ownRunFieldShared (Ψ := []) (A := A) (E := E) ms mdisc mlaid mtoks (GState.callIdle_nil rfl)
       (.root ⟨rfl, by decide⟩) medge tQ rfl (by decide) (by decide) mw₁ mz₁ (mapp E) mV₂_T
       (by decide) (mDom E) (fun h => absurd h (by decide))
@@ -987,7 +988,7 @@ example (E : RuntimeEnv A) :
       w.g.V.heap 0x40 = some ({ mHdr₂ with rc := -3 }, .sealed .thunk 24 [0x40, 0]) ∧
       (∀ q, w.mine q = ms.mine q + resultRefs 0x40 q) ∧ w.g.OwnsEdge 0x200 0x40 := by
   refine ⟨?_, ?_⟩
-  · obtain ⟨c, p, -, v, u, hrun, -, -, -, -, hu, -, -, -, -, -, -, -, he, -⟩ :=
+  · obtain ⟨c, p, -, v, u, hrun, -, -, -, -, -, hu, -, -, -, -, -, -, -, he, -⟩ :=
       ThunkGetAny.ownRunFieldShared (Ψ := []) (A := A) (E := E) ms mdisc mlaid mtoks
         (GState.callIdle_nil rfl) (.root ⟨rfl, by decide⟩) medge tQ rfl (by decide) (by decide) mw₁ mz₁
         (mapp E) mV₂_T (by decide) (mDom E) (fun h => absurd h (by decide))
@@ -1014,7 +1015,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     GRun (OwnStep A [] Q held) (OtherStep A [] Q held) c p ms u ∧
       OwnedReach u.g.V.heap u.g.L Q (fun a => Q a ∧ 0 < u.mine a + held a) 0x200 ∧
       u.g.OwnsEdge 0x200 0x40 := by
-  obtain ⟨c, p, -, -, u, hrun, -, -, -, -, -, hm, -, -, -, -, -, -, he, -⟩ :=
+  obtain ⟨c, p, -, -, u, hrun, -, -, -, -, -, -, hm, -, -, -, -, -, -, he, -⟩ :=
     ThunkForce.ownRunFieldSharedDisjoint (Ψ := []) (A := A) (E := E) ms mdisc mlaid mtoks
       (GState.callIdle_nil rfl) (.root ⟨rfl, by decide⟩) medge tQ rfl (by decide) (by decide) mw₁ mz₁
       (mapp E) mV₂_T (by decide)
@@ -1175,7 +1176,7 @@ unchanged return's view is not `mV₂`). -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     GRun (OwnStep A [] Q held) (OtherStep A [] Q held) c p ms u ∧
       (∃ o, u.g.V.heap 0x40 = some o ∧ isUnshared o.1.rc = false) ∧ u.g.OwnsEdge 0x200 0x40 := by
-  obtain ⟨c, p, -, -, u, hrun, -, -, -, -, -, -, -, -, -, -, -, -, he, hres⟩ :=
+  obtain ⟨c, p, -, -, u, hrun, -, -, -, -, -, -, -, -, -, -, -, -, -, he, hres⟩ :=
     ThunkForce.ownRunFieldShared (Ψ := []) (A := A) (E := E) ms mdisc mlaid mtoks
       (GState.callIdle_nil rfl) (.root ⟨rfl, by decide⟩) medge tQ rfl (by decide) (by decide) mw₁ mz₁
       (tapp_mark E) mV₂_T (by decide)
@@ -1560,7 +1561,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
       (∃ o, u.g.V.heap 0x100 = some o ∧ isUnshared o.1.rc = false) ∧
       u.g.V.heap 0x40 = some ((dTo (-1)).1, .sealed .thunk 24 [0x100, 0]) ∧
       u.g.OwnsEdge 0x200 0x40 := by
-  obtain ⟨c, p, -, v, u, hrun, -, -, -, -, rfl, -, -, -, -, -, -, -, he, hres⟩ :=
+  obtain ⟨c, p, -, v, u, hrun, -, -, -, -, -, rfl, -, -, -, -, -, -, -, he, hres⟩ :=
     ThunkForce.ownRunFieldSharedDisjoint (Ψ := []) (A := A) (E := E) (hdr₂ := (dTo (-1)).1) ds ddisc
       dwf.laid.laidOff dtoks (GState.callIdle_nil rfl) (.root ⟨rfl, by decide⟩) dedge tQ rfl (by decide)
       (by decide) dw₁ dz₁ (dapp E) (by rw [dV₃_heap]; rfl) (by decide)

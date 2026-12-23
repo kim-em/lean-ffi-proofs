@@ -507,9 +507,12 @@ theorem ThunkForce.ownRunFieldSharedWith {Q : Nat → Prop} {hf : Nat → Nat} {
       (∀ q, u₀.mine q = σ.mine q + resultRefs r q) → u₀.g.V = V₂ → u₀.g.rd = rd₂ → Pc r u₀ →
         ResultPrivate Q hf r u₀)
     (hsc : IsScalar r → r < addrSpace) :
-    ∃ (c p : Nat → Nat) (u₀ v u : RunState),
-      GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p σ u ∧
+    ∃ (cr pr : Nat → Nat) (u₀ v u : RunState),
+      GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) cr pr σ u ∧
       u₀.g.V = V₂ ∧ u₀.g.rd = rd₂ ∧ ThunkForceShared.MarkPhase A Ψ Q hf r u₀ v ∧
+      (∃ c₁ p₁ c₂ p₂ c₃ p₃ : Nat → Nat, OwnStep A Ψ Q hf c₁ p₁ σ (σ.thunkClaim t hdr size c rd₁) ∧
+        GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c₂ p₂ (σ.thunkClaim t hdr size c rd₁) u₀ ∧
+        OwnStep A Ψ Q hf c₃ p₃ v u) ∧
       v.g.V.heap t = some (hdr₂, .sealed .thunk size [0, 0]) ∧
       u = v.thunkStore t hdr₂ size r (writeBytes v.g.rd (t + 8) (leBytes 8 r)) ∧
       u.mine = σ.mine ∧ u.hfTok = σ.hfTok ∧
@@ -586,7 +589,7 @@ theorem ThunkForce.ownRunFieldSharedWith {Q : Nat → Prop} {hf : Nat → Nat} {
       have hh : (v.g.V.setThunk t hdr₂ size r 0).heap r = some ox := by
         rw [AllocView.setThunk_heap_ne _ _ _ _ _ e]; exact hox
       exact ⟨ox, hh, hsx⟩
-  exact ⟨_, _, u₀, v, _, hR, huV, hurd, hph, htv, rfl, hmu',
+  exact ⟨_, _, u₀, v, _, hR, huV, hurd, hph, ⟨_, _, _, _, _, _, hs1, hrun, hs3⟩, htv, rfl, hmu',
     by simp [RunState.thunkStore, hvhf, huhf, RunState.thunkClaim], hdu, hs3.laid hdv hlv,
     hs3.tokens hlv htkv, hvi, hzu, hezu, hres⟩
 
@@ -605,15 +608,19 @@ at the selected outcome, `ResultPrivate`), the result's `mark_mt`
 (`ThunkForceShared.MarkPhase`, derived,
 `ThunkForceShared.MarkPhase.of_result_keep`, keeping the shared thunk),
 the shared store (`OwnStepM.thunkValueSharedField`), the parent's path
-and edge kept (`GRun.fieldPath`). The run ends with the call holding
+and edge kept (`GRun.fieldPath`). The phases are linked in the
+conclusion: the claim's step from `σ`, the application's run from it to
+`u₀` (where the code returns), the marking from `u₀` to `v`, and the
+store's step from `v` to `u`. The run ends with the call holding
 what it held, the thunk forced to `r` with the header the application
 left, in a laid-out state of the discipline with well-formed tokens,
 idle. Which theorem applies is decided by the selected outcome's
 header, and each lifts its kind of return when that branch's own
 premises hold there (`ThunkForce.ownRunField`'s `ForceDom` and `hu'`;
 here the application's domain with the result's privacy at this
-outcome, which a shared return whose unshared result reaches `Q` does
-not meet): a code whose contract admits both kinds has each lifted by
+outcome, which a shared return does not meet when its result's
+`MarkSet` meets `Q`; an already-shared object of `Q` the result reaches
+is not in it, `MarkReach.child` skipping it): a code whose contract admits both kinds has each lifted by
 its own theorem when they do (`tests/LeanObjectModelTests/OwnForceField.lean`,
 `TwoReturns`). -/
 theorem ThunkForce.ownRunFieldShared {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
@@ -631,9 +638,12 @@ theorem ThunkForce.ownRunFieldShared {Q : Nat → Prop} {hf : Nat → Nat} {S : 
       (fun w u => w = r → u.g.V = V₂ → u.g.rd = rd₂ → ResultPrivate Q hf w u)
       2 (σ.thunkClaim t hdr size c rd₁) c [box 0])
     (hsc : IsScalar r → r < addrSpace) :
-    ∃ (c p : Nat → Nat) (u₀ v u : RunState),
-      GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p σ u ∧
+    ∃ (cr pr : Nat → Nat) (u₀ v u : RunState),
+      GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) cr pr σ u ∧
       u₀.g.V = V₂ ∧ u₀.g.rd = rd₂ ∧ ThunkForceShared.MarkPhase A Ψ Q hf r u₀ v ∧
+      (∃ c₁ p₁ c₂ p₂ c₃ p₃ : Nat → Nat, OwnStep A Ψ Q hf c₁ p₁ σ (σ.thunkClaim t hdr size c rd₁) ∧
+        GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c₂ p₂ (σ.thunkClaim t hdr size c rd₁) u₀ ∧
+        OwnStep A Ψ Q hf c₃ p₃ v u) ∧
       v.g.V.heap t = some (hdr₂, .sealed .thunk size [0, 0]) ∧
       u = v.thunkStore t hdr₂ size r (writeBytes v.g.rd (t + 8) (leBytes 8 r)) ∧
       u.mine = σ.mine ∧ u.hfTok = σ.hfTok ∧
@@ -664,9 +674,12 @@ theorem ThunkForce.ownRunFieldSharedDisjoint {Q : Nat → Prop} {hf : Nat → Na
         ∀ M, MarkSet isUnshared u.g.V.heap w M → ∀ x ∈ M, ¬ Q x)
       2 (σ.thunkClaim t hdr size c rd₁) c [box 0])
     (hsc : IsScalar r → r < addrSpace) :
-    ∃ (c p : Nat → Nat) (u₀ v u : RunState),
-      GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p σ u ∧
+    ∃ (cr pr : Nat → Nat) (u₀ v u : RunState),
+      GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) cr pr σ u ∧
       u₀.g.V = V₂ ∧ u₀.g.rd = rd₂ ∧ ThunkForceShared.MarkPhase A Ψ Q hf r u₀ v ∧
+      (∃ c₁ p₁ c₂ p₂ c₃ p₃ : Nat → Nat, OwnStep A Ψ Q hf c₁ p₁ σ (σ.thunkClaim t hdr size c rd₁) ∧
+        GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c₂ p₂ (σ.thunkClaim t hdr size c rd₁) u₀ ∧
+        OwnStep A Ψ Q hf c₃ p₃ v u) ∧
       v.g.V.heap t = some (hdr₂, .sealed .thunk size [0, 0]) ∧
       u = v.thunkStore t hdr₂ size r (writeBytes v.g.rd (t + 8) (leBytes 8 r)) ∧
       u.mine = σ.mine ∧ u.hfTok = σ.hfTok ∧
@@ -698,9 +711,12 @@ theorem ThunkGetAny.ownRunFieldShared {Q : Nat → Prop} {hf : Nat → Nat} {S :
       (fun w u => w = r → u.g.V = V₂ → u.g.rd = rd₂ → ResultPrivate Q hf w u)
       2 (σ.thunkClaim t hdr size c rd₁) c [box 0])
     (hsc : IsScalar r → r < addrSpace) :
-    ∃ (c p : Nat → Nat) (u₀ v u : RunState),
-      GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p σ u ∧
+    ∃ (cr pr : Nat → Nat) (u₀ v u : RunState),
+      GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) cr pr σ u ∧
       u₀.g.V = V₂ ∧ u₀.g.rd = rd₂ ∧ ThunkForceShared.MarkPhase A Ψ Q hf r u₀ v ∧
+      (∃ c₁ p₁ c₂ p₂ c₃ p₃ : Nat → Nat, OwnStep A Ψ Q hf c₁ p₁ σ (σ.thunkClaim t hdr size c rd₁) ∧
+        GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c₂ p₂ (σ.thunkClaim t hdr size c rd₁) u₀ ∧
+        OwnStep A Ψ Q hf c₃ p₃ v u) ∧
       v.g.V.heap t = some (hdr₂, .sealed .thunk size [0, 0]) ∧
       u = v.thunkStore t hdr₂ size r (writeBytes v.g.rd (t + 8) (leBytes 8 r)) ∧
       u.mine = σ.mine ∧ u.hfTok = σ.hfTok ∧
@@ -732,9 +748,12 @@ theorem ThunkGetOwn.ownRunFieldShared {Q : Nat → Prop} {hf : Nat → Nat} {S :
       (fun w u => w = r → u.g.V = V₂ → u.g.rd = rd₂ → ResultPrivate Q hf w u)
       2 (σ.thunkClaim t hdr size c rd₁) c [box 0])
     (hsc : IsScalar r → r < addrSpace) :
-    ∃ (c p : Nat → Nat) (u₀ v u : RunState),
-      GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p σ u ∧
+    ∃ (cr pr : Nat → Nat) (u₀ v u : RunState),
+      GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) cr pr σ u ∧
       u₀.g.V = V₂ ∧ u₀.g.rd = rd₂ ∧ ThunkForceShared.MarkPhase A Ψ Q hf r u₀ v ∧
+      (∃ c₁ p₁ c₂ p₂ c₃ p₃ : Nat → Nat, OwnStep A Ψ Q hf c₁ p₁ σ (σ.thunkClaim t hdr size c rd₁) ∧
+        GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c₂ p₂ (σ.thunkClaim t hdr size c rd₁) u₀ ∧
+        OwnStep A Ψ Q hf c₃ p₃ v u) ∧
       u = v.thunkStore t hdr₂ size r (writeBytes v.g.rd (t + 8) (leBytes 8 r)) ∧
       (¬ IsScalar r → ∃ o, u.g.V.heap r = some o ∧ isUnshared o.1.rc = false) ∧
       ∀ V' rd', Inc r u.g.V u.g.rd (.ok (V', rd')) →
@@ -744,10 +763,10 @@ theorem ThunkGetOwn.ownRunFieldShared {Q : Nat → Prop} {hf : Nat → Nat} {S :
           w.g.V = V' ∧ w.g.rd = rd' ∧ (∀ q, w.mine q = σ.mine q + resultRefs r q) ∧
           w.hfTok = σ.hfTok ∧ Discipline Q hf w ∧ w.Laid A hf ∧ w.g.TokensOK ∧ w.g.CallIdle ∧
           CallAccessible hf w z ∧ w.g.OwnsEdge z t := by
-  obtain ⟨c₁, p₁, u₀, v, u, hrun, huV, hurd, hph, htv, rfl, hum, huhf, hdu, hlu, htu, hui, hzu, hezu,
+  obtain ⟨c₁, p₁, u₀, v, u, hrun, huV, hurd, hph, hlk, htv, rfl, hum, huhf, hdu, hlu, htu, hui, hzu, hezu,
       hres⟩ :=
     ThunkForce.ownRunFieldShared σ hd hl htk hidle hpath hedge htQ ht hc hpos hw1 hz1 happ ht2 hsh₂ hAD hsc
-  refine ⟨c₁, p₁, u₀, v, _, hrun, huV, hurd, hph, rfl, hres, fun V' rd' hinc => ?_⟩
+  refine ⟨c₁, p₁, u₀, v, _, hrun, huV, hurd, hph, hlk, rfl, hres, fun V' rd' hinc => ?_⟩
   have htu' : CallAccessible hf (v.thunkStore t hdr₂ size r (writeBytes v.g.rd (t + 8) (leBytes 8 r))) t := by
     obtain ⟨oz, hoz, hlt⟩ := hezu
     exact .edge hzu hoz (by omega) trivial
@@ -808,7 +827,7 @@ theorem ThunkGetOwn.ownRunFieldSharedInc {Q : Nat → Prop} {hf : Nat → Nat} {
       (∀ q, w.mine q = σ.mine q + resultRefs r q) ∧
       w.hfTok = σ.hfTok ∧ Discipline Q hf w ∧ w.Laid A hf ∧ w.g.TokensOK ∧ w.g.CallIdle ∧
       CallAccessible hf w z ∧ w.g.OwnsEdge z t := by
-  obtain ⟨c₀, p₀, -, v, u, hrun, -, -, -, hu, hres, hinc⟩ :=
+  obtain ⟨c₀, p₀, -, v, u, hrun, -, -, -, -, hu, hres, hinc⟩ :=
     ThunkGetOwn.ownRunFieldShared σ hd hl htk hidle hpath hedge htQ ht hc hpos hw1 hz1 happ ht2 hsh₂ hAD hsc
   have hI : ∃ V' rd', Inc r u.g.V u.g.rd (.ok (V', rd')) := by
     by_cases hs : IsScalar r
