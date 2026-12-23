@@ -89,9 +89,12 @@ hf) (OtherStep A Ψ Q hf)`):
   `ILiftTraceP.grun`, `MarkSegmentP.ret`, `MarkFailSegmentP.permitted`;
   the names at `⊥` their instances); the sequential case stays at
   `P = ⊥`. `IRun.runMutP` composes the lift with the run frame
-  (`GRun.callMutP`): along the other threads' steps a run takes, it lifts
-  to a run on which each object of `Q ∩ P` the call borrows is related
-  by a `SharedRun`, the other threads' writes of it admitted.
+  (`GRun.callMutP_lent`): along the other threads' steps a run takes, it
+  lifts to a run on which each object of `Q \ Q₀` the call borrows is
+  related by a `LentRun`, in `P` or not (the other threads write a lent
+  object only as the call could, `SharedRun.lentRun`), and each object
+  of `Q₀ ∩ P` by a `SharedRun`, the other threads' writes of it admitted;
+  `ILiftTraceP.frameMut` frames a selected lifted run alike.
 -/
 
 @[expose] public section
@@ -1987,11 +1990,13 @@ exchanges): a run among other threads' changes, under `IRun.iLiftsP`'s
 premises at `P` and along the other threads' steps it takes
 (`IEnvStepsP`), lifts to a run of the call's own steps and the other
 threads' at `P` (`ILiftsP.run`), ending at a state at the run's last call
-state where `Fin` holds; on it (`GRun.callMutP`) the objects of `Q₀`
-outside `P` are related by a `Rely` step, each object of `Q \ Q₀`
-outside `P` by a `LentRun`, and each object of `Q ∩ P` by a `SharedRun`,
-a lent one's (`Q \ Q₀`) admitting the other threads' writes of it once
-shared (`SharedWrite`), a ref the code exchanges included. -/
+state where `Fin` holds; on it (`GRun.callMutP_lent`) the objects of `Q₀`
+outside `P` are related by a `Rely` step, each object of `Q \ Q₀` by a
+`LentRun`, in `P` or not (the other threads' writes of a lent object,
+once shared, `SharedWrite`, are steps the call could take,
+`SharedRun.lentRun`; a ref the code exchanges included), and each
+object of `Q₀ ∩ P` by a `SharedRun`, admitting the other threads'
+writes of it. -/
 theorem IRun.runMutP {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
     {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u) {σ : RunState} (ha : σ.At s)
     (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK)
@@ -2002,16 +2007,14 @@ theorem IRun.runMutP {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → Q a) (hM : �
     ∃ c p τ, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) c p σ τ ∧ τ.At u ∧ Fin τ u ∧
       DisciplineP Q Pw hf τ ∧
       Rely (fun a => Q₀ a ∧ ¬ Pw a) hf σ.g.V.heap τ.g.V.heap ∧
-      (∀ a, Q a → ¬ Q₀ a → ¬ Pw a → ∃ o o', σ.g.V.heap a = some o ∧ τ.g.V.heap a = some o' ∧
+      (∀ a, Q a → ¬ Q₀ a → ∃ o o', σ.g.V.heap a = some o ∧ τ.g.V.heap a = some o' ∧
         LentRun (hf a) o o') ∧
-      (∀ a, Q a → ¬ Q₀ a → Pw a → ∃ o o', σ.g.V.heap a = some o ∧ τ.g.V.heap a = some o' ∧
-        SharedRun true (hf a) o o') ∧
       (∀ a, Q₀ a → Pw a → ∃ o o', σ.g.V.heap a = some o ∧ τ.g.V.heap a = some o' ∧
         SharedRun false (hf a) o o') := by
   obtain ⟨c, p, τ, hr, hτ, hF⟩ :=
     ILiftsP.run hQ₀ hM h (h.iLiftsP hQ₀ ha hd hl ht hidle hL hpk hI) hE ha hd hl ht
-  obtain ⟨h1, -, -, -, h5, h6, h7, h8⟩ := hr.callMutP hd hQ₀ hM
-  exact ⟨c, p, τ, hr, hτ, hF, h1, h5, h6, h7, h8⟩
+  obtain ⟨h1, -, -, -, h5, h6, h8⟩ := hr.callMutP_lent hd hQ₀ hM
+  exact ⟨c, p, τ, hr, hτ, hF, h1, h5, h6, h8⟩
 
 /-- **The lifted run an application took, framed at a run index `P`**
 (SC-2P): for a lifted run of the observation (`ILiftTraceP`) from a
@@ -2019,10 +2022,10 @@ state of the discipline at `P`, laid out, with well-formed tokens, at
 the run's first call state, under what the lift asks (`ILiftsP`), the
 run's end is at the run's last call state where `Fin` holds
 (`ILiftsP.fin`), the lifted run is a run of the call's own steps and the
-other threads' at `P` (`ILiftTraceP.grun`), and on it (`GRun.callMutP`)
+other threads' at `P` (`ILiftTraceP.grun`), and on it (`GRun.callMutP_lent`)
 the objects of `Q₀` outside `P` are related by a `Rely` step, each
-object of `Q \ Q₀` outside `P` by a `LentRun`, and each object of
-`Q ∩ P` by a `SharedRun`, at that same end: the frame of the
+object of `Q \ Q₀` by a `LentRun`, and each object of `Q₀ ∩ P` by a
+`SharedRun`, at that same end: the frame of the
 interleaving the client selected, not of some lifted run
 (`IRun.runMutP`). -/
 theorem ILiftTraceP.frameMut {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → Q a)
@@ -2033,16 +2036,14 @@ theorem ILiftTraceP.frameMut {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → Q a)
     τ.At u ∧ Fin τ u ∧ (∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) c p σ τ) ∧
       DisciplineP Q Pw hf τ ∧
       Rely (fun a => Q₀ a ∧ ¬ Pw a) hf σ.g.V.heap τ.g.V.heap ∧
-      (∀ a, Q a → ¬ Q₀ a → ¬ Pw a → ∃ o o', σ.g.V.heap a = some o ∧ τ.g.V.heap a = some o' ∧
+      (∀ a, Q a → ¬ Q₀ a → ∃ o o', σ.g.V.heap a = some o ∧ τ.g.V.heap a = some o' ∧
         LentRun (hf a) o o') ∧
-      (∀ a, Q a → ¬ Q₀ a → Pw a → ∃ o o', σ.g.V.heap a = some o ∧ τ.g.V.heap a = some o' ∧
-        SharedRun true (hf a) o o') ∧
       (∀ a, Q₀ a → Pw a → ∃ o o', σ.g.V.heap a = some o ∧ τ.g.V.heap a = some o' ∧
         SharedRun false (hf a) o o') := by
   obtain ⟨hτ, hF⟩ := ILiftsP.fin hQ₀ hM h hI htr ha hd hl ht
   obtain ⟨c, p, hr⟩ := htr.grun
-  obtain ⟨h1, -, -, -, h5, h6, h7, h8⟩ := hr.callMutP hd hQ₀ hM
-  exact ⟨hτ, hF, ⟨c, p, hr⟩, h1, h5, h6, h7, h8⟩
+  obtain ⟨h1, -, -, -, h5, h6, h8⟩ := hr.callMutP_lent hd hQ₀ hM
+  exact ⟨hτ, hF, ⟨c, p, hr⟩, h1, h5, h6, h8⟩
 
 end Restart
 

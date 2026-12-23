@@ -16,14 +16,18 @@ Non-vacuity of `IRun.iLiftsP` and `IRun.runMutP` at `P ≠ ⊥`, on
 index `P`, which another thread exchanges during the call
 (`EnvStepP.NonVacuousRef`'s `Ref.set` of `g`, a `SharedWrite`). The run
 `[env]` of that change lifts through the generic lift at `P`, and its
-lifted run relates `g` by a `SharedRun` of a lent object to its changed
-slot; at `P = ⊥` the change is no other threads' step, so no lifted run
-takes it (`IEnvSteps` fails).
+lifted run relates `g` by a `LentRun` to its changed slot: the other
+thread's write of the shared ref is a step the call could take
+(`SharedRun.lentRun`). With `g` instead among the objects the call's own
+steps protect (`Q₀g`, `Q₀ ∩ P`), the lifted run relates it by a
+`SharedRun` to a body no `Rely` step reaches, the other threads' write
+admitted. At `P = ⊥` the change is no other threads' step, so no lifted
+run takes it (`IEnvSteps` fails).
 
 `SwapThenWrite` is the row-48 case itself, the run `[refSwap g, env]`:
 the code exchanges the lent `g` (`RefSwapOK` at the full `Q`), then
 another thread writes it from the lifted state; `IRun.runMutP` relates
-`g` by a `SharedRun` to a word neither the entry's nor the code's, and at
+`g` by a `LentRun` to a word neither the entry's nor the code's, and at
 `P = ⊥` no lifted run takes the other thread's change.
 -/
 
@@ -181,37 +185,74 @@ example {E : RuntimeEnv A} {G : Nat → Prop} :
     (fun _ _ h => nomatch h) (fun ⟨_, h⟩ => nomatch h)
     (fun _ _ _ _ _ _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), trivial⟩)
 
-/-- **The lifted run relates the lent ref by a `SharedRun` to its changed
+/-- **The other thread's write of the lent ref is a step the call could
+take** (`SharedRun.lentRun`): `g`'s `SharedWrite` from `g₀` to the ref
+holding `v`, a `SharedRun` of a lent object, is a `LentRun`. -/
+example : LentRun (hf 0x100) g₀ (g₀.1, g₁.2) :=
+  SharedRun.lentRun (.step (o₁ := (g₀.1, g₁.2)) (.inr ⟨rfl, .ref, by decide⟩) (.refl _))
+
+/-- **The lifted run relates the lent ref by a `LentRun` to its changed
 slot** (`IRun.runMutP`): along the other thread's exchange
 (`IEnvStepsP`), the run lifts at `P`, and `g`, lent (`Q \ Q₀`) and in
-`P`, is related by a `SharedRun` of a lent object from `g₀` to the ref
-holding `v`, whose body differs. -/
+`P`, is related by a `LentRun` from `g₀` to the ref holding `v`, whose
+body differs. -/
 example {E : RuntimeEnv A} {G : Nat → Prop} : ∃ o o', σ.g.V.heap 0x100 = some o ∧
-    o' = (g₀.1, g₁.2) ∧ o'.2 ≠ o.2 ∧ SharedRun true (hf 0x100) o o' := by
-  obtain ⟨c', p', τ, -, hτ, -, -, -, -, h7, -⟩ := irun.runMutP (E := E) (G := G) (Fin := fun _ _ => True)
+    o' = (g₀.1, g₁.2) ∧ o'.2 ≠ o.2 ∧ LentRun (hf 0x100) o o' := by
+  obtain ⟨c', p', τ, -, hτ, -, -, -, h6, -⟩ := irun.runMutP (E := E) (G := G) (Fin := fun _ _ => True)
     hQ₀ hM hA disc laid ht (fun _ => GState.callIdle_nil rfl)
     (fun _ _ h => nomatch h) (fun ⟨_, h⟩ => nomatch h)
     (fun _ _ _ _ _ _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), trivial⟩)
     ⟨c, p, σ', step, rfl, rfl, fun _ _ _ => trivial⟩
-  obtain ⟨o, o', ho, ho', hr⟩ := h7 0x100 (.inr rfl) (by decide) rfl
+  obtain ⟨o, o', ho, ho', hr⟩ := h6 0x100 (.inr rfl) (by decide)
+  have e : τ.g.V.heap 0x100 = some (g₀.1, g₁.2) := by rw [hτ.view]; rfl
+  rw [e] at ho'; cases ho'
+  rw [show σ.g.V.heap 0x100 = some g₀ from rfl] at ho; cases ho
+  exact ⟨g₀, _, rfl, rfl, by decide, hr⟩
+
+/-! ### `g` among the objects the call's own steps protect
+
+With `g` in `Q₀g` as well as in `P₃` (`Q₀ ∩ P`), the other thread's
+write of it is no `Rely` step (a `Rely` step keeps the body), and the
+lifted run relates it by a `SharedRun` of a protected object
+(`SharedRun false`), which admits the write. -/
+
+/-- The call's own steps protect the box and `g`. -/
+abbrev Q₀g : Nat → Prop := fun a => a = 0x40 ∨ a = 0x100
+
+theorem hQ₀g : ∀ a, Q₀g a → Q₃ a := fun _ h => h
+
+theorem hMg : ∀ a, Q₃ a → ¬ Q₀g a → 0 < hf a := fun _ ha h0 => absurd ha h0
+
+/-- **The lifted run relates a protected ref of `P` by a `SharedRun` to a
+body no `Rely` step reaches** (`IRun.runMutP`): along the other thread's
+exchange, the run lifts at `P`, and `g`, of `Q₀ ∩ P`, is related by a
+`SharedRun false` from `g₀` to the ref holding `v`, whose body differs. -/
+example {E : RuntimeEnv A} {G : Nat → Prop} : ∃ o o', σ.g.V.heap 0x100 = some o ∧
+    o' = (g₀.1, g₁.2) ∧ o'.2 ≠ o.2 ∧ SharedRun false (hf 0x100) o o' := by
+  obtain ⟨c', p', τ, -, hτ, -, -, -, -, h8⟩ := irun.runMutP (E := E) (G := G) (Fin := fun _ _ => True)
+    hQ₀g hMg hA disc laid ht (fun _ => GState.callIdle_nil rfl)
+    (fun _ _ h => nomatch h) (fun ⟨_, h⟩ => nomatch h)
+    (fun _ _ _ _ _ _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), trivial⟩)
+    ⟨c, p, σ', step, rfl, rfl, fun _ _ _ => trivial⟩
+  obtain ⟨o, o', ho, ho', hr⟩ := h8 0x100 (.inr rfl) rfl
   have e : τ.g.V.heap 0x100 = some (g₀.1, g₁.2) := by rw [hτ.view]; rfl
   rw [e] at ho'; cases ho'
   rw [show σ.g.V.heap 0x100 = some g₀ from rfl] at ho; cases ho
   exact ⟨g₀, _, rfl, rfl, by decide, hr⟩
 
 /-- **The frame at the lifted run taken** (`ILiftTraceP.frameMut`): the
-lifted run of the change through `step` ends at `σ'`, where `g` is
-related by a `SharedRun` of a lent object from `g₀`. -/
+lifted run of the change through `step` ends at `σ'`, where `g`, of
+`Q₀ ∩ P`, is related by a `SharedRun false` from `g₀` to a changed body. -/
 example {E : RuntimeEnv A} {G : Nat → Prop} : ∃ o, σ'.g.V.heap 0x100 = some o ∧
-    o.2 ≠ g₀.2 ∧ SharedRun true (hf 0x100) g₀ o := by
-  have hI : ILiftsP A [] Q₀ Q₃ P₃ hf G (fun _ _ => True) σ cs [.env σ'.g.V σ'.g.rd] :=
-    irun.iLiftsP (E := E) hQ₀ hA disc laid ht (fun _ => GState.callIdle_nil rfl)
+    o.2 ≠ g₀.2 ∧ SharedRun false (hf 0x100) g₀ o := by
+  have hI : ILiftsP A [] Q₀g Q₃ P₃ hf G (fun _ _ => True) σ cs [.env σ'.g.V σ'.g.rd] :=
+    irun.iLiftsP (E := E) hQ₀g hA disc laid ht (fun _ => GState.callIdle_nil rfl)
       (fun _ _ h => nomatch h) (fun ⟨_, h⟩ => nomatch h)
       (fun _ _ _ _ _ _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), trivial⟩)
-  have htr : ILiftTraceP A [] Q₀ Q₃ P₃ hf σ cs [.env σ'.g.V σ'.g.rd] σ' :=
+  have htr : ILiftTraceP A [] Q₀g Q₃ P₃ hf σ cs [.env σ'.g.V σ'.g.rd] σ' :=
     .env step rfl rfl (.nil _ _)
-  obtain ⟨-, -, -, -, -, -, h7, -⟩ := ILiftTraceP.frameMut (E := E) hQ₀ hM irun hI htr hA disc laid ht
-  obtain ⟨o, o', ho, ho', hr⟩ := h7 0x100 (.inr rfl) (by decide) rfl
+  obtain ⟨-, -, -, -, -, -, h8⟩ := ILiftTraceP.frameMut (E := E) hQ₀g hMg irun hI htr hA disc laid ht
+  obtain ⟨o, o', ho, ho', hr⟩ := h8 0x100 (.inr rfl) rfl
   rw [show σ.g.V.heap 0x100 = some g₀ from rfl] at ho; cases ho
   exact ⟨o', ho', by rw [show σ'.g.V.heap 0x100 = some (g₀.1, g₁.2) from rfl] at ho'; cases ho'; decide, hr⟩
 
@@ -227,7 +268,7 @@ TRUST.md's row-48 case itself: the run `[refSwap g, env]` from
 own `Ref.set g v` (its contract's exchange, `RefSwapOK` at the full `Q₃`)
 is lifted to the call's own exchange; then another thread's `Ref.set g 3`
 (a `SharedWrite` of `g`, at the full `Q₃` too) is an `OtherStepP` from the
-lifted state. `IRun.runMutP` relates `g` by a `SharedRun` of a lent object
+lifted state. `IRun.runMutP` relates `g` by a `LentRun`
 to the other thread's ref, holding neither the entry's word nor the
 code's; at `P = ⊥` no lifted run takes the other thread's change. -/
 
@@ -452,14 +493,14 @@ theorem step₂ : OtherStepP A [] Q₃ P₃ hf (fun _ => 0) p₂ σ₁ σ₂ := 
 
 /-- The run: the code's exchange, then the other thread's. -/
 theorem irun {E : RuntimeEnv A} :
-    IRun E (· = 0x100) cs [.refSwap 0x100 t, .env σ₂.g.V σ₂.g.rd] (t.withView σ₂.g.V σ₂.g.rd) :=
+    IRun E (· = 0x100) cs [.refSwap .swap 0x100 t, .env σ₂.g.V σ₂.g.rd] (t.withView σ₂.g.V σ₂.g.rd) :=
   .refSwap effect (.env (.nil _))
 
 /-- What the generic lift asks at the exchange and after it: `g` outside
 `Q₀`, the global `g` held by the caller's frame, `RefSwapOK` at `Q₃`; then
 nothing past the other thread's change. -/
 theorem restarts : IRestartsP A [] Q₀ Q₃ P₃ hf (· = 0x100) (fun _ _ => True) σ cs
-    [.refSwap 0x100 t, .env σ₂.g.V σ₂.g.rd] :=
+    [.refSwap .swap 0x100 t, .env σ₂.g.V σ₂.g.rd] :=
   ⟨by decide, fun g hg => .inl (by subst hg; decide), fun o b ho hb => by
       have : o = g₀ := by
         have : σ.g.V.heap 0x100 = some g₀ := rfl
@@ -467,20 +508,21 @@ theorem restarts : IRestartsP A [] Q₀ Q₃ P₃ hf (· = 0x100) (fun _ _ => Tr
       subst this
       have : b = g₁.2 := by simp [t, LeanObjectModelTests.MarkEvent.SwapLift.t, LeanHeap.set] at hb; exact hb.symm
       subst this
-      exact swapOK₁,
+      exact ⟨fun _ => ⟨swapOK₁, fun e => nomatch e⟩, fun h => absurd h (by decide)⟩,
     fun _ _ _ _ => ⟨(fun _ _ h => nomatch h),
       fun _ _ _ _ _ _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), trivial⟩⟩⟩
 
 /-- **The row-48 case lifted** (`IRun.runMutP`): the code exchanges the lent
 `g` and another thread then writes it; the run lifts at `P₃`, and `g` is
-related by a `SharedRun` of a lent object from the entry's `g₀` to the
-other thread's ref, whose word is neither the entry's nor the code's. -/
+related by a `LentRun` from the entry's `g₀` to the other thread's ref,
+whose word is neither the entry's nor the code's: the call's own
+exchange and the other thread's write, each a step the call could take. -/
 example {E : RuntimeEnv A} : ∃ o o', σ.g.V.heap 0x100 = some o ∧ o' = (g₀.1, b₃) ∧
-    o'.2 ≠ o.2 ∧ o'.2 ≠ g₁.2 ∧ SharedRun true (hf 0x100) o o' := by
-  obtain ⟨-, -, τ, -, hτ, -, -, -, -, h7, -⟩ := irun.runMutP (E := E) (Ψ := []) hQ₀ hM hA disc laid ht
+    o'.2 ≠ o.2 ∧ o'.2 ≠ g₁.2 ∧ LentRun (hf 0x100) o o' := by
+  obtain ⟨-, -, τ, -, hτ, -, -, -, h6, -⟩ := irun.runMutP (E := E) (Ψ := []) hQ₀ hM hA disc laid ht
     (fun _ => GState.callIdle_nil rfl) (fun _ _ h => nomatch h) (fun ⟨_, h⟩ => by simp at h)
     restarts (fun _ _ _ => ⟨fun _ => 0, p₂, σ₂, step₂, rfl, rfl, fun _ _ _ => trivial⟩)
-  obtain ⟨o, o', ho, ho', hr⟩ := h7 0x100 (.inr rfl) (by decide) rfl
+  obtain ⟨o, o', ho, ho', hr⟩ := h6 0x100 (.inr rfl) (by decide)
   have e : τ.g.V.heap 0x100 = some (g₀.1, b₃) := by rw [hτ.view]; rfl
   rw [e] at ho'; cases ho'
   rw [show σ.g.V.heap 0x100 = some g₀ from rfl] at ho; cases ho
@@ -505,7 +547,7 @@ theorem disc₁ : Discipline Q₃ hf σ₁ := by
 lifted exchange's state is of the discipline at `⊥`, laid out, with
 well-formed tokens, and any `OtherStep` at `⊥` from it would keep `g`'s
 body, which the change replaces. -/
-example : ¬ IEnvSteps A [] Q₀ Q₃ hf σ cs [.refSwap 0x100 t, .env σ₂.g.V σ₂.g.rd] := fun h => by
+example : ¬ IEnvSteps A [] Q₀ Q₃ hf σ cs [.refSwap .swap 0x100 t, .env σ₂.g.V σ₂.g.rd] := fun h => by
   have ht₁ : σ₁.g.TokensOK := by
     refine ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ?_⟩
     simp [σ₁, RunState.liftIn, t, LeanObjectModelTests.MarkEvent.SwapLift.t, V₀] at hb
