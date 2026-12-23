@@ -394,7 +394,10 @@ step adopting `x` with its size word at `n` (`GState.AdoptsAhead`), the
 call's next own step (`RunStep.NextOwn`) starts a writer at `x` (none in
 flight there before it) at cursor 0 of size `n`; and each own step
 starting a writer of a size above 0 finds its size word already written
-(`GState.StartsSized`), so it follows such an adoption. -/
+(`GState.StartsSized`). It does not show that the destination was adopted
+inside the trace: a trace beginning after the adoption has only the
+size word already written (a run cut between the adoption and the start
+carries the adoption across the cut itself). -/
 def GRunS.AdoptTie : RunState → List RunStep → Prop
   | _, [] => True
   | s, st :: tr =>
@@ -405,9 +408,11 @@ def GRunS.AdoptTie : RunState → List RunStep → Prop
       GRunS.AdoptTie st.post tr
 
 /-- **The run's faithful sequencing witness** (trusted, docs/TRUST.md;
-OPSPLIT 3): `GRunS.Seq` with each sized adoption of the call's tied to
-the writer its next own step starts, and each writer of the call's of a
-size above 0 started on such an adoption (`GRunS.AdoptTie`). -/
+OPSPLIT 3): `GRunS.Seq` with each sized adoption of the call's in the
+trace tied to the writer its next own step starts, and each writer of the
+call's of a size above 0 started on a destination whose size word is
+already that size (`GRunS.AdoptTie`); it does not show that the adoption
+happened inside the trace. -/
 def GRunS.SeqT (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (tid : Nat) (hf : Nat → Nat)
     (W : List Nat) (s : RunState) (tr : List RunStep) : Prop :=
   GRunS.Seq A Ψ Q₀ Q P tid hf W s tr ∧ GRunS.AdoptTie s tr

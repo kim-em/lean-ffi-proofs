@@ -3278,8 +3278,11 @@ and its exit are on main.
     (`lean_alloc_array` writes `m_size` as it allocates, lean.h:1050;
     `lean_mk_array` allocates at object.cpp:2410, `lean_copy_expand_array`
     at 2430, reached from `lean_array_push` and
-    `lean_ensure_exclusive_array`; no path adopts at size 0 and writes a
-    nonzero size later). `GRunS.Seq` is the documented
+    `lean_ensure_exclusive_array`; no copy or fill writer of a size above
+    0 starts on an array allocated at another size: `lean_array_push` of
+    an empty source copies it at size 0, object.cpp:2425-2430, and then
+    stores the element and raises `m_size` to 1, object.cpp:2466-2472, an
+    update, not a writer's start). `GRunS.Seq` is the documented
     over-approximation, admitting an adoption at capacity 1 with its word
     at 1 and then a copy of an empty array, of size 0, into it
     (`OP3Writers.seqT_wrong_size`), and an encoded adoption, its word 0,
@@ -4445,8 +4448,11 @@ and its exit are on main.
   start, `PendStepX.start`, or its adoption, `OwnStepS.alloc`'s widened
   `reads`), so OP3-LIFT needs a `Laid` form that exempts them.
   OP3-LIFT consumes the faithful sequencing `GRunS.SeqT` (its
-  `GRunS.AdoptTie`: a sized adoption's next own step starts its writer,
-  and a writer of a size above 0 starts on a sized adoption), discharges
+  `GRunS.AdoptTie`: each sized adoption in the trace has its next own step
+  start its writer, and a writer of a size above 0 starts on a
+  destination whose size word is already that size; `SeqT` does not show
+  that the adoption happened inside the trace, so across a cut OP3-LIFT
+  carries the adoption itself), discharges
   that tie at a completed call's boundary (a run's prefix may end between
   the adoption and the start; a completed call's may not), and carries it
   across any cut between the adoption and the start. The adoption shape it
@@ -4456,9 +4462,8 @@ and its exit are on main.
   adopted by `OwnStepS.alloc`'s widened `reads` as an empty array with its
   size word at `n` (`GState.AdoptsAhead`), the writer's start its next own
   step; at size 0, an encoded empty array (`ObjAt`, its word 0).
-  OP3-LIFT's use of IRUN-BUILD's planned derived lift (SC) waits on
-  IRUN-MT-WINDOW (SC) whenever its `Q₀` may hold a shared object another
-  thread reaches, so OP3-LIFT's design must state its `Q₀` scope.
+  OP3-LIFT will use IRUN-BUILD's planned lift `IRun.iLiftsLe` (SC), which
+  covers a `Q₀` that holds a shared object another thread reaches.
 - OP3-OWN-CHECK-TIE is closed by `GRunS.SeqT` (`GRunS.lean`): the tie
   spans two own steps, so it is the run's, stated as a new trusted
   witness beside `GRunS.Seq`, which stays as merged, so no merged
