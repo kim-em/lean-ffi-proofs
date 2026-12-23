@@ -2563,7 +2563,10 @@ and its exit are on main.
     allocates inside the application, or whose return depends on what
     the walk shares (FORCE-ORDER's assessment). They are lifted in the
     runtime's order from the closure's contract applied at the claim,
-    the frame-lent thunk unprotected (FORCE-ORDER,
+    its selected outcome a sequential execution of the contract
+    (`Apply1`, `CodeSpec.Exec`; an outcome only among other threads,
+    `CodeSpec.ExecI`, is not lifted by it), its run lifted among other
+    threads' steps, the frame-lent thunk unprotected (FORCE-ORDER,
     `OwnForceLent.lean`: `ThunkForce.ownRunLentShared`, the code's
     marking a marking segment of its lifted run, at an outcome whose
     result's marking reserves nothing protected, `ResultPrivate`, as
@@ -2575,7 +2578,8 @@ and its exit are on main.
     claim and store `OwnStepM.thunkClaimLent`,
     `OwnStepM.thunkValueLent`; tests
     `tests/LeanObjectModelTests/OwnForceLent.lean`: the walk's root
-    allocated and returned, the ref escape itself, `p := ctor [t]`
+    allocated and returned, a distinct unshared result the forcing
+    marks, the ref escape itself, `p := ctor [t]`
     marked and stored into a captured multi-threaded ref, `t` returned,
     and an exclusive capture updated in place before the walk that
     shares it, the ref exchange's obligations from

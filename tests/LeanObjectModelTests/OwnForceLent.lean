@@ -46,6 +46,12 @@ capture), its closure `mF` (`OwnForceField.lean`'s) capturing `T`.
   segment from `RefSwapSupport.lean` (what `p` reaches shared and
   unmarked, the lender-slot clause from the discipline,
   `Discipline.refSwap_notLender`, whoever holds `g`). The run ends with `T` forced to itself.
+- **A distinct unshared result** (`Distinct`,
+  `ThunkForce.ownRunLentSharedDisjoint`): `T` at count 2, its closure
+  `dF` (`OwnForceField.lean`'s) capturing `T` and `K`; the code marks
+  `T`, drops it and returns `K`, unshared, so the forcing's re-read
+  finds `T` shared and its `lean_mark_mt(K)` marks `K` before the store
+  (the other fixtures' results are already shared there).
 - **An exclusive capture updated in place before the walk** (`Excl`):
   `T` at count 2 (the frame's reference and `X`'s field), its closure
   capturing `X := ctor [T, lean_box(0)]` (`0x200`, exclusive). The code
@@ -1531,5 +1537,310 @@ example : ∃ (c p : Nat → Nat) (u₀ v u : RunState),
   rw [hu]; exact AllocView.setThunk_heap_self _ _ _ _ _ _
 
 end Excl
+
+/-! ## `Distinct`: made shared by its closure, a distinct unshared result marked by the forcing -/
+
+section Distinct
+
+def kl : List (Nat × Obj) := [(0x40, mT), (0x80, dF), (0x100, OwnForce.hK)]
+
+def kV : AllocView := ⟨.ofList kl, [], [(0x40, 24), (0x80, 40), (0x100, 8)]⟩
+
+def krd : ByteReader := readerOf kl
+
+def ks : RunState := ⟨⟨kV, krd, lheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem kwf : kV.WF A krd := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  have key : ∀ b ∈ kV.blocks, ((LeanHeap.ofList kl b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ kl, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList kl b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [kV] at hq
+
+theorem kdisc : Discipline lQ lheld ks where
+  inv := show GlobalInv kV lheld [] [] from
+    ⟨globalCount_of_check (l := kl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show 0 + lheld q ≤ lheld q; omega
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + lheld q ≤ lheld q; omega
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList kl
+  present _ h := h.elim
+  notDeleting _ _ h := by cases h
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [ks])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil (by simp [ks]) fun _ _ => by simp [ks]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem ktoks : ks.g.TokensOK := by
+  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [ks, kV] at hb
+
+/-! ### The heaps of the code's run -/
+
+def kHl (rc : Int) : List (Nat × Obj) := [(0x40, dTo rc), (0x100, OwnForce.hK)]
+
+def kH (rc : Int) : LeanHeap := .ofList (kHl rc)
+
+theorem kH_some {rc : Int} {c : Nat} {o : Obj} (h : kH rc c = some o) :
+    (c = 0x40 ∧ o = dTo rc) ∨ (c = 0x100 ∧ o = OwnForce.hK) := by
+  have := mem_of_lookup h
+  simp only [kHl, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at this
+  exact this
+
+theorem kH_setRc40 (a b : Int) : (kH a).setRc 0x40 b = kH b := by
+  funext y
+  unfold LeanHeap.setRc
+  split
+  · next h => subst h; rfl
+  · next h =>
+    have b2 : (y == 0x40) = false := beq_false_of_ne h
+    simp [kH, kHl, LeanHeap.ofList, List.lookup, b2]
+
+def krd₁ : ByteReader := writeBytes krd 0x50 (leBytes 8 0)
+
+def kV₁ : AllocView := kV.setThunk 0x40 mHdr 24 0 0
+
+/-- After the release: `dF` freed, its captures' references the callee's. -/
+def kVr : AllocView := kV₁.freeObj 0x80
+
+theorem kVr_heap : kVr.heap = kH 2 := by
+  funext c
+  by_cases h1 : c = 0x80
+  · subst h1; decide
+  by_cases h2 : c = 0x40
+  · subst h2; decide
+  have b1 : (c == 0x80) = false := beq_false_of_ne h1
+  have b2 : (c == 0x40) = false := beq_false_of_ne h2
+  simp [kVr, kV₁, kV, kl, kH, kHl, AllocView.freeObj, AllocView.setThunk, LeanHeap.erase, LeanHeap.set,
+    LeanHeap.ofList, List.lookup, b1, b2, h1, h2]
+
+theorem kVr_T : kVr.heap 0x40 = some mT₁ := by rw [kVr_heap]; rfl
+
+/-- After the code's `lean_mark_mt(T)`: `T` at `-2`. -/
+def kV₂ : AllocView := { kVr with heap := kVr.heap.markRc [0x40] markMtRc }
+
+def krd₂ : ByteReader := writeBytes krd₁ 0x40 (rcBytes (markMtRc mT₁.1.rc))
+
+theorem kV₂_heap : kV₂.heap = kH (-2) := by
+  show kVr.heap.markRc [0x40] markMtRc = _
+  rw [markRc_single kVr_T, kVr_heap, kH_setRc40, show markMtRc mT₁.1.rc = -2 by decide]
+
+/-- After the code's drop of `T`: `T` at `-1`, the frame's reference left. -/
+def kV₃ : AllocView := { kV₂ with heap := kV₂.heap.setRc 0x40 (-1) }
+
+def krd₃ : ByteReader := writeBytes krd₂ 0x40 (rcBytes (-1))
+
+theorem kV₃_heap : kV₃.heap = kH (-1) := by
+  show kV₂.heap.setRc 0x40 (-1) = _
+  rw [kV₂_heap, kH_setRc40]
+
+/-! ### The code -/
+
+/-- After the drop: the call holds `K` alone. -/
+def kt : CallState := ⟨kV₃, krd₃, fun q => argRefs dxs q - if q = 0x40 then 1 else 0, [], []⟩
+
+def kEvents : List CallEvent := [.mark 0x40 [] kV₂ krd₂, .own kt]
+
+def kObs : ICallObs := ⟨kEvents, none⟩
+
+/-- A code of three arguments: `lean_mark_mt` of its first, `T`, the drop
+of it, and `K`, its second, returned. -/
+def kSpec : CodeSpec where
+  Pre xs V rd := xs = dxs ∧ V = kVr ∧ rd = krd₁
+  Exec _ _ _ io out := io = kObs ∧ out = .ok (0x100, kV₃, krd₃)
+  bound _ _ := 0
+
+def kSpecs : CodeSpecs := fun fn => if fn = 0x1000 then some kSpec else none
+
+theorem kMarkSet : MarkSet isUnshared kVr.heap 0x40 [0x40] := markSet_leaf kVr_T (by decide) rfl
+
+theorem kWrites : MarkWrites [0x40] markMtRc kVr krd₁ kV₂ krd₂ := markWrites_leaf (rd := krd₁) kVr_T
+
+theorem kPre : MarkMtPre 0x40 kVr := by
+  refine ⟨.inr (by unfold LeanHeap.Live; rw [kVr_T]; rfl), fun M hM c hc o ho sz fs => ?_⟩
+  have hc' := (hM.mem_iff kMarkSet c).mp hc
+  rw [List.mem_singleton] at hc'; subst hc'
+  rw [kVr_T] at ho; cases ho; simp [mT₁]
+
+theorem kRet : MarkRet kVr.heap krd₁ 0x40 [] kV₂.heap krd₂ := by
+  refine ⟨_, .step (.mark (x := 0x40) (rest := []) (o := mT₁) rfl (by decide) kVr_T (by decide)) (.refl _),
+    rfl, rfl, fun c hc => ?_, fun c hc o ho => ?_, fun c hc o ho y h1 h2 => ?_⟩
+  · change c ∈ [0x40] at hc
+    rw [List.mem_singleton] at hc; subst hc; rfl
+  · change c ∈ [0x40] at hc
+    rw [List.mem_singleton] at hc; subst hc
+    rw [kVr_T] at ho; cases ho
+    exact writeBytes_bytesAt _ _ _
+  · change c ∈ [0x40] at hc
+    rw [List.mem_singleton] at hc; subst hc
+    exact writeBytes_writesOnly _ 0x40 _ y (.inr (by simpa [rcBytes] using h1))
+
+theorem kTaskFree : TaskFree kV₂.heap 0x40 := fun _ _ o ho _ => by
+  rw [kV₂_heap] at ho
+  rcases kH_some ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> intro _ _ e <;> cases e
+
+theorem kdec : DecRef 0x40 kV₂ krd₂ (.ok (kV₃, krd₃)) :=
+  ⟨dTo (-2), by rw [kV₂_heap]; rfl, by
+    rw [show decRef (dTo (-2)).1.rc = some (-1) by decide]
+    exact (iteF (by decide)).mpr ⟨dTo (-2), by rw [kV₂_heap]; rfl, rfl, fun x hx =>
+      writeBytes_writesOnly krd₂ 0x40 (rcBytes (-1)) x (by simpa [rcBytes] using hx),
+      writeBytes_bytesAt _ _ _⟩⟩
+
+theorem kt_held : kt.held = resultRefs 0x100 := funext fun q => by
+  show argRefs dxs q - (if q = 0x40 then 1 else 0) = resultRefs 0x100 q
+  by_cases h1 : q = 0x40
+  · subst h1; decide
+  by_cases h2 : q = 0x100
+  · subst h2; decide
+  have hz : argRefs dxs q = 0 := by
+    unfold argRefs
+    split
+    · rfl
+    · rename_i hs
+      have hb : q ≠ box 0 := fun e => hs (e ▸ box_isScalar 0)
+      exact List.count_eq_zero.mpr (by simp [dxs, h1, h2, hb])
+  rw [hz]; simp [resultRefs, h2]
+
+theorem kRun {E : RuntimeEnv A} : IRun E (fun _ => False) (CallState.entry dxs kVr krd₁) kEvents kt :=
+  .mark (.inr (show 0 < argRefs dxs 0x40 by decide)) (by decide) kPre
+    (fun h => by
+      rcases h with h | ⟨o, ho, hu⟩
+      · exact absurd h (by decide)
+      · rw [show (CallState.entry dxs kVr krd₁).view.heap 0x40 = some mT₁ from kVr_T] at ho
+        cases ho; exact absurd hu (by decide))
+    kRet
+    (.own (.drop (show 0 < argRefs dxs 0x40 by decide) kTaskFree kdec) (.nil _))
+
+theorem kLegal {E : RuntimeEnv A} : kSpec.Legal E dxs kVr krd₁ := by
+  rintro io out ⟨rfl, rfl⟩
+  exact ⟨⟨⟨by decide, rfl, kt, kRun, rfl, rfl, kt_held, rfl, rfl⟩,
+    ⟨⟨[0x40], kMarkSet, kWrites⟩, trivial⟩, fun e he => by cases he⟩, Nat.le_refl 0⟩
+
+theorem kLegalI {E : RuntimeEnv A} :
+    ∀ fn spec, kSpecs fn = some spec → ∀ xs V rd, spec.Pre xs V rd → spec.LegalI E xs V rd := by
+  intro fn spec hS xs V rd hpre
+  simp only [kSpecs] at hS
+  split at hS
+  · cases hS
+    obtain ⟨rfl, rfl, rfl⟩ := hpre
+    exact CodeSpec.Legal.legalI (fun _ _ _ _ _ => Iff.rfl) kLegal
+  · cases hS
+
+/-! ### The forcing -/
+
+theorem kw₁ : WritesOnly krd krd₁ (0x40 + 16) 8 := fun x hx =>
+  writeBytes_writesOnly krd 0x50 (leBytes 8 0) x (by simpa using hx)
+
+theorem kz₁ : WordAt krd₁ (0x40 + 16) 0 := writeBytes_bytesAt _ _ _
+
+theorem krel : ReleaseClosure 0x80 kV₁ krd₁ kVr krd₁ :=
+  ⟨OwnForce.fHdr, 0x1000, 3, [0x40, 0x100], by decide, by
+    rw [iteT (show OwnForce.fHdr.rc = 1 from rfl)]
+    exact ⟨dF, 40, by decide, by decide, rfl, fun _ _ => rfl⟩⟩
+
+theorem kapp (E : RuntimeEnv A) :
+    Apply1 kSpecs E 0x80 (box 0) (ks.g.V.setThunk 0x40 mHdr 24 0 0) krd₁ (.ok (0x100, kV₃, krd₃)) := by
+  refine ⟨by simp, ?_⟩
+  simp only [ApplyAux]
+  rw [iteF (show ¬ IsScalar 0x80 by decide)]
+  refine ⟨OwnForce.fHdr, 0x1000, 3, [0x40, 0x100], by decide, ?_⟩
+  simp only [show applyCase ([0x40, 0x100] : List Nat).length 3 [box 0].length = .exact by decide]
+  exact ⟨kSpec, rfl, kVr, krd₁, krel, ⟨rfl, rfl, rfl⟩, _, rfl, rfl⟩
+
+/-- **The application's domain** at any continuation met at the code's
+end view (`kV₃`), through `IRun.iLifts`: the mark of `T` reserving
+nothing of `lQ`, and at **every** end `τ` of its segment the drop's
+conditions (`LiftAt`). -/
+theorem kDomP (E : RuntimeEnv A) {Pc : Nat → RunState → Prop}
+    (hb : ∀ u : RunState, u.g.V = kV₃ → Pc 0x100 u) :
+    ApplyDom A [] lQ lQ lheld kSpecs E Pc 2 (ks.thunkClaim 0x40 mHdr 24 0x80 krd₁) 0x80 [box 0] := by
+  simp only [ApplyDom, ApplyDomP]
+  rw [iteF (show ¬ IsScalar 0x80 by decide)]
+  intro hdr fn ar fixed ho
+  rw [show (ks.thunkClaim 0x40 mHdr 24 0x80 krd₁).g.V.heap 0x80 = some dF from
+    (by decide : kV₁.heap 0x80 = some dF)] at ho
+  cases ho
+  simp only [show applyCase ([0x40, 0x100] : List Nat).length 3 [box 0].length = .exact by decide]
+  refine ⟨⟨fun _ => ⟨StaleOnly.nil _, (show (0x80, dF.extent) ∈ kV₁.blocks by decide), fun h => h.elim⟩,
+      fun h => absurd rfl h⟩,
+    fun spec hS V₁ rd₁ hrel s₁ hRE => ?_⟩
+  simp only [kSpecs, ↓reduceIte, Option.some.injEq] at hS
+  subst hS
+  intro hd hl ht hidle hV hrd hm hmt hpre
+  refine ⟨kLegalI (E := E) 0x1000 kSpec rfl _ _ _ hpre, fun io g V₂ rd₂ hx => ?_⟩
+  obtain ⟨-, rfl, rfl⟩ := hpre
+  obtain ⟨rfl, he⟩ := hx
+  cases he
+  have hA : (s₁.callee (argRefs ([0x40, 0x100] ++ [box 0]))).At (CallState.entry dxs kVr krd₁) :=
+    ⟨hV, hrd, hm, fun b => ⟨fun h => (hmt b h).elim, fun h => absurd h List.not_mem_nil⟩,
+      (fun _ h => nomatch h), (fun _ h => nomatch h), List.nodup_nil⟩
+  refine (kRun (E := E)).iLifts (Ψ := [(lQ, lheld)]) (fun _ h => h) hA hd hl ht (fun _ => hidle)
+    (fun _ _ h => by cases h) (fun _ _ h => nomatch h) ⟨.inr fun _ _ _ _ h => h, ?_⟩
+  intro τ hS hVτ _ hdτ _ _ hAτ
+  have hτi : τ.g.CallIdle := hS.2.1
+  refine ⟨fun _ _ _ => ⟨hdτ.callReads_of_at hAτ (fun _ h => h.elim), fun c _ o ho _ => ?_,
+      fun _ h => h.elim, fun _ _ h => h.elim, fun c o ho => ?_⟩, fun _ _ _ _ _ => ⟨hτi, hb _ rfl⟩⟩
+  · change kV₂.heap c = some o at ho
+    rw [kV₂_heap] at ho
+    rcases kH_some ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact ⟨⟨24, by decide⟩, by unfold Packable; decide⟩
+    · exact ⟨⟨8, by decide⟩, by unfold Packable; decide⟩
+  · change kV₂.heap c = some o at ho
+    rw [kV₂_heap] at ho
+    rcases kH_some ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> (unfold RcRange; decide)
+
+/-- **The forcing of `T`, lent by the frame, made shared by its closure's
+code, to the distinct unshared result `K`**
+(`ThunkForce.ownRunLentSharedDisjoint`): the application's end `u₀`
+holds `K` unshared, so the marking phase is the result's own
+`lean_mark_mt(K)` (object.cpp:569-570), not the other threads' steps
+alone; at the store's end `K` is shared and `T`'s value is `K`. -/
+example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u₀ v u : RunState),
+    GRun (OwnStep A [] lQ lheld) (OtherStep A [] lQ lheld) c p ks u ∧
+      u₀.g.V = kV₃ ∧ u₀.g.V.heap 0x100 = some OwnForce.hK ∧ isUnshared OwnForce.hK.1.rc = true ∧
+      ThunkForceShared.MarkPhase A [] lQ lheld 0x100 u₀ v ∧
+      ¬ ((∃ c p, GRun (fun _ _ _ _ => False) (OtherStep A [] lQ lheld) c p u₀ v) ∧
+        (IsScalar 0x100 ∨ ∃ o, u₀.g.V.heap 0x100 = some o ∧ isUnshared o.1.rc = false)) ∧
+      v.g.V.heap 0x40 = some ((dTo (-1)).1, .sealed .thunk 24 [0, 0]) ∧
+      u = v.thunkStore 0x40 (dTo (-1)).1 24 0x100 (writeBytes v.g.rd (0x40 + 8) (leBytes 8 0x100)) ∧
+      (∃ o, u.g.V.heap 0x100 = some o ∧ isUnshared o.1.rc = false) ∧
+      u.g.V.heap 0x40 = some ((dTo (-1)).1, .sealed .thunk 24 [0x100, 0]) ∧
+      Discipline lQ lheld u := by
+  obtain ⟨c, p, u₀, v, u, hrun, huV, -, hph, -, hvt, hu, -, -, hd, -, -, -, hres⟩ :=
+    ThunkForce.ownRunLentSharedDisjoint (Ψ := []) (A := A) (E := E) (hdr₂ := (dTo (-1)).1) ks kdisc
+      kwf.laid.laidOff ktoks (GState.callIdle_nil rfl) (fun h => h) (by decide) rfl (by decide)
+      (by decide) kw₁ kz₁ (kapp E) (by rw [kV₃_heap]; rfl) (by decide)
+      (kDomP E fun _ _ _ _ _ _ _ _ _ h => h)
+      (fun h => absurd h (by decide))
+  have hK₀ : u₀.g.V.heap 0x100 = some OwnForce.hK := by rw [huV, kV₃_heap]; rfl
+  refine ⟨c, p, u₀, v, u, hrun, huV, hK₀, by decide, hph, ?_, hvt, hu, hres (by decide), ?_, hd⟩
+  · rintro ⟨-, hs | ⟨o, ho, hsh⟩⟩
+    · exact absurd hs (by decide)
+    · rw [hK₀] at ho; cases ho; exact absurd hsh (by decide)
+  · rw [hu]; exact AllocView.setThunk_heap_self _ _ _ _ _ _
+
+end Distinct
 
 end LeanObjectModelTests.OwnForceLent
