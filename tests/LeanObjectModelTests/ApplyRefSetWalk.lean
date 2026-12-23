@@ -383,9 +383,10 @@ at the event's view and bytes, of the discipline, laid out, with
 well-formed tokens and at the event's call state (`τ.At`), the
 exchange's `RefSwapOK` at `τ`: `v` shared at the event's view and
 unmarked (`DisciplineP.callAccessible_unmarked`: `τ` idle, `v` the
-call's), and no operation in flight borrowing through `g`'s slot,
-although another thread holds `g` (`Discipline.refSwap_notLender`, from
-the discipline at `τ`); the lift's conditions after the exchange; and
+call's), and no operation in flight borrowing through `g`'s slot
+(`Discipline.refSwap_notLender`, from the discipline at `τ`, whoever
+holds `g`: in this fixture another thread does, and the lemma asks
+nothing of who); the lift's conditions after the exchange; and
 the end `K` at every state at the drops' view (`V₄`). -/
 theorem rLifts {Ψ : RetPolicy} {hf : Nat → Nat} {κ : RunState} {E : RuntimeEnv A} {K : RunState → Prop}
     (hK : ∀ τ : RunState, τ.g.V = V₄ → K τ) (hΨ : ∀ P R, (P, R) ∈ Ψ → ∀ a, ¬ P a)

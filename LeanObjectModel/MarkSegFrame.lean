@@ -10,8 +10,10 @@ public import LeanObjectModel.CallLiftI
 # What a mark segment keeps private (milestone 5, item A3d-4W-a)
 
 A ref exchange after the call's own `lean_mark_mt` (`Ref.set`'s mark,
-then its exchange) is asked `RefSwapOK` at the end of every mark segment
-leaving the event's view and bytes (`IRestartsP`'s `mark` case, then its
+then its exchange) is asked `RefSwapOK`, on the atomic path (`rc ≤ 0`,
+`RefSwapDom`), at every end of a mark segment leaving the event's view
+and bytes that is of the discipline, laid out, with well-formed tokens
+and at the event's call state (`IRestartsP`'s `mark` case, then its
 `refSwap` case): what the new word reaches allocated, shared and
 unmarked, and, when the word changes, no operation in flight borrowing
 through the ref's slot (`PendingOp.nodes`). Inside a segment that walks,
