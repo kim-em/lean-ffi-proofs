@@ -264,6 +264,32 @@ theorem box_path_stable (w : Nat) : CallStableReach (fun _ => 0) (st w mineB) 0x
 example : CallStableReach (fun _ => 0) (st 0x40 mineB) 0x40 ∧ CallStableReach (fun _ => 0) (st 0x300 mineB) 0x40 :=
   ⟨box_path_stable _, box_path_stable _⟩
 
+/-- **Another thread's direct check through fixed slots is admitted**
+(`OtherStepT.checkAccess`'s first disjunct): holding the box `0x100`, the
+other threads reach the target through its field, a fixed slot. -/
+theorem env_box_stable : OtherStableReach (fun _ => 0) (st 0x40 fun _ => 0) 0x40 :=
+  .edge (y := 0x100) (o := (boxO.1, if isUnshared boxO.1.rc then boxO.2 else boxO.2.fixed))
+    (.root (.inl (by decide))) rfl
+    (by simp [st, boxO, isUnshared, ObjBody.refs, ObjBody.fields, IsScalar]) trivial
+
+def stC : RunState := ⟨{ (st 0x40 fun _ => 0).g with pend := [.staleCheck 2 0x40] }, fun _ => 0,
+  fun _ => False, fun _ => False⟩
+
+theorem env_box_check_access : ∀ t' a,
+    (st 0x40 fun _ => 0).g.pend.count (.staleCheck t' a) < stC.g.pend.count (.staleCheck t' a) →
+    OtherStableReach (fun _ => 0) (st 0x40 fun _ => 0) a ∨
+      ∃ w ∈ (st 0x40 fun _ => 0).g.writers, ¬ (fun _ => False) w.dst ∧
+        w.CheckReady (st 0x40 fun _ => 0).g a := fun t' a h => by
+  have e : PendingOp.staleCheck t' a = .staleCheck 2 0x40 := Classical.byContradiction fun hne => by
+    have hb : (PendingOp.staleCheck 2 0x40 == PendingOp.staleCheck t' a) = false :=
+      beq_false_of_ne (Ne.symm hne)
+    have hc : stC.g.pend.count (.staleCheck t' a) = 0 := by
+      show [PendingOp.staleCheck 2 0x40].count _ = 0
+      rw [List.count_cons, hb]; simp
+    omega
+  cases e
+  exact .inl env_box_stable
+
 /-! ### Another thread's check through a shared ref's word -/
 
 /-- Another thread holds the shared ref; the target's one reference is the

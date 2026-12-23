@@ -57,6 +57,19 @@ slots are unchanged (`OtherStepP.fixed_le`). -/
 def LeanHeap.fixed (H : LeanHeap) : LeanHeap :=
   fun x => (H x).map fun o => (o.1, if isUnshared o.1.rc then o.2 else o.2.fixed)
 
+/-- **An edge writer ready to test its target's count** (trusted,
+docs/TRUST.md; OPSPLIT 3): one of its outstanding slots (`EdgeWriter.out`,
+stored and owed) holds `a`, and a fill has stored every slot. A copy
+(`lean_copy_expand_array`'s shared path, object.cpp:2440-2443) stores each
+slot and then increments its element, `lean_inc`, before the next store; a
+fill (`lean_mk_array`, object.cpp:2410-2420) stores all its slots and then
+increments its argument once, `lean_inc_n(v, sz - 1)` (its first slot takes
+the argument's own reference, `EdgeWriter.movesIn`, and is never owed). So
+a writer's test is on a slot's word, after its store, and a fill's after its
+last store. -/
+def EdgeWriter.CheckReady (g : GState) (w : EdgeWriter) (a : Nat) : Prop :=
+  (∃ k ∈ w.out, g.slotWord w.dst k = a) ∧ ∀ v, w.op = .fill v → w.cursor = w.size
+
 /-- **What the other threads reach through fixed slots** (trusted,
 docs/TRUST.md; OPSPLIT 3): `OtherAccessible` over the bodies' fixed slots
 (`LeanHeap.fixed`), its roots unchanged: the references the other threads
@@ -221,15 +234,17 @@ structure OtherStepT (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (t 
   (`PendingOp.staleCheck`, the record's multiplicity raised) is reached
   through fixed slots from references the other threads use
   (`OtherStableReach`: not through a shared ref's word, read with its own
-  reference in a get window), or by one
-  of the other threads' edge writers (`GState.OpReach`, a destination not
-  the call's: a copy's element increment, through the source it parks).
+  reference in a get window), or held by a slot one of the other threads'
+  edge writers is ready to test (`EdgeWriter.CheckReady`, a destination not
+  the call's: a copy's element increment after the slot's store, a fill's
+  after its last store; not what the writer reaches through the source it
+  parks, whose objects the copy does not test).
   Not from an object being deleted alone (`DelAccess`): a deletion only
   decrements the children it reaches (`dec`, `lean_del_core_other`,
   `lean_del_core`, object.cpp:340-350, 386-439), running no increment test. The access rule (`access`) does not
   cover it: opening a check changes no object and produces no reference. -/
   checkAccess : ∀ t' a, s.g.pend.count (.staleCheck t' a) < s'.g.pend.count (.staleCheck t' a) →
-    OtherStableReach hf s a ∨ ∃ w ∈ s.g.writers, ¬ cw w.dst ∧ s.g.OpReach (.writer w) a
+    OtherStableReach hf s a ∨ ∃ w ∈ s.g.writers, ¬ cw w.dst ∧ w.CheckReady s.g a
 
 /-! ### The projection to `OtherStepP` -/
 

@@ -17,10 +17,12 @@ destinations satisfy `cw`:
   `EnvPrimX` one (no test and add at a shared, unfrozen count at once);
 - `check`: the call's passed test, its record `.staleCheck tid a` opened,
   at an address the call reaches through fixed slots (`CallStableReach`:
-  no shared ref's word, which another thread may swap before the add) or
-  held by an outstanding slot of one of its writers (`EdgeWriter.out`: a
-  copy stores each slot before its element's increment, object.cpp:2440-2443,
-  so a writer's test is on a slot already stored and owed);
+  no shared ref's word, which another thread may swap before the add)
+  while none of its writers is in flight (the runtime's thread is inside
+  the copy or fill loop then, making no direct test), or held by a slot one
+  of its writers is ready to test (`EdgeWriter.CheckReady`: a copy stores
+  each slot before its element's increment, object.cpp:2440-2443, a fill
+  all its slots before its argument's, object.cpp:2410-2420);
 - `land`: the call's add landing and retiring that record (`CheckedLand tid`),
   its `n` references the call's;
 - `staleSkip`: the call's test failing at a stale frozen count, its batch
@@ -32,7 +34,10 @@ destinations satisfy `cw`:
   call's references and those its writers park cover what the step
   consumes and what its writers park after it), a writer it starts on a
   destination outside the caller's protected objects (`fresh`: the start
-  writes the destination's size word);
+  writes the destination's size word), and a fill it starts on an empty
+  array of capacity exactly its size (`fillCap`: `lean_mk_array` allocates
+  `lean_alloc_array(sz, sz)`, object.cpp:2410; `PendStepX.start`, as the
+  other threads', admits any capacity at least the size);
 - `writerSettle`, `writerLand`: the call's writer's outstanding slots
   settled (`WriterSettle`, `WriterLand tid`), the references the slots'.
 `update`, `thunk`, `refx` and `walk` are `OwnStepM`'s, premises copied
@@ -171,8 +176,8 @@ inductive OwnStepS (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (tid
       OwnStepS A Ψ Q Qm tid cw hf c p s s'
   | check {s s' : RunState} {a : Nat} (step : PendStepX A c p s.g s'.g)
       (rec : s'.g.pend = .staleCheck tid a :: s.g.pend)
-      (access : CallStableReach hf s a ∨
-        ∃ w ∈ s.g.writers, cw w.dst ∧ ∃ k ∈ w.out, s.g.slotWord w.dst k = a)
+      (access : ((∀ w ∈ s.g.writers, ¬ cw w.dst) ∧ CallStableReach hf s a) ∨
+        ∃ w ∈ s.g.writers, cw w.dst ∧ w.CheckReady s.g a)
       (mine : s'.mine = s.mine) (mineTok : s'.mineTok = s.mineTok) (hfTok : s'.hfTok = s.hfTok)
       (idle : s.g.CallIdle) :
       OwnStepS A Ψ Q Qm tid cw hf c p s s'
@@ -190,6 +195,8 @@ inductive OwnStepS (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (tid
       (own : ∀ op, s'.g.pend.count op ≠ s.g.pend.count op → ∃ w, op = .writer w ∧ cw w.dst)
       (consumed : ∀ q, c q + s'.g.callPark cw q ≤ s.mine q + s.g.callPark cw q + p q)
       (fresh : ∀ w ∈ s'.g.writers, w.dst ∉ s.g.writers.map (·.dst) → ¬ Q w.dst)
+      (fillCap : ∀ w v, .writer w ∈ s'.g.pend → .writer w ∉ s.g.pend → w.cursor = 0 →
+        w.op = .fill v → ∃ h, s.g.V.heap w.dst = some (h, .array w.size []))
       (mine : s'.mine = fun q => s.mine q + s.g.callPark cw q + p q - c q - s'.g.callPark cw q)
       (access : ∀ x, (s'.g.V.heap x ≠ s.g.V.heap x ∨ 0 < p x) →
         s.g.V.heap x = none ∨ CallAccessible hf s x ∨

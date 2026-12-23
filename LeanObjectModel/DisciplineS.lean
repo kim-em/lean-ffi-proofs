@@ -4748,7 +4748,7 @@ theorem DisciplineS.ownStepS {Ψ : RetPolicy} {Q₀ P : Nat → Prop} {tid : Nat
   | staleSkip step _ hp access mine mineTok hfTok _ =>
     subst hp
     exact same step.writers (hd.ownStaleSkip step access mine mineTok hfTok)
-  | writer step own consumed _ mine _ _ mineTok hfTok idle =>
+  | writer step own consumed _ _ mine _ _ mineTok hfTok idle =>
     exact hd.ownWriter step own consumed mine mineTok hfTok idle
   | @writerSettle w a k step _ _ _ mine stQ mineTok hfTok _ =>
     obtain ⟨-, -, -, -, -, -, -, -, -, hpend⟩ := step.facts

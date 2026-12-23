@@ -303,7 +303,9 @@ theorem check_step : PendStepX A (fun _ => 0) (fun _ => 0) g₀ g₁ :=
 `access` the fixed reach through the ref's word. -/
 theorem check_own {Ψ : RetPolicy} {Q Qm : Nat → Prop} :
     OwnStepS A Ψ Q Qm 0 (fun _ => False) hf (fun _ => 0) (fun _ => 0) r₀ r₁ :=
-  .check check_step rfl (.inl reachU) rfl rfl rfl (GState.callIdle_nil rfl)
+  .check check_step rfl
+    (.inl ⟨fun _ h => absurd h (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), reachU⟩)
+    rfl rfl rfl (GState.callIdle_nil rfl)
 
 theorem held_I (q : Nat) : heldOf [(0x100, 1), (0x40, 1)] q = heldOf [(0x100, 1)] q + pU q - 0 := by
   by_cases e : q = 0x40

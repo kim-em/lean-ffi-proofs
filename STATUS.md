@@ -3253,7 +3253,9 @@ and its exit are on main.
     other threads' references, `OtherStableReach`, not through a shared
     ref's word, read with its own reference in a get window whose
     increment is `PendStepX.getCheck`'s pending one, io.cpp:1531-1545,
-    `env_word_check_rejected`; or by one of their edge writers; not from an object being
+    `env_word_check_rejected`; or held by a slot one of their edge
+    writers is ready to test, `EdgeWriter.CheckReady`, not what a writer
+    reaches through the source it parks; not from an object being
     deleted alone, since a deletion only decrements the children it
     reaches, object.cpp:340-350, 386-439), so it charges no headroom of an
     object only the call reaches (`env_check_rejected`) or only a deletion
@@ -3275,12 +3277,19 @@ and its exit are on main.
     call's check opened on an address it reaches through fixed slots
     (`GRunS.seed_opened`); so a direct landing of such a check
     (`OwnStepS.land`) has its `access` (not proved: that the call's
-    next own step is that landing rather than a writer's). The call's
-    own writer check (`OwnStepS.check`'s second disjunct) is on a slot
-    its writer already stored and owes (`EdgeWriter.out`): a copy
-    stores each slot before its element's increment
-    (object.cpp:2440-2443), so no writer check opens before its store
-    (`OP3Writers.early_check_unowed`). `OtherStepT`'s fields
+    next own step is that landing rather than a writer's). A check of
+    the call's is direct only while none of its writers is in flight (the
+    thread is inside the copy or fill loop then), and a writer's is on a
+    slot the writer is ready to test (`EdgeWriter.CheckReady`: stored and
+    owed, and a fill's every slot stored): a copy stores each slot before
+    its element's increment (object.cpp:2440-2443), a fill all its slots
+    before its argument's (object.cpp:2410-2420), so no writer check opens
+    early (`OP3Writers.early_check_unowed`, `fill_early_rejected`). The
+    call's fills start on an empty array of exactly their size
+    (`OwnStepS.writer`'s `fillCap`, `lean_alloc_array(sz, sz)`,
+    object.cpp:2410); another thread's may start at any capacity at least
+    the size (`PendStepX.start`, copied literally), a widening of the rely
+    (`OP3Writers.start_wide`). `OtherStepT`'s fields
     alone do not give it: another thread's slot copy over a borrowed
     array's sole edge to the target is an `OtherStepT` step from a state
     `DisciplineS.threadLocal` excludes
@@ -4387,7 +4396,13 @@ and its exit are on main.
   its record (`EnvStepX.land`, `WriterLand`: a `.staleCheck t a` names no
   writer), a sound over-approximation of the other threads (the runtime
   pairs each copy store with its own increment, object.cpp:2440-2443).
-  Opened only if a later OPSPLIT 3 consumer needs the association.
+  Likewise a check record names neither the thread's writer nor the slot
+  that justified it: several other threads may each open a
+  `.staleCheck t' a` justified by the same writer slot
+  (`OtherStepT.checkAccess`, `EdgeWriter.CheckReady`), and `Headroom`
+  charges each of them, though the runtime opens one test per slot; direct
+  checks over-approximate the same way. Opened only if a later OPSPLIT 3
+  consumer needs the association.
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
   (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a
