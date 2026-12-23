@@ -119,3 +119,4 @@ public import LeanObjectModel.RelyBacked
 public import LeanObjectModel.CallLiftLe
 public import LeanObjectModel.RangeKeep
 public import LeanObjectModel.IRunBuild
+public import LeanObjectModel.RefSwapDomDerive

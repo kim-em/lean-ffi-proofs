@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import LeanObjectModel.CallLiftI
+public import LeanObjectModel.MarkPublish
 
 /-!
 # A ref exchange's domain derived (REFSWAPDOM-DERIVE)
@@ -263,5 +264,174 @@ theorem UpdateKeeps.of_refStore {Φ : RetPolicy} {hf : Nat → Nat} {g g' : GSta
   exact StableReach.keep_set (g := g) hV hp hL hx (by rw [ho]; rfl) rfl
     (fun w e => by rw [hnw] at e; cases e)
     (fun z hzx hp' => Nat.le_of_not_lt fun hlt => hz ⟨z, hzx, hlt, hp'⟩) hs
+
+/-! ## The exchange's domain -/
+
+/-- **A reached object's last edge**: a root, or reached by an edge from
+another reached object. -/
+theorem Reachable.last_edge {H : LeanHeap} {roots : Nat → Prop} {x : Nat}
+    (h : Reachable H roots x) :
+    roots x ∨ ∃ a oa, a ≠ x ∧ Reachable H roots a ∧ H a = some oa ∧ x ∈ oa.2.refs := by
+  induction h with
+  | root hr => exact .inl hr
+  | @edge a b o ha ho hm ih =>
+    by_cases hab : a = b
+    · subst hab; exact ih
+    · exact .inr ⟨a, o, hab, ha, ho, hm⟩
+
+/-- **An edge from an object the call reaches owns its slot**, in the
+discipline: the source is visible, so it is no `stale` source
+(`DisciplineP.noStale`) and no pending increment's
+(`PendingEdgesWF.edge_le`). -/
+theorem DisciplineP.ownsEdge_of_callAccessible {Pw Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState}
+    (hd : DisciplineP Q Pw hf σ) {a x : Nat} {oa : Obj} (hca : CallAccessible hf σ a)
+    (ha : σ.g.V.heap a = some oa) (hm : x ∈ oa.2.refs) : σ.g.OwnsEdge a x := by
+  have hv := hca.visible
+  have hinc : σ.g.L.count (.edgeInc a x) = 0 :=
+    Nat.eq_zero_of_not_pos fun hp => (hd.pendingEdge.edge_le a x hp).2.2.1 hv
+  exact ⟨oa, ha, by rw [hd.noStale hv x, hinc]; exact List.count_pos_iff.mpr hm⟩
+
+/-- **A ref exchange's domain, derived** (`RefSwapDom`), from the
+contract's `RefSwapEffect` at the run state `σ` at the exchange's call
+state, in the discipline, the call idle, and the call's globals rooted
+as `CallState.Reads.callAccessible_of_disciplineP` asks. The structural
+parts are derived: the shape, the guard, the closure over the stored
+word (shared and unmarked by `RefSwapPath` and
+`DisciplineP.reach_shared`), the lender check
+(`DisciplineP.refSwap_notLender`), a put's window check where no window
+can be open (an unshared ref, `GState.PendingWF.getWin_none`) or where
+one would be a `Q`-object's not of `Pw` (`DisciplineP.winNotQ`), and the
+authority where the stored count is short of the call's, the frame
+holds the ref, or the ref keeps no stored reference to itself (an edge
+to it from what the call reads, `Reachable.last_edge`). Four residuals
+remain, each on the paths the derivation cannot discharge:
+
+* `hself`: a shared ref keeping a stored reference to itself, the call
+  holding no more of it, owned by another object the call reaches;
+* `hput`: a put's window check on a shared-by-count ref;
+* `hkeep`: the retention of a checked level's object across a
+  shared ref's swap or take, on a stable path through the ref that
+  leaves it by a slot the exchange drops;
+* `hupd`: the same across a single-threaded store, the ref not
+  exclusive. -/
+theorem RefSwapEffect.refSwapDom {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G : Nat → Prop}
+    {hf : Nat → Nat} {σ : RunState} {k : RefOp} {s t : CallState} {x : Nat}
+    (he : RefSwapEffect A G k s x t) (hA : σ.At s) (hd : DisciplineP Q Pw hf σ)
+    (hidle : σ.g.CallIdle)
+    (hroots : ∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ σ.g.D)
+    (hself : ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) → 0 < o.1.rc →
+      0 < b.refs.count x → s.held x ≤ b.refs.count x → hf x = 0 →
+        ∃ z, z ≠ x ∧ CallAccessible hf σ z ∧ σ.g.OwnsEdge z x)
+    (hput : ∀ o, σ.g.V.heap x = some o → o.1.rc ≤ 0 → isUnshared o.1.rc = false →
+      (Q x → Pw x) → k = .put → ∀ op ∈ σ.g.pend, op.getWord? x = none)
+    (hkeep : ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+      o.1.rc ≤ 0 → k ≠ .put →
+      ∀ P R, (P, R) ∈ ((Q, hf) :: Ψ) → ∀ a oa,
+        P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
+        StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
+        (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
+        StableReach R {σ.g with V := {σ.g.V with heap := σ.g.V.heap.set x (o.1, b)}} a)
+    (hupd : ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+      0 < o.1.rc →
+      ¬ (hf x = 0 ∧ ∀ z oz, σ.g.V.heap z = some oz →
+        oz.2.stable.refs.count x ≤ σ.g.L.count (.stale z x)) →
+      ∀ P R, (P, R) ∈ ((Q, hf) :: Ψ) → R x ≤ hf x → ∀ a oa,
+        P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
+        StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
+        (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
+        StableReach R (σ.liftIn [] t σ.g.raw σ.g.resv).g a) :
+    RefSwapDom Ψ Q hf s.held σ k x t := by
+  intro o b hox htb
+  have hH : σ.g.V.heap = s.view.heap := by rw [hA.view]
+  have hR := he.reads
+  obtain ⟨o₀, size, v, v', rd', -, ho₀, hb0, hk, hpath, hheld, -, -, rfl⟩ := he
+  rw [hH] at hox
+  rw [hox] at ho₀; cases ho₀
+  have hbe : b = .sealed .ref size [v'] := by
+    simp only [LeanHeap.set, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at htb
+    exact htb.2.symm
+  subst hbe
+  rw [← hH] at hox
+  refine ⟨fun hrc => ?_, fun hrc => ?_⟩
+  · -- A shared or stuck ref: `RefSwapOK` and a put's window check.
+    have hput' : k = .put → ∀ op ∈ σ.g.pend, op.getWord? x = none := by
+      intro hkp op hop
+      cases hu : isUnshared o.1.rc
+      · cases e : op.getWord? x with
+        | none => rfl
+        | some w =>
+          cases op with
+          | refGet x' w' b' l' =>
+            simp only [PendingOp.getWord?] at e
+            split at e
+            · next hx' =>
+              subst hx'
+              have := hput o hox hrc hu (hd.winNotQ x' w' b' l' hop) hkp _ hop
+              simp [PendingOp.getWord?] at this
+            · cases e
+          | _ => simp [PendingOp.getWord?] at e
+      · have hnw := hd.pendWF.getWin_none hox hu
+        exact List.findSome?_eq_none_iff.mp hnw op hop
+    refine ⟨⟨⟨size, [v], hb0⟩, hrc, fun y z hy hz => ?_, ?_, hd.refSwap_notLender hox hb0 _⟩, hput'⟩
+    · simp only [] at hy
+      rw [ObjBody.ref_refs_count_refWord size v v' y] at hy
+      split at hy
+      · next hw =>
+        have hyv : y = v' := by
+          by_cases e : y = v'
+          · exact e
+          · simp [single, e] at hy
+        subst hyv
+        have hs : ¬ IsScalar y ∧ y ≠ 0 := by
+          simp only [ObjBody.refWord, Bool.and_eq_true, Bool.not_eq_true', decide_eq_false_iff_not,
+            bne_iff_ne, ne_eq] at hw
+          exact hw
+        obtain ⟨o', ho', hu'⟩ : ∃ o', s.view.heap y = some o' ∧ isUnshared o'.1.rc = false := by
+          rcases hpath with ⟨-, h0 | hsc | h⟩ | hpos
+          · exact absurd h0 hs.2
+          · exact absurd hsc hs.1
+          · exact h
+          · omega
+        have hcy : 0 < (ObjBody.sealed .ref size [y]).refs.count y := by
+          rw [ObjBody.ref_refs_count_refWord size v y y]; simp [hw, single]
+        have hm : 0 < σ.mine y + hf y := by
+          have := hheld y; rw [hA.mine]; omega
+        obtain ⟨oz, hoz, hu, hnm, -⟩ := hd.reach_shared hidle hm ⟨o', by rw [hH]; exact ho', hu'⟩ z hz
+        exact ⟨oz, hoz, hu, hnm⟩
+      · cases hy
+    · exact RetPolicy.keeps_refExchange hd.pendWF hox hb0 hk hput'
+        (fun hkp P R hm a oa hP ha hrca hs hRa hsx hz =>
+          hkeep o _ hox htb hrc hkp P R hm a oa hP ha hrca hs hRa hsx hz)
+  · -- A single-threaded ref: the authority and the update's keep rule.
+    refine ⟨?_, UpdateKeeps.of_refStore hd.pendWF hox hb0 hrc (by simp [RunState.liftIn, hH])
+      rfl (List.append_nil _) (hupd o _ hox htb hrc)⟩
+    by_cases hlt : (ObjBody.sealed .ref size [v']).refs.count x < s.held x
+    · exact .inl hlt
+    by_cases hfx : 0 < hf x
+    · exact .inr (.inl hfx)
+    refine .inr (.inr ?_)
+    by_cases hcx : 0 < (ObjBody.sealed .ref size [v']).refs.count x
+    · exact hself o _ hox htb hrc hcx (by omega) (by omega)
+    have hhx : s.held x = 0 := by omega
+    have hroots' : ∀ q, 0 < s.held q ∨ G q →
+        0 < σ.mine q + hf q ∨ (∃ o, σ.g.V.heap q = some o ∧ o.1.rc = 0) ∧ q ∉ σ.g.D := by
+      intro q hq
+      rcases hq with hq | hq
+      · exact .inl (by rw [hA.mine]; omega)
+      · rcases hroots q hq with h | h
+        · exact .inl (by omega)
+        · exact .inr (by rw [hH]; exact h)
+    rcases (show Reachable s.view.heap (fun q => 0 < s.held q ∨ G q) x from hR).last_edge with
+      hr | ⟨a, oa, hax, hra, hoa, hma⟩
+    · rcases hr with hr | hg
+      · omega
+      · rcases hroots x hg with h | ⟨⟨o', ho', h0⟩, -⟩
+        · omega
+        · rw [← hH, hox] at ho'; cases ho'; omega
+    · obtain ⟨hca, -⟩ := CallState.Reads.callAccessible_of_disciplineP (G := G) (cs := s) hd hH.symm
+        hroots' hra
+      exact ⟨a, hax, hca, hd.ownsEdge_of_callAccessible hca (by rw [hH]; exact hoa) hma⟩
 
 end LeanObjectModel
