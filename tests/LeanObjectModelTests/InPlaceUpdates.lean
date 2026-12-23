@@ -15,13 +15,16 @@ import LeanObjectModel
   object's storage (`WritesOnly`), and `padded` alone rejects it; the
   same update leaving the padding zero is an `UpdateStep`
   (`update_clean`).
-- `UpdateStep.keepQ`'s same-target exemption: an array holding a
-  reference to a protected multi-threaded box, its slot swapped for
-  another reference to the box (`lean_array_uset` of the same pointer),
-  keeps an edge to it and is an `UpdateStep` with the box protected
-  (`update_swap`, through the exemption); storing `lean_box(0)`
-  instead takes out the array's last edge to the box, and no
-  `UpdateStep` does that.
+- `UpdateKeepQ`'s same-target exemption (the frame-independent rule
+  `UpdateStep` asked before KEEPS): an array holding a reference to a
+  protected multi-threaded box, its slot swapped for another reference
+  to the box (`lean_array_uset` of the same pointer), keeps an edge to
+  it and is an `UpdateStep` meeting `UpdateKeepQ` with the box protected
+  (`update_swap`, through the exemption); storing `lean_box(0)` instead
+  takes out the array's last edge to the box, and no `UpdateStep`
+  meeting `UpdateKeepQ` does that (`not_update_drop`). Since KEEPS the
+  retention an update keeps is its actor's rule (`UpdateKeeps`); the
+  rules side by side are in `KeepsUpdate.lean`.
 - `UpdateAct.push`: `lean_array_push`'s in-place path appends within
   the capacity, the pushed reference the thread's; a full array has no
   push.
@@ -136,7 +139,6 @@ theorem update_clean : UpdateStep A (fun _ => False) (fun _ => 0) (fun _ => 0) g
   notQ := id
   notD := List.not_mem_nil
   noStale _ := rfl
-  keepQ := UpdateAct.keepQ_of_refs actP fun _ hu => absurd hu (Nat.lt_irrefl 0)
   consumed_le _ := Nat.zero_le _
   recv := by decide
   view := rfl
@@ -152,7 +154,7 @@ theorem update_clean : UpdateStep A (fun _ => False) (fun _ => 0) (fun _ => 0) g
   objAt _ := objAt₁
   padded _ := padded₁
 
-/-! ## `keepQ`'s same-target exemption -/
+/-! ## `UpdateKeepQ`'s same-target exemption -/
 
 /-- A single-threaded array of one slot, holding `w`. -/
 def Arr (w : Nat) : Obj := (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [w])
@@ -166,7 +168,7 @@ theorem actSwap : UpdateAct (Arr 0x40) (Arr 0x40) (single 0x40) (single 0x40) :=
   have h := UpdateAct.store (o := Arr 0x40) (SlotStore.array (i := 0) (u := 0x40) (v := 0x40) rfl)
   simpa [Arr, ObjBody.refWord, IsScalar] using h
 
-/-- Its `keepQ` obligation holds whatever is protected: the array keeps
+/-- Its `UpdateKeepQ` obligation holds whatever is protected: the array keeps
 a stable edge to the box. -/
 theorem keepQ_swap {Q : Nat → Prop} {H : LeanHeap} {L : List InFlight} :
     ∀ u, 0 < (Arr 0x40).2.stable.refs.count u → (Arr 0x40).2.stable.refs.count u = 0 →
@@ -181,9 +183,8 @@ def gK : GState := ⟨VK, readerOf lK, fun _ => 1, [], [], [], [], [], [], []⟩
 
 def gK' : GState := { gK with V := { VK with heap := VK.heap.set 0x200 (Arr 0x40) } }
 
-/-- **The swap is an `UpdateStep`** with the box protected and
-multi-threaded: the exemption, not the protection's absence, admits it. -/
-theorem update_swap : UpdateStep A (· = 0x40) (single 0x40) (single 0x40) gK gK' 0x200 (Arr 0x40)
+/-- The swap as an `UpdateStep`. -/
+theorem update_swap_step : UpdateStep A (· = 0x40) (single 0x40) (single 0x40) gK gK' 0x200 (Arr 0x40)
     (Arr 0x40) where
   obj := rfl
   act := actSwap
@@ -191,7 +192,6 @@ theorem update_swap : UpdateStep A (· = 0x40) (single 0x40) (single 0x40) gK gK
   notQ := by decide
   notD := List.not_mem_nil
   noStale _ := rfl
-  keepQ := keepQ_swap
   consumed_le q := by simp only [single, gK]; split <;> omega
   recv := by decide
   view := rfl
@@ -207,6 +207,13 @@ theorem update_swap : UpdateStep A (· = 0x40) (single 0x40) (single 0x40) gK gK
   objAt := id
   padded := id
 
+/-- **The swap is an `UpdateStep` meeting `UpdateKeepQ`** with the box
+protected and multi-threaded: the exemption, not the protection's
+absence, admits it. -/
+theorem update_swap : UpdateStep A (· = 0x40) (single 0x40) (single 0x40) gK gK' 0x200 (Arr 0x40)
+      (Arr 0x40) ∧ UpdateKeepQ (· = 0x40) gK (Arr 0x40) (Arr 0x40) :=
+  ⟨update_swap_step, keepQ_swap⟩
+
 example : gK.V.heap 0x40 = some B ∧ B.1.rc < 0 := ⟨rfl, by decide⟩
 
 /-- Storing `lean_box(0)` instead takes the box's reference out, the
@@ -215,23 +222,27 @@ theorem actDrop : UpdateAct (Arr 0x40) (Arr 1) (fun _ => 0) (single 0x40) := by
   have h := UpdateAct.store (o := Arr 0x40) (SlotStore.array (i := 0) (u := 0x40) (v := 1) rfl)
   simpa [Arr, ObjBody.refWord, IsScalar] using h
 
-/-- **The exemption is the only way past `keepQ`**: with the box
-protected and multi-threaded, no `UpdateStep` takes the array's last
-stable edge to it. -/
+/-- **The exemption is the only way past `UpdateKeepQ`**: with the box
+protected and multi-threaded, no `UpdateStep` meeting `UpdateKeepQ`
+takes the array's last stable edge to it (the statement before KEEPS,
+when `UpdateStep` carried the rule as `keepQ`, restated with the rule
+named; `KeepsUpdate.lean` has such a drop admitted by `UpdateKeeps` when
+the frame retains the box another way). -/
 theorem not_update_drop {Q : Nat → Prop} {c : Nat → Nat} {g g' : GState} (hq : Q 0x40)
     (hB : g.V.heap 0x40 = some B) :
-    ¬ UpdateStep A Q c (single 0x40) g g' 0x200 (Arr 0x40) (Arr 1) := fun h =>
-  h.keepQ 0x40 (by decide) (by decide) 0x40 B hq hB (by decide) (.root rfl)
+    ¬ (UpdateStep A Q c (single 0x40) g g' 0x200 (Arr 0x40) (Arr 1) ∧
+      UpdateKeepQ Q g (Arr 0x40) (Arr 1)) := fun ⟨_, h⟩ =>
+  h 0x40 (by decide) (by decide) 0x40 B hq hB (by decide) (.root rfl)
 
-/-! ## `keepQ` follows stable slots only (HKEEP)
+/-! ## `UpdateKeepQ` follows stable slots only (HKEEP)
 
 The array at `0x200` holds the unforced thunk `0x80`, whose closure
 `0xC0` captures the protected multi-threaded box. Storing `lean_box(0)`
 into the array's slot empties its last stable slot to the thunk; the
 thunk reaches the box only through its closure slot, which is not
 stable. The rule over every slot and owning edge rejects the store; the
-stable-slot rule, `UpdateStep.keepQ`'s, admits it, and the store is an
-`UpdateStep` (`update_thk`). -/
+stable-slot rule, `UpdateKeepQ`, admits it, and the store is an
+`UpdateStep` meeting it (`update_thk`). -/
 
 def thk : Obj := (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [0, 0xC0])
 
@@ -286,22 +297,14 @@ theorem writesT : WritesOnly (readerOf lT) (readerOf lT') 0x200 (Arr 0x80).exten
   have hn : ¬ (0x200 ≤ x ∧ x < 0x200 + 32) := by omega
   simp only [readerOf, lT, lT', List.find?_cons, hB, ht, hc, h8, h1, hn, decide_false]
 
-/-- **The store is an `UpdateStep`** with the box protected and
-multi-threaded: `UpdateStep.keepQ` follows stable slots only, and the
-thunk reaches nothing through them. -/
-theorem update_thk : UpdateStep A (· = 0x40) (fun _ => 0) (single 0x80) gT gT' 0x200 (Arr 0x80) (Arr 1) where
+/-- The store as an `UpdateStep`. -/
+theorem update_thk_step : UpdateStep A (· = 0x40) (fun _ => 0) (single 0x80) gT gT' 0x200 (Arr 0x80) (Arr 1) where
   obj := rfl
   act := actDropT
   guard := by simp [Obj.UpdateGuard, Arr]
   notQ := by decide
   notD := List.not_mem_nil
   noStale _ := rfl
-  keepQ u hu _ a _ ha _ _ hr := by
-    have e : u = 0x80 := Classical.byContradiction fun e => by
-      simp [Arr, ObjBody.stable, ObjBody.refs, ObjBody.fields] at hu
-      exact e hu.1
-    subst e ha
-    exact absurd (stable_from_thk hr) (by decide)
   consumed_le _ := Nat.zero_le _
   recv := by decide
   view := rfl
@@ -316,6 +319,18 @@ theorem update_thk : UpdateStep A (· = 0x40) (fun _ => 0) (single 0x80) gT gT' 
   writes := writesT
   objAt _ := by decide
   padded _ _ _ h := by simp [Arr] at h
+
+/-- **The store is an `UpdateStep` meeting `UpdateKeepQ`** with the box
+protected and multi-threaded: the rule follows stable slots only, and
+the thunk reaches nothing through them. -/
+theorem update_thk : UpdateStep A (· = 0x40) (fun _ => 0) (single 0x80) gT gT' 0x200 (Arr 0x80) (Arr 1) ∧
+    UpdateKeepQ (· = 0x40) gT (Arr 0x80) (Arr 1) := by
+  refine ⟨update_thk_step, fun u hu _ a _ ha _ _ hr => ?_⟩
+  have e : u = 0x80 := Classical.byContradiction fun e => by
+    simp [Arr, ObjBody.stable, ObjBody.refs, ObjBody.fields] at hu
+    exact e hu.1
+  subst e ha
+  exact absurd (stable_from_thk (show OwnedReach (LeanHeap.ofList lT).stable [] _ _ _ from hr)) (by decide)
 
 /-! ## `lean_array_push` in place -/
 

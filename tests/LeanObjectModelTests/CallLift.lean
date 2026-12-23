@@ -51,11 +51,15 @@ the same conditions).
     on `aarch64_va52` (the drop's packability clause);
   - a free of a string whose recorded block is larger than its extent
     (`FreeObject` frees any block at its base; the free's
-    `AllocBacked` clause, the sized free's size);
-  - a rewrite taking out the reference to a multi-threaded object the
-    caller protects and holds (the write's clause over every slot and
-    owning edge, which implies `OwnStepM.update`'s frame-independent
-    stable-slot `keepQ`; both fail here).
+    `AllocBacked` clause, the sized free's size).
+- **A rule before KEEPS, now in the domain**: a rewrite taking out the
+  reference to a multi-threaded object the caller protects and holds
+  fails the write's clause before KEEPS (over every slot and owning
+  edge, which implies the frame-independent stable-slot `UpdateKeepQ`;
+  both fail here, `write_keepQ_fails`); the domain no longer asks it:
+  the rewrite meets `LiftStepOK` (`write_gate`) and lifts
+  (`write_lifts_run`, `write_lifts`), its retention derived from its
+  object's exclusivity.
 - **A lift in the domain**: the drop of a string the call alone holds,
   a run of own steps to the lifted next state (`CallStep.liftOwn`), and
   from its entry, every entry condition met, with no per-step premise
@@ -608,18 +612,21 @@ example (E : RuntimeEnv A) (G : Nat → Prop) :
   revert this; show (0x40, (strObj 1).extent) ∉ [(0x40, 64)]
   rw [strObj_extent]; decide
 
-/-! ### A write's `keepQ`: the last edge on an owning path to a shared protected object
+/-! ### A write's retention: the last edge on an owning path to a shared protected object
 
 The constructor `kO` at `0x40`, held by the call alone, has the one field
 `0x80`, a multi-threaded constructor at count 2 that the caller
 protects (`Q`) and holds directly. The call rewrites `kO`'s field to a
 scalar, taking its reference to `0x80`: the caller still retains
-`0x80`, but the lift's write clause fails: it asks the rule over every
-slot and owning edge (stronger than `OwnStepM.update`'s stable-slot
-`keepQ`, which it implies, `UpdateAct.keepQ_of_refs`), and here both
-fail, as the constructor's field is a stable slot pointing straight at
-the protected object; both rules are frame-independent. The coverage
-gap is queued as KEEPS. -/
+`0x80`. Before KEEPS the lift's write clause asked the rule over every
+slot and owning edge (stronger than the stable-slot `UpdateKeepQ`, which
+it implies, `UpdateAct.keepQ_of_refs`), and here both fail, as the
+constructor's field is a stable slot pointing straight at the protected
+object; both rules are frame-independent (`write_keepQ_fails`). Since
+KEEPS the domain asks neither: the write is an own step
+(`write_lifts`), its retention (`UpdateKeeps`) derived from the
+object's exclusivity, and the caller keeps retaining `0x80` through its
+own reference. -/
 
 def kB : Obj := (⟨-2, 8, 0, 0⟩, .ctor [] [])
 
@@ -744,19 +751,92 @@ theorem sK_write (E : RuntimeEnv A) (G : Nat → Prop) : CallStep E G sK tK :=
       rw [this] at h2; simp [Layout.ctorObjsOff] at h1; omega)
     (fun _ _ _ _ _ _ h => nomatch h)
 
-/-- **The write's `keepQ` clause is not implied**: the rewrite is legal,
-its lifted entry a laid-out state of the discipline with well-formed
-tokens, and the reference it takes out reaches the shared protected
-`0x80` (it is `0x80`). -/
-example (E : RuntimeEnv A) (G : Nat → Prop) :
+/-- **The write fails the frame-independent rules**: the rewrite is
+legal, its lifted entry a laid-out state of the discipline with
+well-formed tokens, and the reference it takes out reaches the shared
+protected `0x80` (it is `0x80`), so it fails the write clause the
+domain (`LiftStepOK`) asked before KEEPS (the rule over every slot and
+owning edge) and the stable-slot rule `UpdateKeepQ` (the statement
+before KEEPS, `¬ LiftStepOK`, restated with the old clause named). -/
+theorem write_keepQ_fails (E : RuntimeEnv A) (G : Nat → Prop) :
     CallStep E G sK tK ∧ Discipline kQ khf (κK.lift [] sK) ∧
       (κK.lift [] sK).Laid A khf ∧ (κK.lift [] sK).g.TokensOK ∧
-      ¬ LiftStepOK kQ khf G (κK.lift [] sK) sK tK := by
+      ¬ (∀ u, 0 < kO.2.refs.count u → kO'.2.refs.count u = 0 → ∀ b ob, kQ b →
+        sK.view.heap b = some ob → ob.1.rc < 0 →
+        ¬ OwnedReach (κK.lift [] sK).g.logHeap (κK.lift [] sK).g.L (fun _ => True) (· = u) b) ∧
+      ¬ UpdateKeepQ kQ (κK.lift [] sK).g kO kO' := by
   rw [κK_lift]
-  refine ⟨sK_write E G, κK_disc, kV_wf.laid.laidOff, str_tokens _ rfl rfl rfl _ _, fun h => ?_⟩
-  exact (h.2.2.1 0x40 kO kO' (by decide) rfl rfl rfl rfl
-    (.inl fun e => absurd (congrArg (fun o : Obj => o.2.refs) e) (by decide))).2.2 0x80 (by decide)
-    (by rw [kO'_refs]; rfl) 0x80 kB rfl rfl (by decide) (.root rfl)
+  refine ⟨sK_write E G, κK_disc, kV_wf.laid.laidOff, str_tokens _ rfl rfl rfl _ _, fun h => ?_, fun h => ?_⟩
+  · exact h 0x80 (by decide) (by rw [kO'_refs]; rfl) 0x80 kB rfl rfl (by decide) (.root rfl)
+  · exact h 0x80 (by decide) (by decide) 0x80 kB rfl rfl (by decide) (.root rfl)
+
+/-- **The write lifts**: the rewrite, which fails the rules before KEEPS
+(`write_keepQ_fails`), is the call's own in-place update from its lifted
+entry, at any marking check `Qm` and policy `Ψ`, the retention it keeps
+(`UpdateKeeps`) derived from the object's exclusivity
+(`CallStep.liftWriteOp`). Through the domain: `write_gate`,
+`write_lifts_run`. -/
+theorem write_lifts {Ψ : RetPolicy} {Qm : Nat → Prop} :
+    OwnStepM A Ψ kQ Qm khf (fun q => kO'.2.refs.count q - kO.2.refs.count q)
+      (fun q => kO.2.refs.count q - kO'.2.refs.count q) (κK.lift [] sK)
+      (κK.liftIn [] ⟨{ sK.view with heap := sK.view.heap.set 0x40 kO' }, krd',
+        fun q => sK.held q + kO.2.refs.count q - kO'.2.refs.count q, sK.raw, sK.resv⟩
+        (sK.raw ++ κK.g.raw) (sK.resv ++ κK.g.resv)) := by
+  have hd : Discipline kQ khf (κK.lift [] sK) := by rw [κK_lift]; exact κK_disc
+  exact CallStep.liftWriteOp (GState.callIdle_nil rfl) (by decide) rfl rfl rfl (by decide)
+    ⟨rfl, rfl, rfl⟩ (by rw [kO'_refs]; nofun) (fun q => by rw [kO'_refs]; exact Nat.zero_le _)
+    k_writes (by decide)
+    (fun objs sc h x h1 h2 => by
+      cases h
+      have : kO'.extent = 16 := by decide
+      simp only [List.length_singleton, List.length_nil] at h1
+      rw [this] at h2; simp [Layout.ctorObjsOff] at h1; omega)
+    hd (fun h => nomatch h) (StaleOnly.nil _) (fun _ _ _ _ _ _ h => nomatch h)
+
+/-- **The widened gate admits the write**: the rewrite is in the domain
+(`LiftStepOK`) at its lifted entry: its object is not of `Q` and has no
+ledger entry; the gate's other clauses are about other transitions
+(the holdings or the view rule them out). -/
+theorem write_gate (G : Nat → Prop) : LiftStepOK kQ khf G (κK.lift [] sK) sK tK := by
+  have h40 : tK.view.heap 0x40 = some kO' := by simp [tK, LeanHeap.set]
+  have hs80 : sK.held 0x80 = 0 := by decide
+  have hs40 : sK.held 0x40 = 1 := by decide
+  have ht80 : tK.held 0x80 = 1 := by decide
+  have ht40 : tK.held 0x40 = 1 := by decide
+  refine ⟨fun a n _ hI hh => ?_, fun a _ _ hh => ?_, fun a o o' _ ho h1 _ _ _ => ?_,
+    fun a o _ ho h1 _ hh => ?_⟩
+  · by_cases ha : a = 0x80
+    · subst ha
+      obtain ⟨o, -, hV, -⟩ := hI
+      have e := congrArg (fun V : AllocView => V.heap 0x40) hV
+      simp only [h40, LeanHeap.setRc, Nat.reduceEqDiff, ↓reduceIte] at e
+      exact absurd e (by decide)
+    · have e := congrFun hh 0x80
+      rw [ht80, hs80] at e
+      simp [Ne.symm ha] at e
+  · have e := congrFun hh 0x80
+    rw [ht80, hs80] at e
+    simp at e
+  · rcases kV_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, -⟩
+    · exact absurd h1 (by decide)
+    · exact ⟨fun h => (nomatch h), StaleOnly.nil _⟩
+  · rcases kV_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd h1 (by decide)
+    · have e := congrFun hh 0x40
+      rw [ht40, hs40] at e
+      exact absurd e (by decide)
+
+/-- **The rewrite lifts through the gate**: in the domain
+(`write_gate`), the legal write is a run of the call's own steps from
+its lifted entry to the lifted next state (`CallStep.liftOwn`). -/
+theorem write_lifts_run {Ψ : RetPolicy} (E : RuntimeEnv A) (G : Nat → Prop) :
+    ∃ K₂, CallStepSkips sK tK K₂ ∧ ∃ c p, ∀ {Qm : Nat → Prop}
+      {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
+      GRun (OwnStepM A Ψ kQ Qm khf) env c p (κK.lift [] sK) (κK.lift ([] ++ K₂) tK) := by
+  have hd : Discipline kQ khf (κK.lift [] sK) := by rw [κK_lift]; exact κK_disc
+  have hl : (κK.lift [] sK).Laid A khf := by rw [κK_lift]; exact kV_wf.laid.laidOff
+  have ht : (κK.lift [] sK).g.TokensOK := by rw [κK_lift]; exact str_tokens _ rfl rfl rfl _ _
+  exact CallStep.liftOwn (GState.callIdle_nil rfl) (sK_write E G) hd hl ht (write_gate G)
 
 /-! ### A drop's packability: a child at `2 ^ 48` on `aarch64_va52`
 

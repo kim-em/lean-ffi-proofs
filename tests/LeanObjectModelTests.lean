@@ -75,6 +75,7 @@ import LeanObjectModelTests.OwnForceMixedOutcome
 import LeanObjectModelTests.PendingEdge
 import LeanObjectModelTests.OwnedRuns
 import LeanObjectModelTests.InPlaceUpdates
+import LeanObjectModelTests.KeepsUpdate
 import LeanObjectModelTests.Loan
 import LeanObjectModelTests.LoanNest
 import LeanObjectModelTests.LoanKept
