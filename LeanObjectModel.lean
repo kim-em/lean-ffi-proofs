@@ -25,6 +25,7 @@ public import LeanObjectModel.Balance
 public import LeanObjectModel.Frame
 public import LeanObjectModel.Runtime
 public import LeanObjectModel.CallRules
+public import LeanObjectModel.MarkLeaf
 public import LeanObjectModel.RuntimeFacts
 public import LeanObjectModel.Repr.Derive
 public import LeanObjectModel.FreeFacts
