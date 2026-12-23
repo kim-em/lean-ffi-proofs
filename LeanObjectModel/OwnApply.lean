@@ -700,8 +700,12 @@ abbrev CodeRunsAt (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf
 
 /-- **The code's run from `CodeRunsAt`**, along the other threads' steps
 the execution takes: a run of the callee's frame from `κ` to the end of
-a lifted run, with what `CodeRunsAt` gives there.
-At a general run index `P`; `CodeRunsAt.run` is its instance at `P = ⊥`. -/
+a lifted run, with what `CodeRunsAt` gives there. The run is of some
+lifted run of the execution's events, not necessarily one through the
+other threads' steps `hE` names: two steps of theirs may leave the same
+view and bytes, and `CodeRunsAtP` gives a lifted run from `hE`, not that
+one; what it gives at the end holds of every lifted run, so of this one.
+At a general run index `Pw`; `CodeRunsAt.run` is its instance at `Pw = ⊥`. -/
 theorem CodeRunsAtP.run {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {κ : RunState} {spec : CodeSpec}
     {xs : List Nat} {V : AllocView} {rd : ByteReader} {P : Nat → RunState → Prop}
     (h : CodeRunsAtP A Ψ Q₀ Q Pw hf κ spec xs V rd P) (hd : DisciplineP Q Pw hf κ) (hl : κ.Laid A hf)
@@ -743,7 +747,10 @@ objects of `Q₀` outside `P` are related by a `Rely` step, each object of
 `Q \ Q₀` by a `LentRun`, in `P` or not (an object-level relation: the
 other threads' writes of a shared lent object are `InPlaceStep`s of it,
 `SharedWrite.inPlaceStep`, `SharedRun.lentRun`), and each object of
-`Q₀ ∩ P` by a `SharedRun`, the other threads' writes of it admitted. -/
+`Q₀ ∩ P` by a `SharedRun`, the other threads' writes of it admitted. As for `CodeRunsAtP.run`, the run
+is of some lifted run of the execution's events, not necessarily one
+through the steps `hE` names; the frame holds of it. There is no
+`CodeRunsAt.runMut`: at `Pw = ⊥` its last clause is empty. -/
 theorem CodeRunsAtP.runMut {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {κ : RunState}
     {spec : CodeSpec} {xs : List Nat} {V : AllocView} {rd : ByteReader} {P : Nat → RunState → Prop}
     (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
@@ -903,7 +910,7 @@ from the entry along the steps they take (`ILifts.trace`), and every
 such lift (`ILifts.fin`), ends at the outcome's view and bytes,
 holding the result's reference and no token (the return state's
 `resultRefs`, no raw or reserved block).
-At a general run index `P`; `ILiftsAt.codeRunsAt` is its instance at `P = ⊥`. -/
+At a general run index `Pw`; `ILiftsAt.codeRunsAt` is its instance at `Pw = ⊥`. -/
 theorem ILiftsAtP.codeRunsAt {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
     {κ : RunState} {spec : CodeSpec} {xs : List Nat} {V : AllocView} {rd : ByteReader}
     {P : Nat → RunState → Prop} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
@@ -938,8 +945,11 @@ observation of its operations alone, its own steps an idle call's**
 (`ILifts.traceIdle`, `ILifts.fin`): as `ILiftsAt.codeRunsAt` with
 `CodeRunsAt.run` there, the run built so that each of its own steps is
 from and to a state at which the call's own marking is idle, with no
-other threads' step.
-At a general run index `P`; `ILiftsAt.codeRunIdle` is its instance at `P = ⊥`. -/
+other threads' step. The run is built so (`ILiftsP.traceIdle`), but the
+conclusion states it with the other threads' steps `OtherStepP`, so it
+does not by itself rule them out; it gives the idle states at the own
+steps.
+At a general run index `Pw`; `ILiftsAt.codeRunIdle` is its instance at `Pw = ⊥`. -/
 theorem ILiftsAtP.codeRunIdle {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
     {κ : RunState} {spec : CodeSpec} {xs : List Nat} {V : AllocView} {rd : ByteReader}
     {P : Nat → RunState → Prop} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)

@@ -211,7 +211,7 @@ callee's marking parks at most its references and its frame's
 through `resume`; what it reserves is checked against the own steps'
 first index, fewer protected objects in the caller (`Q ⊆ Q'`, `hQ`;
 `Qm ⊆ Qm'` is no longer read, the walk checking `Q₀`).
-At a general run index `P`; `OwnStepM.resume` is its instance at `P = ⊥`. -/
+At a general run index `Pw`; `OwnStepM.resume` is its instance at `Pw = ⊥`. -/
 theorem OwnStepM.resumeP {Pw : Nat → Prop} {Q Q' Q'' Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
     {a : Nat → Nat} {t t' : RunState} (hQ : ∀ x, Q x → Q' x) (_hQm : ∀ x, Qm x → Qm' x)
     (h : OwnStepM A ((Qm, hf) :: Ψ) Q' Qm' (σ.calleeHf hf a) c p t t') (hd : DisciplineP Q'' Pw (σ.calleeHf hf a) t) (hht : t.hfTok = fun b => σ.hfTok b ∨ σ.mineTok b) :
@@ -322,7 +322,7 @@ tokens it keeps (the callee's and its frame's) are the caller's and its
 frame's. The callee's policy is the caller's level on the caller's
 policy: a ref's exchange in the callee's run keeps what the caller's
 frame retains.
-At a general run index `P`; `OtherStep.resume` is its instance at `P = ⊥`. -/
+At a general run index `Pw`; `OtherStep.resume` is its instance at `Pw = ⊥`. -/
 theorem OtherStepP.resume {Pw : Nat → Prop} {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a : Nat → Nat}
     {t t' : RunState} (hQ : ∀ x, Q x → Q' x)
     (h : OtherStepP A ((Q, hf) :: Ψ) Q' Pw (σ.calleeHf hf a) c p t t')
@@ -430,7 +430,7 @@ so the callee's and its frame's references together are the caller's
 and its frame's, which `Discipline.committed` asks to be committed
 either way; the callee holds no token, and the caller's are its
 frame's.
-At a general run index `P`; `Discipline.callee` is its instance at `P = ⊥`. -/
+At a general run index `Pw`; `Discipline.callee` is its instance at `Pw = ⊥`. -/
 theorem DisciplineP.callee {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} {a : Nat → Nat}
     (hd : DisciplineP Q Pw hf σ) (ha : ∀ q, a q ≤ σ.mine q) (hidle : σ.g.CallIdle) :
     DisciplineP Q Pw (σ.calleeHf hf a) (σ.callee a) := by
@@ -727,7 +727,7 @@ the rest of `P` held by the callee's frame); seen from the caller its
 own steps protect any `Q₀ ⊆ P₀` and the other threads' any `Q ⊆ P`
 (fewer protected objects, fewer constraints). With `Q₀ = Q = P₀ = P` it
 is `GRun.resume`, traced.
-At a general run index `P`; `TRun.resume` is its instance at `P = ⊥`. -/
+At a general run index `Pw`; `TRun.resume` is its instance at `Pw = ⊥`. -/
 theorem TRun.resumeP {Pw : Nat → Prop} {P₀ P Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
     {a : Nat → Nat} {tr : List RunStep} {t t' : RunState} (hP₀ : ∀ x, P₀ x → P x)
     (hM : ∀ x, P x → ¬ P₀ x → 0 < σ.calleeHf hf a x)
@@ -766,7 +766,7 @@ theorem TRun.resume {P₀ P Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : 
 discipline at the callee's entry (`P`, which may protect what the caller
 keeps over the call but does not protect itself); `TRun.nest` derives it
 from the caller's (`Discipline.callee`).
-At a general run index `P`; `TRun.nestFrom` is its instance at `P = ⊥`. -/
+At a general run index `Pw`; `TRun.nestFrom` is its instance at `Pw = ⊥`. -/
 theorem TRun.nestFromP {Pw : Nat → Prop} {P₀ P Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
     {a : Nat → Nat} {tr : List RunStep} {t : RunState} (ha : ∀ q, a q ≤ σ.mine q)
     (hd : DisciplineP P Pw (σ.calleeHf hf a) (σ.callee a)) (hP₀ : ∀ x, P₀ x → P x)
@@ -803,7 +803,7 @@ must have a reference in the caller's frame (`hM`, at `hf`): one lent
 only through a reference the caller keeps over the call (`0 <
 σ.calleeHf hf a x`, `hf x = 0`) needs `TRun.nestFrom`, from a
 separately established callee discipline.
-At a general run index `P`; `TRun.nest` is its instance at `P = ⊥`. -/
+At a general run index `Pw`; `TRun.nest` is its instance at `Pw = ⊥`. -/
 theorem TRun.nestP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a : Nat → Nat}
     {tr : List RunStep} {t : RunState} (hd : DisciplineP Q Pw hf σ) (ha : ∀ q, a q ≤ σ.mine q) (hidle : σ.g.CallIdle)
     (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
@@ -835,7 +835,7 @@ theorem TRun.nest {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
 /-- **A nested callee's run keeps what its caller kept**: `GRun.nestInPlace`'s
 run, each own step's state above the caller's references less those
 passed (`σ.mine - a`, the part `resume` adds back).
-At a general run index `P`; `GRun.nestAbove` is its instance at `P = ⊥`. -/
+At a general run index `Pw`; `GRun.nestAbove` is its instance at `Pw = ⊥`. -/
 theorem GRun.nestAboveP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
     {a : Nat → Nat} {t : RunState} (hd : DisciplineP Q Pw hf σ) (ha : ∀ q, a q ≤ σ.mine q)
     (hidle : σ.g.CallIdle) (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
@@ -862,7 +862,7 @@ theorem GRun.nestAbove {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
 
 /-- `GRun.nestAbove` for an idle callee's run: the caller's run is an
 idle call's (the resumed states are the callee's global states).
-At a general run index `P`; `GRun.nestAboveIdle` is its instance at `P = ⊥`. -/
+At a general run index `Pw`; `GRun.nestAboveIdle` is its instance at `Pw = ⊥`. -/
 theorem GRun.nestAboveIdleP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
     {a : Nat → Nat} {t : RunState} (hd : DisciplineP Q Pw hf σ) (ha : ∀ q, a q ≤ σ.mine q)
     (hidle : σ.g.CallIdle) (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
@@ -925,8 +925,13 @@ discipline at `P` holds at the callee's end seen from the caller, the
 objects of `Q₀` outside `P` are related by a `Rely` step, each object of
 `Q \ Q₀` by a `LentRun`, in `P` or not (an object-level relation,
 `SharedRun.lentRun`), and each object of `Q₀ ∩ P` by a `SharedRun`, the
-other threads' writes of it admitted. `GRun.nestInPlace` is the frame
-at `P = ⊥`. -/
+other threads' writes of it admitted. Each object of `Q \ Q₀` must have
+a reference in the caller's frame (`hM`, at `hf`, as for
+`GRun.nestInPlace`): one lent only through a reference the caller keeps
+over the call (`0 < σ.calleeHf hf a x`, `hf x = 0`) needs
+`TRun.nestFromP`, from a separately established callee discipline, which
+gives the run but not this frame. `GRun.nestInPlace` is the frame at
+`Pw = ⊥` without the discipline at the end. -/
 theorem GRun.nestInPlaceP {Pw Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
     {a : Nat → Nat} {t : RunState} (hd : DisciplineP Q Pw hf σ) (ha : ∀ q, a q ≤ σ.mine q)
     (hidle : σ.g.CallIdle) (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
