@@ -10,18 +10,20 @@ public import LeanObjectModel.RuntimeFacts
 /-!
 # A call's own `lean_mark_mt` of a leaf object (S2)
 
-The walk of `lean_mark_mt(c)` from an object `c` that pushes no word
-(`ObjBody.markPushList`: a constructor with no fields, say) and whose
-count `is_unshared` accepts is one iteration: it writes `markMtRc` of
-`c`'s count over `c`'s count word, makes no growth request, and marks
+The walk of `lean_mark_mt(c)` from an object `c` that is not an external
+object (whose marking calls its class's `m_foreach`, object.cpp:708-712),
+pushes no word (`ObjBody.markPushList`: a constructor with no fields,
+say) and has a count `is_unshared` accepts is one iteration: it writes
+`markMtRc` of `c`'s count over `c`'s count word, makes no growth request, and marks
 `c` alone (`MarkSet`). So a code that marks such an object it holds and
 returns it, its arguments' references being exactly the result's, meets
 the sequential contract at every entry (`SCallPost.markLeaf`), whatever
 the rest of the heap: the mark event's conditions (`IRun.mark`), its
 whole-view result (`MarkMtResult`, `CallEvent.Seq`) and its demand
-(none, `ICallObs.demand`). At a count `is_unshared` rejects, the walk
-marks nothing and the same code meets the contract with the view and
-bytes unchanged (`SCallPost.markShared`).
+(none, `ICallObs.demand`). At a count `is_unshared` rejects, `lean_mark_mt`
+returns before it builds a worklist (object.cpp:681-689): the model's
+walk is one skipped step, it marks nothing, and the same code meets the
+contract with the view and bytes unchanged (`SCallPost.markShared`).
 -/
 
 @[expose] public section
@@ -112,8 +114,10 @@ theorem SCallPost.markLeaf {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy
 
 /-- **A code that marks an object already shared and returns it**: the
 call's `lean_mark_mt(c)` on an object whose count `is_unshared` rejects
-marks nothing (an empty `MarkSet`, one skipped iteration) and leaves the
-view and bytes as they are, so the code meets the sequential contract at
+marks nothing and leaves the
+view and bytes as they are (it returns before it builds a worklist,
+object.cpp:681-689; the model's `MarkRun` is one skipped step, its
+`MarkSet` empty), so the code meets the sequential contract at
 any such entry (`SCallPost`), its result `c` with its arguments'
 references. -/
 theorem SCallPost.markShared {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {args : List Nat}

@@ -25,8 +25,10 @@ closure `kC` (at `0x40`, no captures), whose code marks the capture
   give.
 - `lean_apply_1(fM, box 0)` from the caller's entry state returns
   (`m_apply1`): the release frees `fM`, the code marks `kC` from 1 to
-  `markMtRc 1 = -1`, a count no operation writes (`SeqMarkSpec.runRcOK`).
-  So no `CallObs` reaches the return under `CallPost`
+  `markMtRc 1 = -1`. Every count after the release is `RcOK` and every
+  operation keeps that (`SeqMarkSpec.runRcOK`), while `-1` is not `RcOK`
+  (a drop can write `-1`, but only from `-2`, which is not `RcOK`
+  either). So no `CallObs` reaches the return from that entry under `CallPost`
   (`apply1_callPost_of`, `apply1_callPost`), and no execution of the
   code is a `CallObs.toI` (`applyN_callPost_of`).
 - `lean_apply_2(fM, box 0, box 0)` returns (`m_applyOver`): the code
