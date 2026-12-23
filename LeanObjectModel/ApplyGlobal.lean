@@ -1201,8 +1201,10 @@ fresh closure, over the invariant, the premise and the layout holding
 there. The fresh closure's references are the old one's fixed arguments
 and the arguments, all of which the state read; it is allocator-backed,
 at a packable address when the environment's fresh blocks are
-(`FixArgs.packable`). -/
-theorem FixArgs.callGlobal {f r : Nat} {args : List Nat} {V V' : AllocView}
+(`FixArgs.packable`). With the objects at untracked counts kept at
+untracked counts, what `ApplyAux.callGlobal_events` composes;
+`FixArgs.callGlobal` is the merged statement. -/
+theorem FixArgs.callGlobal_keeps {f r : Nat} {args : List Nat} {V V' : AllocView}
     {rd rd' : ByteReader} (hpk : E.Packable)
     (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
     (hW : (CallState.entry (f :: args) V rd).ReadsLaid A R resv) (hp : ¬ IsScalar f)
@@ -1333,6 +1335,23 @@ theorem FixArgs.callGlobal {f r : Nat} {args : List Nat} {V V' : AllocView}
     rw [hrn] at how; cases how
   · have e : c ≠ r := fun e => by rw [e, hrn] at hc; cases hc
     exact hkb.2 c o (by simp [LeanHeap.set, e, hc]) hu
+
+/-- **`fix_args` from an application's state**: an entry state on the
+fresh closure, over the invariant, the premise and the layout holding
+there (`FixArgs.callGlobal_keeps`, which also keeps the objects at
+untracked counts). -/
+theorem FixArgs.callGlobal {f r : Nat} {args : List Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (hpk : E.Packable)
+    (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
+    (hW : (CallState.entry (f :: args) V rd).ReadsLaid A R resv) (hp : ¬ IsScalar f)
+    (hC : CallGlobal ext L D (CallState.entry (f :: args) V rd) K)
+    (hR : CallReads R B L D (CallState.entry (f :: args) V rd))
+    (h : FixArgs E f args V rd (.ok (r, V', rd'))) :
+    ∃ K₂, CallGlobal ext L D (CallState.entry [r] V' rd') (K ++ K₂) ∧
+      CallReads R B L D (CallState.entry [r] V' rd') ∧
+      (CallState.entry [r] V' rd').ReadsLaid A R resv :=
+  let ⟨K₂, hC₂, hR₂, hW₂, _⟩ := FixArgs.callGlobal_keeps hpk hG hB hW hp hC hR h
+  ⟨K₂, hC₂, hR₂, hW₂⟩
 
 /-- `apply_oversat`'s exclusive arm before the call: the closure retired
 (its block reserved, `AllocView.retire`, not pending before), and the
@@ -1634,9 +1653,11 @@ be exact: an object may have more edges than its count, `stale` ones
 (the invariant's ledger), and the bytes of an object the call does not
 read need not encode it. The ledger gains the codes' marks' resets
 `R₂`, each at an untracked count after the application
-(`UntrackedResets`; a callee whose sequential execution marks an object
-at a tracked count resets it, `markResetLedger`, so the ledger cannot
-stay `L`), and some skips `K₂`, each at an untracked count after the
+(`UntrackedResets`; a callee's mark corrects the ledger where it resets
+a count, `markMtResets`, by a nonzero `reset` entry, `MarkResets`: an
+object at a count `n` the mark sets to `LEAN_RC_STICKY` other than
+`0x70000000`, say; one at an ordinary count `3`, marked `-3`, keeps its
+raw count and needs none), and some skips `K₂`, each at an untracked count after the
 application (`CallGlobal.skips`): this states that the invariant is
 kept, not which resets and skips the application records (each code's
 run's are exact, `CodeCall.globalInv_events`). The premise holds on the ledger
@@ -1677,7 +1698,7 @@ theorem ApplyAux.callGlobal_events {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S
         · exact hfix w hw
         · exact hargs w (List.mem_of_mem_take hw)
       split at h
-      · obtain ⟨K₂, hC₂, hR₂, hW₂, hk₂⟩ := FixArgs.callGlobal hpk hG hB hW hp hC hR h
+      · obtain ⟨K₂, hC₂, hR₂, hW₂, hk₂⟩ := FixArgs.callGlobal_keeps hpk hG hB hW hp hC hR h
         exact ⟨.inr (FixArgs.result_lt h), [], K₂, UntrackedResets.nil _, fun _ => rfl, by simpa using hC₂,
           by simpa using hR₂, hW₂, hk₂⟩
       · obtain ⟨spec, hs, V₁, rd₁, hrel, hpre, hpost⟩ := h

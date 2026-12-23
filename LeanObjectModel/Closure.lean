@@ -54,7 +54,11 @@ state its executions obey the operation rules of decision 26 b′
 (`CallRules.lean`, through `CodeSpec.Legal`) within its resource bound,
 and each returns or ends in a resource failure (`CodeSpec.Progress`);
 under the allocator and termination premises it returns from an entry
-with room for its bound (`CodeSpec.returns_events`, `apply1_returns_events`). So code
+with room for its bound, or ends in a failed mark (`new[]` refusing one
+of its `lean_mark_mt`s' worklist growth requests, which the Lean
+allocator premise does not cover, SPILLSERVE; `CodeSpec.returns_events`,
+`apply1_returns_events`), and returns when its executions are
+operations alone (`CodeSpec.returns`, `apply1_returns`). So code
 that allocates its result can be an `IsFun`. Its captures may be heap
 objects: the code may assume a capture invariant, local to what the
 captures reach (`CapturesLocal`), which holds now and which the release

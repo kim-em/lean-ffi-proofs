@@ -1219,8 +1219,8 @@ over-application, from a state over the invariant on the closure and
 the arguments (`CallGlobal`) with the premise (`CallReads`) and the
 layout of what it reads (`CallState.ReadsLaid`), every callee legal at
 the layout of its entry, keeps the frame on what the references outside
-the application (`ext`) reach through owning edges. -/
-theorem ApplyAux.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
+the application (`ext`) reach through owning edges, over any ledger `L`. -/
+theorem ApplyAux.globalFrame_ledger {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
     (hB : ∀ q, B q ≤ ext q) :
     ∀ (fuel : Nat) {L : List InFlight} {f r : Nat} {args : List Nat} {V V' : AllocView}
@@ -1266,9 +1266,25 @@ theorem ApplyAux.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk
         have hf₁ := OverCall.globalFrame hG hB hW hp ho hC hR (hSG fn spec hs) hcall hL hpost hret
         obtain ⟨-, R₁, K₁, hF₁, -, hC₃, hR₃, hW₃, -⟩ := OverCall.callGlobal_events hG hB hW hp ho hC hR
           (hSG fn spec hs) hcall hL hpost hret
-        exact hf₁.trans ((ApplyAux.globalFrame hS hpk hSG hG hB fuel
+        exact hf₁.trans ((ApplyAux.globalFrame_ledger hS hpk hSG hG hB fuel
           (fun w hw => hargs w (List.mem_of_mem_drop hw)) hW₃ hC₃ hR₃ happ).congr
           (count_stale_resets hF₁))
+
+/-- **Application keeps the caller's part** (`GlobalFrame`), at the
+ledger `L` of the section (`ApplyAux.globalFrame_ledger`, its recursion
+over any ledger, the over-application's next call running over the
+ledger with the first call's resets). -/
+theorem ApplyAux.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
+    (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
+    (hB : ∀ q, B q ≤ ext q) :
+    ∀ (fuel : Nat) {f r : Nat} {args : List Nat} {V V' : AllocView}
+      {rd rd' : ByteReader} {K : List InFlight},
+      (∀ w ∈ args, w < addrSpace) → (CallState.entry (f :: args) V rd).ReadsLaid A R resv →
+      CallGlobal ext L D (CallState.entry (f :: args) V rd) K →
+      CallReads R B L D (CallState.entry (f :: args) V rd) →
+      ApplyAux S E fuel f args V rd (.ok (r, V', rd')) →
+      GlobalFrame ext L resv V rd V' rd' :=
+  fun fuel => ApplyAux.globalFrame_ledger hS hpk hSG hG hB fuel
 
 /-- **`Apply` keeps the caller's part**, from the invariant with the
 closure's and the arguments' references among the threads', as in

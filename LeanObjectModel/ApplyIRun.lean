@@ -658,11 +658,14 @@ theorem ApplyObsI.NoEnv.noEnvE : ∀ {obs : ApplyObsI Unit}, obs.NoEnv → obs.N
   | .overAbort .., ⟨h1, h2, obs, rfl⟩ => ⟨h1, h2, ApplyObsI.NoEnvE.code_toI obs⟩
 
 /-- **A sequential application whose codes' executions are observed as
-events is one among other threads with no other threads' step**
-(`ApplyObsI.NoEnvE`): `ApplyAux.toInterleaved` without `OpsOnly`, each
-code's observation its sequential one (`CodeSpec.LegalI`'s first
+events is an interleaved transcript with no boundary step and no `.env`
+event** (`ApplyObsI.NoEnvE`): `ApplyAux.toInterleaved` without `OpsOnly`,
+each code's observation its sequential one (`CodeSpec.LegalI`'s first
 clause: an execution's observation is sequential, `ICallObs.Seq`, so it
-has no `.env` event), marks and failed marks included. -/
+has no `.env` event), marks and failed marks included. A claim about the
+transcript's events, not about a run realizing them: a `.mark` event's
+lifted run may interleave other threads' steps inside its walk; a run of
+the code's own steps alone is `ILiftsAt.codeRunSeq`'s. -/
 theorem ApplyAux.toInterleaved_events {S : CodeSpecs} {E : RuntimeEnv A}
     (hLegal : ∀ fn spec, S fn = some spec → ∀ xs V rd, spec.Pre xs V rd → spec.LegalI E xs V rd) :
     ∀ (fuel f : Nat) (args : List Nat) (V : AllocView) (rd : ByteReader)

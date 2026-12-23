@@ -1914,9 +1914,10 @@ and its exit are on main.
     its caller's (`ILiftsAt.codeRunSeq`: a run of the code's own steps
     alone, its marks' walks run solo, `MarkSegment.soloRun`, no other
     threads' step; `ApplyAux.nestRun`, no premise on the codes'
-    observations) and a sequential application is an interleaved one
-    with no other threads' step (`ApplyAux.toInterleaved_events`, at
-    `ApplyObsI.NoEnvE`); a mark's lift asks its domain (`MarkDom`, every
+    observations) and a sequential application is an interleaved
+    transcript with no boundary step and no `.env` event
+    (`ApplyAux.toInterleaved_events`, at `ApplyObsI.NoEnvE`, a claim on
+    the events, not on a run realizing them); a mark's lift asks its domain (`MarkDom`, every
     mark with a segment in it, `MarkSegmentP.markDom`); the allocator
     premise counts the marks' growth requests beside the grants
     (`AllocServesE`, `CallEvent.requests`). The merged statements over
