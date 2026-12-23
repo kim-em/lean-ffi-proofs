@@ -4765,15 +4765,20 @@ and its exit are on main.
   no writer (`cw = ⊥`), so a big-number call that runs one is outside it.
   The survey of v4.38.0-rc1's big-number primitives (the C wrappers,
   object.cpp:1427-1516; `Init/Data/Nat/Big/{Basic,Div,Int,Mul}.lean` and
-  `BigRuntime.lean`, with their compiled code in `stage0/stdlib`) finds
+  `BigRuntime.lean`, with the release toolchain's IR from its
+  v4.38.0-rc1 `.olean`s) finds
   one such path. `lean_nat_big_to_decimal` (BigRuntime.lean:453-454,
   `natToDecimal`, 212) of a number with `BigNat.n a ≥ decimalSplitDigits`
   (160 64-bit words, Div.lean:348, 381) takes `toDecimal`'s split path
   (382-383); its `chunksRec` (369-378) ends in `chunksPadded`, whose
-  `Array.replicate` is a `lean_mk_array` fill (Div.lean:359-362; compiled,
-  `Div.c`'s `lean_mk_array` in `l_Lean_Runtime_Big_chunksPadded`). Every
-  other object array of the primitives is fresh, threaded owned and read
-  borrowed, so its pushes and pops take the exclusive paths: `chunksLoop`
+  `Array.replicate` is a `lean_mk_array` fill (Div.lean:359-362; in the
+  IR, `Array.replicate` in `Lean.Runtime.Big.chunksPadded`). Every other
+  object array of the primitives is fresh, threaded owned and read
+  borrowed, with no `inc` before its push or pop in the IR, so they take
+  the exclusive paths (`chunksLoop`'s loop state is built fresh by
+  `Prod.mk` each iteration and its `ForInStep` wrapper dropped first, so
+  the IR's branch for a shared state, which increments the array, is
+  never taken): `chunksLoop`
   (Basic.lean:681-690), `renderDecimal` (693-699), `decimalPows`
   (Div.lean:351-356), `parsePows` (394-400) and `ofDigitsDC` (422-425)
   (on the excluded path, the `Array.append` after the fill is exclusive

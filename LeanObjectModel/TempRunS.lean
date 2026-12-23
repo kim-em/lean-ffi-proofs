@@ -64,8 +64,11 @@ read borrowed, so its pushes (`chunksLoop`, Basic.lean:681-690;
 `decimalPows`, Div.lean:351-356; `parsePows`, 394-400; `ofDigitsDC`,
 422-425) and `renderDecimal`'s pop
 (Basic.lean:693-699) take the exclusive paths, in place or the exclusive
-copy (the compiled code, `stage0/stdlib/Init/Data/Nat/Big/{Basic,Div}.c`
-at the tag). One path runs a writer, and is outside this run (STATUS:
+copy (the release toolchain's IR, v4.38.0-rc1 `.olean`: no `inc` of an
+array before its push or pop; `chunksLoop`'s loop state is built fresh by
+`Prod.mk` each iteration and its `ForInStep` wrapper dropped first, so the
+branch for a shared state, which increments the array, is never taken).
+One path runs a writer, and is outside this run (STATUS:
 TEMPRUNS-WRITERS): `lean_nat_big_to_decimal` (BigRuntime.lean:453-454,
 `natToDecimal`, 212) of a number with `BigNat.n a ≥ decimalSplitDigits`
 (160 64-bit words, Div.lean:348, 381) takes `toDecimal`'s split path
