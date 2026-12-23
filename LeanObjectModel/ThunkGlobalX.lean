@@ -79,23 +79,6 @@ theorem ApplyAux.callGlobal_events_nilX {S : CodeSpecs} (hS : CodeSpecs.LegalLai
   rw [List.nil_append] at hU hC₂
   exact ⟨hrc, R₂, K₂, hU, hz, hC₂, hR₂.resets hU, hW₂, hk⟩
 
-/-- **Application with ref exchanges keeps the frame, on the base
-ledger** (`ApplyAux.globalFrame_ledgerX` with no resets). -/
-theorem ApplyAux.globalFrame_nilX {S : CodeSpecs} (hS : CodeSpecs.LegalLaidX E S)
-    (hpk : E.Packable)
-    (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
-    (hB : ∀ q, B q ≤ ext q) (hsw : CodeSpecs.SwapsKeepKept (A := A) S B L D)
-    (hKu : CodeSpecs.SwapsUnprotectedLaid (A := A) S B L D)
-    (fuel : Nat) {f r : Nat} {args : List Nat} {V V' : AllocView}
-    {rd rd' : ByteReader} {K : List InFlight}
-    (hargs : ∀ w ∈ args, w < addrSpace) (hW : (CallState.entry (f :: args) V rd).ReadsLaid A R resv)
-    (hC : CallGlobal ext L D (CallState.entry (f :: args) V rd) K)
-    (hR : CallReads R B L D (CallState.entry (f :: args) V rd))
-    (h : ApplyAux S E fuel f args V rd (.ok (r, V', rd'))) :
-    GlobalFrame ext L resv V rd V' rd' :=
-  ApplyAux.globalFrame_ledgerX hS hpk hSG hG hB hsw hKu fuel (Rs := []) hargs hW
-    (by rw [List.append_nil]; exact hC) (UntrackedResets.nil _) hR h
-
 /-! ### The invariant -/
 
 /-- **Forcing a thunk with ref exchanges over the global invariant** (`ThunkForce.callGlobal_events` over `CodeSpecs.LegalLaidX`), every callee meeting the Kept device on `L`: the application at the cleared view by `ApplyAux.callGlobal_events_nilX`. -/
@@ -459,7 +442,7 @@ theorem ThunkGetOwn.globalInvX {S : CodeSpecs} (hS : CodeSpecs.LegalLaidX E S) (
 
 /-! ### The full frame off the thunk -/
 
-/-- **Forcing a thunk with ref exchanges keeps the caller's part off the thunk** (`ThunkForce.globalFrame` over `CodeSpecs.LegalLaidX`), every callee meeting the Kept device and the frame device on `L`: the application's full frame at the cleared view by `ApplyAux.globalFrame_nilX`. -/
+/-- **Forcing a thunk with ref exchanges keeps the caller's part off the thunk** (`ThunkForce.globalFrame` over `CodeSpecs.LegalLaidX`), every callee meeting the Kept device and the frame device on `L`: the application's full frame at the cleared view by `ApplyAux.globalFrame_ledgerX` with no resets. -/
 theorem ThunkForce.globalFrameX {S : CodeSpecs} (hS : CodeSpecs.LegalLaidX E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
     (hB : ∀ q, B q ≤ ext q) (hsw : CodeSpecs.SwapsKeepKept (A := A) S B L D)
@@ -485,7 +468,8 @@ theorem ThunkForce.globalFrameX {S : CodeSpecs} (hS : CodeSpecs.LegalLaidX E S) 
       (V.setThunk t hdr size 0 0) rd₁ :=
     HeapFrame.setThunk hX hres hnt ht (Nat.le_add_right _ _)
       (by simp only [Obj.extent]; omega) hw1
-  have hf₂ := ApplyAux.globalFrame_nilX hS hpk hSG hG hB hsw hKu _ hargs hW₁ hC₁ hR₁ happ.2
+  have hf₂ := ApplyAux.globalFrame_ledgerX hS hpk hSG hG hB hsw hKu _ (Rs := []) hargs hW₁
+    (by rw [List.append_nil]; exact hC₁) (UntrackedResets.nil _) hR₁ happ.2
   have hsub : ∀ q, GlobalProtectedOff t ext L V.heap q →
       GlobalProtected ext L (V.setThunk t hdr size 0 0).heap q :=
     fun q hq => hq.protected_of (fun y hy => by

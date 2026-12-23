@@ -604,8 +604,10 @@ off it (`ThunkGetOwn.globalFrame_cut`, every premise discharged, the Kept
 device at a ledger entry it constrains). The kept target `k`, present at
 the entry, is kept by `x`'s edge alone (`not_kept_Hx`); the run's one
 exchange, of the other ref `q`'s word, keeps it kept (`RefSwapKeepsKept`
-at the actual swap), and `k` keeps its shape. `q`, a ref at the entry,
-is outside the cut part, and the full frame off the thunk fails at it. -/
+at the actual swap), and `k` keeps its shape. `q`, a ref at the entry
+and a root of the cut part, keeps its shape as a ref there but not its
+slot word, which the cut frame omits; the full frame off the thunk, which
+keeps its whole shape, fails at it. -/
 theorem test_c (E : RuntimeEnv A) :
     ThunkGetOwn gSpecs E 0xC0 V₀ rd₀ (.ok (box 0, V', rd')) ∧
       HeapFrameCut (IsRefAt V₀.heap) (GlobalProtectedOffCut (IsRefAt V₀.heap) 0xC0 ext L V₀.heap)
