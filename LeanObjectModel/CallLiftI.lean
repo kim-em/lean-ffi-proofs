@@ -896,8 +896,9 @@ call's declared globals `G` and what is asked at the end, `Fin`:
   `RefSwapEffect.ownStepPut`, and for a put no get window open on `x`,
   `k = .put → …`, of a swap or take asking nothing; on the
   single-threaded path, `0 < rc`, the store's authority, the call's
-  references or its caller's frame holding `x`, or, held by neither (a
-  ref borrowed from a field, `@& Ref`, REFST-BORROW), an object the call
+  references or its caller's frame holding `x`, or, held by neither
+  beyond what the store takes in (a ref borrowed from a field, `@& Ref`,
+  REFST-BORROW), an object the call
   reaches, other than `x`,
   having an owning edge to it, and `UpdateKeeps`, `OwnStepM.update`'s
   domain, `RefSwapEffect.ownRefUpd`), and the rest asked at the lift of

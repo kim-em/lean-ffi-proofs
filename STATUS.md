@@ -1896,11 +1896,12 @@ and its exit are on main.
     would mark a protected root no segment; `Ref.set` on a multi-threaded ref a
     `RefSwapEffect`, a single-threaded one's a `RefSwapEffect` on its own
     path (`effectST`), lifted when the caller's frame holds the ref
-    (`SwapLiftST`) and, held by no thread, when an object the call
-    reaches has an owning edge to it (`SwapLiftField`, a ref borrowed
-    from a parent's field, REFST-BORROW, a completeness fix of the
-    call's lift; `SwapLiftSelf`, the field-backed ref storing an alias of
-    itself the call consumes), and rejected by `ILifts` without the
+    (`SwapLiftST`) and, when no reference to it survives the store's
+    consumption, when an object the call reaches has an owning edge to
+    it (REFST-BORROW, a completeness fix of the call's lift:
+    `SwapLiftField`, a ref borrowed from a parent's field and held by no
+    thread; `SwapLiftSelf`, a field-backed ref the call holds one
+    reference to, an alias of itself that the store consumes), and rejected by `ILifts` without the
     store's authority (no reference and no owning edge to it); the same
     borrowed store as another thread's step an `UpdateStep` only through
     `recv`'s new disjunct (`envUpdate`, `old_recv_fails`), which the

@@ -1040,9 +1040,9 @@ path (object.cpp:550-584), with no authority the merged rule asked
 (`c T < mine T`, `0 < hf T`). `P`'s owning edge is the authority:
 - `claimField`: the claim as the call's own step
   (`OwnStepM.thunkClaimField`, `OwnStepM.update`'s third `own` disjunct);
-- `no_edge_fails`: with no owning edge to the thunk (at `OwnForce`'s
-  first fixture, whose thunk nothing refers to, held by the caller's
-  frame, here at a frame holding nothing) no authority holds;
+- `noEdge_own_fails`, `noEdge_priv`, `noEdge_rule`: with `P`'s field
+  dropped (`s₀`), `OwnStepM.update`'s `own` fails at `T` while its
+  `priv` holds;
 - `envUpdate`, `old_recv_fails` and `envWrite`: the same claim as
   another thread's step, an `UpdateStep` only through `recv`'s widened
   disjunct, which the rely admitted before as a slot write
@@ -1138,19 +1138,62 @@ theorem old_own_fails (c : Nat → Nat) :
   · exact absurd h (Nat.not_lt_zero _)
   · exact absurd h (by decide)
 
-/-- **With no owning edge to the thunk, no authority holds**: at
-`OwnForce`'s first fixture, whose thunk nothing refers to, at a frame
-holding nothing, the call's own update of the thunk has no `own`. -/
-theorem no_edge_fails (c : Nat → Nat) :
-    ¬ (c 0x40 < LeanObjectModelTests.OwnForce.s.mine 0x40 ∨
-      (∃ size w, (T.2 = .sealed .ref size w ∨ T.2 = .sealed .thunk size w) ∧ 0 < (fun _ => 0) 0x40) ∨
-      (∃ size w, T.2 = .sealed .ref size w ∨ T.2 = .sealed .thunk size w) ∧
-        ∃ z, z ≠ 0x40 ∧ CallAccessible (fun _ => 0) LeanObjectModelTests.OwnForce.s z ∧
-          LeanObjectModelTests.OwnForce.s.g.OwnsEdge z 0x40) := by
+/-! ### With no owning edge, the rule refuses
+
+`s₀` is `s` with `P`'s field dropped: nothing refers to `T`, no thread
+holds it, and the caller's frame holds only `P`. Every premise of
+`OwnStepM.update` at `T` that concerns authority but `own` holds
+(`noEdge_priv`: `T` is not another thread's, nor a deletion's);
+`own` fails (`noEdge_own_fails`), stated against the rule itself: the
+theorem `noEdge_rule` elaborates only if the negated disjunction is
+`OwnStepM.update`'s `own` premise at this state. -/
+
+def P₀ : Obj := (⟨1, 16, 1, 0⟩, .ctor [] [])
+
+def l₀ : List (Nat × Obj) := [(0x40, T), (0x80, F), (0x200, P₀)]
+
+def s₀ : RunState := ⟨⟨⟨.ofList l₀, [], [(0x40, 24), (0x80, 24), (0x200, 16)]⟩, readerOf l₀, held,
+  [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+/-- `OwnStepM.update`'s `own` premise at `T` in `s₀`, for a call
+consuming `c`. -/
+abbrev NoEdgeOwn (c : Nat → Nat) : Prop :=
+  c 0x40 < s₀.mine 0x40 ∨
+    (∃ size w, (T.2 = .sealed .ref size w ∨ T.2 = .sealed .thunk size w) ∧ 0 < caller 0x40) ∨
+    (∃ size w, T.2 = .sealed .ref size w ∨ T.2 = .sealed .thunk size w) ∧
+      ∃ z, z ≠ 0x40 ∧ CallAccessible caller s₀ z ∧ s₀.g.OwnsEdge z 0x40
+
+/-- `NoEdgeOwn` is the rule's premise: `OwnStepM.update` at `T` takes it
+as its `own`. -/
+theorem noEdge_rule {c p : Nat → Nat} {s' : RunState} {o' : Obj}
+    (step : UpdateStep A (fun _ => False) c p s₀.g s'.g 0x40 T o') (own : NoEdgeOwn c) : True :=
+  have _ := @OwnStepM.update A [] (fun _ => False) (fun _ => False) caller c p s₀ s' 0x40 T o' step own
+  trivial
+
+/-- The other authority premise holds at `T`: no thread but the call's
+holds a reference reaching it, and no deletion does. -/
+theorem noEdge_priv : ¬ Accessible caller s₀ 0x40 ∧ ¬ DelAccess s₀ 0x40 := by
+  have rc : ∀ p ∈ l₀, p.2.1.rc ≠ 0 := by decide
+  suffices ∀ x, ¬ Accessible caller s₀ x ∧ ¬ DelAccess s₀ x from this 0x40
+  intro x
+  refine ⟨fun h => ?_, fun h => ?_⟩
+  · induction h with
+    | @root r h =>
+      rcases h with h | ⟨⟨o, ho, h0⟩, -⟩
+      · exact absurd h (by show ¬ 0 + caller r < held r; simp [caller, held])
+      · exact rc _ (mem_of_lookup ho) h0
+    | edge _ _ _ _ ih => exact ih
+  · induction h with
+    | root h => exact nomatch h
+    | edge _ _ _ _ ih => exact ih
+
+/-- **With no owning edge to the thunk, `own` fails**: neither the call
+nor its caller's frame holds `T`, and no object refers to it. -/
+theorem noEdge_own_fails (c : Nat → Nat) : ¬ NoEdgeOwn c := by
   rintro (h | ⟨_, _, -, h⟩ | ⟨-, z, -, -, oz, hoz, hlt⟩)
   · exact absurd h (Nat.not_lt_zero _)
-  · exact absurd h (Nat.lt_irrefl 0)
-  · have key : ∀ p ∈ LeanObjectModelTests.OwnForce.l, p.2.2.refs.count 0x40 = 0 := by decide
+  · exact absurd h (by decide)
+  · have key : ∀ p ∈ l₀, p.2.2.refs.count 0x40 = 0 := by decide
     rw [key _ (mem_of_lookup hoz)] at hlt
     exact absurd hlt (Nat.not_lt_zero _)
 
@@ -1160,16 +1203,21 @@ def gE : GState := s.g
 
 def gE' : GState := (s.thunkClaim 0x40 tHdr 24 0x80 rd₁).g
 
-/-- **The borrowed thunk's claim as another thread's in-place update**:
-the thread holds `P`, forces `T` through `P`'s field; an `UpdateStep`
-through `recv`'s second disjunct (a thunk, `P`'s owning edge). -/
-theorem envUpdate : UpdateStep A (fun _ => False) (fun _ => 0) (argRefs [0x80]) gE gE' 0x40 T
-    (tHdr, .sealed .thunk 24 [0, 0]) := by
+/-- The claimed thunk's layout after the byte write, from the fixture's
+layout (`AllocView.LaidOff.clearThunkSlot`): no step rule involved. -/
+theorem objAt₁ : ObjAt A gE'.rd 0x40 (tHdr, .sealed .thunk 24 [0, 0]) := by
   have hX : ¬ (0x40 ∈ s.g.D ∨ ¬ Visible caller s 0x40) := fun h =>
     h.elim (fun h => nomatch h) fun h =>
       h (CallAccessible.visible (OwnedReach.edge (y := 0x200) (o := P) edge.1 rfl (by decide) trivial))
   have hlaid := AllocView.LaidOff.clearThunkSlot (show s.Laid A caller from wf.laid.laidOff) hX (show s.g.V.heap 0x40 = some T from rfl)
     hw₁ hz₁
+  exact hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX
+
+/-- **The borrowed thunk's claim as another thread's in-place update**:
+the thread holds `P`, forces `T` through `P`'s field; an `UpdateStep`
+through `recv`'s second disjunct (a thunk, `P`'s owning edge). -/
+theorem envUpdate : UpdateStep A (fun _ => False) (fun _ => 0) (argRefs [0x80]) gE gE' 0x40 T
+    (tHdr, .sealed .thunk 24 [0, 0]) := by
   have hact := UpdateAct.store (o := (tHdr, .sealed .thunk 24 [0, 0x80]))
     (SlotStore.thunkClaim (size := 24) (show (0x80 : Nat) ≠ 0 by decide))
   simp only [thunk_refWord_zero, thunk_refWord (show (0x80 : Nat) ≠ 0 by decide)] at hact
@@ -1192,7 +1240,7 @@ theorem envUpdate : UpdateStep A (fun _ => False) (fun _ => 0) (argRefs [0x80]) 
     marks := rfl
     pend := rfl
     writes := fun x hx => hw₁ x (by have : T.extent = 24 := rfl; omega)
-    objAt := fun _ => hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX
+    objAt := fun _ => objAt₁
     padded := fun _ objs sc h => by cases h }
 
 /-- `UpdateStep.recv`'s first disjunct, its whole before, fails for every
@@ -1222,7 +1270,7 @@ theorem envWrite : EnvStepP A [] (fun _ => False) (fun _ => False) (fun _ => 0) 
       · simp [resultRefs, h, Ne.symm h, show ¬ IsScalar 0x80 by decide])
     (fun _ => Nat.zero_le _) (by funext q; simp [gE, gE', RunState.thunkClaim, s]) (fun _ => rfl)
     rfl rfl rfl (fun h => absurd h (by decide)) (fun x hx => hw₁ x (by have : T.extent = 24 := rfl; omega))
-    (fun _ => envUpdate.objAt (by decide)) rfl rfl (.inr (by decide)) rfl rfl
+    (fun _ => objAt₁) rfl rfl (.inr (by decide)) rfl rfl
     (fun ⟨_, _, e⟩ => nomatch e)
 
 end Field
