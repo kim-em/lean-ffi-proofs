@@ -1,5 +1,5 @@
 # SHA-256 (first 16 hex digits) of each legacy part copied by an
-# OPSPLIT 3 relation, normalized (scripts/check_copies.py).
+# OPSPLIT 3 or ASSUMED-BACKING relation, normalized (scripts/check_copies.py).
 # Regenerate with `--write-pins` only after reviewing the copy.
 Prim.<header> aae5ba3d06abebb3
 Prim.incRefN de399604f4e9314f
@@ -74,3 +74,20 @@ OtherStepP.writerFrame e9072bebc2e8ef32
 OtherStepP.callMarks 54158f2f32272c1f
 OtherStepP.pend_eq 0e655d6ddfd32dd2
 OtherStepP.pendFrame ea14070f6687a354
+MarkSegmentP.<header> 2d95134408199708
+MarkSegmentP.<body> a91525f8fd090b9a
+MarkFailSegmentP.<header> cf9d23f3d5f8f37d
+MarkFailSegmentP.<body> e6dfcf3316462878
+ILiftsP.<header> 7a59a0cd501138e2
+ILiftsP.<body> 3e08cd92c8a7527e
+IEnvStepsP.<header> 767e18309b8c3011
+IEnvStepsP.<body> c067456c118b5a6e
+ILiftTraceP.<header> 824fd719859de483
+ILiftTraceP.nil 1b09f60117bd11c5
+ILiftTraceP.own b39670b580bdb35e
+ILiftTraceP.env 53b19c88c47dbade
+ILiftTraceP.mark a5da71726e6dfd96
+ILiftTraceP.refSwap 6fa76c22c1fac9d3
+ILiftTraceP.refSwapUpd f3e707c3cfb4ad5e
+IRestartsP.<header> a28cced89e7d531e
+IRestartsP.<body> a59c2b8a0c5f6a03
