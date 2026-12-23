@@ -51,7 +51,7 @@ and `MarkSpill.lean`'s second fixture (two requests, 256 then 512):
 - **The prefixes admit the call's own ref exchanges** (`CallEvent.SeqX`):
   after an exchange of a multi-threaded ref's word, the premise serves a
   17-field root's 256-byte growth request (`newServesE_swap`); the
-  prefix is not `CallEvent.Seq`, and a relation refusing after any
+  prefix is not `CallEvent.Seq`, and a relation that may refuse after any
   exchange meets the premise read over `Seq` everywhere
   (`seq_form_afterSwap`), not `NewServesE` (`not_newServesE_afterSwap`).
 - `align8` is the identity on a walk's requests, and an observation of
@@ -686,8 +686,8 @@ beside `RelyAccess.lean`'s multi-threaded ref at `0x300` (holding
 `lean_box(0)`), the call exchanges the ref's word for `lean_box(1)` and
 then marks the root, whose first growth request is 256 bytes. The
 prefix is not `CallEvent.Seq`, so the premise read over `Seq` promises
-nothing after it: a relation refusing every request after an exchange
-meets that form everywhere, and `NewServesE` excludes it. -/
+nothing after it: a relation that may refuse every request after an
+exchange meets that form everywhere, and `NewServesE` excludes it. -/
 
 /-- The multi-threaded ref, and the same ref after its exchange. -/
 abbrev Rx : Obj := LeanObjectModelTests.RelyAccess.RefWriteBytes.R
@@ -787,8 +787,8 @@ theorem newServesE_swap {M : AllocRel} {N : NewRel} (hN : NewServesE A sx Q 256 
     ⟨0x100, _, .inr tx_held, by decide, preX, failsX, by decide⟩
     (by simp [CallEvent.requests, CallEvent.request, align8])
 
-/-- A `new[]` that refuses every request after an exchange of a
-reference. -/
+/-- A `new[]` that may refuse every request after an exchange of a
+reference (and may grant any request). -/
 def refuseAfterSwap : NewRel := fun evs _ _ b => b = true ∨ ∃ x t, CallEvent.refSwap x t ∈ evs
 
 /-- **The premise read over `CallEvent.Seq` admits it everywhere**: its
@@ -807,7 +807,7 @@ theorem seq_form_afterSwap (s : CallState) (G : Nat → Prop) (B : Nat) (M : All
   · exact Bool.false_ne_true h
   · exact hseq.not_refSwap x t hm
 
-/-- **`NewServesE` excludes it**: after the exchange it refuses the
+/-- **`NewServesE` excludes it**: after the exchange it may refuse the
 root's first request, within the budget. -/
 theorem not_newServesE_afterSwap : ¬ NewServesE A sx Q 256 neverRefuse refuseAfterSwap :=
   fun h => newServesE_swap h (.inr ⟨0x300, tx, List.mem_singleton_self _⟩)

@@ -1017,8 +1017,10 @@ so each only weakens the premise. The prefixes include those with the
 call's own exchanges of a reference (`refSwap`, the atomic path of
 `lean_st_ref_swap`), as `AllocServesE`'s do, which create no object,
 grant and free no Lean block, and make no growth request: after such a
-prefix, reachable under `M` and with its marks' requests granted, `N`
-refuses no growth request within the budget either. What `N` answers
+prefix the same conditional promise holds as after one without (the
+prefix reachable under `M` and its marks' requests granted, the
+mark's earlier requests `prior` granted, a walk that makes the request,
+the demand within `B`); only the domain of prefixes is wider. What `N` answers
 (a refusal beyond the budget) may still depend on the whole history,
 exchanges included. Neither the Lean allocator's premise (`AllocServesE`) nor this one
 implies the other. -/
