@@ -475,10 +475,10 @@ theorem OwnStepM.mono {Q Q' Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunSt
   | refx hrefx =>
     obtain ⟨obj, write, ok, notQ, notD, noStale, reach, view, hc, hp, consumed, consumedHeld, mine,
         held, ledger, D, dels, raw, resv, marks, writes, objAt, stutter, mineTok, hfTok, idle,
-        pend, nonnull, noWin⟩ := hrefx
+        pend, words, noWin⟩ := hrefx
     exact .refx ⟨obj, write, ok, fun hq => notQ (hQ _ hq), notD, noStale, reach, view, hc, hp,
       consumed, consumedHeld, mine, held, ledger, D, dels, raw, resv, marks, writes, objAt, stutter,
-      mineTok, hfTok, idle, pend, nonnull, noWin⟩
+      mineTok, hfTok, idle, pend, words, noWin⟩
   | walk step others calls one mine mineTok hfTok c0 p0 =>
     exact .walk (step.mono hQ) others calls one mine mineTok hfTok c0 p0
 

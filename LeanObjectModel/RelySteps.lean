@@ -5645,15 +5645,16 @@ theorem UpdateKeeps.head_union {Q₀ Qm : Nat → Prop} {hf : Nat → Nat} {g g'
     · cases e; exact ⟨_, List.mem_cons_self, fun _ h => .inr h⟩
     · exact ⟨P, List.mem_cons_of_mem _ hm, fun _ h => h⟩
 
-/-- **A shared ref's slot exchange the caller can live with**
-(`lean_st_ref_swap` on the atomic path, which `Ref.set` is, and the
-other `SlotWrite.ref`s), stated over the state `g` before it, the ref
+/-- **A ref's slot exchange on its atomic path the caller can live with**
+(`lean_st_ref_swap`, which `Ref.set` is, `lean_st_ref_take` and
+`lean_st_ref_put`, and the other `SlotWrite.ref`s), stated over the state `g` before it, the ref
 `x` at `o`, its new body `b`, the references `c` the slot takes in, and
 the caller's protected set `Q` and frame `hf`, and the policy `Ψ` of
 the suspended callers' levels:
-- `x` is a ref at a multi-threaded, sticky or persistent count
-  (`isUnshared` false; a stuck single-threaded ref, which `ref_maybe_mt`
-  also sends down the atomic path, is not covered);
+- `x` is a ref on the atomic path (`o.1.rc ≤ 0`: multi-threaded, persistent,
+  or a stuck single-threaded count, which `ref_maybe_mt` sends down the
+  atomic path too, and whose stored word, of a swap or put, `mark_mt`
+  marks as it does any other's; a take stores null and marks nothing);
 - what the stored references reach is shared and no split marking's
   unpublished mark (the published-value rule `EnvStepP.write` asks of a
   thunk's);
@@ -5678,7 +5679,7 @@ the first, `¬ Retained`, without it). The call's own exchange
 (`OwnStepM.refx`) asks the same at its marking's check and policy. -/
 def RefSwapOK (Ψ : RetPolicy) (Q : Nat → Prop) (hf c : Nat → Nat) (g : GState) (x : Nat) (o : Obj)
     (b : ObjBody) : Prop :=
-  (∃ size w, o.2 = .sealed .ref size w) ∧ isUnshared o.1.rc = false ∧
+  (∃ size w, o.2 = .sealed .ref size w) ∧ o.1.rc ≤ 0 ∧
     (∀ y z, 0 < c y → OwnedReach g.V.heap g.L (fun _ => True) (· = y) z →
       ∃ oz, g.V.heap z = some oz ∧ isUnshared oz.1.rc = false ∧ ¬ g.Marked z) ∧
     RetPolicy.Keeps ((Q, hf) :: Ψ) g { g with V := { g.V with heap := g.V.heap.set x (o.1, b) } } ∧
@@ -6331,14 +6332,24 @@ def UpdateKeepQ (Q : Nat → Prop) (g : GState) (o o' : Obj) : Prop :=
     ∀ a oa, Q a → g.V.heap a = some oa → oa.1.rc < 0 →
     ¬ OwnedReach g.logHeap.stable g.L (fun _ => True) (· = u) a
 
-/-- **Which shared slot writes the call's own steps make** (trusted:
-docs/TRUST.md): a thunk's (`lean_thunk_get_core`'s claim or
-publication), or a ref's exchange of a non-null word for a non-null word
-(`lean_st_ref_swap`'s atomic path, `OwnStepM.refx`'s `nonnull`), not a
-take's or a put's null. -/
+/-- **Which slot writes the call's own steps make** (trusted:
+docs/TRUST.md): a shared thunk's (`lean_thunk_get_core`'s claim or
+publication), or a ref's exchange on its atomic path (`lean_st_ref_swap`,
+`lean_st_ref_take`, `lean_st_ref_put`), the words not both null
+(`RefSwapWords`, `OwnStepM.refx`'s `words`). -/
 def SlotWriteKind (b b' : ObjBody) : Prop :=
   (∃ size w, b = .sealed .thunk size w) ∨
-    ∃ size v v', b = .sealed .ref size [v] ∧ b' = .sealed .ref size [v'] ∧ v ≠ 0 ∧ v' ≠ 0
+    ∃ size v v', b = .sealed .ref size [v] ∧ b' = .sealed .ref size [v'] ∧ RefSwapWords v v'
+
+/-- **The count at which the call's own slot write of `o` is made**
+(trusted: docs/TRUST.md):
+- a ref's on the atomic path (`o.1.rc ≤ 0`, `ref_maybe_mt`), a stuck
+  single-threaded count included;
+- a thunk's at a shared count (`isUnshared` false: `lean_thunk_get_core`'s
+  `!is_unshared(t)` path). -/
+def SlotWriteGuard (o : Obj) : Prop :=
+  ((∃ size w, o.2 = .sealed .ref size w) → o.1.rc ≤ 0) ∧
+    ((∃ size w, o.2 = .sealed .thunk size w) → isUnshared o.1.rc = false)
 
 /-- **One step of an object the caller lets the call update in place**
 (trusted: docs/TRUST.md; `GRun.callMut`), the caller holding `held`
@@ -6358,13 +6369,17 @@ place under the runtime's guard (`Obj.UpdateGuard`, `UpdateAct`, its
 count kept), at a count of at least the caller's references, or at a
 stuck single-threaded one (a thunk overflowed at or below
 `LEAN_RC_STUCK_ST`, which the runtime still writes in place,
-`is_unshared`); or, a shared thunk's or ref's (a count not
-`isUnshared`), a slot written as `lean_thunk_get_core` writes it, its
-closure claimed or its value published, or as `lean_st_ref_swap`
-exchanges it (`SlotWrite`; `SlotWriteKind`: a ref's words not null), its header kept (a caller lends a thunk to
-be forced, `OwnStepM.thunk`, or a shared ref to be set,
-`OwnStepM.refx`). From an unshared start no step is a slot write
-(`InPlaceRun.unshared`). The floor
+`is_unshared`); or, a thunk's at a shared count or a ref's
+on its atomic path (`SlotWriteGuard`: a thunk's count not `isUnshared`,
+a ref's `rc ≤ 0`, a stuck single-threaded one included), a slot written
+as `lean_thunk_get_core` writes it, its closure claimed or its value
+published, or as `lean_st_ref_swap`, `lean_st_ref_take` or
+`lean_st_ref_put` exchanges it (`SlotWrite`; `SlotWriteKind`: a ref's
+words not both null), its header kept (a caller lends a thunk to be
+forced, `OwnStepM.thunk`, or a ref to be exchanged, `OwnStepM.refx`).
+Along a run from an unshared start the count stays unshared
+(`InPlaceRun.unshared`); a stuck single-threaded ref's slot may be
+exchanged along it. The floor
 is kept from an entry that meets it: an unchanged count passes as
 `RelyCount`'s, so the bound at entry is the client's (`GRun.callMut`
 derives it at every state, `Discipline.held_le_of_pos`). -/
@@ -6375,7 +6390,7 @@ def InPlaceStep (held : Nat) (o o' : Obj) : Prop :=
       RelyCount held o.1.rc o'.1.rc)) ∨
     o.UpdateGuard ∧ ((0 < o.1.rc ∧ (held : Int) ≤ o.1.rc) ∨ o.1.rc ≤ Layout.rcStuckSt) ∧
       (∃ c p, UpdateAct o o' c p) ∨
-    o' = (o.1, o'.2) ∧ SlotWrite o.2 o'.2 ∧ SlotWriteKind o.2 o'.2 ∧ isUnshared o.1.rc = false
+    o' = (o.1, o'.2) ∧ SlotWrite o.2 o'.2 ∧ SlotWriteKind o.2 o'.2 ∧ SlotWriteGuard o
 
 /-- **The steps of an object the caller lets the call update in place**
 (trusted: docs/TRUST.md; `GRun.callMut`), along a run: `InPlaceStep`s,
@@ -16352,8 +16367,9 @@ theorem RunState.markHeld_le_of_nil {hf : Nat → Nat} {s : RunState} (h0 : s.g.
     s.mine q + hf q + s.g.markHeld q ≤ s.g.held q := by
   rw [GState.markHeld_nil h0, Nat.add_zero]; exact h q
 
-/-- **The call's own exchange of the shared ref at `x`**, from its body
-`o.2` to `b` (`lean_st_ref_swap`'s atomic path; the rules are
+/-- **The call's own exchange of the ref on its atomic path at `x`**, from
+its body `o.2` to `b` (`lean_st_ref_swap`, `lean_st_ref_take` or
+`lean_st_ref_put` on the atomic path; the rules are
 `OwnStepM.refx`'s, stated there): the step `OwnStepM.refx` takes, indexed
 by the ref it exchanges, so that a lifted contract exchange of `x`
 (`ILiftTrace.refSwap`) names this step, not another own step with the same
@@ -16387,11 +16403,17 @@ structure OwnRefx (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (hf c
   hfTok : s'.hfTok = s.hfTok
   idle : s.g.CallIdle
   pend : s'.g.pend = s.g.pend
-  nonnull : ∃ size v v', o.2 = .sealed .ref size [v] ∧ b = .sealed .ref size [v'] ∧ v ≠ 0 ∧ v' ≠ 0
-  /-- No get window is open on the ref (`EnvStepP.write`'s last premise):
-  an open window's ref holds null, and the exchanged word is not
-  (`nonnull`; `GState.PendingWF.noWindow_of_body` derives it in the
-  discipline). -/
+  /-- The words exchanged are not both null (`RefSwapWords`): a swap or set,
+  a take (to null) or a put (into a null slot). -/
+  words : ∃ size v v', o.2 = .sealed .ref size [v] ∧ b = .sealed .ref size [v'] ∧
+    RefSwapWords v v'
+  /-- No get window is open on the ref (`EnvStepP.write`'s last premise).
+  An open window's ref holds null, so for a swap or take, whose old word is
+  not null, the discipline derives this (`GState.PendingWF.noWindow_of_body`).
+  For a put into a null slot it is asked of the step. The runtime's put
+  asserts only that the old word was null, which a slot an open get has
+  emptied meets too; the model's premise, that no window is open, is the
+  lift's, not the runtime's (`RefSwapEffect.ownStepPut`). -/
   noWin : ∀ op ∈ s.g.pend, op.getWord? x = none
 
 /-- A step of the call itself, one of five kinds, each an `EnvStep` of
@@ -16472,21 +16494,24 @@ call takes it:
   exchange's winner stores the value, once, is not the step's rule but
   the run's: a forcing that wins the exchange protects the thunk from
   the other threads until its store (the thunk in their `Q`);
-- `refx`: a shared ref's exchange by the call (`OwnRefx`, its fields; `SlotWrite.ref`, the step
+- `refx`: the call's exchange of a ref on its atomic path (`OwnRefx`, its fields; `SlotWrite.ref`, the step
   another thread's exchange of a ref the caller retains is,
-  `EnvStepP.write`'s third case): `lean_st_ref_swap`'s atomic path
-  (io.cpp:1591, which `Ref.set` is, its result then dropped; the
-  `compare_exchange` of a non-null `m_value` for the new word, the old
-  word's reference the call's, the new one's the ref's; both words not
-  null, `nonnull`: the new one is an object pointer or a boxed scalar,
-  and the loop retries while another thread's `lean_st_ref_get` has
-  taken the old one out), of a ref outside
+  `EnvStepP.write`'s third case): `lean_st_ref_swap`, `lean_st_ref_take`
+  or `lean_st_ref_put` on the atomic path (io.cpp:1529-1612; `Ref.set` is
+  the swap, its result then dropped; the exchange of `m_value` for the
+  new word, the old word's reference the call's, the new one's the ref's;
+  the words not both null, `words`: a swap's both non-null, a take's new
+  word null, a put's old word null; a swap or take retries while another
+  thread's `lean_st_ref_get` has taken the old word out, and a put is
+  taken only with no get window open on the ref, `noWin`), of a ref outside
   `Q`, off the deletion list, with no `stale` slot, that the call reaches
   (`CallAccessible`: the runtime borrows the ref, `b_obj_arg`), under
   `RefSwapOK` at the discipline's set `Qm` and frame `hf` and the policy
-  `Ψ` of the suspended callers: a ref at a shared count, the stored word's
-  owning reach shared and no unpublished mark (the runtime marks the new
-  value first, `lean_mark_mt`, an own walk before this step), each
+  `Ψ` of the suspended callers: a ref on the atomic path (`rc ≤ 0`, a
+  stuck single-threaded count included), the stored word's
+  owning reach shared and no unpublished mark (a swap or put marks the
+  new value first, `lean_mark_mt`, an own walk before this step; a take
+  stores null, which reaches nothing), each
   level's stable retention of its multi-threaded protected objects kept,
   and no operation in flight borrowing through the slot unless the word
   is kept. Its header, transfers, bytes, ledger and the operations in
@@ -16496,8 +16521,7 @@ call takes it:
   runtime has no protocol that keeps a shared ref's body, as it has for
   a claimed thunk. The other threads' steps at a write permission `P`
   (`OtherStepP`, the lift's `ILiftsP`) drop the assumption for the
-  objects of `P`; the lift at `P ≠ ⊥` is SC-2P's. A stuck single-threaded ref, which `ref_maybe_mt`
-  sends down the atomic path too, is not covered (STREF);
+  objects of `P`; the lift at `P ≠ ⊥` is SC-2P's;
 - `walk`: a step of the call's own `lean_mark_mt`, split as another
   thread's is (`MarkSplit`, so an `EnvStepP.walk` when another call takes
   it): its start, an iteration or its finish on the call's own record
@@ -17382,15 +17406,15 @@ structure OwnWalk (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) (s
 theorem OwnWalk.pend {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (hw : OwnWalk A Q hf c p s s') : s'.g.pend = s.g.pend := hw.step.pend_eq
 
-/-- The facts of the call's write of a shared thunk or ref `t`
-(`OwnStepM.thunk`, `OwnStepM.refx`), from `o` to the body `b`: the
+/-- The facts of the call's write of a shared thunk or of a ref `t` on its
+atomic path (`OwnStepM.thunk`, `OwnStepM.refx`), from `o` to the body `b`: the
 step's own clauses, its heap the object's body replaced. -/
 structure OwnSlotWrite (Q : Nat → Prop) (hf c : Nat → Nat) (s s' : RunState) (t : Nat) (o : Obj)
     (b : ObjBody) : Prop where
   obj : s.g.V.heap t = some o
   write : SlotWrite o.2 b
   kind : SlotWriteKind o.2 b
-  shared : isUnshared o.1.rc = false
+  guard : SlotWriteGuard o
   notQ : ¬ Q t
   notD : t ∉ s.g.D
   noStale : ∀ z, s.g.L.count (.stale t z) = 0
@@ -17424,7 +17448,8 @@ structure OwnFacts (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (hf 
     (∃ y o o', UpdateStep A Q c p s.g s'.g y o o' ∧ ¬ Accessible hf s y ∧ ¬ DelAccess s y ∧
       0 < s.mine y + hf y ∧ UpdateKeeps y hf ((Qm, hf) :: Ψ) s.g s'.g) ∨
     ∃ y o b, OwnSlotWrite Q hf c s s' y o b ∧
-      ((∃ size w, o.2 = .sealed .thunk size w) ∨ RefSwapOK Ψ Qm hf c s.g y o b)
+      ((∃ size w, o.2 = .sealed .thunk size w) ∨
+        RefSwapOK Ψ Qm hf c s.g y o b ∧ ∀ op ∈ s.g.pend, op.getWord? y = none)
   ledger : ∀ R : Nat → Prop, LedgerStep R s.g.L s'.g.L s'.g.V.heap
   skips : SkipsUntracked s.g.L s'.g.L s'.g.V.heap
   noNewPersistent : NoNewPersistent s.g.V.heap s'.g.V.heap
@@ -17481,7 +17506,8 @@ theorem OwnStepM.facts_or {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : R
     have hy : s'.g.V.heap y = some (o.1, b) := by rw [hH]; simp [LeanHeap.set]
     refine { inv := ?_, held := hheld, D := hD, dels := hdl,
              move := .inr (.inr ⟨y, o, b, ⟨obj, write, .inl isThunk,
-               shared, notQ, notD, noStale, reach, hH, hc, publish, hL⟩, .inl isThunk⟩),
+               ⟨fun ⟨_, _, hr⟩ => (by obtain ⟨_, _, ht⟩ := isThunk; rw [ht] at hr; cases hr),
+                fun _ => shared⟩, notQ, notD, noStale, reach, hH, hc, publish, hL⟩, .inl isThunk⟩),
              ledger := fun _ => by rw [hL]; exact LedgerStep.refl _ _,
              skips := by rw [hL]; exact SkipsUntracked.refl _ _,
              noNewPersistent := fun x o' hx' h0 => ?_, noNewShared := fun x o' hx' h0 => ?_,
@@ -17517,7 +17543,7 @@ theorem OwnStepM.facts_or {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : R
           exact .inr (.edge reach obj (by rw [noStale x]; exact hx) trivial)
   | @refx y o b hrefx =>
     obtain ⟨obj, write, ok, notQ, notD, noStale, reach, view, hc, hp, hcm, hle, hm, hheld, hL, hD,
-        hdl, _, _, hmk, _, _, _, _, hhf, hid, hpd, hnn⟩ := hrefx
+        hdl, _, _, hmk, _, _, _, _, hhf, hid, hpd, hnn, hnw⟩ := hrefx
     refine .inl ?_
     have hH : s'.g.V.heap = s.g.V.heap.set y (o.1, b) := by rw [view]
     have hne : ∀ x, x ≠ y → s'.g.V.heap x = s.g.V.heap x := fun x hx => by
@@ -17525,7 +17551,8 @@ theorem OwnStepM.facts_or {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : R
     have hy : s'.g.V.heap y = some (o.1, b) := by rw [hH]; simp [LeanHeap.set]
     refine { inv := ?_, held := hheld, D := hD, dels := hdl,
              move := .inr (.inr ⟨y, o, b, ⟨obj, write, .inr hnn,
-               ok.2.1, notQ, notD, noStale, reach, hH, hc, ok.2.2.1, hL⟩, .inr ok⟩),
+               ⟨fun _ => ok.2.1, fun ⟨_, _, ht⟩ => (by obtain ⟨_, _, hr⟩ := ok.1; rw [hr] at ht; cases ht)⟩,
+               notQ, notD, noStale, reach, hH, hc, ok.2.2.1, hL⟩, .inr ⟨ok, hnw⟩⟩),
              ledger := fun _ => by rw [hL]; exact LedgerStep.refl _ _,
              skips := by rw [hL]; exact SkipsUntracked.refl _ _,
              noNewPersistent := fun x o' hx' h0 => ?_, noNewShared := fun x o' hx' h0 => ?_,
@@ -19775,7 +19802,7 @@ theorem OwnFacts.pendKept {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunS
     · have hne : y ≠ y₀ := fun e => hna (e ▸ hd.lender_accessible hop hy)
       rw [hu.heap_ne hne, ho] at ho'; cases ho'
       exact ⟨o, by rw [hu.heap_ne hne, ho], rfl, id⟩
-    · have hk' := hw.keep_node hk hd.pendWF hop hy ho
+    · have hk' := hw.keep_node (hk.imp_right And.left) hd.pendWF hop hy ho
       rw [hk'] at ho'; cases ho'; exact ⟨o, hk', rfl, id⟩
   -- every lender's object survives
   have hlive : ∀ op ∈ s.g.pend, ∀ y ∈ op.nodes, ∃ o', s'.g.V.heap y = some o' := by
@@ -19809,7 +19836,7 @@ theorem OwnFacts.pendKept {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunS
           · have hne : l.nodes[0] ≠ y₀ := fun e => hna (e ▸ hd.lender_accessible hop
               (hmem (List.getElem_mem h0)))
             exact ⟨o, by rw [hu.heap_ne hne, ho]⟩
-          · exact ⟨o, hw.keep_node hk hd.pendWF hop (hmem (List.getElem_mem h0)) ho⟩
+          · exact ⟨o, hw.keep_node (hk.imp_right And.left) hd.pendWF hop (hmem (List.getElem_mem h0)) ho⟩
       · obtain ⟨o, ho, hlt⟩ := hch k l.nodes[k] l.nodes[k + 1] (List.getElem?_eq_getElem (by omega))
           (List.getElem?_eq_getElem hk)
         obtain ⟨o', ho', hb, -⟩ := hkeep _ hop l.nodes[k] (hmem (List.getElem_mem _)) o ho ih
@@ -19851,16 +19878,18 @@ theorem OwnFacts.pendKept {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunS
         · -- a persistent ref lending itself (PREF): no own step changes it
           have hz : h₀.rc = 0 := by rw [hx] at hoP; cases hoP; exact hP0
           have hsame : s'.g.V.heap y = s.g.V.heap y := by
-            rcases hF.move with ⟨fresh, hmv⟩ | ⟨y₀, oy, oy', hu, -, -, -⟩ | ⟨y₀, oy, bt, hw, -⟩
+            rcases hF.move with ⟨fresh, hmv⟩ | ⟨y₀, oy, oy', hu, -, -, -⟩ | ⟨y₀, oy, bt, hw, hk⟩
             · exact hmv.2.1 y _ hx hz
             · have hne : y ≠ y₀ := fun e => by
                 subst e; rw [hu.obj] at hx; cases hx; rw [hu.guard.unshared] at hxs; cases hxs
               exact hu.heap_ne hne
-            · have hne : y ≠ y₀ := fun e => by
-                subst e; rw [hw.obj] at hx; cases hx
-                rcases hw.kind with ⟨_, _, e'⟩ | ⟨_, _, _, e', -, hv, -⟩
-                · cases e'
-                · cases e'; exact hv rfl
+            · -- a slot write of the window's ref: a thunk's is not a ref's, and a
+              -- ref's exchange is taken with no window open on it (`OwnRefx.noWin`)
+              have hne : y ≠ y₀ := fun e => by
+                subst e
+                rcases hk with ⟨_, _, e'⟩ | ⟨-, hnw⟩
+                · rw [hw.obj] at hx; cases hx; cases e'
+                · have h1 := hnw _ hop; simp [PendingOp.getWord?] at h1
               exact hw.heap_ne hne
           exact ⟨⟨_, hsame.trans hx, rfl, id, fun _ => id⟩, by rw [hF.D]; exact hxD,
             fun z => hL.stale (by rw [hsame, hx]; rfl) z⟩
@@ -19889,7 +19918,7 @@ theorem OwnFacts.pendKept {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunS
                 omega
           obtain ⟨o', ho'⟩ := hsurv
           refine ⟨⟨o', ho', ?_⟩, by rw [hF.D]; exact hxD, fun z => hL.stale (by rw [ho']; rfl) z⟩
-          rcases hF.move with ⟨fresh, hmv⟩ | ⟨y₀, oy, oy', hu, -, -, -⟩ | ⟨y₀, oy, bt, hw, -⟩
+          rcases hF.move with ⟨fresh, hmv⟩ | ⟨y₀, oy, oy', hu, -, -, -⟩ | ⟨y₀, oy, bt, hw, hk⟩
           · by_cases hz : h₀.rc = 0
             · -- a persistent ref's (PREF): untouched by a count move
               rw [hmv.2.1 y _ hx hz, hx] at ho'; cases ho'; exact ⟨rfl, id, fun _ => id⟩
@@ -19902,10 +19931,10 @@ theorem OwnFacts.pendKept {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunS
               subst e; rw [hu.obj] at hx; cases hx; rw [hu.guard.unshared] at hxs; cases hxs
             rw [hu.heap_ne hne, hx] at ho'; cases ho'; exact ⟨rfl, id, fun _ => id⟩
           · have hne : y ≠ y₀ := fun e => by
-              subst e; rw [hw.obj] at hx; cases hx
-              rcases hw.kind with ⟨_, _, e'⟩ | ⟨_, _, _, e', -, hv, -⟩
-              · cases e'
-              · cases e'; exact hv rfl
+              subst e
+              rcases hk with ⟨_, _, e'⟩ | ⟨-, hnw⟩
+              · rw [hw.obj] at hx; cases hx; cases e'
+              · have h1 := hnw _ hop; simp [PendingOp.getWord?] at h1
             rw [hw.heap_ne hne, hx] at ho'; cases ho'; exact ⟨rfl, id, fun _ => id⟩
       · exact hnode _ hop rfl y hy o ho
     · exact hnode _ hop rfl y hy o ho
@@ -21849,7 +21878,7 @@ theorem OwnStepM.discipline_mut {Pw Q₀ : Nat → Prop} {c p : Nat → Nat} {s 
           (fun y z _ hy => hL.stale hy z) hwin hwin' hr
         exact ⟨h1, h2⟩
       rotate_left
-      · rcases hk with hth | ok
+      · rcases hk with hth | ⟨ok, -⟩
         · obtain ⟨-, h1, h2⟩ := StableReach.step hG hF.inv.1
             (fun r hr => ⟨by have := hd.held_ge r; omega, by have := hge r; omega⟩)
             (fun a o o' _ ho ho' z => by
@@ -23563,7 +23592,7 @@ theorem OwnStepM.lentStep {Q₀ Q Pw : Nat → Prop} {hf c p : Nat → Nat} {s s
   · by_cases e : a = y
     · subst e
       rw [hw.obj] at ho; cases ho; rw [hw.heap_t] at ho₁; cases ho₁
-      exact .inr (.inr ⟨rfl, hw.write, hw.kind, hw.shared⟩)
+      exact .inr (.inr ⟨rfl, hw.write, hw.kind, hw.guard⟩)
     · rw [hw.heap_ne e, ho] at ho₁; cases ho₁; exact InPlaceStep.refl _ _
 
 /-- **Another thread's step on an object of `Q`**, from a state of the
@@ -23781,7 +23810,7 @@ theorem GRun.callMutIdle {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat �
     · by_cases e : a = y
       · subst e
         rw [hw.obj] at ho; cases ho; rw [hw.heap_t] at ho₁; cases ho₁
-        exact .inr (.inr ⟨rfl, hw.write, hw.kind, hw.shared⟩)
+        exact .inr (.inr ⟨rfl, hw.write, hw.kind, hw.guard⟩)
       · rw [hw.heap_ne e, ho] at ho₁; cases ho₁; exact InPlaceStep.refl _ _
   | @env c p c' p' s s₁ s₂ hs _ ih =>
     obtain ⟨hr, hd₁, -⟩ := hs.discipline hd
@@ -23904,7 +23933,7 @@ theorem OwnStepM.loanStep {Qm : Nat → Prop} {Q₀ : Nat → Prop} {hf c p : Na
   · by_cases e : a = y
     · subst e
       rw [hw.obj] at ho; cases ho; rw [hw.heap_t] at ho'; cases ho'
-      exact .inr (.inr ⟨rfl, hw.write, hw.kind, hw.shared⟩)
+      exact .inr (.inr ⟨rfl, hw.write, hw.kind, hw.guard⟩)
     · rw [hw.heap_ne e, ho] at ho'; cases ho'; exact InPlaceStep.refl _ _
 
 /-- **Reading a protected object among other threads.** A value whose
@@ -24320,13 +24349,13 @@ theorem OwnStepM.monoM {Q Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} {s s' : 
   | refx hrefx =>
     obtain ⟨obj, write, ok, notQ, notD, noStale, reach, view, hc, hp, consumed, consumedHeld, mine,
         held, ledger, D, dels, raw, resv, marks, writes, objAt, stutter, mineTok, hfTok, idle,
-        pend, nonnull, noWin⟩ := hrefx
+        pend, words, noWin⟩ := hrefx
     exact .refx ⟨obj, write, (ok.mono fun P R hm => by
         rcases List.mem_cons.mp hm with e | hm
         · cases e; exact ⟨Qm', List.mem_cons_self, hQ⟩
         · exact ⟨P, List.mem_cons_of_mem _ hm, fun _ h => h⟩), notQ, notD, noStale, reach, view, hc, hp,
       consumed, consumedHeld, mine, held, ledger, D, dels, raw, resv, marks, writes, objAt, stutter,
-      mineTok, hfTok, idle, pend, nonnull, noWin⟩
+      mineTok, hfTok, idle, pend, words, noWin⟩
   | walk step others calls one mine mineTok hfTok c0 p0 =>
     exact .walk step others calls one mine mineTok hfTok c0 p0
 

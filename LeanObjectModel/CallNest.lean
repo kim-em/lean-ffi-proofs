@@ -143,7 +143,7 @@ def CallEvent.lift (rest : Nat → Nat) (rraw rresv : List (Nat × Nat)) : CallE
   | .own t => .own (t.lift rest rraw rresv)
   | .env V rd => .env V rd
   | .mark w reqs V rd => .mark w reqs V rd
-  | .refSwap x t => .refSwap x (t.lift rest rraw rresv)
+  | .refSwap k x t => .refSwap k x (t.lift rest rraw rresv)
 
 theorem CallState.lift_withView (rest : Nat → Nat) (rraw rresv : List (Nat × Nat)) (s : CallState)
     (V : AllocView) (rd : ByteReader) :
@@ -190,12 +190,12 @@ theorem CallEvent.requests_lift (rest : Nat → Nat) (rraw rresv : List (Nat × 
 
 /-- A callee's ref exchange is one of its caller's, with more globals
 readable. -/
-theorem RefSwapEffect.lift {G G' : Nat → Prop} (hG : ∀ q, G q → G' q) {s t : CallState} {x : Nat}
-    (h : RefSwapEffect A G s x t) (rest : Nat → Nat) (rraw rresv : List (Nat × Nat)) :
-    RefSwapEffect A G' (s.lift rest rraw rresv) x (t.lift rest rraw rresv) := by
-  obtain ⟨o, size, v, v', rd', hr, ho, hb, hrc, hv, hv', hsh, hle, hw, hat, rfl⟩ := h
+theorem RefSwapEffect.lift {G G' : Nat → Prop} (hG : ∀ q, G q → G' q) {k : RefOp} {s t : CallState}
+    {x : Nat} (h : RefSwapEffect A G k s x t) (rest : Nat → Nat) (rraw rresv : List (Nat × Nat)) :
+    RefSwapEffect A G' k (s.lift rest rraw rresv) x (t.lift rest rraw rresv) := by
+  obtain ⟨o, size, v, v', rd', hr, ho, hb, hvw, hpath, hle, hw, hat, rfl⟩ := h
   refine ⟨o, size, v, v', rd', hr.mono_roots fun q hq => hq.imp
-    (fun h => by simp only [CallState.lift]; omega) (hG q), ho, hb, hrc, hv, hv', hsh,
+    (fun h => by simp only [CallState.lift]; omega) (hG q), ho, hb, hvw, hpath,
     fun q => by have := hle q; simp only [CallState.lift]; omega, hw, hat, ?_⟩
   simp only [CallState.lift, CallState.mk.injEq, true_and, and_true]
   funext q; have := hle q; omega
@@ -227,7 +227,7 @@ theorem CallEvent.Seq.lift {s : CallState} {evs : List CallEvent} (h : CallEvent
     | own t => exact ih h
     | env _ _ => exact h.elim
     | mark w reqs V rd => exact ⟨h.1, ih h.2⟩
-    | refSwap _ _ => exact h.elim
+    | refSwap _ _ _ => exact h.elim
 
 /-- **A nested call with marks** (`CallPost.nest`): a caller holding a
 reference per occurrence of each non-scalar argument word calls code

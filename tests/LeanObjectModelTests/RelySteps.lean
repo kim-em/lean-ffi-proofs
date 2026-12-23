@@ -1587,10 +1587,23 @@ example : ¬ (isUnshared g₀.1.rc = false →
     cases hy; exact absurd hr (by decide)
 
 /-- A stuck single-threaded ref (`LEAN_RC_STUCK_ST`) takes the atomic
-path (its count is negative) but is unshared: the publication rule does
-not cover it (`lean_st_ref_get` writes back a value stored before its
-count stuck, unmarked). -/
+path (its count is negative) though it is unshared: `RefSwapOK`'s count
+conjunct (`rc ≤ 0`) admits it, and its stored word is published as any
+other's (the atomic put and swap mark it first, `mark_mt`, a stuck
+receiver included). -/
 example : isUnshared Layout.rcStuckSt = true ∧ Layout.rcStuckSt < 0 := by decide
+
+/-- So a ref at the stuck count meets `RefSwapOK` whenever its other
+clauses hold: the count conjunct (`rc ≤ 0`) admits it, where the guard
+before OWN-TAKEPUT (`isUnshared o.1.rc = false`) did not. -/
+example {Ψ : RetPolicy} {Q : Nat → Prop} {hf c : Nat → Nat} {g : GState} {x : Nat} {o : Obj}
+    {b : ObjBody} (hr : ∃ size w, o.2 = .sealed .ref size w) (hrc : o.1.rc = Layout.rcStuckSt)
+    (hrest : (∀ y z, 0 < c y → OwnedReach g.V.heap g.L (fun _ => True) (· = y) z →
+        ∃ oz, g.V.heap z = some oz ∧ isUnshared oz.1.rc = false ∧ ¬ g.Marked z) ∧
+      RetPolicy.Keeps ((Q, hf) :: Ψ) g { g with V := { g.V with heap := g.V.heap.set x (o.1, b) } } ∧
+      (b ≠ o.2 → ∀ op ∈ g.pend, x ∉ op.nodes)) :
+    RefSwapOK Ψ Q hf c g x o b ∧ isUnshared o.1.rc = true :=
+  ⟨⟨hr, by rw [hrc]; decide, hrest⟩, by rw [hrc]; decide⟩
 
 /-! A same-pointer swap: `g` already holds `v`, and the writer, holding a
 second reference to `v`, swaps `v` in. The transfers are per slot: the

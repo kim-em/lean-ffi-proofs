@@ -1075,6 +1075,101 @@ theorem otherJ : OtherStep A [] (fun _ => False) hfJ (fun _ => 0)
 `OtherStep.discipline`. -/
 theorem discJ' : Discipline (fun _ => False) hfJ τJ := (otherJ.discipline discJ).2.1
 
+/-! ## A put into the slot an open get has emptied (OWN-TAKEPUT)
+
+At `τJ` the persistent ref `g` (`0x100`) holds null: another thread's get
+has its window open on it, `g` its own lender (`.persistent []`). A put of
+the scalar `3` into `g` is a contract exchange (`RefSwapEffect`: the old
+word null, the new not), and every premise of the call's own exchange but
+the put's no-window one holds (`RefSwapEffect.ownStepPut`'s `hput`, at `k = .put`): the
+call idle, `g` outside `Q₀ = ⊥`, off the deletion list, with no `stale`
+slot, reached as a persistent root, the state laid out, and the exchange
+`RefSwapOK` (the policy empty, the slot's new word a scalar, `g` on no
+lender chain). Yet it is no `OwnRefx`: the open window contradicts
+`noWin`. So the general lift, without its put-window premise, would be
+false, and the lift asks it of a put. -/
+
+/-- `g` holding the scalar `3`, after the put. -/
+def gPut : Obj := (gPHdr, .sealed .ref 16 [3])
+
+def lPut : List (Nat × Obj) := [(0x40, RelySteps.box 0), (0x100, gPut)]
+
+/-- The call's state at `τJ`: it holds nothing, and reads `g` as a global. -/
+def cJ : CallState := ⟨wJ.V, wJ.rd, fun _ => 0, [], []⟩
+
+/-- The call's state after the put. -/
+def tJ : CallState :=
+  ⟨{ wJ.V with heap := wJ.V.heap.set 0x100 (gPHdr, .sealed .ref 16 [3]) }, readerOf lPut,
+    fun q => 0 + (ObjBody.sealed .ref 16 [0]).refs.count q - (ObjBody.sealed .ref 16 [3]).refs.count q,
+    [], []⟩
+
+theorem lWI_ok : HeapListOK A lWI := by decide
+
+theorem wJ_heap : wJ.V.heap = LeanHeap.ofList lWI := by
+  funext x
+  by_cases e : x = 0x100
+  · subst e; rfl
+  · by_cases e' : x = 0x40
+    · subst e'; rfl
+    · simp [wJ, sJ, sI, lI, lWI, LeanHeap.set, LeanHeap.ofList, List.lookup, e,
+        beq_false_of_ne e, beq_false_of_ne e']
+
+theorem wJ_wf : wJ.V.WF A wJ.rd := by
+  rw [show wJ.V = ⟨wJ.V.heap, [], []⟩ from rfl, wJ_heap]
+  exact ⟨encodes_readerOf (by decide) lWI_ok, List.nodup_nil, (fun _ h => by simp at h), by decide,
+    fun _ h => by simp at h, lWI_ok.readerOf_within⟩
+
+theorem writesPut : WritesOnly wJ.rd (readerOf lPut) 0x100 (Obj.extent (gPHdr, .sealed .ref 16 [0])) := by
+  intro x hx
+  have hb : (RelySteps.box 0).encode.length = 16 := by decide
+  have h1 : gPut.encode.length = 16 := by decide
+  have h2 : Obj.encode (gPHdr, ObjBody.sealed .ref 16 [0]) = g0P.encode := rfl
+  have h2' : g0P.encode.length = 16 := by decide
+  have he : Obj.extent (gPHdr, ObjBody.sealed .ref 16 [0]) = 16 := by decide
+  rw [he] at hx
+  have hn : ¬ (0x100 ≤ x ∧ x < 0x100 + 16) := by omega
+  simp only [wJ, readerOf, lPut, lWI, List.find?_cons, hb, h1, h2, h2', hn, decide_false]
+
+/-- **The put is a contract exchange** (`RefSwapEffect` at `.put`): the old word null,
+the new the scalar `3`, on the atomic path (`g` persistent, at count 0). -/
+theorem putEffect : RefSwapEffect A (· = 0x100) .put cJ 0x100 tJ :=
+  ⟨(gPHdr, .sealed .ref 16 [0]), 16, 0, 3, readerOf lPut, .root (.inr rfl),
+    by simp [cJ, wJ, LeanHeap.set], rfl, ⟨rfl, by decide⟩, .inl ⟨by decide, .inr (.inl (by decide))⟩,
+    fun q => by rw [show ObjBody.refs (.sealed .ref 16 [3]) = [] by decide]; exact Nat.zero_le _,
+    writesPut, by decide, rfl⟩
+
+/-- **A put into the slot an open get has emptied meets every premise of
+the call's own exchange but the put-window one, and is no `OwnRefx`.** -/
+theorem put_not_ownRefx :
+    RefSwapEffect A (· = 0x100) .put cJ 0x100 tJ ∧ τJ.At cJ ∧ Discipline (fun _ => False) hfJ τJ ∧
+      τJ.Laid A hfJ ∧ τJ.g.CallIdle ∧ ¬ (fun _ => False) 0x100 ∧ 0x100 ∉ τJ.g.D ∧
+      (∀ z, τJ.g.L.count (.stale 0x100 z) = 0) ∧ CallAccessible hfJ τJ 0x100 ∧
+      (∀ o b, τJ.g.V.heap 0x100 = some o → tJ.view.heap 0x100 = some (o.1, b) →
+        RefSwapOK [] (fun _ => False) hfJ (fun y => b.refs.count y) τJ.g 0x100 o b) ∧
+      (¬ ∀ op ∈ τJ.g.pend, op.getWord? 0x100 = none) ∧
+      ∀ (Q₀ : Nat → Prop) (c p : Nat → Nat) (σ' : RunState),
+        ¬ ∃ o b, OwnRefx A [] Q₀ (fun _ => False) hfJ c p τJ σ' 0x100 o b := by
+  have hop : PendingOp.refGet 0x100 0x40 false (.persistent []) ∈ τJ.g.pend := List.mem_singleton_self _
+  refine ⟨putEffect, ⟨rfl, rfl, rfl, fun _ => by simp [τJ, cJ], (fun _ h => nomatch h),
+    (fun _ h => nomatch h), List.nodup_nil⟩, discJ', RunState.Laid.of_laid wJ_wf.laid,
+    GState.callIdle_nil rfl, id, List.not_mem_nil, fun _ => rfl,
+    .root (.inr ⟨⟨(gPHdr, .sealed .ref 16 [0]), by simp [τJ, wJ, LeanHeap.set], rfl⟩, List.not_mem_nil⟩),
+    fun o b ho hb => ?_, fun h => by have := h _ hop; simp [PendingOp.getWord?] at this,
+    fun Q₀ c p σ' ⟨o, b, h⟩ => by have := h.noWin _ hop; simp [PendingOp.getWord?] at this⟩
+  have e : o = (gPHdr, .sealed .ref 16 [0]) := by
+    have : τJ.g.V.heap 0x100 = some (gPHdr, .sealed .ref 16 [0]) := by simp [τJ, wJ, LeanHeap.set]
+    rw [this] at ho; cases ho; rfl
+  subst e
+  have e : b = .sealed .ref 16 [3] := by simp [tJ, LeanHeap.set] at hb; exact hb.symm
+  subst e
+  refine ⟨⟨16, [0], rfl⟩, by decide, fun y z hy _ => ?_, fun P R hm => ?_, fun _ op hop' => ?_⟩
+  · rw [show ObjBody.refs (.sealed .ref 16 [3]) = [] by decide] at hy; simp at hy
+  · simp only [List.mem_singleton, Prod.mk.injEq] at hm
+    obtain ⟨rfl, rfl⟩ := hm
+    exact fun _ _ h => h.elim
+  · have : op = .refGet 0x100 0x40 false (.persistent []) := List.mem_singleton.mp hop'
+    subst this; simp [PendingOp.nodes, Lender.nodes]
+
 /-! ## A persistent ref's whole get (PREF)
 
 A get on a persistent ref holding a scalar, `0x81`: the opening, the

@@ -2032,7 +2032,7 @@ def EventLedgerOK (G : Nat → Prop) (L : List InFlight) (D : List Nat) :
   | s, .mark w _ V rd :: evs =>
       (∀ M, MarkSet isUnshared s.view.heap w M → MarkQuiet s.view.heap D w M) ∧
         EventLedgerOK G L D (s.withView V rd) evs
-  | _, .refSwap _ _ :: _ => False
+  | _, .refSwap _ _ _ :: _ => False
 
 /-- **A mark's resets** (trusted, docs/TRUST.md), of the objects `M` it
 marks in the heap `H` at its start (`markResetLedger`, `GlobalInv.markMt`):

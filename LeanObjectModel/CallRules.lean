@@ -453,6 +453,17 @@ def CallPost (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPolicy) (args : List
 
 /-! ## Interleaved observations -/
 
+/-- **Which ref helper a ref exchange is** (trusted, docs/TRUST.md;
+Init/System/ST.lean, io.cpp:1557-1612 in v4.38.0-rc1): `lean_st_ref_swap`
+(`Ref.swap`; `Ref.set` is the swap with its result dropped), `lean_st_ref_take`
+(`Ref.take`) or `lean_st_ref_put` (`Ref.put`). The adapter takes it from the
+helper that ran; the exchange's words are the helper's (`RefOp.Words`). -/
+inductive RefOp where
+  | swap
+  | take
+  | put
+  deriving DecidableEq
+
 /-- **One event of a call's execution among other threads**: an
 operation of the call's (`own t`, the call state it leads to); one
 modelled step of the other threads' (`env V rd`, the view and bytes it
@@ -465,9 +476,11 @@ the adapter records their steps before the start or after the finish,
 and all of them around a mark that returns at once, a scalar's or a
 shared root's, as `env` events, so the mark event spans exactly the
 walk, and a mark that returns at once changes nothing); or the
-call's `lean_st_ref_swap` of a ref `x` on its atomic path (`refSwap x
-t`, the call state it leads to: one atomic exchange, from the state the
-events before it leave). The observation has one `env` event per other
+call's exchange of a ref `x`'s slot by the helper `k` (`refSwap k x t`, the call state it
+leads to: a swap, set, take or put, `RefSwapEffect`, one step from the
+state the events before it leave: on the atomic path a swap's
+compare-and-swap or a take's or put's exchange, on the single-threaded
+path a plain read and store). The observation has one `env` event per other
 threads' step outside a mark (the lift asks one `OtherStep` of each,
 `ILifts`): several between two of the call's operations are consecutive
 events, and they may come before its first operation or after its
@@ -476,7 +489,7 @@ inductive CallEvent where
   | own (t : CallState)
   | env (V : AllocView) (rd : ByteReader)
   | mark (w : Nat) (reqs : List Nat) (V : AllocView) (rd : ByteReader)
-  | refSwap (x : Nat) (t : CallState)
+  | refSwap (k : RefOp) (x : Nat) (t : CallState)
 
 /-- The call state `s` at the view `V` and bytes `rd`, its references and
 tokens kept: as other threads' steps leave it. -/
@@ -488,7 +501,7 @@ def CallEvent.next (s : CallState) : CallEvent → CallState
   | .own t => t
   | .env V rd => s.withView V rd
   | .mark _ _ V rd => s.withView V rd
-  | .refSwap _ t => t
+  | .refSwap _ _ t => t
 
 /-- The call states after each of the events, in order, from `s`. -/
 def CallEvent.states : CallState → List CallEvent → List CallState
@@ -554,36 +567,104 @@ Lean allocator requests (`AllocServes` promises service for the latter
 only); they are counted in the same budget. -/
 def ICallObs.demand (io : ICallObs) (s : CallState) : Nat := ((io.requests s).map align8).sum
 
-/-- **The call's `lean_st_ref_swap` of a ref `x` on its atomic path**
-(trusted, docs/TRUST.md), from `s` to `t`, in v4.38.0-rc1 (io.cpp
-`lean_st_ref_swap`; `Ref.set` is the swap with its result dropped,
-Init/System/ST.lean): `x` is a ref the call reads (`CallState.Reads`)
-holding the word `v`, at a count `ref_maybe_mt` sends down the atomic
-path (`lean_is_mt || lean_is_persistent`: `rc ≤ 0`), and the call
-exchanges `v` for a word `v'` whose reference it holds, by an atomic
-compare-and-swap on a word not null (the runtime loops while another
-thread's `lean_st_ref_get` has taken the word out, so neither word is
-null). The ref's header is kept; its reference to `v'` is the call's
-given up, its reference to `v` the call's gained (`ObjBody.refs`: none
-for a scalar); only its extent is written, to bytes that encode it. The
-call's tokens are kept. `lean_st_ref_swap`'s MT path marks `v'` first
-(`lean_mark_mt`, io.cpp), a `mark` event of its own before this one;
-at the exchange `v'` is so a scalar or an allocated object whose count
-is not `is_unshared` (what the mark returns, and no other thread makes a
-shared count unshared). The contract asks that state, not the mark
-event: a mark that returns at once (of a scalar or a shared value)
-changes nothing (`IRun.mark`), and the adapter may leave it out. The single-threaded path (`rc > 0`) is not
-yet a contract operation (`CallStep.write`'s `InPlace` admits no ref;
-queued as REFST). Nor is any ref exchange a sequential operation
-(`CallStep`), so an observation of operations alone (`obs.toI`, all
-`own` events) has no `refSwap`; a sequential execution observed as
-events may have one (`ICallObs.SeqX`, which `CodeSpec.LegalI`'s
-sequential clause asks, S2), on this path; the single-threaded path is
-REFST's. -/
-def RefSwapEffect (A : AddrProfile) (G : Nat → Prop) (s : CallState) (x : Nat) (t : CallState) : Prop :=
+/-- **The words of a ref exchange**, the slot's old word `v` and new word
+`v'` (`lean_st_ref_swap`, `Ref.set`, `lean_st_ref_take`, `lean_st_ref_put`,
+io.cpp:1529-1612): not both null. A swap or set exchanges a non-null word
+for a non-null one; a take leaves the slot null (`v' = 0`); a put fills a
+null slot (`v = 0`). Null and scalar words carry no reference
+(`ObjBody.refs`). -/
+def RefSwapWords (v v' : Nat) : Prop :=
+  v ≠ 0 ∨ v' ≠ 0
+
+/-- **The words each ref helper exchanges** (trusted, docs/TRUST.md), the
+slot's old word `v` and new word `v'` (io.cpp:1557-1612, v4.38.0-rc1):
+- a swap (or set) exchanges a non-null word for a non-null one: on the
+  atomic path it spins while the slot is null (another thread's take or
+  get has it out), on the single-threaded path a null slot is
+  `lean_internal_panic`, an abort;
+- a take leaves the slot null, from a non-null word, waiting or aborting
+  likewise;
+- a put fills a null slot (`Ref.put` follows a `Ref.take`, the protocol
+  of `Ref.modify`, so no other thread's swap, take or put, and no get
+  window, intervenes). A put into a full slot is outside the protocol and
+  not this effect: the atomic put asserts the old word null (unchecked in
+  a release build, which leaks the displaced word), and the
+  single-threaded put decrements it before its store (REFST-PUTFULL).
+The words are checked locally, at the slot: a slot is null after a take,
+or while another thread's `lean_st_ref_get` holds its word out (its
+window); a put into such a slot meets these words, and it is the lift
+that asks no window be open (`RefSwapEffect.ownStepPut`). A Lean value is
+never null, so a stored word is null only by a take.
+Each is a `RefSwapWords` (`RefOp.Words.refSwapWords`). -/
+def RefOp.Words : RefOp → Nat → Nat → Prop
+  | .swap, v, v' => v ≠ 0 ∧ v' ≠ 0
+  | .take, v, v' => v ≠ 0 ∧ v' = 0
+  | .put, v, v' => v = 0 ∧ v' ≠ 0
+
+/-- A helper's words are not both null. -/
+theorem RefOp.Words.refSwapWords {k : RefOp} {v v' : Nat} (h : k.Words v v') : RefSwapWords v v' := by
+  cases k with
+  | swap => exact .inl h.1
+  | take => exact .inl h.1
+  | put => exact .inr h.2
+
+/-- **The path of a ref exchange** at the receiver's count `rc` at the
+exchange, storing `v'`, over the heap `H` (`ref_maybe_mt`, io.cpp:1529:
+`lean_is_mt || lean_is_persistent`, `rc ≤ 0`):
+- the atomic path (`rc ≤ 0`: multi-threaded, persistent, or a stuck
+  single-threaded count, which is negative): put and swap mark the stored
+  word first (`mark_mt`, unconditionally, a stuck receiver included), so
+  at the exchange it is null (a take), a scalar, or an allocated object
+  whose count is not `is_unshared`;
+- the single-threaded path (`0 < rc`): a plain read and store, with no
+  marking, so nothing is asked of `v'`. This path has no lift yet (REFST). -/
+def RefSwapPath (H : LeanHeap) (rc : Int) (v' : Nat) : Prop :=
+  (rc ≤ 0 ∧
+    (v' = 0 ∨ IsScalar v' ∨
+      ∃ o', H v' = some o' ∧ isUnshared o'.1.rc = false)) ∨
+  0 < rc
+
+/-- **The call's exchange of a ref `x`'s slot by the helper `k`** (trusted,
+docs/TRUST.md), from `s` to `t`, in v4.38.0-rc1 (io.cpp `lean_st_ref_swap`,
+`lean_st_ref_take`, `lean_st_ref_put`; `Ref.set` is the swap with its
+result dropped, Init/System/ST.lean). Here `x` is a ref the call reads
+(`CallState.Reads`) holding the word `v`. The call exchanges `v` for a
+word `v'` whose reference it holds, the words the helper's (`RefOp.Words`:
+a swap's both non-null, a take's `v'` null, a put's `v` null), on the path
+its count takes (`RefSwapPath`):
+- the atomic one, at `rc ≤ 0` (a stuck single-threaded receiver
+  included), where the stored word is shared or null; it is lifted as the
+  call's own exchange (`RefSwapEffect.ownStepPut`), a put only with no get
+  window open on the ref;
+- the single-threaded one, at `0 < rc`, which has no lift yet (REFST).
+The ref's header is kept. Its reference to `v'` is the call's to give up,
+and its reference to `v` the call gains (`ObjBody.refs`: none for a null or
+a scalar). Only its extent is written, to bytes that encode it. The call's
+tokens are kept.
+
+A swap's or put's marking of `v'` on the atomic path (`lean_mark_mt`) is a
+`mark` event of its own, before this one; a take stores null and marks
+nothing. The contract asks for the state it leaves, not the
+mark event: a mark that returns at once changes nothing (`IRun.mark`), and
+the adapter may leave it out.
+
+On the single-threaded path, a null old word is an abort for a swap, set
+or take (`lean_internal_panic`), so it is not this effect. A put into a
+full slot, on either path, is not this effect (`RefOp.Words`): the
+single-threaded put decrements the old word before its store
+(io.cpp:1587-1591), an order no exchange followed by a drop models (its
+lift is REFST-PUTFULL's), and the atomic put asserts the old word null.
+Both are outside the `Ref.take`/`Ref.put` protocol.
+
+No ref exchange is a sequential operation (`CallStep`), so an
+observation of operations alone (`obs.toI`, all `own` events) has no
+`refSwap`; a sequential execution observed as events may have one
+(`ICallObs.SeqX`, which `CodeSpec.LegalI`'s sequential clause asks, S2). -/
+def RefSwapEffect (A : AddrProfile) (G : Nat → Prop) (k : RefOp) (s : CallState) (x : Nat)
+    (t : CallState) : Prop :=
   ∃ (o : Obj) (size v v' : Nat) (rd' : ByteReader),
-    s.Reads G x ∧ s.view.heap x = some o ∧ o.2 = .sealed .ref size [v] ∧ o.1.rc ≤ 0 ∧
-    v ≠ 0 ∧ v' ≠ 0 ∧ (IsScalar v' ∨ ∃ o', s.view.heap v' = some o' ∧ isUnshared o'.1.rc = false) ∧
+    s.Reads G x ∧ s.view.heap x = some o ∧ o.2 = .sealed .ref size [v] ∧
+    k.Words v v' ∧ RefSwapPath s.view.heap o.1.rc v' ∧
     (∀ q, (ObjBody.sealed .ref size [v']).refs.count q ≤ s.held q) ∧
     WritesOnly s.bytes rd' x o.extent ∧ ObjAt A rd' x (o.1, .sealed .ref size [v']) ∧
     t = ⟨{ s.view with heap := s.view.heap.set x (o.1, .sealed .ref size [v']) }, rd',
@@ -598,7 +679,7 @@ kept. Which changes the other threads may make is not the call's rule
 but the rely's (`OtherStep`, asked where the run is lifted, `ILifts`).
 Each of the call's operations of an `own` event is one atomic step here,
 from the state the events before it leave, and so is a ref exchange
-(`refSwap`, its compare-and-swap); a mark (`mark`) is the one event
+(`refSwap`, one step on either path); a mark (`mark`) is the one event
 other threads' steps fall inside, between its walk's start and finish.
 An execution in which another thread's step falls inside one of the
 call's other operations (between a shared count's check and its write,
@@ -648,7 +729,8 @@ Two of the call's operations on shared storage are events of their own:
   as events (`SCallPost`, `CallEvent.Seq`: each mark the whole-view
   result of the marking), which `CodeSpec.Exec` and `CodeSpec.Legal`
   read;
-- the atomic path of `lean_st_ref_swap` (`refSwap`, `RefSwapEffect`). -/
+- a ref exchange by its helper, swap, set, take or put, on either path (`refSwap`,
+  `RefSwapEffect`; only the atomic path is lifted). -/
 inductive IRun (E : RuntimeEnv A) (G : Nat → Prop) : CallState → List CallEvent → CallState → Prop
   | nil (s : CallState) : IRun E G s [] s
   | own {s t u : CallState} {evs : List CallEvent} :
@@ -662,8 +744,8 @@ inductive IRun (E : RuntimeEnv A) (G : Nat → Prop) : CallState → List CallEv
         V = s.view ∧ rd = s.bytes) →
       MarkRet s.view.heap s.bytes w reqs V.heap rd →
       IRun E G (s.withView V rd) evs u → IRun E G s (.mark w reqs V rd :: evs) u
-  | refSwap {s t u : CallState} {x : Nat} {evs : List CallEvent} :
-      RefSwapEffect A G s x t → IRun E G t evs u → IRun E G s (.refSwap x t :: evs) u
+  | refSwap {s t u : CallState} {k : RefOp} {x : Nat} {evs : List CallEvent} :
+      RefSwapEffect A G k s x t → IRun E G t evs u → IRun E G s (.refSwap k x t :: evs) u
 
 /-- **The ends a policy permits a call among other threads**, from the
 state `s` its events reach: an ordinary end the sequential contract
@@ -761,7 +843,7 @@ def CallEvent.Seq : CallState → List CallEvent → Prop
   | _, .env _ _ :: _ => False
   | s, .mark w _ V rd :: evs =>
       MarkMtResult w s.view s.bytes (.ret V rd) ∧ CallEvent.Seq (s.withView V rd) evs
-  | _, .refSwap _ _ :: _ => False
+  | _, .refSwap _ _ _ :: _ => False
 
 /-- **A sequential end** (trusted, docs/TRUST.md) from the state `s` the
 events reach: an ordinary end, or a failed mark's, the sequential

@@ -27,6 +27,9 @@ Non-vacuity of the contract's mark and ref exchange events (`IRun.mark`,
 - `Ref.set` of a scalar on a multi-threaded ref is a contract exchange
   (`RefSwapEffect`), and the call's own exchange of a ref its caller
   retains, under `RefSwapOK`, is an own step (`OwnStepM.refx`);
+- a single-threaded ref's exchange is a contract exchange on its own path
+  (`effectST`) with no lift yet: the lift's domain asks the atomic path
+  (REFST);
 - a code whose sequential observation is that exchange (`SwapSeq`):
   its observation `ICallObs.SeqX` and not `ICallObs.Seq`, the code legal
   among other threads (`CodeSpec.LegalI`) and not under that clause read
@@ -302,14 +305,14 @@ theorem writes : WritesOnly g₀.rd (readerOf [(0x300, R₂)]) 0x300 R.extent :=
 stored word is the scalar `3`, whose `lean_mark_mt` returns at once, so the
 observation elides that mark (`RefSwapEffect`'s convention): the swap
 alone is the event. -/
-theorem effect : RefSwapEffect A (fun _ => False) s 0x300 t :=
+theorem effect : RefSwapEffect A (fun _ => False) .swap s 0x300 t :=
   ⟨R, 16, 1, 3, readerOf [(0x300, R₂)], .root (.inl (show 0 < heldOf LeanObjectModelTests.RelyAccess.RefWriteBytes.hl 0x300 by decide)), rfl, rfl,
-    by decide, by decide, by decide, .inl (by decide), fun q => by
+    ⟨by decide, by decide⟩, .inl ⟨by decide, .inr (.inl (by decide))⟩, fun q => by
       rw [show ObjBody.refs (.sealed .ref 16 [3]) = [] by decide]; exact Nat.zero_le _,
     writes, by decide, rfl⟩
 
 /-- The observation `[refSwap]` is a run of the contract. -/
-example {E : RuntimeEnv A} : IRun E (fun _ => False) s [.refSwap 0x300 t] t := .refSwap effect (.nil _)
+example {E : RuntimeEnv A} : IRun E (fun _ => False) s [.refSwap .swap 0x300 t] t := .refSwap effect (.nil _)
 
 /-- A single-threaded ref (count `1`) holding `lean_box(0)`, laid out by its
 encoding, and the same ref after its word is exchanged for `3`. -/
@@ -338,8 +341,8 @@ theorem writesST : WritesOnly sST.bytes tST.bytes 0x300 RS.extent := fun x hx =>
   show readerOf [(0x300, RS₂)] x = readerOf [(0x300, RS)] x
   simp [readerOf, List.find?, h1, h2]
 
-/-- The single-threaded exchange meets every clause of `RefSwapEffect` but
-the atomic path's count guard: the ref read, both words not null, the
+/-- The single-threaded exchange meets every clause of the atomic-only
+exchange `RefSwapEffect` was before OWN-TAKEPUT but its count guard: the ref read, both words not null, the
 stored word a scalar, its reference held, only the extent written, to
 bytes encoding the new ref, the next state the effect's. -/
 example : ∃ (o : Obj) (size v v' : Nat) (rd' : ByteReader),
@@ -357,16 +360,47 @@ example : ∃ (o : Obj) (size v v' : Nat) (rd' : ByteReader),
       rw [show ObjBody.refs (.sealed .ref 16 [3]) = [] by decide]; exact Nat.zero_le _,
     writesST, by decide, rfl⟩
 
-/-- **A single-threaded ref's exchange is no atomic one**: at a positive
-count `lean_st_ref_swap` stores in place, with no compare-and-swap (a path
-with no contract operation yet: `CallStep.write`'s `InPlace` admits no
-ref, queued as REFST), so the same
-exchange, every other clause met (above), is no `RefSwapEffect`. -/
-example : ¬ RefSwapEffect A (fun _ => False) sST 0x300 tST := by
-  rintro ⟨o, _, _, _, _, -, ho, -, hrc, -⟩
+/-- **A single-threaded ref's exchange is a contract exchange on its own
+path**: at a positive count `lean_st_ref_swap` stores in place, with no
+compare-and-swap and no marking (`RefSwapPath`'s second disjunct), so the
+same exchange is a `RefSwapEffect`. -/
+theorem effectST : RefSwapEffect A (fun _ => False) .swap sST 0x300 tST :=
+  ⟨RS, 16, 1, 3, readerOf [(0x300, RS₂)],
+    .root (.inl (show 0 < heldOf LeanObjectModelTests.RelyAccess.RefWriteBytes.hl 0x300 by decide)),
+    rfl, rfl, ⟨by decide, by decide⟩, .inr (by decide), fun q => by
+      rw [show ObjBody.refs (.sealed .ref 16 [3]) = [] by decide]; exact Nat.zero_le _,
+    writesST, by decide, rfl⟩
+
+/-- The single-threaded path asks nothing of the stored word: at a positive
+count `lean_st_ref_swap` and `lean_st_ref_put` store it unmarked, so any
+word, an unshared object's included, meets `RefSwapPath` there. -/
+example (H : LeanHeap) (v' : Nat) : RefSwapPath H 1 v' := .inr (by decide)
+
+/-- **but it has no lift yet** (REFST): the lift's domain for a ref exchange
+is the atomic path's (`RefSwapOK`'s `rc ≤ 0`), so from any run state at
+`sST`'s view the lift asks what no exchange of the single-threaded ref
+meets. -/
+example {Ψ : RetPolicy} {Q₀ Q' : Nat → Prop} {hf' : Nat → Nat} {G : Nat → Prop}
+    {Fin : RunState → CallState → Prop} {σ : RunState} {cs : CallState} {evs : List CallEvent}
+    (hV : σ.g.V = sST.view) :
+    ¬ ILifts A Ψ Q₀ Q' hf' G Fin σ cs (.refSwap .swap 0x300 tST :: evs) := fun h =>
+  absurd (h.2.2.2.2.2.1 RS RS₂.2 (by rw [hV]; rfl) (by simp [tST, RS₂, LeanHeap.set])).2.1
+    (by decide)
+
+/-- **A put into a full slot is no contract exchange** (`RefOp.Words`), on
+either path: on the atomic one the runtime asserts the old word null
+(unchecked in a release build, which leaks it), on the single-threaded one
+it decrements the old word before its store (REFST-PUTFULL). The same
+words as a swap, `1` for `3`, are no put. -/
+example : ¬ RefSwapEffect A (fun _ => False) .put s 0x300 t := by
+  rintro ⟨o, _, _, _, _, -, ho, hb, ⟨hv, -⟩, -⟩
+  have : some o = some R := ho.symm.trans rfl
+  cases this; cases hb; exact absurd hv (by decide)
+
+example : ¬ RefSwapEffect A (fun _ => False) .put sST 0x300 tST := by
+  rintro ⟨o, _, _, _, _, -, ho, hb, ⟨hv, -⟩, -⟩
   have : some o = some RS := ho.symm.trans rfl
-  cases this
-  exact absurd hrc (by decide)
+  cases this; cases hb; exact absurd hv (by decide)
 
 end RefSwapEvent
 
@@ -398,7 +432,7 @@ example : OwnStep A [] (· = 0x40) hf c p sm sm' :=
     (fun q => by show c q ≤ heldOf _ q; rw [c_eq, held_eq]; (repeat' split) <;> omega),
     rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl,
     (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])), .inr (by decide), rfl, rfl,
-    GState.callIdle_nil rfl, rfl, ⟨16, 1, 0x80, rfl, rfl, by decide, by decide⟩, fun _ h => nomatch h⟩
+    GState.callIdle_nil rfl, rfl, ⟨16, 1, 0x80, rfl, rfl, .inl (by decide)⟩, fun _ h => nomatch h⟩
 
 end OwnRefx
 
@@ -416,7 +450,7 @@ only path to the box** (`ILifts`'s `RefSwapOK`). -/
 example {Q₀ : Nat → Prop} {G : Nat → Prop} {Fin : RunState → CallState → Prop} {cs : CallState}
     {evs : List CallEvent} :
     ¬ ILifts A [] Q₀ LeanObjectModelTests.RelySteps.RefSwapRetained.Q hf G Fin s cs
-      (.refSwap 0x100 t :: evs) := fun h =>
+      (.refSwap .swap 0x100 t :: evs) := fun h =>
   not_ok (h.2.2.2.2.2.1 gb g₁.2 rfl (by simp [t, LeanHeap.set]))
 
 end OwnRefxOnlyPath
@@ -523,9 +557,9 @@ theorem writes : WritesOnly (readerOf lS) (readerOf l₁) 0x100 g₀.extent := f
     simp [readerOf, LeanObjectModelTests.RelySteps.RefSwapRetained.l, l₁, List.find?, h1, h2]
 
 /-- `Ref.set g v` on the multi-threaded ref: the contract's exchange. -/
-theorem effect : RefSwapEffect A G cs 0x100 t :=
-  ⟨g₀, 16, 1, 0x80, readerOf l₁, .root (.inr rfl), rfl, rfl, by decide, by decide, by decide,
-    .inr ⟨box (-1), rfl, by decide⟩, fun q => by
+theorem effect : RefSwapEffect A G .swap cs 0x100 t :=
+  ⟨g₀, 16, 1, 0x80, readerOf l₁, .root (.inr rfl), rfl, rfl, ⟨by decide, by decide⟩,
+    .inl ⟨by decide, .inr (.inr ⟨box (-1), rfl, by decide⟩)⟩, fun q => by
       show (ObjBody.sealed .ref 16 [0x80]).refs.count q ≤ mine₀ q
       rw [show ObjBody.refs (.sealed .ref 16 [0x80]) = [0x80] by decide]
       by_cases h : q = 0x80
@@ -541,17 +575,18 @@ contract's run `[refSwap]`, the discipline, the layout and `IRestarts`'
 ref-exchange case (`g` outside `Q`, the global `g` held by the caller's
 frame, `RefSwapOK`), `ILifts`, its domain for the exchange (reached by
 the call, off the deletion list, no `stale` slot) derived. -/
-example {E : RuntimeEnv A} : ILifts A [] QS QS hf G Fin σ cs [.refSwap 0x100 t] := by
+example {E : RuntimeEnv A} : ILifts A [] QS QS hf G Fin σ cs [.refSwap .swap 0x100 t] := by
   have hA : σ.At cs :=
     ⟨rfl, rfl, rfl, fun _ => by simp [σ, cs], (fun _ h => nomatch h), (fun _ h => nomatch h),
       List.nodup_nil⟩
   have ht : σ.g.TokensOK := by
     refine ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ?_⟩
     simp [σ, V₀] at hb
-  have hrun : IRun E G cs [.refSwap 0x100 t] t := .refSwap effect (.nil _)
+  have hrun : IRun E G cs [.refSwap .swap 0x100 t] t := .refSwap effect (.nil _)
   refine hrun.iLifts (Ψ := []) (fun _ h => h) hA discipline (RunState.Laid.of_laid wf.laid) ht
     (fun _ => GState.callIdle_nil rfl) (fun _ _ h => nomatch h) (fun _ _ h => nomatch h)
     ⟨(by decide), fun g hg => .inl (by subst hg; decide), fun o b ho hb => ?_,
+      (fun e => nomatch e),
       fun _ _ _ _ => ⟨(fun _ _ h => nomatch h), by
         show (t.view.heap 0x100) = _; simp [t, LeanHeap.set]⟩⟩
   have : o = g₀ := by
