@@ -757,7 +757,7 @@ theorem otherE : OtherStep A [] (fun _ => False) hf (fun _ => 0) (fun q => if q 
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by simp [τD, wD, GetWindow.wC, GetWindow.w, GetWindow.s, GState.writers, PendingOp.writer?]), rfl,
-    .inr checkE, fun op hop y hy o ho => ⟨⟨o, ho, rfl, id, fun _ h => h⟩, List.not_mem_nil, fun _ => rfl⟩⟩
+    .inr (.inl checkE), fun op hop y hy o ho => ⟨⟨o, ho, rfl, id, fun _ h => h⟩, List.not_mem_nil, fun _ => rfl⟩⟩
   · show 0 + 0 + hf q ≤ wD.held q
     rw [hf_eq, heldD]
     by_cases e₁ : q = 0x100
@@ -866,7 +866,7 @@ theorem otherF : OtherStep A [] (fun _ => False) hf (fun _ => 0) (fun _ => 0) τ
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by simp [τE, wE, GState.writers, PendingOp.writer?]), rfl,
-    .inr commitF, fun op hop y hy o ho => ?_⟩
+    .inr (.inl commitF), fun op hop y hy o ho => ?_⟩
   · show 0 + 0 + hf q ≤ wE.held q
     rw [hf_eq, heldE]
     by_cases e₁ : q = 0x100

@@ -512,7 +512,7 @@ an `RCEnvStep` from it. Each step's state is chosen afresh: `EnvRC` is a
 condition on the heap's steps, and does not carry the RC state from one
 step to the next (`GlobalInv.lean`'s step lemmas do). -/
 def EnvRC (Q : Nat → Prop) (hc : Nat → Nat) (H H' : LeanHeap) : Prop :=
-  ∃ held L D, GlobalCount H held L D ∧ Headroom H L D ∧
+  ∃ held L D, GlobalCount H held L D ∧ Headroom H L D (fun _ => 0) ∧
     (∀ a o, Q a → H a = some o → a ∉ D ∧ (o.1.rc = 0 ∨ Protects H held hc L a)) ∧
     RCEnvStep Q L H H'
 
@@ -526,8 +526,8 @@ theorem edgeIncTo_perm {L L' : List InFlight} (hp : L.Perm L') (a : Nat) :
   | trans _ _ ih₁ ih₂ => rw [ih₁, ih₂]
 
 /-- The headroom bound reads the ledger as a multiset. -/
-theorem Headroom.perm {H : LeanHeap} {L L' : List InFlight} {D : List Nat}
-    (h : Headroom H L D) (hp : L.Perm L') : Headroom H L' D := by
+theorem Headroom.perm {H : LeanHeap} {L L' : List InFlight} {D : List Nat} {S : Nat → Nat}
+    (h : Headroom H L D S) (hp : L.Perm L') : Headroom H L' D S := by
   intro a o ho haD hrc hst
   obtain ⟨h1, h2⟩ := h a o ho haD hrc hst
   rw [← hp.count_eq, ← hp.count_eq]
@@ -536,9 +536,9 @@ theorem Headroom.perm {H : LeanHeap} {L L' : List InFlight} {D : List Nat}
 /-- Under the headroom bound, the atomic add of pending increments to a
 multi-threaded count does not wrap. -/
 theorem Headroom.wrap32_commitInc {H : LeanHeap} {held : Nat → Nat} {D : List Nat}
-    {L₀ : List InFlight} {a k : Nat} {o : Obj}
+    {L₀ : List InFlight} {a k : Nat} {o : Obj} {S : Nat → Nat}
     (hG : GlobalCount H held (L₀ ++ List.replicate k (.incPending a)) D)
-    (hH : Headroom H (L₀ ++ List.replicate k (.incPending a)) D) (ho : H a = some o)
+    (hH : Headroom H (L₀ ++ List.replicate k (.incPending a)) D S) (ho : H a = some o)
     (hrc : o.1.rc < 0) (hst : Layout.rcStuckSt < o.1.rc) :
     wrap32 (o.1.rc - k) = o.1.rc - k ∧ Layout.rcStuckSt < o.1.rc - k ∧ o.1.rc - k < 0 := by
   have hk : Layout.rcStuckSt < o.1.rc - k ∧ o.1.rc - k < 0 := by
@@ -622,7 +622,7 @@ the heap as it is; any other step leaves `Q` alone, and that is all this
 shows of it (it may write counts or free objects elsewhere: whether the
 invariant survives is the other step lemmas', for each concrete step). -/
 theorem RCEnvStep.globalCount {Q : Nat → Prop} {held : Nat → Nat} {L : List InFlight}
-    {D : List Nat} {H H' : LeanHeap} (hG : GlobalCount H held L D) (hH : Headroom H L D)
+    {D : List Nat} {H H' : LeanHeap} {S : Nat → Nat} (hG : GlobalCount H held L D) (hH : Headroom H L D S)
     (hs : RCEnvStep Q L H H') :
     (∃ L', GlobalCount H' held L' D) ∨ H' = H ∨ ∀ a, Q a → H' a = H a := by
   cases hs with

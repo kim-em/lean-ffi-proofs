@@ -515,7 +515,7 @@ theorem otherD : OtherStep A [] (fun _ => False) hf (fun _ => 0)
     (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by simp [σD, sD, sC, s, GState.writers]), rfl, .inr openD,
+    fun _ hw _ => absurd hw (by simp [σD, sD, sC, s, GState.writers]), rfl, .inr (.inl openD),
     fun _ h => absurd h (by simp [σD, sD, sC, s])⟩
   · show 0 + 0 + hf q ≤ sD.held q
     rw [hf_eq, heldD_eq]; split <;> omega
@@ -692,7 +692,7 @@ theorem otherP : OtherStep A [] (fun _ => False) hf (fun _ => 0)
     (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by simp [σP, sDP, GState.writers]), rfl, .inr openP,
+    fun _ hw _ => absurd hw (by simp [σP, sDP, GState.writers]), rfl, .inr (.inl openP),
     fun _ h => absurd h (by simp [σP, sDP])⟩
   · show 0 + 0 + hf q ≤ sDP.held q
     rw [hf_eq, heldP_eq]; split <;> omega
@@ -1041,7 +1041,7 @@ theorem otherJ : OtherStep A [] (fun _ => False) hfJ (fun _ => 0)
     (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by simp [σJ, sJ, sI, GState.writers]), rfl, .inr openJ,
+    fun _ hw _ => absurd hw (by simp [σJ, sJ, sI, GState.writers]), rfl, .inr (.inl openJ),
     fun _ h => absurd h (by simp [σJ, sJ, sI])⟩
   · exact Nat.zero_le _
   · rw [GState.markHeld_nil rfl]

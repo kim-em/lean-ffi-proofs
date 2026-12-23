@@ -180,7 +180,7 @@ theorem BigResult.tempBoundary {E : RuntimeEnv A} {small : Prop} [Decidable smal
           let R := List.replicate (i - min i d) (InFlight.skippedInc a) ++
             List.replicate (d - min i d) (InFlight.skippedDrop a)
           (s₂.g.Inv ↔ GlobalInv s₂.g.V s₂.g.held (L₀ ++ R) s₂.g.D) ∧
-          (Headroom s₂.g.V.heap s₂.g.L s₂.g.D → Headroom s₂.g.V.heap (L₀ ++ R) s₂.g.D) ∧
+          (∀ S, Headroom s₂.g.V.heap s₂.g.L s₂.g.D S → Headroom s₂.g.V.heap (L₀ ++ R) s₂.g.D S) ∧
           (∀ b, DropLedgerOK s₂.g.L s₂.g.V.heap b → DropLedgerOK (L₀ ++ R) s₂.g.V.heap b) ∧
           ledgerAt R a = (d : Int) - i := by
   obtain ⟨p, L', mt, h1, h2, h₁⟩ := BigResult.tempRun h₀ hrS h hE hinv hidle ht hext hsh

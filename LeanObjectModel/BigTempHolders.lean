@@ -147,7 +147,7 @@ theorem EnvStepP.newPos {P : Nat → Prop} {c p : Nat → Nat} {s s' : GState} (
           simp [hs] at this
           omega
       · exact .inl hx
-    | @resolve _ _ w a o₁ L₀ _ _ hmem hne hall _ _ ho₁ hr₁ _ _ _ hi hperm hL =>
+    | @resolve _ _ w a o₁ L₀ _ _ _ hmem hne hall _ _ ho₁ hr₁ _ _ _ hi hperm hL =>
       intro x hx hxq _
       obtain ⟨_, -, -, -, -, -, -, -, -, ⟨m, hm⟩, -⟩ := resolve_upd ho₁ hr₁ hi hperm hL
       rcases List.mem_append.mp (hm.mem_iff.1 hx) with hx | hx
@@ -206,8 +206,10 @@ theorem EnvStepP.newPos {P : Nat → Prop} {c p : Nat → Nat} {s s' : GState} (
         rw [ho] at ho₁; cases ho₁; omega
     | getClose _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
     | relCheck _ _ _ _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
+    | staleCheck _ _ _ _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
     | relCommit _ _ _ _ _ _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
     | relAbort _ _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
+    | staleAbort _ _ _ _ hL => intro x hx _ _; rw [hL] at hx; exact .inl hx
     | @getInc _ _ _ w _ _ hsc hpt =>
       intro x hx hxq _
       by_cases hs : IsScalar w

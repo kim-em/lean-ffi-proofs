@@ -176,7 +176,8 @@ theorem AllocView.LaidOff.scratch {X : Nat → Prop} {V : AllocView} {rd rd' : B
 the layout. -/
 theorem IncAdjust.rcUpdate {H₀ : LeanHeap} {L₀ : List InFlight} {pr : Nat → Nat} {D : List Nat}
     {V V' : AllocView} {rd rd' : ByteReader} {L L' : List InFlight}
-    (h : IncAdjust A H₀ L₀ pr D V rd L V' rd' L') :
+    {ρ : Type} [DecidableEq ρ] {rec : Nat → Nat → ρ} {P₀ P P' : List ρ}
+    (h : IncAdjust A H₀ L₀ pr D rec P₀ V rd L P V' rd' L' P') :
     ∃ a r, RcUpdate (fun _ => r) a V rd V' rd' ∧ Layout.intMin ≤ r ∧ r ≤ Layout.intMax := by
   have h1 : Layout.intMin ≤ Layout.rcStuckSt := by decide
   have h2 : (0 : Int) ≤ Layout.intMax := by decide
@@ -186,14 +187,16 @@ theorem IncAdjust.rcUpdate {H₀ : LeanHeap} {L₀ : List InFlight} {pr : Nat �
 
 theorem IncAdjust.laid {H₀ : LeanHeap} {L₀ : List InFlight} {pr : Nat → Nat} {D : List Nat}
     {V V' : AllocView} {rd rd' : ByteReader} {L L' : List InFlight} {X : Nat → Prop}
-    (h : IncAdjust A H₀ L₀ pr D V rd L V' rd' L') (hV : V.LaidOff A X rd) : V'.LaidOff A X rd' := by
+    {ρ : Type} [DecidableEq ρ] {rec : Nat → Nat → ρ} {P₀ P P' : List ρ}
+    (h : IncAdjust A H₀ L₀ pr D rec P₀ V rd L P V' rd' L' P') (hV : V.LaidOff A X rd) : V'.LaidOff A X rd' := by
   obtain ⟨_, r, hu, h1, h2⟩ := h.rcUpdate
   exact hV.rcUpdate hu fun _ _ _ => ⟨h1, h2⟩
 
 /-- Stale tests' adjustments keep the layout. -/
 theorem IncAdjusts.laid {H₀ : LeanHeap} {L₀ : List InFlight} {pr : Nat → Nat} {D : List Nat}
     {V V' : AllocView} {rd rd' : ByteReader} {L L' : List InFlight} {X : Nat → Prop}
-    (h : IncAdjusts A H₀ L₀ pr D V rd L V' rd' L') (hV : V.LaidOff A X rd) : V'.LaidOff A X rd' := by
+    {ρ : Type} [DecidableEq ρ] {rec : Nat → Nat → ρ} {P₀ P P' : List ρ}
+    (h : IncAdjusts A H₀ L₀ pr D rec P₀ V rd L P V' rd' L' P') (hV : V.LaidOff A X rd) : V'.LaidOff A X rd' := by
   induction h with
   | refl => exact hV
   | tail _ h₁ ih => exact h₁.laid (ih hV)
@@ -418,6 +421,7 @@ theorem PendStep.laidOff {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p
     exact (hV.setObj hx (o₁ := (hd, .sealed .ref size [w])) rfl hw fun _ h => hobj h).mono
       fun _ h => .inl h
   | relCheck _ _ _ _ _ _ _ hV' hrd => rw [hV', hrd]; exact hV.mono fun _ h => .inl h
+  | staleCheck _ _ _ _ _ _ _ hV' hrd => rw [hV', hrd]; exact hV.mono fun _ h => .inl h
   | @relCommit _ _ _ a o _ _ _ ho hst hrc _ _ hinc =>
     obtain ⟨o', ho', hV', hw, hbt⟩ := hinc
     rw [ho] at ho'; cases ho'
@@ -428,6 +432,7 @@ theorem PendStep.laidOff {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p
     · have : (0 : Int) ≤ Layout.intMax := by decide
       omega
   | relAbort _ _ hV' hrd => rw [hV', hrd]; exact hV.mono fun _ h => .inl h
+  | staleAbort _ hV' hrd => rw [hV', hrd]; exact hV.mono fun _ h => .inl h
 
 /-- **A deletion step keeps the layout**, whatever the exceptions, but
 for the objects being deleted after it: `start` writes the count word
@@ -1104,7 +1109,8 @@ theorem RcUpdate.pendKept {V V' : AllocView} {X : Nat → Prop} {rd rd' : ByteRe
 block. -/
 theorem IncAdjusts.pendKept {H₀ : LeanHeap} {L₀ : List InFlight} {pr : Nat → Nat} {D : List Nat}
     {V V' : AllocView} {rd rd' : ByteReader} {L L' : List InFlight} {X : Nat → Prop}
-    (h : IncAdjusts A H₀ L₀ pr D V rd L V' rd' L') (hV : V.LaidOff A X rd) :
+    {ρ : Type} [DecidableEq ρ] {rec : Nat → Nat → ρ} {P₀ P P' : List ρ}
+    (h : IncAdjusts A H₀ L₀ pr D rec P₀ V rd L P V' rd' L' P') (hV : V.LaidOff A X rd) :
     ∀ q ∈ V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = rd x := by
   induction h with
   | refl => exact fun _ _ _ _ _ => rfl
@@ -1271,8 +1277,10 @@ theorem PendStep.pendKept {c p : Nat → Nat} {s s' : GState} {X : Nat → Prop}
   | getSkip _ _ _ _ _ _ _ hrd => exact fun _ _ _ _ _ => by rw [hrd]
   | getClose _ hx _ _ _ _ _ _ _ _ _ _ _ _ hw => exact hV.pendKept_obj hx (Nat.le_refl _) hw
   | relCheck _ _ _ _ _ _ _ _ hrd => exact fun _ _ _ _ _ => by rw [hrd]
+  | staleCheck _ _ _ _ _ _ _ _ hrd => exact fun _ _ _ _ _ => by rw [hrd]
   | relCommit _ _ _ _ _ _ _ _ hinc => exact RcUpdate.pendKept hV hinc
   | relAbort _ _ _ hrd => exact fun _ _ _ _ _ => by rw [hrd]
+  | staleAbort _ _ hrd => exact fun _ _ _ _ _ => by rw [hrd]
 
 /-- A deletion step keeps the bytes of every pending block: it writes
 objects' count words and links, and frees objects with their allocation

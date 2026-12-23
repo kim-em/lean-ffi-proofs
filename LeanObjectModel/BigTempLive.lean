@@ -529,11 +529,11 @@ theorem GlobalCount.swapAt {H : LeanHeap} {held held' : Nat → Nat} {L E E' : L
 /-- The headroom bound carries over to a ledger with the same pending
 increments and drops whose undercounted objects are among the first's,
 or below `LEAN_RC_STICKY`. -/
-theorem Headroom.of_undercounts {H : LeanHeap} {L L' : List InFlight} {D : List Nat}
+theorem Headroom.of_undercounts {H : LeanHeap} {L L' : List InFlight} {D : List Nat} {S : Nat → Nat}
     (hi : ∀ c, L'.count (.incPending c) = L.count (.incPending c))
     (hd : ∀ c, L'.count (.decPending c) = L.count (.decPending c))
     (hu : ∀ c o, H c = some o → Undercounts L' c → o.1.rc ≤ Layout.rcSticky ∨ Undercounts L c)
-    (h : Headroom H L D) : Headroom H L' D := by
+    (h : Headroom H L D S) : Headroom H L' D S := by
   intro c o hc hcD h0 h1
   obtain ⟨k1, k2⟩ := h c o hc hcD h0 h1
   rw [hi, hd]
@@ -586,13 +586,13 @@ theorem RunState.tempLiveProject {a : Nat} (s : RunState) {L₀ T : List InFligh
     (∀ x q, x + s.mine q ≤ s.g.held q ↔ x + s'.mine q ≤ s'.g.held q) ∧
     (∀ c, c ≠ a → (StaleOnly s.g.L c ↔ StaleOnly s'.g.L c)) ∧
     (∀ hf x, Accessible hf s x ↔ Accessible hf s' x) ∧
-    (Headroom s.g.V.heap s.g.L s.g.D → Headroom s'.g.V.heap s'.g.L s'.g.D) ∧
+    (∀ S, Headroom s.g.V.heap s.g.L s.g.D S → Headroom s'.g.V.heap s'.g.L s'.g.D S) ∧
     (∀ b, DropLedgerOK s.g.L s.g.V.heap b → DropLedgerOK s'.g.L s'.g.V.heap b) ∧
     (∀ c oc, s.g.V.heap c = some oc →
       (0 < s.g.L.count (.skippedInc c) → oc.1.rc ≤ Layout.rcStickyDrop) →
       (0 < s'.g.L.count (.skippedInc c) → oc.1.rc ≤ Layout.rcStickyDrop)) ∧
     ((o.1.rc ≤ Layout.rcSticky ∨ T.count (.skippedInc a) = 0 ∨ m + j < T.count (.skippedInc a)) →
-      (Headroom s'.g.V.heap s'.g.L s'.g.D → Headroom s.g.V.heap s.g.L s.g.D) ∧
+      (∀ S, Headroom s'.g.V.heap s'.g.L s'.g.D S → Headroom s.g.V.heap s.g.L s.g.D S) ∧
       ∀ c oc, s.g.V.heap c = some oc →
         (0 < s'.g.L.count (.skippedInc c) → oc.1.rc ≤ Layout.rcStickyDrop) →
         (0 < s.g.L.count (.skippedInc c) → oc.1.rc ≤ Layout.rcStickyDrop)) ∧
@@ -626,8 +626,8 @@ theorem RunState.tempLiveProject {a : Nat} (s : RunState) {L₀ T : List InFligh
     by_cases h : q = a
     · subst h; simp only [e, ite_true]; omega
     · simp [e, h]
-  refine ⟨?_, hsplit, fun c hc => ?_, fun hf x => ?_, fun h => ?_, fun b h y hy => h y (hmem y hy),
-    fun c oc _ h hp => h (Nat.lt_of_lt_of_le hp (hle _)), fun hU => ⟨fun h => ?_, fun c oc hc h hp => ?_⟩,
+  refine ⟨?_, hsplit, fun c hc => ?_, fun hf x => ?_, fun _ h => ?_, fun b h y hy => h y (hmem y hy),
+    fun c oc _ h hp => h (Nat.lt_of_lt_of_le hp (hle _)), fun hU => ⟨fun _ h => ?_, fun c oc hc h hp => ?_⟩,
     fun b hne h y hy c hc => ?_⟩
   · -- the invariant
     show GlobalInv _ _ _ _ ↔ GlobalInv _ _ _ _
@@ -749,7 +749,7 @@ theorem BigTempLive.boundary {a : Nat} {win : List (RunState × List (Bool × In
       let R := List.replicate (i - min i d) (InFlight.skippedInc a) ++
         List.replicate (d - min i d) (InFlight.skippedDrop a)
       (p.1.g.Inv ↔ GlobalInv p.1.g.V p.1.g.held (L₀ ++ R) p.1.g.D) ∧
-      (Headroom p.1.g.V.heap p.1.g.L p.1.g.D → Headroom p.1.g.V.heap (L₀ ++ R) p.1.g.D) ∧
+      (∀ S, Headroom p.1.g.V.heap p.1.g.L p.1.g.D S → Headroom p.1.g.V.heap (L₀ ++ R) p.1.g.D S) ∧
       (∀ b, DropLedgerOK p.1.g.L p.1.g.V.heap b → DropLedgerOK (L₀ ++ R) p.1.g.V.heap b) ∧
       ledgerAt R a = (d : Int) - i ∧ (i = 0 ∨ d = 0 → R = tempLogSkips a p.2 ∨ R.Perm (tempLogSkips a p.2)) := by
   obtain ⟨L₀, o, hL, -, ho, hD, -, -⟩ := hq.project hp
@@ -1049,7 +1049,7 @@ theorem TempRun.boundary {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat}
       let R := List.replicate (i - min i d) (InFlight.skippedInc a) ++
         List.replicate (d - min i d) (InFlight.skippedDrop a)
       (s.g.Inv ↔ GlobalInv s.g.V s.g.held (L₀ ++ R) s.g.D) ∧
-      (Headroom s.g.V.heap s.g.L s.g.D → Headroom s.g.V.heap (L₀ ++ R) s.g.D) ∧
+      (∀ S, Headroom s.g.V.heap s.g.L s.g.D S → Headroom s.g.V.heap (L₀ ++ R) s.g.D S) ∧
       (∀ b, DropLedgerOK s.g.L s.g.V.heap b → DropLedgerOK (L₀ ++ R) s.g.V.heap b) ∧
       ledgerAt R a = (d : Int) - i := by
   have hq := TempRun.bigTempLive (win := [(s, log)]) (S := fun _ => S) (by simpa using ⟨n, h⟩) hd hQ

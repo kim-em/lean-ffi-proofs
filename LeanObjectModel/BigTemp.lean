@@ -354,9 +354,9 @@ theorem undercounts_tempSkips {a c : Nat} {w : List Bool} (hc : c ≠ a) :
 `a`: the open `skippedInc` makes `a` undercount, which the bound
 consults only above `LEAN_RC_STICKY`; the temporaries add no pending
 increment or drop. -/
-theorem Headroom.tempProject {a : Nat} {w : List Bool} {o : Obj} (ho : H a = some o)
-    (hf : rcKind o.1.rc = .mtFrozen) :
-    Headroom H (L ++ tempSkips a w) D ↔ Headroom H L D := by
+theorem Headroom.tempProject {a : Nat} {w : List Bool} {o : Obj} {S : Nat → Nat}
+    (ho : H a = some o) (hf : rcKind o.1.rc = .mtFrozen) :
+    Headroom H (L ++ tempSkips a w) D S ↔ Headroom H L D S := by
   have hfz := (rcKind_frozen_iff.mp hf).2
   have hip : ∀ c, (L ++ tempSkips a w).count (.incPending c) = L.count (.incPending c) := fun c => by
     rw [List.count_append, count_tempSkips_of_ne (by simp) (by simp), Nat.add_zero]
@@ -482,7 +482,7 @@ theorem RunState.tempProject {a : Nat} (s : RunState) (w : List Bool) {L₀ : Li
     let s' : RunState := ⟨{ s.g with held := fun c => s.g.held c - e c, L := L₀ },
       fun c => s.mine c - e c, s.mineTok, s.hfTok⟩
     (s.g.Inv ↔ s'.g.Inv) ∧
-    (Headroom s.g.V.heap s.g.L s.g.D ↔ Headroom s'.g.V.heap s'.g.L s'.g.D) ∧
+    (∀ S, Headroom s.g.V.heap s.g.L s.g.D S ↔ Headroom s'.g.V.heap s'.g.L s'.g.D S) ∧
     (∀ b, DropLedgerOK s.g.L s.g.V.heap b ↔ DropLedgerOK s'.g.L s'.g.V.heap b) ∧
     (∀ c, c ≠ a → (StaleOnly s.g.L c ↔ StaleOnly s'.g.L c)) ∧
     (∀ x q, x + s.mine q ≤ s.g.held q ↔ x + s'.mine q ≤ s'.g.held q) ∧
@@ -511,8 +511,9 @@ theorem RunState.tempProject {a : Nat} (s : RunState) (w : List Bool) {L₀ : Li
       ⟨fun h => ⟨h.1.perm hL, h.2⟩, fun h => ⟨h.1.perm hL.symm, h.2⟩⟩]
     conv => lhs; rw [hheld]
     exact GlobalInv.tempProject hk (by simp [ho]) hD
-  · have e : Headroom s.g.V.heap s.g.L s.g.D ↔
-        Headroom s.g.V.heap (L₀ ++ tempSkips a w) s.g.D := by
+  · intro S
+    have e : Headroom s.g.V.heap s.g.L s.g.D S ↔
+        Headroom s.g.V.heap (L₀ ++ tempSkips a w) s.g.D S := by
       unfold Headroom Undercounts; simp only [hL.count_eq, hL.mem_iff]
     rw [e]; exact Headroom.tempProject ho hf
   · have e : DropLedgerOK s.g.L s.g.V.heap b ↔
@@ -575,7 +576,7 @@ theorem BigTempQuiet.project {a : Nat} {win : List (RunState × List Bool)}
       let s' : RunState := ⟨{ p.1.g with held := fun c => p.1.g.held c - e c, L := L' },
         fun c => p.1.mine c - e c, p.1.mineTok, p.1.hfTok⟩
       (p.1.g.Inv ↔ s'.g.Inv) ∧
-      (Headroom p.1.g.V.heap p.1.g.L p.1.g.D ↔ Headroom s'.g.V.heap s'.g.L s'.g.D) ∧
+      (∀ S, Headroom p.1.g.V.heap p.1.g.L p.1.g.D S ↔ Headroom s'.g.V.heap s'.g.L s'.g.D S) ∧
       (∀ b, DropLedgerOK p.1.g.L p.1.g.V.heap b ↔ DropLedgerOK s'.g.L s'.g.V.heap b) ∧
       (∀ c, c ≠ a → (StaleOnly p.1.g.L c ↔ StaleOnly s'.g.L c)) ∧
       (∀ x q, x + p.1.mine q ≤ p.1.g.held q ↔ x + s'.mine q ≤ s'.g.held q) ∧

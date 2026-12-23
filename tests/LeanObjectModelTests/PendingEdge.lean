@@ -942,12 +942,12 @@ theorem countWord₀ : CountWordAt A V₀ (readerOf l) 0x40 :=
 /-- **The copier's increment of its outstanding slot is its step**
 (`PendStep.resolve`): `lean_inc(*it)` of the box, its `edgeInc` entry gone. -/
 theorem resolve_step : PendStep A (fun _ => 0) (fun _ => 0) g₀ gR :=
-  .resolve (w := W) (a := 0x40) (o := RelySteps.box (-2)) (L₀ := []) (List.mem_singleton_self _)
+  .resolve (w := W) (a := 0x40) (o := RelySteps.box (-2)) (L₀ := []) (t := 0) (List.mem_singleton_self _)
     (List.cons_ne_nil _ _) (fun k hk => by simp only [W, List.mem_singleton] at hk; subst hk; rfl)
     (fun _ h => by cases h) List.not_mem_nil rfl (by unfold RcRange; decide) countWord₀
     (fun _ _ _ => ArrayGlobal.countApart_ofList (by decide) (by decide) (by decide)) (by decide)
     ⟨RelySteps.box (-2), rfl, rfl, RelySteps.setRcBytes_writes _ _, RelySteps.setRcBytes_at _ _⟩
-    (List.Perm.refl _) .refl rfl rfl rfl rfl rfl rfl (by decide)
+    (List.Perm.refl _) .refl rfl rfl rfl rfl rfl rfl
 
 /-- **Its finish**, every slot stored and resolved and `R` encoded
 (`PendStep.finish`): the record goes. -/

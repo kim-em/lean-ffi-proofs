@@ -29,7 +29,9 @@ assuming it is stronger and one concluding it weaker; and strengthened by
 THREADLOCAL (its field `threadLocal`, which `discipline_of_old` now takes
 as a premise: a statement assuming it is weaker and one concluding it
 stronger). `EnvStepOld` has `EnvStepP.stale` too (OPSPLIT 2, after the
-write permission), so `envStep_iff` compares the permission alone.
+write permission), so `envStep_iff` compares the permission alone, and
+`OtherStepOld.pend_eq` has the stale primitive's disjunct (`EnvStale`,
+OPSPLIT 2's check-time record, also after it).
 -/
 
 namespace LeanObjectModelTests.EnvStepP
@@ -327,7 +329,7 @@ structure OtherStepOld (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf
   callMarks : s'.g.marks.filter (·.byCall) = s.g.marks.filter (·.byCall)
   /-- The operations in flight are unchanged, their threads paused part way, but by an
   edge writer's own step (`PendStep`), which changes its record alone. -/
-  pend_eq : s'.g.pend = s.g.pend ∨ PendStep A c p s.g s'.g
+  pend_eq : s'.g.pend = s.g.pend ∨ PendStep A c p s.g s'.g ∨ EnvStale A c p s.g s'.g
   /-- What an operation in flight's lender hangs from (`PendingOp.nodes`: a chain's
   objects) keeps its body, stays off the deletion list and keeps its `stale` entries:
   the paused thread holds the chain's root, or it is persistent, and reads through it.
@@ -710,7 +712,7 @@ theorem otherDP : OtherStepP A₀ [] Q₂ P₂ hf (fun _ => 0)
     (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by simp [σD, sD, sC, s, GState.writers]), rfl, .inr openD,
+    fun _ hw _ => absurd hw (by simp [σD, sD, sC, s, GState.writers]), rfl, .inr (.inl openD),
     fun _ h => absurd h (by simp [σD, sD, sC, s])⟩
   · show 0 + 0 + hf q ≤ sD.held q
     rw [hf_eq, heldD_eq]; split <;> omega

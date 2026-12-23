@@ -110,12 +110,14 @@ theorem ledgerWF_LS (g : GState) (rc : Int) (hrc : rc < -2) (b : Nat)
     omega
 
 /-- The box frozen at `LEAN_RC_STICKY`, reconciled by its correction. -/
-def e₀ : GState := ⟨Vw S gx, rdR S, heldOf [(0x40, 1)], LS S, [], [], [], [], [], []⟩
+def e₀ : GState :=
+  ⟨Vw S gx, rdR S, heldOf [(0x40, 1)], LS S, [], [], [], [], [], [.staleCheck 0 0x40]⟩
 
 /-- The increment as modelled at the current count: a skip. -/
 def e₁ : GState :=
   ⟨Vw S gx, setRcBytes (rdR S) S, heldOf [(0x40, 2)],
-    LS S ++ List.replicate (incSkipped (RelySteps.box S).1.rc 1) (.skippedInc 0x40), [], [], [], [], [], []⟩
+    LS S ++ List.replicate (incSkipped (RelySteps.box S).1.rc 1) (.skippedInc 0x40), [], [], [], [], [],
+    [.staleCheck 0 0x40]⟩
 
 /-- Its stale test passed: the count written to `LEAN_RC_STICKY - 1`, no
 skip. -/
@@ -149,18 +151,36 @@ theorem envInc_prim : EnvPrim A (fun _ => 0) pInc e₀ e₁ := by
 
 /-- **The stale pass** (`IncAdjust.pass`): the skip the model recorded
 becomes the write `LEAN_RC_STICKY - 1`. -/
-theorem pass_e : IncAdjust A e₀.V.heap e₀.L e₀.pendRel e₀.D e₁.V e₁.rd e₁.L e₂.V e₂.rd e₂.L :=
-  .pass (o := RelySteps.box S) List.not_mem_nil rfl (by decide) (by decide)
+theorem pass_e : IncAdjust A e₀.V.heap e₀.L e₀.pendRel e₀.D PendingOp.staleCheck e₀.pend
+    e₁.V e₁.rd e₁.L e₁.pend e₂.V e₂.rd e₂.L e₂.pend :=
+  .pass (o := RelySteps.box S) (t := 0) List.not_mem_nil rfl (by decide) (by decide)
     (countWord_Vw _ _ gx_extent (by unfold RcRange; decide)) (apart_Vw _ _ gx_extent) (by decide)
     (by decide)
     ⟨RelySteps.box S, rfl, by
         show Vw (S - 1) gx = { Vw S gx with heap := (Vw S gx).heap.setRc 0x40 ((RelySteps.box S).1.rc - 1) }
         rw [show (RelySteps.box S).1.rc - 1 = S - 1 from rfl, setRc_Vw]; rfl,
       setRcBytes_writes _ _, setRcBytes_at _ _⟩
+    (by decide) ⟨RelySteps.box S, rfl, by decide⟩
 
 /-- **Another thread's whole increment with a stale pass** (`EnvStepP.stale`). -/
 theorem envInc_pass : EnvStep₀ (fun _ => 0) pInc e₀ e₂ :=
-  .stale ⟨e₁, envInc_prim, .tail .refl pass_e, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  .stale ⟨e₁, envInc_prim, .tail .refl pass_e, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- **The forced change to the operations-in-flight frame**
+(`OtherStepP.pend_eq`, `EnvStepP.pend_eq`): the stale pass consumes its
+check's record, so the operations in flight change, though the step is
+no operation's own (`PendStep`): the frame before ruling (i′), `s'.pend =
+s.pend ∨ PendStep …`, fails across it, and `EnvStale`'s old frame
+(`s'.pend = g₁.pend`) with it. -/
+theorem envInc_not_oldFrame :
+    ¬ (e₂.pend = e₀.pend ∨ PendStep A (fun _ => 0) pInc e₀ e₂) ∧ e₂.pend ≠ e₁.pend := by
+  refine ⟨fun h => ?_, by decide⟩
+  rcases h with h | h
+  · exact absurd h (by decide)
+  · generalize hq : pInc = q at h
+    generalize hc : (fun _ => 0 : Nat → Nat) = c at h
+    cases h <;> simp_all [e₀, e₂]
+    exact absurd (congrFun ‹heldOf [(64, 2)] = heldOf [(64, 1)]› 64) (by decide)
 
 /-- The modelled step skips at the frozen count; the stale one writes
 `LEAN_RC_STICKY - 1` with no skip. -/
@@ -186,7 +206,8 @@ theorem envInc_keeps : e₂.Inv ∧ e₀.FrozenBound 0x40 ∧ e₂.FrozenBound 0
 record parking the thread's reference as its lender. -/
 def eB : GState :=
   ⟨Vw S gx, rdR S, fun q => heldOf [(0x40, 1)] q + if q = 0x40 then 1 else 0,
-    LS S ++ List.replicate 1 (.incPending 0x40), [], [], [], [], [], [.acquire 0x40 1 (.parked 0x40)]⟩
+    LS S ++ List.replicate 1 (.incPending 0x40), [], [], [], [], [],
+    [.acquire 0x40 1 (.parked 0x40), .staleCheck 0 0x40]⟩
 
 /-- **An acquisition's check at `LEAN_RC_STICKY`** (`PendStep.begin`): its
 relaxed test read an older, unfrozen count; the state's is frozen. -/
@@ -243,7 +264,8 @@ theorem envSkip_prim : EnvPrim A (fun _ => 0) pInc f₀ f₁ := by
 /-- **The stale skip** (`IncAdjust.skip`): the count back to
 `LEAN_RC_STICKY_DROP`, at most its count before the step, with its
 releases in flight (none) at most `LEAN_RC_STICKY_DROP`. -/
-theorem skip_f : IncAdjust A f₀.V.heap f₀.L f₀.pendRel f₀.D f₁.V f₁.rd f₁.L f₂.V f₂.rd f₂.L :=
+theorem skip_f : IncAdjust A f₀.V.heap f₀.L f₀.pendRel f₀.D PendingOp.staleCheck f₀.pend
+    f₁.V f₁.rd f₁.L f₁.pend f₂.V f₂.rd f₂.L f₂.pend :=
   .skip (o := RelySteps.box (SD - 1)) (o₀ := RelySteps.box SD) List.not_mem_nil rfl rfl (by decide)
     (by decide) (by decide) (by rw [pendRel_T f₀ (by decide) rfl rfl]; decide)
     (countWord_Vw _ _ gx_extent (by unfold RcRange; decide)) (apart_Vw _ _ gx_extent)
@@ -253,7 +275,7 @@ theorem skip_f : IncAdjust A f₀.V.heap f₀.L f₀.pendRel f₀.D f₁.V f₁.
       setRcBytes_writes _ _, setRcBytes_at _ _⟩
 
 theorem envSkip : EnvStep₀ (fun _ => 0) pInc f₀ f₂ :=
-  .stale ⟨f₁, envSkip_prim, .tail .refl skip_f, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  .stale ⟨f₁, envSkip_prim, .tail .refl skip_f, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **The skip is of a count above `LEAN_RC_STICKY`**: the ledger conjunct
 before OPSPLIT 2 (`SkipsUntracked`) fails for it; `SkipsBounded` holds
@@ -302,7 +324,9 @@ def Vr : AllocView := ⟨.ofList lr, [], [(0x40, 16), (0x100, 32), (0x500, 32)]�
 /-- The copier's record: one slot stored, its increment outstanding. -/
 def Wr : EdgeWriter := ⟨0x100, .copy 0x500, 1, 1, [0]⟩
 
-def r₀ : GState := ⟨Vr, readerOf lr, heldOf hlr, LS S ++ [.edgeInc 0x100 0x40], [], [], [], [], [], [.writer Wr]⟩
+def r₀ : GState :=
+  ⟨Vr, readerOf lr, heldOf hlr, LS S ++ [.edgeInc 0x100 0x40], [], [], [], [], [],
+    [.writer Wr, .staleCheck 0 0x40]⟩
 
 /-- After the resolution with its stale pass: the box at
 `LEAN_RC_STICKY - 1`, the edge's increment done, no skip. -/
@@ -335,20 +359,31 @@ theorem inc_r : IncRefN 0x40 1 Vr (readerOf lr) (.ok (Vr, setRcBytes (readerOf l
     setRcBytes_writes _ _, setRcBytes_at _ _⟩
 
 /-- **The stale pass of the resolution's increment** (`IncAdjust.pass`). -/
-theorem pass_r : IncAdjust A r₀.V.heap r₀.L r₀.pendRel r₀.D Vr (setRcBytes (readerOf lr) (incRefN (RelySteps.box S).1.rc 1))
+theorem pass_r : IncAdjust A r₀.V.heap r₀.L r₀.pendRel r₀.D (fun _ c => PendingOp.staleCheck 0 c) r₀.pend
+    Vr (setRcBytes (readerOf lr) (incRefN (RelySteps.box S).1.rc 1))
     (LS S ++ List.replicate (incSkipped (RelySteps.box S).1.rc Wr.out.length) (.skippedInc 0x40))
-    r₁.V r₁.rd r₁.L :=
-  .pass (o := RelySteps.box S) List.not_mem_nil rfl (by decide) (by decide)
+    (r₀.pend.map fun op => if op = .writer Wr then .writer { Wr with out := [] } else op)
+    r₁.V r₁.rd r₁.L r₁.pend :=
+  .pass (o := RelySteps.box S) (t := 0) List.not_mem_nil rfl (by decide) (by decide)
     (countWord_r _ (setRcBytes_at _ _)) apart_r (by decide) (by decide)
     ⟨RelySteps.box S, rfl, rfl, setRcBytes_writes _ _, setRcBytes_at _ _⟩
+    (by decide) ⟨RelySteps.box S, rfl, by decide⟩
 
 /-- **The resolution with its stale pass** (`PendStep.resolve`). -/
 theorem resolve_r : PendStep A (fun _ => 0) (fun _ => 0) r₀ r₁ :=
-  .resolve (w := Wr) (a := 0x40) (o := RelySteps.box S) (L₀ := LS S) (List.mem_singleton_self _)
+  .resolve (w := Wr) (a := 0x40) (o := RelySteps.box S) (L₀ := LS S) List.mem_cons_self
     (List.cons_ne_nil _ _) (fun k hk => by simp only [Wr, List.mem_singleton] at hk; subst hk; rfl)
     (fun _ h => by cases h) List.not_mem_nil rfl (by unfold RcRange; decide) (countWord_r _ (by decide))
     (fun _ _ _ => apart_r) (by decide) inc_r (List.Perm.refl _) (.tail .refl pass_r)
-    rfl rfl rfl rfl rfl rfl (by decide)
+    rfl rfl rfl rfl rfl rfl
+
+/-- **The forced change to `PendStep.resolve`'s frame**: its stale pass
+consumes the resolving thread's check record, so the operations in flight
+after it are not the writer's record updated alone (the premise before
+ruling (i′), `s'.pend = s.pend.map …`). -/
+theorem resolve_not_oldFrame :
+    r₁.pend ≠ r₀.pend.map fun op => if op = .writer Wr then .writer { Wr with out := [] } else op := by
+  decide
 
 /-- Modelled at the current count the increment skips; the stale pass
 writes `LEAN_RC_STICKY - 1` and drops the skip. -/
@@ -519,7 +554,7 @@ theorem skips : CopyArraySkips V.heap V'.heap 0x500 0xa00 L₂ := by
     simp only [e, e']
     cases V.heap.set 0xa00 o c <;> rfl
 
-def g : GState := ⟨V, rd, heldOf hl, L₀, [], [], [], [], [], []⟩
+def g : GState := ⟨V, rd, heldOf hl, L₀, [], [], [], [], [], [.staleCheck 0 0x800]⟩
 
 theorem copyPrim : Prim A (single 0x500) (single 0xa00) g V' rd' (L₀ ++ L₂) :=
   .copyArray (s := g) (own := own) copyPre
@@ -534,7 +569,7 @@ theorem copyPrim : Prim A (single 0x500) (single 0xa00) g V' rd' (L₀ ++ L₂) 
     run (fun x hx => ⟨0x800, .inl (by simpa [L₂] using hx)⟩) (fun o ho h => by cases ho; exact absurd h (by decide)) skips
 
 def g₁ : GState := ⟨V', rd', fun q => heldOf hl q + single 0xa00 q - single 0x500 q, L₀ ++ L₂,
-  [], [], [], [], [], []⟩
+  [], [], [], [], [], [.staleCheck 0 0x800]⟩
 
 /-- The element's count word after the copy, read and written at `0x800`. -/
 def rdE (rc : Int) : ByteReader := fun x =>
@@ -608,15 +643,17 @@ theorem rdE_writes (rc : Int) : WritesOnly rd' (rdE rc) 0x800 4 := by
 
 /-- **The stale pass of one element increment** (`IncAdjust.pass`): one
 skip the model recorded becomes the write `LEAN_RC_STICKY - 1`. -/
-theorem pass_c : IncAdjust A g.V.heap g.L g.pendRel g.D g₁.V g₁.rd g₁.L g₂.V g₂.rd g₂.L :=
-  .pass (o := sarr S) List.not_mem_nil (by rw [show g₁.V = V' from rfl, heap_V']; rfl) (by decide)
+theorem pass_c : IncAdjust A g.V.heap g.L g.pendRel g.D PendingOp.staleCheck g.pend
+    g₁.V g₁.rd g₁.L g₁.pend g₂.V g₂.rd g₂.L g₂.pend :=
+  .pass (o := sarr S) (t := 0) List.not_mem_nil (by show V'.heap 0x800 = _; rw [heap_V']; rfl) (by decide)
     (by decide) countWord_e' apart_e (by decide) (by decide)
-    ⟨sarr S, by rw [show g₁.V = V' from rfl, heap_V']; rfl, rfl, rdE_writes _, rdE_at _⟩
+    ⟨sarr S, by show V'.heap 0x800 = _; rw [heap_V']; rfl, rfl, rdE_writes _, rdE_at _⟩
+    (by decide) ⟨sarr S, rfl, by decide⟩
 
 /-- **Another thread's array copy with an element's stale pass**
 (`EnvStepP.stale`). -/
 theorem envCopy_pass : EnvStep₀ (single 0x500) (single 0xa00) g g₂ :=
-  .stale ⟨g₁, envCopy_prim, .tail .refl pass_c, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  .stale ⟨g₁, envCopy_prim, .tail .refl pass_c, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem heap_g₂ : g₂.V.heap 0x800 = some (sarr (S - 1)) := by
   show V'.heap.setRc 0x800 ((sarr S).1.rc - 1) 0x800 = _
@@ -640,11 +677,12 @@ multiset, and `IncAdjust.pass` keeps it only up to permutation. -/
 def g₃ : GState := { g₂ with L := .skippedInc 0x800 :: L₀ }
 
 theorem envCopy_pass' : EnvStep₀ (single 0x500) (single 0xa00) g g₃ :=
-  .stale ⟨g₁, envCopy_prim, .tail .refl (.pass (o := sarr S) List.not_mem_nil
-    (by rw [show g₁.V = V' from rfl, heap_V']; rfl) (by decide) (by decide) countWord_e' apart_e
+  .stale ⟨g₁, envCopy_prim, .tail .refl (.pass (o := sarr S) (t := 0) List.not_mem_nil
+    (by show V'.heap 0x800 = _; rw [heap_V']; rfl) (by decide) (by decide) countWord_e' apart_e
     (by decide) (by decide)
-    ⟨sarr S, by rw [show g₁.V = V' from rfl, heap_V']; rfl, rfl, rdE_writes _, rdE_at _⟩),
-    rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    ⟨sarr S, by show V'.heap 0x800 = _; rw [heap_V']; rfl, rfl, rdE_writes _, rdE_at _⟩
+    (by decide) ⟨sarr S, rfl, by decide⟩),
+    rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **The forced change to `EnvStepP.ledger`**: the ledger conjunct before
 OPSPLIT 2 (`LedgerStepD`: the ledger extended, filtered, or extended by a
@@ -656,5 +694,103 @@ theorem envCopy_not_ledgerD :
     simp [g₃, g₂, g, L₀, InFlight.src] at h
 
 end CopyF
+
+/-! ## The check-time charge
+
+A `lean_inc_ref_n` whose relaxed test read a count above `LEAN_RC_STICKY`
+(`lean.h:713-718`) has its add in flight; the model records the check
+(`PendingOp.staleCheck`, `PendStep.staleCheck`) and `Headroom` charges one
+maximal increment, `LEAN_RC_INC_MAX`, for each record in flight (`S`,
+`GState.pendStale`) until its add lands (`IncAdjust.pass` erases the
+record). The bound's room, `headroomIncs = 4094` maximal increments below
+`LEAN_RC_STICKY`, so admits 2048 checks in flight at `LEAN_RC_STICKY`, and
+4094 just above it, but not 4095; and each pass's guard follows from the
+bound (`IncAdjust.guard_of_headroom`). -/
+
+namespace Charge
+
+/-- The box alone, at the count `rc`. -/
+def H (rc : Int) : LeanHeap := .ofList [(0x40, RelySteps.box rc)]
+
+theorem H_eq {rc : Int} {c : Nat} {o : Obj} (h : H rc c = some o) :
+    c = 0x40 ∧ o = RelySteps.box rc := by
+  simp only [H, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact ⟨by simpa using he, rfl⟩
+  · cases h
+
+/-- `n` stale checks of the box in flight. -/
+def K (n : Nat) : Nat → Nat := fun a => if a = 0x40 then n else 0
+
+/-- The bound before OPSPLIT 2, verbatim: no check charged. -/
+def HeadroomOld (H : LeanHeap) (L : List InFlight) (D : List Nat) : Prop :=
+  ∀ a o, H a = some o → a ∉ D → o.1.rc < 0 → Layout.rcStuckSt < o.1.rc →
+    Layout.rcSticky - headroomIncs * Layout.rcIncMax ≤ o.1.rc - L.count (.incPending a) ∧
+    (o.1.rc ≤ Layout.rcSticky ∨ Undercounts L a →
+      o.1.rc + L.count (.decPending a) ≤ Layout.rcStickyDrop)
+
+/-- **With no check in flight the bound is the old one.** -/
+theorem headroom_zero_iff (H : LeanHeap) (L : List InFlight) (D : List Nat) :
+    Headroom H L D (fun _ => 0) ↔ HeadroomOld H L D := by
+  constructor
+  · intro h a o h1 h2 h3 h4
+    obtain ⟨k1, k2⟩ := h a o h1 h2 h3 h4
+    simp only [Nat.mul_zero] at k1
+    exact ⟨by omega, k2⟩
+  · intro h a o h1 h2 h3 h4
+    obtain ⟨k1, k2⟩ := h a o h1 h2 h3 h4
+    exact ⟨by simp only [Nat.mul_zero]; omega, k2⟩
+
+/-- **2048 checks in flight at `LEAN_RC_STICKY` are within the bound.** -/
+theorem headroom_2048 : Headroom (H Layout.rcSticky) [] [] (K 2048) := by
+  intro c o hc _ _ _
+  obtain ⟨rfl, rfl⟩ := H_eq hc
+  exact ⟨by decide, fun _ => by decide⟩
+
+/-- After their passes (each lowering the count by one, `IncAdjust.pass`,
+its record erased), the bound holds with none in flight. -/
+example : Headroom (H (Layout.rcSticky - 2048)) [] [] (K 0) := by
+  intro c o hc _ _ _
+  obtain ⟨rfl, rfl⟩ := H_eq hc
+  exact ⟨by decide, fun _ => by decide⟩
+
+/-- Each of their passes meets its guard, from the bound: a count at most
+`LEAN_RC_INC_MAX` below the one the bound saw (the pass's cap) is still
+above `LEAN_RC_STUCK_ST + 1`. -/
+example {r : Int} (hcap : Layout.rcSticky - Layout.rcIncMax ≤ r - 1) : Layout.rcStuckSt < r - 1 :=
+  IncAdjust.guard_of_headroom (D := []) headroom_2048 (c := 0x40) (o₀ := RelySteps.box Layout.rcSticky)
+    rfl (by simp) (by decide) (by decide) (by decide) hcap
+
+/-- The margin is inclusive: 4094 checks in flight just above
+`LEAN_RC_STICKY` are within the bound, -/
+example : Headroom (H (Layout.rcSticky + 1)) [] [] (K 4094) := by
+  intro c o hc _ _ _
+  obtain ⟨rfl, rfl⟩ := H_eq hc
+  exact ⟨by decide, fun _ => by decide⟩
+
+/-- **and a 4095th is rejected.** -/
+example : ¬ Headroom (H (Layout.rcSticky + 1)) [] [] (K 4095) := fun h => by
+  have := (h 0x40 _ rfl (by simp) (by decide) (by decide)).1
+  revert this; decide
+
+/-- What the bound guards against: 4094 maximal increments landed below
+`LEAN_RC_STICKY` leave the count `LEAN_RC_INC_MAX` above
+`LEAN_RC_STUCK_ST`, so a 4095th maximal one could reach `LEAN_RC_STUCK_ST + 1`,
+where a pass's guard fails. -/
+example : Layout.rcSticky - (4094 * Layout.rcIncMax : Nat) = Layout.rcStuckSt + Layout.rcIncMax ∧
+    ¬ Layout.rcStuckSt < (Layout.rcStuckSt + 1) - 1 := by decide
+
+/-- **Each pass is charged once** (`IncAdjusts.charged`): across the stale
+pass of `e₀`, the box's count fell, by consuming its record, to at most
+`LEAN_RC_INC_MAX` below its count before the step. -/
+example : (∃ t, e₂.pend.count (PendingOp.staleCheck t 0x40) <
+      e₀.pend.count (PendingOp.staleCheck t 0x40)) ∧
+    ∃ o₀, e₀.V.heap 0x40 = some o₀ ∧ o₀.1.rc - Layout.rcIncMax ≤ (RelySteps.box (S - 1)).1.rc := by
+  rcases IncAdjusts.charged (.tail .refl pass_e) (fun _ _ => Nat.le_refl _) 0x40
+    (o := RelySteps.box S) (o' := RelySteps.box (S - 1)) rfl rfl with h | h
+  · exact absurd h (by decide)
+  · exact h
+
+end Charge
 
 end LeanObjectModelTests.StaleInc

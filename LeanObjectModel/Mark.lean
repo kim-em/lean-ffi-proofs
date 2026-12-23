@@ -1732,18 +1732,18 @@ above the sticky band, which needs the increment headroom below it and
 no inherited undercount (`Undercounts`, which would bind its drops at a
 count above `LEAN_RC_STICKY_DROP`). The quiescence premise is separate
 (`MarkQuiet`, `GlobalInv.markMt`). -/
-theorem Headroom.markMt {H : LeanHeap} {L : List InFlight} {D : List Nat} {w : Nat}
-    {M : List Nat} (hH : Headroom H L D) (hM : MarkSet isUnshared H w M)
+theorem Headroom.markMt {H : LeanHeap} {L : List InFlight} {D : List Nat} {K : Nat → Nat} {w : Nat}
+    {M : List Nat} (hH : Headroom H L D K) (hM : MarkSet isUnshared H w M)
     (hb : ∀ c ∈ M, c ∉ D → ∀ o, H c = some o →
       if markMtResets o.1.rc then
-        L.count (.incPending c) ≤ headroomIncs * Layout.rcIncMax ∧
+        L.count (.incPending c) + Layout.rcIncMax * K c ≤ headroomIncs * Layout.rcIncMax ∧
           Layout.rcSticky + L.count (.decPending c) ≤ Layout.rcStickyDrop
       else
         Layout.rcSticky - headroomIncs * Layout.rcIncMax ≤
-            -o.1.rc - L.count (.incPending c) ∧
+            -o.1.rc - L.count (.incPending c) - (Layout.rcIncMax * K c : Nat) ∧
           ¬ Undercounts L c)
     (S : List Nat) (held : Nat → Nat) :
-    Headroom (H.markRc M markMtRc) (L ++ markResetLedger H S held L M) D := by
+    Headroom (H.markRc M markMtRc) (L ++ markResetLedger H S held L M) D K := by
   have hE : ∀ x, (∀ c d, x ≠ .reset c d) → (markResetLedger H S held L M).count x = 0 :=
     fun x hx => List.count_eq_zero_of_not_mem fun hm => by
       obtain ⟨c, -, -, -, h⟩ := markResetLedger_mem hm

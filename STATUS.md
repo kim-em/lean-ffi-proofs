@@ -2655,13 +2655,18 @@ and its exit are on main.
     and `KeepsSum` (`EnvStepP.keepsBound`, `keepsSum`) across each
     (`envInc_keeps`, `envSkip_keeps`, `resolve_keeps`,
     `CopyF.envCopy_keeps`). A stale pass's guard (`LEAN_RC_STUCK_ST <
-    rc - 1`) is a premise on the workload, the stale-pass headroom
-    premise, not discharged: `Headroom` charges pending increments, not
-    whole increments' stale passes, which no state holds in flight; under
-    C11 each thread makes at most one stale pass of an object per freeze
-    it has not observed, so it holds when the threads incrementing one
-    object that way, by at most `LEAN_RC_INC_MAX` each, stay within the
-    headroom. Statements that change: `EnvStepP.ledger`'s
+    rc - 1`) follows from `Headroom` (ruling (i′)): a `lean_inc_ref_n`
+    whose relaxed test read a count above `LEAN_RC_STICKY` records its
+    check (`PendingOp.staleCheck t a`, `PendStep.staleCheck`, closed by
+    `staleAbort` or consumed by the pass, `IncAdjust.pass`, at most
+    `LEAN_RC_INC_MAX` below the count before the step), and `Headroom`
+    charges one maximal increment per record in flight (its argument
+    `S`, `GState.pendStale`; `fun _ => 0` the old bound,
+    `Charge.headroom_zero_iff`), so the guard is
+    `IncAdjust.guard_of_headroom` and each pass is charged once
+    (`IncAdjusts.charged`); 2048 checks in flight at `LEAN_RC_STICKY`
+    are within it, a 4095th just above it is not (`StaleInc.Charge`).
+    Statements that change: `EnvStepP.ledger`'s
     and `EnvStep.ledger`'s first disjunct (`LedgerStepD` to
     `LedgerStepS`, a `LedgerStepD` up to the skipped increments, forced:
     `CopyF.envCopy_not_ledgerD`). The call's own increments (its

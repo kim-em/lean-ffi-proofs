@@ -868,12 +868,27 @@ inductive WinPhase where
   closes it, the thread's whole drop (`EnvPrim`, `DelStep.start`) then
   doing the final one. No ledger entry. The thread `t` is named so that
   its releases in flight are one (`GState.PendingWF.relNodup`), and
-  below `threadBound` (`PendingOp.OK`). -/
+  below `threadBound` (`PendingOp.OK`);
+- `staleCheck t a`, thread `t`'s increment of `a` (`lean_inc_ref`,
+  `lean_inc_ref_n` of at most `LEAN_RC_INC_MAX`, or one chunk of
+  `lean_inc_ref_huge_n`) between its relaxed sticky test and its atomic
+  add, the test having read a count above `LEAN_RC_STICKY` (RELAXRF,
+  OPSPLIT 2): `PendStep.staleCheck` opens it at such a count, and the
+  add, a stale pass (`IncAdjust.pass`, the count since frozen), consumes
+  it; `PendStep.staleAbort` closes it with nothing else changed (the
+  increment found the count unfrozen, a whole increment's step, or its
+  test read the frozen count and skipped). It parks nothing, acquires
+  nothing and has no ledger entry: it is the check in flight that
+  `Headroom`'s first clause charges one maximal increment for
+  (`GState.pendStale`), lean.h:713-718's "at most 4094 maximal
+  increments in flight at once" counting a stale pass from its check to
+  its add. -/
 inductive PendingOp where
   | acquire (a n : Nat) (lender : Lender)
   | writer (w : EdgeWriter)
   | refGet (x w : Nat) (ph : WinPhase) (lender : Lender)
   | release (t a : Nat)
+  | staleCheck (t a : Nat)
   deriving DecidableEq, Repr
 
 /-- The references an operation in flight parks. -/
@@ -883,6 +898,7 @@ def PendingOp.parked : PendingOp → Nat → Nat
   | .refGet _ w ph l => fun q =>
     l.parkedAt q + if q = w ∧ ¬ IsScalar w then (if ph = .incd then 2 else 1) else 0
   | .release _ a => (Lender.parked a).parkedAt
+  | .staleCheck _ _ => fun _ => 0
 
 /-- The acquisitions of `x` an operation in flight makes: a get window's
 checked increment is one acquisition of its word (`WinPhase.checked`, its
@@ -892,6 +908,7 @@ def PendingOp.acquires : PendingOp → Nat → Nat
   | .writer _, _ => 0
   | .refGet _ w ph _, x => if ph = .checked ∧ x = w ∧ ¬ IsScalar w then 1 else 0
   | .release _ _, _ => 0
+  | .staleCheck _ _, _ => 0
 
 /-- The objects an operation in flight's lender hangs from (`GState.PendKept`
 keeps them): an acquisition's lender's, an edge writer's source
@@ -907,6 +924,7 @@ def PendingOp.nodes : PendingOp → List Nat
   | .writer w => w.nodes
   | .refGet _ _ _ l => l.nodes
   | .release _ _ => []
+  | .staleCheck _ _ => []
 
 /-- The edge writer an operation in flight is, if it is one. -/
 def PendingOp.writer? : PendingOp → Option EdgeWriter
@@ -914,6 +932,7 @@ def PendingOp.writer? : PendingOp → Option EdgeWriter
   | .writer w => some w
   | .refGet _ _ _ _ => none
   | .release _ _ => none
+  | .staleCheck _ _ => none
 
 /-- The word an open get window on `x` saved (`PendingOp.refGet`), if
 it is one. -/
@@ -973,6 +992,7 @@ theorem GState.getWin_mem {g : GState} {y w : Nat} (h : g.getWin y = some w) :
   | acquire => simp [PendingOp.getWord?] at e
   | writer => simp [PendingOp.getWord?] at e
   | release => simp [PendingOp.getWord?] at e
+  | staleCheck => simp [PendingOp.getWord?] at e
 
 /-- A ref's null slot refilled with `w`; every other body as it is. -/
 def ObjBody.refill (w : Nat) : ObjBody → ObjBody
@@ -1236,6 +1256,135 @@ def PendingOp.releases : PendingOp → Nat → Nat
   | .release _ b, a => if a = b then 1 else 0
   | _, _ => 0
 
+/-- The stale checks of `a` an operation in flight is (`PendingOp.staleCheck`). -/
+def PendingOp.staleChecks : PendingOp → Nat → Nat
+  | .staleCheck _ b, a => if a = b then 1 else 0
+  | _, _ => 0
+
+/-- Whether an operation in flight is a stale check (`PendingOp.staleCheck`). -/
+def PendingOp.isStale : PendingOp → Bool
+  | .staleCheck _ _ => true
+  | _ => false
+
+/-- **The stale checks in flight on each object** (`PendingOp.staleChecks`,
+summed): what `Headroom`'s first clause charges one maximal increment for
+each of, at a state of this interleaving. -/
+def GState.pendStale (g : GState) (a : Nat) : Nat := (g.pend.map fun op => op.staleChecks a).sum
+
+/-- **Stale checks dropped** from the operations in flight: `P'` is `P`
+with some `staleCheck` records erased (their adds landed, `IncAdjust.pass`). -/
+inductive PendingOp.StaleDrop : List PendingOp → List PendingOp → Prop
+  | refl (P : List PendingOp) : PendingOp.StaleDrop P P
+  | erase {P P' : List PendingOp} (t a : Nat) :
+      PendingOp.StaleDrop P P' → PendingOp.StaleDrop P (P'.erase (.staleCheck t a))
+
+theorem List.filterMap_erase_of_none {α β : Type} [DecidableEq α] {f : α → Option β} {x : α}
+    (hx : f x = none) (l : List α) : (l.erase x).filterMap f = l.filterMap f := by
+  induction l with
+  | nil => rfl
+  | cons y l ih =>
+    by_cases e : y = x
+    · subst e; simp [hx]
+    · rw [List.erase_cons_tail (by simpa using e), List.filterMap_cons, List.filterMap_cons, ih]
+
+theorem List.findSome?_erase_of_none {α β : Type} [DecidableEq α] {f : α → Option β} {x : α}
+    (hx : f x = none) (l : List α) : (l.erase x).findSome? f = l.findSome? f := by
+  induction l with
+  | nil => rfl
+  | cons y l ih =>
+    by_cases e : y = x
+    · subst e; simp [hx]
+    · rw [List.erase_cons_tail (by simpa using e), List.findSome?_cons, List.findSome?_cons, ih]
+
+namespace PendingOp.StaleDrop
+
+variable {P P' : List PendingOp}
+
+theorem trans {P₁ : List PendingOp} (h₁ : PendingOp.StaleDrop P P₁)
+    (h₂ : PendingOp.StaleDrop P₁ P') : PendingOp.StaleDrop P P' := by
+  induction h₂ with
+  | refl => exact h₁
+  | erase t a _ ih => exact .erase t a ih
+
+/-- Erasing a stale check drops it. -/
+theorem erase' (P : List PendingOp) (t a : Nat) : PendingOp.StaleDrop P (P.erase (.staleCheck t a)) :=
+  .erase t a (.refl P)
+
+theorem mem (h : PendingOp.StaleDrop P P') {op : PendingOp} (hm : op ∈ P') : op ∈ P := by
+  induction h with
+  | refl => exact hm
+  | erase t a _ ih => exact ih (List.mem_of_mem_erase hm)
+
+/-- A sum over the operations in flight of what a stale check contributes
+nothing to is kept when stale checks drop. -/
+theorem sum_eq (h : PendingOp.StaleDrop P P') (f : PendingOp → Nat)
+    (hf : ∀ op, op.isStale = true → f op = 0) : (P'.map f).sum = (P.map f).sum := by
+  induction h with
+  | refl => rfl
+  | @erase P₁ t a _ ih =>
+    rw [← ih]
+    by_cases hm : PendingOp.staleCheck t a ∈ P₁
+    · have := List.sum_map_erase (F := f) hm
+      rw [hf _ rfl, Nat.add_zero] at this; exact this
+    · rw [List.erase_of_not_mem hm]
+
+/-- What a stale check maps to nothing is kept, in order. -/
+theorem filterMap_eq (h : PendingOp.StaleDrop P P') {β : Type} (f : PendingOp → Option β)
+    (hf : ∀ op, op.isStale = true → f op = none) : P'.filterMap f = P.filterMap f := by
+  induction h with
+  | refl => rfl
+  | erase t a _ ih => rw [List.filterMap_erase_of_none (hf _ rfl), ih]
+
+theorem findSome?_eq (h : PendingOp.StaleDrop P P') {β : Type} (f : PendingOp → Option β)
+    (hf : ∀ op, op.isStale = true → f op = none) : P'.findSome? f = P.findSome? f := by
+  induction h with
+  | refl => rfl
+  | erase t a _ ih => rw [List.findSome?_erase_of_none (hf _ rfl), ih]
+
+/-- Dropping stale checks keeps every other operation in flight. -/
+theorem count_eq (h : PendingOp.StaleDrop P P') {op : PendingOp} (hop : op.isStale = false) :
+    P'.count op = P.count op := by
+  induction h with
+  | refl => rfl
+  | erase t a _ ih =>
+    rw [List.count_erase_of_ne (fun e => by subst e; cases hop), ih]
+
+theorem mem_iff (h : PendingOp.StaleDrop P P') {op : PendingOp} (hop : op.isStale = false) :
+    op ∈ P' ↔ op ∈ P := by
+  rw [← List.count_pos_iff, ← List.count_pos_iff, h.count_eq hop]
+
+/-- Dropping stale checks keeps or lowers each one's count. -/
+theorem count_le (h : PendingOp.StaleDrop P P') (op : PendingOp) : P'.count op ≤ P.count op := by
+  induction h with
+  | refl => exact Nat.le_refl _
+  | erase t a _ ih => exact Nat.le_trans ((List.erase_sublist).count_le _) ih
+
+theorem countP_le (h : PendingOp.StaleDrop P P') (f : PendingOp → Bool) :
+    P'.countP f ≤ P.countP f := by
+  induction h with
+  | refl => exact Nat.le_refl _
+  | erase t a _ ih => exact Nat.le_trans ((List.erase_sublist).countP_le) ih
+
+theorem length_le (h : PendingOp.StaleDrop P P') : P'.length ≤ P.length := by
+  induction h with
+  | refl => exact Nat.le_refl _
+  | erase t a _ ih => exact Nat.le_trans List.length_erase_le ih
+
+end PendingOp.StaleDrop
+
+/-- **Adjustments drop only stale checks**, when each pass's check is one
+(`IncAdjust.pass`'s `rec`). -/
+theorem IncAdjusts.staleDrop {H₀ : LeanHeap} {L₀ : List InFlight} {pr : Nat → Nat} {D : List Nat}
+    {rec : Nat → Nat → PendingOp} {P₀ P P' : List PendingOp} {V V' : AllocView} {rd rd' : ByteReader}
+    {L L' : List InFlight} (hrec : ∀ t c, ∃ t' a, rec t c = .staleCheck t' a)
+    (h : IncAdjusts A H₀ L₀ pr D rec P₀ V rd L P V' rd' L' P') : PendingOp.StaleDrop P P' := by
+  induction h with
+  | refl => exact .refl _
+  | tail _ h₁ ih =>
+    obtain ⟨c, -, -, ⟨-, t, -, rfl, -⟩ | ⟨-, rfl⟩⟩ := h₁.recs
+    · obtain ⟨t', a, e⟩ := hrec t c; rw [e]; exact .erase t' a ih
+    · exact ih
+
 /-- The thread of a deletion's drop in flight (`DelRun.rel`), if one is. -/
 def DelRun.releaser? (r : DelRun) : Option Nat := r.rel.map (·.1)
 
@@ -1275,6 +1424,44 @@ theorem GState.pendRel_eq (g : GState) (a : Nat) :
     g.pendRel a = (g.pend.map fun op => op.releases a).sum + (g.dels.map fun r => r.releases a).sum +
       (g.marks.map fun r => r.releases a).sum :=
   rfl
+
+/-! ### Stale checks dropped (`PendingOp.StaleDrop`): what every other
+operation in flight contributes is kept -/
+
+
+theorem GState.pendHeld_of_drop {g g' : GState} (h : PendingOp.StaleDrop g.pend g'.pend) (q : Nat) :
+    g'.pendHeld q = g.pendHeld q :=
+  h.sum_eq _ fun op e => by cases op <;> first | rfl | cases e
+
+theorem GState.winHeld_of_drop {g g' : GState} (h : PendingOp.StaleDrop g.pend g'.pend) (q : Nat) :
+    g'.winHeld q = g.winHeld q :=
+  h.sum_eq _ fun op e => by cases op <;> first | rfl | cases e
+
+theorem GState.pendAcq_of_drop {g g' : GState} (h : PendingOp.StaleDrop g.pend g'.pend) (a : Nat) :
+    g'.pendAcq a = g.pendAcq a :=
+  h.sum_eq _ fun op e => by cases op <;> first | rfl | cases e
+
+/-- Dropping stale checks keeps the releases in flight, given the
+deletions' and the markings'. -/
+theorem GState.pendRel_of_drop {g g' : GState} (h : PendingOp.StaleDrop g.pend g'.pend)
+    (hd : g'.dels = g.dels) (hm : g'.marks = g.marks) : g'.pendRel = g.pendRel := by
+  funext a
+  rw [GState.pendRel, GState.pendRel, hd, hm,
+    h.sum_eq _ fun op e => by cases op <;> first | rfl | cases e]
+
+/-- Dropping stale checks keeps the releasers, given the
+deletions' and the markings'. -/
+theorem GState.releasers_of_drop {g g' : GState} (h : PendingOp.StaleDrop g.pend g'.pend)
+    (hd : g'.dels = g.dels) (hm : g'.marks = g.marks) : g'.releasers = g.releasers := by
+  unfold GState.releasers; rw [hd, hm,
+    h.filterMap_eq _ fun op e => by cases op <;> first | rfl | cases e]
+
+/-- The stale checks of `a` in flight, one charged per record. -/
+theorem GState.pendStale_pos {g : GState} {t a : Nat} (h : PendingOp.staleCheck t a ∈ g.pend) :
+    1 ≤ g.pendStale a := by
+  unfold GState.pendStale
+  exact List.sum_pos_iff_exists_pos_nat.2
+    ⟨1, List.mem_map.2 ⟨_, h, by simp [PendingOp.staleChecks]⟩, by decide⟩
 
 /-- The markings' releases in flight are a function of their records'
 `rel` fields. -/
@@ -1335,6 +1522,28 @@ theorem GState.pendRel_map_writer {g g' : GState} {w w' : EdgeWriter}
       · next e => rw [e]; rfl
       · rfl
   rw [e]
+
+/-- Likewise, stale checks dropped after (`PendStep.resolve`). -/
+theorem GState.pendRel_map_writer_drop {g g' : GState} {w w' : EdgeWriter}
+    (hp : PendingOp.StaleDrop (g.pend.map fun op => if op = .writer w then .writer w' else op) g'.pend)
+    (hd : g'.dels = g.dels) (hm : g'.marks = g.marks) (a : Nat) : g'.pendRel a = g.pendRel a := by
+  have e1 := GState.pendRel_of_drop
+    (g := { g with pend := g.pend.map fun op => if op = .writer w then .writer w' else op }) hp hd hm
+  rw [e1]
+  exact GState.pendRel_map_writer (g := g)
+    (g' := { g with pend := g.pend.map fun op => if op = .writer w then .writer w' else op })
+    (w := w) (w' := w') rfl rfl rfl a
+
+/-- The releasers, likewise. -/
+theorem GState.releasers_map_writer_drop {g g' : GState} {w w' : EdgeWriter}
+    (hp : PendingOp.StaleDrop (g.pend.map fun op => if op = .writer w then .writer w' else op) g'.pend)
+    (hd : g'.dels = g.dels) (hm : g'.marks = g.marks) : g'.releasers = g.releasers := by
+  have e1 := GState.releasers_of_drop
+    (g := { g with pend := g.pend.map fun op => if op = .writer w then .writer w' else op }) hp hd hm
+  rw [e1]; unfold GState.releasers; dsimp only; rw [List.filterMap_map]
+  rw [show (PendingOp.releaser? ∘ fun op => if op = .writer w then .writer w' else op) =
+      PendingOp.releaser? from funext fun op => by
+    simp only [Function.comp]; split <;> simp_all [PendingOp.releaser?]]
 
 /-- The threads with a release in flight, likewise. -/
 theorem GState.releasers_congr {g g' : GState} (hp : g'.pend = g.pend) (hd : g'.dels = g.dels)
@@ -1457,6 +1666,7 @@ theorem PendingOp.writers_map (w w' : EdgeWriter) (l : List PendingOp) :
     | writer x => by_cases e : x = w <;> simp [PendingOp.writer?, e]
     | refGet => simp [PendingOp.writer?]
     | release => simp [PendingOp.writer?]
+    | staleCheck => simp [PendingOp.writer?]
 
 /-- Erasing an acquisition's record keeps the writers. -/
 theorem PendingOp.writers_erase_acquire (a n : Nat) (ld : Lender) (l : List PendingOp) :
@@ -1483,6 +1693,7 @@ theorem PendingOp.writers_erase_writer (w : EdgeWriter) (l : List PendingOp) :
       | acquire => simp [PendingOp.writer?]
       | refGet => simp [PendingOp.writer?]
       | release => simp [PendingOp.writer?]
+      | staleCheck => simp [PendingOp.writer?]
       | writer x =>
         have : x ≠ w := fun h => e (h ▸ rfl)
         simp only [PendingOp.writer?, Option.toList_some, List.cons_append, List.nil_append]
@@ -1588,6 +1799,14 @@ theorem GState.NoClosureLender.of_snd {g g' : GState} {y : Nat} (h : g.NoClosure
 def GState.winCount (g : GState) (x : Nat) : Nat :=
   g.pend.countP fun op => (op.getWord? x).isSome
 
+theorem GState.winCount_le_of_drop {g g' : GState} (h : PendingOp.StaleDrop g.pend g'.pend) (x : Nat) :
+    g'.winCount x ≤ g.winCount x :=
+  h.countP_le _
+
+theorem GState.getWin_of_drop {g g' : GState} (h : PendingOp.StaleDrop g.pend g'.pend) (x : Nat) :
+    g'.getWin x = g.getWin x := by
+  unfold GState.getWin; exact h.findSome?_eq _ fun op e => by cases op <;> first | rfl | cases e
+
 /-- Replacing every copy of `a` by `b` in a list moves a sum by the copies. -/
 theorem List.sum_map_replace_count {α : Type} [DecidableEq α] (l : List α) (a b : α) (F : α → Nat) :
     (l.map fun x => F (if x = a then b else x)).sum + l.count a * F a =
@@ -1648,6 +1867,7 @@ def PendingOp.OK (g : GState) : PendingOp → Prop
       l.WinOK g x ∧ (∀ y ∈ l.nodes, g.NoClosureLender y) ∧ x ∉ l.nodes ∧
       (ph = .checked → ¬ IsScalar w)
   | .release t _ => t < threadBound
+  | .staleCheck t _ => t < threadBound
 
 /-- With no marking in progress nothing is parked. -/
 theorem GState.markHeld_nil {g : GState} (h : g.marks = []) (q : Nat) : g.markHeld q = 0 := by
@@ -2527,34 +2747,41 @@ counts** (trusted, docs/TRUST.md; RELAXRF, OPSPLIT 2): the primitive as an
 `EnvPrim` step to `g₁`, the counts its increments touched then adjusted
 (`IncAdjusts`, relative to the state before it: a skip it recorded made
 the write a stale pass makes, a write it made undone into the skip a stale
-skip records), nothing else changed. A whole increment (`lean_inc_ref_n`),
+skip records), the stale checks its passes land consumed
+(`PendingOp.staleCheck`, each pass's, of any of the other threads, pooled
+as `EnvPrim`'s are), nothing else changed. A whole increment (`lean_inc_ref_n`),
 an array copy's or `ensure_exclusive`'s element increments: each relaxed
-test may read a count older than the one its add lands on. A sound over-approximation: `lean_inc_ref_n(o, n)` for
+test may read a count older than the one its add lands on. A stale pass is
+the add of an increment whose test read the count above `LEAN_RC_STICKY`:
+that test opened a `staleCheck t c` record (`PendStep.staleCheck`), in
+flight until the add, and the pass consumes it. A sound over-approximation: `lean_inc_ref_n(o, n)` for
 `n ≤ LEAN_RC_INC_MAX` makes one sticky decision for its whole batch
 (lean.h:722-739: all `n` subtracted at once, or nothing written), while
 `IncAdjusts` adjusts one reference at a time, so it also admits a batch
 partly passed and partly skipped, a run the runtime does not make,
 admitted as a rely only widens what other threads may do; the batch's own
-outcomes, all passed or all skipped, are chains of `n` adjustments. A huge
+outcomes, all passed or all skipped, are chains of `n` adjustments, the
+passes all landing the one check. A huge
 one (`lean_inc_ref_huge_n`, object.cpp:459-464) tests again before each
 chunk, so its stale first chunk may pass and the rest skip (the thread's
 own `fetch_sub` makes its next test read the frozen count): that runtime
-outcome is a chain too, of the first chunk's passes. The pass's guard is a premise on the workload (the stale-pass
-headroom premise): `Headroom` charges the pending increments
-(`incPending` entries), not the stale passes of whole increments, which
-are in flight in no state, so a run in which stale passes take a count to
-`LEAN_RC_STUCK_ST` or below is not modelled. Under C11 each thread makes
-at most one stale pass of one object per freeze it has not observed (its
-`fetch_sub` reads the latest count, and its later tests then read the
-frozen one; a huge increment's chunks after its first included), so the
-premise holds when the threads incrementing one object, each by at most
-`LEAN_RC_INC_MAX` in that pass, stay within the headroom; it is not
-discharged here. -/
+outcome is a chain too, of the first chunk's passes, landing its check.
+Each pass's guard (`LEAN_RC_STUCK_ST < rc - 1`) is the headroom premise's
+(`IncAdjust.guard_of_headroom`): `Headroom`'s first clause charges each
+check in flight one maximal increment (`GState.pendStale`), and the passes
+landing one check lower the count by at most that much below its count
+before the step (`IncAdjust.pass`'s cap, a narrowing toward the runtime:
+one check decides at most `LEAN_RC_INC_MAX` references, lean.h's
+`lean_inc_ref_n` taking `n ≤ LEAN_RC_INC_MAX` inline and
+`lean_inc_ref_huge_n` testing before each chunk). The check is gone once
+its add lands (`IncAdjusts.charged`), so the state after charges it no
+more. -/
 def EnvStale (A : AddrProfile) (c p : Nat → Nat) (s s' : GState) : Prop :=
   ∃ g₁ : GState, EnvPrim A c p s g₁ ∧
-    IncAdjusts A s.V.heap s.L s.pendRel s.D g₁.V g₁.rd g₁.L s'.V s'.rd s'.L ∧
+    IncAdjusts A s.V.heap s.L s.pendRel s.D PendingOp.staleCheck s.pend
+      g₁.V g₁.rd g₁.L g₁.pend s'.V s'.rd s'.L s'.pend ∧
     s'.held = g₁.held ∧ s'.D = g₁.D ∧ s'.dels = g₁.dels ∧ s'.raw = g₁.raw ∧ s'.resv = g₁.resv ∧
-    s'.marks = g₁.marks ∧ s'.pend = g₁.pend
+    s'.marks = g₁.marks
 
 namespace EnvStale
 
@@ -2580,10 +2807,14 @@ theorem store (h : EnvStale A c p s s') : s'.raw = s.raw ∧ s'.resv = s.resv :=
   obtain ⟨g₁, hp, -, -, -, -, hr, hv, -⟩ := h; rw [hr, hv]; exact ⟨hp.2.2.2.2.2.1, hp.2.2.2.2.2.2.1⟩
 
 theorem marks (h : EnvStale A c p s s') : s'.marks = s.marks := by
-  obtain ⟨g₁, hp, -, -, -, -, -, -, hm, -⟩ := h; rw [hm, hp.2.2.2.2.2.2.2.1]
+  obtain ⟨g₁, hp, -, -, -, -, -, -, hm⟩ := h; rw [hm, hp.2.2.2.2.2.2.2.1]
 
-theorem pend (h : EnvStale A c p s s') : s'.pend = s.pend := by
-  obtain ⟨g₁, hp, -, -, -, -, -, -, -, hq⟩ := h; rw [hq, hp.2.2.2.2.2.2.2.2]
+/-- A stale primitive's operations in flight: those before it, less the
+stale checks its passes landed. -/
+theorem pend (h : EnvStale A c p s s') : PendingOp.StaleDrop s.pend s'.pend := by
+  obtain ⟨g₁, hp, ha, -⟩ := h
+  have := ha.staleDrop fun t c => ⟨t, c, rfl⟩
+  rwa [hp.2.2.2.2.2.2.2.2] at this
 
 /-- The adjustments' blocks: the step's, as `Prim`'s. -/
 theorem blocks (h : EnvStale A c p s s') :
@@ -2596,7 +2827,8 @@ end EnvStale
 multi-threaded count above `LEAN_RC_STUCK_ST`, and keep it there. -/
 theorem IncAdjusts.isUnshared_eq {H₀ : LeanHeap} {L₀ : List InFlight} {pr : Nat → Nat}
     {D : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {L L' : List InFlight}
-    (h : IncAdjusts A H₀ L₀ pr D V rd L V' rd' L') (x : Nat) {o o' : Obj}
+    {ρ : Type} [DecidableEq ρ] {rec : Nat → Nat → ρ} {P₀ P P' : List ρ}
+    (h : IncAdjusts A H₀ L₀ pr D rec P₀ V rd L P V' rd' L' P') (x : Nat) {o o' : Obj}
     (ho : V.heap x = some o) (ho' : V'.heap x = some o') : isUnshared o'.1.rc = isUnshared o.1.rc := by
   by_cases hf : 0 ≤ o.1.rc ∨ o.1.rc ≤ Layout.rcStuckSt
   · rw [h.fixed x ho hf ho']
@@ -2615,7 +2847,8 @@ count moves**: an adjusted count stays multi-threaded above
 `LEAN_RC_STICKY_DROP` or below (`IncAdjusts.rc_bound`). -/
 theorem RCMove.incAdjusts {H₀ : LeanHeap} {L₀ : List InFlight} {pr : Nat → Nat} {D : List Nat}
     {V₁ V' : AllocView} {rd₁ rd' : ByteReader} {L₁ L' : List InFlight} {fresh : Nat → Prop}
-    (hm : RCMove H₀ V₁.heap fresh) (ha : IncAdjusts A H₀ L₀ pr D V₁ rd₁ L₁ V' rd' L') :
+    (hm : RCMove H₀ V₁.heap fresh) {ρ : Type} [DecidableEq ρ] {rec : Nat → Nat → ρ} {P₀ P₁ P' : List ρ}
+    (ha : IncAdjusts A H₀ L₀ pr D rec P₀ V₁ rd₁ L₁ P₁ V' rd' L' P') :
     RCMove H₀ V'.heap fresh := by
   refine ⟨fun c hc hf => (ha.none_iff c).2 (hm.1 c hc hf), fun c o hc h0 => ?_,
     fun c o o' hc hc' => ?_⟩
@@ -3623,18 +3856,62 @@ a count its releases in flight leave at `LEAN_RC_STICKY_DROP` or below
 (`IncAdjusts.skips`). -/
 theorem EnvStale.ledger {c p : Nat → Nat} {s s' : GState} (h : EnvStale A c p s s') :
     LedgerStepS (fun _ => False) (· ∈ s.D) s.L s'.L s'.V.heap ∧ s.SkipsBounded s' := by
-  obtain ⟨g₁, hp, ha, -, -, hd, -, -, hm, hq⟩ := h
+  have hdrop := h.pend
+  obtain ⟨g₁, hp, ha, -, -, hd, -, -, hm⟩ := h
   have hD₁ : LedgerStepD (fun _ => False) (· ∈ s.D) s.L g₁.L g₁.V.heap := .inl hp.1.ledger
   refine ⟨⟨g₁.L, hD₁.heap fun x => ha.none_iff x,
     fun x hx => ha.count_other hx, fun b => ha.count_ge b (hD₁.skippedInc_le b)⟩, fun a o hlt ho => ?_⟩
-  have hpr : s'.pendRel = s.pendRel := by
-    funext a; simp only [GState.pendRel, hq, hp.pend, hd, hp.dels, hm, hp.marks]
+  have hpr : s'.pendRel = s.pendRel :=
+    GState.pendRel_of_drop hdrop (by rw [hd, hp.dels]) (by rw [hm, hp.marks])
   by_cases hl : g₁.L.count (.skippedInc a) < s'.L.count (.skippedInc a)
   · exact .inr (by rw [hpr]; exact ha.skips a ho hl)
   · obtain ⟨o₁, e₁⟩ := ha.some_of ho
     have h1 := hp.1.skipsUntracked a o₁ (by omega) e₁
     have h2 := ha.rc_sub_count a e₁ ho
     exact .inl (by omega)
+
+namespace EnvStale
+
+variable {c p : Nat → Nat} {s s' : GState}
+
+theorem incPending_eq (h : EnvStale A c p s s') (a : Nat) :
+    s'.L.count (.incPending a) = s.L.count (.incPending a) :=
+  h.ledger.1.incPending a
+
+theorem edgeInc_eq (h : EnvStale A c p s s') (r a : Nat) :
+    s'.L.count (.edgeInc r a) = s.L.count (.edgeInc r a) :=
+  h.ledger.1.edgeInc r a
+
+/-- `EnvStepP.negSrcless_back` for a stale primitive. -/
+theorem negSrcless_back (h : EnvStale A c p s s') {a : Nat} {o : Obj}
+    (_ho : s.V.heap a = some o) (hrc : o.1.rc = 1) (ho' : s'.V.heap a = some o) :
+    ∀ x ∈ s'.L, x.target = a → x.src = none → x.weight < 0 → x ∈ s.L := by
+  obtain ⟨hL, hsk⟩ := h.ledger
+  exact hL.negSrcless_back hsk.le_sd (fun h => h) ho' (by rw [hrc]; decide)
+
+/-- A stale primitive keeps what the operations in flight park. -/
+theorem pendHeld (h : EnvStale A c p s s') (q : Nat) : s'.pendHeld q = s.pendHeld q :=
+  GState.pendHeld_of_drop h.pend q
+
+theorem winHeld (h : EnvStale A c p s s') (q : Nat) : s'.winHeld q = s.winHeld q :=
+  GState.winHeld_of_drop h.pend q
+
+theorem pendAcq (h : EnvStale A c p s s') (a : Nat) : s'.pendAcq a = s.pendAcq a :=
+  GState.pendAcq_of_drop h.pend a
+
+theorem parkedHeld (h : EnvStale A c p s s') (q : Nat) : s'.parkedHeld q = s.parkedHeld q := by
+  simp only [GState.parkedHeld, GState.markHeld, h.marks, h.pendHeld]
+
+/-- A stale primitive keeps every operation in flight but stale checks. -/
+theorem mem_iff (h : EnvStale A c p s s') {op : PendingOp} (hop : op.isStale = false) :
+    op ∈ s'.pend ↔ op ∈ s.pend :=
+  h.pend.mem_iff hop
+
+/-- A stale primitive keeps the releasers. -/
+theorem releasers (h : EnvStale A c p s s') : s'.releasers = s.releasers :=
+  GState.releasers_of_drop h.pend h.dels h.marks
+
+end EnvStale
 
 /-! ## Edge writers' steps -/
 
@@ -3836,6 +4113,16 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   (OPSPLIT-1c: `MarkCleanup.spendCheck`, `spendCommit`, `spendAbort`,
   the drop in flight recorded in the record, `Marking.rel`, the
   reference still parked by it until the commit).
+- `staleCheck`, `staleAbort`: thread `t`'s `lean_inc_ref_n` of `a` split
+  at its relaxed test (OPSPLIT 2, ruling (i′)): `staleCheck` is
+  `lean_is_unstuck_mt` passing (lean.h:713-718), at the count the state
+  holds, above `LEAN_RC_STICKY` and below 0, recording the check
+  (`PendingOp.staleCheck t a`, one per thread and object), which parks,
+  acquires and borrows nothing; `Headroom` charges one maximal increment
+  for it until its add lands (`GState.pendStale`). The add is the
+  increment's whole step as modelled (`EnvStale`, or the writer's
+  `resolve`), whose stale pass consumes the record (`IncAdjust.pass`), or
+  `staleAbort` closes it with nothing else changed.
 The writer named is the one in flight (`.writer w ∈ s.pend`); its record
 alone changes.
 
@@ -3908,18 +4195,19 @@ inductive PendStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GStat
       w.size ≤ cap → (w.owes a → ∃ y, (y = w.dst ∨ w.op = .copy y) ∧ s.OwnsEdge y a) →
       PendStep A (fun q => if w.movesIn a && q == a then 1 else 0) (fun _ => 0) s s'
   | resolve {s s' : GState} {w : EdgeWriter} {a : Nat} {o : Obj} {L₀ : List InFlight}
-      {V₁ : AllocView} {rd₁ : ByteReader} :
+      {V₁ : AllocView} {rd₁ : ByteReader} {t : Nat} :
       .writer w ∈ s.pend → w.out ≠ [] → (∀ k ∈ w.out, s.slotWord w.dst k = a) →
       (∀ v, w.op = .fill v → w.cursor = w.size) →
       a ∉ s.D → s.V.heap a = some o → RcRange o.1.rc → CountWordAt A s.V s.rd a →
       IncCountApart s.V a → w.out.length < 2 ^ 64 →
       IncRefN a w.out.length s.V s.rd (.ok (V₁, rd₁)) →
       s.L.Perm (L₀ ++ List.replicate w.out.length (.edgeInc w.dst a)) →
-      IncAdjusts A s.V.heap s.L s.pendRel s.D V₁ rd₁
-        (L₀ ++ List.replicate (incSkipped o.1.rc w.out.length) (.skippedInc a)) s'.V s'.rd s'.L →
+      IncAdjusts A s.V.heap s.L s.pendRel s.D (fun _ c => PendingOp.staleCheck t c) s.pend V₁ rd₁
+        (L₀ ++ List.replicate (incSkipped o.1.rc w.out.length) (.skippedInc a))
+        (s.pend.map (fun op => if op = .writer w then .writer { w with out := [] } else op))
+        s'.V s'.rd s'.L s'.pend →
       s'.held = s.held → s'.D = s.D → s'.dels = s.dels → s'.raw = s.raw → s'.resv = s.resv →
       s'.marks = s.marks →
-      s'.pend = s.pend.map (fun op => if op = .writer w then .writer { w with out := [] } else op) →
       PendStep A (fun _ => 0) (fun _ => 0) s s'
   | finish {s s' : GState} {w : EdgeWriter} {o : Obj} :
       .writer w ∈ s.pend → w.cursor = w.size → w.out = [] → s.V.heap w.dst = some o →
@@ -4022,6 +4310,18 @@ inductive PendStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GStat
       s'.V = s.V → s'.rd = s.rd → s'.held = s.held → s'.L = s.L → s'.D = s.D → s'.dels = s.dels →
       s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks → s'.pend = s.pend.erase (.release t a) →
       PendStep A (fun _ => 0) (fun _ => 0) s s'
+  | staleCheck {s s' : GState} {t a : Nat} {o : Obj} :
+      t < threadBound → .staleCheck t a ∉ s.pend → a ∉ s.D → s.V.heap a = some o →
+      CountWordAt A s.V s.rd a → Layout.rcSticky < o.1.rc → o.1.rc < 0 →
+      s'.V = s.V → s'.rd = s.rd → s'.held = s.held → s'.L = s.L → s'.D = s.D → s'.dels = s.dels →
+      s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks → s'.pend = .staleCheck t a :: s.pend →
+      PendStep A (fun _ => 0) (fun _ => 0) s s'
+  | staleAbort {s s' : GState} {t a : Nat} :
+      .staleCheck t a ∈ s.pend →
+      s'.V = s.V → s'.rd = s.rd → s'.held = s.held → s'.L = s.L → s'.D = s.D → s'.dels = s.dels →
+      s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks →
+      s'.pend = s.pend.erase (.staleCheck t a) →
+      PendStep A (fun _ => 0) (fun _ => 0) s s'
 
 /-! ### What an edge writer's step changes -/
 
@@ -4067,8 +4367,9 @@ theorem resolve_upd {V V₁ V' : AllocView} {rd rd₁ rd' : ByteReader} {L L₀ 
     {pr : Nat → Nat} {D : List Nat} {d a k : Nat} {o : Obj}
     (ho : V.heap a = some o) (hr : RcRange o.1.rc) (hi : IncRefN a k V rd (.ok (V₁, rd₁)))
     (hperm : L.Perm (L₀ ++ List.replicate k (.edgeInc d a)))
-    (hadj : IncAdjusts A V.heap L pr D V₁ rd₁
-      (L₀ ++ List.replicate (incSkipped o.1.rc k) (InFlight.skippedInc a)) V' rd' L') :
+    {ρ : Type} [DecidableEq ρ] {rec : Nat → Nat → ρ} {P₀ P P' : List ρ}
+    (hadj : IncAdjusts A V.heap L pr D rec P₀ V₁ rd₁
+      (L₀ ++ List.replicate (incSkipped o.1.rc k) (InFlight.skippedInc a)) P V' rd' L' P') :
     ∃ r', RcUpdate (fun _ => r') a V rd V' rd' ∧ MtMove o.1.rc r' ∧
       (0 ≤ o.1.rc ∨ o.1.rc ≤ Layout.rcStuckSt → r' = incRefN o.1.rc k) ∧
       (r' = incRefN o.1.rc k ∨ (a ∉ D ∧ r' < 0 ∧ Layout.rcStuckSt < r')) ∧
@@ -4174,8 +4475,10 @@ theorem held_eq (h : PendStep A c p s s') : s'.held = fun q => s.held q + p q - 
   | getSkip _ _ _ _ _ _ _ _ hh => rw [hh]; funext q; simp
   | getClose _ _ _ _ _ _ hh => rw [hh]; funext q; simp
   | relCheck _ _ _ _ _ _ _ _ _ hh => rw [hh]; funext q; simp
+  | staleCheck _ _ _ _ _ _ _ _ _ hh => rw [hh]; funext q; simp
   | relCommit _ _ _ _ _ _ _ _ _ hh => rw [hh]; funext q; simp
   | relAbort _ _ _ _ hh => rw [hh]; funext q; simp
+  | staleAbort _ _ _ hh => rw [hh]; funext q; simp
 
 /-- The ghost blocks and pending blocks are kept. -/
 theorem blocks (h : PendStep A c p s s') : s'.V.blocks = s.V.blocks ∧ s'.V.pending = s.V.pending := by
@@ -4198,8 +4501,10 @@ theorem blocks (h : PendStep A c p s s') : s'.V.blocks = s.V.blocks ∧ s'.V.pen
   | getSkip _ _ _ _ _ _ hV => rw [hV]; exact ⟨rfl, rfl⟩
   | getClose _ _ _ _ _ hV => rw [hV]; exact ⟨rfl, rfl⟩
   | relCheck _ _ _ _ _ _ _ hV => rw [hV]; exact ⟨rfl, rfl⟩
+  | staleCheck _ _ _ _ _ _ _ hV => rw [hV]; exact ⟨rfl, rfl⟩
   | relCommit _ _ _ _ _ _ _ _ hi => obtain ⟨_, _, hV, -⟩ := hi; rw [hV]; exact ⟨rfl, rfl⟩
   | relAbort _ _ hV => rw [hV]; exact ⟨rfl, rfl⟩
+  | staleAbort _ hV => rw [hV]; exact ⟨rfl, rfl⟩
 
 /-- `lean_inc_ref_n` on the target, for the outstanding slots' entries: the
 count moves up by them, their entries go, and the references the count does
@@ -4283,7 +4588,7 @@ theorem inv (h : PendStep A c p s s') (hinv : s.Inv) : s'.Inv := by
         have h1 := hG.publish hx haD ha (.array cap (xs ++ [a])) hb
         have h2 : GlobalCount _ s.held (.edgeInc w.dst a :: s.L) s.D := h1.swapEntry rfl rfl rfl rfl
         exact h2.perm (List.perm_append_singleton _ _).symm
-  | @resolve _ _ w a o L₀ V₁ _ _ _ _ _ haD ho hr _ _ _ hi hperm hL hh hD =>
+  | @resolve _ _ w a o L₀ V₁ _ _ _ _ _ _ haD ho hr _ _ _ hi hperm hL hh hD =>
     obtain ⟨hG, hblk⟩ := hinv
     have hb := hL.blocks
     obtain ⟨o', ho', hV', -, -⟩ := hi
@@ -4378,6 +4683,8 @@ theorem inv (h : PendStep A c p s s') (hinv : s.Inv) : s'.Inv := by
       · simp only [LeanHeap.set, hs, ite_false]; exact hG.stale_le src y
   | relCheck _ _ _ _ _ _ _ hV _ hh hL hD =>
     unfold GState.Inv; rw [hV, hh, hL, hD]; exact hinv
+  | staleCheck _ _ _ _ _ _ _ hV _ hh hL hD =>
+    unfold GState.Inv; rw [hV, hh, hL, hD]; exact hinv
   | @relCommit _ _ _ a o _ hone _ ho hst hrc _ _ hi hh hL hD =>
     obtain ⟨hG, hblk⟩ := hinv
     obtain ⟨o', ho', hV', -, -⟩ := hi
@@ -4385,6 +4692,8 @@ theorem inv (h : PendStep A c p s s') (hinv : s.Inv) : s'.Inv := by
     unfold GState.Inv; rw [hV', hh, hL, hD]
     exact ⟨(hG.release hone (.decPending a) (.inl rfl)).commitDec_mt ho hrc hst, hblk⟩
   | relAbort _ _ hV _ hh hL hD =>
+    unfold GState.Inv; rw [hV, hh, hL, hD]; exact hinv
+  | staleAbort _ hV _ hh hL hD =>
     unfold GState.Inv; rw [hV, hh, hL, hD]; exact hinv
 
 theorem _root_.List.map_eq_self_of {α : Type} {f : α → α} :
@@ -4407,11 +4716,14 @@ theorem pend_ne (h : PendStep A c p s s') : s'.pend ≠ s.pend := by
     have := List.map_eq_self_of e _ hm
     simp only [ite_true, PendingOp.writer.injEq] at this
     have := congrArg EdgeWriter.cursor this; simp [EdgeWriter.stored] at this
-  | @resolve _ _ w _ _ _ _ _ hm hne _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
-    rw [hp]; intro e
-    have := List.map_eq_self_of e _ hm
-    simp only [ite_true, PendingOp.writer.injEq] at this
-    exact hne (congrArg EdgeWriter.out this).symm
+  | @resolve _ _ w _ _ _ _ _ _ hm hne _ _ _ _ _ _ _ _ _ _ hadj =>
+    intro e
+    have hdr := hadj.staleDrop fun _ c => ⟨_, c, rfl⟩
+    have h1 : PendingOp.writer w ∈ s'.pend := by rw [e]; exact hm
+    obtain ⟨op, -, hf⟩ := List.mem_map.1 (hdr.mem h1)
+    split at hf
+    · simp only [PendingOp.writer.injEq] at hf; exact hne (congrArg EdgeWriter.out hf).symm
+    · next e' => exact e' hf
   | finish hm _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
     rw [hp]; intro e; have := congrArg List.length e
     rw [List.length_erase_of_mem hm] at this
@@ -4449,12 +4761,19 @@ theorem pend_ne (h : PendStep A c p s s') : s'.pend ≠ s.pend := by
     omega
   | relCheck _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
     rw [hp]; intro e; have := congrArg List.length e; simp at this
+  | staleCheck _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    rw [hp]; intro e; have := congrArg List.length e; simp at this
   | relCommit hm _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
     rw [hp]; intro e; have := congrArg List.length e
     rw [List.length_erase_of_mem hm] at this
     have : 0 < s.pend.length := List.length_pos_of_mem hm
     omega
   | relAbort hm _ _ _ _ _ _ _ _ _ _ hp =>
+    rw [hp]; intro e; have := congrArg List.length e
+    rw [List.length_erase_of_mem hm] at this
+    have : 0 < s.pend.length := List.length_pos_of_mem hm
+    omega
+  | staleAbort hm _ _ _ _ _ _ _ _ _ hp =>
     rw [hp]; intro e; have := congrArg List.length e
     rw [List.length_erase_of_mem hm] at this
     have : 0 < s.pend.length := List.length_pos_of_mem hm
@@ -4504,12 +4823,14 @@ theorem body_D (h : PendStep A c p s s') {a : Nat} (ha : a ∈ s.D) {o o' : Obj}
     have : a ≠ x := fun e => hxD (e ▸ ha)
     rw [hV] at ho'; simp only [LeanHeap.set, this, ite_false] at ho'; rw [ho] at ho'; cases ho'; rfl
   | relCheck _ _ _ _ _ _ _ hV => rw [hV, ho] at ho'; cases ho'; rfl
+  | staleCheck _ _ _ _ _ _ _ hV => rw [hV, ho] at ho'; cases ho'; rfl
   | relCommit _ _ _ _ _ _ _ _ hi =>
     obtain ⟨_, _, hV, -⟩ := hi; rw [hV] at ho'; simp only [LeanHeap.setRc] at ho'
     split at ho'
     · next e => subst e; rw [ho] at ho'; simp at ho'; subst ho'; rfl
     · rw [ho] at ho'; cases ho'; rfl
   | relAbort _ _ hV => rw [hV, ho] at ho'; cases ho'; rfl
+  | staleAbort _ hV => rw [hV, ho] at ho'; cases ho'; rfl
 
 /-- **What a writer's step does to the heap**: an object is kept, or it is the
 destination, single-threaded, its stored prefix extended by a word, or it is the
@@ -4531,7 +4852,7 @@ theorem heap_cases (h : PendStep A c p s s') (x : Nat) :
     · subst e
       exact .inr (.inl ⟨hd, cap, xs, a, hx, by rw [hV]; simp [LeanHeap.set], hrc⟩)
     · exact .inl (by rw [hV]; simp [LeanHeap.set, e])
-  | @resolve _ _ w a o _ _ _ _ _ _ _ _ ho hr _ _ _ hi hperm hadj =>
+  | @resolve _ _ w a o _ _ _ _ _ _ _ _ _ ho hr _ _ _ hi hperm hadj =>
     obtain ⟨r', ⟨o₁, ho₁, hV, -⟩, -, hfix, -⟩ := resolve_upd ho hr hi hperm hadj
     rw [ho] at ho₁; cases ho₁
     by_cases e : x = a
@@ -4583,6 +4904,7 @@ theorem heap_cases (h : PendStep A c p s s') (x : Nat) :
         .inr ⟨rfl, hw, fun hs => ⟨by simp [hs], hshw hs⟩⟩⟩))
     · exact .inl (by rw [hV]; simp [LeanHeap.set, e])
   | relCheck _ _ _ _ _ _ _ hV => exact .inl (by rw [hV])
+  | staleCheck _ _ _ _ _ _ _ hV => exact .inl (by rw [hV])
   | @relCommit _ _ _ a o _ _ _ ho hst hrc _ _ hi =>
     obtain ⟨o₁, ho₁, hV, -⟩ := hi
     rw [ho] at ho₁; cases ho₁
@@ -4592,6 +4914,7 @@ theorem heap_cases (h : PendStep A c p s s') (x : Nat) :
       simp [isUnshared] at hu; omega
     · exact .inl (by rw [hV]; simp [LeanHeap.setRc, e])
   | relAbort _ _ hV => exact .inl (by rw [hV])
+  | staleAbort _ hV => exact .inl (by rw [hV])
 
 /-- **A release in flight splits on the count**: at every state its
 commit's count premise holds (`relCommit`, a multi-threaded count above
@@ -4621,7 +4944,8 @@ theorem open_heap (h : PendStep A c p s s') {x w : Nat} {l : Lender}
   cases h with
   | start _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp => rw [hp] at hpd; simp at hpd
   | store _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp => rw [hp, List.length_map] at hlen; omega
-  | resolve _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp => rw [hp, List.length_map] at hlen; omega
+  | resolve _ _ _ _ _ _ _ _ _ _ _ _ hadj =>
+    have := (hadj.staleDrop fun _ c => ⟨_, c, rfl⟩).length_le; rw [List.length_map] at this; omega
   | finish _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
     rw [hp] at hlen; exact absurd hlen (Nat.ne_of_lt (Nat.lt_succ_of_le List.length_erase_le))
   | begin _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp => rw [hp] at hpd; simp at hpd
@@ -4638,9 +4962,12 @@ theorem open_heap (h : PendStep A c p s s') {x w : Nat} {l : Lender}
   | getClose _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
     rw [hp] at hlen; exact absurd hlen (Nat.ne_of_lt (Nat.lt_succ_of_le List.length_erase_le))
   | relCheck _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp => rw [hp] at hpd; simp at hpd
+  | staleCheck _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp => rw [hp] at hpd; simp at hpd
   | relCommit _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
     rw [hp] at hlen; exact absurd hlen (Nat.ne_of_lt (Nat.lt_succ_of_le List.length_erase_le))
   | relAbort _ _ _ _ _ _ _ _ _ _ _ hp =>
+    rw [hp] at hlen; exact absurd hlen (Nat.ne_of_lt (Nat.lt_succ_of_le List.length_erase_le))
+  | staleAbort _ _ _ _ _ _ _ _ _ _ hp =>
     rw [hp] at hlen; exact absurd hlen (Nat.ne_of_lt (Nat.lt_succ_of_le List.length_erase_le))
 
 /-- **What a step of an operation in flight does to the heap**: a count
@@ -4698,12 +5025,14 @@ theorem rcMove_or (h : PendStep A c p s s') :
       rw [hV]; exact ite_eq_right_iff.mpr fun h => absurd h hy, w, .incd, l, by
         rw [hpd, List.count_erase_self]; have := List.count_pos_iff.2 hmem; omega⟩))
   | relCheck _ _ _ _ _ _ _ hV => exact .inl (hsame hV rfl)
+  | staleCheck _ _ _ _ _ _ _ hV => exact .inl (hsame hV rfl)
   | @relCommit _ _ t a o hmem _ _ ho hst hrc _ _ hi _ _ _ _ _ _ _ hpd =>
     obtain ⟨o₁, ho₁, hV, -, -⟩ := hi
     rw [ho] at ho₁; cases ho₁
     exact .inr (.inr (.inr ⟨t, a, o, hmem, ho, hst, hrc, by rw [hV]; simp [LeanHeap.setRc, ho],
       fun y hy => by rw [hV]; simp [LeanHeap.setRc, hy], hpd⟩))
   | relAbort _ _ hV => exact .inl (hsame hV rfl)
+  | staleAbort _ hV => exact .inl (hsame hV rfl)
 
 theorem consumed_le (h : PendStep A c p s s') : ∀ q, c q ≤ s.held q := by
   cases h with
@@ -4801,7 +5130,18 @@ theorem winHeld_up (h : PendStep A c p s s') {q : Nat} (hq : s.winHeld q < s'.wi
   | start _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hpd =>
     rw [hcons hpd] at hq; simp [PendingOp.winParked] at hq
   | store _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hpd => rw [hmapw hpd] at hq; omega
-  | resolve _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hpd => rw [hmapw hpd] at hq; omega
+  | @resolve _ _ w _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hadj =>
+    have h1 := (hadj.staleDrop fun _ c => ⟨_, c, rfl⟩).sum_eq (fun op => op.winParked q)
+      fun op e => by cases op <;> first | rfl | cases e
+    unfold GState.winHeld at hq; rw [h1, List.map_map] at hq
+    have : (s.pend.map ((fun op => op.winParked q) ∘
+        fun op => if op = .writer w then PendingOp.writer { w with out := [] } else op)).sum =
+        (s.pend.map fun op => op.winParked q).sum := by
+      congr 1; refine List.map_congr_left fun op _ => ?_
+      simp only [Function.comp]; split
+      · next e' => rw [e']; rfl
+      · rfl
+    omega
   | finish hmem _ _ _ _ _ _ _ _ _ _ _ _ _ hpd => have := herase hmem hpd; omega
   | begin _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hpd _ =>
     rw [hcons hpd] at hq; simp [PendingOp.winParked] at hq
@@ -4824,8 +5164,11 @@ theorem winHeld_up (h : PendStep A c p s s') {q : Nat} (hq : s.winHeld q < s'.wi
   | getClose hmem _ _ _ _ _ _ _ _ _ _ _ _ hpd => have := herase hmem hpd; omega
   | relCheck _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hpd =>
     rw [hcons hpd] at hq; simp [PendingOp.winParked] at hq
+  | staleCheck _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hpd =>
+    rw [hcons hpd] at hq; simp [PendingOp.winParked] at hq
   | relCommit hmem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hpd => have := herase hmem hpd; omega
   | relAbort hmem _ _ _ _ _ _ _ _ _ _ hpd => have := herase hmem hpd; omega
+  | staleAbort hmem _ _ _ _ _ _ _ _ _ hpd => have := herase hmem hpd; omega
 
 end PendStep
 
@@ -9474,19 +9817,20 @@ in flight**: every `EnvStep` but `EnvStepP.pending` (a `PendStep`) keeps
 update's `UpdateStep.pend`, a walk's `MarkSplit.pend_eq`, a cleanup's
 `MarkCleanup.pend_eq`). -/
 theorem EnvStepP.pend_eq {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStepP A Ψ Q P hf c p s s') : s'.pend = s.pend ∨ PendStep A c p s s' := by
+    (h : EnvStepP A Ψ Q P hf c p s s') :
+    s'.pend = s.pend ∨ PendStep A c p s s' ∨ EnvStale A c p s s' := by
   cases h with
   | prim h => exact .inl h.pend
-  | stale h => exact .inl h.pend
+  | stale h => exact .inr (.inr h)
   | walk h => exact .inl h.pend_eq
   | update h => exact .inl h.pend
   | cleanup h => exact .inl h.pend_eq
-  | pending h => exact .inr h
+  | pending h => exact .inr (.inl h)
   | _ => exact .inl (by assumption)
 
 /-- `EnvStep.pend_eq` at `P = ⊥` (the name kept for `EnvStep`). -/
 theorem EnvStep.pend_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') : s'.pend = s.pend ∨ PendStep A c p s s' :=
+    (h : EnvStep A Ψ Q hf c p s s') : s'.pend = s.pend ∨ PendStep A c p s s' ∨ EnvStale A c p s s' :=
   EnvStepP.pend_eq (P := fun _ => False) h
 
 /-- **No step opens or keeps a get window on a protected ref outside the run
@@ -9499,7 +9843,7 @@ theorem EnvStepP.winNotQ {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat →
   intro x w b l hm
   cases h with
   | prim h => rw [h.pend] at hm; exact hq x w b l hm
-  | stale h => rw [h.pend] at hm; exact hq x w b l hm
+  | stale h => exact hq x w b l ((h.mem_iff rfl).1 hm)
   | walk h => rw [h.pend_eq] at hm; exact hq x w b l hm
   | update h => rw [h.pend] at hm; exact hq x w b l hm
   | cleanup h => rw [h.pend_eq] at hm; exact hq x w b l hm
@@ -9521,9 +9865,10 @@ commit, `PendStep.getCommit`, settles one). -/
 theorem EnvStepP.winCredit {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStepP A Ψ Q P hf c p s s') (q : Nat) (hq : 0 < s'.winHeld q - s.winHeld q) :
     c q = 0 ∧ s'.L.count (.incPending q) ≤ s.L.count (.incPending q) := by
-  rcases h.pend_eq with e | hp
+  rcases h.pend_eq with e | hp | hst
   · unfold GState.winHeld at hq; rw [e] at hq; omega
   · exact hp.winHeld_up (by omega)
+  · rw [hst.winHeld] at hq; omega
 
 /-- `EnvStep.winCredit` at `P = ⊥` (the name kept for `EnvStep`). -/
 theorem EnvStep.winCredit {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
@@ -9802,10 +10147,11 @@ theorem PendStep.ledger {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p 
     · split at hlt
       · simp at hlt
       · exact absurd hlt (Nat.lt_irrefl _)
-  | @resolve _ _ w a o L₀ _ _ _ _ _ _ _ ho hr _ _ _ hi hperm hL _ _ hdl _ _ hmk hpd =>
+  | @resolve _ _ w a o L₀ _ _ _ _ _ _ _ _ ho hr _ _ _ hi hperm hL _ _ hdl _ _ hmk =>
     obtain ⟨r', ⟨o₃, ho₃, hV', -, -⟩, -, -, -, -, hx, -, -, ⟨m, hm⟩, hsk⟩ := resolve_upd ho hr hi hperm hL
     rw [ho] at ho₃; cases ho₃
-    have hpr := GState.pendRel_map_writer hpd hdl hmk
+    have hpr : ∀ b, s'.pendRel b = s.pendRel b :=
+      GState.pendRel_map_writer_drop (hL.staleDrop fun _ c => ⟨_, c, rfl⟩) hdl hmk
     have hc₀ : ∀ b, s.L.count (.skippedInc b) = L₀.count (.skippedInc b) := fun b => by
       rw [hperm.count_eq, List.count_append, List.count_replicate]; simp
     refine ⟨⟨L₀, _, _, hperm, hm, fun x hx => .inl ⟨_, _, List.eq_of_mem_replicate hx⟩,
@@ -9913,6 +10259,8 @@ theorem PendStep.ledger {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p 
     · simp only [LeanHeap.set, e, ite_false] at h2; rw [h1] at h2; cases h2; exact Nat.le_refl _
   | relCheck _ _ _ _ _ _ _ hV _ _ hL =>
     rw [hL]; exact ⟨refl _, bodyEq hV rfl, Or.inl (SkipsUntracked.refl _ _)⟩
+  | staleCheck _ _ _ _ _ _ _ hV _ _ hL =>
+    rw [hL]; exact ⟨refl _, bodyEq hV rfl, Or.inl (SkipsUntracked.refl _ _)⟩
   | relCommit _ _ _ _ _ _ _ _ hi _ hL =>
     obtain ⟨o', -, hV', -, -⟩ := hi
     rw [hL]
@@ -9922,6 +10270,8 @@ theorem PendStep.ledger {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p 
     · next e => subst e; rw [h1] at h2; simp at h2; subst h2; exact Nat.le_refl _
     · rw [h1] at h2; cases h2; exact Nat.le_refl _
   | relAbort _ _ hV _ _ hL =>
+    rw [hL]; exact ⟨refl _, bodyEq hV rfl, Or.inl (SkipsUntracked.refl _ _)⟩
+  | staleAbort _ hV _ _ hL =>
     rw [hL]; exact ⟨refl _, bodyEq hV rfl, Or.inl (SkipsUntracked.refl _ _)⟩
 
 /-- Another thread's step's ledger: a `LedgerStepD` up to the skipped
@@ -10109,8 +10459,10 @@ theorem PendStep.incPending_le {c p : Nat → Nat} {s s' : GState} (h : PendStep
   | getSkip _ _ _ _ _ _ _ _ _ hL => rw [hL, List.count_append]; simp
   | getClose _ _ _ _ _ _ _ hL => rw [hL]; omega
   | relCheck _ _ _ _ _ _ _ _ _ _ hL => rw [hL]; omega
+  | staleCheck _ _ _ _ _ _ _ _ _ _ hL => rw [hL]; omega
   | relCommit _ _ _ _ _ _ _ _ _ _ hL => rw [hL]; omega
   | relAbort _ _ _ _ _ hL => rw [hL]; omega
+  | staleAbort _ _ _ _ hL => rw [hL]; omega
 
 /-- Another thread's step adds pending acquisitions only as references it
 produces. -/
@@ -10687,6 +11039,9 @@ theorem PendStep.pendRel_le_or {c p : Nat → Nat} {g g' : GState} (h : PendStep
     refine .inr ⟨a, o, ho, hgt, hneg, fun b hb => ?_⟩
     unfold GState.pendRel; rw [hpd, hd, hk, List.map_cons, List.sum_cons]
     simp [PendingOp.releases, hb]
+  | resolve _ _ _ _ _ _ _ _ _ _ _ _ hadj =>
+    exact .inl fun b => Nat.le_of_eq
+      (GState.pendRel_map_writer_drop (hadj.staleDrop fun _ c => ⟨_, c, rfl⟩) hd hk b)
   | _ =>
     refine .inl ?_
     first
@@ -10748,7 +11103,8 @@ theorem EnvStepP.keepsBound {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat 
   | prim h =>
     exact .of_down (by obtain ⟨_, hm⟩ := h.1.rcMove; exact hm.keepsDown) (pl h.pend h.dels h.marks)
   | stale h =>
-    exact .of_down (by obtain ⟨_, hm⟩ := h.rcMove; exact hm.keepsDown) (pl h.pend h.dels h.marks)
+    exact .of_down (by obtain ⟨_, hm⟩ := h.rcMove; exact hm.keepsDown) fun a _ _ _ => by
+      rw [GState.pendRel_of_drop h.pend h.dels h.marks]; exact Nat.le_refl _
   | mark hm =>
     refine .of_down ?_ (pl (by assumption) (by assumption) (by assumption))
     rcases hm.heap with e | e <;> rw [e]
@@ -11759,6 +12115,17 @@ it holds or borrows, and admits nothing the runtime cannot do. -/
 abbrev GState.OpReach (g : GState) (op : PendingOp) : Nat → Prop :=
   OwnedReach g.V.heap g.L (fun _ => True) op.Root
 
+/-- A stale check reaches nothing: it parks, acquires and borrows nothing. -/
+theorem GState.not_opReach_of_stale {g : GState} {op : PendingOp} (hs : op.isStale = true)
+    (x : Nat) : ¬ g.OpReach op x := by
+  have hR : ∀ r, ¬ op.Root r := fun r => by
+    cases op <;> simp_all [PendingOp.Root, PendingOp.parked, PendingOp.acquires, PendingOp.nodes,
+      PendingOp.isStale]
+  intro h
+  induction h with
+  | root hr => exact hR _ hr
+  | edge _ _ _ _ ih => exact ih
+
 /-- The exposed roots are the operations': kept with them. -/
 theorem GState.pendRoot_of_eq {g g' : GState} (h : g'.pend = g.pend) (r : Nat) :
     g'.PendRoot r ↔ g.PendRoot r := by
@@ -11794,15 +12161,17 @@ reference it parks, or is a get window on a persistent ref lending itself
 others are edge writers. -/
 theorem PendingOp.OK.lender_or {g : GState} {op : PendingOp} (h : op.OK g) :
     (∃ (a : Nat) (l : Lender), l.OK g a ∧ op.nodes = l.nodes ∧ ∀ q, l.parkedAt q ≤ op.parked q) ∨
-      (∃ w, op = .writer w) ∨ ∃ x w b, op = .refGet x w b (.persistent []) := by
+      (∃ w, op = .writer w) ∨ (∃ x w b, op = .refGet x w b (.persistent [])) ∨
+        ∃ t a, op = .staleCheck t a := by
   cases op with
   | acquire a n l => exact .inl ⟨a, l, h.2.1, rfl, fun _ => Nat.le_refl _⟩
   | writer w => exact .inr (.inl ⟨w, rfl⟩)
   | refGet x w b l =>
     rcases h.2.2.2.2.2.1 with hl | ⟨rfl, -⟩
     · exact .inl ⟨x, l, hl, rfl, fun _ => by simp only [PendingOp.parked]; omega⟩
-    · exact .inr (.inr ⟨x, w, b, rfl⟩)
+    · exact .inr (.inr (.inl ⟨x, w, b, rfl⟩))
   | release t a => exact .inl ⟨a, .parked a, rfl, rfl, fun _ => Nat.le_refl _⟩
+  | staleCheck t a => exact .inr (.inr (.inr ⟨t, a, rfl⟩))
 
 /-- An operation in flight's parked references are among those all of them park. -/
 theorem PendingOp.parked_le_pendHeld {g : GState} {op : PendingOp} (h : op ∈ g.pend) (q : Nat) :
@@ -11878,8 +12247,10 @@ theorem PendStep.incPending_drop {c p : Nat → Nat} {s s' : GState} (h : PendSt
   | getSkip _ _ _ _ _ _ _ _ _ hL => rw [hL, List.count_append] at hq; omega
   | getClose _ _ _ _ _ _ _ hL => rw [hL] at hq; omega
   | relCheck _ _ _ _ _ _ _ _ _ _ hL => rw [hL] at hq; omega
+  | staleCheck _ _ _ _ _ _ _ _ _ _ hL => rw [hL] at hq; omega
   | relCommit _ _ _ _ _ _ _ _ _ _ hL => rw [hL] at hq; omega
   | relAbort _ _ _ _ _ hL => rw [hL] at hq; omega
+  | staleAbort _ _ _ _ hL => rw [hL] at hq; omega
 
 theorem GState.winCount_cons {g g' : GState} {op : PendingOp} (h : g'.pend = op :: g.pend) (x : Nat) :
     g'.winCount x = g.winCount x + if (op.getWord? x).isSome then 1 else 0 := by
@@ -11910,7 +12281,7 @@ theorem PendStep.persistent_back_or {c p : Nat → Nat} {s s' : GState} (h : Pen
     split at ho'
     · cases ho'; rw [hrc] at h0; cases h0
     · exact .inl ho'
-  | @resolve _ _ w a o L₀ _ _ _ _ _ _ _ ho hr _ _ _ hi hperm hadj =>
+  | @resolve _ _ w a o L₀ _ _ _ _ _ _ _ _ ho hr _ _ _ hi hperm hadj =>
     obtain ⟨r', ⟨o₁, ho₁, hV', -, -⟩, hmv, hfix, -⟩ := resolve_upd ho hr hi hperm hadj
     rw [ho] at ho₁; cases ho₁
     rw [hV'] at ho'; simp only [LeanHeap.setRc] at ho'
@@ -11976,6 +12347,7 @@ theorem PendStep.persistent_back_or {c p : Nat → Nat} {s s' : GState} (h : Pen
       omega
     · exact .inl ho'
   | relCheck _ _ _ _ _ _ _ hV => rw [hV] at ho'; exact .inl ho'
+  | staleCheck _ _ _ _ _ _ _ hV => rw [hV] at ho'; exact .inl ho'
   | @relCommit _ _ _ a o _ _ _ ho hst hrc _ _ hi =>
     obtain ⟨o₁, ho₁, hV', -, -⟩ := hi
     rw [ho] at ho₁; cases ho₁
@@ -11985,6 +12357,7 @@ theorem PendStep.persistent_back_or {c p : Nat → Nat} {s s' : GState} (h : Pen
       simp only at h0; omega
     · exact .inl ho'
   | relAbort _ _ hV => rw [hV] at ho'; exact .inl ho'
+  | staleAbort _ hV => rw [hV] at ho'; exact .inl ho'
 
 /-- A persistent object after an operation in flight's step that opens
 or closes no window on it (keeps its `GState.winCount`; an increment,
@@ -12032,7 +12405,7 @@ theorem PendStep.persistent_fwd {c p : Nat → Nat} {s s' : GState} (h : PendSte
   cases h with
   | start _ _ _ _ _ _ _ _ _ _ _ _ _ _ hV => rw [hV]; exact ⟨o, ho, h0⟩
   | @store _ _ w hd cap xs a _ _ hx _ _ _ _ _ hV => rw [hV]; exact hset hx
-  | @resolve _ _ w a oa L₀ _ _ _ _ _ _ _ hoa hr _ _ _ hi hperm hadj =>
+  | @resolve _ _ w a oa L₀ _ _ _ _ _ _ _ _ hoa hr _ _ _ hi hperm hadj =>
     obtain ⟨r', ⟨o₁, ho₁, hV', -, -⟩, -, hfix, -⟩ := resolve_upd hoa hr hi hperm hadj
     rw [hoa] at ho₁; cases ho₁
     rw [hV']; exact hrc hoa fun e => by
@@ -12059,11 +12432,13 @@ theorem PendStep.persistent_fwd {c p : Nat → Nat} {s s' : GState} (h : PendSte
   | getSkip _ _ _ _ _ _ hV => rw [hV]; exact ⟨o, ho, h0⟩
   | @getClose _ _ x w hd size l _ hx _ _ _ hV => rw [hV]; exact hset hx
   | relCheck _ _ _ _ _ _ _ hV => rw [hV]; exact ⟨o, ho, h0⟩
+  | staleCheck _ _ _ _ _ _ _ hV => rw [hV]; exact ⟨o, ho, h0⟩
   | @relCommit _ _ _ a oa _ _ _ hoa _ hlt _ _ hi =>
     obtain ⟨o₁, ho₁, hV', -, -⟩ := hi
     rw [hoa] at ho₁; cases ho₁
     rw [hV']; exact hrc hoa fun e => by subst e; rw [ho] at hoa; cases hoa; omega
   | relAbort _ _ hV => rw [hV]; exact ⟨o, ho, h0⟩
+  | staleAbort _ hV => rw [hV]; exact ⟨o, ho, h0⟩
 
 /-- An edge writer parks its destination. -/
 theorem EdgeWriter.parked_dst (w : EdgeWriter) : 1 ≤ w.parked w.dst := by
@@ -12100,10 +12475,11 @@ theorem GState.PendReach.of_roots {g : GState} {Rt : Nat → Prop} (hw : g.Pendi
   rcases hr with hr | hr | ⟨op, hop, hn⟩
   · exact .root (h1 r hr)
   · exact .root (h2 r (by rw [hw.ledger]; exact hr))
-  · rcases (hw.lender _ hop).lender_or with ⟨a, l, hok, hnl, hpk⟩ | ⟨w, rfl⟩ | ⟨x₀, w₀, b₀, rfl⟩
+  · rcases (hw.lender _ hop).lender_or with ⟨a, l, hok, hnl, hpk⟩ | ⟨w, rfl⟩ | ⟨x₀, w₀, b₀, rfl⟩ | ⟨t₀, a₀, rfl⟩
     rotate_left
     · exact .root (h1 r (by have := GState.pendHeld_writerNode hop hn; omega))
     · simp [PendingOp.nodes, Lender.nodes] at hn
+    · simp [PendingOp.nodes] at hn
     rw [hnl] at hn
     -- along a chain, each next object by an owning edge from the one before
     have hchain : ∀ {chain : List Nat}, g.ChainTo chain a →
@@ -12167,10 +12543,11 @@ theorem GState.PendRoot.isSome {g : GState} {m : Nat → Nat}
   rcases hr with hr | hr | ⟨op, hop, hn⟩
   · exact hlive (by have := hcom r; omega)
   · exact hlive (by have := hcom r; rw [hw.ledger] at this; omega)
-  · rcases (hw.lender _ hop).lender_or with ⟨a, l, hok, hnl, -⟩ | ⟨w, rfl⟩ | ⟨x₀, w₀, b₀, rfl⟩
+  · rcases (hw.lender _ hop).lender_or with ⟨a, l, hok, hnl, -⟩ | ⟨w, rfl⟩ | ⟨x₀, w₀, b₀, rfl⟩ | ⟨t₀, a₀, rfl⟩
     rotate_left
     · exact hlive (by have := hcom r; have := GState.pendHeld_writerNode hop hn; omega)
     · simp [PendingOp.nodes, Lender.nodes] at hn
+    · simp [PendingOp.nodes] at hn
     rw [hnl] at hn
     cases l with
     | parked q => simp [Lender.nodes] at hn
@@ -12240,6 +12617,7 @@ theorem PendingOp.OK.nodes_notD {g : GState} {op : PendingOp} (h : op.OK g) {y :
   | writer w => exact (h y hy).1
   | refGet x w b l => exact h.2.2.2.2.2.1.nodes_notD hy
   | release => simp [PendingOp.nodes] at hy
+  | staleCheck => simp [PendingOp.nodes] at hy
 
 
 /-- A lender stays one, through no closure slot, across a step keeping its
@@ -12333,6 +12711,7 @@ theorem GState.PendingWF.step {g g' : GState} (hw : g.PendingWF)
     obtain ⟨ow, how, hwu⟩ := hws hs
     exact hwsh x w b l hop' w ow (.inr ⟨rfl, hs⟩) how hwu
   | release t a => exact hok
+  | staleCheck t a => exact hok
 
 /-- `GState.PendingWF.step` for a step keeping the operations in flight. -/
 theorem GState.PendingWF.step_eq {g g' : GState} (hw : g.PendingWF) (hp : g'.pend = g.pend)
@@ -12351,6 +12730,41 @@ theorem GState.PendingWF.step_eq {g g' : GState} (hw : g.PendingWF) (hp : g'.pen
     g'.PendingWF :=
   hw.step (fun op h => hp ▸ h) (fun a => by unfold GState.pendAcq; rw [hp]) hi hnode hwin hwsh
     (fun x => Nat.le_of_eq (by unfold GState.winCount; rw [hp])) hrel
+
+/-- `GState.PendingWF.step` for a step dropping stale checks alone
+(`PendingOp.StaleDrop`: a stale primitive, `EnvStale`). -/
+theorem GState.PendingWF.step_drop {g g' : GState} (hw : g.PendingWF)
+    (hp : PendingOp.StaleDrop g.pend g'.pend)
+    (hi : ∀ a, g'.L.count (.incPending a) = g.L.count (.incPending a))
+    (hnode : ∀ op ∈ g.pend, ∀ y ∈ op.nodes, ∀ o, g.V.heap y = some o →
+      (∃ o', g'.V.heap y = some o' ∧ o'.2 = o.2 ∧ (o.1.rc = 0 → o'.1.rc = 0)) ∧ y ∉ g'.D ∧
+        (∀ z, g'.L.count (.stale y z) = g.L.count (.stale y z)) ∧
+        ∀ z, g'.L.count (.edgeInc y z) = g.L.count (.edgeInc y z))
+    (hwin : ∀ x w b l, .refGet x w b l ∈ g'.pend → ∀ o, g.V.heap x = some o →
+      (∃ o', g'.V.heap x = some o' ∧ o'.2 = o.2 ∧ (o.1.rc ≠ 0 → o'.1.rc ≠ 0) ∧
+        (o.1.rc = 0 → o'.1.rc = 0)) ∧ x ∉ g'.D)
+    (hwsh : ∀ x w b l, .refGet x w b l ∈ g'.pend → ∀ y o, (y = x ∨ y = w ∧ ¬ IsScalar w) → g.V.heap y = some o →
+      isUnshared o.1.rc = false → ∃ o', g'.V.heap y = some o' ∧ isUnshared o'.1.rc = false)
+    (hrel : g'.releasers.Nodup ∧ (∀ t ∈ g'.dels.filterMap DelRun.releaser?, t < threadBound) ∧
+      ∀ r ∈ g'.marks, ∀ t a, r.rel = some (t, a) → t < threadBound ∧ r.failed = true ∧ 0 < r.parked a) :
+    g'.PendingWF :=
+  hw.step (fun _ h => hp.mem h) (GState.pendAcq_of_drop hp) hi hnode hwin hwsh
+    (GState.winCount_le_of_drop hp) hrel
+
+/-- A step dropping stale checks alone, keeping the deletions in progress
+and the markings, keeps the releasers distinct. -/
+theorem GState.PendingWF.rel_of_drop {g g' : GState} (hw : g.PendingWF)
+    (hp : PendingOp.StaleDrop g.pend g'.pend) (hd : g'.dels = g.dels) (hm : g'.marks = g.marks) :
+    g'.releasers.Nodup ∧ (∀ t ∈ g'.dels.filterMap DelRun.releaser?, t < threadBound) ∧
+      ∀ r ∈ g'.marks, ∀ t a, r.rel = some (t, a) → t < threadBound ∧ r.failed = true ∧ 0 < r.parked a :=
+  ⟨by rw [GState.releasers_of_drop hp hd hm]; exact hw.relNodup, by rw [hd]; exact hw.delLt,
+    by rw [hm]; exact hw.markRel⟩
+
+/-- A stale primitive keeps the releasers distinct and below `threadBound`. -/
+theorem EnvStale.rel {c p : Nat → Nat} {s s' : GState} (h : EnvStale A c p s s') (hw : s.PendingWF) :
+    s'.releasers.Nodup ∧ (∀ t ∈ s'.dels.filterMap DelRun.releaser?, t < threadBound) ∧
+      ∀ r ∈ s'.marks, ∀ t a, r.rel = some (t, a) → t < threadBound ∧ r.failed = true ∧ 0 < r.parked a :=
+  hw.rel_of_drop h.pend h.dels h.marks
 
 /-- A step keeping the operations in flight, the deletions in progress
 and the markings keeps the releasers. -/
@@ -13074,6 +13488,7 @@ theorem GState.writer_mem {g : GState} {w : EdgeWriter} (hw : w ∈ g.writers) :
   | writer y => cases e; exact hop
   | refGet => cases e
   | release => cases e
+  | staleCheck => cases e
 
 /-- An object keeping its body, its `stale` entries and its attributed
 pending increments keeps its owning edges. -/
@@ -13276,6 +13691,11 @@ theorem PendingOp.erase_ne_cons {l : List PendingOp} {a b : PendingOp} : l.erase
 theorem PendingOp.map_ne_cons {l : List PendingOp} {f : PendingOp → PendingOp} {b : PendingOp} :
     l.map f ≠ b :: l := fun e => by have h1 := congrArg List.length e; simp at h1
 
+/-- Likewise, stale checks dropped after. -/
+theorem PendingOp.StaleDrop.map_ne_cons {l l' : List PendingOp} {f : PendingOp → PendingOp}
+    {b : PendingOp} (h : PendingOp.StaleDrop (l.map f) l') : l' ≠ b :: l := fun e => by
+  have h1 := h.length_le; rw [e] at h1; simp at h1; omega
+
 /-- **An operation in flight's step keeps every owning edge**: a store adds a
 slot with at most its pending increment, a resolution settles pending
 increments as it moves a count, the others change no body nor any
@@ -13314,7 +13734,7 @@ theorem PendStep.ownsEdge {c p : Nat → Nat} {g g' : GState} (h : PendStep A c 
         have : InFlight.edgeInc w.dst a ≠ .edgeInc y x := fun e' => by cases e'; exact e rfl
         simp [this]; exact hlt
       · exact hlt
-  | @resolve _ _ w a o₀ L₀ _ _ _ _ _ _ _ ho₀ hr₀ _ _ _ hinc hperm hL =>
+  | @resolve _ _ w a o₀ L₀ _ _ _ _ _ _ _ _ ho₀ hr₀ _ _ _ hinc hperm hL =>
     obtain ⟨r', ⟨o₁, ho₁, hV, -, -⟩, -⟩ := resolve_upd ho₀ hr₀ hinc hperm hL
     rw [ho₀] at ho₁; cases ho₁
     have hb := LeanHeap.setRc_snd g.V.heap a r' y
@@ -13395,6 +13815,8 @@ theorem PendStep.ownsEdge {c p : Nat → Nat} {g g' : GState} (h : PendStep A c 
     · exact ⟨o, by rw [hV]; simp [LeanHeap.set, e, ho], by rw [hst, hL]; exact hlt⟩
   | relCheck _ _ _ _ _ _ _ hV _ _ hL =>
     exact ⟨o, by rw [hV]; exact ho, by rw [hst, hL]; exact hlt⟩
+  | staleCheck _ _ _ _ _ _ _ hV _ _ hL =>
+    exact ⟨o, by rw [hV]; exact ho, by rw [hst, hL]; exact hlt⟩
   | @relCommit _ _ _ a o₀ _ _ _ ho₀ _ _ _ _ hinc _ hL =>
     obtain ⟨o₁, ho₁, hV, -, -⟩ := hinc
     rw [ho₀] at ho₁; cases ho₁
@@ -13406,6 +13828,8 @@ theorem PendStep.ownsEdge {c p : Nat → Nat} {g g' : GState} (h : PendStep A c 
       rw [e] at hb; simp only [Option.map_some, Option.some.injEq] at hb
       exact ⟨o₂, e, by rw [hb, hst, hL]; exact hlt⟩
   | relAbort _ _ hV _ _ hL =>
+    exact ⟨o, by rw [hV]; exact ho, by rw [hst, hL]; exact hlt⟩
+  | staleAbort _ hV _ _ hL =>
     exact ⟨o, by rw [hV]; exact ho, by rw [hst, hL]; exact hlt⟩
 
 /-- **An operation in flight's step keeps the writers' records well formed**
@@ -13441,6 +13865,7 @@ theorem PendStep.pendingEdges {hf c p : Nat → Nat} {s s' : RunState} (h : Pend
     | writer y' => cases e; exact hop
     | refGet => cases e
     | release => cases e
+    | staleCheck => cases e
   have hRes : ∀ x, s'.g.Reserved x ↔ s.g.Reserved x := fun x => by
     unfold GState.Reserved; rw [hmk]
   have hst : ∀ y z, s'.g.L.count (.stale y z) = s.g.L.count (.stale y z) := fun y z =>
@@ -13714,8 +14139,9 @@ theorem PendStep.pendingEdges {hf c p : Nat → Nat} {s s' : RunState} (h : Pend
         · next er => cases ho'; exact ⟨(hd, .array cap xs), by rw [er, hheap], hu, id⟩
         · exact ⟨o', ho', hu, id⟩
       · rw [hheap', ite_eq_right hz] at ho'; exact ⟨o', ho', rfl⟩
-  | @resolve _ _ w a o L₀ _ _ hmem hne0 hall _ _ ho hr _ _ _ hinc hperm hL hH _ _ _ _ _ hpd =>
+  | @resolve _ _ w a o L₀ _ _ _ hmem hne0 hall _ _ ho hr _ _ _ hinc hperm hL hH _ _ _ _ _ =>
     subst hg hg'
+    have hdr := hL.staleDrop fun _ c => ⟨_, c, rfl⟩
     obtain ⟨r', ⟨o₁, ho₁, hV, -, -⟩, hmv, hfix, -, -, hxk, hoth, -⟩ := resolve_upd ho hr hinc hperm hL
     rw [ho] at ho₁; cases ho₁
     have hz' : r' = 0 → o.1.rc = 0 := fun h0 => Classical.byContradiction fun hn => by
@@ -13727,7 +14153,8 @@ theorem PendStep.pendingEdges {hf c p : Nat → Nat} {s s' : RunState} (h : Pend
       rw [hfix (by omega)]; exact isUnshared_incRefN _ hr hu0
     have hwm : w ∈ s.g.writers := List.mem_filterMap.2 ⟨_, hmem, rfl⟩
     have hwr' : s'.g.writers = s.g.writers.map fun x => if x = w then { w with out := [] } else x := by
-      unfold GState.writers; rw [hpd, PendingOp.writers_map]
+      unfold GState.writers
+      rw [hdr.filterMap_eq _ (fun op e => by cases op <;> first | rfl | cases e), PendingOp.writers_map]
     have hheap' : ∀ y, s'.g.V.heap y = (s.g.V.heap.setRc a (r')) y :=
       fun y => by rw [hV]
     have hsnd : ∀ y, (s'.g.V.heap y).map Prod.snd = (s.g.V.heap y).map Prod.snd := fun y => by
@@ -13788,7 +14215,7 @@ theorem PendStep.pendingEdges {hf c p : Nat → Nat} {s s' : RunState} (h : Pend
         (fun h' => hwf.notReserved ((hRes _).1 h')) (hst _) (by rw [hH]) (hneg' y hy)
         (fun z o _ hz => ⟨Option.isSome_iff_ne_none.mpr (fun h0 => by
           rw [hheap', LeanHeap.setRc_none, hz] at h0; cases h0), hst z⟩)
-        fun y x _ => hown y x (fun w _ e => PendingOp.map_ne_cons (hpd.symm.trans e))
+        fun y x _ => hown y x (fun w _ e => hdr.map_ne_cons e)
       split
       · next e => subst e; exact ⟨hfr.body, hfr.notD, hfr.notReserved, hfr.noStale, List.nodup_nil, nofun,
           hfr.held, hfr.rc, hfr.noNeg, hfr.srcClean, hfr.fill, nofun⟩
@@ -14100,6 +14527,15 @@ theorem PendStep.pendingEdges {hf c p : Nat → Nat} {s s' : RunState} (h : Pend
       (fun w hw => ⟨by rw [hV], by rw [hD]; exact (hp.wf w hw).notD,
         fun h' => (hp.wf w hw).notReserved ((hRes _).1 h'), hst _, hvis _ (hp.hidden w hw),
         by rw [hH], fun x hx _ _ _ => by rw [hL] at hx; exact hx⟩) hpk
+  | staleCheck _ _ _ _ _ _ _ hV _ hH hL _ _ _ _ _ hpd =>
+    subst hg hg'
+    have hwr' : s'.g.writers = s.g.writers := by
+      unfold GState.writers; rw [hpd, PendingOp.writers_cons]; rfl
+    have hvis := hsame hV rfl
+    exact hp.frame hwr' (fun r b => by rw [hL])
+      (fun w hw => ⟨by rw [hV], by rw [hD]; exact (hp.wf w hw).notD,
+        fun h' => (hp.wf w hw).notReserved ((hRes _).1 h'), hst _, hvis _ (hp.hidden w hw),
+        by rw [hH], fun x hx _ _ _ => by rw [hL] at hx; exact hx⟩) hpk
   | @relCommit _ _ t a o _ _ _ ho _ hrc _ _ hinc hH hL _ _ _ _ _ hpd =>
     subst hg hg'
     obtain ⟨o₁, ho₁, hV, -, -⟩ := hinc
@@ -14133,6 +14569,15 @@ theorem PendStep.pendingEdges {hf c p : Nat → Nat} {s s' : RunState} (h : Pend
     subst hg hg'
     have hwr' : s'.g.writers = s.g.writers := by
       unfold GState.writers; rw [hpd, PendingOp.writers_erase_release]
+    have hvis := hsame hV rfl
+    exact hp.frame hwr' (fun r b => by rw [hL])
+      (fun w hw => ⟨by rw [hV], by rw [hD]; exact (hp.wf w hw).notD,
+        fun h' => (hp.wf w hw).notReserved ((hRes _).1 h'), hst _, hvis _ (hp.hidden w hw),
+        by rw [hH], fun x hx _ _ _ => by rw [hL] at hx; exact hx⟩) hpk
+  | staleAbort _ hV _ hH hL _ _ _ _ _ hpd =>
+    subst hg hg'
+    have hwr' : s'.g.writers = s.g.writers := by
+      unfold GState.writers; rw [hpd, List.filterMap_erase_of_none rfl]
     have hvis := hsame hV rfl
     exact hp.frame hwr' (fun r b => by rw [hL])
       (fun w hw => ⟨by rw [hV], by rw [hD]; exact (hp.wf w hw).notD,
@@ -14234,15 +14679,6 @@ theorem PendingOp.getWord_writerMap (w w' : EdgeWriter) (x : Nat) (op : PendingO
   · next e => subst e; rfl
   · rfl
 
-theorem List.findSome?_erase_of_none {α β : Type} [DecidableEq α] {f : α → Option β} {a : α}
-    (hf : f a = none) (l : List α) : (l.erase a).findSome? f = l.findSome? f := by
-  induction l with
-  | nil => rfl
-  | cons b t ih =>
-    by_cases e : b = a
-    · subst e; rw [List.erase_cons_head, List.findSome?_cons, hf]
-    · rw [List.erase_cons_tail (by simpa using e), List.findSome?_cons, List.findSome?_cons, ih]
-
 /-- An operation added that opens no window on `y` keeps `y`'s window. -/
 theorem GState.getWin_cons {g g' : GState} {op : PendingOp} (h : g'.pend = op :: g.pend) {y : Nat}
     (hn : op.getWord? y = none) : g'.getWin y = g.getWin y := by
@@ -14258,6 +14694,21 @@ theorem GState.getWin_map {g g' : GState} {f : PendingOp → PendingOp} (h : g'.
     {y : Nat} (hf : ∀ op, (f op).getWord? y = op.getWord? y) : g'.getWin y = g.getWin y := by
   unfold GState.getWin; rw [h, List.findSome?_map]
   exact congrArg (fun F => List.findSome? F g.pend) (funext fun op => hf op)
+
+/-- Likewise, stale checks dropped after. -/
+theorem GState.getWin_map_drop {g g' : GState} {f : PendingOp → PendingOp}
+    (h : PendingOp.StaleDrop (g.pend.map f) g'.pend)
+    {y : Nat} (hf : ∀ op, (f op).getWord? y = op.getWord? y) : g'.getWin y = g.getWin y := by
+  unfold GState.getWin
+  rw [h.findSome?_eq _ (fun op e => by cases op <;> first | rfl | cases e), List.findSome?_map]
+  exact congrArg (fun F => List.findSome? F g.pend) (funext fun op => hf op)
+
+/-- `GState.winCount_map`, stale checks dropped after. -/
+theorem GState.winCount_map_drop {g g' : GState} {f : PendingOp → PendingOp} {x : Nat}
+    (h : PendingOp.StaleDrop (g.pend.map f) g'.pend) (hf : ∀ op, (f op).getWord? x = op.getWord? x) :
+    g'.winCount x ≤ g.winCount x :=
+  Nat.le_trans (GState.winCount_le_of_drop (g := { g with pend := _ }) h x)
+    (Nat.le_of_eq (GState.winCount_map rfl hf))
 
 /-- With no window on `y` counted, `y` has none open. -/
 theorem GState.getWin_of_winCount {g : GState} {y : Nat} (h : g.winCount y = 0) :
@@ -14316,8 +14767,9 @@ theorem PendStep.logBody_of {c p : Nat → Nat} {s s' : GState} (h : PendStep A 
     exact GState.logHeap_body_of_win (GState.getWin_map hpd (PendingOp.getWord_writerMap _ _ _))
       (hphys w.dst (fun y hy => by rw [hV]; exact ite_eq_right_iff.mpr fun h => absurd h hy)
         hne) ho ho'
-  | resolve _ _ _ _ _ hoa hr _ _ _ hi hperm hadj _ _ _ _ _ _ hpd =>
-    exact GState.logHeap_body_of_win (GState.getWin_map hpd (PendingOp.getWord_writerMap _ _ _))
+  | resolve _ _ _ _ _ hoa hr _ _ _ hi hperm hadj =>
+    exact GState.logHeap_body_of_win (GState.getWin_map_drop (hadj.staleDrop fun _ c => ⟨_, c, rfl⟩)
+      (PendingOp.getWord_writerMap _ _ _))
       (hmove (resolve_upd hoa hr hi hperm hadj).choose_spec.2.2.2.2.2.2.2.1) ho ho'
   | finish _ _ _ _ _ hV _ _ _ _ _ _ _ _ hpd =>
     exact GState.logHeap_body_of_win (GState.getWin_erase hpd rfl)
@@ -14385,6 +14837,9 @@ theorem PendStep.logBody_of {c p : Nat → Nat} {s s' : GState} (h : PendStep A 
   | relCheck _ _ _ _ _ _ _ hV _ _ _ _ _ _ _ _ hpd =>
     exact GState.logHeap_body_of_win (GState.getWin_cons hpd rfl)
       (hmove (by rw [hV]; exact RCMove.refl _ _)) ho ho'
+  | staleCheck _ _ _ _ _ _ _ hV _ _ _ _ _ _ _ _ hpd =>
+    exact GState.logHeap_body_of_win (GState.getWin_cons hpd rfl)
+      (hmove (by rw [hV]; exact RCMove.refl _ _)) ho ho'
   | relCommit _ _ _ _ _ _ _ _ hi _ _ _ _ _ _ _ hpd =>
     obtain ⟨_, -, hV, -⟩ := hi
     refine GState.logHeap_body_of_win (GState.getWin_erase hpd rfl) (fun q q' hq hq' => ?_) ho ho'
@@ -14393,6 +14848,9 @@ theorem PendStep.logBody_of {c p : Nat → Nat} {s s' : GState} (h : PendStep A 
     · next e => subst e; rw [hq] at hq'; simp only [Option.map_some, Option.some.injEq] at hq'; rw [← hq']
     · rw [hq] at hq'; cases hq'; rfl
   | relAbort _ _ hV _ _ _ _ _ _ _ _ hpd =>
+    exact GState.logHeap_body_of_win (GState.getWin_erase hpd rfl)
+      (hmove (by rw [hV]; exact RCMove.refl _ _)) ho ho'
+  | staleAbort _ hV _ _ _ _ _ _ _ _ hpd =>
     exact GState.logHeap_body_of_win (GState.getWin_erase hpd rfl)
       (hmove (by rw [hV]; exact RCMove.refl _ _)) ho ho'
 
@@ -14445,6 +14903,8 @@ theorem PendStep.releasers_nodup {c p : Nat → Nat} {g g' : GState} (h : PendSt
     have e : g'.releasers = t :: g.releasers := by
       unfold GState.releasers; rw [hpd, hd, hk, List.filterMap_cons]; rfl
     rw [e]; exact List.nodup_cons.2 ⟨hnt, hw⟩
+  | resolve _ _ _ _ _ _ _ _ _ _ _ _ hadj =>
+    rw [GState.releasers_map_writer_drop (hadj.staleDrop fun _ c => ⟨_, c, rfl⟩) hd hk]; exact hw
   | _ =>
     first
       | exact herase ‹_›
@@ -14488,6 +14948,8 @@ theorem PendStep.releasers_lt {c p : Nat → Nat} {g g' : GState} (h : PendStep 
     rcases ht' with rfl | ht'
     · exact hlt
     · exact hw t' ht'
+  | resolve _ _ _ _ _ _ _ _ _ _ _ _ hadj =>
+    rw [GState.releasers_map_writer_drop (hadj.staleDrop fun _ c => ⟨_, c, rfl⟩) hd hk]; exact hw
   | _ =>
     first
       | exact herase ‹_›
@@ -14534,6 +14996,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
     refine ⟨hlg, fun op hop' => ?_, hnd, hdlt, hmrl⟩
     cases op with
     | release t a => exact hw.lender _ (hpend _ hop' rfl fun _ _ _ _ e => by cases e)
+    | staleCheck t a => exact hw.lender _ (hpend _ hop' rfl fun _ _ _ _ e => by cases e)
     | writer w => exact hwk w hop'
     | refGet x w b l =>
       obtain ⟨hf, hor⟩ := hrk x w b l hop'
@@ -14735,7 +15198,8 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
       split at e
       · next e' => subst e'; cases e; exact hcarry harr w hop'
       · subst e; exact hcarry harr w' hop'
-  | @resolve _ _ w a o L₀ _ _ hmem _ hall _ _ ho hr _ _ _ hinc hperm hL _ _ _ _ _ _ hpd =>
+  | @resolve _ _ w a o L₀ _ _ _ hmem _ hall _ _ ho hr _ _ _ hinc hperm hL =>
+    have hdr := hL.staleDrop fun _ c => ⟨_, c, rfl⟩
     obtain ⟨r', ⟨o₁, ho₁, hV, -, -⟩, -, hfix, -, -, -, hoth, -⟩ := resolve_upd ho hr hinc hperm hL
     rw [ho] at ho₁; cases ho₁
     have hheap' : ∀ y, g'.V.heap y = (g.V.heap.setRc a (r')) y :=
@@ -14752,18 +15216,19 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
       (fun _ _ y _ x ⟨o', ho', hlt⟩ => ?_) (fun _ _ r _ o' ho' h0 => ?_)
       (fun y hy => hy.of_snd (by rw [hheap']; exact LeanHeap.setRc_snd _ _ _ _)) (fun w' hw' => ?_)
       (fun x w' b l hm => by
-        rw [hpd] at hm
+        replace hm := hdr.mem hm
         obtain ⟨op', hop', e⟩ := List.mem_map.1 hm
         have hop'' : op' = .refGet x w' b l := by split at e <;> first | exact e | cases e
         subst hop''
         exact hrk_of b .inl hop' (fun h size hx => hrefRc hheap' x h size hx)
-          (Nat.le_of_eq (GState.winCount_map hpd (PendingOp.getWord_writerMap _ _ x))))
-    · rw [hpd] at hop
+          (GState.winCount_map_drop hdr (PendingOp.getWord_writerMap _ _ x)))
+    · replace hop := hdr.mem hop
       obtain ⟨op', hop', rfl⟩ := List.mem_map.1 hop
       split
       · next e => subst e; simp [PendingOp.writer?] at hn
       · exact hop'
-    · unfold GState.pendAcq; rw [hpd]; exact PendingOp.acquires_map _ _ _ _
+    · rw [GState.pendAcq_of_drop (g := { g with pend := _ }) hdr]; unfold GState.pendAcq
+      exact PendingOp.acquires_map _ _ _ _
     · have hb := LeanHeap.setRc_snd g.V.heap a (r') y
       rw [← hheap', ho'] at hb
       cases e : g'.V.heap y with
@@ -14782,7 +15247,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
       · next e => subst e; rw [ho'] at ho; cases ho; rw [ho']
                   exact ⟨_, rfl, by show r' = 0; rw [hfix (.inl (by omega)), h0, incRefN_zero]⟩
       · exact ⟨o', ho', h0⟩
-    · rw [hpd] at hw'
+    · replace hw' := hdr.mem hw'
       obtain ⟨op', hop', e⟩ := List.mem_map.1 hw'
       split at e
       · next e' => subst e'; cases e; exact hcarry (harrRc hheap') w hop'
@@ -14823,6 +15288,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
           have hok := hw.lender _ hop
           exact ⟨hok.1, hok.2.1.mono hDc h1 h2, fun y hy => (hok.2.2 y hy).of_snd (by rw [hV])⟩
         | release t b => exact hw.lender _ hop
+        | staleCheck t b => exact hw.lender _ hop
   | @commit _ _ a n l o L₀ hmem _ ho hrc hk _ _ hinc hperm hL _ _ _ _ _ _ hpd =>
     obtain ⟨o₁, ho₁, hV, -, -⟩ := hinc
     rw [ho] at ho₁; cases ho₁
@@ -14876,6 +15342,7 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
         · next e => subst e; rw [ho'] at ho; cases ho; omega
         · exact ⟨o', ho', h0⟩
       | release t b => exact hw.lender _ hop
+      | staleCheck t b => exact hw.lender _ hop
   | @getOpen _ _ x w hd size l hx hw0 hxsh hxD hlend hnowin hnodes _ hV _ hL _ _ _ _ _ hpd =>
     have hsame' : ∀ z, z ≠ x → g'.V.heap z = g.V.heap z := fun z hz => by
       rw [hV]; simp [LeanHeap.set, hz]
@@ -15092,6 +15559,26 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
           have hok := hw.lender _ hop
           exact ⟨hok.1, hok.2.1.mono hDc h1 h2, fun y hy => (hok.2.2 y hy).of_snd (by rw [hV])⟩
         | release t b => exact hw.lender _ hop
+        | staleCheck t b => exact hw.lender _ hop
+  | staleCheck ht _ _ _ _ _ _ hV _ _ hL _ _ _ _ _ hpd =>
+    obtain ⟨h1, h2⟩ := hsame hV rfl hst (fun y x => by rw [hL])
+    refine ⟨fun b => ?_, fun op hop => ?_, hnd, hdlt, hmrl⟩
+    · rw [hL, hw.ledger, GState.pendAcq_cons _ hpd]; show _ = 0 + _; rw [Nat.zero_add]; rfl
+    · rw [hpd] at hop
+      rcases List.mem_cons.mp hop with rfl | hop
+      · exact ht
+      · cases op with
+        | writer w => exact hcarry (harrV hV) w hop
+        | refGet x w b l =>
+          obtain ⟨-, -, -, -, -, hlk, hncl', -⟩ := hw.lender _ hop
+          exact (hrk_of b .inl hop (fun h size hx => ⟨h, by rw [hV]; exact hx⟩)
+            (by rw [GState.winCount_cons hpd]; simp [PendingOp.getWord?])).1
+            ⟨hlk.mono hDc h1 h2, fun y hy => (hncl' y hy).of_snd (by rw [hV])⟩
+        | acquire t m l' =>
+          have hok := hw.lender _ hop
+          exact ⟨hok.1, hok.2.1.mono hDc h1 h2, fun y hy => (hok.2.2 y hy).of_snd (by rw [hV])⟩
+        | release t b => exact hw.lender _ hop
+        | staleCheck t b => exact hw.lender _ hop
   | @relCommit _ _ t a o hmem _ _ ho _ _ _ _ hinc _ hL _ _ _ _ _ hpd =>
     obtain ⟨o₁, ho₁, hV, -, -⟩ := hinc
     rw [ho] at ho₁; cases ho₁
@@ -15129,6 +15616,18 @@ theorem PendStep.pendWF {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p 
     · unfold GState.pendAcq; rw [hpd]
       have := List.sum_map_erase (F := fun op => PendingOp.acquires op b) hmem
       simp only [PendingOp.acquires, Nat.add_zero] at this; exact this
+  | @staleAbort _ _ t a hmem hV _ _ hL _ _ _ _ _ hpd =>
+    obtain ⟨h1, h2⟩ := hsame hV rfl hst (fun y x => by rw [hL])
+    refine keep (fun op hop _ _ => by rw [hpd] at hop; exact List.mem_of_mem_erase hop) (fun b => ?_)
+      (fun b => by rw [hL]) (fun _ _ y _ => h1 y) (fun _ _ r _ => h2 r)
+      (fun y hy => hy.of_snd (by rw [hV]))
+      (fun w' hw' => by rw [hpd] at hw'; exact hcarry (harrV hV) w' (List.mem_of_mem_erase hw'))
+      (fun x' w' b l hm => hrk_of b .inl (by rw [hpd] at hm; exact List.mem_of_mem_erase hm)
+        (fun h size hx => ⟨h, by rw [hV]; exact hx⟩)
+        (by have := GState.winCount_erase hmem hpd x'; simp [PendingOp.getWord?] at this; omega))
+    · unfold GState.pendAcq; rw [hpd]
+      have := List.sum_map_erase (F := fun op => PendingOp.acquires op b) hmem
+      simp only [PendingOp.acquires, Nat.add_zero] at this; exact this
 
 /-- **Every step of the threads keeps the ledger well formed**, from a state
 whose operations in flight are well formed (`GState.PendingWF`): the step
@@ -15140,7 +15639,7 @@ theorem EnvStepP.ledgerWF {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat �
     (hps : s.PendingWF) : s'.LedgerWF := by
   obtain ⟨_, _, _, hsk⟩ := h.ledger hsh
   refine hw.step_bounded hinv.1 h.keepsBound hsk (h.newResets hsh) fun a => ?_
-  rcases h.pend_eq with e | hp
+  rcases h.pend_eq with e | hp | hp
   · obtain ⟨hnd, hdl, hmr⟩ := h.rel e hps
     refine GState.pendRel_le_of hnd (fun t ht => ?_) a
     unfold GState.releasers at ht; rw [e] at ht
@@ -15156,6 +15655,8 @@ theorem EnvStepP.ledgerWF {P : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat �
         simp only [Marking.releaser?, hrl, Option.map_some, Option.some.injEq] at e'; subst e'
         exact (hmr r hr t' w hrl).1
   · exact GState.pendRel_le_of (hp.releasers_nodup hps.relNodup) (hp.releasers_lt hps.releasers_lt) a
+  · exact GState.pendRel_le_of (by rw [hp.releasers]; exact hps.relNodup)
+      (fun t ht => hps.releasers_lt t (by rw [← hp.releasers]; exact ht)) a
 
 /-- `EnvStep.ledgerWF` at `P = ⊥` (the name kept for `EnvStep`). -/
 theorem EnvStep.ledgerWF {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
@@ -15196,6 +15697,7 @@ theorem GState.PendingWF.not_node {g : GState} (hw : g.PendingWF) {t : Nat} {o :
       | persistent chain => exact hchain chain x hl.1 hm
     · simp [PendingOp.nodes, Lender.nodes] at hm
   | release => simp [PendingOp.nodes] at hm
+  | staleCheck => simp [PendingOp.nodes] at hm
 
 /-- A thunk a slot write writes is none of the lenders' objects of the
 operations in flight: the exchange's, not yet forced
@@ -15212,6 +15714,7 @@ theorem GState.PendingWF.not_slotWrite {g : GState} (hw : g.PendingWF) {t : Nat}
     | writer w' => cases hwr
     | acquire a n l => exact (hw.lender _ hop).2.2 t hm
     | release => simp [PendingOp.nodes] at hm
+    | staleCheck => simp [PendingOp.nodes] at hm
   cases op with
   | writer w' =>
     obtain ⟨-, h, cap, ys, hys⟩ := hw.lender _ hop t hm
@@ -16374,8 +16877,10 @@ structure OtherStepP (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (hf
   call's thread alone starts, iterates and finishes its marking (`OwnStepM.walk`). -/
   callMarks : s'.g.marks.filter (·.byCall) = s.g.marks.filter (·.byCall)
   /-- The operations in flight are unchanged, their threads paused part way, but by an
-  edge writer's own step (`PendStep`), which changes its record alone. -/
-  pend_eq : s'.g.pend = s.g.pend ∨ PendStep A c p s.g s'.g
+  operation's own step (`PendStep`), which changes its record alone, or by a primitive
+  whose increments' stale passes land checks in flight (`EnvStale`), which drops
+  those `staleCheck` records alone (`EnvStale.pend`). -/
+  pend_eq : s'.g.pend = s.g.pend ∨ PendStep A c p s.g s'.g ∨ EnvStale A c p s.g s'.g
   /-- What an operation in flight's lender hangs from (`PendingOp.nodes`: a chain's
   objects) keeps its body, stays off the deletion list and keeps its `stale` entries:
   the paused thread holds the chain's root, or it is persistent, and reads through it.
@@ -16615,7 +17120,7 @@ theorem OtherStep.callMarks {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop
 
 theorem OtherStep.pend_eq {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
     {s s' : RunState} (self : OtherStep A Ψ Q hf c p s s') :
-    s'.g.pend = s.g.pend ∨ PendStep A c p s.g s'.g :=
+    s'.g.pend = s.g.pend ∨ PendStep A c p s.g s'.g ∨ EnvStale A c p s.g s'.g :=
   OtherStepP.pend_eq self
 
 theorem OtherStep.pendFrame {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
@@ -16703,7 +17208,7 @@ theorem OtherStep.mk {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf c
       s'.g.held w.dst = s.g.held w.dst ∧ w.dst ∉ s'.g.D ∧ ¬ s'.g.Reserved w.dst ∧
         ∀ z, s'.g.L.count (.stale w.dst z) = s.g.L.count (.stale w.dst z))
     (callMarks : s'.g.marks.filter (·.byCall) = s.g.marks.filter (·.byCall))
-    (pend_eq : s'.g.pend = s.g.pend ∨ PendStep A c p s.g s'.g)
+    (pend_eq : s'.g.pend = s.g.pend ∨ PendStep A c p s.g s'.g ∨ EnvStale A c p s.g s'.g)
     (pendFrame : GState.PendKept s.g s'.g) :
     OtherStep A Ψ Q hf c p s s' :=
   OtherStepP.mk step notCall notPending mine_eq access stores notHeld visibleGain mineTok_eq hfTok_eq tokens staleRule reserved newReserved writerFrame callMarks pend_eq pendFrame
@@ -18101,7 +18606,7 @@ theorem GState.PendingWF.acquire_of_pending {g : GState} (h : g.PendingWF) {a : 
       · obtain ⟨rfl, rfl, hs⟩ := e; exact .inr ⟨x, lw, List.mem_cons_self, hs⟩
       · simp only [PendingOp.acquires, e, ite_false, Nat.zero_add] at hp
         exact tail hp
-    | writer _ | release _ _ =>
+    | writer _ | release _ _ | staleCheck _ _ =>
       simp only [PendingOp.acquires, Nat.zero_add] at hp
       exact tail hp
 
@@ -18182,11 +18687,12 @@ theorem DisciplineP.lender_not_exhausts {Pw : Nat → Prop} {s : RunState} (hd :
   have hpe : ∀ r b, 0 < s.g.L.count (.edgeInc r b) → ∃ o, s.g.V.heap r = some o ∧
       s.g.L.count (.stale r b) + s.g.L.count (.edgeInc r b) ≤ o.2.refs.count b :=
     fun r b hp => (hd.pendingEdge.edge_le r b hp).2.2.2
-  rcases (hd.pendWF.lender op hop).lender_or with ⟨t, l, hl, hnl, hpkl⟩ | ⟨w, rfl⟩ | ⟨x₀, w₀, b₀, rfl⟩
+  rcases (hd.pendWF.lender op hop).lender_or with ⟨t, l, hl, hnl, hpkl⟩ | ⟨w, rfl⟩ | ⟨x₀, w₀, b₀, rfl⟩ | ⟨t₀, a₀, rfl⟩
   rotate_left
   · exact hd.parked_not_exhausts ha (GState.pendHeld_writerNode hop hy)
       ((hd.pendWF.lender _ hop) y hy).1
   · simp [PendingOp.nodes, Lender.nodes] at hy
+  · simp [PendingOp.nodes] at hy
   rw [hnl] at hy
   · obtain ⟨⟨-, hD, hch, -⟩, hroot⟩ := hl.chain (List.ne_nil_of_mem hy)
     refine chain_forall (P := fun y => ¬ DropExhausts s.g.V.heap a y) (fun (h0 : 0 < l.nodes.length) hE => ?_)
@@ -19185,12 +19691,13 @@ the lender's objects may still be `OtherAccessible` through other references.) -
 theorem DisciplineP.lender_accessible {Pw : Nat → Prop} {Q₀ : Nat → Prop} {s : RunState}
     (hd : DisciplineP Q₀ Pw hf s) {op : PendingOp} (hop : op ∈ s.g.pend) {y : Nat}
     (hy : y ∈ op.nodes) : Accessible hf s y := by
-  rcases (hd.pendWF.lender op hop).lender_or with ⟨t, l, hl, hnl, hpkl⟩ | ⟨w, rfl⟩ | ⟨x₀, w₀, b₀, rfl⟩
+  rcases (hd.pendWF.lender op hop).lender_or with ⟨t, l, hl, hnl, hpkl⟩ | ⟨w, rfl⟩ | ⟨x₀, w₀, b₀, rfl⟩ | ⟨t₀, a₀, rfl⟩
   rotate_left
   · have hpk := GState.pendHeld_writerNode hop hy
     have := hd.committed y
     exact .root (.inl (by omega))
   · simp [PendingOp.nodes, Lender.nodes] at hy
+  · simp [PendingOp.nodes] at hy
   rw [hnl] at hy
   · obtain ⟨⟨-, hD, hch, -⟩, hroot⟩ := hl.chain (List.ne_nil_of_mem hy)
     refine chain_forall (P := fun y => Accessible hf s y) (fun (h0 : 0 < l.nodes.length) => ?_)
@@ -19263,7 +19770,7 @@ theorem OwnFacts.pendKept {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunS
   -- every lender's object survives
   have hlive : ∀ op ∈ s.g.pend, ∀ y ∈ op.nodes, ∃ o', s'.g.V.heap y = some o' := by
     intro op hop y hy
-    rcases (hd.pendWF.lender op hop).lender_or with ⟨t, l, hl, hnl, hpkl⟩ | ⟨w, rfl⟩ | ⟨x₀, w₀, b₀, rfl⟩
+    rcases (hd.pendWF.lender op hop).lender_or with ⟨t, l, hl, hnl, hpkl⟩ | ⟨w, rfl⟩ | ⟨x₀, w₀, b₀, rfl⟩ | ⟨t₀, a₀, rfl⟩
     rotate_left
     · have hpk := GState.pendHeld_writerNode hop hy
       have := hd.committed y
@@ -19271,6 +19778,7 @@ theorem OwnFacts.pendKept {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunS
       obtain ⟨-, o', ho'⟩ := hG'.held_live (a := y) (by rw [hF.held]; simp only; omega)
       exact ⟨o', ho'⟩
     · simp [PendingOp.nodes, Lender.nodes] at hy
+    · simp [PendingOp.nodes] at hy
     have hmem : ∀ {z}, z ∈ l.nodes → z ∈ op.nodes := fun hz => by rw [hnl]; exact hz
     rw [hnl] at hy
     · obtain ⟨⟨-, -, hch, -⟩, hroot⟩ := hl.chain (List.ne_nil_of_mem hy)
@@ -19393,6 +19901,7 @@ theorem OwnFacts.pendKept {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunS
     · exact hnode _ hop rfl y hy o ho
   | acquire t n l => exact hnode _ hop rfl y hy o ho
   | release _ _ => simp [PendingOp.keptAt, PendingOp.nodes] at hy
+  | staleCheck _ _ => simp [PendingOp.keptAt, PendingOp.nodes] at hy
   | writer w =>
     obtain ⟨o', ho', hb, hrc⟩ := hkeep _ hop y hy o ho (hlive _ hop y hy)
     have hyD : y ∉ s.g.D := (hd.pendWF.lender _ hop y hy).1
@@ -19451,9 +19960,10 @@ theorem OtherStepP.unparked_of_unmark {Pw : Nat → Prop} {c p : Nat → Nat} {s
   by_cases hle : s.g.pendHeld q ≤ s'.g.pendHeld q
   · left; simp only [GState.parkedHeld]; omega
   · right
-    rcases h.pend_eq with e | hp
+    rcases h.pend_eq with e | hp | hst
     · rw [GState.pendHeld_of_eq e] at hle; exact absurd (Nat.le_refl _) hle
     · exact ⟨hp, .root (.inl (by omega))⟩
+    · rw [hst.pendHeld] at hle; exact absurd (Nat.le_refl _) hle
 
 /-- `OtherStepP.unparked_of_unmark` at `P = ⊥` (the name kept). -/
 theorem OtherStep.unparked_of_unmark {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
@@ -19758,8 +20268,10 @@ theorem OtherStepP.otherAccessible_back {Pw : Nat → Prop} {c p : Nat → Nat} 
       · rw [h.step.zero_of_marks hw.marks_ne] at hp; exact absurd hp (Nat.lt_irrefl 0)
       · rw [h.step.zero_of_marks hc.marks_ne] at hp; exact absurd hp (Nat.lt_irrefl 0)
       · exact .inr (.inr (.inr ⟨hps, GState.OpReach.pendReach hop hx⟩))
-    rcases h.pend_eq with e | hps
+    rcases h.pend_eq with e | hps | hst
     · have := GState.parkedHeld_of hmh e r; have := h.step.incPending_eq hsh e r; omega
+    rotate_left
+    · have := hst.parkedHeld r; have := hst.incPending_eq r; omega
     · refine .inr (.inr (.inr ⟨hps, .root ?_⟩))
       simp only [GState.parkedHeld] at hr h'
       have := hmh r
@@ -21529,8 +22041,10 @@ theorem OtherStepP.otherAccessible_tight {Pw : Nat → Prop} {c p : Nat → Nat}
       · rw [h.step.zero_of_marks hw.marks_ne] at hp; exact absurd hp (Nat.lt_irrefl 0)
       · rw [h.step.zero_of_marks hc.marks_ne] at hp; exact absurd hp (Nat.lt_irrefl 0)
       · exact .inr (.inr (.inr ⟨hps, GState.OpReach.pendReach hop hx⟩))
-    rcases h.pend_eq with e | hps
+    rcases h.pend_eq with e | hps | hst
     · have := GState.parkedHeld_of hmh e r; have := h.step.incPending_eq hsh e r; omega
+    rotate_left
+    · have := hst.parkedHeld r; have := hst.incPending_eq r; omega
     · refine .inr (.inr (.inr ⟨hps, .root ?_⟩))
       simp only [GState.parkedHeld] at hr h'
       have := hmh r
@@ -21639,7 +22153,8 @@ writer's parked one, so it is no root of the other threads' references
 the deletion list (`DelAccess`), reserved by no marking (`MarkSplit`), and with
 no operation's record changed, no operation in flight's step acts. -/
 theorem OtherStepP.writer_unchanged {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineP Q Pw hf s) (hpe : s'.g.pend = s.g.pend)
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineP Q Pw hf s)
+    (hpe : PendingOp.StaleDrop s.g.pend s'.g.pend)
     {w : EdgeWriter} (hw : w ∈ s.g.writers) : ¬ s.g.Changed s'.g w.dst := by
   intro hc
   have hwf := hd.pendingEdge.wf w hw
@@ -21652,17 +22167,20 @@ theorem OtherStepP.writer_unchanged {Pw : Nat → Prop} {c p : Nat → Nat} {s s
   have hnr : ∀ {roots : Nat → Prop}, ¬ roots w.dst →
       ¬ OwnedReach s.g.V.heap s.g.L (fun _ => True) roots w.dst := fun hr =>
     OwnedReach.not_of_unowned hr hun
-  rcases h.access w.dst (.inl hc) with h0 | ha | ⟨-, hda⟩ | ⟨-, hr⟩ | ⟨-, hpr⟩ | ⟨-, op, -, hne, -⟩
+  rcases h.access w.dst (.inl hc) with h0 | ha | ⟨-, hda⟩ | ⟨-, hr⟩ | ⟨-, hpr⟩ | ⟨-, op, -, hne, hro⟩
   · rw [hb] at h0; cases h0
   · exact hd.dst_not_otherAccessible hw ha
   · exact hnr hwf.notD hda
   · exact hwf.notReserved hr
   · exact hnr (fun h0 => by omega) hpr
-  · exact hne (by rw [hpe])
+  · cases hs : op.isStale
+    · exact hne (hpe.count_eq hs)
+    · exact GState.not_opReach_of_stale hs _ hro
 
 /-- `OtherStepP.writer_unchanged` at `P = ⊥` (the name kept). -/
 theorem OtherStep.writer_unchanged {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) (hpe : s'.g.pend = s.g.pend)
+    (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s)
+    (hpe : PendingOp.StaleDrop s.g.pend s'.g.pend)
     {w : EdgeWriter} (hw : w ∈ s.g.writers) : ¬ s.g.Changed s'.g w.dst :=
   OtherStepP.writer_unchanged (Pw := fun _ => False) h hd hpe hw
 
@@ -22098,15 +22616,20 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
   have hpe := h.pend_eq
   have hpf := h.pendFrame
   have hpw : s'.g.PendingWF := by
-    rcases hpe with hpe | hps
-    · refine hd.pendWF.step_eq (hrel := h.step.rel hpe hd.pendWF) hpe
-        (fun a => h.step.incPending_eq hd.deletions hpe a)
+    have key : PendingOp.StaleDrop s.g.pend s'.g.pend →
+        (∀ a, s'.g.L.count (.incPending a) = s.g.L.count (.incPending a)) →
+        (∀ y z, s'.g.L.count (.edgeInc y z) = s.g.L.count (.edgeInc y z)) →
+        (s'.g.releasers.Nodup ∧ (∀ t ∈ s'.g.dels.filterMap DelRun.releaser?, t < threadBound) ∧
+          ∀ r ∈ s'.g.marks, ∀ t a, r.rel = some (t, a) →
+            t < threadBound ∧ r.failed = true ∧ 0 < r.parked a) → s'.g.PendingWF := by
+      intro hdrop hi he hrel
+      refine hd.pendWF.step_drop (hrel := hrel) hdrop hi
         (fun op hop y hy o ho =>
           let ⟨_, h2, h3⟩ := hpf op hop y (op.nodes_keptAt _ hy) o ho
-          ⟨hpf.body hop (op.nodes_keptAt _ hy) ho, h2, h3, fun z => h.step.edgeInc_eq hd.deletions hpe y z⟩)
-        (fun x w b l hm' o ho => hpf.window (by rw [← hpe]; exact hm') hm' ho)
+          ⟨hpf.body hop (op.nodes_keptAt _ hy) ho, h2, h3, fun z => he y z⟩)
+        (fun x w b l hm' o ho => hpf.window (hdrop.mem hm') hm' ho)
         fun x w b l hm' y o hy ho hu => ?_
-      have hm : PendingOp.refGet x w b l ∈ s.g.pend := by rw [← hpe]; exact hm'
+      have hm : PendingOp.refGet x w b l ∈ s.g.pend := hdrop.mem hm'
       rcases hy with rfl | ⟨e, hs⟩
       · obtain ⟨⟨o', ho', -⟩, -⟩ := hpf.window hm hm' ho
         exact ⟨o', ho', h.step.shared_fwd ho ho' hu⟩
@@ -22116,6 +22639,11 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
       have := hd.committed w; have := h.notPending w; have := h.step.held w
       obtain ⟨-, o', ho'⟩ := (h.step.inv hd.inv hd.deletions).1.held_live (a := w) (by omega)
       exact ⟨o', ho', h.step.shared_fwd ho ho' hu⟩
+    rcases hpe with hpe | hps | hst
+    · exact key (by rw [hpe]; exact .refl _) (fun a => h.step.incPending_eq hd.deletions hpe a)
+        (fun y z => h.step.edgeInc_eq hd.deletions hpe y z) (h.step.rel hpe hd.pendWF)
+    rotate_left
+    · exact key hst.pend hst.incPending_eq hst.edgeInc_eq (hst.rel hd.pendWF)
     · -- a window's saved word is shared: the ref, unmarked, owns it (`sharedClosed`)
       refine hps.pendWF hd.pendWF fun x w l hpd hs => ?_
       obtain ⟨hd₀, size, hx, hx', hw0, hxsh, hxD, hst⟩ := hps.open_heap hpd
@@ -22291,12 +22819,13 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
         by_cases hw : s.g.getWin y = some a ∧ ¬ IsScalar a
         · -- a window's word is parked by the window: the deletion drops no last reference
           have hpk := GState.getWin_pendHeld hw.1 hw.2
-          rcases hpe with hpe | hps
+          rcases hpe with hpe | hps | hsd
           · have e : s'.g.pendHeld a = s.g.pendHeld a := by unfold GState.pendHeld; rw [hpe]
             have e' : s'.g.winHeld a = s.g.winHeld a := by unfold GState.winHeld; rw [hpe]
             have := hcmQ a; have := hph a
             rcases hnew with ⟨hc1, hh1⟩ | ⟨hh0, -⟩ <;> omega
           · rw [hps.kept.1] at ha'; exact ha ha'
+          · rw [hsd.D] at ha'; exact ha ha'
         · simp only [hw, ite_false, Nat.add_zero] at hc
           have := (hinv'.1.unref (.inl ha')).2.2 y op (by rw [hV]; exact hop)
           rw [hLs y a hyD] at this; omega
@@ -22329,28 +22858,34 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
         ∀ z, o.2.stable.refs.count z ≤ o'.2.stable.refs.count z := by
     intro hb a o o' hr ho ho' z
     have hrl := hr.retained
-    rcases hpe with hpe | hps
-    · rcases hb with hb | hps
-      · obtain ⟨q, hq, hq1⟩ := GState.logHeap_some_inv ho
-        obtain ⟨q', hq', hq1'⟩ := GState.logHeap_some_inv ho'
-        rcases hb a q q' hrl hq hq' with e | ⟨hsw, size, w, hth⟩
-        · rw [GState.logHeap_body hpe (fun _ _ h1 h2 => by
-            rw [hq] at h1; rw [hq'] at h2; cases h1; cases h2; exact e) ho ho']
-          exact Nat.le_refl _
-        · have e1 := GState.logHeap_of_body hq (by rw [hth]; intro _ h; cases h)
-          rw [ho] at e1; cases e1
-          have e2 := GState.logHeap_of_body hq' (fun size' h' => by
-            rw [hth, h'] at hsw; cases hsw)
-          rw [ho'] at e2; cases e2
-          exact hsw.stable_le ⟨size, w, hth⟩ z
-      · rw [hps.logBody hd.pendWF (fun w hw e => ?_) ho ho']; exact Nat.le_refl _
-        subst e
-        have hw' : w ∈ s.g.writers := List.mem_filterMap.2 ⟨_, hw, rfl⟩
-        exact (hd.pendingEdge.hidden w hw') (LRetained.visibleP hd hrl)
-    · rw [hps.logBody hd.pendWF (fun w hw e => ?_) ho ho']; exact Nat.le_refl _
+    have hlb : (s'.g.getWin a = s.g.getWin a) → ∀ (hb : ∀ a o o', LRetained hf s.g a →
+        s.g.V.heap a = some o → s'.g.V.heap a = some o' →
+        o'.2 = o.2 ∨ SlotWrite o.2 o'.2 ∧ ∃ size w, o.2 = .sealed .thunk size w),
+        o.2.stable.refs.count z ≤ o'.2.stable.refs.count z := fun hwa hb => by
+      obtain ⟨q, hq, hq1⟩ := GState.logHeap_some_inv ho
+      obtain ⟨q', hq', hq1'⟩ := GState.logHeap_some_inv ho'
+      rcases hb a q q' hrl hq hq' with e | ⟨hsw, size, w, hth⟩
+      · rw [GState.logHeap_body_of_win hwa (fun _ _ h1 h2 => by
+          rw [hq] at h1; rw [hq'] at h2; cases h1; cases h2; exact e) ho ho']
+        exact Nat.le_refl _
+      · have e1 := GState.logHeap_of_body hq (by rw [hth]; intro _ h; cases h)
+        rw [ho] at e1; cases e1
+        have e2 := GState.logHeap_of_body hq' (fun size' h' => by
+          rw [hth, h'] at hsw; cases hsw)
+        rw [ho'] at e2; cases e2
+        exact hsw.stable_le ⟨size, w, hth⟩ z
+    have hps : PendStep A c p s.g s'.g →
+        o.2.stable.refs.count z ≤ o'.2.stable.refs.count z := fun hps => by
+      rw [hps.logBody hd.pendWF (fun w hw e => ?_) ho ho']; exact Nat.le_refl _
       subst e
       have hw' : w ∈ s.g.writers := List.mem_filterMap.2 ⟨_, hw, rfl⟩
       exact (hd.pendingEdge.hidden w hw') (LRetained.visibleP hd hrl)
+    rcases hb with hb | hb
+    · rcases hpe with hpe | hp | hsd
+      · exact hlb (by unfold GState.getWin; rw [hpe]) hb
+      · exact hps hp
+      · exact hlb (GState.getWin_of_drop hsd.pend a) hb
+    · exact hps hb
   -- what the caller retains of the multi-threaded objects of `Q` survives: the step keeps
   -- the bodies of what the caller retains, or is an update, which may empty a stable slot, that
   -- keeps what the head's frame retains (`EnvStepP.update`'s `UpdateKeeps`, its head always checked,
@@ -22387,13 +22922,13 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
   -- the writers' records: a writer's own step keeps them (`PendStep.pendingEdges`), any
   -- other step keeps each destination as it was (`OtherStep.writerFrame`), hidden
   have hpend : PendingEdgesWF hf s' := by
-    rcases hpe with hpe | hps
+    rcases hpe with hpe | hps | hsd
     · refine hd.pendingEdge.frame (hpk := hpf) (by unfold GState.writers; rw [hpe])
         (fun r a => he.edgeInc_eq hd.deletions hpe r a) fun w hw => ?_
       have hw' : w ∈ s'.g.writers := by unfold GState.writers; rw [hpe]; exact hw
       obtain ⟨hhd', hrD', hrR', hst'⟩ := hwfr w hw hw'
       have hr' : s'.g.V.heap w.dst = s.g.V.heap w.dst :=
-        Classical.byContradiction fun hne => hwu hpe hw (.inl hne)
+        Classical.byContradiction fun hne => hwu (by rw [hpe]; exact .refl _) hw (.inl hne)
       have hnv := hd.pendingEdge.hidden w hw
       have hrR := (hd.pendingEdge.wf w hw).notReserved
       obtain ⟨hd₀, cap, xs, ho, -⟩ := (hd.pendingEdge.wf w hw).body
@@ -22407,6 +22942,26 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
       · rw [ho] at h0; cases h0
     · exact hps.pendingEdges (hpk := hpf) hd.pendingEdge hm (fun q => by have := hcmQ q; omega)
         (fun q => by have := hd.committed q; omega) hd.inv.1
+    · have hwr : s'.g.writers = s.g.writers := by
+        unfold GState.writers
+        exact hsd.pend.filterMap_eq _ fun op e => by cases op <;> first | rfl | cases e
+      refine hd.pendingEdge.frame (hpk := hpf) hwr
+        (fun r a => hsd.edgeInc_eq r a) fun w hw => ?_
+      have hw' : w ∈ s'.g.writers := by rw [hwr]; exact hw
+      obtain ⟨hhd', hrD', hrR', hst'⟩ := hwfr w hw hw'
+      have hr' : s'.g.V.heap w.dst = s.g.V.heap w.dst :=
+        Classical.byContradiction fun hne => hwu hsd.pend hw (.inl hne)
+      have hnv := hd.pendingEdge.hidden w hw
+      have hrR := (hd.pendingEdge.wf w hw).notReserved
+      obtain ⟨hd₀, cap, xs, ho, -⟩ := (hd.pendingEdge.wf w hw).body
+      refine ⟨hr', hrD', hrR', hst', fun hv => ?_, hhd',
+        hsd.negSrcless_back ho ((hd.pendingEdge.wf w hw).rc _ ho) (by rw [hr', ho])⟩
+      rcases hvb w.dst hv with ⟨-, h | hM⟩ | ⟨h0, -⟩
+      · exact hnv h
+      · rcases hMc w.dst hM with e | hR
+        · exact e hr'
+        · exact hrR hR
+      · rw [ho] at h0; cases h0
   have hpp : ∀ x, s'.g.PendReach x → ¬ s'.g.Marked x ∧ ¬ s'.g.Reserved x := fun x hx =>
     ⟨fun hm => hold x (hmb x hm) hx, fun hr => (hRu x hr).elim (fun hr0 => hold x (.inr hr0) hx)
       fun hu => hu (GState.PendReach.unparked hpw hcom hcp hx)⟩
