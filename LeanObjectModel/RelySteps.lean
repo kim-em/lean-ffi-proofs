@@ -1773,7 +1773,7 @@ def Lender.WinOK (g : GState) (x : Nat) (l : Lender) : Prop :=
 thunk not yet forced (`m_closure` not null), whose one slot with an
 edge is its closure (a null `m_value` is no edge). The runtime reads a
 thunk's `m_closure` only in `lean_thunk_get_core`'s exchange
-(object.cpp:556), which takes the slot's reference, borrowing nothing,
+(object.cpp:551), which takes the slot's reference, borrowing nothing,
 and in the traversals of marking (`lean_mark_mt`, `lean_mark_persistent`)
 and deletion (`lean_del_core`), which acquire nothing through it;
 compiled code reaches a thunk only through `lean_thunk_get` and

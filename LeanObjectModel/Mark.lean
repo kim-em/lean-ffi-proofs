@@ -156,7 +156,7 @@ variable {A : AddrProfile}
 
 /-! ## The traversal -/
 
-/-- `is_unshared` (object.cpp:544-547; Lean's `isUnshared`): a count
+/-- `is_unshared` (object.cpp:545-548; Lean's `isUnshared`): a count
 only one thread owns, single-threaded or overflowed from one. -/
 def isUnshared (rc : Int) : Bool := decide (0 < rc) || decide (rc ≤ Layout.rcStuckSt)
 
