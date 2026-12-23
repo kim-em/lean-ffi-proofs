@@ -4,6 +4,8 @@
 #   in particular no C one);
 # - docs/TRUST.md's coverage of the library's definitions, and its
 #   self-test;
+# - the OPSPLIT 3 relations' copies of the legacy ones (docs/TRUST.md,
+#   *Copied relations*), and its self-test;
 # - the library, the `deriving LeanRepr` handler and the tests;
 # - the axiom and forbidden-construct check on the library and tests,
 #   and its self-test on the audit probe;
@@ -23,6 +25,9 @@ python3 -I scripts/no-dependencies.py .
 python3 -I scripts/no-dependencies.py --self-test .
 python3 -I scripts/trust-coverage.py .
 python3 -I scripts/trust-coverage.py --self-test .
+python3 -I scripts/check_copies.py .
+out=$(python3 -I scripts/check_copies.py --self-test .) || { echo "$out"; exit 1; }
+tail -n 1 <<<"$out"
 lake build LeanObjectModel LeanObjectModelDerive LeanObjectModelTests
 # The axiom check runs when CheckAxioms.lean elaborates. `lake build Checks`
 # prints nothing when the artifact cache already holds that module, so

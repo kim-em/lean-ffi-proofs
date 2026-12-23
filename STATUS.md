@@ -3191,10 +3191,8 @@ and its exit are on main.
     it). The two-step (write-first) route, `max_legacy`, passes through a
     state with the add landed and its record still charged, which
     per-state `Headroom` rejects at the freeze (4094 checks at
-    `LEAN_RC_STICKY + 1`, one landing a maximal add). No relation takes
-    `CheckedLand` yet: `EnvStepX`, `OtherStepT`, `OwnStepS` and `GRunS`
-    (the call's own increments split at their test, the phased copies
-    and huge chunks) are OPSPLIT 3's part 2, and the proof that a run
+    `LEAN_RC_STICKY + 1`, one landing a maximal add). The relations
+    taking `CheckedLand` are OPSPLIT 3's part 2 (below), and the proof that a run
     preserves `Headroom` (HEADROOM-INV, over disciplined runs, from a
     workload bound awaiting decision 55) its last part. Tests:
     `tests/LeanObjectModelTests/CheckedLand.lean` (`max_land`,
@@ -3203,6 +3201,114 @@ and its exit are on main.
     `writeFirst_fails`;
     `land_u`, the crossing, and the legacy intermediate state
     `u₁_charged`; `land_e`, a frozen landing).
+  - Every checked increment split at its relaxed test (OPSPLIT 3,
+    part 2; trusted definitions in `LeanObjectModel/EnvStepX.lean`,
+    `OtherStepT.lean`, `OwnStepS.lean`): another thread's steps
+    (`EnvStepX`, as a call sees them `OtherStepT`) and the call's own
+    (`OwnStepS`) open a record at a passed test at a shared, unfrozen
+    count and land it with its add (`CheckedLand`, or `WriterLand` for an
+    edge writer's owed slots); a failed test opens none (`PrimX.incRefN`
+    at a frozen count, `StaleSkip` at a stale frozen one, `WriterSettle`);
+    no step closes a record without its add (`PendStep.staleAbort`
+    survives only as the abort leg of the projections to the legacy
+    relations). Excluded, as before: the call's own get of a shared ref
+    (GETWIN-2, `lean_st_ref_get`'s exchange window, io.cpp:1531-1545,
+    whose increment is checked inside the window): `OwnStepS` has no
+    window arms, and its `refx` keeps the operations in flight. A
+    non-exclusive copy with an element at such a count is
+    an edge writer's steps, a fill's increments settled a chunk at a
+    time. The edges the proved projections do not carry to the legacy
+    relations, exactly (one way: such a step may have a legacy image too,
+    a stale skip at a count already frozen also being `OwnStepM.prim`'s):
+    another thread's partial writer landing (`EnvStepX.legacy`,
+    `OtherStepT.legacy`), and the call's own split steps, `OwnStepS`'s
+    `check`, `land`, `staleSkip`, `writer`, `writerSettle` and
+    `writerLand` (`OwnStepM` takes the call's increments and copies
+    whole), and an adoption at `OwnStepS.alloc`'s widened `reads`. That
+    widening: the destination of the call's own split copy, an adopted
+    empty array, may be encoded but for its size word, already the size
+    its writer fills, since `lean_alloc_array` writes the final `m_size`
+    before the first element's store (lean.h:1047-1052), as
+    `PendStepX.start` reads it, the word a size within the capacity (not
+    tied to the writer that fills it: OP3-OWN-CHECK-TIE, *Open items*);
+    the discipline is kept through it
+    (`DisciplineS.withRd`: the discipline reads no byte). It is no gap of
+    `OwnStepM.alloc`: compiled code reaches `lean_alloc_array` only as
+    `lean_mk_empty_array_with_capacity`, at size 0 (lean.h:1105-1110; no
+    other call in the compiler at v4.38.0-rc1), and its nonzero-size
+    calls lie inside primitives `OwnStepM` takes whole; an FFI extern
+    calling `lean_alloc_array` at a nonzero size directly is outside
+    `OwnStepM.alloc`, under its own extern contract, where
+    kim-em/lean-c-ffi-proofs sees the boundary. Narrowings and premises: on an address profile wider than
+    the packable range, a copy with such an element into a fresh block
+    outside it is not a step. The call's writers are those its own
+    steps started (`GRunS.Seq`'s index), so an address reused after
+    another thread's writer finished is attributed by who started each
+    writer. A marking's step (`EnvStepX.mark`) marks no object with a
+    check in flight: a marking assumes quiescence (decision 35 a,
+    STATUS.md:705-706), stated here for the checks, each an add that must
+    happen, which a persistent marking would leave at a count of 0, where
+    `CheckedLand` cannot land. A check another thread opens is on an object
+    it reaches (`OtherStepT.checkAccess`: through fixed slots from the
+    other threads' references, `OtherStableReach`, not through a shared
+    ref's word, read with its own reference in a get window whose
+    increment is `PendStepX.getCheck`'s pending one, io.cpp:1531-1545,
+    `env_word_check_rejected`; or held by a slot one of their edge
+    writers is ready to test, `EdgeWriter.CheckReady`, not what a writer
+    reaches through the source it parks; not from an object being
+    deleted alone, since a deletion only decrements the children it
+    reaches, object.cpp:340-350, 386-439), so it charges no headroom of an
+    object only the call reaches (`env_check_rejected`) or only a deletion
+    reaches (`del_check_rejected`). Fixed slots (`LeanHeap.fixed`) are a
+    shared object's `ObjBody.fixed` (no ref's word, no thunk's closure)
+    and an unshared object's every slot, so a check through the word of an
+    `ST.Ref` at a positive count (`lean_st_ref_get`'s single-threaded path,
+    io.cpp:1548-1553) opens and lands as the call's own steps (`check_own`,
+    `land_own`); a stuck unshared ref (`rc ≤ rcStuckSt`, negative) is read
+    through the exchange window instead (`lean_is_mt` holds there,
+    lean.h:646-648), GETWIN-2's exclusion. The call's direct check stays the call's to land on: from a
+    state of `DisciplineS`, another thread's step keeps what the call
+    reaches through fixed slots (`OtherStepT.callStableReach_keep`), so
+    a run's prefix of other threads' steps keeps each of the call's
+    checks and its target's fixed reach (`GRunS.Seq.directCheck_keep`,
+    `LeanObjectModel/CallStableKeep.lean`), its seed a premise: the
+    fixed reach of each check of the call's in flight at entry, vacuous
+    with none (`GRunS.seed_of_none`) and holding just after a fresh
+    call's check opened on an address it reaches through fixed slots
+    (`GRunS.seed_opened`); so a direct landing of such a check
+    (`OwnStepS.land`) has its `access` (not proved: that the call's
+    next own step is that landing rather than a writer's). A check of
+    the call's is direct only while none of its writers is in flight (the
+    thread is inside the copy or fill loop then), and a writer's is on a
+    slot the writer is ready to test (`EdgeWriter.CheckReady`: stored and
+    owed, and a fill's every slot stored): a copy stores each slot before
+    its element's increment (object.cpp:2440-2443), a fill all its slots
+    before its argument's (object.cpp:2410-2420), so no writer check opens
+    early (`OP3Writers.early_check_unowed`, `fill_early_rejected`). The
+    call's fills start on an empty array of exactly their size
+    (`OwnStepS.writer`'s `fillCap`, `lean_alloc_array(sz, sz)`,
+    object.cpp:2410); another thread's may start at any capacity at least
+    the size (`PendStepX.start`, copied literally), a widening of the rely
+    (`OP3Writers.start_wide`). `OtherStepT`'s fields
+    alone do not give it: another thread's slot copy over a borrowed
+    array's sole edge to the target is an `OtherStepT` step from a state
+    `DisciplineS.threadLocal` excludes
+    (`tests/LeanObjectModelTests/CallStableKeep.lean`). Over-approximations: a test
+    may read any count its record admits (per-actor read-after-write
+    coherence is part 5's witness's); and which test opened a record is
+    not tracked, so another thread's `WriterLand` may retire any of the
+    other threads' checks on its target and `EnvStepX.land` a writer's,
+    though the runtime pairs each copy store with its own increment
+    (object.cpp:2440-2443). Each admits more of the other threads'
+    behaviour, which only strengthens what the call's proofs give
+    (OP3-CHECK-ASSOC, *Open items*). **Gap, OP3-LIFT:** the merged
+    `GRun` treats the call's own `lean_inc_ref_n` as atomic, so it
+    misses a real outcome, the call's increment landing by a stale pass
+    after a freeze where `OwnStepM.prim` would skip; the merged lift and
+    run theorems (`ILifts`, `CodeRunsAt`, `OwnRuns`, `OwnNest`,
+    `CallLift`) therefore do not cover every real run of a call that
+    increments a shared count, and milestone 5 is not complete until
+    OP3-LIFT carries them to the split runs.
   - Another thread's drop split (OPSPLIT 1; trusted definitions
     `PendingOp.release`, `threadBound`, `PendingOp.releaser?`,
     `PendingOp.releases`, `GState.releasers`, `GState.pendRel`,
@@ -4267,6 +4373,49 @@ and its exit are on main.
   premise trade: a `DisciplineP` strengthening would weaken merged
   theorems. The assessment is at
   https://github.com/kim-em/lean-object-model/pull/188#issuecomment-7991567097.
+- OP3-LIFT: the merged lift and run theorems (`ILifts`, `CodeRunsAt`,
+  `OwnRuns`, `OwnNest`, `CallLift`) are over `GRun`, whose call's own
+  `lean_inc_ref_n` is atomic (`OwnStepM.prim`), and so miss the call's
+  increment landing by a stale pass after a freeze. They do not cover
+  every real run of a call that increments a shared count; milestone 5
+  is not complete until they hold over the split runs (OPSPLIT 3,
+  part 2's `GRunS`). `OwnStepS` does not keep `RunState.Laid` at the
+  call's own writers' destinations: visible to the call, each is
+  encoded with its size word ahead of its body's elements (from its
+  start, `PendStepX.start`, or its adoption, `OwnStepS.alloc`'s widened
+  `reads`), so OP3-LIFT needs a `Laid` form that exempts them.
+- OP3-OWN-CHECK-TIE (owner: Interference, the OPSPLIT 3 owner;
+  scheduled before OP3-LIFT): `OwnStepS.alloc`'s widened `reads` (an
+  adopted empty array with its size word ahead) bounds the word by the
+  capacity but does not tie it to the call's writer that fills the
+  array, whose start writes the word again (`PendStepX.start`): the tie
+  is across steps (the adoption, then the writer's start), so it is the
+  run's (`GRunS.Seq`) to state, not one step's.
+- OP3-CHECK-ASSOC (conditional; owner: Interference, the OPSPLIT 3 owner): the split relation
+  does not tie another thread's checked landing to the test that opened
+  its record (`EnvStepX.land`, `WriterLand`: a `.staleCheck t a` names no
+  writer), a sound over-approximation of the other threads (the runtime
+  pairs each copy store with its own increment, object.cpp:2440-2443).
+  Likewise a check record names neither the thread's writer nor the slot
+  that justified it: several other threads may each open a
+  `.staleCheck t' a` justified by the same writer slot
+  (`OtherStepT.checkAccess`, `EdgeWriter.CheckReady`), and `Headroom`
+  charges each of them, though the runtime's writer tests once per copied
+  slot, once per fill or per fill chunk. Direct checks over-approximate too:
+  a thread may hold check records on several targets at once, where a
+  runtime thread has one test in flight. Opened only if a later OPSPLIT 3
+  consumer needs the association.
+- COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
+  steps change no single-threaded object of the caller's protected set
+  (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a
+  protected single-threaded source (`lean_copy_expand_array`'s shared
+  path, object.cpp:2424-2446, which drops the source after the loop) is
+  not a run of `GRun` or `GRunS`; the sequential call rules
+  (`CallRules.lean`) cover it, and they take the element's increment
+  whole (`CallStep`, `IRun`'s own step). With an element at a shared,
+  unfrozen count they miss its stale pass, as the lift and run families
+  do: OP3-LIFT carries the sequential contracts to split increments too.
+
 - `RCSoundMT`, the domain of a drop, assumes no reference is in flight
   between threads on the objects it bounds. The global invariant
   (`GlobalCount`) records such transfers, and gives `RCSoundMT` when
