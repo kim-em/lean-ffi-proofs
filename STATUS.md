@@ -2942,8 +2942,10 @@ and its exit are on main.
     lifted at `P` and not at `⊥`; of a ref of `Q₀ ∩ P`, a body change no
     `Rely` step makes). The code contract at `P` is proved (SC-2P (3)):
     `ILiftsAtP.codeRunsAt` derives `CodeRunsAtP` from `ILiftsAtP`,
-    `CodeRunsAtP.run` gives the code's run along the other threads'
-    steps at `P` and `CodeRunsAtP.runMut` its frame
+    `CodeRunsAtP.run` gives, where the other threads' steps at `P` the
+    execution's events name exist (`IEnvStepsP`), the code's run along
+    some lifted run of those events, not necessarily through those
+    steps, and `CodeRunsAtP.runMut` its frame
     (`GRun.callMutP_lent`); a callee's run at its caller's `P` is the
     caller's (`OtherStepP.resume`, `DisciplineP.callee`, `TRun.nestP`,
     `GRun.nestAboveP`), framed at the caller's frame when each lent
@@ -2955,7 +2957,8 @@ and its exit are on main.
     among other threads is another thread's write of a ref, the code's
     run relating it by a `SharedRun` to a body no `Rely` step reaches
     with the ref in `Q₀ ∩ P` and by a `LentRun` with it lent; the same
-    write as a callee's step at the pushed policy, resumed and nested;
+    write as a callee's step at the pushed policy, resumed and nested,
+    at the caller's frame and at a distinct caller frame;
     and the `⊥` uses of the redefined dot names). The application at `P` is APPLYI-P's. SC-2P's run frame and publication
     are proved: `GRun.callMutP`, the call among other threads at a run
     index `P`, relates each object of `Q \ Q₀` outside `P` by a

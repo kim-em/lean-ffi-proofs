@@ -799,9 +799,10 @@ traced, for `GRun.callMut`'s runs): from a state `σ` of the caller's
 discipline, a call passing `a` (at most the caller's references), the callee's
 traced run from its entry is the caller's from `σ`, its trace's states
 resumed. Each object the callee updates in place (`Q` outside `Q₀`)
-must have a reference in the caller's frame (`hM`, at `hf`): one lent
+must have a reference in the caller's frame (`hM`, at `hf`, asked of
+every object of `Q \ Q₀`, whether the trace updates it or not): one lent
 only through a reference the caller keeps over the call (`0 <
-σ.calleeHf hf a x`, `hf x = 0`) needs `TRun.nestFrom`, from a
+σ.calleeHf hf a x`, `hf x = 0`) needs `TRun.nestFromP`, from a
 separately established callee discipline.
 At a general run index `Pw`; `TRun.nest` is its instance at `Pw = ⊥`. -/
 theorem TRun.nestP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a : Nat → Nat}

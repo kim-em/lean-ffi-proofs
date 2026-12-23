@@ -222,17 +222,20 @@ example : OtherStepP A [] Q₃ P₃ hf c p σ (σ.resume a₀ τC) := by
 the caller's frame** (`GRun.nestInPlaceP`): the callee's run of the
 other thread's write, at the callee's policy, is the caller's, and `g`,
 of `Q₀ ∩ P`, is related by a `SharedRun false` from `g₀` to the ref
-holding `v`, whose body differs. -/
-example : ∃ o o', σ.g.V.heap 0x100 = some o ∧ o' = (g₀.1, g₁.2) ∧ o'.2 ≠ o.2 ∧
-    SharedRun false (hf 0x100) o o' := by
+holding `v`, whose body differs; the returned run is under the caller's policy `[]`
+from `σ`, the discipline at `P` holding at its end. -/
+example : GRun (OwnStepM A [] Q₀g Q₃ hf) (OtherStepP A [] Q₃ P₃ hf) (fun _ => 0) (fun _ => 0)
+      σ (σ.resume a₀ τC) ∧ DisciplineP Q₃ P₃ hf (σ.resume a₀ τC) ∧
+    ∃ o o', σ.g.V.heap 0x100 = some o ∧ o' = (g₀.1, g₁.2) ∧ o'.2 ≠ o.2 ∧
+      SharedRun false (hf 0x100) o o' := by
   have hrun : GRun (OwnStepM A [(Q₃, hf)] Q₀g Q₃ (σ.calleeHf hf a₀))
       (OtherStepP A [(Q₃, hf)] Q₃ P₃ (σ.calleeHf hf a₀)) (fun _ => 0) (fun _ => 0) (σ.callee a₀) τC :=
     .env stepC (.done _)
-  obtain ⟨-, -, -, -, h8⟩ := GRun.nestInPlaceP disc ha (GState.callIdle_nil rfl) hQ₀g hMg hrun
+  obtain ⟨hr0, hd0, -, -, h8⟩ := GRun.nestInPlaceP disc ha (GState.callIdle_nil rfl) hQ₀g hMg hrun
   obtain ⟨o, o', ho, ho', hr⟩ := h8 0x100 (.inr rfl) rfl
   rw [show τC.g.V.heap 0x100 = some (g₀.1, g₁.2) from rfl] at ho'; cases ho'
   rw [show σ.g.V.heap 0x100 = some g₀ from rfl] at ho; cases ho
-  exact ⟨g₀, _, rfl, rfl, by decide, hr⟩
+  exact ⟨hr0, hd0, g₀, _, rfl, rfl, by decide, hr⟩
 
 /-- **With `g` lent instead** (`LiftP.Q₀`): the nested run relates it by
 a `LentRun` at the caller's frame to the changed body. -/
@@ -246,6 +249,241 @@ example : ∃ o o', σ.g.V.heap 0x100 = some o ∧ o' = (g₀.1, g₁.2) ∧ o'.
   rw [show τC.g.V.heap 0x100 = some (g₀.1, g₁.2) from rfl] at ho'; cases ho'
   rw [show σ.g.V.heap 0x100 = some g₀ from rfl] at ho; cases ho
   exact ⟨g₀, _, rfl, rfl, by decide, hr⟩
+
+/-! ### A caller frame distinct from the callee's
+
+`RefSwapRetained`'s heap with one more reference to `g` (count `-3`,
+`hl₃`): the caller `σc` holds it itself (`mc`), its frame `hf` the box's
+and one of `g`'s, and the other thread the third. The caller passes
+nothing and keeps its reference over the call, so the callee's frame
+(`σc.calleeHf hf a₀`, `hf2`) holds two references to `g` and its policy
+is `[(Q₃, hf)]`. The other thread's write of `g` is a step of theirs at
+that frame and policy (`stepD`, its exchange keeping the retention at
+both levels); resumed and nested, it is a run of the caller's frame `hf`
+and policy `[]` from `σc`, at whose end the caller holds its reference
+to `g` again, relating `g`, of `Q₀ ∩ P`, by a `SharedRun false` at the
+caller's frame to a changed body. -/
+
+namespace Frame
+
+open LeanObjectModelTests.RelySteps (box)
+open LeanObjectModelTests.RelySteps.RefSwapRetained (hf_eq)
+open LeanObjectModelTests.RelySteps.RefSet (p_eq)
+
+/-- `g` with three references. -/
+def g₃ : Obj := (⟨-3, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [1])
+
+def l₃ : List (Nat × Obj) := [(0x40, box (-1)), (0x80, box (-1)), (0x100, g₃)]
+
+def hl₃ : List (Nat × Nat) := [(0x40, 1), (0x80, 1), (0x100, 3)]
+
+/-- After the write: `g` holds `v`, re-encoded. -/
+def l₃' : List (Nat × Obj) := [(0x40, box (-1)), (0x80, box (-1)), (0x100, (g₃.1, g₁.2))]
+
+def V₃ : AllocView := ⟨.ofList l₃, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩
+
+/-- The caller's own reference, to `g`. -/
+def mc : Nat → Nat := fun y => if y = 0x100 then 1 else 0
+
+/-- The caller: holding one reference to `g` itself. -/
+def σc : RunState :=
+  ⟨⟨V₃, readerOf l₃, heldOf hl₃, [], [], [], [], [], [], []⟩, mc, fun _ => False, fun _ => False⟩
+
+/-- The callee's state after the other thread's write. -/
+def τ₃ : RunState :=
+  { σc.callee a₀ with
+    g := ⟨{ V₃ with heap := V₃.heap.set 0x100 (g₃.1, g₁.2) }, readerOf l₃',
+      fun y => heldOf hl₃ y + p y - c y, [], [], [], [], [], [], []⟩ }
+
+/-- The callee's frame: the caller's and the reference the caller keeps. -/
+def hf2 : Nat → Nat := fun y => hf y + mc y
+
+theorem held₃_eq (y : Nat) : heldOf hl₃ y =
+    (if y = 0x40 then 1 else 0) + (if y = 0x80 then 1 else 0) + if y = 0x100 then 3 else 0 := by
+  by_cases h1 : y = 0x40
+  · subst h1; decide
+  · by_cases h2 : y = 0x80
+    · subst h2; decide
+    · by_cases h3 : y = 0x100
+      · subst h3; decide
+      · simp [heldOf, hl₃, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2, beq_false_of_ne h3,
+          h1, h2, h3]
+
+theorem V₃_heap {x : Nat} {o : Obj} (h : V₃.heap x = some o) :
+    (x = 0x40 ∧ o = box (-1)) ∨ (x = 0x80 ∧ o = box (-1)) ∨ (x = 0x100 ∧ o = g₃) := by
+  simp only [V₃, l₃, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr (.inl ⟨by simpa using he, rfl⟩)
+    · split at h
+      · next he => cases h; exact .inr (.inr ⟨by simpa using he, rfl⟩)
+      · cases h
+
+/-- **The heap laid out by its encoding.** -/
+theorem wf₃ : V₃.WF A (readerOf l₃) := by
+  have hok : HeapListOK A l₃ := by decide
+  refine ⟨encodes_readerOf (by decide) hok, List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, hok.readerOf_within⟩
+  simp only [V₃, List.mem_cons, List.not_mem_nil, or_false] at hb
+  rcases hb with rfl | rfl | rfl <;>
+  · refine ⟨⟨_, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+    rcases V₃_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    first | exact absurd rfl hne | decide
+
+theorem laid₃ : σc.Laid A hf := RunState.Laid.of_laid wf₃.laid
+
+theorem writes₃ : WritesOnly (readerOf l₃) (readerOf l₃') 0x100 g₃.extent := fun x hx => by
+  have e1 : g₃.encode.length = 16 := by decide
+  have e2 : (Obj.encode (g₃.1, g₁.2)).length = 16 := by decide
+  have e3 : g₃.extent = 16 := rfl
+  show readerOf l₃' x = readerOf l₃ x
+  rcases hx with hx | hx
+  · have h : ¬ 256 ≤ x := by omega
+    simp [readerOf, l₃, l₃', List.find?, h]
+  · have h1 : ¬ x < 256 + g₃.encode.length := by omega
+    have h2 : ¬ x < 256 + (Obj.encode (g₃.1, g₁.2)).length := by omega
+    simp [readerOf, l₃, l₃', List.find?, h1, h2]
+
+theorem heap₃_ne {x : Nat} (e : x ≠ 0x100) : τ₃.g.V.heap x = (σc.callee a₀).g.V.heap x := by
+  show (if x = 0x100 then _ else _) = _
+  exact ite_eq_right_iff.mpr fun h => absurd h e
+
+theorem changed₃ {x : Nat} (hx : (σc.callee a₀).g.Changed τ₃.g x) : x = 0x100 := by
+  rcases GState.Changed.heap_or_eq (s' := τ₃.g) laid₃.1 (a := 0x100) rfl (Nat.le_refl _) writes₃ hx
+    with h | h
+  · exact Classical.byContradiction fun e => h (heap₃_ne e)
+  · exact h
+
+/-- What `v` reaches is itself: a box has no fields. -/
+theorem reach₃ {z : Nat} (h : OwnedReach σc.g.V.heap σc.g.L (fun _ => True) (· = 0x80) z) :
+    z = 0x80 := by
+  induction h with
+  | root h => exact h
+  | edge _ ho hlt _ ih =>
+    subst ih; cases ho; simp [LeanObjectModelTests.RelySteps.box, ObjBody.refs, ObjBody.fields] at hlt
+
+theorem discC₀ : Discipline Q₃ hf σc where
+  inv := ⟨globalCount_of_check (l := l₃) (hl := hl₃) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show (if q = 0x100 then 1 else 0) + hf q ≤ heldOf hl₃ q
+    rw [hf_eq, held₃_eq]; (repeat' split) <;> omega
+  committed := RunState.committed_of_nil rfl fun q => by
+    show (if q = 0x100 then 1 else 0) + hf q ≤ heldOf hl₃ q
+    rw [hf_eq, held₃_eq]; (repeat' split) <;> omega
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l₃
+  present a ha := by rcases ha with rfl | rfl <;> rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha _ _ := by rcases ha with rfl | rfl <;> exact .root (by decide)
+  owned a o ha ho h := by rcases ha with rfl | rfl <;> cases ho <;> exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [σc])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil (by simp [σc]) fun _ _ => by simp [σc]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem discC : DisciplineP Q₃ P₃ hf σc := discC₀.monoP fun _ h => h.elim
+
+theorem hfc : σc.calleeHf hf a₀ = hf2 := funext fun q => show hf q + (mc q - 0) = hf q + mc q by
+  rw [Nat.sub_zero]
+
+/-- The exchange at the callee's frame keeps the retention at both
+levels, the callee's `(Q₃, hf2)` and the caller's `(Q₃, hf)`. -/
+theorem swapOKD : RefSwapOK [(Q₃, hf)] Q₃ hf2 c σc.g 0x100 g₃ g₁.2 :=
+  ⟨⟨16, [1], rfl⟩, by decide,
+    fun y z hy hz => by
+      rw [c_eq] at hy
+      by_cases e : y = 0x80
+      · subst e; obtain rfl := reach₃ hz
+        exact ⟨box (-1), rfl, by decide, GState.not_marked_nil rfl _⟩
+      · simp [e] at hy,
+    fun P R hm a oa hP _ _ _ => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm
+      rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rcases hP with rfl | rfl <;> exact .root (by decide),
+    fun _ op h => nomatch h⟩
+
+/-- **The other thread's write of `g`, a step of theirs at the callee's
+frame `hf2` and policy `[(Q₃, hf)]`**: the writer holds the third
+reference to `g`, so the callee's two leave the write's count bound. -/
+theorem stepD : OtherStepP A [(Q₃, hf)] Q₃ P₃ hf2 c p (σc.callee a₀) τ₃ := by
+  have hv : σc.g.V.heap 0x100 = some g₃ := rfl
+  refine ⟨.write (x := 0x100) (o := g₃) (b := g₁.2) hv .ref
+      (fun h => by cases h) (fun h => h.resolve_left (by decide)) (.inr (.inr swapOKD)) rfl
+      (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
+      (fun _ y hy => ?_) writes₃ (fun _ => by decide) rfl rfl (.inr (by decide)) rfl rfl
+      (fun _ _ h => by cases h),
+    fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+    fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl,
+    (fun _ h => by rcases h with h | h | h <;> exact h.elim), OtherStep.staleRule_of fun _ _ _ _ => rfl,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl,
+    GState.PendKept.of_nil rfl⟩
+  · show c y ≤ heldOf hl₃ y
+    rw [c_eq, held₃_eq]; (repeat' split) <;> omega
+  · rw [c_eq] at hy
+    by_cases e : y = 0x80
+    · subst e; exact ⟨box (-1), rfl, by decide, GState.not_marked_nil rfl _⟩
+    · simp [e] at hy
+  · show c q + 0 + (hf q + (if q = 0x100 then 1 else 0)) ≤ heldOf hl₃ q
+    rw [c_eq, hf_eq, held₃_eq]; (repeat' split) <;> omega
+  · show c q + 0 + (hf q + (if q = 0x100 then 1 else 0)) + 0 + 0 + 0 ≤ heldOf hl₃ q
+    rw [c_eq, hf_eq, held₃_eq]; (repeat' split) <;> omega
+  · rcases hx with hx | hx
+    · obtain rfl := changed₃ hx
+      exact .inr (.inl (.root (.inl (by decide))))
+    · rw [p_eq] at hx; exact absurd hx (Nat.lt_irrefl 0)
+  · by_cases e : x = 0x100
+    · subst e
+      cases hx
+      by_cases ey : y = 0x80
+      · subst ey; exact .inr (.inl (.root (.inl (by decide))))
+      · simp [σc, V₃, l₃, g₃, g₁, ObjBody.refs, ObjBody.fields, IsScalar, Ne.symm ey] at hy
+    · rw [heap₃_ne e] at hx; rw [hx] at hy
+      simp at hy
+  · obtain rfl := changed₃ hx
+    cases ho; exact absurd hrc (by decide)
+  · by_cases e : x = 0x100
+    · subst e; cases ho; exact absurd hu (by decide)
+    · rw [heap₃_ne e, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+
+/-- **Resumed and nested at the caller's distinct frame**
+(`GRun.nestInPlaceP`): the callee's frame holds two references to `g`,
+the caller's frame one; the run of the caller's frame `hf` and policy
+`[]` from `σc` ends with the caller holding its reference to `g` again,
+and relates `g`, of `Q₀ ∩ P`, by a `SharedRun false` at the caller's
+frame to a changed body. -/
+example : σc.calleeHf hf a₀ 0x100 = 2 ∧ hf 0x100 = 1 ∧
+    ∃ t, GRun (OwnStepM A [] Q₀g Q₃ hf) (OtherStepP A [] Q₃ P₃ hf) (fun _ => 0) (fun _ => 0) σc t ∧
+      t.mine 0x100 = 1 ∧ DisciplineP Q₃ P₃ hf t ∧
+      ∃ o o', σc.g.V.heap 0x100 = some o ∧ t.g.V.heap 0x100 = some o' ∧ o'.2 ≠ o.2 ∧
+        SharedRun false (hf 0x100) o o' := by
+  have hstep : OtherStepP A [(Q₃, hf)] Q₃ P₃ (σc.calleeHf hf a₀) c p (σc.callee a₀) τ₃ := by
+    rw [hfc]; exact stepD
+  have hrun : GRun (OwnStepM A [(Q₃, hf)] Q₀g Q₃ (σc.calleeHf hf a₀))
+      (OtherStepP A [(Q₃, hf)] Q₃ P₃ (σc.calleeHf hf a₀)) (fun _ => 0) (fun _ => 0)
+      (σc.callee a₀) τ₃ :=
+    .env hstep (.done _)
+  obtain ⟨hr, hd', -, -, h8⟩ :=
+    GRun.nestInPlaceP discC (fun _ => Nat.zero_le _) (GState.callIdle_nil rfl) hQ₀g hMg hrun
+  obtain ⟨o, o', ho, ho', hs⟩ := h8 0x100 (.inr rfl) rfl
+  refine ⟨by rw [hfc]; decide, by decide, _, hr, by decide, hd', o, o', ho, ho', ?_, hs⟩
+  rw [show τ₃.g.V.heap 0x100 = some (g₃.1, g₁.2) from rfl] at ho'; cases ho'
+  rw [show σc.g.V.heap 0x100 = some g₃ from rfl] at ho; cases ho
+  decide
+
+end Frame
 
 end Nest
 
