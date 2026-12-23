@@ -2376,7 +2376,7 @@ and its exit are on main.
     `ThunkForce.ownRunLentSharedDisjointW` do), through `…WithW` forms
     at any continuation turned into `ResultPrivate` at that end; the
     merged names are their `ResultPrivate` instances and ignore `hsc`.
-    LiftStepOK asks nothing of the storage operations that change `raw` or `pending`: each lifted `.own` event is one CallStep (ILiftsAtP → LegalI → ICallPost → IRun.own; IRun.legalRun_own), and publish's slot was empty (CallStep.liftPublishOp). A raw-block initialization (CallStep.init) keeps the view and held counts and changes bytes, so the write clause matches it with o' = o and asks ¬Q ∧ StaleOnly of each count-1 object the call holds: conservative, and the gap LIFTSTEP-INIT closes. Sixteen theorems
+    LiftStepOK asks nothing of the storage operations that change `pending`: each lifted `.own` event is one CallStep (ILiftsAtP → LegalI → ICallPost → IRun.own; IRun.legalRun_own), and publish's slot was empty (CallStep.liftPublishOp). A storage step that keeps the view and held counts and changes bytes — a raw-block initialization (CallStep.init) that writes, or a freeRaw of a block not in `pending` — is matched by the write clause with o' = o, which asks ¬Q ∧ StaleOnly of each count-1 object the call holds: conservative, and the gap LIFTSTEP-INIT closes. Sixteen theorems
     that take `ApplyDom` directly drop the merged scalar-word premise
     `hsc` in their `…W` forms, in three families: the winner's forcing
     of a thunk shared at entry (`ThunkForceShared.ownRunWithW`,

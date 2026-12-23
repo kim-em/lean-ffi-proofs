@@ -59,8 +59,10 @@ new domains, or the new domain's two increment protections, on a state:
 - **The shared forms' continuation** (domain-level, pointwise): the
   result's marking set avoids `Q` where `ResultPrivate` fails.
 - **A raw-block initialization refused by `LiftStepOK`** (LIFTSTEP-INIT):
-  a `CallStep.init` while the call holds a protected count-1 object
-  (`iS_init`, `iS_liftStepOK_fails`).
+  a `CallStep.init` that writes, of a block that is raw and pending,
+  while the call holds a protected count-1 object at an aligned address
+  (`iS_init`, `iS_liftStepOK_fails`); pointwise only, the full
+  liftability witness being LIFTSTEP-INIT's acceptance test.
 
 Guards that are localized but have no strictness witness. For each, the
 form shows only that the premise is not needed on the other branch:
@@ -924,23 +926,38 @@ example : (∀ M, MarkSet isUnshared ys.g.V.heap 0x100 M → ∀ x ∈ M, ¬ fQ 
 
 /-! ## A raw-block initialization under `LiftStepOK` (LIFTSTEP-INIT)
 
-`LiftStepOK`'s write clause matches any step that keeps the view and
-the held counts and changes bytes, with `o' = o`. A raw-block
-initialization (`CallStep.init`) is such a step. So while the call holds
-a count-1 object, the clause asks `¬ Q` and `StaleOnly` of that object,
-though the write is in the call's own raw block and does not touch it.
-Below, the call holds `one` at address 1 at count 1 and writes a byte
-of its raw block at `0x200`. With address 1 protected (`Q₁`), the step is
-a `CallStep.init` that `LiftStepOK` refuses. The clause is conservative,
-and LIFTSTEP-INIT closes this gap. -/
+`LiftStepOK`'s write clause matches, with `o' = o`, any step that keeps
+the view and the held counts and changes bytes. A raw-block
+initialization that writes (`CallStep.init`) is such a step. So while
+the call holds a count-1 object, the clause asks `¬ Q` and `StaleOnly`
+of that object, though the write is to the call's own raw block and
+does not touch it.
 
-/-- The call holds `one` (address 1, count 1) and a raw block of 8 bytes at `0x200`. -/
-def iS : CallState := ⟨gV₁, fun _ => none, fun q => if q = 1 then 1 else 0, [(0x200, 8)], []⟩
+In the fixture below, the call holds `hK` at the aligned address
+`0x100`, at count 1, with the heap's own bytes (`readerOf`). It also
+owns a raw block of 8 bytes at `0x200`, which is both raw and pending,
+and it writes one byte of that block. With `0x100` protected (`(· = 0x100)`),
+the step is a `CallStep.init` (`iS_init`) that `LiftStepOK` refuses
+(`iS_liftStepOK_fails`).
+
+The example is pointwise only. It shows `LiftStepOK` refusing the step,
+but builds no lifted state meeting `CallStep.liftInitOp`'s premises.
+That full witness is LIFTSTEP-INIT's named acceptance test: a
+`κ.liftIn` meeting `Laid` and `TokensOK` at which `LiftStepOK` fails on
+the same step. The clause is conservative, and LIFTSTEP-INIT closes this
+gap. -/
+
+def iV : AllocView := ⟨.ofList hl₁, [(0x200, 8)], []⟩
+
+/-- The call holds `hK` (`0x100`, count 1) and the raw block `(0x200, 8)`, also pending. -/
+def iS : CallState := ⟨iV, readerOf hl₁, heldOf [(0x100, 1)], [(0x200, 8)], []⟩
 
 /-- One byte of the raw block written. -/
-def iR : ByteReader := fun x => if x = 0x200 then some 0 else none
+def iR : ByteReader := fun x => if x = 0x200 then some 0 else readerOf hl₁ x
 
 def iT : CallState := ⟨iS.view, iR, iS.held, iS.raw, iS.resv⟩
+
+theorem iS_raw_pending : ∀ b ∈ iS.raw, b ∈ iS.view.pending := by decide
 
 theorem iS_init (E : RuntimeEnv A) (G : Nat → Prop) : CallStep E G iS iT :=
   .init (p := 0x200) (n := 8) (q := 0x200) (m := 1) (List.mem_singleton_self _) (Nat.le_refl _)
@@ -948,17 +965,21 @@ theorem iS_init (E : RuntimeEnv A) (G : Nat → Prop) : CallStep E G iS iT :=
       have : x ≠ 0x200 := by omega
       simp [iR, iS, this])
 
-theorem iS_set : gV₁.heap.set 1 one = gV₁.heap := funext fun c => by
+theorem iS_set : iV.heap.set 0x100 hK = iV.heap := funext fun c => by
   rw [LeanHeap.set_apply]
   split
-  · subst ‹c = 1›; rfl
+  · subst ‹c = 0x100›; rfl
   · rfl
 
+theorem iS_byte : readerOf hl₁ 0x200 = none := by decide
+
 theorem iS_liftStepOK_fails (hf : Nat → Nat) (G : Nat → Prop) (σ : RunState) :
-    ¬ LiftStepOK Q₁ hf G σ iS iT := fun h =>
-  (h.2.2.1 1 one one (by decide) rfl rfl
-    (by show gV₁ = { gV₁ with heap := gV₁.heap.set 1 one }; rw [iS_set])
+    ¬ LiftStepOK (· = 0x100) hf G σ iS iT := fun h =>
+  (h.2.2.1 0x100 hK hK (by decide) rfl rfl
+    (by show iV = { iV with heap := iV.heap.set 0x100 hK }; rw [iS_set])
     (funext fun q => (Nat.add_sub_cancel ..).symm)
-    (.inr fun hb => by have := congrFun hb 0x200; simp [iR, iT, iS] at this)).1 rfl
+    (.inr fun hb => by
+      have := congrFun hb 0x200
+      simp [iT, iS, iR, iS_byte] at this)).1 rfl
 
 end LeanObjectModelTests.ForceWDomain

@@ -420,8 +420,8 @@ read is the increment alone: its invariant (`hinv`) and the parent's
 reach (`hzr`) asked of a forced thunk, the result's own increment domain
 (`hcount`, `hreach`) of a forced thunk whose value is a heap object; the
 increment keeps the parent's reach and edge (`OwnStepM.incRunKeep`).
-`hzr` is guarded by `r ≠ z ∨ IsScalar r`, a stronger premise than the
-guard `r ≠ z` alone: where the result is the parent and a heap object
+`hzr` is guarded by `r ≠ z ∨ IsScalar r`, a weaker guard than `r ≠ z`
+alone, so the premise is stronger: where the result is the parent and a heap object
 the parent's reach is `hreach`'s, but `hreach` is asked only of a heap
 value, so a scalar result equal to the parent's address would leave the
 returned `CallAccessible hf u z` unproved. The discipline, the layout
