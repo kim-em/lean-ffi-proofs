@@ -19,7 +19,9 @@ returns it, its arguments' references being exactly the result's, meets
 the sequential contract at every entry (`SCallPost.markLeaf`), whatever
 the rest of the heap: the mark event's conditions (`IRun.mark`), its
 whole-view result (`MarkMtResult`, `CallEvent.Seq`) and its demand
-(none, `ICallObs.demand`).
+(none, `ICallObs.demand`). At a count `is_unshared` rejects, the walk
+marks nothing and the same code meets the contract with the view and
+bytes unchanged (`SCallPost.markShared`).
 -/
 
 @[expose] public section
@@ -27,10 +29,6 @@ whole-view result (`MarkMtResult`, `CallEvent.Seq`) and its demand
 namespace LeanObjectModel
 
 variable {A : AddrProfile}
-
-/-- The view after marking the leaf `c`. -/
-abbrev AllocView.markLeaf (V : AllocView) (c : Nat) : AllocView :=
-  { V with heap := V.heap.markRc [c] markMtRc }
 
 section MarkLeaf
 
@@ -49,7 +47,7 @@ theorem markSet_leaf (ho : H c = some o) (hu : isUnshared o.1.rc = true) (hr : o
 
 /-- Marking the leaf writes its count word and nothing else. -/
 theorem markWrites_leaf (ho : V.heap c = some o) :
-    MarkWrites [c] markMtRc V rd (V.markLeaf c) (writeBytes rd c (rcBytes (markMtRc o.1.rc))) := by
+    MarkWrites [c] markMtRc V rd ({ V with heap := V.heap.markRc [c] markMtRc }) (writeBytes rd c (rcBytes (markMtRc o.1.rc))) := by
   refine ⟨rfl, fun x hx => writeBytes_writesOnly _ c _ x ?_, fun c' hc' o' ho' => ?_⟩
   · rcases hx c (List.mem_singleton_self _) with h | h
     · exact .inl h
@@ -69,7 +67,7 @@ theorem markMtPre_leaf (ho : V.heap c = some o) (hu : isUnshared o.1.rc = true)
 /-- The walk's one iteration, from the leaf to an empty worklist. -/
 theorem markRet_leaf (ho : V.heap c = some o) (hns : ¬ IsScalar c) (hu : isUnshared o.1.rc = true)
     (hp : o.2.markPushList = []) :
-    MarkRet V.heap rd c [] (V.markLeaf c).heap (writeBytes rd c (rcBytes (markMtRc o.1.rc))) := by
+    MarkRet V.heap rd c [] (V.heap.markRc [c] markMtRc) (writeBytes rd c (rcBytes (markMtRc o.1.rc))) := by
   have hst : MarkStep isUnshared markMtRc (MarkWalk.start V.heap c)
       ⟨V.heap.setRc c (markMtRc o.1.rc), [], markWorklistInline, [], [c]⟩ := by
     have h := MarkStep.mark (P := isUnshared) (f := markMtRc) (s := MarkWalk.start V.heap c)
@@ -99,8 +97,8 @@ theorem SCallPost.markLeaf {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy
     (hu : isUnshared o.1.rc = true) (hr : o.2.refs = []) (hp : o.2.markPushList = [])
     (hx : ∀ sz fs, o.2 ≠ .sealed .external sz fs) (hargs : argRefs args = resultRefs c) :
     SCallPost E G P args V rd
-      ⟨[.mark c [] (V.markLeaf c) (writeBytes rd c (rcBytes (markMtRc o.1.rc)))], none⟩
-      (.ok (c, V.markLeaf c, writeBytes rd c (rcBytes (markMtRc o.1.rc)))) := by
+      ⟨[.mark c [] ({ V with heap := V.heap.markRc [c] markMtRc }) (writeBytes rd c (rcBytes (markMtRc o.1.rc)))], none⟩
+      (.ok (c, { V with heap := V.heap.markRc [c] markMtRc }, writeBytes rd c (rcBytes (markMtRc o.1.rc)))) := by
   have hheld : 0 < (CallState.entry args V rd).held c := by
     show 0 < argRefs args c
     rw [hargs]; simp [resultRefs, hns]
@@ -111,6 +109,44 @@ theorem SCallPost.markLeaf {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy
   · exact absurd h hns
   · have ho' : V.heap c = some o' := ho'
     rw [ho] at ho'; cases ho'; rw [hu] at hu'; cases hu'
+
+/-- **A code that marks an object already shared and returns it**: the
+call's `lean_mark_mt(c)` on an object whose count `is_unshared` rejects
+marks nothing (an empty `MarkSet`, one skipped iteration) and leaves the
+view and bytes as they are, so the code meets the sequential contract at
+any such entry (`SCallPost`), its result `c` with its arguments'
+references. -/
+theorem SCallPost.markShared {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    (ho : V.heap c = some o) (hns : ¬ IsScalar c) (hc : c < addrSpace)
+    (hu : isUnshared o.1.rc = false) (hargs : argRefs args = resultRefs c) :
+    SCallPost E G P args V rd ⟨[.mark c [] V rd], none⟩ (.ok (c, V, rd)) := by
+  have hheld : 0 < (CallState.entry args V rd).held c := by
+    show 0 < argRefs args c
+    rw [hargs]; simp [resultRefs, hns]
+  have hnone : ∀ M, MarkSet isUnshared V.heap c M → M = [] := fun M hM => by
+    cases M with
+    | nil => rfl
+    | cons c' M =>
+      have hr := hM.sound c' List.mem_cons_self
+      exfalso
+      clear hM
+      induction hr with
+      | root ho' hu' => rw [ho] at ho'; cases ho'; rw [hu] at hu'; cases hu'
+      | child _ _ _ _ _ ih => exact ih
+  have hset : MarkSet isUnshared V.heap c [] := by
+    refine ⟨List.nodup_nil, fun _ h => (nomatch h), fun o' ho' hu' => ?_, fun _ h => (nomatch h)⟩
+    have ho' : V.heap c = some o' := ho'
+    rw [ho] at ho'; cases ho'; rw [hu] at hu'; cases hu'
+  have hret : MarkRet V.heap rd c [] V.heap rd :=
+    ⟨_, .step (.skip (x := c) (rest := []) rfl (.inr ⟨o, ho, hu⟩)) (.refl _), rfl, rfl,
+      fun _ h => (nomatch h), fun _ h => (nomatch h), fun _ h => (nomatch h)⟩
+  refine ⟨⟨hc, rfl, _, .mark (.inr hheld) hc ⟨.inr (by show (V.heap c).isSome = true; rw [ho]; rfl),
+    fun M hM c' hc' => by rw [hnone M hM] at hc'; cases hc'⟩ (fun _ => ⟨rfl, rfl⟩) hret (.nil _),
+    rfl, rfl, hargs, rfl, rfl⟩,
+    ⟨⟨[], hset, by
+      refine ⟨?_, fun _ _ => rfl, fun _ h => (nomatch h)⟩
+      show V = { V with heap := V.heap.markRc [] markMtRc }
+      rw [LeanHeap.markRc_nil]⟩, trivial⟩, fun e he => by cases he⟩
 
 /-- Its demand: none (no operation, and the walk makes no growth request). -/
 theorem ICallObs.demand_markLeaf (s : CallState) (V' : AllocView) (rd' : ByteReader) :
