@@ -70,12 +70,6 @@ section Fast
 
 variable {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Nat → Prop}
 
-/-- A ref exchange's ref the call reads. -/
-theorem RefSwapEffect.reads {k : RefOp} {s t : CallState} {x : Nat} (h : RefSwapEffect A G k s x t) :
-    s.Reads G x := by
-  obtain ⟨_, _, _, _, _, hx, -⟩ := h
-  exact hx
-
 /-- **The call's own start of a walk is at an object at an unshared
 count**: an own step from an idle state to one that is not is
 `MarkSplit.start` (`OwnStepM.walk`), whose root is an object whose count
