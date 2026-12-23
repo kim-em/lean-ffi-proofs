@@ -1,3 +1,7 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
 import Lean
 
 /-!
@@ -8,7 +12,7 @@ names erased (`canon`). Two trees'
 dumps compare what a proof-only change must keep: every constant of the old
 dump appears in the new one with the same line (`scripts/check_statements.py`).
 
-Usage: `lake env lean --run scripts/StatementDump.lean <Module> > dump.txt`
+Usage: `lake env lean --run tools/StatementDump.lean <Module> > dump.txt`
 -/
 
 open Lean

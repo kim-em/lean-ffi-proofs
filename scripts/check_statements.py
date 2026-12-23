@@ -19,7 +19,7 @@ inside another item, and on a theorem whose signature has a `match` (whose
 arms it could take for the proof's) or whose end it cannot find. A `:=`
 that a `let` or `have` in the signature opened is the binding's.
 
-This checks the source text; `scripts/StatementDump.lean` checks the
+This checks the source text; `tools/StatementDump.lean` checks the
 elaborated statements (dump both trees and compare the dumps).
 
 Prints the theorems whose proofs changed and the declarations added, then
