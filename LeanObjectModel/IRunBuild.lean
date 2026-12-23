@@ -309,14 +309,16 @@ variable {E : RuntimeEnv A} {Fin : RunState → CallState → Prop} {R : RelySte
 
 /-- **The restarts of a run of the call's operations and the other
 threads' changes, built, for a premise `I` of the run's first state that
-idles each state the run reaches** (IRUN-BUILD-1): what `IRestartsRLe`
+idles the states the lift passes through** (IRUN-BUILD-1): what `IRestartsRLe`
 asks at a rely step `R` each of whose steps is an `OtherStepP` one
 keeping `HeapBacked`, from a run state of the discipline, laid out, with
 well-formed tokens, carrying `RestartOK`, idle under `I`, for a run of
 the call's operations and the other threads' changes alone, and `Fin`
-at every state the run reaches at its last call state (`hFin`: one of
-the discipline, laid out, with well-formed tokens, carrying `RestartOK`,
-idle under `I`). Each other threads' change keeps the call's markings
+at every state at its last call state carrying what the run carries to
+its end (`hFin`: of the discipline, laid out, with well-formed tokens,
+carrying `RestartOK`, idle under `I`; asked of every such state, not
+only those the run reaches, the callback given no evidence of
+reachability). Each other threads' change keeps the call's markings
 (`OtherStepP.callMarks`), and an operation's lifted state has its run
 state's. -/
 theorem IRun.iRestartsRLe_ownEnvI {Pw : Nat → Prop} {I : Prop}
@@ -365,9 +367,9 @@ the discipline, laid out, with well-formed tokens, carrying what a
 restart carries (`RestartOK`), for a run whose events are the call's
 operations and the other threads' changes alone (no mark, no ref
 exchange), in a profile no wider than `2 ^ 48`, and `Fin` at every state
-the run reaches at its last call state (`hFin`: one of the discipline,
-laid out, with well-formed tokens, carrying `RestartOK`, and idle if `σ`
-is). Each other threads' change carries `RestartOK` (`RestartOK.other`:
+at its last call state carrying what the run carries to its end (`hFin`:
+of the discipline, laid out, with well-formed tokens, carrying
+`RestartOK`, and idle if `σ` is; every such state, reached or not). Each other threads' change carries `RestartOK` (`RestartOK.other`:
 a shared object of `Q₀` another thread reaches, read after a window's
 saved word is put back or after another thread's store, included; the
 backing by `R`), each operation (`RestartOK.callStep`), and `LiftAtLe`

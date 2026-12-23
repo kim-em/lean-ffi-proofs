@@ -859,10 +859,11 @@ theorem liftsR (E : RuntimeEnv A) :
   IRun.iLiftsRLe_ownEnv_all hRB (fun _ h => h) (by decide) (runR E) hevR (fun _ _ _ _ _ => trivial)
     atR disc_R laidR (toks _ rfl rfl rfl) restartOKR (fun _ => GState.callIdle_nil rfl)
 
-/-- **The end is reached idle** (`IRun.iLiftsRLe_ownEnv`, its `Fin` a
-callback on the states the run reaches): from the idle `σR`, every state
-the run reaches at its end is idle, which `Fin` at every state of the
-discipline there would not give. -/
+/-- **The end is idle** (`IRun.iLiftsRLe_ownEnv`, its `Fin` a callback
+given what the run carries to its end): from the idle `σR`, `Fin` is
+asked only of end states idle if `σR` is, so idleness is a `Fin` it
+proves, which `Fin` at every state of the discipline there would not
+give. -/
 theorem liftsR_idle (E : RuntimeEnv A) :
     ILiftsR A [] QK QK (fun _ => False) hfK (OtherStepB A [] QK hfK) GK (fun τ _ => τ.g.CallIdle) σR sR
       evsR :=
