@@ -29,6 +29,9 @@ caller's frame holding one reference to it (`hf`), `g` lent to the call
   `TRun.lentUntilPublished` splits `g`'s run at the publication: a
   `LentRun` to it, a `SharedRun` of a lent object from it, which no
   `LentRun` relates.
+- `Counted`: the call increments `g` (`lean_inc`, its own step) and then
+  publishes it; `TRun.lentUntilPublished_trace` cuts at a state other
+  than the entry's, `g`'s count changed and its body kept.
 -/
 
 namespace LeanObjectModelTests.LentPublished
@@ -756,6 +759,276 @@ example : OwnStepM A [] Q₀ Q hf c₁ p₁ σ₁ σ₂ ∧ σ₁.g.V.heap 0x100
   | 1, _, ho => exact Bool.noConfusion ho
 
 end WindowFirst
+
+/-! ## A publication after the call's own increment of the ref
+
+`TRun.lentUntilPublished_trace` at a cut state that differs from the
+entry: the call first increments `g`'s count (`lean_inc`, its own
+primitive step), so at the publication `g` is `ga`, `gb` with one more
+reference and its body kept; the cut returns that object, not the
+entry's. -/
+
+namespace Counted
+
+open Published (tH T₀ T₁ hl mine₀ mine₀_eq held₀_eq c₁ p₁ c₁_eq p₁_eq hQ₀ hM)
+open WindowFirst (gH ga)
+
+abbrev Q : Nat → Prop := Published.Q
+
+abbrev Q₀ : Nat → Prop := Published.Q₀
+
+/-- The bytes with `g`'s `m_rc` holding `rc`, nothing else readable. -/
+def rdAt (rc : Int) : ByteReader := fun x =>
+  if 0x100 ≤ x ∧ x < 0x104 then (rcBytes rc)[x - 0x100]? else none
+
+theorem rdAt_at (rc : Int) : BytesAt (rdAt rc) 0x100 (rcBytes rc) := by
+  intro i hi
+  have hi' : i < 4 := by simpa [rcBytes, leBytes] using hi
+  simp only [rdAt, show 0x100 ≤ 0x100 + i ∧ 0x100 + i < 0x104 by omega, and_self, ↓reduceIte,
+    Nat.add_sub_cancel_left]
+  exact List.getElem?_eq_getElem hi
+
+theorem rdAt_writes (rc rc' : Int) : WritesOnly (rdAt rc) (rdAt rc') 0x100 4 := by
+  intro x hx
+  simp only [rdAt]
+  split
+  · omega
+  · rfl
+
+def V₀ : AllocView := Published.V₀
+
+def σ₀ : RunState := ⟨⟨V₀, rdAt (-2), heldOf hl, [], [], [], [], [], [], []⟩, mine₀,
+    fun _ => False, fun _ => False⟩
+
+/-- **The discipline at the start**, as `Published`'s (the bytes aside). -/
+theorem disc₀ : DisciplineP Q Q hf σ₀ where
+  winNotQ _ _ _ _ h := by simp [σ₀] at h
+  inv := ⟨globalCount_of_check (l := Published.l) (hl := hl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show mine₀ q + hf q ≤ heldOf hl q
+    rw [mine₀_eq, hf_eq, held₀_eq]; split <;> split <;> omega
+  committed := RunState.committed_of_nil rfl fun q => by
+    show mine₀ q + hf q ≤ heldOf hl q
+    rw [mine₀_eq, hf_eq, held₀_eq]; split <;> split <;> omega
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList Published.l
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha _ _ := by subst ha; exact .root (by decide)
+  owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [σ₀])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil rfl fun _ _ => by simp [σ₀]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-! ### The call increments `g` -/
+
+/-- The increment's produced reference. -/
+def pi : Nat → Nat := fun q => if q = 0x100 then 1 else 0
+
+def l₁ : List (Nat × Obj) := [(0x40, box (-1)), (0x100, ga), (0x200, T₀)]
+
+def hl₁ : List (Nat × Nat) := [(0x100, 3), (0x200, 2)]
+
+def V₁ : AllocView := ⟨.ofList l₁, [], [(0x40, 16), (0x100, 16), (0x200, 24)]⟩
+
+def σ₁ : RunState := ⟨⟨V₁, rdAt (incRefN gb.1.rc 1), heldOf hl₁, [], [], [], [], [], [], []⟩,
+    heldOf [(0x100, 2), (0x200, 1)], fun _ => False, fun _ => False⟩
+
+theorem setRc₀ : V₀.heap.setRc 0x100 (incRefN gb.1.rc 1) = V₁.heap := by
+  funext a
+  by_cases h1 : a = 0x100
+  · subst h1; decide
+  · simp only [LeanHeap.setRc, h1, ↓reduceIte]
+    by_cases h2 : a = 0x40
+    · subst h2; rfl
+    · by_cases h3 : a = 0x200
+      · subst h3; rfl
+      · simp [V₀, V₁, Published.V₀, Published.l, l₁, LeanHeap.ofList, List.lookup,
+          beq_false_of_ne h1, beq_false_of_ne h2, beq_false_of_ne h3]
+
+theorem V₁_ne {x : Nat} (e : x ≠ 0x100) : σ₁.g.V.heap x = σ₀.g.V.heap x := by
+  show V₁.heap x = V₀.heap x
+  rw [← setRc₀]; simp [LeanHeap.setRc, e]
+
+theorem held₁_eq : heldOf hl₁ = fun q => heldOf hl q + pi q - (fun _ => 0) q := by
+  funext q
+  rw [held₀_eq]
+  by_cases h1 : q = 0x100
+  · subst h1; decide
+  · by_cases h2 : q = 0x200
+    · subst h2; decide
+    · simp [hl₁, heldOf, List.lookup, pi, beq_false_of_ne h1, beq_false_of_ne h2, h1, h2]
+
+theorem mine₁_eq : heldOf [(0x100, 2), (0x200, 1)] = fun q => mine₀ q + pi q - (fun _ => 0) q := by
+  funext q
+  rw [mine₀_eq]
+  by_cases h1 : q = 0x100
+  · subst h1; decide
+  · by_cases h2 : q = 0x200
+    · subst h2; decide
+    · simp [heldOf, List.lookup, pi, beq_false_of_ne h1, beq_false_of_ne h2, h1, h2]
+
+/-- `g`'s count word, apart from everything else of `V₀`. -/
+theorem apart : V₀.CountApart 0x100 :=
+  ⟨fun d od hd hne => (by
+      have hm := mem_of_lookup hd
+      revert hne; revert hm
+      generalize od = od'
+      intro hm
+      simp only [Published.l, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
+      rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide),
+    fun q hq => by simp [V₀, Published.V₀] at hq,
+    fun b hb hne => by
+      simp only [V₀, Published.V₀, List.mem_cons, List.not_mem_nil, or_false] at hb
+      rcases hb with rfl | rfl | rfl
+      · decide
+      · exact absurd rfl hne
+      · decide⟩
+
+theorem countWord : CountWordAt A V₀ (rdAt (-2)) 0x100 :=
+  ⟨gb, rfl, by decide, by unfold RcRange; decide, rdAt_at (-2), by decide, fun _ => apart⟩
+
+theorem incN : IncRefN 0x100 1 V₀ (rdAt (-2)) (.ok (V₁, rdAt (incRefN gb.1.rc 1))) :=
+  ⟨gb, rfl, by
+    show V₁ = { V₀ with heap := V₀.heap.setRc 0x100 (incRefN gb.1.rc 1) }
+    rw [setRc₀]; rfl, rdAt_writes _ _, rdAt_at _⟩
+
+theorem envPrim : EnvPrim A (fun _ => 0) pi σ₀.g σ₁.g := by
+  have hL : σ₀.g.L ++ List.replicate (incSkipped gb.1.rc 1) (.skippedInc 0x100) = [] := by decide
+  refine ⟨?_, held₁_eq, rfl, ?_, rfl, rfl, rfl, rfl, rfl⟩
+  · have hp := Prim.incRefN (A := A) (s := σ₀.g) List.not_mem_nil rfl (by unfold RcRange; decide)
+      countWord (fun _ _ _ => apart) (by decide) incN
+    rw [hL] at hp
+    exact hp
+  · exact ⟨globalCount_of_check (l := l₁) (hl := hl₁) (by decide), fun _ h => by cases h⟩
+
+/-- **The call's increment of `g`** (`OwnStepM.prim`): `g`'s count from
+`-2` to `-3`, its body kept. -/
+theorem incStep : OwnStepM A [] Q₀ Q hf (fun _ => 0) pi σ₀ σ₁ :=
+  .prim envPrim (fun _ _ h => h.elim) (fun _ => Nat.zero_le _) mine₁_eq (fun x hx => by
+      have e : x = 0x100 := by
+        rcases hx with hx | hx
+        · exact Classical.byContradiction fun e => hx (V₁_ne e)
+        · simp only [pi] at hx; split at hx <;> first | assumption | omega
+      subst e
+      exact .inr (.root (.inl (show 0 < mine₀ 0x100 + hf 0x100 by decide))))
+    rfl rfl (GState.callIdle_nil rfl)
+
+theorem disc₁ : DisciplineP Q Q hf σ₁ := (incStep.discipline_mut hQ₀ hM disc₀).2.1
+
+/-! ### Then the call publishes `g` into `T` -/
+
+def V₂ : AllocView := { V₁ with heap := V₁.heap.set 0x200 (tH, T₁.2) }
+
+def σ₂ : RunState := ⟨⟨V₂, rdAt (incRefN gb.1.rc 1), fun q => heldOf hl₁ q + p₁ q - c₁ q, [], [], [],
+    [], [], [], []⟩, fun q => heldOf [(0x100, 2), (0x200, 1)] q + p₁ q - c₁ q, fun _ => False,
+    fun _ => False⟩
+
+theorem mine₁_val (q : Nat) : σ₁.mine q = (if q = 0x100 then 2 else 0) + if q = 0x200 then 1 else 0 := by
+  by_cases h1 : q = 0x100
+  · subst h1; decide
+  · by_cases h2 : q = 0x200
+    · subst h2; decide
+    · simp [σ₁, heldOf, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2, h1, h2]
+
+theorem held₁_val (q : Nat) : σ₁.g.held q = (if q = 0x100 then 3 else 0) + if q = 0x200 then 2 else 0 := by
+  by_cases h1 : q = 0x100
+  · subst h1; decide
+  · by_cases h2 : q = 0x200
+    · subst h2; decide
+    · simp [σ₁, hl₁, heldOf, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2, h1, h2]
+
+/-- What `g` reaches by owning edges: itself and the box. -/
+theorem reach_g {x : Nat} (h : OwnedReach σ₁.g.V.heap [] (fun _ => True) (· = 0x100) x) :
+    x = 0x100 ∨ x = 0x40 := by
+  induction h with
+  | root h => exact .inl h
+  | edge _ hy hlt _ ih =>
+    rcases ih with rfl | rfl
+    · rw [show σ₁.g.V.heap 0x100 = some ga from rfl] at hy; cases hy
+      rw [show ga.2.refs = [0x40] by decide] at hlt
+      simp only [List.count_singleton] at hlt
+      exact .inr (by split at hlt <;> first | omega | (rename_i h; exact (beq_iff_eq.mp h).symm))
+    · rw [show σ₁.g.V.heap 0x40 = some (box (-1)) from rfl] at hy; cases hy
+      rw [show (box (-1)).2.refs = [] by decide] at hlt
+      simp at hlt
+
+theorem publish : ∀ z x, 0 < c₁ z → OwnedReach σ₁.g.V.heap σ₁.g.L (fun _ => True) (· = z) x →
+    ∃ ox, σ₁.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false ∧ ¬ σ₁.g.Marked x := by
+  intro z x hz hr
+  have e : z = 0x100 := by rw [c₁_eq] at hz; split at hz <;> first | assumption | omega
+  subst e
+  rcases reach_g hr with rfl | rfl
+  · exact ⟨ga, rfl, by decide, GState.not_marked_nil rfl _⟩
+  · exact ⟨box (-1), rfl, by decide, GState.not_marked_nil rfl _⟩
+
+theorem pub : OwnStepM A [] Q₀ Q hf c₁ p₁ σ₁ σ₂ :=
+  .thunk (t := 0x200) (o := T₀) (b := T₁.2) rfl (.thunkValue (by decide)) ⟨24, _, rfl⟩
+    (by decide) id List.not_mem_nil (fun _ => rfl) (.root (.inl (by decide))) rfl
+    (fun _ => rfl) (fun _ => rfl)
+    (fun q => by show c₁ q ≤ σ₁.mine q; rw [c₁_eq, mine₁_val]; split <;> split <;> omega)
+    (fun q => by show c₁ q ≤ σ₁.g.held q; rw [c₁_eq, held₁_val]; split <;> split <;> omega)
+    rfl rfl publish rfl rfl rfl rfl rfl rfl (fun _ _ => rfl)
+    (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) (.inl rfl) rfl rfl
+    (GState.callIdle_nil rfl) rfl
+
+theorem hpub : OwnStepPublishes Q₀ hf c₁ σ₁ σ₂ 0x100 :=
+  ⟨0x100, 0x200, T₀, T₁.2, by decide,
+    { obj := rfl
+      write := .thunkValue (by decide)
+      kind := .inl ⟨24, _, rfl⟩
+      shared := by decide
+      notQ := id
+      notD := List.not_mem_nil
+      noStale := fun _ => rfl
+      reach := .root (.inl (by decide))
+      heap := rfl
+      consumedEq := fun _ => rfl
+      publish := publish
+      ledger := rfl }, .root rfl⟩
+
+/-- The run: the call's increment of `g`, then its publication. -/
+theorem trun : TRun (OwnStepM A [] Q₀ Q hf) (OtherStepP A [] Q Q hf)
+    ([⟨true, fun _ => 0, pi, σ₁⟩] ++ ⟨true, c₁, p₁, σ₂⟩ :: [])
+    (fun q => 0 + (c₁ q + 0)) (fun q => pi q + (p₁ q + 0)) σ₀ σ₂ :=
+  .own incStep (.own pub (.done σ₂))
+
+/-- **`TRun.lentUntilPublished_trace` at a cut state distinct from the
+entry**: at the publication `g` is `ga`, not the entry's `gb`, the two
+differing in the count alone; `g` is related by a `LentRun` from `gb`
+to `ga`, the publication is a `LentStep` of `ga`, shared, and a
+`SharedRun` follows it. -/
+example : ∃ om op ou, ((σ₀ :: ([⟨true, fun _ => 0, pi, σ₁⟩] : List RunStep).map RunStep.post).getLast
+      (List.cons_ne_nil _ _)).g.V.heap 0x100 = some om ∧
+    om = ga ∧ om ≠ gb ∧ om.2 = gb.2 ∧
+    LentRun (hf 0x100) gb om ∧ LentStep (hf 0x100) om op ∧ isUnshared om.1.rc = false ∧
+    SharedRun true (hf 0x100) op ou := by
+  obtain ⟨o, om, op, ou, ho, hom, hop, hou, hr, hst, hsh, hsr⟩ :=
+    TRun.lentUntilPublished_trace trun rfl hpub
+      (fun i hi ho => by
+        match i, hi, ho with
+        | 0, _, ho => exact Bool.noConfusion ho)
+      disc₀ hQ₀ hM rfl id rfl
+  rw [show σ₀.g.V.heap 0x100 = some gb from rfl] at ho; cases ho
+  have hom' := hom
+  rw [show ((σ₀ :: ([⟨true, fun _ => 0, pi, σ₁⟩] : List RunStep).map RunStep.post).getLast
+      (List.cons_ne_nil _ _)).g.V.heap 0x100 = some ga from rfl] at hom; cases hom
+  exact ⟨ga, op, ou, hom', rfl, by decide, rfl, hr, hst, hsh, hsr⟩
+
+end Counted
 
 /-! ## Another thread's ordinary exchange of the lent ref, a lent step
 
