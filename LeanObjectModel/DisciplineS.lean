@@ -630,6 +630,172 @@ theorem OtherStepP.hopX_callPark {Pw : Nat → Prop} {c p : Nat → Nat} {s s' :
   fun _ _ hop hne _ hx => GState.OpReach.accessibleX hd.pendWF hd.committed hop
     (fun w e hW => hne (e ▸ hkeep w hW)) hx
 
+
+/-- **Another thread's step keeping the call's writers keeps `DisciplineS`**
+(`OtherStepP.disciplineX` at `X = callPark W` and the call's writers' roots
+`ρ`, which the step keeps, `hkeep`). What the call's writers reach after
+the step with a `stale` entry is on the deletion list: an object off it
+with a `stale` entry the call did not see before the step (its entry kept:
+`staleSource`; changed: the step's `staleRule`); an unshared one the call
+reached before the step through its own references (seen) or a writer's
+(`writerStale`, or with a changed entry, the other threads' to reach:
+`ThreadLocalX`); a shared unmarked one is seen after the step, so before
+it or newly published, with no `stale` entry then and its entries kept
+(`OtherStepP.visible_backB`); a marked one is the call's own marking's,
+which the call sees. -/
+theorem DisciplineS.otherStepP {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} {W : List Nat}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineS Q Pw hf W s)
+    (hkeep : ∀ w : EdgeWriter, w.dst ∈ W → s'.g.pend.count (.writer w) = s.g.pend.count (.writer w)) :
+    Rely (fun a => Q a ∧ ¬ Pw a) hf s.g.V.heap s'.g.V.heap ∧ DisciplineS Q Pw hf W s' ∧
+      ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
+        RelyCount (hf a) o.1.rc o'.1.rc := by
+  have hX : ∀ q, s.g.callPark (· ∈ W) q ≤ s.g.pendHeld q := s.g.callPark_le_pendHeld W
+  have hcX := h.hcX_callPark hkeep
+  have hopX := h.hopX_callPark hd.toB hkeep
+  have hρe : (fun r => ∃ w ∈ s'.g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r) =
+      (fun r => ∃ w ∈ s.g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r) :=
+    funext fun r => propext (GState.writerRoot_of_counts hkeep r)
+  have hXe : s'.g.callPark (· ∈ W) = s.g.callPark (· ∈ W) := funext (GState.callPark_of_counts hkeep)
+  have hρ : ∀ r, (∃ w ∈ s.g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r) → s.g.PendRoot r :=
+    fun r ⟨_, hw, _, hr⟩ => GState.writerRoot_pendRoot hw hr
+  have hρ' : ∀ r, (∃ w ∈ s.g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r) → s'.g.PendRoot r :=
+    fun r hr => by
+      obtain ⟨w, hw, -, hr⟩ := (GState.writerRoot_of_counts hkeep r).2 hr
+      exact GState.writerRoot_pendRoot hw hr
+  obtain ⟨hrely, hdB', hown', htl', hinv', hrc⟩ :=
+    h.disciplineX hd.toB hd.ownedX hd.threadLocalX hX hcX hopX hρ hρ'
+  refine ⟨hrely, DisciplineS.ofB hdB' (by rw [hXe]; exact hown') (by rw [hXe, hρe]; exact htl') ?_, hrc⟩
+  -- what the call's writers reach after the step with a `stale` entry
+  intro w hw hW y hy x hpos'
+  have hya : (s'.g.V.heap y).isSome := by
+    have := hinv'.1.stale_le y x
+    cases e : s'.g.V.heap y with
+    | none => rw [e] at this; simp only [Option.map_none, Option.getD_none] at this; omega
+    | some _ => rfl
+  refine Classical.byContradiction fun hyD' => ?_
+  obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp hya
+  have hyD : y ∉ s.g.D := fun hyD => by
+    have := h.step.D_back hyD hyD'; rw [this] at ho'; cases ho'
+  have hcaR : CallAccessibleR hf (fun r => ∃ w ∈ s.g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r) s' y := by
+    rw [← hρe]; exact CallAccessibleR.iff_writers.2 (.inr ⟨w, hw, hW, hy⟩)
+  -- the source was not seen by the call before the step
+  have hcases : (0 < s.g.L.count (.stale y x) ∧
+        s'.g.L.count (.stale y x) = s.g.L.count (.stale y x)) ∨
+      (s'.g.L.count (.stale y x) ≠ s.g.L.count (.stale y x) ∧ OtherAccessible hf s y) := by
+    by_cases e : s'.g.L.count (.stale y x) = s.g.L.count (.stale y x)
+    · exact .inl ⟨by rw [← e]; exact hpos', e⟩
+    · exact .inr ⟨e, (h.staleRule y x hyD hya e).1⟩
+  have hnv : ¬ Visible hf s y := by
+    rcases hcases with ⟨hpos, -⟩ | ⟨e, -⟩
+    · exact (hd.staleSource y x hpos).resolve_left hyD
+    · exact (h.staleRule y x hyD hya e).2
+  -- the states after the step: the global invariant, the call's references among the threads'
+  have hge' : ∀ q, s'.mine q + hf q ≤ s'.g.held q := fun q => by
+    have := hdB'.markHeld_le q; omega
+  have hρD' : ∀ r, (∃ w ∈ s.g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r) → r ∉ s'.g.D :=
+    fun r hr => (GState.PendRoot.live hinv'.1 hdB'.pendWF hdB'.committed (hρ' r hr)).elim
+      (fun h1 => (hinv'.1.held_live h1).1) And.right
+  have hmh' : ∀ x, s'.g.Marked x → ¬ s'.g.CallReserved x →
+      ¬ CallAccessibleR hf (fun r => ∃ w ∈ s.g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r) s' x :=
+    fun x hm hnc hx => by
+      rcases OwnedReach.or_roots hx with hx | hx
+      · exact (hdB'.markedHidden x hm).1 hnc hx
+      · exact (hdB'.pendPublic x (hx.trans_roots fun r h => .root (hρ' r h))).1 hm
+  cases hu : isUnshared o'.1.rc with
+  | true =>
+    obtain ⟨o, ho, hu0, hca0⟩ := h.callAccessibleR_back hd.toB hd.threadLocalX hX hopX hρ hρD' hinv'
+      hge' hdB'.sharedClosed hmh' y hcaR o' ho' hu
+    rcases CallAccessibleR.iff_writers.1 hca0 with hca | ⟨w', hw', hW', hy'⟩
+    · exact hnv (CallAccessible.visible hca)
+    · rcases hcases with ⟨hpos, -⟩ | ⟨-, hacc⟩
+      · exact hyD (hd.writerStale w' hw' hW' y hy' x hpos)
+      · exact (hd.threadLocalX y o hca0 ho hu0).1 (hacc.accessibleX hX)
+  | false =>
+    by_cases hm : s'.g.Marked y
+    · have hcr' : s'.g.CallReserved y := Classical.byContradiction fun hnc => hmh' y hm hnc hcaR
+      have hcr : s.g.CallReserved y := (GState.callReserved_congr h.callMarks y).1 hcr'
+      exact hnv (CallAccessible.visible (CallAccessible.of_callReserved hd.callParked hd.callMark hcr))
+    · have hv : Visible hf s' y := .root (.inr ⟨⟨o', ho', hu, .inr hm⟩, hyD'⟩)
+      obtain ⟨M, hMs, hvb, -, hMk, -, -⟩ := h.visible_backB hd.toB
+      rcases hvb y hv with ⟨-, hv0 | hM⟩ | ⟨h0, -⟩
+      · exact hnv hv0
+      · rcases hcases with ⟨hpos, -⟩ | ⟨e, -⟩
+        · have := hMs y hM x; omega
+        · exact e (hMk y hM x hya)
+      · rcases hcases with ⟨hpos, -⟩ | ⟨-, hacc⟩
+        · have := hd.inv.1.stale_le y x
+          rw [h0] at this; simp only [Option.map_none, Option.getD_none] at this; omega
+        · have := OwnedReach.isSome hd.inv.1 (fun r hr => by
+            rcases hr with hr | ⟨⟨o, ho, -⟩, -⟩
+            · obtain ⟨_, _, h⟩ := hd.inv.1.held_live (a := r) (by omega); rw [h]; rfl
+            · rw [ho]; rfl) hacc
+          rw [h0] at this; cases this
+
+
+/-! ### The index: what `DisciplineS` reads of `W` -/
+
+/-- `DisciplineS` reads `W` at the destinations of the writers in flight
+alone. -/
+theorem DisciplineS.congrW {Q P : Nat → Prop} {hf : Nat → Nat} {W W' : List Nat} {s : RunState}
+    (hW : ∀ w ∈ s.g.writers, (w.dst ∈ W' ↔ w.dst ∈ W)) (hd : DisciplineS Q P hf W s) :
+    DisciplineS Q P hf W' s := by
+  have hX : s.g.callPark (· ∈ W') = s.g.callPark (· ∈ W) := funext fun q => by
+    unfold GState.callPark
+    rw [List.filter_congr (q := fun w => decide (w.dst ∈ W)) fun w hw => decide_eq_decide.mpr (hW w hw)]
+  have hρ : (fun r => ∃ w ∈ s.g.writers, w.dst ∈ W' ∧ (PendingOp.writer w).Root r) =
+      (fun r => ∃ w ∈ s.g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r) :=
+    funext fun r => propext ⟨fun ⟨w, hw, h1, h2⟩ => ⟨w, hw, (hW w hw).1 h1, h2⟩,
+      fun ⟨w, hw, h1, h2⟩ => ⟨w, hw, (hW w hw).2 h1, h2⟩⟩
+  refine DisciplineS.ofB hd.toB (by rw [hX]; exact hd.ownedX) (by rw [hX, hρ]; exact hd.threadLocalX) ?_
+  intro w hw h1 y hy x hx
+  exact hd.writerStale w hw ((hW w hw).1 h1) y hy x hx
+
+/-- The index after another thread's step: those of `W` still in flight. -/
+theorem DisciplineS.keepW {Q P : Nat → Prop} {hf : Nat → Nat} {W : List Nat} {s : RunState}
+    (hd : DisciplineS Q P hf W s) : DisciplineS Q P hf (s.g.keepW W) s :=
+  hd.congrW fun w hw => by
+    unfold GState.keepW
+    simp only [List.mem_filter, List.mem_map, decide_eq_true_eq]
+    exact ⟨fun h => h.2, fun h => ⟨⟨w, hw, rfl⟩, h⟩⟩
+
+
+/-- **Another thread's step keeps `DisciplineS`** at the index after it
+(`GState.keepW`), its legacy image one or two `OtherStepP` steps
+(`OtherStepT.legacy`; the call's writers kept: `OtherStepT.callWriters`);
+or it is a partial checked landing of another thread's writer. -/
+theorem DisciplineS.otherStepT {P : Nat → Prop} {t : Nat} {c p : Nat → Nat} {s s' : RunState}
+    {W : List Nat} (h : OtherStepT A Ψ Q P t (· ∈ W) hf c p s s') (hd : DisciplineS Q P hf W s) :
+    DisciplineS Q P hf (s'.g.keepW W) s' ∨
+      ∃ t' w a k, k < w.out.length ∧ WriterLand A t' w a k s.g s'.g ∧ w.dst ∉ W := by
+  have hkeep : ∀ w : EdgeWriter, w.dst ∈ W → s'.g.pend.count (.writer w) = s.g.pend.count (.writer w) :=
+    fun w hw => h.callWriters w hw
+  have hwf : ∀ w ∈ s.g.writers, w.dst ∉ s.g.D ∧ ¬ s.g.Reserved w.dst := fun w hw =>
+    ⟨(hd.pendingEdge.wf w hw).notD, (hd.pendingEdge.wf w hw).notReserved⟩
+  rcases h.legacy hwf with hP | ⟨s₂, hP₁, hP₂, t', a, he⟩ | ⟨t', w, a, k, hk, hl⟩
+  · exact .inl (hd.otherStepP hP hkeep).2.1.keepW
+  · have hc : ∀ w : EdgeWriter, s'.g.pend.count (.writer w) = s₂.g.pend.count (.writer w) := fun w => by
+      rw [he, List.count_erase]; simp
+    have hd₂ := (hd.otherStepP hP₁ fun w hw => by rw [← hc w]; exact hkeep w hw).2.1
+    exact .inl (hd₂.otherStepP hP₂ fun w _ => hc w).2.1.keepW
+  · refine .inr ⟨t', w, a, k, hk, hl, fun hW => ?_⟩
+    -- the landing changes the writer's record: it is none of the call's
+    have hm := hl.1.1
+    have hk1 := hl.1.2.1.1
+    have e := hkeep w hW
+    obtain ⟨-, s₁, -, -, -, -, -, -, -, -, -, -, hp⟩ := hl
+    have hne : PendingOp.writer { w with out := w.out.drop k } ≠ .writer w := fun h => by
+      have := congrArg (fun w : EdgeWriter => w.out.length) (PendingOp.writer.inj h)
+      simp only [List.length_drop] at this; omega
+    have h0 : s'.g.pend.count (.writer w) = 0 := by
+      rw [hp, List.count_eq_zero]
+      intro hmem
+      obtain ⟨op, -, hop⟩ := List.mem_map.mp hmem
+      by_cases e : op = .writer w
+      · simp only [e, ↓reduceIte] at hop; exact hne hop
+      · simp only [e, ↓reduceIte] at hop
+    have := List.count_pos_iff.mpr hm
+    omega
+
 end
 
 end LeanObjectModel

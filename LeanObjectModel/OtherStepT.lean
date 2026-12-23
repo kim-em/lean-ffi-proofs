@@ -467,11 +467,13 @@ theorem OtherStepT.legacy {s s' : RunState} (h : OtherStepT A Ψ Q P t cw hf c p
     (hwf : ∀ w ∈ s.g.writers, w.dst ∉ s.g.D ∧ ¬ s.g.Reserved w.dst) :
     OtherStepP A Ψ Q P hf c p s s' ∨
       (∃ s₂ : RunState, OtherStepP A Ψ Q P hf c p s s₂ ∧
-        OtherStepP A Ψ Q P hf (fun _ => 0) (fun _ => 0) s₂ s') ∨
+        OtherStepP A Ψ Q P hf (fun _ => 0) (fun _ => 0) s₂ s' ∧
+        ∃ t' a, s'.g.pend = s₂.g.pend.erase (.staleCheck t' a)) ∨
       (∃ t' w a k, k < w.out.length ∧ WriterLand A t' w a k s.g s'.g) := by
   rcases h.step.legacy with hP | ⟨g₂, t', a, hP, hc, hab, hm, e, hk⟩ | hpart
   · exact .inl (h.toP hP)
-  · refine .inr (.inl ⟨_, h.toP₂ hP hc hab hm e ?_ ?_ ?_ ?_⟩)
+  · refine .inr (.inl (let H := h.toP₂ hP hc hab hm e ?_ ?_ ?_ ?_
+      ⟨_, H.1, H.2, t', a, congrArg GState.pend e⟩))
     · rw [e]
       rcases hk with ⟨hp2, -⟩ | ⟨w, hp2, -⟩
       · exact pend_ne_of_erase hm (by rw [hp2])

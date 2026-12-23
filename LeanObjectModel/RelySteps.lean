@@ -22336,13 +22336,13 @@ theorem OwnStepM.threadLocal {Q₀ Qm : Nat → Prop} {c p : Nat → Nat} {s s' 
     (h : OwnStepM A Ψ Q₀ Qm hf c p s s') {Pw : Nat → Prop} (hd : DisciplineP Q Pw hf s) : s'.ThreadLocal hf :=
   RunState.threadLocalX_zero.1 (h.threadLocalX hd.toB (RunState.threadLocalX_zero.2 hd.threadLocal))
 
-/-- `OtherStepP.threadLocal` with a ghost share `X` of the call's and the
-extra call roots `ρ`: roots the operations hold (`hρ`), off
-the deletion list after the step (`hρD'`). -/
-theorem OtherStepP.threadLocalX {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+/-- **An unshared object the call reaches after another thread's step it
+reached before it, unshared** (`OtherStepP.threadLocalX`'s induction on
+the owning path, with the extra call roots `ρ`). -/
+theorem OtherStepP.callAccessibleR_back {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
     {X : Nat → Nat} {ρ : Nat → Prop}
     (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineB Q Pw hf s) (htl : s.ThreadLocalX hf X ρ)
-    (hX : ∀ q, X q ≤ s.g.pendHeld q) (hcX : ∀ q, 0 < c q → s.mine q + X q + hf q < s.g.held q)
+    (hX : ∀ q, X q ≤ s.g.pendHeld q)
     (hopX : PendStep A c p s.g s'.g → ∀ op ∈ s.g.pend, s'.g.pend.count op ≠ s.g.pend.count op →
       ∀ x, s.g.OpReach op x → AccessibleX hf X s x)
     (hρ : ∀ r, ρ r → s.g.PendRoot r)
@@ -22350,7 +22350,8 @@ theorem OtherStepP.threadLocalX {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : 
     (hinv' : s'.g.Inv)
     (hge' : ∀ q, s'.mine q + hf q ≤ s'.g.held q) (hsc' : s'.g.SharedClosed)
     (hmh' : ∀ x, s'.g.Marked x → ¬ s'.g.CallReserved x → ¬ CallAccessibleR hf ρ s' x) :
-    s'.ThreadLocalX hf X ρ := by
+    ∀ x, CallAccessibleR hf ρ s' x → ∀ o', s'.g.V.heap x = some o' → isUnshared o'.1.rc = true →
+      ∃ o, s.g.V.heap x = some o ∧ isUnshared o.1.rc = true ∧ CallAccessibleR hf ρ s x := by
   have hpre : ∀ {x o o'}, s.g.V.heap x = some o → s'.g.V.heap x = some o' →
       isUnshared o'.1.rc = true → isUnshared o.1.rc = true := fun {_ o _} ho ho' hu => by
     cases e : isUnshared o.1.rc with
@@ -22393,52 +22394,67 @@ theorem OtherStepP.threadLocalX {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : 
     exact ⟨hheap, fun z => Classical.byContradiction fun hne =>
       hne ((hch (.inr (.inl ⟨z, hne⟩))).stale_eq (by rw [hheap]; exact hd.reservedLive y hr) z)⟩
   -- an unshared object the call reaches after the step it reached before it
-  have hB : ∀ x, CallAccessibleR hf ρ s' x → ∀ o', s'.g.V.heap x = some o' → isUnshared o'.1.rc = true →
-      ∃ o, s.g.V.heap x = some o ∧ isUnshared o.1.rc = true ∧ CallAccessibleR hf ρ s x := by
-    intro x hx
-    induction hx with
-    | @root x hr =>
-      intro o' ho' hu
-      rcases hr with (hr | ⟨⟨o₀, ho₀, h0⟩, -⟩) | hr
-      · rw [h.mine_eq] at hr
-        obtain ⟨-, o, ho⟩ := hd.inv.1.held_live (a := x) (by have := hd.held_ge x; omega)
-        exact ⟨o, ho, hpre ho ho' hu, .root (.inl (.inl hr))⟩
-      · rw [ho'] at ho₀; cases ho₀; rw [h0] at hu; exact absurd hu (by decide)
-      · obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp
-          (GState.PendRoot.isSome hd.inv.1 hd.pendWF hd.committed (hρ x hr))
-        exact ⟨o, ho, hpre ho ho' hu, .root (.inr hr)⟩
-    | @edge y x oy' hy ho'y hlt _ ih =>
-      intro o' ho' hu
-      have hedge : ∀ oy, s.g.V.heap y = some oy → CallAccessibleR hf ρ s y →
-          s'.g.V.heap y = s.g.V.heap y → (∀ z, s'.g.L.count (.stale y z) = s.g.L.count (.stale y z)) →
-          ∃ o, s.g.V.heap x = some o ∧ isUnshared o.1.rc = true ∧ CallAccessibleR hf ρ s x := by
-        intro oy hoy hcay he hst
-        rw [he, hoy] at ho'y; cases ho'y
-        rw [hst] at hlt
-        obtain ⟨ox, hox⟩ := hd.inv.owning_live hoy hlt
-        exact ⟨ox, hox, hpre hox ho' hu, .edge hcay hoy hlt trivial⟩
-      cases hyu : isUnshared oy'.1.rc with
-      | true =>
-        obtain ⟨oy, hoy, hyu0, hcay⟩ := ih oy' ho'y hyu
-        obtain ⟨he, hst⟩ := hkeep y oy hcay hoy hyu0
-        exact hedge oy hoy hcay he hst
-      | false =>
-        have hyD : y ∉ s'.g.D := by
-          rcases OwnedReach.or_roots hy with hy' | hy'
-          · exact (Visible.live hinv'.1 hge' (CallAccessible.visible hy')).2
-          · cases hy' with
-            | root hr => exact hρD' _ hr
-            | edge _ ho hlt _ => exact (hinv'.1.owning_live ho hlt).2
-        have hm : s'.g.Marked y := Classical.byContradiction fun hnm => by
-          obtain ⟨ox, hox, hsx⟩ := hsc' y oy' x ho'y hyu hyD hnm hlt
-          rw [ho'] at hox; cases hox; rw [hu] at hsx; cases hsx
-        have hcr' : s'.g.CallReserved y := Classical.byContradiction fun hnc => hmh' y hm hnc hy
-        have hcr : s.g.CallReserved y := (GState.callReserved_congr h.callMarks y).1 hcr'
-        obtain ⟨he, hst⟩ := hkeepR y hcr
-        have hs := hd.reservedLive y hcr.reserved
-        obtain ⟨oy, hoy⟩ := Option.isSome_iff_exists.mp hs
-        exact hedge oy hoy (CallAccessibleR.of_call
-          (CallAccessible.of_callReserved hd.callParked hd.callMark hcr)) he hst
+  intro x hx
+  induction hx with
+  | @root x hr =>
+    intro o' ho' hu
+    rcases hr with (hr | ⟨⟨o₀, ho₀, h0⟩, -⟩) | hr
+    · rw [h.mine_eq] at hr
+      obtain ⟨-, o, ho⟩ := hd.inv.1.held_live (a := x) (by have := hd.held_ge x; omega)
+      exact ⟨o, ho, hpre ho ho' hu, .root (.inl (.inl hr))⟩
+    · rw [ho'] at ho₀; cases ho₀; rw [h0] at hu; exact absurd hu (by decide)
+    · obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp
+        (GState.PendRoot.isSome hd.inv.1 hd.pendWF hd.committed (hρ x hr))
+      exact ⟨o, ho, hpre ho ho' hu, .root (.inr hr)⟩
+  | @edge y x oy' hy ho'y hlt _ ih =>
+    intro o' ho' hu
+    have hedge : ∀ oy, s.g.V.heap y = some oy → CallAccessibleR hf ρ s y →
+        s'.g.V.heap y = s.g.V.heap y → (∀ z, s'.g.L.count (.stale y z) = s.g.L.count (.stale y z)) →
+        ∃ o, s.g.V.heap x = some o ∧ isUnshared o.1.rc = true ∧ CallAccessibleR hf ρ s x := by
+      intro oy hoy hcay he hst
+      rw [he, hoy] at ho'y; cases ho'y
+      rw [hst] at hlt
+      obtain ⟨ox, hox⟩ := hd.inv.owning_live hoy hlt
+      exact ⟨ox, hox, hpre hox ho' hu, .edge hcay hoy hlt trivial⟩
+    cases hyu : isUnshared oy'.1.rc with
+    | true =>
+      obtain ⟨oy, hoy, hyu0, hcay⟩ := ih oy' ho'y hyu
+      obtain ⟨he, hst⟩ := hkeep y oy hcay hoy hyu0
+      exact hedge oy hoy hcay he hst
+    | false =>
+      have hyD : y ∉ s'.g.D := by
+        rcases OwnedReach.or_roots hy with hy' | hy'
+        · exact (Visible.live hinv'.1 hge' (CallAccessible.visible hy')).2
+        · cases hy' with
+          | root hr => exact hρD' _ hr
+          | edge _ ho hlt _ => exact (hinv'.1.owning_live ho hlt).2
+      have hm : s'.g.Marked y := Classical.byContradiction fun hnm => by
+        obtain ⟨ox, hox, hsx⟩ := hsc' y oy' x ho'y hyu hyD hnm hlt
+        rw [ho'] at hox; cases hox; rw [hu] at hsx; cases hsx
+      have hcr' : s'.g.CallReserved y := Classical.byContradiction fun hnc => hmh' y hm hnc hy
+      have hcr : s.g.CallReserved y := (GState.callReserved_congr h.callMarks y).1 hcr'
+      obtain ⟨he, hst⟩ := hkeepR y hcr
+      have hs := hd.reservedLive y hcr.reserved
+      obtain ⟨oy, hoy⟩ := Option.isSome_iff_exists.mp hs
+      exact hedge oy hoy (CallAccessibleR.of_call
+        (CallAccessible.of_callReserved hd.callParked hd.callMark hcr)) he hst
+
+/-- `OtherStepP.threadLocal` with a ghost share `X` of the call's and the
+extra call roots `ρ`: roots the operations hold (`hρ`), off
+the deletion list after the step (`hρD'`). -/
+theorem OtherStepP.threadLocalX {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    {X : Nat → Nat} {ρ : Nat → Prop}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineB Q Pw hf s) (htl : s.ThreadLocalX hf X ρ)
+    (hX : ∀ q, X q ≤ s.g.pendHeld q) (hcX : ∀ q, 0 < c q → s.mine q + X q + hf q < s.g.held q)
+    (hopX : PendStep A c p s.g s'.g → ∀ op ∈ s.g.pend, s'.g.pend.count op ≠ s.g.pend.count op →
+      ∀ x, s.g.OpReach op x → AccessibleX hf X s x)
+    (hρ : ∀ r, ρ r → s.g.PendRoot r)
+    (hρD' : ∀ r, ρ r → r ∉ s'.g.D)
+    (hinv' : s'.g.Inv)
+    (hge' : ∀ q, s'.mine q + hf q ≤ s'.g.held q) (hsc' : s'.g.SharedClosed)
+    (hmh' : ∀ x, s'.g.Marked x → ¬ s'.g.CallReserved x → ¬ CallAccessibleR hf ρ s' x) :
+    s'.ThreadLocalX hf X ρ := by
+  have hB := h.callAccessibleR_back hd htl hX hopX hρ hρD' hinv' hge' hsc' hmh'
   intro x o' hca ho' hu
   obtain ⟨o, ho, hu0, hca0⟩ := hB x hca o' ho' hu
   have htl := htl x o hca0 ho hu0

@@ -252,7 +252,7 @@ theorem GRunS.legacy {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf 
         w.dst ∉ u.g.D ∧ ¬ u.g.Reserved w.dst :=
       fun u hu => hwf u (List.mem_cons_of_mem _ hu)
     obtain ⟨cw, hs⟩ := hs
-    rcases hs.legacy (hwf s List.mem_cons_self) with hP | ⟨s₂', hP₁, hP₂⟩ | hpart
+    rcases hs.legacy (hwf s List.mem_cons_self) with hP | ⟨s₂', hP₁, hP₂, -⟩ | hpart
     · rcases ih hwf' with hr | hr | hr
       · exact .inl (.env hP hr)
       · exact .inr (.inl (TraceHas.cons (st := ⟨false, c, p, s₁⟩) hr))
