@@ -2085,8 +2085,10 @@ and its exit are on main.
     (`rTraceE`) and the nested run (`rApplySE_run`, `g` holding `v`, `w`
     freed) still hold. The code's sequential executions
     are none (`Exec := False`): a ref exchange is no sequential operation
-    yet, so its `LegalI` sequential clause holds vacuously
-    (REFST-SETTEST, with REFST). The walking mark (an unshared `v`) at the
+    yet, so its `LegalI` sequential clause holds vacuously; that clause
+    admits the call's own exchanges (`ICallObs.SeqX`, S2,
+    `MarkEvent.lean`'s `SwapSeq`), and stating this code's `Exec` with
+    its exchange is REFST-SETTEST's (with REFST). The walking mark (an unshared `v`) at the
     application level stays untested until A3d-4W. The
     P-indexed (`Pw ≠ ⊥`) proofs of the interleaved application are
     APPLYI-P's. The composed run's form is `GRun` from the entry

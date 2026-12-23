@@ -67,12 +67,14 @@ emits, its drop order included, is the separate projection obligation
 (`Closure.lean`, `CodeSpec`).
 
 The code's sequential executions are none (`refSetSpec.Exec` is
-`False`): a ref exchange is no sequential operation (`RefSwapEffect`'s
-docstring; `CallStep` has none) and no `obs.toI` carries one, so a code
-whose execution exchanges a ref cannot state it sequentially yet. Its
-`ExecI` is given directly, and `CodeSpec.LegalI`'s sequential clause holds
-vacuously. A sequential exchange, and `obs.toI` carrying it, are queued as
-REFST-SETTEST (owned by SEQMARK, landing with REFST).
+`False`): a ref exchange is no sequential operation (`CallStep` has
+none) and no `obs.toI` carries one. Its `ExecI` is given directly, and
+`CodeSpec.LegalI`'s sequential clause holds vacuously. That clause
+admits a sequential observation with the call's own exchanges
+(`ICallObs.SeqX`, S2; a code whose `Exec` is one exchange is
+`MarkEvent.lean`'s `SwapSeq`); stating this code's `Exec` so, and
+`obs.toI` carrying an exchange, are queued as REFST-SETTEST (with
+REFST).
 
 The mark is the fast path only: `v` is shared, so `lean_mark_mt` returns
 at once and the segment is empty (`MarkSegment`'s first case). The
@@ -481,7 +483,7 @@ theorem rLifts {Ψ : RetPolicy} {hf : Nat → Nat} {κ : RunState} {E : RuntimeE
     ⟨hV, hrd, hm, fun b => ⟨fun h => (hmt b h).elim, fun h => absurd h List.not_mem_nil⟩,
       (fun _ h => nomatch h), (fun _ h => nomatch h), List.nodup_nil⟩
   refine (rRun (E := E)).iLifts (Ψ := Ψ) (fun _ h => h) hA hd hl ht (fun _ => GState.callIdle_nil hmk)
-    (fun _ _ h => by cases h) (fun _ _ h => nomatch h) ?_
+    (fun _ _ h => by cases h) (fun _ _ h => nomatch h) ⟨.inr fun _ _ _ _ h => h, ?_⟩
   intro τ hS _ _ _ _ _ _
   obtain rfl := rSeg_fast hV hmk hS
   refine ⟨fun _ _ h => (by cases h), ?_⟩
@@ -853,7 +855,7 @@ theorem rLiftsE {Ψ : RetPolicy} {hf : Nat → Nat} {κ : RunState} {E : Runtime
     ⟨hV, hrd, hm, fun b => ⟨fun h => (hmt b h).elim, fun h => absurd h List.not_mem_nil⟩,
       (fun _ h => nomatch h), (fun _ h => nomatch h), List.nodup_nil⟩
   refine (rRunE (E := E)).iLifts (Ψ := Ψ) (fun _ h => h) hA hd hl ht (fun _ => GState.callIdle_nil hmk)
-    (fun _ _ h => by cases h) (fun _ _ h => nomatch h) ?_
+    (fun _ _ h => by cases h) (fun _ _ h => nomatch h) ⟨.inr fun _ _ _ _ h => h, ?_⟩
   intro τ hS _ _ _ _ _ _
   obtain rfl := rSeg_fast hV hmk hS
   refine ⟨fun _ _ h => (by cases h), ?_⟩
