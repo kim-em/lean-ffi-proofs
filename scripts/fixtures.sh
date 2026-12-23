@@ -1201,7 +1201,7 @@ bkgzero|bkg deepcopy: result object 0 at count 0
 bkgfree|bkg deepcopy: node 0 is freed
 bkcount|bk spush.room: the argument's count after the call 0, expected 1
 bkopmissing|bk bslice.room: operands [], expected [s]
-bkkidmissing|bk fdata: reached objects [], expected [c, c]
+bkkidmissing|bk fdata: reached objects [], expected [c.0.10, c.0.10]
 bkarm|bk bslice.exact: the result's size and capacity 7 14, expected 7 7
 bkgshareid|bkg share: result object 1 is +, expected n1
 bkgroot|bkg deepcopy.held: the root at count 1, expected 2
