@@ -2291,58 +2291,42 @@ and its exit are on main.
     the closure word is a field of the laid-out thunk
     (`Discipline.thunk_closure_lt_held`,
     `Discipline.thunk_closure_lt_reach`). The canonical forms over
-    `ForceDomW` (`ForceDom` without that clause) and `ThunkGetOwnDomW`
-    are `ThunkForce.ownRunW`, `ThunkGetAny.ownRunW`,
-    `ThunkGetOwn.ownRunW` and the field and frame-lent families' `…W`,
-    twelve in all; the merged names are wrappers of them through
-    `ForceDom.toW` and `ThunkGetOwnDom.toW`, but for
-    `ThunkGetOwn.ownRun`, which keeps its own proof in `OwnForce.lean`
-    (its canonical form is downstream, in `OwnForceField.lean`). In the
-    `ThunkGetAny` and `ThunkGetOwn` forms each premise is used on the branch it binds
-    (Codex r5/r6), so a cached read asks no forcing loan.
-    `ThunkGetAny.ownRunW` asks `Q t` and `1 ≤ hf t`, and
+    `ForceDomW` (`ForceDom` without that clause) are
+    `ThunkForce.ownRunW`, `ThunkGetAny.ownRunW` and the field and
+    frame-lent families' `ThunkForce` and `ThunkGetAny` `…W`, eight in
+    all; the merged names are wrappers of them through `ForceDom.toW`.
+    In the `ThunkGetAny` forms the forcing-only premises are asked only
+    of an unforced thunk (Codex r5–r7), so a cached read asks no forcing
+    loan: `ThunkGetAny.ownRunW` asks `Q t` and `1 ≤ hf t`, and
     `ThunkGetAny.ownRunLentW` `¬ Q t` and `1 ≤ hf t`, only of an
-    unforced thunk. `ThunkGetAny.ownRunFieldW` asks the parent's
-    protected path and `¬ Q t` only of an unforced thunk, taking the
-    parent's reach (`CallAccessible hf σ z`) for the forced branch, a
-    read with no step that returns it; `ThunkGetAny.ownRunField_directW`
-    asks the parent protected only of an unforced thunk, its holding
-    giving the reach. `ThunkGetOwn.ownRunW` (in `OwnForceField.lean`,
-    after `Discipline.incDomain_reach`) asks `Q t`, `1 ≤ hf t` and
-    well-formed tokens only of an unforced thunk, the layout of an
-    unforced thunk or of a forced one whose value is a heap object, and
-    the call's reach of the thunk or of that value only of such a
-    forced thunk (for the value's increment, `Discipline.incDomain_reach`
-    and `Discipline.incDomain_of_reach`); a forced thunk with a scalar
-    value is a read and an increment with no step.
-    `ThunkGetOwn.ownRunLentW` asks `1 ≤ hf t` only of an unforced thunk
-    and the same reach of a forced thunk with a heap value.
-    `ThunkGetOwn.ownRunFieldW` and `ThunkGetOwn.ownRunField_directW`
-    ask the parent's protected path (or its protection) only of an
-    unforced thunk, a forced one's branch keeping the parent's reach and
-    edge across the increment (`OwnStepM.incRunKeep`). The three
-    `ThunkGetOwn` field and lent forms ask `¬ Q t` of an unforced thunk
-    and of a forced one whose value is the thunk itself at a positive
-    count, which the increment's clause on `Q` would otherwise reject
-    (`ThunkGetOwnDomW`'s clause excepts a result that is the thunk).
-    Nineteen theorems that take
-    `ApplyDom` directly drop the merged scalar-word premise `hsc` in
-    their `…W` forms, in three families: the winner's forcing of a thunk
-    shared at entry (`ThunkForceShared.ownRunWithW`, `ownRunW`,
-    `ownRunPrivateW`, `ownRunDisjointW`); the mixed path, whose
-    `ShareWalk` shares the thunk before the application, which runs from
-    the walk's end (`ThunkForceShared.mixedRunApplyWithW`,
+    unforced thunk; `ThunkGetAny.ownRunFieldW` asks the parent's
+    protected path and `¬ Q t` only of an unforced thunk and the
+    parent's reach only of a forced one, whose branch, a read with no
+    step, returns it with the edge; `ThunkGetAny.ownRunField_directW`
+    asks the parent held and protected only of an unforced thunk and
+    its reach only of a forced one. Further localizations are listed
+    under FORCE-W-DOMAIN. The `ThunkGetOwn` names (`ownRun`,
+    `ownRunField`, `ownRunField_direct`, `ownRunLent`,
+    `ownRunFieldShared`, `ownRunFieldSharedInc`, `ownRunLentSharedInc`)
+    have no `…W` forms yet: they keep their merged proofs over
+    `ThunkGetOwnDom` and, where they had it, the scalar-word premise
+    `hsc`, until FORCE-W-DOMAIN designs their domain. Sixteen theorems
+    that take `ApplyDom` directly drop the merged scalar-word premise
+    `hsc` in their `…W` forms, in three families: the winner's forcing
+    of a thunk shared at entry (`ThunkForceShared.ownRunWithW`,
+    `ownRunW`, `ownRunPrivateW`, `ownRunDisjointW`); the mixed path,
+    whose `ShareWalk` shares the thunk before the application, which
+    runs from the walk's end (`ThunkForceShared.mixedRunApplyWithW`,
     `mixedRunApplyW`, `mixedRunApplyPrivateW`,
     `mixedRunApplyDisjointW`); and the field and frame-lent forcings of
     an unshared thunk the closure's code makes shared, each from its
     `SharedWithW` root (`ThunkForce.ownRunFieldSharedWithW`,
     `ThunkForce.ownRunFieldSharedW`,
     `ThunkForce.ownRunFieldSharedDisjointW`,
-    `ThunkGetAny.ownRunFieldSharedW`, `ThunkGetOwn.ownRunFieldSharedW`,
-    `ThunkGetOwn.ownRunFieldSharedIncW`;
+    `ThunkGetAny.ownRunFieldSharedW`;
     `ThunkForce.ownRunLentSharedWithW`, `ThunkForce.ownRunLentSharedW`,
     `ThunkForce.ownRunLentSharedDisjointW`,
-    `ThunkGetAny.ownRunLentSharedW`, `ThunkGetOwn.ownRunLentSharedIncW`).
+    `ThunkGetAny.ownRunLentSharedW`).
     So does `ThunkForceShared.winnerRun_markedW` (in `MarkPublish.lean`),
     whose marking's root is a live object, and which derives the
     marking's `hpub` as well (the root unshared at the marking's start
@@ -4092,6 +4076,22 @@ and its exit are on main.
 
 ## Open items
 
+- FORCE-W-DOMAIN (owner: HKEEP), after FORCE-WORD-BOUND: the domain of
+  `lean_thunk_get_own` over `ForceDomW`, designed once, and the
+  `ThunkGetOwn` `…W` forms over it in one PR (a Codex ideal-design
+  opinion on the domain's shape, then a design review before code).
+  Starting scope, from FORCE-WORD-BOUND's Codex round 6: the result's
+  increment clause asked of the selected return alone, where
+  `ThunkGetOwnDom` asks it of every return of the application; the
+  cached clause asked only of a heap (non-scalar) value; and, on a cached branch, local premises
+  (the invariant and idle state for a scalar value, the increment's
+  own facts for a heap one) in place of the full discipline and
+  layout.
+- MARK-MEMBER-FACTOR is closed by #188's `GRun.markTodoOwned`.
+  Factoring the membership premise into the state was rejected as a
+  premise trade: a `DisciplineP` strengthening would weaken merged
+  theorems. The assessment is at
+  https://github.com/kim-em/lean-object-model/pull/188#issuecomment-7991567097.
 - `RCSoundMT`, the domain of a drop, assumes no reference is in flight
   between threads on the objects it bounds. The global invariant
   (`GlobalCount`) records such transfers, and gives `RCSoundMT` when
