@@ -65,6 +65,7 @@ import LeanObjectModelTests.CallLiftI
 import LeanObjectModelTests.ApplyI
 import LeanObjectModelTests.ApplyS
 import LeanObjectModelTests.ApplyRefSet
+import LeanObjectModelTests.ApplyRefSetWalk
 import LeanObjectModelTests.OwnApply
 import LeanObjectModelTests.OwnForce
 import LeanObjectModelTests.OwnForceShared

@@ -10,8 +10,10 @@ public import LeanObjectModel.CallLiftI
 # What a mark segment keeps private (milestone 5, item A3d-4W-a)
 
 A ref exchange after the call's own `lean_mark_mt` (`Ref.set`'s mark,
-then its exchange) is asked `RefSwapOK` at the end of every mark segment
-leaving the event's view and bytes (`IRestartsP`'s `mark` case, then its
+then its exchange) is asked `RefSwapOK`, on the atomic path (`rc ≤ 0`,
+`RefSwapDom`), at every end of a mark segment leaving the event's view
+and bytes that is of the discipline, laid out, with well-formed tokens
+and at the event's call state (`IRestartsP`'s `mark` case, then its
 `refSwap` case): what the new word reaches allocated, shared and
 unmarked, and, when the word changes, no operation in flight borrowing
 through the ref's slot (`PendingOp.nodes`). Inside a segment that walks,
@@ -45,16 +47,17 @@ only at the one it builds:
 
 The premise is on the ref itself: held by the call or its caller's
 frame, reached by no other thread and no deletion. A ref another thread
-holds is outside it, and the model admits a schedule in which the clause
-fails: that thread starts an acquisition of the word the ref stores,
-borrowing through its slot (`PendStep.begin` with `Lender.slot [g]`,
-the generic acquisition rule; it changes neither the view nor the
-bytes), while the call's mark of a disjoint object runs to its end; a
-word-changing exchange then fails the lender-slot clause at an end with
-the event's view and bytes. (`Ref.get` itself takes a get window, whose
-lender excludes the ref, `PendStep.getOpen`.) Whether the clause can be
-relaxed for a shared ref is a separate design question
-(REFSWAP-PENDWALK).
+holds is outside it; for that one the discipline gives the lender-slot
+clause directly, at every ref (REFSWAP-PENDWALK: no operation in flight
+lends through a ref, `GState.NoRefLender`;
+`Discipline.refSwap_notLender`). `MarkSegmentP.pendOff` reaches the
+clause another way, from the ref's privacy kept over the segment and
+what operations in flight may reach (`DisciplineP.pendAccessible`), not
+from `NoRefLender` at the ref; it still assumes the discipline, which
+the segment's steps keep (the call's busy walk steps and the other
+threads' steps under the rely, which asks `NoRefLender` of a begin).
+`tests/LeanObjectModelTests/ApplyRefSetWalk.lean` discharges the clause
+each way, once each.
 -/
 
 @[expose] public section
