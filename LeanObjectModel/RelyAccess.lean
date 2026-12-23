@@ -191,9 +191,10 @@ so, by the discipline's `staleSource`, no `stale` source
 deletion list's headers are not read (a worklist node's count may be
 zeroed), so a persistent root needs `∉ D`. `tests/LeanObjectModelTests/RelyAccess.lean`'s `legal_stale_read`
 is a state of the global invariant outside the discipline, the call
-reading through an all-`stale` edge of its own object. -/
-theorem CallState.Reads.callAccessible_of_discipline {Q G : Nat → Prop} {cs : CallState}
-    {hf : Nat → Nat} {s : RunState} (hd : Discipline Q hf s) (hH : cs.view.heap = s.g.V.heap)
+reading through an all-`stale` edge of its own object.
+At a general run index `P`; `CallState.Reads.callAccessible_of_discipline` is its instance at `P = ⊥`. -/
+theorem CallState.Reads.callAccessible_of_disciplineP {Pw : Nat → Prop} {Q G : Nat → Prop} {cs : CallState}
+    {hf : Nat → Nat} {s : RunState} (hd : DisciplineP Q Pw hf s) (hH : cs.view.heap = s.g.V.heap)
     (hroots : ∀ q, 0 < cs.held q ∨ G q →
       0 < s.mine q + hf q ∨ (∃ o, s.g.V.heap q = some o ∧ o.1.rc = 0) ∧ q ∉ s.g.D)
     {x : Nat} (h : cs.Reads G x) : CallAccessible hf s x ∧ x ∉ s.g.D := by
@@ -206,6 +207,26 @@ theorem CallState.Reads.callAccessible_of_discipline {Q G : Nat → Prop} {cs : 
       have hpos := List.count_pos_iff.mpr hm
       exact .edge ih hy (by rw [hd.noStale ih.visible z]; exact hpos) trivial
   exact ⟨hca, (Visible.live hd.inv.1 hd.held_ge hca.visible).2⟩
+
+/-- **The call rules' reads are the call's owning reach, under the
+discipline**: for a call state over the run state's heap whose roots
+the call or its caller holds, or are persistent and not being deleted
+(`hroots`: a declared global is never on the deletion list), every
+object it reads is `CallAccessible` and off the deletion list. By
+induction on the reads: a read object is `CallAccessible`, so visible
+(`CallAccessible.visible`) and off the deletion list (`Visible.live`),
+so, by the discipline's `staleSource`, no `stale` source
+(`Discipline.noStale`), and the edge read from it is owning. The
+deletion list's headers are not read (a worklist node's count may be
+zeroed), so a persistent root needs `∉ D`. `tests/LeanObjectModelTests/RelyAccess.lean`'s `legal_stale_read`
+is a state of the global invariant outside the discipline, the call
+reading through an all-`stale` edge of its own object. -/
+theorem CallState.Reads.callAccessible_of_discipline {Q G : Nat → Prop} {cs : CallState}
+    {hf : Nat → Nat} {s : RunState} (hd : Discipline Q hf s) (hH : cs.view.heap = s.g.V.heap)
+    (hroots : ∀ q, 0 < cs.held q ∨ G q →
+      0 < s.mine q + hf q ∨ (∃ o, s.g.V.heap q = some o ∧ o.1.rc = 0) ∧ q ∉ s.g.D)
+    {x : Nat} (h : cs.Reads G x) : CallAccessible hf s x ∧ x ∉ s.g.D :=
+  CallState.Reads.callAccessible_of_disciplineP hd hH hroots h
 
 /-- Conversely, what the call reaches it reads, for a call state over
 the run state's heap whose roots include the call's and its caller's

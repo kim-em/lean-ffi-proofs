@@ -61,6 +61,7 @@ import LeanObjectModelTests.MarkSpill
 import LeanObjectModelTests.EnvStepP
 import LeanObjectModelTests.LentMark
 import LeanObjectModelTests.LentPublished
+import LeanObjectModelTests.LiftP
 import LeanObjectModelTests.CallLift
 import LeanObjectModelTests.CallLiftI
 import LeanObjectModelTests.ApplyI

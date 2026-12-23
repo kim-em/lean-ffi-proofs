@@ -520,9 +520,10 @@ variable {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s₀ s' : RunState}
 
 /-- The discipline for fewer protected objects: each of its conditions
 on `Q` is asked of each object of `Q`, or (`reserved`, `markedHidden`)
-says a reserved or marked object is none of `Q`. -/
-theorem Discipline.mono {s : RunState} (hd : Discipline Q hf s) (hQ₀ : ∀ a, Q₀ a → Q a) :
-    Discipline Q₀ hf s :=
+says a reserved or marked object is none of `Q`.
+At a general run index `P`; `Discipline.mono` is its instance at `P = ⊥`. -/
+theorem DisciplineP.mono {Pw : Nat → Prop} {s : RunState} (hd : DisciplineP Q Pw hf s) (hQ₀ : ∀ a, Q₀ a → Q a) :
+    DisciplineP Q₀ Pw hf s :=
   { hd with
     present := fun a hq => hd.present a (hQ₀ a hq)
     notDeleting := fun a hq => hd.notDeleting a (hQ₀ a hq)
@@ -534,27 +535,51 @@ theorem Discipline.mono {s : RunState} (hd : Discipline Q hf s) (hQ₀ : ∀ a, 
     markedHidden := fun x hx => let ⟨h1, h2, h3, h4⟩ := hd.markedHidden x hx
       ⟨h1, fun hc h => h2 hc (hQ₀ x h), h3, h4⟩ }
 
+/-- The discipline for fewer protected objects: each of its conditions
+on `Q` is asked of each object of `Q`, or (`reserved`, `markedHidden`)
+says a reserved or marked object is none of `Q`. -/
+theorem Discipline.mono {s : RunState} (hd : Discipline Q hf s) (hQ₀ : ∀ a, Q₀ a → Q a) :
+    Discipline Q₀ hf s :=
+  DisciplineP.mono hd hQ₀
+
+/-- **The layout survives a run whose own steps protect fewer objects**
+(`GRun.callMut`'s runs: the call may update in place what the caller
+lends it, outside `Q₀`): `GRun.laid` for them.
+At a general run index `P`; `GRun.laidMut` is its instance at `P = ⊥`. -/
+theorem GRun.laidMutP {Pw : Nat → Prop} (h : GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) c p s₀ s')
+    (hd : DisciplineP Q Pw hf s₀) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hV : s₀.Laid A hf) : s'.Laid A hf := by
+  induction h with
+  | done => exact hV
+  | own hs _ ih => exact ih (hs.discipline_mut hQ₀ hM hd).2.1 (hs.laidP (hd.mono hQ₀) hV)
+  | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.laid hd hV)
+
 /-- **The layout survives a run whose own steps protect fewer objects**
 (`GRun.callMut`'s runs: the call may update in place what the caller
 lends it, outside `Q₀`): `GRun.laid` for them. -/
 theorem GRun.laidMut (h : GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p s₀ s')
     (hd : Discipline Q hf s₀) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
-    (hV : s₀.Laid A hf) : s'.Laid A hf := by
+    (hV : s₀.Laid A hf) : s'.Laid A hf :=
+  GRun.laidMutP h hd hQ₀ hM hV
+
+/-- **The storage tokens stay well formed along a run whose own steps
+protect fewer objects** (`GRun.callMut`'s): `GRun.tokens` for them.
+At a general run index `P`; `GRun.tokensMut` is its instance at `P = ⊥`. -/
+theorem GRun.tokensMutP {Pw : Nat → Prop} (h : GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) c p s₀ s')
+    (hd : DisciplineP Q Pw hf s₀) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hV : s₀.Laid A hf) (ht : s₀.g.TokensOK) : s'.g.TokensOK := by
   induction h with
-  | done => exact hV
-  | own hs _ ih => exact ih (hs.discipline_mut hQ₀ hM hd).2.1 (hs.laid (hd.mono hQ₀) hV)
-  | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.laid hd hV)
+  | done => exact ht
+  | own hs _ ih =>
+    exact ih (hs.discipline_mut hQ₀ hM hd).2.1 (hs.laidP (hd.mono hQ₀) hV) (hs.tokens hV ht)
+  | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.laid hd hV) (hs.1.tokens hV ht)
 
 /-- **The storage tokens stay well formed along a run whose own steps
 protect fewer objects** (`GRun.callMut`'s): `GRun.tokens` for them. -/
 theorem GRun.tokensMut (h : GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p s₀ s')
     (hd : Discipline Q hf s₀) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
-    (hV : s₀.Laid A hf) (ht : s₀.g.TokensOK) : s'.g.TokensOK := by
-  induction h with
-  | done => exact ht
-  | own hs _ ih =>
-    exact ih (hs.discipline_mut hQ₀ hM hd).2.1 (hs.laid (hd.mono hQ₀) hV) (hs.tokens hV ht)
-  | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.laid hd hV) (hs.1.tokens hV ht)
+    (hV : s₀.Laid A hf) (ht : s₀.g.TokensOK) : s'.g.TokensOK :=
+  GRun.tokensMutP h hd hQ₀ hM hV ht
 
 end MixedRuns
 
@@ -1626,8 +1651,5 @@ theorem OtherStepP.resume : type_of% @OtherStep.resume := @OtherStep.resume
 
 /-- `Discipline.callee` under the dot name of `DisciplineP`, at `P = ⊥`. -/
 theorem DisciplineP.callee : type_of% @Discipline.callee := @Discipline.callee
-
-/-- `Discipline.mono` under the dot name of `DisciplineP`, at `P = ⊥`. -/
-theorem DisciplineP.mono : type_of% @Discipline.mono := @Discipline.mono
 
 end LeanObjectModel

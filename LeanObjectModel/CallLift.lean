@@ -537,11 +537,12 @@ section Refs
 variable {Q : Nat → Prop} {hf : Nat → Nat} {κ : RunState} {K : List InFlight} {s : CallState}
   {Qm : Nat → Prop} {R Rv : List (Nat × Nat)}
 
-/-- **A retain as `Prim.incRefN`.** -/
-theorem CallStep.liftRetainOp {G : Nat → Prop} {a n : Nat} {V' : AllocView} {rd' : ByteReader}
+/-- **A retain as `Prim.incRefN`.**
+At a general run index `P`; `CallStep.liftRetainOp` is its instance at `P = ⊥`. -/
+theorem CallStep.liftRetainOpP {Pw : Nat → Prop} {G : Nat → Prop} {a n : Nat} {V' : AllocView} {rd' : ByteReader}
     (hidle : κ.g.CallIdle)
     (hr : s.Reads G a) (hn : n < addrSpace) (hi : IncRefN a n s.view s.bytes (.ok (V', rd')))
-    (hd : Discipline Q hf (κ.liftIn K s R Rv)) (hl : (κ.liftIn K s R Rv).Laid A hf)
+    (hd : DisciplineP Q Pw hf (κ.liftIn K s R Rv)) (hl : (κ.liftIn K s R Rv).Laid A hf)
     (hroots : ∀ q, G q → 0 < s.held q + hf q ∨ (∃ o, s.view.heap q = some o ∧ o.1.rc = 0) ∧
       q ∉ (κ.liftIn K s R Rv).g.D)
     (hQ : Q a → ∀ o, s.view.heap a = some o → o.1.rc ≤ 0) :
@@ -549,7 +550,7 @@ theorem CallStep.liftRetainOp {G : Nat → Prop} {a n : Nat} {V' : AllocView} {r
       OwnStepM A Ψ Q Qm hf (fun _ => 0) (fun q => if q = a then n else 0) (κ.liftIn K s R Rv)
         (κ.liftIn (K ++ List.replicate (incSkipped o.1.rc n) (.skippedInc a))
           ⟨V', rd', fun q => s.held q + if q = a then n else 0, s.raw, s.resv⟩ R Rv) := by
-  obtain ⟨hca, haD⟩ := CallState.Reads.callAccessible_of_discipline (s := κ.liftIn K s R Rv) hd rfl
+  obtain ⟨hca, haD⟩ := CallState.Reads.callAccessible_of_disciplineP (s := κ.liftIn K s R Rv) hd rfl
     (fun q hq => hq.elim (fun h => .inl (by simp only [RunState.liftIn]; omega))
       fun h => hroots q h) hr
   have hcw : ∀ o, s.view.heap a = some o → CountWordAt A s.view s.bytes a := fun o ho =>
@@ -579,6 +580,20 @@ theorem CallStep.liftRetainOp {G : Nat → Prop} {a n : Nat} {V' : AllocView} {r
     · subst e; exact hca
     · simp [e] at hx
 
+/-- **A retain as `Prim.incRefN`.** -/
+theorem CallStep.liftRetainOp {G : Nat → Prop} {a n : Nat} {V' : AllocView} {rd' : ByteReader}
+    (hidle : κ.g.CallIdle)
+    (hr : s.Reads G a) (hn : n < addrSpace) (hi : IncRefN a n s.view s.bytes (.ok (V', rd')))
+    (hd : Discipline Q hf (κ.liftIn K s R Rv)) (hl : (κ.liftIn K s R Rv).Laid A hf)
+    (hroots : ∀ q, G q → 0 < s.held q + hf q ∨ (∃ o, s.view.heap q = some o ∧ o.1.rc = 0) ∧
+      q ∉ (κ.liftIn K s R Rv).g.D)
+    (hQ : Q a → ∀ o, s.view.heap a = some o → o.1.rc ≤ 0) :
+    ∃ o, s.view.heap a = some o ∧ ∀ {Qm : Nat → Prop},
+      OwnStepM A Ψ Q Qm hf (fun _ => 0) (fun q => if q = a then n else 0) (κ.liftIn K s R Rv)
+        (κ.liftIn (K ++ List.replicate (incSkipped o.1.rc n) (.skippedInc a))
+          ⟨V', rd', fun q => s.held q + if q = a then n else 0, s.raw, s.resv⟩ R Rv) :=
+  CallStep.liftRetainOpP hidle hr hn hi hd hl hroots hQ
+
 end Refs
 
 /-- An in-place change of kind (`InPlace`) of an object at count 1 is
@@ -596,11 +611,11 @@ variable {Q : Nat → Prop} {hf : Nat → Nat} {κ : RunState} {K : List InFligh
   {Qm : Nat → Prop} {R Rv : List (Nat × Nat)}
 
 /-- **A drop as `Prim.decRef`** (`OwnStep.decRefRun_skips`), its skips
-`DropSkips`'. -/
-theorem CallStep.liftDropOpIdle {a : Nat} {V' : AllocView} {rd' : ByteReader} (hidle : κ.g.CallIdle)
+`DropSkips`'. At a general run index `P`; `CallStep.liftDropOpIdle` is its instance at `P = ⊥`. -/
+theorem CallStep.liftDropOpIdleP {Pw : Nat → Prop} {a : Nat} {V' : AllocView} {rd' : ByteReader} (hidle : κ.g.CallIdle)
     (hh : 0 < s.held a)
     (hT : TaskFree s.view.heap a) (hdec : DecRef a s.view s.bytes (.ok (V', rd')))
-    (hd : Discipline Q hf (κ.liftIn K s R Rv)) (hl : (κ.liftIn K s R Rv).Laid A hf)
+    (hd : DisciplineP Q Pw hf (κ.liftIn K s R Rv)) (hl : (κ.liftIn K s R Rv).Laid A hf)
     (hfr : ∀ c, DropExhausts s.view.heap a c → ∀ o, s.view.heap c = some o →
       AllocBacked s.view c o ∧ (c ≠ a → Packable c))
     (hQd : ∀ x o, Q x → s.view.heap x = some o → 0 < o.1.rc → ¬ DropTouches s.view.heap a x) :
@@ -621,6 +636,21 @@ theorem CallStep.liftDropOpIdle {a : Nat} {V' : AllocView} {rd' : ByteReader} (h
     · simp only [e, ite_false]; omega
   · simp only [RunState.liftIn, single]
 
+/-- **A drop as `Prim.decRef`** (`OwnStep.decRefRun_skips`), its skips
+`DropSkips`'. -/
+theorem CallStep.liftDropOpIdle {a : Nat} {V' : AllocView} {rd' : ByteReader} (hidle : κ.g.CallIdle)
+    (hh : 0 < s.held a)
+    (hT : TaskFree s.view.heap a) (hdec : DecRef a s.view s.bytes (.ok (V', rd')))
+    (hd : Discipline Q hf (κ.liftIn K s R Rv)) (hl : (κ.liftIn K s R Rv).Laid A hf)
+    (hfr : ∀ c, DropExhausts s.view.heap a c → ∀ o, s.view.heap c = some o →
+      AllocBacked s.view c o ∧ (c ≠ a → Packable c))
+    (hQd : ∀ x o, Q x → s.view.heap x = some o → 0 < o.1.rc → ¬ DropTouches s.view.heap a x) :
+    ∃ L₂, DropSkips s.view.heap V'.heap a L₂ ∧ ∀ {Qm : Nat → Prop} {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
+      GRun (fun c p s s' => OwnStepM A Ψ Q Qm hf c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle) env
+        (single a) (fun _ => 0) (κ.liftIn K s R Rv)
+        (κ.liftIn (K ++ L₂) ⟨V', rd', fun q => s.held q - if q = a then 1 else 0, s.raw, s.resv⟩ R Rv) :=
+  CallStep.liftDropOpIdleP hidle hh hT hdec hd hl hfr hQd
+
 /-- `CallStep.liftDropOpIdle` without the idle states. -/
 theorem CallStep.liftDropOp {a : Nat} {V' : AllocView} {rd' : ByteReader} (hidle : κ.g.CallIdle)
     (hh : 0 < s.held a)
@@ -637,11 +667,11 @@ theorem CallStep.liftDropOp {a : Nat} {V' : AllocView} {rd' : ByteReader} (hidle
 
 /-- **A free as `Prim.freeObject`**: no ledger entry is from the object
 (`Discipline.noSrc_of_mine`), so its references come out whole and the
-ledger is kept. -/
-theorem CallStep.liftFreeOp {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader}
+ledger is kept. At a general run index `P`; `CallStep.liftFreeOp` is its instance at `P = ⊥`. -/
+theorem CallStep.liftFreeOpP {Pw : Nat → Prop} {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader}
     (hidle : κ.g.CallIdle)
     (hh : 0 < s.held a) (ho : s.view.heap a = some o) (h1 : o.1.rc = 1) (hk : FreeObjectKind o.2)
-    (hfo : FreeObject a s.view s.bytes (.ok (V', rd'))) (hd : Discipline Q hf (κ.liftIn K s R Rv))
+    (hfo : FreeObject a s.view s.bytes (.ok (V', rd'))) (hd : DisciplineP Q Pw hf (κ.liftIn K s R Rv))
     (hl : (κ.liftIn K s R Rv).Laid A hf) (hQa : ¬ Q a) (hso : StaleOnly (κ.liftIn K s R Rv).g.L a)
     (hab : AllocBacked s.view a o) :
     OwnStepM A Ψ Q Qm hf (single a) (fun q => o.2.refs.count q) (κ.liftIn K s R Rv)
@@ -682,16 +712,31 @@ theorem CallStep.liftFreeOp {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteRead
     · rw [e]; simp only [ite_true]; omega
     · simp only [e, ite_false]; omega
 
+/-- **A free as `Prim.freeObject`**: no ledger entry is from the object
+(`Discipline.noSrc_of_mine`), so its references come out whole and the
+ledger is kept. -/
+theorem CallStep.liftFreeOp {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader}
+    (hidle : κ.g.CallIdle)
+    (hh : 0 < s.held a) (ho : s.view.heap a = some o) (h1 : o.1.rc = 1) (hk : FreeObjectKind o.2)
+    (hfo : FreeObject a s.view s.bytes (.ok (V', rd'))) (hd : Discipline Q hf (κ.liftIn K s R Rv))
+    (hl : (κ.liftIn K s R Rv).Laid A hf) (hQa : ¬ Q a) (hso : StaleOnly (κ.liftIn K s R Rv).g.L a)
+    (hab : AllocBacked s.view a o) :
+    OwnStepM A Ψ Q Qm hf (single a) (fun q => o.2.refs.count q) (κ.liftIn K s R Rv)
+      (κ.liftIn K ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q, s.raw,
+        s.resv⟩ R Rv) :=
+  CallStep.liftFreeOpP hidle hh ho h1 hk hfo hd hl hQa hso hab
+
 /-- **A write in place as `OwnStepM.update`**, the whole object rewritten
 (`UpdateAct.rewrite`): exclusive, for its only entries are `stale` ones
-(`GlobalInv.exclusive`), so private to the call. -/
-theorem CallStep.liftWriteOp {a : Nat} {o o' : Obj} {rd' : ByteReader} (hidle : κ.g.CallIdle)
+(`GlobalInv.exclusive`), so private to the call.
+At a general run index `P`; `CallStep.liftWriteOp` is its instance at `P = ⊥`. -/
+theorem CallStep.liftWriteOpP {Pw : Nat → Prop} {a : Nat} {o o' : Obj} {rd' : ByteReader} (hidle : κ.g.CallIdle)
     (hh : 0 < s.held a)
     (ho : s.view.heap a = some o) (h1 : o.1.rc = 1) (h1' : o'.1.rc = 1) (he : o'.extent = o.extent)
     (hip : InPlace o o') (hna : a ∉ o'.2.refs)
     (hle : ∀ q, o'.2.refs.count q ≤ s.held q + o.2.refs.count q)
     (hw : WritesOnly s.bytes rd' a o.extent) (hobj : ObjAt A rd' a o') (hz : ZeroPadded rd' a o')
-    (hd : Discipline Q hf (κ.liftIn K s R Rv)) (hQa : ¬ Q a) (hso : StaleOnly (κ.liftIn K s R Rv).g.L a)
+    (hd : DisciplineP Q Pw hf (κ.liftIn K s R Rv)) (hQa : ¬ Q a) (hso : StaleOnly (κ.liftIn K s R Rv).g.L a)
     (hutf : ∀ cap len data cap' len' data', o.2 = .string cap len data →
       o'.2 = .string cap' len' data' → Utf8Length data len → Utf8Length data' len') :
     OwnStepM A Ψ Q Qm hf (fun q => o'.2.refs.count q - o.2.refs.count q)
@@ -738,6 +783,24 @@ theorem CallStep.liftWriteOp {a : Nat} {o o' : Obj} {rd' : ByteReader} (hidle : 
     simp [RunState.liftIn, LeanHeap.set, hz]
   · rfl
 
+/-- **A write in place as `OwnStepM.update`**, the whole object rewritten
+(`UpdateAct.rewrite`): exclusive, for its only entries are `stale` ones
+(`GlobalInv.exclusive`), so private to the call. -/
+theorem CallStep.liftWriteOp {a : Nat} {o o' : Obj} {rd' : ByteReader} (hidle : κ.g.CallIdle)
+    (hh : 0 < s.held a)
+    (ho : s.view.heap a = some o) (h1 : o.1.rc = 1) (h1' : o'.1.rc = 1) (he : o'.extent = o.extent)
+    (hip : InPlace o o') (hna : a ∉ o'.2.refs)
+    (hle : ∀ q, o'.2.refs.count q ≤ s.held q + o.2.refs.count q)
+    (hw : WritesOnly s.bytes rd' a o.extent) (hobj : ObjAt A rd' a o') (hz : ZeroPadded rd' a o')
+    (hd : Discipline Q hf (κ.liftIn K s R Rv)) (hQa : ¬ Q a) (hso : StaleOnly (κ.liftIn K s R Rv).g.L a)
+    (hutf : ∀ cap len data cap' len' data', o.2 = .string cap len data →
+      o'.2 = .string cap' len' data' → Utf8Length data len → Utf8Length data' len') :
+    OwnStepM A Ψ Q Qm hf (fun q => o'.2.refs.count q - o.2.refs.count q)
+      (fun q => o.2.refs.count q - o'.2.refs.count q) (κ.liftIn K s R Rv)
+      (κ.liftIn K ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
+        fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw, s.resv⟩ R Rv) :=
+  CallStep.liftWriteOpP hidle hh ho h1 h1' he hip hna hle hw hobj hz hd hQa hso hutf
+
 end Refs2
 
 /-! ## One operation, and a run -/
@@ -753,11 +816,12 @@ duplicate-free), to the next state lifted with those lists as the
 operation leaves them (`tokNext`), in a laid-out state of the discipline
 with well-formed tokens, `κ`'s own marking idle (so every lifted
 state's), under its domain (`LiftStepOK`), the ledger gaining the skips
-the operation records (`CallStepSkips`). -/
-theorem CallStep.liftOwnInIdle {K : List InFlight} {s t : CallState} {R Rv : List (Nat × Nat)}
+the operation records (`CallStepSkips`).
+At a general run index `P`; `CallStep.liftOwnInIdle` is its instance at `P = ⊥`. -/
+theorem CallStep.liftOwnInIdleP {Pw : Nat → Prop} {K : List InFlight} {s t : CallState} {R Rv : List (Nat × Nat)}
     (hidle : κ.g.CallIdle) (hR : ∀ b ∈ s.raw, b ∈ R) (hRv : ∀ b ∈ s.resv, b ∈ Rv)
     (hrv : (s.raw ++ s.resv).Nodup) (h : CallStep E G s t)
-    (hd : Discipline Q hf (κ.liftIn K s R Rv)) (hl : (κ.liftIn K s R Rv).Laid A hf)
+    (hd : DisciplineP Q Pw hf (κ.liftIn K s R Rv)) (hl : (κ.liftIn K s R Rv).Laid A hf)
     (ht : (κ.liftIn K s R Rv).g.TokensOK) (hdom : LiftStepOK Q hf G (κ.liftIn K s R Rv) s t) :
     ∃ K₂, CallStepSkips s t K₂ ∧ ∃ c p, ∀ {Qm : Nat → Prop} {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
       GRun (fun c p s s' => OwnStepM A Ψ Q Qm hf c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle) env c p
@@ -772,12 +836,12 @@ theorem CallStep.liftOwnInIdle {K : List InFlight} {s t : CallState} {R Rv : Lis
   cases h with
   | retain hr hn hi =>
     obtain ⟨hroots, hQ⟩ := hdR _ _ hr hi rfl
-    obtain ⟨o, ho, hst⟩ := CallStep.liftRetainOp hidle hr hn hi hd hl hroots hQ
+    obtain ⟨o, ho, hst⟩ := CallStep.liftRetainOpP hidle hr hn hi hd hl hroots hQ
     dsimp only; rw [tokNext_same, tokNext_same]
     exact ⟨_, .inl ⟨_, _, o, ho, hi, fun _ => rfl, rfl⟩, _, _, GRun.oneIdle hst hidle hidle⟩
   | drop hh hT hdec =>
     obtain ⟨hfr, hQd⟩ := hdD _ hh hdec rfl
-    obtain ⟨L₂, hS, hrun⟩ := CallStep.liftDropOpIdle hidle hh hT hdec hd hl hfr hQd
+    obtain ⟨L₂, hS, hrun⟩ := CallStep.liftDropOpIdleP hidle hh hT hdec hd hl hfr hQd
     dsimp only; rw [tokNext_same, tokNext_same]
     exact ⟨L₂, .inr (.inl ⟨_, hh, hdec, fun _ => rfl, hS⟩), _, _, hrun⟩
   | alloc hp _ hmx hA =>
@@ -801,7 +865,7 @@ theorem CallStep.liftOwnInIdle {K : List InFlight} {s t : CallState} {R Rv : Lis
       refine ⟨[], .inr (.inr (.inr (.inr (.inl ⟨rfl, a, o, o', ho, h1, rfl, fun _ => rfl⟩)))),
         fun q => o'.2.refs.count q - o.2.refs.count q, fun q => o.2.refs.count q - o'.2.refs.count q, ?_⟩
       dsimp only; rw [List.append_nil, tokNext_same, tokNext_same]
-      exact GRun.oneIdle (CallStep.liftWriteOp hidle hh ho h1 h1' he hip hna hle hw hobj hz hd hQa hso hutf) hidle hidle
+      exact GRun.oneIdle (CallStep.liftWriteOpP hidle hh ho h1 h1' he hip hna hle hw hobj hz hd hQa hso hutf) hidle hidle
     · simp only [ne_eq, not_or, Classical.not_not] at hc
       obtain ⟨rfl, rfl⟩ := hc
       have hset : s.view.heap.set a o' = s.view.heap := funext fun c => by
@@ -820,7 +884,7 @@ theorem CallStep.liftOwnInIdle {K : List InFlight} {s t : CallState} {R Rv : Lis
     refine ⟨[], .inr (.inr (.inr (.inr (.inr ⟨rfl, a, o, ho, h1, by rw [hV']; rfl,
       fun _ => rfl⟩)))), single a, fun q => o.2.refs.count q, ?_⟩
     dsimp only; rw [List.append_nil, tokNext_same, tokNext_same]
-    exact GRun.oneIdle (CallStep.liftFreeOp hidle hh ho h1 hk hfo hd hl hQa hso hab) hidle hidle
+    exact GRun.oneIdle (CallStep.liftFreeOpP hidle hh ho h1 hk hfo hd hl hQa hso hab) hidle hidle
   | @freeRaw p n _ hb hw =>
     have hnv : (p, n) ∉ Rv := fun hm =>
       (List.nodup_append.mp hnd).2.2 _ (hR _ hb) _ hm rfl
@@ -846,6 +910,38 @@ theorem CallStep.liftOwnInIdle {K : List InFlight} {s t : CallState} {R Rv : Lis
     dsimp only; rw [List.append_nil, tokNext_same, tokNext_cons hx]
     exact GRun.oneIdle (CallStep.liftReserveOp hidle hR hRv hRes ht) hidle hidle
 
+/-- **Each operation of a call is a run of the call's own steps** from
+the state where it runs, lifted with the global token lists `R` and
+`Rv` (the call's raw and reserved blocks among them, its tokens
+duplicate-free), to the next state lifted with those lists as the
+operation leaves them (`tokNext`), in a laid-out state of the discipline
+with well-formed tokens, `κ`'s own marking idle (so every lifted
+state's), under its domain (`LiftStepOK`), the ledger gaining the skips
+the operation records (`CallStepSkips`). -/
+theorem CallStep.liftOwnInIdle {K : List InFlight} {s t : CallState} {R Rv : List (Nat × Nat)}
+    (hidle : κ.g.CallIdle) (hR : ∀ b ∈ s.raw, b ∈ R) (hRv : ∀ b ∈ s.resv, b ∈ Rv)
+    (hrv : (s.raw ++ s.resv).Nodup) (h : CallStep E G s t)
+    (hd : Discipline Q hf (κ.liftIn K s R Rv)) (hl : (κ.liftIn K s R Rv).Laid A hf)
+    (ht : (κ.liftIn K s R Rv).g.TokensOK) (hdom : LiftStepOK Q hf G (κ.liftIn K s R Rv) s t) :
+    ∃ K₂, CallStepSkips s t K₂ ∧ ∃ c p, ∀ {Qm : Nat → Prop} {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
+      GRun (fun c p s s' => OwnStepM A Ψ Q Qm hf c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle) env c p
+        (κ.liftIn K s R Rv)
+        (κ.liftIn (K ++ K₂) t (tokNext s.raw t.raw R) (tokNext s.resv t.resv Rv)) :=
+  CallStep.liftOwnInIdleP hidle hR hRv hrv h hd hl ht hdom
+
+/-- `CallStep.liftOwnInIdle` without the idle states.
+At a general run index `P`; `CallStep.liftOwnIn` is its instance at `P = ⊥`. -/
+theorem CallStep.liftOwnInP {Pw : Nat → Prop} {K : List InFlight} {s t : CallState} {R Rv : List (Nat × Nat)}
+    (hidle : κ.g.CallIdle) (hR : ∀ b ∈ s.raw, b ∈ R) (hRv : ∀ b ∈ s.resv, b ∈ Rv)
+    (hrv : (s.raw ++ s.resv).Nodup) (h : CallStep E G s t)
+    (hd : DisciplineP Q Pw hf (κ.liftIn K s R Rv)) (hl : (κ.liftIn K s R Rv).Laid A hf)
+    (ht : (κ.liftIn K s R Rv).g.TokensOK) (hdom : LiftStepOK Q hf G (κ.liftIn K s R Rv) s t) :
+    ∃ K₂, CallStepSkips s t K₂ ∧ ∃ c p, ∀ {Qm : Nat → Prop} {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
+      GRun (OwnStepM A Ψ Q Qm hf) env c p (κ.liftIn K s R Rv)
+        (κ.liftIn (K ++ K₂) t (tokNext s.raw t.raw R) (tokNext s.resv t.resv Rv)) :=
+  let ⟨K₂, hS, c, p, h⟩ := CallStep.liftOwnInIdleP (Ψ := Ψ) hidle hR hRv hrv h hd hl ht hdom
+  ⟨K₂, hS, c, p, fun {Qm env} => (h (Qm := Qm) (env := env)).ofIdle⟩
+
 /-- `CallStep.liftOwnInIdle` without the idle states. -/
 theorem CallStep.liftOwnIn {K : List InFlight} {s t : CallState} {R Rv : List (Nat × Nat)}
     (hidle : κ.g.CallIdle) (hR : ∀ b ∈ s.raw, b ∈ R) (hRv : ∀ b ∈ s.resv, b ∈ Rv)
@@ -855,8 +951,7 @@ theorem CallStep.liftOwnIn {K : List InFlight} {s t : CallState} {R Rv : List (N
     ∃ K₂, CallStepSkips s t K₂ ∧ ∃ c p, ∀ {Qm : Nat → Prop} {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
       GRun (OwnStepM A Ψ Q Qm hf) env c p (κ.liftIn K s R Rv)
         (κ.liftIn (K ++ K₂) t (tokNext s.raw t.raw R) (tokNext s.resv t.resv Rv)) :=
-  let ⟨K₂, hS, c, p, h⟩ := CallStep.liftOwnInIdle (Ψ := Ψ) hidle hR hRv hrv h hd hl ht hdom
-  ⟨K₂, hS, c, p, fun {Qm env} => (h (Qm := Qm) (env := env)).ofIdle⟩
+  CallStep.liftOwnInP hidle hR hRv hrv h hd hl ht hdom
 
 /-- The global token lists after an operation of a call whose tokens are
 in front of the others' (`X` and `Y`): the call's new ones in front of
@@ -1071,8 +1166,9 @@ theorem GState.ChainTo.present {g : GState} {chain : List Nat} {a : Nat} (h : g.
 the threads' references outside the call as the base: with no skipped
 acquisition and no undercounting reset of it on `L`, its lenders'
 parked references and its credits are within it (`Discipline.committed`,
-the suffix's acquisitions only adding slack). -/
-theorem Discipline.keptBalance_le {L K : List InFlight} (hd : Discipline Q hf κ)
+the suffix's acquisitions only adding slack).
+At a general run index `P`; `Discipline.keptBalance_le` is its instance at `P = ⊥`. -/
+theorem DisciplineP.keptBalance_le {Pw : Nat → Prop} {L K : List InFlight} (hd : DisciplineP Q Pw hf κ)
     (hL : κ.g.L = L ++ K) {y : Nat} (h1 : L.count (.skippedInc y) = 0) (h2 : resetDown L y = 0) :
     ((κ.g.pendHeld y + L.count (.decPending y) + L.count (.skippedDrop y) +
       L.count (.ghost y) + resetUp L y : Nat) : Int) ≤
@@ -1082,11 +1178,24 @@ theorem Discipline.keptBalance_le {L K : List InFlight} (hd : Discipline Q hf κ
   unfold keptBalance; rw [ledgerAt_eq_counts]; unfold acquiring
   rw [h1, h2]; simp only []; omega
 
+/-- **A tracked object's balance** on a prefix `L` of the ledger, with
+the threads' references outside the call as the base: with no skipped
+acquisition and no undercounting reset of it on `L`, its lenders'
+parked references and its credits are within it (`Discipline.committed`,
+the suffix's acquisitions only adding slack). -/
+theorem Discipline.keptBalance_le {L K : List InFlight} (hd : Discipline Q hf κ)
+    (hL : κ.g.L = L ++ K) {y : Nat} (h1 : L.count (.skippedInc y) = 0) (h2 : resetDown L y = 0) :
+    ((κ.g.pendHeld y + L.count (.decPending y) + L.count (.skippedDrop y) +
+      L.count (.ghost y) + resetUp L y : Nat) : Int) ≤
+      keptBalance (fun q => κ.g.held q - κ.mine q) L y :=
+  DisciplineP.keptBalance_le hd hL h1 h2
+
 /-- **An owning edge from a kept object keeps its target** (`Kept.edge`),
 allocated and off the deletion list, on a prefix `L` of the ledger:
 when tracked, with no skipped acquisition and no undercounting reset of
-it on `L` (`Discipline.keptBalance_le`). -/
-theorem Discipline.kept_edge {L K : List InFlight} (hd : Discipline Q hf κ)
+it on `L` (`Discipline.keptBalance_le`).
+At a general run index `P`; `Discipline.kept_edge` is its instance at `P = ⊥`. -/
+theorem DisciplineP.kept_edge {Pw : Nat → Prop} {L K : List InFlight} (hd : DisciplineP Q Pw hf κ)
     (hL : κ.g.L = L ++ K) {y x : Nat} {ox : Obj}
     (hy : Kept (fun q => κ.g.held q - κ.mine q) L κ.g.D κ.g.V.heap y) (he : κ.g.OwnsEdge y x)
     (hxD : x ∉ κ.g.D) (hox : κ.g.V.heap x = some ox)
@@ -1101,10 +1210,23 @@ theorem Discipline.kept_edge {L K : List InFlight} (hd : Discipline Q hf κ)
     have := hd.keptBalance_le hL hn.1 hn.2
     exact .edge hy hoy (by omega) hxD (by omega)
 
+/-- **An owning edge from a kept object keeps its target** (`Kept.edge`),
+allocated and off the deletion list, on a prefix `L` of the ledger:
+when tracked, with no skipped acquisition and no undercounting reset of
+it on `L` (`Discipline.keptBalance_le`). -/
+theorem Discipline.kept_edge {L K : List InFlight} (hd : Discipline Q hf κ)
+    (hL : κ.g.L = L ++ K) {y x : Nat} {ox : Obj}
+    (hy : Kept (fun q => κ.g.held q - κ.mine q) L κ.g.D κ.g.V.heap y) (he : κ.g.OwnsEdge y x)
+    (hxD : x ∉ κ.g.D) (hox : κ.g.V.heap x = some ox)
+    (hneg : (rcKind ox.1.rc).logical.isSome → L.count (.skippedInc x) = 0 ∧ resetDown L x = 0) :
+    Kept (fun q => κ.g.held q - κ.mine q) L κ.g.D κ.g.V.heap x :=
+  DisciplineP.kept_edge hd hL hy he hxD hox hneg
+
 /-- **No tracked object is undercounted on a part of the ledger**
 (`Discipline.ledgerWF`): no skipped acquisition of it, and no reset
-lowering its count. -/
-theorem Discipline.noUndercount_of_tracked {L K : List InFlight} (hd : Discipline Q hf κ)
+lowering its count.
+At a general run index `P`; `Discipline.noUndercount_of_tracked` is its instance at `P = ⊥`. -/
+theorem DisciplineP.noUndercount_of_tracked {Pw : Nat → Prop} {L K : List InFlight} (hd : DisciplineP Q Pw hf κ)
     (hL : κ.g.L = L ++ K) {y : Nat} {o : Obj} (ho : κ.g.V.heap y = some o)
     (ht : (rcKind o.1.rc).logical.isSome) :
     L.count (.skippedInc y) = 0 ∧ resetDown L y = 0 := by
@@ -1114,10 +1236,25 @@ theorem Discipline.noUndercount_of_tracked {L K : List InFlight} (hd : Disciplin
   exact ⟨List.count_eq_zero.mpr fun hx => hn (.inl (hmem _ hx)),
     resetDown_eq_zero fun d hx => Classical.byContradiction fun h => hn (.inr ⟨d, by omega, hmem _ hx⟩)⟩
 
-/-- No `reset` of weight 0 is on a part of the ledger (`Discipline.ledgerWF`). -/
-theorem Discipline.no_zero_reset {L K : List InFlight} (hd : Discipline Q hf κ)
+/-- **No tracked object is undercounted on a part of the ledger**
+(`Discipline.ledgerWF`): no skipped acquisition of it, and no reset
+lowering its count. -/
+theorem Discipline.noUndercount_of_tracked {L K : List InFlight} (hd : Discipline Q hf κ)
+    (hL : κ.g.L = L ++ K) {y : Nat} {o : Obj} (ho : κ.g.V.heap y = some o)
+    (ht : (rcKind o.1.rc).logical.isSome) :
+    L.count (.skippedInc y) = 0 ∧ resetDown L y = 0 :=
+  DisciplineP.noUndercount_of_tracked hd hL ho ht
+
+/-- No `reset` of weight 0 is on a part of the ledger (`Discipline.ledgerWF`).
+At a general run index `P`; `Discipline.no_zero_reset` is its instance at `P = ⊥`. -/
+theorem DisciplineP.no_zero_reset {Pw : Nat → Prop} {L K : List InFlight} (hd : DisciplineP Q Pw hf κ)
     (hL : κ.g.L = L ++ K) (c : Nat) : InFlight.reset c 0 ∉ L := fun hx =>
   hd.ledgerWF.resetNonzero c 0 (by rw [hL]; exact List.mem_append_left _ hx) rfl
+
+/-- No `reset` of weight 0 is on a part of the ledger (`Discipline.ledgerWF`). -/
+theorem Discipline.no_zero_reset {L K : List InFlight} (hd : Discipline Q hf κ)
+    (hL : κ.g.L = L ++ K) (c : Nat) : InFlight.reset c 0 ∉ L :=
+  DisciplineP.no_zero_reset hd hL c
 
 /-- **The attributed increments' keeping, from the writers' lender
 records** (what was the premise `hedge` of `Discipline.callReads_at`,
@@ -1130,8 +1267,9 @@ lender (`PendingEdgesWF.edgeLender`, `EdgeWriter.WF.lend`) is its
 destination or its copy's source, with an owning edge to the target,
 off the deletion list and parked by the writer, so a funded root when
 tracked (`Discipline.committed`); a destination has no negative
-correction (`EdgeWriter.WF.noNeg`). -/
-theorem Discipline.hedge_of_writers_held {L K : List InFlight} {s : CallState} (hd : Discipline Q hf κ)
+correction (`EdgeWriter.WF.noNeg`).
+At a general run index `P`; `Discipline.hedge_of_writers_held` is its instance at `P = ⊥`. -/
+theorem DisciplineP.hedge_of_writers_held {Pw : Nat → Prop} {L K : List InFlight} {s : CallState} (hd : DisciplineP Q Pw hf κ)
     (hL : κ.g.L = L ++ K) (hV : s.view = κ.g.V) (hheld : s.held = κ.mine)
     (hroots : ∀ g, G g → 0 < s.held g + hf g ∨ (∃ o, κ.g.V.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D)
     (hneg : ∀ y o, κ.g.V.heap y = some o → (rcKind o.1.rc).logical.isSome →
@@ -1142,7 +1280,7 @@ theorem Discipline.hedge_of_writers_held {L K : List InFlight} {s : CallState} (
       Kept (fun q => κ.g.held q - κ.mine q) L κ.g.D κ.g.V.heap c := by
   intro r c o hx hc ho _
   have hle : ∀ q, κ.mine q ≤ κ.g.held q := fun q => by have := hd.held_ge q; omega
-  have hcD : c ∉ κ.g.D := (CallState.Reads.callAccessible_of_discipline hd (by rw [hV])
+  have hcD : c ∉ κ.g.D := (CallState.Reads.callAccessible_of_disciplineP hd (by rw [hV])
       (fun q hq => hq.elim (fun h => .inl (by rw [hheld] at h; omega))
         fun h => (hroots q h).imp (fun h => by rw [hheld] at h; omega) id) hc).2
   have hmem : ∀ x ∈ L, x ∈ κ.g.L := fun x hx => by rw [hL]; exact List.mem_append_left _ hx
@@ -1184,6 +1322,29 @@ theorem Discipline.hedge_of_writers_held {L K : List InFlight} {s : CallState} (
       exact .root hyD (by omega)
   exact hd.kept_edge hL hky hown hcD ho fun ht => hneg c o ho ht (.inl hc)
 
+/-- **The attributed increments' keeping, from the writers' lender
+records** (what was the premise `hedge` of `Discipline.callReads_at`,
+`callReads_lift` and `callReads`, dropped in D2e, those lemmas now
+deriving it through `Discipline.hedge_kept`): at a call's state, as there, every attributed increment's
+target the call reads at a tracked count is kept, given no skipped
+acquisition or undercounting reset (on `L`) of a tracked object the call
+reads or a writer's node (its copy's source). The target's writer's
+lender (`PendingEdgesWF.edgeLender`, `EdgeWriter.WF.lend`) is its
+destination or its copy's source, with an owning edge to the target,
+off the deletion list and parked by the writer, so a funded root when
+tracked (`Discipline.committed`); a destination has no negative
+correction (`EdgeWriter.WF.noNeg`). -/
+theorem Discipline.hedge_of_writers_held {L K : List InFlight} {s : CallState} (hd : Discipline Q hf κ)
+    (hL : κ.g.L = L ++ K) (hV : s.view = κ.g.V) (hheld : s.held = κ.mine)
+    (hroots : ∀ g, G g → 0 < s.held g + hf g ∨ (∃ o, κ.g.V.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D)
+    (hneg : ∀ y o, κ.g.V.heap y = some o → (rcKind o.1.rc).logical.isSome →
+      (s.Reads G y ∨ ∃ w ∈ κ.g.writers, y ∈ w.nodes) →
+      L.count (.skippedInc y) = 0 ∧ resetDown L y = 0) :
+    ∀ r c o, InFlight.edgeInc r c ∈ L → s.Reads G c → κ.g.V.heap c = some o →
+      (rcKind o.1.rc).logical.isSome →
+      Kept (fun q => κ.g.held q - κ.mine q) L κ.g.D κ.g.V.heap c :=
+  fun x0 x1 x2 x3 => DisciplineP.hedge_of_writers_held hd hL hV hheld hroots hneg x0 x1 x2 x3
+
 /-- `Discipline.hedge_of_writers_held` with the globals rooted by the
 caller's frame alone. -/
 theorem Discipline.hedge_of_writers {L K : List InFlight} {s : CallState} (hd : Discipline Q hf κ)
@@ -1199,6 +1360,18 @@ theorem Discipline.hedge_of_writers {L K : List InFlight} {s : CallState} (hd : 
 
 /-- **Every attributed increment's tracked target the call reads is kept**,
 at a call's state of the discipline: `Discipline.hedge_of_writers`, no
+tracked object being undercounted (`Discipline.noUndercount_of_tracked`).
+At a general run index `P`; `Discipline.hedge_kept` is its instance at `P = ⊥`. -/
+theorem DisciplineP.hedge_kept {Pw : Nat → Prop} {L K : List InFlight} {s : CallState} (hd : DisciplineP Q Pw hf κ)
+    (hL : κ.g.L = L ++ K) (hV : s.view = κ.g.V) (hheld : s.held = κ.mine)
+    (hroots : ∀ g, G g → 0 < s.held g + hf g ∨ (∃ o, κ.g.V.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D) :
+    ∀ r c o, InFlight.edgeInc r c ∈ L → s.Reads G c → κ.g.V.heap c = some o →
+      (rcKind o.1.rc).logical.isSome →
+      Kept (fun q => κ.g.held q - κ.mine q) L κ.g.D κ.g.V.heap c :=
+  hd.hedge_of_writers_held hL hV hheld hroots fun _ _ ho ht _ => hd.noUndercount_of_tracked hL ho ht
+
+/-- **Every attributed increment's tracked target the call reads is kept**,
+at a call's state of the discipline: `Discipline.hedge_of_writers`, no
 tracked object being undercounted (`Discipline.noUndercount_of_tracked`). -/
 theorem Discipline.hedge_kept {L K : List InFlight} {s : CallState} (hd : Discipline Q hf κ)
     (hL : κ.g.L = L ++ K) (hV : s.view = κ.g.V) (hheld : s.held = κ.mine)
@@ -1206,7 +1379,7 @@ theorem Discipline.hedge_kept {L K : List InFlight} {s : CallState} (hd : Discip
     ∀ r c o, InFlight.edgeInc r c ∈ L → s.Reads G c → κ.g.V.heap c = some o →
       (rcKind o.1.rc).logical.isSome →
       Kept (fun q => κ.g.held q - κ.mine q) L κ.g.D κ.g.V.heap c :=
-  hd.hedge_of_writers_held hL hV hheld hroots fun _ _ ho ht _ => hd.noUndercount_of_tracked hL ho ht
+  fun x0 x1 x2 x3 => DisciplineP.hedge_kept hd hL hV hheld hroots x0 x1 x2 x3
 
 /-- **The ledger premise at a call's state, from the discipline**
 (`CallReads`, `LiftEntry.reads`), at a state `κ` whose view is the
@@ -1232,8 +1405,9 @@ and every attributed increment's target the call reads at a tracked count is
 kept, by the writer's lender records (`Discipline.hedge_kept`): the
 writer's slot backs it, but its own entry cancels that edge in the count,
 so the target may be held by the call's references alone, and the writer's
-parked destination or copy's source keeps it. -/
-theorem Discipline.callReads_at {L K : List InFlight} {s : CallState} (hd : Discipline Q hf κ)
+parked destination or copy's source keeps it.
+At a general run index `P`; `Discipline.callReads_at` is its instance at `P = ⊥`. -/
+theorem DisciplineP.callReads_at {Pw : Nat → Prop} {L K : List InFlight} {s : CallState} (hd : DisciplineP Q Pw hf κ)
     (hL : κ.g.L = L ++ K) (hV : s.view = κ.g.V) (hheld : s.held = κ.mine)
     (hroots : ∀ g, G g → 0 < s.held g + hf g ∨ (∃ o, κ.g.V.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D) :
     CallReads G (fun q => κ.g.held q - κ.mine q) L κ.g.D s := by
@@ -1246,7 +1420,7 @@ theorem Discipline.callReads_at {L K : List InFlight} {s : CallState} (hd : Disc
   have hle : ∀ q, κ.mine q ≤ κ.g.held q := fun q => by have := hd.held_ge q; omega
   have hacc : ∀ c, s.Reads G c →
       CallAccessible hf κ c ∧ c ∉ κ.g.D := fun c hc =>
-    CallState.Reads.callAccessible_of_discipline hd (by rw [hV])
+    CallState.Reads.callAccessible_of_disciplineP hd (by rw [hV])
       (fun q hq => hq.elim (fun h => .inl (by rw [hheld] at h; omega))
         fun h => (hroots q h).imp (fun h => by rw [hheld] at h; omega) id) hc
   -- the balance of a tracked object: its lenders' parked references and its credits
@@ -1363,6 +1537,37 @@ theorem Discipline.callReads_at {L K : List InFlight} {s : CallState} (hd : Disc
       exact .inr (hchain b o (.persistent chain) hok.1.1 hok (fun y hy => ⟨_, _, _, hl, hc, ⟨o, ho, htr⟩, hy⟩) hc
         (fun h0 h => by have := hpk (Lender.persistent chain).nodes[0]; omega) hcD ho)
 
+/-- **The ledger premise at a call's state, from the discipline**
+(`CallReads`, `LiftEntry.reads`), at a state `κ` whose view is the
+call's state's, whose call holds what that state holds, and whose
+ledger is `L` followed by `K` (the entries the premise is about first,
+then others, such as the skips a run records), with the threads'
+references outside the call (`κ.g.held - κ.mine`) as the base: no entry discounts an edge
+of what the call reads, which is visible (`Discipline.noStale`,
+`Discipline.pendingEdge`); the attributed increments are backed by their
+edges (`Discipline.pendingEdge`); and every entry without a source about
+an object the call reads at a tracked count is about a kept one
+(`Kept`): a credit (`decPending`, `skippedDrop`, `ghost`, a positive
+`reset`) or a lender's parked reference raises the balance to one
+(`Discipline.committed`), and a lender's chain of owning edges
+(`Discipline.pendWF`) keeps the target from its parked or persistent
+first object. The call's globals are rooted (`hroots`): held by the
+call or its caller, or persistent and off the deletion list.
+
+No tracked object is undercounted and no `reset` has weight 0
+(`Discipline.ledgerWF`, at every object: `Discipline.noUndercount_of_tracked`,
+`Discipline.no_zero_reset`), so the balances count no negative correction;
+and every attributed increment's target the call reads at a tracked count is
+kept, by the writer's lender records (`Discipline.hedge_kept`): the
+writer's slot backs it, but its own entry cancels that edge in the count,
+so the target may be held by the call's references alone, and the writer's
+parked destination or copy's source keeps it. -/
+theorem Discipline.callReads_at {L K : List InFlight} {s : CallState} (hd : Discipline Q hf κ)
+    (hL : κ.g.L = L ++ K) (hV : s.view = κ.g.V) (hheld : s.held = κ.mine)
+    (hroots : ∀ g, G g → 0 < s.held g + hf g ∨ (∃ o, κ.g.V.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D) :
+    CallReads G (fun q => κ.g.held q - κ.mine q) L κ.g.D s :=
+  DisciplineP.callReads_at hd hL hV hheld hroots
+
 /-- **The ledger premise at a lifted state of a call** (`RunState.lift`:
 the anchor `κ`'s ledger followed by the skips `K` the run records, the
 call's state `s`), from the discipline there, its globals rooted
@@ -1447,6 +1652,23 @@ theorem CallReads.dropSrc_of_entry {K : List InFlight} {s : CallState}
 /-- **Each operation's ledger condition** (`StepLedgerOK`), where it
 runs, from the same conditions and the discipline at the lifted state:
 what a retain reads the call reaches, so it is not being deleted
+(`CallState.Reads.callAccessible_of_discipline`).
+At a general run index `P`; `StepLedgerOK.of_entry` is its instance at `P = ⊥`. -/
+theorem StepLedgerOK.of_entryP {Pw : Nat → Prop} {K : List InFlight} {s t : CallState} {R Rv : List (Nat × Nat)}
+    (hd : DisciplineP Q Pw hf (κ.liftIn K s R Rv))
+    (hC : CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s K)
+    (hR : CallReads G (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s)
+    (hroots : ∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D) :
+    StepLedgerOK G κ.g.L κ.g.D s t :=
+  ⟨fun _ _ hr _ _ => (CallState.Reads.callAccessible_of_disciplineP (s := κ.liftIn K s R Rv) hd rfl
+      (fun q hq => hq.elim (fun h => .inl (by simp only [RunState.liftIn]; omega))
+        fun h => (hroots q h).imp (fun h => by simp only [RunState.liftIn]; omega) id) hr).2,
+    fun _ ha _ _ => hC.dropLedgerOK (fun _ => Nat.le_refl _) hR ha,
+    fun _ _ ha ho h1 _ => hC.exclusiveOK (fun _ => Nat.le_refl _) hR ha ho h1⟩
+
+/-- **Each operation's ledger condition** (`StepLedgerOK`), where it
+runs, from the same conditions and the discipline at the lifted state:
+what a retain reads the call reaches, so it is not being deleted
 (`CallState.Reads.callAccessible_of_discipline`). -/
 theorem StepLedgerOK.of_entry {K : List InFlight} {s t : CallState} {R Rv : List (Nat × Nat)}
     (hd : Discipline Q hf (κ.liftIn K s R Rv))
@@ -1454,11 +1676,7 @@ theorem StepLedgerOK.of_entry {K : List InFlight} {s t : CallState} {R Rv : List
     (hR : CallReads G (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s)
     (hroots : ∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D) :
     StepLedgerOK G κ.g.L κ.g.D s t :=
-  ⟨fun _ _ hr _ _ => (CallState.Reads.callAccessible_of_discipline (s := κ.liftIn K s R Rv) hd rfl
-      (fun q hq => hq.elim (fun h => .inl (by simp only [RunState.liftIn]; omega))
-        fun h => (hroots q h).imp (fun h => by simp only [RunState.liftIn]; omega) id) hr).2,
-    fun _ ha _ _ => hC.dropLedgerOK (fun _ => Nat.le_refl _) hR ha,
-    fun _ _ ha ho h1 _ => hC.exclusiveOK (fun _ => Nat.le_refl _) hR ha ho h1⟩
+  StepLedgerOK.of_entryP hd hC hR hroots
 
 /-- **A legal run is a run of the call's own steps, from the entry's
 conditions carried to the state where it starts**: in the discipline
@@ -1564,31 +1782,10 @@ hypothesis of the unfolded type too. A later theorem at a general `P`
 /-- `Discipline.callReads` under the dot name of `DisciplineP`, at `P = ⊥`. -/
 theorem DisciplineP.callReads : type_of% @Discipline.callReads := @Discipline.callReads
 
-/-- `Discipline.callReads_at` under the dot name of `DisciplineP`, at `P = ⊥`. -/
-theorem DisciplineP.callReads_at : type_of% @Discipline.callReads_at := @Discipline.callReads_at
-
 /-- `Discipline.callReads_lift` under the dot name of `DisciplineP`, at `P = ⊥`. -/
 theorem DisciplineP.callReads_lift : type_of% @Discipline.callReads_lift := @Discipline.callReads_lift
 
-/-- `Discipline.hedge_kept` under the dot name of `DisciplineP`, at `P = ⊥`. -/
-theorem DisciplineP.hedge_kept : type_of% @Discipline.hedge_kept := @Discipline.hedge_kept
-
 /-- `Discipline.hedge_of_writers` under the dot name of `DisciplineP`, at `P = ⊥`. -/
 theorem DisciplineP.hedge_of_writers : type_of% @Discipline.hedge_of_writers := @Discipline.hedge_of_writers
-
-/-- `Discipline.hedge_of_writers_held` under the dot name of `DisciplineP`, at `P = ⊥`. -/
-theorem DisciplineP.hedge_of_writers_held : type_of% @Discipline.hedge_of_writers_held := @Discipline.hedge_of_writers_held
-
-/-- `Discipline.keptBalance_le` under the dot name of `DisciplineP`, at `P = ⊥`. -/
-theorem DisciplineP.keptBalance_le : type_of% @Discipline.keptBalance_le := @Discipline.keptBalance_le
-
-/-- `Discipline.kept_edge` under the dot name of `DisciplineP`, at `P = ⊥`. -/
-theorem DisciplineP.kept_edge : type_of% @Discipline.kept_edge := @Discipline.kept_edge
-
-/-- `Discipline.noUndercount_of_tracked` under the dot name of `DisciplineP`, at `P = ⊥`. -/
-theorem DisciplineP.noUndercount_of_tracked : type_of% @Discipline.noUndercount_of_tracked := @Discipline.noUndercount_of_tracked
-
-/-- `Discipline.no_zero_reset` under the dot name of `DisciplineP`, at `P = ⊥`. -/
-theorem DisciplineP.no_zero_reset : type_of% @Discipline.no_zero_reset := @Discipline.no_zero_reset
 
 end LeanObjectModel
