@@ -48,11 +48,17 @@ the current count.
   at that frozen count to `LEAN_RC_STICKY - 1` (`checkA`, `checkB`,
   `commitB`, `commitA`). `getCommit`'s guard `LEAN_RC_STUCK_ST < rc - 1`
   decides: it holds at the frozen count and fails at a stuck one
-  (`commit_guard_stuck`). The frozen bound (`frozenBound_T`), the
+  (`commit_guard_stuck`; no `PendStep` takes a checked window at
+  `LEAN_RC_STUCK_ST + 1` to `incd`, `commit_rejected_stuck`). The frozen bound (`frozenBound_T`), the
   undercount bound (`ledgerWF_T`), `GState.KeepsBound` and
   `GState.KeepsSum` hold across the commit (`keeps_T`), and the global
   invariant and the records at every state (`inv_T`, `pendWF_T`; both
   refs allocated, the box reconciled by a `reset` correction).
+- **On encoded bytes, as other threads' steps** (`Laid`): from
+  `GetWindow`'s encoded open window (`τD`), the check and the commit are
+  `OtherStep`s (`otherE`, `otherF`), the discipline holding after each
+  (`discE`, `discF`), the bytes after the commit encoding the heap
+  (`lF_enc`).
 -/
 
 namespace LeanObjectModelTests.GetSplit
@@ -587,6 +593,23 @@ theorem commit_guard_stuck :
       ∀ o, t₃.V.heap 0x40 = some o → Layout.rcStuckSt < o.1.rc - 1 :=
   ⟨fun o ho => by cases ho; decide, fun o ho => by cases ho; decide⟩
 
+/-- The checked window at a stuck count `LEAN_RC_STUCK_ST + 1`. -/
+def tS : GState :=
+  ⟨Vw (Layout.rcStuckSt + 1) gx0, rdR (Layout.rcStuckSt + 1), heldOf [(0x40, 2)], [.incPending 0x40], [],
+    [], [], [], [], [.refGet 0x100 0x40 .checked (.persistent [])]⟩
+
+/-- **The commit at the stuck count is not a step** (`getCommit`'s guard):
+no `PendStep` at all takes the checked window there to `incd`, its entry
+spent. -/
+theorem commit_rejected_stuck (c p : Nat → Nat) (s' : GState)
+    (hp : s'.pend = [.refGet 0x100 0x40 .incd (.persistent [])]) : ¬ PendStep A c p tS s' := by
+  intro h
+  cases h <;> try simp_all [tS, Vw, lw, LeanHeap.ofList, List.lookup, RelySteps.box]
+  -- the commit: its guard fails
+  all_goals
+    subst_vars
+    simp_all
+
 /-- **The frozen bound holds across the stale add**, before and after. -/
 theorem frozenBound_T : t₃.FrozenBound 0x40 ∧ t₄.FrozenBound 0x40 :=
   ⟨⟨RelySteps.box S, rfl, by decide, by rw [pendRel_T t₃ (by decide) rfl rfl]; decide⟩,
@@ -624,5 +647,242 @@ theorem pendWF_T : t₀.PendingWF ∧ t₁.PendingWF ∧ t₂.PendingWF ∧ t₃
   have h2 := checkB.pendWF h1 fun _ _ _ h _ => by simp [t₂, t₁, wA, wB] at h
   have h3 := commitB.pendWF h2 fun _ _ _ h _ => by simp [t₃, t₂, wA, wB] at h
   ⟨pendWF_t₀, h1, h2, h3, commitA.pendWF h3 fun _ _ _ h _ => by simp [t₄, t₃, wA, wB] at h⟩
+
+
+/-! ## The split as another thread's step, on encoded bytes
+
+From `GetWindow`'s encoded fixture (`τD`: `g` at `0x100` a
+multi-threaded ref whose slot the window has exchanged to null, its bytes
+`readerOf lW` encoding the heap, the box at `-1`, the discipline `discD'`
+holding), the window's check and its commit are other threads' steps
+(`OtherStep`), the discipline holding after each (`discE`, `discF`), and
+the bytes after the commit still encode the heap (`lF_enc`). -/
+
+namespace Laid
+
+open LeanObjectModelTests.GetWindow (σD τD wD lW discD' hf hf_eq g0)
+
+theorem heap_wD : wD.V.heap = LeanHeap.ofList lW := by
+  funext a
+  by_cases h1 : a = 0x100
+  · subst h1; rfl
+  by_cases h2 : a = 0x40
+  · subst h2; rfl
+  · simp [GetWindow.wD, GetWindow.wC, GetWindow.w, GetWindow.s, GetWindow.l, lW, LeanHeap.set,
+      LeanHeap.ofList, List.lookup, h1, beq_false_of_ne h1, beq_false_of_ne h2]
+
+theorem lW_enc : EncodesList A lW (readerOf lW) := by decide
+
+theorem lW_apart : ∀ p ∈ lW, p.1 ≠ 0x40 → 0x40 + 4 ≤ p.1 ∨ p.1 + p.2.extent ≤ 0x40 := by decide
+
+theorem apart_wD : wD.V.CountApart 0x40 := by
+  show AllocView.CountApart ⟨wD.V.heap, wD.V.pending, wD.V.blocks⟩ 0x40
+  rw [heap_wD]; exact ArrayGlobal.countApart_ofList lW_apart (by decide) (by decide)
+
+theorem countWord_wD : CountWordAt A wD.V wD.rd 0x40 := by
+  show CountWordAt A ⟨wD.V.heap, wD.V.pending, wD.V.blocks⟩ (readerOf lW) 0x40
+  rw [heap_wD]
+  exact ArrayGlobal.countWordAt_ofList (o := RelySteps.box (-1)) rfl (by decide)
+    (by unfold RcRange; decide) (lW_enc.1 (0x40, RelySteps.box (-1)) (by simp [lW])).rcBytes
+    (by decide) lW_apart (by decide) (by decide)
+
+/-- The window's test passed: the getter's new reference held, its
+increment pending. -/
+def wE : GState :=
+  { wD with held := heldOf [(0x40, 2), (0x100, 2)], L := [.incPending 0x40],
+            pend := [.refGet 0x100 0x40 .checked (.parked 0x100)] }
+
+def τE : RunState := ⟨wE, fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem held_E (q : Nat) :
+    heldOf [(0x40, 2), (0x100, 2)] q = heldOf [(0x40, 1), (0x100, 2)] q + if q = 0x40 then 1 else 0 := by
+  by_cases e₁ : q = 0x40
+  · subst e₁; decide
+  · by_cases e₂ : q = 0x100
+    · subst e₂; decide
+    · simp [heldOf, List.lookup, e₁, beq_false_of_ne e₁, beq_false_of_ne e₂]
+
+/-- **The check on encoded bytes** (`getCheck`). -/
+theorem checkE : PendStep A (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) wD wE :=
+  .getCheck (x := 0x100) (w := 0x40) (l := .parked 0x100) (o := RelySteps.box (-1))
+    (List.mem_singleton_self _) (by decide) List.not_mem_nil (by rw [heap_wD]; rfl) countWord_wD
+    (by decide) (by decide) rfl rfl (funext held_E) rfl rfl rfl rfl rfl rfl rfl
+
+theorem heldD (q : Nat) : wD.held q = heldOf [(0x40, 1), (0x100, 2)] q := rfl
+
+/-- **The check is another thread's step** (`OtherStep`): it changes no
+object, and the getter's new reference is the box's, which the window
+reaches (`GState.OpReach`). -/
+theorem otherE : OtherStep A [] (fun _ => False) hf (fun _ => 0) (fun q => if q = 0x40 then 1 else 0)
+    τD τE := by
+  have hV : wE.V = wD.V := rfl
+  have hnc : ∀ x, ¬ wD.Changed wE x := fun x h =>
+    h.elim (fun h => h rfl) fun ⟨o, _, hb⟩ => hb fun _ _ _ => rfl
+  refine ⟨.pending checkE (fun _ _ _ _ _ h => h), RunState.notCall_of_nil rfl rfl fun q => ?_,
+    fun q => ?_, rfl, fun x hx => ?_,
+    fun x o' y hx hy => ?_, fun x o _ _ hc => absurd hc (hnc x), fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
+    (fun _ h => by rcases h with h | h <;> cases h),
+    fun y z _ _ hne => absurd (by simp [τE, wE, GetWindow.τD, GetWindow.wD, GetWindow.wC, GetWindow.w,
+      GetWindow.s]) hne,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ hw _ => absurd hw (by simp [τD, wD, GetWindow.wC, GetWindow.w, GetWindow.s, GState.writers, PendingOp.writer?]), rfl,
+    .inr checkE, fun op hop y hy o ho => ⟨⟨o, ho, rfl, id, fun _ h => h⟩, List.not_mem_nil, fun _ => rfl⟩⟩
+  · show 0 + 0 + hf q ≤ wD.held q
+    rw [hf_eq, heldD]
+    by_cases e₁ : q = 0x100
+    · subst e₁; decide
+    · by_cases e₂ : q = 0x40
+      · subst e₂; decide
+      · simp [e₁]
+  · rw [GState.markHeld_nil rfl, hf_eq]
+    by_cases e₁ : q = 0x100
+    · subst e₁; decide
+    · by_cases e₂ : q = 0x40
+      · subst e₂; decide
+      · simp [τE, wE, τD, GetWindow.wD, GetWindow.wC, GetWindow.w, GetWindow.s, GState.pendHeld,
+          GState.winHeld, PendingOp.parked, PendingOp.winParked, Lender.parkedAt, e₁, e₂]
+  · rcases hx with hx | hx
+    · exact absurd hx (hnc x)
+    · have e : x = 0x40 := by by_cases e : x = 0x40 <;> simp_all
+      subst e
+      exact .inr (.inr (.inr (.inr (.inr ⟨checkE, _, List.mem_singleton_self _, by decide,
+        .root (.inl (by decide))⟩))))
+  · rw [show τE.g.V.heap x = τD.g.V.heap x from rfl] at hx; rw [hx] at hy
+    exact absurd hy (Nat.lt_irrefl _)
+  · rw [show τE.g.V.heap x = τD.g.V.heap x from rfl, ho] at ho'; cases ho'
+    exact absurd hlt (Nat.lt_irrefl _)
+
+/-- The discipline after the check (`OtherStep.discipline`). -/
+theorem discE : Discipline (fun _ => False) hf τE := (otherE.discipline discD').2.1
+
+/-- The bytes after the commit: `lW` with the box at `-2`. -/
+def lF : List (Nat × Obj) := [(0x40, RelySteps.box (-2)), (0x100, g0)]
+
+theorem lF_enc : EncodesList A lF (readerOf lF) := by decide
+
+/-- The add committed: the count at `-2`, the bytes `readerOf lF`. -/
+def wF : GState :=
+  { wE with V := { wE.V with heap := LeanHeap.ofList lF }, rd := readerOf lF, L := [],
+            pend := [.refGet 0x100 0x40 .incd (.parked 0x100)] }
+
+def τF : RunState := ⟨wF, fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem heap_wF : wE.V.heap.setRc 0x40 ((RelySteps.box (-1)).1.rc - 1) = LeanHeap.ofList lF := by
+  rw [show wE.V.heap = wD.V.heap from rfl, heap_wD]
+  funext a
+  by_cases h1 : a = 0x40
+  · subst h1; rfl
+  · simp [LeanHeap.setRc, lW, lF, LeanHeap.ofList, List.lookup, h1, beq_false_of_ne h1]
+
+/-- The commit writes only the box's count word. -/
+theorem writesF : WritesOnly (readerOf lW) (readerOf lF) 0x40 4 := by
+  intro x hx
+  have h1 : (RelySteps.box (-1)).encode.length = 16 := by decide
+  have h2 : (RelySteps.box (-2)).encode.length = 16 := by decide
+  have hk : ∀ i, i < 16 → 4 ≤ i → (RelySteps.box (-2)).encode[i]? = (RelySteps.box (-1)).encode[i]? := by
+    decide
+  by_cases hb : 0x40 ≤ x ∧ x < 0x40 + 16
+  · simp only [readerOf, lW, lF, List.find?_cons, h1, h2, hb]
+    exact hk _ (by omega) (by omega)
+  · simp only [readerOf, lW, lF, List.find?_cons, h1, h2, hb, decide_false]
+
+theorem heap_wE : wE.V.heap 0x40 = some (RelySteps.box (-1)) := by
+  rw [show wE.V.heap = wD.V.heap from rfl, heap_wD]; rfl
+
+theorem V_wF : wF.V = { wE.V with heap := wE.V.heap.setRc 0x40 ((RelySteps.box (-1)).1.rc - 1) } := by
+  rw [heap_wF]; rfl
+
+theorem bytes_wF : BytesAt wF.rd 0x40 (rcBytes ((RelySteps.box (-1)).1.rc - 1)) := by
+  rw [show (RelySteps.box (-1)).1.rc - 1 = (RelySteps.box (-2)).1.rc by decide]
+  exact (lF_enc.1 (0x40, RelySteps.box (-2)) (by simp [lF])).rcBytes
+
+theorem upd_F : RcUpdate (fun rc => rc - 1) 0x40 wE.V wE.rd wF.V wF.rd :=
+  ⟨RelySteps.box (-1), heap_wE, V_wF, writesF, bytes_wF⟩
+
+/-- **The commit on encoded bytes** (`getCommit`): `-1` to `-2`, the
+bytes after it encoding the heap (`lF_enc`). -/
+theorem commitF : PendStep A (fun _ => 0) (fun _ => 0) wE wF :=
+  .getCommit (x := 0x100) (w := 0x40) (l := .parked 0x100) (o := RelySteps.box (-1)) (L₀ := [])
+    (List.mem_singleton_self _) (by decide) List.not_mem_nil heap_wE
+    (by decide) (by decide) countWord_wD apart_wD upd_F
+    (List.Perm.refl _) rfl rfl rfl rfl rfl rfl rfl rfl
+
+theorem heapF_off {x : Nat} (e : x ≠ 0x40) : wF.V.heap x = wE.V.heap x := by
+  show LeanHeap.ofList lF x = wD.V.heap x
+  rw [heap_wD]
+  simp [lF, lW, LeanHeap.ofList, List.lookup, beq_false_of_ne e]
+
+/-- The commit changes the box alone. -/
+theorem changedF {x : Nat} (hx : wE.Changed wF x) : x = 0x40 :=
+  hx.elim (fun h => Classical.byContradiction fun e => h (heapF_off e)) fun hb =>
+    hb.eq_of_writes writesF fun z o hz e => by
+      rw [show wE.V.heap = wD.V.heap from rfl, heap_wD] at hz
+      have hm := mem_of_lookup (l := lW) hz
+      simp only [lW, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
+      rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> first | decide | exact absurd rfl e
+
+theorem heldE (q : Nat) : wE.held q = heldOf [(0x40, 2), (0x100, 2)] q := rfl
+
+/-- **The commit is another thread's step** (`OtherStep`): it changes the
+box alone, which the window reaches (`GState.OpReach`: the checked window
+parks it), and spends the pending entry. -/
+theorem otherF : OtherStep A [] (fun _ => False) hf (fun _ => 0) (fun _ => 0) τE τF := by
+  refine ⟨.pending commitF (fun _ _ _ _ _ h => h), RunState.notCall_of_nil rfl rfl fun q => ?_,
+    fun q => ?_, rfl, fun x hx => ?_,
+    fun x o' y hx hy => ?_, fun x o ho hu hc => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
+    (fun _ h => by rcases h with h | h <;> cases h),
+    fun y z _ _ hne => absurd (by simp [τF, wF, τE, wE]) hne,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ hw _ => absurd hw (by simp [τE, wE, GState.writers, PendingOp.writer?]), rfl,
+    .inr commitF, fun op hop y hy o ho => ?_⟩
+  · show 0 + 0 + hf q ≤ wE.held q
+    rw [hf_eq, heldE]
+    by_cases e₁ : q = 0x100
+    · subst e₁; decide
+    · by_cases e₂ : q = 0x40
+      · subst e₂; decide
+      · simp [e₁]
+  · rw [GState.markHeld_nil rfl, hf_eq]
+    by_cases e₁ : q = 0x100
+    · subst e₁; decide
+    · by_cases e₂ : q = 0x40
+      · subst e₂; decide
+      · simp [τF, wF, τE, wE, GetWindow.wD, GetWindow.wC, GetWindow.w, GetWindow.s, GState.pendHeld,
+          GState.winHeld, PendingOp.parked, PendingOp.winParked, Lender.parkedAt, e₁, e₂,
+          Ne.symm e₂]
+  · have e : x = 0x40 := by
+      rcases hx with hx | hx
+      · exact changedF hx
+      · exact absurd hx (Nat.lt_irrefl 0)
+    subst e
+    exact .inr (.inr (.inr (.inr (.inr ⟨commitF, _, List.mem_singleton_self _, by decide,
+      .root (.inl (by decide))⟩))))
+  · by_cases e : x = 0x40
+    · subst e
+      have : o' = RelySteps.box (-2) := by
+        have h := hx; simp only [τF, wF] at h; exact Option.some.inj (h.symm.trans rfl)
+      subst this; simp [RelySteps.box, ObjBody.refs, ObjBody.fields] at hy
+    · rw [show τF.g.V.heap x = τE.g.V.heap x from heapF_off e] at hx; rw [hx] at hy
+      exact absurd hy (Nat.lt_irrefl _)
+  · obtain rfl : x = 0x40 := changedF hc
+    rw [show τE.g.V.heap 0x40 = some (RelySteps.box (-1)) from heap_wE] at ho; cases ho
+    exact absurd hu (by decide)
+  · by_cases e : x = 0x40
+    · subst e
+      rw [show τE.g.V.heap 0x40 = some (RelySteps.box (-1)) from heap_wE] at ho; cases ho
+      have : o' = RelySteps.box (-2) := by
+        have h := ho'; simp only [τF, wF] at h; exact Option.some.inj (h.symm.trans rfl)
+      subst this; simp [RelySteps.box, ObjBody.refs, ObjBody.fields] at hlt
+    · rw [show τF.g.V.heap x = τE.g.V.heap x from heapF_off e, ho] at ho'; cases ho'
+      exact absurd hlt (Nat.lt_irrefl _)
+  · simp only [τE, wE, List.mem_singleton] at hop; subst hop
+    simp [PendingOp.keptAt, τF, wF, Lender.nodes] at hy
+
+/-- The discipline after the commit (`OtherStep.discipline`). -/
+theorem discF : Discipline (fun _ => False) hf τF := (otherF.discipline discE).2.1
+
+end Laid
 
 end LeanObjectModelTests.GetSplit

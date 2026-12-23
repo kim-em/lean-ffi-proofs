@@ -2529,13 +2529,27 @@ counts** (trusted, docs/TRUST.md; RELAXRF, OPSPLIT 2): the primitive as an
 the write a stale pass makes, a write it made undone into the skip a stale
 skip records), nothing else changed. A whole increment (`lean_inc_ref_n`),
 an array copy's or `ensure_exclusive`'s element increments: each relaxed
-test may read a count older than the one its add lands on. A sound over-approximation: `lean_inc_ref_n(o, n)` makes one sticky
-decision for its whole batch (lean.h:722-739: all `n` subtracted at once,
-or nothing written), while `IncAdjusts` adjusts one reference at a time,
-so it also admits a batch partly passed and partly skipped, a run the
-runtime does not make, admitted as a rely only widens what other threads
-may do; the batch's own outcomes, all passed or all skipped, are chains of
-`n` adjustments. -/
+test may read a count older than the one its add lands on. A sound over-approximation: `lean_inc_ref_n(o, n)` for
+`n ≤ LEAN_RC_INC_MAX` makes one sticky decision for its whole batch
+(lean.h:722-739: all `n` subtracted at once, or nothing written), while
+`IncAdjusts` adjusts one reference at a time, so it also admits a batch
+partly passed and partly skipped, a run the runtime does not make,
+admitted as a rely only widens what other threads may do; the batch's own
+outcomes, all passed or all skipped, are chains of `n` adjustments. A huge
+one (`lean_inc_ref_huge_n`, object.cpp:459-464) tests again before each
+chunk, so its stale first chunk may pass and the rest skip (the thread's
+own `fetch_sub` makes its next test read the frozen count): that runtime
+outcome is a chain too, of the first chunk's passes. The pass's guard is a premise on the workload (the stale-pass
+headroom premise): `Headroom` charges the pending increments
+(`incPending` entries), not the stale passes of whole increments, which
+are in flight in no state, so a run in which stale passes take a count to
+`LEAN_RC_STUCK_ST` or below is not modelled. Under C11 each thread makes
+at most one stale pass of one object per freeze it has not observed (its
+`fetch_sub` reads the latest count, and its later tests then read the
+frozen one; a huge increment's chunks after its first included), so the
+premise holds when the threads incrementing one object, each by at most
+`LEAN_RC_INC_MAX` in that pass, stay within the headroom; it is not
+discharged here. -/
 def EnvStale (A : AddrProfile) (c p : Nat → Nat) (s s' : GState) : Prop :=
   ∃ g₁ : GState, EnvPrim A c p s g₁ ∧
     IncAdjusts A s.V.heap s.L s.pendRel s.D g₁.V g₁.rd g₁.L s'.V s'.rd s'.L ∧
@@ -3841,8 +3855,9 @@ each slot before it writes the next, `resolve` batching several at one
 target): `PendingEdgesWF` checks the ledger's consistency with the
 records, not a record's runtime phase or provenance; and `resolve`'s stale
 adjustments (`IncAdjusts`) are per reference, admitting a batch
-`lean_inc_ref_n` partly passed and partly skipped, where the runtime
-decides the whole batch at one test. Each only widens what
+`lean_inc_ref_n` of at most `LEAN_RC_INC_MAX` partly passed and partly
+skipped, where the runtime decides that batch at one test (a huge one's
+chunks each at their own, `EnvStale`). Each only widens what
 other threads may do around the call.
 
 Not over-approximations but the coarse RC contract's, as for `Prim`'s whole

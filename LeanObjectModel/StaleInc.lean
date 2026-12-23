@@ -21,8 +21,10 @@ increment of one object:
   frozen band, and the add lands on a count that froze since. The
   modelled increment skipped (a `skippedInc` entry, no write); the
   runtime writes `rc - 1` and records nothing. The adjustment replaces
-  the skip by the write, at a count below `-1` whose decrement stays
-  above `LEAN_RC_STUCK_ST` (the headroom premise, as `PendStep.commit`'s).
+  the skip by the write, at a count below 0 whose decrement stays
+  above `LEAN_RC_STUCK_ST` (the stale-pass headroom premise, `EnvStale`:
+  `Headroom` does not charge these passes, so this guard is a premise on
+  the workload).
 - **A stale skip** (`IncAdjust.skip`): the test read a frozen count that
   a release has since raised. The modelled increment wrote; the runtime
   writes nothing and records a `skippedInc`. The adjustment undoes the
@@ -33,8 +35,9 @@ increment of one object:
 `IncAdjusts` is a sequence of them after a modelled step, relative to the
 state before it (`H₀`, `L₀`): a pass replaces a skip the step recorded,
 and a skip undoes a write the step made. Each is one reference: a batch
-`lean_inc_ref_n(o, n)`, which the runtime decides whole at one test, is
-`n` of them, and a sequence may also mix passes and skips within one
+`lean_inc_ref_n(o, n)` of at most `LEAN_RC_INC_MAX`, which the runtime
+decides whole at one test, is `n` of them (a huge one's chunks each
+decided at their own test), and a sequence may also mix passes and skips within one
 batch, a run the runtime does not make (a sound over-approximation of
 other threads' steps, which only widens the rely). Each keeps the count less its
 `skippedInc` entries (`IncAdjusts.rc_sub_count`), so the global invariant
