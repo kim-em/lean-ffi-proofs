@@ -47,10 +47,9 @@ What a step does not pin down, over-approximations sound for the rely:
   same thread, is one such: per-actor coherence is the OPSPLIT 3, part 5
   witness's);
 - a record `.staleCheck tid a` carries neither its batch's size nor the
-  writer it serves, so a check a writer's slot made may be landed as a
-  direct add (`land`, at an address the call reaches), the references
-  then the call's and the slots still owed: a run as if the call had made
-  a direct increment there;
+  writer it serves, so a step alone does not tell a slot's check from a
+  direct one: the run pairs them (`GRunS.Seq`'s `seqSlot`: while one of
+  the call's writers is in flight, the check lands in a writer);
 - `CheckedLand` asks for the record in flight, not for a check earlier in
   the run: a run entered with a record of the call's in flight is the
   caller's account (`GRunS`'s entry).

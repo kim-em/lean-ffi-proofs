@@ -38,11 +38,11 @@ call's own code adds (`GRunS.grun` forgets the trace, to a `GRun`):
   between their steps. An over-approximation, sound for the rely: such a
   step may be a check and landing of another address, or of another of
   the call's writers, which the runtime's copy loop does not interleave.
-  Nor does the sequencing pair a writer's slot check with its writer's
-  landing: a check of an address the call also reaches may be landed as a
-  direct add (`OwnStepS.land`), the references the call's and the slot
-  still owed (`OwnStepS`'s module docstring: a run as if the call had made
-  a direct increment there).
+- **a slot's check lands in its writer** (`seqSlot`): while one of the
+  call's writers is in flight, a check of the call's is one of a slot's,
+  and the own step retiring it advances the call's writers (`writerLand`),
+  not a direct add (`OwnStepS.land`, which leaves the writers as they are):
+  the record names no writer, the run's sequencing does.
 
 The entry index is the run's argument; `GRunS.EntryOK` states what it is
 (the destinations of writers in flight, each once), and a run from a state
@@ -93,8 +93,9 @@ along the trace `tr` from `s`, with `W` the destinations of the call's
 writers in flight, each step is the module docstring's: an own step an
 `OwnStepS` one with the call's writers those of `W` and those it starts
 (`GState.callW`), retiring a check of the call's in flight
-(`seqCheck`) and changing the operations in flight while one of the
-call's writers is (`seqWriter`); another thread's an `OtherStepT` one
+(`seqCheck`), changing the operations in flight while one of the
+call's writers is (`seqWriter`), and retiring a check then by advancing
+the call's writers (`seqSlot`); another thread's an `OtherStepT` one
 leaving the call's writers, `W`, alone, `W` after it those still in
 flight (`GState.keepW`). -/
 inductive GRunS.Seq (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (tid : Nat) (hf : Nat → Nat) :
@@ -105,6 +106,8 @@ inductive GRunS.Seq (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop)
       (seqCheck : ∀ a, 0 < s.g.pend.count (.staleCheck tid a) →
         s₁.g.pend.count (.staleCheck tid a) < s.g.pend.count (.staleCheck tid a))
       (seqWriter : (∃ w ∈ s.g.writers, w.dst ∈ W) → s₁.g.pend ≠ s.g.pend)
+      (seqSlot : (∃ w ∈ s.g.writers, w.dst ∈ W) → (∃ a, 0 < s.g.pend.count (.staleCheck tid a)) →
+        s₁.g.writers ≠ s.g.writers)
       (rest : GRunS.Seq A Ψ Q₀ Q P tid hf (s.g.callW W s₁.g) s₁ tr) :
       GRunS.Seq A Ψ Q₀ Q P tid hf W s (⟨true, c, p, s₁⟩ :: tr)
   | env {W : List Nat} {c p : Nat → Nat} {s s₁ : RunState} {tr : List RunStep}
@@ -141,7 +144,7 @@ theorem GRunS.Seq.tRun {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {h
   | done s => exact .done s
   | own _ _ ih =>
     cases hs with
-    | own step _ _ rest => exact .own ⟨_, inferInstance, step⟩ (ih rest)
+    | own step _ _ _ rest => exact .own ⟨_, inferInstance, step⟩ (ih rest)
   | env _ _ ih =>
     cases hs with
     | env step rest => exact .env ⟨_, step⟩ (ih rest)
