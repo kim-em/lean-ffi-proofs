@@ -2494,10 +2494,22 @@ and its exit are on main.
     `MarkFailSegment.permitted` given `Q₀ ⊆ Q` and the frame's references
     on `Q \ Q₀`), and `MarkSegment.solo`: the call's own marking of a
     private object, run alone, is a segment. Every lift theorem is proved
-    at `P = ⊥`; at `P ≠ ⊥` (the publication-aware call, `SharedRun`'s
-    conclusions, `IRun.iLifts` at general `P`) is SC-2P's, which closes
-    the client's assumption on a lent ref the code exchanges (docs/TRUST.md,
-    `ApplyDom`'s row). Non-vacuity (`tests/LeanObjectModelTests/LentMark.lean`):
+    at `P = ⊥`; at `P ≠ ⊥` (`IRun.iLifts` at general `P`) is SC-2P's,
+    which closes the client's assumption on a lent ref the code exchanges
+    (docs/TRUST.md, `ApplyDom`'s row). SC-2P's run frame and publication
+    are proved: `GRun.callMutP`, the call among other threads at a run
+    index `P`, relates each object of `Q \ Q₀` outside `P` by a
+    `LentRun` and each of `Q ∩ P` by a `SharedRun` (`GRun.callMut` its
+    instance at `P = ⊥`, over the own-step discipline at general `P`,
+    `OwnStepM.discipline_mut`); `TRun.lentUntilPublished` cuts a lent
+    object's run at the call's publication of it, a `LentRun` before and
+    a `SharedRun` after, given that the other threads' steps before it
+    keep its body (`_of`: or are `LentStep`s of it; `_unreached`: derived
+    of an object beyond their reach; `_trace`: at a position of a traced
+    run). Non-vacuity in `tests/LeanObjectModelTests/LentPublished.lean`:
+    a window opened by another thread holding a lent shared ref, before
+    the call publishes it (the premise is needed), and a publication into
+    a shared thunk followed by a window opened through it. Non-vacuity (`tests/LeanObjectModelTests/LentMark.lean`):
     on a single-threaded object the caller lends (count 2, one reference
     each), the call's own marking is a segment, after which the caller
     sees a `LentRun` and no `InPlaceRun`; with the object in `Q₀` there is
