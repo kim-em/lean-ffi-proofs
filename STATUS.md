@@ -2295,7 +2295,9 @@ and its exit are on main.
     are `ThunkForce.ownRunW`, `ThunkGetAny.ownRunW`,
     `ThunkGetOwn.ownRunW` and the field and frame-lent families' `…W`,
     twelve in all; the merged names are wrappers of them through
-    `ForceDom.toW` and `ThunkGetOwnDom.toW`. In the `ThunkGetAny` and
+    `ForceDom.toW` and `ThunkGetOwnDom.toW`, but for
+    `ThunkGetOwn.ownRun`, which keeps its own proof in `OwnForce.lean`
+    (its canonical form is downstream, in `OwnForceField.lean`). In the `ThunkGetAny` and
     `ThunkGetOwn` forms the forcing-only premises are asked only of an
     unforced thunk, so a cached read asks no forcing loan:
     `ThunkGetAny.ownRunW` guards `Q t` and `1 ≤ hf t`,
@@ -2336,8 +2338,11 @@ and its exit are on main.
     `ThunkForceShared.ownRunWithW` and `ThunkForceShared.ownRunW` (in
     `OwnForceMixed.lean`) also drop the equality `v.mine = u₀.mine` from
     their marking callbacks (`ThunkForceShared.MarkPhase.mine_eq`).
-    Their merged names are wrappers that ignore
-    `hsc`, each merged statement unchanged. `ForceDomW` is strictly weaker on an
+    Their merged names are wrappers that ignore `hsc`, but for
+    `ThunkForceShared.ownRunWith`, `ThunkForceShared.ownRun` and
+    `ThunkForceShared.winnerRun_marked`, which keep their own proofs in
+    `OwnForceShared.lean` (their canonical forms are downstream), each
+    merged statement unchanged. `ForceDomW` is strictly weaker on an
     arbitrary state (`tests/LeanObjectModelTests/ForceWord.lean`,
     `forceDom_not_of_W`). Five helpers handed a supplied run (and, for
     `ownRunAt` and `shareThenWin`, a bare `Apply1` outcome) but no
