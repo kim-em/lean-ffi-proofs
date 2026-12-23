@@ -4053,6 +4053,17 @@ and its exit are on main.
 
 ## Open items
 
+- FORCE-W-GENERAL (owner: HKEEP), generalizations of the forcing's
+  canonical `…W` forms beyond FORCE-WORD-BOUND, each a further form
+  beside them, the merged names unchanged: `hpub` derived in
+  `ThunkForceShared.winnerRun_markedW` (the marking's root unshared at
+  its start, shared at the idle end, `Discipline.reach_shared`); the
+  equality `v.mine = u₀.mine` dropped from the marking callbacks of
+  `ThunkForceShared.ownRunWithW` and `ThunkForceShared.ownRunW`
+  (`ThunkForceShared.MarkPhase.mine_eq`); and the forcing-only premises
+  (`Q t`, `1 ≤ hf t`, `¬ Q t`) guarded by the unforced branch in the
+  `ThunkGetAny` and `ThunkGetOwn` forms, so a cached read asks no
+  forcing loan.
 - `RCSoundMT`, the domain of a drop, assumes no reference is in flight
   between threads on the objects it bounds. The global invariant
   (`GlobalCount`) records such transfers, and gives `RCSoundMT` when
