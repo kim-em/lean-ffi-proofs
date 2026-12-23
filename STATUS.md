@@ -3153,23 +3153,29 @@ and its exit are on main.
     growth requests in one iteration, the first failing, the record
     naming that one alone and realizing `.failed 1` (`caught_first`).
     The iteration's premise that what it marks is reserved denies no
-    run of the discipline (MARK-TODO-COVERED, theorems only,
-    `LeanObjectModel/MarkTodo.lean`). What a marking in progress holds on
-    its worklist is reserved by it or shared (`GState.MarkTodoCovered`).
-    This is kept with the invariant `GState.MarkTodoOwned` along every
-    run of the call's own and the other threads' steps from a state of
-    the discipline that has the invariant (`GRun.markTodoOwned`; a state
-    with no marking has it). The invariant has two clauses per record:
+    marking iteration of the runs `GRun.markTodoOwned` covers
+    (MARK-TODO-COVERED, theorems only, `LeanObjectModel/MarkTodo.lean`).
+    Those are runs of the call's own steps at `Q₀ ⊆ Q` (with `0 < hf` on
+    `Q \ Q₀`) and the other threads' steps, from a state of the
+    discipline that has the invariant `GState.MarkTodoOwned` (a state
+    with no marking has it). Along such a run, what a marking in progress
+    holds on its worklist is reserved by it or shared
+    (`GState.MarkTodoCovered`). The invariant has two clauses per record:
     (B) an owning edge from the reservation to an object outside it is
     to a shared object; (T) a worklist entry is reserved or the target of
     an owning edge from the reservation. An iteration marks an unshared
-    object alone, so the object it pops is reserved
-    (`GState.MarkTodoCovered.popped_res`). Neither weaker form is kept,
-    as `tests/LeanObjectModelTests/MarkTodo.lean` shows. The ruled form
+    object alone, so the object an iteration pops and marks is reserved
+    (`GState.MarkTodoCovered.popped_res`); one that skips may pop a
+    shared object outside it. Two candidate invariants are not kept, as
+    `tests/LeanObjectModelTests/MarkTodo.lean` shows. The ruled form
     alone fails when another thread's freeing drop of a stray shared
-    worklist entry is an `OtherStep` from a state of the discipline. A
-    draft without (B) fails when an iteration pushes an unshared child
-    outside the reservation.
+    worklist entry is a step under `OtherStepP` from a state of
+    `DisciplineP`. Draft (a) asks an outside worklist entry to be shared
+    and owned by a slot of an object the record marked (`done`), and has
+    no boundary clause. It fails when an iteration pushes an unshared
+    child outside the reservation. Draft (a) is an alternative to
+    `MarkTodoOwned`, not a weakening of it: it asks the owning source in
+    `done`, where `MarkTodoOwned` allows it anywhere in `res`.
   - A failed record's cleanup (trusted definitions `MarkCleanup`,
     `Marking.spend`, `Marking.unmark`, `GState.DelReach`,
     `GState.ParkedReach`, `EnvStep.cleanup`, `EnvStep.del`'s unmarking,

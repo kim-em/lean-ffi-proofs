@@ -9,9 +9,9 @@ import LeanObjectModelTests.MarkSplit
 # What a marking's worklist holds (MARK-TODO-COVERED)
 
 `GRun.markTodoOwned` keeps `GState.MarkTodoOwned`, and with it the ruled
-form `GState.MarkTodoCovered`, along every run from a state of the
-discipline. The two weaker statements are not kept, and the tests here
-show it:
+form `GState.MarkTodoCovered`, along every run it covers from a state of
+the discipline that has `GState.MarkTodoOwned`. Two candidate invariants
+are not kept, and the tests here show it:
 
 - **The ruled form alone is not kept by another thread's step**
   (`BareDrop.covered_not_kept`). From a state of the discipline, another
@@ -24,8 +24,10 @@ show it:
   neither reserved nor allocated. The state was not `MarkTodoOwned`: no
   reserved object owns an edge to `x`.
 - **Draft (a), "reserved, or shared and owned by a slot of an object the
-  record marked", is not kept by a split marking's iteration**
-  (`DraftA.not_kept`). The record reserves the parent `R` alone, and its
+  record marked (`done`)", is not kept by a split marking's iteration**
+  (`DraftA.not_kept`). It has no boundary clause, and it asks the owning
+  source in `done` where `MarkTodoOwned` allows it anywhere in `res`, so
+  it is an alternative to the invariant, not a weakening of it. The record reserves the parent `R` alone, and its
   worklist holds `R`. One `MarkSplit.step` marks `R` and pushes its
   unshared child `C`, which is outside the reservation and not shared.
   The state before the step has draft (a), and the state after it has

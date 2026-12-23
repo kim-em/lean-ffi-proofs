@@ -11,16 +11,21 @@ public import LeanObjectModel.MarkSegFrame
 
 A split marking's iteration (`MarkSplit.step`) asks that the object it
 marks be one its record reserves (`y ∈ r.res`), a premise of the trusted
-rule. This file shows the premise excludes no step of a run of the
-discipline: along every such run, what a marking in progress holds on
-its worklist is reserved by it or shared (`GState.MarkTodoCovered`), and
-the step marks an unshared object alone (`MarkStep.mark`), so the object
-it pops and marks is one the record reserves
-(`GState.MarkTodoCovered.popped_res`).
+rule. This file shows the premise denies no marking iteration of the
+runs `GRun.markTodoOwned` covers. Those are runs of the call's own steps
+at `Q₀ ⊆ Q` (with `0 < hf` on `Q \ Q₀`) and the other threads' at `Pw`,
+from a state of the discipline that has the invariant
+`GState.MarkTodoOwned` (a state with no marking in progress has it,
+`GState.markTodoOwned_of_nil`). Along such a run, what a marking in
+progress holds on its worklist is reserved by it or shared
+(`GState.MarkTodoCovered`). An iteration that marks pops an unshared
+object (`MarkStep.mark`), so the object it marks is one the record
+reserves (`GState.MarkTodoCovered.popped_res`). An iteration that skips
+may pop a shared object outside the reservation, and marks nothing.
 
-The ruled form is not kept by a step on its own: a shared object on a
+The ruled form is not kept by a step on its own. A shared object on a
 worklist that no reserved object owns an edge to may be freed by another
-thread's drop, and its address reused unshared
+thread's drop, after which it is neither reserved nor allocated
 (`tests/LeanObjectModelTests/MarkTodo.lean`). The invariant kept is
 `GState.MarkTodoOwned`, per record not failed (`GState.MarkTodoRec`):
 - (B) every object outside the reservation that a reserved object has an
@@ -44,8 +49,8 @@ premise).
 - `MarkSplit.markTodoOwned`, `OtherStepP.markTodoOwned`,
   `OwnStepM.markTodoOwned`: one step keeps it;
 - `GRun.markTodoOwned`: a run of the call's own steps and the other
-  threads' from a state of the discipline keeps it, and the ruled form
-  at its end.
+  threads' from a state of the discipline that has it keeps it, and
+  gives the ruled form at its end.
 -/
 
 @[expose] public section
@@ -146,42 +151,61 @@ theorem GState.ownsEdge_congr_heap {g g' : GState} {m : Nat} (hH : g'.V.heap m =
 
 /-- **A record's invariant carries over a step** that keeps its
 reservation, keeps or shrinks its worklist, keeps the owning edges from
-what it reserves, and keeps a surviving shared object shared, into a
-state of the count invariant (an owning edge's target allocated). -/
+what it reserves, and keeps a shared target of such an edge allocated
+and shared. -/
 theorem GState.MarkTodoRec.frame {g g' : GState} {r r' : Marking} (ht : g.MarkTodoRec r)
-    (hG : GlobalCount g'.V.heap g'.held g'.L g'.D) (hres : r'.res = r.res)
-    (htodo : ∀ x ∈ r'.todo, x ∈ r.todo)
+    (hres : r'.res = r.res) (htodo : ∀ x ∈ r'.todo, x ∈ r.todo)
     (hedge : ∀ m ∈ r.res, ∀ x, g'.OwnsEdge m x ↔ g.OwnsEdge m x)
-    (hsh : ∀ x o o', g.V.heap x = some o → g'.V.heap x = some o' → isUnshared o.1.rc = false →
-      isUnshared o'.1.rc = false) : g'.MarkTodoRec r' := by
+    (hsh : ∀ m ∈ r.res, ∀ x o, g'.OwnsEdge m x → g.V.heap x = some o → isUnshared o.1.rc = false →
+      ∃ o', g'.V.heap x = some o' ∧ isUnshared o'.1.rc = false) : g'.MarkTodoRec r' := by
   unfold GState.MarkTodoRec at ht ⊢
   rw [hres]
   refine ⟨fun m hm x he hx => ?_, fun x hx hs => ?_⟩
   · obtain ⟨o, ho, hu⟩ := ht.1 m hm x ((hedge m hm x).1 he) hx
-    obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp (he.live hG)
-    exact ⟨o', ho', hsh x o o' ho ho' hu⟩
+    exact hsh m hm x o he ho hu
   · rcases ht.2 x (htodo x hx) hs with h | ⟨m, hm, he⟩
     · exact .inl h
     · exact .inr ⟨m, hm, (hedge m hm x).2 he⟩
 
-/-- **A split marking's step keeps the owning edges from what is
-allocated**: it keeps every body (`MarkSplit.body_eq`), the `stale`
+/-- A shared target of an owning edge after a step, shared before it,
+stays allocated (`GlobalCount.owning_live`) and, by a step that keeps a
+surviving shared object shared, shared. -/
+theorem GState.OwnsEdge.shared_fwd {g g' : GState} (hG : GlobalCount g'.V.heap g'.held g'.L g'.D)
+    (hsh : ∀ x o o', g.V.heap x = some o → g'.V.heap x = some o' → isUnshared o.1.rc = false →
+      isUnshared o'.1.rc = false)
+    {m x : Nat} {o : Obj} (he : g'.OwnsEdge m x) (ho : g.V.heap x = some o)
+    (hu : isUnshared o.1.rc = false) : ∃ o', g'.V.heap x = some o' ∧ isUnshared o'.1.rc = false := by
+  obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp (he.live hG)
+  exact ⟨o', ho', hsh x o o' ho ho' hu⟩
+
+/-- **A split marking's step keeps every owning edge**: it allocates and
+frees nothing, keeps every body (`MarkSplit.body_eq`), the `stale`
 entries (`MarkSplit.stale_eq`) and, adding resets alone to the ledger,
 the attributed pending increments. -/
-theorem MarkSplit.ownsEdge_iff {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s') {m : Nat}
-    (hm : (s.V.heap m).isSome) (x : Nat) : s'.OwnsEdge m x ↔ s.OwnsEdge m x := by
-  have hm' := h.isSome hm
+theorem MarkSplit.ownsEdge_iff {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s') (m x : Nat) :
+    s'.OwnsEdge m x ↔ s.OwnsEdge m x := by
   obtain ⟨N, hW⟩ := h.writes
-  refine GState.ownsEdge_congr (fun o' ho' => ?_) (fun o ho => ?_) (h.stale_eq hm')
-    (hW.ledger.1.edgeInc m) x
-  · obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hm
-    exact ⟨o, ho, h.body_eq ho ho'⟩
-  · obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp hm'
-    exact ⟨o', ho', h.body_eq ho ho'⟩
+  cases e : s.V.heap m with
+  | some o =>
+    have hm : (s.V.heap m).isSome := by rw [e]; rfl
+    have hm' := h.isSome hm
+    refine GState.ownsEdge_congr (fun o' ho' => ⟨o, e, h.body_eq e ho'⟩) (fun o₁ ho₁ => ?_)
+      (h.stale_eq hm') (hW.ledger.1.edgeInc m) x
+    obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp hm'
+    exact ⟨o', ho', h.body_eq ho₁ ho'⟩
+  | none =>
+    have e' : s'.V.heap m = none := by
+      cases e₁ : s'.V.heap m with
+      | none => rfl
+      | some o' =>
+        rw [hW.2.2.1.1] at e₁
+        obtain ⟨o₀, h₀, -⟩ := LeanHeap.markRc_some e₁
+        rw [e] at h₀; cases h₀
+    exact ⟨fun ⟨_, ho, _⟩ => (by rw [e'] at ho; cases ho), fun ⟨_, ho, _⟩ => (by rw [e] at ho; cases ho)⟩
 
 /-- **A split marking's step keeps the worklists hanging from the
-reservations**, from a state of the global invariant whose reservations
-are allocated and have no attributed pending increment:
+reservations**, from a state of the count invariant whose reservations
+have no attributed pending increment:
 - a start's record has (B) from its `MarkSet`'s closure (an unshared
   target of an owning edge from what it reserves is reserved:
   `MarkSet.closed`, the target allocated, `GlobalCount.owning_live`) and
@@ -194,17 +218,13 @@ are allocated and have no attributed pending increment:
   from what it reserves (`MarkSplit.ownsEdge_iff`), whose shared targets
   stay as they are (`MarkSplit.shared_fwd`). -/
 theorem MarkSplit.markTodoOwned {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s')
-    (hinv : s.Inv) (hlive : ∀ x, s.Reserved x → (s.V.heap x).isSome)
+    (hG : GlobalCount s.V.heap s.held s.L s.D)
     (hedge0 : ∀ x z, s.Reserved x → s.L.count (.edgeInc x z) = 0)
     (ht : s.MarkTodoOwned) : s'.MarkTodoOwned := by
-  have hG' : GlobalCount s'.V.heap s'.held s'.L s'.D := (h.inv hinv).1
-  have hE : ∀ m, (s.V.heap m).isSome → ∀ x, s'.OwnsEdge m x ↔ s.OwnsEdge m x :=
-    fun m hm x => h.ownsEdge_iff hm x
-  have hsh : ∀ x o o', s.V.heap x = some o → s'.V.heap x = some o' → isUnshared o.1.rc = false →
-      isUnshared o'.1.rc = false := fun x o o' ho ho' hu => by
-    rw [h.shared_fwd ho hu] at ho'; cases ho'; exact hu
+  have hE : ∀ m x, s'.OwnsEdge m x ↔ s.OwnsEdge m x := h.ownsEdge_iff
   have hold : ∀ r ∈ s.marks, r.failed = false → s'.MarkTodoRec r := fun r hr hf =>
-    (ht r hr hf).frame hG' rfl (fun _ hx => hx) (fun m hm x => hE m (hlive m ⟨r, hr, hm⟩) x) hsh
+    (ht r hr hf).frame rfl (fun _ hx => hx) (fun m _ x => hE m x)
+      (fun _ _ _ o _ ho hu => ⟨o, h.shared_fwd ho hu, hu⟩)
   cases h with
   | @start w o M _ _ hw hu _ hM _ _ hV _ _ hL _ _ _ _ hmk =>
     intro r hr hf
@@ -218,7 +238,7 @@ theorem MarkSplit.markTodoOwned {Q : Nat → Prop} {s s' : GState} (h : MarkSpli
       refine ⟨fun m hm x hex hx => ?_, fun x hx _ => ?_⟩
       · rw [he] at hex
         obtain ⟨om, hom, hlt⟩ := hex
-        obtain ⟨ox, hox⟩ := Option.isSome_iff_exists.mp (hinv.1.owning_live (x := x) hom (by omega)).1
+        obtain ⟨ox, hox⟩ := Option.isSome_iff_exists.mp (hG.owning_live (x := x) hom (by omega)).1
         refine ⟨ox, by rw [hV]; exact hox, ?_⟩
         cases hux : isUnshared ox.1.rc
         · rfl
@@ -245,8 +265,7 @@ theorem MarkSplit.markTodoOwned {Q : Nat → Prop} {s s' : GState} (h : MarkSpli
         rcases List.mem_append.mp hz with hz | hz
         · have hzr : z ∈ o.2.refs := ObjBody.mem_refs_iff.mpr ⟨List.mem_reverse.mp hz, hzs⟩
           have hpos := List.count_pos_iff.mpr hzr
-          refine .inr ⟨x', hxres, (hE x' (by rw [show s.V.heap x' = some o from ho]; rfl) z).2
-            ⟨o, ho, ?_⟩⟩
+          refine .inr ⟨x', hxres, (hE x' z).2 ⟨o, ho, ?_⟩⟩
           rw [hst0 z, hedge0 x' z ⟨r, hr, hxres⟩]; omega
         · have hz' : z ∈ r.todo := by
             change z ∈ (r.walk s.V.heap).todo; rw [he']; exact List.mem_cons_of_mem _ hz
@@ -263,9 +282,11 @@ theorem MarkSplit.markTodoOwned {Q : Nat → Prop} {s s' : GState} (h : MarkSpli
     rw [hmk] at hq
     exact hold q (List.mem_of_mem_eraseIdx hq) hqf
 
-/-- **A failed record's cleanup keeps the records in progress**: each
-after it is one before it, its reservation and worklist kept (a
-`spendDel`'s release misses them, `MarkCleanup.spendDel`'s premise). -/
+/-- **A failed record's cleanup keeps the records in progress' reservations
+and worklists**: each record not failed after it has one not failed
+before it with the same reservation and worklist (a `spendDel`'s release
+misses them, `MarkCleanup.spendDel`'s premise; its unmarking may shrink
+`done`). -/
 theorem MarkCleanup.live_back {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s')
     {r' : Marking} (hr' : r' ∈ s'.marks) (hf : r'.failed = false) :
     ∃ r ∈ s.marks, r.failed = false ∧ r'.res = r.res ∧ r'.todo = r.todo := by
@@ -307,7 +328,7 @@ theorem OtherStepP.markTodoOwned {Q Pw : Nat → Prop} {hf c p : Nat → Nat} {s
   have hedge0 : ∀ x z, s.g.Reserved x → s.g.L.count (.edgeInc x z) = 0 :=
     fun x z hx => hd.pendingEdge.edgeInc_reserved hx z
   by_cases hs : MarkSplit A Q s.g s'.g
-  · exact hs.markTodoOwned hd.inv hd.reservedLive hedge0 ht
+  · exact hs.markTodoOwned hd.inv.1 hedge0 ht
   have hd' := (h.discipline hd).2.1
   have hG' := hd'.inv.1
   have hE : ∀ r ∈ s.g.marks, r.failed = false → ∀ m ∈ r.res, s'.g.Reserved m →
@@ -327,8 +348,9 @@ theorem OtherStepP.markTodoOwned {Q Pw : Nat → Prop} {hf c p : Nat → Nat} {s
       exact ⟨r, hr, hf', rfl, rfl⟩
     · exact absurd hw hs
     · exact hc.live_back hr' hf'
-  exact (ht r hr hf).frame hG' hres (fun x hx => by rw [← htd]; exact hx)
-    (fun m hm x => hE r hr hf m hm ⟨r', hr', by rw [hres]; exact hm⟩ x) hsh
+  exact (ht r hr hf).frame hres (fun x hx => by rw [← htd]; exact hx)
+    (fun m hm x => hE r hr hf m hm ⟨r', hr', by rw [hres]; exact hm⟩ x)
+    (fun _ _ _ _ he ho hu => he.shared_fwd hG' hsh ho hu)
 
 /-- **The call's own step keeps the worklists hanging from the
 reservations**, from a state of the discipline: its marking's step by
@@ -353,19 +375,20 @@ theorem OwnStepM.markTodoOwned {Pw Q₀ Q : Nat → Prop} {hf c p : Nat → Nat}
         · exact (hd.callAccessible_unmarked hF.idle ha).2 hm
     intro r hr hf'
     rw [hF.marks] at hr
-    refine (ht r hr hf').frame hF.inv.1 rfl (fun _ hx => hx) (fun m hm x => ?_)
-      (fun _ _ _ ho ho' hu => h.shared_fwd ho ho' hu)
+    refine (ht r hr hf').frame rfl (fun _ hx => hx) (fun m hm x => ?_)
+      (fun _ _ _ _ he ho hu => he.shared_fwd hF.inv.1 (fun _ _ _ ho ho' hu => h.shared_fwd ho ho' hu) ho hu)
     have hres : s.g.Reserved m := ⟨r, hr, hm⟩
     have hH := hkeep m hres
     exact GState.ownsEdge_congr_heap hH
       ((hF.ledger fun _ => True).stale (by rw [hH]; exact hd.reservedLive m hres))
       ((hF.ledger fun _ => True).edgeInc m) x
-  · exact hw.step.markTodoOwned hd.inv hd.reservedLive hedge0 ht
+  · exact hw.step.markTodoOwned hd.inv.1 hedge0 ht
 
 /-- **A run keeps the worklists hanging from the reservations, and so
 covered** (MARK-TODO-COVERED): along a run of the call's own steps at
-`Q₀ ⊆ Q` and the other threads' at the write permission `Pw` from a
-state of the discipline, `GState.MarkTodoOwned` is kept, the discipline
+`Q₀ ⊆ Q` (with `0 < hf` on `Q \ Q₀`) and the other threads' at the write
+permission `Pw` from a state of the discipline that has it,
+`GState.MarkTodoOwned` is kept, the discipline
 with it (`OwnStepM.discipline_mut`, `OtherStepP.discipline`), and at
 the run's end what a marking in progress holds on its worklist is
 reserved by it or shared (`GState.MarkTodoCovered`). -/
