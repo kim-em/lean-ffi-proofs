@@ -2835,8 +2835,10 @@ and its exit are on main.
     `.staleCheck t a` in the same step, every reference written
     (`CheckedLand.rc_sub`: the count `n` lower). The legacy relation
     lands the same add as an `EnvStale` step and, if no pass consumed
-    the record, a later `PendStep.staleAbort` (`CheckedLand.legacy`),
-    passing through a
+    the record, a later `PendStep.staleAbort` (`CheckedLand.legacy`,
+    which gives some legacy segment, not this route: near the freeze one
+    `EnvStale` step, a skip undone and redone by a pass, can also land
+    it). The two-step (write-first) route, `max_legacy`, passes through a
     state with the add landed and its record still charged, which
     per-state `Headroom` rejects at the freeze (4094 checks at
     `LEAN_RC_STICKY + 1`, one landing a maximal add). No relation takes

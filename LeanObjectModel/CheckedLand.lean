@@ -66,8 +66,10 @@ variable {A : AddrProfile}
 (trusted, docs/TRUST.md; OPSPLIT 3): the primitive as an `EnvPrim` step to
 `g₁`, its increments' tests read at the current count, then the counts its
 increments touched adjusted (`IncAdjusts`, relative to the state before
-the step), a pass consuming a record `rec t c` of the operations in flight
-before the step, the adjustments starting from `f` of the primitive's
+the step), a pass authorized by a record `rec t c` of the operations in
+flight before the step and erasing it from the current operations if it
+is there (it need not be: an earlier pass, or `f`, may have removed it, and
+the pass still writes), the adjustments starting from `f` of the primitive's
 operations in flight (`EnvPrim` keeps them), nothing else changed.
 `EnvStale` is the instance `rec = PendingOp.staleCheck`, `f = id`
 (`EnvStale.iff_incLand`); a checked add's landing (`CheckedLand`) the
@@ -112,14 +114,21 @@ above `LEAN_RC_STUCK_ST`) is a premise here as it is there: a landing
 that would take the count to `LEAN_RC_STUCK_ST` or below has no step, the
 state before being one `Headroom` excludes (`IncAdjust.guard_of_headroom`).
 A zero-size call (`lean_inc_ref_n(a, 0)`, whose passed test is followed by
-`fetch_sub(0)`, an atomic access of `m_rc` writing nothing) is outside this
-step's scope: the relations close its record only by `PendStep.staleAbort`,
-which asks nothing of the count word (an over-approximation, sound for the
-rely, as `staleAbort` is).
+`fetch_sub(0)`, still a read-modify-write of `m_rc` at runtime, leaving its
+bytes unchanged) is outside this step's scope: in this rely model its
+landing is represented by `PendStep.staleAbort`, which asks nothing of the
+count word (an over-approximation, sound for the rely, as `staleAbort` is).
+The record stores no size, so the relations do not enforce that a
+zero-size call's record is closed that way.
 Against the legacy relation it is the `EnvStale` step and, if no pass
 consumed the record, `PendStep.staleAbort` after it
-(`CheckedLand.legacy`); unlike that segment it has no state at which the
-add has landed and its record is still charged (`Headroom`'s `S`). -/
+(`CheckedLand.legacy`: some legacy segment exists, not that it takes the
+write-first route). On that route (the add landed by `EnvStepP.prim`, then
+`staleAbort`) the state between has the add landed and its record still
+charged (`Headroom`'s `S`), which `CheckedLand` has no state for; near the
+freeze the legacy segment can instead be one `EnvStale` step (a stale skip
+undoing a unit and a pass redoing it, consuming the record), with no such
+state. -/
 def CheckedLand (A : AddrProfile) (t a n : Nat) (s s' : GState) : Prop :=
   s.pend.count (.staleCheck t a) = 1 ∧ 1 ≤ n ∧ n ≤ Layout.rcIncMax ∧
     (∃ o, s.V.heap a = some o ∧ o.1.rc < 0 ∧ Layout.rcStuckSt < o.1.rc) ∧
