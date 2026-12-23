@@ -35,6 +35,12 @@ import LeanObjectModelTests.PendingEdge
   (`finish_call_rejected`), though it is the other threads' operation
   step (`EnvStepP.pending`, `finish_env`), as the merged relation
   takes every writer's.
+- **A direct check's target is reached through fixed slots**
+  (`CallStableReach`): through a shared ref's word the call reaches the
+  target (`ref_path`, `CallAccessible`) but by no fixed slot
+  (`ref_path_not_stable`), and another thread's swap of the word takes the
+  path away (`ref_path_gone`); through a box's field the path is fixed and
+  survives the swap (`box_path_stable`).
 -/
 
 namespace LeanObjectModelTests.SplitRuns
@@ -162,5 +168,93 @@ theorem finish_call_rejected {Ψ : RetPolicy} {Q' P : Nat → Prop} {t : Nat} {h
   revert this; decide
 
 end CallWriters
+
+/-! ## A direct check's target: a stable path, not a ref's word -/
+
+section Stable
+open LeanObjectModelTests.GlobalInv (heldOf mem_of_lookup)
+
+/-- A shared ref holding the word `w`. -/
+def refO (w : Nat) : Obj := (⟨-1, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [w])
+
+/-- A box of the target, and the target, a shared box. -/
+def boxO : Obj := (⟨1, 8, 0, 0⟩, .ctor [0x40] [])
+
+def lst (w : Nat) : List (Nat × Obj) := [(0x200, refO w), (0x100, boxO), (0x40, RelySteps.box (-1))]
+
+/-- The call holds the ref only (`mineR`) or the box only (`mineB`); the ref
+holds the target, then another thread swaps its word to `0x300`. -/
+def st (w : Nat) (mine : Nat → Nat) : RunState :=
+  ⟨⟨⟨.ofList (lst w), [], []⟩, fun _ => none, heldOf [(0x200, 2), (0x100, 1), (0x40, 2)], [], [], [], [],
+    [], [], []⟩, mine, fun _ => False, fun _ => False⟩
+
+def mineR : Nat → Nat := heldOf [(0x200, 1)]
+def mineB : Nat → Nat := heldOf [(0x100, 1)]
+
+/-- Through the ref's word the call reaches the target, -/
+theorem ref_path : CallAccessible (fun _ => 0) (st 0x40 mineR) 0x40 :=
+  .edge (y := 0x200) (o := refO 0x40) (.root (.inl (by decide))) rfl (by decide) trivial
+
+/-- but not by a fixed slot: the ref's word is no stable path (another
+thread may swap it before the add), -/
+theorem ref_path_not_stable : ¬ CallStableReach (fun _ => 0) (st 0x40 mineR) 0x40 := by
+  suffices h : ∀ x, CallStableReach (fun _ => 0) (st 0x40 mineR) x → x = 0x200 by
+    intro hx; exact absurd (h _ hx) (by decide)
+  intro x hx
+  induction hx with
+  | root hr =>
+    rename_i a
+    rcases hr with hr | ⟨⟨o, ho, h0⟩, -⟩
+    · by_cases e : a = 0x200
+      · exact e
+      · exfalso; revert hr; simp [st, mineR, heldOf, e]
+    · exfalso
+      have hm := mem_of_lookup ho
+      simp only [lst, List.mem_cons, List.not_mem_nil, or_false] at hm
+      rcases hm with e | e | e <;> cases e <;> revert h0 <;> decide
+  | edge _ hy hlt _ ih =>
+    subst ih
+    change (LeanHeap.ofList (lst 0x40)).fixed 0x200 = _ at hy
+    simp only [LeanHeap.fixed] at hy
+    rw [show LeanHeap.ofList (lst 0x40) 0x200 = some (refO 0x40) from rfl] at hy
+    cases hy
+    exfalso; revert hlt; simp [refO, ObjBody.fixed, ObjBody.refs]
+
+/-- and the swap takes the path away. -/
+theorem ref_path_gone : ¬ CallStableReach (fun _ => 0) (st 0x300 mineR) 0x40 ∧
+    (st 0x300 mineR).g.V.heap 0x200 = some (refO 0x300) := by
+  refine ⟨fun hx => ?_, rfl⟩
+  suffices h : ∀ x, CallStableReach (fun _ => 0) (st 0x300 mineR) x → x = 0x200 by
+    exact absurd (h _ hx) (by decide)
+  intro x hx
+  induction hx with
+  | root hr =>
+    rename_i a
+    rcases hr with hr | ⟨⟨o, ho, h0⟩, -⟩
+    · by_cases e : a = 0x200
+      · exact e
+      · exfalso; revert hr; simp [st, mineR, heldOf, e]
+    · exfalso
+      have hm := mem_of_lookup ho
+      simp only [lst, List.mem_cons, List.not_mem_nil, or_false] at hm
+      rcases hm with e | e | e <;> cases e <;> revert h0 <;> decide
+  | edge _ hy hlt _ ih =>
+    subst ih
+    change (LeanHeap.ofList (lst 0x300)).fixed 0x200 = _ at hy
+    simp only [LeanHeap.fixed] at hy
+    rw [show LeanHeap.ofList (lst 0x300) 0x200 = some (refO 0x300) from rfl] at hy
+    cases hy
+    exfalso; revert hlt; simp [refO, ObjBody.fixed, ObjBody.refs]
+
+/-- **A stable path survives the swap**: the call holding the box reaches
+the target through the box's field, before and after. -/
+theorem box_path_stable (w : Nat) : CallStableReach (fun _ => 0) (st w mineB) 0x40 :=
+  .edge (y := 0x100) (o := (boxO.1, boxO.2.fixed)) (.root (.inl (by simp [st, mineB, heldOf]))) rfl
+    (by simp [st, boxO, ObjBody.fixed, ObjBody.refs, ObjBody.fields, IsScalar]) trivial
+
+example : CallStableReach (fun _ => 0) (st 0x40 mineB) 0x40 ∧ CallStableReach (fun _ => 0) (st 0x300 mineB) 0x40 :=
+  ⟨box_path_stable _, box_path_stable _⟩
+
+end Stable
 
 end LeanObjectModelTests.SplitRuns

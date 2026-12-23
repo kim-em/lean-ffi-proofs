@@ -16,8 +16,10 @@ destinations satisfy `cw`:
 - `prim`: a whole primitive, `OwnStepM.prim` with the primitive an
   `EnvPrimX` one (no test and add at a shared, unfrozen count at once);
 - `check`: the call's passed test, its record `.staleCheck tid a` opened,
-  at an address the call reaches or one of its writers does (a copy parks
-  the source, which may hold the call's only way to an element);
+  at an address the call reaches through fixed slots (`CallStableReach`:
+  no ref's word, which another thread may swap before the add) or one of
+  its writers reaches (a copy parks the source, which may hold the call's
+  only way to an element);
 - `land`: the call's add landing and retiring that record (`CheckedLand tid`),
   its `n` references the call's;
 - `staleSkip`: the call's test failing at a stale frozen count, its batch
@@ -62,6 +64,32 @@ The definitions are trusted (docs/TRUST.md); the lemmas are proved.
 namespace LeanObjectModel
 
 variable {A : AddrProfile}
+
+/-- A body's fixed slots: those no other thread's step changes while the
+call holds the object (`ObjBody.stable`'s, a thunk's closure slot dropped,
+and a ref's word dropped too: another thread may swap a shared ref's word,
+`EnvStepP.write`, and an open get window exchanges it, `PendStep.getOpen`). -/
+def ObjBody.fixed : ObjBody → ObjBody
+  | .sealed .thunk size [v, _] => .sealed .thunk size [v, 0]
+  | .sealed .ref size [_] => .sealed .ref size [0]
+  | b => b
+
+/-- The heap with each body's fixed slots alone (`ObjBody.fixed`). -/
+def LeanHeap.fixed (H : LeanHeap) : LeanHeap := fun x => (H x).map fun o => (o.1, o.2.fixed)
+
+/-- **What the call reaches through fixed slots** (trusted, docs/TRUST.md;
+OPSPLIT 3): by owning edges (`OwnedReach`) of the bodies' fixed slots
+(`LeanHeap.fixed`: no ref's word, no thunk's closure), from an address of
+which the call or its caller holds a reference, or from a persistent
+object off the deletion list (`CallAccessible`'s roots). What the call
+passes to `lean_inc_ref_n` it holds, or borrows from what it holds
+through a constructor's field or a forced thunk's value: a word read from
+a ref comes with its own reference (`lean_st_ref_get`, a get window). So
+the target of the call's direct check stays the call's to land on while
+other threads step. -/
+abbrev CallStableReach (hf : Nat → Nat) (s : RunState) : Nat → Prop :=
+  OwnedReach s.g.V.heap.fixed s.g.L (fun _ => True) fun r =>
+    0 < s.mine r + hf r ∨ (∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0) ∧ r ∉ s.g.D
 
 /-- **The references the call's edge writers park** (trusted, docs/TRUST.md;
 OPSPLIT 3): `EdgeWriter.parked` summed over the writers in flight whose
@@ -134,7 +162,7 @@ inductive OwnStepS (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (tid
       OwnStepS A Ψ Q Qm tid cw hf c p s s'
   | check {s s' : RunState} {a : Nat} (step : PendStepX A c p s.g s'.g)
       (rec : s'.g.pend = .staleCheck tid a :: s.g.pend)
-      (access : CallAccessible hf s a ∨ ∃ w ∈ s.g.writers, cw w.dst ∧ s.g.OpReach (.writer w) a)
+      (access : CallStableReach hf s a ∨ ∃ w ∈ s.g.writers, cw w.dst ∧ s.g.OpReach (.writer w) a)
       (mine : s'.mine = s.mine) (mineTok : s'.mineTok = s.mineTok) (hfTok : s'.hfTok = s.hfTok)
       (idle : s.g.CallIdle) :
       OwnStepS A Ψ Q Qm tid cw hf c p s s'
