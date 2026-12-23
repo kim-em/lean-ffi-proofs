@@ -9,10 +9,10 @@ import LeanObjectModelTests.RefSTApply
 # A code exchanging a ref it allocated (`FreshSwap`)
 
 A one-entry table whose code, called on `lean_box(0)`, allocates a
-single-threaded ref holding the scalar `1` (`lean_alloc_object`, the
+single-threaded ref holding `lean_box(0)` (word 1; `lean_alloc_object`, the
 bytes written into its block, its publication at a fresh `p`; the
 states of `RefSTApply.lean`'s `CutFrom.allocRefObs`), then exchanges
-`lean_box(1)` for `3` in it (`lean_st_ref_swap` on the single-threaded
+it for `lean_box(1)` (word 3) (`lean_st_ref_swap` on the single-threaded
 path), and returns `p`. Every ref its executions exchange is absent at
 its entry, so the table meets the frame devices through their
 sufficient conditions (`CodeSpecs.swapsUnprotectedLaid_of_absent`,
@@ -51,7 +51,7 @@ def a₃ (V : AllocView) (rd : ByteReader) (p : Nat) : CallState :=
     fun q => argRefs [box 0] q - gS.2.refs.count q + if q = p then 1 else 0,
     [(p, 16)].erase (p, gS.extent), []⟩
 
-/-- After the exchange of `lean_box(1)` for `3` in the ref. -/
+/-- After the exchange of `lean_box(0)` for `lean_box(1)` in the ref. -/
 def swapEnd (V : AllocView) (rd : ByteReader) (p : Nat) : CallState :=
   ⟨{ (a₃ V rd p).view with heap := (a₃ V rd p).view.heap.set p gS3 },
     writeBytes (writeBytes rd p gS.encode) p gS3.encode,

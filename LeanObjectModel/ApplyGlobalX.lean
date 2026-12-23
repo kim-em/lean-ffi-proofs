@@ -55,10 +55,8 @@ outcome** (a proof device, not trusted): at the entry on `args` from `V`,
 counts, the premise on the base `L`, the root and base bounds, the code's
 globals among the roots, the layout) and its precondition, every
 execution the code admits with the outcome `out` meets
-`RefSwapKeepsKept B L D` at each of its exchanges. The context
-overapproximates the entries an application reaches: it is every entry
-meeting these conditions, with no application's witness, so the device at
-the entries of one application alone does not establish it. -/
+`RefSwapKeepsKept B L D` at each of its exchanges. The context is every
+admissible one at this entry, with no application's witness. -/
 def CodeSpec.SwapsKeepKeptOn (spec : CodeSpec) (B : Nat → Nat) (L : List InFlight) (D : List Nat)
     (args : List Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
@@ -78,7 +76,10 @@ def CodeSpec.SwapsKeepKeptAt (spec : CodeSpec) (B : Nat → Nat) (L : List InFli
 
 /-- **Each code's exchanges keep every kept target kept** (a proof
 device, not trusted): every code of `S` meets `CodeSpec.SwapsKeepKeptAt`
-at every entry. -/
+at every entry. It overapproximates the entries an application reaches:
+it is every entry meeting the admissible context, with no application's
+witness, so the device at the entries of one application alone does not
+establish it. -/
 def CodeSpecs.SwapsKeepKept (S : CodeSpecs) (B : Nat → Nat) (L : List InFlight) (D : List Nat) :
     Prop :=
   ∀ fn spec, S fn = some spec → ∀ (args : List Nat) (V : AllocView) (rd : ByteReader),
@@ -108,7 +109,9 @@ def CodeSpec.SwapsUnprotectedLaidAt (spec : CodeSpec) (B : Nat → Nat) (L : Lis
 
 /-- **No code exchanges a ref the references outside it keep** (a proof
 device, not trusted): every code of `S` meets
-`CodeSpec.SwapsUnprotectedLaidAt` at every entry. -/
+`CodeSpec.SwapsUnprotectedLaidAt` at every entry. As with
+`CodeSpecs.SwapsKeepKept`, the device at the entries of one application
+alone does not establish it. -/
 def CodeSpecs.SwapsUnprotectedLaid (S : CodeSpecs) (B : Nat → Nat) (L : List InFlight)
     (D : List Nat) : Prop :=
   ∀ fn spec, S fn = some spec → ∀ (args : List Nat) (V : AllocView) (rd : ByteReader),
@@ -413,8 +416,9 @@ carried from an earlier view** (`IRun.globalFrame_cutFrom`): a slice
 off the cut `X` (`hprot`), whose refs at `Vo` are in the cut (`hX`),
 with the cut frame from `Vo` to the code's entry, keeps it to the
 return, where each exchange keeps every kept target kept (`hsw`). No
-premise on the exchanged refs: an exchanged ref in the slice is in the
-cut (it was a ref at `Vo`, its shape kept until the exchange). -/
+premise on the exchanged refs: an exchanged receiver in the slice off the
+cut would keep its shape from `Vo`, so be a ref there, hence in the cut
+(`hX`). -/
 theorem CodeCall.frameCutFromX {spec : CodeSpec} {X P₀ : Nat → Prop} {Vo : AllocView}
     {rdo : ByteReader}
     {l rest : List Nat} {V₀ V₂ : AllocView} {rd₀ rd₂ : ByteReader} {g : Nat} {Rs : List InFlight}
