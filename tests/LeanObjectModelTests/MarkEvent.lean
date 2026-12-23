@@ -702,6 +702,45 @@ theorem swap_codeRunSeq (E : RuntimeEnv A) :
     ⟨[.refSwap 0x100 t], none⟩ 1 t.view t.bytes ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     (entry_eq ▸ obs_seqX)
 
+/-- **The separating counterexample for `CodeSpec.LegalI`**: the code is
+`LegalI` (`swap_legalI`), not `LegalI` with its first clause read with
+`Seq`, the form `CodeSpec.Legal.legalI` concluded before `LegalI` read
+`SeqX` (now `CodeSpec.Legal.legalI_seq`, `CodeSpec.LegalI.seq_old`). -/
+theorem swap_not_legalI_old (E : RuntimeEnv A) : ¬ (
+    (∀ io out, swapSpec.Exec [0x80] V₀ (readerOf lS) io out →
+      swapSpec.ExecI [0x80] V₀ (readerOf lS) io out ∧
+        io.Seq (CallState.entry [0x80] V₀ (readerOf lS))) ∧
+    ∀ io out, swapSpec.ExecI [0x80] V₀ (readerOf lS) io out →
+      ICallPost E swapSpec.globals swapSpec.policy [0x80] V₀ (readerOf lS) io out ∧
+        io.demand (CallState.entry [0x80] V₀ (readerOf lS)) ≤ swapSpec.bound [0x80] V₀.heap) :=
+  fun h => swap_not_legal_seq h.1
+
+/-- **The separating counterexample for `ILiftsAt`**: the code meets
+`ILiftsAt` at `σ` (`swap_iLiftsAt`), not `ILiftsAt` with `LegalI`'s
+first clause read with `Seq`, the form `CodeLiftsAt.iLiftsAt` concluded
+before `LegalI` read `SeqX` (now `CodeLiftsAt.iLiftsAt_seq`,
+`ILiftsAt.seq_old`): `σ` meets its entry conditions. -/
+theorem swap_not_iLiftsAt_old (E : RuntimeEnv A) : ¬ (
+    Discipline QS hf σ → σ.Laid A hf → σ.g.TokensOK → σ.g.CallIdle → σ.g.V = V₀ →
+      σ.g.rd = readerOf lS → σ.mine = argRefs [0x80] → (∀ b, ¬ σ.mineTok b) →
+      swapSpec.Pre [0x80] V₀ (readerOf lS) →
+      ((∀ io out, swapSpec.Exec [0x80] V₀ (readerOf lS) io out →
+          swapSpec.ExecI [0x80] V₀ (readerOf lS) io out ∧
+            io.Seq (CallState.entry [0x80] V₀ (readerOf lS))) ∧
+        ∀ io out, swapSpec.ExecI [0x80] V₀ (readerOf lS) io out →
+          ICallPost E swapSpec.globals swapSpec.policy [0x80] V₀ (readerOf lS) io out ∧
+            io.demand (CallState.entry [0x80] V₀ (readerOf lS)) ≤ swapSpec.bound [0x80] V₀.heap) ∧
+      ∀ io g V₂ rd₂, swapSpec.ExecI [0x80] V₀ (readerOf lS) io (.ok (g, V₂, rd₂)) →
+        ILiftsP A [] QS QS (fun _ => False) hf swapSpec.globals
+          (fun τ _ => τ.g.CallIdle ∧ P g τ) σ (CallState.entry [0x80] V₀ (readerOf lS)) io.events) :=
+  fun h => by
+    have hm : σ.mine = argRefs [0x80] := (congrArg CallState.held entry_eq).symm
+    have ht : σ.g.TokensOK := by
+      refine ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ?_⟩
+      simp [σ, V₀] at hb
+    exact swap_not_legalI_old E (h discipline (RunState.Laid.of_laid wf.laid) ht
+      (GState.callIdle_nil rfl) rfl rfl hm (fun _ h => h) trivial).1
+
 /-- The exchanging prefix is a run of the contract, sequential with its
 exchanges admitted: in `AllocServesE`'s domain. -/
 theorem swap_prefix : ∃ u, IRun (.anyRoom A) G SwapLift.cs [.refSwap 0x100 t] u ∧
@@ -739,7 +778,8 @@ theorem room : V₀.Room A 16 := by
     rcases hb with rfl | rfl | rfl <;> exact .inr (by decide)
 
 /-- An allocator meeting `AllocServesE` at the entry, with its 16 bytes
-of room, grants an 8-byte request after the exchange. -/
+of room, does not refuse an 8-byte request after the exchange (a
+no-refusal check: which address, if any, it answers with is `M`'s). -/
 example {M : AllocRel} (hA : AllocServesE A SwapLift.cs G 16 M) : ¬ M [t] 8 none :=
   allocServesE_swap hA room (by decide) (by decide)
 

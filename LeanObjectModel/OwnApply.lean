@@ -954,6 +954,48 @@ theorem CodeLiftsAt.iLiftsAt {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
   subst hu
   exact LegalRun.iLifts_entry hQ₀ hrun hd hl ht hidle hm hmt hent fun K hK => ⟨hidle, hP K hK⟩
 
+/-- **`CodeLiftsAt.iLiftsAt` at its strength before exchanges were
+admitted** (S2): besides `ILiftsAt`, at its entry conditions each
+sequential execution is observed with no exchange (`ICallObs.Seq`,
+`CodeSpec.Legal`'s `SCallPost`). `ILiftsAt.seq_old` turns this into
+`ILiftsAt` with `LegalI`'s first clause read with `Seq`, the form
+`CodeLiftsAt.iLiftsAt` concluded before `LegalI` read `SeqX`. -/
+theorem CodeLiftsAt.iLiftsAt_seq {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
+    {κ : RunState} {spec : CodeSpec} {xs : List Nat} {V : AllocView} {rd : ByteReader}
+    {P : Nat → RunState → Prop} (hS : spec.SeqI) (hQ₀ : ∀ x, Q₀ x → Q x)
+    (h : CodeLiftsAt A Q₀ Q hf E κ spec xs V rd P) :
+    ILiftsAt A Ψ Q₀ Q hf E κ spec xs V rd P ∧
+      (Discipline Q hf κ → κ.Laid A hf → κ.g.TokensOK → κ.g.CallIdle → κ.g.V = V → κ.g.rd = rd →
+        κ.mine = argRefs xs → (∀ b, ¬ κ.mineTok b) → spec.Pre xs V rd →
+        ∀ io out, spec.Exec xs V rd io out → io.Seq (CallState.entry xs V rd)) :=
+  ⟨h.iLiftsAt hS hQ₀, fun hd hl ht hidle hV hrd hm hmt hpre io out hx =>
+    ((h hd hl ht hidle hV hrd hm hmt hpre).1 io out hx).1.2⟩
+
+/-- **`ILiftsAt` with exchange-free sequential executions is `ILiftsAt`
+with `LegalI`'s first clause read with `Seq`**, as it read before
+exchanges were admitted (S2; written out here, that form having no
+name). -/
+theorem ILiftsAt.seq_old {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
+    {κ : RunState} {spec : CodeSpec} {xs : List Nat} {V : AllocView} {rd : ByteReader}
+    {P : Nat → RunState → Prop}
+    (h : ILiftsAt A Ψ Q₀ Q hf E κ spec xs V rd P ∧
+      (Discipline Q hf κ → κ.Laid A hf → κ.g.TokensOK → κ.g.CallIdle → κ.g.V = V → κ.g.rd = rd →
+        κ.mine = argRefs xs → (∀ b, ¬ κ.mineTok b) → spec.Pre xs V rd →
+        ∀ io out, spec.Exec xs V rd io out → io.Seq (CallState.entry xs V rd))) :
+    Discipline Q hf κ → κ.Laid A hf → κ.g.TokensOK → κ.g.CallIdle → κ.g.V = V → κ.g.rd = rd →
+      κ.mine = argRefs xs → (∀ b, ¬ κ.mineTok b) → spec.Pre xs V rd →
+      ((∀ io out, spec.Exec xs V rd io out →
+          spec.ExecI xs V rd io out ∧ io.Seq (CallState.entry xs V rd)) ∧
+        ∀ io out, spec.ExecI xs V rd io out →
+          ICallPost E spec.globals spec.policy xs V rd io out ∧
+            io.demand (CallState.entry xs V rd) ≤ spec.bound xs V.heap) ∧
+      ∀ io g V₂ rd₂, spec.ExecI xs V rd io (.ok (g, V₂, rd₂)) →
+        ILiftsP A Ψ Q₀ Q (fun _ => False) hf spec.globals (fun τ _ => τ.g.CallIdle ∧ P g τ) κ
+          (CallState.entry xs V rd) io.events :=
+  fun hd hl ht hidle hV hrd hm hmt hpre =>
+    have h₁ := h.1 hd hl ht hidle hV hrd hm hmt hpre
+    ⟨CodeSpec.LegalI.seq_old ⟨h₁.1, h.2 hd hl ht hidle hV hrd hm hmt hpre⟩, h₁.2⟩
+
 /-- **The code's run, from its sequential contract**, for a code no
 other thread interferes with (`CodeLiftsAt.iLiftsAt`,
 `ILiftsAt.codeRunsAt`). -/

@@ -650,8 +650,8 @@ some execution with the same outcome) and observed as a sequential one,
 its own exchanges of a reference admitted (`ICallObs.SeqX`, at the
 entry: its marks returning as `lean_mark_mt` does alone, as `Legal`'s
 `SCallPost` asks; `SCallPost` itself, through `ICallObs.Seq`, admits no
-exchange, so a code that exchanges a reference is legal among other
-threads, not sequentially legal), and every such
+exchange, so a code with a sequential execution (`Exec`) that exchanges
+a reference is not `Legal`, though it can be `LegalI`), and every such
 execution is observed as a run of the operation rules among other
 threads' changes to its outcome (`ICallPost`), its own allocation
 attempts (the observation's, `ICallObs.demand`: its operations' granted
@@ -692,6 +692,32 @@ theorem CodeSpec.Legal.legalI {E : RuntimeEnv A} {spec : CodeSpec} {args : List 
     {rd : ByteReader} (hS : spec.SeqI) (h : spec.Legal E args V rd) : spec.LegalI E args V rd :=
   ⟨fun io out hx => ⟨(hS _ _ _ _ _).mpr hx, (h io out hx).1.2.seqX⟩, fun io out hx =>
     let ⟨h1, h2⟩ := h io out ((hS _ _ _ _ _).mp hx); ⟨h1.1, h2⟩⟩
+
+/-- **`CodeSpec.Legal.legalI` at its strength before exchanges were
+admitted** (S2): a legal sequential spec is legal among other threads,
+and each of its sequential executions is observed with no exchange
+(`ICallObs.Seq`, `Legal`'s `SCallPost`). `CodeSpec.LegalI.seq_old`
+turns this into `LegalI` with its first clause read with `Seq`, the
+form `CodeSpec.Legal.legalI` concluded before `LegalI` read `SeqX`. -/
+theorem CodeSpec.Legal.legalI_seq {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} (hS : spec.SeqI) (h : spec.Legal E args V rd) :
+    spec.LegalI E args V rd ∧
+      ∀ io out, spec.Exec args V rd io out → io.Seq (CallState.entry args V rd) :=
+  ⟨h.legalI hS, fun io out hx => (h io out hx).1.2⟩
+
+/-- **`LegalI` with exchange-free sequential executions is `LegalI` with
+its first clause read with `Seq`**, as it read before exchanges were
+admitted (S2; written out here, that form having no name). -/
+theorem CodeSpec.LegalI.seq_old {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat}
+    {V : AllocView} {rd : ByteReader}
+    (h : spec.LegalI E args V rd ∧
+      ∀ io out, spec.Exec args V rd io out → io.Seq (CallState.entry args V rd)) :
+    (∀ io out, spec.Exec args V rd io out →
+      spec.ExecI args V rd io out ∧ io.Seq (CallState.entry args V rd)) ∧
+    ∀ io out, spec.ExecI args V rd io out →
+      ICallPost E spec.globals spec.policy args V rd io out ∧
+        io.demand (CallState.entry args V rd) ≤ spec.bound args V.heap :=
+  ⟨fun io out hx => ⟨(h.1.1 io out hx).1, h.2 io out hx⟩, h.1.2⟩
 
 /-- With the default executions among other threads, their outcomes are
 the sequential ones. -/
@@ -889,9 +915,11 @@ the grants alone, `CallEvent.SeqX.grants_sublist`). The worklist requests
 themselves are `new[]`'s, not `M`'s, and not promised here: a refused
 one ends the call in a failed mark (SPILLSERVE). The prefixes include
 those with the call's own exchanges of a reference (`refSwap`, the
-atomic path of `lean_st_ref_swap`): whether the allocator serves a
-request does not depend on the ref exchanges before it, which grant and
-free no Lean block. -/
+atomic path of `lean_st_ref_swap`), which grant and free no Lean block
+and count nothing against `B`: after such a prefix, reachable under `M`,
+`M` refuses no positive request within the bound either. What `M`
+answers (a placement, a refusal beyond the bound) may still depend on
+the whole history, exchanges included. -/
 def AllocServesE (A : AddrProfile) (s : CallState) (G : Nat → Prop) (B : Nat) (M : AllocRel) :
     Prop :=
   s.view.Room A B → ∀ evs n, (∃ t, IRun (.anyRoom A) G s evs t ∧ CallEvent.SeqX s evs) →
