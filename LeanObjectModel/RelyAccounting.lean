@@ -978,6 +978,47 @@ theorem TRun.append {tr' : List RunStep} {c' p' : Nat → Nat} {s₂ : RunState}
     simp only [Nat.add_assoc] at this ⊢; exact this
   | env hs _ ih => exact .env hs (ih h₂)
 
+/-- **A traced run cut at one of its own steps**: a run whose trace is
+`pre ++ st :: tail`, `st` an own step, is a run of `pre` to the last of
+its states (the start's and the prefix's), the own step `st` from there,
+and a run of `tail` from `st`'s state. -/
+theorem TRun.cut {pre tail : List RunStep} {st : RunStep}
+    (h : TRun own env (pre ++ st :: tail) c p s s') (hst : st.own = true) :
+    ∃ cp pp ct pt, TRun own env pre cp pp s ((s :: pre.map RunStep.post).getLast (List.cons_ne_nil _ _)) ∧
+      own st.c st.p ((s :: pre.map RunStep.post).getLast (List.cons_ne_nil _ _)) st.post ∧
+      TRun own env tail ct pt st.post s' := by
+  induction pre generalizing c p s with
+  | nil =>
+    cases h with
+    | own hs ht => exact ⟨_, _, _, _, .done _, hs, ht⟩
+    | env _ _ => cases hst
+  | cons a pre ih =>
+    cases h with
+    | own hs ht =>
+      obtain ⟨cp, pp, ct, pt, h1, h2, h3⟩ := ih ht
+      simp only [List.map_cons, List.getLast_cons_cons]
+      exact ⟨_, _, ct, pt, .own hs h1, h2, h3⟩
+    | env hs ht =>
+      obtain ⟨cp, pp, ct, pt, h1, h2, h3⟩ := ih ht
+      simp only [List.map_cons, List.getLast_cons_cons]
+      exact ⟨cp, pp, ct, pt, .env hs h1, h2, h3⟩
+
+/-- **A side condition on the other threads' steps of a traced run, by
+position**: each other thread's step of the trace, the `i`-th from the
+`i`-th of the start's and the trace's states, meeting `R`, the run is
+one whose other threads' steps meet it. -/
+theorem TRun.restrictEnv {R : RunState → RunState → Prop} (h : TRun own env tr c p s s')
+    (hk : ∀ i (hi : i < tr.length), tr[i].own = false →
+      R ((s :: tr.map RunStep.post)[i]'(by simp only [List.length_cons, List.length_map]; omega))
+        tr[i].post) :
+    TRun own (fun c p v v' => env c p v v' ∧ R v v') tr c p s s' := by
+  induction h with
+  | done s => exact .done s
+  | own hs _ ih => exact .own hs (ih fun i hi ho => hk (i + 1) (Nat.succ_lt_succ hi) ho)
+  | env hs _ ih =>
+    exact .env ⟨hs, hk 0 (Nat.zero_lt_succ _) rfl⟩
+      (ih fun i hi ho => hk (i + 1) (Nat.succ_lt_succ hi) ho)
+
 /-- Every run has a trace, and a traced run is a run. -/
 theorem GRun.iff_trace : GRun own env c p s s' ↔ ∃ tr, TRun own env tr c p s s' := by
   refine ⟨fun h => ?_, fun ⟨_, h⟩ => h.grun⟩

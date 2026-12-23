@@ -76,9 +76,13 @@ theorem LentRef.run {held : Nat} {o o' : Obj} (h : LentRun held o o') (hj : Lent
 
 /-- **No `LentRun` takes `g`'s slot**: from `gb`, the ref holding the box,
 no `LentRun` reaches `g0`, its slot null (a get window's). -/
-theorem not_lentRun (held : Nat) : ¬ LentRun held gb g0 := fun h => by
-  obtain ⟨-, -, v, hb, hv⟩ := LentRef.run h ⟨by decide, by decide, 0x40, rfl, by decide⟩
-  cases hb; exact hv rfl
+theorem not_lentRun_of {held : Nat} {o o' : Obj} (hj : LentRef o)
+    (h0 : o'.2 = .sealed .ref 16 [0]) : ¬ LentRun held o o' := fun h => by
+  obtain ⟨-, -, v, hb, hv⟩ := LentRef.run h hj
+  rw [h0] at hb; cases hb; exact hv rfl
+
+theorem not_lentRun (held : Nat) : ¬ LentRun held gb g0 :=
+  not_lentRun_of ⟨by decide, by decide, 0x40, rfl, by decide⟩ rfl
 
 theorem not_lentStep (held : Nat) : ¬ LentStep held gb g0 := fun h =>
   not_lentRun held (.step h (.refl _))
@@ -401,22 +405,329 @@ theorem not_other : ¬ OtherStep A [] Q hf (fun _ => 0) p₂ σ₁ σ₂ := fun 
   have := ((h.frame d).1 0x100 gb g0 rfl rfl rfl).1
   exact absurd (congrArg Prod.snd this) (by decide)
 
+/-! ### The split, along a traced run with a step before the publication -/
+
+/-- Another thread's step that changes nothing (`EnvStepP.assumed` of no
+object), before the publication. -/
+theorem stutter : OtherStepP A [] Q Q hf (fun _ => 0) (fun _ => 0) σ₀ σ₀ := by
+  refine ⟨.assumed (own := fun _ => 0) (fun _ => Nat.zero_le _) (fun _ h => absurd rfl h)
+      (funext fun _ => by simp) (fun _ => Nat.zero_le _) id rfl rfl rfl
+      (fun _ _ h h' => by rw [h] at h'; cases h') (fun _ o h => ⟨o, h⟩) rfl rfl
+      (fun _ _ _ h h' => by rw [h] at h'; cases h'; rfl) (fun _ _ h h' => by rw [h] at h'; cases h')
+      (fun _ _ h => h) (fun _ _ _ _ _ => rfl) rfl rfl rfl rfl,
+    RunState.notCall_of_nil rfl rfl fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl,
+    fun x hx => ?_, fun x o' y hx hy => ?_, fun x o _ _ hne => absurd rfl (hne.heap_of_rd rfl),
+    fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
+    (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ hw _ => absurd hw (by simp [σ₀, GState.writers]), rfl, .inl rfl,
+    GState.PendKept.of_nil rfl⟩
+  · show 0 + mine₀ q + hf q ≤ heldOf hl q
+    rw [mine₀_eq, hf_eq, held₀_eq]; split <;> split <;> omega
+  · show 0 + mine₀ q + hf q ≤ heldOf hl q
+    rw [mine₀_eq, hf_eq, held₀_eq]; split <;> split <;> omega
+  · rcases hx with hx | hx
+    · exact absurd rfl (hx.heap_of_rd rfl)
+    · exact absurd hx (Nat.lt_irrefl 0)
+  · rw [hx] at hy; exact absurd hy (Nat.lt_irrefl _)
+  · rw [ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+
+/-- The other threads reach only `T`, which another thread holds: `g` is
+the call's and its caller's. -/
+theorem accessible₀ {x : Nat} (h : Accessible hf σ₀ x) : x = 0x200 := by
+  induction h with
+  | root h =>
+    rename_i r
+    rcases h with h | ⟨⟨o, ho, h0⟩, -⟩
+    · have h' : mine₀ r + hf r < heldOf hl r := h
+      rw [mine₀_eq, hf_eq, held₀_eq] at h'
+      by_cases e₁ : r = 0x100
+      · subst e₁; exact absurd h' (by decide)
+      · by_cases e₂ : r = 0x200
+        · exact e₂
+        · simp [e₁, e₂] at h'
+    · have hm := mem_of_lookup (l := l) ho
+      simp only [l, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
+      rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact absurd h0 (by decide)
+  | edge _ hy hlt _ ih =>
+    subst ih
+    rw [show σ₀.g.V.heap 0x200 = some T₀ from rfl] at hy; cases hy
+    rw [show T₀.2.refs = [] by decide] at hlt; simp at hlt
+
+theorem unreached₀ : ¬ Accessible hf σ₀ 0x100 ∧ ¬ DelAccess σ₀ 0x100 :=
+  ⟨fun h => absurd (accessible₀ h) (by decide), fun h => by
+    have key : ∀ x, DelAccess σ₀ x → False := fun x h => by
+      induction h with
+      | root h => cases h
+      | edge _ _ _ _ ih => exact ih
+    exact key _ h⟩
+
 /-- **`g` is lent until the call publishes it, then shared**
-(`TRun.lentUntilPublished`, cut at the publication, no other thread's
-step before it): a `LentRun` up to it, `g` shared there, the
-publication a `LentStep` of it, and a `SharedRun` of a lent object from
-it to the window, which no `LentRun` relates. -/
+(`TRun.lentUntilPublished_unreached`, the cut after another thread's
+step, at which the other threads reach no `g`): a `LentRun` up to the
+publication, `g` shared there, the publication a `LentStep` of it, and a
+`SharedRun` of a lent object from it to the window, which no `LentRun`
+relates. -/
 example : LentRun (hf 0x100) gb gb ∧ LentStep (hf 0x100) gb gb ∧ isUnshared gb.1.rc = false ∧
     SharedRun true (hf 0x100) gb g0 ∧ ¬ LentRun (hf 0x100) gb g0 := by
   obtain ⟨o, om, op, ou, ho, hom, hop, hou, hr, hst, hsh, hsr⟩ :=
-    TRun.lentUntilPublished (st := ⟨true, c₁, p₁, σ₁⟩) (.done σ₀) pub hpub
-      (.env other (.done σ₂)) disc₀ hQ₀ hM rfl id rfl
+    TRun.lentUntilPublished_unreached (st := ⟨true, c₁, p₁, σ₁⟩)
+      (.env ⟨stutter, unreached₀⟩ (.done σ₀)) pub hpub (.env other (.done σ₂)) disc₀ hQ₀ hM rfl id rfl
   rw [show σ₀.g.V.heap 0x100 = some gb from rfl] at ho; cases ho
   rw [show σ₀.g.V.heap 0x100 = some gb from rfl] at hom; cases hom
   rw [show σ₁.g.V.heap 0x100 = some gb from rfl] at hop; cases hop
   rw [show σ₂.g.V.heap 0x100 = some g0 from rfl] at hou; cases hou
   exact ⟨hr, hst, hsh, hsr, not_lentRun _⟩
 
+/-- The whole run as a traced run, `[stutter, publication, opening]`. -/
+theorem trun : TRun (OwnStepM A [] Q₀ Q hf) (OtherStepP A [] Q Q hf)
+    ([⟨false, fun _ => 0, fun _ => 0, σ₀⟩] ++ ⟨true, c₁, p₁, σ₁⟩ :: [⟨false, fun _ => 0, p₂, σ₂⟩])
+    (fun q => c₁ q + 0) (fun q => p₁ q + 0) σ₀ σ₂ :=
+  .env stutter (.own pub (.env other (.done σ₂)))
+
+/-- The same split from the traced run, at the position of the
+publication (`TRun.lentUntilPublished_trace`). -/
+example : SharedRun true (hf 0x100) gb g0 ∧ ¬ LentRun (hf 0x100) gb g0 := by
+  obtain ⟨-, -, op, ou, -, -, hop, hou, -, -, -, hsr⟩ :=
+    TRun.lentUntilPublished_trace trun rfl hpub
+      (fun i hi _ o o' ho ho' => by
+        obtain rfl : i = 0 := by simpa using hi
+        obtain rfl := Option.some.inj (ho.symm.trans ho'); rfl)
+      disc₀ hQ₀ hM rfl id rfl
+  rw [show σ₁.g.V.heap 0x100 = some gb from rfl] at hop; cases hop
+  rw [show σ₂.g.V.heap 0x100 = some g0 from rfl] at hou; cases hou
+  exact ⟨hsr, not_lentRun _⟩
+
 end Published
+
+/-! ## A window opened before a publication of the same ref
+
+The premise of `TRun.lentUntilPublished` on the steps before the cut, on
+a run that publishes the lent ref: the call, the caller's frame and
+another thread each hold `g` (`0x100`, count 3), the call and the other
+thread the claimed thunk `T`. The other thread opens a window on `g`
+(`Lender.parked g`), then the call publishes `g` into `T`
+(`OwnStepPublishes`: its write of `T`'s value consumes its reference to
+`g`, which reaches no object with its slot null). The cut at the
+publication is one of the call's own steps, its prefix the opening, which
+keeps no body of `g`: across the prefix no `LentRun` relates `g`, while
+`GRun.callMutP` relates it by a `SharedRun` of a lent object. -/
+
+namespace WindowFirst
+
+open Published (tH T₀ T₁ c₁ p₁ c₁_eq p₁_eq hQ₀ hM)
+
+abbrev Q : Nat → Prop := Published.Q
+
+abbrev Q₀ : Nat → Prop := Published.Q₀
+
+def gH : ObjHdr := ⟨-3, 16, 0, Layout.tagRef⟩
+
+def ga : Obj := (gH, .sealed .ref 16 [0x40])
+
+def ga0 : Obj := (gH, .sealed .ref 16 [0])
+
+def l : List (Nat × Obj) := [(0x40, box (-1)), (0x100, ga), (0x200, T₀)]
+
+/-- The threads' references: three to `g` (the call's, its caller's frame's,
+another thread's), two to `T` (the call's, the other thread's). -/
+def hl : List (Nat × Nat) := [(0x100, 3), (0x200, 2)]
+
+def V₀ : AllocView := ⟨.ofList l, [], [(0x40, 16), (0x100, 16), (0x200, 24)]⟩
+
+def σ₀ : RunState := ⟨⟨V₀, fun _ => none, heldOf hl, [], [], [], [], [], [], []⟩, Published.mine₀,
+    fun _ => False, fun _ => False⟩
+
+theorem held₀_eq (q : Nat) : heldOf hl q = (if q = 0x100 then 3 else 0) + if q = 0x200 then 2 else 0 := by
+  by_cases h1 : q = 0x100
+  · subst h1; decide
+  · by_cases h2 : q = 0x200
+    · subst h2; decide
+    · simp [hl, heldOf, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2, h1, h2]
+
+theorem disc₀ : DisciplineP Q Q hf σ₀ where
+  winNotQ _ _ _ _ h := by simp [σ₀] at h
+  inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show Published.mine₀ q + hf q ≤ heldOf hl q
+    rw [Published.mine₀_eq, hf_eq, held₀_eq]; split <;> split <;> omega
+  committed := RunState.committed_of_nil rfl fun q => by
+    show Published.mine₀ q + hf q ≤ heldOf hl q
+    rw [Published.mine₀_eq, hf_eq, held₀_eq]; split <;> split <;> omega
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha _ _ := by subst ha; exact .root (by decide)
+  owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [σ₀])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil rfl fun _ _ => by simp [σ₀]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-! ### The other thread opens a window on `g`, holding it -/
+
+def p₁' : Nat → Nat := fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0
+
+def V₁ : AllocView := { V₀ with heap := V₀.heap.set 0x100 ga0 }
+
+def σ₁ : RunState := ⟨⟨V₁, fun _ => none, fun q => heldOf hl q + p₁' q, [], [], [], [], [], [],
+    [.refGet 0x100 0x40 false (.parked 0x100)]⟩, Published.mine₀, fun _ => False, fun _ => False⟩
+
+theorem V₁_ne {x : Nat} (e : x ≠ 0x100) : σ₁.g.V.heap x = σ₀.g.V.heap x := by
+  show (if x = 0x100 then _ else _) = _
+  exact ite_eq_right_iff.mpr fun h => absurd h e
+
+theorem V₁_ne' {x : Nat} (h : σ₁.g.V.heap x ≠ σ₀.g.V.heap x) : x = 0x100 :=
+  Classical.byContradiction fun e => h (V₁_ne e)
+
+theorem pendHeld₁_eq (q : Nat) :
+    σ₁.g.pendHeld q = (if q = 0x100 then 1 else 0) + if q = 0x40 then 1 else 0 := by
+  by_cases e₁ : q = 0x100
+  · subst e₁; decide
+  · by_cases e₂ : q = 0x40
+    · subst e₂; decide
+    · simp [σ₁, GState.pendHeld, PendingOp.parked, Lender.parkedAt, e₁, e₂]
+
+theorem winHeld₁_eq (q : Nat) : σ₁.g.winHeld q = if q = 0x40 then 1 else 0 := by
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp [σ₁, GState.winHeld, PendingOp.winParked, e]
+
+theorem openStep : PendStep A (fun _ => 0) p₁' σ₀.g σ₁.g :=
+  PendStep.getOpen (x := 0x100) (w := 0x40) (h := gH) (size := 16) (l := .parked 0x100)
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inl rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl rfl rfl rfl rfl rfl rfl rfl
+    rfl (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
+
+theorem other : OtherStepP A [] Q Q hf (fun _ => 0) p₁' σ₀ σ₁ := by
+  refine ⟨.pending openStep (fun _ _ _ _ _ h => h), RunState.notCall_of_nil rfl rfl fun q => ?_,
+    fun q => ?_, rfl, fun x hx => ?_,
+    fun x o' y hx hy => ?_, fun x o ho hu hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
+    (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ hw _ => absurd hw (by simp [σ₀, GState.writers]), rfl, .inr openStep,
+    fun _ h => absurd h (by simp [σ₀])⟩
+  · show 0 + Published.mine₀ q + hf q ≤ heldOf hl q
+    rw [Published.mine₀_eq, hf_eq, held₀_eq]; split <;> split <;> omega
+  · rw [GState.markHeld_nil rfl]
+    show 0 + Published.mine₀ q + hf q + 0 + σ₁.g.pendHeld q + σ₀.g.L.count (.incPending q) ≤
+      heldOf hl q + min (p₁' q) (σ₁.g.winHeld q - σ₀.g.winHeld q)
+    rw [Published.mine₀_eq, hf_eq, held₀_eq, pendHeld₁_eq, winHeld₁_eq]
+    by_cases e₁ : q = 0x100
+    · subst e₁; decide
+    · by_cases e₂ : q = 0x200
+      · subst e₂; decide
+      · by_cases e₃ : q = 0x40
+        · subst e₃; decide
+        · simp [σ₀, p₁', e₁, e₂, e₃]
+  · have hx' : x = 0x100 ∨ x = 0x40 := by
+      rcases hx with hx | hx
+      · exact .inl (V₁_ne' (hx.heap_of_rd rfl))
+      · by_cases e : x = 0x40
+        · exact .inr e
+        · simp [p₁', e] at hx
+    rcases hx' with rfl | rfl
+    · exact .inr (.inl (.root (.inl (by decide))))
+    · exact .inr (.inl (.edge (y := 0x100) (.root (.inl (by decide))) rfl (by decide) trivial))
+  · by_cases e : x = 0x100
+    · subst e; cases hx; simp [ga0, ObjBody.refs] at hy
+    · rw [V₁_ne e] at hx; rw [hx] at hy
+      exact absurd hy (Nat.lt_irrefl _)
+  · obtain rfl : x = 0x100 := V₁_ne' (hne.heap_of_rd rfl)
+    cases ho; exact absurd hu (by decide)
+  · by_cases e : x = 0x100
+    · subst e; cases ho'; simp [ga0, ObjBody.refs] at hlt
+    · rw [V₁_ne e, ho] at ho'; cases ho'
+      exact absurd hlt (Nat.lt_irrefl _)
+
+/-! ### Then the call publishes `g` into `T` -/
+
+def V₂ : AllocView := { V₁ with heap := V₁.heap.set 0x200 (tH, T₁.2) }
+
+def σ₂ : RunState := ⟨⟨V₂, fun _ => none, fun q => σ₁.g.held q + p₁ q - c₁ q, [], [], [], [], [], [],
+    σ₁.g.pend⟩, fun q => σ₁.mine q + p₁ q - c₁ q, fun _ => False, fun _ => False⟩
+
+/-- What `g`, its slot null, reaches by owning edges: itself. -/
+theorem reach_g {x : Nat} (h : OwnedReach σ₁.g.V.heap σ₁.g.L (fun _ => True) (· = 0x100) x) :
+    x = 0x100 := by
+  induction h with
+  | root h => exact h
+  | edge _ hy hlt _ ih =>
+    subst ih
+    rw [show σ₁.g.V.heap 0x100 = some ga0 from rfl] at hy; cases hy
+    rw [show ga0.2.refs = [] by decide] at hlt; simp at hlt
+
+theorem publish : ∀ z x, 0 < c₁ z → OwnedReach σ₁.g.V.heap σ₁.g.L (fun _ => True) (· = z) x →
+    ∃ ox, σ₁.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false ∧ ¬ σ₁.g.Marked x := by
+  intro z x hz hr
+  have e : z = 0x100 := by rw [c₁_eq] at hz; split at hz <;> first | assumption | omega
+  subst e
+  obtain rfl := reach_g hr
+  exact ⟨ga0, rfl, by decide, GState.not_marked_nil rfl _⟩
+
+theorem pub : OwnStepM A [] Q₀ Q hf c₁ p₁ σ₁ σ₂ :=
+  .thunk (t := 0x200) (o := T₀) (b := T₁.2) rfl (.thunkValue (by decide)) ⟨24, _, rfl⟩
+    (by decide) id List.not_mem_nil (fun _ => rfl) (.root (.inl (by decide))) rfl
+    (fun _ => rfl) (fun _ => rfl)
+    (fun q => by show c₁ q ≤ Published.mine₀ q; rw [c₁_eq, Published.mine₀_eq]; split <;> split <;> omega)
+    (fun q => by
+      show c₁ q ≤ heldOf hl q + p₁' q; rw [c₁_eq, held₀_eq]; split <;> split <;> omega)
+    rfl rfl publish rfl rfl rfl rfl rfl rfl (fun _ _ => rfl)
+    (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) (.inl rfl) rfl rfl
+    (GState.callIdle_nil rfl) rfl
+
+theorem hpub : OwnStepPublishes Q₀ hf c₁ σ₁ σ₂ 0x100 :=
+  ⟨0x100, 0x200, T₀, T₁.2, by decide,
+    { obj := rfl
+      write := .thunkValue (by decide)
+      kind := .inl ⟨24, _, rfl⟩
+      shared := by decide
+      notQ := id
+      notD := List.not_mem_nil
+      noStale := fun _ => rfl
+      reach := .root (.inl (by decide))
+      heap := rfl
+      consumedEq := fun _ => rfl
+      publish := publish
+      ledger := rfl }, .root rfl⟩
+
+/-- **A window before the publication**: on the run `[opening,
+publication]`, the cut at the publication is one of the call's own steps
+publishing `g`; its prefix, the opening, keeps no body of `g`, and across
+it no `LentRun` relates `g`; across the whole run `GRun.callMutP`
+relates `g` by a `SharedRun` of a lent object. -/
+example : TRun (OwnStepM A [] Q₀ Q hf) (OtherStepP A [] Q Q hf)
+      ([⟨false, fun _ => 0, p₁', σ₁⟩] ++ ⟨true, c₁, p₁, σ₂⟩ :: []) (fun q => c₁ q + 0)
+      (fun q => p₁ q + 0) σ₀ σ₂ ∧
+    OwnStepPublishes Q₀ hf c₁ σ₁ σ₂ 0x100 ∧
+    σ₀.g.V.heap 0x100 = some ga ∧ σ₁.g.V.heap 0x100 = some ga0 ∧ ga0.2 ≠ ga.2 ∧
+    ¬ LentRun (hf 0x100) ga ga0 ∧
+    ∃ o', σ₂.g.V.heap 0x100 = some o' ∧ SharedRun true (hf 0x100) ga o' := by
+  have hrun : TRun (OwnStepM A [] Q₀ Q hf) (OtherStepP A [] Q Q hf)
+      ([⟨false, fun _ => 0, p₁', σ₁⟩] ++ ⟨true, c₁, p₁, σ₂⟩ :: []) (fun q => c₁ q + 0)
+      (fun q => p₁ q + 0) σ₀ σ₂ :=
+    .env other (.own pub (.done σ₂))
+  obtain ⟨-, -, -, -, -, -, h7, -⟩ := hrun.grun.callMutP disc₀ hQ₀ hM
+  obtain ⟨o, o', ho, ho', hr⟩ := h7 0x100 rfl id rfl
+  rw [show σ₀.g.V.heap 0x100 = some ga from rfl] at ho; cases ho
+  exact ⟨hrun, hpub, rfl, rfl, by decide, not_lentRun_of ⟨by decide, by decide, 0x40, rfl, by decide⟩ rfl,
+    o', ho', hr⟩
+
+end WindowFirst
 
 end LeanObjectModelTests.LentPublished

@@ -499,13 +499,16 @@ the other threads may write (`Q \ Q₀`, in the run index `P`) by a
 `SharedRun`: its `LentStep`s and the other threads' `SharedWrite`s, in
 any order. The call's publication of it (`OwnStepPublishes`) cuts the
 run in two: up to the publication a `LentRun`, when the other threads'
-steps there keep its body, and a `SharedRun` from it
-(`TRun.lentUntilPublished`). The premise on the steps before the
-publication is needed: an object of `P` already shared and reached by
-another thread may have a get window opened on it before the call
-publishes it (`tests/LeanObjectModelTests/EnvStepP.lean`'s
-`NonVacuousWindow`: the opening is an `OtherStepP` at `P`, a
-`SharedWrite` of the ref that no `LentStep` admits). One it meets: an
+steps there keep its body (or are `LentStep`s of it,
+`TRun.lentUntilPublished_of`), and a `SharedRun` from it
+(`TRun.lentUntilPublished`, `_trace` at a position of a traced run).
+The premise on the steps before the publication is needed: an object of
+`P` already shared and reached by another thread may have a get window
+opened on it before the call publishes it
+(`tests/LeanObjectModelTests/LentPublished.lean`'s `Window`: the opening
+is an `OtherStepP` at `P`, a `SharedWrite` of the ref that no `LentStep`
+admits, and the call's publication of the ref after it is one of its
+own steps). One it meets: an
 object no other thread reaches or is deleting from at each of their
 steps (`TRun.lentUntilPublished_unreached`). -/
 
@@ -536,11 +539,28 @@ theorem OtherStepP.keepsBody_unreached {c p : Nat → Nat} {s s' : RunState}
       have := h.notCall r; have := hc.markHeld r; omega))) hna
   · exact absurd (hd.opAccessible hop hx) hna
 
-/-- **A lent object's run while the other threads keep its body**: along
-a traced run of the discipline at `P` each of whose other threads'
-steps meets a side condition `R` under which, from a state of the
-discipline, it keeps the body of a lent object `x` (`Q \ Q₀`; `hR`),
-`x` is related by a `LentRun`, into a state of the discipline. -/
+/-- **Another thread's step that keeps a lent object's body is a
+`LentStep` of it**, from a state of the discipline at any run index: a
+`Rely` step of it, or a `SharedWrite` keeping its body, which keeps the
+object (`OtherStepP.sharedStep`). -/
+theorem OtherStepP.lentStep_of_body {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineP Q Pw hf s) {a : Nat} (hq : Q a)
+    {o o' : Obj} (ho : s.g.V.heap a = some o) (ho' : s'.g.V.heap a = some o') (hb : o'.2 = o.2) :
+    LentStep (hf a) o o' := by
+  have hss := h.sharedStep hd hq ho ho'
+  simp only [SharedStep, Bool.false_eq_true, ↓reduceIte] at hss
+  refine .inl ?_
+  rcases hss with ⟨h1, h2, h3, h4, h5⟩ | ⟨e, -, -⟩
+  · exact .inl ⟨h1, h2, h3, h4, .inr h5⟩
+  · -- a shared write that keeps the body keeps the object
+    have e' : o' = o := by rw [e, hb]
+    rw [e']; exact InPlaceStep.refl _ _
+
+/-- **A lent object's run while the other threads' steps are lent steps
+of it**: along a traced run of the discipline at `P` each of whose other
+threads' steps meets a side condition `R` under which, from a state of
+the discipline, it is a `LentStep` of a lent object `x` (`Q \ Q₀`;
+`hR`), `x` is related by a `LentRun`, into a state of the discipline. -/
 theorem TRun.lentWhileKept {R : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
     {c p : Nat → Nat} {tr : List RunStep} {s s' : RunState} {x : Nat}
     (h : TRun (OwnStepM A Ψ Q₀ Q hf)
@@ -548,7 +568,7 @@ theorem TRun.lentWhileKept {R : (Nat → Nat) → (Nat → Nat) → RunState →
     (hd : DisciplineP Q Pw hf s) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
     (hq : Q x) (hq₀ : ¬ Q₀ x)
     (hR : ∀ c p v v', OtherStepP A Ψ Q Pw hf c p v v' → R c p v v' → DisciplineP Q Pw hf v →
-      ∀ o o', v.g.V.heap x = some o → v'.g.V.heap x = some o' → o'.2 = o.2) :
+      ∀ o o', v.g.V.heap x = some o → v'.g.V.heap x = some o' → LentStep (hf x) o o') :
     DisciplineP Q Pw hf s' ∧ ∃ o o', s.g.V.heap x = some o ∧ s'.g.V.heap x = some o' ∧
       LentRun (hf x) o o' := by
   induction h with
@@ -569,19 +589,14 @@ theorem TRun.lentWhileKept {R : (Nat → Nat) → (Nat → Nat) → RunState →
     obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.present x hq)
     obtain ⟨o₁, ho₁⟩ := Option.isSome_iff_exists.mp (hd₁.present x hq)
     rw [ho₁] at ho₁'; obtain rfl := Option.some.inj ho₁'
-    have hb := hR _ _ _ _ hs hr hd o o₁ ho ho₁
-    refine ⟨hd₂, o, o', ho, ho', .step (.inl ?_) hrun⟩
-    have hss := hs.sharedStep hd hq ho ho₁
-    simp only [SharedStep, Bool.false_eq_true, ↓reduceIte] at hss
-    rcases hss with ⟨h1, h2, h3, h4, h5⟩ | ⟨e, -, -⟩
-    · exact .inl ⟨h1, h2, h3, h4, .inr h5⟩
-    · -- a shared write that keeps the body keeps the object
-      have e' : o₁ = o := by rw [e, hb]
-      rw [e']; exact InPlaceStep.refl _ _
+    exact ⟨hd₂, o, o', ho, ho', .step (hR _ _ _ _ hs hr hd o o₁ ho ho₁) hrun⟩
 
 /-- `TRun.lentUntilPublished` for other threads' steps before the
-publication under any side condition `R` that keeps the lent object's
-body from a state of the discipline (`hR`). -/
+publication under any side condition `R` under which, from a state of
+the discipline, they are `LentStep`s of the lent object (`hR`): those
+keeping its body (`TRun.lentUntilPublished`), or, say, an ordinary
+exchange of a shared ref's non-null word for another (`InPlaceStep`'s
+slot write), but not a get window's null. -/
 theorem TRun.lentUntilPublished_of
     {R : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
     {cp pp ct pt : Nat → Nat} {pre tail : List RunStep} {st : RunStep} {s u s' : RunState}
@@ -594,7 +609,7 @@ theorem TRun.lentUntilPublished_of
     (hd : DisciplineP Q Pw hf s) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
     (hq : Q x) (hq₀ : ¬ Q₀ x) (hp : Pw x)
     (hR : ∀ c p v v', OtherStepP A Ψ Q Pw hf c p v v' → R c p v v' → DisciplineP Q Pw hf v →
-      ∀ o o', v.g.V.heap x = some o → v'.g.V.heap x = some o' → o'.2 = o.2) :
+      ∀ o o', v.g.V.heap x = some o → v'.g.V.heap x = some o' → LentStep (hf x) o o') :
     ∃ o om op ou, s.g.V.heap x = some o ∧ u.g.V.heap x = some om ∧
       st.post.g.V.heap x = some op ∧ s'.g.V.heap x = some ou ∧
       LentRun (hf x) o om ∧ LentStep (hf x) om op ∧ isUnshared om.1.rc = false ∧
@@ -622,10 +637,12 @@ and by a `SharedRun` of a lent object from it to the end, the other
 threads' `SharedWrite`s included. The premise on the steps before the
 cut is needed: publication alone does not exclude an earlier write by
 another thread of an object of `P` already shared and reached by it
-(`tests/LeanObjectModelTests/EnvStepP.lean`'s `NonVacuousWindow`: a get
-window opened on a protected ref of `P`, an `OtherStepP` whose
-`SharedWrite` no `LentStep` admits). `TRun.lentUntilPublished_unreached`
-derives it of an object beyond the other threads' reach. -/
+(`tests/LeanObjectModelTests/LentPublished.lean`'s `Window`: a get
+window opened on the lent ref before the call publishes it, a
+`SharedWrite` no `LentStep` admits). `TRun.lentUntilPublished_trace`
+states it of a traced run and a position in its trace;
+`TRun.lentUntilPublished_unreached` derives the premise of an object
+beyond the other threads' reach. -/
 theorem TRun.lentUntilPublished
     {cp pp ct pt : Nat → Nat} {pre tail : List RunStep} {st : RunStep} {s u s' : RunState}
     {x : Nat}
@@ -642,7 +659,35 @@ theorem TRun.lentUntilPublished
       LentRun (hf x) o om ∧ LentStep (hf x) om op ∧ isUnshared om.1.rc = false ∧
       SharedRun true (hf x) op ou :=
   TRun.lentUntilPublished_of hpre hown hpub htail hd hQ₀ hM hq hq₀ hp
-    fun _ _ _ _ _ hb _ => hb
+    fun _ _ _ _ hs hb hdv o o' ho ho' => hs.lentStep_of_body hdv hq ho ho' (hb o o' ho ho')
+
+/-- **`TRun.lentUntilPublished` on a traced run, at a position of its
+trace**: the run's trace is `pre ++ st :: tail` with `st` one of the
+call's own steps (`st.own`), from the state the prefix ends at (the last
+of `s` and the prefix's states), that publishes `x`; each of the other
+threads' steps in the prefix, the `i`-th from the `i`-th of `s` and the
+prefix's states, keeps `x`'s body. The run is cut there (`TRun.cut`),
+the premise carried onto its prefix's steps (`TRun.restrictEnv`). -/
+theorem TRun.lentUntilPublished_trace {c p : Nat → Nat} {pre tail : List RunStep} {st : RunStep}
+    {s s' : RunState} {x : Nat}
+    (h : TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) (pre ++ st :: tail) c p s s')
+    (hst : st.own = true)
+    (hpub : OwnStepPublishes Q₀ hf st.c ((s :: pre.map RunStep.post).getLast (List.cons_ne_nil _ _))
+      st.post x)
+    (hk : ∀ i (hi : i < pre.length), pre[i].own = false → ∀ o o',
+      ((s :: pre.map RunStep.post)[i]'(by simp only [List.length_cons, List.length_map]; omega)).g.V.heap x =
+        some o → pre[i].post.g.V.heap x = some o' → o'.2 = o.2)
+    (hd : DisciplineP Q Pw hf s) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hq : Q x) (hq₀ : ¬ Q₀ x) (hp : Pw x) :
+    ∃ o om op ou, s.g.V.heap x = some o ∧
+      ((s :: pre.map RunStep.post).getLast (List.cons_ne_nil _ _)).g.V.heap x = some om ∧
+      st.post.g.V.heap x = some op ∧ s'.g.V.heap x = some ou ∧
+      LentRun (hf x) o om ∧ LentStep (hf x) om op ∧ isUnshared om.1.rc = false ∧
+      SharedRun true (hf x) op ou := by
+  obtain ⟨cp, pp, ct, pt, hpre, hown, htail⟩ := h.cut hst
+  exact TRun.lentUntilPublished
+    (hpre.restrictEnv (R := fun v v' => ∀ o o', v.g.V.heap x = some o → v'.g.V.heap x = some o' →
+      o'.2 = o.2) hk) hown hpub htail hd hQ₀ hM hq hq₀ hp
 
 /-- **`TRun.lentUntilPublished` for an object beyond the other threads'
 reach before its publication**: the premise on the other threads' steps
@@ -670,7 +715,7 @@ theorem TRun.lentUntilPublished_unreached
       have hk := hs.keepsBody_unreached hdv (by rw [ho]; rfl) hna hnd
       rw [ho, ho'] at hk
       simp only [Option.map_some, Option.some.injEq] at hk
-      exact hk.symm
+      exact hs.lentStep_of_body hdv hq ho ho' hk.symm
 
 end LentPublished
 
