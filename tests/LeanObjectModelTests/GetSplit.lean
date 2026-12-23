@@ -54,6 +54,12 @@ the current count.
   `GState.KeepsSum` hold across the commit (`keeps_T`), and the global
   invariant and the records at every state (`inv_T`, `pendWF_T`; both
   refs allocated, the box reconciled by a `reset` correction).
+- **A check after the freeze** (`checkFrozen`): a window's check at the
+  state's frozen `LEAN_RC_STICKY`, its test having read a stale count;
+  `lean_is_unstuck_mt` at the state's count fails there (`check_old_fails`).
+- The frozen fixtures reconcile their counts with a few references by a
+  `reset` correction (`RS`, `RT`): synthetic witnesses of the relation,
+  standing for runs with about `2^31 - 2^28` references.
 - **On encoded bytes, as other threads' steps** (`Laid`): from
   `GetWindow`'s encoded open window (`τD`), the check and the commit are
   `OtherStep`s (`otherE`, `otherF`), the discipline holding after each
@@ -313,7 +319,10 @@ commit, skips (`skipS`). -/
 def S : Int := Layout.rcSticky
 
 /-- The box's correction: its count `-LEAN_RC_STICKY` against its two
-references (the releaser's and `x`'s slot). -/
+references (the releaser's and `x`'s slot). A synthetic stand-in for the
+references a real run would hold near `LEAN_RC_STICKY`, so that the
+fixture is small; a `reset` entry's runtime source, `lean_mark_mt`, would
+publish the box at the frozen count. -/
 def RS : InFlight := .reset 0x40 (-S - 2)
 
 /-- `LedgerWF` of a state whose ledger holds only the box's correction
@@ -494,7 +503,9 @@ theorem countWord_VT {rd : ByteReader} (rc : Int) (hr : RcRange rc) :
     (show Layout.hdrSize ≤ (RelySteps.box 0).extent by decide) (lt_apart rc) (by decide) (by decide)
 
 /-- The two windows' correction of the box, with its earlier skip, at
-`LEAN_RC_STICKY + 1` against its two parked references. -/
+`LEAN_RC_STICKY + 1` against its two parked references: a synthetic
+stand-in for the references a real run would hold near
+`LEAN_RC_STICKY` (as `RS`). -/
 def RT : InFlight := .reset 0x40 (-S - 2)
 
 def t₀ : GState :=
@@ -555,6 +566,25 @@ theorem checkB : PendStep A (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) t�
   .getCheck (x := 0x200) (w := 0x40) (l := .persistent []) (o := RelySteps.box (S + 1)) (by simp [t₁, wB])
     (by decide) List.not_mem_nil rfl (countWord_VT _ (by unfold RcRange; decide))
     (by decide) (by decide) rfl rfl (funext (held_up 3)) rfl rfl rfl rfl rfl rfl (by decide)
+
+/-- The first window's check taken after the freeze: the state's count
+already `LEAN_RC_STICKY`, the test having read `LEAN_RC_STICKY + 1`. -/
+def tF₀ : GState :=
+  ⟨VT S, rdR S, heldOf [(0x40, 2)], [RT, .skippedInc 0x40], [], [], [], [], [], [wA .open, wB .incd]⟩
+def tF₁ : GState :=
+  ⟨VT S, rdR S, heldOf [(0x40, 3)], [RT, .skippedInc 0x40, .incPending 0x40], [], [], [], [], [],
+    [wA .checked, wB .incd]⟩
+
+/-- **A check whose relaxed load read a stale count** (`getCheck` at the
+frozen `LEAN_RC_STICKY`); the runtime's test (`lean_is_unstuck_mt`,
+`isUnstuckMt`) at the state's count fails there (`check_old_fails`): a
+`getCheck` that asked it would reject this run. -/
+theorem checkFrozen : PendStep A (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) tF₀ tF₁ :=
+  .getCheck (x := 0x100) (w := 0x40) (l := .persistent []) (o := RelySteps.box S) (by simp [tF₀, wA])
+    (by decide) List.not_mem_nil rfl (countWord_VT _ (by unfold RcRange; decide))
+    (by decide) (by decide) rfl rfl (funext (held_up 2)) rfl rfl rfl rfl rfl rfl (by decide)
+
+theorem check_old_fails : isUnstuckMt (RelySteps.box S).1.rc = false := by decide
 
 /-- **The second window's add** (`getCommit`), to `LEAN_RC_STICKY`. -/
 theorem commitB : PendStep A (fun _ => 0) (fun _ => 0) t₂ t₃ :=

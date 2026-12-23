@@ -41,6 +41,20 @@ test that read a frozen one (a stale skip, `IncAdjust.skip`).
   (`CopyF.envCopy_pass'`) the ledger conjunct before OPSPLIT 2
   (`LedgerStepD`) fails (`CopyF.envCopy_not_ledgerD`), which forces
   `EnvStepP.ledger`'s `LedgerStepS`.
+
+The fixtures are synthetic witnesses of the relation: each frozen
+count is reconciled with a few references by a `reset` correction
+(`LS`), not reached by a run of increments that froze an already-shared
+object, and the older count a stale test read is not a state of the
+fixture. The runtime histories they stand for (an object shared, then
+frozen by other threads' increments while one thread's test read the
+count before) have counts near `LEAN_RC_STICKY`, so about `2^31 - 2^28`
+references, which no concrete fixture holds.
+
+- **Checks at a frozen count** (`beginFrozen`): an acquisition's check
+  at `LEAN_RC_STICKY` (its relaxed test read an older, unfrozen count) is
+  a `PendStep.begin`; the premise before OPSPLIT 2 (`isUnstuckMt`) fails
+  there (`begin_old_fails`).
 -/
 
 namespace LeanObjectModelTests.StaleInc
@@ -68,9 +82,14 @@ theorem held_inc (q : Nat) :
 
 /-! ## A whole increment's stale pass -/
 
-/-- A marking's correction of the box: its count `-rc` against its two
-references, one held, one its persistent ref's slot (`lean_mark_mt` froze
-it). -/
+/-- The box's correction: its count `-rc` against its two references,
+one held, one its persistent ref's slot. A `reset` entry is the form a
+`lean_mark_mt` correction takes, which would publish the box at the
+frozen count with no earlier unstuck count to read stale; here it stands
+instead for the references a real run would hold at a count near
+`LEAN_RC_STICKY` (about `2^31 - 2^28` of them), so that the fixture is
+small: these are tests of the model relation, its stale reads synthetic
+(the count the test read is not a state of this run). -/
 def LS (rc : Int) : List InFlight := [.reset 0x40 (-rc - 2)]
 
 /-- `LedgerWF` with the box's correction, a skip of it (the box then at
@@ -160,6 +179,25 @@ theorem envInc_keeps : e₂.Inv ∧ e₀.FrozenBound 0x40 ∧ e₂.FrozenBound 0
     ledgerWF_LS e₀ S (by decide) 0x40 (by decide) fun _ _ h => absurd h (by decide),
     ledgerWF_LS e₂ S (by decide) 0x40 (by decide) fun _ _ h => absurd h (by decide),
     envInc_pass.keepsBound, envInc_pass.keepsSum⟩
+
+/-! ## An acquisition's check at a frozen count -/
+
+/-- The check passed at the frozen count: one `incPending` entry, the
+record parking the thread's reference as its lender. -/
+def eB : GState :=
+  ⟨Vw S gx, rdR S, fun q => heldOf [(0x40, 1)] q + if q = 0x40 then 1 else 0,
+    LS S ++ List.replicate 1 (.incPending 0x40), [], [], [], [], [], [.acquire 0x40 1 (.parked 0x40)]⟩
+
+/-- **An acquisition's check at `LEAN_RC_STICKY`** (`PendStep.begin`): its
+relaxed test read an older, unfrozen count; the state's is frozen. -/
+theorem beginFrozen : PendStep A (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) e₀ eB :=
+  .begin (a := 0x40) (n := 1) (l := .parked 0x40) (o := RelySteps.box S) (Nat.le_refl _) (by decide) rfl
+    List.not_mem_nil rfl (countWord_Vw _ _ gx_extent (by unfold RcRange; decide)) (by decide)
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun _ h => by cases h)
+
+/-- **The premise before OPSPLIT 2 fails there** (`isUnstuckMt`, the count
+above `LEAN_RC_STICKY`): the widening is needed for this check. -/
+theorem begin_old_fails : isUnstuckMt (RelySteps.box S).1.rc = false := by decide
 
 /-! ## A whole increment's stale skip -/
 

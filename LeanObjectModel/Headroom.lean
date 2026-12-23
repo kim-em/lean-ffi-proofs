@@ -37,7 +37,12 @@ hold the deletion worklist's links, not counts):
   (`PendStep.resolve`) is one step, `IncRefN` (`Prim.incRefN`'s count
   operation, its checks included, which skip at a frozen count,
   `incSkipped`) at the count it finds, consuming the entries, and does
-  not read this bound. In the atomic model's steps (`RCEnvStep.commitInc`)
+  not read this bound; its stale adjustments after it (`IncAdjusts`,
+  OPSPLIT 2), like another thread's whole increment's (`EnvStale`), may
+  make a skip a write at a frozen count, and their guard
+  (`LEAN_RC_STUCK_ST < rc - 1`) is a separate premise, the stale-pass
+  headroom premise, which this bound does not give (the uncharged
+  `edgeInc` entries and the whole increments establish nothing of it). In the atomic model's steps (`RCEnvStep.commitInc`)
   an increment commits from `incPending` entries only; relabelling an
   `edgeInc` entry as one (`GlobalCount.settleEdge`) keeps the count
   equation, not this bound, which a commit needs of the relabelled
