@@ -2408,20 +2408,36 @@ and its exit are on main.
     the `…Private` forms, kept (tested: `MarkPrivate.lean`'s winner
     forcing, `OwnForceMixedOutcome.lean`'s mixed path). The guard on
     the continuation, `ResultPrivate` asked only at the outcome `happ`
-    selects, is needed (GUARD2-TEST, realized: `OutcomeGuard.lean`; an
-    earlier sketch that no legal code could reach a non-private outcome
-    missed declared globals): a closure whose code declares a caller's
-    unshared constructor `Y` a global, its one field an unshared object
-    of `Q₀`, has two legal executions, one returning `lean_box(0)`, one
-    retaining and returning `Y`; the unguarded continuation's `ApplyDom`
-    is refuted through `ApplyAux.nestRun` at the second outcome, whose
-    `MarkSet` meets `Q`, and the guarded one holds. `ApplyDomP`'s `.exact`
-    case asks `ILiftsAtP`, i.e. `ILiftsP`, whose `.own` case asks
-    `LiftStepOK` alone, with no counterpart of `LiftEntry`'s or
-    `LiftAt`'s `protect` (every object of `Q₀` the entry reads
-    persistent); the sequential route (`CodeLiftsAt`, through
-    `LiftEntry`) and `IRun.iLifts` (through `LiftAt`) exclude the second
-    execution, a direct `ILiftsP` proof admits it. In
+    selects, is needed (GUARD2-TEST, realized: `OutcomeGuard.lean`,
+    `OutcomeGuardMixed.lean`; an earlier sketch that no legal code could
+    reach a non-private outcome missed declared globals): asking it at
+    every outcome strictly strengthens the premise. A closure whose code
+    declares a caller's unshared constructor `Y` a global, its one field
+    an unshared object of `Q₀`, has two executions legal under the
+    formal contracts, one returning `lean_box(0)`, one retaining and
+    returning `Y`; the unguarded `ApplyDom` is false
+    (`ApplyDom.unguarded_false`, from `ApplyAux.nestRun` at a
+    non-private outcome; `ApplyDom.unguarded_false_of_field`, the
+    result's `MarkSet` holding a field of `Q`), the guarded one holds, at
+    the claimed state of `ownRunPrivate` and at a reachable walk finish
+    of `mixedRunApplyPrivate`. The outcomes are separated by the return
+    word alone; no separate need for the guard's view and byte equalities
+    is shown. `ApplyDomP`'s `.exact` case asks `ILiftsAtP` (`LegalI`, then
+    `ILiftsP` over each successful execution's events), whose `.own`
+    case asks the call idle, `LiftStepOK` and the rest; `LiftStepOK`
+    checks the global roots and `Q` only at the incremented object, with
+    no entry-wide counterpart of `LiftEntry`'s or `LiftAt`'s `protect`
+    (every object of `Q₀` the entry reads persistent). So a direct
+    `ILiftsP` proof admits the second execution; `CodeLiftsAt`, asking
+    `LiftEntry` of every execution with an operation, fails for the whole
+    spec at that entry, and `IRun.iLifts`' `LiftAt` premise fails for
+    that trace. Adequacy caveat: the second execution is legal for a
+    synthetic `CodeSpec` whose `globals` names a caller's frame object
+    (`CodeSpec.globals` is an address predicate; `LiftStepOK` and even
+    `LiftEntry.roots` admit a caller-held global); Lean's initialized
+    globals are marked persistent, and whether the contracts should
+    require a declared global persistent or shared outside module
+    initialization is GLOBALS-INIT's question. In
     `ownRunPrivate` and `mixedRunApplyPrivate`, what the store publishes
     is never stated as a premise (no `Publishable`; `ownRun` and
     `mixedRunApply`, kept, still take it within `hmark`): what

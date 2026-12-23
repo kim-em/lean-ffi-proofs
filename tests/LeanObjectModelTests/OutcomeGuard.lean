@@ -13,10 +13,13 @@ import LeanObjectModelTests.OwnForceSharedWinner
 `ThunkForceShared.ownRunPrivate` asks the application's continuation
 `ResultPrivate` only at the outcome its `happ` selects
 (`fun w u => w = r → u.g.V = V₂ → u.g.rd = rd₂ → ResultPrivate Q hf w u`).
-This file shows that guard is load-bearing: a closure whose code has two
-successful executions, one returning `lean_box(0)` (private) and one
-returning an object that is not private, for which the unguarded
-continuation's `ApplyDom` premise is false while the guarded one holds.
+This file shows that asking it at every outcome strictly strengthens the
+premise: for a closure whose code has two successful executions, one
+returning `lean_box(0)` and one returning an object that is not private,
+the unguarded `ApplyDom` premise is false while the guarded one holds and
+`ownRunPrivate` applies. The test separates the outcomes by the return
+word alone (`w = r`); it shows no separate need for the guard's view and
+byte equalities.
 
 The caller is `OwnForceSharedMore`'s winner forcing of a shared thunk
 `T` (`0x40`, its shared closure `F` at `0x80`, of one argument, applied
@@ -27,25 +30,42 @@ to `lean_box(0)`), its frame also holding an unshared constructor `Y`
 executions from the entry `[box 0]`:
 
 - (i) no operation, returning `lean_box(0)`;
-- (ii) a `retain` of `Y` (one operation, legal: `Y` is reached through
-  the declared global and is not of `Q`), returning `Y`.
+- (ii) a `retain` of `Y`, returning `Y`.
+
+Both are legal under the formal contracts (`gLegal`): `CodeSpec.globals`
+is an address predicate, and naming `Y` makes it a root of
+`CallState.Reads`, so `SCallPost` admits the retain; among other threads,
+the caller's frame reference to `Y` meets `LiftStepOK`'s global-root
+condition, and `Y` is not of `Q` (even `LiftEntry.roots` admits a
+caller-held global). This is a fact about the formal contracts and
+synthetic `CodeSpec`s, not a claim about compiled Lean: the fixture gives
+`Y` no actual global binding, and Lean's module initializer marks the
+globals it initializes persistent (`lean_mark_persistent`, emitted by
+the C backend); which states a declared global can be in when a code
+reads it is GLOBALS-INIT's question (STATUS).
 
 At (ii)'s end `Y` is unshared and its `MarkSet` contains `q`, which is of
-`Q`: `ResultPrivate` fails (`not_private_Y`). So the unguarded premise
-`ApplyDom … (ResultPrivate Q caller) …` is refuted (`unguarded_false`,
-through `ApplyAux.nestRun` at outcome (ii)), while the guarded one holds
+`Q`, so the unguarded premise `ApplyDom … (ResultPrivate Q caller) …` is
+refuted (`unguarded_false`, an instance of
+`ApplyDom.unguarded_false_of_field`), while the guarded one holds
 (`hdomG`) and `ownRunPrivate` applies with `happ` selecting (i).
+`OutcomeGuardMixed.lean` does the same at the walk's finish of
+`mixedRunApplyPrivate`.
 
-**Why the guard is needed.** `ApplyDomP`'s `.exact` case asks the code's
-contract among other threads, `ILiftsAtP`, i.e. `ILiftsP` over the
-execution's events, and `ILiftsP`'s `.own` case asks `LiftStepOK` alone,
-whose increment clause checks `Q` only of the incremented object.
-`LiftStepOK` has no counterpart of `LiftEntry.protect` (or `LiftAt`'s),
-which asks every object of `Q₀` the entry reads, through its references
-or its declared globals, to be persistent. The sequential route
-(`CodeLiftsAt`, through `CodeLiftsAt.iLiftsAt`) and `IRun.iLifts` ask
-`LiftEntry` / `LiftAt`, and so exclude (ii) (`no_liftEntry`: the entry
-reads `q` through `Y`); `ILiftsP` proved directly (`hdomG`) admits it.
+**Why the guard is needed.** `ApplyDomP`'s `.exact` case asks
+`ILiftsAtP`: the code's `LegalI`, and for each successful execution
+`ILiftsP` over its events, ending idle with the continuation. `ILiftsP`'s
+`.own` case asks the call idle, `LiftStepOK`, and the rest after each
+record of skips. `LiftStepOK`'s increment clause checks the global roots
+and `Q` only at the incremented object: there is no entry-wide check of
+what the entry reads, as `LiftEntry.protect` and `LiftAt`'s `protect`
+make (every object of `Q₀` the entry reads, through its references or
+its declared globals, persistent). `ILiftsP` proved directly (`hdomG`)
+therefore admits (ii). The sequential route does not: `CodeLiftsAt`
+asks `LiftEntry` of every successful execution with an operation, and
+fails for the whole spec at this entry (`no_liftEntry`); `IRun.iLifts`,
+a sufficient condition for `ILiftsP`, has its `LiftAt` premise fail for
+(ii)'s trace for the same reason (the empty trace (i) does not reach it).
 -/
 
 namespace LeanObjectModelTests.OutcomeGuard
@@ -348,33 +368,7 @@ theorem happ₂ (E : RuntimeEnv A) : Apply1 gSpecs E 0x80 (box 0) σ₁.g.V rd�
   simp only [show applyCase ([] : List Nat).length 1 [box 0].length = .exact by decide]
   exact ⟨gSpec, rfl, Vr, rdr, hrel, trivial, _, .inr ⟨rfl, rfl, Y, Vr_Y, rfl, rfl, rfl⟩⟩
 
-/-! ## (ii)'s result is not private -/
-
-/-- `Y`'s `MarkSet` at (ii)'s view: `Y` and `q`, both unshared. -/
-theorem markSet₂ : MarkSet isUnshared V₂.heap 0xC0 [0xC0, 0x100] where
-  nodup := by decide
-  sound c hc := by
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
-    rcases hc with rfl | rfl
-    · exact .root V₂_Y (by decide)
-    · exact .child (.root V₂_Y (by decide)) V₂_Y (by decide) V₂_q (by decide)
-  root _ _ _ := by simp
-  closed c hc o ho b hb ob hob hu := by
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
-    rcases hc with rfl | rfl
-    · rw [V₂_Y] at ho; cases ho
-      rw [show (Y₂.2.refs) = [0x100] by decide, List.mem_singleton] at hb
-      subst hb; simp
-    · rw [V₂_q] at ho; cases ho
-      rw [show (Qo.2.refs) = [] by decide] at hb; cases hb
-
-/-- **(ii)'s result is not private** at any state at its view: `q`, of
-`Q`, is in `Y`'s `MarkSet`. -/
-theorem not_private_Y {hf : Nat → Nat} {u : RunState} (hV : u.g.V = V₂) : ¬ ResultPrivate Q hf 0xC0 u := by
-  rintro (h | ⟨o, ho, h⟩ | h)
-  · exact absurd h (by decide)
-  · rw [hV, V₂_Y] at ho; cases ho; exact absurd h (by decide)
-  · exact (h [0xC0, 0x100] (by rw [hV]; exact markSet₂) 0x100 (by simp)).1 (.inl rfl)
+/-! ## (ii)'s outcome refutes the unguarded continuation -/
 
 theorem argRefs_F (q : Nat) : argRefs (0x80 :: [box 0]) q = argRefs [0x80] q := by
   rw [show (0x80 : Nat) :: [box 0] = [0x80] ++ [box 0] from rfl, argRefs_append,
@@ -386,20 +380,21 @@ theorem args_le (q : Nat) : argRefs (0x80 :: [box 0]) q ≤ σ₁.mine q := by
   show argRefs [0x80] q ≤ 0 + argRefs [0x80] q
   omega
 
-/-- **The unguarded continuation's domain is false**: with
-`ResultPrivate` asked at every outcome, `ApplyAux.nestRun` at outcome (ii)
-(`happ₂`) would give it of `Y` at (ii)'s end (`not_private_Y`). -/
+/-- **The unguarded continuation's domain is false**
+(`ApplyDom.unguarded_false_of_field` at outcome (ii), `happ₂`): with
+`ResultPrivate` asked at every outcome, `Y` is returned unshared at `V₂`
+with the unshared field `q`, of `Q`, in its `MarkSet`. -/
 theorem unguarded_false (E : RuntimeEnv A) :
-    ¬ ApplyDom A [] Q Q caller gSpecs E (ResultPrivate Q caller) 2 σ₁ 0x80 [box 0] := fun hAD => by
-  obtain ⟨-, -, u, -, huV, -, -, -, -, hP⟩ :=
-    ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2
-      σ₁ (happ₂ E).2 hAD disc₁ laid₁ toks₁ (GState.callIdle_nil rfl) args_le
-  exact not_private_Y huV hP
+    ¬ ApplyDom A [] Q Q caller gSpecs E (ResultPrivate Q caller) 2 σ₁ 0x80 [box 0] :=
+  ApplyDom.unguarded_false_of_field (A := A) (happ₂ E).2 disc₁ laid₁ toks₁ (GState.callIdle_nil rfl)
+    args_le (by decide) V₂_Y (by decide) (by decide) V₂_q (by decide) (.inl rfl)
 
-/-- **The sequential route excludes (ii)**: at any callee entry at the
-release's view, `LiftEntry`'s `protect` fails, the entry reading `q`
-(of `Q`, unshared) through the declared global `Y`. So no
-`CodeLiftsAt` proof lifts (ii), whose observation has an operation. -/
+/-- **The sequential contract fails at this entry**: at any callee entry
+at the release's view, `LiftEntry`'s `protect` fails, `q` (of `Q`, at
+count 1) being reachable (`CallState.Reads`) from the declared global
+`Y`; the retain changes only `Y`'s count. `CodeLiftsAt` asks `LiftEntry`
+of every successful execution with an operation, so (ii) makes it fail
+for the whole spec at this entry, whatever the continuation. -/
 theorem no_liftEntry {hf : Nat → Nat} {κ : RunState} (hV : κ.g.V = Vr) :
     ¬ LiftEntry A Q hf gSpec.globals κ [box 0] := fun h => by
   have hr : (CallState.entry [box 0] κ.g.V κ.g.rd).Reads gSpec.globals 0x100 :=
@@ -412,22 +407,31 @@ theorem no_liftEntry {hf : Nat → Nat} {κ : RunState} (hV : κ.g.V = Vr) :
 abbrev Pg : Nat → RunState → Prop := fun w u =>
   w = box 0 → u.g.V = Vr → u.g.rd = rdr → ResultPrivate Q caller w u
 
-/-- **The guarded domain**: the shared release's (as
-`OwnForceSharedMore`'s), and the code's contract among other threads
-(`ILiftsAtP`) proved directly: (i) ends at once, `lean_box(0)` private;
-(ii)'s one operation meets `LiftStepOK` (the global held by the caller's
-frame, `Y` not of `Q`; the entry holds nothing, so the drop, write and
-free clauses are vacuous), and its end asks nothing (`0xC0 ≠ box 0`). -/
-theorem hdomG (E : RuntimeEnv A) : ApplyDom A [] Q Q caller gSpecs E Pg 2 σ₁ 0x80 [box 0] := by
+/-- **The guarded domain, at any state with `F` at `0x80`** whose
+caller's frame holds `Y` and where `Y` is not protected: the shared
+release's (as `OwnForceSharedMore`'s), and the code's contract among
+other threads (`ILiftsAtP`) proved directly: (i) ends at once,
+`lean_box(0)` private; (ii)'s one operation meets `LiftStepOK` (the
+global held by the caller's frame, `Y` not of `Q`; the entry holds
+nothing, so the drop, write and free clauses are vacuous), and its end
+asks nothing (`0xC0 ≠ box 0`). Used here at the claimed state and by
+`OutcomeGuardMixed.lean` at the walk's finish. -/
+theorem hdomAt (E : RuntimeEnv A) {Q : Nat → Prop} {hf : Nat → Nat} (σ : RunState)
+    (hF : σ.g.V.heap 0x80 = some F) (hY : 0 < hf 0xC0) (hQY : ¬ Q 0xC0) {V' : AllocView}
+    {rd' : ByteReader} :
+    ApplyDom A [] Q Q hf gSpecs E
+      (fun w u => w = box 0 → u.g.V = V' → u.g.rd = rd' → ResultPrivate Q hf w u) 2 σ 0x80 [box 0] := by
   simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
-  rw [σ₁_F] at ho
+  rw [hF] at ho
   cases ho
   simp only [show applyCase ([] : List Nat).length 1 [box 0].length = .exact by decide]
   refine ⟨⟨fun h => absurd h (by decide), fun _ => ⟨fun w hw _ => by simp [ObjBody.refs, ObjBody.fields] at hw,
       fun _ => by decide,
-      fun h => absurd h (OwnForceSharedWinner.no_exhaust (o := F) (by decide) (by decide) _)⟩⟩,
+      fun h => absurd h (OwnForceSharedWinner.no_exhaust (o := F)
+        (by rw [show (ObjBody.closure 0x1000 1 []).refs = [] by decide, LeanHeap.incEach_nil]; exact hF)
+        (by decide) _)⟩⟩,
     fun spec hS Vc rdc _ s₁ _ => ?_⟩
   simp only [gSpecs, ↓reduceIte, Option.some.injEq] at hS
   subst hS
@@ -442,15 +446,18 @@ theorem hdomG (E : RuntimeEnv A) : ApplyDom A [] Q Q caller gSpecs E Pg 2 σ₁ 
       fun _ _ _ _ _ => ⟨hidle, fun h => absurd h (by decide)⟩⟩
     · have hq' : q = 0xC0 := hq
       subst hq'
-      show 0 < argRefs ([] ++ [box 0]) 0xC0 + (caller 0xC0 + (s₁.mine 0xC0 - argRefs ([] ++ [box 0]) 0xC0))
-      have : caller 0xC0 = 1 := by decide
+      show 0 < argRefs ([] ++ [box 0]) 0xC0 + (hf 0xC0 + (s₁.mine 0xC0 - argRefs ([] ++ [box 0]) 0xC0))
       omega
     · by_cases ha : (0xC0 : Nat) = a
-      · subst ha; exact absurd hQa (by simp [Q, Q₀])
+      · subst ha; exact absurd hQa hQY
       · have e := congrFun hh 0xC0
         have e' : argRefs [box 0] 0xC0 + 1 = argRefs [box 0] 0xC0 + 0 := by
           simpa only [CallState.entry, List.nil_append, ha, ↓reduceIte] using e
         omega
+
+/-- The guarded domain at the claimed state. -/
+theorem hdomG (E : RuntimeEnv A) : ApplyDom A [] Q Q caller gSpecs E Pg 2 σ₁ 0x80 [box 0] :=
+  hdomAt E σ₁ σ₁_F (by decide) (by simp [Q, Q₀])
 
 /-- **`ThunkForceShared.ownRunPrivate` with the two-outcome code**: the
 winner's forcing of `T`, `happ` selecting (i), the guarded domain
