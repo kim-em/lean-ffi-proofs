@@ -3471,8 +3471,13 @@ and its exit are on main.
     (over the split steps the adapter's count is representative). Tests:
     `tests/LeanObjectModelTests/TempRunS.lean`:
     - a split retain at `LEAN_RC_STICKY + 1`;
-    - the landing at a count frozen since its test, which no `TempRun`
-      has;
+    - a landing at a frozen count, landing only (the state frozen
+      before it, the call's record already in flight);
+    - the race, sequenced: the call's test at `LEAN_RC_STICKY + 1`,
+      another thread's checked landing freezing the box (an
+      `OtherStepT`), the call's landing at the frozen count, logged as a
+      write with no skip in its entries or the ledger, where `TempRun`'s
+      entry at the count found records a `skippedInc` the ledger lacks;
     - a stale skip at a released count;
     - that skip then the call's drop in the band, sequenced from a state
       of the discipline, its empty residue from `boundary_sign`;

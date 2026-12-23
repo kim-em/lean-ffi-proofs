@@ -15,13 +15,25 @@ import LeanObjectModelTests.OP3Writers
   landing at `LEAN_RC_STICKY`, the crossing (`incLand`,
   `CheckedLand.land_u`): a `TempRunS` run whose log is one written
   retain, with no skip (`run_u_skips`).
-- **The race no `TempRun` has** (`run_e`, `land_not_whole`): the call's
-  landing at a count frozen since its test (`CheckedLand.land_e`, its
-  skip made a write by a pass, the ledger unchanged) is an `incLand`
-  step, logged as a write, `[]`. It is no whole-primitive own step
-  (`OwnStep`, `TempRun`'s, keeps the operations in flight), and
-  `TempRun`'s log of a retain at the count found would record a skip that
-  the ledger does not have (`count_log_e`).
+- **A landing at a frozen count, landing only** (`run_e`,
+  `land_not_whole`): from a state already frozen with the call's record in
+  flight (`k₀ = true`), its landing (`CheckedLand.land_e`, its skip made a
+  write by a pass, the ledger unchanged) is an `incLand` step, logged as a
+  write, `[]`. It is no whole-primitive own step (`OwnStep`, `TempRun`'s,
+  keeps the operations in flight), and `TempRun`'s log of a retain at the
+  count found would record a skip that the ledger does not have
+  (`count_log_e`). It does not show the freeze between the test and the
+  add; the race below does.
+- **The race, sequenced** (`run_race`, `seq_race`, `race_freeze`,
+  `race_ledger`, `race_contrast`): the call's test at
+  `LEAN_RC_STICKY + 1`, outside the frozen band (`incCheck`); thread 1's
+  checked landing, another thread's `OtherStepT` (`EnvStepX.land`),
+  moving the box to `LEAN_RC_STICKY`, frozen; the call's landing there
+  (`incLand`), its skip made a write by the pass. The log is one write,
+  no skip among its entries or in the ledger after it (`i` unchanged),
+  while `TempRun`'s entry at the count the landing found records a
+  `skippedInc` the ledger lacks. Its views are `Vw`'s, one block per
+  object at its extent; no backing is needed (`OtherStepT` asks none).
 - **A stale skip at a released count** (`run_f`): the call's failed test
   that read an older frozen count, the box now at
   `LEAN_RC_STICKY_DROP` (`StaleInc.f₀`, `f₂`): an `incStale` step, one
@@ -109,9 +121,11 @@ theorem run_u : TempRunS A [] Q Q Q 0 hf 0x40 (r uP m₀) [] 0 false
 
 theorem run_u_skips : tempEvSkips 0x40 [.inc false] = [] := rfl
 
-/-! ## The race no `TempRun` has -/
+/-! ## A landing at a frozen count, landing only -/
 
-/-- **The landing at a count frozen since the test, as a labelled run**:
+/-- **The landing at a frozen count, as a labelled run** (landing only:
+the state is frozen before it, the call's record already in flight, so
+the freeze between test and add is not shown here; `run_race` shows it):
 from the open retain, one `incLand` step, logged as a write. -/
 theorem run_e : TempRunS A [] Q Q Q 0 hf 0x40 (r e₀ m₀) [] 0 true
     [⟨true, fun _ => 0, pInc, r e₂ m₁⟩] [.inc false] [] 1 false (r e₂ m₁) :=
@@ -130,6 +144,235 @@ theorem land_not_whole {c p : Nat → Nat} : ¬ OwnStep A [] Q hf c p (r e₀ m�
 /-- `TempRun`'s log of the retain at the count found, frozen, records a
 skip the ledger does not have. -/
 theorem count_log_e : tempEntry 0x40 (RelySteps.box S).1.rc true = [.skippedInc 0x40] := by decide
+
+/-! ## The race, sequenced: the call's test, another thread's freeze, the call's landing -/
+
+section Race
+open LeanObjectModelTests.CheckedLand (Vw_eq)
+
+/-- Before the call's test: the box at `LEAN_RC_STICKY + 1` (outside the
+frozen band), thread 1's passed test of it in flight. -/
+def R0 : GState := { uP with pend := [.staleCheck 1 0x40] }
+
+/-- After the call's test: its record and thread 1's in flight. -/
+def R1 : GState := { R0 with pend := .staleCheck 0 0x40 :: R0.pend }
+
+/-- Thread 1's increment as modelled at the current count: a write, to
+`LEAN_RC_STICKY`, both records still in flight. -/
+def R1a : GState :=
+  ⟨Vw S gx, setRcBytes (rdR (S + 1)) S, heldOf [(0x40, 2)], LS (S + 1), [], [], [], [], [], R1.pend⟩
+
+/-- After thread 1's landing: the box frozen at `LEAN_RC_STICKY`, thread
+1's record retired, the call's in flight. -/
+def R2 : GState := { R1a with pend := R1.pend.erase (.staleCheck 1 0x40) }
+
+/-- The call's increment as modelled at the frozen count: a skip. -/
+def R2a : GState :=
+  ⟨Vw S gx, setRcBytes R2.rd S, heldOf [(0x40, 3)], R2.L ++ [.skippedInc 0x40], [], [], [], [], [],
+    R2.pend⟩
+
+/-- After the call's landing: the skip made a write by the pass, the count
+`LEAN_RC_STICKY - 1`, no skip in the ledger, no record in flight. -/
+def R3 : GState :=
+  ⟨Vw (S - 1) gx, setRcBytes R2a.rd (S - 1), heldOf [(0x40, 3)], R2.L, [], [], [], [], [], []⟩
+
+theorem checkR : PendStepX A (fun _ => 0) (fun _ => 0) R0 R1 :=
+  .staleCheck (t := 0) (o := RelySteps.box (S + 1)) (by decide) (by decide) List.not_mem_nil rfl
+    (countWord_Vw _ _ gx_extent (by unfold RcRange; decide)) (by decide) (by decide)
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+
+theorem held_inc2 (q : Nat) :
+    heldOf [(0x40, 3)] q = heldOf [(0x40, 2)] q + pInc q - (fun _ => 0) q := by
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp [heldOf, List.lookup, pInc, e, beq_false_of_ne e]
+
+theorem inv_R1a : R1a.Inv :=
+  ⟨globalCount_of_check (l := lw S gx) (hl := [(0x40, 2)]) (L := LS (S + 1)) (by decide),
+    fun _ h => by cases h⟩
+
+theorem inv_R2a : R2a.Inv :=
+  ⟨globalCount_of_check (l := lw S gx) (hl := [(0x40, 3)]) (L := R2a.L) (by decide),
+    fun _ h => by cases h⟩
+
+/-- Thread 1's increment, modelled at the unfrozen count: a write. -/
+theorem primT1 : EnvPrim A (fun _ => 0) pInc R1 R1a := by
+  have hp : Prim A (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) R1 R1a.V R1a.rd
+      (R1.L ++ List.replicate (incSkipped (RelySteps.box (S + 1)).1.rc 1) (.skippedInc 0x40)) :=
+    .incRefN (o := RelySteps.box (S + 1)) List.not_mem_nil rfl (by unfold RcRange; decide)
+      (countWord_Vw _ _ gx_extent (by unfold RcRange; decide))
+      (fun _ _ _ => apart_Vw _ _ gx_extent) (by decide) LeanObjectModelTests.CheckedLand.inc_u₁
+  rw [show R1.L ++ List.replicate (incSkipped (RelySteps.box (S + 1)).1.rc 1) (InFlight.skippedInc 0x40) =
+    R1a.L by decide] at hp
+  exact ⟨hp, funext held_inc, rfl, inv_R1a, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- **Thread 1's checked add landing** (`CheckedLand`): the count written
+from `LEAN_RC_STICKY + 1` to `LEAN_RC_STICKY`, into the frozen band, its
+record retired. -/
+theorem landT1 : CheckedLand A 1 0x40 1 R1 R2 :=
+  ⟨by decide, Nat.le_refl _, by decide, ⟨_, rfl, by decide, by decide⟩, R1a,
+    ⟨R1a, primT1, .refl, rfl, rfl, rfl, rfl, rfl, rfl⟩, .inl rfl, rfl, rfl⟩
+
+theorem incR2 : IncRefN 0x40 1 R2.V R2.rd (.ok (R2a.V, R2a.rd)) :=
+  ⟨RelySteps.box S, rfl, by
+      show Vw S gx = { Vw S gx with heap := (Vw S gx).heap.setRc 0x40 (incRefN (RelySteps.box S).1.rc 1) }
+      rw [show incRefN (RelySteps.box S).1.rc 1 = S by decide, setRc_Vw],
+    setRcBytes_writes _ _, by
+      show BytesAt _ 0x40 (rcBytes (incRefN (RelySteps.box S).1.rc 1))
+      rw [show incRefN (RelySteps.box S).1.rc 1 = S by decide]; exact setRcBytes_at _ _⟩
+
+/-- The call's increment, modelled at the frozen count: a skip. -/
+theorem primR2 : EnvPrim A (fun _ => 0) pInc R2 R2a := by
+  have hp : Prim A (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) R2 R2a.V R2a.rd
+      (R2.L ++ List.replicate (incSkipped (RelySteps.box S).1.rc 1) (.skippedInc 0x40)) :=
+    .incRefN (o := RelySteps.box S) List.not_mem_nil rfl (by unfold RcRange; decide)
+      (countWord_Vw (rd := rdR (S + 1)) _ _ gx_extent (by unfold RcRange; decide))
+      (fun _ _ _ => apart_Vw _ _ gx_extent) (by decide) incR2
+  rw [show R2.L ++ List.replicate (incSkipped (RelySteps.box S).1.rc 1) (InFlight.skippedInc 0x40) =
+    R2a.L by decide] at hp
+  exact ⟨hp, funext held_inc2, rfl, inv_R2a, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- The call's stale pass: the skip made the write `LEAN_RC_STICKY - 1`,
+landing its record. -/
+theorem passR : IncAdjust A R2.V.heap R2.L R2.pendRel R2.D (fun _ c => PendingOp.staleCheck 0 c)
+    R2.pend R2a.V R2a.rd R2a.L R2a.pend R3.V R3.rd R3.L R3.pend :=
+  .pass (o := RelySteps.box S) (t := 0) List.not_mem_nil rfl (by decide) (by decide)
+    (countWord_Vw _ _ gx_extent (by unfold RcRange; decide)) (apart_Vw _ _ gx_extent) (by decide)
+    (by decide)
+    ⟨RelySteps.box S, rfl, by
+        show Vw (S - 1) gx = { Vw S gx with heap := (Vw S gx).heap.setRc 0x40 ((RelySteps.box S).1.rc - 1) }
+        rw [show (RelySteps.box S).1.rc - 1 = S - 1 from rfl, setRc_Vw],
+      setRcBytes_writes _ _, setRcBytes_at _ _⟩
+    (by decide) ⟨RelySteps.box S, rfl, by decide⟩
+
+/-- **The call's checked add landing at the count frozen since its test**. -/
+theorem landR : CheckedLand A 0 0x40 1 R2 R3 :=
+  ⟨by decide, Nat.le_refl _, by decide, ⟨_, rfl, by decide, by decide⟩, R3,
+    ⟨R2a, primR2, .tail .refl passR, rfl, rfl, rfl, rfl, rfl, rfl⟩, .inr (by decide), rfl, rfl⟩
+
+/-- The heap of the race's states: the box and the persistent ref, nothing
+else. -/
+theorem heap_none {rc : Int} {x : Nat} (h1 : x ≠ 0x40) (h2 : x ≠ 0x100) : (Vw rc gx).heap x = none := by
+  cases e : (Vw rc gx).heap x with
+  | none => rfl
+  | some o => rcases Vw_eq e with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> contradiction
+
+theorem not_unshared {rc : Int} (hrc : rc < 0) (h : Layout.rcStuckSt < rc) {x : Nat} {o : Obj}
+    (ho : (Vw rc gx).heap x = some o) : isUnshared o.1.rc = false := by
+  rcases Vw_eq ho with ⟨-, rfl⟩ | ⟨-, rfl⟩
+  · simp only [isUnshared, RelySteps.box, Bool.or_eq_false_iff, decide_eq_false_iff_not]
+    exact ⟨by omega, by omega⟩
+  · decide
+
+/-- **Thread 1's landing as another thread's step** (`OtherStepT`, its
+step `EnvStepX.land`): it changes the state, moving the box into the
+frozen band, and leaves the call's records as they are. -/
+theorem envT1 {cw : Nat → Prop} :
+    OtherStepT A [] Q Q 0 cw hf (fun _ => 0) pInc (r R1 m₀) (r R2 m₀) where
+  step := .land landT1
+  notCall := RunState.notCall_of_nil rfl rfl fun q => by
+    show 0 + m₀ q + 0 ≤ heldOf [(0x40, 1)] q; simp [m₀]
+  notPending q := by
+    rw [GState.markHeld_nil rfl]
+    have h1 : (r R2 m₀).g.pendHeld q = 0 := by
+      simp [GState.pendHeld, r, R2, R1, R0, R1a, PendingOp.parked]
+    have h2 : (r R2 m₀).g.winHeld q = 0 := by
+      simp [GState.winHeld, r, R2, R1, R0, R1a, PendingOp.winParked]
+    have h3 : (r R1 m₀).g.L.count (.incPending q) = 0 := by simp [r, R1, R0, uP, u₀, LS]
+    rw [h1, h2, h3]
+    have e : (r R1 m₀).mine q = (r R1 m₀).g.held q := rfl
+    simp only [hf, Nat.zero_add, Nat.add_zero, e]
+    exact Nat.le_add_right _ _
+  mine_eq := rfl
+  access x _ := by
+    by_cases e : x = 0x40
+    · subst e
+      exact .inr (.inl (.edge (y := 0x100) (o := gx) (.root (.inr ⟨⟨gx, rfl, rfl⟩, List.not_mem_nil⟩)) rfl
+        (by decide) trivial))
+    · by_cases e' : x = 0x100
+      · subst e'; exact .inr (.inl (.root (.inr ⟨⟨gx, rfl, rfl⟩, List.not_mem_nil⟩)))
+      · exact .inl (heap_none e e')
+  stores x o' y hx hlt := by
+    change (Vw S gx).heap x = some o' at hx
+    rcases Vw_eq hx with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact absurd hlt (Nat.lt_irrefl _)
+  notHeld x o ho hun _ := by
+    rw [not_unshared (rc := S + 1) (by decide) (by decide) ho] at hun; cases hun
+  visibleGain x o o' y ho _ _ hun _ := by
+    rw [not_unshared (rc := S + 1) (by decide) (by decide) ho] at hun; cases hun
+  mineTok_eq := rfl
+  hfTok_eq := rfl
+  tokens _ h := by rcases h with h | h <;> exact h.elim
+  staleRule _ _ _ _ hne := absurd rfl hne
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  newReserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  writerFrame _ hw _ := by simp [GState.writers, r, R1, R0, uP, u₀, PendingOp.writer?] at hw
+  callMarks := rfl
+  pend_eq := .inr (.inr ⟨1, 0x40, 1, landT1⟩)
+  pendFrame op hop y hy := by
+    have : op.keptAt (r R2 m₀).g = [] := by
+      simp only [r, R1, R0, List.mem_cons, List.not_mem_nil, or_false] at hop
+      rcases hop with rfl | rfl <;> rfl
+    rw [this] at hy; cases hy
+  callChecks a := by simp [r, R2, R1, R1a, R0, List.count_erase]
+  callWriters w _ := by simp [r, R2, R1, R1a, R0, List.count_erase]
+  checkAccess _ _ h := absurd h (Nat.not_lt.mpr (List.erase_sublist.count_le _))
+
+theorem own_checkR {cw : Nat → Prop} [DecidablePred cw] :
+    OwnStepS A [] Q Q 0 cw hf (fun _ => 0) (fun _ => 0) (r R0 m₀) (r R1 m₀) :=
+  .check checkR rfl (.inl ⟨fun _ hw _ => by simp [GState.writers, r, R0, uP, u₀, PendingOp.writer?] at hw,
+    .root (.inl (by simp [r, m₀, heldOf]))⟩) rfl rfl rfl (GState.callIdle_nil rfl)
+
+theorem own_landR {cw : Nat → Prop} [DecidablePred cw] :
+    OwnStepS A [] Q Q 0 cw hf (fun _ => 0) pInc (r R2 m₀) (r R3 m₁) :=
+  .land landR rfl rfl (access R2) rfl rfl rfl (GState.callIdle_nil rfl)
+
+/-- **The race as a labelled run**: the call's test at `LEAN_RC_STICKY + 1`,
+thread 1's landing freezing the box, the call's landing at the frozen
+count, logged as a write. -/
+theorem run_race : TempRunS A [] Q Q Q 0 hf 0x40 (r R0 m₀) [] 0 false
+    [⟨true, fun _ => 0, fun _ => 0, r R1 m₀⟩, ⟨false, fun _ => 0, pInc, r R2 m₀⟩,
+      ⟨true, fun _ => 0, pInc, r R3 m₁⟩] [.inc false] [] 1 false (r R3 m₁) :=
+  .incLand (.env (.incCheck .done own_checkR checkR rfl) ⟨fun _ => False, envT1⟩) own_landR landR
+    (fun _ => rfl) pInc_single
+
+/-- **Its sequencing witness**: thread 1's landing between the call's test
+and its landing, the call's record kept by it and retired by the landing. -/
+theorem seq_race : GRunS.Seq A [] Q Q Q 0 hf [] (r R0 m₀)
+    [⟨true, fun _ => 0, fun _ => 0, r R1 m₀⟩, ⟨false, fun _ => 0, pInc, r R2 m₀⟩,
+      ⟨true, fun _ => 0, pInc, r R3 m₁⟩] :=
+  .own own_checkR (fun _ h => absurd h (by simp [r, R0, uP, u₀]))
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, r, R0, uP, u₀, PendingOp.writer?] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, r, R0, uP, u₀, PendingOp.writer?] at hw)
+    (.env envT1
+      (.own own_landR (fun _ h => by simpa [r, R3] using h)
+        (fun ⟨_, hw, _⟩ => by simp [GState.writers, r, R2, R1, R1a, R0, PendingOp.writer?] at hw)
+        (fun ⟨_, hw, _⟩ => by simp [GState.writers, r, R2, R1, R1a, R0, PendingOp.writer?] at hw)
+        (.done _ _)))
+
+/-- **The freeze**: the call's test was at an unfrozen count; thread 1's
+step changed the state, leaving the box frozen at the call's landing. -/
+theorem race_freeze : isUnstuckMt (RelySteps.box (S + 1)).1.rc = true ∧
+    R1.V.heap 0x40 = some (RelySteps.box (S + 1)) ∧ R2.V.heap 0x40 = some (RelySteps.box S) ∧
+    isUnstuckMt (RelySteps.box S).1.rc = false ∧ R2.V.heap ≠ R1.V.heap :=
+  ⟨by decide, rfl, rfl, by decide, fun e => by
+    have := congrFun e 0x40
+    simp only [show R2.V.heap 0x40 = some (RelySteps.box S) from rfl,
+      show R1.V.heap 0x40 = some (RelySteps.box (S + 1)) from rfl, Option.some.injEq] at this
+    exact absurd (congrArg (fun o : Obj => o.1.rc) this) (by decide)⟩
+
+/-- **The split model's accounting**: the landing logged a write, no skip
+among its entries (`i` unchanged), none in the ledger after it. -/
+theorem race_ledger : tempEvSkips 0x40 [.inc false] = [] ∧ R3.L.count (.skippedInc 0x40) = 0 := by
+  decide
+
+/-- **`TempRun`'s log at the count found would differ**: a retain logged at
+the frozen count `LEAN_RC_STICKY` its landing found records a
+`skippedInc`, which the ledger after the landing does not have. -/
+theorem race_contrast : tempEntry 0x40 (RelySteps.box S).1.rc true = [.skippedInc 0x40] ∧
+    (.skippedInc 0x40 : InFlight) ∉ R3.L := by
+  decide
+
+end Race
 
 /-! ## A stale skip at a released count -/
 
