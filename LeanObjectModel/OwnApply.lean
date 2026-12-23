@@ -741,7 +741,9 @@ theorem CodeRunsAt.run {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {κ : RunState
 /-- **The code's run from `CodeRunsAtP`, framed at the run index `P`**
 (SC-2P (3)): along the other threads' steps the execution takes, the run
 of the callee's frame from `κ` that `CodeRunsAtP.run` gives, to the end
-of a lifted run with what `CodeRunsAtP` gives there, on which
+of a lifted run with what `CodeRunsAtP` gives there, on which, given two
+premises `CodeRunsAtP.run` does not ask (`Q₀ ⊆ Q`, `hQ₀`, and a
+reference in the callee's frame `hf` to each object of `Q \ Q₀`, `hM`),
 (`GRun.callMutP_lent`) the discipline at `P` holds at the end, the
 objects of `Q₀` outside `P` are related by a `Rely` step, each object of
 `Q \ Q₀` by a `LentRun`, in `P` or not (an object-level relation: the
@@ -910,9 +912,11 @@ from the entry along the steps they take (`ILifts.trace`), and every
 such lift (`ILifts.fin`), ends at the outcome's view and bytes,
 holding the result's reference and no token (the return state's
 `resultRefs`, no raw or reserved block). A lift exists where the
-execution's events meet the full premise `IEnvStepsP` (an other threads'
-step for each `env` event, a mark segment for each `mark` event, the
-rest after every skip list of each `own` event): a successful execution
+execution's events meet the full premise `IEnvStepsP`, recursive along
+them from the states they lift to (an other threads' step for each `env`
+event, a mark segment for each `mark` event, the rest after every skip
+list of each `own` event and from each `refSwap` event's lifted
+successor): a successful execution
 may name an event no step of theirs realizes from
 this entry, which `ILiftsAtP` then asks nothing of; what holds at the
 end holds of every lift that exists.

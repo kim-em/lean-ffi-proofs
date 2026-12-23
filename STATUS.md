@@ -2943,12 +2943,14 @@ and its exit are on main.
     `Rely` step makes). The code contract at `P` is proved (SC-2P (3)):
     `ILiftsAtP.codeRunsAt` derives `CodeRunsAtP` from `ILiftsAtP`,
     `CodeRunsAtP.run` gives, where the execution's events meet the
-    full lift-existence premise `IEnvStepsP` (an other threads' step at
-    `P` for each `env` event, a mark segment for each `mark` event, the
-    rest after every skip list of each `own` event), the code's run along
-    some lifted run of those events, not necessarily through the steps
-    `hE` names, and `CodeRunsAtP.runMut` its frame
-    (`GRun.callMutP_lent`); a callee's run at its caller's `P` is the
+    full lift-existence premise `IEnvStepsP`, recursive along the
+    events from the states they lift to (an other threads' step at `P`
+    for each `env` event, a mark segment for each `mark` event, the rest
+    after every skip list of each `own` event and from each `refSwap`
+    event's lifted successor), the code's run along some lifted run of
+    those events, not necessarily through the steps `hE` names, and
+    `CodeRunsAtP.runMut` its frame given `Q₀ ⊆ Q` and a reference in the
+    callee's frame to each object of `Q \ Q₀` (`GRun.callMutP_lent`); a callee's run at its caller's `P` is the
     caller's when each lent object has a reference in the caller's
     frame (`OtherStepP.resume`, `DisciplineP.callee`, `TRun.nestP`,
     `GRun.nestAboveP`), and framed at the caller's frame then
