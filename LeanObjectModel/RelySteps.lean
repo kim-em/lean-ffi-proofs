@@ -6486,13 +6486,13 @@ def SharedStep (lent : Bool) (held : Nat) (o o' : Obj) : Prop :=
 
 /-- The runs of an object of `Q` the other threads may write:
 `SharedStep`s one after the other (SC-2; trusted: docs/TRUST.md;
-`GRun.callMutP`). A run of a lent object the call publishes
-(`OwnStepPublishes`) is a `LentRun` up to the publication and a
-`SharedRun` from it, given that the other threads' steps before it keep
-its body (`TRun.lentUntilPublished`: an already shared, reachable ref of
-`P` may have a get window opened on it before the call's publication, a
-`SharedWrite` no `LentRun` admits; publication alone does not exclude
-that). -/
+`GRun.callMutP`). A run of a lent object (`lent = true`) is a `LentRun`
+(`SharedRun.lentRun`; since OWN-TAKEPUT a `SharedWrite` is an
+`InPlaceStep`, `SharedWrite.inPlaceStep`, a get window's null as the
+call's own take): for a lent object, that the other threads may write it
+means only as the call itself could (`GRun.callMutP_lent`). A run of an
+object the call's own steps protect (`lent = false`) is its `Rely` steps
+and the other threads' `SharedWrite`s, which no `Rely` step admits. -/
 inductive SharedRun (lent : Bool) (held : Nat) : Obj → Obj → Prop
   | refl (o : Obj) : SharedRun lent held o o
   | step {o o₁ o₂ : Obj} : SharedStep lent held o o₁ → SharedRun lent held o₁ o₂ →
@@ -6518,6 +6518,50 @@ theorem SharedRun.of_lent {held : Nat} {o o' : Obj} (h : LentRun held o o') :
   induction h with
   | refl o => exact .refl o
   | step hs _ ih => exact .step (.inl hs) ih
+
+/-- **Another thread's write of a shared object is a write the call could
+make in place** (OWN-TAKEPUT): a `SharedWrite` is an `InPlaceStep` at
+any `held`. Its count is not `is_unshared`, so `rc ≤ 0`, which
+`SlotWriteGuard` asks of a ref; a ref's words are `RefSwapWords` (a
+swap, set, take or put), or both null, the body kept; a thunk's write is
+`SlotWriteKind`'s. Before OWN-TAKEPUT `InPlaceStep`'s ref write asked
+both words not null, so a get window's null was a `SharedWrite` and no
+`InPlaceStep`; the call's own take now makes the same write. -/
+theorem SharedWrite.inPlaceStep {held : Nat} {o o' : Obj} (h : SharedWrite o o') :
+    InPlaceStep held o o' := by
+  obtain ⟨e, hw, hu⟩ := h
+  have hrc : o.1.rc ≤ 0 := by
+    simp only [isUnshared, Bool.or_eq_false_iff, decide_eq_false_iff_not] at hu; omega
+  have guard : SlotWriteGuard o := ⟨fun _ => hrc, fun _ => hu⟩
+  obtain ⟨hdr, b⟩ := o
+  obtain ⟨hdr', b'⟩ := o'
+  simp only at hw e guard
+  cases hw with
+  | @ref size v v' =>
+    by_cases h0 : v = 0 ∧ v' = 0
+    · obtain ⟨rfl, rfl⟩ := h0
+      rw [e]; exact InPlaceStep.refl _ _
+    · exact .inr (.inr ⟨e, .ref, .inr ⟨size, v, v', rfl, rfl,
+        if hv : v = 0 then .inr fun h' => h0 ⟨hv, h'⟩ else .inl hv⟩, guard⟩)
+  | thunkClaim hc => exact .inr (.inr ⟨e, .thunkClaim hc, .inl ⟨_, _, rfl⟩, guard⟩)
+  | thunkValue hr => exact .inr (.inr ⟨e, .thunkValue hr, .inl ⟨_, _, rfl⟩, guard⟩)
+
+/-- A step of a lent object the other threads may write is a `LentStep`
+(`SharedWrite.inPlaceStep`). -/
+theorem SharedStep.lentStep {held : Nat} {o o' : Obj} (h : SharedStep true held o o') :
+    LentStep held o o' := by
+  rcases h with h | h
+  · exact h
+  · exact .inl (SharedWrite.inPlaceStep h)
+
+/-- **A shared run of a lent object is a lent run** (OWN-TAKEPUT;
+`SharedRun.of_lent` the converse): for a lent object, that the other
+threads may write it means only as the call itself could. -/
+theorem SharedRun.lentRun {held : Nat} {o o' : Obj} (h : SharedRun true held o o') :
+    LentRun held o o' := by
+  induction h with
+  | refl => exact .refl _
+  | step hs _ ih => exact .step (SharedStep.lentStep hs) ih
 
 section Updates
 
@@ -23628,7 +23672,9 @@ the call's own steps protect (`Q₀`) its `Rely` steps and those writes.
 The call's own steps are as in `GRun.callMut` (they do not see `P`);
 another thread's step on an object of `Q ∩ P` is a count move by the
 rules (`OtherStepP.frame`, `OtherStepP.discipline`) or a `SharedWrite`.
-`GRun.callMut` is the case `P = ⊥`. -/
+`GRun.callMut` is the case `P = ⊥`. Its `SharedRun` of a lent object
+is a `LentRun` (`SharedRun.lentRun`), so each object of `Q \ Q₀` is
+related by a `LentRun` (`GRun.callMutP_lent`, the stronger form). -/
 theorem GRun.callMutP {Q₀ Q Pw : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s' : RunState}
     (h : GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) c p s s') (hd : DisciplineP Q Pw hf s)
     (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
@@ -23712,6 +23758,27 @@ theorem GRun.callMutP {Q₀ Q Pw : Nat → Prop} {hf : Nat → Nat} {c p : Nat �
       obtain ⟨o₁', o', ho₁', ho', hrun⟩ := h8 a hq₀ hp
       rw [ho₁] at ho₁'; cases ho₁'
       exact ⟨o, o', ho, ho', .step (hs.sharedStep hd (hQ₀ a hq₀) ho ho₁) hrun⟩
+
+/-- **`GRun.callMutP` with each lent object a `LentRun`** (OWN-TAKEPUT):
+an object of `Q \ Q₀` is related by a `LentRun` whether or not the other
+threads may write it (`P`), since a `SharedRun` of a lent object is one
+(`SharedRun.lentRun`): the other threads write it only as the call could. -/
+theorem GRun.callMutP_lent {Q₀ Q Pw : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) c p s s') (hd : DisciplineP Q Pw hf s)
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
+    DisciplineP Q Pw hf s' ∧ s'.g.Inv ∧ (∀ q, s'.mine q + hf q ≤ s'.g.held q) ∧
+      (∀ q, s'.mine q + c q = s.mine q + p q) ∧
+      Rely (fun a => Q₀ a ∧ ¬ Pw a) hf s.g.V.heap s'.g.V.heap ∧
+      (∀ a, Q a → ¬ Q₀ a → ∃ o o', s.g.V.heap a = some o ∧ s'.g.V.heap a = some o' ∧
+        LentRun (hf a) o o') ∧
+      (∀ a, Q₀ a → Pw a → ∃ o o', s.g.V.heap a = some o ∧ s'.g.V.heap a = some o' ∧
+        SharedRun false (hf a) o o') := by
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := GRun.callMutP h hd hQ₀ hM
+  refine ⟨h1, h2, h3, h4, h5, fun a hq hq₀ => ?_, h8⟩
+  by_cases hp : Pw a
+  · obtain ⟨o, o', ho, ho', hr⟩ := h7 a hq hq₀ hp
+    exact ⟨o, o', ho, ho', SharedRun.lentRun hr⟩
+  · exact h6 a hq hq₀ hp
 
 /-- **A call among other threads that updates objects of its caller in
 place.** As `GRun.call`, for a run whose own steps protect `Q₀` and

@@ -20,7 +20,7 @@ caller's frame holding one reference to it (`hf`), `g` lent to the call
   body test excludes the window's null from a `LentRun`;
 - `Window`, `EnvStepP.lean`'s `NonVacuousWindow`: another thread, holding
   `g`, opens a window on it; `GRun.callMutP` relates `g` by a `SharedRun`
-  of a lent object. The opening keeps no body of
+  of a lent object, a `LentRun` (`SharedRun.lentRun`). The opening keeps no body of
   `g`, which `TRun.lentUntilPublished` asks of the steps before the
   publication: publication alone does not exclude such a write;
 - `Published`: the call holds `g` and a shared thunk `T` (`0x200`) it
@@ -29,10 +29,15 @@ caller's frame holding one reference to it (`hf`), `g` lent to the call
   borrowing `g` from `T`'s value (`Lender.slot [T]`), opens a window on
   it, a `SharedWrite` (`OtherStepP` at `P`, no `OtherStep` at `P = ⊥`).
   `TRun.lentUntilPublished` splits `g`'s run at the publication: a
-  `LentRun` to it, a `SharedRun` of a lent object from it.
+  `LentRun` to it, a `SharedRun` of a lent object from it, a `LentRun`
+  too;
 - `Counted`: the call increments `g` (`lean_inc`, its own step) and then
   publishes it; `TRun.lentUntilPublished_trace` cuts at a state other
-  than the entry's, `g`'s count changed and its body kept.
+  than the entry's, `g`'s count changed and its body kept;
+- `SharedProtected`: another thread's `Ref.set` of a ref the call's own
+  steps protect (`Q₀ ∩ P`): `GRun.callMutP`'s `SharedRun false`, a body
+  change no `Rely` step makes, the non-vacuity of the `SharedRun` beside
+  `Rely` (a lent object's is a `LentRun`).
 -/
 
 namespace LeanObjectModelTests.LentPublished
@@ -164,14 +169,17 @@ theorem not_kept :
     ¬ ∀ o o', σD.g.V.heap 0x100 = some o → τD.g.V.heap 0x100 = some o' → o'.2 = o.2 :=
   fun h => absurd (h gb g0 rfl rfl) (by decide)
 
-/-- **The opening relates `g` by a `SharedRun`**: its change of `g` is a
-`SharedWrite` (`OtherStepP.frame`); across the run `GRun.callMutP`
-relates `g` by a `SharedRun` of a lent object. (Before OWN-TAKEPUT this
-example also said the change was no `LentStep` and the run no `LentRun`;
-the call's own take of `g` has the same body change, `lentStep_take`.) -/
-example : SharedWrite gb g0 ∧
+/-- **The opening relates `g` by a `SharedRun`, which is a `LentRun`**:
+its change of `g` is a `SharedWrite` (`OtherStepP.frame`), and so an
+`InPlaceStep` (`SharedWrite.inPlaceStep`), the call's own take's write
+(`lentStep_take`); across the run `GRun.callMutP` relates `g` by a
+`SharedRun` of a lent object, a `LentRun` (`SharedRun.lentRun`). Before
+OWN-TAKEPUT a `SharedRun` of a lent object differed from a `LentRun` only
+in a null exchange, which this example showed; OWN-TAKEPUT admits it of
+the call (`lean_st_ref_take` of a borrowed ref is legal Lean). -/
+example : SharedWrite gb g0 ∧ InPlaceStep (hf 0x100) gb g0 ∧
     ∃ o o', σD.g.V.heap 0x100 = some o ∧ τD.g.V.heap 0x100 = some o' ∧
-      SharedRun true (hf 0x100) o o' := by
+      SharedRun true (hf 0x100) o o' ∧ LentRun (hf 0x100) o o' := by
   have hsw : SharedWrite gb g0 :=
     (((otherDP.frame discDP).1 0x100 gb g0 (.inl rfl) rfl rfl).resolve_left
       fun ⟨e, _⟩ => absurd (congrArg Prod.snd e) (by decide)).2
@@ -179,7 +187,7 @@ example : SharedWrite gb g0 ∧
   obtain ⟨o, o', ho, ho', hr⟩ := h7 0x100 (.inl rfl) (by decide) rfl
   rw [show σD.g.V.heap 0x100 = some gb from rfl] at ho; cases ho
   rw [show τD.g.V.heap 0x100 = some g0 from rfl] at ho'; cases ho'
-  exact ⟨hsw, gb, g0, rfl, rfl, hr⟩
+  exact ⟨hsw, SharedWrite.inPlaceStep hsw, gb, g0, rfl, rfl, hr, SharedRun.lentRun hr⟩
 
 end Window
 
@@ -518,9 +526,10 @@ theorem unreached₀ : ¬ Accessible hf σ₀ 0x100 ∧ ¬ DelAccess σ₀ 0x100
 (`TRun.lentUntilPublished_unreached`, the cut after another thread's
 step, at which the other threads reach no `g`): a `LentRun` up to the
 publication, `g` shared there, the publication a `LentStep` of it, and a
-`SharedRun` of a lent object from it to the window. -/
+`SharedRun` of a lent object from it to the window, a `LentRun`
+(`SharedRun.lentRun`). -/
 example : LentRun (hf 0x100) gb gb ∧ LentStep (hf 0x100) gb gb ∧ isUnshared gb.1.rc = false ∧
-    SharedRun true (hf 0x100) gb g0 := by
+    SharedRun true (hf 0x100) gb g0 ∧ LentRun (hf 0x100) gb g0 := by
   obtain ⟨o, om, op, ou, ho, hom, hop, hou, hr, hst, hsh, hsr⟩ :=
     TRun.lentUntilPublished_unreached (st := ⟨true, c₁, p₁, σ₁⟩)
       (.env ⟨stutter, unreached₀⟩ (.done σ₀)) pub hpub (.env other (.done σ₂)) disc₀ hQ₀ hM rfl id rfl
@@ -528,7 +537,7 @@ example : LentRun (hf 0x100) gb gb ∧ LentStep (hf 0x100) gb gb ∧ isUnshared 
   rw [show σ₀.g.V.heap 0x100 = some gb from rfl] at hom; cases hom
   rw [show σ₁.g.V.heap 0x100 = some gb from rfl] at hop; cases hop
   rw [show σ₂.g.V.heap 0x100 = some g0 from rfl] at hou; cases hou
-  exact ⟨hr, hst, hsh, hsr⟩
+  exact ⟨hr, hst, hsh, hsr, SharedRun.lentRun hsr⟩
 
 /-- The whole run as a traced run, `[stutter, publication, opening]`. -/
 theorem trun : TRun (OwnStepM A [] Q₀ Q hf) (OtherStepP A [] Q Q hf)
@@ -542,7 +551,7 @@ the prefix's last, `g` related by a `LentRun` up to it, the publication
 a `LentStep` of it, a `SharedRun` from it to the window. -/
 example : ((σ₀ :: [σ₀]).getLast (List.cons_ne_nil _ _)).g.V.heap 0x100 = some gb ∧
     LentRun (hf 0x100) gb gb ∧ LentStep (hf 0x100) gb gb ∧ isUnshared gb.1.rc = false ∧
-    SharedRun true (hf 0x100) gb g0 := by
+    SharedRun true (hf 0x100) gb g0 ∧ LentRun (hf 0x100) gb g0 := by
   obtain ⟨o, om, op, ou, ho, hom, hop, hou, hr, hst, hsh, hsr⟩ :=
     TRun.lentUntilPublished_trace trun rfl hpub
       (fun i hi _ o o' ho ho' => by
@@ -555,7 +564,7 @@ example : ((σ₀ :: [σ₀]).getLast (List.cons_ne_nil _ _)).g.V.heap 0x100 = s
       (List.cons_ne_nil _ _)).g.V.heap 0x100 = some gb from rfl] at hom; cases hom
   rw [show σ₁.g.V.heap 0x100 = some gb from rfl] at hop; cases hop
   rw [show σ₂.g.V.heap 0x100 = some g0 from rfl] at hou; cases hou
-  exact ⟨hom', hr, hst, hsh, hsr⟩
+  exact ⟨hom', hr, hst, hsh, hsr, SharedRun.lentRun hsr⟩
 
 end Published
 
@@ -774,7 +783,8 @@ example : TRun (OwnStepM A [] Q₀ Q hf) (OtherStepP A [] Q Q hf)
       (fun q => p₁ q + 0) σ₀ σ₂ ∧
     OwnStepPublishes Q₀ hf c₁ σ₁ σ₂ 0x100 ∧
     σ₀.g.V.heap 0x100 = some ga ∧ σ₁.g.V.heap 0x100 = some ga0 ∧ ga0.2 ≠ ga.2 ∧
-    ∃ o', σ₂.g.V.heap 0x100 = some o' ∧ SharedRun true (hf 0x100) ga o' := by
+    ∃ o', σ₂.g.V.heap 0x100 = some o' ∧ SharedRun true (hf 0x100) ga o' ∧
+      LentRun (hf 0x100) ga o' := by
   have hrun : TRun (OwnStepM A [] Q₀ Q hf) (OtherStepP A [] Q Q hf)
       ([⟨false, fun _ => 0, p₁', σ₁⟩] ++ ⟨true, c₁, p₁, σ₂⟩ :: []) (fun q => c₁ q + 0)
       (fun q => p₁ q + 0) σ₀ σ₂ :=
@@ -782,7 +792,7 @@ example : TRun (OwnStepM A [] Q₀ Q hf) (OtherStepP A [] Q Q hf)
   obtain ⟨-, -, -, -, -, -, h7, -⟩ := hrun.grun.callMutP disc₀ hQ₀ hM
   obtain ⟨o, o', ho, ho', hr⟩ := h7 0x100 rfl id rfl
   rw [show σ₀.g.V.heap 0x100 = some ga from rfl] at ho; cases ho
-  exact ⟨hrun, hpub, rfl, rfl, by decide, o', ho', hr⟩
+  exact ⟨hrun, hpub, rfl, rfl, by decide, o', ho', hr, SharedRun.lentRun hr⟩
 
 /-- The trace devices of `TRun.lentUntilPublished_trace` at a cut state
 distinct from the entry: `TRun.cut` at the publication returns the own
@@ -1109,5 +1119,45 @@ example : LentRun (RefSwapRetained.hf 0x100) RefSwapRetained.g₀ (RefSwapRetain
   exact ⟨hr, by decide⟩
 
 end Exchange
+
+/-! ## Another thread's write of a ref the call's own steps protect
+
+The non-vacuity of `GRun.callMutP`'s `SharedRun` (OWN-TAKEPUT): of a lent
+object it is a `LentRun` (`SharedRun.lentRun`), but of one the call's own
+steps protect (`Q₀ ∩ P`) it is more than its `Rely` steps. On
+`EnvStepP.lean`'s `NonVacuousRef`, another thread's `Ref.set` of `g`
+(`0x100`, in `Q₃ ∩ P₃`), its scalar for a box, with `g` protected by the
+call's own steps (`Q₀ = Q₃`): `GRun.callMutP` relates `g` by a
+`SharedRun false`, which changes `g`'s body, a change no `Rely` step
+makes. -/
+
+namespace SharedProtected
+
+open LeanObjectModelTests.EnvStepP.NonVacuousRef (Q₃ P₃ disc₃ step₃)
+
+theorem hrun : GRun (OwnStepM A [] Q₃ Q₃ RefSwapRetained.hf)
+    (OtherStepP A [] Q₃ P₃ RefSwapRetained.hf) (fun _ => 0) (fun _ => 0)
+    RefSwapRetained.s RefSwapRetained.s' :=
+  .env step₃ (.done _)
+
+example : ∃ o o', RefSwapRetained.s.g.V.heap 0x100 = some o ∧
+    RefSwapRetained.s'.g.V.heap 0x100 = some o' ∧
+    SharedRun false (RefSwapRetained.hf 0x100) o o' ∧ o'.2 ≠ o.2 ∧
+    ¬ Rely (· = 0x100) RefSwapRetained.hf RefSwapRetained.s.g.V.heap RefSwapRetained.s'.g.V.heap := by
+  obtain ⟨-, -, -, -, -, -, -, h8⟩ := hrun.callMutP (disc₃.monoP fun _ h => h.elim)
+    (fun _ h => h) (fun _ h h' => absurd h h')
+  obtain ⟨o, o', ho, ho', hr⟩ := h8 0x100 (.inr rfl) rfl
+  rw [show RefSwapRetained.s.g.V.heap 0x100 = some RefSwapRetained.g₀ from rfl] at ho; cases ho
+  rw [show RefSwapRetained.s'.g.V.heap 0x100 = some (RefSwapRetained.g₀.1, RefSet.g₁.2)
+    from rfl] at ho'; cases ho'
+  refine ⟨_, _, rfl, rfl, hr, by decide, fun h => ?_⟩
+  obtain ⟨hsh, -⟩ := h 0x100 rfl
+  unfold SameShape at hsh
+  rw [show RefSwapRetained.s.g.V.heap 0x100 = some RefSwapRetained.g₀ from rfl,
+    show RefSwapRetained.s'.g.V.heap 0x100 = some (RefSwapRetained.g₀.1, RefSet.g₁.2) from rfl] at hsh
+  simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hsh
+  exact absurd hsh.2.2 (by decide)
+
+end SharedProtected
 
 end LeanObjectModelTests.LentPublished
