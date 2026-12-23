@@ -748,9 +748,9 @@ after:
   compare-and-swap and no marking): the store as an in-place update of
   the ref (`OwnRefUpd`, `OwnStepM.update` at the ref), the call holding
   the ref beyond what the store takes in (`b.refs.count x < auth x`),
-  the caller's frame holding it (`0 < hf x`), or, held by neither, the
-  store taking in no reference to it and an object the call reaches,
-  other than the ref, having an owning edge to it (a ref borrowed from a
+  the caller's frame holding it (`0 < hf x`), or, held by neither beyond
+  what the store takes in, an object the call reaches, other than the
+  ref, having an owning edge to it, which the store leaves (a ref borrowed from a
   field, `@& Ref`, REFST-BORROW; `OwnStepM.update`'s third `own`
   disjunct, as `UpdateStep.recv`'s second admits it for another
   thread), and the update's keep rule
@@ -763,7 +763,7 @@ def RefSwapDom (Ψ : RetPolicy) (Q : Nat → Prop) (hf auth : Nat → Nat) (σ :
     (o.1.rc ≤ 0 → RefSwapOK Ψ Q hf (fun y => b.refs.count y) σ.g x o b ∧
         (k = .put → ∀ op ∈ σ.g.pend, op.getWord? x = none)) ∧
       (0 < o.1.rc → (b.refs.count x < auth x ∨ 0 < hf x ∨
-          b.refs.count x = 0 ∧ ∃ z, z ≠ x ∧ CallAccessible hf σ z ∧ σ.g.OwnsEdge z x) ∧
+          ∃ z, z ≠ x ∧ CallAccessible hf σ z ∧ σ.g.OwnsEdge z x) ∧
         UpdateKeeps x hf ((Q, hf) :: Ψ) σ.g (σ.liftIn [] t σ.g.raw σ.g.resv).g)
 
 /-- A ref exchange's ref before and after it. -/
@@ -793,9 +793,8 @@ at a positive count, from a state of the discipline at the exchange's
 start, the call's marking idle, the ref outside `Q₀` and off the deletion
 list, with no `stale` slot, reached by the call, the call holding it
 beyond what the store takes in, its caller's frame holding it, or,
-held by neither, the store taking in no reference to it and an object
-the call reaches, other than the ref, having an owning edge to it
-(REFST-BORROW), and the update's keep rule. The store takes the new
+held by neither beyond what the store takes in, an object the call
+reaches, other than the ref, having an owning edge to it (REFST-BORROW), and the update's keep rule. The store takes the new
 word's reference from the call and gives the old word's to it (`UpdateAct.store`, `SlotStore.ref`);
 the ref is unshared, so the other threads neither reach it nor are
 deleting from it (`RunState.ThreadLocal`). -/
@@ -805,7 +804,7 @@ theorem RefSwapEffect.ownRefUpd {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : 
     (hst : ∀ z, σ.g.L.count (.stale x z) = 0) (hreach : CallAccessible hf σ x)
     {o : Obj} (ho : σ.g.V.heap x = some o) (hpos : 0 < o.1.rc)
     (hauth : ∀ b, t.view.heap x = some (o.1, b) → b.refs.count x < σ.mine x ∨ 0 < hf x ∨
-      b.refs.count x = 0 ∧ ∃ z, z ≠ x ∧ CallAccessible hf σ z ∧ σ.g.OwnsEdge z x)
+      ∃ z, z ≠ x ∧ CallAccessible hf σ z ∧ σ.g.OwnsEdge z x)
     (hkeep : UpdateKeeps x hf ((Q, hf) :: Ψ) σ.g (σ.liftIn [] t σ.g.raw σ.g.resv).g) :
     ∃ c p o', OwnRefUpd A Ψ Q₀ Q hf c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) x o o' ∧
       ∃ size v v', o.2 = .sealed .ref size [v] ∧ o'.2 = .sealed .ref size [v'] ∧ k.Words v v' := by
@@ -835,10 +834,10 @@ theorem RefSwapEffect.ownRefUpd {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : 
       consumed_le := fun q => by rw [← hcc]; exact Nat.le_trans (hc q) (hle q)
       recv := by
         rw [← hcc]
-        rcases hauth' with h | h | ⟨h0, z, hzx, -, hz⟩
+        rcases hauth' with h | h | ⟨z, hzx, -, hz⟩
         · exact .inl (Nat.lt_of_lt_of_le h (hle x))
         · exact .inl (by have := hd.held_ge x; have := hc x; omega)
-        · exact .inr ⟨⟨size, [v], rfl⟩, h0, z, hzx, hz⟩
+        · exact .inr ⟨⟨size, [v], rfl⟩, z, hzx, hz⟩
       view := by simp only [RunState.liftIn, hV]
       held := by
         funext q; simp only [RunState.liftIn]; rw [← hcc, ← hpc]
@@ -898,8 +897,8 @@ call's declared globals `G` and what is asked at the end, `Fin`:
   `k = .put → …`, of a swap or take asking nothing; on the
   single-threaded path, `0 < rc`, the store's authority, the call's
   references or its caller's frame holding `x`, or, held by neither (a
-  ref borrowed from a field, `@& Ref`, REFST-BORROW), the store consuming
-  no reference to `x` and an object the call reaches, other than `x`,
+  ref borrowed from a field, `@& Ref`, REFST-BORROW), an object the call
+  reaches, other than `x`,
   having an owning edge to it, and `UpdateKeeps`, `OwnStepM.update`'s
   domain, `RefSwapEffect.ownRefUpd`), and the rest asked at the lift of
   `σ` to `t` with no skip and the global token lists kept.

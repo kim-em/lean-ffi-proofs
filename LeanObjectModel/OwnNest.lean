@@ -249,9 +249,9 @@ theorem OwnStepM.resume {Q Q' Q'' Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} 
     refine .update (step.mono hQ) ?_ ?_ (fun q => Nat.le_trans (consumed q) (Nat.le_add_right _ _))
       ?_ ?_ rfl idle (keeps.mono (show hf y ≤ σ.calleeHf hf a y from Nat.le_add_right _ _) fun P R hm => ⟨P, List.mem_cons_of_mem _ hm, fun _ h => h⟩)
     · have := consumed y
-      rcases own with own | own | ⟨hr, h0, z, hzy, hz, he⟩
+      rcases own with own | own | ⟨hr, z, hzy, hz, he⟩
       rotate_left 2
-      · refine .inr (.inr ⟨hr, h0, z, hzy, ?_, he⟩)
+      · refine .inr (.inr ⟨hr, z, hzy, ?_, he⟩)
         rw [CallAccessible.resume]; exact hz
       all_goals simp only [RunState.resume, RunState.calleeHf] at own ⊢
       · exact .inl (by omega)

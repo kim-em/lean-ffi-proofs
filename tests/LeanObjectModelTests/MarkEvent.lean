@@ -391,7 +391,7 @@ example {Ψ : RetPolicy} {Q₀ Q' : Nat → Prop} {hf' : Nat → Nat} {G : Nat �
   have := ((h.2.2.2.2.2.1 RS RS₂.2 (by rw [hV]; rfl) (by simp [tST, RS₂, LeanHeap.set])).2
     (by decide)).1
   rw [hm, hh] at this
-  rcases this with h | h | ⟨-, z, hz, -, oz, hoz, -⟩
+  rcases this with h | h | ⟨z, hz, -, oz, hoz, -⟩
   · exact absurd h (by decide)
   · exact absurd h (by decide)
   · rw [hV] at hoz
@@ -999,18 +999,22 @@ of a parent `p` (`0x200`, a single-threaded constructor) that the
 caller's frame holds, as a global, and `Ref.set g v` runs on the
 borrowed `@& g` read out of `p`'s field (a compiled `p.field.set v`
 reads the field without an increment). Neither the call nor its caller's
-frame holds `g` (`σ.mine g = hf g = 0`, `held g = 0`): the authority the
-merged rely asked of an in-place store (`UpdateStep.recv`'s
+frame holds `g` (`σ.mine g = hf g = 0`, `held g = 0`): the authority an
+in-place store asked before REFST-BORROW (`UpdateStep.recv`'s
 `c g < held g`, `OwnStepM.update`'s `c g < mine g` or `0 < hf g`) fails,
-yet the runtime stores in place (io.cpp:1594-1611 at a positive count).
-The store is lifted through the new authority, an owning edge to `g`
-from an object the call reaches (`RefSwapDom`'s third disjunct,
-`OwnStepM.update`'s third `own` disjunct, `UpdateStep.recv`'s second):
+yet the runtime stores in place (io.cpp:1594-1611 at a positive count),
+and the call's own store had no lift (a completeness gap: `refx` asks
+`rc ≤ 0`). The store is lifted through the new authority, an owning
+edge to `g` from an object the call reaches (`RefSwapDom`'s third
+disjunct, `OwnStepM.update`'s third `own` disjunct, `UpdateStep.recv`'s
+second):
 - `lifts`: the lift;
 - `old_auth_fails`: the authority before REFST-BORROW fails here;
 - `envUpdate` and `old_recv_fails`: the same store as another thread's
-  step (`EnvStepP.update`), which the merged `UpdateStep.recv` rejected
-  for every consumption;
+  step, an `UpdateStep` only through `recv`'s new disjunct (its old form
+  false for every consumption), and `envWrite`: the rely admitted that
+  step before REFST-BORROW, as a slot write (`EnvStepP.write`), so the
+  widening of `recv` is the own side's, carried by `OwnStep.envStep`;
 - `not_cases_old` and `not_edge_back_old`: the forced weakenings of
   `OwnFacts.cases` and `OwnFacts.edge_back`, their forms before
   REFST-BORROW refuted by the lifted store's facts.
@@ -1196,7 +1200,7 @@ theorem lifts {E : RuntimeEnv A} : ILifts A [] QS QS hf G Fin σ cs [.refSwap .s
     simp [t, LeanHeap.set] at hb; exact hb.symm
   subst this
   exact ⟨fun h => absurd h (by decide),
-    fun _ => ⟨.inr (.inr ⟨by decide, 0x200, by decide, edge.1, edge.2⟩), keep⟩⟩
+    fun _ => ⟨.inr (.inr ⟨0x200, by decide, edge.1, edge.2⟩), keep⟩⟩
 
 /-- The lifted store as the call's own step (`RefSwapEffect.ownRefUpd`),
 its facts (`OwnStepM.facts_or`, not a marking's walk: the store keeps
@@ -1209,7 +1213,7 @@ theorem facts : ∃ c p o', OwnFacts A [] QS QS hf c p σ (σ.liftIn [] t σ.g.r
     (fun b hb => by
       have : b = g₁.2 := by simp [t, LeanHeap.set] at hb; exact hb.symm
       subst this
-      exact .inr (.inr ⟨by decide, 0x200, by decide, edge.1, edge.2⟩)) keep
+      exact .inr (.inr ⟨0x200, by decide, edge.1, edge.2⟩)) keep
   have ho' := hupd.step.heap_y
   have e : o' = (gS.1, g₁.2) := by
     have : (σ.liftIn [] t σ.g.raw σ.g.resv).g.V.heap 0x100 = some (gS.1, g₁.2) := by
@@ -1308,7 +1312,7 @@ theorem envUpdate : UpdateStep A (fun _ => False) (fun _ => 0) (fun _ => 0) gE g
   notD := List.not_mem_nil
   noStale _ := rfl
   consumed_le _ := Nat.zero_le _
-  recv := .inr ⟨⟨16, [1], rfl⟩, rfl, 0x200, by decide, pP, rfl, by decide⟩
+  recv := .inr ⟨⟨16, [1], rfl⟩, 0x200, by decide, pP, rfl, by decide⟩
   view := rfl
   held := rfl
   ledger := rfl
@@ -1331,15 +1335,211 @@ theorem envStep : EnvStepP A [] (fun _ => False) (fun _ => False) (fun _ => 0) (
     obtain ⟨rfl, -⟩ := hm
     exact hP.elim
 
-/-- **The merged rely omitted it**: `UpdateStep.recv` before REFST-BORROW,
-`c g < held g`, holds for no consumption within what the threads hold
-(`consumed_le`): no thread holds `g`. -/
+/-- **`UpdateStep` before REFST-BORROW rejected it**: `recv`'s first
+disjunct, `c g < held g`, the whole of `recv` before, holds for no
+consumption within what the threads hold (`consumed_le`): no thread
+holds `g`. -/
 theorem old_recv_fails : ∀ c : Nat → Nat, (∀ q, c q ≤ gE.held q) → ¬ c 0x100 < gE.held 0x100 :=
   fun c _ h => by
     have : gE.held 0x100 = 0 := by decide
     omega
 
+/-- No object is retained by a frame holding nothing. -/
+theorem not_lRetained (x : Nat) : ¬ LRetained (fun _ => 0) gE x := fun h => by
+  induction h with
+  | root h => exact absurd h (Nat.not_succ_le_zero 0)
+  | edge _ _ _ _ ih => exact ih
+
+/-- **The rely before REFST-BORROW admitted the step, as a slot write**
+(`EnvStepP.write`, `SlotWrite.ref`, whose clauses are unchanged): the
+ref is retained by no frame of the observing call's, so the write asks
+no count of it. The borrowed store was missing from the call's own
+steps, not from the other threads': REFST-BORROW is a completeness fix
+of the call's lift (`lifts`), and `UpdateStep.recv`'s widening follows
+it (`OwnStep.envStep` sends the call's own update to an
+`EnvStepP.update`). -/
+theorem envWrite : EnvStepP A [] (fun _ => False) (fun _ => False) (fun _ => 0) (fun _ => 0)
+    (fun _ => 0) gE gE' :=
+  .write (x := 0x100) (o := gS) (b := .sealed .ref 16 [3]) rfl .ref List.not_mem_nil id
+    (.inl (not_lRetained 0x100)) rfl
+    (fun y => by rw [show ObjBody.refs (.sealed .ref 16 [3]) = [] by decide]; rfl)
+    (fun y => by rw [show gS.2.refs = [] by decide]; rfl)
+    (fun _ => Nat.zero_le _) rfl (fun _ => rfl) rfl rfl rfl (fun h => absurd h (by decide))
+    writes₃ (fun _ => by decide) rfl rfl (.inr (by decide)) rfl rfl (fun _ _ h => nomatch h)
+
 end SwapLiftField
+
+/-! ## A field-backed ref storing an alias of itself (REFST-BORROW, Codex r1)
+
+`SwapLiftField`'s parent `p` owns the single-threaded ref `g`, and the
+call holds one more reference to `g` (count 2: `p`'s edge and the
+call's), which it stores into `g` itself: `Ref.set g g` on the borrowed
+`@& g` read from `p`'s field, the owned alias consumed into the slot.
+The runtime stores in place (`0 < rc`). The call's authority over `g`
+beyond the store's consumption is none (`b.refs.count g = mine g = 1`),
+its caller's frame holds none, and the store consumes a reference to
+`g`; `p`'s edge, which the store leaves, is the authority. The form of
+the new disjunct before Codex r1 (`b.refs.count g = 0` besides the edge)
+fails here (`old_borrow_fails`). -/
+
+namespace SwapLiftSelf
+
+open LeanObjectModelTests.RelySteps (box)
+open SwapLiftField (pP hf G QS)
+
+/-- `g`, single-threaded at count 2, holding the scalar `1`. -/
+def gA : Obj := (⟨2, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [1])
+
+/-- `g` holding a reference to itself. -/
+def gA' : Obj := (gA.1, .sealed .ref 16 [0x100])
+
+def lS : List (Nat × Obj) := [(0x40, box (-1)), (0x100, gA), (0x200, pP)]
+
+def hlS : List (Nat × Nat) := [(0x40, 1), (0x100, 1), (0x200, 1)]
+
+def mine₀ : Nat → Nat := fun q => if q = 0x100 then 1 else 0
+
+def V₀ : AllocView := ⟨.ofList lS, [], [(0x40, 16), (0x100, 16), (0x200, 16)]⟩
+
+def σ : RunState :=
+  ⟨⟨V₀, readerOf lS, heldOf hlS, [], [], [], [], [], [], []⟩, mine₀, fun _ => False, fun _ => False⟩
+
+def cs : CallState := ⟨V₀, readerOf lS, mine₀, [], []⟩
+
+def l₁ : List (Nat × Obj) := [(0x40, box (-1)), (0x100, gA'), (0x200, pP)]
+
+def t : CallState :=
+  ⟨{ V₀ with heap := V₀.heap.set 0x100 gA' }, readerOf l₁,
+    fun q => mine₀ q + gA.2.refs.count q - gA'.2.refs.count q, [], []⟩
+
+theorem held_eq (y : Nat) : heldOf hlS y =
+    (if y = 0x40 then 1 else 0) + (if y = 0x100 then 1 else 0) + if y = 0x200 then 1 else 0 := by
+  by_cases h1 : y = 0x40
+  · subst h1; decide
+  · by_cases h2 : y = 0x100
+    · subst h2; decide
+    · by_cases h3 : y = 0x200
+      · subst h3; decide
+      · simp [heldOf, hlS, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2, beq_false_of_ne h3,
+          h1, h2, h3]
+
+theorem V₀_heap {c : Nat} {o : Obj} (h : V₀.heap c = some o) :
+    (c = 0x40 ∧ o = box (-1)) ∨ (c = 0x100 ∧ o = gA) ∨ (c = 0x200 ∧ o = pP) := by
+  simp only [V₀, lS, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr (.inl ⟨by simpa using he, rfl⟩)
+    · split at h
+      · next he => cases h; exact .inr (.inr ⟨by simpa using he, rfl⟩)
+      · cases h
+
+theorem wf : V₀.WF A (readerOf lS) := by
+  have hok : HeapListOK A lS := by decide
+  refine ⟨encodes_readerOf (by decide) hok, List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, hok.readerOf_within⟩
+  simp only [V₀, List.mem_cons, List.not_mem_nil, or_false] at hb
+  rcases hb with rfl | rfl | rfl <;>
+  · refine ⟨⟨_, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+    rcases V₀_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    first | exact absurd rfl hne | decide
+
+theorem discipline : Discipline QS hf σ where
+  inv := ⟨globalCount_of_check (l := lS) (hl := hlS) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show mine₀ q + hf q ≤ heldOf hlS q
+    rw [SwapLiftField.hf_eq, held_eq]; unfold mine₀; (repeat' split) <;> omega
+  committed := RunState.committed_of_nil rfl fun q => by
+    show mine₀ q + hf q ≤ heldOf hlS q
+    rw [SwapLiftField.hf_eq, held_eq]; unfold mine₀; (repeat' split) <;> omega
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha _ _ := by subst ha; exact .root (by decide)
+  owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [σ])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil (by simp [σ]) fun _ _ => by simp [σ]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+  sharedClosed := GState.sharedClosed_of_ofList _
+
+theorem writes : WritesOnly (readerOf lS) (readerOf l₁) 0x100 gA.extent := fun x hx => by
+  have e1 : gA.encode.length = 16 := by decide
+  have e2 : gA'.encode.length = 16 := by decide
+  have e3 : gA.extent = 16 := rfl
+  show readerOf l₁ x = readerOf lS x
+  rcases hx with hx | hx
+  · have h : ¬ 256 ≤ x := by omega
+    simp [readerOf, lS, l₁, List.find?, h]
+  · have h1 : ¬ x < 256 + gA.encode.length := by omega
+    have h2 : ¬ x < 256 + gA'.encode.length := by omega
+    simp [readerOf, lS, l₁, List.find?, h1, h2]
+
+/-- `Ref.set g g`: the contract's exchange on the single-threaded path,
+the stored word the call's alias of `g`. -/
+theorem effect : RefSwapEffect A G .swap cs 0x100 t :=
+  ⟨gA, 16, 1, 0x100, readerOf l₁, .root (.inl (by decide)), rfl, rfl,
+    ⟨by decide, by decide⟩, .inr (by decide), fun q => by
+      show (ObjBody.sealed .ref 16 [0x100]).refs.count q ≤ mine₀ q
+      rw [show ObjBody.refs (.sealed .ref 16 [0x100]) = [0x100] by decide]
+      by_cases h : q = 0x100
+      · subst h; decide
+      · simp [mine₀, h, Ne.symm h],
+    writes, by decide, rfl⟩
+
+/-- **The new disjunct's form before Codex r1 fails here**: neither the
+call beyond the store's consumption nor its caller's frame holds `g`,
+and the store consumes a reference to it. -/
+theorem old_borrow_fails : ¬ (gA'.2.refs.count 0x100 < σ.mine 0x100 ∨ 0 < hf 0x100 ∨
+    gA'.2.refs.count 0x100 = 0) := by decide
+
+def Fin (τ : RunState) (_ : CallState) : Prop := τ.g.V.heap 0x100 = some gA'
+
+theorem keep : UpdateKeeps 0x100 hf ((QS, hf) :: []) σ.g (σ.liftIn [] t σ.g.raw σ.g.resv).g := by
+  intro P R hm _ a oa hP _ _ _
+  simp only [List.mem_singleton, Prod.mk.injEq] at hm
+  obtain ⟨rfl, rfl⟩ := hm
+  subst hP
+  exact .root (by decide)
+
+/-- **The lift of the alias store** (`RefSwapDom`'s third disjunct, `p`'s
+edge the authority). -/
+theorem lifts {E : RuntimeEnv A} : ILifts A [] QS QS hf G Fin σ cs [.refSwap .swap 0x100 t] := by
+  have hA : σ.At cs :=
+    ⟨rfl, rfl, rfl, fun _ => by simp [σ, cs], (fun _ h => nomatch h), (fun _ h => nomatch h),
+      List.nodup_nil⟩
+  have ht : σ.g.TokensOK := by
+    refine ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ?_⟩
+    simp [σ, V₀] at hb
+  have hrun : IRun E G cs [.refSwap .swap 0x100 t] t := .refSwap effect (.nil _)
+  refine hrun.iLifts (Ψ := []) (fun _ h => h) hA discipline (RunState.Laid.of_laid wf.laid) ht
+    (fun _ => GState.callIdle_nil rfl) (fun _ _ h => nomatch h) (fun _ _ h => nomatch h)
+    ⟨(by decide), fun g hg => .inl (by subst hg; decide), fun o b ho hb => ?_,
+      fun _ _ _ _ => ⟨(fun _ _ h => nomatch h), by
+        show (t.view.heap 0x100) = _; simp [t, LeanHeap.set]⟩⟩
+  have : o = gA := by
+    have : σ.g.V.heap 0x100 = some gA := rfl
+    rw [this] at ho; cases ho; rfl
+  subst this
+  have : b = gA'.2 := by
+    simp [t, LeanHeap.set] at hb; exact (congrArg Prod.snd hb).symm
+  subst this
+  exact ⟨fun h => absurd h (by decide),
+    fun _ => ⟨.inr (.inr ⟨0x200, by decide, .root (.inl (by decide)), pP, rfl, by decide⟩), keep⟩⟩
+
+end SwapLiftSelf
 
 /-! ## No acquisition borrows through a ref's slot (REFSWAP-PENDWALK)
 

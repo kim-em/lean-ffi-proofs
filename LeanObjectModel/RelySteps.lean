@@ -6289,14 +6289,18 @@ reference to the object beyond them (`recv`: `c y < s.held y`, over the
 global holdings; who may update `y` is the actor's rule, below; a push or store of
 the object into itself spends a second reference, as
 `lean_array_push`'s two owned arguments, aliased, put the count at 2,
-outside the in-place path) or, for a ref, the step consuming no
-reference to it and another object having an owning edge to it
+outside the in-place path) or, for a ref, another object having an
+owning edge to it, which the update leaves
 (`recv`'s second disjunct, REFST-BORROW: `Ref.set` on a ref borrowed
 from a field, `@& Ref`, of an object the thread holds, the ref's one
 reference that field's, stores in place at a positive count,
-io.cpp:1594-1611; the merged rely omitted this step, its first disjunct
-alone false for every consumption, `SwapLiftField.old_recv_fails`;
-`OtherStepP.update_touches` bounds what such a step touches);
+io.cpp:1594-1611; its first disjunct alone is false for every
+consumption, `SwapLiftField.old_recv_fails`. The rely admitted another
+thread's such store before, as a slot write, `EnvStepP.write`
+(`SwapLiftField.envWrite`); the disjunct is the call's own borrowed
+store's, which `OwnStep.envStep` sends to `EnvStepP.update`, REFST-BORROW
+being a completeness fix of the call's lift. `OtherStepP.update_touches`
+and `OtherStepP.update_unreached` bound what such a step touches);
 nothing else of the view, the ledger, the deletions, the tokens or
 the markings changes (an update is no marking's step, `EnvStep.marks_or`);
 its bytes change only in the object's own storage, an object
@@ -6337,7 +6341,7 @@ structure UpdateStep (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s
   noStale : ∀ z, s.L.count (.stale y z) = 0
   consumed_le : ∀ q, c q ≤ s.held q
   recv : c y < s.held y ∨
-    (∃ size w, o.2 = .sealed .ref size w) ∧ c y = 0 ∧ ∃ z, z ≠ y ∧ s.OwnsEdge z y
+    (∃ size w, o.2 = .sealed .ref size w) ∧ ∃ z, z ≠ y ∧ s.OwnsEdge z y
   view : s'.V = { s.V with heap := s.V.heap.set y o' }
   held : s'.held = fun q => s.held q + p q - c q
   ledger : s'.L = s.L
@@ -16605,7 +16609,7 @@ structure OwnRefUpd (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (hf
   step : UpdateStep A Q c p s.g s'.g x o o'
   own : c x < s.mine x ∨
     (∃ size w, (o.2 = .sealed .ref size w ∨ o.2 = .sealed .thunk size w) ∧ 0 < hf x) ∨
-    (∃ size w, o.2 = .sealed .ref size w) ∧ c x = 0 ∧
+    (∃ size w, o.2 = .sealed .ref size w) ∧
       ∃ z, z ≠ x ∧ CallAccessible hf s z ∧ s.g.OwnsEdge z x
   priv : ¬ Accessible hf s x ∧ ¬ DelAccess s x
   consumed : ∀ q, c q ≤ s.mine q
@@ -16655,9 +16659,9 @@ call takes it:
   update is, `EnvStepP.update`) of an object outside `Q`, by the call:
   an exclusive object the call holds beyond what the step consumes
   (`c y < s.mine y`), a ref or a thunk the call or its caller holds
-  (`lean_thunk_get` borrows its thunk, `b_lean_obj_arg`), or a ref held
-  by neither, none of whose references the step consumes, to which an
-  object the call reaches, other than the ref, has an owning edge (a ref
+  (`lean_thunk_get` borrows its thunk, `b_lean_obj_arg`), or a ref to
+  which an object the call reaches, other than the ref, has an owning
+  edge, which the update leaves (a ref
   borrowed from a field, `@& Ref`, REFST-BORROW, as `UpdateStep.recv`'s
   second disjunct admits for another thread); the call's thread's alone (neither `Accessible`
   to the other threads nor reached from the deletions); its exchanged
@@ -16780,7 +16784,7 @@ inductive OwnStepM (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (hf 
   | update {s s' : RunState} {y : Nat} {o o' : Obj} (step : UpdateStep A Q c p s.g s'.g y o o')
       (own : c y < s.mine y ∨
         (∃ size w, (o.2 = .sealed .ref size w ∨ o.2 = .sealed .thunk size w) ∧ 0 < hf y) ∨
-        (∃ size w, o.2 = .sealed .ref size w) ∧ c y = 0 ∧
+        (∃ size w, o.2 = .sealed .ref size w) ∧
           ∃ z, z ≠ y ∧ CallAccessible hf s z ∧ s.g.OwnsEdge z y)
       (priv : ¬ Accessible hf s y ∧ ¬ DelAccess s y)
       (consumed : ∀ q, c q ≤ s.mine q) (mine : s'.mine = fun q => s.mine q + p q - c q)
@@ -17853,7 +17857,7 @@ theorem OwnStepM.facts_or {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : R
   | @update y o o' hu hown hpriv hcm hm _ hhf hid hkeeps =>
     refine .inl ?_
     have hpos : 0 < s.mine y + hf y ∨ ∃ z, z ≠ y ∧ CallAccessible hf s z ∧ s.g.OwnsEdge z y := by
-      rcases hown with h | ⟨_, _, _, h⟩ | ⟨-, -, h⟩
+      rcases hown with h | ⟨_, _, _, h⟩ | ⟨-, h⟩
       · exact .inl (by omega)
       · exact .inl (by omega)
       · exact .inr h
@@ -18231,12 +18235,13 @@ references the other threads use (`OtherAccessible`), and, unshared, is
 held by neither the call nor its caller. The rely's own clauses
 (`OtherStepP.access`, `OtherStepP.notHeld`) bound every update, the
 borrowed one `UpdateStep.recv`'s second disjunct admits included (an
-owning edge to a ref none of whose references the step consumes): the
+owning edge to a ref from another object): the
 deletion, marking, cleanup and in-flight alternatives of `access` are
 excluded, since an update keeps the deletion runs, the markings and the
-operations in flight. So the widening of `recv` is invisible to the call:
-what such a step may touch is what the call's results already allow
-another thread's step to touch. -/
+operations in flight. This is the access bound; what the call can
+observe of it is `OtherStepP.update_unreached`: in a thread-local state
+(`RunState.ThreadLocal`, every state of the discipline,
+`Discipline.threadLocal`) no unshared object the call reaches changes. -/
 theorem OtherStepP.update_touches {Pw Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     {y : Nat} {o o' : Obj} (h : OtherStepP A Ψ Q Pw hf c p s s')
     (hu : UpdateStep A Q' c p s.g s'.g y o o') {x : Nat} (hx : s.g.Changed s'.g x) :
@@ -18259,6 +18264,33 @@ theorem OtherStepP.update_target {Pw Q Q' : Nat → Prop} {hf c p : Nat → Nat}
     OtherAccessible hf s y ∧ (isUnshared o.1.rc = true → s.mine y + hf y = 0) := by
   obtain ⟨h1, h2⟩ := h.update_touches hu hy
   exact ⟨h1.resolve_left (by rw [hu.obj]; exact Option.some_ne_none _), h2 o hu.obj⟩
+
+/-- **Another thread's in-place update leaves every unshared object the
+call reaches as it is** (REFST-BORROW's invisibility): in a thread-local
+state (`RunState.ThreadLocal`: what the call reaches unshared no other
+thread reaches, every state of the discipline, `Discipline.threadLocal`),
+an object the call reaches (`CallAccessible`: through its or its caller's
+references and the owning edges from them, a field it borrows included),
+unshared, keeps its heap entry and every byte of its storage
+(`OtherStepP.update_touches`: what the update changes the other threads
+reach). -/
+theorem OtherStepP.update_unreached {Pw Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    {y : Nat} {o o' : Obj} (h : OtherStepP A Ψ Q Pw hf c p s s')
+    (hu : UpdateStep A Q' c p s.g s'.g y o o') (hT : s.ThreadLocal hf) {x : Nat} {ox : Obj}
+    (hr : CallAccessible hf s x) (hox : s.g.V.heap x = some ox) (hun : isUnshared ox.1.rc = true) :
+    ¬ s.g.Changed s'.g x := fun hx => by
+  rcases (h.update_touches hu hx).1 with h0 | h1
+  · rw [hox] at h0; cases h0
+  · exact (hT x ox hr hox hun).1 h1.accessible
+
+/-- The object another thread's update changes is one the call does not
+reach, in a thread-local state: the update's guard makes it unshared
+(`Obj.UpdateGuard.unshared`), and `OtherStepP.update_unreached`. -/
+theorem OtherStepP.update_target_unreached {Pw Q Q' : Nat → Prop} {hf c p : Nat → Nat}
+    {s s' : RunState} {y : Nat} {o o' : Obj} (h : OtherStepP A Ψ Q Pw hf c p s s')
+    (hu : UpdateStep A Q' c p s.g s'.g y o o') (hT : s.ThreadLocal hf) (hy : s.g.Changed s'.g y) :
+    ¬ CallAccessible hf s y := fun hr =>
+  h.update_unreached hu hT hr hu.obj hu.guard.unshared hy
 
 /-- **Another thread's step keeps what the call or its caller holds of an
 unshared object**: its heap entry and every byte of its storage
