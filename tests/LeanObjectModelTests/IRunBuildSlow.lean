@@ -469,7 +469,7 @@ theorem ksum {h : Nat} (hh : 2 ≤ h) (q : Nat) : kmine q + khf q ≤ kheld h q 
   by_cases e1 : q = 0x40
   · subst e1; simp [kmine, khf, heldOf, List.lookup]
   · by_cases e2 : q = 0x100
-    · subst e2; simp [kmine, khf, heldOf, List.lookup]; omega
+    · subst e2; simpa [kmine, khf, heldOf, List.lookup] using hh
     · simp [kmine, khf, heldOf, List.lookup, beq_false_of_ne e1, beq_false_of_ne e2]
 
 theorem kwf3 : (kV (-3)).WF A (krd (-3)) := BackedFixture.backedOf_wf (by decide) (by decide) (by decide)
@@ -617,7 +617,7 @@ theorem kV4_eq : kV (-4) = { kV (-3) with heap := (kV (-3)).heap.setRc 0x100 (in
       · subst e1; rfl
       · simp [kl, LeanHeap.setRc, LeanHeap.ofList, List.lookup, e, beq_false_of_ne e,
           beq_false_of_ne e1]
-  · first | rfl | decide
+  all_goals first | rfl | decide
 
 theorem kwrites : WritesOnly (krd (-3)) (krd (-4)) 0x100 4 := fun x hx => by
   have e0 : xX.encode.length = 8 := by decide
@@ -629,12 +629,10 @@ theorem kwrites : WritesOnly (krd (-3)) (krd (-4)) 0x100 4 := fun x hx => by
     simp [readerOf, kl, List.find?, h]
   · have h0 : ¬ x < 64 + 8 := by omega
     by_cases h16 : x < 272
-    · have key : ∀ k, k < 16 → 4 ≤ k → (box (-4)).encode[k]? = (box (-3)).encode[k]? := by decide
-      have h1 : 256 ≤ x := by omega
-      have h2 : x < 256 + 16 := by omega
-      simp only [readerOf, kl, List.find?, e0, e1, e2, h0, h1, h2, decide_true, decide_false, and_self,
-        and_false, Bool.false_eq_true, ↓reduceIte]
-      exact key (x - 256) (by omega) (by omega)
+    · have key : ∀ y, y < 12 → readerOf (kl (-4)) (260 + y) = readerOf (kl (-3)) (260 + y) := by
+        decide
+      have := key (x - 260) (by omega)
+      rwa [show 260 + (x - 260) = x by omega] at this
     · have h1 : ¬ x < 256 + 16 := by omega
       simp [readerOf, kl, List.find?, e0, e1, e2, h0, h1]
 
@@ -646,11 +644,16 @@ theorem kchanged {x : Nat} (hx : sM3.g.Changed sM4.g x) : x = 0x100 := by
     rw [kV4_eq]; simp [LeanHeap.setRc, e]
   · exact h
 
-theorem kmarkHeld (n : Int) (h q : Nat) : ((ku n h).markStart khf 0x40 [0x40]).g.markHeld q = 0 := by
+theorem kmarkHeld4 (q : Nat) : sM4.g.markHeld q = 0 := by
   simp [GState.markHeld, RunState.markStart, RunState.markRecord, Marking.foreign, ku, kg]
 
-theorem kwinHeld (n : Int) (h q : Nat) : ((ku n h).markStart khf 0x40 [0x40]).g.winHeld q = 0 := by
+theorem kwinHeld3 (q : Nat) : sM3.g.winHeld q = 0 := by
   simp [GState.winHeld, RunState.markStart, ku, kg]
+
+theorem kwinHeld4 (q : Nat) : sM4.g.winHeld q = 0 := by
+  simp [GState.winHeld, RunState.markStart, ku, kg]
+
+theorem kpendHeld4 (q : Nat) : sM4.g.pendHeld q = 0 := GState.pendHeld_nil rfl q
 
 theorem kprim : Prim A (fun _ => 0) (fun q => if q = 0x100 then 1 else 0) sM3.g sM4.g.V sM4.g.rd sM4.g.L := by
   have hp := Prim.incRefN (A := A) (s := sM3.g) (a := 0x100) (n := 1) (o := box (-3)) List.not_mem_nil rfl
@@ -682,16 +685,17 @@ theorem stepK : OtherStep A [] kQ khf (fun _ => 0) (fun q => if q = 0x100 then 1
     · by_cases e2 : q = 0x100
       · subst e2; simp [heldOf, List.lookup]
       · simp [heldOf, List.lookup, beq_false_of_ne e1, beq_false_of_ne e2, e2]
-  · rw [kmarkHeld]
-    have := ksum (h := 3) (by decide) q
-    show 0 + kmine q + khf q + 0 ≤ kheld 3 q
+  · have := ksum (h := 3) (by decide) q
+    have h0 := kmarkHeld4 q
+    show 0 + kmine q + khf q + sM4.g.markHeld q ≤ kheld 3 q
     omega
-  · rw [kmarkHeld, GState.pendHeld_nil rfl, kwinHeld, kwinHeld]
-    have := ksum (h := 3) (by decide) q
-    show 0 + kmine q + khf q + 0 + 0 + ([] : List InFlight).count (.incPending q) ≤
+  · have := ksum (h := 3) (by decide) q
+    show 0 + kmine q + khf q + sM4.g.markHeld q + sM4.g.pendHeld q +
+        ([] : List InFlight).count (.incPending q) ≤
       kheld 3 q + min ((if q = 0x100 then 1 else 0) +
-        (([] : List InFlight).count (.incPending q) - ([] : List InFlight).count (.incPending q))) (0 - 0)
-    simp only [List.count_nil, Nat.sub_self, Nat.min_zero, Nat.add_zero, Nat.zero_add]
+        (([] : List InFlight).count (.incPending q) - ([] : List InFlight).count (.incPending q)))
+        (sM4.g.winHeld q - sM3.g.winHeld q)
+    rw [kmarkHeld4, kpendHeld4, kwinHeld4, kwinHeld3, List.count_nil, Nat.sub_self, Nat.min_zero]
     omega
   · have hx' : x = 0x100 := by
       rcases hx with hx | hx
@@ -708,7 +712,7 @@ theorem stepK : OtherStep A [] kQ khf (fun _ => 0) (fun q => if q = 0x100 then 1
   · rw [kno_refs (n := -4) ho'] at hlt
     simp at hlt
   · obtain ⟨r, hr, hxr⟩ := hr
-    simp only [RunState.markStart, ku, kg, List.nil_append, List.mem_singleton] at hr
+    simp only [sM3, ku3, RunState.markStart, ku, kg, List.nil_append, List.mem_singleton] at hr
     subst hr
     simp only [RunState.markRecord, List.mem_singleton] at hxr
     subst hxr
@@ -727,7 +731,8 @@ theorem stepKB : OtherStepB A [] kQ khf (fun _ => 0) (fun q => if q = 0x100 then
 theorem krestart : RestartOK kQ₀ khf (fun _ => False) ku3 kcs3 where
   roots _ h := h.elim
   protect c _ hq o ho := by
-    subst hq; cases ho; decide
+    obtain rfl : c = 0x100 := hq
+    cases ho; decide
   ranges c o ho := by
     rcases kcases (n := -3) ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨by decide, by decide⟩
   backed := BackedFixture.backedOf_backed _
