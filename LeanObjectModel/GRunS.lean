@@ -46,6 +46,10 @@ call's own code adds (`GRunS.grun` forgets the trace, to a `GRun`):
   that the writers change, so with two of the call's writers owing slots
   to the same target either may land it (an over-approximation, sound for
   the rely).
+- **a sized adoption is its writer's** (`GRunS.SeqT`, below; not in
+  `GRunS.Seq`): after the call adopts an empty array with its size word
+  ahead, its next own step starts a writer there of that size
+  (`GRunS.AdoptTie`).
 
 The entry index is the run's argument; `GRunS.EntryOK` states what it is
 (the destinations of writers in flight, each once), and a run from a state
@@ -318,5 +322,83 @@ theorem GRunS.legacy {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf 
       · exact .inr (.inl (TraceHas.cons (st := ⟨false, c, p, s₁⟩) hr))
       · exact .inr (.inr (TraceHas.cons (st := ⟨false, c, p, s₁⟩) hr))
     · exact .inr (.inr ⟨[], ⟨false, c, p, s₁⟩, tr, rfl, rfl, hpart⟩)
+
+/-! ## The call's sized adoptions tied to their writers (OP3-OWN-CHECK-TIE)
+
+`OwnStepS.alloc`'s widened `reads` adopts an empty array with its size
+word already the size a writer of it will fill (`lean_alloc_array` writes
+the final `m_size` before the first element's store, lean.h:1047-1052),
+and the writer's start writes the word again (`PendStepX.start`), so a
+step alone does not tie the word to a writer. In the runtime the copy or
+fill loop follows `lean_alloc_array` with no other code of the call
+between (`lean_mk_array`, object.cpp:2401-2421; `lean_copy_expand_array`,
+object.cpp:2423-2445). `GRunS.SeqT` is `GRunS.Seq` with that tie
+(`GRunS.AdoptTie`): after an own step adopts `x` with its size word at
+`n` (`GState.AdoptsAhead`), the call's next own step (`RunStep.NextOwn`)
+starts a writer at `x` of size `n`; only other threads' steps come
+between. `GRunS.Seq`, which does not ask it, is the documented
+over-approximation (a run may adopt an empty array of capacity 1 with
+its word at 1 and then start a copy of size 0 into it,
+`OP3Writers.seqT_wrong_size`); `SeqT` is the
+faithful sequencing, and every theorem about `Seq` applies to a `SeqT`
+run (`GRunS.SeqT.toSeq`). -/
+
+/-- **An adoption with its size word ahead** (trusted, docs/TRUST.md;
+OPSPLIT 3): `x` absent before the step, after it an empty array of
+capacity `cap` whose size word reads `n`, `0 < n ≤ cap`, `n < 2 ^ 64`
+(a word reads modulo `2 ^ 64`, `WordAt`, so the bound makes `n` the
+word's value). An empty array encoded by `ObjAt` reads 0, so only
+`OwnStepS.alloc`'s widened `reads` gives this to the call's own step. -/
+def GState.AdoptsAhead (g g' : GState) (x n : Nat) : Prop :=
+  g.V.heap x = none ∧ (∃ h cap, g'.V.heap x = some (h, .array cap []) ∧ n ≤ cap) ∧
+    0 < n ∧ n < 2 ^ 64 ∧ WordAt g'.rd (x + Layout.offSize) n
+
+/-- **The call's next own step** (trusted, docs/TRUST.md; OPSPLIT 3):
+along the trace `tr` from `s`, the other threads' steps skipped, the
+call's first own step goes from a state `t` to `t'` with `P t t'`;
+vacuous if the trace has no own step (a run's prefix). -/
+def RunStep.NextOwn (P : RunState → RunState → Prop) : RunState → List RunStep → Prop
+  | _, [] => True
+  | s, ⟨true, _, _, s'⟩ :: _ => P s s'
+  | _, ⟨false, _, _, s'⟩ :: tr => RunStep.NextOwn P s' tr
+
+/-- **Each sized adoption of the call's is its next own step's writer's**
+(trusted, docs/TRUST.md; OPSPLIT 3): along the trace `tr` from `s`, after
+each own step adopting `x` with its size word at `n`
+(`GState.AdoptsAhead`), the call's next own step (`RunStep.NextOwn`)
+starts a writer at `x` (none in flight there before it) at cursor 0 of
+size `n`. -/
+def GRunS.AdoptTie : RunState → List RunStep → Prop
+  | _, [] => True
+  | s, st :: tr =>
+      (st.own = true → ∀ x n, s.g.AdoptsAhead st.post.g x n →
+        RunStep.NextOwn (fun t t' => x ∉ t.g.writers.map (·.dst) ∧
+          ∃ w ∈ t'.g.writers, w.dst = x ∧ w.cursor = 0 ∧ w.size = n) st.post tr) ∧
+      GRunS.AdoptTie st.post tr
+
+/-- **The run's faithful sequencing witness** (trusted, docs/TRUST.md;
+OPSPLIT 3): `GRunS.Seq` with each sized adoption of the call's tied to
+the writer its next own step starts (`GRunS.AdoptTie`). -/
+def GRunS.SeqT (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (tid : Nat) (hf : Nat → Nat)
+    (W : List Nat) (s : RunState) (tr : List RunStep) : Prop :=
+  GRunS.Seq A Ψ Q₀ Q P tid hf W s tr ∧ GRunS.AdoptTie s tr
+
+/-- A `SeqT` witness is a `Seq` one: every theorem about `GRunS.Seq`
+applies to it. -/
+theorem GRunS.SeqT.toSeq {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat}
+    {W : List Nat} {s : RunState} {tr : List RunStep} (h : GRunS.SeqT A Ψ Q₀ Q P tid hf W s tr) :
+    GRunS.Seq A Ψ Q₀ Q P tid hf W s tr :=
+  h.1
+
+/-- The sized adoption's size is the word's value. -/
+theorem GState.AdoptsAhead.unique {g g' : GState} {x n n' : Nat} (h : g.AdoptsAhead g' x n)
+    (h' : g.AdoptsAhead g' x n') : n = n' :=
+  WordAt.unique h.2.2.2.2 h'.2.2.2.2 h.2.2.2.1 h'.2.2.2.1
+
+/-- An adoption is of an address absent before: a step keeping the heap adopts none. -/
+theorem GState.AdoptsAhead.heap_ne {g g' : GState} {x n : Nat} (h : g.AdoptsAhead g' x n) :
+    g'.V.heap x ≠ g.V.heap x := by
+  obtain ⟨h0, ⟨_, _, h1, -⟩, -⟩ := h
+  rw [h0, h1]; exact fun e => nomatch e
 
 end LeanObjectModel

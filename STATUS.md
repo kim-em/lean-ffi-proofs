@@ -3262,8 +3262,22 @@ and its exit are on main.
     empty array, may be encoded but for its size word, already the size
     its writer fills, since `lean_alloc_array` writes the final `m_size`
     before the first element's store (lean.h:1047-1052), as
-    `PendStepX.start` reads it, the word a size within the capacity (not
-    tied to the writer that fills it: OP3-OWN-CHECK-TIE, *Open items*);
+    `PendStepX.start` reads it, the word a size within the capacity;
+    a step alone does not tie it to the writer that fills the array,
+    whose start writes it again, and the run does: `GRunS.SeqT`
+    (`GRunS.Seq` with `GRunS.AdoptTie`) asks the call's next own step
+    after such an adoption to start a writer there of the word's size
+    (`lean_mk_array` and `lean_copy_expand_array` run their loop after
+    `lean_alloc_array` with no other code of the call between,
+    object.cpp:2401-2445), with only other threads' steps between.
+    `GRunS.Seq` is the documented over-approximation, admitting an
+    adoption at capacity 1 with its word at 1 and then a copy of an empty
+    array, of size 0, into it (`OP3Writers.seqT_wrong_size`), and `SeqT` the faithful sequencing;
+    every theorem about `Seq` applies to a `SeqT` run
+    (`GRunS.SeqT.toSeq`). A copy's destination marked linear
+    (`lean_array_mark_linear_core`, object.cpp:2430) is kept raw through
+    its header, size and mark writes and adopted with its mark just
+    before the start (`AllocStep.init`, `AllocHeader`);
     the discipline is kept through it
     (`DisciplineS.withRd`: the discipline reads no byte). It is no gap of
     `OwnStepM.alloc`: compiled code reaches `lean_alloc_array` only as
@@ -4417,13 +4431,17 @@ and its exit are on main.
   encoded with its size word ahead of its body's elements (from its
   start, `PendStepX.start`, or its adoption, `OwnStepS.alloc`'s widened
   `reads`), so OP3-LIFT needs a `Laid` form that exempts them.
-- OP3-OWN-CHECK-TIE (owner: Interference, the OPSPLIT 3 owner;
-  scheduled before OP3-LIFT): `OwnStepS.alloc`'s widened `reads` (an
-  adopted empty array with its size word ahead) bounds the word by the
-  capacity but does not tie it to the call's writer that fills the
-  array, whose start writes the word again (`PendStepX.start`): the tie
-  is across steps (the adoption, then the writer's start), so it is the
-  run's (`GRunS.Seq`) to state, not one step's.
+  OP3-LIFT consumes the faithful sequencing `GRunS.SeqT` (its
+  `GRunS.AdoptTie`: a sized adoption's next own step starts its writer),
+  discharges that tie at a completed call's boundary (a run's prefix may
+  end between the adoption and the start; a completed call's may not), and
+  carries it across any cut between the adoption and the start.
+- OP3-OWN-CHECK-TIE is closed by `GRunS.SeqT` (`GRunS.lean`): the tie
+  spans two own steps, so it is the run's, stated as a new trusted
+  witness beside `GRunS.Seq`, which stays as merged, so no merged
+  theorem with a `Seq` premise is weakened. The tests are
+  `OP3Writers.seqT_sized_run`, `seqT_sized_env`, `seqT_sized_prefix`,
+  `seqT_sized_no_start`, `seqT_wrong_size` and `adopts_ahead_unsized`.
 - OP3-CHECK-ASSOC (conditional; owner: Interference, the OPSPLIT 3 owner): the split relation
   does not tie another thread's checked landing to the test that opened
   its record (`EnvStepX.land`, `WriterLand`: a `.staleCheck t a` names no
