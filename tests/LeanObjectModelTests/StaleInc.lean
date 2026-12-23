@@ -698,7 +698,7 @@ end CopyF
 /-! ## The check-time charge
 
 A `lean_inc_ref_n` whose relaxed test read a count above `LEAN_RC_STICKY`
-(`lean.h:713-718`) has its add in flight; the model records the check
+(`lean.h:686-688, 733`) has its add in flight; the model records the check
 (`PendingOp.staleCheck`, `PendStep.staleCheck`) and `Headroom` charges one
 maximal increment, `LEAN_RC_INC_MAX`, for each record in flight (`S`,
 `GState.pendStale`) until its add lands (`IncAdjust.pass` erases the

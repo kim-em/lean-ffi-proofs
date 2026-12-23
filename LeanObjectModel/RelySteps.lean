@@ -880,8 +880,8 @@ inductive WinPhase where
   test read the frozen count and skipped). It parks nothing, acquires
   nothing and has no ledger entry: it is the check in flight that
   `Headroom`'s first clause charges one maximal increment for
-  (`GState.pendStale`), lean.h:713-718's "at most 4094 maximal
-  increments in flight at once" counting a stale pass from its check to
+  (`GState.pendStale`), lean.h:709-714's "at most 4094 maximal
+  increments are in flight at once" counting a stale pass from its check to
   its add. -/
 inductive PendingOp where
   | acquire (a n : Nat) (lender : Lender)
@@ -4115,7 +4115,7 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   reference still parked by it until the commit).
 - `staleCheck`, `staleAbort`: thread `t`'s `lean_inc_ref_n` of `a` split
   at its relaxed test (OPSPLIT 2, ruling (i′)): `staleCheck` is
-  `lean_is_unstuck_mt` passing (lean.h:713-718), the test having read a
+  `lean_is_unstuck_mt` passing (lean.h:686-688, 733), the test having read a
   count above `LEAN_RC_STICKY` and below 0, possibly older than the
   state's (RELAXRF: the step asks only that the state's count be below 0
   and above `LEAN_RC_STUCK_ST`, a count frozen since included, as

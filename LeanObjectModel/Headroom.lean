@@ -43,7 +43,7 @@ hold the deletion worklist's links, not counts):
   (`LEAN_RC_STUCK_ST < rc - 1`) follows from this bound
   (`Headroom.stalePass`, `IncAdjust.guard_of_headroom`): a pass consumes
   a stale check in flight (`PendingOp.staleCheck`, recorded when the
-  relaxed test read a count above `LEAN_RC_STICKY`, lean.h:713-718), and
+  relaxed test read a count above `LEAN_RC_STICKY`, lean.h:686-688, 733), and
   the bound charges one maximal increment, `LEAN_RC_INC_MAX`, per check in
   flight (its last argument `S`, the checks of each object; at the
   interleaving's level `GState.pendStale`), the add counted as in flight

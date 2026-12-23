@@ -38,6 +38,18 @@ increment of one object:
   skip, at a count its releases in flight (`pr`) leave at
   `LEAN_RC_STICKY_DROP` or below (`GState.LedgerWF.bound`'s).
 
+**One check, several passes.** The passes of one batch share its record:
+each asks `rec t c ∈ P₀`, the operations in flight before the step, so the
+first erases it and the rest find it there still. This is faithful because
+the runtime makes one relaxed test per `lean_inc_ref_n(o, n)` and then one
+add of `n`, at most `LEAN_RC_INC_MAX`. The model splits that add into `n`
+passes of one each. The record's charge is one maximal increment, so what
+it must bound is how far the count moves, not how many passes there are.
+The cap does this: each pass's count is at most `LEAN_RC_INC_MAX` below
+the object's count before the step (`H₀`, not the previous pass's), so
+all of a step's passes on one object together lower it by at most the one
+maximal increment its check is charged.
+
 `IncAdjusts` is a sequence of them after a modelled step, relative to the
 state before it (`H₀`, `L₀`): a pass replaces a skip the step recorded,
 and a skip undoes a write the step made. Each is one reference: a batch
