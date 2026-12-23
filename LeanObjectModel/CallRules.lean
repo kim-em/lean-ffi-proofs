@@ -72,7 +72,13 @@ compiled code projects onto these operations, its allocator events
 included, and that the adapter's observation is that projection. A
 projected state agrees with the execution's on every object and byte
 outside the storage the call holds exclusively (objects it holds at
-count 1, and its raw blocks); inside it, the projection follows these
+count 1, and its raw blocks), but for one slot: a single-threaded
+`lean_st_ref_put` into a full slot, whose receiver the call need not hold
+exclusively (it may be borrowed from the caller's frame), is projected
+with its slot null from the synthetic take until the store (REFST-PUTFULL,
+`RefOp.Words`), while the execution's slot still holds the old word; on
+that projection's domain nothing reads the slot in between, so nothing
+can tell. Inside the exclusive storage, the projection follows these
 conventions:
 - a call of a primitive helper (`lean_inc_ref_n`, `lean_dec_ref` and
   its `_known` form, the allocators, `lean_free_object`) is one step,
