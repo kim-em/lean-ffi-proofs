@@ -1,0 +1,507 @@
+#!/usr/bin/env python3
+"""Check that the split-increment relations copy the legacy ones exactly.
+
+Usage: python3 scripts/check_copies.py [ROOT]
+       python3 scripts/check_copies.py --self-test [ROOT]
+       python3 scripts/check_copies.py --show NAME [ROOT]
+       python3 scripts/check_copies.py --write-pins [ROOT]
+
+OPSPLIT 3's relations (`PrimX`, `EnvPrimX`, `PendStepX`, `EnvStepX`,
+`OwnStepS`, `OtherStepT`) restate the legacy relations of
+LeanObjectModel/RelySteps.lean (`Prim`, `EnvPrim`, `PendStep`, `EnvStepP`,
+`OwnStepM`, `OtherStepP`) arm by arm and field by field, with a few
+intended differences (docs/TRUST.md, *Copied relations*). Lean does not
+see that they are copies, so a change to a legacy relation would leave its
+copy behind unnoticed. This check makes that impossible:
+
+- each declaration is parsed into its header (everything before the first
+  constructor or field: binders, type, result) and its parts (an
+  inductive's constructors, a structure's fields, a definition's body), by
+  name and in order; comments and docstrings are dropped and whitespace is
+  collapsed (formatting is not meaning, and a docstring is not trusted
+  text the copy needs to repeat);
+- every legacy part and header is pinned: its normalized text's SHA-256 is
+  recorded below, so any change on main to an arm or field that a copy
+  depends on, copied literally or intentionally modified or dropped, fails
+  here until the copy and its pin are reviewed together;
+- the copy must consist of the legacy parts, in their order, each literal
+  or with its declared edit, the dropped ones left out, and the declared
+  new parts (anywhere among them); nothing else. A copied part's text, after the relation's
+  declared renames (its own name and parameter list, in the result types),
+  must equal the legacy part's text after its declared edits;
+- docs/TRUST.md's *Copied relations* table lists exactly the declared
+  edits, drops and additions.
+
+Edits are exact substring replacements on the normalized text, each of
+which must apply exactly once. Prints a line per relation and `OK` and
+exits 0, or the problems and exits 1. `--self-test` checks that mutated
+trees (a drift of a copied arm, a change on main to a modified arm, a
+field name with an underscore changed, the copy's instance binder
+changed, a part added, reordered or dropped, a stale TRUST row) are
+rejected, each for its reason, and that changes of form (a rewrapped arm,
+a docstring, a comment) are accepted. `--show NAME` prints a
+declaration's parts and their pins; `--write-pins` records the current
+legacy pins, after a change on main has been reviewed against the copy."""
+import hashlib
+import os
+import re
+import shutil
+import sys
+import tempfile
+
+LEGACY = 'LeanObjectModel/RelySteps.lean'
+
+# Each copied relation: (copy, copy file, legacy, kind, renames, edits,
+# drops, additions). `renames` apply to the whole copy's text (header and
+# parts) before comparing: its own name and its parameters. `edits` map a
+# part name (or `<header>`) to (old, new) replacements applied to the
+# legacy text. `drops` are legacy parts the copy leaves out; `additions`
+# are the copy's own parts, after the copied ones.
+SPEC = [
+    dict(copy='PrimX', file='LeanObjectModel/EnvStepX.lean', legacy='Prim', kind='inductive',
+         renames=[('PrimX', 'Prim')],
+         edits={
+             'incRefN': [('CountWordAt A s.V s.rd a → IncCountApart s.V a → n < 2 ^ 64 →',
+                          'CountWordAt A s.V s.rd a → IncCountApart s.V a → n < 2 ^ 64 → '
+                          '(n = 0 ∨ ¬ (Layout.rcSticky < o.1.rc ∧ o.1.rc < 0)) →')],
+             'copyArray': [None],
+             'arrayEnsure': [None],
+         },
+         drops=[], additions=[]),
+    dict(copy='EnvPrimX', file='LeanObjectModel/EnvStepX.lean', legacy='EnvPrim', kind='def',
+         renames=[('EnvPrimX', 'EnvPrim')],
+         edits={'<body>': [('Prim A c p s', 'PrimX A c p s')]},
+         drops=[], additions=[]),
+    dict(copy='PendStepX', file='LeanObjectModel/EnvStepX.lean', legacy='PendStep', kind='inductive',
+         renames=[('PendStepX', 'PendStep')],
+         edits={'getInc': [None]},
+         drops=['resolve', 'staleAbort'], additions=[]),
+    dict(copy='EnvStepX', file='LeanObjectModel/EnvStepX.lean', legacy='EnvStepP', kind='inductive',
+         renames=[('EnvStepX', 'EnvStepP')],
+         edits={'prim': [('EnvPrim A c p s s\'', 'EnvPrimX A c p s s\'')],
+                'pending': [('PendStep A c p s s\'', 'PendStepX A c p s s\'')]},
+         drops=['stale'], additions=['staleSkip', 'land', 'writerSettle', 'writerLand']),
+    dict(copy='OwnStepS', file='LeanObjectModel/OwnStepS.lean', legacy='OwnStepM', kind='inductive',
+         renames=[('OwnStepS A Ψ Q Qm tid cw hf c p', 'OwnStepM A Ψ Q Qm hf c p'), ('OwnStepS', 'OwnStepM')],
+         edits={'<header>': [('(Q Qm : Nat → Prop) (hf c p : Nat → Nat)',
+                              '(Q Qm : Nat → Prop) (tid : Nat) (cw : Nat → Prop) [DecidablePred cw] '
+                              '(hf c p : Nat → Nat)')],
+                'prim': [('(step : EnvPrim A c p s.g s\'.g)', '(step : EnvPrimX A c p s.g s\'.g)')]},
+         drops=[], additions=['check', 'land', 'staleSkip', 'writer', 'writerSettle', 'writerLand']),
+    dict(copy='OtherStepT', file='LeanObjectModel/OtherStepT.lean', legacy='OtherStepP', kind='structure',
+         renames=[('OtherStepT', 'OtherStepP')],
+         edits={'<header>': [('(Q P : Nat → Prop) (hf c p : Nat → Nat)',
+                              '(Q P : Nat → Prop) (t : Nat) (cw : Nat → Prop) (hf c p : Nat → Nat)')],
+                'step': [("step : EnvStepP A Ψ Q P hf c p s.g s'.g", "step : EnvStepX A Ψ Q P hf c p s.g s'.g")],
+                'access': [("(PendStep A c p s.g s'.g ∧", "(OpStepX A c p s.g s'.g ∧")],
+                'stores': [("(PendStep A c p s.g s'.g ∧", "(OpStepX A c p s.g s'.g ∧")],
+                'pend_eq': [("PendStep A c p s.g s'.g ∨ EnvStale A c p s.g s'.g",
+                             "OpStepX A c p s.g s'.g ∨ ∃ t' a n, CheckedLand A t' a n s.g s'.g")]},
+         drops=[], additions=['callChecks', 'callWriters']),
+]
+
+
+def strip_comments(text):
+    """Blank out comments (nested block comments, docstrings, line
+    comments) and string literals, keeping line structure."""
+    out = []
+    i, n, depth = 0, len(text), 0
+    while i < n:
+        if depth:
+            if text.startswith('/-', i):
+                depth += 1; i += 2; continue
+            if text.startswith('-/', i):
+                depth -= 1; i += 2; continue
+            out.append('\n' if text[i] == '\n' else ' '); i += 1; continue
+        if text.startswith('/-', i):
+            depth = 1; i += 2; out.append('  '); continue
+        if text.startswith('--', i):
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            out.append(' ' * (j - i)); i = j; continue
+        if text[i] == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == '\\' else 1
+            out.append('"' + ' ' * (j - i - 1) + '"'); i = j + 1; continue
+        out.append(text[i]); i += 1
+    if depth:
+        raise ValueError('unterminated comment')
+    return ''.join(out)
+
+
+def norm(s):
+    return re.sub(r'\s+', ' ', s).strip()
+
+
+def pin(s):
+    return hashlib.sha256(s.encode()).hexdigest()[:16]
+
+
+DECL = re.compile(r"^(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable|public)\s+)*"
+                  r"(inductive|structure|def|abbrev)\s+([A-Za-z_][A-Za-z0-9_'.]*)", re.M)
+FIELD = re.compile(r"^  ([A-Za-z_][A-Za-z0-9_'!?]*)\s*(?=[:({\[⦃])", re.M)
+ARM = re.compile(r"^  \| ([A-Za-z_][A-Za-z0-9_'!?]*)", re.M)
+
+
+def find_decl(text, name, kind):
+    """The declaration `name` of `kind` in `text` (comments blanked):
+    from its keyword to the next line at column 0 that is not blank."""
+    found = [m for m in DECL.finditer(text) if m.group(2) == name]
+    if len(found) != 1:
+        raise ValueError(f'{name}: {len(found)} declarations found, expected 1')
+    m = found[0]
+    if m.group(1) != kind:
+        raise ValueError(f'{name}: a {m.group(1)}, expected a {kind}')
+    start = m.start()
+    end = len(text)
+    for nl in re.finditer(r'\n(?=\S)', text[m.end():]):
+        end = m.end() + nl.start() + 1
+        break
+    return text[start:end]
+
+
+def parts_of(decl, kind, name):
+    """The header and the named parts, in order."""
+    if kind == 'def':
+        i = decl.find(':=')
+        if i < 0:
+            raise ValueError(f'{name}: no `:=`')
+        return norm(decl[:i]), [('<body>', norm(decl[i + 2:]))]
+    if kind == 'inductive':
+        ms = list(ARM.finditer(decl))
+        if not ms:
+            raise ValueError(f'{name}: no constructors')
+        # every line at indent 2 must start a constructor
+        for line in decl.split('\n')[1:]:
+            if re.match(r'^  \S', line) and not line.startswith('  | '):
+                raise ValueError(f'{name}: unrecognized line at indent 2: {line.strip()[:60]}')
+    else:
+        w = re.search(r'\bwhere\b', decl)
+        if not w:
+            raise ValueError(f'{name}: no `where`')
+        body = decl[w.end():]
+        for line in body.split('\n')[1:]:
+            if re.match(r'^  \S', line) and not FIELD.match(line):
+                raise ValueError(f'{name}: unrecognized line at indent 2: {line.strip()[:60]}')
+        ms = [m for m in FIELD.finditer(decl) if m.start() > w.start()]
+        if not ms:
+            raise ValueError(f'{name}: no fields')
+    header = norm(decl[:ms[0].start()])
+    parts = []
+    for k, m in enumerate(ms):
+        e = ms[k + 1].start() if k + 1 < len(ms) else len(decl)
+        parts.append((m.group(1), norm(decl[m.start():e])))
+    names = [p for p, _ in parts]
+    dup = {p for p in names if names.count(p) > 1}
+    if dup:
+        raise ValueError(f'{name}: repeated parts {sorted(dup)}')
+    return header, parts
+
+
+def load(root, rel, name, kind, cache):
+    if rel not in cache:
+        with open(os.path.join(root, rel), encoding='utf-8', newline='') as f:
+            cache[rel] = strip_comments(f.read())
+    return parts_of(find_decl(cache[rel], name, kind), kind, name)
+
+
+def apply_edits(text, edits, where):
+    for old, new in edits:
+        c = text.count(old)
+        if c != 1:
+            raise ValueError(f'{where}: the edit `{old[:50]}` applies {c} times, expected once')
+        text = text.replace(old, new)
+    return text
+
+
+def rename(text, renames):
+    for a, b in renames:
+        text = re.sub(r"(?<![\w.'])" + re.escape(a) + r"(?![\w'])", b, text)
+    return text
+
+
+def load_pins(root):
+    path = os.path.join(root, 'scripts', 'check_copies.pins')
+    pins = {}
+    with open(path, encoding='utf-8') as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith('#'):
+                continue
+            key, h = line.split()
+            pins[key] = h
+    return pins
+
+
+def trust_rows(root):
+    """docs/TRUST.md's *Copied relations* table: (copy, part, change)."""
+    with open(os.path.join(root, 'docs', 'TRUST.md'), encoding='utf-8') as f:
+        text = f.read()
+    m = re.search(r'^#+ Copied relations\b.*?$(.*?)(?=^#+ |\Z)', text, re.M | re.S)
+    if not m:
+        raise ValueError('docs/TRUST.md: no *Copied relations* section')
+    rows = set()
+    for line in m.group(1).split('\n'):
+        cells = [c.strip() for c in line.strip().strip('|').split('|')] if line.startswith('|') else []
+        if len(cells) >= 3 and cells[0].startswith('`') and cells[1].startswith('`'):
+            rows.add((cells[0].strip('`'), cells[1].strip('`'), cells[2].split()[0].strip('*:')))
+    return rows
+
+
+def check(root, show=None):
+    problems, report, cache = [], [], {}
+    try:
+        pins = load_pins(root)
+    except (OSError, ValueError) as e:
+        return [f'pins: {e}'], []
+    seen_pins = set()
+    want_rows = set()
+    for sp in SPEC:
+        cp, lg = sp['copy'], sp['legacy']
+        try:
+            lh, lparts = load(root, LEGACY, lg, sp['kind'], cache)
+            ch, cparts = load(root, sp['file'], cp, sp['kind'], cache)
+        except (OSError, ValueError) as e:
+            problems.append(str(e)); continue
+        if show in (cp, lg):
+            for nm, (h, ps) in ((lg, (lh, lparts)), (cp, (ch, cparts))):
+                print(f'== {nm} <header> {pin(h)}\n   {h}')
+                for p, t in ps:
+                    print(f'-- {p} {pin(t)}\n   {t}')
+        # the pins: every legacy part and the header
+        for p, t in [('<header>', lh)] + lparts:
+            key = f'{lg}.{p}'
+            seen_pins.add(key)
+            if key not in pins:
+                problems.append(f'{key}: no pin (scripts/check_copies.pins)')
+            elif pins[key] != pin(t):
+                problems.append(f'{key}: changed on main (pin {pins[key]}, now {pin(t)}); '
+                                f'review {cp} against it and update the pin')
+        ed = sp['edits']
+        lnames = [p for p, _ in lparts]
+        for p in list(ed) + sp['drops']:
+            if p not in lnames + ['<header>']:
+                problems.append(f'{cp}: an edit or drop of `{p}`, which {lg} does not have')
+        # the copy's parts, in order: the kept legacy ones, then the additions
+        kept = [p for p in lnames if p not in sp['drops']]
+        cnames = [p for p, _ in cparts]
+        if [p for p in cnames if p not in sp['additions']] != kept or \
+                sorted(p for p in cnames if p in sp['additions']) != sorted(sp['additions']):
+            problems.append(f'{cp}: parts {cnames}; expected {lg}\'s {kept} in this order, '
+                            f'and the additions {sp["additions"]}')
+        cmap = dict(cparts)
+        lmap = dict(lparts)
+        for p in ['<header>'] + kept:
+            ltext = lh if p == '<header>' else lmap[p]
+            ctext = ch if p == '<header>' else cmap.get(p)
+            if ctext is None:
+                continue
+            edits = ed.get(p, [])
+            try:
+                if edits == [None]:
+                    edits = EDITS_LONG[(cp, p)]
+                want = apply_edits(ltext, edits, f'{cp}.{p}')
+            except (KeyError, ValueError) as e:
+                problems.append(str(e)); continue
+            got = rename(ctext, sp['renames'])
+            if got != want:
+                i = next((k for k in range(min(len(got), len(want))) if got[k] != want[k]),
+                         min(len(got), len(want)))
+                problems.append(f'{cp}.{p}: differs from {lg}.{p} beyond its declared edits, at '
+                                f'`…{want[max(0, i - 30):i + 40]}…` (expected) vs '
+                                f'`…{got[max(0, i - 30):i + 40]}…` (the copy)')
+        for p in ed:
+            want_rows.add((cp, p, 'edit'))
+        for p in sp['drops']:
+            want_rows.add((cp, p, 'drop'))
+        for p in sp['additions']:
+            want_rows.add((cp, p, 'new'))
+        report.append(f'{cp}: {len(kept)} parts of {lg} ({len(kept) - len([p for p in ed if p != "<header>"])} '
+                      f'literal, {len([p for p in ed if p != "<header>"])} edited), '
+                      f'{len(sp["drops"])} dropped, {len(sp["additions"])} new')
+    for key in sorted(set(pins) - seen_pins):
+        problems.append(f'{key}: a pin of no legacy part')
+    try:
+        rows = trust_rows(root)
+        for r in sorted(want_rows - rows):
+            problems.append(f'docs/TRUST.md, *Copied relations*: no row for {r[0]}.{r[1]} ({r[2]})')
+        for r in sorted(rows - want_rows):
+            problems.append(f'docs/TRUST.md, *Copied relations*: the row {r[0]}.{r[1]} ({r[2]}) '
+                            f'is no declared difference')
+    except (OSError, ValueError) as e:
+        problems.append(str(e))
+    return problems, report
+
+
+# Edits too long to read inline in SPEC.
+_SHARED = '(∀ o, s.V.heap a = some o → o.1.rc = 1 ∨ ∀ x ∈ o.2.elems, ¬ s.SharedLive x) →'
+EDITS_LONG = {
+    ('PrimX', 'copyArray'): [('CopyArrayPreGlobal A s.held own s.L s.D a expand s.V s.rd →',
+                              'CopyArrayPreGlobal A s.held own s.L s.D a expand s.V s.rd → ' + _SHARED)],
+    ('PrimX', 'arrayEnsure'): [('ArrayEnsureExclusivePreGlobal A s.held own s.L s.D a s.V s.rd →',
+                                'ArrayEnsureExclusivePreGlobal A s.held own s.L s.D a s.V s.rd → ' + _SHARED)],
+    ('PendStepX', 'getInc'): [('(.skippedInc w)) →',
+                               '(.skippedInc w) ∧ ¬ (Layout.rcSticky < o.1.rc ∧ o.1.rc < 0)) →')],
+}
+
+
+def write_pins(root):
+    """Record the current legacy pins (after a reviewed change on main)."""
+    cache, lines = {}, ['# SHA-256 (first 16 hex digits) of each legacy part copied by an',
+                        '# OPSPLIT 3 relation, normalized (scripts/check_copies.py).',
+                        '# Regenerate with `--write-pins` only after reviewing the copy.']
+    for sp in SPEC:
+        lh, lparts = load(root, LEGACY, sp['legacy'], sp['kind'], cache)
+        for p, t in [('<header>', lh)] + lparts:
+            lines.append(f'{sp["legacy"]}.{p} {pin(t)}')
+    with open(os.path.join(root, 'scripts', 'check_copies.pins'), 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+
+
+def self_test(root):
+    """Each mutation of a scratch copy of the relevant files must be rejected."""
+    files = sorted({LEGACY, 'docs/TRUST.md', 'scripts/check_copies.pins'} | {sp['file'] for sp in SPEC})
+    base, _ = check(root)
+    if base:
+        print('self-test: the tree itself fails:'); print('\n'.join(base)); return 1
+
+    def sub(rel, old, new, count=1):
+        """Replace the first `count` matches of `old` in `rel`, any run of
+        whitespace in `old` matching any run in the file."""
+        pat = re.compile(r'\s+'.join(re.escape(w) for w in old.split()))
+        lead = old[:len(old) - len(old.lstrip())]
+        if new.startswith(lead):
+            new = new[len(lead):]
+
+        def f(d):
+            p = os.path.join(d, rel)
+            with open(p, encoding='utf-8', newline='') as fh:
+                t = fh.read()
+            if not pat.search(t):
+                raise RuntimeError(f'mutation text not found in {rel}: {old[:60]}')
+            with open(p, 'w', encoding='utf-8', newline='') as fh:
+                fh.write(pat.sub(lambda m: new, t, count))
+        return f
+
+    def swap_prim(d):
+        p = os.path.join(d, 'LeanObjectModel/EnvStepX.lean')
+        with open(p, encoding='utf-8', newline='') as fh:
+            t = fh.read()
+        i = t.index('\ninductive PrimX ')
+        a = t.index('\n  | incRefN ', i); b = t.index('\n  | decRefLive ', a); c = t.index('\n  | decRef ', b)
+        with open(p, 'w', encoding='utf-8', newline='') as fh:
+            fh.write(t[:a] + t[b:c] + t[a:b] + t[c:])
+
+    mutations = [
+        ('the #179 drift of OwnStepS.update re-created', 'OwnStepS.update: differs',
+         sub('LeanObjectModel/OwnStepS.lean',
+             '(∃ size w, (o.2 = .sealed .ref size w ∨ o.2 = .sealed .thunk size w) ∧ 0 < hf y) ∨\n'
+             '        (∃ size w, o.2 = .sealed .ref size w ∨ o.2 = .sealed .thunk size w) ∧\n'
+             '          ∃ z, z ≠ y ∧ CallAccessible hf s z ∧ s.g.OwnsEdge z y)',
+             '∃ size w, (o.2 = .sealed .ref size w ∨ o.2 = .sealed .thunk size w) ∧ 0 < hf y)')),
+        ('a change on main to an edited arm (Prim.incRefN)', 'Prim.incRefN: changed on main',
+         sub(LEGACY, 'CountWordAt A s.V s.rd a → IncCountApart s.V a → n < 2 ^ 64 →',
+             'CountWordAt A s.V s.rd a → IncCountApart s.V a → n < 2 ^ 63 →')),
+        ('a change on main to a dropped arm (PendStep.staleAbort)', 'PendStep.staleAbort: changed on main',
+         sub(LEGACY, '  | staleAbort {s s\' : GState} {t a : Nat} :', '  | staleAbort {s s\' : GState} {a t : Nat} :')),
+        ('a change on main to a literal arm (PendStep.begin)', 'PendStep.begin: changed on main',
+         sub(LEGACY, '      1 ≤ n → n ≤ Layout.rcIncMax → l.OK s a → a ∉ s.D → s.V.heap a = some o →',
+             '      1 ≤ n → n < Layout.rcIncMax → l.OK s a → a ∉ s.D → s.V.heap a = some o →')),
+        ('an underscore field renamed in the copy (OtherStepT.pend_eq)', 'OtherStepT: parts',
+         sub('LeanObjectModel/OtherStepT.lean', '  pend_eq :', '  pend_eq\' :')),
+        ('an underscore field changed in the copy (OtherStepT.mine_eq)', 'OtherStepT.mine_eq: differs',
+         sub('LeanObjectModel/OtherStepT.lean', '  mine_eq : s\'.mine = s.mine', '  mine_eq : s.mine = s\'.mine')),
+        ('the copy\'s instance binder dropped (OwnStepS, [DecidablePred cw])', 'OwnStepS.<header>: differs',
+         sub('LeanObjectModel/OwnStepS.lean', '    [DecidablePred cw] (hf c p : Nat → Nat) : RunState → RunState → Prop',
+             '    (hf c p : Nat → Nat) : RunState → RunState → Prop')),
+        ('the copy\'s instance binder changed (OwnStepS, [DecidablePred cw])', 'OwnStepS.<header>: differs',
+         sub('LeanObjectModel/OwnStepS.lean', '    [DecidablePred cw] (hf c p : Nat → Nat) : RunState → RunState → Prop',
+             '    [DecidableEq Nat] (hf c p : Nat → Nat) : RunState → RunState → Prop')),
+        ('an extra premise in a literal copy (PendStepX.finish)', 'PendStepX.finish: differs',
+         sub('LeanObjectModel/EnvStepX.lean', '      .writer w ∈ s.pend → w.cursor = w.size → w.out = [] →',
+             '      .writer w ∈ s.pend → w.cursor = w.size → w.out = [] → True →')),
+        ('a dropped arm restored in the copy (PendStepX.staleAbort)', 'PendStepX: parts',
+         sub('LeanObjectModel/EnvStepX.lean', '  | getOpen {s s\' : GState} {x w : Nat}',
+             '  | staleAbort {s s\' : GState} : PendStepX A (fun _ => 0) (fun _ => 0) s s\'\n'
+             '  | getOpen {s s\' : GState} {x w : Nat}')),
+        ('a copied arm renamed (PrimX.decRefLive)', 'PrimX: parts',
+         sub('LeanObjectModel/EnvStepX.lean', '  | decRefLive ', '  | decRefLive_ ')),
+        ('two copied arms swapped (PrimX.decRefLive, incRefN)', 'PrimX: parts', swap_prim),
+        ('a stale TRUST row', 'is no declared difference', sub('docs/TRUST.md', '| `PendStepX` | `staleAbort` |', '| `PendStepX` | `staleAbortX` |')),
+        ('a pin edited', 'OwnStepM.update: no pin', sub('scripts/check_copies.pins', 'OwnStepM.update ', 'OwnStepM.update0 ')),
+    ]
+    # changes that are not meaning: accepted
+    controls = [
+        ('a copied arm rewrapped (PendStepX.finish)',
+         sub('LeanObjectModel/EnvStepX.lean', '      .writer w ∈ s.pend → w.cursor = w.size → w.out = [] →',
+             '      .writer w ∈ s.pend → w.cursor = w.size →\n        w.out = [] →')),
+        ('a legacy docstring changed (OtherStepP.notPending)',
+         sub(LEGACY, 'None whose increment is pending, nor any an operation in flight parks after it',
+             'None whose increment is pending, nor any that an operation in flight parks after it')),
+        ('a comment in a copy (PrimX.scratch)',
+         sub('LeanObjectModel/EnvStepX.lean', '  | scratch ', '  -- a comment\n  | scratch ')),
+    ]
+    failed = 0
+    for desc, mut in controls:
+        d = tempfile.mkdtemp(prefix='check-copies-', dir=os.environ.get('TMPDIR', '/var/tmp'))
+        try:
+            for rel in files:
+                os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+                shutil.copyfile(os.path.join(root, rel), os.path.join(d, rel))
+            mut(d)
+            probs, _ = check(d)
+        except RuntimeError as e:
+            print(f'self-test: {e}'); failed += 1; continue
+        finally:
+            shutil.rmtree(d)
+        if probs:
+            print(f'self-test: REJECTED a control: {desc}: {probs[0][:140]}'); failed += 1
+        else:
+            print(f'self-test: accepted: {desc}')
+    for desc, want, mut in mutations:
+        d = tempfile.mkdtemp(prefix='check-copies-', dir=os.environ.get('TMPDIR', '/var/tmp'))
+        try:
+            for rel in files:
+                os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+                shutil.copyfile(os.path.join(root, rel), os.path.join(d, rel))
+            mut(d)
+            probs, _ = check(d)
+        except RuntimeError as e:
+            print(f'self-test: {e}'); failed += 1; continue
+        finally:
+            shutil.rmtree(d)
+        hit = [q for q in probs if want in q]
+        if hit:
+            print(f'self-test: rejected: {desc}: {hit[0][:140]}')
+        elif probs:
+            print(f'self-test: rejected for another reason: {desc}: {probs[0][:140]}'); failed += 1
+        else:
+            print(f'self-test: ACCEPTED: {desc}'); failed += 1
+    if failed:
+        return 1
+    print(f'self-test: check_copies rejects each of {len(mutations)} mutations, each for its reason, '
+          f'and accepts {len(controls)} changes of form')
+    return 0
+
+
+def main(argv):
+    args = argv[1:]
+    if args and args[0] == '--self-test':
+        return self_test(args[1] if len(args) > 1 else '.')
+    if args and args[0] == '--write-pins':
+        write_pins(args[1] if len(args) > 1 else '.'); return 0
+    show = None
+    if args and args[0] == '--show':
+        show, args = args[1], args[2:]
+    root = args[0] if args else '.'
+    problems, report = check(root, show)
+    for line in report:
+        print(f'check-copies: {line}')
+    if problems:
+        print('\n'.join(problems)); return 1
+    print('check-copies: OK'); return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
