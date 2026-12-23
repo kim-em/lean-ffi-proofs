@@ -655,7 +655,7 @@ theorem allocServesE_afterMark (rd rd' : ByteReader) :
         List.sum_append, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil] at hle
       omega
   | [.env _ _], _, hseq, _ => exact hseq.elim
-  | [.refSwap x _], .refSwap hsw _, _, _ =>
+  | [.refSwap _ x _], .refSwap hsw _, _, _ =>
     obtain ⟨o, _, _, _, _, -, ho, hr, -⟩ := hsw
     have h1 := mem_of_lookup (l := MarkSpill.lf) ho
     simp only [MarkSpill.lf, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
@@ -723,25 +723,25 @@ theorem writesX : WritesOnly (readerOf lx) (readerOf lx₁) 0x300 Rx.extent := f
 
 set_option maxRecDepth 8000 in
 /-- The exchange of the ref's word is the contract's (`RefSwapEffect`). -/
-theorem effectX : RefSwapEffect A Q sx 0x300 tx := by
+theorem effectX : RefSwapEffect A Q .swap sx 0x300 tx := by
   refine ⟨Rx, 16, 1, 3, readerOf lx₁, .root (.inl (show 0 < argRefs [0x100, 0x300] 0x300 by decide)),
-    rfl, rfl, ?_, ?_, ?_, .inl ?_, fun q => ?_, writesX, ?_, rfl⟩
+    rfl, rfl, ⟨?_, ?_⟩, .inl ⟨?_, .inr (.inl ?_)⟩, fun q => ?_, writesX, ?_, rfl⟩
+  · decide
+  · decide
   · show (-1 : Int) ≤ 0
     decide
-  · decide
-  · decide
   · decide
   · rw [show ObjBody.refs (.sealed .ref 16 [3]) = [] by decide]; exact Nat.zero_le _
   · decide
 
 /-- **The exchanging prefix is in `NewServesE`'s domain**: a run of the
 rules, sequential with its exchanges admitted. -/
-theorem swapX_prefix : ∃ u, IRun (.anyRoom A) Q sx [.refSwap 0x300 tx] u ∧
-    CallEvent.SeqX sx [.refSwap 0x300 tx] :=
+theorem swapX_prefix : ∃ u, IRun (.anyRoom A) Q sx [.refSwap .swap 0x300 tx] u ∧
+    CallEvent.SeqX sx [.refSwap .swap 0x300 tx] :=
   ⟨tx, .refSwap effectX (.nil _), trivial⟩
 
 /-- **It is outside the domain read over `CallEvent.Seq`.** -/
-theorem swapX_not_seq : ¬ CallEvent.Seq sx [.refSwap 0x300 tx] := id
+theorem swapX_not_seq : ¬ CallEvent.Seq sx [.refSwap .swap 0x300 tx] := id
 
 theorem ofX : tx.view.heap 0x100 = some of := rfl
 
@@ -774,7 +774,7 @@ theorem failsX : MarkFails isUnshared markMtRc tx.view.heap 0x100 1
 
 /-- The exchange's prefix is reachable under every Lean allocator: it
 grants and reserves nothing. -/
-theorem swapX_reaches (M : AllocRel) : M.Reaches sx [] (CallEvent.states sx [.refSwap 0x300 tx]) :=
+theorem swapX_reaches (M : AllocRel) : M.Reaches sx [] (CallEvent.states sx [.refSwap .swap 0x300 tx]) :=
   ⟨fun _ h => by simp [CallEvent.next, CallState.grant, CallState.entry, tx] at h,
     fun _ h => by simp [CallEvent.next, CallState.reservation, CallState.entry, tx] at h, trivial⟩
 
@@ -782,14 +782,14 @@ theorem swapX_reaches (M : AllocRel) : M.Reaches sx [] (CallEvent.states sx [.re
 `NewServesE` at the entry with budget 256 does not refuse the root's
 256-byte growth request after the call's exchange. -/
 theorem newServesE_swap {M : AllocRel} {N : NewRel} (hN : NewServesE A sx Q 256 M N) :
-    ¬ N [.refSwap 0x300 tx] [] 256 false :=
-  hN [.refSwap 0x300 tx] [] 256 swapX_prefix (swapX_reaches M) ⟨trivial, trivial⟩ trivial
+    ¬ N [.refSwap .swap 0x300 tx] [] 256 false :=
+  hN [.refSwap .swap 0x300 tx] [] 256 swapX_prefix (swapX_reaches M) ⟨trivial, trivial⟩ trivial
     ⟨0x100, _, .inr tx_held, by decide, preX, failsX, by decide⟩
     (by simp [CallEvent.requests, CallEvent.request, align8])
 
 /-- A `new[]` that may refuse every request after an exchange of a
 reference (and may grant any request). -/
-def refuseAfterSwap : NewRel := fun evs _ _ b => b = true ∨ ∃ x t, CallEvent.refSwap x t ∈ evs
+def refuseAfterSwap : NewRel := fun evs _ _ b => b = true ∨ ∃ k x t, CallEvent.refSwap k x t ∈ evs
 
 /-- **The premise read over `CallEvent.Seq` admits it everywhere**: its
 prefixes have no exchange. -/
@@ -803,14 +803,14 @@ theorem seq_form_afterSwap (s : CallState) (G : Nat → Prop) (B : Nat) (M : All
         u.reqs.take (prior.length + 1) = prior ++ [n]) →
       ((CallEvent.requests s evs ++ prior ++ [n]).map align8).sum ≤ B →
       ¬ refuseAfterSwap evs prior n false := by
-  rintro evs prior n ⟨_, _, hseq⟩ _ _ _ _ _ (h | ⟨x, t, hm⟩)
+  rintro evs prior n ⟨_, _, hseq⟩ _ _ _ _ _ (h | ⟨k, x, t, hm⟩)
   · exact Bool.false_ne_true h
-  · exact hseq.not_refSwap x t hm
+  · exact hseq.not_refSwap k x t hm
 
 /-- **`NewServesE` excludes it**: after the exchange it may refuse the
 root's first request, within the budget. -/
 theorem not_newServesE_afterSwap : ¬ NewServesE A sx Q 256 neverRefuse refuseAfterSwap :=
-  fun h => newServesE_swap h (.inr ⟨0x300, tx, List.mem_singleton_self _⟩)
+  fun h => newServesE_swap h (.inr ⟨.swap, 0x300, tx, List.mem_singleton_self _⟩)
 
 /-! ## Lemmas -/
 

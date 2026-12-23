@@ -918,10 +918,10 @@ the grants alone, `CallEvent.SeqX.grants_sublist`). The worklist requests
 themselves are `new[]`'s, not `M`'s, and not promised here: a refused
 one ends the call in a failed mark, which `new[]`'s premise excludes
 (`NewServesE`, `CodeSpec.not_markFailed`). The prefixes include
-those with the call's own exchanges of a reference (`refSwap`, the
-atomic path of `lean_st_ref_swap`), which grant and free no Lean block
-and count nothing against `B`: after such a prefix, reachable under `M`,
-`M` refuses no positive request within the bound either. What `M`
+those with the call's own exchanges of a reference (`refSwap`, by
+`lean_st_ref_swap`, `lean_st_ref_take` or `lean_st_ref_put`, on either
+path), which grant and free no Lean block and count nothing against
+`B`: after such a prefix, reachable under `M`, `M` refuses no positive request within the bound either. What `M`
 answers (a placement, a refusal beyond the bound) may still depend on
 the whole history, exchanges included. -/
 def AllocServesE (A : AddrProfile) (s : CallState) (G : Nat → Prop) (B : Nat) (M : AllocRel) :
@@ -1014,8 +1014,8 @@ the C++ heap. The extra antecedents (reachability, the grants, the
 root's domain, the walk) are those a failed mark's end supplies
 (`ICallEnd.Permitted` at the after-state, `CodeSpec.not_markFailed`),
 so each only weakens the premise. The prefixes include those with the
-call's own exchanges of a reference (`refSwap`, the atomic path of
-`lean_st_ref_swap`), as `AllocServesE`'s do, which create no object,
+call's own exchanges of a reference (`refSwap`, by `lean_st_ref_swap`,
+`lean_st_ref_take` or `lean_st_ref_put`, on either path), as `AllocServesE`'s do, which create no object,
 grant and free no Lean block, and make no growth request: after such a
 prefix the same conditional promise holds as after one without (the
 prefix reachable under `M` and its marks' requests granted, the
@@ -1063,9 +1063,9 @@ theorem CallState.grant_withView (s : CallState) (V : AllocView) (rd : ByteReade
   simp [CallState.grant, CallState.withView]
 
 /-- A ref exchange grants no block: it keeps the call's raw blocks. -/
-theorem RefSwapEffect.grant_nil {G : Nat → Prop} {s t : CallState} {x : Nat}
-    (h : RefSwapEffect A G s x t) : s.grant t = [] := by
-  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, -, rfl⟩ := h
+theorem RefSwapEffect.grant_nil {G : Nat → Prop} {k : RefOp} {s t : CallState} {x : Nat}
+    (h : RefSwapEffect A G k s x t) : s.grant t = [] := by
+  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, rfl⟩ := h
   simp [CallState.grant]
 
 /-- The operations' grants of a run of events sequential with its ref
@@ -1084,7 +1084,7 @@ theorem CallEvent.SeqX.grants_sublist {E : RuntimeEnv A} {G : Nat → Prop} :
     simp only [CallEvent.states, CallEvent.next, CallState.grants, CallEvent.requests,
       CallEvent.request, CallState.grant_withView, List.nil_append]
     exact (CallEvent.SeqX.grants_sublist hr h.2).trans (List.sublist_append_right _ _)
-  | s, _, .refSwap x t :: evs, .refSwap he hr, h => by
+  | s, _, .refSwap k x t :: evs, .refSwap he hr, h => by
     simp only [CallEvent.states, CallEvent.next, CallState.grants, CallEvent.requests,
       CallEvent.request, he.grant_nil, List.nil_append]
     exact CallEvent.SeqX.grants_sublist hr h
@@ -1315,7 +1315,7 @@ theorem CallEvent.markReqs_sublist : ∀ (s : CallState) (evs : List CallEvent),
   | s, .mark w reqs V rd :: evs => by
     simp only [List.flatMap_cons, CallEvent.markReqs, CallEvent.requests, CallEvent.request]
     exact (List.Sublist.refl reqs).append (CallEvent.markReqs_sublist _ evs)
-  | s, .refSwap x t :: evs => by
+  | s, .refSwap _ x t :: evs => by
     simp only [List.flatMap_cons, CallEvent.markReqs, List.nil_append, CallEvent.requests]
     exact (CallEvent.markReqs_sublist _ evs).trans (List.sublist_append_right _ _)
 

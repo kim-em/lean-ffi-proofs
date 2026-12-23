@@ -1030,4 +1030,249 @@ example (S : CodeSpecs) (E : RuntimeEnv A) :
   obtain ⟨-, hv⟩ := h tHdr 24 0x80 0 rfl
   exact absurd (hv (by decide) (.inr rfl) (by decide) gK rfl) (by decide)
 
+/-! ## A thunk borrowed from a field (REFST-BORROW-THUNK)
+
+`T` (`0x40`, unforced, count 1) is held by no thread: its one reference
+is the field of a single-threaded constructor `P` (`0x200`) that the
+caller's frame holds. `lean_thunk_get` of the projected field
+(`b_lean_obj_arg`) claims `m_closure` in place on its single-threaded
+path (object.cpp:550-584), with no authority the merged rule asked
+(`c T < mine T`, `0 < hf T`). `P`'s owning edge is the authority:
+- `claimField`: the claim as the call's own step
+  (`OwnStepM.thunkClaimField`, `OwnStepM.update`'s third `own` disjunct);
+- `noEdge_own_fails`, `noEdge_priv`, `noEdge_rule`: with `P`'s field
+  dropped (`s₀`), `OwnStepM.update`'s `own` fails at `T` while its
+  `priv` holds;
+- `envUpdate`, `old_recv_fails` and `envWrite`: the same claim as
+  another thread's step, an `UpdateStep` only through `recv`'s widened
+  disjunct, which the rely admitted before as a slot write
+  (`EnvStepP.write`, `SlotWrite.thunkClaim`): a completeness fix of the
+  call's lift, as for a ref (`MarkEvent`'s `SwapLiftField`).
+The run-level forcing of such a thunk is REFST-BORROW-FORCE's. -/
+
+namespace Field
+
+def P : Obj := (⟨1, 16, 1, 0⟩, .ctor [0x40] [])
+
+def l : List (Nat × Obj) := [(0x40, T), (0x80, F), (0x200, P)]
+
+def V : AllocView := ⟨.ofList l, [], [(0x40, 24), (0x80, 24), (0x200, 16)]⟩
+
+def rd : ByteReader := readerOf l
+
+def held : Nat → Nat := heldOf [(0x200, 1)]
+
+def caller : Nat → Nat := heldOf [(0x200, 1)]
+
+def Q : Nat → Prop := fun _ => False
+
+def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem wf : V.WF A rd := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  have key : ∀ b ∈ V.blocks, ((LeanHeap.ofList l b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ l, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList l b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [V] at hq
+
+theorem disc : Discipline Q caller s where
+  inv := show GlobalInv V held [] [] from
+    ⟨globalCount_of_check (l := l) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show 0 + caller q ≤ held q; simp [caller, held]
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + caller q ≤ held q; simp [caller, held]
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
+  present _ ha := ha.elim
+  notDeleting _ _ h := by cases h
+  retained _ _ ha := ha.elim
+  owned _ _ ha := ha.elim
+  staleSource _ _ h := absurd h (by simp [s])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil (by simp [s]) fun _ _ => by simp [s]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+def rd₁ : ByteReader := writeBytes rd 0x50 (leBytes 8 0)
+
+theorem hw₁ : WritesOnly rd rd₁ (0x40 + 16) 8 := fun x hx =>
+  writeBytes_writesOnly rd 0x50 (leBytes 8 0) x (by simpa using hx)
+
+theorem hz₁ : WordAt rd₁ (0x40 + 16) 0 := writeBytes_bytesAt _ _ _
+
+/-- `P`'s owning edge to `T`, from an object the call reaches. -/
+theorem edge : CallAccessible caller s 0x200 ∧ s.g.OwnsEdge 0x200 0x40 :=
+  ⟨.root (.inl (by decide)), P, rfl, by decide⟩
+
+/-- **The claim on the borrowed thunk as the call's own step**. -/
+theorem claimField : OwnStepM A [] (fun _ => False) (fun _ => False) caller (fun _ => 0) (argRefs [0x80]) s
+    (s.thunkClaim 0x40 tHdr 24 0x80 rd₁) :=
+  OwnStepM.thunkClaimField s disc wf.laid.laidOff id (by decide) edge.1 edge.2 rfl (by decide)
+    (by decide) hw₁ hz₁ (GState.callIdle_nil rfl)
+
+/-- **The authority before REFST-BORROW-THUNK fails here**: neither the
+call nor its caller's frame holds `T`. -/
+theorem old_own_fails (c : Nat → Nat) :
+    ¬ (c 0x40 < s.mine 0x40 ∨ (∃ size w, (T.2 = .sealed .ref size w ∨ T.2 = .sealed .thunk size w) ∧
+      0 < caller 0x40)) := by
+  rintro (h | ⟨_, _, -, h⟩)
+  · exact absurd h (Nat.not_lt_zero _)
+  · exact absurd h (by decide)
+
+/-! ### With no owning edge, the rule refuses
+
+`s₀` is `s` with `P`'s field dropped: nothing refers to `T`, no thread
+holds it, and the caller's frame holds only `P`. Every premise of
+`OwnStepM.update` at `T` that concerns authority but `own` holds
+(`noEdge_priv`: `T` is not another thread's, nor a deletion's);
+`own` fails (`noEdge_own_fails`), stated against the rule itself: the
+theorem `noEdge_rule` elaborates only if the negated disjunction is
+`OwnStepM.update`'s `own` premise at this state. -/
+
+def P₀ : Obj := (⟨1, 16, 1, 0⟩, .ctor [] [])
+
+def l₀ : List (Nat × Obj) := [(0x40, T), (0x80, F), (0x200, P₀)]
+
+def s₀ : RunState := ⟨⟨⟨.ofList l₀, [], [(0x40, 24), (0x80, 24), (0x200, 16)]⟩, readerOf l₀, held,
+  [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+/-- `OwnStepM.update`'s `own` premise at `T` in `s₀`, for a call
+consuming `c`. -/
+abbrev NoEdgeOwn (c : Nat → Nat) : Prop :=
+  c 0x40 < s₀.mine 0x40 ∨
+    (∃ size w, (T.2 = .sealed .ref size w ∨ T.2 = .sealed .thunk size w) ∧ 0 < caller 0x40) ∨
+    (∃ size w, T.2 = .sealed .ref size w ∨ T.2 = .sealed .thunk size w) ∧
+      ∃ z, z ≠ 0x40 ∧ CallAccessible caller s₀ z ∧ s₀.g.OwnsEdge z 0x40
+
+/-- `NoEdgeOwn` is the rule's premise: `OwnStepM.update` at `T` takes it
+as its `own`. -/
+theorem noEdge_rule {c p : Nat → Nat} {s' : RunState} {o' : Obj}
+    (step : UpdateStep A (fun _ => False) c p s₀.g s'.g 0x40 T o') (own : NoEdgeOwn c) : True :=
+  have _ := @OwnStepM.update A [] (fun _ => False) (fun _ => False) caller c p s₀ s' 0x40 T o' step own
+  trivial
+
+/-- The other authority premise holds at `T`: no thread but the call's
+holds a reference reaching it, and no deletion does. -/
+theorem noEdge_priv : ¬ Accessible caller s₀ 0x40 ∧ ¬ DelAccess s₀ 0x40 := by
+  have rc : ∀ p ∈ l₀, p.2.1.rc ≠ 0 := by decide
+  suffices ∀ x, ¬ Accessible caller s₀ x ∧ ¬ DelAccess s₀ x from this 0x40
+  intro x
+  refine ⟨fun h => ?_, fun h => ?_⟩
+  · induction h with
+    | @root r h =>
+      rcases h with h | ⟨⟨o, ho, h0⟩, -⟩
+      · exact absurd h (by show ¬ 0 + caller r < held r; simp [caller, held])
+      · exact rc _ (mem_of_lookup ho) h0
+    | edge _ _ _ _ ih => exact ih
+  · induction h with
+    | root h => exact nomatch h
+    | edge _ _ _ _ ih => exact ih
+
+/-- **With no owning edge to the thunk, `own` fails**: neither the call
+nor its caller's frame holds `T`, and no object refers to it. -/
+theorem noEdge_own_fails (c : Nat → Nat) : ¬ NoEdgeOwn c := by
+  rintro (h | ⟨_, _, -, h⟩ | ⟨-, z, -, -, oz, hoz, hlt⟩)
+  · exact absurd h (Nat.not_lt_zero _)
+  · exact absurd h (by decide)
+  · have key : ∀ p ∈ l₀, p.2.2.refs.count 0x40 = 0 := by decide
+    rw [key _ (mem_of_lookup hoz)] at hlt
+    exact absurd hlt (Nat.not_lt_zero _)
+
+/-! ### The same claim as another thread's step -/
+
+def gE : GState := s.g
+
+def gE' : GState := (s.thunkClaim 0x40 tHdr 24 0x80 rd₁).g
+
+/-- The claimed thunk's layout after the byte write, from the fixture's
+layout (`AllocView.LaidOff.clearThunkSlot`): no step rule involved. -/
+theorem objAt₁ : ObjAt A gE'.rd 0x40 (tHdr, .sealed .thunk 24 [0, 0]) := by
+  have hX : ¬ (0x40 ∈ s.g.D ∨ ¬ Visible caller s 0x40) := fun h =>
+    h.elim (fun h => nomatch h) fun h =>
+      h (CallAccessible.visible (OwnedReach.edge (y := 0x200) (o := P) edge.1 rfl (by decide) trivial))
+  have hlaid := AllocView.LaidOff.clearThunkSlot (show s.Laid A caller from wf.laid.laidOff) hX (show s.g.V.heap 0x40 = some T from rfl)
+    hw₁ hz₁
+  exact hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX
+
+/-- **The borrowed thunk's claim as another thread's in-place update**:
+the thread holds `P`, forces `T` through `P`'s field; an `UpdateStep`
+through `recv`'s second disjunct (a thunk, `P`'s owning edge). -/
+theorem envUpdate : UpdateStep A (fun _ => False) (fun _ => 0) (argRefs [0x80]) gE gE' 0x40 T
+    (tHdr, .sealed .thunk 24 [0, 0]) := by
+  have hact := UpdateAct.store (o := (tHdr, .sealed .thunk 24 [0, 0x80]))
+    (SlotStore.thunkClaim (size := 24) (show (0x80 : Nat) ≠ 0 by decide))
+  simp only [thunk_refWord_zero, thunk_refWord (show (0x80 : Nat) ≠ 0 by decide)] at hact
+  exact {
+    obj := rfl
+    act := hact
+    guard := show isUnshared tHdr.rc = true by decide
+    notQ := id
+    notD := List.not_mem_nil
+    noStale := fun _ => rfl
+    consumed_le := fun _ => Nat.zero_le _
+    recv := .inr ⟨⟨24, [0, 0x80], .inr rfl⟩, 0x200, by decide, edge.2⟩
+    view := rfl
+    held := by funext q; simp [gE, gE', RunState.thunkClaim, s]
+    ledger := rfl
+    D := rfl
+    dels := rfl
+    raw := rfl
+    resv := rfl
+    marks := rfl
+    pend := rfl
+    writes := fun x hx => hw₁ x (by have : T.extent = 24 := rfl; omega)
+    objAt := fun _ => objAt₁
+    padded := fun _ objs sc h => by cases h }
+
+/-- `UpdateStep.recv`'s first disjunct, its whole before, fails for every
+consumption: no thread holds `T`. -/
+theorem old_recv_fails : ∀ c : Nat → Nat, (∀ q, c q ≤ gE.held q) → ¬ c 0x40 < gE.held 0x40 :=
+  fun c _ h => by
+    have : gE.held 0x40 = 0 := by decide
+    omega
+
+theorem not_lRetained (x : Nat) : ¬ LRetained (fun _ => 0) gE x := fun h => by
+  induction h with
+  | root h => exact absurd h (Nat.not_succ_le_zero 0)
+  | edge _ _ _ _ ih => exact ih
+
+/-- **The rely before REFST-BORROW-THUNK admitted the claim, as a slot
+write** (`EnvStepP.write`, `SlotWrite.thunkClaim`): no frame of the
+observing call's retains `T`. -/
+theorem envWrite : EnvStepP A [] (fun _ => False) (fun _ => False) (fun _ => 0) (fun _ => 0)
+    (argRefs [0x80]) gE gE' :=
+  .write (x := 0x40) (o := T) (b := .sealed .thunk 24 [0, 0]) rfl (.thunkClaim (by decide))
+    List.not_mem_nil id (.inl (not_lRetained 0x40)) rfl
+    (fun y => by simp [ObjBody.refs])
+    (fun y => by
+      rw [show T.2.refs = [0x80] by decide, argRefs_singleton]
+      by_cases h : y = 0x80
+      · subst h; decide
+      · simp [resultRefs, h, Ne.symm h, show ¬ IsScalar 0x80 by decide])
+    (fun _ => Nat.zero_le _) (by funext q; simp [gE, gE', RunState.thunkClaim, s]) (fun _ => rfl)
+    rfl rfl rfl (fun h => absurd h (by decide)) (fun x hx => hw₁ x (by have : T.extent = 24 := rfl; omega))
+    (fun _ => objAt₁) rfl rfl (.inr (by decide)) rfl rfl
+    (fun ⟨_, _, e⟩ => nomatch e)
+
+end Field
+
 end LeanObjectModelTests.OwnForce

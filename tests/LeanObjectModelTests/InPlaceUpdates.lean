@@ -140,7 +140,7 @@ theorem update_clean : UpdateStep A (fun _ => False) (fun _ => 0) (fun _ => 0) g
   notD := List.not_mem_nil
   noStale _ := rfl
   consumed_le _ := Nat.zero_le _
-  recv := by decide
+  recv := .inl (by decide)
   view := rfl
   held := funext fun _ => rfl
   ledger := rfl
@@ -193,7 +193,7 @@ theorem update_swap_step : UpdateStep A (· = 0x40) (single 0x40) (single 0x40) 
   notD := List.not_mem_nil
   noStale _ := rfl
   consumed_le q := by simp only [single, gK]; split <;> omega
-  recv := by decide
+  recv := .inl (by decide)
   view := rfl
   held := funext fun q => by simp only [gK', gK, single]; split <;> omega
   ledger := rfl
@@ -306,7 +306,7 @@ theorem update_thk_step : UpdateStep A (· = 0x40) (fun _ => 0) (single 0x80) gT
   notD := List.not_mem_nil
   noStale _ := rfl
   consumed_le _ := Nat.zero_le _
-  recv := by decide
+  recv := .inl (by decide)
   view := rfl
   held := funext fun q => by simp [gT', gT]
   ledger := rfl

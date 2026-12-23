@@ -314,7 +314,7 @@ where
   mark's. -/
   code (io : ICallObs) : Prop :=
     (∀ e ∈ io.events, (∃ t, e = .own t) ∨ (∃ w reqs V rd, e = .mark w reqs V rd) ∨
-      ∃ x t, e = .refSwap x t) ∧
+      ∃ k x t, e = .refSwap k x t) ∧
     (io.ending = none ∨ (∃ why, io.ending = some (.ordinary why)) ∨
       ∃ w prior n V rd, io.ending = some (.markFailed w prior n V rd))
 

@@ -549,7 +549,7 @@ example : ∃ reqs τ, MarkSegment A [] xQ₀ xQ xhf 0x40 reqs rs τ ∧ τ.g.V.
       hfTok := rfl
       idle := GState.callIdle_nil rfl
       pend := rfl
-      nonnull := ⟨16, 1, 3, rfl, rfl, by decide, by decide⟩
+      words := ⟨16, 1, 3, rfl, rfl, .inl (by decide)⟩
       noWin := fun _ h => nomatch h }
   obtain ⟨c, p, hrun⟩ := hS.grun
   have hall := hrun.append (.own hstep (.done _))

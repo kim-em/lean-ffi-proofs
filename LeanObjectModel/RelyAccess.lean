@@ -502,13 +502,17 @@ run in two: up to the publication a `LentRun`, when the other threads'
 steps there keep its body (or are `LentStep`s of it,
 `TRun.lentUntilPublished_of`), and a `SharedRun` from it
 (`TRun.lentUntilPublished`, `_trace` at a position of a traced run).
-The premise on the steps before the publication is needed: an object of
-`P` already shared and reached by another thread may have a get window
-opened on it before the call publishes it
-(`tests/LeanObjectModelTests/LentPublished.lean`'s `WindowFirst`: the
-opening is an `OtherStepP` at `P`, a `SharedWrite` of the ref that no
-`LentStep` admits, and the call's publication of the ref after it is one
-of its own steps). One it meets: an
+Since OWN-TAKEPUT the cut is not needed for a `LentRun`: a `SharedRun`
+of a lent object is a `LentRun` (`SharedRun.lentRun`; a `SharedWrite`
+is an `InPlaceStep`, `SharedWrite.inPlaceStep`), so `GRun.callMutP_lent`
+relates the lent object by a `LentRun` across the whole run, with no
+premise on the other threads' steps, the stronger form. A get window
+opened on the lent ref before the publication
+(`tests/LeanObjectModelTests/LentPublished.lean`'s `WindowFirst`) writes
+its null as the call's own take could, a `LentStep`. The family below
+keeps its statements, the publication's cut and its `isUnshared` fact
+beside the `LentRun`. Its premise on the steps before the cut, one
+`TRun.lentUntilPublished_of` generalizes, is met by an
 object no other thread reaches or is deleting from at each of their
 steps (`TRun.lentUntilPublished_unreached`). -/
 
@@ -594,9 +598,10 @@ theorem TRun.lentWhileKept {R : (Nat → Nat) → (Nat → Nat) → RunState →
 /-- `TRun.lentUntilPublished` for other threads' steps before the
 publication under any side condition `R` under which, from a state of
 the discipline, they are `LentStep`s of the lent object (`hR`): those
-keeping its body (`TRun.lentUntilPublished`), or, say, an ordinary
-exchange of a shared ref's non-null word for another (`InPlaceStep`'s
-slot write), but not a get window's null. -/
+keeping its body (`TRun.lentUntilPublished`), or, say, an exchange of a
+shared ref's words (`InPlaceStep`'s slot write). Since OWN-TAKEPUT every
+`SharedWrite` is one (`SharedWrite.inPlaceStep`), a get window's null
+included, so `GRun.callMutP_lent` gives the `LentRun` with no `R`. -/
 theorem TRun.lentUntilPublished_of
     {R : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
     {cp pp ct pt : Nat → Nat} {pre tail : List RunStep} {st : RunStep} {s u s' : RunState}
@@ -634,12 +639,12 @@ reference reaches `x`), with each of the other threads' steps before
 the cut keeping `x`'s body, `x` is related by a `LentRun` up to the
 step, shared at it (`isUnshared` false), the step a `LentStep` of it,
 and by a `SharedRun` of a lent object from it to the end, the other
-threads' `SharedWrite`s included. The premise on the steps before the
-cut is needed: publication alone does not exclude an earlier write by
-another thread of an object of `P` already shared and reached by it
-(`tests/LeanObjectModelTests/LentPublished.lean`'s `WindowFirst`: a
-get window opened on the lent ref before the call publishes it, a
-`SharedWrite` no `LentStep` admits). `TRun.lentUntilPublished_trace`
+threads' `SharedWrite`s included. Since OWN-TAKEPUT the premise on the
+steps before the cut is not needed for a `LentRun` across the whole run
+(`GRun.callMutP_lent`, `SharedRun.lentRun`, the stronger form: a get
+window opened on the lent ref before the publication, `LentPublished.lean`'s
+`WindowFirst`, is a `LentStep`); this form keeps the cut, the step a
+`LentStep` of an object shared there. `TRun.lentUntilPublished_trace`
 states it of a traced run and a position in its trace;
 `TRun.lentUntilPublished_unreached` derives the premise of an object
 beyond the other threads' reach. -/

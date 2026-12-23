@@ -249,11 +249,15 @@ theorem OwnStepM.resume {Q Q' Q'' Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} 
     refine .update (step.mono hQ) ?_ ?_ (fun q => Nat.le_trans (consumed q) (Nat.le_add_right _ _))
       ?_ ?_ rfl idle (keeps.mono (show hf y ≤ σ.calleeHf hf a y from Nat.le_add_right _ _) fun P R hm => ⟨P, List.mem_cons_of_mem _ hm, fun _ h => h⟩)
     · have := consumed y
-      simp only [RunState.resume, RunState.calleeHf] at own ⊢
-      rcases own with h | ⟨size, w, hb, hpos⟩
+      rcases own with own | own | ⟨hr, z, hzy, hz, he⟩
+      rotate_left 2
+      · refine .inr (.inr ⟨hr, z, hzy, ?_, he⟩)
+        rw [CallAccessible.resume]; exact hz
+      all_goals simp only [RunState.resume, RunState.calleeHf] at own ⊢
       · exact .inl (by omega)
-      · by_cases h0 : 0 < hf y
-        · exact .inr ⟨size, w, hb, h0⟩
+      · obtain ⟨size, w, hb, hpos⟩ := own
+        by_cases h0 : 0 < hf y
+        · exact .inr (.inl ⟨size, w, hb, h0⟩)
         · exact .inl (by omega)
     · rw [Accessible.resume, DelAccess.resume]; exact priv
     · funext q; simp only [RunState.resume, mine]; have := consumed q; omega
@@ -270,14 +274,14 @@ theorem OwnStepM.resume {Q Q' Q'' Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} 
   | refx hrefx =>
     obtain ⟨obj, write, ok, notQ, notD, noStale, reach, view, hc, hp, consumed, consumedHeld, mine,
         held, ledger, D, dels, raw, resv, marks, writes, objAt, stutter, mineTok, hfTok, idle,
-        pend, nonnull, noWin⟩ := hrefx
+        pend, words, noWin⟩ := hrefx
     -- the callee's exchange keeps what the caller's policy asks: the caller's level and the
     -- levels below it are the callee's policy's tail
     refine .refx ⟨obj, write, ok.mono fun P R hm => ⟨P, List.mem_cons_of_mem _ hm, fun _ h => h⟩,
       fun hq => notQ (hQ _ hq), notD, noStale,
       (by rw [CallAccessible.resume]; exact reach), view, hc, hp,
       fun q => Nat.le_trans (consumed q) (Nat.le_add_right _ _), consumedHeld, ?_, held,
-      ledger, D, dels, raw, resv, marks, writes, objAt, stutter, ?_, rfl, idle, pend, nonnull, noWin⟩
+      ledger, D, dels, raw, resv, marks, writes, objAt, stutter, ?_, rfl, idle, pend, words, noWin⟩
     · funext q; simp only [RunState.resume, mine]; have := consumed q; omega
     · simp only [RunState.resume, mineTok]
   | walk step others calls one mine mineTok _ c0 p0 =>
@@ -881,22 +885,22 @@ theorem OwnStepM.loanLive_of_mine {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat}
 
 /-- A count a run of in-place steps moves stays unshared: an unshared
 count moves only to an unshared one (`RelyCount` leaves it, an update
-keeps it, a slot write is a shared thunk's or ref's, `InPlaceStep`'s
-guard `isUnshared` false). -/
+keeps it, a slot write keeps the header: a stuck single-threaded ref's
+exchange, which `SlotWriteGuard` admits, leaves its count stuck). -/
 theorem InPlaceRun.unshared {held : Nat} {o o' : Obj} (h : InPlaceRun held o o')
     (hu : isUnshared o.1.rc = true) : isUnshared o'.1.rc = true := by
   induction h with
   | refl => exact hu
   | @step o o₁ o₂ hs _ ih =>
     refine ih ?_
-    rcases hs with ⟨-, -, -, -, h⟩ | ⟨-, -, c, p, hact⟩ | ⟨e, -, -, hsh⟩
+    rcases hs with ⟨-, -, -, -, h⟩ | ⟨-, -, c, p, hact⟩ | ⟨e, -, -, -⟩
     · simp only [isUnshared, Bool.or_eq_true, decide_eq_true_eq] at hu ⊢
       rcases h with ⟨-, -, h | h⟩ | h
       · exact .inl h.1
       · exact .inr h
       · unfold RelyCount at h; split at h <;> omega
     · rw [hact.rc]; exact hu
-    · rw [hsh] at hu; cases hu
+    · rw [e]; exact hu
 
 /-- A count a run of in-place steps moves stays shared: from a shared
 count (not `isUnshared`: multi-threaded or persistent) `RelyCount` keeps

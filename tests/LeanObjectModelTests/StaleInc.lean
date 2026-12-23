@@ -214,7 +214,7 @@ relaxed test read an older, unfrozen count; the state's is frozen. -/
 theorem beginFrozen : PendStep A (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) e₀ eB :=
   .begin (a := 0x40) (n := 1) (l := .parked 0x40) (o := RelySteps.box S) (Nat.le_refl _) (by decide) rfl
     List.not_mem_nil rfl (countWord_Vw _ _ gx_extent (by unfold RcRange; decide)) (by decide)
-    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun _ h => by cases h)
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun _ h => by cases h) (fun _ h => by cases h)
 
 /-- **The premise before OPSPLIT 2 fails there** (`isUnstuckMt`, the count
 above `LEAN_RC_STICKY`): the widening is needed for this check. -/

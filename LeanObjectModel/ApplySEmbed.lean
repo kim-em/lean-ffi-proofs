@@ -34,7 +34,7 @@ theorem ILiftsP.mono {Q₀ Q Pw : Nat → Prop} {hf : Nat → Nat} {G : Nat → 
     fun c p σ' hs hV hrd hd hl ht => ILiftsP.mono hF evs _ _ (h c p σ' hs hV hrd hd hl ht)
   | .mark _ _ _ _ :: evs, _, _, h =>
     ⟨h.1, h.2.1, fun τ hm hV hrd hd hl ht => ILiftsP.mono hF evs _ _ (h.2.2 τ hm hV hrd hd hl ht)⟩
-  | .refSwap _ _ :: evs, _, _, h =>
+  | .refSwap _ _ _ :: evs, _, _, h =>
     ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1,
       fun hd hl ht => ILiftsP.mono hF evs _ _ (h.2.2.2.2.2.2 hd hl ht)⟩
 

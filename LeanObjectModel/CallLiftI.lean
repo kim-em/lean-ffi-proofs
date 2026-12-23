@@ -31,8 +31,10 @@ hf) (OtherStep A Ψ Q hf)`):
   `lean_mark_mt`, after every mark segment from `σ` to a state at its
   view and bytes (`MarkSegment`: the call's start, its busy own steps
   among the other threads' and its finish, or the fast path); the
-  call's exchange of a shared ref, the exchange's own-step domain
-  (`RefSwapOK`) at `σ`, continuing at the lifted next state; each
+  call's exchange of a ref on its atomic path (a stuck single-threaded
+  receiver included), the exchange's own-step domain (`RefSwapOK`) at
+  `σ` and, for a put into a null slot, no get window open on the ref,
+  continuing at the lifted next state; each
   continuation asked only of a state of the discipline, laid out, with
   well-formed tokens.
 - **The other threads' steps a run takes** (`IEnvSteps`): for each of
@@ -43,7 +45,7 @@ hf) (OtherStep A Ψ Q hf)`):
   call's own steps alone, no other threads' step among them, to its
   lifted next state; for each other threads' event, a step of theirs to
   its view and bytes; for each mark, a segment; for each ref exchange,
-  the call's own step (`OwnStepM.refx`, `RefSwapEffect.ownStep`); so
+  the call's own step (`OwnStepM.refx`, `RefSwapEffect.ownStepPut`); so
   every other threads' step of a lifted run is one its observation
   names, or inside one of its marks (none for an observation of the call's
   operations alone, `ILiftTrace.grun_own`). Under `ILifts`, from a
@@ -630,9 +632,9 @@ theorem MarkFailSegment.permitted {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w 
 /-! ## The call's own exchange of a shared ref -/
 
 /-- The ref exchange keeps the call's tokens. -/
-theorem RefSwapEffect.lists {G : Nat → Prop} {s t : CallState} {x : Nat}
-    (h : RefSwapEffect A G s x t) : t.raw = s.raw ∧ t.resv = s.resv := by
-  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, -, rfl⟩ := h
+theorem RefSwapEffect.lists {G : Nat → Prop} {k : RefOp} {s t : CallState} {x : Nat}
+    (h : RefSwapEffect A G k s x t) : t.raw = s.raw ∧ t.resv = s.resv := by
+  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, rfl⟩ := h
   exact ⟨rfl, rfl⟩
 
 /-- A run state at `s` lifted, with no skip and its token lists, to a
@@ -651,16 +653,24 @@ reached by the call, the exchange one the discipline's caller can live
 with (`RefSwapOK`, at `Q`) and the call's marking idle; the bytes
 pinned by the ref's encoding when the word is kept
 (`ObjAt.bytes_eq_of_ref`, the ref laid out where the call reaches
-it). -/
-theorem RefSwapEffect.ownStep {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Nat → Prop} {σ : RunState}
-    {s t : CallState} {x : Nat} (h : RefSwapEffect A G s x t) (hA : σ.At s) (hd : Discipline Q hf σ)
+it). A swap, set or take, whose old word is not null (`RefOp.Words`), has
+no get window open on the ref (`GState.PendingWF.noWindow_of_body`); a
+put, into a null slot, is asked that no window is open (`hput`), since a
+slot an open get has emptied is null too
+(`LeanObjectModelTests.GetWindow.put_not_ownRefx`: without it a put into
+such a slot is no `OwnRefx`). -/
+theorem RefSwapEffect.ownStepPut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Nat → Prop} {σ : RunState}
+    {k : RefOp} {s t : CallState} {x : Nat} (h : RefSwapEffect A G k s x t) (hA : σ.At s)
+    (hd : Discipline Q hf σ)
     (hl : σ.Laid A hf) (hidle : σ.g.CallIdle) (hnQ : ¬ Q₀ x) (hnD : x ∉ σ.g.D)
     (hst : ∀ z, σ.g.L.count (.stale x z) = 0) (hreach : CallAccessible hf σ x)
     (hok : ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
-      RefSwapOK Ψ Q hf (fun y => b.refs.count y) σ.g x o b) :
+      RefSwapOK Ψ Q hf (fun y => b.refs.count y) σ.g x o b)
+    (hput : k = .put → ∀ op ∈ σ.g.pend, op.getWord? x = none) :
     ∃ o b, OwnRefx A Ψ Q₀ Q hf (fun y => b.refs.count y) (fun y => o.2.refs.count y) σ
-        (σ.liftIn [] t σ.g.raw σ.g.resv) x o b := by
-  obtain ⟨o, size, v, v', rd', -, ho, hb, -, hv, hv', -, hheld, hW, hO, rfl⟩ := h
+        (σ.liftIn [] t σ.g.raw σ.g.resv) x o b ∧
+      ∃ size v v', o.2 = .sealed .ref size [v] ∧ b = .sealed .ref size [v'] ∧ k.Words v v' := by
+  obtain ⟨o, size, v, v', rd', -, ho, hb, hvw, -, hheld, hW, hO, rfl⟩ := h
   have hV := hA.view
   have hrd := hA.bytes
   have hmine := hA.mine
@@ -670,11 +680,11 @@ theorem RefSwapEffect.ownStep {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Na
     rw [hmine]; exact hheld q
   obtain ⟨hdr, body⟩ := o
   simp only at hb; subst hb
-  refine ⟨_, ObjBody.sealed .ref size [v'], ho', .ref, hok _ _ ho' (by simp [LeanHeap.set]), hnQ,
+  refine ⟨_, ObjBody.sealed .ref size [v'], ⟨ho', .ref, hok _ _ ho' (by simp [LeanHeap.set]), hnQ,
     hnD, hst, hreach, (by simp only [RunState.liftIn, hV]), fun _ => rfl, fun _ => rfl, hc,
     fun q => Nat.le_trans (hc q) (hle q), ?_, ?_, List.append_nil _, rfl, rfl, rfl, rfl, rfl,
     (by simp only [RunState.liftIn]; rw [hrd]; exact hW), fun _ => hO, ?_, ?_, rfl, hidle, rfl,
-    ⟨size, v, v', rfl, rfl, hv, hv'⟩, fun op hop => ?_⟩
+    ⟨size, v, v', rfl, rfl, hvw.refSwapWords⟩, fun op hop => ?_⟩, size, v, v', rfl, rfl, hvw⟩
   · funext q; simp only [RunState.liftIn]; rw [hmine]
   · funext q; simp only [RunState.liftIn]; have := hle q; have := hc q; rw [hmine] at *; omega
   · by_cases e : v' = v
@@ -686,7 +696,13 @@ theorem RefSwapEffect.ownStep {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Na
       exact ObjAt.bytes_eq_of_ref (o := (hdr, .sealed .ref size [v'])) rfl hXo hO hW
     · right; intro h; cases h; exact e rfl
   · funext b; simp only [RunState.liftIn]; exact propext (hA.mineTok b).symm
-  · -- no get window is open on the ref: its word is not null
+  · by_cases hv : v = 0
+    · -- a put (a swap's or take's old word is not null): no window open on the ref is asked
+      cases k with
+      | swap => exact absurd hv hvw.1
+      | take => exact absurd hv hvw.1
+      | put => exact hput rfl op hop
+    -- a swap or take: no get window is open on the ref, its word not null
     have hnw := hd.pendWF.noWindow_of_body ho' fun _ e => by cases e; exact hv rfl
     cases op with
     | refGet x' w b l =>
@@ -695,6 +711,152 @@ theorem RefSwapEffect.ownStep {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Na
       · next e => subst e; exact absurd hop (hnw w b l)
       · rfl
     | _ => rfl
+
+/-- **A swap's (or set's) exchange is the call's own exchange of that ref**
+(`RefSwapEffect.ownStepPut` at `k = .swap`, whose put-window premise asks
+nothing): the merged statement's text, the contract's exchange now
+labelled by its helper (`RefOp`). Its `OwnRefx` and `RefSwapOK` are the
+OWN-TAKEPUT ones: `OwnRefx.words` asks only `RefSwapWords`, and the
+swap's words, both not null (the merged `OwnRefx.nonnull`), are
+`ownStepPut`'s second conclusion at `.swap`; `RefSwapOK` asks `rc ≤ 0`,
+a stuck single-threaded receiver included. -/
+theorem RefSwapEffect.ownStep {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Nat → Prop} {σ : RunState}
+    {s t : CallState} {x : Nat} (h : RefSwapEffect A G .swap s x t) (hA : σ.At s)
+    (hd : Discipline Q hf σ)
+    (hl : σ.Laid A hf) (hidle : σ.g.CallIdle) (hnQ : ¬ Q₀ x) (hnD : x ∉ σ.g.D)
+    (hst : ∀ z, σ.g.L.count (.stale x z) = 0) (hreach : CallAccessible hf σ x)
+    (hok : ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+      RefSwapOK Ψ Q hf (fun y => b.refs.count y) σ.g x o b) :
+    ∃ o b, OwnRefx A Ψ Q₀ Q hf (fun y => b.refs.count y) (fun y => o.2.refs.count y) σ
+        (σ.liftIn [] t σ.g.raw σ.g.resv) x o b :=
+  let ⟨o, b, hx, _⟩ := h.ownStepPut hA hd hl hidle hnQ hnD hst hreach hok fun e => nomatch e
+  ⟨o, b, hx⟩
+
+/-- **What the lift asks of a ref exchange, on the path its count chooses**
+(trusted, docs/TRUST.md; `ILiftsP`'s and `IRestartsP`'s ref-exchange
+clause, the receiver's authority `auth` their argument: the call's
+references at the lifted state, `σ.mine`, and at the call state,
+`s.held`), from the run state `σ`, of the exchange of the ref `x` by the
+helper `k` to the call state `t`, at the ref's body `o` before it and `b`
+after:
+- on the atomic path (`o.1.rc ≤ 0`, `ref_maybe_mt`): the own-step domain
+  of the exchange (`RefSwapOK`) and, for a put (into a null slot,
+  `RefOp.Words`), no get window open on the ref (an open window's ref
+  holds null too, `OwnRefx.noWin`);
+- on the single-threaded path (`0 < o.1.rc`: `lean_st_ref_swap`,
+  `lean_st_ref_take`, `lean_st_ref_put` store in place, with no
+  compare-and-swap and no marking): the store as an in-place update of
+  the ref (`OwnRefUpd`, `OwnStepM.update` at the ref), the call holding
+  the ref beyond what the store takes in (`b.refs.count x < auth x`),
+  the caller's frame holding it (`0 < hf x`), or, held by neither beyond
+  what the store takes in, an object the call reaches, other than the
+  ref, having an owning edge to it, which the store leaves (a ref borrowed from a
+  field, `@& Ref`, REFST-BORROW; `OwnStepM.update`'s third `own`
+  disjunct, as `UpdateStep.recv`'s second admits it for another
+  thread), and the update's keep rule
+  for the caller's level and each suspended caller's (`UpdateKeeps`).
+  No get window is open on an unshared ref (`GState.PendingWF`), so a put
+  there asks none. -/
+def RefSwapDom (Ψ : RetPolicy) (Q : Nat → Prop) (hf auth : Nat → Nat) (σ : RunState) (k : RefOp)
+    (x : Nat) (t : CallState) : Prop :=
+  ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+    (o.1.rc ≤ 0 → RefSwapOK Ψ Q hf (fun y => b.refs.count y) σ.g x o b ∧
+        (k = .put → ∀ op ∈ σ.g.pend, op.getWord? x = none)) ∧
+      (0 < o.1.rc → (b.refs.count x < auth x ∨ 0 < hf x ∨
+          ∃ z, z ≠ x ∧ CallAccessible hf σ z ∧ σ.g.OwnsEdge z x) ∧
+        UpdateKeeps x hf ((Q, hf) :: Ψ) σ.g (σ.liftIn [] t σ.g.raw σ.g.resv).g)
+
+/-- A ref exchange's ref before and after it. -/
+theorem RefSwapEffect.heap {G : Nat → Prop} {k : RefOp} {s t : CallState} {x : Nat}
+    (h : RefSwapEffect A G k s x t) :
+    ∃ o b, s.view.heap x = some o ∧ t.view.heap x = some (o.1, b) := by
+  obtain ⟨o, size, v, v', rd', -, ho, -, -, -, -, -, -, rfl⟩ := h
+  exact ⟨o, .sealed .ref size [v'], ho, by simp [LeanHeap.set]⟩
+
+/-- A one-word ref body's references: its word, unless a scalar or null
+(`ObjBody.refWord`). -/
+theorem ObjBody.ref_refs_count_refWord (size v w z : Nat) :
+    (ObjBody.sealed .ref size [w]).refs.count z =
+      (if (ObjBody.sealed .ref size [v]).refWord w then single w else fun _ => 0) z := by
+  simp only [ObjBody.refs, ObjBody.refWord, List.filter]
+  by_cases hw : (!decide (IsScalar w) && w != 0) = true
+  · simp only [hw, ↓reduceIte, single]
+    by_cases e : z = w
+    · subst e; simp
+    · simp [Ne.symm e, e]
+  · simp only [Bool.not_eq_true] at hw
+    simp [hw]
+
+/-- **A ref exchange on the single-threaded path is the call's own
+in-place store into the ref** (`OwnRefUpd`, `OwnStepM.update` at the ref):
+at a positive count, from a state of the discipline at the exchange's
+start, the call's marking idle, the ref outside `Q₀` and off the deletion
+list, with no `stale` slot, reached by the call, the call holding it
+beyond what the store takes in, its caller's frame holding it, or,
+held by neither beyond what the store takes in, an object the call
+reaches, other than the ref, having an owning edge to it (REFST-BORROW), and the update's keep rule. The store takes the new
+word's reference from the call and gives the old word's to it (`UpdateAct.store`, `SlotStore.ref`);
+the ref is unshared, so the other threads neither reach it nor are
+deleting from it (`RunState.ThreadLocal`). -/
+theorem RefSwapEffect.ownRefUpd {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Nat → Prop} {σ : RunState}
+    {k : RefOp} {s t : CallState} {x : Nat} (h : RefSwapEffect A G k s x t) (hA : σ.At s)
+    (hd : Discipline Q hf σ) (hidle : σ.g.CallIdle) (hnQ : ¬ Q₀ x) (hnD : x ∉ σ.g.D)
+    (hst : ∀ z, σ.g.L.count (.stale x z) = 0) (hreach : CallAccessible hf σ x)
+    {o : Obj} (ho : σ.g.V.heap x = some o) (hpos : 0 < o.1.rc)
+    (hauth : ∀ b, t.view.heap x = some (o.1, b) → b.refs.count x < σ.mine x ∨ 0 < hf x ∨
+      ∃ z, z ≠ x ∧ CallAccessible hf σ z ∧ σ.g.OwnsEdge z x)
+    (hkeep : UpdateKeeps x hf ((Q, hf) :: Ψ) σ.g (σ.liftIn [] t σ.g.raw σ.g.resv).g) :
+    ∃ c p o', OwnRefUpd A Ψ Q₀ Q hf c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) x o o' ∧
+      ∃ size v v', o.2 = .sealed .ref size [v] ∧ o'.2 = .sealed .ref size [v'] ∧ k.Words v v' := by
+  obtain ⟨o₁, size, v, v', rd', -, ho₁, hb, hvw, -, hheld, hW, hO, rfl⟩ := h
+  have hV := hA.view
+  have hrd := hA.bytes
+  have hmine := hA.mine
+  have : o = o₁ := by rw [hV] at ho; exact Option.some.inj (ho.symm.trans ho₁)
+  subst this
+  have hle : ∀ q, σ.mine q ≤ σ.g.held q := fun q => by have := hd.held_ge q; omega
+  have hc : ∀ q, (ObjBody.sealed .ref size [v']).refs.count q ≤ σ.mine q := fun q => by
+    rw [hmine]; exact hheld q
+  obtain ⟨hdr, body⟩ := o
+  simp only at hb; subst hb
+  have hauth' := hauth (.sealed .ref size [v']) (by simp [LeanHeap.set])
+  have hcc := ObjBody.ref_refs_count_refWord size v v'
+  have hpc := ObjBody.ref_refs_count_refWord size v v
+  have hunsh : isUnshared hdr.rc = true := by
+    simp only [isUnshared, Bool.or_eq_true, decide_eq_true_eq]; exact .inl hpos
+  refine ⟨_, _, (hdr, .sealed .ref size [v']), ⟨{
+      obj := ho
+      act := .store .ref
+      guard := hpos
+      notQ := hnQ
+      notD := hnD
+      noStale := hst
+      consumed_le := fun q => by rw [← hcc]; exact Nat.le_trans (hc q) (hle q)
+      recv := by
+        rw [← hcc]
+        rcases hauth' with h | h | ⟨z, hzx, -, hz⟩
+        · exact .inl (Nat.lt_of_lt_of_le h (hle x))
+        · exact .inl (by have := hd.held_ge x; have := hc x; omega)
+        · exact .inr ⟨⟨size, [v], .inl rfl⟩, z, hzx, hz⟩
+      view := by simp only [RunState.liftIn, hV]
+      held := by
+        funext q; simp only [RunState.liftIn]; rw [← hcc, ← hpc]
+        have := hle q; have := hc q; rw [hmine] at *; omega
+      ledger := List.append_nil _
+      D := rfl
+      dels := rfl
+      raw := rfl
+      resv := rfl
+      marks := rfl
+      pend := rfl
+      writes := by simp only [RunState.liftIn]; rw [hrd]; exact hW
+      objAt := fun _ => hO
+      padded := fun _ _ _ he => nomatch he }, ?_, hd.threadLocal x _ hreach ho hunsh,
+    fun q => by rw [← hcc]; exact hc q, ?_, ?_, rfl, hidle, hkeep⟩, size, v, v', rfl, rfl, hvw⟩
+  · rw [← hcc]
+    exact hauth'.imp_right (Or.imp (fun h => ⟨size, [v], .inl rfl, h⟩) fun h => ⟨⟨size, [v], rfl⟩, h⟩)
+  · funext q; simp only [RunState.liftIn]; rw [hmine, ← hcc, ← hpc]
+  · funext b; simp only [RunState.liftIn]; exact propext (hA.mineTok b).symm
 
 /-! ## What the lift asks of each event -/
 
@@ -724,13 +886,23 @@ call's declared globals `G` and what is asked at the end, `Fin`:
   with that view and bytes. As for the other threads' event, the
   segment is not the lift's to build: its walk's iterations interleave
   with their steps;
-- the call's exchange of the ref `x` to `t` (`lean_st_ref_swap`'s atomic
-  path): the call's own marking idle at `σ`, `x` outside `Q₀`, off the
-  deletion list, with no `stale` slot, reached by the call
-  (`CallAccessible`), the exchange of `x`'s body for its body in `t`
-  `RefSwapOK` at `Q` (`OwnStepM.refx`'s domain; its other clauses follow
-  from the contract, `RefSwapEffect.ownStep`), and the rest asked at the
-  lift of `σ` to `t` with no skip and the global token lists kept.
+- the call's exchange of the ref `x` to `t` by the helper `k` (a swap,
+  set, take or put): the call's own marking idle at `σ`, `x` outside `Q₀`,
+  off the deletion list, with no `stale` slot, reached by the call
+  (`CallAccessible`), the exchange's domain `RefSwapDom` at the call's
+  own references `σ.mine` (on the atomic path, `rc ≤ 0`, the exchange of
+  `x`'s body for its body in `t` `RefSwapOK` at `Q`, `OwnStepM.refx`'s
+  domain, its other clauses following from the contract,
+  `RefSwapEffect.ownStepPut`, and for a put no get window open on `x`,
+  `k = .put → …`, of a swap or take asking nothing; on the
+  single-threaded path, `0 < rc`, the store's authority, the call's
+  references or its caller's frame holding `x`, or, held by neither
+  beyond what the store takes in (a ref borrowed from a field, `@& Ref`,
+  REFST-BORROW), an object the call
+  reaches, other than `x`,
+  having an owning edge to it, and `UpdateKeeps`, `OwnStepM.update`'s
+  domain, `RefSwapEffect.ownRefUpd`), and the rest asked at the lift of
+  `σ` to `t` with no skip and the global token lists kept.
 Each rest is asked only of a state of the discipline at `Q`, laid out,
 with well-formed tokens, which every lifted run to it keeps (`ILifts.fin`).
 An event of the other threads' changes the call's references and
@@ -753,10 +925,9 @@ def ILiftsP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf : N
       ∀ τ, MarkSegmentP A Ψ Q₀ Q P hf w reqs σ τ → τ.g.V = V → τ.g.rd = rd →
         DisciplineP Q P hf τ → τ.Laid A hf → τ.g.TokensOK →
           ILiftsP A Ψ Q₀ Q P hf G Fin τ (s.withView V rd) evs
-  | σ, _, .refSwap x t :: evs => σ.g.CallIdle ∧ ¬ Q₀ x ∧ x ∉ σ.g.D ∧
+  | σ, _, .refSwap k x t :: evs => σ.g.CallIdle ∧ ¬ Q₀ x ∧ x ∉ σ.g.D ∧
       (∀ z, σ.g.L.count (.stale x z) = 0) ∧ CallAccessible hf σ x ∧
-      (∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
-        RefSwapOK Ψ Q hf (fun y => b.refs.count y) σ.g x o b) ∧
+      RefSwapDom Ψ Q hf σ.mine σ k x t ∧
       (DisciplineP Q P hf (σ.liftIn [] t σ.g.raw σ.g.resv) → (σ.liftIn [] t σ.g.raw σ.g.resv).Laid A hf →
         (σ.liftIn [] t σ.g.raw σ.g.resv).g.TokensOK →
           ILiftsP A Ψ Q₀ Q P hf G Fin (σ.liftIn [] t σ.g.raw σ.g.resv) t evs)
@@ -795,7 +966,7 @@ def IEnvStepsP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf 
       (DisciplineP Q P hf σ' → σ'.Laid A hf → σ'.g.TokensOK → IEnvStepsP A Ψ Q₀ Q P hf σ' (s.withView V rd) evs)
   | σ, s, .mark w reqs V rd :: evs => ∃ τ, MarkSegmentP A Ψ Q₀ Q P hf w reqs σ τ ∧ τ.g.V = V ∧ τ.g.rd = rd ∧
       (DisciplineP Q P hf τ → τ.Laid A hf → τ.g.TokensOK → IEnvStepsP A Ψ Q₀ Q P hf τ (s.withView V rd) evs)
-  | σ, _, .refSwap _ t :: evs =>
+  | σ, _, .refSwap _ _ t :: evs =>
       DisciplineP Q P hf (σ.liftIn [] t σ.g.raw σ.g.resv) → (σ.liftIn [] t σ.g.raw σ.g.resv).Laid A hf →
       (σ.liftIn [] t σ.g.raw σ.g.resv).g.TokensOK →
         IEnvStepsP A Ψ Q₀ Q P hf (σ.liftIn [] t σ.g.raw σ.g.resv) t evs
@@ -821,9 +992,12 @@ skips `K₂` the operation may leave, the global token lists as it leaves
 them, `tokNext`); for each other threads' event, a step of theirs
 (`OtherStep`, at `Q`) to a state at its view and bytes; for each of
 the call's marks, a mark segment (`MarkSegment`) to a state at its view
-and bytes; for each of its ref exchanges, its own exchange of that ref
-(`OwnRefx` at `x`, the step `OwnStepM.refx`) to the lift of `σ` to its
-next state with no skip.
+and bytes; for each of its ref exchanges, its own exchange of that ref, its words
+its helper's (`RefOp.Words` of the event's label), to the lift of `σ` to
+its next state with no skip: on the atomic path `OwnRefx` at `x` (the
+step `OwnStepM.refx`, `refSwap`), on the single-threaded path an
+`OwnRefUpd` at `x` (the step `OwnStepM.update`, `refSwapUpd`), whose
+words and bodies premise makes it the exchange of the ref.
 So every other threads'
 step of a lifted run is one the observation names, or one inside a
 mark, between its start and its finish: an operation's run admits none
@@ -854,11 +1028,19 @@ inductive ILiftTraceP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Pro
       MarkSegmentP A Ψ Q₀ Q P hf w reqs σ σ' → σ'.g.V = V → σ'.g.rd = rd →
       ILiftTraceP A Ψ Q₀ Q P hf σ' (s.withView V rd) evs τ →
       ILiftTraceP A Ψ Q₀ Q P hf σ s (.mark w reqs V rd :: evs) τ
-  | refSwap {σ τ : RunState} {s t : CallState} {x : Nat} {evs : List CallEvent} {c p : Nat → Nat}
+  | refSwap {σ τ : RunState} {s t : CallState} {k : RefOp} {x : Nat} {evs : List CallEvent}
+      {c p : Nat → Nat}
       {o : Obj} {b : ObjBody} :
       OwnRefx A Ψ Q₀ Q hf c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) x o b →
+      (∃ size v v', o.2 = .sealed .ref size [v] ∧ b = .sealed .ref size [v'] ∧ k.Words v v') →
       ILiftTraceP A Ψ Q₀ Q P hf (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ →
-      ILiftTraceP A Ψ Q₀ Q P hf σ s (.refSwap x t :: evs) τ
+      ILiftTraceP A Ψ Q₀ Q P hf σ s (.refSwap k x t :: evs) τ
+  | refSwapUpd {σ τ : RunState} {s t : CallState} {k : RefOp} {x : Nat} {evs : List CallEvent}
+      {c p : Nat → Nat} {o o' : Obj} :
+      OwnRefUpd A Ψ Q₀ Q hf c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) x o o' →
+      (∃ size v v', o.2 = .sealed .ref size [v] ∧ o'.2 = .sealed .ref size [v'] ∧ k.Words v v') →
+      ILiftTraceP A Ψ Q₀ Q P hf (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ →
+      ILiftTraceP A Ψ Q₀ Q P hf σ s (.refSwap k x t :: evs) τ
 
 /-- `ILiftTraceP` with no slot of an object of `Q` written by the other threads (`P = ⊥`). -/
 abbrev ILiftTrace (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) :
@@ -895,11 +1077,20 @@ theorem ILiftTrace.mark {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {σ σ' τ : 
   ILiftTraceP.mark hS hV hrd h
 
 theorem ILiftTrace.refSwap {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {σ τ : RunState} {s t : CallState}
-    {x : Nat} {evs : List CallEvent} {c p : Nat → Nat} {o : Obj} {b : ObjBody}
+    {k : RefOp} {x : Nat} {evs : List CallEvent} {c p : Nat → Nat} {o : Obj} {b : ObjBody}
     (hx : OwnRefx A Ψ Q₀ Q hf c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) x o b)
+    (hw : ∃ size v v', o.2 = .sealed .ref size [v] ∧ b = .sealed .ref size [v'] ∧ k.Words v v')
     (h : ILiftTrace A Ψ Q₀ Q hf (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ) :
-    ILiftTrace A Ψ Q₀ Q hf σ s (.refSwap x t :: evs) τ :=
-  ILiftTraceP.refSwap hx h
+    ILiftTrace A Ψ Q₀ Q hf σ s (.refSwap k x t :: evs) τ :=
+  ILiftTraceP.refSwap hx hw h
+
+theorem ILiftTrace.refSwapUpd {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {σ τ : RunState} {s t : CallState}
+    {k : RefOp} {x : Nat} {evs : List CallEvent} {c p : Nat → Nat} {o o' : Obj}
+    (hx : OwnRefUpd A Ψ Q₀ Q hf c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) x o o')
+    (hw : ∃ size v v', o.2 = .sealed .ref size [v] ∧ o'.2 = .sealed .ref size [v'] ∧ k.Words v v')
+    (h : ILiftTrace A Ψ Q₀ Q hf (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ) :
+    ILiftTrace A Ψ Q₀ Q hf σ s (.refSwap k x t :: evs) τ :=
+  ILiftTraceP.refSwapUpd hx hw h
 
 /-- A lifted run is a run of the call's own steps and the other
 threads'. -/
@@ -916,7 +1107,8 @@ theorem ILiftTrace.grun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {σ τ : RunS
     obtain ⟨c, p, hr'⟩ := ih
     obtain ⟨_, _, hr⟩ := MarkSegment.grun hS
     exact ⟨_, _, hr.append hr'⟩
-  | refSwap hs _ ih => obtain ⟨c, p, hr'⟩ := ih; exact ⟨_, _, .own (.refx hs) hr'⟩
+  | refSwap hs _ _ ih => obtain ⟨c, p, hr'⟩ := ih; exact ⟨_, _, .own (.refx hs) hr'⟩
+  | refSwapUpd hs _ _ ih => obtain ⟨c, p, hr'⟩ := ih; exact ⟨_, _, .own hs.ownStepM hr'⟩
 
 /-- **A lifted run of an observation of the call's operations alone
 takes no other threads' step**: each operation's run admits none
@@ -1014,16 +1206,19 @@ theorem ILifts.fin (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ 
     have hl' := hr.laidMut hd hQ₀ hM hl
     have ht' := hr.tokensMut hd hQ₀ hM hl ht
     exact ih (hI.2.2 σ' hS hV hrd hd' hl' ht') htr (MarkSegment.at hS hA hV hrd) hd' hl' ht'
-  | @refSwap s t u x evs hs _ ih =>
+  | @refSwap s t u k x evs hs _ ih =>
     intro σ τ hI htr hA hd hl ht
+    have hgo : ∀ {c p : Nat → Nat},
+        GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) →
+        ILiftTrace A Ψ Q₀ Q hf (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ → _ := fun hr htr => by
+      have hd' := (hr.callMut hd hQ₀ hM).1
+      have hl' := hr.laidMut hd hQ₀ hM hl
+      have ht' := hr.tokensMut hd hQ₀ hM hl ht
+      obtain ⟨e1, e2⟩ := hs.lists
+      exact ih (hI.2.2.2.2.2.2 hd' hl' ht') htr (hA.liftIn_same e1 e2) hd' hl' ht'
     cases htr with
-    | refSwap hst htr =>
-    have hr : GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) _ _ σ _ := .own (.refx hst) (.done _)
-    have hd' := (hr.callMut hd hQ₀ hM).1
-    have hl' := hr.laidMut hd hQ₀ hM hl
-    have ht' := hr.tokensMut hd hQ₀ hM hl ht
-    obtain ⟨e1, e2⟩ := hs.lists
-    exact ih (hI.2.2.2.2.2.2 hd' hl' ht') htr (hA.liftIn_same e1 e2) hd' hl' ht'
+    | refSwap hst _ htr => exact hgo (.own (.refx hst) (.done _)) htr
+    | refSwapUpd hst _ htr => exact hgo (.own hst.ownStepM (.done _)) htr
 
 /-- **Along the other threads' steps an observation takes, it has a
 lifted run**: each operation lifted where it runs (`CallStep.liftOwnIn`,
@@ -1074,17 +1269,37 @@ theorem ILifts.trace (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q�
     have ht' := hr.tokensMut hd hQ₀ hM hl ht
     obtain ⟨τ, htr⟩ := ih (hI.2.2 σ' hS hV hrd hd' hl' ht') (hE' hd' hl' ht') (MarkSegment.at hS hA hV hrd) hd' hl' ht'
     exact ⟨τ, .mark hS hV hrd htr⟩
-  | @refSwap s t u x evs hs _ ih =>
+  | @refSwap s t u k x evs hs _ ih =>
     intro σ hI hE hA hd hl ht
-    obtain ⟨hidle, hnQ, hnD, hst, hreach, hok, hk⟩ := hI
-    obtain ⟨o, b, hstep⟩ := hs.ownStep hA hd hl hidle hnQ hnD hst hreach hok
-    have hr : GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) _ _ σ _ := .own (.refx hstep) (.done _)
-    have hd' := (hr.callMut hd hQ₀ hM).1
-    have hl' := hr.laidMut hd hQ₀ hM hl
-    have ht' := hr.tokensMut hd hQ₀ hM hl ht
-    obtain ⟨e1, e2⟩ := hs.lists
-    obtain ⟨τ, htr⟩ := ih (hk hd' hl' ht') (hE hd' hl' ht') (hA.liftIn_same e1 e2) hd' hl' ht'
-    exact ⟨τ, .refSwap hstep htr⟩
+    obtain ⟨hidle, hnQ, hnD, hst, hreach, hdom, hk⟩ := hI
+    have hgo : ∀ {c p : Nat → Nat},
+        GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) →
+        ∃ τ, ILiftTrace A Ψ Q₀ Q hf (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ := fun hr => by
+      have hd' := (hr.callMut hd hQ₀ hM).1
+      have hl' := hr.laidMut hd hQ₀ hM hl
+      have ht' := hr.tokensMut hd hQ₀ hM hl ht
+      obtain ⟨e1, e2⟩ := hs.lists
+      exact ih (hk hd' hl' ht') (hE hd' hl' ht') (hA.liftIn_same e1 e2) hd' hl' ht'
+    obtain ⟨o, b, ho, hb⟩ := hs.heap
+    rw [← hA.view] at ho
+    rcases Int.lt_or_le 0 o.1.rc with hrc' | hrc
+    · -- the single-threaded path: the call's own in-place store into the ref (`OwnRefUpd`)
+      obtain ⟨hauth, hkeep⟩ := (hdom o b ho hb).2 hrc'
+      obtain ⟨c, p, o', hupd, hwk⟩ := hs.ownRefUpd hA hd hidle hnQ hnD hst hreach ho hrc'
+        (fun b' hb' => by
+          have e : b = b' := congrArg Prod.snd (Option.some.inj (hb.symm.trans hb'))
+          subst e; exact hauth) hkeep
+      obtain ⟨τ, htr⟩ := hgo (.own hupd.ownStepM (.done _))
+      exact ⟨τ, .refSwapUpd hupd hwk htr⟩
+    · -- the atomic path: the call's own exchange of the ref (`OwnRefx`)
+      have hok : ∀ o' b', σ.g.V.heap x = some o' → t.view.heap x = some (o'.1, b') →
+          RefSwapOK Ψ Q hf (fun y => b'.refs.count y) σ.g x o' b' := fun o' b' ho' hb' => by
+        obtain rfl := Option.some.inj (ho.symm.trans ho')
+        exact ((hdom o b' ho hb').1 hrc).1
+      obtain ⟨o', b', hstep, hwk⟩ :=
+        hs.ownStepPut hA hd hl hidle hnQ hnD hst hreach hok ((hdom o b ho hb).1 hrc).2
+      obtain ⟨τ, htr⟩ := hgo (.own (.refx hstep) (.done _))
+      exact ⟨τ, .refSwap hstep hwk htr⟩
 
 /-- **A lifted run of an observation of the call's operations alone, its
 own steps an idle call's** (`ILifts.trace` at such an observation): each
@@ -1298,12 +1513,16 @@ asked: `IRun.iLifts` derives them from these. A mark (SC-1) is restarted
 as an other threads' event is, at the end of every mark segment
 (`MarkSegment`) leaving its view and bytes (the call's marking idle at
 its start is `IRun.iLifts`' premise, carried along the run). A ref
-exchange asks two clauses of the lift's domain for it that the
+exchange asks the clauses of the lift's domain for it that the
 contract's `RefSwapEffect` does not give: the ref outside `Q₀` (a
 persistent ref, at count 0, which `LiftAt.protect` admits in `Q₀`, is on
-the atomic path too) and `RefSwapOK` at `Q` (a stuck single-threaded
-count is `is_unshared` and on the atomic path too; its caller and policy
-clauses are the client's); and the call's globals rooted, from which
+the atomic path too) and `RefSwapDom` at `Q` and the receiver's
+references `s.held` (on the atomic path, `rc ≤ 0`, a stuck
+single-threaded count included, `RefSwapOK`, its caller and policy
+clauses the client's, and, for a put, no get window open on the ref,
+`RefSwapEffect.ownStepPut`, `k = .put → …`, so of a swap or take it asks
+nothing; on the single-threaded path the store's authority and
+`UpdateKeeps`); and the call's globals rooted, from which
 `IRun.iLifts` derives the rest (the ref reached by the call, off the
 deletion list, with no `stale` slot, `CallState.Reads.callAccessible_of_discipline`);
 the rest restarted at its lifted next state. At a write permission `P` (SC-2), as `ILiftsP`; `IRestarts` is the instance at `P = ⊥`. -/
@@ -1325,10 +1544,9 @@ def IRestartsP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf 
         DisciplineP Q P hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At (s.withView V rd) →
           (∀ t evs', evs = .own t :: evs' → LiftAt Q₀ hf G τ (s.withView V rd)) ∧
             IRestartsP A Ψ Q₀ Q P hf G Fin τ (s.withView V rd) evs
-  | σ, s, .refSwap x t :: evs => ¬ Q₀ x ∧
+  | σ, s, .refSwap k x t :: evs => ¬ Q₀ x ∧
       (∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ σ.g.D) ∧
-      (∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
-        RefSwapOK Ψ Q hf (fun y => b.refs.count y) σ.g x o b) ∧
+      RefSwapDom Ψ Q hf s.held σ k x t ∧
       (DisciplineP Q P hf (σ.liftIn [] t σ.g.raw σ.g.resv) → (σ.liftIn [] t σ.g.raw σ.g.resv).Laid A hf →
         (σ.liftIn [] t σ.g.raw σ.g.resv).g.TokensOK → (σ.liftIn [] t σ.g.raw σ.g.resv).At t →
           (∀ t' evs', evs = .own t' :: evs' → LiftAt Q₀ hf G (σ.liftIn [] t σ.g.raw σ.g.resv) t) ∧
@@ -1487,9 +1705,9 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
         ⟨CallGlobal.of_at hd' hl' ht' hA' hL.ranges, hL.reads, hL.readsLaid hd' hl' hA' hpk, hL.roots,
           hL.protect⟩) (by rw [e]; exact hI')
     rwa [e] at this
-  | @refSwap s t u x evs hs _ ih =>
+  | @refSwap s t u k x evs hs _ ih =>
     intro κ K R Rv hidle₀ hA hd _ hpk _ hI
-    obtain ⟨hnQ, hroots, hok, hk⟩ := hI
+    obtain ⟨hnQ, hroots, hdom, hk⟩ := hI
     have hidle : (κ.liftIn K s R Rv).g.CallIdle :=
       hidle₀ ⟨_, List.mem_cons_self, fun _ _ h => nomatch h⟩
     -- the exchanged ref is read, so reached by the call and off the deletion list
@@ -1497,7 +1715,8 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
     obtain ⟨hreach, hnD⟩ := hrx.callAccessible_of_discipline hd (by rw [hA.view]) (fun q hq =>
       hq.elim (fun h => .inl (by rw [hA.mine]; omega)) fun h' =>
         (hroots q h').imp (fun h => by omega) fun h => by rw [hA.view]; exact h)
-    refine ⟨hidle, hnQ, hnD, hd.noStale hreach.visible, hreach, hok, fun hd' hl' ht' => ?_⟩
+    refine ⟨hidle, hnQ, hnD, hd.noStale hreach.visible, hreach, by rw [hA.mine]; exact hdom,
+      fun hd' hl' ht' => ?_⟩
     obtain ⟨e1, e2⟩ := hs.lists
     have hA' := hA.liftIn_same e1 e2
     obtain ⟨hLA, hI'⟩ := hk hd' hl' ht' hA'

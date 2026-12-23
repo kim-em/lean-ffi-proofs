@@ -1882,7 +1882,7 @@ theorem bad_update : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀.g sBad.g :
       notD := List.not_mem_nil
       noStale := fun _ => rfl
       consumed_le := fun _ => Nat.zero_le _
-      recv := by decide
+      recv := .inl (by decide)
       view := rfl
       held := rfl
       ledger := rfl
@@ -2142,7 +2142,7 @@ theorem pendWF : v₀.g.PendingWF :=
       · simp [v₀, GState.pendAcq, op, PendingOp.acquires, e, Ne.symm e],
     (fun op' hop => by
       simp only [v₀, List.mem_singleton] at hop; subst hop
-      exact ⟨by decide, rfl, fun _ h => nomatch h⟩),
+      exact ⟨by decide, rfl, (fun _ h => nomatch h), fun _ h => nomatch h⟩),
     List.nodup_nil, fun _ h => (nomatch h), fun _ h => nomatch h⟩
 
 /-- Both discounts at once: the parked reference and the pending result
