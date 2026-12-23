@@ -16,20 +16,26 @@ call's drop of it, and a put into the null slot (`RefOp.Words`). So the
 projected drop runs on a heap whose ref `r` has a null slot, while the
 execution's runs on one whose `r` still holds the old word.
 
-The deletion is the same on both, frees no `r` and reads no slot of it,
-when `r` is reachable from a reference counted outside the heap besides
-the dropped one (`ext`: the receiver argument's own counted reference,
-or, for a borrow derived from a parent's field, a counted reference to
-the parent's chain): such an object is not freed (`Deletion.keeps_reach`),
-and the model's deletion loop (`delLoop`) reads only the bodies of the
-objects it frees (`delLoop_reslot`). A cycle through the old word back to
-`r` therefore ends at `r`, whose count the deletion only decrements
-(`Deletion.reslot_held`; `tests/LeanObjectModelTests/RefST.lean`,
-`PutCycleST`): the deletion on the execution's heap is the projected one
-with `r`'s body put back, its count the same. This is a statement about
-the heap (`Deletion`), not the bytes, and about the drops the model's
-deletion transcribes: those in `DropPre`'s domain, an encoded heap's
-supported objects, whose deletion runs no finalizer and no task or
+REFST-PUTFULL's domain asks, for an old word that is an object (a scalar
+one has no drop), that the drop not free `r` (`r ∉ F`). That excludes no
+defined execution: a drop that freed `r` would leave `lean_st_ref_put`
+storing into freed storage. On it the deletion is the same on both heaps:
+the model's deletion loop (`delLoop`) reads only the bodies of the
+objects it frees (`delLoop_reslot`), so a cycle through the old word back
+to `r` ends at `r`, whose count the deletion only decrements, and the
+deletion on the execution's heap is the projected one with `r`'s body put
+back, its count the same (`Deletion.reslot`). A proved sufficient
+condition for `r ∉ F`: `r` reachable from a reference counted outside the
+heap besides the dropped one (`ext`: the receiver argument's own counted
+reference, or, for a borrow derived from a parent's field, a counted
+reference to the parent's chain), the dropped one counted
+(`Deletion.keeps_reach`, `Deletion.reslot_held`). It is not necessary: a
+parent kept only by its own edge keeps `r` with no such root
+(`tests/LeanObjectModelTests/RefST.lean`, `PutCycleST.selfEdge`; the cycle
+and the derived borrow are `PutCycleST`'s other fixtures). This is a
+statement about the heap (`Deletion`), not the bytes, and about the drops
+the model's deletion transcribes: those in `DropPre`'s domain, an encoded
+heap's supported objects, whose deletion runs no finalizer and no task or
 promise handling (object.cpp:417-425, `lean_del_core_other`), which
 REFST-PUTFULL's domain asks (`RefOp.Words`).
 -/

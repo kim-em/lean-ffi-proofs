@@ -608,30 +608,34 @@ slot's old word `v` and new word `v'` (io.cpp:1557-1612, v4.38.0-rc1):
   the put, with no drop. The projected null is not a physical write: the
   slot still holds the old word until the store. The projection is the
   adapter's, not the get window's stale-slot protocol, and it is exact on
-  its domain: the receiver single-threaded and, in the projected heap,
-  reachable from a reference counted outside the heap besides the dropped
-  one, the dropped one counted too (`Reachable H (fun q => single w q <
-  ext q) r` and `1 ≤ ext w`, under `RCSoundMT`): a requirement of the
-  domain, not implied by passing the receiver borrowed (a borrow derived
-  from a parent's field meets it when the parent's chain is so counted,
-  and a receiver whose only references the drop frees does not), the drop
-  non-reentrant (`DropPre`'s domain, whose deletion runs no finalizer),
-  and the old word reaching no task at a tracked count (`TaskFree`, which
-  `CallStep.drop` asks: a put whose old word reaches such a task, even one
-  its decrement leaves alive, is outside the projection). On it nothing
-  reads the slot until the store: the path is single-threaded, a drop
-  runs no mark, and the drop's deletion (no finalizer, task or promise
-  handling on this domain), even through a cycle from the old word back
-  to the receiver, does not free the receiver and reads only the bodies
-  of the objects it frees, so the deletion on the execution's heap, whose
-  slot still holds the old word, is the projected one with the slot put
-  back (`Deletion.reslot_held`, proved of the heaps, not the bytes). The
-  slot, between the take and the store, is then the one further
-  exception, for an observation with ref exchanges (`ICallObs`; a
-  `CallPost` run records none), to the byte agreement outside the
-  storage the call holds exclusively (`CallPost`), the receiver not being
-  the call's exclusively; that agreement is the adapter's trusted
-  convention, which the lemma does not prove.
+  its domain: the receiver single-threaded; for an old word that is an
+  object (a scalar one has no drop), the drop not freeing the receiver
+  (the deletion's freed objects `F`, `r ∉ F`), the drop non-reentrant
+  (`DropPre`'s domain, whose deletion runs no finalizer), and the old word
+  reaching no task at a tracked count (`TaskFree`, which `CallStep.drop`
+  asks: a put whose old word reaches such a task, even one its decrement
+  leaves alive, is outside the projection). The clause `r ∉ F` excludes no
+  defined execution: a drop that freed the receiver would leave
+  `lean_st_ref_put` storing into freed storage. Proved sufficient
+  conditions for it: the receiver reachable, in the projected heap, from a
+  reference counted outside the heap besides the dropped one, the dropped
+  one counted too (`Deletion.keeps_reach`, `Deletion.reslot_held`, under
+  `RCSoundMT`: a receiver with its own counted reference, or borrowed
+  through a counted chain of parents' fields); they are not necessary (a
+  parent kept only by its own edge, `PutCycleST.selfEdge`). On the domain
+  nothing reads the slot until the store: the path is single-threaded, a
+  drop runs no mark, and the drop's deletion (no finalizer, task or
+  promise handling on this domain), even through a cycle from the old
+  word back to the receiver, reads only the bodies of the objects it
+  frees, so the deletion on the execution's heap, whose slot still holds
+  the old word, is the projected one with the slot put back
+  (`Deletion.reslot`, proved of the heaps, not the bytes). The slot,
+  between the take and the store, is then the one further exception, for
+  an observation with ref exchanges (`ICallObs`; a `CallPost` run records
+  none), to the byte agreement outside the storage the call holds
+  exclusively (`CallPost`), the receiver not being the call's
+  exclusively; that agreement is the adapter's trusted convention, which
+  the lemma does not prove.
 The words are checked locally, at the slot: a slot is null after a take,
 or while another thread's `lean_st_ref_get` holds its word out (its
 window); a put into such a slot meets these words, and it is the lift

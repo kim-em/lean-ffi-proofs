@@ -1972,13 +1972,17 @@ and its exit are on main.
     refuted without it by a run meeting the others; the single-threaded
     `Ref.set` as a code, a take then a put, and the full-slot put's
     projection as a take, a drop and a put (REFST-PUTFULL) are lifted runs
-    (`tests/LeanObjectModelTests/RefST.lean`); the projected drop's deletion
-    neither frees a receiver reachable from a counted reference besides
-    the dropped one nor reads its slot, so the deletion on the execution's
-    heap (the slot still holding the old word) is the projected one with
-    the slot put back, as heaps (`Deletion.reslot_held`,
-    `LeanObjectModel/PutFullSlot.lean`), with a run whose cascade cycles
-    back to the receiver (`PutCycleST`). The sequential application
+    (`tests/LeanObjectModelTests/RefST.lean`); on the domain's clause that
+    the drop not free the receiver (`r ∉ F`, which excludes no defined
+    execution: otherwise the store writes freed storage), the projected
+    drop's deletion reads no slot of it, so the deletion on the
+    execution's heap (the slot still holding the old word) is the
+    projected one with the slot put back, as heaps (`Deletion.reslot`,
+    `LeanObjectModel/PutFullSlot.lean`); a receiver reachable from a
+    counted reference besides the dropped one meets the clause
+    (`Deletion.keeps_reach`, `Deletion.reslot_held`), which is sufficient,
+    not necessary (`PutCycleST`: a cascade cycling back to the receiver, a
+    derived borrow, and a receiver kept by a parent's own edge). The sequential application
     results over such runs (the `SCallPost` forms and the nesting) are
     REFST-APPLY's. The merged statements over
     observations of operations keep their names under

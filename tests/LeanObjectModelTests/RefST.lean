@@ -37,7 +37,10 @@ results over them ask (`IRun.callGlobalX`, `IRun.callGlobal_readsX`,
   slot still holding the old word) the projected one
   (`Deletion.reslot_held`), also for a receiver borrowed through a
   parent's field, with no counted reference of its own
-  (`PutCycleST.derived`, `Deletion.keeps_reach` through an edge);
+  (`PutCycleST.derived`, `Deletion.keeps_reach` through an edge), and
+  for a receiver kept by a parent's own edge, with no counted root, where
+  `keeps_reach`'s premise fails and `Deletion.reslot` still applies
+  (`PutCycleST.selfEdge`: the domain's `r ∉ F` is the weaker clause);
 - **what the sequential results ask of an exchange**, each premise shown
   needed by a run meeting every other premise:
   - `IRun.seqSummaryX`'s exclusion of the caller's refs (`NeedFrame`: the
@@ -995,6 +998,88 @@ theorem derived : 0x100 ∉ [0x40] ∧ ∃ rc', HD' 0x100 = some ({ rN.1 with rc
       (HD'.set 0x100 ({ rW.1 with rc := rc' }, rW.2)) :=
   Deletion.reslot_held soundD delD (by decide)
     (.edge (a := 0x200) (o := pP) (.root (by decide)) rfl (by decide)) rfl rfl
+
+/-! ### A receiver kept with no counted root (`Deletion.reslot` without `keeps_reach`)
+
+Codex's case: the parent `p` is kept only by its own edge (a
+single-threaded cycle of one) and refers to `r`; `r` holds `w`, which
+refers back to `r`; the put comes through an alias that owns nothing, so
+after the take only the call's `w` is counted outside the heap.
+`keeps_reach`'s premise fails (`selfEdge_no_reach`: no object is a
+qualifying root), yet the drop frees `w` alone, `r` decremented `2` to
+`1`, and `Deletion.reslot` still gives the deletion on the heap whose `r`
+holds `w` (`selfEdge`). So the reachability premise is strictly stronger
+than the domain's `r ∉ F`. -/
+
+/-- `p`, single-threaded at count 1, referring to itself and to `r`. -/
+def pS : Obj := (⟨1, 24, 2, 0⟩, .ctor [0x200, 0x100] [])
+
+def lS : List (Nat × Obj) := [(0x40, wC), (0x100, rN), (0x200, pS)]
+
+/-- Only the call's taken `w` is counted outside the heap. -/
+def extS : Nat → Nat := heldOf [(0x40, 1)]
+
+def HS' : LeanHeap := ((LeanHeap.ofList lS).erase 0x40).set 0x100 rN1
+
+theorem HS_some {c : Nat} {o : Obj} (h : LeanHeap.ofList lS c = some o) :
+    (c = 0x40 ∧ o = wC) ∨ (c = 0x100 ∧ o = rN) ∨ (c = 0x200 ∧ o = pS) := by
+  simp only [LeanHeap.ofList, lS, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr (.inl ⟨by simpa using he, rfl⟩)
+    · split at h
+      · next he => cases h; exact .inr (.inr ⟨by simpa using he, rfl⟩)
+      · cases h
+
+theorem delS : Deletion (LeanHeap.ofList lS) 0x40 [0x40] HS' where
+  nodup := by decide
+  head := rfl
+  lifo := ⟨1, by decide⟩
+  order := by
+    intro i hi
+    simp only [List.length_singleton, Nat.lt_one_iff] at hi; subst hi
+    exact ⟨wC, rfl, by decide +revert⟩
+  freed c hc := by simp at hc; subst hc; rfl
+  survivors c o hc hcF := by
+    rcases HS_some hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd (List.mem_singleton_self _) hcF
+    · exact ⟨1, by decide, by decide⟩
+    · exact ⟨1, by decide, by decide⟩
+  absent c hc := by
+    have hc' : c ≠ 0x100 := by rintro rfl; cases hc
+    show (if c = 0x100 then some rN1 else if c = 0x40 then none else LeanHeap.ofList lS c) = none
+    simp only [hc', ite_false]
+    split
+    · rfl
+    · exact hc
+
+/-- The counts are sound: `p`'s count is its own edge. -/
+theorem soundS : RCSoundMT (LeanHeap.ofList lS) extS :=
+  RCChecks.rcSoundMT_of_B (RCChecks.support_ofList (l := lS) (by decide)) (by decide)
+
+/-- No object is counted outside the heap besides the dropped reference. -/
+theorem selfEdge_no_root (q : Nat) : ¬ single 0x40 q < extS q := by
+  by_cases h : q = 0x40
+  · subst h; decide
+  · simp [single, extS, heldOf, List.lookup, h, beq_false_of_ne h]
+
+/-- **`keeps_reach`'s premise fails**: `r` is reachable from no
+qualifying root. -/
+theorem selfEdge_no_reach :
+    ¬ Reachable (LeanHeap.ofList lS) (fun q => single 0x40 q < extS q) 0x100 := fun h => by
+  generalize (0x100 : Nat) = c at h
+  induction h with
+  | root h => exact selfEdge_no_root _ h
+  | edge _ _ _ ih => exact ih
+
+/-- **`Deletion.reslot` still applies** (the domain's `r ∉ F`): the drop
+frees `w` alone, `r` decremented, and the deletion on the heap whose `r`
+still holds `w` is the projected one with `r`'s slot put back. -/
+theorem selfEdge : 0x100 ∉ [0x40] ∧ ∃ rc', HS' 0x100 = some ({ rN.1 with rc := rc' }, rN.2) ∧
+    Deletion ((LeanHeap.ofList lS).set 0x100 rW) 0x40 [0x40]
+      (HS'.set 0x100 ({ rW.1 with rc := rc' }, rW.2)) :=
+  ⟨by decide, delS.reslot (by decide) rfl rfl⟩
 
 end PutCycleST
 
