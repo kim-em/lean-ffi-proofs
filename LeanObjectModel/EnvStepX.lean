@@ -12,21 +12,24 @@ public import LeanObjectModel.CheckedLand
 `EnvStepX` is `EnvStepP` (other threads' steps) with each checked
 increment at a shared, unfrozen count (`LEAN_RC_STICKY < rc < 0`,
 `GState.SharedLive`) split at its relaxed test (lean.h:686-688, 733) as the
-runtime runs it. A test that passes opens a record `PendingOp.staleCheck t a`
-(`PendStepX.staleCheck`, `PendStep.staleCheck`'s premises), and the add it
-is always followed by lands and retires that record in one step
-(`CheckedLand`, or `WriterLand` for an edge writer's owed slots). A test
+runtime runs it. A direct or writer increment's test that passes opens a record
+`PendingOp.staleCheck t a` (`PendStepX.staleCheck`, `PendStep.staleCheck`'s
+premises), and the add it is always followed by lands and retires that
+record in one step (`CheckedLand`, or `WriterLand` for an edge writer's
+owed slots); a get window's and a lender-backed acquisition's are already
+split in `PendStep` (`getCheck`/`getCommit`, `begin`/`commit`). A test
 that fails opens no record: the increment is skipped at once, at a count
 frozen now (`PrimX.incRefN`, `WriterSettle`) or at a stale frozen one
 (`StaleSkip`). An increment at a count that is not shared (single-threaded,
 stuck, persistent) has no relaxed test and stays one step, and so does a
-zero-size one (`lean_inc_ref_n(a, 0)`, whose `fetch_sub(0)` writes nothing:
-its test and its add are one step that changes nothing).
+zero-size one (`lean_inc_ref_n(a, 0)`: its passed test's `fetch_sub(0)` is
+a read-modify-write leaving the count's bytes as they are, abstracted here
+as one step that changes nothing).
 
 Compared with `EnvStepP`:
 - no step closes a record without its add (`PendStep.staleAbort` is not
-  a step here; it survives only as the abort leg of `CheckedLand.legacy`,
-  the projection to the legacy relation);
+  a step here; it survives only as the abort leg of the projections to the
+  legacy relation, `CheckedLand.legacy` and `WriterLand.resolve`);
 - no step tests and adds at a shared, unfrozen count at once: `PrimX`
   restricts `Prim.incRefN`, `Prim.copyArray` and `Prim.arrayEnsure`, and
   `PendStepX` restricts `PendStep.getInc` and leaves out
@@ -34,7 +37,8 @@ Compared with `EnvStepP`:
   (`lean_copy_expand_array`, object.cpp: each slot stored, then its
   `lean_inc`), and a fill's `lean_inc_n(v, n - 1)` is settled a chunk at a
   time (`WriterSel`); an exclusive copy (`rc = 1`, the slots moved by
-  `memcpy` and the source freed, no increment) stays `Prim.copyArray`;
+  `memcpy` and the source freed, no increment), and one with no element at
+  a shared, unfrozen count, stay `Prim.copyArray` (`PrimX`);
 - the steps other than increments are `EnvStepP`'s, their premises copied
   literally.
 
@@ -54,21 +58,34 @@ namespace LeanObjectModel
 
 variable {A : AddrProfile}
 
+/-- `a`'s count is shared and unfrozen (`LEAN_RC_STICKY < rc < 0`): a relaxed
+test of it now passes. -/
+def GState.SharedLive (s : GState) (a : Nat) : Prop :=
+  ∃ o, s.V.heap a = some o ∧ Layout.rcSticky < o.1.rc ∧ o.1.rc < 0
+
 /-- **Another thread's whole primitive, its increments not split**
 (trusted, docs/TRUST.md; OPSPLIT 3): `Prim`'s constructors, their premises
 copied literally, but for the increment paths the runtime splits at a
 relaxed test, which `EnvStepX` takes apart:
-- `incRefN` at an unfrozen shared count (`LEAN_RC_STICKY < rc < 0`) but of
-  zero (`fetch_sub(0)`, nothing written): its test and add are
-  `PendStepX.staleCheck` and `CheckedLand`; at any other count one step is
+- `incRefN` of a positive amount at an unfrozen shared count
+  (`LEAN_RC_STICKY < rc < 0`): its test and add are `PendStepX.staleCheck`
+  and `CheckedLand`; of zero there one step that changes nothing (the
+  runtime's passed test is followed by `fetch_sub(0)`, a read-modify-write
+  leaving the bytes as they are, abstracted as a stutter); at any other count one step is
   the runtime's (a single-threaded add, a frozen count's test failing and
   skipping the whole batch, a huge one's first chunk's, a persistent
   object's no-op);
 - `copyArray` and `arrayEnsure` but at an exclusive argument (`rc = 1`:
   `lean_copy_expand_array`'s slots moved and the source freed, or
-  `ensure_exclusive` returning it in place, no element increment): a
-  non-exclusive copy's element increments, one test each, are an edge
-  writer's steps. -/
+  `ensure_exclusive` returning it in place, no element increment) or at
+  one with no element at a shared, unfrozen count (each element increment
+  then a single-threaded add, a frozen count's skip or a no-op, with no
+  relaxed test to split): a copy with such an element is an edge writer's
+  steps, its element increments one test each. That narrows one case: on
+  an address profile wider than the packable range, a copy with such an
+  element into a fresh block outside it (`Prim.copyArray`'s
+  `AllocView.FreshBlock` checks the profile's bounds, the writer's
+  allocation `AllocStep` asks `Packable`) is not a step here. -/
 inductive PrimX (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GState → AllocView → ByteReader → List InFlight → Prop
   | incRefN {s : GState} {a n : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader} :
       a ∉ s.D → s.V.heap a = some o → RcRange o.1.rc → CountWordAt A s.V s.rd a →
@@ -124,7 +141,7 @@ inductive PrimX (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GState �
   | copyArray {s : GState} {own : Nat → Nat} {E : RuntimeEnv A} {a r : Nat} {expand : Bool}
       {V' : AllocView} {rd' : ByteReader} {L₂ : List InFlight} :
       CopyArrayPreGlobal A s.held own s.L s.D a expand s.V s.rd →
-      (∀ o, s.V.heap a = some o → o.1.rc = 1) →
+      (∀ o, s.V.heap a = some o → o.1.rc = 1 ∨ ∀ x ∈ o.2.elems, ¬ s.SharedLive x) →
       (∀ c o, s.V.heap c = some o → 8 ≤ o.extent) → (∀ c o, s.V.heap c = some o → RcRange o.1.rc) →
       CopyExpandArray E a expand s.V s.rd (.ok (r, V', rd')) →
       (∀ x ∈ L₂, ∃ c, x = .skippedInc c ∨ x = .skippedDrop c) →
@@ -150,7 +167,7 @@ inductive PrimX (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GState �
   | arrayEnsure {s : GState} {own : Nat → Nat} {E : RuntimeEnv A} {a r : Nat} {V' : AllocView}
       {rd' : ByteReader} {L₂ : List InFlight} :
       ArrayEnsureExclusivePreGlobal A s.held own s.L s.D a s.V s.rd →
-      (∀ o, s.V.heap a = some o → o.1.rc = 1) →
+      (∀ o, s.V.heap a = some o → o.1.rc = 1 ∨ ∀ x ∈ o.2.elems, ¬ s.SharedLive x) →
       (∀ c o, s.V.heap c = some o → 8 ≤ o.extent) → (∀ c o, s.V.heap c = some o → RcRange o.1.rc) →
       ArrayEnsureExclusive E a s.V s.rd (.ok (r, V', rd')) →
       (∀ x ∈ L₂, ∃ c, x = .skippedInc c ∨ x = .skippedDrop c) →
@@ -355,11 +372,6 @@ theorem PendStepX.toPendStep {c p : Nat → Nat} {s s' : GState} (h : PendStepX 
     | (apply PendStep.getClose <;> assumption) | (apply PendStep.relCheck <;> assumption)
     | (apply PendStep.relCommit <;> assumption) | (apply PendStep.relAbort <;> assumption)
     | (apply PendStep.staleCheck <;> assumption)
-
-/-- `a`'s count is shared and unfrozen (`LEAN_RC_STICKY < rc < 0`): a relaxed
-test of it now passes. -/
-def GState.SharedLive (s : GState) (a : Nat) : Prop :=
-  ∃ o, s.V.heap a = some o ∧ Layout.rcSticky < o.1.rc ∧ o.1.rc < 0
 
 /-- **A failed relaxed test at a stale frozen count** (trusted, docs/TRUST.md;
 OPSPLIT 3): another thread's `lean_inc_ref_n(a, n)`, `1 ≤ n`, whose test
