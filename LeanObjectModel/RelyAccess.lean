@@ -505,10 +505,10 @@ steps there keep its body (or are `LentStep`s of it,
 The premise on the steps before the publication is needed: an object of
 `P` already shared and reached by another thread may have a get window
 opened on it before the call publishes it
-(`tests/LeanObjectModelTests/LentPublished.lean`'s `Window`: the opening
-is an `OtherStepP` at `P`, a `SharedWrite` of the ref that no `LentStep`
-admits, and the call's publication of the ref after it is one of its
-own steps). One it meets: an
+(`tests/LeanObjectModelTests/LentPublished.lean`'s `WindowFirst`: the
+opening is an `OtherStepP` at `P`, a `SharedWrite` of the ref that no
+`LentStep` admits, and the call's publication of the ref after it is one
+of its own steps). One it meets: an
 object no other thread reaches or is deleting from at each of their
 steps (`TRun.lentUntilPublished_unreached`). -/
 
@@ -637,8 +637,8 @@ and by a `SharedRun` of a lent object from it to the end, the other
 threads' `SharedWrite`s included. The premise on the steps before the
 cut is needed: publication alone does not exclude an earlier write by
 another thread of an object of `P` already shared and reached by it
-(`tests/LeanObjectModelTests/LentPublished.lean`'s `Window`: a get
-window opened on the lent ref before the call publishes it, a
+(`tests/LeanObjectModelTests/LentPublished.lean`'s `WindowFirst`: a
+get window opened on the lent ref before the call publishes it, a
 `SharedWrite` no `LentStep` admits). `TRun.lentUntilPublished_trace`
 states it of a traced run and a position in its trace;
 `TRun.lentUntilPublished_unreached` derives the premise of an object

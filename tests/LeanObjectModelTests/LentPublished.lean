@@ -487,17 +487,25 @@ theorem trun : TRun (OwnStepM A [] Q₀ Q hf) (OtherStepP A [] Q Q hf)
   .env stutter (.own pub (.env other (.done σ₂)))
 
 /-- The same split from the traced run, at the position of the
-publication (`TRun.lentUntilPublished_trace`). -/
-example : SharedRun true (hf 0x100) gb g0 ∧ ¬ LentRun (hf 0x100) gb g0 := by
-  obtain ⟨-, -, op, ou, -, -, hop, hou, -, -, -, hsr⟩ :=
+publication (`TRun.lentUntilPublished_trace`): the state at the cut is
+the prefix's last, `g` related by a `LentRun` up to it, the publication
+a `LentStep` of it, a `SharedRun` from it to the window. -/
+example : ((σ₀ :: [σ₀]).getLast (List.cons_ne_nil _ _)).g.V.heap 0x100 = some gb ∧
+    LentRun (hf 0x100) gb gb ∧ LentStep (hf 0x100) gb gb ∧ isUnshared gb.1.rc = false ∧
+    SharedRun true (hf 0x100) gb g0 ∧ ¬ LentRun (hf 0x100) gb g0 := by
+  obtain ⟨o, om, op, ou, ho, hom, hop, hou, hr, hst, hsh, hsr⟩ :=
     TRun.lentUntilPublished_trace trun rfl hpub
       (fun i hi _ o o' ho ho' => by
         obtain rfl : i = 0 := by simpa using hi
         obtain rfl := Option.some.inj (ho.symm.trans ho'); rfl)
       disc₀ hQ₀ hM rfl id rfl
+  rw [show σ₀.g.V.heap 0x100 = some gb from rfl] at ho; cases ho
+  have hom' := hom
+  rw [show ((σ₀ :: ([⟨false, fun _ => 0, fun _ => 0, σ₀⟩] : List RunStep).map RunStep.post).getLast
+      (List.cons_ne_nil _ _)).g.V.heap 0x100 = some gb from rfl] at hom; cases hom
   rw [show σ₁.g.V.heap 0x100 = some gb from rfl] at hop; cases hop
   rw [show σ₂.g.V.heap 0x100 = some g0 from rfl] at hou; cases hou
-  exact ⟨hsr, not_lentRun _⟩
+  exact ⟨hom', hr, hst, hsh, hsr, not_lentRun _⟩
 
 end Published
 
@@ -729,5 +737,40 @@ example : TRun (OwnStepM A [] Q₀ Q hf) (OtherStepP A [] Q Q hf)
     o', ho', hr⟩
 
 end WindowFirst
+
+/-! ## Another thread's ordinary exchange of the lent ref, a lent step
+
+`EnvStepP.lean`'s `NonVacuousRef`: another thread exchanges the scalar
+`g` (`0x100`) holds for a box, a `SharedWrite` of `g`, in `Q₃ ∩ P₃`.
+Lent to the call (`Q₀ = ∅`), its non-null word for another is a `LentStep`
+(`InPlaceStep`'s slot write): `TRun.lentWhileKept`, the core of
+`TRun.lentUntilPublished_of`, relates `g` by a `LentRun` across the
+exchange, which changes its body, a step no body-keeping premise admits. -/
+
+namespace Exchange
+
+open LeanObjectModelTests.EnvStepP.NonVacuousRef (Q₃ P₃ disc₃ step₃)
+
+theorem hM : ∀ a, Q₃ a → ¬ (fun _ => False) a → 0 < RefSwapRetained.hf a := fun a ha _ => by
+  rcases ha with rfl | rfl <;> decide
+
+example : LentRun (RefSwapRetained.hf 0x100) RefSwapRetained.g₀ (RefSwapRetained.g₀.1, RefSet.g₁.2) ∧
+    RefSet.g₁.2 ≠ RefSwapRetained.g₀.2 := by
+  obtain ⟨-, o, o', ho, ho', hr⟩ := TRun.lentWhileKept (A := A) (Q₀ := fun _ => False) (x := 0x100)
+    (R := fun _ _ v v' => v = RefSwapRetained.s ∧ v' = RefSwapRetained.s')
+    (.env ⟨step₃, rfl, rfl⟩ (.done _)) (disc₃.monoP fun _ h => h.elim) (fun _ h => h.elim) hM
+    (.inr rfl) id (fun _ _ _ _ _ hr _ o o' ho ho' => by
+      obtain ⟨rfl, rfl⟩ := hr
+      rw [show RefSwapRetained.s.g.V.heap 0x100 = some RefSwapRetained.g₀ from rfl] at ho; cases ho
+      rw [show RefSwapRetained.s'.g.V.heap 0x100 = some (RefSwapRetained.g₀.1, RefSet.g₁.2)
+        from rfl] at ho'; cases ho'
+      exact .inl (.inr (.inr ⟨rfl, .ref, .inr ⟨16, 1, 0x80, rfl, rfl, by decide, by decide⟩,
+        by decide⟩)))
+  rw [show RefSwapRetained.s.g.V.heap 0x100 = some RefSwapRetained.g₀ from rfl] at ho; cases ho
+  rw [show RefSwapRetained.s'.g.V.heap 0x100 = some (RefSwapRetained.g₀.1, RefSet.g₁.2)
+    from rfl] at ho'; cases ho'
+  exact ⟨hr, by decide⟩
+
+end Exchange
 
 end LeanObjectModelTests.LentPublished
