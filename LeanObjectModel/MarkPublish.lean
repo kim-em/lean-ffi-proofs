@@ -214,7 +214,9 @@ returns `r` at `V₂`, `rd₂` (`happ`, in its domain `hAD`, the thunk
 protected: `ApplyAux.nestRun`, as `ThunkForce.ownRun` runs it), whose
 continuation is the result's privacy (`ResultPrivate`) at the outcome
 `happ` selects (the result `r` at `V₂`, `rd₂`; at any other return of
-the closure's contract it asks nothing); then the result's marking
+the closure's contract it asks nothing: the guard is needed, asking it
+at every outcome being false for a code with a non-private outcome,
+`ApplyDom.unguarded_false`, `OutcomeGuard.lean`); then the result's marking
 (`MarkPhase`) from there, derived (`ThunkForceShared.MarkPhase.of_result`:
 none for a scalar or a shared result, the call's own marking run alone
 for an unshared one, `lean_mark_mt`'s domain derived,
@@ -251,7 +253,9 @@ theorem ThunkForceShared.ownRunPrivate {Q : Nat → Prop} {hf : Nat → Nat} {S 
 marking derived**: `ThunkForceShared.mixedRunApply` with no marking
 premise (`ThunkForceShared.mixedRunApplyWith`), the application's
 continuation the result's privacy (`ResultPrivate`) at the outcome
-`happ` selects (the result `r` at `V₂`, `rd₂`), the result's marking
+`happ` selects (the result `r` at `V₂`, `rd₂`; the guard is needed, as
+`ownRunPrivate`'s: `ApplyDom.unguarded_false` at a reachable walk finish,
+`OutcomeGuardMixed.lean`), the result's marking
 derived from it (`ThunkForceShared.MarkPhase.of_result`), as
 `ThunkForceShared.ownRunPrivate` takes it. The application is wholly
 after the walk, from `v₁`'s view (not the runtime's order, as
@@ -281,6 +285,74 @@ theorem ThunkForceShared.mixedRunApplyPrivate {Q : Nat → Prop} {hf : Nat → N
       let ⟨v, hph, _, hpub⟩ := ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
         (fun hs => by rw [hmu r]; simp [resultRefs, hs]) (hP rfl huV hurd)
       ⟨v, hph, hpub⟩
+
+/-- **An unguarded privacy continuation is refuted by one non-private
+outcome** (GUARD2-TEST, not trusted): if the application of `f` to `args`
+from `σ` (a state of the discipline, laid out, with well-formed tokens,
+idle, holding the call's arguments) has an outcome `(r, V₂, rd₂)` at whose
+every disciplined idle end `ResultPrivate` fails, then `ApplyDom` with the
+continuation `ResultPrivate Q hf`, asked at every outcome, is false: by
+`ApplyAux.nestRun` at that outcome. `ThunkForceShared.ownRunPrivate` and
+`ThunkForceShared.mixedRunApplyPrivate` ask `ResultPrivate` only at the
+outcome their `happ` selects (`w = r → u.g.V = V₂ → u.g.rd = rd₂ → …`);
+`ApplyDom.unguarded_false_of_field` gives the premise from a field of `Q`
+in the result's `MarkSet`, and `OutcomeGuard.lean`,
+`OutcomeGuardMixed.lean` instances at which the guarded domain holds. -/
+theorem ApplyDom.unguarded_false {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
+    {E : RuntimeEnv A} {fuel : Nat} {σ : RunState} {f : Nat} {args : List Nat} {r : Nat}
+    {V₂ : AllocView} {rd₂ : ByteReader}
+    (happ : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V₂, rd₂)))
+    (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle)
+    (hargs : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
+    (hnp : ∀ u : RunState, Discipline Q hf u → u.g.CallIdle → u.g.V = V₂ → u.g.rd = rd₂ →
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) →
+      ¬ ResultPrivate Q hf r u) :
+    ¬ ApplyDom A Ψ Q Q hf S E (ResultPrivate Q hf) fuel σ f args := fun hAD => by
+  obtain ⟨_, _, u, hrun, huV, hurd, hum, -, hui, hP⟩ :=
+    ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') fuel σ happ hAD hd hl ht
+      hidle hargs
+  exact hnp u (GRun.call (GRun.of_above hrun) hd).1 hui huV hurd hum hP
+
+/-- **A field of `Q` refutes the unguarded continuation**
+(`ApplyDom.unguarded_false`'s premise derived, not trusted): if the
+application has an outcome `y`, an object unshared at the outcome's view
+`V₂` with a field `q` of `Q`, itself unshared at `V₂`, then `ApplyDom`
+with `ResultPrivate Q hf` asked at every outcome is false. At the end the
+call holds `y` (`ApplyAux.nestRun`'s count equation), so `y`'s `MarkSet`
+exists (the sequential walk's end, `markRun_terminates_of`,
+`MarkRun.complete`, as `ThunkForceShared.MarkPhase.of_result` builds
+it), contains `y` and so `q`, and `ResultPrivate`'s third case fails at
+`q`. Nothing is asked of who held `y` before the application (a
+caller's frame's object a code declares a global, in the instances): that
+the code may retain it is a condition of the code's contract
+(`LiftStepOK`'s global roots), independent of the continuation. -/
+theorem ApplyDom.unguarded_false_of_field {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
+    {E : RuntimeEnv A} {fuel : Nat} {σ : RunState} {f : Nat} {args : List Nat} {y q : Nat}
+    {V₂ : AllocView} {rd₂ : ByteReader} {oy oq : Obj}
+    (happ : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (y, V₂, rd₂)))
+    (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle)
+    (hargs : ∀ q, argRefs (f :: args) q ≤ σ.mine q) (hys : ¬ IsScalar y)
+    (hy : V₂.heap y = some oy) (hyu : isUnshared oy.1.rc = true) (hq : q ∈ oy.2.refs)
+    (hqo : V₂.heap q = some oq) (hqu : isUnshared oq.1.rc = true) (hQ : Q q) :
+    ¬ ApplyDom A Ψ Q Q hf S E (ResultPrivate Q hf) fuel σ f args := by
+  refine ApplyDom.unguarded_false happ hd hl ht hidle hargs fun u hdu _ huV _ hum hP => ?_
+  have hmy : 0 < u.mine y := by
+    have h1 := hum y
+    have h2 := hargs y
+    have h3 : resultRefs y y = 1 := by simp [resultRefs, hys]
+    omega
+  have huy : u.g.V.heap y = some oy := by rw [huV]; exact hy
+  have huq : u.g.V.heap q = some oq := by rw [huV]; exact hqo
+  have hw : IsScalar y → u.g.V.heap y = none := fun h => absurd h hys
+  obtain ⟨S', hS, -⟩ := hdu.inv.1
+  obtain ⟨tE, hrE, heE⟩ := markRun_terminates_of (P := isUnshared) (f := markMtRc)
+    (fun _ h => isUnshared_markMtRc h) hS (.inr (by simp [LeanHeap.Live, huy])) hw
+    fun c hc o' ho' b hb => (((MarkReach.callAccessible hdu (by omega) hc).child hdu ho' hb).live_of hdu).1
+  have hM := (MarkRun.complete (fun _ h => isUnshared_markMtRc h) hw hrE heE).1
+  rcases hP with h | ⟨o', ho', hu'⟩ | h
+  · exact hys h
+  · rw [huy] at ho'; cases ho'; rw [hyu] at hu'; cases hu'
+  · exact (h _ hM q (hM.closed y (hM.root oy huy hyu) oy huy q hq oq huq hqu)).1 hQ
 
 /-- **The result's privacy, from the discipline**: at a state of the
 discipline with the call idle and the call or its caller holding the
