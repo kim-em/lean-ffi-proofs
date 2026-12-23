@@ -1906,7 +1906,20 @@ and its exit are on main.
     summary, entry, nesting, global-invariant, layout and frame results
     over it, `IRun.callGlobal_reads` among them; an application's
     ledger gains the resets its callees' marks leave on untracked
-    objects (`Apply.globalInv`, `UntrackedResets`).
+    objects (`Apply.globalInv`, `UntrackedResets`). S2: such an
+    observation is sequential (`ICallObs.Seq`, which `CodeSpec.LegalI`
+    asks of each sequential execution), so a marking code's run nests in
+    its caller's (`ILiftsAt.codeRunSeq`, its only other threads' steps
+    inside its marks' walks; `ApplyAux.nestRun`, no premise on the codes'
+    observations) and a sequential application is an interleaved one
+    with no other threads' step (`ApplyAux.toInterleaved_events`, at
+    `ApplyObsI.NoEnvE`); a mark's lift asks its domain (`MarkDom`, every
+    mark with a segment in it, `MarkSegmentP.markDom`); the allocator
+    premise counts the marks' growth requests beside the grants
+    (`AllocServesE`, `CallEvent.requests`). The merged statements over
+    observations of operations keep their names under
+    `CodeSpecs.OpsOnly` (`ApplyAux.toInterleaved`, the nest family),
+    each refuted without it (`SeqMarkSpec.lean`, `LentMark.lean`).
     Not yet covered: the C++ allocation service premise for a spilling
     walk's requests, so under the allocator premise a legal spec with
     progress returns or ends in a failed mark (`CodeSpec.returns_events`;
@@ -2531,8 +2544,11 @@ and its exit are on main.
     own steps between idle states (`ApplyAux.nestRunIdle`, through the
     `…Idle` forms of the phase runs, `GRun.callMutIdle`), where the call
     reserves nothing, so no own walk marks a lent object and its run is
-    an `InPlaceRun`. After SEQMARK-S2 these take `CodeSpecs.OpsOnly`
-    (see S2's pairing table); the Lent forms are the general ones.
+    an `InPlaceRun`. They take `CodeSpecs.OpsOnly` (S2, a permanent
+    premise: a code that marks a lent object refutes each,
+    `tests/LeanObjectModelTests/LentMark.lean`'s `nestKept_marking_false`,
+    `nestRunMut_marking_false`, `nestKept_or_published_marking_false`);
+    the Lent forms are the general ones.
     The lift's definitions take `P`, the mark segments' own steps
     `OwnStepM A Ψ Q₀ Q` (`MarkSegment.ret`, `.iRun`,
     `MarkFailSegment.permitted` given `Q₀ ⊆ Q` and the frame's references

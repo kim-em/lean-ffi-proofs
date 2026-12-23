@@ -22,7 +22,8 @@ makes one 256-byte worklist growth request:
   `CodeSpec.returns`'s conclusion, a return, does not hold of an
   observation of events. `CodeSpec.returns_events` concludes a return or
   a failed mark. A mark's growth request is a `new char[]`, not a Lean
-  allocator request, so `AllocServesE` does not reach it (SPILLSERVE).
+  allocator request: `AllocServesE` counts it against the bound but does
+  not promise it (SPILLSERVE).
 - **The contract theorems need `OpsOnly` for a `CallObs`.** The same
   spec's return is a legal outcome, but no observation of operations
   alone (`CallObs`) reaches it under `CallPost`. No operation moves a
@@ -32,6 +33,11 @@ makes one 256-byte worklist growth request:
   `∃ obs, CallPost …`, fails without `CodeSpec.OpsOnly`, and the spec is
   not `OpsOnly`. `CodeSpec.Legal.callPost_events` concludes
   `∃ io, SCallPost …`.
+- **`ApplyAux.toInterleaved` needs `OpsOnly`.** An application of a
+  closure of a marking code, legal among other threads, has no
+  transcript whose code observation is a `CallObs.toI`
+  (`toInterleaved_marking_false`); `Apply.toInterleaved_events` gives
+  one with no other threads' step (`ApplyObsI.NoEnvE`).
 -/
 
 namespace LeanObjectModelTests.SeqMarkSpec
@@ -384,5 +390,147 @@ example {E : RuntimeEnv A} : ∃ rd rd', ¬ (markSpec rd').OpsOnly ∧
       (.ok (0x100, Vf1, rd')) := by
   obtain ⟨rd, rd', hL, hP, hno⟩ := markSpec_no_callPost (E := E)
   exact ⟨rd, rd', fun hops => hno (hL.callPost hP hops), hL.callPost_events hP⟩
+
+
+/-! ## `ApplyAux.toInterleaved` needs `OpsOnly`
+
+`lean_apply_1(cF, 0x100)` of an exclusive closure `cF` (`0xC0`) of the
+marking code, from `Vf` with `cF` beside it: the release frees `cF`,
+leaving `Vf`, where the code marks `0x100`. Its observation has a mark
+event, so it is no `CallObs.toI`, and no transcript of the application
+is `ApplyObsI.NoEnv`. `ApplyAux.toInterleaved_events` gives one that is
+`ApplyObsI.NoEnvE`. -/
+
+/-- The marking code at the entry the application reaches, and no other. -/
+def mSpec (rd rd' : ByteReader) : CodeSpec :=
+  { markSpec rd' with Pre := fun xs V rd₀ => xs = [0x100] ∧ V = Vf ∧ rd₀ = rd }
+
+def mSpecs (rd rd' : ByteReader) : CodeSpecs := fun fn => if fn = 0x9000 then some (mSpec rd rd') else none
+
+def cF : Obj := (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x9000 1 [])
+
+/-- `Vf` with `cF` beside it, allocator-backed. -/
+def Vc : AllocView := ⟨.ofList ((0xC0, cF) :: MarkSpill.lf), [], [(0xC0, 24)]⟩
+
+theorem Vc_free : Vc.freeObj 0xC0 = Vf := by
+  have hH : Vc.heap.erase 0xC0 = Vf.heap := funext fun q => by
+    by_cases hq : q = 0xC0
+    · subst hq; simp only [LeanHeap.erase, ↓reduceIte]; rfl
+    · have hb : (q == 0xC0) = false := by simpa using hq
+      simp only [LeanHeap.erase, hq, ↓reduceIte, Vc, Vf, AllocView.ofHeap, LeanHeap.ofList, List.lookup, hb]
+  simp only [AllocView.freeObj, hH]
+  rfl
+
+theorem mLegal {E : RuntimeEnv A} {rd rd' : ByteReader} (hV : Vf.WF A rd)
+    (hw : MarkWrites [0x100] markMtRc Vf rd Vf1 rd') (hV' : Vf1.WF A rd') :
+    ∀ fn spec, mSpecs rd rd' fn = some spec → ∀ xs V rd₀, spec.Pre xs V rd₀ → spec.LegalI E xs V rd₀ := by
+  intro fn spec hS xs V rd₀ hpre
+  simp only [mSpecs] at hS
+  split at hS
+  · cases hS
+    obtain ⟨rfl, rfl, rfl⟩ := hpre
+    exact CodeSpec.Legal.legalI (fun _ _ _ _ _ => Iff.rfl) (markSpec_legal hV hw hV')
+  · cases hS
+
+theorem mApply {E : RuntimeEnv A} (rd rd' : ByteReader) :
+    Apply (mSpecs rd rd') E 0xC0 [0x100] Vc rd (.ok (0x100, Vf1, rd')) := by
+  refine ⟨by simp, ?_⟩
+  simp only [ApplyAux, List.length_cons, List.length_nil]
+  rw [ite_eq_right_of_eq_false _ _ (eq_false (by decide))]
+  refine ⟨cF.1, 0x9000, 1, [], rfl, ?_⟩
+  refine ⟨mSpec rd rd', rfl, Vf, rd, ?_, ⟨rfl, rfl, rfl⟩, obsRet rd', .inl ⟨rfl, rfl⟩⟩
+  refine ⟨cF.1, 0x9000, 1, [], rfl, ?_⟩
+  rw [ite_eq_left_of_eq_true _ _ (eq_true (show cF.1.rc = 1 from rfl))]
+  exact ⟨_, 24, rfl, by simp [Vc], Vc_free.symm, fun _ _ => rfl⟩
+
+/-- An observation with a mark event, or a failed mark's end, is no
+`CallObs`'s. -/
+theorem not_toI {rd' : ByteReader} {io : ICallObs} (h : io = obsRet rd' ∨ io = obsFail rd')
+    (obs : CallObs) : io ≠ obs.toI := by
+  rintro rfl
+  rcases h with h | h
+  · have := congrArg ICallObs.events h
+    simp only [obsRet, CallObs.toI] at this
+    cases e : obs.states with
+    | nil => rw [e] at this; cases this
+    | cons t ts => rw [e] at this; cases this
+  · have := congrArg ICallObs.ending h
+    simp only [obsFail, CallObs.toI] at this
+    cases e : obs.ending with
+    | none => rw [e] at this; cases this
+    | some _ => rw [e] at this; cases this
+
+/-- The code's observation in any transcript of `mApply`'s application
+is the marking code's. -/
+theorem mCode {rd rd' : ByteReader} {d : ApplyTarget} {xs : List Nat} {s : ApplySnap} {io : ICallObs}
+    {out : Outcome (Nat × AllocView × ByteReader)} (h : ApplyCodeI (mSpecs rd rd') d xs s io out) :
+    io = obsRet rd' ∨ io = obsFail rd' := by
+  obtain ⟨spec, hS, -, hx⟩ := h
+  simp only [mSpecs] at hS
+  split at hS
+  · cases hS
+    rcases hx with ⟨h, -⟩ | ⟨h, -⟩
+    · exact .inl h
+    · exact .inr h
+  · cases hS
+
+/-- **No transcript of the application is `ApplyObsI.NoEnv`**: its
+code's observation is the marking one. -/
+theorem not_noEnv {E : RuntimeEnv A} {rd rd' : ByteReader} {fuel : Nat} {obs : ApplyObsI Unit}
+    {out : Outcome (Nat × AllocView × ByteReader)}
+    (hA : ApplyAuxI (mSpecs rd rd') (ApplyPhaseB E) fuel 0xC0 [0x100] (Vc, rd) obs out) : ¬ obs.NoEnv := by
+  intro hne
+  cases hA with
+  | scalar hs => exact absurd hs (by decide)
+  | under _ hh hc =>
+    rw [hne.1] at hh
+    simp only [ApplyGap.endAt, Vc, cF, LeanHeap.ofList, List.lookup, beq_self_eq_true,
+      Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at hh
+    obtain ⟨-, -, h2, h3⟩ := hh
+    rw [← h2, ← h3] at hc; cases hc
+  | underAbort _ hh hc =>
+    rw [show _ = [] from hne] at hh
+    simp only [ApplyGap.endAt, Vc, cF, LeanHeap.ofList, List.lookup, beq_self_eq_true,
+      Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at hh
+    obtain ⟨-, -, h2, h3⟩ := hh
+    rw [← h2, ← h3] at hc; cases hc
+  | exact _ _ _ _ hc => obtain ⟨-, -, -, o, ho⟩ := hne; exact not_toI (mCode hc) o ho
+  | exactAbort _ _ _ _ hc => obtain ⟨-, -, o, ho⟩ := hne; exact not_toI (mCode hc) o ho
+  | over _ _ _ _ hc => obtain ⟨-, -, -, ⟨o, ho⟩, -⟩ := hne; exact not_toI (mCode hc) o ho
+  | overAbort _ _ _ _ hc => obtain ⟨-, -, o, ho⟩ := hne; exact not_toI (mCode hc) o ho
+
+/-- **`ApplyAux.toInterleaved`'s conclusion, without `OpsOnly`, is
+false** (here `Apply.toInterleaved`'s): the codes legal among other
+threads, an application with no transcript that is `ApplyObsI.NoEnv`. -/
+theorem toInterleaved_marking_false : ¬ ∀ (S : CodeSpecs) (E : RuntimeEnv A),
+    (∀ fn spec, S fn = some spec → ∀ xs V rd, spec.Pre xs V rd → spec.LegalI E xs V rd) →
+    ∀ (f : Nat) (args : List Nat) (V : AllocView) (rd : ByteReader)
+      (out : Outcome (Nat × AllocView × ByteReader)),
+      Apply S E f args V rd out →
+      ∃ obs : ApplyObsI Unit, obs.NoEnv ∧ ApplyI S (ApplyPhaseB E) f args (V, rd) obs out := by
+  intro h
+  obtain ⟨rd, rd', hV, hw, hV'⟩ := writesF
+  obtain ⟨obs, hne, -, hA⟩ := h _ (.anyRoom A) (mLegal hV hw hV') _ _ _ _ _ (mApply rd rd')
+  exact not_noEnv hA hne
+
+/-- The same for `ApplyAux.toInterleaved`. -/
+example : ¬ ∀ (S : CodeSpecs) (E : RuntimeEnv A),
+    (∀ fn spec, S fn = some spec → ∀ xs V rd, spec.Pre xs V rd → spec.LegalI E xs V rd) →
+    ∀ (fuel f : Nat) (args : List Nat) (V : AllocView) (rd : ByteReader)
+      (out : Outcome (Nat × AllocView × ByteReader)),
+      ApplyAux S E fuel f args V rd out →
+      ∃ obs : ApplyObsI Unit, obs.NoEnv ∧ ApplyAuxI S (ApplyPhaseB E) fuel f args (V, rd) obs out := by
+  intro h
+  obtain ⟨rd, rd', hV, hw, hV'⟩ := writesF
+  obtain ⟨obs, hne, hA⟩ := h _ (.anyRoom A) (mLegal hV hw hV') _ _ _ _ _ _ (mApply rd rd').2
+  exact not_noEnv hA hne
+
+/-- `Apply.toInterleaved_events` gives the application a transcript with
+no other threads' step (`ApplyObsI.NoEnvE`), which is not `NoEnv`. -/
+example {E : RuntimeEnv A} : ∃ rd rd', ∃ obs : ApplyObsI Unit, obs.NoEnvE ∧ ¬ obs.NoEnv ∧
+    ApplyI (mSpecs rd rd') (ApplyPhaseB E) 0xC0 [0x100] (Vc, rd) obs (.ok (0x100, Vf1, rd')) := by
+  obtain ⟨rd, rd', hV, hw, hV'⟩ := writesF
+  obtain ⟨obs, hne, hA⟩ := Apply.toInterleaved_events (mLegal (E := E) hV hw hV') (mApply rd rd')
+  exact ⟨rd, rd', obs, hne, not_noEnv hA.2, hA⟩
 
 end LeanObjectModelTests.SeqMarkSpec

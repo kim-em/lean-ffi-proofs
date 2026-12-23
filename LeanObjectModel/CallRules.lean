@@ -780,6 +780,29 @@ any, sequential at the state they reach. -/
 def ICallObs.Seq (io : ICallObs) (s : CallState) : Prop :=
   CallEvent.Seq s io.events ∧ ∀ e, io.ending = some e → e.Seq (CallEvent.after s io.events)
 
+/-- **A sequential call's events are its own operations and its own
+`lean_mark_mt`s**: no other thread's step and no exchange of a
+reference (`CallEvent.Seq` has neither). -/
+theorem CallEvent.Seq.own_or_mark : ∀ {s : CallState} {evs : List CallEvent}, CallEvent.Seq s evs →
+    ∀ e ∈ evs, (∃ t, e = .own t) ∨ ∃ w reqs V rd, e = .mark w reqs V rd
+  | _, [], _, _, he => nomatch he
+  | _, .own t :: evs, h, e, he => by
+    rcases List.mem_cons.mp he with rfl | he
+    · exact .inl ⟨t, rfl⟩
+    · exact CallEvent.Seq.own_or_mark (s := t) h e he
+  | _, .env _ _ :: _, h, _, _ => h.elim
+  | s, .mark w reqs V rd :: evs, h, e, he => by
+    rcases List.mem_cons.mp he with rfl | he
+    · exact .inr ⟨w, reqs, V, rd, rfl⟩
+    · exact CallEvent.Seq.own_or_mark (s := s.withView V rd) h.2 e he
+  | _, .refSwap _ _ :: _, h, _, _ => h.elim
+
+/-- A sequential call exchanges no reference: `CallEvent.Seq` has no
+`.refSwap` event. -/
+theorem CallEvent.Seq.not_refSwap {s : CallState} {evs : List CallEvent} (h : CallEvent.Seq s evs)
+    (x : Nat) (t : CallState) : CallEvent.refSwap x t ∉ evs := fun he => by
+  rcases h.own_or_mark _ he with ⟨_, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
+
 /-- **The trusted effect contract of a sequential call**, on `args` from
 `V` and `rd`, for the observation `io` of its execution (trusted,
 docs/TRUST.md): the contract among other threads (`ICallPost`) of an

@@ -651,11 +651,10 @@ the arguments `xs` at the view `V` and bytes `rd`, in the discipline,
 laid out, with well-formed tokens, holding the arguments' references
 and no storage token, for each successful execution of the code among
 other threads (`spec.ExecI`, observed as `io`, returning `g` at `V₂` and
-`rd₂`; each sequential one is among them as itself, `obs.toI`, for a
-code legal there, `CodeSpec.LegalI`; a sequential execution has no ref
-exchange and no mark, neither being a sequential operation, so a code
-whose sequential executions exchange a ref or mark is not yet legal so,
-queued as REFST and SEQMARK): along the other threads' steps
+`rd₂`; each sequential one is among them as itself for a code legal
+there, `CodeSpec.LegalI`, its observation sequential, `ICallObs.Seq`:
+its operations and its own marks, no ref exchange, no sequential event
+exchanging one, REFST): along the other threads' steps
 its events take from `κ` (`IEnvSteps`: none for a sequential one,
 `IEnvSteps.own`), it has a lifted run (`ILiftTrace`: the callee's own
 steps alone for each operation, the other threads' step for each of
@@ -1106,7 +1105,7 @@ arm's drops (`DecEach.ownRun`); `fix_args` (`FixArgs.ownRun`); a
 saturated call (`ReleaseClosure.nestRun`, then the code's run nested);
 an over-application (`OverCall.composeRun`: `OverCall`'s run, the code's
 nested, `OverReturn`'s), followed by the application of the code's
-result to the rest, recursively. Its own steps are an idle call's, to idle states (`ApplyAux.nestRunIdle`): each phase's (`…Idle`) and each code's, lifted from its operations (`ILiftsAt.codeRunIdle`), so its call marks nothing. -/
+result to the rest, recursively. Its own steps are an idle call's, to idle states (`ApplyAux.nestRunIdle`): each phase's (`…Idle`) and each code's, lifted from its operations (`ILiftsAt.codeRunIdle`), so its call marks nothing. That needs each code observed as operations alone (`CodeSpecs.OpsOnly`, `hops`, a permanent premise of the idle-call witness: a code that marks takes its walk's busy steps); `ApplyAux.nestRun` is the run with marks. -/
 theorem ApplyAux.nestRunIdle {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
     {P : Nat → RunState → Prop}
     (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x) (hops : CodeSpecs.OpsOnly S) :
@@ -1400,10 +1399,15 @@ updates** (`GRun.callMut`'s runs: the application's own steps protect
 `Q₀`, the other threads' steps and the discipline `Q`, each object of
 `Q` outside `Q₀` one the caller's frame holds, `hM`), returning normally
 (an `.ok` outcome: an abort, of the closure's code or of the runtime, is
-not covered). The run `ApplyAux.nestRunIdle` gives, a whole successful
-application as one run of the caller's (its code runs nested), each own
-step an idle call's (so the call's own marking takes no step along it),
-has a trace along which:
+not covered), for codes observed as operations alone
+(`CodeSpecs.OpsOnly`, S2, a permanent premise: a code whose execution
+marks a lent object refutes the statement,
+`tests/LeanObjectModelTests/LentMark.lean`'s `nestRunMut_marking_false`;
+the general form is `ApplyAux.nestRunMutLent`). The run
+`ApplyAux.nestRunIdle` gives, a whole successful application as one run
+of the caller's (its code runs nested), each own step an idle call's
+(so the call's own marking takes no step along it), has a trace along
+which:
 - every loan of the caller's live at the application's start is
   followed (`LoanTrace`, at the caller's frame, `TRun.loan`): with
   `TRun.loanOutcome`, the loaned object is live at the application's
@@ -1472,8 +1476,11 @@ witness has no marking walk of the call's (its phases' runs have none,
 and its code runs are lifted from the sequential observations'
 operations, `ILiftsAt.codeRunIdle`), which the statement does not say
 of its trace; for an object outside `Q` the loan's outcome is
-`nestRunMut`'s `LoanTrace`. The general form, over a run whose own
-marking may mark a lent object, is `ApplyAux.nestKeptLent` (at `Q₀`). -/
+`nestRunMut`'s `LoanTrace`. Its codes are observed as operations alone
+(`CodeSpecs.OpsOnly`, S2, permanent: a code whose execution marks the
+lent object refutes it, `LentMark.lean`'s `nestKept_marking_false`). The
+general form, over a run whose own marking may mark a lent object, is
+`ApplyAux.nestKeptLent` (at `Q₀`). -/
 theorem ApplyAux.nestKept {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     (hops : CodeSpecs.OpsOnly S) (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
@@ -1504,7 +1511,11 @@ shared or not (`ApplyAux.nestKept`'s premises but `hu`,
 `TRun.loan_kept_or_published`): live at every state of the witness's
 trace and at the end; or live up to one of the run's own steps, which
 publishes it (`OwnStepPublishes`: a shared thunk's or ref's write whose
-consumed reference reaches it). -/
+consumed reference reaches it). Its codes are observed as operations
+alone (`CodeSpecs.OpsOnly`, S2, permanent: a code whose execution marks
+the lent object refutes both disjuncts, `LentMark.lean`'s
+`nestKept_or_published_marking_false`); the general form is
+`ApplyAux.nestKeptLent_or_published`. -/
 theorem ApplyAux.nestKept_or_published {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     (hops : CodeSpecs.OpsOnly S) (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
@@ -1612,10 +1623,9 @@ of `Q₀` (`TRun.reserved_notQ₀`, at each state of the trace). An object
 outside `Q₀` is not covered: the statement is about a run of `OwnStepM A
 Ψ Q₀ Q hf`, whose own marking walks check `Q₀` alone and so may reserve
 such an object (an object of `Q \ Q₀` among them, `LentMark`). The witness
-built here has no marking walk (its phases' runs have none, and its
-code runs are lifted from `CallStep`, which has no marking operation),
-but its trace's steps are not stated so; for such an object the loan's
-outcome is `nestRunMutLent`'s `LoanTrace`.
+built here (`ApplyAux.nestRun`) takes a code's marking walks where its
+execution marks (`ILiftsAt.codeRunSeq`), its phases' runs none; for such
+an object the loan's outcome is `nestRunMutLent`'s `LoanTrace`.
 The `Q₀` form of `ApplyAux.nestKept`: the same existential witness, with
 a premise (`Q₀ x`) under which its proof route holds of every own run at
 `(Q₀, Q)` (`TRun.reserved_notQ₀`), not only of the idle-call one. -/
