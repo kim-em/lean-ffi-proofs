@@ -3089,6 +3089,44 @@ def RefSwapKeepsKept (B : Nat → Nat) (L : List InFlight) (D : List Nat)
   ∀ e ∈ L, e.src = none → ∀ o, s.view.heap e.target = some o → (rcKind o.1.rc).logical.isSome →
     Kept B L D s.view.heap e.target → Kept B L D t.view.heap e.target
 
+/-- **An exchange that takes no edge out of its ref keeps every kept
+object kept** (`RefSwapKeepsKept`'s sufficient condition): when the ref's
+new body has at least its old body's edges to each object, every path
+keeping an object is still there, the ref's header being unchanged. -/
+theorem RefSwapEffect.keepsKept_of_refs {B : Nat → Nat} {L : List InFlight} {D : List Nat}
+    {k : RefOp} {x : Nat} {t : CallState} (he : RefSwapEffect A G k s x t)
+    (hle : ∀ o, s.view.heap x = some o → ∀ o', t.view.heap x = some o' →
+      ∀ a, o.2.refs.count a ≤ o'.2.refs.count a) :
+    RefSwapKeepsKept B L D s k x t := by
+  intro _ _ _ _ _ _ hk
+  obtain ⟨o, size, v, v', rd', -, hx, -, -, -, -, -, -, rfl⟩ := he
+  have hH' : ∀ c, s.view.heap.set x (o.1, .sealed .ref size [v']) c =
+      if c = x then some (o.1, .sealed .ref size [v']) else s.view.heap c := fun _ => rfl
+  refine Kept.transport_refs (fun c oc _ hc => ?_) (fun c oc hc hl => ?_) hk
+  · by_cases hcx : c = x
+    · subst hcx
+      have ht : ({ s.view with heap := s.view.heap.set c (o.1, .sealed .ref size [v']) } :
+          AllocView).heap c = some (o.1, .sealed .ref size [v']) := by simp [hH']
+      exact ⟨_, ht, hle oc hc _ ht⟩
+    · exact ⟨oc, by simp [hH', hcx]; exact hc, fun _ => Nat.le_refl _⟩
+  · by_cases hcx : c = x
+    · subst hcx
+      rw [hx] at hc; cases hc
+      have ht : ({ s.view with heap := s.view.heap.set c (o.1, .sealed .ref size [v']) } :
+          AllocView).heap c = some (o.1, .sealed .ref size [v']) := by simp [hH']
+      exact ⟨_, ht, hl⟩
+    · exact ⟨oc, by simp [hH', hcx]; exact hc, hl⟩
+
+/-- **An exchange out of a slot holding no reference keeps every kept
+object kept** (`RefSwapEffect.keepsKept_of_refs`): a scalar's or the
+empty slot's, a scalar-for-scalar swap or a put into an empty slot, at
+any ledger. -/
+theorem RefSwapEffect.keepsKept_of_nil {B : Nat → Nat} {L : List InFlight} {D : List Nat}
+    {k : RefOp} {x : Nat} {t : CallState} (he : RefSwapEffect A G k s x t)
+    (hnil : ∀ o, s.view.heap x = some o → o.2.refs = []) :
+    RefSwapKeepsKept B L D s k x t :=
+  he.keepsKept_of_refs fun o ho _ _ a => by rw [hnil o ho]; exact Nat.zero_le _
+
 /-- An exchange is of a ref the call reads. -/
 theorem RefSwapEffect.reads {k : RefOp} {x : Nat} {t : CallState} (he : RefSwapEffect A G k s x t) :
     s.Reads G x := by

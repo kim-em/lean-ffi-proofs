@@ -235,4 +235,24 @@ theorem frame_from {E : RuntimeEnv A} :
 
 end CutFrom
 
+/-! ## The device's sufficient conditions (test 9)
+
+An exchange out of a slot holding no reference keeps every kept object
+kept (`RefSwapEffect.keepsKept_of_nil`), at any ledger: here
+`TakePutST`'s put into the slot its take emptied, at a ledger with a
+pending increment of the box it puts. -/
+
+namespace Devices
+
+open LeanObjectModelTests.MarkEvent.SwapLift (G)
+open TakePutST
+
+theorem put_empty (B : Nat → Nat) :
+    RefSwapKeepsKept B [.incPending 0x80] [] tK .put 0x100 tP :=
+  effP.keepsKept_of_nil fun o ho => by
+    have : tK.view.heap 0x100 = some gN := by simp [tK, LeanHeap.set]
+    rw [this] at ho; cases ho; decide
+
+end Devices
+
 end LeanObjectModelTests.RefSTApply
