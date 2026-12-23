@@ -2282,7 +2282,72 @@ and its exit are on main.
     `ThunkGetOwn.ownRun` (`ThunkGetOwnDom`: the forcing's domain on the
     unforced path, and the result's increment, `OwnStepM.incRun`, the
     value not a protected object at a positive count other than `t`)
-    follow; the result's reference is the call's. Non-vacuity
+    follow; the result's reference is the call's. The scalar word bound
+    is derived where the forcing runs (FORCE-WORD-BOUND): an
+    application's result is its closure word or below `addrSpace`
+    (`ApplyAux.nestRunWord`, of which `ApplyAux.nestRun` is the
+    projection: `fix_args`'s fresh block, a code's normal return by its
+    contract's `ICallPost`, recursively over an over-application), and
+    the closure word is a field of the laid-out thunk
+    (`Discipline.thunk_closure_lt_held`,
+    `Discipline.thunk_closure_lt_reach`). The canonical forms over
+    `ForceDomW` (`ForceDom` without that clause) are
+    `ThunkForce.ownRunW`, `ThunkGetAny.ownRunW` and the field and
+    frame-lent families' `ThunkForce` and `ThunkGetAny` `…W`, eight in
+    all; the merged names are wrappers of them through `ForceDom.toW`.
+    In the `ThunkGetAny` forms the forcing-only premises are asked only
+    of an unforced thunk (Codex r5–r7), so a cached read asks no forcing
+    loan: `ThunkGetAny.ownRunW` asks `Q t` and `1 ≤ hf t`, and
+    `ThunkGetAny.ownRunLentW` `¬ Q t` and `1 ≤ hf t`, only of an
+    unforced thunk; `ThunkGetAny.ownRunFieldW` asks the parent's
+    protected path and `¬ Q t` only of an unforced thunk and the
+    parent's reach only of a forced one, whose branch, a read with no
+    step, returns it with the edge; `ThunkGetAny.ownRunField_directW`
+    asks the parent held and protected only of an unforced thunk and
+    its reach only of a forced one. Further localizations are listed
+    under FORCE-W-DOMAIN. The `ThunkGetOwn` names have no `…W` forms
+    yet and keep their merged proofs until FORCE-W-DOMAIN designs their
+    domain: `ownRun`, `ownRunField`, `ownRunField_direct` and
+    `ownRunLent` over `ThunkGetOwnDom`, through the `ThunkGetAny`
+    wrappers; `ownRunFieldShared`, `ownRunFieldSharedInc` and
+    `ownRunLentSharedInc` over `ApplyDom` with the scalar-word premise
+    `hsc`, through the shared `ThunkForce` wrappers
+    (`ThunkForce.ownRunFieldShared`, `ThunkForce.ownRunLentShared`). Sixteen theorems
+    that take `ApplyDom` directly drop the merged scalar-word premise
+    `hsc` in their `…W` forms, in three families: the winner's forcing
+    of a thunk shared at entry (`ThunkForceShared.ownRunWithW`,
+    `ownRunW`, `ownRunPrivateW`, `ownRunDisjointW`); the mixed path,
+    whose `ShareWalk` shares the thunk before the application, which
+    runs from the walk's end (`ThunkForceShared.mixedRunApplyWithW`,
+    `mixedRunApplyW`, `mixedRunApplyPrivateW`,
+    `mixedRunApplyDisjointW`); and the field and frame-lent forcings of
+    an unshared thunk the closure's code makes shared, each from its
+    `SharedWithW` root (`ThunkForce.ownRunFieldSharedWithW`,
+    `ThunkForce.ownRunFieldSharedW`,
+    `ThunkForce.ownRunFieldSharedDisjointW`,
+    `ThunkGetAny.ownRunFieldSharedW`;
+    `ThunkForce.ownRunLentSharedWithW`, `ThunkForce.ownRunLentSharedW`,
+    `ThunkForce.ownRunLentSharedDisjointW`,
+    `ThunkGetAny.ownRunLentSharedW`).
+    So does `ThunkForceShared.winnerRun_markedW` (in `MarkPublish.lean`),
+    whose marking's root is a live object, and which derives the
+    marking's `hpub` as well (the root unshared at the marking's start
+    and shared at its idle end, `Discipline.reach_shared`);
+    `ThunkForceShared.ownRunWithW` and `ThunkForceShared.ownRunW` (in
+    `OwnForceMixed.lean`) also drop the equality `v.mine = u₀.mine` from
+    their marking callbacks (`ThunkForceShared.MarkPhase.mine_eq`).
+    Their merged names are wrappers that ignore `hsc`, but for
+    `ThunkForceShared.ownRunWith`, `ThunkForceShared.ownRun` and
+    `ThunkForceShared.winnerRun_marked`, which keep their own proofs in
+    `OwnForceShared.lean` (their canonical forms are downstream), each
+    merged statement unchanged. `ForceDomW` is strictly weaker on an
+    arbitrary state (`tests/LeanObjectModelTests/ForceWord.lean`,
+    `forceDom_not_of_W`). Five helpers handed a supplied run (and, for
+    `ownRunAt` and `shareThenWin`, a bare `Apply1` outcome) but no
+    `ApplyDom`, so no code's legality, keep `hsc` as a real premise
+    (`ThunkForceShared.winnerRun`, `ThunkForceShared.ownRunAt`,
+    `ThunkForceShared.mixedRun`, `ThunkForceShared.mixedRunAt`,
+    `ThunkForceShared.shareThenWin`). Non-vacuity
     (`tests/LeanObjectModelTests/OwnForce.lean`): an unforced thunk
     whose exclusive closure's code returns its scalar argument with no
     step (its sequential contract met, `CodeLiftsAt`, and so its
@@ -4013,6 +4078,26 @@ and its exit are on main.
 
 ## Open items
 
+- FORCE-W-DOMAIN (owner: HKEEP), after FORCE-WORD-BOUND: the domain of
+  `lean_thunk_get_own` over `ForceDomW`, designed once, and the
+  `ThunkGetOwn` `…W` forms over it in one PR (a Codex ideal-design
+  opinion on the domain's shape, then a design review before code).
+  Starting scope, from FORCE-WORD-BOUND's Codex round 6: the result's
+  increment clause asked of the selected return alone, where
+  `ThunkGetOwnDom` asks it of every return of the application; the
+  cached clause asked only of a heap (non-scalar) value; and, on a cached branch, local premises
+  (the invariant and idle state for a scalar value, the increment's
+  own facts for a heap one) in place of the full discipline and
+  layout. From round 7: on the cached field and lent paths, which
+  increment under `Q`, `¬ Q t` asked only when the cached result is
+  the thunk itself at a positive count; and the `ThunkGetAny` forms'
+  remaining premises re-examined against the same cached/forced split
+  (none known after round 7).
+- MARK-MEMBER-FACTOR is closed by #188's `GRun.markTodoOwned`.
+  Factoring the membership premise into the state was rejected as a
+  premise trade: a `DisciplineP` strengthening would weaken merged
+  theorems. The assessment is at
+  https://github.com/kim-em/lean-object-model/pull/188#issuecomment-7991567097.
 - `RCSoundMT`, the domain of a drop, assumes no reference is in flight
   between threads on the objects it bounds. The global invariant
   (`GlobalCount`) records such transfers, and gives `RCSoundMT` when

@@ -1291,14 +1291,15 @@ theorem ApplyAux.nestRunIdle {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Cod
       rw [argRefs_cons_result] at hu
       rw [argRefs_cons_obj hfs]; omega
 
-/-- **`lean_apply_n(f, args)` as one caller run, its codes' marks
-included** (S2): `ApplyAux.nestRunIdle`'s run without the idle states
-and with no premise on the codes' observations, each code's run built
-from its sequential execution (`ILiftsAt.codeRunSeq`: its operations'
-own steps and its marks' walks alone, no other threads' step), the
-phases' as `ApplyAux.nestRunIdle`'s (`…Idle`, its idle states
-dropped). -/
-theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
+/-- **`lean_apply_n(f, args)` as one caller run, with its result's
+word** (FORCE-WORD-BOUND): `ApplyAux.nestRun`'s run, and the result is
+`f` (the scalar arm, an erased function returned) or below `addrSpace`:
+`fix_args`'s fresh block (`FixArgs.result_lt`), or the code's result,
+a machine word by its contract among other threads at its entry
+(`ILiftsAt`'s `CodeSpec.LegalI`, whose `ICallPost` bounds a normal
+return), an over-application's by recursion on the code's result.
+`ApplyAux.nestRun` is its projection. -/
+theorem ApplyAux.nestRunWord {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
     {P : Nat → RunState → Prop}
     (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x) :
     ∀ (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
@@ -1307,7 +1308,7 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
       ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args →
       Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → σ.g.CallIdle →
       (∀ q, argRefs (f :: args) q ≤ σ.mine q) →
-      ∃ (c p : Nat → Nat) (u : RunState),
+      (r = f ∨ r < addrSpace) ∧ ∃ (c p : Nat → Nat) (u : RunState),
         GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧
             ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Ψ Q hf) c p σ u ∧
         u.g.V = V' ∧ u.g.rd = rd' ∧
@@ -1328,7 +1329,7 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
       have hmeq : ∀ q, u.mine q + argRefs (r :: args) q = σ.mine q + resultRefs r q := fun q => by
         rw [argRefs_cons_scalar hfs]; simp only [resultRefs, hfs, not_true_eq_false, and_false,
           ↓reduceIte]; have := hm q; omega
-      refine ⟨c, _, u, ((hr.anyMIdle.aboveMIdle fun q => ?_).mono (fun _ _ _ _ h => ⟨h.1.1, h.2⟩)
+      refine ⟨.inl rfl, c, _, u, ((hr.anyMIdle.aboveMIdle fun q => ?_).mono (fun _ _ _ _ h => ⟨h.1.1, h.2⟩)
         (fun _ _ _ _ h => h)), hV, hrd, hmeq, hh, hui,
         hPd _ _ hdec u ⟨(hrQ.callMut hd hQ₀ hM).1, hrQ.laidMut hd hQ₀ hM hl, hrQ.tokensMut hd hQ₀ hM hl ht,
           hui, hV, hrd, hmeq, hh, fun q => ?_, hK, hD, hdl, hra, hrv, hmk, hpd, hmt⟩⟩
@@ -1359,7 +1360,7 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
           u₁.g.CallIdle) ∧ ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Ψ Q hf) _ _ σ _ :=
         hrun.anyM_aboveIdle.above_mono (fun q => by rw [argRefs_cons_obj hfs]; omega)
       have hrQ := hrun'.of_above.ofIdle
-      refine ⟨_, _, _, hrun'.mono (fun _ _ _ _ h => ⟨h.1.1, h.2⟩) (fun _ _ _ _ h => h), rfl, rfl, ?hm, rfl, hidle,
+      refine ⟨.inr (FixArgs.result_lt h), _, _, _, hrun'.mono (fun _ _ _ _ h => ⟨h.1.1, h.2⟩) (fun _ _ _ _ h => h), rfl, rfl, ?hm, rfl, hidle,
         hPu r V' rd' h _ ⟨(hrQ.callMut hd hQ₀ hM).1, hrQ.laidMut hd hQ₀ hM hl, hrQ.tokensMut hd hQ₀ hM hl ht,
           hidle, rfl, rfl, ?hm, rfl, fun q => ?_, ⟨K, hKS, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl,
           funext fun b => propext ⟨fun h => ((hmt b).1 h).1, fun h => (hmt b).2 ⟨h, hd.tokens.2 b (.inl h)⟩⟩⟩⟩
@@ -1383,11 +1384,15 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
       have hc := hcode spec hS V₁ rd₁ hrel s₁ hRE
       obtain ⟨io, hio⟩ := hpost
       obtain ⟨hioI, hseq⟩ := (hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h) hpre).1.1 io _ hio
+      have hrA : r < addrSpace := by
+        have hpo := ((hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h) hpre).1.2 io _ hioI).1
+        simp only [ICallPost] at hpo
+        exact hpo.1
       obtain ⟨c', p', t, hcal, htV, htrd, htm, -, hti, hPt⟩ :=
         ILiftsAt.codeRunSeq hQ₀ (calleeHf_pos hM) hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h) hpre
           io r V' rd' hioI hseq
       obtain ⟨hrun, hmres⟩ := hk (hcal.mono (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim)
-      refine ⟨_, _, _, hrun.above_mono (fun q => by rw [argRefs_cons_obj hfs]; omega), htV, htrd,
+      refine ⟨.inr hrA, _, _, _, hrun.above_mono (fun q => by rw [argRefs_cons_obj hfs]; omega), htV, htrd,
         fun q => ?_, hhf, hti, hPt⟩
       simp only [hmres, htm, argRefs_cons_obj hfs]; have := hargs q; omega
     | over rf =>
@@ -1408,6 +1413,10 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
       have hc := hnext spec hS n V₀ rd₀ hoc s₁ hOE
       obtain ⟨io, hio⟩ := hpost
       obtain ⟨hioI, hseq⟩ := (hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h) hpre).1.1 io _ hio
+      have hgA : g < addrSpace := by
+        have hpo := ((hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h) hpre).1.2 io _ hioI).1
+        simp only [ICallPost] at hpo
+        exact hpo.1
       obtain ⟨c', p', t, hcal, htV, htrd, htm, -, hti, hP, hcont⟩ :=
         ILiftsAt.codeRunSeq hQ₀ (calleeHf_pos hM) hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h)
           hpre io g V₂ rd₂ hioI hseq
@@ -1422,7 +1431,7 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
           σ.mine q + resultRefs g q := fun q => by
         have := hargs q; have := htk q; have := hsub q; have := hle₁ q
         rw [h3m]; simp only [RunState.resume, htm, hm, argRefs_append]; omega
-      obtain ⟨c₄, p₄, u, hrun₄, huV, hurd, hum, huhf, hui, hPu⟩ := ApplyAux.nestRun hQ₀ hM fuel σ₃
+      obtain ⟨hrg, c₄, p₄, u, hrun₄, huV, hurd, hu', huhf, hui, hPu⟩ := ApplyAux.nestRunWord hQ₀ hM fuel σ₃
         (by rw [h3V, h3rd]; exact hrec)
         (hcont V₃ rd₃ hret' σ₃ hOX) hd₃ hl₃ ht₃ h3idle
         fun q => by
@@ -1433,10 +1442,36 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
             rw [argRefs_cons_obj hfs]; have := htk q; omega).append
           (hrun₄.above_mono fun q => by
             rw [argRefs_cons_obj hfs, argRefs_cons_result]; have := hm₃ q; have := htk q; omega)
-      refine ⟨_, _, u, hA, huV, hurd, fun q => ?_, by rw [huhf, h3hf], hui, hPu⟩
-      have hu := hum q; have := hm₃ q; have := htk q
+      refine ⟨.inr (hrg.elim (fun e => e ▸ hgA) id), _, _, u, hA, huV, hurd, fun q => ?_, by rw [huhf, h3hf], hui,
+        hPu⟩
+      have hu := hu' q; have := hm₃ q; have := htk q
       rw [argRefs_cons_result] at hu
       rw [argRefs_cons_obj hfs]; omega
+
+/-- **`lean_apply_n(f, args)` as one caller run, its codes' marks
+included** (S2): `ApplyAux.nestRunIdle`'s run without the idle states
+and with no premise on the codes' observations, each code's run built
+from its sequential execution (`ILiftsAt.codeRunSeq`: its operations'
+own steps and its marks' walks alone, no other threads' step), the
+phases' as `ApplyAux.nestRunIdle`'s (`…Idle`, its idle states
+dropped). -/
+theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
+    {P : Nat → RunState → Prop}
+    (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x) :
+    ∀ (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+      {rd' : ByteReader},
+      ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')) →
+      ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args →
+      Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → σ.g.CallIdle →
+      (∀ q, argRefs (f :: args) q ≤ σ.mine q) →
+      ∃ (c p : Nat → Nat) (u : RunState),
+        GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧
+            ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Ψ Q hf) c p σ u ∧
+        u.g.V = V' ∧ u.g.rd = rd' ∧
+        (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+        u.g.CallIdle ∧ P r u
+  | fuel, σ, _, _, _, _, _, h, hdom, hd, hl, ht, hidle, hw =>
+    (ApplyAux.nestRunWord hQ₀ hM fuel σ h hdom hd hl ht hidle hw).2
 
 /-- **`lean_apply_n(f, args)` lending the caller's objects for in-place
 updates** (`GRun.callMut`'s runs: the application's own steps protect
