@@ -1696,7 +1696,18 @@ and its exit are on main.
     persistent one, and the counts in range; what a later state reads
     its entry read or is fresh (`StepBack`), no operation changes a
     persistent object (`CallStep.keep_persistent`), and the objects of
-    `Q` are present (`Discipline.present`). The entry conditions are
+    `Q` are present (`Discipline.present`). LiftStepOK asks nothing of
+    the storage operations that change `pending`: each lifted `.own`
+    event is one CallStep (ILiftsAtP → LegalI → ICallPost → IRun.own;
+    IRun.legalRun_own), and publish's slot was empty
+    (CallStep.liftPublishOp). A storage step that keeps the view and
+    held counts and changes bytes — a raw-block initialization
+    (CallStep.init) that writes, or, on bare call states only, a freeRaw
+    of a block not in `pending` (a lifted freeRaw's block is pending,
+    CallStep.liftFreeRawOp, so it changes `pending`) — is matched by the
+    write clause with o' = o, which asks ¬Q ∧ StaleOnly of each count-1
+    object the call holds: conservative, and the gap LIFTSTEP-INIT
+    closes. The entry conditions are
     sufficient, not exact (a run never touching an object of `Q` it can
     read fails `protect`, as Codex's round 2 has it; such runs still
     lift step by step through `CallStep.liftOwn`). Each entry condition
@@ -2378,7 +2389,7 @@ and its exit are on main.
     `ThunkForce.ownRunLentSharedDisjointW` do), through `…WithW` forms
     at any continuation turned into `ResultPrivate` at that end; the
     merged names are their `ResultPrivate` instances and ignore `hsc`.
-    LiftStepOK asks nothing of the storage operations that change `pending`: each lifted `.own` event is one CallStep (ILiftsAtP → LegalI → ICallPost → IRun.own; IRun.legalRun_own), and publish's slot was empty (CallStep.liftPublishOp). A storage step that keeps the view and held counts and changes bytes — a raw-block initialization (CallStep.init) that writes, or, on bare call states only, a freeRaw of a block not in `pending` (a lifted freeRaw's block is pending, CallStep.liftFreeRawOp, so it changes `pending`) — is matched by the write clause with o' = o, which asks ¬Q ∧ StaleOnly of each count-1 object the call holds: conservative, and the gap LIFTSTEP-INIT closes. Sixteen theorems
+    Sixteen theorems
     that take `ApplyDom` directly drop the merged scalar-word premise
     `hsc` in their `…W` forms, in three families: the winner's forcing
     of a thunk shared at entry (`ThunkForceShared.ownRunWithW`,
