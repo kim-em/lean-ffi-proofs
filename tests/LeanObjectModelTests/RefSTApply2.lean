@@ -362,7 +362,7 @@ theorem dec100 : DecRef 0x100 W₂ sd₂ (.ok (W₃, sd₃)) :=
 
 theorem run {E : RuntimeEnv A} : IRun E (fun _ => False) (CallState.entry sxs W₁ sd₁) sEvents u₂ :=
   .refSwap effect
-    (.own (.drop (show 0 < u₁.held 0x100 by decide) (taskFree_of W₂_heap) dec100) (.nil _))
+    (.own (.drop (show 0 < u₁.held 0x100 by decide) (LeanObjectModelTests.ApplyRefSet.taskFree_of W₂_heap) dec100) (.nil _))
 
 theorem u₂_held : u₂.held = resultRefs (box 0) := funext fun q => by
   have hr : resultRefs (box 0) q = 0 := by simp [resultRefs, box_isScalar]
@@ -678,8 +678,8 @@ theorem decc : DecRef 0x40 Z₁ zd₁ (.ok (Z₂, zd₁)) :=
       simpa [LeanHeap.erase, this] using hc'
     rw [hc] at hc''; cases hc''; exact absurd rfl hne⟩
 
-theorem taskFreeC : TaskFree Z₁.heap 0x40 := fun _ _ o ho _ => by
-  have ho' : zH xR' _ = some o := by rw [← Z₁_heap]; exact ho
+theorem taskFreeC : TaskFree Z₁.heap 0x40 := fun c _ o ho _ => by
+  have ho' : zH xR' c = some o := by rw [← Z₁_heap]; exact ho
   rcases zH_some ho' with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> intro _ _ e <;> cases e
 
 theorem taskFreeX : TaskFree Z₂.heap 0x100 := fun c _ o ho _ => by
