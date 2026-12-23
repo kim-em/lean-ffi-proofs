@@ -1899,22 +1899,44 @@ and its exit are on main.
     yet reaches a failing segment from an aborting execution (the abort
     clause of `ICallPost` is read by `CodeSpec.LegalI`, but no lift of
     an aborting execution's events is stated).
+    A code's sequential executions, which may mark
+    (`Runtime.markMultiThreaded` on an owned object, say), are observed
+    as events (`SCallPost`; no mark is a `CallStep`), which
+    `CodeSpec.Exec` and `CodeSpec.Legal` read (SEQMARK-S2), with the
+    summary, entry, nesting, global-invariant, layout and frame results
+    over it, `IRun.callGlobal_reads` among them; an application's
+    ledger gains the resets its callees' marks leave on untracked
+    objects (`Apply.globalInv_events`, `UntrackedResets`; the merged
+    `Apply.globalInv` family keeps its statement, which asks only some
+    skips, the resets padded as skips, `CallGlobal.pad_resets`). S2: such an
+    observation is sequential (`ICallObs.SeqX`, its own ref exchanges
+    admitted, which `CodeSpec.LegalI`
+    asks of each sequential execution), so a marking code's run nests in
+    its caller's (`ILiftsAt.codeRunSeq`: a run of the code's own steps
+    alone, its marks' walks run solo, `MarkSegment.soloRun`, no other
+    threads' step; `ApplyAux.nestRun`, no premise on the codes'
+    observations) and a sequential application is an interleaved
+    transcript with no boundary step and no `.env` event
+    (`ApplyAux.toInterleaved_events`, at `ApplyObsI.NoEnvE`, a claim on
+    the events, not on a run realizing them); a mark's lift asks its domain (`MarkDom`, every
+    mark with a segment in it, `MarkSegmentP.markDom`); the allocator
+    premise counts the marks' growth requests beside the grants
+    (`AllocServesE`, `CallEvent.requests`) and ranges over prefixes
+    with the call's own ref exchanges (`CallEvent.SeqX`). The merged statements over
+    observations of operations keep their names under
+    `CodeSpecs.OpsOnly` (`ApplyAux.toInterleaved`, the nest family) or
+    the callee's `CodeSpec.OpsOnly` (`CodeCall.post`, `CodeCall.globalInv`),
+    each refuted without it (`SeqMarkSpec.lean`, `LentMark.lean`).
     Not yet covered: the C++ allocation service premise for a spilling
-    walk's requests (queued as SPILLSERVE); a mark as a sequential operation (`CallStep`
-    has none), carried by `obs.toI` as a `mark` event (until then a code
-    whose sequential executions mark, `Runtime.markMultiThreaded` on an
-    owned object, say, cannot meet `CodeSpec.LegalI`'s sequential
-    clause; a sequential call's marks are its observation as events,
-    `SCallPost`, with the summary, entry, nesting, global-invariant,
-    layout and frame results over it, `IRun.callGlobal_reads` among
-    them; restating `CodeSpec.Exec` and `CodeSpec.Legal` over it is
-    queued as SEQMARK-S2); a
+    walk's requests, so under the allocator premise a legal spec with
+    progress returns or ends in a failed mark (`CodeSpec.returns_events`;
+    queued as SPILLSERVE); a
     stuck single-threaded ref's exchange (STREF); the single-threaded
     path of `lean_st_ref_swap` as a contract operation (`CallStep.write`'s
-    `InPlace` admits no ref), and a ref exchange as a sequential
-    operation that `obs.toI` carries as a `refSwap` event (until then a
-    code whose sequential executions exchange a ref cannot meet
-    `CodeSpec.LegalI`'s sequential clause; both queued as REFST); and the
+    `InPlace` admits no ref; queued as REFST; a ref exchange on the
+    atomic path is a sequential event, `CallEvent.SeqX`, which
+    `CodeSpec.LegalI` asks, S2, while `CallEvent.Seq` and `SCallPost`
+    stay exchange-free); and the
     application-level `Ref.set` (mark, exchange, drop of the old value),
     tested through `lean_apply_2` with the mark's fast path (A3d-4,
     `tests/LeanObjectModelTests/ApplyRefSet.lean`, below); the walking
@@ -2063,8 +2085,10 @@ and its exit are on main.
     (`rTraceE`) and the nested run (`rApplySE_run`, `g` holding `v`, `w`
     freed) still hold. The code's sequential executions
     are none (`Exec := False`): a ref exchange is no sequential operation
-    yet, so its `LegalI` sequential clause holds vacuously
-    (REFST-SETTEST, with REFST). The walking mark (an unshared `v`) at the
+    yet, so its `LegalI` sequential clause holds vacuously; that clause
+    admits the call's own exchanges (`ICallObs.SeqX`, S2,
+    `MarkEvent.lean`'s `SwapSeq`), and stating this code's `Exec` with
+    its exchange is REFST-SETTEST's (with REFST). The walking mark (an unshared `v`) at the
     application level stays untested until A3d-4W. The
     P-indexed (`Pw ≠ ⊥`) proofs of the interleaved application are
     APPLYI-P's. The composed run's form is `GRun` from the entry
@@ -2529,8 +2553,11 @@ and its exit are on main.
     own steps between idle states (`ApplyAux.nestRunIdle`, through the
     `…Idle` forms of the phase runs, `GRun.callMutIdle`), where the call
     reserves nothing, so no own walk marks a lent object and its run is
-    an `InPlaceRun`. After SEQMARK-S2 these take `CodeSpecs.OpsOnly`
-    (see S2's pairing table); the Lent forms are the general ones.
+    an `InPlaceRun`. They take `CodeSpecs.OpsOnly` (S2, a permanent
+    premise: a code that marks a lent object refutes each,
+    `tests/LeanObjectModelTests/LentMark.lean`'s `nestKept_marking_false`,
+    `nestRunMut_marking_false`, `nestKept_or_published_marking_false`);
+    the Lent forms are the general ones.
     The lift's definitions take `P`, the mark segments' own steps
     `OwnStepM A Ψ Q₀ Q` (`MarkSegment.ret`, `.iRun`,
     `MarkFailSegment.permitted` given `Q₀ ⊆ Q` and the frame's references

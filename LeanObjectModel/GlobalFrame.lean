@@ -772,6 +772,27 @@ theorem CallState.ReadsLaid.globalFrame_markMt {s : CallState} {w : Nat} {V : Al
   · obtain ⟨o, h0, ht0, -⟩ := markRc_tracked ho' ht
     exact ⟨o, h0, ht0⟩
 
+/-- **A failed mark keeps the caller's part** up to its failure
+(`CallState.ReadsLaid.globalFrame_markMt`): the walk wrote only the
+count words of the objects it marked before the refused request
+(`MarkFails`, `MarkWrites` on `tw.done`), each live, and changed no
+shape, block or other byte. -/
+theorem CallState.ReadsLaid.globalFrame_markFailed {s : CallState} {w k : Nat} {V : AllocView}
+    {rd : ByteReader} (hl : s.ReadsLaid A R resv)
+    (hm : MarkMtResult w s.view s.bytes (.failed k V rd)) :
+    GlobalFrame ext L resv s.view s.bytes V rd := by
+  obtain ⟨X, hX, -⟩ := hl.laid
+  have hres : ∀ b ∈ resv, b ∈ s.view.pending := fun b hb => (hl.reserved b hb).1
+  obtain ⟨tw, hf, hV, hb, -⟩ := hm
+  obtain ⟨-, hreach⟩ := hf.done
+  subst hV
+  refine ⟨fun c _ => LeanHeap.markRc_sameShape c, fun x hx => hb x fun c hc => ?_,
+    fun c n _ h => h, fun c o' _ ho' ht => ?_⟩
+  · obtain ⟨o, ho, -⟩ := (hreach c hc).live
+    exact FrameByte.rc_apart hX hres ho hx
+  · obtain ⟨o, h0, ht0, -⟩ := markRc_tracked ho' ht
+    exact ⟨o, h0, ht0⟩
+
 /-- **Every state of a sequential run of events keeps the caller's part
 as it was at the run's start** (`LegalRun.globalFrame`), each event under
 its condition (`EventLedgerOK`), from a state over the global invariant
@@ -857,6 +878,28 @@ theorem SCallPost.globalFrame_trace {G₀ : Nat → Prop} {P : CallPolicy} {args
     exact (hrun.globalFrame hG₀ hseq hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl).2
   | .abort, ⟨_, hrun, _⟩ =>
     exact (hrun.globalFrame hG₀ hseq hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl).2
+
+/-- **A sequential call ending in a failed mark keeps the caller's part
+at the failure** (SEQMARK-FAILFRAME; `SCallPost.globalFrame_trace` covers
+the states its events reach): its events keep it to the failing mark's
+start (`IRun.globalFrame`), and the walk's writes up to the refused
+request keep it from there (`CallState.ReadsLaid.globalFrame_markFailed`,
+the layout at the start from `IRun.readsLaid`). -/
+theorem SCallPost.globalFrame_markFailed {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {io : ICallObs} (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPost E G₀ P args V rd io .abort) {w : Nat} {prior : List Nat} {n : Nat}
+    {Vf : AllocView} {rdf : ByteReader} (he : io.ending = some (.markFailed w prior n Vf rdf)) :
+    GlobalFrame ext L resv V rd Vf rdf := by
+  obtain ⟨⟨t, hrun, e, he', -⟩, hseq, hend⟩ := h
+  rw [he] at he'; cases he'
+  have hm := hend _ he
+  rw [hrun.after] at hm
+  have hf := (hrun.globalFrame hG₀ hseq hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl).1
+  have hlt := hrun.readsLaid hG₀ hseq hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl
+  exact hf.trans (hlt.globalFrame_markFailed hm)
 
 end Run
 
@@ -1067,7 +1110,7 @@ theorem CodeCall.globalFrame_rest {spec : CodeSpec}
   have hW' : (CallState.entry l V₀ rd₀).ReadsLaid A (fun q => R q ∨ 0 < argRefs rest q) resv :=
     hW.mono rfl rfl (fun c hc => entry_reads_frame.mp hc) (fun _ h => by cases h)
       fun b hb => hW.reserved b hb
-  obtain ⟨obs, -, hcp⟩ := CodeCall.post hW hsub hL hpost hG hB hC hR
+  obtain ⟨io, -, hcp⟩ := CodeCall.post_events hW hsub hL hpost hG hB hC hR
   have hR' : CallReads (fun q => R q ∨ 0 < argRefs rest q) B L D (CallState.entry l V₀ rd₀) :=
     CallReads.of_roots (t := CallState.entry l V₀ rd₀) hR rfl fun q hq => by
       show 0 < argRefs (l ++ rest) q ∨ R q
@@ -1076,7 +1119,7 @@ theorem CodeCall.globalFrame_rest {spec : CodeSpec}
       · exact .inl (by have : 0 < argRefs l q := hq; omega)
       · exact .inr hq
       · exact .inl (by omega)
-  exact CallPost.globalFrame_reads (R := fun q => R q ∨ 0 < argRefs rest q)
+  exact SCallPost.globalFrame_reads (R := fun q => R q ∨ 0 < argRefs rest q)
     (ext := fun q => ext q + argRefs rest q) (fun q hq => .inl (hsub q hq))
     (fun q hq => hq.elim (fun h => by have := hG q h; omega) fun h => by omega)
     (fun q => by have := hB q; omega) hR' hC.frame_out hW' hcp
@@ -1153,7 +1196,7 @@ theorem OverCall.globalFrame {rf : Bool} {f g n k : Nat} {args : List Nat}
         HeapFrame.congr_view (V₁ := V.freeObj f) rfl rfl
           (FreeObject.heapFrame hX hres (hnf _ ho h1) hfree)
       have hf₂ := CodeCall.globalFrame hW₀ hsub hL hpost hG hB hC₀ hR₀
-      obtain ⟨-, -, -, -, -, -, -, hW₂⟩ := CodeCall.globalInv hW₀ hsub hL hpost hG hB hC₀ hR₀
+      obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hW₂, -⟩ := CodeCall.globalInv_events hW₀ hsub hL hpost hG hB hC₀ hR₀
       obtain ⟨X₂, hX₂⟩ := hW₂.laidOff
       obtain ⟨hmem, -, rfl, hw⟩ := hret
       have hne : (f, n) ∉ resv := fun hm => hnot (hres _ hm)
@@ -1163,11 +1206,12 @@ theorem OverCall.globalFrame {rf : Bool} {f g n k : Nat} {args : List Nat}
       obtain ⟨hi, L₃, hC₀, hR₀, hW₀⟩ := OverCall.entry_shared (k := k) hG hB hW hp ho hC hR h1 hc₀
       have hf₁ : GlobalFrame ext L resv V rd V₀ rd₀ := IncEach.heapFrame hX hres hrange hi
       have hf₂ := CodeCall.globalFrame hW₀ hsub hL hpost hG hB hC₀ hR₀
-      obtain ⟨-, -, K₂, -, -, hC₂, hR₂, hW₂⟩ := CodeCall.globalInv hW₀ hsub hL hpost hG hB hC₀ hR₀
+      obtain ⟨-, -, R₂, K₂, -, -, -, hC₂, hU₂, -, hR₂, hW₂, -⟩ :=
+        CodeCall.globalInv_events hW₀ hsub hL hpost hG hB hC₀ hR₀
       obtain ⟨X₂, hX₂⟩ := hW₂.laidOff
       have hf₂' : 0 < argRefs (g :: f :: args.drop k) f := argRefs_pos (by simp) hp
-      exact hf₁.trans (hf₂.trans (hC₂.dropFrame hR₂ hB hX₂ (fun b hb => (hW₂.reserved b hb).1)
-        hf₂' hret))
+      exact hf₁.trans (hf₂.trans ((hC₂.dropFrame hR₂ hB hX₂ (fun b hb => (hW₂.reserved b hb).1)
+        hf₂' hret).congr (count_stale_resets hU₂)))
 
 /-- **Application keeps the caller's part** (`GlobalFrame`): every return
 of an application, through each arm of `apply.cpp` and at every depth of
@@ -1175,19 +1219,19 @@ over-application, from a state over the invariant on the closure and
 the arguments (`CallGlobal`) with the premise (`CallReads`) and the
 layout of what it reads (`CallState.ReadsLaid`), every callee legal at
 the layout of its entry, keeps the frame on what the references outside
-the application (`ext`) reach through owning edges. -/
-theorem ApplyAux.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
+the application (`ext`) reach through owning edges, over any ledger `L`. -/
+theorem ApplyAux.globalFrame_ledger {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
     (hB : ∀ q, B q ≤ ext q) :
-    ∀ (fuel : Nat) {f r : Nat} {args : List Nat} {V V' : AllocView}
+    ∀ (fuel : Nat) {L : List InFlight} {f r : Nat} {args : List Nat} {V V' : AllocView}
       {rd rd' : ByteReader} {K : List InFlight},
       (∀ w ∈ args, w < addrSpace) → (CallState.entry (f :: args) V rd).ReadsLaid A R resv →
       CallGlobal ext L D (CallState.entry (f :: args) V rd) K →
       CallReads R B L D (CallState.entry (f :: args) V rd) →
       ApplyAux S E fuel f args V rd (.ok (r, V', rd')) →
       GlobalFrame ext L resv V rd V' rd'
-  | 0, _, _, _, _, _, _, _, _, _, _, _, _, h => h.elim
-  | fuel + 1, f, r, args, V, V', rd, rd', K, hargs, hW, hC, hR, h => by
+  | 0, _, _, _, _, _, _, _, _, _, _, _, _, _, h => h.elim
+  | fuel + 1, L, f, r, args, V, V', rd, rd', K, hargs, hW, hC, hR, h => by
     by_cases hp : IsScalar f
     · simp only [ApplyAux, hp, ite_true] at h
       obtain ⟨rfl, hd⟩ := h
@@ -1220,14 +1264,31 @@ theorem ApplyAux.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk
         · cases hab
         have hL := fun hl hu hE => hS fn spec hs _ _ _ (hfa _) hl hu hE hpre
         have hf₁ := OverCall.globalFrame hG hB hW hp ho hC hR (hSG fn spec hs) hcall hL hpost hret
-        obtain ⟨-, K₁, hC₃, hR₃, hW₃⟩ := OverCall.callGlobal hG hB hW hp ho hC hR
+        obtain ⟨-, R₁, K₁, hF₁, -, hC₃, hR₃, hW₃, -⟩ := OverCall.callGlobal_events hG hB hW hp ho hC hR
           (hSG fn spec hs) hcall hL hpost hret
-        exact hf₁.trans (ApplyAux.globalFrame hS hpk hSG hG hB fuel
-          (fun w hw => hargs w (List.mem_of_mem_drop hw)) hW₃ hC₃ hR₃ happ)
+        exact hf₁.trans ((ApplyAux.globalFrame_ledger hS hpk hSG hG hB fuel
+          (fun w hw => hargs w (List.mem_of_mem_drop hw)) hW₃ hC₃ hR₃ happ).congr
+          (count_stale_resets hF₁))
+
+/-- **Application keeps the caller's part** (`GlobalFrame`), at the
+ledger `L` of the section (`ApplyAux.globalFrame_ledger`, its recursion
+over any ledger, the over-application's next call running over the
+ledger with the first call's resets). -/
+theorem ApplyAux.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
+    (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
+    (hB : ∀ q, B q ≤ ext q) :
+    ∀ (fuel : Nat) {f r : Nat} {args : List Nat} {V V' : AllocView}
+      {rd rd' : ByteReader} {K : List InFlight},
+      (∀ w ∈ args, w < addrSpace) → (CallState.entry (f :: args) V rd).ReadsLaid A R resv →
+      CallGlobal ext L D (CallState.entry (f :: args) V rd) K →
+      CallReads R B L D (CallState.entry (f :: args) V rd) →
+      ApplyAux S E fuel f args V rd (.ok (r, V', rd')) →
+      GlobalFrame ext L resv V rd V' rd' :=
+  fun fuel => ApplyAux.globalFrame_ledger hS hpk hSG hG hB fuel
 
 /-- **`Apply` keeps the caller's part**, from the invariant with the
 closure's and the arguments' references among the threads', as in
-`Apply.globalInv`: the frame on what the references outside the
+`Apply.globalInv_events`: the frame on what the references outside the
 application reach through owning edges, on the ledger before the
 earlier skips (which record no `stale` entry). -/
 theorem Apply.globalFrame {S : CodeSpecs} {f r : Nat} {args : List Nat} {V V' : AllocView}
@@ -1297,7 +1358,7 @@ theorem HeapFrame.setThunk {P X : Nat → Prop} {V : AllocView} {rd rd' : ByteRe
       simpa only [AllocView.setThunk, LeanHeap.set, hne c hc, ite_false] using ho', ht'⟩⟩
 
 /-- **Forcing a thunk keeps the caller's part off the thunk**
-(`ThunkForce`), from the state of `ThunkForce.callGlobal`: the frame on
+(`ThunkForce`), from the state of `ThunkForce.callGlobal_events`: the frame on
 what the references outside reach through owning edges, neither from `t`
 nor through it (`GlobalProtectedOff`). Clearing the closure slot writes
 only `t`; the application, on the cleared view, keeps the frame on what
@@ -1334,7 +1395,7 @@ theorem ThunkForce.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (h
     fun q hq => hq.protected_of (fun y hy => by
       simp [AllocView.setThunk, LeanHeap.set, hy]) 
   have hf₂' := HeapFrame.mono (resv := resv) hsub (fun _ h => h) hf₂
-  obtain ⟨-, -, -, -, hW₂⟩ := ApplyAux.callGlobal hS hpk hSG hG hB _ hargs hW₁ hC₁ hR₁ happ.2
+  obtain ⟨-, -, -, -, -, -, -, hW₂, -⟩ := ApplyAux.callGlobal_events hS hpk hSG hG hB _ hargs hW₁ hC₁ hR₁ happ.2
   obtain ⟨X₂, hX₂⟩ := hW₂.laidOff
   have hf₃ : HeapFrame (GlobalProtectedOff t ext L V.heap) resv V₂ rd₂
       (V₂.setThunk t hdr₂ size r 0) rd' :=
@@ -1376,7 +1437,7 @@ theorem ThunkGetOwn.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (
     HeapFrame (GlobalProtectedOff t ext L V.heap) resv V rd V' rd' := by
   obtain ⟨V₁, rd₁, hget, hinc⟩ := h
   have hf₁ := ThunkGetAny.globalFrame hS hpk hSG hG hB hW hRt hC hR hoff hget
-  obtain ⟨K₁, hC₁, -, hW₁, -⟩ := ThunkGetAny.callGlobal hS hpk hSG hG hB hW hRt hC hR hoff hget
+  obtain ⟨R₂, K₂, -, -, hC₁, -, hW₁, -⟩ := ThunkGetAny.callGlobal_events hS hpk hSG hG hB hW hRt hC hR hoff hget
   refine hf₁.trans ?_
   by_cases hs : IsScalar r
   · simp only [Inc, hs, ite_true] at hinc
@@ -1429,7 +1490,7 @@ theorem ThunkGetOwn.heapFrame_forced {S : CodeSpecs} {P : Nat → Prop} {t r : N
 /-! ### From the global invariant at entry -/
 
 /-- **Forcing a thunk keeps the caller's part off it, from the global
-invariant** (`ThunkForce.globalInv`'s premises): as
+invariant** (`ThunkForce.globalInv_events`'s premises): as
 `ThunkForce.globalFrame`, the entry state built from the invariant. -/
 theorem ThunkForce.globalFrame_inv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
     (hpk : E.Packable)
@@ -1447,7 +1508,7 @@ theorem ThunkForce.globalFrame_inv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S
       show ext q = ext q + argRefs [] q; rw [argRefs_nil, Nat.add_zero]) hK hrange) hR hoff hf
 
 /-- **`lean_thunk_get_own` keeps the caller's part off the thunk, from
-the global invariant** (`ThunkGetOwn.globalInv`'s premises); a forced
+the global invariant** (`ThunkGetOwn.globalInv_events`'s premises); a forced
 thunk's keeps the whole frame (`ThunkGetOwn.heapFrame_forced`). -/
 theorem ThunkGetOwn.globalFrame_inv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
     (hpk : E.Packable)

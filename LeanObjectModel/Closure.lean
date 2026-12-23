@@ -54,7 +54,11 @@ state its executions obey the operation rules of decision 26 b′
 (`CallRules.lean`, through `CodeSpec.Legal`) within its resource bound,
 and each returns or ends in a resource failure (`CodeSpec.Progress`);
 under the allocator and termination premises it returns from an entry
-with room for its bound (`CodeSpec.returns`, `apply1_returns`). So code
+with room for its bound, or ends in a failed mark (`new[]` refusing one
+of its `lean_mark_mt`s' worklist growth requests, which the Lean
+allocator premise does not cover, SPILLSERVE; `CodeSpec.returns_events`,
+`apply1_returns_events`), and returns when its executions are
+operations alone (`CodeSpec.returns`, `apply1_returns`). So code
 that allocates its result can be an `IsFun`. Its captures may be heap
 objects: the code may assume a capture invariant, local to what the
 captures reach (`CapturesLocal`), which holds now and which the release
@@ -66,7 +70,7 @@ there a compatible entry of the code (`CallEntry`) with room for the
 code's bound, which makes `AcceptsN` substantive
 (`IsFunN.accepts_of_callable`); a return at each call it makes asks for
 room at every callee entry its precondition reaches (`RoomAfter`,
-`applyN_returns_on`, `apply_overN_first_returns`). `apply1_callPost` derives the code's
+`applyN_returns_on_events`, `apply_overN_first_returns_events`). `apply1_callPost_events` derives the code's
 entry state from the caller's (`ReleaseClosure.entryOK`, at any count)
 and gives the rules' summary (`CallPost.summary`) at an application.
 `apply1_correct` is the statement an extern applying a closure argument
@@ -76,7 +80,7 @@ The release's reference counts are balanced (`ReleaseClosure.rcBalanced`).
 `IsFunN` is a closure missing any number of arguments, `ts` (`ReprTy`,
 a type with its representation), representing a curried function of
 them; `IsFun` is its one-argument case and `IsFun2` its two-argument
-case. `applyN_callPost_of` is saturation at any arity from a caller's
+case. `applyN_callPost_of_events` is saturation at any arity from a caller's
 entry state. `LeanRepr.erased` is how an erased argument is passed
 (`lean_box(0)`).
 
@@ -86,7 +90,7 @@ gives, and the caller's domain `Rest` for what follows its return) and
 `ApplyErasedPre` (a tagged-scalar function and tagged-scalar
 arguments). `ApplyPre` and `ApplyUnderPre` give a caller's entry state
 (`ApplyPre.entryOK`, `ApplyUnderPre.entryOK`). The theorems of the other
-arms are in `ClosureArity.lean` (over-application, `apply_overN`) and
+arms are in `ClosureArity.lean` (over-application, `apply_overN_events`) and
 `FixArgsEntry.lean` (under-application, `applyUnderN`).
 
 Here thunks and tasks are contracted only when completed (`ThunkGet`,
@@ -132,9 +136,10 @@ def Relocated (H : LeanHeap) (args : List Nat) (H' : LeanHeap) (args' : List Nat
     ∀ a, Reachable H (· ∈ args) a → H' (σ a) = (H a).map fun o => (o.1, o.2.mapFields σ)
 
 /-- What calling a function pointer with owned argument words does: its
-domain `Pre`; its executions, each an observation (`CallObs`, the states
-the execution projects to and how it ended, its allocation attempts
-among them) with its outcome (`Exec`, decision 45 B); a resource bound
+domain `Pre`; its executions, each an observation (`ICallObs`, the
+events the execution projects to, its operations and its own
+`lean_mark_mt`s, and how it ended, its allocation attempts among them)
+with its outcome (`Exec`, decision 45 B); a resource bound
 in bytes on what an execution asks the allocator for, a function of the
 argument graph that relocating it does not change (`bound`, decision 45
 A); whether its configuration lets it end in a terminal `panic!`
@@ -165,7 +170,7 @@ and none it cannot have under any. Which of them can happen from a given
 entry is not the spec's: the lift asks each other threads' event after
 every step of theirs from the actual state leaving it (`ILifts`), so one
 no step of theirs leaves there asks nothing. By default `ExecI` is the
-sequential executions with no other threads' event (`CallObs.toI`), the
+sequential executions (`Exec`, observed with no other threads' event), the
 case of a call during which no other thread takes a modelled step at
 all (an allocation of a disjoint block is one, and changes the view's
 pending blocks), stated once (`CodeSpec.LegalI`, `CodeSpec.SeqI`). A
@@ -178,19 +183,19 @@ threads' events are not checked, because no theorem reads them, and a
 later theorem about aborts among other threads must add that check. -/
 structure CodeSpec where
   Pre : List Nat → AllocView → ByteReader → Prop
-  Exec : List Nat → AllocView → ByteReader → CallObs → Outcome (Nat × AllocView × ByteReader) → Prop
+  Exec : List Nat → AllocView → ByteReader → ICallObs → Outcome (Nat × AllocView × ByteReader) → Prop
   bound : List Nat → LeanHeap → Nat := fun _ _ => 0
   bound_relocated : ∀ H args H' args', Relocated H args H' args' → bound args H = bound args' H' := by
     intros; rfl
   panics : Prop := False
   globals : Nat → Prop := fun _ => False
   ExecI : List Nat → AllocView → ByteReader → ICallObs → Outcome (Nat × AllocView × ByteReader) →
-      Prop := fun args V rd io out => ∃ obs, Exec args V rd obs out ∧ io = obs.toI
+      Prop := Exec
 
 /-- The outcomes of `spec`'s executions. -/
 def CodeSpec.Post (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
-  ∃ obs, spec.Exec args V rd obs out
+  ∃ io, spec.Exec args V rd io out
 
 /-- The specs of the function pointers closures may hold; `none` for
 code with no spec, which no contract here calls. -/
@@ -598,13 +603,27 @@ theorem LegalRun.anyRoom {E : RuntimeEnv A} {G : Nat → Prop} {s t : CallState}
   | refl => exact .refl _
   | step hs _ ih => exact .step hs.anyRoom ih
 
+/-- A run among other threads' changes under an environment is one
+under the profile's geometric room. -/
+theorem IRun.anyRoom {E : RuntimeEnv A} {G : Nat → Prop} {s t : CallState} {evs : List CallEvent}
+    (h : IRun E G s evs t) : IRun (.anyRoom A) G s evs t := by
+  induction h with
+  | nil => exact .nil _
+  | own hs _ ih => exact .own hs.anyRoom ih
+  | env _ ih => exact .env ih
+  | mark h1 h2 h3 h4 h5 _ ih => exact .mark h1 h2 h3 h4 h5 ih
+  | refSwap h1 _ ih => exact .refSwap h1 ih
+
 /-- The configuration of `spec`'s code. -/
 def CodeSpec.policy (spec : CodeSpec) : CallPolicy := ⟨spec.panics⟩
 
 /-- Every execution of `spec` on `args` from `V` and `rd` is observed as
-a legal run of the operation rules under the environment `E` to its
-outcome (decision 26 b′, `CallPost E`), and asks the allocator for at
-most the spec's bound (`CallObs.demand`, decision 45 A). `E` is the
+the events of a sequential execution under the environment `E` to its
+outcome (decision 26 b′, `SCallPost E`: a run of the operation rules
+and of the call's own `lean_mark_mt`s, spilling or failing), and asks
+for at most the spec's bound (`ICallObs.demand`, decision 45 A: its
+operations' granted blocks, its marks' worklist growth requests and its
+end's failed request). `E` is the
 adapter's: each allocation of the run is one of its grants
 (`RuntimeEnv.Fresh`, `RuntimeEnv.Reserve`), so a spec legal under a
 narrower environment is legal under a wider one, down to the profile's
@@ -613,21 +632,26 @@ geometric room (`RuntimeEnv.anyRoom`), and not conversely.
 The observation is the execution's (decision 45 B): `Legal`, `Progress`
 and the allocation summary constrain the same executions, so an abort's
 reason is the execution's own, and its failed request one the execution
-made. The frame at every state of the execution (`CallPost.trace`) and
+made. The frame at every state of the execution (`SCallPost.trace`) and
 the allocation events rest on the trusted premise of `CallRules.lean`,
 that the code's executions project onto the rules, and on the
 adapter's, that its observation is that projection. This is the one
 place that choice is made for code specs. -/
 def CodeSpec.Legal (E : RuntimeEnv A) (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
-  ∀ obs out, spec.Exec args V rd obs out →
-    CallPost E spec.globals spec.policy args V rd obs out ∧
-      obs.demand (CallState.entry args V rd) ≤ spec.bound args V.heap
+  ∀ io out, spec.Exec args V rd io out →
+    SCallPost E spec.globals spec.policy args V rd io out ∧
+      io.demand (CallState.entry args V rd) ≤ spec.bound args V.heap
 
 /-- **The code's executions among other threads are legal**: each
 sequential execution (`Exec`, what `lean_apply_n` and the contracts
-read through `Post`) is one among other threads with no other thread's
-event (`ExecI` lists `obs.toI`, not merely some execution with the same
-outcome), and every such
+read through `Post`, observed as events with no other thread's) is one
+among other threads (`ExecI` lists the same observation, not merely
+some execution with the same outcome) and observed as a sequential one,
+its own exchanges of a reference admitted (`ICallObs.SeqX`, at the
+entry: its marks returning as `lean_mark_mt` does alone, as `Legal`'s
+`SCallPost` asks; `SCallPost` itself, through `ICallObs.Seq`, admits no
+exchange, so a code with a sequential execution (`Exec`) that exchanges
+a reference is not `Legal`, though it can be `LegalI`), and every such
 execution is observed as a run of the operation rules among other
 threads' changes to its outcome (`ICallPost`), its own allocation
 attempts (the observation's, `ICallObs.demand`: its operations' granted
@@ -639,7 +663,8 @@ Lean allocator's blocks). Which changes the other threads make is
 the rely's (`OtherStep`), asked where the run is lifted (`ILifts`). -/
 def CodeSpec.LegalI (E : RuntimeEnv A) (spec : CodeSpec) (args : List Nat) (V : AllocView)
     (rd : ByteReader) : Prop :=
-  (∀ obs out, spec.Exec args V rd obs out → spec.ExecI args V rd obs.toI out) ∧
+  (∀ io out, spec.Exec args V rd io out →
+    spec.ExecI args V rd io out ∧ io.SeqX (CallState.entry args V rd)) ∧
   ∀ io out, spec.ExecI args V rd io out →
     ICallPost E spec.globals spec.policy args V rd io out ∧
       io.demand (CallState.entry args V rd) ≤ spec.bound args V.heap
@@ -654,29 +679,96 @@ among other threads. -/
 theorem CodeSpec.LegalI.postI {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat}
     {V : AllocView} {rd : ByteReader} {out : Outcome (Nat × AllocView × ByteReader)}
     (h : spec.LegalI E args V rd) (hp : spec.Post args V rd out) : spec.PostI args V rd out :=
-  let ⟨obs, hx⟩ := hp; ⟨obs.toI, h.1 obs out hx⟩
+  let ⟨io, hx⟩ := hp; ⟨io, (h.1 io out hx).1⟩
 
 /-- `spec`'s executions among other threads are its sequential ones
 (`ExecI`'s default). -/
 def CodeSpec.SeqI (spec : CodeSpec) : Prop :=
-  ∀ args V rd io out, spec.ExecI args V rd io out ↔ ∃ obs, spec.Exec args V rd obs out ∧ io = obs.toI
+  ∀ args V rd io out, spec.ExecI args V rd io out ↔ spec.Exec args V rd io out
 
 /-- **A legal sequential spec is legal among other threads**, with no
 other thread's event. -/
 theorem CodeSpec.Legal.legalI {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView}
     {rd : ByteReader} (hS : spec.SeqI) (h : spec.Legal E args V rd) : spec.LegalI E args V rd :=
-  ⟨fun obs out hx => (hS _ _ _ _ _).mpr ⟨obs, hx, rfl⟩, fun io out hx => by
-    obtain ⟨obs, hx', rfl⟩ := (hS _ _ _ _ _).mp hx
-    obtain ⟨h1, h2⟩ := h obs out hx'
-    exact ⟨h1.iCallPost, by rw [CallObs.toI_demand]; exact h2⟩⟩
+  ⟨fun io out hx => ⟨(hS _ _ _ _ _).mpr hx, (h io out hx).1.2.seqX⟩, fun io out hx =>
+    let ⟨h1, h2⟩ := h io out ((hS _ _ _ _ _).mp hx); ⟨h1.1, h2⟩⟩
+
+/-- **`CodeSpec.Legal.legalI` at its strength before exchanges were
+admitted** (S2): a legal sequential spec is legal among other threads,
+and each of its sequential executions is observed with no exchange
+(`ICallObs.Seq`, `Legal`'s `SCallPost`). `CodeSpec.LegalI.seq_old`
+turns this into `LegalI` with its first clause read with `Seq`, the
+form `CodeSpec.Legal.legalI` concluded before `LegalI` read `SeqX`. -/
+theorem CodeSpec.Legal.legalI_seq {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} (hS : spec.SeqI) (h : spec.Legal E args V rd) :
+    spec.LegalI E args V rd ∧
+      ∀ io out, spec.Exec args V rd io out → io.Seq (CallState.entry args V rd) :=
+  ⟨h.legalI hS, fun io out hx => (h io out hx).1.2⟩
+
+/-- **`LegalI` with exchange-free sequential executions is `LegalI` with
+its first clause read with `Seq`**, as it read before exchanges were
+admitted (S2; written out here, that form having no name). -/
+theorem CodeSpec.LegalI.seq_old {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat}
+    {V : AllocView} {rd : ByteReader}
+    (h : spec.LegalI E args V rd ∧
+      ∀ io out, spec.Exec args V rd io out → io.Seq (CallState.entry args V rd)) :
+    (∀ io out, spec.Exec args V rd io out →
+      spec.ExecI args V rd io out ∧ io.Seq (CallState.entry args V rd)) ∧
+    ∀ io out, spec.ExecI args V rd io out →
+      ICallPost E spec.globals spec.policy args V rd io out ∧
+        io.demand (CallState.entry args V rd) ≤ spec.bound args V.heap :=
+  ⟨fun io out hx => ⟨(h.1.1 io out hx).1, h.2 io out hx⟩, h.1.2⟩
 
 /-- With the default executions among other threads, their outcomes are
 the sequential ones. -/
 theorem CodeSpec.SeqI.postI_iff {spec : CodeSpec} (hS : spec.SeqI) {args : List Nat}
     {V : AllocView} {rd : ByteReader} {out : Outcome (Nat × AllocView × ByteReader)} :
     spec.PostI args V rd out ↔ spec.Post args V rd out :=
-  ⟨fun ⟨_, hx⟩ => let ⟨obs, hx', _⟩ := (hS _ _ _ _ _).mp hx; ⟨obs, hx'⟩,
-    fun ⟨obs, hx⟩ => ⟨obs.toI, (hS _ _ _ _ _).mpr ⟨obs, hx, rfl⟩⟩⟩
+  ⟨fun ⟨io, hx⟩ => ⟨io, (hS _ _ _ _ _).mp hx⟩, fun ⟨io, hx⟩ => ⟨io, (hS _ _ _ _ _).mpr hx⟩⟩
+
+/-- **Every execution of `spec` is observed as operations alone**: its
+observation is a sequential one of operations (`CallObs.toI`), with no
+mark, other thread's event or ref exchange, and an ordinary end. Every
+code spec before code specs were observed as events (SEQMARK) was so,
+so a theorem stated over observations of operations (`CallPost`) is the
+case of its general form over events (`SCallPost`) under this premise:
+the results that read `CallPost` keep their names and statements under
+it, and their general forms are the `_events` ones. -/
+def CodeSpec.OpsOnly (spec : CodeSpec) : Prop :=
+  ∀ args V rd io out, spec.Exec args V rd io out → ∃ obs : CallObs, io = obs.toI
+
+/-- Every code of the table is observed as operations alone
+(`CodeSpec.OpsOnly`). -/
+def CodeSpecs.OpsOnly (S : CodeSpecs) : Prop :=
+  ∀ fn spec, S fn = some spec → spec.OpsOnly
+
+/-- Events that are all operations are the operations of a list of
+states. -/
+theorem CallEvent.eq_map_own :
+    ∀ {evs : List CallEvent}, (∀ e ∈ evs, ∃ t, e = .own t) → ∃ tr : List CallState, evs = tr.map .own
+  | [], _ => ⟨[], rfl⟩
+  | e :: evs, h => by
+    obtain ⟨t, rfl⟩ := h e List.mem_cons_self
+    obtain ⟨tr, rfl⟩ := CallEvent.eq_map_own fun e he => h e (List.mem_cons_of_mem _ he)
+    exact ⟨t :: tr, rfl⟩
+
+/-- **A spec whose executions record only operations and end ordinarily
+is observed as operations alone.** -/
+theorem CodeSpec.opsOnly_of {spec : CodeSpec}
+    (h : ∀ args V rd io out, spec.Exec args V rd io out →
+      (∀ e ∈ io.events, ∃ t, e = .own t) ∧ ∀ e, io.ending = some e → ∃ why, e = .ordinary why) :
+    spec.OpsOnly := by
+  intro args V rd io out hx
+  obtain ⟨hev, hend⟩ := h args V rd io out hx
+  obtain ⟨tr, htr⟩ := CallEvent.eq_map_own hev
+  obtain ⟨events, ending⟩ := io
+  simp only at htr hend
+  subst htr
+  cases ending with
+  | none => exact ⟨⟨tr, none⟩, rfl⟩
+  | some e =>
+    obtain ⟨why, rfl⟩ := hend e rfl
+    exact ⟨⟨tr, some why⟩, rfl⟩
 
 /-- `V` has one free gap of `n` bytes (none needed for `n = 0`): at an
 object address, wholly below the profile's `top` (as the grant, and the
@@ -689,8 +781,10 @@ def AllocView.Room (A : AddrProfile) (V : AllocView) (n : Nat) : Prop :=
   n = 0 ∨ ∃ p, p + n ≤ A.top ∧ (∀ q, p ≤ q → q < p + n → Packable q) ∧ V.FreshBlock (.anyRoom A) n p
 
 /-- `spec` on `args` from `V` and `rd` has an execution, and every one of
-its executions returns or ends in a resource failure (`outOfMemory`: a
-request the allocator refused for lack of storage, decision 45 C), not
+its executions returns or ends for lack of storage (`ICallEnd.AllocFailure`:
+a failed mark, a worklist growth request `new[]` refused, or an
+`outOfMemory`, a request the allocator refused for lack of storage,
+decision 45 C), not
 in a size rejection, an internal failure or a panic; and, from an entry
 with room for its bound, some execution returns, so a spec whose only
 executions fail for lack of storage is not progress where its bound
@@ -702,10 +796,12 @@ inflating the bound past any room does not help it.
 This is the one place question 3 is decided. A resource failure may
 happen in any state (mimalloc may refuse a request with room in the
 view), so a spec does not promise a return here; it does under the
-allocator premise (`AllocServes`): from an entry with one free gap of
+allocator premise (`AllocServesE`): from an entry with one free gap of
 its bound, an execution asking for at most the bound in total is
-served, and so returns (`CodeSpec.returns`). Two blocks live together
-are counted together (`CallObs.demand`), so a gap that holds each alone
+served, and so returns or ends in a failed mark, whose worklist
+requests are `new[]`'s, which the premise does not promise
+(`CodeSpec.returns_events`; SPILLSERVE). Two blocks live together are counted
+together (`ICallObs.demand`), so a gap that holds each alone
 but not both is not room. The bound is relocation-invariant
 (`CodeSpec.bound_relocated`), so a spec cannot pick it from where its
 arguments lie, a capture at the last packable address say. Ends past a
@@ -714,9 +810,9 @@ array size that overflows) are size rejections: a closure whose code
 can reach one needs a domain (`Pre`, `LeanRepr.Dom`) that excludes
 those arguments. -/
 def CodeSpec.Progress (A : AddrProfile) (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
-  (∃ obs out, spec.Exec args V rd obs out) ∧
-    (∀ obs, spec.Exec args V rd obs .abort → ∃ n, obs.ending = some (.outOfMemory n)) ∧
-    (V.Room A (spec.bound args V.heap) → ∃ obs r V' rd', spec.Exec args V rd obs (.ok (r, V', rd')))
+  (∃ io out, spec.Exec args V rd io out) ∧
+    (∀ io, spec.Exec args V rd io .abort → ∃ e, io.ending = some e ∧ e.AllocFailure) ∧
+    (V.Room A (spec.bound args V.heap) → ∃ io r V' rd', spec.Exec args V rd io (.ok (r, V', rd')))
 
 /-- A free block holds a smaller one at its start. -/
 theorem AllocView.FreshBlock.shrink {V : AllocView} {n m p : Nat} (h : V.FreshBlock (.anyRoom A) n p)
@@ -800,12 +896,166 @@ is the adapter's projection obligation (docs/TRUST.md). -/
 def CallObs.Follows (obs : CallObs) (s : CallState) (M : AllocRel) : Prop :=
   M.Reaches s [] obs.states ∧ ∀ n, obs.ending = some (.outOfMemory n) → M obs.states n none
 
-/-- An outcome of a legal spec has a legal observation: its execution's. -/
+/-- **The allocator premise over a sequential call's events**
+(decision 45, docs/TRUST.md; `AllocServes` over its operations alone),
+on the allocator `M` fixed at the call's entry state `s`: where its view
+has one free gap of `B` bytes, after the events so far of every
+sequential execution from `s` (`IRun` under the code's globals `G`, its
+events sequential with its own ref exchanges admitted, `CallEvent.SeqX`:
+a prefix, aborting ones' included) whose states are reachable under `M`,
+`M` refuses no positive request
+that, with the run's earlier requests (`CallEvent.requests`: its
+operations' grants and its marks' worklist growth requests, as
+`ICallObs.demand` counts them), totals at most `B` bytes. A mark
+grants no Lean block, so its states add no grant, but its worklist
+requests share the bound (`CodeSpec.Legal`'s `demand`), so they count
+against `M`'s promise too: a request the bound covers only with the
+marks' requests left out is not promised (a weaker premise than counting
+the grants alone, `CallEvent.SeqX.grants_sublist`). The worklist requests
+themselves are `new[]`'s, not `M`'s, and not promised here: a refused
+one ends the call in a failed mark (SPILLSERVE). The prefixes include
+those with the call's own exchanges of a reference (`refSwap`, the
+atomic path of `lean_st_ref_swap`), which grant and free no Lean block
+and count nothing against `B`: after such a prefix, reachable under `M`,
+`M` refuses no positive request within the bound either. What `M`
+answers (a placement, a refusal beyond the bound) may still depend on
+the whole history, exchanges included. -/
+def AllocServesE (A : AddrProfile) (s : CallState) (G : Nat → Prop) (B : Nat) (M : AllocRel) :
+    Prop :=
+  s.view.Room A B → ∀ evs n, (∃ t, IRun (.anyRoom A) G s evs t ∧ CallEvent.SeqX s evs) →
+    M.Reaches s [] (CallEvent.states s evs) → 0 < n →
+    ((CallEvent.requests s evs ++ [n]).map align8).sum ≤ B →
+    ¬ M (CallEvent.states s evs) n none
+
+/-- The observation as events from the entry state `s` follows the
+allocator `M` (`CallObs.Follows`): each of its operations' grants is an
+answer of `M` after the states before it, and its ordinary resource
+failure, if any, is `M`'s refusal after the events that led to it. A
+failed mark's refusal is `new[]`'s, not `M`'s. -/
+def ICallObs.Follows (io : ICallObs) (s : CallState) (M : AllocRel) : Prop :=
+  M.Reaches s [] (CallEvent.states s io.events) ∧
+    ∀ n, io.ending = some (.ordinary (.outOfMemory n)) → M (CallEvent.states s io.events) n none
+
+/-- The sequential observation follows the allocator as events when it
+does as states. -/
+theorem CallObs.Follows.toI {obs : CallObs} {s : CallState} {M : AllocRel} (h : obs.Follows s M) :
+    obs.toI.Follows s M := by
+  have hst : CallEvent.states s obs.toI.events = obs.states := CallEvent.states_own s obs.states
+  refine ⟨hst ▸ h.1, fun n hn => hst ▸ h.2 n ?_⟩
+  cases he : obs.ending with
+  | none => simp [CallObs.toI, he] at hn
+  | some why => simp only [CallObs.toI, he, Option.map_some, Option.some.injEq,
+      ICallEnd.ordinary.injEq] at hn; rw [hn]
+
+/-- Operations' premise is the events' for an observation of operations:
+the prefixes of a legal run, as events, are its own. -/
+theorem AllocServesE.allocServes {s : CallState} {G : Nat → Prop} {B : Nat} {M : AllocRel}
+    (h : AllocServesE A s G B M) : AllocServes A s G B M := by
+  intro hroom tr n ⟨t, ht⟩ hR hn hle
+  have hst : CallEvent.states s (tr.map .own) = tr := CallEvent.states_own s tr
+  have hR' : M.Reaches s [] (CallEvent.states s (tr.map .own)) := by rw [hst]; exact hR
+  have hle' : ((CallEvent.requests s (tr.map .own) ++ [n]).map align8).sum ≤ B := by
+    rw [CallEvent.requests_own]; exact hle
+  have := h hroom (tr.map .own) n ⟨t, ht.iRun, (CallEvent.seq_own s tr).seqX⟩ hR' hn hle'
+  rwa [hst] at this
+
+/-- A run to a state through the view alone grants nothing. -/
+theorem CallState.grant_withView (s : CallState) (V : AllocView) (rd : ByteReader) :
+    s.grant (s.withView V rd) = [] := by
+  simp [CallState.grant, CallState.withView]
+
+/-- A ref exchange grants no block: it keeps the call's raw blocks. -/
+theorem RefSwapEffect.grant_nil {G : Nat → Prop} {s t : CallState} {x : Nat}
+    (h : RefSwapEffect A G s x t) : s.grant t = [] := by
+  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, -, rfl⟩ := h
+  simp [CallState.grant]
+
+/-- The operations' grants of a run of events sequential with its ref
+exchanges admitted are among its requests, in order: an exchange, an
+effect of the run (`IRun.refSwap`), grants no block. -/
+theorem CallEvent.SeqX.grants_sublist {E : RuntimeEnv A} {G : Nat → Prop} :
+    ∀ {s u : CallState} {evs : List CallEvent}, IRun E G s evs u → CallEvent.SeqX s evs →
+      ((s.grants (CallEvent.states s evs)).map (·.2)).Sublist (CallEvent.requests s evs)
+  | _, _, [], _, _ => by simp [CallEvent.states, CallState.grants, CallEvent.requests]
+  | s, _, .own t :: evs, .own _ hr, h => by
+    simp only [CallEvent.states, CallEvent.next, CallState.grants, CallEvent.requests,
+      CallEvent.request, List.map_append]
+    exact (List.Sublist.refl _).append (CallEvent.SeqX.grants_sublist hr h)
+  | _, _, .env _ _ :: _, _, h => h.elim
+  | s, _, .mark w reqs V rd :: evs, .mark _ _ _ _ _ hr, h => by
+    simp only [CallEvent.states, CallEvent.next, CallState.grants, CallEvent.requests,
+      CallEvent.request, CallState.grant_withView, List.nil_append]
+    exact (CallEvent.SeqX.grants_sublist hr h.2).trans (List.sublist_append_right _ _)
+  | s, _, .refSwap x t :: evs, .refSwap he hr, h => by
+    simp only [CallEvent.states, CallEvent.next, CallState.grants, CallEvent.requests,
+      CallEvent.request, he.grant_nil, List.nil_append]
+    exact CallEvent.SeqX.grants_sublist hr h
+
+theorem sum_le_of_sublist {l₁ l₂ : List Nat} (h : l₁.Sublist l₂) : l₁.sum ≤ l₂.sum := by
+  induction h with
+  | slnil => exact Nat.le_refl _
+  | cons a _ ih => simp only [List.sum_cons]; omega
+  | cons_cons a _ ih => simp only [List.sum_cons]; omega
+
+/-- Every worklist growth request of a walk from its start is at least
+256 bytes: the inline worklist holds 16 words, and each growth doubles
+it (`MarkWalk.push`). -/
+theorem MarkWalk.foldl_push_cap :
+    ∀ (ws : List Nat) (s : MarkWalk), 16 ≤ s.cap → (∀ n ∈ s.reqs, 256 ≤ n) →
+      16 ≤ (ws.foldl MarkWalk.push s).cap ∧ ∀ n ∈ (ws.foldl MarkWalk.push s).reqs, 256 ≤ n
+  | [], _, hc, hr => ⟨hc, hr⟩
+  | w :: ws, s, hc, hr => by
+    refine MarkWalk.foldl_push_cap ws (s.push w) ?_ ?_ <;> unfold MarkWalk.push <;> split
+    · exact hc
+    · simp only; omega
+    · exact hr
+    · intro n hn
+      simp only [List.mem_append, List.mem_singleton] at hn
+      rcases hn with hn | rfl
+      · exact hr n hn
+      · omega
+
+theorem MarkStep.cap {P : Int → Bool} {f : Int → Int} {s t : MarkWalk} (h : MarkStep P f s t)
+    (hc : 16 ≤ s.cap) (hr : ∀ n ∈ s.reqs, 256 ≤ n) : 16 ≤ t.cap ∧ ∀ n ∈ t.reqs, 256 ≤ n := by
+  cases h with
+  | skip => exact ⟨hc, hr⟩
+  | mark => exact MarkWalk.foldl_push_cap _ _ hc hr
+
+theorem MarkRun.cap {P : Int → Bool} {f : Int → Int} {s t : MarkWalk} (h : MarkRun P f s t)
+    (hc : 16 ≤ s.cap) (hr : ∀ n ∈ s.reqs, 256 ≤ n) : 16 ≤ t.cap ∧ ∀ n ∈ t.reqs, 256 ≤ n := by
+  induction h with
+  | refl => exact ⟨hc, hr⟩
+  | step hs _ ih => exact ih (hs.cap hc hr).1 (hs.cap hc hr).2
+
+/-- A failed mark's refused request is a worklist growth, positive. -/
+theorem MarkFailRet.request_pos {H₀ H : LeanHeap} {rd₀ rd : ByteReader} {w n : Nat}
+    {prior : List Nat} (h : MarkFailRet H₀ rd₀ w prior n H rd) : 0 < n := by
+  obtain ⟨t, ⟨s, hr, hst, -⟩, htake, -⟩ := h
+  have hs := hr.cap (by simp [MarkWalk.start, markWorklistInline]) (by simp [MarkWalk.start])
+  have ht := hst.cap hs.1 hs.2
+  have hn : n ∈ t.reqs := List.mem_of_mem_take (htake ▸ List.mem_append_right _ (List.mem_singleton_self n))
+  have := ht.2 n hn
+  omega
+
+/-- An outcome of a legal spec has a legal observation: its execution's,
+as events. -/
+theorem CodeSpec.Legal.callPost_events {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hL : spec.Legal E args V rd) (h : spec.Post args V rd out) :
+    ∃ io, SCallPost E spec.globals spec.policy args V rd io out :=
+  let ⟨io, hx⟩ := h; ⟨io, (hL io out hx).1⟩
+
+/-- An outcome of a legal spec whose executions are observed as
+operations alone (`CodeSpec.OpsOnly`) has a legal observation of
+operations: its execution's (`CodeSpec.Legal.callPost_events` in
+general). -/
 theorem CodeSpec.Legal.callPost {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView}
     {rd : ByteReader} {out : Outcome (Nat × AllocView × ByteReader)} (hL : spec.Legal E args V rd)
-    (h : spec.Post args V rd out) :
-    ∃ obs, CallPost E spec.globals spec.policy args V rd obs out :=
-  let ⟨obs, hx⟩ := h; ⟨obs, (hL obs out hx).1⟩
+    (h : spec.Post args V rd out) (hops : spec.OpsOnly) :
+    ∃ obs, CallPost E spec.globals spec.policy args V rd obs out := by
+  obtain ⟨io, hx⟩ := h
+  obtain ⟨obs, rfl⟩ := hops _ _ _ _ _ hx
+  exact ⟨obs, (hL _ _ hx).1.callPost⟩
 
 /-- A resource failure's request is part of the demand, at least a
 word. -/
@@ -821,52 +1071,141 @@ theorem CallObs.oom_le_demand {obs : CallObs} {s : CallState} {n : Nat}
     List.sum_cons, List.sum_nil, align8]
   omega
 
-/-- **The return guarantee** (decision 45): an execution of a legal spec
-with progress, from an entry with one free gap of the spec's bound,
-returns, where the allocator, fixed at the call's entry, serves the
-bound on the prefixes it reaches (`AllocServes`, the allocator premise)
-and the execution follows it (`CallObs.Follows`: its grants are the
-allocator's answers, so its prefix is reachable, and its refusal too). Its observation is then a legal run
-to the return. The execution is the code's actual one under the
-adapter's projection obligation, and exists under the termination
-premise (docs/TRUST.md). -/
-theorem CodeSpec.returns {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView} {rd : ByteReader}
-    {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)} {M : AllocRel}
-    (hL : spec.Legal E args V rd) (hP : spec.Progress A args V rd) (hx : spec.Exec args V rd obs out)
+/-- **`AllocServesE` is weaker than its form counting the operations'
+grants alone** (S2, D1): a request within the bound with the run's
+earlier requests, its marks' worklist requests included, is within it
+with its grants alone (`CallEvent.SeqX.grants_sublist`), so an allocator
+that serves the latter serves the former. -/
+theorem AllocServesE.of_grants {s : CallState} {G : Nat → Prop} {B : Nat} {M : AllocRel}
+    (h : s.view.Room A B → ∀ evs n, (∃ t, IRun (.anyRoom A) G s evs t ∧ CallEvent.SeqX s evs) →
+      M.Reaches s [] (CallEvent.states s evs) → 0 < n →
+      ((((s.grants (CallEvent.states s evs)).map (·.2)) ++ [n]).map align8).sum ≤ B →
+      ¬ M (CallEvent.states s evs) n none) :
+    AllocServesE A s G B M := fun hroom evs n hrun hR hn hle =>
+  h hroom evs n hrun hR hn (Nat.le_trans (sum_le_of_sublist
+    (((CallEvent.SeqX.grants_sublist (Exists.choose_spec hrun).1
+      (Exists.choose_spec hrun).2).append (List.Sublist.refl [n])).map align8)) hle)
+
+/-- An end with a positive request makes the demand at least a word. -/
+theorem ICallObs.le_demand_of_request {io : ICallObs} {s : CallState} {e : ICallEnd} {n : Nat}
+    (h : io.ending = some e) (hn : n ∈ e.request) (hpos : 0 < n) : 8 ≤ io.demand s := by
+  have hs : ([n].map align8).sum ≤ io.demand s := by
+    simp only [ICallObs.demand, ICallObs.requests, h, Option.map_some, Option.getD_some]
+    exact sum_le_of_sublist (((List.singleton_sublist.mpr hn).trans
+      (List.sublist_append_right _ _)).map align8)
+  simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, align8] at hs
+  omega
+
+/-- **The return guarantee** (decision 45, SEQMARK): an execution of a
+legal spec with progress, from an entry with one free gap of the spec's
+bound, returns, or ends in a failed mark (`markFailed`: `new[]` refused
+a worklist growth request of one of its `lean_mark_mt`s), where the Lean
+allocator, fixed at the call's entry, serves the bound on the prefixes
+it reaches (`AllocServesE`, the allocator premise) and the execution
+follows it (`ICallObs.Follows`). Its observation is then the sequential
+contract's to the return. A failed mark is `new[]`'s refusal, which no
+premise here excludes; the C++ allocator's premise that discharges it,
+beside this theorem, is queued as SPILLSERVE. The execution is the
+code's actual one under the adapter's projection obligation, and exists
+under the termination premise (docs/TRUST.md). -/
+theorem CodeSpec.returns_events {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView} {rd : ByteReader}
+    {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)} {M : AllocRel}
+    (hL : spec.Legal E args V rd) (hP : spec.Progress A args V rd) (hx : spec.Exec args V rd io out)
+    (hA : AllocServesE A (CallState.entry args V rd) spec.globals (spec.bound args V.heap) M)
+    (hF : io.Follows (CallState.entry args V rd) M) (hroom : V.Room A (spec.bound args V.heap)) :
+    (∃ r V' rd', out = .ok (r, V', rd') ∧
+      SCallPost E spec.globals spec.policy args V rd io (.ok (r, V', rd'))) ∨
+    ∃ w prior n V' rd', io.ending = some (.markFailed w prior n V' rd') := by
+  match out, hx with
+  | .ok (r, V', rd'), hx => exact .inl ⟨r, V', rd', rfl, (hL io _ hx).1⟩
+  | .abort, hx =>
+    obtain ⟨e, he, hae⟩ := hP.2.1 io hx
+    obtain ⟨hpost, hd⟩ := hL io _ hx
+    cases e with
+    | markFailed w prior n V' rd' => exact .inr ⟨w, prior, n, V', rd', he⟩
+    | ordinary why =>
+      obtain ⟨n, rfl⟩ := hae
+      have hpos := (hpost.1.requests_ok.2 n he).1
+      obtain ⟨t, hrun, -⟩ := hpost.1
+      have hdm : ((CallEvent.requests (CallState.entry args V rd) io.events ++ [n]).map align8).sum =
+          io.demand (CallState.entry args V rd) := by
+        simp only [ICallObs.demand, ICallObs.requests, he, Option.map_some, Option.getD_some,
+          ICallEnd.request, CallEnd.request]
+      exact (hA hroom _ n ⟨t, hrun.anyRoom, hpost.2.1.seqX⟩ hF.1 hpos (hdm ▸ hd) (hF.2 n he)).elim
+
+/-- **The return guarantee for an observation of operations**
+(`CodeSpec.returns_events` at `obs.toI`): an execution with no mark returns,
+under the allocator premise over its operations (`AllocServes`) and its
+following the allocator (`CallObs.Follows`), with its observation the
+sequential contract's (`CallPost`). -/
+theorem CodeSpec.returns {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView}
+    {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)} {M : AllocRel}
+    (hL : spec.Legal E args V rd) (hP : spec.Progress A args V rd)
+    (hx : spec.Exec args V rd obs.toI out)
     (hA : AllocServes A (CallState.entry args V rd) spec.globals (spec.bound args V.heap) M)
     (hF : obs.Follows (CallState.entry args V rd) M) (hroom : V.Room A (spec.bound args V.heap)) :
     ∃ r V' rd', out = .ok (r, V', rd') ∧
       CallPost E spec.globals spec.policy args V rd obs (.ok (r, V', rd')) := by
   match out, hx with
-  | .ok (r, V', rd'), hx => exact ⟨r, V', rd', rfl, (hL obs _ hx).1⟩
+  | .ok (r, V', rd'), hx => exact ⟨r, V', rd', rfl, (hL _ _ hx).1.callPost⟩
   | .abort, hx =>
-    obtain ⟨n, hn⟩ := hP.2.1 obs hx
-    have hd := (hL obs _ hx).2
-    rw [CallObs.demand_oom hn] at hd
-    exact (hA hroom _ n ((hL obs _ hx).1.1.elim fun t h => ⟨t, h.anyRoom⟩) hF.1 ((hL obs _ hx).1.requests_ok.2 n hn).1 hd
-      (hF.2 n hn)).elim
+    obtain ⟨e, he, hae⟩ := hP.2.1 _ hx
+    have hcp := (hL _ _ hx).1.callPost
+    have hd := (hL _ _ hx).2
+    rw [CallObs.toI_demand] at hd
+    cases hend : obs.ending with
+    | none => simp [CallObs.toI, hend] at he
+    | some why =>
+      simp only [CallObs.toI, hend, Option.map_some, Option.some.injEq] at he
+      subst he
+      obtain ⟨n, rfl⟩ := hae
+      rw [CallObs.demand_oom hend] at hd
+      exact (hA hroom _ n (hcp.1.elim fun t h => ⟨t, h.anyRoom⟩) hF.1 (hcp.requests_ok.2 n hend).1 hd
+        (hF.2 n hend)).elim
 
 /-- A legal spec with progress whose bound is 0 at an entry returns
 there, with no premise on the allocator or on room (the execution
 itself is still the code's under the projection and termination
-premises): none of its executions makes a counted request (`CallObs.demand`
-is 0; a zero-size reservation, `CallStep.reserve`, counts nothing,
-though its block is the allocator's minimum and live until freed), and
-an abort would be a failed request. -/
-theorem CodeSpec.returns_of_bound_zero {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView}
-    {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
-    (hL : spec.Legal E args V rd) (hP : spec.Progress A args V rd) (hx : spec.Exec args V rd obs out)
+premises): none of its executions makes a counted request
+(`ICallObs.demand` is 0; a zero-size reservation, `CallStep.reserve`,
+counts nothing, though its block is the allocator's minimum and live
+until freed), and an abort would be a refused request, an ordinary one
+or a mark's worklist growth (at least 256 bytes,
+`MarkFailRet.request_pos`). -/
+theorem CodeSpec.returns_of_bound_zero_events {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView}
+    {rd : ByteReader} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hL : spec.Legal E args V rd) (hP : spec.Progress A args V rd) (hx : spec.Exec args V rd io out)
     (h0 : spec.bound args V.heap = 0) :
     ∃ r V' rd', out = .ok (r, V', rd') ∧
-      CallPost E spec.globals spec.policy args V rd obs (.ok (r, V', rd')) := by
+      SCallPost E spec.globals spec.policy args V rd io (.ok (r, V', rd')) := by
   match out, hx with
-  | .ok (r, V', rd'), hx => exact ⟨r, V', rd', rfl, (hL obs _ hx).1⟩
+  | .ok (r, V', rd'), hx => exact ⟨r, V', rd', rfl, (hL io _ hx).1⟩
   | .abort, hx =>
-    obtain ⟨n, hn⟩ := hP.2.1 obs hx
-    have hpos := ((hL obs _ hx).1.requests_ok.2 n hn).1
-    have := CallObs.oom_le_demand (s := CallState.entry args V rd) hn hpos
-    have := (hL obs _ hx).2
+    obtain ⟨e, he, hae⟩ := hP.2.1 io hx
+    obtain ⟨hpost, hd⟩ := hL io _ hx
+    obtain ⟨t, hrun, e', he', hp⟩ := hpost.1
+    rw [he] at he'; cases he'
+    have h8 : 8 ≤ io.demand (CallState.entry args V rd) := by
+      cases e with
+      | markFailed w prior n V' rd' =>
+        exact ICallObs.le_demand_of_request he (n := n)
+          (List.mem_append_right _ (List.mem_singleton_self n)) hp.2.2.2.request_pos
+      | ordinary why =>
+        obtain ⟨n, rfl⟩ := hae
+        exact ICallObs.le_demand_of_request he (n := n) (List.mem_singleton_self n)
+          (hpost.1.requests_ok.2 n he).1
     omega
+
+/-- `CodeSpec.returns_of_bound_zero_events` for an observation of operations,
+with its observation the sequential contract's (`CallPost`). -/
+theorem CodeSpec.returns_of_bound_zero {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hL : spec.Legal E args V rd) (hP : spec.Progress A args V rd)
+    (hx : spec.Exec args V rd obs.toI out) (h0 : spec.bound args V.heap = 0) :
+    ∃ r V' rd', out = .ok (r, V', rd') ∧
+      CallPost E spec.globals spec.policy args V rd obs (.ok (r, V', rd')) :=
+  let ⟨r, V', rd', e, h⟩ := CodeSpec.returns_of_bound_zero_events hL hP hx h0
+  ⟨r, V', rd', e, h.callPost⟩
 
 /-- The code `spec` accepts the fixed arguments `fixed` and one more
 argument representing any `x` in the domain: from every entry state of
@@ -2088,19 +2427,39 @@ theorem IsFunN.accepts_of_callable {E : RuntimeEnv A} {ts : List ReprTy} {β : T
 
 /-- So at a binding, the code has a returning execution on every tuple
 of arguments it promises to call it on, from a compatible entry. -/
-theorem IsFunN.returns_of_callable {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β]
+theorem IsFunN.returns_of_callable_events {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β]
     {S : CodeSpecs} {H : LeanHeap} {w : Nat} {g : ReprTy.Fun ts β} {D : ReprTy.Args ts → Prop}
     (hf : IsFunN E S Γ ts H w g) (hc : CallableOnN A S Γ ts H w D) {xs : ReprTy.Args ts}
     (hx : ReprTy.ArgsDom ts xs) (hD : D xs) :
     ∃ (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec) (ws : List Nat) (V : AllocView)
-      (rd : ByteReader) (F : CallFrame) (obs : CallObs) (r : Nat) (V' : AllocView) (rd' : ByteReader),
+      (rd : ByteReader) (F : CallFrame) (io : ICallObs) (r : Nat) (V' : AllocView) (rd' : ByteReader),
       H w = some (hdr, .closure fn (fixed.length + ts.length) fixed) ∧ S fn = some spec ∧
-      CallEntry A Γ ts H fixed xs ws V rd F ∧ spec.Exec (fixed ++ ws) V rd obs (.ok (r, V', rd')) ∧
-      CallPost E spec.globals spec.policy (fixed ++ ws) V rd obs (.ok (r, V', rd')) := by
+      CallEntry A Γ ts H fixed xs ws V rd F ∧ spec.Exec (fixed ++ ws) V rd io (.ok (r, V', rd')) ∧
+      SCallPost E spec.globals spec.policy (fixed ++ ws) V rd io (.ok (r, V', rd')) := by
   obtain ⟨hdr, fn, fixed, spec, ws, V, rd, F, ho, hs, hce, -, hL, hP, hroom⟩ :=
     hf.accepts_of_callable hc hx hD
-  obtain ⟨obs, r, V', rd', hx'⟩ := hP.2.2 hroom
-  exact ⟨hdr, fn, fixed, spec, ws, V, rd, F, obs, r, V', rd', ho, hs, hce, hx', (hL obs _ hx').1⟩
+  obtain ⟨io, r, V', rd', hx'⟩ := hP.2.2 hroom
+  exact ⟨hdr, fn, fixed, spec, ws, V, rd, F, io, r, V', rd', ho, hs, hce, hx', (hL io _ hx').1⟩
+
+/-- `IsFunN.returns_of_callable_events` for a table whose codes are observed as operations
+alone (`CodeSpecs.OpsOnly`): its observation one of operations, a legal
+run's (`CallPost`). Without `OpsOnly` it is false: a
+code that marks its capture is observed with a mark event
+(`isFunN_returns_of_callable_marking_false`, tests). -/
+theorem IsFunN.returns_of_callable {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β]
+    {S : CodeSpecs} {H : LeanHeap} {w : Nat} {g : ReprTy.Fun ts β} {D : ReprTy.Args ts → Prop}
+    (hf : IsFunN E S Γ ts H w g) (hc : CallableOnN A S Γ ts H w D) {xs : ReprTy.Args ts}
+    (hx : ReprTy.ArgsDom ts xs) (hD : D xs)
+    (hops : CodeSpecs.OpsOnly S) :
+    ∃ (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec) (ws : List Nat) (V : AllocView)
+      (rd : ByteReader) (F : CallFrame) (obs : CallObs) (r : Nat) (V' : AllocView) (rd' : ByteReader),
+      H w = some (hdr, .closure fn (fixed.length + ts.length) fixed) ∧ S fn = some spec ∧
+      CallEntry A Γ ts H fixed xs ws V rd F ∧ spec.Exec (fixed ++ ws) V rd obs.toI (.ok (r, V', rd')) ∧
+      CallPost E spec.globals spec.policy (fixed ++ ws) V rd obs (.ok (r, V', rd')) := by
+  obtain ⟨hdr, fn, fixed, spec, ws, V, rd, F, io, r, V', rd', ho, hs, hce, hx', hpost⟩ :=
+    hf.returns_of_callable_events hc hx hD
+  obtain ⟨obs, rfl⟩ := hops fn spec hs _ _ _ _ _ hx'
+  exact ⟨hdr, fn, fixed, spec, ws, V, rd, F, obs, r, V', rd', ho, hs, hce, hx', hpost.callPost⟩
 
 /-- `IsFunN.accepts_of_callable` for one argument. -/
 theorem IsFun.accepts_of_callable {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
@@ -2120,19 +2479,39 @@ theorem IsFun.accepts_of_callable {E : RuntimeEnv A} {α β : Type} [LeanRepr α
 /-- So at a binding, the code has a returning execution on every
 argument it promises to call it on: `CallableOn` gives a callee entry
 with room for the bound, where `Progress` gives one. -/
-theorem IsFun.returns_of_callable {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
+theorem IsFun.returns_of_callable_events {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
     {H : LeanHeap} {w : Nat} {g : α → β} {D : α → Prop} (hf : IsFun E S Γ H w g) (hc : CallableOn A S Γ H w D)
     {x : α} (hx : LeanRepr.Dom x) (hD : D x) :
+    ∃ (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec) (aw : Nat) (V : AllocView)
+      (rd : ByteReader) (io : ICallObs) (r : Nat) (V' : AllocView) (rd' : ByteReader),
+      H w = some (hdr, .closure fn (fixed.length + 1) fixed) ∧ S fn = some spec ∧
+      LeanRepr.boxed V.heap x aw ∧
+      spec.Exec (fixed ++ [aw]) V rd io (.ok (r, V', rd')) ∧
+      SCallPost E spec.globals spec.policy (fixed ++ [aw]) V rd io (.ok (r, V', rd')) := by
+  obtain ⟨hdr, fn, fixed, spec, aw, V, rd, ho, hs, hax, -, hL, hP, hroom⟩ :=
+    hf.accepts_of_callable hc hx hD
+  obtain ⟨io, r, V', rd', hx'⟩ := hP.2.2 hroom
+  exact ⟨hdr, fn, fixed, spec, aw, V, rd, io, r, V', rd', ho, hs, hax, hx', (hL io _ hx').1⟩
+
+/-- `IsFun.returns_of_callable_events` for a table whose codes are observed as operations
+alone (`CodeSpecs.OpsOnly`): its observation one of operations, a legal
+run's (`CallPost`). Without `OpsOnly` it is false: a
+code that marks its capture is observed with a mark event
+(`isFun_returns_of_callable_marking_false`, tests). -/
+theorem IsFun.returns_of_callable {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
+    {H : LeanHeap} {w : Nat} {g : α → β} {D : α → Prop} (hf : IsFun E S Γ H w g) (hc : CallableOn A S Γ H w D)
+    {x : α} (hx : LeanRepr.Dom x) (hD : D x)
+    (hops : CodeSpecs.OpsOnly S) :
     ∃ (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec) (aw : Nat) (V : AllocView)
       (rd : ByteReader) (obs : CallObs) (r : Nat) (V' : AllocView) (rd' : ByteReader),
       H w = some (hdr, .closure fn (fixed.length + 1) fixed) ∧ S fn = some spec ∧
       LeanRepr.boxed V.heap x aw ∧
-      spec.Exec (fixed ++ [aw]) V rd obs (.ok (r, V', rd')) ∧
+      spec.Exec (fixed ++ [aw]) V rd obs.toI (.ok (r, V', rd')) ∧
       CallPost E spec.globals spec.policy (fixed ++ [aw]) V rd obs (.ok (r, V', rd')) := by
-  obtain ⟨hdr, fn, fixed, spec, aw, V, rd, ho, hs, hax, -, hL, hP, hroom⟩ :=
-    hf.accepts_of_callable hc hx hD
-  obtain ⟨obs, r, V', rd', hx'⟩ := hP.2.2 hroom
-  exact ⟨hdr, fn, fixed, spec, aw, V, rd, obs, r, V', rd', ho, hs, hax, hx', (hL obs _ hx').1⟩
+  obtain ⟨hdr, fn, fixed, spec, aw, V, rd, io, r, V', rd', ho, hs, hax, hx', hpost⟩ :=
+    hf.returns_of_callable_events hc hx hD
+  obtain ⟨obs, rfl⟩ := hops fn spec hs _ _ _ _ _ hx'
+  exact ⟨hdr, fn, fixed, spec, aw, V, rd, obs, r, V', rd', ho, hs, hax, hx', hpost.callPost⟩
 
 /-- `IsFunN.accepts_of_callable` for two arguments. -/
 theorem IsFun2.accepts_of_callable {E : RuntimeEnv A} {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ]
@@ -2331,8 +2710,8 @@ release leads to an entry state of the code on the fixed arguments and
 `ws` (`ReleaseClosure.entryOK`), at which the capture invariant, the
 arguments' representation and the environment's invariant hold, so the
 code's return is an execution of its spec (`spec.Exec`) and that of a
-legal run (`CallPost`), and it represents `g` applied to `xs`. -/
-theorem applyN_callPost_of {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
+legal run (`SCallPost`), and it represents `g` applied to `xs`. -/
+theorem applyN_callPost_of_events {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
     {E : RuntimeEnv A} {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader} {f r fuel : Nat}
     {ws : List Nat} {g : ReprTy.Fun ts β} {xs : ReprTy.Args ts} (hf : IsFunN E S Γ ts V.heap f g)
     (hx : ReprTy.ArgsDom ts xs)
@@ -2341,12 +2720,12 @@ theorem applyN_callPost_of {ts : List ReprTy} {β : Type} [LeanRepr β] {S : Cod
     (ha' : ∀ w ∈ ws, w < addrSpace) (hentry : EntryOK A F Γ.roots (f :: ws) V rd) (hΓ : Γ.inv V.heap)
     (h : ApplyAux S E (fuel + 1) f ws V rd (.ok (r, V', rd'))) :
     ∃ (V₁ : AllocView) (rd₁ : ByteReader) (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec)
-      (obs : CallObs),
+      (io : ICallObs),
       V.heap f = some (hdr, .closure fn (fixed.length + ts.length) fixed) ∧ S fn = some spec ∧
       (∀ q, spec.globals q → Γ.roots q) ∧
       ReleaseClosure f V rd V₁ rd₁ ∧ EntryOK A F spec.globals (fixed ++ ws) V₁ rd₁ ∧
-      spec.Exec (fixed ++ ws) V₁ rd₁ obs (.ok (r, V', rd')) ∧
-      CallPost E spec.globals spec.policy (fixed ++ ws) V₁ rd₁ obs (.ok (r, V', rd')) ∧
+      spec.Exec (fixed ++ ws) V₁ rd₁ io (.ok (r, V', rd')) ∧
+      SCallPost E spec.globals spec.policy (fixed ++ ws) V₁ rd₁ io (.ok (r, V', rd')) ∧
       LeanRepr.boxed V'.heap (g.app xs) r := by
   have hp : ¬ IsScalar f := hf.1.not_isScalar
   have hlen := (ha V.heap fun _ _ => rfl).length
@@ -2366,31 +2745,83 @@ theorem applyN_callPost_of {ts : List ReprTy} {β : Type} [LeanRepr β] {S : Cod
     · exact ha' w hw
   have hE : EntryOK A F spec.globals (fixed ++ ws) V₁ rd₁ := hE₁.restrictGlobals hacc.2.1
   have hΓ₁ : Γ.inv V₁.heap := ReleaseClosure.globalsInv hentry hp ho hrel hΓ
-  obtain ⟨obs, hex⟩ := hpost
-  have hobs := ((hacc.2.2 xs ws V₁ rd₁ F hx hax₁ hw hcap₁ hΓ₁ hE₁).2.1 obs _ hex).1
-  exact ⟨V₁, rd₁, hdr, fn, fixed, spec, obs, ho, hs, hacc.2.1, hrel, hE, hex, hobs,
-    hc xs ws V₁ rd₁ r V' rd' hx hax₁ hcap₁ hΓ₁ ⟨obs, hex⟩⟩
+  obtain ⟨io, hex⟩ := hpost
+  have hobs := ((hacc.2.2 xs ws V₁ rd₁ F hx hax₁ hw hcap₁ hΓ₁ hE₁).2.1 io _ hex).1
+  exact ⟨V₁, rd₁, hdr, fn, fixed, spec, io, ho, hs, hacc.2.1, hrel, hE, hex, hobs,
+    hc xs ws V₁ rd₁ r V' rd' hx hax₁ hcap₁ hΓ₁ ⟨io, hex⟩⟩
+
+/-- `applyN_callPost_of_events` for a table whose codes are observed as operations
+alone (`CodeSpecs.OpsOnly`): its observation one of operations, a legal
+run's (`CallPost`). Without `OpsOnly` it is false: a
+code that marks its capture is observed with a mark event
+(`applyN_callPost_of_marking_false`, tests). -/
+theorem applyN_callPost_of {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
+    {E : RuntimeEnv A} {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader} {f r fuel : Nat}
+    {ws : List Nat} {g : ReprTy.Fun ts β} {xs : ReprTy.Args ts} (hf : IsFunN E S Γ ts V.heap f g)
+    (hx : ReprTy.ArgsDom ts xs)
+    (ha : ∀ H, (∀ d, (∃ c ∈ ws, Footprint V.heap c d) → SameShape V.heap H d) →
+      ReprTy.ArgsBoxed H ts xs ws)
+    (ha' : ∀ w ∈ ws, w < addrSpace) (hentry : EntryOK A F Γ.roots (f :: ws) V rd) (hΓ : Γ.inv V.heap)
+    (h : ApplyAux S E (fuel + 1) f ws V rd (.ok (r, V', rd')))
+    (hops : CodeSpecs.OpsOnly S) :
+    ∃ (V₁ : AllocView) (rd₁ : ByteReader) (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec)
+      (obs : CallObs),
+      V.heap f = some (hdr, .closure fn (fixed.length + ts.length) fixed) ∧ S fn = some spec ∧
+      (∀ q, spec.globals q → Γ.roots q) ∧
+      ReleaseClosure f V rd V₁ rd₁ ∧ EntryOK A F spec.globals (fixed ++ ws) V₁ rd₁ ∧
+      spec.Exec (fixed ++ ws) V₁ rd₁ obs.toI (.ok (r, V', rd')) ∧
+      CallPost E spec.globals spec.policy (fixed ++ ws) V₁ rd₁ obs (.ok (r, V', rd')) ∧
+      LeanRepr.boxed V'.heap (g.app xs) r := by
+  obtain ⟨V₁, rd₁, hdr, fn, fixed, spec, io, ho, hs, hgl, hrel, hE, hex, hpost, hr⟩ :=
+    applyN_callPost_of_events hf hx ha ha' hentry hΓ h
+  obtain ⟨obs, rfl⟩ := hops fn spec hs _ _ _ _ _ hex
+  exact ⟨V₁, rd₁, hdr, fn, fixed, spec, obs, ho, hs, hgl, hrel, hE, hex, hpost.callPost, hr⟩
 
 /-- **`lean_apply_1` from a caller's entry state** (decision 46 d): a
 caller holding a reference to a closure `f` representing `g` and one to
 an argument `a` representing `x` (in every heap that keeps the shapes
-of what `a` reaches; `apply1_callPost` for a local representation) (`EntryOK A F G [f, a]`: its view
+of what `a` reaches; `apply1_callPost_events` for a local representation) (`EntryOK A F G [f, a]`: its view
 consistent, its counts sound with those two references and its frame's
 `F`, and what they reach in a drop's storage) applies `f` to `a`, at any
 count of `f`. The release leads to an entry state of the code on the
 fixed arguments and `a`, from the same frame, at which the capture
 invariant holds and the argument still represents `x`
 (`ReleaseClosure.entryOK`). So the code's return is that of a legal run
-(`CallPost`), whose summary (`CallPost.summary`) gives the caller the
-view, counts and frame after the call, and `CallPost.nest` its place in
+(`SCallPost`), whose summary (`SCallPost.summary`) gives the caller the
+view, counts and frame after the call, and `SCallPost.nest` its place in
 a caller's run; and it represents `g x`. Nothing here is assumed about
 the release: it is derived. -/
-theorem apply1_callPost_of {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
+theorem apply1_callPost_of_events {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
     {E : RuntimeEnv A} {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader}
     {f a r : Nat} {g : α → β} {x : α} (hf : IsFun E S Γ V.heap f g) (hx : LeanRepr.Dom x)
     (ha : ∀ H, (∀ d, Footprint V.heap a d → SameShape V.heap H d) → LeanRepr.boxed H x a)
     (ha' : a < addrSpace) (hentry : EntryOK A F Γ.roots [f, a] V rd) (hΓ : Γ.inv V.heap)
     (h : Apply1 S E f a V rd (.ok (r, V', rd'))) :
+    ∃ (V₁ : AllocView) (rd₁ : ByteReader) (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec)
+      (io : ICallObs),
+      V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed) ∧ S fn = some spec ∧
+      (∀ q, spec.globals q → Γ.roots q) ∧
+      ReleaseClosure f V rd V₁ rd₁ ∧ EntryOK A F spec.globals (fixed ++ [a]) V₁ rd₁ ∧
+      SCallPost E spec.globals spec.policy (fixed ++ [a]) V₁ rd₁ io (.ok (r, V', rd')) ∧
+      LeanRepr.boxed V'.heap (g x) r :=
+  let ⟨V₁, rd₁, hdr, fn, fixed, spec, io, ho, hs, hgl, hrel, hE, _, hobs, hr⟩ :=
+    applyN_callPost_of_events (ts := [ReprTy.of α]) (xs := (x, ())) hf ⟨hx, trivial⟩
+      (fun H hH => ⟨a, [], rfl, ha H fun d hd => hH d ⟨a, List.mem_singleton_self a, hd⟩, rfl⟩)
+      (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') hentry hΓ h.2
+  ⟨V₁, rd₁, hdr, fn, fixed, spec, io, ho, hs, hgl, hrel, hE, hobs, hr⟩
+
+/-- `apply1_callPost_of_events` for a table whose codes are observed as operations
+alone (`CodeSpecs.OpsOnly`): its observation one of operations, a legal
+run's (`CallPost`). Without `OpsOnly` it is false: a
+code that marks its capture is observed with a mark event
+(`apply1_callPost_of_marking_false`, tests). -/
+theorem apply1_callPost_of {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
+    {E : RuntimeEnv A} {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader}
+    {f a r : Nat} {g : α → β} {x : α} (hf : IsFun E S Γ V.heap f g) (hx : LeanRepr.Dom x)
+    (ha : ∀ H, (∀ d, Footprint V.heap a d → SameShape V.heap H d) → LeanRepr.boxed H x a)
+    (ha' : a < addrSpace) (hentry : EntryOK A F Γ.roots [f, a] V rd) (hΓ : Γ.inv V.heap)
+    (h : Apply1 S E f a V rd (.ok (r, V', rd')))
+    (hops : CodeSpecs.OpsOnly S) :
     ∃ (V₁ : AllocView) (rd₁ : ByteReader) (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec)
       (obs : CallObs),
       V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed) ∧ S fn = some spec ∧
@@ -2401,7 +2832,7 @@ theorem apply1_callPost_of {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeS
   let ⟨V₁, rd₁, hdr, fn, fixed, spec, obs, ho, hs, hgl, hrel, hE, _, hobs, hr⟩ :=
     applyN_callPost_of (ts := [ReprTy.of α]) (xs := (x, ())) hf ⟨hx, trivial⟩
       (fun H hH => ⟨a, [], rfl, ha H fun d hd => hH d ⟨a, List.mem_singleton_self a, hd⟩, rfl⟩)
-      (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') hentry hΓ h.2
+      (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') hentry hΓ h.2 hops
   ⟨V₁, rd₁, hdr, fn, fixed, spec, obs, ho, hs, hgl, hrel, hE, hobs, hr⟩
 
 /-- **A saturated application returns, at any arity** (decision 45):
@@ -2409,10 +2840,46 @@ theorem apply1_callPost_of {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeS
 and representing `g` (`IsFunN`), with `ws` representing `xs` in every
 heap keeping the shapes of what they reach, from a caller's entry state,
 whose code's execution after the release (`ReleaseClosure`, at any
-count) is `obs` (the termination premise), returns where the state after
+count) is `io` (the termination premise), returns where the state after
 the release has one free gap of the code's bound and the allocator
-serves that execution (`AllocServes`); its result represents `g`
-applied to `xs`. -/
+serves that execution (`AllocServesE`), or ends in a failed mark (`markFailed`: `new[]` refused a worklist growth request of one of the code's `lean_mark_mt`s, which `AllocServesE` does not promise, SPILLSERVE); a return's
+result represents `g` applied to `xs`. -/
+theorem applyN_returns_events {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
+    {F : CallFrame} {V V₁ : AllocView} {rd rd₁ : ByteReader} {f : Nat} {ws : List Nat}
+    {g : ReprTy.Fun ts β} {xs : ReprTy.Args ts} {hdr : ObjHdr} {fn : Nat} {fixed : List Nat}
+    {spec : CodeSpec} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hf : IsFunN E S Γ ts V.heap f g) (hx : ReprTy.ArgsDom ts xs)
+    (ha : ∀ H, (∀ d, (∃ c ∈ ws, Footprint V.heap c d) → SameShape V.heap H d) →
+      ReprTy.ArgsBoxed H ts xs ws)
+    (ha' : ∀ w ∈ ws, w < addrSpace) (hentry : EntryOK A F Γ.roots (f :: ws) V rd) (hΓ : Γ.inv V.heap)
+    (ho : V.heap f = some (hdr, .closure fn (fixed.length + ts.length) fixed)) (hs : S fn = some spec)
+    (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ ws) V₁ rd₁ io out)
+    {M : AllocRel}
+    (hA : AllocServesE A (CallState.entry (fixed ++ ws) V₁ rd₁) spec.globals
+      (spec.bound (fixed ++ ws) V₁.heap) M)
+    (hF : io.Follows (CallState.entry (fixed ++ ws) V₁ rd₁) M)
+    (hroom : V₁.Room A (spec.bound (fixed ++ ws) V₁.heap)) :
+    (∃ r V' rd', out = .ok (r, V', rd') ∧
+      SCallPost E spec.globals spec.policy (fixed ++ ws) V₁ rd₁ io (.ok (r, V', rd')) ∧
+      LeanRepr.boxed V'.heap (g.app xs) r) ∨
+    ∃ w prior n V' rd', io.ending = some (.markFailed w prior n V' rd') := by
+  have hp := hf.1.not_isScalar
+  obtain ⟨-, -, hdr', fn', fixed', spec', Cap, -, ho', -, hs', -, hloc, hcap, hacc, -, hc⟩ := hf
+  rw [ho] at ho'
+  simp only [Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho'
+  obtain ⟨rfl, rfl, -, rfl⟩ := ho'
+  rw [hs] at hs'; cases hs'
+  obtain ⟨hE₁, hΓ₁, hw, hsh, hax₁⟩ :=
+    ReleaseClosure.callEntry (H := V.heap) (xs := xs) hp ho (fun _ _ => rfl) hentry hΓ ha' ha hrel
+  obtain ⟨-, hL, hP⟩ := hacc.2.2 xs ws V₁ rd₁ F hx hax₁ hw (hloc _ _ hsh hcap) hΓ₁ hE₁
+  rcases CodeSpec.returns_events hL hP hexec hA hF hroom with ⟨r, V', rd', rfl, hcp⟩ | hmf
+  · exact .inl ⟨r, V', rd', rfl, hcp, hc xs ws V₁ rd₁ r V' rd' hx hax₁ (hloc _ _ hsh hcap) hΓ₁ ⟨io, hexec⟩⟩
+  · exact .inr hmf
+
+/-- `applyN_returns_events` for an execution observed as operations alone
+(`obs.toI`), under the allocator premise over operations
+(`AllocServes`): no mark, so it returns, its observation a legal run's
+(`CallPost`). -/
 theorem applyN_returns {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
     {F : CallFrame} {V V₁ : AllocView} {rd rd₁ : ByteReader} {f : Nat} {ws : List Nat}
     {g : ReprTy.Fun ts β} {xs : ReprTy.Args ts} {hdr : ObjHdr} {fn : Nat} {fixed : List Nat}
@@ -2422,7 +2889,7 @@ theorem applyN_returns {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRe
       ReprTy.ArgsBoxed H ts xs ws)
     (ha' : ∀ w ∈ ws, w < addrSpace) (hentry : EntryOK A F Γ.roots (f :: ws) V rd) (hΓ : Γ.inv V.heap)
     (ho : V.heap f = some (hdr, .closure fn (fixed.length + ts.length) fixed)) (hs : S fn = some spec)
-    (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ ws) V₁ rd₁ obs out)
+    (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ ws) V₁ rd₁ obs.toI out)
     {M : AllocRel}
     (hA : AllocServes A (CallState.entry (fixed ++ ws) V₁ rd₁) spec.globals
       (spec.bound (fixed ++ ws) V₁.heap) M)
@@ -2441,17 +2908,42 @@ theorem applyN_returns {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRe
     ReleaseClosure.callEntry (H := V.heap) (xs := xs) hp ho (fun _ _ => rfl) hentry hΓ ha' ha hrel
   obtain ⟨-, hL, hP⟩ := hacc.2.2 xs ws V₁ rd₁ F hx hax₁ hw (hloc _ _ hsh hcap) hΓ₁ hE₁
   obtain ⟨r, V', rd', rfl, hcp⟩ := CodeSpec.returns hL hP hexec hA hF hroom
-  exact ⟨r, V', rd', rfl, hcp, hc xs ws V₁ rd₁ r V' rd' hx hax₁ (hloc _ _ hsh hcap) hΓ₁ ⟨obs, hexec⟩⟩
+  exact ⟨r, V', rd', rfl, hcp, hc xs ws V₁ rd₁ r V' rd' hx hax₁ (hloc _ _ hsh hcap) hΓ₁ ⟨obs.toI, hexec⟩⟩
 
 /-- **An application returns** (decision 45): `lean_apply_1(f, a)` on a
 closure representing `g` (`IsFun`) from a caller's entry state, whose
 code's execution after the release (`ReleaseClosure`, at any count)
-is `obs` (the termination premise, and the adapter's projection
+is `io` (the termination premise, and the adapter's projection
 obligation, docs/TRUST.md), returns where the state after the release
 has one free gap of the code's bound and the allocator serves that
-execution (`AllocServes`, the allocator premise); its result represents
-`g x`. Room is judged at the callee's entry, after the release, and is
+execution (`AllocServesE`, the allocator premise), or ends in a failed mark (`markFailed`: `new[]` refused a worklist growth request of one of the code's `lean_mark_mt`s, which `AllocServesE` does not promise, SPILLSERVE); a
+return's result represents `g x`. Room is judged at the callee's entry, after the release, and is
 portable: the bound is relocation-invariant (`CodeSpec.bound_relocated`). -/
+theorem apply1_returns_events {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
+    {F : CallFrame} {V V₁ : AllocView} {rd rd₁ : ByteReader}
+    {f a : Nat} {g : α → β} {x : α} {hdr : ObjHdr} {fn : Nat} {fixed : List Nat}
+    {spec : CodeSpec} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hf : IsFun E S Γ V.heap f g) (hx : LeanRepr.Dom x)
+    (ha : ∀ H, (∀ d, Footprint V.heap a d → SameShape V.heap H d) → LeanRepr.boxed H x a)
+    (ha' : a < addrSpace) (hentry : EntryOK A F Γ.roots [f, a] V rd) (hΓ : Γ.inv V.heap)
+    (ho : V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed)) (hs : S fn = some spec)
+    (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ [a]) V₁ rd₁ io out)
+    {M : AllocRel}
+    (hA : AllocServesE A (CallState.entry (fixed ++ [a]) V₁ rd₁) spec.globals
+      (spec.bound (fixed ++ [a]) V₁.heap) M)
+    (hF : io.Follows (CallState.entry (fixed ++ [a]) V₁ rd₁) M)
+    (hroom : V₁.Room A (spec.bound (fixed ++ [a]) V₁.heap)) :
+    (∃ r V' rd', out = .ok (r, V', rd') ∧
+      SCallPost E spec.globals spec.policy (fixed ++ [a]) V₁ rd₁ io (.ok (r, V', rd')) ∧
+      LeanRepr.boxed V'.heap (g x) r) ∨
+    ∃ w prior n V' rd', io.ending = some (.markFailed w prior n V' rd') :=
+  applyN_returns_events (ts := [ReprTy.of α]) (xs := (x, ())) (ws := [a]) hf ⟨hx, trivial⟩
+    (fun H hH => ⟨a, [], rfl, ha H fun d hd => hH d ⟨a, List.mem_singleton_self a, hd⟩, rfl⟩)
+    (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') hentry hΓ ho hs hrel hexec
+    hA hF hroom
+
+/-- `apply1_returns_events` for an execution observed as operations alone
+(`obs.toI`, `AllocServes`): it returns. -/
 theorem apply1_returns {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
     {F : CallFrame} {V V₁ : AllocView} {rd rd₁ : ByteReader}
     {f a : Nat} {g : α → β} {x : α} {hdr : ObjHdr} {fn : Nat} {fixed : List Nat}
@@ -2460,7 +2952,7 @@ theorem apply1_returns {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr
     (ha : ∀ H, (∀ d, Footprint V.heap a d → SameShape V.heap H d) → LeanRepr.boxed H x a)
     (ha' : a < addrSpace) (hentry : EntryOK A F Γ.roots [f, a] V rd) (hΓ : Γ.inv V.heap)
     (ho : V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed)) (hs : S fn = some spec)
-    (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ [a]) V₁ rd₁ obs out)
+    (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ [a]) V₁ rd₁ obs.toI out)
     {M : AllocRel}
     (hA : AllocServes A (CallState.entry (fixed ++ [a]) V₁ rd₁) spec.globals
       (spec.bound (fixed ++ [a]) V₁.heap) M)
@@ -2508,9 +3000,33 @@ def OverCallBound (rf : Bool) (S : CodeSpecs) (f : Nat) (args : List Nat) (V : A
     S fn = some spec ∧ OverCall rf f hdr fn (fixed.length + args.length) fixed n V rd V₀ rd₀ ∧
     B = spec.bound (fixed ++ args) V₀.heap
 
-/-- **A binding's return promise** (decision 45): `apply1_returns` from
+/-- **A binding's return promise** (decision 45): `apply1_returns_events` from
 any caller state the binding's precondition `P` admits, with the room
-from `RoomAfter` at the release the application makes. -/
+from `RoomAfter` at the release the application makes: a return, or a
+failed mark (`new[]`'s refusal, SPILLSERVE). -/
+theorem apply1_returns_on_events {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
+    {F : CallFrame} {P : AllocView → ByteReader → Prop} {V V₁ : AllocView}
+    {rd rd₁ : ByteReader} {f a : Nat} {g : α → β} {x : α} {hdr : ObjHdr} {fn : Nat}
+    {fixed : List Nat} {spec : CodeSpec} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hf : IsFun E S Γ V.heap f g) (hx : LeanRepr.Dom x)
+    (ha : ∀ H, (∀ d, Footprint V.heap a d → SameShape V.heap H d) → LeanRepr.boxed H x a)
+    (ha' : a < addrSpace) (hentry : EntryOK A F Γ.roots [f, a] V rd) (hΓ : Γ.inv V.heap) (hP : P V rd)
+    (ho : V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed)) (hs : S fn = some spec)
+    (hroom : RoomAfter A P (ReleaseBound S f [a]))
+    (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ [a]) V₁ rd₁ io out)
+    {M : AllocRel}
+    (hA : AllocServesE A (CallState.entry (fixed ++ [a]) V₁ rd₁) spec.globals
+      (spec.bound (fixed ++ [a]) V₁.heap) M)
+    (hF : io.Follows (CallState.entry (fixed ++ [a]) V₁ rd₁) M) :
+    (∃ r V' rd', out = .ok (r, V', rd') ∧
+      SCallPost E spec.globals spec.policy (fixed ++ [a]) V₁ rd₁ io (.ok (r, V', rd')) ∧
+      LeanRepr.boxed V'.heap (g x) r) ∨
+    ∃ w prior n V' rd', io.ending = some (.markFailed w prior n V' rd') :=
+  apply1_returns_events hf hx ha ha' hentry hΓ ho hs hrel hexec hA hF
+    (hroom V rd V₁ rd₁ _ hP ⟨hdr, fn, fixed, spec, ho, hs, hrel, rfl⟩)
+
+/-- `apply1_returns_on_events` for an execution observed as operations alone
+(`obs.toI`, `AllocServes`): it returns. -/
 theorem apply1_returns_on {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
     {F : CallFrame} {P : AllocView → ByteReader → Prop} {V V₁ : AllocView}
     {rd rd₁ : ByteReader} {f a : Nat} {g : α → β} {x : α} {hdr : ObjHdr} {fn : Nat}
@@ -2520,7 +3036,7 @@ theorem apply1_returns_on {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanR
     (ha' : a < addrSpace) (hentry : EntryOK A F Γ.roots [f, a] V rd) (hΓ : Γ.inv V.heap) (hP : P V rd)
     (ho : V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed)) (hs : S fn = some spec)
     (hroom : RoomAfter A P (ReleaseBound S f [a]))
-    (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ [a]) V₁ rd₁ obs out)
+    (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ [a]) V₁ rd₁ obs.toI out)
     {M : AllocRel}
     (hA : AllocServes A (CallState.entry (fixed ++ [a]) V₁ rd₁) spec.globals
       (spec.bound (fixed ++ [a]) V₁.heap) M)
@@ -2532,10 +3048,37 @@ theorem apply1_returns_on {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanR
     (hroom V rd V₁ rd₁ _ hP ⟨hdr, fn, fixed, spec, ho, hs, hrel, rfl⟩)
 
 /-- **A binding's return promise, at any arity** (decision 45):
-`applyN_returns` from any caller state the binding's precondition `P`
+`applyN_returns_events` from any caller state the binding's precondition `P`
 admits, with the room from `RoomAfter` at the release the application
 makes (`ReleaseBound`, with the closure, persistent or shared, as it is
-after its release). -/
+after its release): a return, or a failed mark (`new[]`'s refusal,
+SPILLSERVE). -/
+theorem applyN_returns_on_events {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
+    {F : CallFrame} {P : AllocView → ByteReader → Prop} {V V₁ : AllocView} {rd rd₁ : ByteReader}
+    {f : Nat} {ws : List Nat} {g : ReprTy.Fun ts β} {xs : ReprTy.Args ts} {hdr : ObjHdr} {fn : Nat}
+    {fixed : List Nat} {spec : CodeSpec} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hf : IsFunN E S Γ ts V.heap f g) (hx : ReprTy.ArgsDom ts xs)
+    (ha : ∀ H, (∀ d, (∃ c ∈ ws, Footprint V.heap c d) → SameShape V.heap H d) →
+      ReprTy.ArgsBoxed H ts xs ws)
+    (ha' : ∀ w ∈ ws, w < addrSpace) (hentry : EntryOK A F Γ.roots (f :: ws) V rd) (hΓ : Γ.inv V.heap)
+    (hP : P V rd) (ho : V.heap f = some (hdr, .closure fn (fixed.length + ts.length) fixed))
+    (hs : S fn = some spec) (hroom : RoomAfter A P (ReleaseBound S f ws))
+    (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ ws) V₁ rd₁ io out)
+    {M : AllocRel}
+    (hA : AllocServesE A (CallState.entry (fixed ++ ws) V₁ rd₁) spec.globals
+      (spec.bound (fixed ++ ws) V₁.heap) M)
+    (hF : io.Follows (CallState.entry (fixed ++ ws) V₁ rd₁) M) :
+    (∃ r V' rd', out = .ok (r, V', rd') ∧
+      SCallPost E spec.globals spec.policy (fixed ++ ws) V₁ rd₁ io (.ok (r, V', rd')) ∧
+      LeanRepr.boxed V'.heap (g.app xs) r) ∨
+    ∃ w prior n V' rd', io.ending = some (.markFailed w prior n V' rd') := by
+  have hlen : ws.length = ts.length := (ha V.heap fun _ _ => rfl).length
+  have ho' : V.heap f = some (hdr, .closure fn (fixed.length + ws.length) fixed) := by rw [hlen]; exact ho
+  exact applyN_returns_events hf hx ha ha' hentry hΓ ho hs hrel hexec hA hF
+    (hroom V rd V₁ rd₁ _ hP ⟨hdr, fn, fixed, spec, ho', hs, hrel, rfl⟩)
+
+/-- `applyN_returns_on_events` for an execution observed as operations alone
+(`obs.toI`, `AllocServes`): it returns. -/
 theorem applyN_returns_on {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
     {F : CallFrame} {P : AllocView → ByteReader → Prop} {V V₁ : AllocView} {rd rd₁ : ByteReader}
     {f : Nat} {ws : List Nat} {g : ReprTy.Fun ts β} {xs : ReprTy.Args ts} {hdr : ObjHdr} {fn : Nat}
@@ -2546,7 +3089,7 @@ theorem applyN_returns_on {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [Lea
     (ha' : ∀ w ∈ ws, w < addrSpace) (hentry : EntryOK A F Γ.roots (f :: ws) V rd) (hΓ : Γ.inv V.heap)
     (hP : P V rd) (ho : V.heap f = some (hdr, .closure fn (fixed.length + ts.length) fixed))
     (hs : S fn = some spec) (hroom : RoomAfter A P (ReleaseBound S f ws))
-    (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ ws) V₁ rd₁ obs out)
+    (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ ws) V₁ rd₁ obs.toI out)
     {M : AllocRel}
     (hA : AllocServes A (CallState.entry (fixed ++ ws) V₁ rd₁) spec.globals
       (spec.bound (fixed ++ ws) V₁.heap) M)
@@ -2587,12 +3130,32 @@ theorem CallableOnN.releaseBound_le {ts : List ReprTy} {S : CodeSpecs} {H : Lean
   exact hB hdr fn ar fixed spec ws V₁ rd₁ F ho hs
     (ReleaseClosure.callEntry hp (hwv.trans ho) hH hentry hΓ hws ha hrel)
 
-/-- `apply1_callPost_of` for an argument whose representation is local. -/
-theorem apply1_callPost {α β : Type} [LeanRepr α] [LeanRepr.Local α] [LeanRepr β] {S : CodeSpecs}
+/-- `apply1_callPost_of_events` for an argument whose representation is local. -/
+theorem apply1_callPost_events {α β : Type} [LeanRepr α] [LeanRepr.Local α] [LeanRepr β] {S : CodeSpecs}
     {E : RuntimeEnv A} {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader}
     {f a r : Nat} {g : α → β} {x : α} (hf : IsFun E S Γ V.heap f g) (hx : LeanRepr.Dom x)
     (ha : LeanRepr.boxed V.heap x a) (ha' : a < addrSpace) (hentry : EntryOK A F Γ.roots [f, a] V rd)
     (hΓ : Γ.inv V.heap) (h : Apply1 S E f a V rd (.ok (r, V', rd'))) :
+    ∃ (V₁ : AllocView) (rd₁ : ByteReader) (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec)
+      (io : ICallObs),
+      V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed) ∧ S fn = some spec ∧
+      (∀ q, spec.globals q → Γ.roots q) ∧
+      ReleaseClosure f V rd V₁ rd₁ ∧ EntryOK A F spec.globals (fixed ++ [a]) V₁ rd₁ ∧
+      SCallPost E spec.globals spec.policy (fixed ++ [a]) V₁ rd₁ io (.ok (r, V', rd')) ∧
+      LeanRepr.boxed V'.heap (g x) r :=
+  apply1_callPost_of_events hf hx (fun _ hsh => LeanRepr.Local.frame hsh ha) ha' hentry hΓ h
+
+/-- `apply1_callPost_events` for a table whose codes are observed as operations
+alone (`CodeSpecs.OpsOnly`): its observation one of operations, a legal
+run's (`CallPost`). Without `OpsOnly` it is false: a
+code that marks its capture is observed with a mark event
+(`apply1_callPost_marking_false`, tests). -/
+theorem apply1_callPost {α β : Type} [LeanRepr α] [LeanRepr.Local α] [LeanRepr β] {S : CodeSpecs}
+    {E : RuntimeEnv A} {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader}
+    {f a r : Nat} {g : α → β} {x : α} (hf : IsFun E S Γ V.heap f g) (hx : LeanRepr.Dom x)
+    (ha : LeanRepr.boxed V.heap x a) (ha' : a < addrSpace) (hentry : EntryOK A F Γ.roots [f, a] V rd)
+    (hΓ : Γ.inv V.heap) (h : Apply1 S E f a V rd (.ok (r, V', rd')))
+    (hops : CodeSpecs.OpsOnly S) :
     ∃ (V₁ : AllocView) (rd₁ : ByteReader) (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec)
       (obs : CallObs),
       V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed) ∧ S fn = some spec ∧
@@ -2600,7 +3163,7 @@ theorem apply1_callPost {α β : Type} [LeanRepr α] [LeanRepr.Local α] [LeanRe
       ReleaseClosure f V rd V₁ rd₁ ∧ EntryOK A F spec.globals (fixed ++ [a]) V₁ rd₁ ∧
       CallPost E spec.globals spec.policy (fixed ++ [a]) V₁ rd₁ obs (.ok (r, V', rd')) ∧
       LeanRepr.boxed V'.heap (g x) r :=
-  apply1_callPost_of hf hx (fun _ hsh => LeanRepr.Local.frame hsh ha) ha' hentry hΓ h
+  apply1_callPost_of hf hx (fun _ hsh => LeanRepr.Local.frame hsh ha) ha' hentry hΓ h hops
 
 /-- The statement an extern applying a closure argument needs:
 `lean_apply_1(f, a)`, on a closure representing `g` (its captures heap
@@ -2608,7 +3171,7 @@ objects or tagged scalars) and an argument representing `x`, in the
 saturated application's domain (`ApplyPre`), returns the representation
 of `g x`, whether the closure is exclusive, shared, persistent or
 multi-threaded. Nothing is assumed of the release: `ApplyPre` gives the
-caller's entry state (`ApplyPre.entryOK`), and `apply1_callPost` the
+caller's entry state (`ApplyPre.entryOK`), and `apply1_callPost_events` the
 code's after the release, at which what the captures and the argument
 reach keeps its shape (`ReleaseClosure.entryOK`). The domain's entry
 state holds no globals (`ApplyPre.entryOK`), so the closure is an
@@ -2616,7 +3179,7 @@ state holds no globals (`ApplyPre.entryOK`), so the closure is an
 `Accepts1` admits only a code that declares no global
 (`getter_not_isFun_none`, tests): `ApplyPre` itself does not check the
 spec's globals, `IsFun` does. A caller with globals applies
-`apply1_callPost` from its own entry state. -/
+`apply1_callPost_events` from its own entry state. -/
 theorem apply1_correct {α β : Type} [LeanRepr α] [LeanRepr.Local α] [LeanRepr β] {S : CodeSpecs}
     {E : RuntimeEnv A} {ext own : Nat → Nat} {V V' : AllocView} {rd rd' : ByteReader} {f a r : Nat}
     {g : α → β} {x : α} (hf : IsFun E S .none V.heap f g) (hx : LeanRepr.Dom x)
@@ -2624,7 +3187,7 @@ theorem apply1_correct {α β : Type} [LeanRepr α] [LeanRepr.Local α] [LeanRep
     (h : Apply1 S E f a V rd (.ok (r, V', rd'))) : LeanRepr.boxed V'.heap (g x) r := by
   have ha' : a < addrSpace := (hpre.2.2.2.2.1 a (by simp)).1
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, hres⟩ :=
-    apply1_callPost hf hx ha ha' hpre.entryOK trivial h
+    apply1_callPost_events hf hx ha ha' hpre.entryOK trivial h
   exact hres
 
 /-! ## Completed thunks and tasks -/

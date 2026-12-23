@@ -277,6 +277,47 @@ def ApplyObsI.NoEnv : ApplyObsI Unit → Prop
       (∃ obs : CallObs, io = obs.toI) ∧ rest.NoEnv
   | .overAbort b _ _ enter io => b.before = [] ∧ enter = [] ∧ ∃ obs : CallObs, io = obs.toI
 
+/-- **A transcript with no boundary step and no `.env` event** (trusted,
+docs/TRUST.md, S2): no step at any boundary and every code's
+observation with no other thread's event (`ApplyObsI.NoEnvE.code`; a
+`.mark` event's walk may still interleave other threads' steps in a
+run realizing it, and the phases' batching is `ApplyPhaseB`'s, not
+this condition's): a sequential application's whose codes'
+executions are observed as events (`ApplyAux.toInterleaved_events`).
+Against `ApplyObsI.NoEnv`, whose code observations are `CallObs.toI`'s,
+it drops exactly three things: that a code makes no `lean_mark_mt`
+(`.mark` events), that it exchanges no reference (`.refSwap` events,
+which a sequential observation with exchanges has, `ICallObs.SeqX`,
+though not one without, `CallEvent.Seq.not_refSwap`), and that its end
+is ordinary (a
+failed mark's `.markFailed` end is admitted). It keeps every boundary
+empty and admits no `.env` event (`ApplyObsI.NoEnv.noEnvE`). It is a
+condition on the transcript's events, not on a run realizing them: a
+lifted run of a `.mark` event is a mark segment (`MarkSegment`), whose
+walk may interleave other threads' steps, and `NoEnvE` does not ask a
+code's observation to be sequential (`ICallObs.SeqX`), though
+`ApplyAux.toInterleaved_events` builds its witness from sequential
+ones. -/
+def ApplyObsI.NoEnvE : ApplyObsI Unit → Prop
+  | .scalar b after => b.before = [] ∧ after = []
+  | .under b _ after => b.before = [] ∧ after = []
+  | .underAbort before _ => before = []
+  | .exact b _ enter io _ _ after => b.before = [] ∧ enter = [] ∧ after = [] ∧ NoEnvE.code io
+  | .exactAbort b _ enter io => b.before = [] ∧ enter = [] ∧ NoEnvE.code io
+  | .over b _ _ enter io _ _ c rest => b.before = [] ∧ enter = [] ∧ c.before = [] ∧
+      NoEnvE.code io ∧ rest.NoEnvE
+  | .overAbort b _ _ enter io => b.before = [] ∧ enter = [] ∧ NoEnvE.code io
+where
+  /-- A code's observation with no other thread's event: each event
+  the call's own operation, its own `lean_mark_mt` or its exchange of a
+  reference (no `.env`), and its end none, an ordinary one or a failed
+  mark's. -/
+  code (io : ICallObs) : Prop :=
+    (∀ e ∈ io.events, (∃ t, e = .own t) ∨ (∃ w reqs V rd, e = .mark w reqs V rd) ∨
+      ∃ x t, e = .refSwap x t) ∧
+    (io.ending = none ∨ (∃ why, io.ending = some (.ordinary why)) ∨
+      ∃ w prior n V rd, io.ending = some (.markFailed w prior n V rd))
+
 /-! ## Realizing a transcript as a run -/
 
 /-- The boundaries of an application's round at which other threads'

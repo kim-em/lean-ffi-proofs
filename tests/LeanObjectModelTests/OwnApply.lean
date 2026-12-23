@@ -108,11 +108,12 @@ theorem idLiftsSeq {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ 
     | .ok (r, V', rd'), ⟨h0, h1, h2, h3⟩ =>
       simp only [List.cons.injEq, and_true] at h1
       subst h0 h1 h2 h3
-      exact ⟨CallPost.returnArg (l := []) (by simp) hx, Nat.le_refl 0⟩
+      exact ⟨(CallPost.returnArg (l := []) (by simp) hx).sCallPost (obs := ⟨[], none⟩),
+        Nat.le_refl 0⟩
   · obtain ⟨rfl, hg, rfl, rfl⟩ := hex
     simp only [List.cons.injEq, and_true] at hg
     subst hg
-    refine ⟨fun h => absurd rfl h, fun K hK => ?_⟩
+    refine ⟨⟨[], none⟩, rfl, fun h => absurd rfl h, fun K hK => ?_⟩
     cases hK
     have e : (⟨V₂, rd₂, resultRefs x, [], []⟩ : CallState) = CallState.entry [x] κ.g.V κ.g.rd := by
       rw [hV, hrd]
@@ -231,7 +232,7 @@ example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : Ru
       (∀ st ∈ tr, ∃ ob, LoanLive caller st.post 0x380 ob) ∧
       ∃ o', LoanLive caller u 0x380 o' ∧ InPlaceRun 0 C o' := by
   obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, hall, hend⟩ :=
-    ApplyAux.nestKept (fun _ h => h) (fun _ h h' => absurd h h') 3 s (eApply E) (eDom E) disc laid
+    ApplyAux.nestKept (fun _ h => h) (fun _ h h' => absurd h h') idSpecs_opsOnly 3 s (eApply E) (eDom E) disc laid
       toks (GState.callIdle_nil rfl) eArgs cLoan (by decide) (.inr rfl) (by decide)
   exact ⟨tr, c, p, u, htr, hV, hall, hend⟩
 
@@ -467,7 +468,8 @@ def dSpec : CodeSpec where
   Pre _ _ _ := True
   Exec args V rd obs
     | .ok (r, V', rd') => ∃ w, args = [w, r] ∧ ¬ IsScalar w ∧ IsScalar r ∧ r < addrSpace ∧
-        TaskFree V.heap w ∧ DecRef w V rd (.ok (V', rd')) ∧ obs = ⟨[⟨V', rd', resultRefs r, [], []⟩], none⟩
+        TaskFree V.heap w ∧ DecRef w V rd (.ok (V', rd')) ∧
+        obs = (⟨[⟨V', rd', resultRefs r, [], []⟩], none⟩ : CallObs).toI
     | .abort => False
 
 /-- `dSpec` is legal at every entry: its run is the drop of the reference
@@ -475,7 +477,7 @@ its first argument passes, ending holding none, as its scalar result's
 reference is none. -/
 theorem dLegal {E : RuntimeEnv A} {args : List Nat} {V : AllocView} {rd : ByteReader} :
     dSpec.Legal E args V rd := by
-  intro obs out hx
+  intro io out hx
   match out, hx with
   | .ok (r, V', rd'), ⟨w, hargs, hw, hr, hra, hT, hdec, hobs⟩ =>
     subst hargs hobs
@@ -488,7 +490,8 @@ theorem dLegal {E : RuntimeEnv A} {args : List Nat} {V : AllocView} {rd : ByteRe
       (by show 0 < argRefs [w, r] w; rw [hrefs]; simp [single]) hT hdec
     simp only [CallState.entry] at hstep
     rw [e] at hstep
-    refine ⟨⟨hra, rfl, _, .step hstep (.refl _), rfl, rfl, rfl, rfl, rfl⟩, ?_⟩
+    refine ⟨CallPost.sCallPost ⟨hra, rfl, _, .step hstep (.refl _), rfl, rfl, rfl, rfl, rfl⟩, ?_⟩
+    rw [CallObs.toI_demand]
     simp [CallObs.demand, CallObs.requests, CallState.grants, CallState.grant, CallState.entry]
 
 /-- An object with no reference reaches only itself. -/
@@ -503,6 +506,21 @@ theorem sTaskFree : TaskFree sInc.heap 0x200 := fun c hc o ho _ size fs he => by
   rw [sInc_K] at ho; cases ho; cases he
 
 def dSpecs : CodeSpecs := fun fn => if fn = 0x1000 then some dSpec else none
+
+/-- The drop table is observed as operations alone (`CodeSpec.OpsOnly`). -/
+theorem dSpecs_opsOnly : CodeSpecs.OpsOnly dSpecs := by
+  intro fn spec h
+  simp only [dSpecs] at h
+  split at h
+  · cases h
+    intro args V rd io out hx
+    cases out with
+    | abort => exact hx.elim
+    | ok res =>
+      obtain ⟨r, V', rd'⟩ := res
+      obtain ⟨_, -, -, -, -, -, -, rfl⟩ := hx
+      exact ⟨_, rfl⟩
+  · cases h
 
 /-- A drop of a count it does not exhaust exhausts nothing. -/
 theorem no_exhaust {H : LeanHeap} {a : Nat} {o : Obj} (ho : H a = some o)
@@ -533,8 +551,9 @@ theorem dLiftsSeq {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState} {P : Nat
       P (box 0) t) :
     CodeLiftsAt A Q Q hf E κ dSpec ([0x200] ++ [box 0, 0x300].take 1) sInc rd₀ P := by
   intro hdC _ _ _ hV hrd hm htok _
-  refine ⟨dLegal, fun obs g V₂ rd₂ hex => ?_⟩
+  refine ⟨dLegal, fun io g V₂ rd₂ hex => ?_⟩
   obtain ⟨w, hw, -, -, -, -, hdec, rfl⟩ := hex
+  refine ⟨_, rfl, ?_⟩
   have hw' : [0x200, box 0] = [w, g] := hw
   simp only [List.cons.injEq, and_true] at hw'
   obtain ⟨rfl, rfl⟩ := hw'
@@ -1094,7 +1113,7 @@ among other threads (`relSpecI`, `CallLiftI.lean`), not the sequential
 lift's. -/
 theorem rel_not_legal (E : RuntimeEnv A) : ¬ relSpec.Legal E [box 0] rV rrd := by
   intro h
-  obtain ⟨⟨-, -, t, hrun, htV, -⟩, -⟩ :=
+  obtain ⟨⟨⟨-, -, t, hrun, htV, -⟩, -⟩, -⟩ :=
     h ⟨[], none⟩ (.ok (box 0, rV₁, rrd₁)) ⟨rfl, rfl, box_isScalar 0, rrel⟩
   cases hrun
   have := congrArg (fun V : AllocView => V.heap 0x40) htV
@@ -1968,7 +1987,7 @@ example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : Ru
     TRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) tr c p xs u ∧ u.g.V = xV₁ ∧
       ∃ o', u.g.V.heap 0x40 = some o' ∧ InPlaceRun (xhf 0x40) xX o' ∧ o'.1.rc = 1 := by
   obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, -, hip, -⟩ := ApplyAux.nestRunMut (A := A)
-    (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 xs (xApply E) (xDom E) xdisc xlaid
+    (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) idSpecs_opsOnly 1 xs (xApply E) (xDom E) xdisc xlaid
     xtoks (GState.callIdle_nil rfl) fun q => by
       rw [argRefs_cons_scalar (box_isScalar 0)]
       show argRefs [0x40] q ≤ heldOf [(0x40, 1)] q
@@ -2149,7 +2168,8 @@ theorem yTaskFree : TaskFree yV₁.heap 0x40 := fun c hc o ho _ size fs he => by
   rw [yV₁_X] at ho; cases ho; cases he
 
 /-- The code's execution: the drop of `yX`, the scalar returned. -/
-theorem yExec : dSpec.Exec ([] ++ [0x40, box 0]) yV₁ yrd ⟨[⟨yV₂, yrd₂, resultRefs (box 0), [], []⟩], none⟩
+theorem yExec : dSpec.Exec ([] ++ [0x40, box 0]) yV₁ yrd
+    (⟨[⟨yV₂, yrd₂, resultRefs (box 0), [], []⟩], none⟩ : CallObs).toI
     (.ok (box 0, yV₂, yrd₂)) :=
   ⟨0x40, rfl, by decide, box_isScalar 0, by decide, yTaskFree, ydec, rfl⟩
 
@@ -2182,7 +2202,9 @@ theorem yLiftsSeq {E : RuntimeEnv A} {hf : Nat → Nat} {V₁ : AllocView} {rd�
     cases ho
     rw [h1 rfl]; rfl
   intro _ _ _ _ hV _ _ _ _
-  refine ⟨dLegal, fun obs g V₂ rd₂ _ => ⟨fun _ => ?_, fun _ _ => trivial⟩⟩
+  refine ⟨dLegal, fun io g V₂ rd₂ hx => ?_⟩
+  obtain ⟨_, -, -, -, -, -, -, rfl⟩ := hx
+  refine ⟨_, rfl, fun _ => ?_, fun _ _ => trivial⟩
   have hxs : ∀ q, argRefs ([] ++ [0x40, box 0]) q = single 0x40 q := fun q => by
     show argRefs [0x40, box 0] q = _
     rw [argRefs_cons_obj (by decide), argRefs_cons_scalar (box_isScalar 0)]
@@ -2255,7 +2277,7 @@ theorem yDom_not (E : RuntimeEnv A) : ¬ ApplyDom A [] xQ xQ xhf dSpecs E (fun _
     obtain ⟨-, -, K, -, rfl⟩ := hRE
     refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [ys, yV₁, yV, AllocView.freeObj] at hb
   obtain ⟨-, hX⟩ := hC dSpec rfl yV₁ yrd yrel s₁ hRE hdc hlc htok hidle hV hrd rfl (fun _ h => h) trivial
-  obtain ⟨-, ⟨-, hD, -⟩, -⟩ := hX _ (box 0) yV₂ yrd₂ ⟨_, yExec, rfl⟩
+  obtain ⟨-, ⟨-, hD, -⟩, -⟩ := hX _ (box 0) yV₂ yrd₂ yExec
   have hdrop := hD 0x40 (show 0 < argRefs ([] ++ [0x40, box 0]) 0x40 by decide) ydec
     (funext fun q => by
       by_cases e : q = 0x40
@@ -2291,7 +2313,7 @@ example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : Ru
     TRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) tr c p ys u ∧ u.g.V = yV₂ ∧
       ∃ o', u.g.V.heap 0x40 = some o' ∧ InPlaceRun (xhf 0x40) yX o' ∧ o'.1.rc = 2 := by
   obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, -, hip, -⟩ := ApplyAux.nestRunMut (A := A)
-    (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 ys (yApply E) (yDom E) ydisc ylaid
+    (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) dSpecs_opsOnly 1 ys (yApply E) (yDom E) ydisc ylaid
     ytoks (GState.callIdle_nil rfl) yArgs
   obtain ⟨o, o', ho, ho', hrun⟩ := hip 0x40 rfl fun h => h
   rw [ys_at] at ho; cases ho
@@ -2324,7 +2346,7 @@ example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : Ru
       u.g.CallIdle ∧ (∀ st ∈ tr, ∃ ob, LoanLive xhf st.post 0x40 ob) ∧
       ∃ o', LoanLive xhf u 0x40 o' ∧ InPlaceRun 0 yX o' ∧ o'.1.rc = 2 := by
   obtain ⟨tr, c, p, u, htr, hV, -, -, -, hui, hall, o', hl', hrun⟩ := ApplyAux.nestKept (A := A)
-    (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 ys (yApply E) (yDom E) ydisc ylaid
+    (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) dSpecs_opsOnly 1 ys (yApply E) (yDom E) ydisc ylaid
     ytoks (GState.callIdle_nil rfl) yArgs yLoan (by decide) rfl (by decide)
   refine ⟨tr, c, p, u, htr, hV, hui, hall, o', hl', hrun, ?_⟩
   have ho' := hl'.1
@@ -2412,14 +2434,19 @@ example : ∃ (c p : Nat → Nat) (u : RunState),
 /-! ### The merged statements, kept (SC-2, ruling (a))
 
 `ApplyAux.nestRunMut`, `ApplyAux.nestKept` and `ApplyAux.nestKept_or_published`
-are main's statements before SC-2, copied verbatim (now proved over the
-idle-call witness, `ApplyAux.nestRunIdle`). -/
+are main's statements before SC-2, copied verbatim but for the premise
+that every code is observed as operations alone (`CodeSpecs.OpsOnly`,
+S2): they are proved over the idle-call witness
+(`ApplyAux.nestRunIdle`), and a code whose execution marks a lent object
+refutes them (`LentMark`, `nestKept_marking_false`); their general forms
+over a marking code are `ApplyAux.nestRunMutLent`,
+`ApplyAux.nestKeptLent` and `ApplyAux.nestKeptLent_or_published`. -/
 
 set_option linter.unusedVariables false in
 example : type_of% @ApplyAux.nestRunMut =
     ∀ {A : AddrProfile} {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
-    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    (hops : CodeSpecs.OpsOnly S) (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
     {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
     (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q),
@@ -2436,7 +2463,7 @@ set_option linter.unusedVariables false in
 example : type_of% @ApplyAux.nestKept =
     ∀ {A : AddrProfile} {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
-    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    (hops : CodeSpecs.OpsOnly S) (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
     {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
     (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
@@ -2453,7 +2480,7 @@ set_option linter.unusedVariables false in
 example : type_of% @ApplyAux.nestKept_or_published =
     ∀ {A : AddrProfile} {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
-    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    (hops : CodeSpecs.OpsOnly S) (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
     {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
     (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q)

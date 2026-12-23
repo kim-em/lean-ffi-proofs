@@ -31,7 +31,12 @@ lent for in-place updates (`xQ = {0x40}`, `xQ₀ = ∅`):
   `LentRun` whose count change is no `CountMove` and no `RelyCount`;
 - `rX`, a single-threaded ref lent as `xX` is: marked, then exchanged by
   the call's own `refx`, a `LentRun` across both; no `UpdateStep` of the
-  marked ref.
+  marked ref;
+- a code that marks `yX` (`nSpec`, after `OwnApply.lean`'s `yC` freed):
+  the nest family without `CodeSpecs.OpsOnly` is false at it, and so are
+  `CodeCall.post` and `CodeCall.globalInv` without `CodeSpec.OpsOnly`,
+  their premises met at the code's entry over the global invariant
+  (`n_entry`, `n_readsLaid`) but no `CallObs` reaching its return.
 -/
 
 namespace LeanObjectModelTests.LentMark
@@ -182,8 +187,8 @@ example {E : RuntimeEnv A} : ∃ reqs V rd, ∃ c p τ,
       [.mark 0x40 reqs τ.g.V τ.g.rd] :=
     hI.iLifts (fun _ h => h.elim) xs_at_cs xdisc xlaid xtoks (fun _ => xidle)
       (fun _ _ h => nomatch h) (fun h => absurd h hno)
-      fun τ' _ hV _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), by
-        show τ'.g.V.heap 0x40 = _; rw [hV]; exact hτ⟩
+      ⟨.inr fun _ _ _ _ h => h, fun τ' _ hV _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), by
+        show τ'.g.V.heap 0x40 = _; rw [hV]; exact hτ⟩⟩
   have hE : IEnvSteps A [] xQ₀ xQ xhf xs xcs [.mark 0x40 reqs τ.g.V τ.g.rd] :=
     ⟨τ, hS, rfl, rfl, fun _ _ _ => trivial⟩
   obtain ⟨c, p, τ', hrun, hA, hfin⟩ :=
@@ -556,5 +561,425 @@ example : ∃ reqs τ, MarkSegment A [] xQ₀ xQ xhf 0x40 reqs rs τ ∧ τ.g.V.
   rw [hE] at ho'; cases ho'
   refine ⟨_, _, hS, hV, hstep, ⟨_, _, hall⟩, hE, hlr, fun h => absurd (InPlaceRun.unshared h ru) (by decide),
     fun _ _ _ _ h => absurd (show (0 : Int) < -2 from h.guard) (by decide)⟩
+
+
+/-! ## The mark's domain (S2)
+
+`ILifts` and `IRestarts` ask a mark's domain at the state before it
+(`MarkDom Q₀`): a tagged scalar root, or no object of its `MarkSet` in
+the own steps' `Q₀`. With `xX` in `Q₀`, the mark of `xX` is outside it,
+and the clause excludes nothing a lifted run reaches: no lifted run of
+the mark exists (`ILiftTraceP.not_of_markDom`), nor other threads' steps
+for it (`IEnvStepsP.not_of_markDom`), as no segment does. -/
+
+theorem not_markDom : ¬ MarkDom xQ xs.g.V.heap 0x40 := by
+  rintro (h | h)
+  · exact absurd h (by decide)
+  · exact h [0x40] markSetX 0x40 (List.mem_singleton_self _) rfl
+
+example {s : CallState} {reqs : List Nat} {V : AllocView} {rd : ByteReader} {evs : List CallEvent}
+    {τ : RunState} :
+    ¬ ILiftTrace A [] xQ xQ xhf xs s (.mark 0x40 reqs V rd :: evs) τ ∧
+      ¬ IEnvSteps A [] xQ xQ xhf xs s (.mark 0x40 reqs V rd :: evs) :=
+  ⟨ILiftTraceP.not_of_markDom xdisc.inv not_markDom, IEnvStepsP.not_of_markDom xdisc.inv not_markDom⟩
+
+/-- At `Q₀ = ∅` the mark of `xX` is in its domain. -/
+example : MarkDom xQ₀ xs.g.V.heap 0x40 := .inr fun _ _ _ _ h => h
+
+/-! ## The merged nest statements need `OpsOnly` (S2)
+
+`ApplyAux.nestRunMut`, `ApplyAux.nestKept` and
+`ApplyAux.nestKept_or_published` ask every code to be observed as
+operations alone (`CodeSpecs.OpsOnly`). Without it they are false: on
+`OwnApply.lean`'s `lean_apply_2(yC, yX, box 0)` from `ys` (`yX` lent at
+count 3, the call holding two of its references, its caller's frame
+the third), a code that marks `yX` and returns it (`nSpec`) is legal,
+and the application's domain holds (`nDom`). Every run to the outcome
+ends at `nV`, with `yX` at `markMtRc 3 = -3`, so no loan of `yX` there
+is related to `yX` by an `InPlaceRun` (`InPlaceRun.unshared`), and no
+loan before a publishing step is shared after one. -/
+
+section NestMark
+
+/-- After the release of `yC` and the code's `lean_mark_mt` of `yX`. -/
+def nV : AllocView := { yV₁ with heap := yV₁.heap.markRc [0x40] markMtRc }
+
+def nrd : ByteReader := writeBytes yrd 0x40 (rcBytes (markMtRc 3))
+
+theorem nV_X : nV.heap 0x40 = some ({ yX.1 with rc := -3 }, yX.2) := by decide
+
+/-- The code's observation: its mark of `yX`. -/
+def nObs : ICallObs := ⟨[.mark 0x40 [] nV nrd], none⟩
+
+/-- A code of two arguments that marks the first, `yX`, and returns it,
+at the entry `lean_apply_2(yC, yX, box 0)` reaches from `OwnApply.ys`. -/
+def nSpec : CodeSpec where
+  Pre xs V rd := xs = [0x40, box 0] ∧ V = yV₁ ∧ rd = yrd
+  Exec _ _ _ io out := io = nObs ∧ out = .ok (0x40, nV, nrd)
+  bound _ _ := 0
+
+def nSpecs : CodeSpecs := fun fn => if fn = 0x1000 then some nSpec else none
+
+theorem nWrites : MarkWrites [0x40] markMtRc yV₁ yrd nV nrd := by
+  refine ⟨rfl, fun x hx => writeBytes_writesOnly _ 0x40 _ x ?_, fun c hc o ho => ?_⟩
+  · rcases hx 0x40 (List.mem_singleton_self _) with h | h
+    · exact .inl h
+    · exact .inr (by simpa [rcBytes] using h)
+  · rw [List.mem_singleton] at hc; subst hc
+    rw [yV₁_X] at ho; cases ho
+    exact writeBytes_bytesAt _ _ _
+
+theorem nMarkSet : MarkSet isUnshared yV₁.heap 0x40 [0x40] := by
+  have h := markSet_of_check (P := isUnshared) (H := yV₁.heap) (r := 0x40) (fuel := 1) (by decide)
+  have e : markClosure isUnshared yV₁.heap 1 (markStart isUnshared yV₁.heap 0x40) = [0x40] := by
+    decide
+  rw [e] at h; exact h
+
+theorem nPre : MarkMtPre 0x40 yV₁ := by
+  refine ⟨.inr (by unfold LeanHeap.Live; rw [yV₁_X]; rfl), fun M _ c _ o ho sz fs => ?_⟩
+  simp only [yV₁, AllocView.freeObj, LeanHeap.erase] at ho
+  split at ho
+  · cases ho
+  · have := mem_of_lookup ho
+    simp only [yl, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at this
+    rcases this with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> simp [yX, yC]
+
+theorem nRet : MarkRet yV₁.heap yrd 0x40 [] nV.heap nrd := by
+  refine ⟨_, .step (.mark (x := 0x40) (rest := []) (o := yX) rfl (by decide) yV₁_X (by decide)) (.refl _),
+    rfl, rfl, fun c hc => ?_, fun c hc o ho => ?_, fun c hc o ho y h1 h2 => ?_⟩
+  · change c ∈ [0x40] at hc
+    rw [List.mem_singleton] at hc; subst hc; decide
+  · change c ∈ [0x40] at hc
+    rw [List.mem_singleton] at hc; subst hc
+    rw [yV₁_X] at ho; cases ho
+    exact writeBytes_bytesAt _ _ _
+  · change c ∈ [0x40] at hc
+    rw [List.mem_singleton] at hc; subst hc
+    exact writeBytes_writesOnly _ 0x40 _ y (.inr (by simpa [rcBytes] using h1))
+
+theorem nRefs : argRefs [0x40, box 0] = resultRefs 0x40 := funext fun q => by
+  rw [argRefs_cons_obj (by decide), argRefs_cons_scalar (box_isScalar 0)]
+  by_cases hq : q = 0x40
+  · subst hq; simp [argRefs, single, resultRefs, show ¬ IsScalar 0x40 by decide]
+  · simp [argRefs, single, resultRefs, hq]
+
+theorem nLegal {E : RuntimeEnv A} : nSpec.Legal E [0x40, box 0] yV₁ yrd := by
+  rintro io out ⟨rfl, rfl⟩
+  refine ⟨⟨⟨by decide, rfl, _, .mark (.inr (show 0 < argRefs [0x40, box 0] 0x40 by decide)) (by decide)
+    nPre (fun h => ?_) nRet (.nil _), rfl, rfl, nRefs, rfl, rfl⟩,
+    ⟨⟨[0x40], nMarkSet, nWrites⟩, trivial⟩, fun e he => by cases he⟩, Nat.le_refl 0⟩
+  rcases h with h | ⟨o, ho, hu⟩
+  · exact absurd h (by decide)
+  · rw [show (CallState.entry [0x40, box 0] yV₁ yrd).view.heap 0x40 = some yX from yV₁_X] at ho
+    cases ho; exact absurd hu (by decide)
+
+theorem nLegalI {E : RuntimeEnv A} :
+    ∀ fn spec, nSpecs fn = some spec → ∀ xs V rd, spec.Pre xs V rd → spec.LegalI E xs V rd := by
+  intro fn spec hS xs V rd hpre
+  simp only [nSpecs] at hS
+  split at hS
+  · cases hS
+    obtain ⟨rfl, rfl, rfl⟩ := hpre
+    exact CodeSpec.Legal.legalI (fun _ _ _ _ _ => Iff.rfl) nLegal
+  · cases hS
+
+/-- The code marks: its table is not observed as operations alone. -/
+theorem nSpecs_not_opsOnly : ¬ CodeSpecs.OpsOnly nSpecs := fun h => by
+  obtain ⟨obs, he⟩ := h 0x1000 nSpec rfl _ _ _ _ _ (show nSpec.Exec [0x40, box 0] yV₁ yrd nObs
+    (.ok (0x40, nV, nrd)) from ⟨rfl, rfl⟩)
+  have := congrArg ICallObs.events he
+  simp only [nObs, CallObs.toI] at this
+  cases e : obs.states with
+  | nil => rw [e] at this; cases this
+  | cons t ts => rw [e] at this; cases this
+
+/-- `lean_apply_2(yC, yX, box 0)`: `yC` freed, then its code marks `yX`. -/
+theorem nApply (E : RuntimeEnv A) :
+    ApplyAux nSpecs E 1 0x100 [0x40, box 0] OwnApply.ys.g.V OwnApply.ys.g.rd (.ok (0x40, nV, nrd)) := by
+  simp only [ApplyAux]
+  rw [iteF (show ¬ IsScalar 0x100 by decide)]
+  refine ⟨yHdr, 0x1000, 2, [], rfl, ?_⟩
+  simp only [show applyCase ([] : List Nat).length 2 [0x40, box 0].length = .exact by decide]
+  exact ⟨nSpec, rfl, yV₁, yrd, yrel, ⟨rfl, rfl, rfl⟩, _, rfl, rfl⟩
+
+/-- The application's domain: the release's (`yRelDom`), and the code's
+contract among other threads, whose one event, the mark, reserves
+nothing of `xQ₀ = ∅` (`MarkDom`) and ends idle (`MarkSegment`). -/
+theorem nDom (E : RuntimeEnv A) : ApplyDom A [] xQ₀ xQ xhf nSpecs E (fun _ _ => True) 1 OwnApply.ys 0x100 [0x40, box 0] := by
+  simp only [ApplyDom, ApplyDomP]
+  rw [iteF (show ¬ IsScalar 0x100 by decide)]
+  intro hdr fn ar fixed ho
+  rw [show OwnApply.ys.g.V.heap 0x100 = some yC from rfl] at ho
+  cases ho
+  simp only [show applyCase ([] : List Nat).length 2 [0x40, box 0].length = .exact by decide]
+  refine ⟨yRelDom fun h => h, fun spec hS V₁ rd₁ hrel s₁ hRE => ?_⟩
+  simp only [nSpecs, ↓reduceIte, Option.some.injEq] at hS
+  subst hS
+  intro _ _ _ hidle _ _ _ _ hpre
+  refine ⟨nLegalI (E := E) 0x1000 nSpec rfl _ _ _ hpre, fun io g V₂ rd₂ hx => ?_⟩
+  obtain ⟨rfl, -⟩ := hx
+  exact ⟨hidle, .inr fun _ _ _ _ h => h, fun τ hS _ _ _ _ _ => ⟨hS.2.1, trivial⟩⟩
+
+/-- **No run to the outcome keeps `yX` the call's loan in place**: it
+ends at `nV`, where `yX` is at `-3`, which no `InPlaceRun` from `yX`
+(unshared) reaches. -/
+theorem nNoInPlace {u : RunState} (hV : u.g.V = nV) (n : Nat) :
+    ¬ ∃ o', u.g.V.heap 0x40 = some o' ∧ InPlaceRun n yX o' := by
+  rintro ⟨o', ho', hip⟩
+  rw [hV, nV_X] at ho'; cases ho'
+  exact absurd (InPlaceRun.unshared hip (by decide)) (by decide)
+
+set_option linter.unusedVariables false in
+/-- **`ApplyAux.nestKept` without `OpsOnly` is false.** -/
+theorem nestKept_marking_false : ¬ ∀ {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
+    {P : Nat → RunState → Prop} {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
+    (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
+    {x : Nat} {o : Obj} (hx : LoanLive hf σ x o) (hu : isUnshared o.1.rc = true) (hQx : Q x)
+    (hk : argRefs (f :: args) x < σ.mine x),
+    ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+      TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+      u.g.CallIdle ∧ (∀ st ∈ tr, ∃ ob, LoanLive hf st.post x ob) ∧
+      ∃ o', LoanLive hf u x o' ∧ InPlaceRun 0 o o' := fun h => by
+  obtain ⟨-, -, -, u, -, hV, -, -, -, -, -, o', hl', hip⟩ := h (Ψ := []) (Q₀ := xQ₀) (Q := xQ) (hf := xhf)
+    (P := fun _ _ => True) (E := .anyRoom A) (fun _ h => h.elim) (fun x hx _ => by subst hx; decide)
+    1 OwnApply.ys (nApply _) (nDom _) ydisc ylaid ytoks (GState.callIdle_nil rfl) yArgs yLoan (by decide) rfl
+    (by decide)
+  exact nNoInPlace hV 0 ⟨o', hl'.1, hip⟩
+
+set_option linter.unusedVariables false in
+/-- **`ApplyAux.nestRunIdle` without `OpsOnly` is false**: its run of
+own steps between idle states would relate `yX` at the end to `yX` by
+an `InPlaceRun` (`GRun.callMutIdle`), which none at `-3` is. -/
+theorem nestRunIdle_marking_false : ¬ ∀ {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {hf : Nat → Nat}
+    {S : CodeSpecs} {E : RuntimeEnv A} {P : Nat → RunState → Prop}
+    (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    {rd' : ByteReader},
+    ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')) →
+    ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args →
+    Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → σ.g.CallIdle →
+    (∀ q, argRefs (f :: args) q ≤ σ.mine q) →
+    ∃ (c p : Nat → Nat) (u : RunState),
+      GRun (fun c₀ p₀ u₀ u₁ => (OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧ u₀.g.CallIdle ∧ u₁.g.CallIdle) ∧
+          ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Ψ Q hf) c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+      u.g.CallIdle ∧ P r u := fun h => by
+  obtain ⟨c, p, u, hA, hV, -⟩ := h (Ψ := []) (Q₀ := xQ₀) (Q := xQ) (hf := xhf)
+    (P := fun _ _ => True) (E := .anyRoom A) (fun _ h => h.elim) (fun x hx _ => by subst hx; decide)
+    1 OwnApply.ys (nApply _) (nDom _) ydisc ylaid ytoks (GState.callIdle_nil rfl) yArgs
+  obtain ⟨o, o', ho, ho', hr⟩ := hA.of_above.callMutIdle ydisc (fun _ h => h.elim)
+    (fun x hx _ => by subst hx; decide) 0x40 rfl id
+  rw [OwnApply.ys_at] at ho; cases ho
+  exact nNoInPlace hV _ ⟨o', ho', hr⟩
+
+set_option linter.unusedVariables false in
+/-- **`ApplyAux.nestRunMut` without `OpsOnly` is false**: its
+`InPlaceRun` clause, at `yX`. -/
+theorem nestRunMut_marking_false : ¬ ∀ {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
+    {P : Nat → RunState → Prop} {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
+    (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q),
+    ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+      TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+      u.g.CallIdle ∧ (∀ x o, LoanLive hf σ x o → LoanTrace hf x o tr) ∧
+      (∀ x, Q x → ¬ Q₀ x → ∃ o o', σ.g.V.heap x = some o ∧ u.g.V.heap x = some o' ∧
+        InPlaceRun (hf x) o o') ∧
+      ∀ st ∈ tr, st.own = true → ∀ q, σ.mine q - argRefs (f :: args) q ≤ st.post.mine q := fun h => by
+  obtain ⟨-, -, -, u, -, hV, -, -, -, -, -, hip, -⟩ := h (Ψ := []) (Q₀ := xQ₀) (Q := xQ) (hf := xhf)
+    (P := fun _ _ => True) (E := .anyRoom A) (fun _ h => h.elim) (fun x hx _ => by subst hx; decide)
+    1 OwnApply.ys (nApply _) (nDom _) ydisc ylaid ytoks (GState.callIdle_nil rfl) yArgs
+  obtain ⟨o, o', ho, ho', hr⟩ := hip 0x40 rfl id
+  rw [OwnApply.ys_at] at ho; cases ho
+  exact nNoInPlace hV _ ⟨o', ho', hr⟩
+
+set_option linter.unusedVariables false in
+/-- **`ApplyAux.nestKept_or_published` without `OpsOnly` is false**:
+its first disjunct as `nestKept_marking_false`'s; its second asks a
+loan related to `yX` by an `InPlaceRun` that is shared, which none is
+(`InPlaceRun.unshared`). -/
+theorem nestKept_or_published_marking_false : ¬ ∀ {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {hf : Nat → Nat}
+    {S : CodeSpecs} {P : Nat → RunState → Prop} {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x)
+    (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
+    (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
+    {x : Nat} {o : Obj} (hx : LoanLive hf σ x o) (hQx : Q x)
+    (hk : argRefs (f :: args) x < σ.mine x),
+    ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+      TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+      u.g.CallIdle ∧
+      (((∀ st ∈ tr, ∃ ob, LoanLive hf st.post x ob) ∧
+          ∃ o', LoanLive hf u x o' ∧ InPlaceRun 0 o o') ∨
+        ∃ (pre tail : List RunStep) (st : RunStep) (cp pp : Nat → Nat) (w : RunState) (om : Obj),
+          tr = pre ++ st :: tail ∧ TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) pre cp pp σ w ∧
+          OwnStepM A Ψ Q₀ Q hf st.c st.p w st.post ∧ st.own = true ∧
+          (∀ st' ∈ pre, ∃ ob, LoanLive hf st'.post x ob) ∧ LoanLive hf w x om ∧
+          InPlaceRun 0 o om ∧ OwnStepPublishes Q₀ hf st.c w st.post x ∧
+          isUnshared om.1.rc = false) := fun h => by
+  have hh := h (Ψ := []) (Q₀ := xQ₀) (Q := xQ) (hf := xhf)
+    (P := fun _ _ => True) (E := .anyRoom A) (fun _ h => h.elim) (fun x hx _ => by subst hx; decide)
+    1 OwnApply.ys (nApply _) (nDom _) ydisc ylaid ytoks (GState.callIdle_nil rfl) yArgs yLoan rfl (by decide)
+  obtain ⟨_, _, _, u, _, hV, _, _, _, _, hor⟩ := hh
+  rcases hor with ⟨-, o', hl', hip⟩ | ⟨-, -, -, -, -, -, om, -, -, -, -, -, -, hip, -, hsh⟩
+  · exact nNoInPlace hV 0 ⟨o', hl'.1, hip⟩
+  · rw [InPlaceRun.unshared hip (by decide)] at hsh; cases hsh
+
+/-- **The general form over the marking code** (`ApplyAux.nestRunMutLent`,
+through `ApplyAux.nestRun` and `ILiftsAt.codeRunSeq`, the mark the
+code's last event): the application nests as one caller run to `nV`,
+across which the caller sees `yX` by a `LentRun` at its frame's
+reference, `yX` at `-3`. -/
+example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState) (o' : Obj),
+    TRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) tr c p OwnApply.ys u ∧ u.g.V = nV ∧
+      u.g.CallIdle ∧ u.g.V.heap 0x40 = some o' ∧ LentRun (xhf 0x40) yX o' ∧ o'.1.rc = -3 := by
+  obtain ⟨tr, c, p, u, htr, hV, -, -, -, hui, -, hlent, -⟩ := ApplyAux.nestRunMutLent (A := A)
+    (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 OwnApply.ys (nApply E) (nDom E) ydisc ylaid
+    ytoks (GState.callIdle_nil rfl) yArgs
+  obtain ⟨o, o', ho, ho', hlr⟩ := hlent 0x40 rfl id
+  rw [OwnApply.ys_at] at ho; cases ho
+  have ho'' := ho'
+  rw [hV, nV_X] at ho''; cases ho''
+  exact ⟨tr, c, p, u, _, htr, hV, hui, ho', hlr, rfl⟩
+
+/-! ### `CodeCall.post` and `CodeCall.globalInv` need `OpsOnly`
+
+The code's entry, after `yC`'s free, is over the global invariant (the
+threads outside the call holding `yX`'s other two references), its
+layout and storage laid, and the code legal there. Its one execution
+marks `yX`, so no observation of operations alone (`CallObs.toI`) is
+one the spec admits: the old forms' `∃ obs : CallObs` fails. -/
+
+theorem yV₁_heap : yV₁.heap = LeanHeap.ofList [(0x40, yX)] := funext fun c => by
+  by_cases e : c = 0x100
+  · subst e; rfl
+  · by_cases e' : c = 0x40
+    · subst e'; rfl
+    · have b1 : (c == 0x40) = false := by simpa using e'
+      have b2 : (c == 0x100) = false := by simpa using e
+      simp [yV₁, yV, AllocView.freeObj, LeanHeap.erase, LeanHeap.ofList, yl, List.lookup, e, b1, b2]
+
+def nExt : Nat → Nat := heldOf [(0x40, 2)]
+
+theorem n_held : (fun q => nExt q + argRefs ([0x40, box 0] ++ []) q) = heldOf [(0x40, 3)] :=
+  funext fun q => by
+    by_cases h : q = 0x40
+    · subst h; decide
+    · have hb : (q == 0x40) = false := by simpa using h
+      by_cases hs : IsScalar q
+      · simp [nExt, heldOf, argRefs, List.lookup, hb, hs]
+      · have hq : q ≠ box 0 := fun e => hs (e ▸ box_isScalar 0)
+        have hm : q ∉ [0x40, box 0] := by simp [h, hq]
+        simp [nExt, heldOf, argRefs, List.lookup, hb, hs, List.count_eq_zero_of_not_mem hm]
+
+/-- The code's entry over the global invariant. -/
+theorem n_entry : CallGlobal nExt [] [] (CallState.entry ([0x40, box 0] ++ []) yV₁ yrd) [] := by
+  refine CallGlobal.entry ?_ (UntrackedSkips.nil _) fun c o ho => ?_
+  · show GlobalInv yV₁ (fun q => nExt q + argRefs ([0x40, box 0] ++ []) q) ([] ++ []) []
+    rw [n_held, List.append_nil]
+    refine ⟨?_, fun _ h => (nomatch h)⟩
+    show GlobalCount yV₁.heap _ _ _
+    rw [yV₁_heap]; exact globalCount_of_check (by decide)
+  · have ho : yV₁.heap c = some o := ho
+    rw [yV₁_heap] at ho
+    have := mem_of_lookup ho
+    simp only [List.mem_singleton, Prod.mk.injEq] at this
+    obtain ⟨rfl, rfl⟩ := this
+    exact ⟨by unfold RcRange; decide, by decide⟩
+
+/-- Its layout and storage: `yV`'s, `yC` freed. -/
+theorem n_readsLaid :
+    (CallState.entry ([0x40, box 0] ++ []) yV₁ yrd).ReadsLaid A (fun _ => False) [] := by
+  refine ⟨⟨fun _ => False, ?_, fun _ _ _ _ h => h⟩, fun c _ o ho _ => ?_, fun _ h => (nomatch h),
+    fun _ h => (nomatch h)⟩
+  · exact (ywf.laid.laidOff (X := fun _ => False)).freeObj (p := 0x100) (n := 24) (by decide)
+      (fun _ _ => rfl)
+  · have ho : yV₁.heap c = some o := ho
+    rw [yV₁_heap] at ho
+    have := mem_of_lookup ho
+    simp only [List.mem_singleton, Prod.mk.injEq] at this
+    obtain ⟨rfl, rfl⟩ := this
+    exact ⟨⟨8, by decide⟩, show 0x40 < 2 ^ 48 by decide⟩
+
+theorem n_not_toI {obs : CallObs} (he : obs.toI = nObs) : False := by
+  have := congrArg ICallObs.events he
+  simp only [nObs, CallObs.toI] at this
+  cases e : obs.states with
+  | nil => rw [e] at this; cases this
+  | cons t ts => rw [e] at this; cases this
+
+set_option linter.unusedVariables false in
+/-- **`CodeCall.post` without `OpsOnly` is false**: the code's return is
+legal (`CodeCall.post_events`), but through no `CallObs`. -/
+theorem codeCall_post_marking_false : ¬ ∀ {R : Nat → Prop} {resv : List (Nat × Nat)}
+    {ext B : Nat → Nat} {L K : List InFlight} {D : List Nat} {E : RuntimeEnv A} {spec : CodeSpec}
+    {l rest : List Nat} {V₀ V₂ : AllocView} {rd₀ rd₂ : ByteReader} {g : Nat}
+    (hW : (CallState.entry (l ++ rest) V₀ rd₀).ReadsLaid A R resv)
+    (hsub : ∀ q, spec.globals q → R q)
+    (hL : (∀ c, (CallState.entry l V₀ rd₀).Reads spec.globals c → V₀.heap.Live c) →
+      (∀ c o, V₀.heap c = some o → o.1.rc = 1 → argRefs l c ≤ 1) →
+      (CallState.entry l V₀ rd₀).ReadsLaid A spec.globals [] → spec.Legal E l V₀ rd₀)
+    (hpost : spec.Post l V₀ rd₀ (.ok (g, V₂, rd₂)))
+    (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
+    (hC : CallGlobal ext L D (CallState.entry (l ++ rest) V₀ rd₀) K)
+    (hR : CallReads R B L D (CallState.entry (l ++ rest) V₀ rd₀)),
+    ∃ obs : CallObs, spec.Exec l V₀ rd₀ obs.toI (.ok (g, V₂, rd₂)) ∧
+      CallPost E spec.globals spec.policy l V₀ rd₀ obs (.ok (g, V₂, rd₂)) := fun h => by
+  obtain ⟨obs, ⟨he, -⟩, -⟩ := h (B := fun _ => 0) (E := .anyRoom A) (spec := nSpec)
+    (l := [0x40, box 0]) (rest := []) (V₀ := yV₁) (rd₀ := yrd) (V₂ := nV) (rd₂ := nrd) (g := 0x40)
+    n_readsLaid (fun _ h => h) (fun _ _ _ => nLegal) ⟨nObs, rfl, rfl⟩ (fun _ h => h.elim)
+    (fun _ => Nat.zero_le _) n_entry CallReads.nil
+  exact n_not_toI he
+
+set_option linter.unusedVariables false in
+/-- **`CodeCall.globalInv` without `OpsOnly` is false**: the code's
+return keeps the invariant (`CodeCall.globalInv_events`), its run's
+entries its events', but along no `CallObs`. -/
+theorem codeCall_globalInv_marking_false : ¬ ∀ {R : Nat → Prop} {resv : List (Nat × Nat)}
+    {ext B : Nat → Nat} {L K : List InFlight} {D : List Nat} {E : RuntimeEnv A} {spec : CodeSpec}
+    {l rest : List Nat} {V₀ V₂ : AllocView} {rd₀ rd₂ : ByteReader} {g : Nat}
+    (hW : (CallState.entry (l ++ rest) V₀ rd₀).ReadsLaid A R resv)
+    (hsub : ∀ q, spec.globals q → R q)
+    (hL : (∀ c, (CallState.entry l V₀ rd₀).Reads spec.globals c → V₀.heap.Live c) →
+      (∀ c o, V₀.heap c = some o → o.1.rc = 1 → argRefs l c ≤ 1) →
+      (CallState.entry l V₀ rd₀).ReadsLaid A spec.globals [] → spec.Legal E l V₀ rd₀)
+    (hpost : spec.Post l V₀ rd₀ (.ok (g, V₂, rd₂)))
+    (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
+    (hC : CallGlobal ext L D (CallState.entry (l ++ rest) V₀ rd₀) K)
+    (hR : CallReads R B L D (CallState.entry (l ++ rest) V₀ rd₀)),
+    g < addrSpace ∧
+      ∃ (obs : CallObs) (K₂ : List InFlight), spec.Exec l V₀ rd₀ obs.toI (.ok (g, V₂, rd₂)) ∧
+        TraceSkips (CallState.entry l V₀ rd₀) obs.states K₂ ∧
+        CallGlobal ext L D (CallState.entry (g :: rest) V₂ rd₂) (K ++ K₂) ∧
+        CallReads R B L D (CallState.entry (g :: rest) V₂ rd₂) ∧
+        (CallState.entry (g :: rest) V₂ rd₂).ReadsLaid A R resv := fun h => by
+  obtain ⟨-, obs, -, ⟨he, -⟩, -⟩ := h (B := fun _ => 0) (E := .anyRoom A) (spec := nSpec)
+    (l := [0x40, box 0]) (rest := []) (V₀ := yV₁) (rd₀ := yrd) (V₂ := nV) (rd₂ := nrd) (g := 0x40)
+    n_readsLaid (fun _ h => h) (fun _ _ _ => nLegal) ⟨nObs, rfl, rfl⟩ (fun _ h => h.elim)
+    (fun _ => Nat.zero_le _) n_entry CallReads.nil
+  exact n_not_toI he
+
+/-- And the general forms hold there: the code's return, legal, through
+its marking observation (`CodeCall.post_events`). -/
+example : ∃ io, nSpec.Exec [0x40, box 0] yV₁ yrd io (.ok (0x40, nV, nrd)) ∧
+    SCallPost (.anyRoom A) nSpec.globals nSpec.policy [0x40, box 0] yV₁ yrd io
+      (.ok (0x40, nV, nrd)) :=
+  CodeCall.post_events (B := fun _ => 0) n_readsLaid (fun _ h => h) (fun _ _ _ => nLegal)
+    ⟨nObs, rfl, rfl⟩ (fun _ h => h.elim) (fun _ => Nat.zero_le _) n_entry CallReads.nil
+
+
+end NestMark
 
 end LeanObjectModelTests.LentMark

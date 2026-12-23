@@ -275,7 +275,7 @@ at the end, whatever record of skips the allocation leaves. -/
 theorem restartsM (rd : ByteReader) :
     IRestarts A [] (fun _ => False) (fun _ => False) (fun _ => 0) (fun _ => False) FinM (a₀ rd)
       (CallState.entry [] V rd) (evsM rd) := by
-  intro τ _ hV _ hd' _ _ hA'
+  refine ⟨.inr fun _ _ _ _ h => h, fun τ _ hV _ hd' _ _ hA' => ?_⟩
   refine ⟨fun _ _ _ => liftAt_none hd' hA' fun a => V_none a, fun K₂ _ _ _ _ => ?_⟩
   show FinM _ _
   simp [FinM, RunState.liftIn, tokNext, t₁, CallState.withView, CallState.entry]
@@ -402,7 +402,8 @@ theorem relLegalI (E : RuntimeEnv A) (V : AllocView) (rd : ByteReader) :
     relSpecI.LegalI E [box 0] V rd := by
   refine ⟨fun obs out hx => ?_, fun io out hx => ?_⟩
   · match out, hx with
-    | .ok (r, V', rd'), ⟨e, h1, h2, h3, h4⟩ => subst e; exact ⟨h1, h2, .inl ⟨rfl, h3, h4⟩⟩
+    | .ok (r, V', rd'), ⟨e, h1, h2, h3, h4⟩ =>
+      subst e; exact ⟨⟨h1, h2, .inl ⟨rfl, h3, h4⟩⟩, trivial, fun _ h => nomatch h⟩
     | .abort, h => exact h.elim
   · match out, hx with
     | .ok (r, V', rd'), hx' =>

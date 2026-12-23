@@ -546,9 +546,14 @@ threads' step** (`ApplyObsI.NoEnv`): each round with no step at its
 boundaries, its phases the batches `ApplyAux` composes, and each code's
 sequential execution its execution among other threads as itself
 (`CodeSpec.LegalI`'s first clause, asked at every entry the
-precondition admits), aborts included. -/
+precondition admits), aborts included. `OpsOnly` (permanent: the
+codes' observations are of operations, `CallObs.toI`, as `NoEnv`
+asks) is what makes each observation a `CallObs`'s; without it a code
+may mark, and `ApplyAux.toInterleaved_events` concludes the general
+form, `ApplyObsI.NoEnvE`. -/
 theorem ApplyAux.toInterleaved {S : CodeSpecs} {E : RuntimeEnv A}
-    (hLegal : ∀ fn spec, S fn = some spec → ∀ xs V rd, spec.Pre xs V rd → spec.LegalI E xs V rd) :
+    (hLegal : ∀ fn spec, S fn = some spec → ∀ xs V rd, spec.Pre xs V rd → spec.LegalI E xs V rd)
+    (hops : CodeSpecs.OpsOnly S) :
     ∀ (fuel f : Nat) (args : List Nat) (V : AllocView) (rd : ByteReader)
       (out : Outcome (Nat × AllocView × ByteReader)),
       ApplyAux S E fuel f args V rd out →
@@ -579,8 +584,9 @@ theorem ApplyAux.toInterleaved {S : CodeSpecs} {E : RuntimeEnv A}
         exact ⟨.under ⟨[], (), (V', rd')⟩ r [], ⟨rfl, rfl⟩,
           .under (hdr := hdr) (d := ⟨fn, ar, fixed⟩) hfs ho hcase ⟨(V', rd'), rfl, h⟩⟩
     | exact =>
-      obtain ⟨spec, hS, V₁, rd₁, hrel, hpre, obs, hobs⟩ := h
-      have hI := (hLegal fn spec hS _ _ _ hpre).1 obs _ hobs
+      obtain ⟨spec, hS, V₁, rd₁, hrel, hpre, io, hobs⟩ := h
+      obtain ⟨obs, rfl⟩ := hops _ spec hS _ _ _ _ _ hobs
+      have hI := ((hLegal fn spec hS _ _ _ hpre).1 _ _ hobs).1
       cases out with
       | abort =>
         exact ⟨.exactAbort ⟨[], (), (V₁, rd₁)⟩ ⟨fn, ar, fixed⟩ [] obs.toI, ⟨rfl, rfl, obs, rfl⟩,
@@ -592,14 +598,16 @@ theorem ApplyAux.toInterleaved {S : CodeSpecs} {E : RuntimeEnv A}
           .exact (hdr := hdr) hfs ho hcase ⟨(V₁, rd₁), rfl, hrel⟩ ⟨spec, hS, hpre, hI⟩⟩
     | over rf =>
       obtain ⟨spec, hS, n, V₀, rd₀, hoc, hpre, hrest⟩ := h
-      rcases hrest with ⟨⟨obs, hobs⟩, rfl⟩ | ⟨g, V₂, rd₂, V₃, rd₃, ⟨obs, hobs⟩, hret, hrec⟩
-      · have hI := (hLegal fn spec hS _ _ _ hpre).1 obs _ hobs
+      rcases hrest with ⟨⟨io, hobs⟩, rfl⟩ | ⟨g, V₂, rd₂, V₃, rd₃, ⟨io, hobs⟩, hret, hrec⟩
+      · obtain ⟨obs, rfl⟩ := hops _ spec hS _ _ _ _ _ hobs
+        have hI := ((hLegal fn spec hS _ _ _ hpre).1 _ _ hobs).1
         exact ⟨.overAbort ⟨[], (), (V₀, rd₀)⟩ ⟨fn, ar, fixed⟩ ⟨rf, hdr, n, rd₀⟩ [] obs.toI,
           ⟨rfl, rfl, obs, rfl⟩,
           .overAbort (m := ⟨rf, hdr, n, rd₀⟩) hfs ho hcase ⟨(V₀, rd₀), rfl, hoc, rfl⟩
             ⟨spec, hS, hpre, hI⟩⟩
-      · have hI := (hLegal fn spec hS _ _ _ hpre).1 obs _ hobs
-        obtain ⟨rest, hne, hrest⟩ := ApplyAux.toInterleaved hLegal fuel g _ V₃ rd₃ out hrec
+      · obtain ⟨obs, rfl⟩ := hops _ spec hS _ _ _ _ _ hobs
+        have hI := ((hLegal fn spec hS _ _ _ hpre).1 _ _ hobs).1
+        obtain ⟨rest, hne, hrest⟩ := ApplyAux.toInterleaved hLegal hops fuel g _ V₃ rd₃ out hrec
         exact ⟨.over ⟨[], (), (V₀, rd₀)⟩ ⟨fn, ar, fixed⟩ ⟨rf, hdr, n, rd₀⟩ [] obs.toI g (V₂, rd₂)
             ⟨[], (), (V₃, rd₃)⟩ rest, ⟨rfl, rfl, rfl, ⟨obs, rfl⟩, hne⟩,
           .over (m := ⟨rf, hdr, n, rd₀⟩) hfs ho hcase ⟨(V₀, rd₀), rfl, hoc, rfl⟩
@@ -609,10 +617,140 @@ theorem ApplyAux.toInterleaved {S : CodeSpecs} {E : RuntimeEnv A}
 (`ApplyAux.toInterleaved`), the argument kept. -/
 theorem Apply.toInterleaved {S : CodeSpecs} {E : RuntimeEnv A}
     (hLegal : ∀ fn spec, S fn = some spec → ∀ xs V rd, spec.Pre xs V rd → spec.LegalI E xs V rd)
-    {f : Nat} {args : List Nat} {V : AllocView} {rd : ByteReader}
+    (hops : CodeSpecs.OpsOnly S) {f : Nat} {args : List Nat} {V : AllocView} {rd : ByteReader}
     {out : Outcome (Nat × AllocView × ByteReader)} (h : Apply S E f args V rd out) :
     ∃ obs : ApplyObsI Unit, obs.NoEnv ∧ ApplyI S (ApplyPhaseB E) f args (V, rd) obs out := by
-  obtain ⟨obs, hn, ha⟩ := ApplyAux.toInterleaved hLegal _ f args V rd out h.2
+  obtain ⟨obs, hn, ha⟩ := ApplyAux.toInterleaved hLegal hops _ f args V rd out h.2
+  exact ⟨obs, hn, h.1, ha⟩
+
+/-- A sequential observation of operations has no other thread's event. -/
+theorem ApplyObsI.NoEnvE.code_toI (obs : CallObs) : ApplyObsI.NoEnvE.code obs.toI := by
+  refine ⟨fun e he => ?_, ?_⟩
+  · obtain ⟨t, -, rfl⟩ := List.mem_map.mp he
+    exact .inl ⟨t, rfl⟩
+  · cases h : obs.ending with
+    | none => exact .inl (by simp [CallObs.toI, h])
+    | some why => exact .inr (.inl ⟨why, by simp [CallObs.toI, h]⟩)
+
+/-- An observation of a sequential execution, its exchanges admitted,
+has no other thread's event. -/
+theorem ApplyObsI.NoEnvE.code_of_seqX {io : ICallObs} {s : CallState} (h : io.SeqX s) :
+    ApplyObsI.NoEnvE.code io := by
+  refine ⟨fun e he => ?_, ?_⟩
+  · rcases h.1.kinds e he with h | h | h
+    · exact .inl h
+    · exact .inr (.inl h)
+    · exact .inr (.inr h)
+  · cases e : io.ending with
+    | none => exact .inl rfl
+    | some en =>
+      cases en with
+      | ordinary why => exact .inr (.inl ⟨why, rfl⟩)
+      | markFailed w prior n V rd => exact .inr (.inr ⟨w, prior, n, V, rd, rfl⟩)
+
+/-- An observation of a sequential execution has no other thread's
+event. -/
+theorem ApplyObsI.NoEnvE.code_of_seq {io : ICallObs} {s : CallState} (h : io.Seq s) :
+    ApplyObsI.NoEnvE.code io := by
+  refine ⟨fun e he => ?_, ?_⟩
+  · rcases h.1.own_or_mark e he with h | h
+    · exact .inl h
+    · exact .inr (.inl h)
+  · cases e : io.ending with
+    | none => exact .inl rfl
+    | some en =>
+      cases en with
+      | ordinary why => exact .inr (.inl ⟨why, rfl⟩)
+      | markFailed w prior n V rd => exact .inr (.inr ⟨w, prior, n, V, rd, rfl⟩)
+
+/-- **`ApplyObsI.NoEnv` refines `ApplyObsI.NoEnvE`.** -/
+theorem ApplyObsI.NoEnv.noEnvE : ∀ {obs : ApplyObsI Unit}, obs.NoEnv → obs.NoEnvE
+  | .scalar .., h => h
+  | .under .., h => h
+  | .underAbort .., h => h
+  | .exact .., ⟨h1, h2, h3, obs, rfl⟩ => ⟨h1, h2, h3, ApplyObsI.NoEnvE.code_toI obs⟩
+  | .exactAbort .., ⟨h1, h2, obs, rfl⟩ => ⟨h1, h2, ApplyObsI.NoEnvE.code_toI obs⟩
+  | .over .., ⟨h1, h2, h3, ⟨obs, rfl⟩, hr⟩ => ⟨h1, h2, h3, ApplyObsI.NoEnvE.code_toI obs, hr.noEnvE⟩
+  | .overAbort .., ⟨h1, h2, obs, rfl⟩ => ⟨h1, h2, ApplyObsI.NoEnvE.code_toI obs⟩
+
+/-- **A sequential application whose codes' executions are observed as
+events is an interleaved transcript with no boundary step and no `.env`
+event** (`ApplyObsI.NoEnvE`): `ApplyAux.toInterleaved` without `OpsOnly`,
+each code's observation its sequential one (`CodeSpec.LegalI`'s first
+clause: an execution's observation is sequential, its exchanges of a
+reference admitted, `ICallObs.SeqX`, so it has no `.env` event), marks,
+failed marks and exchanges included. A claim about the
+transcript's events, not about a run realizing them: a `.mark` event's
+lifted run may interleave other threads' steps inside its walk; a run of
+the code's own steps alone is `ILiftsAt.codeRunSeq`'s. -/
+theorem ApplyAux.toInterleaved_events {S : CodeSpecs} {E : RuntimeEnv A}
+    (hLegal : ∀ fn spec, S fn = some spec → ∀ xs V rd, spec.Pre xs V rd → spec.LegalI E xs V rd) :
+    ∀ (fuel f : Nat) (args : List Nat) (V : AllocView) (rd : ByteReader)
+      (out : Outcome (Nat × AllocView × ByteReader)),
+      ApplyAux S E fuel f args V rd out →
+      ∃ obs : ApplyObsI Unit, obs.NoEnvE ∧ ApplyAuxI S (ApplyPhaseB E) fuel f args (V, rd) obs out
+  | 0, _, _, _, _, _, h => h.elim
+  | fuel + 1, f, args, V, rd, out, h => by
+    by_cases hfs : IsScalar f
+    · simp only [ApplyAux, hfs, ↓reduceIte] at h
+      cases out with
+      | abort => exact h.elim
+      | ok res =>
+        obtain ⟨r, V', rd'⟩ := res
+        obtain ⟨rfl, hdec⟩ := h
+        exact ⟨.scalar ⟨[], (), (V', rd')⟩ [], ⟨rfl, rfl⟩, .scalar hfs ⟨(V', rd'), rfl, hdec⟩⟩
+    simp only [ApplyAux, hfs, ↓reduceIte] at h
+    obtain ⟨hdr, fn, ar, fixed, ho, h⟩ := h
+    revert h
+    generalize hcase : applyCase fixed.length ar args.length = ac
+    intro h
+    cases ac with
+    | under =>
+      cases out with
+      | abort =>
+        exact ⟨.underAbort [] (), rfl, .underAbort (hdr := hdr) (d := ⟨fn, ar, fixed⟩) hfs ho hcase
+          ⟨rfl, h⟩⟩
+      | ok res =>
+        obtain ⟨r, V', rd'⟩ := res
+        exact ⟨.under ⟨[], (), (V', rd')⟩ r [], ⟨rfl, rfl⟩,
+          .under (hdr := hdr) (d := ⟨fn, ar, fixed⟩) hfs ho hcase ⟨(V', rd'), rfl, h⟩⟩
+    | exact =>
+      obtain ⟨spec, hS, V₁, rd₁, hrel, hpre, io, hobs⟩ := h
+      obtain ⟨hI, hseq⟩ := (hLegal fn spec hS _ _ _ hpre).1 _ _ hobs
+      cases out with
+      | abort =>
+        exact ⟨.exactAbort ⟨[], (), (V₁, rd₁)⟩ ⟨fn, ar, fixed⟩ [] io,
+          ⟨rfl, rfl, ApplyObsI.NoEnvE.code_of_seqX hseq⟩,
+          .exactAbort (hdr := hdr) hfs ho hcase ⟨(V₁, rd₁), rfl, hrel⟩ ⟨spec, hS, hpre, hI⟩⟩
+      | ok res =>
+        obtain ⟨r, V', rd'⟩ := res
+        exact ⟨.exact ⟨[], (), (V₁, rd₁)⟩ ⟨fn, ar, fixed⟩ [] io r (V', rd') [],
+          ⟨rfl, rfl, rfl, ApplyObsI.NoEnvE.code_of_seqX hseq⟩,
+          .exact (hdr := hdr) hfs ho hcase ⟨(V₁, rd₁), rfl, hrel⟩ ⟨spec, hS, hpre, hI⟩⟩
+    | over rf =>
+      obtain ⟨spec, hS, n, V₀, rd₀, hoc, hpre, hrest⟩ := h
+      rcases hrest with ⟨⟨io, hobs⟩, rfl⟩ | ⟨g, V₂, rd₂, V₃, rd₃, ⟨io, hobs⟩, hret, hrec⟩
+      · obtain ⟨hI, hseq⟩ := (hLegal fn spec hS _ _ _ hpre).1 _ _ hobs
+        exact ⟨.overAbort ⟨[], (), (V₀, rd₀)⟩ ⟨fn, ar, fixed⟩ ⟨rf, hdr, n, rd₀⟩ [] io,
+          ⟨rfl, rfl, ApplyObsI.NoEnvE.code_of_seqX hseq⟩,
+          .overAbort (m := ⟨rf, hdr, n, rd₀⟩) hfs ho hcase ⟨(V₀, rd₀), rfl, hoc, rfl⟩
+            ⟨spec, hS, hpre, hI⟩⟩
+      · obtain ⟨hI, hseq⟩ := (hLegal fn spec hS _ _ _ hpre).1 _ _ hobs
+        obtain ⟨rest, hne, hrest⟩ := ApplyAux.toInterleaved_events hLegal fuel g _ V₃ rd₃ out hrec
+        exact ⟨.over ⟨[], (), (V₀, rd₀)⟩ ⟨fn, ar, fixed⟩ ⟨rf, hdr, n, rd₀⟩ [] io g (V₂, rd₂)
+            ⟨[], (), (V₃, rd₃)⟩ rest, ⟨rfl, rfl, rfl, ApplyObsI.NoEnvE.code_of_seqX hseq, hne⟩,
+          .over (m := ⟨rf, hdr, n, rd₀⟩) hfs ho hcase ⟨(V₀, rd₀), rfl, hoc, rfl⟩
+            ⟨spec, hS, hpre, hI⟩ ⟨(V₃, rd₃), rfl, hret⟩ hrest⟩
+
+/-- **`Apply` is an `ApplyI`** with no other threads' step
+(`ApplyObsI.NoEnvE`, `ApplyAux.toInterleaved_events`), the argument
+kept. -/
+theorem Apply.toInterleaved_events {S : CodeSpecs} {E : RuntimeEnv A}
+    (hLegal : ∀ fn spec, S fn = some spec → ∀ xs V rd, spec.Pre xs V rd → spec.LegalI E xs V rd)
+    {f : Nat} {args : List Nat} {V : AllocView} {rd : ByteReader}
+    {out : Outcome (Nat × AllocView × ByteReader)} (h : Apply S E f args V rd out) :
+    ∃ obs : ApplyObsI Unit, obs.NoEnvE ∧ ApplyI S (ApplyPhaseB E) f args (V, rd) obs out := by
+  obtain ⟨obs, hn, ha⟩ := ApplyAux.toInterleaved_events hLegal _ f args V rd out h.2
   exact ⟨obs, hn, h.1, ha⟩
 
 /-! ## With no other threads' step at the boundaries, the domain is `ApplyDom` -/

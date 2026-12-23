@@ -188,7 +188,7 @@ theorem hdomP : ApplyDom A [] Q Q caller aSpecs (.anyRoom A) (ResultPrivate Q ca
   intro _ _ _ _ _ _ _ _ _
   refine ⟨aLegal, fun obs g V₂ rd₂ hx => ?_⟩
   obtain ⟨-, -, rfl, rfl, rfl, rfl⟩ := hx
-  refine ⟨fun _ => κ_entry, fun K _ => ?_⟩
+  refine ⟨_, rfl, fun _ => κ_entry, fun K _ => ?_⟩
   have e : (⟨(aV Vr).publish 0x200 R, aRd rdr, resultRefs 0x200, [], []⟩ : CallState) = aS₃ Vr rdr := by
     simp only [aS₃, ← aHeld_eq, R_extent]; rfl
   show ResultPrivate Q caller 0x200 (s₁.resume a₁ (κ.lift K _))
@@ -299,7 +299,7 @@ theorem hdomWith {C : Nat → RunState → Prop} (hC : ∀ K', C 0x200 (u₀ K')
   intro _ _ _ _ _ _ _ _ _
   refine ⟨aLegal, fun obs g V₂ rd₂ hx => ?_⟩
   obtain ⟨-, -, rfl, rfl, rfl, rfl⟩ := hx
-  refine ⟨fun _ => κ_entry, fun K _ => ?_⟩
+  refine ⟨_, rfl, fun _ => κ_entry, fun K _ => ?_⟩
   have e : (⟨(aV Vr).publish 0x200 R, aRd rdr, resultRefs 0x200, [], []⟩ : CallState) = aS₃ Vr rdr := by
     simp only [aS₃, ← aHeld_eq, R_extent]; rfl
   show 0x200 = 0x200 → (s₁.resume a₁ (κ.lift K _)).g.V = V₂ → (s₁.resume a₁ (κ.lift K _)).g.rd = rd₂ →

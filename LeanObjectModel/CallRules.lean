@@ -575,11 +575,11 @@ event: a mark that returns at once (of a scalar or a shared value)
 changes nothing (`IRun.mark`), and the adapter may leave it out. The single-threaded path (`rc > 0`) is not
 yet a contract operation (`CallStep.write`'s `InPlace` admits no ref;
 queued as REFST). Nor is any ref exchange a sequential operation
-(`CallStep`), so a sequential execution has none and its embedding among
-other threads (`obs.toI`, all `own` events) no `refSwap`: a code whose
-sequential executions exchange a ref cannot meet `CodeSpec.LegalI`'s
-sequential clause yet (also REFST: a sequential exchange, either path,
-and `obs.toI` carrying it as a `refSwap` event). -/
+(`CallStep`), so an observation of operations alone (`obs.toI`, all
+`own` events) has no `refSwap`; a sequential execution observed as
+events may have one (`ICallObs.SeqX`, which `CodeSpec.LegalI`'s
+sequential clause asks, S2), on this path; the single-threaded path is
+REFST's. -/
 def RefSwapEffect (A : AddrProfile) (G : Nat → Prop) (s : CallState) (x : Nat) (t : CallState) : Prop :=
   ∃ (o : Obj) (size v v' : Nat) (rd' : ByteReader),
     s.Reads G x ∧ s.view.heap x = some o ∧ o.2 = .sealed .ref size [v] ∧ o.1.rc ≤ 0 ∧
@@ -643,13 +643,11 @@ Two of the call's operations on shared storage are events of their own:
   the call (`ICallEnd.markFailed`, the lift's `MarkFailSegment`).
   No mark is an operation of the legal runs (`CallStep`), so a
   sequential observation of operations (`CallObs`) has none and
-  `obs.toI` no `mark` event: a code whose sequential executions mark
-  (`Runtime.markMultiThreaded` of an owned object) cannot meet
-  `CodeSpec.LegalI`'s sequential clause, stated over `obs.toI`, yet.
-  A sequential call's marks are its observation as events
-  (`SCallPost`, `CallEvent.Seq`: each mark the whole-view result of the
-  marking); restating `CodeSpec.Exec` and `CodeSpec.Legal` over it is
-  queued as SEQMARK-S2;
+  `obs.toI` no `mark` event. A sequential call's marks
+  (`Runtime.markMultiThreaded` of an owned object) are its observation
+  as events (`SCallPost`, `CallEvent.Seq`: each mark the whole-view
+  result of the marking), which `CodeSpec.Exec` and `CodeSpec.Legal`
+  read;
 - the atomic path of `lean_st_ref_swap` (`refSwap`, `RefSwapEffect`). -/
 inductive IRun (E : RuntimeEnv A) (G : Nat → Prop) : CallState → List CallEvent → CallState → Prop
   | nil (s : CallState) : IRun E G s [] s
@@ -709,17 +707,18 @@ theorem CallEvent.states_own (s : CallState) (tr : List CallState) :
   | nil => rfl
   | cons t tr ih => simp only [List.map_cons, CallEvent.states, CallEvent.next, ih]
 
+/-- The requests of operations alone, as events, are their grants. -/
+theorem CallEvent.requests_own (s : CallState) (tr : List CallState) :
+    CallEvent.requests s (tr.map .own) = (s.grants tr).map (·.2) := by
+  induction tr generalizing s with
+  | nil => rfl
+  | cons t tr ih =>
+    simp only [List.map_cons, CallEvent.requests, CallEvent.request, CallEvent.next, ih,
+      CallState.grants, List.map_append]
+
 /-- The sequential observation's requests are its interleaved form's. -/
 theorem CallObs.toI_requests (obs : CallObs) (s : CallState) : obs.toI.requests s = obs.requests s := by
-  have h : ∀ (s : CallState) (tr : List CallState),
-      CallEvent.requests s (tr.map .own) = (s.grants tr).map (·.2) := by
-    intro s tr
-    induction tr generalizing s with
-    | nil => rfl
-    | cons t tr ih =>
-      simp only [List.map_cons, CallEvent.requests, CallEvent.request, CallEvent.next, ih,
-        CallState.grants, List.map_append]
-  simp only [ICallObs.requests, CallObs.toI, CallObs.requests, h]
+  simp only [ICallObs.requests, CallObs.toI, CallObs.requests, CallEvent.requests_own]
   congr 1
   cases obs.ending <;> rfl
 
@@ -781,6 +780,110 @@ any, sequential at the state they reach. -/
 def ICallObs.Seq (io : ICallObs) (s : CallState) : Prop :=
   CallEvent.Seq s io.events ∧ ∀ e, io.ending = some e → e.Seq (CallEvent.after s io.events)
 
+/-- **A sequential call's events are its own operations and its own
+`lean_mark_mt`s**: no other thread's step and no exchange of a
+reference (`CallEvent.Seq` has neither). -/
+theorem CallEvent.Seq.own_or_mark : ∀ {s : CallState} {evs : List CallEvent}, CallEvent.Seq s evs →
+    ∀ e ∈ evs, (∃ t, e = .own t) ∨ ∃ w reqs V rd, e = .mark w reqs V rd
+  | _, [], _, _, he => nomatch he
+  | _, .own t :: evs, h, e, he => by
+    rcases List.mem_cons.mp he with rfl | he
+    · exact .inl ⟨t, rfl⟩
+    · exact CallEvent.Seq.own_or_mark (s := t) h e he
+  | _, .env _ _ :: _, h, _, _ => h.elim
+  | s, .mark w reqs V rd :: evs, h, e, he => by
+    rcases List.mem_cons.mp he with rfl | he
+    · exact .inr ⟨w, reqs, V, rd, rfl⟩
+    · exact CallEvent.Seq.own_or_mark (s := s.withView V rd) h.2 e he
+  | _, .refSwap _ _ :: _, h, _, _ => h.elim
+
+/-- A sequential call exchanges no reference: `CallEvent.Seq` has no
+`.refSwap` event. -/
+theorem CallEvent.Seq.not_refSwap {s : CallState} {evs : List CallEvent} (h : CallEvent.Seq s evs)
+    (x : Nat) (t : CallState) : CallEvent.refSwap x t ∉ evs := fun he => by
+  rcases h.own_or_mark _ he with ⟨_, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
+
+/-- **The events of a sequential execution, its ref exchanges included**
+(trusted, docs/TRUST.md), from `s`: `CallEvent.Seq` with the call's own
+exchanges of a reference (`refSwap x t`; `IRun.refSwap`'s
+`RefSwapEffect` fixes `t` from the state before it, so nothing is asked
+of the event beyond the run). `CallEvent.Seq` is its case with no
+exchange (`CallEvent.seq_iff_seqX`). This is what a code's sequential
+executions are asked to be among other threads (`CodeSpec.LegalI`, S2,
+REFST's sequential exchanges); a result that needs exchange-freedom
+(the frame of a sequential run, `IRun.seqSummary`, and `SCallPost`)
+reads `CallEvent.Seq`. -/
+def CallEvent.SeqX : CallState → List CallEvent → Prop
+  | _, [] => True
+  | _, .own t :: evs => CallEvent.SeqX t evs
+  | _, .env _ _ :: _ => False
+  | s, .mark w _ V rd :: evs =>
+      MarkMtResult w s.view s.bytes (.ret V rd) ∧ CallEvent.SeqX (s.withView V rd) evs
+  | _, .refSwap _ t :: evs => CallEvent.SeqX t evs
+
+/-- **An observation of a sequential execution, its ref exchanges
+included** (trusted, docs/TRUST.md), from `s`: its events
+`CallEvent.SeqX` and its end, if any, sequential at the state they
+reach (`ICallEnd.Seq`). `ICallObs.Seq` is its case with no exchange
+(`ICallObs.seq_iff_seqX`). -/
+def ICallObs.SeqX (io : ICallObs) (s : CallState) : Prop :=
+  CallEvent.SeqX s io.events ∧ ∀ e, io.ending = some e → e.Seq (CallEvent.after s io.events)
+
+/-- **`CallEvent.Seq` is `CallEvent.SeqX` with no exchange.** -/
+theorem CallEvent.seq_iff_seqX : ∀ {s : CallState} {evs : List CallEvent},
+    CallEvent.Seq s evs ↔ CallEvent.SeqX s evs ∧ ∀ x t, CallEvent.refSwap x t ∉ evs
+  | _, [] => ⟨fun _ => ⟨trivial, fun _ _ h => nomatch h⟩, fun _ => trivial⟩
+  | _, .own t :: evs => by
+    rw [show CallEvent.Seq _ (.own t :: evs) = CallEvent.Seq t evs from rfl,
+      show CallEvent.SeqX _ (.own t :: evs) = CallEvent.SeqX t evs from rfl, CallEvent.seq_iff_seqX]
+    simp
+  | _, .env _ _ :: _ => ⟨fun h => h.elim, fun h => h.1.elim⟩
+  | s, .mark w reqs V rd :: evs => by
+    rw [show CallEvent.Seq s (.mark w reqs V rd :: evs) =
+        (MarkMtResult w s.view s.bytes (.ret V rd) ∧ CallEvent.Seq (s.withView V rd) evs) from rfl,
+      show CallEvent.SeqX s (.mark w reqs V rd :: evs) =
+        (MarkMtResult w s.view s.bytes (.ret V rd) ∧ CallEvent.SeqX (s.withView V rd) evs) from rfl,
+      CallEvent.seq_iff_seqX]
+    simp [and_assoc]
+  | _, .refSwap x t :: evs =>
+    ⟨fun h => h.elim, fun h => absurd List.mem_cons_self (h.2 x t)⟩
+
+/-- A sequential call's events are sequential with exchanges. -/
+theorem CallEvent.Seq.seqX {s : CallState} {evs : List CallEvent} (h : CallEvent.Seq s evs) :
+    CallEvent.SeqX s evs :=
+  (CallEvent.seq_iff_seqX.mp h).1
+
+/-- **`ICallObs.Seq` is `ICallObs.SeqX` with no exchange.** -/
+theorem ICallObs.seq_iff_seqX {io : ICallObs} {s : CallState} :
+    io.Seq s ↔ io.SeqX s ∧ ∀ x t, CallEvent.refSwap x t ∉ io.events := by
+  unfold ICallObs.Seq ICallObs.SeqX
+  rw [CallEvent.seq_iff_seqX]
+  exact ⟨fun ⟨⟨h1, h2⟩, h3⟩ => ⟨⟨h1, h3⟩, h2⟩, fun ⟨⟨h1, h3⟩, h2⟩ => ⟨⟨h1, h2⟩, h3⟩⟩
+
+/-- A sequential observation is one with exchanges. -/
+theorem ICallObs.Seq.seqX {io : ICallObs} {s : CallState} (h : io.Seq s) : io.SeqX s :=
+  (ICallObs.seq_iff_seqX.mp h).1
+
+/-- **A sequential call's events, exchanges included, are its own
+operations, its own `lean_mark_mt`s and its own exchanges of a
+reference**: no other thread's step. -/
+theorem CallEvent.SeqX.kinds : ∀ {s : CallState} {evs : List CallEvent}, CallEvent.SeqX s evs →
+    ∀ e ∈ evs, (∃ t, e = .own t) ∨ (∃ w reqs V rd, e = .mark w reqs V rd) ∨ ∃ x t, e = .refSwap x t
+  | _, [], _, _, he => nomatch he
+  | _, .own t :: evs, h, e, he => by
+    rcases List.mem_cons.mp he with rfl | he
+    · exact .inl ⟨t, rfl⟩
+    · exact CallEvent.SeqX.kinds (s := t) h e he
+  | _, .env _ _ :: _, h, _, _ => h.elim
+  | s, .mark w reqs V rd :: evs, h, e, he => by
+    rcases List.mem_cons.mp he with rfl | he
+    · exact .inr (.inl ⟨w, reqs, V, rd, rfl⟩)
+    · exact CallEvent.SeqX.kinds (s := s.withView V rd) h.2 e he
+  | _, .refSwap x t :: evs, h, e, he => by
+    rcases List.mem_cons.mp he with rfl | he
+    · exact .inr (.inr ⟨x, t, rfl⟩)
+    · exact CallEvent.SeqX.kinds (s := t) h e he
+
 /-- **The trusted effect contract of a sequential call**, on `args` from
 `V` and `rd`, for the observation `io` of its execution (trusted,
 docs/TRUST.md): the contract among other threads (`ICallPost`) of an
@@ -821,5 +924,41 @@ theorem CallPost.sCallPost {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy
     {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
     (h : CallPost E G P args V rd obs out) : SCallPost E G P args V rd obs.toI out :=
   ⟨h.iCallPost, obs.toI_seq _⟩
+
+/-- A run of operations alone, as events, is a legal run. -/
+theorem IRun.legalRun_own {E : RuntimeEnv A} {G : Nat → Prop} :
+    ∀ {s u : CallState} {tr : List CallState}, IRun E G s (tr.map .own) u → LegalRun E G s tr u
+  | _, _, [], h => by cases h; exact .refl _
+  | _, _, _ :: _, h => by
+    cases h with
+    | own hs hr => exact .step hs (IRun.legalRun_own hr)
+
+/-- **The sequential contract on a sequential observation's events is
+its contract** (the converse of `CallPost.sCallPost`). -/
+theorem SCallPost.callPost {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (h : SCallPost E G P args V rd obs.toI out) : CallPost E G P args V rd obs out := by
+  match out, h with
+  | .ok (r, V', rd'), ⟨⟨hr, he, s, hrun, h1⟩, _⟩ =>
+    refine ⟨hr, ?_, s, IRun.legalRun_own hrun, h1⟩
+    cases h : obs.ending with
+    | none => rfl
+    | some _ => simp [CallObs.toI, h] at he
+  | .abort, ⟨⟨s, hrun, e, he, hp⟩, _⟩ =>
+    refine ⟨⟨s, IRun.legalRun_own hrun⟩, ?_⟩
+    cases h : obs.ending with
+    | none => simp [CallObs.toI, h] at he
+    | some why =>
+      simp only [CallObs.toI, h, Option.map_some, Option.some.injEq] at he
+      subst he
+      exact ⟨why, rfl, hp⟩
+
+/-- **An abort for lack of storage** among a call's ends: an ordinary
+resource failure (`outOfMemory`, a request the Lean allocator refused),
+or a failed mark (`markFailed`, a worklist growth request `new[]`
+refused). Neither is a size rejection, an internal failure or a panic. -/
+def ICallEnd.AllocFailure : ICallEnd → Prop
+  | .ordinary why => ∃ n, why = .outOfMemory n
+  | .markFailed _ _ _ _ _ => True
 
 end LeanObjectModel

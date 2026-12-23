@@ -80,10 +80,10 @@ theorem closure_refs_argRefs (fn ar : Nat) (l : List Nat) (q : Nat) :
 
 /-- A call to a legal spec on `l` from an entry state on `l ++ rest`
 whose globals `G` include the spec's returns to an entry state on the
-result and `rest` with the same globals (`CallPost.entryOK_result_of`): the tokens of
+result and `rest` with the same globals (`SCallPost.entryOK_result_of`): the tokens of
 `rest` stay with the frame through the call (`CallInv.frame_out`) and
 come back after it (`CallInv.frame_in`), what they reach kept in a
-drop's storage (`CallPost.keeps_dropStorage_of`). -/
+drop's storage (`SCallPost.keeps_dropStorage_of`). -/
 theorem EntryOK.call {E : RuntimeEnv A} {F : CallFrame} {G : Nat → Prop} {spec : CodeSpec}
     {l rest : List Nat} {V₀ V₂ : AllocView} {rd₀ rd₂ : ByteReader} {g : Nat}
     (hI : EntryOK A F G (l ++ rest) V₀ rd₀) (hsub : ∀ q, spec.globals q → G q)
@@ -96,16 +96,16 @@ theorem EntryOK.call {E : RuntimeEnv A} {F : CallFrame} {G : Nat → Prop} {spec
     hI'.frame_out
   have hE : EntryOK A ⟨fun q => F.ext q + argRefs rest q, F.reserved⟩ spec.globals l V₀ rd₀ :=
     hEG.restrictGlobals hsub
-  obtain ⟨obs, hx⟩ := hpost
-  have hcp := (hL _ hE obs _ hx).1
+  obtain ⟨io, hx⟩ := hpost
+  have hcp := (hL _ hE io _ hx).1
   have hS : DropStorage V₀ (0 < argRefs rest ·) := fun c hc =>
     hI.storage c (hc.mono_roots fun q (hq : 0 < argRefs rest q) => .inl (by
       show 0 < argRefs (l ++ rest) q; rw [argRefs_append]; omega))
-  have hS₂ := CallPost.keeps_dropStorage_of (R := (0 < argRefs rest ·))
+  have hS₂ := SCallPost.keeps_dropStorage_of (R := (0 < argRefs rest ·))
     (fun q (hq : 0 < argRefs rest q) => by dsimp only; omega) hE hcp hS
-  have hE₂ := CallPost.entryOK_result_of hEG hsub hcp
+  have hE₂ := SCallPost.entryOK_result_of hEG hsub hcp
   have h := CallInv.frame_in (e := argRefs rest) hE₂ hI.globals hS₂
-  exact ⟨CallInv.of_held (fun q => (argRefs_append [g] rest q).symm) h, hcp.1⟩
+  exact ⟨CallInv.of_held (fun q => (argRefs_append [g] rest q).symm) h, hcp.1.1⟩
 
 /-! ## The erased arm -/
 

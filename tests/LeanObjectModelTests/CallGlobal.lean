@@ -928,7 +928,7 @@ theorem idSpecs_legalLaid {E : RuntimeEnv A} : CodeSpecs.LegalLaid E idSpecs := 
     match out, hx with
     | .ok (r, V', rd'), ⟨h0, h1, h2, h3⟩ =>
       subst h0 h1 h2 h3
-      exact ⟨CallPost.returnArg (l := []) (by simp) (hw r (by simp)), Nat.le_refl 0⟩
+      exact ⟨(CallPost.returnArg (l := []) (by simp) (hw r (by simp))).sCallPost, Nat.le_refl 0⟩
   · cases h
 
 /-- A consistent view's counts are in range. -/
@@ -1243,7 +1243,7 @@ theorem constSpecs_legalLaid {E : RuntimeEnv A} : CodeSpecs.LegalLaid E constSpe
     match out, hx with
     | .ok (r, V', rd'), ⟨h0, h1, h2, h3⟩ =>
       subst h0 h1 h2 h3
-      exact ⟨returnFixed_callPost _ _ _ (box_isScalar 0) (hw r (by simp)) _ _, Nat.le_refl 0⟩
+      exact ⟨(returnFixed_callPost _ _ _ (box_isScalar 0) (hw r (by simp)) _ _).sCallPost, Nat.le_refl 0⟩
   · cases h
 
 theorem constSpecs_globals : ∀ fn spec, constSpecs fn = some spec → ∀ q, spec.globals q → False :=
@@ -1392,6 +1392,39 @@ example (E : RuntimeEnv A) : ∃ rd' K₂,
       (fun _ h => by cases h) fun _ h => by cases h) rfl ct_inv
     (UntrackedSkips.nil _) (rcRange_of_wf ct_entry.wf) CallReads.nil ct_keptOff hf
   exact ⟨rd', K₂, hf, hG, ctForced_not_owned hK _⟩
+
+/-- And with resets at untracked counts in the ledger too: none is
+about the string, at a tracked count. -/
+theorem ctForced_not_owned_resets {R K : List InFlight} (hR : UntrackedResets ctForced.heap R)
+    (hK : UntrackedSkips ctForced.heap K) (ext : Nat → Nat) :
+    ¬ GlobalInv ctForced (fun q => ext q + resultRefs 0x40 q) ([] ++ (R ++ ([] ++ K))) [] :=
+  fun h => by
+  obtain ⟨S, hS, hcount, -⟩ := h.1
+  have hc := hcount 0x40 (strObj 1) 1 ctForced_40 List.not_mem_nil (by decide)
+  have he := edgesFrom_pos_of_mem (hS.2 0xC0 (by rw [ctForced_C0]; rfl)) ctForced_C0
+    (a := 0x40) (by decide)
+  rw [List.nil_append, List.nil_append, ledgerAt_append, hR.ledgerAt_tracked ctForced_40 (by decide),
+    hK.ledgerAt_tracked ctForced_40 (by decide)] at hc
+  have hr : resultRefs 0x40 0x40 = 1 := by decide
+  simp only [hr] at hc
+  omega
+
+/-- **`ThunkForce.globalInv_events` on a heap value**: the general form,
+the ledger with the codes' resets (none here); one more reference, for
+the caller, fails with them too (`ctForced_not_owned_resets`). -/
+example (E : RuntimeEnv A) : ∃ rd' R₂ K₂,
+    ThunkForce constSpecs E 0xC0 ctView (readerOf ctList) (.ok (0x40, ctForced, rd')) ∧
+    GlobalInv ctForced ctExt ([] ++ (R₂ ++ ([] ++ K₂))) [] ∧
+    ¬ GlobalInv ctForced (fun q => ctExt q + resultRefs 0x40 q) ([] ++ (R₂ ++ ([] ++ K₂))) [] := by
+  obtain ⟨rd', hf⟩ := ct_force E (readerOf ctList)
+  obtain ⟨R₂, K₂, hF, -, hK, hG, -⟩ := ThunkForce.globalInv_events (R := (· = 0xC0)) (B := fun _ => 0)
+    constSpecs_legalLaid (RuntimeEnv.packable_of_le E (by decide))
+    (fun fn spec h q hq => (constSpecs_globals fn spec h q hq).elim)
+    (fun g hg => by subst hg; decide) (fun _ => Nat.zero_le _)
+    (CallState.ReadsLaid.of_laid (resv := []) ct_entry.wf.laid ct_storage
+      (fun _ h => by cases h) fun _ h => by cases h) rfl ct_inv
+    (UntrackedSkips.nil _) (rcRange_of_wf ct_entry.wf) CallReads.nil ct_keptOff hf
+  exact ⟨rd', R₂, K₂, hf, hG, ctForced_not_owned_resets hF hK _⟩
 
 /-- The owned view: the string retained for the caller. -/
 abbrev ctOwned : AllocView := { ctForced with heap := ctForced.heap.setRc 0x40 2 }

@@ -312,6 +312,18 @@ abbrev MarkSegment (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (h
     (reqs : List Nat) (σ τ : RunState) : Prop :=
   MarkSegmentP A Ψ Q₀ Q (fun _ => False) hf w reqs σ τ
 
+/-- **The mark domain** (trusted, docs/TRUST.md, S2): the call's
+`lean_mark_mt(w)` at the heap `H` reserves nothing of the own steps'
+protected set `Q₀`: `w` is a tagged scalar, or every object of its
+unshared `MarkSet` is outside `Q₀` (a shared root's `MarkSet` is empty).
+The walk's start reserves the whole `MarkSet` (`MarkSplit.start`), and
+the call's own steps check it against `Q₀` (`OwnStepM.walk`), so a mark
+outside the domain has no segment (`MarkSegmentP.markDom`): `ILiftsP`'s
+and `IRestartsP`'s mark clauses ask it, as their ref exchange clauses
+ask the ref outside `Q₀`. -/
+def MarkDom (Q₀ : Nat → Prop) (H : LeanHeap) (w : Nat) : Prop :=
+  IsScalar w ∨ ∀ M, MarkSet isUnshared H w M → ∀ x ∈ M, ¬ Q₀ x
+
 /-- **The call's own `lean_mark_mt(w)` among other threads failing at a
 worklist growth request, from an idle state `σ` to the state `g` of the
 failure** (trusted, docs/TRUST.md, the domain of a lift's `markFailed`
@@ -421,6 +433,76 @@ theorem MarkSegment.at {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {req
     rw [r2]; exact (k1 b hm).1 (by rw [r0]; exact hA.raw b hb)
   · have hm : s₀.mineTok b := by rw [t0]; exact (hA.mineTok b).mpr (List.mem_append_right _ hb)
     rw [v2]; exact (k1 b hm).2 (by rw [v0]; exact hA.resv b hb)
+
+/-- The root of every object a traversal reaches is live, its count the
+traversal's predicate's. -/
+theorem MarkReach.root_live {P : Int → Bool} {H : LeanHeap} {r c : Nat} (h : MarkReach P H r c) :
+    ∃ o, H r = some o ∧ P o.1.rc = true := by
+  induction h with
+  | root ho hp => exact ⟨_, ho, hp⟩
+  | child _ _ _ _ _ ih => exact ih
+
+/-- **The call's own start of a walk reserves nothing of `Q₀`**: an own
+step from an idle state to one that is not is `MarkSplit.start` at the
+own steps' `Q₀` (`OwnStepM.walk`), so the call's record's root is a
+scalar or every object of its `MarkSet` at the step's heap is outside
+`Q₀`. -/
+theorem OwnStepM.start_markDom {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hinv : s.g.Inv) (hidle : s.g.CallIdle)
+    (hb : ¬ s'.g.CallIdle) {w : Nat} (hw : ∃ r ∈ s'.g.marks, r.byCall = true ∧ r.root = w) :
+    ∀ M, MarkSet isUnshared s.g.V.heap w M → ∀ x ∈ M, ¬ Q₀ x := by
+  rcases h.facts_or hinv with hF | hwk
+  · exact absurd (by intro r hr; rw [hF.marks] at hr; exact hidle r hr) hb
+  have hnil := GState.callIdle_iff.mp hidle
+  obtain ⟨r, hr, hbc, hrw⟩ := hw
+  have hstep := hwk.step
+  cases hstep with
+  | @start w₁ o₁ M₁ parked b _ _ _ hM₁ _ hP _ _ _ _ _ _ _ _ hmk =>
+    have hr0 : r = ⟨w₁, M₁, [w₁], markWorklistInline, [], [], false, parked, b, none⟩ := by
+      have : r ∈ s'.g.marks.filter (·.byCall) := List.mem_filter.mpr ⟨hr, hbc⟩
+      rw [hmk, List.filter_append, hnil] at this
+      simp only [List.nil_append, List.mem_filter, List.mem_singleton] at this
+      exact this.1
+    subst hr0
+    subst hrw
+    intro M hM x hx
+    exact (hP x ((hM₁.mem_iff hM x).mpr hx)).1
+  | @step i ri t x rest S hi _ _ _ _ _ _ _ _ _ _ _ _ _ hmk =>
+    exfalso; apply hb
+    have hri : ri.byCall = false := hidle ri (List.mem_of_getElem? hi)
+    rw [GState.callIdle_iff, hmk, List.filter_set_of_false (p := fun r : Marking => r.byCall) hi ?_ hri,
+      hnil]
+    exact hri
+  | @fail i ri t x rest S k hi _ _ _ _ _ _ _ _ _ _ _ _ _ _ hmk =>
+    exfalso; apply hb
+    have hri : ri.byCall = false := hidle ri (List.mem_of_getElem? hi)
+    rw [GState.callIdle_iff, hmk, List.filter_set_of_false (p := fun r : Marking => r.byCall) hi ?_ hri,
+      hnil]
+    exact hri
+  | @finish i ri hi _ _ _ _ _ _ _ _ _ _ _ hmk _ _ =>
+    exfalso
+    have := hwk.erased_byCall hi hmk
+    rw [hidle ri (List.mem_of_getElem? hi)] at this; cases this
+
+/-- **A mark segment's walk marks nothing of `Q₀`** (S2, the mark
+domain): from a state whose global invariant holds, a segment of the
+call's `lean_mark_mt(w)` (`MarkSegmentP`, at any write permission)
+exists only when `w` is a scalar or every object of its `MarkSet` is
+outside the own steps' `Q₀`. On the fast path the root is a scalar or
+shared, so its `MarkSet` is empty; otherwise the segment's first step is
+the walk's start (`OwnStepM.start_markDom`). So `ILiftsP`'s and
+`IRestartsP`'s mark domain (`MarkDom`) excludes only marks no segment,
+hence no lifted run (`ILiftTraceP.mark`) and no `IEnvStepsP`, passes. -/
+theorem MarkSegmentP.markDom {Q₀ Q P : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat}
+    {σ τ : RunState} (h : MarkSegmentP A Ψ Q₀ Q P hf w reqs σ τ) (hinv : σ.g.Inv) :
+    MarkDom Q₀ σ.g.V.heap w := by
+  obtain ⟨hidle, -, ⟨hfast, -, -, -⟩ | ⟨_, _, _, _, _, _, s₀, _, hst, hb₀, hw, -, -, -⟩⟩ := h
+  · rcases hfast with hs | ⟨o, ho, hu⟩
+    · exact .inl hs
+    · refine .inr fun M hM x hx => ?_
+      obtain ⟨o', ho', hu'⟩ := (hM.sound x hx).root_live
+      rw [ho] at ho'; cases ho'; rw [hu] at hu'; cases hu'
+  · exact .inr (hst.start_markDom hinv hidle hb₀ hw)
 
 /-- **A mark segment returns as the contract's mark event says**
 (`IRun.mark`'s `MarkRet`), from a laid-out state of the discipline: on
@@ -637,7 +719,7 @@ def ILiftsP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf : N
   | σ, s, .env V rd :: evs => ∀ c p σ', OtherStepP A Ψ Q P hf c p σ σ' → σ'.g.V = V → σ'.g.rd = rd →
       DisciplineP Q P hf σ' → σ'.Laid A hf → σ'.g.TokensOK →
         ILiftsP A Ψ Q₀ Q P hf G Fin σ' (s.withView V rd) evs
-  | σ, s, .mark w reqs V rd :: evs => σ.g.CallIdle ∧
+  | σ, s, .mark w reqs V rd :: evs => σ.g.CallIdle ∧ MarkDom Q₀ σ.g.V.heap w ∧
       ∀ τ, MarkSegmentP A Ψ Q₀ Q P hf w reqs σ τ → τ.g.V = V → τ.g.rd = rd →
         DisciplineP Q P hf τ → τ.Laid A hf → τ.g.TokensOK →
           ILiftsP A Ψ Q₀ Q P hf G Fin τ (s.withView V rd) evs
@@ -820,6 +902,32 @@ theorem ILiftTrace.grun_own {Q₀ Q : Nat → Prop} {hf : Nat → Nat} :
       obtain ⟨c, p, hr'⟩ := ILiftTrace.grun_own htr
       exact ⟨_, _, hr.append hr'⟩
 
+/-- **No lifted run passes a mark outside the mark domain** (S2): from
+a state whose global invariant holds, a lifted run (`ILiftTraceP`) whose
+next event is the call's `lean_mark_mt(w)` takes a mark segment there
+(`ILiftTraceP.mark`), which exists only in `MarkDom`
+(`MarkSegmentP.markDom`). So `ILiftsP`'s mark domain, which a lifted run
+is the only way to use (`ILiftsP.fin`, `ILiftsP.trace`), excludes only
+marks through which those said nothing. -/
+theorem ILiftTraceP.not_of_markDom {Q₀ Q P : Nat → Prop} {hf : Nat → Nat} {σ τ : RunState}
+    {s : CallState} {w : Nat} {reqs : List Nat} {V : AllocView} {rd : ByteReader}
+    {evs : List CallEvent} (hinv : σ.g.Inv) (hD : ¬ MarkDom Q₀ σ.g.V.heap w) :
+    ¬ ILiftTraceP A Ψ Q₀ Q P hf σ s (.mark w reqs V rd :: evs) τ := by
+  intro h
+  cases h with
+  | mark hS _ _ _ => exact hD (hS.markDom hinv)
+
+/-- **The other threads' steps of an observation name no segment of a
+mark outside the mark domain** (S2): `IEnvStepsP`'s mark case asks a
+segment, which exists only in `MarkDom` (`MarkSegmentP.markDom`); so
+`ILiftsP.trace` builds no lifted run through such a mark. -/
+theorem IEnvStepsP.not_of_markDom {Q₀ Q P : Nat → Prop} {hf : Nat → Nat} {σ : RunState}
+    {s : CallState} {w : Nat} {reqs : List Nat} {V : AllocView} {rd : ByteReader}
+    {evs : List CallEvent} (hinv : σ.g.Inv) (hD : ¬ MarkDom Q₀ σ.g.V.heap w) :
+    ¬ IEnvStepsP A Ψ Q₀ Q P hf σ s (.mark w reqs V rd :: evs) := by
+  rintro ⟨τ, hS, -⟩
+  exact hD (hS.markDom hinv)
+
 section Run
 
 variable {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {G : Nat → Prop}
@@ -875,7 +983,7 @@ theorem ILifts.fin (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ 
     have hd' := (hr.callMut hd hQ₀ hM).1
     have hl' := hr.laidMut hd hQ₀ hM hl
     have ht' := hr.tokensMut hd hQ₀ hM hl ht
-    exact ih (hI.2 σ' hS hV hrd hd' hl' ht') htr (MarkSegment.at hS hA hV hrd) hd' hl' ht'
+    exact ih (hI.2.2 σ' hS hV hrd hd' hl' ht') htr (MarkSegment.at hS hA hV hrd) hd' hl' ht'
   | @refSwap s t u x evs hs _ ih =>
     intro σ τ hI htr hA hd hl ht
     cases htr with
@@ -934,7 +1042,7 @@ theorem ILifts.trace (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q�
     have hd' := (hr.callMut hd hQ₀ hM).1
     have hl' := hr.laidMut hd hQ₀ hM hl
     have ht' := hr.tokensMut hd hQ₀ hM hl ht
-    obtain ⟨τ, htr⟩ := ih (hI.2 σ' hS hV hrd hd' hl' ht') (hE' hd' hl' ht') (MarkSegment.at hS hA hV hrd) hd' hl' ht'
+    obtain ⟨τ, htr⟩ := ih (hI.2.2 σ' hS hV hrd hd' hl' ht') (hE' hd' hl' ht') (MarkSegment.at hS hA hV hrd) hd' hl' ht'
     exact ⟨τ, .mark hS hV hrd htr⟩
   | @refSwap s t u x evs hs _ ih =>
     intro σ hI hE hA hd hl ht
@@ -1182,7 +1290,7 @@ def IRestartsP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf 
       DisciplineP Q P hf σ' → σ'.Laid A hf → σ'.g.TokensOK → σ'.At (s.withView V rd) →
         (∀ t evs', evs = .own t :: evs' → LiftAt Q₀ hf G σ' (s.withView V rd)) ∧
           IRestartsP A Ψ Q₀ Q P hf G Fin σ' (s.withView V rd) evs
-  | σ, s, .mark w reqs V rd :: evs =>
+  | σ, s, .mark w reqs V rd :: evs => MarkDom Q₀ σ.g.V.heap w ∧
       ∀ τ, MarkSegmentP A Ψ Q₀ Q P hf w reqs σ τ → τ.g.V = V → τ.g.rd = rd →
         DisciplineP Q P hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At (s.withView V rd) →
           (∀ t evs', evs = .own t :: evs' → LiftAt Q₀ hf G τ (s.withView V rd)) ∧
@@ -1334,7 +1442,8 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
     rwa [e] at this
   | @mark s u w reqs V rd evs _ _ _ _ _ _ ih =>
     intro κ K R Rv hidle hA _ _ hpk _ hI
-    refine ⟨hidle ⟨_, List.mem_cons_self, fun _ _ h => nomatch h⟩, fun τ hS hV hrd hd' hl' ht' => ?_⟩
+    obtain ⟨hdom, hI⟩ := hI
+    refine ⟨hidle ⟨_, List.mem_cons_self, fun _ _ h => nomatch h⟩, hdom, fun τ hS hV hrd hd' hl' ht' => ?_⟩
     have hA' : τ.At (s.withView V rd) := MarkSegment.at hS hA hV hrd
     obtain ⟨hLA, hI'⟩ := hI τ hS hV hrd hd' hl' ht' hA'
     have hidle' : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → τ.g.CallIdle := fun _ => hS.2.1

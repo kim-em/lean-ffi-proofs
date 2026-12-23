@@ -25,6 +25,7 @@ public import LeanObjectModel.Balance
 public import LeanObjectModel.Frame
 public import LeanObjectModel.Runtime
 public import LeanObjectModel.CallRules
+public import LeanObjectModel.MarkLeaf
 public import LeanObjectModel.RuntimeFacts
 public import LeanObjectModel.Repr.Derive
 public import LeanObjectModel.FreeFacts
@@ -91,6 +92,7 @@ public import LeanObjectModel.ApplySFix
 public import LeanObjectModel.ApplySEmbed
 public import LeanObjectModel.MarkPrivate
 public import LeanObjectModel.MarkSolo
+public import LeanObjectModel.CallLiftSeq
 public import LeanObjectModel.OwnForce
 public import LeanObjectModel.OwnForceShared
 public import LeanObjectModel.OwnForceMixed

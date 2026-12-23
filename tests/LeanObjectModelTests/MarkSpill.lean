@@ -300,7 +300,8 @@ example {E : RuntimeEnv A} : ∃ rd rd' c p τ,
   obtain ⟨rd, rd', hI, hS, hV⟩ := iRunF (E := E)
   obtain ⟨c, p, τ, hr, hτ, hF⟩ := ILifts.run (Fin := fun τ _ => τ.g.V.heap 0x100 = some ofm)
     (G := fun _ => False) (fun _ h => h) (fun _ _ h => absurd ‹_› h) hI
-    ⟨GState.callIdle_nil rfl, fun τ _ hV _ _ _ _ => by show τ.g.V.heap 0x100 = some ofm; rw [hV]; decide⟩
+    ⟨GState.callIdle_nil rfl, .inr fun _ _ _ _ h => h, fun τ _ hV _ _ _ _ => by
+      show τ.g.V.heap 0x100 = some ofm; rw [hV]; decide⟩
     ⟨_, hS, rfl, rfl, fun _ _ _ => trivial⟩ (atF rd) (discF rd) (RunState.Laid.of_laid hV.laid) (tokF rd)
   exact ⟨rd, rd', c, p, τ, hr, hτ, hF⟩
 

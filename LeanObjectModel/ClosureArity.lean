@@ -11,7 +11,7 @@ public import LeanObjectModel.Closure
 
 `lean_apply_n` beyond the saturated case of `apply1_correct`: the
 saturated application of one and two arguments (any arity is
-`applyN_callPost_of`, `Closure.lean`), over-application of a closure
+`applyN_callPost_of_events`, `Closure.lean`), over-application of a closure
 missing any number of arguments, and under-application (from a caller's
 entry state, `applyUnderN`, `FixArgsEntry.lean`). The
 closures' captures may be heap objects, and the closures may have any
@@ -23,12 +23,12 @@ of everything the code's arguments reach (`ReleaseClosure.entryOK`), an
 increments change only counts. So their arguments may be heap objects,
 represented in every heap that keeps the shapes of what they reach:
 `apply1_scalar` and `apply1_erased` (tagged-scalar arguments, through
-`apply1_callPost_of`), `apply2_correct` (two arguments, saturated),
-`apply_overN` (over-application of a closure missing `ts.length`
+`apply1_callPost_of_events`), `apply2_correct` (two arguments, saturated),
+`apply_overN_events` (over-application of a closure missing `ts.length`
 arguments to `args ++ rest`, through `lean_apply_m`, which releases
-first, or `apply_oversat`, which releases after the call; `apply_over1`
+first, or `apply_oversat`, which releases after the call; `apply_over1_events`
 its one-argument case), `apply_over2_correct`
-and `apply_over2_first_returns`. Without a caller's entry state,
+and `apply_over2_first_returns_events`. Without a caller's entry state,
 `apply1_scalar_of_counts` asks that the closure not be multi-threaded
 and, when exclusive, be unreferenced (`ReleaseClosure.capture_of`;
 `OwnsRef.noRefsTo` gives this from the domains' sound counts), or that
@@ -59,13 +59,13 @@ tagged-scalar captures:
   and `OverReturn`, the application of the result to the rest. The
   state `OverCall` gives is an entry state of the code's call from a
   frame holding the rest's references (`OverCall.entryOK`, either arm).
-  `apply_overN` uses the effect contract (`CodeSpec.Legal`): the code's
+  `apply_overN_events` uses the effect contract (`CodeSpec.Legal`): the code's
   return is a legal run's, whose summary (`CallPost.summary`) carries the
   returned word and what the rest reaches through `f`'s release after
   the call, so the rest's application starts from an entry state from
   the caller's frame. `apply_over2_correct` applies it to two arguments
   through `apply_oversat`, the code's result a function value
-  (`LeanRepr.ofCode`), and `apply1_callPost_of` the returned closure at
+  (`LeanRepr.ofCode`), and `apply1_callPost_of_events` the returned closure at
   any count. `apply_over1_computes` is the older statement from
   `ComputesAt`, with no entry state.
 
@@ -498,7 +498,7 @@ theorem applyUnder_of_live {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRe
 
 /-- `lean_apply_1(f, a)` on a closure representing `g`, at any count, and
 a tagged scalar representing `x`, from a caller's entry state on both,
-returns the representation of `g x` (`apply1_callPost_of`: the release
+returns the representation of `g x` (`apply1_callPost_of_events`: the release
 keeps what the captures reach, and a tagged scalar's representation
 reads no heap). -/
 theorem apply1_scalar {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs} {E : RuntimeEnv A}
@@ -507,7 +507,7 @@ theorem apply1_scalar {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
     (ha' : a < addrSpace) (hentry : EntryOK A F Γ.roots [f, a] V rd) (hΓ : Γ.inv V.heap)
     (h : Apply1 S E f a V rd (.ok (r, V', rd'))) : LeanRepr.boxed V'.heap (g x) r := by
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, hres⟩ :=
-    apply1_callPost_of hf hx (fun _ _ => ha.2 _) ha' hentry hΓ h
+    apply1_callPost_of_events hf hx (fun _ _ => ha.2 _) ha' hentry hΓ h
   exact hres
 
 /-- `lean_apply_1(f, a)` on a closure representing `g` (not
@@ -574,7 +574,7 @@ release keeps the shape of everything the code's arguments reach
 arguments' representations hold at the code's entry. This is the
 result's correctness (`Computes2`) only: it does not check the
 arguments' word widths or give the call's legal run (`Accepts2`'s
-domain, which `apply1_callPost` uses for one argument). -/
+domain, which `apply1_callPost_events` uses for one argument). -/
 theorem apply2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ] {S : CodeSpecs}
     {E : RuntimeEnv A} {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader}
     {f a b r : Nat} {g : α → β → γ} {x : α} {y : β} (hf : IsFun2 E S Γ V.heap f g) (hx : LeanRepr.Dom x)
@@ -654,7 +654,7 @@ gives and returns a word `w` representing `g x` in the heap it returns
 (`Computes1`), and the application's result is that of applying `w` to
 the rest, after `f`'s release (`OverReturn`), where the global
 environment's invariant holds at the call (trivially, with no globals;
-`apply_over1` derives it from a caller's entry state). That release leaves the
+`apply_over1_events` derives it from a caller's entry state). That release leaves the
 heap as the code returned it (through `lean_apply_m`, which released `f`
 before the call, or for an exclusive `f`, whose retired block is freed),
 or drops a shared `f`. The call's outcome is exposed, so a caller can
@@ -926,7 +926,7 @@ theorem CallableOnN.overCallBound_le {ts : List ReprTy} {S : CodeSpecs} {H : Lea
 /-- **An over-application's first call returns, at any arity** (decision
 45), on the arm the runtime takes for `args ++ rest` (`lean_apply_m`
 past `Layout.closureMaxArgs` arguments, `apply_oversat` otherwise, as
-`applyCase` and `apply_overN` pick it): `lean_apply_n(f, args ++ rest)`
+`applyCase` and `apply_overN_events` pick it): `lean_apply_n(f, args ++ rest)`
 on a closure missing
 exactly `ts.length` arguments and representing `g` (`IsFunN`), with
 `args` representing `xs` in every heap keeping the shapes of what they
@@ -936,13 +936,56 @@ release or `apply_oversat`'s retirement or increments, an entry state by
 `OverCall.entryOK`) returns, where the binding established room for the
 code's bound at every such state (`RoomAfter` through `OverCallBound`,
 with the retired block or the shared closure in the view) and the
-allocator serves it, and its result represents `g` applied to `xs`. The
+allocator serves it, or ends in a failed mark (`markFailed`: `new[]` refused a worklist growth request of one of the code's `lean_mark_mt`s, which `AllocServesE` does not promise, SPILLSERVE); a return's result represents `g`
+applied to `xs`. The
 continuation, the returned value applied to the rest, is another
-application with its own return promise (`applyN_returns_on` or this,
-again), from the state after `f`'s release; `apply_overN` recovers that
+application with its own return promise (`applyN_returns_on_events` or this,
+again), from the state after `f`'s release; `apply_overN_events` recovers that
 entry state from an application already known to succeed as a whole,
 not from the first call's return alone. `rest` is nonempty, as in
-`apply_overN`: with none, the runtime saturates instead. -/
+`apply_overN_events`: with none, the runtime saturates instead. -/
+theorem apply_overN_first_returns_events {E : RuntimeEnv A} {ts : List ReprTy} {δ : Type} [LeanRepr δ]
+    {S : CodeSpecs} {F : CallFrame} {P : AllocView → ByteReader → Prop}
+    {V V₀ : AllocView} {rd rd₀ : ByteReader} {f n : Nat} {args rest : List Nat} {g : ReprTy.Fun ts δ}
+    {xs : ReprTy.Args ts} {hdr : ObjHdr} {fn : Nat} {fixed : List Nat} {spec : CodeSpec} {io : ICallObs}
+    {out : Outcome (Nat × AllocView × ByteReader)}
+    (hf : IsFunN E S Γ ts V.heap f g) (hx : ReprTy.ArgsDom ts xs)
+    (ha : ∀ H, (∀ d, (∃ c ∈ args, Footprint V.heap c d) → SameShape V.heap H d) →
+      ReprTy.ArgsBoxed H ts xs args)
+    (ha' : ∀ w ∈ args, w < addrSpace) (_hrest : rest ≠ [])
+    (hentry : EntryOK A F Γ.roots (f :: (args ++ rest)) V rd)
+    (hΓ : Γ.inv V.heap) (hP : P V rd) (ho : V.heap f = some (hdr, .closure fn (fixed.length + ts.length) fixed))
+    (hs : S fn = some spec) (hroom : RoomAfter A P
+      (OverCallBound (decide (Layout.closureMaxArgs < (args ++ rest).length)) S f args))
+    (hcall : OverCall (decide (Layout.closureMaxArgs < (args ++ rest).length)) f hdr fn (fixed.length + ts.length) fixed n V rd V₀ rd₀)
+    (hexec : spec.Exec (fixed ++ args) V₀ rd₀ io out) {M : AllocRel}
+    (hA : AllocServesE A (CallState.entry (fixed ++ args) V₀ rd₀) spec.globals
+      (spec.bound (fixed ++ args) V₀.heap) M)
+    (hF : io.Follows (CallState.entry (fixed ++ args) V₀ rd₀) M) :
+    (∃ w V₂ rd₂, out = .ok (w, V₂, rd₂) ∧
+      SCallPost E spec.globals spec.policy (fixed ++ args) V₀ rd₀ io (.ok (w, V₂, rd₂)) ∧
+      LeanRepr.boxed V₂.heap (g.app xs) w) ∨
+    ∃ w prior n V' rd', io.ending = some (.markFailed w prior n V' rd') := by
+  have hp := hf.1.not_isScalar
+  obtain ⟨-, -, hdr', fn', fixed', spec', Cap, -, ho', -, hs', hself, hloc, hcap, hacc, -, hcomp⟩ := hf
+  rw [ho] at ho'
+  simp only [Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho'
+  obtain ⟨rfl, rfl, -, rfl⟩ := ho'
+  rw [hs] at hs'; cases hs'
+  obtain ⟨F₀, hE₀, hΓ₀, hw₀, hsh₀, hax₀⟩ :=
+    OverCall.callEntry (H := V.heap) (xs := xs) hentry hp hself ho (fun _ _ => rfl) hΓ ha' ha hcall
+  have hcap₀ : Cap V₀.heap := hloc _ _ hsh₀ hcap
+  obtain ⟨-, hL, hPr⟩ := hacc.2.2 xs args V₀ rd₀ F₀ hx hax₀ hw₀ hcap₀ hΓ₀ hE₀
+  have hlen : args.length = ts.length := (ha V.heap fun _ _ => rfl).length
+  have hbd : OverCallBound (decide (Layout.closureMaxArgs < (args ++ rest).length)) S f args V rd V₀ rd₀ (spec.bound (fixed ++ args) V₀.heap) := by
+    refine ⟨hdr, fn, fixed, spec, n, ?_, hs, ?_, rfl⟩ <;> rw [hlen] <;> assumption
+  rcases CodeSpec.returns_events hL hPr hexec hA hF (hroom V rd V₀ rd₀ _ hP hbd) with
+    ⟨w, V₂, rd₂, rfl, hcp⟩ | hmf
+  · exact .inl ⟨w, V₂, rd₂, rfl, hcp, hcomp xs args V₀ rd₀ w V₂ rd₂ hx hax₀ hcap₀ hΓ₀ ⟨io, hexec⟩⟩
+  · exact .inr hmf
+
+/-- `apply_overN_first_returns_events` for an execution observed as operations
+alone (`obs.toI`, `AllocServes`): it returns. -/
 theorem apply_overN_first_returns {E : RuntimeEnv A} {ts : List ReprTy} {δ : Type} [LeanRepr δ]
     {S : CodeSpecs} {F : CallFrame} {P : AllocView → ByteReader → Prop}
     {V V₀ : AllocView} {rd rd₀ : ByteReader} {f n : Nat} {args rest : List Nat} {g : ReprTy.Fun ts δ}
@@ -957,7 +1000,7 @@ theorem apply_overN_first_returns {E : RuntimeEnv A} {ts : List ReprTy} {δ : Ty
     (hs : S fn = some spec) (hroom : RoomAfter A P
       (OverCallBound (decide (Layout.closureMaxArgs < (args ++ rest).length)) S f args))
     (hcall : OverCall (decide (Layout.closureMaxArgs < (args ++ rest).length)) f hdr fn (fixed.length + ts.length) fixed n V rd V₀ rd₀)
-    (hexec : spec.Exec (fixed ++ args) V₀ rd₀ obs out) {M : AllocRel}
+    (hexec : spec.Exec (fixed ++ args) V₀ rd₀ obs.toI out) {M : AllocRel}
     (hA : AllocServes A (CallState.entry (fixed ++ args) V₀ rd₀) spec.globals
       (spec.bound (fixed ++ args) V₀.heap) M)
     (hF : obs.Follows (CallState.entry (fixed ++ args) V₀ rd₀) M) :
@@ -978,7 +1021,7 @@ theorem apply_overN_first_returns {E : RuntimeEnv A} {ts : List ReprTy} {δ : Ty
   have hbd : OverCallBound (decide (Layout.closureMaxArgs < (args ++ rest).length)) S f args V rd V₀ rd₀ (spec.bound (fixed ++ args) V₀.heap) := by
     refine ⟨hdr, fn, fixed, spec, n, ?_, hs, ?_, rfl⟩ <;> rw [hlen] <;> assumption
   obtain ⟨w, V₂, rd₂, rfl, hcp⟩ := CodeSpec.returns hL hPr hexec hA hF (hroom V rd V₀ rd₀ _ hP hbd)
-  exact ⟨w, V₂, rd₂, rfl, hcp, hcomp xs args V₀ rd₀ w V₂ rd₂ hx hax₀ hcap₀ hΓ₀ ⟨obs, hexec⟩⟩
+  exact ⟨w, V₂, rd₂, rfl, hcp, hcomp xs args V₀ rd₀ w V₂ rd₂ hx hax₀ hcap₀ hΓ₀ ⟨obs.toI, hexec⟩⟩
 
 /-- **An over-application's first call returns** (decision 45):
 `lean_apply_2(f, a, b)` through `apply_oversat`, on a closure
@@ -992,8 +1035,35 @@ by `OverCall.entryOK`) returns,
 where the binding established room for the code's bound at every such
 state (`RoomAfter` through `OverCallBound`, with the closure, its
 header and its code's bound in each admitted state) and the allocator
-serves it, and
-the returned closure represents `g x`. -/
+serves it, or ends in a failed mark (`markFailed`: `new[]` refused a worklist growth request of one of the code's `lean_mark_mt`s, which `AllocServesE` does not promise, SPILLSERVE), and a returned closure represents `g x`. -/
+theorem apply_over2_first_returns_events {E : RuntimeEnv A} {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ]
+    {S : CodeSpecs} {F : CallFrame} {P : AllocView → ByteReader → Prop}
+    {V V₀ : AllocView} {rd rd₀ : ByteReader} {f a b n : Nat} {g : α → β → γ} {x : α}
+    {hdr : ObjHdr} {fn : Nat} {fixed : List Nat} {spec : CodeSpec} {io : ICallObs}
+    {out : Outcome (Nat × AllocView × ByteReader)}
+    (hf : @IsFun A E α (β → γ) _ (LeanRepr.ofCode E S Γ) S Γ V.heap f g) (hx : LeanRepr.Dom x)
+    (ha : ∀ H, (∀ d, Footprint V.heap a d → SameShape V.heap H d) → LeanRepr.boxed H x a)
+    (ha' : a < addrSpace) (hentry : EntryOK A F Γ.roots [f, a, b] V rd) (hΓ : Γ.inv V.heap)
+    (hP : P V rd) (ho : V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed))
+    (hs : S fn = some spec)
+    (hroom : RoomAfter A P (OverCallBound false S f [a]))
+    (hcall : OverCall false f hdr fn (fixed.length + 1) fixed n V rd V₀ rd₀)
+    (hexec : spec.Exec (fixed ++ [a]) V₀ rd₀ io out) {M : AllocRel}
+    (hA : AllocServesE A (CallState.entry (fixed ++ [a]) V₀ rd₀) spec.globals
+      (spec.bound (fixed ++ [a]) V₀.heap) M)
+    (hF : io.Follows (CallState.entry (fixed ++ [a]) V₀ rd₀) M) :
+    (∃ w V₂ rd₂, out = .ok (w, V₂, rd₂) ∧
+      SCallPost E spec.globals spec.policy (fixed ++ [a]) V₀ rd₀ io (.ok (w, V₂, rd₂)) ∧
+      IsFun E S Γ V₂.heap w (g x)) ∨
+    ∃ w prior n V' rd', io.ending = some (.markFailed w prior n V' rd') := by
+  letI : LeanRepr (β → γ) := LeanRepr.ofCode E S Γ
+  exact apply_overN_first_returns_events (ts := [ReprTy.of α]) (xs := (x, ())) (args := [a]) (rest := [b]) hf
+    ⟨hx, trivial⟩ (fun H hH => ⟨a, [], rfl, ha H fun d hd => hH d ⟨a, List.mem_singleton_self a, hd⟩, rfl⟩)
+    (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') (by simp) hentry hΓ hP ho hs
+      hroom hcall hexec hA hF
+
+/-- `apply_over2_first_returns_events` for an execution observed as operations
+alone (`obs.toI`, `AllocServes`): it returns. -/
 theorem apply_over2_first_returns {E : RuntimeEnv A} {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ]
     {S : CodeSpecs} {F : CallFrame} {P : AllocView → ByteReader → Prop}
     {V V₀ : AllocView} {rd rd₀ : ByteReader} {f a b n : Nat} {g : α → β → γ} {x : α}
@@ -1006,7 +1076,7 @@ theorem apply_over2_first_returns {E : RuntimeEnv A} {α β γ : Type} [LeanRepr
     (hs : S fn = some spec)
     (hroom : RoomAfter A P (OverCallBound false S f [a]))
     (hcall : OverCall false f hdr fn (fixed.length + 1) fixed n V rd V₀ rd₀)
-    (hexec : spec.Exec (fixed ++ [a]) V₀ rd₀ obs out) {M : AllocRel}
+    (hexec : spec.Exec (fixed ++ [a]) V₀ rd₀ obs.toI out) {M : AllocRel}
     (hA : AllocServes A (CallState.entry (fixed ++ [a]) V₀ rd₀) spec.globals
       (spec.bound (fixed ++ [a]) V₀.heap) M)
     (hF : obs.Follows (CallState.entry (fixed ++ [a]) V₀ rd₀) M) :
@@ -1044,7 +1114,7 @@ application is `ApplyAux` with one less fuel. This is the model's
 application: it is the runtime's only within the bounds `ApplyOverPre`
 asks for, which this theorem does not check; the arguments' width it
 asks (`ha'`), for the code's entry. -/
-theorem apply_overN {ts : List ReprTy} {δ : Type} [LeanRepr δ] {S : CodeSpecs} {E : RuntimeEnv A}
+theorem apply_overN_events {ts : List ReprTy} {δ : Type} [LeanRepr δ] {S : CodeSpecs} {E : RuntimeEnv A}
     {F : CallFrame} {V : AllocView} {rd : ByteReader} {f fuel : Nat} {args rest : List Nat}
     {g : ReprTy.Fun ts δ} {xs : ReprTy.Args ts} {out : Nat × AllocView × ByteReader}
     (hf : IsFunN E S Γ ts V.heap f g) (hx : ReprTy.ArgsDom ts xs)
@@ -1054,7 +1124,7 @@ theorem apply_overN {ts : List ReprTy} {δ : Type} [LeanRepr δ] {S : CodeSpecs}
     (hentry : EntryOK A F Γ.roots (f :: (args ++ rest)) V rd) (hΓ : Γ.inv V.heap)
     (h : ApplyAux S E (fuel + 1) f (args ++ rest) V rd (.ok out)) :
     ∃ (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec) (n : Nat) (V₀ : AllocView)
-      (rd₀ : ByteReader) (obs : CallObs) (w : Nat) (V₂ : AllocView) (rd₂ : ByteReader) (V₃ : AllocView)
+      (rd₀ : ByteReader) (io : ICallObs) (w : Nat) (V₂ : AllocView) (rd₂ : ByteReader) (V₃ : AllocView)
       (rd₃ : ByteReader),
       V.heap f = some (hdr, .closure fn (fixed.length + ts.length) fixed) ∧ S fn = some spec ∧
       (∀ q, spec.globals q → Γ.roots q) ∧
@@ -1066,8 +1136,8 @@ theorem apply_overN {ts : List ReprTy} {δ : Type} [LeanRepr δ] {S : CodeSpecs}
         if decide (Layout.closureMaxArgs < (args ++ rest).length) = false ∧ hdr.rc = 1 then
           (f, n) :: F.reserved
         else F.reserved⟩ Γ.roots (fixed ++ args) V₀ rd₀ ∧
-      spec.Exec (fixed ++ args) V₀ rd₀ obs (.ok (w, V₂, rd₂)) ∧
-      CallPost E spec.globals spec.policy (fixed ++ args) V₀ rd₀ obs (.ok (w, V₂, rd₂)) ∧
+      spec.Exec (fixed ++ args) V₀ rd₀ io (.ok (w, V₂, rd₂)) ∧
+      SCallPost E spec.globals spec.policy (fixed ++ args) V₀ rd₀ io (.ok (w, V₂, rd₂)) ∧
       OverReturn (decide (Layout.closureMaxArgs < (args ++ rest).length)) f hdr n rd₀ V₂ rd₂ V₃ rd₃ ∧
       LeanRepr.boxed V₂.heap (g.app xs) w ∧ (∀ d, Footprint V₂.heap w d → SameShape V₂.heap V₃.heap d) ∧
       EntryOK A F Γ.roots (w :: rest) V₃ rd₃ ∧ Γ.inv V₃.heap ∧
@@ -1110,7 +1180,7 @@ theorem apply_overN {ts : List ReprTy} {δ : Type} [LeanRepr δ] {S : CodeSpecs}
       (∀ q, 0 < argRefs rest q → 0 < F'.ext q) ∧
       (∀ d, Reachable V.heap (fun q => 0 < argRefs (fixed ++ (args ++ rest)) q) d →
         SameShape V.heap V₀.heap d) ∧
-      ∀ obs, CallPost E spec.globals spec.policy (fixed ++ args) V₀ rd₀ obs (.ok (w, V₂, rd₂)) →
+      ∀ io, SCallPost E spec.globals spec.policy (fixed ++ args) V₀ rd₀ io (.ok (w, V₂, rd₂)) →
         EntryOK A F Γ.roots (w :: rest) V₃ rd₃ ∧
           (∀ d, Reachable V₂.heap Γ.roots d → SameShape V₂.heap V₃.heap d) ∧
           (∀ d, Footprint V₂.heap w d → SameShape V₂.heap V₃.heap d) ∧
@@ -1127,9 +1197,9 @@ theorem apply_overN {ts : List ReprTy} {δ : Type} [LeanRepr δ] {S : CodeSpecs}
         (CallInv.of_held (fun q => by
           show argRefs (fixed ++ (args ++ rest)) q = _
           rw [(List.append_assoc fixed args rest).symm, argRefs_append]) hE₁)
-      refine ⟨_, hE₀, fun q hq => by dsimp only; omega, hsh, fun obs hobs => ?_⟩
-      have hE₂ := CallPost.entryOK_result_of hE₀ hacc.2.1 hobs
-      have hS₂ := CallPost.keeps_dropStorage_of (R := (0 < argRefs rest ·))
+      refine ⟨_, hE₀, fun q hq => by dsimp only; omega, hsh, fun io hobs => ?_⟩
+      have hE₂ := SCallPost.entryOK_result_of hE₀ hacc.2.1 hobs
+      have hS₂ := SCallPost.keeps_dropStorage_of (R := (0 < argRefs rest ·))
         (fun q hq => by dsimp only; omega) (hE₀.restrictGlobals hacc.2.1) hobs (fun c hc => hE₁.storage c
           (hc.mono_roots fun q hq => .inl (hroots q (by omega))))
       exact ⟨CallInv.of_held (fun q => (hwr q).symm) (CallInv.frame_in hE₂ hentry.globals hS₂),
@@ -1148,7 +1218,7 @@ theorem apply_overN {ts : List ReprTy} {δ : Type} [LeanRepr δ] {S : CodeSpecs}
           show argRefs (f :: (args ++ rest)) q - (if q = f then 1 else 0) +
             (ObjBody.closure fn (fixed.length + ts.length) fixed).refs.count q = argRefs (fixed ++ args) q + argRefs rest q
           omega) hI₀)
-        refine ⟨_, hI₀', fun q hq => by dsimp only; omega, fun d hd => ?_, fun obs hobs => ?_⟩
+        refine ⟨_, hI₀', fun q hq => by dsimp only; omega, fun d hd => ?_, fun io hobs => ?_⟩
         · have h1' : argRefs (f :: (args ++ rest)) f = 1 := hheld
           have e2 := argRefs_append [f] (args ++ rest) f
           have e3 := argRefs_append fixed (args ++ rest) f
@@ -1160,8 +1230,8 @@ theorem apply_overN {ts : List ReprTy} {δ : Type} [LeanRepr δ] {S : CodeSpecs}
             subst e; omega) hd
           simp [SameShape, AllocView.retire, LeanHeap.erase, hdf]
         · obtain ⟨-, -, rfl, hw⟩ := hret
-          have hE₂ := CallPost.entryOK_result_of hI₀' hacc.2.1 hobs
-          have hS₂ := CallPost.keeps_dropStorage_of (R := (0 < argRefs rest ·))
+          have hE₂ := SCallPost.entryOK_result_of hI₀' hacc.2.1 hobs
+          have hS₂ := SCallPost.keeps_dropStorage_of (R := (0 < argRefs rest ·))
             (fun q hq => by dsimp only; omega) (hI₀'.restrictGlobals hacc.2.1) hobs
             (fun c hc => hI₀.storage c (hc.mono_roots
               fun q hq => .inl (by
@@ -1183,9 +1253,9 @@ theorem apply_overN {ts : List ReprTy} {δ : Type} [LeanRepr δ] {S : CodeSpecs}
             show _ = argRefs (fixed ++ args) q + (argRefs rest q + single f q)
             simp only [single]; split <;> simp_all <;> omega) hI₁)
         refine ⟨_, hI₁', fun q hq => by dsimp only; omega, fun d _ => IncEach.sameShape hcall d,
-          fun obs hobs => ?_⟩
-        have hE₂ := CallPost.entryOK_result_of hI₁' hacc.2.1 hobs
-        have hS₂ := CallPost.keeps_dropStorage_of (R := fun q => 0 < argRefs rest q + single f q)
+          fun io hobs => ?_⟩
+        have hE₂ := SCallPost.entryOK_result_of hI₁' hacc.2.1 hobs
+        have hS₂ := SCallPost.keeps_dropStorage_of (R := fun q => 0 < argRefs rest q + single f q)
           (fun q hq => by dsimp only; omega) (hI₁'.restrictGlobals hacc.2.1) hobs
           (fun c hc => hI₁.storage c (hc.mono_roots
             fun q hq => .inl (by
@@ -1232,23 +1302,64 @@ theorem apply_overN {ts : List ReprTy} {δ : Type} [LeanRepr δ] {S : CodeSpecs}
     (OverCall.keeps_protected hentry hpf ho hcall) hΓ
   have hE₀' : EntryOK A F' spec.globals (fixed ++ args) V₀ rd₀ := hE₀.restrictGlobals hacc.2.1
   have hL := (hacc.2.2 xs args V₀ rd₀ F' hx hax₀ hw₀ hcap₀ hΓ₀ hE₀).2.1
-  obtain ⟨obs, hex⟩ := hpost
-  have hobs := (hL obs _ hex).1
-  obtain ⟨hE₃, hgsh, hshw, hshr⟩ := hafter obs hobs
+  obtain ⟨io, hex⟩ := hpost
+  have hobs := (hL io _ hex).1
+  obtain ⟨hE₃, hgsh, hshw, hshr⟩ := hafter io hobs
   have hΓ₃ : Γ.inv V₃.heap :=
-    Γ.inv_local _ _ hgsh (CallPost.globalsInv hE₀' hE₀.globals hobs hΓ₀)
+    Γ.inv_local _ _ hgsh (SCallPost.globalsInv hE₀' hE₀.globals hobs hΓ₀)
   have hrestV : ∀ d, Reachable V.heap (fun q => 0 < argRefs rest q) d →
       Reachable V.heap (fun q => 0 < argRefs (fixed ++ (args ++ rest)) q) d := fun d hd =>
     hd.mono_roots fun q hq => hroots q (by omega)
   have hsum := (hobs.summary hE₀').2.2.2.2.2.1
-  refine ⟨hdr, fn, fixed, spec, n, V₀, rd₀, obs, w, V₂, rd₂, V₃, rd₃, ho, hs, hacc.2.1, hcall,
+  refine ⟨hdr, fn, fixed, spec, n, V₀, rd₀, io, w, V₂, rd₂, V₃, rd₃, ho, hs, hacc.2.1, hcall,
     (OverCall.entryOK hI hpf hself ho hcall).1, hex, hobs, hret,
-    hcomp xs args V₀ rd₀ w V₂ rd₂ hx hax₀ hcap₀ hΓ₀ ⟨obs, hex⟩, hshw, hE₃, hΓ₃, fun d hd => ?_, happ⟩
+    hcomp xs args V₀ rd₀ w V₂ rd₂ hx hax₀ hcap₀ hΓ₀ ⟨io, hex⟩, hshw, hE₃, hΓ₃, fun d hd => ?_, happ⟩
   have hd₀ : Reachable V₀.heap (fun q => 0 < argRefs rest q) d :=
     Reachable.of_shape (fun c hc => hsh₀ c (hrestV c hc)) hd
   have hd₂ : Reachable V₂.heap (fun q => 0 < argRefs rest q) d :=
     Reachable.of_shape (fun c hc => hsum c (hc.mono_roots hF')) hd₀
   exact ((hsh₀ d (hrestV d hd)).trans (hsum d (hd₀.mono_roots hF'))).trans (hshr d hd₂)
+
+/-- `apply_overN_events` for a table whose codes are observed as operations
+alone (`CodeSpecs.OpsOnly`): its observation one of operations, a legal
+run's (`CallPost`). Without `OpsOnly` it is false: a
+code that marks its capture is observed with a mark event
+(`apply_overN_marking_false`, tests). -/
+theorem apply_overN {ts : List ReprTy} {δ : Type} [LeanRepr δ] {S : CodeSpecs} {E : RuntimeEnv A}
+    {F : CallFrame} {V : AllocView} {rd : ByteReader} {f fuel : Nat} {args rest : List Nat}
+    {g : ReprTy.Fun ts δ} {xs : ReprTy.Args ts} {out : Nat × AllocView × ByteReader}
+    (hf : IsFunN E S Γ ts V.heap f g) (hx : ReprTy.ArgsDom ts xs)
+    (ha : ∀ H, (∀ d, (∃ c ∈ args, Footprint V.heap c d) → SameShape V.heap H d) →
+      ReprTy.ArgsBoxed H ts xs args)
+    (ha' : ∀ w ∈ args, w < addrSpace) (hrest : rest ≠ [])
+    (hentry : EntryOK A F Γ.roots (f :: (args ++ rest)) V rd) (hΓ : Γ.inv V.heap)
+    (h : ApplyAux S E (fuel + 1) f (args ++ rest) V rd (.ok out))
+    (hops : CodeSpecs.OpsOnly S) :
+    ∃ (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec) (n : Nat) (V₀ : AllocView)
+      (rd₀ : ByteReader) (obs : CallObs) (w : Nat) (V₂ : AllocView) (rd₂ : ByteReader) (V₃ : AllocView)
+      (rd₃ : ByteReader),
+      V.heap f = some (hdr, .closure fn (fixed.length + ts.length) fixed) ∧ S fn = some spec ∧
+      (∀ q, spec.globals q → Γ.roots q) ∧
+      OverCall (decide (Layout.closureMaxArgs < (args ++ rest).length)) f hdr fn
+        (fixed.length + ts.length) fixed n V rd V₀ rd₀ ∧
+      EntryOK A ⟨fun q => F.ext q + (argRefs rest q +
+          if decide (Layout.closureMaxArgs < (args ++ rest).length) = false ∧ hdr.rc ≠ 1 then single f q
+          else 0),
+        if decide (Layout.closureMaxArgs < (args ++ rest).length) = false ∧ hdr.rc = 1 then
+          (f, n) :: F.reserved
+        else F.reserved⟩ Γ.roots (fixed ++ args) V₀ rd₀ ∧
+      spec.Exec (fixed ++ args) V₀ rd₀ obs.toI (.ok (w, V₂, rd₂)) ∧
+      CallPost E spec.globals spec.policy (fixed ++ args) V₀ rd₀ obs (.ok (w, V₂, rd₂)) ∧
+      OverReturn (decide (Layout.closureMaxArgs < (args ++ rest).length)) f hdr n rd₀ V₂ rd₂ V₃ rd₃ ∧
+      LeanRepr.boxed V₂.heap (g.app xs) w ∧ (∀ d, Footprint V₂.heap w d → SameShape V₂.heap V₃.heap d) ∧
+      EntryOK A F Γ.roots (w :: rest) V₃ rd₃ ∧ Γ.inv V₃.heap ∧
+      (∀ d, Reachable V.heap (fun q => 0 < argRefs rest q) d → SameShape V.heap V₃.heap d) ∧
+      ApplyAux S E fuel w rest V₃ rd₃ (.ok out) := by
+  obtain ⟨hdr, fn, fixed, spec, n, V₀, rd₀, io, w, V₂, rd₂, V₃, rd₃, ho, hs, hgl, hcall, hE₀, hex,
+      hpost, hret, hw, hwsh, hE₃, hΓ₃, hsh, happ⟩ := apply_overN_events hf hx ha ha' hrest hentry hΓ h
+  obtain ⟨obs, rfl⟩ := hops fn spec hs _ _ _ _ _ hex
+  exact ⟨hdr, fn, fixed, spec, n, V₀, rd₀, obs, w, V₂, rd₂, V₃, rd₃, ho, hs, hgl, hcall, hE₀, hex,
+    hpost.callPost, hret, hw, hwsh, hE₃, hΓ₃, hsh, happ⟩
 
 /-- **Over-application of one argument from a caller's entry state**
 (decision 26 b′, with the effect contract): `lean_apply_n(f, a :: rest)`
@@ -1281,13 +1392,52 @@ application (`Apply`): it is the runtime's only within the bounds
 `m_num_fixed` plus the argument count below `2 ^ 32` (the runtime adds
 them as C `unsigned`s), which this theorem does not check; `a`'s
 width it asks (`ha'`), for the code's entry. -/
-theorem apply_over1 {α δ : Type} [LeanRepr α] [LeanRepr δ] {S : CodeSpecs} {E : RuntimeEnv A}
+theorem apply_over1_events {α δ : Type} [LeanRepr α] [LeanRepr δ] {S : CodeSpecs} {E : RuntimeEnv A}
     {F : CallFrame} {V : AllocView} {rd : ByteReader} {f a : Nat} {rest : List Nat}
     {g : α → δ} {x : α} {out : Nat × AllocView × ByteReader}
     (hf : IsFun E S Γ V.heap f g) (hx : LeanRepr.Dom x)
     (ha : ∀ H, (∀ d, Footprint V.heap a d → SameShape V.heap H d) → LeanRepr.boxed H x a)
     (ha' : a < addrSpace) (hrest : rest ≠ []) (hentry : EntryOK A F Γ.roots (f :: a :: rest) V rd)
     (hΓ : Γ.inv V.heap) (h : Apply S E f (a :: rest) V rd (.ok out)) :
+    ∃ (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec) (n : Nat) (V₀ : AllocView)
+      (rd₀ : ByteReader) (io : ICallObs) (w : Nat) (V₂ : AllocView) (rd₂ : ByteReader) (V₃ : AllocView)
+      (rd₃ : ByteReader),
+      V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed) ∧ S fn = some spec ∧
+      (∀ q, spec.globals q → Γ.roots q) ∧
+      OverCall (decide (Layout.closureMaxArgs < rest.length + 1)) f hdr fn (fixed.length + 1) fixed n
+        V rd V₀ rd₀ ∧
+      EntryOK A ⟨fun q => F.ext q + (argRefs rest q +
+          if decide (Layout.closureMaxArgs < rest.length + 1) = false ∧ hdr.rc ≠ 1 then single f q else 0),
+        if decide (Layout.closureMaxArgs < rest.length + 1) = false ∧ hdr.rc = 1 then (f, n) :: F.reserved
+        else F.reserved⟩ Γ.roots (fixed ++ [a]) V₀ rd₀ ∧
+      spec.Exec (fixed ++ [a]) V₀ rd₀ io (.ok (w, V₂, rd₂)) ∧
+      SCallPost E spec.globals spec.policy (fixed ++ [a]) V₀ rd₀ io (.ok (w, V₂, rd₂)) ∧
+      OverReturn (decide (Layout.closureMaxArgs < rest.length + 1)) f hdr n rd₀ V₂ rd₂ V₃ rd₃ ∧
+      LeanRepr.boxed V₂.heap (g x) w ∧ (∀ d, Footprint V₂.heap w d → SameShape V₂.heap V₃.heap d) ∧
+      EntryOK A F Γ.roots (w :: rest) V₃ rd₃ ∧ Γ.inv V₃.heap ∧
+      (∀ d, Reachable V.heap (fun q => 0 < argRefs rest q) d → SameShape V.heap V₃.heap d) ∧
+      Apply S E w rest V₃ rd₃ (.ok out) := by
+  obtain ⟨hdr, fn, fixed, spec, n, V₀, rd₀, io, w, V₂, rd₂, V₃, rd₃, ho, hs, hgl, hcall, hE₀, hex,
+      hpost, hret, hw, hwsh, hE₃, hΓ₃, hsh, happ⟩ :=
+    apply_overN_events (ts := [ReprTy.of α]) (xs := (x, ())) (args := [a]) hf ⟨hx, trivial⟩
+      (fun H hH => ⟨a, [], rfl, ha H fun d hd => hH d ⟨a, List.mem_singleton_self a, hd⟩, rfl⟩)
+      (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') hrest hentry hΓ h.2
+  exact ⟨hdr, fn, fixed, spec, n, V₀, rd₀, io, w, V₂, rd₂, V₃, rd₃, ho, hs, hgl, hcall, hE₀, hex,
+    hpost, hret, hw, hwsh, hE₃, hΓ₃, hsh, hrest, happ⟩
+
+/-- `apply_over1_events` for a table whose codes are observed as operations
+alone (`CodeSpecs.OpsOnly`): its observation one of operations, a legal
+run's (`CallPost`). Without `OpsOnly` it is false: a
+code that marks its capture is observed with a mark event
+(`apply_over1_marking_false`, tests). -/
+theorem apply_over1 {α δ : Type} [LeanRepr α] [LeanRepr δ] {S : CodeSpecs} {E : RuntimeEnv A}
+    {F : CallFrame} {V : AllocView} {rd : ByteReader} {f a : Nat} {rest : List Nat}
+    {g : α → δ} {x : α} {out : Nat × AllocView × ByteReader}
+    (hf : IsFun E S Γ V.heap f g) (hx : LeanRepr.Dom x)
+    (ha : ∀ H, (∀ d, Footprint V.heap a d → SameShape V.heap H d) → LeanRepr.boxed H x a)
+    (ha' : a < addrSpace) (hrest : rest ≠ []) (hentry : EntryOK A F Γ.roots (f :: a :: rest) V rd)
+    (hΓ : Γ.inv V.heap) (h : Apply S E f (a :: rest) V rd (.ok out))
+    (hops : CodeSpecs.OpsOnly S) :
     ∃ (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec) (n : Nat) (V₀ : AllocView)
       (rd₀ : ByteReader) (obs : CallObs) (w : Nat) (V₂ : AllocView) (rd₂ : ByteReader) (V₃ : AllocView)
       (rd₃ : ByteReader),
@@ -1299,20 +1449,18 @@ theorem apply_over1 {α δ : Type} [LeanRepr α] [LeanRepr δ] {S : CodeSpecs} {
           if decide (Layout.closureMaxArgs < rest.length + 1) = false ∧ hdr.rc ≠ 1 then single f q else 0),
         if decide (Layout.closureMaxArgs < rest.length + 1) = false ∧ hdr.rc = 1 then (f, n) :: F.reserved
         else F.reserved⟩ Γ.roots (fixed ++ [a]) V₀ rd₀ ∧
-      spec.Exec (fixed ++ [a]) V₀ rd₀ obs (.ok (w, V₂, rd₂)) ∧
+      spec.Exec (fixed ++ [a]) V₀ rd₀ obs.toI (.ok (w, V₂, rd₂)) ∧
       CallPost E spec.globals spec.policy (fixed ++ [a]) V₀ rd₀ obs (.ok (w, V₂, rd₂)) ∧
       OverReturn (decide (Layout.closureMaxArgs < rest.length + 1)) f hdr n rd₀ V₂ rd₂ V₃ rd₃ ∧
       LeanRepr.boxed V₂.heap (g x) w ∧ (∀ d, Footprint V₂.heap w d → SameShape V₂.heap V₃.heap d) ∧
       EntryOK A F Γ.roots (w :: rest) V₃ rd₃ ∧ Γ.inv V₃.heap ∧
       (∀ d, Reachable V.heap (fun q => 0 < argRefs rest q) d → SameShape V.heap V₃.heap d) ∧
       Apply S E w rest V₃ rd₃ (.ok out) := by
-  obtain ⟨hdr, fn, fixed, spec, n, V₀, rd₀, obs, w, V₂, rd₂, V₃, rd₃, ho, hs, hgl, hcall, hE₀, hex,
-      hpost, hret, hw, hwsh, hE₃, hΓ₃, hsh, happ⟩ :=
-    apply_overN (ts := [ReprTy.of α]) (xs := (x, ())) (args := [a]) hf ⟨hx, trivial⟩
-      (fun H hH => ⟨a, [], rfl, ha H fun d hd => hH d ⟨a, List.mem_singleton_self a, hd⟩, rfl⟩)
-      (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') hrest hentry hΓ h.2
+  obtain ⟨hdr, fn, fixed, spec, n, V₀, rd₀, io, w, V₂, rd₂, V₃, rd₃, ho, hs, hgl, hcall, hE₀, hex,
+      hpost, hret, hw, hwsh, hE₃, hΓ₃, hsh, happ⟩ := apply_over1_events hf hx ha ha' hrest hentry hΓ h
+  obtain ⟨obs, rfl⟩ := hops fn spec hs _ _ _ _ _ hex
   exact ⟨hdr, fn, fixed, spec, n, V₀, rd₀, obs, w, V₂, rd₂, V₃, rd₃, ho, hs, hgl, hcall, hE₀, hex,
-    hpost, hret, hw, hwsh, hE₃, hΓ₃, hsh, hrest, happ⟩
+    hpost.callPost, hret, hw, hwsh, hE₃, hΓ₃, hsh, happ⟩
 
 /-- Over-application of two arguments to a closure missing one, whose
 code returns a function value (`LeanRepr.ofCode`), from a caller's entry
@@ -1321,10 +1469,10 @@ representing `g : α → β → γ` this way (`IsFun`, at any count), with `a`
 and `b` representing `x` and `y` in every heap keeping the shapes of
 what they reach (heap objects or tagged scalars), from an entry state of
 a call on `f`, `a` and `b` (`EntryOK`), returns a representation of
-`g x y`. `apply_over1` gives the first call's return, as a legal run,
+`g x y`. `apply_over1_events` gives the first call's return, as a legal run,
 and the state after `f`'s release, an entry state of the application of
 the returned closure `w` to `b` from the caller's frame, at which what
-`b` reaches has its shape in the caller's heap; `apply1_callPost_of`
+`b` reaches has its shape in the caller's heap; `apply1_callPost_of_events`
 gives the second application's result. The returned closure may be
 exclusive, shared, persistent or multi-threaded. -/
 theorem apply_over2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ] {S : CodeSpecs}
@@ -1340,14 +1488,14 @@ theorem apply_over2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanR
       ∃ (w : Nat) (V₃ : AllocView) (rd₃ : ByteReader), IsFun E S Γ V₃.heap w (g x) ∧
         EntryOK A F Γ.roots [w, b] V₃ rd₃ ∧ Γ.inv V₃.heap ∧ Apply1 S E w b V₃ rd₃ (.ok (r, V', rd')) := by
   obtain ⟨-, -, -, -, -, -, -, -, w, V₂, -, V₃, rd₃, -, -, -, -, -, -, -, -, hw₂, hshw, hE₃, hΓ₃, hshr, happ⟩ :=
-    @apply_over1 A Γ α (β → γ) _ (LeanRepr.ofCode E S Γ) S E F V rd f a [b] g x _ hf hx ha ha' (by simp)
+    @apply_over1_events A Γ α (β → γ) _ (LeanRepr.ofCode E S Γ) S E F V rd f a [b] g x _ hf hx ha ha' (by simp)
       hentry hΓ h
   have hw₃ : IsFun E S Γ V₃.heap w (g x) := IsFun.frame hshw hw₂
   have hbV : ∀ d, Footprint V.heap b d → SameShape V.heap V₃.heap d := fun d hd =>
     hshr d (hd.mono_roots fun q ⟨hq, hns⟩ => argRefs_pos (by simp [hq]) hns)
   have hb₃ : ∀ H, (∀ d, Footprint V₃.heap b d → SameShape V₃.heap H d) → LeanRepr.boxed H y b :=
     fun H hH => hb H fun d hd => (hbV d hd).trans (hH d (Footprint.sameShape_mono hbV hd))
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, hres⟩ := apply1_callPost_of hw₃ hy hb₃ hb' hE₃ hΓ₃ happ
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, hres⟩ := apply1_callPost_of_events hw₃ hy hb₃ hb' hE₃ hΓ₃ happ
   exact ⟨hres, w, V₃, rd₃, hw₃, hE₃, hΓ₃, happ⟩
 
 end LeanObjectModel

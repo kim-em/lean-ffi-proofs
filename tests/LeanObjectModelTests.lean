@@ -6,6 +6,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanObjectModelTests.FrozenSum
 import LeanObjectModelTests.Scalars
 import LeanObjectModelTests.SeqMark
+import LeanObjectModelTests.SeqMarkSpec
 import LeanObjectModelTests.RCModel
 import LeanObjectModelTests.RCChecks
 import LeanObjectModelTests.RCAgree
@@ -83,3 +84,4 @@ import LeanObjectModelTests.KeepsUpdate
 import LeanObjectModelTests.Loan
 import LeanObjectModelTests.LoanNest
 import LeanObjectModelTests.LoanKept
+import LeanObjectModelTests.MarkApply
