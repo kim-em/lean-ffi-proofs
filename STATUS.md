@@ -1917,8 +1917,8 @@ and its exit are on main.
     edge, and another thread's claim an `UpdateStep` only through
     `recv`'s widened disjunct, a slot write of the rely before
     (`envWrite`); its forcing as one run (REFST-BORROW-FORCE,
-    `OwnForceField.lean`: `ThunkForce.ownRunField` under
-    `ForceDomField`, the thunk unshared at the application's end, and
+    `OwnForceField.lean`: `ThunkForce.ownRunField` under the merged
+    `ForceDom`, the thunk unshared at the selected return, and
     `ThunkForce.ownRunFieldShared`, the closure's code sharing it;
     tests `tests/LeanObjectModelTests/OwnForceField.lean`); the call's own exchange
     of a ref its caller retains an own step, and the lift's domain

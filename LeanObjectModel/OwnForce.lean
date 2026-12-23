@@ -567,54 +567,6 @@ def ThunkGetOwnDom (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : N
           Q r → r ≠ t → ∀ o, V₂.heap r = some o → o.1.rc ≤ 0) ∧
     (v ≠ 0 → Q v → v ≠ t → ∀ o, σ.g.V.heap v = some o → o.1.rc ≤ 0)
 
-/-- **The domain of the forcing of a thunk `t` borrowed from a field,
-from the caller state `σ`** (REFST-BORROW-FORCE, `ThunkForce.ownRunField`):
-`ForceDom` for a thunk the call reaches only through an owning edge
-from a parent `z` (`lean_thunk_get` of a projected field,
-`b_lean_obj_arg`), held by neither the call nor its caller's frame. The
-run lends the thunk through the parent: the owning path to `z` is
-protected (`Q`), the thunk is not (`¬ Q t`), so the closure's code may
-reach and mark it; what `ForceDom` derives from `Q t` (the thunk still
-unshared at the application's end, `GRun.unshared_kept`) is asked here
-of each return instead, as the application's continuation:
-- at `σ`, for the unforced thunk with closure `c`: an unshared count;
-- at the state the exchange leaves, the domain of
-  `lean_apply_1(c, lean_box(0))` (`ApplyDom` at `Q`), whose
-  continuation is that the thunk is still unshared at the end;
-- of each return, a scalar result is a 64-bit word.
-
-The continuation is the single-threaded path's: `lean_thunk_get_core`
-re-reads `!is_unshared(t)` after the application (object.cpp:566) and
-marks the result (`mark_mt(r)`) before its store when the thunk is
-shared, and `ThunkForce`'s outcome is the store with no marking. A
-return at which the closure's code has shared the thunk (marked it
-through a capture, say) takes the other path, which this domain leaves
-to `ThunkForce.ownRunFieldShared` (the result's marking, then the
-shared store), so the guard leaves no return unmodelled. -/
-def ForceDomField (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
-    (E : RuntimeEnv A) (σ : RunState) (t : Nat) : Prop :=
-  ∀ hdr size c, σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c]) →
-    isUnshared hdr.rc = true ∧
-    ∀ rd₁, WritesOnly σ.g.rd rd₁ (t + 16) 8 → WordAt rd₁ (t + 16) 0 →
-      ApplyDom A Ψ Q Q hf S E (fun _ u => ∀ o, u.g.V.heap t = some o → isUnshared o.1.rc = true)
-        2 (σ.thunkClaim t hdr size c rd₁) c [box 0] ∧
-      ∀ r V₂ rd₂, Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)) →
-        IsScalar r → r < addrSpace
-
-/-- **The domain of `lean_thunk_get_own(t)` on a thunk borrowed from a
-field, from `σ`** (`ThunkGetOwn.ownRunField`): `ThunkGetOwnDom` over
-`ForceDomField`. The thunk is not protected (`¬ Q t`), so the result's
-increment is of no single-threaded object of `Q` with no exception for
-the thunk: a result that is the thunk itself is allowed. -/
-def ThunkGetOwnDomField (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat)
-    (S : CodeSpecs) (E : RuntimeEnv A) (σ : RunState) (t : Nat) : Prop :=
-  ∀ hdr size v c, σ.g.V.heap t = some (hdr, .sealed .thunk size [v, c]) →
-    (v = 0 → ForceDomField A Ψ Q hf S E σ t ∧
-      ∀ rd₁, WritesOnly σ.g.rd rd₁ (t + 16) 8 → WordAt rd₁ (t + 16) 0 →
-        ∀ r V₂ rd₂, Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)) →
-          Q r → ∀ o, V₂.heap r = some o → o.1.rc ≤ 0) ∧
-    (v ≠ 0 → Q v → ∀ o, σ.g.V.heap v = some o → o.1.rc ≤ 0)
-
 /-- **`lean_thunk_get_own(t)` as one run of the caller's**
 (`ThunkGetOwn`, `Thunk.get`): `lean_thunk_get` (a forced thunk's read, or
 the forcing, `ThunkGetAny.ownRun`), then the result's `lean_inc`
