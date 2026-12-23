@@ -736,6 +736,25 @@ example : TRun (OwnStepM A [] Q₀ Q hf) (OtherStepP A [] Q Q hf)
   exact ⟨hrun, hpub, rfl, rfl, by decide, not_lentRun_of ⟨by decide, by decide, 0x40, rfl, by decide⟩ rfl,
     o', ho', hr⟩
 
+/-- The trace devices of `TRun.lentUntilPublished_trace` at a cut state
+distinct from the entry: `TRun.cut` at the publication returns the own
+step from the opening's post `σ₁` (`g`'s slot null), not from `σ₀`, and
+`TRun.restrictEnv` pairs the opening with its own pre- and post-states. -/
+example : OwnStepM A [] Q₀ Q hf c₁ p₁ σ₁ σ₂ ∧ σ₁.g.V.heap 0x100 ≠ σ₀.g.V.heap 0x100 ∧
+    TRun (OwnStepM A [] Q₀ Q hf)
+      (fun c p v v' => OtherStepP A [] Q Q hf c p v v' ∧ v = σ₀ ∧ v' = σ₁)
+      ([⟨false, fun _ => 0, p₁', σ₁⟩] ++ ⟨true, c₁, p₁, σ₂⟩ :: []) (fun q => c₁ q + 0)
+      (fun q => p₁ q + 0) σ₀ σ₂ := by
+  have hrun : TRun (OwnStepM A [] Q₀ Q hf) (OtherStepP A [] Q Q hf)
+      ([⟨false, fun _ => 0, p₁', σ₁⟩] ++ ⟨true, c₁, p₁, σ₂⟩ :: []) (fun q => c₁ q + 0)
+      (fun q => p₁ q + 0) σ₀ σ₂ :=
+    .env other (.own pub (.done σ₂))
+  obtain ⟨-, -, -, -, -, hst, -⟩ := hrun.cut rfl
+  refine ⟨hst, by decide, hrun.restrictEnv fun i hi ho => ?_⟩
+  match i, hi, ho with
+  | 0, _, _ => exact ⟨rfl, rfl⟩
+  | 1, _, ho => exact Bool.noConfusion ho
+
 end WindowFirst
 
 /-! ## Another thread's ordinary exchange of the lent ref, a lent step
