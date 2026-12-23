@@ -3434,7 +3434,7 @@ and its exit are on main.
     but for `lean_nat_big_to_decimal` of a number of at least
     `decimalSplitDigits` = 160 words, whose `toDecimal` split path ends
     in `chunksPadded`'s `Array.replicate`, a `lean_mk_array` fill,
-    Div.lean:359-362, 380-383: excluded, TEMPRUNS-WRITERS) and the other
+    Div.lean:359-362, 381-383: excluded, TEMPRUNS-WRITERS) and the other
     threads' `OtherStepTAny`,
     sequenced by `GRunS.Seq` from no writer of the call's. A retain is
     logged by its effect (`TempEv.inc b`: written or skipped; `noop`: an
@@ -4775,13 +4775,26 @@ and its exit are on main.
   other object array of the primitives is fresh, threaded owned and read
   borrowed, so its pushes and pops take the exclusive paths: `chunksLoop`
   (Basic.lean:681-690), `renderDecimal` (693-699), `decimalPows`
-  (Div.lean:351-356), `parsePows` (394-400), `ofDigitsDC` (422-425), and
-  `Array.append` in `chunksPadded`; the C wrappers that call into Lean,
+  (Div.lean:351-356), `parsePows` (394-400) and `ofDigitsDC` (422-425)
+  (on the excluded path, the `Array.append` after the fill is exclusive
+  too; `chunksPadded` has no caller but `chunksRec`, nor `toDecimal` but
+  `natToDecimal`'s export); the C wrappers that call into Lean,
   `lean_cstr_to_nat` and `lean_cstr_to_int` (object.cpp:1455-1457,
   1504-1506), parse. Exit condition: the excluded calls representable at
   `cw ≠ ⊥` (the call's fill a writer of the call's, `GRunS.Seq` from its
   start), and `TempRunS.boundary_sign` restated or extended for them.
-  Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
+  A writer, as `cw` tracks it, is an edge writer's record
+  (`PendingOp.writer`; OwnStepS.lean:122-126, 195-233), opened only by
+  `PendStepX.start` for a fill or a shared-path copy (`EdgeOp`,
+  RelySteps.lean:731-740). The in-place pushes and pops are
+  `UpdateAct.push` and `UpdateAct.rewrite` (RelySteps.lean:6260-6263;
+  `InPlace`, CallRules.lean:187-194), `UpdateStep`s taken as
+  `OwnStepS.update` (155-164), private to the call (`priv`) and outside
+  `Q` (`notQ`), and an exclusive copy is `PrimX.copyArray` at `rc = 1`
+  (EnvStepX.lean:141-147): none opens a record.
+  Re-check trigger: the modelled runtime version moving past
+  v4.38.0-rc1 (the survey is pinned to it). Milestone 5 is not complete
+  until TEMPRUNS-WRITERS closes it.
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
   (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a

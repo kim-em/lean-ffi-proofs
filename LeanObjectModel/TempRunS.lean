@@ -36,7 +36,20 @@ lean.h:686-688) and then, if it passed, its add (lean.h:733-739):
 
 It is the run of a big-number call that runs no object-array writer, so
 the call's own steps attribute it no writer (`OwnStepS` at `cw = ⊥`): no
-writer phase of the call's parks a temporary or a holder. The writers are
+writer phase of the call's parks a temporary or a holder. A writer, as
+`cw` tracks it, is an edge writer's record (`PendingOp.writer`,
+`GState.writers`: `GState.callPark`, `OwnStepS.check`'s access and the
+writer arms, OwnStepS.lean:122-126, 195-233), opened only by
+`PendStepX.start` for an `EdgeOp`, a fill or a shared-path copy
+(RelySteps.lean:731-740). An in-place push or pop on an exclusive array
+writes a slot but opens no record: a push is `UpdateAct.push`
+(RelySteps.lean:6260-6263) and a pop an `UpdateAct.rewrite` of the array
+(`InPlace`, CallRules.lean:187-194), each an `UpdateStep` taken as
+`OwnStepS.update` (OwnStepS.lean:155-164), private to the call (`priv`:
+not `Accessible` to another thread) and outside `Q` (`notQ`); an
+exclusive copy (`lean_copy_expand_array` at `rc = 1`, its slots moved)
+is `PrimX.copyArray` (EnvStepX.lean:141-147), a whole primitive
+(`OwnStepS.prim`). The writers are
 `lean_mk_array` (object.cpp:2402-2422) and `lean_copy_expand_array`'s
 shared path (2439-2445), reached from `lean_array_push`'s shared path
 (2465-2466) and `lean_ensure_exclusive_array`'s (lean.h:1168-1171, so
@@ -49,7 +62,7 @@ v4.38.0-rc1) build object arrays only to print and parse, each array the
 call's own: fresh (`lean_mk_empty_array_with_capacity`), threaded owned,
 read borrowed, so its pushes (`chunksLoop`, Basic.lean:681-690;
 `decimalPows`, Div.lean:351-356; `parsePows`, 394-400; `ofDigitsDC`,
-422-425; `Array.append` in `chunksPadded`) and `renderDecimal`'s pop
+422-425) and `renderDecimal`'s pop
 (Basic.lean:693-699) take the exclusive paths, in place or the exclusive
 copy (the compiled code, `stage0/stdlib/Init/Data/Nat/Big/{Basic,Div}.c`
 at the tag). One path runs a writer, and is outside this run (STATUS:
@@ -57,7 +70,9 @@ TEMPRUNS-WRITERS): `lean_nat_big_to_decimal` (BigRuntime.lean:453-454,
 `natToDecimal`, 212) of a number with `BigNat.n a ≥ decimalSplitDigits`
 (160 64-bit words, Div.lean:348, 381) takes `toDecimal`'s split path
 (382-383), whose `chunksRec` (369-378) ends in `chunksPadded`'s
-`Array.replicate`, a `lean_mk_array` fill (Div.lean:359-362). A call
+`Array.replicate`, a `lean_mk_array` fill (Div.lean:359-362; the
+`Array.append` after it, onto the owned `acc`, is exclusive, and
+`chunksPadded` has no other caller). A call
 handing a temporary to `lean_mk_array` as its value (object.cpp:2402,
 stored at 2413-2415) is outside it too (STATUS: TEMPRUNS-PARK).
 
@@ -1157,8 +1172,9 @@ theorem TempRunS.bigTempLive {win : List (RunState × List TempEv)}
 (`TempRun.boundary`): the state's ledger is `L₀ ++ T` up to permutation
 (`List.Perm`; another thread's entries may follow the temporaries'), `T`
 the events' entries, and the invariant holds with `T` exactly when with its residue
-(`BigTempLive.boundary`). The residue's sign is not stated here
-(STATUS: TEMPRUNS-SIGN). -/
+(`BigTempLive.boundary`), from a closed start (no holder, no open
+temporary, no open retain). The residue's sign at a closed log is
+`TempRunS.boundary_sign`. -/
 theorem TempRunS.boundary {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {k : Bool}
     {s : RunState} (h : TempRunS A Ψ Q Q (fun _ => False) tid hf a s₀ [] 0 false tr log S n k s)
     (hseq : GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ tr)
@@ -1397,7 +1413,9 @@ theorem TempRunS.history {tr : List RunStep} {log : List TempEv} {S : List Nat} 
 /-- **At the boundary of a labelled run over the split steps the residue
 is the leaked increments** (`TempRun.boundary_sign`): at a closed log
 (a `TempWord` with `tempExcess = 0`; the open-retain flag is not
-restricted, so a checked add may still be in flight), from a state of the ownership discipline, for a
+restricted, so a checked add may still be in flight), from a closed
+start (no holder, no open temporary, no open retain) at a state of the
+ownership discipline, for a
 protected argument, sequenced from no writer of the call's, the skipped
 increments are at most the skipped drops, so the residue is `d - i`
 `skippedDrop`s and no `skippedInc`. No premise on the history: the run
