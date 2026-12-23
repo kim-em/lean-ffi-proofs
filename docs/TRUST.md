@@ -315,6 +315,15 @@ OPSPLIT 3's relations restate legacy ones of `LeanObjectModel/RelySteps.lean` ar
   `X = 0`, `ρ = ⊥` (`DisciplineP.toB`, `DisciplineP.ofB`, `AccessibleX.zero`,
   `CallAccessibleR.bot`, `RunState.threadLocalX_zero`). No trusted definition
   mentions them.
+- The restarts built with ref exchanges and fast-path marks
+  (`LeanObjectModel/IRunBuildFast.lean`, IRUN-BUILD-2a) are proof devices:
+  `CallState.FastMark`, `CallEvent.MarksAll`, `SwapReadyDom`,
+  `RefSwapResid` and `SwapReady` are hypotheses of the builders
+  (`IRun.iRestartsRLe_fast`, `IRun.iLiftsRLe_fast` and their `…_ofDom`
+  forms), whose conclusions are the trusted `IRestartsRLe` and `ILiftsR`.
+  `RefSwapResid` repeats the four residual hypotheses of
+  `RefSwapEffect.refSwapDom` (REFSWAPDOM-DERIVE) as fields. No trusted
+  definition mentions them.
 - The axiom check (`tools/AxiomCheck.lean`) and `scripts/audit.sh` are checks, not
   definitions. They have self-tests (`scripts/check.sh`).
 
