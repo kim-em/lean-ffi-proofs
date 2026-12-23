@@ -986,7 +986,7 @@ steps** (trusted, docs/TRUST.md), from the callee state `κ` (frame
 `hf`, protected objects `Q`) at which it is entered with the arguments
 `xs` and the declared globals `G`, beyond the discipline, the layout and
 the tokens: each operation's domain where it runs (`LiftStepOK`) follows
-(`LiftEntry.stepOK`), so no per-step premise remains. Each clause is one
+(`LiftStepOK.of_entry`), so no per-step premise remains. Each clause is one
 of the domain's that the entry alone does not give
 (`tests/LeanObjectModelTests/CallLift.lean` has each fail at a
 fixture's entry and, but `ranges`, a legal operation there, from a
