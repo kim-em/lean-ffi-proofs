@@ -268,6 +268,23 @@ theorem OwnStepM.busy {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunSt
     exact ⟨⟨mine, mineTok, step.lists⟩, fun _ => .walk step others calls one mine mineTok hfTok c0 p0,
       step⟩
 
+/-- **A busy own step is a walk step**: an own step from or to a state
+with a record of the call's is `OwnStepM.walk`'s (every other own step
+keeps the markings, from an idle state). -/
+theorem OwnStepM.walk_of_busy {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q Qm hf c p s s') (hb : ¬ s.g.CallIdle ∨ ¬ s'.g.CallIdle) :
+    OwnWalk A Q hf c p s s' := by
+  have hk : s'.g.marks = s.g.marks → s.g.CallIdle → False := fun hm hi =>
+    hb.elim (fun h => h hi) fun h => h (fun r hr => hi r (hm ▸ hr))
+  cases h with
+  | prim step => exact (hk step.marks ‹s.g.CallIdle›).elim
+  | alloc => exact (hk ‹s'.g.marks = s.g.marks› ‹s.g.CallIdle›).elim
+  | update step => exact (hk step.marks ‹s.g.CallIdle›).elim
+  | thunk => exact (hk ‹s'.g.marks = s.g.marks› ‹s.g.CallIdle›).elim
+  | refx h => exact (hk h.marks h.idle).elim
+  | walk step others calls one mine mineTok hfTok c0 p0 =>
+    exact ⟨step, others, calls, one, mine, mineTok, hfTok, c0, p0⟩
+
 /-- **The call's own `lean_mark_mt(w)` among other threads, from an idle
 state `σ` to an idle state `τ`** (trusted, docs/TRUST.md, the domain of
 `ILifts`'s mark event): at once, `τ = σ`, on a scalar or a root not
@@ -372,6 +389,19 @@ theorem GRun.busy_end {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Run
   | done => exact hb
   | own hs _ ih => exact ih hs.2
   | env hs _ ih => exact ih (hs.busy hb)
+
+/-- A busy run stays busy, at the write permission `Pw`
+(`GRun.busy_end`'s argument: the other threads' steps keep the call's
+records, `OtherStepP.callMarks`). -/
+theorem GRun.busy_endP {Pw Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStepP A Ψ Q Pw hf)
+      c p s s') (hb : ¬ s.g.CallIdle) : ¬ s'.g.CallIdle := by
+  induction h with
+  | done => exact hb
+  | own hs _ ih => exact ih hs.2
+  | env hs _ ih =>
+    exact ih fun hi => hb (GState.callIdle_of_filter (by
+      rw [← hs.callMarks]; exact List.filter_eq_nil_iff.mpr fun r hr => by simp [hi r hr]))
 
 /-- The steps of a busy run are the call's own steps for any discipline's
 set beside their own (a walk's step checks only the own steps' set). -/

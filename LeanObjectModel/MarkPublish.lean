@@ -104,14 +104,15 @@ deletion list (`CallAccessible.live_of`) and, the call idle so reserving
 nothing (`CallReserved`), no marking's (`Discipline.markedHidden`); an
 owning edge of a shared object off the deletion list and unmarked is to
 a shared object (`Discipline.sharedClosed`). -/
-theorem Discipline.reach_shared {Q : Nat → Prop} {hf : Nat → Nat} {u : RunState} {r : Nat}
-    (hd : Discipline Q hf u) (hidle : u.g.CallIdle) (hm : 0 < u.mine r + hf r)
+theorem DisciplineP.reach_shared {Pw Q : Nat → Prop} {hf : Nat → Nat} {u : RunState} {r : Nat}
+    (hd : DisciplineP Q Pw hf u) (hidle : u.g.CallIdle) (hm : 0 < u.mine r + hf r)
     (hr : ∃ o, u.g.V.heap r = some o ∧ isUnshared o.1.rc = false) :
     ∀ x, OwnedReach u.g.V.heap u.g.L (fun _ => True) (· = r) x →
       ∃ ox, u.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false ∧ ¬ u.g.Marked x ∧ x ∉ u.g.D := by
   have hnm : ∀ x, CallAccessible hf u x → ¬ u.g.Marked x ∧ x ∉ u.g.D := fun x hx =>
     ⟨fun hmk => (hd.markedHidden x hmk).1 (fun ⟨rec, hrec, hb, _⟩ => by
-      rw [hidle rec hrec] at hb; cases hb) hx, (hx.live_of hd).2⟩
+      rw [hidle rec hrec] at hb; cases hb) hx,
+      (hx.visible.live hd.inv.1 fun q => by have := hd.markHeld_le q; omega).2⟩
   suffices h : ∀ x, OwnedReach u.g.V.heap u.g.L (fun _ => True) (· = r) x →
       CallAccessible hf u x ∧ ∃ ox, u.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false from
     fun x hx => by
@@ -127,6 +128,14 @@ theorem Discipline.reach_shared {Q : Nat → Prop} {hf : Nat → Nat} {u : RunSt
     rw [ho] at hy; cases hy
     obtain ⟨hnmk, hnD⟩ := hnm y hca
     exact ⟨.edge hca ho hlt trivial, hd.sharedClosed y o x ho hs hnD hnmk hlt⟩
+
+/-- `DisciplineP.reach_shared` at `P = ⊥` (the name kept). -/
+theorem Discipline.reach_shared {Q : Nat → Prop} {hf : Nat → Nat} {u : RunState} {r : Nat}
+    (hd : Discipline Q hf u) (hidle : u.g.CallIdle) (hm : 0 < u.mine r + hf r)
+    (hr : ∃ o, u.g.V.heap r = some o ∧ isUnshared o.1.rc = false) :
+    ∀ x, OwnedReach u.g.V.heap u.g.L (fun _ => True) (· = r) x →
+      ∃ ox, u.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false ∧ ¬ u.g.Marked x ∧ x ∉ u.g.D :=
+  DisciplineP.reach_shared (Pw := fun _ => False) hd hidle hm hr
 
 /-- **`lean_mark_mt`'s domain at an object the call holds** (and
 `lean_mark_persistent`'s, any count test `P`): in a laid-out state of
@@ -382,7 +391,5 @@ hypothesis of the unfolded type too. A later theorem at a general `P`
 /-- `Discipline.markPre` under the dot name of `DisciplineP`, at `P = ⊥`. -/
 theorem DisciplineP.markPre : type_of% @Discipline.markPre := @Discipline.markPre
 
-/-- `Discipline.reach_shared` under the dot name of `DisciplineP`, at `P = ⊥`. -/
-theorem DisciplineP.reach_shared : type_of% @Discipline.reach_shared := @Discipline.reach_shared
 
 end LeanObjectModel
