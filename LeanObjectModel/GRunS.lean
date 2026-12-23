@@ -147,4 +147,107 @@ def GRunS.EntryOK (W : List Nat) (s : RunState) : Prop :=
 theorem GRunS.entryOK_nil (s : RunState) : GRunS.EntryOK [] s :=
   ⟨List.nodup_nil, fun _ h => absurd h List.not_mem_nil⟩
 
+/-! ### The projection to the legacy run -/
+
+/-- The call's split steps (`OwnStepS`'s arms with no `OwnStepM`
+counterpart): a check opened, a checked landing, a stale skip, a writer's
+step, a writer's settling. -/
+def OwnStepS.Split (A : AddrProfile) (tid : Nat) (c p : Nat → Nat) (s s' : RunState) : Prop :=
+  (∃ a, s'.g.pend = .staleCheck tid a :: s.g.pend) ∨ (∃ a n, CheckedLand A tid a n s.g s'.g) ∨
+    (∃ a n, StaleSkip A a n s.g s'.g) ∨ PendStepX A c p s.g s'.g ∨
+    (∃ w a k, WriterSettle A w a k s.g s'.g) ∨ ∃ w a k, WriterLand A tid w a k s.g s'.g
+
+/-- A partial checked landing of an edge writer's outstanding slots. -/
+def PartialWriterLand (A : AddrProfile) (s s' : RunState) : Prop :=
+  ∃ t w a k, k < w.out.length ∧ WriterLand A t w a k s.g s'.g
+
+/-- A step of a trace from `s`, by position: the `pre`-th, whose state
+before is the last of `s` and `pre`'s, of kind `b`, meeting `R`. -/
+def TraceHas (s : RunState) (tr : List RunStep) (b : Bool)
+    (R : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop) : Prop :=
+  ∃ pre st tail, tr = pre ++ st :: tail ∧ st.own = b ∧
+    R st.c st.p ((s :: pre.map RunStep.post).getLast (List.cons_ne_nil _ _)) st.post
+
+theorem TraceHas.cons {s : RunState} {st : RunStep} {tr : List RunStep} {b : Bool}
+    {R : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} (h : TraceHas st.post tr b R) :
+    TraceHas s (st :: tr) b R := by
+  obtain ⟨pre, st', tail, e, hb, hR⟩ := h
+  refine ⟨st :: pre, st', tail, by rw [e]; rfl, hb, ?_⟩
+  simp only [List.map_cons, List.getLast_cons_cons]
+  exact hR
+
+/-- **An own step that is not split is a legacy one** (`OwnStepM`): `prim`
+over `EnvPrimX` is `OwnStepM.prim` over `EnvPrim`, the other legacy arms
+are `OwnStepM`'s. -/
+theorem OwnStepS.toM {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : Nat → Prop}
+    [DecidablePred cw] {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepS A Ψ Q₀ Q tid cw hf c p s s') :
+    OwnStepM A Ψ Q₀ Q hf c p s s' ∨ OwnStepS.Split A tid c p s s' := by
+  cases h with
+  | prim step stQ consumed mine access mineTok hfTok idle =>
+    exact .inl (.prim step.envPrim stQ consumed mine access mineTok hfTok idle)
+  | alloc step consumed mine others mineTok hfTok reads stQ marks idle pend =>
+    exact .inl (.alloc step consumed mine others mineTok hfTok reads stQ marks idle pend)
+  | update step own priv consumed mine mineTok hfTok idle keeps =>
+    exact .inl (.update step own priv consumed mine mineTok hfTok idle keeps)
+  | thunk obj write isThunk shared notQ notD noStale reach view consumedEq producedEq consumed
+      consumedHeld mine held publish ledger D dels raw resv marks writes objAt stutter mineTok hfTok
+      idle pend =>
+    exact .inl (.thunk obj write isThunk shared notQ notD noStale reach view consumedEq producedEq
+      consumed consumedHeld mine held publish ledger D dels raw resv marks writes objAt stutter mineTok
+      hfTok idle pend)
+  | refx h => exact .inl (.refx h)
+  | walk step others calls one mine mineTok hfTok c0 p0 =>
+    exact .inl (.walk step others calls one mine mineTok hfTok c0 p0)
+  | check _ rec => exact .inr (.inl ⟨_, rec⟩)
+  | land step => exact .inr (.inr (.inl ⟨_, _, step⟩))
+  | staleSkip step => exact .inr (.inr (.inr (.inl ⟨_, _, step⟩)))
+  | writer step => exact .inr (.inr (.inr (.inr (.inl step))))
+  | writerSettle step => exact .inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, _, step⟩)))))
+  | writerLand step => exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, _, step⟩)))))
+
+/-- **The projection to the legacy run** (`GRun` over `OwnStepM` and
+`OtherStepP`): a `GRunS` run whose states' writers are off the deletion
+list and reserved by no marking (`EdgeWriter.WF`'s `notD`, `notReserved`)
+is a legacy run with the same references consumed and produced, unless
+the trace has a step with no legacy image: one of the call's split steps
+(`OwnStepS.Split`), or another thread's partial writer landing
+(`PartialWriterLand`). Exactly these are the non-projecting edges. -/
+theorem GRunS.legacy {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat}
+    {W : List Nat} {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState}
+    (h : GRunS A Ψ Q₀ Q P tid hf W tr c p s s')
+    (hwf : ∀ u ∈ s :: tr.map RunStep.post, ∀ w ∈ u.g.writers, w.dst ∉ u.g.D ∧ ¬ u.g.Reserved w.dst) :
+    GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q P hf) c p s s' ∨
+      TraceHas s tr true (fun c p u u' => OwnStepS.Split A tid c p u u') ∨
+      TraceHas s tr false (fun _ _ u u' => PartialWriterLand A u u') := by
+  obtain ⟨ht, -⟩ := h
+  induction ht with
+  | done s => exact .inl (.done s)
+  | @own tr c p c' p' s s₁ s₂ hs _ ih =>
+    have hwf' : ∀ u ∈ s₁ :: tr.map RunStep.post, ∀ w ∈ u.g.writers,
+        w.dst ∉ u.g.D ∧ ¬ u.g.Reserved w.dst :=
+      fun u hu => hwf u (List.mem_cons_of_mem _ hu)
+    obtain ⟨cw, _, hs⟩ := hs
+    rcases hs.toM with hm | hsp
+    · rcases ih hwf' with hr | hr | hr
+      · exact .inl (.own hm hr)
+      · exact .inr (.inl (TraceHas.cons (st := ⟨true, c, p, s₁⟩) hr))
+      · exact .inr (.inr (TraceHas.cons (st := ⟨true, c, p, s₁⟩) hr))
+    · exact .inr (.inl ⟨[], ⟨true, c, p, s₁⟩, tr, rfl, rfl, hsp⟩)
+  | @env tr c p c' p' s s₁ s₂ hs _ ih =>
+    have hwf' : ∀ u ∈ s₁ :: tr.map RunStep.post, ∀ w ∈ u.g.writers,
+        w.dst ∉ u.g.D ∧ ¬ u.g.Reserved w.dst :=
+      fun u hu => hwf u (List.mem_cons_of_mem _ hu)
+    obtain ⟨cw, hs⟩ := hs
+    rcases hs.legacy (hwf s List.mem_cons_self) with hP | ⟨s₂', hP₁, hP₂⟩ | hpart
+    · rcases ih hwf' with hr | hr | hr
+      · exact .inl (.env hP hr)
+      · exact .inr (.inl (TraceHas.cons (st := ⟨false, c, p, s₁⟩) hr))
+      · exact .inr (.inr (TraceHas.cons (st := ⟨false, c, p, s₁⟩) hr))
+    · rcases ih hwf' with hr | hr | hr
+      · exact .inl (.env hP₁ (.env hP₂ hr))
+      · exact .inr (.inl (TraceHas.cons (st := ⟨false, c, p, s₁⟩) hr))
+      · exact .inr (.inr (TraceHas.cons (st := ⟨false, c, p, s₁⟩) hr))
+    · exact .inr (.inr ⟨[], ⟨false, c, p, s₁⟩, tr, rfl, rfl, hpart⟩)
+
 end LeanObjectModel
