@@ -568,7 +568,7 @@ theorem kowned4 : ¬ Accessible khf ku4 0x40 ∧ ¬ DelAccess ku4 0x40 := kdisc4
 
 theorem kpre {n : Int} : MarkMtPre 0x40 (kV n) := by
   refine ⟨.inr rfl, fun M _ c _ o ho sz fs => ?_⟩
-  rcases kcases ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> simp [xX, box]
+  rcases kcases ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> simp [xX, RelySteps.box]
 
 theorem kMarkSet3 : MarkSet isUnshared ku3.g.V.heap 0x40 [0x40] := by
   have h := markSet_of_check (P := isUnshared) (H := ku3.g.V.heap) (r := 0x40) (fuel := 1) (by decide)
