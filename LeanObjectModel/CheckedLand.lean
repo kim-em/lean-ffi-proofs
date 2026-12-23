@@ -9,10 +9,13 @@ public import LeanObjectModel.RelySteps
 /-!
 # A checked increment's landing (OPSPLIT 3, part 1)
 
-`lean_inc_ref_n(o, n)` (lean.h:721-739), for `n ≤ LEAN_RC_INC_MAX`, makes
-one relaxed test (`lean_is_unstuck_mt`, lean.h:686-688, called at 733) and,
-when it passes, one atomic add of `n` (`fetch_sub`): a passed test always
-adds, frozen count or not. OPSPLIT 2 split another thread's increment at
+`lean_inc_ref_n(o, n)` (lean.h:721-739), for `n ≤ LEAN_RC_INC_MAX`, on
+its thread-shared path makes one sticky decision (`lean_is_unstuck_mt`,
+lean.h:686-688, called at 733; it and the `lean_is_st` test before it read
+`m_rc` through `lean_internal_get_rc`, a plain load outside TSan builds,
+which the `m_rc` premise of docs/TRUST.md models as relaxed) and, when it
+passes, one atomic add of `n` (`fetch_sub`): a passed test always adds,
+frozen count or not. OPSPLIT 2 split another thread's increment at
 its test: `PendStep.staleCheck` opens a record `PendingOp.staleCheck t a`
 at the test, and `EnvStale` (an `EnvPrim` step, its increments read at the
 current count, then `IncAdjusts`) lands the add, a stale pass consuming the
@@ -94,8 +97,9 @@ not):
   nothing consumed, `n` produced at `a`, so the primitive is the
   increment of `a` by `n`, `CheckedLand.prim_inc`), its skips then made
   writes by passes (`IncAdjusts`, at thread `t`'s records only), all `n`
-  references written: `a`'s skipped increments as many after as before,
-  so the count after is `n` lower (`CheckedLand.rc_sub`);
+  references written: the ledger after is the ledger before (no skip
+  of the step's survives, and no other entry moves), so the count after
+  is `n` lower (`CheckedLand.rc_sub`);
 - the record retired with the add: a pass landed it (the adjustments'
   operations in flight are those before less it), or none did (they are
   those before), and either way the operations in flight after are those
@@ -117,7 +121,7 @@ def CheckedLand (A : AddrProfile) (t a n : Nat) (s s' : GState) : Prop :=
     ∃ s₂ : GState,
       IncLand A (fun _ c => .staleCheck t c) id (fun _ => 0) (fun q => if q = a then n else 0) s s₂ ∧
       (s₂.pend = s.pend ∨ s₂.pend = s.pend.erase (.staleCheck t a)) ∧
-      s₂.L.count (.skippedInc a) = s.L.count (.skippedInc a) ∧
+      s₂.L = s.L ∧
       s' = { s₂ with pend := s.pend.erase (.staleCheck t a) }
 
 /-- `lean_inc_ref_n`'s count less its skips, on a multi-threaded count and
@@ -179,8 +183,7 @@ variable {t a n : Nat} {s s' : GState}
 /-- The step before retiring the record is `EnvStale`'s. -/
 theorem envStale (h : CheckedLand A t a n s s') :
     ∃ s₂ : GState, EnvStale A (fun _ => 0) (fun q => if q = a then n else 0) s s₂ ∧
-      (s₂.pend = s.pend ∨ s₂.pend = s.pend.erase (.staleCheck t a)) ∧
-      s₂.L.count (.skippedInc a) = s.L.count (.skippedInc a) ∧
+      (s₂.pend = s.pend ∨ s₂.pend = s.pend.erase (.staleCheck t a)) ∧ s₂.L = s.L ∧
       s' = { s₂ with pend := s.pend.erase (.staleCheck t a) } := by
   obtain ⟨-, -, -, -, s₂, ⟨g₁, hp, ha, hrest⟩, hP, hk, e⟩ := h
   exact ⟨s₂, ⟨g₁, hp, ha.of_rec fun _ _ => ⟨t, rfl⟩, hrest⟩, hP, hk, e⟩
