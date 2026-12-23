@@ -1063,9 +1063,9 @@ theorem CallState.grant_withView (s : CallState) (V : AllocView) (rd : ByteReade
   simp [CallState.grant, CallState.withView]
 
 /-- A ref exchange grants no block: it keeps the call's raw blocks. -/
-theorem RefSwapEffect.grant_nil {G : Nat → Prop} {s t : CallState} {x : Nat}
-    (h : RefSwapEffect A G s x t) : s.grant t = [] := by
-  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, -, rfl⟩ := h
+theorem RefSwapEffect.grant_nil {G : Nat → Prop} {k : RefOp} {s t : CallState} {x : Nat}
+    (h : RefSwapEffect A G k s x t) : s.grant t = [] := by
+  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, rfl⟩ := h
   simp [CallState.grant]
 
 /-- The operations' grants of a run of events sequential with its ref
@@ -1084,7 +1084,7 @@ theorem CallEvent.SeqX.grants_sublist {E : RuntimeEnv A} {G : Nat → Prop} :
     simp only [CallEvent.states, CallEvent.next, CallState.grants, CallEvent.requests,
       CallEvent.request, CallState.grant_withView, List.nil_append]
     exact (CallEvent.SeqX.grants_sublist hr h.2).trans (List.sublist_append_right _ _)
-  | s, _, .refSwap x t :: evs, .refSwap he hr, h => by
+  | s, _, .refSwap k x t :: evs, .refSwap he hr, h => by
     simp only [CallEvent.states, CallEvent.next, CallState.grants, CallEvent.requests,
       CallEvent.request, he.grant_nil, List.nil_append]
     exact CallEvent.SeqX.grants_sublist hr h

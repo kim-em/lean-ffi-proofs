@@ -14,7 +14,7 @@ A sequential execution, its own ref exchanges admitted
 `lean_mark_mt` does alone), has a lifted run with no other threads' step
 (`ILifts.traceSeq`), under what the lift asks (`ILifts`): each operation
 lifted where it runs (`CallStep.liftOwnIn`), each exchange the call's
-own step (`RefSwapEffect.ownStep`, at `ILifts`' exchange domain), each mark the call's own walk alone
+own step (`RefSwapEffect.ownStepPut` or `RefSwapEffect.ownRefUpd`, at `ILifts`' exchange domain, `RefSwapDom`), each mark the call's own walk alone
 (`MarkSegment.soloRun`), from the lifted state before it, whose
 `MarkSet` is outside the own steps' `Q₀` by `ILifts`' mark domain
 (`MarkDom`) and private by the discipline (`Discipline.markPrivate`:
@@ -140,8 +140,10 @@ each mark the call's own walk alone from the lifted state before it
 nothing), its `MarkSet` outside `Q₀` by `ILifts`' mark domain and
 private by the discipline (`Discipline.markPrivate`), its end the
 event's view and bytes (`MarkWrites.unique`), and each exchange of a
-reference the call's own step (`RefSwapEffect.ownStep`, at `ILifts`'
-exchange domain). A sequential observation, its exchanges admitted, has
+reference the call's own step at `ILifts`' exchange domain
+(`RefSwapDom`): an exchange on the atomic path (`RefSwapEffect.ownStepPut`)
+or an in-place store on the single-threaded one
+(`RefSwapEffect.ownRefUpd`). A sequential observation, its exchanges admitted, has
 no other threads' event (`CallEvent.SeqX`). -/
 theorem ILifts.traceSeq (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
     {s : CallState} {evs : List CallEvent} {u : CallState} (h : IRun E G s evs u) :
@@ -208,18 +210,40 @@ theorem ILifts.traceSeq (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ 
       ih hseq' (hk σ' hS hV hrd hd' hl' ht') (MarkSegment.at hS hA hV hrd) hd' hl' ht'
     obtain ⟨c₁, p₁, hr₁⟩ := hr
     exact ⟨τ, .mark hS hV hrd htr, _, _, hr₁.append hrun⟩
-  | @refSwap s t u x evs hs _ ih =>
+  | @refSwap s t u k x evs hs _ ih =>
     intro hseq σ hI hA hd hl ht
-    obtain ⟨hidle, hnQ, hnD, hst, hreach, hok, hk⟩ := hI
-    obtain ⟨o, b, hstep⟩ := hs.ownStep hA hd hl hidle hnQ hnD hst hreach hok
-    have hr₀ : GRun (OwnStepM A Ψ Q₀ Q hf) (fun _ _ _ _ => False) _ _ σ _ := .own (.refx hstep) (.done _)
-    have hr := hr₀.mono (env' := OtherStep A Ψ Q hf) (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim
-    have hd' := (hr.callMut hd hQ₀ hM).1
-    have hl' := hr.laidMut hd hQ₀ hM hl
-    have ht' := hr.tokensMut hd hQ₀ hM hl ht
-    obtain ⟨e1, e2⟩ := hs.lists
-    obtain ⟨τ, htr, c, p, hrun⟩ := ih hseq (hk hd' hl' ht') (hA.liftIn_same e1 e2) hd' hl' ht'
-    exact ⟨τ, .refSwap hstep htr, _, _, hr₀.append hrun⟩
+    obtain ⟨hidle, hnQ, hnD, hst, hreach, hdom, hk⟩ := hI
+    have hgo : ∀ {c p : Nat → Nat},
+        GRun (OwnStepM A Ψ Q₀ Q hf) (fun _ _ _ _ => False) c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) →
+        ∃ τ, ILiftTrace A Ψ Q₀ Q hf (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ ∧
+          ∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (fun _ _ _ _ => False) c p σ τ := fun hr₀ => by
+      have hr := hr₀.mono (env' := OtherStep A Ψ Q hf) (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim
+      have hd' := (hr.callMut hd hQ₀ hM).1
+      have hl' := hr.laidMut hd hQ₀ hM hl
+      have ht' := hr.tokensMut hd hQ₀ hM hl ht
+      obtain ⟨e1, e2⟩ := hs.lists
+      obtain ⟨τ, htr, c, p, hrun⟩ := ih hseq (hk hd' hl' ht') (hA.liftIn_same e1 e2) hd' hl' ht'
+      exact ⟨τ, htr, _, _, hr₀.append hrun⟩
+    obtain ⟨o, b, ho, hb⟩ := hs.heap
+    rw [← hA.view] at ho
+    rcases Int.lt_or_le 0 o.1.rc with hrc' | hrc
+    · -- the single-threaded path: the call's own in-place store into the ref (`OwnRefUpd`)
+      obtain ⟨hauth, hkeep⟩ := (hdom o b ho hb).2 hrc'
+      obtain ⟨c, p, o', hupd, hwk⟩ := hs.ownRefUpd hA hd hidle hnQ hnD hst hreach ho hrc'
+        (fun b' hb' => by
+          have e : b = b' := congrArg Prod.snd (Option.some.inj (hb.symm.trans hb'))
+          subst e; exact hauth) hkeep
+      obtain ⟨τ, htr, hrun⟩ := hgo (.own hupd.ownStepM (.done _))
+      exact ⟨τ, .refSwapUpd hupd hwk htr, hrun⟩
+    · -- the atomic path: the call's own exchange of the ref (`OwnRefx`)
+      have hok : ∀ o' b', σ.g.V.heap x = some o' → t.view.heap x = some (o'.1, b') →
+          RefSwapOK Ψ Q hf (fun y => b'.refs.count y) σ.g x o' b' := fun o' b' ho' hb' => by
+        obtain rfl := Option.some.inj (ho.symm.trans ho')
+        exact ((hdom o b' ho hb').1 hrc).1
+      obtain ⟨o', b', hstep, hwk⟩ :=
+        hs.ownStepPut hA hd hl hidle hnQ hnD hst hreach hok ((hdom o b ho hb).1 hrc).2
+      obtain ⟨τ, htr, hrun⟩ := hgo (.own (.refx hstep) (.done _))
+      exact ⟨τ, .refSwap hstep hwk htr, hrun⟩
 
 end Seq
 

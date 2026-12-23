@@ -882,17 +882,17 @@ theorem CallEvent.Seq.own_or_mark : ∀ {s : CallState} {evs : List CallEvent}, 
     rcases List.mem_cons.mp he with rfl | he
     · exact .inr ⟨w, reqs, V, rd, rfl⟩
     · exact CallEvent.Seq.own_or_mark (s := s.withView V rd) h.2 e he
-  | _, .refSwap _ _ :: _, h, _, _ => h.elim
+  | _, .refSwap _ _ _ :: _, h, _, _ => h.elim
 
 /-- A sequential call exchanges no reference: `CallEvent.Seq` has no
 `.refSwap` event. -/
 theorem CallEvent.Seq.not_refSwap {s : CallState} {evs : List CallEvent} (h : CallEvent.Seq s evs)
-    (x : Nat) (t : CallState) : CallEvent.refSwap x t ∉ evs := fun he => by
+    (k : RefOp) (x : Nat) (t : CallState) : CallEvent.refSwap k x t ∉ evs := fun he => by
   rcases h.own_or_mark _ he with ⟨_, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
 
 /-- **The events of a sequential execution, its ref exchanges included**
 (trusted, docs/TRUST.md), from `s`: `CallEvent.Seq` with the call's own
-exchanges of a reference (`refSwap x t`; `IRun.refSwap`'s
+exchanges of a reference (`refSwap k x t`; `IRun.refSwap`'s
 `RefSwapEffect` fixes `t` from the state before it, so nothing is asked
 of the event beyond the run). `CallEvent.Seq` is its case with no
 exchange (`CallEvent.seq_iff_seqX`). This is what a code's sequential
@@ -906,7 +906,7 @@ def CallEvent.SeqX : CallState → List CallEvent → Prop
   | _, .env _ _ :: _ => False
   | s, .mark w _ V rd :: evs =>
       MarkMtResult w s.view s.bytes (.ret V rd) ∧ CallEvent.SeqX (s.withView V rd) evs
-  | _, .refSwap _ t :: evs => CallEvent.SeqX t evs
+  | _, .refSwap _ _ t :: evs => CallEvent.SeqX t evs
 
 /-- **An observation of a sequential execution, its ref exchanges
 included** (trusted, docs/TRUST.md), from `s`: its events
@@ -918,8 +918,8 @@ def ICallObs.SeqX (io : ICallObs) (s : CallState) : Prop :=
 
 /-- **`CallEvent.Seq` is `CallEvent.SeqX` with no exchange.** -/
 theorem CallEvent.seq_iff_seqX : ∀ {s : CallState} {evs : List CallEvent},
-    CallEvent.Seq s evs ↔ CallEvent.SeqX s evs ∧ ∀ x t, CallEvent.refSwap x t ∉ evs
-  | _, [] => ⟨fun _ => ⟨trivial, fun _ _ h => nomatch h⟩, fun _ => trivial⟩
+    CallEvent.Seq s evs ↔ CallEvent.SeqX s evs ∧ ∀ k x t, CallEvent.refSwap k x t ∉ evs
+  | _, [] => ⟨fun _ => ⟨trivial, fun _ _ _ h => nomatch h⟩, fun _ => trivial⟩
   | _, .own t :: evs => by
     rw [show CallEvent.Seq _ (.own t :: evs) = CallEvent.Seq t evs from rfl,
       show CallEvent.SeqX _ (.own t :: evs) = CallEvent.SeqX t evs from rfl, CallEvent.seq_iff_seqX]
@@ -932,8 +932,8 @@ theorem CallEvent.seq_iff_seqX : ∀ {s : CallState} {evs : List CallEvent},
         (MarkMtResult w s.view s.bytes (.ret V rd) ∧ CallEvent.SeqX (s.withView V rd) evs) from rfl,
       CallEvent.seq_iff_seqX]
     simp [and_assoc]
-  | _, .refSwap x t :: evs =>
-    ⟨fun h => h.elim, fun h => absurd List.mem_cons_self (h.2 x t)⟩
+  | _, .refSwap k x t :: evs =>
+    ⟨fun h => h.elim, fun h => absurd List.mem_cons_self (h.2 k x t)⟩
 
 /-- A sequential call's events are sequential with exchanges. -/
 theorem CallEvent.Seq.seqX {s : CallState} {evs : List CallEvent} (h : CallEvent.Seq s evs) :
@@ -942,7 +942,7 @@ theorem CallEvent.Seq.seqX {s : CallState} {evs : List CallEvent} (h : CallEvent
 
 /-- **`ICallObs.Seq` is `ICallObs.SeqX` with no exchange.** -/
 theorem ICallObs.seq_iff_seqX {io : ICallObs} {s : CallState} :
-    io.Seq s ↔ io.SeqX s ∧ ∀ x t, CallEvent.refSwap x t ∉ io.events := by
+    io.Seq s ↔ io.SeqX s ∧ ∀ k x t, CallEvent.refSwap k x t ∉ io.events := by
   unfold ICallObs.Seq ICallObs.SeqX
   rw [CallEvent.seq_iff_seqX]
   exact ⟨fun ⟨⟨h1, h2⟩, h3⟩ => ⟨⟨h1, h3⟩, h2⟩, fun ⟨⟨h1, h3⟩, h2⟩ => ⟨⟨h1, h2⟩, h3⟩⟩
@@ -955,7 +955,7 @@ theorem ICallObs.Seq.seqX {io : ICallObs} {s : CallState} (h : io.Seq s) : io.Se
 operations, its own `lean_mark_mt`s and its own exchanges of a
 reference**: no other thread's step. -/
 theorem CallEvent.SeqX.kinds : ∀ {s : CallState} {evs : List CallEvent}, CallEvent.SeqX s evs →
-    ∀ e ∈ evs, (∃ t, e = .own t) ∨ (∃ w reqs V rd, e = .mark w reqs V rd) ∨ ∃ x t, e = .refSwap x t
+    ∀ e ∈ evs, (∃ t, e = .own t) ∨ (∃ w reqs V rd, e = .mark w reqs V rd) ∨ ∃ k x t, e = .refSwap k x t
   | _, [], _, _, he => nomatch he
   | _, .own t :: evs, h, e, he => by
     rcases List.mem_cons.mp he with rfl | he
@@ -966,9 +966,9 @@ theorem CallEvent.SeqX.kinds : ∀ {s : CallState} {evs : List CallEvent}, CallE
     rcases List.mem_cons.mp he with rfl | he
     · exact .inr (.inl ⟨w, reqs, V, rd, rfl⟩)
     · exact CallEvent.SeqX.kinds (s := s.withView V rd) h.2 e he
-  | _, .refSwap x t :: evs, h, e, he => by
+  | _, .refSwap k x t :: evs, h, e, he => by
     rcases List.mem_cons.mp he with rfl | he
-    · exact .inr (.inr ⟨x, t, rfl⟩)
+    · exact .inr (.inr ⟨k, x, t, rfl⟩)
     · exact CallEvent.SeqX.kinds (s := t) h e he
 
 /-- **The trusted effect contract of a sequential call**, on `args` from
