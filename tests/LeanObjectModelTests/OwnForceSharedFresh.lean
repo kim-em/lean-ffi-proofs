@@ -208,7 +208,7 @@ theorem κ_reads {c : Nat}
 allocator-backed, unprotected. -/
 theorem κ_entry : LiftEntry A Q (s₁.calleeHf caller a₁) aSpec.globals κ [0x100, box 0] := by
   refine ⟨CallReads.nil,
-    fun c hc o ho _ => ?_, fun g hg => hg.elim, fun c hc hq o ho => ?_, fun c o ho => ?_, fun _ => rfl⟩
+    fun c hc o ho _ => ?_, fun g hg => hg.elim, fun c hc hq o ho => ?_, fun c o ho => ?_⟩
   · obtain rfl := κ_reads hc
     change Vr.heap 0x100 = some o at ho
     rw [Vr_K] at ho; cases ho
