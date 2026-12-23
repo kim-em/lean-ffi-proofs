@@ -4456,10 +4456,9 @@ and its exit are on main.
   adopted by `OwnStepS.alloc`'s widened `reads` as an empty array with its
   size word at `n` (`GState.AdoptsAhead`), the writer's start its next own
   step; at size 0, an encoded empty array (`ObjAt`, its word 0).
-  OP3-LIFT's use of `IRun.iLifts_of` waits on IRUN-MT-WINDOW (SC)
-  whenever its `Q₀` may hold a shared object another thread reaches
-  (`iLifts_of`'s entry premise `RunState.Q₀Private`), so OP3-LIFT's design
-  must state its `Q₀` scope.
+  OP3-LIFT's use of IRUN-BUILD's planned derived lift (SC) waits on
+  IRUN-MT-WINDOW (SC) whenever its `Q₀` may hold a shared object another
+  thread reaches, so OP3-LIFT's design must state its `Q₀` scope.
 - OP3-OWN-CHECK-TIE is closed by `GRunS.SeqT` (`GRunS.lean`): the tie
   spans two own steps, so it is the run's, stated as a new trusted
   witness beside `GRunS.Seq`, which stays as merged, so no merged
