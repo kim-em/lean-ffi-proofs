@@ -27,7 +27,8 @@ walk among other threads' steps) is IRUN-BUILD-2b's.
   a reference it held).
 - The exchange's domain is the call's obligation: its ref outside `Q₀`
   when at a nonpositive count (at a positive one, `RestartOK.protect`
-  gives it), and `RefSwapDom` at every state the run reaches there
+  gives it), and `RefSwapDom` at every state there carrying what a
+  restart carries, reached or not
   (`SwapReadyDom`, the subsidiary `…_ofDom` builders). The headline
   builders ask instead what REFSWAPDOM-DERIVE's core leaves of
   `RefSwapDom` (its residuals).
@@ -203,8 +204,8 @@ theorem RestartOK.refSwap {σ : RunState} {s t : CallState} {k : RefOp} {x : Nat
 variable {E : RuntimeEnv A} {Fin : RunState → CallState → Prop} {R : RelyStep}
 
 /-- **The restarts of a run with ref exchanges and fast-path marks,
-built, for a premise `I` of the run's first state that idles each state
-the run reaches** (IRUN-BUILD-2a): `IRun.iRestartsRLe_ownEnvI` for every
+built, for a premise `I` of the run's first state that idles the states
+the lift passes through** (IRUN-BUILD-2a): `IRun.iRestartsRLe_ownEnvI` for every
 event kind, each mark on the fast path (`CallState.FastMark`) and each
 ref exchange in its domain (`SwapReadyDom`), the state idle wherever a
 mark, an exchange or an operation follows (`hidle`, kept from the
@@ -273,9 +274,10 @@ theorem IRun.iRestartsRLe_fast_ofDomI {Pw : Nat → Prop} {I : Prop}
 /-- **The restarts of a run with ref exchanges and fast-path marks,
 built** (IRUN-BUILD-2a): `IRun.iRestartsRLe_fast_ofDomI` from a run state `σ`
 idle wherever a mark, an exchange or an operation follows, `Fin` at
-every state the run reaches at its last call state (`hFin`: of the
-discipline, laid out, with well-formed tokens, carrying `RestartOK`, and
-idle if `σ` is). -/
+every state at its last call state carrying what the run carries to its
+end (`hFin`: of the discipline, laid out, with well-formed tokens,
+carrying `RestartOK`, and idle if `σ` is; every such state, reached or
+not). -/
 theorem IRun.iRestartsRLe_fast_ofDom {Pw : Nat → Prop}
     (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ' ∧ (HeapBacked σ → HeapBacked σ'))
     (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
