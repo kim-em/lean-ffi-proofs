@@ -16,7 +16,9 @@ lift chain over a rely step (`MarkSegmentR`, `MarkFailSegmentR`, `ILiftsR`,
 restates the `…P` definitions of LeanObjectModel/CallLiftI.lean, its
 parameter `R : RelyStep` standing for `OtherStepP A Ψ Q P hf` (its binder
 removed, then `R` renamed); a definition by equations is compared as its
-equations, in order, one part. A declaration ends at the next line at column 0, which
+equations, in order, one part, the column of each line starting with `|`
+kept (Lean attaches an alternative by its column). A declaration holding a
+string or char literal is refused (a literal's contents are not compared). A declaration ends at the next line at column 0, which
 must start a known command (`NEXT_CMD`, its keyword followed by a space, a `:` or the
 line's end, so an identifier extending a keyword is not one): a continuation there (`where`, `termination_by`,
 a constructor `|`, ...) would not be compared, and is refused. No copy may name a rename's target itself
@@ -154,7 +156,8 @@ SPEC = [
 
 def strip_comments(text):
     """Blank out comments (nested block comments, docstrings, line
-    comments) and string literals, keeping line structure."""
+    comments) and the contents of string literals, keeping line structure
+    outside strings; `find_decl` refuses a copied declaration holding a `"`."""
     out = []
     i, n, depth = 0, len(text), 0
     while i < n:
@@ -198,13 +201,13 @@ ARM = re.compile(r"^  \| ([A-Za-z_][A-Za-z0-9_'!?]*)", re.M)
 # the commands that can follow a copied declaration at column 0 (comments are
 # blanked first); anything else at column 0 continues the declaration
 NEXT_CMD = re.compile(
-    r"(theorem|lemma|def|abbrev|structure|inductive|class|instance|example|"
+    r"(theorem|def|abbrev|structure|inductive|class|instance|example|"
     r"attribute|public|private|protected|noncomputable|section|namespace|end|"
     r"variable|open|set_option|universe|mutual|macro|syntax|local|scoped|unsafe|"
     r"partial|opaque|axiom|initialize|builtin_initialize|notation|"
     r"infix|infixl|infixr|prefix|postfix|elab|macro_rules|export|omit|include|"
     r"deriving\s+(noncomputable\s+)?instance)(?=[\s:]|$)"
-    r"|@\[|#")
+    r"|@\[|#[A-Za-z_]+(?=[\s:]|$)")
 
 
 def find_decl(text, name, kind):
@@ -229,6 +232,11 @@ def find_decl(text, name, kind):
         raise ValueError(f'{name}: the line after it at column 0 does not start a known '
                          f'command (a continuation, not compared): `{nxt.strip()[:60]}`; '
                          f'if it is a new command, add its keyword to NEXT_CMD')
+    # string literals are blanked (their contents not compared), and a char
+    # literal `'"'` would open one hiding the code after it: refuse both
+    if '"' in text[start:end]:
+        raise ValueError(f'{name}: a string or char literal (`"`), whose contents '
+                         f'would not be compared')
     return text[start:end]
 
 
@@ -242,7 +250,10 @@ def parts_of(decl, kind, name):
             raise ValueError(f'{name}: no equations')
         if re.search(r':=\s*$', decl[:m.start()]):
             raise ValueError(f'{name}: a `:=` before the equations')
-        return norm(decl[:m.start()]), [('<body>', norm(decl[m.start():]))]
+        # the column of each line starting with `|` is kept (`⟦n⟧`): Lean
+        # attaches an alternative by its column, which `norm` would erase
+        body = re.sub(r'\n( *)(?=\|)', lambda c: f'\n⟦{len(c.group(1))}⟧', decl[m.start():])
+        return norm(decl[:m.start()]), [('<body>', norm(body))]
     if kind == 'def':
         i = decl.find(':=')
         if i < 0:
@@ -616,6 +627,21 @@ def self_test(root):
          'MarkSegmentR: the line after it at column 0 does not start a known command',
          sub(_RB, '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\n',
              '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\nderiving instance℘\n')),
+        ('an array literal at column 0 after a copied definition (MarkSegmentR)',
+         'MarkSegmentR: the line after it at column 0 does not start a known command',
+         sub(_RB, '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\n',
+             '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\n#[]\n')),
+        ('a string literal in a copy (MarkSegmentR)', 'MarkSegmentR: a string or char literal',
+         sub(_RB, '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\n',
+             '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs ∧ "a" = "a")\n')),
+        ('a char literal opening a fake string in a copy (MarkSegmentR)', 'MarkSegmentR: a string or char literal',
+         sub(_RB, '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)\n',
+             '        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs ∧ \'"\' = \'"\')\n')),
+        ('an equation re-indented (IRestartsR)', 'IRestartsR.<body>: differs',
+         sub(_RB, '  | σ, s, .env V rd :: evs => ∀ c p σ\', R c p σ σ\' → σ\'.g.V = V → σ\'.g.rd = rd →\n'
+                  '      DisciplineP Q P hf σ\' → σ\'.Laid A hf → σ\'.g.TokensOK → σ\'.At (s.withView V rd) →',
+             '    | σ, s, .env V rd :: evs => ∀ c p σ\', R c p σ σ\' → σ\'.g.V = V → σ\'.g.rd = rd →\n'
+                  '      DisciplineP Q P hf σ\' → σ\'.Laid A hf → σ\'.g.TokensOK → σ\'.At (s.withView V rd) →')),
         ('a stale TRUST row of a rely copy', 'no row for ILiftsR.<header>',
          sub('docs/TRUST.md', '| `ILiftsR` | `<header>` |', '| `ILiftsRX` | `<header>` |')),
         ('a copy naming its legacy relation, no parameter (PrimX, a constructor\'s result)',
