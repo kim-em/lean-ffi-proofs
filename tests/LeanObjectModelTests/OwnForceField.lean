@@ -1551,17 +1551,28 @@ theorem dDomP (E : RuntimeEnv A) {Pc : Nat → RunState → Prop}
     rcases dH_some ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> (unfold RcRange; decide)
 
 /-- **The forcing of `T`, made shared by its closure's code, to the
-distinct unshared result `K`** (`ThunkForce.ownRunFieldSharedDisjoint`):
-`K` unshared where the application returns, shared at the run's end
-(the result's marking marks it), `T`'s header the application left
-(count `-1`) kept and its value `K`, `P` reached and its edge kept. -/
-example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
+distinct unshared result `K`** (`ThunkForce.ownRunFieldSharedDisjoint`),
+its phases checked in order: the claim's step from `ds`, the
+application's run to `u₀`, where `K` is unshared (so the marking phase
+is not the other threads' steps alone: the result's `lean_mark_mt`
+runs), the marking from `u₀` to `v`, and the store's step from `v` to
+`u`, at which `K` is shared, `T`'s header the application left (count
+`-1`) kept and its value `K`, `P` reached and its edge kept. -/
+example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u₀ v u : RunState),
     GRun (OwnStep A [] Q held) (OtherStep A [] Q held) c p ds u ∧
-      dV₃.heap 0x100 = some OwnForce.hK ∧ isUnshared OwnForce.hK.1.rc = true ∧
+      (∃ c₁ p₁ c₂ p₂ c₃ p₃ : Nat → Nat, OwnStep A [] Q held c₁ p₁ ds (ds.thunkClaim 0x40 mHdr 24 0x80 drd₁) ∧
+        GRun (OwnStep A [] Q held) (OtherStep A [] Q held) c₂ p₂ (ds.thunkClaim 0x40 mHdr 24 0x80 drd₁) u₀ ∧
+        OwnStep A [] Q held c₃ p₃ v u) ∧
+      u₀.g.V = dV₃ ∧ u₀.g.V.heap 0x100 = some OwnForce.hK ∧ isUnshared OwnForce.hK.1.rc = true ∧
+      ThunkForceShared.MarkPhase A [] Q held 0x100 u₀ v ∧
+      ¬ ((∃ c p, GRun (fun _ _ _ _ => False) (OtherStep A [] Q held) c p u₀ v) ∧
+        (IsScalar 0x100 ∨ ∃ o, u₀.g.V.heap 0x100 = some o ∧ isUnshared o.1.rc = false)) ∧
+      v.g.V.heap 0x40 = some ((dTo (-1)).1, .sealed .thunk 24 [0, 0]) ∧
+      u = v.thunkStore 0x40 (dTo (-1)).1 24 0x100 (writeBytes v.g.rd (0x40 + 8) (leBytes 8 0x100)) ∧
       (∃ o, u.g.V.heap 0x100 = some o ∧ isUnshared o.1.rc = false) ∧
       u.g.V.heap 0x40 = some ((dTo (-1)).1, .sealed .thunk 24 [0x100, 0]) ∧
       u.g.OwnsEdge 0x200 0x40 := by
-  obtain ⟨c, p, -, v, u, hrun, -, -, -, -, -, rfl, -, -, -, -, -, -, -, he, hres⟩ :=
+  obtain ⟨c, p, u₀, v, u, hrun, huV, -, hph, hlk, hvt, hu, -, -, -, -, -, -, -, he, hres⟩ :=
     ThunkForce.ownRunFieldSharedDisjoint (Ψ := []) (A := A) (E := E) (hdr₂ := (dTo (-1)).1) ds ddisc
       dwf.laid.laidOff dtoks (GState.callIdle_nil rfl) (.root ⟨rfl, by decide⟩) dedge tQ rfl (by decide)
       (by decide) dw₁ dz₁ (dapp E) (by rw [dV₃_heap]; rfl) (by decide)
@@ -1571,8 +1582,12 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
         rw [List.mem_singleton] at hx'; subst hx'
         unfold Q; decide)
       (fun h => absurd h (by decide))
-  exact ⟨c, p, _, hrun, by rw [dV₃_heap]; rfl, by decide, hres (by decide),
-    AllocView.setThunk_heap_self _ _ _ _ _ _, he⟩
+  have hK₀ : u₀.g.V.heap 0x100 = some OwnForce.hK := by rw [huV, dV₃_heap]; rfl
+  refine ⟨c, p, u₀, v, u, hrun, hlk, huV, hK₀, by decide, hph, ?_, hvt, hu, hres (by decide), ?_, he⟩
+  · rintro ⟨-, hs | ⟨o, ho, hsh⟩⟩
+    · exact absurd hs (by decide)
+    · rw [hK₀] at ho; cases ho; exact absurd hsh (by decide)
+  · rw [hu]; exact AllocView.setThunk_heap_self _ _ _ _ _ _
 
 end Distinct
 

@@ -2485,16 +2485,18 @@ and its exit are on main.
     shared-path winner (`ThunkForceShared.shareThenWin`: the walk, a
     run with the thunk protected, then `ownRunAt`'s `Outcome`).
     Non-vacuity: `tests/LeanObjectModelTests/OwnForceMixedOutcome.lean`.
-    On this frame-lent mixed construction, the closure's own code
-    sharing its thunk (e.g. via an IO.Ref set, `lean_st_ref_swap`
-    marking what it stores before swapping it in) requires code
-    contracts with own-marking segments: queued as SC (a code contract's
-    executions are `CallStep` runs, with no marking step). For a thunk
-    borrowed from a field it is proved (REFST-BORROW-FORCE,
-    `ThunkForce.ownRunFieldShared`: the code's marking a marking segment
-    of its lifted run, `ILiftsP`'s `.mark` arm). The swap itself, the call's slot write of a shared ref, is
-    not an own step of the model (`OwnStepM.thunk` writes a thunk's
-    slots alone), so only the walk of such a store is described. A spawned
+    On this frame-lent mixed construction the walk is taken
+    separately and the application starts at the walk's end, so the
+    closure's own code sharing its thunk during the application (e.g.
+    via an IO.Ref set, `lean_st_ref_swap` marking what it stores before
+    swapping it in) is not one of its runs. Code contracts do admit
+    marking (`ILiftsP`'s `.mark` arm), and the call's exchange of a
+    shared ref is an own step (`OwnStepM.refx`, SC-1, below); whether a
+    real runtime run escapes the frame-lent mixed theorems on this
+    account is FORCE-ORDER's assessment. For a thunk borrowed from a
+    field the code's own sharing is proved (REFST-BORROW-FORCE,
+    `ThunkForce.ownRunFieldShared`: the code's marking a marking
+    segment of its lifted run). A spawned
     task's sharing is outside the model: PLAN.md's
     `lean_apply_*`/`lean_task_get` row covers tasks only when already
     completed. Another thread's marking does not reach a lent
