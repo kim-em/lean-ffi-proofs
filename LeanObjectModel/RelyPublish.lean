@@ -670,8 +670,8 @@ theorem AllocStep.laidOwn {X : Nat → Prop} {c p : Nat → Nat} {s s' : GState}
 the layout off the exceptions restricted to the objects present before
 it, and what the call may see after it is fresh or was visible before
 (`OwnStepM.visible_back`). -/
-theorem OwnWalk.laid {Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (hw : OwnWalk A Q hf c p s s') (hd : Discipline Q₁ hf s) (hV : s.Laid A hf) : s'.Laid A hf := by
+theorem OwnWalk.laidP {Pw : Nat → Prop} {Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (hw : OwnWalk A Q hf c p s s') (hd : DisciplineP Q₁ Pw hf s) (hV : s.Laid A hf) : s'.Laid A hf := by
   obtain ⟨N, hW⟩ := hw.step.writes
   have hl : s'.g.V.LaidOff A (fun a => a ∈ s.g.D ∨ ¬ Visible hf s a) s'.g.rd :=
     hV.markWrites (fun c hc => by
@@ -683,12 +683,17 @@ theorem OwnWalk.laid {Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunS
   · exact .inl hX
   · exact .inr fun hv => hX (hw.visible_back hd hv).2
 
-theorem OwnStepM.laid {Qm Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStepM A Ψ Q Qm hf c p s s') (hd : Discipline Q₁ hf s) (hV : s.Laid A hf) :
+/-- `OwnWalk.laidP` at `P = ⊥`. -/
+theorem OwnWalk.laid {Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (hw : OwnWalk A Q hf c p s s') (hd : Discipline Q₁ hf s) (hV : s.Laid A hf) : s'.Laid A hf :=
+  OwnWalk.laidP hw hd hV
+
+theorem OwnStepM.laidP {Pw : Nat → Prop} {Qm Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q Qm hf c p s s') (hd : DisciplineP Q₁ Pw hf s) (hV : s.Laid A hf) :
     s'.Laid A hf := by
   rcases h.facts_or hd.inv with hF | hw
   rotate_left
-  · exact hw.laid hd hV
+  · exact hw.laidP hd hV
   have hD := hF.D
   have hl : s'.g.V.LaidOff A
       (fun a => (a ∈ s.g.D ∨ ¬ Visible hf s a) ∧ (s.g.V.heap a).isSome) s'.g.rd := by
@@ -711,6 +716,12 @@ theorem OwnStepM.laid {Qm Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : 
   · exact hX.1.resolve_right (not_not_intro hv0)
   · simp [h0] at hX
 
+/-- `OwnStepM.laidP` at `P = ⊥`. -/
+theorem OwnStepM.laid {Qm Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q Qm hf c p s s') (hd : Discipline Q₁ hf s) (hV : s.Laid A hf) :
+    s'.Laid A hf :=
+  OwnStepM.laidP h hd hV
+
 /-- **Other threads' steps keep the run's layout.** What the call may
 see after the step was present and visible before it, or marked by it,
 or is fresh (`OtherStep.visible_back`); a marked object is encoded
@@ -719,8 +730,8 @@ the exceptions restricted to present, unmarked objects, and a step
 keeps that. An assumed step keeps the layout off what the call's and
 the caller's references do not see, by its premise: they are among the
 references its own consumed ones leave (`OtherStep`). -/
-theorem OtherStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
+theorem OtherStepP.laid {Pw : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineP Q Pw hf s) (hV : s.Laid A hf) :
     s'.Laid A hf := by
   obtain ⟨M, -, hvb, hMo, -, -, -⟩ := h.visible_back hd
   have hm : s'.mine = s.mine := h.mine_eq
@@ -754,6 +765,12 @@ theorem OtherStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunStat
     rcases hX with hX | ⟨w, hw, rfl⟩
     · exact .inr (hX₀ _ ha' haD' hX)
     · exact .inr (hd'.pendingEdge.hidden w hw)
+
+/-- `OtherStepP.laid` at `P = ⊥`. -/
+theorem OtherStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
+    s'.Laid A hf :=
+  OtherStepP.laid h hd hV
 
 /-- **A run keeps the layout of its bytes**: from a state of the
 discipline laid out off its deletion list and what the call may not
@@ -1635,9 +1652,6 @@ This file's lemmas used with dot notation on a merged name that is an
 namespace at their merged types, so the dot name resolves on a
 hypothesis of the unfolded type too. A later theorem at a general `P`
 (SC-2P) takes the name in place of its entry here. -/
-
-/-- `OtherStep.laid` under the dot name of `OtherStepP`, at `P = ⊥`. -/
-theorem OtherStepP.laid : type_of% @OtherStep.laid := @OtherStep.laid
 
 /-- `Discipline.footEncodes_visible` under the dot name of `DisciplineP`, at `P = ⊥`. -/
 theorem DisciplineP.footEncodes_visible : type_of% @Discipline.footEncodes_visible := @Discipline.footEncodes_visible

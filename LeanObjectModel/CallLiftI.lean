@@ -82,6 +82,16 @@ hf) (OtherStep A Ψ Q hf)`):
   the layout and the tokens (`CallGlobal.of_at`), its ledger premise
   from the discipline there (`Discipline.callReads_of_at`, given only
   the globals' roots).
+- **At a run index `P`** (SC-2P): each theorem above holds at every `P`,
+  the other threads' steps `OtherStepP` at `P` (which may write a shared
+  object of `Q ∩ P`, `SharedWrite`) and the states `DisciplineP Q P`
+  (`IRun.iLiftsP`, `ILiftsP.fin`, `ILiftsP.trace`, `ILiftsP.run`,
+  `ILiftTraceP.grun`, `MarkSegmentP.ret`, `MarkFailSegmentP.permitted`;
+  the names at `⊥` their instances); the sequential case stays at
+  `P = ⊥`. `IRun.runMutP` composes the lift with the run frame
+  (`GRun.callMutP`): along the other threads' steps a run takes, it lifts
+  to a run on which each object of `Q ∩ P` the call borrows is related
+  by a `SharedRun`, the other threads' writes of it admitted.
 -/
 
 @[expose] public section
@@ -151,12 +161,18 @@ theorem AllocStep.tok_mem {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c
 
 /-- **An other threads' step keeps each of the call's tokens in the
 global list it was in** (`OtherStep.tokens`: its count kept). -/
-theorem OtherStep.tok_mem {Q : Nat → Prop} {hf c p : Nat → Nat} {σ σ' : RunState}
-    (h : OtherStep A Ψ Q hf c p σ σ') {b : Nat × Nat} (hb : σ.mineTok b) :
+theorem OtherStepP.tok_mem {Pw : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {σ σ' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p σ σ') {b : Nat × Nat} (hb : σ.mineTok b) :
     (b ∈ σ.g.raw → b ∈ σ'.g.raw) ∧ (b ∈ σ.g.resv → b ∈ σ'.g.resv) := by
   rcases h.step.lists with ⟨hr, hv⟩ | ha
   · rw [hr, hv]; exact ⟨id, id⟩
   · exact ha.tok_mem (h.tokens b (.inl hb)).1
+
+/-- `OtherStepP.tok_mem` at `P = ⊥`. -/
+theorem OtherStep.tok_mem {Q : Nat → Prop} {hf c p : Nat → Nat} {σ σ' : RunState}
+    (h : OtherStep A Ψ Q hf c p σ σ') {b : Nat × Nat} (hb : σ.mineTok b) :
+    (b ∈ σ.g.raw → b ∈ σ'.g.raw) ∧ (b ∈ σ.g.resv → b ∈ σ'.g.resv) :=
+  OtherStepP.tok_mem h hb
 
 /-! ## A run state at a call state -/
 
@@ -235,10 +251,15 @@ theorem RunState.liftIn_liftIn (κ : RunState) (K K₂ : List InFlight) (s t : C
 /-! ## The call's own `lean_mark_mt` among other threads -/
 
 /-- Another thread's step keeps the call marking. -/
-theorem OtherStep.busy {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') (hb : ¬ s.g.CallIdle) : ¬ s'.g.CallIdle := fun hi =>
+theorem OtherStepP.busy {Pw : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (hb : ¬ s.g.CallIdle) : ¬ s'.g.CallIdle := fun hi =>
   hb (GState.callIdle_of_filter (by
     rw [← h.callMarks]; exact List.filter_eq_nil_iff.mpr fun r hr => by simp [hi r hr]))
+
+/-- `OtherStepP.busy` at `P = ⊥`. -/
+theorem OtherStep.busy {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') (hb : ¬ s.g.CallIdle) : ¬ s'.g.CallIdle :=
+  OtherStepP.busy h hb
 
 /-- A step of a split marking keeps the global token lists. -/
 theorem MarkSplit.lists {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s') :
@@ -383,18 +404,8 @@ abbrev MarkFailSegment (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop
   MarkFailSegmentP A Ψ Q₀ Q (fun _ => False) hf w prior n σ g
 
 /-- A run of steps that leave the call busy, from a busy state, ends
-busy. -/
-theorem GRun.busy_end {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
-      c p s s') (hb : ¬ s.g.CallIdle) : ¬ s'.g.CallIdle := by
-  induction h with
-  | done => exact hb
-  | own hs _ ih => exact ih hs.2
-  | env hs _ ih => exact ih (hs.busy hb)
-
-/-- A busy run stays busy, at the write permission `Pw`
-(`GRun.busy_end`'s argument: the other threads' steps keep the call's
-records, `OtherStepP.callMarks`). -/
+busy, at the write permission `Pw` (the other threads' steps keep the
+call's records, `OtherStepP.callMarks`). -/
 theorem GRun.busy_endP {Pw Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStepP A Ψ Q Pw hf)
       c p s s') (hb : ¬ s.g.CallIdle) : ¬ s'.g.CallIdle := by
@@ -405,19 +416,33 @@ theorem GRun.busy_endP {Pw Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' :
     exact ih fun hi => hb (GState.callIdle_of_filter (by
       rw [← hs.callMarks]; exact List.filter_eq_nil_iff.mpr fun r hr => by simp [hi r hr]))
 
+/-- `GRun.busy_endP` at `P = ⊥`. -/
+theorem GRun.busy_end {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
+      c p s s') (hb : ¬ s.g.CallIdle) : ¬ s'.g.CallIdle :=
+  GRun.busy_endP h hb
+
 /-- The steps of a busy run are the call's own steps for any discipline's
 set beside their own (a walk's step checks only the own steps' set). -/
+theorem GRun.busy_anyP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState} (Qm : Nat → Prop)
+    (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStepP A Ψ Q Pw hf)
+      c p s s') :
+    GRun (fun c p a b => OwnStepM A Ψ Q₀ Qm hf c p a b ∧ ¬ b.g.CallIdle) (OtherStepP A Ψ Q Pw hf)
+      c p s s' :=
+  h.mono (fun _ _ _ _ h => ⟨(h.1.busy (.inr h.2)).2.1 Qm, h.2⟩) fun _ _ _ _ h => h
+
+/-- `GRun.busy_anyP` at `P = ⊥`. -/
 theorem GRun.busy_any {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState} (Qm : Nat → Prop)
     (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
       c p s s') :
     GRun (fun c p a b => OwnStepM A Ψ Q₀ Qm hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
       c p s s' :=
-  h.mono (fun _ _ _ _ h => ⟨(h.1.busy (.inr h.2)).2.1 Qm, h.2⟩) fun _ _ _ _ h => h
+  GRun.busy_anyP Qm h
 
 /-- A busy run keeps the call's references and tokens, each of its
 tokens in the global list it was in. -/
-theorem GRun.busy_keeps {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
+theorem GRun.busy_keepsP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStepP A Ψ Q Pw hf)
       c p s s') :
     s'.mine = s.mine ∧ s'.mineTok = s.mineTok ∧
       ∀ b, s.mineTok b → (b ∈ s.g.raw → b ∈ s'.g.raw) ∧ (b ∈ s.g.resv → b ∈ s'.g.resv) := by
@@ -435,29 +460,43 @@ theorem GRun.busy_keeps {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : R
     have h2 := hk b (by rw [hs.mineTok_eq]; exact hb)
     exact ⟨fun h => h2.1 (h1.1 h), fun h => h2.2 (h1.2 h)⟩
 
+/-- `GRun.busy_keepsP` at `P = ⊥`. -/
+theorem GRun.busy_keeps {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
+      c p s s') :
+    s'.mine = s.mine ∧ s'.mineTok = s.mineTok ∧
+      ∀ b, s.mineTok b → (b ∈ s.g.raw → b ∈ s'.g.raw) ∧ (b ∈ s.g.resv → b ∈ s'.g.resv) :=
+  GRun.busy_keepsP h
+
 /-- **A mark segment is a run of the call's own steps and the other
 threads'**. -/
-theorem MarkSegment.grun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat} {σ τ : RunState}
-    (h : MarkSegment A Ψ Q₀ Q hf w reqs σ τ) :
-    ∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p σ τ := by
+theorem MarkSegmentP.grun {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat} {σ τ : RunState}
+    (h : MarkSegmentP A Ψ Q₀ Q Pw hf w reqs σ τ) :
+    ∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) c p σ τ := by
   obtain ⟨-, -, ⟨-, -, rfl, -⟩ | ⟨_, _, _, _, _, _, _, _, hst, -, -, hrun, hfin, -⟩⟩ := h
   · exact ⟨_, _, .done _⟩
   · exact ⟨_, _, .own hst ((hrun.mono (fun _ _ _ _ h => h.1) fun _ _ _ _ h => h).append
       (.own hfin (.done _)))⟩
+
+/-- `MarkSegmentP.grun` at `P = ⊥`. -/
+theorem MarkSegment.grun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat} {σ τ : RunState}
+    (h : MarkSegment A Ψ Q₀ Q hf w reqs σ τ) :
+    ∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p σ τ :=
+  MarkSegmentP.grun h
 
 /-- **A mark segment keeps the call's references and tokens**, each
 token in the global list it was in: its own steps are walk steps
 (`OwnStepM.busy`), the other threads' keep them (`OtherStep.mine_eq`,
 `OtherStep.tok_mem`). So a state at `s` is at `s` with the view and
 bytes the segment leaves. -/
-theorem MarkSegment.at {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat} {σ τ : RunState}
-    {s : CallState} {V : AllocView} {rd : ByteReader} (h : MarkSegment A Ψ Q₀ Q hf w reqs σ τ)
+theorem MarkSegmentP.at {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat} {σ τ : RunState}
+    {s : CallState} {V : AllocView} {rd : ByteReader} (h : MarkSegmentP A Ψ Q₀ Q Pw hf w reqs σ τ)
     (hA : σ.At s) (hV : τ.g.V = V) (hrd : τ.g.rd = rd) : τ.At (s.withView V rd) := by
   obtain ⟨-, -, ⟨-, -, rfl, -⟩ | ⟨_, _, _, _, _, _, s₀, s₁, hst, hb₀, -, hrun, hfin, -⟩⟩ := h
   · exact ⟨hV, hrd, hA.mine, hA.mineTok, hA.raw, hA.resv, hA.nodup⟩
   obtain ⟨⟨m0, t0, r0, v0⟩, -⟩ := hst.busy (.inr hb₀)
-  obtain ⟨m1, t1, k1⟩ := hrun.busy_keeps
-  obtain ⟨⟨m2, t2, r2, v2⟩, -⟩ := hfin.busy (.inl (hrun.busy_end hb₀))
+  obtain ⟨m1, t1, k1⟩ := hrun.busy_keepsP
+  obtain ⟨⟨m2, t2, r2, v2⟩, -⟩ := hfin.busy (.inl (hrun.busy_endP hb₀))
   have hmt : τ.mineTok = σ.mineTok := t2.trans (t1.trans t0)
   refine ⟨hV, hrd, by rw [m2, m1, m0]; exact hA.mine, fun b => by rw [hmt]; exact hA.mineTok b,
     fun b hb => ?_, fun b hb => ?_, hA.nodup⟩
@@ -465,6 +504,12 @@ theorem MarkSegment.at {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {req
     rw [r2]; exact (k1 b hm).1 (by rw [r0]; exact hA.raw b hb)
   · have hm : s₀.mineTok b := by rw [t0]; exact (hA.mineTok b).mpr (List.mem_append_right _ hb)
     rw [v2]; exact (k1 b hm).2 (by rw [v0]; exact hA.resv b hb)
+
+/-- `MarkSegmentP.at` at `P = ⊥`. -/
+theorem MarkSegment.at {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat} {σ τ : RunState}
+    {s : CallState} {V : AllocView} {rd : ByteReader} (h : MarkSegment A Ψ Q₀ Q hf w reqs σ τ)
+    (hA : σ.At s) (hV : τ.g.V = V) (hrd : τ.g.rd = rd) : τ.At (s.withView V rd) :=
+  MarkSegmentP.at h hA hV hrd
 
 /-- The root of every object a traversal reaches is live, its count the
 traversal's predicate's. -/
@@ -548,9 +593,9 @@ kept), and its finish is the walk's return, its requests the segment's.
 The layout is needed: in a heap not laid out, another thread's object
 could overlap the unused capacity of one the call reserves, and its
 marking write the call's object's bytes. -/
-theorem MarkSegment.ret {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat} {σ τ : RunState}
-    (h : MarkSegment A Ψ Q₀ Q hf w reqs σ τ) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
-    (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+theorem MarkSegmentP.ret {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat} {σ τ : RunState}
+    (h : MarkSegmentP A Ψ Q₀ Q Pw hf w reqs σ τ) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf)
     (hsc : ∀ a, IsScalar a → σ.g.V.heap a = none) :
     w < addrSpace ∧
     ((IsScalar w ∨ ∃ o, σ.g.V.heap w = some o ∧ isUnshared o.1.rc = false) →
@@ -562,15 +607,15 @@ theorem MarkSegment.ret {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {re
     exact ⟨haddr, fun _ => ⟨rfl, rfl⟩, { MarkWalk.start _ w with todo := [] },
       .step (.skip rfl hfast) (.refl _), rfl, rfl, (fun _ h => nomatch h), (fun _ h => nomatch h),
       fun _ h => nomatch h⟩
-  obtain ⟨w₀, M, hT₀, ⟨r₀, hr₀, hb₀', hw₀⟩, o₀, ho₀, hu₀⟩ := hst.markMtTrack_start hQ₀ hM hd hidle hb₀ hsc
+  obtain ⟨w₀, M, hT₀, ⟨r₀, hr₀, hb₀', hw₀⟩, o₀, ho₀, hu₀⟩ := hst.markMtTrack_startP hQ₀ hM hd hidle hb₀ hsc
   have hw : w₀ = w := by
     obtain ⟨r, hc, hwr, -⟩ := hT₀.1
     have hm : r' ∈ s₀.g.marks.filter (·.byCall) := List.mem_filter.mpr ⟨hr', hbc'⟩
     rw [hc, List.mem_singleton] at hm
     rw [← hwr, ← hw', hm]
   subst hw
-  obtain ⟨hd₁, hl₁, hT₁⟩ := hrun.markMtTrackM hQ₀ hM (hst.discipline_mut hQ₀ hM hd).2.1 (OwnStepM.laid hst hd hl) hT₀
-  rcases hfin.markMtTrack hQ₀ hM hd₁ hl₁ hT₁ with hT₂ | ⟨-, hR⟩
+  obtain ⟨hd₁, hl₁, hT₁⟩ := hrun.markMtTrackMP hQ₀ hM (hst.discipline_mut hQ₀ hM hd).2.1 (OwnStepM.laidP hst hd hl) hT₀
+  rcases hfin.markMtTrackP hQ₀ hM hd₁ hl₁ hT₁ with hT₂ | ⟨-, hR⟩
   · exact absurd hidle₂ hT₂.1.notIdle
   · obtain ⟨r, hc, -⟩ := hT₁.1
     have hr := List.mem_filter.mp (by rw [hc]; exact List.mem_singleton_self r)
@@ -582,6 +627,17 @@ theorem MarkSegment.ret {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {re
     · rw [hsc _ hs] at ho₀; cases ho₀
     · rw [ho₀] at ho; cases ho; rw [hsh] at hu₀; cases hu₀
 
+/-- `MarkSegmentP.ret` at `P = ⊥`. -/
+theorem MarkSegment.ret {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat} {σ τ : RunState}
+    (h : MarkSegment A Ψ Q₀ Q hf w reqs σ τ) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (hsc : ∀ a, IsScalar a → σ.g.V.heap a = none) :
+    w < addrSpace ∧
+    ((IsScalar w ∨ ∃ o, σ.g.V.heap w = some o ∧ isUnshared o.1.rc = false) →
+      τ.g.V = σ.g.V ∧ τ.g.rd = σ.g.rd) ∧
+    MarkRet σ.g.V.heap σ.g.rd w reqs τ.g.V.heap τ.g.rd :=
+  MarkSegmentP.ret h hQ₀ hM hd hl hsc
+
 /-- **A mark segment is the contract's mark event** (`IRun.mark`), from a
 laid-out state of the discipline at the call state `s`: the root a
 scalar or one the call holds (a segment's start parks a reference to it
@@ -589,10 +645,10 @@ that may be the caller's frame's, a borrowed root, which no runtime
 caller of `lean_mark_mt` passes and the contract's event does not
 admit), in `lean_mark_mt`'s domain at the call; the event's view and
 bytes the segment's end's, its requests the segment's. -/
-theorem MarkSegment.iRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat} {σ τ : RunState}
+theorem MarkSegmentP.iRun {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat} {σ τ : RunState}
     {E : RuntimeEnv A} {G : Nat → Prop} {s u : CallState} {evs : List CallEvent}
-    (h : MarkSegment A Ψ Q₀ Q hf w reqs σ τ) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
-    (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (h : MarkSegmentP A Ψ Q₀ Q Pw hf w reqs σ τ) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf)
     (hsc : ∀ a, IsScalar a → σ.g.V.heap a = none) (hA : σ.At s) (hroot : IsScalar w ∨ 0 < s.held w)
     (hpre : MarkMtPre w s.view) (hrest : IRun E G (s.withView τ.g.V τ.g.rd) evs u) :
     IRun E G s (.mark w reqs τ.g.V τ.g.rd :: evs) u := by
@@ -602,32 +658,51 @@ theorem MarkSegment.iRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {r
   obtain ⟨h1, h2⟩ := hfp (by rw [hA.view]; exact hf)
   rw [h1, h2, hA.view, hA.bytes]; exact ⟨rfl, rfl⟩
 
+/-- `MarkSegmentP.iRun` at `P = ⊥`. -/
+theorem MarkSegment.iRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat} {σ τ : RunState}
+    {E : RuntimeEnv A} {G : Nat → Prop} {s u : CallState} {evs : List CallEvent}
+    (h : MarkSegment A Ψ Q₀ Q hf w reqs σ τ) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (hsc : ∀ a, IsScalar a → σ.g.V.heap a = none) (hA : σ.At s) (hroot : IsScalar w ∨ 0 < s.held w)
+    (hpre : MarkMtPre w s.view) (hrest : IRun E G (s.withView τ.g.V τ.g.rd) evs u) :
+    IRun E G s (.mark w reqs τ.g.V τ.g.rd :: evs) u :=
+  MarkSegmentP.iRun h hQ₀ hM hd hl hsc hA hroot hpre hrest
+
 /-- **A failing mark segment is the contract's failed mark**
 (`ICallEnd.Permitted`'s `markFailed`), under `MarkSegment.iRun`'s
 premises: from a laid-out state of the discipline at the call state
 `s`, the root a scalar or one the call holds, in `lean_mark_mt`'s domain
 at the call; the end's view and bytes the failure's
 (`MarkMtCall.Track.fail`). -/
-theorem MarkFailSegment.permitted {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {prior : List Nat}
+theorem MarkFailSegmentP.permitted {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {prior : List Nat}
     {n : Nat} {σ : RunState} {g : GState} {P : CallPolicy} {s : CallState}
-    (h : MarkFailSegment A Ψ Q₀ Q hf w prior n σ g) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
-    (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (h : MarkFailSegmentP A Ψ Q₀ Q Pw hf w prior n σ g) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf)
     (hsc : ∀ a, IsScalar a → σ.g.V.heap a = none) (hA : σ.At s) (hroot : IsScalar w ∨ 0 < s.held w)
     (hpre : MarkMtPre w s.view) : ICallEnd.Permitted A P s (.markFailed w prior n g.V g.rd) := by
   obtain ⟨hidle, _, _, _, _, s₀, s₁, hst, hb₀, ⟨r', hr', hbc', hw'⟩, hrun, hstep, hfl⟩ := h
-  obtain ⟨w₀, M, hT₀, -, o₀, ho₀, -⟩ := hst.markMtTrack_start hQ₀ hM hd hidle hb₀ hsc
+  obtain ⟨w₀, M, hT₀, -, o₀, ho₀, -⟩ := hst.markMtTrack_startP hQ₀ hM hd hidle hb₀ hsc
   have hw : w₀ = w := by
     obtain ⟨r, hc, hwr, -⟩ := hT₀.1
     have hm : r' ∈ s₀.g.marks.filter (·.byCall) := List.mem_filter.mpr ⟨hr', hbc'⟩
     rw [hc, List.mem_singleton] at hm
     rw [← hwr, ← hw', hm]
   subst hw
-  obtain ⟨hd₁, hl₁, hT₁⟩ := hrun.markMtTrackM hQ₀ hM (hst.discipline_mut hQ₀ hM hd).2.1 (OwnStepM.laid hst hd hl) hT₀
-  have hR := hT₁.fail hd₁ hl₁ hstep hfl
+  obtain ⟨hd₁, hl₁, hT₁⟩ := hrun.markMtTrackMP hQ₀ hM (hst.discipline_mut hQ₀ hM hd).2.1 (OwnStepM.laidP hst hd hl) hT₀
+  have hR := hT₁.failP hd₁ hl₁ hstep hfl
   rw [hA.view, hA.bytes] at hR
   have h1 := hl.1.2.1 _ o₀ ho₀
   have h2 := h1.1.le_addrSpace
   exact ⟨hroot, by omega, hpre, hR⟩
+
+/-- `MarkFailSegmentP.permitted` at `P = ⊥`. -/
+theorem MarkFailSegment.permitted {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {prior : List Nat}
+    {n : Nat} {σ : RunState} {g : GState} {P : CallPolicy} {s : CallState}
+    (h : MarkFailSegment A Ψ Q₀ Q hf w prior n σ g) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (hsc : ∀ a, IsScalar a → σ.g.V.heap a = none) (hA : σ.At s) (hroot : IsScalar w ∨ 0 < s.held w)
+    (hpre : MarkMtPre w s.view) : ICallEnd.Permitted A P s (.markFailed w prior n g.V g.rd) :=
+  MarkFailSegmentP.permitted h hQ₀ hM hd hl hsc hA hroot hpre
 
 /-! ## The call's own exchange of a shared ref -/
 
@@ -659,9 +734,9 @@ put, into a null slot, is asked that no window is open (`hput`), since a
 slot an open get has emptied is null too
 (`LeanObjectModelTests.GetWindow.put_not_ownRefx`: without it a put into
 such a slot is no `OwnRefx`). -/
-theorem RefSwapEffect.ownStepPut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Nat → Prop} {σ : RunState}
+theorem RefSwapEffect.ownStepPutP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Nat → Prop} {σ : RunState}
     {k : RefOp} {s t : CallState} {x : Nat} (h : RefSwapEffect A G k s x t) (hA : σ.At s)
-    (hd : Discipline Q hf σ)
+    (hd : DisciplineP Q Pw hf σ)
     (hl : σ.Laid A hf) (hidle : σ.g.CallIdle) (hnQ : ¬ Q₀ x) (hnD : x ∉ σ.g.D)
     (hst : ∀ z, σ.g.L.count (.stale x z) = 0) (hreach : CallAccessible hf σ x)
     (hok : ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
@@ -712,6 +787,20 @@ theorem RefSwapEffect.ownStepPut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G :
       · rfl
     | _ => rfl
 
+/-- `RefSwapEffect.ownStepPutP` at `P = ⊥`. -/
+theorem RefSwapEffect.ownStepPut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Nat → Prop} {σ : RunState}
+    {k : RefOp} {s t : CallState} {x : Nat} (h : RefSwapEffect A G k s x t) (hA : σ.At s)
+    (hd : Discipline Q hf σ)
+    (hl : σ.Laid A hf) (hidle : σ.g.CallIdle) (hnQ : ¬ Q₀ x) (hnD : x ∉ σ.g.D)
+    (hst : ∀ z, σ.g.L.count (.stale x z) = 0) (hreach : CallAccessible hf σ x)
+    (hok : ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+      RefSwapOK Ψ Q hf (fun y => b.refs.count y) σ.g x o b)
+    (hput : k = .put → ∀ op ∈ σ.g.pend, op.getWord? x = none) :
+    ∃ o b, OwnRefx A Ψ Q₀ Q hf (fun y => b.refs.count y) (fun y => o.2.refs.count y) σ
+        (σ.liftIn [] t σ.g.raw σ.g.resv) x o b ∧
+      ∃ size v v', o.2 = .sealed .ref size [v] ∧ b = .sealed .ref size [v'] ∧ k.Words v v' :=
+  RefSwapEffect.ownStepPutP h hA hd hl hidle hnQ hnD hst hreach hok hput
+
 /-- **A swap's (or set's) exchange is the call's own exchange of that ref**
 (`RefSwapEffect.ownStepPut` at `k = .swap`, whose put-window premise asks
 nothing): the merged statement's text, the contract's exchange now
@@ -720,6 +809,19 @@ OWN-TAKEPUT ones: `OwnRefx.words` asks only `RefSwapWords`, and the
 swap's words, both not null (the merged `OwnRefx.nonnull`), are
 `ownStepPut`'s second conclusion at `.swap`; `RefSwapOK` asks `rc ≤ 0`,
 a stuck single-threaded receiver included. -/
+theorem RefSwapEffect.ownStepP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Nat → Prop} {σ : RunState}
+    {s t : CallState} {x : Nat} (h : RefSwapEffect A G .swap s x t) (hA : σ.At s)
+    (hd : DisciplineP Q Pw hf σ)
+    (hl : σ.Laid A hf) (hidle : σ.g.CallIdle) (hnQ : ¬ Q₀ x) (hnD : x ∉ σ.g.D)
+    (hst : ∀ z, σ.g.L.count (.stale x z) = 0) (hreach : CallAccessible hf σ x)
+    (hok : ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+      RefSwapOK Ψ Q hf (fun y => b.refs.count y) σ.g x o b) :
+    ∃ o b, OwnRefx A Ψ Q₀ Q hf (fun y => b.refs.count y) (fun y => o.2.refs.count y) σ
+        (σ.liftIn [] t σ.g.raw σ.g.resv) x o b :=
+  let ⟨o, b, hx, _⟩ := h.ownStepPutP hA hd hl hidle hnQ hnD hst hreach hok fun e => nomatch e
+  ⟨o, b, hx⟩
+
+/-- `RefSwapEffect.ownStepP` at `P = ⊥`. -/
 theorem RefSwapEffect.ownStep {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Nat → Prop} {σ : RunState}
     {s t : CallState} {x : Nat} (h : RefSwapEffect A G .swap s x t) (hA : σ.At s)
     (hd : Discipline Q hf σ)
@@ -729,8 +831,7 @@ theorem RefSwapEffect.ownStep {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Na
       RefSwapOK Ψ Q hf (fun y => b.refs.count y) σ.g x o b) :
     ∃ o b, OwnRefx A Ψ Q₀ Q hf (fun y => b.refs.count y) (fun y => o.2.refs.count y) σ
         (σ.liftIn [] t σ.g.raw σ.g.resv) x o b :=
-  let ⟨o, b, hx, _⟩ := h.ownStepPut hA hd hl hidle hnQ hnD hst hreach hok fun e => nomatch e
-  ⟨o, b, hx⟩
+  RefSwapEffect.ownStepP h hA hd hl hidle hnQ hnD hst hreach hok
 
 /-- **What the lift asks of a ref exchange, on the path its count chooses**
 (trusted, docs/TRUST.md; `ILiftsP`'s and `IRestartsP`'s ref-exchange
@@ -798,9 +899,9 @@ reaches, other than the ref, having an owning edge to it (REFST-BORROW), and the
 word's reference from the call and gives the old word's to it (`UpdateAct.store`, `SlotStore.ref`);
 the ref is unshared, so the other threads neither reach it nor are
 deleting from it (`RunState.ThreadLocal`). -/
-theorem RefSwapEffect.ownRefUpd {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Nat → Prop} {σ : RunState}
+theorem RefSwapEffect.ownRefUpdP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Nat → Prop} {σ : RunState}
     {k : RefOp} {s t : CallState} {x : Nat} (h : RefSwapEffect A G k s x t) (hA : σ.At s)
-    (hd : Discipline Q hf σ) (hidle : σ.g.CallIdle) (hnQ : ¬ Q₀ x) (hnD : x ∉ σ.g.D)
+    (hd : DisciplineP Q Pw hf σ) (hidle : σ.g.CallIdle) (hnQ : ¬ Q₀ x) (hnD : x ∉ σ.g.D)
     (hst : ∀ z, σ.g.L.count (.stale x z) = 0) (hreach : CallAccessible hf σ x)
     {o : Obj} (ho : σ.g.V.heap x = some o) (hpos : 0 < o.1.rc)
     (hauth : ∀ b, t.view.heap x = some (o.1, b) → b.refs.count x < σ.mine x ∨ 0 < hf x ∨
@@ -857,6 +958,19 @@ theorem RefSwapEffect.ownRefUpd {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : 
     exact hauth'.imp_right (Or.imp (fun h => ⟨size, [v], .inl rfl, h⟩) fun h => ⟨⟨size, [v], rfl⟩, h⟩)
   · funext q; simp only [RunState.liftIn]; rw [hmine, ← hcc, ← hpc]
   · funext b; simp only [RunState.liftIn]; exact propext (hA.mineTok b).symm
+
+/-- `RefSwapEffect.ownRefUpdP` at `P = ⊥`. -/
+theorem RefSwapEffect.ownRefUpd {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Nat → Prop} {σ : RunState}
+    {k : RefOp} {s t : CallState} {x : Nat} (h : RefSwapEffect A G k s x t) (hA : σ.At s)
+    (hd : Discipline Q hf σ) (hidle : σ.g.CallIdle) (hnQ : ¬ Q₀ x) (hnD : x ∉ σ.g.D)
+    (hst : ∀ z, σ.g.L.count (.stale x z) = 0) (hreach : CallAccessible hf σ x)
+    {o : Obj} (ho : σ.g.V.heap x = some o) (hpos : 0 < o.1.rc)
+    (hauth : ∀ b, t.view.heap x = some (o.1, b) → b.refs.count x < σ.mine x ∨ 0 < hf x ∨
+      ∃ z, z ≠ x ∧ CallAccessible hf σ z ∧ σ.g.OwnsEdge z x)
+    (hkeep : UpdateKeeps x hf ((Q, hf) :: Ψ) σ.g (σ.liftIn [] t σ.g.raw σ.g.resv).g) :
+    ∃ c p o', OwnRefUpd A Ψ Q₀ Q hf c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) x o o' ∧
+      ∃ size v v', o.2 = .sealed .ref size [v] ∧ o'.2 = .sealed .ref size [v'] ∧ k.Words v v' :=
+  RefSwapEffect.ownRefUpdP h hA hd hidle hnQ hnD hst hreach ho hpos hauth hkeep
 
 /-! ## What the lift asks of each event -/
 
@@ -1094,9 +1208,9 @@ theorem ILiftTrace.refSwapUpd {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {σ τ 
 
 /-- A lifted run is a run of the call's own steps and the other
 threads'. -/
-theorem ILiftTrace.grun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {σ τ : RunState} {s : CallState}
-    {evs : List CallEvent} (h : ILiftTrace A Ψ Q₀ Q hf σ s evs τ) :
-    ∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p σ τ := by
+theorem ILiftTraceP.grun {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {σ τ : RunState} {s : CallState}
+    {evs : List CallEvent} (h : ILiftTraceP A Ψ Q₀ Q Pw hf σ s evs τ) :
+    ∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) c p σ τ := by
   induction h with
   | nil σ _ => exact ⟨_, _, .done σ⟩
   | own _ hr _ ih =>
@@ -1105,24 +1219,37 @@ theorem ILiftTrace.grun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {σ τ : RunS
   | env hO _ _ _ ih => obtain ⟨c, p, hr'⟩ := ih; exact ⟨_, _, .env hO hr'⟩
   | mark hS _ _ _ ih =>
     obtain ⟨c, p, hr'⟩ := ih
-    obtain ⟨_, _, hr⟩ := MarkSegment.grun hS
+    obtain ⟨_, _, hr⟩ := MarkSegmentP.grun hS
     exact ⟨_, _, hr.append hr'⟩
   | refSwap hs _ _ ih => obtain ⟨c, p, hr'⟩ := ih; exact ⟨_, _, .own (.refx hs) hr'⟩
   | refSwapUpd hs _ _ ih => obtain ⟨c, p, hr'⟩ := ih; exact ⟨_, _, .own hs.ownStepM hr'⟩
 
+/-- `ILiftTraceP.grun` at `P = ⊥`. -/
+theorem ILiftTrace.grun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {σ τ : RunState} {s : CallState}
+    {evs : List CallEvent} (h : ILiftTrace A Ψ Q₀ Q hf σ s evs τ) :
+    ∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p σ τ :=
+  ILiftTraceP.grun h
+
 /-- **A lifted run of an observation of the call's operations alone
 takes no other threads' step**: each operation's run admits none
 (`ILiftTrace.own`), and there is no other threads' event. -/
-theorem ILiftTrace.grun_own {Q₀ Q : Nat → Prop} {hf : Nat → Nat} :
+theorem ILiftTraceP.grun_own {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} :
     ∀ {tr : List CallState} {σ τ : RunState} {s : CallState},
-      ILiftTrace A Ψ Q₀ Q hf σ s (tr.map .own) τ →
+      ILiftTraceP A Ψ Q₀ Q Pw hf σ s (tr.map .own) τ →
       ∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (fun _ _ _ _ => False) c p σ τ
   | [], _, _, _, h => by cases h; exact ⟨_, _, .done _⟩
   | _ :: _, _, _, _, h => by
     cases h with
     | own _ hr htr =>
-      obtain ⟨c, p, hr'⟩ := ILiftTrace.grun_own htr
+      obtain ⟨c, p, hr'⟩ := ILiftTraceP.grun_own htr
       exact ⟨_, _, hr.append hr'⟩
+
+/-- `ILiftTraceP.grun_own` at `P = ⊥`. -/
+theorem ILiftTrace.grun_own {Q₀ Q : Nat → Prop} {hf : Nat → Nat} :
+    ∀ {tr : List CallState} {σ τ : RunState} {s : CallState},
+      ILiftTrace A Ψ Q₀ Q hf σ s (tr.map .own) τ →
+      ∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (fun _ _ _ _ => False) c p σ τ :=
+  fun x0 => ILiftTraceP.grun_own x0
 
 /-- **No lifted run passes a mark outside the mark domain** (S2): from
 a state whose global invariant holds, a lifted run (`ILiftTraceP`) whose
@@ -1165,10 +1292,10 @@ the layout and the tokens carried along each part (`GRun.callMut`,
 `GRun.laidMut`, `GRun.tokensMut`, `OtherStep.discipline`,
 `OtherStep.laid`, `EnvStep.tokens`), the tokens' places too
 (`RunState.At.liftIn_next`, `OtherStep.tok_mem`). -/
-theorem ILifts.fin (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+theorem ILiftsP.fin {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
     {s : CallState} {evs : List CallEvent} {u : CallState} (h : IRun E G s evs u) :
-    ∀ {σ τ : RunState}, ILifts A Ψ Q₀ Q hf G Fin σ s evs → ILiftTrace A Ψ Q₀ Q hf σ s evs τ →
-      σ.At s → Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → τ.At u ∧ Fin τ u := by
+    ∀ {σ τ : RunState}, ILiftsP A Ψ Q₀ Q Pw hf G Fin σ s evs → ILiftTraceP A Ψ Q₀ Q Pw hf σ s evs τ →
+      σ.At s → DisciplineP Q Pw hf σ → σ.Laid A hf → σ.g.TokensOK → τ.At u ∧ Fin τ u := by
   induction h with
   | nil s => intro σ τ hI htr hA _ _ _; cases htr; exact ⟨hA, hI⟩
   | @own s t u evs hs _ ih =>
@@ -1176,58 +1303,65 @@ theorem ILifts.fin (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ 
     obtain ⟨-, -, hk⟩ := hI
     cases htr with
     | own hS hr₀ htr =>
-    have hr := hr₀.mono (env' := OtherStep A Ψ Q hf) (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim
+    have hr := hr₀.mono (env' := OtherStepP A Ψ Q Pw hf) (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim
     have e := hA.eq_liftIn fun q => by have := hd.held_ge q; omega
     have ht₀ : (σ.liftIn [] s σ.g.raw σ.g.resv).g.TokensOK := by rw [e]; exact ht
     have hnd := hs.nodup_next hA.raw hA.resv hA.nodup ht₀
-    have hd₁ := (hr.callMut hd hQ₀ hM).1
-    have hl₁ := hr.laidMut hd hQ₀ hM hl
-    have ht₁ := hr.tokensMut hd hQ₀ hM hl ht
+    have hd₁ := (hr.callMutP hd hQ₀ hM).1
+    have hl₁ := hr.laidMutP hd hQ₀ hM hl
+    have ht₁ := hr.tokensMutP hd hQ₀ hM hl ht
     exact ih (hk _ hS hd₁ hl₁ ht₁) htr (hA.liftIn_next hnd) hd₁ hl₁ ht₁
   | @env s u V rd evs _ ih =>
     intro σ τ hI htr hA hd hl ht
     cases htr with
     | @env _ σ' _ _ _ _ _ c p hO hV hrd htr =>
     have hd' := (hO.discipline hd).2.1
-    have hl' := OtherStep.laid hO hd hl
+    have hl' := OtherStepP.laid hO hd hl
     have ht' := hO.1.tokens hl ht
     have hA' : σ'.At (s.withView V rd) :=
       ⟨hV, hrd, by rw [hO.mine_eq]; exact hA.mine, by rw [hO.mineTok_eq]; exact hA.mineTok,
-        fun b hb => (OtherStep.tok_mem hO ((hA.mineTok b).mpr (List.mem_append_left _ hb))).1 (hA.raw b hb),
-        fun b hb => (OtherStep.tok_mem hO ((hA.mineTok b).mpr (List.mem_append_right _ hb))).2 (hA.resv b hb),
+        fun b hb => (OtherStepP.tok_mem hO ((hA.mineTok b).mpr (List.mem_append_left _ hb))).1 (hA.raw b hb),
+        fun b hb => (OtherStepP.tok_mem hO ((hA.mineTok b).mpr (List.mem_append_right _ hb))).2 (hA.resv b hb),
         hA.nodup⟩
     exact ih (hI c p σ' hO hV hrd hd' hl' ht') htr hA' hd' hl' ht'
   | @mark s u w reqs V rd evs _ _ _ _ _ _ ih =>
     intro σ τ hI htr hA hd hl ht
     cases htr with
     | @mark _ σ' _ _ _ _ _ _ _ hS hV hrd htr =>
-    obtain ⟨c, p, hr⟩ := MarkSegment.grun hS
-    have hd' := (hr.callMut hd hQ₀ hM).1
-    have hl' := hr.laidMut hd hQ₀ hM hl
-    have ht' := hr.tokensMut hd hQ₀ hM hl ht
-    exact ih (hI.2.2 σ' hS hV hrd hd' hl' ht') htr (MarkSegment.at hS hA hV hrd) hd' hl' ht'
+    obtain ⟨c, p, hr⟩ := MarkSegmentP.grun hS
+    have hd' := (hr.callMutP hd hQ₀ hM).1
+    have hl' := hr.laidMutP hd hQ₀ hM hl
+    have ht' := hr.tokensMutP hd hQ₀ hM hl ht
+    exact ih (hI.2.2 σ' hS hV hrd hd' hl' ht') htr (MarkSegmentP.at hS hA hV hrd) hd' hl' ht'
   | @refSwap s t u k x evs hs _ ih =>
     intro σ τ hI htr hA hd hl ht
     have hgo : ∀ {c p : Nat → Nat},
-        GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) →
-        ILiftTrace A Ψ Q₀ Q hf (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ → _ := fun hr htr => by
-      have hd' := (hr.callMut hd hQ₀ hM).1
-      have hl' := hr.laidMut hd hQ₀ hM hl
-      have ht' := hr.tokensMut hd hQ₀ hM hl ht
+        GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) →
+        ILiftTraceP A Ψ Q₀ Q Pw hf (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ → _ := fun hr htr => by
+      have hd' := (hr.callMutP hd hQ₀ hM).1
+      have hl' := hr.laidMutP hd hQ₀ hM hl
+      have ht' := hr.tokensMutP hd hQ₀ hM hl ht
       obtain ⟨e1, e2⟩ := hs.lists
       exact ih (hI.2.2.2.2.2.2 hd' hl' ht') htr (hA.liftIn_same e1 e2) hd' hl' ht'
     cases htr with
     | refSwap hst _ htr => exact hgo (.own (.refx hst) (.done _)) htr
     | refSwapUpd hst _ htr => exact hgo (.own hst.ownStepM (.done _)) htr
 
+/-- `ILiftsP.fin` at `P = ⊥`. -/
+theorem ILifts.fin (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    {s : CallState} {evs : List CallEvent} {u : CallState} (h : IRun E G s evs u) :
+    ∀ {σ τ : RunState}, ILifts A Ψ Q₀ Q hf G Fin σ s evs → ILiftTrace A Ψ Q₀ Q hf σ s evs τ →
+      σ.At s → Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → τ.At u ∧ Fin τ u :=
+  fun x0 x1 x2 x3 x4 x5 => ILiftsP.fin hQ₀ hM h x0 x1 x2 x3 x4 x5
+
 /-- **Along the other threads' steps an observation takes, it has a
 lifted run**: each operation lifted where it runs (`CallStep.liftOwnIn`,
 from the state as its own lift, `RunState.At.eq_liftIn`), each other
 threads' event the step `IEnvSteps` names. -/
-theorem ILifts.trace (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+theorem ILiftsP.trace {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
     {s : CallState} {evs : List CallEvent} {u : CallState} (h : IRun E G s evs u) :
-    ∀ {σ : RunState}, ILifts A Ψ Q₀ Q hf G Fin σ s evs → IEnvSteps A Ψ Q₀ Q hf σ s evs → σ.At s →
-      Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → ∃ τ, ILiftTrace A Ψ Q₀ Q hf σ s evs τ := by
+    ∀ {σ : RunState}, ILiftsP A Ψ Q₀ Q Pw hf G Fin σ s evs → IEnvStepsP A Ψ Q₀ Q Pw hf σ s evs → σ.At s →
+      DisciplineP Q Pw hf σ → σ.Laid A hf → σ.g.TokensOK → ∃ τ, ILiftTraceP A Ψ Q₀ Q Pw hf σ s evs τ := by
   induction h with
   | nil s => exact fun _ _ _ _ _ _ => ⟨_, .nil _ _⟩
   | @own s t u evs hs _ ih =>
@@ -1235,49 +1369,49 @@ theorem ILifts.trace (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q�
     obtain ⟨hidle, hdom, hk⟩ := hI
     have e := hA.eq_liftIn fun q => by have := hd.held_ge q; omega
     have ht₀ : (σ.liftIn [] s σ.g.raw σ.g.resv).g.TokensOK := by rw [e]; exact ht
-    obtain ⟨K₂, hS, c, p, hr⟩ := CallStep.liftOwnIn (Q := Q₀) (hf := hf) (κ := σ) (K := [])
+    obtain ⟨K₂, hS, c, p, hr⟩ := CallStep.liftOwnInP (Q := Q₀) (hf := hf) (κ := σ) (K := [])
       hidle hA.raw hA.resv hA.nodup hs (by rw [e]; exact hd.mono hQ₀) (by rw [e]; exact hl) ht₀
       (by rw [e]; exact hdom)
     have hr₀ := hr (Qm := Q) (env := fun _ _ _ _ => False)
     rw [e, List.nil_append] at hr₀
-    have hr' := hr₀.mono (env' := OtherStep A Ψ Q hf) (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim
+    have hr' := hr₀.mono (env' := OtherStepP A Ψ Q Pw hf) (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim
     have hnd := hs.nodup_next hA.raw hA.resv hA.nodup ht₀
-    have hd₁ := (hr'.callMut hd hQ₀ hM).1
-    have hl₁ := hr'.laidMut hd hQ₀ hM hl
-    have ht₁ := hr'.tokensMut hd hQ₀ hM hl ht
+    have hd₁ := (hr'.callMutP hd hQ₀ hM).1
+    have hl₁ := hr'.laidMutP hd hQ₀ hM hl
+    have ht₁ := hr'.tokensMutP hd hQ₀ hM hl ht
     obtain ⟨τ, htr⟩ := ih (hk K₂ hS hd₁ hl₁ ht₁) (hE K₂ hS hd₁ hl₁ ht₁) (hA.liftIn_next hnd) hd₁ hl₁ ht₁
     exact ⟨τ, .own hS hr₀ htr⟩
   | @env s u V rd evs _ ih =>
     intro σ hI hE hA hd hl ht
     obtain ⟨c, p, σ', hO, hV, hrd, hE'⟩ := hE
     have hd' := (hO.discipline hd).2.1
-    have hl' := OtherStep.laid hO hd hl
+    have hl' := OtherStepP.laid hO hd hl
     have ht' := hO.1.tokens hl ht
     have hA' : σ'.At (s.withView V rd) :=
       ⟨hV, hrd, by rw [hO.mine_eq]; exact hA.mine, by rw [hO.mineTok_eq]; exact hA.mineTok,
-        fun b hb => (OtherStep.tok_mem hO ((hA.mineTok b).mpr (List.mem_append_left _ hb))).1 (hA.raw b hb),
-        fun b hb => (OtherStep.tok_mem hO ((hA.mineTok b).mpr (List.mem_append_right _ hb))).2 (hA.resv b hb),
+        fun b hb => (OtherStepP.tok_mem hO ((hA.mineTok b).mpr (List.mem_append_left _ hb))).1 (hA.raw b hb),
+        fun b hb => (OtherStepP.tok_mem hO ((hA.mineTok b).mpr (List.mem_append_right _ hb))).2 (hA.resv b hb),
         hA.nodup⟩
     obtain ⟨τ, htr⟩ := ih (hI c p σ' hO hV hrd hd' hl' ht') (hE' hd' hl' ht') hA' hd' hl' ht'
     exact ⟨τ, .env hO hV hrd htr⟩
   | @mark s u w reqs V rd evs _ _ _ _ _ _ ih =>
     intro σ hI hE hA hd hl ht
     obtain ⟨σ', hS, hV, hrd, hE'⟩ := hE
-    obtain ⟨c, p, hr⟩ := MarkSegment.grun hS
-    have hd' := (hr.callMut hd hQ₀ hM).1
-    have hl' := hr.laidMut hd hQ₀ hM hl
-    have ht' := hr.tokensMut hd hQ₀ hM hl ht
-    obtain ⟨τ, htr⟩ := ih (hI.2.2 σ' hS hV hrd hd' hl' ht') (hE' hd' hl' ht') (MarkSegment.at hS hA hV hrd) hd' hl' ht'
+    obtain ⟨c, p, hr⟩ := MarkSegmentP.grun hS
+    have hd' := (hr.callMutP hd hQ₀ hM).1
+    have hl' := hr.laidMutP hd hQ₀ hM hl
+    have ht' := hr.tokensMutP hd hQ₀ hM hl ht
+    obtain ⟨τ, htr⟩ := ih (hI.2.2 σ' hS hV hrd hd' hl' ht') (hE' hd' hl' ht') (MarkSegmentP.at hS hA hV hrd) hd' hl' ht'
     exact ⟨τ, .mark hS hV hrd htr⟩
   | @refSwap s t u k x evs hs _ ih =>
     intro σ hI hE hA hd hl ht
     obtain ⟨hidle, hnQ, hnD, hst, hreach, hdom, hk⟩ := hI
     have hgo : ∀ {c p : Nat → Nat},
-        GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) →
-        ∃ τ, ILiftTrace A Ψ Q₀ Q hf (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ := fun hr => by
-      have hd' := (hr.callMut hd hQ₀ hM).1
-      have hl' := hr.laidMut hd hQ₀ hM hl
-      have ht' := hr.tokensMut hd hQ₀ hM hl ht
+        GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) →
+        ∃ τ, ILiftTraceP A Ψ Q₀ Q Pw hf (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ := fun hr => by
+      have hd' := (hr.callMutP hd hQ₀ hM).1
+      have hl' := hr.laidMutP hd hQ₀ hM hl
+      have ht' := hr.tokensMutP hd hQ₀ hM hl ht
       obtain ⟨e1, e2⟩ := hs.lists
       exact ih (hk hd' hl' ht') (hE hd' hl' ht') (hA.liftIn_same e1 e2) hd' hl' ht'
     obtain ⟨o, b, ho, hb⟩ := hs.heap
@@ -1285,7 +1419,7 @@ theorem ILifts.trace (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q�
     rcases Int.lt_or_le 0 o.1.rc with hrc' | hrc
     · -- the single-threaded path: the call's own in-place store into the ref (`OwnRefUpd`)
       obtain ⟨hauth, hkeep⟩ := (hdom o b ho hb).2 hrc'
-      obtain ⟨c, p, o', hupd, hwk⟩ := hs.ownRefUpd hA hd hidle hnQ hnD hst hreach ho hrc'
+      obtain ⟨c, p, o', hupd, hwk⟩ := hs.ownRefUpdP hA hd hidle hnQ hnD hst hreach ho hrc'
         (fun b' hb' => by
           have e : b = b' := congrArg Prod.snd (Option.some.inj (hb.symm.trans hb'))
           subst e; exact hauth) hkeep
@@ -1297,9 +1431,16 @@ theorem ILifts.trace (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q�
         obtain rfl := Option.some.inj (ho.symm.trans ho')
         exact ((hdom o b' ho hb').1 hrc).1
       obtain ⟨o', b', hstep, hwk⟩ :=
-        hs.ownStepPut hA hd hl hidle hnQ hnD hst hreach hok ((hdom o b ho hb).1 hrc).2
+        hs.ownStepPutP hA hd hl hidle hnQ hnD hst hreach hok ((hdom o b ho hb).1 hrc).2
       obtain ⟨τ, htr⟩ := hgo (.own (.refx hstep) (.done _))
       exact ⟨τ, .refSwap hstep hwk htr⟩
+
+/-- `ILiftsP.trace` at `P = ⊥`. -/
+theorem ILifts.trace (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    {s : CallState} {evs : List CallEvent} {u : CallState} (h : IRun E G s evs u) :
+    ∀ {σ : RunState}, ILifts A Ψ Q₀ Q hf G Fin σ s evs → IEnvSteps A Ψ Q₀ Q hf σ s evs → σ.At s →
+      Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → ∃ τ, ILiftTrace A Ψ Q₀ Q hf σ s evs τ :=
+  fun x0 x1 x2 x3 x4 x5 => ILiftsP.trace hQ₀ hM h x0 x1 x2 x3 x4 x5
 
 /-- **A lifted run of an observation of the call's operations alone, its
 own steps an idle call's** (`ILifts.trace` at such an observation): each
@@ -1307,11 +1448,11 @@ operation lifted where it runs (`CallStep.liftOwnInIdle`), so the run
 from `σ` to the lifted run's end has no other threads' step and each of
 its own steps is from and to a state at which the call's own marking is
 idle. -/
-theorem ILifts.traceIdle (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
+theorem ILiftsP.traceIdle {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
     ∀ {tr : List CallState} {s u : CallState}, IRun E G s (tr.map .own) u →
-    ∀ {σ : RunState}, ILifts A Ψ Q₀ Q hf G Fin σ s (tr.map .own) → σ.At s →
-      Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK →
-      ∃ τ, ILiftTrace A Ψ Q₀ Q hf σ s (tr.map .own) τ ∧ ∃ c p,
+    ∀ {σ : RunState}, ILiftsP A Ψ Q₀ Q Pw hf G Fin σ s (tr.map .own) → σ.At s →
+      DisciplineP Q Pw hf σ → σ.Laid A hf → σ.g.TokensOK →
+      ∃ τ, ILiftTraceP A Ψ Q₀ Q Pw hf σ s (tr.map .own) τ ∧ ∃ c p,
         GRun (fun c p u u' => OwnStepM A Ψ Q₀ Q hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle)
           (fun _ _ _ _ => False) c p σ τ
   | [], _, _, _, σ, _, _, _, _, _ => ⟨σ, .nil _ _, _, _, .done σ⟩
@@ -1321,34 +1462,52 @@ theorem ILifts.traceIdle (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬
       obtain ⟨hidle, hdom, hk⟩ := hI
       have e := hA.eq_liftIn fun q => by have := hd.held_ge q; omega
       have ht₀ : (σ.liftIn [] s σ.g.raw σ.g.resv).g.TokensOK := by rw [e]; exact ht
-      obtain ⟨K₂, hS, c, p, hr⟩ := CallStep.liftOwnInIdle (Q := Q₀) (hf := hf) (κ := σ) (K := [])
+      obtain ⟨K₂, hS, c, p, hr⟩ := CallStep.liftOwnInIdleP (Q := Q₀) (hf := hf) (κ := σ) (K := [])
         hidle hA.raw hA.resv hA.nodup hs (by rw [e]; exact hd.mono hQ₀) (by rw [e]; exact hl) ht₀
         (by rw [e]; exact hdom)
       have hr₀ := hr (Qm := Q) (env := fun _ _ _ _ => False)
       rw [e, List.nil_append] at hr₀
-      have hr' := hr₀.ofIdle.mono (env' := OtherStep A Ψ Q hf) (fun _ _ _ _ h => h)
+      have hr' := hr₀.ofIdle.mono (env' := OtherStepP A Ψ Q Pw hf) (fun _ _ _ _ h => h)
         fun _ _ _ _ h => h.elim
       have hnd := hs.nodup_next hA.raw hA.resv hA.nodup ht₀
-      have hd₁ := (hr'.callMut hd hQ₀ hM).1
-      have hl₁ := hr'.laidMut hd hQ₀ hM hl
-      have ht₁ := hr'.tokensMut hd hQ₀ hM hl ht
+      have hd₁ := (hr'.callMutP hd hQ₀ hM).1
+      have hl₁ := hr'.laidMutP hd hQ₀ hM hl
+      have ht₁ := hr'.tokensMutP hd hQ₀ hM hl ht
       obtain ⟨τ, htr, c', p', hrun⟩ :=
-        ILifts.traceIdle hQ₀ hM hrest (hk K₂ hS hd₁ hl₁ ht₁) (hA.liftIn_next hnd) hd₁ hl₁ ht₁
+        ILiftsP.traceIdle hQ₀ hM hrest (hk K₂ hS hd₁ hl₁ ht₁) (hA.liftIn_next hnd) hd₁ hl₁ ht₁
       exact ⟨τ, .own hS hr₀.ofIdle htr, _, _, hr₀.append hrun⟩
+
+/-- `ILiftsP.traceIdle` at `P = ⊥`. -/
+theorem ILifts.traceIdle (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
+    ∀ {tr : List CallState} {s u : CallState}, IRun E G s (tr.map .own) u →
+    ∀ {σ : RunState}, ILifts A Ψ Q₀ Q hf G Fin σ s (tr.map .own) → σ.At s →
+      Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK →
+      ∃ τ, ILiftTrace A Ψ Q₀ Q hf σ s (tr.map .own) τ ∧ ∃ c p,
+        GRun (fun c p u u' => OwnStepM A Ψ Q₀ Q hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle)
+          (fun _ _ _ _ => False) c p σ τ :=
+  fun x0 => ILiftsP.traceIdle hQ₀ hM x0
 
 /-- **A call's run among other threads is a run of its own steps and
 the other threads'**: along the other threads' steps the observation
 takes (`IEnvSteps`), a lifted run exists (`ILifts.trace`), it is a run
 of own and other steps (`ILiftTrace.grun`), and it ends at a state at
 the run's last call state where `Fin` holds (`ILifts.fin`). -/
+theorem ILiftsP.run {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    {s : CallState} {evs : List CallEvent} {u : CallState} (h : IRun E G s evs u)
+    {σ : RunState} (hI : ILiftsP A Ψ Q₀ Q Pw hf G Fin σ s evs) (hE : IEnvStepsP A Ψ Q₀ Q Pw hf σ s evs)
+    (hA : σ.At s) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK) :
+    ∃ c p τ, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) c p σ τ ∧ τ.At u ∧ Fin τ u := by
+  obtain ⟨τ, htr⟩ := ILiftsP.trace hQ₀ hM h hI hE hA hd hl ht
+  obtain ⟨c, p, hr⟩ := htr.grun
+  exact ⟨c, p, τ, hr, ILiftsP.fin hQ₀ hM h hI htr hA hd hl ht⟩
+
+/-- `ILiftsP.run` at `P = ⊥`. -/
 theorem ILifts.run (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
     {s : CallState} {evs : List CallEvent} {u : CallState} (h : IRun E G s evs u)
     {σ : RunState} (hI : ILifts A Ψ Q₀ Q hf G Fin σ s evs) (hE : IEnvSteps A Ψ Q₀ Q hf σ s evs)
     (hA : σ.At s) (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK) :
-    ∃ c p τ, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p σ τ ∧ τ.At u ∧ Fin τ u := by
-  obtain ⟨τ, htr⟩ := ILifts.trace hQ₀ hM h hI hE hA hd hl ht
-  obtain ⟨c, p, hr⟩ := htr.grun
-  exact ⟨c, p, τ, hr, ILifts.fin hQ₀ hM h hI htr hA hd hl ht⟩
+    ∃ c p τ, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p σ τ ∧ τ.At u ∧ Fin τ u :=
+  ILiftsP.run hQ₀ hM h hI hE hA hd hl ht
 
 end Run
 
@@ -1469,11 +1628,18 @@ variable {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {G : Nat 
 with no skip, the run state its own anchor, so a run restarted after
 another thread's step takes its premise from the state that step left
 (`OtherStep.discipline`), with no premise but the globals' roots. -/
-theorem Discipline.callReads_of_at {σ : RunState} {s : CallState} (hd : Discipline Q hf σ)
+theorem DisciplineP.callReads_of_at {Pw : Nat → Prop} {σ : RunState} {s : CallState} (hd : DisciplineP Q Pw hf σ)
     (ha : σ.At s)
     (hroots : ∀ g, G g → 0 < s.held g + hf g ∨ (∃ o, σ.g.V.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ σ.g.D) :
     CallReads G (fun q => σ.g.held q - σ.mine q) σ.g.L σ.g.D s :=
   hd.callReads_at (K := []) (List.append_nil _).symm ha.view.symm ha.mine.symm hroots
+
+/-- `DisciplineP.callReads_of_at` at `P = ⊥`. -/
+theorem Discipline.callReads_of_at {σ : RunState} {s : CallState} (hd : Discipline Q hf σ)
+    (ha : σ.At s)
+    (hroots : ∀ g, G g → 0 < s.held g + hf g ∨ (∃ o, σ.g.V.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ σ.g.D) :
+    CallReads G (fun q => σ.g.held q - σ.mine q) σ.g.L σ.g.D s :=
+  DisciplineP.callReads_of_at hd ha hroots
 
 /-- **The lift's conditions at a run state at the call's state**
 (trusted, docs/TRUST.md), `LiftEntry`'s at any state of the call's,
@@ -1561,7 +1727,7 @@ abbrev IRestarts (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf 
 skip recorded yet: the discipline's global invariant, the call's
 tokens' blocks pending, apart and free (`RunState.Laid`,
 `GState.TokensOK`), the counts in range. -/
-theorem CallGlobal.of_at {σ : RunState} {s : CallState} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+theorem CallGlobal.of_atP {Pw : Nat → Prop} {σ : RunState} {s : CallState} (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf)
     (ht : σ.g.TokensOK) (ha : σ.At s) (hr : ∀ c o, s.view.heap c = some o → RcRange o.1.rc) :
     CallGlobal (fun q => σ.g.held q - σ.mine q) σ.g.L σ.g.D s [] := by
   have hle : ∀ q, σ.mine q ≤ σ.g.held q := fun q => by have := hd.held_ge q; omega
@@ -1594,17 +1760,29 @@ theorem CallGlobal.of_at {σ : RunState} {s : CallState} (hd : Discipline Q hf �
     have := hb'.2.2.2 c (hpend c (List.mem_append_left _ hc)) (Ne.symm hne)
     omega
 
+/-- `CallGlobal.of_atP` at `P = ⊥`. -/
+theorem CallGlobal.of_at {σ : RunState} {s : CallState} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (ha : σ.At s) (hr : ∀ c o, s.view.heap c = some o → RcRange o.1.rc) :
+    CallGlobal (fun q => σ.g.held q - σ.mine q) σ.g.L σ.g.D s [] :=
+  CallGlobal.of_atP hd hl ht ha hr
+
 /-- What the call reads at a run state at its state is laid out, from
 the lift's conditions there (`LiftAt`), its raw blocks packable. -/
-theorem LiftAt.readsLaid {σ : RunState} {s : CallState} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+theorem LiftAt.readsLaidP {Pw : Nat → Prop} {σ : RunState} {s : CallState} (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf)
     (ha : σ.At s) (h : LiftAt Q₀ hf G σ s) (hpk : ∀ b ∈ s.raw, Packable b.1) :
     s.ReadsLaid A G [] := by
   refine ⟨⟨fun a => a ∈ σ.g.D ∨ ¬ Visible hf σ a, by rw [← ha.view, ← ha.bytes]; exact hl,
     fun c o hc _ hx => ?_⟩, h.storage, hpk, fun _ h => by cases h⟩
-  obtain ⟨hca, hcD⟩ := CallState.Reads.callAccessible_of_discipline hd (by rw [ha.view])
+  obtain ⟨hca, hcD⟩ := CallState.Reads.callAccessible_of_disciplineP hd (by rw [ha.view])
     (fun q hq => hq.elim (fun h => .inl (by rw [← ha.mine] at h; omega))
       fun h' => (h.roots q h').imp (fun h => by omega) fun h => by rw [ha.view]; exact h) hc
   exact hx.elim hcD fun hv => hv hca.visible
+
+/-- `LiftAt.readsLaidP` at `P = ⊥`. -/
+theorem LiftAt.readsLaid {σ : RunState} {s : CallState} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ha : σ.At s) (h : LiftAt Q₀ hf G σ s) (hpk : ∀ b ∈ s.raw, Packable b.1) :
+    s.ReadsLaid A G [] :=
+  LiftAt.readsLaidP hd hl ha h hpk
 
 /-- **A run among other threads' changes meets what the lift asks**,
 from a lift `κ.liftIn K s R Rv` of its state `s` under the lift's
@@ -1616,19 +1794,19 @@ threads' change, restarted at the state their step leaves, its own
 anchor with no skip (`RunState.At.eq_liftIn`), its global invariant
 from the discipline and the layout (`CallGlobal.of_at`), the rest of
 the conditions what `IRestarts` asks there. -/
-theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : List CallEvent}
+theorem IRun.iLifts_inP {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : List CallEvent}
     (h : IRun E G s evs u) :
     ∀ {κ : RunState} {K : List InFlight} {R Rv : List (Nat × Nat)},
       ((∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → κ.g.CallIdle) →
-      (κ.liftIn K s R Rv).At s → Discipline Q hf (κ.liftIn K s R Rv) →
+      (κ.liftIn K s R Rv).At s → DisciplineP Q Pw hf (κ.liftIn K s R Rv) →
       (κ.liftIn K s R Rv).g.TokensOK → ((∃ t, CallEvent.own t ∈ evs) → ∀ b ∈ s.raw, Packable b.1) →
       (∀ t evs', evs = .own t :: evs' →
         CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s K ∧
         CallReads G (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s ∧ s.ReadsLaid A G [] ∧
         (∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D) ∧
         (∀ c, s.Reads G c → Q₀ c → ∀ o, s.view.heap c = some o → o.1.rc = 0)) →
-      IRestarts A Ψ Q₀ Q hf G Fin (κ.liftIn K s R Rv) s evs →
-      ILifts A Ψ Q₀ Q hf G Fin (κ.liftIn K s R Rv) s evs := by
+      IRestartsP A Ψ Q₀ Q Pw hf G Fin (κ.liftIn K s R Rv) s evs →
+      ILiftsP A Ψ Q₀ Q Pw hf G Fin (κ.liftIn K s R Rv) s evs := by
   induction h with
   | nil s => intro κ K R Rv _ _ _ _ _ _ hI; exact hI
   | @own s t u evs hs _ ih =>
@@ -1646,7 +1824,7 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
     rw [e] at hd₁ ht₁ hA₁ hI₁ ⊢
     have hd₀ := hd.mono hQ₀
     obtain ⟨Kc, -, hC', hb⟩ := hs.callGlobal (G := G) (fun _ h => h)
-      (StepLedgerOK.of_entry hd₀ hC hR hroots) hC
+      (StepLedgerOK.of_entryP hd₀ hC hR hroots) hC
     have hC₁ : CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D t (K ++ K₁) :=
       { hC' with
         inv := hd₁.inv
@@ -1669,8 +1847,8 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
     intro κ K R Rv hidle hA hd ht hpk _ hI c p σ' hO hV hrd hd' hl' ht'
     have hA' : σ'.At (s.withView V rd) :=
       ⟨hV, hrd, by rw [hO.mine_eq]; exact hA.mine, by rw [hO.mineTok_eq]; exact hA.mineTok,
-        fun b hb => (OtherStep.tok_mem hO ((hA.mineTok b).mpr (List.mem_append_left _ hb))).1 (hA.raw b hb),
-        fun b hb => (OtherStep.tok_mem hO ((hA.mineTok b).mpr (List.mem_append_right _ hb))).2 (hA.resv b hb),
+        fun b hb => (OtherStepP.tok_mem hO ((hA.mineTok b).mpr (List.mem_append_left _ hb))).1 (hA.raw b hb),
+        fun b hb => (OtherStepP.tok_mem hO ((hA.mineTok b).mpr (List.mem_append_right _ hb))).2 (hA.resv b hb),
         hA.nodup⟩
     obtain ⟨hLA, hI'⟩ := hI c p σ' hO hV hrd hd' hl' ht' hA'
     have hidle' : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → σ'.g.CallIdle := fun ⟨e, he, hne⟩ =>
@@ -1685,14 +1863,14 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
       (by rw [e]; exact hd') (by rw [e]; exact ht') hpk' (fun t evs' he =>
         have hL := hLA t evs' he
         have hpk := hpk' ⟨t, by rw [he]; exact List.mem_cons_self⟩
-        ⟨CallGlobal.of_at hd' hl' ht' hA' hL.ranges, hL.reads, hL.readsLaid hd' hl' hA' hpk, hL.roots,
+        ⟨CallGlobal.of_atP hd' hl' ht' hA' hL.ranges, hL.reads, hL.readsLaidP hd' hl' hA' hpk, hL.roots,
           hL.protect⟩) (by rw [e]; exact hI')
     rwa [e] at this
   | @mark s u w reqs V rd evs _ _ _ _ _ _ ih =>
     intro κ K R Rv hidle hA _ _ hpk _ hI
     obtain ⟨hdom, hI⟩ := hI
     refine ⟨hidle ⟨_, List.mem_cons_self, fun _ _ h => nomatch h⟩, hdom, fun τ hS hV hrd hd' hl' ht' => ?_⟩
-    have hA' : τ.At (s.withView V rd) := MarkSegment.at hS hA hV hrd
+    have hA' : τ.At (s.withView V rd) := MarkSegmentP.at hS hA hV hrd
     obtain ⟨hLA, hI'⟩ := hI τ hS hV hrd hd' hl' ht' hA'
     have hidle' : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → τ.g.CallIdle := fun _ => hS.2.1
     have hpk' : (∃ t, CallEvent.own t ∈ evs) → ∀ b ∈ (s.withView V rd).raw, Packable b.1 :=
@@ -1702,7 +1880,7 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
       (by rw [e]; exact hd') (by rw [e]; exact ht') hpk' (fun t evs' he =>
         have hL := hLA t evs' he
         have hpk := hpk' ⟨t, by rw [he]; exact List.mem_cons_self⟩
-        ⟨CallGlobal.of_at hd' hl' ht' hA' hL.ranges, hL.reads, hL.readsLaid hd' hl' hA' hpk, hL.roots,
+        ⟨CallGlobal.of_atP hd' hl' ht' hA' hL.ranges, hL.reads, hL.readsLaidP hd' hl' hA' hpk, hL.roots,
           hL.protect⟩) (by rw [e]; exact hI')
     rwa [e] at this
   | @refSwap s t u k x evs hs _ ih =>
@@ -1712,7 +1890,7 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
       hidle₀ ⟨_, List.mem_cons_self, fun _ _ h => nomatch h⟩
     -- the exchanged ref is read, so reached by the call and off the deletion list
     have hrx : s.Reads G x := by obtain ⟨_, _, _, _, _, hx, -⟩ := hs; exact hx
-    obtain ⟨hreach, hnD⟩ := hrx.callAccessible_of_discipline hd (by rw [hA.view]) (fun q hq =>
+    obtain ⟨hreach, hnD⟩ := hrx.callAccessible_of_disciplineP hd (by rw [hA.view]) (fun q hq =>
       hq.elim (fun h => .inl (by rw [hA.mine]; omega)) fun h' =>
         (hroots q h').imp (fun h => by omega) fun h => by rw [hA.view]; exact h)
     refine ⟨hidle, hnQ, hnD, hd.noStale hreach.visible, hreach, by rw [hA.mine]; exact hdom,
@@ -1734,9 +1912,25 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
       (by rw [e]; exact hd') (by rw [e]; exact ht') hpk' (fun t' evs' he =>
         have hL := hLA t' evs' he
         have hpk := hpk' ⟨t', by rw [he]; exact List.mem_cons_self⟩
-        ⟨CallGlobal.of_at hd' hl' ht' hA' hL.ranges, hL.reads, hL.readsLaid hd' hl' hA' hpk, hL.roots,
+        ⟨CallGlobal.of_atP hd' hl' ht' hA' hL.ranges, hL.reads, hL.readsLaidP hd' hl' hA' hpk, hL.roots,
           hL.protect⟩) (by rw [e]; exact hI')
     rwa [e] at this
+
+/-- `IRun.iLifts_inP` at `P = ⊥`. -/
+theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : List CallEvent}
+    (h : IRun E G s evs u) :
+    ∀ {κ : RunState} {K : List InFlight} {R Rv : List (Nat × Nat)},
+      ((∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → κ.g.CallIdle) →
+      (κ.liftIn K s R Rv).At s → Discipline Q hf (κ.liftIn K s R Rv) →
+      (κ.liftIn K s R Rv).g.TokensOK → ((∃ t, CallEvent.own t ∈ evs) → ∀ b ∈ s.raw, Packable b.1) →
+      (∀ t evs', evs = .own t :: evs' →
+        CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s K ∧
+        CallReads G (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s ∧ s.ReadsLaid A G [] ∧
+        (∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D) ∧
+        (∀ c, s.Reads G c → Q₀ c → ∀ o, s.view.heap c = some o → o.1.rc = 0)) →
+      IRestarts A Ψ Q₀ Q hf G Fin (κ.liftIn K s R Rv) s evs →
+      ILifts A Ψ Q₀ Q hf G Fin (κ.liftIn K s R Rv) s evs :=
+  fun x0 x1 x2 x3 x4 x5 x6 => IRun.iLifts_inP hQ₀ h x0 x1 x2 x3 x4 x5 x6
 
 /-- **A run among other threads' changes meets what the lift asks**,
 for `Q₀ ⊆ Q` (what the call's own steps protect, the other threads'
@@ -1756,72 +1950,64 @@ lifted run exists along the steps `IEnvSteps` names, from the caller's
 frame holding the rest of `Q` (`ILifts.run`'s premises): an observed
 other threads' event no step of theirs takes meets `ILifts` vacuously
 and lifts to nothing. -/
+theorem IRun.iLiftsP {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : List CallEvent}
+    (h : IRun E G s evs u) {σ : RunState} (ha : σ.At s) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (hidle : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → σ.g.CallIdle)
+    (hL : ∀ t evs', evs = .own t :: evs' → LiftAt Q₀ hf G σ s)
+    (hpk : (∃ t, CallEvent.own t ∈ evs) → ∀ b ∈ s.raw, Packable b.1)
+    (hI : IRestartsP A Ψ Q₀ Q Pw hf G Fin σ s evs) :
+    ILiftsP A Ψ Q₀ Q Pw hf G Fin σ s evs := by
+  have e := ha.eq_liftIn fun q => by have := hd.held_ge q; omega
+  have := h.iLifts_inP (Ψ := Ψ) (Fin := Fin) hQ₀ (κ := σ) (K := []) (R := σ.g.raw) (Rv := σ.g.resv) hidle
+    (by rw [e]; exact ha) (by rw [e]; exact hd) (by rw [e]; exact ht) hpk (fun t evs' he =>
+      have hL := hL t evs' he
+      have hpk := hpk ⟨t, by rw [he]; exact List.mem_cons_self⟩
+      ⟨CallGlobal.of_atP hd hl ht ha hL.ranges, hL.reads, hL.readsLaidP hd hl ha hpk, hL.roots, hL.protect⟩)
+    (by rw [e]; exact hI)
+  rwa [e] at this
+
+/-- `IRun.iLiftsP` at `P = ⊥`. -/
 theorem IRun.iLifts (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : List CallEvent}
     (h : IRun E G s evs u) {σ : RunState} (ha : σ.At s) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (ht : σ.g.TokensOK) (hidle : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → σ.g.CallIdle)
     (hL : ∀ t evs', evs = .own t :: evs' → LiftAt Q₀ hf G σ s)
     (hpk : (∃ t, CallEvent.own t ∈ evs) → ∀ b ∈ s.raw, Packable b.1)
     (hI : IRestarts A Ψ Q₀ Q hf G Fin σ s evs) :
-    ILifts A Ψ Q₀ Q hf G Fin σ s evs := by
-  have e := ha.eq_liftIn fun q => by have := hd.held_ge q; omega
-  have := h.iLifts_in (Ψ := Ψ) (Fin := Fin) hQ₀ (κ := σ) (K := []) (R := σ.g.raw) (Rv := σ.g.resv) hidle
-    (by rw [e]; exact ha) (by rw [e]; exact hd) (by rw [e]; exact ht) hpk (fun t evs' he =>
-      have hL := hL t evs' he
-      have hpk := hpk ⟨t, by rw [he]; exact List.mem_cons_self⟩
-      ⟨CallGlobal.of_at hd hl ht ha hL.ranges, hL.reads, hL.readsLaid hd hl ha hpk, hL.roots, hL.protect⟩)
-    (by rw [e]; exact hI)
-  rwa [e] at this
+    ILifts A Ψ Q₀ Q hf G Fin σ s evs :=
+  IRun.iLiftsP hQ₀ h ha hd hl ht hidle hL hpk hI
+
+/-- **A call among other threads at a run index `P`, lifted and framed**
+(SC-2P, docs/TRUST.md's client assumption on a lent ref the code
+exchanges): a run among other threads' changes, under `IRun.iLiftsP`'s
+premises at `P` and along the other threads' steps it takes
+(`IEnvStepsP`), lifts to a run of the call's own steps and the other
+threads' at `P` (`ILiftsP.run`), ending at a state at the run's last call
+state where `Fin` holds; on it (`GRun.callMutP`) the objects of `Q₀`
+outside `P` are related by a `Rely` step, each object of `Q \ Q₀`
+outside `P` by a `LentRun`, and each object of `Q ∩ P` by a `SharedRun`,
+a lent one's (`Q \ Q₀`) admitting the other threads' writes of it once
+shared (`SharedWrite`), a ref the code exchanges included. -/
+theorem IRun.runMutP {Pw : Nat → Prop} (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u) {σ : RunState} (ha : σ.At s)
+    (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK)
+    (hidle : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → σ.g.CallIdle)
+    (hL : ∀ t evs', evs = .own t :: evs' → LiftAt Q₀ hf G σ s)
+    (hpk : (∃ t, CallEvent.own t ∈ evs) → ∀ b ∈ s.raw, Packable b.1)
+    (hI : IRestartsP A Ψ Q₀ Q Pw hf G Fin σ s evs) (hE : IEnvStepsP A Ψ Q₀ Q Pw hf σ s evs) :
+    ∃ c p τ, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStepP A Ψ Q Pw hf) c p σ τ ∧ τ.At u ∧ Fin τ u ∧
+      DisciplineP Q Pw hf τ ∧
+      Rely (fun a => Q₀ a ∧ ¬ Pw a) hf σ.g.V.heap τ.g.V.heap ∧
+      (∀ a, Q a → ¬ Q₀ a → ¬ Pw a → ∃ o o', σ.g.V.heap a = some o ∧ τ.g.V.heap a = some o' ∧
+        LentRun (hf a) o o') ∧
+      (∀ a, Q a → ¬ Q₀ a → Pw a → ∃ o o', σ.g.V.heap a = some o ∧ τ.g.V.heap a = some o' ∧
+        SharedRun true (hf a) o o') ∧
+      (∀ a, Q₀ a → Pw a → ∃ o o', σ.g.V.heap a = some o ∧ τ.g.V.heap a = some o' ∧
+        SharedRun false (hf a) o o') := by
+  obtain ⟨c, p, τ, hr, hτ, hF⟩ :=
+    ILiftsP.run hQ₀ hM h (h.iLiftsP hQ₀ ha hd hl ht hidle hL hpk hI) hE ha hd hl ht
+  obtain ⟨h1, -, -, -, h5, h6, h7, h8⟩ := hr.callMutP hd hQ₀ hM
+  exact ⟨c, p, τ, hr, hτ, hF, h1, h5, h6, h7, h8⟩
 
 end Restart
-
-/-! ### Dot names at `P = ⊥` (SC-2)
-
-This file's lemmas used with dot notation on a merged name that is an
-`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
-namespace at their merged types, so the dot name resolves on a
-hypothesis of the unfolded type too. A later theorem at a general `P`
-(SC-2P) takes the name in place of its entry here. -/
-
-/-- `OtherStep.busy` under the dot name of `OtherStepP`, at `P = ⊥`. -/
-theorem OtherStepP.busy : type_of% @OtherStep.busy := @OtherStep.busy
-
-/-- `OtherStep.tok_mem` under the dot name of `OtherStepP`, at `P = ⊥`. -/
-theorem OtherStepP.tok_mem : type_of% @OtherStep.tok_mem := @OtherStep.tok_mem
-
-/-- `Discipline.callReads_of_at` under the dot name of `DisciplineP`, at `P = ⊥`. -/
-theorem DisciplineP.callReads_of_at : type_of% @Discipline.callReads_of_at := @Discipline.callReads_of_at
-
-/-- `ILifts.fin` under the dot name of `ILiftsP`, at `P = ⊥`. -/
-theorem ILiftsP.fin : type_of% @ILifts.fin := @ILifts.fin
-
-/-- `ILifts.run` under the dot name of `ILiftsP`, at `P = ⊥`. -/
-theorem ILiftsP.run : type_of% @ILifts.run := @ILifts.run
-
-/-- `ILifts.trace` under the dot name of `ILiftsP`, at `P = ⊥`. -/
-theorem ILiftsP.trace : type_of% @ILifts.trace := @ILifts.trace
-
-/-- `ILifts.traceIdle` under the dot name of `ILiftsP`, at `P = ⊥`. -/
-theorem ILiftsP.traceIdle : type_of% @ILifts.traceIdle := @ILifts.traceIdle
-
-/-- `ILiftTrace.grun` under the dot name of `ILiftTraceP`, at `P = ⊥`. -/
-theorem ILiftTraceP.grun : type_of% @ILiftTrace.grun := @ILiftTrace.grun
-
-/-- `ILiftTrace.grun_own` under the dot name of `ILiftTraceP`, at `P = ⊥`. -/
-theorem ILiftTraceP.grun_own : type_of% @ILiftTrace.grun_own := @ILiftTrace.grun_own
-
-/-- `MarkSegment.at` under the dot name of `MarkSegmentP`, at `P = ⊥`. -/
-theorem MarkSegmentP.at : type_of% @MarkSegment.at := @MarkSegment.at
-
-/-- `MarkSegment.grun` under the dot name of `MarkSegmentP`, at `P = ⊥`. -/
-theorem MarkSegmentP.grun : type_of% @MarkSegment.grun := @MarkSegment.grun
-
-/-- `MarkSegment.iRun` under the dot name of `MarkSegmentP`, at `P = ⊥`. -/
-theorem MarkSegmentP.iRun : type_of% @MarkSegment.iRun := @MarkSegment.iRun
-
-/-- `MarkSegment.ret` under the dot name of `MarkSegmentP`, at `P = ⊥`. -/
-theorem MarkSegmentP.ret : type_of% @MarkSegment.ret := @MarkSegment.ret
-
-/-- `MarkFailSegment.permitted` under the dot name of `MarkFailSegmentP`, at `P = ⊥`. -/
-theorem MarkFailSegmentP.permitted : type_of% @MarkFailSegment.permitted := @MarkFailSegment.permitted
 
 end LeanObjectModel

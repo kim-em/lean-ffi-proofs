@@ -135,8 +135,8 @@ theorem MarkMtCall.Inv.reservedByCall {H₀ : LeanHeap} {w : Nat} {M : List Nat}
 the call's reservation's entries, from the discipline after it: a
 reserved object's field is an owning edge (it is visible, so it has no
 `stale` slot), whose target is allocated (`GlobalCount.owning_live`). -/
-theorem MarkMtCall.boundary_live {Q : Nat → Prop} {hf : Nat → Nat} {s' : RunState}
-    (hd' : Discipline Q hf s') {r : Marking} (hr : r ∈ s'.g.marks) (hb : r.byCall = true)
+theorem MarkMtCall.boundary_liveP {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {s' : RunState}
+    (hd' : DisciplineP Q Pw hf s') {r : Marking} (hr : r ∈ s'.g.marks) (hb : r.byCall = true)
     {c : Nat} (hc : c ∈ r.res) {oc : Obj} (hoc : s'.g.V.heap c = some oc) {x : Nat}
     (hx : x ∈ oc.2.refs) : (s'.g.V.heap x).isSome := by
   have hv := hd'.callReserved_visible hr hb hc
@@ -144,12 +144,19 @@ theorem MarkMtCall.boundary_live {Q : Nat → Prop} {hf : Nat → Nat} {s' : Run
   have hpos : 0 < oc.2.refs.count x := List.count_pos_iff.mpr hx
   exact (hd'.inv.1.owning_live hoc (by omega)).1
 
+/-- `MarkMtCall.boundary_liveP` at `P = ⊥`. -/
+theorem MarkMtCall.boundary_live {Q : Nat → Prop} {hf : Nat → Nat} {s' : RunState}
+    (hd' : Discipline Q hf s') {r : Marking} (hr : r ∈ s'.g.marks) (hb : r.byCall = true)
+    {c : Nat} (hc : c ∈ r.res) {oc : Obj} (hoc : s'.g.V.heap c = some oc) {x : Nat}
+    (hx : x ∈ oc.2.refs) : (s'.g.V.heap x).isSome :=
+  MarkMtCall.boundary_liveP hd' hr hb hc hoc hx
+
 /-- **A step that leaves the call's walk alone keeps it tracked**: one
 that keeps the call's records, the entries and bytes of what they
 reserve, and every shared count shared, into a state of the discipline. -/
-theorem MarkMtCall.Track.frame {Q : Nat → Prop} {hf : Nat → Nat} {H₀ : LeanHeap} {rd₀ : ByteReader}
+theorem MarkMtCall.Track.frameP {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {H₀ : LeanHeap} {rd₀ : ByteReader}
     {w : Nat} {M : List Nat} {s s' : RunState} (hT : MarkMtCall.Track H₀ rd₀ w M s)
-    (hd' : Discipline Q hf s')
+    (hd' : DisciplineP Q Pw hf s')
     (hcm : s'.g.marks.filter (·.byCall) = s.g.marks.filter (·.byCall))
     (hkeep : ∀ x, s.g.CallReserved x → s'.g.V.heap x = s.g.V.heap x)
     (hbytes : ∀ x, s.g.CallReserved x → ∀ o, s.g.V.heap x = some o → Agree s.g.rd s'.g.rd x o.extent)
@@ -167,7 +174,7 @@ theorem MarkMtCall.Track.frame {Q : Nat → Prop} {hf : Nat → Nat} {H₀ : Lea
     refine ⟨h0, ?_⟩
     obtain ⟨oc, hoc, hb, -⟩ := hI.at_heap hcM ho
     have hoc' : s'.g.V.heap c = some oc := by rw [hkeep c (hI.reservedByCall hcM)]; exact hoc
-    have hl := MarkMtCall.boundary_live hd' hr'.1 (by simpa using hr'.2) (by rw [hres]; exact hcM) hoc'
+    have hl := MarkMtCall.boundary_liveP hd' hr'.1 (by simpa using hr'.2) (by rw [hres]; exact hcM) hoc'
       (x := x) (by rw [hb]; exact hx)
     obtain ⟨ox', hox'⟩ := Option.isSome_iff_exists.mp hl
     exact ⟨ox', hox', hsh x ox ox' hox hox' hu⟩
@@ -175,29 +182,48 @@ theorem MarkMtCall.Track.frame {Q : Nat → Prop} {hf : Nat → Nat} {H₀ : Lea
     rw [hbytes c (hI.reservedByCall hcM) oc hoc y h1 (by omega)]
     exact hby c hcM o ho y h1 h2 h3
 
+/-- `MarkMtCall.Track.frameP` at `P = ⊥`. -/
+theorem MarkMtCall.Track.frame {Q : Nat → Prop} {hf : Nat → Nat} {H₀ : LeanHeap} {rd₀ : ByteReader}
+    {w : Nat} {M : List Nat} {s s' : RunState} (hT : MarkMtCall.Track H₀ rd₀ w M s)
+    (hd' : Discipline Q hf s')
+    (hcm : s'.g.marks.filter (·.byCall) = s.g.marks.filter (·.byCall))
+    (hkeep : ∀ x, s.g.CallReserved x → s'.g.V.heap x = s.g.V.heap x)
+    (hbytes : ∀ x, s.g.CallReserved x → ∀ o, s.g.V.heap x = some o → Agree s.g.rd s'.g.rd x o.extent)
+    (hsh : ∀ x o o', s.g.V.heap x = some o → s'.g.V.heap x = some o' → isUnshared o.1.rc = false →
+      isUnshared o'.1.rc = false) :
+    MarkMtCall.Track H₀ rd₀ w M s' :=
+  MarkMtCall.Track.frameP hT hd' hcm hkeep hbytes hsh
+
 /-- **Another thread's step keeps the call's walk tracked**, from a
 laid-out state of the discipline. -/
+theorem OtherStepP.markMtTrack {Pw : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineP Q Pw hf s) (hl : s.Laid A hf)
+    {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat} {M : List Nat}
+    (hT : MarkMtCall.Track H₀ rd₀ w M s) : MarkMtCall.Track H₀ rd₀ w M s' :=
+  hT.frameP (h.discipline hd).2.1 h.callMarks (fun _ hx => (h.callFrame hd hx).1)
+    (fun _ hx _ ho => h.callBytes hd hl.1 hx ho) fun _ _ _ ho ho' hu => h.step.shared_fwd ho ho' hu
+
+/-- `OtherStepP.markMtTrack` at `P = ⊥`. -/
 theorem OtherStep.markMtTrack {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) (hl : s.Laid A hf)
     {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat} {M : List Nat}
     (hT : MarkMtCall.Track H₀ rd₀ w M s) : MarkMtCall.Track H₀ rd₀ w M s' :=
-  hT.frame (h.discipline hd).2.1 h.callMarks (fun _ hx => (h.callFrame hd hx).1)
-    (fun _ hx _ ho => h.callBytes hd hl.1 hx ho) fun _ _ _ ho ho' hu => h.step.shared_fwd ho ho' hu
+  OtherStepP.markMtTrack h hd hl hT
 
 /-- **An own step from between the start and the finish keeps the walk
 tracked, or is the finish**, the call idle after it and the contract's
 mark event's return there (`MarkRet`, its requests the record's), from a
 laid-out state of the discipline. -/
-theorem OwnStepM.markMtTrack {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+theorem OwnStepM.markMtTrackP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a)
-    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : Discipline Q hf s) (hl : s.Laid A hf)
+    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : DisciplineP Q Pw hf s) (hl : s.Laid A hf)
     {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat} {M : List Nat}
     (hT : MarkMtCall.Track H₀ rd₀ w M s) :
     MarkMtCall.Track H₀ rd₀ w M s' ∨
       (s'.g.CallIdle ∧ ∀ r ∈ s.g.marks, r.byCall = true →
         MarkRet H₀ rd₀ w r.reqs s'.g.V.heap s'.g.rd) := by
   have hd' := (h.discipline_mut hQ₀ hM hd).2.1
-  have hmc := h.markMtCall hd hT.1
+  have hmc := h.markMtCallP hd hT.1
   obtain ⟨hI, hR⟩ := hT
   have hni := hI.notIdle
   obtain ⟨r, hc, hw, hres, hfl, hM, hdn, hnd, hH⟩ := hI
@@ -210,7 +236,7 @@ theorem OwnStepM.markMtTrack {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s
   have hother : ∀ {Q' : Nat → Prop}, MarkSplit A Q' s.g s'.g →
       s'.g.marks.filter (·.byCall) = s.g.marks.filter (·.byCall) →
       MarkMtCall.Track H₀ rd₀ w M s' := fun hstep hcm =>
-    MarkMtCall.Track.frame ⟨hI, hR⟩ hd' hcm
+    MarkMtCall.Track.frameP ⟨hI, hR⟩ hd' hcm
       (fun _ hx => (hstep.callFrame hcm hd.disjoint hx (hd.reservedLive _ hx.reserved)).1)
       (fun _ hx _ ho => hstep.callBytes hcm hd.disjoint hl.1 hx ho)
       fun _ _ _ ho ho' hu => by
@@ -343,12 +369,23 @@ theorem OwnStepM.markMtTrack {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s
         rw [hrd]
         exact hby c (hin c hcd) o ho y (by omega) h2 (.inr h1)
 
+/-- `OwnStepM.markMtTrackP` at `P = ⊥`. -/
+theorem OwnStepM.markMtTrack {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a)
+    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : Discipline Q hf s) (hl : s.Laid A hf)
+    {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat} {M : List Nat}
+    (hT : MarkMtCall.Track H₀ rd₀ w M s) :
+    MarkMtCall.Track H₀ rd₀ w M s' ∨
+      (s'.g.CallIdle ∧ ∀ r ∈ s.g.marks, r.byCall = true →
+        MarkRet H₀ rd₀ w r.reqs s'.g.V.heap s'.g.rd) :=
+  OwnStepM.markMtTrackP h hQ₀ hM hd hl hT
+
 /-- **The call's own walk starts tracked**: an own step from an idle
 state to one that is not starts the call's record, from the step's heap
 and bytes, its root an unshared object. -/
-theorem OwnStepM.markMtTrack_start {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+theorem OwnStepM.markMtTrack_startP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a)
-    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : Discipline Q hf s) (hidle : s.g.CallIdle)
+    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : DisciplineP Q Pw hf s) (hidle : s.g.CallIdle)
     (hb : ¬ s'.g.CallIdle) (hsc : ∀ a, IsScalar a → s.g.V.heap a = none) :
     ∃ w M, MarkMtCall.Track s.g.V.heap s.g.rd w M s' ∧
       (∃ r ∈ s'.g.marks, r.byCall = true ∧ r.root = w) ∧
@@ -375,7 +412,7 @@ theorem OwnStepM.markMtTrack_start {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat
       have hV' : s'.g.V.heap = s.g.V.heap := by rw [hV]
       refine ⟨hsc w₁, hM.root o ho hu, ⟨_, .refl _, rfl, rfl, rfl, rfl⟩,
         fun c hcM oc hoc x hx hxM => ?_, fun c _ _ _ y _ _ _ => by rw [hrd]⟩
-      have hl := MarkMtCall.boundary_live hd' hr.1 (by simpa using hr.2) (x := x) hcM
+      have hl := MarkMtCall.boundary_liveP hd' hr.1 (by simpa using hr.2) (x := x) hcM
         (by rw [hV']; exact hoc) hx
       rw [hV'] at hl
       obtain ⟨ox, hox⟩ := Option.isSome_iff_exists.mp hl
@@ -404,21 +441,40 @@ theorem OwnStepM.markMtTrack_start {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat
     have hr := List.mem_filter.mp (by rw [hc]; exact List.mem_singleton_self r)
     exact ⟨r, hr.1, by simpa using hr.2, hw⟩
 
+/-- `OwnStepM.markMtTrack_startP` at `P = ⊥`. -/
+theorem OwnStepM.markMtTrack_start {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a)
+    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : Discipline Q hf s) (hidle : s.g.CallIdle)
+    (hb : ¬ s'.g.CallIdle) (hsc : ∀ a, IsScalar a → s.g.V.heap a = none) :
+    ∃ w M, MarkMtCall.Track s.g.V.heap s.g.rd w M s' ∧
+      (∃ r ∈ s'.g.marks, r.byCall = true ∧ r.root = w) ∧
+      ∃ o, s.g.V.heap w = some o ∧ isUnshared o.1.rc = true :=
+  OwnStepM.markMtTrack_startP h hQ₀ hM hd hidle hb hsc
+
 /-- **The walk between its start and its finish stays tracked**, laid
 out, in the discipline, the call's own steps at `Q₀ ⊆ Q` with the
 frame's references on `Q \ Q₀`. -/
+theorem GRun.markMtTrackMP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStepP A Ψ Q Pw hf)
+      c p s s')
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : DisciplineP Q Pw hf s) (hl : s.Laid A hf) {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat}
+    {M : List Nat} (hT : MarkMtCall.Track H₀ rd₀ w M s) :
+    DisciplineP Q Pw hf s' ∧ s'.Laid A hf ∧ MarkMtCall.Track H₀ rd₀ w M s' := by
+  induction h with
+  | done => exact ⟨hd, hl, hT⟩
+  | own hs _ ih =>
+    exact ih (hs.1.discipline_mut hQ₀ hM hd).2.1 (OwnStepM.laidP hs.1 hd hl)
+      ((hs.1.markMtTrackP hQ₀ hM hd hl hT).resolve_right fun h => hs.2 h.1)
+  | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.laid hd hl) (hs.markMtTrack hd hl hT)
+
+/-- `GRun.markMtTrackMP` at `P = ⊥`. -/
 theorem GRun.markMtTrackM {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
       c p s s')
     (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : Discipline Q hf s) (hl : s.Laid A hf) {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat}
     {M : List Nat} (hT : MarkMtCall.Track H₀ rd₀ w M s) :
-    Discipline Q hf s' ∧ s'.Laid A hf ∧ MarkMtCall.Track H₀ rd₀ w M s' := by
-  induction h with
-  | done => exact ⟨hd, hl, hT⟩
-  | own hs _ ih =>
-    exact ih (hs.1.discipline_mut hQ₀ hM hd).2.1 (OwnStepM.laid hs.1 hd hl)
-      ((hs.1.markMtTrack hQ₀ hM hd hl hT).resolve_right fun h => hs.2 h.1)
-  | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.laid hd hl) (hs.markMtTrack hd hl hT)
+    Discipline Q hf s' ∧ s'.Laid A hf ∧ MarkMtCall.Track H₀ rd₀ w M s' :=
+  GRun.markMtTrackMP h hQ₀ hM hd hl hT
 
 /-- **The walk between its start and its finish stays tracked**, laid
 out, in the discipline (`GRun.markMtTrackM` at one protected set). -/
@@ -444,9 +500,9 @@ other object of the call's reservation in a laid-out heap; what the
 walk marked before it is laid out at the step (visible and reserved off
 the deletion list), its count word `markMtRc`'s; and what the walk has
 not marked keeps its entry and bytes. -/
-theorem MarkMtCall.Track.fail {Q Q' : Nat → Prop} {hf : Nat → Nat} {s : RunState} {g' : GState}
+theorem MarkMtCall.Track.failP {Pw : Nat → Prop} {Q Q' : Nat → Prop} {hf : Nat → Nat} {s : RunState} {g' : GState}
     {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat} {M : List Nat} {prior : List Nat} {n : Nat}
-    (hT : MarkMtCall.Track H₀ rd₀ w M s) (hd : Discipline Q hf s) (hl : s.Laid A hf)
+    (hT : MarkMtCall.Track H₀ rd₀ w M s) (hd : DisciplineP Q Pw hf s) (hl : s.Laid A hf)
     (h : MarkSplit A Q' s.g g')
     (hfl : ∃ r ∈ g'.marks, r.byCall = true ∧ r.failed = true ∧ r.reqs = prior ++ [n]) :
     MarkFailRet H₀ rd₀ w prior n g'.V.heap g'.rd := by
@@ -588,6 +644,14 @@ theorem MarkMtCall.Track.fail {Q Q' : Nat → Prop} {hf : Nat → Nat} {s : RunS
       rw [hfr c hcM o ho y h1 h2 (.inl hnu)]
       exact hby c hcM o ho y h1 h2 (.inl hnr)
 
+/-- `MarkMtCall.Track.failP` at `P = ⊥`. -/
+theorem MarkMtCall.Track.fail {Q Q' : Nat → Prop} {hf : Nat → Nat} {s : RunState} {g' : GState}
+    {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat} {M : List Nat} {prior : List Nat} {n : Nat}
+    (hT : MarkMtCall.Track H₀ rd₀ w M s) (hd : Discipline Q hf s) (hl : s.Laid A hf)
+    (h : MarkSplit A Q' s.g g')
+    (hfl : ∃ r ∈ g'.marks, r.byCall = true ∧ r.failed = true ∧ r.reqs = prior ++ [n]) :
+    MarkFailRet H₀ rd₀ w prior n g'.V.heap g'.rd :=
+  MarkMtCall.Track.failP hT hd hl h hfl
 
 /-- `OwnStepM.markMtTrack` at one protected set (`OwnStep`). -/
 theorem OwnStep.markMtTrack {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
@@ -607,16 +671,5 @@ theorem OwnStep.markMtTrack_start {Q : Nat → Prop} {hf c p : Nat → Nat} {s s
       (∃ r ∈ s'.g.marks, r.byCall = true ∧ r.root = w) ∧
       ∃ o, s.g.V.heap w = some o ∧ isUnshared o.1.rc = true :=
   OwnStepM.markMtTrack_start h (fun _ h => h) (fun _ h h' => absurd h h') hd hidle hb hsc
-
-/-! ### Dot names at `P = ⊥` (SC-2)
-
-This file's lemmas used with dot notation on a merged name that is an
-`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
-namespace at their merged types, so the dot name resolves on a
-hypothesis of the unfolded type too. A later theorem at a general `P`
-(SC-2P) takes the name in place of its entry here. -/
-
-/-- `OtherStep.markMtTrack` under the dot name of `OtherStepP`, at `P = ⊥`. -/
-theorem OtherStepP.markMtTrack : type_of% @OtherStep.markMtTrack := @OtherStep.markMtTrack
 
 end LeanObjectModel

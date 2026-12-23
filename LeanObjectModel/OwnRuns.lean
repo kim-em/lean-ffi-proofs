@@ -758,8 +758,8 @@ theorem DropLedgerOK.append_untrackedSkips {L K : List InFlight} {H : LeanHeap} 
 
 /-- In the discipline, no ledger entry is from an object the call holds:
 it is visible, and, held, not being deleted (`Discipline.staleSource`). -/
-theorem Discipline.noSrc_of_mine {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
-    (hd : Discipline Q hf s) {p : Nat} (hp : 1 ≤ s.mine p) : ∀ x ∈ s.g.L, x.src ≠ some p := by
+theorem DisciplineP.noSrc_of_mine {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : DisciplineP Q Pw hf s) {p : Nat} (hp : 1 ≤ s.mine p) : ∀ x ∈ s.g.L, x.src ≠ some p := by
   have hpD : p ∉ s.g.D := fun hD => by
     have := (hd.inv.1.unref (.inl hD)).1
     have := hd.held_ge p
@@ -773,16 +773,27 @@ theorem Discipline.noSrc_of_mine {Q : Nat → Prop} {hf : Nat → Nat} {s : RunS
     · exact h (.root (.inl (by omega)))
   | _ => simp [InFlight.src] at e
 
+/-- `DisciplineP.noSrc_of_mine` at `P = ⊥`. -/
+theorem Discipline.noSrc_of_mine {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) {p : Nat} (hp : 1 ≤ s.mine p) : ∀ x ∈ s.g.L, x.src ≠ some p :=
+  DisciplineP.noSrc_of_mine hd hp
+
 /-- In the discipline, laid out, an object the call holds is encoded:
 it is visible and not being deleted. -/
-theorem Discipline.objAt_of_mine {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
-    (hd : Discipline Q hf s) (hl : s.Laid A hf) {p : Nat} (hp : 1 ≤ s.mine p) {o : Obj}
+theorem DisciplineP.objAt_of_mine {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : DisciplineP Q Pw hf s) (hl : s.Laid A hf) {p : Nat} (hp : 1 ≤ s.mine p) {o : Obj}
     (ho : s.g.V.heap p = some o) : ObjAt A s.g.rd p o := by
   have hpD : p ∉ s.g.D := fun hD => by
     have := (hd.inv.1.unref (.inl hD)).1
     have := hd.held_ge p
     omega
   exact hl.1.objAt ho fun h => h.elim hpD fun hn => hn (.root (.inl (by omega)))
+
+/-- `DisciplineP.objAt_of_mine` at `P = ⊥`. -/
+theorem Discipline.objAt_of_mine {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) (hl : s.Laid A hf) {p : Nat} (hp : 1 ≤ s.mine p) {o : Obj}
+    (ho : s.g.V.heap p = some o) : ObjAt A s.g.rd p o :=
+  DisciplineP.objAt_of_mine hd hl hp ho
 
 /-- A run of the call's own steps alone is a run among any other steps. -/
 theorem GRun.ofOwn {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
@@ -1025,8 +1036,8 @@ theorem AllocView.LaidOff.countWordAt {X : Nat → Prop} {V : AllocView} {rd : B
 
 /-- In the discipline, every count the drop of a reference the call holds
 touches is visible. -/
-theorem Discipline.visible_of_touches {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
-    (hd : Discipline Q hf s) {a : Nat} (ha : 1 ≤ s.mine a) {H : LeanHeap}
+theorem DisciplineP.visible_of_touches {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : DisciplineP Q Pw hf s) {a : Nat} (ha : 1 ≤ s.mine a) {H : LeanHeap}
     (hH : ∀ b ob, H b = some ob → ∃ ob', s.g.V.heap b = some ob' ∧ ob'.2 = ob.2) {c : Nat}
     (h : DropTouches H a c) : Visible hf s c := by
   rcases h with rfl | ⟨b, ob, hb, hob, hm⟩
@@ -1035,6 +1046,13 @@ theorem Discipline.visible_of_touches {Q : Nat → Prop} {hf : Nat → Nat} {s :
     obtain ⟨ob', hob', he⟩ := hH b ob hob
     refine .edge hv hob' ?_ trivial
     rw [hd.noStale hv, he]; exact List.count_pos_iff.mpr hm
+
+/-- `DisciplineP.visible_of_touches` at `P = ⊥`. -/
+theorem Discipline.visible_of_touches {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) {a : Nat} (ha : 1 ≤ s.mine a) {H : LeanHeap}
+    (hH : ∀ b ob, H b = some ob → ∃ ob', s.g.V.heap b = some ob' ∧ ob'.2 = ob.2) {c : Nat}
+    (h : DropTouches H a c) : Visible hf s c :=
+  DisciplineP.visible_of_touches hd ha hH h
 
 /-- The identity's bodies: a state's heap has its own bodies. -/
 theorem sameBodies_refl (H : LeanHeap) :
@@ -1146,8 +1164,8 @@ a zero reset, `Discipline.ledgerWF`), none from such an object
 apart (`AllocView.LaidOff.countWordAt`), what it can free encoded (so
 not an external object, `ObjAt.not_external`), its blocks valid and sole
 (the layout's). -/
-theorem Discipline.dropPreGlobal {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
-    (hd : Discipline Q hf s) (hl : s.Laid A hf) {a : Nat} (ha : 1 ≤ s.mine a)
+theorem DisciplineP.dropPreGlobal {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : DisciplineP Q Pw hf s) (hl : s.Laid A hf) {a : Nat} (ha : 1 ≤ s.mine a)
     (hfr : ∀ c, DropExhausts s.g.V.heap a c → ∀ o, s.g.V.heap c = some o →
       AllocBacked s.g.V c o ∧ (c ≠ a → Packable c) ∧ ∀ size fs, o.2 ≠ .sealed .task size fs) :
     DropPreGlobal A s.g.held s.mine s.g.L s.g.D a s.g.V s.g.rd := by
@@ -1168,6 +1186,14 @@ theorem Discipline.dropPreGlobal {Q : Nat → Prop} {hf : Nat → Nat} {s : RunS
     exact ⟨hobj, hab, hpk, fun size fs => ⟨hkind size fs, hobj.not_external size fs⟩,
       fun n hn => ⟨hl.2.2.2.2.1 _ hn, AllocView.soleBlock_of_blockOK hl.2.2.2.1 hl.2.2.2.2.1 hn⟩⟩
 
+/-- `DisciplineP.dropPreGlobal` at `P = ⊥`. -/
+theorem Discipline.dropPreGlobal {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) (hl : s.Laid A hf) {a : Nat} (ha : 1 ≤ s.mine a)
+    (hfr : ∀ c, DropExhausts s.g.V.heap a c → ∀ o, s.g.V.heap c = some o →
+      AllocBacked s.g.V c o ∧ (c ≠ a → Packable c) ∧ ∀ size fs, o.2 ≠ .sealed .task size fs) :
+    DropPreGlobal A s.g.held s.mine s.g.L s.g.D a s.g.V s.g.rd :=
+  DisciplineP.dropPreGlobal hd hl ha hfr
+
 /-- **An exclusive free's domain from the discipline and the layout.** In
 a laid-out state of the discipline, for an object the call holds at a
 count of 1, of a kind `lean_free_object` frees: its domain over the
@@ -1175,8 +1201,8 @@ global invariant (`FreeObjectPreGlobal`) holds given that every ledger
 entry about it is a `stale` one (`StaleOnly`) and that it is
 allocator-backed with the size the free derives; its block valid and
 sole, and its encoding, are the layout's. -/
-theorem Discipline.freeObjectPreGlobal {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
-    (hd : Discipline Q hf s) (hl : s.Laid A hf) {p : Nat} (hp : 1 ≤ s.mine p) {o : Obj}
+theorem DisciplineP.freeObjectPreGlobal {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : DisciplineP Q Pw hf s) (hl : s.Laid A hf) {p : Nat} (hp : 1 ≤ s.mine p) {o : Obj}
     (ho : s.g.V.heap p = some o) (hrc : o.1.rc = 1) (hk : FreeObjectKind o.2)
     (hab : AllocBacked s.g.V p o) (hso : StaleOnly s.g.L p) :
     FreeObjectPreGlobal A s.g.V s.g.held s.mine s.g.L s.g.D p s.g.rd := by
@@ -1184,6 +1210,14 @@ theorem Discipline.freeObjectPreGlobal {Q : Nat → Prop} {hf : Nat → Nat} {s 
   exact ⟨⟨hd.inv, fun q => by have := hd.held_ge q; omega, hp, hso,
     ⟨n, hn, hl.2.2.2.2.1 _ hn, AllocView.soleBlock_of_blockOK hl.2.2.2.1 hl.2.2.2.2.1 hn⟩,
     o, ho, hrc⟩, o, ho, hk, hab, hd.objAt_of_mine hl hp ho⟩
+
+/-- `DisciplineP.freeObjectPreGlobal` at `P = ⊥`. -/
+theorem Discipline.freeObjectPreGlobal {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) (hl : s.Laid A hf) {p : Nat} (hp : 1 ≤ s.mine p) {o : Obj}
+    (ho : s.g.V.heap p = some o) (hrc : o.1.rc = 1) (hk : FreeObjectKind o.2)
+    (hab : AllocBacked s.g.V p o) (hso : StaleOnly s.g.L p) :
+    FreeObjectPreGlobal A s.g.V s.g.held s.mine s.g.L s.g.D p s.g.rd :=
+  DisciplineP.freeObjectPreGlobal hd hl hp ho hrc hk hab hso
 
 /-- In a laid-out state of the discipline, what an object the call holds
 refers to is off the deletion list, and its count word is readable and
@@ -2744,25 +2778,10 @@ theorem OtherStepP.idle : type_of% @OtherStep.idle := @OtherStep.idle
 /-- `Discipline.callAccessible_ref` under the dot name of `DisciplineP`, at `P = ⊥`. -/
 theorem DisciplineP.callAccessible_ref : type_of% @Discipline.callAccessible_ref := @Discipline.callAccessible_ref
 
-/-- `Discipline.dropPreGlobal` under the dot name of `DisciplineP`, at `P = ⊥`. -/
-theorem DisciplineP.dropPreGlobal : type_of% @Discipline.dropPreGlobal := @Discipline.dropPreGlobal
-
-/-- `Discipline.freeObjectPreGlobal` under the dot name of `DisciplineP`, at `P = ⊥`. -/
-theorem DisciplineP.freeObjectPreGlobal : type_of% @Discipline.freeObjectPreGlobal := @Discipline.freeObjectPreGlobal
-
 /-- `Discipline.incDomain` under the dot name of `DisciplineP`, at `P = ⊥`. -/
 theorem DisciplineP.incDomain : type_of% @Discipline.incDomain := @Discipline.incDomain
 
 /-- `Discipline.incDomain_root` under the dot name of `DisciplineP`, at `P = ⊥`. -/
 theorem DisciplineP.incDomain_root : type_of% @Discipline.incDomain_root := @Discipline.incDomain_root
-
-/-- `Discipline.noSrc_of_mine` under the dot name of `DisciplineP`, at `P = ⊥`. -/
-theorem DisciplineP.noSrc_of_mine : type_of% @Discipline.noSrc_of_mine := @Discipline.noSrc_of_mine
-
-/-- `Discipline.objAt_of_mine` under the dot name of `DisciplineP`, at `P = ⊥`. -/
-theorem DisciplineP.objAt_of_mine : type_of% @Discipline.objAt_of_mine := @Discipline.objAt_of_mine
-
-/-- `Discipline.visible_of_touches` under the dot name of `DisciplineP`, at `P = ⊥`. -/
-theorem DisciplineP.visible_of_touches : type_of% @Discipline.visible_of_touches := @Discipline.visible_of_touches
 
 end LeanObjectModel
