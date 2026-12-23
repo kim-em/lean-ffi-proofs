@@ -35,7 +35,9 @@ results over them ask (`IRun.callGlobalX`, `IRun.callGlobal_readsX`,
   word's field back to the ref, whose count the cascade only decrements,
   the ref surviving with its new word, and the execution's deletion (its
   slot still holding the old word) the projected one
-  (`Deletion.reslot_held`);
+  (`Deletion.reslot_held`), also for a receiver borrowed through a
+  parent's field, with no counted reference of its own
+  (`PutCycleST.derived`, `Deletion.keeps_reach` through an edge);
 - **what the sequential results ask of an exchange**, each premise shown
   needed by a run meeting every other premise:
   - `IRun.seqSummaryX`'s exclusion of the caller's refs (`NeedFrame`: the
@@ -380,8 +382,9 @@ word, then stores the new one (io.cpp:1587-1591). That order is outside
 `RefOp.Words` (a put fills a null slot, `not_put_full`); the adapter
 projects it as a take of the old word, the call's drop of it, and the put
 into the now null slot. The projection is exact when the receiver is
-single-threaded and held besides the dropped reference (so the drop's
-cascade neither frees it nor reads its slot, `Deletion.reslot_held`; a
+single-threaded and reachable from a reference counted outside the heap
+besides the dropped one (so the drop's deletion neither frees it nor
+reads its slot, `Deletion.reslot_held`; a
 cascade back to it is `PutCycleST`), the drop non-reentrant (no finalizer
 reaches the ref), and the old word reaching no task at a tracked count
 (`TaskFree`, which `CallStep.drop` asks). Here the
@@ -701,7 +704,7 @@ The old word `w` owns an edge back to the ref `r`: `r` at count 2 (the
 caller's frame's reference and `w`'s field) holds `w` at count 1. The
 projected drop of `w` frees `w`, and its cascade walks back to `r`, which
 it only decrements, `2` to `1`: `r` is held besides the dropped reference
-(by the caller's frame), so the cascade stops at it (`Deletion.keeps_held`).
+(by the caller's frame), so the cascade stops at it (`Deletion.keeps_reach`).
 `r` survives holding its new word `v` (`end_eq`). The execution's
 deletion, on the heap whose `r` still holds `w` (`lean_st_ref_put` stores
 `v` only after the decrement), frees the same objects, not `r`, and ends
@@ -921,7 +924,77 @@ projected deletion with `r`'s slot holding `w` until the store. -/
 theorem execution : 0x100 ∉ [0x40] ∧ ∃ rc', H₂ 0x100 = some ({ rN.1 with rc := rc' }, rN.2) ∧
     Deletion sW.view.heap 0x40 [0x40] (H₂.set 0x100 ({ rW.1 with rc := rc' }, rW.2)) := by
   rw [← real_heap]
-  exact Deletion.reslot_held sound₁ delC (by decide) (by rw [t₁_heap]; rfl) rfl
+  exact Deletion.reslot_held sound₁ delC (by decide) (.root (by decide)) (by rw [t₁_heap]; rfl) rfl
+
+/-! ### A derived borrow (`Deletion.keeps_reach` through an edge)
+
+The receiver held only through a field of a parent `p` the caller holds
+(a borrow derived from `p`'s field): `r` has no counted reference of its
+own outside the heap (`not_root`), and it is reachable from `p`'s, so the
+drop of `w` still frees `w` alone, `r` decremented `2` to `1` (`p`'s
+field and `w`'s), and the deletion on the heap whose `r` still holds `w`
+is the projected one (`derived`). -/
+
+/-- `p`, single-threaded at count 1 (the caller's), its one field `r`. -/
+def pP : Obj := (⟨1, 16, 1, 0⟩, .ctor [0x100] [])
+
+/-- `w` at `0x40`, `r` at `0x100` (its slot null after the take, held by
+`w`'s and `p`'s fields), `p` at `0x200`. -/
+def lD : List (Nat × Obj) := [(0x40, wC), (0x100, rN), (0x200, pP)]
+
+/-- The call holds the taken `w`; the caller holds `p`, not `r`. -/
+def extD : Nat → Nat := heldOf [(0x40, 1), (0x200, 1)]
+
+def HD' : LeanHeap := ((LeanHeap.ofList lD).erase 0x40).set 0x100 rN1
+
+theorem HD_some {c : Nat} {o : Obj} (h : LeanHeap.ofList lD c = some o) :
+    (c = 0x40 ∧ o = wC) ∨ (c = 0x100 ∧ o = rN) ∨ (c = 0x200 ∧ o = pP) := by
+  simp only [LeanHeap.ofList, lD, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr (.inl ⟨by simpa using he, rfl⟩)
+    · split at h
+      · next he => cases h; exact .inr (.inr ⟨by simpa using he, rfl⟩)
+      · cases h
+
+theorem delD : Deletion (LeanHeap.ofList lD) 0x40 [0x40] HD' where
+  nodup := by decide
+  head := rfl
+  lifo := ⟨1, by decide⟩
+  order := by
+    intro i hi
+    simp only [List.length_singleton, Nat.lt_one_iff] at hi; subst hi
+    exact ⟨wC, rfl, by decide +revert⟩
+  freed c hc := by simp at hc; subst hc; rfl
+  survivors c o hc hcF := by
+    rcases HD_some hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd (List.mem_singleton_self _) hcF
+    · exact ⟨1, by decide, by decide⟩
+    · exact ⟨1, by decide, by decide⟩
+  absent c hc := by
+    have hc' : c ≠ 0x100 := by rintro rfl; cases hc
+    show (if c = 0x100 then some rN1 else if c = 0x40 then none else LeanHeap.ofList lD c) = none
+    simp only [hc', ite_false]
+    split
+    · rfl
+    · exact hc
+
+theorem soundD : RCSoundMT (LeanHeap.ofList lD) extD :=
+  RCChecks.rcSoundMT_of_B (RCChecks.support_ofList (l := lD) (by decide)) (by decide)
+
+/-- `r` has no counted reference of its own besides the dropped one. -/
+theorem not_root : ¬ single 0x40 0x100 < extD 0x100 := by decide
+
+/-- **The derived borrow's receiver is kept and its slot unread**: `r` is
+reachable from `p`'s counted reference through `p`'s field
+(`Reachable.edge`), so the deletion does not free it, and it is the
+deletion on the heap whose `r` still holds `w`, with `r`'s slot put back. -/
+theorem derived : 0x100 ∉ [0x40] ∧ ∃ rc', HD' 0x100 = some ({ rN.1 with rc := rc' }, rN.2) ∧
+    Deletion ((LeanHeap.ofList lD).set 0x100 rW) 0x40 [0x40]
+      (HD'.set 0x100 ({ rW.1 with rc := rc' }, rW.2)) :=
+  Deletion.reslot_held soundD delD (by decide)
+    (.edge (a := 0x200) (o := pP) (.root (by decide)) rfl (by decide)) rfl rfl
 
 end PutCycleST
 

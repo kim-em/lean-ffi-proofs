@@ -16,16 +16,22 @@ call's drop of it, and a put into the null slot (`RefOp.Words`). So the
 projected drop runs on a heap whose ref `r` has a null slot, while the
 execution's runs on one whose `r` still holds the old word.
 
-The deletion cascade is the same on both, and frees neither `r` nor
-reads its slot, when the ref is held besides the dropped reference (the
-receiver argument of `lean_st_ref_put`, borrowed or owned, counted in
-`ext`): such an object is not freed (`Deletion.keeps_held`), and the
-deletion loop reads only the bodies of the objects it frees
-(`delLoop_reslot`). A cycle through the old word back to `r` therefore
-ends at `r`, whose count the cascade only decrements
+The deletion is the same on both, frees no `r` and reads no slot of it,
+when `r` is reachable from a reference counted outside the heap besides
+the dropped one (`ext`: the receiver argument's own counted reference,
+or, for a borrow derived from a parent's field, a counted reference to
+the parent's chain): such an object is not freed (`Deletion.keeps_reach`),
+and the model's deletion loop (`delLoop`) reads only the bodies of the
+objects it frees (`delLoop_reslot`). A cycle through the old word back to
+`r` therefore ends at `r`, whose count the deletion only decrements
 (`Deletion.reslot_held`; `tests/LeanObjectModelTests/RefST.lean`,
-`PutCycleST`). The deletion of the execution's heap is the projected
-deletion with `r`'s body put back, its count the same.
+`PutCycleST`): the deletion on the execution's heap is the projected one
+with `r`'s body put back, its count the same. This is a statement about
+the heap (`Deletion`), not the bytes, and about the drops the model's
+deletion transcribes: those in `DropPre`'s domain, an encoded heap's
+supported objects, whose deletion runs no finalizer and no task or
+promise handling (object.cpp:417-425, `lean_del_core_other`), which
+REFST-PUTFULL's domain asks (`RefOp.Words`).
 -/
 
 @[expose] public section
@@ -103,19 +109,51 @@ theorem Deletion.reslot {H H' : LeanHeap} {a r : Nat} {F : List Nat} {R R₀ : O
     · subst e; simp [LeanHeap.set] at hc
     · simp only [LeanHeap.set, e, ite_false] at hc ⊢; exact hD.absent c hc
 
+/-- **A drop keeps every object reachable from a reference held besides
+the dropped one**: the root of the path is not freed (`keeps_held`), and
+an object referred to by one the drop keeps is not exhausted, the
+keeping object's edge being counted in its count and not among the
+drops. This covers a borrow derived from a field of a kept parent. The
+dropped reference is counted outside the heap (`1 ≤ ext a`). -/
+theorem Deletion.keeps_reach {H H' : LeanHeap} {ext : Nat → Nat} {a r : Nat} {F : List Nat}
+    (hS : RCSoundMT H ext) (hD : Deletion H a F H') (ha : 1 ≤ ext a)
+    (hr : Reachable H (fun q => single a q < ext q) r) : r ∉ F := by
+  induction hr with
+  | root h => exact hD.keeps_held hS h
+  | @edge b c o _ hb hm ih =>
+    intro hc
+    obtain ⟨oc, n, hoc, hn, hle⟩ := hD.count_le hc
+    obtain ⟨S, hSup, hcount⟩ := hS
+    have hn' := hcount c oc n hoc hn
+    have hsub := edgesFrom_le_of_sub (H := H) (L := b :: F)
+      (List.nodup_cons.mpr ⟨ih, hD.nodup⟩) hSup.1 (fun x hx => by
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact hSup.2 x (by simp [hb])
+        · obtain ⟨o', h'⟩ := hD.mem_live hx; exact hSup.2 x (by simp [h'])) c
+    rw [edgesFrom_cons, hb] at hsub
+    have hpos : 0 < o.2.refs.count c := List.count_pos_iff.mpr hm
+    have hsa : single a c ≤ ext c := by
+      by_cases e : c = a
+      · subst e; simpa using ha
+      · simp [single, e]
+    simp only [Option.map_some, Option.getD_some] at hsub
+    omega
+
 /-- **The full-slot put's drop neither frees its ref nor reads its slot**
-(REFST-PUTFULL): when the ref `r` is held besides the dropped reference
-(`single a r < ext r`, the receiver argument of `lean_st_ref_put`), the
-deletion from the old word `a` on the projected heap (`r`'s slot null,
-`R`) does not free `r`, even through a cycle back to it, and it is the
-execution's deletion, on the heap with `r`'s body `R₀` (its slot still
-holding the old word), with `r`'s body put back and its count the
+(REFST-PUTFULL): when the ref `r` is reachable from a reference held
+outside the heap besides the dropped one (its own, as the receiver
+argument counted in `ext`, or a chain to a parent's field for a derived
+borrow), the deletion from the old word `a` on the projected heap
+(`r`'s slot null, `R`) does not free `r`, even through a cycle back to
+it, and it is the deletion on the heap with `r`'s body `R₀` (its slot
+still holding the old word), with `r`'s body put back and its count the
 same. -/
 theorem Deletion.reslot_held {H H' : LeanHeap} {ext : Nat → Nat} {a r : Nat} {F : List Nat}
-    {R R₀ : Obj} (hS : RCSoundMT H ext) (hD : Deletion H a F H') (hq : single a r < ext r)
+    {R R₀ : Obj} (hS : RCSoundMT H ext) (hD : Deletion H a F H') (ha : 1 ≤ ext a)
+    (hq : Reachable H (fun q => single a q < ext q) r)
     (hr : H r = some R) (hR : R₀.1 = R.1) :
     r ∉ F ∧ ∃ rc', H' r = some ({ R.1 with rc := rc' }, R.2) ∧
       Deletion (H.set r R₀) a F (H'.set r ({ R₀.1 with rc := rc' }, R₀.2)) :=
-  ⟨hD.keeps_held hS hq, hD.reslot (hD.keeps_held hS hq) hr hR⟩
+  ⟨hD.keeps_reach hS ha hq, hD.reslot (hD.keeps_reach hS ha hq) hr hR⟩
 
 end LeanObjectModel

@@ -1972,10 +1972,11 @@ and its exit are on main.
     refuted without it by a run meeting the others; the single-threaded
     `Ref.set` as a code, a take then a put, and the full-slot put's
     projection as a take, a drop and a put (REFST-PUTFULL) are lifted runs
-    (`tests/LeanObjectModelTests/RefST.lean`); the projected drop's cascade
-    neither frees the held receiver nor reads its slot, so the execution's
-    deletion (the slot still holding the old word) is the projected one
-    with the slot put back (`Deletion.reslot_held`,
+    (`tests/LeanObjectModelTests/RefST.lean`); the projected drop's deletion
+    neither frees a receiver reachable from a counted reference besides
+    the dropped one nor reads its slot, so the deletion on the execution's
+    heap (the slot still holding the old word) is the projected one with
+    the slot put back, as heaps (`Deletion.reslot_held`,
     `LeanObjectModel/PutFullSlot.lean`), with a run whose cascade cycles
     back to the receiver (`PutCycleST`). The sequential application
     results over such runs (the `SCallPost` forms and the nesting) are
