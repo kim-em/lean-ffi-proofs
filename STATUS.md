@@ -3435,7 +3435,7 @@ and its exit are on main.
     the discipline is kept through it
     (`DisciplineS.withRd`: the discipline reads no byte). It is no gap of
     `OwnStepM.alloc`: compiled code reaches `lean_alloc_array` only as
-    `lean_mk_empty_array_with_capacity`, at size 0 (lean.h:1105-1110; no
+    `lean_mk_empty_array_with_capacity`, at size 0 (lean.h:1108-1111; no
     other call in the compiler at v4.38.0-rc1), and its nonzero-size
     calls lie inside primitives `OwnStepM` takes whole; an FFI extern
     calling `lean_alloc_array` at a nonzero size directly is outside
