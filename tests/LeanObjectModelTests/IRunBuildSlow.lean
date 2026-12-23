@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.LentMark
+import LeanObjectModelTests.RelyBacked
 
 /-!
 # The restarts built with a slow-path mark (IRUN-BUILD-2b)
@@ -31,9 +32,14 @@ mark takes the slow path: its walk writes `xX` to `-2`.
   the discipline: `xX` at `-2` is a protected multi-threaded object no
   stable reach from the frame retains (`DisciplineP.retained`).
 
-No fixture here has another thread's step inside the walk: the lifts
-quantify over every segment at the rely step, but the only segment built
-is the solo one.
+* `segmentS`, `runOK_stutter`, `liftsS`: another thread's step inside
+  the slow walk. A stutter (`RelyBacked.Busy.stutter_of`) at the busy
+  state after the call's start is a backed rely step, `RunOK.other`
+  keeps what a restart carries across it, and the segment with it inside
+  keeps the discipline and `RunOK` (`MarkSegmentR.runOK`) and is one the
+  mark lifts and runs through. `MarkSpill`'s busy segment
+  (`RelyBacked.Busy.segmentPB`) cannot serve: its view has no allocator
+  record, so `HeapBacked`, which `RunOK` carries, fails there.
 -/
 
 namespace LeanObjectModelTests.IRunBuildSlow
@@ -113,19 +119,21 @@ theorem restartOKx {hf : Nat → Nat} {σ : RunState} {s : CallState} (hv : s.vi
 abbrev FinX : RunState → CallState → Prop := fun τ _ =>
   τ.g.V.heap 0x40 = some ({ xX.1 with rc := -2 }, xX.2) ∧ τ.g.CallIdle
 
-/-- **The slow mark of `xX` lifts at the backed rely step, and runs**
-(`IRun.iLiftsRLe_marks_ofDom`, `ILiftsR.run`): at `xQ₀ = ∅` the mark is
-ready (`MarkDom`, the frame holding `xX`), the restart is the one over
-`xV` (`restartOKx`), and `Fin` holds at every end state carrying the
+/-- **A slow mark of `xX` from `xs` lifts at the backed rely step, and
+runs through its segment** (`IRun.iLiftsRLe_marks_ofDom`, `ILiftsR.run`),
+for any segment ending with `xX` at `-2`: at `xQ₀ = ∅` the mark is ready
+(`MarkDom`, the frame holding `xX`), the restart is the one over `xV`
+(`restartOKx`), and `Fin` holds at every end state carrying the
 invariants at the mark's call state (its view `xX` at `-2`, idle as the
-entry is). Through `segmentB` the lift runs to a state at the event's
+entry is). Through the segment the lift runs to a state at the event's
 end. -/
-theorem liftsX (E : RuntimeEnv A) : ∃ reqs V rd, ∃ c p τ,
-    GRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStepB A [] xQ xhf) c p xs τ ∧
-      τ.At (xcs.withView V rd) ∧ FinX τ (xcs.withView V rd) ∧
+theorem lift_of_segment (E : RuntimeEnv A) {reqs : List Nat} {τ : RunState}
+    (hS : MarkSegmentR A [] xQ₀ xQ xhf (OtherStepB A [] xQ xhf) 0x40 reqs xs τ)
+    (hτ : τ.g.V.heap 0x40 = some ({ xX.1 with rc := -2 }, xX.2)) : ∃ c p τ',
+    GRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStepB A [] xQ xhf) c p xs τ' ∧
+      τ'.At (xcs.withView τ.g.V τ.g.rd) ∧ FinX τ' (xcs.withView τ.g.V τ.g.rd) ∧
       ILiftsR A [] xQ₀ xQ (fun _ => False) xhf (OtherStepB A [] xQ xhf) (fun _ => False) FinX xs xcs
-        [.mark 0x40 reqs V rd] := by
-  obtain ⟨reqs, τ, hS, hτ⟩ := segmentB
+        [.mark 0x40 reqs τ.g.V τ.g.rd] := by
   have hI : IRun E (fun _ => False) xcs [.mark 0x40 reqs τ.g.V τ.g.rd] (xcs.withView τ.g.V τ.g.rd) :=
     MarkSegmentP.iRun_of_laid (hS.toP fun _ _ _ _ h => OtherStepPB.toOtherStepP h)
       (fun _ h => h.elim) xM xdisc xlaid xs_at_cs (.inr (show 0 < xmine 0x40 by decide)) (.nil _)
@@ -143,7 +151,100 @@ theorem liftsX (E : RuntimeEnv A) : ∃ reqs V rd, ∃ c p τ,
   obtain ⟨c, p, τ', hrun, hA, hfin⟩ :=
     ILiftsR.run (fun _ _ _ _ h => OtherStepPB.toOtherStepP h) (fun _ h => h.elim) xM hI hL hE
       xs_at_cs xdisc xlaid xtoks
-  exact ⟨reqs, τ.g.V, τ.g.rd, c, p, τ', hrun, hA, hfin, hL⟩
+  exact ⟨c, p, τ', hrun, hA, hfin, hL⟩
+
+/-- **The slow mark of `xX` lifts, and runs through `segmentB`.** -/
+theorem liftsX (E : RuntimeEnv A) : ∃ reqs V rd, ∃ c p τ,
+    GRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStepB A [] xQ xhf) c p xs τ ∧
+      τ.At (xcs.withView V rd) ∧ FinX τ (xcs.withView V rd) ∧
+      ILiftsR A [] xQ₀ xQ (fun _ => False) xhf (OtherStepB A [] xQ xhf) (fun _ => False) FinX xs xcs
+        [.mark 0x40 reqs V rd] := by
+  obtain ⟨reqs, τ, hS, hτ⟩ := segmentB
+  obtain ⟨c, p, τ', h⟩ := lift_of_segment E hS hτ
+  exact ⟨reqs, τ.g.V, τ.g.rd, c, p, τ', h⟩
+
+/-! ### Another thread's step inside the slow walk
+
+`sM`, the state after the call's start of `xX`'s marking: busy, the
+call's record reserving `xX`. Another thread's stutter there
+(`RelyBacked.Busy.stutter_of`) is a backed rely step (`stutterM`), at
+which `RunOK.other` keeps what a restart carries (`runOK_stutter`). The
+segment with the stutter between the start and the walk's iterations
+(`segmentS`) keeps the discipline and `RunOK` (`MarkSegmentR.runOK`), and
+the mark lifts and runs through it (`liftsS`). -/
+
+/-- The state after the call's start of `xX`'s marking. -/
+abbrev sM : RunState := xs.markStart xhf 0x40 [0x40]
+
+/-- The call's start of the marking, at `xQ₀ = ∅`, is an own step. -/
+theorem hstM : ∃ c p, OwnStepM A [] xQ₀ xQ xhf c p xs sM := by
+  have hp : ∀ x ∈ [0x40], x = 0x40 := fun x hx => by simpa using hx
+  exact ⟨_, _, OwnStepM.markStart_of_private (A := A) (Ψ := []) (Q₀ := xQ₀) xdisc xlaid xidle xs_at xu
+    xhm markSetX preX fun x hx => by
+      rw [hp x hx]
+      exact ⟨fun h => h, fun h => xowned.1 h.accessible, xowned.2,
+        GState.not_reserved_nil rfl _, GState.not_pendReach_nil rfl _⟩⟩
+
+theorem busyM : ¬ sM.g.CallIdle := fun hi => by
+  have := hi (xs.markRecord xhf 0x40 [0x40]) (by simp [RunState.markStart])
+  simp [RunState.markRecord] at this
+
+theorem discM : Discipline xQ xhf sM := by
+  obtain ⟨_, _, h⟩ := hstM
+  exact (h.discipline_mut (fun _ h => h.elim) xM xdisc).2.1
+
+/-- **Another thread's stutter at the busy `sM` is a backed rely step.** -/
+theorem stutterM : OtherStepB A [] xQ xhf (fun _ => 0) (fun _ => 0) sM sM :=
+  ⟨RelyBacked.Busy.stutter_of sM rfl discM.committed, GState.BackingKept.refl _⟩
+
+/-- What a restart carries, at `sM`: from `xs`'s by the start, a busy
+walk step (`GRun.runOK` on the one step). -/
+theorem runOKM : RunOK xQ₀ xhf (fun _ => False) sM := by
+  obtain ⟨_, _, h⟩ := hstM
+  exact (GRun.runOK (R := OtherStepB A [] xQ xhf) hRBx (fun _ h => h.elim) xM
+    (.own ⟨h, .inr busyM⟩ (.done _)) xdisc (RunOK.of_restartOK (restartOKx rfl) xs_at_cs)).2
+
+/-- **`RunOK.other` at a real rely step inside the walk**: the stutter at
+the busy `sM`, its backing kept. -/
+theorem runOK_stutter : RunOK xQ₀ xhf (fun _ => False) sM :=
+  runOKM.other (OtherStepPB.otherStepP stutterM) discM (fun _ h => h.elim)
+    (OtherStepPB.heapBacked stutterM runOKM.backed)
+
+/-- **`xX`'s marking with another thread's step inside it**: the call's
+start, the stutter at `sM`, the walk's iterations and finish
+(`GRun.markSoloRun`), a segment at the backed rely step, its end with
+`xX` at `-2`. -/
+theorem segmentS : ∃ reqs τ, MarkSegmentR A [] xQ₀ xQ xhf (OtherStepB A [] xQ xhf) 0x40 reqs xs τ ∧
+    τ.g.V.heap 0x40 = some ({ xX.1 with rc := -2 }, xX.2) := by
+  obtain ⟨t, ht, hte⟩ := xrun
+  obtain ⟨c₄, p₄, s₁, V, rd, K, hrun, hfin, hrq, hW, -⟩ :=
+    GRun.markSoloRun (A := A) (Ψ := []) (Q₀ := xQ₀) xdisc xlaid xidle xs_at xhm markSetX
+      (fun _ _ h => h) ht hte
+  obtain ⟨c, p, hst⟩ := hstM
+  refine ⟨_, _, ⟨xidle, xidle, .inr ⟨_, _, _, _, _, _, sM, s₁, hst, busyM,
+    ⟨xs.markRecord xhf 0x40 [0x40], by simp [RunState.markStart], rfl, rfl⟩,
+    .env stutterM (hrun.mono (fun _ _ _ _ h => h) (fun _ _ _ _ h => h.elim)), hfin, hrq⟩⟩, ?_⟩
+  show V.heap 0x40 = _
+  rw [hW.1]; decide
+
+/-- **The segment with the stutter keeps the discipline and what a
+restart carries** (`MarkSegmentR.runOK`, its rely case taken). -/
+example : ∃ reqs τ, MarkSegmentR A [] xQ₀ xQ xhf (OtherStepB A [] xQ xhf) 0x40 reqs xs τ ∧
+    Discipline xQ xhf τ ∧ RunOK xQ₀ xhf (fun _ => False) τ := by
+  obtain ⟨reqs, τ, hS, -⟩ := segmentS
+  exact ⟨reqs, τ, hS, hS.runOK hRBx (fun _ h => h.elim) xM xdisc
+    (RunOK.of_restartOK (restartOKx rfl) xs_at_cs)⟩
+
+/-- **The slow mark of `xX` lifts, and runs through `segmentS`**, the
+other thread's step inside the walk. -/
+theorem liftsS (E : RuntimeEnv A) : ∃ reqs V rd, ∃ c p τ,
+    GRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStepB A [] xQ xhf) c p xs τ ∧
+      τ.At (xcs.withView V rd) ∧ FinX τ (xcs.withView V rd) ∧
+      ILiftsR A [] xQ₀ xQ (fun _ => False) xhf (OtherStepB A [] xQ xhf) (fun _ => False) FinX xs xcs
+        [.mark 0x40 reqs V rd] := by
+  obtain ⟨reqs, τ, hS, hτ⟩ := segmentS
+  obtain ⟨c, p, τ', h⟩ := lift_of_segment E hS hτ
+  exact ⟨reqs, τ.g.V, τ.g.rd, c, p, τ', h⟩
 
 /-- **At `Q₀ = xQ` the mark of `xX` is not ready**: not on the fast path
 (`xX` unshared), not in the mark domain (`LentMark.not_markDom`). -/
