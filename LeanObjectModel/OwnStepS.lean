@@ -15,7 +15,9 @@ thread's, the call being thread `tid` and its edge writers those whose
 destinations satisfy `cw`:
 - `prim`: a whole primitive, `OwnStepM.prim` with the primitive an
   `EnvPrimX` one (no test and add at a shared, unfrozen count at once);
-- `check`: the call's passed test, its record `.staleCheck tid a` opened;
+- `check`: the call's passed test, its record `.staleCheck tid a` opened,
+  at an address the call reaches or one of its writers does (a copy parks
+  the source, which may hold the call's only way to an element);
 - `land`: the call's add landing and retiring that record (`CheckedLand tid`),
   its `n` references the call's;
 - `staleSkip`: the call's test failing at a stale frozen count, its batch
@@ -23,14 +25,35 @@ destinations satisfy `cw`:
 - `writer`: a step of one of the call's edge writers (`PendStepX`'s
   `start`, `store`, `finish`), the references the writer parks
   (`EdgeWriter.parked`) moved out of the call's at its start and back at
-  its finish (`callPark`);
+  its finish (`callPark`), what it parks the call's (`consumed`: the
+  call's references and those its writers park cover what the step
+  consumes and what its writers park after it), a writer it starts on a
+  destination outside the caller's protected objects (`fresh`: the start
+  writes the destination's size word);
 - `writerSettle`, `writerLand`: the call's writer's outstanding slots
   settled (`WriterSettle`, `WriterLand tid`), the references the slots'.
 `alloc`, `update`, `thunk`, `refx` and `walk` are `OwnStepM`'s, premises
 copied literally. No step of the call closes a passed test's record
 without its add. That the call's own landing follows its check with only
 other threads' steps between, and that its writers' steps come in the
-runtime's order, is the run's (`GRunS`).
+runtime's order, is the run's (`GRunS`); which writers are the call's
+(`cw`) is also the run's, from the call's own starts.
+
+What a step does not pin down, over-approximations sound for the rely:
+- a passed test (`PendStepX.staleCheck`, as `EnvStepX`'s) may find a
+  current count at or below `LEAN_RC_STICKY`, as a relaxed read of an
+  older, unfrozen count, whether or not this run had one for it to read
+  (a fill's next chunk after its previous chunk froze the count, on the
+  same thread, is one such: per-actor coherence is the OPSPLIT 3, part 5
+  witness's);
+- a record `.staleCheck tid a` carries neither its batch's size nor the
+  writer it serves, so a check a writer's slot made may be landed as a
+  direct add (`land`, at an address the call reaches), the references
+  then the call's and the slots still owed: a run as if the call had made
+  a direct increment there;
+- `CheckedLand` asks for the record in flight, not for a check earlier in
+  the run: a run entered with a record of the call's in flight is the
+  caller's account (`GRunS`'s entry).
 
 The definitions are trusted (docs/TRUST.md); the lemmas are proved.
 -/
@@ -111,7 +134,8 @@ inductive OwnStepS (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (tid
       (c0 : c = fun _ => 0) (p0 : p = fun _ => 0) :
       OwnStepS A Ψ Q Qm tid cw hf c p s s'
   | check {s s' : RunState} {a : Nat} (step : PendStepX A c p s.g s'.g)
-      (rec : s'.g.pend = .staleCheck tid a :: s.g.pend) (access : CallAccessible hf s a)
+      (rec : s'.g.pend = .staleCheck tid a :: s.g.pend)
+      (access : CallAccessible hf s a ∨ ∃ w ∈ s.g.writers, cw w.dst ∧ s.g.OpReach (.writer w) a)
       (mine : s'.mine = s.mine) (mineTok : s'.mineTok = s.mineTok) (hfTok : s'.hfTok = s.hfTok)
       (idle : s.g.CallIdle) :
       OwnStepS A Ψ Q Qm tid cw hf c p s s'
@@ -127,7 +151,8 @@ inductive OwnStepS (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (tid
       OwnStepS A Ψ Q Qm tid cw hf c p s s'
   | writer {s s' : RunState} (step : PendStepX A c p s.g s'.g)
       (own : ∀ op, s'.g.pend.count op ≠ s.g.pend.count op → ∃ w, op = .writer w ∧ cw w.dst)
-      (consumed : ∀ q, c q ≤ s.mine q + s.g.callPark cw q)
+      (consumed : ∀ q, c q + s'.g.callPark cw q ≤ s.mine q + s.g.callPark cw q + p q)
+      (fresh : ∀ w ∈ s'.g.writers, w.dst ∉ s.g.writers.map (·.dst) → ¬ Q w.dst)
       (mine : s'.mine = fun q => s.mine q + s.g.callPark cw q + p q - c q - s'.g.callPark cw q)
       (access : ∀ x, (s'.g.V.heap x ≠ s.g.V.heap x ∨ 0 < p x) →
         s.g.V.heap x = none ∨ CallAccessible hf s x ∨
