@@ -29,8 +29,10 @@ lean.h:686-688) and then, if it passed, its add (lean.h:733-739):
   count, which it writes, or a frozen one, where it skips), `incCheck`
   then `incLand` (the passed test, a `.staleCheck tid a` record, then
   its landing, `CheckedLand`, which writes: the call's next own step,
-  `GRunS.Seq`'s `seqCheck`), or `incStale` (a failed test that read an
-  older frozen count, `StaleSkip`, one `skippedInc`).
+  `GRunS.Seq`'s `seqCheck`), or `incStale` (a failed test, its read
+  possibly older than the current count, at a frozen count: `StaleSkip`,
+  one `skippedInc`; the step does not establish an older read, a skip at
+  the current frozen count being one too).
 
 It is the run of a big-number call: big numbers are byte arrays
 (`ByteArray`, Lean's `Init.Data.Nat.BigRuntime`), whose primitives run no
@@ -46,8 +48,9 @@ Proved, from a state of the ownership discipline and the sequencing
 witness from no writer of the call's (`Q₀ = Q`, `P = ⊥`): `TempRun.inv`'s
 statement (`TempRunS.inv`), the window (`TempRunS.bigTempLive`, through
 the adapter), the boundary (`TempRunS.boundary`), composition
-(`TempRunS.append`), and, for a protected argument, the history premise
-(`TempRunS.history`) and the residue's sign with no premise on the
+(`TempRunS.append`), and, for a protected argument (`Q a`), the history
+premise (`TempRunS.history`) and, at a closed log (a `TempWord` with
+`tempExcess = 0`), the residue's sign with no separate premise on the
 history (`TempRunS.boundary_sign`). The history is not `TempRun`'s
 (`FrozenStays`): over the split steps a count frozen at a skip need not
 stay frozen, and the band a later drop finds comes from the ledger. The
@@ -157,8 +160,10 @@ separate premise of the theorems.
   else changed; the retain open;
 - `incLand`: the open retain's add landing (`CheckedLand tid a 1`), which
   writes; one more held temporary, logged as a write;
-- `incStale`: the call's failed test of `a` at an older frozen count
-  (`StaleSkip a 1`), one `skippedInc a`; one more, logged as a skip;
+- `incStale`: the call's failed test of `a`, its read possibly older than
+  the current count, at a frozen count (`StaleSkip a 1`, which also admits
+  a skip at the current frozen count), one `skippedInc a`; one more,
+  logged as a skip;
 - `dec`: `TempRun.dec`'s, logged with the count found: a whole drop, its
   never-freed test and its add one step (not split here: OP3-5);
 - `own`: any other step of the call, no temporary retain open, that

@@ -3436,15 +3436,18 @@ and its exit are on main.
     a count: its test may read an older count than its add lands on. So a
     retain is a whole primitive (`incImm`), a passed test then its
     landing (`incCheck`, `incLand`, paired through the open-retain index
-    `k`, from a closed start), or a stale skip (`incStale`). A whole
+    `k`, from a closed start), or a stale skip (`incStale`: a failed test
+    at a frozen count, its read possibly older; the step does not
+    establish an older read). A whole
     retain's and a store's effects are derived from the primitive and the
     allocator (`EnvPrimX.incOne`, `AllocStep.adopt_new`), not restated.
     Only the call's retains are split; its own drops stay whole (OP3-5,
     below). Proved, at `Q₀ = Q` and
     `P = ⊥`: `TempRunS.inv`, `.bigTempLive` (through the adapter
     `TempEv.toLog`), `.boundary`, `.append`, `.history` and
-    `.boundary_sign`, the residue's sign with no premise on the history,
-    in the model where the call's own drops are atomic and only its
+    `.boundary_sign`, the residue's sign for a protected argument
+    (`Q a`) at a closed log (a `TempWord` with `tempExcess = 0`), with no
+    separate premise on the history, in the model where the call's own drops are atomic and only its
     retains are split (the split drop is OP3-5's).
     After a skip the count stays multi-threaded above
     `LEAN_RC_STUCK_ST`: `Rely` for the legacy forms, and for a landing
