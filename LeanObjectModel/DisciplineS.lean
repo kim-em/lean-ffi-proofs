@@ -3526,6 +3526,32 @@ theorem GState.callParked_idle {g : GState} (h : g.CallIdle) (q : Nat) : g.callP
   rw [List.map_congr_left (g := fun _ => 0) fun r hr => by rw [h r hr]; rfl, List.map_const']
   simp
 
+/-- A start's writer adds its parks to the call's. -/
+theorem GState.callPark_start {g g' : GState} {w : EdgeWriter} {W : List Nat}
+    (hpend : g'.pend = .writer w :: g.pend) (hdsts : ∀ w' ∈ g.writers, w'.dst ≠ w.dst) (q : Nat) :
+    g'.callPark (· ∈ w.dst :: W) q = g.callPark (· ∈ W) q + w.parked q := by
+  have hwr : g'.writers = w :: g.writers := by
+    unfold GState.writers; rw [hpend]; simp [PendingOp.writer?]
+  unfold GState.callPark
+  rw [hwr]
+  have hf' : (g.writers.filter fun v => decide (v.dst ∈ w.dst :: W)) =
+      g.writers.filter fun v => decide (v.dst ∈ W) :=
+    List.filter_congr fun v hv => by simp [hdsts v hv]
+  simp only [List.filter_cons, List.mem_cons, true_or, decide_true, ↓reduceIte, List.map_cons,
+    List.sum_cons]
+  simp only [List.mem_cons] at hf'
+  rw [hf']; omega
+
+/-- A finish's writer takes its parks from the call's. -/
+theorem GState.callPark_finish {g g' : GState} {w : EdgeWriter} {W : List Nat}
+    (hpend : g'.pend = g.pend.erase (.writer w)) (hop : .writer w ∈ g.pend) (hW : w.dst ∈ W)
+    (q : Nat) : g'.callPark (· ∈ W) q + w.parked q = g.callPark (· ∈ W) q := by
+  rw [GState.callPark_eq_sum, GState.callPark_eq_sum, hpend]
+  have := List.sum_map_erase (F := fun op => match op with
+    | .writer w => if w.dst ∈ W then w.parked q else 0
+    | _ => 0) hop
+  simp only [hW, ↓reduceIte] at this; exact this
+
 section OwnStart
 
 variable {s s' : RunState} {w : EdgeWriter}
@@ -3566,16 +3592,8 @@ theorem DisciplineS.ownStart {P : Nat → Prop} {W : List Nat} (hd : DisciplineS
     unfold GState.markHeld; rw [hmarks]
   have hpkH : ∀ q, s'.g.parkedHeld q = s.g.parkedHeld q + w.parked q := fun q => by
     unfold GState.parkedHeld; rw [hmH, hpH]; omega
-  have hcP : ∀ q, s'.g.callPark (· ∈ w.dst :: W) q = s.g.callPark (· ∈ W) q + w.parked q := fun q => by
-    unfold GState.callPark
-    rw [hwr]
-    have hf' : (s.g.writers.filter fun v => decide (v.dst ∈ w.dst :: W)) =
-        s.g.writers.filter fun v => decide (v.dst ∈ W) :=
-      List.filter_congr fun v hv => by simp [hdsts v hv]
-    simp only [List.filter_cons, List.mem_cons, true_or, decide_true, ↓reduceIte, List.map_cons,
-      List.sum_cons]
-    simp only [List.mem_cons] at hf'
-    rw [hf']; omega
+  have hcP : ∀ q, s'.g.callPark (· ∈ w.dst :: W) q = s.g.callPark (· ∈ W) q + w.parked q :=
+    GState.callPark_start hpend hdsts
   have hmine : ∀ q, s'.mine q + w.parked q = s.mine q := fun q => by rw [hm]; have := hle q; simp only; omega
   have hres : ∀ x, s'.g.Reserved x ↔ s.g.Reserved x := fun x => by unfold GState.Reserved; rw [hmarks]
   have hmk : ∀ x, s'.g.Marked x ↔ s.g.Marked x := fun x => by unfold GState.Marked; rw [hmarks]
@@ -3802,12 +3820,8 @@ theorem DisciplineS.ownFinish {P : Nat → Prop} {W : List Nat} (hd : Discipline
     unfold GState.markHeld; rw [hmarks]
   have hpkH : ∀ q, s'.g.parkedHeld q + w.parked q = s.g.parkedHeld q := fun q => by
     unfold GState.parkedHeld; rw [hmH]; have := hpH q; omega
-  have hcP : ∀ q, s'.g.callPark (· ∈ W) q + w.parked q = s.g.callPark (· ∈ W) q := fun q => by
-    rw [GState.callPark_eq_sum, GState.callPark_eq_sum, hpend]
-    have := List.sum_map_erase (F := fun op => match op with
-      | .writer w => if w.dst ∈ W then w.parked q else 0
-      | _ => 0) hop
-    simp only [hW, ↓reduceIte] at this; exact this
+  have hcP : ∀ q, s'.g.callPark (· ∈ W) q + w.parked q = s.g.callPark (· ∈ W) q :=
+    GState.callPark_finish hpend hop hW
   have hres : ∀ x, s'.g.Reserved x ↔ s.g.Reserved x := fun x => by unfold GState.Reserved; rw [hmarks]
   have hmk : ∀ x, s'.g.Marked x ↔ s.g.Marked x := fun x => by unfold GState.Marked; rw [hmarks]
   have hcr : ∀ x, ¬ s.g.CallReserved x := hidle.not_callReserved
@@ -4096,6 +4110,30 @@ theorem GState.writer_node_ne_dst {g : GState} {w v : EdgeWriter} (hw : .writer 
     simp [PendingOp.parked, EdgeWriter.parked, hop, hy] at e2
   · cases hy
 
+/-- A writer's record is in flight once, its destination's one parked reference its own. -/
+theorem GState.writer_count_one {g : GState} {w : EdgeWriter} (hmem : .writer w ∈ g.pend)
+    (hph : g.pendHeld w.dst ≤ 1) : g.pend.count (.writer w) = 1 := by
+  have h1 : g.pend.count (.writer w) * w.parked w.dst ≤ g.pendHeld w.dst :=
+    List.count_mul_le_sum (fun op : PendingOp => op.parked w.dst) (.writer w) g.pend
+  have h2 := w.parked_dst
+  have h3 := List.count_pos_iff.mpr hmem
+  have h4 := Nat.le_mul_of_pos_right (g.pend.count (.writer w)) (show 0 < w.parked w.dst by omega)
+  omega
+
+/-- A store's writer moves in what a fill parked before its first slot. -/
+theorem GState.callPark_store {g g' : GState} {w : EdgeWriter} {a : Nat} {W : List Nat}
+    (hpend : g'.pend = g.pend.map (fun op => if op = .writer w then .writer (w.stored a) else op))
+    (hk : g.pend.count (.writer w) = 1) (hW : w.dst ∈ W) (hfill : ∀ v, w.op = .fill v → a = v)
+    (q : Nat) :
+    g'.callPark (· ∈ W) q + (if w.movesIn a && q == a then 1 else 0) = g.callPark (· ∈ W) q := by
+  rw [GState.callPark_eq_sum, GState.callPark_eq_sum, hpend]
+  have e : (w.stored a).dst = w.dst := rfl
+  have := List.sum_map_subst (fun op : PendingOp => match op with
+      | .writer w => if w.dst ∈ W then w.parked q else 0
+      | _ => 0) (x := .writer w) (y := .writer (w.stored a))
+    (by simp only [e, hW, ↓reduceIte]; exact EdgeWriter.parked_stored hfill q) g.pend
+  rw [hk, Nat.one_mul] at this; exact this
+
 section OwnStore
 
 variable {s s' : RunState} {w : EdgeWriter}
@@ -4155,13 +4193,7 @@ theorem DisciplineS.ownStore {P : Nat → Prop} {W : List Nat} (hd : DisciplineS
   -- the writer's record is the one in flight
   have hph1 : s.g.pendHeld w.dst ≤ 1 := by
     have := hd.committed w.dst; have := hwf.held; omega
-  have hk : s.g.pend.count (.writer w) = 1 := by
-    have h1 : s.g.pend.count (.writer w) * w.parked w.dst ≤ s.g.pendHeld w.dst :=
-      List.count_mul_le_sum (fun op : PendingOp => op.parked w.dst) (.writer w) s.g.pend
-    have h2 := w.parked_dst
-    have h3 := List.count_pos_iff.mpr hmem
-    have h4 := Nat.le_mul_of_pos_right (s.g.pend.count (.writer w)) (show 0 < w.parked w.dst by omega)
-    omega
+  have hk : s.g.pend.count (.writer w) = 1 := GState.writer_count_one hmem hph1
   have hc := EdgeWriter.parked_stored hfill
   have hpH : ∀ q, s'.g.pendHeld q + (if w.movesIn a && q == a then 1 else 0) = s.g.pendHeld q :=
     fun q => by
@@ -4175,14 +4207,7 @@ theorem DisciplineS.ownStore {P : Nat → Prop} {W : List Nat} (hd : DisciplineS
       (y := .writer (w.stored a)) (δ := 0) (by simp [PendingOp.acquires]) s.g.pend
     simpa using this
   have hcP : ∀ q, s'.g.callPark (· ∈ W) q + (if w.movesIn a && q == a then 1 else 0) =
-      s.g.callPark (· ∈ W) q := fun q => by
-    rw [GState.callPark_eq_sum, GState.callPark_eq_sum, hpend]
-    have e : (w.stored a).dst = w.dst := rfl
-    have := List.sum_map_subst (fun op : PendingOp => match op with
-        | .writer w => if w.dst ∈ W then w.parked q else 0
-        | _ => 0) (x := .writer w) (y := .writer (w.stored a))
-      (by simp only [e, hW, ↓reduceIte]; exact hc q) s.g.pend
-    rw [hk, Nat.one_mul] at this; exact this
+      s.g.callPark (· ∈ W) q := GState.callPark_store hpend hk hW hfill
   have hcPw : ∀ q, w.parked q ≤ s.g.callPark (· ∈ W) q := fun q => by
     rw [GState.callPark_eq_sum]
     have := List.count_mul_le_sum (fun op : PendingOp => match op with
@@ -4406,6 +4431,196 @@ theorem DisciplineS.ownStore {P : Nat → Prop} {W : List Nat} (hd : DisciplineS
       exact hd.writerStale v hv (ed ▸ hvW) y hr' x hc' }
 
 end OwnStore
+
+section OwnWriterStep
+
+variable {s s' : RunState}
+
+/-- What the call's writers park depends on the attribution at their destinations alone. -/
+theorem GState.callPark_congrP {g : GState} {cw cw' : Nat → Prop} [DecidablePred cw]
+    [DecidablePred cw'] (h : ∀ v ∈ g.writers, (cw v.dst ↔ cw' v.dst)) (q : Nat) :
+    g.callPark cw q = g.callPark cw' q := by
+  unfold GState.callPark
+  rw [List.filter_congr (q := fun w => decide (cw' w.dst)) fun w hw => decide_eq_decide.mpr (h w hw)]
+
+/-- A destination in flight before the step is the call's after it as before. -/
+theorem GState.mem_callW_old {g g' : GState} {W : List Nat} {d : Nat}
+    (hd : d ∈ g.writers.map (·.dst)) : (d ∈ W ∨ d ∈ g.callW W g') ↔ d ∈ W := by
+  refine ⟨fun h => h.elim id fun h => ?_, .inl⟩
+  unfold GState.callW at h
+  simp only [List.mem_filter, decide_eq_true_eq] at h
+  exact h.2.resolve_right fun hn => hn hd
+
+theorem GState.mem_callW {g g' : GState} {W : List Nat} {d : Nat} (hd : d ∈ g'.writers.map (·.dst)) :
+    d ∈ g.callW W g' ↔ (d ∈ W ∨ d ∉ g.writers.map (·.dst)) := by
+  unfold GState.callW
+  simp only [List.mem_filter, decide_eq_true_eq, hd, true_and]
+
+/-- **The call's writer step keeps the discipline** (`OwnStepS.writer`), its
+index the call's writers after it (`GState.callW`, as `GRunS.Seq.own`): a
+start (`DisciplineS.ownStart`), a store (`DisciplineS.ownStore`) or a
+finish (`DisciplineS.ownFinish`); its other arms change the count of an
+operation that is no writer, which the step's `own` excludes. -/
+theorem DisciplineS.ownWriter {P : Nat → Prop} {W : List Nat} {c p : Nat → Nat}
+    (hd : DisciplineS Q P hf W s) (step : PendStepX A c p s.g s'.g)
+    (own : ∀ op, s'.g.pend.count op ≠ s.g.pend.count op →
+      ∃ w, op = .writer w ∧ (w.dst ∈ W ∨ w.dst ∈ s.g.callW W s'.g))
+    (consumed : ∀ q, c q + s'.g.callPark (fun d => d ∈ W ∨ d ∈ s.g.callW W s'.g) q ≤
+      s.mine q + s.g.callPark (fun d => d ∈ W ∨ d ∈ s.g.callW W s'.g) q + p q)
+    (mine : s'.mine = fun q => s.mine q + s.g.callPark (fun d => d ∈ W ∨ d ∈ s.g.callW W s'.g) q +
+      p q - c q - s'.g.callPark (fun d => d ∈ W ∨ d ∈ s.g.callW W s'.g) q)
+    (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok) (idle : s.g.CallIdle) :
+    DisciplineS Q P hf (s.g.callW W s'.g) s' := by
+  have hold : ∀ q, s.g.callPark (fun d => d ∈ W ∨ d ∈ s.g.callW W s'.g) q =
+      s.g.callPark (· ∈ W) q :=
+    GState.callPark_congrP fun v hv => GState.mem_callW_old (List.mem_map_of_mem hv)
+  have hno : ∀ op, (∀ w, op ≠ .writer w) → s'.g.pend.count op = s.g.pend.count op :=
+    fun op hop => Classical.byContradiction fun hne => by
+      obtain ⟨w, e, -⟩ := own op hne; exact hop w e
+  have hmap0 : ∀ (l : List PendingOp) (x y : PendingOp), y ≠ x →
+      (l.map fun op => if op = x then y else op).count x = 0 := fun l x y hxy =>
+    List.count_eq_zero.mpr fun hm => by
+      obtain ⟨b, -, e⟩ := List.mem_map.mp hm
+      by_cases hb : b = x
+      · simp only [hb, ↓reduceIte] at e; exact hxy e
+      · simp only [hb, ↓reduceIte] at e
+  have step0 := step
+  generalize hg : s.g = g at step
+  generalize hg' : s'.g = g' at step
+  cases step with
+  | @start _ _ w h cap hcur hout hdst _ hrc hsz hnD hnR hheld1 hns hneg hdsts hsrc _ hV hheld hL hD
+      hdels hraw hresv hmarks hpend _ _ =>
+    subst hg hg'
+    have hcw : w.dst ∈ W ∨ w.dst ∈ s.g.callW W s'.g := by
+      obtain ⟨v, e, hv⟩ := own (.writer w) (by rw [hpend]; simp)
+      cases e; exact hv
+    have hwr : s'.g.writers = w :: s.g.writers := by
+      unfold GState.writers; rw [hpend]; simp [PendingOp.writer?]
+    have hnew : ∀ v ∈ s'.g.writers, ((v.dst ∈ W ∨ v.dst ∈ s.g.callW W s'.g) ↔ v.dst ∈ w.dst :: W) :=
+      fun v hv => by
+        rw [hwr] at hv
+        rcases List.mem_cons.mp hv with rfl | hv
+        · exact ⟨fun _ => List.mem_cons_self, fun _ => hcw⟩
+        · rw [GState.mem_callW_old (List.mem_map_of_mem hv), List.mem_cons]
+          exact ⟨.inr, fun h => h.resolve_left (hdsts v hv)⟩
+    have hcp : ∀ q, s'.g.callPark (fun d => d ∈ W ∨ d ∈ s.g.callW W s'.g) q =
+        s.g.callPark (· ∈ W) q + w.parked q := fun q => by
+      rw [GState.callPark_congrP hnew, GState.callPark_start hpend hdsts]
+    have hd1 := hd.ownStart step0 hV hheld hL hD hdels hraw hresv hmarks hpend hcur hout hdst hrc hsz
+      hnD hnR hheld1 hns hneg hdsts hsrc
+      (by funext q; rw [mine]; simp only; rw [hold, hcp]; omega)
+      (fun q => by have := consumed q; rw [hold, hcp] at this; omega) hmt hht idle
+    refine DisciplineS.congrW (fun v hv => ?_) hd1
+    have hvd : v.dst ∈ s'.g.writers.map (·.dst) := List.mem_map_of_mem hv
+    rw [GState.mem_callW hvd]
+    rw [hwr] at hv
+    rcases List.mem_cons.mp hv with rfl | hv
+    · refine ⟨fun _ => List.mem_cons_self, fun _ => .inr fun hm => ?_⟩
+      obtain ⟨v', hv', e⟩ := List.mem_map.mp hm
+      exact hdsts v' hv' e
+    · rw [List.mem_cons]
+      exact ⟨fun h => .inr (h.resolve_right fun hn => hn (List.mem_map_of_mem hv)),
+        fun h => .inl (h.resolve_left (hdsts v hv))⟩
+  | @store _ _ w h cap xs a hmem _ hdst hlen hcopy hfill _ _ hV hheld hL hD hdels hraw hresv hmarks
+      hpend _ _ _ _ _ _ =>
+    subst hg hg'
+    have hwm : w ∈ s.g.writers := List.mem_filterMap.2 ⟨_, hmem, rfl⟩
+    have hwr' : s'.g.writers = s.g.writers.map fun x => if x = w then w.stored a else x := by
+      unfold GState.writers; rw [hpend, PendingOp.writers_map]
+    have hdsts : s'.g.writers.map (·.dst) = s.g.writers.map (·.dst) := by
+      rw [hwr', List.map_map]
+      refine List.map_congr_left fun x _ => ?_
+      by_cases e : x = w
+      · subst e; simp only [Function.comp, ↓reduceIte]; rfl
+      · simp only [Function.comp, e, ↓reduceIte]
+    have hW : w.dst ∈ W := by
+      obtain ⟨v, e, hv⟩ := own (.writer w) (by
+        rw [hpend, hmap0 _ _ _ (fun e => by
+          injection e with e; have := congrArg EdgeWriter.cursor e; simp [EdgeWriter.stored] at this)]
+        have := List.count_pos_iff.mpr hmem; omega)
+      cases e; exact (GState.mem_callW_old (List.mem_map_of_mem hwm)).mp hv
+    have hph1 : s.g.pendHeld w.dst ≤ 1 := by
+      have := hd.committed w.dst; have := (hd.pendingEdge.wf w hwm).held; omega
+    have hk := GState.writer_count_one hmem hph1
+    have hnew : ∀ q, s'.g.callPark (fun d => d ∈ W ∨ d ∈ s.g.callW W s'.g) q =
+        s'.g.callPark (· ∈ W) q :=
+      GState.callPark_congrP fun v hv => GState.mem_callW_old (by rw [← hdsts]; exact List.mem_map_of_mem hv)
+    have hcp := GState.callPark_store (W := W) hpend hk hW hfill
+    have hd1 := hd.ownStore step0 hmem hW hdst hlen hcopy hfill hV hheld hL hD hdels hraw hresv hmarks
+      hpend (by funext q; rw [mine]; simp only; rw [hold, hnew]; have := hcp q; omega) hmt hht idle
+    refine DisciplineS.congrW (fun v hv => ?_) hd1
+    rw [GState.mem_callW (List.mem_map_of_mem hv), ← hdsts]
+    exact ⟨fun h => h.resolve_right fun hn => hn (List.mem_map_of_mem hv), .inl⟩
+  | @finish _ _ w o hmem _ hout _ _ hV _ hheld hL hD hdels hraw hresv hmarks hpend =>
+    subst hg hg'
+    have hwm : w ∈ s.g.writers := List.mem_filterMap.2 ⟨_, hmem, rfl⟩
+    have hwr : s'.g.writers = s.g.writers.erase w := by
+      unfold GState.writers; rw [hpend, PendingOp.writers_erase_writer]
+    have hwb : ∀ {v}, v ∈ s'.g.writers → v ∈ s.g.writers := fun hv => by
+      rw [hwr] at hv; exact List.mem_of_mem_erase hv
+    have hW : w.dst ∈ W := by
+      obtain ⟨v, e, hv⟩ := own (.writer w) (by
+        rw [hpend, List.count_erase_self]; have := List.count_pos_iff.mpr hmem; omega)
+      cases e; exact (GState.mem_callW_old (List.mem_map_of_mem hwm)).mp hv
+    have hnew : ∀ q, s'.g.callPark (fun d => d ∈ W ∨ d ∈ s.g.callW W s'.g) q =
+        s'.g.callPark (· ∈ W) q :=
+      GState.callPark_congrP fun v hv => GState.mem_callW_old (List.mem_map_of_mem (hwb hv))
+    have hcp := GState.callPark_finish (W := W) hpend hmem hW
+    have hd1 := hd.ownFinish step0 hV hheld hL hD hdels hraw hresv hmarks hpend hwm hW hout
+      (by funext q; rw [mine]; simp only; rw [hold, hnew]; have := hcp q; omega) hmt hht idle
+    refine DisciplineS.congrW (fun v hv => ?_) hd1
+    rw [GState.mem_callW (List.mem_map_of_mem hv)]
+    exact ⟨fun h => h.resolve_right fun hn => hn (List.mem_map_of_mem (hwb hv)), .inl⟩
+  | @begin _ _ a n l _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp _ _ =>
+    subst hg hg'
+    have := hno (.acquire a n l) fun _ e => by cases e
+    rw [hp] at this; simp at this
+  | @commit _ _ a n l _ _ hmem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    subst hg hg'
+    have := hno (.acquire a n l) fun _ e => by cases e
+    rw [hp, List.count_erase_self] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @getOpen _ _ x v _ _ l _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp _ _ =>
+    subst hg hg'
+    have := hno (.refGet x v .open l) fun _ e => by cases e
+    rw [hp] at this; simp at this
+  | @getInc _ _ x v l hmem _ _ _ _ _ _ _ _ hp =>
+    subst hg hg'
+    have := hno (.refGet x v .open l) fun _ e => by cases e
+    rw [hp, hmap0 _ _ _ (by simp)] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @getCheck _ _ x v l _ hmem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    subst hg hg'
+    have := hno (.refGet x v .open l) fun _ e => by cases e
+    rw [hp, hmap0 _ _ _ (by simp)] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @getCommit _ _ x v l _ _ hmem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    subst hg hg'
+    have := hno (.refGet x v .checked l) fun _ e => by cases e
+    rw [hp, hmap0 _ _ _ (by simp)] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @getSkip _ _ x v l _ hmem _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    subst hg hg'
+    have := hno (.refGet x v .open l) fun _ e => by cases e
+    rw [hp, hmap0 _ _ _ (by simp)] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @getClose _ _ x v _ _ l hmem _ _ _ _ _ _ _ _ _ _ _ _ hp _ _ _ _ =>
+    subst hg hg'
+    have := hno (.refGet x v .incd l) fun _ e => by cases e
+    rw [hp, List.count_erase_self] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @relCheck _ _ t a _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    subst hg hg'
+    have := hno (.release t a) fun _ e => by cases e
+    rw [hp] at this; simp at this
+  | @relCommit _ _ t a _ hmem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    subst hg hg'
+    have := hno (.release t a) fun _ e => by cases e
+    rw [hp, List.count_erase_self] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @relAbort _ _ t a hmem _ _ _ _ _ _ _ _ _ _ hp =>
+    subst hg hg'
+    have := hno (.release t a) fun _ e => by cases e
+    rw [hp, List.count_erase_self] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @staleCheck _ _ t a _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    subst hg hg'
+    have := hno (.staleCheck t a) fun _ e => by cases e
+    rw [hp] at this; simp at this
+
+end OwnWriterStep
 
 end OwnWriter
 
