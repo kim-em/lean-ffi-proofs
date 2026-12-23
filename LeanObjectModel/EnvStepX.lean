@@ -10,29 +10,39 @@ public import LeanObjectModel.CheckedLand
 # Other threads' steps with every checked increment phased (OPSPLIT 3, part 2)
 
 `EnvStepX` is `EnvStepP` (other threads' steps) with each checked
-increment split at its relaxed test (lean.h:686-688, 733) as the runtime
-runs it. A test that passes opens a record `PendingOp.staleCheck t a`
-(`PendStepX.staleCheck`, `PendStep.staleCheck`'s premises), and the add
-it is always followed by lands and retires that record in one step
+increment at a shared, unfrozen count (`LEAN_RC_STICKY < rc < 0`,
+`GState.SharedLive`) split at its relaxed test (lean.h:686-688, 733) as the
+runtime runs it. A test that passes opens a record `PendingOp.staleCheck t a`
+(`PendStepX.staleCheck`, `PendStep.staleCheck`'s premises), and the add it
+is always followed by lands and retires that record in one step
 (`CheckedLand`, or `WriterLand` for an edge writer's owed slots). A test
-that fails opens no record: the increment is skipped at once, at the
-current count (`PrimX.incRefN`, `WriterSettle`) or at a stale frozen one
-(`StaleSkip`).
+that fails opens no record: the increment is skipped at once, at a count
+frozen now (`PrimX.incRefN`, `WriterSettle`) or at a stale frozen one
+(`StaleSkip`). An increment at a count that is not shared (single-threaded,
+stuck, persistent) has no relaxed test and stays one step, and so does a
+zero-size one (`lean_inc_ref_n(a, 0)`, whose `fetch_sub(0)` writes nothing:
+its test and its add are one step that changes nothing).
 
 Compared with `EnvStepP`:
 - no step closes a record without its add (`PendStep.staleAbort` is not
   a step here; it survives only as the abort leg of `CheckedLand.legacy`,
   the projection to the legacy relation);
-- no step makes a shared count's increments of a huge batch, an array
-  copy's element increments or a writer's grouped increments at one test
-  (`PrimX` leaves out `Prim.copyArray`, a copying `Prim.arrayEnsure` and
-  `Prim.incRefN` of more than `LEAN_RC_INC_MAX` at an unfrozen shared count;
-  `PendStepX` leaves out `PendStep.resolve`): a copy is an edge writer's
-  steps (`lean_copy_expand_array`, object.cpp: each slot stored, then its
+- no step tests and adds at a shared, unfrozen count at once: `PrimX`
+  restricts `Prim.incRefN`, `Prim.copyArray` and `Prim.arrayEnsure`, and
+  `PendStepX` restricts `PendStep.getInc` and leaves out
+  `PendStep.resolve`. A non-exclusive copy is an edge writer's steps
+  (`lean_copy_expand_array`, object.cpp: each slot stored, then its
   `lean_inc`), and a fill's `lean_inc_n(v, n - 1)` is settled a chunk at a
-  time (`WriterSel`);
+  time (`WriterSel`); an exclusive copy (`rc = 1`, the slots moved by
+  `memcpy` and the source freed, no increment) stays `Prim.copyArray`;
 - the steps other than increments are `EnvStepP`'s, their premises copied
   literally.
+
+Over-approximations kept: a test may read any count the record's premises
+admit, so a huge call's or a fill's next chunk may open a record at a count
+its own previous chunk froze, where the runtime's test reads at least its
+own write (C11 read-after-write coherence); per-actor coherence is the
+actor-labelled witness's (OPSPLIT 3, part 5), not this relation's.
 
 The merged relations are unchanged. The definitions here are trusted
 (docs/TRUST.md); the lemmas are proved.
@@ -46,22 +56,24 @@ variable {A : AddrProfile}
 
 /-- **Another thread's whole primitive, its increments not split**
 (trusted, docs/TRUST.md; OPSPLIT 3): `Prim`'s constructors, their premises
-copied literally, but for three increment paths the runtime splits at a
+copied literally, but for the increment paths the runtime splits at a
 relaxed test, which `EnvStepX` takes apart:
-- `incRefN` of `n > LEAN_RC_INC_MAX` at an unfrozen shared count
-  (`LEAN_RC_STICKY < rc < 0`): `lean_inc_ref_huge_n` (object.cpp) tests
-  before each chunk; at any other count one step is the runtime's (a
-  single-threaded add, a frozen count's first test failing and skipping
-  the whole batch, a persistent object's no-op);
-- `copyArray`: `lean_copy_expand_array`'s element increments, one test
-  each, are an edge writer's steps;
-- `arrayEnsure` but at an exclusive argument (`rc = 1`, returned in
-  place): its copying arm is the copy's. -/
+- `incRefN` at an unfrozen shared count (`LEAN_RC_STICKY < rc < 0`) but of
+  zero (`fetch_sub(0)`, nothing written): its test and add are
+  `PendStepX.staleCheck` and `CheckedLand`; at any other count one step is
+  the runtime's (a single-threaded add, a frozen count's test failing and
+  skipping the whole batch, a huge one's first chunk's, a persistent
+  object's no-op);
+- `copyArray` and `arrayEnsure` but at an exclusive argument (`rc = 1`:
+  `lean_copy_expand_array`'s slots moved and the source freed, or
+  `ensure_exclusive` returning it in place, no element increment): a
+  non-exclusive copy's element increments, one test each, are an edge
+  writer's steps. -/
 inductive PrimX (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GState → AllocView → ByteReader → List InFlight → Prop
   | incRefN {s : GState} {a n : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader} :
       a ∉ s.D → s.V.heap a = some o → RcRange o.1.rc → CountWordAt A s.V s.rd a →
       IncCountApart s.V a → n < 2 ^ 64 →
-      (n ≤ Layout.rcIncMax ∨ ¬ (Layout.rcSticky < o.1.rc ∧ o.1.rc < 0)) → IncRefN a n s.V s.rd (.ok (V', rd')) →
+      (n = 0 ∨ ¬ (Layout.rcSticky < o.1.rc ∧ o.1.rc < 0)) → IncRefN a n s.V s.rd (.ok (V', rd')) →
       PrimX A (fun _ => 0) (fun q => if q = a then n else 0) s V' rd'
         (s.L ++ List.replicate (incSkipped o.1.rc n) (.skippedInc a))
   | decRefLive {s : GState} {a : Nat} {o : Obj} {rc' : Int} {V' : AllocView} {rd' : ByteReader} :
@@ -109,6 +121,16 @@ inductive PrimX (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GState �
       CopyString E a cap s.V s.rd (.ok (r, V', rd')) → (∀ x ∈ L₂, ∃ c, x = .skippedDrop c) →
       FreshDropSkips s.V.heap V'.heap a r L₂ →
       PrimX A (single a) (single r) s V' rd' (s.L ++ L₂)
+  | copyArray {s : GState} {own : Nat → Nat} {E : RuntimeEnv A} {a r : Nat} {expand : Bool}
+      {V' : AllocView} {rd' : ByteReader} {L₂ : List InFlight} :
+      CopyArrayPreGlobal A s.held own s.L s.D a expand s.V s.rd →
+      (∀ o, s.V.heap a = some o → o.1.rc = 1) →
+      (∀ c o, s.V.heap c = some o → 8 ≤ o.extent) → (∀ c o, s.V.heap c = some o → RcRange o.1.rc) →
+      CopyExpandArray E a expand s.V s.rd (.ok (r, V', rd')) →
+      (∀ x ∈ L₂, ∃ c, x = .skippedInc c ∨ x = .skippedDrop c) →
+      (∀ o, s.V.heap a = some o → o.1.rc = 1 → L₂ = []) →
+      CopyArraySkips s.V.heap V'.heap a r L₂ →
+      PrimX A (single a) (single r) s V' rd' (s.L ++ L₂)
   | sarrayEnsure {s : GState} {own : Nat → Nat} {E : RuntimeEnv A} {a r : Nat} {V' : AllocView}
       {rd' : ByteReader} {L₂ : List InFlight} :
       SarrayEnsureExclusivePreGlobal A s.held own s.L s.D a s.V s.rd →
@@ -151,6 +173,7 @@ theorem PrimX.toPrim {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : By
   | miFree h1 h2 h3 => exact .miFree h1 h2 h3
   | copySarray h1 h2 h3 h4 h5 => exact .copySarray h1 h2 h3 h4 h5
   | copyString h1 h2 h3 h4 h5 => exact .copyString h1 h2 h3 h4 h5
+  | copyArray h1 _ h2 h3 h4 h5 h6 h7 => exact .copyArray h1 h2 h3 h4 h5 h6 h7
   | sarrayEnsure h1 h2 h3 h4 h5 h6 => exact .sarrayEnsure h1 h2 h3 h4 h5 h6
   | stringEnsure h1 h2 h3 h4 h5 h6 => exact .stringEnsure h1 h2 h3 h4 h5 h6
   | arrayEnsure h1 _ h2 h3 h4 h5 h6 h7 => exact .arrayEnsure h1 h2 h3 h4 h5 h6 h7
@@ -168,11 +191,13 @@ theorem EnvPrimX.envPrim {c p : Nat → Nat} {s s' : GState} (h : EnvPrimX A c p
 
 /-- **An operation in flight's step, its increments split** (trusted,
 docs/TRUST.md; OPSPLIT 3): `PendStep`'s constructors, their premises copied
-literally, but two: `resolve` (a writer's outstanding increments at one
-step; `WriterSettle` and `WriterLand` settle them a test at a time) and
+literally, but three: `resolve` (a writer's outstanding increments at one
+step; `WriterSettle` and `WriterLand` settle them a test at a time),
 `staleAbort` (a passed test's record closed without its add, which the
 runtime never does: a passed `lean_is_unstuck_mt` is always followed by the
-`fetch_sub`, lean.h:733-739). -/
+`fetch_sub`, lean.h:733-739), and `getInc` restricted to a word whose count
+is not shared and unfrozen (there a get's increment is `getCheck` and
+`getCommit`, or `getSkip`). -/
 inductive PendStepX (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GState → GState → Prop
   | start {s s' : GState} {w : EdgeWriter} {h : ObjHdr} {cap : Nat} :
       w.cursor = 0 → w.out = [] → s.V.heap w.dst = some (h, .array cap []) →
@@ -243,7 +268,8 @@ inductive PendStepX (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GSta
       (IsScalar w → s'.V = s.V ∧ s'.rd = s.rd ∧ s'.L = s.L) →
       (¬ IsScalar w → ∃ o, w ∉ s.D ∧ s.V.heap w = some o ∧ RcRange o.1.rc ∧
         CountWordAt A s.V s.rd w ∧ IncCountApart s.V w ∧ IncRefN w 1 s.V s.rd (.ok (s'.V, s'.rd)) ∧
-        s'.L = s.L ++ List.replicate (incSkipped o.1.rc 1) (.skippedInc w)) →
+        s'.L = s.L ++ List.replicate (incSkipped o.1.rc 1) (.skippedInc w) ∧
+        ¬ (Layout.rcSticky < o.1.rc ∧ o.1.rc < 0)) →
       s'.held = (fun q => s.held q + if q = w ∧ ¬ IsScalar w then 1 else 0) →
       s'.D = s.D → s'.dels = s.dels → s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks →
       s'.pend = s.pend.map (fun op => if op = .refGet x w .open l then .refGet x w .incd l else op) →
@@ -316,6 +342,10 @@ inductive PendStepX (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GSta
 theorem PendStepX.toPendStep {c p : Nat → Nat} {s s' : GState} (h : PendStepX A c p s s') :
     PendStep A c p s s' := by
   cases h
+  case getInc h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
+    refine .getInc h1 h2 (fun hw => ?_) h4 h5 h6 h7 h8 h9 h10
+    obtain ⟨o, a1, a2, a3, a4, a5, a6, a7, -⟩ := h3 hw
+    exact ⟨o, a1, a2, a3, a4, a5, a6, a7⟩
   all_goals first
     | (apply PendStep.start <;> assumption) | (apply PendStep.store <;> assumption)
     | (apply PendStep.finish <;> assumption) | (apply PendStep.begin <;> assumption)
@@ -351,11 +381,12 @@ def StaleSkip (A : AddrProfile) (a n : Nat) (s s' : GState) : Prop :=
 OPSPLIT 3): the first `k` of its outstanding slots, `1 ≤ k`. A copy has at
 most one (`PendStep.store` stores a copy's next slot only once `out = []`:
 object.cpp's `lean_copy_expand_array` stores a slot and then `lean_inc`s
-it), settled whole. A fill (`lean_mk_array`: every slot stored, then
+it): exactly one, settled alone (a record resumed with more is not settled
+at all). A fill (`lean_mk_array`: every slot stored, then
 `lean_inc_n(v, n - 1)`) settles once its stores are done, all of them or a
 chunk of `LEAN_RC_INC_MAX` (`lean_inc_ref_huge_n`'s loop). -/
 def WriterSel (w : EdgeWriter) (k : Nat) : Prop :=
-  1 ≤ k ∧ k ≤ w.out.length ∧ (∀ src, w.op = .copy src → k = w.out.length) ∧
+  1 ≤ k ∧ k ≤ w.out.length ∧ (∀ src, w.op = .copy src → k = 1 ∧ w.out.length = 1) ∧
     (∀ v, w.op = .fill v → w.cursor = w.size ∧ (k = w.out.length ∨ k = Layout.rcIncMax))
 
 /-- What a writer's settling step asks of the state before it: the writer in
@@ -377,20 +408,19 @@ def WriterTake (w : EdgeWriter) (a k : Nat) (s s₁ s' : GState) : Prop :=
     s'.D = s₁.D ∧ s'.dels = s₁.dels ∧ s'.raw = s₁.raw ∧ s'.resv = s₁.resv ∧ s'.marks = s₁.marks ∧
     s'.pend = s₁.pend.map (fun op => if op = .writer w then .writer { w with out := w.out.drop k } else op)
 
-/-- **A writer's selected slots settled without a record** (trusted,
-docs/TRUST.md; OPSPLIT 3): the increment of `a` by `k` at its test, either
-- at the current count (`EnvPrim`, `Prim.incRefN`: an add, or a skip at a
-  frozen count), never a whole batch of more than `LEAN_RC_INC_MAX` at an
-  unfrozen shared count, and a chunk of a fill's batch (`k` short of the
-  outstanding slots) only there; or
-- a failed test at a stale frozen count (`StaleSkip`), the whole
-  outstanding batch;
-the references then the writer's (`WriterTake`). -/
+/-- **A writer's outstanding slots settled without a record** (trusted,
+docs/TRUST.md; OPSPLIT 3): all of them (`k = w.out.length`: a failed test
+ends the loop), the increment of `a` by `k` either
+- at the current count, not shared and unfrozen (`EnvPrim`,
+  `Prim.incRefN`: a single-threaded add, or a skip at a frozen count); or
+- a failed test at a stale frozen count (`StaleSkip`);
+the references then the writer's (`WriterTake`). At a shared, unfrozen
+count the slots are settled by checked landings (`WriterLand`). -/
 def WriterSettle (A : AddrProfile) (w : EdgeWriter) (a k : Nat) (s s' : GState) : Prop :=
   WriterPre s w a k ∧ ∃ s₁ : GState,
-    ((EnvPrim A (fun _ => 0) (fun q => if q = a then k else 0) s s₁ ∧
-        (k ≤ Layout.rcIncMax ∨ ¬ s.SharedLive a) ∧ (k < w.out.length → s.SharedLive a)) ∨
-      (k = w.out.length ∧ StaleSkip A a k s s₁)) ∧
+    k = w.out.length ∧
+    ((EnvPrim A (fun _ => 0) (fun q => if q = a then k else 0) s s₁ ∧ ¬ s.SharedLive a) ∨
+      StaleSkip A a k s s₁) ∧
     WriterTake w a k s s₁ s'
 
 /-- **A writer's checked landing** (trusted, docs/TRUST.md; OPSPLIT 3):
@@ -687,9 +717,9 @@ theorem edgeInc_not_mem_replicate (r a n c : Nat) :
 `k` all the outstanding slots, the legacy step's adjustments the stale
 skips (none, at the current count). -/
 theorem WriterSettle.resolve {w : EdgeWriter} {a k : Nat} {s s' : GState}
-    (h : WriterSettle A w a k s s') (hk : k = w.out.length) :
+    (h : WriterSettle A w a k s s') :
     PendStep A (fun _ => 0) (fun _ => 0) s s' := by
-  obtain ⟨⟨hw, hsel, hslot, hcnt⟩, s₁, hinc, hV, hrd, hheld, hL, hD, hdels, hraw, hresv, hmarks, hpend⟩ := h
+  obtain ⟨⟨hw, hsel, hslot, hcnt⟩, s₁, hk, hinc, hV, hrd, hheld, hL, hD, hdels, hraw, hresv, hmarks, hpend⟩ := h
   subst hk
   change s'.L = eraseN (.edgeInc w.dst a) w.out.length s₁.L at hL
   have hne : w.out ≠ [] := fun e => by have := hsel.1; rw [e] at this; simp at this
@@ -699,7 +729,7 @@ theorem WriterSettle.resolve {w : EdgeWriter} {a k : Nat} {s s' : GState}
     simp
   rw [hw'] at hpend
   have hperm := eraseN_perm (e := .edgeInc w.dst a) _ s.L hcnt
-  rcases hinc with ⟨hp, -, -⟩ | ⟨-, hss⟩
+  rcases hinc with ⟨hp, -⟩ | hss
   · obtain ⟨o, hD', ho, hR, hW, hA, hlt, hi, hL₁⟩ := prim_incRefN rfl rfl hsel.1 hp.1
     obtain ⟨-, -, hD₁, -, hdels₁, hraw₁, hresv₁, hmarks₁, hpend₁⟩ := hp
     refine .resolve (t := 0) hw hne hall hfill hD' ho hR hW hA hlt hi hperm ?_ hheld
@@ -779,17 +809,20 @@ end WriterLemmas
 /-! ### The projection to the legacy relation -/
 
 /-- **A step of `EnvStepX` as steps of `EnvStepP`**: one step; or two, for
-a checked landing whose adjustments kept its record (`CheckedLand.legacy`:
-the legacy `EnvStale` step, then `PendStep.staleAbort` closing the record);
-or, for a writer settling part of its outstanding slots (a fill's chunk,
-`k` short of `w.out.length`), none: the legacy `PendStep.resolve` settles
-all of them at once, and a fill whose stores are done stores no more. -/
+a checked landing whose adjustments kept its record, the second
+`PendStep.staleAbort` closing the record (a direct one,
+`CheckedLand.legacy`: the legacy `EnvStale` step first; a writer's whole
+one, `WriterLand.resolve`: the legacy `PendStep.resolve` first, which also
+updates the writer and its ledger); or, for a writer's checked landing of
+part of its outstanding slots (a fill's chunk, `k` short of
+`w.out.length`), none: the legacy `PendStep.resolve` settles all of them at
+once, and a fill whose stores are done stores no more. -/
 theorem EnvStepX.legacy {Ψ : RetPolicy} {Q P : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStepX A Ψ Q P hf c p s s') :
     EnvStepP A Ψ Q P hf c p s s' ∨
       (∃ s₂ : GState, EnvStepP A Ψ Q P hf c p s s₂ ∧
         EnvStepP A Ψ Q P hf (fun _ => 0) (fun _ => 0) s₂ s') ∨
-      (∃ w a k, k < w.out.length ∧ (WriterSettle A w a k s s' ∨ ∃ t, WriterLand A t w a k s s')) := by
+      (∃ t w a k, k < w.out.length ∧ WriterLand A t w a k s s') := by
   cases h with
   | prim h => exact .inl (.prim h.envPrim)
   | staleSkip h => exact .inl (.stale h.envStale)
@@ -799,14 +832,12 @@ theorem EnvStepX.legacy {Ψ : RetPolicy} {Q P : Nat → Prop} {hf c p : Nat → 
     · refine .inr (.inl ⟨s₂, .stale hs, .pending hp fun x w b l hne => absurd ?_ hne⟩)
       rw [e]; exact refGet_count_erase_staleCheck _ _ _ _ _ _ _
   | @writerSettle _ _ w a k h =>
-    by_cases hk : k = w.out.length
-    · exact .inl (.pending (h.resolve hk) fun x v b l hne => absurd (by
-        obtain ⟨-, s₁, hinc, -, -, -, -, -, -, -, -, -, hpend⟩ := h
-        rw [hpend]
-        rcases hinc with ⟨hp, -⟩ | ⟨-, hss⟩
-        · rw [count_mapWriter_refGet, hp.2.2.2.2.2.2.2.2]
-        · rw [count_mapWriter_refGet, hss.pend]) hne)
-    · exact .inr (.inr ⟨w, a, k, Nat.lt_of_le_of_ne h.1.2.1.2.1 hk, .inl h⟩)
+    exact .inl (.pending h.resolve fun x v b l hne => absurd (by
+      obtain ⟨-, s₁, -, hinc, -, -, -, -, -, -, -, -, -, hpend⟩ := h
+      rw [hpend]
+      rcases hinc with ⟨hp, -⟩ | hss
+      · rw [count_mapWriter_refGet, hp.2.2.2.2.2.2.2.2]
+      · rw [count_mapWriter_refGet, hss.pend]) hne)
   | @writerLand _ _ t w a k h =>
     by_cases hk : k = w.out.length
     · obtain ⟨s₃, hres, hcnt, e | ⟨hab, hpe⟩⟩ := h.resolve hk
@@ -814,7 +845,7 @@ theorem EnvStepX.legacy {Ψ : RetPolicy} {Q P : Nat → Prop} {hf c p : Nat → 
       · refine .inr (.inl ⟨s₃, .pending hres fun x v b l hne => absurd (hcnt x v b l) hne,
           .pending hab fun x v b l hne => absurd ?_ hne⟩)
         rw [hpe]; exact refGet_count_erase_staleCheck _ _ _ _ _ _ _
-    · exact .inr (.inr ⟨w, a, k, Nat.lt_of_le_of_ne h.1.2.1.2.1 hk, .inr ⟨t, h⟩⟩)
+    · exact .inr (.inr ⟨t, w, a, k, Nat.lt_of_le_of_ne h.1.2.1.2.1 hk, h⟩)
   | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 => exact .inl (.mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11)
   | assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20 =>
     exact .inl (.assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20)
