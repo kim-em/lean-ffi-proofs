@@ -17,12 +17,13 @@ full inline worklist (`markWorklistInline`, 16 slots): a growth request
 of 256 bytes (`MarkWalk.push`). Then:
 - the request granted, the walk skips the 17 boxed scalars and finishes: the
   call's start, iteration, 17 skips and finish are a mark segment whose
-  requests are `[256]`, a contract mark event (`MarkSegment.iRun`), and
-  a run of the observation `[mark]` lifts to its end (`ILifts.run`);
+  requests are `[256]`, a contract mark event (`MarkSegment.iRun_of_laid`,
+  the root's domain and the scalar premise derived), and a run of the
+  observation `[mark]` lifts to its end (`ILifts.run`);
 - the request refused, the iteration is a `fail` step on the call's
   record: the start and the failure are a failing segment, prior `[]`,
   `n = 256`, whose end is the contract's `markFailed`
-  (`MarkFailSegment.permitted`), and the failure is no own step of the
+  (`MarkFailSegment.permitted_of_laid`), and the failure is no own step of the
   call's (`OwnStepM.walk` asks its records unfailed);
 - a constructor with 33 object fields, 32 boxed scalars and an unshared
   child: its marking's 17th push makes a 256-byte request, granted, and
@@ -281,13 +282,14 @@ theorem segmentF : ∃ rd rd', MarkSegment A [] Q Q (fun _ => 0) 0x100 [256] (cr
   exact tf1_reqs
 
 /-- **The spilling segment is the contract's mark event** (`IRun.mark`
-at `reqs = [256]`, `MarkSegment.iRun`). -/
+at `reqs = [256]`, `MarkSegment.iRun_of_laid`: the root's `MarkMtPre`
+the segment's start's, the scalar premise the layout's). -/
 theorem iRunF {E : RuntimeEnv A} : ∃ rd rd',
     IRun E (fun _ => False) (csF rd) [.mark 0x100 [256] Vf1 rd'] ((csF rd).withView Vf1 rd') ∧
     MarkSegment A [] Q Q (fun _ => 0) 0x100 [256] (crf (g0 rd)) (crf (gend rd')) ∧ Vf.WF A rd := by
   obtain ⟨rd, rd', hS, hV, -⟩ := segmentF
-  exact ⟨rd, rd', hS.iRun (fun _ h => h) (fun _ h h' => absurd h h') (discF rd) (RunState.Laid.of_laid hV.laid) (fun _ h => hV.1.scalar_none h)
-    (atF rd) (.inr (show 0 < heldF 0x100 by decide)) preF (.nil _), hS, hV⟩
+  exact ⟨rd, rd', hS.iRun_of_laid (fun _ h => h) (fun _ h h' => absurd h h') (discF rd)
+    (RunState.Laid.of_laid hV.laid) (atF rd) (.inr (show 0 < heldF 0x100 by decide)) (.nil _), hS, hV⟩
 
 /-- **A spilling mark lifts end to end** (`ILifts.run`): from the entry,
 in the discipline, laid out, a call whose observation is the mark
@@ -309,7 +311,7 @@ example {E : RuntimeEnv A} : ∃ rd rd' c p τ,
 
 /-- **The call's start and the refused request are a failing mark
 segment**, prior `[]`, `n = 256`, and its end is the contract's
-`markFailed` (`MarkFailSegment.permitted`): the root marked, its count
+`markFailed` (`MarkFailSegment.permitted_of_laid`): the root marked, its count
 word written, nothing else of it changed. -/
 example {P : CallPolicy} : ∃ rd rd',
     MarkFailSegment A [] Q Q (fun _ => 0) 0x100 [] 256 (crf (g0 rd)) (gfail rd') ∧
@@ -321,8 +323,8 @@ example {P : CallPolicy} : ∃ rd rd',
   have hS : MarkFailSegment A [] Q Q (fun _ => 0) 0x100 [] 256 (crf (g0 rd)) (gfail rd') :=
     ⟨GState.callIdle_nil rfl, _, _, _, _, _, _, h01, busy_g1 rd, ⟨r0, List.mem_singleton_self _, rfl, rfl⟩,
       .done _, failF hV hw, rfail, List.mem_singleton_self _, rfl, rfl, by decide⟩
-  exact ⟨rd, rd', hS, hS.permitted (fun _ h => h) (fun _ h h' => absurd h h') (discF rd) (RunState.Laid.of_laid hV.laid)
-    (fun _ h => hV.1.scalar_none h) (atF rd) (.inr (show 0 < heldF 0x100 by decide)) preF⟩
+  exact ⟨rd, rd', hS, hS.permitted_of_laid (fun _ h => h) (fun _ h h' => absurd h h') (discF rd)
+    (RunState.Laid.of_laid hV.laid) (atF rd) (.inr (show 0 < heldF 0x100 by decide))⟩
 
 /-- **The failure is no own step of the call's**: an own walk step asks
 the call's records unfailed (`OwnStepM.walk`'s `calls`), and every other
@@ -475,8 +477,7 @@ example {P : CallPolicy} : ∃ rd rd',
   have hA : (crf (g02 rd)).At (csF2 rd) :=
     ⟨rfl, rfl, rfl, fun _ => by simp [crf, csF2], fun _ h => absurd h List.not_mem_nil,
       fun _ h => absurd h List.not_mem_nil, List.nodup_nil⟩
-  exact ⟨rd, rd', hS, hS.permitted (fun _ h => h) (fun _ h h' => absurd h h') (discF2 rd) (RunState.Laid.of_laid hV.laid)
-    (fun _ h => hV.1.scalar_none h) hA (.inr (show 0 < heldF 0x100 by decide)) preF2, by decide,
-    by decide⟩
+  exact ⟨rd, rd', hS, hS.permitted_of_laid (fun _ h => h) (fun _ h h' => absurd h h') (discF2 rd)
+    (RunState.Laid.of_laid hV.laid) hA (.inr (show 0 < heldF 0x100 by decide)), by decide, by decide⟩
 
 end LeanObjectModelTests.MarkSpill

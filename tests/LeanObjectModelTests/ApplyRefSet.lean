@@ -537,6 +537,33 @@ theorem rLifts {Ψ : RetPolicy} {hf : Nat → Nat} {κ : RunState} {E : RuntimeE
     · rw [show t₁.view.heap = V₂.heap from rfl, V₂_heap] at ho
       rcases rH_some ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> (unfold RcRange; decide)
 
+/-- **The shared root's fast path through `MarkSegment.iRun_of_laid`**:
+from every callee state of the discipline, laid out, at the entry's view
+and bytes, holding exactly the arguments and no token, with no marking
+record, the empty segment of the mark of the shared `v` is `rRun`'s mark
+event, its `MarkMtPre` the segment's (a live root, shared, so none of
+its `MarkSet` sealed external) rather than `markPre`'s, and its scalar
+premise the layout's. -/
+example {hf : Nat → Nat} {κ : RunState} {E : RuntimeEnv A}
+    (hV : κ.g.V = V₁) (hrd : κ.g.rd = rd₁) (hm : κ.mine = argRefs rxs) (hmt : ∀ b, ¬ κ.mineTok b)
+    (hmk : κ.g.marks = []) (hd : Discipline tQ hf κ) (hl : κ.Laid A hf) :
+    IRun E (fun _ => False) (CallState.entry rxs V₁ rd₁) rEvents t₃ := by
+  have hA : κ.At (CallState.entry rxs V₁ rd₁) :=
+    ⟨hV, hrd, hm, fun b => ⟨fun h => (hmt b h).elim, fun h => absurd h List.not_mem_nil⟩,
+      (fun _ h => nomatch h), (fun _ h => nomatch h), List.nodup_nil⟩
+  have hS : MarkSegment A [] tQ tQ hf 0x80 [] κ κ :=
+    ⟨GState.callIdle_nil hmk, GState.callIdle_nil hmk,
+      .inl ⟨.inr ⟨wO (-1), by rw [hV]; rfl, by decide⟩, by decide, rfl, rfl⟩⟩
+  have hI := hS.iRun_of_laid (E := E) (G := fun _ => False) (evs := rEvents.tail) (u := t₃)
+    (fun _ h => h) (fun _ h h' => absurd h h') hd hl hA (.inr (show 0 < argRefs rxs 0x80 by decide))
+    (by
+      rw [hV, hrd]
+      exact .refSwap swapEffect
+        (.own (.drop (show 0 < t₁.held 0x40 by decide) (taskFree_of V₂_heap) dec40)
+          (.own (.drop (show 0 < t₂.held 0x100 by decide) (taskFree_of V₃_heap) dec100) (.nil _))))
+  rw [hV, hrd] at hI
+  exact hI
+
 /-- The other threads' steps the execution takes: none, its mark's
 segment the empty one. -/
 theorem rEnvSteps {Ψ : RetPolicy} {hf : Nat → Nat} {κ : RunState} (hV : κ.g.V = V₁)

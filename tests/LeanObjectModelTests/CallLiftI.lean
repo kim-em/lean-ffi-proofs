@@ -302,6 +302,20 @@ example {E : RuntimeEnv A} (hE : E.Fresh 0x40 8) : ∃ (rd : ByteReader) (c p : 
     hI hE' ha (discipline rd) hV.laid.laidOff ht
   exact ⟨rd, c, p, τ, hr, hτ, hF⟩
 
+/-- **The fast path's segment is the contract's mark event, from the
+layout** (`MarkSegment.iRun_of_laid`): the empty segment of the mark of
+the scalar `1` gives `irunM`'s contract run, its `MarkMtPre` the
+segment's (a scalar root, its `MarkSet` empty) and its scalar premise
+the layout's. -/
+example {E : RuntimeEnv A} (hE : E.Fresh 0x40 8) : ∃ rd : ByteReader,
+    IRun E (fun _ => False) (CallState.entry [] V rd) (evsM rd) (t₁ rd) := by
+  obtain ⟨rd, hV⟩ := wf
+  have ha := RunState.at_entry (κ := a₀ rd) (xs := []) (funext fun q => (argRefs_nil q).symm) fun _ h => h
+  have hS : MarkSegment A [] (fun _ => False) (fun _ => False) (fun _ => 0) 1 [] (a₀ rd) (a₀ rd) :=
+    ⟨GState.callIdle_nil rfl, GState.callIdle_nil rfl, .inl ⟨.inl (by decide), by decide, rfl, rfl⟩⟩
+  exact ⟨rd, hS.iRun_of_laid (fun _ h => h) (fun _ h => h.elim) (discipline rd) hV.laid.laidOff ha
+    (.inl (by decide)) (.own (step₁ hE rd) (.nil _))⟩
+
 end RawBeside
 
 /-! ### A run of other threads' changes alone: no lift condition asked
