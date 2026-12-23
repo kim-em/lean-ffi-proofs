@@ -325,6 +325,42 @@ theorem IRun.iLiftsRLe_marks_ofDom {Pw : Nat → Prop}
   obtain ⟨hn, hok, -⟩ := hl.2.2.1 b hp
   exact AddrProfile.packable_of_le htop hn hok.rangeOK
 
+/-- **The restarts of a run with ref exchanges and marks on either path,
+built** (IRUN-BUILD-2b): `IRun.iRestartsRLe_marks_ofDom` with each
+exchange's domain from what it leaves the call (`SwapReady`). -/
+theorem IRun.iRestartsRLe_marks {Pw : Nat → Prop}
+    (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ' ∧ (HeapBacked σ → HeapBacked σ'))
+    (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
+    {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u)
+    (hfa : CallEvent.MarksAll (CallState.MarkReady Q₀ Q hf) s evs)
+    (hsw : CallEvent.SwapsAll (SwapReady A Ψ Q₀ Q Pw hf G) s evs) {σ : RunState}
+    (hFin : ∀ τ : RunState, DisciplineP Q Pw hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At u →
+      RestartOK Q₀ hf G τ u → (σ.g.CallIdle → τ.g.CallIdle) → Fin τ u)
+    (hA : σ.At s) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK)
+    (hJ : RestartOK Q₀ hf G σ s)
+    (hidle : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → σ.g.CallIdle) :
+    IRestartsRLe A Ψ Q₀ Q Pw hf R G Fin σ s evs :=
+  IRun.iRestartsRLe_marks_ofDom hR hQ₀ htop h hfa
+    (h.swapsAll_of (fun _ _ _ _ he hp => SwapReady.dom he hp) hsw) hFin hA hd hl ht hJ hidle
+
+/-- **A run with ref exchanges and marks on either path lifts**
+(IRUN-BUILD-2b): `IRun.iLiftsRLe_marks_ofDom` with each exchange's domain
+from what it leaves the call (`SwapReady`). -/
+theorem IRun.iLiftsRLe_marks {Pw : Nat → Prop}
+    (hR : ∀ c p σ σ', R c p σ σ' → OtherStepP A Ψ Q Pw hf c p σ σ' ∧ (HeapBacked σ → HeapBacked σ'))
+    (hQ₀ : ∀ a, Q₀ a → Q a) (htop : A.top ≤ 2 ^ 48)
+    {s u : CallState} {evs : List CallEvent} (h : IRun E G s evs u)
+    (hfa : CallEvent.MarksAll (CallState.MarkReady Q₀ Q hf) s evs)
+    (hsw : CallEvent.SwapsAll (SwapReady A Ψ Q₀ Q Pw hf G) s evs) {σ : RunState}
+    (hFin : ∀ τ : RunState, DisciplineP Q Pw hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At u →
+      RestartOK Q₀ hf G τ u → (σ.g.CallIdle → τ.g.CallIdle) → Fin τ u)
+    (hA : σ.At s) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf) (ht : σ.g.TokensOK)
+    (hJ : RestartOK Q₀ hf G σ s)
+    (hidle : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → σ.g.CallIdle) :
+    ILiftsR A Ψ Q₀ Q Pw hf R G Fin σ s evs :=
+  IRun.iLiftsRLe_marks_ofDom hR hQ₀ htop h hfa
+    (h.swapsAll_of (fun _ _ _ _ he hp => SwapReady.dom he hp) hsw) hFin hA hd hl ht hJ hidle
+
 end Slow
 
 end LeanObjectModel
