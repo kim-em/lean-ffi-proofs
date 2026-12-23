@@ -1592,9 +1592,10 @@ it, or keeps a shared one over the call, its fixed arguments retained,
 and drops it after it, the drop's condition from the premise at the
 return.
 
-The operations-only case (`CodeSpec.OpsOnly`, a permanent premise: every
-execution the code admits is operations alone, no mark) of `OverCall.callGlobal_events`,
-whose run records no resets. -/
+The ledger with the resets of the codes' marks in skips' place
+(`CallGlobal.pad_resets`): this promise has always admitted any skips
+that keep the invariant, stating only that it is kept; `OverCall.callGlobal_events`
+records the resets. -/
 theorem OverCall.callGlobal {rf : Bool} {f g n k : Nat} {args : List Nat}
     {V V₀ V₂ V₃ : AllocView} {rd rd₀ rd₂ rd₃ : ByteReader} {hdr : ObjHdr} {fn ar : Nat}
     {fixed : List Nat} {spec : CodeSpec}
@@ -1611,16 +1612,15 @@ theorem OverCall.callGlobal {rf : Bool} {f g n k : Nat} {args : List Nat}
       (CallState.entry (fixed ++ args.take k) V₀ rd₀).ReadsLaid A spec.globals [] →
       spec.Legal E (fixed ++ args.take k) V₀ rd₀)
     (hpost : spec.Post (fixed ++ args.take k) V₀ rd₀ (.ok (g, V₂, rd₂)))
-    (hret : OverReturn rf f hdr n rd₀ V₂ rd₂ V₃ rd₃)
-    (hops : spec.OpsOnly) :
+    (hret : OverReturn rf f hdr n rd₀ V₂ rd₂ V₃ rd₃) :
     g < addrSpace ∧
       ∃ K₂, CallGlobal ext L D (CallState.entry (g :: args.drop k) V₃ rd₃) (K ++ K₂) ∧
         CallReads R B L D (CallState.entry (g :: args.drop k) V₃ rd₃) ∧
         (CallState.entry (g :: args.drop k) V₃ rd₃).ReadsLaid A R resv := by
-  obtain ⟨hg, R₂, K₂, -, hz, hC₂, hR₂, hW₂, -⟩ :=
+  obtain ⟨hg, R₂, K₂, hU₂, -, hC₂, hR₂, hW₂, -⟩ :=
     OverCall.callGlobal_events hG hB hW hp ho hC hR hsub hcall hL hpost hret
-  obtain rfl := hz hops
-  exact ⟨hg, K₂, by simpa only [List.append_nil] using hC₂, by simpa only [List.append_nil] using hR₂, hW₂⟩
+  obtain ⟨K', -, hC'⟩ := hC₂.pad_resets hU₂
+  exact ⟨hg, K₂ ++ K', by rwa [List.append_assoc] at hC', hR₂.of_resets hU₂, hW₂⟩
 
 /-- **Application over the global invariant**: every return of an
 application, through each arm of `apply.cpp` and at every depth of
@@ -1720,13 +1720,13 @@ that the invariant is kept, not which skips the application records
 (each code's run's are exact, `CodeCall.globalInv`). The result is the
 closure word (a tagged scalar's arm) or below `addrSpace`.
 
-The operations-only case (`CodeSpecs.OpsOnly`, a permanent premise: every
-execution the codes admit is operations alone, no mark) of `ApplyAux.callGlobal_events`,
-whose runs record no resets. -/
+The ledger with the resets of the codes' marks in skips' place
+(`CallGlobal.pad_resets`): this promise has always admitted any skips
+that keep the invariant, stating only that it is kept; `ApplyAux.callGlobal_events`
+records the resets. -/
 theorem ApplyAux.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
-    (hB : ∀ q, B q ≤ ext q)
-    (hops : CodeSpecs.OpsOnly S) :
+    (hB : ∀ q, B q ≤ ext q) :
     ∀ (fuel : Nat) {f r : Nat} {args : List Nat} {V V' : AllocView}
       {rd rd' : ByteReader} {K : List InFlight},
       (∀ w ∈ args, w < addrSpace) → (CallState.entry (f :: args) V rd).ReadsLaid A R resv →
@@ -1738,10 +1738,10 @@ theorem ApplyAux.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk 
           CallReads R B L D (CallState.entry [r] V' rd') ∧
           (CallState.entry [r] V' rd').ReadsLaid A R resv := by
   intro fuel f r args V V' rd rd' K hargs hW hC hR h
-  obtain ⟨hr, R₂, K₂, -, hz, hC₂, hR₂, hW₂, -⟩ :=
+  obtain ⟨hr, R₂, K₂, hU₂, -, hC₂, hR₂, hW₂, -⟩ :=
     ApplyAux.callGlobal_events hS hpk hSG hG hB fuel hargs hW hC hR h
-  obtain rfl := hz hops
-  exact ⟨hr, K₂, by simpa only [List.append_nil] using hC₂, by simpa only [List.append_nil] using hR₂, hW₂⟩
+  obtain ⟨K', -, hC'⟩ := hC₂.pad_resets hU₂
+  exact ⟨hr, K₂ ++ K', by rwa [List.append_assoc] at hC', hR₂.of_resets hU₂, hW₂⟩
 
 /-- **`Apply` over the global invariant**, from the invariant with the
 closure's and the arguments' references among the threads', the counts
@@ -1780,9 +1780,10 @@ application reads (`CallState.ReadsLaid`) at entry: every return leaves
 the invariant with the result's reference, some skips appended at
 untracked counts, and the premise and the layout on the result.
 
-The operations-only case (`CodeSpecs.OpsOnly`, a permanent premise: every
-execution the codes admit is operations alone, no mark) of `Apply.globalInv_events`,
-whose runs record no resets. -/
+The ledger with the resets of the codes' marks in skips' place
+(`CallGlobal.pad_resets`): this promise has always admitted any skips
+that keep the invariant, stating only that it is kept; `Apply.globalInv_events`
+records the resets. -/
 theorem Apply.globalInv {S : CodeSpecs} {f r : Nat} {args : List Nat} {V V' : AllocView}
     {rd rd' : ByteReader} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
@@ -1792,18 +1793,16 @@ theorem Apply.globalInv {S : CodeSpecs} {f r : Nat} {args : List Nat} {V V' : Al
     (h : GlobalInv V (fun q => ext q + argRefs (f :: args) q) (L ++ K) D)
     (hK : UntrackedSkips V.heap K) (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
     (hR : CallReads R B L D (CallState.entry (f :: args) V rd))
-    (hap : Apply S E f args V rd (.ok (r, V', rd')))
-    (hops : CodeSpecs.OpsOnly S) :
+    (hap : Apply S E f args V rd (.ok (r, V', rd'))) :
     ∃ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧
       GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (K ++ K₂)) D ∧
       (∀ c o, V'.heap c = some o → RcRange o.1.rc) ∧
       CallReads R B L D (CallState.entry [r] V' rd') ∧
       (CallState.entry [r] V' rd').ReadsLaid A R resv := by
-  obtain ⟨R₂, K₂, -, hz, hK₂, hG₂, hr, hR₂, hW₂⟩ :=
-    Apply.globalInv_events hS hpk hSG hG hB hargs hW h hK hrange hR hap
-  obtain rfl := hz hops
-  exact ⟨K₂, hK₂, by simpa only [List.nil_append] using hG₂, hr,
-    by simpa only [List.append_nil] using hR₂, hW₂⟩
+  obtain ⟨-, K₂, hC, hR', hW'⟩ := ApplyAux.callGlobal hS hpk hSG hG hB _ hargs hW
+    (CallGlobal.entry_laid hW h hK hrange) hR hap.2
+  exact ⟨K₂, hC.skips, hC.inv.congr_held fun q => by
+    show ext q + argRefs [r] q = _; rw [argRefs_singleton], fun c o h => (hC.objs c o h).1, hR', hW'⟩
 
 end ArmsCall
 
@@ -2193,9 +2192,10 @@ premise and the layout (`ApplyAux.callGlobal`), and the result's
 reference passes to the thunk's value slot. The value is one the call
 reads, through the thunk.
 
-The operations-only case (`CodeSpecs.OpsOnly`, a permanent premise: every
-execution the codes admit is operations alone, no mark) of `ThunkForce.callGlobal_events`,
-whose runs record no resets. -/
+The ledger with the resets of the codes' marks in skips' place
+(`CallGlobal.pad_resets`): this promise has always admitted any skips
+that keep the invariant, stating only that it is kept; `ThunkForce.callGlobal_events`
+records the resets. -/
 theorem ThunkForce.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
     (hB : ∀ q, B q ≤ ext q)
@@ -2203,16 +2203,15 @@ theorem ThunkForce.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hp
     (hW : (CallState.entry [] V rd).ReadsLaid A R resv) (hRt : R t)
     (hC : CallGlobal ext L D (CallState.entry [] V rd) K)
     (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
-    (h : ThunkForce S E t V rd (.ok (r, V', rd')))
-    (hops : CodeSpecs.OpsOnly S) :
+    (h : ThunkForce S E t V rd (.ok (r, V', rd'))) :
     ∃ K₂, CallGlobal ext L D (CallState.entry [] V' rd') (K ++ K₂) ∧
       CallReads R B L D (CallState.entry [] V' rd') ∧
       (CallState.entry [] V' rd').ReadsLaid A R resv ∧
       (¬ IsScalar r → (CallState.entry [] V' rd').Reads R r) := by
-  obtain ⟨R₂, K₂, -, hz, hC₂, hR₂, hW₂, hr⟩ :=
+  obtain ⟨R₂, K₂, hU₂, -, hC₂, hR₂, hW₂, hr⟩ :=
     ThunkForce.callGlobal_events hS hpk hSG hG hB hW hRt hC hR hoff h
-  obtain rfl := hz hops
-  exact ⟨K₂, by simpa only [List.append_nil] using hC₂, by simpa only [List.append_nil] using hR₂, hW₂, hr⟩
+  obtain ⟨K', -, hC'⟩ := hC₂.pad_resets hU₂
+  exact ⟨K₂ ++ K', by rwa [List.append_assoc] at hC', hR₂.of_resets hU₂, hW₂, hr⟩
 
 /-- **`lean_thunk_get` over the global invariant**: a forced thunk's
 value read with no effect, an unforced one forced
@@ -2249,9 +2248,10 @@ value read with no effect, an unforced one forced
 (`ThunkForce.callGlobal`). The value is one the call reads, through the
 thunk.
 
-The operations-only case (`CodeSpecs.OpsOnly`, a permanent premise: every
-execution the codes admit is operations alone, no mark) of `ThunkGetAny.callGlobal_events`,
-whose runs record no resets. -/
+The ledger with the resets of the codes' marks in skips' place
+(`CallGlobal.pad_resets`): this promise has always admitted any skips
+that keep the invariant, stating only that it is kept; `ThunkGetAny.callGlobal_events`
+records the resets. -/
 theorem ThunkGetAny.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
     (hB : ∀ q, B q ≤ ext q)
@@ -2259,16 +2259,15 @@ theorem ThunkGetAny.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (h
     (hW : (CallState.entry [] V rd).ReadsLaid A R resv) (hRt : R t)
     (hC : CallGlobal ext L D (CallState.entry [] V rd) K)
     (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
-    (h : ThunkGetAny S E t V rd (.ok (r, V', rd')))
-    (hops : CodeSpecs.OpsOnly S) :
+    (h : ThunkGetAny S E t V rd (.ok (r, V', rd'))) :
     ∃ K₂, CallGlobal ext L D (CallState.entry [] V' rd') (K ++ K₂) ∧
       CallReads R B L D (CallState.entry [] V' rd') ∧
       (CallState.entry [] V' rd').ReadsLaid A R resv ∧
       (¬ IsScalar r → (CallState.entry [] V' rd').Reads R r) := by
-  obtain ⟨R₂, K₂, -, hz, hC₂, hR₂, hW₂, hr⟩ :=
+  obtain ⟨R₂, K₂, hU₂, -, hC₂, hR₂, hW₂, hr⟩ :=
     ThunkGetAny.callGlobal_events hS hpk hSG hG hB hW hRt hC hR hoff h
-  obtain rfl := hz hops
-  exact ⟨K₂, by simpa only [List.append_nil] using hC₂, by simpa only [List.append_nil] using hR₂, hW₂, hr⟩
+  obtain ⟨K', -, hC'⟩ := hC₂.pad_resets hU₂
+  exact ⟨K₂ ++ K', by rwa [List.append_assoc] at hC', hR₂.of_resets hU₂, hW₂, hr⟩
 
 /-- **`lean_thunk_get_own` over the global invariant**: `lean_thunk_get`
 (`ThunkGetAny.callGlobal_events`), then `lean_inc` of the value, one the call
@@ -2373,9 +2372,10 @@ reads, so not being deleted (`GlobalInv.incRefN_skips`): the call gains
 the result's reference, the ledger the increment's skips, at an untracked
 count.
 
-The operations-only case (`CodeSpecs.OpsOnly`, a permanent premise: every
-execution the codes admit is operations alone, no mark) of `ThunkGetOwn.callGlobal_events`,
-whose runs record no resets. -/
+The ledger with the resets of the codes' marks in skips' place
+(`CallGlobal.pad_resets`): this promise has always admitted any skips
+that keep the invariant, stating only that it is kept; `ThunkGetOwn.callGlobal_events`
+records the resets. -/
 theorem ThunkGetOwn.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
     (hB : ∀ q, B q ≤ ext q)
@@ -2383,15 +2383,14 @@ theorem ThunkGetOwn.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (h
     (hW : (CallState.entry [] V rd).ReadsLaid A R resv) (hRt : R t)
     (hC : CallGlobal ext L D (CallState.entry [] V rd) K)
     (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
-    (h : ThunkGetOwn S E t V rd (.ok (r, V', rd')))
-    (hops : CodeSpecs.OpsOnly S) :
+    (h : ThunkGetOwn S E t V rd (.ok (r, V', rd'))) :
     ∃ K₂, CallGlobal ext L D (CallState.entry [r] V' rd') (K ++ K₂) ∧
       CallReads R B L D (CallState.entry [r] V' rd') ∧
       (CallState.entry [r] V' rd').ReadsLaid A R resv := by
-  obtain ⟨R₂, K₂, -, hz, hC₂, hR₂, hW₂⟩ :=
+  obtain ⟨R₂, K₂, hU₂, -, hC₂, hR₂, hW₂⟩ :=
     ThunkGetOwn.callGlobal_events hS hpk hSG hG hB hW hRt hC hR hoff h
-  obtain rfl := hz hops
-  exact ⟨K₂, by simpa only [List.append_nil] using hC₂, by simpa only [List.append_nil] using hR₂, hW₂⟩
+  obtain ⟨K', -, hC'⟩ := hC₂.pad_resets hU₂
+  exact ⟨K₂ ++ K', by rwa [List.append_assoc] at hC', hR₂.of_resets hU₂, hW₂⟩
 
 /-! ## From the global invariant at entry -/
 
@@ -2436,9 +2435,10 @@ thunk's, the value returned borrowed), the premise and the layout.
 forcing may mark the value or wait on another forcer, is outside it
 (`ThunkForcePre`'s `Unshared`).
 
-The operations-only case (`CodeSpecs.OpsOnly`, a permanent premise: every
-execution the codes admit is operations alone, no mark) of `ThunkForce.globalInv_events`,
-whose runs record no resets. -/
+The ledger with the resets of the codes' marks in skips' place
+(`CallGlobal.pad_resets`): this promise has always admitted any skips
+that keep the invariant, stating only that it is kept; `ThunkForce.globalInv_events`
+records the resets. -/
 theorem ThunkForce.globalInv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
     (hB : ∀ q, B q ≤ ext q)
@@ -2447,16 +2447,16 @@ theorem ThunkForce.globalInv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk
     (h : GlobalInv V ext (L ++ K) D) (hK : UntrackedSkips V.heap K)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
     (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
-    (hf : ThunkForce S E t V rd (.ok (r, V', rd')))
-    (hops : CodeSpecs.OpsOnly S) :
+    (hf : ThunkForce S E t V rd (.ok (r, V', rd'))) :
     ∃ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧ GlobalInv V' ext (L ++ (K ++ K₂)) D ∧
       (∀ c o, V'.heap c = some o → RcRange o.1.rc) ∧
       CallReads R B L D (CallState.entry [] V' rd') ∧ (CallState.entry [] V' rd').ReadsLaid A R resv := by
-  obtain ⟨R₂, K₂, -, hz, hK₂, hG₂, hr, hR₂, hW₂⟩ :=
-    ThunkForce.globalInv_events hS hpk hSG hG hB hW hRt h hK hrange hR hoff hf
-  obtain rfl := hz hops
-  exact ⟨K₂, hK₂, by simpa only [List.nil_append] using hG₂, hr,
-    by simpa only [List.append_nil] using hR₂, hW₂⟩
+  obtain ⟨K₂, hC, hR', hW', -⟩ := ThunkForce.callGlobal hS hpk hSG hG hB hW hRt
+    (CallGlobal.entry_laid hW (h.congr_held fun q => by
+      show ext q = ext q + argRefs [] q; rw [argRefs_nil, Nat.add_zero]) hK hrange) hR hoff hf
+  exact ⟨K₂, hC.skips, hC.inv.congr_held fun q => by
+    show ext q + argRefs [] q = ext q; rw [argRefs_nil, Nat.add_zero],
+    fun c o h => (hC.objs c o h).1, hR', hW'⟩
 
 /-- **`lean_thunk_get_own` from the global invariant**: as
 `ThunkForce.globalInv_events`; every return leaves the invariant with the
@@ -2487,9 +2487,10 @@ theorem ThunkGetOwn.globalInv_events {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E
 `ThunkForce.globalInv`; every return leaves the invariant with the
 result's reference among the threads'.
 
-The operations-only case (`CodeSpecs.OpsOnly`, a permanent premise: every
-execution the codes admit is operations alone, no mark) of `ThunkGetOwn.globalInv_events`,
-whose runs record no resets. -/
+The ledger with the resets of the codes' marks in skips' place
+(`CallGlobal.pad_resets`): this promise has always admitted any skips
+that keep the invariant, stating only that it is kept; `ThunkGetOwn.globalInv_events`
+records the resets. -/
 theorem ThunkGetOwn.globalInv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
     (hB : ∀ q, B q ≤ ext q)
@@ -2498,17 +2499,16 @@ theorem ThunkGetOwn.globalInv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hp
     (h : GlobalInv V ext (L ++ K) D) (hK : UntrackedSkips V.heap K)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
     (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
-    (hg : ThunkGetOwn S E t V rd (.ok (r, V', rd')))
-    (hops : CodeSpecs.OpsOnly S) :
+    (hg : ThunkGetOwn S E t V rd (.ok (r, V', rd'))) :
     ∃ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧
       GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (K ++ K₂)) D ∧
       (∀ c o, V'.heap c = some o → RcRange o.1.rc) ∧
       CallReads R B L D (CallState.entry [r] V' rd') ∧ (CallState.entry [r] V' rd').ReadsLaid A R resv := by
-  obtain ⟨R₂, K₂, -, hz, hK₂, hG₂, hr, hR₂, hW₂⟩ :=
-    ThunkGetOwn.globalInv_events hS hpk hSG hG hB hW hRt h hK hrange hR hoff hg
-  obtain rfl := hz hops
-  exact ⟨K₂, hK₂, by simpa only [List.nil_append] using hG₂, hr,
-    by simpa only [List.append_nil] using hR₂, hW₂⟩
+  obtain ⟨K₂, hC, hR', hW'⟩ := ThunkGetOwn.callGlobal hS hpk hSG hG hB hW hRt
+    (CallGlobal.entry_laid hW (h.congr_held fun q => by
+      show ext q = ext q + argRefs [] q; rw [argRefs_nil, Nat.add_zero]) hK hrange) hR hoff hg
+  exact ⟨K₂, hC.skips, hC.inv.congr_held fun q => by
+    show ext q + argRefs [r] q = _; rw [argRefs_singleton], fun c o h => (hC.objs c o h).1, hR', hW'⟩
 
 end Thunks
 

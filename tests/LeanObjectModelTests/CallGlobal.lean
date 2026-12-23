@@ -950,14 +950,14 @@ example {G : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight}
     (hK : UntrackedSkips V.heap K) (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
     (hR : CallReads G (fun _ => 0) L D (CallState.entry (f :: args) V rd))
     (hap : Apply (fun _ => some copySpec) (.anyRoom A) f args V rd (.ok (r, V', rd'))) :
-    ∃ R₂ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧
-      GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (R₂ ++ (K ++ K₂))) D ∧
-      CallReads G (fun _ => 0) (L ++ R₂) D (CallState.entry [r] V' rd') ∧
+    ∃ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧
+      GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (K ++ K₂)) D ∧
+      CallReads G (fun _ => 0) L D (CallState.entry [r] V' rd') ∧
       (CallState.entry [r] V' rd').ReadsLaid A G [] := by
-  obtain ⟨R₂, K₂, -, -, h1, h2, -, h4, h5⟩ := Apply.globalInv_events copySpecs_legalLaid
+  obtain ⟨K₂, h1, h2, -, h4, h5⟩ := Apply.globalInv copySpecs_legalLaid
     (RuntimeEnv.packable_of_le _ (by decide)) (fun _ _ h _ hq => by cases h; exact (hq : False).elim) hG (fun _ => Nat.zero_le _) hargs hW h hK
     hrange hR hap
-  exact ⟨R₂, K₂, h1, h2, h4, h5⟩
+  exact ⟨K₂, h1, h2, h4, h5⟩
 
 /-- **`lean_thunk_get_own` over the global invariant**: the thunk is a
 reference the caller keeps, among the roots with the globals. -/
@@ -970,13 +970,13 @@ example {G : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight}
     (hR : CallReads (fun q => G q ∨ q = t) (fun _ => 0) L D (CallState.entry [] V rd))
     (hoff : ThunkKeptOff (fun _ => 0) L D t V)
     (hg : ThunkGetOwn (fun _ => some copySpec) (.anyRoom A) t V rd (.ok (r, V', rd'))) :
-    ∃ R₂ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧
-      GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (R₂ ++ (K ++ K₂))) D :=
+    ∃ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧
+      GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (K ++ K₂)) D :=
   by
-    obtain ⟨R₂, K₂, -, -, hK₂, hG₂, -⟩ := ThunkGetOwn.globalInv_events copySpecs_legalLaid
+    obtain ⟨K₂, hK₂, hG₂, -⟩ := ThunkGetOwn.globalInv copySpecs_legalLaid
       (RuntimeEnv.packable_of_le _ (by decide)) (fun _ _ h _ hq => by cases h; exact (hq : False).elim) hG (fun _ => Nat.zero_le _) hW
       (.inr rfl) h hK hrange hR hoff hg
-    exact ⟨R₂, K₂, hK₂, hG₂⟩
+    exact ⟨K₂, hK₂, hG₂⟩
 
 
 /-! ## A retain of an object at count 1 with an entry from it -/
@@ -1160,22 +1160,22 @@ theorem idSpecs_globals : ∀ fn spec, idSpecs fn = some spec → ∀ q, spec.gl
     · cases h; exact hq
     · cases h
 
-/-- **`Apply.globalInv_events`'s premises hold together, on an actual return**:
+/-- **`Apply.globalInv`'s premises hold together, on an actual return**:
 the identity closure applied from the invariant, the premise trivial on
 the empty ledger; the return leaves the invariant on the freed closure,
 with the scalar result's (no) reference. -/
-example (E : RuntimeEnv A) : ∃ R₂ K₂,
+example (E : RuntimeEnv A) : ∃ K₂,
     Apply1 idSpecs E 0x40 (box 3) idView (readerOf idList)
       (.ok (box 3, idView.freeObj 0x40, readerOf idList)) ∧
-    GlobalInv (idView.freeObj 0x40) (fun q => 0 + resultRefs (box 3) q) ([] ++ (R₂ ++ ([] ++ K₂))) [] := by
+    GlobalInv (idView.freeObj 0x40) (fun q => 0 + resultRefs (box 3) q) ([] ++ ([] ++ K₂)) [] := by
   have hap := id_apply E (readerOf idList)
-  obtain ⟨R₂, K₂, -, -, -, hG, -⟩ := Apply.globalInv_events (B := fun _ => 0) idSpecs_legalLaid
+  obtain ⟨K₂, -, hG, -⟩ := Apply.globalInv (B := fun _ => 0) idSpecs_legalLaid
     (RuntimeEnv.packable_of_le E (by decide)) idSpecs_globals (fun _ h => h.elim) (fun _ => Nat.zero_le _)
     (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; decide)
     (CallState.ReadsLaid.of_laid (resv := []) id_entry3.wf.laid id_entry3.storage
       (fun _ h => by cases h) fun _ h => by cases h) id_inv
     (UntrackedSkips.nil _) (rcRange_of_wf id_entry3.wf) CallReads.nil hap
-  exact ⟨R₂, K₂, hap, hG⟩
+  exact ⟨K₂, hap, hG⟩
 
 /-- With no ledger from before the call, clearing a thunk's slot asks
 nothing (`ThunkKeptOff`, vacuously). -/
@@ -1212,16 +1212,16 @@ theorem lazy_inv : GlobalInv lazyView lazyExt ([] ++ []) [] := by
   rw [← e]
   exact ⟨globalCount_of_check (l := lazyList) (by decide), fun _ h => nomatch h⟩
 
-/-- **`ThunkForce.globalInv_events`'s premises hold together, on an actual
+/-- **`ThunkForce.globalInv`'s premises hold together, on an actual
 return**: the lazy thunk, a reference the caller keeps and the read
 root, forced from the invariant; the return leaves the invariant with
 the references outside the call as they were, the value stored in the
 thunk and returned borrowed. -/
-example (E : RuntimeEnv A) : ∃ V' rd' R₂ K₂,
+example (E : RuntimeEnv A) : ∃ V' rd' K₂,
     ThunkForce idSpecs E 0x80 lazyView (readerOf lazyList) (.ok (box 0, V', rd')) ∧
-    GlobalInv V' lazyExt ([] ++ (R₂ ++ ([] ++ K₂))) [] := by
+    GlobalInv V' lazyExt ([] ++ ([] ++ K₂)) [] := by
   obtain ⟨-, rd', hf, -⟩ := lazy_force E (readerOf lazyList)
-  obtain ⟨R₂, K₂, -, -, -, hG, -⟩ := ThunkForce.globalInv_events (R := (· = 0x80)) (B := fun _ => 0)
+  obtain ⟨K₂, -, hG, -⟩ := ThunkForce.globalInv (R := (· = 0x80)) (B := fun _ => 0)
     idSpecs_legalLaid (RuntimeEnv.packable_of_le E (by decide))
     (fun fn spec h q hq => (idSpecs_globals fn spec h q hq).elim)
     (fun g hg => by subst hg; decide) (fun _ => Nat.zero_le _)
@@ -1229,7 +1229,7 @@ example (E : RuntimeEnv A) : ∃ V' rd' R₂ K₂,
       (fun _ h => by cases h) fun _ h => by cases h) rfl lazy_inv
     (UntrackedSkips.nil _) (rcRange_of_wf lazy_entry.wf) CallReads.nil
     keptOff_nil hf
-  exact ⟨_, rd', R₂, K₂, hf, hG⟩
+  exact ⟨_, rd', K₂, hf, hG⟩
 
 /-! ## Forcing a thunk whose value is a heap object -/
 
@@ -1375,6 +1375,24 @@ theorem ctForced_not_owned {K : List InFlight} (hK : UntrackedSkips ctForced.hea
   simp only [hr] at hc
   omega
 
+/-- **`ThunkForce.globalInv` on a heap value**: forcing the thunk from
+the invariant leaves it with the references outside the call as they
+were, the string's reference being the thunk's; one more, for the
+caller, fails (`ctForced_not_owned`). -/
+example (E : RuntimeEnv A) : ∃ rd' K₂,
+    ThunkForce constSpecs E 0xC0 ctView (readerOf ctList) (.ok (0x40, ctForced, rd')) ∧
+    GlobalInv ctForced ctExt ([] ++ ([] ++ K₂)) [] ∧
+    ¬ GlobalInv ctForced (fun q => ctExt q + resultRefs 0x40 q) ([] ++ ([] ++ K₂)) [] := by
+  obtain ⟨rd', hf⟩ := ct_force E (readerOf ctList)
+  obtain ⟨K₂, hK, hG, -⟩ := ThunkForce.globalInv (R := (· = 0xC0)) (B := fun _ => 0)
+    constSpecs_legalLaid (RuntimeEnv.packable_of_le E (by decide))
+    (fun fn spec h q hq => (constSpecs_globals fn spec h q hq).elim)
+    (fun g hg => by subst hg; decide) (fun _ => Nat.zero_le _)
+    (CallState.ReadsLaid.of_laid (resv := []) ct_entry.wf.laid ct_storage
+      (fun _ h => by cases h) fun _ h => by cases h) rfl ct_inv
+    (UntrackedSkips.nil _) (rcRange_of_wf ct_entry.wf) CallReads.nil ct_keptOff hf
+  exact ⟨rd', K₂, hf, hG, ctForced_not_owned hK _⟩
+
 /-- And with resets at untracked counts in the ledger too: none is
 about the string, at a tracked count. -/
 theorem ctForced_not_owned_resets {R K : List InFlight} (hR : UntrackedResets ctForced.heap R)
@@ -1391,10 +1409,9 @@ theorem ctForced_not_owned_resets {R K : List InFlight} (hR : UntrackedResets ct
   simp only [hr] at hc
   omega
 
-/-- **`ThunkForce.globalInv_events` on a heap value**: forcing the thunk from
-the invariant leaves it with the references outside the call as they
-were, the string's reference being the thunk's; one more, for the
-caller, fails (`ctForced_not_owned`). -/
+/-- **`ThunkForce.globalInv_events` on a heap value**: the general form,
+the ledger with the codes' resets (none here); one more reference, for
+the caller, fails with them too (`ctForced_not_owned_resets`). -/
 example (E : RuntimeEnv A) : ∃ rd' R₂ K₂,
     ThunkForce constSpecs E 0xC0 ctView (readerOf ctList) (.ok (0x40, ctForced, rd')) ∧
     GlobalInv ctForced ctExt ([] ++ (R₂ ++ ([] ++ K₂))) [] ∧
@@ -1425,21 +1442,21 @@ theorem ct_getOwn (E : RuntimeEnv A) (rd : ByteReader) :
   show BytesAt _ _ (rcBytes (incRefN 1 1))
   rw [show incRefN 1 1 = 2 by decide]; exact writeBytes_bytesAt _ _ _
 
-/-- **`ThunkGetOwn.globalInv_events` on a heap value**: the return leaves the
+/-- **`ThunkGetOwn.globalInv` on a heap value**: the return leaves the
 invariant with the caller's reference to the string added, at its count
 of 2. -/
-example (E : RuntimeEnv A) : ∃ rd' R₂ K₂,
+example (E : RuntimeEnv A) : ∃ rd' K₂,
     ThunkGetOwn constSpecs E 0xC0 ctView (readerOf ctList) (.ok (0x40, ctOwned, rd')) ∧
-    GlobalInv ctOwned (fun q => ctExt q + resultRefs 0x40 q) ([] ++ (R₂ ++ ([] ++ K₂))) [] := by
+    GlobalInv ctOwned (fun q => ctExt q + resultRefs 0x40 q) ([] ++ ([] ++ K₂)) [] := by
   obtain ⟨rd', hg⟩ := ct_getOwn E (readerOf ctList)
-  obtain ⟨R₂, K₂, -, -, -, hG, -⟩ := ThunkGetOwn.globalInv_events (R := (· = 0xC0)) (B := fun _ => 0)
+  obtain ⟨K₂, -, hG, -⟩ := ThunkGetOwn.globalInv (R := (· = 0xC0)) (B := fun _ => 0)
     constSpecs_legalLaid (RuntimeEnv.packable_of_le E (by decide))
     (fun fn spec h q hq => (constSpecs_globals fn spec h q hq).elim)
     (fun g hg => by subst hg; decide) (fun _ => Nat.zero_le _)
     (CallState.ReadsLaid.of_laid (resv := []) ct_entry.wf.laid ct_storage
       (fun _ h => by cases h) fun _ h => by cases h) rfl ct_inv
     (UntrackedSkips.nil _) (rcRange_of_wf ct_entry.wf) CallReads.nil ct_keptOff hg
-  exact ⟨rd', R₂, K₂, hg, hG⟩
+  exact ⟨rd', K₂, hg, hG⟩
 
 /-! ## Forcing: what the closure slot alone keeps (`ThunkKeptOff`)
 
@@ -1725,7 +1742,7 @@ theorem st_apply (E : RuntimeEnv A) (rd : ByteReader) :
   rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)]
   exact ⟨_, 24, rfl, by simp [stView, stViewB], rfl, fun _ _ => rfl⟩
 
-/-- **`Apply.globalInv_events` without the sequential invariant, on an actual
+/-- **`Apply.globalInv` without the sequential invariant, on an actual
 return**: the closure has a `stale` edge besides the caller's reference,
 so no sequential entry holds (`RCSoundMT` counts every physical edge),
 and the object at 0x100 is not encoded, so the bytes lay out the view
@@ -1733,11 +1750,11 @@ off it only; but the global invariant, the premise and the layout of
 what the call reads hold. The return frees the closure and leaves the
 invariant, the premise and the layout on the result, the string, which
 is encoded. -/
-example (E : RuntimeEnv A) : ∃ R₂ K₂,
+example (E : RuntimeEnv A) : ∃ K₂,
     Apply1 idSpecs E 0x40 0x200 stView (readerOf stEnc)
       (.ok (0x200, stView.freeObj 0x40, readerOf stEnc)) ∧
-    GlobalInv (stView.freeObj 0x40) (fun q => stExt q + resultRefs 0x200 q) (stL ++ (R₂ ++ ([] ++ K₂))) [] ∧
-    CallReads (fun _ => False) (fun _ => 0) (stL ++ R₂) []
+    GlobalInv (stView.freeObj 0x40) (fun q => stExt q + resultRefs 0x200 q) (stL ++ ([] ++ K₂)) [] ∧
+    CallReads (fun _ => False) (fun _ => 0) stL []
       (CallState.entry [0x200] (stView.freeObj 0x40) (readerOf stEnc)) ∧
     (CallState.entry [0x200] (stView.freeObj 0x40) (readerOf stEnc)).ReadsLaid A (fun _ => False) [] ∧
     ObjAt A (readerOf stEnc) 0x200 (strObj 1) ∧
@@ -1753,11 +1770,11 @@ example (E : RuntimeEnv A) : ∃ R₂ K₂,
       fun x hx c _ _ _ _ _ => by
         simp only [stL, List.mem_singleton] at hx; subst hx; exact .inl rfl⟩
   have hW₀ := st_readsLaid
-  obtain ⟨R₂, K₂, -, -, -, hG, -, hR', hW⟩ := Apply.globalInv_events (B := fun _ => 0) idSpecs_legalLaid
+  obtain ⟨K₂, -, hG, -, hR', hW⟩ := Apply.globalInv (B := fun _ => 0) idSpecs_legalLaid
     (RuntimeEnv.packable_of_le E (by decide)) idSpecs_globals (fun _ h => h.elim) (fun _ => Nat.zero_le _)
     (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; decide) hW₀ st_inv
     (UntrackedSkips.nil _) stView_rcRange hR hap
-  refine ⟨R₂, K₂, hap, hG, hR', hW, hW.objAt (.root (.inl (by decide))) (by decide),
+  refine ⟨K₂, hap, hG, hR', hW, hW.objAt (.root (.inl (by decide))) (by decide),
     stView_not_laid, fun F G hI => ?_⟩
   obtain ⟨S, hS, hb⟩ := hI.sound
   have hc := hb 0x40 stClosure 1 rfl rfl

@@ -31,7 +31,12 @@ lent for in-place updates (`xQ = {0x40}`, `xQ₀ = ∅`):
   `LentRun` whose count change is no `CountMove` and no `RelyCount`;
 - `rX`, a single-threaded ref lent as `xX` is: marked, then exchanged by
   the call's own `refx`, a `LentRun` across both; no `UpdateStep` of the
-  marked ref.
+  marked ref;
+- a code that marks `yX` (`nSpec`, after `OwnApply.lean`'s `yC` freed):
+  the nest family without `CodeSpecs.OpsOnly` is false at it, and so are
+  `CodeCall.post` and `CodeCall.globalInv` without `CodeSpec.OpsOnly`,
+  their premises met at the code's entry over the global invariant
+  (`n_entry`, `n_readsLaid`) but no `CallObs` reaching its return.
 -/
 
 namespace LeanObjectModelTests.LentMark
@@ -848,6 +853,132 @@ example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : Ru
   have ho'' := ho'
   rw [hV, nV_X] at ho''; cases ho''
   exact ⟨tr, c, p, u, _, htr, hV, hui, ho', hlr, rfl⟩
+
+/-! ### `CodeCall.post` and `CodeCall.globalInv` need `OpsOnly`
+
+The code's entry, after `yC`'s free, is over the global invariant (the
+threads outside the call holding `yX`'s other two references), its
+layout and storage laid, and the code legal there. Its one execution
+marks `yX`, so no observation of operations alone (`CallObs.toI`) is
+one the spec admits: the old forms' `∃ obs : CallObs` fails. -/
+
+theorem yV₁_heap : yV₁.heap = LeanHeap.ofList [(0x40, yX)] := funext fun c => by
+  by_cases e : c = 0x100
+  · subst e; rfl
+  · by_cases e' : c = 0x40
+    · subst e'; rfl
+    · have b1 : (c == 0x40) = false := by simpa using e'
+      have b2 : (c == 0x100) = false := by simpa using e
+      simp [yV₁, yV, AllocView.freeObj, LeanHeap.erase, LeanHeap.ofList, yl, List.lookup, e, b1, b2]
+
+def nExt : Nat → Nat := heldOf [(0x40, 2)]
+
+theorem n_held : (fun q => nExt q + argRefs ([0x40, box 0] ++ []) q) = heldOf [(0x40, 3)] :=
+  funext fun q => by
+    by_cases h : q = 0x40
+    · subst h; decide
+    · have hb : (q == 0x40) = false := by simpa using h
+      by_cases hs : IsScalar q
+      · simp [nExt, heldOf, argRefs, List.lookup, hb, hs]
+      · have hq : q ≠ box 0 := fun e => hs (e ▸ box_isScalar 0)
+        have hm : q ∉ [0x40, box 0] := by simp [h, hq]
+        simp [nExt, heldOf, argRefs, List.lookup, hb, hs, List.count_eq_zero_of_not_mem hm]
+
+/-- The code's entry over the global invariant. -/
+theorem n_entry : CallGlobal nExt [] [] (CallState.entry ([0x40, box 0] ++ []) yV₁ yrd) [] := by
+  refine CallGlobal.entry ?_ (UntrackedSkips.nil _) fun c o ho => ?_
+  · show GlobalInv yV₁ (fun q => nExt q + argRefs ([0x40, box 0] ++ []) q) ([] ++ []) []
+    rw [n_held, List.append_nil]
+    refine ⟨?_, fun _ h => (nomatch h)⟩
+    show GlobalCount yV₁.heap _ _ _
+    rw [yV₁_heap]; exact globalCount_of_check (by decide)
+  · have ho : yV₁.heap c = some o := ho
+    rw [yV₁_heap] at ho
+    have := mem_of_lookup ho
+    simp only [List.mem_singleton, Prod.mk.injEq] at this
+    obtain ⟨rfl, rfl⟩ := this
+    exact ⟨by unfold RcRange; decide, by decide⟩
+
+/-- Its layout and storage: `yV`'s, `yC` freed. -/
+theorem n_readsLaid :
+    (CallState.entry ([0x40, box 0] ++ []) yV₁ yrd).ReadsLaid A (fun _ => False) [] := by
+  refine ⟨⟨fun _ => False, ?_, fun _ _ _ _ h => h⟩, fun c _ o ho _ => ?_, fun _ h => (nomatch h),
+    fun _ h => (nomatch h)⟩
+  · exact (ywf.laid.laidOff (X := fun _ => False)).freeObj (p := 0x100) (n := 24) (by decide)
+      (fun _ _ => rfl)
+  · have ho : yV₁.heap c = some o := ho
+    rw [yV₁_heap] at ho
+    have := mem_of_lookup ho
+    simp only [List.mem_singleton, Prod.mk.injEq] at this
+    obtain ⟨rfl, rfl⟩ := this
+    exact ⟨⟨8, by decide⟩, show 0x40 < 2 ^ 48 by decide⟩
+
+theorem n_not_toI {obs : CallObs} (he : obs.toI = nObs) : False := by
+  have := congrArg ICallObs.events he
+  simp only [nObs, CallObs.toI] at this
+  cases e : obs.states with
+  | nil => rw [e] at this; cases this
+  | cons t ts => rw [e] at this; cases this
+
+set_option linter.unusedVariables false in
+/-- **`CodeCall.post` without `OpsOnly` is false**: the code's return is
+legal (`CodeCall.post_events`), but through no `CallObs`. -/
+theorem codeCall_post_marking_false : ¬ ∀ {R : Nat → Prop} {resv : List (Nat × Nat)}
+    {ext B : Nat → Nat} {L K : List InFlight} {D : List Nat} {E : RuntimeEnv A} {spec : CodeSpec}
+    {l rest : List Nat} {V₀ V₂ : AllocView} {rd₀ rd₂ : ByteReader} {g : Nat}
+    (hW : (CallState.entry (l ++ rest) V₀ rd₀).ReadsLaid A R resv)
+    (hsub : ∀ q, spec.globals q → R q)
+    (hL : (∀ c, (CallState.entry l V₀ rd₀).Reads spec.globals c → V₀.heap.Live c) →
+      (∀ c o, V₀.heap c = some o → o.1.rc = 1 → argRefs l c ≤ 1) →
+      (CallState.entry l V₀ rd₀).ReadsLaid A spec.globals [] → spec.Legal E l V₀ rd₀)
+    (hpost : spec.Post l V₀ rd₀ (.ok (g, V₂, rd₂)))
+    (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
+    (hC : CallGlobal ext L D (CallState.entry (l ++ rest) V₀ rd₀) K)
+    (hR : CallReads R B L D (CallState.entry (l ++ rest) V₀ rd₀)),
+    ∃ obs : CallObs, spec.Exec l V₀ rd₀ obs.toI (.ok (g, V₂, rd₂)) ∧
+      CallPost E spec.globals spec.policy l V₀ rd₀ obs (.ok (g, V₂, rd₂)) := fun h => by
+  obtain ⟨obs, ⟨he, -⟩, -⟩ := h (B := fun _ => 0) (E := .anyRoom A) (spec := nSpec)
+    (l := [0x40, box 0]) (rest := []) (V₀ := yV₁) (rd₀ := yrd) (V₂ := nV) (rd₂ := nrd) (g := 0x40)
+    n_readsLaid (fun _ h => h) (fun _ _ _ => nLegal) ⟨nObs, rfl, rfl⟩ (fun _ h => h.elim)
+    (fun _ => Nat.zero_le _) n_entry CallReads.nil
+  exact n_not_toI he
+
+set_option linter.unusedVariables false in
+/-- **`CodeCall.globalInv` without `OpsOnly` is false**: the code's
+return keeps the invariant (`CodeCall.globalInv_events`), its run's
+entries its events', but along no `CallObs`. -/
+theorem codeCall_globalInv_marking_false : ¬ ∀ {R : Nat → Prop} {resv : List (Nat × Nat)}
+    {ext B : Nat → Nat} {L K : List InFlight} {D : List Nat} {E : RuntimeEnv A} {spec : CodeSpec}
+    {l rest : List Nat} {V₀ V₂ : AllocView} {rd₀ rd₂ : ByteReader} {g : Nat}
+    (hW : (CallState.entry (l ++ rest) V₀ rd₀).ReadsLaid A R resv)
+    (hsub : ∀ q, spec.globals q → R q)
+    (hL : (∀ c, (CallState.entry l V₀ rd₀).Reads spec.globals c → V₀.heap.Live c) →
+      (∀ c o, V₀.heap c = some o → o.1.rc = 1 → argRefs l c ≤ 1) →
+      (CallState.entry l V₀ rd₀).ReadsLaid A spec.globals [] → spec.Legal E l V₀ rd₀)
+    (hpost : spec.Post l V₀ rd₀ (.ok (g, V₂, rd₂)))
+    (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
+    (hC : CallGlobal ext L D (CallState.entry (l ++ rest) V₀ rd₀) K)
+    (hR : CallReads R B L D (CallState.entry (l ++ rest) V₀ rd₀)),
+    g < addrSpace ∧
+      ∃ (obs : CallObs) (K₂ : List InFlight), spec.Exec l V₀ rd₀ obs.toI (.ok (g, V₂, rd₂)) ∧
+        TraceSkips (CallState.entry l V₀ rd₀) obs.states K₂ ∧
+        CallGlobal ext L D (CallState.entry (g :: rest) V₂ rd₂) (K ++ K₂) ∧
+        CallReads R B L D (CallState.entry (g :: rest) V₂ rd₂) ∧
+        (CallState.entry (g :: rest) V₂ rd₂).ReadsLaid A R resv := fun h => by
+  obtain ⟨-, obs, -, ⟨he, -⟩, -⟩ := h (B := fun _ => 0) (E := .anyRoom A) (spec := nSpec)
+    (l := [0x40, box 0]) (rest := []) (V₀ := yV₁) (rd₀ := yrd) (V₂ := nV) (rd₂ := nrd) (g := 0x40)
+    n_readsLaid (fun _ h => h) (fun _ _ _ => nLegal) ⟨nObs, rfl, rfl⟩ (fun _ h => h.elim)
+    (fun _ => Nat.zero_le _) n_entry CallReads.nil
+  exact n_not_toI he
+
+/-- And the general forms hold there: the code's return, legal, through
+its marking observation (`CodeCall.post_events`). -/
+example : ∃ io, nSpec.Exec [0x40, box 0] yV₁ yrd io (.ok (0x40, nV, nrd)) ∧
+    SCallPost (.anyRoom A) nSpec.globals nSpec.policy [0x40, box 0] yV₁ yrd io
+      (.ok (0x40, nV, nrd)) :=
+  CodeCall.post_events (B := fun _ => 0) n_readsLaid (fun _ h => h) (fun _ _ _ => nLegal)
+    ⟨nObs, rfl, rfl⟩ (fun _ h => h.elim) (fun _ => Nat.zero_le _) n_entry CallReads.nil
+
 
 end NestMark
 

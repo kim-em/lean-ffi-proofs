@@ -1906,7 +1906,9 @@ and its exit are on main.
     summary, entry, nesting, global-invariant, layout and frame results
     over it, `IRun.callGlobal_reads` among them; an application's
     ledger gains the resets its callees' marks leave on untracked
-    objects (`Apply.globalInv`, `UntrackedResets`). S2: such an
+    objects (`Apply.globalInv_events`, `UntrackedResets`; the merged
+    `Apply.globalInv` family keeps its statement, which asks only some
+    skips, the resets padded as skips, `CallGlobal.pad_resets`). S2: such an
     observation is sequential (`ICallObs.Seq`, which `CodeSpec.LegalI`
     asks of each sequential execution), so a marking code's run nests in
     its caller's (`ILiftsAt.codeRunSeq`: a run of the code's own steps
@@ -1919,7 +1921,8 @@ and its exit are on main.
     premise counts the marks' growth requests beside the grants
     (`AllocServesE`, `CallEvent.requests`). The merged statements over
     observations of operations keep their names under
-    `CodeSpecs.OpsOnly` (`ApplyAux.toInterleaved`, the nest family),
+    `CodeSpecs.OpsOnly` (`ApplyAux.toInterleaved`, the nest family,
+    `CodeCall.post` and `CodeCall.globalInv`),
     each refuted without it (`SeqMarkSpec.lean`, `LentMark.lean`).
     Not yet covered: the C++ allocation service premise for a spilling
     walk's requests, so under the allocator premise a legal spec with

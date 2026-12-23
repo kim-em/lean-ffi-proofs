@@ -60,8 +60,8 @@ forcing of a thunk (`ApplyGlobal.lean`), with no `RCSoundMT`.
   handed to the application, which may free what only the closure
   reaches. A forced thunk's get keeps the whole frame
   (`ThunkGetAny.of_forced`, `ThunkGetOwn.heapFrame_forced`). The forms
-  from the invariant at entry, as `ThunkForce.globalInv_events` and
-  `ThunkGetOwn.globalInv_events` state theirs: `ThunkForce.globalFrame_inv`,
+  from the invariant at entry, as `ThunkForce.globalInv` and
+  `ThunkGetOwn.globalInv` state theirs: `ThunkForce.globalFrame_inv`,
   `ThunkGetOwn.globalFrame_inv`.
 - **Representations kept** (`CallPost.keeps_repr_global`,
   `Apply.keeps_repr_global`, `ThunkForce.keeps_repr_global`,
