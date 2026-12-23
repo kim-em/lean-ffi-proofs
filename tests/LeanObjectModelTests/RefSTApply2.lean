@@ -95,7 +95,7 @@ theorem callReads_f {G : Nat → Prop} (s : CallState) : CallReads G (fun _ => 0
 /-- **Every table meets the Kept device on `Lf`**: its one target is a
 funded root on every heap, which no exchange can cut. -/
 theorem keepsKept_f (S : CodeSpecs) : CodeSpecs.SwapsKeepKept (A := A) S (fun _ => 0) Lf [] :=
-  fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ io _ _ =>
+  fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ io _ =>
     CallEvent.swapsAll_of (fun _ _ _ _ e he _ _ _ _ _ => by
       simp only [Lf, List.mem_singleton] at he; subst he; exact kept_f _) _ io.events
 
@@ -859,10 +859,9 @@ theorem inv : GlobalInv Z₀ (fun q => extZ q + argRefs (0x180 :: [0x100]) q) (L
 admissible context (`callGlobal`, `reads`), the exchange cuts `c`'s only
 kept path. -/
 theorem not_keepsKept : ¬ CodeSpecs.SwapsKeepKept (A := A) zSpecs BZ LZ [] := fun h => by
-  have hs := h 0x6000 zSpec rfl [0x100] Z₀ zd₀ G₀ extZ [] [] [] (by decide) (fun _ h => h.elim)
-    (fun _ => Nat.le_refl _) callGlobal (UntrackedResets.nil _) (reads _) (fun _ h => h)
-    (readsLaid _) trivial zIo
-    (.ok (box 0, Z₂, zd₁)) ⟨rfl, rfl, rfl, rfl, rfl⟩
+  have hs := h 0x6000 zSpec rfl [0x100] Z₀ zd₀ (.ok (box 0, Z₂, zd₁)) G₀ extZ [] [] []
+    (by decide) (fun _ h => h.elim) (fun _ => Nat.le_refl _) callGlobal (UntrackedResets.nil _)
+    (reads _) (fun _ h => h) (readsLaid _) trivial zIo ⟨rfl, rfl, rfl, rfl, rfl⟩
   exact not_kept (hs.1 (.incPending 0x40) (List.mem_singleton_self _) rfl _ rfl (by decide) kept_c)
 
 /-- The value read at `w`: an object is there. -/

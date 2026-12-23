@@ -22,16 +22,17 @@ the devices below, stated at the callee's actual entry.
   keep (`GlobalProtected`); and the sequential `CodeSpecs.SwapsUnprotected
   S`. The first two are their codes' entry forms
   (`CodeSpec.SwapsKeepKeptAt`, `CodeSpec.SwapsUnprotectedLaidAt`) at
-  every entry. Each quantifies over the admissible callee context the
+  every entry, each its outcome form (`CodeSpec.SwapsKeepKeptOn`,
+  `CodeSpec.SwapsUnprotectedLaidOn`) on every outcome. Each quantifies over the admissible callee context the
   proofs use (`CallGlobal ∧ CallReads` with the bounds, the code's
   globals among the roots and the layout; `EntryOK` sequentially), not
   over raw states, where the frame device is unsatisfiable. Each holds of
   a table whose codes exchange nothing (`CodeSpecs.OpsOnly`).
 - **Which form each layer takes.** A code's call (`CodeCall`) takes its
   execution's exchanges at its entry; an over-application's first call
-  (`OverCall`) takes the entry forms at the callee's entry, the view
+  (`OverCall`) takes the outcome forms at the callee's entry, the view
   after the release, the retirement or the increments, which its arms
-  supply the context for; `ApplyAux` and `Apply`, whose callees' entries
+  supply the context for, on the call's return to the arguments left; `ApplyAux` and `Apply`, whose callees' entries
   are not known to their callers, take the table devices.
 - **The resets.** An over-application's later calls run over the ledger
   with the earlier calls' resets `Rs` at untracked counts; the wrappers
@@ -47,23 +48,33 @@ variable {A : AddrProfile}
 
 /-! ## The devices -/
 
-/-- **A code's exchanges keep every kept target kept at an entry** (a
-proof device, not trusted): at the entry on `args` from `V`, `rd`, in
-every admissible context of a call over the global invariant (the
-invariant on the ledger `L` with some resets `Rs` at untracked counts,
-the premise on the base `L`, the root and base bounds, the code's
+/-- **A code's exchanges keep every kept target kept at an entry, on an
+outcome** (a proof device, not trusted): at the entry on `args` from `V`,
+`rd`, in every admissible context of a call over the global invariant
+(the invariant on the ledger `L` with some resets `Rs` at untracked
+counts, the premise on the base `L`, the root and base bounds, the code's
 globals among the roots, the layout) and its precondition, every
-execution the code admits meets `RefSwapKeepsKept B L D` at each of its
-exchanges. -/
-def CodeSpec.SwapsKeepKeptAt (spec : CodeSpec) (B : Nat → Nat) (L : List InFlight) (D : List Nat)
-    (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
+execution the code admits with the outcome `out` meets
+`RefSwapKeepsKept B L D` at each of its exchanges. The context
+overapproximates the entries an application reaches: it is every entry
+meeting these conditions, with no application's witness, so the device at
+the entries of one application alone does not establish it. -/
+def CodeSpec.SwapsKeepKeptOn (spec : CodeSpec) (B : Nat → Nat) (L : List InFlight) (D : List Nat)
+    (args : List Nat) (V : AllocView) (rd : ByteReader)
+    (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∀ (R : Nat → Prop) (ext : Nat → Nat) (Rs K : List InFlight) (resv : List (Nat × Nat)),
     (∀ w ∈ args, w < addrSpace) → (∀ g, R g → 0 < ext g) → (∀ q, B q ≤ ext q) →
     CallGlobal ext (L ++ Rs) D (CallState.entry args V rd) K → UntrackedResets V.heap Rs →
     CallReads R B L D (CallState.entry args V rd) → (∀ q, spec.globals q → R q) →
     (CallState.entry args V rd).ReadsLaid A R resv → spec.Pre args V rd →
-    ∀ io out, spec.Exec args V rd io out →
+    ∀ io, spec.Exec args V rd io out →
       CallEvent.SwapsAll (RefSwapKeepsKept B L D) (CallState.entry args V rd) io.events
+
+/-- **A code's exchanges keep every kept target kept at an entry** (a
+proof device, not trusted): `CodeSpec.SwapsKeepKeptOn` on every outcome. -/
+def CodeSpec.SwapsKeepKeptAt (spec : CodeSpec) (B : Nat → Nat) (L : List InFlight) (D : List Nat)
+    (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
+  ∀ out, spec.SwapsKeepKeptOn (A := A) B L D args V rd out
 
 /-- **Each code's exchanges keep every kept target kept** (a proof
 device, not trusted): every code of `S` meets `CodeSpec.SwapsKeepKeptAt`
@@ -74,18 +85,26 @@ def CodeSpecs.SwapsKeepKept (S : CodeSpecs) (B : Nat → Nat) (L : List InFlight
     spec.SwapsKeepKeptAt (A := A) B L D args V rd
 
 /-- **A code exchanges no ref the references outside it keep, at an
-entry** (a proof device, not trusted), in the same admissible context as
-`CodeSpec.SwapsKeepKeptAt`: the premise of the full frame with exchanges
-(`SCallPostX.globalFrame_reads`). -/
-def CodeSpec.SwapsUnprotectedLaidAt (spec : CodeSpec) (B : Nat → Nat) (L : List InFlight)
-    (D : List Nat) (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
+entry, on an outcome** (a proof device, not trusted), in the same
+admissible context as `CodeSpec.SwapsKeepKeptOn`: the premise of the full
+frame with exchanges (`SCallPostX.globalFrame_reads`). -/
+def CodeSpec.SwapsUnprotectedLaidOn (spec : CodeSpec) (B : Nat → Nat) (L : List InFlight)
+    (D : List Nat) (args : List Nat) (V : AllocView) (rd : ByteReader)
+    (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∀ (R : Nat → Prop) (ext : Nat → Nat) (Rs K : List InFlight) (resv : List (Nat × Nat)),
     (∀ w ∈ args, w < addrSpace) → (∀ g, R g → 0 < ext g) → (∀ q, B q ≤ ext q) →
     CallGlobal ext (L ++ Rs) D (CallState.entry args V rd) K → UntrackedResets V.heap Rs →
     CallReads R B L D (CallState.entry args V rd) → (∀ q, spec.globals q → R q) →
     (CallState.entry args V rd).ReadsLaid A R resv → spec.Pre args V rd →
-    ∀ io out, spec.Exec args V rd io out →
+    ∀ io, spec.Exec args V rd io out →
       ∀ x ∈ CallEvent.refs io.events, ¬ GlobalProtected ext L V.heap x
+
+/-- **A code exchanges no ref the references outside it keep, at an
+entry** (a proof device, not trusted): `CodeSpec.SwapsUnprotectedLaidOn`
+on every outcome. -/
+def CodeSpec.SwapsUnprotectedLaidAt (spec : CodeSpec) (B : Nat → Nat) (L : List InFlight)
+    (D : List Nat) (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
+  ∀ out, spec.SwapsUnprotectedLaidOn (A := A) B L D args V rd out
 
 /-- **No code exchanges a ref the references outside it keep** (a proof
 device, not trusted): every code of `S` meets
@@ -131,13 +150,13 @@ theorem CallEvent.SwapsAll.mono {P Q : CallState → RefOp → Nat → CallState
 /-- **A table whose codes exchange nothing meets each device.** -/
 theorem CodeSpecs.OpsOnly.swapsKeepKept {S : CodeSpecs} (h : CodeSpecs.OpsOnly S)
     (B : Nat → Nat) (L : List InFlight) (D : List Nat) : CodeSpecs.SwapsKeepKept (A := A) S B L D :=
-  fun fn spec hs args V rd _ _ _ _ _ _ _ _ _ _ _ _ _ _ io out hx => by
+  fun fn spec hs args V rd out _ _ _ _ _ _ _ _ _ _ _ _ _ _ io hx => by
     obtain ⟨obs, rfl⟩ := h fn spec hs args V rd io out hx
     exact CallEvent.swapsAll_own _ _ _
 
 theorem CodeSpecs.OpsOnly.swapsUnprotectedLaid {S : CodeSpecs} (h : CodeSpecs.OpsOnly S)
     (B : Nat → Nat) (L : List InFlight) (D : List Nat) : CodeSpecs.SwapsUnprotectedLaid (A := A) S B L D :=
-  fun fn spec hs args V rd _ _ _ _ _ _ _ _ _ _ _ _ _ _ io out hx x hm => by
+  fun fn spec hs args V rd out _ _ _ _ _ _ _ _ _ _ _ _ _ _ io hx x hm => by
     obtain ⟨obs, rfl⟩ := h fn spec hs args V rd io out hx
     simp only [CallObs.toI, CallEvent.refs_own] at hm
     cases hm
@@ -156,7 +175,7 @@ theorem CodeSpecs.swapsUnprotectedLaid_of_absent {S : CodeSpecs} {B : Nat → Na
     (h : ∀ fn spec, S fn = some spec → ∀ args V rd io out, spec.Exec args V rd io out →
       ∀ x ∈ CallEvent.refs io.events, V.heap x = none) :
     CodeSpecs.SwapsUnprotectedLaid (A := A) S B L D :=
-  fun fn spec hs args V rd _ ext Rs K _ _ _ _ hC hR _ _ _ _ io out hx x hm hp => by
+  fun fn spec hs args V rd out _ ext Rs K _ _ _ _ hC hR _ _ _ _ io hx x hm hp => by
     have hn := h fn spec hs args V rd io out hx x hm
     have hst : ∀ y a, L.count (.stale y a) = ((L ++ Rs) ++ K).count (.stale y a) := fun y a => by
       have h0 : Rs.count (.stale y a) = 0 := List.count_eq_zero_of_not_mem fun hm' => by
@@ -184,7 +203,7 @@ theorem CodeSpecs.swapsKeepKept_of_refs {S : CodeSpecs} {B : Nat → Nat} {L : L
         ∀ o, s.view.heap x = some o → ∀ o', t.view.heap x = some o' →
           ∀ a, o.2.refs.count a ≤ o'.2.refs.count a) (CallState.entry args V rd) io.events) :
     CodeSpecs.SwapsKeepKept (A := A) S B L D :=
-  fun fn spec hs args V rd _ _ _ _ _ _ _ _ _ _ _ _ _ _ io out hx =>
+  fun fn spec hs args V rd out _ _ _ _ _ _ _ _ _ _ _ _ _ _ io hx =>
     CallEvent.SwapsAll.mono (fun _ _ _ _ ⟨he, hle⟩ => he.keepsKept_of_refs hle)
       (h fn spec hs args V rd io out hx)
 
@@ -201,7 +220,7 @@ theorem CallEvent.swapsAll_of {P : CallState → RefOp → Nat → CallState →
 entry has a target to keep. -/
 theorem CodeSpecs.swapsKeepKept_nil (S : CodeSpecs) (B : Nat → Nat) (D : List Nat) :
     CodeSpecs.SwapsKeepKept (A := A) S B [] D :=
-  fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ io _ _ =>
+  fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ io _ =>
     CallEvent.swapsAll_of (fun _ _ _ _ _ he => nomatch he) _ io.events
 
 /-! ## At a code's entry -/
@@ -227,14 +246,15 @@ theorem CallReads.frame_entry {l rest : List Nat} {V : AllocView} {rd : ByteRead
 /-- **The Kept device at a code's actual entry**: from an application's
 state on `l ++ rest` over the ledger with resets `Rs`, the code on `l`
 with the tokens of `rest` outside it and their reach among its roots. -/
-theorem CodeSpec.SwapsKeepKeptAt.at_call {spec : CodeSpec} {l rest : List Nat} {V₀ : AllocView}
-    {rd₀ : ByteReader} (hK : spec.SwapsKeepKeptAt (A := A) B L D l V₀ rd₀) {Rs : List InFlight}
+theorem CodeSpec.SwapsKeepKeptOn.at_call {spec : CodeSpec} {l rest : List Nat} {V₀ : AllocView}
+    {rd₀ : ByteReader} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hK : spec.SwapsKeepKeptOn (A := A) B L D l V₀ rd₀ out) {Rs : List InFlight}
     (hl : ∀ w ∈ l, w < addrSpace) (hW : (CallState.entry (l ++ rest) V₀ rd₀).ReadsLaid A R resv)
     (hsub : ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
     (hC : CallGlobal ext (L ++ Rs) D (CallState.entry (l ++ rest) V₀ rd₀) K)
     (hRs : UntrackedResets V₀.heap Rs) (hR : CallReads R B L D (CallState.entry (l ++ rest) V₀ rd₀))
     (hpre : spec.Pre l V₀ rd₀) :
-    ∀ io out, spec.Exec l V₀ rd₀ io out →
+    ∀ io, spec.Exec l V₀ rd₀ io out →
       CallEvent.SwapsAll (RefSwapKeepsKept B L D) (CallState.entry l V₀ rd₀) io.events :=
   hK (fun q => R q ∨ 0 < argRefs rest q) (fun q => ext q + argRefs rest q) Rs K resv
     hl (fun q hq => hq.elim (fun h => by have := hG q h; omega) fun h => by omega)
@@ -243,16 +263,17 @@ theorem CodeSpec.SwapsKeepKeptAt.at_call {spec : CodeSpec} {l rest : List Nat} {
       fun b hb => hW.reserved b hb) hpre
 
 /-- **The frame device at a code's actual entry** (as
-`CodeSpec.SwapsKeepKeptAt.at_call`). -/
-theorem CodeSpec.SwapsUnprotectedLaidAt.at_call {spec : CodeSpec} {l rest : List Nat}
-    {V₀ : AllocView} {rd₀ : ByteReader} (hK : spec.SwapsUnprotectedLaidAt (A := A) B L D l V₀ rd₀)
+`CodeSpec.SwapsKeepKeptOn.at_call`). -/
+theorem CodeSpec.SwapsUnprotectedLaidOn.at_call {spec : CodeSpec} {l rest : List Nat}
+    {V₀ : AllocView} {rd₀ : ByteReader} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hK : spec.SwapsUnprotectedLaidOn (A := A) B L D l V₀ rd₀ out)
     {Rs : List InFlight}
     (hl : ∀ w ∈ l, w < addrSpace) (hW : (CallState.entry (l ++ rest) V₀ rd₀).ReadsLaid A R resv)
     (hsub : ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
     (hC : CallGlobal ext (L ++ Rs) D (CallState.entry (l ++ rest) V₀ rd₀) K)
     (hRs : UntrackedResets V₀.heap Rs) (hR : CallReads R B L D (CallState.entry (l ++ rest) V₀ rd₀))
     (hpre : spec.Pre l V₀ rd₀) :
-    ∀ io out, spec.Exec l V₀ rd₀ io out → ∀ x ∈ CallEvent.refs io.events,
+    ∀ io, spec.Exec l V₀ rd₀ io out → ∀ x ∈ CallEvent.refs io.events,
       ¬ GlobalProtected (fun q => ext q + argRefs rest q) L V₀.heap x :=
   hK (fun q => R q ∨ 0 < argRefs rest q) (fun q => ext q + argRefs rest q) Rs K resv
     hl (fun q hq => hq.elim (fun h => by have := hG q h; omega) fun h => by omega)
@@ -392,7 +413,8 @@ carried from an earlier view** (`IRun.globalFrame_cutFrom`): a slice
 off the cut `X` (`hprot`), whose refs at `Vo` are in the cut (`hX`),
 with the cut frame from `Vo` to the code's entry, keeps it to the
 return, where each exchange keeps every kept target kept (`hsw`). No
-premise on the exchanged refs: one of the slice was a ref at `Vo`. -/
+premise on the exchanged refs: an exchanged ref in the slice is in the
+cut (it was a ref at `Vo`, its shape kept until the exchange). -/
 theorem CodeCall.frameCutFromX {spec : CodeSpec} {X P₀ : Nat → Prop} {Vo : AllocView}
     {rdo : ByteReader}
     {l rest : List Nat} {V₀ V₂ : AllocView} {rd₀ rd₂ : ByteReader} {g : Nat} {Rs : List InFlight}
@@ -440,7 +462,7 @@ variable {E : RuntimeEnv A} {R : Nat → Prop} {B : Nat → Nat} {ext : Nat → 
 (`OverCall.callGlobal_events` over `CodeSpec.LegalX`), from an
 application's state over the ledger `L` with resets `Rs` at untracked
 counts, the premise on `L`, the code meeting the Kept device on `L` at
-its entry (`CodeSpec.SwapsKeepKeptAt`): the entry state on the code's result
+its entry on its return (`CodeSpec.SwapsKeepKeptOn`): the entry state on the code's result
 and the arguments left is over the ledger with the code's resets after
 `Rs`, the premise on `L` and the layout holding there. -/
 theorem OverCall.callGlobal_eventsX {rf : Bool} {f g n k : Nat}
@@ -461,7 +483,7 @@ theorem OverCall.callGlobal_eventsX {rf : Bool} {f g n k : Nat}
       spec.LegalX E (fixed ++ args.take k) V₀ rd₀)
     (hpost : spec.Post (fixed ++ args.take k) V₀ rd₀ (.ok (g, V₂, rd₂)))
     (hret : OverReturn rf f hdr n rd₀ V₂ rd₂ V₃ rd₃)
-    (hK : spec.SwapsKeepKeptAt (A := A) B L D (fixed ++ args.take k) V₀ rd₀)
+    (hK : spec.SwapsKeepKeptOn (A := A) B L D (fixed ++ args.take k) V₀ rd₀ (.ok (g, V₂, rd₂)))
     (hl : ∀ w ∈ fixed ++ args.take k, w < addrSpace) (hpre : spec.Pre (fixed ++ args.take k) V₀ rd₀) :
     g < addrSpace ∧
       ∃ R₂ K₂, UntrackedResets V₃.heap (Rs ++ R₂) ∧ (spec.OpsOnly → R₂ = []) ∧
@@ -489,7 +511,7 @@ theorem OverCall.callGlobal_eventsX {rf : Bool} {f g n k : Nat}
     have hR₀' := hR₀.of_resets hRs₀
     obtain ⟨hg, -, R₂, K₂, -, -, hz₂, hC₂, hU₂, hR₂, hW₂, hk₂⟩ :=
       CodeCall.globalInv_eventsX hW₀ hsub hL hpost hG hB hC₀ hRs₀ hR₀'
-        fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io _ hx
+        fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io hx
     exact ⟨hg, R₂, K₁ ++ K₂, hU₂, hz₂, by simpa only [List.append_assoc] using hC₂, hR₂, hW₂,
       untracked_keep_trans hk₀ hk₂⟩
   | false =>
@@ -506,7 +528,7 @@ theorem OverCall.callGlobal_eventsX {rf : Bool} {f g n k : Nat}
       have hR₀' := hR₀.of_resets hRs₀
       obtain ⟨hg, -, R₂, K₂, -, -, hz₂, hC₂, hU₂, hR₂, hW₂, hk₂⟩ :=
         CodeCall.globalInv_eventsX hW₀ hsub hL hpost hG hB hC₀ hRs₀ hR₀'
-          fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io _ hx
+          fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io hx
       have hG₃ := OverReturn.globalInv_retired hC₂.inv h1 hr₀
       obtain ⟨hmem, -, rfl, hw⟩ := hret
       have hW₃ : (CallState.entry (g :: args.drop k) { V₂ with pending := V₂.pending.erase (f, n) }
@@ -526,7 +548,7 @@ theorem OverCall.callGlobal_eventsX {rf : Bool} {f g n k : Nat}
       have hR₀' := hR₀.of_resets hRs₀
       obtain ⟨hg, -, R₂, K₂, -, -, hz₂, hC₂, hU₂, hR₂b, hW₂, hk₂⟩ :=
         CodeCall.globalInv_eventsX hW₀ hsub hL hpost hG hB hC₀ hRs₀ hR₀'
-          fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io _ hx
+          fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io hx
       have hR₂ := hR₂b.resets hU₂
       have hf₂ : 0 < argRefs (g :: f :: args.drop k) f := argRefs_pos (by simp) hp
       obtain ⟨-, -, hdl₂⟩ := hC₂.closureOK hG hB hR₂ (f := f) hf₂
@@ -573,7 +595,8 @@ theorem OverCall.callGlobal_eventsX {rf : Bool} {f g n k : Nat}
 
 /-- **An over-application's first call with ref exchanges keeps the
 frame** (`OverCall.globalFrame` over `CodeSpec.LegalX`), the code
-meeting the Kept device and the frame device on `L` at its entry. -/
+meeting the Kept device and the frame device on `L` at its entry on its
+return. -/
 theorem OverCall.globalFrameX {rf : Bool} {f g n k : Nat}
     {args : List Nat} {V V₀ V₂ V₃ : AllocView} {rd rd₀ rd₂ rd₃ : ByteReader} {hdr : ObjHdr}
     {fn ar : Nat} {fixed : List Nat} {spec : CodeSpec} {Rs : List InFlight}
@@ -592,8 +615,9 @@ theorem OverCall.globalFrameX {rf : Bool} {f g n k : Nat}
       spec.LegalX E (fixed ++ args.take k) V₀ rd₀)
     (hpost : spec.Post (fixed ++ args.take k) V₀ rd₀ (.ok (g, V₂, rd₂)))
     (hret : OverReturn rf f hdr n rd₀ V₂ rd₂ V₃ rd₃)
-    (hK : spec.SwapsKeepKeptAt (A := A) B L D (fixed ++ args.take k) V₀ rd₀)
-    (hKu : spec.SwapsUnprotectedLaidAt (A := A) B L D (fixed ++ args.take k) V₀ rd₀)
+    (hK : spec.SwapsKeepKeptOn (A := A) B L D (fixed ++ args.take k) V₀ rd₀ (.ok (g, V₂, rd₂)))
+    (hKu : spec.SwapsUnprotectedLaidOn (A := A) B L D (fixed ++ args.take k) V₀ rd₀
+      (.ok (g, V₂, rd₂)))
     (hl : ∀ w ∈ fixed ++ args.take k, w < addrSpace) (hpre : spec.Pre (fixed ++ args.take k) V₀ rd₀) :
     GlobalFrame ext L resv V rd V₃ rd₃ := by
   have hsplit : fixed ++ args = (fixed ++ args.take k) ++ args.drop k := by
@@ -617,8 +641,8 @@ theorem OverCall.globalFrameX {rf : Bool} {f g n k : Nat}
     have hRs₀ : UntrackedResets V₀.heap Rs := hRs.mono hk₀
     have hR₀' := hR₀.of_resets hRs₀
     exact hf₁.trans (CodeCall.globalFrameX hW₀ hsub hL hpost hG hB hC₀ hRs₀ hR₀'
-      (fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io _ hx)
-      (fun io hx => hKu.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io _ hx))
+      (fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io hx)
+      (fun io hx => hKu.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io hx))
   | false =>
     simp only [OverCall, OverReturn, Bool.false_eq_true, ite_false] at hcall hret
     by_cases h1 : hdr.rc = 1
@@ -637,11 +661,11 @@ theorem OverCall.globalFrameX {rf : Bool} {f g n k : Nat}
       have hRs₀ : UntrackedResets (V.retire f n).heap Rs := hRs.mono hk₀
       have hR₀' := hR₀.of_resets hRs₀
       have hf₂ := CodeCall.globalFrameX hW₀ hsub hL hpost hG hB hC₀ hRs₀ hR₀'
-        (fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io _ hx)
-        (fun io hx => hKu.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io _ hx)
+        (fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io hx)
+        (fun io hx => hKu.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io hx)
       obtain ⟨-, -, -, -, -, -, -, -, -, -, hW₂, -⟩ :=
         CodeCall.globalInv_eventsX hW₀ hsub hL hpost hG hB hC₀ hRs₀ hR₀'
-          fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io _ hx
+          fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io hx
       obtain ⟨X₂, hX₂⟩ := hW₂.laidOff
       obtain ⟨hmem, -, rfl, hw⟩ := hret
       have hne : (f, n) ∉ resv := fun hm => hnot (hres _ hm)
@@ -656,11 +680,11 @@ theorem OverCall.globalFrameX {rf : Bool} {f g n k : Nat}
       have hRs₀ : UntrackedResets V₀.heap Rs := hRs.mono hk₀
       have hR₀' := hR₀.of_resets hRs₀
       have hf₂ := CodeCall.globalFrameX hW₀ hsub hL hpost hG hB hC₀ hRs₀ hR₀'
-        (fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io _ hx)
-        (fun io hx => hKu.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io _ hx)
+        (fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io hx)
+        (fun io hx => hKu.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io hx)
       obtain ⟨-, -, R₂, K₂, -, -, -, hC₂, hU₂, hR₂, hW₂, -⟩ :=
         CodeCall.globalInv_eventsX hW₀ hsub hL hpost hG hB hC₀ hRs₀ hR₀'
-          fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io _ hx
+          fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io hx
       obtain ⟨X₂, hX₂⟩ := hW₂.laidOff
       have hf₂' : 0 < argRefs (g :: f :: args.drop k) f := argRefs_pos (by simp) hp
       exact hf₁.trans (hf₂.trans ((hC₂.dropFrame (hR₂.resets hU₂) hB hX₂
@@ -688,7 +712,7 @@ theorem OverCall.frameCutFromX {X P₀ : Nat → Prop} {Vo : AllocView}
       spec.LegalX E (fixed ++ args.take k) V₀ rd₀)
     (hpost : spec.Post (fixed ++ args.take k) V₀ rd₀ (.ok (g, V₂, rd₂)))
     (hret : OverReturn rf f hdr n rd₀ V₂ rd₂ V₃ rd₃)
-    (hK : spec.SwapsKeepKeptAt (A := A) B L D (fixed ++ args.take k) V₀ rd₀)
+    (hK : spec.SwapsKeepKeptOn (A := A) B L D (fixed ++ args.take k) V₀ rd₀ (.ok (g, V₂, rd₂)))
     (hl : ∀ w ∈ fixed ++ args.take k, w < addrSpace) (hpre : spec.Pre (fixed ++ args.take k) V₀ rd₀)
     (hprot : ∀ H, (∀ c, P₀ c → ¬ X c → SameShape Vo.heap H c) → ∀ c, P₀ c → GlobalProtected ext L H c)
     (hXo : ∀ x, P₀ x → IsRefAt Vo.heap x → X x)
@@ -716,7 +740,7 @@ theorem OverCall.frameCutFromX {X P₀ : Nat → Prop} {Vo : AllocView}
     have hRs₀ : UntrackedResets V₀.heap Rs := hRs.mono hk₀
     have hR₀' := hR₀.of_resets hRs₀
     exact CodeCall.frameCutFromX hW₀ hsub hL hpost hG hB hC₀ hRs₀ hR₀'
-      (fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io _ hx) hprot hXo hf₁
+      (fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io hx) hprot hXo hf₁
   | false =>
     simp only [OverCall, OverReturn, Bool.false_eq_true, ite_false] at hcall hret
     by_cases h1 : hdr.rc = 1
@@ -736,10 +760,10 @@ theorem OverCall.frameCutFromX {X P₀ : Nat → Prop} {Vo : AllocView}
       have hRs₀ : UntrackedResets (V.retire f n).heap Rs := hRs.mono hk₀
       have hR₀' := hR₀.of_resets hRs₀
       have hf₂ := CodeCall.frameCutFromX hW₀ hsub hL hpost hG hB hC₀ hRs₀ hR₀'
-        (fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io _ hx) hprot hXo hf₁
+        (fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io hx) hprot hXo hf₁
       obtain ⟨-, -, -, -, -, -, -, -, -, -, hW₂, -⟩ :=
         CodeCall.globalInv_eventsX hW₀ hsub hL hpost hG hB hC₀ hRs₀ hR₀'
-          fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io _ hx
+          fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io hx
       obtain ⟨X₂, hX₂⟩ := hW₂.laidOff
       obtain ⟨hmem, -, rfl, hw⟩ := hret
       have hne : (f, n) ∉ resv := fun hm => hnot (hres _ hm)
@@ -755,10 +779,10 @@ theorem OverCall.frameCutFromX {X P₀ : Nat → Prop} {Vo : AllocView}
       have hRs₀ : UntrackedResets V₀.heap Rs := hRs.mono hk₀
       have hR₀' := hR₀.of_resets hRs₀
       have hf₂ := CodeCall.frameCutFromX hW₀ hsub hL hpost hG hB hC₀ hRs₀ hR₀'
-        (fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io _ hx) hprot hXo hf₁
+        (fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io hx) hprot hXo hf₁
       obtain ⟨-, -, R₂, K₂, -, -, -, hC₂, hU₂, hR₂, hW₂, -⟩ :=
         CodeCall.globalInv_eventsX hW₀ hsub hL hpost hG hB hC₀ hRs₀ hR₀'
-          fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io _ hx
+          fun io hx => hK.at_call hl hW₀ hsub hG hB hC₀ hRs₀ hR₀' hpre io hx
       obtain ⟨X₂, hX₂⟩ := hW₂.laidOff
       have hf₂' : 0 < argRefs (g :: f :: args.drop k) f := argRefs_pos (by simp) hp
       exact HeapFrameCut.of_full hprot hW₂.extent_ge hf₂ ((hC₂.dropFrame (hR₂.resets hU₂) hB hX₂
@@ -831,7 +855,7 @@ theorem ApplyAux.callGlobal_eventsX {S : CodeSpecs} (hS : CodeSpecs.LegalLaidX E
           CodeCall.globalInv_eventsX (l := fixed ++ args) (rest := [])
           hW₁' (hSG fn spec hs)
           (fun hl' hu hE => hS fn spec hs _ _ _ hl hl' hu hE hpre) hpost hG hB hC₁' hRs₁ hR₁'
-          fun io hx => (hK fn spec hs _ _ _).at_call hl hW₁' (hSG fn spec hs) hG hB hC₁' hRs₁ hR₁' hpre io _ hx
+          fun io hx => (hK fn spec hs _ _ _ _).at_call hl hW₁' (hSG fn spec hs) hG hB hC₁' hRs₁ hR₁' hpre io hx
         exact ⟨.inr hg, R₂, K₁ ++ K₂, hU₂, fun hops => hz₂ (hops fn spec hs),
           by simpa only [List.append_assoc] using hC₂, hR₂, hW₂, untracked_keep_trans hk₁ hk₂⟩
       · obtain ⟨spec, hs, n, V₀, rd₀, hcall, hpre, hpost⟩ := h
@@ -839,7 +863,7 @@ theorem ApplyAux.callGlobal_eventsX {S : CodeSpecs} (hS : CodeSpecs.LegalLaidX E
         · cases hab
         obtain ⟨hg, R₁, K₁, hF₁, hz₁, hC₃, hR₃, hW₃, hk₁⟩ := OverCall.callGlobal_eventsX hG hB hW hp
           ho hC hRs hR (hSG fn spec hs) hcall (fun hl hu hE => hS fn spec hs _ _ _ (hfa _) hl hu hE hpre)
-          hpost hret (hK fn spec hs _ _ _) (hfa _) hpre
+          hpost hret (hK fn spec hs _ _ _ _) (hfa _) hpre
         obtain ⟨hr, R₂, K₂, hF₂, hz₂, hC', hR'', hW', hk₂⟩ :=
           ApplyAux.callGlobal_eventsX hS hpk hSG hG hB hK fuel
             (fun w hw => hargs w (List.mem_of_mem_drop hw)) hW₃ hC₃ hF₁ hR₃ happ
@@ -904,16 +928,16 @@ theorem ApplyAux.globalFrame_ledgerX {S : CodeSpecs} (hS : CodeSpecs.LegalLaidX 
         exact hf₁.trans (CodeCall.globalFrameX (l := fixed ++ args) (rest := [])
           hW₁' (hSG fn spec hs)
           (fun hl' hu hE => hS fn spec hs _ _ _ hl hl' hu hE hpre) hpost hG hB hC₁' hRs₁ hR₁'
-          (fun io hx => (hK fn spec hs _ _ _).at_call hl hW₁' (hSG fn spec hs) hG hB hC₁' hRs₁ hR₁' hpre io _ hx)
-          (fun io hx => (hKu fn spec hs _ _ _).at_call hl hW₁' (hSG fn spec hs) hG hB hC₁' hRs₁ hR₁' hpre io _ hx))
+          (fun io hx => (hK fn spec hs _ _ _ _).at_call hl hW₁' (hSG fn spec hs) hG hB hC₁' hRs₁ hR₁' hpre io hx)
+          (fun io hx => (hKu fn spec hs _ _ _ _).at_call hl hW₁' (hSG fn spec hs) hG hB hC₁' hRs₁ hR₁' hpre io hx))
       · obtain ⟨spec, hs, n, V₀, rd₀, hcall, hpre, hpost⟩ := h
         rcases hpost with ⟨-, hab⟩ | ⟨g, V₂, rd₂, V₃, rd₃, hpost, hret, happ⟩
         · cases hab
         have hL := fun hl hu hE => hS fn spec hs _ _ _ (hfa _) hl hu hE hpre
         have hf₁ := OverCall.globalFrameX hG hB hW hp ho hC hRs hR (hSG fn spec hs) hcall hL hpost
-          hret (hK fn spec hs _ _ _) (hKu fn spec hs _ _ _) (hfa _) hpre
+          hret (hK fn spec hs _ _ _ _) (hKu fn spec hs _ _ _ _) (hfa _) hpre
         obtain ⟨-, R₁, K₁, hF₁, -, hC₃, hR₃, hW₃, -⟩ := OverCall.callGlobal_eventsX hG hB hW hp ho
-          hC hRs hR (hSG fn spec hs) hcall hL hpost hret (hK fn spec hs _ _ _) (hfa _) hpre
+          hC hRs hR (hSG fn spec hs) hcall hL hpost hret (hK fn spec hs _ _ _ _) (hfa _) hpre
         exact hf₁.trans (ApplyAux.globalFrame_ledgerX hS hpk hSG hG hB hK hKu fuel
           (fun w hw => hargs w (List.mem_of_mem_drop hw)) hW₃ hC₃ hF₁ hR₃ happ)
 
@@ -979,15 +1003,15 @@ theorem ApplyAux.frameCutFromX {S : CodeSpecs} {X P₀ : Nat → Prop} {Vo : All
         exact CodeCall.frameCutFromX (l := fixed ++ args) (rest := [])
           hW₁' (hSG fn spec hs)
           (fun hl' hu hE => hS fn spec hs _ _ _ hl hl' hu hE hpre) hpost hG hB hC₁' hRs₁ hR₁'
-          (fun io hx => (hK fn spec hs _ _ _).at_call hl hW₁' (hSG fn spec hs) hG hB hC₁' hRs₁ hR₁' hpre io _ hx) hprot hXo hf₁
+          (fun io hx => (hK fn spec hs _ _ _ _).at_call hl hW₁' (hSG fn spec hs) hG hB hC₁' hRs₁ hR₁' hpre io hx) hprot hXo hf₁
       · obtain ⟨spec, hs, n, V₀, rd₀, hcall, hpre, hpost⟩ := h
         rcases hpost with ⟨-, hab⟩ | ⟨g, V₂, rd₂, V₃, rd₃, hpost, hret, happ⟩
         · cases hab
         have hL := fun hl hu hE => hS fn spec hs _ _ _ (hfa _) hl hu hE hpre
         have hf₁ := OverCall.frameCutFromX hG hB hW hp ho hC hRs hR (hSG fn spec hs) hcall hL hpost
-          hret (hK fn spec hs _ _ _) (hfa _) hpre hprot hXo hfr
+          hret (hK fn spec hs _ _ _ _) (hfa _) hpre hprot hXo hfr
         obtain ⟨-, R₁, K₁, hF₁, -, hC₃, hR₃, hW₃, -⟩ := OverCall.callGlobal_eventsX hG hB hW hp ho
-          hC hRs hR (hSG fn spec hs) hcall hL hpost hret (hK fn spec hs _ _ _) (hfa _) hpre
+          hC hRs hR (hSG fn spec hs) hcall hL hpost hret (hK fn spec hs _ _ _ _) (hfa _) hpre
         exact ApplyAux.frameCutFromX hS hpk hSG hG hB hK hprot hXo fuel
           (fun w hw => hargs w (List.mem_of_mem_drop hw)) hW₃ hC₃ hF₁ hR₃ hf₁ happ
 
@@ -1094,6 +1118,79 @@ theorem Apply.globalFrame_cut {S : CodeSpecs} {f r : Nat} {args : List Nat} {V V
     (by simpa using CallGlobal.entry_laid hW h hK hrange) (UntrackedResets.nil _) hR
     (HeapFrameCut.refl _ _ _ _ _) hap.2
 
+/-! ### Forcing a thunk with ref exchanges -/
+
+/-- **Forcing a thunk keeps a cut frame off the thunk, given the
+application's, the clearing in hand** (`ThunkForce.heapFrameCut_of` with
+the clearing's facts passed to `happ`): the closure slot nonzero, the
+write clearing it and the cleared word, which the application's context
+at the cleared view needs (`ThunkForce.cleared`). -/
+theorem ThunkForce.heapFrameCut_ofX {S : CodeSpecs} {X : Nat → Prop} {t r : Nat}
+    {V V' : AllocView} {rd rd' : ByteReader}
+    (hW : (CallState.entry [] V rd).ReadsLaid A R resv) (hRt : R t)
+    (happ : ∀ hdr size c rd₁ V₂ rd₂, V.heap t = some (hdr, .sealed .thunk size [0, c]) →
+      c ≠ 0 → WritesOnly rd rd₁ (t + 16) 8 → WordAt rd₁ (t + 16) 0 →
+      Apply1 S E c (box 0) (V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)) →
+      HeapFrameCut X (GlobalProtectedOffCut X t ext L V.heap) resv V rd
+        (V.setThunk t hdr size 0 0) rd₁ →
+      HeapFrameCut X (GlobalProtectedOffCut X t ext L V.heap) resv V rd V₂ rd₂ ∧
+        (∃ X₂, V₂.LaidOff A X₂ rd₂) ∧ ∀ b ∈ resv, b ∈ V₂.pending)
+    (h : ThunkForce S E t V rd (.ok (r, V', rd'))) :
+    HeapFrameCut X (GlobalProtectedOffCut X t ext L V.heap) resv V rd V' rd' := by
+  obtain ⟨hdr, size, c, ht, hc0, rd₁, hw1, hz1, V₂, rd₂, hdr₂, happ₁, ht2, rfl, hw2, -⟩ := h
+  have htR : (CallState.entry [] V rd).Reads R t := .root (.inr hRt)
+  have hsz : size = 24 := (hW.objAt htR ht).2.1.2.2.2.2.2.2.2.2.1
+  obtain ⟨X₀, hX₀⟩ := hW.laidOff
+  have hres : ∀ b ∈ resv, b ∈ V.pending := fun b hb => (hW.reserved b hb).1
+  have hnt : ¬ GlobalProtectedOffCut X t ext L V.heap t := fun h => h.ne rfl
+  have hf₁ : HeapFrameCut X (GlobalProtectedOffCut X t ext L V.heap) resv V rd
+      (V.setThunk t hdr size 0 0) rd₁ :=
+    (HeapFrame.setThunk hX₀ hres hnt ht (Nat.le_add_right _ _)
+      (by simp only [Obj.extent]; omega) hw1).cut (fun _ h => h) fun c o ho => (hX₀.1.ok ho).2
+  obtain ⟨hf₂, ⟨X₂, hX₂⟩, hres₂⟩ := happ hdr size c rd₁ V₂ rd₂ ht hc0 hw1 hz1 happ₁ hf₁
+  have hf₃ : HeapFrameCut X (GlobalProtectedOffCut X t ext L V.heap) resv V₂ rd₂
+      (V₂.setThunk t hdr₂ size r 0) rd' :=
+    (HeapFrame.setThunk hX₂ hres₂ hnt ht2 (Nat.le_add_right _ _)
+      (by simp only [Obj.extent]; omega) hw2).cut (fun _ h => h) fun c o ho => (hX₂.1.ok ho).2
+  exact hf₂.trans hf₃
+
+/-- **Forcing a thunk with ref exchanges keeps a cut frame off the
+thunk** (`ThunkForce.heapFrameCut_ofX` instantiated): at the cleared
+view the application's context holds (`ThunkForce.cleared`, from the
+clearing's facts), so the application, every callee meeting the Kept
+device on `L`, keeps the cut frame to its result
+(`ApplyAux.frameCutFromX`, the slice kept at every heap keeping its
+shapes off the cut) and lays its result view out with the reserved
+blocks pending (`ApplyAux.callGlobal_eventsX`). -/
+theorem ThunkForce.heapFrameCutX {S : CodeSpecs} {X : Nat → Prop} {t r : Nat}
+    {V V' : AllocView} {rd rd' : ByteReader} (hS : CodeSpecs.LegalLaidX E S) (hpk : E.Packable)
+    (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
+    (hB : ∀ q, B q ≤ ext q) (hK : CodeSpecs.SwapsKeepKept (A := A) S B L D)
+    (hXo : ∀ x, GlobalProtectedOffCut X t ext L V.heap x → IsRefAt V.heap x → X x)
+    (hW : (CallState.entry [] V rd).ReadsLaid A R resv) (hRt : R t)
+    (hC : CallGlobal ext L D (CallState.entry [] V rd) K)
+    (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
+    (h : ThunkForce S E t V rd (.ok (r, V', rd'))) :
+    HeapFrameCut X (GlobalProtectedOffCut X t ext L V.heap) resv V rd V' rd' := by
+  have hprot : ∀ H, (∀ c, GlobalProtectedOffCut X t ext L V.heap c → ¬ X c →
+      SameShape V.heap H c) → ∀ c, GlobalProtectedOffCut X t ext L V.heap c →
+      GlobalProtected ext L H c := fun H hsh c hc =>
+    (GlobalProtectedOffCut.protectedCut_of (H := H) (fun _ _ => rfl)
+      ((GlobalProtectedOffCut.of_shape hsh).mpr hc)).globalProtected
+  have hargs : ∀ w ∈ [box 0], w < addrSpace := fun w hw => by
+    simp only [List.mem_singleton] at hw; subst hw; unfold box addrSpace; omega
+  refine ThunkForce.heapFrameCut_ofX hW hRt
+    (fun hdr size c rd₁ V₂ rd₂ ht hc0 hw1 hz1 happ hf₁ => ?_) h
+  obtain ⟨hC₁, hR₁, hW₁⟩ := ThunkForce.cleared hG hW hRt hC hR ht hc0 (hoff _ _ _ ht) hw1 hz1
+  have hC₁' : CallGlobal ext (L ++ []) D
+      (CallState.entry [c, box 0] (V.setThunk t hdr size 0 0) rd₁) K := by
+    rw [List.append_nil]; exact hC₁
+  obtain ⟨-, -, -, -, -, -, -, hW₂, -⟩ := ApplyAux.callGlobal_eventsX hS hpk hSG hG hB hK _
+    (Rs := []) hargs hW₁ hC₁' (UntrackedResets.nil _) hR₁ happ.2
+  exact ⟨ApplyAux.frameCutFromX (Vo := V) (rdo := rd) hS hpk hSG hG hB hK hprot hXo _
+      (Rs := []) hargs hW₁ hC₁' (UntrackedResets.nil _) hR₁ hf₁ happ.2,
+    hW₂.laidOff, fun b hb => (hW₂.reserved b hb).1⟩
+
 end ArmsX
 
 /-! ## Representations kept -/
@@ -1125,9 +1222,11 @@ ref exchanges, no premise on the exchanged refs** (`Apply.globalFrame_cut`),
 when its footprint lies in the caller's part reached without passing a
 ref of the entry heap, off those refs, every callee meeting the Kept
 device on `L`. `¬ IsRefAt` on the footprint is a sufficient condition
-that does not inspect the codes' executions, not an exact one: a
-footprint at a ref no code exchanges survives too, which this form does
-not see (`RefSTApply2.lean`). -/
+that does not inspect the codes' executions, not an exact one: a more
+precise condition over the whole footprint, admitting the refs in it
+that no code exchanges, would see more (`RefSTApply2.lean`); a ref
+merely not exchanged at the footprint's root is not enough, as a ref it
+reaches may be. -/
 theorem Apply.keeps_repr_global_cut {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv A}
     {R : Nat → Prop} {B : Nat → Nat} {ext : Nat → Nat} {L K : List InFlight} {D : List Nat}
     {resv : List (Nat × Nat)} {S : CodeSpecs} {f r w : Nat} {args : List Nat} {V V' : AllocView}

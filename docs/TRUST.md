@@ -327,8 +327,10 @@ LedgerClean
   CallEvent.refs
   CallEvent.SwapsAll
   # the application devices with exchanges, ApplyGlobalX.lean (REFST-APPLY-2a)
+  CodeSpec.SwapsKeepKeptOn
   CodeSpec.SwapsKeepKeptAt
   CodeSpecs.SwapsKeepKept
+  CodeSpec.SwapsUnprotectedLaidOn
   CodeSpec.SwapsUnprotectedLaidAt
   CodeSpecs.SwapsUnprotectedLaid
   CodeSpecs.SwapsUnprotected

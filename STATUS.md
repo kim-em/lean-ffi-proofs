@@ -2038,11 +2038,15 @@ and its exit are on main.
     but `Apply.keeps_repr_global_or`'s exchange-free disjunct (a table
     legal at the layout, `CodeSpecs.LegalLaid`), which asks for neither
     device; the frame device (`CodeSpecs.SwapsUnprotectedLaid`) on the
-    full frames only; the footprint's exclusion of the entry's refs (`¬ IsRefAt`)
+    full frames only, an over-application's first call taking each
+    device's outcome form at its callee's entry on its return
+    (`CodeSpec.SwapsKeepKeptOn`, `CodeSpec.SwapsUnprotectedLaidOn`);
+    the footprint's exclusion of the entry's refs (`¬ IsRefAt`)
     on the cut representation forms only, a sufficient condition that
     does not inspect the codes' executions, not an exact one (test 12,
     `tests/LeanObjectModelTests/RefSTApply2.lean`). REFST-APPLY-2b
-    (owner REFST) adds the thunk chain on these devices, unchanged
+    (owner REFST) adds the thunk chain on these devices, unchanged, from
+    the forcing's cut frame here (`ThunkForce.heapFrameCutX`)
     (`ThunkForce`/`ThunkGetAny`/`ThunkGetOwn` with exchanges: invariant,
     full and cut frames, the cut and `_or` representation forms) and test
     3's code half (a two-entry over-application where the second callee

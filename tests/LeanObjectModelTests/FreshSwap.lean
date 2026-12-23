@@ -242,7 +242,7 @@ theorem mem_refs (V : AllocView) (rd : ByteReader) (p : Nat) :
   exact List.mem_singleton_self _
 
 /-- **The frame device at an admissible entry, on a real exchange**:
-the context of `CodeSpec.SwapsUnprotectedLaidAt` holds at the code's
+the context of `CodeSpec.SwapsUnprotectedLaidOn` holds at the code's
 entry on `V₀` over the nonempty ledger `LE`, and the device
 (`CodeSpecs.swapsUnprotectedLaid_of_absent`) applied to the code's
 execution from a fresh block says its exchanged `p` is not one the
@@ -253,9 +253,9 @@ theorem laid_at_entry {E : RuntimeEnv A} {p : Nat} (hfresh : V₀.FreshBlock E 1
       p ∈ CallEvent.refs (obs V₀ rd₀ p).events ∧ ¬ GlobalProtected extE LE V₀.heap p :=
   ⟨exec_at hfresh, mem_refs _ _ _,
     CodeSpecs.swapsUnprotectedLaid_of_absent (A := A) (B := fun _ => 0) (L := LE) (D := []) absent
-      0x7000 spec rfl [box 0] V₀ rd₀ G₀ extE [] [] [] (by decide) (fun _ h => h.elim)
+      0x7000 spec rfl [box 0] V₀ rd₀ _ G₀ extE [] [] [] (by decide) (fun _ h => h.elim)
       (fun _ => Nat.zero_le _) callGlobalE (UntrackedResets.nil _) (readsE _) (fun _ h => h)
-      readsLaidE trivial _ _ (exec_at hfresh) p (mem_refs _ _ _)⟩
+      readsLaidE trivial _ (exec_at hfresh) p (mem_refs _ _ _)⟩
 
 /-- **The sequential frame device at an admissible entry, on a real
 exchange** (`CodeSpecs.swapsUnprotected_of_absent`, at `EntryOK`). -/
