@@ -751,8 +751,10 @@ A persistent ref `x` (count 0, at `0x100`), a global, holds the box `c`
 references to `c` (`ext`), all of them outside the call (the base `B`).
 One of them is acquired with its increment pending (`incPending c`, the
 ledger `L`), so `c`'s count is its references, less one. The call
-exchanges `x`'s word for the scalar `1` (`Ref.set x 1` on the atomic path,
-a persistent receiver), taking `x`'s reference to `c` into its own hands.
+exchanges `x`'s word for the scalar `1` (`Ref.swap x 1` on the atomic
+path, a persistent receiver; the swap prefix of `Ref.set x 1`, before its
+drop of the displaced `c`), taking `x`'s reference to `c` into its own
+hands. The runs end at the swap, where the call still holds `c`.
 
 - **At `n = 1`, the swap loses `c`'s keeping.** Before it, `c` is kept by
   `x`'s edge (`Kept.edge`, its balance `1 - 1 = 0`). After it, no edge
@@ -793,7 +795,8 @@ def L : List InFlight := [.incPending 0x40]
 /-- The call holding nothing. -/
 def s (n : Nat) : CallState := ⟨V n, readerOf (l n), fun _ => 0, [], []⟩
 
-/-- After `Ref.set x 1`: the call holding `x`'s reference to `c`. -/
+/-- After the swap of `1` into `x`: the call holding `x`'s reference to
+`c` (the displaced word, not yet dropped). -/
 def t (n : Nat) : CallState :=
   ⟨{ V n with heap := (V n).heap.set 0x100 xP' }, readerOf (l' n),
     fun q => (s n).held q + xP.2.refs.count q - (ObjBody.sealed .ref 16 [1]).refs.count q, [], []⟩
@@ -833,8 +836,8 @@ theorem writes (n : Nat) (hn : n = 1 ∨ n = 2) :
       have h2 : ¬ x < 256 + xP'.encode.length := by omega
       simp [readerOf, l, l', List.find?, h1, h2]
 
-/-- `Ref.set x 1` on the atomic path (a persistent receiver): `c` out,
-the scalar in. -/
+/-- The swap of `1` into `x` on the atomic path (a persistent receiver):
+`c` out, the scalar in. -/
 theorem effect (n : Nat) (hn : n = 1 ∨ n = 2) : RefSwapEffect A G .swap (s n) 0x100 (t n) := by
   refine ⟨xP, 16, 0x40, 1, readerOf (l' n), .root (.inr rfl), rfl, rfl, ⟨by decide, by decide⟩,
     .inl ⟨by decide, .inr (.inl (by decide))⟩,

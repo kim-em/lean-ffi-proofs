@@ -1966,8 +1966,9 @@ and its exit are on main.
     ledger target kept (`IRun.callGlobal_readsX`, `RefSwapKeepsKept`), the
     untracked counts (`IRun.keepsUntrackedX`, `CallFresh`), the layout
     (`IRun.readsLaidX`), and the frames when no exchanged ref is the
-    caller's (`IRun.seqSummaryX`, `IRun.globalFrameX`); each premise is
-    refuted without it by a run meeting the others, and the single-threaded
+    caller's (`IRun.seqSummaryX`, `IRun.globalFrameX`). Three of these
+    premises (`RefSwapKeepsKept` and the two frame exclusions) are each
+    refuted without it by a run meeting the others; the single-threaded
     `Ref.set` as a code, a take then a put, and the full-slot put's
     projection as a take, a drop and a put (REFST-PUTFULL) are lifted runs
     (`tests/LeanObjectModelTests/RefST.lean`). The sequential application
@@ -2589,7 +2590,8 @@ and its exit are on main.
     (`RefOp`: swap, set as a swap, take or put; `CallEvent.refSwap k x t`),
     its words the helper's (`RefOp.Words`: a put fills a null slot; a
     single-threaded full-slot put is projected as a take, the call's drop
-    and a put, REFST-PUTFULL; the atomic one is not covered), on the path its count
+    and a put, REFST-PUTFULL; on the atomic path an empty slot is the
+    put's precondition, REFST-PUTFULL-MT), on the path its count
     takes (`RefSwapPath`), and `RefSwapOK`, `SlotWriteGuard` and
     `InPlaceStep` take the atomic path at `rc ≤ 0`, a stuck
     single-threaded ref included. A put's no-window premise is the lift's

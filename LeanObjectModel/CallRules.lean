@@ -590,9 +590,11 @@ slot's old word `v` and new word `v'` (io.cpp:1557-1612, v4.38.0-rc1):
 - a put fills a null slot (`Ref.put` follows a `Ref.take`, the protocol
   of `Ref.modify`, so no other thread's swap, take or put, and no get
   window, intervenes). A put into a full slot is outside the protocol and
-  not this effect. The atomic put asserts the old word null (unchecked in
-  a release build, which leaks the displaced word), and is not covered.
-  The single-threaded put decrements the old word before its store
+  not this effect. On the atomic path, `v = 0` is the put's **empty-slot
+  precondition** (REFST-PUTFULL-MT), the caller's: the runtime asserts it
+  (io.cpp:1576-1585, `lean_assert(old == nullptr)`; unchecked in a release
+  build, which would leak the displaced word), and compiled `Ref.put`
+  meets it by the protocol. The single-threaded put decrements the old word before its store
   (io.cpp:1587-1591); the adapter projects it as three events (REFST-PUTFULL):
   a take of the old word (to null), the call's drop of it (`CallStep.drop`),
   and a put into the null slot. An old word that is a scalar carries no
@@ -602,8 +604,11 @@ slot's old word `v` and new word `v'` (io.cpp:1557-1612, v4.38.0-rc1):
   adapter's, not the get window's stale-slot protocol, and it is exact on
   its domain: the receiver single-threaded and live through the drop,
   nothing reading its slot until the store (the path is single-threaded,
-  and a drop runs no mark), and the drop non-reentrant (`DropPre`'s
-  domain, whose deletion runs no finalizer).
+  and a drop runs no mark), the drop non-reentrant (`DropPre`'s
+  domain, whose deletion runs no finalizer), and the old word reaching no
+  task (`TaskFree`, which `CallStep.drop` asks: a put whose old word
+  reaches a task, even one its decrement leaves alive, is outside the
+  projection).
 The words are checked locally, at the slot: a slot is null after a take,
 or while another thread's `lean_st_ref_get` holds its word out (its
 window); a put into such a slot meets these words, and it is the lift
@@ -675,8 +680,9 @@ outside the `Ref.take`/`Ref.put` protocol. The single-threaded put
 decrements the old word before its store (io.cpp:1587-1591), an order no
 exchange followed by a drop models: the adapter projects it as a take of
 the old word, the call's drop of it and a put into the null slot, on the
-domain `RefOp.Words` states (REFST-PUTFULL). The atomic put asserts the old
-word null, and is not covered.
+domain `RefOp.Words` states (REFST-PUTFULL). On the atomic path an empty
+slot is the put's precondition (`RefOp.Words`, REFST-PUTFULL-MT), which the
+runtime asserts.
 
 No ref exchange is a sequential operation (`CallStep`), so an
 observation of operations alone (`obs.toI`, all `own` events) has no

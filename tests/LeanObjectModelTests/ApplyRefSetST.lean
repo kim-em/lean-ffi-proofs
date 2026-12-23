@@ -23,7 +23,10 @@ The application is `lean_apply_2(f, g, v)` from `rs`:
 - `g` (`0x100`) is a single-threaded ref at count 2, held by the call and
   by its caller's frame (`hfS`), and by no other thread. It holds `w`
   (`0x40`, at `-2`: `g`'s edge and another thread's reference);
-- `v` (`0x80`) is a shared constructor at `-1` the call holds.
+- `v` (`0x80`) is an unshared constructor at count 1 the call holds. The
+  store marks nothing, so `v` stays single-threaded at count 1, observable
+  at the nested run's end (`rApplyS_run`); a mark would have made it
+  multi-threaded.
 
 The saturated arm's release of the shared `f` is `lean_dec_ref(f)` (`-1`).
 The code then runs `Ref.set g v`:
@@ -71,9 +74,9 @@ private abbrev A : AddrProfile := .aarch64_va48
 /-! ## The views and bytes -/
 
 /-- At the application's start: `g` single-threaded at 2. -/
-def V₀ : AllocView := ⟨rH (-2) (-1) 2 (-2) 0x40, [], rblocks⟩
+def V₀ : AllocView := ⟨rH (-2) 1 2 (-2) 0x40, [], rblocks⟩
 
-def rd₀ : ByteReader := readerOf (rl (-2) (-1) 2 (-2) 0x40)
+def rd₀ : ByteReader := readerOf (rl (-2) 1 2 (-2) 0x40)
 
 /-- After the release's `lean_dec_ref(f)` (`-1`): the code's entry. -/
 def V₁ : AllocView := { V₀ with heap := V₀.heap.setRc 0x180 (-1) }
@@ -95,17 +98,17 @@ def V₄ : AllocView := { V₃ with heap := V₃.heap.setRc 0x100 1 }
 
 def rd₄ : ByteReader := writeBytes rd₃ 0x100 (rcBytes 1)
 
-theorem V₁_heap : V₁.heap = rH (-2) (-1) 2 (-1) 0x40 := rH_setRc180 _ _ _ _ _ _
+theorem V₁_heap : V₁.heap = rH (-2) 1 2 (-1) 0x40 := rH_setRc180 _ _ _ _ _ _
 
-theorem V₂_heap : V₂.heap = rH (-2) (-1) 2 (-1) 0x80 := by
+theorem V₂_heap : V₂.heap = rH (-2) 1 2 (-1) 0x80 := by
   show V₁.heap.set 0x100 (gO 2 0x80) = _
   rw [V₁_heap, rH_set100]
 
-theorem V₃_heap : V₃.heap = rH (-1) (-1) 2 (-1) 0x80 := by
+theorem V₃_heap : V₃.heap = rH (-1) 1 2 (-1) 0x80 := by
   show V₂.heap.setRc 0x40 (-1) = _
   rw [V₂_heap, rH_setRc40]
 
-theorem V₄_heap : V₄.heap = rH (-1) (-1) 1 (-1) 0x80 := by
+theorem V₄_heap : V₄.heap = rH (-1) 1 1 (-1) 0x80 := by
   show V₃.heap.setRc 0x100 1 = _
   rw [V₃_heap, rH_setRc100]
 
@@ -122,15 +125,15 @@ def rs : RunState :=
 theorem rwf : V₀.WF A rd₀ := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
     fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
-  have key : ∀ b ∈ V₀.blocks, ((LeanHeap.ofList (rl (-2) (-1) 2 (-2) 0x40) b.1).any
+  have key : ∀ b ∈ V₀.blocks, ((LeanHeap.ofList (rl (-2) 1 2 (-2) 0x40) b.1).any
         fun o => decide (o.extent ≤ b.2)) ∧
-      (∀ p ∈ rl (-2) (-1) 2 (-2) 0x40, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧
+      (∀ p ∈ rl (-2) 1 2 (-2) 0x40, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧
       ObjAddrOK A b.1 b.2 := by
     decide
   obtain ⟨k1, k2, k3⟩ := key b hb
   unfold AllocView.BlockOK
   refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
-  · cases hH : LeanHeap.ofList (rl (-2) (-1) 2 (-2) 0x40) b.1 with
+  · cases hH : LeanHeap.ofList (rl (-2) 1 2 (-2) 0x40) b.1 with
     | none => rw [hH] at k1; cases k1
     | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
   · simp [V₀] at hq
@@ -144,14 +147,14 @@ theorem rle (q : Nat) : rs.mine q + hfS q ≤ rs.g.held q := by
 
 theorem rdisc : Discipline tQ hfS rs where
   inv := show GlobalInv V₀ (heldOf rheldL) [] [] from
-    ⟨globalCount_of_check (l := rl (-2) (-1) 2 (-2) 0x40) (by decide), fun _ h => by cases h⟩
-  threadLocal := RunState.threadLocal_of_ofList (rl (-2) (-1) 2 (-2) 0x40)
+    ⟨globalCount_of_check (l := rl (-2) 1 2 (-2) 0x40) (by decide), fun _ h => by cases h⟩
+  threadLocal := RunState.threadLocal_of_ofList (rl (-2) 1 2 (-2) 0x40)
   markHeld_le := RunState.markHeld_le_of_nil rfl rle
   committed := RunState.committed_of_nil rfl rle
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
   ledgerWF := GState.ledgerWF_of_clean rfl
-  sharedClosed := GState.sharedClosed_of_ofList (rl (-2) (-1) 2 (-2) 0x40)
+  sharedClosed := GState.sharedClosed_of_ofList (rl (-2) 1 2 (-2) 0x40)
   present _ ha := ha.elim
   notDeleting _ _ h := by cases h
   retained _ _ ha _ _ := ha.elim
@@ -464,9 +467,9 @@ theorem rEnv (E₀ : RuntimeEnv A) :
   exact ⟨τ, htr, fun _ => ⟨rfl, _, .nil _, trivial⟩⟩
 
 /-- **The application as one run of the caller's**
-(`ApplyAuxI.nestRunS`): from `rs`, to `g` holding `v` at count 1, the
-call holding none of its arguments (`box 0` returned), its frame's tokens
-its caller's, idle. The store into the single-threaded `g` is the
+(`ApplyAuxI.nestRunS`): from `rs`, to `g` holding `v` at count 1 and `v`
+still single-threaded at count 1 (no mark), the call holding none of its
+arguments (`box 0` returned), its frame's tokens its caller's, idle. The store into the single-threaded `g` is the
 callee's own in-place update, under `RefSwapDom`'s single-threaded
 branch. -/
 theorem rApplyS_run (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
@@ -474,10 +477,11 @@ theorem rApplyS_run (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
         ∀ q, rs.mine q - argRefs (0x180 :: rxs) q ≤ u₁.mine q) (OtherStep A [] tQ hfS) c p rs u ∧
       u.g.V = V₄ ∧ u.g.rd = rd₄ ∧
       (∀ q, u.mine q + argRefs (0x180 :: rxs) q = rs.mine q + resultRefs (box 0) q) ∧
-      u.hfTok = rs.hfTok ∧ u.g.CallIdle ∧ u.g.V.heap 0x100 = some (gO 1 0x80) := by
+      u.hfTok = rs.hfTok ∧ u.g.CallIdle ∧ u.g.V.heap 0x100 = some (gO 1 0x80) ∧
+      u.g.V.heap 0x80 = some (wO 1) := by
   obtain ⟨c, p, u, hr, hV, hrd, hm, htk, hi, hP⟩ :=
     ApplyAuxI.nestRunS (Ψ := []) (fun _ h => h) (fun _ h _ => h.elim) (rApplyS E) rs rfl rfl (rDom E) (rEnv E)
       rdisc rlaid rtoks (GState.callIdle_nil rfl) rargs
-  exact ⟨c, p, u, hr, hV, hrd, hm, htk, hi, hP⟩
+  exact ⟨c, p, u, hr, hV, hrd, hm, htk, hi, hP, by rw [hV]; rfl⟩
 
 end LeanObjectModelTests.ApplyRefSetST

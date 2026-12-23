@@ -83,7 +83,7 @@ exchange an in-place store into an unshared ref
 The mark is the fast path only: `v` is shared, so `lean_mark_mt` returns
 at once and the segment is empty (`MarkSegment`'s first case). The
 walking case, a mark of an unshared `v` whose walk interleaves with the
-other threads' steps, is `ApplyRefSetWalk.lean`'s (A3d-4W).
+other threads' steps, is A3d-4W-b's (`ApplyRefSetWalk.lean`, PR #182).
 -/
 
 namespace LeanObjectModelTests.ApplyRefSet
