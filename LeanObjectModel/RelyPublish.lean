@@ -669,7 +669,7 @@ theorem AllocStep.laidOwn {X : Nat → Prop} {c p : Nat → Nat} {s s' : GState}
 /-- **The call's own steps keep the run's layout**: a primitive keeps
 the layout off the exceptions restricted to the objects present before
 it, and what the call may see after it is fresh or was visible before
-(`OwnStepM.visible_back`). -/
+(`OwnStepM.visible_back`). At a general run index `P`; `OwnWalk.laid` is its instance at `P = ⊥`. -/
 theorem OwnWalk.laidP {Pw : Nat → Prop} {Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (hw : OwnWalk A Q hf c p s s') (hd : DisciplineP Q₁ Pw hf s) (hV : s.Laid A hf) : s'.Laid A hf := by
   obtain ⟨N, hW⟩ := hw.step.writes
@@ -683,11 +683,15 @@ theorem OwnWalk.laidP {Pw : Nat → Prop} {Q Q₁ : Nat → Prop} {hf c p : Nat 
   · exact .inl hX
   · exact .inr fun hv => hX (hw.visible_back hd hv).2
 
-/-- `OwnWalk.laidP` at `P = ⊥`. -/
+/-- **The call's own steps keep the run's layout**: a primitive keeps
+the layout off the exceptions restricted to the objects present before
+it, and what the call may see after it is fresh or was visible before
+(`OwnStepM.visible_back`). -/
 theorem OwnWalk.laid {Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (hw : OwnWalk A Q hf c p s s') (hd : Discipline Q₁ hf s) (hV : s.Laid A hf) : s'.Laid A hf :=
   OwnWalk.laidP hw hd hV
 
+/-- `OwnStepM.laid` at a general run index `P`. -/
 theorem OwnStepM.laidP {Pw : Nat → Prop} {Qm Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Ψ Q Qm hf c p s s') (hd : DisciplineP Q₁ Pw hf s) (hV : s.Laid A hf) :
     s'.Laid A hf := by
@@ -716,7 +720,6 @@ theorem OwnStepM.laidP {Pw : Nat → Prop} {Qm Q Q₁ : Nat → Prop} {hf c p : 
   · exact hX.1.resolve_right (not_not_intro hv0)
   · simp [h0] at hX
 
-/-- `OwnStepM.laidP` at `P = ⊥`. -/
 theorem OwnStepM.laid {Qm Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Ψ Q Qm hf c p s s') (hd : Discipline Q₁ hf s) (hV : s.Laid A hf) :
     s'.Laid A hf :=
@@ -729,7 +732,8 @@ before the step (`EnvStep.shares`), so the layout before it holds off
 the exceptions restricted to present, unmarked objects, and a step
 keeps that. An assumed step keeps the layout off what the call's and
 the caller's references do not see, by its premise: they are among the
-references its own consumed ones leave (`OtherStep`). -/
+references its own consumed ones leave (`OtherStep`).
+At a general run index `P`; `OtherStep.laid` is its instance at `P = ⊥`. -/
 theorem OtherStepP.laid {Pw : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineP Q Pw hf s) (hV : s.Laid A hf) :
     s'.Laid A hf := by
@@ -766,7 +770,14 @@ theorem OtherStepP.laid {Pw : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat →
     · exact .inr (hX₀ _ ha' haD' hX)
     · exact .inr (hd'.pendingEdge.hidden w hw)
 
-/-- `OtherStepP.laid` at `P = ⊥`. -/
+/-- **Other threads' steps keep the run's layout.** What the call may
+see after the step was present and visible before it, or marked by it,
+or is fresh (`OtherStep.visible_back`); a marked object is encoded
+before the step (`EnvStep.shares`), so the layout before it holds off
+the exceptions restricted to present, unmarked objects, and a step
+keeps that. An assumed step keeps the layout off what the call's and
+the caller's references do not see, by its premise: they are among the
+references its own consumed ones leave (`OtherStep`). -/
 theorem OtherStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
     s'.Laid A hf :=

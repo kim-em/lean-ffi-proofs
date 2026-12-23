@@ -146,13 +146,15 @@ theorem MarkMtCall.Inv.keep {H₀ : LeanHeap} {w : Nat} {M : List Nat} {s s' : R
   exact hH c hcM
 
 /-- **Another thread's step keeps the walk's invariant**: it keeps the
-call's records and what they reserve (`OtherStep.callFrame`). -/
+call's records and what they reserve (`OtherStep.callFrame`).
+At a general run index `P`; `OtherStep.markMtCall` is its instance at `P = ⊥`. -/
 theorem OtherStepP.markMtCall {Pw : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineP Q Pw hf s) {H₀ : LeanHeap} {w : Nat}
     {M : List Nat} (hI : MarkMtCall.Inv H₀ w M s) : MarkMtCall.Inv H₀ w M s' :=
   hI.keep h.callMarks fun _ hx => (h.callFrame hd hx).1
 
-/-- `OtherStepP.markMtCall` at `P = ⊥`. -/
+/-- **Another thread's step keeps the walk's invariant**: it keeps the
+call's records and what they reserve (`OtherStep.callFrame`). -/
 theorem OtherStep.markMtCall {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) {H₀ : LeanHeap} {w : Nat}
     {M : List Nat} (hI : MarkMtCall.Inv H₀ w M s) : MarkMtCall.Inv H₀ w M s' :=
@@ -173,7 +175,8 @@ theorem LeanHeap.markRc_more {H₀ H : LeanHeap} {D N : List Nat} {c : Nat}
 
 /-- **An own step from between the start and the finish**: it keeps the
 walk's invariant, or it is the finish, the call idle after it and the
-walk's result there. -/
+walk's result there.
+At a general run index `P`; `OwnStepM.markMtCall` is its instance at `P = ⊥`. -/
 theorem OwnStepM.markMtCallP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hd : DisciplineP Q Pw hf s) {H₀ : LeanHeap} {w : Nat}
     {M : List Nat} (hI : MarkMtCall.Inv H₀ w M s) :
@@ -291,7 +294,9 @@ theorem OwnStepM.markMtCallP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p
         rw [← ho'] at hb
         exact BytesAt.prefix hb
 
-/-- `OwnStepM.markMtCallP` at `P = ⊥`. -/
+/-- **An own step from between the start and the finish**: it keeps the
+walk's invariant, or it is the finish, the call idle after it and the
+walk's result there. -/
 theorem OwnStepM.markMtCall {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hd : Discipline Q hf s) {H₀ : LeanHeap} {w : Nat}
     {M : List Nat} (hI : MarkMtCall.Inv H₀ w M s) :
@@ -340,7 +345,8 @@ theorem OwnStepM.markMtCall_start {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat}
 threads' steps and the call's own steps, none of which leaves the call
 idle, from a state of the discipline where the walk is in progress,
 keeps the discipline and the walk's invariant: its own steps protecting
-`Q₀`, the rest of `Q` held by the caller's frame (`hM`). -/
+`Q₀`, the rest of `Q` held by the caller's frame (`hM`).
+At a general run index `P`; `GRun.markMtCallM` is its instance at `P = ⊥`. -/
 theorem GRun.markMtCallMP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStepP A Ψ Q Pw hf)
       c p s s')
@@ -354,7 +360,11 @@ theorem GRun.markMtCallMP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : 
       ((hs.1.markMtCallP hd hI).resolve_right fun h => hs.2 h.1)
   | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.markMtCall hd hI)
 
-/-- `GRun.markMtCallMP` at `P = ⊥`. -/
+/-- **The walk between its start and its finish**: a run of other
+threads' steps and the call's own steps, none of which leaves the call
+idle, from a state of the discipline where the walk is in progress,
+keeps the discipline and the walk's invariant: its own steps protecting
+`Q₀`, the rest of `Q` held by the caller's frame (`hM`). -/
 theorem GRun.markMtCallM {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
       c p s s')
@@ -364,14 +374,16 @@ theorem GRun.markMtCallM {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : 
   GRun.markMtCallMP h hQ₀ hM hd hI
 
 /-- **The walk between its start and its finish**, its own steps
-protecting the discipline's `Q` (`GRun.markMtCallM`). -/
+protecting the discipline's `Q` (`GRun.markMtCallM`).
+At a general run index `P`; `GRun.markMtCall` is its instance at `P = ⊥`. -/
 theorem GRun.markMtCallP {Pw : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : GRun (fun c p a b => OwnStep A Ψ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStepP A Ψ Q Pw hf) c p s s')
     (hd : DisciplineP Q Pw hf s) {H₀ : LeanHeap} {w : Nat} {M : List Nat}
     (hI : MarkMtCall.Inv H₀ w M s) : DisciplineP Q Pw hf s' ∧ MarkMtCall.Inv H₀ w M s' :=
   h.markMtCallMP (fun _ h => h) (fun _ h h' => absurd h h') hd hI
 
-/-- `GRun.markMtCallP` at `P = ⊥`. -/
+/-- **The walk between its start and its finish**, its own steps
+protecting the discipline's `Q` (`GRun.markMtCallM`). -/
 theorem GRun.markMtCall {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : GRun (fun c p a b => OwnStep A Ψ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf) c p s s')
     (hd : Discipline Q hf s) {H₀ : LeanHeap} {w : Nat} {M : List Nat}

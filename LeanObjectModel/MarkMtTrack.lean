@@ -134,7 +134,8 @@ theorem MarkMtCall.Inv.reservedByCall {H₀ : LeanHeap} {w : Nat} {M : List Nat}
 /-- **The boundary stays allocated and shared** across a step that keeps
 the call's reservation's entries, from the discipline after it: a
 reserved object's field is an owning edge (it is visible, so it has no
-`stale` slot), whose target is allocated (`GlobalCount.owning_live`). -/
+`stale` slot), whose target is allocated (`GlobalCount.owning_live`).
+At a general run index `P`; `MarkMtCall.boundary_live` is its instance at `P = ⊥`. -/
 theorem MarkMtCall.boundary_liveP {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {s' : RunState}
     (hd' : DisciplineP Q Pw hf s') {r : Marking} (hr : r ∈ s'.g.marks) (hb : r.byCall = true)
     {c : Nat} (hc : c ∈ r.res) {oc : Obj} (hoc : s'.g.V.heap c = some oc) {x : Nat}
@@ -144,7 +145,10 @@ theorem MarkMtCall.boundary_liveP {Pw : Nat → Prop} {Q : Nat → Prop} {hf : N
   have hpos : 0 < oc.2.refs.count x := List.count_pos_iff.mpr hx
   exact (hd'.inv.1.owning_live hoc (by omega)).1
 
-/-- `MarkMtCall.boundary_liveP` at `P = ⊥`. -/
+/-- **The boundary stays allocated and shared** across a step that keeps
+the call's reservation's entries, from the discipline after it: a
+reserved object's field is an owning edge (it is visible, so it has no
+`stale` slot), whose target is allocated (`GlobalCount.owning_live`). -/
 theorem MarkMtCall.boundary_live {Q : Nat → Prop} {hf : Nat → Nat} {s' : RunState}
     (hd' : Discipline Q hf s') {r : Marking} (hr : r ∈ s'.g.marks) (hb : r.byCall = true)
     {c : Nat} (hc : c ∈ r.res) {oc : Obj} (hoc : s'.g.V.heap c = some oc) {x : Nat}
@@ -153,7 +157,8 @@ theorem MarkMtCall.boundary_live {Q : Nat → Prop} {hf : Nat → Nat} {s' : Run
 
 /-- **A step that leaves the call's walk alone keeps it tracked**: one
 that keeps the call's records, the entries and bytes of what they
-reserve, and every shared count shared, into a state of the discipline. -/
+reserve, and every shared count shared, into a state of the discipline.
+At a general run index `P`; `MarkMtCall.Track.frame` is its instance at `P = ⊥`. -/
 theorem MarkMtCall.Track.frameP {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {H₀ : LeanHeap} {rd₀ : ByteReader}
     {w : Nat} {M : List Nat} {s s' : RunState} (hT : MarkMtCall.Track H₀ rd₀ w M s)
     (hd' : DisciplineP Q Pw hf s')
@@ -182,7 +187,9 @@ theorem MarkMtCall.Track.frameP {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat
     rw [hbytes c (hI.reservedByCall hcM) oc hoc y h1 (by omega)]
     exact hby c hcM o ho y h1 h2 h3
 
-/-- `MarkMtCall.Track.frameP` at `P = ⊥`. -/
+/-- **A step that leaves the call's walk alone keeps it tracked**: one
+that keeps the call's records, the entries and bytes of what they
+reserve, and every shared count shared, into a state of the discipline. -/
 theorem MarkMtCall.Track.frame {Q : Nat → Prop} {hf : Nat → Nat} {H₀ : LeanHeap} {rd₀ : ByteReader}
     {w : Nat} {M : List Nat} {s s' : RunState} (hT : MarkMtCall.Track H₀ rd₀ w M s)
     (hd' : Discipline Q hf s')
@@ -195,7 +202,8 @@ theorem MarkMtCall.Track.frame {Q : Nat → Prop} {hf : Nat → Nat} {H₀ : Lea
   MarkMtCall.Track.frameP hT hd' hcm hkeep hbytes hsh
 
 /-- **Another thread's step keeps the call's walk tracked**, from a
-laid-out state of the discipline. -/
+laid-out state of the discipline.
+At a general run index `P`; `OtherStep.markMtTrack` is its instance at `P = ⊥`. -/
 theorem OtherStepP.markMtTrack {Pw : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineP Q Pw hf s) (hl : s.Laid A hf)
     {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat} {M : List Nat}
@@ -203,7 +211,8 @@ theorem OtherStepP.markMtTrack {Pw : Nat → Prop} {Q : Nat → Prop} {hf c p : 
   hT.frameP (h.discipline hd).2.1 h.callMarks (fun _ hx => (h.callFrame hd hx).1)
     (fun _ hx _ ho => h.callBytes hd hl.1 hx ho) fun _ _ _ ho ho' hu => h.step.shared_fwd ho ho' hu
 
-/-- `OtherStepP.markMtTrack` at `P = ⊥`. -/
+/-- **Another thread's step keeps the call's walk tracked**, from a
+laid-out state of the discipline. -/
 theorem OtherStep.markMtTrack {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) (hl : s.Laid A hf)
     {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat} {M : List Nat}
@@ -213,7 +222,8 @@ theorem OtherStep.markMtTrack {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : 
 /-- **An own step from between the start and the finish keeps the walk
 tracked, or is the finish**, the call idle after it and the contract's
 mark event's return there (`MarkRet`, its requests the record's), from a
-laid-out state of the discipline. -/
+laid-out state of the discipline.
+At a general run index `P`; `OwnStepM.markMtTrack` is its instance at `P = ⊥`. -/
 theorem OwnStepM.markMtTrackP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a)
     (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : DisciplineP Q Pw hf s) (hl : s.Laid A hf)
@@ -369,7 +379,10 @@ theorem OwnStepM.markMtTrackP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c 
         rw [hrd]
         exact hby c (hin c hcd) o ho y (by omega) h2 (.inr h1)
 
-/-- `OwnStepM.markMtTrackP` at `P = ⊥`. -/
+/-- **An own step from between the start and the finish keeps the walk
+tracked, or is the finish**, the call idle after it and the contract's
+mark event's return there (`MarkRet`, its requests the record's), from a
+laid-out state of the discipline. -/
 theorem OwnStepM.markMtTrack {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a)
     (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : Discipline Q hf s) (hl : s.Laid A hf)
@@ -382,7 +395,8 @@ theorem OwnStepM.markMtTrack {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s
 
 /-- **The call's own walk starts tracked**: an own step from an idle
 state to one that is not starts the call's record, from the step's heap
-and bytes, its root an unshared object. -/
+and bytes, its root an unshared object.
+At a general run index `P`; `OwnStepM.markMtTrack_start` is its instance at `P = ⊥`. -/
 theorem OwnStepM.markMtTrack_startP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a)
     (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : DisciplineP Q Pw hf s) (hidle : s.g.CallIdle)
@@ -441,7 +455,9 @@ theorem OwnStepM.markMtTrack_startP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} 
     have hr := List.mem_filter.mp (by rw [hc]; exact List.mem_singleton_self r)
     exact ⟨r, hr.1, by simpa using hr.2, hw⟩
 
-/-- `OwnStepM.markMtTrack_startP` at `P = ⊥`. -/
+/-- **The call's own walk starts tracked**: an own step from an idle
+state to one that is not starts the call's record, from the step's heap
+and bytes, its root an unshared object. -/
 theorem OwnStepM.markMtTrack_start {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a)
     (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : Discipline Q hf s) (hidle : s.g.CallIdle)
@@ -453,7 +469,8 @@ theorem OwnStepM.markMtTrack_start {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat
 
 /-- **The walk between its start and its finish stays tracked**, laid
 out, in the discipline, the call's own steps at `Q₀ ⊆ Q` with the
-frame's references on `Q \ Q₀`. -/
+frame's references on `Q \ Q₀`.
+At a general run index `P`; `GRun.markMtTrackM` is its instance at `P = ⊥`. -/
 theorem GRun.markMtTrackMP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStepP A Ψ Q Pw hf)
       c p s s')
@@ -467,7 +484,9 @@ theorem GRun.markMtTrackMP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p :
       ((hs.1.markMtTrackP hQ₀ hM hd hl hT).resolve_right fun h => hs.2 h.1)
   | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.laid hd hl) (hs.markMtTrack hd hl hT)
 
-/-- `GRun.markMtTrackMP` at `P = ⊥`. -/
+/-- **The walk between its start and its finish stays tracked**, laid
+out, in the discipline, the call's own steps at `Q₀ ⊆ Q` with the
+frame's references on `Q \ Q₀`. -/
 theorem GRun.markMtTrackM {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
       c p s s')
@@ -499,7 +518,8 @@ only the count words of what it marks (`MarkWrites`), apart from every
 other object of the call's reservation in a laid-out heap; what the
 walk marked before it is laid out at the step (visible and reserved off
 the deletion list), its count word `markMtRc`'s; and what the walk has
-not marked keeps its entry and bytes. -/
+not marked keeps its entry and bytes.
+At a general run index `P`; `MarkMtCall.Track.fail` is its instance at `P = ⊥`. -/
 theorem MarkMtCall.Track.failP {Pw : Nat → Prop} {Q Q' : Nat → Prop} {hf : Nat → Nat} {s : RunState} {g' : GState}
     {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat} {M : List Nat} {prior : List Nat} {n : Nat}
     (hT : MarkMtCall.Track H₀ rd₀ w M s) (hd : DisciplineP Q Pw hf s) (hl : s.Laid A hf)
@@ -644,7 +664,21 @@ theorem MarkMtCall.Track.failP {Pw : Nat → Prop} {Q Q' : Nat → Prop} {hf : N
       rw [hfr c hcM o ho y h1 h2 (.inl hnu)]
       exact hby c hcM o ho y h1 h2 (.inl hnr)
 
-/-- `MarkMtCall.Track.failP` at `P = ⊥`. -/
+/-- **The call's walk failing at a growth request is the contract's
+failed mark** (`MarkFailRet`), from a tracked, laid-out state of the
+discipline: a split step (`MarkSplit`) after which the call has a failed
+record whose requests are `prior ++ [n]` is the `fail` arm on the call's
+record (a start, an iteration or a finish leaves every record of the
+call unfailed, and a step on another thread's record leaves the call's
+as it was, unfailed), its `k`-th request the failing one (`k =
+prior.length + 1`, the record keeping the first `k`). The replay takes
+the failing iteration (`MarkStep.transfer`, as an iteration's own
+step), so the sequential walk fails there (`MarkFails`); the step writes
+only the count words of what it marks (`MarkWrites`), apart from every
+other object of the call's reservation in a laid-out heap; what the
+walk marked before it is laid out at the step (visible and reserved off
+the deletion list), its count word `markMtRc`'s; and what the walk has
+not marked keeps its entry and bytes. -/
 theorem MarkMtCall.Track.fail {Q Q' : Nat → Prop} {hf : Nat → Nat} {s : RunState} {g' : GState}
     {H₀ : LeanHeap} {rd₀ : ByteReader} {w : Nat} {M : List Nat} {prior : List Nat} {n : Nat}
     (hT : MarkMtCall.Track H₀ rd₀ w M s) (hd : Discipline Q hf s) (hl : s.Laid A hf)
