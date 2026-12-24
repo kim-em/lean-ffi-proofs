@@ -1132,4 +1132,174 @@ theorem scalarFill_ok {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf
 
 end ScalarFill
 
+/-! ## Writer edges and the own steps that are not -/
+
+section WriterEdge
+
+theorem count_writers (g : GState) (x : EdgeWriter) : g.writers.count x = g.pend.count (.writer x) := by
+  unfold GState.writers
+  induction g.pend with
+  | nil => rfl
+  | cons op l ih =>
+    cases op <;> simp [List.filterMap_cons, PendingOp.writer?, List.count_cons, ih]
+
+theorem count_liveWriters (W : List Nat) (g : GState) (x : EdgeWriter) :
+    (liveWriters W g).count x = if x.dst ∈ W then g.pend.count (.writer x) else 0 := by
+  unfold liveWriters
+  by_cases h : x.dst ∈ W
+  · rw [ite_eq_left h, List.count_filter (by simpa using h), count_writers]
+  · rw [ite_eq_right h, List.count_eq_zero]
+    intro hm; exact h (by simpa using (List.mem_filter.mp hm).2)
+
+/-- **An own edge changing the record of a writer of the call's is a
+writer edge**: the writer's destination in the old index or newly the
+call's. -/
+theorem WriterEdge.of_count {tid : Nat} {W : List Nat} {s s' : RunState} {w : EdgeWriter}
+    (hw : w.dst ∈ W ∨ w.dst ∈ s.g.callW W s'.g)
+    (hc : s'.g.pend.count (.writer w) ≠ s.g.pend.count (.writer w)) : WriterEdge tid W s s' := by
+  refine .inl fun e => ?_
+  have h := congrArg (fun l => l.count w) e
+  simp only [count_liveWriters] at h
+  have hmem : ∀ {g : GState}, 0 < g.pend.count (.writer w) → w.dst ∈ g.writers.map (·.dst) :=
+    fun hp => List.mem_map_of_mem (GState.mem_writers_iff.mpr (List.count_pos_iff.mp hp))
+  by_cases hW : w.dst ∈ W
+  · by_cases hC : w.dst ∈ s.g.callW W s'.g
+    · simp only [hW, hC, ↓reduceIte] at h; exact hc h
+    · simp only [hW, hC, ↓reduceIte] at h
+      have h0 : s'.g.pend.count (.writer w) = 0 := Classical.byContradiction fun hn => hC (by
+        simp only [GState.callW, List.mem_filter, decide_eq_true_eq]
+        exact ⟨hmem (Nat.pos_of_ne_zero hn), .inl hW⟩)
+      omega
+  · have hC := hw.resolve_left hW
+    simp only [hW, hC, ↓reduceIte] at h
+    have h0 : s.g.pend.count (.writer w) = 0 := Classical.byContradiction fun hn => by
+      simp only [GState.callW, List.mem_filter, decide_eq_true_eq] at hC
+      exact hC.2.elim hW fun h' => h' (hmem (Nat.pos_of_ne_zero hn))
+    omega
+
+/-- An own edge keeping the writers and opening no check is no writer
+edge. -/
+theorem WriterEdge.not_of_writers {tid : Nat} {W : List Nat} {s s' : RunState}
+    (hw : s'.g.writers = s.g.writers) (hc : ∀ b, s'.g.pend ≠ .staleCheck tid b :: s.g.pend) :
+    ¬ WriterEdge tid W s s' := by
+  rintro (h | ⟨-, b, hb⟩)
+  · apply h
+    have e : s.g.callW W s'.g = (s.g.writers.map (·.dst)).filter fun d => decide (d ∈ W) := by
+      unfold GState.callW; rw [hw]
+      exact List.filter_congr fun d hd => by simp [hd]
+    unfold liveWriters
+    rw [hw, e]
+    exact List.filter_congr fun x hx => by
+      simp [List.mem_filter, List.mem_map_of_mem hx]
+  · exact hc b hb
+
+variable {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf c p : Nat → Nat} {W : List Nat}
+  {s s' : RunState}
+
+/-- **A writer step of the call's, its writer arms, is a writer edge**:
+`OwnStepS.writer` changes the record of a writer of the call's (a start
+pushes one, newly the call's), and a settlement or a writer's landing
+spends owed slots of one, changing its record. -/
+theorem OwnStepS.writer_writerEdge {step : PendStepX A c p s.g s'.g}
+    (own : ∀ op, s'.g.pend.count op ≠ s.g.pend.count op →
+      ∃ w, op = .writer w ∧ (w.dst ∈ W ∨ w.dst ∈ s.g.callW W s'.g)) :
+    WriterEdge tid W s s' := by
+  obtain ⟨op, hop⟩ : ∃ op, s'.g.pend.count op ≠ s.g.pend.count op :=
+    Classical.byContradiction fun h => step.pend_ne fun op =>
+      Classical.byContradiction fun hn => h ⟨op, hn⟩
+  obtain ⟨w, rfl, hw⟩ := own _ hop
+  exact WriterEdge.of_count hw hop
+
+theorem WriterSettle.writerEdge {w : EdgeWriter} {b k : Nat} (step : WriterSettle A w b k s.g s'.g)
+    (hw : w.dst ∈ W ∨ w.dst ∈ s.g.callW W s'.g) : WriterEdge tid W s s' := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, hp⟩ := step.facts
+  obtain ⟨⟨hm, hsel, -⟩, -⟩ := step
+  refine WriterEdge.of_count hw fun e => ?_
+  have hne : PendingOp.writer { w with out := w.out.drop k } ≠ .writer w := fun h => by
+    have := congrArg (fun w : EdgeWriter => w.out.length) (PendingOp.writer.inj h)
+    simp only [List.length_drop] at this; have := hsel.1; have := hsel.2.1; omega
+  rw [hp] at e
+  simp only [mapWriter] at e
+  rw [count_mapIte_self _ hne] at e
+  have := List.count_pos_iff.mpr hm; omega
+
+theorem WriterLand.writerEdge {w : EdgeWriter} {b k : Nat} (step : WriterLand A tid w b k s.g s'.g)
+    (hw : w.dst ∈ W ∨ w.dst ∈ s.g.callW W s'.g) : WriterEdge tid W s s' := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, hp⟩ := step.facts
+  obtain ⟨⟨hm, hsel, -⟩, -⟩ := step
+  refine WriterEdge.of_count hw fun e => ?_
+  have hne : PendingOp.writer { w with out := w.out.drop k } ≠ .writer w := fun h => by
+    have := congrArg (fun w : EdgeWriter => w.out.length) (PendingOp.writer.inj h)
+    simp only [List.length_drop] at this; have := hsel.1; have := hsel.2.1; omega
+  rw [hp] at e
+  simp only [mapWriter] at e
+  rw [count_mapIte_self _ hne] at e
+  have := List.count_pos_iff.mpr hm; omega
+
+/-- **An own step of the call's that is no writer edge is one of the
+forms attributing it no writer** (`OwnStepS.nil_cases`' forms): a legacy
+step at some bytes on both sides, a passed test's record opened, a
+checked landing or a stale skip. Its writer arms are writer edges
+(`OwnStepS.writer_writerEdge`, `WriterSettle.writerEdge`,
+`WriterLand.writerEdge`). -/
+theorem OwnStepS.cases_of_not_writerEdge
+    (h : OwnStepS A Ψ Q₀ Q tid (fun d => d ∈ W ∨ d ∈ s.g.callW W s'.g) hf c p s s')
+    (hnw : ¬ WriterEdge tid W s s') :
+    (∃ r r' : ByteReader, OwnStepM A Ψ Q₀ Q hf c p { s with g := { s.g with rd := r } }
+        { s' with g := { s'.g with rd := r' } }) ∨
+      (∃ a, s'.g = { s.g with pend := .staleCheck tid a :: s.g.pend } ∧ s'.mine = s.mine ∧
+        s'.mineTok = s.mineTok ∧ s'.hfTok = s.hfTok ∧ c = (fun _ => 0) ∧ p = (fun _ => 0)) ∨
+      (∃ a n, CheckedLand A tid a n s.g s'.g ∧ c = (fun _ => 0) ∧
+        p = (fun q => if q = a then n else 0) ∧ s'.mine = (fun q => s.mine q + p q)) ∨
+      (∃ a n, StaleSkip A a n s.g s'.g ∧ c = (fun _ => 0) ∧
+        p = (fun q => if q = a then n else 0) ∧ s'.mine = (fun q => s.mine q + p q)) := by
+  have leg : OwnStepM A Ψ Q₀ Q hf c p s s' → ∃ r r' : ByteReader,
+      OwnStepM A Ψ Q₀ Q hf c p { s with g := { s.g with rd := r } }
+        { s' with g := { s'.g with rd := r' } } := fun hm => ⟨s.g.rd, s'.g.rd, hm⟩
+  cases h with
+  | prim step stQ consumed mine access mineTok hfTok idle =>
+    exact .inl <| leg (.prim step.envPrim stQ consumed mine access mineTok hfTok idle)
+  | alloc step consumed mine others mineTok hfTok reads stQ marks idle pend =>
+    by_cases hr : ∀ x o, s.g.V.heap x = none → s'.g.V.heap x = some o →
+        ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o
+    · exact .inl <| leg (.alloc step consumed mine others mineTok hfTok hr stQ marks idle pend)
+    · obtain ⟨x₀, o₀, hx₀, hx₀', hn⟩ : ∃ x o, s.g.V.heap x = none ∧ s'.g.V.heap x = some o ∧
+          ¬ (ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o) :=
+        Classical.byContradiction fun hc => hr fun x o hx hx' =>
+          Classical.byContradiction fun hno => hc ⟨x, o, hx, hx', hno⟩
+      obtain ⟨_, rd₀, -, -, -, hobj, hzp⟩ := (reads x₀ o₀ hx₀ hx₀').resolve_left hn
+      obtain ⟨-, hstep⟩ := step.withRd hx₀ hx₀'
+      refine .inl ⟨rd₀, rd₀, .alloc (hstep rd₀) consumed mine
+          (fun b hb hnm => ⟨(others b hb hnm).1, (others b hb hnm).2.1, fun _ _ _ => rfl⟩)
+          mineTok hfTok
+          (fun x o hx hx' => ?_) stQ marks idle pend⟩
+      have hx₁ : s.g.V.heap x = none := hx
+      have hx₁' : s'.g.V.heap x = some o := hx'
+      have e := step.new_unique hx₀ hx₀' hx₁ hx₁'
+      subst e
+      rw [hx₀'] at hx₁'; cases hx₁'
+      exact ⟨hobj, hzp⟩
+  | update step own priv consumed mine mineTok hfTok idle keeps =>
+    exact .inl <| leg (.update step own priv consumed mine mineTok hfTok idle keeps)
+  | thunk obj write isThunk shared notQ notD noStale reach view consumedEq producedEq consumed
+      consumedHeld mine held publish ledger D dels raw resv marks writes objAt stutter mineTok hfTok
+      idle pend =>
+    exact .inl <| leg (.thunk obj write isThunk shared notQ notD noStale reach view consumedEq producedEq
+      consumed consumedHeld mine held publish ledger D dels raw resv marks writes objAt stutter mineTok
+      hfTok idle pend)
+  | refx h => exact .inl <| leg (.refx h)
+  | walk step others calls one mine mineTok hfTok c0 p0 =>
+    exact .inl <| leg (.walk step others calls one mine mineTok hfTok c0 p0)
+  | @check a step rec _ mine mineTok hfTok _ =>
+    exact .inr (.inl ⟨a, (step.check_frame rec).1, mine, mineTok, hfTok, step.check_cp rec⟩)
+  | @land a n step hc hp _ mine _ _ _ =>
+    subst hc hp; exact .inr (.inr (.inl ⟨a, n, step, rfl, rfl, mine⟩))
+  | @staleSkip a n step hc hp _ mine _ _ _ =>
+    subst hc hp; exact .inr (.inr (.inr ⟨a, n, step, rfl, rfl, mine⟩))
+  | writer step own => exact absurd (OwnStepS.writer_writerEdge (step := step) own) hnw
+  | writerSettle step own => exact absurd (step.writerEdge own) hnw
+  | writerLand step own => exact absurd (step.writerEdge own) hnw
+
+end WriterEdge
+
 end LeanObjectModel
