@@ -124,88 +124,65 @@ def source_label(src):
 TRUST_HEADER = '| Definition | File | What it claims | Evidence |'
 
 
-def hidden_lines(text):
-    """Each line of `text` with whether Markdown (CommonMark, as GitHub renders
-    it) hides it: inside a fenced code block (opened by three or more backticks
-    or tildes indented at most three spaces, closed only by a line of at least
-    as many of the same character and nothing else), an HTML comment block (a
-    line starting `<!--`, to the line holding `-->`), or a raw-text block
-    (`<script`, `<pre`, `<style`, `<textarea`, to its closing tag)."""
-    out, fence, close = [], None, None
-    for line in text.split('\n'):
-        if fence is not None:
-            m = re.fullmatch(r' {0,3}(`{3,}|~{3,})[ \t]*', line)
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
-                fence = None
-            out.append((line, True))
-            continue
-        if close is not None:
-            if close in line.lower():
-                close = None
-            out.append((line, True))
-            continue
-        m = re.match(r' {0,3}(`{3,}|~{3,})', line)
-        if m and not (m.group(1)[0] == '`' and '`' in line[m.end():]):
-            fence = m.group(1)
-            out.append((line, True))
-            continue
-        m = re.match(r' {0,3}<(?:(!--)|(script|pre|style|textarea)(?=[ \t>]|$))', line, re.I)
-        if m:
-            tag = (m.group(1) or m.group(2)).lower()
-            end = '-->' if tag == '!--' else f'</{tag}>'
-            if end not in line[m.end():].lower():
-                close = end
-            out.append((line, True))
-            continue
-        out.append((line, False))
-    return out
-
-
 TRUST_HEADING = '## Trusted definitions'
 TRUST_HEADER = '| Definition | File | What it claims | Evidence |'
 TRUST_SEP = re.compile(r'\|(?: *:?-{3,}:? *\|){4}')
+# A line before the heading that could open a block hiding what follows:
+# a code fence (backticks or tildes anywhere in it) or HTML (a `<` first,
+# after any indentation, block quote or list markers).
+TRUST_OPENER = re.compile(r'```|~~~|^[\s>*+\-\d.)]*<')
 
 
 def trust_row(text, cell):
     """The trusted-definitions table's row whose Definition cell is `cell`,
-    failing closed. Anywhere in `text`, hidden or not, there must be exactly
-    one line reading `Trusted definitions` (an ATX heading of any level,
-    indentation, quoting or closing `#`s, or a setext heading's title) and exactly one line holding `cell` as a `|`-delimited cell. The
-    heading must be exactly `TRUST_HEADING` at column 0; after it and blank
-    lines, `TRUST_HEADER` and a four-column separator, all at column 0; the
-    table is the lines starting `|` at column 0 that follow it with no break,
-    and the row must be among them, with four cells (an escaped `\\|` is no
-    cell boundary) and the first `cell`. None of these lines may be hidden
-    (`hidden_lines`) or hold an HTML comment marker. Returns (row, None), or
-    (None, the problem)."""
-    lines = hidden_lines(text)
-    heads = [k for k, (l, _) in enumerate(lines)
-             if re.fullmatch(r'[\s>]*(?:#{1,6}[ \t]+)?Trusted definitions(?:[ \t]+#*)?\s*', l)]
+    failing closed by structure rather than by emulating Markdown:
+    - anywhere in `text`, exactly one `Trusted definitions` heading (an ATX
+      heading of any level, indentation, quoting or closing `#`s, or a
+      setext heading's title over its `=` or `-` underline) and exactly
+      one line holding `cell` as a `|`-delimited cell;
+    - the heading exactly `TRUST_HEADING` at column 0, after a blank line
+      or at the start; no line before it a fence or HTML (`TRUST_OPENER`),
+      so no block is open there to hide the section;
+    - after it and blank lines, `TRUST_HEADER` and a four-column separator
+      at column 0; the table the lines starting `|` at column 0 that follow
+      with no break; the row among them, with no HTML comment marker, four
+      cells (an escaped `\\|` is no cell boundary), the first `cell`.
+    Returns (row, None), or (None, the problem)."""
+    lines = text.split('\n')
+    atx = re.compile(r'[\s>]*#{1,6}[ \t]+Trusted definitions(?:[ \t]+#*)?\s*')
+    under = re.compile(r'[\s>]*(?:=+|-+)\s*')
+    heads = [k for k, l in enumerate(lines)
+             if atx.fullmatch(l) or (re.fullmatch(r'[\s>]*Trusted definitions\s*', l)
+                                     and k + 1 < len(lines) and under.fullmatch(lines[k + 1]))]
     if len(heads) != 1:
         return None, f'has {len(heads)} `Trusted definitions` headings, not one'
     k = heads[0]
-    if lines[k][0] != TRUST_HEADING or lines[k][1]:
-        return None, f'has its `Trusted definitions` heading other than a visible `{TRUST_HEADING}` at column 0'
-    mine = [n for n, (l, _) in enumerate(lines)
+    if lines[k] != TRUST_HEADING or (k > 0 and lines[k - 1].strip() != ''):
+        return None, f'has its `Trusted definitions` heading other than `{TRUST_HEADING}` at column 0 after a blank line'
+    opener = [n for n in range(k) if TRUST_OPENER.search(lines[n])]
+    if opener:
+        return None, (f'has a fence or HTML line before its `Trusted definitions` heading (line {opener[0] + 1}), '
+                      'which could hide the section')
+    mine = [n for n, l in enumerate(lines)
             if re.search(r'(?:^|(?<!\\)\|)[ \t]*' + re.escape(cell) + r'[ \t]*(?<!\\)\|', l)]
     if len(mine) != 1:
         return None, f'has {len(mine)} lines with a cell `{cell}`, not one'
     i = k + 1
-    while i < len(lines) and lines[i][0].strip() == '':
+    while i < len(lines) and lines[i].strip() == '':
         i += 1
-    if not (i + 1 < len(lines) and lines[i][0] == TRUST_HEADER and TRUST_SEP.fullmatch(lines[i + 1][0])):
+    if not (i + 1 < len(lines) and lines[i] == TRUST_HEADER and TRUST_SEP.fullmatch(lines[i + 1])):
         return None, 'has no four-column trusted-definitions table right after its heading'
     table = []
     for n in range(i, len(lines)):
-        if not lines[n][0].startswith('|'):
+        if not lines[n].startswith('|'):
             break
         table.append(n)
     n = mine[0]
     if n not in table[2:]:
         return None, f'has its row `{cell}` outside the trusted-definitions table'
-    row, hid = lines[n]
-    if any(lines[m][1] for m in table[:table.index(n) + 1]) or '<!--' in row or '-->' in row:
-        return None, f'has its row `{cell}` hidden'
+    row = lines[n]
+    if '<!--' in row or '-->' in row:
+        return None, f'has its row `{cell}` with an HTML comment marker'
     t = row.strip()
     cells = [c.strip() for c in re.split(r'(?<!\\)\|', t[1:-1])] if t.endswith('|') else []
     if len(cells) != 4 or cells[0] != cell:
@@ -567,37 +544,43 @@ def self_test(root):
         ('the platform row indented', pins0,
          {TRUST: trust0.replace(prow, '    ' + prow)}, f'has its row `{PLATFORM_CELL}` outside'),
         ('the whole section in a backtick fence', pins0,
-         {TRUST: trust0.replace(theading, '```\n' + theading).replace(prow, prow + '\n```')},
-         'heading other than a visible'),
+         {TRUST: trust0.replace(theading, '```' + '\n\n' + theading).replace(prow, prow + '\n```')},
+         'which could hide the section'),
         ('the whole section in a tilde fence', pins0,
-         {TRUST: trust0.replace(theading, '~~~\n' + theading).replace(prow, prow + '\n~~~')},
-         'heading other than a visible'),
+         {TRUST: trust0.replace(theading, '~~~' + '\n\n' + theading).replace(prow, prow + '\n~~~')},
+         'which could hide the section'),
         ('the whole section in a four-backtick fence, a three-backtick line before it', pins0,
-         {TRUST: trust0.replace(theading, '````\n```\n' + theading).replace(prow, prow + '\n````')},
-         'heading other than a visible'),
-        ('the whole section in a fence a closing line with text does not close', pins0,
-         {TRUST: trust0.replace(theading, '```\n``` x\n' + theading).replace(prow, prow + '\n```')},
-         'heading other than a visible'),
+         {TRUST: trust0.replace(theading, '````\n```' + '\n\n' + theading).replace(prow, prow + '\n````')},
+         'which could hide the section'),
+        ('a fence opened in a list item before the section', pins0,
+         {TRUST: trust0.replace(theading, '- ```\n  x' + '\n\n' + theading)},
+         'which could hide the section'),
         ('the whole section in an HTML comment', pins0,
-         {TRUST: trust0.replace(theading, '<!--\n' + theading).replace(prow, prow + '\n-->')},
-         'heading other than a visible'),
-        ('the whole section in a pre block', pins0,
-         {TRUST: trust0.replace(theading, '<pre>\n' + theading).replace(prow, prow + '\n</pre>')},
-         'heading other than a visible'),
-        ('the heading indented as code', pins0,
-         {TRUST: trust0.replace(theading, '    ' + theading)}, 'heading other than a visible'),
+         {TRUST: trust0.replace(theading, '<!--' + '\n\n' + theading).replace(prow, prow + '\n-->')},
+         'which could hide the section'),
         ('the whole section in a comment opened with text', pins0,
-         {TRUST: trust0.replace(theading, '<!--draft\n' + theading).replace(prow, prow + '\n-->')},
-         'heading other than a visible'),
-        ('the whole section in a fence a closing line with a nonbreaking space does not close', pins0,
-         {TRUST: trust0.replace(theading, '```\n```\u00a0\n' + theading).replace(prow, prow + '\n```')},
-         'heading other than a visible'),
+         {TRUST: trust0.replace(theading, '<!--draft' + '\n\n' + theading).replace(prow, prow + '\n-->')},
+         'which could hide the section'),
+        ('the whole section in a pre block', pins0,
+         {TRUST: trust0.replace(theading, '<pre>' + '\n\n' + theading).replace(prow, prow + '\n</pre>')},
+         'which could hide the section'),
+        ('a div block before the section', pins0,
+         {TRUST: trust0.replace(theading, '<div>' + '\n\n' + theading)},
+         'which could hide the section'),
+        ('a CDATA block around the section', pins0,
+         {TRUST: trust0.replace(theading, '<![CDATA[' + '\n\n' + theading).replace(prow, prow + '\n]]>')},
+         'which could hide the section'),
+        ('the heading right after a div line, no blank line', pins0,
+         {TRUST: trust0.replace('\n\n' + theading, '\n<div>\n' + theading, 1)},
+         'at column 0 after a blank line'),
+        ('the heading indented as code', pins0,
+         {TRUST: trust0.replace(theading, '    ' + theading)}, 'at column 0 after a blank line'),
         ('a second heading in setext form', pins0,
          {TRUST: trust0 + '\nTrusted definitions\n---\n'}, 'has 2 `Trusted definitions` headings'),
         ('a second heading with closing hashes', pins0,
          {TRUST: trust0 + '\n' + theading + ' ##\n'}, 'has 2 `Trusted definitions` headings'),
         ('a hidden copy of the section before the visible one', pins0,
-         {TRUST: trust0.replace(theading, '<!--\n' + theading + '\n-->\n' + theading, 1)},
+         {TRUST: trust0.replace(theading, '<!--\n' + theading + '\n-->\n\n' + theading, 1)},
          'has 2 `Trusted definitions` headings'),
         ('a two-column separator', pins0,
          {TRUST: trust0.replace(TRUST_HEADER + '\n|---|---|---|---|', TRUST_HEADER + '\n|---|---|', 1)},
@@ -635,11 +618,10 @@ def self_test(root):
             print(f'self-test: rejected: {desc}')
         else:
             print(f'self-test: NOT REJECTED for its reason: {desc}: {probs[:2]}'); failed += 1
-    # visible blocks before the section that hide nothing: the row still found
-    for desc, before in (('a custom tag named like a raw-text one', '<pre-defined>x</pre-defined>'),
-                         ('a raw-text block closed on its line', '<pre>x</pre>'),
-                         ('a comment closed on its line', '<!-- x -->'),
-                         ('a closed fence', '~~~~\n```\n~~~~')):
+    # prose before the section that opens no block: the row still found
+    for desc, before in (('a paragraph whose first line is the title', 'Trusted definitions\nare listed below.'),
+                         ('a list and a quote', '- an item\n\n> a quote'),
+                         ('inline code and a comparison', 'a `code span` and 1 < 2')):
         row, prob = trust_row(trust0.replace(theading, before + '\n\n' + theading, 1), PLATFORM_CELL)
         if row == prow:
             print(f'self-test: accepted: {desc} before the section')
