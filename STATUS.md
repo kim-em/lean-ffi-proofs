@@ -5006,8 +5006,9 @@ and its exit are on main.
   zero-size calls are not recorded, and nothing shows the records cover
   every check of a run), alongside per-actor read-after-write
   coherence (`ActorWitness.Coherent`). The witness is not yet tied to a
-  run except through an explicit premise (REPLAY-READS, below;
-  discharging it is SELECTED-EXECUTION).
+  real run except through an explicit premise (REPLAY-READS, below;
+  SELECTED-EXECUTION projects a selected run to it, and the step from a
+  real run to a selected run is RUNTIME-COVERAGE).
 - OP3-5 also takes the call's own drop split. `TempRunS` keeps the call's
   drops whole (`dec`, `dropStored`: the count a drop finds is the one it
   acts on). The runtime's `lean_dec_ref_cold` tests the never-freed band
@@ -5149,20 +5150,99 @@ and its exit are on main.
     episode (`CallWitnessMatch.frozen_between`, `episode_between`); and,
     with `Coherent` and `oneOpenCheck`, the call does not land twice in
     such a stretch (`Replay.callLandings_frozen_stretch`).
-  - SELECTED-EXECUTION (owner: HKEEP): discharge `CallWitnessMatch` and
-    SIZED-HEADROOM's `TicketWitnessMatch` for real runs. The all-ticket
-    match also needs every ticket occurrence identified and its record
-    kept while open, entry-open and exit-open ones included; each
-    ticket's amount, lifetime and actual incarnation attributed (an
-    acquisition's and a get's records carry no thread); environment
-    checks' sources and RMWs aligned with the blocks; and distinct
-    actors certified for the tickets open on one count at one cut.
-    Exit: a producer from which `Replay` and `C11Witness` are both
-    projected, discharging `CallWitnessMatch` and `TicketWitnessMatch`,
-    or a Kim-approved correspondence row. Until then the match is a premise that each use
-    must prove; nothing shows a run's replay and witness are matched.
-    OP3-6b needs it discharged for real runs, to apply the actor bound
-    to them.
+  - Done, SELECTED-EXECUTION: the in-model producer of both matches
+    (`LeanObjectModel/SelectedExecution.lean`, not trusted). A selected
+    run (`SelectedRun`) is a count history and a witness with what
+    neither records: each modification's site (before the entry cut, in
+    a block, or after the last cut), each block's actor, each actor's
+    program position at each cut, the call's incarnation, each address's
+    allocation and current modification at each cut, and each open
+    ticket's record, per cut (the actor's position only a point at which
+    its open tickets are all open, not its program's progress). Its
+    validity (`EventsOK`) is twelve local conditions on these events,
+    each needed (the tests below): the witness
+    laws; each live count's current modification, the modifications seen
+    at a cut exactly those up to it, every block site of a live
+    lifetime a block of the history; the allocation kept across a block, and fresh after a gap
+    with none of its modifications yet seen; at most one modification in
+    a block between frozen counts; each open ticket's record, of its
+    lifetime, amount, thread (the call's incarnation for the call's
+    ticket), its source seen, its test at or before its actor's position
+    and its landing, if recorded, at or after it and not yet seen;
+    distinct records for distinct open tickets; the record kept while
+    open; the call's blocks, and only they, the call's incarnation's, and
+    each recorded RMW in a block its block's actor's; each opening's and
+    each landing's record of its block's actor, a call check's observed
+    count its source's, a landing's RMW its block's only modification of
+    the lifetime. Not every part is used by the projection (the module
+    docstring lists the unused ones); they keep a selected run's events
+    consistent with its history. `EventsOK` does not characterize
+    runtime executions: the module docstring lists what a selected run
+    of a real execution has that it does not check (program order across
+    blocks, an open ticket's actor in no other block, the count range of
+    modifications current at no cut, allocation spans, among others),
+    which are RUNTIME-COVERAGE's. From `CountReplay`,
+    `SelectedRun.ticketMatch` gives `TicketWitnessMatch`; from `Replay`,
+    `SelectedRun.project` gives it and `CallWitnessMatch` (through
+    `TicketWitnessMatch.toCallWitnessMatch`), keeping the run's
+    attributions. No trusted definition changed. The tests
+    (`tests/LeanObjectModelTests/SelectedExecution.lean`) project the
+    existing fixtures with their witnesses: the race, the check open at
+    entry, the check open at the end, the cascade's two-write block, and
+    the thaw (at the `CountReplay` layer), the race's and the thaw's
+    budgets following from the projected matches. For each of the twelve
+    conditions they give a selected run that fails it alone
+    (`OnlyFails`), so none follows from the others.
+  - RUNTIME-COVERAGE (owner: HKEEP): show that the executions of the
+    runtime are realized by selected runs satisfying `EventsOK`, so that
+    the matches hold for real runs. The run model over-approximates the
+    runtime: it is to contain every runtime execution, and `GRunS.Seq`
+    admits more runs than the matched replays. Strictly, what is proved
+    is the second part:
+    `tr₂_seq_no_matched_replay` (tests/LeanObjectModelTests/SelectedExecution.lean)
+    proves that the trace `tr₂` is a `GRunS.Seq` run and that no replay
+    of it, whatever its history, has a `CallWitnessMatch` to a coherent
+    witness with one open check per actor: in every replay the call lands
+    twice on a count frozen at every cut between, which
+    `Replay.callLandings_frozen_stretch` refutes. So no producer from
+    `GRunS.Seq` alone can give the matches, and no valid selected run
+    replays `tr₂` (`tr₂_no_selected_run`). That `tr₂` is not a runtime
+    execution follows once realization (this item) holds. The over-approximation is
+    sound for the containment theorems, which cover every `GRunS.Seq`
+    run and so every runtime execution the run model contains. A match
+    (`CallWitnessMatch` or `TicketWitnessMatch`), proved directly or
+    projected from a `SelectedRun` satisfying `EventsOK` that realizes
+    the run, discharges the correspondence premise of the results that
+    take one, and only that premise: `episodeBudget_of_sized` also needs
+    `CountReplay`, `Coherent`, `oneOpenCheck`, `EntryFits` and `Sized`
+    (`over_not_budget` has a match and both witness laws but no budget).
+    For real runs those results apply only where such a match is
+    supplied, which is this item. The step from a real
+    execution to such a selected run needs what the run model does not
+    record: thread and incarnation identity, ticket occurrences,
+    reads-from (between writes of equal value too), allocation identity,
+    and the decomposition of the execution's modifications into the
+    history's blocks (at most one write between frozen counts, a
+    landing's RMW its block's only modification of the count), and the
+    properties of a real execution's selected run that `EventsOK` does
+    not check (the module docstring's list). A
+    zero-size call's value-preserving `fetch_sub(0)` is a runtime RMW:
+    `EventsOK` admits a witness recording it as a modification or not,
+    and dropping it must keep each check's reads-from and `Coherent`.
+    Exit: a proof that every in-scope execution is realized by a valid
+    selected run, or a Kim-approved correspondence row stating that
+    realization for an explicitly scoped runtime and carried as a
+    premise; its scope is pending Kim's ruling. Either way, realization
+    must provide each of the module docstring's eight unchecked
+    properties (program order across blocks, an open ticket's actor in
+    no other block, environment blocks off the call's thread ID, a
+    writer-tagged modification in a block that block's landing, the
+    count range of modifications current at no cut, allocation spans,
+    block sites of lifetimes live at no cut, an opening's source seen
+    at its pre-cut), and the row drafted for Kim (stage 2) must state
+    each of them explicitly. Until then each use of
+    the matches for real runs takes the realization as a premise.
+    OP3-6b needs it, to apply the actor bound to real runs.
   - SIZED-HEADROOM (owner: HKEEP, the OP3-6a worker): for each selected
     execution of a workload, a weighted admission bound per count
     lifetime. At each frozen cut it covers the carried entry spend, every
@@ -5173,7 +5253,8 @@ and its exit are on main.
     literalWeight`. The match assigns each ticket a witness record and so
     an actor (checking only a stale check's thread ID, and the call's
     incarnation for the call's ticket); that these are the actual
-    incarnations is SELECTED-EXECUTION's producer's obligation.
+    incarnations is RUNTIME-COVERAGE's obligation (a selected run's
+    attributions, which `SelectedRun.ticketMatch` keeps).
     Proved, as a conditional theorem (`LeanObjectModel/SizedHeadroom.lean`):
     for a count replay (`CountReplay`) and a witness satisfying `Coherent`
     and `oneOpenCheck`, `episodeBudget_of_sized` derives the budget from
@@ -5213,7 +5294,8 @@ and its exit are on main.
     supply it.
     Exit: a workload's selected executions each give a count replay
     (`CountReplay`, as `Replay` does) and a `TicketWitnessMatch`
-    (SELECTED-EXECUTION's producer) of it to a witness
+    (`SelectedRun.ticketMatch`, of a selected run realizing the
+    execution, RUNTIME-COVERAGE) of it to a witness
     satisfying `Coherent` and `oneOpenCheck`, and satisfy `EntryFits` and
     `Sized` for its credits, so that
     `episodeBudget_of_sized` gives the budget at the supplied spend; or a

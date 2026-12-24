@@ -133,3 +133,4 @@ public import LeanObjectModel.TempRunOnSign
 public import LeanObjectModel.TempRunOnEmbed
 public import LeanObjectModel.ReplayReads
 public import LeanObjectModel.SizedHeadroom
+public import LeanObjectModel.SelectedExecution

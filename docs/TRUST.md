@@ -673,6 +673,29 @@ LedgerClean
   EpisodeReplay.TicketWitnessMatch.Sized
   EpisodeReplay.TicketWitnessMatch.recordOf
   EpisodeReplay.TicketWitnessMatch.toCallWitnessMatch
+  # SELECTED-EXECUTION: a selected run's events, their validity and its projection to the matches, SelectedExecution.lean
+  EpisodeReplay.EventSite
+  EpisodeReplay.EventSite.seen
+  EpisodeReplay.SelectedRun
+  EpisodeReplay.SelectedRun.life
+  EpisodeReplay.SelectedRun.LiveAt
+  EpisodeReplay.SelectedRun.OpenAt
+  EpisodeReplay.SelectedRun.CheckAt
+  EpisodeReplay.SelectedRun.OneWriteIn
+  EpisodeReplay.SelectedRun.Current
+  EpisodeReplay.SelectedRun.SameLife
+  EpisodeReplay.SelectedRun.FreshLife
+  EpisodeReplay.SelectedRun.FrozenBlock
+  EpisodeReplay.SelectedRun.OpenTicket
+  EpisodeReplay.SelectedRun.OpenInjective
+  EpisodeReplay.SelectedRun.Keep
+  EpisodeReplay.SelectedRun.OwnActor
+  EpisodeReplay.SelectedRun.Opening
+  EpisodeReplay.SelectedRun.Landing
+  EpisodeReplay.EventsOK
+  EpisodeReplay.SelectedRun.ticketMatch
+  EpisodeReplay.Projection
+  EpisodeReplay.SelectedRun.project
   # anonymous instances: decisions carry their proofs (the three that
   # trusted definitions compute with are named in their rows, which take
   # precedence over these patterns); Local is proved

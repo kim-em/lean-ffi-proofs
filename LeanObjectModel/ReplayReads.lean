@@ -22,8 +22,11 @@ a replay and a witness of one execution are related by a
 read nor a count's allocation, and the witness records no block of the
 replay. A theorem using these results takes the match as a hypothesis,
 proved for its replay and witness (as the tests do for theirs).
-Discharging it for the runs of a real execution, from one selected
-execution projected to both, is open (SELECTED-EXECUTION, STATUS.md).
+A selected execution satisfying `EventsOK` whose history is a `Replay`
+of the run projects to it (`SelectedRun.project`, SelectedExecution.lean;
+`EventsOK` alone does not give the `Replay`); that the runs of a real
+execution are realized by such selected executions is open
+(RUNTIME-COVERAGE, STATUS.md).
 
 What a match supplies, for the call (thread `C.tid`, one incarnation):
 - each cut's counts as witness modifications: each live address's
@@ -108,8 +111,9 @@ A write at a frozen count is one runtime RMW per block (`CallImage`,
 `EnvImage`): a checked add's landing (`CheckedLand`, `RawLand`), an
 acquisition's or a get's commit (`PendStepX.commit`, `getCommit`), or an
 already-checked release's commit (`PendStepX.relCommit`, the deletion scan's
-`scanCommit`, a cleanup's spend); a zero-size call's `fetch_sub(0)` is a
-stutter of the count, no modification. One `CheckedLand` may be modelled
+`scanCommit`, a cleanup's spend); a zero-size call's `fetch_sub(0)` keeps
+the count (a stutter of the replay's count), one RMW at most, whether or
+not a witness records it (RUNTIME-COVERAGE, STATUS.md). One `CheckedLand` may be modelled
 through several internal count updates (a pass and a corrective skip),
 but it is one `fetch_sub`, one modification. A wrapping write cannot sit
 between frozen endpoints: a well-formed ticket subtracts at most
