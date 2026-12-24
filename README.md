@@ -271,7 +271,7 @@ LOM_LEAN4_SRC=$PWD/lean4 scripts/check.sh
 
 Without `LOM_LEAN4_SRC` the audit fails. `LOM_AUDIT_OPTOUT=1` skips it, and
 `scripts/check.sh` then says so on its last line. Such a run is not evidence
-for a change to the pins or to the grammar.
+for a change to the pins, to the grammar or to the target-platform row.
 
 ## Using this package from `asm_extern`
 
