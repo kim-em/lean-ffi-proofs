@@ -42,7 +42,8 @@ mark takes the slow path: its walk writes `xX` to `-2`.
   mark lifts and runs through. `segmentS` and `liftsS` state the
   segment's parts (`StutterParts`: the start, the rely step at the busy
   state, the walk's busy run, the finish), so the solo segment does not
-  satisfy them; `segment_of_parts` forms the segment from them. This rely step is a stutter, changing
+  satisfy them; `segment_of_parts` forms the segment from them, and
+  `liftsS` states the mark's execution as those parts. This rely step is a stutter, changing
   nothing, at `Q₀ = ∅`. `MarkSpill`'s busy segment
   (`RelyBacked.Busy.segmentPB`) cannot serve: its view has no allocator
   record, so `HeapBacked`, which `RunOK` carries, fails there.
@@ -255,8 +256,9 @@ theorem segment_of_parts {reqs : List Nat} {τ : RunState} (h : StutterParts req
 /-- **`xX`'s marking with another thread's step inside it**: the call's
 start, the stutter at `sM`, the walk's iterations and finish
 (`GRun.markSoloRun`), as parts (`StutterParts`) of a segment at the
-backed rely step, its end with `xX` at `-2`. -/
-theorem segmentS : ∃ reqs τ, StutterParts reqs τ ∧
+backed rely step, its end at the mark event's end call state with `xX` at
+`-2`, idle. -/
+theorem segmentS : ∃ reqs τ, StutterParts reqs τ ∧ τ.At (xcs.withView τ.g.V τ.g.rd) ∧
     τ.g.V.heap 0x40 = some ({ xX.1 with rc := -2 }, xX.2) := by
   obtain ⟨t, ht, hte⟩ := xrun
   obtain ⟨c₄, p₄, s₁, V, rd, K, hrun, hfin, hrq, hW, -⟩ :=
@@ -265,31 +267,35 @@ theorem segmentS : ∃ reqs τ, StutterParts reqs τ ∧
   obtain ⟨c, p, hst⟩ := hstM
   refine ⟨_, { xs with g := { xs.g with V := V, rd := rd, L := xs.g.L ++ K } },
     ⟨_, _, _, _, _, _, s₁, hst, busyM, stutterM,
-      hrun.mono (fun _ _ _ _ h => h) (fun _ _ _ _ h => h.elim), hfin, xidle, hrq⟩, ?_⟩
+      hrun.mono (fun _ _ _ _ h => h) (fun _ _ _ _ h => h.elim), hfin, xidle, hrq⟩,
+    ⟨rfl, rfl, xs_at_cs.mine, xs_at_cs.mineTok, xs_at_cs.raw, xs_at_cs.resv, xs_at_cs.nodup⟩, ?_⟩
   show V.heap 0x40 = _
   rw [hW.1]; decide
 
 /-- **The segment with the stutter keeps the discipline and what a
 restart carries** (`MarkSegmentR.runOK`, its rely case taken). -/
 example : ∃ reqs τ, StutterParts reqs τ ∧ Discipline xQ xhf τ ∧ RunOK xQ₀ xhf (fun _ => False) τ := by
-  obtain ⟨reqs, τ, hP, -⟩ := segmentS
+  obtain ⟨reqs, τ, hP, -, -⟩ := segmentS
   exact ⟨reqs, τ, hP, (segment_of_parts hP).runOK hRBx (fun _ h => h.elim) xM xdisc
     (RunOK.of_restartOK (restartOKx rfl) xs_at_cs)⟩
 
-/-- **The slow mark of `xX` lifts, and runs through the segment with the
-stutter**: for the parts `segmentS` gives (`StutterParts`, another
-thread's step at the busy `sM` inside the walk), the lift and a run
-through the segment they form (`segment_of_parts`) to a state at the
-event's end. `ILiftsR` itself quantifies over every segment of the mark,
-so the lift's statement is `liftsX`'s; the parts in the conclusion are
-what the run goes through. -/
-theorem liftsS (E : RuntimeEnv A) : ∃ reqs τ, StutterParts reqs τ ∧ ∃ c p τ',
-    GRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStepB A [] xQ xhf) c p xs τ' ∧
-      τ'.At (xcs.withView τ.g.V τ.g.rd) ∧ FinX τ' (xcs.withView τ.g.V τ.g.rd) ∧
+/-- **The slow mark of `xX` lifts, and its execution is the segment with
+the stutter**: the lift, and the execution of the event stated by its
+parts (`StutterParts`: the call's start, another thread's step at the
+busy `sM`, the walk's busy run, the finish) to a state at the event's end
+call state, `xX` at `-2`, idle (`FinX`). A run without the step at `sM`
+does not give these parts. `ILiftsR` itself quantifies over every segment
+of the mark, so the lift's statement is `liftsX`'s. -/
+theorem liftsS (E : RuntimeEnv A) : ∃ reqs τ, StutterParts reqs τ ∧
+    τ.At (xcs.withView τ.g.V τ.g.rd) ∧ FinX τ (xcs.withView τ.g.V τ.g.rd) ∧
       ILiftsR A [] xQ₀ xQ (fun _ => False) xhf (OtherStepB A [] xQ xhf) (fun _ => False) FinX xs xcs
         [.mark 0x40 reqs τ.g.V τ.g.rd] := by
-  obtain ⟨reqs, τ, hP, hτ⟩ := segmentS
-  exact ⟨reqs, τ, hP, lift_of_segment E (segment_of_parts hP) hτ⟩
+  obtain ⟨reqs, τ, hP, hA, hτ⟩ := segmentS
+  have hτi : τ.g.CallIdle := by
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, hτi, -⟩ := hP
+    exact hτi
+  obtain ⟨-, -, -, -, -, -, hL⟩ := lift_of_segment E (segment_of_parts hP) hτ
+  exact ⟨reqs, τ, hP, hA, ⟨hτ, hτi⟩, hL⟩
 
 /-- **At `Q₀ = xQ` the mark of `xX` is not ready**: not on the fast path
 (`xX` unshared), not in the mark domain (`LentMark.not_markDom`). -/

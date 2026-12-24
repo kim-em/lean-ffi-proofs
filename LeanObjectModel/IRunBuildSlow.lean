@@ -20,9 +20,12 @@ only at the segment's idle end.
 
 What a restart carries (`RestartOK`, stated at a call state) is restated
 at run states alone (`RunOK`: what the call reaches by owning edges from
-its references and its globals, in place of what it reads), equivalent to
-it at a call state the run state is at (`RunOK.of_restartOK`,
-`RunOK.restartOK`), and carried along each of the segment's steps with
+its references and its globals, in place of what it reads). At a call
+state the run state is at, `RestartOK` gives `RunOK` (`RunOK.of_restartOK`),
+and `RunOK` gives `RestartOK` under the discipline (`RunOK.restartOK`:
+without it a stale slot could make an object at a positive count read but
+not reached, so `RunOK`'s `protect` would not give `RestartOK`'s). It is
+carried along each of the segment's steps with
 the discipline:
 - another thread's step (`RunOK.other`, `RestartOK.other`'s argument at
   run states, the backing by the rely step);
