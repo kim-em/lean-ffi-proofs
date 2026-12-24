@@ -1969,6 +1969,30 @@ and its exit are on main.
     other threads' steps `OtherStepB` ones from a state of the
     discipline. Marks and ref exchanges among the events are
     IRUN-BUILD-2's.
+    REFSWAPDOM-DERIVE (`LeanObjectModel/RefSwapDomDerive.lean`, theorems
+    only) derives a ref exchange's domain (`RefSwapDom`, the call's
+    references its authority) from the contract's `RefSwapEffect` at
+    the run state at the exchange's call state, the discipline, the call
+    idle and its globals rooted (`RefSwapEffect.refSwapDom`): the shape,
+    the guard, the closure over the stored word (`RefSwapPath`,
+    `DisciplineP.reach_shared`), the lender check, a put's window check
+    on an unshared ref or where a window would be a `Q`-object's not of
+    `Pw` (`DisciplineP.winNotQ`), the store's authority where the stored
+    count is short of the call's, the frame holds the ref, or the ref
+    keeps no stored reference to itself (an owning edge from what the
+    call reads, `Reachable.last_edge`,
+    `DisciplineP.ownsEdge_of_callAccessible`), and retention across the
+    exchange off the stable paths that leave the ref by a slot it drops
+    (`RetPolicy.keeps_refExchange`, `UpdateKeeps.of_refStore`, an
+    exclusive ref on no stable path). Four residuals stay premises, each
+    shown needed at a state meeting every other hypothesis
+    (`tests/LeanObjectModelTests/RefSwapDomDerive.lean`: `self_fails`, a
+    single-threaded ref stored into itself; `put_fails`, a put under an
+    open get window; `keep_fails` and `upd_fails`, a level's retention
+    through the slot a take or a store drops), and the derivation is
+    used with all four discharged (`atomic_derived`, `st_derived`,
+    `borrow_derived`). IRUN-BUILD-2a consumes it directly
+    (`SwapReady.dom`).
     Tests (`tests/LeanObjectModelTests/MarkEvent.lean`): the sticky
     reset's mark as a segment, its contract return, a lifted run of
     `[mark]` and `ILifts.run`'s end; a scalar root's fast path; a mark
