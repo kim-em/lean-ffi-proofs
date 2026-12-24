@@ -21,8 +21,9 @@ one reference of three (`st`, `g`):
   `commitR_callRel`), the ledger unchanged (`commitR_ledger`: no skip).
   The counts balance at each cut (`inv_checkR`, `inv_commitR`,
   `inv_afterR`: `GlobalInv` with the ledger's correction). The whole drop
-  at `LEAN_RC_STICKY_DROP`, for contrast, leaves the count and records one
-  `skippedDrop` (`whole_SD`).
+  at `LEAN_RC_STICKY_DROP`, for contrast, is a `PrimX.decRefLive` step
+  that leaves the view and the count and records one `skippedDrop`
+  (`whole_SD`).
 - **No check without a reference of the call's** (`no_check_callerOnly`):
   the call holding none of the box and its caller one, no check.
 - **No check where the drop is whole** (`no_check_band`): at or below
@@ -37,9 +38,11 @@ one reference of three (`st`, `g`):
   it fails `GRunS.Seq`'s `seqCheck` guard: the increment check's count is
   not lowered.
 - **Edges that touch the call's releases break `RelFrame`**
-  (`frame_open`, `frame_spend`, `frame_delTag`, `frame_markTag`): opening
-  or spending its record, or starting a deletion or tagging a cleanup
-  releasing for it.
+  (`frame_open`, `frame_spend`, `frame_delTag`, `frame_markTag`,
+  `frame_delSet`, `frame_markSet`): opening or spending its record,
+  starting a deletion or adding a cleanup releasing for it, or tagging an
+  existing deletion or failed marking in place (`DelStep.scanCheck`,
+  `MarkCleanup.spendCheck`).
 - **The final landing** (`final_ok`, `final_no_rec`): a leaf box at `-1`
   whose one reference is the call's record, in the drop's domain with the
   record's unit as the drop's reference (`preF`), freed by
@@ -168,13 +171,24 @@ theorem commitR_held : heldOf [(0x40, 2)] 0x40 - single 0x40 0x40 + 1 = heldOf [
 theorem commitR_callRel : callRel 0 (gR SD 2 []) 0x40 + 1 = callRel 0 (gR SD 2 [.release 0 0x40]) 0x40 :=
   OwnRel.commit_callRel commitR 0x40
 
+/-- `lean_dec_ref`'s drop at `LEAN_RC_STICKY_DROP`: the count stays. -/
+theorem decSD : DecRefLive 0x40 (gR SD 2 []).V (gR SD 2 []).rd (.ok (Vw SD gx, setRcBytes (rdR SD) SD)) :=
+  ⟨RelySteps.box SD, SD, rfl, by decide, RelySteps.box SD, rfl, by
+      show Vw SD gx = { Vw SD gx with heap := (Vw SD gx).heap.setRc 0x40 SD }
+      rw [setRc_Vw],
+    setRcBytes_writes _ _, setRcBytes_at _ _⟩
+
 /-- **The whole drop at `LEAN_RC_STICKY_DROP`** (no split: the never-freed
-test holds): `lean_dec_ref` leaves the count and `PrimX.decRefLive`
-records one `skippedDrop`. -/
-theorem whole_SD : decRef SD = some SD ∧
-    (if (rawCount SD).isSome ∧ SD = SD then [InFlight.skippedDrop 0x40] else []) =
-      [.skippedDrop 0x40] := by
-  decide
+test holds): a `PrimX.decRefLive` step, the view unchanged, the count's
+bytes rewritten to the same count, and one `skippedDrop` on the ledger. -/
+theorem whole_SD : PrimX A (single 0x40) (fun _ => 0) (gR SD 2 []) (Vw SD gx)
+    (setRcBytes (rdR SD) SD) ((gR SD 2 []).L ++ [.skippedDrop 0x40]) := by
+  have hp := PrimX.decRefLive (A := A) (s := gR SD 2 []) (a := 0x40) (o := RelySteps.box SD)
+    (by show 1 ≤ heldOf [(0x40, 2)] 0x40; decide) rfl
+    (show decRef (RelySteps.box SD).1.rc = some SD by decide)
+    (countWord_Vw (rd := fun _ => none) SD gx gx_extent (by unfold RcRange; decide)) decSD
+  rwa [show (if (rawCount (RelySteps.box SD).1.rc).isSome ∧ SD = (RelySteps.box SD).1.rc then
+    [InFlight.skippedDrop 0x40] else []) = [InFlight.skippedDrop 0x40] by decide] at hp
 
 /-! ## Rejections -/
 
@@ -268,6 +282,26 @@ theorem frame_markTag (r : Marking) (hr : r.rel = some (0, 0x40)) :
     ¬ RelFrame 0 (st (g (-4) []) m₀)
       ⟨{ g (-4) [] with marks := [r] }, m₀, fun _ => False, fun _ => False⟩ :=
   RelFrame.not_markTag hr rfl
+
+/-- A failed marking with no cleanup release yet. -/
+def rM : Marking := ⟨0x40, [], [], 0, [], [], true, fun _ => 0, false, none⟩
+
+/-- **An edge tagging an existing deletion in place to release for the
+call breaks `RelFrame`** (`DelStep.scanCheck`'s shape). -/
+theorem frame_delSet :
+    ¬ RelFrame 0 (st { g (-4) [] with dels := [⟨some (0x50, 0), [], none⟩] } m₀)
+      ⟨{ g (-4) [] with dels := [⟨some (0x50, 0), [], none⟩].set 0 ⟨some (0x50, 0), [], some (0, 0x40)⟩ },
+        m₀, fun _ => False, fun _ => False⟩ :=
+  RelFrame.not_delSet (i := 0) rfl (by simp) rfl rfl
+
+/-- **An edge tagging an existing failed marking's cleanup in place to
+release for the call breaks `RelFrame`** (`MarkCleanup.spendCheck`'s
+shape). -/
+theorem frame_markSet :
+    ¬ RelFrame 0 (st { g (-4) [] with marks := [rM] } m₀)
+      ⟨{ g (-4) [] with marks := [rM].set 0 { rM with rel := some (0, 0x40) } },
+        m₀, fun _ => False, fun _ => False⟩ :=
+  RelFrame.not_markSet (i := 0) rfl (by simp [rM]) rfl rfl
 
 /-! ## The final landing -/
 

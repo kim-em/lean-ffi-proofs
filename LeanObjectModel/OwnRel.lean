@@ -15,9 +15,12 @@ never-freed band (`lean_is_never_freed`) and then does its `fetch_add`,
 so another thread's retain may move the count between the two. The rely
 already models another thread's drop that way: a passed test parks one
 reference in a `.release t a` record (`PendStepX.relCheck`,
-EnvStepX.lean:333), whose add later lands (`PendStepX.relCommit`, 339),
-or, at `-1`, frees. Here the call's own drop of a multi-threaded count
-gets the same split, as a step of the call's:
+EnvStepX.lean:333), whose add later lands (`PendStepX.relCommit`, 339);
+at `-1` the rely instead closes the record (`PendStepX.relAbort`, 346)
+and the object is freed by a separate whole drop or deletion. Here the
+call's own drop of a multi-threaded count gets the same split, as a step
+of the call's, except that at `-1` the record's erasure and the free are
+one step (`final`):
 - `RelAct`, **what a release step of the call's does**: open its record
   on `a` at the count `rcT` it read (`check a rcT`), land a nonfinal add
   (`commit a`), or land at `-1` and free (`final a`). The target and the
@@ -58,7 +61,9 @@ a reference of the call's (`OwnRel.check_mine_pos`), no landing without
 the record (`OwnRel.commit_rec`, `OwnRel.final_rec`); an edge opening or
 spending a release record of the call's, or tagging a deletion or a
 cleanup for it, breaks `RelFrame` (`RelFrame.not_open`, `not_spend`,
-`not_delTag`, `not_markTag`); and the
+`not_delTag`, `not_markTag`, and for the in-place tags of
+`DelStep.scanCheck` and `MarkCleanup.spendCheck`, `not_delSet`,
+`not_markSet`); and the
 raw availability of each arm under its own-step premises
 (`OwnRel.check_avail`, `commit_avail`, `final_avail`: the landing's
 `RcUpdate` and the final's `DecRefCold` outcome supplied, as the merged
@@ -470,6 +475,27 @@ theorem RelFrame.not_markTag {tid a : Nat} {s s₁ : RunState} {r : Marking}
   have := (hf a).2.2
   rw [h] at this
   simp [hr] at this
+
+/-- **An edge that tags an existing deletion to release for the call
+breaks `RelFrame`** (`DelStep.scanCheck`'s `List.set`). -/
+theorem RelFrame.not_delSet {tid a i : Nat} {s s₁ : RunState} {d d' : DelRun}
+    (hi : s.g.dels[i]? = some d) (hd : d.rel ≠ some (tid, a)) (hd' : d'.rel = some (tid, a))
+    (h : s₁.g.dels = s.g.dels.set i d') : ¬ RelFrame tid s s₁ := fun hf => by
+  have := (hf a).2.1
+  obtain ⟨hlt, he⟩ := List.getElem?_eq_some_iff.mp hi
+  rw [h, List.countP_set hlt, he] at this
+  simp [hd, hd'] at this
+
+/-- **An edge that tags an existing failed marking's cleanup to release
+for the call breaks `RelFrame`** (`MarkCleanup.spendCheck`'s
+`List.set`). -/
+theorem RelFrame.not_markSet {tid a i : Nat} {s s₁ : RunState} {r r' : Marking}
+    (hi : s.g.marks[i]? = some r) (hr : r.rel ≠ some (tid, a)) (hr' : r'.rel = some (tid, a))
+    (h : s₁.g.marks = s.g.marks.set i r') : ¬ RelFrame tid s s₁ := fun hf => by
+  have := (hf a).2.2
+  obtain ⟨hlt, he⟩ := List.getElem?_eq_some_iff.mp hi
+  rw [h, List.countP_set hlt, he] at this
+  simp [hr, hr'] at this
 
 /-- **An edge that opens a release of the call's breaks `RelFrame`.** -/
 theorem RelFrame.not_open {tid a : Nat} {s s₁ : RunState}
