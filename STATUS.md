@@ -5232,7 +5232,15 @@ and its exit are on main.
     Exit: a proof that every in-scope execution is realized by a valid
     selected run, or a Kim-approved correspondence row stating that
     realization for an explicitly scoped runtime and carried as a
-    premise; its scope is pending Kim's ruling. Until then each use of
+    premise; its scope is pending Kim's ruling. Either way, realization
+    must provide each of the module docstring's eight unchecked
+    properties (program order across blocks, an open ticket's actor in
+    no other block, environment blocks off the call's thread ID, a
+    writer-tagged modification in a block that block's landing, the
+    count range of modifications current at no cut, allocation spans,
+    block sites of lifetimes live at no cut, an opening's source seen
+    at its pre-cut), and the row drafted for Kim (stage 2) must state
+    each of them explicitly. Until then each use of
     the matches for real runs takes the realization as a premise.
     OP3-6b needs it, to apply the actor bound to real runs.
   - SIZED-HEADROOM (owner: HKEEP, the OP3-6a worker): for each selected
