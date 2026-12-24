@@ -37,7 +37,15 @@ at any `Q₀` and `P`:
     the argument passes (`OwnRel.check_of_skip`), and every atomic drop at
     a multi-threaded count finds it in the never-freed band and records
     its skip (`TempLabel.dropsSkip`). A release check's temporary drop
-    passed its test, so records no skip (`tempEntry_pass`).
+    passed its test, so records no skip (`tempEntry_pass`);
+- **the scalar fill's obligations** (`scalarFill_ok`: `WrLabOK` for
+  `ScalarFillLab` at the inventory `scalarInv`, every live writer of the
+  call's a scalar fill owing nothing): a fill's step, its operation shapes
+  `FillForm`, is the operation's start, store or finish
+  (`PendStepX.fillForm`: nothing consumed, produced or logged, only the
+  destination written, its references kept), the call's writer arm
+  (`OwnStepS.mine_of_fillForm`), parking nothing but at its destination
+  (`FillForm.callPark`); holders survive it (`Holder.frameRefs`).
 
 Nothing here is trusted.
 -/
@@ -675,5 +683,453 @@ theorem TempLabel.dropsSkip
   | relLand => cases hrc
 
 end Label
+
+/-! ## The scalar fill -/
+
+section ScalarFill
+
+theorem count_mapIte_ne {α : Type} [DecidableEq α] (l : List α) {x y z : α} (hx : z ≠ x)
+    (hy : z ≠ y) : (l.map fun e => if e = x then y else e).count z = l.count z := by
+  induction l with
+  | nil => rfl
+  | cons e l ih =>
+    simp only [List.map_cons, List.count_cons, ih]
+    by_cases h : e = x
+    · subst h; simp [Ne.symm hx, Ne.symm hy]
+    · simp [h]
+
+theorem count_mapIte_le {α : Type} [DecidableEq α] (l : List α) {x y z : α} (hx : z ≠ x) :
+    l.count z ≤ (l.map fun e => if e = x then y else e).count z := by
+  induction l with
+  | nil => exact Nat.le_refl _
+  | cons e l ih =>
+    simp only [List.map_cons, List.count_cons]
+    by_cases h : e = x
+    · subst h; simp only [↓reduceIte, beq_iff_eq]
+      have : ¬ e = z := fun e' => hx e'.symm
+      simp only [this, ↓reduceIte]; omega
+    · simp only [h, ↓reduceIte]; split <;> omega
+
+theorem count_mapIte_self {α : Type} [DecidableEq α] (l : List α) {x y : α} (h : y ≠ x) :
+    (l.map fun e => if e = x then y else e).count x = 0 :=
+  List.count_eq_zero.mpr fun hm => by
+    obtain ⟨b, -, e⟩ := List.mem_map.mp hm
+    by_cases hb : b = x
+    · simp only [hb, ↓reduceIte] at e; exact h e
+    · simp only [hb, ↓reduceIte] at e
+
+theorem EdgeWriter.stored_ne (w : EdgeWriter) (v : Nat) : w.stored v ≠ w := fun h => by
+  have := congrArg EdgeWriter.cursor h
+  simp [EdgeWriter.stored] at this
+
+theorem EdgeWriter.stored_out_scalar {w : EdgeWriter} {v : Nat} (hv : IsScalar v) :
+    (w.stored v).out = w.out := by
+  simp [EdgeWriter.stored, EdgeWriter.owes, hv]
+
+theorem EdgeWriter.parked_scalar {w : EdgeWriter} {v q : Nat} (hop : w.op = .fill v)
+    (hv : IsScalar v) (hq : q ≠ w.dst) : w.parked q = 0 := by
+  simp [EdgeWriter.parked, hop, hv, hq]
+
+/-- The three operation shapes of a scalar fill's step (`ScalarFillLab`'s;
+not trusted: a proof device): its start, a store, its finish. -/
+def FillForm (W : List Nat) (w : EdgeWriter) (v : Nat) (g g' : GState) : Prop :=
+  (w.cursor = 0 ∧ w.dst ∈ g.callW W g' ∧ g'.pend = .writer w :: g.pend) ∨
+  (.writer w ∈ g.pend ∧ w.dst ∈ W ∧ w.cursor < w.size ∧
+    g'.pend = g.pend.map fun op => if op = .writer w then .writer (w.stored v) else op) ∨
+  (.writer w ∈ g.pend ∧ w.dst ∈ W ∧ w.cursor = w.size ∧ g'.pend = g.pend.erase (.writer w))
+
+namespace FillForm
+
+variable {W : List Nat} {w : EdgeWriter} {v : Nat} {g g' : GState}
+
+/-- A fill's step changes no record but writers'. -/
+theorem count_other (hF : FillForm W w v g g') :
+    ∀ op, (∀ w', op ≠ .writer w') → g'.pend.count op = g.pend.count op := fun op hop => by
+  rcases hF with ⟨-, -, hp⟩ | ⟨-, -, -, hp⟩ | ⟨-, -, -, hp⟩
+  · rw [hp, List.count_cons]; simp [Ne.symm (hop w)]
+  · rw [hp]; exact count_mapIte_ne _ (hop w) (hop _)
+  · rw [hp, List.count_erase]; simp [Ne.symm (hop w)]
+
+/-- A fill's step changes the operations in flight. -/
+theorem pend_ne (hF : FillForm W w v g g') : g'.pend ≠ g.pend := fun e => by
+  rcases hF with ⟨-, -, hp⟩ | ⟨hm, -, -, hp⟩ | ⟨hm, -, -, hp⟩
+  · have := congrArg List.length (hp.symm.trans e); simp at this
+  · have h0 := count_mapIte_self g.pend (x := .writer w) (y := .writer (w.stored v))
+      (fun h => w.stored_ne v (PendingOp.writer.inj h))
+    rw [← hp, e] at h0
+    exact absurd (List.count_pos_iff.mpr hm) (by omega)
+  · have := congrArg List.length (hp.symm.trans e)
+    rw [List.length_erase_of_mem hm] at this
+    have := List.length_pos_of_mem hm; omega
+
+/-- A fill's step is no other writer's settlement of owed slots. -/
+theorem ne_mapWriter (hF : FillForm W w v g g') (hout : w.out = []) {w' w'' : EdgeWriter} {P : List PendingOp}
+    (hm : .writer w' ∈ g.pend) (hne : w'' ≠ w') (hw' : w'.out ≠ [])
+    (hP : P = g.pend ∨ (∃ op, (∀ w₀, op ≠ .writer w₀) ∧ op ∈ g.pend ∧ P = g.pend.erase op)) :
+    g'.pend ≠ mapWriter w' w'' P := fun e => by
+  have hww : w' ≠ w := fun h => hw' (h ▸ hout)
+  have hlen : (mapWriter w' w'' P).length = P.length := List.length_map ..
+  rcases hP with rfl | ⟨op, hop, hopm, rfl⟩
+  · rcases hF with ⟨-, -, hp⟩ | ⟨-, -, -, hp⟩ | ⟨hm', -, -, hp⟩
+    · have := congrArg List.length (hp.symm.trans e); simp [hlen] at this
+    · have h1 := count_mapIte_le g.pend (x := .writer w) (y := .writer (w.stored v))
+        (z := .writer w') (fun h => hww (PendingOp.writer.inj h))
+      have h0 : (mapWriter w' w'' g.pend).count (.writer w') = 0 :=
+        count_mapIte_self g.pend (fun h => hne (PendingOp.writer.inj h))
+      rw [← hp, e] at h1
+      have := List.count_pos_iff.mpr hm; omega
+    · have := congrArg List.length (hp.symm.trans e)
+      rw [List.length_erase_of_mem hm', hlen] at this
+      have := List.length_pos_of_mem hm'; omega
+  · have h1 := hF.count_other op hop
+    rw [e] at h1
+    simp only [mapWriter] at h1
+    rw [count_mapIte_ne _ (hop w') (hop w''), List.count_erase_self] at h1
+    have := List.count_pos_iff.mpr hopm; omega
+
+end FillForm
+
+/-- **A scalar fill's step**, as an operation's step: it consumes and
+produces nothing, keeps the ledger and the threads' references, and
+changes no heap entry but its destination's (`PendStepX.start`, `store`,
+`finish`; a store's word is the scalar, which owes nothing and moves no
+reference in). -/
+theorem PendStepX.fillForm {c p : Nat → Nat} {g g' : GState} {W : List Nat} {w : EdgeWriter}
+    {v : Nat} (step : PendStepX A c p g g') (hF : FillForm W w v g g') (hop : w.op = .fill v)
+    (hv : IsScalar v) :
+    (∀ q, c q = 0) ∧ (∀ q, p q = 0) ∧ g'.L = g.L ∧ g'.held = g.held ∧
+      (∀ q, q ≠ w.dst → g'.V.heap q = g.V.heap q) ∧
+      ∀ y oy, g'.V.heap y = some oy → ∃ o, g.V.heap y = some o ∧ oy.2.refs = o.2.refs := by
+  have hno := hF.count_other
+  have same : ∀ {H H' : LeanHeap}, H' = H → ∀ y oy, H' y = some oy →
+      ∃ o, H y = some o ∧ oy.2.refs = o.2.refs := fun e y oy hy => ⟨oy, e ▸ hy, rfl⟩
+  cases step with
+  | start _ _ _ _ _ _ _ _ _ _ _ _ _ _ hV hheld hL =>
+    exact ⟨fun _ => rfl, fun _ => rfl, hL, hheld, fun _ _ => by rw [hV], same (by rw [hV])⟩
+  | @store _ _ w₁ h cap xs a hmem _ hdst _ _ hfill _ _ hV hheld hL _ _ _ _ _ hpend =>
+    have e : w₁ = w := by
+      rcases hF with ⟨-, -, hp⟩ | ⟨-, -, -, hp⟩ | ⟨hm', -, -, hp⟩
+      · have := congrArg List.length (hp.symm.trans hpend); simp at this
+      · refine Classical.byContradiction fun hne => ?_
+        have h1 := count_mapIte_le g.pend (x := .writer w) (y := .writer (w.stored v))
+          (z := .writer w₁) (fun h => hne (PendingOp.writer.inj h))
+        have h0 := count_mapIte_self g.pend (x := .writer w₁) (y := .writer (w₁.stored a))
+          (fun h => w₁.stored_ne a (PendingOp.writer.inj h))
+        rw [← hp, hpend] at h1
+        have := List.count_pos_iff.mpr hmem; omega
+      · have := congrArg List.length (hp.symm.trans hpend)
+        rw [List.length_erase_of_mem hm', List.length_map] at this
+        have := List.length_pos_of_mem hm'; omega
+    subst e
+    have ha := hfill v hop
+    subst ha
+    have hmv : w₁.movesIn a = false := by simp [EdgeWriter.movesIn, hop, hv]
+    have how : w₁.owes a = false := by simp [EdgeWriter.owes, hv]
+    refine ⟨fun q => by simp [hmv], fun _ => rfl, by rw [hL, how]; rfl,
+      by rw [hheld]; funext q; simp [hmv], fun q hq => by rw [hV]; simp [LeanHeap.set, hq],
+      fun y oy hy => ?_⟩
+    rw [hV] at hy
+    by_cases e : y = w₁.dst
+    · subst e
+      simp only [LeanHeap.set, ↓reduceIte, Option.some.injEq] at hy
+      subst hy
+      exact ⟨_, hdst, by simp [ObjBody.refs, ObjBody.fields, List.filter_append, hv]⟩
+    · simp only [LeanHeap.set, e, ↓reduceIte] at hy
+      exact ⟨oy, hy, rfl⟩
+  | finish _ _ _ _ _ hV _ hheld hL =>
+    exact ⟨fun _ => rfl, fun _ => rfl, hL, hheld, fun _ _ => by rw [hV], same (by rw [hV])⟩
+  | @begin _ _ a n l _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp _ _ =>
+    have := hno (.acquire a n l) fun _ e => by cases e
+    rw [hp] at this; simp at this
+  | @commit _ _ a n l _ _ hmem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    have := hno (.acquire a n l) fun _ e => by cases e
+    rw [hp, List.count_erase_self] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @getOpen _ _ x v' _ _ l _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp _ _ =>
+    have := hno (.refGet x v' .open l) fun _ e => by cases e
+    rw [hp] at this; simp at this
+  | @getInc _ _ x v' l hmem _ _ _ _ _ _ _ _ hp =>
+    have := hno (.refGet x v' .open l) fun _ e => by cases e
+    rw [hp, count_mapIte_self _ (by simp)] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @getCheck _ _ x v' l _ hmem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    have := hno (.refGet x v' .open l) fun _ e => by cases e
+    rw [hp, count_mapIte_self _ (by simp)] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @getCommit _ _ x v' l _ _ hmem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    have := hno (.refGet x v' .checked l) fun _ e => by cases e
+    rw [hp, count_mapIte_self _ (by simp)] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @getSkip _ _ x v' l _ hmem _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    have := hno (.refGet x v' .open l) fun _ e => by cases e
+    rw [hp, count_mapIte_self _ (by simp)] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @getClose _ _ x v' _ _ l hmem _ _ _ _ _ _ _ _ _ _ _ _ hp _ _ _ _ =>
+    have := hno (.refGet x v' .incd l) fun _ e => by cases e
+    rw [hp, List.count_erase_self] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @relCheck _ _ t a _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    have := hno (.release t a) fun _ e => by cases e
+    rw [hp] at this; simp at this
+  | @relCommit _ _ t a _ hmem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    have := hno (.release t a) fun _ e => by cases e
+    rw [hp, List.count_erase_self] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @relAbort _ _ t a hmem _ _ _ _ _ _ _ _ _ _ hp =>
+    have := hno (.release t a) fun _ e => by cases e
+    rw [hp, List.count_erase_self] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @staleCheck _ _ t a _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    have := hno (.staleCheck t a) fun _ e => by cases e
+    rw [hp] at this; simp at this
+
+/-- **A scalar fill's step, as the call's own step, is its writer arm**: a
+legacy step keeps the operations in flight, a test pushes a check record,
+a landing retires one, a stale skip keeps them, and a settlement or a
+writer's landing changes another writer's record (one owing slots); the
+fill's step does none of these (`FillForm`). So the call's references move
+as the writer arm says. -/
+theorem OwnStepS.mine_of_fillForm {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat}
+    {hf c p : Nat → Nat} {W W₀ : List Nat} {s s' : RunState} {cw : Nat → Prop} [DecidablePred cw]
+    {w : EdgeWriter} {v : Nat} (h : OwnStepS A Ψ Q₀ Q tid cw hf c p s s')
+    (hd : DisciplineS Q P hf W₀ s) (hF : FillForm W w v s.g s'.g) (hout : w.out = []) :
+    s'.mine = fun q => s.mine q + s.g.callPark cw q + p q - c q - s'.g.callPark cw q := by
+  have hsame := hF.pend_ne
+  have hoth := hF.count_other
+  have leg : ∀ {u u' : RunState}, OwnStepM A Ψ Q₀ Q hf c p u u' → u.g.Inv →
+      u.g.pend = s.g.pend → u'.g.pend = s'.g.pend → False := fun hm hi e e' =>
+    hsame (by rw [← e', hm.pend_eq hi, e])
+  cases h with
+  | prim step stQ consumed mine access mineTok hfTok idle =>
+    exact (leg (.prim step.envPrim stQ consumed mine access mineTok hfTok idle) hd.inv rfl rfl).elim
+  | alloc step consumed mine others mineTok hfTok reads stQ marks idle pend =>
+    by_cases hr : ∀ x o, s.g.V.heap x = none → s'.g.V.heap x = some o →
+        ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o
+    · exact (leg (.alloc step consumed mine others mineTok hfTok hr stQ marks idle pend) hd.inv
+        rfl rfl).elim
+    · obtain ⟨x₀, o₀, hx₀, hx₀', hn⟩ : ∃ x o, s.g.V.heap x = none ∧ s'.g.V.heap x = some o ∧
+          ¬ (ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o) :=
+        Classical.byContradiction fun hc => hr fun x o hx hx' =>
+          Classical.byContradiction fun hno => hc ⟨x, o, hx, hx', hno⟩
+      obtain ⟨_, rd₀, -, -, -, hobj, hzp⟩ := (reads x₀ o₀ hx₀ hx₀').resolve_left hn
+      obtain ⟨-, hstep⟩ := step.withRd hx₀ hx₀'
+      have hm : OwnStepM A Ψ Q₀ Q hf c p { s with g := { s.g with rd := rd₀ } }
+          { s' with g := { s'.g with rd := rd₀ } } :=
+        .alloc (hstep rd₀) consumed mine
+          (fun b hb hnm => ⟨(others b hb hnm).1, (others b hb hnm).2.1, fun _ _ _ => rfl⟩)
+          mineTok hfTok
+          (fun x o hx hx' => by
+            have hx₁ : s.g.V.heap x = none := hx
+            have hx₁' : s'.g.V.heap x = some o := hx'
+            have e := step.new_unique hx₀ hx₀' hx₁ hx₁'
+            subst e
+            rw [hx₀'] at hx₁'; cases hx₁'
+            exact ⟨hobj, hzp⟩)
+          stQ marks idle pend
+      exact (leg hm (hd.withRd rd₀).inv rfl rfl).elim
+  | update step own priv consumed mine mineTok hfTok idle keeps =>
+    exact (leg (.update step own priv consumed mine mineTok hfTok idle keeps) hd.inv rfl rfl).elim
+  | thunk obj write isThunk shared notQ notD noStale reach view consumedEq producedEq consumed
+      consumedHeld mine held publish ledger D dels raw resv marks writes objAt stutter mineTok hfTok
+      idle pend =>
+    exact (leg (.thunk obj write isThunk shared notQ notD noStale reach view consumedEq producedEq
+      consumed consumedHeld mine held publish ledger D dels raw resv marks writes objAt stutter mineTok
+      hfTok idle pend) hd.inv rfl rfl).elim
+  | refx h => exact (leg (.refx h) hd.inv rfl rfl).elim
+  | walk step others calls one mine mineTok hfTok c0 p0 =>
+    exact (leg (.walk step others calls one mine mineTok hfTok c0 p0) hd.inv rfl rfl).elim
+  | @check b _ rec =>
+    have := hoth (.staleCheck tid b) fun _ e => by cases e
+    rw [rec] at this; simp at this
+  | @land b n step =>
+    have h1 := step.1
+    obtain ⟨-, -, -, -, -, -, -, -, -, hp⟩ := step.facts
+    have := hoth (.staleCheck tid b) fun _ e => by cases e
+    rw [hp, List.count_erase_self] at this; omega
+  | staleSkip step =>
+    obtain ⟨-, -, -, -, -, -, -, -, hp⟩ := step.facts
+    exact (hsame hp).elim
+  | writer _ _ _ _ _ mine => exact mine
+  | @writerSettle w' b k step =>
+    obtain ⟨-, -, -, -, -, -, -, -, -, hp⟩ := step.facts
+    obtain ⟨⟨hm, hsel, -⟩, -⟩ := step
+    refine (hF.ne_mapWriter hout hm (fun e => ?_) (fun e => ?_) (.inl rfl) hp).elim
+    · have := congrArg (fun x : EdgeWriter => x.out.length) e
+      simp only [List.length_drop] at this; have := hsel.1; have := hsel.2.1; omega
+    · have h2 := hsel.2.1; rw [e] at h2; have := hsel.1; simp at h2; omega
+  | @writerLand w' b k step =>
+    have hmc := step.staleCheck_mem
+    obtain ⟨-, -, -, -, -, -, -, -, -, hp⟩ := step.facts
+    obtain ⟨⟨hm, hsel, -⟩, -⟩ := step
+    refine (hF.ne_mapWriter hout hm (fun e => ?_) (fun e => ?_)
+      (.inr ⟨_, (fun _ e => by cases e), hmc, rfl⟩) hp).elim
+    · have := congrArg (fun x : EdgeWriter => x.out.length) e
+      simp only [List.length_drop] at this; have := hsel.1; have := hsel.2.1; omega
+    · have h2 := hsel.2.1; rw [e] at h2; have := hsel.1; simp at h2; omega
+
+/-- **A holder stays one** across a step leaving its entry, the
+references of every object, its counts and the ledger as they were
+(`Holder.frame`, the bodies relaxed to their references). -/
+theorem Holder.frameRefs {s s' : RunState} {q : Nat} (h : Holder s q)
+    (hq : s'.g.V.heap q = s.g.V.heap q)
+    (hb : ∀ y oy, s'.g.V.heap y = some oy → ∃ o, s.g.V.heap y = some o ∧ oy.2.refs = o.2.refs)
+    (hh : s'.g.held q = s.g.held q) (hm : s'.mine q = s.mine q) (hL : s'.g.L = s.g.L) :
+    Holder s' q := by
+  obtain ⟨⟨⟨o, ho, hrc⟩, hm1, hh1, hU0, hU1, hU2⟩, hst⟩ := h
+  refine ⟨⟨⟨o, by rw [hq]; exact ho, hrc⟩, by rw [hm]; exact hm1, by rw [hh]; exact hh1,
+    by show s'.g.held q - single q q = 0; rw [hh]; exact hU0, fun x hx hxq => ?_,
+    fun y oy hy => ?_⟩, fun y => by rw [hL]; exact hst y⟩
+  · rw [hL] at hx; exact hU1 x hx hxq
+  · obtain ⟨o', ho', he⟩ := hb y oy hy
+    rw [he, hU2 y o' ho', hL]
+
+theorem GState.mem_writers_iff {g : GState} {x : EdgeWriter} : x ∈ g.writers ↔ .writer x ∈ g.pend := by
+  constructor
+  · intro h
+    obtain ⟨op, hop, e⟩ := List.mem_filterMap.1 h
+    cases op <;> simp [PendingOp.writer?] at e
+    subst e; exact hop
+  · intro h; exact List.mem_filterMap.2 ⟨_, h, rfl⟩
+
+theorem mem_liveWriters {W : List Nat} {g : GState} {x : EdgeWriter} :
+    x ∈ liveWriters W g ↔ x ∈ g.writers ∧ x.dst ∈ W := by
+  simp [liveWriters, List.mem_filter]
+
+theorem callPark_eq_sum (cw : Nat → Prop) [DecidablePred cw] (g : GState) (q : Nat) :
+    g.callPark cw q = (g.writers.map fun x => if cw x.dst then x.parked q else 0).sum := by
+  unfold GState.callPark
+  induction g.writers with
+  | nil => rfl
+  | cons x l ih =>
+    by_cases h : cw x.dst
+    · simp [h, ih]
+    · simp [h, ih]
+
+/-- The writers after a scalar fill's step: the fill's record pushed,
+advanced or erased. -/
+theorem FillForm.writers {W : List Nat} {w : EdgeWriter} {v : Nat} {g g' : GState}
+    (hF : FillForm W w v g g') :
+    g'.writers = w :: g.writers ∨
+      g'.writers = g.writers.map (fun x => if x = w then w.stored v else x) ∨
+      (w ∈ g.writers ∧ g'.writers = g.writers.erase w) := by
+  rcases hF with ⟨-, -, hp⟩ | ⟨-, -, -, hp⟩ | ⟨hm, -, -, hp⟩
+  · left; unfold GState.writers; rw [hp]; simp [PendingOp.writer?]
+  · right; left; unfold GState.writers; rw [hp, PendingOp.writers_map]
+  · right; right
+    exact ⟨GState.mem_writers_iff.mpr hm, by unfold GState.writers; rw [hp, PendingOp.writers_erase_writer]⟩
+
+/-- **A scalar fill's step leaves every parked reference but its
+destination's**: the fill's record parks only its destination. -/
+theorem FillForm.callPark {W : List Nat} {w : EdgeWriter} {v : Nat} {g g' : GState}
+    (hF : FillForm W w v g g') (hop : w.op = .fill v) (hv : IsScalar v) (cw : Nat → Prop)
+    [DecidablePred cw] {q : Nat} (hq : q ≠ w.dst) : g'.callPark cw q = g.callPark cw q := by
+  rw [callPark_eq_sum, callPark_eq_sum]
+  have h0 : (if cw w.dst then w.parked q else 0) = 0 := by
+    simp [EdgeWriter.parked_scalar hop hv hq]
+  rcases hF.writers with e | e | ⟨hm, e⟩
+  · rw [e, List.map_cons, List.sum_cons, h0, Nat.zero_add]
+  · rw [e, List.map_map]
+    congr 1
+    refine List.map_congr_left fun x _ => ?_
+    by_cases hx : x = w
+    · subst hx
+      have hs : (x.stored v).parked q = 0 :=
+        EdgeWriter.parked_scalar (w := x.stored v) hop hv hq
+      simp only [Function.comp_apply, ↓reduceIte]
+      show (if cw (x.stored v).dst then (x.stored v).parked q else 0) = _
+      rw [show (x.stored v).dst = x.dst from rfl, hs, h0]; simp
+    · simp [hx]
+  · rw [e]
+    have hp := ((List.perm_cons_erase hm).map fun x => if cw x.dst then x.parked q else 0).sum_nat
+    rw [hp, List.map_cons, List.sum_cons, h0, Nat.zero_add]
+
+/-- **The scalar inventory** (not trusted: a proof device): every live
+writer of the call's is a scalar fill owing nothing; no parks, no funded
+slots. -/
+def scalarInv : WrInv Unit where
+  valid W s _ := ∀ x ∈ liveWriters W s.g, (∃ v, x.op = .fill v ∧ IsScalar v) ∧ x.out = []
+  parkAt _ _ := 0
+  funded _ := []
+
+theorem scalarInv_I {a : Nat} {W : List Nat} {s : RunState} {wr : Unit} :
+    scalarInv.I a W s wr ↔ scalarInv.valid W s wr :=
+  ⟨fun h => h.1, fun h => ⟨h, fun _ => Nat.zero_le _, List.nodup_nil, fun _ hk => by cases hk⟩⟩
+
+theorem scalarInv_mass {W : List Nat} {s : RunState} {wr : Unit} : scalarInv.mass W s wr = 0 := by
+  simp only [WrInv.mass, scalarInv, List.length_nil, Nat.add_zero]
+  induction liveWriters W s.g with
+  | nil => rfl
+  | cons _ _ ih => simpa using ih
+
+/-- **The scalar fill meets the writer family's obligations**, at any
+`Q₀`, `P` and operational phase: its inventory is the live writers'
+being scalar fills owing nothing, kept by every edge that is not the
+call's writer edge (their live writers unchanged, or only the other
+threads'), and at its own edges (start, store, finish) its step consumes,
+produces, parks and logs nothing at the tracked argument or a holder,
+writing only its destination, whose references a scalar store leaves as
+they were. -/
+theorem scalarFill_ok {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {a : Nat}
+    {Φ : Type} {relOf : Φ → Option (Nat × Int × Bool)} :
+    WrLabOK A Ψ Q₀ Q P tid hf a Φ Unit relOf (ScalarFillLab A) scalarInv () where
+  init := fun _ => scalarInv_I.mpr fun x hx => by simp [liveWriters] at hx
+  frameOwn := fun {W _ _ _ _ s s' t t' _} _ hI _ hl hnw => by
+    have e : liveWriters (s.g.callW W s'.g) s'.g = liveWriters W s.g :=
+      Classical.byContradiction fun h => hnw (.inl h)
+    refine ⟨scalarInv_I.mpr fun x hx => ?_, by rw [scalarInv_mass, scalarInv_mass]⟩
+    rw [e] at hx
+    exact (scalarInv_I.mp hI) x hx
+  frameEnv := fun {W _ _ s s' _} _ hI h => by
+    refine ⟨scalarInv_I.mpr fun x hx => ?_, by rw [scalarInv_mass, scalarInv_mass]⟩
+    obtain ⟨hx, hxW⟩ := mem_liveWriters.mp hx
+    have hxW' : x.dst ∈ W := by
+      simp only [GState.keepW, List.mem_filter, decide_eq_true_eq] at hxW; exact hxW.2
+    have hc := h.callWriters x hxW'
+    have hm : x ∈ s.g.writers := GState.mem_writers_iff.mpr (List.count_pos_iff.mp
+      (hc ▸ List.count_pos_iff.mpr (GState.mem_writers_iff.mp hx)))
+    exact (scalarInv_I.mp hI) x (mem_liveWriters.mpr ⟨hm, hxW'⟩)
+  writer := fun {W φ φ' c p s s' t t' ev} hd _ hst _ ho _ hlab => by
+    obtain ⟨rfl, rfl, hstep, w, v, hop, hv, hout, hda, hdS, hF⟩ := hlab
+    have hF : FillForm W w v s.g s'.g := hF
+    obtain ⟨hc0, hp0, hL, hheld, hheap, hrefs⟩ := hstep.fillForm hF hop hv
+    obtain ⟨hI, hn, hnd, hS⟩ := hst
+    have hmine := OwnStepS.mine_of_fillForm ho hd hF hout
+    have hmq : ∀ q, q ≠ w.dst → s'.mine q = s.mine q := fun q hq => by
+      rw [hmine]; dsimp only; rw [hF.callPark hop hv _ hq, hc0, hp0]; omega
+    have hSq : ∀ q ∈ t'.S, q ≠ w.dst := fun q hq e => hdS (e ▸ hq)
+    -- the new index's destinations: the old ones, or the fill's
+    have hdsts : ∀ x ∈ s'.g.writers, x ∈ s.g.writers ∨ x = w ∨ x = w.stored v := fun x hx => by
+      rcases hF.writers with e | e | ⟨-, e⟩
+      · rw [e] at hx; rcases List.mem_cons.mp hx with rfl | hx
+        · exact .inr (.inl rfl)
+        · exact .inl hx
+      · rw [e] at hx
+        obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+        by_cases h : y = w
+        · simp [h]
+        · simp [h, hy]
+      · rw [e] at hx; exact .inl (List.mem_of_mem_erase hx)
+    have hold : ∀ x ∈ s'.g.writers, x ∈ s.g.writers → x.dst ∈ s.g.callW W s'.g → x.dst ∈ W :=
+      fun x _ hx hc => (GState.mem_callW_old (List.mem_map_of_mem hx)).mp (.inr hc)
+    have hnew : ∀ d ∈ s.g.callW W s'.g, d ∈ W ∨ d = w.dst := fun d hd' => by
+      simp only [GState.callW, List.mem_filter, List.mem_map, decide_eq_true_eq] at hd'
+      obtain ⟨⟨x, hx, rfl⟩, h⟩ := hd'
+      rcases h with h | h
+      · exact .inl h
+      · rcases hdsts x hx with hx' | rfl | rfl
+        · exact absurd ⟨x, hx', rfl⟩ h
+        · exact .inr rfl
+        · exact .inr rfl
+    refine ⟨⟨scalarInv_I.mpr fun x hx => ?_, by rw [hmq a (Ne.symm hda)]; exact hn, hnd,
+      fun q hq => ?_⟩, fun q hq => ⟨hq, hheap q (hSq q hq)⟩, fun d hd' hd'' => absurd hd' hd'',
+      ?_, fun y _ => by rw [hL]; simp [tempEvSkips], fun hm => by simp [tempEvSkips] at hm⟩
+    · obtain ⟨hx, hxW⟩ := mem_liveWriters.mp hx
+      rcases hdsts x hx with hx' | rfl | rfl
+      · exact (scalarInv_I.mp hI) x (mem_liveWriters.mpr ⟨hx', hold x hx hx' hxW⟩)
+      · exact ⟨⟨v, hop, hv⟩, hout⟩
+      · exact ⟨⟨v, hop, hv⟩, by rw [EdgeWriter.stored_out_scalar hv, hout]⟩
+    · obtain ⟨hH, hqa, hqW⟩ := hS q hq
+      refine ⟨hH.frameRefs (hheap q (hSq q hq)) hrefs (by rw [hheld]) (hmq q (hSq q hq)) hL, hqa,
+        fun hc => ?_⟩
+      rcases hnew q hc with h | h
+      · exact hqW h
+      · exact hSq q hq h
+    · simp only [WrInv.stock, scalarInv_mass, List.map_nil, tempExcess, List.count_nil]
+      rw [edgesFrom_of_eq fun q hq => hheap q (hSq q hq)]
+      push_cast; omega
+
+end ScalarFill
 
 end LeanObjectModel
