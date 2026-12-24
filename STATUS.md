@@ -5028,15 +5028,15 @@ and its exit are on main.
     changes; `LeanObjectModel.lean` gains one import, checked by
     `scripts/check_statements.py --umbrella`.
   - The later parts, each owned by Interference, in this order (the
-    first closed, the rest deferred):
+    first two done, the rest deferred):
     - OP3-5-REL (closed: #207, #209, #213): the call's split drop as an
       own edge of the spine (its test of the never-freed band, then its
       `fetch_add`), with the phase recording the drop in flight.
-    - OP3-5-TEMP: `TempRunS`'s labelled run over that spine, its drops
-      split, and `TempRunS.boundary_sign` restated or extended for it:
-      the interface and sign theorem (`TempRunOn`,
-      `TempRunOn.boundary_sign`). TEMPRUNS-WRITERS (below) stays open
-      after it.
+    - OP3-5-TEMP (done: the interface and sign theorem): `TempRunS`'s
+      labelled run over that spine, its drops split, and
+      `TempRunS.boundary_sign` restated or extended for it: the
+      interface and sign theorem (`TempRunOn`, `TempRunOn.boundary_sign`).
+      TEMPRUNS-WRITERS (below) stays open after it.
     - OP3-5-WRITERS: the excluded calls embedded as `TempRunOn` runs;
       its exit condition is TEMPRUNS-WRITERS', which it closes.
     - RELAXRF-DROP: the stale-read drop tests; waits on decision 53.
