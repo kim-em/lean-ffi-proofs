@@ -240,8 +240,9 @@ the Lean sources and `lean.h` to equal the installed toolchain's copy of it, eve
 grammar's sites (the script's `GRAMMARS`, by site prefix: `dec.`) in the one
 file its name stands for (a bare name the script's `CANON`, a path suffix such
 as `Big/Div.lean` the one canonical path ending in it, `PATHS`), every
-`.lean:`, `.c:`, `.cpp:` or `.h:` followed by a digit to lie inside a
-citation it parses, every pinned range to be
+`.lean:`, `.c:`, `.cpp:` or `.h:` followed by a digit (or by a space and a
+digit) to lie inside a citation it parses, a citation's range to end with no
+other range syntax after it, every pinned range to be
 cited by its grammar with exactly its endpoints, and a review line naming the
 pinned toolchain and commit. That line
 records that the pins were reviewed at that commit as a whole; it binds no

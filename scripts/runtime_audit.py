@@ -11,7 +11,7 @@ decimal printing (docs/TRUST.md). A grammar's docstrings cite the runtime
 source by `file:line` or `file:first-last`, the file by its name or a path
 suffix (`Big/Div.lean`): a citation with a directory names the one
 canonical file with that suffix (`PATHS`), a bare name its file in
-`BARE`. scripts/runtime_audit.pins pins ranges, each row a site name,
+`CANON`. scripts/runtime_audit.pins pins ranges, each row a site name,
 origin, path in the Lean repository, lines, and the SHA-256 of those
 lines at the pinned commit; only the rows are hashed, and a citation is
 covered by the digest of the pinned range it lies in. This check fails
@@ -33,8 +33,9 @@ closed:
   copy (`lean --print-prefix`): its Lean sources and `lean.h`;
 - the grammars' prefixes are distinct, and each site belongs to one
   grammar (its prefix, `dec.`); every `.lean:`, `.c:`, `.cpp:` or `.h:`
-  and a digit in a grammar is in a citation the audit reads, its file
-  the whole name before the `:`; every citation is a forward range and
+  and a digit (or a space and a digit) in a grammar is in a citation the
+  audit reads, its file the whole name before the `:`, its range ending
+  with no other range syntax after it; every citation is a forward range and
   lies inside a pinned range of that grammar's sites in the file it
   names; and every pinned range is cited with exactly its endpoints at
   least once by its grammar.
@@ -84,14 +85,13 @@ CANON = {
     'Div.c': ('upstream-git', 'stage0/stdlib/Init/Data/Nat/Big/Div.c'),
     'Repr.c': ('upstream-git', 'stage0/stdlib/Init/Data/Repr.c'),
 }
-BARE = CANON
 
 
 def resolve(name):
-    """The canonical path a cited file means: a bare name's in `BARE`, a path
+    """The canonical path a cited file means: a bare name's in `CANON`, a path
     suffix's the one canonical path ending in it; `None` if none or several."""
     if '/' not in name:
-        c = BARE.get(name)
+        c = CANON.get(name)
         return c[1] if c else None
     hits = [p for p in PATHS if p == name or p.endswith('/' + name)]
     return hits[0] if len(hits) == 1 else None
@@ -140,10 +140,12 @@ SITES = {
 # `:line`, so `Fake-Big/Div.lean:N` names `Fake-Big/Div.lean`, not
 # `Big/Div.lean`; and every `.lean:`, `.c:`, `.cpp:` or `.h:` followed by a
 # digit must lie in a citation (`LOOSE`), else the audit fails; a range runs
-# to its last digit and is followed by no `-`, so `Div.c:1-2-3` is no citation.
+# to its last digit and is followed by no other range syntax (`-`, an en or em
+# dash, `..`, `:N`, `, N`), so `Div.c:1-2-3` or `Div.c:1..3` is no citation;
+# `Div.c: 3` and `` `Div.c`:3 `` are no citation either, and fail as unread.
 NAMECH = r'[^\s`\'"()\[\]{}<>,;:*]'
-CITE = re.compile(r'(?<!' + NAMECH + r')(' + NAMECH + r'+?\.(?:lean|c|cpp|h)):(\d+)(?:-(\d+))?(?![-\d])')
-LOOSE = re.compile(r'\.(?:lean|c|cpp|h):\d')
+CITE = re.compile(r'(?<!' + NAMECH + r')(' + NAMECH + r'+?\.(?:lean|c|cpp|h)):(\d+)(?:-(\d+))?(?![-\d\u2013\u2014]|\.\.|:\d|,\s*\d)')
+LOOSE = re.compile(r'\.(?:lean|c|cpp|h)`?:\s*\d')
 
 
 def git_lines(src, commit, path):
@@ -322,7 +324,6 @@ def self_test(root):
         f = rows[i].split(); f[j] = v
         return pins0.replace(rows[i], ' '.join(f))
 
-    toolchain_row = next(l for l in rows if l.split()[1] == 'toolchain-lean')
     mutations = [
         ('a changed digest', edit_row(0, 5, '0' * 64), gram0, 'changed'),
         ('a dropped row', pins0.replace(rows[0] + '\n', ''), gram0, 'has no row'),
@@ -339,6 +340,10 @@ def self_test(root):
         ('a review line naming another commit',
          re.sub(r'(?m)^review .*$', 'review ' + tc0 + ' ' + '1' * 40 + ' x', pins0),
          gram0, 'without a recorded review'),
+        ('a review line naming another toolchain',
+         re.sub(r'(?m)^review (\S+)', 'review leanprover/lean4:v0', pins0), gram0, 'without a recorded review'),
+        ('a review line naming no commit',
+         re.sub(r'(?m)^review .*$', 'review ' + tc0, pins0), gram0, 'without a recorded review'),
         ('a short commit', re.sub(r'(?m)^commit (\w+)$', 'commit 4b0b4e96', pins0), gram0, 'not a full SHA'),
         ('another toolchain', re.sub(r'(?m)^toolchain .*$', 'toolchain leanprover/lean4:v0', pins0), gram0,
          'is not lean-toolchain'),
@@ -357,6 +362,13 @@ def self_test(root):
          'has a citation the audit cannot read'),
         ('a range with a tail after two hyphens', pins0,
          gram0.replace('Div.c:3474-3478', 'Div.c:3474-3478--999999'), 'has a citation the audit cannot read'),
+        ('a range written with an en dash', pins0, gram0.replace('Div.c:3474-3478', 'Div.c:3474\u20133478'),
+         'has a citation the audit cannot read'),
+        ('a range written with two dots', pins0, gram0.replace('Div.c:3474-3478', 'Div.c:3474..3478'),
+         'has a citation the audit cannot read'),
+        ('a line after a space', pins0, gram0 + '\n-- Div.c: 3474\n', 'has a citation the audit cannot read'),
+        ('a citation of the right lines in another file', pins0,
+         gram0.replace('Div.c:3474-3478', 'Basic.c:3474-3478'), 'cites Basic.c:3474-3478, inside no pinned range'),
         ('a range with a third endpoint', pins0, gram0.replace('Div.c:3474-3478', 'Div.c:3474-3478-999999'),
          'has a citation the audit cannot read'),
         ('a reversed citation', pins0, gram0 + '\n-- Div.c:3478-3474\n', 'a reversed range'),
