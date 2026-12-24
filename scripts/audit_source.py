@@ -2,10 +2,15 @@
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 """The source half of the forbidden-construct audit (PLAN.md, *Proofs*).
 
-Usage: python3 -I scripts/audit_source.py [--header-only] FILE...
+Usage: python3 -I scripts/audit_source.py [--header-only | --port] FILE...
 
 With `--header-only` (for the checking tools in scripts/, whose strings
-name the forbidden constructs), only the licence header is checked.
+name the forbidden constructs), only the licence header is checked. With
+`--port` (for the copies of lean4's big-number proofs in verif/), the
+files are scanned in full but carry the copy's attribution header
+instead of the licence header: only its first two lines are checked
+here, and scripts/check_copies.py checks the whole header and the rest
+of each file against the upstream one.
 
 Lexes each Lean file and drops comments (with nesting). It recognises
 string literals (including raw strings r"..." / r#"..."#) and character
@@ -20,6 +25,7 @@ string's terms are code. It reports these forbidden tokens: `sorry`,
 import re
 import sys
 
+PORT_HEADER = "/-\nCopied from leanprover/lean4 (https://github.com/leanprover/lean4), the file\n"
 HEADER = "/-\nCopyright (c) 2026 Lean FRO, LLC.\nReleased under the Apache License 2.0; see LICENSE and NOTICE.\n-/\n"
 FORBIDDEN = re.compile(
     r"(?<![A-Za-z0-9_.'!?])(sorry|axiom|opaque|native_decide|native|extern|implemented_by|ofReduceBool|reduceBool)(?![A-Za-z0-9_'!?])")
@@ -95,16 +101,19 @@ def strip(src):
 
 def main(files):
     header_only = bool(files) and files[0] == "--header-only"
-    if header_only:
+    port = bool(files) and files[0] == "--port"
+    if header_only or port:
         files = files[1:]
+    header = PORT_HEADER if port else HEADER
     status = 0
     if not files:
         print("audit: no files given", file=sys.stderr)
         return 2
     for f in files:
         src = open(f, encoding="utf-8").read()
-        if not src.startswith(HEADER):
-            print(f"{f}: missing the licence header"); status = max(status, 1)
+        if not src.startswith(header):
+            what = "the port's attribution header" if port else "the licence header"
+            print(f"{f}: missing {what}"); status = max(status, 1)
         if header_only:
             continue
         try:

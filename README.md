@@ -10,7 +10,12 @@ It is one Lake package, `lean_object_model`, at the repository root, with no dep
 Lean core and `Std`:
 - `LeanObjectModel`, the library (namespace `LeanObjectModel`);
 - `LeanObjectModelDerive`, the `deriving LeanRepr` handler (`derive/`);
-- `LeanObjectModelTests`, the tests (`tests/`).
+- `LeanObjectModelTests`, the tests (`tests/`);
+- `LeanObjectModelVerif` (`verif/`), copies of lean4's proofs about its big-number operations
+  (`tests/verif/Verif/Init/Data/Nat/Big/` at the toolchain's commit, Apache-2.0, see NOTICE),
+  which the library may import. They are unchanged but for their imports' module prefix and one
+  proof that used `bv_decide` (`scripts/check_copies.py` checks this), and are built with
+  `autoImplicit` on as upstream builds them; no other module is. Not trusted (docs/TRUST.md).
 
 **The split.** This repository was kim-em/lean-ffi-proofs. Its `core` package is now this
 repository. The `c` package (`LeanEnv`, the `lean.h` specification library and `LeanCImplements`)
@@ -161,8 +166,13 @@ Run the scripts from a checkout. They find the repository root themselves.
 - runs the runtime source audit and its self-test (`scripts/runtime_audit.py`, below).
 
 **The axiom check** selects declarations by their defining module's
-prefix, `LeanObjectModel` and `LeanObjectModelTests` (whole name
-components, so `LeanObjectModelDerive` is not selected).
+prefix, `LeanObjectModel`, `LeanObjectModelTests` and
+`LeanObjectModelVerif` (whole name components, so `LeanObjectModelDerive`
+is not selected). The copies in `verif/` declare into lean4's namespaces
+(`Lean.Runtime.Big`, `ByteArray`) and are selected by their modules all
+the same: `check.sh` requires the summary to count their six modules, and
+`scripts/verif-axiom-selftest.sh` plants an axiom in one and requires it
+reported.
 - A selected declaration may use only the three standard axioms,
   transitively.
 - It must not itself be an axiom, `opaque`, `@[extern]` or

@@ -32,5 +32,15 @@ printf 'def x := 1\n' > "$d/noheader.lean"
 python3 -I scripts/audit_source.py "$d/noheader.lean" >/dev/null && { echo "audit self-test: missing header accepted"; status=1; }
 printf '%s/- unterminated\n' "$hdr" > "$d/unterm.lean"
 python3 -I scripts/audit_source.py "$d/unterm.lean" >/dev/null; [ $? = 2 ] || { echo "audit self-test: unterminated comment not an error"; status=1; }
+# the copies in verif/ (`--port`): scanned in full, under their own header
+phdr=$'/-\nCopied from leanprover/lean4 (https://github.com/leanprover/lean4), the file\n-/\n'
+printf '%stheorem t : True := trivial\n' "$phdr" > "$d/port.lean"
+python3 -I scripts/audit_source.py --port "$d/port.lean" >/dev/null || { echo "audit self-test: a clean port file rejected"; status=1; }
+printf '%stheorem t : 1 < 2 := by bv_decide +native\n' "$phdr" > "$d/portnative.lean"
+python3 -I scripts/audit_source.py --port "$d/portnative.lean" >/dev/null && { echo "audit self-test: native evaluation in a port file accepted"; status=1; }
+printf '%saxiom a : False\n' "$phdr" > "$d/portaxiom.lean"
+python3 -I scripts/audit_source.py --port "$d/portaxiom.lean" >/dev/null && { echo "audit self-test: an axiom in a port file accepted"; status=1; }
+python3 -I scripts/audit_source.py --port "$d/noheader.lean" >/dev/null && { echo "audit self-test: a port file without its header accepted"; status=1; }
+python3 -I scripts/audit_source.py "$d/port.lean" >/dev/null && { echo "audit self-test: the port header accepted outside --port"; status=1; }
 [ $status = 0 ] && echo "audit self-test: all probes behave"
 exit $status

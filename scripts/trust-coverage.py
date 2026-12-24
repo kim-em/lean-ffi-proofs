@@ -3,13 +3,17 @@
 
 Lists every `def`, `abbrev`, `structure`, `inductive`, `class`, `opaque`
 and `instance` of the library (`LeanObjectModel.lean` and
-`LeanObjectModel/`), and the `where` helpers of definitions and
-theorems, and fails when one is neither
+`LeanObjectModel/`) and of the copies of lean4's big-number proofs
+(`verif/`, the `LeanObjectModelVerif` library), and the `where` helpers
+of definitions and theorems, and fails when one is neither
 named in docs/TRUST.md's *Trusted definitions* table (its Definition
 column) nor listed in the `trust-coverage` block of its *Not trusted*
 section. It also fails when a name is in both, when a block entry
 matches no declaration, and on a declaration keyword it cannot parse
-(it fails closed rather than skip a form it does not know).
+(it fails closed rather than skip a form it does not know). A copied
+declaration (one in a file under `verif/`, whatever its namespace) is
+never trusted: it must be in the block, and a trusted row naming it is a
+failure.
 
 Names are relative to the namespace `LeanObjectModel`. In a trusted row,
 `X` (`a`, `b`) names `X.a` and `X.b` (not `a` or `b`), and `Layout.*`
@@ -175,15 +179,24 @@ def has_body(sig):
     return False
 
 
+PORT_DIR = "verif"
+
+
 def lean_files(root):
-    """The library's modules: the root module and everything under
-    LeanObjectModel/."""
+    """The library's modules (the root module and everything under
+    LeanObjectModel/), then the copied ones (everything under verif/)."""
     yield os.path.join(root, "LeanObjectModel.lean")
-    for dirpath, dirs, files in os.walk(os.path.join(root, "LeanObjectModel")):
-        dirs.sort()
-        for f in sorted(files):
-            if f.endswith(".lean"):
-                yield os.path.join(dirpath, f)
+    for top in ("LeanObjectModel", PORT_DIR):
+        for dirpath, dirs, files in os.walk(os.path.join(root, top)):
+            dirs.sort()
+            for f in sorted(files):
+                if f.endswith(".lean"):
+                    yield os.path.join(dirpath, f)
+
+
+def is_port(rel):
+    """A file of the copies (by its path, not its namespace)."""
+    return rel.replace(os.sep, "/").startswith(PORT_DIR + "/")
 
 
 def qualify(name, ns):
@@ -447,6 +460,9 @@ def report(decls, trust):
         if not t and not u:
             bad.append(f"{f}:{ln}: {shown} is in neither TRUST.md's trusted rows nor its trust-coverage block")
         exact = [e for e in u if "*" not in e]
+        if t and is_port(f):
+            bad.append(f"{f}:{ln}: {shown} is a copied declaration (verif/), never trusted, "
+                       f"but a trusted row names it")
         if t and exact:
             # a pattern may also match a trusted definition; an exact entry may not
             bad.append(f"{f}:{ln}: {shown} is both trusted and in the trust-coverage block ({', '.join(exact)})")
@@ -516,6 +532,19 @@ def self_test(root):
                "helper h of instance LeanRepr (Array α) is in neither")
     expect_bad("a bare group member", decls + [("probe", 1, "def", "fixedSize")], trust,
                "def fixedSize is in neither")
+    # the copies: covered by path whatever their namespace, and never trusted
+    port = [d for d in decls if is_port(d[0])]
+    if not port:
+        sys.exit("trust-coverage self-test: no copied declaration found under verif/")
+    pf = port[0][0]
+    expect_bad("an unlisted copied definition", decls + [(pf, 1, "def", "Lean.Runtime.Big.Planted")], trust,
+               "def Lean.Runtime.Big.Planted is in neither")
+    victim = next(d for d in port if d[2] == "def")
+    t2 = re.sub(r"(?m)^\s*" + re.escape(victim[3]) + r"\s*\n", "", text)
+    expect_bad(f"{victim[3]} unlisted", decls, Trust(t2), f"def {victim[3]} is in neither")
+    expect_bad("a trusted copied definition", decls + [(pf, 1, "def", "MiMalloc.copied")],
+               Trust(text.replace("`MiMalloc`, ", "`MiMalloc`, `MiMalloc.copied`, ", 1)),
+               "a copied declaration (verif/), never trusted")
     hidden = re.sub(r"(?m)^(\| `Outcome`.*)$", r"<!--\n\1\n-->", text)
     if hidden == text:
         sys.exit("trust-coverage self-test: the allocator row was not found")
@@ -547,6 +576,14 @@ def self_test(root):
         with open(p, "w") as f:
             f.write(src)
         got = [(k, n) for (_, _, k, n) in declarations(tmp)]
+        # a file under verif/ is read, in any namespace
+        os.makedirs(os.path.join(tmp, PORT_DIR, "X"))
+        with open(os.path.join(tmp, PORT_DIR, "X", "P.lean"), "w") as f:
+            f.write("namespace Lean.Runtime.Big\npublic def Copied := 1\nend Lean.Runtime.Big\n")
+        pd = [(k, n, is_port(r)) for (r, _, k, n) in declarations(tmp) if n == "Lean.Runtime.Big.Copied"]
+        if pd != [("def", "Lean.Runtime.Big.Copied", True)]:
+            fails.append(f"a file under verif/ not read as a copy: {pd}")
+        os.remove(os.path.join(tmp, PORT_DIR, "X", "P.lean"))
         for bad_src in ("macro_rules | `(foo) => `(1)\nfoo def Q := 1\n", "def Q := 1 /- open\n",
                         "namespace 1x\n", "namespace A.B\nend A\n",
                         "def f : Nat := h where h : Nat := 0\n",
@@ -570,7 +607,8 @@ def self_test(root):
         fails.append(f"parsed {got}")
     if fails:
         sys.exit("trust-coverage self-test: not reported: " + "; ".join(fails))
-    print("self-test: trust-coverage reports unlisted, doubly listed and unparseable definitions")
+    print("self-test: trust-coverage reports unlisted, doubly listed and unparseable definitions, "
+          "and copied ones (verif/) unlisted or trusted")
 
 
 def main(argv):
@@ -594,8 +632,9 @@ def main(argv):
         print(b)
     nt = sum(1 for _, t, _ in res if t)
     nu = sum(1 for _, t, u in res if u and not t)
-    print(f"trust-coverage: {len(res)} definitions, {nt} trusted, {nu} not trusted, "
-          f"{len(bad)} failures")
+    np = sum(1 for d, _, _ in res if is_port(d[0]))
+    print(f"trust-coverage: {len(res)} definitions ({np} of them copied, in verif/), {nt} trusted, "
+          f"{nu} not trusted, {len(bad)} failures")
     if bad:
         sys.exit(1)
 

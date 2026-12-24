@@ -2,3 +2,12 @@ lean-object-model
 Copyright 2026 Lean FRO, LLC
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes software from the Lean 4 repository
+(https://github.com/leanprover/lean4), licensed under the Apache License,
+Version 2.0 (the same licence as this product; see LICENSE): the files
+verif/LeanObjectModelVerif/Init/Data/Nat/Big/{Basic,Knuth,Div,Karatsuba,
+Newton,Bits}.lean are copies of lean4's
+tests/verif/Verif/Init/Data/Nat/Big/ files at commit
+4b0b4e960f459d46bcc702df65fcda065cba602f (v4.38.0-rc1), modified as each
+file's header states.

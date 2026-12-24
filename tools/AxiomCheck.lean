@@ -16,7 +16,8 @@ constant declared in a module whose name starts with one of the `Pᵢ`:
   `Quot.sound` (`#print axioms`).
 
 Each violation is an error, so the module running the command fails to
-build; so does checking no constant. It runs at elaboration time, inside
+build; so does checking no constant. The summary names how many constants,
+in how many imported modules, it checked. It runs at elaboration time, inside
 `lake build`, which makes every imported module available.
 -/
 
@@ -51,6 +52,7 @@ elab "#check_axioms_under " ps:ident+ : command => do
       unless standardAxioms.contains a do
         logError m!"{n}: depends on the axiom {a}"; bad := bad + 1
   if checked == 0 then logError m!"check-axioms: no constants under {prefixes}"
-  logInfo m!"check-axioms: {checked} constants checked under {prefixes}, {bad} failures"
+  let modules := (env.header.moduleNames.filter ours).size
+  logInfo m!"check-axioms: {checked} constants in {modules} modules checked under {prefixes}, {bad} failures"
 
 end AxiomCheck
