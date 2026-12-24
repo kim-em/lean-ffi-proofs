@@ -166,6 +166,35 @@ theorem DecEvsExp.count_fillStore {es : List DecEv} {w : List DecAct} (h : DecEv
     rw [actCount_append, ih]
     cases he <;> simp [actCount, fills]
 
+/-- An expansion adopts every fill of its skeleton at its size. -/
+theorem DecEvsExp.fillAlloc_mem {es : List DecEv} {w : List DecAct} (h : DecEvsExp es w)
+    {n : Nat} (hn : DecEv.fill n ∈ es) : DecAct.fillAlloc n ∈ w := by
+  induction h with
+  | nil => cases hn
+  | cons he _ ih =>
+    rcases List.mem_cons.mp hn with e | hn
+    · subst e; cases he; simp
+    · exact List.mem_append_right _ (ih hn)
+
+/-- **A real run reaches a fill of positive size**: `3 * 10^4000`'s
+skeleton pads a remainder leaf, so every expansion, and so every
+`DecTraceOn` trace at that value, adopts a fill destination of positive
+length. There the destination's size word is already its length while
+its modelled body is empty: the cut the layout exception of the
+embedding's invariants is for. -/
+theorem decSkel_padded : ∃ n, 0 < n ∧ DecEv.fill n ∈ decSkel (3 * 10 ^ 4000) := by
+  have h : (fills (decSkel (3 * 10 ^ 4000))).any (0 < ·) = true := by decide +kernel
+  obtain ⟨n, hn, hpos⟩ := List.any_eq_true.mp h
+  obtain ⟨e, he, hen⟩ := List.mem_filterMap.mp hn
+  cases e <;> simp at hen
+  subst hen
+  exact ⟨_, by simpa using hpos, he⟩
+
+example (w : List DecAct) (h : DecExpands (3 * 10 ^ 4000) w) :
+    ∃ n, 0 < n ∧ DecAct.fillAlloc n ∈ w :=
+  let ⟨n, hn, hm⟩ := decSkel_padded
+  ⟨n, hn, DecEvsExp.fillAlloc_mem h hm⟩
+
 /-- An expansion of `2^15296`'s skeleton has one slot-0 drop of the zero,
 so a word omitting it is none. -/
 example (w : List DecAct) (h : DecExpands (2 ^ 15296) w) : actCount (· == .zeroDecSlot) w = 1 := by
