@@ -2034,6 +2034,27 @@ and its exit are on main.
     `-2`) and a store into a ref at count 2 the caller's frame holds lift
     through the headline builder and run to their ends, their residuals
     discharged by their guards with no level protecting anything.
+    IRUN-BUILD-2b (`LeanObjectModel/IRunBuildSlow.lean`, theorems and
+    untrusted proof devices) adds marks on the slow path, the call's
+    walk among other threads' steps: `IRun.iRestartsRLe_marks` and
+    `IRun.iLiftsRLe_marks` ask each mark ready (`CallState.MarkReady`: on
+    the fast path, or in the mark domain with the caller's frame holding
+    what of `Q` the call's steps do not protect, `hM`) in place of
+    `FastMark`. What a restart carries is restated at run states
+    (`RunOK`, `RestartOK` at a call state the run state is at, the
+    converse under the discipline) and carried along a mark segment
+    (`MarkSegmentR.runOK`: another thread's step, `RunOK.other`, and the
+    walk's, `RunOK.walk`). Tests
+    (`tests/LeanObjectModelTests/IRunBuildSlow.lean`,
+    `IRunBuildMixed.lean`): a solo slow mark; the segment with another
+    thread's stutter at the busy state inside the walk, stated by its
+    parts (`StutterParts`); another thread's `lean_inc_ref` inside the
+    walk at `Q₀ = {w}` (`liftsK`, every object allocator-backed,
+    `BackedFixture.backedOf`); at `Q₀ = xQ` no restart of the mark
+    (`not_restarts_xQ`); `hM` not droppable from `MarkSegmentR.runOK`
+    (`hM_needed`); and a slow mark into an exchange and drops through
+    the headline builder (`rLiftsMixed`, `rRunMixed`), restarting after
+    the mark.
     The mark and exchange lifts' tests
     (`tests/LeanObjectModelTests/MarkEvent.lean`): the sticky
     reset's mark as a segment, its contract return, a lifted run of
