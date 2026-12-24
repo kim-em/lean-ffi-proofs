@@ -53,6 +53,7 @@ elab "#check_axioms_under " ps:ident+ : command => do
         logError m!"{n}: depends on the axiom {a}"; bad := bad + 1
   if checked == 0 then logError m!"check-axioms: no constants under {prefixes}"
   let modules := (env.header.moduleNames.filter ours).size
-  logInfo m!"check-axioms: {checked} constants in {modules} modules checked under {prefixes}, {bad} failures"
+  let modWord := if modules == 1 then "module" else "modules"
+  logInfo m!"check-axioms: {checked} constants in {modules} {modWord} checked under {prefixes}, {bad} failures"
 
 end AxiomCheck
