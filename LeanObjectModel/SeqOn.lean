@@ -17,10 +17,11 @@ carried along the trace (`φₑ` the phase it ends at):
   the phase before and after, the references consumed and produced, and
   both states: one relation selects the step, its phase transition and
   anything a later run attaches to it;
-- it obeys `GRunS.Seq`'s three guards verbatim: it lowers the count of
-  every check of the thread's in flight (`seqCheck`); while a writer at
-  an address in `W` is in flight it changes the operations in flight
-  (`seqWriter`), and, if a check of the thread's is in flight too, the
+- it obeys `GRunS.Seq`'s three guards verbatim: at each address `a`
+  with a `.staleCheck tid a` record in flight it strictly lowers that
+  record's multiplicity (`seqCheck`); while a writer whose destination is
+  in `W` is in flight it changes the operations in flight (`seqWriter`),
+  and, if a `.staleCheck tid a` record is in flight too for some `a`, the
   writer list (`seqSlot`; an inequality of the whole list, not that a
   particular writer of the call's advanced); its successor index is
   `GState.callW`;

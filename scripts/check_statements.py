@@ -31,10 +31,10 @@ Prints the theorems whose proofs changed and the declarations added, then
 module only (`LeanObjectModel.lean`, named by its repo-relative path as an
 explicit opt-in; OLD and NEW may be snapshots at any path): NEW must be
 OLD's bytes exactly with only complete, standalone
-`public import LeanObjectModel.X` lines inserted in the import header (the
-contiguous import lines just after OLD's leading comment and `module`
-line; an import-shaped line anywhere later, as in a string, is not part
-of it), each
+`public import LeanObjectModel.X` lines inserted in the import header
+(OLD must be an import-only root module: its leading comment, `module`,
+then plain, unquoted `public import LeanObjectModel.X` lines and nothing
+else; any other OLD fails), each
 of a MODULE newly added in the audited change (the arguments after NEW),
 none already imported or inserted twice, OLD's import order kept. Any
 other difference (a deletion, a replacement, a modifier, a declaration or
@@ -320,22 +320,26 @@ UMB_IMPORT = re.compile(r"public import (LeanObjectModel(?:\.[A-Za-z_][A-Za-z0-9
 UMB_ANY_IMPORT = re.compile(r'(?:public )?(?:meta )?import (\S+)')
 
 
-def umb_name(name):
-    """A module name with Lean's identifier quotes dropped, so that
-    `LeanObjectModel.«X»` and `LeanObjectModel.X` compare equal."""
-    return name.replace('\u00ab', '').replace('\u00bb', '')
-
-
 def umb_header(old):
-    """OLD's import header, as the line range `first, end`: after the
-    leading block comment (if any) and blank lines, a `module` line, blank
-    lines, then the contiguous import lines. Anything else at the top
-    fails."""
+    """OLD's import header, as the line range `first, end`. OLD must be an
+    import-only root module, of exactly this form: a leading `/-` ... `-/`
+    comment with no comment delimiter inside it, blank lines, a `module`
+    line, blank lines, then contiguous `public import LeanObjectModel.X`
+    lines with plain (unquoted) names, then at most blank lines. Anything
+    else (another import form, a quoted name, a comment, a blank line
+    between imports, a command) fails, so no later line can continue or
+    extend the header."""
     k = 0
-    if old and old[0].startswith('/-'):
-        while k < len(old) and not old[k].rstrip().endswith('-/'):
-            k += 1
+    if not old or not old[0].startswith('/-'):
+        raise Fail('OLD does not start with its leading comment')
+    if '-/' in old[0][2:]:
+        raise Fail('OLD\'s leading comment is not of the expected form')
+    k = 1
+    while k < len(old) and old[k] != '-/':
+        if '/-' in old[k] or '-/' in old[k]:
+            raise Fail('OLD line %d: a comment delimiter inside the leading comment' % (k + 1))
         k += 1
+    k += 1
     while k < len(old) and old[k] == '':
         k += 1
     if k >= len(old) or old[k] != 'module':
@@ -344,11 +348,16 @@ def umb_header(old):
     while k < len(old) and old[k] == '':
         k += 1
     first = k
-    while k < len(old) and UMB_ANY_IMPORT.fullmatch(old[k]):
+    while k < len(old) and UMB_IMPORT.fullmatch(old[k]):
         k += 1
     if k == first:
         raise Fail('OLD has no import header')
-    return first, k
+    end = k
+    for k in range(end, len(old)):
+        if old[k] != '':
+            raise Fail('OLD line %d is not part of an import-only root module: %r'
+                       % (k + 1, old[k][:100]))
+    return first, end
 
 
 def umbrella(rel, old_text, new_text, allowed, quiet=False):
@@ -362,7 +371,7 @@ def umbrella(rel, old_text, new_text, allowed, quiet=False):
     old = old_text.split('\n')
     new = new_text.split('\n')
     first, end = umb_header(old)  # OLD's import lines are old[first:end]
-    imported = {umb_name(UMB_ANY_IMPORT.fullmatch(L).group(1)) for L in old[first:end]}
+    imported = {UMB_IMPORT.fullmatch(L).group(1) for L in old[first:end]}
     inserted = []
     i = 0
     for k, L in enumerate(new):
@@ -398,9 +407,11 @@ def umbrella_self_test(path):
     import inserted must pass; that same edit with a declaration appended,
     and an old import deleted or replaced, must fail; so must a duplicate, a
     disallowed module, a modifier, an insertion before or after the header,
-    a duplicate of a quoted import, an unparsable name and an insertion in a
-    later string after an import-shaped line; an insertion just before the
-    first import must pass. And the
+    an unparsable name; and so must any OLD that is not an import-only root
+    module (a quoted import, an insertion in a later string after an
+    import-shaped line or inside a quoted name continued on the next line,
+    a re-export of a module imported privately after a blank line). An
+    insertion just before the first import must pass. And the
     ordinary comparison still rejects the allowed edit itself."""
     with open(path, newline='') as f:
         s = f.read()
@@ -420,9 +431,20 @@ def umbrella_self_test(path):
     except Fail as e:
         print('umbrella self-test: one allowed import inserted: REJECTED (%s)' % e)
         ok = False
-    old_mod = UMB_ANY_IMPORT.fullmatch(lines[first]).group(1)
+    old_mod = UMB_IMPORT.fullmatch(lines[first]).group(1)
     rawimp = 'public import ' + old_mod + '\n'
     raw = s + ('' if s.endswith('\n') else '\n') + 'def umbrellaStr : String := r"\n' + rawimp + '"\n'
+    at = raw.rindex(rawimp) + len(rawimp)  # inside the string only
+    probe = 'public import ' + mod
+
+    def ins_in(text, k, *new):
+        tl = text.split('\n')
+        return '\n'.join(tl[:k] + list(new) + tl[k:])
+    # an OLD whose last import's name is quoted and continued on the next line
+    split_old = '\n'.join(lines[:last + 1] + ['public import LeanObjectModel.\u00abSplit', 'Probe\u00bb']
+                          + lines[last + 1:])
+    # an OLD with a private import of the probe after a blank line
+    priv_old = s + ('' if s.endswith('\n') else '\n') + '\nimport ' + mod + '\n'
     glines = good.split('\n')
     cases = {
         'the allowed import plus a def': good + ('' if good.endswith('\n') else '\n') +
@@ -447,7 +469,11 @@ def umbrella_self_test(path):
         'a component Lean cannot parse': (ins(last + 1, 'public import LeanObjectModel.1'),
                                           {'LeanObjectModel.1'}),
         'an import inside a later string after an import-shaped line':
-            (raw, raw.replace(rawimp, rawimp + 'public import ' + mod + '\n'), allowed),
+            (raw, raw[:at] + probe + '\n' + raw[at:], allowed),
+        'an import inside a quoted name continued on the next line':
+            (split_old, ins_in(split_old, last + 2, probe), allowed),
+        'a re-export of a module imported privately after a blank line':
+            (priv_old, ins_in(priv_old, last + 1, probe), allowed),
     }
     for name, b in cases.items():
         if isinstance(b, tuple) and len(b) == 3:
