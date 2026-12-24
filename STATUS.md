@@ -1328,7 +1328,10 @@ and its exit are on main.
     (`tests/LeanObjectModelTests/ClosureGlobal.lean`). At any count, a
     live shared one included (`LeanObjectModel/BigTempLive.lean`,
     trusted definitions): each temporary step is recorded with the count
-    its check found and the entries the RC primitives record there
+    it found (in `TempRun`'s whole-primitive model; over the split steps
+    `TempRunS` logs a retain by its effect and its adapter's count is
+    representative, OPSPLIT 3 part 3) and the entries the RC primitives
+    record there
     (`tempEntry`: a live count none, the sticky-drop band a drop's
     `skippedDrop`, the frozen band one skip each; each step exactly
     accounted, `tempEntry_accounts`). Other threads' increments can carry
@@ -3420,6 +3423,83 @@ and its exit are on main.
     `CallLift`) therefore do not cover every real run of a call that
     increments a shared count, and milestone 5 is not complete until
     OP3-LIFT carries them to the split runs.
+  - A big-number call's temporaries over the split steps (OPSPLIT 3,
+    part 3; trusted definitions `TempEv`, `TempEv.kind`, `TempEv.ofInc`,
+    `tempEvEntry`, `tempEvSkips` and `TempRunS` in
+    `LeanObjectModel/TempRunS.lean`):
+    `TempRun`'s labelled run with the call's own steps `OwnStepS` at
+    `cw = ⊥` (a big-number call that runs no object-array writer: the C
+    wrappers, object.cpp:1427-1544, call none, and the primitives written
+    in Lean use only fresh, exclusive object arrays, to print and parse,
+    but for `lean_nat_big_to_decimal` of a number of at least
+    `decimalSplitDigits` = 160 words, whose `toDecimal` split path ends
+    in `chunksPadded`'s `Array.replicate`, a `lean_mk_array` fill,
+    Div.lean:359-362, 381-383: excluded, TEMPRUNS-WRITERS) and the other
+    threads' `OtherStepTAny`,
+    sequenced by `GRunS.Seq` from no writer of the call's. A retain is
+    logged by its effect (`TempEv.inc b`: written or skipped; `noop`: an
+    untracked count, persistent or overflow-stuck, left as it is), not by
+    a count: its test may read an older count than its add lands on. So a
+    retain is a whole primitive (`incImm`), a passed test then its
+    landing (`incCheck`, `incLand`, paired through the open-retain index
+    `k`, from a closed start), or a stale skip (`incStale`: a failed test
+    at a frozen count, its read possibly older; the step does not
+    establish an older read). A whole
+    retain's and a store's effects are derived from the primitive and the
+    allocator (`EnvPrimX.incOne`, `AllocStep.adopt_new`), not restated.
+    Only the call's retains are split; its own drops stay whole (OP3-5,
+    below). Proved, at `Q₀ = Q` and
+    `P = ⊥`: `TempRunS.inv`, `.bigTempLive` (through the adapter
+    `TempEv.toLog`), `.boundary`, `.append`, `.history` and
+    `.boundary_sign`, the residue's sign for a protected argument
+    (`Q a`) at a closed log (a `TempWord` with `tempExcess = 0`), with no
+    separate premise on the history, in the model where the call's own drops are atomic and only its
+    retains are split (the split drop is OP3-5's).
+    After a skip the count stays multi-threaded above
+    `LEAN_RC_STUCK_ST`: `Rely` for the legacy forms, and for a landing
+    the passes' guard (`CheckedLand.stuck_lt`). The skip stays in the
+    ledger, so by `GState.LedgerWF.bound` every later drop finds the
+    count in the never-freed band. The sign holds of the model because
+    `IncAdjust.pass`'s guard keeps every landing above
+    `LEAN_RC_STUCK_ST`. That the guard holds of the runtime is the
+    headroom premise (`IncAdjust.guard_of_headroom`, HEADROOM-INV, Kim
+    ledger 55). The split-step argument is not `TempRun.history`'s
+    (`IncSkipsFrozen`, `FrozenStays`, where every skipped increment
+    finds a frozen count and every later step the never-freed band):
+    a logged skipped retain need not find a currently frozen count (a
+    stale skip reads a possibly older one), so the history starts from
+    the logged skip, asks only that every later drop skip, and the band
+    comes from the ledger at each drop. OP3-3 as shipped needs
+    nothing from ledger 55. #180's plan said OP3-3 and OP3-4 may add
+    "only proofs, tests and non-trusted lemmas"; OP3-3 adds the trusted
+    `TempEv` and `TempRunS` (docs/TRUST.md), beside the merged `TempRun`,
+    whose statements are identical (one docstring narrowed: `BigTempLive`'s
+    attribution, as TRUST row 80), and widens no merged relation. TRUST row 80 no
+    longer says each logged count is the one "the check found": it says
+    each entry is attributable to the call's step, and that only in the
+    whole-primitive model is the logged count the one the step found
+    (over the split steps the adapter's count is representative). Tests:
+    `tests/LeanObjectModelTests/TempRunS.lean`:
+    - a split retain at `LEAN_RC_STICKY + 1`;
+    - a landing at a frozen count, landing only (the state frozen
+      before it, the call's record already in flight);
+    - the race, sequenced from no record in flight: another thread's
+      test and the call's at `LEAN_RC_STICKY + 1` (the other thread's an
+      `OtherStepT` reaching the box through a persistent constructor's
+      fixed field), its checked landing freezing the box (an
+      `OtherStepT`), the call's landing at the frozen count, logged as a
+      write with no skip in its entries or the ledger, where `TempRun`'s
+      entry at the count found records a `skippedInc` the ledger lacks;
+    - a stale skip at a released count;
+    - that skip then the call's drop in the band, sequenced from a state
+      of the discipline, its empty residue from `boundary_sign`;
+    - retains of a persistent and an overflow-stuck box, logged `noop`;
+    - a valid fill start of a temporary, an own step at the writer's
+      attribution and none at `cw = ⊥`, and any writer start at
+      `cw = ⊥`, which is no step of the call's;
+    - a landing whose pass would cross `LEAN_RC_STUCK_ST`, from a state
+      of the global invariant, which has no step. This is where the
+      real-C stuck scenario is excluded.
   - Another thread's drop split (OPSPLIT 1; trusted definitions
     `PendingOp.release`, `threadBound`, `PendingOp.releaser?`,
     `PendingOp.releases`, `GState.releasers`, `GState.pendRel`,
@@ -4646,6 +4726,88 @@ and its exit are on main.
   a thread may hold check records on several targets at once, where a
   runtime thread has one test in flight. Opened only if a later OPSPLIT 3
   consumer needs the association.
+- OP3-TEMP-PLACE (owner: Interference, under OP3-LIFT): what `TempRunS`
+  (OPSPLIT 3, part 3) leaves to the lift.
+  - The correspondence with the merged `TempRun`. A `TempRun`'s whole
+    retain at a shared, unfrozen count is no `OwnStepS` step, and becomes
+    a test and a landing. So the correspondence needs embeddings
+    `OwnStepM` → `OwnStepS` and `OtherStep` → `OtherStepT`, which OP3-2
+    does not provide: it provides only the projections back.
+  - The contract placements over `GRunS`: `TempRun.ofGRun`,
+    `SharedBig.tempRun`, `BigResult.tempRun` and `BigResult.tempBoundary`
+    (`BigTempRuns.lean`), for split contract runs.
+- TEMPRUNS-PARK (owner: Interference; trigger: the first consumer that
+  needs `TempRunS` outside a big-number call). `TempRunS` attributes the
+  call no writer (`cw = ⊥`), so a call handing a temporary to an
+  object-array writer is outside it: `lean_mk_array`'s value, stored at
+  object.cpp:2413-2415, then `lean_inc_n(v, sz - 1)` at 2419. The plan
+  when triggered is a `TempRunS` whose own steps attribute the call's
+  writers (`cw` from `GRunS.Seq`). The temporaries a writer of the
+  call's parks would then be tracked by `GState.callPark`, beside
+  `mine`. No consumer uses `TempRun` or `TempRunS` outside big-number
+  calls today.
+- OP3-5 also takes a split retain's exact reads: `TempRunS` logs a retain
+  by its effect, written, skipped or a `noop`, so it does not record which
+  count its test read. Recording the read value of each test, the counts'
+  read history, belongs to part 5's witness, alongside per-actor
+  read-after-write coherence.
+- OP3-5 also takes the call's own drop split. `TempRunS` keeps the call's
+  drops whole (`dec`, `dropStored`: the count a drop finds is the one it
+  acts on). The runtime's `lean_dec_ref_cold` tests the never-freed band
+  (`lean_is_never_freed`) and then does its `fetch_add`
+  (object.cpp:469-476), so another thread's retain may move the count
+  between the two: a drop passing at `LEAN_RC_STICKY_DROP + 1` writes at
+  `LEAN_RC_STICKY_DROP`. `TempRunS.boundary_sign` covers only the model
+  where the call's own drops are atomic. Exit condition: `TempRunS`'s drop
+  split; sign theorem restated or extended for it. Milestone 5 is not
+  complete until OP3-5 closes it.
+- TEMPRUNS-WRITERS (owner: Interference). `TempRunS` attributes the call
+  no writer (`cw = ⊥`), so a big-number call that runs one is outside it.
+  A writer, as `cw` tracks it, is an edge writer's record
+  (`PendingOp.writer`; OwnStepS.lean:122-126, 195-233), opened only by
+  `PendStepX.start` for a fill or a shared-path copy (`EdgeOp`,
+  RelySteps.lean:731-740). The in-place pushes and pops are
+  `UpdateAct.push` and `UpdateAct.rewrite` (RelySteps.lean:6260-6263;
+  `InPlace`, CallRules.lean:187-194), `UpdateStep`s exclusive by their
+  `guard` (`Obj.UpdateGuard`, RelySteps.lean:6170-6172) and outside `Q`
+  by their `notQ`, taken as `OwnStepS.update` (OwnStepS.lean:155-164,
+  private to the call by `priv`); a copy at `rc = 1` is
+  `PrimX.copyArray` (EnvStepX.lean:141-150): none opens a record.
+  The survey of v4.38.0-rc1's big-number primitives (the C wrappers,
+  object.cpp:1427-1544; `Init/Data/Nat/Big/{Basic,Div,Int,Mul}.lean` and
+  `BigRuntime.lean`, with the release toolchain's IR from its
+  v4.38.0-rc1 `.olean`s) finds one such path. `lean_nat_big_to_decimal`
+  (BigRuntime.lean:453-454, `natToDecimal`, 212) of a number with
+  `BigNat.n a ≥ decimalSplitDigits` (160 64-bit words, Div.lean:348,
+  381) takes `toDecimal`'s split path (382-383); its `chunksRec`
+  (369-377) ends in `chunksPadded` (no other caller), whose
+  `Array.replicate` is a `lean_mk_array` fill (Div.lean:359-362; in the
+  IR, `Array.replicate` in `Lean.Runtime.Big.chunksPadded`). Every other
+  object array of the primitives is fresh, threaded owned and read
+  borrowed, and in the IR every `inc` of an array, or of the loop state
+  holding it, before a push or pop is undone first by freeing an
+  `rc = 1` parent (`chunksLoop`'s loop state is built fresh by
+  `Prod.mk` each iteration, its `ForInStep` wrapper dropped before the
+  next and its final `Prod` after the result's `inc`, so the IR's
+  branch for a shared state, which increments the array, is never
+  taken), so they take the exclusive paths. Inside the run:
+  `chunksLoop`'s pushes (Basic.lean:681-690) and `renderDecimal`'s pop
+  (693-699) on `toDecimal`'s short path, and the parser's,
+  `ofDigitsDC`'s literal (Div.lean:424) and `parsePows`'s pushes
+  (394-400). On the excluded path: `toDecimal`'s literal (382),
+  `decimalPows`'s pushes (351-356) and the `Array.append` after the
+  fill. The C wrappers that call into Lean (`lean_nat_big_eq`, `le`,
+  `lt`, object.cpp:1460-1475; `lean_cstr_to_nat`, `lean_cstr_to_int`,
+  1455-1457, 1504-1506, which parse; `lean_big_int_to_int`,
+  `lean_big_int64_to_int`, 1508-1514; `lean_intN_of_big_int`,
+  1526-1544) reach Lean code that builds no object array but the
+  parser's; `ByteArray.replicate` is the C `lean_byte_array_replicate`
+  (`Init/Data/ByteArray/Extra.lean:76`). Exit condition: the excluded
+  calls representable at `cw ≠ ⊥` (the call's fill a writer of the
+  call's, `GRunS.Seq` from its start), and `TempRunS.boundary_sign`
+  restated or extended for them. Re-check trigger: the modelled runtime
+  version moving past v4.38.0-rc1 (the survey is pinned to it).
+  Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
   (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a

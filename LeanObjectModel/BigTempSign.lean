@@ -60,8 +60,10 @@ namespace LeanObjectModel
 variable {Ψ : RetPolicy}
 
 /-- **The history premise of the residue's sign** (trusted,
-docs/TRUST.md), on a log of temporary steps on `a`, each with the count
-it found: each increment records at most one skip (at most one
+docs/TRUST.md), on a log of temporary steps on `a`, each with its logged
+count (for `TempRun` the count the step found; for `TempRunS`'s adapter,
+`TempEv.toLog`, a representative count of a retain's effect): each
+increment records at most one skip (at most one
 `skippedInc`: `incSkipped rc 1 ≤ 1`, true of every count in range), and
 every drop after a skipped increment skips (records its `skippedDrop`).
 A count frozen at a skipped increment that stays frozen gives it; a
