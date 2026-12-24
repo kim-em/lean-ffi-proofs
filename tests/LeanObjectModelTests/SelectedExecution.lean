@@ -75,7 +75,7 @@ theorem wRun_cells (hcut : ∀ (k : Nat) (x : Snapshot), h.cuts[k]? = some x →
   obtain ⟨rc, sp, l, rfl⟩ := hcut k x hx
   exact ⟨rc, sp, cells_some hv⟩
 
-theorem wRun_current
+theorem wRun_current (hlen : ∀ i j, s40 i = .block j → j < h.blocks.length)
     (hcut : ∀ (k : Nat) (x : Snapshot), h.cuts[k]? = some x → ∃ rc sp l, x = ⟨cells rc sp, l⟩ ∧
       (∃ m, mo40[modOf k]? = some m ∧ m.rc = rc) ∧
       ∀ i, i < 3 → ((s40 i).seen k ↔ i ≤ modOf k)) :
@@ -83,11 +83,11 @@ theorem wRun_current
   intro k a v ⟨x, hx, hv⟩
   obtain ⟨rc, sp, l, rfl, ⟨m, hm, hmr⟩, hseen⟩ := hcut k x hx
   rcases cells_some hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-  · exact ⟨⟨m, hm, hmr⟩, fun i hi => hseen i hi⟩
+  · exact ⟨⟨m, hm, hmr⟩, fun i hi => ⟨hseen i hi, hlen i⟩⟩
   · refine ⟨⟨⟨0, none⟩, rfl, rfl⟩, fun i hi => ?_⟩
     have hi' : i < 1 := hi
     obtain rfl : i = 0 := by omega
-    exact ⟨fun _ => Nat.le_refl _, fun _ => trivial⟩
+    exact ⟨⟨fun _ => Nat.le_refl _, fun _ => trivial⟩, fun j e => by cases e⟩
 
 theorem wRun_sameLife : (wRun h s40 modOf act).SameLife := fun _ _ _ _ _ _ => rfl
 
@@ -112,16 +112,18 @@ theorem wRun_oneWrite (hs : ∀ i i' j, i < 3 → i' < 3 → s40 i = .block j �
 theorem wRun_frozenBlock (hs : ∀ i i' j, i < 3 → i' < 3 → s40 i = .block j → s40 i' = .block j → i = i') :
     (wRun h s40 modOf act).FrozenBlock := fun _ _ _ _ _ _ _ _ => wRun_oneWrite hs _ _
 
-theorem wRun_openTicket
+theorem wRun_openTicket (hs0 : s40 0 = .before)
     (hopen : ∀ k t, (wRun h s40 modOf act).OpenAt k t →
       (t = t0 ∧ ¬ (s40 2).seen k) ∨ (t = t1 ∧ ¬ (s40 1).seen k)) :
     (wRun h s40 modOf act).OpenTicket C := by
   intro k t ht
   rcases hopen k t ht with ⟨rfl, hn⟩ | ⟨rfl, hn⟩
-  · refine ⟨cCall, rfl, rfl, rfl, rfl, fun _ => rfl, Nat.le_refl _, fun p i hl => ?_⟩
+  · refine ⟨cCall, rfl, rfl, rfl, rfl, fun _ => rfl, by simp [wRun, cCall, hs0, EventSite.seen],
+      Nat.le_refl _, fun p i hl => ?_⟩
     cases hl
     exact ⟨Nat.zero_le _, hn⟩
-  · refine ⟨cT1, rfl, rfl, rfl, rfl, fun hc => by simp [Ticket.ofCall, t1, C] at hc, Nat.le_refl _,
+  · refine ⟨cT1, rfl, rfl, rfl, rfl, fun hc => by simp [Ticket.ofCall, t1, C] at hc,
+      by simp [wRun, cT1, hs0, EventSite.seen], Nat.le_refl _,
       fun p i hl => ?_⟩
     cases hl
     exact ⟨Nat.zero_le _, hn⟩
@@ -137,6 +139,20 @@ theorem wRun_openInjective
   · rfl
 
 theorem wRun_keep : (wRun h s40 modOf act).Keep := fun _ _ _ _ => rfl
+
+/-- With the box's checked adds' RMWs at their actors' blocks, every
+recorded RMW in a block is its actor's. -/
+theorem wRun_rmw
+    (hw : ∀ i m α p j, mo40[i]? = some m → m.writer = some (α, p) → s40 i = .block j → α = act j)
+    (j : Nat) : ∀ o i m α p, ((wRun h s40 modOf act).witness.mo o)[i]? = some m →
+      m.writer = some (α, p) → (wRun h s40 modOf act).site o i = .block j →
+      α = (wRun h s40 modOf act).actorAt j := by
+  intro o i m α p hm hwr hs
+  by_cases ho : o = o40
+  · subst ho
+    exact hw i m α p j hm hwr (by simpa [wRun] using hs)
+  · simp only [wRun, ho, ite_false] at hs
+    cases hs
 
 end
 
@@ -184,10 +200,21 @@ theorem race_open : ∀ k t, raceRun.OpenAt k t →
   · cases hx; simp [x4] at ht
   · simp [raceRun, wRun, hist, History.cuts] at hx
 
+theorem race_rmw : ∀ i m α p j, mo40[i]? = some m → m.writer = some (α, p) →
+    siteRace i = .block j → α = actRace j := by
+  intro i m α p j hm hw hs
+  rcases i with _ | _ | _ | i
+  · cases hm; cases hw
+  · cases hm; cases hw; cases hs; decide
+  · cases hm; cases hw; cases hs; decide
+  · cases hm
+
 theorem race_eventsOK : EventsOK C raceRun where
   coherent := wRace_coherent
   oneOpen := wRace_one
-  current := wRun_current fun k x hx => by
+  current := wRun_current (fun i j e => by
+      rcases i with _ | _ | i <;> simp only [siteRace, reduceCtorEq, EventSite.block.injEq] at e <;>
+        (subst e; decide)) fun k x hx => by
     obtain ⟨rc, sp, l, e, hm⟩ := cuts_hist k x hx
     refine ⟨rc, sp, l, e, hm, fun i hi => ?_⟩
     have hk : k ≤ 4 := by
@@ -198,10 +225,11 @@ theorem race_eventsOK : EventsOK C raceRun where
   sameLife := wRun_sameLife
   freshLife := wRun_freshLife race_cells
   frozenBlock := wRun_frozenBlock siteRace_inj
-  openTicket := wRun_openTicket race_open
+  openTicket := wRun_openTicket rfl race_open
   openInjective := wRun_openInjective fun k t ht => (race_open k t ht).imp (·.1) (·.1)
   keep := wRun_keep
   ownActor j b hb := by
+    refine ⟨?_, wRun_rmw race_rmw j⟩
     rcases j with _ | _ | _ | _ | j
     · cases hb; decide
     · cases hb; decide
@@ -211,9 +239,9 @@ theorem race_eventsOK : EventsOK C raceRun where
   opening j b t hb hm := by
     rcases j with _ | _ | _ | _ | j
     · cases hb; cases hm
-      exact ⟨cT1, rfl, rfl, rfl, trivial, fun obs h => by cases h⟩
+      exact ⟨cT1, rfl, rfl, rfl, fun obs h => by cases h⟩
     · cases hb; cases hm
-      exact ⟨cCall, rfl, rfl, rfl, trivial, fun obs h => by cases h; exact ⟨_, rfl, rfl⟩⟩
+      exact ⟨cCall, rfl, rfl, rfl, fun obs h => by cases h; exact ⟨_, rfl, rfl⟩⟩
     · cases hb; cases hm
     · cases hb; cases hm
     · simp [raceRun, wRun, hist] at hb
@@ -290,10 +318,21 @@ theorem suffix_open : ∀ k t, suffixRun.OpenAt k t →
   · cases hx; simp [x4] at ht
   · simp [suffixRun, wRun, histS, History.cuts] at hx
 
+theorem suffix_rmw : ∀ i m α p j, mo40[i]? = some m → m.writer = some (α, p) →
+    siteS i = .block j → α = actS j := by
+  intro i m α p j hm hw hs
+  rcases i with _ | _ | _ | i
+  · cases hm; cases hw
+  · cases hm; cases hw; cases hs; decide
+  · cases hm; cases hw; cases hs; decide
+  · cases hm
+
 theorem suffix_eventsOK : EventsOK C suffixRun where
   coherent := wRace_coherent
   oneOpen := wRace_one
-  current := wRun_current fun k x hx => by
+  current := wRun_current (fun i j e => by
+      rcases i with _ | _ | i <;> simp only [siteS, reduceCtorEq, EventSite.block.injEq] at e <;>
+        (subst e; decide)) fun k x hx => by
     obtain ⟨rc, sp, l, e, hm⟩ := cuts_histS k x hx
     refine ⟨rc, sp, l, e, hm, fun i hi => ?_⟩
     have hk : k ≤ 2 := by
@@ -304,10 +343,11 @@ theorem suffix_eventsOK : EventsOK C suffixRun where
   sameLife := wRun_sameLife
   freshLife := wRun_freshLife suffix_cells
   frozenBlock := wRun_frozenBlock siteS_inj
-  openTicket := wRun_openTicket suffix_open
+  openTicket := wRun_openTicket rfl suffix_open
   openInjective := wRun_openInjective fun k t ht => (suffix_open k t ht).imp (·.1) (·.1)
   keep := wRun_keep
   ownActor j b hb := by
+    refine ⟨?_, wRun_rmw suffix_rmw j⟩
     rcases j with _ | _ | j
     · cases hb; decide
     · cases hb; decide
@@ -369,10 +409,16 @@ theorem prefix_open : ∀ k t, prefixRun.OpenAt k t →
     · exact .inr ⟨rfl, id⟩
   · simp [prefixRun, wRun, histP, History.cuts] at hx
 
+theorem prefix_rmw : ∀ i m α p j, mo40[i]? = some m → m.writer = some (α, p) →
+    siteP i = .block j → α = actP j := by
+  intro i m α p j _ _ hs
+  rcases i with _ | i <;> cases hs
+
 theorem prefix_eventsOK : EventsOK C prefixRun where
   coherent := wRace_coherent
   oneOpen := wRace_one
-  current := wRun_current fun k x hx => by
+  current := wRun_current (fun i j e => by
+      rcases i with _ | i <;> simp only [siteP, reduceCtorEq] at e) fun k x hx => by
     obtain ⟨rc, sp, l, e, hm⟩ := cuts_histP k x hx
     refine ⟨rc, sp, l, e, hm, fun i hi => ?_⟩
     rcases i with _ | i
@@ -381,10 +427,11 @@ theorem prefix_eventsOK : EventsOK C prefixRun where
   sameLife := wRun_sameLife
   freshLife := wRun_freshLife prefix_cells
   frozenBlock := wRun_frozenBlock siteP_inj
-  openTicket := wRun_openTicket prefix_open
+  openTicket := wRun_openTicket rfl prefix_open
   openInjective := wRun_openInjective fun k t ht => (prefix_open k t ht).imp (·.1) (·.1)
   keep := wRun_keep
   ownActor j b hb := by
+    refine ⟨?_, wRun_rmw prefix_rmw j⟩
     rcases j with _ | _ | j
     · cases hb; decide
     · cases hb; decide
@@ -392,9 +439,9 @@ theorem prefix_eventsOK : EventsOK C prefixRun where
   opening j b t hb hm := by
     rcases j with _ | _ | j
     · cases hb; cases hm
-      exact ⟨cT1, rfl, rfl, rfl, trivial, fun obs h => by cases h⟩
+      exact ⟨cT1, rfl, rfl, rfl, fun obs h => by cases h⟩
     · cases hb; cases hm
-      exact ⟨cCall, rfl, rfl, rfl, trivial, fun obs h => by cases h; exact ⟨_, rfl, rfl⟩⟩
+      exact ⟨cCall, rfl, rfl, rfl, fun obs h => by cases h; exact ⟨_, rfl, rfl⟩⟩
     · simp [prefixRun, wRun, histP] at hb
   landing j b t hb hm := by
     rcases j with _ | _ | j
@@ -491,6 +538,22 @@ theorem cascade_not_frozen {k a : Nat} {v : Cell} (hv : cascadeRun.LiveAt k a v)
   · exact ReplayReadsCascade.Run.not_frozen_lt (by decide)
   · exact ReplayReadsCascade.Run.not_frozen_lt (by decide)
 
+theorem cascade_rmw (j : Nat) : ∀ o i m α p, (wR.mo o)[i]? = some m → m.writer = some (α, p) →
+    cascadeRun.site o i = .block j → α = cascadeRun.actorAt j := by
+  intro o i m α p hm hw hs
+  by_cases ho : o = oB
+  · subst ho
+    simp only [cascadeRun, ite_true] at hs
+    change moB[i]? = some m at hm
+    rcases i with _ | _ | _ | _ | i
+    · cases hm; cases hw
+    · cases hm; cases hw
+    · cases hm; cases hw
+    · cases hm; cases hw; cases hs; decide
+    · cases hm
+  · simp only [cascadeRun, ho, ite_false] at hs
+    cases hs
+
 theorem cascade_eventsOK : EventsOK C cascadeRun where
   coherent := wR_coherent
   oneOpen := wR_one
@@ -498,19 +561,19 @@ theorem cascade_eventsOK : EventsOK C cascadeRun where
     rcases cascade_live hv with ⟨rfl, hk, m, hm, hmr⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩
     · refine ⟨⟨m, hm, hmr⟩, fun i hi => ?_⟩
       change i < 4 at hi
-      show (siteR i).seen k ↔ i ≤ modB k
+      show ((siteR i).seen k ↔ i ≤ modB k) ∧ ∀ j, siteR i = .block j → j < 3
       rcases k with _ | _ | _ | _ | k <;> (try omega) <;>
         rcases i with _ | _ | _ | _ | i <;> first | omega | simp [siteR, EventSite.seen, modB]
     · refine ⟨⟨⟨0, none⟩, rfl, rfl⟩, fun i hi => ?_⟩
       change i < 1 at hi
       obtain rfl : i = 0 := by omega
-      exact ⟨fun _ => Nat.le_refl _, fun _ => trivial⟩
+      exact ⟨⟨fun _ => Nat.le_refl _, fun _ => trivial⟩, fun j e => by simp [cascadeRun, oB, SelectedRun.life] at e⟩
     · refine ⟨⟨⟨1, none⟩, rfl, rfl⟩, fun i hi => ?_⟩
       change i < 1 at hi
       obtain rfl : i = 0 := by omega
-      exact ⟨fun _ => Nat.le_refl _, fun _ => trivial⟩
+      exact ⟨⟨fun _ => Nat.le_refl _, fun _ => trivial⟩, fun j e => by simp [cascadeRun, oB, SelectedRun.life] at e⟩
   sameLife _ _ _ _ _ _ := rfl
-  freshLife k a v hv hgap j u _ _ := by
+  freshLife k a v hv hgap := by
     obtain ⟨x, hx, hn⟩ := hgap
     exfalso
     have hk : k + 1 ≤ 3 := by
@@ -538,7 +601,8 @@ theorem cascade_eventsOK : EventsOK C cascadeRun where
     · cases hx
       change t ∈ [t0] at ht
       rw [List.mem_singleton] at ht; subst ht
-      refine ⟨ReplayReadsCascade.Run.cB, rfl, rfl, rfl, rfl, fun _ => rfl, Nat.le_refl _, fun p i hl => ?_⟩
+      refine ⟨ReplayReadsCascade.Run.cB, rfl, rfl, rfl, rfl, fun _ => rfl, show 0 < 2 by decide,
+        Nat.le_refl _, fun p i hl => ?_⟩
       cases hl
       exact ⟨Nat.zero_le _, by simp [cascadeRun, siteR, EventSite.seen, ReplayReadsCascade.Run.cB]⟩
     · cases hx; exact absurd ht List.not_mem_nil
@@ -559,6 +623,7 @@ theorem cascade_eventsOK : EventsOK C cascadeRun where
     · simp [cascadeRun, ReplayReadsCascade.Run.histR, History.cuts] at hx
   keep _ _ _ _ := rfl
   ownActor j b hb := by
+    refine ⟨?_, cascade_rmw j⟩
     rcases j with _ | _ | _ | j
     · cases hb; decide
     · cases hb; decide
@@ -568,7 +633,7 @@ theorem cascade_eventsOK : EventsOK C cascadeRun where
     rcases j with _ | _ | _ | j
     · cases hb; cases hm
     · cases hb; cases hm
-      exact ⟨ReplayReadsCascade.Run.cB, rfl, rfl, rfl, show 0 < 2 by decide, fun obs h => by cases h; exact ⟨_, rfl, rfl⟩⟩
+      exact ⟨ReplayReadsCascade.Run.cB, rfl, rfl, rfl, fun obs h => by cases h; exact ⟨_, rfl, rfl⟩⟩
     · cases hb; cases hm
     · simp [cascadeRun, ReplayReadsCascade.Run.histR] at hb
   landing j b t hb hm := by
@@ -639,6 +704,23 @@ theorem thaw_oneWrite (o : Lifetime) (j : Nat) : thawRun.OneWriteIn o j := by
   · simp only [thawRun, ho, ite_false] at e
     cases e
 
+theorem thaw_rmw (j : Nat) : ∀ o i m α p, (wT.mo o)[i]? = some m → m.writer = some (α, p) →
+    thawRun.site o i = .block j → α = thawRun.actorAt j := by
+  intro o i m α p hm hw hs
+  by_cases ho : o = o40
+  · subst ho
+    simp only [thawRun, ite_true] at hs
+    change moT[i]? = some m at hm
+    rcases i with _ | _ | _ | _ | _ | i
+    · cases hm; cases hw
+    · cases hm; cases hw
+    · cases hm; cases hw; cases hs; decide
+    · cases hm; cases hw
+    · cases hm; cases hw; cases hs; decide
+    · cases hm
+  · simp only [thawRun, ho, ite_false] at hs
+    cases hs
+
 theorem thaw_eventsOK : EventsOK C thawRun where
   coherent := wT_coherent
   oneOpen := wT_one
@@ -646,7 +728,7 @@ theorem thaw_eventsOK : EventsOK C thawRun where
     obtain ⟨rfl, hk, m, hm, hmr⟩ := thaw_live hv
     refine ⟨⟨m, hm, hmr⟩, fun i hi => ?_⟩
     change i < 5 at hi
-    show (siteT i).seen k ↔ i ≤ modT k
+    show ((siteT i).seen k ↔ i ≤ modT k) ∧ ∀ j, siteT i = .block j → j < 4
     rcases k with _ | _ | _ | _ | _ | k <;> (try omega) <;>
       rcases i with _ | _ | _ | _ | _ | i <;> first | omega | simp [siteT, EventSite.seen, modT]
   sameLife _ _ _ _ _ _ := rfl
@@ -662,7 +744,7 @@ theorem thaw_eventsOK : EventsOK C thawRun where
     · cases hx
       change t ∈ [uT] at ht
       rw [List.mem_singleton] at ht; subst ht
-      refine ⟨cU, rfl, rfl, rfl, rfl, fun hc => by simp [Ticket.ofCall, uT, C] at hc, Nat.le_refl _,
+      refine ⟨cU, rfl, rfl, rfl, rfl, fun hc => by simp [Ticket.ofCall, uT, C] at hc, trivial, Nat.le_refl _,
         fun p i hl => ?_⟩
       cases hl
       exact ⟨Nat.zero_le _, by simp [thawRun, siteT, EventSite.seen, cU]⟩
@@ -671,7 +753,8 @@ theorem thaw_eventsOK : EventsOK C thawRun where
     · cases hx
       change t ∈ [tT] at ht
       rw [List.mem_singleton] at ht; subst ht
-      refine ⟨cTT, rfl, rfl, rfl, rfl, fun hc => by simp [Ticket.ofCall, tT, C] at hc, Nat.le_refl _,
+      refine ⟨cTT, rfl, rfl, rfl, rfl, fun hc => by simp [Ticket.ofCall, tT, C] at hc,
+        show 1 < 3 by decide, Nat.le_refl _,
         fun p i hl => ?_⟩
       cases hl
       exact ⟨Nat.zero_le _, by simp [thawRun, siteT, EventSite.seen, cTT]⟩
@@ -698,6 +781,7 @@ theorem thaw_eventsOK : EventsOK C thawRun where
     · simp [thawRun, histT, History.cuts] at hx
   keep _ _ _ _ := rfl
   ownActor j b hb := by
+    refine ⟨?_, thaw_rmw j⟩
     rcases j with _ | _ | _ | _ | j
     · cases hb; decide
     · cases hb; decide
@@ -709,7 +793,7 @@ theorem thaw_eventsOK : EventsOK C thawRun where
     · cases hb; cases hm
     · cases hb; cases hm
     · cases hb; cases hm
-      exact ⟨cTT, rfl, rfl, rfl, show 1 < 3 by decide, fun obs h => by cases h⟩
+      exact ⟨cTT, rfl, rfl, rfl, fun obs h => by cases h⟩
     · cases hb; cases hm
     · simp [thawRun, histT] at hb
   landing j b t hb hm := by
@@ -959,7 +1043,7 @@ theorem entry_current {mo : List Modification} {cs : List CheckedAdd} {l : List 
     refine ⟨⟨_, rfl, rfl⟩, fun i hi => ?_⟩
     change i < 1 at hi
     obtain rfl : i = 0 := by omega
-    exact ⟨fun _ => Nat.le_refl _, fun _ => trivial⟩
+    exact ⟨⟨fun _ => Nat.le_refl _, fun _ => trivial⟩, fun j e => by cases e⟩
   · rw [History.cuts_getElem_succ] at hx; cases hx
 
 /-! ### 0. `coherent`: a record of amount zero -/
@@ -1043,7 +1127,7 @@ theorem current_L (hmo : ∀ o : Lifetime, o.addr = 0x40 → r.witness.mo o = mo
   change i < 1 at hi
   obtain rfl : i = 0 := by omega
   rw [hs]
-  exact ⟨fun _ => Nat.le_refl _, fun _ => trivial⟩
+  exact ⟨⟨fun _ => Nat.le_refl _, fun _ => trivial⟩, fun j e => by cases e⟩
 
 theorem coherent_L (hmo : ∀ o : Lifetime, r.witness.mo o = if o.addr = 0x40 then moL else [])
     (hc : ∀ c ∈ r.witness.checks, c.amount = 1 ∧ c.target.addr = 0x40 ∧ c.source = 0 ∧ c.land = none) :
@@ -1059,13 +1143,29 @@ theorem coherent_L (hmo : ∀ o : Lifetime, r.witness.mo o = if o.addr = 0x40 th
 
 theorem quietBlocks (C : Context)
     (hb : ∀ (j : Nat) (b : Block), r.history.blocks[j]? = some b → b.motion = .ordinary ∧ b.call = none)
-    (ha : ∀ j, r.actorAt j ≠ ⟨C.tid, r.incarnation⟩) :
+    (ha : ∀ j, r.actorAt j ≠ ⟨C.tid, r.incarnation⟩)
+    (hw : ∀ (o : Lifetime) (i : Nat) (m : Modification) (α : ActorId) (p : Nat),
+      (r.witness.mo o)[i]? = some m → m.writer = some (α, p) → False) :
     r.OwnActor C ∧ r.Opening ∧ r.Landing := by
   refine ⟨fun j b h => ?_, fun j b t h hm => ?_, fun j b t h hm => ?_⟩
   · rw [(hb j b h).2]
-    exact ⟨fun e => absurd e (by decide), fun e => absurd e (ha j)⟩
+    exact ⟨⟨fun e => absurd e (by decide), fun e => absurd e (ha j)⟩,
+      fun o i m α p hm hwr _ => (hw o i m α p hm hwr).elim⟩
   · rw [(hb j b h).1] at hm; cases hm
   · rw [(hb j b h).1] at hm; cases hm
+
+/-- No recorded RMW: every modification's writer none. -/
+theorem noWriter {mo : List Modification} (hmo : ∀ m ∈ mo, m.writer = none)
+    (h : r.witness.mo = fun o => if o.addr = 0x40 then mo else []) :
+    ∀ (o : Lifetime) (i : Nat) (m : Modification) (α : ActorId) (p : Nat),
+      (r.witness.mo o)[i]? = some m → m.writer = some (α, p) → False := by
+  intro o i m α p hm hw
+  have hmem := List.mem_of_getElem? hm
+  rw [h] at hmem
+  simp only at hmem
+  split at hmem
+  · rw [hmo m hmem] at hw; cases hw
+  · cases hmem
 
 theorem frozen_none (hf : ∀ k a v, r.LiveAt k a v → ¬ Frozen v.rc) : r.FrozenBlock :=
   fun k a u _ hu _ hfu _ => absurd hfu (hf k a u hu)
@@ -1121,7 +1221,8 @@ theorem badSameLife_live : ∀ k a v, badSameLife.LiveAt k a v → a = 0x40 ∧ 
 theorem badSameLife_only : OnlyFails C badSameLife 3 := by
   refine ⟨fun h => absurd (h 0 0x40 ⟨-2, 0⟩ ⟨-2, 0⟩ ⟨yL, rfl, rfl⟩ ⟨yL, rfl, rfl⟩) (by decide),
     fun m hm hne => ?_⟩
-  obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badSameLife) C (ha := fun _ => show thread1 ≠ call by decide) fun j b hb => by
+  obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badSameLife) C (ha := fun _ => show thread1 ≠ call by decide)
+    (hw := noWriter (by simp [moL]) rfl) fun j b hb => by
     rcases j with _ | j
     · cases hb; exact ⟨rfl, rfl⟩
     · simp [badSameLife, tiny] at hb
@@ -1182,9 +1283,10 @@ theorem badFresh_gap {k a : Nat} {u v : Cell} (hu : badFreshLife.LiveAt k a u)
   · rcases badFresh_cuts hy with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ <;> cases h
 
 theorem badFreshLife_only : OnlyFails C badFreshLife 4 := by
-  refine ⟨fun h => h 1 0x40 ⟨-2, 0⟩ ⟨yL, rfl, rfl⟩ ⟨yE, rfl, rfl⟩ 0 ⟨-2, 0⟩ (by decide) ⟨yL, rfl, rfl⟩ rfl,
+  refine ⟨fun h => (h 1 0x40 ⟨-2, 0⟩ ⟨yL, rfl, rfl⟩ ⟨yE, rfl, rfl⟩).1 0 ⟨-2, 0⟩ (by decide) ⟨yL, rfl, rfl⟩ rfl,
     fun m hm hne => ?_⟩
-  obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badFreshLife) C (ha := fun _ => show thread1 ≠ call by decide) fun j b hb => by
+  obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badFreshLife) C (ha := fun _ => show thread1 ≠ call by decide)
+    (hw := noWriter (by simp [moL]) rfl) fun j b hb => by
     rcases j with _ | _ | j
     · cases hb; exact ⟨rfl, rfl⟩
     · cases hb; exact ⟨rfl, rfl⟩
@@ -1226,7 +1328,8 @@ theorem badFrozenBlock_only : OnlyFails C badFrozenBlock 5 := by
   · have := h 0 0x40 ⟨S, 0⟩ ⟨S, 0⟩ ⟨yF, rfl, rfl⟩ ⟨yF, rfl, rfl⟩ frozen_S frozen_S 1 2 (by decide)
       (by decide) rfl rfl
     cases this
-  obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badFrozenBlock) C (ha := fun _ => show thread1 ≠ call by decide) fun j b hb => by
+  obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badFrozenBlock) C (ha := fun _ => show thread1 ≠ call by decide)
+    (hw := noWriter (by simp [moF]) rfl) fun j b hb => by
     rcases j with _ | j
     · cases hb; exact ⟨rfl, rfl⟩
     · simp [badFrozenBlock, tiny] at hb
@@ -1247,7 +1350,8 @@ theorem badFrozenBlock_only : OnlyFails C badFrozenBlock 5 := by
       · exact ⟨_, rfl, rfl⟩
       · omega
     · change i < 3 at hi
-      show (if i = 0 then EventSite.before else .block 0).seen k ↔ i ≤ (if k = 0 then 0 else 2)
+      show ((if i = 0 then EventSite.before else .block 0).seen k ↔ i ≤ (if k = 0 then 0 else 2)) ∧
+        ∀ j, (if i = 0 then EventSite.before else .block 0) = .block j → j < 1
       rcases k with _ | _ | k <;> (try omega) <;>
         rcases i with _ | _ | _ | i <;> first | omega | simp [EventSite.seen]
   · exact fun _ _ _ _ _ _ => rfl
@@ -1319,9 +1423,11 @@ theorem badOpenInjective_only : OnlyFails C badOpenInjective 7 := by
       change t ∈ [tX, tY] at ht
       simp only [List.mem_cons, List.not_mem_nil, or_false] at ht
       rcases ht with rfl | rfl
-      · exact ⟨cX, rfl, rfl, rfl, rfl, fun hc => by simp [Ticket.ofCall, tX, C] at hc, Nat.le_refl _,
+      · exact ⟨cX, rfl, rfl, rfl, rfl, fun hc => by simp [Ticket.ofCall, tX, C] at hc, trivial,
+        Nat.le_refl _,
           fun p i h => by cases h⟩
-      · exact ⟨cX, rfl, rfl, rfl, rfl, fun hc => by simp [Ticket.ofCall, tY, C] at hc, Nat.le_refl _,
+      · exact ⟨cX, rfl, rfl, rfl, rfl, fun hc => by simp [Ticket.ofCall, tY, C] at hc, trivial,
+        Nat.le_refl _,
           fun p i h => by cases h⟩
     · rw [History.cuts_getElem_succ] at hx; cases hx
   · exact absurd rfl hne
@@ -1345,7 +1451,8 @@ theorem badKeep_only : OnlyFails C badKeep 8 := by
   refine ⟨fun h => ?_, fun m hm hne => ?_⟩
   · have := h 0 tX ⟨yX, rfl, List.mem_singleton_self _⟩ ⟨yX, rfl, List.mem_singleton_self _⟩
     cases this
-  obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badKeep) C (ha := fun _ => show thread1 ≠ call by decide) fun j b hb => by
+  obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badKeep) C (ha := fun _ => show thread1 ≠ call by decide)
+    (hw := noWriter (by simp [moL]) rfl) fun j b hb => by
     rcases j with _ | j
     · cases hb; exact ⟨rfl, rfl⟩
     · simp [badKeep, tiny] at hb
@@ -1371,9 +1478,11 @@ theorem badKeep_only : OnlyFails C badKeep 8 := by
   · intro k t ht
     obtain ⟨rfl, hk⟩ := hopen k t ht
     rcases k with _ | _ | k
-    · exact ⟨cX, rfl, rfl, rfl, rfl, fun hc => by simp [Ticket.ofCall, tX, C] at hc, Nat.le_refl _,
+    · exact ⟨cX, rfl, rfl, rfl, rfl, fun hc => by simp [Ticket.ofCall, tX, C] at hc, trivial,
+        Nat.le_refl _,
         fun p i h => by cases h⟩
-    · exact ⟨cY, rfl, rfl, rfl, rfl, fun hc => by simp [Ticket.ofCall, tX, C] at hc, Nat.le_refl _,
+    · exact ⟨cY, rfl, rfl, rfl, rfl, fun hc => by simp [Ticket.ofCall, tX, C] at hc, trivial,
+        Nat.le_refl _,
         fun p i h => by cases h⟩
     · omega
   · intro k t u ht hu _
@@ -1390,7 +1499,7 @@ def badOwnActor : SelectedRun :=
   { tiny ⟨yL, [⟨.ordinary, some .ordinary, yL⟩]⟩ moL [] with actorAt := fun _ => thread1 }
 
 theorem badOwnActor_only : OnlyFails C badOwnActor 9 := by
-  refine ⟨fun h => absurd ((h 0 _ rfl).mp rfl) (by decide), fun m hm hne => ?_⟩
+  refine ⟨fun h => absurd ((h 0 _ rfl).1.mp rfl) (by decide), fun m hm hne => ?_⟩
   have hlive : ∀ k a v, badOwnActor.LiveAt k a v → a = 0x40 ∧ v = ⟨-2, 0⟩ :=
     fun _ _ _ => live_cells fun k x hx => by rcases cuts_one hx with rfl | rfl <;> exact .inl rfl
   obtain ⟨h6, h7, h8⟩ := noTickets (r := badOwnActor) C fun k x hx => by
@@ -1428,7 +1537,7 @@ def badOpening : SelectedRun :=
 
 theorem badOpening_only : OnlyFails C badOpening 10 := by
   refine ⟨fun h => ?_, fun m hm hne => ?_⟩
-  · obtain ⟨c, hc, -, -, -, hobs⟩ := h 0 _ t0 rfl rfl
+  · obtain ⟨c, hc, -, -, hobs⟩ := h 0 _ t0 rfl rfl
     cases hc
     obtain ⟨m, hm, hrc⟩ := hobs (-3) rfl
     cases hm
@@ -1454,7 +1563,7 @@ theorem badOpening_only : OnlyFails C badOpening 10 := by
   · exact frozen_none fun k a v hv => by rw [(hlive k a v hv).2]; exact not_frozen_m2
   · intro k t ht
     obtain ⟨rfl, rfl⟩ := hopen k t ht
-    exact ⟨cZ, rfl, rfl, rfl, rfl, fun _ => rfl, Nat.le_refl _, fun p i h => by cases h⟩
+    exact ⟨cZ, rfl, rfl, rfl, rfl, fun _ => rfl, trivial, Nat.le_refl _, fun p i h => by cases h⟩
   · intro k t u ht hu _
     rw [(hopen k t ht).1, (hopen k u hu).1]
   · intro k t _ hu
@@ -1463,7 +1572,7 @@ theorem badOpening_only : OnlyFails C badOpening 10 := by
     omega
   · intro j b hb
     rcases j with _ | j
-    · cases hb; decide
+    · cases hb; exact ⟨by decide, fun o i m α p hm hw _ => noWriter (by simp [moL]) rfl o i m α p hm hw |>.elim⟩
     · simp [badOpening, tiny] at hb
   · exact absurd rfl hne
   · intro j b t hb hm
@@ -1543,14 +1652,15 @@ theorem badLanding_only : OnlyFails C badLanding 11 := by
     · refine ⟨⟨_, rfl, rfl⟩, fun i hi => ?_⟩
       change i < 2 at hi
       rcases i with _ | _ | i
-      · exact ⟨fun _ => Nat.le_refl _, fun _ => trivial⟩
-      · exact ⟨fun h => absurd h (Nat.lt_irrefl 0), fun h => absurd h (by decide)⟩
+      · exact ⟨⟨fun _ => Nat.le_refl _, fun _ => trivial⟩, fun j e => by cases e⟩
+      · exact ⟨⟨fun h => absurd h (Nat.lt_irrefl 0), fun h => absurd h (by decide)⟩,
+          fun j e => by cases e; decide⟩
       · omega
     · refine ⟨⟨_, rfl, rfl⟩, fun i hi => ?_⟩
       change i < 2 at hi
       rcases i with _ | _ | i
-      · exact ⟨fun _ => Nat.zero_le _, fun _ => trivial⟩
-      · exact ⟨fun _ => Nat.le_refl _, fun _ => Nat.zero_lt_one⟩
+      · exact ⟨⟨fun _ => Nat.zero_le _, fun _ => trivial⟩, fun j e => by cases e⟩
+      · exact ⟨⟨fun _ => Nat.le_refl _, fun _ => Nat.zero_lt_one⟩, fun j e => by cases e; decide⟩
       · omega
   · exact fun _ _ _ _ _ _ => rfl
   · intro k a v hv ⟨x, hx, hn⟩
@@ -1562,7 +1672,8 @@ theorem badLanding_only : OnlyFails C badLanding 11 := by
     · exact ReplayReadsCascade.Run.not_frozen_lt (by decide)
   · intro k t ht
     obtain ⟨rfl, rfl⟩ := hopen k t ht
-    exact ⟨cX, rfl, rfl, rfl, rfl, fun hc => by simp [Ticket.ofCall, tX, C] at hc, Nat.le_refl _,
+    exact ⟨cX, rfl, rfl, rfl, rfl, fun hc => by simp [Ticket.ofCall, tX, C] at hc, trivial,
+        Nat.le_refl _,
       fun p i h => by cases h⟩
   · intro k t u ht hu _
     rw [(hopen k t ht).1, (hopen k u hu).1]
@@ -1571,7 +1682,7 @@ theorem badLanding_only : OnlyFails C badLanding 11 := by
     omega
   · intro j b hb
     rcases j with _ | j
-    · cases hb; decide
+    · cases hb; exact ⟨by decide, fun o i m α p hm hw _ => noWriter (by simp [moL3]) rfl o i m α p hm hw |>.elim⟩
     · simp [badLanding, tiny] at hb
   · intro j b t hb hm
     rcases j with _ | j

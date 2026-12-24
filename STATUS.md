@@ -5160,19 +5160,23 @@ and its exit are on main.
     ticket's record, per cut (the actor's position only a point at which
     its open tickets are all open, not its program's progress). Its
     validity (`EventsOK`) is twelve local conditions on these events,
-    each used by the projection: the witness
+    each needed (the tests below): the witness
     laws; each live count's current modification, the modifications seen
-    at a cut exactly those up to it; the allocation kept across a block
-    and fresh after a gap; at most one modification in a block between
-    frozen counts; each open ticket's record, of its lifetime, amount,
-    thread (the call's incarnation for the call's ticket), its test at or
-    before its actor's position and its landing, if recorded, at or after
-    it and not yet seen; distinct records for distinct open tickets; the
-    record kept while open; the call's blocks, and only they, the call's
-    incarnation's; each opening's and each landing's record of its
-    block's actor, an opening's source seen at its post-cut, a call
-    check's observed count its source's, a landing's RMW its block's only
-    modification of the lifetime. From `CountReplay`,
+    at a cut exactly those up to it, every block site a block of the
+    history; the allocation kept across a block, and fresh after a gap
+    with none of its modifications yet seen; at most one modification in
+    a block between frozen counts; each open ticket's record, of its
+    lifetime, amount, thread (the call's incarnation for the call's
+    ticket), its source seen, its test at or before its actor's position
+    and its landing, if recorded, at or after it and not yet seen;
+    distinct records for distinct open tickets; the record kept while
+    open; the call's blocks, and only they, the call's incarnation's, and
+    each recorded RMW in a block its block's actor's; each opening's and
+    each landing's record of its block's actor, a call check's observed
+    count its source's, a landing's RMW its block's only modification of
+    the lifetime. Not every part is used by the projection (the module
+    docstring lists the unused ones); they keep a selected run's events
+    consistent for RUNTIME-COVERAGE. From `CountReplay`,
     `SelectedRun.ticketMatch` gives `TicketWitnessMatch`; from `Replay`,
     `SelectedRun.project` gives it and `CallWitnessMatch` (through
     `TicketWitnessMatch.toCallWitnessMatch`), keeping the run's
@@ -5197,12 +5201,15 @@ and its exit are on main.
     `GRunS.Seq` alone can give the matches, and no valid selected run
     replays `tr₂` (`tr₂_no_selected_run`). The over-approximation is
     sound for the containment theorems, which cover every `GRunS.Seq`
-    run and so every runtime execution the run model contains. Results
-    that need a witness match (`CallWitnessMatch`, `TicketWitnessMatch`,
-    and so `episodeBudget_of_sized`) hold for a run given a match for it,
-    proved directly or projected from a `SelectedRun` satisfying
-    `EventsOK` that realizes the run; for real runs they apply only
-    where such a match is supplied, which is this item. The step from a real
+    run and so every runtime execution the run model contains. A match
+    (`CallWitnessMatch` or `TicketWitnessMatch`), proved directly or
+    projected from a `SelectedRun` satisfying `EventsOK` that realizes
+    the run, discharges the correspondence premise of the results that
+    take one, and only that premise: `episodeBudget_of_sized` also needs
+    `CountReplay`, `Coherent`, `oneOpenCheck`, `EntryFits` and `Sized`
+    (`over_not_budget` has a match and both witness laws but no budget).
+    For real runs those results apply only where such a match is
+    supplied, which is this item. The step from a real
     execution to such a selected run needs what the run model does not
     record: thread and incarnation identity, ticket occurrences,
     reads-from (between writes of equal value too), allocation identity,
