@@ -2014,9 +2014,28 @@ and its exit are on main.
     The residuals are exact (proved:
     `residuals_of_refSwapDom`): under the theorem's other premises
     their conjunction is `RefSwapDom` (`RefSwapEffect.refSwapDom_iff`).
-    IRUN-BUILD-2a is to consume it directly
-    (`SwapReady.dom`, on its branch).
-    Tests (`tests/LeanObjectModelTests/MarkEvent.lean`): the sticky
+    IRUN-BUILD-2a (`LeanObjectModel/IRunBuildFast.lean`, theorems and
+    untrusted proof devices) builds the restarts and lifts of runs with
+    ref exchanges and fast-path marks (`CallState.FastMark`: a scalar
+    root, or one at a count that is not `is_unshared`):
+    `IRun.iRestartsRLe_fast` and `IRun.iLiftsRLe_fast` ask, besides
+    IRUN-BUILD-1's premises, each mark on the fast path
+    (`CallEvent.MarksAll`) and each exchange's domain as what the core
+    leaves (`SwapReady`: the ref outside `Q₀` at a nonpositive count, and
+    the four residuals, `RefSwapResid`, at every state there); the
+    domain is derived through the core (`SwapReady.dom`) and asks no more
+    (`SwapReady.of_dom`, `residuals_of_refSwapDom`). A fast mark's
+    segment is the empty one (`MarkSegmentR.fast`, a walk starting only
+    at an unshared object, `OwnStepM.start_unshared`); `RestartOK` is kept
+    across an exchange (`RestartOK.refSwap`). The `…_ofDom` forms ask
+    `RefSwapDom` itself (`SwapReadyDom`). Tests
+    (`tests/LeanObjectModelTests/IRunBuildFast.lean`, `IRunBuildSwap.lean`):
+    a fast mark lifts; a shared `Ref.set` (a fast mark, then a swap at
+    `-2`) and a store into a ref at count 2 the caller's frame holds lift
+    through the headline builder and run to their ends, their residuals
+    discharged by their guards with no level protecting anything.
+    The mark and exchange lifts' tests
+    (`tests/LeanObjectModelTests/MarkEvent.lean`): the sticky
     reset's mark as a segment, its contract return, a lifted run of
     `[mark]` and `ILifts.run`'s end; a scalar root's fast path; a mark
     event leaving its count unmarked no contract run, and one whose walk
