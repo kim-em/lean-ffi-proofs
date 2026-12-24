@@ -377,63 +377,66 @@ theorem OwnedReach.ne_of_avoid {H : LeanHeap} {L : List InFlight} {x z a : Nat} 
     (h : OwnedReach H L (· ≠ x) (· = z) a) : a ≠ x :=
   (OwnedReach.transfer_off (H' := H) (fun _ _ => rfl) (fun r e => by subst e; exact hzx) h).2
 
-/-- **`hkeep`'s configuration admits no retention after the exchange**:
-at a ref exchange (`RefSwapEffect`), the operations in flight
-well-formed, an object `a` with no path from a root of the frame `R`
-other than the ref avoiding the ref (so `R` holds no reference to it),
-none re-entering through its new slot, and some `z ≠ x` whose slot count the exchange lowers reaching `a`
-without the ref: `R` does not retain `a` in the state `RetPolicy.Keeps`
-compares with. So `hkeep`'s conditional form (that retention) holds only
-where its configuration does not occur
-(`RefSwapEffect.keep_resid_iff`). -/
-theorem RefSwapEffect.keep_guards_excl {A : AddrProfile} {G : Nat → Prop} {σ : RunState} {k : RefOp}
-    {s t : CallState} {x : Nat} (he : RefSwapEffect A G k s x t) (hA : σ.At s) (hw : σ.g.PendingWF)
-    {o : Obj} {b : ObjBody} (hox : σ.g.V.heap x = some o) (htb : t.view.heap x = some (o.1, b))
-    {R : Nat → Nat} {a : Nat}
-    (hav : ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a)
-    (hnew : ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
-      OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a))
+/-- **No retention after a change of `x` in the residuals' configuration**:
+the operations in flight well-formed, `x`'s body `o` replaced by `b`
+(the operations in flight and the ledger kept), an object `a` with no
+path from a root of the frame `R` other than `x` avoiding `x` (so `R`
+holds no reference to it), none re-entering through an owning slot of
+`b`, and some `z ≠ x` whose slot count the change lowers reaching `a`
+without `x`: `R` retains `a` after the change by no stable path. The
+lowered slot keeps `o` from the null ref a get window empties
+(`GState.PendingWF.noWindow_of_body`), so no window is open on `x`, and
+`b`'s stable slots are among its slots (`ObjBody.stable_count_le`). -/
+theorem StableReach.not_of_guards {R : Nat → Nat} {g g' : GState} {x a : Nat} {o : Obj} {b : ObjBody}
+    (hw : g.PendingWF) (hx : g.V.heap x = some o) (hV : g'.V.heap = g.V.heap.set x (o.1, b))
+    (hp : g'.pend = g.pend) (hL : g'.L = g.L)
+    (hav : ¬ OwnedReach g.logHeap.stable g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a)
+    (hnew : ¬ (∃ y, y ≠ x ∧ g.L.count (.stale x y) < b.refs.count y ∧
+      OwnedReach g.logHeap.stable g.L (· ≠ x) (· = y) a))
     (hz : ∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
-      OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) :
-    ¬ StableReach R {σ.g with V := {σ.g.V with heap := σ.g.V.heap.set x (o.1, b)}} a := by
-  have hH : σ.g.V.heap = s.view.heap := by rw [hA.view]
-  obtain ⟨o₀, size, _, v', _, -, ho₀, -, -, -, -, -, -, rfl⟩ := he
-  rw [hH] at hox
-  rw [hox] at ho₀; cases ho₀
-  have hbe : b = .sealed .ref size [v'] := by
-    simp only [LeanHeap.set, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at htb
-    exact htb.2.symm
-  subst hbe
-  rw [← hH] at hox
-  obtain ⟨z, hzx, hlt, hp⟩ := hz
-  have hnw : σ.g.getWin x = none := by
-    cases e : σ.g.getWin x with
+      OwnedReach g.logHeap.stable g.L (· ≠ x) (· = z) a) :
+    ¬ StableReach R g' a := by
+  obtain ⟨z, hzx, hlt, hpz⟩ := hz
+  have hnw : g.getWin x = none := by
+    cases e : g.getWin x with
     | none => rfl
     | some w =>
       exfalso
       obtain ⟨_, _, hm⟩ := GState.getWin_mem e
-      refine hw.noWindow_of_body hox (fun size' e' => ?_) _ _ _ hm
+      refine hw.noWindow_of_body hx (fun size' e' => ?_) _ _ _ hm
       rw [e', ObjBody.refs_ref_zero] at hlt; exact Nat.not_lt_zero _ hlt
-  have hnw' : ({σ.g with V := {σ.g.V with heap := σ.g.V.heap.set x (o.1, .sealed .ref size [v'])}} :
-      GState).getWin x = none := hnw
-  exact StableReach.not_of_set (g := σ.g) (o' := (o.1, .sealed .ref size [v'])) rfl
-    (fun y hy => GState.logHeap_stable_of_set rfl rfl hy)
-    (by simp [LeanHeap.stable, GState.logHeap_of_getWin_none hnw', LeanHeap.set, ObjBody.stable_ref])
-    (hp.ne_of_avoid hzx) hav hnew
+  have hnw' : g'.getWin x = none := by unfold GState.getWin; rw [hp]; exact hnw
+  refine StableReach.not_of_set (g := g) (o' := (o.1, b.stable)) hL
+    (fun y hy => GState.logHeap_stable_of_set hV hp hy) ?_ (hpz.ne_of_avoid hzx) hav ?_
+  · simp [LeanHeap.stable, GState.logHeap_of_getWin_none hnw', hV, LeanHeap.set]
+  · rintro ⟨y, hyx, hly, hpy⟩
+    exact hnew ⟨y, hyx, Nat.lt_of_lt_of_le hly (ObjBody.stable_count_le b y), hpy⟩
 
-/-- **`hupd`'s configuration admits no retention after the store**: at a
-single-threaded ref's exchange (`RefSwapEffect`, `0 < rc`), the
-operations in flight well-formed, an object `a` with no path from a
-root of the frame `R` other than the ref avoiding the ref, none
-re-entering through its new slot, and some `z ≠ x` whose slot count the
-store lowers reaching `a` without the ref: `R` does not retain `a` in
-the state `UpdateKeeps` compares with. So `hupd`'s conditional form
+/-- **`hkeep`'s configuration admits no retention after the exchange**:
+`StableReach.not_of_guards` at the state `RetPolicy.Keeps` compares
+with, `x`'s body replaced by any `b`. So `hkeep`'s conditional form
+(that retention) holds only where its configuration does not occur
+(`StableReach.keep_resid_iff`). -/
+theorem StableReach.keep_guards_excl {g : GState} {x : Nat} {o : Obj} {b : ObjBody} (hw : g.PendingWF)
+    (hox : g.V.heap x = some o) {R : Nat → Nat} {a : Nat}
+    (hav : ¬ OwnedReach g.logHeap.stable g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a)
+    (hnew : ¬ (∃ y, y ≠ x ∧ g.L.count (.stale x y) < b.refs.count y ∧
+      OwnedReach g.logHeap.stable g.L (· ≠ x) (· = y) a))
+    (hz : ∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+      OwnedReach g.logHeap.stable g.L (· ≠ x) (· = z) a) :
+    ¬ StableReach R {g with V := {g.V with heap := g.V.heap.set x (o.1, b)}} a :=
+  StableReach.not_of_guards hw hox rfl rfl rfl hav hnew hz
+
+/-- **`hupd`'s configuration admits no retention after the store**:
+`StableReach.not_of_guards` at the state `UpdateKeeps` compares with,
+the run state lifted to the exchange's call state after it (its heap
+the ref's body replaced, `RefSwapEffect`). So `hupd`'s conditional form
 holds only where its configuration does not occur
 (`RefSwapEffect.upd_resid_iff`). -/
 theorem RefSwapEffect.upd_guards_excl {A : AddrProfile} {G : Nat → Prop} {σ : RunState} {k : RefOp}
     {s t : CallState} {x : Nat} (he : RefSwapEffect A G k s x t) (hA : σ.At s) (hw : σ.g.PendingWF)
     {o : Obj} {b : ObjBody} (hox : σ.g.V.heap x = some o) (htb : t.view.heap x = some (o.1, b))
-    (hrc : 0 < o.1.rc) {R : Nat → Nat} {a : Nat}
+    {R : Nat → Nat} {a : Nat}
     (hav : ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a)
     (hnew : ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
       OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a))
@@ -451,15 +454,10 @@ theorem RefSwapEffect.upd_guards_excl {A : AddrProfile} {G : Nat → Prop} {σ :
     exact htb.2.symm
   subst hbe
   rw [← hH] at hox
-  obtain ⟨z, hzx, -, hp⟩ := hz
-  have hu : isUnshared o.1.rc = true := by simp [isUnshared, hrc]
-  have hV : (σ.liftIn [] t σ.g.raw σ.g.resv).g.V.heap = σ.g.V.heap.set x (o.1, .sealed .ref size [v']) := by
-    show t.view.heap = _; rw [htv, hH]
-  have hnw' : (σ.liftIn [] t σ.g.raw σ.g.resv).g.getWin x = none := hw.getWin_none hox hu
-  exact StableReach.not_of_set (g := σ.g) (o' := (o.1, .sealed .ref size [v'])) (List.append_nil _)
-    (fun y hy => GState.logHeap_stable_of_set hV rfl hy)
-    (by simp [LeanHeap.stable, GState.logHeap_of_getWin_none hnw', hV, LeanHeap.set, ObjBody.stable_ref])
-    (hp.ne_of_avoid hzx) hav hnew
+  refine StableReach.not_of_guards (g' := (σ.liftIn [] t σ.g.raw σ.g.resv).g) hw hox ?_ rfl
+    (List.append_nil _) hav hnew hz
+  show t.view.heap = _
+  rw [htv, hH]
 
 /-! ## The exchange's domain -/
 
@@ -517,8 +515,8 @@ remain, each on the paths the derivation cannot discharge, and exact
   the ref's new slot, and some `z ≠ x` whose slot count the exchange
   lowers reaches it without the ref. In that configuration the object is
   retained after the exchange by no stable path
-  (`RefSwapEffect.keep_guards_excl`), so this is equivalent to its
-  retention there (`RefSwapEffect.keep_resid_iff`);
+  (`StableReach.keep_guards_excl`), so this is equivalent to its
+  retention there (`StableReach.keep_resid_iff`);
 * `hupd` (the single-threaded path, `0 < rc`), at a store into a ref that
   is not exclusive: that no checked level's (`R x ≤ hf x`) protected
   object sits in the same configuration, the store in place of the
@@ -658,7 +656,7 @@ path's window check, at the after-lookup the effect supplies
 (`RefSwapEffect.heap`); `hkeep` and `hupd` the retention clauses
 (`RetPolicy.Keeps`, `UpdateKeeps`), which retain the object after the
 change where their configurations admit no such retention
-(`RefSwapEffect.keep_guards_excl`, `RefSwapEffect.upd_guards_excl`). So
+(`StableReach.keep_guards_excl`, `RefSwapEffect.upd_guards_excl`). So
 any premises giving `RefSwapDom` here imply all four; that each is
 needed is the tests' `*_fails`
 (`tests/LeanObjectModelTests/RefSwapDomDerive.lean`). The premises are
@@ -700,10 +698,10 @@ theorem RefSwapEffect.residuals_of_refSwapDom {A : AddrProfile} {Ψ : RetPolicy}
           OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) := by
   refine ⟨fun o b ho hb hrc _ hle hf0 => ?_, fun o ho hrc _ _ hk => ?_,
     fun o b ho hb hrc _ P R hm a oa hP ha hrca hs _ _ hav hnew hz =>
-      he.keep_guards_excl hA hd.pendWF ho hb hav hnew hz
+      StableReach.keep_guards_excl hd.pendWF ho hav hnew hz
         (((h o b ho hb).1 hrc).1.2.2.2.1 P R hm a oa hP ha hrca hs),
     fun o b ho hb hrc _ P R hm hRx a oa hP ha hrca hs _ _ hav hnew hz =>
-      he.upd_guards_excl hA hd.pendWF ho hb hrc hav hnew hz
+      he.upd_guards_excl hA hd.pendWF ho hb hav hnew hz
         (((h o b ho hb).2 hrc).2 P R hm hRx a oa hP ha hrca hs)⟩
   · rcases ((h o b ho hb).2 hrc).1 with hlt | hpos | hz
     · omega
@@ -753,14 +751,12 @@ theorem RefSwapEffect.refSwapDom_iff {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G 
   ⟨fun ⟨h1, h2, h3, h4⟩ => he.refSwapDom hA hd hidle hroots h1 h2 h3 h4,
     fun h => he.residuals_of_refSwapDom hA hd hidle hroots h⟩
 
-/-- **`hkeep` is its retention**: at a ref exchange, the operations in
-flight well-formed, `RefSwapEffect.refSwapDom`'s `hkeep` (that no
+/-- **`hkeep` is its retention**: the operations in flight well-formed, `RefSwapEffect.refSwapDom`'s `hkeep` (that no
 level's protected object sits in its configuration) is equivalent to its
 conditional form, that each such object is retained after the exchange
-(`RefSwapEffect.keep_guards_excl`: in the configuration it is not). -/
-theorem RefSwapEffect.keep_resid_iff {A : AddrProfile} {Ψ : RetPolicy} {Q G : Nat → Prop}
-    {hf : Nat → Nat} {σ : RunState} {k : RefOp} {s t : CallState} {x : Nat}
-    (he : RefSwapEffect A G k s x t) (hA : σ.At s) (hw : σ.g.PendingWF) :
+(`StableReach.keep_guards_excl`: in the configuration it is not). -/
+theorem StableReach.keep_resid_iff {Ψ : RetPolicy} {Q : Nat → Prop}
+    {hf : Nat → Nat} {σ : RunState} {k : RefOp} {t : CallState} {x : Nat} (hw : σ.g.PendingWF) :
     (∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
       o.1.rc ≤ 0 → k ≠ .put →
       ∀ P R, (P, R) ∈ ((Q, hf) :: Ψ) → ∀ a oa,
@@ -785,7 +781,7 @@ theorem RefSwapEffect.keep_resid_iff {A : AddrProfile} {Ψ : RetPolicy} {Q G : N
   ⟨fun h o b ho hb hrc hk P R hm a oa hP ha hrca hs hRa hsx hav hnew hz =>
       (h o b ho hb hrc hk P R hm a oa hP ha hrca hs hRa hsx hav hnew hz).elim,
     fun h o b ho hb hrc hk P R hm a oa hP ha hrca hs hRa hsx hav hnew hz =>
-      he.keep_guards_excl hA hw ho hb hav hnew hz
+      StableReach.keep_guards_excl hw ho hav hnew hz
         (h o b ho hb hrc hk P R hm a oa hP ha hrca hs hRa hsx hav hnew hz)⟩
 
 /-- **`hupd` is its retention**: at a ref exchange, the operations in
@@ -824,7 +820,7 @@ theorem RefSwapEffect.upd_resid_iff {A : AddrProfile} {Ψ : RetPolicy} {Q G : Na
   ⟨fun h o b ho hb hrc hex P R hm hRx a oa hP ha hrca hs hRa hsx hav hnew hz =>
       (h o b ho hb hrc hex P R hm hRx a oa hP ha hrca hs hRa hsx hav hnew hz).elim,
     fun h o b ho hb hrc hex P R hm hRx a oa hP ha hrca hs hRa hsx hav hnew hz =>
-      he.upd_guards_excl hA hw ho hb hrc hav hnew hz
+      he.upd_guards_excl hA hw ho hb hav hnew hz
         (h o b ho hb hrc hex P R hm hRx a oa hP ha hrca hs hRa hsx hav hnew hz)⟩
 
 end LeanObjectModel

@@ -46,8 +46,12 @@ reference), and `borrow_derived` derives the authority of a store into
 a ref the call reaches only through an owning field of an object it
 holds, by the theorem's edge case.
 
-The derivation does work at states where each residual holds with its
-content: `put_dom2`, a put beside another thread's open get window, whose
+The derivation does work at states where each of the four residuals
+holds with its content, its guards proved (`*P_guards`, `put_guards2`):
+`selfP_dom`,
+a single-threaded ref stored into its own slot, the store's authority an
+owning edge from another object the call reaches (`selfP_edge`,
+`selfP_auth`); `put_dom2`, a put beside another thread's open get window, whose
 window check is computed over the operations in flight
 (`put_content2`); `keepP_dom` and `updP_dom`, a take and a store over the
 slot by which a suspended level retains its object through the ref,
@@ -55,7 +59,7 @@ the object kept by another of the frame's roots (`keepP_retained`,
 `updP_retained`, not through the ref: `keepP_notViaG`, `updP_notViaP`).
 `hkeep` and `hupd` say that no protected object sits in their
 configuration, where the object is retained after the change by no
-stable path (`RefSwapEffect.keep_guards_excl`,
+stable path (`StableReach.keep_guards_excl`,
 `RefSwapEffect.upd_guards_excl`; at the counterexamples `keep_excl`,
 `upd_excl`).
 The residuals are exact (proved: `residuals_of_refSwapDom`): under the
@@ -685,6 +689,94 @@ theorem self_fails : ¬ RSelf (fun _ => 0) sS σS 0x40 tS := fun hself =>
   self_store_needed (self_prem.1.refSwapDom self_prem.2.1 self_prem.2.2.1 self_prem.2.2.2.1
     self_prem.2.2.2.2 hself self_others.1 self_others.2.1 self_others.2.2)
 
+/-! ### `hself` with content: a self-store authorized by a real owning edge -/
+
+/-- The single-threaded ref `x` (`0x40`, the call's, at count 2) holding
+the constructor `a` (`0x80`), whose field is `x`: a cycle. -/
+def lSP : List (Nat × Obj) := [(0x40, refO 2 0x80), (0x80, pO 0x40)]
+
+def VSP : AllocView := ⟨.ofList lSP, [], []⟩
+
+def rdSP : ByteReader := readerOf lSP
+
+def σSP : RunState := mkσ VSP rdSP (heldOf [(0x40, 1)])
+
+def sSP : CallState := CallState.entry [0x40] VSP rdSP
+
+def rdSP' : ByteReader := writeBytes rdSP 0x40 (refO 2 0x40).encode
+
+/-- After the swap storing `x` into its own slot: the call holding `a`,
+not `x`. -/
+def tSP : CallState :=
+  ⟨{ sSP.view with heap := sSP.view.heap.set 0x40 ((refO 2 0x80).1, .sealed .ref 16 [0x40]) }, rdSP',
+    fun q => sSP.held q + (refO 2 0x80).2.refs.count q - (ObjBody.sealed .ref 16 [0x40]).refs.count q,
+    sSP.raw, sSP.resv⟩
+
+theorem discSP : Discipline (fun _ => False) (fun _ => 0) σSP :=
+  disc_of ⟨globalCount_of_check (l := lSP) (by decide), fun _ h => nomatch h⟩
+    (argRefs_le (by decide)) rfl rfl rfl (fun _ _ => rfl) (fun _ _ => rfl)
+
+theorem effSP : RefSwapEffect A (fun _ => False) .swap sSP 0x40 tSP :=
+  ⟨refO 2 0x80, 16, 0x80, 0x40, rdSP', .root (.inl (show 0 < sSP.held 0x40 by decide)), rfl, rfl,
+    ⟨by decide, by decide⟩, .inr (by decide), fun q => by
+      show (ObjBody.sealed .ref 16 [0x40]).refs.count q ≤ argRefs [0x40] q
+      rw [refs_self]
+      by_cases e : q = 0x40
+      · subst e; decide
+      · simp [Ne.symm e],
+    writes16 _ _ _ _ (by decide) (by decide), by decide, rfl⟩
+
+theorem hoSP : σSP.g.V.heap 0x40 = some (refO 2 0x80) := rfl
+
+theorem hbSP : tSP.view.heap 0x40 = some ((refO 2 0x80).1, .sealed .ref 16 [0x40]) := by
+  simp [tSP, LeanHeap.set]
+
+/-- **`hself`'s guards hold at the swap**: `x` at a positive count, the
+new body a reference to `x` itself, the call holding no more of `x` than
+the store takes in, the caller's frame none; so the authority's first two
+disjuncts fail. -/
+theorem selfP_guards :
+    0 < (refO 2 0x80).1.rc ∧ 0 < (ObjBody.sealed .ref 16 [0x40]).refs.count 0x40 ∧
+      sSP.held 0x40 ≤ (ObjBody.sealed .ref 16 [0x40]).refs.count 0x40 ∧ (fun _ : Nat => 0) 0x40 = 0 ∧
+      ¬ ((ObjBody.sealed .ref 16 [0x40]).refs.count 0x40 < sSP.held 0x40 ∨ 0 < (fun _ : Nat => 0) 0x40) := by
+  decide
+
+/-- **The owning edge**: `a`, reached from `x`'s slot, owns its field's
+edge to `x`. -/
+theorem selfP_edge : CallAccessible (fun _ => 0) σSP 0x80 ∧ σSP.g.OwnsEdge 0x80 0x40 :=
+  ⟨.edge (o := refO 2 0x80) (.root (.inl (show 0 < σSP.mine 0x40 + (fun _ : Nat => 0) 0x40 by decide)))
+    rfl (by decide) trivial, pO 0x40, rfl, by decide⟩
+
+/-- **`hself` holds at the swap**, by the owning edge. -/
+theorem selfP_resid : RSelf (fun _ => 0) sSP σSP 0x40 tSP :=
+  fun _ _ _ _ _ _ _ _ => ⟨0x80, by decide, selfP_edge⟩
+
+/-- At the swap, the other three residuals hold: `x` is at a positive
+count, and no level protects anything. -/
+theorem selfP_others : RPut (fun _ => False) (fun _ => False) σSP .swap 0x40 ∧
+    RKeep [] (fun _ => False) (fun _ => 0) σSP .swap 0x40 tSP ∧
+    RUpd [] (fun _ => False) (fun _ => 0) σSP 0x40 tSP :=
+  ⟨fun o ho hrc => by rw [pin hoSP ho] at hrc; exact absurd hrc (by decide),
+    fun o _ ho _ hrc => by rw [pin hoSP ho] at hrc; exact absurd hrc (by decide),
+    fun _ _ _ _ _ _ P R hm _ _ _ hP => by rw [List.mem_singleton] at hm; cases hm; exact hP.elim⟩
+
+theorem selfP_prem :
+    RPrem (fun _ => False) (fun _ => False) (fun _ => 0) (fun _ => False) .swap sSP σSP 0x40 tSP :=
+  ⟨effSP, mkσ_at _ _ _, discSP, GState.callIdle_nil rfl, fun _ h => h.elim⟩
+
+/-- **The self-store's domain derived**, its four residuals holding. -/
+theorem selfP_dom : RefSwapDom [] (fun _ => False) (fun _ => 0) sSP.held σSP .swap 0x40 tSP :=
+  selfP_prem.1.refSwapDom selfP_prem.2.1 selfP_prem.2.2.1 selfP_prem.2.2.2.1 selfP_prem.2.2.2.2
+    selfP_resid selfP_others.1 selfP_others.2.1 selfP_others.2.2
+
+/-- **The self-store's authority is the owning edge**: from the derived
+domain, the first two disjuncts failing (`selfP_guards`). -/
+theorem selfP_auth : ∃ z, z ≠ 0x40 ∧ CallAccessible (fun _ => 0) σSP z ∧ σSP.g.OwnsEdge z 0x40 := by
+  rcases ((selfP_dom _ _ hoSP hbSP).2 (by decide)).1 with h | h | h
+  · exact absurd (.inl h) selfP_guards.2.2.2.2
+  · exact absurd (.inr h) selfP_guards.2.2.2.2
+  · exact h
+
 /-! ## `hupd`: a level's retention across a single-threaded store -/
 
 /-- The single-threaded ref `p` (`0x40`, the call's and its caller's
@@ -1140,14 +1232,14 @@ theorem updP_notViaP : ¬ OwnedReach gUP'.logHeap.stable gUP'.L (fun _ => True) 
 
 /-- **At the counterexamples the configuration occurs**: `keep_fails`'
 take and `upd_fails`' store meet every guard, and there the theorems
-`RefSwapEffect.keep_guards_excl` and `RefSwapEffect.upd_guards_excl`
+`StableReach.keep_guards_excl` and `RefSwapEffect.upd_guards_excl`
 refute retention after, as `keep_needed` and `upd_needed` find. -/
 theorem keep_excl : ¬ StableReach RK gK' 0x80 :=
-  effK.keep_guards_excl (mkσ_at _ _ _) discK.pendWF hoK hbK keep_noAvoid keep_noNew
+  StableReach.keep_guards_excl discK.pendWF hoK keep_noAvoid keep_noNew
     ⟨0x80, by decide, by decide, .root rfl⟩
 
 theorem upd_excl : ¬ StableReach RU gU' 0x180 :=
-  effU.upd_guards_excl (mkσ_at _ _ _) discU.pendWF hoU hbU (by decide) upd_gates.2 upd_noNew
+  effU.upd_guards_excl (mkσ_at _ _ _) discU.pendWF hoU hbU upd_gates.2 upd_noNew
     ⟨0x180, by decide, by decide, .root rfl⟩
 
 /-! ## The derivation used -/
