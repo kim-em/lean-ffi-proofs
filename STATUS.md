@@ -5023,7 +5023,8 @@ and its exit are on main.
     env-only trace of it is a `GRunS.Seq` one. No merged statement
     changes; `LeanObjectModel.lean` gains one import, checked by
     `scripts/check_statements.py --umbrella`.
-  - Deferred, each owned by Interference, in this order:
+  - The later parts, each owned by Interference, in this order (the
+    first closed, the rest deferred):
     - OP3-5-REL (closed: #207, #209, #213): the call's split drop as an
       own edge of the spine (its test of the never-freed band, then its
       `fetch_add`), with the phase recording the drop in flight.
@@ -5226,27 +5227,37 @@ and its exit are on main.
   marks, RelySteps.lean:3046-3057.)
 
   The runtime never produces this. An acquisition is opened only by
-  `PendStepX.begin` (EnvStepX.lean:255), whose check found the count
-  shared, so no realizable execution has such a record on an unshared
-  lifetime.
+  `PendStepX.begin` (EnvStepX.lean:255; `PendStep.begin` in the unsplit
+  rely), at a shared count (`rcStuckSt < rc < 0`), and the runtime never
+  returns a shared object to a single-threaded count while it is live,
+  so no realizable execution has such a record on an unshared lifetime.
 
-  The admission is conservative. The rely and the run's entry are
-  over-approximations, and the guarantees quantify over every admitted
-  run (`DisciplineS.seq`, GRunS.lean:120, DisciplineS.lean:4766).
-  Admitting an unrealizable entry adds runs a guarantee must cover and
-  removes none, so no merged theorem is made false by it.
+  The admission is conservative for the guarantees that take the entry
+  as a hypothesis and quantify over the admitted runs, such as
+  `DisciplineS.seq` (DisciplineS.lean:4766, over `GRunS.Seq`): a broader
+  entry only adds cases they must cover. The argument does not extend to
+  statements that exclude a state or a run, such as a negative test over
+  discipline-seeded runs, for which a broader admission could only make
+  the exclusion harder to prove. No merged theorem is contradicted by
+  the example under the current definitions. A shared-target condition
+  addresses this entry's defect; it does not by itself make entries
+  realizable.
 
   Rule: a new contract that needs realizable entries (that every open
   acquisition's target is shared) states a shared-target entry condition
   under a new name in its own definitions. It does not tighten
   `PendingOp.OK`.
 
-  Fixture search: there are 11 fixtures in tests/LeanObjectModelTests
-  with an open `.acquire` record, in BigTemp, CrossBorrow (2),
-  MarkEvent, OwnApply, RelyAccess, RelySteps (3) and StaleInc, plus
-  BigTemp's post-commit state. Every target is MT-shared, with a count
-  below 0 (or `LEAN_RC_STICKY`, at StaleInc). None relies on an
-  unrealizable entry.
+  Fixture search: ten source sites in tests/LeanObjectModelTests
+  introduce an open `.acquire` record into a fixture state
+  (BigTemp:2007, CrossBorrow:58 and 233, MarkEvent:1592, OwnApply:1287,
+  RelyAccess:2127, RelySteps:3843, 3970 and 4084, StaleInc:210), some
+  feeding several states (CrossBorrow's `op` four of them); BigTemp's
+  post-commit state (2011) has the record erased. Every target is
+  MT-shared, at a count below 0 (`LEAN_RC_STICKY` at StaleInc), so no
+  fixture has an open acquisition on an unshared target. (MarkEvent's
+  record deliberately fails `PendingOp.OK` by its lender, not by its
+  target.)
 - IRUN-BUILD-HPUT (owner: Interference; open, pending Kim's decision): a
   put whose target can carry a get window is not liftable through the
   headline builders. `IRun.iLiftsRLe_fast` and `IRun.iLiftsRLe_marks`,
