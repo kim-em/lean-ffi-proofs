@@ -18,9 +18,9 @@ before the step:
   reaches is shared, off the deletion list and no marking's
   (`DisciplineS.reach_shared`): the target is shared (its count in the
   split band), the call reaches it with no marking of its own, and the
-  shared closure carries sharedness along owning edges. So the other
-  threads' new reach through the call's former reference
-  (`AccessibleS` may gain the target) finds nothing unshared, and the
+  shared closure carries sharedness along owning edges. So what
+  `AccessibleS` may newly reach through the call's former reference (the
+  target and its owning reach) is nothing unshared, and the
   operations' new reach (`PendReach`) nothing marked or reserved;
 - `OwnRel.commit_disc`: the nonfinal landing is another thread's step as
   the rely models it (`OtherStepP`, a `PendStep.relCommit`), between the

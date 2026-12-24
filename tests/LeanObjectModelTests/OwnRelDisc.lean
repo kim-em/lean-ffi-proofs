@@ -40,16 +40,19 @@ Counterparts, where a guard does work:
   at `LEAN_RC_STICKY_DROP` with a skipped increment, in the discipline
   (`discK`); with the call's reference parked one more release in flight
   exceeds the bound.
-- **No own step drops a parked reference** (`whole_needs_ref`): after the
+- **No writer-free own step drops a parked reference** (`whole_needs_ref`): after the
   check the call holds none of the box, so no step of the call's
   attributing it no writer consumes it (`OwnStepS.nil_consumed`); the
   final's adapter returns the reference first.
 - **No nonfinal landing at `-1`** (`Final.no_commit_at_final`): the
   commit's band; at the final's source only the final lands.
 - `OwnRel`'s own rejections (`no_check_band`, `no_commit`,
-  `no_commit_other`, `Final.final_no_rec`) exclude the arms off their
+  `no_commit_other`, `Final.final_no_rec`) exclude some arms off their
   domains. `OwnRel.commit_disc` and `OwnRel.final_disc` take no premise
-  beyond the discipline, so these domain guards are their only ones.
+  beyond the `OwnRel` step and the discipline, so the guards that do work
+  for them are the step's constructor premises (these, and the count
+  word, update, `DropPreGlobal` and `DecRefCold` outcome, which the
+  fixtures supply).
 -/
 
 namespace LeanObjectModelTests.OwnRelDisc
@@ -274,7 +277,8 @@ theorem disc_whole : DisciplineS (fun _ => False) (fun _ => False) hf []
   (DisciplineS.iff_nil.mpr discW).ownStepS (s₁ := ⟨gW', m₁, fun _ => False, fun _ => False⟩)
     whole_ownStep (fun _ h => h) (fun _ h => h.elim)
 
-/-- **Counterpart: no own step drops a parked reference.** After the check
+/-- **Counterpart: no own step attributing the call no writer drops a
+parked reference.** After the check
 (`checkR`'s endpoint) the call's reference is in its record, the call
 holding none of the box: no step of the call's attributing it no writer
 consumes it (`OwnStepS.nil_consumed`), so `whole_SD`'s drop is no step
