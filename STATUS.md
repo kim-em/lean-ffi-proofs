@@ -5137,10 +5137,13 @@ and its exit are on main.
     entry spend the spend actually incurred, `EpisodeReplay`'s module
     docstring).
     (`scalarFill_ok`); `TempRunS`' sequenced runs are scalar
-    `TempRunOn` runs (`TempRunS.toScalarRun`), and a segment of the
+    `TempRunOn` runs (`TempRunS.toScalarRun`, at `Q₀ = Q`, `P = ⊥`,
+    with a sequencing witness, the discipline at the empty writer index,
+    and valid entry holders and temporary count), and a segment of the
     call's own steps labelled by the scalar fill is one
     (`TempRunOn.scalarFill`, tested on a concrete fill as a closed run).
-    Not yet: RELAXRF-DROP and OP3-5-DEL.
+    Not yet: OP3-5-WRITERS (the excluded calls embedded, closing
+    TEMPRUNS-WRITERS), RELAXRF-DROP and OP3-5-DEL.
 - TEMPRUNS-WRITERS (owner: Interference). `TempRunS` attributes the call
   no writer (`cw = ⊥`), so a big-number call that runs one is outside it.
   A writer, as `cw` tracks it, is an edge writer's record
@@ -5207,19 +5210,22 @@ and its exit are on main.
   `TempRunOn.boundary_sign`, at the end of a run from a closed start at
   a closed log, are in; for the exit condition above,
   `TempRunOn.boundary_sign` supplies the sign theorem once those calls
-  are embedded. `TempRunS`' runs
-  embed (`TempRunS.toScalarRun`) and a segment of the call's own steps
+  are embedded. `TempRunS`' runs embed (`TempRunS.toScalarRun`, at
+  `Q₀ = Q`, `P = ⊥`, with a sequencing witness, the discipline at the
+  empty writer index, and valid entry holders and temporary count) and a segment of the call's own steps
   labelled by the scalar fill is a scalar `TempRunOn` run
   (`TempRunOn.scalarFill`). OP3-5-TEMP delivers the interface and sign
   theorem only: the excluded calls are not yet represented (the
   big-number calls and `toDecimal`'s split path as `TempRunOn` runs),
   so TEMPRUNS-WRITERS stays open after it, and closes with OP3-5-WRITERS
   (owner: Interference), the next PR, when that exit condition is met.
-  The 13 trusted definitions need no change for it: a labelling of
-  `toDecimal`'s split path at `10^3999` (the borrowed retain's check and
-  landing, `own` for the division's and the chunks' private work, its
-  drop of `a` an `atomic` `dec`, each padding fill `ScalarFillLab`'s
-  start, stores and finish with no events) uses the existing arms.
+  The 13 trusted definitions need no change for it: a labelling sketch
+  of `toDecimal`'s split path at `10^3999` (the borrowed retain's check
+  and landing, `own` for the division's and the chunks' private work,
+  its drop of `a` an `atomic` `dec` in the model's whole-drop
+  abstraction at a shared count, or the split release's `relCheck` and
+  `relLand`, each padding fill `ScalarFillLab`'s start, stores and
+  finish with no events) uses the existing arms.
   Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
 - TEMPRUNS-SPARE (owner: Interference). A coverage gap, not a
   soundness gap: `TempRunS` cannot label a whole drop of a reference to

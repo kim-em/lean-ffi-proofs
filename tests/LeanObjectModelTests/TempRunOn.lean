@@ -655,8 +655,9 @@ field the box `0x40`, the tracked argument. The call's store
 which exists, `wfd`) adopts `P₂`, whose fields are the box and `C`: it
 consumes the call's reference to `C` without freeing it. With `C` a
 holder of the accounting, no arm labels that edge: `own` and `store`
-consume no holder's reference, `retire` and `dropStored` free the one
-they consume. -/
+consume no holder's reference, and `retire` and `dropStored` consume
+exactly one holder's reference, while the store consumes references to
+both `C` and the box. -/
 
 section HolderStore
 
