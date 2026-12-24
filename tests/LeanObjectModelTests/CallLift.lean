@@ -406,35 +406,41 @@ From a laid-out state of the discipline with well-formed tokens, a legal
 operation whose clause fails: the discipline, the layout, the tokens and
 the operation's rules do not give it. -/
 
-/-- The discipline for nothing protected, the caller holding nothing, at
-a state with no deletion, marking, token, `stale` or attributed entry,
-what the call reaches single-threaded the thread's alone (`htl`: not
-implied by the rest, `LeanObjectModelTests.ThreadLocal.count2_not_threadLocal`,
-an object at count 2 the call and another thread hold one reference
-each to). -/
-theorem disc_of {g : GState} {mine : Nat → Nat} (hinv : g.Inv) (hle : ∀ q, mine q ≤ g.held q)
+/-- **The discipline at a state with nothing in flight**: no deletion,
+marking, token, `stale` or attributed entry, the call's references and
+its caller's frame `hf` within the held ones, what `Q` protects present,
+not being deleted, at a negative count retained by the frame and at an
+unshared one out of the other threads' reach, and what the call reaches
+single-threaded the thread's alone (`htl`). -/
+theorem disc_gen {Q : Nat → Prop} {g : GState} {mine hf : Nat → Nat} (hinv : g.Inv)
+    (hle : ∀ q, mine q + hf q ≤ g.held q)
     (hD : g.D = []) (hdels : g.dels = []) (hm : g.marks = [])
     (hst : ∀ y x, g.L.count (.stale y x) = 0) (he : ∀ r a, g.L.count (.edgeInc r a) = 0)
+    (hpres : ∀ a, Q a → (g.V.heap a).isSome)
+    (hret : ∀ a o, Q a → g.V.heap a = some o → o.1.rc < 0 → StableReach hf g a)
+    (hown : ∀ a o, Q a → g.V.heap a = some o → isUnshared o.1.rc = true →
+      ¬ Accessible hf ⟨g, mine, fun _ => False, fun _ => False⟩ a ∧
+        ¬ DelAccess ⟨g, mine, fun _ => False, fun _ => False⟩ a)
     (hp : g.pend = [] := by rfl)
     (hi : ∀ a, g.L.count (.incPending a) = 0 := by intro a; first | rfl | simp)
     (hlw : g.LedgerWF := by exact GState.ledgerWF_of_clean)
     (hsc : g.SharedClosed := by exact GState.sharedClosed_of_ofList _)
-    (htl : RunState.ThreadLocal (fun _ => 0) ⟨g, mine, fun _ => False, fun _ => False⟩ := by
+    (htl : RunState.ThreadLocal hf ⟨g, mine, fun _ => False, fun _ => False⟩ := by
       first | exact RunState.threadLocal_of_allShared _ | exact RunState.threadLocal_of_ofList _) :
-    Discipline (fun _ => False) (fun _ => 0) ⟨g, mine, fun _ => False, fun _ => False⟩ where
+    Discipline Q hf ⟨g, mine, fun _ => False, fun _ => False⟩ where
   inv := hinv
-  markHeld_le := RunState.markHeld_le_of_nil hm fun q => hle q
-  committed := RunState.committed_of_nil hm (fun q => hle q) hp hi
+  markHeld_le := RunState.markHeld_le_of_nil hm hle
+  committed := RunState.committed_of_nil hm hle hp hi
   pendWF := GState.PendingWF.nil hp hi (by rw [hdels]; rfl) (by rw [hm]; rfl)
   pendPublic := GState.pendPublic_nil hp
   ledgerWF := hlw
   winNotQ := GState.winNotQ_of_nil hp
   sharedClosed := hsc
   threadLocal := htl
-  present _ h := h.elim
-  notDeleting _ h := h.elim
-  retained _ _ h := h.elim
-  owned _ _ h := h.elim
+  present := hpres
+  notDeleting a _ := by show a ∉ g.D; rw [hD]; exact List.not_mem_nil
+  retained := hret
+  owned := hown
   staleSource y x h := absurd (hst y x) (Nat.pos_iff_ne_zero.mp h)
   pendingEdge := .of_nil hp he
   deletions := .empty hD hdels
@@ -449,6 +455,25 @@ theorem disc_of {g : GState} {mine : Nat → Nat} (hinv : g.Inv) (hle : ∀ q, m
   callParked := (GState.callIdle_nil hm).callParked_le _
   callMark := (GState.callIdle_nil hm).callMark
   callOne := (GState.callIdle_nil hm).callOne
+
+/-- The discipline for nothing protected, the caller holding nothing, at
+a state with no deletion, marking, token, `stale` or attributed entry,
+what the call reaches single-threaded the thread's alone (`htl`: not
+implied by the rest, `LeanObjectModelTests.ThreadLocal.count2_not_threadLocal`,
+an object at count 2 the call and another thread hold one reference
+each to): `disc_gen` at `Q = ⊥` and the frame `0`. -/
+theorem disc_of {g : GState} {mine : Nat → Nat} (hinv : g.Inv) (hle : ∀ q, mine q ≤ g.held q)
+    (hD : g.D = []) (hdels : g.dels = []) (hm : g.marks = [])
+    (hst : ∀ y x, g.L.count (.stale y x) = 0) (he : ∀ r a, g.L.count (.edgeInc r a) = 0)
+    (hp : g.pend = [] := by rfl)
+    (hi : ∀ a, g.L.count (.incPending a) = 0 := by intro a; first | rfl | simp)
+    (hlw : g.LedgerWF := by exact GState.ledgerWF_of_clean)
+    (hsc : g.SharedClosed := by exact GState.sharedClosed_of_ofList _)
+    (htl : RunState.ThreadLocal (fun _ => 0) ⟨g, mine, fun _ => False, fun _ => False⟩ := by
+      first | exact RunState.threadLocal_of_allShared _ | exact RunState.threadLocal_of_ofList _) :
+    Discipline (fun _ => False) (fun _ => 0) ⟨g, mine, fun _ => False, fun _ => False⟩ :=
+  disc_gen hinv (fun q => hle q) hD hdels hm hst he (fun _ h => h.elim) (fun _ _ h => h.elim)
+    (fun _ _ h => h.elim) hp hi hlw hsc htl
 
 theorem single_heap {a c : Nat} {o o' : Obj} (h : LeanHeap.ofList [(a, o)] c = some o') :
     c = a ∧ o' = o := by

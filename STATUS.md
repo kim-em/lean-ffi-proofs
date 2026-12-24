@@ -1969,6 +1969,53 @@ and its exit are on main.
     other threads' steps `OtherStepB` ones from a state of the
     discipline. Marks and ref exchanges among the events are
     IRUN-BUILD-2's.
+    REFSWAPDOM-DERIVE (`LeanObjectModel/RefSwapDomDerive.lean`, theorems
+    only) derives a ref exchange's domain (`RefSwapDom`, the call's
+    references its authority) from the contract's `RefSwapEffect` at
+    the run state at the exchange's call state, the discipline, the call
+    idle and its globals rooted (`RefSwapEffect.refSwapDom`): the shape,
+    the guard, the closure over the stored word (`RefSwapPath`,
+    `DisciplineP.reach_shared`), the lender check, a put's window check
+    on an unshared ref or where a window would be a `Q`-object's not of
+    `Pw` (`DisciplineP.winNotQ`), the store's authority where the stored
+    count is short of the call's, the frame holds the ref, or the ref
+    keeps no stored reference to itself (an owning edge from what the
+    call reads, `Reachable.last_edge`,
+    `DisciplineP.ownsEdge_of_callAccessible`), and retention across the
+    exchange off the stable paths that leave the ref by a slot it drops
+    (`RetPolicy.keeps_refExchange`, `UpdateKeeps.of_refStore`, a path
+    avoiding the ref kept, `StableReach.keep_of_avoid`, and one through
+    its new slot, `StableReach.keep_via_new`, an exclusive ref on no
+    checked level's stable path). Four residuals stay
+    premises, each shown needed at a state meeting every other
+    hypothesis (the two retention ones on a nested call's stack: the
+    suspended level's frame within the active one, its protected object
+    among the active one's)
+    (`tests/LeanObjectModelTests/RefSwapDomDerive.lean`: `self_fails`, a
+    single-threaded ref stored into itself; `put_fails`, a put under an
+    open get window; `keep_fails` and `upd_fails`, a level's retention
+    through the slot a take or a store drops), and the derivation is
+    used with all four discharged (`atomic_derived`, `st_derived`,
+    `borrow_derived`), and at states where each of the four holds with
+    content: `selfP_dom`, a single-threaded ref stored into its own
+    slot, authorized by an owning edge from another object the call
+    reaches (`selfP_auth`); `put_dom2`, a put beside another thread's open get window, its
+    window check computed over the operations in flight; `keepP_dom`
+    and `updP_dom`, a take and a store over the slot by which a
+    suspended level retains its object, the object kept by another of
+    the frame's roots, not through the ref (`keepP_retained`,
+    `keepP_notViaG`, `updP_retained`, `updP_notViaP`). The retention
+    residuals, `hkeep` and `hupd`, say that no protected object sits in
+    the configuration where the derivation cannot keep it: there it is
+    retained after the change by no stable path
+    (`StableReach.keep_guards_excl`, `RefSwapEffect.upd_guards_excl`),
+    so each is equivalent to the retention it stands for
+    (`StableReach.keep_resid_iff`, `RefSwapEffect.upd_resid_iff`).
+    The residuals are exact (proved:
+    `residuals_of_refSwapDom`): under the theorem's other premises
+    their conjunction is `RefSwapDom` (`RefSwapEffect.refSwapDom_iff`).
+    IRUN-BUILD-2a is to consume it directly
+    (`SwapReady.dom`, on its branch).
     Tests (`tests/LeanObjectModelTests/MarkEvent.lean`): the sticky
     reset's mark as a segment, its contract return, a lifted run of
     `[mark]` and `ILifts.run`'s end; a scalar root's fast path; a mark
