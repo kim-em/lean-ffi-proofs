@@ -5177,19 +5177,33 @@ and its exit are on main.
   result and take no `RuntimeEnv.Packable` premise, so a run from a seed
   of packable objects can publish a tracked object at or above `2 ^ 48`
   (a copy at `2 ^ 48` on `aarch64_va52`, then a constructor at `0x40`
-  adopting it as its one field). A drop of the constructor would free
-  the copy as a non-root, which `DropFrees` rejects (`Packable`), so it
-  is not a step, while the pinned runtime frees both (the worklist links
-  the copy to the empty list's null head, object.cpp:317-333, 469-483).
-  The theorems whose seed is the discipline alone (`GRun.call`,
-  `GRun.callMut`, `GRun.callMutP`, `TRun.discipline_posts`) make no
-  claim about such runs. Seeds that exclude them: `DropStorage`
-  (`CallInv.storage`: `LegalRun.summary`, `CallPost.summary`,
-  `Apply.entryOK`, `Apply.entryOKX`, `Apply.globalInv`), the lift's
-  storage (`LiftEntry`, `LiftAt`, `LiftAtLe`: `LegalRun.liftOwn_entry`,
-  `IRun.iLifts`), `RuntimeEnv.Packable` (the sequential application and
-  thunk theorems) and `A.top ≤ 2 ^ 48` (`IRun.iLiftsRLe_ownEnv`). At
-  `x86_64_4level`, both adapters' profile, and at `aarch64_va48`, no
+  adopting it as its one field). A whole drop of the constructor (the
+  primitives `decRef`/`decRefCold`, `Prim` and `PrimX`: every drop the
+  call makes, its own steps having no deletion arm, and another
+  thread's whole drop) would free the copy as a non-root, which
+  `DropFrees` rejects (`Packable`), so it is not a step, while the
+  pinned runtime frees both (the worklist links the copy to the empty
+  list's null head, object.cpp:317-333, 469-483). Another thread's
+  split deletion (`EnvStepP.del`, `EnvStepX.del`: `DelStep.scanFinal`
+  asks `Packable` of the previous head only, and `DelStep.pop` takes
+  the head's full address) does admit it. Theorems whose seed is the
+  discipline alone, such as `GRun.call`, `GRun.callMut`,
+  `GRun.callMutP`, `GRun.callMutP_lent`, `GRun.callMutIdle`,
+  `GRun.callPrim`, `GRun.accounting_discipline`,
+  `TRun.accounting_discipline` and `TRun.discipline_posts`, make no
+  claim about a run in which such an object is freed by a whole drop.
+  Seeds that exclude it, for the objects the call's held references and
+  declared globals reach: `CallInv.storage` (`DropStorage`), taken
+  directly by `LegalRun.summary` and through `EntryOK` by
+  `CallPost.summary`, `Apply.entryOK` and `Apply.entryOKX`, with a
+  thunk root's separate `DropStorage` premise in the thunk theorems;
+  `CallState.ReadsLaid.storage` (`Apply.globalInv`); the lift's storage
+  (`LiftEntry` in `LegalRun.liftOwn_entry`, `LiftAt` in `IRun.iLifts`
+  at its initial own event and through its restarts, `LiftAtLe` in the
+  `Le` lift variants); `RuntimeEnv.Packable`, which constrains the
+  positive-size grants of the sequential application and thunk
+  theorems' environment; and `A.top ≤ 2 ^ 48` (`IRun.iLiftsRLe_ownEnv`).
+  At `x86_64_4level`, both adapters' profile, and at `aarch64_va48`, no
   such object exists. The options for that decision: a trusted
   `RuntimeEnv.Packable`-style premise on those steps, with this note and
   a check of mimalloc's address hints; restricting the global results to
