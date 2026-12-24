@@ -23,9 +23,9 @@ on both sides:
   (`swapReady`), and `hkeep` is discharged there by an actual
   argument: the frame also holds the constructor `r` (`0xC0`) whose
   field is `w`, so `w` is reached from another of the frame's roots
-  avoiding `g` at every such state (`avoid`: `r`'s slot is no `stale`
-  entry, since `r` is visible and off the deletion list, `staleSource`
-  and `Retained.notD`). The run goes through both headline builders,
+  avoiding `g` at every such state (`avoid`, by `avoidOf`: a held
+  object's slot is no `stale` entry, `staleFree`, by
+  `DisciplineP.noStale`). The run goes through both headline builders,
   `IRun.iLiftsRLe_fast` and `IRun.iLiftsRLe_marks` (it has no mark), and
   to its end (`ILiftsR.run`). For this take, `hself` and `hupd` are off
   their count guard (`g` at `-2`) and `hput` off its operation guard.
@@ -46,19 +46,35 @@ on both sides:
   `notReadyDomU`).
 * **A self-store lifts, by `hself`** (`liftsFastS`, `liftsMarksS`,
   `runFastS`): the single-threaded ref `x` (`0x40`) swapped into its own
-  slot, the frame holding nothing, the call no more of `x` than the new
-  body (`selfGuards`). At every state, the constructor `a` (`0x80`),
-  which `x` holds and whose field is `x`, is reached by the call and owns
-  its edge to `x` (`selfEdge`), so `hself` has content and needs no
-  impossibility theorem.
+  slot, the frame holding nothing of `x`, the call no more of `x` than the
+  new body (`selfGuards`), `w` (`0xC0`) protected by the active level and
+  a suspended one. At every state, the constructor `a` (`0x80`), which `x`
+  holds and whose field is `x`, is reached by the call and owns its edge
+  to `x` (`selfEdge`), so `hself` has content and needs no impossibility
+  theorem. `hupd` is asked too, and discharged by `w` being a root of the
+  frame.
+* **Without an owning edge, the guard refuses a self-store**
+  (`notReadySN`, `notReadyDomSN`): REFSWAPDOM-DERIVE's put of the
+  single-threaded null ref `x` into its own slot, the call's only
+  reference, the frame none, no other object: `hself` fails at the call's
+  start.
+* **A guarded put lifts, by `hput`** (`liftsFastP`, `liftsMarksP`,
+  `runFastP`): the scalar `3` put into the multi-threaded null ref `x`
+  (`0x40`, count `-1`), held only by the call and by no slot, `w`
+  (`0x80`) protected. `x` is at a nonpositive count, shared, outside `Q`
+  (`putGuards`), so `hput` asks at every state for no get window on `x`
+  (`noWindowP`): no object has a slot to `x` to lend through, `x` is not
+  persistent, and a reference parked to `x` beside the call's one is
+  excluded (`DisciplineP.parked_not_exhausts`).
 * **`hput` visibly works** (`put_notReady`, `put_notReadyDom`):
   `GetWindow.lean`'s put into the persistent ref `g` (`0x100`) whose slot
   another thread's open get window emptied, at `Q = ⊥`. `τJ` is a state
   at the call state of everything `SwapReady` asks but `hput`
   (`RefSwapDomDerive.put_fails`), so the put is not `SwapReady`. A put
   into a shared ref at a nonpositive count, outside `Q` or inside `Pw`,
-  is `SwapReady` only where no state of the discipline at its call state
-  has a get window open on it.
+  is `SwapReady` only where no state `SwapReady` asks about (at its call
+  state, of the discipline, laid out, with well-formed tokens, carrying
+  `RestartOK`, idle) has a get window open on it.
 -/
 
 namespace LeanObjectModelTests.IRunBuildGuarded
@@ -66,7 +82,7 @@ namespace LeanObjectModelTests.IRunBuildGuarded
 open LeanObjectModel LeanObjectModelTests LeanObjectModelTests.GlobalInv
 open LeanObjectModelTests.RefSwapDomDerive (refO cO pO refs_null refs_3 refs_self writes16 pin mkσ mkσ_at
   le_held_two reach_within not_reach_of_no_root)
-open LeanObjectModelTests.CallLift (disc_gen disc_of argRefs_le)
+open LeanObjectModelTests.CallLift (disc_gen disc_of argRefs_le argRefs_ne single_heap)
 
 private abbrev A : AddrProfile := .aarch64_va48
 
@@ -312,8 +328,9 @@ configuration occurs at the call's start (`notReadyU`). -/
 
 section Upd
 
-def lU : List (Nat × Obj) :=
-  [(0x40, refO 2 0x100), (0x100, refO 1 0x180), (0x180, cO (-2)), (0x1C0, pO 0x180)]
+/-- REFSWAPDOM-DERIVE's `hupd` heap (`RefSwapDomDerive.lUP`), here in a
+backed view. -/
+abbrev lU : List (Nat × Obj) := RefSwapDomDerive.lUP
 
 def VU : AllocView := BackedFixture.backedOf lU
 
@@ -347,7 +364,7 @@ theorem heap_casesU {c : Nat} {o : Obj} (h : sU.view.heap c = some o) :
     (c = 0x40 ∧ o = refO 2 0x100) ∨ (c = 0x100 ∧ o = refO 1 0x180) ∨ (c = 0x180 ∧ o = cO (-2)) ∨
       (c = 0x1C0 ∧ o = pO 0x180) := by
   have hm := mem_of_lookup (l := lU) h
-  simp only [lU, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
+  simp only [lU, RefSwapDomDerive.lUP, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
   exact hm
 
 theorem hoU : κU.g.V.heap 0x100 = some (refO 1 0x180) := rfl
@@ -508,28 +525,44 @@ theorem notReadyDomU :
 
 end Upd
 
+/-- The call's reference to `0x40` and a frame holding none of it and at
+most `r` once, within `0x40` and `r` held once each. -/
+theorem le_held_one {hf : Nat → Nat} {r : Nat} (h40 : hf 0x40 = 0) (hrr : hf r ≤ 1)
+    (hne : ∀ q, q ≠ 0x40 → q ≠ r → hf q = 0) (q : Nat) :
+    argRefs [0x40] q + hf q ≤ heldOf [(0x40, 1), (r, 1)] q := by
+  by_cases e : q = 0x40
+  · subst e; have : argRefs [0x40] 0x40 = 1 := by decide
+    rw [this, h40]; simp [heldOf]
+  · rw [argRefs_ne e]
+    by_cases e' : q = r
+    · subst e'; have hb : (q == 0x40) = false := beq_false_of_ne e
+      simp [heldOf, List.lookup, hb]; omega
+    · rw [hne q e e']; exact Nat.zero_le _
+
 /-! ## A self-store authorized by an owning edge lifts (`hself`)
 
 The single-threaded ref `x` (`0x40`, count 2, the call's once) holds the
-constructor `a` (`0x80`, count 1), whose field is `x`. The call swaps `x`
-into its own slot: the new body refers to `x`, the call holds no more of
-`x` than the store takes in, and the frame holds nothing, so `hself` asks,
-at every state, for a `z ≠ x` the call reaches with an owning edge to
-`x`. `a` is one at every such state (`selfEdge`): reached from the
-call's `x` by `x`'s slot (no `stale` slot from a held object,
+constructor `a` (`0x80`, count 1), whose field is `x`; the frame holds
+the protected `w` (`0xC0`, multi-threaded at `-1`) and nothing of `x`.
+The call swaps `x` into its own slot: the new body refers to `x`, the
+call holds no more of `x` than the new body, and the frame none of it,
+so `hself` asks, at every state, for a `z ≠ x` the call reaches with an
+owning edge to `x`. `a` is one at every such state (`selfEdge`): reached
+from the call's `x` by `x`'s slot (a held object has no `stale` slot,
 `staleFree`), and owning its field's edge
-(`DisciplineP.ownsEdge_of_callAccessible`). So no impossibility theorem
-is needed: `hself` has content. -/
+(`DisciplineP.ownsEdge_of_callAccessible`). So `hself` has content and
+needs no impossibility theorem. `hupd` is asked too (`x` at a positive
+count, not exclusive, `a`'s field): `w` is a root of the frame. -/
 
 section Self
 
-def lS : List (Nat × Obj) := [(0x40, refO 2 0x80), (0x80, pO 0x40)]
+def lS : List (Nat × Obj) := [(0x40, refO 2 0x80), (0x80, pO 0x40), (0xC0, cO (-1))]
 
 def VS : AllocView := BackedFixture.backedOf lS
 
 def rdS : ByteReader := readerOf lS
 
-def κS : RunState := mkσ VS rdS (heldOf [(0x40, 1)])
+def κS : RunState := mkσ VS rdS (heldOf [(0x40, 1), (0xC0, 1)])
 
 def sS : CallState := CallState.entry [0x40] VS rdS
 
@@ -542,10 +575,17 @@ def tS : CallState :=
     fun q => sS.held q + (refO 2 0x80).2.refs.count q - (ObjBody.sealed .ref 16 [0x40]).refs.count q,
     sS.raw, sS.resv⟩
 
-abbrev hfS : Nat → Nat := fun _ => 0
+/-- What the call protects: `w`. -/
+abbrev QS : Nat → Prop := (· = 0xC0)
+
+/-- The caller's frame holding `w`, nothing of `x`. -/
+def hfS : Nat → Nat := fun q => if q = 0xC0 then 1 else 0
+
+/-- A suspended level with the frame `hfS`, protecting `w`. -/
+abbrev ΨS : RetPolicy := [(QS, hfS)]
 
 theorem heap_casesS {c : Nat} {o : Obj} (h : sS.view.heap c = some o) :
-    (c = 0x40 ∧ o = refO 2 0x80) ∨ (c = 0x80 ∧ o = pO 0x40) := by
+    (c = 0x40 ∧ o = refO 2 0x80) ∨ (c = 0x80 ∧ o = pO 0x40) ∨ (c = 0xC0 ∧ o = cO (-1)) := by
   have hm := mem_of_lookup (l := lS) h
   simp only [lS, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
   exact hm
@@ -566,9 +606,14 @@ theorem effS : RefSwapEffect A (fun _ => False) .swap sS 0x40 tS :=
 theorem runS {E : RuntimeEnv A} : IRun E (fun _ => False) sS [.refSwap .swap 0x40 tS] tS :=
   .refSwap effS (.nil _)
 
-theorem discS : Discipline (fun _ => False) hfS κS :=
-  disc_of ⟨globalCount_of_check (l := lS) (by decide), fun _ h => nomatch h⟩
-    (argRefs_le (by decide)) rfl rfl rfl (fun _ _ => rfl) (fun _ _ => rfl)
+theorem discS : Discipline QS hfS κS :=
+  disc_gen ⟨globalCount_of_check (l := lS) (by decide), fun _ h => nomatch h⟩
+    (le_held_one (by decide) (by decide) fun q e e' => by simp [hfS, e'])
+    rfl rfl rfl (fun _ _ => rfl) (fun _ _ => rfl)
+    (fun _ h => by subst h; rfl) (fun _ _ h _ _ => by subst h; exact .root (show 1 ≤ hfS 0xC0 by decide))
+    (fun _ o h ho hu => by
+      subst h; obtain rfl := pin (show κS.g.V.heap 0xC0 = some (cO (-1)) from rfl) ho
+      exact absurd hu (by decide))
 
 theorem wfS : VS.WF A rdS := BackedFixture.backedOf_wf (by decide) (by decide) (by decide)
 
@@ -578,16 +623,17 @@ theorem toksS : κS.g.TokensOK := by
   refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;>
     simp [κS, mkσ, VS, BackedFixture.backedOf] at hb
 
-theorem restartS : RestartOK (fun _ => False) hfS (fun _ => False) κS sS where
+theorem restartS : RestartOK QS hfS (fun _ => False) κS sS where
   roots _ h := h.elim
-  protect _ _ h := h.elim
+  protect c _ hq o ho := by
+    subst hq; obtain rfl := pin (show sS.view.heap 0xC0 = some (cO (-1)) from rfl) ho; decide
   ranges c o ho := by
-    rcases heap_casesS ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> (unfold RcRange; decide)
+    rcases heap_casesS ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> (unfold RcRange; decide)
   backed := BackedFixture.backedOf_backed _
 
 /-- **The owning edge, at every state the domain asks**: `a` is reached
 from the call's `x` by `x`'s slot, and owns its field's edge to `x`. -/
-theorem selfEdge {σ : RunState} (hA : σ.At sS) (hd : DisciplineP (fun _ => False) (fun _ => False) hfS σ) :
+theorem selfEdge {Pw : Nat → Prop} {σ : RunState} (hA : σ.At sS) (hd : DisciplineP QS Pw hfS σ) :
     CallAccessible hfS σ 0x80 ∧ σ.g.OwnsEdge 0x80 0x40 := by
   have hx : σ.g.V.heap 0x40 = some (refO 2 0x80) := by rw [hA.view]; rfl
   have ha : σ.g.V.heap 0x80 = some (pO 0x40) := by rw [hA.view]; rfl
@@ -597,16 +643,20 @@ theorem selfEdge {σ : RunState} (hA : σ.At sS) (hd : DisciplineP (fun _ => Fal
   exact ⟨hacc, hd.ownsEdge_of_callAccessible hacc ha (by decide)⟩
 
 /-- **What the self-store leaves the call**, at every state the domain
-asks: `hself` by the owning edge (`selfEdge`); `hput` off the operation,
-`hkeep` off the count, `hupd` off its levels (none protects anything). -/
-theorem swapReadyS :
-    SwapReady A [] (fun _ => False) (fun _ => False) (fun _ => False) hfS (fun _ => False) sS .swap 0x40 tS := by
-  refine ⟨fun _ h => h.elim, fun σ hA hd _ _ _ _ => ?_⟩
+asks: `hself` by the owning edge (`selfEdge`); `hupd` by `w` being a
+root of the frame; `hput` off the operation, `hkeep` off the count. -/
+theorem swapReadyS : SwapReady A ΨS QS QS (fun _ => False) hfS (fun _ => False) sS .swap 0x40 tS := by
+  refine ⟨fun _ h => absurd h (by decide), fun σ hA hd _ _ _ _ => ?_⟩
   have hx : σ.g.V.heap 0x40 = some (refO 2 0x80) := by rw [hA.view]; rfl
   refine ⟨fun _ _ _ _ _ _ _ _ => ⟨0x80, by decide, selfEdge hA hd⟩, (fun _ _ _ _ _ e => nomatch e),
-    fun o _ ho _ h => ?_, fun _ _ _ _ _ _ P R hm _ a _ hP => ?_⟩
+    fun o _ ho _ h => ?_, fun _ _ _ _ _ _ P R hm _ a _ hP _ _ _ _ _ hav _ => ?_⟩
   · rw [hx] at ho; cases ho; exact absurd h (by decide)
-  · rw [List.mem_singleton] at hm; cases hm; exact hP.elim
+  · have hR : R = hfS ∧ a = 0xC0 := by
+      rcases List.mem_cons.mp hm with e | hm
+      · cases e; exact ⟨rfl, hP⟩
+      · rw [ΨS, List.mem_singleton] at hm; cases hm; exact ⟨rfl, hP⟩
+    obtain ⟨rfl, rfl⟩ := hR
+    exact (hav (.root (show 1 ≤ hfS 0xC0 ∧ (0xC0 : Nat) ≠ 0x40 by decide))).elim
 
 /-- **`hself`'s guards hold at the swap**, so the residual is asked with
 content: `x` at a positive count, the new body a reference to `x`, the
@@ -620,35 +670,290 @@ theorem selfGuards :
 abbrev FinS : RunState → CallState → Prop := fun τ _ =>
   τ.g.V.heap 0x40 = some ((refO 2 0x80).1, .sealed .ref 16 [0x40]) ∧ τ.g.CallIdle
 
-theorem finS {σ : RunState} (hσ : σ.g.CallIdle) : ∀ τ : RunState, Discipline (fun _ => False) hfS τ →
-    τ.Laid A hfS → τ.g.TokensOK → τ.At tS → RestartOK (fun _ => False) hfS (fun _ => False) τ tS →
+theorem finS {σ : RunState} (hσ : σ.g.CallIdle) : ∀ τ : RunState, Discipline QS hfS τ →
+    τ.Laid A hfS → τ.g.TokensOK → τ.At tS → RestartOK QS hfS (fun _ => False) τ tS →
     (σ.g.CallIdle → τ.g.CallIdle) → FinS τ tS :=
   fun _ _ _ _ hA' _ hi => ⟨by rw [hA'.view]; exact hbS, hi hσ⟩
 
 /-- **The self-store lifts** through the fast-path builder. -/
 theorem liftsFastS {E : RuntimeEnv A} :
-    ILiftsR A [] (fun _ => False) (fun _ => False) (fun _ => False) hfS
-      (OtherStepB A [] (fun _ => False) hfS) (fun _ => False) FinS κS sS [.refSwap .swap 0x40 tS] :=
+    ILiftsR A ΨS QS QS (fun _ => False) hfS (OtherStepB A ΨS QS hfS) (fun _ => False) FinS κS sS
+      [.refSwap .swap 0x40 tS] :=
   IRun.iLiftsRLe_fast hRB (fun _ h => h) (by decide) (runS (E := E)) trivial ⟨swapReadyS, trivial⟩
     (finS (GState.callIdle_nil rfl)) (mkσ_at _ _ _) discS laidS toksS restartS
     (fun _ => GState.callIdle_nil rfl)
 
 /-- **The self-store lifts** through the slow-path builder too. -/
 theorem liftsMarksS {E : RuntimeEnv A} :
-    ILiftsR A [] (fun _ => False) (fun _ => False) (fun _ => False) hfS
-      (OtherStepB A [] (fun _ => False) hfS) (fun _ => False) FinS κS sS [.refSwap .swap 0x40 tS] :=
+    ILiftsR A ΨS QS QS (fun _ => False) hfS (OtherStepB A ΨS QS hfS) (fun _ => False) FinS κS sS
+      [.refSwap .swap 0x40 tS] :=
   IRun.iLiftsRLe_marks hRB (fun _ h => h) (by decide) (runS (E := E)) trivial ⟨swapReadyS, trivial⟩
     (finS (GState.callIdle_nil rfl)) (mkσ_at _ _ _) discS laidS toksS restartS
     (fun _ => GState.callIdle_nil rfl)
 
 /-- **The self-store runs to its end** (`ILiftsR.run`). -/
 theorem runFastS {E : RuntimeEnv A} :
-    ∃ c p τ, GRun (OwnStepM A [] (fun _ => False) (fun _ => False) hfS)
-      (OtherStepB A [] (fun _ => False) hfS) c p κS τ ∧ τ.At tS ∧ FinS τ tS :=
-  ILiftsR.run (fun _ _ _ _ h => OtherStepPB.toOtherStepP h) (fun _ h => h) (fun _ h _ => h.elim)
+    ∃ c p τ, GRun (OwnStepM A ΨS QS QS hfS) (OtherStepB A ΨS QS hfS) c p κS τ ∧ τ.At tS ∧ FinS τ tS :=
+  ILiftsR.run (fun _ _ _ _ h => OtherStepPB.toOtherStepP h) (fun _ h => h) (fun _ h h' => absurd h h')
     (runS (E := E)) (liftsFastS (E := E)) (fun _ _ _ => trivial) (mkσ_at _ _ _) discS laidS toksS
 
 end Self
+
+/-! ## Without an owning edge, the guard refuses a self-store
+
+REFSWAPDOM-DERIVE's self-put (`RefSwapDomDerive.lS`): the single-threaded
+ref `x` (`0x40`, count 1, null), the call's one reference to it, stored
+into its own slot. The store takes in the call's only reference, the
+frame holds none, and no other object exists to own an edge to `x`: at
+the call's start `hself` fails, so the put is neither `SwapReady` nor
+`SwapReadyDom`. -/
+
+section SelfNeg
+
+abbrev lSN : List (Nat × Obj) := RefSwapDomDerive.lS
+
+def VSN : AllocView := BackedFixture.backedOf lSN
+
+def rdSN : ByteReader := readerOf lSN
+
+def κSN : RunState := mkσ VSN rdSN (heldOf [(0x40, 1)])
+
+def sSN : CallState := CallState.entry [0x40] VSN rdSN
+
+def rdSN' : ByteReader := writeBytes rdSN 0x40 (refO 1 0x40).encode
+
+def tSN : CallState :=
+  ⟨{ sSN.view with heap := sSN.view.heap.set 0x40 ((refO 1 0).1, .sealed .ref 16 [0x40]) }, rdSN',
+    fun q => sSN.held q + (refO 1 0).2.refs.count q - (ObjBody.sealed .ref 16 [0x40]).refs.count q,
+    sSN.raw, sSN.resv⟩
+
+theorem hbSN : tSN.view.heap 0x40 = some ((refO 1 0).1, .sealed .ref 16 [0x40]) := by
+  simp [tSN, LeanHeap.set]
+
+theorem effSN : RefSwapEffect A (fun _ => False) .put sSN 0x40 tSN :=
+  ⟨refO 1 0, 16, 0, 0x40, rdSN', .root (.inl (show 0 < sSN.held 0x40 by decide)), rfl, rfl,
+    ⟨rfl, by decide⟩, .inr (by decide), fun q => by
+      show (ObjBody.sealed .ref 16 [0x40]).refs.count q ≤ argRefs [0x40] q
+      rw [refs_self]
+      by_cases e : q = 0x40
+      · subst e; decide
+      · simp [Ne.symm e],
+    writes16 _ _ _ _ (by decide) (by decide), by decide, rfl⟩
+
+theorem discSN : Discipline (fun _ => False) (fun _ => 0) κSN :=
+  disc_of ⟨globalCount_of_check (l := lSN) (by decide), fun _ h => nomatch h⟩
+    (argRefs_le (by decide)) rfl rfl rfl (fun _ _ => rfl) (fun _ _ => rfl)
+
+theorem wfSN : VSN.WF A rdSN := BackedFixture.backedOf_wf (by decide) (by decide) (by decide)
+
+theorem toksSN : κSN.g.TokensOK := by
+  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;>
+    simp [κSN, mkσ, VSN, BackedFixture.backedOf] at hb
+
+theorem restartSN : RestartOK (fun _ => False) (fun _ => 0) (fun _ => False) κSN sSN where
+  roots _ h := h.elim
+  protect _ _ h := h.elim
+  ranges c o ho := by
+    obtain ⟨-, rfl⟩ := single_heap ho
+    unfold RcRange; decide
+  backed := BackedFixture.backedOf_backed _
+
+/-- **The guard refuses the self-store** (`hself`): at the call's start
+`κSN`, `x` is at a positive count, the new body refers to `x`, the call
+holds no more of `x` than it and the frame none, and no `z ≠ x` exists
+to own an edge to `x`. -/
+theorem notReadySN :
+    ¬ SwapReady A [] (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => 0) (fun _ => False)
+      sSN .put 0x40 tSN := fun h => by
+  obtain ⟨z, hz, -, oz, hoz, -⟩ :=
+    (h.2 κSN (mkσ_at _ _ _) discSN (RunState.Laid.of_laid wfSN.laid) toksSN restartSN
+      (GState.callIdle_nil rfl)).hself _ _ rfl hbSN (by decide) (by decide) (by decide) rfl
+  exact hz (single_heap hoz).1
+
+theorem notReadyDomSN :
+    ¬ SwapReadyDom A [] (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => 0) (fun _ => False)
+      sSN .put 0x40 tSN :=
+  fun h => notReadySN (SwapReady.of_dom effSN h)
+
+end SelfNeg
+
+/-! ## A guarded put into a shared ref lifts (`hput`)
+
+The multi-threaded ref `x` (`0x40`, count `-1`, null), held only by the
+call and by no slot; the frame holds the protected `w` (`0x80`,
+multi-threaded at `-1`). The call puts the scalar `3` into `x`. `x` is at
+a nonpositive count, shared, outside `Q`, and the operation is a put, so
+`hput` asks, at every state, that no get window be open on `x`
+(`noWindowP`): a window's lender (`Lender.WinOK`) is a chain of owning
+edges to `x` (no object has a slot to `x` in the call's view), the ref
+itself when persistent (`x` is at `-1`), or a reference parked to `x`;
+and a parked reference to `x` beside the call's one is excluded, since
+the call's drop of `x` exhausts it (`DisciplineP.parked_not_exhausts`). -/
+
+section PutOK
+
+def lP : List (Nat × Obj) := [(0x40, refO (-1) 0), (0x80, cO (-1))]
+
+def VP : AllocView := BackedFixture.backedOf lP
+
+def rdP : ByteReader := readerOf lP
+
+def κP : RunState := mkσ VP rdP (heldOf [(0x40, 1), (0x80, 1)])
+
+def sP : CallState := CallState.entry [0x40] VP rdP
+
+def rdP' : ByteReader := writeBytes rdP 0x40 (refO (-1) 3).encode
+
+/-- After the put: `x` holding the scalar `3`. -/
+def tP : CallState :=
+  ⟨{ sP.view with heap := sP.view.heap.set 0x40 ((refO (-1) 0).1, .sealed .ref 16 [3]) }, rdP',
+    fun q => sP.held q + (refO (-1) 0).2.refs.count q - (ObjBody.sealed .ref 16 [3]).refs.count q,
+    sP.raw, sP.resv⟩
+
+/-- What the call protects: `w`. -/
+abbrev QP : Nat → Prop := (· = 0x80)
+
+/-- The caller's frame holding `w`, nothing of `x`. -/
+def hfPt : Nat → Nat := fun q => if q = 0x80 then 1 else 0
+
+/-- A suspended level with the frame `hfPt`, protecting `w`. -/
+abbrev ΨP : RetPolicy := [(QP, hfPt)]
+
+theorem heap_casesP {c : Nat} {o : Obj} (h : sP.view.heap c = some o) :
+    (c = 0x40 ∧ o = refO (-1) 0) ∨ (c = 0x80 ∧ o = cO (-1)) := by
+  have hm := mem_of_lookup (l := lP) h
+  simp only [lP, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
+  exact hm
+
+theorem hbP : tP.view.heap 0x40 = some ((refO (-1) 0).1, .sealed .ref 16 [3]) := by
+  simp [tP, LeanHeap.set]
+
+/-- **The put is a contract exchange** (`RefSwapEffect` at `.put`): the
+old word null, the new the scalar `3`, on the atomic path (`x` at `-1`). -/
+theorem effP : RefSwapEffect A (fun _ => False) .put sP 0x40 tP :=
+  ⟨refO (-1) 0, 16, 0, 3, rdP', .root (.inl (show 0 < sP.held 0x40 by decide)), rfl, rfl,
+    ⟨rfl, by decide⟩, .inl ⟨by decide, .inr (.inl (by decide))⟩,
+    fun q => by rw [refs_3]; exact Nat.zero_le _, writes16 _ _ _ _ (by decide) (by decide), by decide, rfl⟩
+
+theorem runP {E : RuntimeEnv A} : IRun E (fun _ => False) sP [.refSwap .put 0x40 tP] tP :=
+  .refSwap effP (.nil _)
+
+theorem discP' : Discipline QP hfPt κP :=
+  disc_gen ⟨globalCount_of_check (l := lP) (by decide), fun _ h => nomatch h⟩
+    (le_held_one (by decide) (by decide) fun q e e' => by simp [hfPt, e'])
+    rfl rfl rfl (fun _ _ => rfl) (fun _ _ => rfl)
+    (fun _ h => by subst h; rfl) (fun _ _ h _ _ => by subst h; exact .root (show 1 ≤ hfPt 0x80 by decide))
+    (fun _ o h ho hu => by
+      subst h; obtain rfl := pin (show κP.g.V.heap 0x80 = some (cO (-1)) from rfl) ho
+      exact absurd hu (by decide))
+
+theorem wfP : VP.WF A rdP := BackedFixture.backedOf_wf (by decide) (by decide) (by decide)
+
+theorem laidP : κP.Laid A hfPt := RunState.Laid.of_laid wfP.laid
+
+theorem toksP : κP.g.TokensOK := by
+  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;>
+    simp [κP, mkσ, VP, BackedFixture.backedOf] at hb
+
+theorem restartP : RestartOK QP hfPt (fun _ => False) κP sP where
+  roots _ h := h.elim
+  protect c _ hq o ho := by
+    subst hq; obtain rfl := pin (show sP.view.heap 0x80 = some (cO (-1)) from rfl) ho; decide
+  ranges c o ho := by
+    rcases heap_casesP ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> (unfold RcRange; decide)
+  backed := BackedFixture.backedOf_backed _
+
+/-- **No get window on `x`, at every state the domain asks**: a window's
+lender is a chain of owning edges to `x` (none: no object of the call's
+view has a slot to `x`), `x` itself when persistent (it is at `-1`), or
+a reference parked to `x`, which the call's drop of its one reference
+would exhaust beside it (`DisciplineP.parked_not_exhausts`). -/
+theorem noWindowP {Pw : Nat → Prop} {σ : RunState} (hA : σ.At sP) (hd : DisciplineP QP Pw hfPt σ) :
+    ∀ op ∈ σ.g.pend, op.getWord? 0x40 = none := by
+  intro op hop
+  cases op with
+  | refGet x' w ph l =>
+    simp only [PendingOp.getWord?]
+    split
+    · next e =>
+      subst e
+      exfalso
+      obtain ⟨-, hxD, -, -, -, hl, -⟩ := hd.pendWF.lender _ hop
+      have hx : σ.g.V.heap 0x40 = some (refO (-1) 0) := by rw [hA.view]; rfl
+      have noEdge : ∀ y, ¬ σ.g.OwnsEdge y 0x40 := fun y ⟨o, ho, hlt⟩ => by
+        rw [hA.view] at ho
+        rcases heap_casesP ho with ⟨-, rfl⟩ | ⟨-, rfl⟩
+        · rw [refs_null] at hlt; simp at hlt
+        · simp [cO] at hlt
+      have noChain : ∀ chain, ¬ σ.g.ChainTo chain 0x40 := fun _ ⟨_, _, _, src, _, he⟩ => noEdge src he
+      rcases hl with hl | ⟨-, o, ho, h0⟩
+      · cases l with
+        | parked q =>
+          have hq : q = 0x40 := hl
+          subst hq
+          have hpk : 1 ≤ σ.g.pendHeld 0x40 := by
+            exact Nat.le_trans (by simp [PendingOp.parked, Lender.parkedAt])
+              (PendingOp.parked_le_pendHeld hop 0x40)
+          have ha : 1 ≤ σ.mine 0x40 := by rw [hA.mine]; decide
+          exact hd.parked_not_exhausts ha hpk hxD
+            (.mk [] hx (by decide) List.nodup_nil (fun _ h => nomatch h) (by simp [edgesFrom]))
+        | slot chain => exact noChain chain hl
+        | persistent chain => exact noChain chain hl.1
+      · rw [hx] at ho; cases ho; exact absurd h0 (by decide)
+    · rfl
+  | _ => rfl
+
+/-- **What the guarded put leaves the call**, at every state the domain
+asks: `hput` by an actual argument (`noWindowP`), its guards holding (`x`
+at `-1`, shared, outside `Q`, a put); `hself` and `hupd` off the count,
+`hkeep` off the operation. -/
+theorem swapReadyP : SwapReady A ΨP QP QP (fun _ => False) hfPt (fun _ => False) sP .put 0x40 tP := by
+  refine ⟨fun _ h => absurd h (by decide), fun σ hA hd _ _ _ _ => ?_⟩
+  have hx : σ.g.V.heap 0x40 = some (refO (-1) 0) := by rw [hA.view]; rfl
+  refine ⟨fun o _ ho _ h => ?_, fun _ _ _ _ _ _ => noWindowP hA hd, fun _ _ _ _ _ hk => absurd rfl hk,
+    fun o _ ho _ h => ?_⟩
+  · rw [hx] at ho; cases ho; exact absurd h (by decide)
+  · rw [hx] at ho; cases ho; exact absurd h (by decide)
+
+/-- **`hput`'s guards hold at the put**, so the residual is asked with
+content: `x` at a nonpositive count, shared by count, outside `Q`. -/
+theorem putGuards :
+    (refO (-1) 0).1.rc ≤ 0 ∧ isUnshared (refO (-1) 0).1.rc = false ∧ ¬ QP 0x40 := by
+  decide
+
+/-- The lift's end: `x` holding the scalar, the run idle. -/
+abbrev FinP : RunState → CallState → Prop := fun τ _ =>
+  τ.g.V.heap 0x40 = some ((refO (-1) 0).1, .sealed .ref 16 [3]) ∧ τ.g.CallIdle
+
+theorem finP {σ : RunState} (hσ : σ.g.CallIdle) : ∀ τ : RunState, Discipline QP hfPt τ →
+    τ.Laid A hfPt → τ.g.TokensOK → τ.At tP → RestartOK QP hfPt (fun _ => False) τ tP →
+    (σ.g.CallIdle → τ.g.CallIdle) → FinP τ tP :=
+  fun _ _ _ _ hA' _ hi => ⟨by rw [hA'.view]; exact hbP, hi hσ⟩
+
+/-- **The guarded put lifts** through the fast-path builder. -/
+theorem liftsFastP {E : RuntimeEnv A} :
+    ILiftsR A ΨP QP QP (fun _ => False) hfPt (OtherStepB A ΨP QP hfPt) (fun _ => False) FinP κP sP
+      [.refSwap .put 0x40 tP] :=
+  IRun.iLiftsRLe_fast hRB (fun _ h => h) (by decide) (runP (E := E)) trivial ⟨swapReadyP, trivial⟩
+    (finP (GState.callIdle_nil rfl)) (mkσ_at _ _ _) discP' laidP toksP restartP
+    (fun _ => GState.callIdle_nil rfl)
+
+/-- **The guarded put lifts** through the slow-path builder too. -/
+theorem liftsMarksP {E : RuntimeEnv A} :
+    ILiftsR A ΨP QP QP (fun _ => False) hfPt (OtherStepB A ΨP QP hfPt) (fun _ => False) FinP κP sP
+      [.refSwap .put 0x40 tP] :=
+  IRun.iLiftsRLe_marks hRB (fun _ h => h) (by decide) (runP (E := E)) trivial ⟨swapReadyP, trivial⟩
+    (finP (GState.callIdle_nil rfl)) (mkσ_at _ _ _) discP' laidP toksP restartP
+    (fun _ => GState.callIdle_nil rfl)
+
+/-- **The guarded put runs to its end** (`ILiftsR.run`). -/
+theorem runFastP {E : RuntimeEnv A} :
+    ∃ c p τ, GRun (OwnStepM A ΨP QP QP hfPt) (OtherStepB A ΨP QP hfPt) c p κP τ ∧ τ.At tP ∧ FinP τ tP :=
+  ILiftsR.run (fun _ _ _ _ h => OtherStepPB.toOtherStepP h) (fun _ h => h) (fun _ h h' => absurd h h')
+    (runP (E := E)) (liftsFastP (E := E)) (fun _ _ _ => trivial) (mkσ_at _ _ _) discP' laidP toksP
+
+end PutOK
+
 
 /-! ## A put beside a possible get window: `hput` refuses it -/
 
