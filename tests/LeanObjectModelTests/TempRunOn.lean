@@ -8,6 +8,7 @@ import LeanObjectModelTests.OP3Writers
 import LeanObjectModelTests.OwnRel
 import LeanObjectModelTests.SeqR
 import LeanObjectModelTests.TempRunS
+import LeanObjectModelTests.BigTemp
 
 /-!
 # Tests for the labelled temporary run (OPSPLIT 3, OP3-5-TEMP)
@@ -52,10 +53,14 @@ import LeanObjectModelTests.TempRunS
   temporary of the box: a `TempRunOn` run whose log is the single
   `.dec (-2)`, the landing's fragment empty.
 - **The `own` arm's spare references** (`spare_own₀`, `spare_own₁`,
-  `temp_not_own`, `holder_no_label`): `SeqR`'s `W7` drop of the call's
-  reference to the box is an `own` edge with no open temporary and with
-  one open beside the dropped one; with the call's one reference an open
-  temporary, every label of it logs; with the box a holder, it has no
+  `temp_not_own`), one-edge labels (`TempLabel` at `relOfUnit`):
+  `SeqR`'s `W7` whole drop of the call's reference to the box, a record
+  in flight, is an `own` edge with no open temporary and with one open
+  beside the dropped one; with the call's one reference an open
+  temporary, every label of it logs.
+- **A genuine holder transferred** (`C_holder`, `holder_no_label`):
+  `BigTempStoredChild`'s store of the call's exclusive `C`, which holds
+  the tracked box, into a new object: with `C` a holder, the edge has no
   label.
 - **The scalar fill as a closed run** (`segF`, `runF`, `cutF`, `signF`):
   the concrete fill's three steps as a `GRunS.SeqOn` segment of the
@@ -537,8 +542,8 @@ end RunFD
 reference dropped, nothing logged); with the call holding one more, one
 of them an open temporary, still an `own` edge; with the call's one
 reference an open temporary, no `own` edge, and no label logs nothing:
-the drop of a temporary is logged. With the box a holder of the tracked
-argument, no label at all: the edge consumes a holder. -/
+the drop of a temporary is logged. These are one-edge labels
+(`TempLabel` at `relOfUnit`) of a whole drop with a record in flight. -/
 
 section Spare
 
@@ -639,31 +644,76 @@ theorem temp_not_own {t t' : TempPh Unit} {ev : List TempEv} (ht : t = ⟨1, [],
   | relCheck _ _ h' => cases h'
   | relLand h' => cases h'
 
-/-- **With the box a holder of the tracked argument, the drop has no
-label**: no arm consumes a holder's reference but `retire` and
-`dropStored`, which free it. -/
-theorem holder_no_label {t t' : TempPh Unit} {ev : List TempEv} (ht : t = ⟨0, [0x40], false, ()⟩)
-    (h : TempLabel A [] Q0 Q0 0 hf 0x80 Unit Unit relOfUnit (ScalarFillLab A) [] () (single 0x40)
-      (fun _ => 0) v₁ v₂ () t t' ev) : False := by
+end Spare
+
+/-! ## A genuine holder transferred: no label
+
+`BigTempStoredChild`'s entry (`u₁`): the call holds `C` (`0x80`)
+exclusively, at the count 1, its one field the box `0x40`, the tracked
+argument. The call's store (`storeStep`, an `OwnStep` at any reader the
+view encodes, `wfd`) adopts `P₂`, whose fields are the box and `C`: it
+consumes the call's reference to `C` without freeing it. With `C` a
+holder of the accounting, no arm labels that edge: `own` and `store`
+consume no holder's reference, `retire` and `dropStored` free the one
+they consume. -/
+
+section HolderStore
+
+open LeanObjectModelTests.BigTempStoredChild (P₂ Hc Hc_ne)
+open LeanObjectModelTests.BigTempSticky (Q caller)
+open LeanObjectModelTests.RelySteps (P box)
+
+/-- `BigTempStoredChild`'s states before and after the store. -/
+private abbrev uC₁ := LeanObjectModelTests.BigTempStoredChild.u₁
+private abbrev uC₂ := LeanObjectModelTests.BigTempStoredChild.u₂
+
+/-- `C` is a holder of the call's at `u₁` (`Holder`: exclusive, no
+`stale` entry from it). -/
+theorem C_holder (rd : ByteReader) : Holder (uC₁ rd) 0x80 := by
+  refine ⟨⟨⟨P, rfl, rfl⟩, rfl, rfl, rfl, fun x hx _ => ?_, fun c oc hc => ?_⟩, fun _ => rfl⟩
+  · simp [uC₁, BigTempStoredChild.u₁] at hx
+  · by_cases h1 : c = 0x80
+    · subst h1; cases hc; rfl
+    by_cases h2 : c = 0x40
+    · subst h2; cases hc; rfl
+    · rw [show (uC₁ rd).g.V.heap c = Hc (-4) c from rfl, Hc_ne _ h1 h2] at hc; cases hc
+
+theorem nw_C (rd : ByteReader) : ¬ WriterEdge 0 [] (uC₁ rd) (uC₂ rd) :=
+  WriterEdge.not_of_writers rfl fun _ h => by cases h
+
+/-- **The transfer of a genuine holder has no label**: at any accounting
+listing `C` among the holders. -/
+theorem holder_no_label (rd : ByteReader) {t t' : TempPh Unit} {ev : List TempEv}
+    (hS : 0x80 ∈ t.S)
+    (h : TempLabel A [] Q Q 0 caller 0x40 Unit Unit relOfUnit (ScalarFillLab A) [] ()
+      (fun q => P₂.2.refs.count q) (single 0x400) (uC₁ rd) (uC₂ rd) () t t' ev) : False := by
+  have c40 : P₂.2.refs.count 0x40 = 1 := by decide
+  have c80 : P₂.2.refs.count 0x80 = 1 := by decide
   cases h with
   | atomic _ _ _ hat =>
     cases hat with
-    | incImm _ _ hc => exact absurd (hc 0x40) (by decide)
-    | incCheck _ _ hp => exact absurd hp (by simp [v₁, v₂])
-    | incLand => cases ht
-    | incStale _ _ hc => exact absurd (hc 0x40) (by decide)
-    | dec => cases ht
-    | store _ _ _ hq0 hq1 => rw [W_no_alloc hq0] at hq1; cases hq1
-    | retire _ hq _ _ hn => cases ht; cases List.mem_singleton.mp hq; exact absurd hn (by simp [v₂, Vw, lw, LeanHeap.ofList, List.lookup])
-    | dropStored _ hq _ _ _ hn =>
-      cases ht; cases List.mem_singleton.mp hq; exact absurd hn (by simp [v₂, Vw, lw, LeanHeap.ofList, List.lookup])
-  | own _ _ _ _ _ _ hfr =>
-    subst ht; exact absurd (hfr 0x40 (List.mem_singleton_self _)).1 (by decide)
-  | writer _ _ hwe => exact absurd hwe nw_W
+    | incImm _ _ hc => exact absurd (hc 0x80) (by decide)
+    | incCheck _ _ hp => exact absurd hp (by simp [uC₂, BigTempStoredChild.u₂])
+    | incLand _ _ hc => exact absurd (hc 0x80) (by decide)
+    | incStale _ _ hc => exact absurd (hc 0x80) (by decide)
+    | dec _ hc => exact absurd (hc 0x80) (by decide)
+    | store _ _ _ _ _ _ _ hfr => exact absurd (hfr 0x80 hS) (by decide)
+    | retire _ _ hc =>
+      have h1 := hc 0x40; have h2 := hc 0x80
+      rw [c40] at h1; rw [c80] at h2
+      simp only [single] at h1 h2
+      split at h1 <;> split at h2 <;> first | omega | simp_all
+    | dropStored _ _ hc =>
+      have h1 := hc 0x40; have h2 := hc 0x80
+      rw [c40] at h1; rw [c80] at h2
+      simp only [single] at h1 h2
+      split at h1 <;> split at h2 <;> first | omega | simp_all
+  | own _ _ _ _ _ _ hfr => exact absurd (hfr 0x80 hS).1 (by decide)
+  | writer _ _ hwe => exact absurd hwe (nw_C rd)
   | relCheck _ _ h' => cases h'
   | relLand h' => cases h'
 
-end Spare
+end HolderStore
 
 /-! ## The scalar fill as a closed run, every premise discharged
 
