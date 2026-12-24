@@ -134,7 +134,7 @@ def hidden_lines(text):
     out, fence, close = [], None, None
     for line in text.split('\n'):
         if fence is not None:
-            m = re.fullmatch(r' {0,3}(`{3,}|~{3,})\s*', line)
+            m = re.fullmatch(r' {0,3}(`{3,}|~{3,})[ \t]*', line)
             if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
                 fence = None
             out.append((line, True))
@@ -149,9 +149,9 @@ def hidden_lines(text):
             fence = m.group(1)
             out.append((line, True))
             continue
-        m = re.match(r' {0,3}<(!--|script|pre|style|textarea)(?=[\s>]|$|-)', line, re.I)
+        m = re.match(r' {0,3}<(?:(!--)|(script|pre|style|textarea)(?=[ \t>]|$))', line, re.I)
         if m:
-            tag = m.group(1).lower()
+            tag = (m.group(1) or m.group(2)).lower()
             end = '-->' if tag == '!--' else f'</{tag}>'
             if end not in line[m.end():].lower():
                 close = end
@@ -169,8 +169,8 @@ TRUST_SEP = re.compile(r'\|(?: *:?-{3,}:? *\|){4}')
 def trust_row(text, cell):
     """The trusted-definitions table's row whose Definition cell is `cell`,
     failing closed. Anywhere in `text`, hidden or not, there must be exactly
-    one heading line reading `Trusted definitions` (any level, indentation,
-    quoting or closing `#`s) and exactly one line holding `cell` as a `|`-delimited cell. The
+    one line reading `Trusted definitions` (an ATX heading of any level,
+    indentation, quoting or closing `#`s, or a setext heading's title) and exactly one line holding `cell` as a `|`-delimited cell. The
     heading must be exactly `TRUST_HEADING` at column 0; after it and blank
     lines, `TRUST_HEADER` and a four-column separator, all at column 0; the
     table is the lines starting `|` at column 0 that follow it with no break,
@@ -180,7 +180,7 @@ def trust_row(text, cell):
     (None, the problem)."""
     lines = hidden_lines(text)
     heads = [k for k, (l, _) in enumerate(lines)
-             if re.fullmatch(r'[\s>]*#{1,6}[ \t]+Trusted definitions(?:[ \t]+#*)?[ \t]*', l)]
+             if re.fullmatch(r'[\s>]*(?:#{1,6}[ \t]+)?Trusted definitions(?:[ \t]+#*)?\s*', l)]
     if len(heads) != 1:
         return None, f'has {len(heads)} `Trusted definitions` headings, not one'
     k = heads[0]
@@ -586,13 +586,21 @@ def self_test(root):
          'heading other than a visible'),
         ('the heading indented as code', pins0,
          {TRUST: trust0.replace(theading, '    ' + theading)}, 'heading other than a visible'),
+        ('the whole section in a comment opened with text', pins0,
+         {TRUST: trust0.replace(theading, '<!--draft\n' + theading).replace(prow, prow + '\n-->')},
+         'heading other than a visible'),
+        ('the whole section in a fence a closing line with a nonbreaking space does not close', pins0,
+         {TRUST: trust0.replace(theading, '```\n```\u00a0\n' + theading).replace(prow, prow + '\n```')},
+         'heading other than a visible'),
+        ('a second heading in setext form', pins0,
+         {TRUST: trust0 + '\nTrusted definitions\n---\n'}, 'has 2 `Trusted definitions` headings'),
         ('a second heading with closing hashes', pins0,
          {TRUST: trust0 + '\n' + theading + ' ##\n'}, 'has 2 `Trusted definitions` headings'),
         ('a hidden copy of the section before the visible one', pins0,
          {TRUST: trust0.replace(theading, '<!--\n' + theading + '\n-->\n' + theading, 1)},
          'has 2 `Trusted definitions` headings'),
         ('a two-column separator', pins0,
-         {TRUST: trust0.replace(TRUST_HEADER + '\n|---|---|---|---|', TRUST_HEADER + '\n|---|', 1)},
+         {TRUST: trust0.replace(TRUST_HEADER + '\n|---|---|---|---|', TRUST_HEADER + '\n|---|---|', 1)},
          'no four-column trusted-definitions table'),
         ('a platform citation moved off its pin', pins0,
          {TRUST: trust0.replace('`platform.cpp:12-18`', '`platform.cpp:12-19`')},
@@ -627,6 +635,16 @@ def self_test(root):
             print(f'self-test: rejected: {desc}')
         else:
             print(f'self-test: NOT REJECTED for its reason: {desc}: {probs[:2]}'); failed += 1
+    # visible blocks before the section that hide nothing: the row still found
+    for desc, before in (('a custom tag named like a raw-text one', '<pre-defined>x</pre-defined>'),
+                         ('a raw-text block closed on its line', '<pre>x</pre>'),
+                         ('a comment closed on its line', '<!-- x -->'),
+                         ('a closed fence', '~~~~\n```\n~~~~')):
+        row, prob = trust_row(trust0.replace(theading, before + '\n\n' + theading, 1), PLATFORM_CELL)
+        if row == prow:
+            print(f'self-test: accepted: {desc} before the section')
+        else:
+            print(f'self-test: NOT ACCEPTED: {desc} before the section: {prob}'); failed += 1
     # a toolchain copy that differs from the commit
     probs, _ = check(root, src, toolchain_lines=lambda p: [b'differs'] * 100000)
     if any('toolchain copy' in p for p in probs):
