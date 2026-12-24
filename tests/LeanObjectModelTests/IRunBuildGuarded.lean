@@ -51,8 +51,9 @@ on both sides:
   a suspended one. At every state, the constructor `a` (`0x80`), which `x`
   holds and whose field is `x`, is reached by the call and owns its edge
   to `x` (`selfEdge`), so `hself` has content and needs no impossibility
-  theorem. `hupd` is asked too, and discharged by `w` being a root of the
-  frame.
+  theorem. `hupd`'s outer guards hold too (`x` at a positive count, not
+  exclusive), but its retention case does not arise: both levels hold
+  `w` (`R w = 0` fails), and `w` is a root of the frame.
 * **Without an owning edge, the guard refuses a self-store**
   (`notReadySN`, `notReadyDomSN`): REFSWAPDOM-DERIVE's put of the
   single-threaded null ref `x` into its own slot, the call's only
@@ -82,10 +83,11 @@ window at some such state is not `SwapReady`, even where the run itself
 reaches no such state. That case includes those take/put pairs of
 compiled `ST.Ref.modify` and `modifyGet` whose put's call state admits a
 get window on the ref at some such state (a persistent ref, say, or one
-another object has a slot to). A pair whose put's call state admits none
-is `SwapReady` as `PutOK`'s put is: a take of a scalar from `x` there
-leaves exactly `sP`. Lifting the window-admitting case through the
-headline builders is open.
+another object has a slot to). Where the put's call state admits none,
+`hput` is discharged as at `PutOK`'s put (a take of a scalar from `x`
+there leaves exactly `sP`); the pair's take, and the put's other
+residuals, still need their own `SwapReady`. Lifting the
+window-admitting case through the headline builders is open.
 -/
 
 namespace LeanObjectModelTests.IRunBuildGuarded
@@ -102,6 +104,12 @@ keeps allocator backing. -/
 theorem hRB {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat} : ∀ c p σ σ',
     OtherStepB A Ψ Q hf c p σ σ' → OtherStep A Ψ Q hf c p σ σ' ∧ (HeapBacked σ → HeapBacked σ') :=
   fun _ _ _ _ h => ⟨OtherStepPB.toOtherStepP h, OtherStepPB.heapBacked h⟩
+
+/-- **A fixture's start has well-formed tokens**: `mkσ` starts with no
+token, and `backedOf` has no pending block. -/
+theorem toks_backed (l : List (Nat × Obj)) (held : Nat → Nat) :
+    (mkσ (BackedFixture.backedOf l) (readerOf l) held).g.TokensOK := by
+  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [mkσ, BackedFixture.backedOf] at hb
 
 /-! ## The world: `g` holding `w`, and `r` whose field is `w` -/
 
@@ -189,9 +197,7 @@ theorem wfG : VG.WF A rdG := BackedFixture.backedOf_wf (by decide) (by decide) (
 
 theorem laid {hf : Nat → Nat} : κG.Laid A hf := RunState.Laid.of_laid wfG.laid
 
-theorem toks : κG.g.TokensOK := by
-  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;>
-    simp [κG, mkσ, VG, BackedFixture.backedOf] at hb
+theorem toks : κG.g.TokensOK := toks_backed _ _
 
 /-- What a restart carries at the start: no global, `w` (of `Q₀`) at a
 negative count, every count in range, every object in a block. -/
@@ -427,9 +433,7 @@ theorem wfU : VU.WF A rdU := BackedFixture.backedOf_wf (by decide) (by decide) (
 
 theorem laidU {hf : Nat → Nat} : κU.Laid A hf := RunState.Laid.of_laid wfU.laid
 
-theorem toksU : κU.g.TokensOK := by
-  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;>
-    simp [κU, mkσ, VU, BackedFixture.backedOf] at hb
+theorem toksU : κU.g.TokensOK := toks_backed _ _
 
 theorem restartU {hf : Nat → Nat} : RestartOK QU hf (fun _ => False) κU sU where
   roots _ h := h.elim
@@ -563,7 +567,8 @@ from the call's `x` by `x`'s slot (a held object has no `stale` slot,
 `staleFree`), and owning its field's edge
 (`DisciplineP.ownsEdge_of_callAccessible`). So `hself` has content and
 needs no impossibility theorem. `hupd` is asked too (`x` at a positive
-count, not exclusive, `a`'s field): `w` is a root of the frame. -/
+count, not exclusive, `a`'s field), but its retention case does not
+arise: both levels hold `w`, a root of the frame. -/
 
 section Self
 
@@ -630,9 +635,7 @@ theorem wfS : VS.WF A rdS := BackedFixture.backedOf_wf (by decide) (by decide) (
 
 theorem laidS : κS.Laid A hfS := RunState.Laid.of_laid wfS.laid
 
-theorem toksS : κS.g.TokensOK := by
-  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;>
-    simp [κS, mkσ, VS, BackedFixture.backedOf] at hb
+theorem toksS : κS.g.TokensOK := toks_backed _ _
 
 theorem restartS : RestartOK QS hfS (fun _ => False) κS sS where
   roots _ h := h.elim
@@ -654,8 +657,9 @@ theorem selfEdge {Pw : Nat → Prop} {σ : RunState} (hA : σ.At sS) (hd : Disci
   exact ⟨hacc, hd.ownsEdge_of_callAccessible hacc ha (by decide)⟩
 
 /-- **What the self-store leaves the call**, at every state the domain
-asks: `hself` by the owning edge (`selfEdge`); `hupd` by `w` being a
-root of the frame; `hput` off the operation, `hkeep` off the count. -/
+asks: `hself` by the owning edge (`selfEdge`); `hupd` past its outer
+guards, its retention case not arising (`w` held by both levels, a root
+of the frame); `hput` off the operation, `hkeep` off the count. -/
 theorem swapReadyS : SwapReady A ΨS QS QS (fun _ => False) hfS (fun _ => False) sS .swap 0x40 tS := by
   refine ⟨fun _ h => absurd h (by decide), fun σ hA hd _ _ _ _ => ?_⟩
   have hx : σ.g.V.heap 0x40 = some (refO 2 0x80) := by rw [hA.view]; rfl
@@ -757,9 +761,7 @@ theorem discSN : Discipline (fun _ => False) (fun _ => 0) κSN :=
 
 theorem wfSN : VSN.WF A rdSN := BackedFixture.backedOf_wf (by decide) (by decide) (by decide)
 
-theorem toksSN : κSN.g.TokensOK := by
-  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;>
-    simp [κSN, mkσ, VSN, BackedFixture.backedOf] at hb
+theorem toksSN : κSN.g.TokensOK := toks_backed _ _
 
 theorem restartSN : RestartOK (fun _ => False) (fun _ => 0) (fun _ => False) κSN sSN where
   roots _ h := h.elim
@@ -862,9 +864,7 @@ theorem wfP : VP.WF A rdP := BackedFixture.backedOf_wf (by decide) (by decide) (
 
 theorem laidP : κP.Laid A hfPt := RunState.Laid.of_laid wfP.laid
 
-theorem toksP : κP.g.TokensOK := by
-  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;>
-    simp [κP, mkσ, VP, BackedFixture.backedOf] at hb
+theorem toksP : κP.g.TokensOK := toks_backed _ _
 
 theorem restartP : RestartOK QP hfPt (fun _ => False) κP sP where
   roots _ h := h.elim
