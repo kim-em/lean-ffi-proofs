@@ -317,7 +317,6 @@ def self_test(path):
 
 UMBRELLA = 'LeanObjectModel.lean'
 UMB_IMPORT = re.compile(r"public import (LeanObjectModel(?:\.[A-Za-z_][A-Za-z0-9_']*)+)")
-UMB_ANY_IMPORT = re.compile(r'(?:public )?(?:meta )?import (\S+)')
 
 
 def umb_header(old):
