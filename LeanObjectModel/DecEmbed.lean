@@ -6,6 +6,7 @@ module
 
 public import LeanObjectModel.DecGrammar
 public import LeanObjectModel.SeqWF
+public import LeanObjectModel.SeqSim
 
 /-!
 # The decimal split path's embedding (OPSPLIT 3, OP3-5)
@@ -869,23 +870,8 @@ theorem DecSim (I : List Nat → PhaseR × DecCursor → RunState → Prop)
         (xₑ.1, T xₑ.2 (RunStep.last s tr), log ++ logR) ∧
       DecProvOn A Ψ Q₀ Q tid hf a W (x.1, x.2, log) s tr (xₑ.1, xₑ.2, log ++ logR) ∧
       I (GRunS.endW W s tr) xₑ (RunStep.last s tr) := by
-  induction h generalizing log with
-  | done W x s =>
-    refine ⟨[], ?_, ?_, hI⟩ <;> rw [List.append_nil] <;> exact .done _ _ _
-  | @own W x x₁ xₑ c p s s₁ tr step seqCheck seqWriter seqSlot _ ih =>
-    obtain ⟨hI', hl⟩ := hown hI step ⟨seqCheck, seqWriter, seqSlot⟩
-    obtain ⟨logR, ht, hp, hIe⟩ := ih hI' (log ++ DecStepEv a s x₁.1 x.2 x₁.2)
-    refine ⟨DecStepEv a s x₁.1 x.2 x₁.2 ++ logR, ?_, ?_, hIe⟩
-    · rw [← List.append_assoc]
-      exact .own ⟨step.1, _, hl, rfl⟩ seqCheck seqWriter seqSlot ht
-    · rw [← List.append_assoc]
-      exact .own ⟨step, rfl⟩ seqCheck seqWriter seqSlot hp
-  | @env W x x₁ xₑ c p s s₁ tr step frame _ ih =>
-    obtain ⟨hI', hT⟩ := henv hI step frame
-    obtain ⟨logR, ht, hp, hIe⟩ := ih hI' log
-    refine ⟨logR, .env (φ₁ := (x₁.1, T x₁.2 s₁, log)) step
-      ⟨frame.1, hT, rfl, by show relOfR x₁.1 = relOfR x.1; rw [frame.1.1], fun _ => frame.1.2⟩ ht,
-      .env (φ₁ := (x₁.1, x₁.2, log)) step ⟨frame, rfl⟩ hp, hIe⟩
+  exact SeqSim (DecOwnE A Ψ Q₀ Q tid a hf) (DecEnvE tid) (DecStepEv a) (fun h => h.1) (fun h => h.1)
+    I T hown henv h hI log
 
 end Sim
 
