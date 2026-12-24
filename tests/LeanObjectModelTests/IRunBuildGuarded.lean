@@ -79,9 +79,13 @@ on both sides:
 So `hput` is discharged with content where the discipline itself excludes
 a window on the target (`noWindowP`). A put whose target can carry a get
 window at some such state is not `SwapReady`, even where the run itself
-reaches no such state. That case includes the take/put pairs of compiled
-`ST.Ref.modify` and `modifyGet` on an unprotected shared ref. Lifting it
-through the headline builders is open.
+reaches no such state. That case includes those take/put pairs of
+compiled `ST.Ref.modify` and `modifyGet` whose put's call state admits a
+get window on the ref at some such state (a persistent ref, say, or one
+another object has a slot to). A pair whose put's call state admits none
+is `SwapReady` as `PutOK`'s put is: a take of a scalar from `x` there
+leaves exactly `sP`. Lifting the window-admitting case through the
+headline builders is open.
 -/
 
 namespace LeanObjectModelTests.IRunBuildGuarded
