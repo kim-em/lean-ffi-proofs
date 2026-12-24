@@ -5500,22 +5500,39 @@ and its exit are on main.
   Scope: successful returns; the
   argument's release tests read the current count (the stale relaxed
   reading is RELAXRF-DROP's); an entry reading `a` as lent is
-  TEMPRUN-UNSHARED's, the cold `lean_obj_once` path DEC-RENDER-COLD's
+  TEMPRUN-UNSHARED's (done, below: sequentially, from a positive count
+  within `TempSafeRc`), the cold `lean_obj_once` path DEC-RENDER-COLD's
   (below). TEMPRUNS-WRITERS stays open: the gcd loop's
   pair is OP3-5-WRITERS-GCD's, which closes it.
   Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
-- TEMPRUN-UNSHARED (owner: Interference). `DecTraceOn.embed_disc`,
-  `DecTraceOn.embed` and `DecTraceOn.sign` are stated at `Q₀ = Q`; no merged theorem covers the
+- TEMPRUN-UNSHARED (done; owner: Interference). `DecTraceOn.embed_disc`,
+  `DecTraceOn.embed` and `DecTraceOn.sign` are stated at `Q₀ = Q`. The
   split path from a positive-count, unshared entry, at which the call's
-  own edges read `a` as lent. `DecTraceOn` exposes the lending domain
-  `Q₀` for it: `Q₀ = fun b => Q b ∧ b ≠ a`. Exit condition: a sign theorem for the split
-  path's trace from a positive-count unshared entry, sequential or via a
-  model change, or a Kim ruling that it is out of scope. The planned
-  route needs no trusted change: from a sequential run (every step the
-  call's) at a positive count within `TempSafeRc`, no skip on `a` is
-  logged, its count stays positive and its ledger entries stay as they
-  were (`DecTraceOn.unshared_noSkips`, a proof-only follow-up). Whether
-  it blocks milestone 5 is an open scope question pending Kim's ruling.
+  own edges read `a` as lent (`Q₀ = fun b => Q b ∧ b ≠ a`), is covered
+  for a sequential run, with no trusted change. Proved
+  (`LeanObjectModel/DecUnshared.lean`, not trusted), for a matched
+  `DecTraceOn` trace at the lent reading whose steps are all the
+  call's, from an entry where `a`'s count is positive and within
+  `TempSafeRc`: at every cut `a` is present at a positive count and its
+  ledger entries are the entry's, and the log of the matched actions
+  (`DecProv`) records no skip entry on `a` (`DecTraceOn.unshared_noSkips`;
+  the proof reads no `Q₀`, so `DecTraceOn.seq_noSkips` states it at any
+  `Q₀`, though its hypotheses cannot all hold when `Q₀ a` does). For that
+  same skip-free log, `DecTraceOn.unshared_sign` proves the sign
+  (`DecSign`): the skipped retains `i` and the skipped drops `d` are both
+  0 and there is no residue. That meets the exit condition, a sign
+  theorem from a positive-count unshared entry, sequentially, so the
+  milestone-5 scope question this item raised is resolved once it
+  merges: such an entry needs no ruling on whether it blocks the
+  milestone. The reason is the count: `a`'s count moves only by the
+  call's whole increments and decrements of `a`; a whole decrement at a
+  positive count starts above 1, so the count stays positive; and the
+  word holds at most 66 whole increments of `a`, so an entry count of at
+  most `2 ^ 30` leaves headroom for all of them, and none wraps or
+  skips. While `a`'s count stays positive, the other retain and release
+  alternatives, which need a count that is persistent, sticky, stuck or
+  shared, do not occur. Not covered: an unshared entry whose run
+  interleaves other threads' steps.
 - DEC-RENDER-COLD (owner: Interference). `DecTraceOn` reads the warm
   path: `Nat.reprFast`'s lazy globals initialized (its once cells,
   Repr.c:1867-1883). Each once cell is cold until its first use: a call
