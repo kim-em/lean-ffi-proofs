@@ -84,7 +84,7 @@ theorem swapReady {hf : Nat → Nat} :
       ((CallState.entry rxs V₁ rd₁).withView V₁ rd₁) .swap 0x100 t₁ := by
   refine ⟨fun _ h => h, fun σ hA _ _ _ _ _ => ?_⟩
   have hx : σ.g.V.heap 0x100 = some (gO (-2) 0x40) := by rw [hA.view]; rfl
-  refine ⟨fun o _ ho _ h => ?_, fun _ _ _ _ _ hk => by cases hk,
+  refine ⟨fun o _ ho _ h => ?_, (fun _ _ _ _ _ hk => by cases hk),
     fun _ _ _ _ _ _ P R hm a _ hP => ?_, fun o _ ho _ h => ?_⟩
   · rw [hx] at ho; cases ho; exact absurd h (by decide)
   · rcases List.mem_cons.mp hm with e | hm
@@ -172,7 +172,7 @@ theorem swapReady {hf : Nat → Nat} :
       (CallState.entry rxs V₁ rd₁) .swap 0x100 t₁ := by
   refine ⟨fun _ h => h, fun σ hA _ _ _ _ _ => ?_⟩
   have hx : σ.g.V.heap 0x100 = some (gO 2 0x40) := by rw [hA.view]; rfl
-  refine ⟨fun o b ho hb _ hc => ?_, fun _ _ _ _ _ hk => by cases hk,
+  refine ⟨fun o b ho hb _ hc => ?_, (fun _ _ _ _ _ hk => by cases hk),
     fun o _ ho _ h => ?_, fun _ _ _ _ _ _ P R hm _ a _ hP => ?_⟩
   · rw [hx] at ho; cases ho
     rw [show t₁.view.heap 0x100 = some (gO 2 0x80) from rfl] at hb
