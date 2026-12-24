@@ -154,21 +154,22 @@ def InEpisode (h : C11Witness) (o : Lifetime) (e k : Nat) : Prop :=
   ∀ j, e ≤ j → j ≤ k → frozenAt h o j
 
 /-- **The modification `k` charges the episode from `e`** (trusted,
-docs/TRUST.md; OP3-6a): it is in it, or it is the one leaving it. -/
+docs/TRUST.md; OP3-6a): it is in it, or it is the one leaving it (a
+modification of the lifetime, the one after the episode's last). -/
 def Charges (h : C11Witness) (o : Lifetime) (e k : Nat) : Prop :=
-  InEpisode h o e k ∨ (0 < k ∧ InEpisode h o e (k - 1))
+  InEpisode h o e k ∨ (0 < k ∧ k < (h.mo o).length ∧ InEpisode h o e (k - 1))
 
 /-! ## The theorem -/
 
 theorem Charges.le {h : C11Witness} {o : Lifetime} {e k : Nat} (hc : Charges h o e k) : e ≤ k := by
-  rcases hc with hc | ⟨_, hc⟩
+  rcases hc with hc | ⟨_, _, hc⟩
   · exact hc.1
   · exact Nat.le_trans hc.1 (Nat.sub_le _ _)
 
 /-- Every modification of the episode before one charging it is frozen. -/
 theorem Charges.frozen {h : C11Witness} {o : Lifetime} {e l : Nat} (hc : Charges h o e l)
     {j : Nat} (hej : e ≤ j) (hjl : j < l) : frozenAt h o j := by
-  rcases hc with hc | ⟨_, hc⟩
+  rcases hc with hc | ⟨_, _, hc⟩
   · exact hc.2.2 j hej (Nat.le_of_lt hjl)
   · exact hc.2.2 j hej (by omega)
 

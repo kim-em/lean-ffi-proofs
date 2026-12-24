@@ -33,11 +33,19 @@ are existential.** The call's labels are its operations as the program
 runs them: a passed check opens one ticket (`.check`), its landing (the
 `fetch_sub`, its result the wrapped subtraction of the ticket's amount,
 `RawLand`) is the call's next own step (`CallImage`'s first clause, the
-runtime's `lean_inc_ref_n`, lean.h:733-739); a zero-size call is
-`.zero`, never a ticket; a copy or fill's steps are `.writer`. Another
-thread's steps are any history consistent with the merged relation
-(`OtherStepT`): no claim is made that the history is the one the
-other threads ran.
+runtime's `lean_inc_ref_n`, lean.h:733-739); a zero-size call never
+opens a ticket (`.zero` records its path when supplied; `.ordinary`
+also admits it); a copy or fill's steps are `.writer`. What the labels
+do not tie down: a check's observed count (`.check r`) is constrained
+only to pass (`isUnstuckMt r`), not to be a value the call could have
+read; per-actor read coherence is the separate witness's
+(`ActorWitness.Coherent`), and no link between the two is proved here.
+The writer sequence keeps `GRunS.Seq`'s over-approximation (no sized
+adoption tie, `GRunS.AdoptTie`). Another thread's steps are any history
+consistent with the merged relation (`OtherStepT`): no claim is made
+that the history is the one the other threads ran, and a ticket's
+`writer` is matched for the call's tickets only (`EnvImage` ignores
+it).
 
 **The entry spend is the caller's, at least the deficit.** The run
 cannot see what a count's episode spent before it, so the entry cut's
@@ -57,11 +65,13 @@ kept, the deficit smaller). It equals the deficit for an episode that
 began at `LEAN_RC_STICKY` with no spend (a marking or an initialization
 into the band there) and has since only had landings: each keeps the
 spend equal to the deficit (`Move.replay_exact`). So the deficit never
-overcharges, and may undercharge; supplying the spend actually incurred
-makes the budget a bound on it. The theorems here need only the premise,
-so they hold for any supplied spend meeting it; the budget reads as a
-bound on the real spend exactly when the supplied value is the real
-spend.
+overcharges, and may undercharge. The theorems here need only the
+premise, so they hold for any supplied spend meeting it. A supplied
+spend at least the real one keeps its excess while the count stays
+frozen and drops it when the episode ends, so a budget that passes at
+it bounds the real spend (conservatively; exactly when it is the real
+spend); at the deficit, or any value below the real spend, the budget
+may undercharge.
 
 **The episode budget** (`EpisodeBudget weight h`): at every cut, each
 live count's spend and the weights of its open tickets total at most
@@ -78,8 +88,9 @@ Proved:
   the least spend consistent with `SpendInv`; `Move.replay_exact`,
   `Move.replay_crossing`: a landing keeps a spend at its deficit, a
   crossing one leaves the spend above it.
-- `landingGuardAt`: the budget bounds every open ticket's landing
-  strictly above `LEAN_RC_STUCK_ST` (and below 0);
+- `landingGuardAt`: for a count replay, with weights covering each
+  well-formed ticket's amount, the budget bounds every open ticket's
+  landing strictly above `LEAN_RC_STUCK_ST` (and below 0);
   `landingInBand_of_budget`: so every landing in the history
   (`LandingInBand`).
 - `seq`, `seqOn`: a replay whose landings are in band is a `GRunS.Seq`
@@ -88,7 +99,9 @@ Proved:
   in band, with its skips made writes by passes), its labels give the
   witness's three guards.
 - `headroomAt`: with the literal weights, the budget, the run's
-  discipline at entry and the releases in flight bounded by the ledger's
+  discipline at entry, the policy premises (`Q₀` within `Q`, and a
+  positive caller count `hf` on what is in `Q` but not `Q₀`) and the
+  ledger's pending drops at most the releases in flight at every cut
   (`ReleaseLedger`), `Headroom` at every cut of the run.
 
 The definitions are trusted (docs/TRUST.md) but `SpendInv`,
@@ -117,7 +130,9 @@ structure Context where
 
 /-- **A positive checked add in flight** (trusted, docs/TRUST.md; OP3-6a):
 an identity, the count it lands on, its amount, its record in the
-operations in flight, and the edge writer whose slots it takes, if any. -/
+operations in flight, and the edge writer whose slots it takes, if any
+(matched for the call's tickets, `CallLand`; another thread's landing
+ignores it, `EnvImage`). -/
 structure Ticket where
   id : Nat
   target : Nat
@@ -183,8 +198,10 @@ inductive ZeroPath where
   | skip (observed : Int)
 
 /-- **The call's operation** (trusted, docs/TRUST.md; OP3-6a): any other
-own operation, a zero-size call, a writer's step, a passed check (the
-count its test read), a checked add's landing. -/
+own operation, a zero-size call (with its path; optional, `.ordinary`
+admits one too), a writer's step, a passed check (a count it observed,
+constrained only to pass, the module docstring), a checked add's
+landing. -/
 inductive CallLabel where
   | ordinary
   | zero (a : Nat) (path : ZeroPath)
@@ -435,8 +452,9 @@ def LandingInBand (h : History) : Prop :=
     b.motion = .lands t → x.live t.target = some v →
     Layout.rcStuckSt < v.rc - (t.amount : Int)
 
-/-- The releases in flight bounded by the ledger's pending drops at every
-cut of the run (not trusted: a premise of `headroomAt`). -/
+/-- The ledger's pending drops at most the releases in flight, on each
+count, at every cut of the run (not trusted: a premise of
+`headroomAt`). -/
 def ReleaseLedger (s : RunState) (tr : List RunStep) : Prop :=
   ∀ k ≤ tr.length, let g := (RunStep.last s (tr.take k)).g
     ∀ a, g.L.count (.decPending a) ≤ g.pendRel a
@@ -1340,8 +1358,9 @@ theorem RunStep.last_take_mem {s : RunState} {tr : List RunStep} {k : Nat} (hk :
   exact List.mem_map.mpr ⟨_, List.getElem_mem _, rfl⟩
 
 /-- **`Headroom` at every cut of the run**: with the literal weights, the
-budget, the discipline at entry and the releases in flight bounded by
-the ledger's pending drops. -/
+budget, the discipline at entry, `Q₀` within `Q` with a positive caller
+count on `Q \ Q₀`, and the ledger's pending drops at most the releases
+in flight (`ReleaseLedger`). -/
 theorem headroomAt {C : Context} {h : History} {W : List Nat} {s : RunState}
     {tr : List RunStep} (r : Replay C h W s tr)
     (hb : EpisodeBudget literalWeight h) (he : DisciplineS C.Q C.P C.hf W s)

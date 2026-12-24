@@ -5003,7 +5003,8 @@ and its exit are on main.
   count its test read. Recording the read value of each test, the counts'
   read history, belongs to OP3-6a's witness (`ActorWitness.C11Witness`,
   each passed check's `source`), alongside per-actor read-after-write
-  coherence (`ActorWitness.Coherent`).
+  coherence (`ActorWitness.Coherent`). The witness is not yet tied to a
+  run: REPLAY-READS, below.
 - OP3-5 also takes the call's own drop split. `TempRunS` keeps the call's
   drops whole (`dec`, `dropStored`: the count a drop finds is the one it
   acts on). The runtime's `lean_dec_ref_cold` tests the never-freed band
@@ -5088,13 +5089,23 @@ and its exit are on main.
     frozen episode. `EpisodeReplay` (trusted,
     `LeanObjectModel/EpisodeReplay.lean`): `Replay`, a count history
     replaying a run, in which the call's own steps correspond to the
-    runtime and the other threads' are existential. Also `EpisodeBudget`,
+    runtime's operations and the other threads' are existential. A
+    check's observed count is constrained only to pass; per-actor read
+    coherence is the witness's (`ActorWitness.Coherent`), and the replay
+    is not linked to the witness. The writer sequence keeps `GRunS.Seq`'s
+    over-approximation (no `GRunS.AdoptTie`). Also `EpisodeBudget`,
     the episode budget, a workload premise as `Headroom` is. The entry
     spend is caller-supplied, at least its deficit (`History.ofDeficit`
     is the least instance). Proved: the landing guard, every landing in
     band, the `GRunS.Seq` witness recovered from a replay, and `Headroom`
     at every cut (`headroomAt`). The actor bound does not imply the
     budget: it bounds each incarnation, not how many there are.
+  - REPLAY-READS (owner: HKEEP, the OP3-6a worker): tie the replay's
+    call checks to the witness. `Replay`'s `.check r` constrains the
+    observed count only to pass, and no theorem relates a `Replay` to a
+    `C11Witness` (each call check's observed count a modification of its
+    lifetime the witness's `Coherent` admits). Wanted when a theorem
+    applies the actor bound to a run (SIZED-HEADROOM, OP3-6b).
   - SIZED-HEADROOM (owner: HKEEP, the OP3-6a worker): the workload
     condition that sizes `EpisodeBudget`, stated over thread
     incarnations, so that a workload can discharge the budget.
