@@ -60,9 +60,17 @@ bound zero's shape (`DecInv.zeroShape`: an empty scalar array, `.sarray
 fill destination's capacity and size word, both its length
 (`DecInv.fillShape`, from its adoption to its writer's finish). At other
 states they may admit steps the runtime does not take. A private edge
-(`DecPriv`) is exact on `a`, the bound roles and their frames
-(`DecKeeps`); its in-place update and copy forms admit any rewrite of
-that kind of another object, not only the pinned routines' writes. A
+(`DecPriv`) is exact only on its tracked frame: `a` and the cursor's
+live objects (`DecKeepsBut`, no exception), every field naming one of
+them by source and physical index, and a retired pair's raw block
+(`DecRetiredKept`). Outside that frame, at the states the embedding
+reaches too, it is constrained only by the closed forms (`DecPrivForm`)
+and the own-edge rules (`OwnE_R`): an allocator step may allocate and
+free a raw block, or adopt an encoded object, that the path does not; a
+unit increment or a live or whole decrement may name any other object,
+so a balanced retain and drop of one leaves the cursor and the log
+unchanged; an in-place update or a copy may rewrite another object in
+any way its form allows, not only the pinned routines' writes. A
 split check
 (`incCheck`) is `PendStepX.staleCheck`'s: the model records that the
 check passed in its band, not which earlier count it read. The theorems

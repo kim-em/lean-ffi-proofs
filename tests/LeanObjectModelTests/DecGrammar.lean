@@ -519,8 +519,8 @@ def roomArr : Obj := (⟨1, objectCsSz, 0, Layout.tagArray⟩, .array 4 [box 1, 
 
 /-- **Push growth, as the runtime takes it, is a private form**
 (`lean_array_push` at an exclusive full array: `lean_copy_expand_array(a,
-true)`, object.cpp:2458-2466): any such copy of a full exclusive array is
-admitted. The complete form at the concrete growth is
+true)`, object.cpp:2458-2466): any such copy of a full exclusive array,
+given that the step is an `EnvPrimX` primitive, is admitted. The complete form at the concrete growth is
 `DecNarrowFull.push_priv`. -/
 example {A : AddrProfile} {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
     (E : RuntimeEnv A) (r : Nat) (hX : EnvPrimX A c p s.g s'.g) (hx : s.g.V.heap 0x40 = some fullArr)
