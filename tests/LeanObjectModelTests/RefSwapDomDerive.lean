@@ -15,9 +15,12 @@ import LeanObjectModelTests.ApplyRefSetST
 exchange and the discipline, keeping four residual premises, restated
 here as `RSelf`, `RPut`, `RKeep` and `RUpd` (each passed to the theorem,
 so a change to its text there fails here). Each residual is needed: at
-a state meeting every other hypothesis of the theorem, the other three
-residuals among them (`*_others`), `RefSwapDom` fails (`*_needed`), so
-the residual fails there (`*_fails`):
+a state meeting every other premise of the theorem (`*_prem`) and the
+other three residuals (`*_others`), `RefSwapDom` fails (`*_needed`), so
+the residual fails there (`*_fails`). The policies are real stacks:
+each suspended level's frame is within the active one
+(`keep_frames`, `upd_frames`, `RetPolicy.FramesBelow`), the frames
+built by `disc_hf`, `CallLift.disc_of` at a nonzero frame:
 
 * `keep_fails` (`hkeep`): the take of the only stable slot by which a
   suspended level retains a multi-threaded object;
@@ -70,6 +73,65 @@ theorem mkσ_at (V : AllocView) (rd : ByteReader) (held : Nat → Nat) :
 /-- An object pinned by its heap entry. -/
 theorem pin {H : LeanHeap} {x : Nat} {o₀ o : Obj} (h0 : H x = some o₀) (ho : H x = some o) : o = o₀ := by
   rw [h0] at ho; cases ho; rfl
+
+/-- **A state of the discipline with a caller's frame `hf`**
+(`CallLift.disc_of` at any frame): no deletion, marking, token, `stale`
+or attributed entry, nothing in flight, the call's and its frame's
+references within the held ones. -/
+theorem disc_hf {g : GState} {mine hf : Nat → Nat} (hinv : g.Inv) (hle : ∀ q, mine q + hf q ≤ g.held q)
+    (hD : g.D = []) (hdels : g.dels = []) (hm : g.marks = [])
+    (hst : ∀ y x, g.L.count (.stale y x) = 0) (he : ∀ r a, g.L.count (.edgeInc r a) = 0)
+    (hp : g.pend = [] := by rfl)
+    (hi : ∀ a, g.L.count (.incPending a) = 0 := by intro a; first | rfl | simp)
+    (hlw : g.LedgerWF := by exact GState.ledgerWF_of_clean)
+    (hsc : g.SharedClosed := by exact GState.sharedClosed_of_ofList _)
+    (htl : RunState.ThreadLocal hf ⟨g, mine, fun _ => False, fun _ => False⟩ := by
+      first | exact RunState.threadLocal_of_allShared _ | exact RunState.threadLocal_of_ofList _) :
+    Discipline (fun _ => False) hf ⟨g, mine, fun _ => False, fun _ => False⟩ where
+  inv := hinv
+  markHeld_le := RunState.markHeld_le_of_nil hm hle
+  committed := RunState.committed_of_nil hm hle hp hi
+  pendWF := GState.PendingWF.nil hp hi (by rw [hdels]; rfl) (by rw [hm]; rfl)
+  pendPublic := GState.pendPublic_nil hp
+  ledgerWF := hlw
+  winNotQ := GState.winNotQ_of_nil hp
+  sharedClosed := hsc
+  threadLocal := htl
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource y x h := absurd (hst y x) (Nat.pos_iff_ne_zero.mp h)
+  pendingEdge := .of_nil hp he
+  deletions := .empty hD hdels
+  tokens := ⟨fun _ h => h.elim, fun _ h => (by rcases h with h | h <;> exact h.elim)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil hm _)
+  marked _ h := by rw [hm] at h; cases h
+  reservedLive _ h := absurd h (GState.not_reserved_nil hm _)
+  disjoint := by rw [hm]; exact List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil hm _)
+  markedShared _ h := absurd h (GState.not_marked_nil hm _)
+  markedHidden _ h := absurd h (GState.not_marked_nil hm _)
+  callParked := (GState.callIdle_nil hm).callParked_le _
+  callMark := (GState.callIdle_nil hm).callMark
+  callOne := (GState.callIdle_nil hm).callOne
+
+/-- The call's reference to `0x40` and a frame holding at most `0x40`
+once, within `0x40` held twice. -/
+theorem le_held2 {hf : Nat → Nat} (h40 : hf 0x40 ≤ 1) (hne : ∀ q, q ≠ 0x40 → hf q = 0) (q : Nat) :
+    argRefs [0x40] q + hf q ≤ heldOf [(0x40, 2)] q := by
+  by_cases e : q = 0x40
+  · subst e; have : argRefs [0x40] 0x40 = 1 := by decide
+    rw [this]; simp [heldOf]; omega
+  · rw [argRefs_ne e, hne q e]; exact Nat.zero_le _
+
+/-- **The premises of `RefSwapEffect.refSwapDom` besides its residuals**:
+the contract's exchange, the run state at its call state, the
+discipline, the call idle, its globals rooted. -/
+abbrev RPrem (Q Pw : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop) (k : RefOp) (s : CallState)
+    (σ : RunState) (x : Nat) (t : CallState) : Prop :=
+  RefSwapEffect A G k s x t ∧ σ.At s ∧ DisciplineP Q Pw hf σ ∧ σ.g.CallIdle ∧
+    ∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ σ.g.D
 
 /-! ## The residuals, as `RefSwapEffect.refSwapDom` states them
 
@@ -133,54 +195,60 @@ theorem writes16 (rd : ByteReader) (x : Nat) (o o' : Obj) (h : o.encode.length =
 
 /-! ## `hkeep`: a suspended level's retention across a take -/
 
-/-- The multi-threaded ref `g` (`0x40`, the call's) holding `w` (`0x80`). -/
-def lK : List (Nat × Obj) := [(0x40, refO (-1) 0x80), (0x80, cO (-1))]
+/-- The multi-threaded ref `g` (`0x40`, the call's and its caller's frame's)
+holding `w` (`0x80`). -/
+def lK : List (Nat × Obj) := [(0x40, refO (-2) 0x80), (0x80, cO (-1))]
 
 def VK : AllocView := ⟨.ofList lK, [], []⟩
 
 def rdK : ByteReader := readerOf lK
 
-def σK : RunState := mkσ VK rdK (heldOf [(0x40, 1)])
+def σK : RunState := mkσ VK rdK (heldOf [(0x40, 2)])
 
 def sK : CallState := CallState.entry [0x40] VK rdK
 
-def rdK' : ByteReader := writeBytes rdK 0x40 (refO (-1) 0).encode
+def rdK' : ByteReader := writeBytes rdK 0x40 (refO (-2) 0).encode
 
 /-- After the take: `g` null, the call holding `w`. -/
 def tK : CallState :=
-  ⟨{ sK.view with heap := sK.view.heap.set 0x40 ((refO (-1) 0x80).1, .sealed .ref 16 [0]) }, rdK',
-    fun q => sK.held q + (refO (-1) 0x80).2.refs.count q - (ObjBody.sealed .ref 16 [0]).refs.count q,
+  ⟨{ sK.view with heap := sK.view.heap.set 0x40 ((refO (-2) 0x80).1, .sealed .ref 16 [0]) }, rdK',
+    fun q => sK.held q + (refO (-2) 0x80).2.refs.count q - (ObjBody.sealed .ref 16 [0]).refs.count q,
     sK.raw, sK.resv⟩
 
 /-- The state `RefSwapOK`'s retention clause compares with. -/
 def gK' : GState :=
-  { σK.g with V := { σK.g.V with heap := σK.g.V.heap.set 0x40 ((refO (-1) 0x80).1, .sealed .ref 16 [0]) } }
+  { σK.g with V := { σK.g.V with heap := σK.g.V.heap.set 0x40 ((refO (-2) 0x80).1, .sealed .ref 16 [0]) } }
 
-/-- A suspended level whose frame holds `g`, protecting `w`. -/
+/-- The caller's frame, holding `g`; the suspended level below it has
+the same frame and protects `w`. -/
 def RK : Nat → Nat := fun q => if q = 0x40 then 1 else 0
 
 def ΨK : RetPolicy := [((· = 0x80), RK)]
 
-theorem discK : Discipline (fun _ => False) (fun _ => 0) σK :=
-  disc_of ⟨globalCount_of_check (l := lK) (by decide), fun _ h => nomatch h⟩
-    (argRefs_le (by decide)) rfl rfl rfl (fun _ _ => rfl) (fun _ _ => rfl)
+theorem discK : Discipline (fun _ => False) RK σK :=
+  disc_hf ⟨globalCount_of_check (l := lK) (by decide), fun _ h => nomatch h⟩
+    (le_held2 (by decide) fun q e => by simp [RK, e]) rfl rfl rfl (fun _ _ => rfl) (fun _ _ => rfl)
+
+/-- **A real stack**: the suspended level's frame is within the active one. -/
+theorem keep_frames : RetPolicy.FramesBelow RK ΨK := fun P R hm q => by
+  rw [ΨK, List.mem_singleton] at hm; cases hm; exact Nat.le_refl _
 
 theorem effK : RefSwapEffect A (fun _ => False) .take sK 0x40 tK :=
-  ⟨refO (-1) 0x80, 16, 0x80, 0, rdK', .root (.inl (show 0 < sK.held 0x40 by decide)), rfl, rfl,
+  ⟨refO (-2) 0x80, 16, 0x80, 0, rdK', .root (.inl (show 0 < sK.held 0x40 by decide)), rfl, rfl,
     ⟨by decide, rfl⟩, .inl ⟨by decide, .inl rfl⟩, fun q => by rw [refs_null]; exact Nat.zero_le _,
     writes16 _ _ _ _ (by decide) (by decide), by decide, rfl⟩
 
-theorem hoK : σK.g.V.heap 0x40 = some (refO (-1) 0x80) := rfl
+theorem hoK : σK.g.V.heap 0x40 = some (refO (-2) 0x80) := rfl
 
-theorem hbK : tK.view.heap 0x40 = some ((refO (-1) 0x80).1, .sealed .ref 16 [0]) := by
+theorem hbK : tK.view.heap 0x40 = some ((refO (-2) 0x80).1, .sealed .ref 16 [0]) := by
   simp [tK, LeanHeap.set]
 
 /-- **The take's retention fails**: before it, `RK` retains `w` through
 `g`'s slot; after, nothing reaches `w`. -/
-theorem keep_needed : ¬ RefSwapDom ΨK (fun _ => False) (fun _ => 0) sK.held σK .take 0x40 tK := fun h => by
+theorem keep_needed : ¬ RefSwapDom ΨK (fun _ => False) RK sK.held σK .take 0x40 tK := fun h => by
   have hk := ((h _ _ hoK hbK).1 (by decide)).1.2.2.2.1
   have hs : StableReach RK σK.g 0x80 :=
-    .edge (o := refO (-1) 0x80) (.root (show 1 ≤ RK 0x40 by decide)) rfl (by decide) trivial
+    .edge (o := refO (-2) 0x80) (.root (show 1 ≤ RK 0x40 by decide)) rfl (by decide) trivial
   have h' : StableReach RK gK' 0x80 :=
     hk _ RK (List.mem_cons_of_mem _ (List.mem_singleton_self _)) 0x80 (cO (-1)) rfl rfl (by decide) hs
   have hr : ∀ c, 1 ≤ RK c → c = 0x40 := fun c hc => by
@@ -190,23 +258,28 @@ theorem keep_needed : ¬ RefSwapDom ΨK (fun _ => False) (fun _ => 0) sK.held σ
   have he : ∀ y c o, y = 0x40 → gK'.logHeap.stable y = some o →
       gK'.L.count (.stale y c) < o.2.refs.count c → c = 0x40 := fun y c o hy ho hlt => by
     subst hy
-    have e : gK'.logHeap.stable 0x40 = some ((refO (-1) 0x80).1, .sealed .ref 16 [0]) := rfl
+    have e : gK'.logHeap.stable 0x40 = some ((refO (-2) 0x80).1, .sealed .ref 16 [0]) := rfl
     obtain rfl := Option.some.inj (ho.symm.trans e)
     rw [refs_null] at hlt; simp at hlt
   exact absurd (reach_within hr he h') (by decide)
 
 /-- At the take, the other three residuals hold: `g` is at a negative
 count, and a take is no put. -/
-theorem keep_others : RSelf (fun _ => 0) sK σK 0x40 tK ∧ RPut (fun _ => False) (fun _ => False) σK .take 0x40 ∧
-    RUpd ΨK (fun _ => False) (fun _ => 0) σK 0x40 tK :=
+theorem keep_others : RSelf RK sK σK 0x40 tK ∧ RPut (fun _ => False) (fun _ => False) σK .take 0x40 ∧
+    RUpd ΨK (fun _ => False) RK σK 0x40 tK :=
   ⟨fun o _ ho _ hrc => by rw [pin hoK ho] at hrc; exact absurd hrc (by decide),
     (fun _ _ _ _ _ e => nomatch e),
     fun o _ ho _ hrc => by rw [pin hoK ho] at hrc; exact absurd hrc (by decide)⟩
 
+/-- At the take, every premise of `RefSwapEffect.refSwapDom` but the
+residuals holds. -/
+theorem keep_prem : RPrem (fun _ => False) (fun _ => False) RK (fun _ => False) .take sK σK 0x40 tK :=
+  ⟨effK, mkσ_at _ _ _, discK, GState.callIdle_nil rfl, fun _ h => h.elim⟩
+
 /-- **`hkeep` is needed**: it fails at the take, every other hypothesis
 of `RefSwapEffect.refSwapDom` holding there. -/
-theorem keep_fails : ¬ RKeep ΨK (fun _ => False) (fun _ => 0) σK .take 0x40 tK := fun hk =>
-  keep_needed (effK.refSwapDom (mkσ_at _ _ _) discK (GState.callIdle_nil rfl) (fun _ h => h.elim)
+theorem keep_fails : ¬ RKeep ΨK (fun _ => False) RK σK .take 0x40 tK := fun hk =>
+  keep_needed (keep_prem.1.refSwapDom keep_prem.2.1 keep_prem.2.2.1 keep_prem.2.2.2.1 keep_prem.2.2.2.2
     keep_others.1 keep_others.2.1 hk keep_others.2.2)
 
 /-! ## `hput`: a put into the slot an open get window emptied -/
@@ -238,11 +311,16 @@ theorem put_others : RSelf hfJ cJ τJ 0x100 tJ ∧ RKeep [] (fun _ => False) hfJ
     fun _ _ _ _ _ hk => absurd rfl hk,
     fun o _ ho _ hrc => by rw [pin hoJ ho] at hrc; exact absurd hrc (by decide)⟩
 
+/-- At the put, every premise of `RefSwapEffect.refSwapDom` but the
+residuals holds. -/
+theorem put_prem : RPrem (fun _ => False) (fun _ => False) hfJ (· = 0x100) .put cJ τJ 0x100 tJ :=
+  ⟨putEffect, put_not_ownRefx.2.1, put_not_ownRefx.2.2.1, put_not_ownRefx.2.2.2.2.1, rootsJ⟩
+
 /-- **`hput` is needed**: it fails at the put, every other hypothesis
 of `RefSwapEffect.refSwapDom` holding there. -/
 theorem put_fails : ¬ RPut (fun _ => False) (fun _ => False) τJ .put 0x100 := fun hput =>
-  put_window_needed (putEffect.refSwapDom put_not_ownRefx.2.1 put_not_ownRefx.2.2.1
-    put_not_ownRefx.2.2.2.2.1 rootsJ put_others.1 hput put_others.2.1 put_others.2.2)
+  put_window_needed (put_prem.1.refSwapDom put_prem.2.1 put_prem.2.2.1 put_prem.2.2.2.1 put_prem.2.2.2.2
+    put_others.1 hput put_others.2.1 put_others.2.2)
 
 end PutWindow
 
@@ -306,24 +384,30 @@ theorem self_others : RPut (fun _ => False) (fun _ => False) σS .put 0x40 ∧
     fun o _ ho _ hrc => by rw [pin hoS ho] at hrc; exact absurd hrc (by decide),
     fun _ _ _ _ _ _ P R hm _ _ _ hP => by rw [List.mem_singleton] at hm; cases hm; exact hP.elim⟩
 
+/-- At the self-store, every premise of `RefSwapEffect.refSwapDom` but
+the residuals holds. -/
+theorem self_prem : RPrem (fun _ => False) (fun _ => False) (fun _ => 0) (fun _ => False) .put sS σS 0x40 tS :=
+  ⟨effS, mkσ_at _ _ _, discS, GState.callIdle_nil rfl, fun _ h => h.elim⟩
+
 /-- **`hself` is needed**: it fails at the self-store, every other
 hypothesis of `RefSwapEffect.refSwapDom` holding there. -/
 theorem self_fails : ¬ RSelf (fun _ => 0) sS σS 0x40 tS := fun hself =>
-  self_store_needed (effS.refSwapDom (mkσ_at _ _ _) discS (GState.callIdle_nil rfl) (fun _ h => h.elim)
-    hself self_others.1 self_others.2.1 self_others.2.2)
+  self_store_needed (self_prem.1.refSwapDom self_prem.2.1 self_prem.2.2.1 self_prem.2.2.2.1
+    self_prem.2.2.2.2 hself self_others.1 self_others.2.1 self_others.2.2)
 
 /-! ## `hupd`: a level's retention across a single-threaded store -/
 
-/-- The single-threaded ref `p` (`0x40`, the call's) holding the
+/-- The single-threaded ref `p` (`0x40`, the call's and its caller's
+frame's, at count 2) holding the
 single-threaded ref `g` (`0x100`), which holds the multi-threaded `w`
 (`0x180`). -/
-def lU : List (Nat × Obj) := [(0x40, refO 1 0x100), (0x100, refO 1 0x180), (0x180, cO (-1))]
+def lU : List (Nat × Obj) := [(0x40, refO 2 0x100), (0x100, refO 1 0x180), (0x180, cO (-1))]
 
 def VU : AllocView := ⟨.ofList lU, [], []⟩
 
 def rdU : ByteReader := readerOf lU
 
-def σU : RunState := mkσ VU rdU (heldOf [(0x40, 1)])
+def σU : RunState := mkσ VU rdU (heldOf [(0x40, 2)])
 
 def sU : CallState := CallState.entry [0x40] VU rdU
 
@@ -338,18 +422,23 @@ def tU : CallState :=
 /-- The state `UpdateKeeps` compares with. -/
 def gU' : GState := (σU.liftIn [] tU σU.g.raw σU.g.resv).g
 
-/-- A level whose frame holds `p`, not `g`, protecting `w`. -/
+/-- The caller's frame, holding `p`, not `g`; the suspended level below
+it has the same frame and protects `w`. -/
 def RU : Nat → Nat := fun q => if q = 0x40 then 1 else 0
 
 def ΨU : RetPolicy := [((· = 0x180), RU)]
 
-theorem discU : Discipline (fun _ => False) (fun _ => 0) σU :=
-  disc_of ⟨globalCount_of_check (l := lU) (by decide), fun _ h => nomatch h⟩
-    (argRefs_le (by decide)) rfl rfl rfl (fun _ _ => rfl) (fun _ _ => rfl)
+theorem discU : Discipline (fun _ => False) RU σU :=
+  disc_hf ⟨globalCount_of_check (l := lU) (by decide), fun _ h => nomatch h⟩
+    (le_held2 (by decide) fun q e => by simp [RU, e]) rfl rfl rfl (fun _ _ => rfl) (fun _ _ => rfl)
+
+/-- **A real stack**: the suspended level's frame is within the active one. -/
+theorem upd_frames : RetPolicy.FramesBelow RU ΨU := fun P R hm q => by
+  rw [ΨU, List.mem_singleton] at hm; cases hm; exact Nat.le_refl _
 
 theorem effU : RefSwapEffect A (fun _ => False) .swap sU 0x100 tU :=
   ⟨refO 1 0x180, 16, 0x180, 3, rdU',
-    .edge (o := refO 1 0x100) (.root (.inl (show 0 < sU.held 0x40 by decide))) rfl (by decide),
+    .edge (o := refO 2 0x100) (.root (.inl (show 0 < sU.held 0x40 by decide))) rfl (by decide),
     rfl, rfl, ⟨by decide, by decide⟩, .inr (by decide), fun q => by rw [refs_3]; exact Nat.zero_le _,
     writes16 _ _ _ _ (by decide) (by decide), by decide, rfl⟩
 
@@ -361,10 +450,10 @@ theorem hbU : tU.view.heap 0x100 = some ((refO 1 0x180).1, .sealed .ref 16 [3]) 
 /-- **The store's retention fails**: `RU` passes `UpdateKeeps`' guard
 (`RU g = 0`), `p`'s slot keeps `g` from being exclusive, and before the
 store `RU` retains `w` through `p` and `g`; after, nothing reaches `w`. -/
-theorem upd_needed : ¬ RefSwapDom ΨU (fun _ => False) (fun _ => 0) sU.held σU .swap 0x100 tU := fun h => by
+theorem upd_needed : ¬ RefSwapDom ΨU (fun _ => False) RU sU.held σU .swap 0x100 tU := fun h => by
   have hk := ((h _ _ hoU hbU).2 (by decide)).2
   have hs1 : StableReach RU σU.g 0x100 :=
-    .edge (o := refO 1 0x100) (.root (show 1 ≤ RU 0x40 by decide)) rfl (by decide) trivial
+    .edge (o := refO 2 0x100) (.root (show 1 ≤ RU 0x40 by decide)) rfl (by decide) trivial
   have hs : StableReach RU σU.g 0x180 := .edge (o := refO 1 0x180) hs1 rfl (by decide) trivial
   have h' : StableReach RU gU' 0x180 :=
     hk _ RU (List.mem_cons_of_mem _ (List.mem_singleton_self _)) (by decide) 0x180 (cO (-1)) rfl rfl
@@ -376,9 +465,9 @@ theorem upd_needed : ¬ RefSwapDom ΨU (fun _ => False) (fun _ => 0) sU.held σU
   have he : ∀ y c o, (y = 0x40 ∨ y = 0x100) → gU'.logHeap.stable y = some o →
       gU'.L.count (.stale y c) < o.2.refs.count c → c = 0x40 ∨ c = 0x100 := fun y c o hy ho hlt => by
     rcases hy with rfl | rfl
-    · have e : gU'.logHeap.stable 0x40 = some (refO 1 0x100) := rfl
+    · have e : gU'.logHeap.stable 0x40 = some (refO 2 0x100) := rfl
       obtain rfl := Option.some.inj (ho.symm.trans e)
-      rw [show (refO 1 0x100).2.refs = [0x100] by decide] at hlt
+      rw [show (refO 2 0x100).2.refs = [0x100] by decide] at hlt
       exact .inr (List.mem_singleton.mp (List.count_pos_iff.mp (Nat.lt_of_le_of_lt (Nat.zero_le _) hlt)))
     · have e : gU'.logHeap.stable 0x100 = some ((refO 1 0x180).1, .sealed .ref 16 [3]) := rfl
       obtain rfl := Option.some.inj (ho.symm.trans e)
@@ -387,18 +476,23 @@ theorem upd_needed : ¬ RefSwapDom ΨU (fun _ => False) (fun _ => 0) sU.held σU
 
 /-- At the store, the other three residuals hold: the new body holds no
 reference to `g`, and `g` is at a positive count. -/
-theorem upd_others : RSelf (fun _ => 0) sU σU 0x100 tU ∧ RPut (fun _ => False) (fun _ => False) σU .swap 0x100 ∧
-    RKeep ΨU (fun _ => False) (fun _ => 0) σU .swap 0x100 tU :=
+theorem upd_others : RSelf RU sU σU 0x100 tU ∧ RPut (fun _ => False) (fun _ => False) σU .swap 0x100 ∧
+    RKeep ΨU (fun _ => False) RU σU .swap 0x100 tU :=
   ⟨fun o b ho hb _ hc => by
       obtain rfl := pin hoU ho
       rw [hbU] at hb; cases hb; rw [refs_3] at hc; simp at hc,
     fun o ho hrc => by rw [pin hoU ho] at hrc; exact absurd hrc (by decide),
     fun o _ ho _ hrc => by rw [pin hoU ho] at hrc; exact absurd hrc (by decide)⟩
 
+/-- At the store, every premise of `RefSwapEffect.refSwapDom` but the
+residuals holds. -/
+theorem upd_prem : RPrem (fun _ => False) (fun _ => False) RU (fun _ => False) .swap sU σU 0x100 tU :=
+  ⟨effU, mkσ_at _ _ _, discU, GState.callIdle_nil rfl, fun _ h => h.elim⟩
+
 /-- **`hupd` is needed**: it fails at the store, every other hypothesis
 of `RefSwapEffect.refSwapDom` holding there. -/
-theorem upd_fails : ¬ RUpd ΨU (fun _ => False) (fun _ => 0) σU 0x100 tU := fun hupd =>
-  upd_needed (effU.refSwapDom (mkσ_at _ _ _) discU (GState.callIdle_nil rfl) (fun _ h => h.elim)
+theorem upd_fails : ¬ RUpd ΨU (fun _ => False) RU σU 0x100 tU := fun hupd =>
+  upd_needed (upd_prem.1.refSwapDom upd_prem.2.1 upd_prem.2.2.1 upd_prem.2.2.2.1 upd_prem.2.2.2.2
     upd_others.1 upd_others.2.1 upd_others.2.2 hupd)
 
 /-! ## The derivation used -/

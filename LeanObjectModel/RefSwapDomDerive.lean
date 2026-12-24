@@ -79,7 +79,8 @@ theorem StableReach.keep_of_paths {R : Nat → Nat} {g g' : GState} {x a : Nat} 
     exact (OwnedReach.transfer_off hoff (fun r e => by subst e; exact hzx) hp).1.mono_P
       (fun _ _ => trivial) (fun _ h => h)
 
-/-- Retention of what does not reach `x` is kept across a change of `x`. -/
+/-- Retention by a frame `R` that does not retain `x` is kept across a
+change of `x` (a stable path through `x` would retain `x`). -/
 theorem StableReach.keep_of_not_reach {R : Nat → Nat} {g g' : GState} {x a : Nat} (hL : g'.L = g.L)
     (hoff : ∀ y, y ≠ x → g'.logHeap.stable y = g.logHeap.stable y) (hnx : ¬ StableReach R g x)
     (h : StableReach R g a) : StableReach R g' a := by
@@ -306,14 +307,19 @@ holds the ref, or the ref keeps no stored reference to itself (an edge
 to it from what the call reads, `Reachable.last_edge`). Four residuals
 remain, each on the paths the derivation cannot discharge:
 
-* `hself`: a shared ref keeping a stored reference to itself, the call
-  holding no more of it, owned by another object the call reaches;
-* `hput`: a put's window check on a shared-by-count ref;
-* `hkeep`: the retention of a checked level's object across a
-  shared ref's swap or take, on a stable path through the ref that
-  leaves it by a slot the exchange drops;
-* `hupd`: the same across a single-threaded store, the ref not
-  exclusive. -/
+* `hself` (the single-threaded path, `0 < rc`): a store keeping a
+  reference to the ref itself in its slot, the call holding no more of
+  it than the store takes in and the caller's frame none: an owning
+  edge to it from another object the call reaches;
+* `hput` (the atomic path, `rc ≤ 0`, the ref shared by count,
+  `isUnshared` false): a put's window check, where a window's object
+  is not a `Q`-object outside `Pw`;
+* `hkeep` (the atomic path, `rc ≤ 0`, stuck counts included): the
+  retention of a level's object across a swap or take, on a stable path
+  from the level's frame through the ref that leaves it by a slot the
+  exchange drops;
+* `hupd` (the single-threaded path, `0 < rc`): the same across a store,
+  for a checked level (`R x ≤ hf x`), the ref not exclusive. -/
 theorem RefSwapEffect.refSwapDom {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G : Nat → Prop}
     {hf : Nat → Nat} {σ : RunState} {k : RefOp} {s t : CallState} {x : Nat}
     (he : RefSwapEffect A G k s x t) (hA : σ.At s) (hd : DisciplineP Q Pw hf σ)

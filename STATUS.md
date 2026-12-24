@@ -1984,15 +1984,16 @@ and its exit are on main.
     `DisciplineP.ownsEdge_of_callAccessible`), and retention across the
     exchange off the stable paths that leave the ref by a slot it drops
     (`RetPolicy.keeps_refExchange`, `UpdateKeeps.of_refStore`, an
-    exclusive ref on no stable path). Four residuals stay premises, each
-    shown needed at a state meeting every other hypothesis
+    exclusive ref on no checked level's stable path). Four residuals stay
+    premises, each shown needed at a state meeting every other
+    hypothesis, the suspended levels' frames within the active one
     (`tests/LeanObjectModelTests/RefSwapDomDerive.lean`: `self_fails`, a
     single-threaded ref stored into itself; `put_fails`, a put under an
     open get window; `keep_fails` and `upd_fails`, a level's retention
     through the slot a take or a store drops), and the derivation is
     used with all four discharged (`atomic_derived`, `st_derived`,
-    `borrow_derived`). IRUN-BUILD-2a consumes it directly
-    (`SwapReady.dom`).
+    `borrow_derived`). IRUN-BUILD-2a is to consume it directly
+    (`SwapReady.dom`, on its branch).
     Tests (`tests/LeanObjectModelTests/MarkEvent.lean`): the sticky
     reset's mark as a segment, its contract return, a lifted run of
     `[mark]` and `ILifts.run`'s end; a scalar root's fast path; a mark
