@@ -2032,8 +2032,23 @@ and its exit are on main.
     (`tests/LeanObjectModelTests/IRunBuildFast.lean`, `IRunBuildSwap.lean`):
     a fast mark lifts; a shared `Ref.set` (a fast mark, then a swap at
     `-2`) and a store into a ref at count 2 the caller's frame holds lift
-    through the headline builder and run to their ends, their residuals
-    discharged by their guards with no level protecting anything.
+    through the headline builder and run to their ends. There no level
+    protects anything, and their other residuals are vacuous under the
+    exchange's operation, count or new body, so no residual has content.
+    IRUN-BUILD-GUARDED (#212, tests only,
+    `tests/LeanObjectModelTests/IRunBuildGuarded.lean`) discharges each
+    residual with content, each exchange lifting through both headline
+    builders and running to its end. With a level protecting a word the
+    frame reaches through the ref: a take, by `hkeep` (the frame reaches
+    the protected word from another root avoiding the ref: `liftsFast`,
+    `avoid`); and a store, by `hupd` (`liftsFastU`, `avoidU`). A
+    self-store, by `hself` (an object the call reaches with an owning
+    edge to the ref: `liftsFastS`, `selfEdge`). A put into a shared
+    null slot, by `hput` (the discipline excludes a get window on the
+    target: `liftsFastP`, `noWindowP`). Each guard visibly works: in a
+    nearby configuration the exchange is neither `SwapReady` nor
+    `SwapReadyDom` (`notReady`, `notReadyU`, `notReadySN`,
+    `put_notReady`).
     IRUN-BUILD-2b (`LeanObjectModel/IRunBuildSlow.lean`, theorems and
     untrusted proof devices) adds marks on the slow path, the call's
     walk among other threads' steps: `IRun.iRestartsRLe_marks` and
@@ -5013,7 +5028,8 @@ and its exit are on main.
       (its test of the never-freed band, then its `fetch_add`), with
       the phase recording the drop in flight.
     - OP3-5-TEMP: `TempRunS`'s labelled run over that spine, its drops
-      split, and `TempRunS.boundary_sign` restated or extended for it.
+      split, and `TempRunS.boundary_sign` restated or extended for it;
+      it will also deliver TEMPRUNS-WRITERS (below), which is still open.
     - RELAXRF-DROP: the stale-read drop tests; waits on decision 53.
     - OP3-5-DEL: the call's own deletion (split deletion's start,
       `OwnDelStart`, and DROPFREES-DOMAIN), its ledgers compared with
@@ -5033,12 +5049,29 @@ and its exit are on main.
     `PendingWF`, the undercountable bounds and `DisciplineS.committed`'s
     sum; a release step beside the call's open increment check fails
     `seqCheck`; and raw availability under the own-step premises. S1b
-    does NOT prove `DisciplineS` preservation for the new arms: that is
-    OP3-5-REL-DISC (owner: Interference), a deliverable of S1b′. Not
-    yet, besides: the
-    phase-indexed edges over `GRunS.SeqOn`, the opening certificate, the
-    final's adapter to the atomic drop, the embeddings and sequenced
-    progress (OP3-5-REL's next part), then OP3-5-TEMP, RELAXRF-DROP and
+    itself proves no `DisciplineS` preservation for the new arms; S1b′
+    does (OP3-5-REL-DISC, #209, `LeanObjectModel/OwnRelDisc.lean`): each
+    of `OwnRel`'s three arms keeps `DisciplineS` as it is, with no
+    premise beyond the discipline before the step. The phase-indexed
+    edges over `GRunS.SeqOn`, the opening certificate, the embeddings
+    and sequenced progress are S1b′'s too (below).
+  - Progress, S1b′ (OP3-5-REL's next part; owner: Interference). The
+    release steps keep `DisciplineS` (OP3-5-REL-DISC, closed:
+    `LeanObjectModel/OwnRelDisc.lean`, `OwnRel.check_disc`,
+    `OwnRel.commit_disc`, `OwnRel.final_disc`, the final through its
+    adapter to the call's whole drop, `OwnRel.final_ownStepS`). The
+    sequenced release (`LeanObjectModel/SeqR.lean`): `PhaseR`, `OwnE_R`,
+    `EnvE_R`, `SeqR` and `OpenCert` (trusted) put `OwnRel` on the spine as
+    a phase, the call taking no other own step while its release is open
+    and the other threads' steps keeping the call's releases (`RelFrame`).
+    Proved: at an open cut the call's release records are the one opened
+    (`OpenCert.slice`), with no increment check, marking or writer index
+    of the call's; `GRunS.Seq` runs whose other threads keep `RelFrame`
+    embed (`SeqR.of_seq`); sequenced progress for the check and both
+    landings; `SeqR` keeps `DisciplineS` (`SeqR.disc`); along a
+    discipline-seeded opening stretch the target stays shared
+    (`SeqR.open_shared`). Not yet: OP3-5-TEMP (the labelled run over
+    `SeqR` and the sign theorem for it), then RELAXRF-DROP and
     OP3-5-DEL.
 - TEMPRUNS-WRITERS (owner: Interference). `TempRunS` attributes the call
   no writer (`cw = ⊥`), so a big-number call that runs one is outside it.
@@ -5086,7 +5119,16 @@ and its exit are on main.
   call's, `GRunS.Seq` from its start), and `TempRunS.boundary_sign`
   restated or extended for them. Re-check trigger: the modelled runtime
   version moving past v4.38.0-rc1 (the survey is pinned to it).
-  Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
+  Not yet done: it is to be delivered inside OP3-5-TEMP (owner:
+  Interference), not separately, as one labelled run over `GRunS.SeqOn`
+  (`TempRunOn`, planned), with an instance at a trivial phase (the
+  existing `GRunS.Seq`) and one at the release phase (OP3-5-REL's
+  edges), and one shared sign theorem, `TempRunOn.boundary_sign`
+  (planned), at any cut whose temporary log is closed; for the exit
+  condition above, `TempRunOn.boundary_sign` is the theorem that extends
+  `TempRunS.boundary_sign` to the excluded calls. TEMPRUNS-WRITERS
+  closes when OP3-5-TEMP meets that exit condition. Milestone 5 is not
+  complete until TEMPRUNS-WRITERS closes it.
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
   (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a
@@ -5168,6 +5210,44 @@ and its exit are on main.
   x86-64, `aarch64_va48` on AArch64. Open (step 2 of
   `docs/design/address-profile.md`): `AllocView.retire`'s ownership
   premise.
+- IRUN-BUILD-HPUT (owner: Interference; open, pending Kim's decision): a
+  put whose target can carry a get window is not liftable through the
+  headline builders. `IRun.iLiftsRLe_fast` and `IRun.iLiftsRLe_marks`,
+  and their restart forms, ask `SwapReady` at each exchange, and
+  `SwapReady` quantifies over every state at the exchange's call state
+  that is of the discipline, laid out, with well-formed tokens, carrying
+  `RestartOK` and idle (`CallIdle`: no marking of the call's in
+  progress), not only over the states the run reaches. For a put into a
+  shared ref at a nonpositive count, `hput` asks, under `Q x → Pw x`,
+  that no such state has a get window open on the target; the discipline
+  rules out a window in the remaining case, `Q x` without `Pw x`.
+  (Separately, `SwapReady` asks the ref outside `Q₀` at a nonpositive
+  count.) So a put whose target can carry a get window at some such
+  state is not `SwapReady`, even when the run reaching the put emptied
+  the slot by its own take, so that no window is open where it actually
+  puts (`IRunBuildGuarded.put_notReady`: at a persistent ref whose slot
+  an open get window emptied, a state of everything `SwapReady` asks,
+  `hput` fails). The take/put pairs of compiled `ST.Ref.modify` and
+  `modifyGet` on a persistent ref can hit this, whenever some state
+  `SwapReady` checks admits a window on the ref; persistence alone is
+  not enough. Where the discipline excludes a window on the target,
+  `hput` is discharged (`IRunBuildGuarded.liftsFastP`, `noWindowP`).
+  `Ref.swap` and `Ref.set` are not affected: the exchange they record
+  has a non-null old word. Two options, from two Codex opinions:
+  - prove `hput` along every prefix from the run's actual entry that
+    matches what the call observes. This changes proof devices only. It
+    covers runs in which no environment events can conceal a refill and
+    a window opening (a scalar-to-scalar `modify` with a fast mark and
+    no environment events between the take and the put, say), but not
+    general `modify`: a slow mark before the put can conceal both.
+  - give a successful take a refill authority that the matching put
+    consumes, as protocol state in a refined rely whose steps project to
+    `OtherStepP`/`OtherStepPB`. This leaves `EnvStepP`, `OtherStepP`,
+    `RefSwapEffect` and `RefSwapDom` unchanged, with the contracts
+    parameterized by the refined rely. The obligation it adds is that
+    compiled paired helpers, and admitted unsafe or FFI code
+    (`ST.Ref.take`, `ST.Ref.put`), respect the protocol, or a trusted
+    premise saying so.
 - DROPFREES-HIADDR (owner: Interference; open, pending Kim's decision): on a
   profile wider than `2 ^ 48` (`flat`, `x86_64_5level`, `aarch64_va52`)
   the global model's primitives that allocate through
