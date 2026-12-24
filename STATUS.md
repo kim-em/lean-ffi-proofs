@@ -5226,9 +5226,15 @@ and its exit are on main.
   `EnvMark.markPersistent` forbids `.incPending` on every object it
   marks, RelySteps.lean:3046-3057.)
 
-  The runtime never opens such a record. An acquisition is opened only
-  by `PendStepX.begin` (EnvStepX.lean:255; `PendStep.begin` in the
-  unsplit rely), and only at a shared count (`rcStuckSt < rc < 0`).
+  The runtime never opens such a record. Its retain path opens an
+  acquisition only after a test that read a thread-shared, unstuck count
+  (`lean_is_unstuck_mt`, lean.h:686-688). In the model, an acquisition
+  is opened only by `PendStepX.begin` (EnvStepX.lean:255;
+  `PendStep.begin` in the unsplit rely), and only at a state whose count
+  is shared and not stuck (`rcStuckSt < rc < 0`, the frozen band up to
+  `LEAN_RC_STICKY` included). That count may differ from the one the
+  test read, as in StaleInc's `beginFrozen`, where the state is at
+  `LEAN_RC_STICKY` and the relaxed test read an older, unfrozen count.
   Nothing here claims more: that a target stays shared while its
   acquisition is open would also need the model's bound on in-flight
   adjustments and the exclusion of persistent marking during the
