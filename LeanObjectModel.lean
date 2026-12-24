@@ -121,3 +121,4 @@ public import LeanObjectModel.RangeKeep
 public import LeanObjectModel.IRunBuild
 public import LeanObjectModel.RefSwapDomDerive
 public import LeanObjectModel.IRunBuildFast
+public import LeanObjectModel.OwnRel

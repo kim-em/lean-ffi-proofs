@@ -115,3 +115,4 @@ import LeanObjectModelTests.IRunBuild
 import LeanObjectModelTests.RefSwapDomDerive
 import LeanObjectModelTests.IRunBuildFast
 import LeanObjectModelTests.IRunBuildSwap
+import LeanObjectModelTests.OwnRel
