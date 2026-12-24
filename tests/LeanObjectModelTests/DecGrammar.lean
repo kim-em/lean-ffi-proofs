@@ -24,7 +24,8 @@ import LeanObjectModel
   omitted slot-0 drop of the zero, a fill with one store too few or too
   many, or a landing without its check is no expansion.
 - **Actions and private edges, negatively**: a zero pair with its slots
-  swapped, a fill or pair adopted at an address already live, a private
+  swapped, a fill adopted at an address already live, a zero whose last
+  drop could reach `a`, a private
   edge spending a reference to `a` or changing its count or a field
   naming it, a result present before the run: none is admitted.
 -/
@@ -193,10 +194,9 @@ variable {A : AddrProfile} {tid a : Nat} {hf : Nat → Nat} {W : List Nat} {φ �
 /-- The zero pair's fields are `[zero, a]`: one adopted with its slots
 swapped is no `adoptPair .basecaseLt`, at a zero other than `a`. -/
 example (q z : Nat) (h : ObjHdr) (hz : cur.zero = some z) (hza : z ≠ a)
-    (hq : s'.g.V.heap q = some (h, .ctor [a, z] [])) :
-    ¬ (DecActOp A tid a hf W φ c p s s' φ' cur cur' (.adoptPair .basecaseLt) ∧
-      cur'.pair = some (.live .basecaseLt q)) := by
-  rintro ⟨⟨-, -, -, -, -, -, q', z', h', hz', hp, ⟨-, -, hq'⟩, -⟩, hp'⟩
+    (hq : s'.g.V.heap q = some (h, .ctor [a, z] [])) (hp : ∀ fs, cur'.pair = some (.live .basecaseLt q fs)) :
+    ¬ DecActOp A tid a hf W φ c p s s' φ' cur cur' (.adoptPair .basecaseLt) := by
+  rintro ⟨-, -, -, -, -, -, q', z', h', hz', -, hp', -, -, ⟨-, -, hq'⟩, -⟩
   rw [hp] at hp'; cases hp'
   rw [hz] at hz'; cases hz'
   rw [hq] at hq'
@@ -206,16 +206,29 @@ example (q z : Nat) (h : ObjHdr) (hz : cur.zero = some z) (hza : z ≠ a)
 /-- A fill destination already live is no fill's adoption. -/
 example (n : Nat) (o : Obj) (hlive : ∀ dst, s.g.V.heap dst = some o) :
     ¬ DecActOp A tid a hf W φ c p s s' φ' cur cur' (.fillAlloc n) := by
-  rintro ⟨-, -, -, -, -, -, dst, h, -, ⟨-, hnone, -⟩, -⟩
+  rintro ⟨-, -, -, -, -, -, -, -, dst, h, -, -, ⟨-, hnone, -⟩, -⟩
   rw [hlive dst] at hnone; cases hnone
 
-/-- A private edge spends no reference to `a`, and leaves its count and
-every field naming it. -/
+/-- The zero's last drop frees the empty scalar array alone: a zero
+holding a field (a constructor whose drop could reach `a`) is none. -/
+example (z : Nat) (o : Obj) (hz : cur.zero = some z) (ho : s.g.V.heap z = some o)
+    (hb : o.2 = .ctor [a] []) :
+    ¬ DecActOp A tid a hf W φ c p s s' φ' cur cur' .zeroDecProj := by
+  rintro ⟨-, -, -, -, -, -, -, z', o', hz', -, -, -, -, -, ho', -, hb', -⟩
+  rw [hz] at hz'; cases hz'
+  rw [ho] at ho'; cases ho'
+  rw [hb] at hb'; cases hb'
+
+/-- A private edge spends no reference to `a`, and leaves its count, its
+ledger entries and every field naming it. -/
 example {Q₀ : Nat → Prop} (h : DecPriv A Q₀ tid a W cur c p s s') :
     c a = 0 ∧ s'.g.V.heap a = s.g.V.heap a ∧
+      s'.g.L.filter (fun e => decide (e.target = a)) = s.g.L.filter (fun e => decide (e.target = a)) ∧
       ∀ (y i : Nat), ((s'.g.V.heap y).bind fun o => o.2.fields[i]?) = some a ↔
-        ((s.g.V.heap y).bind fun o => o.2.fields[i]?) = some a :=
-  ⟨h.2.2.2.2.2.1.1, h.2.2.2.2.2.1.2.2.1, h.2.2.2.2.2.2.2.1⟩
+        ((s.g.V.heap y).bind fun o => o.2.fields[i]?) = some a := by
+  obtain ⟨-, -, -, -, -, hk, -, hf⟩ := h
+  obtain ⟨h1, -, h3, -, -, -, h7⟩ := hk a (List.mem_cons_self ..) (by simp)
+  exact ⟨h1, h3, h7, hf⟩
 
 /-- A private edge is never taken with a landing next (inside a split
 retain or release). -/

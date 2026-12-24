@@ -259,10 +259,11 @@ inductive DecEvsExp : List DecEv → List DecAct → Prop
 /-- **`word` expands the skeleton of `x`** (trusted, docs/TRUST.md). -/
 def DecExpands (x : Nat) (word : List DecAct) : Prop := DecEvsExp (decSkel x) word
 
-/-- A pair of the call's that carries `a`, live at `q`, or retired to its
-raw block `(q, extent)` (trusted, docs/TRUST.md). -/
+/-- A pair of the call's that carries `a`, live at `q` with the fields it
+was adopted with, or retired to its raw block `(q, extent)` (trusted,
+docs/TRUST.md). -/
 inductive DecPair where
-  | live (site : DecPairSite) (q : Nat)
+  | live (site : DecPairSite) (q : Nat) (fields : List Nat)
   | retired (site : DecPairSite) (q extent : Nat)
   deriving DecidableEq, Repr
 
@@ -287,6 +288,40 @@ structure DecCursor where
 
 /-- The cursor of a run: `word` to do, nothing bound. -/
 def DecCursor.start (word : List DecAct) : DecCursor := ⟨word, none, none, none, none⟩
+
+/-- The live objects the cursor binds (trusted, docs/TRUST.md): the root
+accumulator, a live pair, the zero, the fill destination. -/
+def DecCursor.liveAddrs (cur : DecCursor) : List Nat :=
+  cur.acc.toList ++ (match cur.pair with | some (.live _ q _) => [q] | _ => []) ++ cur.zero.toList ++
+    (match cur.fill with | some (.allocated d _) => [d] | some (.started d _ _) => [d] | none => [])
+
+/-- Every address the cursor binds (trusted, docs/TRUST.md): the live
+objects and a retired pair's block. -/
+def DecCursor.addrs (cur : DecCursor) : List Nat :=
+  cur.liveAddrs ++ (match cur.pair with | some (.retired _ q _) => [q] | _ => [])
+
+/-- An object left alone by an edge (trusted, docs/TRUST.md): neither
+consumed nor produced, its heap entry, its block's bytes, the call's and
+the threads' holdings of it, and the ledger's entries on it unchanged. -/
+def DecKeeps (c p : Nat → Nat) (s s' : RunState) (q : Nat) : Prop :=
+  c q = 0 ∧ p q = 0 ∧ s'.g.V.heap q = s.g.V.heap q ∧ s'.mine q = s.mine q ∧
+    s'.g.held q = s.g.held q ∧
+    (∀ o, s.g.V.heap q = some o → ∀ x, q ≤ x → x < q + o.extent → s'.g.rd x = s.g.rd x) ∧
+    s'.g.L.filter (fun e => decide (e.target = q)) = s.g.L.filter (fun e => decide (e.target = q))
+
+/-- `a` and the cursor's live objects other than `ex` kept (trusted,
+docs/TRUST.md): what an edge does not name, it leaves alone. -/
+def DecKeepsBut (a : Nat) (cur : DecCursor) (ex : List Nat) (c p : Nat → Nat) (s s' : RunState) :
+    Prop :=
+  ∀ b ∈ a :: cur.liveAddrs, b ∉ ex → DecKeeps c p s s' b
+
+/-- A retired pair's raw block kept (trusted, docs/TRUST.md): still the
+call's raw token, still pending, its bytes unchanged. -/
+def DecRetiredKept (cur : DecCursor) (s s' : RunState) : Prop :=
+  ∀ site q e, cur.pair = some (.retired site q e) →
+    s'.g.raw.count (q, e) = s.g.raw.count (q, e) ∧
+    s'.g.V.pending.count (q, e) = s.g.V.pending.count (q, e) ∧
+    (s'.mineTok (q, e) ↔ s.mineTok (q, e)) ∧ ∀ x, q ≤ x → x < q + e → s'.g.rd x = s.g.rd x
 
 /-! ## One action -/
 
@@ -333,8 +368,15 @@ consumed `rest` is `DecAction`'s.
   lean.h:1047-1052); `fillStart`: its writer `decFillW dst n 0` started;
   `fillStore`: one scalar store advancing it; `fillFinish`: its finish at
   `n` stores.
-Every action but the release's two keeps the phase `.idle`; every
-binding an action does not name is kept. -/
+Every action but the release's two keeps the phase `.idle`. An action
+binding a new object binds it at an address the cursor and `a` do not
+hold; an action on a bound object names it apart from `a`; and the
+actions on the pair, the zero and the fill keep `a` and the bound
+objects they do not name (`DecKeepsBut`) and a retired pair's block
+(`DecRetiredKept`). The retirement returns exactly the fields the pair
+was adopted with; the zero's last drop frees the empty scalar array, no
+ledger entry; a fill's store and finish find its record alone at its
+destination. -/
 def DecActOp (A : AddrProfile) (tid a : Nat) (hf : Nat → Nat) (W : List Nat) (φ : PhaseR)
     (c p : Nat → Nat) (s s' : RunState) (φ' : PhaseR) (cur cur' : DecCursor) : DecAct → Prop
   | .incImm =>
@@ -371,71 +413,89 @@ def DecActOp (A : AddrProfile) (tid a : Nat) (hf : Nat → Nat) (W : List Nat) (
   | .accAlloc =>
     φ = .idle ∧ φ' = .idle ∧ cur.acc = none ∧ cur'.pair = cur.pair ∧ cur'.zero = cur.zero ∧
       cur'.fill = cur.fill ∧
-      ∃ r h, cur'.acc = some r ∧ DecAdopts A c p s s' r (h, .array 0 []) ∧ h.other = 0 ∧
-        h.tag = Layout.tagArray
+      DecKeepsBut a cur [] c p s s' ∧ DecRetiredKept cur s s' ∧
+      ∃ r h, cur'.acc = some r ∧ r ∉ a :: cur.addrs ∧ DecAdopts A c p s s' r (h, .array 0 []) ∧
+        h.other = 0 ∧ h.tag = Layout.tagArray
   | .zeroAlloc =>
     φ = .idle ∧ φ' = .idle ∧ cur.zero = none ∧ cur'.acc = cur.acc ∧ cur'.pair = cur.pair ∧
       cur'.fill = cur.fill ∧
-      ∃ z h, cur'.zero = some z ∧ DecAdopts A c p s s' z (h, .sarray 0 []) ∧ h.other = 1 ∧
-        h.tag = Layout.tagScalarArray
+      DecKeepsBut a cur [] c p s s' ∧ DecRetiredKept cur s s' ∧
+      ∃ z h, cur'.zero = some z ∧ z ∉ a :: cur.addrs ∧ DecAdopts A c p s s' z (h, .sarray 0 []) ∧
+        h.other = 1 ∧ h.tag = Layout.tagScalarArray
   | .adoptPair .basecaseLt =>
     φ = .idle ∧ φ' = .idle ∧ cur.pair = none ∧ cur'.acc = cur.acc ∧ cur'.zero = cur.zero ∧
       cur'.fill = cur.fill ∧
-      ∃ q z h, cur.zero = some z ∧ cur'.pair = some (.live .basecaseLt q) ∧
+      ∃ q z h, cur.zero = some z ∧ z ≠ a ∧ cur'.pair = some (.live .basecaseLt q [z, a]) ∧
+        q ∉ a :: cur.addrs ∧ DecKeepsBut a cur [a, z] c p s s' ∧
         DecAdopts A c p s s' q (h, .ctor [z, a] []) ∧ h.tag = 0
   | .adoptPair .chunksLoop =>
     φ = .idle ∧ φ' = .idle ∧ cur.pair = none ∧ cur'.acc = none ∧ cur'.zero = cur.zero ∧
       cur'.fill = cur.fill ∧
-      ∃ q r h, cur.acc = some r ∧ cur'.pair = some (.live .chunksLoop q) ∧
+      ∃ q r h, cur.acc = some r ∧ r ≠ a ∧ cur'.pair = some (.live .chunksLoop q [a, r]) ∧
+        q ∉ a :: cur.addrs ∧ DecKeepsBut a cur [a, r] c p s s' ∧
         DecAdopts A c p s s' q (h, .ctor [a, r] []) ∧ h.tag = 0
   | .retirePair =>
     φ = .idle ∧ φ' = .idle ∧ cur'.acc = cur.acc ∧ cur'.zero = cur.zero ∧ cur'.fill = cur.fill ∧
       AllocStep A c p s.g s'.g ∧
-      ∃ site q o, cur.pair = some (.live site q) ∧ cur'.pair = some (.retired site q o.extent) ∧
-        s.g.V.heap q = some o ∧ s'.g.V.heap q = none
+      ∃ site q fs o, cur.pair = some (.live site q fs) ∧ cur'.pair = some (.retired site q o.extent) ∧
+        q ≠ a ∧ s.g.V.heap q = some o ∧ o.1.tag = 0 ∧ o.2 = .ctor fs [] ∧ s'.g.V.heap q = none ∧
+        DecKeepsBut a cur (q :: fs) c p s s'
   | .freePair =>
     φ = .idle ∧ φ' = .idle ∧ cur'.acc = cur.acc ∧ cur'.zero = cur.zero ∧ cur'.fill = cur.fill ∧
       cur'.pair = none ∧ AllocStep A c p s.g s'.g ∧
-      (∀ q, c q = 0) ∧ (∀ q, p q = 0) ∧
+      (∀ q, c q = 0) ∧ (∀ q, p q = 0) ∧ s'.g.resv = s.g.resv ∧ DecKeepsBut a cur [] c p s s' ∧
       ∃ site q e, cur.pair = some (.retired site q e) ∧ (q, e) ∈ s.g.raw ∧
         s'.g.raw = s.g.raw.erase (q, e) ∧ s'.g.V = { s.g.V with pending := s.g.V.pending.erase (q, e) }
   | .zeroInc =>
     φ = .idle ∧ φ' = .idle ∧ cur'.acc = cur.acc ∧ cur'.pair = cur.pair ∧ cur'.zero = cur.zero ∧
       cur'.fill = cur.fill ∧
-      ∃ z o, cur.zero = some z ∧ (∀ q, c q = 0) ∧ (∀ q, p q = single z q) ∧
+      DecRetiredKept cur s s' ∧
+      ∃ z o, cur.zero = some z ∧ z ≠ a ∧ DecKeepsBut a cur [z] c p s s' ∧
+        (∀ q, c q = 0) ∧ (∀ q, p q = single z q) ∧
         EnvPrimX A c p s.g s'.g ∧ s.g.V.heap z = some o ∧ o.1.rc = 1 ∧
         IncRefN z 1 s.g.V s.g.rd (.ok (s'.g.V, s'.g.rd))
   | .zeroDecSlot =>
     φ = .idle ∧ φ' = .idle ∧ cur'.acc = cur.acc ∧ cur'.pair = cur.pair ∧ cur'.zero = cur.zero ∧
       cur'.fill = cur.fill ∧
-      ∃ z o, cur.zero = some z ∧ (∀ q, c q = single z q) ∧ (∀ q, p q = 0) ∧
+      DecRetiredKept cur s s' ∧
+      ∃ z o, cur.zero = some z ∧ z ≠ a ∧ DecKeepsBut a cur [z] c p s s' ∧
+        (∀ q, c q = single z q) ∧ (∀ q, p q = 0) ∧
         EnvPrimX A c p s.g s'.g ∧ s.g.V.heap z = some o ∧ o.1.rc = 2 ∧
         DecRefLive z s.g.V s.g.rd (.ok (s'.g.V, s'.g.rd))
   | .zeroDecProj =>
     φ = .idle ∧ φ' = .idle ∧ cur'.acc = cur.acc ∧ cur'.pair = cur.pair ∧ cur'.zero = none ∧
       cur'.fill = cur.fill ∧
-      ∃ z o, cur.zero = some z ∧ (∀ q, c q = single z q) ∧ (∀ q, p q = 0) ∧
-        EnvPrimX A c p s.g s'.g ∧ s.g.V.heap z = some o ∧ o.1.rc = 1 ∧ s'.g.V.heap z = none
+      DecRetiredKept cur s s' ∧
+      ∃ z o, cur.zero = some z ∧ z ≠ a ∧ DecKeepsBut a cur [z] c p s s' ∧
+        (∀ q, c q = single z q) ∧ (∀ q, p q = 0) ∧
+        EnvPrimX A c p s.g s'.g ∧ s.g.V.heap z = some o ∧ o.1.rc = 1 ∧ o.2 = .sarray 0 [] ∧
+        o.1.other = 1 ∧ o.1.tag = Layout.tagScalarArray ∧ s'.g.V.heap z = none ∧ s'.g.L = s.g.L
   | .fillAlloc n =>
     φ = .idle ∧ φ' = .idle ∧ cur.fill = none ∧ cur'.acc = cur.acc ∧ cur'.pair = cur.pair ∧
       cur'.zero = cur.zero ∧
-      ∃ dst h, cur'.fill = some (.allocated dst n) ∧ DecAdopts A c p s s' dst (h, .array n []) ∧
+      DecKeepsBut a cur [] c p s s' ∧ DecRetiredKept cur s s' ∧
+      ∃ dst h, cur'.fill = some (.allocated dst n) ∧ dst ∉ a :: cur.addrs ∧ DecAdopts A c p s s' dst (h, .array n []) ∧
         h.other = 0 ∧ h.tag = Layout.tagArray ∧ WordAt s'.g.rd (dst + Layout.offSize) n
   | .fillStart =>
     φ = .idle ∧ φ' = .idle ∧ cur'.acc = cur.acc ∧ cur'.pair = cur.pair ∧ cur'.zero = cur.zero ∧
+      DecRetiredKept cur s s' ∧
       ∃ dst n, cur.fill = some (.allocated dst n) ∧ cur'.fill = some (.started dst n 0) ∧
-        PendStepX A c p s.g s'.g ∧ s'.g.pend = .writer (decFillW dst n 0) :: s.g.pend
+        dst ≠ a ∧ DecKeepsBut a cur [dst] c p s s' ∧ PendStepX A c p s.g s'.g ∧ s'.g.pend = .writer (decFillW dst n 0) :: s.g.pend
   | .fillStore =>
     φ = .idle ∧ φ' = .idle ∧ cur'.acc = cur.acc ∧ cur'.pair = cur.pair ∧ cur'.zero = cur.zero ∧
       ∃ dst n done, cur.fill = some (.started dst n done) ∧
-        cur'.fill = some (.started dst n (done + 1)) ∧ done < n ∧ dst ∈ W ∧
+        cur'.fill = some (.started dst n (done + 1)) ∧ done < n ∧ dst ∈ W ∧ dst ≠ a ∧
+        DecKeepsBut a cur [dst] c p s s' ∧ DecRetiredKept cur s s' ∧
+        s.g.writers.countP (fun w => w.dst == dst) = 1 ∧
         .writer (decFillW dst n done) ∈ s.g.pend ∧ PendStepX A c p s.g s'.g ∧
         s'.g.pend = s.g.pend.map fun op =>
           if op = .writer (decFillW dst n done) then .writer (decFillW dst n (done + 1)) else op
   | .fillFinish =>
     φ = .idle ∧ φ' = .idle ∧ cur'.acc = cur.acc ∧ cur'.pair = cur.pair ∧ cur'.zero = cur.zero ∧
       cur'.fill = none ∧
-      ∃ dst n, cur.fill = some (.started dst n n) ∧ dst ∈ W ∧ .writer (decFillW dst n n) ∈ s.g.pend ∧
+      DecRetiredKept cur s s' ∧
+      ∃ dst n, cur.fill = some (.started dst n n) ∧ dst ∈ W ∧ dst ≠ a ∧
+        DecKeepsBut a cur [dst] c p s s' ∧ s.g.writers.countP (fun w => w.dst == dst) = 1 ∧ .writer (decFillW dst n n) ∈ s.g.pend ∧
         PendStepX A c p s.g s'.g ∧ s'.g.pend = s.g.pend.erase (.writer (decFillW dst n n))
 
 /-- **One action, exactly** (trusted, docs/TRUST.md): the cursor's next
@@ -468,46 +528,26 @@ def DecPrivForm (A : AddrProfile) (Q₀ : Nat → Prop) (c p : Nat → Nat) (s s
         CopyExpandArray E x ex s.g.V s.g.rd (.ok (r, s'.g.V, s'.g.rd))) ∨
      (∃ (E : RuntimeEnv A) (x cap r : Nat), CopyString E x cap s.g.V s.g.rd (.ok (r, s'.g.V, s'.g.rd)))))
 
-/-- An object left alone by an edge (trusted, docs/TRUST.md): neither
-consumed nor produced, its heap entry, its block's bytes, the call's and
-the threads' holdings of it unchanged. -/
-def DecKeeps (c p : Nat → Nat) (s s' : RunState) (q : Nat) : Prop :=
-  c q = 0 ∧ p q = 0 ∧ s'.g.V.heap q = s.g.V.heap q ∧ s'.mine q = s.mine q ∧
-    s'.g.held q = s.g.held q ∧
-    ∀ o, s.g.V.heap q = some o → ∀ x, q ≤ x → x < q + o.extent → s'.g.rd x = s.g.rd x
-
 /-- **A private own edge** (trusted, docs/TRUST.md): at an allowed cut
 (idle phases; no split retain or release open: the next action is not a
 landing; no fill started), one of the closed forms (`DecPrivForm`), no
 writer edge, no pending operation changed, and an effect frame:
-- `a` kept (`DecKeeps`), the ledger's entries on `a` unchanged, and
-  every field naming `a`, by source and physical index, unchanged. So no
+- `a` and every live object the cursor binds kept (`DecKeepsBut`, each
+  with its ledger entries), and every field naming `a`, by source and physical index, unchanged. So no
   private drop reaches `a`: a direct one consumes a reference to it
   (`c a = 0` forbids it), and a deletion's decrement of it comes from a
   freed object whose field naming `a` would vanish. (Its count or ledger
   alone would not show it: at a count of 0 or at or below
   `Layout.rcStuckSt` a decrement writes nothing and logs nothing.);
-- the root accumulator, the live pair, the zero and an adopted fill
-  destination kept;
-- a retired pair's raw block: still the call's raw token, still pending,
-  its bytes unchanged. -/
+- a retired pair's raw block kept (`DecRetiredKept`). -/
 def DecPriv (A : AddrProfile) (Q₀ : Nat → Prop) (tid a : Nat) (W : List Nat) (cur : DecCursor)
     (c p : Nat → Nat) (s s' : RunState) : Prop :=
   (∀ rest, cur.rest ≠ .incLand :: rest ∧ cur.rest ≠ .relLand :: rest) ∧
   (∀ dst n done, cur.fill ≠ some (.started dst n done)) ∧
   DecPrivForm A Q₀ c p s s' ∧ ¬ WriterEdge tid W s s' ∧ s'.g.pend = s.g.pend ∧
-  DecKeeps c p s s' a ∧
-  s'.g.L.filter (fun e => decide (e.target = a)) = s.g.L.filter (fun e => decide (e.target = a)) ∧
+  DecKeepsBut a cur [] c p s s' ∧ DecRetiredKept cur s s' ∧
   (∀ (y i : Nat), ((s'.g.V.heap y).bind fun o => o.2.fields[i]?) = some a ↔
-    ((s.g.V.heap y).bind fun o => o.2.fields[i]?) = some a) ∧
-  (∀ r, cur.acc = some r → DecKeeps c p s s' r) ∧
-  (∀ site q, cur.pair = some (.live site q) → DecKeeps c p s s' q) ∧
-  (∀ z, cur.zero = some z → DecKeeps c p s s' z) ∧
-  (∀ dst n, cur.fill = some (.allocated dst n) → DecKeeps c p s s' dst) ∧
-  (∀ site q e, cur.pair = some (.retired site q e) →
-    (s'.g.raw.count (q, e) = s.g.raw.count (q, e)) ∧
-    (s'.g.V.pending.count (q, e) = s.g.V.pending.count (q, e)) ∧
-    (s'.mineTok (q, e) ↔ s.mineTok (q, e)) ∧ ∀ x, q ≤ x → x < q + e → s'.g.rd x = s.g.rd x)
+    ((s.g.V.heap y).bind fun o => o.2.fields[i]?) = some a)
 
 /-! ## The trace -/
 
