@@ -323,7 +323,8 @@ consumed `rest` is `DecAction`'s.
   .basecaseLt`: the pair `(zero, a)` adopted, a fresh tag-0 constructor of
   two object fields and no scalars; `adoptPair .chunksLoop`: the pair
   `(a, acc)`, `acc` the root accumulator; `retirePair`: the pair
-  retired; `freePair`: its block freed.
+  retired; `freePair`: its block freed, the view's pending list alone
+  changing (no adoption, which also erases the block, publishing at it).
 - `zeroInc`: the zero retained, 1 to 2; `zeroDecSlot`: the pair's slot
   0 dropped, 2 to 1; `zeroDecProj`: the projection dropped at 1, freeing
   it.
@@ -395,8 +396,9 @@ def DecActOp (A : AddrProfile) (tid a : Nat) (hf : Nat → Nat) (W : List Nat) (
   | .freePair =>
     φ = .idle ∧ φ' = .idle ∧ cur'.acc = cur.acc ∧ cur'.zero = cur.zero ∧ cur'.fill = cur.fill ∧
       cur'.pair = none ∧ AllocStep A c p s.g s'.g ∧
+      (∀ q, c q = 0) ∧ (∀ q, p q = 0) ∧
       ∃ site q e, cur.pair = some (.retired site q e) ∧ (q, e) ∈ s.g.raw ∧
-        s'.g.raw = s.g.raw.erase (q, e) ∧ s'.g.V.pending = s.g.V.pending.erase (q, e)
+        s'.g.raw = s.g.raw.erase (q, e) ∧ s'.g.V = { s.g.V with pending := s.g.V.pending.erase (q, e) }
   | .zeroInc =>
     φ = .idle ∧ φ' = .idle ∧ cur'.acc = cur.acc ∧ cur'.pair = cur.pair ∧ cur'.zero = cur.zero ∧
       cur'.fill = cur.fill ∧
