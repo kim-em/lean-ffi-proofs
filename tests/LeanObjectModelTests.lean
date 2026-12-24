@@ -118,3 +118,4 @@ import LeanObjectModelTests.IRunBuildSwap
 import LeanObjectModelTests.OwnRel
 import LeanObjectModelTests.BackedFixture
 import LeanObjectModelTests.IRunBuildSlow
+import LeanObjectModelTests.IRunBuildMixed

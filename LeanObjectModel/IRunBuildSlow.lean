@@ -14,7 +14,9 @@ marks take `lean_mark_mt`'s fast path. Here a mark may take the slow
 path: its root an object at an unshared count, the call's own walk
 (`MarkSplit`'s start, iterations and finish) among other threads' steps,
 its lift's segment (`MarkSegmentR`) a run through busy states, which are
-at no call state.
+not the lift's restart points. A busy state may still be at a call state
+(`RunState.At` asks nothing of the call's markings); the lift restarts
+only at the segment's idle end.
 
 What a restart carries (`RestartOK`, stated at a call state) is restated
 at run states alone (`RunOK`: what the call reaches by owning edges from
@@ -30,10 +32,14 @@ the discipline:
   call's references, and each count it writes is in range and nonzero
   over the same body, extent and allocator blocks.
 
-The discipline is kept by a walk step only with the caller's frame holding
-what of `Q` the call's steps do not protect (`hM`,
+`MarkSegmentR.runOK` keeps the discipline along the segment with the
+caller's frame holding what of `Q` the call's steps do not protect (`hM`,
 `OwnStepM.discipline_mut`): a slow mark is asked it (`CallState.MarkReady`),
-a fast one is not.
+a fast one is not. That `hM` cannot be dropped from `MarkSegmentR.runOK`
+is the fixtures' `hM_needed`: a segment marking a protected object the
+frame does not hold ends outside the discipline. It does not show `hM`
+necessary for each walk (one marking no such object keeps the
+discipline without it).
 -/
 
 @[expose] public section
