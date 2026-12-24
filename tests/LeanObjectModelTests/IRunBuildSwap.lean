@@ -33,7 +33,8 @@ premises at the callee state are `ApplyRefSet.rLifts`' and
 leaves (their `rDom`). Neither
 fixture asks that no operation is in flight (`ApplyRefSet.rLifts`'s
 `hpend`): the core asks the put window only of a put (`hput`, no ref-get
-window open on a shared ref the call writes), which the caller supplies;
+window open on a shared ref at a nonpositive count, unless the ref is in
+`Q` and outside `Pw`), which the caller supplies;
 these exchanges are swaps, so `hput` is discharged by its operation guard
 and the window check is not exercised here.
 -/
