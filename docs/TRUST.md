@@ -644,6 +644,8 @@ LedgerClean
   WrInv.Handoff
   OwnGuards
   WrLabOK
+  FillForm
+  scalarInv
   # OPSPLIT 3, OP3-5-TEMP's proof device, TempRunOnSign.lean
   PrefixNonneg
   # anonymous instances: decisions carry their proofs (the three that
