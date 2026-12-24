@@ -32,8 +32,10 @@ premises at the callee state are `ApplyRefSet.rLifts`' and
 `ApplyRefSetST.rLifts`', met at the state the application's release
 leaves (their `rDom`). Neither
 fixture asks that no operation is in flight (`ApplyRefSet.rLifts`'s
-`hpend`): the core derives the put window (`hput`) where the exchange is a
-put, and these are swaps.
+`hpend`): the core asks the put window only of a put (`hput`, no ref-get
+window open on a shared ref the call writes), which the caller supplies;
+these exchanges are swaps, so `hput` is discharged by its operation guard
+and the window check is not exercised here.
 -/
 
 namespace LeanObjectModelTests.IRunBuildSwap

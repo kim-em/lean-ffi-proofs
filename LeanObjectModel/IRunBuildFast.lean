@@ -76,14 +76,18 @@ state `σ` at the call state `s` before the exchange `k` of `x` to `t`:
   the call is owed, with no frame authority, owned by an edge from an
   object the call reaches other than itself;
 - `hput`: a put into a shared ref at a nonpositive count, written where
-  the call writes, with no pending operation writing its word;
+  the call writes (`Q x → Pw x`), with no ref-get window open on it (no
+  operation in flight with a saved word at `x`, `getWord?`);
 - `hkeep`: an exchange other than a put into a ref at a nonpositive
-  count keeps retained each object a checked level retains, holds at no
-  count, reaches the ref from, and reaches by a stable path through a
-  target the exchange drops a slot to;
+  count keeps retained each object `a` of a checked level `(P, R)` that
+  the level holds at no count, when three things hold separately: `R`
+  retains `a` (`StableReach R σ.g a`), `R` retains the ref
+  (`StableReach R σ.g x`), and `a` is reached by an owning path avoiding
+  the ref from a target `z ≠ x` to which the exchange drops a slot. It
+  does not ask that `a` reach the ref, or the ref `a`;
 - `hupd`: as `hkeep`, for the store into a ref at a positive count that
   is not exclusive, at a checked level holding the ref within the frame's
-  authority, the retention after the lift. -/
+  authority (`R x ≤ hf x`), the retention after the lift. -/
 structure RefSwapResid (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf : Nat → Nat) (s : CallState)
     (σ : RunState) (k : RefOp) (x : Nat) (t : CallState) : Prop where
   hself : ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) → 0 < o.1.rc →
@@ -110,8 +114,10 @@ structure RefSwapResid (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf : Nat → Nat)
         OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
       StableReach R (σ.liftIn [] t σ.g.raw σ.g.resv).g a
 
-/-- **A ref exchange's domain, the call's obligation** (`IRun.Dom`'s ref
-exchange clause): the ref outside `Q₀` when at a nonpositive count
+/-- **A ref exchange's domain, the call's obligation** (the headline
+builders' ref exchange condition, a sufficient condition for
+`IRestartsRLe`'s ref exchange clause: `SwapReady.dom` gives
+`SwapReadyDom` from it, through `RefSwapEffect.refSwapDom`): the ref outside `Q₀` when at a nonpositive count
 before the exchange, and what the exchange leaves the call
 (`RefSwapResid`) at every run state at the call state before it of the
 discipline, laid out, with well-formed tokens, carrying `RestartOK` and
