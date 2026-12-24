@@ -59,7 +59,11 @@ bound zero's shape (`DecInv.zeroShape`: an empty scalar array, `.sarray
 0 []`, of tag `Layout.tagScalarArray` and `other = 1`) and the bound
 fill destination's capacity and size word, both its length
 (`DecInv.fillShape`, from its adoption to its writer's finish). At other
-states they may admit steps the runtime does not take. A split check
+states they may admit steps the runtime does not take. A private edge
+(`DecPriv`) is exact on `a`, the bound roles and their frames
+(`DecKeeps`); its in-place update and copy forms admit any rewrite of
+that kind of another object, not only the pinned routines' writes. A
+split check
 (`incCheck`) is `PendStepX.staleCheck`'s: the model records that the
 check passed in its band, not which earlier count it read. The theorems
 start from a matched trace at `Q₀ = Q`. `DecTraceOn.embed_disc` (the

@@ -134,7 +134,7 @@ theorem keepsBut {c p : Nat → Nat} {g g' : GState} {cur : DecCursor} (hl : cur
 
 /-- **The writer's start is the `fillStart` action** at the size-first cut. -/
 theorem start_op {tid : Nat} {hf : Nat → Nat} (rest : List DecAct) :
-    DecActOp A tid 0x500 hf [0x100] .idle (fun _ => 0) (fun _ => 0) (st g₀) (st g₁) .idle
+    DecActOp A tid 0x500 hf [] .idle (fun _ => 0) (fun _ => 0) (st g₀) (st g₁) .idle
       (cur₀ rest) (cur₁ rest) .fillStart :=
   ⟨rfl, rfl, rfl, rfl, rfl, (fun _ _ _ h => by cases h), 0x100, 1, rfl, rfl, by decide,
     keepsBut rfl (keeps rfl rfl rfl rfl rfl rfl), start, rfl⟩

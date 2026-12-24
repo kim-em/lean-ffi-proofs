@@ -35,7 +35,13 @@ import LeanObjectModel
   array with capacity, a constructor, a `lean_byte_array_replicate`
   scalar array, a string), encoded, is a private allocator form; an
   array adopted with its size word ahead of its elements, which the
-  allocator step and `OwnStepS.alloc`'s `reads` admit, is none.
+  allocator step and `OwnStepS.alloc`'s `reads` admit, fails the
+  adoption's encoding clause (`AdoptEncoded`).
+- **The narrowings, as component checks**: the zero's rc-1 drop a
+  `DecRef` from a block of its extent, a larger block not backing it, a
+  concrete push growth, an array with room not full. The complete
+  actions and rejected steps are in `DecFill.lean` and
+  `DecNarrowFull.lean`.
 -/
 
 namespace LeanObjectModel.DecGrammarTests
@@ -486,17 +492,19 @@ theorem zdel : Deletion zH 0x40 [0x40] (fun _ => none) where
 
 /-- **The zero's last drop, as the runtime takes it** (`lean_dec` at
 Div.c:3436 at count 1: `lean_dec_ref`, then `lean_dec_ref_cold`, which
-frees it): a `DecRef` of it, from a block of its extent. -/
+frees it): a `DecRef` of it, from a block of its extent. A component
+check: the complete action is `DecNarrowFull.zeroProj_ok`. -/
 example (rd : ByteReader) :
     AllocBacked (zV zeroObj.extent) 0x40 zeroObj ∧ DecRef 0x40 (zV zeroObj.extent) rd (.ok (zV' zeroObj.extent, rd)) :=
   ⟨by simp [AllocBacked, zV, zeroObj],
     ⟨zeroObj, by simp [zV, zH], [0x40], fun _ => none, zdel, rfl,
       fun _ _ _ _ => rfl, fun _ _ _ _ h => by cases h⟩⟩
 
-/-- **A free from a block of another size is rejected**: the same
+/-- **A block of another size does not back the zero**: the same
 deletion is a `DecRef` there too, but the zero is not backed at its
-extent, so it is no `zeroDecProj` (an unsized `mi_free` of a larger
-block). -/
+extent. A component check: the complete step, an unsized `mi_free` of a
+larger block rejected by `zeroDecProj`, is
+`DecNarrowFull.zeroProj_oversized`. -/
 example (rd : ByteReader) :
     DecRef 0x40 (zV (zeroObj.extent + 8)) rd (.ok (zV' (zeroObj.extent + 8), rd)) ∧
       ¬ AllocBacked (zV (zeroObj.extent + 8)) 0x40 zeroObj :=
@@ -512,15 +520,18 @@ def roomArr : Obj := (⟨1, objectCsSz, 0, Layout.tagArray⟩, .array 4 [box 1, 
 /-- **Push growth, as the runtime takes it, is a private form**
 (`lean_array_push` at an exclusive full array: `lean_copy_expand_array(a,
 true)`, object.cpp:2458-2466): any such copy of a full exclusive array is
-admitted. -/
+admitted. The complete form at the concrete growth is
+`DecNarrowFull.push_priv`. -/
 example {A : AddrProfile} {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
     (E : RuntimeEnv A) (r : Nat) (hX : EnvPrimX A c p s.g s'.g) (hx : s.g.V.heap 0x40 = some fullArr)
     (hc : CopyExpandArray E 0x40 true s.g.V s.g.rd (.ok (r, s'.g.V, s'.g.rd))) :
     DecPrivForm A Q₀ c p s s' :=
   .inr (.inr ⟨hX, .inr (.inr (.inr (.inl ⟨E, 0x40, r, 2, _, _, hx, rfl, rfl, hc⟩)))⟩)
 
-/-- **A copy of an exclusive array with room is rejected** (a
-same-capacity copy: the runtime pushes such an array in place). -/
+/-- **An exclusive array with room is not full**, so the growth clause
+does not hold of it (the runtime pushes such an array in place). A
+component check: the complete same-capacity copies rejected by the
+private form are `DecNarrowFull.room_copy` and `DecNarrowFull.full_copy`. -/
 example {A : AddrProfile} {s s' : RunState}
     (hx : ∀ y, s.g.V.heap y = if y = 0x40 then some roomArr else none) :
     ¬ ∃ (E : RuntimeEnv A) (x r cap : Nat) (h : ObjHdr) (es : List Nat),

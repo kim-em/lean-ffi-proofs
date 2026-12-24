@@ -239,8 +239,9 @@ one file its name stands for (the script's `CANON`), every pinned range to be
 cited, and a review line naming the pinned toolchain and commit. That line
 records that the pins were reviewed at that commit as a whole; it binds no
 row. A row's digest detects a change of the cited text at a fixed range; a
-row edited to a new range together with its new digest passes, and is a
-change to review like any other change to the pins. Set `LOM_LEAN4_SRC` to a checkout holding that commit, for example:
+row edited to a new range together with its new digest passes the digest
+check (the canonical path, citation and toolchain checks still apply to
+it), and is a change to review like any other change to the pins. Set `LOM_LEAN4_SRC` to a checkout holding that commit, for example:
 
 ```
 git init lean4 && git -C lean4 fetch --depth 1 https://github.com/leanprover/lean4 COMMIT
