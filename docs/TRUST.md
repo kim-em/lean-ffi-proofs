@@ -675,6 +675,9 @@ LedgerClean
   DecRelInv
   DecRetTok
   DecInv
+  DecInvCore
+  DecZeroHeld
+  DecZeroOK
   # OPSPLIT 3, REPLAY-READS: the replay-witness correspondence, a premise, ReplayReads.lean
   EpisodeReplay.CallWitnessMatch
   EpisodeReplay.CallWitnessMatch.actor

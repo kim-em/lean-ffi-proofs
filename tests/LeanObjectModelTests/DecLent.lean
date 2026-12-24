@@ -78,7 +78,7 @@ theorem own : OwnStepS A [] Qlent Q 0 (fun d => d ∈ [] ∨ d ∈ s₀.g.callW 
       · subst e; exact .inr (.root (.inl (by simp [s₀, hf, heldOf])))
       · rcases hx with hx | hx
         · exact (hx (heap_other e)).elim
-        · simp [s₁, pInc, e] at hx)
+        · simp [pInc, e] at hx)
     rfl rfl (GState.callIdle_nil rfl)
 
 /-- **The export's retain at a lent count-1 entry is a trace edge**:
@@ -92,7 +92,7 @@ theorem lent_edge (rest : List DecAct) :
         prim, ⟨RelySteps.box 1, rfl, by decide⟩, inc⟩⟩⟩
 
 theorem not_writer : ¬ WriterEdge 0 [] s₀ s₁ := by
-  simp [WriterEdge, s₀, s₁, g₀, g₁, liveWriters, GState.callW]
+  simp [WriterEdge, s₀, s₁, g₀, g₁, liveWriters, GState.callW, GState.writers]
 
 /-- **The same edge at the shared reading is none**: at `Q₀ = Q` the
 call's own step leaves the protected count it finds at 1, which the
