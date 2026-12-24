@@ -5542,6 +5542,20 @@ and its exit are on main.
   ledger: the ledger's entries on `a` are claimed unchanged only for
   traces without other threads' steps (`OtherStepT`), by
   `DecTraceOn.unshared_noSkips`.
+- DEC-TRACE-WITNESS (owner: SC). A full-trace witness for the decimal
+  split path's `DecTraceOn` theorems. #220's `DecTraceOn.embed_disc`,
+  `DecTraceOn.embed` and `DecTraceOn.sign` have no full-trace witness
+  yet: no `DecTraceOn` trace is built anywhere, and the tests check the
+  trace's narrowings per step instead (single edges, actions and
+  private edges on concrete states). The same holds of
+  TEMPRUN-UNSHARED's lent-reading theorems. A concrete trace is large:
+  `DecEntry` asks an argument of at least `decSplitDigits` (160) limbs,
+  and the trace runs every action of its skeleton and returns
+  `Nat.repr x`. Exit condition: a DecTraceOn at a real split-size
+  input, applying embed_disc/sign, either concrete or existential (a
+  theorem building a DecTraceOn for every x above the split threshold
+  from a constructive DecExpands counts, and is the likely route), or a
+  written argument why it is infeasible and what replaces it.
 - DEC-RENDER-COLD (owner: Interference). `DecTraceOn` reads the warm
   path: `Nat.reprFast`'s lazy globals initialized (its once cells,
   Repr.c:1867-1883). Each once cell is cold until its first use: a call
