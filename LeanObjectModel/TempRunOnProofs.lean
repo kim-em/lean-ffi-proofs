@@ -45,7 +45,26 @@ at any `Q₀` and `P`:
   (`PendStepX.fillForm`: nothing consumed, produced or logged, only the
   destination written, its references kept), the call's writer arm
   (`OwnStepS.mine_of_fillForm`), parking nothing but at its destination
-  (`FillForm.callPark`); holders survive it (`Holder.frameRefs`).
+  (`FillForm.callPark`); holders survive it (`Holder.frameRefs`);
+- **writer edges**: a writer step of the call's, its start, store,
+  finish, settlement or landing, is one (`OwnStepS.writer_writerEdge`,
+  `WriterSettle.writerEdge`, `WriterLand.writerEdge`, through
+  `WriterEdge.of_count`), and an own step that is none is one of the forms
+  attributing the call no writer (`OwnStepS.cases_of_not_writerEdge`);
+  an edge keeping the writers and opening no check is none
+  (`WriterEdge.not_of_writers`), the release steps among them
+  (`OwnRel.check_notW`, `commit_notW`, `final_notW`);
+- **the accounting, edge by edge**: a labelled own edge keeps the
+  accounting valid and moves the stock by its events
+  (`TempLabel.stateOK`), another thread's edge keeps both
+  (`OtherStepT.stateOK`), at any `Q₀`, `P` and index, from the
+  discipline. The holders are kept by the own steps that are no writer
+  edges (`OwnStepS.notW_keepHolder`, `notW_newHolder`, through
+  `OwnStepM.keepHolderB`, `newHolderB`), by the release steps
+  (`OwnRel.check_keepHolder`, `commit_keepHolder`, `final_keepHolder`)
+  and by the other threads' edges (`OtherStepT.keepHolderS`, through
+  `OtherStepP.keepHolderB`), and stay off the successor index
+  (`WriterEdge.not_mem_callW`, `not_mem_callW_of_none`).
 
 Nothing here is trusted.
 -/
@@ -1790,5 +1809,137 @@ theorem TempLabel.stateOK {wr₀ : Wr}
         push_cast; omega
 
 end Stock
+
+/-! ## Holders kept by the other threads' edges -/
+
+section EnvHolders
+
+variable {Ψ : RetPolicy} {Q P P' : Nat → Prop} {tid : Nat} {hf c p : Nat → Nat} {W : List Nat}
+  {s s' : RunState}
+
+/-- **`OtherStep.keepHolder` at any `P`**, from `DisciplineB` on both
+sides: another thread's step keeps the call's holders, unchanged. -/
+theorem OtherStepP.keepHolderB (h : OtherStepP A Ψ Q P hf c p s s') (hd : DisciplineB Q P hf s)
+    (hd' : DisciplineB Q P' hf s') {q : Nat} (hx : Holder s q) :
+    Holder s' q ∧ s'.g.V.heap q = s.g.V.heap q := by
+  have hG := hd.inv.1
+  have hsh := hd.deletions
+  have hex := hx.1
+  obtain ⟨⟨o, ho, hrc⟩, hm1, hh1, -⟩ := hex
+  have na := GlobalExclusive.not_accessible (hf := hf) hx.1
+  have nd := GlobalExclusive.not_delAccess hx.1 hG
+  have nr' : ¬ s.g.Reserved q ∨ s.g.CallReserved q := by
+    by_cases hcr : s.g.CallReserved q
+    · exact .inr hcr
+    · exact .inl fun hr => (hd.reserved q hr).1 hcr (.root (.inl (by omega)))
+  obtain ⟨hH, hst⟩ : s'.g.V.heap q = s.g.V.heap q ∧
+      ∀ y, s'.g.L.count (.stale q y) = s.g.L.count (.stale q y) := by
+    rcases nr' with nr | hcr
+    · have he : s'.g.V.heap q = s.g.V.heap q := Classical.byContradiction fun hne => by
+        rcases h.access_heap q hne with h0 | ha | ⟨-, ha⟩ | ⟨-, hr⟩ | ⟨hc, hp⟩ | ⟨-, op, hop, -, hx⟩
+        · rw [ho] at h0; cases h0
+        · exact na ha.accessible
+        · exact nd ha
+        · exact nr hr
+        · exact na (hp.trans_roots fun r hr => .root (.inl (by
+            have := h.notCall r; have := hc.markHeld r; omega)))
+        · exact na (hd.opAccessible hop hx)
+      refine ⟨he, fun y => Classical.byContradiction fun e => ?_⟩
+      have hb : (s'.g.V.heap q).isSome := by rw [he, ho]; rfl
+      have := h.staleRule q y (fun hqD => nd (.root hqD)) hb e
+      exact na (this.imp_left OtherAccessible.accessible).1
+    · exact h.callFrameB hd hcr
+  have ho' : s'.g.V.heap q = some o := by rw [hH, ho]
+  have hng : s.g.NoGain s'.g q := fun y o' hy => Nat.le_of_not_lt fun hlt => by
+    rcases h.stores y o' q hy hlt with h0 | ha | ⟨-, op, hop, -, hpx⟩
+    · rw [ho] at h0; cases h0
+    · exact na ha.accessible
+    · exact na (hd.opAccessible hop hpx)
+  have hc : c q = 0 := by have := h.notCall q; omega
+  have hp : p q = 0 := Classical.byContradiction fun hp => by
+    rcases h.access_acquired q (by omega) with h0 | ha | ⟨-, ha⟩ | ⟨hwk, hr⟩ | ⟨hcl, hpr⟩ |
+        ⟨-, op, hop, -, hpx⟩
+    · rw [ho] at h0; cases h0
+    · exact na ha.accessible
+    · exact nd ha
+    · rcases nr' with nr | -
+      · exact nr hr
+      · have := congrFun (h.step.zero_of_marks hwk.marks_ne) q; exact hp this
+    · exact na (hpr.trans_roots fun r hr => .root (.inl (by
+        have := h.notCall r; have := hcl.markHeld r; omega)))
+    · exact na (hd.opAccessible hop hpx)
+  have hh' : s'.g.held q = 1 := by rw [h.step.held q]; omega
+  have hm' : s'.mine q = 1 := by rw [h.mine_eq]; exact hm1
+  have hSO : StaleOnly s.g.L q := hx.1.staleOnly
+  have hL : StaleOnly s'.g.L q := hd'.inv.1.staleOnly_of_one ho' hrc hh' fun x hx' hxq hs => by
+    rcases h.step.newPos hsh ho hrc hH hng hx.1.2.2.2.2.2 hd.pendingEdge.wf x hx' hxq hs with hx' | hw
+    · have := hSO x hx' hxq; rw [hs] at this; cases this
+    · exact hw
+  exact ⟨⟨hd'.inv.1.exclusive (fun y => by have := hd'.held_ge y; omega) (by omega) hL ho' hrc,
+    fun y => by rw [hst y]; exact hx.2 y⟩, hH⟩
+
+/-- **Another thread's edge keeps the call's holders**, unchanged, at any
+index and `P` (`OtherStepT.nil_frame`'s holders, over
+`OtherStepT.legacy`'s forms, the discipline after each part by
+`DisciplineS.otherStepP`). -/
+theorem OtherStepT.keepHolderS (h : OtherStepT A Ψ Q P tid (· ∈ W) hf c p s s')
+    (hd : DisciplineS Q P hf W s) {q : Nat} (hx : Holder s q) :
+    Holder s' q ∧ s'.g.V.heap q = s.g.V.heap q := by
+  have hkeep : ∀ w : EdgeWriter, w.dst ∈ W → s'.g.pend.count (.writer w) = s.g.pend.count (.writer w) :=
+    fun w hw => h.callWriters w hw
+  have hwf : ∀ w ∈ s.g.writers, w.dst ∉ s.g.D ∧ ¬ s.g.Reserved w.dst := fun w hw =>
+    ⟨(hd.pendingEdge.wf w hw).notD, (hd.pendingEdge.wf w hw).notReserved⟩
+  rcases h.legacy hwf with hP | ⟨s₂, hP₁, hP₂, t', b, he⟩ | ⟨t', w, b, k, -, hl⟩
+  · exact hP.keepHolderB hd.toB (hd.otherStepP hP hkeep).2.1.toB hx
+  · have hc : ∀ w : EdgeWriter, s'.g.pend.count (.writer w) = s₂.g.pend.count (.writer w) := fun w => by
+      rw [he, List.count_erase]; simp
+    have hd₂ := (hd.otherStepP hP₁ fun w hw => by rw [← hc w]; exact hkeep w hw).2.1
+    have hd₃ := (hd₂.otherStepP hP₂ fun w _ => hc w).2.1
+    obtain ⟨h1, e1⟩ := hP₁.keepHolderB hd.toB hd₂.toB hx
+    obtain ⟨h2, e2⟩ := hP₂.keepHolderB hd₂.toB hd₃.toB h1
+    exact ⟨h2, e2.trans e1⟩
+  · obtain ⟨hoth, hself, hheld, -⟩ := hl.facts
+    have hqb : q ≠ b := by
+      rintro rfl
+      obtain ⟨⟨⟨o, ho, hrc⟩, -⟩, -⟩ := hx
+      have := (hself o ho).2.1
+      omega
+    have e := hoth q hqb
+    refine ⟨hx.frame e (fun y oy hy => ?_) (by rw [hheld]) (by rw [h.mine_eq])
+      (fun x hx => hl.count_L ?_), e⟩
+    · obtain ⟨o, ho, he, -⟩ := hl.heap_back hy
+      exact ⟨o, ho, he⟩
+    · rintro rfl
+      rcases hx with hx | hx
+      · exact hqb hx.symm
+      · cases hx
+
+end EnvHolders
+
+section EnvStock
+
+variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {a : Nat}
+  {Φ Wr : Type} {relOf : Φ → Option (Nat × Int × Bool)} {WrLab : WrLabel Φ Wr} {inv : WrInv Wr}
+  {W : List Nat} {c p : Nat → Nat} {s s' : RunState} {t : TempPh Wr}
+
+/-- **Another thread's edge keeps the accounting valid and the stock**, at
+any `Q₀`, `P` and index: the inventory framed (`WrLabOK.frameEnv`), the
+call's references kept (`OtherStepT.mine_eq`), the holders kept unchanged
+(`OtherStepT.keepHolderS`), the successor index within `W`. -/
+theorem OtherStepT.stateOK {wr₀ : Wr}
+    (hOK : WrLabOK A Ψ Q₀ Q P tid hf a Φ Wr relOf WrLab inv wr₀)
+    (h : OtherStepT A Ψ Q P tid (· ∈ W) hf c p s s') (hd : DisciplineS Q P hf W s)
+    (hst : inv.StateOK a W s t) :
+    inv.StateOK a (s'.g.keepW W) s' t ∧ inv.stock a (s'.g.keepW W) s' t = inv.stock a W s t := by
+  obtain ⟨hI, hm⟩ := hOK.frameEnv hd hst.1 h
+  obtain ⟨-, hn, hN, hS⟩ := hst
+  have hkeep := fun q hq => h.keepHolderS hd (hS q hq).1
+  refine ⟨⟨hI, by rw [h.mine_eq]; exact hn, hN, fun q hq => ⟨(hkeep q hq).1, (hS q hq).2.1, ?_⟩⟩, ?_⟩
+  · simp only [GState.keepW, List.mem_filter, decide_eq_true_eq, not_and]
+    exact fun _ => (hS q hq).2.2
+  · unfold WrInv.stock
+    rw [hm, edgesFrom_of_eq fun q hq => (hkeep q hq).2]
+
+end EnvStock
 
 end LeanObjectModel
