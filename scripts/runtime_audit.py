@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Lean FRO, LLC.
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
-"""The runtime source audit of the trusted sources (`GRAMMARS`): the decimal split path's grammar
-and the target-platform row of docs/TRUST.md.
+"""The runtime source audit of the trusted sources (`GRAMMARS`): the decimal split path's grammar,
+gcd's, and the target-platform row of docs/TRUST.md.
 
 Usage: python3 -I scripts/runtime_audit.py [ROOT]
        python3 -I scripts/runtime_audit.py --self-test [ROOT]
 
-LeanObjectModel/DecGrammar.lean is a trusted reading of the runtime's
-decimal printing (docs/TRUST.md), and the target-platform row of
-docs/TRUST.md the premise that the target is little-endian LP64 (the row
-read alone: `trust_row`). A grammar's docstrings cite the runtime
-source by `file:line` or `file:first-last`, the file by its name or a path
-suffix (`Big/Div.lean`): a citation with a directory names the one
+LeanObjectModel/DecGrammar.lean and LeanObjectModel/GcdGrammar.lean are
+trusted readings of the runtime's decimal printing and `lean_nat_gcd`
+(docs/TRUST.md), and the target-platform row of docs/TRUST.md the premise
+that the target is little-endian LP64 (the row read alone: `trust_row`).
+A grammar's docstrings cite the runtime source by `file:line` or
+`file:first-last`, the file by its name or a path suffix (`Big/Div.lean`,
+`ByteArray/Basic.c`): a citation with a directory names the one
 canonical file with that suffix (`PATHS`), a bare name its file in
 `CANON`. scripts/runtime_audit.pins pins ranges, each row a site name,
 origin, path in the Lean repository, lines, and the SHA-256 of those
@@ -35,7 +36,7 @@ closed:
 - an origin `toolchain-lean` row's lines equal the installed toolchain's
   copy (`lean --print-prefix`): its Lean sources and `lean.h`;
 - the grammars' prefixes are distinct, and each site belongs to one
-  grammar (its prefix, `dec.` or `plat.`); every `.lean:`, `.c:`, `.cpp:` or `.h:`
+  grammar (its prefix, `dec.`, `plat.` or `gcd.`); every `.lean:`, `.c:`, `.cpp:` or `.h:`
   and a digit (or a space and a digit) in a grammar is in a citation the
   audit reads, its file the whole name before the `:`, its range ending
   with no other range syntax after it; every citation is a forward range and
@@ -63,6 +64,7 @@ PLATFORM_CELL = 'the target platform (LP64)'
 GRAMMARS = (
     ('dec', 'LeanObjectModel/DecGrammar.lean', 'the decimal grammar'),
     ('plat', (TRUST, PLATFORM_CELL), 'the target-platform row'),
+    ('gcd', 'LeanObjectModel/GcdGrammar.lean', 'the gcd grammar'),
 )
 GRAMMAR = GRAMMARS[0][1]
 PINS = 'scripts/runtime_audit.pins'
@@ -82,6 +84,8 @@ PATHS = {
     'stage0/stdlib/Init/Data/Nat/BigRuntime.c': 'upstream-git',
     'stage0/stdlib/Init/Data/Nat/Big/Basic.c': 'upstream-git',
     'stage0/stdlib/Init/Data/Nat/Big/Div.c': 'upstream-git',
+    'stage0/stdlib/Init/Data/Nat/Big/Mul.c': 'upstream-git',
+    'stage0/stdlib/Init/Data/ByteArray/Basic.c': 'upstream-git',
     'stage0/stdlib/Init/Data/Repr.c': 'upstream-git',
 }
 # Each bare cited file name, bound to the one path and origin a citation of it
@@ -99,6 +103,7 @@ CANON = {
     'Basic.c': ('upstream-git', 'stage0/stdlib/Init/Data/Nat/Big/Basic.c'),
     'Div.c': ('upstream-git', 'stage0/stdlib/Init/Data/Nat/Big/Div.c'),
     'Repr.c': ('upstream-git', 'stage0/stdlib/Init/Data/Repr.c'),
+    'Mul.c': ('upstream-git', 'stage0/stdlib/Init/Data/Nat/Big/Mul.c'),
 }
 
 
@@ -286,6 +291,53 @@ SITES = {
     'plat.allocRound': 'the constructor rounding (lean_alloc_small_object, mimalloc)',
     'plat.boxFloat': 'the Float instance (lean_box_float)',
     'plat.boxFloat32': 'the Float32 instance (lean_box_float32)',
+    'gcd.export': 'gcdSkel, the scope (lean_nat_gcd)',
+    'gcd.boxResult': 'GcdEv.boxResult',
+    'gcd.retainOp': 'GcdEv.retainOp',
+    'gcd.gcd': 'the scope (Big_gcd and its loop)',
+    'gcd.loop': 'gcdLoop',
+    'gcd.publishMoved': 'GcdEv.publishMoved, GcdActOp.adoptResMoved',
+    'gcd.recipBase': 'GcdEv.recipBase',
+    'gcd.recipTrunc': 'GcdEv.recipTrunc',
+    'gcd.finish': 'GcdFin, GcdEv.finGuard',
+    'gcd.retainNewton': 'GcdEv.retainNewton',
+    'gcd.retireState': 'GcdEv.retireState, GcdActOp.freeState',
+    'gcd.retainDiv': 'GcdEv.retainDiv',
+    'gcd.dropQuot': 'GcdEv.retireResult, dropQuot',
+    'gcd.initSlot0': 'GcdEv.initSlot0, GcdActOp.initSlot0',
+    'gcd.exit': 'GcdEv.retainResult and the final teardown',
+    'gcd.adoptState': 'GcdEv.adoptState, GcdActOp.adoptState',
+    'gcd.retainResult': 'GcdEv.retainResult',
+    'gcd.oomBasecase': 'gcdFinOf (an abort site: divModBasecase)',
+    'gcd.knuthShift': 'GcdBase.knuth',
+    'gcd.basecase': 'GcdBase, gcdBasecase',
+    'gcd.bitLen': 'gcdBitLen',
+    'gcd.recip': 'gcdRecipEvs, gcdFinOf (the estimate)',
+    'gcd.newtonFinish': 'gcdFinBranch',
+    'gcd.divModNewton': 'gcdNewtonCore, gcdFinOf (the estimate)',
+    'gcd.dispatch': 'gcdNewton',
+    'gcd.euclid': 'gcdLoop',
+    'gcd.bigNat': 'gcdBig',
+    'gcd.outOfMemory': 'gcdFinOf (the abort)',
+    'gcd.resOom': 'gcdFinOf (the abort)',
+    'gcd.oomAdd': 'gcdFinOf (an abort site: add)',
+    'gcd.oomAddCore': 'gcdFinOf (an abort site: add)',
+    'gcd.oomShiftLeft': 'gcdFinOf (an abort site: shiftLeft, pow2)',
+    'gcd.oomMulAddSmall': 'gcdFinOf (an abort site: mulAddSmall)',
+    'gcd.oomMulBasecase': 'gcdFinOf (an abort site: mulBasecase)',
+    'gcd.oomShiftDigits': 'gcdFinOf (an abort site: shiftDigits)',
+    'gcd.oomMul1': 'gcdFinOf (an abort site: mul)',
+    'gcd.oomMul2': 'gcdFinOf (an abort site: mul)',
+    'gcd.oomMul3': 'gcdFinOf (an abort site: mul)',
+    'gcd.oomDecl': 'gcdFinOf (the abort, noreturn)',
+    'gcd.panicExit': 'gcdFinOf (the abort ends the process)',
+    'gcd.oomPanic': 'gcdFinOf (the abort)',
+    'gcd.nullLink': 'GcdActOp.linkZero',
+    'gcd.delCore': 'GcdActOp.freeFinal',
+    'gcd.copyLoad': 'GcdPrivForm (the copy)',
+    'gcd.zeroAlloc': 'GcdActOp.adoptLtZero',
+    'gcd.copySlice': 'GcdPrivForm (the copy)',
+    'gcd.extractEmpty': 'GcdPrivForm (the persistent empty destination)',
 }
 
 # A citation's file is the whole run of non-delimiter characters before its
@@ -448,7 +500,7 @@ def check(root, src, toolchain_lines=toolchain_copy):
 def run(root):
     if os.environ.get('LOM_AUDIT_OPTOUT') == '1':
         print('runtime audit: OPTED OUT (LOM_AUDIT_OPTOUT=1): not evidence for a change '
-              'to the runtime pins, the decimal grammar or the target-platform row')
+              'to the runtime pins, the decimal or gcd grammar or the target-platform row')
         return 0
     src = os.environ.get('LOM_LEAN4_SRC')
     if not src:
@@ -479,7 +531,11 @@ def self_test(root):
     prow, _ = trust_row(trust0, PLATFORM_CELL)
     theading = TRUST_HEADING
     other = next(l for l in trust0.split('\n') if l.startswith('| `Layout.*` |'))
+    GCD = next(f for p, f, _ in GRAMMARS if p == 'gcd')
+    gcd0 = open(os.path.join(root, GCD)).read()
     rows = [l for l in pins0.split('\n') if l.startswith('dec.')]
+    grows = [l for l in pins0.split('\n') if l.startswith('gcd.')]
+    ba_row = next(l for l in grows if 'ByteArray/Basic.c' in l)
     r0 = rows[0].split()
 
     def edit_row(i, j, v):
@@ -616,6 +672,22 @@ def self_test(root):
          {TRUST: trust0.replace('`Prelude.lean:2925-2926`', '`Prelude.lean`')
                        .replace(other, other[:-1] + ' `Prelude.lean:2925-2926` |')},
          'plat.usizeSize (Prelude.lean:2925-2926) is cited nowhere'),
+        ('a changed gcd digest',
+         pins0.replace(grows[0], ' '.join(grows[0].split()[:5] + ['0' * 64])), gram0, 'changed'),
+        ('a dropped gcd row', pins0.replace(grows[0] + '\n', ''), gram0, 'has no row'),
+        ('a gcd citation outside any pin', pins0, {GCD: gcd0 + '\n-- Div.c:1-2\n'},
+         'GcdGrammar.lean cites Div.c:1-2, inside no pinned range'),
+        ('a gcd citation of a decimal-only pin', pins0, {GCD: gcd0 + '\n-- Div.c:3474-3478\n'},
+         'GcdGrammar.lean cites Div.c:3474-3478, inside no pinned range'),
+        ('a ByteArray/Basic.c citation as a bare Basic.c, resolving to Big/Basic.c', pins0,
+         {GCD: gcd0.replace('ByteArray/Basic.c:628-639', 'Basic.c:628-639')},
+         'GcdGrammar.lean cites Basic.c:628-639, inside no pinned range'),
+        ('a ByteArray/Basic.c pin moved to Big/Basic.c',
+         pins0.replace(ba_row, ba_row.replace('Init/Data/ByteArray/Basic.c', 'Init/Data/Nat/Big/Basic.c')),
+         gram0, 'GcdGrammar.lean cites ByteArray/Basic.c:628-639, inside no pinned range'),
+        ('a gcd citation the audit cannot read', pins0, {GCD: gcd0 + '\n-- (Mul.c: 3)\n'},
+         'has a citation the audit cannot read'),
+        ('a gcd site of no grammar', pins0.replace(grows[0], 'zzz.' + grows[0]), gram0, 'belongs to no grammar'),
     ]
     failed = 0
     for desc, pins, gram, want in mutations:

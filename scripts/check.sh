@@ -108,5 +108,5 @@ else
   python3 -I scripts/runtime_audit.py .
 fi
 if [ "${LOM_AUDIT_OPTOUT:-}" = 1 ]; then
-  echo "check.sh: OK with the runtime audit OPTED OUT: not merge evidence for a change to scripts/runtime_audit.pins, LeanObjectModel/DecGrammar.lean or docs/TRUST.md's target-platform row"
+  echo "check.sh: OK with the runtime audit OPTED OUT: not merge evidence for a change to scripts/runtime_audit.pins, LeanObjectModel/DecGrammar.lean, LeanObjectModel/GcdGrammar.lean or docs/TRUST.md's target-platform row"
 fi
