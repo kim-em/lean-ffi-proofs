@@ -5191,7 +5191,7 @@ and its exit are on main.
   `GRun.callMutP`, `GRun.callMutP_lent`, `GRun.callMutIdle`,
   `GRun.callPrim`, `GRun.accounting_discipline`,
   `TRun.accounting_discipline` and `TRun.discipline_posts`, make no
-  claim about a run in which such an object is freed by a whole drop.
+  claim about a run in which such an object is freed as a non-root by a whole drop.
   Seeds that exclude it, for the objects the call's held references and
   declared globals reach: `CallInv.storage` (`DropStorage`), taken
   directly by `LegalRun.summary` and through `EntryOK` by
@@ -5203,8 +5203,8 @@ and its exit are on main.
   `Le` lift variants); `RuntimeEnv.Packable`, which constrains the
   positive-size grants of the sequential application and thunk
   theorems' environment; and `A.top ≤ 2 ^ 48` (`IRun.iLiftsRLe_ownEnv`).
-  At `x86_64_4level`, both adapters' profile, and at `aarch64_va48`, no
-  such object exists. The options for that decision: a trusted
+  No such object can be laid out in `x86_64_4level`, both adapters'
+  profile, or in `aarch64_va48`. The options for that decision: a trusted
   `RuntimeEnv.Packable`-style premise on those steps, with this note and
   a check of mimalloc's address hints; restricting the global results to
   `A.top ≤ 2 ^ 48`; or this note alone.
