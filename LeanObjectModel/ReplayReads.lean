@@ -22,8 +22,9 @@ a replay and a witness of one execution are related by a
 read nor a count's allocation, and the witness records no block of the
 replay. A theorem using these results takes the match as a hypothesis,
 proved for its replay and witness (as the tests do for theirs).
-A selected execution satisfying `EventsOK` projects to it
-(`SelectedRun.project`, SelectedExecution.lean); that the runs of a real
+A selected execution satisfying `EventsOK` whose history is a `Replay`
+of the run projects to it (`SelectedRun.project`, SelectedExecution.lean;
+`EventsOK` alone does not give the `Replay`); that the runs of a real
 execution are realized by such selected executions is open
 (RUNTIME-COVERAGE, STATUS.md).
 

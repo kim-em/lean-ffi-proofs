@@ -74,11 +74,14 @@ so these properties, are RUNTIME-COVERAGE's.
 
 **This is the in-model step only.** `EventsOK` is a condition on the
 input; nothing here shows that a real execution of the runtime is
-realized by some selected run satisfying it. The run model over-approximates
-the runtime: `GRunS.Seq` admits a run no matched execution has
-(`tr₂_seq_no_matched_replay`, tests/LeanObjectModelTests/SelectedExecution.lean),
-so the step from real executions to selected runs is not a consequence of
-the run model. It is RUNTIME-COVERAGE's (STATUS.md), pending Kim's ruling
+realized by some selected run satisfying it. `GRunS.Seq` admits more
+runs than the matched replays: `tr₂` is a `GRunS.Seq` run with no
+replay matched to a coherent, one-open-check witness
+(`tr₂_seq_no_matched_replay`, tests/LeanObjectModelTests/SelectedExecution.lean).
+So the step from real executions to selected runs is not a consequence
+of the run model; once it holds, `tr₂` is a run of the model that no
+runtime execution has, and the run model strictly over-approximates the
+runtime. It is RUNTIME-COVERAGE's (STATUS.md), pending Kim's ruling
 on its scope.
 
 Nothing here is trusted (docs/TRUST.md's coverage block lists the

@@ -5196,7 +5196,9 @@ and its exit are on main.
   - RUNTIME-COVERAGE (owner: HKEEP): show that the executions of the
     runtime are realized by selected runs satisfying `EventsOK`, so that
     the matches hold for real runs. The run model over-approximates the
-    runtime: `GRunS.Seq` admits runs no matched execution has.
+    runtime: it is to contain every runtime execution, and `GRunS.Seq`
+    admits more runs than the matched replays. Strictly, what is proved
+    is the second part:
     `tr₂_seq_no_matched_replay` (tests/LeanObjectModelTests/SelectedExecution.lean)
     proves that the trace `tr₂` is a `GRunS.Seq` run and that no replay
     of it, whatever its history, has a `CallWitnessMatch` to a coherent
@@ -5204,7 +5206,8 @@ and its exit are on main.
     twice on a count frozen at every cut between, which
     `Replay.callLandings_frozen_stretch` refutes. So no producer from
     `GRunS.Seq` alone can give the matches, and no valid selected run
-    replays `tr₂` (`tr₂_no_selected_run`). The over-approximation is
+    replays `tr₂` (`tr₂_no_selected_run`). That `tr₂` is not a runtime
+    execution follows once realization (this item) holds. The over-approximation is
     sound for the containment theorems, which cover every `GRunS.Seq`
     run and so every runtime execution the run model contains. A match
     (`CallWitnessMatch` or `TicketWitnessMatch`), proved directly or

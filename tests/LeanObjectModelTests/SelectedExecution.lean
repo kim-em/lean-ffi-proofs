@@ -11,15 +11,16 @@ import LeanObjectModelTests.ReplayReadsCascade
 
 - **The existing fixtures projected**, each with its own witness: the race
   (`raceRun`, `race_eventsOK`, `raceProj`, through `race_replay`), its
-  check and landing one record, its budget from the projected match
+  check and landing one record, thread 1's its own nonzero one
+  (`race_projected_thread1_record`), its budget from the projected match
   (`race_budget_projected`); the check open at entry (`suffixRun`,
   `suffixProj`) and the check open at the end (`prefixRun`, `prefixProj`),
   each with `wRace`; the cascade's two-write block (`cascadeRun`,
   `cascade_projects`, with `wR`), the projected call match moving the
   box's current modification by two across it; and the thaw (`thawRun`,
-  `thawMatch`, with `wT`), at the `CountReplay` layer (it has no `Replay`),
+  `thawMatch`, with `wT`), at the `CountReplay` layer (no `Replay` is supplied),
   its budget from the projected match (`thaw_budget_projected`).
-- **The run model admits a run no matched execution has**
+- **The run model admits a run no matched replay has**
   (`tr₂_seq_no_matched_replay`): `tr₂` is a `GRunS.Seq` run, but no
   replay of it, whatever its history, has a `CallWitnessMatch` to a
   coherent witness with one open check per actor (`tr₂_lands`,
@@ -263,6 +264,16 @@ def raceProj : Projection C raceRun [] (r Rm m₀) tr := raceRun.project C race_
 (block 3) with one record, `cCall`. -/
 theorem race_projected_record :
     raceProj.call.record 1 = 0 ∧ raceProj.call.record 3 = 0 ∧ wRace.checks[0]? = some cCall :=
+  ⟨rfl, rfl, rfl⟩
+
+/-- The projected ticket match gives thread 1's opening (block 0) and
+landing (block 2) its record, `cT1` (index 1, not `recordOf`'s default
+`0`). The run's `index` does not depend on the cut, so this checks that
+the lookup returns the ticket's record, not which side of the block it
+reads; that is `recordOf`'s definition (`recordOf_opens`,
+`recordOf_lands`). -/
+theorem race_projected_thread1_record :
+    raceProj.tickets.recordOf 0 = 1 ∧ raceProj.tickets.recordOf 2 = 1 ∧ wRace.checks[1]? = some cT1 :=
   ⟨rfl, rfl, rfl⟩
 
 /-- **The race's budget from the projected match.** -/
@@ -817,7 +828,7 @@ theorem thaw_budget_projected : EpisodeBudget literalWeight histT :=
 
 end Thaw
 
-/-! ## The run model admits a run no matched execution has -/
+/-! ## The run model admits a run no matched replay has -/
 
 section Tr₂
 
@@ -900,16 +911,17 @@ theorem tr₂_frozen {h : History} (hr : Replay C h [] (r Rm m₀) tr₂) : Froz
     obtain ⟨v, hv, hrc⟩ := Option.map_eq_some_iff.mp hm
     exact ⟨x, v, hx, hv, by rw [hrc]; exact frozen_S1⟩
 
-/-- **The run model admits a run no matched execution has.** `tr₂` is a
+/-- **The run model admits a run no matched replay has.** `tr₂` is a
 `GRunS.Seq` run (from its replay `replay₂`, its landings in band), but no
 replay of it, whatever its history, has a match to a coherent witness
 with one open check per actor: in every replay the call lands its ticket
 on the box at blocks 3 and 5 (`tr₂_lands`), the box frozen at every cut
 between (`tr₂_frozen`), which `Replay.callLandings_frozen_stretch`
-refutes. So no producer from `GRunS.Seq` alone can give the matches: the
-run model over-approximates the runtime, and the step from real
-executions to selected runs is a separate obligation (RUNTIME-COVERAGE,
-STATUS.md). -/
+refutes. So no producer from `GRunS.Seq` alone can give the matches:
+`GRunS.Seq` admits more runs than the matched replays, and the step from
+real executions to selected runs is a separate obligation
+(RUNTIME-COVERAGE, STATUS.md); given it, `tr₂` is a run of the model no
+runtime execution has. -/
 theorem tr₂_seq_no_matched_replay :
     GRunS.Seq C.A C.Ψ C.Q₀ C.Q C.P C.tid C.hf [] (r Rm m₀) tr₂ ∧
       ¬ ∃ (h : History) (w : C11Witness), Replay C h [] (r Rm m₀) tr₂ ∧

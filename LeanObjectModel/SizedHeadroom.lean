@@ -19,8 +19,9 @@ count replay and one witness covering every charged ticket,
 **Both the correspondence and the count are premises, not facts.**
 `TicketWitnessMatch` is proved for its replay and witness where it is
 used (as the tests do for theirs), or projected from a selected
-execution satisfying `EventsOK` (`SelectedRun.ticketMatch`,
-SelectedExecution.lean); that the runs of a real execution are realized
+execution satisfying `EventsOK` whose history is a `CountReplay`
+(`SelectedRun.ticketMatch`, SelectedExecution.lean; `EventsOK` alone
+does not give the `CountReplay`); that the runs of a real execution are realized
 by such selected executions is open with `CallWitnessMatch`'s
 (RUNTIME-COVERAGE, STATUS.md). `Sized` is a
 condition on the workload (`WorkloadCredits`), a premise of
