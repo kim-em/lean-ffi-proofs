@@ -125,3 +125,5 @@ import LeanObjectModelTests.SeqR
 import LeanObjectModelTests.ActorWitness
 import LeanObjectModelTests.EpisodeReplay
 import LeanObjectModelTests.TempRunOn
+import LeanObjectModelTests.ReplayReads
+import LeanObjectModelTests.ReplayReadsCascade
