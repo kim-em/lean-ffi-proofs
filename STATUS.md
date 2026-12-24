@@ -4856,9 +4856,13 @@ and its exit are on main.
     final landing at `-1`, the record erased and `lean_dec_ref_cold`'s
     free path in one step. With them `callRel`, `RelFrame` (another
     thread's edge keeps the call's three kinds of release) and
-    `ClosedEntry`. Proved: the steps are the rely's, their accounting, a
-    release step beside the call's open increment check fails `seqCheck`,
-    and raw availability under the own-step premises. Not yet: the
+    `ClosedEntry`. Proved: the check and the commit are the rely's
+    `PendStepX` steps and the final's heap and ledger `PrimX.decRefCold`'s;
+    their accounting; the check and the commit keep `GState.Inv`,
+    `PendingWF`, the undercountable bounds and `DisciplineS.committed`'s
+    sum; a release step beside the call's open increment check fails
+    `seqCheck`; and raw availability under the own-step premises. Not
+    yet: the preservation of the whole `DisciplineS` at each arm, the
     phase-indexed edges over `GRunS.SeqOn`, the opening certificate, the
     final's adapter to the atomic drop, the embeddings and sequenced
     progress (OP3-5-REL's next part), then OP3-5-TEMP, RELAXRF-DROP and

@@ -40,22 +40,31 @@ gets the same split, as a step of the call's:
   none of the three producers' releaser (`GState.releasers`).
 
 Proved (not trusted): the check and the commit are `PendStepX` steps
-(`OwnRel.check_pendStepX`, `OwnRel.commit_pendStepX`) and the final a
-`PrimX` one (`OwnRel.final_primX`); the accounting at each arm
-(`OwnRel.check_mine`, `check_pendHeld`, `check_callRel`, `commit_held`,
-`commit_callRel`); every arm keeps `CallIdle` and the counts of the
+(`OwnRel.check_pendStepX`, `OwnRel.commit_pendStepX`); the final's view,
+bytes and ledger are `PrimX.decRefCold`'s (`OwnRel.final_primX`; the arm
+also erases the record, which no `PrimX` step does); the accounting at
+each arm (`OwnRel.check_mine`, `check_pendHeld`, `check_callRel`,
+`commit_held`, `commit_pendHeld`, `commit_callRel`); the check and the
+commit keep the global invariant, the operations' well-formedness, every
+undercountable bound and `DisciplineS.committed`'s sum
+(`check_inv`, `commit_inv`, `check_pendWF`, `commit_pendWF`,
+`check_keepsBound`, `commit_keepsBound`, `check_committed`,
+`commit_committed`; the final's invariant is a field, `final_inv`); every arm keeps `CallIdle` and the counts of the
 thread's increment checks (`OwnRel.idle`, `OwnRel.staleCheck_count`), so a
 release step beside an open increment check of the call's fails
 `GRunS.Seq`'s `seqCheck` guard (`OwnRel.not_seqCheck`); no check without
 a reference of the call's (`OwnRel.check_mine_pos`), no landing without
-the record (`OwnRel.commit_rec`, `OwnRel.final_rec`); an edge opening a
-release of the call's breaks `RelFrame` (`RelFrame.not_open`); and the
+the record (`OwnRel.commit_rec`, `OwnRel.final_rec`); an edge opening or
+spending a release record of the call's, or tagging a deletion or a
+cleanup for it, breaks `RelFrame` (`RelFrame.not_open`, `not_spend`,
+`not_delTag`, `not_markTag`); and the
 raw availability of each arm under its own-step premises
 (`OwnRel.check_avail`, `commit_avail`, `final_avail`: the landing's
 `RcUpdate` and the final's `DecRefCold` outcome supplied, as the merged
 global theorems take them).
 
-The phase-indexed edges over `GRunS.SeqOn`, the opening certificate, the
+The preservation of the whole discipline (`DisciplineS`) at each arm,
+the phase-indexed edges over `GRunS.SeqOn`, the opening certificate, the
 final's adapter to the atomic drop, the embeddings and sequenced progress
 are OP3-5-REL's next part (STATUS).
 -/
@@ -273,9 +282,118 @@ theorem commit_callRel {a : Nat} (h : OwnRel A tid hf W (.commit a) c p s s₁) 
   cases h with
   | commit _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pend =>
     unfold callRel
-    rw [pend, ((List.perm_cons_erase hm).filter _ |>.map _).sum_eq]
+    rw [pend, (((List.perm_cons_erase hm).filter _).map _).sum_nat]
     simp only [List.filter_cons, beq_self_eq_true, ↓reduceIte, List.map_cons, List.sum_cons]
     rw [show PendingOp.parked (.release tid a) q = single a q from rfl, Nat.add_comm]
+
+/-- The nonfinal landing closes the call's record: the parked references
+lose its reference. -/
+theorem commit_pendHeld {a : Nat} (h : OwnRel A tid hf W (.commit a) c p s s₁) (q : Nat) :
+    s₁.g.pendHeld q + single a q = s.g.pendHeld q := by
+  have hm := h.commit_rec
+  cases h with
+  | commit _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pend =>
+    unfold GState.pendHeld
+    have := ((List.perm_cons_erase hm).map fun op => op.parked q).sum_nat
+    rw [pend]
+    simp only [List.map_cons, List.sum_cons] at this
+    rw [this, show PendingOp.parked (.release tid a) q = single a q from rfl, Nat.add_comm]
+
+/-- The check's count bounds: the test read a count in the band where
+`lean_dec_ref_cold` does its `fetch_add` (above `LEAN_RC_STICKY_DROP`,
+negative). -/
+theorem check_range {a : Nat} {rcT : Int} (h : OwnRel A tid hf W (.check a rcT) c p s s₁) :
+    ∃ o, s.g.V.heap a = some o ∧ o.1.rc = rcT ∧ Layout.rcStickyDrop < rcT ∧ rcT < 0 := by
+  cases h with
+  | check _ _ _ obj obs _ lo hi => exact ⟨_, obj, obs, lo, hi⟩
+
+/-- **A check keeps the global invariant.** -/
+theorem check_inv {a : Nat} {rcT : Int} (h : OwnRel A tid hf W (.check a rcT) c p s s₁)
+    (hinv : s.g.Inv) : s₁.g.Inv :=
+  h.check_pendStepX.toPendStep.inv hinv
+
+/-- **A nonfinal landing keeps the global invariant.** -/
+theorem commit_inv {a : Nat} (h : OwnRel A tid hf W (.commit a) c p s s₁) (hinv : s.g.Inv) :
+    s₁.g.Inv :=
+  h.commit_pendStepX.toPendStep.inv hinv
+
+/-- A final landing establishes the global invariant (a field of the arm,
+derived in `final_avail`). -/
+theorem final_inv {a : Nat} (h : OwnRel A tid hf W (.final a) c p s s₁) : s₁.g.Inv := by
+  cases h with
+  | final _ _ _ _ _ _ _ _ _ inv => exact inv
+
+/-- **A check keeps the operations in flight well formed.** -/
+theorem check_pendWF {a : Nat} {rcT : Int} (h : OwnRel A tid hf W (.check a rcT) c p s s₁)
+    (hw : s.g.PendingWF) : s₁.g.PendingWF := by
+  have hp : s₁.g.pend = .release tid a :: s.g.pend := by
+    cases h with
+    | check _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pend => exact pend
+  exact h.check_pendStepX.toPendStep.pendWF hw fun x w l e _ => by
+    rw [hp] at e; cases e
+
+/-- **A nonfinal landing keeps the operations in flight well formed.** -/
+theorem commit_pendWF {a : Nat} (h : OwnRel A tid hf W (.commit a) c p s s₁)
+    (hw : s.g.PendingWF) : s₁.g.PendingWF := by
+  have hp : s₁.g.pend = s.g.pend.erase (.release tid a) := by
+    cases h with
+    | commit _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pend => exact pend
+  exact h.commit_pendStepX.toPendStep.pendWF hw fun x w l e _ => by
+    have := congrArg List.length e
+    rw [hp] at this
+    have := List.length_erase_le (l := s.g.pend) (a := .release tid a)
+    simp only [List.length_cons] at *
+    omega
+
+/-- **A check keeps every undercountable bound.** -/
+theorem check_keepsBound {a : Nat} {rcT : Int} (h : OwnRel A tid hf W (.check a rcT) c p s s₁) :
+    s.g.KeepsBound s₁.g :=
+  h.check_pendStepX.toPendStep.keepsBound
+
+/-- **A nonfinal landing keeps every undercountable bound.** -/
+theorem commit_keepsBound {a : Nat} (h : OwnRel A tid hf W (.commit a) c p s s₁) :
+    s.g.KeepsBound s₁.g :=
+  h.commit_pendStepX.toPendStep.keepsBound
+
+/-- **A check keeps the references committed within `held`**
+(`DisciplineS.committed`'s sum): the call's reference and the record's
+cancel. -/
+theorem check_committed {a : Nat} {rcT : Int} (h : OwnRel A tid hf W (.check a rcT) c p s s₁)
+    (hc : ∀ q, s.mine q + hf q + s.g.markHeld q + s.g.pendHeld q + s.g.L.count (.incPending q) ≤
+      s.g.held q) (q : Nat) :
+    s₁.mine q + hf q + s₁.g.markHeld q + s₁.g.pendHeld q + s₁.g.L.count (.incPending q) ≤
+      s₁.g.held q := by
+  have hph := h.check_pendHeld q
+  have hm := h.check_mine
+  cases h with
+  | check _ _ _ _ _ _ _ _ _ _ held L _ _ _ _ marks =>
+    have hmk : s₁.g.markHeld q = s.g.markHeld q := by unfold GState.markHeld; rw [marks]
+    rw [hmk, hph, L, held]
+    have := hc q
+    by_cases e : q = a
+    · have h1 : single a q = 1 := by simp [single, e]
+      have := hm.1
+      rw [← e] at this
+      omega
+    · have h0 : single a q = 0 := by simp [single, e]
+      have := hm.2 q e
+      omega
+
+/-- **A nonfinal landing keeps the references committed within `held`**:
+the record's reference leaves both. -/
+theorem commit_committed {a : Nat} (h : OwnRel A tid hf W (.commit a) c p s s₁)
+    (hc : ∀ q, s.mine q + hf q + s.g.markHeld q + s.g.pendHeld q + s.g.L.count (.incPending q) ≤
+      s.g.held q) (q : Nat) :
+    s₁.mine q + hf q + s₁.g.markHeld q + s₁.g.pendHeld q + s₁.g.L.count (.incPending q) ≤
+      s₁.g.held q := by
+  have hph := h.commit_pendHeld q
+  cases h with
+  | commit _ _ _ _ _ _ _ _ _ held L _ _ _ _ marks _ mine =>
+    have hmk : s₁.g.markHeld q = s.g.markHeld q := by unfold GState.markHeld; rw [marks]
+    rw [hmk, L, held, mine]
+    have := hc q
+    show _ ≤ s.g.held q - single a q
+    omega
 
 /-- **A check is available** under its own-step premises: `relCheck`'s,
 a reference of the call's to the target, the target reachable by the
@@ -323,6 +441,33 @@ theorem final_avail {s : RunState} {a : Nat} {o : Obj} {V' : AllocView} {rd' : B
   exact ⟨L₂, .final rec obj rc pre cold hat hsk rfl rfl hinv rfl rfl rfl rfl rfl rfl rfl idle rfl rfl⟩
 
 end OwnRel
+
+/-- **An edge that spends a release record of the call's breaks
+`RelFrame`.** -/
+theorem RelFrame.not_spend {tid a : Nat} {s s₁ : RunState} (hm : .release tid a ∈ s.g.pend)
+    (h : s₁.g.pend = s.g.pend.erase (.release tid a)) : ¬ RelFrame tid s s₁ := fun hf => by
+  have := (hf a).1
+  rw [h, List.count_erase_self] at this
+  have := List.count_pos_iff.mpr hm
+  omega
+
+/-- **An edge that starts a deletion releasing for the call breaks
+`RelFrame`.** -/
+theorem RelFrame.not_delTag {tid a : Nat} {s s₁ : RunState} {d : DelRun}
+    (hd : d.rel = some (tid, a)) (h : s₁.g.dels = d :: s.g.dels) : ¬ RelFrame tid s s₁ :=
+  fun hf => by
+  have := (hf a).2.1
+  rw [h] at this
+  simp [List.countP_cons, hd] at this
+
+/-- **An edge that tags a failed marking's cleanup for the call breaks
+`RelFrame`.** -/
+theorem RelFrame.not_markTag {tid a : Nat} {s s₁ : RunState} {r : Marking}
+    (hr : r.rel = some (tid, a)) (h : s₁.g.marks = r :: s.g.marks) : ¬ RelFrame tid s s₁ :=
+  fun hf => by
+  have := (hf a).2.2
+  rw [h] at this
+  simp [List.countP_cons, hr] at this
 
 /-- **An edge that opens a release of the call's breaks `RelFrame`.** -/
 theorem RelFrame.not_open {tid a : Nat} {s s₁ : RunState}

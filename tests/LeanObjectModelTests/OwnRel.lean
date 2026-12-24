@@ -10,23 +10,30 @@ import LeanObjectModelTests.GetSplit
 
 The box at `0x40` of `GetSplit`'s views, multi-threaded, the call holding
 one reference of three (`st`, `g`):
-- **A check, then a landing at a moved count** (`check₄`, `commit₃`,
-  `check₄_index`): the call's test reads `-4` (`OwnRel.check` at
-  `rcT = -4`), moving its reference into the record (`check₄_mine`,
-  `check₄_callRel`); another thread's retain then moves the count to `-3`
-  (here a state, the edge itself is S1b′'s); the landing adds one at `-3`,
-  to `-2`, spending the record's reference (`commit₃_held`,
-  `commit₃_callRel`). The check's index keeps the count it read, `-4`.
-- **No check without a reference of the call's** (`no_check_unowned`):
-  the call holding none of the box, no `OwnRel.check` on it.
-- **No landing without the record** (`no_commit`, `no_final`): from a
-  state with no release in flight, no `commit` or `final` on the box.
+- **The race at `LEAN_RC_STICKY_DROP + 1`** (`checkR`, `commitR`): the
+  call's test reads `LEAN_RC_STICKY_DROP + 1` and passes (`OwnRel.check`,
+  its index the count read, `checkR_read`), moving its reference into the
+  record (`checkR_mine`, `checkR_callRel`); another thread's retain then
+  moves the count to `LEAN_RC_STICKY_DROP` (here a state, the edge itself
+  is S1b′'s); the add still lands, back to `LEAN_RC_STICKY_DROP + 1`,
+  writing the count, spending the record's reference (`commitR_held`,
+  `commitR_callRel`), the ledger unchanged (`commitR_ledger`: no skip).
+- **No check without a reference of the call's** (`no_check_callerOnly`):
+  the call holding none of the box and its caller one, no check.
+- **No check where the drop is whole** (`no_check_band`): at or below
+  `LEAN_RC_STICKY_DROP`, or at a non-negative count.
+- **No landing without the record** (`no_commit`, `no_commit_other`,
+  `no_final`): with no release in flight, or the call's record on another
+  object, no `commit` or `final` on the box.
+- **No closed entry with a deletion releasing for the call**
+  (`not_closed_del`).
 - **A check beside the call's open increment check** (`check_stale`,
   `stale_rejected`): the release check is available (`OwnRel.check`), but
   it fails `GRunS.Seq`'s `seqCheck` guard: the increment check's count is
   not lowered.
-- **An edge opening the call's release breaks `RelFrame`**
-  (`frame_rejected`).
+- **Edges that touch the call's releases break `RelFrame`**
+  (`frame_open`, `frame_spend`, `frame_delTag`): opening or spending its
+  record, or starting a deletion releasing for it.
 - **The final landing** (`final_ok`, `final_no_rec`): a leaf box at `-1`
   whose one reference is the call's record, in the drop's domain with the
   record's unit as the drop's reference (`preF`), freed by
@@ -62,65 +69,100 @@ def m₁ : Nat → Nat := fun q => m₀ q - single 0x40 q
 theorem word (rc : Int) (h : RcRange rc) : CountWordAt A (g rc []).V (g rc []).rd 0x40 :=
   countWord_Vw rc gx gx_extent h
 
-/-! ## A check, then a landing at a moved count -/
+/-! ## The race at `LEAN_RC_STICKY_DROP + 1` -/
 
-/-- **The call's check at `-4`.** -/
-theorem check₄ : OwnRel A 0 hf [] (.check 0x40 (-4)) (fun _ => 0) (fun _ => 0) (st (g (-4) []) m₀)
-    ⟨{ g (-4) [] with pend := [.release 0 0x40] }, m₁, fun _ => False, fun _ => False⟩ :=
-  OwnRel.check_avail (o := RelySteps.box (-4)) (by decide) (by simp [GState.releasers, g])
-    List.not_mem_nil rfl (word (-4) (by unfold RcRange; decide)) (by decide) (by decide)
+/-- `LEAN_RC_STICKY_DROP`. -/
+abbrev SD : Int := Layout.rcStickyDrop
+
+/-- **The call's check at `LEAN_RC_STICKY_DROP + 1`**: the test passes. -/
+theorem checkR : OwnRel A 0 hf [] (.check 0x40 (SD + 1)) (fun _ => 0) (fun _ => 0)
+    (st (g (SD + 1) []) m₀)
+    ⟨{ g (SD + 1) [] with pend := [.release 0 0x40] }, m₁, fun _ => False, fun _ => False⟩ :=
+  OwnRel.check_avail (o := RelySteps.box (SD + 1)) (by decide) (by simp [GState.releasers, g])
+    List.not_mem_nil rfl (word (SD + 1) (by unfold RcRange; decide)) (by decide) (by decide)
     (by decide) (.root (.inl (by simp [st, m₀, heldOf]))) (GState.callIdle_nil rfl)
     (fun w hw => by simp [GState.writers, g] at hw)
 
-/-- The check's index is the count it read. -/
-theorem check₄_index : (RelAct.check 0x40 (-4)) ≠ .check 0x40 (-3) := by decide
+/-- The check's index is the count its test read. -/
+theorem checkR_read : ∃ o, (g (SD + 1) []).V.heap 0x40 = some o ∧ o.1.rc = SD + 1 :=
+  let ⟨o, ho, hr, _⟩ := checkR.check_range; ⟨o, ho, hr⟩
 
-theorem check₄_mine : m₁ 0x40 + 1 = m₀ 0x40 := (OwnRel.check_mine check₄).1
+theorem checkR_mine : m₁ 0x40 + 1 = m₀ 0x40 := (OwnRel.check_mine checkR).1
 
-theorem check₄_callRel :
-    callRel 0 { g (-4) [] with pend := [.release 0 0x40] } 0x40 = callRel 0 (g (-4) []) 0x40 + 1 :=
-  OwnRel.check_callRel check₄ 0x40
+theorem checkR_callRel :
+    callRel 0 { g (SD + 1) [] with pend := [.release 0 0x40] } 0x40 = callRel 0 (g (SD + 1) []) 0x40 + 1 :=
+  OwnRel.check_callRel checkR 0x40
 
-/-- The landing's count update, `-3` to `-2`. -/
-theorem upd₃ : RcUpdate (fun rc => rc + 1) 0x40 (Vw (-3) gx) (rdR (-3)) (Vw (-2) gx)
-    (setRcBytes (rdR (-3)) (-2)) :=
-  ⟨RelySteps.box (-3), rfl, by
-      show Vw (-2) gx = { Vw (-3) gx with
-        heap := (Vw (-3) gx).heap.setRc 0x40 ((RelySteps.box (-3)).1.rc + 1) }
-      rw [show (RelySteps.box (-3)).1.rc + 1 = -2 by decide, setRc_Vw]; rfl,
+/-- The landing's count update, `LEAN_RC_STICKY_DROP` to one above. -/
+theorem updR : RcUpdate (fun rc => rc + 1) 0x40 (Vw SD gx) (rdR SD) (Vw (SD + 1) gx)
+    (setRcBytes (rdR SD) (SD + 1)) :=
+  ⟨RelySteps.box SD, rfl, by
+      show Vw (SD + 1) gx = { Vw SD gx with
+        heap := (Vw SD gx).heap.setRc 0x40 ((RelySteps.box SD).1.rc + 1) }
+      rw [show (RelySteps.box SD).1.rc + 1 = SD + 1 by decide, setRc_Vw]; rfl,
     setRcBytes_writes _ _, by
-      show BytesAt _ _ (rcBytes ((RelySteps.box (-3)).1.rc + 1))
-      rw [show (RelySteps.box (-3)).1.rc + 1 = -2 by decide]
+      show BytesAt _ _ (rcBytes ((RelySteps.box SD).1.rc + 1))
+      rw [show (RelySteps.box SD).1.rc + 1 = SD + 1 by decide]
       exact setRcBytes_at _ _⟩
 
-/-- **The landing at `-3`**, after another thread's retain moved the count
-from the `-4` the check read. -/
-theorem commit₃ : OwnRel A 0 hf [] (.commit 0x40) (single 0x40) (fun _ => 0)
-    (st (g (-3) [.release 0 0x40]) m₁)
-    ⟨{ g (-3) [.release 0 0x40] with V := Vw (-2) gx, rd := setRcBytes (rdR (-3)) (-2),
+/-- **The landing at `LEAN_RC_STICKY_DROP`**, after another thread's retain
+moved the count there from the `LEAN_RC_STICKY_DROP + 1` the check read
+(here a state; the retain as another thread's edge is S1b′'s): the add
+lands, back to `LEAN_RC_STICKY_DROP + 1`, writing the count, the ledger
+unchanged. -/
+theorem commitR : OwnRel A 0 hf [] (.commit 0x40) (single 0x40) (fun _ => 0)
+    (st (g SD [.release 0 0x40]) m₁)
+    ⟨{ g SD [.release 0 0x40] with V := Vw (SD + 1) gx, rd := setRcBytes (rdR SD) (SD + 1),
         held := fun q => heldOf [(0x40, 3)] q - single 0x40 q, pend := [] },
       m₁, fun _ => False, fun _ => False⟩ :=
-  OwnRel.commit_avail (o := RelySteps.box (-3)) (List.mem_singleton_self _) (by decide)
-    List.not_mem_nil rfl (by decide) (by decide) (word (-3) (by unfold RcRange; decide))
-    (apart_Vw _ _ gx_extent) upd₃ (GState.callIdle_nil rfl)
+  OwnRel.commit_avail (o := RelySteps.box SD) (List.mem_singleton_self _) (by decide)
+    List.not_mem_nil rfl (by decide) (by decide) (word SD (by unfold RcRange; decide))
+    (apart_Vw _ _ gx_extent) updR (GState.callIdle_nil rfl)
 
-theorem commit₃_held : heldOf [(0x40, 3)] 0x40 - single 0x40 0x40 + 1 = heldOf [(0x40, 3)] 0x40 :=
-  (OwnRel.commit_held commit₃).1
+/-- The landing records no skip: the ledger stays empty. -/
+theorem commitR_ledger :
+    ({ g SD [.release 0 0x40] with V := Vw (SD + 1) gx, rd := setRcBytes (rdR SD) (SD + 1),
+        held := fun q => heldOf [(0x40, 3)] q - single 0x40 q, pend := [] } : GState).L = [] := rfl
 
-theorem commit₃_callRel : callRel 0 (g (-3) []) 0x40 + 1 = callRel 0 (g (-3) [.release 0 0x40]) 0x40 :=
-  OwnRel.commit_callRel commit₃ 0x40
+theorem commitR_held : heldOf [(0x40, 3)] 0x40 - single 0x40 0x40 + 1 = heldOf [(0x40, 3)] 0x40 :=
+  (OwnRel.commit_held commitR).1
+
+theorem commitR_callRel : callRel 0 (g SD []) 0x40 + 1 = callRel 0 (g SD [.release 0 0x40]) 0x40 :=
+  OwnRel.commit_callRel commitR 0x40
 
 /-! ## Rejections -/
 
-/-- **No check without a reference of the call's.** -/
-theorem no_check_unowned {rcT : Int} {c p : Nat → Nat} {s₁ : RunState} :
-    ¬ OwnRel A 0 hf [] (.check 0x40 rcT) c p (st (g (-4) []) (fun _ => 0)) s₁ := fun h => by
+/-- **No check without a reference of the call's**, the caller holding
+one (`hf = 1`): the caller's reference is not the call's to drop. -/
+theorem no_check_callerOnly {rcT : Int} {c p : Nat → Nat} {s₁ : RunState} :
+    ¬ OwnRel A 0 (heldOf [(0x40, 1)]) [] (.check 0x40 rcT) c p (st (g (-4) []) (fun _ => 0)) s₁ :=
+  fun h => by
   have := h.check_mine_pos
   simp [st] at this
+
+/-- **No check at or below `LEAN_RC_STICKY_DROP`, nor at a non-negative
+count** (`lean_dec_ref_cold`'s never-freed test fails there: the drop is
+whole). -/
+theorem no_check_band {rc rcT : Int} {c p : Nat → Nat} {s₁ : RunState}
+    (hrc : rc ≤ Layout.rcStickyDrop ∨ 0 ≤ rc) :
+    ¬ OwnRel A 0 hf [] (.check 0x40 rcT) c p (st (g rc []) m₀) s₁ := fun h => by
+  obtain ⟨o, ho, hr, lo, hi⟩ := h.check_range
+  have e : (st (g rc []) m₀).g.V.heap 0x40 = some (RelySteps.box rc) := rfl
+  rw [e] at ho
+  cases ho
+  have : (RelySteps.box rc).1.rc = rc := rfl
+  omega
 
 /-- **No nonfinal landing without the record.** -/
 theorem no_commit {c p : Nat → Nat} {s₁ : RunState} :
     ¬ OwnRel A 0 hf [] (.commit 0x40) c p (st (g (-3) []) m₀) s₁ := fun h => by
+  have := h.commit_rec
+  simp [st, g] at this
+
+/-- **No landing on another target's record**: the call's record is on
+`0x100`, the landing on the box. -/
+theorem no_commit_other {c p : Nat → Nat} {s₁ : RunState} :
+    ¬ OwnRel A 0 hf [] (.commit 0x40) c p (st (g (-3) [.release 0 0x100]) m₀) s₁ := fun h => by
   have := h.commit_rec
   simp [st, g] at this
 
@@ -129,6 +171,11 @@ theorem no_final {c p : Nat → Nat} {s₁ : RunState} :
     ¬ OwnRel A 0 hf [] (.final 0x40) c p (st (g (-1) []) m₀) s₁ := fun h => by
   have := h.final_rec
   simp [st, g] at this
+
+/-- **A deletion releasing for the call is no closed entry.** -/
+theorem not_closed_del :
+    ¬ ClosedEntry 0 { g (-3) [] with dels := [⟨none, [], some (0, 0x40)⟩] } := fun h =>
+  h (by simp [GState.releasers, g, DelRun.releaser?])
 
 /-- The call's check beside its open increment check of the box. -/
 theorem check_stale : OwnRel A 0 hf [] (.check 0x40 (-4)) (fun _ => 0) (fun _ => 0)
@@ -150,10 +197,23 @@ theorem stale_rejected :
   check_stale.not_seqCheck (b := 0x40) (by simp [st, g])
 
 /-- **An edge opening the call's release breaks `RelFrame`.** -/
-theorem frame_rejected :
+theorem frame_open :
     ¬ RelFrame 0 (st (g (-4) []) m₀)
       ⟨{ g (-4) [] with pend := [.release 0 0x40] }, m₁, fun _ => False, fun _ => False⟩ :=
   RelFrame.not_open rfl
+
+/-- **An edge spending the call's release breaks `RelFrame`.** -/
+theorem frame_spend :
+    ¬ RelFrame 0 (st (g (-4) [.release 0 0x40]) m₁)
+      ⟨{ g (-3) [.release 0 0x40] with pend := [] }, m₁, fun _ => False, fun _ => False⟩ :=
+  RelFrame.not_spend (List.mem_singleton_self _) rfl
+
+/-- **An edge starting a deletion that releases for the call breaks
+`RelFrame`.** -/
+theorem frame_delTag :
+    ¬ RelFrame 0 (st (g (-4) []) m₀)
+      ⟨{ g (-4) [] with dels := [⟨none, [], some (0, 0x40)⟩] }, m₀, fun _ => False, fun _ => False⟩ :=
+  RelFrame.not_delTag (d := ⟨none, [], some (0, 0x40)⟩) rfl rfl
 
 /-! ## The final landing -/
 
