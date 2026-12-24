@@ -5198,17 +5198,19 @@ and its exit are on main.
     is in band, the final count is `LEAN_RC_STUCK_ST + 1`, and no credits
     size it, since the 4094 landed incarnations and the open one exceed
     the budget before the last landing.
-    A possible later theorem, for a tighter per-incarnation shape: given
-    each open ticket's source at or before the cut's modification, an
-    actor whose landing the stretch replayed has no ticket open there, so
-    the landed and open actors are disjoint. `oneOpenCheck` orders the
-    two records. The open one cannot come first, since its landing is
-    after the cut (`openRecord`) and `Coherent` would put it before the
-    landed one's source. Coming second, its source is at or after the
-    earlier landing, inside the frozen stretch, where its check cannot
-    pass. No per-actor program position is needed. The source bound does
-    not follow from the replay and the witness, so the match would have
-    to supply it.
+    A possible later theorem, for a tighter per-incarnation shape, not
+    proved: a design review found that a bound putting each open ticket's
+    source at or before the cut's modification should suffice to make an
+    actor whose landing the stretch replayed have no ticket open there,
+    so that the landed and open actors would be disjoint. Its argument:
+    `oneOpenCheck` would order the two records; the open one could not
+    come first, since its landing is after the cut (`openRecord`) and
+    `Coherent` would then put it before the landed one's source; coming
+    second, its source would be at or after the earlier landing, inside
+    the frozen stretch, where its check could not pass; so per-actor
+    program positions should not be needed. The source bound does not
+    follow from the replay and the witness, so the match would have to
+    supply it.
     Exit: a workload's selected executions each give a count replay
     (`CountReplay`, as `Replay` does) and a `TicketWitnessMatch`
     (SELECTED-EXECUTION's producer) of it to a witness
