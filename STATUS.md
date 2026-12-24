@@ -5175,8 +5175,9 @@ and its exit are on main.
     incarnation for the call's ticket); that these are the actual
     incarnations is SELECTED-EXECUTION's producer's obligation.
     Proved, as a conditional theorem (`LeanObjectModel/SizedHeadroom.lean`):
-    with `Coherent` and `oneOpenCheck`, `episodeBudget_of_sized` derives
-    the budget from an all-ticket match (`TicketWitnessMatch`, a premise
+    for a count replay (`CountReplay`) and a witness satisfying `Coherent`
+    and `oneOpenCheck`, `episodeBudget_of_sized` derives the budget from
+    an all-ticket match (`TicketWitnessMatch`, a premise
     like `CallWitnessMatch`, which it projects to with `Replay`,
     `TicketWitnessMatch.toCallWitnessMatch`) and a sized workload
     (`Sized`). At each live count of each cut, `Sized` asks that the
@@ -5208,8 +5209,9 @@ and its exit are on main.
     pass. No per-actor program position is needed. The source bound does
     not follow from the replay and the witness, so the match would have
     to supply it.
-    Exit: a workload's selected executions each give a
-    `TicketWitnessMatch` (SELECTED-EXECUTION's producer) to a witness
+    Exit: a workload's selected executions each give a count replay
+    (`CountReplay`, as `Replay` does) and a `TicketWitnessMatch`
+    (SELECTED-EXECUTION's producer) of it to a witness
     satisfying `Coherent` and `oneOpenCheck`, and satisfy `EntryFits` and
     `Sized` for its credits, so that
     `episodeBudget_of_sized` gives the budget at the supplied spend; or a
