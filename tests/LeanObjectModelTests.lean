@@ -129,3 +129,8 @@ import LeanObjectModelTests.ReplayReads
 import LeanObjectModelTests.ReplayReadsCascade
 import LeanObjectModelTests.SizedHeadroom
 import LeanObjectModelTests.SelectedExecution
+import LeanObjectModelTests.DecGrammar
+import LeanObjectModelTests.DecEmbed
+import LeanObjectModelTests.DecLent
+import LeanObjectModelTests.DecFill
+import LeanObjectModelTests.DecNarrowFull
