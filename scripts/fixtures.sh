@@ -421,6 +421,12 @@ def ioerr_tag(b):
     assert b[12:16] == "0200", b  # m_other = 2, m_tag = 0
     return b[:14] + "0c" + b[16:]
 mutate("ioerr-tag", "ioerr_already_exists_file", ioerr_tag)
+# The runtime's word size (the target-platform row): its one fixture line's
+# scalar root, boxed 64 (0x81), rewritten to a boxed 32 (0x41).
+nb = [i for i, l in enumerate(lines) if l.split()[:2] == ["fixture", "num_bits"]]
+assert len(nb) == 1 and lines[nb[0]] == "fixture num_bits 81", nb
+out = list(lines); out[nb[0]] = "fixture num_bits 41"
+open(f"{work}/mut-numbits.txt", "w").write("\n".join(out))
 PY
 for m in payload size cssz pointer tag rec-tag io-ok-tag io-error-tag nul scalar digit topdigit nosign; do
   if "$check" "$work/mut-$m.txt" >/dev/null 2>&1; then
@@ -446,6 +452,7 @@ abi-nobits|bad abi line
 abi-inty|scalar ABI: in u8 0: C passes only floats by their bits
 ioerr-code|ioerr_other_error does not represent its expected value
 ioerr-tag|ioerr_already_exists_file does not represent its expected value
+numbits|num_bits does not represent its expected value
 EOF2
 # The contract fixtures: runtime calls against the contracts.
 # Every operator new and new[] is wrapped: a marking may call only new[]

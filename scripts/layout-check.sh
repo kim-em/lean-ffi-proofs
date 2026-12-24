@@ -36,24 +36,24 @@ compilers=("$tc/bin/clang")
 for c in clang gcc; do
   p=$(command -v "$c" || true); [ -n "$p" ] && compilers+=("$p")
 done
-# check DIR CC: compile and run layout.c against DIR/lom_layout.h.
+# check DIR CC [SRC]: compile and run SRC (fixtures/layout.c) against DIR/lom_layout.h.
 # (A clang driver warns, here an error, that it would rather choose another
 # GCC installation's libstdc++; this C has no use for either.)
 check() {
-  local extra=() inc=()
+  local extra=() inc=() src=${3:-fixtures/layout.c}
   case "$(env -i LC_ALL=C "$2" --version 2>/dev/null | head -1)" in
     *clang*) extra=(-Wno-unknown-warning-option -Wno-gcc-install-dir-libstdcxx);;
   esac
   if [ "$2" = "$tc/bin/clang" ]; then
     inc=(-nostdinc -isystem "$tc/include/clang" -I"$tc/include" -I"$1")
-    env -i LC_ALL=C "$2" "${flags[@]}" "${extra[@]}" "${inc[@]}" -E fixtures/layout.c -o "$1/layout.i" 2>"$1/cc.log" &&
-    env -i LC_ALL=C "$2" "${flags[@]}" "${extra[@]}" "${inc[@]}" -c fixtures/layout.c -o "$1/layout.o" 2>>"$1/cc.log" &&
+    env -i LC_ALL=C "$2" "${flags[@]}" "${extra[@]}" "${inc[@]}" -E "$src" -o "$1/layout.i" 2>"$1/cc.log" &&
+    env -i LC_ALL=C "$2" "${flags[@]}" "${extra[@]}" "${inc[@]}" -c "$src" -o "$1/layout.o" 2>>"$1/cc.log" &&
       "$tc/bin/leanc" "$1/layout.o" -o "$1/layout" 2>>"$1/cc.log"
   else
     inc=(-I"$tc/include" -I"$1")
-    env -i LC_ALL=C PATH=/usr/bin:/bin "$2" "${flags[@]}" "${extra[@]}" "${inc[@]}" -E fixtures/layout.c \
+    env -i LC_ALL=C PATH=/usr/bin:/bin "$2" "${flags[@]}" "${extra[@]}" "${inc[@]}" -E "$src" \
       -o "$1/layout.i" 2>"$1/cc.log" &&
-    env -i LC_ALL=C PATH=/usr/bin:/bin "$2" "${flags[@]}" "${extra[@]}" "${inc[@]}" fixtures/layout.c \
+    env -i LC_ALL=C PATH=/usr/bin:/bin "$2" "${flags[@]}" "${extra[@]}" "${inc[@]}" "$src" \
       -o "$1/layout" 2>>"$1/cc.log"
   fi && "$1/layout"
 }
@@ -107,4 +107,21 @@ selftest() {  # selftest MACRO STAGE PATTERN
 selftest LOM_ctorObjsOff compile "lean.h:229 ctor m_objs"
 selftest LOM_rcSticky compile "lean.h:679 LEAN_RC_STICKY"
 selftest LOM_offTag run "lean.h:192 m_tag"
-echo "layout self-test: a perturbed constant is reported, at compile and at run time"
+# The pointer width (the target-platform row): layout.c with its assertion's
+# 8 changed to 4, exactly once, must fail to compile with that assertion.
+d="$work/mut-ptr"
+mkdir "$d"
+cp "$work/lom_layout.h" "$d/"
+n=$(grep -c '^_Static_assert(sizeof(void\*) == 8, "lean-object-model requires 8-byte pointers' fixtures/layout.c)
+[ "$n" = 1 ] || { echo "layout self-test: $n pointer-width assertions in fixtures/layout.c, not 1"; exit 1; }
+sed 's/^_Static_assert(sizeof(void\*) == 8, "lean-object-model/_Static_assert(sizeof(void*) == 4, "lean-object-model/' \
+  fixtures/layout.c > "$d/layout.c"
+for cc in "${compilers[@]}"; do
+  rm -f "$d/layout" "$d/layout.o"
+  if check "$d" "$cc" "$d/layout.c" > "$d/run.log" 2>&1; then
+    echo "layout self-test: a 4-byte pointer assertion was not rejected by $cc"; exit 1
+  fi
+  [ ! -e "$d/layout" ] && grep -q "static assert.*requires 8-byte pointers" "$d/cc.log" ||
+    { echo "layout self-test: a 4-byte pointer assertion: no static assertion from $cc"; exit 1; }
+done
+echo "layout self-test: a perturbed constant is reported, at compile and at run time; a 4-byte pointer target is rejected"

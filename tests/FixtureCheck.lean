@@ -682,6 +682,8 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
   -- a constructor allocated by mi_malloc
   ("ctor_large", ctorBytes ((List.range 1023).map fun i => (i % 251).toUInt8) 1032,
     ctorBytes ((List.range 1023).map fun i => (i % 250).toUInt8) 1032),
+  -- the initialized runtime's word size (the target-platform row)
+  ("num_bits", holds (64 : Nat), holds (32 : Nat)),
   -- Lean's closed terms (static objects)
   ("lean_opt_str", holds (some "lit"), holds (some "lis")),
   ("lean_list_lit", holds [(5 : Nat), 6, 7], holds [(5 : Nat), 6]),

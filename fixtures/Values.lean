@@ -11,6 +11,10 @@ compiled code. `scripts/fixtures.sh` compiles this file with `lean -c`.
 Each export takes an argument so that it stays a function.
 -/
 
+/-- The initialized runtime's word size (`System.Platform.numBits`, the
+target-platform row of docs/TRUST.md): `64` on the target. -/
+@[export lean_fx_num_bits] def numBits (_ : Unit) : Nat := System.Platform.numBits
+
 @[export lean_fx_opt_str] def optStr (_ : Unit) : Option String := some "lit"
 @[export lean_fx_list_lit] def listLit (_ : Unit) : List Nat := [5, 6, 7]
 @[export lean_fx_prod_lit] def prodLit (_ : Unit) : Nat × String := (3, "x")
