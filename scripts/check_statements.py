@@ -322,18 +322,16 @@ UMB_ANY_IMPORT = re.compile(r'(?:public )?(?:meta )?import (\S+)')
 
 def umb_header(old):
     """OLD's import header, as the line range `first, end`. OLD must be an
-    import-only root module, of exactly this form: a leading `/-` ... `-/`
-    comment with no comment delimiter inside it, blank lines, a `module`
+    import-only root module, of exactly this form: a leading comment, a
+    line `/-`, lines with no comment delimiter, and a line `-/`, blank lines, a `module`
     line, blank lines, then contiguous `public import LeanObjectModel.X`
     lines with plain (unquoted) names, then at most blank lines. Anything
     else (another import form, a quoted name, a comment, a blank line
     between imports, a command) fails, so no later line can continue or
     extend the header."""
     k = 0
-    if not old or not old[0].startswith('/-'):
-        raise Fail('OLD does not start with its leading comment')
-    if '-/' in old[0][2:]:
-        raise Fail('OLD\'s leading comment is not of the expected form')
+    if not old or old[0] != '/-':
+        raise Fail('OLD does not start with its leading comment, a `/-` line')
     k = 1
     while k < len(old) and old[k] != '-/':
         if '/-' in old[k] or '-/' in old[k]:
@@ -410,7 +408,8 @@ def umbrella_self_test(path):
     an unparsable name; and so must any OLD that is not an import-only root
     module (a quoted import, an insertion in a later string after an
     import-shaped line or inside a quoted name continued on the next line,
-    a re-export of a module imported privately after a blank line). An
+    a re-export of a module imported privately after a blank line, a
+    nested or doc leading comment). An
     insertion just before the first import must pass. And the
     ordinary comparison still rejects the allowed edit itself."""
     with open(path, newline='') as f:
@@ -443,6 +442,10 @@ def umbrella_self_test(path):
     # an OLD whose last import's name is quoted and continued on the next line
     split_old = '\n'.join(lines[:last + 1] + ['public import LeanObjectModel.\u00abSplit', 'Probe\u00bb']
                           + lines[last + 1:])
+    # an OLD whose leading comment nests one, its inner `-/` on a line of
+    # its own, then a header-shaped block inside the outer comment
+    nest_old = '\n'.join(['/-', '/- inner', '-/', 'module', '', 'public import ' + old_mod, '-/']
+                         + lines[lines.index('-/') + 1:])
     # an OLD with a private import of the probe after a blank line
     priv_old = s + ('' if s.endswith('\n') else '\n') + '\nimport ' + mod + '\n'
     glines = good.split('\n')
@@ -472,6 +475,12 @@ def umbrella_self_test(path):
             (raw, raw[:at] + probe + '\n' + raw[at:], allowed),
         'an import inside a quoted name continued on the next line':
             (split_old, ins_in(split_old, last + 2, probe), allowed),
+        'an import inside a nested leading comment':
+            (nest_old, ins_in(nest_old, 6, probe), allowed),
+        'a doc comment as the leading comment':
+            ('/-!' + s[2:], ins_in('/-!' + s[2:], last + 1, probe), allowed),
+        'a second comment opener on the first line':
+            ('/- /-' + s[2:], ins_in('/- /-' + s[2:], last + 1, probe), allowed),
         'a re-export of a module imported privately after a blank line':
             (priv_old, ins_in(priv_old, last + 1, probe), allowed),
     }
