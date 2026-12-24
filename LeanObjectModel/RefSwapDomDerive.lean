@@ -520,9 +520,10 @@ at the run state at the exchange's call state. `hself` is the authority's
 third disjunct, the first two failing under its gates; `hput` the atomic
 path's window check, at the after-lookup the effect supplies
 (`RefSwapEffect.heap`); `hkeep` and `hupd` the retention clauses
-(`RetPolicy.Keeps`, `UpdateKeeps`), their further gates unused. So the
-conjunction of the residuals is `RefSwapDom` under the theorem's other
-premises, and none can be weakened further without losing it. The
+(`RetPolicy.Keeps`, `UpdateKeeps`), their further gates unused. So each
+follows from `RefSwapDom` at these premises (its gates unused), and any
+premises giving `RefSwapDom` here imply all four; that each is needed is
+the tests' `*_fails` (`tests/LeanObjectModelTests/RefSwapDomDerive.lean`). The
 premises are `RefSwapEffect.refSwapDom`'s, so the two read as an iff
 (`RefSwapEffect.refSwapDom_iff`); the discipline, idleness and roots
 are not needed this way. -/
