@@ -5501,7 +5501,7 @@ and its exit are on main.
   argument's release tests read the current count (the stale relaxed
   reading is RELAXRF-DROP's); an entry reading `a` as lent is
   TEMPRUN-UNSHARED's (done, below: from a positive count within
-  `TempSafeRc`, the ledger at `a` kept for a sequential run), the cold `lean_obj_once` path DEC-RENDER-COLD's
+  `TempSafeRc`, the sign, also among other threads' steps, and the ledger at `a` kept for a sequential run), the cold `lean_obj_once` path DEC-RENDER-COLD's
   (below). TEMPRUNS-WRITERS stays open: the gcd loop's
   pair is OP3-5-WRITERS-GCD's, which closes it.
   Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
@@ -5541,7 +5541,11 @@ and its exit are on main.
   on `a`. That theorem claims the positive count and the sign, not the
   ledger: the ledger's entries on `a` are claimed unchanged only for
   traces without other threads' steps (`OtherStepT`), by
-  `DecTraceOn.unshared_noSkips`.
+  `DecTraceOn.unshared_noSkips`. Tests
+  (`tests/LeanObjectModelTests/DecUnshared.lean`) meet
+  `unshared_sign_env`'s premises other than the trace on one state and
+  apply `unshared_keep` across a real step; a full trace is
+  DEC-TRACE-WITNESS's.
 - DEC-TRACE-WITNESS (owner: SC). A full-trace witness for the decimal
   split path's `DecTraceOn` theorems. #220's `DecTraceOn.embed_disc`,
   `DecTraceOn.embed` and `DecTraceOn.sign` have no full-trace witness
@@ -5554,8 +5558,10 @@ and its exit are on main.
   `Nat.repr x`. Exit condition: a DecTraceOn at a real split-size
   input, applying embed_disc/sign, either concrete or existential (a
   theorem building a DecTraceOn for every x above the split threshold
-  from a constructive DecExpands counts, and is the likely route), or a
-  written argument why it is infeasible and what replaces it.
+  from a constructive DecExpands counts, and is the likely route), and
+  one at the lent reading (Q₀ = fun b => Q b ∧ b ≠ a) applying
+  DecTraceOn.unshared_sign/unshared_sign_env, or a written argument why
+  it is infeasible and what replaces it.
 - DEC-RENDER-COLD (owner: Interference). `DecTraceOn` reads the warm
   path: `Nat.reprFast`'s lazy globals initialized (its once cells,
   Repr.c:1867-1883). Each once cell is cold until its first use: a call
