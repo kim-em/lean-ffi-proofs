@@ -189,7 +189,12 @@ first, the initialization. A new object's count is written raw, before
 the object is adopted and so live at a cut (`AllocStep.init`, then
 `AllocStep.adopt`; the call's split copy's destination, OwnStepS.lean),
 so the initialization may be seen at the cut before the adopting block;
-every later modification is in or after that block. -/
+every later modification is in or after that block. The check is by
+index: it exempts the lifetime's first recorded modification, whatever it
+is. That the first is the initialization, for an allocation adopted after
+its raw writes, is the realization's obligation (RUNTIME-COVERAGE,
+STATUS.md); an object that becomes live otherwise (a compacted region's,
+loaded whole) has no such write. -/
 def FreshLife : Prop :=
   ∀ k a v, r.LiveAt (k + 1) a v → (∃ x, r.history.cuts[k]? = some x ∧ x.live a = none) →
     (∀ j u, j ≤ k → r.LiveAt j a u → r.birth (k + 1) a ≠ r.birth j a) ∧

@@ -1334,50 +1334,50 @@ precedes the adopting block. `freshLife` admits that placement
 (`initFresh_eventsOK`) and still rejects a later modification seen there
 (`badFreshSeen_only`). -/
 
-/-- A box absent at cuts 0 and 1 and live at 2: its modifications `mo`
-all in block 0 (the raw initialization's), the current one `cur`. -/
-def initRun (mo : List Modification) (cur : Nat) : SelectedRun :=
-  { tiny ⟨yE, [⟨.ordinary, none, yE⟩, ⟨.ordinary, none, yL⟩]⟩ mo [] with
+/-- A box absent at cuts 0 and 1 and live at 2 at the count `rc`: its
+modifications `mo` all in block 0 (the raw initialization's), the current
+one `cur`. -/
+def initRun (mo : List Modification) (cur : Nat) (rc : Int) : SelectedRun :=
+  { tiny ⟨yE, [⟨.ordinary, none, yE⟩, ⟨.ordinary, none, ⟨cellsT rc 0, []⟩⟩]⟩ mo [] with
     site := fun _ _ => .block 0, modAt := fun _ _ => cur }
 
-/-- The initialization alone, the box's count `-2` at the cut after its adoption. -/
-def initFresh : SelectedRun := initRun moL 0
+/-- The initialization alone, at the count `1` an adoption requires
+(`AllocStep.adopt`), the box live at it after the adoption. -/
+def initFresh : SelectedRun := initRun [⟨1, none⟩] 0 1
 
 /-- The initialization (`1`) and a later write (`-2`), both in block 0. -/
-def badFreshSeen : SelectedRun := initRun [⟨1, none⟩, ⟨-2, none⟩] 1
+def badFreshSeen : SelectedRun := initRun [⟨1, none⟩, ⟨-2, none⟩] 1 (-2)
 
 section
-variable {mo : List Modification} {cur : Nat}
+variable {mo : List Modification} {cur : Nat} {rc : Int}
 
-theorem init_cuts {k : Nat} {x : Snapshot} (hx : (initRun mo cur).history.cuts[k]? = some x) :
-    (k ≤ 1 ∧ x = yE) ∨ (k = 2 ∧ x = yL) := by
+theorem init_cuts {k : Nat} {x : Snapshot} (hx : (initRun mo cur rc).history.cuts[k]? = some x) :
+    (k ≤ 1 ∧ x = yE) ∨ (k = 2 ∧ x = ⟨cellsT rc 0, []⟩) := by
   rcases k with _ | _ | _ | k
   · cases hx; exact .inl ⟨by decide, rfl⟩
   · cases hx; exact .inl ⟨by decide, rfl⟩
   · cases hx; exact .inr ⟨rfl, rfl⟩
   · simp [initRun, tiny, History.cuts] at hx
 
-theorem init_live {k a : Nat} {v : Cell} (hv : (initRun mo cur).LiveAt k a v) :
-    k = 2 ∧ a = 0x40 ∧ v = ⟨-2, 0⟩ := by
+theorem init_live {k a : Nat} {v : Cell} (hv : (initRun mo cur rc).LiveAt k a v) :
+    k = 2 ∧ a = 0x40 ∧ v = ⟨rc, 0⟩ := by
   obtain ⟨x, hx, hv⟩ := hv
   rcases init_cuts hx with ⟨-, rfl⟩ | ⟨rfl, rfl⟩
   · cases hv
   · exact ⟨rfl, cellsT_some hv⟩
 
-theorem init_gap {k a : Nat} {u v : Cell} (hu : (initRun mo cur).LiveAt k a u)
-    (hv : (initRun mo cur).LiveAt (k + 1) a v) : False := by
+theorem init_gap {k a : Nat} {u v : Cell} (hu : (initRun mo cur rc).LiveAt k a u)
+    (hv : (initRun mo cur rc).LiveAt (k + 1) a v) : False := by
   have := (init_live hu).1
   have := (init_live hv).1
   omega
 
-theorem init_mo {k : Nat} : (initRun mo cur).witness.mo ((initRun mo cur).life k 0x40) = mo := rfl
-
-/-- The modifications sited in block 0, the blocks quiet, no ticket: every
-condition but `current` and `freshLife`. -/
+/-- No ticket and the box never live at two consecutive cuts: `openTicket`,
+`openInjective`, `keep`, `sameLife` and `frozenBlock`. -/
 theorem init_rest :
-    (initRun mo cur).OpenTicket C ∧ (initRun mo cur).OpenInjective ∧ (initRun mo cur).Keep ∧
-      (initRun mo cur).SameLife ∧ (initRun mo cur).FrozenBlock := by
-  obtain ⟨h6, h7, h8⟩ := noTickets (r := initRun mo cur) C fun k x hx => by
+    (initRun mo cur rc).OpenTicket C ∧ (initRun mo cur rc).OpenInjective ∧ (initRun mo cur rc).Keep ∧
+      (initRun mo cur rc).SameLife ∧ (initRun mo cur rc).FrozenBlock := by
+  obtain ⟨h6, h7, h8⟩ := noTickets (r := initRun mo cur rc) C fun k x hx => by
     rcases init_cuts hx with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> rfl
   exact ⟨h6, h7, h8, fun _ _ _ _ hu hv => (init_gap hu hv).elim,
     fun _ _ _ _ hu hv => (init_gap hu hv).elim⟩
@@ -1387,7 +1387,7 @@ end
 theorem initFresh_blocks :
     initFresh.OwnActor C ∧ initFresh.Opening ∧ initFresh.Landing :=
   quietBlocks (r := initFresh) C (ha := fun _ => show thread1 ≠ call by decide)
-    (hw := noWriter (by simp [moL]) rfl) fun j b hb => by
+    (hw := noWriter (mo := [⟨1, none⟩]) (by simp) rfl) fun j b hb => by
     rcases j with _ | _ | j
     · cases hb; exact ⟨rfl, rfl⟩
     · cases hb; exact ⟨rfl, rfl⟩
@@ -1397,14 +1397,14 @@ theorem initFresh_blocks :
 modification, its initialization, sited in block 0, is seen at cut 1,
 where the box is not yet live, and the run is valid. -/
 theorem initFresh_eventsOK : EventsOK C initFresh := by
-  obtain ⟨h6, h7, h8, h3, h5⟩ := init_rest (mo := moL) (cur := 0)
+  obtain ⟨h6, h7, h8, h3, h5⟩ := init_rest (mo := [⟨1, none⟩]) (cur := 0) (rc := 1)
   obtain ⟨h9, h10, h11⟩ := initFresh_blocks
   refine ⟨fun _ h => absurd h List.not_mem_nil,
     fun _ _ => Nat.le_trans (List.length_filter_le _ _) (by decide), ?_, h3, ?_, h5, h6, h7, h8,
     h9, h10, h11⟩
   · intro k a v hv
     obtain ⟨rfl, rfl, rfl⟩ := init_live hv
-    rw [show initFresh.witness.mo (initFresh.life 2 0x40) = moL from rfl]
+    rw [show initFresh.witness.mo (initFresh.life 2 0x40) = [⟨1, none⟩] from rfl]
     refine ⟨⟨_, rfl, rfl⟩, fun i hi => ?_⟩
     change i < 1 at hi
     obtain rfl : i = 0 := by omega
@@ -1423,9 +1423,9 @@ theorem initFresh_seen_early : (initFresh.site (initFresh.life 2 0x40) 0).seen 1
 /-- **A later modification seen before the adopting block is rejected**,
 `freshLife` alone failing. -/
 theorem badFreshSeen_only : OnlyFails C badFreshSeen 4 := by
-  refine ⟨fun h => (h 1 0x40 ⟨-2, 0⟩ ⟨yL, rfl, rfl⟩ ⟨yE, rfl, rfl⟩).2 1 (by decide) (by decide)
+  refine ⟨fun h => (h 1 0x40 ⟨-2, 0⟩ ⟨_, rfl, rfl⟩ ⟨yE, rfl, rfl⟩).2 1 (by decide) (by decide)
       (show 0 < 1 by decide), fun m hm hne => ?_⟩
-  obtain ⟨h6, h7, h8, h3, h5⟩ := init_rest (mo := [⟨1, none⟩, ⟨-2, none⟩]) (cur := 1)
+  obtain ⟨h6, h7, h8, h3, h5⟩ := init_rest (mo := [⟨1, none⟩, ⟨-2, none⟩]) (cur := 1) (rc := -2)
   obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badFreshSeen) C
     (ha := fun _ => show thread1 ≠ call by decide)
     (hw := noWriter (mo := [⟨1, none⟩, ⟨-2, none⟩]) (by simp) rfl) fun j b hb => by

@@ -5236,8 +5236,9 @@ and its exit are on main.
     laws; each live count's current modification, the modifications seen
     at a cut exactly those up to it, every block site of a live
     lifetime a block of the history; the allocation kept across a block, and fresh after a gap
-    with none of its modifications but its initialization (written raw
-    before the adoption) yet seen; at most one modification in
+    with none of its modifications but its first (by index; the
+    initialization, written raw before the adoption, which the
+    realization must list first) yet seen; at most one modification in
     a block between frozen counts; each open ticket's record, of its
     lifetime, amount, thread (the call's incarnation for the call's
     ticket), its source seen, its test at or before its actor's position
