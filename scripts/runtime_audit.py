@@ -121,38 +121,42 @@ def source_label(src):
     return src if isinstance(src, str) else f'{src[0]} (the row `{src[1]}`)'
 
 
-TRUST_HEADER = '| Definition | File | What it claims | Evidence |'
 
 
 TRUST_HEADING = '## Trusted definitions'
 TRUST_HEADER = '| Definition | File | What it claims | Evidence |'
 TRUST_SEP = re.compile(r'\|(?: *:?-{3,}:? *\|){4}')
 # A line before the heading that could open a block hiding what follows:
-# a code fence (backticks or tildes anywhere in it) or HTML (a `<` first,
-# after any indentation, block quote or list markers).
-TRUST_OPENER = re.compile(r'```|~~~|^[\s>*+\-\d.)]*<')
+# a code fence or HTML (three backticks or tildes, or a `<` and a letter,
+# `!`, `/` or `?`, first after any indentation, block quote or list
+# markers), or a `---` (on line 1, YAML front matter; elsewhere a rule or
+# a setext underline, refused alike).
+TRUST_OPENER = re.compile(r'^(?:---\s*$|[\s>*+\-\d.)]*(?:```|~~~|<[A-Za-z!/?]))')
 
 
 def trust_row(text, cell):
     """The trusted-definitions table's row whose Definition cell is `cell`,
     failing closed by structure rather than by emulating Markdown:
-    - anywhere in `text`, exactly one `Trusted definitions` heading (an ATX
-      heading of any level, indentation, quoting or closing `#`s, or a
-      setext heading's title over its `=` or `-` underline) and exactly
-      one line holding `cell` as a `|`-delimited cell;
+    - anywhere in `text`, exactly one heading starting `Trusted
+      definitions` or `Trusted Definitions` (an ATX heading of any level,
+      indentation, quoting or closing `#`s, or a setext heading's title
+      over its `=` or `-` underline), and exactly one line holding `cell`
+      as a `|`-delimited cell;
     - the heading exactly `TRUST_HEADING` at column 0, after a blank line
       or at the start; no line before it a fence or HTML (`TRUST_OPENER`),
       so no block is open there to hide the section;
     - after it and blank lines, `TRUST_HEADER` and a four-column separator
       at column 0; the table the lines starting `|` at column 0 that follow
-      with no break; the row among them, with no HTML comment marker, four
-      cells (an escaped `\\|` is no cell boundary), the first `cell`.
+      with no break; the row among them, four cells (an escaped `\\|` is
+      no cell boundary), the first `cell`, with no HTML, link or comment
+      marker (a citation in a link destination or a tag would be read but
+      not seen) and no `file N` citation (one the audit cannot read).
     Returns (row, None), or (None, the problem)."""
     lines = text.split('\n')
-    atx = re.compile(r'[\s>]*#{1,6}[ \t]+Trusted definitions(?:[ \t]+#*)?\s*')
+    atx = re.compile(r'[\s>]*#{1,6}[ \t]+Trusted [Dd]efinitions\b.*')
     under = re.compile(r'[\s>]*(?:=+|-+)\s*')
     heads = [k for k, l in enumerate(lines)
-             if atx.fullmatch(l) or (re.fullmatch(r'[\s>]*Trusted definitions\s*', l)
+             if atx.fullmatch(l) or (re.fullmatch(r'[\s>]*Trusted [Dd]efinitions\b.*', l)
                                      and k + 1 < len(lines) and under.fullmatch(lines[k + 1]))]
     if len(heads) != 1:
         return None, f'has {len(heads)} `Trusted definitions` headings, not one'
@@ -181,8 +185,11 @@ def trust_row(text, cell):
     if n not in table[2:]:
         return None, f'has its row `{cell}` outside the trusted-definitions table'
     row = lines[n]
-    if '<!--' in row or '-->' in row:
-        return None, f'has its row `{cell}` with an HTML comment marker'
+    if re.search(r'<[A-Za-z!/?]|-->|\]\(|\]\[', row):
+        return None, (f'has its row `{cell}` with HTML or a link, whose text a reader may not see '
+                      '(a citation must be visible)')
+    if re.search(r'\.(?:lean|c|cpp|h)`?\s+\d', row):
+        return None, f'has its row `{cell}` with a file and a line number apart, a citation the audit cannot read'
     t = row.strip()
     cells = [c.strip() for c in re.split(r'(?<!\\)\|', t[1:-1])] if t.endswith('|') else []
     if len(cells) != 4 or cells[0] != cell:
@@ -271,7 +278,7 @@ SITES = {
     'plat.allocCtor': 'the constructor allocation size',
     'plat.allocClosure': 'the closure allocation size',
     'plat.allocArray': 'the array allocation size',
-    'plat.sizeDelta': 'the unconditional object rounding',
+    'plat.sizeDelta': 'LEAN_OBJECT_SIZE_DELTA\'s value (unconditional)',
     'plat.usizeC': 'USize fields as size_t',
     'plat.ctorScalarSize': 'the constructor scalar size expression',
     'plat.ctorHeader': 'the static constructor header size',
@@ -577,6 +584,19 @@ def self_test(root):
          {TRUST: trust0.replace(theading, '    ' + theading)}, 'at column 0 after a blank line'),
         ('a second heading in setext form', pins0,
          {TRUST: trust0 + '\nTrusted definitions\n---\n'}, 'has 2 `Trusted definitions` headings'),
+        ('a citation in a link destination only', pins0,
+         {TRUST: trust0.replace(prow, prow.replace('`platform.cpp:12-18`', '[source](platform.cpp:12-18)', 1))},
+         'with HTML or a link'),
+        ('a citation in an HTML attribute only', pins0,
+         {TRUST: trust0.replace(prow, prow.replace('`platform.cpp:12-18`', '<span title="platform.cpp:12-18">s</span>', 1))},
+         'with HTML or a link'),
+        ('a citation with its line number apart', pins0,
+         {TRUST: trust0.replace(prow, prow.replace('`platform.cpp:12-18`', '`platform.cpp` 12-18', 1))},
+         'a citation the audit cannot read'),
+        ('a second heading reworded', pins0,
+         {TRUST: trust0 + '\n## Trusted Definitions (v2)\n'}, 'has 2 `Trusted definitions` headings'),
+        ('YAML front matter before the section', pins0,
+         {TRUST: '---\ntitle: x\n---\n\n' + trust0}, 'which could hide the section'),
         ('a second heading with closing hashes', pins0,
          {TRUST: trust0 + '\n' + theading + ' ##\n'}, 'has 2 `Trusted definitions` headings'),
         ('a hidden copy of the section before the visible one', pins0,
@@ -621,7 +641,9 @@ def self_test(root):
     # prose before the section that opens no block: the row still found
     for desc, before in (('a paragraph whose first line is the title', 'Trusted definitions\nare listed below.'),
                          ('a list and a quote', '- an item\n\n> a quote'),
-                         ('inline code and a comparison', 'a `code span` and 1 < 2')):
+                         ('inline code and a comparison', 'a `code span` and 1 < 2'),
+                         ('a line starting with a comparison', '1 < 2 and 64 < n'),
+                         ('three backticks inside a line', 'a ``` b')):
         row, prob = trust_row(trust0.replace(theading, before + '\n\n' + theading, 1), PLATFORM_CELL)
         if row == prow:
             print(f'self-test: accepted: {desc} before the section')
