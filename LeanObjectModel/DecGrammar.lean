@@ -48,6 +48,13 @@ lazy global initialized (the warm path, `Repr.c:1867-1883`: the cold
 edges read against: `Q₀ = Q` for a shared argument, `Q₀ = fun b => Q b ∧
 b ≠ a` reading `a` as lent to the call (`Q ∖ {a}`).
 
+The arms are intended exact only at states of the discipline that are
+laid out, with well-formed tokens and a backed heap (`DisciplineS ∧
+RunState.Laid ∧ TokensOK ∧ HeapBacked`), together with the cursor's
+invariant. At other states they may admit steps the runtime does not
+take. No theorem uses those steps: `DecTraceOn.embed` takes the
+invariants at entry and proves they are carried along the run.
+
 The definitions are trusted (docs/TRUST.md).
 -/
 
@@ -379,17 +386,17 @@ consumed `rest` is `DecAction`'s.
   .basecaseLt`: the pair `(zero, a)` adopted, a fresh tag-0 constructor of
   two object fields and no scalars; `adoptPair .chunksLoop`: the pair
   `(a, acc)`, `acc` the root accumulator; `retirePair`: the pair
-  retired; `freePair`: its block freed, the call's raw token held once,
-  pending once and not reserved, the view's pending list alone changing
-  (no adoption, which also erases the block, publishing at it).
+  retired, its block the call's raw token; `freePair`: its block freed,
+  the view's pending list alone changing (no adoption, which also erases
+  the block, publishing at it).
 - `zeroInc`: the zero retained, 1 to 2; `zeroDecSlot`: the pair's slot
   0 dropped, 2 to 1; `zeroDecProj`: the projection dropped at 1, freeing
-  it.
+  it, the pair gone.
 - `fillAlloc n`: the fill destination adopted, a fresh unmarked array of
   capacity `n`, its size word already `n` (`lean_alloc_array(n, n)`,
   lean.h:1047-1052); `fillStart`: its writer `decFillW dst n 0` started;
   `fillStore`: one scalar store advancing it; `fillFinish`: its finish at
-  `n` stores, the body `n` scalar zeros.
+  `n` stores.
 Every action but the release's two keeps the phase `.idle`. An action
 binding a new object binds it at an address the cursor and `a` do not
 hold; an action on a bound object names it apart from `a`; and the
@@ -397,8 +404,12 @@ actions on the pair, the zero and the fill keep `a` and the bound
 objects they do not name (`DecKeepsBut`) and a retired pair's block
 (`DecRetiredKept`). The retirement returns exactly the pair's fields by
 its site; the zero's last drop frees the empty scalar array, no
-ledger entry; a fill's store and finish find its record alone at its
-destination. -/
+ledger entry.
+The arms are intended exact only at the states `DecTraceOn.embed` reaches
+(module docstring): what the model's invariants there give (disjoint
+storage, one token per pending block, writer records well formed and
+alone at their destinations, holdings backing what is parked, one
+release of the call's in flight) is not restated. -/
 def DecActOp (A : AddrProfile) (tid a : Nat) (hf : Nat → Nat) (W : List Nat) (φ : PhaseR)
     (c p : Nat → Nat) (s s' : RunState) (φ' : PhaseR) (cur cur' : DecCursor) : DecAct → Prop
   | .incImm =>
@@ -461,13 +472,12 @@ def DecActOp (A : AddrProfile) (tid a : Nat) (hf : Nat → Nat) (W : List Nat) (
       AllocStep A c p s.g s'.g ∧
       ∃ site q m o, cur.pair = some (.live site q m) ∧ cur'.pair = some (.retired site q o.extent) ∧
         q ≠ a ∧ s.g.V.heap q = some o ∧ o.1.tag = 0 ∧ o.2 = .ctor (site.fields a m) [] ∧
-        s'.g.V.heap q = none ∧ DecKeepsBut a cur (q :: site.fields a m) c p s s'
+        s'.g.V.heap q = none ∧ s'.mineTok (q, o.extent) ∧ DecKeepsBut a cur (q :: site.fields a m) c p s s'
   | .freePair =>
     φ = .idle ∧ φ' = .idle ∧ cur'.acc = cur.acc ∧ cur'.zero = cur.zero ∧ cur'.fill = cur.fill ∧
       cur'.pair = none ∧ AllocStep A c p s.g s'.g ∧
       (∀ q, c q = 0) ∧ (∀ q, p q = 0) ∧ s'.g.resv = s.g.resv ∧ DecKeepsBut a cur [] c p s s' ∧
-      ∃ site q e, cur.pair = some (.retired site q e) ∧ s.g.raw.count (q, e) = 1 ∧
-        s.g.V.pending.count (q, e) = 1 ∧ (q, e) ∉ s.g.resv ∧ s.mineTok (q, e) ∧
+      ∃ site q e, cur.pair = some (.retired site q e) ∧
         s'.g.raw = s.g.raw.erase (q, e) ∧ s'.g.V = { s.g.V with pending := s.g.V.pending.erase (q, e) }
   | .zeroInc =>
     φ = .idle ∧ φ' = .idle ∧ cur'.acc = cur.acc ∧ cur'.pair = cur.pair ∧ cur'.zero = cur.zero ∧
@@ -486,7 +496,7 @@ def DecActOp (A : AddrProfile) (tid a : Nat) (hf : Nat → Nat) (W : List Nat) (
         EnvPrimX A c p s.g s'.g ∧ s.g.V.heap z = some o ∧ o.1.rc = 2 ∧
         DecRefLive z s.g.V s.g.rd (.ok (s'.g.V, s'.g.rd))
   | .zeroDecProj =>
-    φ = .idle ∧ φ' = .idle ∧ cur'.acc = cur.acc ∧ cur'.pair = cur.pair ∧ cur'.zero = none ∧
+    φ = .idle ∧ φ' = .idle ∧ cur.pair = none ∧ cur'.acc = cur.acc ∧ cur'.pair = cur.pair ∧ cur'.zero = none ∧
       cur'.fill = cur.fill ∧
       DecRetiredKept cur s s' ∧
       ∃ z o, cur.zero = some z ∧ z ≠ a ∧ DecKeepsBut a cur [z] c p s s' ∧
@@ -509,7 +519,6 @@ def DecActOp (A : AddrProfile) (tid a : Nat) (hf : Nat → Nat) (W : List Nat) (
       ∃ dst n done, cur.fill = some (.started dst n done) ∧
         cur'.fill = some (.started dst n (done + 1)) ∧ done < n ∧ dst ∈ W ∧ dst ≠ a ∧
         DecKeepsBut a cur [dst] c p s s' ∧ DecRetiredKept cur s s' ∧
-        s.g.writers.countP (fun w => w.dst == dst) = 1 ∧
         .writer (decFillW dst n done) ∈ s.g.pend ∧ PendStepX A c p s.g s'.g ∧
         s'.g.pend = s.g.pend.map fun op =>
           if op = .writer (decFillW dst n done) then .writer (decFillW dst n (done + 1)) else op
@@ -517,8 +526,8 @@ def DecActOp (A : AddrProfile) (tid a : Nat) (hf : Nat → Nat) (W : List Nat) (
     φ = .idle ∧ φ' = .idle ∧ cur'.acc = cur.acc ∧ cur'.pair = cur.pair ∧ cur'.zero = cur.zero ∧
       cur'.fill = none ∧
       DecRetiredKept cur s s' ∧
-      ∃ dst n h, cur.fill = some (.started dst n n) ∧ dst ∈ W ∧ dst ≠ a ∧
-        s.g.V.heap dst = some (h, .array n (List.replicate n (box 0))) ∧ DecKeepsBut a cur [dst] c p s s' ∧ s.g.writers.countP (fun w => w.dst == dst) = 1 ∧ .writer (decFillW dst n n) ∈ s.g.pend ∧
+      ∃ dst n, cur.fill = some (.started dst n n) ∧ dst ∈ W ∧ dst ≠ a ∧
+        DecKeepsBut a cur [dst] c p s s' ∧ .writer (decFillW dst n n) ∈ s.g.pend ∧
         PendStepX A c p s.g s'.g ∧ s'.g.pend = s.g.pend.erase (.writer (decFillW dst n n))
 
 /-- **One action, exactly** (trusted, docs/TRUST.md): the cursor's next

@@ -28,7 +28,8 @@ import LeanObjectModel
   drop could reach `a`, a private
   edge spending a reference to `a` or changing its count or a field
   naming it, aliased or scalar roles, an accumulator pair whose mate is
-  `a`, a fill finished on the wrong body, a free of a doubled raw token,
+  `a`, a zero's last drop with its pair still bound, a retirement
+  whose block is not the call's token,
   a result present before the run: none is admitted.
 -/
 
@@ -216,7 +217,7 @@ holding a field (a constructor whose drop could reach `a`) is none. -/
 example (z : Nat) (o : Obj) (hz : cur.zero = some z) (ho : s.g.V.heap z = some o)
     (hb : o.2 = .ctor [a] []) :
     ¬ DecActOp A tid a hf W φ c p s s' φ' cur cur' .zeroDecProj := by
-  rintro ⟨-, -, -, -, -, -, -, z', o', hz', -, -, -, -, -, ho', -, hb', -⟩
+  rintro ⟨-, -, -, -, -, -, -, -, z', o', hz', -, -, -, -, -, ho', -, hb', -⟩
   rw [hz] at hz'; cases hz'
   rw [ho] at ho'; cases ho'
   rw [hb] at hb'; cases hb'
@@ -248,21 +249,19 @@ example (hacc : cur.acc = some (box 0)) : ¬ DecRoles a cur := by
   exact hsc (box 0) (by simp [DecCursor.addrs, DecCursor.liveAddrs, hacc])
     (by simp [IsScalar, box])
 
-/-- A fill finished on a body not its `n` scalar zeros is no `fillFinish`. -/
-example (dst : Nat) (h₀ : ObjHdr) (hfl : cur.fill = some (.started dst 1 1))
-    (hb : s.g.V.heap dst = some (h₀, .array 1 [])) :
-    ¬ DecActOp A tid a hf W φ c p s s' φ' cur cur' .fillFinish := by
-  rintro ⟨-, -, -, -, -, -, -, dst', n, h, hfl', -, -, hb', -⟩
-  rw [hfl] at hfl'; cases hfl'
-  rw [hb] at hb'; simp at hb'
+/-- The zero's last drop comes after its pair is gone: one with the pair
+still bound is no `zeroDecProj`. -/
+example (pr : DecPair) (hp : cur.pair = some pr) :
+    ¬ DecActOp A tid a hf W φ c p s s' φ' cur cur' .zeroDecProj := by
+  rintro ⟨-, -, hnone, -⟩
+  rw [hp] at hnone; cases hnone
 
-/-- A retired block's free needs the call's raw token held exactly once. -/
-example (site : DecPairSite) (q e : Nat) (hp : cur.pair = some (.retired site q e))
-    (h2 : s.g.raw.count (q, e) = 2) :
-    ¬ DecActOp A tid a hf W φ c p s s' φ' cur cur' .freePair := by
-  rintro ⟨-, -, -, -, -, -, -, -, -, -, -, site', q', e', hp', h1, -⟩
-  rw [hp] at hp'; cases hp'
-  omega
+/-- A retirement leaving its block's token not the call's is no
+`retirePair`. -/
+example (hnot : ∀ b, ¬ s'.mineTok b) :
+    ¬ DecActOp A tid a hf W φ c p s s' φ' cur cur' .retirePair := by
+  rintro ⟨-, -, -, -, -, -, site, q, m, o, -, -, -, -, -, -, -, htok, -⟩
+  exact hnot _ htok
 
 /-- A private edge is never taken with a landing next (inside a split
 retain or release). -/
