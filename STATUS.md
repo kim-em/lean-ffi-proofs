@@ -5029,7 +5029,7 @@ and its exit are on main.
       the phase recording the drop in flight.
     - OP3-5-TEMP: `TempRunS`'s labelled run over that spine, its drops
       split, and `TempRunS.boundary_sign` restated or extended for it;
-      it also delivers TEMPRUNS-WRITERS (below).
+      it will also deliver TEMPRUNS-WRITERS (below), which is still open.
     - RELAXRF-DROP: the stale-read drop tests; waits on decision 53.
     - OP3-5-DEL: the call's own deletion (split deletion's start,
       `OwnDelStart`, and DROPFREES-DOMAIN), its ledgers compared with
@@ -5119,13 +5119,16 @@ and its exit are on main.
   call's, `GRunS.Seq` from its start), and `TempRunS.boundary_sign`
   restated or extended for them. Re-check trigger: the modelled runtime
   version moving past v4.38.0-rc1 (the survey is pinned to it).
-  Delivered inside OP3-5-TEMP (owner: Interference), not separately: one
-  labelled run over `GRunS.SeqOn` (`TempRunOn`), with an instance at a
-  trivial phase (the existing `GRunS.Seq`) and one at the release phase
-  (OP3-5-REL's edges), and one shared sign theorem for it at any cut
-  whose temporary log is closed. TEMPRUNS-WRITERS closes when OP3-5-TEMP meets the exit
-  condition above. Milestone 5 is not complete until TEMPRUNS-WRITERS
-  closes it.
+  Not yet done: it is to be delivered inside OP3-5-TEMP (owner:
+  Interference), not separately, as one labelled run over `GRunS.SeqOn`
+  (`TempRunOn`, planned), with an instance at a trivial phase (the
+  existing `GRunS.Seq`) and one at the release phase (OP3-5-REL's
+  edges), and one shared sign theorem, `TempRunOn.boundary_sign`
+  (planned), at any cut whose temporary log is closed; for the exit
+  condition above, `TempRunOn.boundary_sign` is the theorem that extends
+  `TempRunS.boundary_sign` to the excluded calls. TEMPRUNS-WRITERS
+  closes when OP3-5-TEMP meets that exit condition. Milestone 5 is not
+  complete until TEMPRUNS-WRITERS closes it.
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
   (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a
