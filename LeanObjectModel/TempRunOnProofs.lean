@@ -64,7 +64,12 @@ at any `Q₀` and `P`:
   (`OwnRel.check_keepHolder`, `commit_keepHolder`, `final_keepHolder`)
   and by the other threads' edges (`OtherStepT.keepHolderS`, through
   `OtherStepP.keepHolderB`), and stay off the successor index
-  (`WriterEdge.not_mem_callW`, `not_mem_callW_of_none`).
+  (`WriterEdge.not_mem_callW`, `not_mem_callW_of_none`);
+- **the release history at one edge, the writer arm discharged by the
+  writer family**: the events' skips recorded (`TempLabel.skipsOK`), and
+  a skipped increment logged on the edge leaving the argument
+  multi-threaded (`TempLabel.mtBand_skip`, through `OwnStepS.notW_stQ`
+  and `OwnStepM.stQ` at any `Q₀`).
 
 Nothing here is trusted.
 -/
@@ -600,7 +605,8 @@ passed (`tempEntry_pass`). -/
 theorem TempLabel.skips
     (h : TempLabel A Ψ Q₀ Q tid hf a Φ Wr relOf WrLab W φ c p s s' φ' t t' ev)
     (hd : DisciplineS Q P hf W s)
-    (hw : WrLab a W φ c p s s' φ' t t' ev → ∀ y, y = .skippedInc a ∨ y = .skippedDrop a →
+    (hw : WriterEdge tid W s s' → GRunS.seqOwn A Ψ Q₀ Q tid hf W () c p s s' () →
+      WrLab a W φ c p s s' φ' t t' ev → ∀ y, y = .skippedInc a ∨ y = .skippedDrop a →
       s.g.L.count y + (tempEvSkips a ev).count y ≤ s'.g.L.count y) :
     ∀ y, y = .skippedInc a ∨ y = .skippedDrop a →
       s.g.L.count y + (tempEvSkips a ev).count y ≤ s'.g.L.count y := by
@@ -635,7 +641,7 @@ theorem TempLabel.skips
       rw [hL, tempEvSkips_decLog, List.count_append]
       have := hL₂ y; omega
   | own _ _ _ ho => exact nil ho
-  | writer _ _ _ _ _ _ hwl => exact hw hwl y hy
+  | writer _ _ hwe hs _ _ hwl => exact hw hwe hs hwl y hy
   | @relCheck _ _ _ _ _ _ _ _ b rcT tag hr _ _ _ _ _ _ _ htag hntag =>
     have hle := hr.count_le_S y
     cases tag with
@@ -1941,5 +1947,128 @@ theorem OtherStepT.stateOK {wr₀ : Wr}
     rw [hm, edgesFrom_of_eq fun q hq => (hkeep q hq).2]
 
 end EnvStock
+
+/-! ## The release history at one edge, the writer arm discharged -/
+
+section History
+
+variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {a : Nat}
+  {Φ Wr : Type} {relOf : Φ → Option (Nat × Int × Bool)} {WrLab : WrLabel Φ Wr} {inv : WrInv Wr}
+  {W : List Nat} {φ φ' : Φ} {c p : Nat → Nat} {s s' : RunState} {t t' : TempPh Wr}
+  {ev : List TempEv}
+
+/-- **`OwnStep.stQ` at any `Q₀`**: the call's legacy own step writes no
+count of `Q₀` it finds single-threaded. -/
+theorem OwnStepM.stQ {hf c p : Nat → Nat} (h : OwnStepM A Ψ Q₀ Q hf c p s s') :
+    ∀ x o, Q₀ x → s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x = s.g.V.heap x := by
+  cases h with
+  | prim _ hst => exact hst
+  | alloc _ _ _ _ _ _ _ hst => exact hst
+  | update hu => exact fun x _ hx _ _ => hu.heap_ne fun e => hu.notQ (e ▸ hx)
+  | @thunk t _ _ _ _ _ _ notQ _ _ _ view =>
+    intro x _ hx _ _
+    have hne : x ≠ t := fun e => notQ (by rw [← e]; exact hx)
+    rw [view]; simp [LeanHeap.set, hne]
+  | @refx t _ _ hrefx =>
+    obtain ⟨_, _, _, notQ, _, _, _, view, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+        _⟩ := hrefx
+    intro x _ hx _ _
+    have hne : x ≠ t := fun e => notQ (by rw [← e]; exact hx)
+    rw [view]; simp [LeanHeap.set, hne]
+  | walk hw =>
+    intro x _ hx _ _
+    obtain ⟨N, hW⟩ := hw.writes
+    exact hW.heap_eq fun hxN => (hW.2.1 x hxN).1 hx
+
+/-- **The call's own step that is no writer edge writes no count of `Q₀`
+it finds single-threaded** (`OwnStepS.nil_stQ` at any index and `Q₀`). -/
+theorem OwnStepS.notW_stQ {hf c p : Nat → Nat}
+    (h : OwnStepS A Ψ Q₀ Q tid (fun d => d ∈ W ∨ d ∈ s.g.callW W s'.g) hf c p s s')
+    (hnw : ¬ WriterEdge tid W s s') :
+    ∀ x o, Q₀ x → s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x = s.g.V.heap x := by
+  intro x o hx ho hpos
+  rcases h.cases_of_not_writerEdge hnw with ⟨r, r', hm⟩ | ⟨b, hg, -⟩ | ⟨b, n, hl, -⟩ | ⟨b, n, hl, -⟩
+  · exact OwnStepM.stQ hm x o hx ho hpos
+  · rw [hg]
+  · obtain ⟨hoth, hself, -⟩ := hl.facts
+    by_cases e : x = b
+    · subst e; have := (hself o ho).2.1; omega
+    · exact hoth x e
+  · rw [hl.heap_eq]
+
+/-- **A labelled own edge records its events' skips in the ledger, the
+ledger's skips kept**, the writer arm by the writer family
+(`WrLabOK.writer`), the others by `TempLabel.skips`. -/
+theorem TempLabel.skipsOK {wr₀ : Wr}
+    (hOK : WrLabOK A Ψ Q₀ Q P tid hf a Φ Wr relOf WrLab inv wr₀)
+    (h : TempLabel A Ψ Q₀ Q tid hf a Φ Wr relOf WrLab W φ c p s s' φ' t t' ev)
+    (hd : DisciplineS Q P hf W s) (hd' : DisciplineS Q P hf (s.g.callW W s'.g) s')
+    (hst : inv.StateOK a W s t) (hg : OwnGuards tid W s s') :
+    ∀ y, y = .skippedInc a ∨ y = .skippedDrop a →
+      s.g.L.count y + (tempEvSkips a ev).count y ≤ s'.g.L.count y :=
+  h.skips hd fun hwe hs hwl => (hOK.writer hd hd' hst hg hs hwe hwl).2.2.2.2.1
+
+/-- **A skipped increment on a labelled own edge leaves `a`
+multi-threaded**: an atomic retain's skip finds the count frozen
+(`incSkipped_frozen_of_nonpos`; at a positive count the step, no writer
+edge, writes no count of `Q₀` it finds single-threaded,
+`OwnStepS.notW_stQ`), and the increment keeps it so
+(`mtMove_incRefN`); a stale skip's count is in the band
+(`StaleSkip.band`); the writer arm's by the writer family
+(`WrLabOK.writer`); no other arm logs a skipped increment. -/
+theorem TempLabel.mtBand_skip {wr₀ : Wr}
+    (hOK : WrLabOK A Ψ Q₀ Q P tid hf a Φ Wr relOf WrLab inv wr₀)
+    (h : TempLabel A Ψ Q₀ Q tid hf a Φ Wr relOf WrLab W φ c p s s' φ' t t' ev)
+    (hd : DisciplineS Q P hf W s) (hd' : DisciplineS Q P hf (s.g.callW W s'.g) s')
+    (hst : inv.StateOK a W s t) (hg : OwnGuards tid W s s') (ha : Q₀ a) :
+    InFlight.skippedInc a ∈ tempEvSkips a ev → s'.g.MtBand a := by
+  intro hm
+  cases h with
+  | writer _ _ hwe hs _ _ hwl => exact (hOK.writer hd hd' hst hg hs hwe hwl).2.2.2.2.2 hm
+  | own => simp [tempEvSkips] at hm
+  | relLand => simp [tempEvSkips] at hm
+  | @relCheck _ _ _ _ _ _ _ _ b rcT tag _ _ _ _ _ _ _ _ htag hntag =>
+    cases tag with
+    | true =>
+      obtain ⟨-, -, rfl⟩ := htag rfl
+      rw [tempEvSkips_singleton] at hm; exact absurd hm (skippedInc_not_mem_dec a _)
+    | false =>
+      obtain ⟨-, -, rfl⟩ := hntag rfl
+      simp [tempEvSkips] at hm
+  | atomic _ _ hnw hat =>
+    cases hat with
+    | incImm hs hx hc hp ho =>
+      rename_i o
+      obtain ⟨hH, -⟩ := hx.incOne hc hp ho
+      have hsk : incSkipped o.1.rc 1 = 1 := incSkipped_of_mem_ofInc (by simpa [tempEvSkips] using hm)
+      by_cases h0 : o.1.rc ≤ 0
+      · obtain ⟨h1, h2⟩ := rcKind_frozen_iff.mp (incSkipped_frozen_of_nonpos h0 (by omega))
+        have hneg : o.1.rc < 0 := by
+          have : Layout.rcSticky < 0 := by decide
+          omega
+        obtain ⟨hn₁, hm₁, -⟩ := mtMove_incRefN o.1.rc 1 hneg
+        refine ⟨({ o.1 with rc := incRefN o.1.rc 1 }, o.2), by rw [hH]; simp [LeanHeap.setRc, ho], ?_,
+          hn₁⟩
+        rcases hm₁ with hm₁ | hm₁
+        · show Layout.rcStuckSt < incRefN o.1.rc 1
+          rw [hm₁]; exact h1
+        · exact hm₁
+      · exfalso
+        have e := hs.notW_stQ hnw a o ha ho (by omega)
+        rw [hH] at e
+        simp only [LeanHeap.setRc, ↓reduceIte, ho, Option.map_some, Option.some.injEq] at e
+        exact incRefN_one_ne_of_pos (by omega) (congrArg (fun o' : Obj => o'.1.rc) e)
+    | incStale _ hl =>
+      obtain ⟨o, ho, h1, h2⟩ := hl.band
+      exact ⟨o, by rw [hl.heap_eq]; exact ho, h2, h1⟩
+    | dec =>
+      rw [tempEvSkips_singleton] at hm; exact absurd hm (skippedInc_not_mem_dec a _)
+    | dropStored => exact absurd hm (skippedInc_not_mem_decEv a _ _)
+    | incLand => simp [tempEvSkips, tempEvEntry] at hm
+    | incCheck => simp [tempEvSkips] at hm
+    | store => simp [tempEvSkips] at hm
+    | retire => simp [tempEvSkips] at hm
+
+end History
 
 end LeanObjectModel
