@@ -5081,7 +5081,7 @@ and its exit are on main.
     discipline-seeded opening stretch the target stays shared
     (`SeqR.open_shared`). With S1b′, OP3-5-REL is closed (S1b, #207;
     OP3-5-REL-DISC, #209; the sequenced release, #213).
-    OP3-5-TEMP, in progress: the labelled run
+    OP3-5-TEMP, done (the interface and sign theorem): the labelled run
     (`LeanObjectModel/TempRunOn.lean`: `TempLabel`, `TempRunOn` and
     their helpers, trusted) labels each own edge of the spine by one of
     `TempRunS`'s arms, an ordinary own step, a writer edge of the call's
@@ -5202,7 +5202,7 @@ and its exit are on main.
   address, which the existing labels cover (one `OwnStepS.update` of
   the holder has no label). Re-check trigger: the modelled runtime
   version moving past v4.38.0-rc1 (the survey is pinned to it).
-  In progress inside OP3-5-TEMP (owner: Interference): the labelled run
+  Done inside OP3-5-TEMP (owner: Interference): the labelled run
   over `GRunS.SeqOn` (`TempRunOn`), with an instance at a trivial phase
   (the existing `GRunS.Seq`) and one at the release phase (OP3-5-REL's
   edges), the call's scalar fill its writer family (`ScalarFillLab`,
