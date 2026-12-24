@@ -72,29 +72,36 @@ def SwapReadyDom (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (
 /-- **What a ref exchange leaves its call** (REFST's residuals, the
 domain `RefSwapEffect.refSwapDom` keeps of `RefSwapDom`), at the run
 state `σ` at the call state `s` before the exchange `k` of `x` to `t`,
-`o` the ref before and `b` its body after (`t`'s):
-- `hself`: a ref at a positive count whose new body `b` holds a
-  reference to the ref itself, where the call's references to it are at
-  most the new body's (`s.held x ≤ b.refs.count x`) and the frame has no
-  authority over it (`hf x = 0`), is owned by an edge from an object
-  `z ≠ x` the call reaches; when the call holds more references than the
-  store takes in, nothing is asked;
-- `hput`: a put into a shared ref at a nonpositive count, unless the ref
-  is in `Q` and outside `Pw` (the guard `Q x → Pw x`; that case the
-  discipline covers), has no ref-get window open on it (no operation in
-  flight with a saved word at `x`, `getWord?`);
-- `hkeep`: an exchange other than a put into a ref at a nonpositive
-  count keeps retained each object `a` of a checked level `(P, R)`,
-  allocated at a negative count and held by the level at no count
-  (`R a = 0`), when three things hold separately: `R` retains `a`
+`o` the ref in `σ`'s heap before and `b` its body after (`t`'s heap
+holding `x` at `(o.1, b)`, the header kept):
+- `hself`: at a positive count, when the new body `b` holds a reference
+  to the ref itself, the call's references to it are at most the new
+  body's (`s.held x ≤ b.refs.count x`), and the frame has no authority
+  over it (`hf x = 0`): some `z ≠ x` with `CallAccessible hf σ z` (the
+  call's reach by owning edges, its frame's roots included) has an owning
+  edge to the ref (`σ.g.OwnsEdge z x`). When the call holds more
+  references than the new body, nothing is asked;
+- `hput`: for a put (`k = .put`) into a shared ref (`isUnshared` false)
+  at a nonpositive count, unless the ref is in `Q` and outside `Pw` (the
+  guard `Q x → Pw x`; that case the discipline covers): no ref-get window
+  open on it (no operation in flight with a saved word at `x`,
+  `getWord?`);
+- `hkeep`: for an exchange that is not a put (`k ≠ .put`) and a ref at a
+  nonpositive count (both): for each level `(P, R)` of `(Q, hf) :: Ψ` and
+  each object `a` it protects (`P a`), allocated at a negative count and
+  held by the level at no count (`R a = 0`), when `R` retains `a`
   (`StableReach R σ.g a`), `R` retains the ref (`StableReach R σ.g x`),
-  and `a` is reached by an owning path avoiding the ref from a target
-  `z ≠ x` to which the exchange drops a slot. It does not ask that `a`
-  reach the ref, or the ref `a`;
-- `hupd`: as `hkeep`, for the store into a ref at a positive count that
-  is not exclusive, at a checked level whose count of the ref is within
-  the frame's authority (`R x ≤ hf x`, possibly `0`), the retention after
-  the lift. -/
+  and `a` is reached in the stable log heap before the exchange by an
+  owning path avoiding the ref from a target `z ≠ x` to which the
+  exchange drops a slot: `R` retains `a` after setting just `x` to
+  `(o.1, b)` in the run state's heap. It does not ask that `a` reach the
+  ref, or the ref `a`;
+- `hupd`: for any exchange, a put included, into a ref at a positive
+  count that is not exclusive (exclusive: `hf x = 0` and every stable slot
+  to `x` accounted for by a stale entry of the ledger), at each level
+  whose count of the ref is within the frame's authority (`R x ≤ hf x`,
+  possibly `0`): `hkeep`'s premises on `a`, concluding that `R` retains
+  `a` after the lift (`σ.liftIn [] t σ.g.raw σ.g.resv`). -/
 structure RefSwapResid (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf : Nat → Nat) (s : CallState)
     (σ : RunState) (k : RefOp) (x : Nat) (t : CallState) : Prop where
   hself : ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) → 0 < o.1.rc →
@@ -125,8 +132,9 @@ structure RefSwapResid (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf : Nat → Nat)
 builders' ref exchange condition, supplying the domain part of
 `IRestartsRLe`'s ref exchange clause: `SwapReady.dom` gives
 `SwapReadyDom` from it and the exchange's effect, through
-`RefSwapEffect.refSwapDom`; the rest of the clause, the restart at the
-lifted next state, the builder supplies): the ref outside `Q₀` when at a nonpositive count
+`RefSwapEffect.refSwapDom`. The rest of the clause the builder supplies:
+the rooted globals (`RestartOK.roots`), `¬ Q₀ x` at a positive count
+(`RestartOK.protect`), and the restart at the lifted next state): the ref outside `Q₀` when at a nonpositive count
 before the exchange, and what the exchange leaves the call
 (`RefSwapResid`) at every run state at the call state before it of the
 discipline, laid out, with well-formed tokens, carrying `RestartOK` and
