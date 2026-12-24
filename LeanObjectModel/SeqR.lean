@@ -13,9 +13,11 @@ public import LeanObjectModel.OwnRelDisc
 The call's split drop (`OwnRel`, OP3-5 S1b) as a phase of its run, over
 the generic sequencing spine `GRunS.SeqOn` (OP3-5 S1a):
 - `PhaseR`, **the call's release phase**: no release of the call's open
-  (`idle`), or one open on `a` at the count `rcT` its test read
-  (`rel a rcT temp`; `temp` is the label a later run attaches, whether the
-  release is of a temporary: nothing here reads it);
+  in this run (`idle`), or one open on `a` at the count `rcT` its test
+  read (`rel a rcT temp`; `temp` is the label a later run attaches,
+  whether the release is of a temporary: nothing here reads it); that no
+  record of the call's is in flight at an `idle` cut is `OpenCert`'s
+  (`ClosedEntry`), not the phase's;
 - `OwnE_R`, **the call's own edge**: at `idle`, an ordinary own step of
   `GRunS.Seq`'s (`GRunS.seqOwn`) staying `idle`, or the release check
   (`OwnRel`'s `check a rcT`) opening `rel a rcT temp`; at `rel a rcT temp`,
@@ -60,8 +62,10 @@ namespace LeanObjectModel
 variable {A : AddrProfile}
 
 /-- **The call's release phase** (trusted, docs/TRUST.md; OPSPLIT 3,
-OP3-5): no release of the call's open, or one open on `a` at the count
-`rcT` its test read, `temp` a later run's label. -/
+OP3-5): no release of the call's open in this run (`idle`), or one open
+on `a` at the count `rcT` its test read, `temp` a later run's label. The
+phase is the run's: that no record of the call's is in flight at an
+`idle` cut is not the phase's but `OpenCert`'s (`ClosedEntry`). -/
 inductive PhaseR where
   | idle
   | rel (a : Nat) (rcT : Int) (temp : Bool)

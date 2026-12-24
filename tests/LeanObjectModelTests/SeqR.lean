@@ -1559,7 +1559,10 @@ example {rd : ByteReader} (hV : VF2.WF A rd) :
 
 /-- **The embedding at a framed edge of another thread's** (`SeqR.of_seq`,
 test 13's positive half): `T5`'s drop, a `GRunS.Seq` run whose one edge
-keeps `RelFrame`, is a `SeqR` one at `idle`. -/
+keeps `RelFrame`, is a `SeqR` one at `idle`. The fragment starts with
+the call's record already in flight (opened before it): its phase
+`idle` is the fragment's, which opens nothing, not a claim that no
+record is in flight (that is `OpenCert`'s `ClosedEntry`). -/
 example {rd : ByteReader} (hV : VF2.WF A rd) :
     SeqR A [] Q0 Q0 Q0 0 hf [] .idle (t₁ rd) [⟨false, single 0x40, fun _ => 0, t₂ rd⟩] .idle :=
   SeqR.of_seq (.env (envT hV) (.done _ _)) ⟨fun _ => frameT, trivial⟩
