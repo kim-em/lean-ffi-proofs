@@ -950,6 +950,8 @@ def port_options(lake):
     except tomllib.TOMLDecodeError as e:
         return [f'does not parse: {e}']
     out = []
+    if os.path.normpath(str(cfg.get('srcDir', '.'))) != '.':
+        out.append('the package sets a srcDir, so the copies\' library would not read verif/')
     opts = cfg.get('leanOptions', {})
     if opts.get('autoImplicit') is not False or opts.get('relaxedAutoImplicit') is not False:
         out.append('the package\'s leanOptions do not set autoImplicit and relaxedAutoImplicit to false')
@@ -1120,6 +1122,8 @@ def self_test_port(root):
         ('the package relaxed', 'the package\'s leanOptions do not set',
          edit('lakefile.toml', lambda t: t.replace('[leanOptions]\nautoImplicit = false', '[leanOptions]\nautoImplicit = true', 1))),
         ('a lakefile.lean', 'a lakefile.lean', add_lakefile_lean),
+        ('a package srcDir', 'the package sets a srcDir',
+         edit('lakefile.toml', lambda t: t.replace('version = "0.1.0"\n', 'version = "0.1.0"\nsrcDir = "src"\n', 1))),
         ('a linked directory under verif/', 'symbolic links under verif/', add_link),
         ('Basic\'s header claiming the import rewrite', 'Basic.lean: the header is not the port header',
          edit(PORT_DIR + 'Basic.lean', lambda t: t.replace('Changed: the proof',

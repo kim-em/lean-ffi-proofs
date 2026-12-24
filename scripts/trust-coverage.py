@@ -318,6 +318,9 @@ def declarations(root):
     return found
 
 
+DELIM = re.compile(r"^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$")
+
+
 def section(text, title):
     m = re.search(r"^## " + re.escape(title) + r"\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
     if not m:
@@ -337,13 +340,17 @@ class Trust:
         trusted_sec = section(text, "Trusted definitions")
         self.names, self.rows, self.groups = set(), [], {}
         self.bad_rows = []
-        in_table = False
+        in_table, prev = False, ""
         for row in trusted_sec.split("\n"):
             row = row.lstrip()  # a table row may be indented
             # a table's rows run to a blank line; one without a leading `|`
             # (which Markdown allows) is not read, so it is refused
             if in_table and row and not row.startswith("|"):
                 self.bad_rows.append(row[:80])
+            # a table's delimiter row, and so its header, must have it too
+            if DELIM.match(row) and not (row.startswith("|") and prev.startswith("|")):
+                self.bad_rows.append((prev + " / " + row)[:80])
+            prev = row
             in_table = row.startswith("|") or (in_table and bool(row))
             if not row.startswith("|") or row.startswith("|---") or row.startswith("| Definition"):
                 continue
@@ -557,6 +564,11 @@ def self_test(root):
                "a copied declaration (verif/), never trusted")
     expect_bad("a trusted row without its leading pipe", decls,
                Trust(text.replace("\n| `Outcome`", "\n| `MiMalloc` | x | y | z |\n`ByteArray.readU64` | x | y | z |\n| `Outcome`", 1)),
+               "a trusted table row without a leading |")
+    nopipes = re.sub(r"(?m)^\| Definition(.*)\n\|(---.*)\n\| ", r"Definition\1\n\2\n", text, count=1)
+    if nopipes == text:
+        sys.exit("trust-coverage self-test: the trusted table's header was not found")
+    expect_bad("a trusted table without leading pipes", decls, Trust(nopipes),
                "a trusted table row without a leading |")
     expect_bad("a trusted copied definition, its row indented", decls + [(pf, 1, "def", "Indented.copied")],
                Trust(text.replace("\n| `Outcome`", "\n | `Indented.copied` | x | y | z |\n| `Outcome`", 1)),
