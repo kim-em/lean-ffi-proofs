@@ -5090,9 +5090,6 @@ and its exit are on main.
     (`TempRunOn.boundary_sign`, no `TempWord` premise; its sign is the
     residue's, not that of the call's live writers' slot corrections);
     the scalar fill meets the writer family's obligations
-    (`scalarFill_ok`). Not yet: the embedding of `TempRunS` runs with
-    the call's scalar fill (`TempRunS.toScalarRun`), then RELAXRF-DROP
-    and OP3-5-DEL.
 - OP3-6a (owner: HKEEP, the OP3-6a worker): the actor witness and the
   episode budget. A note on the label: #180's plan named the actor
   witness and the episode-budget lemma OP3-5; the label OP3-5 was then
@@ -5135,6 +5132,11 @@ and its exit are on main.
     runs. That would read the budget at the real spend (the supplied
     entry spend the spend actually incurred, `EpisodeReplay`'s module
     docstring).
+    (`scalarFill_ok`); `TempRunS`' sequenced runs are scalar
+    `TempRunOn` runs (`TempRunS.toScalarRun`), and a segment of the
+    call's own steps labelled by the scalar fill is one
+    (`TempRunOn.scalarFill`, tested on a concrete fill as a closed run).
+    Not yet: RELAXRF-DROP and OP3-5-DEL.
 - TEMPRUNS-WRITERS (owner: Interference). `TempRunS` attributes the call
   no writer (`cw = ⊥`), so a big-number call that runs one is outside it.
   A writer, as `cw` tracks it, is an edge writer's record
@@ -5189,9 +5191,12 @@ and its exit are on main.
   `TempRunOn.boundary_sign`, at the end of a run from a closed start at
   a closed log, are in; for the exit condition above,
   `TempRunOn.boundary_sign` is the theorem that extends
-  `TempRunS.boundary_sign` to the excluded calls. Not yet: the excluded
-  calls represented, `TempRunS` runs with the call's fill embedded
-  (`TempRunS.toScalarRun`, planned). TEMPRUNS-WRITERS
+  `TempRunS.boundary_sign` to the excluded calls. `TempRunS`' runs
+  embed (`TempRunS.toScalarRun`) and a segment of the call's own steps
+  labelled by the scalar fill is a scalar `TempRunOn` run
+  (`TempRunOn.scalarFill`). Not yet: the excluded calls represented
+  (the big-number calls and `toDecimal`'s split path as `TempRunOn`
+  runs). TEMPRUNS-WRITERS
   closes when OP3-5-TEMP meets that exit condition. Milestone 5 is not
   complete until TEMPRUNS-WRITERS closes it.
 - TEMPRUNS-SPARE (owner: Interference). A coverage gap, not a
