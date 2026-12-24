@@ -32,8 +32,8 @@ release phase (`SeqR`, the call's split drops, OP3-5-REL).
   `GRunS.seqOwn`'s at the live index, the writer component kept.
 - `TempLabel`, **the temporary label of one own edge**: an atomic arm, an
   ordinary own step that consumes no reference to `a` or only spare ones
-  (beyond the open temporaries) and frames the holders, a writer edge labelled by the writer family `WrLab`, or a split
-  release: its check, charged by the count its test read when the release
+  (beyond the open temporaries) and frames the holders, a writer edge
+  labelled by the writer family `WrLab`, or a split release: its check, charged by the count its test read when the release
   is a temporary's (`.dec rcT`), and its landing, which logs nothing.
 - `ScalarFillLab`, **the scalar fill's writer labels**: start, store and
   finish of a fill with a scalar value, log-neutral, the writer component
@@ -185,10 +185,9 @@ label family `WrLab`. Each arm labels the same edge (`W`, the phases, `c`,
 - `own`: an ordinary own step, no release open before or after, no writer
   edge of the call's, no temporary retain open, consuming no reference
   to `a` or only spare ones (the open temporaries `t.n` still among the
-  call's after it, `c a + t.n ≤ s.mine a`: a whole drop of a reference
-  the call holds beyond its temporaries, which logs nothing; the first
-  disjunct, `TempRunS`'s, so that its runs embed without the accounting
-  bound as a premise) and none to a holder,
+  call's after it, `c a + t.n ≤ s.mine a`: at `c a = 0` the accounting's
+  own bound, else a whole drop of a reference the call holds beyond its
+  temporaries, which logs nothing) and none to a holder,
   producing none to a holder, and leaving the holders' heap entries as
   they are; the accounting and log unchanged. A
   writer settlement or landing changes its record (`WriterEdge`), so it is
@@ -220,7 +219,7 @@ inductive TempLabel (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (
       TempLabel A Ψ Q₀ Q tid hf a Φ Wr relOf WrLab W φ c p s s' φ' t t' ev
   | own {W : List Nat} {φ φ' : Φ} {c p : Nat → Nat} {s s' : RunState} {t : TempPh Wr} :
       relOf φ = none → relOf φ' = none → ¬ WriterEdge tid W s s' →
-      GRunS.seqOwn A Ψ Q₀ Q tid hf W () c p s s' () → (c a = 0 ∨ c a + t.n ≤ s.mine a) →
+      GRunS.seqOwn A Ψ Q₀ Q tid hf W () c p s s' () → c a + t.n ≤ s.mine a →
       t.inc = false →
       (∀ q ∈ t.S, c q = 0 ∧ p q = 0 ∧ s'.g.V.heap q = s.g.V.heap q) →
       TempLabel A Ψ Q₀ Q tid hf a Φ Wr relOf WrLab W φ c p s s' φ' t t []
