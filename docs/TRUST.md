@@ -635,6 +635,15 @@ LedgerClean
   EpisodeReplay.passP
   EpisodeReplay.recWeight
   EpisodeReplay.ReleaseLedger
+  # OPSPLIT 3, OP3-5-TEMP's proof devices, TempRunOnProofs.lean
+  WrInv
+  WrInv.I
+  WrInv.mass
+  WrInv.StateOK
+  WrInv.stock
+  WrInv.Handoff
+  OwnGuards
+  WrLabOK
   # anonymous instances: decisions carry their proofs (the three that
   # trusted definitions compute with are named in their rows, which take
   # precedence over these patterns); Local is proved
