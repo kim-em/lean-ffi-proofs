@@ -398,8 +398,10 @@ consumed `rest` is `DecAction`'s.
   the block, publishing at it).
 - `zeroInc`: the zero retained, 1 to 2; `zeroDecSlot`: the pair's slot
   0 dropped, 2 to 1; `zeroDecProj`: the projection dropped at 1, freeing
-  it, the pair gone: `lean_dec` of it (Div.c:3436), so the drop's own
-  freeing path with its allocation size (`DecRef`), not another free.
+  it, the pair gone: `lean_dec` of it (Div.c:3436), `lean_dec_ref`'s
+  freeing path through `lean_dec_ref_cold` (`DecRef`, whose `decRef 1`
+  frees), of a block allocated at the zero's extent (`AllocBacked`), so
+  no other free and no free of a block of another size.
 - `fillAlloc n`: the fill destination adopted, a fresh unmarked array of
   capacity `n`, its size word already `n` (`lean_alloc_array(n, n)`,
   lean.h:1047-1052); `fillStart`: its writer `decFillW dst n 0` started;
@@ -511,7 +513,7 @@ def DecActOp (A : AddrProfile) (tid a : Nat) (hf : Nat → Nat) (W : List Nat) (
         (∀ q, c q = single z q) ∧ (∀ q, p q = 0) ∧
         EnvPrimX A c p s.g s'.g ∧ s.g.V.heap z = some o ∧ o.1.rc = 1 ∧ o.2 = .sarray 0 [] ∧
         o.1.other = 1 ∧ o.1.tag = Layout.tagScalarArray ∧ s'.g.V.heap z = none ∧ s'.g.L = s.g.L ∧
-        DecRef z s.g.V s.g.rd (.ok (s'.g.V, s'.g.rd))
+        AllocBacked s.g.V z o ∧ DecRef z s.g.V s.g.rd (.ok (s'.g.V, s'.g.rd))
   | .fillAlloc n =>
     φ = .idle ∧ φ' = .idle ∧ cur.fill = none ∧ cur'.acc = cur.acc ∧ cur'.pair = cur.pair ∧
       cur'.zero = cur.zero ∧

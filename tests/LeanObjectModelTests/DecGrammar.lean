@@ -417,4 +417,165 @@ example : AllocStep A (fun q => emptyArr.2.refs.count q) (single 0x40) (pre empt
       fun _ _ h => by cases h⟩, ?_⟩
   rw [adoptEncoded_iff]; decide
 
+/-- **No private edge while the fill is bound** (`lean_mk_array`,
+Div.c:3302, allocates and fills in one loop): a private adoption that is
+a private allocator form, inserted between the fill's adoption and its
+writer's start, is no private edge. -/
+example {tid a d n : Nat} {W : List Nat} (cur : DecCursor) (hfill : cur.fill = some (.allocated d n)) :
+    DecPrivForm A (fun _ => False) (fun q => emptyArr.2.refs.count q) (single 0x40)
+      (pre emptyArr (readerOf [(0x40, emptyArr)])) (post emptyArr (readerOf [(0x40, emptyArr)])) ∧
+    ¬ DecPriv A (fun _ => False) tid a W cur (fun q => emptyArr.2.refs.count q) (single 0x40)
+      (pre emptyArr (readerOf [(0x40, emptyArr)])) (post emptyArr (readerOf [(0x40, emptyArr)])) := by
+  refine ⟨privForm emptyArr (readerOf [(0x40, emptyArr)]) (by decide) rfl (fun _ => rfl)
+    (by simp [AllocHeader, emptyArr, objectCsSz]) (by decide), fun h => ?_⟩
+  have h2 := h.2.1
+  rw [hfill] at h2; cases h2
+
 end LeanObjectModel.DecPrivAdoptTests
+
+/-! ## Narrowings at the runtime's steps (tests) -/
+
+namespace LeanObjectModel.DecNarrowTests
+
+open LeanObjectModel
+
+/-- **The fill's loop needs no private edge**: its expansion is its
+adoption, start, stores and finish, consecutive (`lean_mk_array`'s one
+loop, Div.c:3302); and its finish unbinds it, so the private edges after
+it (the destination's use and drop, Div.c:3303-3304) are at a cursor
+with no fill bound. -/
+example (n : Nat) :
+    DecEvExp (.fill n) (.fillAlloc n :: .fillStart :: List.replicate n .fillStore ++ [.fillFinish]) :=
+  .fill n
+
+example {A : AddrProfile} {tid a : Nat} {hf : Nat → Nat} {W : List Nat} {φ φ' : PhaseR}
+    {c p : Nat → Nat} {s s' : RunState} {cur cur' : DecCursor}
+    (h : DecActOp A tid a hf W φ c p s s' φ' cur cur' .fillFinish) : cur'.fill = none :=
+  h.2.2.2.2.2.1
+
+/-- The zero, `lean_byte_array_replicate(0, 0)` at count 1. -/
+def zeroObj : Obj := (⟨1, objectCsSz, 1, Layout.tagScalarArray⟩, .sarray 0 [])
+
+/-- A heap holding only the zero, at `0x40`. -/
+def zH : LeanHeap := fun c => if c = 0x40 then some zeroObj else none
+
+/-- A view of that heap, the zero's block `(0x40, m)`. -/
+def zV (m : Nat) : AllocView := ⟨zH, [], [(0x40, m)]⟩
+
+/-- After its drop: nothing, and no block. -/
+def zV' (m : Nat) : AllocView :=
+  { zV m with heap := fun _ => none, blocks := (zV m).blocks.filter fun b => b.1 ∉ [0x40] }
+
+theorem zdel : Deletion zH 0x40 [0x40] (fun _ => none) where
+  nodup := by decide
+  head := rfl
+  lifo := ⟨1, by decide⟩
+  order := by
+    intro i hi
+    simp only [List.length_singleton, Nat.lt_one_iff] at hi; subst hi
+    exact ⟨zeroObj, by simp [zH], by simp [edgesFrom, decN, decRef, decRefCold, zeroObj]⟩
+  freed := fun _ _ => rfl
+  survivors := by
+    intro c o hc hcF
+    simp only [zH] at hc
+    split at hc
+    · subst_vars; simp at hcF
+    · cases hc
+  absent := fun _ _ => rfl
+
+/-- **The zero's last drop, as the runtime takes it** (`lean_dec` at
+Div.c:3436 at count 1: `lean_dec_ref`, then `lean_dec_ref_cold`, which
+frees it): a `DecRef` of it, from a block of its extent. -/
+example (rd : ByteReader) :
+    AllocBacked (zV zeroObj.extent) 0x40 zeroObj ∧ DecRef 0x40 (zV zeroObj.extent) rd (.ok (zV' zeroObj.extent, rd)) :=
+  ⟨by simp [AllocBacked, zV, zeroObj],
+    ⟨zeroObj, by simp [zV, zH], [0x40], fun _ => none, zdel, rfl,
+      fun _ _ _ _ => rfl, fun _ _ _ _ h => by cases h⟩⟩
+
+/-- **A free from a block of another size is rejected**: the same
+deletion is a `DecRef` there too, but the zero is not backed at its
+extent, so it is no `zeroDecProj` (an unsized `mi_free` of a larger
+block). -/
+example (rd : ByteReader) :
+    DecRef 0x40 (zV (zeroObj.extent + 8)) rd (.ok (zV' (zeroObj.extent + 8), rd)) ∧
+      ¬ AllocBacked (zV (zeroObj.extent + 8)) 0x40 zeroObj :=
+  ⟨⟨zeroObj, by simp [zV, zH], [0x40], fun _ => none, zdel, rfl,
+      fun _ _ _ _ => rfl, fun _ _ _ _ h => by cases h⟩,
+    by simp [AllocBacked, zV, zeroObj]⟩
+
+/-- An exclusive array of two elements at capacity 2: full. -/
+def fullArr : Obj := (⟨1, objectCsSz, 0, Layout.tagArray⟩, .array 2 [box 1, box 2])
+/-- The same elements at capacity 4: room for a push. -/
+def roomArr : Obj := (⟨1, objectCsSz, 0, Layout.tagArray⟩, .array 4 [box 1, box 2])
+
+/-- **Push growth, as the runtime takes it, is a private form**
+(`lean_array_push` at an exclusive full array: `lean_copy_expand_array(a,
+true)`, object.cpp:2458-2466): any such copy of a full exclusive array is
+admitted. -/
+example {A : AddrProfile} {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (E : RuntimeEnv A) (r : Nat) (hX : EnvPrimX A c p s.g s'.g) (hx : s.g.V.heap 0x40 = some fullArr)
+    (hc : CopyExpandArray E 0x40 true s.g.V s.g.rd (.ok (r, s'.g.V, s'.g.rd))) :
+    DecPrivForm A Q₀ c p s s' :=
+  .inr (.inr ⟨hX, .inr (.inr (.inr (.inl ⟨E, 0x40, r, 2, _, _, hx, rfl, rfl, hc⟩)))⟩)
+
+/-- **A copy of an exclusive array with room is rejected** (a
+same-capacity copy: the runtime pushes such an array in place). -/
+example {A : AddrProfile} {s s' : RunState}
+    (hx : ∀ y, s.g.V.heap y = if y = 0x40 then some roomArr else none) :
+    ¬ ∃ (E : RuntimeEnv A) (x r cap : Nat) (h : ObjHdr) (es : List Nat),
+        s.g.V.heap x = some (h, .array cap es) ∧ h.rc = 1 ∧ es.length = cap ∧
+        CopyExpandArray E x true s.g.V s.g.rd (.ok (r, s'.g.V, s'.g.rd)) := by
+  rintro ⟨E, x, r, cap, h, es, hh, -, hlen, -⟩
+  rw [hx] at hh
+  split at hh
+  · simp only [roomArr, Option.some.injEq, Prod.mk.injEq, ObjBody.array.injEq] at hh
+    obtain ⟨-, rfl, rfl⟩ := hh
+    simp at hlen
+  · cases hh
+
+/-- The profile of the concrete push. -/
+abbrev PA : AddrProfile := .aarch64_va48
+
+/-- An environment whose fresh blocks are any in range. -/
+def PE : RuntimeEnv PA := ⟨fun p n => PA.RangeOK p n, fun _ _ => False, fun _ _ h => h, fun _ _ h => h.elim⟩
+
+/-- The full array alone, at `0x40`, in its block. -/
+def V₀ : AllocView := ⟨fun c => if c = 0x40 then some fullArr else none, [], [(0x40, fullArr.extent)]⟩
+
+/-- Its copy grown to capacity `(2 + 1) * 2`. -/
+def grown : Obj := copyArrayObj fullArr.1 (expandCap 2 true) [box 1, box 2]
+
+/-- After the growth: the copy at `0x1000`, the full array's block freed. -/
+def V₁ : AllocView := (V₀.addObj 0x1000 grown).freeObj 0x40
+
+/-- The growth itself: the copy written at a fresh block, the exclusive
+original freed without a count change. -/
+theorem push (rd : ByteReader) :
+    CopyExpandArray PE 0x40 true V₀ rd (.ok (0x1000, V₁, writeBytes rd 0x1000 grown.encode)) := by
+  have hlen : grown.encode.length ≤ grown.extent := by decide
+  have hw : WritesOnly rd (writeBytes rd 0x1000 grown.encode) 0x1000 grown.extent := fun x hx =>
+    writeBytes_writesOnly rd 0x1000 grown.encode x (by omega)
+  refine ⟨fullArr.1, 2, [box 1, box 2], by simp [V₀, fullArr], ?_⟩
+  simp only
+  refine ⟨⟨by decide, (by decide : PA.RangeOK 0x1000 grown.extent), by decide, ?_, ?_, ?_⟩,
+    writeBytes rd 0x1000 grown.encode, hw,
+    ObjAt.of_encode (by decide) (by decide) (by decide) (writeBytes_bytesAt rd 0x1000 grown.encode), ?_⟩
+  · intro a o h
+    simp only [V₀] at h
+    split at h
+    · cases h; subst_vars; decide
+    · cases h
+  · intro b hb; simp [V₀] at hb
+  · intro b hb
+    simp only [V₀, List.mem_singleton] at hb; subst hb; decide
+  · exact ⟨rfl, fun _ _ => rfl⟩
+
+/-- **The runtime's push growth meets the narrowed copy form**: the full
+exclusive array, grown into a fresh block with its encoded copy. -/
+example (rd : ByteReader) :
+    ∃ (E : RuntimeEnv PA) (x r cap : Nat) (h : ObjHdr) (es : List Nat),
+      V₀.heap x = some (h, .array cap es) ∧ h.rc = 1 ∧ es.length = cap ∧
+      CopyExpandArray E x true V₀ rd (.ok (r, V₁, writeBytes rd 0x1000 grown.encode)) :=
+  ⟨PE, 0x40, 0x1000, 2, fullArr.1, [box 1, box 2], by simp [V₀, fullArr], rfl, rfl, push rd⟩
+
+end LeanObjectModel.DecNarrowTests
