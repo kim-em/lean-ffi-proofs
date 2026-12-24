@@ -644,6 +644,8 @@ LedgerClean
   WrInv.Handoff
   OwnGuards
   WrLabOK
+  # OPSPLIT 3, OP3-5-TEMP's proof device, TempRunOnSign.lean
+  PrefixNonneg
   # anonymous instances: decisions carry their proofs (the three that
   # trusted definitions compute with are named in their rows, which take
   # precedence over these patterns); Local is proved

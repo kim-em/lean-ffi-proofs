@@ -129,3 +129,4 @@ public import LeanObjectModel.ActorWitness
 public import LeanObjectModel.EpisodeReplay
 public import LeanObjectModel.TempRunOn
 public import LeanObjectModel.TempRunOnProofs
+public import LeanObjectModel.TempRunOnSign
