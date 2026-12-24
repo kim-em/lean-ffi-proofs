@@ -37,10 +37,12 @@ Counterparts, where a guard does work:
   reach (`ThreadLocalS` fails).
 - **Parking at `LEAN_RC_STICKY_DROP` breaks `LedgerWF`**
   (`park_SD_ledger`, the check's band above `LEAN_RC_STICKY_DROP`): a box
-  at `LEAN_RC_STICKY_DROP` with a skipped increment, its `LedgerWF`
-  holding; one more release in flight exceeds the bound.
-- **No whole drop of a parked reference** (`whole_needs_ref`): after the
-  check the call holds none, so `OwnStepS.prim`'s `consumed` fails; the
+  at `LEAN_RC_STICKY_DROP` with a skipped increment, in the discipline
+  (`discK`); with the call's reference parked one more release in flight
+  exceeds the bound.
+- **No own step drops a parked reference** (`whole_needs_ref`): after the
+  check the call holds none of the box, so no step of the call's
+  attributing it no writer consumes it (`OwnStepS.nil_consumed`); the
   final's adapter returns the reference first.
 - **No nonfinal landing at `-1`** (`Final.no_commit_at_final`): the
   commit's band; at the final's source only the final lands.
@@ -272,14 +274,18 @@ theorem disc_whole : DisciplineS (fun _ => False) (fun _ => False) hf []
   (DisciplineS.iff_nil.mpr discW).ownStepS (s₁ := ⟨gW', m₁, fun _ => False, fun _ => False⟩)
     whole_ownStep (fun _ h => h) (fun _ h => h.elim)
 
-/-- **Counterpart: no whole drop of a parked reference.** After the check
-(`checkR`) the call's reference is in its record, `m₁` holding none: the
-drop's `OwnStepS.prim` premise `consumed` fails, so the record's
-reference reaches the call's drop only through the final's adapter
-(`OwnRel.final_ownStepS`, which returns it first). -/
-theorem whole_needs_ref : ¬ ∀ q, single 0x40 q ≤ m₁ q := fun h => by
-  have := h 0x40
-  revert this; decide
+/-- **Counterpart: no own step drops a parked reference.** After the check
+(`checkR`'s endpoint) the call's reference is in its record, the call
+holding none of the box: no step of the call's attributing it no writer
+consumes it (`OwnStepS.nil_consumed`), so `whole_SD`'s drop is no step
+from there. The final's adapter (`OwnRel.final_ownStepS`) returns the
+reference to the call first. -/
+theorem whole_needs_ref {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {p : Nat → Nat} {s' : RunState} :
+    ¬ OwnStepS A Ψ Q₀ Q 0 (fun _ => False) hf (single 0x40) p
+      ⟨{ gR (SD + 1) 1 [] with pend := [.release 0 0x40] }, m₁, fun _ => False, fun _ => False⟩ s' :=
+  fun h => by
+    have := h.nil_consumed 0x40
+    revert this; decide
 
 /-! ## The final landing -/
 
@@ -439,10 +445,14 @@ theorem unpark_unshared :
       .root (.inl (by rw [GState.callPark_nil]; decide))
     exact (hd.threadLocal 0x40 (RelySteps.box 2) (.inl hca) rfl (by decide)).1 hacc
 
-/-- A box at `LEAN_RC_STICKY_DROP` with a skipped increment, one reference
-held, the operations `pend` in flight. -/
+/-- The references a box at `LEAN_RC_STICKY_DROP` records. -/
+def NK : Nat := (-SD).toNat
+
+/-- A box at `LEAN_RC_STICKY_DROP` with a skipped increment, `gx`'s slot
+an edge to it: `NK` references held (the count's, the edge's, less the
+skip), the operations `pend` in flight. -/
 def gK (pend : List PendingOp) : GState :=
-  ⟨Vw SD gx, rdR SD, heldOf [(0x40, 1)], [.skippedInc 0x40], [], [], [], [], [], pend⟩
+  ⟨Vw SD gx, rdR SD, heldOf [(0x40, NK)], [.skippedInc 0x40], [], [], [], [], [], pend⟩
 
 /-- With nothing in flight its bound holds, tight. -/
 theorem ledgerWF_K : (gK []).LedgerWF :=
@@ -452,11 +462,54 @@ theorem ledgerWF_K : (gK []).LedgerWF :=
       cases e
       decide)
 
-/-- **Parking at `LEAN_RC_STICKY_DROP` breaks `LedgerWF`**: one more
-release in flight exceeds the bound, so the check's band (a count above
-`LEAN_RC_STICKY_DROP`, `OwnRel`'s `no_check_band`) is what keeps it
-(`OwnRel.check_disc`'s ledger case). -/
-theorem park_SD_ledger : ¬ (gK [.release 0 0x40]).LedgerWF := fun h => by
+/-- The box's state, the call holding one of its references, is the
+discipline's. -/
+theorem discK : Discipline (fun _ => False) hf (st (gK []) m₀) where
+  inv := ⟨globalCount_of_check (l := lw SD gx) (hl := [(0x40, NK)]) (L := [.skippedInc 0x40])
+    (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show m₀ q + 0 ≤ heldOf [(0x40, NK)] q
+    by_cases h : q = 0x40
+    · subst h; decide
+    · simp [m₀, heldOf_ne h]
+  committed := RunState.committed_of_nil rfl (fun q => by
+    show m₀ q + 0 ≤ heldOf [(0x40, NK)] q
+    by_cases h : q = 0x40
+    · subst h; decide
+    · simp [m₀, heldOf_ne h]) rfl (fun q => by simp [st, gK])
+  pendWF := GState.PendingWF.nil rfl (fun a => by simp [st, gK])
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := ledgerWF_K
+  sharedClosed := GState.sharedClosed_of_ofList (lw SD gx)
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [st, gK])
+  pendingEdge := .of_nil rfl fun _ _ => by simp [st, gK]
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => h.elim, fun _ h => by rcases h with h | h <;> cases h⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-- **Parking at `LEAN_RC_STICKY_DROP` breaks `LedgerWF`**: from the
+discipline's state `discK`, the call's reference parked as a check would
+park it (the record in flight, the call holding none) leaves one more
+release in flight than the tight bound allows, so the check's band (a
+count above `LEAN_RC_STICKY_DROP`, `OwnRel`'s `no_check_band`) is what
+keeps it (`OwnRel.check_disc`'s ledger case). -/
+theorem park_SD_ledger :
+    DisciplineS (fun _ => False) (fun _ => False) hf [] (st (gK []) m₀) ∧
+      ¬ ({ gK [] with pend := [.release 0 0x40] } : GState).LedgerWF := by
+  refine ⟨DisciplineS.iff_nil.mpr discK, fun h => ?_⟩
   have := h.bound 0x40 (RelySteps.box SD) rfl (.inl (by simp [gK]))
   revert this; decide
 

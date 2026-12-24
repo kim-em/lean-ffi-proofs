@@ -20,11 +20,13 @@ before the step:
   split band), the call reaches it with no marking of its own, and the
   shared closure carries sharedness along owning edges. So the other
   threads' new reach through the call's former reference
-  (`AccessibleS` gains the target) finds nothing unshared, and the
+  (`AccessibleS` may gain the target) finds nothing unshared, and the
   operations' new reach (`PendReach`) nothing marked or reserved;
 - `OwnRel.commit_disc`: the nonfinal landing is another thread's step as
-  the rely models it (`OtherStepP`, a `PendStep.relCommit`), so
-  `DisciplineS.otherStepP` applies;
+  the rely models it (`OtherStepP`, a `PendStep.relCommit`), between the
+  endpoints with their token predicates emptied
+  (`OwnRel.commit_otherStepP`), so `DisciplineS.otherStepP` applies, the
+  tokens then restored;
 - `OwnRel.final_disc`: the final landing returns the record's reference
   to the call and then is the call's ordinary whole drop
   (`OwnStepS.prim` of `PrimX.decRefCold`, `OwnRel.final_ownStepS`), so
@@ -264,14 +266,13 @@ variable {Ψ : RetPolicy} {Q P : Nat → Prop} {hf : Nat → Nat} {W : List Nat}
 /-- **The nonfinal landing is another thread's step as the rely models
 it** (`OtherStepP`, its step `PendStep.relCommit`), between the endpoints
 with no token of the call's or the caller's (`OtherStepP.tokens` asks the
-tokens' bytes kept, which a count write keeps only for blocks apart from
-the count word, and the discipline does not place the tokens so). -/
+tokens' bytes kept; a block apart from the count word suffices for that,
+and the discipline does not place the tokens so). -/
 theorem OwnRel.commit_otherStepP {tid a : Nat} {c p : Nat → Nat} {s s₁ : RunState}
     (h : OwnRel A tid hf W (.commit a) c p s s₁) (hd : DisciplineS Q P hf W s) :
     OtherStepP A Ψ Q P hf c p { s with mineTok := fun _ => False, hfTok := fun _ => False }
       { s₁ with mineTok := fun _ => False, hfTok := fun _ => False } := by
   have hph := h.commit_pendHeld
-  have hm := h.commit_rec
   have hstep := h.commit_pendStepX.toPendStep
   cases h with
   | @commit _ _ _ o hrec heldA notD obj lo hi word apart update held L D dels raw resv marks pend mine =>
@@ -599,9 +600,10 @@ theorem DisciplineS.unpark {s : RunState} {tid a : Nat} (hd : DisciplineS Q P hf
 /-- **The final landing's adapter to the call's whole drop**: from the
 state with the record's reference returned to the call, the final
 landing is the call's `OwnStepS.prim` step of `PrimX.decRefCold`, its
-reference the record's (`own := single a`). What it changes is in the
-target's owning reach, which is shared (so no count it changes is
-positive) and the call's to reach through the returned reference. -/
+reference the record's (`own := single a`). Each heap entry it changes is
+in the target's owning reach, which is shared, so none had a positive
+count before the step (`stQ`), and the call reaches it through the
+returned reference (`access`). -/
 theorem OwnRel.final_ownStepS {Ψ : RetPolicy} {Q₀ : Nat → Prop} {tid a : Nat} {c p : Nat → Nat}
     {s s₁ : RunState} (h : OwnRel A tid hf W (.final a) c p s s₁) (hd : DisciplineS Q P hf W s) :
     OwnStepS A Ψ Q₀ Q tid (fun d => d ∈ W ∨ d ∈ ({ s.g with pend := s.g.pend.erase (.release tid a) } :
