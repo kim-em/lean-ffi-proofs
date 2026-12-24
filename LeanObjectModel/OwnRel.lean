@@ -43,7 +43,8 @@ Proved (not trusted): the check and the commit are `PendStepX` steps
 (`OwnRel.check_pendStepX`, `OwnRel.commit_pendStepX`); the final's view,
 bytes and ledger are `PrimX.decRefCold`'s (`OwnRel.final_primX`; the arm
 also erases the record, which no `PrimX` step does); the accounting at
-each arm (`OwnRel.check_mine`, `check_pendHeld`, `check_callRel`,
+the check and the commit (the final's is in its fields: `held - single a`,
+`mine` fixed) (`OwnRel.check_mine`, `check_pendHeld`, `check_callRel`,
 `commit_held`, `commit_pendHeld`, `commit_callRel`); the check and the
 commit keep the global invariant, the operations' well-formedness, every
 undercountable bound and `DisciplineS.committed`'s sum
