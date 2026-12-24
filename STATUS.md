@@ -5162,8 +5162,8 @@ and its exit are on main.
     validity (`EventsOK`) is twelve local conditions on these events,
     each needed (the tests below): the witness
     laws; each live count's current modification, the modifications seen
-    at a cut exactly those up to it, every block site a block of the
-    history; the allocation kept across a block, and fresh after a gap
+    at a cut exactly those up to it, every block site of a live
+    lifetime a block of the history; the allocation kept across a block, and fresh after a gap
     with none of its modifications yet seen; at most one modification in
     a block between frozen counts; each open ticket's record, of its
     lifetime, amount, thread (the call's incarnation for the call's
@@ -5176,7 +5176,12 @@ and its exit are on main.
     count its source's, a landing's RMW its block's only modification of
     the lifetime. Not every part is used by the projection (the module
     docstring lists the unused ones); they keep a selected run's events
-    consistent for RUNTIME-COVERAGE. From `CountReplay`,
+    consistent with its history. `EventsOK` does not characterize
+    runtime executions: the module docstring lists what a selected run
+    of a real execution has that it does not check (program order across
+    blocks, an open ticket's actor in no other block, the count range of
+    modifications current at no cut, allocation spans, among others),
+    which are RUNTIME-COVERAGE's. From `CountReplay`,
     `SelectedRun.ticketMatch` gives `TicketWitnessMatch`; from `Replay`,
     `SelectedRun.project` gives it and `CallWitnessMatch` (through
     `TicketWitnessMatch.toCallWitnessMatch`), keeping the run's
@@ -5215,7 +5220,9 @@ and its exit are on main.
     reads-from (between writes of equal value too), allocation identity,
     and the decomposition of the execution's modifications into the
     history's blocks (at most one write between frozen counts, a
-    landing's RMW its block's only modification of the count). A
+    landing's RMW its block's only modification of the count), and the
+    properties of a real execution's selected run that `EventsOK` does
+    not check (the module docstring's list). A
     zero-size call's value-preserving `fetch_sub(0)` is a runtime RMW:
     `EventsOK` admits a witness recording it as a modification or not,
     and dropping it must keep each check's reads-from and `Coherent`.

@@ -58,6 +58,20 @@ allocation's modifications in `freshLife`, a ticket's source seen in
   block's actor, its RMW a modification in the block and the block's only
   one on the lifetime (`landing`).
 
+**Not a characterization of runtime executions.** `EventsOK` is what
+the projection needs plus the local consistency listed above; it does
+not check everything a selected run of a real execution satisfies. It
+does not order an actor's events across blocks by program order, keep
+an actor with an open ticket out of other blocks (only the call's, by
+`CallImage` on replays), keep environment blocks off the call's thread
+ID at other incarnations, require a writer-tagged modification in a
+block to be that block's landing, bound the counts of modifications
+current at no cut, confine a lifetime's modifications to its
+allocation's span, bound block sites of lifetimes live at no cut, or
+see an opening's source at its pre-cut. A selected run produced from a
+real execution has all of these by construction; that production, and
+so these properties, are RUNTIME-COVERAGE's.
+
 **This is the in-model step only.** `EventsOK` is a condition on the
 input; nothing here shows that a real execution of the runtime is
 realized by some selected run satisfying it. The run model over-approximates
