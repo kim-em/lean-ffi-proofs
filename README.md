@@ -234,9 +234,11 @@ decimal printing, citing the Lean, C and C++ sources by line.
 `scripts/runtime_audit.py` reads each cited range from the commit pinned in
 `scripts/runtime_audit.pins`, with `git show COMMIT:PATH`, and requires its
 digest to match. It also requires the Lean sources and `lean.h` to equal the
-installed toolchain's copies, every citation to lie in a pinned range, every
-pinned range to be cited, and a recorded review line for the pinned toolchain
-and commit. Set `LOM_LEAN4_SRC` to a checkout holding that commit, for example:
+installed toolchain's copies, every citation to lie in a pinned range of the
+one file its name stands for (the script's `CANON`), every pinned range to be
+cited, and a review line naming the pinned toolchain and commit. That line
+records that the pins were reviewed at that commit as a whole; it binds no
+row, so a changed row is caught by its digest, not by the review line. Set `LOM_LEAN4_SRC` to a checkout holding that commit, for example:
 
 ```
 git init lean4 && git -C lean4 fetch --depth 1 https://github.com/leanprover/lean4 COMMIT

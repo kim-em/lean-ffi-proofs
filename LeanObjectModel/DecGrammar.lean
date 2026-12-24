@@ -126,8 +126,8 @@ inductive DecRetSite where
   deriving DecidableEq, Repr
 
 /-- Where the call drops `a` (trusted, docs/TRUST.md): a nonzero
-quotient's consumed dividend (`Div.c:1899-1902`; Newton's
-`Div.c:2338-2386`, `Div.c:2675-2744`), a tracked leaf's drop after its first
+quotient's consumed dividend (`Div.c:1899-1902`; Newton's,
+`Div.c:2719` and `Div.c:2729`), a tracked leaf's drop after its first
 `divModSmall` (`Basic.c:4119-4122`), or a zero quotient's pair destructor's
 slot 1 (`object.cpp:340-351`, `object.cpp:433-439`). -/
 inductive DecDropSite where
@@ -137,7 +137,8 @@ inductive DecDropSite where
   deriving DecidableEq, Repr
 
 /-- The pairs that carry `a` (trusted, docs/TRUST.md): a zero quotient's
-`(zero, a)` (`Div.c:1973-1982`) and a tracked leaf's loop state
+`(zero, a)` (`Div.c:1964-1971` at `a < b`, `Div.c:1973-1982` at a
+short divisor or dividend) and a tracked leaf's loop state
 `(a, acc)` (`Basic.c:4204-4207`). -/
 inductive DecPairSite where
   | basecaseLt
@@ -282,7 +283,7 @@ inductive DecPair where
   deriving DecidableEq, Repr
 
 /-- **A pair's fields by its site** (trusted, docs/TRUST.md): `(zero, a)`
-at `.basecaseLt` (`Div.c:1975-1982`), `(a, acc)` at `.chunksLoop`
+at `.basecaseLt` (`Div.c:1967-1970`, `Div.c:1979-1982`), `(a, acc)` at `.chunksLoop`
 (`Basic.c:4204-4207`). -/
 def DecPairSite.fields (a mate : Nat) : DecPairSite → List Nat
   | .basecaseLt => [mate, a]
@@ -397,7 +398,8 @@ consumed `rest` is `DecAction`'s.
   the block, publishing at it).
 - `zeroInc`: the zero retained, 1 to 2; `zeroDecSlot`: the pair's slot
   0 dropped, 2 to 1; `zeroDecProj`: the projection dropped at 1, freeing
-  it, the pair gone.
+  it, the pair gone: `lean_dec` of it (Div.c:3436), so the drop's own
+  freeing path with its allocation size (`DecRef`), not another free.
 - `fillAlloc n`: the fill destination adopted, a fresh unmarked array of
   capacity `n`, its size word already `n` (`lean_alloc_array(n, n)`,
   lean.h:1047-1052); `fillStart`: its writer `decFillW dst n 0` started;
@@ -508,7 +510,8 @@ def DecActOp (A : AddrProfile) (tid a : Nat) (hf : Nat → Nat) (W : List Nat) (
       ∃ z o, cur.zero = some z ∧ z ≠ a ∧ DecKeepsBut a cur [z] c p s s' ∧
         (∀ q, c q = single z q) ∧ (∀ q, p q = 0) ∧
         EnvPrimX A c p s.g s'.g ∧ s.g.V.heap z = some o ∧ o.1.rc = 1 ∧ o.2 = .sarray 0 [] ∧
-        o.1.other = 1 ∧ o.1.tag = Layout.tagScalarArray ∧ s'.g.V.heap z = none ∧ s'.g.L = s.g.L
+        o.1.other = 1 ∧ o.1.tag = Layout.tagScalarArray ∧ s'.g.V.heap z = none ∧ s'.g.L = s.g.L ∧
+        DecRef z s.g.V s.g.rd (.ok (s'.g.V, s'.g.rd))
   | .fillAlloc n =>
     φ = .idle ∧ φ' = .idle ∧ cur.fill = none ∧ cur'.acc = cur.acc ∧ cur'.pair = cur.pair ∧
       cur'.zero = cur.zero ∧
@@ -558,7 +561,10 @@ decimal path (`ofDigitsDC`, parsing); the list-to-array conversion of
 Repr.c:1827 is a closed-term initializer, outside the warm path); an in-place update of a scalar
 array's bytes, a string's, a push onto an array, or the pop of a scalar
 element; or a whole primitive among a unit increment, a live or whole
-decrement, an exclusive array's growth, a string's copy. -/
+decrement, an exclusive full array's growth (`lean_array_push` at an
+exclusive array whose size is its capacity: `lean_copy_expand_array(a,
+true)`, object.cpp:2458-2466; an exclusive array with room is pushed in
+place, an update), a string's copy. -/
 def DecPrivForm (A : AddrProfile) (Q₀ : Nat → Prop) (c p : Nat → Nat) (s s' : RunState) : Prop :=
   (AllocStep A c p s.g s'.g ∧ s'.g.resv = s.g.resv ∧ s'.g.marks = s.g.marks ∧
     ∀ x o, s.g.V.heap x = none → s'.g.V.heap x = some o → ObjAt A s'.g.rd x o) ∨
@@ -571,13 +577,16 @@ def DecPrivForm (A : AddrProfile) (Q₀ : Nat → Prop) (c p : Nat → Nat) (s s
     ((∃ x, (∀ q, c q = 0) ∧ (∀ q, p q = single x q) ∧ IncRefN x 1 s.g.V s.g.rd (.ok (s'.g.V, s'.g.rd))) ∨
      (∃ x, (∀ q, c q = single x q) ∧ (∀ q, p q = 0) ∧ DecRefLive x s.g.V s.g.rd (.ok (s'.g.V, s'.g.rd))) ∨
      (∃ x, (∀ q, c q = single x q) ∧ (∀ q, p q = 0) ∧ DecRef x s.g.V s.g.rd (.ok (s'.g.V, s'.g.rd))) ∨
-     (∃ (E : RuntimeEnv A) (x r : Nat) (ex : Bool) (o : Obj), s.g.V.heap x = some o ∧ o.1.rc = 1 ∧
-        CopyExpandArray E x ex s.g.V s.g.rd (.ok (r, s'.g.V, s'.g.rd))) ∨
+     (∃ (E : RuntimeEnv A) (x r cap : Nat) (h : ObjHdr) (es : List Nat),
+        s.g.V.heap x = some (h, .array cap es) ∧ h.rc = 1 ∧ es.length = cap ∧
+        CopyExpandArray E x true s.g.V s.g.rd (.ok (r, s'.g.V, s'.g.rd))) ∨
      (∃ (E : RuntimeEnv A) (x cap r : Nat), CopyString E x cap s.g.V s.g.rd (.ok (r, s'.g.V, s'.g.rd)))))
 
 /-- **A private own edge** (trusted, docs/TRUST.md): at an allowed cut
 (idle phases; no split retain or release open: the next action is not a
-landing; no fill started), one of the closed forms (`DecPrivForm`), no
+landing; no fill destination bound: `lean_mk_array`, Div.c:3302,
+allocates and fills in one loop, so the call does nothing else between
+`fillAlloc` and `fillFinish`), one of the closed forms (`DecPrivForm`), no
 writer edge, no pending operation changed, and an effect frame:
 - `a` and every live object the cursor binds kept (`DecKeepsBut`, each
   with its ledger entries), and every field naming one of them, by source
@@ -591,7 +600,7 @@ writer edge, no pending operation changed, and an effect frame:
 def DecPriv (A : AddrProfile) (Q₀ : Nat → Prop) (tid a : Nat) (W : List Nat) (cur : DecCursor)
     (c p : Nat → Nat) (s s' : RunState) : Prop :=
   (∀ rest, cur.rest ≠ .incLand :: rest ∧ cur.rest ≠ .relLand :: rest) ∧
-  (∀ dst n done, cur.fill ≠ some (.started dst n done)) ∧
+  cur.fill = none ∧
   DecPrivForm A Q₀ c p s s' ∧ ¬ WriterEdge tid W s s' ∧ s'.g.pend = s.g.pend ∧
   DecKeepsBut a cur [] c p s s' ∧ DecRetiredKept cur s s' ∧
   ∀ b ∈ a :: cur.liveAddrs, ∀ (y i : Nat), ((s'.g.V.heap y).bind fun o => o.2.fields[i]?) = some b ↔

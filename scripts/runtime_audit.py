@@ -47,6 +47,19 @@ import tempfile
 GRAMMAR = 'LeanObjectModel/DecGrammar.lean'
 PINS = 'scripts/runtime_audit.pins'
 ORIGINS = ('toolchain-lean', 'upstream-git')
+# Each cited file name, bound to the one path and origin a citation of it means:
+# a row's path must be its name's, so a citation `Div.c:N` checks only that file.
+CANON = {
+    'BigRuntime.lean': ('toolchain-lean', 'src/Init/Data/Nat/BigRuntime.lean'),
+    'Basic.lean': ('toolchain-lean', 'src/Init/Data/Nat/Big/Basic.lean'),
+    'Div.lean': ('toolchain-lean', 'src/Init/Data/Nat/Big/Div.lean'),
+    'lean.h': ('toolchain-lean', 'src/include/lean/lean.h'),
+    'object.cpp': ('upstream-git', 'src/runtime/object.cpp'),
+    'BigRuntime.c': ('upstream-git', 'stage0/stdlib/Init/Data/Nat/BigRuntime.c'),
+    'Basic.c': ('upstream-git', 'stage0/stdlib/Init/Data/Nat/Big/Basic.c'),
+    'Div.c': ('upstream-git', 'stage0/stdlib/Init/Data/Nat/Big/Div.c'),
+    'Repr.c': ('upstream-git', 'stage0/stdlib/Init/Data/Repr.c'),
+}
 
 # The inventory: each site, and the trusted definitions whose reading it
 # supports. Kept independently of the pins: a row the pins drop, or add,
@@ -64,7 +77,8 @@ SITES = {
     'dec.dropDividendKnuth': 'DecDropSite.dividend',
     'dec.dropDividendNewtonDown': 'DecDropSite.dividend',
     'dec.dropDividendNewtonUp': 'DecDropSite.dividend',
-    'dec.zeroPair': 'DecPairSite.basecaseLt, DecActOp.zeroAlloc',
+    'dec.zeroPair': 'DecPairSite.basecaseLt, DecActOp.zeroAlloc (the short divisor or dividend)',
+    'dec.zeroPairLt': 'DecPairSite.basecaseLt, DecActOp.zeroAlloc (a < b)',
     'dec.zeroNode': 'DecRetSite.remProj, decRecSkel (zero quotient)',
     'dec.rootAcc': 'DecEv.allocAcc, DecActOp.accAlloc',
     'dec.leafDrop': 'DecDropSite.leaf',
@@ -84,6 +98,7 @@ SITES = {
     'dec.privEmptySmall': 'DecPrivForm (an empty array with capacity, encoded at adoption)',
     'dec.privEmptyDigits': 'DecPrivForm (outside the decimal path: ofDigitsDC, parsing)',
     'dec.privReprArrayInit': 'DecPrivForm (outside the warm path: a closed-term initializer)',
+    'dec.privPushGrow': 'DecPrivForm (an exclusive full array grown by lean_array_push)',
 }
 
 CITE = re.compile(r'([A-Za-z0-9_]+\.(?:lean|c|cpp|h)):(\d+)(?:-(\d+))?')
@@ -163,6 +178,11 @@ def check(root, src, toolchain_lines=toolchain_copy):
             probs.append(f'line {n}: {site} is no site of the inventory')
         if origin not in ORIGINS:
             probs.append(f'line {n}: unknown origin {origin}')
+        canon = CANON.get(os.path.basename(path))
+        if canon is None:
+            probs.append(f'line {n}: {path} is no canonical file of the inventory')
+        elif canon != (origin, path):
+            probs.append(f'line {n}: {origin} {path} is not the canonical {canon[0]} {canon[1]}')
         if not (a.isdigit() and b.isdigit()) or not (1 <= int(a) <= int(b)):
             probs.append(f'line {n}: bad range {a}-{b}')
             continue
@@ -192,7 +212,9 @@ def check(root, src, toolchain_lines=toolchain_copy):
         name, a = m.group(1), int(m.group(2))
         b = int(m.group(3)) if m.group(3) else a
         hit = [r for r in ranges if r[1] == name and r[2] <= a and b <= r[3]]
-        if not hit:
+        if name not in CANON:
+            probs.append(f'the grammar cites {m.group(0)}, a file of no canonical path')
+        elif not hit:
             probs.append(f'the grammar cites {m.group(0)}, inside no pinned range')
         for r in ranges:
             if r[1] == name and r[2] == a and r[3] == b:
@@ -246,6 +268,10 @@ def self_test(root):
         ('a range past the file', edit_row(0, 4, '999999'), gram0, 'lines, not'),
         ('a reversed range', edit_row(0, 3, '9999'), gram0, 'bad range'),
         ('a missing blob', edit_row(0, 2, 'src/no/such/file.lean'), gram0, 'no blob'),
+        ('a row at another file of the same name', edit_row(0, 2, 'tests/Init/Data/Nat/BigRuntime.lean'),
+         gram0, 'is not the canonical'),
+        ('a row at its file under the other origin', edit_row(0, 1, 'upstream-git'), gram0, 'is not the canonical'),
+        ('a citation of a file of no canonical path', pins0, gram0 + '\n-- Other.c:1-2\n', 'no canonical path'),
         ('an unknown origin', edit_row(0, 1, 'elsewhere'), gram0, 'unknown origin'),
         ('a moved commit without review',
          re.sub(r'(?m)^review .*$', 'review leanprover/lean4:v4.38.0-rc1 ' + '1' * 40 + ' x', pins0),

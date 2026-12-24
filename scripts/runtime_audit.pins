@@ -17,9 +17,10 @@ dec.printing toolchain-lean src/Init/Data/Nat/Big/Div.lean 344 383 727e251ebf3a3
 dec.splitDigits toolchain-lean src/Init/Data/Nat/Big/Div.lean 347 348 c26169723cb5a77b9b2c22540a7fd681884a071adf19fdd3a5e657a489119b5d
 dec.pows toolchain-lean src/Init/Data/Nat/Big/Div.lean 350 356 f143da281f77759f74e647b717d37363dae636e97f4750b61b01702a4561c9f5
 dec.dropDividendKnuth upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 1899 1902 1baad9d83fd110f41aaf6a7a3fd0d0cd41188fec66963280b4c3befb995542dc
-dec.dropDividendNewtonDown upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2338 2386 d860b09a4172afae55e1b149520ce8258bcc257a7960e28f45e3176b7d4d2b56
-dec.dropDividendNewtonUp upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2675 2744 0eb1cd61bdd83c4497a47f1e9036288aeb4961c56ae5b1ef2f6c2ff80c8551b5
+dec.dropDividendNewtonDown upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2729 2729 0f691d1bc01053875242199a2d89e7e5d754b64fd9c55d464c5562a12c59f6c7
+dec.dropDividendNewtonUp upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2719 2719 0f691d1bc01053875242199a2d89e7e5d754b64fd9c55d464c5562a12c59f6c7
 dec.zeroPair upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 1973 1982 0cbe3b41e9a6c91851a4d64e348d843d96db3f247931b23ef2cf4fbc28acb99f
+dec.zeroPairLt upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 1964 1971 7d46dcf4446fcf8b6e0971eb715abe48a12ccd4cb8e3a36b9d06b7e78978209d
 dec.zeroNode upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3404 3439 27714eec7f0880c523962861f92c2c208b219b7044bfe2d6daa3a3838fe0f1e6
 dec.rootAcc upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3474 3478 b71592d804917bd6629d4b33e0d24239cd11fc487bb2d9c518ed2b93fb5dd98b
 dec.leafDrop upstream-git stage0/stdlib/Init/Data/Nat/Big/Basic.c 4119 4122 2eaea42784fe8a9691d01f9bcca8dd8bf49227d9c8bc60cb016b89c9d30e085a
@@ -39,3 +40,4 @@ dec.privEmptyAcc upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3477 3477 e2
 dec.privEmptySmall upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3488 3488 3d89dadfd7076dc0cc3c735eb4411183810aa8738936ab1311f1f38768e056c9
 dec.privEmptyDigits upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3750 3750 d8d652b51b400dc41e92ddae23410ef5ccc7ae22339c8286ce05d6a564711b82
 dec.privReprArrayInit upstream-git stage0/stdlib/Init/Data/Repr.c 1827 1827 9aefd77467f94f6b4c8db8620393e3278b308768e42d52ae4af9ef7c019db70d
+dec.privPushGrow upstream-git src/runtime/object.cpp 2458 2466 714d88e84ea0dbec4081b65a0a1bf977899507da42ba130eda054d946633477d
