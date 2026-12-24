@@ -65,7 +65,8 @@ def wordBytes (ws : List Nat) : List UInt8 := ws.flatMap (leBytes 8)
   | nil => rfl
   | cons w ws ih => simp [wordBytes] at *; omega
 
-/-- `rd` holds the 64-bit word `w` at `a`. -/
+/-- `rd` holds the 64-bit word `w` at `a` (see the target-platform row
+in `docs/TRUST.md`). -/
 def WordAt (rd : ByteReader) (a : Nat) (w : Nat) : Prop := BytesAt rd a (leBytes 8 w)
 
 instance (rd : ByteReader) (a : Nat) (w : Nat) : Decidable (WordAt rd a w) :=

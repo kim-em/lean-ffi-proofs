@@ -9,7 +9,9 @@ module
 
 The vocabulary every statement here shares: how an argument or result is
 owned (`Own`), and the values that cross the C ABI (`AbiVal`) on the
-64-bit target (x86-64 SysV, where `size_t` and pointers are 64 bits).
+target platform, little-endian LP64 (the target-platform row in
+`docs/TRUST.md`), where `size_t` and pointers are 64 bits; the calling
+convention `AbiVal` describes is x86-64 SysV's (its own row).
 -/
 
 @[expose] public section
@@ -22,7 +24,8 @@ or passed as a `lean_object *` is either the address of an object or a
 tagged scalar (`lean_box`, an odd word). They are plain `Nat`, not
 abbreviations, so that `omega` sees them. -/
 
-/-- The size of the address space. -/
+/-- The size of the word address space on the target (see the
+target-platform row in `docs/TRUST.md`). -/
 def addrSpace : Nat := 2 ^ 64
 
 /-- How a parameter or result of an extern is owned (Lean's calling
@@ -43,7 +46,8 @@ inductive Own where
 /-- A value that crosses the C ABI. Integers carry their C width;
 floating-point values carry their bits, since any NaN encoding may be
 passed; `obj` is a `lean_object *` (an address, or a tagged scalar). On
-the 64-bit target `size_t` is `u64`. -/
+the 64-bit target (see the target-platform row in `docs/TRUST.md`),
+`size_t` is `u64`. -/
 inductive AbiVal where
   | u8 (v : UInt8)
   | u16 (v : UInt16)
@@ -54,8 +58,9 @@ inductive AbiVal where
   | obj (w : Nat)
   deriving DecidableEq, Repr, Inhabited
 
-/-- `lean_box(n)`: `(n << 1) | 1` in a 64-bit `size_t` (lean.h:376), so
-the top bit of `n` is lost. It is injective, with `unbox` its inverse,
+/-- `lean_box(n)`: `(n << 1) | 1` in the target's 64-bit `size_t`
+(lean.h:376 and the target-platform row in `docs/TRUST.md`), so the
+top bit of `n` is lost. It is injective, with `unbox` its inverse,
 only below `2 ^ 63`. -/
 def box (n : Nat) : Nat := (2 * n + 1) % 2 ^ 64
 
@@ -74,7 +79,8 @@ theorem box_of_lt {n : Nat} (h : n < 2 ^ 63) : box n = 2 * n + 1 := by
 
 /-- A word that can point to an object: nonzero, 8-aligned
 (`LEAN_OBJECT_SIZE_DELTA`; in particular not a tagged scalar) and in the
-address space. -/
+word address space of the target (see the target-platform row in
+`docs/TRUST.md`). -/
 def IsObjPtr (w : Nat) : Prop := w ≠ 0 ∧ w % 8 = 0 ∧ w < 2 ^ 64
 
 instance (w : Nat) : Decidable (IsObjPtr w) := inferInstanceAs (Decidable (_ ∧ _))

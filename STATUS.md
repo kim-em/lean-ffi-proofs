@@ -4912,17 +4912,28 @@ and its exit are on main.
   pre-split names (`leanffi_core`, `LeanFFICore`, `LeanFFI`).
 - `scripts/check.sh` runs locally everything CI runs.
 - `scripts/fixtures.sh`: runtime objects and unboxed scalars checked
-  against `Encodes` and `LeanRepr` (needs a host C compiler).
+  against `Encodes` and `LeanRepr`, and the initialized runtime's
+  `System.Platform.numBits` (needs a host C compiler).
 - `scripts/layout-check.sh`: `Layout`'s constants checked against
-  `lean.h` by each C compiler present.
+  `lean.h` by each C compiler present, and 8-byte pointers asserted.
 - `scripts/rc-codegen-check.sh`: the codegen check behind the `m_rc`
   premise (`docs/TRUST.md`), with its self-test.
-- `scripts/runtime_audit.py`: the decimal grammar's runtime citations
-  checked against the pinned Lean commit (`LOM_LEAN4_SRC`), with its
-  self-test.
+- `scripts/runtime_audit.py`: the runtime citations of the decimal
+  grammar and of the target-platform row (`docs/TRUST.md`) checked
+  against the pinned Lean commit (`LOM_LEAN4_SRC`), with its self-test.
 
 ## Open items
 
+- PLATFORM-64 (closed): the model's dependence on the 64-bit target is
+  one trusted premise, the target-platform row of `docs/TRUST.md`
+  (little-endian LP64, x86-64 or AArch64), with its runtime citations
+  pinned and audited by `scripts/runtime_audit.py` (the `plat.` sites),
+  8-byte pointers asserted in `fixtures/layout.c` (with a self-test that
+  4 fails), and `System.Platform.numBits = 64` a runtime fixture (with a
+  self-test that a boxed 32 fails). The rows that stated the 64-bit
+  target piecemeal (`Layout.*`, boxing, the scalar instances, the
+  big-number representation and operations, the decimal grammar) refer
+  to it.
 - BACKED-APPLY (owner: REFST; triggered when a client first needs an
   apply-level lift at `OtherStepPB`): the apply- and code-level trusted
   definitions that inline `OtherStepP` or the lift chain, restated over a
@@ -5820,6 +5831,11 @@ and its exit are on main.
   the global model's `FreshBlock` primitives ask none. An independent
   Codex check of that claim found the counterexample above.
 
+
+## Non-goals
+
+- PLATFORM-32: a width-generic model, and 32-bit targets (wasm32 among
+  them), are out of scope (the target-platform row of `docs/TRUST.md`).
 
 ## Waiting on
 
