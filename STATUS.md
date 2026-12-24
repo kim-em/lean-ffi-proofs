@@ -4861,8 +4861,10 @@ and its exit are on main.
     their accounting; the check and the commit keep `GState.Inv`,
     `PendingWF`, the undercountable bounds and `DisciplineS.committed`'s
     sum; a release step beside the call's open increment check fails
-    `seqCheck`; and raw availability under the own-step premises. Not
-    yet: the preservation of the whole `DisciplineS` at each arm, the
+    `seqCheck`; and raw availability under the own-step premises. S1b
+    does NOT prove `DisciplineS` preservation for the new arms: that is
+    OP3-5-REL-DISC (owner: Interference), a deliverable of S1b′. Not
+    yet, besides: the
     phase-indexed edges over `GRunS.SeqOn`, the opening certificate, the
     final's adapter to the atomic drop, the embeddings and sequenced
     progress (OP3-5-REL's next part), then OP3-5-TEMP, RELAXRF-DROP and

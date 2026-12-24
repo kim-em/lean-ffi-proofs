@@ -63,10 +63,11 @@ raw availability of each arm under its own-step premises
 `RcUpdate` and the final's `DecRefCold` outcome supplied, as the merged
 global theorems take them).
 
-The preservation of the whole discipline (`DisciplineS`) at each arm,
-the phase-indexed edges over `GRunS.SeqOn`, the opening certificate, the
-final's adapter to the atomic drop, the embeddings and sequenced progress
-are OP3-5-REL's next part (STATUS).
+Not proved here: `DisciplineS` preservation for the new arms
+(OP3-5-REL-DISC, STATUS). That, the phase-indexed edges over
+`GRunS.SeqOn`, the opening certificate, the final's adapter to the atomic
+drop, the embeddings and sequenced progress are OP3-5-REL's next part
+(S1b′, STATUS).
 -/
 
 @[expose] public section
