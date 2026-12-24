@@ -725,6 +725,7 @@ LedgerClean
   EpisodeReplay.SelectedRun.ticketMatch
   EpisodeReplay.Projection
   EpisodeReplay.SelectedRun.project
+  # SELECTED-EXECUTION: a selected run's count replay derived prefix by prefix, SelectedPrefix.lean
   EpisodeReplay.SelectedRun.landedActors
   EpisodeReplay.SelectedRun.openActorsAt
   EpisodeReplay.SelectedRun.charge
