@@ -24,6 +24,14 @@ import LeanObjectModelTests.ReplayReads
   (`EntryFits`) fail `Sized`: the one cut counts no landed actor and one
   open one, over the entry's cap of `headroomIncs` maximal increments
   less one.
+- **A thaw ends the stretch** (`histT`, `thaw_ticketMatch`,
+  `thaw_stretches`, `thaw_sized`, `thaw_budget`): a box frozen at entry,
+  its supplied spend one maximal increment below the budget, thread 1's
+  landing in that stretch, a release thawing it, and thread 2's landing
+  refreezing it. With the entry's spend as its credit the workload is
+  sized only because the new stretch charges neither the entry's carry
+  nor thread 1's landing: charged there, the count would exceed the
+  budget.
 - **4095 successive incarnations** (`histI`, `wI`, `mI`): stated at the
   `CountReplay` layer, not as `GState` `Headroom`. Thread 1's
   incarnations, one at a time, each opening and landing one maximal
@@ -47,6 +55,11 @@ open LeanObjectModelTests.StaleInc (S)
 
 /-! ## The race sized -/
 
+/-- The race's cuts have one domain: no address is allocated again. -/
+theorem cells_gap {rc rc' : Int} {sp sp' a : Nat} {v : Cell} (h0 : cells rc sp a = none)
+    (h1 : cells rc' sp' a = some v) : False := by
+  rcases cells_some h1 with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> cases h0
+
 /-- The race's tickets matched: the call's (`t0`) to `cCall`, thread 1's
 (`t1`) to `cT1`. -/
 def race_ticketMatch : TicketWitnessMatch C hist wRace where
@@ -56,6 +69,11 @@ def race_ticketMatch : TicketWitnessMatch C hist wRace where
   sameLife := race_match.sameLife
   modMono := race_match.modMono
   frozenWrites := race_match.frozenWrites
+  freshLife k x b a v hx hb hu hv := by
+    obtain ⟨rc, sp, l, rfl, -⟩ := cuts_hist k x hx
+    obtain ⟨rc', sp', l', he, -⟩ := cuts_hist (k + 1) b.post (History.post_cut hb)
+    rw [he] at hv
+    exact (cells_gap hu hv).elim
   incarnation := 0
   index _ t := if t.id = 0 then 0 else 1
   openRecord k x t hx ht := by
@@ -75,6 +93,22 @@ def race_ticketMatch : TicketWitnessMatch C hist wRace where
       subst ht
       exact ⟨cCall, rfl, rfl, rfl, rfl, fun p j h => by cases h; decide⟩
     · cases hx; simp [x4] at ht
+    · simp [hist, History.cuts] at hx
+  callActor k x t c hx ht hc hcc := by
+    rcases k with _ | _ | _ | _ | _ | k
+    · cases hx; exact absurd ht List.not_mem_nil
+    · cases hx
+      simp only [x1, List.mem_singleton] at ht
+      subst ht; cases hc
+    · cases hx
+      simp only [x2, List.mem_cons, List.not_mem_nil, or_false] at ht
+      rcases ht with rfl | rfl
+      · cases hcc; rfl
+      · cases hc
+    · cases hx
+      simp only [x3, List.mem_singleton] at ht
+      subst ht; cases hcc; rfl
+    · cases hx; exact absurd ht List.not_mem_nil
     · simp [hist, History.cuts] at hx
   keep _ _ _ _ _ _ _ _ := rfl
   openActors k x t u c d hx ht hu htu _ hc hd := by
@@ -187,6 +221,7 @@ def over_ticketMatch : TicketWitnessMatch C histO wO where
   sameLife _ _ _ _ _ _ _ hb := by simp [histO] at hb
   modMono _ _ _ _ _ _ _ hb := by simp [histO] at hb
   frozenWrites _ _ _ _ _ _ _ hb := by simp [histO] at hb
+  freshLife _ _ _ _ _ _ hb := by simp [histO] at hb
   incarnation := 0
   index _ _ := 0
   openRecord k x t hx ht := by
@@ -196,6 +231,13 @@ def over_ticketMatch : TicketWitnessMatch C histO wO where
       rw [List.mem_singleton] at ht
       subst ht
       exact ⟨cO, rfl, rfl, rfl, rfl, fun p j h => by cases h⟩
+    · simp [histO, History.cuts] at hx
+  callActor k x t c hx ht hc _ := by
+    rcases k with _ | k
+    · cases hx
+      change t ∈ [t1] at ht
+      rw [List.mem_singleton] at ht
+      subst ht; cases hc
     · simp [histO, History.cuts] at hx
   keep _ _ _ _ _ hy := by simp [histO, History.cuts] at hy
   openActors k x t u _ _ hx ht hu htu := by
@@ -535,6 +577,11 @@ def mI : TicketWitnessMatch C histI wI where
   sameLife _ _ _ _ _ _ _ _ _ _ := rfl
   modMono k _ _ _ _ _ _ _ _ _ := by omega
   frozenWrites k _ _ _ _ _ _ _ _ _ _ _ := by omega
+  freshLife k x b a v hx hb hu hv := by
+    obtain ⟨-, rfl⟩ := cutsI_some hx
+    obtain ⟨-, rfl⟩ := blocksI_some hb
+    obtain ⟨rfl, -⟩ := cellsI_some (i := (k + 1) / 2) hv
+    cases hu
   incarnation := 0
   index _ t := t.id
   openRecord k x t hx ht := by
@@ -547,6 +594,12 @@ def mI : TicketWitnessMatch C histI wI where
       cases hl
       show (2 * i + 1) / 2 < i + 1
       omega
+  callActor k x t c hx ht hc _ := by
+    obtain ⟨-, rfl⟩ := cutsI_some hx
+    obtain ⟨i, rfl | rfl⟩ := parity k
+    · rw [cutI_even] at ht; exact absurd ht List.not_mem_nil
+    · rw [cutI_odd, List.mem_singleton] at ht
+      subst ht; cases hc
   keep _ _ _ _ _ _ _ _ := rfl
   openActors k x t u _ _ hx ht hu htu := by
     obtain ⟨hk, rfl⟩ := cutsI_some hx
@@ -584,5 +637,326 @@ theorem mI_entryFits (p : WorkloadCredits) : mI.EntryFits p := by
 budget (`episodeBudget_of_sized`), which fails. -/
 theorem histI_not_sized (p : WorkloadCredits) : ¬ mI.Sized p := fun hs =>
   histI_not_budget (episodeBudget_of_sized histI_count mI wI_coherent wI_one p (mI_entryFits p) hs)
+
+
+/-! ## A thaw ends the stretch: its carry and landings are not charged after -/
+
+/-- The budget: `headroomIncs` maximal increments. -/
+def B : Nat := headroomIncs * Layout.rcIncMax
+
+/-- The box alone, at `rc` with spend `sp`. -/
+def cellsT (rc : Int) (sp : Nat) : Nat → Option Cell := fun a =>
+  if a = 0x40 then some ⟨rc, sp⟩ else none
+
+/-- Thread 1's stale check, open at entry, and thread 2's, opened later. -/
+def uT : Ticket := ⟨0, 0x40, 1, .staleCheck 1 0x40, none⟩
+def tT : Ticket := ⟨1, 0x40, 1, .staleCheck 2 0x40, none⟩
+
+/-- At entry: frozen at `LEAN_RC_STICKY`, the supplied spend one maximal
+increment below the budget, thread 1's check open. -/
+def yT0 : Snapshot := ⟨cellsT S (B - Layout.rcIncMax), [uT]⟩
+/-- Thread 1's landing, in the entry's stretch. -/
+def yT1 : Snapshot := ⟨cellsT (S - 1) (B - Layout.rcIncMax + 1), []⟩
+/-- A release thaws the box. -/
+def yT2 : Snapshot := ⟨cellsT (S + 1) 0, []⟩
+def yT3 : Snapshot := ⟨cellsT (S + 1) 0, [tT]⟩
+/-- Thread 2's landing refreezes it: a new stretch. -/
+def yT4 : Snapshot := ⟨cellsT S 1, []⟩
+
+def histT : History :=
+  ⟨yT0, [⟨.lands uT, none, yT1⟩, ⟨.ordinary, none, yT2⟩, ⟨.opens tT, none, yT3⟩,
+    ⟨.lands tT, none, yT4⟩]⟩
+
+theorem cellsT_some {rc : Int} {sp a : Nat} {v : Cell} (h : cellsT rc sp a = some v) :
+    a = 0x40 ∧ v = ⟨rc, sp⟩ := by
+  unfold cellsT at h
+  split at h
+  · cases h; exact ⟨by assumption, rfl⟩
+  · cases h
+
+theorem B_eq : B = 4094 * 0x10000 := rfl
+
+theorem snapT_wf {rc : Int} {sp : Nat} {l : List Ticket} (hr : RcRange rc) (hs : Shared rc)
+    (hn : (l.map Ticket.id).Nodup) (hl : ∀ t ∈ l, t.WF ∧ t.target = 0x40) :
+    Snapshot.WF ⟨cellsT rc sp, l⟩ :=
+  ⟨fun a v h => by obtain ⟨-, rfl⟩ := cellsT_some h; exact hr, hn,
+    fun t ht => ⟨(hl t ht).1, ⟨rc, sp⟩, by rw [(hl t ht).2]; rfl, hs⟩⟩
+
+theorem uT_wf : uT.WF := ⟨by decide, by decide, rfl⟩
+theorem tT_wf : tT.WF := ⟨by decide, by decide, rfl⟩
+
+theorem histT_count : CountReplay histT := by
+  refine ⟨fun x hx => ?_, fun a v hv => ?_, fun k x b hx hb => ?_⟩
+  · simp only [histT, History.cuts, List.map, List.mem_cons, List.not_mem_nil, or_false] at hx
+    rcases hx with rfl | rfl | rfl | rfl | rfl
+    · exact snapT_wf rr_S (frozen_shared frozen_S) (by decide) fun t ht => by
+        rw [List.mem_singleton.mp ht]; exact ⟨uT_wf, rfl⟩
+    · exact snapT_wf rr_S1' (frozen_shared frozen_S1) List.nodup_nil fun t ht => absurd ht List.not_mem_nil
+    · exact snapT_wf rr_S1 shared_S1 List.nodup_nil fun t ht => absurd ht List.not_mem_nil
+    · exact snapT_wf rr_S1 shared_S1 (by decide) fun t ht => by
+        rw [List.mem_singleton.mp ht]; exact ⟨tT_wf, rfl⟩
+    · exact snapT_wf rr_S (frozen_shared frozen_S) List.nodup_nil fun t ht => absurd ht List.not_mem_nil
+  · obtain ⟨rfl, rfl⟩ := cellsT_some hv
+    refine ⟨fun _ => ?_, fun h => absurd frozen_S h⟩
+    show S - ((B - Layout.rcIncMax : Nat) : Int) ≤ S
+    omega
+  · rcases k with _ | _ | _ | _ | k
+    · cases hx; cases hb
+      refine ⟨⟨List.mem_singleton_self _, by decide, _, _, rfl, rfl⟩, fun a v hv => ?_⟩
+      obtain ⟨rfl, rfl⟩ := cellsT_some hv
+      show (_ ∧ _)
+      have hn : (Move.lands uT).amountAt 0x40 = 1 := rfl
+      simp only [hn]
+      refine ⟨⟨frozen_shared frozen_S, by decide⟩, ?_⟩
+      rw [ite_eq_left frozen_S1, ite_eq_left frozen_S]
+    · cases hx; cases hb
+      refine ⟨rfl, fun a v hv => ?_⟩
+      obtain ⟨rfl, rfl⟩ := cellsT_some hv
+      show (_ ∧ _)
+      simp only [Move.amountAt, ite_true]
+      refine ⟨⟨fun _ => .inr ⟨shared_S1, by decide⟩, fun _ h => absurd (frozen_shared frozen_S1) h⟩, ?_⟩
+      rw [ite_eq_right not_frozen_S1]
+    · cases hx; cases hb
+      refine ⟨rfl, fun a v hv => ?_⟩
+      obtain ⟨rfl, rfl⟩ := cellsT_some hv
+      show (_ ∧ _)
+      simp only [Move.amountAt, ite_true]
+      refine ⟨⟨fun _ => .inr ⟨shared_S1, Int.le_refl _⟩, fun _ h => absurd shared_S1 h⟩, ?_⟩
+      rw [ite_eq_right not_frozen_S1]
+    · cases hx; cases hb
+      refine ⟨⟨List.mem_singleton_self _, by decide, _, _, rfl, rfl⟩, fun a v hv => ?_⟩
+      obtain ⟨rfl, rfl⟩ := cellsT_some hv
+      show (_ ∧ _)
+      have hn : (Move.lands tT).amountAt 0x40 = 1 := rfl
+      simp only [hn]
+      refine ⟨⟨shared_S1, by decide⟩, ?_⟩
+      rw [ite_eq_left frozen_S, ite_eq_right not_frozen_S1]
+    · simp [histT] at hb
+
+/-- The box's modifications: a passing count, its count at entry, thread
+1's landing, the release, thread 2's landing. -/
+def moT : List Modification :=
+  [⟨S + 1, none⟩, ⟨S, none⟩, ⟨S - 1, some (thread1, 1)⟩, ⟨S + 1, none⟩, ⟨S, some (⟨2, 0⟩, 1)⟩]
+
+/-- Thread 1's checked add read the first modification and landed the
+third; thread 2's read the fourth and landed the fifth. -/
+def cU : CheckedAdd := ⟨thread1, o40, 1, 0, 0, some (1, 2)⟩
+def cTT : CheckedAdd := ⟨⟨2, 0⟩, o40, 1, 0, 3, some (1, 4)⟩
+
+def wT : C11Witness := ⟨fun o => if o = o40 then moT else [], [cU, cTT]⟩
+
+theorem wT_coherent : Coherent wT := by
+  intro c hc
+  simp only [wT, List.mem_cons, List.not_mem_nil, or_false] at hc
+  rcases hc with rfl | rfl
+  · refine ⟨by decide, by decide, ⟨_, rfl, by decide⟩, fun k w p _ _ hp => absurd hp (Nat.not_lt_zero _),
+      fun p k hl => ?_⟩
+    cases hl
+    exact ⟨by decide, by decide, _, _, rfl, rfl, rfl, by decide⟩
+  · refine ⟨by decide, by decide, ⟨_, rfl, by decide⟩, fun k w p _ _ hp => absurd hp (Nat.not_lt_zero _),
+      fun p k hl => ?_⟩
+    cases hl
+    exact ⟨by decide, by decide, _, _, rfl, rfl, rfl, by decide⟩
+
+open Classical in
+theorem wT_one : oneOpenCheck wT := fun a _ =>
+  filter_actor_le (a := a) (fun c h => (of_decide_eq_true h).1) (by decide)
+
+/-- The box's current modification at each cut. -/
+def modT (k : Nat) : Nat := if k = 0 then 1 else if k = 1 then 2 else if k ≤ 3 then 3 else 4
+
+theorem cutsT (k : Nat) (x : Snapshot) (hx : histT.cuts[k]? = some x) :
+    ∃ rc sp l, x = ⟨cellsT rc sp, l⟩ ∧ ∃ m, moT[modT k]? = some m ∧ m.rc = rc := by
+  rcases k with _ | _ | _ | _ | _ | k
+  · cases hx; exact ⟨_, _, _, rfl, _, rfl, rfl⟩
+  · cases hx; exact ⟨_, _, _, rfl, _, rfl, rfl⟩
+  · cases hx; exact ⟨_, _, _, rfl, _, rfl, rfl⟩
+  · cases hx; exact ⟨_, _, _, rfl, _, rfl, rfl⟩
+  · cases hx; exact ⟨_, _, _, rfl, _, rfl, rfl⟩
+  · simp [histT, History.cuts] at hx
+
+def thaw_ticketMatch : TicketWitnessMatch C histT wT where
+  birth _ _ := 0
+  modAt k _ := modT k
+  cut k x a v hx hv := by
+    obtain ⟨rc, sp, l, rfl, m, hm, hmr⟩ := cutsT k x hx
+    obtain ⟨rfl, rfl⟩ := cellsT_some hv
+    exact ⟨m, hm, hmr⟩
+  sameLife _ _ _ _ _ _ _ _ _ _ := rfl
+  modMono k _ _ _ _ _ _ _ _ _ := by
+    show modT k ≤ modT (k + 1)
+    unfold modT; split <;> split <;> (try split) <;> (try split) <;> (try split) <;> (try split) <;> omega
+  frozenWrites k _ _ _ _ _ _ _ _ _ _ _ := by
+    show modT (k + 1) ≤ modT k + 1
+    unfold modT; split <;> split <;> (try split) <;> (try split) <;> (try split) <;> (try split) <;> omega
+  freshLife k x b a v hx hb hu hv := by
+    obtain ⟨rc, sp, l, rfl, -⟩ := cutsT k x hx
+    obtain ⟨rc', sp', l', he, -⟩ := cutsT (k + 1) b.post (History.post_cut hb)
+    rw [he] at hv
+    obtain ⟨rfl, -⟩ := cellsT_some hv
+    cases hu
+  incarnation := 0
+  index _ t := t.id
+  openRecord k x t hx ht := by
+    rcases k with _ | _ | _ | _ | _ | k
+    · cases hx
+      change t ∈ [uT] at ht
+      rw [List.mem_singleton] at ht; subst ht
+      exact ⟨cU, rfl, rfl, rfl, rfl, fun p j h => by cases h; decide⟩
+    · cases hx; exact absurd ht List.not_mem_nil
+    · cases hx; exact absurd ht List.not_mem_nil
+    · cases hx
+      simp only [yT3, List.mem_singleton] at ht; subst ht
+      exact ⟨cTT, rfl, rfl, rfl, rfl, fun p j h => by cases h; decide⟩
+    · cases hx; exact absurd ht List.not_mem_nil
+    · simp [histT, History.cuts] at hx
+  callActor k x t c hx ht hc _ := by
+    rcases k with _ | _ | _ | _ | _ | k
+    · cases hx
+      change t ∈ [uT] at ht
+      rw [List.mem_singleton] at ht; subst ht; cases hc
+    · cases hx; exact absurd ht List.not_mem_nil
+    · cases hx; exact absurd ht List.not_mem_nil
+    · cases hx
+      simp only [yT3, List.mem_singleton] at ht; subst ht; cases hc
+    · cases hx; exact absurd ht List.not_mem_nil
+    · simp [histT, History.cuts] at hx
+  keep _ _ _ _ _ _ _ _ := rfl
+  openActors k x t u _ _ hx ht hu htu := by
+    rcases k with _ | _ | _ | _ | _ | k
+    · cases hx
+      change t ∈ [uT] at ht
+      change u ∈ [uT] at hu
+      rw [List.mem_singleton] at ht hu
+      exact absurd (ht.trans hu.symm) htu
+    · cases hx; exact absurd ht List.not_mem_nil
+    · cases hx; exact absurd ht List.not_mem_nil
+    · cases hx
+      simp only [yT3, List.mem_singleton] at ht hu
+      exact absurd (ht.trans hu.symm) htu
+    · cases hx; exact absurd ht List.not_mem_nil
+    · simp [histT, History.cuts] at hx
+  opening j b t hb hm := by
+    rcases j with _ | _ | _ | _ | j
+    · cases hb; cases hm
+    · cases hb; cases hm
+    · cases hb; cases hm
+      exact ⟨cTT, rfl, rfl, fun r h => by cases h⟩
+    · cases hb; cases hm
+    · simp [histT] at hb
+  landing l b t hb hm := by
+    rcases l with _ | _ | _ | _ | l
+    · cases hb; cases hm
+      exact ⟨cU, 1, rfl, rfl, rfl, rfl, fun h => by cases h⟩
+    · cases hb; cases hm
+    · cases hb; cases hm
+    · cases hb; cases hm
+      exact ⟨cTT, 1, rfl, rfl, rfl, rfl, fun h => by cases h⟩
+    · simp [histT] at hb
+
+/-- The entry's credit: its supplied spend. -/
+def thawCredit : WorkloadCredits := ⟨fun o => if o = o40 then B - Layout.rcIncMax else 0⟩
+
+theorem thaw_entryFits : thaw_ticketMatch.EntryFits thawCredit := by
+  intro a v hv _
+  obtain ⟨rfl, rfl⟩ := cellsT_some hv
+  show B - Layout.rcIncMax ≤ (if o40 = o40 then B - Layout.rcIncMax else 0)
+  rw [ite_eq_left rfl]; exact Nat.le_refl _
+
+theorem frozenT {k : Nat} {x : Snapshot} (hx : histT.cuts[k]? = some x) {rc : Int} {sp : Nat}
+    {l : List Ticket} (he : x = ⟨cellsT rc sp, l⟩) :
+    frozenAtCut histT 0x40 k ↔ Frozen rc :=
+  frozenAtCut_iff hx (v := ⟨rc, sp⟩) (by rw [he]; rfl)
+
+theorem landsT0 : landsOn histT 0x40 0 := ⟨_, uT, rfl, rfl, rfl⟩
+theorem landsT3 : landsOn histT 0x40 3 := ⟨_, tT, rfl, rfl, rfl⟩
+
+theorem fz0 : frozenAtCut histT 0x40 0 := (frozenT (k := 0) rfl rfl).mpr frozen_S
+theorem fz1 : frozenAtCut histT 0x40 1 := (frozenT (k := 1) rfl rfl).mpr frozen_S1
+theorem fz2 : ¬ frozenAtCut histT 0x40 2 := fun h => not_frozen_S1 ((frozenT (k := 2) rfl rfl).mp h)
+theorem fz3 : ¬ frozenAtCut histT 0x40 3 := fun h => not_frozen_S1 ((frozenT (k := 3) rfl rfl).mp h)
+theorem fz4 : frozenAtCut histT 0x40 4 := (frozenT (k := 4) rfl rfl).mpr frozen_S
+
+/-- **The stretches**: the entry's reaches thread 1's landing; the thaw
+ends it, and thread 2's landing starts a new one, its only landing. -/
+theorem thaw_stretches :
+    stretchStart histT 0x40 1 = 0 ∧ landedBlocks histT 0x40 1 = [0] ∧
+      stretchStart histT 0x40 4 = 4 ∧ landedBlocks histT 0x40 4 = [3] := by
+  have s1 : stretchStart histT 0x40 1 = 0 := stretchStart_succ_pos fz0
+  have s4 : stretchStart histT 0x40 4 = 4 := stretchStart_succ_neg fz3
+  refine ⟨s1, ?_, s4, ?_⟩
+  · unfold landedBlocks
+    rw [ite_eq_left fz1, s1, show List.range 1 = [0] from rfl]
+    simp [landsT0]
+  · unfold landedBlocks
+    rw [ite_eq_left fz4, s4, show List.range 4 = [0, 1, 2, 3] from rfl]
+    simp [landsT3]
+
+open Classical in
+/-- **Sized**: at the new stretch the entry's carry and thread 1's landing
+are not charged; charged there, the count would exceed the budget. -/
+theorem thaw_sized : thaw_ticketMatch.Sized thawCredit ∧
+    ¬ (B - Layout.rcIncMax + Layout.rcIncMax * 2 ≤ B) := by
+  obtain ⟨s1, l1, s4, l4⟩ := thaw_stretches
+  refine ⟨fun k x a v hx hv => ?_, by rw [B_eq]; decide⟩
+  have hO : distinctCount (thaw_ticketMatch.openActorsAt k x a) ≤ x.opened.length :=
+    Nat.le_trans (distinctCount_le _)
+      (Nat.le_trans (List.length_filterMap_le _ _) (List.length_filter_le _ _))
+  have hL : distinctCount (thaw_ticketMatch.landedActors k a) ≤ (landedBlocks histT a k).length :=
+    Nat.le_trans (distinctCount_le _) (List.length_filterMap_le _ _)
+  have hU : ∀ k', ¬ frozenAtCut histT 0x40 k' → landedBlocks histT 0x40 k' = [] := fun k' h => by
+    unfold landedBlocks; rw [ite_eq_right h]
+  have hcap : thawCredit.entryCap (thaw_ticketMatch.life 0 0x40) = B - Layout.rcIncMax := by
+    show (if o40 = o40 then B - Layout.rcIncMax else 0) = _
+    rw [ite_eq_left rfl]
+  rw [B_eq] at hcap
+  rcases k with _ | _ | _ | _ | _ | k
+  · obtain rfl : x = yT0 := by cases hx; rfl
+    obtain ⟨rfl, rfl⟩ := cellsT_some hv
+    have h0 : landedBlocks histT 0x40 0 = [] := by unfold landedBlocks; split <;> rfl
+    rw [h0] at hL
+    rw [ite_eq_left ⟨fz0, rfl⟩, hcap]
+    have e : yT0.opened.length = 1 := rfl
+    rw [e] at hO
+    simp only [List.length_nil, Layout.rcIncMax, headroomIncs] at hL hcap ⊢
+    omega
+  · obtain rfl : x = yT1 := by cases hx; rfl
+    obtain ⟨rfl, rfl⟩ := cellsT_some hv
+    rw [l1] at hL
+    rw [ite_eq_left ⟨fz1, s1⟩, hcap]
+    have e : yT1.opened.length = 0 := rfl
+    rw [e] at hO
+    simp only [List.length_cons, List.length_nil, Layout.rcIncMax, headroomIncs] at hL hcap ⊢
+    omega
+  · obtain rfl : x = yT2 := by cases hx; rfl
+    obtain ⟨rfl, rfl⟩ := cellsT_some hv
+    rw [hU 2 fz2] at hL
+    rw [ite_eq_right (fun h => fz2 h.1)]
+    have e : yT2.opened.length = 0 := rfl
+    rw [e] at hO
+    simp only [List.length_nil, Layout.rcIncMax, headroomIncs] at hL hcap ⊢
+    omega
+  · obtain rfl : x = yT3 := by cases hx; rfl
+    obtain ⟨rfl, rfl⟩ := cellsT_some hv
+    rw [hU 3 fz3] at hL
+    rw [ite_eq_right (fun h => fz3 h.1)]
+    have e : yT3.opened.length = 1 := rfl
+    rw [e] at hO
+    simp only [List.length_nil, Layout.rcIncMax, headroomIncs] at hL hcap ⊢
+    omega
+  · obtain rfl : x = yT4 := by cases hx; rfl
+    obtain ⟨rfl, rfl⟩ := cellsT_some hv
+    rw [l4] at hL
+    rw [ite_eq_right (fun h => by rw [s4] at h; exact absurd h.2 (by decide))]
+    have e : yT4.opened.length = 0 := rfl
+    rw [e] at hO
+    simp only [List.length_cons, List.length_nil, Layout.rcIncMax, headroomIncs] at hL hcap ⊢
+    omega
+  · simp [histT, History.cuts] at hx
+
+/-- **The budget across a thaw**, from its sized workload. -/
+theorem thaw_budget : EpisodeBudget literalWeight histT :=
+  episodeBudget_of_sized histT_count thaw_ticketMatch wT_coherent wT_one thawCredit thaw_entryFits
+    thaw_sized.1
 
 end LeanObjectModelTests.SizedHeadroom

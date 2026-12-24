@@ -29,10 +29,12 @@ checked add in flight: a stale check, an acquisition, a get's checked
 increment, the call's own add among them):
 - each cut's counts as witness modifications (`CutWitnessMatch`, the cut
   fields of `CallWitnessMatch`: lifetimes, current modifications, at most
-  one write between frozen counts);
+  one write between frozen counts; and a fresh lifetime for an address
+  allocated again);
 - each open ticket's witness record (`index`, kept while the ticket stays
-  open): its lifetime and amount, its thread for a stale check, its
-  landing, if recorded, after the cut's modification (`openRecord`);
+  open): its lifetime and amount, its thread for a stale check (the
+  call's incarnation for the call's ticket, `callActor`), its landing, if
+  recorded, after the cut's modification (`openRecord`);
 - distinct actors for distinct tickets open on one count at one cut
   (`openActors`);
 - each opening's record and lifetime, with the call's actor and observed
@@ -84,7 +86,9 @@ allocation at each cut (its lifetime `⟨a, birth k a⟩`), kept across a
 block where it is live both sides; the modification current at each cut,
 of the cut's count, not moving back across a block, and at most one past
 the pre-cut's between two frozen counts (`frozenWrites`, the
-`CallWitnessMatch` docstring). -/
+`CallWitnessMatch` docstring); and an address live again after a gap a
+fresh allocation, distinct from every earlier cut's (`freshLife`:
+`Lifetime` tells reused storage apart). -/
 structure CutWitnessMatch (h : History) (w : C11Witness) where
   /-- The allocation of an address at a cut. -/
   birth : Nat → Nat → Nat
@@ -101,6 +105,10 @@ structure CutWitnessMatch (h : History) (w : C11Witness) where
   frozenWrites : ∀ (k : Nat) (x : Snapshot) (b : Block) (a : Nat) (u v : Cell),
     h.cuts[k]? = some x → h.blocks[k]? = some b → x.live a = some u → b.post.live a = some v →
     Frozen u.rc → Frozen v.rc → modAt (k + 1) a ≤ modAt k a + 1
+  freshLife : ∀ (k : Nat) (x : Snapshot) (b : Block) (a : Nat) (v : Cell),
+    h.cuts[k]? = some x → h.blocks[k]? = some b → x.live a = none → b.post.live a = some v →
+    ∀ (j : Nat) (y : Snapshot) (u : Cell), j ≤ k → h.cuts[j]? = some y → y.live a = some u →
+      birth (k + 1) a ≠ birth j a
 
 /-- An address's lifetime at a cut. -/
 def CutWitnessMatch.life {h : History} {w : C11Witness} (m : CutWitnessMatch h w) (k a : Nat) :
@@ -121,7 +129,8 @@ premise, proved where it is used, the module docstring): the cuts matched
 mapped to a witness record (`index`, per cut: ticket identities may be
 reused), its lifetime and amount, its thread for a stale check, and its
 recorded landing, if any, after the cut's modification (`openRecord`),
-the record kept while the ticket stays open (`keep`); distinct tickets
+the call's ticket's record the call's incarnation's, open at entry or at
+the end included (`callActor`), the record kept while the ticket stays open (`keep`); distinct tickets
 open on one count at one cut of distinct actors (`openActors`); each
 opening's record at its post-cut, of the pre-cut's lifetime, the call's
 actor and observed count for a call check (`opening`); each landing's
@@ -138,6 +147,8 @@ structure TicketWitnessMatch (C : Context) (h : History) (w : C11Witness)
     ∃ c, w.checks[index k t]? = some c ∧ c.target = ⟨t.target, birth k t.target⟩ ∧
       c.amount = t.amount ∧ staleTidAgrees t c ∧
       ∀ p j, c.land = some (p, j) → modAt k t.target < j
+  callActor : ∀ (k : Nat) (x : Snapshot) (t : Ticket) (c : CheckedAdd), h.cuts[k]? = some x →
+    t ∈ x.opened → t.ofCall C.tid → w.checks[index k t]? = some c → c.actor = ⟨C.tid, incarnation⟩
   keep : ∀ (k : Nat) (x y : Snapshot) (t : Ticket), h.cuts[k]? = some x → h.cuts[k + 1]? = some y →
     t ∈ x.opened → t ∈ y.opened → index (k + 1) t = index k t
   openActors : ∀ (k : Nat) (x : Snapshot) (t u : Ticket) (c d : CheckedAdd), h.cuts[k]? = some x →
@@ -159,9 +170,11 @@ def frozenAtCut (h : History) (a k : Nat) : Prop :=
   ∃ x v, h.cuts[k]? = some x ∧ x.live a = some v ∧ Frozen v.rc
 
 open Classical in
-/-- **The start of the frozen stretch** ending at a cut (not trusted): the
-first cut of the run of frozen cuts of the address ending there (the cut
-itself when the one before is not frozen). -/
+/-- **The start of the frozen stretch** ending at a cut (not trusted): at
+a frozen cut, the first cut of the run of frozen cuts of the address
+ending there (the cut itself when the one before is not frozen). At an
+unfrozen cut it is not a stretch's start (after a frozen run it is that
+run's); its uses (`landedBlocks`, `Sized`) test that the cut is frozen. -/
 noncomputable def stretchStart (h : History) (a : Nat) : Nat → Nat
   | 0 => 0
   | k + 1 => if frozenAtCut h a k then stretchStart h a k else k + 1

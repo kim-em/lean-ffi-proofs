@@ -5195,15 +5195,21 @@ and its exit are on main.
     size it, since the 4094 landed incarnations and the open one exceed
     the budget before the last landing.
     A possible later theorem, for a tighter per-incarnation shape: given
-    per-actor program positions at each cut, and each open ticket's
-    source at or before the cut's modification, an actor whose landing
-    the stretch replayed has no ticket open there, so the landed and open
-    actors are disjoint. Neither fact follows from the replay and the
-    witness, so the match would have to supply both.
+    each open ticket's source at or before the cut's modification, an
+    actor whose landing the stretch replayed has no ticket open there, so
+    the landed and open actors are disjoint. `oneOpenCheck` orders the
+    two records. The open one cannot come first, since its landing is
+    after the cut (`openRecord`) and `Coherent` would put it before the
+    landed one's source. Coming second, its source is at or after the
+    earlier landing, inside the frozen stretch, where its check cannot
+    pass. No per-actor program position is needed. The source bound does
+    not follow from the replay and the witness, so the match would have
+    to supply it.
     Exit: a workload's selected executions each give a
     `TicketWitnessMatch` (SELECTED-EXECUTION's producer) and satisfy
-    `Sized` for its credits, so that `episodeBudget_of_sized` gives the
-    budget at the supplied spend; or a Kim-approved weaker statement.
+    `EntryFits` and `Sized` for its credits, so that
+    `episodeBudget_of_sized` gives the budget at the supplied spend; or a
+    Kim-approved weaker statement.
   - OP3-6b, pending Kim's decision: the budget as a premise of a run, and
     HEADROOM-INV (a run preserves `Headroom`) from it, over disciplined
     runs. That would read the budget at the real spend (the supplied
