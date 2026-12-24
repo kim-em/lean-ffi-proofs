@@ -681,6 +681,8 @@ their primitive's exact effect.
   the zero);
 - `freeState`/`freeFinal`: its block freed (`lean_del_object`,
   `Big/Div.c:2927`; `lean_dec_ref_cold`'s free, object.cpp:433-440);
+  the block's membership in the raw blocks is not asked here, the
+  cursor invariant supplying it (`GcdInvCore.retired`);
 - `adoptLtZero`: the `lt` result's slot 0 adopted fresh, an empty
   one-byte scalar array (`lean_byte_array_replicate(0, 0)`,
   object.cpp:2319-2325);
@@ -693,7 +695,9 @@ their primitive's exact effect.
 - `readopt`: the block re-adopted as the new state `(Y, rem)`;
 - `retireZero`/`linkZero`/`freeZero`: the final zero retired, its
   header word's low 48 bits set to the null link (object.cpp:317-351),
-  freed after the pair; the link is plain stores (`set_next`'s
+  freed after the pair (`freeZero`: the block's membership in the raw
+  blocks not asked, the cursor invariant supplying it,
+  `GcdInvCore.retired`); the link is plain stores (`set_next`'s
   `memcpy`s, object.cpp:317-327, by `push_back`, object.cpp:329-332),
   so no pending operation and no marking changed. -/
 def GcdActOp (A : AddrProfile) (tid : Nat) (hf : Nat → Nat) (g : GcdArgs) (W : List Nat)
