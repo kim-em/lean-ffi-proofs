@@ -374,20 +374,26 @@ theorem retainedUg {hf : Nat → Nat} (h40 : 1 ≤ hf 0x40) : StableReach hf κU
 theorem retainedU {hf : Nat → Nat} (h40 : 1 ≤ hf 0x40) : StableReach hf κU.g 0x180 :=
   .edge (o := refO 1 0x180) (retainedUg h40) rfl (by decide) trivial
 
-theorem discU {hf : Nat → Nat} (h40 : hf 0x40 = 1) (h1C0 : hf 0x1C0 ≤ 1)
-    (hne : ∀ q, q ≠ 0x40 → q ≠ 0x1C0 → hf q = 0) : Discipline QU hf κU :=
+/-- The active level protects `w`, retained by its frame (`p`'s and
+`g`'s slots). The frame is concrete: `p`, `g` and `r` are single-threaded,
+so `RunState.threadLocal_of_ofList` checks the frame's reach. -/
+theorem discUP : Discipline QU hfUP κU :=
   disc_gen ⟨globalCount_of_check (l := lU) (by decide), fun _ h => nomatch h⟩
-    (le_held_two (by omega) h1C0 hne) rfl rfl rfl (fun _ _ => rfl) (fun _ _ => rfl)
-    (fun _ h => by subst h; rfl) (fun _ _ h _ _ => by subst h; exact retainedU (by omega))
+    (le_held_two (by decide) (by decide) fun q e e' => by simp [hfUP, e, e'])
+    rfl rfl rfl (fun _ _ => rfl) (fun _ _ => rfl)
+    (fun _ h => by subst h; rfl) (fun _ _ h _ _ => by subst h; exact retainedU (by decide))
     (fun _ o h ho hu => by
       subst h; obtain rfl := pin (show κU.g.V.heap 0x180 = some (cO (-2)) from rfl) ho
       exact absurd hu (by decide))
 
-theorem discUP : Discipline QU hfUP κU :=
-  discU rfl (by decide) fun q e e' => by simp [hfUP, e, e']
-
 theorem discUN : Discipline QU hfUN κU :=
-  discU rfl (by decide) fun q e _ => by simp [hfUN, e]
+  disc_gen ⟨globalCount_of_check (l := lU) (by decide), fun _ h => nomatch h⟩
+    (le_held_two (by decide) (by decide) fun q e _ => by simp [hfUN, e])
+    rfl rfl rfl (fun _ _ => rfl) (fun _ _ => rfl)
+    (fun _ h => by subst h; rfl) (fun _ _ h _ _ => by subst h; exact retainedU (by decide))
+    (fun _ o h ho hu => by
+      subst h; obtain rfl := pin (show κU.g.V.heap 0x180 = some (cO (-2)) from rfl) ho
+      exact absurd hu (by decide))
 
 theorem wfU : VU.WF A rdU := BackedFixture.backedOf_wf (by decide) (by decide) (by decide)
 
