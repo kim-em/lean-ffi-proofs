@@ -140,7 +140,10 @@ Prerequisites, as on CI (`ubuntu-latest`):
   toolchain's `leanc` passes it). A macOS host does not qualify;
 - for `scripts/check.sh`, also Python 3.11 or later (`scripts/no-dependencies.py` reads
   `lakefile.toml` with `tomllib`), and `git` (the source audit lists the files with
-  `git ls-files`).
+  `git ls-files`);
+- for `scripts/check.sh`'s runtime source audit, a git checkout of
+  [leanprover/lean4](https://github.com/leanprover/lean4) holding the commit
+  `scripts/runtime_audit.pins` pins, named by `LOM_LEAN4_SRC` (below).
 
 Run the scripts from a checkout. They find the repository root themselves.
 
@@ -154,7 +157,8 @@ Run the scripts from a checkout. They find the repository root themselves.
   or deletion primitive must disagree with the model;
 - runs the fixtures and their self-tests;
 - runs the layout check and its self-test (`scripts/layout-check.sh`, below);
-- audits the sources for forbidden constructs, with the audit's self-test.
+- audits the sources for forbidden constructs, with the audit's self-test;
+- runs the runtime source audit and its self-test (`scripts/runtime_audit.py`, below).
 
 **The axiom check** selects declarations by their defining module's
 prefix, `LeanObjectModel` and `LeanObjectModelTests` (whole name
@@ -222,6 +226,26 @@ toolchain's clang under the extern profile's flags (GNU C17, `-O2
 -fPIC -DNDEBUG`, only the toolchain's own headers), and with the host's
 clang and gcc when installed. Its self-test perturbs one constant at a
 time and requires the check to fail.
+
+### The runtime source audit
+
+`LeanObjectModel/DecGrammar.lean` is a trusted reading of the runtime's
+decimal printing, citing the Lean, C and C++ sources by line.
+`scripts/runtime_audit.py` reads each cited range from the commit pinned in
+`scripts/runtime_audit.pins`, with `git show COMMIT:PATH`, and requires its
+digest to match. It also requires the Lean sources and `lean.h` to equal the
+installed toolchain's copies, every citation to lie in a pinned range, every
+pinned range to be cited, and a recorded review line for the pinned toolchain
+and commit. Set `LOM_LEAN4_SRC` to a checkout holding that commit, for example:
+
+```
+git init lean4 && git -C lean4 fetch --depth 1 https://github.com/leanprover/lean4 COMMIT
+LOM_LEAN4_SRC=$PWD/lean4 scripts/check.sh
+```
+
+Without `LOM_LEAN4_SRC` the audit fails. `LOM_AUDIT_OPTOUT=1` skips it, and
+`scripts/check.sh` then says so on its last line. Such a run is not evidence
+for a change to the pins or to the grammar.
 
 ## Using this package from `asm_extern`
 

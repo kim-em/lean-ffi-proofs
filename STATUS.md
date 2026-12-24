@@ -4910,6 +4910,9 @@ and its exit are on main.
   `lean.h` by each C compiler present.
 - `scripts/rc-codegen-check.sh`: the codegen check behind the `m_rc`
   premise (`docs/TRUST.md`), with its self-test.
+- `scripts/runtime_audit.py`: the decimal grammar's runtime citations
+  checked against the pinned Lean commit (`LOM_LEAN4_SRC`), with its
+  self-test.
 
 ## Open items
 
@@ -5040,7 +5043,9 @@ and its exit are on main.
       interface and sign theorem (`TempRunOn`, `TempRunOn.boundary_sign`).
       TEMPRUNS-WRITERS (below) stays open after it.
     - OP3-5-WRITERS: the excluded calls embedded as `TempRunOn` runs;
-      its exit condition is TEMPRUNS-WRITERS', which it closes.
+      its exit condition is TEMPRUNS-WRITERS', which it closes. In two
+      parts: OP3-5-WRITERS-DEC (done: `toDecimal`'s split path, below),
+      then OP3-5-WRITERS-GCD (the gcd loop's pair, next).
     - RELAXRF-DROP: the stale-read drop tests; waits on an open design
       question, pending Kim's ruling.
     - OP3-5-DEL: the call's own deletion (split deletion's start,
@@ -5395,7 +5400,50 @@ and its exit are on main.
   abstraction at a shared count, or the split release's `relCheck` and
   `relLand`, each padding fill `ScalarFillLab`'s start, stores and
   finish with no events) uses the existing arms.
+  Done inside OP3-5-WRITERS-DEC (owner: Interference): `toDecimal`'s
+  split path, for a shared argument. `LeanObjectModel/DecGrammar.lean`
+  (trusted) reads the path as a trace: the value's skeleton (`decSkel`,
+  its arithmetic mirrored from the pinned Lean source), each event
+  expanded to model edges matched exactly on the identities a cursor
+  binds, and the call's other work private edges of a closed form with
+  an effect frame, on one `GRunS.SeqOn` spine at `PhaseR × DecCursor`
+  (`DecTraceOn`). `scripts/runtime_audit.py` checks every cited runtime
+  range against the pinned commit (README.md, *The runtime source
+  audit*). Proved (`LeanObjectModel/DecEmbed.lean`): such a trace from a
+  state of the discipline, `a` borrowed (`0 < hf a`, `mine a = 0`) at a
+  thread-shared count, is a `TempRunOn` run at a closed log with the
+  matched actions' events (`DecTraceOn.embed`: the ownership provenance
+  for this call, every reference to `a` in its pairs from a logged
+  retain), ending with no writer, no release or checked increment of the
+  call's in flight and `mine a = 0`; and its residue's sign
+  (`DecTraceOn.sign`, `TempRunOn.boundary_sign` at `E = []`). Scope:
+  successful returns; the argument's release tests read the current
+  count (the stale relaxed reading is RELAXRF-DROP's); a positive-count
+  entry is TEMPRUN-UNSHARED's, the cold `lean_obj_once` path
+  DEC-RENDER-COLD's (below). TEMPRUNS-WRITERS stays open: the gcd loop's
+  pair is OP3-5-WRITERS-GCD's, which closes it.
   Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
+- TEMPRUN-UNSHARED (owner: Interference). `DecTraceOn.embed` and
+  `DecTraceOn.sign` take a thread-shared entry count
+  (`Layout.rcStuckSt < rc < 0`); no merged theorem covers the split path
+  from a positive-count, unshared entry. `DecTraceOn` exposes the lending
+  domain `Q₀` for it: at `Q₀ = fun b => Q b ∧ b ≠ a`, the call's own
+  edges read `a` as lent. Exit condition: a sign theorem for the split
+  path's trace from a positive-count unshared entry, sequential or via a
+  model change, or a Kim ruling that it is out of scope. The planned
+  route needs no trusted change: from a sequential run (every step the
+  call's) at a positive count within `TempSafeRc`, no skip on `a` is
+  logged, its count stays positive and its ledger entries stay as they
+  were (`DecTraceOn.unshared_noSkips`, a proof-only follow-up). Whether
+  it blocks milestone 5 is an open scope question pending Kim's ruling.
+- DEC-RENDER-COLD (owner: Interference). `DecTraceOn` reads the warm
+  path: `Nat.reprFast`'s lazy globals initialized (its once cells,
+  Repr.c:1867-1883). Every program takes the cold path on its first
+  call, where `lean_obj_once_cold` (object.cpp:2597-2605) runs the
+  initializer under a lock and marks the result persistent, a step no
+  `DecPriv` form admits. Exit condition: a model of the cold
+  `lean_obj_once` path, or a Kim ruling that it is out of scope. The
+  working aim is the model.
 - TEMPRUNS-SPARE (owner: Interference). A coverage gap, not a
   soundness gap: `TempRunS` cannot label a whole drop of a reference to
   `a` the call holds beyond its open temporaries **as spare**, with the

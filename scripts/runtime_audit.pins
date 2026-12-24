@@ -1,0 +1,35 @@
+# The runtime source ranges the decimal split path's trusted grammar cites
+# (LeanObjectModel/DecGrammar.lean; docs/TRUST.md), checked by scripts/runtime_audit.py.
+# A changed row is a review signal: re-read the cited range against the trusted
+# definitions that cite it (the script's SITES), then update the `review` line.
+# Rows: site origin path first-line last-line sha256-of-those-lines.
+# origin `toolchain-lean` is also compared with the installed toolchain's copy.
+toolchain leanprover/lean4:v4.38.0-rc1
+commit 4b0b4e960f459d46bcc702df65fcda065cba602f
+review leanprover/lean4:v4.38.0-rc1 4b0b4e960f459d46bcc702df65fcda065cba602f bootstrap-C-and-release-IR
+dec.export toolchain-lean src/Init/Data/Nat/BigRuntime.lean 453 454 786f56f757043642f7d96a8456ac088b3036437f15442ab5cc3a88cb0320bdd7
+dec.exportRetain upstream-git stage0/stdlib/Init/Data/Nat/BigRuntime.c 8063 8073 8d06a27600c3d3ab7f5c38a6eea37afdb07a4841d09aa1c7a718d92e7d9e8035
+dec.maxBytes toolchain-lean src/Init/Data/Nat/Big/Basic.lean 50 51 cf43c2b6230441cb891390ea855d1cc9e87dcf218e331eda30ce7f1e038576e1
+dec.limbs toolchain-lean src/Init/Data/Nat/Big/Basic.lean 93 93 91772ff21cc6f9a0aef69dc561610a66e2ce345908b8181d9a56793f3a6a41f4
+dec.chunksLoop toolchain-lean src/Init/Data/Nat/Big/Basic.lean 681 690 3bf28ffb77ed18523cb0ff6a94e1da0f9e76a43670f3005a0f0793c52ef6c6c9
+dec.divModDispatch toolchain-lean src/Init/Data/Nat/Big/Div.lean 305 308 f9cd44afcb45fe1762b33e926b4db38d2108a6cf2ea5bce65b303ce522d9b2b6
+dec.printing toolchain-lean src/Init/Data/Nat/Big/Div.lean 344 383 727e251ebf3a3a28edd2a452cddeed711add46e766272ee5a7a6cb3a16c5d44e
+dec.splitDigits toolchain-lean src/Init/Data/Nat/Big/Div.lean 347 348 c26169723cb5a77b9b2c22540a7fd681884a071adf19fdd3a5e657a489119b5d
+dec.pows toolchain-lean src/Init/Data/Nat/Big/Div.lean 350 356 f143da281f77759f74e647b717d37363dae636e97f4750b61b01702a4561c9f5
+dec.dropDividendKnuth upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 1899 1902 1baad9d83fd110f41aaf6a7a3fd0d0cd41188fec66963280b4c3befb995542dc
+dec.dropDividendNewtonDown upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2338 2386 d860b09a4172afae55e1b149520ce8258bcc257a7960e28f45e3176b7d4d2b56
+dec.dropDividendNewtonUp upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2675 2744 0eb1cd61bdd83c4497a47f1e9036288aeb4961c56ae5b1ef2f6c2ff80c8551b5
+dec.zeroPair upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 1973 1982 0cbe3b41e9a6c91851a4d64e348d843d96db3f247931b23ef2cf4fbc28acb99f
+dec.zeroNode upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3404 3439 27714eec7f0880c523962861f92c2c208b219b7044bfe2d6daa3a3838fe0f1e6
+dec.rootAcc upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3474 3478 b71592d804917bd6629d4b33e0d24239cd11fc487bb2d9c518ed2b93fb5dd98b
+dec.leafDrop upstream-git stage0/stdlib/Init/Data/Nat/Big/Basic.c 4119 4122 2eaea42784fe8a9691d01f9bcca8dd8bf49227d9c8bc60cb016b89c9d30e085a
+dec.leafPair upstream-git stage0/stdlib/Init/Data/Nat/Big/Basic.c 4204 4207 a1cad1f9c01a318c4b57884efc3a9ee7a585354384e4e3539018e962624b8ad3
+dec.renderOnce upstream-git stage0/stdlib/Init/Data/Repr.c 1867 1883 79dbf1cae76a9fc23b1be98c82e99c801cc96b21714978860d56e000fada893d
+dec.childDec upstream-git src/runtime/object.cpp 340 351 8deb0cb3990daa42e436ca27c38e1f8d783bfc4617c56468962a9641152a5643
+dec.delCore upstream-git src/runtime/object.cpp 433 439 79663f8f89fba3dd286f357a925663399946ccc775719690b6593fce69915da3
+dec.zeroAlloc upstream-git src/runtime/object.cpp 2319 2325 e54a8de8a4046556870dc39f5a444adca9e93e5cb94d92eaa5b69c885de615d9
+dec.mkArray upstream-git src/runtime/object.cpp 2402 2421 19c29a10eb12de5003ddb9f8331359982c7c930cb83f7b526a6c94386a31bc11
+dec.onceCold upstream-git src/runtime/object.cpp 2597 2605 68846b3032d40b8aae2e41478c34d7de493e573951303d8256f6c3c01e56c27b
+dec.incRefN toolchain-lean src/include/lean/lean.h 722 743 d583f33fa9d46877bfb2268452a63c92a0f73e5348e6b23d5c0d5852d3319063
+dec.decRef toolchain-lean src/include/lean/lean.h 749 758 7eb4fbc19235ca847790fa1d50d33054305c08420fffc8be6289f97d638f77c7
+dec.allocArray toolchain-lean src/include/lean/lean.h 1047 1052 96e23aaca4fec4ab8e3133ead8b79e379f0b836338c8020e07a19c81f08d94b0

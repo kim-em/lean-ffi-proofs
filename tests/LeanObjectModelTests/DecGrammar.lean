@@ -1,0 +1,234 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import LeanObjectModel
+
+/-!
+# Tests for the decimal split path's trace grammar (OP3-5-WRITERS-DEC)
+
+`LeanObjectModel/DecGrammar.lean`:
+- **The skeleton on concrete values**, by kernel evaluation:
+  - `2^15296` (240 limbs): a tracked zero quotient at the top level, then
+    the remainder (the dividend itself) consumed by the next split, its
+    chunks `⌈4605 / 9⌉ = 512`, no padding;
+  - `3 * 10^4000` (208 limbs): the dividend consumed at the top, chunks
+    `⌈4001 / 9⌉ = 445`, 384 padding zeros;
+  - the chunk counts of `chunksLoop` at a few values, and the power table.
+- **The tracked root leaf** (the byte guard failing at the top, which no
+  value can be evaluated at): its pair `(a, acc)`, retirement, free and
+  drop, then its fill.
+- **Expansions**: every skeleton has one (`expandWhole`), and every
+  expansion has exactly one action of each kind per event
+  (`DecEvsExp.count_*`), so a word with an extra checked retain, an
+  omitted slot-0 drop of the zero, a fill with one store too few or too
+  many, or a landing without its check is no expansion.
+- **Actions and private edges, negatively**: a zero pair with its slots
+  swapped, a fill or pair adopted at an address already live, a private
+  edge spending a reference to `a` or changing its count or a field
+  naming it, a result present before the run: none is admitted.
+-/
+
+namespace LeanObjectModel.DecGrammarTests
+
+open LeanObjectModel
+
+set_option exponentiation.threshold 20000
+
+/-! ## The skeleton on concrete values -/
+
+/-- The events of a skeleton other than its fills. -/
+def nonFill (es : List DecEv) : List DecEv :=
+  es.filter fun e => match e with | .fill _ => false | _ => true
+
+/-- The fills' sizes. -/
+def fills (es : List DecEv) : List Nat :=
+  es.filterMap fun e => match e with | .fill n => some n | _ => none
+
+example : decLimbs (2 ^ 15296) = 240 := by decide +kernel
+example : decSplitDigits ≤ decLimbs (2 ^ 15296) := by decide +kernel
+example : (decPows (decLimbs (2 ^ 15296)) 64 [10 ^ 9]).length = 10 := by decide +kernel
+
+example : decChunks 0 = 0 := by decide +kernel
+example : decChunks 7 = 1 := by decide +kernel
+example : decChunks (10 ^ 9) = 2 := by decide +kernel
+example : decChunks (10 ^ 18) = 3 := by decide +kernel
+example : decChunks (10 ^ 40) = 5 := by decide +kernel
+
+/-- `2^15296`: a zero quotient at the top, tracked, then the dividend
+consumed by the split below. -/
+example : nonFill (decSkel (2 ^ 15296)) =
+    [.retainA .export, .allocAcc, .allocZero, .adoptPair .basecaseLt, .retainZero,
+     .retainA .remProj, .retirePair .basecaseLt, .dropZeroSlot, .dropA .pairSlot1,
+     .freePair .basecaseLt, .dropZeroProj, .dropA .dividend] := by decide +kernel
+
+example :
+    let pows := decPows (decLimbs (2 ^ 15296)) 64 [10 ^ 9]
+    (decRecSkel pows pows.length (2 ^ 15296) 0 0 true).2 = 512 := by decide +kernel
+
+example : (fills (decSkel (2 ^ 15296))).sum = 0 := by decide +kernel
+
+/-- `3 * 10^4000`: the dividend consumed at the top. -/
+example : nonFill (decSkel (3 * 10 ^ 4000)) = [.retainA .export, .allocAcc, .dropA .dividend] := by
+  decide +kernel
+
+example :
+    let pows := decPows (decLimbs (3 * 10 ^ 4000)) 64 [10 ^ 9]
+    (decRecSkel pows pows.length (3 * 10 ^ 4000) 0 0 true).2 = 445 := by decide +kernel
+
+example : (fills (decSkel (3 * 10 ^ 4000))).sum = 384 := by decide +kernel
+
+/-! ## The tracked root leaf -/
+
+/-- Where the guard fails at a level, a tracked call is the leaf: the
+loop pair `(a, acc)` adopted, retired and freed, `a` dropped, then the
+fill. -/
+theorem trackedLeaf (pows : List Nat) (i x len acc : Nat) (h : ¬ decGuard pows i x) :
+    decRecSkel pows (i + 1) x len acc true =
+      ([.adoptPair .chunksLoop, .retirePair .chunksLoop, .freePair .chunksLoop, .dropA .leaf,
+        .fill ((acc + len) - (acc + decChunks x))],
+       acc + decChunks x + ((acc + len) - (acc + decChunks x))) := by
+  simp [decRecSkel, h, decRecSkel.decLeaf]
+
+/-- An untracked leaf is its fill alone. -/
+theorem freshLeaf (pows : List Nat) (x len acc : Nat) :
+    (decRecSkel pows 0 x len acc false).1 = [.fill ((acc + len) - (acc + decChunks x))] := by
+  simp [decRecSkel, decRecSkel.decLeaf]
+
+/-! ## Expansions -/
+
+/-- Each event's whole-step expansion. -/
+def expandWhole : DecEv → List DecAct
+  | .retainA _ => [.incImm]
+  | .dropA site => [.decWhole site]
+  | .allocAcc => [.accAlloc]
+  | .allocZero => [.zeroAlloc]
+  | .adoptPair site => [.adoptPair site]
+  | .retainZero => [.zeroInc]
+  | .dropZeroSlot => [.zeroDecSlot]
+  | .dropZeroProj => [.zeroDecProj]
+  | .retirePair _ => [.retirePair]
+  | .freePair _ => [.freePair]
+  | .fill n => .fillAlloc n :: .fillStart :: List.replicate n .fillStore ++ [.fillFinish]
+
+theorem expandWhole_exp (e : DecEv) : DecEvExp e (expandWhole e) := by
+  cases e <;> constructor
+
+theorem expandWhole_evs (es : List DecEv) : DecEvsExp es (es.flatMap expandWhole) := by
+  induction es with
+  | nil => exact .nil
+  | cons e es ih => exact .cons (expandWhole_exp e) ih
+
+/-- Every skeleton has an expansion. -/
+theorem expands_whole (x : Nat) : DecExpands x ((decSkel x).flatMap expandWhole) :=
+  expandWhole_evs _
+
+/-- The number of events of a kind. -/
+def evCount (P : DecEv → Bool) (es : List DecEv) : Nat := (es.filter P).length
+
+/-- The number of actions of a kind. -/
+def actCount (P : DecAct → Bool) (w : List DecAct) : Nat := (w.filter P).length
+
+theorem actCount_append (P : DecAct → Bool) (u v : List DecAct) :
+    actCount P (u ++ v) = actCount P u + actCount P v := by
+  simp [actCount, List.filter_append]
+
+/-- An expansion has one slot-0 drop of the zero per such event. -/
+theorem DecEvsExp.count_zeroDecSlot {es : List DecEv} {w : List DecAct} (h : DecEvsExp es w) :
+    actCount (· == .zeroDecSlot) w = evCount (· == .dropZeroSlot) es := by
+  induction h with
+  | nil => rfl
+  | cons he _ ih =>
+    rw [actCount_append, ih]
+    cases he <;> simp [actCount, evCount] <;> omega
+
+/-- An expansion has one landing of a checked retain at most per retain of `a`,
+and one checked test per landing. -/
+theorem DecEvsExp.count_incLand {es : List DecEv} {w : List DecAct} (h : DecEvsExp es w) :
+    actCount (· == .incLand) w = actCount (· == .incCheck) w ∧
+      actCount (· == .incLand) w ≤ evCount (fun e => match e with | .retainA _ => true | _ => false) es := by
+  induction h with
+  | nil => exact ⟨rfl, Nat.le_refl _⟩
+  | cons he _ ih =>
+    rw [actCount_append, actCount_append]
+    cases he <;> simp [actCount, evCount] at ih ⊢ <;> omega
+
+/-- An expansion has, per fill of `n`, exactly `n` stores. -/
+theorem DecEvsExp.count_fillStore {es : List DecEv} {w : List DecAct} (h : DecEvsExp es w) :
+    actCount (· == .fillStore) w = (fills es).sum := by
+  induction h with
+  | nil => rfl
+  | cons he _ ih =>
+    rw [actCount_append, ih]
+    cases he <;> simp [actCount, fills]
+
+/-- An expansion of `2^15296`'s skeleton has one slot-0 drop of the zero,
+so a word omitting it is none. -/
+example (w : List DecAct) (h : DecExpands (2 ^ 15296) w) : actCount (· == .zeroDecSlot) w = 1 := by
+  rw [DecEvsExp.count_zeroDecSlot h]; decide +kernel
+
+/-- `3 * 10^4000`'s expansions have exactly its 384 padding stores: a fill
+with a store too few or too many is none. -/
+example (w : List DecAct) (h : DecExpands (3 * 10 ^ 4000) w) : actCount (· == .fillStore) w = 384 := by
+  rw [DecEvsExp.count_fillStore h]; decide +kernel
+
+/-- A single retain has no expansion with two landings (an extra checked
+retain). -/
+example : ¬ DecEvsExp [.retainA .export] [.incCheck, .incLand, .incCheck, .incLand] := by
+  intro h
+  have := (DecEvsExp.count_incLand h).2
+  simp [actCount, evCount] at this
+
+/-- Nor one with a landing and no check. -/
+example : ¬ DecEvsExp [.retainA .export] [.incLand] := by
+  intro h
+  have := (DecEvsExp.count_incLand h).1
+  simp [actCount] at this
+
+/-! ## Actions and private edges, negatively -/
+
+variable {A : AddrProfile} {tid a : Nat} {hf : Nat → Nat} {W : List Nat} {φ φ' : PhaseR}
+  {c p : Nat → Nat} {s s' : RunState} {cur cur' : DecCursor}
+
+/-- The zero pair's fields are `[zero, a]`: one adopted with its slots
+swapped is no `adoptPair .basecaseLt`, at a zero other than `a`. -/
+example (q z : Nat) (h : ObjHdr) (hz : cur.zero = some z) (hza : z ≠ a)
+    (hq : s'.g.V.heap q = some (h, .ctor [a, z] [])) :
+    ¬ (DecActOp A tid a hf W φ c p s s' φ' cur cur' (.adoptPair .basecaseLt) ∧
+      cur'.pair = some (.live .basecaseLt q)) := by
+  rintro ⟨⟨-, -, -, -, -, -, q', z', h', hz', hp, ⟨-, -, hq'⟩, -⟩, hp'⟩
+  rw [hp] at hp'; cases hp'
+  rw [hz] at hz'; cases hz'
+  rw [hq] at hq'
+  simp at hq'
+  exact hza hq'.2.1.symm
+
+/-- A fill destination already live is no fill's adoption. -/
+example (n : Nat) (o : Obj) (hlive : ∀ dst, s.g.V.heap dst = some o) :
+    ¬ DecActOp A tid a hf W φ c p s s' φ' cur cur' (.fillAlloc n) := by
+  rintro ⟨-, -, -, -, -, -, dst, h, -, ⟨-, hnone, -⟩, -⟩
+  rw [hlive dst] at hnone; cases hnone
+
+/-- A private edge spends no reference to `a`, and leaves its count and
+every field naming it. -/
+example {Q₀ : Nat → Prop} (h : DecPriv A Q₀ tid a W cur c p s s') :
+    c a = 0 ∧ s'.g.V.heap a = s.g.V.heap a ∧
+      ∀ (y i : Nat), ((s'.g.V.heap y).bind fun o => o.2.fields[i]?) = some a ↔
+        ((s.g.V.heap y).bind fun o => o.2.fields[i]?) = some a :=
+  ⟨h.2.2.2.2.2.1.1, h.2.2.2.2.2.1.2.2.1, h.2.2.2.2.2.2.2.1⟩
+
+/-- A private edge is never taken with a landing next (inside a split
+retain or release). -/
+example {Q₀ : Nat → Prop} (rest : List DecAct) (hr : cur.rest = .incLand :: rest) :
+    ¬ DecPriv A Q₀ tid a W cur c p s s' := fun h => (h.1 rest).1 hr
+
+/-- A result present at every cut of the run is no result of it. -/
+example (s₀ : RunState) (tr : List RunStep) (r x : Nat)
+    (h : ∀ j, j ≤ tr.length → ((RunStep.last s₀ (tr.take j)).g.V.heap r).isSome) :
+    ¬ DecReturn s₀ tr r x := by
+  rintro ⟨⟨k, st, hk, -, hnone, -⟩, -⟩
+  have hk' : k < tr.length := (List.getElem?_eq_some_iff.mp hk).1
+  have := h k (Nat.le_of_lt hk')
+  rw [hnone] at this; cases this
+
+end LeanObjectModel.DecGrammarTests

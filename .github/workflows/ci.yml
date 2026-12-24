@@ -32,7 +32,21 @@ jobs:
           path: .lake
           key: lake-${{ hashFiles('lean-toolchain', 'lakefile.toml') }}-${{ hashFiles('**/*.lean') }}
           restore-keys: lake-${{ hashFiles('lean-toolchain', 'lakefile.toml') }}-
+      # The runtime source audit reads the decimal grammar's cited ranges from
+      # the pinned Lean commit (scripts/runtime_audit.pins): fetch exactly that
+      # commit, by its full SHA, not a branch or a tag.
+      - name: Fetch the pinned Lean sources
+        run: |
+          commit=$(sed -n 's/^commit \([0-9a-f]\{40\}\)$/\1/p' scripts/runtime_audit.pins)
+          test -n "$commit"
+          git init -q "$RUNNER_TEMP/lean4"
+          git -C "$RUNNER_TEMP/lean4" fetch -q --depth 1 https://github.com/leanprover/lean4 "$commit"
+          git -C "$RUNNER_TEMP/lean4" cat-file -e "$commit^{commit}"
+          echo "LOM_LEAN4_SRC=$RUNNER_TEMP/lean4" >> "$GITHUB_ENV"
       # The library, the `deriving LeanRepr` handler and the tests, the
-      # axiom check with its self-test, the fixtures, and the source audit.
+      # axiom check with its self-test, the fixtures, the source audit, and
+      # the runtime source audit (never opted out here).
       - name: Check
+        env:
+          LOM_AUDIT_OPTOUT: "0"
         run: scripts/check.sh
