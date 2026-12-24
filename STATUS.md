@@ -5423,9 +5423,12 @@ and its exit are on main.
   actions' events (`DecTraceOn.embed_disc`: the ownership provenance for
   this call, every reference to `a` in its pairs from a logged retain),
   ending with no writer, no release or checked increment of the call's
-  in flight and `mine a = 0`, and its residue has the sign
-  (`DecTraceOn.sign`, `TempRunOn.boundary_sign` at `E = []`); both need
-  the discipline alone. From a state also laid out and with well-formed
+  in flight and `mine a = 0`, and its residue is signed
+  (`DecTraceOn.sign`, `TempRunOn.boundary_sign` at `E = []`: the logged
+  skips ordered, the skipped retains at most the skipped drops, the
+  residue's ledger at `a` their difference); both assume `DisciplineS`
+  at the empty writer index, `Q a` and `mine a = 0`, and no layout or
+  token premise. From a state also laid out and with well-formed
   tokens, every cut is of the discipline, laid out but for the call's
   bound fill destination between its adoption and its writer's start,
   and token-sound (`DecTraceOn.embed`, `DecCuts`): the states at which
@@ -5436,8 +5439,8 @@ and its exit are on main.
   (below). TEMPRUNS-WRITERS stays open: the gcd loop's
   pair is OP3-5-WRITERS-GCD's, which closes it.
   Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
-- TEMPRUN-UNSHARED (owner: Interference). `DecTraceOn.embed` and
-  `DecTraceOn.sign` are stated at `Q₀ = Q`; no merged theorem covers the
+- TEMPRUN-UNSHARED (owner: Interference). `DecTraceOn.embed_disc`,
+  `DecTraceOn.embed` and `DecTraceOn.sign` are stated at `Q₀ = Q`; no merged theorem covers the
   split path from a positive-count, unshared entry, at which the call's
   own edges read `a` as lent. `DecTraceOn` exposes the lending domain
   `Q₀` for it: `Q₀ = fun b => Q b ∧ b ≠ a`. Exit condition: a sign theorem for the split

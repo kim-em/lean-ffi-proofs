@@ -11,7 +11,8 @@ public import LeanObjectModel.Repr.Objects
 # The decimal split path's trace grammar (OP3-5-WRITERS-DEC)
 
 `Nat.repr` of a big `Nat` `x` with at least `decimalSplitDigits` (160)
-digits runs `Lean.Runtime.Big.toDecimal`'s split path
+64-bit limbs (`a.n`: the constant is named for digits, `Div.lean:347-348`,
+`Div.lean:380`) runs `Lean.Runtime.Big.toDecimal`'s split path
 (`src/Init/Data/Nat/Big/Div.lean:344-383` at the pinned toolchain,
 `scripts/runtime_audit.pins`): the power table `decimalPows`, then
 `chunksRec` over it, splitting by `divMod` down to `chunksPadded` leaves,
@@ -48,18 +49,29 @@ lazy global initialized (the warm path, `Repr.c:1867-1883`: the cold
 edges read against: `Q₀ = Q` for a shared argument, `Q₀ = fun b => Q b ∧
 b ≠ a` reading `a` as lent to the call (`Q ∖ {a}`).
 
-The arms are intended exact only at states of the discipline that are
-laid out (but for the call's bound fill destination, between its
-adoption and its writer's start, whose size word is already its length),
-with well-formed tokens (`DisciplineS ∧ DecLaid ∧ TokensOK`), together
-with the cursor's invariant. At other states they may admit steps the
-runtime does not take. No theorem uses those steps: `DecTraceOn.embed`
-takes the invariants at entry and proves they are carried along the run.
-(`DecTraceOn.embed` takes `DisciplineS`, `DecLaid` at the start cursor
-and `TokensOK` at entry and concludes them before and after every edge,
-`DecCuts`; `DecTraceOn.embed_disc` and `DecTraceOn.sign` need the
-discipline alone.) The cursor's invariant (`DecRoles`) is a conjunct of every own edge of
-the trace (`DecStep`); the other threads' edges keep the cursor.
+The arms are intended exact only at the states the embedding reaches:
+states of the discipline that are laid out (but for the call's bound
+fill destination, between its adoption and its writer's start, whose
+size word is already its length), with well-formed tokens (`DisciplineS
+∧ DecLaid ∧ TokensOK`, `DecCutWF`), together with the cursor's invariant
+`DecInv` (not trusted; proved carried along the run), which includes the
+bound zero's shape (`DecInv.zeroShape`: an empty scalar array, `.sarray
+0 []`, of tag `Layout.tagScalarArray` and `other = 1`) and the bound
+fill destination's capacity and size word, both its length
+(`DecInv.fillShape`, from its adoption to its writer's finish). At other
+states they may admit steps the runtime does not take. A split check
+(`incCheck`) is `PendStepX.staleCheck`'s: the model records that the
+check passed in its band, not which earlier count it read. The theorems
+start from a matched trace at `Q₀ = Q`. `DecTraceOn.embed_disc` (the
+embedding) and `DecTraceOn.sign` (its residue: the logged skips ordered,
+the skipped retains `i` at most the skipped drops `d`, the residue's
+ledger at `a` exactly `d - i`) assume `DisciplineS` at the empty writer
+index, `Q a` and `s₀.mine a = 0`, and no layout or token premise.
+`DecTraceOn.embed` assumes also `DecLaid` at the start cursor and
+`TokensOK`, and concludes `DecCutWF` before and after every edge
+(`DecCuts`). `DecRoles` is a precondition of each own edge (`DecStep`);
+`DecInv` is the proof's, maintained separately; the other threads' edges
+keep the cursor.
 
 The definitions are trusted (docs/TRUST.md).
 -/
