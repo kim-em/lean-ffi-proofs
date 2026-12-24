@@ -5482,8 +5482,11 @@ and its exit are on main.
   `LeanObjectModel/SeqWF.lean`, not trusted): such a trace (at `Q₀ =
   Q`) from a state of the discipline, `a` protected and the call holding
   none of it, is a `TempRunOn` run at a closed log with the matched
-  actions' events (`DecTraceOn.embed_disc`: the ownership provenance for
-  this call, every reference to `a` in its pairs from a logged retain),
+  actions' events (`DecTraceOn.embed_disc`: the decimal path's run
+  embeds in a labelled temporary run whose log is the matched actions'
+  events, balanced (`tempExcess = 0`), ending with no writer, the call
+  holding no reference to `a` and its entry closed; it states no
+  ownership provenance, which is DEC-PROVENANCE's, below),
   ending with no writer, no release or checked increment of the call's
   in flight and `mine a = 0`, and its residue is signed
   (`DecTraceOn.sign`, `TempRunOn.boundary_sign` at `E = []`: the logged
@@ -5562,6 +5565,22 @@ and its exit are on main.
   one at the lent reading (Q₀ = fun b => Q b ∧ b ≠ a) applying
   DecTraceOn.unshared_sign/unshared_sign_env, or a written argument why
   it is infeasible and what replaces it.
+- DEC-PROVENANCE (owner: SC). The ownership provenance for the decimal
+  split path's embedding. `DecTraceOn.embed_disc` concludes only that
+  the run embeds (`∃ log, DecEmbedded …`); it does not state where the
+  references to `a` in the call's holders come from. docs/TRUST.md's
+  `TempRunOn` row makes this an obligation: "that the surveyed calls'
+  embeddings attribute all-temporary (an ownership-provenance
+  invariant) is an obligation of TEMPRUNS-WRITERS' exit condition",
+  and the decimal path is one of the surveyed calls. So this item is
+  required for milestone 5, not optional. Exit condition: a
+  `DecTraceOn.holders_charged` stating the provenance parts that apply:
+  (1) every reference to `a` in a tracked holder is charged to a logged
+  retain, and (3) the retained heap result's reference stays outside
+  those holders. Part (2), aliased operand slots each charged,
+  does not apply: the decimal path has one operand, so its slots do not
+  alias. Taken up after OP3-5-WRITERS-GCD's `holders_charged`, reusing
+  that proof's shape.
 - DEC-RENDER-COLD (owner: Interference). `DecTraceOn` reads the warm
   path: `Nat.reprFast`'s lazy globals initialized (its once cells,
   Repr.c:1867-1883). Each once cell is cold until its first use: a call
