@@ -21,7 +21,11 @@ actor and program position of the write when it is one of a checked
 add's), and the passed checked adds (`CheckedAdd`): the actor, the
 lifetime, the amount, the check's program position, the modification
 its test read (`source`, an index in that lifetime's order) and, when it
-landed, its RMW's program position and modification index. Two laws:
+landed, its RMW's program position and modification index. It is a
+partial witness: its laws constrain the recorded checks only, and see a
+prior write of the actor's only when the modification names it (its
+`writer`); nothing here shows the records cover every read or every
+write of a run. Two laws:
 - **`Coherent`**: C11 coherence on one location, the fragment the
   theorem needs (N1570 §5.1.2.4, §7.17.3, on the relaxed `m_rc` of
   docs/TRUST.md's atomic-count row): the test read a count above

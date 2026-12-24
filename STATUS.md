@@ -5090,20 +5090,22 @@ and its exit are on main.
     actor (a thread incarnation) lands at most one checked add in each
     frozen episode. `EpisodeReplay` (trusted,
     `LeanObjectModel/EpisodeReplay.lean`): `Replay`, a count history
-    replaying a run, in which the call's own steps correspond to the
-    runtime's operations and the other threads' are existential. A
+    replaying a run, in which the call's own steps are attributed to its
+    operations' model edges (not checked against the program order it
+    runs) and the other threads' are existential. A
     check's observed count is constrained only to pass; per-actor read
     coherence is the witness's (`ActorWitness.Coherent`), and the replay
     is not linked to the witness. The writer sequence keeps `GRunS.Seq`'s
     over-approximation (no `GRunS.AdoptTie`). Also `EpisodeBudget`,
     the episode budget, a workload premise as `Headroom` is. The entry
     spend is caller-supplied, at least its deficit (`Snapshot.ofDeficit`
-    is the least entry assignment). Proved, with weights covering each
-    ticket's amount: the landing guard and every landing in band; the
-    `GRunS.Seq` witness recovered from a replay whose landings are in
-    band; and `Headroom` at every cut (`headroomAt`, with the literal
-    weights, `DisciplineS` at entry, `Q₀` within `Q` with a positive
-    caller count on `Q \ Q₀`, and `ReleaseLedger`). The actor bound does not imply the
+    is the least entry assignment). Proved: for a `CountReplay` under
+    `EpisodeBudget` with weights covering each ticket's amount, the
+    landing guard and every landing in band; for a `Replay` with its
+    landings in band (`LandingInBand`), the `GRunS.Seq` witness; and for
+    a `Replay` under `EpisodeBudget literalWeight`, with `DisciplineS` at
+    entry, `Q₀` within `Q` with a positive caller count on `Q \ Q₀`, and
+    `ReleaseLedger`, `Headroom` at every cut (`headroomAt`). The actor bound does not imply the
     budget: it bounds each incarnation, not how many there are.
   - REPLAY-READS (owner: HKEEP, the OP3-6a worker): tie the replay's
     call checks to the witness. `Replay`'s `.check r` constrains the

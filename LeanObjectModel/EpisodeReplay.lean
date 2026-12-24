@@ -28,18 +28,25 @@ operations it is; the step is then that operation's model edge
 block's motion (`EnvImage`). The count history is a replay
 (`CountReplay`): each block moves the snapshot as `Move.replay` admits.
 
-**The call's own steps correspond to the runtime; the other threads'
-are existential.** The call's labels are its operations as the program
-runs them: a passed check opens one ticket (`.check`), its landing (the
+**The call's own steps are attributed to its operations' model edges;
+the other threads' are existential.** Each label names which of the
+call's operations a step is and requires that operation's model edge (a
+model-edge attribution, not a check that the steps follow the program
+order the call runs: with no ticket of the call's open, `.writer` may,
+for instance, start a second fill while the first is unfinished): a
+passed check opens one ticket (`.check`), its landing (the
 `fetch_sub`, its result the wrapped subtraction of the ticket's amount,
 `RawLand`) is the call's next own step (`CallImage`'s first clause, the
 runtime's `lean_inc_ref_n`, lean.h:733-739); a zero-size call never
 opens a ticket (`.zero`, when supplied, is an effect annotation: the
 step's effect is `lean_inc_ref_n(a, 0)`'s and the count it found admits
 the path, not evidence of which primitive took it; `.ordinary` also
-admits the step); a copy or fill's steps are `.writer` (`.ordinary` and
-`.zero` admit no step with one of the call's writers in flight before
-or after it, so a writer's start is `.writer` too). What the labels
+admits the step); a copy or fill's start, stores, finish and
+settlement without a ticket are `.writer` (`.ordinary` and `.zero` admit
+no step with one of the call's writers in flight before or after it, so
+a writer's start is `.writer` too), and its passed increment checks and
+their landings `.check` and `.land`, the ticket's origin the writer's
+slot. What the labels
 do not tie down: a check's observed count (`.check r`) is constrained
 only to pass (`isUnstuckMt r`), not to be a value the call could have
 read; per-actor read coherence is the separate witness's
