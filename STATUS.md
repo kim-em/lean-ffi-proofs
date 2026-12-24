@@ -5181,7 +5181,12 @@ and its exit are on main.
   (`Init/Data/ByteArray/Extra.lean:76`). Exit condition: the excluded
   calls representable at `cw ≠ ⊥` (the call's fill a writer of the
   call's, `GRunS.Seq` from its start), and `TempRunS.boundary_sign`
-  restated or extended for them. Re-check trigger: the modelled runtime
+  restated or extended for them, with an ownership-provenance invariant
+  for the call embeddings: each reference to `a` put in a tracked holder
+  comes from a logged retain, including when operand slots alias, and
+  any reference acquired for a shared result stays outside those
+  holders (so a holder's references to `a` are all temporaries, as
+  `TempRunOn`'s accounting takes them). Re-check trigger: the modelled runtime
   version moving past v4.38.0-rc1 (the survey is pinned to it).
   In progress inside OP3-5-TEMP (owner: Interference): the labelled run
   over `GRunS.SeqOn` (`TempRunOn`), with an instance at a trivial phase
@@ -5190,8 +5195,8 @@ and its exit are on main.
   `scalarFill_ok`), and the shared sign theorem,
   `TempRunOn.boundary_sign`, at the end of a run from a closed start at
   a closed log, are in; for the exit condition above,
-  `TempRunOn.boundary_sign` is the theorem that extends
-  `TempRunS.boundary_sign` to the excluded calls. `TempRunS`' runs
+  `TempRunOn.boundary_sign` supplies the sign theorem once those calls
+  are embedded. `TempRunS`' runs
   embed (`TempRunS.toScalarRun`) and a segment of the call's own steps
   labelled by the scalar fill is a scalar `TempRunOn` run
   (`TempRunOn.scalarFill`). Not yet: the excluded calls represented
@@ -5200,13 +5205,17 @@ and its exit are on main.
   closes when OP3-5-TEMP meets that exit condition. Milestone 5 is not
   complete until TEMPRUNS-WRITERS closes it.
 - TEMPRUNS-SPARE (owner: Interference). A coverage gap, not a
-  soundness gap: `TempRunS` labels no whole drop of a spare reference to
-  `a`, one the call holds beyond its open temporaries (its `own` arm
-  consumes no reference to `a`, its `dec` arm spends an open temporary),
-  so a run in which the call drops such a reference is no `TempRunS` run
-  and its sign theorem says nothing of it. `TempRunS` is left unchanged.
-  Exit condition: superseded by `TempRunOn`, whose `own` arm consumes
-  references to `a` beyond the open temporaries (OP3-5-TEMP).
+  soundness gap: `TempRunS` cannot label a whole drop of a reference to
+  `a` the call holds beyond its open temporaries **as spare**, with the
+  temporary tally and the log unchanged (its `own` arm consumes no
+  reference to `a`; its `dec` arm spends an open temporary and logs the
+  drop, so a labelling that spends one at that edge, where there is one,
+  is a different attribution), so its sign theorem says nothing of a run
+  attributed that way. `TempRunS` is left unchanged. Exit condition:
+  superseded by `TempRunOn`, whose `own` arm consumes references to `a`
+  beyond the open temporaries (`c a + t.n ≤ s.mine a`), for direct
+  references and steps meeting that arm's framing conditions
+  (OP3-5-TEMP).
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
   (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a
