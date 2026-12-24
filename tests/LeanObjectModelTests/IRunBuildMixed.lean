@@ -144,7 +144,7 @@ theorem segR {hf : Nat → Nat} {κ : RunState} (hV : κ.g.V = V₁) (hrd : κ.g
   · show V = Vm
     rw [hW.1, hV]; rfl
   · show rd = rdm
-    rw [eq_writeBytes (rcBytes_length _) (fun x hx => hW.2.1 x (by simpa using hx))
+    rw [eq_writeBytes (LeanObjectModel.rcBytes_length _) (fun x hx => hW.2.1 x (by simpa using hx))
       (hW.2.2 0x80 (List.mem_singleton_self _) (wO 1) ho), hrd]
     rfl
 
