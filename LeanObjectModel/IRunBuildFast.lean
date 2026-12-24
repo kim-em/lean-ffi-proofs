@@ -105,9 +105,9 @@ are asked (`SwapReady`, `RefSwapEffect`):
   is not reached there by an owning path avoiding the ref from a target
   `z ≠ x` to which the exchange drops a slot. That is, no protected
   object sits in this configuration, in which `R` retains it after the
-  exchange by no stable path (`RefSwapEffect.keep_guards_excl`; the
+  exchange by no stable path (`StableReach.keep_guards_excl`; the
   equivalence with retention after setting just `x` to `(o.1, b)`,
-  `RefSwapEffect.keep_resid_iff`). It does not ask that `a` reach the
+  `StableReach.keep_resid_iff`). It does not ask that `a` reach the
   ref, or the ref `a`;
 - `hupd`: for any exchange, a put included, into a ref at a positive
   count that is not exclusive (exclusive: `hf x = 0` and every stable slot
