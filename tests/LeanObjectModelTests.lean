@@ -128,3 +128,4 @@ import LeanObjectModelTests.TempRunOn
 import LeanObjectModelTests.ReplayReads
 import LeanObjectModelTests.ReplayReadsCascade
 import LeanObjectModelTests.SizedHeadroom
+import LeanObjectModelTests.SelectedExecution
