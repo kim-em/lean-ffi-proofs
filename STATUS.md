@@ -4847,6 +4847,22 @@ and its exit are on main.
     - OP3-5-DEL: the call's own deletion (split deletion's start,
       `OwnDelStart`, and DROPFREES-DOMAIN), its ledgers compared with
       the whole drop's up to `List.Perm` on the common atomic domain.
+  - Progress, S1b (OP3-5-REL's first part; owner: Interference): the
+    call's release steps, unsequenced. `OwnRel` (trusted,
+    `LeanObjectModel/OwnRel.lean`) indexes the call's split drop by
+    `RelAct`: the check at the count it read (`relCheck` at `t = tid`, one
+    of the call's references moved into the record), the nonfinal landing
+    (`relCommit` at `t = tid`, consuming exactly that record), and the
+    final landing at `-1`, the record erased and `lean_dec_ref_cold`'s
+    free path in one step. With them `callRel`, `RelFrame` (another
+    thread's edge keeps the call's three kinds of release) and
+    `ClosedEntry`. Proved: the steps are the rely's, their accounting, a
+    release step beside the call's open increment check fails `seqCheck`,
+    and raw availability under the own-step premises. Not yet: the
+    phase-indexed edges over `GRunS.SeqOn`, the opening certificate, the
+    final's adapter to the atomic drop, the embeddings and sequenced
+    progress (OP3-5-REL's next part), then OP3-5-TEMP, RELAXRF-DROP and
+    OP3-5-DEL.
 - TEMPRUNS-WRITERS (owner: Interference). `TempRunS` attributes the call
   no writer (`cw = ⊥`), so a big-number call that runs one is outside it.
   A writer, as `cw` tracks it, is an edge writer's record
