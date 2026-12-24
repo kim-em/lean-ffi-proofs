@@ -47,7 +47,8 @@ Proved (not trusted):
   `SeqR.land_progress_disc` with its ownership premises from
   `DisciplineS`), the final landing (`SeqR.final_progress`);
 - the discipline: `SeqR` keeps `DisciplineS` at the index it reaches
-  (`SeqR.disc`, and at every state, `SeqR.disc_all`);
+  (`SeqR.disc`), and at every state of the run at some writer index
+  (`SeqR.disc_all`);
 - along a discipline-seeded opening stretch the target stays shared
   (`SeqR.open_shared`).
 -/

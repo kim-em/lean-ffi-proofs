@@ -30,16 +30,18 @@ On `OwnRel`'s and `OwnRelDisc`'s fixtures (`tests/LeanObjectModelTests/OwnRel.le
   still holding a reference, the record's landing is a `SeqR` step on the
   certificate (`land_W`, `SeqR.land_progress`); the call's own drop of
   its other reference, an own edge at `idle` (`idle_W`), is none in the
-  window (`in_window_W`). A writer the trace itself starts
-  (`OP3Writers.own_start`, an own edge at `idle`, `start_idle`) puts its
-  destination in the index, and no own step after it opens a release
-  (`start_no_check`).
+  window (`in_window_W`). A writer the trace itself starts, the call
+  keeping a spare reference in the split band (`start_idle`,
+  `start_seqR`): the check on that reference is available with the
+  writer excluded from the index (`check_unindexed`), and none after the
+  start, the writer's destination in the index (`start_no_check`).
 - **Multiplicity and provenance** (test 8): two records of the call's on
   the box admit no certificate (`two_records`); the `+2` leaf with one
   record and the discipline (`OwnRelDisc.unpark_unshared`) is no endpoint
   of a discipline-seeded opening stretch (`sU_no_open`, `SeqR.open_shared`).
 - **The embedding** (test 13): the whole drop's one-step `GRunS.Seq` run
-  is a `SeqR` one at `idle` (`whole_seqR`, `SeqR.of_seq`); an edge
+  is a `SeqR` one at `idle` (`whole_seqR`, `SeqR.of_seq`), and so is
+  `T5`'s framed drop of another thread's (`Lib`); an edge
   opening the call's record has no `SeqR` step (`env_open_rejected`:
   `EnvE_R`'s `RelFrame`). That premise is a restriction: a legal
   `GRunS.Seq` run, another thread's test passed at the call's thread `0`
@@ -50,8 +52,8 @@ On `OwnRel`'s and `OwnRelDisc`'s fixtures (`tests/LeanObjectModelTests/OwnRel.le
   `1`'s release in flight (`OwnStepS.staleSkip`, `LedgerWF` holding),
   then that release lands at `LEAN_RC_STICKY_DROP`; a `SeqR` run at
   `idle` (`runD`, `boundsD`), after which the call's check is none
-  (`no_check_D`); with a second release in flight the skip breaks
-  `LedgerWF` (`two_rel_ledger`).
+  (`no_check_D`); from the balanced source with a second release in
+  flight no stale skip of the retain exists (`no_skip₂`, `adj_le`).
 - **The parked final after another thread's drop** (test 5, `T5`): the
   call's check opens at `-2` (`open_T`), another thread's live drop to
   `-1` is an `OtherStepT` step keeping `RelFrame` (`envT`), the stretch
@@ -254,7 +256,7 @@ theorem open_stale_rejected {t : Bool} :
 /-- **Two records of the call's on the box admit no certificate**
 (`OpenCert.count_release`). -/
 theorem two_records {W : List Nat} {a : Nat} {rcT : Int} {t : Bool} :
-    ¬ OpenCert A [] Q0 Q0 Q0 0 hf W (st (gR SD 3 [.release 0 0x40, .release 0 0x40]) m₁)
+    ¬ OpenCert A [] Q0 Q0 Q0 0 hf W (st (gR SD 2 [.release 0 0x40, .release 0 0x40]) m₁)
       (.rel a rcT t) := fun h => by
   have := h.count_release 0x40
   by_cases e : (0x40 : Nat) = a
@@ -314,14 +316,6 @@ theorem env_open_rejected {hf' : Nat → Nat} {W : List Nat} {φ φₑ : PhaseR}
   | env _ frame =>
     obtain ⟨-, hfr⟩ := frame
     exact RelFrame.not_open hp hfr
-
-/-- On the race's fixture: the call's record opened by another thread's
-edge. -/
-example {W : List Nat} {φ φₑ : PhaseR} {c p : Nat → Nat} {tr : List RunStep} :
-    ¬ SeqR A [] Q0 Q0 Q0 0 hf W φ (st (gR (SD + 1) 1 []) m₀)
-      (⟨false, c, p, ⟨{ gR (SD + 1) 1 [] with pend := [.release 0 0x40] }, m₀, fun _ => False,
-        fun _ => False⟩⟩ :: tr) φₑ :=
-  env_open_rejected rfl
 
 namespace T13
 
@@ -634,26 +628,94 @@ end W7
 
 namespace W7S
 
-open LeanObjectModelTests.OP3Writers (sE₀ sE₁ gE₀ gE₁ Wf own_start)
+open LeanObjectModelTests.OP3Writers (sE₀ sE₁ gE₀ gE₁ Wf start_f own_of park₀ park₁ mineE mineE_eq SE)
+open LeanObjectModelTests.ArrayGlobal (countWordAt_ofList)
+
+/-- The call's references: the writer's array and argument, and a spare
+one to `SE` (`0x500`, at `-1`, in the split band). -/
+def mS₀ : Nat → Nat := heldOf [(0x100, 1), (0x300, 1), (0x500, 1)]
+
+/-- After the start: the spare reference alone (the others parked). -/
+def mS₁ : Nat → Nat := heldOf [(0x500, 1)]
+
+def sS₀ : RunState := { sE₀ with mine := mS₀ }
+def sS₁ : RunState := { sE₁ with mine := mS₁ }
+
+theorem mS₀_eq (q : Nat) : mS₀ q = mineE q + if q = 0x500 then 1 else 0 := by
+  rw [mineE_eq]
+  by_cases a : q = 0x100
+  · subst a; decide
+  by_cases b : q = 0x300
+  · subst b; decide
+  by_cases c : q = 0x500
+  · subst c; decide
+  simp [mS₀, heldOf, List.lookup, beq_false_of_ne a, beq_false_of_ne b, beq_false_of_ne c, a, b, c]
+
+theorem mS₁_eq (q : Nat) : mS₁ q = if q = 0x500 then 1 else 0 := by
+  by_cases c : q = 0x500
+  · subst c; decide
+  simp [mS₁, heldOf, List.lookup, beq_false_of_ne c, c]
+
+/-- **The call's writer start, the spare reference kept** (as
+`OP3Writers.own_start`, thread `1`). -/
+theorem own_startS {cw : Nat → Prop} [DecidablePred cw] (hcw : ∀ d, cw d ↔ d = 0x100) :
+    OwnStepS A [] (fun _ => False) Q0 1 cw (fun _ => 0) (fun _ => 0) (fun _ => 0) sS₀ sS₁ :=
+  .writer start_f (own_of hcw fun op hop => by
+      simp only [sS₀, sS₁, sE₀, sE₁, gE₀, gE₁, List.nil_append, List.mem_singleton] at hop
+      exact ⟨_, hop, rfl⟩)
+    (fun q => by
+      show 0 + gE₁.callPark _ q ≤ mS₀ q + gE₀.callPark _ q + 0
+      rw [park₁ hcw, park₀, mS₀_eq, mineE_eq]; omega)
+    (fun _ _ _ h => h)
+    (fun w _ hw _ _ _ => by
+      obtain rfl : w = Wf := by simpa [sS₁, sE₁, gE₁] using hw
+      exact ⟨_, rfl, rfl⟩)
+    (funext fun q => by
+      show mS₁ q = mS₀ q + gE₀.callPark _ q + 0 - 0 - gE₁.callPark _ q
+      rw [park₁ hcw, park₀, mS₀_eq, mineE_eq, mS₁_eq]; omega)
+    (fun _ h => by
+      rcases h with h | h
+      · exact absurd rfl h
+      · exact absurd h (Nat.lt_irrefl 0))
+    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl)
 
 theorem callW_start : gE₀.callW [] gE₁ = [0x100] := by
   simp [GState.callW, GState.writers, gE₀, gE₁, PendingOp.writer?, Wf]
 
-/-- **The call's writer start is an own edge at `idle`**
-(`OP3Writers.own_start`, thread `1`). -/
+/-- **It is an own edge at `idle`, and a one-step `SeqR` prefix.** -/
 theorem start_idle :
-    OwnE_R A [] Q0 Q0 1 (fun _ => 0) [] .idle (fun _ => 0) (fun _ => 0) sE₀ sE₁ .idle :=
-  Or.inl ⟨rfl, rfl, own_start fun d => by
+    OwnE_R A [] Q0 Q0 1 (fun _ => 0) [] .idle (fun _ => 0) (fun _ => 0) sS₀ sS₁ .idle :=
+  Or.inl ⟨rfl, rfl, own_startS fun d => by
     show d ∈ ([] : List Nat) ∨ d ∈ gE₀.callW [] gE₁ ↔ d = 0x100
     rw [callW_start]; simp⟩
 
-/-- **After it the call opens no release**: the index the trace reaches
-holds the writer's destination (`GState.callW`), and the check excludes
-it (`OwnRel.check`'s `noWriter`): no `SeqR` run of the start and then an
-own step ends in an open release. -/
+theorem start_seqR :
+    SeqR A [] Q0 Q0 Q0 1 (fun _ => 0) [] .idle sS₀ [⟨true, fun _ => 0, fun _ => 0, sS₁⟩] .idle :=
+  .own start_idle (fun b hb => by simp [sS₀, sE₀, gE₀] at hb)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, sS₀, sE₀, gE₀] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, sS₀, sE₀, gE₀] at hw) (.done _ _ _)
+
+/-- **The check on the spare reference is available with the writer
+excluded from the index** (`SeqR.open_progress` at `W = []`). -/
+theorem check_unindexed (t : Bool) :
+    SeqR A [] Q0 Q0 Q0 1 (fun _ => 0) [] .idle sS₁
+      [⟨true, fun _ => 0, fun _ => 0, ⟨{ sS₁.g with pend := .release 1 0x500 :: sS₁.g.pend },
+        fun q => sS₁.mine q - single 0x500 q, sS₁.mineTok, sS₁.hfTok⟩⟩] (.rel 0x500 (-1) t) :=
+  SeqR.open_progress (A := A) (Ψ := []) (Q₀ := Q0) (Q := Q0) (P := Q0)
+    (hf := fun _ => 0) (W := []) (s := sS₁) (a := 0x500) (rcT := -1) (o := SE) t
+    (by decide) (by simp [GState.releasers, sS₁, sE₁, gE₁, gE₀, PendingOp.releaser?]) List.not_mem_nil rfl rfl
+    (countWordAt_ofList rfl (by decide) (by unfold RcRange; decide) (by decide) (by decide)
+      (by decide) (by simp) (by decide))
+    (by decide) (by decide) (show 1 ≤ mS₁ 0x500 by decide) (GState.callIdle_nil rfl)
+    (fun _ _ => List.not_mem_nil) (fun b => by simp [sS₁, sE₁, gE₁, gE₀])
+
+/-- **After the start the same check opens no release**: the index the
+trace reaches holds the writer's destination (`GState.callW`), and the
+check excludes it (`OwnRel.check`'s `noWriter`): no `SeqR` run of the
+start and then an own step ends in an open release. -/
 theorem start_no_check {a : Nat} {rcT : Int} {t : Bool} {c p : Nat → Nat} {s₂ : RunState} :
-    ¬ SeqR A [] Q0 Q0 Q0 1 (fun _ => 0) [] .idle sE₀
-      [⟨true, fun _ => 0, fun _ => 0, sE₁⟩, ⟨true, c, p, s₂⟩] (.rel a rcT t) := fun h => by
+    ¬ SeqR A [] Q0 Q0 Q0 1 (fun _ => 0) [] .idle sS₀
+      [⟨true, fun _ => 0, fun _ => 0, sS₁⟩, ⟨true, c, p, s₂⟩] (.rel a rcT t) := fun h => by
   cases h with
   | own step₁ _ _ _ rest =>
     cases rest with
@@ -662,12 +724,13 @@ theorem start_no_check {a : Nat} {rcT : Int} {t : Bool} {c p : Nat → Nat} {s�
       rcases step₁ with ⟨-, rfl, -⟩ | ⟨_, _, _, -, -, hr⟩ | ⟨_, _, _, h0, -⟩
       · rcases step₂ with ⟨-, h0, -⟩ | ⟨_, _, _, -, -, hr⟩ | ⟨_, _, _, h0, -⟩
         · cases h0
-        · refine hr.check_noWriter Wf (by simp [GState.writers, sE₁, gE₁, PendingOp.writer?]) ?_
+        · refine hr.check_noWriter Wf
+            (by simp [GState.writers, sS₁, sE₁, gE₁, PendingOp.writer?]) ?_
           show Wf.dst ∈ gE₀.callW [] gE₁
           rw [callW_start]; exact List.mem_singleton_self _
         · cases h0
       · cases hr with
-        | check _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp => simp [sE₁, sE₀, gE₁, gE₀] at hp
+        | check _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp => simp [sS₁, sS₀, sE₁, sE₀, gE₁, gE₀] at hp
       · cases h0
 
 end W7S
@@ -899,13 +962,70 @@ theorem no_check_D {W : List Nat} {rcT : Int} {c p : Nat → Nat} {s₁ : RunSta
   have : SD = Layout.rcStickyDrop := rfl
   omega
 
-/-- **Counterpart: with a second release in flight on the box the skip
-breaks `LedgerWF`**: thread `2`'s record too, the count and the releases
-in flight exceed `LEAN_RC_STICKY_DROP`, `(LEAN_RC_STICKY_DROP - 1) + 2`. -/
-theorem two_rel_ledger :
-    ¬ ({ d₂ with held := heldOf [(0x40, 3)], pend := [.release 1 0x40, .release 2 0x40] } :
-      GState).LedgerWF := fun h => by
-  have := h.bound 0x40 (RelySteps.box (SD - 1)) rfl (.inl (by simp [d₂]))
+/-- The two-park source: the box at `LEAN_RC_STICKY_DROP - 1`, its two
+held references threads `1`'s and `2`'s, each parked in its release
+record (the correction one lower for the second reference). -/
+def d₀₂ : GState :=
+  ⟨Vw (SD - 1) gx, rdR (SD - 1), heldOf [(0x40, 2)], [.reset 0x40 (-(SD - 1) - 3)], [], [], [], [],
+    [], [.release 1 0x40, .release 2 0x40]⟩
+
+/-- **It balances** (`GlobalCount`). -/
+theorem inv_d₀₂ : d₀₂.Inv :=
+  ⟨globalCount_of_check (l := lw (SD - 1) gx) (hl := [(0x40, 2)])
+    (L := [.reset 0x40 (-(SD - 1) - 3)]) (by decide), fun _ h => by cases h⟩
+
+theorem pendRel₀₂ : d₀₂.pendRel 0x40 = 2 := by
+  simp [GState.pendRel, d₀₂, PendingOp.releases]
+
+/-- Along the stale adjustments after the retain, the count stays at most
+`LEAN_RC_STICKY_DROP - 2`: a skip on the box needs its count and the two
+releases in flight at most `LEAN_RC_STICKY_DROP` (`IncAdjust.skip`), and
+there is no check to pass. -/
+theorem adj_le {V rd L V' rd' L'} {P P' : List PendingOp}
+    (h : IncAdjusts A d₀₂.V.heap d₀₂.L d₀₂.pendRel d₀₂.D PendingOp.staleCheck [] V rd L P V' rd' L' P') :
+    (∀ o, V.heap 0x40 = some o → o.1.rc ≤ SD - 2) → ∀ o, V'.heap 0x40 = some o → o.1.rc ≤ SD - 2 := by
+  induction h with
+  | refl => exact id
+  | tail _ step ih =>
+    intro h0 o ho
+    cases step with
+    | pass _ _ _ _ _ _ _ _ _ hrec _ => cases hrec
+    | skip _ ho' _ _ _ _ hbound _ _ hup =>
+      obtain ⟨o₁, ho₁, hV', -, -⟩ := hup
+      rw [hV'] at ho
+      simp only [LeanHeap.setRc] at ho
+      split at ho
+      · rename_i e
+        subst e
+        rw [ho'] at ho₁; cases ho₁
+        rw [ho'] at ho
+        simp only [Option.map_some, Option.some.injEq] at ho
+        subst ho
+        rw [pendRel₀₂] at hbound
+        have : SD = Layout.rcStickyDrop := rfl
+        dsimp only
+        omega
+      · exact ih h0 o ho
+
+/-- **Counterpart: with a second release in flight the skip is not
+available** (the stale-adjustment budget): from the balanced two-park
+source, no stale skip of a retain, `(LEAN_RC_STICKY_DROP - 2) + 1 + 2`
+exceeding `LEAN_RC_STICKY_DROP`. -/
+theorem no_skip₂ {s' : GState} : ¬ StaleSkip A 0x40 1 d₀₂ s' := fun h => by
+  have hheap := h.heap_eq
+  obtain ⟨-, g₁, hp, ha, -⟩ := h
+  obtain ⟨o, -, ho, -, -, -, -, hi, -⟩ := prim_incRefN rfl rfl (Nat.le_refl 1) hp.1
+  obtain ⟨o₂, hb, hV, -⟩ := hi
+  rw [ho] at hb; cases hb
+  have e : some (RelySteps.box (SD - 1)) = some o := ho
+  cases e
+  have h1 : ∀ o', g₁.V.heap 0x40 = some o' → o'.1.rc ≤ SD - 2 := fun o' ho' => by
+    rw [hV] at ho'
+    simp only [LeanHeap.setRc, ho, Option.map_some, ↓reduceIte, Option.some.injEq] at ho'
+    subst ho'
+    show incRefN (RelySteps.box (SD - 1)).1.rc 1 ≤ SD - 2
+    decide
+  have := adj_le ha h1 (RelySteps.box (SD - 1)) (by rw [hheap]; rfl)
   revert this; decide
 
 end D1
@@ -1430,10 +1550,19 @@ its head is the check at `-2`, its env tail keeps the phase, the call's
 releases, its checks and markings. -/
 example {rd : ByteReader} (hV : VF2.WF A rd) :
     OwnRel A 0 hf [] (.check 0x40 (-2)) (fun _ => 0) (fun _ => 0) (t₀ rd) (t₁ rd) ∧
-      RelFrame 0 (t₁ rd) (t₂ rd) := by
+      (PhaseR.rel 0x40 (-2) false = .rel 0x40 (-2) false ∧ RelFrame 0 (t₁ rd) (t₂ rd) ∧
+        (∀ b, (t₂ rd).g.pend.count (.staleCheck 0 b) = (t₁ rd).g.pend.count (.staleCheck 0 b)) ∧
+        (t₂ rd).g.marks.filter (·.byCall) = (t₁ rd).g.marks.filter (·.byCall)) := by
   obtain ⟨hc, -, ht⟩ := SeqR.head_check (stretch hV false)
     (fun st h => by simp at h; subst h; rfl)
-  exact ⟨hc, (ht.env_tail (fun st h => by simp at h; subst h; rfl)).2.1⟩
+  exact ⟨hc, ht.env_tail (fun st h => by simp at h; subst h; rfl)⟩
+
+/-- **The embedding at a framed edge of another thread's** (`SeqR.of_seq`,
+test 13's positive half): `T5`'s drop, a `GRunS.Seq` run whose one edge
+keeps `RelFrame`, is a `SeqR` one at `idle`. -/
+example {rd : ByteReader} (hV : VF2.WF A rd) :
+    SeqR A [] Q0 Q0 Q0 0 hf [] .idle (t₁ rd) [⟨false, single 0x40, fun _ => 0, t₂ rd⟩] .idle :=
+  SeqR.of_seq (.env (envT hV) (.done _ _)) ⟨fun _ => frameT, trivial⟩
 
 /-- `RelFrame` composes (`RelFrame.trans`), and the env tail leaves the
 empty index empty (`GRunS.endW_nil_env`). -/
