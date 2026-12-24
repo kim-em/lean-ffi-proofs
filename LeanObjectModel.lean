@@ -124,3 +124,4 @@ public import LeanObjectModel.IRunBuildFast
 public import LeanObjectModel.OwnRel
 public import LeanObjectModel.IRunBuildSlow
 public import LeanObjectModel.OwnRelDisc
+public import LeanObjectModel.SeqR

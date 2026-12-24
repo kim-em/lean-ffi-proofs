@@ -5040,6 +5040,24 @@ and its exit are on main.
     final's adapter to the atomic drop, the embeddings and sequenced
     progress (OP3-5-REL's next part), then OP3-5-TEMP, RELAXRF-DROP and
     OP3-5-DEL.
+  - Progress, S1b′ (OP3-5-REL's next part; owner: Interference). The
+    release steps keep `DisciplineS` (OP3-5-REL-DISC, closed:
+    `LeanObjectModel/OwnRelDisc.lean`, `OwnRel.check_disc`,
+    `OwnRel.commit_disc`, `OwnRel.final_disc`, the final through its
+    adapter to the call's whole drop, `OwnRel.final_ownStepS`). The
+    sequenced release (`LeanObjectModel/SeqR.lean`): `PhaseR`, `OwnE_R`,
+    `EnvE_R`, `SeqR` and `OpenCert` (trusted) put `OwnRel` on the spine as
+    a phase, the call taking no other own step while its release is open
+    and the other threads' steps keeping the call's releases (`RelFrame`).
+    Proved: at an open cut the call's release records are the one opened
+    (`OpenCert.slice`), with no increment check, marking or writer index
+    of the call's; `GRunS.Seq` runs whose other threads keep `RelFrame`
+    embed (`SeqR.of_seq`); sequenced progress for the check and both
+    landings; `SeqR` keeps `DisciplineS` (`SeqR.disc`); along a
+    discipline-seeded opening stretch the target stays shared
+    (`SeqR.open_shared`). Not yet: OP3-5-TEMP (the labelled run over
+    `SeqR` and the sign theorem for it), then RELAXRF-DROP and
+    OP3-5-DEL.
 - TEMPRUNS-WRITERS (owner: Interference). `TempRunS` attributes the call
   no writer (`cw = ⊥`), so a big-number call that runs one is outside it.
   A writer, as `cw` tracks it, is an edge writer's record

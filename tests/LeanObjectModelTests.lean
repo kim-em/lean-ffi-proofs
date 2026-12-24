@@ -121,3 +121,4 @@ import LeanObjectModelTests.IRunBuildSlow
 import LeanObjectModelTests.IRunBuildMixed
 import LeanObjectModelTests.OwnRelDisc
 import LeanObjectModelTests.IRunBuildGuarded
+import LeanObjectModelTests.SeqR
