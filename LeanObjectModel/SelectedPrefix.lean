@@ -40,8 +40,11 @@ execution satisfies them.
 
 `SelectedRun.landedActors`, `openActorsAt`, `charge`, `Sized` and
 `EntryFits` copy `TicketWitnessMatch`'s with the match's fields replaced
-by the run's. The bridges `ticketMatch_sized` and `ticketMatch_entryFits`
-are `Iff.rfl`, so an edit of either side alone fails the build.
+by the run's. Each is bridged to its counterpart by definitional
+equality (`ticketMatch_landedActors`, `ticketMatch_openActorsAt` and
+`ticketMatch_charge` by `rfl`, `ticketMatch_sized` and
+`ticketMatch_entryFits` by `Iff.rfl`), so an edit of either side alone
+fails the build unless it keeps the two definitionally equal.
 `ImageFacts` copies `Replay`'s last four conjuncts, with the bridge
 `replay_iff_image`, also `Iff.rfl`.
 -/
@@ -61,23 +64,23 @@ variable (r : SelectedRun)
 
 open Classical in
 /-- **The actors of the stretch's landings** (not trusted): a copy of
-`TicketWitnessMatch.landedActors` over the run's `index`; the bridge is
-`ticketMatch_sized`. -/
+`TicketWitnessMatch.landedActors` over the run's `index`; the bridges are
+`ticketMatch_landedActors` and `ticketMatch_sized`. -/
 noncomputable def landedActors (k a : Nat) : List ActorId :=
   (landedBlocks r.history a k).filterMap fun j =>
     (r.history.landTicket j).bind fun t => (r.witness.checks[r.index j t]?).map CheckedAdd.actor
 
 /-- **The actors with a ticket open on a count at a cut** (not trusted): a
 copy of `TicketWitnessMatch.openActorsAt` over the run's `index`; the
-bridge is `ticketMatch_sized`. -/
+bridges are `ticketMatch_openActorsAt` and `ticketMatch_sized`. -/
 def openActorsAt (k : Nat) (x : Snapshot) (a : Nat) : List ActorId :=
   (x.opened.filter fun t => t.target == a).filterMap fun t =>
     (r.witness.checks[r.index k t]?).map CheckedAdd.actor
 
 open Classical in
 /-- **The workload's charge on a count at a cut** (not trusted): a copy of
-`TicketWitnessMatch.charge` over the run's fields; the bridge is
-`ticketMatch_sized`. -/
+`TicketWitnessMatch.charge` over the run's fields; the bridges are
+`ticketMatch_charge` and `ticketMatch_sized`. -/
 noncomputable def charge (p : WorkloadCredits) (k : Nat) (x : Snapshot) (a : Nat) : Nat :=
   (if frozenAtCut r.history a k ∧ stretchStart r.history a k = 0 then p.entryCap (r.life 0 a) else 0) +
     Layout.rcIncMax * (distinctCount (r.landedActors k a) + distinctCount (r.openActorsAt k x a))
@@ -146,11 +149,11 @@ structure Faithful (C : Context) (r : SelectedRun) : Prop where
   /-- Condition 12: an environment block's actor is off the call's thread. -/
   envOffTid : ∀ (j : Nat) (b : Block), r.history.blocks[j]? = some b → b.call = none → (r.actorAt j).tid ≠ C.tid
   /-- Condition 13: a writer-tagged modification in a block is the RMW of
-  the ticket the block lands. -/
+  the ticket the block lands, of the record's actor and landing position. -/
   writerLands : ∀ (o : Lifetime) (i : Nat) (m : Modification) (α : ActorId) (p j : Nat),
     (r.witness.mo o)[i]? = some m → m.writer = some (α, p) →
-    r.site o i = .block j → ∃ b t c q, r.history.blocks[j]? = some b ∧ b.motion = .lands t ∧
-      r.CheckAt j t c ∧ c.target = o ∧ c.land = some (q, i)
+    r.site o i = .block j → ∃ b t c, r.history.blocks[j]? = some b ∧ b.motion = .lands t ∧
+      r.CheckAt j t c ∧ c.target = o ∧ c.actor = α ∧ c.land = some (p, i)
   /-- Condition 14: every listed modification fits `m_rc`. -/
   rcRange : ∀ (o : Lifetime) (i : Nat) (m : Modification), (r.witness.mo o)[i]? = some m →
     RcRange m.rc
@@ -183,6 +186,21 @@ def ImageFacts (C : Context) (W : List Nat) (s : RunState) (tr : List RunStep) :
 /-! ## The bridges -/
 
 variable {r} {C : Context}
+
+/-- The run's landed actors are its match's. -/
+theorem ticketMatch_landedActors (hc : CountReplay r.history) (ok : EventsOK C r) (k a : Nat) :
+    (r.ticketMatch C hc ok).landedActors k a = r.landedActors k a :=
+  rfl
+
+/-- The run's open actors are its match's. -/
+theorem ticketMatch_openActorsAt (hc : CountReplay r.history) (ok : EventsOK C r) (k : Nat)
+    (x : Snapshot) (a : Nat) : (r.ticketMatch C hc ok).openActorsAt k x a = r.openActorsAt k x a :=
+  rfl
+
+/-- The run's charge is its match's. -/
+theorem ticketMatch_charge (hc : CountReplay r.history) (ok : EventsOK C r) (p : WorkloadCredits)
+    (k : Nat) (x : Snapshot) (a : Nat) : (r.ticketMatch C hc ok).charge p k x a = r.charge p k x a :=
+  rfl
 
 /-- The run's size is its match's. -/
 theorem ticketMatch_sized (hc : CountReplay r.history) (ok : EventsOK C r) (p : WorkloadCredits) :

@@ -15,10 +15,11 @@ import LeanObjectModelTests.SelectedExecution
   count replay, `entryOK_of_countReplay`, `localReplay_of_countReplay`)
   the per-prefix induction gives its count replay and band, and its
   image's facts its replay.
-- **A prefix is a valid run** (`race_prefix_eventsOK`), and only with the
-  dropped blocks' modifications re-sited: the race truncated to two
-  blocks with its sites kept fails `Current` (`race_truncated_not_current`),
-  thread 1's landing still sited in block 2.
+- **A prefix is a valid run** (`race_prefix_eventsOK`). For the race, the
+  re-siting is needed: the race truncated to two blocks with its sites
+  kept fails `Current` (`race_truncated_not_current`), since the box is
+  live at the entry and thread 1's landing is still sited in block 2.
+  (`Current` checks the sites of a lifetime live at a retained cut only.)
 -/
 
 namespace LeanObjectModelTests.SelectedPrefix
@@ -93,8 +94,8 @@ theorem race_faithful : raceRun.Faithful C where
       simp only [raceRun, wRun, ↓reduceIte] at hs
       rcases i with _ | _ | _ | i
       · cases hm; cases hw
-      · cases hs; exact ⟨_, t1, cT1, 1, rfl, rfl, rfl, rfl, rfl⟩
-      · cases hs; exact ⟨_, t0, cCall, 1, rfl, rfl, rfl, rfl, rfl⟩
+      · cases hm; cases hw; cases hs; exact ⟨_, t1, cT1, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      · cases hm; cases hw; cases hs; exact ⟨_, t0, cCall, rfl, rfl, rfl, rfl, rfl, rfl⟩
       · cases hm
     · simp only [raceRun, wRun] at hs; rw [ite_eq_right ho] at hs; cases hs
   rcRange o i m hm := by

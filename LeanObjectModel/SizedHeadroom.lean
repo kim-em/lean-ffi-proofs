@@ -208,7 +208,7 @@ open Classical in
 /-- **The actors of the stretch's landings** (not trusted): each replayed
 landing's record's actor.
 Copied over a selected run's fields as `SelectedRun.landedActors`
-(SelectedPrefix.lean), kept equal by `SelectedRun.ticketMatch_sized`. -/
+(SelectedPrefix.lean), kept equal by `SelectedRun.ticketMatch_landedActors`. -/
 noncomputable def TicketWitnessMatch.landedActors {C : Context} {h : History} {w : C11Witness}
     (m : TicketWitnessMatch C h w) (k a : Nat) : List ActorId :=
   (landedBlocks h a k).filterMap fun j =>
@@ -216,7 +216,7 @@ noncomputable def TicketWitnessMatch.landedActors {C : Context} {h : History} {w
 
 /-- **The actors with a ticket open on a count at a cut** (not trusted).
 Copied over a selected run's fields as `SelectedRun.openActorsAt`
-(SelectedPrefix.lean), kept equal by `SelectedRun.ticketMatch_sized`. -/
+(SelectedPrefix.lean), kept equal by `SelectedRun.ticketMatch_openActorsAt`. -/
 def TicketWitnessMatch.openActorsAt {C : Context} {h : History} {w : C11Witness}
     (m : TicketWitnessMatch C h w) (k : Nat) (x : Snapshot) (a : Nat) : List ActorId :=
   (x.opened.filter fun t => t.target == a).filterMap fun t =>
@@ -247,7 +247,7 @@ cap when the frozen stretch reaches the entry, plus one maximal increment
 for each distinct actor whose landing the stretch has replayed and for
 each distinct actor with a ticket open on the count.
 Copied over a selected run's fields as `SelectedRun.charge`
-(SelectedPrefix.lean), kept equal by `SelectedRun.ticketMatch_sized`. -/
+(SelectedPrefix.lean), kept equal by `SelectedRun.ticketMatch_charge`. -/
 noncomputable def TicketWitnessMatch.charge {C : Context} {h : History} {w : C11Witness}
     (m : TicketWitnessMatch C h w) (p : WorkloadCredits) (k : Nat) (x : Snapshot) (a : Nat) : Nat :=
   (if frozenAtCut h a k ∧ stretchStart h a k = 0 then p.entryCap (m.life 0 a) else 0) +
