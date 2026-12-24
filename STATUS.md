@@ -2032,8 +2032,20 @@ and its exit are on main.
     (`tests/LeanObjectModelTests/IRunBuildFast.lean`, `IRunBuildSwap.lean`):
     a fast mark lifts; a shared `Ref.set` (a fast mark, then a swap at
     `-2`) and a store into a ref at count 2 the caller's frame holds lift
-    through the headline builder and run to their ends, their residuals
-    discharged by their guards with no level protecting anything.
+    through the headline builder and run to their ends. There no level
+    protects anything, so no residual has content. With a level
+    protecting the word an exchange drops, IRUN-BUILD-GUARDED (#212,
+    tests only, `tests/LeanObjectModelTests/IRunBuildGuarded.lean`)
+    discharges each residual with content, each exchange lifting through
+    both headline builders and running to its end: a take, by `hkeep`
+    (the frame reaches the protected word from another root avoiding the
+    ref: `liftsFast`, `avoid`); a store, by `hupd` (`liftsFastU`,
+    `avoidU`); a self-store, by `hself` (an owning edge from an object
+    the call reaches: `liftsFastS`, `selfEdge`); and a put, by `hput`
+    (the discipline excludes a get window on the target: `liftsFastP`,
+    `noWindowP`). Each guard visibly works: in a nearby configuration
+    the exchange is neither `SwapReady` nor `SwapReadyDom` (`notReady`,
+    `notReadyU`, `notReadySN`, `put_notReady`).
     IRUN-BUILD-2b (`LeanObjectModel/IRunBuildSlow.lean`, theorems and
     untrusted proof devices) adds marks on the slow path, the call's
     walk among other threads' steps: `IRun.iRestartsRLe_marks` and
@@ -5186,6 +5198,39 @@ and its exit are on main.
   x86-64, `aarch64_va48` on AArch64. Open (step 2 of
   `docs/design/address-profile.md`): `AllocView.retire`'s ownership
   premise.
+- IRUN-BUILD-HPUT (owner: Interference; open, pending Kim's decision): a
+  put whose target can carry a get window is not liftable through the
+  headline builders. `IRun.iLiftsRLe_fast` and `IRun.iLiftsRLe_marks`,
+  and their restart forms, ask `SwapReady` at each exchange, and
+  `SwapReady` quantifies over every state at the exchange's call state
+  that is of the discipline, laid out, with well-formed tokens, carrying
+  `RestartOK` and idle, not only over the states the run reaches. For a
+  put into a shared ref at a nonpositive count outside `Q₀`, `hput`
+  asks that no such state has a get window open on the target. So a put
+  whose target can carry a get window at some such state is not
+  `SwapReady`, even when the run reaching the put emptied the slot by
+  its own take, so that no window is open where it actually puts
+  (`IRunBuildGuarded.put_notReady`: at a persistent ref whose slot an
+  open get window emptied, a state of everything `SwapReady` asks,
+  `hput` fails). That includes the take/put pairs of compiled
+  `ST.Ref.modify` and `modifyGet` on a persistent ref. Where
+  the discipline excludes a window on the target, `hput` is discharged
+  (`IRunBuildGuarded.liftsFastP`, `noWindowP`). `Ref.swap` and
+  `Ref.set` are not affected: the exchange they record has a non-null
+  old word. Two options, from two Codex opinions:
+  - prove `hput` along the prefixes of the run from its actual entry. This
+    changes proof devices only. It covers runs in which no environment
+    events can conceal a refill and a window opening (a scalar-to-scalar
+    `modify` with a fast mark, say), but not general `modify`: a slow
+    mark before the put can conceal both.
+  - give a successful take a refill authority that the matching put
+    consumes, as protocol state in a refined rely whose steps project to
+    `OtherStepP`/`OtherStepPB`. This leaves `EnvStepP`, `OtherStepP`,
+    `RefSwapEffect` and `RefSwapDom` unchanged, with the contracts
+    parameterized by the refined rely. The obligation it adds is that
+    compiled paired helpers, and admitted unsafe or FFI code
+    (`ST.Ref.take`, `ST.Ref.put`), respect the protocol, or a trusted
+    premise saying so.
 - DROPFREES-HIADDR (owner: Interference; open, pending Kim's decision): on a
   profile wider than `2 ^ 48` (`flat`, `x86_64_5level`, `aarch64_va52`)
   the global model's primitives that allocate through
