@@ -216,4 +216,35 @@ theorem TempRunOn.boundary_of {hf : Nat → Nat} {a : Nat} {s : RunState} {log :
     simp only [R, d, i, List.count_replicate_self, List.count_replicate]
     simp; omega
 
+/-! ## The discipline along a labelled edge -/
+
+section Disc
+
+variable {A : AddrProfile} {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat}
+  {a : Nat} {Φ Wr : Type} {relOf : Φ → Option (Nat × Int × Bool)} {WrLab : WrLabel Φ Wr}
+
+/-- **A labelled own edge keeps `DisciplineS`**, at the successor index:
+each arm carries its operational witness (`GRunS.seqOwn`, or `OwnRel`'s
+check or landing, which keep the writers). -/
+theorem TempLabel.disc {W : List Nat} {φ φ' : Φ} {c p : Nat → Nat} {s s' : RunState}
+    {t t' : TempPh Wr} {ev : List TempEv}
+    (h : TempLabel A Ψ Q₀ Q tid hf a Φ Wr relOf WrLab W φ c p s s' φ' t t' ev)
+    (hd : DisciplineS Q P hf W s) (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x) :
+    DisciplineS Q P hf (s.g.callW W s'.g) s' := by
+  have nost : ∀ {act : RelAct}, OwnRel A tid hf W act c p s s' →
+      ∀ w ∈ s'.g.writers, w.dst ∈ s.g.writers.map (·.dst) := fun hr w hw => by
+    rw [hr.writers_eq] at hw
+    exact List.mem_map_of_mem hw
+  cases h with
+  | atomic _ _ _ hl => exact hd.ownStepS hl.seqOwn hQ₀ hM
+  | own _ _ _ hs => exact hd.ownStepS hs hQ₀ hM
+  | writer _ _ _ hs => exact hd.ownStepS hs hQ₀ hM
+  | relCheck hr => exact (hr.check_disc hd).callW_of_noStart (nost hr)
+  | relLand _ _ _ _ _ hr =>
+    rcases hr with hr | hr
+    · exact (hr.commit_disc hd).callW_of_noStart (nost hr)
+    · exact (hr.final_disc hd).callW_of_noStart (nost hr)
+
+end Disc
+
 end LeanObjectModel
