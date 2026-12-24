@@ -138,3 +138,4 @@ public import LeanObjectModel.DecUnshared
 public import LeanObjectModel.ReplayReads
 public import LeanObjectModel.SizedHeadroom
 public import LeanObjectModel.SelectedExecution
+public import LeanObjectModel.SelectedPrefix

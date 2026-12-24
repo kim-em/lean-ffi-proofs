@@ -206,13 +206,17 @@ def History.landTicket (h : History) (j : Nat) : Option Ticket :=
 
 open Classical in
 /-- **The actors of the stretch's landings** (not trusted): each replayed
-landing's record's actor. -/
+landing's record's actor.
+Copied over a selected run's fields as `SelectedRun.landedActors`
+(SelectedPrefix.lean), kept equal by `SelectedRun.ticketMatch_landedActors`. -/
 noncomputable def TicketWitnessMatch.landedActors {C : Context} {h : History} {w : C11Witness}
     (m : TicketWitnessMatch C h w) (k a : Nat) : List ActorId :=
   (landedBlocks h a k).filterMap fun j =>
     (h.landTicket j).bind fun t => (w.checks[m.index j t]?).map CheckedAdd.actor
 
-/-- **The actors with a ticket open on a count at a cut** (not trusted). -/
+/-- **The actors with a ticket open on a count at a cut** (not trusted).
+Copied over a selected run's fields as `SelectedRun.openActorsAt`
+(SelectedPrefix.lean), kept equal by `SelectedRun.ticketMatch_openActorsAt`. -/
 def TicketWitnessMatch.openActorsAt {C : Context} {h : History} {w : C11Witness}
     (m : TicketWitnessMatch C h w) (k : Nat) (x : Snapshot) (a : Nat) : List ActorId :=
   (x.opened.filter fun t => t.target == a).filterMap fun t =>
@@ -230,7 +234,9 @@ structure WorkloadCredits where
 /-- **The entry spend within its cap** (not trusted): each frozen count's
 supplied entry spend at most its lifetime's cap. The spend is the
 caller's (`CountReplay`, at least its deficit); the real entry spend's
-discharge is OP3-6b's (STATUS.md). -/
+discharge is OP3-6b's (STATUS.md).
+Copied over a selected run's fields as `SelectedRun.EntryFits`
+(SelectedPrefix.lean), kept equal by `SelectedRun.ticketMatch_entryFits`. -/
 def TicketWitnessMatch.EntryFits {C : Context} {h : History} {w : C11Witness}
     (m : TicketWitnessMatch C h w) (p : WorkloadCredits) : Prop :=
   ∀ a v, h.entry.live a = some v → Frozen v.rc → v.spent ≤ p.entryCap (m.life 0 a)
@@ -239,7 +245,9 @@ open Classical in
 /-- **The workload's charge on a count at a cut** (not trusted): the entry
 cap when the frozen stretch reaches the entry, plus one maximal increment
 for each distinct actor whose landing the stretch has replayed and for
-each distinct actor with a ticket open on the count. -/
+each distinct actor with a ticket open on the count.
+Copied over a selected run's fields as `SelectedRun.charge`
+(SelectedPrefix.lean), kept equal by `SelectedRun.ticketMatch_charge`. -/
 noncomputable def TicketWitnessMatch.charge {C : Context} {h : History} {w : C11Witness}
     (m : TicketWitnessMatch C h w) (p : WorkloadCredits) (k : Nat) (x : Snapshot) (a : Nat) : Nat :=
   (if frozenAtCut h a k ∧ stretchStart h a k = 0 then p.entryCap (m.life 0 a) else 0) +
@@ -249,7 +257,9 @@ noncomputable def TicketWitnessMatch.charge {C : Context} {h : History} {w : C11
 module docstring): at every live count of every cut, the charge
 (`charge`) at most `headroomIncs` maximal increments. Every charged ticket
 is counted: a stale check, an acquisition, a get's checked increment, the
-call's own add. -/
+call's own add.
+Copied over a selected run's fields as `SelectedRun.Sized`
+(SelectedPrefix.lean), kept equal by `SelectedRun.ticketMatch_sized`. -/
 def TicketWitnessMatch.Sized {C : Context} {h : History} {w : C11Witness}
     (m : TicketWitnessMatch C h w) (p : WorkloadCredits) : Prop :=
   ∀ (k : Nat) (x : Snapshot) (a : Nat) (v : Cell), h.cuts[k]? = some x → x.live a = some v →

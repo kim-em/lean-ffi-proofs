@@ -725,6 +725,18 @@ LedgerClean
   EpisodeReplay.SelectedRun.ticketMatch
   EpisodeReplay.Projection
   EpisodeReplay.SelectedRun.project
+  # SELECTED-EXECUTION: a selected run's count replay derived prefix by prefix, SelectedPrefix.lean
+  EpisodeReplay.SelectedRun.landedActors
+  EpisodeReplay.SelectedRun.openActorsAt
+  EpisodeReplay.SelectedRun.charge
+  EpisodeReplay.SelectedRun.Sized
+  EpisodeReplay.SelectedRun.EntryFits
+  EpisodeReplay.SelectedRun.EntryOK
+  EpisodeReplay.SelectedRun.restrict
+  EpisodeReplay.SelectedRun.LocalReplay
+  EpisodeReplay.SelectedRun.EventAt
+  EpisodeReplay.SelectedRun.Faithful
+  EpisodeReplay.SelectedRun.ImageFacts
   # anonymous instances: decisions carry their proofs (the three that
   # trusted definitions compute with are named in their rows, which take
   # precedence over these patterns); Local is proved
