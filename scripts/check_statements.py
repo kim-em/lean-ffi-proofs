@@ -3,6 +3,8 @@
 
 Usage: python3 scripts/check_statements.py OLD.lean NEW.lean
        python3 scripts/check_statements.py --self-test FILE.lean
+       python3 scripts/check_statements.py --umbrella LeanObjectModel.lean OLD NEW MODULE...
+       python3 scripts/check_statements.py --umbrella-self-test FILE.lean
 
 Each top-level item of OLD (a declaration with its docstring, a comment,
 a command) must appear in NEW, in the same order and under the same
@@ -23,7 +25,18 @@ This checks the source text; `tools/StatementDump.lean` checks the
 elaborated statements (dump both trees and compare the dumps).
 
 Prints the theorems whose proofs changed and the declarations added, then
-`OK` and exits 0, or the first problem and exits 1."""
+`OK` and exits 0, or the first problem and exits 1.
+
+`--umbrella` is a separate, stricter comparison for the project root
+module only (`LeanObjectModel.lean`, named by its repo-relative path as an
+explicit opt-in; OLD and NEW may be snapshots at any path): NEW must be
+OLD's bytes exactly with only complete, standalone
+`public import LeanObjectModel.X` lines inserted in the import header, each
+of a MODULE newly added in the audited change (the arguments after NEW),
+none already imported or inserted twice, OLD's import order kept. Any
+other difference (a deletion, a replacement, a modifier, a declaration or
+command) fails. The ordinary comparison above is unchanged: it rejects an
+added import, as any added command."""
 import re
 import sys
 
@@ -283,6 +296,9 @@ def self_test(path):
         'a match in the statement': (tail('theorem zm (n : Nat) : match n with\n  | 0 => True\n  | _ => True := by\n  cases n <;> trivial\n'),
                                      tail('theorem zm (n : Nat) : match n with\n  | 0 => False\n  | _ => True := by\n  cases n <;> trivial\n')),
         'a CRLF in the statement': (s, s[:nl] + '\r' + s[nl:]),
+        'an added import': (s, s.replace('\nmodule\n', '\nmodule\n\npublic import LeanObjectModel.Basic\n', 1)
+                            if '\nmodule\n' in s else 'public import LeanObjectModel.Basic\n' + s),
+        'an added set_option': (s, tail('set_option pp.all true\n')),
     }
     ok = compare(Src(text=s), Src(text=s), quiet=True) == 0
     print('self-test: the file against itself:', 'accepted' if ok else 'REJECTED')
@@ -296,9 +312,138 @@ def self_test(path):
     return 0 if ok else 1
 
 
+UMBRELLA = 'LeanObjectModel.lean'
+UMB_IMPORT = re.compile(r'public import (LeanObjectModel(?:\.[A-Za-z0-9_]+)+)')
+UMB_ANY_IMPORT = re.compile(r'(?:public )?(?:meta )?import (\S+)')
+
+
+def umbrella(rel, old_text, new_text, allowed, quiet=False):
+    """The strict comparison of the project root module (see the module
+    docstring): NEW is OLD with only allowed import lines inserted in the
+    import header."""
+    if rel != UMBRELLA:
+        raise Fail('--umbrella applies to %s only, not %s' % (UMBRELLA, rel))
+    if not allowed:
+        raise Fail('--umbrella needs the modules newly added in the audited change')
+    old = old_text.split('\n')
+    new = new_text.split('\n')
+    imported = set()
+    header_end = -1  # the last import line of OLD
+    for k, L in enumerate(old):
+        m = UMB_ANY_IMPORT.fullmatch(L)
+        if m:
+            imported.add(m.group(1))
+            header_end = k
+    if header_end < 0:
+        raise Fail('OLD has no import header')
+    inserted = []
+    i = 0
+    for k, L in enumerate(new):
+        if i < len(old) and L == old[i]:
+            i += 1
+            continue
+        m = UMB_IMPORT.fullmatch(L)
+        if not m:
+            raise Fail('NEW line %d is neither OLD\'s next line nor an inserted import: %r'
+                       % (k + 1, L[:100]))
+        mod = m.group(1)
+        if i == 0 or i > header_end + 1 or not UMB_ANY_IMPORT.fullmatch(old[i - 1]):
+            raise Fail('NEW line %d inserts an import outside the import header: %s' % (k + 1, mod))
+        if mod not in allowed:
+            raise Fail('NEW line %d imports %s, not a module added in the audited change' % (k + 1, mod))
+        if mod in imported:
+            raise Fail('NEW line %d imports %s, already imported' % (k + 1, mod))
+        imported.add(mod)
+        inserted.append(mod)
+    if i != len(old):
+        raise Fail('OLD line %d is missing or changed in NEW: %r' % (i + 1, old[i][:100]))
+    if quiet:
+        return 0
+    print('imports inserted (%d):' % len(inserted))
+    for mod in inserted:
+        print('  ', mod)
+    print('umbrella: OLD reproduced exactly but for the inserted imports; OK')
+    return 0
+
+
+def umbrella_self_test(path):
+    """The umbrella check on a real snapshot: the snapshot with one allowed
+    import inserted must pass; that same edit with a declaration appended,
+    and an old import deleted or replaced, must fail; so must a duplicate, a
+    disallowed module, a modifier and an insertion after the header. And the
+    ordinary comparison still rejects the allowed edit itself."""
+    with open(path, newline='') as f:
+        s = f.read()
+    lines = s.split('\n')
+    last = max(k for k, L in enumerate(lines) if UMB_ANY_IMPORT.fullmatch(L))
+    first = min(k for k, L in enumerate(lines) if UMB_ANY_IMPORT.fullmatch(L))
+    mod = 'LeanObjectModel.UmbrellaSelfTestProbe'
+    allowed = {mod}
+
+    def ins(at, *new):
+        return '\n'.join(lines[:at] + list(new) + lines[at:])
+    good = ins(last + 1, 'public import ' + mod)
+    ok = True
+    try:
+        umbrella(UMBRELLA, s, good, allowed, quiet=True)
+        print('umbrella self-test: one allowed import inserted: accepted')
+    except Fail as e:
+        print('umbrella self-test: one allowed import inserted: REJECTED (%s)' % e)
+        ok = False
+    old_mod = UMB_ANY_IMPORT.fullmatch(lines[first]).group(1)
+    glines = good.split('\n')
+    cases = {
+        'the allowed import plus a def': good + ('' if good.endswith('\n') else '\n') +
+            'def umbrellaProbe : Nat := 0\n',
+        'the allowed import plus an old import deleted':
+            '\n'.join(glines[:first] + glines[first + 1:]),
+        'the allowed import plus an old import replaced':
+            '\n'.join(glines[:first] + ['public import ' + mod + 'Other'] + glines[first + 1:]),
+        'the allowed import twice': ins(last + 1, 'public import ' + mod, 'public import ' + mod),
+        'a module not added in the change': ins(last + 1, 'public import LeanObjectModel.NotAdded'),
+        'an already imported module': (ins(last + 1, 'public import ' + old_mod), {mod, old_mod}),
+        'a modifier on the import': ins(last + 1, 'public meta import ' + mod),
+        'a plain import': ins(last + 1, 'import ' + mod),
+        'an import before the header': ins(0, 'public import ' + mod),
+        'an import after the header': s + ('' if s.endswith('\n') else '\n') + '\npublic import ' + mod + '\n',
+        'a trailing space on the import': ins(last + 1, 'public import ' + mod + ' '),
+    }
+    for name, b in cases.items():
+        b, al = b if isinstance(b, tuple) else (b, allowed)
+        try:
+            umbrella(UMBRELLA, s, b, al, quiet=True)
+            print('umbrella self-test: %s: ACCEPTED' % name)
+            ok = False
+        except Fail as e:
+            print('umbrella self-test: %s: rejected (%s)' % (name, str(e).split('\n')[0][:70]))
+    try:
+        umbrella('LeanObjectModel/Basic.lean', s, good, allowed, quiet=True)
+        print('umbrella self-test: another path: ACCEPTED')
+        ok = False
+    except Fail as e:
+        print('umbrella self-test: another path: rejected (%s)' % str(e)[:70])
+    try:
+        compare(Src(text=s), Src(text=good), quiet=True)
+        print('umbrella self-test: the ordinary comparison of the allowed edit: ACCEPTED')
+        ok = False
+    except Fail as e:
+        print('umbrella self-test: the ordinary comparison of the allowed edit: rejected (%s)'
+              % str(e)[:70])
+    return 0 if ok else 1
+
+
 def main():
     if sys.argv[1] == '--self-test':
         return self_test(sys.argv[2])
+    if sys.argv[1] == '--umbrella-self-test':
+        return umbrella_self_test(sys.argv[2])
+    if sys.argv[1] == '--umbrella':
+        rel, old, new = sys.argv[2:5]
+        with open(old, newline='') as f:
+            old_text = f.read()
+        with open(new, newline='') as f:
+            new_text = f.read()
+        return umbrella(rel, old_text, new_text, set(sys.argv[5:]))
     return compare(Src(sys.argv[1]), Src(sys.argv[2]))
 
 
