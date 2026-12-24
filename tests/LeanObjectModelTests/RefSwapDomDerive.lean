@@ -45,6 +45,9 @@ operations in flight; the store's authority from the call's
 reference), and `borrow_derived` derives the authority of a store into
 a ref the call reaches only through an owning field of an object it
 holds, by the theorem's edge case.
+The residuals are exact (proved: `residuals_of_refSwapDom`): under the
+theorem's other premises their conjunction is `RefSwapDom`
+(`residuals_iff`, by `RefSwapEffect.refSwapDom_iff`).
 -/
 
 namespace LeanObjectModelTests.RefSwapDomDerive
@@ -143,6 +146,16 @@ abbrev RUpd (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) (σ : RunStat
       (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
         OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
       StableReach R (σ.liftIn [] t σ.g.raw σ.g.resv).g a
+
+/-- **The restated residuals are the theorem's, both ways**: what
+`RefSwapEffect.refSwapDom` asks (above, `RPrem` and the four) gives
+`RefSwapDom`, and `RefSwapDom` gives the four back: the residuals are
+exact (proved: `RefSwapEffect.residuals_of_refSwapDom`). -/
+theorem residuals_iff {Ψ : RetPolicy} {Pw Q G : Nat → Prop} {hf : Nat → Nat} {σ : RunState} {k : RefOp}
+    {s t : CallState} {x : Nat} (hp : RPrem Q Pw hf G k s σ x t) :
+    (RSelf hf s σ x t ∧ RPut Q Pw σ k x ∧ RKeep Ψ Q hf σ k x t ∧ RUpd Ψ Q hf σ x t) ↔
+      RefSwapDom Ψ Q hf s.held σ k x t :=
+  hp.1.refSwapDom_iff hp.2.1 hp.2.2.1 hp.2.2.2.1 hp.2.2.2.2
 
 /-- What is reached by owning edges stays in `S`, when the roots are in
 it and its edges lead into it. -/

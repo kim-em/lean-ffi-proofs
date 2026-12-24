@@ -1996,7 +1996,10 @@ and its exit are on main.
     open get window; `keep_fails` and `upd_fails`, a level's retention
     through the slot a take or a store drops), and the derivation is
     used with all four discharged (`atomic_derived`, `st_derived`,
-    `borrow_derived`). IRUN-BUILD-2a is to consume it directly
+    `borrow_derived`). The residuals are exact (proved:
+    `residuals_of_refSwapDom`): under the theorem's other premises
+    their conjunction is `RefSwapDom` (`RefSwapEffect.refSwapDom_iff`).
+    IRUN-BUILD-2a is to consume it directly
     (`SwapReady.dom`, on its branch).
     Tests (`tests/LeanObjectModelTests/MarkEvent.lean`): the sticky
     reset's mark as a segment, its contract return, a lifted run of

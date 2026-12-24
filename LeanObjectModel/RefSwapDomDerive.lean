@@ -371,7 +371,8 @@ one would be a `Q`-object's not of `Pw` (`DisciplineP.winNotQ`), and the
 authority where the stored count is short of the call's, the frame
 holds the ref, or the ref keeps no stored reference to itself (an edge
 to it from what the call reads, `Reachable.last_edge`). Four residuals
-remain, each on the paths the derivation cannot discharge:
+remain, each on the paths the derivation cannot discharge, and exact
+(proved: `residuals_of_refSwapDom`; `refSwapDom_iff`):
 
 * `hself` (the single-threaded path, `0 < rc`): a store keeping a
   reference to the ref itself in its slot, the call holding no more of
@@ -512,5 +513,107 @@ theorem RefSwapEffect.refSwapDom {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G : Na
     · obtain ⟨hca, -⟩ := CallState.Reads.callAccessible_of_disciplineP (G := G) (cs := s) hd hH.symm
         hroots' hra
       exact ⟨a, hax, hca, hd.ownsEdge_of_callAccessible hca (by rw [hH]; exact hoa) hma⟩
+
+/-- **The residuals are exact**: conversely, a ref exchange's domain
+(`RefSwapDom`) gives each of `RefSwapEffect.refSwapDom`'s four residuals,
+at the run state at the exchange's call state. `hself` is the authority's
+third disjunct, the first two failing under its gates; `hput` the atomic
+path's window check, at the after-lookup the effect supplies
+(`RefSwapEffect.heap`); `hkeep` and `hupd` the retention clauses
+(`RetPolicy.Keeps`, `UpdateKeeps`), their further gates unused. So the
+conjunction of the residuals is `RefSwapDom` under the theorem's other
+premises, and none can be weakened further without losing it. The
+premises are `RefSwapEffect.refSwapDom`'s, so the two read as an iff
+(`RefSwapEffect.refSwapDom_iff`); the discipline, idleness and roots
+are not needed this way. -/
+theorem RefSwapEffect.residuals_of_refSwapDom {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G : Nat → Prop}
+    {hf : Nat → Nat} {σ : RunState} {k : RefOp} {s t : CallState} {x : Nat}
+    (he : RefSwapEffect A G k s x t) (hA : σ.At s) (_hd : DisciplineP Q Pw hf σ)
+    (_hidle : σ.g.CallIdle)
+    (_hroots : ∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ σ.g.D)
+    (h : RefSwapDom Ψ Q hf s.held σ k x t) :
+    (∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) → 0 < o.1.rc →
+      0 < b.refs.count x → s.held x ≤ b.refs.count x → hf x = 0 →
+        ∃ z, z ≠ x ∧ CallAccessible hf σ z ∧ σ.g.OwnsEdge z x) ∧
+    (∀ o, σ.g.V.heap x = some o → o.1.rc ≤ 0 → isUnshared o.1.rc = false →
+      (Q x → Pw x) → k = .put → ∀ op ∈ σ.g.pend, op.getWord? x = none) ∧
+    (∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+      o.1.rc ≤ 0 → k ≠ .put →
+      ∀ P R, (P, R) ∈ ((Q, hf) :: Ψ) → ∀ a oa,
+        P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
+        StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
+        ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
+        ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
+        (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
+        StableReach R {σ.g with V := {σ.g.V with heap := σ.g.V.heap.set x (o.1, b)}} a) ∧
+    (∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+      0 < o.1.rc →
+      ¬ (hf x = 0 ∧ ∀ z oz, σ.g.V.heap z = some oz →
+        oz.2.stable.refs.count x ≤ σ.g.L.count (.stale z x)) →
+      ∀ P R, (P, R) ∈ ((Q, hf) :: Ψ) → R x ≤ hf x → ∀ a oa,
+        P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
+        StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
+        ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
+        ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
+        (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
+        StableReach R (σ.liftIn [] t σ.g.raw σ.g.resv).g a) := by
+  refine ⟨fun o b ho hb hrc _ hle hf0 => ?_, fun o ho hrc _ _ hk => ?_,
+    fun o b ho hb hrc _ P R hm a oa hP ha hrca hs _ _ _ _ _ =>
+      ((h o b ho hb).1 hrc).1.2.2.2.1 P R hm a oa hP ha hrca hs,
+    fun o b ho hb hrc _ P R hm hRx a oa hP ha hrca hs _ _ _ _ _ =>
+      ((h o b ho hb).2 hrc).2 P R hm hRx a oa hP ha hrca hs⟩
+  · rcases ((h o b ho hb).2 hrc).1 with hlt | hpos | hz
+    · omega
+    · omega
+    · exact hz
+  · obtain ⟨o', b, ho', hb⟩ := he.heap
+    have e : o' = o := by rw [← hA.view] at ho'; rw [ho] at ho'; cases ho'; rfl
+    subst e
+    exact ((h o' b ho hb).1 hrc).2 hk
+
+/-- **A ref exchange's domain is exactly its four residuals**, at
+`RefSwapEffect.refSwapDom`'s other premises: that theorem one way,
+`RefSwapEffect.residuals_of_refSwapDom` the other. -/
+theorem RefSwapEffect.refSwapDom_iff {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G : Nat → Prop}
+    {hf : Nat → Nat} {σ : RunState} {k : RefOp} {s t : CallState} {x : Nat}
+    (he : RefSwapEffect A G k s x t) (hA : σ.At s) (hd : DisciplineP Q Pw hf σ)
+    (hidle : σ.g.CallIdle)
+    (hroots : ∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ σ.g.D) :
+    ((∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) → 0 < o.1.rc →
+      0 < b.refs.count x → s.held x ≤ b.refs.count x → hf x = 0 →
+        ∃ z, z ≠ x ∧ CallAccessible hf σ z ∧ σ.g.OwnsEdge z x) ∧
+    (∀ o, σ.g.V.heap x = some o → o.1.rc ≤ 0 → isUnshared o.1.rc = false →
+      (Q x → Pw x) → k = .put → ∀ op ∈ σ.g.pend, op.getWord? x = none) ∧
+    (∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+      o.1.rc ≤ 0 → k ≠ .put →
+      ∀ P R, (P, R) ∈ ((Q, hf) :: Ψ) → ∀ a oa,
+        P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
+        StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
+        ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
+        ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
+        (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
+        StableReach R {σ.g with V := {σ.g.V with heap := σ.g.V.heap.set x (o.1, b)}} a) ∧
+    (∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+      0 < o.1.rc →
+      ¬ (hf x = 0 ∧ ∀ z oz, σ.g.V.heap z = some oz →
+        oz.2.stable.refs.count x ≤ σ.g.L.count (.stale z x)) →
+      ∀ P R, (P, R) ∈ ((Q, hf) :: Ψ) → R x ≤ hf x → ∀ a oa,
+        P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
+        StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
+        ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
+        ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
+        (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
+        StableReach R (σ.liftIn [] t σ.g.raw σ.g.resv).g a)) ↔
+      RefSwapDom Ψ Q hf s.held σ k x t :=
+  ⟨fun ⟨h1, h2, h3, h4⟩ => he.refSwapDom hA hd hidle hroots h1 h2 h3 h4,
+    fun h => he.residuals_of_refSwapDom hA hd hidle hroots h⟩
 
 end LeanObjectModel
