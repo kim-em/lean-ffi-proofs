@@ -26,6 +26,7 @@ probe 1 setAutoImplicit 'set_option autoImplicit true in example : MissingType �
 probe 1 setRelaxed 'set_option relaxedAutoImplicit true'
 probe 0 autoImplicitLike 'def autoImplicitly := 1'
 probe 0 autoImplicitName 'def n : Lean.Name := `autoImplicit'
+probe 1 setAutoImplicitQuoted 'set_option «autoImplicit» true'
 probe 1 setAutoImplicitSplit $'set_option\n  autoImplicit true'
 probe 1 bvDecideQ 'theorem t (v : UInt8) : v &&& v = v := by bv_decide?'
 probe 1 nativeConfig 'example : 1 < 2 := by decide (config := { native := true })'

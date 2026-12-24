@@ -565,9 +565,15 @@ def self_test(root):
     expect_bad("a trusted row without its leading pipe", decls,
                Trust(text.replace("\n| `Outcome`", "\n| `MiMalloc` | x | y | z |\n`ByteArray.readU64` | x | y | z |\n| `Outcome`", 1)),
                "a trusted table row without a leading |")
-    nopipes = re.sub(r"(?m)^\| Definition(.*)\n\|(---.*)\n\| ", r"Definition\1\n\2\n", text, count=1)
-    if nopipes == text:
+    # the trusted table's header, delimiter and first row, each without its leading pipe
+    tl = text.split("\n")
+    h = next((i for i in range(len(tl) - 2) if tl[i].lstrip().startswith("| Definition")
+              and DELIM.match(tl[i + 1].lstrip()) and tl[i + 2].lstrip().startswith("|")), None)
+    if h is None:
         sys.exit("trust-coverage self-test: the trusted table's header was not found")
+    for i in (h, h + 1, h + 2):
+        tl[i] = tl[i].lstrip()[1:]
+    nopipes = "\n".join(tl)
     expect_bad("a trusted table without leading pipes", decls, Trust(nopipes),
                "a trusted table row without a leading |")
     expect_bad("a trusted copied definition, its row indented", decls + [(pf, 1, "def", "Indented.copied")],

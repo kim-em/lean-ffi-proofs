@@ -36,7 +36,8 @@ FORBIDDEN = re.compile(
     r"|bv_decide\??|bv_check\??)(?![A-Za-z0-9_'!?])")
 # outside the copies (whose library sets them), the implicit-binder options
 # may not be set in a source either (`set_option`; a mere mention is allowed)
-OPTIONS = re.compile(r"(?<![A-Za-z0-9_.'!?])set_option\s+(autoImplicit|relaxedAutoImplicit)(?![A-Za-z0-9_.'!?])")
+OPTIONS = re.compile(r"(?<![A-Za-z0-9_.'!?])set_option\s+(?:(autoImplicit|relaxedAutoImplicit)(?![A-Za-z0-9_.'!?])"
+                     r"|«(autoImplicit|relaxedAutoImplicit)»)")
 
 
 def ident_char(c):
@@ -134,7 +135,7 @@ def main(files):
         if not port:
             for m in OPTIONS.finditer(code):
                 k = code.count("\n", 0, m.start()) + 1
-                print(f"{f}:{k}: forbidden `set_option {m.group(1)}` (only the copies' library sets it)")
+                print(f"{f}:{k}: forbidden `set_option {m.group(1) or m.group(2)}` (only the copies' library sets it)")
                 status = max(status, 1)
     return status
 
