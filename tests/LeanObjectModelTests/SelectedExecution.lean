@@ -201,19 +201,19 @@ theorem race_eventsOK : EventsOK C raceRun where
   openTicket := wRun_openTicket race_open
   openInjective := wRun_openInjective fun k t ht => (race_open k t ht).imp (·.1) (·.1)
   keep := wRun_keep
-  ownActor j b l hb hl := by
+  ownActor j b hb := by
     rcases j with _ | _ | _ | _ | j
-    · cases hb; cases hl
-    · rfl
-    · cases hb; cases hl
-    · rfl
+    · cases hb; decide
+    · cases hb; decide
+    · cases hb; decide
+    · cases hb; decide
     · simp [raceRun, wRun, hist] at hb
   opening j b t hb hm := by
     rcases j with _ | _ | _ | _ | j
     · cases hb; cases hm
-      exact ⟨cT1, rfl, rfl, rfl, fun obs h => by cases h⟩
+      exact ⟨cT1, rfl, rfl, rfl, trivial, fun obs h => by cases h⟩
     · cases hb; cases hm
-      exact ⟨cCall, rfl, rfl, rfl, fun obs h => by cases h; exact ⟨_, rfl, rfl⟩⟩
+      exact ⟨cCall, rfl, rfl, rfl, trivial, fun obs h => by cases h; exact ⟨_, rfl, rfl⟩⟩
     · cases hb; cases hm
     · cases hb; cases hm
     · simp [raceRun, wRun, hist] at hb
@@ -307,10 +307,10 @@ theorem suffix_eventsOK : EventsOK C suffixRun where
   openTicket := wRun_openTicket suffix_open
   openInjective := wRun_openInjective fun k t ht => (suffix_open k t ht).imp (·.1) (·.1)
   keep := wRun_keep
-  ownActor j b l hb hl := by
+  ownActor j b hb := by
     rcases j with _ | _ | j
-    · cases hb; cases hl
-    · rfl
+    · cases hb; decide
+    · cases hb; decide
     · simp [suffixRun, wRun, histS] at hb
   opening j b t hb hm := by
     rcases j with _ | _ | j
@@ -384,17 +384,17 @@ theorem prefix_eventsOK : EventsOK C prefixRun where
   openTicket := wRun_openTicket prefix_open
   openInjective := wRun_openInjective fun k t ht => (prefix_open k t ht).imp (·.1) (·.1)
   keep := wRun_keep
-  ownActor j b l hb hl := by
+  ownActor j b hb := by
     rcases j with _ | _ | j
-    · cases hb; cases hl
-    · rfl
+    · cases hb; decide
+    · cases hb; decide
     · simp [prefixRun, wRun, histP] at hb
   opening j b t hb hm := by
     rcases j with _ | _ | j
     · cases hb; cases hm
-      exact ⟨cT1, rfl, rfl, rfl, fun obs h => by cases h⟩
+      exact ⟨cT1, rfl, rfl, rfl, trivial, fun obs h => by cases h⟩
     · cases hb; cases hm
-      exact ⟨cCall, rfl, rfl, rfl, fun obs h => by cases h; exact ⟨_, rfl, rfl⟩⟩
+      exact ⟨cCall, rfl, rfl, rfl, trivial, fun obs h => by cases h; exact ⟨_, rfl, rfl⟩⟩
     · simp [prefixRun, wRun, histP] at hb
   landing j b t hb hm := by
     rcases j with _ | _ | j
@@ -429,7 +429,7 @@ def cascadeRun : SelectedRun where
   witness := wR
   site o i := if o = oB then siteR i else .before
   incarnation := 0
-  actorAt _ := callA
+  actorAt j := if j = 0 then thread1 else callA
   positionAt _ _ := 0
   birth _ _ := 0
   modAt k a := if a = 0x40 then modB k else 0
@@ -558,12 +558,17 @@ theorem cascade_eventsOK : EventsOK C cascadeRun where
     · cases hx; exact absurd ht List.not_mem_nil
     · simp [cascadeRun, ReplayReadsCascade.Run.histR, History.cuts] at hx
   keep _ _ _ _ := rfl
-  ownActor _ _ _ _ _ := rfl
+  ownActor j b hb := by
+    rcases j with _ | _ | _ | j
+    · cases hb; decide
+    · cases hb; decide
+    · cases hb; decide
+    · simp [cascadeRun, ReplayReadsCascade.Run.histR] at hb
   opening j b t hb hm := by
     rcases j with _ | _ | _ | j
     · cases hb; cases hm
     · cases hb; cases hm
-      exact ⟨ReplayReadsCascade.Run.cB, rfl, rfl, rfl, fun obs h => by cases h; exact ⟨_, rfl, rfl⟩⟩
+      exact ⟨ReplayReadsCascade.Run.cB, rfl, rfl, rfl, show 0 < 2 by decide, fun obs h => by cases h; exact ⟨_, rfl, rfl⟩⟩
     · cases hb; cases hm
     · simp [cascadeRun, ReplayReadsCascade.Run.histR] at hb
   landing j b t hb hm := by
@@ -692,19 +697,19 @@ theorem thaw_eventsOK : EventsOK C thawRun where
     · cases hx; exact absurd ht List.not_mem_nil
     · simp [thawRun, histT, History.cuts] at hx
   keep _ _ _ _ := rfl
-  ownActor j b l hb hl := by
+  ownActor j b hb := by
     rcases j with _ | _ | _ | _ | j
-    · cases hb; cases hl
-    · cases hb; cases hl
-    · cases hb; cases hl
-    · cases hb; cases hl
+    · cases hb; decide
+    · cases hb; decide
+    · cases hb; decide
+    · cases hb; decide
     · simp [thawRun, histT] at hb
   opening j b t hb hm := by
     rcases j with _ | _ | _ | _ | j
     · cases hb; cases hm
     · cases hb; cases hm
     · cases hb; cases hm
-      exact ⟨cTT, rfl, rfl, rfl, fun obs h => by cases h⟩
+      exact ⟨cTT, rfl, rfl, rfl, show 1 < 3 by decide, fun obs h => by cases h⟩
     · cases hb; cases hm
     · simp [thawRun, histT] at hb
   landing j b t hb hm := by
@@ -876,14 +881,14 @@ theorem not_eventsOK {C : Context} {r : SelectedRun} {n : Nat} (h : OnlyFails C 
   fun ok => h.1 (clause_of_ok ok n)
 
 /-- A small run on the box alone: its modifications `mo` (of every
-lifetime of the box), all before the entry, the records `cs`, every
-attribution the first. -/
+lifetime of the box), all before the entry, the records `cs`, every block
+thread 1's, every other attribution the first. -/
 def tiny (h : History) (mo : List Modification) (cs : List CheckedAdd) : SelectedRun where
   history := h
   witness := ⟨fun o => if o.addr = 0x40 then mo else [], cs⟩
   site _ _ := .before
   incarnation := 0
-  actorAt _ := call
+  actorAt _ := thread1
   positionAt _ _ := 0
   birth _ _ := 0
   modAt _ _ := 0
@@ -934,7 +939,7 @@ theorem noBlocks (C : Context) (hb : r.history.blocks = []) :
     r.SameLife ∧ r.FreshLife ∧ r.FrozenBlock ∧ r.Keep ∧ r.OwnActor C ∧ r.Opening ∧ r.Landing := by
   refine ⟨fun _ _ _ _ _ h => absurd h (live_succ_none hb), fun _ _ _ h => absurd h (live_succ_none hb),
     fun _ _ _ _ _ h => absurd h (live_succ_none hb), fun _ _ _ h => absurd h (open_succ_none hb),
-    fun j _ _ h => ?_, fun j _ _ h => ?_, fun j _ _ h => ?_⟩ <;> (rw [hb] at h; cases h)
+    fun j _ h => ?_, fun j _ _ h => ?_, fun j _ _ h => ?_⟩ <;> (rw [hb] at h; cases h)
 
 theorem noTickets (C : Context) (ht : ∀ (k : Nat) (x : Snapshot), r.history.cuts[k]? = some x → x.opened = []) :
     r.OpenTicket C ∧ r.OpenInjective ∧ r.Keep := by
@@ -1053,10 +1058,12 @@ theorem coherent_L (hmo : ∀ o : Lifetime, r.witness.mo o = if o.addr = 0x40 th
   · cases hk
 
 theorem quietBlocks (C : Context)
-    (hb : ∀ (j : Nat) (b : Block), r.history.blocks[j]? = some b → b.motion = .ordinary ∧ b.call = none) :
+    (hb : ∀ (j : Nat) (b : Block), r.history.blocks[j]? = some b → b.motion = .ordinary ∧ b.call = none)
+    (ha : ∀ j, r.actorAt j ≠ ⟨C.tid, r.incarnation⟩) :
     r.OwnActor C ∧ r.Opening ∧ r.Landing := by
-  refine ⟨fun j b l h hl => ?_, fun j b t h hm => ?_, fun j b t h hm => ?_⟩
-  · rw [(hb j b h).2] at hl; cases hl
+  refine ⟨fun j b h => ?_, fun j b t h hm => ?_, fun j b t h hm => ?_⟩
+  · rw [(hb j b h).2]
+    exact ⟨fun e => absurd e (by decide), fun e => absurd e (ha j)⟩
   · rw [(hb j b h).1] at hm; cases hm
   · rw [(hb j b h).1] at hm; cases hm
 
@@ -1114,7 +1121,7 @@ theorem badSameLife_live : ∀ k a v, badSameLife.LiveAt k a v → a = 0x40 ∧ 
 theorem badSameLife_only : OnlyFails C badSameLife 3 := by
   refine ⟨fun h => absurd (h 0 0x40 ⟨-2, 0⟩ ⟨-2, 0⟩ ⟨yL, rfl, rfl⟩ ⟨yL, rfl, rfl⟩) (by decide),
     fun m hm hne => ?_⟩
-  obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badSameLife) C fun j b hb => by
+  obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badSameLife) C (ha := fun _ => show thread1 ≠ call by decide) fun j b hb => by
     rcases j with _ | j
     · cases hb; exact ⟨rfl, rfl⟩
     · simp [badSameLife, tiny] at hb
@@ -1177,7 +1184,7 @@ theorem badFresh_gap {k a : Nat} {u v : Cell} (hu : badFreshLife.LiveAt k a u)
 theorem badFreshLife_only : OnlyFails C badFreshLife 4 := by
   refine ⟨fun h => h 1 0x40 ⟨-2, 0⟩ ⟨yL, rfl, rfl⟩ ⟨yE, rfl, rfl⟩ 0 ⟨-2, 0⟩ (by decide) ⟨yL, rfl, rfl⟩ rfl,
     fun m hm hne => ?_⟩
-  obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badFreshLife) C fun j b hb => by
+  obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badFreshLife) C (ha := fun _ => show thread1 ≠ call by decide) fun j b hb => by
     rcases j with _ | _ | j
     · cases hb; exact ⟨rfl, rfl⟩
     · cases hb; exact ⟨rfl, rfl⟩
@@ -1219,7 +1226,7 @@ theorem badFrozenBlock_only : OnlyFails C badFrozenBlock 5 := by
   · have := h 0 0x40 ⟨S, 0⟩ ⟨S, 0⟩ ⟨yF, rfl, rfl⟩ ⟨yF, rfl, rfl⟩ frozen_S frozen_S 1 2 (by decide)
       (by decide) rfl rfl
     cases this
-  obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badFrozenBlock) C fun j b hb => by
+  obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badFrozenBlock) C (ha := fun _ => show thread1 ≠ call by decide) fun j b hb => by
     rcases j with _ | j
     · cases hb; exact ⟨rfl, rfl⟩
     · simp [badFrozenBlock, tiny] at hb
@@ -1338,7 +1345,7 @@ theorem badKeep_only : OnlyFails C badKeep 8 := by
   refine ⟨fun h => ?_, fun m hm hne => ?_⟩
   · have := h 0 tX ⟨yX, rfl, List.mem_singleton_self _⟩ ⟨yX, rfl, List.mem_singleton_self _⟩
     cases this
-  obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badKeep) C fun j b hb => by
+  obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badKeep) C (ha := fun _ => show thread1 ≠ call by decide) fun j b hb => by
     rcases j with _ | j
     · cases hb; exact ⟨rfl, rfl⟩
     · simp [badKeep, tiny] at hb
@@ -1383,7 +1390,7 @@ def badOwnActor : SelectedRun :=
   { tiny ⟨yL, [⟨.ordinary, some .ordinary, yL⟩]⟩ moL [] with actorAt := fun _ => thread1 }
 
 theorem badOwnActor_only : OnlyFails C badOwnActor 9 := by
-  refine ⟨fun h => absurd (h 0 _ .ordinary rfl rfl) (by decide), fun m hm hne => ?_⟩
+  refine ⟨fun h => absurd ((h 0 _ rfl).mp rfl) (by decide), fun m hm hne => ?_⟩
   have hlive : ∀ k a v, badOwnActor.LiveAt k a v → a = 0x40 ∧ v = ⟨-2, 0⟩ :=
     fun _ _ _ => live_cells fun k x hx => by rcases cuts_one hx with rfl | rfl <;> exact .inl rfl
   obtain ⟨h6, h7, h8⟩ := noTickets (r := badOwnActor) C fun k x hx => by
@@ -1416,11 +1423,12 @@ theorem badOwnActor_only : OnlyFails C badOwnActor 9 := by
 def cZ : CheckedAdd := ⟨call, o40, 1, 0, 0, none⟩
 def yC : Snapshot := ⟨cellsT (-2) 0, [t0]⟩
 
-def badOpening : SelectedRun := tiny ⟨yL, [⟨.opens t0, some (.check (-3)), yC⟩]⟩ moL [cZ]
+def badOpening : SelectedRun :=
+  { tiny ⟨yL, [⟨.opens t0, some (.check (-3)), yC⟩]⟩ moL [cZ] with actorAt := fun _ => call }
 
 theorem badOpening_only : OnlyFails C badOpening 10 := by
   refine ⟨fun h => ?_, fun m hm hne => ?_⟩
-  · obtain ⟨c, hc, -, -, hobs⟩ := h 0 _ t0 rfl rfl
+  · obtain ⟨c, hc, -, -, -, hobs⟩ := h 0 _ t0 rfl rfl
     cases hc
     obtain ⟨m, hm, hrc⟩ := hobs (-3) rfl
     cases hm
@@ -1453,9 +1461,9 @@ theorem badOpening_only : OnlyFails C badOpening 10 := by
     obtain ⟨-, h⟩ := hopen (k + 1) t hu
     obtain ⟨-, h'⟩ := hopen k t ‹_›
     omega
-  · intro j b l hb _
+  · intro j b hb
     rcases j with _ | j
-    · rfl
+    · cases hb; decide
     · simp [badOpening, tiny] at hb
   · exact absurd rfl hne
   · intro j b t hb hm
@@ -1466,15 +1474,54 @@ theorem badOpening_only : OnlyFails C badOpening 10 := by
 
 /-! ### 11. `landing`: a landing whose record has no RMW -/
 
-def badLanding : SelectedRun := tiny ⟨yX, [⟨.lands tX, none, yL⟩]⟩ moL [cX]
+/-- Thread 1's landing's post-cut: the box at `-3`. -/
+def yL3 : Snapshot := ⟨cellsT (-3) 0, []⟩
+/-- The box's modifications: `-2` before the entry, `-3` in block 0. -/
+def moL3 : List Modification := [⟨-2, none⟩, ⟨-3, none⟩]
+
+/-- Thread 1's ticket landed (a valid count replay, `badLanding_count`),
+its record not landed. -/
+def badLanding : SelectedRun :=
+  { tiny ⟨yX, [⟨.lands tX, none, yL3⟩]⟩ moL3 [cX] with
+    site := fun _ i => if i = 0 then .before else .block 0
+    modAt := fun k _ => k }
+
+open Classical in
+theorem badLanding_count : CountReplay badLanding.history := by
+  refine ⟨fun x hx => ?_, fun a v hv => ?_, fun k x b hx hb => ?_⟩
+  · simp only [badLanding, tiny, History.cuts, List.map, List.mem_cons, List.not_mem_nil,
+      or_false] at hx
+    rcases hx with rfl | rfl
+    · exact LeanObjectModelTests.SizedHeadroom.snapT_wf (by unfold RcRange; decide)
+        ReplayReadsCascade.Run.shared_m2 (by decide) fun t ht => by
+          rw [List.mem_singleton.mp ht]; exact ⟨⟨by decide, by decide, rfl⟩, rfl⟩
+    · exact LeanObjectModelTests.SizedHeadroom.snapT_wf (by unfold RcRange; decide)
+        ReplayReadsCascade.Run.shared_m3 List.nodup_nil fun t ht => absurd ht List.not_mem_nil
+  · obtain ⟨rfl, rfl⟩ := cellsT_some hv
+    exact ⟨fun h => absurd h not_frozen_m2, fun _ => rfl⟩
+  · rcases k with _ | k
+    · cases hx; cases hb
+      refine ⟨⟨List.mem_singleton_self _, by decide, _, _, rfl, rfl⟩, fun a v hv => ?_⟩
+      obtain ⟨rfl, rfl⟩ := cellsT_some hv
+      show (_ ∧ _)
+      have hn : (Move.lands tX).amountAt 0x40 = 1 := rfl
+      simp only [hn]
+      refine ⟨⟨ReplayReadsCascade.Run.shared_m2, by decide⟩, ?_⟩
+      rw [ite_eq_right (ReplayReadsCascade.Run.not_frozen_lt (by decide))]
+    · simp [badLanding, tiny] at hb
 
 theorem badLanding_only : OnlyFails C badLanding 11 := by
   refine ⟨fun h => ?_, fun m hm hne => ?_⟩
   · obtain ⟨c, p, i, hc, -, -, hl, -⟩ := h 0 _ tX rfl rfl
     cases hc
     cases hl
-  have hlive : ∀ k a v, badLanding.LiveAt k a v → a = 0x40 ∧ v = ⟨-2, 0⟩ :=
-    fun _ _ _ => live_cells fun k x hx => by rcases cuts_one hx with rfl | rfl <;> exact .inl rfl
+  have hlive : ∀ k a v, badLanding.LiveAt k a v →
+      a = 0x40 ∧ ((k = 0 ∧ v = ⟨-2, 0⟩) ∨ (k = 1 ∧ v = ⟨-3, 0⟩)) := by
+    intro k a v ⟨x, hx, hv⟩
+    rcases k with _ | _ | k
+    · cases hx; obtain ⟨rfl, rfl⟩ := cellsT_some hv; exact ⟨rfl, .inl ⟨rfl, rfl⟩⟩
+    · cases hx; obtain ⟨rfl, rfl⟩ := cellsT_some hv; exact ⟨rfl, .inr ⟨rfl, rfl⟩⟩
+    · simp [badLanding, tiny, History.cuts] at hx
   have hopen : ∀ k t, badLanding.OpenAt k t → t = tX ∧ k = 0 := by
     intro k t ⟨x, hx, ht⟩
     rcases k with _ | _ | k
@@ -1482,16 +1529,37 @@ theorem badLanding_only : OnlyFails C badLanding 11 := by
     · cases hx; exact absurd ht List.not_mem_nil
     · simp [badLanding, tiny, History.cuts] at hx
   rcases m with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | m
-  · exact coherent_L (fun _ => rfl) fun c hc => by
-      simp only [badLanding, tiny, List.mem_singleton] at hc; subst hc
-      exact ⟨rfl, rfl, rfl, rfl⟩
+  · intro c hc
+    simp only [badLanding, tiny, List.mem_singleton] at hc; subst hc
+    refine ⟨by decide, by decide, ⟨_, rfl, by decide⟩, fun k w p hk hw _ => ?_, fun p k h => by
+      cases h⟩
+    rcases k with _ | _ | k
+    · cases hk; cases hw
+    · cases hk; cases hw
+    · cases hk
   · exact fun _ _ => Nat.le_trans (List.length_filter_le _ _) (by decide)
-  · exact current_L (fun _ h => by simp [badLanding, tiny, h]) (fun _ _ => rfl) (fun _ _ => rfl) hlive
+  · intro k a v hv
+    obtain ⟨rfl, ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩⟩ := hlive k a v hv
+    · refine ⟨⟨_, rfl, rfl⟩, fun i hi => ?_⟩
+      change i < 2 at hi
+      rcases i with _ | _ | i
+      · exact ⟨fun _ => Nat.le_refl _, fun _ => trivial⟩
+      · exact ⟨fun h => absurd h (Nat.lt_irrefl 0), fun h => absurd h (by decide)⟩
+      · omega
+    · refine ⟨⟨_, rfl, rfl⟩, fun i hi => ?_⟩
+      change i < 2 at hi
+      rcases i with _ | _ | i
+      · exact ⟨fun _ => Nat.zero_le _, fun _ => trivial⟩
+      · exact ⟨fun _ => Nat.le_refl _, fun _ => Nat.zero_lt_one⟩
+      · omega
   · exact fun _ _ _ _ _ _ => rfl
   · intro k a v hv ⟨x, hx, hn⟩
     obtain ⟨rfl, -⟩ := hlive _ _ _ hv
     rcases cuts_one hx with rfl | rfl <;> cases hn
-  · exact frozen_none fun k a v hv => by rw [(hlive k a v hv).2]; exact not_frozen_m2
+  · refine frozen_none fun k a v hv => ?_
+    obtain ⟨-, ⟨-, rfl⟩ | ⟨-, rfl⟩⟩ := hlive k a v hv
+    · exact not_frozen_m2
+    · exact ReplayReadsCascade.Run.not_frozen_lt (by decide)
   · intro k t ht
     obtain ⟨rfl, rfl⟩ := hopen k t ht
     exact ⟨cX, rfl, rfl, rfl, rfl, fun hc => by simp [Ticket.ofCall, tX, C] at hc, Nat.le_refl _,
@@ -1501,9 +1569,9 @@ theorem badLanding_only : OnlyFails C badLanding 11 := by
   · intro k t _ hu
     obtain ⟨-, h⟩ := hopen (k + 1) t hu
     omega
-  · intro j b l hb hl
+  · intro j b hb
     rcases j with _ | j
-    · cases hb; cases hl
+    · cases hb; decide
     · simp [badLanding, tiny] at hb
   · intro j b t hb hm
     rcases j with _ | j

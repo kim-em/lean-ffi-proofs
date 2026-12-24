@@ -5157,8 +5157,10 @@ and its exit are on main.
     a block, or after the last cut), each block's actor, each actor's
     program position at each cut, the call's incarnation, each address's
     allocation and current modification at each cut, and each open
-    ticket's record, per cut. Its validity (`EventsOK`) is twelve local
-    conditions on these events, each used by the projection: the witness
+    ticket's record, per cut (the actor's position only a point at which
+    its open tickets are all open, not its program's progress). Its
+    validity (`EventsOK`) is twelve local conditions on these events,
+    each used by the projection: the witness
     laws; each live count's current modification, the modifications seen
     at a cut exactly those up to it; the allocation kept across a block
     and fresh after a gap; at most one modification in a block between
@@ -5166,8 +5168,9 @@ and its exit are on main.
     thread (the call's incarnation for the call's ticket), its test at or
     before its actor's position and its landing, if recorded, at or after
     it and not yet seen; distinct records for distinct open tickets; the
-    record kept while open; the call's blocks the call's incarnation's;
-    each opening's and each landing's record of its block's actor, a call
+    record kept while open; the call's blocks, and only they, the call's
+    incarnation's; each opening's and each landing's record of its
+    block's actor, an opening's source seen at its post-cut, a call
     check's observed count its source's, a landing's RMW its block's only
     modification of the lifetime. From `CountReplay`,
     `SelectedRun.ticketMatch` gives `TicketWitnessMatch`; from `Replay`,
@@ -5196,15 +5199,19 @@ and its exit are on main.
     sound for the containment theorems, which cover every `GRunS.Seq`
     run and so every runtime execution the run model contains. Results
     that need a witness match (`CallWitnessMatch`, `TicketWitnessMatch`,
-    and so `episodeBudget_of_sized`) apply only to runs that a
-    `SelectedRun` satisfying `EventsOK` realizes. The step from a real
+    and so `episodeBudget_of_sized`) hold for a run given a match for it,
+    proved directly or projected from a `SelectedRun` satisfying
+    `EventsOK` that realizes the run; for real runs they apply only
+    where such a match is supplied, which is this item. The step from a real
     execution to such a selected run needs what the run model does not
     record: thread and incarnation identity, ticket occurrences,
     reads-from (between writes of equal value too), allocation identity,
     and the decomposition of the execution's modifications into the
     history's blocks (at most one write between frozen counts, a
-    landing's RMW its block's only modification of the count, a
-    value-preserving `fetch_sub(0)` occupying a modification slot).
+    landing's RMW its block's only modification of the count). A
+    zero-size call's value-preserving `fetch_sub(0)` is a runtime RMW:
+    `EventsOK` admits a witness recording it as a modification or not,
+    and dropping it must keep each check's reads-from and `Coherent`.
     Exit: a proof that every in-scope execution is realized by a valid
     selected run, or a Kim-approved correspondence row stating that
     realization for an explicitly scoped runtime and carried as a

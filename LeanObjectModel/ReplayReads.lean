@@ -110,8 +110,9 @@ A write at a frozen count is one runtime RMW per block (`CallImage`,
 `EnvImage`): a checked add's landing (`CheckedLand`, `RawLand`), an
 acquisition's or a get's commit (`PendStepX.commit`, `getCommit`), or an
 already-checked release's commit (`PendStepX.relCommit`, the deletion scan's
-`scanCommit`, a cleanup's spend); a zero-size call's `fetch_sub(0)` is a
-stutter of the count, no modification. One `CheckedLand` may be modelled
+`scanCommit`, a cleanup's spend); a zero-size call's `fetch_sub(0)` keeps
+the count (a stutter of the replay's count), one RMW at most, whether or
+not a witness records it (RUNTIME-COVERAGE, STATUS.md). One `CheckedLand` may be modelled
 through several internal count updates (a pass and a corrective skip),
 but it is one `fetch_sub`, one modification. A wrapping write cannot sit
 between frozen endpoints: a well-formed ticket subtracts at most

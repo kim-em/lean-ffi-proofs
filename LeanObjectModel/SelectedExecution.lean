@@ -21,14 +21,18 @@ A selected run is a count history, a witness (each lifetime's
 modifications in modification order, the passed checked adds) and what
 neither records: where each modification happens (`site`: before the
 entry cut, in a block, or after the last cut), the actor of each block
-(`actorAt`) and each actor's program position at each cut
-(`positionAt`), the call's incarnation, each address's allocation and
+(`actorAt`), a program position of each actor at each cut at which its
+tickets open there are all open (`positionAt`: not its program's
+progress, only the point where `oneOpenCheck` applies), the call's
+incarnation, each address's allocation and
 current modification at each cut (`birth`, `modAt`), and each open
 ticket's record (`index`, per cut). The attributions are the input's:
 the projection keeps them (`ticketMatch_index` and the others, by
 definition).
 
-The validity conditions, each used by the projection:
+The validity conditions, each used by the projection (`ownActor`'s
+environment direction and `opening`'s source site keep the annotation
+consistent with the history; the projection uses neither):
 - the witness laws, `Coherent` and `oneOpenCheck` (`coherent`, `oneOpen`);
 - each live count's current modification of its value, and the
   modifications seen at the cut exactly those up to it (`current`);
@@ -42,8 +46,9 @@ The validity conditions, each used by the projection:
   it and not yet seen (`openTicket`); distinct open tickets at one cut
   distinct records (`openInjective`); the record kept while the ticket
   stays open (`keep`);
-- the call's blocks the call's incarnation's (`ownActor`); each opening's
-  record of the block's actor and the pre-cut's lifetime, a call check's
+- the call's blocks, and only they, the call's incarnation's
+  (`ownActor`); each opening's record of the block's actor and the
+  pre-cut's lifetime, its source seen at the post-cut, a call check's
   observed count its source's (`opening`); each landing's record of the
   block's actor, its RMW a modification in the block and the block's only
   one on the lifetime (`landing`).
@@ -100,7 +105,8 @@ structure SelectedRun where
   incarnation : Nat
   /-- The actor of a block. -/
   actorAt : Nat → ActorId
-  /-- An actor's program position at a cut. -/
+  /-- A program position of an actor at a cut at which its tickets open
+  there are all open (not its program's progress). -/
   positionAt : Nat → ActorId → Nat
   /-- The allocation of an address at a cut. -/
   birth : Nat → Nat → Nat
@@ -167,8 +173,9 @@ def FrozenBlock : Prop :=
 
 /-- **Each open ticket's record** (not trusted): of its lifetime and
 amount, a stale check's of its thread, the call's ticket's of the call's
-incarnation; its test at or before its actor's program position at the
-cut, its landing, if recorded, at or after it and not seen at the cut. -/
+incarnation; its test at or before its actor's position at the cut
+(`positionAt`), its landing, if recorded, at or after it and not seen at
+the cut. -/
 def OpenTicket (C : Context) : Prop :=
   ∀ k t, r.OpenAt k t → ∃ c, r.CheckAt k t c ∧ c.target = r.life k t.target ∧
     c.amount = t.amount ∧ staleTidAgrees t c ∧
@@ -184,18 +191,20 @@ def OpenInjective : Prop :=
 def Keep : Prop :=
   ∀ k t, r.OpenAt k t → r.OpenAt (k + 1) t → r.index (k + 1) t = r.index k t
 
-/-- **The call's blocks the call's incarnation's** (not trusted). -/
+/-- **The call's blocks, and only they, the call's incarnation's** (not
+trusted): a block labelled the call's is its incarnation's, an
+environment block another actor's. -/
 def OwnActor (C : Context) : Prop :=
-  ∀ j b l, r.history.blocks[j]? = some b → b.call = some l →
-    r.actorAt j = ⟨C.tid, r.incarnation⟩
+  ∀ j b, r.history.blocks[j]? = some b →
+    (b.call.isSome = true ↔ r.actorAt j = ⟨C.tid, r.incarnation⟩)
 
 /-- **Each opening's record** (not trusted): at its post-cut, of the
-pre-cut's lifetime and the block's actor; a call check's observed count
-its source's. -/
+pre-cut's lifetime and the block's actor, its source a modification seen
+at the post-cut; a call check's observed count its source's. -/
 def Opening : Prop :=
   ∀ j b t, r.history.blocks[j]? = some b → b.motion = .opens t →
     ∃ c, r.CheckAt (j + 1) t c ∧ c.target = r.life j t.target ∧ c.actor = r.actorAt j ∧
-      ∀ obs, b.call = some (.check obs) →
+      (r.site c.target c.source).seen (j + 1) ∧ ∀ obs, b.call = some (.check obs) →
         ∃ m, (r.witness.mo c.target)[c.source]? = some m ∧ m.rc = obs
 
 /-- **Each landing's record** (not trusted): at its pre-cut, of the
@@ -384,8 +393,8 @@ def SelectedRun.ticketMatch (C : Context) (r : SelectedRun) (hc : CountReplay r.
     have := ok.oneOpen c.actor (r.positionAt k c.actor)
     omega
   opening j b t hb hm := by
-    obtain ⟨c, hc', htg, hact, hobs⟩ := ok.opening j b t hb hm
-    exact ⟨c, hc', htg, fun obs hl => ⟨hact.trans (ok.ownActor j b _ hb hl), by
+    obtain ⟨c, hc', htg, hact, -, hobs⟩ := ok.opening j b t hb hm
+    exact ⟨c, hc', htg, fun obs hl => ⟨hact.trans ((ok.ownActor j b hb).mp (by rw [hl]; rfl)), by
       obtain ⟨m, hm', hrc⟩ := hobs obs hl
       exact ⟨m, hm', hrc⟩⟩⟩
   landing l b t hb hm := by
@@ -396,7 +405,7 @@ def SelectedRun.ticketMatch (C : Context) (r : SelectedRun) (hc : CountReplay r.
     have hi := land_lt ok.coherent hc' hland
     rw [htg] at hi hsite hone
     obtain ⟨e1, e2⟩ := landing_succ ok.current hu' hv' (ok.sameLife l t.target u v hu' hv') hi hsite hone
-    exact ⟨c, p, hc', htg, by rw [hland, e1], e2, fun hl => hact.trans (ok.ownActor l b _ hb hl)⟩
+    exact ⟨c, p, hc', htg, by rw [hland, e1], e2, fun hl => hact.trans ((ok.ownActor l b hb).mp (by rw [hl]; rfl))⟩
 
 /-- **A selected run's projections** (not trusted): its replay, the
 witness laws, and the two matches of its history to its witness. -/
