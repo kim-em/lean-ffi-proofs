@@ -5006,7 +5006,8 @@ and its exit are on main.
   zero-size calls are not recorded, and nothing shows the records cover
   every check of a run), alongside per-actor read-after-write
   coherence (`ActorWitness.Coherent`). The witness is not yet tied to a
-  run: REPLAY-READS, below.
+  run except through an explicit premise (REPLAY-READS, below;
+  discharging it is SELECTED-EXECUTION).
 - OP3-5 also takes the call's own drop split. `TempRunS` keeps the call's
   drops whole (`dec`, `dropStored`: the count a drop finds is the one it
   acts on). The runtime's `lean_dec_ref_cold` tests the never-freed band
@@ -5110,7 +5111,8 @@ and its exit are on main.
     runs) and the other threads' are existential. A
     check's observed count is constrained only to pass; per-actor read
     coherence is the witness's (`ActorWitness.Coherent`), and the replay
-    is not linked to the witness. The writer sequence keeps `GRunS.Seq`'s
+    is linked to the witness only through an explicit premise
+    (REPLAY-READS, below). The writer sequence keeps `GRunS.Seq`'s
     over-approximation (no `GRunS.AdoptTie`). Also `EpisodeBudget`,
     the episode budget, a workload premise as `Headroom` is. The entry
     spend is caller-supplied, at least its deficit (`Snapshot.ofDeficit`
@@ -5122,12 +5124,30 @@ and its exit are on main.
     entry, `Q₀` within `Q` with a positive caller count on `Q \ Q₀`, and
     `ReleaseLedger`, `Headroom` at every cut (`headroomAt`). The actor bound does not imply the
     budget: it bounds each incarnation, not how many there are.
-  - REPLAY-READS (owner: HKEEP, the OP3-6a worker): tie the replay's
-    call checks to the witness. `Replay`'s `.check r` constrains the
-    observed count only to pass, and no theorem relates a `Replay` to a
-    `C11Witness` (each call check's observed count a modification of its
-    lifetime the witness's `Coherent` admits). Wanted when a theorem
-    applies the actor bound to a run (SIZED-HEADROOM, OP3-6b).
+  - Done, REPLAY-READS: the replay's call checks tied to the witness
+    through an explicit premise (`LeanObjectModel/ReplayReads.lean`, not
+    trusted). `CallWitnessMatch C h w` matches one replay to one witness:
+    the call's incarnation, each cut's counts as modifications of their
+    lifetimes, at most one write per block between two shared counts,
+    and each call check's and landing's record. It is a hypothesis of
+    every result here, not shown to hold for any run: the replay records
+    neither a check's source nor a count's allocation. Proved from it:
+    each call check's observed count is its record's source, a
+    modification `Coherent` admits (`Replay.callCheckReadsFrom`); each
+    call landing is its record's RMW, from the pre-cut's count to the
+    post-cut's (`Replay.callLandWritesFrom`); a check and its landing are
+    one record (`Replay.callCheckLand`); a count frozen at every cut of a
+    stretch is frozen at every modification between, in one witness
+    episode (`CallWitnessMatch.frozen_between`, `episode_between`); and,
+    with `Coherent` and `oneOpenCheck`, the call does not land twice in
+    such a stretch (`Replay.callLandings_frozen_stretch`).
+  - SELECTED-EXECUTION (owner: HKEEP): discharge `CallWitnessMatch` for
+    real runs. Exit: a producer from which `Replay` and `C11Witness` are
+    both projected, discharging `CallWitnessMatch`, or a Kim-approved
+    correspondence row. Until then the match is a premise that each use
+    must prove; nothing shows a run's replay and witness are matched.
+    OP3-6b needs it discharged for real runs, to apply the actor bound
+    to them.
   - SIZED-HEADROOM (owner: HKEEP, the OP3-6a worker): the workload
     condition that sizes `EpisodeBudget`, stated over thread
     incarnations, so that a workload can discharge the budget.
