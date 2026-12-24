@@ -5023,10 +5023,11 @@ and its exit are on main.
     env-only trace of it is a `GRunS.Seq` one. No merged statement
     changes; `LeanObjectModel.lean` gains one import, checked by
     `scripts/check_statements.py --umbrella`.
-  - Deferred, each owned by Interference, in this order:
-    - OP3-5-REL: the call's split drop as an own edge of the spine
-      (its test of the never-freed band, then its `fetch_add`), with
-      the phase recording the drop in flight.
+  - The later parts, each owned by Interference, in this order (the
+    first closed, the rest deferred):
+    - OP3-5-REL (closed: #207, #209, #213): the call's split drop as an
+      own edge of the spine (its test of the never-freed band, then its
+      `fetch_add`), with the phase recording the drop in flight.
     - OP3-5-TEMP: `TempRunS`'s labelled run over that spine, its drops
       split, and `TempRunS.boundary_sign` restated or extended for it;
       it will also deliver TEMPRUNS-WRITERS (below), which is still open.
@@ -5055,7 +5056,7 @@ and its exit are on main.
     premise beyond the discipline before the step. The phase-indexed
     edges over `GRunS.SeqOn`, the opening certificate, the embeddings
     and sequenced progress are S1b′'s too (below).
-  - Progress, S1b′ (OP3-5-REL's next part; owner: Interference). The
+  - Progress, S1b′ (OP3-5-REL's last part; owner: Interference). The
     release steps keep `DisciplineS` (OP3-5-REL-DISC, closed:
     `LeanObjectModel/OwnRelDisc.lean`, `OwnRel.check_disc`,
     `OwnRel.commit_disc`, `OwnRel.final_disc`, the final through its
@@ -5070,9 +5071,10 @@ and its exit are on main.
     embed (`SeqR.of_seq`); sequenced progress for the check and both
     landings; `SeqR` keeps `DisciplineS` (`SeqR.disc`); along a
     discipline-seeded opening stretch the target stays shared
-    (`SeqR.open_shared`). Not yet: OP3-5-TEMP (the labelled run over
-    `SeqR` and the sign theorem for it), then RELAXRF-DROP and
-    OP3-5-DEL.
+    (`SeqR.open_shared`). With S1b′, OP3-5-REL is closed (S1b, #207;
+    OP3-5-REL-DISC, #209; the sequenced release, #213). Not yet:
+    OP3-5-TEMP (the labelled run over `SeqR` and the sign theorem for
+    it), then RELAXRF-DROP and OP3-5-DEL.
 - TEMPRUNS-WRITERS (owner: Interference). `TempRunS` attributes the call
   no writer (`cw = ⊥`), so a big-number call that runs one is outside it.
   A writer, as `cw` tracks it, is an edge writer's record
@@ -5210,6 +5212,56 @@ and its exit are on main.
   x86-64, `aarch64_va48` on AArch64. Open (step 2 of
   `docs/design/address-profile.md`): `AllocView.retire`'s ownership
   premise.
+- ACQUIRE-ENTRY-SHARED (owner: HKEEP, the OP3-6a worker; merged text
+  unchanged). `PendingOp.OK`'s `.acquire` arm (RelySteps.lean:1899-1901)
+  asks only the amount bound, a well-formed lender and the lenders'
+  `NoClosureLender`/`NoRefLender`. It does not ask the target to be
+  shared. A well-formed entry can therefore carry an open acquisition on
+  an unshared target: a leaf at count 2 with three held references, one
+  `.incPending`, and `.acquire a 1 (.parked a)`, `GlobalCount`'s
+  equation `2 = 3 − 1` holding. `EnvStepX.mark` (EnvStepX.lean:486-490)
+  excludes only open `.staleCheck` records, and `EnvMark.markMt` has no
+  ledger condition, so a marking can take that count to MT while the
+  acquisition stays open. (A persistent marking is already blocked:
+  `EnvMark.markPersistent` forbids `.incPending` on every object it
+  marks, RelySteps.lean:3046-3057.)
+
+  The runtime never opens such a record. Its retain path opens an
+  acquisition only after a test that read a thread-shared, unstuck count
+  (`lean_is_unstuck_mt`, lean.h:686-688). In the model, an acquisition
+  is opened only by `PendStepX.begin` (EnvStepX.lean:255;
+  `PendStep.begin` in the unsplit rely), and only at a state whose count
+  is shared and not stuck (`rcStuckSt < rc < 0`, the frozen band up to
+  `LEAN_RC_STICKY` included). That count may differ from the one the
+  test read, as in StaleInc's `beginFrozen`, where the state is at
+  `LEAN_RC_STICKY` and the relaxed test read an older, unfrozen count.
+  Nothing here claims more: that a target stays shared while its
+  acquisition is open would also need the model's bound on in-flight
+  adjustments and the exclusion of persistent marking during the
+  acquisition.
+
+  The admission makes the entry an over-approximation. The run
+  guarantees take the entry as a hypothesis (such as `DisciplineS.seq`,
+  DisciplineS.lean:4766, over `GRunS.Seq`), so the example is one more
+  case they cover, not a case they rely on. Under the current
+  definitions no merged theorem is contradicted by the example.
+
+  Rule: a new contract that needs entries without this case (an open
+  acquisition on an unshared target) states a shared-target entry
+  condition under a new name in its own definitions. It does not tighten
+  `PendingOp.OK`. Such a condition removes this example; it does not by
+  itself make entries realizable.
+
+  Fixture search: ten source sites in tests/LeanObjectModelTests
+  introduce an open `.acquire` record into a fixture state
+  (BigTemp:2007, CrossBorrow:58 and 233, MarkEvent:1592, OwnApply:1287,
+  RelyAccess:2127, RelySteps:3843, 3970 and 4084, StaleInc:210), some
+  feeding several states (CrossBorrow's `op` four of them); BigTemp's
+  post-commit state (2011) has the record erased. Every target is
+  MT-shared, at a count below 0 (`LEAN_RC_STICKY` at StaleInc), so no
+  fixture has an open acquisition on an unshared target. (MarkEvent's
+  record deliberately fails `PendingOp.OK` by its lender, not by its
+  target.)
 - IRUN-BUILD-HPUT (owner: Interference; open, pending Kim's decision): a
   put whose target can carry a get window is not liftable through the
   headline builders. `IRun.iLiftsRLe_fast` and `IRun.iLiftsRLe_marks`,
