@@ -49,11 +49,14 @@ edges read against: `Q₀ = Q` for a shared argument, `Q₀ = fun b => Q b ∧
 b ≠ a` reading `a` as lent to the call (`Q ∖ {a}`).
 
 The arms are intended exact only at states of the discipline that are
-laid out, with well-formed tokens and a backed heap (`DisciplineS ∧
-RunState.Laid ∧ TokensOK ∧ HeapBacked`), together with the cursor's
-invariant. At other states they may admit steps the runtime does not
-take. No theorem uses those steps: `DecTraceOn.embed` takes the
-invariants at entry and proves they are carried along the run.
+laid out (but for the call's bound fill destination, between its
+adoption and its writer's start, whose size word is already its length),
+with well-formed tokens (`DisciplineS ∧ DecLaid ∧ TokensOK`), together
+with the cursor's invariant. At other states they may admit steps the
+runtime does not take. No theorem uses those steps: `DecTraceOn.embed`
+takes the invariants at entry and proves they are carried along the run.
+The cursor's invariant (`DecRoles`) is a conjunct of every own edge of
+the trace (`DecStep`); the other threads' edges keep the cursor.
 
 The definitions are trusted (docs/TRUST.md).
 -/

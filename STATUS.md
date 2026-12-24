@@ -4680,6 +4680,13 @@ and its exit are on main.
   record (`AllocView.ofHeap` fixtures) and FFI code writing a counted header
   on storage of its own (handed to lean-c-ffi-proofs, Kim ledger 56).
   IRUN-BUILD-1 states its restarts over `OtherStepPB` and carries the seed.
+  The `GRunS.SeqOn` environment, `OtherStepT` (over `EnvStepX`, whose
+  `assumed` arm is `EnvStepP.assumed`'s), carries no `BackingKept`, by an
+  intended rely choice: no theorem over it uses `HeapBacked` (the decimal
+  split path's embedding, `DecTraceOn.embed`, carries the discipline, the
+  layout and the tokens only); a result over `SeqOn` that needs backing
+  takes `BackingKept` of each environment edge as a premise, as
+  `OtherStepPB` does of `OtherStepP`.
   *Allocation paths* (v4.38.0-rc1, `src/` of the Lean repository;
   ASSUMED-BACKING-C): no path reallocates or grows a Lean object in place,
   every nonzero-count header is written on allocator memory, and
