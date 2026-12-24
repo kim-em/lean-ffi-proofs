@@ -33,18 +33,18 @@ namespace LeanObjectModel
 
 /-! ## Value mirrors -/
 
-/-- `bitLen` (`Big/Div.lean:216-224`) of a normalized value: `0` at `0`,
+/-- `bitLen` (`Big/Div.lean:217-224`) of a normalized value: `0` at `0`,
 else one more than the top bit's index. -/
 def gcdBitLen (x : Nat) : Nat := if x = 0 then 0 else x.log2 + 1
 
-/-- `divMod`'s dispatch (`Big/Div.lean:304-308`): Newton when the
+/-- `divMod`'s dispatch (`Big/Div.lean:305-308`): Newton when the
 divisor has at least 24576 bits and the dividend at least that many
 more. -/
 def gcdNewton (x y : Nat) : Prop := 24576 ≤ gcdBitLen y ∧ gcdBitLen y + 24576 ≤ gcdBitLen x
 
 instance (x y : Nat) : Decidable (gcdNewton x y) := by unfold gcdNewton; infer_instance
 
-/-- `divModBasecase`'s branch (`Big/Div.lean:202-211`), in its order. -/
+/-- `divModBasecase`'s branch (`Big/Div.lean:203-212`), in its order. -/
 inductive GcdBase where
   /-- `cmp a b == .lt`: `(empty, a)`, the dividend moved. -/
   | lt
@@ -86,7 +86,7 @@ def gcdBig (n : Nat) : Option Lean.Runtime.Big.BigNat :=
   else none
 
 open Lean.Runtime.Big in
-/-- `divModNewton`'s body (`Init/Data/Nat/Big/Div.lean:296-304`)
+/-- `divModNewton`'s body (`Init/Data/Nat/Big/Div.lean:292-299`)
 verbatim, its final `newtonFinish a b` call the continuation `k`:
 `divModNewton a b = gcdNewtonCore a b (newtonFinish a b)`
 (`gcdNewtonCore_finish`). -/
@@ -99,7 +99,7 @@ def gcdNewtonCore {α : Type} (a b : BigNat) (k : BigNat → Res α) : Res α :=
   k (shiftRight (← mul (shiftRight a s) x) (m + L - s))
 
 open Lean.Runtime.Big in
-/-- `newtonFinish`'s two tests (`Init/Data/Nat/Big/Div.lean:285-291`)
+/-- `newtonFinish`'s two tests (`Init/Data/Nat/Big/Div.lean:285-289`)
 verbatim, naming the branch taken (`gcdFinBranch_spec`). -/
 def gcdFinBranch (a b q : BigNat) : GcdFin :=
   if q.n + b.n ≤ a.n + 2 then
@@ -109,7 +109,18 @@ def gcdFinBranch (a b q : BigNat) : GcdFin :=
 /-- **The Newton finish's branch on the actual estimate** (trusted): the
 branch `newtonFinish` takes on the estimate `divModNewton` computes, for
 the runtime's `BigNat`s of `x` and `y`; `.fallback` off their bound
-(unreachable: the operands are `Nat` objects). -/
+(unreachable: the operands are `Nat` objects, `gcdBig_isSome_of_val`, on
+64-bit platforms). On a run that fits, `(2 * decLimbs x + 8) * 8 ≤
+maxBytes`, the estimate's branch is not `.fallback`
+(`gcdFinOf_ne_fallback`); where the estimate's `Res` fails, the process
+aborts before the guard (`lean_bignum_panic_out_of_memory`,
+`object.cpp:1442-1444`). The estimate's operations (`Div.lean:232-261`,
+`Div.lean:292-299`) fail only through `Res.oom` (`Basic.lean:255`;
+`outOfMemory`, `Basic.lean:180`), each compiled to that call
+(`Basic.c:1555`, `Basic.c:1612`, `Basic.c:2188`, `Basic.c:3348`,
+`Mul.c:376`, `Mul.c:632`, `Mul.c:767`, `Mul.c:825`, `Mul.c:962`,
+`Div.c:1890`), declared noreturn (`lean.h:460`) and ending the process
+(`object.cpp:95-103`). -/
 def gcdFinOf (x y : Nat) : GcdFin :=
   match gcdBig x, gcdBig y with
   | some a, some b => (gcdNewtonCore a b fun q => pure (gcdFinBranch a b q)).get
@@ -170,12 +181,12 @@ inductive GcdEv where
   published by the division's own private work. -/
   | publishScratch
   /-- the result retired at its exclusive unpack, the quotient dropped
-  (`Big/Div.c:2936`), slot 0's pointer written (2954), re-adopted. -/
+  (`Big/Div.c:2936`), slot 0's pointer written (`Big/Div.c:2954`), re-adopted. -/
   | retireResult
   | dropQuot
   | initSlot0
   | readoptResult
-  /-- the exit (`Big/Div.c:2974-2980`): the result's retain (3008, the
+  /-- the exit (`Big/Div.c:2974-2980`): the result's retain (`Big/Div.c:3008`, the
   call's own: no temporary event), the final state's teardown (3009:
   retired, slot 0 dropped, the slot-1 zero retired and linked, the pair
   then the zero freed). -/
@@ -201,7 +212,7 @@ inductive GcdStatus where
   deriving DecidableEq, Repr
 
 /-- `recip`'s events on its incoming divisor of origin `o`, bit length
-`m`, at precision `L` (`Big/Div.lean:232-250`): truncation drops it and
+`m`, at precision `L` (`Big/Div.lean:232-261`): truncation drops it and
 continues on scratch; the base (`L < 2048`) passes it to the basecase as
 divisor; else a retain, the child at `L / 2 + 1`, and the drop after.
 Structural on `fuel`. -/
@@ -774,7 +785,7 @@ def GcdAction (A : AddrProfile) (tid : Nat) (hf : Nat → Nat) (g : GcdArgs) (W 
 /-- **The forms of a private edge** (trusted): `DecPrivForm`'s, and the
 copy of the persistent empty scalar array (`ByteArray.extract`'s
 destination `ByteArray.empty`, `ByteArray/Basic.c:628-639`,
-object.cpp:2249-2281, 2337-2351), consuming the reference its load
+object.cpp:2249-2281, object.cpp:2337-2351), consuming the reference its load
 supplies (a unit increment at count 0, `DecPrivForm`'s). -/
 def GcdPrivForm (A : AddrProfile) (Q₀ : Nat → Prop) (c p : Nat → Nat) (s s' : RunState) : Prop :=
   DecPrivForm A Q₀ c p s s' ∨
