@@ -88,6 +88,7 @@ public import LeanObjectModel.OwnRuns
 public import LeanObjectModel.BigTempRuns
 public import LeanObjectModel.BigTempSign
 public import LeanObjectModel.TempRunS
+public import LeanObjectModel.SeqOn
 public import LeanObjectModel.OwnNest
 public import LeanObjectModel.CallLift
 public import LeanObjectModel.CallLiftI

@@ -89,6 +89,7 @@ import LeanObjectModelTests.StaleInc
 import LeanObjectModelTests.CheckedLand
 import LeanObjectModelTests.SplitRuns
 import LeanObjectModelTests.TempRunS
+import LeanObjectModelTests.SeqOn
 import LeanObjectModelTests.OP3Writers
 import LeanObjectModelTests.CallStableKeep
 import LeanObjectModelTests.SharedClosed

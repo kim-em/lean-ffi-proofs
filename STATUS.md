@@ -4761,6 +4761,26 @@ and its exit are on main.
   where the call's own drops are atomic. Exit condition: `TempRunS`'s drop
   split; sign theorem restated or extended for it. Milestone 5 is not
   complete until OP3-5 closes it.
+  - Progress, S1a (owner: Interference): the spine only, no drop yet.
+    `GRunS.SeqOn` (trusted, `LeanObjectModel/SeqOn.lean`) is
+    `GRunS.Seq`'s witness with the own edge a parameter, a condition on
+    the other threads' edges and a phase carried along the trace;
+    `GRunS.Seq`'s guards and indices are verbatim, and its unrestricted
+    instance is `GRunS.Seq` (`GRunS.seq_iff_seqOn`). Proved: it splits at
+    any cut (`GRunS.SeqOn.append_iff`), is monotone in its edges, and an
+    env-only trace of it is a `GRunS.Seq` one. No merged statement
+    changes; `LeanObjectModel.lean` gains one import, checked by
+    `scripts/check_statements.py --umbrella`.
+  - Deferred, each owned by Interference, in this order:
+    - OP3-5-REL: the call's split drop as an own edge of the spine
+      (its test of the never-freed band, then its `fetch_add`), with
+      the phase recording the drop in flight.
+    - OP3-5-TEMP: `TempRunS`'s labelled run over that spine, its drops
+      split, and `TempRunS.boundary_sign` restated or extended for it.
+    - RELAXRF-DROP: the stale-read drop tests; waits on decision 53.
+    - OP3-5-DEL: the call's own deletion (split deletion's start,
+      `OwnDelStart`, and DROPFREES-DOMAIN), its ledgers compared with
+      the whole drop's up to `List.Perm` on the common atomic domain.
 - TEMPRUNS-WRITERS (owner: Interference). `TempRunS` attributes the call
   no writer (`cw = ⊥`), so a big-number call that runs one is outside it.
   A writer, as `cw` tracks it, is an edge writer's record
