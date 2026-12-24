@@ -984,8 +984,10 @@ def DecRelInv (tid : Nat) (s : RunState) : PhaseR → Prop
 def DecRetTok (cur : DecCursor) (s : RunState) : Prop :=
   ∀ site q e, cur.pair = some (.retired site q e) → s.mineTok (q, e) ∧ (q, e) ∈ s.g.raw
 
-/-- **The cursor invariant** (a proof device). -/
-structure DecInv (Q : Nat → Prop) (hf : Nat → Nat) (tid a : Nat) (W : List Nat)
+/-- **The cursor invariant's core** (a proof device): the word's shape and
+accounting, the fill's and the index's phases, the checks, the releases
+and the retired block. `DecInv` adds the bound zero's and fill's shapes. -/
+structure DecInvCore (Q : Nat → Prop) (hf : Nat → Nat) (tid a : Nat) (W : List Nat)
     (x : PhaseR × DecCursor) (s : RunState) : Prop where
   disc : DisciplineS Q (fun _ => False) hf W s
   scalar : ¬ IsScalar a
@@ -1002,11 +1004,11 @@ structure DecInv (Q : Nat → Prop) (hf : Nat → Nat) (tid a : Nat) (W : List N
   rel : DecRelInv tid s x.1
   retired : DecRetTok x.2 s
 
-theorem DecInv.env {Ψ : RetPolicy} {Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {a : Nat}
+theorem DecInvCore.env {Ψ : RetPolicy} {Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {a : Nat}
     {W : List Nat} {x x' : PhaseR × DecCursor} {c p : Nat → Nat} {s s' : RunState}
-    (hI : DecInv Q hf tid a W x s) (h : OtherStepT A Ψ Q (fun _ => False) tid (· ∈ W) hf c p s s')
+    (hI : DecInvCore Q hf tid a W x s) (h : OtherStepT A Ψ Q (fun _ => False) tid (· ∈ W) hf c p s s')
     (hf' : DecEnvE tid W x c p s s' x') :
-    DecInv Q hf tid a (s'.g.keepW W) x' s' ∧ decTemp a x'.2 s' = decTemp a x.2 s := by
+    DecInvCore Q hf tid a (s'.g.keepW W) x' s' ∧ decTemp a x'.2 s' = decTemp a x.2 s := by
   obtain ⟨⟨hφ, hfr⟩, hc⟩ := hf'
   have hm := h.mine_eq
   refine ⟨⟨hI.disc.otherStepT h, hI.scalar, hc ▸ hI.land, hc ▸ hI.fillW, ?_, hc ▸ hI.alloc,
@@ -1026,10 +1028,10 @@ theorem DecInv.env {Ψ : RetPolicy} {Q : Nat → Prop} {tid : Nat} {hf : Nat →
     exact ⟨by rw [h.mineTok_eq]; exact h1, h.raw_mem h1 h2⟩
   · simp only [decTemp, hm, hc]
 
-theorem DecInv.start {Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {a x : Nat}
+theorem DecInvCore.start {Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {a x : Nat}
     {s₀ : RunState} {word : List DecAct} (he : DecEntry tid a x s₀) (hx : DecExpands x word)
     (hd : DisciplineS Q (fun _ => False) hf [] s₀) (hmine : s₀.mine a = 0) :
-    DecInv Q hf tid a [] (.idle, DecCursor.start word) s₀ ∧
+    DecInvCore Q hf tid a [] (.idle, DecCursor.start word) s₀ ∧
       decTemp a (DecCursor.start word) s₀ = ⟨0, [], false, ()⟩ := by
   obtain ⟨hc, hk, -, hs, -⟩ := he
   obtain ⟨hl, hh⟩ := DecEvsExp.landOK hx
@@ -1042,8 +1044,8 @@ theorem DecInv.start {Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {a x : Na
       decide_eq_false hh
     simp only [decTemp, this, hmine]; rfl
 
-theorem DecInv.finish {Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {a : Nat}
-    {W : List Nat} {s : RunState} (hI : DecInv Q hf tid a W (.idle, DecCursor.start []) s) :
+theorem DecInvCore.finish {Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {a : Nat}
+    {W : List Nat} {s : RunState} (hI : DecInvCore Q hf tid a W (.idle, DecCursor.start []) s) :
     W = [] ∧ decTemp a (DecCursor.start []) s = ⟨0, [], false, ()⟩ ∧ s.mine a = 0 ∧
       ClosedEntry tid s.g ∧ ∀ b, .staleCheck tid b ∉ s.g.pend := by
   have hm : s.mine a = 0 := by
@@ -1091,12 +1093,12 @@ section Inv
 variable {Q : Nat → Prop} {hf : Nat → Nat} {tid a : Nat} {W : List Nat} {φ : PhaseR}
   {cur : DecCursor} {s : RunState}
 
-theorem DecInv.W_nil (hI : DecInv Q hf tid a W (φ, cur) s)
+theorem DecInvCore.W_nil (hI : DecInvCore Q hf tid a W (φ, cur) s)
     (h : ∀ d n k, cur.fill ≠ some (.started d n k)) : W = [] :=
   List.eq_nil_iff_forall_not_mem.mpr fun d hd => by
     obtain ⟨n, k, e⟩ := hI.idx d hd; exact h _ _ _ e
 
-theorem DecInv.not_started (hI : DecInv Q hf tid a W (φ, cur) s) {act : DecAct} {r : List DecAct}
+theorem DecInvCore.not_started (hI : DecInvCore Q hf tid a W (φ, cur) s) {act : DecAct} {r : List DecAct}
     (hr : cur.rest = act :: r) (h1 : act ≠ .fillStore) (h2 : act ≠ .fillFinish) :
     ∀ d n k, cur.fill ≠ some (.started d n k) := fun d n k e => by
   obtain ⟨-, r', hr'⟩ := hI.started d n k e
@@ -1105,7 +1107,7 @@ theorem DecInv.not_started (hI : DecInv Q hf tid a W (φ, cur) s) {act : DecAct}
   | zero => rw [hnk] at hr'; simp at hr'; exact h2 hr'.1
   | succ m => rw [hnk] at hr'; simp [List.replicate_succ] at hr'; exact h1 hr'.1
 
-theorem DecInv.fill_none (hI : DecInv Q hf tid a W (φ, cur) s) {act : DecAct} {r : List DecAct}
+theorem DecInvCore.fill_none (hI : DecInvCore Q hf tid a W (φ, cur) s) {act : DecAct} {r : List DecAct}
     (hr : cur.rest = act :: r) (h0 : act ≠ .fillStart) (h1 : act ≠ .fillStore)
     (h2 : act ≠ .fillFinish) : cur.fill = none := by
   match e : cur.fill with
@@ -1117,7 +1119,7 @@ theorem DecInv.fill_none (hI : DecInv Q hf tid a W (φ, cur) s) {act : DecAct} {
 
 /-- At the next action, the checks' count after it, for an action that is
 no split retain's check and keeps the call's checks. -/
-theorem DecInv.checks_next (hI : DecInv Q hf tid a W (φ, cur) s) {act : DecAct} {r : List DecAct}
+theorem DecInvCore.checks_next (hI : DecInvCore Q hf tid a W (φ, cur) s) {act : DecAct} {r : List DecAct}
     (hr : cur.rest = act :: r) (hact : act ≠ .incCheck) (hl : act ≠ .incLand) {s' : RunState}
     (hk : ∀ b, s'.g.pend.count (.staleCheck tid b) = s.g.pend.count (.staleCheck tid b)) :
     ∀ b, s'.g.pend.count (.staleCheck tid b) = if b = a ∧ r.head? = some .incLand then 1 else 0 := by
@@ -1139,7 +1141,7 @@ variable {Q : Nat → Prop} {hf : Nat → Nat} {tid a : Nat} {W : List Nat} {φ 
 
 /-- The word's bookkeeping after an action whose change of the call's
 references to `a` is its weight. -/
-theorem DecInv.words_next (hI : DecInv Q hf tid a W (φ, cur) s) {act : DecAct} {cur' : DecCursor}
+theorem DecInvCore.words_next (hI : DecInvCore Q hf tid a W (φ, cur) s) {act : DecAct} {cur' : DecCursor}
     (hr : cur.rest = act :: cur'.rest) {s' : RunState}
     (hm : (s'.mine a : Int) = s.mine a + act.weight) :
     DecLandOK cur'.rest ∧ DecFillOK cur'.rest ∧ (s'.mine a : Int) + decWordW cur'.rest = 0 := by
@@ -1150,7 +1152,7 @@ theorem DecInv.words_next (hI : DecInv Q hf tid a W (φ, cur) s) {act : DecAct} 
 
 /-- The next action's successor is no landing unless it is a split
 retain's check. -/
-theorem DecInv.next_head (hI : DecInv Q hf tid a W (φ, cur) s) {act : DecAct} {r : List DecAct}
+theorem DecInvCore.next_head (hI : DecInvCore Q hf tid a W (φ, cur) s) {act : DecAct} {r : List DecAct}
     (hr : cur.rest = act :: r) (hact : act ≠ .incCheck) : r.head? ≠ some .incLand := by
   have := hI.land; rw [hr] at this
   match r, this with
@@ -1260,14 +1262,14 @@ variable {Q : Nat → Prop} {hf : Nat → Nat} {tid a : Nat} {W : List Nat}
 /-- The invariant after an idle action that binds no fill and is neither
 part of a split retain: the index empty, the fill unbound, the checks and
 the release closure kept. -/
-theorem DecInv.plain {φ : PhaseR} (hI : DecInv Q hf tid a W (φ, cur) s) {act : DecAct}
+theorem DecInvCore.plain {φ : PhaseR} (hI : DecInvCore Q hf tid a W (φ, cur) s) {act : DecAct}
     (hr : cur.rest = act :: cur'.rest) (hfill' : cur'.fill = none)
     (hd' : DisciplineS Q (fun _ => False) hf [] s')
     (hm : (s'.mine a : Int) = s.mine a + act.weight)
     (hk : ∀ b, s'.g.pend.count (.staleCheck tid b) =
       if b = a ∧ cur'.rest.head? = some .incLand then 1 else 0)
     {φ' : PhaseR} (hc : DecRelInv tid s' φ') (hret : DecRetTok cur' s') :
-    DecInv Q hf tid a [] (φ', cur') s' := by
+    DecInvCore Q hf tid a [] (φ', cur') s' := by
   obtain ⟨hl, hfw, hw⟩ := hI.words_next hr hm
   refine ⟨hd', hI.scalar, hl, hfw, hw, fun d n e => ?_, fun d n k e => ?_, nofun, hk, hc, hret⟩
   · rw [hfill'] at e; cases e
@@ -1275,7 +1277,7 @@ theorem DecInv.plain {φ : PhaseR} (hI : DecInv Q hf tid a W (φ, cur) s) {act :
 
 /-- The index is empty before an action that is no fill's start, store or
 finish. -/
-theorem DecInv.W_nil_of_act {φ : PhaseR} (hI : DecInv Q hf tid a W (φ, cur) s) {act : DecAct} {r : List DecAct}
+theorem DecInvCore.W_nil_of_act {φ : PhaseR} (hI : DecInvCore Q hf tid a W (φ, cur) s) {act : DecAct} {r : List DecAct}
     (hr : cur.rest = act :: r) (h0 : act ≠ .fillStart) (h1 : act ≠ .fillStore)
     (h2 : act ≠ .fillFinish) : W = [] :=
   hI.W_nil fun d n k e => by rw [hI.fill_none hr h0 h1 h2] at e; cases e
@@ -1287,13 +1289,13 @@ theorem decTemp_inc_false {act : DecAct} {r : List DecAct} (hr : cur.rest = act 
   rw [hr]; simpa using h
 
 /-- **A whole increment of `a`** (`incImm`, `incSkip`): `AtomicTempLabel.incImm`. -/
-theorem DecInv.arm_inc (hI : DecInv Q hf tid a W (.idle, cur) s) {act : DecAct}
+theorem DecInvCore.arm_inc (hI : DecInvCore Q hf tid a W (.idle, cur) s) {act : DecAct}
     (hact : act = .incImm ∨ act = .incSkip) (hr : cur.rest = act :: cur'.rest)
     (hown : OwnE_R A Ψ Q Q tid hf W .idle c p s s' .idle)
     (hpair : cur'.pair = cur.pair) (hfill' : cur'.fill = cur.fill)
     (hc0 : ∀ q, c q = 0) (hp1 : ∀ q, p q = single a q) (hE : EnvPrimX A c p s.g s'.g)
     (ho : ∃ o, s.g.V.heap a = some o) :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s' .idle
         (decTemp a cur s) (decTemp a cur' s') (DecStepEv a s .idle cur cur') := by
   have ha3 : act ≠ .incCheck := by rcases hact with rfl | rfl <;> nofun
@@ -1357,12 +1359,12 @@ theorem DecRelInv.idle_of {s s' : RunState} (h : s'.g.releasers = s.g.releasers)
   show tid ∉ s'.g.releasers; rw [h]; exact hc
 
 /-- **A stale skip** (`incStale`): `AtomicTempLabel.incStale`. -/
-theorem DecInv.arm_stale (hI : DecInv Q hf tid a W (.idle, cur) s)
+theorem DecInvCore.arm_stale (hI : DecInvCore Q hf tid a W (.idle, cur) s)
     (hr : cur.rest = .incStale :: cur'.rest)
     (hown : OwnE_R A Ψ Q Q tid hf W .idle c p s s' .idle)
     (hpair : cur'.pair = cur.pair) (hfill' : cur'.fill = cur.fill)
     (hc0 : ∀ q, c q = 0) (hp1 : ∀ q, p q = single a q) (hS : StaleSkip A a 1 s.g s'.g) :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s' .idle
         (decTemp a cur s) (decTemp a cur' s') (DecStepEv a s .idle cur cur') := by
   have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
@@ -1388,12 +1390,12 @@ theorem DecInv.arm_stale (hI : DecInv Q hf tid a W (.idle, cur) s)
   exact .atomic rfl rfl hnw (.incStale hseq hS hc0 hp1)
 
 /-- **A split retain's check** (`incCheck`): `AtomicTempLabel.incCheck`. -/
-theorem DecInv.arm_check (hI : DecInv Q hf tid a W (.idle, cur) s)
+theorem DecInvCore.arm_check (hI : DecInvCore Q hf tid a W (.idle, cur) s)
     (hr : cur.rest = .incCheck :: cur'.rest)
     (hown : OwnE_R A Ψ Q Q tid hf W .idle c p s s' .idle)
     (hpair : cur'.pair = cur.pair) (hfill' : cur'.fill = cur.fill)
     (hP : PendStepX A c p s.g s'.g) (hrec : s'.g.pend = .staleCheck tid a :: s.g.pend) :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s' .idle
         (decTemp a cur s) (decTemp a cur' s') (DecStepEv a s .idle cur cur') := by
   have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
@@ -1433,12 +1435,12 @@ theorem DecInv.arm_check (hI : DecInv Q hf tid a W (.idle, cur) s)
   exact .atomic rfl rfl hnw (.incCheck hseq hP hrec)
 
 /-- **A split retain's landing** (`incLand`): `AtomicTempLabel.incLand`. -/
-theorem DecInv.arm_land (hI : DecInv Q hf tid a W (.idle, cur) s)
+theorem DecInvCore.arm_land (hI : DecInvCore Q hf tid a W (.idle, cur) s)
     (hr : cur.rest = .incLand :: cur'.rest)
     (hown : OwnE_R A Ψ Q Q tid hf W .idle c p s s' .idle)
     (hpair : cur'.pair = cur.pair) (hfill' : cur'.fill = cur.fill)
     (hc0 : ∀ q, c q = 0) (hp1 : ∀ q, p q = single a q) (hL : CheckedLand A tid a 1 s.g s'.g) :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s' .idle
         (decTemp a cur s) (decTemp a cur' s') (DecStepEv a s .idle cur cur') := by
   have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
@@ -1485,14 +1487,14 @@ theorem PendingOp.count_staleCheck_erase_release (t b t' x : Nat) (l : List Pend
   rw [List.count_erase]; simp
 
 /-- **A whole drop of `a` that does not free it** (`decWhole`): `AtomicTempLabel.dec`. -/
-theorem DecInv.arm_dec (hI : DecInv Q hf tid a W (.idle, cur) s) {site : DecDropSite}
+theorem DecInvCore.arm_dec (hI : DecInvCore Q hf tid a W (.idle, cur) s) {site : DecDropSite}
     (hr : cur.rest = .decWhole site :: cur'.rest)
     (hown : OwnE_R A Ψ Q Q tid hf W .idle c p s s' .idle)
     (hpair : cur'.pair = cur.pair) (hfill' : cur'.fill = cur.fill)
     (hc1 : ∀ q, c q = single a q) (hp0 : ∀ q, p q = 0) (hE : EnvPrimX A c p s.g s'.g)
     {o : Obj} {rc' : Int} (ho : s.g.V.heap a = some o) (hdr : decRef o.1.rc = some rc')
     (hH : s'.g.V.heap = s.g.V.heap.setRc a rc') :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s' .idle
         (decTemp a cur s) (decTemp a cur' s') (DecStepEv a s .idle cur cur') := by
   have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
@@ -1524,12 +1526,12 @@ theorem DecInv.arm_dec (hI : DecInv Q hf tid a W (.idle, cur) s) {site : DecDrop
     (PrimX.decWhole hE.1 hc1 hp0 ho hdr hH))
 
 /-- **A split release's check on `a`** (`relCheck`): `TempLabel.relCheck`, tagged. -/
-theorem DecInv.arm_relCheck (hI : DecInv Q hf tid a W (.idle, cur) s) {site : DecDropSite}
+theorem DecInvCore.arm_relCheck (hI : DecInvCore Q hf tid a W (.idle, cur) s) {site : DecDropSite}
     (hr : cur.rest = .relCheck site :: cur'.rest) {rcT : Int}
     (hown : OwnE_R A Ψ Q Q tid hf W .idle c p s s' (.rel a rcT true))
     (hR : OwnRel A tid hf W (.check a rcT) c p s s')
     (hpair : cur'.pair = cur.pair) (hfill' : cur'.fill = cur.fill) (hS : a ∉ decPairS cur) :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.rel a rcT true, cur') s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.rel a rcT true, cur') s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s'
         (.rel a rcT true) (decTemp a cur s) (decTemp a cur' s')
         (DecStepEv a s (.rel a rcT true) cur cur') := by
@@ -1559,12 +1561,12 @@ theorem DecInv.arm_relCheck (hI : DecInv Q hf tid a W (.idle, cur) s) {site : De
   exact .relCheck hR rfl rfl hS rfl rfl rfl rfl (fun _ => ⟨rfl, rfl, rfl⟩) nofun
 
 /-- **A split release's landing on `a`** (`relLand`): `TempLabel.relLand`. -/
-theorem DecInv.arm_relLand {rcT : Int} (hI : DecInv Q hf tid a W (.rel a rcT true, cur) s)
+theorem DecInvCore.arm_relLand {rcT : Int} (hI : DecInvCore Q hf tid a W (.rel a rcT true, cur) s)
     (hr : cur.rest = .relLand :: cur'.rest)
     (hown : OwnE_R A Ψ Q Q tid hf W (.rel a rcT true) c p s s' .idle)
     (hR : OwnRel A tid hf W (.commit a) c p s s')
     (hpair : cur'.pair = cur.pair) (hfill' : cur'.fill = cur.fill) (hS : a ∉ decPairS cur) :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W (.rel a rcT true) c p s s'
         .idle (decTemp a cur s) (decTemp a cur' s') (DecStepEv a s .idle cur cur') := by
   have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
@@ -1602,7 +1604,7 @@ variable {Q : Nat → Prop} {hf : Nat → Nat} {tid a : Nat} {W : List Nat}
 
 /-- **An ordinary own action** (an allocation, a pair's free, the zero's
 counts): `TempLabel.own`, the accounting kept. -/
-theorem DecInv.arm_own (hI : DecInv Q hf tid a W (.idle, cur) s) {act : DecAct}
+theorem DecInvCore.arm_own (hI : DecInvCore Q hf tid a W (.idle, cur) s) {act : DecAct}
     (hr : cur.rest = act :: cur'.rest) (h0 : act ≠ .fillStart) (h1 : act ≠ .fillStore)
     (h2 : act ≠ .fillFinish) (h3 : act ≠ .incCheck) (h4 : act ≠ .incLand) (hw0 : act.weight = 0)
     (hev0 : ∀ φ', act.ev a s φ' = [])
@@ -1614,7 +1616,7 @@ theorem DecInv.arm_own (hI : DecInv Q hf tid a W (.idle, cur) s) {act : DecAct}
     (hS : decPairS cur' = decPairS cur) (hma : s'.mine a = s.mine a) (hca : c a = 0)
     (hhold : ∀ q ∈ decPairS cur, c q = 0 ∧ p q = 0 ∧ s'.g.V.heap q = s.g.V.heap q)
     (hret : DecRetTok cur' s') :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s' .idle
         (decTemp a cur s) (decTemp a cur' s') (DecStepEv a s .idle cur cur') := by
   have hW : W = [] := hI.W_nil_of_act hr h0 h1 h2
@@ -1626,7 +1628,7 @@ theorem DecInv.arm_own (hI : DecInv Q hf tid a W (.idle, cur) s) {act : DecAct}
   rw [hcw] at hd' ⊢
   obtain ⟨hl, hfw, hww⟩ := hI.words_next hr (s' := s') (by rw [hma, hw0]; simp)
   have hck := hI.checks_next hr h3 h4 hk
-  have hinv : DecInv Q hf tid a [] (.idle, cur') s' := by
+  have hinv : DecInvCore Q hf tid a [] (.idle, cur') s' := by
     refine ⟨hd', hI.scalar, hl, hfw, hww, fun d n e => ?_, fun d n k e => ?_, nofun, hck,
       DecRelInv.idle_of hrel hI.rel, hret⟩
     · rcases hfill' with e' | ⟨d', n', rfl, e'⟩
@@ -1643,7 +1645,7 @@ theorem DecInv.arm_own (hI : DecInv Q hf tid a W (.idle, cur) s) {act : DecAct}
   exact .own rfl rfl hnw hseq (by simp only [decTemp]; omega) (decTemp_inc_false hr h4) hhold
 
 /-- **A private own edge**: `TempLabel.own`, the cursor and the accounting kept. -/
-theorem DecInv.arm_priv (hI : DecInv Q hf tid a W (.idle, cur) s)
+theorem DecInvCore.arm_priv (hI : DecInvCore Q hf tid a W (.idle, cur) s)
     (hnl : ∀ rest, cur.rest ≠ .incLand :: rest)
     (hns : ∀ dst n done, cur.fill ≠ some (.started dst n done))
     (hown : OwnE_R A Ψ Q Q tid hf W .idle c p s s' .idle)
@@ -1652,7 +1654,7 @@ theorem DecInv.arm_priv (hI : DecInv Q hf tid a W (.idle, cur) s)
     (hma : s'.mine a = s.mine a) (hca : c a = 0)
     (hhold : ∀ q ∈ decPairS cur, c q = 0 ∧ p q = 0 ∧ s'.g.V.heap q = s.g.V.heap q)
     (hret : DecRetTok cur s') :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.idle, cur) s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.idle, cur) s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s' .idle
         (decTemp a cur s) (decTemp a cur s') (DecStepEv a s .idle cur cur) := by
   have hW : W = [] := hI.W_nil hns
@@ -1682,7 +1684,7 @@ section ArmsPair
 variable {Q : Nat → Prop} {hf : Nat → Nat} {tid a : Nat} {W : List Nat} {φ : PhaseR}
   {cur cur' : DecCursor} {s s' : RunState} {Ψ : RetPolicy} {c p : Nat → Nat}
 
-theorem DecInv.noCheck_of (hI : DecInv Q hf tid a W (φ, cur) s) {act : DecAct} {r : List DecAct}
+theorem DecInvCore.noCheck_of (hI : DecInvCore Q hf tid a W (φ, cur) s) {act : DecAct} {r : List DecAct}
     (hr : cur.rest = act :: r) (h4 : act ≠ .incLand) : ∀ b, .staleCheck tid b ∉ s.g.pend := by
   intro b hb
   have := hI.checks b
@@ -1692,13 +1694,13 @@ theorem DecInv.noCheck_of (hI : DecInv Q hf tid a W (φ, cur) s) {act : DecAct} 
 
 /-- **The pair's adoption** (`adoptPair`): `AtomicTempLabel.store`, the
 pair the new holder of one of the call's references to `a`. -/
-theorem DecInv.arm_store (hI : DecInv Q hf tid a W (.idle, cur) s) {site : DecPairSite}
+theorem DecInvCore.arm_store (hI : DecInvCore Q hf tid a W (.idle, cur) s) {site : DecPairSite}
     (hr : cur.rest = .adoptPair site :: cur'.rest)
     (hown : OwnE_R A Ψ Q Q tid hf W .idle c p s s' .idle)
     (hfill' : cur'.fill = cur.fill) (hp0 : cur.pair = none) {q m : Nat}
     (hp1 : cur'.pair = some (.live site q m)) (hqa : q ≠ a) {o' : Obj}
     (hD : DecAdopts A c p s s' q o') (hcnt : o'.2.refs.count a = 1) :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s' .idle
         (decTemp a cur s) (decTemp a cur' s') (DecStepEv a s .idle cur cur') := by
   have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
@@ -1730,7 +1732,7 @@ theorem DecInv.arm_store (hI : DecInv Q hf tid a W (.idle, cur) s) {site : DecPa
 
 /-- **The pair's retirement** (`retirePair`): `AtomicTempLabel.retire`, its
 reference to `a` back among the call's. -/
-theorem DecInv.arm_retire (hI : DecInv Q hf tid a W (.idle, cur) s)
+theorem DecInvCore.arm_retire (hI : DecInvCore Q hf tid a W (.idle, cur) s)
     (hr : cur.rest = .retirePair :: cur'.rest)
     (hown : OwnE_R A Ψ Q Q tid hf W .idle c p s s' .idle)
     (hfill' : cur'.fill = cur.fill) {site : DecPairSite} {q m e : Nat}
@@ -1738,7 +1740,7 @@ theorem DecInv.arm_retire (hI : DecInv Q hf tid a W (.idle, cur) s)
     (hqa : q ≠ a) (hA : AllocStep A c p s.g s'.g) {o : Obj} (ho : s.g.V.heap q = some o)
     (ho' : s'.g.V.heap q = none) (hcnt : o.2.refs.count a = 1) (hmt : s'.mineTok (q, e))
     (hrw : (q, e) ∈ s'.g.raw) :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s' .idle
         (decTemp a cur s) (decTemp a cur' s') (DecStepEv a s .idle cur cur') := by
   have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
@@ -1796,7 +1798,7 @@ variable {Q : Nat → Prop} {hf : Nat → Nat} {tid a : Nat} {W : List Nat} {φ 
 
 /-- The call's references to `a` across a fill step of the scalar zero
 fill, `a` not its destination. -/
-theorem DecInv.fill_mine (hI : DecInv Q hf tid a W (φ, cur) s)
+theorem DecInvCore.fill_mine (hI : DecInvCore Q hf tid a W (φ, cur) s)
     (hseq : GRunS.seqOwn A Ψ Q Q tid hf W () c p s s' ()) {w : EdgeWriter}
     (hF : FillForm W w (box 0) s.g s'.g) (hP : PendStepX A c p s.g s'.g)
     (hop : w.op = .fill (box 0)) (hout : w.out = []) (hda : w.dst ≠ a) :
@@ -1878,7 +1880,7 @@ theorem DecRetTok.of_kept {cur cur' : DecCursor} {s s' : RunState} (h : DecRetTo
 
 /-- **An ordinary own action, its kept objects**: `arm_own` from the
 grammar's `DecKeepsBut` and an unchanged operation list. -/
-theorem DecInv.arm_kept (hI : DecInv Q hf tid a W (.idle, cur) s) {act : DecAct}
+theorem DecInvCore.arm_kept (hI : DecInvCore Q hf tid a W (.idle, cur) s) {act : DecAct}
     (hr : cur.rest = act :: cur'.rest) (h0 : act ≠ .fillStart) (h1 : act ≠ .fillStore)
     (h2 : act ≠ .fillFinish) (h3 : act ≠ .incCheck) (h4 : act ≠ .incLand) (hw0 : act.weight = 0)
     (hev0 : ∀ φ', act.ev a s φ' = [])
@@ -1889,7 +1891,7 @@ theorem DecInv.arm_kept (hI : DecInv Q hf tid a W (.idle, cur) s) {act : DecAct}
     {ex : List Nat} (hkb : DecKeepsBut a cur ex c p s s') (hax : a ∉ ex)
     (hqx : ∀ q ∈ decPairS cur, q ∉ ex)
     (hS : decPairS cur' = decPairS cur) (hret : DecRetTok cur' s') :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s' .idle
         (decTemp a cur s) (decTemp a cur' s') (DecStepEv a s .idle cur cur') := by
   obtain ⟨hca, -, -, hma, -⟩ := hkb a List.mem_cons_self hax
@@ -1902,7 +1904,7 @@ theorem DecInv.arm_kept (hI : DecInv Q hf tid a W (.idle, cur) s) {act : DecAct}
 /-- **An allocator action of the grammar's** (`accAlloc`, `zeroAlloc`,
 `fillAlloc`): the step adopts a fresh object, so it is the call's own
 allocator step, no writer edge. -/
-theorem DecInv.arm_adopt (hI : DecInv Q hf tid a W (.idle, cur) s) {act : DecAct}
+theorem DecInvCore.arm_adopt (hI : DecInvCore Q hf tid a W (.idle, cur) s) {act : DecAct}
     (hr : cur.rest = act :: cur'.rest) (h0 : act ≠ .fillStart) (h1 : act ≠ .fillStore)
     (h2 : act ≠ .fillFinish) (h3 : act ≠ .incCheck) (h4 : act ≠ .incLand) (hw0 : act.weight = 0)
     (hev0 : ∀ φ', act.ev a s φ' = [])
@@ -1911,7 +1913,7 @@ theorem DecInv.arm_adopt (hI : DecInv Q hf tid a W (.idle, cur) s) {act : DecAct
     {q : Nat} {o : Obj} (hD : DecAdopts A c p s s' q o)
     (hkb : DecKeepsBut a cur [] c p s s') (hp : cur'.pair = cur.pair)
     (hk : DecRetiredKept cur s s') :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s' .idle
         (decTemp a cur s) (decTemp a cur' s') (DecStepEv a s .idle cur cur') := by
   have hW : W = [] := hI.W_nil_of_act hr h0 h1 h2
@@ -1925,7 +1927,7 @@ theorem DecInv.arm_adopt (hI : DecInv Q hf tid a W (.idle, cur) s) {act : DecAct
 
 /-- **A zero count primitive** (`zeroInc`, `zeroDecSlot`, `zeroDecProj`):
 a whole primitive on the bound zero, the operation list kept. -/
-theorem DecInv.arm_zero (hI : DecInv Q hf tid a W (.idle, cur) s) (hR : DecRoles a cur) {act : DecAct}
+theorem DecInvCore.arm_zero (hI : DecInvCore Q hf tid a W (.idle, cur) s) (hR : DecRoles a cur) {act : DecAct}
     (hr : cur.rest = act :: cur'.rest) (h0 : act ≠ .fillStart) (h1 : act ≠ .fillStore)
     (h2 : act ≠ .fillFinish) (h3 : act ≠ .incCheck) (h4 : act ≠ .incLand) (hw0 : act.weight = 0)
     (hev0 : ∀ φ', act.ev a s φ' = [])
@@ -1933,7 +1935,7 @@ theorem DecInv.arm_zero (hI : DecInv Q hf tid a W (.idle, cur) s) (hR : DecRoles
     (hfill' : cur'.fill = cur.fill) (hp : cur'.pair = cur.pair) (hk : DecRetiredKept cur s s')
     {z : Nat} (hz : cur.zero = some z) (hza : z ≠ a)
     (hkb : DecKeepsBut a cur [z] c p s s') (hX : EnvPrimX A c p s.g s'.g) :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s' .idle
         (decTemp a cur s) (decTemp a cur' s') (DecStepEv a s .idle cur cur') := by
   have hpend : s'.g.pend = s.g.pend := hX.2.2.2.2.2.2.2.2
@@ -1954,14 +1956,14 @@ theorem DecInv.arm_zero (hI : DecInv Q hf tid a W (.idle, cur) s) (hR : DecRoles
 
 /-- **The retired pair's free** (`freePair`): its block leaves the raw
 tokens and the view's pending list, an allocator step of the call's. -/
-theorem DecInv.arm_free (hI : DecInv Q hf tid a W (.idle, cur) s)
+theorem DecInvCore.arm_free (hI : DecInvCore Q hf tid a W (.idle, cur) s)
     (hr : cur.rest = .freePair :: cur'.rest)
     (hown : OwnE_R A Ψ Q Q tid hf W .idle c p s s' .idle)
     (hfill' : cur'.fill = cur.fill) (hp' : cur'.pair = none) (hA : AllocStep A c p s.g s'.g)
     (hp0 : ∀ q, p q = 0) (hkb : DecKeepsBut a cur [] c p s s')
     {site : DecPairSite} {q e : Nat} (hp : cur.pair = some (.retired site q e))
     (hraw : s'.g.raw = s.g.raw.erase (q, e)) :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s' .idle
         (decTemp a cur s) (decTemp a cur' s') (DecStepEv a s .idle cur cur') := by
   have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
@@ -2000,7 +2002,7 @@ theorem count_mapIte_other {α : Type} [DecidableEq α] (l : List α) {x y z : �
     · simp [h]
 
 /-- A writer's destination is the only one in flight at it. -/
-theorem DecInv.writer_unique {φ : PhaseR} {x : DecCursor} (hI : DecInv Q hf tid a W (φ, x) s)
+theorem DecInvCore.writer_unique {φ : PhaseR} {x : DecCursor} (hI : DecInvCore Q hf tid a W (φ, x) s)
     {w : EdgeWriter} (hw : w ∈ s.g.writers) :
     s.g.writers.countP (fun x => x.dst == w.dst) = 1 := by
   have hnd := hI.disc.pendingEdge.dsts
@@ -2053,14 +2055,14 @@ theorem decFill_inc {cur : DecCursor} {act : DecAct} {r : List DecAct}
   rw [hr]; simp [h]
 
 /-- **The fill's start** (`fillStart`). -/
-theorem DecInv.arm_fillStart (hI : DecInv Q hf tid a W (.idle, cur) s) (hR : DecRoles a cur)
+theorem DecInvCore.arm_fillStart (hI : DecInvCore Q hf tid a W (.idle, cur) s) (hR : DecRoles a cur)
     (hr : cur.rest = .fillStart :: cur'.rest)
     (hown : OwnE_R A Ψ Q Q tid hf W .idle c p s s' .idle)
     (hp : cur'.pair = cur.pair) (hk : DecRetiredKept cur s s') {dst n : Nat}
     (hfa : cur.fill = some (.allocated dst n)) (hfs : cur'.fill = some (.started dst n 0))
     (hda : dst ≠ a) (hP : PendStepX A c p s.g s'.g)
     (hrec : s'.g.pend = .writer (decFillW dst n 0) :: s.g.pend) :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s' .idle
         (decTemp a cur s) (decTemp a cur' s') (DecStepEv a s .idle cur cur') := by
   have hW : W = [] := hI.W_nil fun d n' k e => by rw [hfa] at e; cases e
@@ -2094,7 +2096,7 @@ theorem DecInv.arm_fillStart (hI : DecInv Q hf tid a W (.idle, cur) s) (hR : Dec
   · rw [GState.callW_nil_start hrec d hd]; exact ⟨n, 0, hfs⟩
 
 /-- **A fill's store** (`fillStore`). -/
-theorem DecInv.arm_fillStore (hI : DecInv Q hf tid a W (.idle, cur) s) (hR : DecRoles a cur)
+theorem DecInvCore.arm_fillStore (hI : DecInvCore Q hf tid a W (.idle, cur) s) (hR : DecRoles a cur)
     (hr : cur.rest = .fillStore :: cur'.rest)
     (hown : OwnE_R A Ψ Q Q tid hf W .idle c p s s' .idle)
     (hp : cur'.pair = cur.pair) (hk : DecRetiredKept cur s s') {dst n done : Nat}
@@ -2103,7 +2105,7 @@ theorem DecInv.arm_fillStore (hI : DecInv Q hf tid a W (.idle, cur) s) (hR : Dec
     (hin : .writer (decFillW dst n done) ∈ s.g.pend)
     (hrec : s'.g.pend = s.g.pend.map fun op =>
       if op = .writer (decFillW dst n done) then .writer (decFillW dst n (done + 1)) else op) :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s' .idle
         (decTemp a cur s) (decTemp a cur' s') (DecStepEv a s .idle cur cur') := by
   have hseq := hown.idle_seqOwn
@@ -2143,7 +2145,7 @@ theorem DecInv.arm_fillStore (hI : DecInv Q hf tid a W (.idle, cur) s) (hR : Dec
     exact ⟨n, done + 1, hfs⟩
 
 /-- **The fill's finish** (`fillFinish`). -/
-theorem DecInv.arm_fillFinish (hI : DecInv Q hf tid a W (.idle, cur) s) (hR : DecRoles a cur)
+theorem DecInvCore.arm_fillFinish (hI : DecInvCore Q hf tid a W (.idle, cur) s) (hR : DecRoles a cur)
     (hr : cur.rest = .fillFinish :: cur'.rest)
     (hown : OwnE_R A Ψ Q Q tid hf W .idle c p s s' .idle)
     (hp : cur'.pair = cur.pair) (hk : DecRetiredKept cur s s') {dst n : Nat}
@@ -2151,7 +2153,7 @@ theorem DecInv.arm_fillFinish (hI : DecInv Q hf tid a W (.idle, cur) s) (hR : De
     (hdW : dst ∈ W) (hda : dst ≠ a) (hP : PendStepX A c p s.g s'.g)
     (hin : .writer (decFillW dst n n) ∈ s.g.pend)
     (hrec : s'.g.pend = s.g.pend.erase (.writer (decFillW dst n n))) :
-    DecInv Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) (.idle, cur') s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s' .idle
         (decTemp a cur s) (decTemp a cur' s') (DecStepEv a s .idle cur cur') := by
   have hseq := hown.idle_seqOwn
@@ -2201,9 +2203,9 @@ theorem DecPrivForm.dels_marks {Q₀ : Nat → Prop} (h : DecPrivForm A Q₀ c p
 
 /-- **Every own edge of the split path** carries the cursor invariant and
 is labelled at the accounting the cursor reads. -/
-theorem DecInv.own {x x' : PhaseR × DecCursor} (hI : DecInv Q hf tid a W x s)
+theorem DecInvCore.own {x x' : PhaseR × DecCursor} (hI : DecInvCore Q hf tid a W x s)
     (h : DecOwnE A Ψ Q Q tid a hf W x c p s s' x') :
-    DecInv Q hf tid a (s.g.callW W s'.g) x' s' ∧
+    DecInvCore Q hf tid a (s.g.callW W s'.g) x' s' ∧
       TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W x.1 c p s s' x'.1
         (decTemp a x.2 s) (decTemp a x'.2 s') (DecStepEv a s x'.1 x.2 x'.2) := by
   obtain ⟨φ, cur⟩ := x
@@ -2292,7 +2294,7 @@ theorem DecInv.own {x x' : PhaseR × DecCursor} (hI : DecInv Q hf tid a W x s)
       exact hI.arm_fillFinish hR hr hown hpair hk hfa hfs hdW hda hP hin hrec
   · obtain ⟨hnl, hns, hform, hnw, hpend, hkb, hk, -⟩ := hpv
     obtain ⟨hca, -, -, hma, -⟩ := hkb a List.mem_cons_self List.not_mem_nil
-    exact hI.arm_priv (fun r => (hnl r).1) hns hown hnw hpend hform.dels_marks hma hca
+    exact hI.arm_priv (fun r => (hnl r).1) (fun _ _ _ h => by rw [hns] at h; cases h) hown hnw hpend hform.dels_marks hma hca
       (fun q hq => by
         obtain ⟨h1, h2, h3, -⟩ := hkb q (List.mem_cons_of_mem _ (decPairS_live hq)) List.not_mem_nil
         exact ⟨h1, h2, h3⟩) (hI.retired.of_kept rfl hk)
@@ -2375,7 +2377,7 @@ theorem ObjAt.of_sizeWord {rd₀ rd : ByteReader} {x n : Nat} {o : Obj} (hobj : 
 /-- **The fill's finish is the only finish** of the decimal path's own
 edges, and it makes only its destination newly visible. -/
 theorem DecStep.finish_only {φ φ' : PhaseR} {cur cur' : DecCursor}
-    (hI : DecInv Q hf tid a W (φ, cur) s)
+    (hI : DecInvCore Q hf tid a W (φ, cur) s)
     (hown : OwnE_R A Ψ Q Q tid hf W φ c p s s' φ')
     (hstep : DecStep A Q tid a hf W φ c p s s' φ' cur cur') :
     ∀ w, .writer w ∈ s.g.pend → s'.g.pend = s.g.pend.erase (.writer w) →
@@ -2411,14 +2413,14 @@ theorem DecStep.finish_only {φ φ' : PhaseR} {cur cur' : DecCursor}
       subst hwe
       exact PendStepX.finish_scalar_newVisible (v := box 0) hI.disc hown hw hrec rfl
         (box_isScalar 0) b hv hnv
-  · exact absurd hfill (hpv.2.1 _ _ _)
+  · rw [hpv.2.1] at hfill; cases hfill
 
 /-- **The exempt destination stays hidden or exempt**: an action at an
 adopted fill destination is its writer's start, after which the
 destination is a writer's, hidden (`PendingEdgesWF.hidden`); a private
 edge keeps the cursor. -/
 theorem DecStep.exempt_hidden {φ φ' : PhaseR} {cur cur' : DecCursor} {W' : List Nat}
-    (hI : DecInv Q hf tid a W (φ, cur) s) (hd' : DisciplineS Q (fun _ => False) hf W' s')
+    (hI : DecInvCore Q hf tid a W (φ, cur) s) (hd' : DisciplineS Q (fun _ => False) hf W' s')
     (hstep : DecStep A Q tid a hf W φ c p s s' φ' cur cur') :
     ∀ b, b ∈ cur.exempt → (s'.g.V.heap b).isSome → b ∉ s'.g.D → Visible hf s' b →
       b ∈ cur'.exempt := by
@@ -2443,7 +2445,7 @@ adoption leaving its size word ahead takes a raw token, so it is the
 step of an action adopting (or of a private allocation, encoded); the
 accumulator's, of capacity 0, is encoded, its size word 0 as before. -/
 theorem DecStep.fresh_laid {φ φ' : PhaseR} {cur cur' : DecCursor} {X : Nat → Prop}
-    (hI : DecInv Q hf tid a W (φ, cur) s)
+    (hI : DecInvCore Q hf tid a W (φ, cur) s)
     (hown : OwnE_R A Ψ Q Q tid hf W φ c p s s' φ')
     (hstep : DecStep A Q tid a hf W φ c p s s' φ' cur cur') (hV : s.g.V.LaidOff A X s.g.rd) :
     ∀ b o, s.g.V.heap b = none → s'.g.V.heap b = some o →
@@ -2554,7 +2556,7 @@ leaves the exempt destination alone; the destination's adoption makes it
 exclusively the call's, an empty array whose size word reads its size;
 no other action leaves the destination adopted but not started. -/
 theorem DecStep.exempt_after {φ φ' : PhaseR} {cur cur' : DecCursor}
-    (hI : DecInv Q hf tid a W (φ, cur) s)
+    (hI : DecInvCore Q hf tid a W (φ, cur) s)
     (hown : OwnE_R A Ψ Q Q tid hf W φ c p s s' φ')
     (hstep : DecStep A Q tid a hf W φ c p s s' φ' cur cur') (hL : DecLaid A hf cur s) :
     ∀ d n, cur'.fill = some (.allocated d n) →
@@ -2629,11 +2631,11 @@ theorem DecStep.exempt_after {φ φ' : PhaseR} {cur cur' : DecCursor}
       (hn d n hf')
 
 /-- **The call's own edge keeps the decimal run's cut well formed**, the
-cursor moved by the edge: the discipline (`DecInv.own`), the tokens
+cursor moved by the edge: the discipline (`DecInvCore.own`), the tokens
 (`OwnE_R.tokens`), the layout with the fill bracket (`OwnE_R.laidY`,
 its premises `DecStep.exempt_hidden`, `DecStep.fresh_laid`,
 `DecStep.finish_only`; the bracket `DecStep.exempt_after`). -/
-theorem DecCutWF.own {x x' : PhaseR × DecCursor} (hI : DecInv Q hf tid a W x s)
+theorem DecCutWF.own_core {x x' : PhaseR × DecCursor} (hI : DecInvCore Q hf tid a W x s)
     (hw : DecCutWF A Q hf W x.2 s) (h : DecOwnE A Ψ Q Q tid a hf W x c p s s' x') :
     DecCutWF A Q hf (s.g.callW W s'.g) x'.2 s' := by
   have hd' := (hI.own h).1.disc
@@ -2653,6 +2655,880 @@ theorem DecCutWF.own {x x' : PhaseR × DecCursor} (hI : DecInv Q hf tid a W x s)
 
 end DecLaidOwn
 
+
+/-! ## The bound zero's and fill's shapes
+
+Not trusted (docs/TRUST.md, *Not trusted*): definitions that are proof
+devices, and lemmas. The cursor invariant carries the bound zero's object
+shape from its adoption until its last drop, and the fill destination's
+capacity and size word through its adoption and its writer's run. -/
+
+section DecShapes
+
+variable {Ψ : RetPolicy} {Q P : Nat → Prop} {hf : Nat → Nat}
+
+/-- **How the call holds the bound zero** (a proof device): at a positive
+count, reserved by no marking, its count covered by the call's references,
+or, while the zero pair holds it, by the call's references and the pair's
+slot, the pair itself the call's, at a positive count and unreserved. -/
+def DecZeroHeld (cur : DecCursor) (s : RunState) (z : Nat) : Prop :=
+  ∃ o, s.g.V.heap z = some o ∧ 0 < o.1.rc ∧ ¬ s.g.Reserved z ∧
+    (o.1.rc ≤ s.mine z ∨ ∃ q oq, cur.pair = some (.live .basecaseLt q z) ∧
+      s.g.V.heap q = some oq ∧ 0 < oq.1.rc ∧ ¬ s.g.Reserved q ∧ 1 ≤ s.mine q ∧
+      0 < oq.2.refs.count z ∧ o.1.rc ≤ s.mine z + 1)
+
+/-- **The cursor invariant** (a proof device): its core (`DecInvCore`),
+the bound zero's shape (`zeroShape`: the empty one-byte scalar array
+`zeroAlloc` adopts) and how the call holds it (`zeroHeld`), and the fill
+destination's shape (`fillShape`: an array of capacity `n` whose size word
+reads `n`), exclusively the call's while adopted (`fillExcl`), its writer
+record in flight while started (`fillPend`). -/
+structure DecInv (Q : Nat → Prop) (hf : Nat → Nat) (tid a : Nat) (W : List Nat)
+    (x : PhaseR × DecCursor) (s : RunState) : Prop extends DecInvCore Q hf tid a W x s where
+  zeroShape : ∀ z, x.2.zero = some z → ∃ o, s.g.V.heap z = some o ∧ o.2 = .sarray 0 [] ∧
+    o.1.tag = Layout.tagScalarArray ∧ o.1.other = 1
+  zeroHeld : ∀ z, x.2.zero = some z → DecZeroHeld x.2 s z
+  fillShape : ∀ d n, (x.2.fill = some (.allocated d n) ∨ ∃ k, x.2.fill = some (.started d n k)) →
+    ∃ h xs, s.g.V.heap d = some (h, .array n xs) ∧ WordAt s.g.rd (d + Layout.offSize) n
+  fillExcl : ∀ d n, x.2.fill = some (.allocated d n) → CallExcl s d
+  fillPend : ∀ d n k, x.2.fill = some (.started d n k) →
+    .writer (decFillW d n k) ∈ s.g.pend ∧ d ∈ W
+
+/-- A size word at an offset inside an array the step leaves alone. -/
+theorem WordAt.of_unchanged_array {s s' : GState} {d n : Nat} {h : ObjHdr} {cap : Nat}
+    {xs : List Nat} (hb : s.V.heap d = some (h, .array cap xs)) (hc : ¬ s.Changed s' d)
+    (hw : WordAt s.rd (d + Layout.offSize) n) : WordAt s'.rd (d + Layout.offSize) n := by
+  have hag : Agree s.rd s'.rd d (Obj.extent (h, ObjBody.array cap xs)) :=
+    Classical.byContradiction fun hn => hc (.inr ⟨_, hb, hn⟩)
+  exact BytesAt.frameOff hag (by simp [Obj.extent, Layout.offSize, Layout.arrayDataOff]; omega) hw
+
+/-- **Another thread's step leaves alone an unshared object the call
+reaches**, reserved by no marking (`OtherStepT.excl_frame`, the reach any
+of the call's, its writers' roots included). -/
+theorem OtherStepT.frame_reach {W : List Nat} {t : Nat} {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepT A Ψ Q P t (· ∈ W) hf c p s s') (hd : DisciplineS Q P hf W s) {d : Nat}
+    {o : Obj}
+    (hca : CallAccessibleR hf (fun r => ∃ w ∈ s.g.writers, w.dst ∈ W ∧ (PendingOp.writer w).Root r)
+      s d)
+    (ho : s.g.V.heap d = some o) (hu : isUnshared o.1.rc = true) (hres : ¬ s.g.Reserved d) :
+    ¬ (s.g.Changed s'.g d ∨ 0 < p d) := by
+  have htl := hd.threadLocalX d o hca ho hu
+  have hX := s.g.callPark_le_pendHeld W
+  intro hc
+  rcases h.access d hc with h0 | ha | ⟨-, hda⟩ | ⟨-, hr⟩ | ⟨-, hpr⟩ | ⟨-, op, hop, hne, hro⟩
+  · rw [ho] at h0; cases h0
+  · exact htl.1 (ha.accessibleX hX)
+  · exact htl.2 hda
+  · exact hres hr
+  · exact htl.1 (hpr.trans_roots fun r hr => .root (.inl (by
+      have := hd.committed r; have := hX r; omega)))
+  · exact htl.1 (GState.OpReach.accessibleX hd.pendWF hd.committed hop
+      (fun w e hW => hne (e ▸ h.callWriters w hW)) hro)
+
+/-- **Another thread's step keeps an object the call holds exclusively**
+(`OtherStepP.excl_keep`, through `OtherStepT.legacy`). -/
+theorem OtherStepT.excl_keep {W : List Nat} {t : Nat} {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepT A Ψ Q P t (· ∈ W) hf c p s s') (hd : DisciplineS Q P hf W s)
+    {d : Nat} (hx : CallExcl s d) : CallExcl s' d := by
+  have hkeep : ∀ w : EdgeWriter, w.dst ∈ W → s'.g.pend.count (.writer w) = s.g.pend.count (.writer w) :=
+    fun w hw => h.callWriters w hw
+  have hwf : ∀ w ∈ s.g.writers, w.dst ∉ s.g.D ∧ ¬ s.g.Reserved w.dst := fun w hw =>
+    ⟨(hd.pendingEdge.wf w hw).notD, (hd.pendingEdge.wf w hw).notReserved⟩
+  rcases h.legacy hwf with hP | ⟨s₂, hP₁, hP₂, t', b, he⟩ | ⟨t', w, b, k, -, hl⟩
+  · exact hP.excl_keep hd hkeep hx
+  · have hc : ∀ w : EdgeWriter, s'.g.pend.count (.writer w) = s₂.g.pend.count (.writer w) := fun w => by
+      rw [he, List.count_erase]; simp
+    have hk₁ : ∀ w : EdgeWriter, w.dst ∈ W → s₂.g.pend.count (.writer w) = s.g.pend.count (.writer w) :=
+      fun w hw => by rw [← hc w]; exact hkeep w hw
+    have hd₂ := (hd.otherStepP hP₁ hk₁).2.1
+    exact hP₂.excl_keep hd₂ (fun w _ => hc w) (hP₁.excl_keep hd hk₁ hx)
+  · have hfr := h.excl_frame hd hx
+    obtain ⟨-, -, hheld, -, hmk, -, -, -, -, -⟩ := hl.facts
+    obtain ⟨o, ho, hrc⟩ := hx.obj
+    have hheap : s'.g.V.heap d = s.g.V.heap d :=
+      Classical.byContradiction fun hne => hfr (.inl (.inl hne))
+    exact ⟨⟨o, by rw [hheap]; exact ho, hrc⟩, by rw [h.mine_eq]; exact hx.mine,
+      by rw [hheld]; exact hx.held, fun y hy hya => hx.noNeg y (hl.mem_L hy) hya,
+      fun hr => hx.notRes (by unfold GState.Reserved at hr ⊢; rw [hmk] at hr; exact hr)⟩
+
+/-- The pair holding the zero, the call's, owns its slot to it: no `stale`
+entry from a visible object off the deletion list (`staleSource`). -/
+theorem DecZeroHeld.callAccessible {W : List Nat} {cur : DecCursor} {s : RunState} {z : Nat}
+    (hd : DisciplineS Q P hf W s) (hz : DecZeroHeld cur s z) : CallAccessible hf s z := by
+  obtain ⟨o, -, hrc, -, h1 | ⟨q, oq, -, hq, -, -, hmq, hcnt, -⟩⟩ := hz
+  · exact .root (.inl (by omega))
+  · have hqD : q ∉ s.g.D := (hd.inv.1.held_live (a := q) (by have := hd.markHeld_le q; omega)).1
+    have hst : s.g.L.count (.stale q z) = 0 := Nat.eq_zero_of_not_pos fun hp =>
+      (hd.staleSource q z hp).elim hqD fun hv => hv (.root (.inl (by omega)))
+    exact .edge (.root (.inl (by omega))) hq (by rw [hst]; exact hcnt) trivial
+
+/-- **Another thread's step keeps how the call holds the zero**, and the
+zero's heap entry. -/
+theorem DecZeroHeld.env {W : List Nat} {t : Nat} {c p : Nat → Nat} {s s' : RunState}
+    {cur : DecCursor} {z : Nat}
+    (h : OtherStepT A Ψ Q P t (· ∈ W) hf c p s s') (hd : DisciplineS Q P hf W s)
+    (hz : DecZeroHeld cur s z) : DecZeroHeld cur s' z ∧ s'.g.V.heap z = s.g.V.heap z := by
+  have hca := hz.callAccessible hd
+  obtain ⟨o, ho, hrc, hres, hcase⟩ := hz
+  have keep : ∀ {b : Nat} {ob : Obj}, CallAccessible hf s b → s.g.V.heap b = some ob →
+      0 < ob.1.rc → ¬ s.g.Reserved b →
+      s'.g.V.heap b = s.g.V.heap b ∧ ¬ s'.g.Reserved b := fun {b ob} hcb hb hrb hnb => by
+    have hu : isUnshared ob.1.rc = true := by simp [isUnshared, hrb]
+    have hfr := h.frame_reach hd (CallAccessibleR.of_call hcb) hb hu hnb
+    exact ⟨Classical.byContradiction fun hne => hfr (.inl (.inl hne)),
+      fun hr => h.newReserved b hr hnb hcb.visible⟩
+  obtain ⟨hz', hrz⟩ := keep hca ho hrc hres
+  have hm := h.mine_eq
+  refine ⟨⟨o, by rw [hz']; exact ho, hrc, hrz, ?_⟩, hz'⟩
+  rcases hcase with h1 | ⟨q, oq, hp, hq, hrq, hresq, hmq, hcnt, hle⟩
+  · exact .inl (by rw [hm]; exact h1)
+  · obtain ⟨hq', hrq'⟩ := keep (.root (.inl (by omega))) hq hrq hresq
+    exact .inr ⟨q, oq, hp, by rw [hq']; exact hq, hrq, hrq', by rw [hm]; exact hmq, hcnt,
+      by rw [hm]; exact hle⟩
+
+/-- **Another thread's step keeps the cursor invariant**: its core
+(`DecInvCore.env`), the zero's (`DecZeroHeld.env`), the adopted fill
+destination's (`OtherStepT.excl_keep`, `OtherStepT.excl_frame`), the
+started one's (its writer's destination, `OtherStepT.frame_reach`). -/
+theorem DecInv.env {tid a : Nat} {W : List Nat} {x x' : PhaseR × DecCursor} {c p : Nat → Nat}
+    {s s' : RunState}
+    (hI : DecInv Q hf tid a W x s) (h : OtherStepT A Ψ Q (fun _ => False) tid (· ∈ W) hf c p s s')
+    (hf' : DecEnvE tid W x c p s s' x') :
+    DecInv Q hf tid a (s'.g.keepW W) x' s' ∧ decTemp a x'.2 s' = decTemp a x.2 s := by
+  obtain ⟨hC, hT⟩ := hI.toDecInvCore.env h hf'
+  have hc : x'.2 = x.2 := hf'.2
+  have hd := hI.disc
+  refine ⟨DecInv.mk hC (fun z hz => ?_) (fun z hz => ?_) (fun d n hfl => ?_)
+    (fun d n hfl => ?_) (fun d n k hfl => ?_), hT⟩
+  · rw [hc] at hz
+    rw [(DecZeroHeld.env h hd (hI.zeroHeld z hz)).2]; exact hI.zeroShape z hz
+  · rw [hc] at hz ⊢
+    exact (DecZeroHeld.env h hd (hI.zeroHeld z hz)).1
+  · rw [hc] at hfl
+    obtain ⟨hh, xs, hb, hw⟩ := hI.fillShape d n hfl
+    have hfr : ¬ s.g.Changed s'.g d := by
+      rcases hfl with hfl | ⟨k, hfl⟩
+      · exact fun hch => h.excl_frame hd (hI.fillExcl d n hfl) (.inl hch)
+      · obtain ⟨hmem, hdW⟩ := hI.fillPend d n k hfl
+        have hwm : decFillW d n k ∈ s.g.writers := List.mem_filterMap.2 ⟨_, hmem, rfl⟩
+        have hwf := hd.pendingEdge.wf _ hwm
+        have hroot : (PendingOp.writer (decFillW d n k)).Root d :=
+          .inl (Nat.lt_of_lt_of_le Nat.zero_lt_one (decFillW d n k).parked_dst)
+        exact fun hch => h.frame_reach hd (.root (.inr ⟨_, hwm, hdW, hroot⟩)) hb
+          (by rw [hwf.rc _ hb]; decide) hwf.notReserved (.inl hch)
+    have hheap : s'.g.V.heap d = s.g.V.heap d :=
+      Classical.byContradiction fun hne => hfr (.inl hne)
+    exact ⟨hh, xs, by rw [hheap]; exact hb, WordAt.of_unchanged_array hb hfr hw⟩
+  · rw [hc] at hfl
+    exact h.excl_keep hd (hI.fillExcl d n hfl)
+  · rw [hc] at hfl
+    obtain ⟨hmem, hdW⟩ := hI.fillPend d n k hfl
+    have hmem' : PendingOp.writer (decFillW d n k) ∈ s'.g.pend :=
+      List.count_pos_iff.mp (by rw [h.callWriters _ hdW]; exact List.count_pos_iff.mpr hmem)
+    refine ⟨hmem', ?_⟩
+    simp only [GState.keepW, List.mem_filter, List.mem_map, decide_eq_true_eq]
+    exact ⟨⟨decFillW d n k, List.mem_filterMap.2 ⟨_, hmem', rfl⟩, rfl⟩, hdW⟩
+
+end DecShapes
+
+/-! ## The shapes across the call's own edges
+
+Not trusted (docs/TRUST.md, *Not trusted*): definitions that are proof
+devices, and lemmas. -/
+
+section DecShapesOwn
+
+variable {Q : Nat → Prop} {hf : Nat → Nat} {tid a : Nat} {W : List Nat}
+  {s s' : RunState} {Ψ : RetPolicy} {c p : Nat → Nat}
+
+/-- The bound zero's shape and how the call holds it (a proof device). -/
+def DecZeroOK (cur : DecCursor) (s : RunState) (z : Nat) : Prop :=
+  (∃ o, s.g.V.heap z = some o ∧ o.2 = .sarray 0 [] ∧ o.1.tag = Layout.tagScalarArray ∧
+    o.1.other = 1) ∧ DecZeroHeld cur s z
+
+theorem DecCursor.zero_mem_addrs {cur : DecCursor} {z : Nat} (h : cur.zero = some z) :
+    z ∈ cur.liveAddrs ∧ z ∈ cur.addrs := by
+  have : z ∈ cur.liveAddrs := by unfold DecCursor.liveAddrs; rw [h]; simp
+  exact ⟨this, List.mem_append_left _ this⟩
+
+theorem DecCursor.pair_mem_addrs {cur : DecCursor} {site : DecPairSite} {q m : Nat}
+    (h : cur.pair = some (.live site q m)) : q ∈ cur.liveAddrs := by
+  unfold DecCursor.liveAddrs; rw [h]; cases site <;> simp
+
+theorem DecCursor.fill_mem_addrs {cur : DecCursor} {d n : Nat}
+    (h : cur.fill = some (.allocated d n) ∨ ∃ k, cur.fill = some (.started d n k)) :
+    d ∈ cur.liveAddrs := by
+  unfold DecCursor.liveAddrs; rcases h with h | ⟨k, h⟩ <;> rw [h] <;> simp
+
+theorem DecRoles.count_le {cur : DecCursor} (h : DecRoles a cur) (x : Nat) :
+    (a :: cur.addrs).count x ≤ 1 :=
+  List.nodup_iff_count.mp h.1 x
+
+theorem DecRoles.zero_ne_a {cur : DecCursor} (h : DecRoles a cur) {z : Nat}
+    (hz : cur.zero = some z) : z ≠ a := by
+  rintro rfl
+  exact (List.nodup_cons.mp h.1).1 (DecCursor.zero_mem_addrs hz).2
+
+theorem DecRoles.zero_ne_acc {cur : DecCursor} (h : DecRoles a cur) {z r : Nat}
+    (hz : cur.zero = some z) (hr : cur.acc = some r) : z ≠ r := by
+  rintro rfl
+  have hc := h.count_le z
+  unfold DecCursor.addrs DecCursor.liveAddrs at hc
+  rw [hz, hr] at hc
+  simp [List.count_append, List.count_cons] at hc
+  omega
+
+theorem DecRoles.zero_ne_mate {cur : DecCursor} (h : DecRoles a cur) {z q m : Nat}
+    (hz : cur.zero = some z) (hp : cur.pair = some (.live .chunksLoop q m)) : z ≠ m := by
+  rintro rfl
+  have hc := h.count_le z
+  unfold DecCursor.addrs DecCursor.liveAddrs at hc
+  rw [hz, hp] at hc
+  simp [List.count_append, List.count_cons] at hc
+  omega
+
+theorem DecRoles.zero_ne_fill {cur : DecCursor} (h : DecRoles a cur) {z d n : Nat}
+    (hz : cur.zero = some z)
+    (hd : cur.fill = some (.allocated d n) ∨ ∃ k, cur.fill = some (.started d n k)) : z ≠ d := by
+  rintro rfl
+  have hc := h.count_le z
+  unfold DecCursor.addrs DecCursor.liveAddrs at hc
+  rcases hd with hd | ⟨k, hd⟩ <;> rw [hz, hd] at hc <;> simp [List.count_append, List.count_cons] at hc <;>
+    omega
+
+theorem DecRoles.pair_ne_fill {cur : DecCursor} (h : DecRoles a cur) {site : DecPairSite} {q m d n : Nat}
+    (hp : cur.pair = some (.live site q m))
+    (hd : cur.fill = some (.allocated d n) ∨ ∃ k, cur.fill = some (.started d n k)) : q ≠ d := by
+  rintro rfl
+  have hc := h.count_le q
+  unfold DecCursor.addrs DecCursor.liveAddrs at hc
+  rcases hd with hd | ⟨k, hd⟩ <;> rw [hp, hd] at hc <;> cases site <;>
+    simp [List.count_append, List.count_cons] at hc <;> omega
+
+theorem DecKeepsBut.lite {cur : DecCursor} {ex : List Nat} (hkb : DecKeepsBut a cur ex c p s s')
+    {b : Nat} (hb : b ∈ cur.liveAddrs) (hx : b ∉ ex) :
+    s'.g.V.heap b = s.g.V.heap b ∧ s'.mine b = s.mine b := by
+  obtain ⟨-, -, h1, h2, -⟩ := hkb b (List.mem_cons_of_mem _ hb) hx
+  exact ⟨h1, h2⟩
+
+theorem DecInv.zeroOK {φ : PhaseR} {cur : DecCursor} (hI : DecInv Q hf tid a W (φ, cur) s) {z : Nat}
+    (hz : cur.zero = some z) : DecZeroOK cur s z :=
+  ⟨hI.zeroShape z hz, hI.zeroHeld z hz⟩
+
+/-- The zero and its holding pair left alone, the markings kept: the zero
+kept. -/
+theorem DecZeroOK.keep {cur cur' : DecCursor} {z : Nat} (hz : DecZeroOK cur s z)
+    (hmk : s'.g.marks = s.g.marks)
+    (hpair : ∀ q, cur.pair = some (.live .basecaseLt q z) → cur'.pair = cur.pair)
+    (hk : ∀ b, (b = z ∨ cur.pair = some (.live .basecaseLt b z)) →
+      s'.g.V.heap b = s.g.V.heap b ∧ s'.mine b = s.mine b) : DecZeroOK cur' s' z := by
+  have hres : ∀ b, ¬ s.g.Reserved b → ¬ s'.g.Reserved b := fun b hb hr =>
+    hb (by unfold GState.Reserved at hr ⊢; rw [hmk] at hr; exact hr)
+  obtain ⟨⟨o₀, ho₀, hsh⟩, o, ho, hrc, hnr, hcase⟩ := hz
+  obtain ⟨hzh, hzm⟩ := hk z (.inl rfl)
+  refine ⟨⟨o₀, by rw [hzh]; exact ho₀, hsh⟩, o, by rw [hzh]; exact ho, hrc, hres z hnr, ?_⟩
+  rcases hcase with h1 | ⟨q, oq, hp, hq, hrq, hnq, hmq, hcnt, hle⟩
+  · exact .inl (by rw [hzm]; exact h1)
+  · obtain ⟨hqh, hqm⟩ := hk q (.inr hp)
+    exact .inr ⟨q, oq, by rw [hpair q hp]; exact hp, by rw [hqh]; exact hq, hrq, hres q hnq,
+      by rw [hqm]; exact hmq, hcnt, by rw [hzm]; exact hle⟩
+
+/-- An own edge changing the raw tokens at idle phases keeps the markings. -/
+theorem OwnE_R.marks_of_raw {Q₀ : Nat → Prop} {φ φ' : PhaseR}
+    (hown : OwnE_R A Ψ Q₀ Q tid hf W φ c p s s' φ') (hφ : φ = .idle) (hφ' : φ' = .idle)
+    (hraw : s'.g.raw ≠ s.g.raw) : s'.g.marks = s.g.marks := by
+  rcases hown with ⟨-, -, hs⟩ | ⟨_, _, _, -, e, -⟩ | ⟨_, _, _, e, -, -⟩
+  · exact (OwnStepS.marks_or hs).resolve_right hraw
+  · exact nomatch hφ'.symm.trans e
+  · exact nomatch hφ.symm.trans e
+
+/-- **The call's own edges keep the markings**: no action of the decimal
+path's, nor a private edge, starts or advances a marking. -/
+theorem DecStep.marks {φ φ' : PhaseR} {cur cur' : DecCursor}
+    (hI : DecInvCore Q hf tid a W (φ, cur) s)
+    (hown : OwnE_R A Ψ Q Q tid hf W φ c p s s' φ')
+    (hstep : DecStep A Q tid a hf W φ c p s s' φ' cur cur') : s'.g.marks = s.g.marks := by
+  rcases hstep.2 with ⟨act, hr, hop⟩ | ⟨-, -, -, hpv⟩
+  · cases act with
+    | incImm => exact hop.2.2.2.2.2.2.2.2.1.2.2.2.2.2.2.2.1
+    | incSkip => exact hop.2.2.2.2.2.2.2.2.1.2.2.2.2.2.2.2.1
+    | incStale => exact hop.2.2.2.2.2.2.2.2.facts.2.2.2.1
+    | incCheck => exact hop.2.2.2.2.2.2.1.dels_marks.2
+    | incLand => exact hop.2.2.2.2.2.2.2.2.facts.2.2.2.2.1
+    | decWhole => exact hop.2.2.2.2.2.2.2.2.1.2.2.2.2.2.2.2.1
+    | relCheck => obtain ⟨⟨_, -, -, hR⟩, -⟩ := hop; cases hR; assumption
+    | relLand => obtain ⟨⟨_, -, -, hR⟩, -⟩ := hop; cases hR; assumption
+    | accAlloc =>
+      obtain ⟨hφ, hφ', -, -, -, -, -, -, r, h, -, -, ⟨hA, h0, h1⟩, -⟩ := hop
+      exact OwnE_R.marks_of_adopt hown hφ hφ' hA h0 h1
+    | zeroAlloc =>
+      obtain ⟨hφ, hφ', -, -, -, -, -, -, z, h, -, -, ⟨hA, h0, h1⟩, -⟩ := hop
+      exact OwnE_R.marks_of_adopt hown hφ hφ' hA h0 h1
+    | adoptPair site =>
+      cases site with
+      | basecaseLt =>
+        obtain ⟨hφ, hφ', -, -, -, -, q, z, h, -, -, -, -, -, ⟨hA, h0, h1⟩, -⟩ := hop
+        exact OwnE_R.marks_of_adopt hown hφ hφ' hA h0 h1
+      | chunksLoop =>
+        obtain ⟨hφ, hφ', -, -, -, -, q, r, h, -, -, -, -, -, ⟨hA, h0, h1⟩, -⟩ := hop
+        exact OwnE_R.marks_of_adopt hown hφ hφ' hA h0 h1
+    | retirePair =>
+      obtain ⟨hφ, hφ', -, -, -, hA, site, q, m, o, -, -, -, ho, -, -, ho', -⟩ := hop
+      refine OwnE_R.marks_of_raw hown hφ hφ' fun e => ?_
+      have hb := (hA.retire_block ho ho').2.2.1
+      have := congrArg List.length (hb.symm.trans e)
+      simp at this
+    | freePair =>
+      obtain ⟨hφ, hφ', -, -, -, -, -, -, -, -, -, site, q, e, hp, hraw, -⟩ := hop
+      have hmem := (hI.retired site q e hp).2
+      refine OwnE_R.marks_of_raw hown hφ hφ' fun h => ?_
+      have := congrArg List.length (hraw.symm.trans h)
+      rw [List.length_erase_of_mem hmem] at this
+      have := List.length_pos_of_mem hmem
+      omega
+    | zeroInc =>
+      obtain ⟨-, -, -, -, -, -, -, z, o, -, -, -, -, -, hX, -⟩ := hop
+      exact hX.2.2.2.2.2.2.2.1
+    | zeroDecSlot =>
+      obtain ⟨-, -, -, -, -, -, -, z, o, -, -, -, -, -, hX, -⟩ := hop
+      exact hX.2.2.2.2.2.2.2.1
+    | zeroDecProj =>
+      obtain ⟨-, -, -, -, -, -, -, -, z, o, -, -, -, -, -, hX, -⟩ := hop
+      exact hX.2.2.2.2.2.2.2.1
+    | fillAlloc n =>
+      obtain ⟨hφ, hφ', -, -, -, -, -, -, dst, h, -, -, ⟨hA, h0, h1⟩, -⟩ := hop
+      exact OwnE_R.marks_of_adopt hown hφ hφ' hA h0 h1
+    | fillStart =>
+      obtain ⟨-, -, -, -, -, -, dst, n, -, -, -, -, hP, -⟩ := hop
+      exact hP.dels_marks.2
+    | fillStore =>
+      obtain ⟨-, -, -, -, -, dst, n, done, -, -, -, -, -, -, -, -, hP, -⟩ := hop
+      exact hP.dels_marks.2
+    | fillFinish =>
+      obtain ⟨-, -, -, -, -, -, -, dst, n, -, -, -, -, -, hP, -⟩ := hop
+      exact hP.dels_marks.2
+  · exact (DecPrivForm.dels_marks hpv.2.2.1).2
+
+/-- The references of the call's at an idle own edge keeping the writers,
+at the empty index. -/
+theorem OwnE_R.mine_of_writers (hown : OwnE_R A Ψ Q Q tid hf [] .idle c p s s' .idle)
+    (hw : s'.g.writers = s.g.writers) : s'.mine = fun q => s.mine q + p q - c q :=
+  hown.idle_seqOwn.notW_mine (WriterEdge.not_nil_of_writers hw)
+
+/-- **The bound zero after an own edge**: its shape and how the call holds
+it. An action on `a` alone leaves every other object's entry and
+holdings; an action naming bound objects keeps the others
+(`DecKeepsBut`); the zero's adoption makes it the call's, at a count
+of 1; the pair's adoption moves one of the call's references to the zero
+into the pair; the pair's retirement moves it back; the zero's
+increment and slot drop move its count and the call's references
+together. -/
+theorem DecStep.zero_after {φ φ' : PhaseR} {cur cur' : DecCursor}
+    (hI : DecInv Q hf tid a W (φ, cur) s)
+    (hown : OwnE_R A Ψ Q Q tid hf W φ c p s s' φ')
+    (hstep : DecStep A Q tid a hf W φ c p s s' φ' cur cur') (hmk : s'.g.marks = s.g.marks) :
+    ∀ z, cur'.zero = some z → DecZeroOK cur' s' z := by
+  intro z hz'
+  have hR := hstep.1
+  have hd := hI.disc
+  have hres : ∀ b, ¬ s.g.Reserved b → ¬ s'.g.Reserved b := fun b hb hr =>
+    hb (by unfold GState.Reserved at hr ⊢; rw [hmk] at hr; exact hr)
+  have hfresh : ∀ b, s.g.V.heap b = none → ¬ s'.g.Reserved b := fun b h0 hr => by
+    have := hd.reservedLive b (by unfold GState.Reserved at hr ⊢; rw [hmk] at hr; exact hr)
+    rw [h0] at this; cases this
+  -- an edge keeping the zero's and its pair's entries and holdings
+  have keepB : ∀ {ex : List Nat}, cur.zero = some z →
+      (∀ q, cur.pair = some (.live .basecaseLt q z) → cur'.pair = cur.pair) →
+      DecKeepsBut a cur ex c p s s' → z ∉ ex →
+      (∀ q, cur.pair = some (.live .basecaseLt q z) → q ∉ ex) → DecZeroOK cur' s' z :=
+    fun {ex} hz hp hkb hzx hqx => (hI.zeroOK hz).keep hmk hp fun b hb => by
+      rcases hb with rfl | hb
+      · exact hkb.lite (DecCursor.zero_mem_addrs hz).1 hzx
+      · exact hkb.lite (DecCursor.pair_mem_addrs hb) (hqx b hb)
+  -- an action on `a` alone
+  have keepA : cur'.zero = cur.zero → cur'.pair = cur.pair →
+      (∀ b, b ≠ a → s'.g.V.heap b = s.g.V.heap b ∧ s'.mine b = s.mine b) →
+      DecZeroOK cur' s' z := fun hzc hpc hk => by
+    have hz : cur.zero = some z := hzc ▸ hz'
+    refine (hI.zeroOK hz).keep hmk (fun _ _ => hpc) fun b hb => hk b ?_
+    rcases hb with rfl | hb
+    · exact hR.zero_ne_a hz
+    · exact (hR.mate_ne hb).2
+  rcases hstep.2 with ⟨act, hr, hop⟩ | ⟨-, -, rfl, hpv⟩
+  · cases act with
+    | incImm =>
+      obtain ⟨rfl, rfl, -, hpair, hzero, -, hc0, hp1, hE, -, hinc⟩ := hop
+      have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
+      subst hW
+      have hm := hown.mine_of_writers (by unfold GState.writers; rw [hE.2.2.2.2.2.2.2.2])
+      exact keepA hzero hpair fun b hb => ⟨hinc.heap_ne hb, by rw [hm]; simp [hc0, hp1, single_ne hb]⟩
+    | incSkip =>
+      obtain ⟨rfl, rfl, -, hpair, hzero, -, hc0, hp1, hE, -, hinc⟩ := hop
+      have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
+      subst hW
+      have hm := hown.mine_of_writers (by unfold GState.writers; rw [hE.2.2.2.2.2.2.2.2])
+      exact keepA hzero hpair fun b hb => ⟨hinc.heap_ne hb, by rw [hm]; simp [hc0, hp1, single_ne hb]⟩
+    | incStale =>
+      obtain ⟨rfl, rfl, -, hpair, hzero, -, hc0, hp1, hS⟩ := hop
+      have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
+      subst hW
+      have hm := hown.mine_of_writers hS.writers
+      exact keepA hzero hpair fun b hb => ⟨by rw [hS.facts.1], by rw [hm]; simp [hc0, hp1, single_ne hb]⟩
+    | incCheck =>
+      obtain ⟨rfl, rfl, -, hpair, hzero, -, hP, hrec⟩ := hop
+      have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
+      subst hW
+      have hwr : s'.g.writers = s.g.writers := by
+        unfold GState.writers; rw [hrec]; exact List.filterMap_cons_none rfl
+      have hm := hown.mine_of_writers hwr
+      obtain ⟨rfl, rfl⟩ := hP.check_cp hrec
+      have hframe := (hP.check_frame hrec).1
+      exact keepA hzero hpair fun b hb => ⟨by rw [hframe], by rw [hm]; simp⟩
+    | incLand =>
+      obtain ⟨rfl, rfl, -, hpair, hzero, -, hc0, hp1, hL⟩ := hop
+      have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
+      subst hW
+      have hm := hown.mine_of_writers hL.writers
+      exact keepA hzero hpair fun b hb => ⟨hL.facts.1 b hb, by rw [hm]; simp [hc0, hp1, single_ne hb]⟩
+    | decWhole site =>
+      obtain ⟨rfl, rfl, -, hpair, hzero, -, hc1, hp0, hE, o, rc', -, -, -, hH⟩ := hop
+      have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
+      subst hW
+      have hm := hown.mine_of_writers (by unfold GState.writers; rw [hE.2.2.2.2.2.2.2.2])
+      exact keepA hzero hpair fun b hb => ⟨by rw [hH]; exact LeanHeap.setRc_ne' hb,
+        by rw [hm]; simp [hc1, hp0, single_ne hb]⟩
+    | relCheck site =>
+      obtain ⟨⟨rcT, -, -, hRel⟩, -, hpair, hzero, -⟩ := hop
+      have e := hRel.check_eq
+      exact keepA hzero hpair fun b hb => by rw [e]; exact ⟨rfl, by simp [single_ne hb]⟩
+    | relLand =>
+      obtain ⟨⟨rcT, -, -, hRel⟩, -, hpair, hzero, -⟩ := hop
+      cases hRel with
+      | commit _ _ _ _ _ _ _ _ hu _ _ _ _ _ _ _ _ hm =>
+        obtain ⟨o, -, hV, -⟩ := hu
+        exact keepA hzero hpair fun b hb => ⟨by rw [hV]; exact LeanHeap.setRc_ne' hb, by rw [hm]⟩
+    | accAlloc =>
+      obtain ⟨-, -, -, hpair, hzero, -, hkb, -⟩ := hop
+      exact keepB (hzero ▸ hz') (fun _ _ => hpair) hkb List.not_mem_nil (fun _ _ => List.not_mem_nil)
+    | zeroAlloc =>
+      obtain ⟨rfl, rfl, -, -, hpair, -, -, -, z₀, h, hz0, hzn, hD, hoth, htag⟩ := hop
+      rw [hz0] at hz'; obtain rfl : z₀ = z := Option.some.inj hz'
+      have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
+      subst hW
+      have hfac := hD.facts
+      obtain ⟨hA, h0, h1⟩ := hD
+      have hmz := OwnE_R.mine_fresh hown hd h0 h1
+      have hc0 : c z₀ = 0 := by rw [hfac.1 z₀]; simp [ObjBody.refs, ObjBody.fields]
+      have hp1 : p z₀ = 1 := by rw [hfac.2.1 z₀]; exact single_self _
+      refine ⟨⟨_, h1, rfl, htag, hoth⟩, _, h1, by rw [hfac.2.2.1]; decide, hfresh z₀ h0, .inl ?_⟩
+      rw [hfac.2.2.1, hmz, hc0, hp1]; omega
+    | adoptPair site =>
+      cases site with
+      | basecaseLt =>
+        obtain ⟨rfl, rfl, hp0, -, hzero, -, q, z₀, h, hz0, hza, hp1, hq, -, hD, -⟩ := hop
+        have hz : cur.zero = some z := hzero ▸ hz'
+        rw [hz] at hz0; cases hz0
+        have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
+        subst hW
+        have hfac := hD.facts
+        obtain ⟨hA, h0, h1⟩ := hD
+        obtain ⟨hnw, -, -⟩ := OwnStepS.allocAct hown.idle_seqOwn hA
+          (.inl fun e => by rw [e, h0] at h1; cases h1) (hI.noCheck_of hr nofun)
+        have hm := hown.idle_seqOwn.notW_mine hnw
+        have hzq : z ≠ q := fun e => hq (e ▸ List.mem_cons_of_mem _ (DecCursor.zero_mem_addrs hz).2)
+        have hqa : q ≠ a := fun e => hq (e ▸ List.mem_cons_self)
+        have hzs : ¬ IsScalar z := hR.2.1 z (List.mem_cons_of_mem _ (DecCursor.zero_mem_addrs hz).2)
+        have hcz : (ObjBody.ctor [z, a] []).refs.count z = 1 := by
+          rw [ctor_refs_count hzs]; simp [Ne.symm hza]
+        have hcq : (ObjBody.ctor [z, a] []).refs.count q = 0 :=
+          List.count_eq_zero.mpr fun hm' => by
+            simp only [ObjBody.refs, ObjBody.fields, List.mem_filter] at hm'
+            simp at hm'
+            rcases hm'.1 with e | e
+            · exact hzq e.symm
+            · exact hqa e
+        obtain ⟨⟨o₀, ho₀, hsh⟩, o, ho, hrc, hnr, hcase⟩ := hI.zeroOK hz
+        have hle : o.1.rc ≤ s.mine z := by
+          rcases hcase with h | ⟨_, _, e, -⟩
+          · exact h
+          · rw [hp0] at e; cases e
+        have hzh : s'.g.V.heap z = s.g.V.heap z := hfac.2.2.2 z hzq
+        have hmz : s'.mine z = s.mine z - 1 := by
+          rw [hm]; simp only [hfac.1 z, hfac.2.1 z, hcz, single_ne hzq]; omega
+        have hmq : s'.mine q = s.mine q + 1 := by
+          rw [hm]; simp only [hfac.1 q, hfac.2.1 q, hcq, single_self]; omega
+        refine ⟨⟨o₀, by rw [hzh]; exact ho₀, hsh⟩, o, by rw [hzh]; exact ho, hrc, hres z hnr,
+          .inr ⟨q, _, hp1, h1, by rw [hfac.2.2.1]; decide, hfresh q h0, by omega, by rw [hcz]; decide,
+            by rw [hmz]; omega⟩⟩
+      | chunksLoop =>
+        obtain ⟨-, -, hp0, -, hzero, -, q, r, h, hacc, -, -, -, hkb, -⟩ := hop
+        have hz : cur.zero = some z := hzero ▸ hz'
+        refine keepB hz (fun q' e => by rw [hp0] at e; cases e) hkb ?_ (fun q' e => by
+          rw [hp0] at e; cases e)
+        simp only [List.mem_cons, List.not_mem_nil, or_false, not_or]
+        exact ⟨hR.zero_ne_a hz, hR.zero_ne_acc hz hacc⟩
+    | retirePair =>
+      obtain ⟨rfl, rfl, -, hzero, -, hA, site, q, m, o, hp0, hp1, hqa, ho, -, hbody, ho', -, hkb⟩ := hop
+      have hz : cur.zero = some z := hzero ▸ hz'
+      have hqz : q ≠ z := hR.pair_ne_zero hp0 hz
+      cases site with
+      | chunksLoop =>
+        refine keepB hz (fun q' e => by rw [hp0] at e; cases e) hkb ?_ (fun q' e => by
+          rw [hp0] at e; cases e)
+        simp only [DecPairSite.fields, List.mem_cons, List.not_mem_nil, or_false, not_or]
+        exact ⟨hqz.symm, hR.zero_ne_a hz, hR.zero_ne_mate hz hp0⟩
+      | basecaseLt =>
+        have hmz' : cur.zero = some m := hR.2.2 q m hp0
+        rw [hz] at hmz'; cases hmz'
+        have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
+        subst hW
+        have hfac := hA.retire_facts ho ho'
+        obtain ⟨hnw, -, -⟩ := OwnStepS.allocAct hown.idle_seqOwn hA
+          (.inl fun e => by rw [e, ho] at ho'; cases ho') (hI.noCheck_of hr nofun)
+        have hm := hown.idle_seqOwn.notW_mine hnw
+        have hza := hR.zero_ne_a hz
+        have hzs : ¬ IsScalar z := hR.2.1 z (List.mem_cons_of_mem _ (DecCursor.zero_mem_addrs hz).2)
+        have hcz : o.2.refs.count z = 1 := by
+          rw [hbody, ctor_refs_count hzs]; simp [DecPairSite.fields, Ne.symm hza]
+        have hzh : s'.g.V.heap z = s.g.V.heap z := hfac.2.2 z hqz.symm
+        have hmz : s'.mine z = s.mine z + 1 := by
+          rw [hm]; simp only [hfac.1 z, hfac.2.1 z, hcz, single_ne hqz.symm]; omega
+        obtain ⟨⟨o₀, ho₀, hsh⟩, oz, hoz, hrc, hnr, hcase⟩ := hI.zeroOK hz
+        refine ⟨⟨o₀, by rw [hzh]; exact ho₀, hsh⟩, oz, by rw [hzh]; exact hoz, hrc, hres z hnr,
+          .inl ?_⟩
+        rw [hmz]
+        rcases hcase with h1 | ⟨-, -, -, -, -, -, -, -, hle⟩
+        · push_cast; omega
+        · push_cast; exact hle
+    | freePair =>
+      obtain ⟨-, -, -, hzero, -, -, -, -, -, -, hkb, site, q, e, hp, -⟩ := hop
+      exact keepB (hzero ▸ hz') (fun q' e' => by rw [hp] at e'; cases e') hkb List.not_mem_nil
+        (fun _ _ => List.not_mem_nil)
+    | zeroInc =>
+      obtain ⟨rfl, rfl, -, hpair, hzero, -, -, z₀, o, hz0, hza, hkb, hc0, hp1, hX, ho, hrc1, hinc⟩ := hop
+      have hz : cur.zero = some z := hzero ▸ hz'
+      rw [hz] at hz0; cases hz0
+      have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
+      subst hW
+      have hm := hown.mine_of_writers (by unfold GState.writers; rw [hX.2.2.2.2.2.2.2.2])
+      have hmz : s'.mine z = s.mine z + 1 := by rw [hm]; simp [hc0, hp1]
+      obtain ⟨o', ho', hV, -⟩ := hinc
+      rw [ho] at ho'; cases ho'
+      have hzh : s'.g.V.heap z = some ({ o.1 with rc := incRefN o.1.rc 1 }, o.2) := by
+        rw [hV]; exact LeanHeap.setRc_self' ho
+      have hrc2 : incRefN o.1.rc 1 = 2 := by rw [hrc1]; decide
+      obtain ⟨⟨o₀, ho₀, hsh⟩, oz, hoz, -, hnr, hcase⟩ := hI.zeroOK hz
+      rw [ho] at ho₀ hoz; cases ho₀; cases hoz
+      refine ⟨⟨_, hzh, hsh.1, hsh.2.1, hsh.2.2⟩, _, hzh, by simp only [hrc2]; decide, hres z hnr, ?_⟩
+      simp only [hrc2]
+      rcases hcase with h1 | ⟨q, oq, hp, hq, hrq, hnq, hmq, hcnt, -⟩
+      · exact .inl (by rw [hmz]; rw [hrc1] at h1; push_cast; omega)
+      · have hqz : q ≠ z := hR.pair_ne_zero hp hz
+        obtain ⟨hqh, hqm⟩ := hkb.lite (DecCursor.pair_mem_addrs hp)
+          (fun e => hqz (List.mem_singleton.mp e))
+        exact .inr ⟨q, oq, by rw [hpair]; exact hp, by rw [hqh]; exact hq, hrq, hres q hnq,
+          by rw [hqm]; exact hmq, hcnt, by rw [hmz]; push_cast; omega⟩
+    | zeroDecSlot =>
+      obtain ⟨rfl, rfl, -, hpair, hzero, -, -, z₀, o, hz0, hza, hkb, hc1, hp0, hX, ho, hrc2, hdec⟩ := hop
+      have hz : cur.zero = some z := hzero ▸ hz'
+      rw [hz] at hz0; cases hz0
+      have hW : W = [] := hI.W_nil_of_act hr nofun nofun nofun
+      subst hW
+      have hpend := hX.2.2.2.2.2.2.2.2
+      have hnw : ¬ WriterEdge tid [] s s' :=
+        WriterEdge.not_nil_of_writers (by unfold GState.writers; rw [hpend])
+      have hm := hown.idle_seqOwn.notW_mine hnw
+      have hcons := hown.idle_seqOwn.notW_consumed hnw z
+      rw [hc1 z, single_self] at hcons
+      have hmz : s'.mine z = s.mine z - 1 := by rw [hm]; simp [hc1, hp0]
+      obtain ⟨o', rc', ho', hdr, o'', ho'', hV, -⟩ := hdec
+      rw [ho] at ho' ho''; cases ho'; cases ho''
+      rw [hrc2] at hdr
+      have hrc' : rc' = 1 := by
+        have : decRef 2 = some 1 := by decide
+        rw [this] at hdr; cases hdr; rfl
+      subst hrc'
+      have hzh : s'.g.V.heap z = some ({ o.1 with rc := 1 }, o.2) := by
+        rw [hV]; exact LeanHeap.setRc_self' ho
+      obtain ⟨⟨o₀, ho₀, hsh⟩, oz, hoz, -, hnr, hcase⟩ := hI.zeroOK hz
+      rw [ho] at ho₀ hoz; cases ho₀; cases hoz
+      refine ⟨⟨_, hzh, hsh.1, hsh.2.1, hsh.2.2⟩, _, hzh, by simp, hres z hnr, ?_⟩
+      rcases hcase with h1 | ⟨q, oq, hp, hq, hrq, hnq, hmq, hcnt, hle⟩
+      · exact .inl (by rw [hmz]; rw [hrc2] at h1; show (1 : Int) ≤ _; push_cast; omega)
+      · have hqz : q ≠ z := hR.pair_ne_zero hp hz
+        obtain ⟨hqh, hqm⟩ := hkb.lite (DecCursor.pair_mem_addrs hp)
+          (fun e => hqz (List.mem_singleton.mp e))
+        exact .inr ⟨q, oq, by rw [hpair]; exact hp, by rw [hqh]; exact hq, hrq, hres q hnq,
+          by rw [hqm]; exact hmq, hcnt, by rw [hmz]; show (1 : Int) ≤ _; push_cast; omega⟩
+    | zeroDecProj =>
+      obtain ⟨-, -, -, -, -, hzero, -⟩ := hop
+      rw [hzero] at hz'; cases hz'
+    | fillAlloc n =>
+      obtain ⟨-, -, -, -, hpair, hzero, hkb, -⟩ := hop
+      exact keepB (hzero ▸ hz') (fun _ _ => hpair) hkb List.not_mem_nil (fun _ _ => List.not_mem_nil)
+    | fillStart =>
+      obtain ⟨-, -, -, hpair, hzero, -, dst, n, hfa, -, -, hkb, -⟩ := hop
+      have hz : cur.zero = some z := hzero ▸ hz'
+      exact keepB hz (fun _ _ => hpair) hkb
+        (fun e => hR.zero_ne_fill hz (.inl hfa) (List.mem_singleton.mp e))
+        (fun q hq e => hR.pair_ne_fill hq (.inl hfa) (List.mem_singleton.mp e))
+    | fillStore =>
+      obtain ⟨-, -, -, hpair, hzero, dst, n, done, hfa, -, -, -, -, hkb, -⟩ := hop
+      have hz : cur.zero = some z := hzero ▸ hz'
+      exact keepB hz (fun _ _ => hpair) hkb
+        (fun e => hR.zero_ne_fill hz (.inr ⟨_, hfa⟩) (List.mem_singleton.mp e))
+        (fun q hq e => hR.pair_ne_fill hq (.inr ⟨_, hfa⟩) (List.mem_singleton.mp e))
+    | fillFinish =>
+      obtain ⟨-, -, -, hpair, hzero, -, -, dst, n, hfa, -, -, hkb, -⟩ := hop
+      have hz : cur.zero = some z := hzero ▸ hz'
+      exact keepB hz (fun _ _ => hpair) hkb
+        (fun e => hR.zero_ne_fill hz (.inr ⟨_, hfa⟩) (List.mem_singleton.mp e))
+        (fun q hq e => hR.pair_ne_fill hq (.inr ⟨_, hfa⟩) (List.mem_singleton.mp e))
+  · exact keepB hz' (fun _ _ => rfl) hpv.2.2.2.2.2.1 List.not_mem_nil (fun _ _ => List.not_mem_nil)
+
+end DecShapesOwn
+
+/-! ## The fill's shape across the call's own edges, and the invariant
+
+Not trusted (docs/TRUST.md, *Not trusted*): lemmas. -/
+
+section DecShapesFill
+
+variable {Q : Nat → Prop} {hf : Nat → Nat} {tid a : Nat} {W : List Nat}
+  {s s' : RunState} {Ψ : RetPolicy} {c p : Nat → Nat}
+
+/-- **A fill's step keeps its destination's capacity and size word**: the
+start writes the size word, a store an element slot past it, the finish
+nothing. -/
+theorem PendStepX.fill_dst {g g' : GState} {W : List Nat} {w : EdgeWriter} {v : Nat}
+    (step : PendStepX A c p g g') (hF : FillForm W w v g g') {h : ObjHdr} {cap : Nat}
+    {xs : List Nat} (hb : g.V.heap w.dst = some (h, .array cap xs))
+    (hw : WordAt g.rd (w.dst + Layout.offSize) w.size) :
+    ∃ xs', g'.V.heap w.dst = some (h, .array cap xs') ∧
+      WordAt g'.rd (w.dst + Layout.offSize) w.size := by
+  have hno := hF.count_other
+  cases step with
+  | @start _ _ w₁ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hV _ _ _ _ _ _ _ hpend _ hwd =>
+    have e : w₁ = w := by
+      rcases hF with ⟨-, -, hp⟩ | ⟨hm, -, -, hp⟩ | ⟨hm, -, -, hp⟩
+      · rw [hp] at hpend
+        simp only [List.cons.injEq, PendingOp.writer.injEq] at hpend
+        exact hpend.1.symm
+      · have := congrArg List.length (hp.symm.trans hpend); simp at this
+      · have := congrArg List.length (hp.symm.trans hpend)
+        rw [List.length_erase_of_mem hm] at this
+        simp only [List.length_cons] at this
+        omega
+    subst e
+    exact ⟨xs, by rw [hV]; exact hb, hwd⟩
+  | @store _ _ w₁ h₁ cap₁ xs₁ a₁ hmem _ hdst _ _ _ _ _ hV _ _ _ _ _ _ _ hpend hwo _ _ _ _ _ =>
+    have e : w₁ = w := by
+      rcases hF with ⟨-, -, hp⟩ | ⟨-, -, -, hp⟩ | ⟨hm', -, -, hp⟩
+      · have := congrArg List.length (hp.symm.trans hpend); simp at this
+      · refine Classical.byContradiction fun hne => ?_
+        have h1 := count_mapIte_le g.pend (x := .writer w) (y := .writer (w.stored v))
+          (z := .writer w₁) (fun h => hne (PendingOp.writer.inj h))
+        have h0 := count_mapIte_self g.pend (x := .writer w₁) (y := .writer (w₁.stored a₁))
+          (fun h => w₁.stored_ne a₁ (PendingOp.writer.inj h))
+        rw [← hp, hpend] at h1
+        have := List.count_pos_iff.mpr hmem; omega
+      · have := congrArg List.length (hp.symm.trans hpend)
+        rw [List.length_erase_of_mem hm', List.length_map] at this
+        have := List.length_pos_of_mem hm'; omega
+    subst e
+    rw [hb] at hdst; cases hdst
+    refine ⟨xs ++ [a₁], by rw [hV]; simp [LeanHeap.set], fun i hi => ?_⟩
+    have hi' : i < 8 := by have := hi; rw [leBytes_length] at this; exact this
+    rw [hwo _ (.inl (by simp only [Layout.offSize, Layout.arrayDataOff]; omega))]
+    exact hw i hi
+  | finish _ _ _ _ _ hV hrd =>
+    exact ⟨xs, by rw [hV]; exact hb, by rw [hrd]; exact hw⟩
+  | @begin _ _ a n l _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp _ _ =>
+    have := hno (.acquire a n l) fun _ e => by cases e
+    rw [hp] at this; simp at this
+  | @commit _ _ a n l _ _ hmem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    have := hno (.acquire a n l) fun _ e => by cases e
+    rw [hp, List.count_erase_self] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @getOpen _ _ x v' _ _ l _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp _ _ =>
+    have := hno (.refGet x v' .open l) fun _ e => by cases e
+    rw [hp] at this; simp at this
+  | @getInc _ _ x v' l hmem _ _ _ _ _ _ _ _ hp =>
+    have := hno (.refGet x v' .open l) fun _ e => by cases e
+    rw [hp, count_mapIte_self _ (by simp)] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @getCheck _ _ x v' l _ hmem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    have := hno (.refGet x v' .open l) fun _ e => by cases e
+    rw [hp, count_mapIte_self _ (by simp)] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @getCommit _ _ x v' l _ _ hmem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    have := hno (.refGet x v' .checked l) fun _ e => by cases e
+    rw [hp, count_mapIte_self _ (by simp)] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @getSkip _ _ x v' l _ hmem _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    have := hno (.refGet x v' .open l) fun _ e => by cases e
+    rw [hp, count_mapIte_self _ (by simp)] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @getClose _ _ x v' _ _ l hmem _ _ _ _ _ _ _ _ _ _ _ _ hp _ _ _ _ =>
+    have := hno (.refGet x v' .incd l) fun _ e => by cases e
+    rw [hp, List.count_erase_self] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @relCheck _ _ t a _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    have := hno (.release t a) fun _ e => by cases e
+    rw [hp] at this; simp at this
+  | @relCommit _ _ t a _ hmem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    have := hno (.release t a) fun _ e => by cases e
+    rw [hp, List.count_erase_self] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @relAbort _ _ t a hmem _ _ _ _ _ _ _ _ _ _ hp =>
+    have := hno (.release t a) fun _ e => by cases e
+    rw [hp, List.count_erase_self] at this; have := List.count_pos_iff.mpr hmem; omega
+  | @staleCheck _ _ t a _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    have := hno (.staleCheck t a) fun _ e => by cases e
+    rw [hp] at this; simp at this
+
+/-- **The fill destination after an own edge**: its shape, exclusively the
+call's while adopted, its writer in flight while started. The adoption
+makes it the call's at a count of 1 (as `DecStep.exempt_after`); the
+start and the stores keep its capacity and size word
+(`PendStepX.fill_dst`); no other edge binds it. -/
+theorem DecStep.fill_after {φ φ' : PhaseR} {cur cur' : DecCursor}
+    (hI : DecInv Q hf tid a W (φ, cur) s)
+    (hown : OwnE_R A Ψ Q Q tid hf W φ c p s s' φ')
+    (hstep : DecStep A Q tid a hf W φ c p s s' φ' cur cur') :
+    (∀ d n, (cur'.fill = some (.allocated d n) ∨ ∃ k, cur'.fill = some (.started d n k)) →
+      ∃ h xs, s'.g.V.heap d = some (h, .array n xs) ∧ WordAt s'.g.rd (d + Layout.offSize) n) ∧
+    (∀ d n, cur'.fill = some (.allocated d n) → CallExcl s' d) ∧
+    (∀ d n k, cur'.fill = some (.started d n k) →
+      .writer (decFillW d n k) ∈ s'.g.pend ∧ d ∈ s.g.callW W s'.g) := by
+  have hd := hI.disc
+  have vac : cur'.fill = none →
+      (∀ d n, (cur'.fill = some (.allocated d n) ∨ ∃ k, cur'.fill = some (.started d n k)) →
+        ∃ h xs, s'.g.V.heap d = some (h, .array n xs) ∧ WordAt s'.g.rd (d + Layout.offSize) n) ∧
+      (∀ d n, cur'.fill = some (.allocated d n) → CallExcl s' d) ∧
+      (∀ d n k, cur'.fill = some (.started d n k) →
+        .writer (decFillW d n k) ∈ s'.g.pend ∧ d ∈ s.g.callW W s'.g) := fun h0 => by
+    refine ⟨fun d n h => ?_, fun d n h => ?_, fun d n k h => ?_⟩
+    · rcases h with h | ⟨k, h⟩ <;> rw [h0] at h <;> cases h
+    · rw [h0] at h; cases h
+    · rw [h0] at h; cases h
+  rcases hstep.2 with ⟨act, hr, hop⟩ | ⟨-, -, rfl, hpv⟩
+  · have hsame : cur'.fill = cur.fill → act ≠ .fillStart → act ≠ .fillStore → act ≠ .fillFinish →
+        cur'.fill = none := fun e h0 h1 h2 => by rw [e, hI.fill_none hr h0 h1 h2]
+    cases act with
+    | fillAlloc n₁ =>
+      obtain ⟨hφ, hφ', -, -, -, -, -, -, dst, hh, hf2, -, hAd, -, -, hwd⟩ := hop
+      have hfac := hAd.facts
+      obtain ⟨hA, h0, h1⟩ := hAd
+      have hmk := OwnE_R.marks_of_adopt hown hφ hφ' hA h0 h1
+      have hU := hd.inv.1.unref (.inr h0)
+      have mine0 : s.mine dst = 0 := by have := hd.markHeld_le dst; have := hU.1; omega
+      have hc0 : c dst = 0 := by rw [hfac.1 dst]; exact array_nil_refs_count _ _
+      have hp1 : p dst = 1 := by rw [hfac.2.1 dst]; exact single_self _
+      have hx : CallExcl s' dst := by
+        refine ⟨⟨_, h1, hfac.2.2.1⟩, ?_, ?_, fun e he ht => ?_, ?_⟩
+        · rw [OwnE_R.mine_fresh hown hd h0 h1, mine0, hp1, hc0]
+        · rw [hA.held dst, hU.1, hp1, hc0]
+        · rw [hA.kept.1] at he
+          exact .inl (hU.2.1 e he ht)
+        · rintro ⟨r, hr', hm⟩
+          have := hd.reservedLive dst ⟨r, hmk ▸ hr', hm⟩
+          rw [h0] at this
+          cases this
+      refine ⟨fun d n h => ?_, fun d n h => ?_, fun d n k h => ?_⟩
+      · rcases h with h | ⟨k, h⟩ <;> rw [hf2] at h <;> cases h
+        exact ⟨hh, [], h1, hwd⟩
+      · rw [hf2] at h; cases h; exact hx
+      · rw [hf2] at h; cases h
+    | fillStart =>
+      obtain ⟨-, -, -, -, -, -, dst, n, hfa, hfs, -, -, hP, hrec⟩ := hop
+      have fresh := hP.start_fresh hrec
+      have hmem : dst ∈ s.g.callW W s'.g := GState.mem_callW_start hrec fresh
+      have hF : FillForm W (decFillW dst n 0) (box 0) s.g s'.g := .inl ⟨rfl, hmem, hrec⟩
+      obtain ⟨hh, xs, hb, hw⟩ := hI.fillShape dst n (.inl hfa)
+      obtain ⟨xs', hb', hw'⟩ := hP.fill_dst hF hb hw
+      refine ⟨fun d n' h => ?_, fun d n' h => ?_, fun d n' k h => ?_⟩
+      · rcases h with h | ⟨k, h⟩ <;> rw [hfs] at h <;> cases h
+        exact ⟨hh, xs', hb', hw'⟩
+      · rw [hfs] at h; cases h
+      · rw [hfs] at h; cases h
+        exact ⟨by rw [hrec]; exact List.mem_cons_self, hmem⟩
+    | fillStore =>
+      obtain ⟨-, -, -, -, -, dst, n, done, hfa, hfs, hlt, hdW, -, -, -, hin, hP, hrec⟩ := hop
+      have hrec' : s'.g.pend = s.g.pend.map fun op =>
+          if op = .writer (decFillW dst n done) then .writer ((decFillW dst n done).stored (box 0))
+          else op := by
+        rw [decFillW_stored]; exact hrec
+      have hF : FillForm W (decFillW dst n done) (box 0) s.g s'.g := .inr (.inl ⟨hin, hdW, hlt, hrec'⟩)
+      obtain ⟨hh, xs, hb, hw⟩ := hI.fillShape dst n (.inr ⟨_, hfa⟩)
+      obtain ⟨xs', hb', hw'⟩ := hP.fill_dst hF hb hw
+      have hmem' : PendingOp.writer (decFillW dst n (done + 1)) ∈ s'.g.pend := by
+        rw [hrec]; exact List.mem_map.mpr ⟨_, hin, by simp⟩
+      have hcw : dst ∈ s.g.callW W s'.g := by
+        unfold GState.callW
+        rw [List.mem_filter]
+        exact ⟨List.mem_map.mpr ⟨decFillW dst n (done + 1),
+          List.mem_filterMap.2 ⟨_, hmem', rfl⟩, rfl⟩, by simp [hdW]⟩
+      refine ⟨fun d n' h => ?_, fun d n' h => ?_, fun d n' k h => ?_⟩
+      · rcases h with h | ⟨k, h⟩ <;> rw [hfs] at h <;> cases h
+        exact ⟨hh, xs', hb', hw'⟩
+      · rw [hfs] at h; cases h
+      · rw [hfs] at h; cases h
+        exact ⟨hmem', hcw⟩
+    | fillFinish => exact vac hop.2.2.2.2.2.1
+    | adoptPair site =>
+      cases site <;> exact vac (hsame hop.2.2.2.2.2.1 nofun nofun nofun)
+    | _ =>
+      exact vac (hsame (by
+        first
+          | exact hop.2.2.2.2
+          | exact hop.2.2.2.2.1
+          | exact hop.2.2.2.2.2.1
+          | exact hop.2.2.2.2.2.2.1) nofun nofun nofun)
+  · exact vac hpv.2.1
+
+end DecShapesFill
+
+/-! ## The cursor invariant across the call's own edges -/
+
+section DecInvOwn
+
+variable {Q : Nat → Prop} {hf : Nat → Nat} {tid a : Nat} {W : List Nat}
+  {s s' : RunState} {Ψ : RetPolicy} {c p : Nat → Nat}
+
+/-- **Every own edge of the split path** carries the cursor invariant
+(its core, `DecInvCore.own`; the zero's, `DecStep.zero_after`; the
+fill's, `DecStep.fill_after`) and is labelled at the accounting the
+cursor reads. -/
+theorem DecInv.own {x x' : PhaseR × DecCursor} (hI : DecInv Q hf tid a W x s)
+    (h : DecOwnE A Ψ Q Q tid a hf W x c p s s' x') :
+    DecInv Q hf tid a (s.g.callW W s'.g) x' s' ∧
+      TempLabel A Ψ Q Q tid hf a PhaseR Unit relOfR (ScalarFillLab A) W x.1 c p s s' x'.1
+        (decTemp a x.2 s) (decTemp a x'.2 s') (DecStepEv a s x'.1 x.2 x'.2) := by
+  obtain ⟨hC, hL⟩ := hI.toDecInvCore.own h
+  obtain ⟨φ, cur⟩ := x
+  obtain ⟨φ', cur'⟩ := x'
+  obtain ⟨hown, hstep⟩ := h
+  have hmk := DecStep.marks hI.toDecInvCore hown hstep
+  have hz := DecStep.zero_after hI hown hstep hmk
+  obtain ⟨hf1, hf2, hf3⟩ := DecStep.fill_after hI hown hstep
+  exact ⟨DecInv.mk hC (fun z h => (hz z h).1) (fun z h => (hz z h).2) hf1 hf2 hf3, hL⟩
+
+theorem DecInv.start {x : Nat} {s₀ : RunState} {word : List DecAct} (he : DecEntry tid a x s₀)
+    (hx : DecExpands x word) (hd : DisciplineS Q (fun _ => False) hf [] s₀) (hmine : s₀.mine a = 0) :
+    DecInv Q hf tid a [] (.idle, DecCursor.start word) s₀ ∧
+      decTemp a (DecCursor.start word) s₀ = ⟨0, [], false, ()⟩ := by
+  obtain ⟨hC, hT⟩ := DecInvCore.start (Q := Q) (hf := hf) he hx hd hmine
+  refine ⟨DecInv.mk hC (fun _ h => nomatch h) (fun _ h => nomatch h) (fun _ _ h => ?_)
+    (fun _ _ h => nomatch h) (fun _ _ _ h => nomatch h), hT⟩
+  rcases h with h | ⟨_, h⟩ <;> exact nomatch h
+
+theorem DecInv.finish {s : RunState} (hI : DecInv Q hf tid a W (.idle, DecCursor.start []) s) :
+    W = [] ∧ decTemp a (DecCursor.start []) s = ⟨0, [], false, ()⟩ ∧ s.mine a = 0 ∧
+      ClosedEntry tid s.g ∧ ∀ b, .staleCheck tid b ∉ s.g.pend :=
+  hI.toDecInvCore.finish
+
+/-- **The call's own edge keeps the decimal run's cut well formed**
+(`DecCutWF.own_core`, from the invariant's core). -/
+theorem DecCutWF.own {x x' : PhaseR × DecCursor} (hI : DecInv Q hf tid a W x s)
+    (hw : DecCutWF A Q hf W x.2 s) (h : DecOwnE A Ψ Q Q tid a hf W x c p s s' x') :
+    DecCutWF A Q hf (s.g.callW W s'.g) x'.2 s' :=
+  DecCutWF.own_core hI.toDecInvCore hw h
+
+end DecInvOwn
 /-! ## The embedding, discipline alone -/
 
 /-- **The split path embeds, under the discipline alone**: the labelled
