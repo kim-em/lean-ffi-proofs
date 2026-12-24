@@ -5002,26 +5002,30 @@ and its exit are on main.
   trigger). A call that hands a pointer temporary of its tracked object
   to an object-array writer has no label in `TempRunOn`. Two writers do
   this: `lean_mk_array` of a pointer value (stored at
-  object.cpp:2413-2415, then `lean_inc_n(v, sz - 1)` at 2419) and
+  object.cpp:2413-2415, then `lean_inc_n(v, sz - 1)` at 2419 when `sz >
+  1`; a one-slot fill moves the argument into its slot, and a
+  zero-length one stores nothing and drops it, 2416-2417) and
   `lean_copy_expand_array`'s shared path (2439-2445; its copied slots
   are new references, retained from borrowed source elements, and its
   owned source reference is parked and dropped after the loop).
   `TempRunOn`'s only writer family is the scalar fill (`ScalarFillLab`,
   which admits a scalar fill's edges by their shape), and `TempRunS`
   attributes the call no writer (`cw = ⊥`). Neither definition names the
-  calling function. The scope was ruled on earlier: they are used only
-  for big-number calls, which by the survey (TEMPRUNS-WRITERS) hand no
-  pointer temporary to a writer; TRUST and the docstrings state that
-  scope, citing source lines; and this item is the trigger for any
-  consumer outside it. The scalar fill's own embedding is
-  OP3-5-WRITERS'. A consumer check found every current consumer is a
-  big-number call, so the park is not built now. The design is in
-  docs/design/temprunspark.md: a pointer-writer family for `TempRunOn`'s
-  writer parameter, with trusted labels (`PtrWriter`, `PtrWr`,
-  `PtrWriterLab`, `ptrSettleEvents`) and untrusted proof devices
-  (`ptrInv`, `ptrWriter_ok`). It leaves three choices for Kim: one live
-  writer of the call's at a time or several keyed by destination;
-  whole-destination enrollment; and an independent source park tag.
+  calling function. The scope was ruled on earlier: `TempRunS` is used
+  only for big-number calls, which by the survey (TEMPRUNS-WRITERS) hand
+  no pointer temporary to a writer, and its docstring and TRUST row
+  state that scope, citing source lines (`TempRunOn`'s row describes a
+  run generic in its writer family, whose consumers today are the same
+  calls); and this item is the trigger for any consumer outside it. The
+  scalar fill's own embedding is OP3-5-WRITERS'. A consumer check found
+  every current consumer is a big-number call, so the park is not built
+  now. The design is in docs/design/temprunspark.md: a pointer-writer
+  family for `TempRunOn`'s writer parameter, with trusted labels
+  (`PtrWriter`, `PtrWr`, `PtrWriterLab`, `ptrSettleEvents`) and
+  untrusted proof devices (`ptrInv`, `ptrWriter_ok`). It leaves three
+  choices for Kim: one live writer of the call's at a time or several
+  keyed by destination; whole-destination enrollment; and an independent
+  source park tag.
   - Trigger: the first issue or PR proposing a temporary-run contract
     for a named call path outside the surveyed big-number calls. The
     consumer's author names the runtime version, the tracked object, the
