@@ -311,6 +311,15 @@ example (s₀ : RunState) (tr : List RunStep) (r x : Nat)
   have := h k (Nat.le_of_lt hk')
   rw [hnone] at this; cases this
 
+/-- The trace predicate at the lent domain: `Q₀ = fun b => Q b ∧ b ≠ a`
+reaches the call's own edges (`DecOwnE`), and so `OwnE_R` and `DecStep`. -/
+example {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat}
+    {a x r : Nat} {s₀ : RunState} {tr : List RunStep} {word : List DecAct}
+    (h : DecTraceOn A Ψ (fun b => Q b ∧ b ≠ a) Q tid hf a x r s₀ tr word) :
+    GRunS.SeqOn A Ψ (PhaseR × DecCursor) (DecOwnE A Ψ (fun b => Q b ∧ b ≠ a) Q tid a hf)
+      (DecEnvE tid) Q (fun _ => False) tid hf [] (.idle, DecCursor.start word) s₀ tr
+      (.idle, DecCursor.start []) := h.2.2.1
+
 end LeanObjectModel.DecGrammarTests
 
 /-! ## Private adoptions (tests) -/
