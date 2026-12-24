@@ -45,6 +45,19 @@ operations in flight; the store's authority from the call's
 reference), and `borrow_derived` derives the authority of a store into
 a ref the call reaches only through an owning field of an object it
 holds, by the theorem's edge case.
+
+The derivation does work at states where each residual holds with its
+content: `put_dom2`, a put beside another thread's open get window, whose
+window check is computed over the operations in flight
+(`put_content2`); `keepP_dom` and `updP_dom`, a take and a store over the
+slot by which a suspended level retains its object through the ref,
+the object kept by another of the frame's roots (`keepP_retained`,
+`updP_retained`, not through the ref: `keepP_notViaG`, `updP_notViaP`).
+`hkeep` and `hupd` say that no protected object sits in their
+configuration, where the object is retained after the change by no
+stable path (`RefSwapEffect.keep_guards_excl`,
+`RefSwapEffect.upd_guards_excl`; at the counterexamples `keep_excl`,
+`upd_excl`).
 The residuals are exact (proved: `residuals_of_refSwapDom`): under the
 theorem's other premises their conjunction is `RefSwapDom`
 (`residuals_iff`, by `RefSwapEffect.refSwapDom_iff`).
@@ -126,9 +139,8 @@ abbrev RKeep (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) (σ : RunSta
       ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
       ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
         OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
-      (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
-        OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
-      StableReach R {σ.g with V := {σ.g.V with heap := σ.g.V.heap.set x (o.1, b)}} a
+      ¬ ∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+        OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a
 
 /-- `hupd`. -/
 abbrev RUpd (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) (σ : RunState) (x : Nat)
@@ -143,9 +155,8 @@ abbrev RUpd (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) (σ : RunStat
       ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
       ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
         OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
-      (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
-        OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
-      StableReach R (σ.liftIn [] t σ.g.raw σ.g.resv).g a
+      ¬ ∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+        OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a
 
 /-- **The restated residuals are the theorem's, both ways**: what
 `RefSwapEffect.refSwapDom` asks (above, `RPrem` and the four) gives
@@ -336,6 +347,272 @@ theorem put_fails : ¬ RPut (fun _ => False) (fun _ => False) τJ .put 0x100 := 
     put_others.1 hput put_others.2.1 put_others.2.2)
 
 end PutWindow
+
+/-! ## `hput` with content: a put beside an open get window (PutContent)
+
+`GetWindow.lean`'s J world with a second persistent ref `x` (`0x140`),
+null: another thread's get has its window open on `g` (`0x100`, its own
+lender, `.persistent []`), and the call puts the scalar `3` into `x`.
+Every antecedent of `hput` holds at `x` (`put_guard_*2`: count `0`,
+shared by count, `Q x → Pw x` with both empty, the exchange a put), the
+operations in flight are not empty (`put_pend2`), and the window check
+is computed over them (`put_content2`: the one open window saves `g`'s
+word, not `x`'s); the same check at `g` fails in the same state
+(`put_contrast2`). With the other three residuals off their guards
+(`put_others2`) and every other premise holding (`put_prem2`),
+`RefSwapEffect.refSwapDom` gives the put's domain (`put_dom2`). -/
+
+section PutContent
+
+open LeanObjectModelTests.GetWindow
+
+/-- The loaded heap with a second persistent ref `x` (`0x140`), null. -/
+def lI2 : List (Nat × Obj) :=
+  [(0x40, RelySteps.box 0), (0x100, lI.gbI), (0x140, (gPHdr, .sealed .ref 16 [0]))]
+
+/-- `g` with its slot taken, encoded; `x` unchanged. -/
+def lWI2 : List (Nat × Obj) :=
+  [(0x40, RelySteps.box 0), (0x100, (gPHdr, .sealed .ref 16 [0])), (0x140, (gPHdr, .sealed .ref 16 [0]))]
+
+/-- `x` holding the scalar `3`, after the put. -/
+def lPut2 : List (Nat × Obj) :=
+  [(0x40, RelySteps.box 0), (0x100, (gPHdr, .sealed .ref 16 [0])), (0x140, gPut)]
+
+/-- The loaded state, no thread holding anything. -/
+def sJ2 : GState :=
+  ⟨⟨.ofList lI2, [], []⟩, readerOf lI2, heldOf [], [], [], [], [], [], [], []⟩
+
+/-- The self-lent window open on `g`, as in `GetWindow.wJ`. -/
+def wJ2 : GState :=
+  { sJ2 with
+    V := { sJ2.V with heap := sJ2.V.heap.set 0x100 (gPHdr, .sealed .ref 16 [0]) }
+    rd := readerOf lWI2
+    held := heldOf [(0x40, 1)]
+    pend := [.refGet 0x100 0x40 .open (.persistent [])] }
+
+def σJ2 : RunState := ⟨sJ2, fun _ => 0, fun _ => False, fun _ => False⟩
+
+def τJ2 : RunState := ⟨wJ2, fun _ => 0, fun _ => False, fun _ => False⟩
+
+/-- The opening writes only `g`'s storage. -/
+theorem writesI2 : WritesOnly sJ2.rd wJ2.rd 0x100 (Obj.extent lI.gbI) := by
+  intro x hx
+  have hb : (RelySteps.box 0).encode.length = 16 := by decide
+  have h1 : lI.gbI.encode.length = 16 := by decide
+  have h2 : Obj.encode (gPHdr, ObjBody.sealed .ref 16 [0]) = g0P.encode := rfl
+  have h2' : g0P.encode.length = 16 := by decide
+  have he : lI.gbI.extent = 16 := by decide
+  rw [he] at hx
+  have hn : ¬ (0x100 ≤ x ∧ x < 0x100 + 16) := by omega
+  simp only [sJ2, wJ2, readerOf, lI2, lWI2, List.find?_cons, hb, h1, h2, h2', hn, decide_false]
+
+/-- The self-lent opening on `g`, as `GetWindow.openJ`. -/
+theorem openJ2 :
+    PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sJ2 wJ2 := by
+  refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .persistent [])
+    rfl (by decide) (by decide) List.not_mem_nil
+    ⟨.inr ⟨rfl, lI.gbI, rfl, rfl⟩, (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
+    (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
+    writesI2 (fun _ => by decide)
+  funext q
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp [wJ2, sJ2, heldOf, List.lookup, e, beq_false_of_ne e]
+
+theorem pendHeldJ2_eq (q : Nat) : wJ2.pendHeld q = if q = 0x40 then 1 else 0 := by
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp [wJ2, GState.pendHeld, PendingOp.parked, Lender.parkedAt, e]
+
+theorem winHeldJ2_eq (q : Nat) : wJ2.winHeld q = if q = 0x40 then 1 else 0 := by
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp [wJ2, GState.winHeld, PendingOp.winParked, e]
+
+theorem offJ2 {x : Nat} (e : x ≠ 0x100) : wJ2.V.heap x = sJ2.V.heap x := by
+  simp [wJ2, LeanHeap.set, e]
+
+/-- The opening changes `g` alone. -/
+theorem changedJ2 {x : Nat} (hx : sJ2.Changed wJ2 x) : x = 0x100 :=
+  hx.elim (fun h => Classical.byContradiction fun e => h (offJ2 e)) fun hb =>
+    hb.eq_of_writes writesI2 fun z o hz e => by
+      have hm := mem_of_lookup (l := lI2) hz
+      simp only [lI2, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
+      rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> first | decide | exact absurd rfl e
+
+/-- Before the get, a state of the discipline: no thread holds anything,
+`g`, `u` and `x` persistent. -/
+theorem discJ2 : Discipline (fun _ => False) hfJ σJ2 where
+  inv := ⟨globalCount_of_check (l := lI2) (hl := []) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => Nat.zero_le _
+  committed := RunState.committed_of_nil rfl fun q => Nat.zero_le _
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList lI2
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [σJ2, sJ2])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => h.elim, fun _ h => by rcases h with h | h <;> cases h⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil (by simp [σJ2, sJ2]) fun _ _ => by simp [σJ2, sJ2]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-- The self-lent opening is another thread's step, as `GetWindow.otherJ`. -/
+theorem otherJ2 : OtherStep A [] (fun _ => False) hfJ (fun _ => 0)
+    (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) σJ2 τJ2 := by
+  refine ⟨.pending openJ2 (fun _ _ _ _ _ h => h), RunState.notCall_of_nil rfl rfl fun q => ?_,
+    fun q => ?_, rfl, fun x hx => ?_,
+    fun x o' y hx hy => ?_, fun x o ho hu hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
+    (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ hw _ => absurd hw (by simp [σJ2, sJ2, GState.writers]), rfl, .inr (.inl openJ2),
+    fun _ h => absurd h (by simp [σJ2, sJ2])⟩
+  · exact Nat.zero_le _
+  · rw [GState.markHeld_nil rfl]
+    show 0 + 0 + hfJ q + 0 + wJ2.pendHeld q + sJ2.L.count (.incPending q) ≤
+      sJ2.held q + min (if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) (wJ2.winHeld q - sJ2.winHeld q)
+    rw [pendHeldJ2_eq, winHeldJ2_eq]
+    by_cases e : q = 0x40
+    · subst e; decide
+    · simp [hfJ, sJ2, e]
+  · have hx' : x = 0x100 ∨ x = 0x40 := by
+      rcases hx with hx | hx
+      · exact .inl (changedJ2 hx)
+      · by_cases e : x = 0x40
+        · exact .inr e
+        · simp [e] at hx
+    rcases hx' with rfl | rfl
+    · exact .inr (.inl (.root (.inr ⟨⟨lI.gbI, rfl, rfl⟩, List.not_mem_nil⟩)))
+    · exact .inr (.inl (.root (.inr ⟨⟨RelySteps.box 0, rfl, rfl⟩, List.not_mem_nil⟩)))
+  · by_cases e : x = 0x100
+    · subst e; cases hx; simp [ObjBody.refs] at hy
+    · rw [show τJ2.g.V.heap x = σJ2.g.V.heap x from offJ2 e] at hx; rw [hx] at hy
+      exact absurd hy (Nat.lt_irrefl _)
+  · obtain rfl : x = 0x100 := changedJ2 hne
+    cases ho; exact absurd hu (by decide)
+  · by_cases e : x = 0x100
+    · subst e; cases ho'; simp [ObjBody.refs] at hlt
+    · rw [show τJ2.g.V.heap x = σJ2.g.V.heap x from offJ2 e, ho] at ho'; cases ho'
+      exact absurd hlt (Nat.lt_irrefl _)
+
+/-- **The discipline with the window open**, through `OtherStep.discipline`. -/
+theorem discJ2' : Discipline (fun _ => False) hfJ τJ2 := (otherJ2.discipline discJ2).2.1
+
+/-- The call's state at `τJ2`: it holds nothing, and reads `x` as a global. -/
+def cJ2 : CallState := ⟨wJ2.V, wJ2.rd, fun _ => 0, [], []⟩
+
+/-- The call's state after the put of `3` into `x`. -/
+def tJ2 : CallState :=
+  ⟨{ wJ2.V with heap := wJ2.V.heap.set 0x140 (gPHdr, .sealed .ref 16 [3]) }, readerOf lPut2,
+    fun q => 0 + (ObjBody.sealed .ref 16 [0]).refs.count q - (ObjBody.sealed .ref 16 [3]).refs.count q,
+    [], []⟩
+
+theorem hoJ2 : τJ2.g.V.heap 0x140 = some (gPHdr, .sealed .ref 16 [0]) := by
+  first
+  | rfl
+  | simp [τJ2, wJ2, sJ2, lI2, LeanHeap.set, LeanHeap.ofList, List.lookup]
+
+theorem hbJ2 : tJ2.view.heap 0x140 = some (gPHdr, .sealed .ref 16 [3]) := by
+  simp [tJ2, LeanHeap.set]
+
+/-- The put writes only `x`'s storage. -/
+theorem writesPut2 :
+    WritesOnly wJ2.rd (readerOf lPut2) 0x140 (Obj.extent (gPHdr, .sealed .ref 16 [0])) := by
+  intro x hx
+  have hb : (RelySteps.box 0).encode.length = 16 := by decide
+  have h1 : gPut.encode.length = 16 := by decide
+  have h2 : Obj.encode (gPHdr, ObjBody.sealed .ref 16 [0]) = g0P.encode := rfl
+  have h2' : g0P.encode.length = 16 := by decide
+  have he : Obj.extent (gPHdr, ObjBody.sealed .ref 16 [0]) = 16 := by decide
+  rw [he] at hx
+  have hn : ¬ (0x140 ≤ x ∧ x < 0x140 + 16) := by omega
+  simp only [wJ2, readerOf, lPut2, lWI2, List.find?_cons, hb, h1, h2, h2', hn, decide_false]
+
+/-- **The put into `x` is a contract exchange** (`RefSwapEffect` at `.put`): the
+old word null, the new the scalar `3`, on the atomic path (`x` persistent,
+at count 0). -/
+theorem effJ2 : RefSwapEffect A (· = 0x140) .put cJ2 0x140 tJ2 :=
+  ⟨(gPHdr, .sealed .ref 16 [0]), 16, 0, 3, readerOf lPut2, .root (.inr rfl), hoJ2, rfl,
+    ⟨rfl, by decide⟩, .inl ⟨by decide, .inr (.inl (by decide))⟩,
+    fun q => by rw [refs_3]; exact Nat.zero_le _, writesPut2, by decide, rfl⟩
+
+/-- The call's global `x` is rooted: persistent, not being deleted. -/
+theorem rootsJ2 : ∀ g, g = 0x140 →
+    0 < hfJ g ∨ (∃ o, cJ2.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ τJ2.g.D := fun g hg => by
+  subst hg; exact .inr ⟨⟨_, hoJ2, rfl⟩, List.not_mem_nil⟩
+
+/-- At the put, every premise of `RefSwapEffect.refSwapDom` but the
+residuals holds. -/
+theorem put_prem2 :
+    RPrem (fun _ => False) (fun _ => False) hfJ (· = 0x140) .put cJ2 τJ2 0x140 tJ2 :=
+  ⟨effJ2, ⟨rfl, rfl, rfl, fun _ => by simp [τJ2, cJ2], (fun _ h => nomatch h),
+    (fun _ h => nomatch h), List.nodup_nil⟩, discJ2', GState.callIdle_nil rfl, rootsJ2⟩
+
+/-- At the put, the other three residuals are off their guards: `x` at
+count 0 (`hself`, `hupd`), the exchange a put (`hkeep`). -/
+theorem put_others2 : RSelf hfJ cJ2 τJ2 0x140 tJ2 ∧ RKeep [] (fun _ => False) hfJ τJ2 .put 0x140 tJ2 ∧
+    RUpd [] (fun _ => False) hfJ τJ2 0x140 tJ2 :=
+  ⟨fun o _ ho _ hrc => by rw [pin hoJ2 ho] at hrc; exact absurd hrc (by decide),
+    fun _ _ _ _ _ hk => absurd rfl hk,
+    fun o _ ho _ hrc => by rw [pin hoJ2 ho] at hrc; exact absurd hrc (by decide)⟩
+
+/-- `hput`'s guards at `x`: the count nonpositive, -/
+theorem put_guard_rc2 : ∀ o, τJ2.g.V.heap 0x140 = some o → o.1.rc ≤ 0 := fun o ho => by
+  rw [pin hoJ2 ho]; decide
+
+/-- the ref shared by count, -/
+theorem put_guard_shared2 : ∀ o, τJ2.g.V.heap 0x140 = some o → isUnshared o.1.rc = false :=
+  fun o ho => by rw [pin hoJ2 ho]; decide
+
+/-- `Q x → Pw x` (both empty), -/
+theorem put_guard_QPw2 : (fun _ : Nat => False) 0x140 → (fun _ : Nat => False) 0x140 := id
+
+/-- and the exchange a put. -/
+theorem put_guard_put2 : (RefOp.put : RefOp) = .put := rfl
+
+/-- So every antecedent of `hput` holds at `x`, and its conclusion is
+reached. -/
+theorem put_guards2 : ∃ o, τJ2.g.V.heap 0x140 = some o ∧ o.1.rc ≤ 0 ∧ isUnshared o.1.rc = false ∧
+    ((fun _ : Nat => False) 0x140 → (fun _ : Nat => False) 0x140) ∧ (RefOp.put : RefOp) = .put :=
+  ⟨_, hoJ2, put_guard_rc2 _ hoJ2, put_guard_shared2 _ hoJ2, put_guard_QPw2, put_guard_put2⟩
+
+/-- The operations in flight are not empty: the get's window on `g`. -/
+theorem put_pend2 : τJ2.g.pend ≠ [] := by simp [τJ2, wJ2]
+
+/-- **`hput` holds, computed**: the one window in flight saves `g`'s
+word, not `x`'s. -/
+theorem put_content2 : RPut (fun _ => False) (fun _ => False) τJ2 .put 0x140 :=
+  fun _ _ _ _ _ _ op hop => by
+    obtain rfl : op = .refGet 0x100 0x40 .open (.persistent []) := List.mem_singleton.mp hop
+    simp [PendingOp.getWord?]
+
+/-- The same check at `g` fails in the same state: its window is open. -/
+theorem put_contrast2 : ¬ ∀ op ∈ τJ2.g.pend, op.getWord? 0x100 = none := fun h => by
+  have hop : PendingOp.refGet 0x100 0x40 .open (.persistent []) ∈ τJ2.g.pend :=
+    List.mem_singleton_self _
+  have := h _ hop
+  simp [PendingOp.getWord?] at this
+
+/-- **The put's domain, derived**, its four residuals discharged and
+`hput` by the computed check. -/
+theorem put_dom2 : RefSwapDom [] (fun _ => False) hfJ cJ2.held τJ2 .put 0x140 tJ2 :=
+  put_prem2.1.refSwapDom put_prem2.2.1 put_prem2.2.2.1 put_prem2.2.2.2.1 put_prem2.2.2.2.2
+    put_others2.1 put_content2 put_others2.2.1 put_others2.2.2
+
+end PutContent
 
 /-! ## `hself`: a single-threaded ref stored into itself -/
 
@@ -550,6 +827,328 @@ of `RefSwapEffect.refSwapDom` holding there. -/
 theorem upd_fails : ¬ RUpd ΨU (· = 0x180) RU σU 0x100 tU := fun hupd =>
   upd_needed (upd_prem.1.refSwapDom upd_prem.2.1 upd_prem.2.2.1 upd_prem.2.2.2.1 upd_prem.2.2.2.2
     upd_others.1 upd_others.2.1 upd_others.2.2 hupd)
+
+/-! ## The derivation doing work: retention through another stable path
+
+At each of these states every premise of `RefSwapEffect.refSwapDom` and
+every residual holds, so the theorem gives `RefSwapDom`. The protected
+object is retained after the exchange because the derivation finds the
+other stable path to it (`StableReach.keep_of_avoid`), not through the
+ref's dropped slot. Each residual's guards hold there but one
+(`*P_guards`): the gate that no path from another of the frame's roots
+avoids the ref fails, by that path (`*P_avoid`), so the residual holds
+(`*P_resid`). The retention after is then proved (`*P_retained`), and
+not through the ref (`*P_notVia*`). -/
+
+/-- The call's reference to `0x40` and a frame holding `0x40` and `r`
+once each, within `0x40` held twice and `r` once. -/
+theorem le_held_two {hf : Nat → Nat} {r : Nat} (h40 : hf 0x40 ≤ 1) (hrr : hf r ≤ 1)
+    (hne : ∀ q, q ≠ 0x40 → q ≠ r → hf q = 0) (q : Nat) :
+    argRefs [0x40] q + hf q ≤ heldOf [(0x40, 2), (r, 1)] q := by
+  by_cases e : q = 0x40
+  · subst e; have : argRefs [0x40] 0x40 = 1 := by decide
+    rw [this]; simp [heldOf]; omega
+  · rw [argRefs_ne e]
+    by_cases e' : q = r
+    · subst e'; have hb : (q == 0x40) = false := beq_false_of_ne e
+      simp [heldOf, List.lookup, hb]; omega
+    · rw [hne q e e']; exact Nat.zero_le _
+
+/-! ### `hkeep`: a take, the object kept through another root -/
+
+/-- The multi-threaded ref `g` (`0x40`, the call's and its caller's
+frame's) holding `w` (`0x80`), and the constructor `r` (`0xC0`, the
+frame's) whose field is `w`. -/
+def lKP : List (Nat × Obj) := [(0x40, refO (-2) 0x80), (0x80, cO (-2)), (0xC0, pO 0x80)]
+
+def VKP : AllocView := ⟨.ofList lKP, [], []⟩
+
+def rdKP : ByteReader := readerOf lKP
+
+def σKP : RunState := mkσ VKP rdKP (heldOf [(0x40, 2), (0xC0, 1)])
+
+def sKP : CallState := CallState.entry [0x40] VKP rdKP
+
+def rdKP' : ByteReader := writeBytes rdKP 0x40 (refO (-2) 0).encode
+
+/-- After the take: `g` null, the call holding `w`. -/
+def tKP : CallState :=
+  ⟨{ sKP.view with heap := sKP.view.heap.set 0x40 ((refO (-2) 0x80).1, .sealed .ref 16 [0]) }, rdKP',
+    fun q => sKP.held q + (refO (-2) 0x80).2.refs.count q - (ObjBody.sealed .ref 16 [0]).refs.count q,
+    sKP.raw, sKP.resv⟩
+
+/-- The state `RefSwapOK`'s retention clause compares with. -/
+def gKP' : GState :=
+  { σKP.g with V := { σKP.g.V with heap := σKP.g.V.heap.set 0x40 ((refO (-2) 0x80).1, .sealed .ref 16 [0]) } }
+
+/-- The caller's frame, holding `g` and `r`; the suspended level below it
+has the same frame and protects `w`. -/
+def RKP : Nat → Nat := fun q => if q = 0x40 ∨ q = 0xC0 then 1 else 0
+
+def ΨKP : RetPolicy := [((· = 0x80), RKP)]
+
+/-- The frame retains `w` through `g`'s slot. -/
+theorem hsKP : StableReach RKP σKP.g 0x80 :=
+  .edge (o := refO (-2) 0x80) (.root (show 1 ≤ RKP 0x40 by decide)) rfl (by decide) trivial
+
+/-- **The other stable path**: from `r`, by its field, never visiting `g`. -/
+theorem keepP_avoid :
+    OwnedReach σKP.g.logHeap.stable σKP.g.L (· ≠ 0x40) (fun r => 1 ≤ RKP r ∧ r ≠ 0x40) 0x80 :=
+  .edge (o := pO 0x80) (.root (show 1 ≤ RKP 0xC0 ∧ (0xC0 : Nat) ≠ 0x40 by decide)) rfl (by decide)
+    (show (0x80 : Nat) ≠ 0x40 by decide)
+
+/-- The active level protects `w` too, retained by its frame. -/
+theorem discKP : Discipline (· = 0x80) RKP σKP :=
+  disc_gen ⟨globalCount_of_check (l := lKP) (by decide), fun _ h => nomatch h⟩
+    (le_held_two (by decide) (by decide) fun q e e' => by simp [RKP, e, e'])
+    rfl rfl rfl (fun _ _ => rfl) (fun _ _ => rfl)
+    (fun _ h => by subst h; rfl) (fun _ _ h _ _ => by subst h; exact hsKP)
+    (fun _ o h ho hu => by
+      subst h; obtain rfl := pin (show σKP.g.V.heap 0x80 = some (cO (-2)) from rfl) ho
+      exact absurd hu (by decide))
+
+/-- **A real stack**: the suspended level's frame is within the active one. -/
+theorem keepP_frames : RetPolicy.FramesBelow RKP ΨKP := fun P R hm q => by
+  rw [ΨKP, List.mem_singleton] at hm; cases hm; exact Nat.le_refl _
+
+/-- **A nested call's stack**: what the suspended level protects the
+active one does (`TRun.nestFromP`'s `hQ`). -/
+theorem keepP_nest : ∀ P R, (P, R) ∈ ΨKP → ∀ a, P a → a = 0x80 := fun P R hm a hP => by
+  rw [ΨKP, List.mem_singleton] at hm; cases hm; exact hP
+
+theorem effKP : RefSwapEffect A (fun _ => False) .take sKP 0x40 tKP :=
+  ⟨refO (-2) 0x80, 16, 0x80, 0, rdKP', .root (.inl (show 0 < sKP.held 0x40 by decide)), rfl, rfl,
+    ⟨by decide, rfl⟩, .inl ⟨by decide, .inl rfl⟩, fun q => by rw [refs_null]; exact Nat.zero_le _,
+    writes16 _ _ _ _ (by decide) (by decide), by decide, rfl⟩
+
+theorem hoKP : σKP.g.V.heap 0x40 = some (refO (-2) 0x80) := rfl
+
+theorem hbKP : tKP.view.heap 0x40 = some ((refO (-2) 0x80).1, .sealed .ref 16 [0]) := by
+  simp [tKP, LeanHeap.set]
+
+/-- **`hkeep`'s guards hold at the take, but the avoiding-path gate**: `g`
+at a negative count, a take, `w` multi-threaded, retained by the frame
+through `g`, not held by it, `g` retained, no re-entry through `g`'s new
+(null) slot, and `w` itself the target of the slot the take drops,
+reached without `g`. -/
+theorem keepP_guards :
+    (refO (-2) 0x80).1.rc ≤ 0 ∧ RefOp.take ≠ .put ∧ σKP.g.V.heap 0x80 = some (cO (-2)) ∧
+      (cO (-2)).1.rc < 0 ∧ StableReach RKP σKP.g 0x80 ∧ RKP 0x80 = 0 ∧ StableReach RKP σKP.g 0x40 ∧
+      (¬ ∃ y, y ≠ 0x40 ∧ σKP.g.L.count (.stale 0x40 y) < (ObjBody.sealed .ref 16 [0]).refs.count y ∧
+        OwnedReach σKP.g.logHeap.stable σKP.g.L (· ≠ 0x40) (· = y) 0x80) ∧
+      ∃ z, z ≠ 0x40 ∧ (ObjBody.sealed .ref 16 [0]).refs.count z < (refO (-2) 0x80).2.refs.count z ∧
+        OwnedReach σKP.g.logHeap.stable σKP.g.L (· ≠ 0x40) (· = z) 0x80 :=
+  ⟨by decide, (fun e => nomatch e), rfl, by decide, hsKP, by decide,
+    .root (show 1 ≤ RKP 0x40 by decide),
+    (fun ⟨_, _, hlt, _⟩ => by rw [refs_null] at hlt; simp at hlt),
+    0x80, by decide, by decide, .root rfl⟩
+
+/-- **`hkeep` holds at the take**: at each level (both protect `w` with
+the frame `RKP`), the avoiding path refutes the configuration. -/
+theorem keepP_resid : RKeep ΨKP (· = 0x80) RKP σKP .take 0x40 tKP :=
+  fun _ _ _ _ _ _ P R hm a _ hP _ _ _ _ _ hav _ => by
+    have hR : R = RKP ∧ a = 0x80 := by
+      rcases List.mem_cons.mp hm with e | hm
+      · cases e; exact ⟨rfl, hP⟩
+      · rw [ΨKP, List.mem_singleton] at hm; cases hm; exact ⟨rfl, hP⟩
+    obtain ⟨rfl, rfl⟩ := hR
+    exact (hav keepP_avoid).elim
+
+/-- At the take, the other three residuals hold: `g` is at a negative
+count, and a take is no put. -/
+theorem keepP_others : RSelf RKP sKP σKP 0x40 tKP ∧ RPut (· = 0x80) (fun _ => False) σKP .take 0x40 ∧
+    RUpd ΨKP (· = 0x80) RKP σKP 0x40 tKP :=
+  ⟨fun o _ ho _ hrc => by rw [pin hoKP ho] at hrc; exact absurd hrc (by decide),
+    (fun _ _ _ _ _ e => nomatch e),
+    fun o _ ho _ hrc => by rw [pin hoKP ho] at hrc; exact absurd hrc (by decide)⟩
+
+theorem keepP_prem : RPrem (· = 0x80) (fun _ => False) RKP (fun _ => False) .take sKP σKP 0x40 tKP :=
+  ⟨effKP, mkσ_at _ _ _, discKP, GState.callIdle_nil rfl, fun _ h => h.elim⟩
+
+/-- **The take's domain derived**, its four residuals holding. -/
+theorem keepP_dom : RefSwapDom ΨKP (· = 0x80) RKP sKP.held σKP .take 0x40 tKP :=
+  keepP_prem.1.refSwapDom keepP_prem.2.1 keepP_prem.2.2.1 keepP_prem.2.2.2.1 keepP_prem.2.2.2.2
+    keepP_others.1 keepP_others.2.1 keepP_resid keepP_others.2.2
+
+/-- **The suspended level keeps `w` across the take**, from the derived
+domain's retention clause. -/
+theorem keepP_retained : StableReach RKP gKP' 0x80 :=
+  ((keepP_dom _ _ hoKP hbKP).1 (by decide)).1.2.2.2.1 _ RKP
+    (List.mem_cons_of_mem _ (List.mem_singleton_self _)) 0x80 (cO (-2)) rfl rfl (by decide) hsKP
+
+/-- **Not through `g`**: after the take, nothing beyond `g` is reached
+from it, so the retention is by the other path. -/
+theorem keepP_notViaG : ¬ OwnedReach gKP'.logHeap.stable gKP'.L (fun _ => True) (· = 0x40) 0x80 :=
+  fun h => absurd (reach_within (S := (· = 0x40)) (fun _ h => h)
+    (fun y c o hy ho hlt _ => by
+      subst hy
+      have e : gKP'.logHeap.stable 0x40 = some ((refO (-2) 0x80).1, .sealed .ref 16 [0]) := rfl
+      obtain rfl := Option.some.inj (ho.symm.trans e)
+      rw [refs_null] at hlt; simp at hlt) h) (by decide)
+
+/-! ### `hupd`: a store, the object kept through another root -/
+
+/-- The single-threaded ref `p` (`0x40`, the call's and its caller's
+frame's, at count 2) holding the single-threaded ref `g` (`0x100`),
+which holds the multi-threaded `w` (`0x180`); the constructor `r`
+(`0x1C0`, the frame's) whose field is `w`. -/
+def lUP : List (Nat × Obj) :=
+  [(0x40, refO 2 0x100), (0x100, refO 1 0x180), (0x180, cO (-2)), (0x1C0, pO 0x180)]
+
+def VUP : AllocView := ⟨.ofList lUP, [], []⟩
+
+def rdUP : ByteReader := readerOf lUP
+
+def σUP : RunState := mkσ VUP rdUP (heldOf [(0x40, 2), (0x1C0, 1)])
+
+def sUP : CallState := CallState.entry [0x40] VUP rdUP
+
+def rdUP' : ByteReader := writeBytes rdUP 0x100 (refO 1 3).encode
+
+/-- After the store of the scalar `3` into `g`: the call holding `w`. -/
+def tUP : CallState :=
+  ⟨{ sUP.view with heap := sUP.view.heap.set 0x100 ((refO 1 0x180).1, .sealed .ref 16 [3]) }, rdUP',
+    fun q => sUP.held q + (refO 1 0x180).2.refs.count q - (ObjBody.sealed .ref 16 [3]).refs.count q,
+    sUP.raw, sUP.resv⟩
+
+/-- The state `UpdateKeeps` compares with. -/
+def gUP' : GState := (σUP.liftIn [] tUP σUP.g.raw σUP.g.resv).g
+
+/-- The caller's frame, holding `p` and `r`, not `g`; the suspended level
+below it has the same frame and protects `w`. -/
+def RUP : Nat → Nat := fun q => if q = 0x40 ∨ q = 0x1C0 then 1 else 0
+
+def ΨUP : RetPolicy := [((· = 0x180), RUP)]
+
+/-- The frame retains `g` through `p`'s slot. -/
+theorem hsUPg : StableReach RUP σUP.g 0x100 :=
+  .edge (o := refO 2 0x100) (.root (show 1 ≤ RUP 0x40 by decide)) rfl (by decide) trivial
+
+/-- The frame retains `w` through `p`'s and `g`'s slots. -/
+theorem hsUP : StableReach RUP σUP.g 0x180 :=
+  .edge (o := refO 1 0x180) hsUPg rfl (by decide) trivial
+
+/-- **The other stable path**: from `r`, by its field, never visiting `g`. -/
+theorem updP_avoid :
+    OwnedReach σUP.g.logHeap.stable σUP.g.L (· ≠ 0x100) (fun r => 1 ≤ RUP r ∧ r ≠ 0x100) 0x180 :=
+  .edge (o := pO 0x180) (.root (show 1 ≤ RUP 0x1C0 ∧ (0x1C0 : Nat) ≠ 0x100 by decide)) rfl (by decide)
+    (show (0x180 : Nat) ≠ 0x100 by decide)
+
+/-- The active level protects `w` too, retained by its frame. -/
+theorem discUP : Discipline (· = 0x180) RUP σUP :=
+  disc_gen ⟨globalCount_of_check (l := lUP) (by decide), fun _ h => nomatch h⟩
+    (le_held_two (by decide) (by decide) fun q e e' => by simp [RUP, e, e'])
+    rfl rfl rfl (fun _ _ => rfl) (fun _ _ => rfl)
+    (fun _ h => by subst h; rfl) (fun _ _ h _ _ => by subst h; exact hsUP)
+    (fun _ o h ho hu => by
+      subst h; obtain rfl := pin (show σUP.g.V.heap 0x180 = some (cO (-2)) from rfl) ho
+      exact absurd hu (by decide))
+
+/-- **A real stack**: the suspended level's frame is within the active one. -/
+theorem updP_frames : RetPolicy.FramesBelow RUP ΨUP := fun P R hm q => by
+  rw [ΨUP, List.mem_singleton] at hm; cases hm; exact Nat.le_refl _
+
+/-- **A nested call's stack**: what the suspended level protects the
+active one does (`TRun.nestFromP`'s `hQ`). -/
+theorem updP_nest : ∀ P R, (P, R) ∈ ΨUP → ∀ a, P a → a = 0x180 := fun P R hm a hP => by
+  rw [ΨUP, List.mem_singleton] at hm; cases hm; exact hP
+
+theorem effUP : RefSwapEffect A (fun _ => False) .swap sUP 0x100 tUP :=
+  ⟨refO 1 0x180, 16, 0x180, 3, rdUP',
+    .edge (o := refO 2 0x100) (.root (.inl (show 0 < sUP.held 0x40 by decide))) rfl (by decide),
+    rfl, rfl, ⟨by decide, by decide⟩, .inr (by decide), fun q => by rw [refs_3]; exact Nat.zero_le _,
+    writes16 _ _ _ _ (by decide) (by decide), by decide, rfl⟩
+
+theorem hoUP : σUP.g.V.heap 0x100 = some (refO 1 0x180) := rfl
+
+theorem hbUP : tUP.view.heap 0x100 = some ((refO 1 0x180).1, .sealed .ref 16 [3]) := by
+  simp [tUP, LeanHeap.set]
+
+/-- **`hupd`'s guards hold at the store, but the avoiding-path gate**: `g`
+at a positive count, not exclusive (`p`'s slot), the frame holding no
+reference to `g`, `w` multi-threaded, retained through `p` and `g`, not
+held by the frame, `g` retained, no re-entry through `g`'s new slot
+(the scalar `3`), and `w` the target of the slot the store drops,
+reached without `g`. -/
+theorem updP_guards :
+    0 < (refO 1 0x180).1.rc ∧
+      ¬ (RUP 0x100 = 0 ∧ ∀ z oz, σUP.g.V.heap z = some oz →
+        oz.2.stable.refs.count 0x100 ≤ σUP.g.L.count (.stale z 0x100)) ∧
+      RUP 0x100 ≤ RUP 0x100 ∧ σUP.g.V.heap 0x180 = some (cO (-2)) ∧ (cO (-2)).1.rc < 0 ∧
+      StableReach RUP σUP.g 0x180 ∧ RUP 0x180 = 0 ∧ StableReach RUP σUP.g 0x100 ∧
+      (¬ ∃ y, y ≠ 0x100 ∧ σUP.g.L.count (.stale 0x100 y) < (ObjBody.sealed .ref 16 [3]).refs.count y ∧
+        OwnedReach σUP.g.logHeap.stable σUP.g.L (· ≠ 0x100) (· = y) 0x180) ∧
+      ∃ z, z ≠ 0x100 ∧ (ObjBody.sealed .ref 16 [3]).refs.count z < (refO 1 0x180).2.refs.count z ∧
+        OwnedReach σUP.g.logHeap.stable σUP.g.L (· ≠ 0x100) (· = z) 0x180 :=
+  ⟨by decide, (fun ⟨_, h⟩ => absurd (h 0x40 (refO 2 0x100) rfl) (by decide)), Nat.le_refl _, rfl,
+    by decide, hsUP, by decide, hsUPg,
+    (fun ⟨_, _, hlt, _⟩ => by rw [refs_3] at hlt; simp at hlt),
+    0x180, by decide, by decide, .root rfl⟩
+
+/-- **`hupd` holds at the store**: at each level (both protect `w` with
+the frame `RUP`), the avoiding path refutes the configuration. -/
+theorem updP_resid : RUpd ΨUP (· = 0x180) RUP σUP 0x100 tUP :=
+  fun _ _ _ _ _ _ P R hm _ a _ hP _ _ _ _ _ hav _ => by
+    have hR : R = RUP ∧ a = 0x180 := by
+      rcases List.mem_cons.mp hm with e | hm
+      · cases e; exact ⟨rfl, hP⟩
+      · rw [ΨUP, List.mem_singleton] at hm; cases hm; exact ⟨rfl, hP⟩
+    obtain ⟨rfl, rfl⟩ := hR
+    exact (hav updP_avoid).elim
+
+/-- At the store, the other three residuals hold: the new body holds no
+reference to `g`, and `g` is at a positive count. -/
+theorem updP_others : RSelf RUP sUP σUP 0x100 tUP ∧ RPut (· = 0x180) (fun _ => False) σUP .swap 0x100 ∧
+    RKeep ΨUP (· = 0x180) RUP σUP .swap 0x100 tUP :=
+  ⟨fun o b ho hb _ hc => by
+      obtain rfl := pin hoUP ho
+      rw [hbUP] at hb; cases hb; rw [refs_3] at hc; simp at hc,
+    fun o ho hrc => by rw [pin hoUP ho] at hrc; exact absurd hrc (by decide),
+    fun o _ ho _ hrc => by rw [pin hoUP ho] at hrc; exact absurd hrc (by decide)⟩
+
+theorem updP_prem : RPrem (· = 0x180) (fun _ => False) RUP (fun _ => False) .swap sUP σUP 0x100 tUP :=
+  ⟨effUP, mkσ_at _ _ _, discUP, GState.callIdle_nil rfl, fun _ h => h.elim⟩
+
+/-- **The store's domain derived**, its four residuals holding. -/
+theorem updP_dom : RefSwapDom ΨUP (· = 0x180) RUP sUP.held σUP .swap 0x100 tUP :=
+  updP_prem.1.refSwapDom updP_prem.2.1 updP_prem.2.2.1 updP_prem.2.2.2.1 updP_prem.2.2.2.2
+    updP_others.1 updP_others.2.1 updP_others.2.2 updP_resid
+
+/-- **The suspended level keeps `w` across the store**, from the derived
+domain's update rule. -/
+theorem updP_retained : StableReach RUP gUP' 0x180 :=
+  ((updP_dom _ _ hoUP hbUP).2 (by decide)).2 _ RUP (List.mem_cons_of_mem _ (List.mem_singleton_self _))
+    (by decide) 0x180 (cO (-2)) rfl rfl (by decide) hsUP
+
+/-- **Not through `p` and `g`**: after the store, nothing beyond `p` and
+`g` is reached from `p`, so the retention is by the other path. -/
+theorem updP_notViaP : ¬ OwnedReach gUP'.logHeap.stable gUP'.L (fun _ => True) (· = 0x40) 0x180 := fun h => by
+  have he : ∀ y c o, (y = 0x40 ∨ y = 0x100) → gUP'.logHeap.stable y = some o →
+      gUP'.L.count (.stale y c) < o.2.refs.count c → True → c = 0x40 ∨ c = 0x100 :=
+      fun y c o hy ho hlt _ => by
+    rcases hy with rfl | rfl
+    · have e : gUP'.logHeap.stable 0x40 = some (refO 2 0x100) := rfl
+      obtain rfl := Option.some.inj (ho.symm.trans e)
+      rw [show (refO 2 0x100).2.refs = [0x100] by decide] at hlt
+      exact .inr (List.mem_singleton.mp (List.count_pos_iff.mp (Nat.lt_of_le_of_lt (Nat.zero_le _) hlt)))
+    · have e : gUP'.logHeap.stable 0x100 = some ((refO 1 0x180).1, .sealed .ref 16 [3]) := rfl
+      obtain rfl := Option.some.inj (ho.symm.trans e)
+      rw [refs_3] at hlt; simp at hlt
+  rcases reach_within (fun c hc => .inl hc) he h with e | e <;> exact absurd e (by decide)
+
+/-! ### The exclusion: the residuals' configuration admits no retention -/
+
+/-- **At the counterexamples the configuration occurs**: `keep_fails`'
+take and `upd_fails`' store meet every guard, and there the theorems
+`RefSwapEffect.keep_guards_excl` and `RefSwapEffect.upd_guards_excl`
+refute retention after, as `keep_needed` and `upd_needed` find. -/
+theorem keep_excl : ¬ StableReach RK gK' 0x80 :=
+  effK.keep_guards_excl (mkσ_at _ _ _) discK.pendWF hoK hbK keep_noAvoid keep_noNew
+    ⟨0x80, by decide, by decide, .root rfl⟩
+
+theorem upd_excl : ¬ StableReach RU gU' 0x180 :=
+  effU.upd_guards_excl (mkσ_at _ _ _) discU.pendWF hoU hbU (by decide) upd_gates.2 upd_noNew
+    ⟨0x180, by decide, by decide, .root rfl⟩
 
 /-! ## The derivation used -/
 

@@ -332,6 +332,135 @@ theorem UpdateKeeps.of_refStore {Φ : RetPolicy} {hf : Nat → Nat} {g g' : GSta
     (fun w e => by rw [hnw] at e; cases e)
     (fun z hzx hp' => Nat.le_of_not_lt fun hlt => hz ⟨z, hzx, hlt, hp'⟩) hs
 
+/-! ## The residuals' configurations admit no retention -/
+
+/-- **A reach split at its last exit from `x`**: a reach to `c ≠ x` never
+visits `x` (from roots other than `x`), or it leaves `x` last by an owning
+edge to some `z ≠ x`, from which it reaches `c` without returning. -/
+theorem OwnedReach.avoid_or_exit {H : LeanHeap} {L : List InFlight} {roots : Nat → Prop} {x c : Nat}
+    (h : OwnedReach H L (fun _ => True) roots c) (hcx : c ≠ x) :
+    OwnedReach H L (· ≠ x) (fun r => roots r ∧ r ≠ x) c ∨
+      ∃ z o, z ≠ x ∧ H x = some o ∧ L.count (.stale x z) < o.2.refs.count z ∧
+        OwnedReach H L (· ≠ x) (· = z) c := by
+  induction h with
+  | root h => exact .inl (.root ⟨h, hcx⟩)
+  | @edge y c o _ ho hlt _ ih =>
+    by_cases hyx : y = x
+    · subst hyx; exact .inr ⟨c, o, hcx, ho, hlt, .root rfl⟩
+    · rcases ih hyx with h' | ⟨z, oz, hzx, hoz, hltz, hp⟩
+      · exact .inl (.edge h' ho hlt hcx)
+      · exact .inr ⟨z, oz, hzx, hoz, hltz, .edge hp ho hlt hcx⟩
+
+/-- **No retention after a change of `x` in the residuals' configuration**:
+the ledger kept, the heap retention reads kept away from `x`, `x`'s body
+after it `o'`, an object `a ≠ x`, no path to it from a root of `R`
+other than `x` avoiding `x`, and none through an owning
+edge of `o'` to a `y ≠ x` from which it is reached without returning to
+`x`: `R` retains `a` after the change by no stable path. -/
+theorem StableReach.not_of_set {R : Nat → Nat} {g g' : GState} {x a : Nat} {o' : Obj}
+    (hL : g'.L = g.L) (hoff : ∀ y, y ≠ x → g'.logHeap.stable y = g.logHeap.stable y)
+    (hx' : g'.logHeap.stable x = some o') (hax : a ≠ x)
+    (hav : ¬ OwnedReach g.logHeap.stable g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a)
+    (hnew : ¬ ∃ y, y ≠ x ∧ g.L.count (.stale x y) < o'.2.refs.count y ∧
+      OwnedReach g.logHeap.stable g.L (· ≠ x) (· = y) a) :
+    ¬ StableReach R g' a := fun h => by
+  have h0 : OwnedReach g'.logHeap.stable g'.L (fun _ => True) (fun r => 1 ≤ R r) a := h
+  rw [hL] at h0
+  have hoff' : ∀ y, y ≠ x → g.logHeap.stable y = g'.logHeap.stable y := fun y hy => (hoff y hy).symm
+  rcases OwnedReach.avoid_or_exit h0 hax with hA | ⟨z, o, hzx, ho, hlt, hp⟩
+  · exact hav (OwnedReach.transfer_off hoff' (fun _ h => h.2) hA).1
+  · rw [hx'] at ho; cases ho
+    exact hnew ⟨z, hzx, hlt, (OwnedReach.transfer_off hoff' (fun r e => by subst e; exact hzx) hp).1⟩
+
+/-- An object reached from `z ≠ x` without visiting `x` is not `x`. -/
+theorem OwnedReach.ne_of_avoid {H : LeanHeap} {L : List InFlight} {x z a : Nat} (hzx : z ≠ x)
+    (h : OwnedReach H L (· ≠ x) (· = z) a) : a ≠ x :=
+  (OwnedReach.transfer_off (H' := H) (fun _ _ => rfl) (fun r e => by subst e; exact hzx) h).2
+
+/-- **`hkeep`'s configuration admits no retention after the exchange**:
+at a ref exchange (`RefSwapEffect`), the operations in flight
+well-formed, an object `a` with no path from a root of the frame `R`
+other than the ref avoiding the ref (so `R` holds no reference to it),
+none re-entering through its new slot, and some `z ≠ x` whose slot count the exchange lowers reaching `a`
+without the ref: `R` does not retain `a` in the state `RetPolicy.Keeps`
+compares with. So `hkeep`'s conditional form (that retention) holds only
+where its configuration does not occur
+(`RefSwapEffect.keep_resid_iff`). -/
+theorem RefSwapEffect.keep_guards_excl {A : AddrProfile} {G : Nat → Prop} {σ : RunState} {k : RefOp}
+    {s t : CallState} {x : Nat} (he : RefSwapEffect A G k s x t) (hA : σ.At s) (hw : σ.g.PendingWF)
+    {o : Obj} {b : ObjBody} (hox : σ.g.V.heap x = some o) (htb : t.view.heap x = some (o.1, b))
+    {R : Nat → Nat} {a : Nat}
+    (hav : ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a)
+    (hnew : ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
+      OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a))
+    (hz : ∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+      OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) :
+    ¬ StableReach R {σ.g with V := {σ.g.V with heap := σ.g.V.heap.set x (o.1, b)}} a := by
+  have hH : σ.g.V.heap = s.view.heap := by rw [hA.view]
+  obtain ⟨o₀, size, _, v', _, -, ho₀, -, -, -, -, -, -, rfl⟩ := he
+  rw [hH] at hox
+  rw [hox] at ho₀; cases ho₀
+  have hbe : b = .sealed .ref size [v'] := by
+    simp only [LeanHeap.set, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at htb
+    exact htb.2.symm
+  subst hbe
+  rw [← hH] at hox
+  obtain ⟨z, hzx, hlt, hp⟩ := hz
+  have hnw : σ.g.getWin x = none := by
+    cases e : σ.g.getWin x with
+    | none => rfl
+    | some w =>
+      exfalso
+      obtain ⟨_, _, hm⟩ := GState.getWin_mem e
+      refine hw.noWindow_of_body hox (fun size' e' => ?_) _ _ _ hm
+      rw [e', ObjBody.refs_ref_zero] at hlt; exact Nat.not_lt_zero _ hlt
+  have hnw' : ({σ.g with V := {σ.g.V with heap := σ.g.V.heap.set x (o.1, .sealed .ref size [v'])}} :
+      GState).getWin x = none := hnw
+  exact StableReach.not_of_set (g := σ.g) (o' := (o.1, .sealed .ref size [v'])) rfl
+    (fun y hy => GState.logHeap_stable_of_set rfl rfl hy)
+    (by simp [LeanHeap.stable, GState.logHeap_of_getWin_none hnw', LeanHeap.set, ObjBody.stable_ref])
+    (hp.ne_of_avoid hzx) hav hnew
+
+/-- **`hupd`'s configuration admits no retention after the store**: at a
+single-threaded ref's exchange (`RefSwapEffect`, `0 < rc`), the
+operations in flight well-formed, an object `a` with no path from a
+root of the frame `R` other than the ref avoiding the ref, none
+re-entering through its new slot, and some `z ≠ x` whose slot count the
+store lowers reaching `a` without the ref: `R` does not retain `a` in
+the state `UpdateKeeps` compares with. So `hupd`'s conditional form
+holds only where its configuration does not occur
+(`RefSwapEffect.upd_resid_iff`). -/
+theorem RefSwapEffect.upd_guards_excl {A : AddrProfile} {G : Nat → Prop} {σ : RunState} {k : RefOp}
+    {s t : CallState} {x : Nat} (he : RefSwapEffect A G k s x t) (hA : σ.At s) (hw : σ.g.PendingWF)
+    {o : Obj} {b : ObjBody} (hox : σ.g.V.heap x = some o) (htb : t.view.heap x = some (o.1, b))
+    (hrc : 0 < o.1.rc) {R : Nat → Nat} {a : Nat}
+    (hav : ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a)
+    (hnew : ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
+      OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a))
+    (hz : ∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+      OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) :
+    ¬ StableReach R (σ.liftIn [] t σ.g.raw σ.g.resv).g a := by
+  have hH : σ.g.V.heap = s.view.heap := by rw [hA.view]
+  obtain ⟨o₀, size, _, v', _, -, ho₀, -, -, -, -, -, -, ht⟩ := he
+  have htv : t.view.heap = s.view.heap.set x (o₀.1, .sealed .ref size [v']) := by rw [ht]
+  rw [hH] at hox
+  rw [hox] at ho₀; cases ho₀
+  have hbe : b = .sealed .ref size [v'] := by
+    rw [htv] at htb
+    simp only [LeanHeap.set, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at htb
+    exact htb.2.symm
+  subst hbe
+  rw [← hH] at hox
+  obtain ⟨z, hzx, -, hp⟩ := hz
+  have hu : isUnshared o.1.rc = true := by simp [isUnshared, hrc]
+  have hV : (σ.liftIn [] t σ.g.raw σ.g.resv).g.V.heap = σ.g.V.heap.set x (o.1, .sealed .ref size [v']) := by
+    show t.view.heap = _; rw [htv, hH]
+  have hnw' : (σ.liftIn [] t σ.g.raw σ.g.resv).g.getWin x = none := hw.getWin_none hox hu
+  exact StableReach.not_of_set (g := σ.g) (o' := (o.1, .sealed .ref size [v'])) (List.append_nil _)
+    (fun y hy => GState.logHeap_stable_of_set hV rfl hy)
+    (by simp [LeanHeap.stable, GState.logHeap_of_getWin_none hnw', hV, LeanHeap.set, ObjBody.stable_ref])
+    (hp.ne_of_avoid hzx) hav hnew
+
 /-! ## The exchange's domain -/
 
 /-- **A reached object's last edge**: a root, or reached by an edge from
@@ -381,18 +510,21 @@ remain, each on the paths the derivation cannot discharge, and exact
 * `hput` (the atomic path, `rc ≤ 0`, the ref shared by count,
   `isUnshared` false): a put's window check, where a window's object
   is not a `Q`-object outside `Pw`;
-* `hkeep` (the atomic path, `rc ≤ 0`, stuck counts included): the
-  retention of a level's object (not held by the level's frame) across a
-  swap or take, with `R` retaining the ref, some `z ≠ x` whose slot count
-  the exchange lowers reaching the object without the ref, no path from
-  another of the frame's roots avoiding the ref and none re-entering
-  through its new slot;
-* `hupd` (the single-threaded path, `0 < rc`): the retention of a checked
-  level's object (`R x ≤ hf x`, not held by the level's frame) across a
-  store into a ref that is not exclusive, with `R` retaining the ref,
-  some `z ≠ x` whose slot count the store lowers reaching the object
-  without the ref, no path from another of the frame's roots avoiding
-  the ref and none re-entering through its new slot. -/
+* `hkeep` (the atomic path, `rc ≤ 0`, stuck counts included), at a swap
+  or take: that no level's protected object sits in the configuration
+  where the frame `R` retains it and the ref but does not hold it, no
+  path from another of `R`'s roots avoids the ref, none re-enters through
+  the ref's new slot, and some `z ≠ x` whose slot count the exchange
+  lowers reaches it without the ref. In that configuration the object is
+  retained after the exchange by no stable path
+  (`RefSwapEffect.keep_guards_excl`), so this is equivalent to its
+  retention there (`RefSwapEffect.keep_resid_iff`);
+* `hupd` (the single-threaded path, `0 < rc`), at a store into a ref that
+  is not exclusive: that no checked level's (`R x ≤ hf x`) protected
+  object sits in the same configuration, the store in place of the
+  exchange. There it is retained after the store by no stable path
+  (`RefSwapEffect.upd_guards_excl`), so this is equivalent to its
+  retention there (`RefSwapEffect.upd_resid_iff`). -/
 theorem RefSwapEffect.refSwapDom {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G : Nat → Prop}
     {hf : Nat → Nat} {σ : RunState} {k : RefOp} {s t : CallState} {x : Nat}
     (he : RefSwapEffect A G k s x t) (hA : σ.At s) (hd : DisciplineP Q Pw hf σ)
@@ -411,9 +543,8 @@ theorem RefSwapEffect.refSwapDom {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G : Na
         ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
         ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
           OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
-        (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
-          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
-        StableReach R {σ.g with V := {σ.g.V with heap := σ.g.V.heap.set x (o.1, b)}} a)
+        ¬ ∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a)
     (hupd : ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
       0 < o.1.rc →
       ¬ (hf x = 0 ∧ ∀ z oz, σ.g.V.heap z = some oz →
@@ -424,9 +555,8 @@ theorem RefSwapEffect.refSwapDom {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G : Na
         ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
         ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
           OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
-        (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
-          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
-        StableReach R (σ.liftIn [] t σ.g.raw σ.g.resv).g a) :
+        ¬ ∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) :
     RefSwapDom Ψ Q hf s.held σ k x t := by
   intro o b hox htb
   have hH : σ.g.V.heap = s.view.heap := by rw [hA.view]
@@ -488,10 +618,11 @@ theorem RefSwapEffect.refSwapDom {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G : Na
       · cases hy
     · exact RetPolicy.keeps_refExchange hd.pendWF hox hb0 hk hput'
         (fun hkp P R hm a oa hP ha hrca hs hRa hsx hav hnew hz =>
-          hkeep o _ hox htb hrc hkp P R hm a oa hP ha hrca hs hRa hsx hav hnew hz)
+          (hkeep o _ hox htb hrc hkp P R hm a oa hP ha hrca hs hRa hsx hav hnew hz).elim)
   · -- A single-threaded ref: the authority and the update's keep rule.
     refine ⟨?_, UpdateKeeps.of_refStore hd.pendWF hox hb0 hrc (by simp [RunState.liftIn, hH])
-      rfl (List.append_nil _) (hupd o _ hox htb hrc)⟩
+      rfl (List.append_nil _) (fun hex P R hm hRx a oa hP ha hrca hs hRa hsx hav hnew hz =>
+        (hupd o _ hox htb hrc hex P R hm hRx a oa hP ha hrca hs hRa hsx hav hnew hz).elim)⟩
     by_cases hlt : (ObjBody.sealed .ref size [v']).refs.count x < s.held x
     · exact .inl hlt
     by_cases hfx : 0 < hf x
@@ -525,16 +656,18 @@ at the run state at the exchange's call state. `hself` is the authority's
 third disjunct, the first two failing under its gates; `hput` the atomic
 path's window check, at the after-lookup the effect supplies
 (`RefSwapEffect.heap`); `hkeep` and `hupd` the retention clauses
-(`RetPolicy.Keeps`, `UpdateKeeps`), their further gates unused. So each
-follows from `RefSwapDom` at these premises (its gates unused), and any
-premises giving `RefSwapDom` here imply all four; that each is needed is
-the tests' `*_fails` (`tests/LeanObjectModelTests/RefSwapDomDerive.lean`). The
-premises are `RefSwapEffect.refSwapDom`'s, so the two read as an iff
-(`RefSwapEffect.refSwapDom_iff`); the discipline, idleness and roots
-are not needed this way. -/
+(`RetPolicy.Keeps`, `UpdateKeeps`), which retain the object after the
+change where their configurations admit no such retention
+(`RefSwapEffect.keep_guards_excl`, `RefSwapEffect.upd_guards_excl`). So
+any premises giving `RefSwapDom` here imply all four; that each is
+needed is the tests' `*_fails`
+(`tests/LeanObjectModelTests/RefSwapDomDerive.lean`). The premises are
+`RefSwapEffect.refSwapDom`'s, so the two read as an iff
+(`RefSwapEffect.refSwapDom_iff`); idleness and the roots are not needed
+this way. -/
 theorem RefSwapEffect.residuals_of_refSwapDom {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G : Nat → Prop}
     {hf : Nat → Nat} {σ : RunState} {k : RefOp} {s t : CallState} {x : Nat}
-    (he : RefSwapEffect A G k s x t) (hA : σ.At s) (_hd : DisciplineP Q Pw hf σ)
+    (he : RefSwapEffect A G k s x t) (hA : σ.At s) (hd : DisciplineP Q Pw hf σ)
     (_hidle : σ.g.CallIdle)
     (_hroots : ∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ σ.g.D)
     (h : RefSwapDom Ψ Q hf s.held σ k x t) :
@@ -551,9 +684,8 @@ theorem RefSwapEffect.residuals_of_refSwapDom {A : AddrProfile} {Ψ : RetPolicy}
         ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
         ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
           OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
-        (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
-          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
-        StableReach R {σ.g with V := {σ.g.V with heap := σ.g.V.heap.set x (o.1, b)}} a) ∧
+        ¬ ∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) ∧
     (∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
       0 < o.1.rc →
       ¬ (hf x = 0 ∧ ∀ z oz, σ.g.V.heap z = some oz →
@@ -564,14 +696,15 @@ theorem RefSwapEffect.residuals_of_refSwapDom {A : AddrProfile} {Ψ : RetPolicy}
         ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
         ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
           OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
-        (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
-          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
-        StableReach R (σ.liftIn [] t σ.g.raw σ.g.resv).g a) := by
+        ¬ ∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) := by
   refine ⟨fun o b ho hb hrc _ hle hf0 => ?_, fun o ho hrc _ _ hk => ?_,
-    fun o b ho hb hrc _ P R hm a oa hP ha hrca hs _ _ _ _ _ =>
-      ((h o b ho hb).1 hrc).1.2.2.2.1 P R hm a oa hP ha hrca hs,
-    fun o b ho hb hrc _ P R hm hRx a oa hP ha hrca hs _ _ _ _ _ =>
-      ((h o b ho hb).2 hrc).2 P R hm hRx a oa hP ha hrca hs⟩
+    fun o b ho hb hrc _ P R hm a oa hP ha hrca hs _ _ hav hnew hz =>
+      he.keep_guards_excl hA hd.pendWF ho hb hav hnew hz
+        (((h o b ho hb).1 hrc).1.2.2.2.1 P R hm a oa hP ha hrca hs),
+    fun o b ho hb hrc _ P R hm hRx a oa hP ha hrca hs _ _ hav hnew hz =>
+      he.upd_guards_excl hA hd.pendWF ho hb hrc hav hnew hz
+        (((h o b ho hb).2 hrc).2 P R hm hRx a oa hP ha hrca hs)⟩
   · rcases ((h o b ho hb).2 hrc).1 with hlt | hpos | hz
     · omega
     · omega
@@ -602,9 +735,79 @@ theorem RefSwapEffect.refSwapDom_iff {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G 
         ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
         ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
           OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
+        ¬ ∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) ∧
+    (∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+      0 < o.1.rc →
+      ¬ (hf x = 0 ∧ ∀ z oz, σ.g.V.heap z = some oz →
+        oz.2.stable.refs.count x ≤ σ.g.L.count (.stale z x)) →
+      ∀ P R, (P, R) ∈ ((Q, hf) :: Ψ) → R x ≤ hf x → ∀ a oa,
+        P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
+        StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
+        ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
+        ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
+        ¬ ∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a)) ↔
+      RefSwapDom Ψ Q hf s.held σ k x t :=
+  ⟨fun ⟨h1, h2, h3, h4⟩ => he.refSwapDom hA hd hidle hroots h1 h2 h3 h4,
+    fun h => he.residuals_of_refSwapDom hA hd hidle hroots h⟩
+
+/-- **`hkeep` is its retention**: at a ref exchange, the operations in
+flight well-formed, `RefSwapEffect.refSwapDom`'s `hkeep` (that no
+level's protected object sits in its configuration) is equivalent to its
+conditional form, that each such object is retained after the exchange
+(`RefSwapEffect.keep_guards_excl`: in the configuration it is not). -/
+theorem RefSwapEffect.keep_resid_iff {A : AddrProfile} {Ψ : RetPolicy} {Q G : Nat → Prop}
+    {hf : Nat → Nat} {σ : RunState} {k : RefOp} {s t : CallState} {x : Nat}
+    (he : RefSwapEffect A G k s x t) (hA : σ.At s) (hw : σ.g.PendingWF) :
+    (∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+      o.1.rc ≤ 0 → k ≠ .put →
+      ∀ P R, (P, R) ∈ ((Q, hf) :: Ψ) → ∀ a oa,
+        P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
+        StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
+        ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
+        ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
+        ¬ ∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) ↔
+    (∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+      o.1.rc ≤ 0 → k ≠ .put →
+      ∀ P R, (P, R) ∈ ((Q, hf) :: Ψ) → ∀ a oa,
+        P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
+        StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
+        ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
+        ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
         (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
           OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
-        StableReach R {σ.g with V := {σ.g.V with heap := σ.g.V.heap.set x (o.1, b)}} a) ∧
+        StableReach R {σ.g with V := {σ.g.V with heap := σ.g.V.heap.set x (o.1, b)}} a) :=
+  ⟨fun h o b ho hb hrc hk P R hm a oa hP ha hrca hs hRa hsx hav hnew hz =>
+      (h o b ho hb hrc hk P R hm a oa hP ha hrca hs hRa hsx hav hnew hz).elim,
+    fun h o b ho hb hrc hk P R hm a oa hP ha hrca hs hRa hsx hav hnew hz =>
+      he.keep_guards_excl hA hw ho hb hav hnew hz
+        (h o b ho hb hrc hk P R hm a oa hP ha hrca hs hRa hsx hav hnew hz)⟩
+
+/-- **`hupd` is its retention**: at a ref exchange, the operations in
+flight well-formed, `RefSwapEffect.refSwapDom`'s `hupd` (that no checked
+level's protected object sits in its configuration) is equivalent to its
+conditional form, that each such object is retained after the store
+(`RefSwapEffect.upd_guards_excl`: in the configuration it is not). -/
+theorem RefSwapEffect.upd_resid_iff {A : AddrProfile} {Ψ : RetPolicy} {Q G : Nat → Prop}
+    {hf : Nat → Nat} {σ : RunState} {k : RefOp} {s t : CallState} {x : Nat}
+    (he : RefSwapEffect A G k s x t) (hA : σ.At s) (hw : σ.g.PendingWF) :
+    (∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+      0 < o.1.rc →
+      ¬ (hf x = 0 ∧ ∀ z oz, σ.g.V.heap z = some oz →
+        oz.2.stable.refs.count x ≤ σ.g.L.count (.stale z x)) →
+      ∀ P R, (P, R) ∈ ((Q, hf) :: Ψ) → R x ≤ hf x → ∀ a oa,
+        P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
+        StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
+        ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
+        ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
+        ¬ ∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) ↔
     (∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
       0 < o.1.rc →
       ¬ (hf x = 0 ∧ ∀ z oz, σ.g.V.heap z = some oz →
@@ -617,9 +820,11 @@ theorem RefSwapEffect.refSwapDom_iff {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G 
           OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
         (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
           OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
-        StableReach R (σ.liftIn [] t σ.g.raw σ.g.resv).g a)) ↔
-      RefSwapDom Ψ Q hf s.held σ k x t :=
-  ⟨fun ⟨h1, h2, h3, h4⟩ => he.refSwapDom hA hd hidle hroots h1 h2 h3 h4,
-    fun h => he.residuals_of_refSwapDom hA hd hidle hroots h⟩
+        StableReach R (σ.liftIn [] t σ.g.raw σ.g.resv).g a) :=
+  ⟨fun h o b ho hb hrc hex P R hm hRx a oa hP ha hrca hs hRa hsx hav hnew hz =>
+      (h o b ho hb hrc hex P R hm hRx a oa hP ha hrca hs hRa hsx hav hnew hz).elim,
+    fun h o b ho hb hrc hex P R hm hRx a oa hP ha hrca hs hRa hsx hav hnew hz =>
+      he.upd_guards_excl hA hw ho hb hrc hav hnew hz
+        (h o b ho hb hrc hex P R hm hRx a oa hP ha hrca hs hRa hsx hav hnew hz)⟩
 
 end LeanObjectModel

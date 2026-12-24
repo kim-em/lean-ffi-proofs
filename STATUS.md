@@ -1996,7 +1996,20 @@ and its exit are on main.
     open get window; `keep_fails` and `upd_fails`, a level's retention
     through the slot a take or a store drops), and the derivation is
     used with all four discharged (`atomic_derived`, `st_derived`,
-    `borrow_derived`). The residuals are exact (proved:
+    `borrow_derived`), and at states where each holds with content:
+    `put_dom2`, a put beside another thread's open get window, its
+    window check computed over the operations in flight; `keepP_dom`
+    and `updP_dom`, a take and a store over the slot by which a
+    suspended level retains its object, the object kept by another of
+    the frame's roots, not through the ref (`keepP_retained`,
+    `keepP_notViaG`, `updP_retained`, `updP_notViaP`). The retention
+    residuals, `hkeep` and `hupd`, say that no protected object sits in
+    the configuration where the derivation cannot keep it: there it is
+    retained after the change by no stable path
+    (`RefSwapEffect.keep_guards_excl`, `RefSwapEffect.upd_guards_excl`),
+    so each is equivalent to the retention it stands for
+    (`RefSwapEffect.keep_resid_iff`, `RefSwapEffect.upd_resid_iff`).
+    The residuals are exact (proved:
     `residuals_of_refSwapDom`): under the theorem's other premises
     their conjunction is `RefSwapDom` (`RefSwapEffect.refSwapDom_iff`).
     IRUN-BUILD-2a is to consume it directly
