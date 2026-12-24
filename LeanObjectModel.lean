@@ -131,6 +131,7 @@ public import LeanObjectModel.TempRunOn
 public import LeanObjectModel.TempRunOnProofs
 public import LeanObjectModel.TempRunOnSign
 public import LeanObjectModel.TempRunOnEmbed
+public import LeanObjectModel.SeqSim
 public import LeanObjectModel.DecGrammar
 public import LeanObjectModel.SeqWF
 public import LeanObjectModel.DecEmbed
