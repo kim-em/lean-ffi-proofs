@@ -901,6 +901,7 @@ theorem thaw_sized : thaw_ticketMatch.Sized thawCredit ∧
     ¬ (B - Layout.rcIncMax + Layout.rcIncMax * 2 ≤ B) := by
   obtain ⟨s1, l1, s4, l4⟩ := thaw_stretches
   refine ⟨fun k x a v hx hv => ?_, by rw [B_eq]; decide⟩
+  unfold TicketWitnessMatch.charge
   have hO : distinctCount (thaw_ticketMatch.openActorsAt k x a) ≤ x.opened.length :=
     Nat.le_trans (distinctCount_le _)
       (Nat.le_trans (List.length_filterMap_le _ _) (List.length_filter_le _ _))
@@ -956,17 +957,22 @@ theorem thaw_sized : thaw_ticketMatch.Sized thawCredit ∧
     omega
   · simp [histT, History.cuts] at hx
 
-open Classical in
 /-- **Each charge reset at the thaw**: at the last cut the entry's carry
-is not charged, and the only landed actor is thread 2's. -/
+is not charged, the only landed actor is thread 2's, none is open, and
+the charge `Sized` bounds is exactly one maximal increment. -/
 theorem thaw_charges :
-    (if frozenAtCut histT 0x40 4 ∧ stretchStart histT 0x40 4 = 0 then
-        thawCredit.entryCap (thaw_ticketMatch.life 0 0x40) else 0) = 0 ∧
-      thaw_ticketMatch.landedActors 4 0x40 = [⟨2, 0⟩] := by
+    thaw_ticketMatch.landedActors 4 0x40 = [⟨2, 0⟩] ∧
+      thaw_ticketMatch.openActorsAt 4 yT4 0x40 = [] ∧
+      thaw_ticketMatch.charge thawCredit 4 yT4 0x40 = Layout.rcIncMax := by
   obtain ⟨-, -, s4, l4⟩ := thaw_stretches
-  refine ⟨ite_eq_right fun h => by rw [s4] at h; exact absurd h.2 (by decide), ?_⟩
-  unfold TicketWitnessMatch.landedActors
-  rw [l4]
+  have hl : thaw_ticketMatch.landedActors 4 0x40 = [⟨2, 0⟩] := by
+    unfold TicketWitnessMatch.landedActors
+    rw [l4]
+    rfl
+  have ho : thaw_ticketMatch.openActorsAt 4 yT4 0x40 = [] := rfl
+  refine ⟨hl, ho, ?_⟩
+  unfold TicketWitnessMatch.charge
+  rw [ite_eq_right fun h => by rw [s4] at h; exact absurd h.2 (by decide), hl, ho]
   rfl
 
 /-- **The budget across a thaw**, from its sized workload. -/

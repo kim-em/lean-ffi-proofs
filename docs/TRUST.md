@@ -669,6 +669,7 @@ LedgerClean
   EpisodeReplay.distinctCount
   EpisodeReplay.WorkloadCredits
   EpisodeReplay.TicketWitnessMatch.EntryFits
+  EpisodeReplay.TicketWitnessMatch.charge
   EpisodeReplay.TicketWitnessMatch.Sized
   EpisodeReplay.TicketWitnessMatch.recordOf
   EpisodeReplay.TicketWitnessMatch.toCallWitnessMatch

@@ -233,19 +233,24 @@ def TicketWitnessMatch.EntryFits {C : Context} {h : History} {w : C11Witness}
   ∀ a v, h.entry.live a = some v → Frozen v.rc → v.spent ≤ p.entryCap (m.life 0 a)
 
 open Classical in
+/-- **The workload's charge on a count at a cut** (not trusted): the entry
+cap when the frozen stretch reaches the entry, plus one maximal increment
+for each distinct actor whose landing the stretch has replayed and for
+each distinct actor with a ticket open on the count. -/
+noncomputable def TicketWitnessMatch.charge {C : Context} {h : History} {w : C11Witness}
+    (m : TicketWitnessMatch C h w) (p : WorkloadCredits) (k : Nat) (x : Snapshot) (a : Nat) : Nat :=
+  (if frozenAtCut h a k ∧ stretchStart h a k = 0 then p.entryCap (m.life 0 a) else 0) +
+    Layout.rcIncMax * (distinctCount (m.landedActors k a) + distinctCount (m.openActorsAt k x a))
+
 /-- **A sized workload** (not trusted: a premise on the workload, the
-module docstring): at every live count of every cut, the entry cap when
-the frozen stretch reaches the entry, plus one maximal increment for each
-distinct actor whose landing the stretch has replayed and for each
-distinct actor with a ticket open on the count, at most `headroomIncs`
-maximal increments. Every charged ticket is counted: a stale check, an
-acquisition, a get's checked increment, the call's own add. -/
+module docstring): at every live count of every cut, the charge
+(`charge`) at most `headroomIncs` maximal increments. Every charged ticket
+is counted: a stale check, an acquisition, a get's checked increment, the
+call's own add. -/
 def TicketWitnessMatch.Sized {C : Context} {h : History} {w : C11Witness}
     (m : TicketWitnessMatch C h w) (p : WorkloadCredits) : Prop :=
   ∀ (k : Nat) (x : Snapshot) (a : Nat) (v : Cell), h.cuts[k]? = some x → x.live a = some v →
-    (if frozenAtCut h a k ∧ stretchStart h a k = 0 then p.entryCap (m.life 0 a) else 0) +
-      Layout.rcIncMax * (distinctCount (m.landedActors k a) + distinctCount (m.openActorsAt k x a)) ≤
-      headroomIncs * Layout.rcIncMax
+    m.charge p k x a ≤ headroomIncs * Layout.rcIncMax
 
 /-! ## Lists -/
 
@@ -664,6 +669,7 @@ theorem episodeBudget_of_sized {C : Context} {h : History} {w : C11Witness}
   intro x hx a v hv
   obtain ⟨k, hk⟩ := History.mem_cuts hx
   have hS := hs k x a v hk hv
+  unfold TicketWitnessMatch.charge at hS
   have hwf := r.1 x hx
   have hO := Nat.le_trans
     (sum_literalWeight_le _ fun t ht => (hwf.2.2 t ((List.mem_filter.mp ht).1)).1)
@@ -696,6 +702,7 @@ theorem TicketWitnessMatch.sized_of_small {C : Context} {h : History} {w : C11Wi
       headroomIncs * Layout.rcIncMax) :
     m.Sized p := by
   intro k x a v hx hv
+  unfold TicketWitnessMatch.charge
   have h1 := hsmall x (List.mem_of_getElem? hx)
   have hE : (if frozenAtCut h a k ∧ stretchStart h a k = 0 then p.entryCap (m.life 0 a) else 0) ≤ cap := by
     split
