@@ -646,8 +646,9 @@ LedgerClean
   WrLabOK
   FillForm
   scalarInv
-  # OPSPLIT 3, OP3-5-TEMP's proof device, TempRunOnSign.lean
+  # OPSPLIT 3, OP3-5-TEMP's proof devices, TempRunOnSign.lean
   PrefixNonneg
+  TempRunOn.Good
   # anonymous instances: decisions carry their proofs (the three that
   # trusted definitions compute with are named in their rows, which take
   # precedence over these patterns); Local is proved
