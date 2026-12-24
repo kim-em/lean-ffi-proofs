@@ -64,23 +64,27 @@ states they may admit steps the runtime does not take. A private edge
 live objects (`DecKeepsBut`, no exception), every field naming one of
 them by source and physical index, and a retired pair's raw block
 (`DecRetiredKept`). Outside that frame, at the states the embedding
-reaches too, it is constrained only by the closed forms (`DecPrivForm`)
-and the own-edge rules (`OwnE_R`): an allocator step may allocate and
-free a raw block, or adopt an encoded object, that the path does not; a
-unit increment or a live or whole decrement may name any other object,
-so a balanced retain and drop of one leaves the cursor and the log
-unchanged; an in-place update or a copy may rewrite another object in
-any way its form allows, not only the pinned routines' writes. A
-split check
-(`incCheck`) is `PendStepX.staleCheck`'s: the model records that the
-check passed in its band, not which earlier count it read. The theorems
-start from a matched trace at `Q₀ = Q`. `DecTraceOn.embed_disc` (the
-embedding) and `DecTraceOn.sign` (its residue: the logged skips ordered,
-the skipped retains `i` at most the skipped drops `d`, the residue's
-ledger at `a` exactly `d - i`) assume `DisciplineS` at the empty writer
-index, `Q a` and `s₀.mine a = 0`, and no layout or token premise.
-`DecTraceOn.embed` assumes also `DecLaid` at the start cursor and
-`TokensOK`, and concludes `DecCutWF` before and after every edge
+reaches too, it is constrained only by the closed forms (`DecPrivForm`),
+`DecPriv`'s cut, no writer edge and no pending operation changed, and
+the own-edge rules (`OwnE_R`): an allocator step may allocate, write and
+free a raw block, adopt an encoded object, or retire an exclusive one to
+a raw block, that the path does not; a unit increment or a live or whole
+decrement may name any other object, so a balanced retain and drop of
+one leaves the cursor and the ledger at `a` unchanged, and a whole
+decrement may free it and what its deletion releases; an in-place update
+may rewrite another object in any way its form allows, not only the
+pinned routines' writes; and a copy (an exclusive full array's growth, a
+string's at a capacity the primitive admits) may replace any other such
+object by a fresh one, freeing the array or dropping the string. A split
+check (`incCheck`) is `PendStepX.staleCheck`'s: the model records that
+the check passed in its band, not which earlier count it read. The
+theorems start from a matched trace at `Q₀ = Q`. `DecTraceOn.embed_disc`
+(the embedding) and `DecTraceOn.sign` (its residue: the logged skips
+ordered, the skipped retains `i` at most the skipped drops `d`, the
+residue's ledger at `a` exactly `d - i`) assume `DisciplineS` at the
+empty writer index, `Q a` and `s₀.mine a = 0`, and no layout or token
+premise. `DecTraceOn.embed` assumes also `DecLaid` at the start cursor
+and `TokensOK`, and concludes `DecCutWF` before and after every edge
 (`DecCuts`). `DecRoles` is a precondition of each own edge (`DecStep`);
 `DecInv` is the proof's, maintained separately; the other threads' edges
 keep the cursor.
