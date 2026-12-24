@@ -751,9 +751,10 @@ theorem RefSwapEffect.refSwapDom_iff {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G 
   ⟨fun ⟨h1, h2, h3, h4⟩ => he.refSwapDom hA hd hidle hroots h1 h2 h3 h4,
     fun h => he.residuals_of_refSwapDom hA hd hidle hroots h⟩
 
-/-- **`hkeep` is its retention**: the operations in flight well-formed, `RefSwapEffect.refSwapDom`'s `hkeep` (that no
-level's protected object sits in its configuration) is equivalent to its
-conditional form, that each such object is retained after the exchange
+/-- **`hkeep` is its retention**: the operations in flight well-formed,
+`RefSwapEffect.refSwapDom`'s `hkeep` (that no level's protected object
+sits in its configuration) is equivalent to its conditional form, that
+each such object is retained after the exchange
 (`StableReach.keep_guards_excl`: in the configuration it is not). -/
 theorem StableReach.keep_resid_iff {Ψ : RetPolicy} {Q : Nat → Prop}
     {hf : Nat → Nat} {σ : RunState} {k : RefOp} {t : CallState} {x : Nat} (hw : σ.g.PendingWF) :
