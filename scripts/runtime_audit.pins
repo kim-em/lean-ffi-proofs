@@ -33,3 +33,9 @@ dec.onceCold upstream-git src/runtime/object.cpp 2597 2605 68846b3032d40b8aae2e4
 dec.incRefN toolchain-lean src/include/lean/lean.h 722 743 d583f33fa9d46877bfb2268452a63c92a0f73e5348e6b23d5c0d5852d3319063
 dec.decRef toolchain-lean src/include/lean/lean.h 749 758 7eb4fbc19235ca847790fa1d50d33054305c08420fffc8be6289f97d638f77c7
 dec.allocArray toolchain-lean src/include/lean/lean.h 1047 1052 96e23aaca4fec4ab8e3133ead8b79e379f0b836338c8020e07a19c81f08d94b0
+dec.privFill upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3302 3302 2da4fe504815329e9a83ddb98c2a5ff1fe6cce0f4deaebc6b2dbecbd30c3dc55
+dec.privEmptyPows upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3471 3471 72d0f4d1037d03368f85ea8b297c745db2531f4e1125ba9bf0c4197cac463ea9
+dec.privEmptyAcc upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3477 3477 e2331c26cb558ec7ae99ea0a646b2f17e2adf7eeab4825f679ef1e8b99c3a275
+dec.privEmptySmall upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3488 3488 3d89dadfd7076dc0cc3c735eb4411183810aa8738936ab1311f1f38768e056c9
+dec.privEmptyDigits upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3750 3750 d8d652b51b400dc41e92ddae23410ef5ccc7ae22339c8286ce05d6a564711b82
+dec.privReprArrayInit upstream-git stage0/stdlib/Init/Data/Repr.c 1827 1827 9aefd77467f94f6b4c8db8620393e3278b308768e42d52ae4af9ef7c019db70d

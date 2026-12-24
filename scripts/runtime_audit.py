@@ -78,6 +78,12 @@ SITES = {
     'dec.incRefN': 'DecActOp.incImm, incSkip, incCheck',
     'dec.decRef': 'DecActOp.decWhole, relCheck',
     'dec.allocArray': 'DecActOp.fillAlloc',
+    'dec.privFill': 'DecPrivForm (the one array adopted size first: the fill, fillAlloc)',
+    'dec.privEmptyPows': 'DecPrivForm (an empty array with capacity, encoded at adoption)',
+    'dec.privEmptyAcc': 'DecPrivForm, DecActOp.accAlloc (the root accumulator, empty, encoded)',
+    'dec.privEmptySmall': 'DecPrivForm (an empty array with capacity, encoded at adoption)',
+    'dec.privEmptyDigits': 'DecPrivForm (an empty array with capacity, encoded at adoption)',
+    'dec.privReprArrayInit': 'DecPrivForm (outside the warm path: a closed-term initializer)',
 }
 
 CITE = re.compile(r'([A-Za-z0-9_]+\.(?:lean|c|cpp|h)):(\d+)(?:-(\d+))?')

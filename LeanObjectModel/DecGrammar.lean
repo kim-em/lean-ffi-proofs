@@ -544,12 +544,21 @@ def DecAction (A : AddrProfile) (tid a : Nat) (hf : Nat → Nat) (W : List Nat) 
 /-- **The forms of a private edge** (trusted, docs/TRUST.md): an
 allocator step other than a reservation, no marking started or advanced
 (as `OwnStepS.alloc`'s `marks`: an initialization of zero bytes is
-otherwise also a marking's start); an in-place update of a scalar
+otherwise also a marking's start), an adopted object encoded where it
+stands (the decimal path's private allocations are encoded at once; only
+the fill destination, `fillAlloc`, is adopted with its size word ahead
+of its elements: `lean_mk_array`, Div.c:3302, is the path's one array
+adopted size first; the empty arrays with capacity, the power table's
+(Div.c:3471), the root accumulator's (Div.c:3477, `accAlloc`) and
+Div.c:3488's and Div.c:3750's, are encoded at adoption; the
+list-to-array conversion of Repr.c:1827 is a closed-term initializer,
+outside the warm path); an in-place update of a scalar
 array's bytes, a string's, a push onto an array, or the pop of a scalar
 element; or a whole primitive among a unit increment, a live or whole
 decrement, an exclusive array's growth, a string's copy. -/
 def DecPrivForm (A : AddrProfile) (Q₀ : Nat → Prop) (c p : Nat → Nat) (s s' : RunState) : Prop :=
-  (AllocStep A c p s.g s'.g ∧ s'.g.resv = s.g.resv ∧ s'.g.marks = s.g.marks) ∨
+  (AllocStep A c p s.g s'.g ∧ s'.g.resv = s.g.resv ∧ s'.g.marks = s.g.marks ∧
+    ∀ x o, s.g.V.heap x = none → s'.g.V.heap x = some o → ObjAt A s'.g.rd x o) ∨
   (∃ y o o', UpdateStep A Q₀ c p s.g s'.g y o o' ∧ o'.1 = o.1 ∧
     ((∃ cap d d', o.2 = .sarray cap d ∧ o'.2 = .sarray cap d') ∨
      (∃ cap len len' d d', o.2 = .string cap len d ∧ o'.2 = .string cap len' d') ∨

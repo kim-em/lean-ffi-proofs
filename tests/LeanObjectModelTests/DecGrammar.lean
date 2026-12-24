@@ -31,6 +31,11 @@ import LeanObjectModel
   `a`, a zero's last drop with its pair still bound, a retirement
   whose block is not the call's token,
   a result present before the run: none is admitted.
+- **Private adoptions**: each kind the path adopts privately (an empty
+  array with capacity, a constructor, a `lean_byte_array_replicate`
+  scalar array, a string), encoded, is a private allocator form; an
+  array adopted with its size word ahead of its elements, which the
+  allocator step and `OwnStepS.alloc`'s `reads` admit, is none.
 -/
 
 namespace LeanObjectModel.DecGrammarTests
@@ -307,3 +312,100 @@ example (s₀ : RunState) (tr : List RunStep) (r x : Nat)
   rw [hnone] at this; cases this
 
 end LeanObjectModel.DecGrammarTests
+
+/-! ## Private adoptions (tests) -/
+
+namespace LeanObjectModel.DecPrivAdoptTests
+
+open LeanObjectModel
+
+private abbrev A : AddrProfile := .aarch64_va48
+
+/-- The state before a private adoption of `o` at `0x40`: its block raw
+and pending, its bytes `rd`, no object. -/
+def pre (o : Obj) (rd : ByteReader) : RunState :=
+  ⟨⟨⟨fun _ => none, [(0x40, o.extent)], []⟩, rd, fun _ => 0, [], [], [], [(0x40, o.extent)], [], [], []⟩,
+    fun _ => 0, fun _ => False, fun _ => False⟩
+
+/-- After it: `o` published, the call holding its one reference. -/
+def post (o : Obj) (rd : ByteReader) : RunState :=
+  ⟨⟨(pre o rd).g.V.publish 0x40 o, rd, single 0x40, [], [], [], [], [], [], []⟩,
+    single 0x40, fun _ => False, fun _ => False⟩
+
+/-- The adoption, an allocator step, for any fresh well-formed
+count-1 object with no references and an allocation's header. -/
+theorem adopt (o : Obj) (rd : ByteReader) (hwf : o.WF) (hrc : o.1.rc = 1)
+    (hrefs : ∀ q, o.2.refs.count q = 0) (hh : AllocHeader o) :
+    AllocStep A (fun q => o.2.refs.count q) (single 0x40) (pre o rd).g (post o rd).g :=
+  .adopt (p := 0x40) (o := o) (by simp [pre]) (by simp [pre]) rfl hwf hrc
+    (fun q => by simp [hrefs]) rfl rfl
+    (funext fun q => by simp [pre, post, hrefs]) rfl rfl rfl
+    (by simp [pre, post]) rfl hh
+
+/-- What the private allocator form asks of an adoption. -/
+def AdoptEncoded (o : Obj) (rd : ByteReader) : Prop :=
+  ∀ x o', (pre o rd).g.V.heap x = none → (post o rd).g.V.heap x = some o' → ObjAt A (post o rd).g.rd x o'
+
+theorem adoptEncoded_iff (o : Obj) (rd : ByteReader) : AdoptEncoded o rd ↔ ObjAt A rd 0x40 o := by
+  constructor
+  · intro h; exact h 0x40 o rfl (by simp [post, AllocView.publish])
+  · intro h x o' _ h'
+    simp only [post, AllocView.publish] at h'
+    split at h'
+    · cases h'; subst_vars; exact h
+    · simp [pre] at h'
+
+/-- A private adoption of `o` with bytes `rd` is a private allocator form
+exactly when its bytes encode `o`. -/
+theorem privForm (o : Obj) (rd : ByteReader) (hwf : o.WF) (hrc : o.1.rc = 1)
+    (hrefs : ∀ q, o.2.refs.count q = 0) (hh : AllocHeader o) (henc : ObjAt A rd 0x40 o) :
+    DecPrivForm A (fun _ => False) (fun q => o.2.refs.count q) (single 0x40) (pre o rd) (post o rd) :=
+  .inl ⟨adopt o rd hwf hrc hrefs hh, rfl, rfl, (adoptEncoded_iff o rd).mpr henc⟩
+
+/-- `lean_mk_empty_array_with_capacity(4)` (Div.c:3471's kind). -/
+def emptyArr : Obj := (⟨1, objectCsSz, 0, Layout.tagArray⟩, .array 4 [])
+/-- A constructor of two scalar-boxed fields. -/
+def ctor2 : Obj := (⟨1, 24, 2, 0⟩, .ctor [box 1, box 2] [])
+/-- `lean_byte_array_replicate(3, 0)`'s scalar array. -/
+def zeros3 : Obj := (⟨1, objectCsSz, 1, Layout.tagScalarArray⟩, .sarray 3 [0, 0, 0])
+/-- A string `"x"` of capacity 8. -/
+def strX : Obj := (⟨1, objectCsSz, 0, Layout.tagString⟩, .string 8 1 [0x78])
+
+/-- **Each private adoption kind on the path, encoded, is admitted.** -/
+example : DecPrivForm A (fun _ => False) (fun q => emptyArr.2.refs.count q) (single 0x40)
+    (pre emptyArr (readerOf [(0x40, emptyArr)])) (post emptyArr (readerOf [(0x40, emptyArr)])) :=
+  privForm emptyArr (readerOf [(0x40, emptyArr)]) (by decide) rfl (fun _ => rfl) (by simp [AllocHeader, emptyArr, objectCsSz]) (by decide)
+
+example : DecPrivForm A (fun _ => False) (fun q => ctor2.2.refs.count q) (single 0x40)
+    (pre ctor2 (readerOf [(0x40, ctor2)])) (post ctor2 (readerOf [(0x40, ctor2)])) :=
+  privForm ctor2 (readerOf [(0x40, ctor2)]) (by decide) rfl (fun q => by simp [ctor2, ObjBody.refs, ObjBody.fields, box, IsScalar]) trivial
+    (by decide)
+
+example : DecPrivForm A (fun _ => False) (fun q => zeros3.2.refs.count q) (single 0x40)
+    (pre zeros3 (readerOf [(0x40, zeros3)])) (post zeros3 (readerOf [(0x40, zeros3)])) :=
+  privForm zeros3 (readerOf [(0x40, zeros3)]) (by decide) rfl (fun _ => rfl) (by simp [AllocHeader, zeros3, objectCsSz]) (by decide)
+
+example : DecPrivForm A (fun _ => False) (fun q => strX.2.refs.count q) (single 0x40)
+    (pre strX (readerOf [(0x40, strX)])) (post strX (readerOf [(0x40, strX)])) :=
+  privForm strX (readerOf [(0x40, strX)]) (by decide) rfl (fun _ => rfl) (by simp [AllocHeader, strX, objectCsSz]) (by decide)
+
+/-- The bytes of `lean_alloc_array(2, 4)` before its stores: the empty
+array's encoding, its size word already 2. -/
+def sized : ByteReader := fun x => if x = 0x40 + Layout.offSize then some 2 else readerOf [(0x40, emptyArr)] x
+
+/-- **An array adopted size first, privately, is rejected**: the
+allocator step holds and so does `OwnStepS.alloc`'s `reads` (its
+initialized-size branch), but the bytes encode no object, so it is no
+private allocator form. -/
+example : AllocStep A (fun q => emptyArr.2.refs.count q) (single 0x40) (pre emptyArr sized).g
+      (post emptyArr sized).g ∧
+    (∃ cap rd₀, emptyArr.2 = .array cap [] ∧ (∃ n ≤ cap, WordAt sized (0x40 + Layout.offSize) n) ∧
+      WritesOnly rd₀ sized (0x40 + Layout.offSize) 8 ∧ ObjAt A rd₀ 0x40 emptyArr ∧ ZeroPadded rd₀ 0x40 emptyArr) ∧
+    ¬ AdoptEncoded emptyArr sized := by
+  refine ⟨adopt emptyArr sized (by decide) rfl (fun _ => rfl) (by simp [AllocHeader, emptyArr, objectCsSz]),
+    ⟨4, readerOf [(0x40, emptyArr)], rfl, ⟨2, by decide, by decide⟩,
+      fun x hx => by simp only [sized]; split <;> first | omega | rfl, by decide,
+      fun _ _ h => by cases h⟩, ?_⟩
+  rw [adoptEncoded_iff]; decide
+
+end LeanObjectModel.DecPrivAdoptTests
