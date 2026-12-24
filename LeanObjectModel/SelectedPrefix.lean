@@ -168,9 +168,11 @@ structure Faithful (C : Context) (r : SelectedRun) : Prop where
   landsOpen : ∀ (j : Nat) (b : Block) (t : Ticket), r.history.blocks[j]? = some b → b.motion = .lands t →
     ∃ x, r.history.cuts[j]? = some x ∧ t ∈ x.opened
 
-/-- **The image's facts** (not trusted: the correspondence row's third
-claim, pending Kim's ruling, carried as a hypothesis): `Replay`'s last
-four conjuncts, copied; the bridge is `replay_iff_image`. -/
+/-- **The image's facts** (not trusted): `Replay`'s last four conjuncts,
+copied; the bridge is `replay_iff_image`. The correspondence row's third
+claim, pending Kim's ruling, is these facts given the band,
+`LandingInBand r.history → r.ImageFacts C W s tr`, carried as a
+hypothesis (`replay_of_image`). -/
 def ImageFacts (C : Context) (W : List Nat) (s : RunState) (tr : List RunStep) : Prop :=
   r.history.blocks.length = tr.length ∧ GRunS.EntryOK W s ∧
   (∀ (k : Nat) (x : Snapshot), r.history.cuts[k]? = some x → x.matches (RunStep.last s (tr.take k)).g) ∧
@@ -510,8 +512,11 @@ theorem countReplay_restrict_succ (ok : EventsOK C r) (hf : r.Faithful C) (hl : 
       rw [hb] at hb''; cases hb''
       exact hrep
 
-/-- **The per-prefix count replay**: every prefix of a valid, sized run
-with a well-formed entry and local replays is a count replay. -/
+/-- **The per-prefix count replay**: every prefix of a valid (`EventsOK`,
+`Faithful`) run is a count replay, given its entry (`EntryOK`: the entry
+cut well formed and its spends meeting `CountReplay`'s entry premise), its
+local replays (`LocalReplay`) and its workload's size (`EntryFits`,
+`Sized`). -/
 theorem countReplay_restrict (ok : EventsOK C r) (hf : r.Faithful C)
     (he : r.EntryOK) (hl : r.LocalReplay) (p : WorkloadCredits)
     (hE : r.EntryFits p) (hS : r.Sized p) {k : Nat} (hk : k ≤ r.history.blocks.length) :

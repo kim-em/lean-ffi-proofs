@@ -144,13 +144,20 @@ theorem race_sized : raceRun.Sized noCredit :=
 
 /-! ## The derivation -/
 
-/-- **The race's count replay and band, derived** from the hypotheses. -/
+/-- **The race's count replay and band, derived** by the per-prefix
+induction. The entry and local replays come from `hist_count`, so this
+checks that the hypotheses are jointly satisfiable, not that the race's
+count replay follows from phase-level evidence. -/
 theorem race_derived : CountReplay hist ∧ LandingInBand hist :=
   SelectedRun.countReplay_landingInBand race_eventsOK race_faithful
     (SelectedRun.entryOK_of_countReplay hist_count) (SelectedRun.localReplay_of_countReplay hist_count)
     noCredit race_entryFits race_sized
 
-/-- **The race's replay, from its image's facts.** -/
+/-- **The race's replay, reassembled**: a round-trip check, not an
+independent derivation. The image's facts are taken from the proved
+`race_replay`, and the entry and local replays from `hist_count`; this
+checks that the premises are jointly satisfiable and that
+`replay_of_image` reassembles the replay. -/
 theorem race_replay_derived : Replay C hist [] (r Rm m₀) tr ∧ LandingInBand hist :=
   SelectedRun.replay_of_image race_eventsOK race_faithful
     (SelectedRun.entryOK_of_countReplay hist_count) (SelectedRun.localReplay_of_countReplay hist_count)
