@@ -212,6 +212,21 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         fixture's): each STEP OP/FREES/AFTER, OP iN (lean_inc), dN
         (lean_dec) or cN (lean_dec_ref_cold) of node N, FREES as for del,
         AFTER I.RC for every node still live after the step
+  bk NAME BEFORE AFTER RES KIDS OPS FREES   a call on one object
+        argument (ASSUMED-BACKING-C, `backing`): its description before
+        and after (F freed), the result's (= the argument) with its
+        freshness, the objects the result reaches, each borrowed
+        operand's descriptions before and after, the frees as for del;
+        an object's description K.RC.E.SZ.CAP.BLK.U (`bk_desc`)
+  bkg NAME SRC RES EXTRA FREES   a deep copy, max sharing or compaction
+        of a graph: each source node's descriptions before and after
+        (D/D'), the objects reachable from the result with their
+        identities and slots, those reachable from a returned state, the
+        frees (`bkg_end2`)
+  bkgstate NAME SAME   whether a second stateful max sharing on the
+        returned state gives the first call's root
+  bktask WORKER VALUE   whether a spawned task ran on a worker and gave
+        its value
 */
 #include <lean/lean.h>
 #include <stdio.h>
@@ -224,6 +239,8 @@ Output, one record per line, numbers in hex (counts as signed decimal):
 #include <sys/wait.h>
 #include <signal.h>
 #include <sys/prctl.h>
+#include <errno.h>
+#include <pthread.h>
 
 void lean_initialize_runtime_module(void);
 /* Not declared by lean.h: the export of `NumRepr.decodeDecimalLit`
@@ -252,9 +269,10 @@ static void note(void *p, long long n) {
     if (nlog == MAXLOG) { fprintf(stderr, "contracts: the free log is full\n"); exit(1); }
     logp[nlog] = (uintptr_t)p; logsz[nlog] = n; nlog++;
 }
-/* mimalloc's mi_free_size calls mi_free, through the wrapper too: that
-   inner call is the same free, and is not logged again. */
-static int inner;
+/* Were mi_free_size's inner mi_free call wrapped, it would be the same
+   free, not logged again (it is not: the call is inside mimalloc.cpp.o);
+   per thread, as task workers free too. */
+static _Thread_local int inner;
 #if defined(MUTATE_RCNOFREE) || defined(MUTATE_DELNOFREE)
 /* fixtures.sh's self-test: the free of this block logged but not made */
 static uintptr_t nofree;
@@ -262,11 +280,105 @@ static uintptr_t nofree;
 #else
 #define NOFREE(p) (void)0
 #endif
-void __wrap_mi_free(void *p) { if (!inner) note(p, -1); if (!inner) { NOFREE(p); } __real_mi_free(p); }
+static void blk_del(void *p);
+void __wrap_mi_free(void *p) { if (!inner) note(p, -1); if (!inner) { NOFREE(p); } blk_del(p); __real_mi_free(p); }
 void __wrap_mi_free_size(void *p, size_t n) {
     note(p, (long long)n);
     NOFREE(p);
+    blk_del(p);
     inner = 1; __real_mi_free_size(p, n); inner = 0;
+}
+
+/* The allocator's records (`AllocView.blocks`) for the `bk` and `bkg`
+   records, through the linker's --wrap: every block mi_malloc returns
+   (lean_alloc_object, object.cpp:366, through which lean.h allocates
+   every array, scalar array, string and closure), and every block
+   lean_alloc_small_object_core returns (mimalloc.cpp:39, through which
+   lean.h allocates every small constructor, thunk, ref, task and
+   promise), from the runtime library, the Lean library or this file,
+   kept with its requested size until mi_free or mi_free_size frees it,
+   from any thread (a lock, as task workers allocate too). An
+   open-addressed table, deletion by backward shift. */
+void *__real_mi_malloc(size_t n);
+lean_object *__real_lean_alloc_small_object_core(unsigned sz);
+enum { BLKBITS = 22, BLKCAP = 1 << BLKBITS };
+static uintptr_t blkp[BLKCAP];
+static size_t blkszs[BLKCAP];
+/* each block's allocation number, from 1 in allocation order */
+static unsigned long long blkseqs[BLKCAP], blkseq;
+static char blklock;
+static int blkn;
+static size_t blk_slot(uintptr_t a) { return (size_t)((a >> 4) * 0x9e3779b97f4a7c15ull >> (64 - BLKBITS)); }
+static void blk_lock(void) { while (__atomic_test_and_set(&blklock, __ATOMIC_ACQUIRE)) { } }
+static void blk_unlock(void) { __atomic_clear(&blklock, __ATOMIC_RELEASE); }
+static void blk_add(void *p, size_t n) {
+    blk_lock();
+    /* a full table would lose records: fail at once */
+    if (blkn == BLKCAP / 2) { fprintf(stderr, "contracts: the block table is full\n"); _exit(1); }
+    size_t i = blk_slot((uintptr_t)p);
+    while (blkp[i] && blkp[i] != (uintptr_t)p) i = (i + 1) & (BLKCAP - 1);
+    if (!blkp[i]) blkn++;
+    blkp[i] = (uintptr_t)p; blkszs[i] = n; blkseqs[i] = ++blkseq;
+    blk_unlock();
+}
+void *__wrap_mi_malloc(size_t n) {
+    void *p = __real_mi_malloc(n);
+    if (p) blk_add(p, n);
+    return p;
+}
+lean_object *__wrap_lean_alloc_small_object_core(unsigned sz) {
+    lean_object *o = __real_lean_alloc_small_object_core(sz);
+    blk_add(o, sz);
+    return o;
+}
+static void blk_del(void *p) {
+    blk_lock();
+    size_t i = blk_slot((uintptr_t)p);
+    while (blkp[i] && blkp[i] != (uintptr_t)p) i = (i + 1) & (BLKCAP - 1);
+    if (blkp[i]) {
+        blkn--;
+        /* backward shift: move each later entry of the run back into the
+           hole when its home slot does not lie after the hole */
+        size_t j = i;
+        for (;;) {
+            blkp[i] = 0;
+            for (;;) {
+                j = (j + 1) & (BLKCAP - 1);
+                if (!blkp[j]) { blk_unlock(); return; }
+                size_t h = blk_slot(blkp[j]);
+                if (i <= j ? (h <= i || h > j) : (h <= i && h > j)) break;
+            }
+            blkp[i] = blkp[j]; blkszs[i] = blkszs[j]; blkseqs[i] = blkseqs[j]; i = j;
+        }
+    }
+    blk_unlock();
+}
+/* The size mi_malloc was asked for at the block starting at p, 0 when
+   no live block of mi_malloc starts there. */
+static size_t blk_size(const void *p) {
+    blk_lock();
+    size_t i = blk_slot((uintptr_t)p), r = 0;
+    while (blkp[i] && blkp[i] != (uintptr_t)p) i = (i + 1) & (BLKCAP - 1);
+    if (blkp[i]) r = blkszs[i];
+    blk_unlock();
+    return r;
+}
+/* The allocation number of the live block starting at p (0 for none),
+   and the number of the last allocation so far. */
+static unsigned long long blk_seq(const void *p) {
+    blk_lock();
+    size_t i = blk_slot((uintptr_t)p);
+    unsigned long long r = 0;
+    while (blkp[i] && blkp[i] != (uintptr_t)p) i = (i + 1) & (BLKCAP - 1);
+    if (blkp[i]) r = blkseqs[i];
+    blk_unlock();
+    return r;
+}
+static unsigned long long blk_now(void) {
+    blk_lock();
+    unsigned long long r = blkseq;
+    blk_unlock();
+    return r;
 }
 
 /* The worklist's growth, through the linker's --wrap: each operator
@@ -2508,7 +2620,648 @@ static void rcruns(void) {
       rcrun(g, 4, "0.1,1.1", ops, 8); }
 }
 
+/* Allocator backing (ASSUMED-BACKING-C): the `bk` and `bkg` records.
+   An object's description, K.RC.E.SZ.CAP.BLK.U: K its kind by tag (c a
+   constructor, a an array, s a scalar array, t a string, l a closure, r
+   a ref, k a task, x anything else), RC its count, E (hex, like the
+   rest) a constructor's object fields, a scalar array's element size, a
+   string's length, a closure's fixed arguments (else 0), SZ a
+   constructor's or task's m_cs_sz, an array's, scalar array's or
+   string's m_size, a closure's arity (else 0), CAP its m_capacity (0
+   for the rest), BLK the size the allocator was asked for at the live
+   block starting at it (`-` for none, from the block log), U
+   mi_usable_size at such a block when mimalloc's heap holds it (`-`
+   when not, or no block). */
+static int bk_readable(lean_object *o, size_t span);
+/* The bytes of an object's header struct, by its tag (its first 8
+   bytes read). */
+static size_t bk_hdr(lean_object *o) {
+    switch (lean_ptr_tag(o)) {
+    case LeanArray: return sizeof(lean_array_object);
+    case LeanScalarArray: return sizeof(lean_sarray_object);
+    case LeanString: return sizeof(lean_string_object);
+    case LeanClosure: return sizeof(lean_closure_object);
+    default: return sizeof(lean_object);
+    }
+}
+/* Whether the walk and the descriptions may read an object's header:
+   its first 8 bytes, then its header struct, inside a live block or the
+   region. */
+static int bk_hdr_ok(lean_object *o) {
+    return bk_readable(o, sizeof(lean_object)) && bk_readable(o, bk_hdr(o));
+}
+static void bk_desc(char *buf, size_t n, lean_object *o) {
+    if (lean_is_scalar(o)) { snprintf(buf, n, "-"); return; }
+    /* unreadable: a description contractcheck rejects */
+    if (!bk_hdr_ok(o)) { snprintf(buf, n, "unreadable"); return; }
+    unsigned t = lean_ptr_tag(o);
+    char k = 'x';
+    size_t e = 0, sz = 0, cap = 0;
+    if (t <= LeanMaxCtorTag) { k = 'c'; e = lean_ctor_num_objs(o); sz = o->m_cs_sz; }
+    else switch (t) {
+    case LeanArray: k = 'a'; sz = lean_array_size(o); cap = lean_array_capacity(o); break;
+    case LeanScalarArray: k = 's'; e = o->m_other; sz = lean_sarray_size(o); cap = lean_sarray_capacity(o); break;
+    case LeanString: k = 't'; e = lean_string_len(o); sz = lean_string_size(o); cap = lean_string_capacity(o); break;
+    case LeanClosure: k = 'l'; e = lean_closure_num_fixed(o); sz = lean_closure_arity(o); break;
+    case LeanRef: k = 'r'; break;
+    case LeanTask: k = 'k'; sz = o->m_cs_sz; break;
+    default: break;
+    }
+    int w = snprintf(buf, n, "%c.%d.%zx.%zx.%zx.", k, o->m_rc, e, sz, cap);
+    size_t b = blk_size(o);
+    if (b) w += snprintf(buf + w, n - w, "%zx", b); else w += snprintf(buf + w, n - w, "-");
+    /* mi_usable_size only at a logged block's base (not at an interior
+       address, a compacted region's objects) */
+    if (b && mi_is_in_heap_region(o)) snprintf(buf + w, n - w, ".%zx", mi_usable_size(o));
+    else snprintf(buf + w, n - w, ".-");
+}
+
+/* The bytes an object's fields that the walk reads span, from its
+   header: a constructor's object fields, an array's elements (its size,
+   rejected past its capacity: 0), a closure's fixed arguments, else 0. */
+static size_t bk_span(lean_object *o, size_t *nf) {
+    *nf = 0;
+    if (!bk_hdr_ok(o)) return 0;
+    if (lean_is_ctor(o)) { *nf = lean_ctor_num_objs(o); return sizeof(lean_ctor_object) + 8 * *nf; }
+    if (lean_is_array(o)) {
+        size_t sz = lean_array_size(o);
+        /* a size past the capacity, or past 2^20 elements, read nothing
+           (the span's product cannot overflow) */
+        if (sz > lean_array_capacity(o) || sz > ((size_t)1 << 20)) return 0;
+        *nf = sz;
+        return sizeof(lean_array_object) + 8 * sz;
+    }
+    if (lean_is_closure(o)) { *nf = lean_closure_num_fixed(o); return sizeof(lean_closure_object) + 8 * *nf; }
+    return 0;
+}
+/* The region the walk may read outside the block log: a compacted
+   region's buffer while its records are printed, else empty. */
+static uintptr_t bk_rlo, bk_rhi;
+/* The objects reachable from r through constructor fields, array
+   elements and closures' fixed arguments, r first, breadth first, each once: a node's fields read
+   only when it is a live block (the block log) or inside the region,
+   covering the fields read. With slots, kids[i] lists node i's
+   children's indices or tagged scalars' words, in slot order, sc[i]
+   which are scalars, nk[i] their number; without, only the nodes are
+   found (a state's wide arrays). */
+enum { BKR = 1024, BKF = 64 };
+static lean_object *bk_seen[BKR];
+/* a slot: a node's index, or (bk_sc) a tagged scalar's word */
+static uintptr_t bk_kids[BKR][BKF];
+static unsigned char bk_sc[BKR][BKF];
+static int bk_nseen, bk_nk[BKR];
+static int bk_readable(lean_object *o, size_t span) {
+    if (lean_is_scalar(o)) return 0;
+    uintptr_t a = (uintptr_t)o;
+    size_t b = blk_size(o);
+    /* a live block's base: both its request and mimalloc's usable size
+       cover the span (mi_usable_size only on a block's base) */
+    if (b) return span <= b && mi_is_in_heap_region(o) && span <= mi_usable_size(o);
+    return bk_rlo <= a && a < bk_rhi && span <= bk_rhi - a;
+}
+static void bk_walk(lean_object *r, int slots) {
+    bk_nseen = 0;
+    if (lean_is_scalar(r)) return;
+    bk_seen[bk_nseen++] = r;
+    for (int k = 0; k < bk_nseen; k++) {
+        lean_object *o = bk_seen[k];
+        bk_nk[k] = 0;
+        size_t m, span = bk_span(o, &m);
+        if (!bk_readable(o, span)) m = 0;
+        for (size_t j = 0; j < m; j++) {
+            lean_object *c = lean_is_ctor(o) ? lean_ctor_get(o, j)
+                : lean_is_array(o) ? lean_array_get_core(o, j) : lean_closure_get(o, j);
+            if (slots && bk_nk[k] == BKF) { fprintf(stderr, "contracts: a node of over %d fields\n", BKF); exit(1); }
+            if (lean_is_scalar(c)) {
+                if (slots) { bk_sc[k][bk_nk[k]] = 1; bk_kids[k][bk_nk[k]++] = (uintptr_t)c; }
+                continue;
+            }
+            int at = -1;
+            for (int i = 0; at < 0 && i < bk_nseen; i++) if (bk_seen[i] == c) at = i;
+            if (at < 0) {
+                if (bk_nseen == BKR) { fprintf(stderr, "contracts: a walk over %d objects\n", BKR); exit(1); }
+                at = bk_nseen;
+                bk_seen[bk_nseen++] = c;
+            }
+            if (slots) { bk_sc[k][bk_nk[k]] = 0; bk_kids[k][bk_nk[k]++] = (uintptr_t)at; }
+        }
+    }
+}
+/* A live object at a (no logged free, and a live block starting there,
+   the block log's): safe to read and to drop. */
+static int bk_live(uintptr_t a) { return !was_freed(a) && blk_size((void *)a) != 0; }
+/* Its description after the call: F freed (a logged free), X gone
+   without one (no live block), else the description. */
+static void bk_after(char *buf, size_t n, uintptr_t a) {
+    if (was_freed(a)) snprintf(buf, n, "F");
+    else if (!blk_size((void *)a)) snprintf(buf, n, "X");
+    else bk_desc(buf, n, (lean_object *)a);
+}
+
+static lean_object *bk_str(size_t len, size_t cap) {
+    lean_object *o = lean_alloc_string(len + 1, cap, len);
+    char *c = (char *)lean_string_cstr(o);
+    for (size_t i = 0; i < len; i++) c[i] = (char)('a' + i % 26);
+    c[len] = 0;
+    return o;
+}
+static lean_object *bk_sarr(unsigned esz, size_t sz, size_t cap) {
+    lean_object *o = lean_alloc_sarray(esz, sz, cap);
+    memset(lean_sarray_cptr(o), 'a', esz * sz);
+    return o;
+}
+static lean_object *bk_arr(size_t sz, size_t cap) {
+    lean_object *o = lean_alloc_array(sz, cap);
+    for (size_t i = 0; i < sz; i++) lean_array_set_core(o, i, lean_box(i));
+    return o;
+}
+static lean_object *bk_floats(size_t sz) {
+    lean_object *o = lean_alloc_array(sz, sz);
+    for (size_t i = 0; i < sz; i++) lean_array_set_core(o, i, lean_box_float(0.5 * (double)i));
+    return o;
+}
+static lean_object *bk_list(const char *s) {
+    lean_object *l = lean_box(0);
+    for (size_t i = strlen(s); i > 0; i--) {
+        lean_object *c = lean_alloc_ctor(1, 2, 0);
+        lean_ctor_set(c, 0, lean_box_uint32((unsigned char)s[i - 1]));
+        lean_ctor_set(c, 1, l);
+        l = c;
+    }
+    return l;
+}
+static lean_object *bk_f3(lean_object *a, lean_object *b, lean_object *c) { (void)b; (void)c; return a; }
+/* the thread the spawned task's closure ran on, for `bktask` */
+static pthread_t bk_main;
+static int bk_onworker = -1;
+static lean_object *bk_taskfn(lean_object *u) {
+    (void)u;
+    __atomic_store_n(&bk_onworker, !pthread_equal(pthread_self(), bk_main), __ATOMIC_RELEASE);
+    return lean_box(3);
+}
+
+/* `bk NAME BEFORE AFTER RES KIDS OPS FREES`: a call on one object
+   argument (node 0; - for a call without one). BEFORE its description
+   before the call (its count RC set to 1, to 2 with the fixture's
+   reference kept, or to -1 through lean_mark_mt), AFTER after it (as
+   `bk_after`; - without an argument), RES `=` when the result is the
+   argument, live, else its description, KIDS the descriptions of the
+   other objects reachable from the result (`bk_walk`), OPS each
+   borrowed operand's descriptions before and after, D/D' (nodes 1...),
+   FREES as for del. */
+enum { BKO = 2 };
+static lean_object *bk_a, *bk_op[BKO];
+static uintptr_t bk_addr[1 + BKO];
+static char bk_opbefore[BKO][128];
+static int bk_held, bk_nop;
+static unsigned long long bk_epoch;
+static void bk_print(lean_object *o) { char b[128]; bk_desc(b, sizeof b, o); printf(" %s", b); }
+static void bk_begin(const char *name, lean_object *a, int rc) {
+    bk_a = a; bk_addr[0] = (uintptr_t)a; bk_held = 0;
+    if (a) {
+        if (rc == 2) { lean_inc(a); bk_held = 1; }
+        if (rc == -1) lean_mark_mt(a);
+    }
+    for (int i = 0; i < bk_nop; i++) {
+        bk_addr[1 + i] = (uintptr_t)bk_op[i];
+        bk_desc(bk_opbefore[i], sizeof bk_opbefore[i], bk_op[i]);
+    }
+    printf("bk %s", name);
+    if (a) bk_print(a); else printf(" -");
+    bk_epoch = blk_now();
+    nlog = 0; logging = 1;
+}
+/* `borrowed`: the call borrowed the argument, the fixture's reference
+   to drop after it. Only live objects are read or dropped. */
+static void bk_end(lean_object *r, int borrowed) {
+    logging = 0;
+    char b[128];
+    int live = bk_addr[0] && bk_live(bk_addr[0]);
+    if (!bk_addr[0]) printf(" -"); else { bk_after(b, sizeof b, bk_addr[0]); printf(" %s", b); }
+    int same = live && (uintptr_t)r == bk_addr[0];
+    if (same) printf(" =");
+    else {
+        /* + when the result's block was allocated during the call */
+        bk_print(r);
+        printf("@%c", !lean_is_scalar(r) && blk_seq(r) > bk_epoch ? '+' : '-');
+    }
+    bk_walk(r, 0);
+    if (bk_nseen <= 1) printf(" -");
+    for (int i = 1; i < bk_nseen; i++) { bk_desc(b, sizeof b, bk_seen[i]); printf("%s%s", i > 1 ? "," : " ", b); }
+    if (bk_nop == 0) printf(" -");
+    for (int i = 0; i < bk_nop; i++) {
+        bk_after(b, sizeof b, bk_addr[1 + i]);
+        printf("%s%s/%s", i ? "," : " ", bk_opbefore[i], b);
+    }
+    frees(bk_addr, 1 + bk_nop);
+    printf("\n");
+    /* a borrowed operand gone: the later calls would read it, so stop
+       (the record above already fails the check) */
+    for (int i = 0; i < bk_nop; i++)
+        if (!bk_live(bk_addr[1 + i])) {
+            fflush(stdout);
+            fprintf(stderr, "contracts: bk: a borrowed operand was freed\n");
+            _exit(1);
+        }
+    /* drop the references the record shows: the argument's only when
+       its count covers them (else leak, the record failing its count) */
+    int drops = same + (live && bk_held) + (live && borrowed);
+    if (live && drops) {
+        long long c = ((lean_object *)bk_addr[0])->m_rc;
+        if (c < 0) c = -c;
+        if (c < drops) drops = 0;
+        for (int i = 0; i < drops; i++) lean_dec((lean_object *)bk_addr[0]);
+    }
+    if (!same && (lean_is_scalar(r) || bk_live((uintptr_t)r))) lean_dec(r);
+    bk_nop = 0;
+}
+#define BK(name, mkarg, rc, call) \
+    do { lean_object *A = (mkarg); bk_begin(name, A, rc); bk_end((call), 0); } while (0)
+#define BKB(name, mkarg, rc, call) \
+    do { lean_object *A = (mkarg); bk_begin(name, A, rc); bk_end((call), 1); } while (0)
+/* with a borrowed operand */
+#define BKO1(name, mkarg, rc, op, call) \
+    do { bk_op[0] = (op); bk_nop = 1; BK(name, mkarg, rc, call); } while (0)
+
+/* `bkg NAME SRC RES EXTRA FREES`: a call on a graph: SRC each source
+   node's descriptions before and after the call, D/D' (D' as
+   `bk_after`), RES each object reachable from the result (`bk_walk`) as
+   D@ID>SLOTS, ID nI when it is source node I, rW when it starts in the
+   compacted region, W (hex) the region's bytes from its start, + when
+   its block was allocated during the call,
+   else -, SLOTS its fields in order, each a child's index in RES or sW
+   the tagged scalar W, joined by + (- for none), EXTRA the descriptions of the objects reachable
+   from the other object the call returns (the stateful max sharing's
+   state; - for none), FREES as for del, the nodes the source's. */
+enum { BKN = 8 };
+static lean_object *bkg_src[BKN];
+static uintptr_t bkg_addr[BKN];
+static char bkg_before[BKN][128];
+static int bkg_n;
+/* the root's count at entry, and whether every result object in the
+   compacted region is at count 0 (the read-back's invariant) */
+static int bkg_rc0, bkg_rzero;
+/* The source graph: a constructor (node 0) of a string, an array of an
+   equal string and a byte array, the byte array again (shared), and a
+   constructor of a scalar. */
+static lean_object *bkg_build(void) {
+    lean_object *s1 = bk_str(5, 8), *s2 = bk_str(5, 8), *b = bk_sarr(1, 3, 8);
+    lean_object *arr = lean_alloc_array(2, 4);
+    lean_array_set_core(arr, 0, s2);
+    lean_array_set_core(arr, 1, b);
+    lean_inc(b);
+    lean_object *c2 = lean_alloc_ctor(0, 1, 0);
+    lean_ctor_set(c2, 0, lean_box(5));
+    lean_object *root = lean_alloc_ctor(0, 4, 0);
+    lean_ctor_set(root, 0, s1);
+    lean_ctor_set(root, 1, arr);
+    lean_ctor_set(root, 2, b);
+    lean_ctor_set(root, 3, c2);
+    lean_object *ns[] = {root, s1, arr, s2, b, c2};
+    bkg_n = 6;
+    for (int i = 0; i < bkg_n; i++) bkg_src[i] = ns[i];
+    return root;
+}
+/* `refs`: the fixture's references to the root beyond the one built */
+static void bkg_begin(const char *name, lean_object *root, int refs) {
+    for (int i = 0; i < refs; i++) lean_inc(root);
+    bkg_rc0 = root->m_rc;
+    for (int i = 0; i < bkg_n; i++) {
+        bkg_addr[i] = (uintptr_t)bkg_src[i];
+        bk_desc(bkg_before[i], sizeof bkg_before[i], bkg_src[i]);
+    }
+    printf("bkg %s", name);
+    bk_epoch = blk_now();
+    nlog = 0; logging = 1;
+}
+/* Whether every source node is live and the root at its entry count
+   (every call keeps it: the borrowing ones, and the stateful max
+   sharing's state the reference it consumes), so that the fixture may
+   drop its references. */
+static int bkg_end2(lean_object *r, lean_object *extra) {
+    logging = 0;
+    int live = 1;
+    bkg_rzero = 1;
+    char b[128];
+    for (int i = 0; i < bkg_n; i++) {
+        bk_after(b, sizeof b, bkg_addr[i]);
+        live &= bk_live(bkg_addr[i]);
+        printf("%s%s/%s", i ? "," : " ", bkg_before[i], b);
+    }
+    if (live && bkg_src[0]->m_rc != bkg_rc0) live = 0;
+    bk_walk(r, 1);
+    if (bk_nseen == 0) printf(" -");
+    for (int i = 0; i < bk_nseen; i++) {
+        uintptr_t a = (uintptr_t)bk_seen[i];
+        bk_desc(b, sizeof b, bk_seen[i]);
+        printf("%s%s@", i ? "," : " ", b);
+        int src = -1;
+        for (int j = 0; j < bkg_n; j++) if (bkg_addr[j] == a) src = j;
+        if (src >= 0) printf("n%d", src);
+        else if (bk_rlo <= a && a < bk_rhi) {
+            printf("r%zx", (size_t)(bk_rhi - a));
+            if (bk_seen[i]->m_rc != 0) bkg_rzero = 0;
+        }
+        else if (blk_seq(bk_seen[i]) > bk_epoch) printf("+");
+        else printf("-");
+        printf(">");
+        if (bk_nk[i] == 0) printf("-");
+        for (int j = 0; j < bk_nk[i]; j++) {
+            uintptr_t v = bk_kids[i][j];
+            if (!bk_sc[i][j]) printf("%s%zu", j ? "+" : "", (size_t)v);
+            else printf("%ss%zx", j ? "+" : "", (size_t)v);
+        }
+    }
+    if (extra) bk_walk(extra, 0); else bk_nseen = 0;
+    if (bk_nseen == 0) printf(" -");
+    for (int i = 0; i < bk_nseen; i++) { bk_desc(b, sizeof b, bk_seen[i]); printf("%s%s", i ? "," : " ", b); }
+    frees(bkg_addr, bkg_n);
+    printf("\n");
+    return live;
+}
+static int bkg_end(lean_object *r) { return bkg_end2(r, NULL); }
+
+/* Not declared by lean.h: `Runtime.deepCopy` (io.cpp:1704), the
+   compacted regions' `CompactedRegion.save`, `read` and `free`
+   (library/module.cpp:271, 450, 649), `String.fromUTF8!`'s and
+   `String.toUTF8`'s exports (object.cpp:1725, 1736), `ByteArray.copySlice`'s
+   (object.cpp:2337), two literal constructors (object.cpp:1720, 2355),
+   `ShareCommon.shareCommon` (sharecommon.cpp:455) and
+   `ShareCommon.State.shareCommon` (sharecommon.cpp:283), which
+   `@[extern]` code calls with these prototypes; and of the Lean
+   library, `Lean.ShareCommon.objectFactory`
+   (Lean/Util/ShareCommon.lean:18) with its module's initializer and
+   `ShareCommon.State.mk`'s implementation (Init/ShareCommon.lean:84). */
+lean_object *lean_runtime_deep_copy(lean_object *o);
+lean_object *lean_compacted_region_save(lean_object *fname, lean_object *mod, lean_object *data,
+    lean_object *deps, lean_object *prev, uint8_t allow_closures);
+lean_object *lean_compacted_region_read(lean_object *fname, lean_object *deps);
+lean_object *lean_compacted_region_free(lean_object *region);
+lean_object *lean_string_from_utf8_unchecked(lean_object *a);
+lean_object *lean_string_to_utf8(lean_object *s);
+/* borrowing its argument: `def ShareCommon.shareCommon (a : @& α) : α`
+   (sharecommon.cpp:454) */
+lean_object *lean_sharecommon_quick(lean_object *a);
+lean_object *lean_state_sharecommon(lean_object *tc, lean_object *s, lean_object *a);
+lean_object *lean_mk_ascii_string_unchecked(const char *s);
+lean_object *lean_byte_array_copy_slice(lean_object *src, lean_object *src_off, lean_object *dest,
+    lean_object *dest_off, lean_object *len, uint8_t exact);
+lean_object *lean_mk_byte_array_unchecked(const char *s, size_t sz);
+void lean_initialize_minimal(void);
+lean_object *initialize_Lean_Util_ShareCommon(uint8_t builtin);
+extern lean_object *l_Lean_ShareCommon_objectFactory;
+lean_object *l___private_Init_ShareCommon_0__ShareCommon_Internal_mkStateImpl(lean_object *f);
+
+static void bk_ok(lean_object *res, const char *what) {
+    if (lean_io_result_is_ok(res)) return;
+    fprintf(stderr, "contracts: %s failed\n", what);
+    exit(1);
+}
+
+/* A compaction (`compacted_region_save`, which runs object_compactor
+   over the graph, compact.cpp) to a file in the fixture's work
+   directory (CONTRACTS_WORK, which fixtures.sh sets to its directory
+   under /var/tmp and removes on exit; else /var/tmp), read back
+   (`compacted_region_read`): RES the region's objects from its root,
+   `r` those starting inside the region's buffer (module.cpp's region
+   constructor: its size at usize field 2, the root's offset in the
+   buffer at 4). */
+static void bk_compact(int refs) {
+    const char *dir = getenv("CONTRACTS_WORK");
+    char fn[4096];
+    snprintf(fn, sizeof fn, "%s/contracts-bk-XXXXXX", dir && *dir ? dir : "/var/tmp");
+    int fd = mkstemp(fn);
+    if (fd < 0) { fprintf(stderr, "contracts: mkstemp %s failed\n", fn); exit(1); }
+    close(fd);
+    lean_object *f = lean_mk_string(fn), *deps = lean_mk_empty_array();
+    lean_object *root = bkg_build();
+    bkg_begin(refs ? "compact.held" : "compact", root, refs);
+    /* the free log kept on across the save and the read-back, so that a
+       source node freed by either is reported */
+    lean_object *saved = lean_compacted_region_save(f, lean_box(0), root, deps, lean_box(0), 0);
+    if (!lean_io_result_is_ok(saved)) { unlink(fn); bk_ok(saved, "compacted_region_save"); }
+    lean_object *rd = lean_compacted_region_read(f, deps);
+    if (!lean_io_result_is_ok(rd)) { unlink(fn); bk_ok(rd, "compacted_region_read"); }
+    lean_object *pr = lean_io_result_get_value(rd);
+    lean_object *region = lean_ctor_get(pr, 1), *croot = lean_ctor_get(pr, 0);
+    bk_rlo = (uintptr_t)croot - lean_ctor_get_usize(region, 4);
+    bk_rhi = bk_rlo + lean_ctor_get_usize(region, 2);
+    int live = bkg_end(croot);
+    bk_rlo = bk_rhi = 0;
+    /* a read-back object at a nonzero count: the region's destruction
+       would free into it, so stop (the record above already fails) */
+    if (!bkg_rzero) {
+        fflush(stdout);
+        fprintf(stderr, "contracts: bkg: a compacted object at a nonzero count\n");
+        _exit(1);
+    }
+    lean_inc(region);
+    lean_dec(rd);
+    lean_dec(lean_compacted_region_free(region));
+    lean_dec(saved);
+    if (live) for (int i = 0; i <= refs; i++) lean_dec(root);
+    lean_dec(f);
+    lean_dec(deps);
+    unlink(fn);
+}
+
+/* The stateful max sharing (`State.shareCommon`, sharecommon_fn, whose
+   visit_string and visit_sarray allocate, sharecommon.cpp:188-211) at
+   `Lean.ShareCommon.objectFactory`: it consumes its argument, so the
+   fixture keeps a reference (and one more, `refs`); EXTRA the returned
+   state's objects. */
+static void bk_sharestate(int refs) {
+    lean_object *tc = l_Lean_ShareCommon_objectFactory;
+    lean_inc(tc);
+    lean_object *st = l___private_Init_ShareCommon_0__ShareCommon_Internal_mkStateImpl(tc);
+    lean_object *root = bkg_build();
+    bkg_begin(refs > 1 ? "sharestate.held" : "sharestate", root, refs);
+    lean_object *p = lean_state_sharecommon(tc, st, root);
+    int live = bkg_end2(lean_ctor_get(p, 0), lean_ctor_get(p, 1));
+    /* `bkgstate NAME SAME`: the returned state is the populated one: a
+       second call on an equal graph returns the first call's root
+       (SAME 1) */
+    lean_object *st2 = lean_ctor_get(p, 1);
+    lean_inc(st2);
+    lean_object *root2 = bkg_build();
+    lean_object *p2 = lean_state_sharecommon(tc, st2, root2);
+    printf("bkgstate %s %d\n", refs > 1 ? "sharestate.held" : "sharestate",
+           lean_ctor_get(p2, 0) == lean_ctor_get(p, 0));
+    lean_dec(p2);
+    lean_dec(p);
+    if (live) for (int i = 0; i < refs; i++) lean_dec(root);
+}
+
+/* The calls that need the library initialized, in a child forked at
+   the start of main: compacted_region_save writes the version that
+   `lean_initialize`'s library initialization sets
+   (get_short_version_string, library/util.cpp:40), State.shareCommon
+   needs a factory of the Lean library, and a spawned task the task
+   manager; the initialization runs only before
+   lean_io_mark_end_initialization (it registers options), which the
+   other records run after. The child runs `lean_initialize_minimal`
+   (initialize/init.cpp, in the default link's libleancpp: the `Lean`
+   package's own initializers skipped but for Lean.Util.ShareCommon's),
+   then these calls, its records sent through a pipe that `bk_children`
+   copies into this output. A child that does not exit 0, or a pipe or
+   wait failure, leaves a `bkg child ...` line, which contractcheck
+   rejects. */
+static int bk_fd = -1;
+static pid_t bk_pid;
+static void bk_fork(void) {
+    int fds[2];
+    if (pipe(fds) != 0) { fprintf(stderr, "contracts: pipe failed\n"); exit(1); }
+    fflush(stdout);
+    bk_pid = fork();
+    if (bk_pid < 0) { fprintf(stderr, "contracts: fork failed\n"); exit(1); }
+    if (bk_pid == 0) {
+        close(fds[0]);
+        if (dup2(fds[1], 1) < 0) _exit(2);
+        close(fds[1]);
+        lean_initialize_minimal();
+        if (!lean_io_result_is_ok(initialize_Lean_Util_ShareCommon(1))) _exit(3);
+        lean_io_mark_end_initialization();
+        bk_compact(0);
+        bk_compact(1);
+        bk_sharestate(1);
+        bk_sharestate(2);
+        /* a spawned task: lean_set_task_header's m_cs_sz = 0 over the
+           24-byte block alloc_task asks for (object.cpp:1238), on a
+           worker (a manager of two, not the synchronous fallback). The
+           free log stays off: the worker frees the task's closure and
+           implementation concurrently, and the record is of the
+           allocation alone (its FREES -, none logged); nothing writes
+           `logging` while the worker runs. */
+        lean_init_task_manager_using(2);
+        bk_main = pthread_self();
+        printf("bk kspawn - -");
+        bk_epoch = blk_now();
+        lean_object *t = lean_task_spawn_core(lean_alloc_closure((void *)bk_taskfn, 1, 0), 0, false);
+        int fresh = blk_seq(t) > bk_epoch;
+        /* its header read once the worker is done with it (lean_task_get
+           waits), not while the worker may write it */
+        lean_object *v = lean_task_get(t);
+        bk_print(t);
+        printf("@%c - - -\n", fresh ? '+' : '-');
+        /* `bktask WORKER VALUE`: the closure ran on another thread
+           (WORKER 1) and the task's value is its result (VALUE 1) */
+        printf("bktask %d %d\n", __atomic_load_n(&bk_onworker, __ATOMIC_ACQUIRE), v == lean_box(3));
+        lean_dec(t);
+        fflush(stdout);
+        _exit(0);
+    }
+    close(fds[1]);
+    bk_fd = fds[0];
+}
+static void bk_children(void) {
+    char buf[4096];
+    for (;;) {
+        ssize_t n = read(bk_fd, buf, sizeof buf);
+        if (n > 0) { fwrite(buf, 1, (size_t)n, stdout); continue; }
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) printf("bkg child read-failed %d\n", errno);
+        break;
+    }
+    close(bk_fd);
+    int st;
+    pid_t w;
+    while ((w = waitpid(bk_pid, &st, 0)) < 0 && errno == EINTR) { }
+    if (w != bk_pid) printf("bkg child wait-failed %d\n", errno);
+    else if (!WIFEXITED(st) || WEXITSTATUS(st) != 0)
+        printf("bkg child status %d.%d\n", WIFEXITED(st) ? WEXITSTATUS(st) : -1,
+               WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+}
+
+static void backing(void) {
+    static const int rcs[] = {1, 2, -1};
+    lean_object *xyz = bk_str(3, 4), *src = bk_sarr(1, 4, 4);
+    for (size_t i = 0; i < sizeof rcs / sizeof rcs[0]; i++) {
+        int rc = rcs[i];
+        /* strings: object.cpp:1663-1811, 2130-2155 */
+        BK("spush.room", bk_str(3, 8), rc, lean_string_push(A, 'x'));
+        BK("spush.full", bk_str(3, 4), rc, lean_string_push(A, 'x'));
+        BK("spush.wide", bk_str(3, 8), rc, lean_string_push(A, 0x10348));
+        BK("spushcold", bk_str(3, 8), rc, lean_string_push_cold(A, 'y'));
+        BKO1("sappend.room", bk_str(3, 16), rc, xyz, lean_string_append(A, xyz));
+        BKO1("sappend.full", bk_str(3, 4), rc, xyz, lean_string_append(A, xyz));
+        BK("sset.ascii", bk_str(5, 8), rc, lean_string_utf8_set(A, lean_box(1), 'Z'));
+        BK("sset.wide", bk_str(5, 8), rc, lean_string_utf8_set(A, lean_box(1), 0xe9));
+        BK("scopy", bk_str(3, 8), rc, lean_copy_string(A, 32));
+        BK("scopynl", bk_str(3, 8), rc, lean_copy_string_nonlinear(A, 32));
+        BK("stoutf8", bk_str(3, 8), rc, lean_string_to_utf8(A));
+        BKB("sextract", bk_str(5, 8), rc, lean_string_utf8_extract(A, lean_box(1), lean_box(3)));
+        BK("sfromutf8", bk_sarr(1, 3, 8), rc, lean_string_from_utf8_unchecked(A));
+        /* scalar arrays: object.cpp:2249-2395 */
+        BK("bcopy", bk_sarr(1, 3, 8), rc, lean_copy_sarray(A, 32));
+        BK("bcopynl", bk_sarr(1, 3, 8), rc, lean_copy_sarray_nonlinear(A, 32));
+        BK("bpush.room", bk_sarr(1, 3, 8), rc, lean_byte_array_push(A, 9));
+        BK("bpush.full", bk_sarr(1, 3, 3), rc, lean_byte_array_push(A, 9));
+        BK("fpush.room", bk_sarr(8, 2, 4), rc, lean_float_array_push(A, 1.5));
+        BK("fpush.full", bk_sarr(8, 2, 2), rc, lean_float_array_push(A, 1.5));
+        BKO1("bslice.room", bk_sarr(1, 3, 16), rc, src,
+             lean_byte_array_copy_slice(src, lean_box(0), A, lean_box(3), lean_box(4), 0));
+        BKO1("bslice.grow", bk_sarr(1, 3, 4), rc, src,
+             lean_byte_array_copy_slice(src, lean_box(0), A, lean_box(3), lean_box(4), 0));
+        BKO1("bslice.exact", bk_sarr(1, 3, 4), rc, src,
+             lean_byte_array_copy_slice(src, lean_box(0), A, lean_box(3), lean_box(4), 1));
+        BKO1("bslice.off", bk_sarr(1, 3, 4), rc, src,
+             lean_byte_array_copy_slice(src, lean_box(9), A, lean_box(0), lean_box(4), 0));
+        BK("bshrink", bk_sarr(1, 3, 8), rc, lean_byte_array_shrink(A, lean_box(1)));
+        BK("bdata", bk_sarr(1, 3, 8), rc, lean_byte_array_data(A));
+        BK("fdata", bk_sarr(8, 2, 4), rc, lean_float_array_data(A));
+        BK("bmk", bk_arr(3, 4), rc, lean_byte_array_mk(A));
+        BK("fmk", bk_floats(2), rc, lean_float_array_mk(A));
+        /* arrays: object.cpp:2424-2472, lean.h:1207 */
+        BK("acopy", bk_arr(3, 4), rc, lean_copy_expand_array(A, 0));
+        BK("acopy.exp", bk_arr(3, 4), rc, lean_copy_expand_array(A, 1));
+        BK("acopynl.exp", bk_arr(3, 4), rc, lean_copy_expand_array_nonlinear(A, 1));
+        BK("apush.room", bk_arr(3, 8), rc, lean_array_push(A, lean_box(9)));
+        BK("apush.full", bk_arr(3, 3), rc, lean_array_push(A, lean_box(9)));
+        BK("apop", bk_arr(3, 4), rc, lean_array_pop(A));
+        /* a closure's partial application: fix_args (apply.cpp:19), its
+           captured string carried into the new closure */
+        lean_object *cl = lean_alloc_closure((void *)bk_f3, 3, 1);
+        lean_closure_set(cl, 0, bk_str(3, 4));
+        BK("lapply", cl, rc, lean_apply_1(A, lean_box(2)));
+    }
+    /* calls without an object argument */
+    BK("smk.unchecked", NULL, 1, lean_mk_string_unchecked("abc", 3, 3));
+    BK("smk", NULL, 1, lean_mk_string("h\xc3\xa9llo"));
+    BK("smk.bytes", NULL, 1, lean_mk_string_from_bytes("a\xff" "b", 3));
+    BK("smk.list", NULL, 1, lean_string_mk(bk_list("abc")));
+    BK("smk.ascii", NULL, 1, lean_mk_ascii_string_unchecked("abc"));
+    BK("bmk.unchecked", NULL, 1, lean_mk_byte_array_unchecked("abc", 3));
+    BK("breplicate", NULL, 1, lean_byte_array_replicate(lean_box(5), 3));
+    BK("bmkempty", NULL, 1, lean_mk_empty_byte_array(lean_box(6)));
+    BK("amk", NULL, 1, lean_mk_array(lean_box(5), lean_box(1)));
+    BK("rmk", NULL, 1, lean_st_mk_ref(lean_box(0)));
+    /* a completed task: alloc_task(v)'s 24-byte block (object.cpp:1247) */
+    BK("kpure", NULL, 1, lean_task_pure(lean_box(0)));
+    lean_dec(xyz);
+    lean_dec(src);
+    /* graphs: deep copy (io.cpp:1721-1836) and the quick max sharing
+       (sharecommon.cpp:386-450, its visit_terminal reusing strings and
+       scalar arrays), both borrowing the root, at its counts 1 and 2 */
+    for (int refs = 0; refs <= 1; refs++) {
+        lean_object *root = bkg_build();
+        bkg_begin(refs ? "deepcopy.held" : "deepcopy", root, refs);
+        lean_object *res = lean_runtime_deep_copy(root);
+        bk_ok(res, "deep copy");
+        int live = bkg_end(lean_io_result_get_value(res));
+        lean_dec(res);
+        if (live) for (int i = 0; i <= refs; i++) lean_dec(root);
+        root = bkg_build();
+        bkg_begin(refs ? "share.held" : "share", root, refs);
+        lean_object *r = lean_sharecommon_quick(root);
+        live = bkg_end(r);
+        if (lean_is_scalar(r) || bk_live((uintptr_t)r)) lean_dec(r);
+        if (live) for (int i = 0; i <= refs; i++) lean_dec(root);
+    }
+    bk_children();
+}
+
 int main(void) {
+    bk_fork();
     lean_initialize_runtime_module();
     /* `Init` too, as every Lean program initializes it before its code
        runs: in v4.38.0-rc1 the big-number primitives are Lean code that
@@ -2846,5 +3599,6 @@ int main(void) {
             getcompleted(task, 't', modes[m]);
         }
     rcruns();
+    backing();
     return 0;
 }

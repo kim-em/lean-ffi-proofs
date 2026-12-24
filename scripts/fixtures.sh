@@ -26,6 +26,8 @@ tc=$(lake env printenv LEAN_SYSROOT 2>/dev/null || true)
 [ -n "$tc" ] || tc=$(dirname "$(dirname "$(elan which lean)")")
 cc=${CC:-cc}
 work=$(mktemp -d -p /var/tmp lean-object-model-fixtures.XXXXXX); trap 'rm -rf "$work"' EXIT
+# contracts.c writes its compaction files here, removed with it
+export CONTRACTS_WORK="$work"
 (cd fixtures && TMPDIR="$work" "$tc/bin/lean" -c "$work/Values.c" Values.lean)
 # The derived types: Values.lean's copy is the tests' (the instances are
 # derived there).
@@ -451,6 +453,88 @@ EOF2
 newwraps="-Wl,--wrap=_Znwm -Wl,--wrap=_ZnamRKSt9nothrow_t -Wl,--wrap=_ZnwmRKSt9nothrow_t"
 newwraps+=" -Wl,--wrap=_ZnamSt11align_val_t -Wl,--wrap=_ZnwmSt11align_val_t"
 newwraps+=" -Wl,--wrap=_ZnamSt11align_val_tRKSt9nothrow_t -Wl,--wrap=_ZnwmSt11align_val_tRKSt9nothrow_t"
+# And mi_malloc and lean_alloc_small_object_core, whose blocks the
+# fixture records for the bk and bkg records (the allocator's
+# `AllocView.blocks`, contracts.c `blk_size`).
+newwraps+=" -Wl,--wrap=mi_malloc -Wl,--wrap=lean_alloc_small_object_core"
+# The allocator entry points the link reaches (ASSUMED-BACKING-C). Every
+# archive of the toolchain's own (lib/lean) in leanc's link
+# (`leanc --print-ldflags`) is read with nm, failing when nm cannot read
+# one or finds no symbol in it, with a positive control (object.cpp's
+# mi_malloc). Outside mimalloc.cpp.o, which defines mimalloc and Lean's
+# small allocator, their only undefined mimalloc references are
+# mi_malloc, mi_free and mi_free_size (wrapped: the block log above),
+# mi_new_n (the runtime's C++ containers' storage, unlogged: a Lean
+# object allocated there would fail its backing check) and mi_collect.
+# So no other allocation or free entry point (mi_free_aligned, mi_cfree)
+# escapes the log, and no resize entry point (mi_realloc, mi_expand,
+# mi_rezalloc, mi_recalloc, mi_new_realloc and their variants), the only
+# calls that could keep a block's address while changing its size, is
+# called from outside mimalloc.cpp.o. Inside it, only its heap
+# profiler's buffer code (on_snapshot, mi_pb_len_field,
+# mi_pb_strings_intern: the profiler's own snapshot buffers) and the
+# resize entry points themselves have a relocation against one; Lean's own code there
+# (runtime/mimalloc.cpp, which calls mi_theap_malloc_small alone) is
+# covered by the independent review, as a resize inlined into a caller
+# leaves no relocation. libc's realloc is referenced only by
+# libcadical.a, on cadical's own storage; a Lean object is a mimalloc
+# block, which libc's realloc cannot take. Checked on x86-64 (the
+# relocation scan's function list is this toolchain build's).
+command -v nm >/dev/null && command -v objdump >/dev/null ||
+  { echo "alloc scan: needs nm and objdump"; exit 1; }
+link_libs=()
+for l in $("$tc/bin/leanc" --print-ldflags | tr ' ' '\n' | sed -n 's/^-l//p'); do
+  [ -f "$tc/lib/lean/lib$l.a" ] && link_libs+=("$tc/lib/lean/lib$l.a")
+done
+for l in leanrt leancpp Init; do
+  [[ " ${link_libs[*]} " == *" $tc/lib/lean/lib$l.a "* ]] || { echo "alloc scan: lib$l.a not in leanc's link"; exit 1; }
+done
+# each archive's undefined references as `ARCHIVE:MEMBER: SYMBOL`
+undef_refs() {
+  local f
+  for f in "$@"; do
+    nm -A "$f" > "$work/nm.txt" 2>"$work/nm.err" || { echo "alloc scan: nm cannot read $f" >&2; return 1; }
+    [ -s "$work/nm.txt" ] || { echo "alloc scan: no symbols in $f" >&2; return 1; }
+    awk '$(NF-1) == "U" { print $1, $NF }' "$work/nm.txt"
+  done
+}
+mi_allowed='^(mi_malloc|mi_free|mi_free_size|mi_new_n|mi_collect)$'
+mi_bad() { awk -v ok="$mi_allowed" '$2 ~ /^_?mi_/ && $2 !~ ok' "$1"; }
+libc_bad() { awk '$2 ~ /^(realloc|reallocf|reallocarray)$/ && $1 !~ /\/libcadical\.a:/' "$1"; }
+undef_refs "${link_libs[@]}" > "$work/undef.txt"
+grep -q "/libleanrt\.a:object\.cpp\.o: mi_malloc$" "$work/undef.txt" ||
+  { echo "alloc scan: no positive control (object.cpp's mi_malloc)"; exit 1; }
+found=$(mi_bad "$work/undef.txt"; libc_bad "$work/undef.txt")
+[ -z "$found" ] || { echo "alloc scan: references outside the logged entry points:"; echo "$found"; exit 1; }
+resize_sym='(mi_(realloc|reallocn|reallocf|reallocarr|reallocarray|rezalloc|recalloc|expand)|mi_new_(realloc|reallocn)|mi_heap_(realloc|reallocn|reallocf|rezalloc|recalloc)|_mi_heap_realloc_zero)'
+resize_callers() {
+  objdump -dr "$1" | awk -v re="$resize_sym" '
+    /^[0-9a-f]+ <.*>:$/ { fn = $2 }
+    /R_(X86_64|AARCH64)_/ { s = $NF; sub(/[-+]0x[0-9a-f]+$/, "", s)
+      if (s ~ ("^" re "(_aligned(_at)?)?$") && fn !~ ("^<" re "(_aligned(_at)?)?>:$")) print fn }' | sort -u
+}
+(cd "$work" && "$tc/bin/llvm-ar" x "$tc/lib/lean/libleanrt.a" mimalloc.cpp.o)
+callers=$(resize_callers "$work/mimalloc.cpp.o")
+want='<_ZL11on_snapshotP13mi_profiler_s>:
+<_ZL15mi_pb_len_fieldP11mi_pb_buf_tjPKvm>:
+<_ZL20mi_pb_strings_internP15mi_pb_strings_tPKc>:'
+[ "$callers" = "$want" ] || { echo "alloc scan: mimalloc.cpp.o's callers of a resize entry point:"; echo "$callers"; exit 1; }
+# its self-test: an object calling mi_realloc, mi_free_aligned and libc's
+# realloc is reported by each check, and a file nm cannot read fails
+printf '%s\n' '#include <stddef.h>' 'void *mi_realloc(void *, size_t); void mi_free_aligned(void *, size_t);' \
+  'void *realloc(void *, size_t);' \
+  'void *rz(void *p) { mi_free_aligned(p, 16); return realloc(mi_realloc(p, 64), 8); }' > "$work/rz.c"
+"$cc" -std=gnu17 -O1 -c "$work/rz.c" -o "$work/rz.o"
+undef_refs "$work/rz.o" > "$work/undef-rz.txt"
+[ "$(mi_bad "$work/undef-rz.txt" | awk '{print $2}' | sort | tr '\n' ' ')" = "mi_free_aligned mi_realloc " ] ||
+  { echo "alloc scan self-test: rz's mimalloc references were not reported"; exit 1; }
+[ "$(libc_bad "$work/undef-rz.txt" | awk '{print $2}')" = "realloc" ] ||
+  { echo "alloc scan self-test: rz's realloc was not reported"; exit 1; }
+[ "$(resize_callers "$work/rz.o")" = "<rz>:" ] ||
+  { echo "alloc scan self-test: rz's call of mi_realloc was not found"; exit 1; }
+if undef_refs "$work/rz.c" >/dev/null 2>&1; then
+  echo "alloc scan self-test: a file nm cannot read was not reported"; exit 1
+fi
 # contracts.c is compiled with unwind tables: a caught failure's
 # exception unwinds through its callbacks (mark_mt_fn, mark_per_fn) to
 # the catching frame, which a host compiler defaulting to no tables
@@ -1018,6 +1102,185 @@ tgetres|tget t 1: returned s11
 tgetfree|tget t 1: frees 1.-
 tgetvalue|tget t 1: the value changed
 taskimp|taskget s 1: the object is not ObjAt its bytes
+MUT
+# ASSUMED-BACKING-C: each backing check must be reported by its own
+# diagnostic, on the record it is about.
+python3 -I - "$work" <<'PY'
+import sys
+work = sys.argv[1]
+lines = open(f"{work}/contracts.txt").read().split("\n")
+def mutate(name, prefix, i, g):
+    out, done = [], False
+    for l in lines:
+        if not done and l.startswith(prefix):
+            ps = l.split(" "); m = g(ps[i], ps); assert m != ps[i], name
+            ps[i] = m; l = " ".join(ps); done = True
+        out.append(l)
+    assert done, name
+    open(f"{work}/cmut-{name}.txt", "w").write("\n".join(out))
+# a description's fields (K.RC.E.SZ.CAP.BLK.U) k set by g
+def d(g, *ks):
+    return lambda p, ps=None: ".".join(g(x) if j in ks else x for j, x in enumerate(p.split(".")))
+def item(n, g):
+    return lambda p, ps=None: ",".join(g(x) if j == n else x for j, x in enumerate(p.split(",")))
+def side(n, g):
+    return lambda p: "/".join(g(x) if j == n else x for j, x in enumerate(p.split("/")))
+def plus8(x):
+    return format(int(x, 16) + 8, "x")
+def const(v):
+    return lambda p, ps=None: v
+# a bk result's description, its freshness suffix (@+ or @-) kept
+def res(g):
+    def f(p, ps=None):
+        dsc, rest = p.split("@", 1)
+        return g(dsc) + "@" + rest
+    return f
+# the result off its block, a survivor's capacity changed with its
+# backing kept, its block changed, its backing lost, a ref off a block,
+# a wrong free size, an argument surviving a call that frees it, a sized
+# free of another block, an argument not backed at entry, a new result
+# where the call works in place, a reached object off its block, a
+# borrowed operand's capacity changed, a result at count 0, a count the
+# fixture does not run
+mutate("bkblk", "bk spush.full t.1.", 4, res(d(plus8, 5)))
+mutate("bkcap", "bk spush.room t.1.", 3, d(plus8, 4, 5, 6))
+mutate("bkblock", "bk spush.room t.1.", 3, d(plus8, 5, 6))
+mutate("bkbacking", "bk spush.room t.1.", 3, d(const("-"), 6))
+mutate("bkheap", "bk rmk - ", 4, res(d(const("-"), 5)))
+mutate("bkfreesz", "bk spush.full t.1.", 7, lambda p, ps: p.replace("0." + p.split(".")[1], "0." + plus8(p.split(".")[1]), 1))
+mutate("bksurvive", "bk spush.full t.1.", 3, lambda p, ps: ps[2])
+mutate("bkother", "bk spush.room t.1.", 7, const("?.18"))
+mutate("bkseed", "bk spush.room t.1.", 2, d(const("-"), 5))
+mutate("bkres", "bk spush.room t.1.", 4, lambda p, ps: ps[2] + "@+")
+mutate("bkkid", "bk fdata s.1.", 5, item(0, d(const("-"), 5)))
+mutate("bkop", "bk bslice.room s.1.", 6, item(0, side(1, d(plus8, 4, 5, 6))))
+mutate("bkzero", "bk rmk - ", 4, res(d(const("0"), 1)))
+mutate("bkcase", "bk spush.room t.1.", 2, d(const("3"), 1))
+# the bkg records (fields: 2 SRC, 3 RES, 4 EXTRA, 5 FREES): a compacted
+# object at a nonzero count, a deep-copy
+# source's capacity changed, a copy off its block, a max sharing's array
+# with its children swapped, a deep copy returning a source node, a
+# compacted object outside the region, a copy at count 0, a source freed
+mutate("bkgcompact", "bkg compact ", 3, item(0, d(const("1"), 1)))
+mutate("bkgsrc", "bkg deepcopy ", 2, item(1, side(1, d(plus8, 4, 5, 6))))
+mutate("bkgres", "bkg deepcopy ", 3, item(1, d(plus8, 5)))
+mutate("bkgtopo", "bkg share ", 3, item(2, lambda x: x.replace(">1+3", ">3+1")))
+mutate("bkgid", "bkg deepcopy ", 3, item(1, lambda x: x.replace("@+", "@n1")))
+mutate("bkgregion", "bkg compact ", 3, item(0, lambda x: x.split("@")[0] + "@->" + x.split(">", 1)[1]))
+mutate("bkgzero", "bkg deepcopy ", 3, item(0, d(const("0"), 1)))
+mutate("bkgfree", "bkg deepcopy ", 5, const("0.-"))
+# an in-place result at count 0, a missing operand, missing reached
+# objects, a slice's exact growth doubled, a quick sharing's string
+# copied, a held root at count 1, a returned state object off its block
+mutate("bkcount", "bk spush.room t.1.", 3, d(const("0"), 1))
+mutate("bkopmissing", "bk bslice.room s.1.", 6, const("-"))
+mutate("bkkidmissing", "bk fdata s.1.", 5, const("-"))
+mutate("bkarm", "bk bslice.exact s.1.", 4,
+       res(lambda p: ".".join({4: "e", 5: "26", 6: "28"}.get(j, x) for j, x in enumerate(p.split(".")))))
+mutate("bkgshareid", "bkg share ", 3, item(1, lambda x: x.replace("@n1", "@+")))
+mutate("bkgroot", "bkg deepcopy.held ", 2, item(0, lambda x: x.replace("c.2.", "c.1.")))
+def first_counted(p, ps=None):
+    xs = p.split(",")
+    k = next(j for j, x in enumerate(xs) if x.split(".")[1] != "0")
+    xs[k] = d(const("-"), 5)(xs[k])
+    return ",".join(xs)
+mutate("bkgstate", "bkg sharestate ", 4, first_counted)
+# a survivor's count not the call's, a result block that predates the
+# call, a result's element size changed, a deep copy's scalar slot
+# dropped, a copy that predates the call, a returned state that does not
+# share a second call's result, a spawned task run inline
+mutate("bkaftercount", "bk bslice.off s.2.", 3, d(const("1"), 1))
+mutate("bkfresh", "bk spush.full t.1.", 4, lambda p, ps: p.replace("@+", "@-"))
+mutate("bke", "bk fmk a.1.", 4, res(d(const("1"), 2)))
+mutate("bkgslot", "bkg deepcopy ", 3, item(4, lambda x: x.replace(">sb", ">-")))
+mutate("bkgfresh", "bkg deepcopy ", 3, item(0, lambda x: x.replace("@+", "@-")))
+mutate("bkgstatesame", "bkgstate sharestate ", 2, const("0"))
+mutate("bktask", "bktask ", 1, const("0"))
+# a spawned task single-threaded, a float box of one word, a closure's
+# capture not reached, a compacted string's capacity changed, a
+# compacted root past its region, a borrowed root left one reference
+# short, a returned state object at count 0, a size past the bound
+mutate("bkspawnrc", "bk kspawn ", 4, res(d(const("1"), 1)))
+mutate("bkfbox", "bk fdata s.1.", 5, item(0, d(const("8"), 3)))
+mutate("bkcapture", "bk lapply l.1.", 5, const("-"))
+mutate("bkgcap", "bkg compact ", 3, item(1, d(const("8"), 4)))
+mutate("bkgroom", "bkg compact ", 3, item(0, lambda x: x.split("@")[0] + "@r1>" + x.split(">", 1)[1]))
+mutate("bkgrootafter", "bkg deepcopy.held ", 2, item(0, side(1, d(const("1"), 1))))
+mutate("bkgstate0", "bkg sharestate ", 4, item(0, d(const("0"), 1)))
+mutate("bkbound", "bk spush.room t.1.", 2, d(const("200000"), 3, 4))
+# the coverage: a case's record at one count missing, the spawned
+# task's value record missing, a second-call record missing, a graph
+# record replaced by the forked child's failure line
+def lineset(name, prefix, new):
+    out, done = [], False
+    for l in lines:
+        if not done and l.startswith(prefix):
+            done = True
+            if new is None: continue
+            l = new
+        out.append(l)
+    assert done, name
+    open(f"{work}/cmut-{name}.txt", "w").write("\n".join(out))
+lineset("covbk", "bk spush.room t.-1.", None)
+lineset("covtask", "bktask ", None)
+lineset("covstate", "bkgstate sharestate.held ", None)
+lineset("covchild", "bkg compact ", "bkg child status 1.0")
+PY
+while IFS='|' read -r m want; do
+  if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1); then
+    echo "contracts self-test: the $m mutation was not reported"; exit 1
+  fi
+  grep -qF "contractcheck: $want" <<<"$out" ||
+    { echo "contracts self-test: the $m mutation was not reported as: $want"; exit 1; }
+done <<'MUT'
+bkblk|bk spush.full: the result is not allocator-backed
+bkcap|bk spush.room: the argument's capacity changed
+bkblock|bk spush.room: the argument's block changed
+bkbacking|bk spush.room: the argument's backing lost
+bkheap|bk rmk: the result is not allocator-backed
+bkfreesz|bk spush.full: the argument's frees
+bksurvive|bk spush.full: the argument survives, expected freed
+bkother|bk spush.room: a sized free of another block
+bkseed|bk spush.room: the argument is not allocator-backed before the call
+bkres|bk spush.room: the result t, expected =
+bkkid|bk fdata: reached object 1 is not allocator-backed
+bkop|bk bslice.room: operand 1's capacity changed
+bkzero|bk rmk: the result at count 0, expected 1
+bkcase|bk spush.room: no such case at count 3
+bkgcompact|bkg compact: result object 0 at count 1
+bkgsrc|bkg deepcopy: node 1's capacity changed
+bkgres|bkg deepcopy: result object 1 is not allocator-backed
+bkgtopo|bkg share: the result graph
+bkgid|bkg deepcopy: result object 1 is n1
+bkgregion|bkg compact: result object 0 is -, expected r
+bkgzero|bkg deepcopy: result object 0 at count 0
+bkgfree|bkg deepcopy: node 0 is freed
+bkcount|bk spush.room: the argument's count after the call 0, expected 1
+bkopmissing|bk bslice.room: operands [], expected [s]
+bkkidmissing|bk fdata: reached objects [], expected [c.0.10, c.0.10]
+bkarm|bk bslice.exact: the result's size and capacity 7 14, expected 7 7
+bkgshareid|bkg share: result object 1 is +, expected n1
+bkgroot|bkg deepcopy.held: the root at count 1, expected 2
+bkgstate|bkg sharestate: returned state object 0 is not allocator-backed
+bkaftercount|bk bslice.off: the argument's count after the call 1, expected 2
+bkfresh|bk spush.full: the result's block was not allocated by the call
+bke|bk fmk: the result's E 1, expected 8
+bkgslot|bkg deepcopy: the result graph
+bkgfresh|bkg deepcopy: result object 0 is -, expected +
+bkgstatesame|bkgstate sharestate: the returned state does not give a second call the first call's root
+bktask|bktask: on a worker 0
+bkspawnrc|bk kspawn: the result at count 1, expected -1
+bkfbox|bk fdata: reached objects [c.0.8, c.0.10], expected [c.0.10, c.0.10]
+bkcapture|bk lapply: reached objects [], expected [t.3.4]
+bkgcap|bkg compact: the result graph
+bkgroom|bkg compact: result object 0's extent 40 past the region's 1 bytes
+bkgrootafter|bkg deepcopy.held: the root's count after the call 1, expected 2
+bkgstate0|bkg sharestate: returned state object 0 at count 0
+bkbound|bad line bk spush.room
+covbk|no bk spush.room record at count -1
+covtask|no record starting bktask 
+covstate|no record starting bkgstate sharestate.held 
+covchild|unparsed line bkg child status 1.0
 MUT
 # A raw word in a surviving array argument equal to a node's checker
 # address must be reported, not taken for that node.
