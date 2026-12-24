@@ -5017,7 +5017,10 @@ and its exit are on main.
   state that scope, citing source lines (`TempRunOn`'s row describes a
   run generic in its writer family, whose consumers today are the same
   calls); and this item is the trigger for any consumer outside it. The
-  scalar fill's own embedding is OP3-5-WRITERS'. A consumer check found
+  scalar fill's own embedding is OP3-5-WRITERS': done for `toDecimal`'s
+  split path (OP3-5-WRITERS-DEC, `LeanObjectModel/DecEmbed.lean` over
+  `LeanObjectModel/DecGrammar.lean`, with `ScalarFillLab`), the gcd
+  loop's next (OP3-5-WRITERS-GCD). A consumer check found
   every current consumer is a big-number call, so the park is not built
   now. The design is in docs/design/temprunspark.md: a pointer-writer
   family for `TempRunOn`'s writer parameter, with trusted labels
