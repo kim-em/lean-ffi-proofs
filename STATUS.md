@@ -5574,17 +5574,17 @@ and its exit are on main.
   invariant) is an obligation of TEMPRUNS-WRITERS' exit condition",
   and the decimal path is one of the surveyed calls. So this item is
   required for milestone 5, not optional. Exit condition: a
-  `DecTraceOn.holders_charged` stating the provenance parts that apply:
-  (1) at every cut, every reference to `a` in a tracked holder is
-  charged to a retain logged in that cut's prefix of the matched log
-  and not yet spent by a logged drop; and (3) the result's reference
-  stays outside those holders. For the decimal path (3) is the plain
-  case: the result is a fresh string (`DecReturn`), not a reference to
-  `a` acquired for a shared result, and it is stated so that the
-  theorem has the gcd one's shape. Part (2), aliased operand slots each
-  charged, does not apply: the decimal path has one operand, and each
-  pair it builds holds `a` beside a slot that is not `a` (`.adoptPair`'s
-  arms in `LeanObjectModel/DecGrammar.lean`), so no two slots alias. Taken up after OP3-5-WRITERS-GCD's `holders_charged`, reusing
+  `DecTraceOn.holders_charged` stating the provenance part that
+  applies: (1) at every cut, every reference to `a` in a tracked holder
+  is charged to a retain logged in that cut's prefix of the matched log
+  and not yet spent by a logged drop. Part (2), aliased operand slots
+  each charged, does not apply: the decimal path has one operand, and
+  each pair it builds holds `a` beside a slot that is not `a`
+  (`.adoptPair`'s arms in `LeanObjectModel/DecGrammar.lean`), so no two
+  slots alias. Part (3), a shared result's reference kept outside those
+  holders, does not apply: the decimal result is a fresh string
+  (`DecReturn`), with no retained reference to `a`, so there is no
+  heap result to keep outside the holders. Taken up after OP3-5-WRITERS-GCD's `holders_charged`, reusing
   that proof's shape.
 - DEC-RENDER-COLD (owner: Interference). `DecTraceOn` reads the warm
   path: `Nat.reprFast`'s lazy globals initialized (its once cells,
