@@ -34,7 +34,8 @@ What a match supplies, for the call (thread `C.tid`, one incarnation):
 - between two frozen counts, a block's at most one write
   (`frozenWrites`): a drop or an unchecked increment leaves a frozen count
   unchanged (`RC.decRefCold`'s never-freed arm, `RC.incRefN`'s stuck arm),
-  so a block's write there is its one landing; a block between shared,
+  so a block's write there is its one RMW (a landing or a release's
+  commit); a block between shared,
   unfrozen counts may make several (a whole drop's cascade), and is not
   constrained;
 - each call check's record (`record`): its actor, lifetime and amount, its
@@ -100,12 +101,19 @@ arm, `rc ≤ LEAN_RC_STICKY_DROP`, leaves the count) and no unchecked
 increment does (`RC.incRefN`'s last arm, the count not unstuck), so a
 whole drop's cascade, a whole copy (`PrimX.copyArray`, `PrimX.arrayEnsure`:
 the exclusive branch, `rc = 1`, moves its slots with no increment; the
-shared branch's guard, no unfrozen shared element, `GState.SharedLive`,
-leaves a frozen element's increment a no-op) and a checked add's failed
-test write nothing there; a write at a frozen count is a landing, one per
-block (`CallImage`, `EnvImage`). Under one write per frozen-endpoint
-block, a wrapping write cannot sit between frozen endpoints: a wrap
-changes the count's sign. -/
+nonexclusive branch's guard excludes unfrozen shared elements,
+`GState.SharedLive`, and a frozen element's increment is a no-op by
+`RC.incRefN` itself) and a checked add's failed test write nothing there.
+A write at a frozen count is one runtime RMW per block (`CallImage`,
+`EnvImage`): a checked add's landing (`CheckedLand`, `RawLand`), or an
+already-checked release's commit (`PendStepX.relCommit`, the deletion scan's
+`scanCommit`, a cleanup's spend). One `CheckedLand` may be modelled
+through several internal count updates (a pass and a corrective skip),
+but it is one `fetch_sub`, one modification. A wrapping write cannot sit
+between frozen endpoints: a well-formed ticket subtracts at most
+`LEAN_RC_INC_MAX` from a shared count, above `LEAN_RC_STUCK_ST =
+INT_MIN + LEAN_RC_INC_MAX`, so it does not underflow, and a release's
+commit raises a negative count. -/
 structure CallWitnessMatch (C : Context) (h : History) (w : C11Witness) where
   /-- The call's incarnation. -/
   incarnation : Nat

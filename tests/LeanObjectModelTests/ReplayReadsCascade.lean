@@ -36,9 +36,11 @@ once per slot of what it frees: several writes in one block.
     other fields accept the two-write block in a real run with a call
     check and landing:
     - `cut`, `sameLife`, `modMono`;
-    - the call's `check`, `land`, `pair` and `exitOpen`, which are not
-      vacuous: there is one call check, at block 1, and its landing, at
-      block 2.
+    - the call's `check`, `land` and `pair`: there is one call check, at
+      block 1, and its landing, at block 2. `pair` holds by the constant
+      record map, as there is one record. `exitOpen` is vacuous here,
+      since the check is followed by its landing; `ReplayReads`'s
+      `prefix_open` exercises it.
 - **Cut to cut** (`cascadeStep`, `cascade_admitted`): the same cascade on
   a heap of the parent and the child alone, `-3` to `-1`. It is a
   `PrimX.decRef` step whose states the history's cuts match, matched for
