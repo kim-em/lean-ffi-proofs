@@ -69,7 +69,7 @@ against the word (`GState.StartsSized`), but `SeqT` does not order it
 against the mark's write, so an own update setting the mark between the
 adoption and the start is admitted there. Compiled code reaches
 `lean_alloc_array` only at size 0 (`lean_mk_empty_array_with_capacity`,
-lean.h:1105-1110), so `OwnStepM`'s whole primitives need no such form. No step of the call closes a passed test's record
+lean.h:1108-1111), so `OwnStepM`'s whole primitives need no such form. No step of the call closes a passed test's record
 without its add. That the call's own landing follows its check with only
 other threads' steps between, and that its writers' steps come in the
 runtime's order, is the run's (`GRunS`); which writers are the call's
