@@ -139,6 +139,7 @@ public import LeanObjectModel.DecUnshared
 public import LeanObjectModel.GcdGrammar
 public import LeanObjectModel.GcdFacts
 public import LeanObjectModel.GcdInv
+public import LeanObjectModel.GcdWord
 public import LeanObjectModel.ReplayReads
 public import LeanObjectModel.SizedHeadroom
 public import LeanObjectModel.SelectedExecution

@@ -717,6 +717,23 @@ LedgerClean
   gcdT
   gcdLive
   GcdInvCore
+  # OPSPLIT 3, OP3-5-WRITERS-GCD: the gcd call's word facts, proof devices, GcdWord.lean
+  gcdSplitOK
+  GcdAct.half
+  gcdSplitAt
+  gcdW
+  GcdAct.delim
+  gcdSufN
+  GcdAct.plain
+  GcdAct.calm
+  GcdAct.trig
+  GcdSegOK
+  GcdLoopW
+  GcdWordShape
+  gcdSuf
+  gcdPHead
+  GcdDivActs
+  GcdEv.calmEv
   # OPSPLIT 3, REPLAY-READS: the replay-witness correspondence, a premise, ReplayReads.lean
   EpisodeReplay.CallWitnessMatch
   EpisodeReplay.CallWitnessMatch.actor
