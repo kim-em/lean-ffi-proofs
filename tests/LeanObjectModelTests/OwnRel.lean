@@ -78,10 +78,10 @@ abbrev SD : Int := Layout.rcStickyDrop
 theorem checkR : OwnRel A 0 hf [] (.check 0x40 (SD + 1)) (fun _ => 0) (fun _ => 0)
     (st (g (SD + 1) []) m₀)
     ⟨{ g (SD + 1) [] with pend := [.release 0 0x40] }, m₁, fun _ => False, fun _ => False⟩ :=
-  OwnRel.check_avail (o := RelySteps.box (SD + 1)) (by decide) (by simp [GState.releasers, g])
+  OwnRel.check_avail (o := RelySteps.box (SD + 1)) (by decide) (by simp [GState.releasers, st, g])
     List.not_mem_nil rfl (word (SD + 1) (by unfold RcRange; decide)) (by decide) (by decide)
     (by decide) (.root (.inl (by simp [st, m₀, heldOf]))) (GState.callIdle_nil rfl)
-    (fun w hw => by simp [GState.writers, g] at hw)
+    (fun _ _ => List.not_mem_nil)
 
 /-- The check's index is the count its test read. -/
 theorem checkR_read : ∃ o, (g (SD + 1) []).V.heap 0x40 = some o ∧ o.1.rc = SD + 1 :=
@@ -113,7 +113,7 @@ unchanged. -/
 theorem commitR : OwnRel A 0 hf [] (.commit 0x40) (single 0x40) (fun _ => 0)
     (st (g SD [.release 0 0x40]) m₁)
     ⟨{ g SD [.release 0 0x40] with V := Vw (SD + 1) gx, rd := setRcBytes (rdR SD) (SD + 1),
-        held := fun q => heldOf [(0x40, 3)] q - single 0x40 q, pend := [] },
+                                   held := (fun q => heldOf [(0x40, 3)] q - single 0x40 q), pend := [] },
       m₁, fun _ => False, fun _ => False⟩ :=
   OwnRel.commit_avail (o := RelySteps.box SD) (List.mem_singleton_self _) (by decide)
     List.not_mem_nil rfl (by decide) (by decide) (word SD (by unfold RcRange; decide))
@@ -122,7 +122,7 @@ theorem commitR : OwnRel A 0 hf [] (.commit 0x40) (single 0x40) (fun _ => 0)
 /-- The landing records no skip: the ledger stays empty. -/
 theorem commitR_ledger :
     ({ g SD [.release 0 0x40] with V := Vw (SD + 1) gx, rd := setRcBytes (rdR SD) (SD + 1),
-        held := fun q => heldOf [(0x40, 3)] q - single 0x40 q, pend := [] } : GState).L = [] := rfl
+                                   held := (fun q => heldOf [(0x40, 3)] q - single 0x40 q), pend := [] } : GState).L = [] := rfl
 
 theorem commitR_held : heldOf [(0x40, 3)] 0x40 - single 0x40 0x40 + 1 = heldOf [(0x40, 3)] 0x40 :=
   (OwnRel.commit_held commitR).1
@@ -183,10 +183,10 @@ theorem check_stale : OwnRel A 0 hf [] (.check 0x40 (-4)) (fun _ => 0) (fun _ =>
     ⟨{ g (-4) [.staleCheck 0 0x40] with pend := [.release 0 0x40, .staleCheck 0 0x40] }, m₁,
       fun _ => False, fun _ => False⟩ :=
   OwnRel.check_avail (o := RelySteps.box (-4)) (by decide)
-    (by simp [GState.releasers, g, PendingOp.releaser?]) List.not_mem_nil rfl
+    (by simp [GState.releasers, st, g, PendingOp.releaser?]) List.not_mem_nil rfl
     (countWord_Vw (-4) gx gx_extent (by unfold RcRange; decide)) (by decide) (by decide)
     (by decide) (.root (.inl (by simp [st, m₀, heldOf]))) (GState.callIdle_nil rfl)
-    (fun w hw => by simp [GState.writers, g, PendingOp.writer?] at hw)
+    (fun _ _ => List.not_mem_nil)
 
 /-- **That check fails `seqCheck`**: the increment check's count stays. -/
 theorem stale_rejected :
@@ -304,8 +304,8 @@ def sF (rd : ByteReader) (pend : List PendingOp) : RunState :=
 it is, the box freed. -/
 theorem final_ok : ∃ rd, VF.WF A rd ∧ ∃ L₂, OwnRel A 0 hf [] (.final 0x40) (single 0x40) (fun _ => 0)
     (sF rd [.release 0 0x40])
-    ⟨{ (sF rd [.release 0 0x40]).g with V := VF', rd := rd, held := fun q => heldF q - single 0x40 q,
-        L := [] ++ L₂, pend := [] }, fun _ => 0, fun _ => False, fun _ => False⟩ := by
+    ⟨{ (sF rd [.release 0 0x40]).g with V := VF', rd := rd, held := (fun q => heldF q - single 0x40 q),
+                                        L := [] ++ L₂, pend := [] }, fun _ => 0, fun _ => False, fun _ => False⟩ := by
   obtain ⟨rd, hV⟩ := wfF
   exact ⟨rd, hV, OwnRel.final_avail (o := RelySteps.box (-1)) (List.mem_singleton_self _) rfl
     (by decide) (preF hV) (coldF rd) (GState.callIdle_nil rfl)⟩

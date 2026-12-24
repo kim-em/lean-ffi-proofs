@@ -420,8 +420,8 @@ theorem commit_avail {s : RunState} {a : Nat} {o : Obj} {V' : AllocView} {rd' : 
     (word : CountWordAt A s.g.V s.g.rd a) (apart : s.g.V.CountApart a)
     (update : RcUpdate (fun rc => rc + 1) a s.g.V s.g.rd V' rd') (idle : s.g.CallIdle) :
     OwnRel A tid hf W (.commit a) (single a) (fun _ => 0) s
-      ⟨{ s.g with V := V', rd := rd', held := fun q => s.g.held q - single a q,
-          pend := s.g.pend.erase (.release tid a) }, s.mine, s.mineTok, s.hfTok⟩ :=
+      ⟨{ s.g with V := V', rd := rd', held := (fun q => s.g.held q - single a q),
+                  pend := s.g.pend.erase (.release tid a) }, s.mine, s.mineTok, s.hfTok⟩ :=
   .commit rec heldA notD obj lo hi word apart update rfl rfl rfl rfl rfl rfl rfl rfl rfl idle rfl rfl
 
 /-- **A final landing is available** at the call's record on a target at
@@ -433,8 +433,8 @@ theorem final_avail {s : RunState} {a : Nat} {o : Obj} {V' : AllocView} {rd' : B
     (pre : DropPreGlobal A s.g.held (single a) s.g.L s.g.D a s.g.V s.g.rd)
     (cold : DecRefCold a s.g.V s.g.rd (.ok (V', rd'))) (idle : s.g.CallIdle) :
     ∃ L₂, OwnRel A tid hf W (.final a) (single a) (fun _ => 0) s
-      ⟨{ s.g with V := V', rd := rd', held := fun q => s.g.held q - single a q,
-          L := s.g.L ++ L₂, pend := s.g.pend.erase (.release tid a) }, s.mine, s.mineTok,
+      ⟨{ s.g with V := V', rd := rd', held := (fun q => s.g.held q - single a q),
+                  L := s.g.L ++ L₂, pend := s.g.pend.erase (.release tid a) }, s.mine, s.mineTok,
         s.hfTok⟩ := by
   have hroot : ∀ o', s.g.V.heap a = some o' → o'.1.rc = 1 ∨ o'.1.rc < 0 :=
     fun o' ho' => by rw [obj] at ho'; cases ho'; exact .inr (by omega)
@@ -459,7 +459,7 @@ theorem RelFrame.not_delTag {tid a : Nat} {s s₁ : RunState} {d : DelRun}
   fun hf => by
   have := (hf a).2.1
   rw [h] at this
-  simp [List.countP_cons, hd] at this
+  simp [hd] at this
 
 /-- **An edge that tags a failed marking's cleanup for the call breaks
 `RelFrame`.** -/
@@ -468,7 +468,7 @@ theorem RelFrame.not_markTag {tid a : Nat} {s s₁ : RunState} {r : Marking}
   fun hf => by
   have := (hf a).2.2
   rw [h] at this
-  simp [List.countP_cons, hr] at this
+  simp [hr] at this
 
 /-- **An edge that opens a release of the call's breaks `RelFrame`.** -/
 theorem RelFrame.not_open {tid a : Nat} {s s₁ : RunState}
