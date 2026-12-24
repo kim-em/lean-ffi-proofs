@@ -13,8 +13,12 @@ import LeanObjectModelTests.OP3Writers
 premises other than the trace, met on one concrete state, and the other
 threads' step lemma it rests on (`OtherStepT.unshared_keep`) applied to a
 real step that changes the state. Not a full trace (no `DecTraceOn` is
-built: its entry asks a split-size argument).
-- **The premises hold together** (`premises`): the argument `a` at
+built, DEC-TRACE-WITNESS in STATUS.md): `a` here is a box standing in for
+the argument, which `DecEntry` asks to be a big `Nat` (`IsNat`, not a
+scalar, of at least `decSplitDigits` limbs). So the test shows the
+premises consistent together and `unshared_keep` not vacuous, not that
+they hold alongside a trace.
+- **The premises hold together** (`premises`): `a` at
   `0x100`, a count-1 box, protected (`Q a`) and held by the caller alone
   (`0 < hf a`, the call holding none); another thread's count-1 box at
   `0x40`; the discipline at no writer of the call's (`DisciplineS … []`,
@@ -23,6 +27,9 @@ built: its entry asks a split-size argument).
   (`env`, `lean_inc_ref`, `0x40` from 1 to 2), and `unshared_keep` keeps
   `a`'s heap entry across it while the step changes `0x40`'s
   (`env_keeps`).
+- **The caller's reference is what keeps it** (`env_moves_unheld`): the
+  same step changes `0x40`, unshared at a positive count but held by
+  neither the call nor its caller (`hf 0x40 = 0`).
 -/
 
 namespace LeanObjectModelTests.DecUnshared
@@ -46,7 +53,9 @@ abbrev B : Obj := RelySteps.box 1
 /-- Before: both boxes at count 1, `0x40` the other thread's, `0x100` the caller's. -/
 def g₀ : GState := ⟨Vw 1 B, rdR 1, heldOf [(0x40, 1), (0x100, 1)], [], [], [], [], [], [], []⟩
 
-/-- After the other thread's retain of `0x40`: its count 2. -/
+/-- After the other thread's retain of `0x40`: its count 2. The ledger is
+empty (`incSkipped 1 1 = 0`), spelled as `PrimX.incRefN` appends it so
+that the step's ledger matches by `rfl`. -/
 def g₁ : GState :=
   ⟨Vw 2 B, setRcBytes (rdR 1) 2, heldOf [(0x40, 2), (0x100, 1)],
     List.replicate (incSkipped 1 1) (.skippedInc 0x40), [], [], [], [], [], []⟩
@@ -196,5 +205,11 @@ the step changes the state (the other thread's box's count). -/
 theorem env_keeps : s₁.g.V.heap 0x100 = s₀.g.V.heap 0x100 ∧ s₁ ≠ s₀ :=
   ⟨OtherStepT.unshared_keep (a := 0x100) env (by decide) (o := B) rfl (by decide),
     fun h => absurd (congrArg (fun s : RunState => s.g.V.heap 0x40) h) (by decide)⟩
+
+/-- **Without the caller's reference the conclusion fails**: `0x40`, unshared
+at a positive count with `hf 0x40 = 0`, is changed by the same step. -/
+theorem env_moves_unheld : hf 0x40 = 0 ∧ 0 < (s₀.g.V.heap 0x40).elim 0 (·.1.rc) ∧
+    s₁.g.V.heap 0x40 ≠ s₀.g.V.heap 0x40 :=
+  ⟨by decide, by decide, by decide⟩
 
 end LeanObjectModelTests.DecUnshared
