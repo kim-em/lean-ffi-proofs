@@ -2033,19 +2033,22 @@ and its exit are on main.
     a fast mark lifts; a shared `Ref.set` (a fast mark, then a swap at
     `-2`) and a store into a ref at count 2 the caller's frame holds lift
     through the headline builder and run to their ends. There no level
-    protects anything, so no residual has content. With a level
-    protecting the word an exchange drops, IRUN-BUILD-GUARDED (#212,
-    tests only, `tests/LeanObjectModelTests/IRunBuildGuarded.lean`)
-    discharges each residual with content, each exchange lifting through
-    both headline builders and running to its end: a take, by `hkeep`
-    (the frame reaches the protected word from another root avoiding the
-    ref: `liftsFast`, `avoid`); a store, by `hupd` (`liftsFastU`,
-    `avoidU`); a self-store, by `hself` (an owning edge from an object
-    the call reaches: `liftsFastS`, `selfEdge`); and a put, by `hput`
-    (the discipline excludes a get window on the target: `liftsFastP`,
-    `noWindowP`). Each guard visibly works: in a nearby configuration
-    the exchange is neither `SwapReady` nor `SwapReadyDom` (`notReady`,
-    `notReadyU`, `notReadySN`, `put_notReady`).
+    protects anything, and their other residuals are vacuous under the
+    exchange's operation, count or new body, so no residual has content.
+    IRUN-BUILD-GUARDED (#212, tests only,
+    `tests/LeanObjectModelTests/IRunBuildGuarded.lean`) discharges each
+    residual with content, each exchange lifting through both headline
+    builders and running to its end. With a level protecting a word the
+    frame reaches through the ref: a take, by `hkeep` (the frame reaches
+    the protected word from another root avoiding the ref: `liftsFast`,
+    `avoid`); and a store, by `hupd` (`liftsFastU`, `avoidU`). A
+    self-store, by `hself` (an object the call reaches with an owning
+    edge to the ref: `liftsFastS`, `selfEdge`). A put into a shared
+    null slot, by `hput` (the discipline excludes a get window on the
+    target: `liftsFastP`, `noWindowP`). Each guard visibly works: in a
+    nearby configuration the exchange is neither `SwapReady` nor
+    `SwapReadyDom` (`notReady`, `notReadyU`, `notReadySN`,
+    `put_notReady`).
     IRUN-BUILD-2b (`LeanObjectModel/IRunBuildSlow.lean`, theorems and
     untrusted proof devices) adds marks on the slow path, the call's
     walk among other threads' steps: `IRun.iRestartsRLe_marks` and
@@ -5204,25 +5207,30 @@ and its exit are on main.
   and their restart forms, ask `SwapReady` at each exchange, and
   `SwapReady` quantifies over every state at the exchange's call state
   that is of the discipline, laid out, with well-formed tokens, carrying
-  `RestartOK` and idle, not only over the states the run reaches. For a
-  put into a shared ref at a nonpositive count outside `Q₀`, `hput`
-  asks that no such state has a get window open on the target. So a put
-  whose target can carry a get window at some such state is not
-  `SwapReady`, even when the run reaching the put emptied the slot by
-  its own take, so that no window is open where it actually puts
-  (`IRunBuildGuarded.put_notReady`: at a persistent ref whose slot an
-  open get window emptied, a state of everything `SwapReady` asks,
-  `hput` fails). That includes the take/put pairs of compiled
-  `ST.Ref.modify` and `modifyGet` on a persistent ref. Where
-  the discipline excludes a window on the target, `hput` is discharged
-  (`IRunBuildGuarded.liftsFastP`, `noWindowP`). `Ref.swap` and
-  `Ref.set` are not affected: the exchange they record has a non-null
-  old word. Two options, from two Codex opinions:
-  - prove `hput` along the prefixes of the run from its actual entry. This
-    changes proof devices only. It covers runs in which no environment
-    events can conceal a refill and a window opening (a scalar-to-scalar
-    `modify` with a fast mark, say), but not general `modify`: a slow
-    mark before the put can conceal both.
+  `RestartOK` and idle (`CallIdle`: no marking of the call's in
+  progress), not only over the states the run reaches. For a put into a
+  shared ref at a nonpositive count, `hput` asks, under `Q x → Pw x`,
+  that no such state has a get window open on the target; the discipline
+  rules out a window in the remaining case, `Q x` without `Pw x`.
+  (Separately, `SwapReady` asks the ref outside `Q₀` at a nonpositive
+  count.) So a put whose target can carry a get window at some such
+  state is not `SwapReady`, even when the run reaching the put emptied
+  the slot by its own take, so that no window is open where it actually
+  puts (`IRunBuildGuarded.put_notReady`: at a persistent ref whose slot
+  an open get window emptied, a state of everything `SwapReady` asks,
+  `hput` fails). The take/put pairs of compiled `ST.Ref.modify` and
+  `modifyGet` on a persistent ref can hit this, whenever some state
+  `SwapReady` checks admits a window on the ref; persistence alone is
+  not enough. Where the discipline excludes a window on the target,
+  `hput` is discharged (`IRunBuildGuarded.liftsFastP`, `noWindowP`).
+  `Ref.swap` and `Ref.set` are not affected: the exchange they record
+  has a non-null old word. Two options, from two Codex opinions:
+  - prove `hput` along every prefix from the run's actual entry that
+    matches what the call observes. This changes proof devices only. It
+    covers runs in which no environment events can conceal a refill and
+    a window opening (a scalar-to-scalar `modify` with a fast mark and
+    no environment events between the take and the put, say), but not
+    general `modify`: a slow mark before the put can conceal both.
   - give a successful take a refill authority that the matching put
     consumes, as protocol state in a refined rely whose steps project to
     `OtherStepP`/`OtherStepPB`. This leaves `EnvStepP`, `OtherStepP`,
