@@ -17,10 +17,12 @@ carried along the trace (`φₑ` the phase it ends at):
   the phase before and after, the references consumed and produced, and
   both states: one relation selects the step, its phase transition and
   anything a later run attaches to it;
-- it obeys `GRunS.Seq`'s three guards verbatim: it retires a check of the
-  call's in flight (`seqCheck`), changes the operations in flight while
-  one of the call's writers is (`seqWriter`), and retires a check then by
-  advancing the call's writers (`seqSlot`); its successor index is
+- it obeys `GRunS.Seq`'s three guards verbatim: it lowers the count of
+  every check of the thread's in flight (`seqCheck`); while a writer at
+  an address in `W` is in flight it changes the operations in flight
+  (`seqWriter`), and, if a check of the thread's is in flight too, the
+  writer list (`seqSlot`; an inequality of the whole list, not that a
+  particular writer of the call's advanced); its successor index is
   `GState.callW`;
 - another thread's edge is an `OtherStepT` one at `W` satisfying `EnvE`,
   its successor index `GState.keepW`.
@@ -87,6 +89,18 @@ def GRunS.seqOwn (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (tid
 def GRunS.envAny (_ : List Nat) (_ : Unit) (_ _ : Nat → Nat) (_ _ : RunState) (_ : Unit) : Prop :=
   True
 
+/-- **The unrestricted instance's witness is a `GRunS.Seq` one**, at any
+`Unit` phases (stated with variable phases, so that induction on the
+witness applies). -/
+theorem GRunS.SeqOn.seq_of_unit {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat}
+    {hf : Nat → Nat} {W : List Nat} {φ φₑ : Unit} {s : RunState} {tr : List RunStep}
+    (h : GRunS.SeqOn A Ψ Unit (GRunS.seqOwn A Ψ Q₀ Q tid hf) GRunS.envAny Q P tid hf W φ s tr φₑ) :
+    GRunS.Seq A Ψ Q₀ Q P tid hf W s tr := by
+  induction h with
+  | done W _ s => exact .done W s
+  | own step h₁ h₂ h₃ _ ih => exact .own step h₁ h₂ h₃ ih
+  | env step _ _ ih => exact .env step ih
+
 /-- **`GRunS.Seq` is `GRunS.SeqOn`'s unrestricted instance**: its own edge
 `GRunS.seqOwn`, no condition on the other threads' edges, the phase
 `Unit`. -/
@@ -100,11 +114,7 @@ theorem GRunS.seq_iff_seqOn {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Na
     | done W s => exact .done W () s
     | own step h₁ h₂ h₃ _ ih => exact .own step h₁ h₂ h₃ ih
     | env step _ ih => exact .env step trivial ih
-  · intro h
-    induction h with
-    | done W _ s => exact .done W s
-    | own step h₁ h₂ h₃ _ ih => exact .own step h₁ h₂ h₃ ih
-    | env step _ _ ih => exact .env step ih
+  · exact GRunS.SeqOn.seq_of_unit
 
 /-- **`GRunS.Seq` equals `GRunS.SeqOn`'s unrestricted instance**, as
 relations. -/

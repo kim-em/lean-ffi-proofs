@@ -17,9 +17,9 @@ inside the trace, at the start.
   `GRunS.SeqOn` run of the unrestricted instance, and back
   (`GRunS.seq_iff_seqOn`).
 - **A cut after the writer's start** (`reuse_cut`): splitting the trace
-  after its fifth step (`GRunS.SeqOn.append_iff`) gives a prefix ending at
-  `sE₀` and a suffix from there at the live index `[0x100]`, with the
-  writer started inside the trace (`reuse_cut_index`).
+  after its sixth step (`GRunS.SeqOn.append_iff`), the writer's start,
+  gives a prefix ending at `sE₁` and a suffix from there at the live
+  index `[0x100]` (`reuse_cut_index`).
 - **The env-only prefix** (`reuse_env_prefix`): the first three steps are
   the other thread's, and as a `SeqOn` run they are a `GRunS.Seq` one
   (`GRunS.SeqOn.seq_of_env`).
@@ -46,25 +46,26 @@ theorem reuse_seq_back {Ψ : RetPolicy} {Qm P : Nat → Prop} :
     GRunS.Seq A Ψ (fun _ => False) Qm P 1 (fun _ => 0) [] sU₀ trU :=
   GRunS.seq_iff_seqOn.mpr reuse_seqOn
 
-/-- The live index after the run's first five steps: the call's writer,
-started at its fifth step, is in flight. -/
-theorem reuse_cut_index : GRunS.endW [] sU₀ (trU.take 5) = [0x100] := by
-  simp only [trU, List.take, GRunS.endW, RunStep.last]
-  show gE₀.callW (gU₄.callW (gU₃.keepW (gU₂.keepW (gE₀.keepW [])))) gE₁ = [0x100]
+/-- The live index after the run's first six steps: the call's writer,
+started at its sixth step, is in flight. -/
+theorem reuse_cut_index : GRunS.endW [] sU₀ (trU.take 6) = [0x100] := by
+  show gE₀.callW (gU₄.callW (gU₃.callW (gU₃.keepW (gU₂.keepW (gE₀.keepW []))) gU₄) gE₀) gE₁ =
+    [0x100]
   rw [keep_finishU, keepW_nil, keepW_nil, callW_alloc, callW_adopt, callW_start]
 
-/-- **The run split after the writer's start**: a prefix of five steps
-ending at `sE₀`, and the rest from `sE₀` at the live index `[0x100]`. -/
+/-- **The run split after the writer's start**: a prefix of six steps
+ending at `sE₁`, and the rest from `sE₁` at the live index `[0x100]`. -/
 theorem reuse_cut {Ψ : RetPolicy} {Qm P : Nat → Prop} :
     GRunS.SeqOn A Ψ Unit (GRunS.seqOwn A Ψ (fun _ => False) Qm 1 (fun _ => 0)) GRunS.envAny
-        Qm P 1 (fun _ => 0) [] () sU₀ (trU.take 5) () ∧
-      RunStep.last sU₀ (trU.take 5) = sE₀ ∧
+        Qm P 1 (fun _ => 0) [] () sU₀ (trU.take 6) () ∧
+      RunStep.last sU₀ (trU.take 6) = sE₁ ∧
       GRunS.SeqOn A Ψ Unit (GRunS.seqOwn A Ψ (fun _ => False) Qm 1 (fun _ => 0)) GRunS.envAny
-        Qm P 1 (fun _ => 0) [0x100] () sE₀ (trU.drop 5) () := by
-  have h := (GRunS.SeqOn.append_iff (tr₁ := trU.take 5) (tr₂ := trU.drop 5)).mp
-    (by rw [List.take_append_drop]; exact reuse_seqOn (Ψ := Ψ) (Qm := Qm) (P := P))
-  obtain ⟨⟨⟩, h₁, h₂⟩ := h
-  have hl : RunStep.last sU₀ (trU.take 5) = sE₀ := rfl
+        Qm P 1 (fun _ => 0) [0x100] () sE₁ (trU.drop 6) () := by
+  have h₀ : GRunS.SeqOn A Ψ Unit (GRunS.seqOwn A Ψ (fun _ => False) Qm 1 (fun _ => 0))
+      GRunS.envAny Qm P 1 (fun _ => 0) [] () sU₀ (trU.take 6 ++ trU.drop 6) () := by
+    rw [List.take_append_drop]; exact reuse_seqOn
+  obtain ⟨⟨⟩, h₁, h₂⟩ := GRunS.SeqOn.append_iff.mp h₀
+  have hl : RunStep.last sU₀ (trU.take 6) = sE₁ := rfl
   rw [reuse_cut_index, hl] at h₂
   exact ⟨h₁, hl, h₂⟩
 
@@ -72,8 +73,10 @@ theorem reuse_cut {Ψ : RetPolicy} {Qm P : Nat → Prop} :
 steps, the other thread's, from the `SeqOn` witness. -/
 theorem reuse_env_prefix {Ψ : RetPolicy} {Qm P : Nat → Prop} :
     GRunS.Seq A Ψ (fun _ => False) Qm P 1 (fun _ => 0) [] sU₀ (trU.take 3) := by
-  obtain ⟨_, h₁, -⟩ := (GRunS.SeqOn.append_iff (tr₁ := trU.take 3) (tr₂ := trU.drop 3)).mp
-    (by rw [List.take_append_drop]; exact reuse_seqOn (Ψ := Ψ) (Qm := Qm) (P := P))
+  have h₀ : GRunS.SeqOn A Ψ Unit (GRunS.seqOwn A Ψ (fun _ => False) Qm 1 (fun _ => 0))
+      GRunS.envAny Qm P 1 (fun _ => 0) [] () sU₀ (trU.take 3 ++ trU.drop 3) () := by
+    rw [List.take_append_drop]; exact reuse_seqOn
+  obtain ⟨_, h₁, -⟩ := GRunS.SeqOn.append_iff.mp h₀
   exact h₁.seq_of_env (by decide)
 
 /-- **Weakening the own edge**: the reuse run is a `SeqOn` run whose own
