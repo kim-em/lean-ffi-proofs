@@ -105,9 +105,11 @@ nonexclusive branch's guard excludes unfrozen shared elements,
 `GState.SharedLive`, and a frozen element's increment is a no-op by
 `RC.incRefN` itself) and a checked add's failed test write nothing there.
 A write at a frozen count is one runtime RMW per block (`CallImage`,
-`EnvImage`): a checked add's landing (`CheckedLand`, `RawLand`), or an
+`EnvImage`): a checked add's landing (`CheckedLand`, `RawLand`), an
+acquisition's or a get's commit (`PendStepX.commit`, `getCommit`), or an
 already-checked release's commit (`PendStepX.relCommit`, the deletion scan's
-`scanCommit`, a cleanup's spend). One `CheckedLand` may be modelled
+`scanCommit`, a cleanup's spend); a zero-size call's `fetch_sub(0)` is a
+stutter of the count, no modification. One `CheckedLand` may be modelled
 through several internal count updates (a pass and a corrective skip),
 but it is one `fetch_sub`, one modification. A wrapping write cannot sit
 between frozen endpoints: a well-formed ticket subtracts at most
