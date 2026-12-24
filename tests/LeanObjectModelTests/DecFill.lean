@@ -19,7 +19,9 @@ import LeanObjectModel
   allocation at the same cut is a private edge under the form that
   excluded only a started fill (`OldDecPriv`, this file's copy of the
   earlier `DecPriv`), and none under `DecPriv`, which requires no fill
-  bound.
+  bound. (This supersedes the fill-cursor example in
+  `tests/LeanObjectModelTests/DecGrammar.lean`, `DecPrivAdoptTests`, whose
+  state is no post-`fillAlloc` cut.)
 -/
 
 namespace LeanObjectModelTests.DecFill

@@ -386,13 +386,17 @@ on the tracked `a` at the live index `W`, between the release phases `φ`,
 `φ'`, the cursor's bindings before (`cur`) and after (`cur'`); the
 consumed `rest` is `DecAction`'s.
 - `incImm`: `lean_inc_ref` of `a` (`lean.h:722-743`) at a positive count, a whole
-  increment; `incSkip`: the same primitive at an untracked count (0, or
-  frozen at or below `LEAN_RC_STICKY`), which it leaves; `incStale`: the
+  increment; `incSkip`: the same primitive at a count it leaves (0, a
+  persistent object; or at or below `LEAN_RC_STICKY`, where the increment
+  is skipped, a skipped increment logged where the count still has a raw
+  value); `incStale`: the
   test failing at a stale frozen count (`StaleSkip`); `incCheck`: the
   passed test, its record `.staleCheck tid a` opened; `incLand`: its add
   (`CheckedLand`).
 - `decWhole`: `lean_dec_ref` of `a` (`lean.h:749-758`) as a whole decrement that does not
-  free it (a count above 1, or an untracked count it leaves);
+  free it (a count above 1, or a count `decRef` leaves: 0, or a sticky
+  one, where the drop is skipped, a skipped drop logged where the count
+  still has a raw value);
   `relCheck`: the split release's test (`OwnRel.check`), opening the
   temporary's release; `relLand`: its nonfinal landing
   (`OwnRel.commit`: `a` is borrowed, so never the freeing one). The
@@ -423,8 +427,11 @@ Every action but the release's two keeps the phase `.idle`. An action
 binding a new object binds it at an address the cursor and `a` do not
 hold; an action on a bound object names it apart from `a`; and the
 actions on the pair, the zero and the fill keep `a` and the bound
-objects they do not name (`DecKeepsBut`) and a retired pair's block
-(`DecRetiredKept`). The retirement returns exactly the pair's fields by
+objects other than their own operands (`DecKeepsBut`, each arm's
+exceptions its operands: the pair's fields at its retirement, the zero
+at its counts' steps, the destination at its writer's), and a retired
+pair's block until its free (`DecRetiredKept`, which `freePair`, the
+step consuming that block, does not take). The retirement returns exactly the pair's fields by
 its site; the zero's last drop frees the empty scalar array, no
 ledger entry.
 The arms are intended exact only at the states `DecTraceOn.embed` reaches
