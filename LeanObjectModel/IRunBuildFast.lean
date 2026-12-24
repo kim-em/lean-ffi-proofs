@@ -96,7 +96,12 @@ are asked (`SwapReady`, `RefSwapEffect`):
   (`StableReach R σ.g a`), `R` retains the ref (`StableReach R σ.g x`),
   `a` is not reached in the stable log heap before the exchange by an
   owning path avoiding the ref from an object `r ≠ x` the level holds
-  (`1 ≤ R r`; that case the core discharges), and `a` is reached there
+  (`1 ≤ R r`; that case the core discharges), `a` is not reached there
+  by an owning path avoiding the ref from a target `y ≠ x` of the new body
+  whose new slots exceed the ledger's stale entries from `x` to it
+  (`σ.g.L.count (.stale x y) < b.refs.count y`; that case, a path
+  re-entering through the ref's new slot, the core discharges too), and
+  `a` is reached there
   by an owning path avoiding the ref from a target `z ≠ x` to which the
   exchange drops a slot: `R` retains `a` after setting just `x` to
   `(o.1, b)` in the run state's heap. It does not ask that `a` reach the
@@ -120,6 +125,8 @@ structure RefSwapResid (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf : Nat → Nat)
       P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
       StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
       ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
+      ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
+        OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
       (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
         OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
       StableReach R {σ.g with V := {σ.g.V with heap := σ.g.V.heap.set x (o.1, b)}} a
@@ -131,6 +138,8 @@ structure RefSwapResid (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf : Nat → Nat)
       P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
       StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
       ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
+      ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
+        OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
       (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
         OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
       StableReach R (σ.liftIn [] t σ.g.raw σ.g.resv).g a
