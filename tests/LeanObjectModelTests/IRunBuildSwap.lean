@@ -19,7 +19,7 @@ exchange's domain derived by REFSWAPDOM-DERIVE's core
   on the multi-threaded `g` (count `-2`, the atomic path), and two drops.
   At the nonpositive count, `hself` and `hupd` are off their guards, the
   exchange is a swap, so `hput`'s guard `k = .put` is false and nothing
-about pending windows is proved, and `hkeep` is asked of the
+  about pending windows is proved, and `hkeep` is asked of the
   checked levels, none of which protects anything;
 - **a store into a ref at a positive count the caller's frame borrows**
   (`Own`): `ApplyRefSetST.lean`'s code run, the single-threaded `g` at

@@ -80,8 +80,9 @@ are asked (`SwapReady`, `RefSwapEffect`):
 - `hself`: at a positive count, when the new body `b` holds a reference
   to the ref itself, the call's references to it are at most the new
   body's (`s.held x ≤ b.refs.count x`), and the frame has no authority
-  over it (`hf x = 0`): some `z ≠ x` with `CallAccessible hf σ z` (the
-  call's reach by owning edges, its frame's roots included) has an owning
+  over it (`hf x = 0`): some `z ≠ x` with `CallAccessible hf σ z` (reached
+  by owning edges from what the call or its caller holds, or from a
+  persistent object off the deletion list) has an owning
   edge to the ref (`σ.g.OwnsEdge z x`). When the call holds more
   references than the new body, nothing is asked;
 - `hput`: for a put (`k = .put`) into a shared ref (`isUnshared` false)
@@ -144,17 +145,20 @@ structure RefSwapResid (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf : Nat → Nat)
         OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
       StableReach R (σ.liftIn [] t σ.g.raw σ.g.resv).g a
 
-/-- **A ref exchange's domain, the call's obligation** (the headline
-builders' ref exchange condition, supplying the domain part of
-`IRestartsRLe`'s ref exchange clause: `SwapReady.dom` gives
-`SwapReadyDom` from it and the exchange's effect, through
-`RefSwapEffect.refSwapDom`. The rest of the clause the builder supplies:
-the rooted globals (`RestartOK.roots`), `¬ Q₀ x` at a positive count
-(`RestartOK.protect`), and the restart at the lifted next state): the ref outside `Q₀` when at a nonpositive count
-before the exchange, and what the exchange leaves the call
-(`RefSwapResid`) at every run state at the call state before it of the
-discipline, laid out, with well-formed tokens, carrying `RestartOK` and
-idle. -/
+/-- **A ref exchange's domain, the call's obligation**: the ref outside
+`Q₀` when at a nonpositive count before the exchange, and what the
+exchange leaves the call (`RefSwapResid`) at every run state at the call
+state before it of the discipline, laid out, with well-formed tokens,
+carrying `RestartOK` and idle.
+
+It is the headline builders' ref exchange condition, and supplies the
+domain part of `IRestartsRLe`'s ref exchange clause: `SwapReady.dom`
+gives `SwapReadyDom` from it and the exchange's effect, through
+`RefSwapEffect.refSwapDom`; `SwapReady.of_dom` gives it back
+(`RefSwapEffect.residuals_of_refSwapDom`), so it asks no more. The
+builder supplies the rest of the clause: the rooted globals
+(`RestartOK.roots`), `¬ Q₀ x` at a positive count (`RestartOK.protect`),
+and the restart at the lifted next state. -/
 def SwapReady (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat)
     (G : Nat → Prop) (s : CallState) (k : RefOp) (x : Nat) (t : CallState) : Prop :=
   ((∃ o, s.view.heap x = some o ∧ o.1.rc ≤ 0) → ¬ Q₀ x) ∧
@@ -436,6 +440,18 @@ theorem SwapReady.dom {Pw : Nat → Prop} {s t : CallState} {k : RefOp} {x : Nat
   refine ⟨h.1, fun σ hA hd hl ht hJ hidle => ?_⟩
   have hr := h.2 σ hA hd hl ht hJ hidle
   exact RefSwapEffect.refSwapDom he hA hd hidle hJ.roots hr.hself hr.hput hr.hkeep hr.hupd
+
+/-- **An exchange's domain gives what it leaves the call**: the converse
+of `SwapReady.dom`, through REFST's `RefSwapEffect.residuals_of_refSwapDom`;
+so `SwapReady` is `SwapReadyDom` at an exchange's effect, the residuals
+exactly what the core leaves. -/
+theorem SwapReady.of_dom {Pw : Nat → Prop} {s t : CallState} {k : RefOp} {x : Nat}
+    (he : RefSwapEffect A G k s x t) (h : SwapReadyDom A Ψ Q₀ Q Pw hf G s k x t) :
+    SwapReady A Ψ Q₀ Q Pw hf G s k x t := by
+  refine ⟨h.1, fun σ hA hd hl ht hJ hidle => ?_⟩
+  obtain ⟨hself, hput, hkeep, hupd⟩ :=
+    RefSwapEffect.residuals_of_refSwapDom he hA hd hidle hJ.roots (h.2 σ hA hd hl ht hJ hidle)
+  exact ⟨hself, hput, hkeep, hupd⟩
 
 /-- **The restarts of a run with ref exchanges and fast-path marks,
 built** (IRUN-BUILD-2a): `IRun.iRestartsRLe_fast_ofDom` with each
