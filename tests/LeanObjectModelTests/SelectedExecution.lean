@@ -1329,8 +1329,9 @@ theorem badFreshLife_only : OnlyFails C badFreshLife 4 := by
 
 A new object's count is written raw (`AllocStep.init`) before the object
 is adopted and live at a cut (`AllocStep.adopt`), so its initialization,
-the lifetime's first modification, is in a block before the cut that
-precedes the adopting block. `freshLife` admits that placement
+the lifetime's first modification, can be seen at the cut before the
+adopting block: here (`initRun`'s choice) in an earlier block; it could
+as well be `.before` the entry. `freshLife` admits that
 (`initFresh_eventsOK`) and still rejects a later modification seen there
 (`badFreshSeen_only`). -/
 

@@ -40,10 +40,11 @@ allocation's modifications in `freshLife`, a ticket's source seen in
   modifications seen at the cut exactly those up to it, and each of its
   modifications in a block one of the history's (`current`);
 - an address's allocation kept across a block where it is live both
-  sides (`sameLife`), and after a gap fresh, its modifications but its
-  initialization not seen before the block that adopts it (`freshLife`;
-  the initialization, the first, is written raw before the adoption,
-  `AllocStep.init`);
+  sides (`sameLife`), and after a gap fresh, its modifications but the
+  first (by index) not seen before the block that adopts it
+  (`freshLife`; for an allocation adopted after its raw writes the first
+  is its initialization, `AllocStep.init`, which the realization must
+  list first; an object live otherwise, a compacted region's, has none);
 - at most one modification in a block between two frozen counts
   (`frozenBlock`);
 - each open ticket's record: its lifetime, amount, a stale check's
