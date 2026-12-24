@@ -890,8 +890,8 @@ theorem noWindowP {Pw : Nat → Prop} {σ : RunState} (hA : σ.At sP) (hd : Disc
       have noEdge : ∀ y, ¬ σ.g.OwnsEdge y 0x40 := fun y ⟨o, ho, hlt⟩ => by
         rw [hA.view] at ho
         rcases heap_casesP ho with ⟨-, rfl⟩ | ⟨-, rfl⟩
-        · rw [refs_null] at hlt; simp at hlt
-        · simp [cO] at hlt
+        · rw [show (refO (-1) 0).2.refs = [] by decide] at hlt; simp at hlt
+        · rw [show (cO (-1)).2.refs = [] by decide] at hlt; simp at hlt
       have noChain : ∀ chain, ¬ σ.g.ChainTo chain 0x40 := fun _ ⟨_, _, _, src, _, he⟩ => noEdge src he
       rcases hl with hl | ⟨-, o, ho, h0⟩
       · cases l with
@@ -903,7 +903,7 @@ theorem noWindowP {Pw : Nat → Prop} {σ : RunState} (hA : σ.At sP) (hd : Disc
               (PendingOp.parked_le_pendHeld hop 0x40)
           have ha : 1 ≤ σ.mine 0x40 := by rw [hA.mine]; decide
           exact hd.parked_not_exhausts ha hpk hxD
-            (.mk [] hx (by decide) List.nodup_nil (fun _ h => nomatch h) (by simp [edgesFrom]))
+            (.mk (n := 1) [] hx (by decide) List.nodup_nil (fun _ h => nomatch h) (by simp [edgesFrom]))
         | slot chain => exact noChain chain hl
         | persistent chain => exact noChain chain hl.1
       · rw [hx] at ho; cases ho; exact absurd h0 (by decide)
