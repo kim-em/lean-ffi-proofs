@@ -5076,9 +5076,22 @@ and its exit are on main.
     landings; `SeqR` keeps `DisciplineS` (`SeqR.disc`); along a
     discipline-seeded opening stretch the target stays shared
     (`SeqR.open_shared`). With S1b′, OP3-5-REL is closed (S1b, #207;
-    OP3-5-REL-DISC, #209; the sequenced release, #213). Not yet:
-    OP3-5-TEMP (the labelled run over `SeqR` and the sign theorem for
-    it), then RELAXRF-DROP and OP3-5-DEL.
+    OP3-5-REL-DISC, #209; the sequenced release, #213).
+    OP3-5-TEMP, in progress: the labelled run
+    (`LeanObjectModel/TempRunOn.lean`: `TempLabel`, `TempRunOn` and
+    their helpers, trusted) labels each own edge of the spine by one of
+    `TempRunS`'s arms, an ordinary own step, a writer edge of the call's
+    labelled by a writer family (the scalar fill, `ScalarFillLab`), or
+    the split release's check (a temporary's drop logged at the count
+    its test read) or landing (nothing logged). Proved, at any `Q₀` and
+    `P`: the run keeps its invariant (`TempRunOn.prefix`) and, from a
+    closed start at a closed log, the residue is the leaked increments
+    (`TempRunOn.boundary_sign`, no `TempWord` premise; its sign is the
+    residue's, not that of the call's live writers' slot corrections);
+    the scalar fill meets the writer family's obligations
+    (`scalarFill_ok`). Not yet: the embedding of `TempRunS` runs with
+    the call's scalar fill (`TempRunS.toScalarRun`), then RELAXRF-DROP
+    and OP3-5-DEL.
 - OP3-6a (owner: HKEEP, the OP3-6a worker): the actor witness and the
   episode budget. A note on the label: #180's plan named the actor
   witness and the episode-budget lemma OP3-5; the label OP3-5 was then
@@ -5167,14 +5180,17 @@ and its exit are on main.
   call's, `GRunS.Seq` from its start), and `TempRunS.boundary_sign`
   restated or extended for them. Re-check trigger: the modelled runtime
   version moving past v4.38.0-rc1 (the survey is pinned to it).
-  Not yet done: it is to be delivered inside OP3-5-TEMP (owner:
-  Interference), not separately, as one labelled run over `GRunS.SeqOn`
-  (`TempRunOn`, planned), with an instance at a trivial phase (the
-  existing `GRunS.Seq`) and one at the release phase (OP3-5-REL's
-  edges), and one shared sign theorem, `TempRunOn.boundary_sign`
-  (planned), at any cut whose temporary log is closed; for the exit
-  condition above, `TempRunOn.boundary_sign` is the theorem that extends
-  `TempRunS.boundary_sign` to the excluded calls. TEMPRUNS-WRITERS
+  In progress inside OP3-5-TEMP (owner: Interference): the labelled run
+  over `GRunS.SeqOn` (`TempRunOn`), with an instance at a trivial phase
+  (the existing `GRunS.Seq`) and one at the release phase (OP3-5-REL's
+  edges), the call's scalar fill its writer family (`ScalarFillLab`,
+  `scalarFill_ok`), and the shared sign theorem,
+  `TempRunOn.boundary_sign`, at the end of a run from a closed start at
+  a closed log, are in; for the exit condition above,
+  `TempRunOn.boundary_sign` is the theorem that extends
+  `TempRunS.boundary_sign` to the excluded calls. Not yet: the excluded
+  calls represented, `TempRunS` runs with the call's fill embedded
+  (`TempRunS.toScalarRun`, planned). TEMPRUNS-WRITERS
   closes when OP3-5-TEMP meets that exit condition. Milestone 5 is not
   complete until TEMPRUNS-WRITERS closes it.
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
