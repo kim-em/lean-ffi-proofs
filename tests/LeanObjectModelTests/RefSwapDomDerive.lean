@@ -24,7 +24,8 @@ its protected object the active one's (`keep_nest`, `upd_nest`), in the
 discipline at that frame (`CallLift.disc_gen`), and their residuals'
 gates hold there (`keep_noAvoid`, `upd_gates`: no path from another of
 the frame's roots avoids the ref, and the store's ref is not
-exclusive):
+exclusive; `keep_noNew`, `upd_noNew`: none re-enters through the
+ref's new slot):
 
 * `keep_fails` (`hkeep`): the take of the only stable slot by which a
   suspended level retains a multi-threaded object;
@@ -120,6 +121,8 @@ abbrev RKeep (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) (σ : RunSta
       P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
       StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
       ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
+      ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
+        OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
       (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
         OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
       StableReach R {σ.g with V := {σ.g.V with heap := σ.g.V.heap.set x (o.1, b)}} a
@@ -135,6 +138,8 @@ abbrev RUpd (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) (σ : RunStat
       P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
       StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
       ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
+      ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
+        OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
       (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
         OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
       StableReach R (σ.liftIn [] t σ.g.raw σ.g.resv).g a
@@ -264,6 +269,12 @@ so no path from another root avoids it. -/
 theorem keep_noAvoid :
     ¬ OwnedReach σK.g.logHeap.stable σK.g.L (· ≠ 0x40) (fun r => 1 ≤ RK r ∧ r ≠ 0x40) 0x80 :=
   not_reach_of_no_root fun r ⟨h1, h2⟩ => by simp [RK, h2] at h1
+
+/-- **`hkeep`'s second gate holds at the take**: `g`'s new body, null,
+has no slot through which `w` could be retained. -/
+theorem keep_noNew : ¬ ∃ y, y ≠ 0x40 ∧ σK.g.L.count (.stale 0x40 y) < (ObjBody.sealed .ref 16 [0]).refs.count y ∧
+    OwnedReach σK.g.logHeap.stable σK.g.L (· ≠ 0x40) (· = y) 0x80 := fun ⟨_, _, hlt, _⟩ => by
+  rw [refs_null] at hlt; simp at hlt
 
 /-- **`hkeep` is needed**: it fails at the take, every other hypothesis
 of `RefSwapEffect.refSwapDom` holding there. -/
@@ -514,6 +525,12 @@ theorem upd_gates :
       exact absurd (List.mem_singleton.mp
         (List.count_pos_iff.mp (Nat.lt_of_le_of_lt (Nat.zero_le _) hlt))) hp) h
   exact absurd this (by decide)
+
+/-- **`hupd`'s third gate holds at the store**: `g`'s new body, the
+scalar `3`, has no slot through which `w` could be retained. -/
+theorem upd_noNew : ¬ ∃ y, y ≠ 0x100 ∧ σU.g.L.count (.stale 0x100 y) < (ObjBody.sealed .ref 16 [3]).refs.count y ∧
+    OwnedReach σU.g.logHeap.stable σU.g.L (· ≠ 0x100) (· = y) 0x180 := fun ⟨_, _, hlt, _⟩ => by
+  rw [refs_3] at hlt; simp at hlt
 
 /-- **`hupd` is needed**: it fails at the store, every other hypothesis
 of `RefSwapEffect.refSwapDom` holding there. -/

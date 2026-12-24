@@ -1984,12 +1984,13 @@ and its exit are on main.
     `DisciplineP.ownsEdge_of_callAccessible`), and retention across the
     exchange off the stable paths that leave the ref by a slot it drops
     (`RetPolicy.keeps_refExchange`, `UpdateKeeps.of_refStore`, a path
-    avoiding the ref kept, `StableReach.keep_of_avoid`, an exclusive ref
-    on no checked level's stable path). Four residuals stay
+    avoiding the ref kept, `StableReach.keep_of_avoid`, and one through
+    its new slot, `StableReach.keep_via_new`, an exclusive ref on no
+    checked level's stable path). Four residuals stay
     premises, each shown needed at a state meeting every other
-    hypothesis, on a nested call's stack (the suspended levels' frames
-    within the active one, their protected objects among the active
-    one's)
+    hypothesis (the two retention ones on a nested call's stack: the
+    suspended level's frame within the active one, its protected object
+    among the active one's)
     (`tests/LeanObjectModelTests/RefSwapDomDerive.lean`: `self_fails`, a
     single-threaded ref stored into itself; `put_fails`, a put under an
     open get window; `keep_fails` and `upd_fails`, a level's retention

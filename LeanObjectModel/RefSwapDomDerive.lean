@@ -89,6 +89,28 @@ theorem StableReach.keep_of_avoid {R : Nat → Nat} {g g' : GState} {x a : Nat} 
   rw [hL]
   exact (OwnedReach.transfer_off hoff (fun _ h => h.2) h).1.mono_P (fun _ _ => trivial) (fun _ h => h.1)
 
+/-- **Retention through `x`'s new slot is kept** across a change of
+`x`: what `R` retains `x` through is still reached after it (the path to
+`x` kept, `OwnedReach.split_at`), and an owning edge of `x`'s new body to
+`y ≠ x`, from which `a` is reached without returning to `x`
+(`OwnedReach.transfer_off`), keeps `a` retained. -/
+theorem StableReach.keep_via_new {R : Nat → Nat} {g g' : GState} {x y a : Nat} {o' : Obj}
+    (hL : g'.L = g.L) (hoff : ∀ z, z ≠ x → g'.logHeap.stable z = g.logHeap.stable z)
+    (hx' : g'.logHeap.stable x = some o') (hsx : StableReach R g x) (hyx : y ≠ x)
+    (hlt : g.L.count (.stale x y) < o'.2.refs.count y)
+    (hp : OwnedReach g.logHeap.stable g.L (· ≠ x) (· = y) a) : StableReach R g' a := by
+  show OwnedReach _ _ _ _ a
+  rw [hL]
+  have hpre : OwnedReach g'.logHeap.stable g.L (fun _ => True) (fun r => 1 ≤ R r) x := by
+    rcases OwnedReach.split_at hoff hsx with h | ⟨-, h, -⟩
+    · exact h
+    · exact h
+  have hy : OwnedReach g'.logHeap.stable g.L (fun _ => True) (fun r => 1 ≤ R r) y :=
+    .edge hpre hx' hlt trivial
+  refine OwnedReach.trans_roots (roots := (· = y)) (fun r e => by subst e; exact hy) ?_
+  exact (OwnedReach.transfer_off hoff (fun r e => by subst e; exact hyx) hp).1.mono_P
+    (fun _ _ => trivial) (fun _ h => h)
+
 /-- Retention by a frame `R` that does not retain `x` is kept across a
 change of `x` (a stable path through `x` would retain `x`). -/
 theorem StableReach.keep_of_not_reach {R : Nat → Nat} {g g' : GState} {x a : Nat} (hL : g'.L = g.L)
@@ -159,7 +181,9 @@ theorem ObjBody.refs_ref_zero (size z : Nat) : (ObjBody.sealed .ref size [0]).re
 /-- **The atomic exchange keeps retention, but on the residual's paths**
 (`hkeep`'s discharged cases): an object `R` retains is kept retained
 when `R` holds it, when `R` does not retain `x`, when a path from
-another of `R`'s roots never visits `x` (`StableReach.keep_of_avoid`), on
+another of `R`'s roots never visits `x` (`StableReach.keep_of_avoid`),
+when it is reached through `x`'s new slot (`StableReach.keep_via_new`: no
+get window is open on a non-null slot), on
 a put (its old slot is null and, by its window check, no get window is
 open on `x`), and when no target `z ≠ x` from which it is reached
 without returning to `x` loses a slot. A get window on `x` empties its slot (`noWindow_of_body`),
@@ -171,6 +195,8 @@ theorem RetPolicy.keeps_refExchange {Φ : RetPolicy} {g : GState} {x size v v' :
       P a → g.V.heap a = some oa → oa.1.rc < 0 →
       StableReach R g a → R a = 0 → StableReach R g x →
       ¬ OwnedReach g.logHeap.stable g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
+      ¬ (∃ y, y ≠ x ∧ g.L.count (.stale x y) < (ObjBody.sealed .ref size [v']).refs.count y ∧
+        OwnedReach g.logHeap.stable g.L (· ≠ x) (· = y) a) →
       (∃ z, z ≠ x ∧ (ObjBody.sealed .ref size [v']).refs.count z < o.2.refs.count z ∧
         OwnedReach g.logHeap.stable g.L (· ≠ x) (· = z) a) →
       StableReach R { g with V := { g.V with heap := g.V.heap.set x (o.1, .sealed .ref size [v']) } } a) :
@@ -192,18 +218,30 @@ theorem RetPolicy.keeps_refExchange {Φ : RetPolicy} {g : GState} {x size v v' :
     refine StableReach.keep_set (g := g) rfl rfl rfl hx hso rfl (fun w e => by rw [hnw] at e; cases e)
       (fun z _ _ => ?_) hs
     rw [ho, hk.1, ObjBody.refs_ref_zero]; exact Nat.zero_le _
-  · by_cases hz : ∃ z, z ≠ x ∧ (ObjBody.sealed .ref size [v']).refs.count z < o.2.refs.count z ∧
+  · have hv : v ≠ 0 := by cases k <;> simp_all [RefOp.Words]
+    have hnw : g.getWin x = none := by
+      cases e : g.getWin x with
+      | none => rfl
+      | some w =>
+        exfalso
+        obtain ⟨b, l, hm⟩ := GState.getWin_mem e
+        refine hw.noWindow_of_body hx (fun size' e' => hv ?_) _ _ _ hm
+        rw [ho] at e'; cases e'; rfl
+    by_cases hz : ∃ z, z ≠ x ∧ (ObjBody.sealed .ref size [v']).refs.count z < o.2.refs.count z ∧
         OwnedReach g.logHeap.stable g.L (· ≠ x) (· = z) a
     · by_cases hav : OwnedReach g.logHeap.stable g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a
       · exact StableReach.keep_of_avoid (g := g) rfl hoff hav
-      · exact hres hpk P R hm a oa hP ha hrc hs hRa hsx hav hz
-    · have hv : v ≠ 0 := by cases k <;> simp_all [RefOp.Words]
-      refine StableReach.keep_set (g := g) rfl rfl rfl hx hso rfl (fun w e => ?_)
+      by_cases hnew : ∃ y, y ≠ x ∧ g.L.count (.stale x y) < (ObjBody.sealed .ref size [v']).refs.count y ∧
+          OwnedReach g.logHeap.stable g.L (· ≠ x) (· = y) a
+      · obtain ⟨y, hyx, hlt, hp⟩ := hnew
+        refine StableReach.keep_via_new (g := g) (o' := (o.1, .sealed .ref size [v'])) rfl hoff ?_ hsx hyx
+          hlt hp
+        have hnw' : ({ g with V := { g.V with heap := g.V.heap.set x (o.1, .sealed .ref size [v']) } } :
+            GState).getWin x = none := hnw
+        simp [LeanHeap.stable, GState.logHeap_of_getWin_none hnw', LeanHeap.set, ObjBody.stable_ref]
+      · exact hres hpk P R hm a oa hP ha hrc hs hRa hsx hav hnew hz
+    · refine StableReach.keep_set (g := g) rfl rfl rfl hx hso rfl (fun w e => by rw [hnw] at e; cases e)
         (fun z hzx hp => Nat.le_of_not_lt fun hlt => hz ⟨z, hzx, hlt, hp⟩) hs
-      exfalso
-      obtain ⟨b, l, hm⟩ := GState.getWin_mem e
-      refine hw.noWindow_of_body hx (fun size' e' => hv ?_) _ _ _ hm
-      rw [ho] at e'; cases e'; rfl
 
 /-- A refilled ref slot adds no reference to an unshared object: a get
 window's saved word, when not a scalar, is shared (`winWord_shared`). -/
@@ -233,7 +271,8 @@ the residual's paths** (`hupd`'s discharged cases): an exclusive ref
 stale) is on no checked level's stable path (`StableReach.of_exclusive`);
 otherwise an object a checked level `R` retains is kept retained when
 `R` holds it, when `R` does not retain `x`, when a path from another of
-`R`'s roots never visits `x` (`StableReach.keep_of_avoid`), and when no
+`R`'s roots never visits `x` (`StableReach.keep_of_avoid`), when it is
+reached through `x`'s new slot (`StableReach.keep_via_new`), and when no
 target `z ≠ x` from which it is reached without returning to `x` loses
 a slot. An unshared ref has no get window open (`getWin_none`). -/
 theorem UpdateKeeps.of_refStore {Φ : RetPolicy} {hf : Nat → Nat} {g g' : GState}
@@ -247,6 +286,8 @@ theorem UpdateKeeps.of_refStore {Φ : RetPolicy} {hf : Nat → Nat} {g g' : GSta
         P a → g.V.heap a = some oa → oa.1.rc < 0 →
         StableReach R g a → R a = 0 → StableReach R g x →
         ¬ OwnedReach g.logHeap.stable g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
+        ¬ (∃ y, y ≠ x ∧ g.L.count (.stale x y) < (ObjBody.sealed .ref size [v']).refs.count y ∧
+          OwnedReach g.logHeap.stable g.L (· ≠ x) (· = y) a) →
         (∃ z, z ≠ x ∧ (ObjBody.sealed .ref size [v']).refs.count z < o.2.refs.count z ∧
           OwnedReach g.logHeap.stable g.L (· ≠ x) (· = z) a) →
         StableReach R g' a) :
@@ -278,7 +319,14 @@ theorem UpdateKeeps.of_refStore {Φ : RetPolicy} {hf : Nat → Nat} {g g' : GSta
       OwnedReach g.logHeap.stable g.L (· ≠ x) (· = z) a
   · by_cases hav : OwnedReach g.logHeap.stable g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a
     · exact StableReach.keep_of_avoid (g := g) hL hoff hav
-    · exact hres hex P R hm hRx a oa hP ha hrca hs hRa hsx hav hz
+    by_cases hnew : ∃ y, y ≠ x ∧ g.L.count (.stale x y) < (ObjBody.sealed .ref size [v']).refs.count y ∧
+        OwnedReach g.logHeap.stable g.L (· ≠ x) (· = y) a
+    · obtain ⟨y, hyx, hlt, hpa⟩ := hnew
+      have hnw' : g'.getWin x = none := by
+        unfold GState.getWin; rw [hp]; exact hw.getWin_none hx hu
+      refine StableReach.keep_via_new (g := g) (o' := (o.1, .sealed .ref size [v'])) hL hoff ?_ hsx hyx hlt hpa
+      simp [LeanHeap.stable, GState.logHeap_of_getWin_none hnw', hV, LeanHeap.set, ObjBody.stable_ref]
+    · exact hres hex P R hm hRx a oa hP ha hrca hs hRa hsx hav hnew hz
   have hnw := hw.getWin_none hx hu
   exact StableReach.keep_set (g := g) hV hp hL hx (by rw [ho]; rfl) rfl
     (fun w e => by rw [hnw] at e; cases e)
@@ -336,7 +384,7 @@ remain, each on the paths the derivation cannot discharge:
   retention of a level's object across a swap or take, on a stable path
   from the level's frame through the ref that leaves it by a slot the
   exchange drops, no path from another of the frame's roots avoiding
-  the ref;
+  the ref and none re-entering through its new slot;
 * `hupd` (the single-threaded path, `0 < rc`): the same across a store,
   for a checked level (`R x ≤ hf x`), the ref not exclusive. -/
 theorem RefSwapEffect.refSwapDom {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G : Nat → Prop}
@@ -355,6 +403,8 @@ theorem RefSwapEffect.refSwapDom {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G : Na
         P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
         StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
         ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
+        ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
         (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
           OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
         StableReach R {σ.g with V := {σ.g.V with heap := σ.g.V.heap.set x (o.1, b)}} a)
@@ -366,6 +416,8 @@ theorem RefSwapEffect.refSwapDom {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G : Na
         P a → σ.g.V.heap a = some oa → oa.1.rc < 0 →
         StableReach R σ.g a → R a = 0 → StableReach R σ.g x →
         ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
+        ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
+          OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
         (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
           OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
         StableReach R (σ.liftIn [] t σ.g.raw σ.g.resv).g a) :
@@ -429,8 +481,8 @@ theorem RefSwapEffect.refSwapDom {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G : Na
         exact ⟨oz, hoz, hu, hnm⟩
       · cases hy
     · exact RetPolicy.keeps_refExchange hd.pendWF hox hb0 hk hput'
-        (fun hkp P R hm a oa hP ha hrca hs hRa hsx hav hz =>
-          hkeep o _ hox htb hrc hkp P R hm a oa hP ha hrca hs hRa hsx hav hz)
+        (fun hkp P R hm a oa hP ha hrca hs hRa hsx hav hnew hz =>
+          hkeep o _ hox htb hrc hkp P R hm a oa hP ha hrca hs hRa hsx hav hnew hz)
   · -- A single-threaded ref: the authority and the update's keep rule.
     refine ⟨?_, UpdateKeeps.of_refStore hd.pendWF hox hb0 hrc (by simp [RunState.liftIn, hH])
       rfl (List.append_nil _) (hupd o _ hox htb hrc)⟩
