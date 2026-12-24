@@ -5213,7 +5213,7 @@ and its exit are on main.
   `docs/design/address-profile.md`): `AllocView.retire`'s ownership
   premise.
 - ACQUIRE-ENTRY-SHARED (owner: HKEEP, the OP3-6a worker; merged text
-  unchanged). `PendingOp.OK`'s `.acquire` arm (RelySteps.lean:1899-1900)
+  unchanged). `PendingOp.OK`'s `.acquire` arm (RelySteps.lean:1899-1901)
   asks only the amount bound, a well-formed lender and the lenders'
   `NoClosureLender`/`NoRefLender`. It does not ask the target to be
   shared. A well-formed entry can therefore carry an open acquisition on
@@ -5226,27 +5226,25 @@ and its exit are on main.
   `EnvMark.markPersistent` forbids `.incPending` on every object it
   marks, RelySteps.lean:3046-3057.)
 
-  The runtime never produces this. An acquisition is opened only by
-  `PendStepX.begin` (EnvStepX.lean:255; `PendStep.begin` in the unsplit
-  rely), at a shared count (`rcStuckSt < rc < 0`), and the runtime never
-  returns a shared object to a single-threaded count while it is live,
-  so no realizable execution has such a record on an unshared lifetime.
+  The runtime never opens such a record. An acquisition is opened only
+  by `PendStepX.begin` (EnvStepX.lean:255; `PendStep.begin` in the
+  unsplit rely), and only at a shared count (`rcStuckSt < rc < 0`).
+  Nothing here claims more: that a target stays shared while its
+  acquisition is open would also need the model's bound on in-flight
+  adjustments and the exclusion of persistent marking during the
+  acquisition.
 
-  The admission is conservative for the guarantees that take the entry
-  as a hypothesis and quantify over the admitted runs, such as
-  `DisciplineS.seq` (DisciplineS.lean:4766, over `GRunS.Seq`): a broader
-  entry only adds cases they must cover. The argument does not extend to
-  statements that exclude a state or a run, such as a negative test over
-  discipline-seeded runs, for which a broader admission could only make
-  the exclusion harder to prove. No merged theorem is contradicted by
-  the example under the current definitions. A shared-target condition
-  addresses this entry's defect; it does not by itself make entries
-  realizable.
+  The admission makes the entry an over-approximation. The run
+  guarantees take the entry as a hypothesis (such as `DisciplineS.seq`,
+  DisciplineS.lean:4766, over `GRunS.Seq`), so the example is one more
+  case they cover, not a case they rely on. Under the current
+  definitions no merged theorem is contradicted by the example.
 
-  Rule: a new contract that needs realizable entries (that every open
-  acquisition's target is shared) states a shared-target entry condition
-  under a new name in its own definitions. It does not tighten
-  `PendingOp.OK`.
+  Rule: a new contract that needs entries without this case (an open
+  acquisition on an unshared target) states a shared-target entry
+  condition under a new name in its own definitions. It does not tighten
+  `PendingOp.OK`. Such a condition removes this example; it does not by
+  itself make entries realizable.
 
   Fixture search: ten source sites in tests/LeanObjectModelTests
   introduce an open `.acquire` record into a fixture state
