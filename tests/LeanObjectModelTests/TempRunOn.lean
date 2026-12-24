@@ -7,6 +7,7 @@ import LeanObjectModelTests.PendingEdge
 import LeanObjectModelTests.OP3Writers
 import LeanObjectModelTests.OwnRel
 import LeanObjectModelTests.SeqR
+import LeanObjectModelTests.TempRunS
 
 /-!
 # Tests for the labelled temporary run (OPSPLIT 3, OP3-5-TEMP)
@@ -41,6 +42,11 @@ import LeanObjectModelTests.SeqR
   logs `.dec (LEAN_RC_STICKY_DROP + 1)`, whose test passed and which
   records no skip; its commit at `LEAN_RC_STICKY_DROP` (`OwnRel.commitR`)
   logs nothing, as every landing does (`landing_logs_nothing`).
+- **A closed run, every premise discharged** (`labelled_fD`, `sign_fD`):
+  `TempRunS`' stale skip and drop of the protected box at
+  `LEAN_RC_STICKY_DROP` (`run_fD`) as a labelled run, its sign from
+  `TempRunS.discA` through `scalarFill_ok`: the ledger the rest and the
+  pair of skips, the residue empty.
 - **The parked final** (`labelled_T5`): `SeqR`'s `T5` run (a check at
   `-2`, another thread's drop, the final at `-1`), labelled from one open
   temporary of the box: a `TempRunOn` run whose log is the single
@@ -460,5 +466,73 @@ theorem zero_labels (s₀ s₁ s₂ : RunState) (h₀ : s₀.g = gE₀) (h₁ : 
         by rw [h₁, h₂]; rfl⟩)⟩⟩
 
 end ScalarFill
+
+/-! ## A closed run, every premise discharged
+
+`TempRunS`' stale skip and drop (`run_fD`: the box protected at
+`LEAN_RC_STICKY_DROP`, the call's retain skipped stale, then its drop of
+that temporary skipping) as a labelled run at the trivial phase, its own
+edges `atomic`; `TempRunOn.boundary_sign` from `TempRunS`' discipline at
+the start, the scalar fill the writer family. -/
+
+section RunFD
+
+open LeanObjectModelTests.TempRunS (r Qa hfa mz fD own_staleA own_dropA discA entry_SD skips_fD
+  pInc_single stale_f)
+open LeanObjectModelTests.StaleInc (f₀ f₂ pInc SD)
+open LeanObjectModelTests.GetSplit (setRc_Vw gx)
+
+/-- No lent object. -/
+private abbrev P0 : Nat → Prop := fun _ => False
+
+theorem nw_fD₁ : ¬ WriterEdge 0 [] (r f₀ mz) (r f₂ pInc) :=
+  WriterEdge.not_of_writers rfl fun _ h => by cases h
+
+theorem nw_fD₂ : ¬ WriterEdge 0 ((r f₀ mz).g.callW [] (r f₂ pInc).g) (r f₂ pInc) (r fD mz) :=
+  WriterEdge.not_of_writers rfl fun _ h => by cases h
+
+/-- **`run_fD` labelled**: the stale skip an `atomic` `incStale` edge, the
+drop an `atomic` `dec` edge, the log `[.inc true, .dec SD]`. -/
+theorem labelled_fD :
+    TempRunOn A [] Qa Qa P0 0 hfa 0x40 Unit (GRunS.seqOwn A [] Qa Qa 0 hfa) GRunS.envAny relOfUnit
+      Unit (ScalarFillLab A) [] ((), ⟨0, [], false, ()⟩, []) (r f₀ mz)
+      [⟨true, fun _ => 0, pInc, r f₂ pInc⟩, ⟨true, single 0x40, fun _ => 0, r fD mz⟩]
+      ((), ⟨0, [], false, ()⟩, [.inc true, .dec SD]) :=
+  .own (φ₁ := ((), ⟨1, [], false, ()⟩, [.inc true]))
+    ⟨by exact own_staleA, [.inc true],
+      .atomic rfl rfl nw_fD₁ (.incStale (by exact own_staleA) stale_f (fun _ => rfl) pInc_single),
+      rfl⟩
+    (fun _ h => absurd h (by simp [r, f₀]))
+    (fun ⟨_, hw, _⟩ => by simp [r, f₀, GState.writers] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [r, f₀, GState.writers] at hw)
+    (.own (φ₁ := ((), ⟨0, [], false, ()⟩, [.inc true, .dec SD]))
+      ⟨by exact own_dropA, [.dec SD],
+        .atomic rfl rfl nw_fD₂ (.dec (o := RelySteps.box SD) (by exact own_dropA) (fun _ => rfl)
+          (fun _ => rfl)
+          rfl ⟨SD, by decide, (setRc_Vw SD SD gx).symm⟩ (by rw [entry_SD]; rfl)), rfl⟩
+      (fun _ h => absurd h (by simp [r, f₂]))
+      (fun ⟨_, hw, _⟩ => by simp [r, f₂, GState.writers] at hw)
+      (fun ⟨_, hw, _⟩ => by simp [r, f₂, GState.writers] at hw) (.done _ _ _))
+
+/-- **Its sign, every premise discharged** (`TempRunOn.boundary_sign`
+through `scalarFill_ok`, from `TempRunS.discA`): one skipped increment,
+one skipped drop, no live writer of the call's, the residue empty: the
+invariant is the one on the ledger without the pair. -/
+theorem sign_fD : ∃ Lrest, fD.L.Perm (Lrest ++ [.skippedInc 0x40, .skippedDrop 0x40]) ∧
+    (fD.Inv ↔ GlobalInv fD.V fD.held Lrest fD.D) := by
+  have hd : DisciplineS Qa P0 hfa [] (r f₀ mz) := DisciplineS.iff_nil.mpr discA
+  have h0 : tempExcess ([TempEv.inc true, .dec SD].map TempEv.kind) = 0 := by decide
+  obtain ⟨-, -, Lrest, hL, hI, -⟩ := TempRunOn.boundary_sign scalarFill_ok (fun _ h => h)
+    (fun _ h hn => absurd h hn) (show Qa 0x40 from rfl) (h := labelled_fD) (hd := hd) (h0 := h0)
+  have hE : callWriterEntries (GRunS.endW [] (r f₀ mz)
+      [⟨true, fun _ => 0, pInc, r f₂ pInc⟩, ⟨true, single 0x40, fun _ => 0, r fD mz⟩])
+      (RunStep.last (r f₀ mz)
+        [⟨true, fun _ => 0, pInc, r f₂ pInc⟩, ⟨true, single 0x40, fun _ => 0, r fD mz⟩]).g = [] := by
+    simp [callWriterEntries, liveWriters, GState.writers, RunStep.last, r, fD]
+  simp only [hE, List.append_nil, skips_fD] at hL hI
+  refine ⟨Lrest, hL, ?_⟩
+  simpa [RunStep.last, r] using hI
+
+end RunFD
 
 end LeanObjectModelTests.TempRunOn
