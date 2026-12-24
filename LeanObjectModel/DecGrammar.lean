@@ -55,7 +55,10 @@ with well-formed tokens (`DisciplineS ∧ DecLaid ∧ TokensOK`), together
 with the cursor's invariant. At other states they may admit steps the
 runtime does not take. No theorem uses those steps: `DecTraceOn.embed`
 takes the invariants at entry and proves they are carried along the run.
-The cursor's invariant (`DecRoles`) is a conjunct of every own edge of
+(`DecTraceOn.embed` takes `DisciplineS`, `DecLaid` at the start cursor
+and `TokensOK` at entry and concludes them before and after every edge,
+`DecCuts`; `DecTraceOn.embed_disc` and `DecTraceOn.sign` need the
+discipline alone.) The cursor's invariant (`DecRoles`) is a conjunct of every own edge of
 the trace (`DecStep`); the other threads' edges keep the cursor.
 
 The definitions are trusted (docs/TRUST.md).

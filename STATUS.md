@@ -5416,26 +5416,31 @@ and its exit are on main.
   an effect frame, on one `GRunS.SeqOn` spine at `PhaseR × DecCursor`
   (`DecTraceOn`). `scripts/runtime_audit.py` checks every cited runtime
   range against the pinned commit (README.md, *The runtime source
-  audit*). Proved (`LeanObjectModel/DecEmbed.lean`): such a trace from a
-  state of the discipline, `a` borrowed (`0 < hf a`, `mine a = 0`) at a
-  thread-shared count, is a `TempRunOn` run at a closed log with the
-  matched actions' events (`DecTraceOn.embed`: the ownership provenance
-  for this call, every reference to `a` in its pairs from a logged
-  retain), ending with no writer, no release or checked increment of the
-  call's in flight and `mine a = 0`; and its residue's sign
-  (`DecTraceOn.sign`, `TempRunOn.boundary_sign` at `E = []`). Scope:
-  successful returns; the argument's release tests read the current
-  count (the stale relaxed reading is RELAXRF-DROP's); a positive-count
-  entry is TEMPRUN-UNSHARED's, the cold `lean_obj_once` path
-  DEC-RENDER-COLD's (below). TEMPRUNS-WRITERS stays open: the gcd loop's
+  audit*). Proved (`LeanObjectModel/DecEmbed.lean`,
+  `LeanObjectModel/SeqWF.lean`, not trusted): such a trace (at `Q₀ =
+  Q`) from a state of the discipline, `a` protected and the call holding
+  none of it, is a `TempRunOn` run at a closed log with the matched
+  actions' events (`DecTraceOn.embed_disc`: the ownership provenance for
+  this call, every reference to `a` in its pairs from a logged retain),
+  ending with no writer, no release or checked increment of the call's
+  in flight and `mine a = 0`, and its residue has the sign
+  (`DecTraceOn.sign`, `TempRunOn.boundary_sign` at `E = []`); both need
+  the discipline alone. From a state also laid out and with well-formed
+  tokens, every cut is of the discipline, laid out but for the call's
+  bound fill destination between its adoption and its writer's start,
+  and token-sound (`DecTraceOn.embed`, `DecCuts`): the states at which
+  the grammar's arms are intended exact. Scope: successful returns; the
+  argument's release tests read the current count (the stale relaxed
+  reading is RELAXRF-DROP's); an entry reading `a` as lent is
+  TEMPRUN-UNSHARED's, the cold `lean_obj_once` path DEC-RENDER-COLD's
+  (below). TEMPRUNS-WRITERS stays open: the gcd loop's
   pair is OP3-5-WRITERS-GCD's, which closes it.
   Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
 - TEMPRUN-UNSHARED (owner: Interference). `DecTraceOn.embed` and
-  `DecTraceOn.sign` take a thread-shared entry count
-  (`Layout.rcStuckSt < rc < 0`); no merged theorem covers the split path
-  from a positive-count, unshared entry. `DecTraceOn` exposes the lending
-  domain `Q₀` for it: at `Q₀ = fun b => Q b ∧ b ≠ a`, the call's own
-  edges read `a` as lent. Exit condition: a sign theorem for the split
+  `DecTraceOn.sign` are stated at `Q₀ = Q`; no merged theorem covers the
+  split path from a positive-count, unshared entry, at which the call's
+  own edges read `a` as lent. `DecTraceOn` exposes the lending domain
+  `Q₀` for it: `Q₀ = fun b => Q b ∧ b ≠ a`. Exit condition: a sign theorem for the split
   path's trace from a positive-count unshared entry, sequential or via a
   model change, or a Kim ruling that it is out of scope. The planned
   route needs no trusted change: from a sequential run (every step the
