@@ -2034,7 +2034,8 @@ and its exit are on main.
     `-2`) and a store into a ref at count 2 the caller's frame holds lift
     through the headline builder and run to their ends, their residuals
     discharged by their guards with no level protecting anything.
-    Tests (`tests/LeanObjectModelTests/MarkEvent.lean`): the sticky
+    The mark and exchange lifts' tests
+    (`tests/LeanObjectModelTests/MarkEvent.lean`): the sticky
     reset's mark as a segment, its contract return, a lifted run of
     `[mark]` and `ILifts.run`'s end; a scalar root's fast path; a mark
     event leaving its count unmarked no contract run, and one whose walk

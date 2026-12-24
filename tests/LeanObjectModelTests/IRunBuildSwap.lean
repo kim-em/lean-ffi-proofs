@@ -19,8 +19,8 @@ exchange's domain derived by REFSWAPDOM-DERIVE's core
   on the multi-threaded `g` (count `-2`, the atomic path), and two drops.
   At the nonpositive count, `hself` and `hupd` are off their guards, the
   exchange is a swap, so `hput`'s guard `k = .put` is false and nothing
-  about pending windows is proved, and `hkeep` is asked of the
-  checked levels, none of which protects anything;
+  about pending windows is proved, and `hkeep` is asked of every
+  level, none of which protects anything;
 - **a store into a ref at a positive count the caller's frame borrows**
   (`Own`): `ApplyRefSetST.lean`'s code run, the single-threaded `g` at
   count 2 (the call's reference and its caller frame's, `hfS`), the
@@ -81,8 +81,8 @@ theorem restartOK {hf : Nat → Nat} {σ : RunState} :
 
 /-- **What the exchange leaves the call** (`SwapReady`), at any frame
 authority: `g` is at `-2`, so `hself` and `hupd` are off their guards;
-the exchange is a swap, so `hput`'s guard `k = .put` is false; no checked level protects anything
-(`hkeep`). -/
+the exchange is a swap, so `hput`'s guard `k = .put` is false; no
+level protects anything (`hkeep`). -/
 theorem swapReady {hf : Nat → Nat} :
     SwapReady A [] tQ tQ (fun _ => False) hf (fun _ => False)
       ((CallState.entry rxs V₁ rd₁).withView V₁ rd₁) .swap 0x100 t₁ := by
@@ -171,8 +171,8 @@ theorem restartOK {hf : Nat → Nat} {σ : RunState} :
 /-- **What the store leaves the call** (`SwapReady`), at any frame
 authority: the new body has no reference to `g`, so `hself` is off its
 guard; `g` is at count 2, so `hkeep` is off its count; the exchange is a
-swap, so `hput`'s guard `k = .put` is false; no checked level protects anything (`hupd`, whether or not
-`g` is exclusive). -/
+swap, so `hput`'s guard `k = .put` is false; no checked level
+protects anything (`hupd`, whether or not `g` is exclusive). -/
 theorem swapReady {hf : Nat → Nat} :
     SwapReady A [] tQ tQ (fun _ => False) hf (fun _ => False)
       (CallState.entry rxs V₁ rd₁) .swap 0x100 t₁ := by
