@@ -4,11 +4,11 @@ Design only. Nothing here is implemented. The definitions named below as trusted
 
 ## The gap
 
-`TempRunOn` (`LeanObjectModel/TempRunOn.lean`, trusted) labels a call's temporary references to a tracked object `a` along a run over `GRunS.SeqOn`. Its writer edges are labelled by a writer label family (`WrLabel`, TempRunOn.lean:173; the `writer` arm of `TempLabel`, 227-232), whose accounting is the writer component `TempPh.wr` (68).
+`TempRunOn` (`LeanObjectModel/TempRunOn.lean`, trusted) labels a call's temporary references to a tracked object `a` along a run over `GRunS.SeqOn`. Its writer edges are labelled by a writer label family (`WrLabel`, TempRunOn.lean:173; the `writer` arm of `TempLabel`, 227-232), whose accounting is the writer component `TempPh.wr` (72).
 
-The only family today is the scalar fill (`ScalarFillLab`, 255). It covers `chunksPadded`'s `Array.replicate`, the one writer on the surveyed big-number paths. A call that hands a pointer temporary of `a` to an object-array writer has no label. Two writers do this:
-- `lean_mk_array` of a pointer value: the first slot takes the argument's reference, and the rest are owed and settled by `lean_inc_n(v, sz - 1)` (object.cpp:2402-2422);
-- the shared path of `lean_copy_expand_array`: each copied slot is owed and settled by its own `lean_inc` (object.cpp:2424-2446).
+The only family today is the scalar fill (`ScalarFillLab`, 255-263), which admits writer edges of a scalar fill by their shape, not by the calling function. It is meant for `chunksPadded`'s `Array.replicate`, the one writer on the surveyed big-number paths; that call's embedding as a `TempRunOn` run is still open (OP3-5-WRITERS, STATUS.md). A writer edge that carries a pointer temporary of `a` has no label. Two writers have such edges:
+- `lean_mk_array` of a pointer value `v` (object.cpp:2402-2422). For `sz ≥ 1` the first slot takes the owned argument's reference, and the rest are owed and settled by `lean_inc_n(v, sz - 1)` (2413-2420; only for `sz > 1`). For `sz = 0` no slot is stored and the runtime drops `v` (2416-2417).
+- the shared path of `lean_copy_expand_array` (2439-2445). It parks its owned reference to the source array (`EdgeWriter.parked`, RelySteps.lean:763-769) and drops it after the loop (2444). Each element is read borrowed from the source and retained for its destination slot (2440-2443), so each copied slot is owed and settled by its own `lean_inc`. A copied slot to `a` is a new reference, not one the call already held.
 
 ## The writer family
 
@@ -20,21 +20,21 @@ Trusted (labels, as `ScalarFillLab` is):
 - `ptrSettleEvents`: a settlement's log, one retain per newly funded tracked slot, with skips taken from the step's actual ledger effect.
 
 Untrusted (proof devices, as `scalarInv` and `scalarFill_ok` are, TempRunOnProofs.lean:1066, 1089):
-- `ptrInv : WrInv PtrWr`: the inventory. Tagged parks plus funded physical slot indices (`WrInv`, TempRunOnProofs.lean:89).
+- `ptrInv (a : Nat) : WrInv PtrWr`: the inventory, for the tracked object `a`. Tagged parks plus funded physical slot indices (`WrInv`, TempRunOnProofs.lean:89).
 - `ptrWriter_ok : WrLabOK … (ptrInv a) none`: the family's obligations (TempRunOnProofs.lean:148), including exact slot coverage at the handoff (`Handoff`, 126).
 
 How each writer edge moves the accounting:
 
 | Edge | Effect |
 |---|---|
-| start (`PendStepX.start`) | If tagged, one unit moves from the direct temporaries `n` to the park. No events. |
-| store | A fill's first store moves the tagged park to funded slot 0. Later pointer stores create debts. No events. |
+| start (`PendStepX.start`) | Choose enrollment: a fill of `v = a` is enrolled exactly when its argument park is tagged (so a fill cannot enroll its later slots while leaving its first, moved reference spare); a copy chooses enrollment for all its new references to `a`, and separately whether its source park is tagged (only if `src = a`). A tagged park moves one unit from the direct temporaries `n`. No events. |
+| store | An enrolled fill's first store moves the tagged park to funded slot 0. Later pointer stores create debts. No events. |
 | passed check | Nothing moves. No events. |
-| unchecked settlement (`WriterSettle`, EnvStepX.lean:433) | Fund the settled slots. Log one retain each, with skips from the step's ledger effect. |
-| checked landing (`WriterLand`, EnvStepX.lean:451) | Fund the selected batch. Log one write each. |
-| finish | Return the tag to `n`. Hand the destination to the holders `S`, its funded slots exactly its slots to `a`. No events. |
+| unchecked settlement (`WriterSettle`, EnvStepX.lean:433) | Only for an enrolled writer and a settlement on `a`: fund the settled slots and log one retain each, with skips from the step's ledger effect. Otherwise nothing moves and nothing is logged. |
+| checked landing (`WriterLand`, EnvStepX.lean:451) | Only for an enrolled writer and a batch on `a`: fund the batch and log one write each. Otherwise nothing. |
+| finish | Return a tagged park to `n`. An enrolled writer with funded slots hands its destination to the holders `S`, its funded slots exactly its slots to `a`; an unenrolled one hands nothing. No events. A zero-length fill's tagged park returns to `n` here, and the runtime's following `lean_dec(v)` is a separate own edge with its own label, as is a copy's `lean_dec` of its source. |
 
-The run's stock is `n` plus the holders' references to `a`, the tagged parks and the funded slots. Outstanding debts contribute nothing. `TempRunOn.prefix` and `TempRunOn.boundary_sign` (TempRunOnSign.lean:385, 465) apply unchanged. Their `E` (`callWriterEntries`, TempRunOn.lean:315) is the outstanding slot debts of all the call's live writers, so a closed log can coexist with `E` nonempty.
+The run's stock is `n` plus the holders' references to `a`, the tagged parks and the funded slots. Outstanding debts contribute nothing. `TempRunOn.prefix` and `TempRunOn.boundary_sign` (TempRunOnSign.lean:385, 465) apply unchanged. `boundary_sign`'s `E` (`callWriterEntries`, TempRunOn.lean:315) is the outstanding slot debts of all the call's live writers, so a closed log can coexist with `E` nonempty.
 
 ## Choices for Kim
 
@@ -44,8 +44,8 @@ The run's stock is `n` plus the holders' references to `a`, the tagged parks and
 
 ## Open points
 
-- **G1: a holder's in-place update.** After a shared-path copy's finish hands the destination to `S`, `lean_array_push`'s append writes into it (object.cpp:2466-2472). `TempLabel.own` requires the holders' heap entries unchanged (TempRunOn.lean:221-226), and no atomic arm updates a holder in place, so the push can't be labelled after the handoff. A fix is a new arm or a holder-update rule in the trusted `TempLabel`, which would need Kim's review.
-- **G2: a check without a selectable batch.** `EdgeWriter.CheckReady` (OtherStepT.lean:70-71) asks for an owed slot holding the target, and a fill's stores done. It does not ensure a batch that `WriterSel` and `WriterPre` (EnvStepX.lean:402-411) can land: a resumed copy with two debts passes it but has no landing. Either the one-debt property comes from an embedding that starts at the call's entry, or the passed-check arm requires a `WriterPre` batch with `k ≤ Layout.rcIncMax`.
+- **G1: a holder's in-place update.** After a shared-path copy's finish hands the destination to `S`, `lean_array_push`'s append writes into it (object.cpp:2466-2472). `TempLabel.own` requires the holders' heap entries unchanged (TempRunOn.lean:221-226), and no atomic arm updates a holder in place, so an append taken as one `OwnStepS.update` edge can't be labelled after the handoff. A finer trace may avoid this with the existing labels: the fresh exclusive array retired, written and re-adopted at the same capacity (`retire`, `store`). Whether the consumer's trace can take that form is for the consumer to show. If it must use the single update edge, the fix is a new arm or a holder-update rule in the trusted `TempLabel`, which would need Kim's review.
+- **G2: a check without a selectable batch.** `EdgeWriter.CheckReady` (OtherStepT.lean:70-71) asks for an owed slot holding the target, and a fill's stores done. It does not ensure a batch that `WriterSel` and `WriterPre` (EnvStepX.lean:402-411) can land for that writer: a resumed copy with two debts, one on the target, passes it, but the copy itself has no landing. The check record does not name its writer, so another live writer with an eligible batch on the same target could retire it. Either the one-debt property comes from an embedding that starts at the call's entry, or the passed-check arm requires a `WriterPre` batch with `k ≤ Layout.rcIncMax`.
 
 ## Size and staging
 

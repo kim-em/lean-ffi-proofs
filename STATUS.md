@@ -5003,51 +5003,64 @@ and its exit are on main.
   to an object-array writer has no label in `TempRunOn`. Two writers do
   this: `lean_mk_array` of a pointer value (stored at
   object.cpp:2413-2415, then `lean_inc_n(v, sz - 1)` at 2419) and
-  `lean_copy_expand_array`'s shared path (2439-2445). `TempRunOn`'s only
-  writer family is the scalar fill (`ScalarFillLab`), and `TempRunS`
-  attributes the call no writer (`cw = ⊥`). The scope was ruled on
-  earlier: `TempRunS`'s and `TempRunOn`'s scalar instance cover only
-  big-number calls, which hand no pointer temporary to a writer; TRUST
-  and the docstrings state that scope, citing source lines; and this item
-  is the trigger for any consumer outside it. A consumer check found every
-  current consumer is a big-number call, so the park is not built now. The
-  design is in docs/design/temprunspark.md: a pointer-writer family for
-  `TempRunOn`'s writer parameter, with trusted labels (`PtrWriter`,
-  `PtrWr`, `PtrWriterLab`, `ptrSettleEvents`) and untrusted proof
-  devices (`ptrInv`, `ptrWriter_ok`). It leaves three choices for Kim: one
-  live writer of the call's at a time or several keyed by destination;
+  `lean_copy_expand_array`'s shared path (2439-2445; its copied slots
+  are new references, retained from borrowed source elements, and its
+  owned source reference is parked and dropped after the loop).
+  `TempRunOn`'s only writer family is the scalar fill (`ScalarFillLab`,
+  which admits a scalar fill's edges by their shape), and `TempRunS`
+  attributes the call no writer (`cw = ⊥`). Neither definition names the
+  calling function. The scope was ruled on earlier: they are used only
+  for big-number calls, which by the survey (TEMPRUNS-WRITERS) hand no
+  pointer temporary to a writer; TRUST and the docstrings state that
+  scope, citing source lines; and this item is the trigger for any
+  consumer outside it. The scalar fill's own embedding is
+  OP3-5-WRITERS'. A consumer check found every current consumer is a
+  big-number call, so the park is not built now. The design is in
+  docs/design/temprunspark.md: a pointer-writer family for `TempRunOn`'s
+  writer parameter, with trusted labels (`PtrWriter`, `PtrWr`,
+  `PtrWriterLab`, `ptrSettleEvents`) and untrusted proof devices
+  (`ptrInv`, `ptrWriter_ok`). It leaves three choices for Kim: one live
+  writer of the call's at a time or several keyed by destination;
   whole-destination enrollment; and an independent source park tag.
-  - Trigger: the first issue or PR proposing a temporary-run contract for
-    a named call path outside the surveyed big-number calls. The
+  - Trigger: the first issue or PR proposing a temporary-run contract
+    for a named call path outside the surveyed big-number calls. The
     consumer's author names the runtime version, the tracked object, the
     intended temporary references, and the first edge whose attribution
     needs a writer park or a funded pointer slot. Interference checks
     that edge against the existing `TempRunOn` labels and records the
-    finding in that issue or PR. If pointer-writer attribution is needed,
-    the labels and the three choices go to Kim for review before any
-    code.
+    finding in that issue or PR. If pointer-writer attribution is
+    needed, the labels and the three choices go to Kim for review before
+    any code.
   - Exit condition: the reviewed writer family and its `WrLabOK` proof
-    landed; for every trace in the triggering consumer's stated domain, a
-    `TempRunOn` embedding from closed temporary accounting at the call's
-    entry, with the log following the consumer's reference provenance
-    through the writer and any later use or drop; `TempRunOn.boundary_sign`
-    applied at the named closed-log boundary; and regression tests for the
-    triggering edge and for each writer path the family claims to cover.
-    The tests include a closed-log cut with `callWriterEntries` nonempty,
-    and a rejected handoff whose funded slots miss a reference.
-  - Open point G1, a holder's in-place update: after a shared-path copy's
-    finish hands its destination to the holders, `lean_array_push`'s
-    append writes into it (object.cpp:2466-2472). `TempLabel.own` requires
-    the holders' heap entries unchanged (TempRunOn.lean:221-226), and no
-    atomic arm updates a holder in place, so the push cannot be labelled
-    after the handoff. A fix is a change to the trusted `TempLabel`, for
-    Kim's review.
+    landed; the triggering PR defines its trace domain and its boundary
+    independently of the labelling, and shows its call path is in that
+    domain; for every trace in it, a `TempRunOn` embedding from closed
+    temporary accounting at the call's entry, with a proof that the log
+    tracks the references the consumer designates (through the park, the
+    funded slots and any later use or drop), since `boundary_sign`
+    checks only the chosen log; `TempRunOn.boundary_sign` applied at
+    that boundary; and regression tests for the triggering edge and for
+    each writer path the family claims to cover. The tests include a
+    closed-log cut with `callWriterEntries` nonempty, and a rejected
+    handoff whose funded slots miss a reference.
+  - Open point G1, a holder's in-place update: after a shared-path
+    copy's finish hands its destination to the holders,
+    `lean_array_push`'s append writes into it (object.cpp:2466-2472).
+    `TempLabel.own` requires the holders' heap entries unchanged
+    (TempRunOn.lean:221-226), and no atomic arm updates a holder in
+    place, so an append taken as one `OwnStepS.update` edge cannot be
+    labelled after the handoff. A finer trace (the fresh array retired,
+    written and re-adopted) may embed with the existing labels; if the
+    consumer needs the single edge, the fix is a change to the trusted
+    `TempLabel`, for Kim's review.
   - Open point G2, a check with no selectable batch:
     `EdgeWriter.CheckReady` (OtherStepT.lean:70-71) does not ensure a
     batch that `WriterSel` and `WriterPre` (EnvStepX.lean:402-411) can
-    land; a resumed copy with two debts passes it but has no landing.
-    Either an embedding from the call's entry rules this out, or the
-    family's passed-check arm requires a `WriterPre` batch.
+    land for that writer; a resumed copy with two debts, one on the
+    target, passes it but has no landing of its own (the check record
+    names no writer, so another writer could retire it). Either an
+    embedding from the call's entry rules this out, or the family's
+    passed-check arm requires a `WriterPre` batch.
 - OP3-5 also takes a split retain's exact reads: `TempRunS` logs a retain
   by its effect, written, skipped or a `noop`, so it does not record which
   count its test read. Recording the read value of each test, the counts'
