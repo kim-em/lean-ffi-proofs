@@ -1668,7 +1668,7 @@ theorem TempLabel.stateOK {wr₀ : Wr}
     obtain ⟨hI, hm⟩ := frame hnw
     refine WrInv.stateOK_of hI hm ?_ hN (fun q hq => ⟨hs.notW_keepHolder hnw hd hd' (hS q hq).1
       (hfr q hq).1 (hfr q hq).2.1 (hfr q hq).2.2, (hS q hq).2.1, hout hnw q hq⟩) ?_
-    · rw [hs.notW_mine hnw]; dsimp only; rcases hca with hca | hca <;> omega
+    · rw [hs.notW_mine hnw]; dsimp only; omega
     · rw [edgesFrom_of_eq fun q hq => (hfr q hq).2.2]; simp [tempExcess]
   | @relCheck _ _ _ _ _ _ _ _ b rcT tag hr _ _ hbS _ _ hS' _ htag hntag =>
     have hnw := hr.check_notW

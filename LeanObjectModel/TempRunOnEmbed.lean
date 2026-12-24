@@ -68,11 +68,13 @@ witness from no writer of the call's: the index empty at every cut, the
 discipline kept (`TempRunS.ownSeq`, `TempRunS.envSeq`), each own arm an
 `atomic` or `own` edge at no writer edge
 (`OwnStepS.nil_notWriterEdge`), the other threads' steps `TempEnvE`
-edges. -/
+edges. An `own` step's open temporaries are among the call's references
+(`TempRunS.invW`, from the incoming ones, `hn₀`). -/
 theorem TempRunS.toScalarRun_aux {s₀ : RunState} {S₀ : List Nat} {n₀ : Nat} {k₀ : Bool}
     {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {k : Bool} {s : RunState}
     (h : TempRunS A Ψ Q Q (fun _ => False) tid hf a s₀ S₀ n₀ k₀ tr log S n k s)
-    (hd : Discipline Q hf s₀) :
+    (hd : Discipline Q hf s₀) (hS₀ : S₀.Nodup ∧ ∀ q ∈ S₀, Holder s₀ q ∧ q ≠ a)
+    (hn₀ : n₀ ≤ s₀.mine a) :
     GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ tr →
     GRunS.endW [] s₀ tr = [] ∧ Discipline Q hf s ∧
       TempRunOn A Ψ Q Q (fun _ => False) tid hf a Unit (GRunS.seqOwn A Ψ Q Q tid hf) GRunS.envAny
@@ -151,7 +153,9 @@ theorem TempRunS.toScalarRun_aux {s₀ : RunState} {S₀ : List Nat} {n₀ : Nat
     rw [hW, hr.last_eq] at h₂
     refine ⟨hW', hd'', glue hW hR ?_⟩
     rw [hr.last_eq]
-    exact TempRunOn.scalar_own (List.append_nil _).symm h₂ fun so => .own rfl rfl (hs.nil_notWriterEdge hd'.inv) so (.inl hca) rfl hfr
+    have hm := (hr.invW hd hS₀ hseq₁).2.2.2.1
+    exact TempRunOn.scalar_own (List.append_nil _).symm h₂ fun so =>
+      .own rfl rfl (hs.nil_notWriterEdge hd'.inv) so (by dsimp only; omega) rfl hfr
   | @env tr log S n k s s' c p hr _ ih =>
     intro hseq
     have hseq₁ := (GRunS.Seq.append_iff.mp hseq).1
@@ -197,18 +201,22 @@ theorem TempRunS.toScalarRun_aux {s₀ : RunState} {S₀ : List Nat} {n₀ : Nat
       (.dropStored so hqS hc hp ho hq0 hpos hfr hoa hoa' hL)
 
 /-- **`TempRunS.toScalarRun`**: a `TempRunS` run, with its sequencing
-witness from no writer of the call's (`GRunS.Seq` at the empty index) at
-a state of the discipline, is a scalar `TempRunOn` run from the empty
-index, its accounting `TempRunS`'s (the open temporaries, the holders,
-the open retain's test), the log `TempRunS`'s. -/
+witness from no writer of the call's (`GRunS.Seq` at the empty index), at
+a state of the discipline whose incoming holders are distinct holders
+other than `a` (`hS₀`, `TempRunS.invW`'s) and whose incoming open
+temporaries are among the call's references (`hn₀`), is a scalar
+`TempRunOn` run from the empty index, its accounting `TempRunS`'s (the
+open temporaries, the holders, the open retain's test), the log
+`TempRunS`'s. -/
 theorem TempRunS.toScalarRun {s₀ : RunState} {S₀ : List Nat} {n₀ : Nat} {k₀ : Bool}
     {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {k : Bool} {s : RunState}
     (h : TempRunS A Ψ Q Q (fun _ => False) tid hf a s₀ S₀ n₀ k₀ tr log S n k s)
     (hseq : GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ tr)
-    (hd : DisciplineS Q (fun _ => False) hf [] s₀) :
+    (hd : DisciplineS Q (fun _ => False) hf [] s₀) (hS₀ : S₀.Nodup ∧ ∀ q ∈ S₀, Holder s₀ q ∧ q ≠ a)
+    (hn₀ : n₀ ≤ s₀.mine a) :
     TempRunOn A Ψ Q Q (fun _ => False) tid hf a Unit (GRunS.seqOwn A Ψ Q Q tid hf) GRunS.envAny
       relOfUnit Unit (ScalarFillLab A) [] ((), ⟨n₀, S₀, k₀, ()⟩, []) s₀ tr ((), ⟨n, S, k, ()⟩, log) :=
-  (h.toScalarRun_aux (DisciplineS.iff_nil.mp hd) hseq).2.2
+  (h.toScalarRun_aux (DisciplineS.iff_nil.mp hd) hS₀ hn₀ hseq).2.2
 
 /-! ## The scalar fill as a segment -/
 
@@ -234,13 +242,18 @@ theorem ScalarFillLab.writerEdge {W : List Nat} {c p : Nat → Nat} {s s' : RunS
     rw [hp, List.count_erase_self] at e
     have := List.count_pos_iff.mpr hm; omega
 
-/-- **A scalar fill as a labelled segment**: a sequenced trace whose own
-edges are scalar fill steps (`ScalarFillLab`) of a fill whose destination
-is neither `a` nor a holder of the accounting `t`, any other threads'
-steps between them, is a scalar `TempRunOn` segment at any index, every
-own edge a `writer` one (`ScalarFillLab.writerEdge`), the accounting and
-the log kept. Its size is the trace's: a size-0 fill is a start then a
-finish, a fill of size `k` a start, `k` stores and a finish. -/
+/-- **Lifting a sequenced segment of scalar-fill edges with no open
+temporary retain** (`t.inc = false`): a `GRunS.SeqOn` trace whose own
+edges are each, independently, a step of the call's labelled by
+`ScalarFillLab` at the accounting `t` (a start, store or finish of some
+scalar fill, its destination neither `a` nor a holder of `t`), its other
+threads' edges unrestricted, is a scalar `TempRunOn` segment at the same
+index, every own edge a `writer` one (`ScalarFillLab.writerEdge`), the
+accounting and the log kept. The premise asks nothing of the edges
+together: it admits a suffix of a fill from a live cursor, several
+fills, and the empty trace. A complete fill's witness supplies the shape
+start, `k` stores, finish (start then finish at size 0), the other
+threads' steps between them as the spine allows. -/
 theorem TempRunOn.scalarFill {W : List Nat} {φ φₑ : Unit} {s : RunState} {tr : List RunStep}
     {t : TempPh Unit} {log : List TempEv} (ht : t.inc = false)
     (h : GRunS.SeqOn A Ψ Unit
