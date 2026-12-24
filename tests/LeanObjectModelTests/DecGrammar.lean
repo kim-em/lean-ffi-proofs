@@ -402,10 +402,11 @@ example : DecPrivForm A (fun _ => False) (fun q => strX.2.refs.count q) (single 
 array's encoding, its size word already 2. -/
 def sized : ByteReader := fun x => if x = 0x40 + Layout.offSize then some 2 else readerOf [(0x40, emptyArr)] x
 
-/-- **An array adopted size first, privately, is rejected**: the
-allocator step holds and so does `OwnStepS.alloc`'s `reads` (its
-initialized-size branch), but the bytes encode no object, so it is no
-private allocator form. -/
+/-- **An array adopted size first, privately, fails the adoption's
+encoding clause**: the allocator step holds and so does
+`OwnStepS.alloc`'s `reads` (its initialized-size branch), but the bytes
+encode no object, so the private allocator form's encoding clause
+(`AdoptEncoded`) fails. -/
 example : AllocStep A (fun q => emptyArr.2.refs.count q) (single 0x40) (pre emptyArr sized).g
       (post emptyArr sized).g ∧
     (∃ cap rd₀, emptyArr.2 = .array cap [] ∧ (∃ n ≤ cap, WordAt sized (0x40 + Layout.offSize) n) ∧

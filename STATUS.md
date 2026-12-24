@@ -5432,7 +5432,10 @@ and its exit are on main.
   tokens, every cut is of the discipline, laid out but for the call's
   bound fill destination between its adoption and its writer's start,
   and token-sound (`DecTraceOn.embed`, `DecCuts`): the states at which
-  the grammar's arms are intended exact. Scope: successful returns; the
+  the grammar's arms are intended exact, together with the cursor's
+  invariant `DecInv` the proof carries (with `DecInv.zeroShape` and
+  `DecInv.fillShape`, the bound zero's and fill destination's shapes).
+  Scope: successful returns; the
   argument's release tests read the current count (the stale relaxed
   reading is RELAXRF-DROP's); an entry reading `a` as lent is
   TEMPRUN-UNSHARED's, the cold `lean_obj_once` path DEC-RENDER-COLD's
@@ -5453,8 +5456,8 @@ and its exit are on main.
   it blocks milestone 5 is an open scope question pending Kim's ruling.
 - DEC-RENDER-COLD (owner: Interference). `DecTraceOn` reads the warm
   path: `Nat.reprFast`'s lazy globals initialized (its once cells,
-  Repr.c:1867-1883). Every program takes the cold path on its first
-  call, where `lean_obj_once_cold` (object.cpp:2597-2605) runs the
+  Repr.c:1867-1883). Each once cell is cold until its first use: a call
+  reaching a cell not yet initialized takes the cold path, where `lean_obj_once_cold` (object.cpp:2597-2605) runs the
   initializer under a lock and marks the result persistent, a step no
   `DecPriv` form admits. Exit condition: a model of the cold
   `lean_obj_once` path, or a Kim ruling that it is out of scope. The

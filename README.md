@@ -232,13 +232,15 @@ time and requires the check to fail.
 `LeanObjectModel/DecGrammar.lean` is a trusted reading of the runtime's
 decimal printing, citing the Lean, C and C++ sources by line.
 `scripts/runtime_audit.py` reads each cited range from the commit pinned in
-`scripts/runtime_audit.pins`, with `git show COMMIT:PATH`, and requires its
-digest to match. It also requires the Lean sources and `lean.h` to equal the
-installed toolchain's copies, every citation to lie in a pinned range of the
+`scripts/runtime_audit.pins`, with `git show COMMIT:PATH`, and requires the
+range's text to match the row's digest. It also requires each pinned range of
+the Lean sources and `lean.h` to equal the installed toolchain's copy of it, every citation to lie in a pinned range of the
 one file its name stands for (the script's `CANON`), every pinned range to be
 cited, and a review line naming the pinned toolchain and commit. That line
 records that the pins were reviewed at that commit as a whole; it binds no
-row, so a changed row is caught by its digest, not by the review line. Set `LOM_LEAN4_SRC` to a checkout holding that commit, for example:
+row. A row's digest detects a change of the cited text at a fixed range; a
+row edited to a new range together with its new digest passes, and is a
+change to review like any other change to the pins. Set `LOM_LEAN4_SRC` to a checkout holding that commit, for example:
 
 ```
 git init lean4 && git -C lean4 fetch --depth 1 https://github.com/leanprover/lean4 COMMIT

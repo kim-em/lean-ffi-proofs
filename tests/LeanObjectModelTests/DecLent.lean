@@ -9,7 +9,9 @@ import LeanObjectModelTests.StaleInc
 # Tests for the decimal trace's lent reading (OP3-5-WRITERS-DEC)
 
 `LeanObjectModel/DecGrammar.lean`, `Q₀`: a positive single-threaded entry
-read as lent.
+read as lent, at the retain edge (the fixture's argument is a count-1
+object reached as `a`, not a split-size `Nat`: the edge, not `DecEntry`,
+is what is tested).
 - **The export's retain at a lent count-1 entry is a trace edge**
   (`lent_edge`): the argument `a` at `0x40` at count 1, held by the
   caller (`hf`) and protected from the other threads (`Q a`), the call
