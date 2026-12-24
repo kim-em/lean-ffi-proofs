@@ -5085,7 +5085,8 @@ and its exit are on main.
     the split release's check (a temporary's drop logged at the count
     its test read) or landing (nothing logged). Proved, at any `Q₀` and
     `P`: the run keeps its invariant (`TempRunOn.prefix`) and, from a
-    closed start at a closed log, the residue is the leaked increments
+    closed start at a closed log, the residue is the logged temporaries'
+    leaked increments
     (`TempRunOn.boundary_sign`, no `TempWord` premise; its sign is the
     residue's, not that of the call's live writers' slot corrections);
     the scalar fill meets the writer family's obligations

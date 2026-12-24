@@ -435,17 +435,28 @@ theorem TempRunOn.prefix {wr₀ : Wr}
     exact Nat.le_trans (hG.skips y hy) (step.count_le_S hG.disc hsrc he hi)
 
 /-- **At the end of a labelled run from a closed start, at a closed log,
-the residue is the leaked increments** (not trusted: a theorem;
-`TempRunS.boundary_sign` for the labelled run). From a state of the
-discipline with no writer of the call's (`W = []`), no open temporary,
-no holder and an empty log, at any `Q₀` and `P` for a tracked argument
-that is not lent (`Q₀ a`), the writer family meeting its obligations: at
-the run's end, if the log's excess is zero, the history premise holds,
-the skipped increments are at most the skipped drops, and the ledger is
-the rest, the call's live writers' outstanding slot corrections `E` and
-the skips `T`, the invariant holding with `T` exactly when it holds with
-the residue `R`, `d - i` skipped drops. No premise on the history, nor a
-depth bound: the run supplies both (`TempRunOn.prefix`).
+the residue is the logged temporaries' leaked increments** (not trusted:
+a theorem; `TempRunS.boundary_sign` for the labelled run). From a state
+of the discipline with closed temporary accounting (no writer of the
+call's, `W = []`; no open temporary; no holder; an empty log), at any
+`Q₀` and `P` for a tracked argument that is not lent (`Q₀ a`), the writer
+family meeting its obligations: at the run's end, if the log's excess is
+zero, the history premise holds, the skipped increments are at most the
+skipped drops, and the ledger is the rest, the call's live writers'
+outstanding slot corrections `E` and the skips `T`, the invariant
+holding with `T` exactly when it holds with the residue `R`, `d - i`
+skipped drops. No premise on the history or on the log's prefixes: the
+run supplies both (`TempRunOn.prefix`: prefix nonnegativity, not
+`TempWord`'s depth bound, which the sign does not need).
+
+The log is the witness's: the theorem is about the temporaries the
+labels log. Which of the call's retains and drops of `a` are
+temporaries is the labelling's choice (an `own` edge may produce a
+reference to `a` unlogged, and a split release of such a reference is
+untagged); that the labels agree with the temporaries a given program
+takes is the embedding's to show. The start's operational phase is not
+restricted: a run may start inside a release window, whose landing logs
+nothing, the release's drop not being one of the run's temporaries.
 
 Read the sign off `R`, not off `E ++ R`: `ledgerAt E a` is minus the
 number of the call's outstanding slots to `a`, so at a cut in the middle
