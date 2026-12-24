@@ -5500,8 +5500,8 @@ and its exit are on main.
   Scope: successful returns; the
   argument's release tests read the current count (the stale relaxed
   reading is RELAXRF-DROP's); an entry reading `a` as lent is
-  TEMPRUN-UNSHARED's (done, below: sequentially, from a positive count
-  within `TempSafeRc`), the cold `lean_obj_once` path DEC-RENDER-COLD's
+  TEMPRUN-UNSHARED's (done, below: from a positive count within
+  `TempSafeRc`, the ledger at `a` kept for a sequential run), the cold `lean_obj_once` path DEC-RENDER-COLD's
   (below). TEMPRUNS-WRITERS stays open: the gcd loop's
   pair is OP3-5-WRITERS-GCD's, which closes it.
   Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
@@ -5509,7 +5509,7 @@ and its exit are on main.
   `DecTraceOn.embed` and `DecTraceOn.sign` are stated at `Q₀ = Q`. The
   split path from a positive-count, unshared entry, at which the call's
   own edges read `a` as lent (`Q₀ = fun b => Q b ∧ b ≠ a`), is covered
-  for a sequential run, with no trusted change. Proved
+  with no trusted change. Proved
   (`LeanObjectModel/DecUnshared.lean`, not trusted), for a matched
   `DecTraceOn` trace at the lent reading whose steps are all the
   call's, from an entry where `a`'s count is positive and within
@@ -5531,8 +5531,16 @@ and its exit are on main.
   most `2 ^ 30` leaves headroom for all of them, and none wraps or
   skips. While `a`'s count stays positive, the other retain and release
   alternatives, which need a count that is persistent, sticky, stuck or
-  shared, do not occur. Not covered: an unshared entry whose run
-  interleaves other threads' steps.
+  shared, do not occur. Among other threads' steps the sign holds too
+  (`DecTraceOn.unshared_sign_env`): from a state of the discipline at no
+  writer of the call's where the caller holds a reference to `a`, the
+  other threads' steps leave `a` alone (`OtherStepT.unshared_keep`, by
+  the discipline's thread-locality of an unshared object the call
+  reaches), so `a` stays at a positive count and the log records no skip
+  on `a`. That theorem claims the positive count and the sign, not the
+  ledger: the ledger's entries on `a` are claimed unchanged only for
+  traces without other threads' steps (`OtherStepT`), by
+  `DecTraceOn.unshared_noSkips`.
 - DEC-RENDER-COLD (owner: Interference). `DecTraceOn` reads the warm
   path: `Nat.reprFast`'s lazy globals initialized (its once cells,
   Repr.c:1867-1883). Each once cell is cold until its first use: a call
