@@ -119,3 +119,4 @@ import LeanObjectModelTests.OwnRel
 import LeanObjectModelTests.BackedFixture
 import LeanObjectModelTests.IRunBuildSlow
 import LeanObjectModelTests.IRunBuildMixed
+import LeanObjectModelTests.OwnRelDisc
