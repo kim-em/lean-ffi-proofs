@@ -124,51 +124,93 @@ def source_label(src):
 TRUST_HEADER = '| Definition | File | What it claims | Evidence |'
 
 
-def trust_row(text, cell):
-    """The one row of the trusted-definitions table whose trimmed Definition
-    cell is `cell`. The table is the one right after the visible
-    `## Trusted definitions` heading (outside HTML comments and fences,
-    backtick or tilde): its header line `TRUST_HEADER`, its separator, and the
-    `|` lines that follow it with no break (a blank or other line ends it). A
-    row is well formed with four cells (an escaped `\\|` is no cell boundary).
-    Returns (row, None), or (None, the problem)."""
-    visible, fence, comment = [], None, False
+def hidden_lines(text):
+    """Each line of `text` with whether Markdown (CommonMark, as GitHub renders
+    it) hides it: inside a fenced code block (opened by three or more backticks
+    or tildes indented at most three spaces, closed only by a line of at least
+    as many of the same character and nothing else), an HTML comment block (a
+    line starting `<!--`, to the line holding `-->`), or a raw-text block
+    (`<script`, `<pre`, `<style`, `<textarea`, to its closing tag)."""
+    out, fence, close = [], None, None
     for line in text.split('\n'):
-        t = line.strip()
         if fence is not None:
-            if t.startswith(fence):
+            m = re.fullmatch(r' {0,3}(`{3,}|~{3,})\s*', line)
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
                 fence = None
-            visible.append(None)
+            out.append((line, True))
             continue
-        if t.startswith('```') or t.startswith('~~~'):
-            fence = t[:3]
-            visible.append(None)
+        if close is not None:
+            if close in line.lower():
+                close = None
+            out.append((line, True))
             continue
-        if comment or '<!--' in t:
-            comment = '-->' not in t.split('<!--')[-1]
-            visible.append(None)
+        m = re.match(r' {0,3}(`{3,}|~{3,})', line)
+        if m and not (m.group(1)[0] == '`' and '`' in line[m.end():]):
+            fence = m.group(1)
+            out.append((line, True))
             continue
-        visible.append(line)
-    heads = [i for i, l in enumerate(visible) if l is not None and l.strip() == '## Trusted definitions']
+        m = re.match(r' {0,3}<(!--|script|pre|style|textarea)(?=[\s>]|$|-)', line, re.I)
+        if m:
+            tag = m.group(1).lower()
+            end = '-->' if tag == '!--' else f'</{tag}>'
+            if end not in line[m.end():].lower():
+                close = end
+            out.append((line, True))
+            continue
+        out.append((line, False))
+    return out
+
+
+TRUST_HEADING = '## Trusted definitions'
+TRUST_HEADER = '| Definition | File | What it claims | Evidence |'
+TRUST_SEP = re.compile(r'\|(?: *:?-{3,}:? *\|){4}')
+
+
+def trust_row(text, cell):
+    """The trusted-definitions table's row whose Definition cell is `cell`,
+    failing closed. Anywhere in `text`, hidden or not, there must be exactly
+    one heading line reading `Trusted definitions` (any level, indentation,
+    quoting or closing `#`s) and exactly one line holding `cell` as a `|`-delimited cell. The
+    heading must be exactly `TRUST_HEADING` at column 0; after it and blank
+    lines, `TRUST_HEADER` and a four-column separator, all at column 0; the
+    table is the lines starting `|` at column 0 that follow it with no break,
+    and the row must be among them, with four cells (an escaped `\\|` is no
+    cell boundary) and the first `cell`. None of these lines may be hidden
+    (`hidden_lines`) or hold an HTML comment marker. Returns (row, None), or
+    (None, the problem)."""
+    lines = hidden_lines(text)
+    heads = [k for k, (l, _) in enumerate(lines)
+             if re.fullmatch(r'[\s>]*#{1,6}[ \t]+Trusted definitions(?:[ \t]+#*)?[ \t]*', l)]
     if len(heads) != 1:
-        return None, f'has {len(heads)} visible `## Trusted definitions` headings, not one'
-    i = heads[0] + 1
-    while i < len(visible) and visible[i] is not None and visible[i].strip() == '':
+        return None, f'has {len(heads)} `Trusted definitions` headings, not one'
+    k = heads[0]
+    if lines[k][0] != TRUST_HEADING or lines[k][1]:
+        return None, f'has its `Trusted definitions` heading other than a visible `{TRUST_HEADING}` at column 0'
+    mine = [n for n, (l, _) in enumerate(lines)
+            if re.search(r'(?:^|(?<!\\)\|)[ \t]*' + re.escape(cell) + r'[ \t]*(?<!\\)\|', l)]
+    if len(mine) != 1:
+        return None, f'has {len(mine)} lines with a cell `{cell}`, not one'
+    i = k + 1
+    while i < len(lines) and lines[i][0].strip() == '':
         i += 1
-    if not (i + 1 < len(visible) and visible[i] is not None and visible[i].strip() == TRUST_HEADER
-            and visible[i + 1] is not None and re.fullmatch(r'\|(?:-+\|)+', visible[i + 1].strip())):
-        return None, 'has no trusted-definitions table right after its heading'
-    rows = []
-    for line in visible[i + 2:]:
-        if line is None or not line.strip().startswith('|'):
+    if not (i + 1 < len(lines) and lines[i][0] == TRUST_HEADER and TRUST_SEP.fullmatch(lines[i + 1][0])):
+        return None, 'has no four-column trusted-definitions table right after its heading'
+    table = []
+    for n in range(i, len(lines)):
+        if not lines[n][0].startswith('|'):
             break
-        t = line.strip()
-        cells = [c.strip() for c in re.split(r'(?<!\\)\|', t[1:-1])] if t.endswith('|') else []
-        if len(cells) == 4 and cells[0] == cell:
-            rows.append(line)
-    if len(rows) != 1:
-        return None, f'has {len(rows)} rows whose Definition cell is `{cell}`, not one'
-    return rows[0], None
+        table.append(n)
+    n = mine[0]
+    if n not in table[2:]:
+        return None, f'has its row `{cell}` outside the trusted-definitions table'
+    row, hid = lines[n]
+    if any(lines[m][1] for m in table[:table.index(n) + 1]) or '<!--' in row or '-->' in row:
+        return None, f'has its row `{cell}` hidden'
+    t = row.strip()
+    cells = [c.strip() for c in re.split(r'(?<!\\)\|', t[1:-1])] if t.endswith('|') else []
+    if len(cells) != 4 or cells[0] != cell:
+        return None, f'has its row `{cell}` other than four cells, the first `{cell}`'
+    return row, None
 
 
 def read_source(root, src):
@@ -257,6 +299,7 @@ SITES = {
     'plat.ctorScalarSize': 'the constructor scalar size expression',
     'plat.ctorHeader': 'the static constructor header size',
     'plat.boxUsize': 'the USize instance (lean_box_usize)',
+    'plat.allocRound': 'the constructor rounding (lean_alloc_small_object, mimalloc)',
     'plat.boxFloat': 'the Float instance (lean_box_float)',
     'plat.boxFloat32': 'the Float32 instance (lean_box_float32)',
 }
@@ -450,6 +493,7 @@ def self_test(root):
     tc0 = open(os.path.join(root, 'lean-toolchain')).read().strip()
     trust0 = open(os.path.join(root, TRUST)).read()
     prow, _ = trust_row(trust0, PLATFORM_CELL)
+    theading = TRUST_HEADING
     other = next(l for l in trust0.split('\n') if l.startswith('| `Layout.*` |'))
     rows = [l for l in pins0.split('\n') if l.startswith('dec.')]
     r0 = rows[0].split()
@@ -508,26 +552,48 @@ def self_test(root):
         ('a reversed citation', pins0, gram0 + '\n-- Div.c:3478-3474\n', 'a reversed range'),
         ('a site of no grammar', pins0.replace(rows[0], 'zzz.' + rows[0]), gram0, 'belongs to no grammar'),
         ('the platform row removed', pins0, {TRUST: trust0.replace(prow + '\n', '')},
-         f'has 0 rows whose Definition cell is `{PLATFORM_CELL}`'),
+         f'has 0 lines with a cell `{PLATFORM_CELL}`'),
         ('the platform row duplicated', pins0, {TRUST: trust0.replace(prow, prow + '\n' + prow)},
-         f'has 2 rows whose Definition cell is `{PLATFORM_CELL}`'),
+         f'has 2 lines with a cell `{PLATFORM_CELL}`'),
+        ('a copy of the platform row with a comment marker in a code span', pins0,
+         {TRUST: trust0.replace(prow, prow + '\n' + prow[:-1] + ' `<!--` |')},
+         f'has 2 lines with a cell `{PLATFORM_CELL}`'),
         ('the platform row only inside an HTML comment', pins0,
-         {TRUST: trust0.replace(prow, '<!--\n' + prow + '\n-->')},
-         f'has 0 rows whose Definition cell is `{PLATFORM_CELL}`'),
-        ('the platform row only inside a fence', pins0,
-         {TRUST: trust0.replace(prow, '```\n' + prow + '\n```')},
-         f'has 0 rows whose Definition cell is `{PLATFORM_CELL}`'),
-        ('the platform row only inside a tilde fence', pins0,
-         {TRUST: trust0.replace(prow, '~~~\n' + prow + '\n~~~')},
-         f'has 0 rows whose Definition cell is `{PLATFORM_CELL}`'),
+         {TRUST: trust0.replace(prow, '<!--\n' + prow + '\n-->')}, f'has its row `{PLATFORM_CELL}` outside'),
+        ('the platform row after a comment closed on its line', pins0,
+         {TRUST: trust0.replace(prow, '<!-- x --> ' + prow)}, f'has its row `{PLATFORM_CELL}` outside'),
         ('the platform row detached from the table by a blank line', pins0,
-         {TRUST: trust0.replace(prow, '\n' + prow)},
-         f'has 0 rows whose Definition cell is `{PLATFORM_CELL}`'),
+         {TRUST: trust0.replace(prow, '\n' + prow)}, f'has its row `{PLATFORM_CELL}` outside'),
+        ('the platform row indented', pins0,
+         {TRUST: trust0.replace(prow, '    ' + prow)}, f'has its row `{PLATFORM_CELL}` outside'),
+        ('the whole section in a backtick fence', pins0,
+         {TRUST: trust0.replace(theading, '```\n' + theading).replace(prow, prow + '\n```')},
+         'heading other than a visible'),
+        ('the whole section in a tilde fence', pins0,
+         {TRUST: trust0.replace(theading, '~~~\n' + theading).replace(prow, prow + '\n~~~')},
+         'heading other than a visible'),
+        ('the whole section in a four-backtick fence, a three-backtick line before it', pins0,
+         {TRUST: trust0.replace(theading, '````\n```\n' + theading).replace(prow, prow + '\n````')},
+         'heading other than a visible'),
+        ('the whole section in a fence a closing line with text does not close', pins0,
+         {TRUST: trust0.replace(theading, '```\n``` x\n' + theading).replace(prow, prow + '\n```')},
+         'heading other than a visible'),
+        ('the whole section in an HTML comment', pins0,
+         {TRUST: trust0.replace(theading, '<!--\n' + theading).replace(prow, prow + '\n-->')},
+         'heading other than a visible'),
+        ('the whole section in a pre block', pins0,
+         {TRUST: trust0.replace(theading, '<pre>\n' + theading).replace(prow, prow + '\n</pre>')},
+         'heading other than a visible'),
+        ('the heading indented as code', pins0,
+         {TRUST: trust0.replace(theading, '    ' + theading)}, 'heading other than a visible'),
+        ('a second heading with closing hashes', pins0,
+         {TRUST: trust0 + '\n' + theading + ' ##\n'}, 'has 2 `Trusted definitions` headings'),
         ('a hidden copy of the section before the visible one', pins0,
-         {TRUST: trust0.replace(prow + '\n', '').replace(
-             '## Trusted definitions', '<!--\n## Trusted definitions\n\n' + TRUST_HEADER + '\n|---|---|---|---|\n'
-             + prow + '\n-->\n## Trusted definitions', 1)},
-         f'has 0 rows whose Definition cell is `{PLATFORM_CELL}`'),
+         {TRUST: trust0.replace(theading, '<!--\n' + theading + '\n-->\n' + theading, 1)},
+         'has 2 `Trusted definitions` headings'),
+        ('a two-column separator', pins0,
+         {TRUST: trust0.replace(TRUST_HEADER + '\n|---|---|---|---|', TRUST_HEADER + '\n|---|', 1)},
+         'no four-column trusted-definitions table'),
         ('a platform citation moved off its pin', pins0,
          {TRUST: trust0.replace('`platform.cpp:12-18`', '`platform.cpp:12-19`')},
          'cites platform.cpp:12-19, inside no pinned range'),

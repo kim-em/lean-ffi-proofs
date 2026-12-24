@@ -84,3 +84,4 @@ plat.ctorHeader toolchain-lean src/Lean/Compiler/LCNF/EmitC.lean 449 451 2bef4ad
 plat.boxUsize toolchain-lean src/include/lean/lean.h 3450 3458 c2df29538adfefe6ce1bc322734ea5a2e33c1cbda17bd5f9a889377ba1bdab27
 plat.boxFloat32 toolchain-lean src/include/lean/lean.h 3470 3474 35e0b6e7fceb3838f650ef405ebe294ba38c36de75a64b23126dffa5cb58a35a
 plat.boxFloat toolchain-lean src/include/lean/lean.h 3460 3464 b5c054e4d024c79c57d6a49e18eb6a532175edc5f183481f14e10c1335af7224
+plat.allocRound toolchain-lean src/include/lean/lean.h 541 547 61888b6f8acec188c7e3323477db7e19ce1790134890c8257a9875db0aaa1cd7
