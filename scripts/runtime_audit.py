@@ -82,7 +82,7 @@ SITES = {
     'dec.privEmptyPows': 'DecPrivForm (an empty array with capacity, encoded at adoption)',
     'dec.privEmptyAcc': 'DecPrivForm, DecActOp.accAlloc (the root accumulator, empty, encoded)',
     'dec.privEmptySmall': 'DecPrivForm (an empty array with capacity, encoded at adoption)',
-    'dec.privEmptyDigits': 'DecPrivForm (an empty array with capacity, encoded at adoption)',
+    'dec.privEmptyDigits': 'DecPrivForm (outside the decimal path: ofDigitsDC, parsing)',
     'dec.privReprArrayInit': 'DecPrivForm (outside the warm path: a closed-term initializer)',
 }
 

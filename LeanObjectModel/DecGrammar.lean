@@ -550,9 +550,9 @@ the fill destination, `fillAlloc`, is adopted with its size word ahead
 of its elements: `lean_mk_array`, Div.c:3302, is the path's one array
 adopted size first; the empty arrays with capacity, the power table's
 (Div.c:3471), the root accumulator's (Div.c:3477, `accAlloc`) and
-Div.c:3488's and Div.c:3750's, are encoded at adoption; the
-list-to-array conversion of Repr.c:1827 is a closed-term initializer,
-outside the warm path); an in-place update of a scalar
+Div.c:3488's, are encoded at adoption; Div.c:3750 is outside the
+decimal path (`ofDigitsDC`, parsing); the list-to-array conversion of
+Repr.c:1827 is a closed-term initializer, outside the warm path); an in-place update of a scalar
 array's bytes, a string's, a push onto an array, or the pop of a scalar
 element; or a whole primitive among a unit increment, a live or whole
 decrement, an exclusive array's growth, a string's copy. -/
