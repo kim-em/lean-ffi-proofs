@@ -134,3 +134,4 @@ import LeanObjectModelTests.DecEmbed
 import LeanObjectModelTests.DecLent
 import LeanObjectModelTests.DecFill
 import LeanObjectModelTests.DecNarrowFull
+import LeanObjectModelTests.DecUnshared

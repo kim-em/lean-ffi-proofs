@@ -134,6 +134,7 @@ public import LeanObjectModel.TempRunOnEmbed
 public import LeanObjectModel.DecGrammar
 public import LeanObjectModel.SeqWF
 public import LeanObjectModel.DecEmbed
+public import LeanObjectModel.DecUnshared
 public import LeanObjectModel.ReplayReads
 public import LeanObjectModel.SizedHeadroom
 public import LeanObjectModel.SelectedExecution
