@@ -101,18 +101,23 @@ are asked (`SwapReady`, `RefSwapEffect`):
   by an owning path avoiding the ref from a target `y ≠ x` of the new body
   whose new slots exceed the ledger's stale entries from `x` to it
   (`σ.g.L.count (.stale x y) < b.refs.count y`; that case, a path
-  re-entering through the ref's new slot, the core discharges too), and
-  `a` is reached there
-  by an owning path avoiding the ref from a target `z ≠ x` to which the
-  exchange drops a slot: `R` retains `a` after setting just `x` to
-  `(o.1, b)` in the run state's heap. It does not ask that `a` reach the
+  re-entering through the ref's new slot, the core discharges too): `a`
+  is not reached there by an owning path avoiding the ref from a target
+  `z ≠ x` to which the exchange drops a slot. That is, no protected
+  object sits in this configuration, in which `R` retains it after the
+  exchange by no stable path (`RefSwapEffect.keep_guards_excl`; the
+  equivalence with retention after setting just `x` to `(o.1, b)`,
+  `RefSwapEffect.keep_resid_iff`). It does not ask that `a` reach the
   ref, or the ref `a`;
 - `hupd`: for any exchange, a put included, into a ref at a positive
   count that is not exclusive (exclusive: `hf x = 0` and every stable slot
   to `x` accounted for by a stale entry of the ledger), at each level
   whose count of the ref is within the frame's authority (`R x ≤ hf x`,
-  possibly `0`): `hkeep`'s premises on `a`, concluding that `R` retains
-  `a` after the lift (`σ.liftIn [] t σ.g.raw σ.g.resv`). -/
+  possibly `0`): no protected object in `hkeep`'s configuration, the
+  store in place of the exchange (there `R` retains it after the lift,
+  `σ.liftIn [] t σ.g.raw σ.g.resv`, by no stable path:
+  `RefSwapEffect.upd_guards_excl`; the equivalence with that retention,
+  `RefSwapEffect.upd_resid_iff`). -/
 structure RefSwapResid (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf : Nat → Nat) (s : CallState)
     (σ : RunState) (k : RefOp) (x : Nat) (t : CallState) : Prop where
   hself : ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) → 0 < o.1.rc →
@@ -128,9 +133,8 @@ structure RefSwapResid (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf : Nat → Nat)
       ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
       ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
         OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
-      (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
-        OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
-      StableReach R {σ.g with V := {σ.g.V with heap := σ.g.V.heap.set x (o.1, b)}} a
+      ¬ ∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+        OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a
   hupd : ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
     0 < o.1.rc →
     ¬ (hf x = 0 ∧ ∀ z oz, σ.g.V.heap z = some oz →
@@ -141,9 +145,8 @@ structure RefSwapResid (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf : Nat → Nat)
       ¬ OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (fun r => 1 ≤ R r ∧ r ≠ x) a →
       ¬ (∃ y, y ≠ x ∧ σ.g.L.count (.stale x y) < b.refs.count y ∧
         OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = y) a) →
-      (∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
-        OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a) →
-      StableReach R (σ.liftIn [] t σ.g.raw σ.g.resv).g a
+      ¬ ∃ z, z ≠ x ∧ b.refs.count z < o.2.refs.count z ∧
+        OwnedReach σ.g.logHeap.stable σ.g.L (· ≠ x) (· = z) a
 
 /-- **A ref exchange's domain, the call's obligation**: the ref outside
 `Q₀` when at a nonpositive count before the exchange, and what the
