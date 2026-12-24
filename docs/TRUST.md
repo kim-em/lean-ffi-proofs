@@ -734,6 +734,8 @@ LedgerClean
   gcdPHead
   GcdDivActs
   GcdEv.calmEv
+  # OPSPLIT 3, OP3-5-WRITERS-GCD: the gcd call's own edges, proof devices, GcdEmbedArms.lean
+  GcdAnnotShape
   # OPSPLIT 3, REPLAY-READS: the replay-witness correspondence, a premise, ReplayReads.lean
   EpisodeReplay.CallWitnessMatch
   EpisodeReplay.CallWitnessMatch.actor
