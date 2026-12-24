@@ -40,8 +40,10 @@ allocation's modifications in `freshLife`, a ticket's source seen in
   modifications seen at the cut exactly those up to it, and each of its
   modifications in a block one of the history's (`current`);
 - an address's allocation kept across a block where it is live both
-  sides (`sameLife`), and after a gap fresh, its modifications not seen
-  before the block that allocates it (`freshLife`);
+  sides (`sameLife`), and after a gap fresh, its modifications but its
+  initialization not seen before the block that adopts it (`freshLife`;
+  the initialization, the first, is written raw before the adoption,
+  `AllocStep.init`);
 - at most one modification in a block between two frozen counts
   (`frozenBlock`);
 - each open ticket's record: its lifetime, amount, a stale check's
@@ -182,11 +184,17 @@ def SameLife : Prop :=
 
 /-- **A fresh allocation after a gap** (not trusted): an address live
 after a block before which it was not is a new allocation, distinct from
-every earlier cut's, its modifications none seen before the block. -/
+every earlier cut's, its modifications none seen before the block but its
+first, the initialization. A new object's count is written raw, before
+the object is adopted and so live at a cut (`AllocStep.init`, then
+`AllocStep.adopt`; the call's split copy's destination, OwnStepS.lean),
+so the initialization may be seen at the cut before the adopting block;
+every later modification is in or after that block. -/
 def FreshLife : Prop :=
   ∀ k a v, r.LiveAt (k + 1) a v → (∃ x, r.history.cuts[k]? = some x ∧ x.live a = none) →
     (∀ j u, j ≤ k → r.LiveAt j a u → r.birth (k + 1) a ≠ r.birth j a) ∧
-    ∀ i, i < (r.witness.mo (r.life (k + 1) a)).length → ¬ (r.site (r.life (k + 1) a) i).seen k
+    ∀ i, 0 < i → i < (r.witness.mo (r.life (k + 1) a)).length →
+      ¬ (r.site (r.life (k + 1) a) i).seen k
 
 /-- **One write between frozen counts** (not trusted): a block between
 two frozen counts of an address has at most one modification of its

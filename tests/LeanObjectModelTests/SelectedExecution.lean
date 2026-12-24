@@ -35,6 +35,10 @@ import LeanObjectModelTests.ReplayReadsCascade
   from `openTicket` and `CallImage` (a call check opens, and a call
   landing lands, a ticket of the call's), so `ownActor` is needed there
   only at the `CountReplay` layer (`SelectedRun.ticketMatch`).
+- **A new object's initialization before its adoption** (`initFresh_eventsOK`):
+  its count written raw in a block before the cut preceding the adopting
+  block is admitted by `freshLife`, and a later modification seen there is
+  rejected, `freshLife` alone failing (`badFreshSeen_only`).
 -/
 
 namespace LeanObjectModelTests.SelectedExecution
@@ -1321,6 +1325,136 @@ theorem badFreshLife_only : OnlyFails C badFreshLife 4 := by
   · exact h11
   · omega
 
+/-! ### `freshLife`: an initialization written before its adoption
+
+A new object's count is written raw (`AllocStep.init`) before the object
+is adopted and live at a cut (`AllocStep.adopt`), so its initialization,
+the lifetime's first modification, is in a block before the cut that
+precedes the adopting block. `freshLife` admits that placement
+(`initFresh_eventsOK`) and still rejects a later modification seen there
+(`badFreshSeen_only`). -/
+
+/-- A box absent at cuts 0 and 1 and live at 2: its modifications `mo`
+all in block 0 (the raw initialization's), the current one `cur`. -/
+def initRun (mo : List Modification) (cur : Nat) : SelectedRun :=
+  { tiny ⟨yE, [⟨.ordinary, none, yE⟩, ⟨.ordinary, none, yL⟩]⟩ mo [] with
+    site := fun _ _ => .block 0, modAt := fun _ _ => cur }
+
+/-- The initialization alone, the box's count `-2` at the cut after its adoption. -/
+def initFresh : SelectedRun := initRun moL 0
+
+/-- The initialization (`1`) and a later write (`-2`), both in block 0. -/
+def badFreshSeen : SelectedRun := initRun [⟨1, none⟩, ⟨-2, none⟩] 1
+
+section
+variable {mo : List Modification} {cur : Nat}
+
+theorem init_cuts {k : Nat} {x : Snapshot} (hx : (initRun mo cur).history.cuts[k]? = some x) :
+    (k ≤ 1 ∧ x = yE) ∨ (k = 2 ∧ x = yL) := by
+  rcases k with _ | _ | _ | k
+  · cases hx; exact .inl ⟨by decide, rfl⟩
+  · cases hx; exact .inl ⟨by decide, rfl⟩
+  · cases hx; exact .inr ⟨rfl, rfl⟩
+  · simp [initRun, tiny, History.cuts] at hx
+
+theorem init_live {k a : Nat} {v : Cell} (hv : (initRun mo cur).LiveAt k a v) :
+    k = 2 ∧ a = 0x40 ∧ v = ⟨-2, 0⟩ := by
+  obtain ⟨x, hx, hv⟩ := hv
+  rcases init_cuts hx with ⟨-, rfl⟩ | ⟨rfl, rfl⟩
+  · cases hv
+  · exact ⟨rfl, cellsT_some hv⟩
+
+theorem init_gap {k a : Nat} {u v : Cell} (hu : (initRun mo cur).LiveAt k a u)
+    (hv : (initRun mo cur).LiveAt (k + 1) a v) : False := by
+  have := (init_live hu).1
+  have := (init_live hv).1
+  omega
+
+theorem init_mo {k : Nat} : (initRun mo cur).witness.mo ((initRun mo cur).life k 0x40) = mo := rfl
+
+/-- The modifications sited in block 0, the blocks quiet, no ticket: every
+condition but `current` and `freshLife`. -/
+theorem init_rest :
+    (initRun mo cur).OpenTicket C ∧ (initRun mo cur).OpenInjective ∧ (initRun mo cur).Keep ∧
+      (initRun mo cur).SameLife ∧ (initRun mo cur).FrozenBlock := by
+  obtain ⟨h6, h7, h8⟩ := noTickets (r := initRun mo cur) C fun k x hx => by
+    rcases init_cuts hx with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> rfl
+  exact ⟨h6, h7, h8, fun _ _ _ _ hu hv => (init_gap hu hv).elim,
+    fun _ _ _ _ hu hv => (init_gap hu hv).elim⟩
+
+end
+
+theorem initFresh_blocks :
+    initFresh.OwnActor C ∧ initFresh.Opening ∧ initFresh.Landing :=
+  quietBlocks (r := initFresh) C (ha := fun _ => show thread1 ≠ call by decide)
+    (hw := noWriter (by simp [moL]) rfl) fun j b hb => by
+    rcases j with _ | _ | j
+    · cases hb; exact ⟨rfl, rfl⟩
+    · cases hb; exact ⟨rfl, rfl⟩
+    · simp [initFresh, initRun, tiny] at hb
+
+/-- **An initialization before its adoption is admitted**: the box's only
+modification, its initialization, sited in block 0, is seen at cut 1,
+where the box is not yet live, and the run is valid. -/
+theorem initFresh_eventsOK : EventsOK C initFresh := by
+  obtain ⟨h6, h7, h8, h3, h5⟩ := init_rest (mo := moL) (cur := 0)
+  obtain ⟨h9, h10, h11⟩ := initFresh_blocks
+  refine ⟨fun _ h => absurd h List.not_mem_nil,
+    fun _ _ => Nat.le_trans (List.length_filter_le _ _) (by decide), ?_, h3, ?_, h5, h6, h7, h8,
+    h9, h10, h11⟩
+  · intro k a v hv
+    obtain ⟨rfl, rfl, rfl⟩ := init_live hv
+    rw [show initFresh.witness.mo (initFresh.life 2 0x40) = moL from rfl]
+    refine ⟨⟨_, rfl, rfl⟩, fun i hi => ?_⟩
+    change i < 1 at hi
+    obtain rfl : i = 0 := by omega
+    exact ⟨⟨fun _ => Nat.le_refl _, fun _ => show 0 < 2 by decide⟩,
+      fun j e => by cases e; exact show 0 < 2 by decide⟩
+  · intro k a v hv _
+    obtain ⟨hk, rfl, -⟩ := init_live hv
+    refine ⟨fun j u _ hu => absurd (init_live hu).1 (by omega), fun i hi0 hi => ?_⟩
+    change i < 1 at hi
+    omega
+
+/-- The initialization is seen at the cut before the adopting block. -/
+theorem initFresh_seen_early : (initFresh.site (initFresh.life 2 0x40) 0).seen 1 :=
+  show 0 < 1 by decide
+
+/-- **A later modification seen before the adopting block is rejected**,
+`freshLife` alone failing. -/
+theorem badFreshSeen_only : OnlyFails C badFreshSeen 4 := by
+  refine ⟨fun h => (h 1 0x40 ⟨-2, 0⟩ ⟨yL, rfl, rfl⟩ ⟨yE, rfl, rfl⟩).2 1 (by decide) (by decide)
+      (show 0 < 1 by decide), fun m hm hne => ?_⟩
+  obtain ⟨h6, h7, h8, h3, h5⟩ := init_rest (mo := [⟨1, none⟩, ⟨-2, none⟩]) (cur := 1)
+  obtain ⟨h9, h10, h11⟩ := quietBlocks (r := badFreshSeen) C
+    (ha := fun _ => show thread1 ≠ call by decide)
+    (hw := noWriter (mo := [⟨1, none⟩, ⟨-2, none⟩]) (by simp) rfl) fun j b hb => by
+    rcases j with _ | _ | j
+    · cases hb; exact ⟨rfl, rfl⟩
+    · cases hb; exact ⟨rfl, rfl⟩
+    · simp [badFreshSeen, initRun, tiny] at hb
+  rcases m with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | m
+  · exact fun _ h => absurd h List.not_mem_nil
+  · exact fun _ _ => Nat.le_trans (List.length_filter_le _ _) (by decide)
+  · intro k a v hv
+    obtain ⟨rfl, rfl, rfl⟩ := init_live hv
+    rw [show badFreshSeen.witness.mo (badFreshSeen.life 2 0x40) = [⟨1, none⟩, ⟨-2, none⟩] from rfl]
+    refine ⟨⟨_, rfl, rfl⟩, fun i hi => ?_⟩
+    change i < 2 at hi
+    refine ⟨⟨fun _ => show i ≤ 1 by omega, fun _ => show 0 < 2 by decide⟩,
+      fun j e => ?_⟩
+    cases e; exact show 0 < 2 by decide
+  · exact h3
+  · exact absurd rfl hne
+  · exact h5
+  · exact h6
+  · exact h7
+  · exact h8
+  · exact h9
+  · exact h10
+  · exact h11
+  · omega
+
 /-! ### 5. `frozenBlock`: two modifications in a block between frozen counts -/
 
 /-- The box frozen at `LEAN_RC_STICKY`. -/
@@ -1715,6 +1849,8 @@ theorem each_condition_needed :
     badOpening_only, badLanding_only⟩
 
 theorem badLanding_rejected : ¬ EventsOK C badLanding := not_eventsOK badLanding_only
+
+theorem badFreshSeen_rejected : ¬ EventsOK C badFreshSeen := not_eventsOK badFreshSeen_only
 
 end Rejected
 
