@@ -21,6 +21,10 @@ probe 0 nestedComment '/- outer /- inner -/ extern -/ def x := 1'
 probe 1 inString 'def s := "sorry"'
 probe 1 commentMarkerInString 'def s := "/-" def t : Nat := sorry -- "-/"'
 probe 1 interpolation 'def s := s!"{(by decide +native : 1 < 2)}"'
+probe 1 bvDecide 'theorem t (v : UInt8) : v &&& v = v := by bv_decide'
+probe 1 setAutoImplicit 'set_option autoImplicit true in example : MissingType → MissingType := id'
+probe 1 setRelaxed 'set_option relaxedAutoImplicit true'
+probe 0 autoImplicitLike 'def autoImplicitly := 1'
 probe 1 nativeConfig 'example : 1 < 2 := by decide (config := { native := true })'
 probe 0 unicodeCharLit "def c : Char × Nat := ⟨'\"', 1⟩"
 probe 0 commentMarkerString 'def s := "/- not a comment" def t := 1'
@@ -36,8 +40,8 @@ python3 -I scripts/audit_source.py "$d/unterm.lean" >/dev/null; [ $? = 2 ] || { 
 phdr=$'/-\nCopied from leanprover/lean4 (https://github.com/leanprover/lean4), the file\n-/\n'
 printf '%stheorem t : True := trivial\n' "$phdr" > "$d/port.lean"
 python3 -I scripts/audit_source.py --port "$d/port.lean" >/dev/null || { echo "audit self-test: a clean port file rejected"; status=1; }
-printf '%stheorem t : 1 < 2 := by bv_decide +native\n' "$phdr" > "$d/portnative.lean"
-python3 -I scripts/audit_source.py --port "$d/portnative.lean" >/dev/null && { echo "audit self-test: native evaluation in a port file accepted"; status=1; }
+printf '%stheorem t (v : UInt8) : v &&& v = v := by\n  bv_decide\n' "$phdr" > "$d/portnative.lean"
+python3 -I scripts/audit_source.py --port "$d/portnative.lean" >/dev/null && { echo "audit self-test: bv_decide in a port file accepted"; status=1; }
 printf '%saxiom a : False\n' "$phdr" > "$d/portaxiom.lean"
 python3 -I scripts/audit_source.py --port "$d/portaxiom.lean" >/dev/null && { echo "audit self-test: an axiom in a port file accepted"; status=1; }
 python3 -I scripts/audit_source.py --port "$d/noheader.lean" >/dev/null && { echo "audit self-test: a port file without its header accepted"; status=1; }

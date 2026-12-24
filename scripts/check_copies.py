@@ -963,6 +963,17 @@ def port_options(lake):
     if 'autoimplicit' in repr(rest).lower():
         out.append('a target other than the copies\' library, or another package setting, '
                    'names autoImplicit or relaxedAutoImplicit')
+    # read decoded (a TOML escape spells a name too): no other target may
+    # name a copied module or read sources under verif/
+    for kind in ('lean_lib', 'lean_exe'):
+        for x in cfg.get(kind, []):
+            if kind == 'lean_lib' and x.get('name') == PORT_LIB_TOML['name']:
+                continue
+            if 'leanobjectmodelverif' in repr(x).lower():
+                out.append(f'the {kind} {x.get("name")!r} names LeanObjectModelVerif')
+            sd = os.path.normpath(str(x.get('srcDir', '.'))).replace(os.sep, '/')
+            if sd == 'verif' or sd.startswith('verif/'):
+                out.append(f'the {kind} {x.get("name")!r} reads sources under verif/')
     return out
 
 
@@ -1095,8 +1106,11 @@ def self_test_port(root):
          add_file),
         ('the library stanza changed', 'stanza as pinned',
          edit('lakefile.toml', lambda t: t.replace('globs = ["LeanObjectModelVerif.+"]', 'globs = ["LeanObjectModelVerif.+", "LeanObjectModel.+"]', 1))),
-        ('a second library on verif/', 'outside the pinned stanza',
-         edit('lakefile.toml', lambda t: t + '\n[[lean_lib]]\nname = "Other"\nsrcDir = "verif"\n')),
+        ('a second library on verif/', 'reads sources under verif/',
+         edit('lakefile.toml', lambda t: t + '\n[[lean_lib]]\nname = "Other"\nsrcDir = "./verif/"\n')),
+        ('another library naming a copied module, escaped', 'names LeanObjectModelVerif',
+         edit('lakefile.toml', lambda t: t + '\n[[lean_lib]]\nname = "Other"\nsrcDir = "elsewhere"\n'
+              'globs = ["LeanObjectModel\\u0056erif.Init.Data.Nat.Big.Bits"]\n')),
         ('relaxed options on the tests', 'names autoImplicit or relaxedAutoImplicit',
          edit('lakefile.toml', lambda t: t.replace('roots = ["LeanObjectModelTests"]\n',
               'roots = ["LeanObjectModelTests"]\nleanOptions = { autoImplicit = true, relaxedAutoImplicit = true }\n', 1))),

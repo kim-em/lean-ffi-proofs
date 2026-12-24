@@ -19,7 +19,10 @@ Their contents are still scanned, which is conservative: an interpolated
 string's terms are code. It reports these forbidden tokens: `sorry`,
 `axiom`, `opaque`, `native_decide`, `native` (for `+native` and
 `(config := { native := true })`), `extern`, `implemented_by`,
-`ofReduceBool` and `reduceBool`. Also checks the licence header. Exits 1 on any finding,
+`ofReduceBool`, `reduceBool`, `bv_decide` and `bv_check` (whose proofs rest
+on an axiom standing for a native evaluation), and, outside `--port`,
+`autoImplicit` and `relaxedAutoImplicit` (only the copies' library sets
+them, in lakefile.toml). Also checks the licence header. Exits 1 on any finding,
 2 on a lexing error (an unterminated comment or string).
 """
 import re
@@ -28,7 +31,11 @@ import sys
 PORT_HEADER = "/-\nCopied from leanprover/lean4 (https://github.com/leanprover/lean4), the file\n"
 HEADER = "/-\nCopyright (c) 2026 Lean FRO, LLC.\nReleased under the Apache License 2.0; see LICENSE and NOTICE.\n-/\n"
 FORBIDDEN = re.compile(
-    r"(?<![A-Za-z0-9_.'!?])(sorry|axiom|opaque|native_decide|native|extern|implemented_by|ofReduceBool|reduceBool)(?![A-Za-z0-9_'!?])")
+    r"(?<![A-Za-z0-9_.'!?])(sorry|axiom|opaque|native_decide|native|extern|implemented_by|ofReduceBool|reduceBool"
+    r"|bv_decide|bv_check)(?![A-Za-z0-9_'!?])")
+# outside the copies (whose library sets them), the implicit-binder options
+# may not be set in a source either
+OPTIONS = re.compile(r"(?<![A-Za-z0-9_'!?])(autoImplicit|relaxedAutoImplicit)(?![A-Za-z0-9_'!?])")
 
 
 def ident_char(c):
@@ -123,6 +130,10 @@ def main(files):
         for k, line in enumerate(code.split("\n"), 1):
             for m in FORBIDDEN.finditer(line):
                 print(f"{f}:{k}: forbidden `{m.group(0)}`"); status = max(status, 1)
+            if not port:
+                for m in OPTIONS.finditer(line):
+                    print(f"{f}:{k}: forbidden `{m.group(0)}` (only the copies' library sets it)")
+                    status = max(status, 1)
     return status
 
 

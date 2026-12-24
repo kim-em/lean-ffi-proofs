@@ -336,8 +336,15 @@ class Trust:
         text = re.sub(r"<!--.*?-->", "", text, flags=re.S)  # hidden text lists nothing
         trusted_sec = section(text, "Trusted definitions")
         self.names, self.rows, self.groups = set(), [], {}
+        self.bad_rows = []
+        in_table = False
         for row in trusted_sec.split("\n"):
             row = row.lstrip()  # a table row may be indented
+            # a table's rows run to a blank line; one without a leading `|`
+            # (which Markdown allows) is not read, so it is refused
+            if in_table and row and not row.startswith("|"):
+                self.bad_rows.append(row[:80])
+            in_table = row.startswith("|") or (in_table and bool(row))
             if not row.startswith("|") or row.startswith("|---") or row.startswith("| Definition"):
                 continue
             cells = row.split("|")
@@ -472,6 +479,8 @@ def report(decls, trust):
         if name in seen:
             bad.append(f"{f}:{ln}: {name} is declared twice (also {seen[name]}): name them apart")
         seen.setdefault(name, f"{f}:{ln}")
+    for r in trust.bad_rows:
+        bad.append(f"docs/TRUST.md: a trusted table row without a leading |, not read: {r}")
     for p in trust.exempt:
         if not any(matches(d[3], p) for d in decls):
             bad.append(f"docs/TRUST.md: the trust-coverage entry {p} matches no definition")
@@ -546,6 +555,9 @@ def self_test(root):
     expect_bad("a trusted copied definition", decls + [(pf, 1, "def", "MiMalloc.copied")],
                Trust(text.replace("`MiMalloc`, ", "`MiMalloc`, `MiMalloc.copied`, ", 1)),
                "a copied declaration (verif/), never trusted")
+    expect_bad("a trusted row without its leading pipe", decls,
+               Trust(text.replace("\n| `Outcome`", "\n| `MiMalloc` | x | y | z |\n`ByteArray.readU64` | x | y | z |\n| `Outcome`", 1)),
+               "a trusted table row without a leading |")
     expect_bad("a trusted copied definition, its row indented", decls + [(pf, 1, "def", "Indented.copied")],
                Trust(text.replace("\n| `Outcome`", "\n | `Indented.copied` | x | y | z |\n| `Outcome`", 1)),
                "a copied declaration (verif/), never trusted")
