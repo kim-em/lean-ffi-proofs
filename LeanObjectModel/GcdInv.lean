@@ -109,50 +109,37 @@ suffixes:
 - `resAfter`: after a result pair's binding, its retirement comes before
   any state's adoption. -/
 structure GcdWordOK (l : List GcdAct) : Prop where
-  chk : ∀ i r, l[i]? = some (.inc r .check) → l[i+1]? = some (.inc r .land)
-  rel : ∀ i r, l[i]? = some (.dec r .relCheck) → l[i+1]? = some (.dec r .relLand)
-  land : ∀ i r, l[i+1]? = some (.inc r .land) → l[i]? = some (.inc r .check)
-  relLand : ∀ i r, l[i+1]? = some (.dec r .relLand) → l[i]? = some (.dec r .relCheck)
-  segY : ∀ i, l[i]? = some GcdAct.retireState → gcdDY (l.drop (i + 1)) = 0
-  final : ∀ i j : Nat, l[i]? = some GcdAct.retireFinal → i < j → ∀ act : GcdAct, l[j]? = some act →
-    act.divW = 0
-  winNeg : ∀ i, 0 ≤ gcdDY (l.drop i)
+  chk : ∀ l₁ r l₂, l = l₁ ++ .inc r .check :: l₂ → l₂.head? = some (.inc r .land)
+  rel : ∀ l₁ r l₂, l = l₁ ++ .dec r .relCheck :: l₂ → l₂.head? = some (.dec r .relLand)
+  land : ∀ l₁ b r l₂, l = l₁ ++ b :: .inc r .land :: l₂ → b = .inc r .check
+  relLand : ∀ l₁ b r l₂, l = l₁ ++ b :: .dec r .relLand :: l₂ → b = .dec r .relCheck
+  segY : ∀ l₁ l₂, l = l₁ ++ .retireState :: l₂ → gcdDY l₂ = 0
+  final : ∀ l₁ l₂, l = l₁ ++ .retireFinal :: l₂ → ∀ act ∈ l₂, act.divW = 0
+  winNeg : ∀ l₁ l₂, l = l₁ ++ l₂ → 0 ≤ gcdDY l₂
   st0 : (l.filter GcdAct.st0Land).length ≤ 1
   incRole : ∀ r k, .inc r k ∈ l → r = .refA ∨ r = .refB ∨ r = .divY ∨ r = .st0
   decRole : ∀ r k, .dec r k ∈ l → r = .divX ∨ r = .divY ∨ r = .quot ∨ r = .fin0 ∨ r = .resv
-  stAfter : ∀ i act, l[i]? = some act → act.stMade = true →
-    gcdFirst GcdAct.stEnds GcdAct.resMade (l.drop (i + 1))
-  resAfter : ∀ i act, l[i]? = some act → act.resMade = true →
-    gcdFirst GcdAct.resEnds GcdAct.stMade (l.drop (i + 1))
+  stAfter : ∀ l₁ act l₂, l = l₁ ++ act :: l₂ → act.stMade = true →
+    gcdFirst GcdAct.stEnds GcdAct.resMade l₂
+  resAfter : ∀ l₁ act l₂, l = l₁ ++ act :: l₂ → act.resMade = true →
+    gcdFirst GcdAct.resEnds GcdAct.stMade l₂
 
-theorem GcdWordOK.drop {l : List GcdAct} (h : GcdWordOK l) (n : Nat) : GcdWordOK (l.drop n) := by
-  refine ⟨fun i r hi => ?_, fun i r hi => ?_, fun i r hi => ?_, fun i r hi => ?_,
-    fun i hi => ?_, fun i j hi hij act hj => ?_, fun i => ?_, ?_,
-    fun r k hm => h.incRole r k (List.mem_of_mem_drop hm),
-    fun r k hm => h.decRole r k (List.mem_of_mem_drop hm),
-    fun i act hi hm => ?_, fun i act hi hm => ?_⟩
-  · simp only [List.getElem?_drop] at hi ⊢
-    have := h.chk (n + i) r hi; rwa [Nat.add_assoc] at this
-  · simp only [List.getElem?_drop] at hi ⊢
-    have := h.rel (n + i) r hi; rwa [Nat.add_assoc] at this
-  · simp only [List.getElem?_drop] at hi ⊢
-    exact h.land (n + i) r (by rwa [Nat.add_assoc])
-  · simp only [List.getElem?_drop] at hi ⊢
-    exact h.relLand (n + i) r (by rwa [Nat.add_assoc])
-  · simp only [List.getElem?_drop] at hi
-    rw [List.drop_drop, ← Nat.add_assoc]
-    exact h.segY (n + i) hi
-  · simp only [List.getElem?_drop] at hi hj
-    exact h.final (n + i) (n + j) hi (by omega) act hj
-  · rw [List.drop_drop]; exact h.winNeg (n + i)
-  · exact Nat.le_trans ((List.drop_sublist n l).filter _).length_le h.st0
-  · rw [List.getElem?_drop] at hi
-    rw [List.drop_drop, ← Nat.add_assoc]; exact h.stAfter (n + i) act hi hm
-  · rw [List.getElem?_drop] at hi
-    rw [List.drop_drop, ← Nat.add_assoc]; exact h.resAfter (n + i) act hi hm
+/-- The word's facts hold of a suffix. -/
+theorem GcdWordOK.append_right {l₀ l : List GcdAct} (h : GcdWordOK (l₀ ++ l)) : GcdWordOK l := by
+  have e : ∀ {l₁ : List GcdAct} {m : List GcdAct}, l = l₁ ++ m → l₀ ++ l = (l₀ ++ l₁) ++ m :=
+    fun he => by rw [he, List.append_assoc]
+  exact ⟨fun l₁ r l₂ he => h.chk _ r l₂ (e he), fun l₁ r l₂ he => h.rel _ r l₂ (e he),
+    fun l₁ b r l₂ he => h.land _ b r l₂ (e he), fun l₁ b r l₂ he => h.relLand _ b r l₂ (e he),
+    fun l₁ l₂ he => h.segY _ l₂ (e he), fun l₁ l₂ he => h.final _ l₂ (e he),
+    fun l₁ l₂ he => h.winNeg _ l₂ (e he),
+    Nat.le_trans ((List.sublist_append_right l₀ l).filter _).length_le (by
+      simpa using h.st0),
+    fun r k hm => h.incRole r k (List.mem_append_right _ hm),
+    fun r k hm => h.decRole r k (List.mem_append_right _ hm),
+    fun l₁ act l₂ he => h.stAfter _ act l₂ (e he), fun l₁ act l₂ he => h.resAfter _ act l₂ (e he)⟩
 
-theorem GcdWordOK.tail {l : List GcdAct} (h : GcdWordOK l) : GcdWordOK l.tail := by
-  simpa using h.drop 1
+theorem GcdWordOK.tail {a : GcdAct} {l : List GcdAct} (h : GcdWordOK (a :: l)) : GcdWordOK l :=
+  GcdWordOK.append_right (l₀ := [a]) h
 
 /-! ## The count -/
 
@@ -329,7 +316,7 @@ theorem GcdInvCore.spare_mine {Q : Nat → Prop} {hf : Nat → Nat} {tid : Nat} 
   have hc := hI.count
   have hy : 0 ≤ (if x.2.y = some t then gcdDY x.2.rest else 0) := by
     split
-    · simpa using hI.word.winNeg 0
+    · exact hI.word.winNeg [] _ rfl
     · exact Int.le_refl 0
   have h1 : gcdIs t x.2.resv = 1 := by simp [gcdIs, hr]
   have hn := fun o => gcdIs_nonneg t o
