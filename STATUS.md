@@ -3628,7 +3628,7 @@ and its exit are on main.
     admitted only under `Protects`, `EnvRC.relyStrict`), so `Interleaved.valueAt_rc` and its corollaries
     keep their conclusions, asking `RelyStrict` of the call's own steps.
     RELAXRF-DROP (a stale relaxed load at
-    `relCheck`) is open, pending Kim's ruling (decision 53, RELAXRF-DROP;
+    `relCheck`) is open, pending Kim's ruling (RELAXRF-DROP;
     scope PLAN.md decision 32 b, lean.h:667-676): until then the ledger's
     bound and the frozen-band results describe runs whose release checks
     read the current count (coherence bounds a relaxed load only by the
@@ -5040,7 +5040,8 @@ and its exit are on main.
       TEMPRUNS-WRITERS (below) stays open after it.
     - OP3-5-WRITERS: the excluded calls embedded as `TempRunOn` runs;
       its exit condition is TEMPRUNS-WRITERS', which it closes.
-    - RELAXRF-DROP: the stale-read drop tests; waits on decision 53.
+    - RELAXRF-DROP: the stale-read drop tests; waits on an open design
+      question, pending Kim's ruling.
     - OP3-5-DEL: the call's own deletion (split deletion's start,
       `OwnDelStart`, and DROPFREES-DOMAIN), its ledgers compared with
       the whole drop's up to `List.Perm` on the common atomic domain.
@@ -5148,16 +5149,75 @@ and its exit are on main.
     episode (`CallWitnessMatch.frozen_between`, `episode_between`); and,
     with `Coherent` and `oneOpenCheck`, the call does not land twice in
     such a stretch (`Replay.callLandings_frozen_stretch`).
-  - SELECTED-EXECUTION (owner: HKEEP): discharge `CallWitnessMatch` for
-    real runs. Exit: a producer from which `Replay` and `C11Witness` are
-    both projected, discharging `CallWitnessMatch`, or a Kim-approved
-    correspondence row. Until then the match is a premise that each use
+  - SELECTED-EXECUTION (owner: HKEEP): discharge `CallWitnessMatch` and
+    SIZED-HEADROOM's `TicketWitnessMatch` for real runs. The all-ticket
+    match also needs every ticket occurrence identified and its record
+    kept while open, entry-open and exit-open ones included; each
+    ticket's amount, lifetime and actual incarnation attributed (an
+    acquisition's and a get's records carry no thread); environment
+    checks' sources and RMWs aligned with the blocks; and distinct
+    actors certified for the tickets open on one count at one cut.
+    Exit: a producer from which `Replay` and `C11Witness` are both
+    projected, discharging `CallWitnessMatch` and `TicketWitnessMatch`,
+    or a Kim-approved correspondence row. Until then the match is a premise that each use
     must prove; nothing shows a run's replay and witness are matched.
     OP3-6b needs it discharged for real runs, to apply the actor bound
     to them.
-  - SIZED-HEADROOM (owner: HKEEP, the OP3-6a worker): the workload
-    condition that sizes `EpisodeBudget`, stated over thread
-    incarnations, so that a workload can discharge the budget.
+  - SIZED-HEADROOM (owner: HKEEP, the OP3-6a worker): for each selected
+    execution of a workload, a weighted admission bound per count
+    lifetime. At each frozen cut it covers the carried entry spend, every
+    replayed landing of the current frozen episode and every open
+    reservation on the count; at each unfrozen cut, every open
+    reservation. The charged tickets are attributed to their actual
+    thread incarnations, and the bound derives `EpisodeBudget
+    literalWeight`. The match assigns each ticket a witness record and so
+    an actor (checking only a stale check's thread ID, and the call's
+    incarnation for the call's ticket); that these are the actual
+    incarnations is SELECTED-EXECUTION's producer's obligation.
+    Proved, as a conditional theorem (`LeanObjectModel/SizedHeadroom.lean`):
+    for a count replay (`CountReplay`) and a witness satisfying `Coherent`
+    and `oneOpenCheck`, `episodeBudget_of_sized` derives the budget from
+    an all-ticket match (`TicketWitnessMatch`, a premise
+    like `CallWitnessMatch`, which it projects to with `Replay`,
+    `TicketWitnessMatch.toCallWitnessMatch`) and a sized workload
+    (`Sized`). At each live count of each cut, `Sized` asks that the
+    entry's cap when the frozen stretch reaches the entry, plus one
+    maximal increment for each distinct actor whose landing the stretch
+    has replayed and for each distinct actor with a ticket open on the
+    count, be at most `headroomIncs` maximal increments. The count covers
+    every charged ticket: stale checks, acquisitions, checked gets and
+    the call's own add. The two counts add, since an actor may be in
+    both, and for this shape the additive bound is exact. The bound holds
+    at the supplied entry spend (`EntryFits`: the caller's spend within
+    its cap); OP3-6b discharges the real entry spend. `Sized` and
+    `WorkloadCredits` are premises of the theorem, not a rely or a
+    contract. The tests (`tests/LeanObjectModelTests/SizedHeadroom.lean`)
+    take the race through real witnesses, sized and within budget, and
+    reject the over-budget cut. They also run 4095 successive
+    incarnations of one thread at the `CountReplay` layer: every landing
+    is in band, the final count is `LEAN_RC_STUCK_ST + 1`, and no credits
+    size it, since the 4094 landed incarnations and the open one exceed
+    the budget before the last landing.
+    A possible later theorem, for a tighter per-incarnation shape, not
+    proved: a design review found that a bound putting each open ticket's
+    source at or before the cut's modification should suffice to make an
+    actor whose landing the stretch replayed have no ticket open there,
+    so that the landed and open actors would be disjoint. Its argument:
+    `oneOpenCheck` would order the two records; the open one could not
+    come first, since its landing is after the cut (`openRecord`) and
+    `Coherent` would then put it before the landed one's source; coming
+    second, its source would be at or after the earlier landing, inside
+    the frozen stretch, where its check could not pass; so per-actor
+    program positions should not be needed. The source bound does not
+    follow from the replay and the witness, so the match would have to
+    supply it.
+    Exit: a workload's selected executions each give a count replay
+    (`CountReplay`, as `Replay` does) and a `TicketWitnessMatch`
+    (SELECTED-EXECUTION's producer) of it to a witness
+    satisfying `Coherent` and `oneOpenCheck`, and satisfy `EntryFits` and
+    `Sized` for its credits, so that
+    `episodeBudget_of_sized` gives the budget at the supplied spend; or a
+    Kim-approved weaker statement.
   - OP3-6b, pending Kim's decision: the budget as a premise of a run, and
     HEADROOM-INV (a run preserves `Headroom`) from it, over disciplined
     runs. That would read the budget at the real spend (the supplied
