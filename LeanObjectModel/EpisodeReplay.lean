@@ -34,8 +34,12 @@ runs them: a passed check opens one ticket (`.check`), its landing (the
 `fetch_sub`, its result the wrapped subtraction of the ticket's amount,
 `RawLand`) is the call's next own step (`CallImage`'s first clause, the
 runtime's `lean_inc_ref_n`, lean.h:733-739); a zero-size call never
-opens a ticket (`.zero` records its path when supplied; `.ordinary`
-also admits it); a copy or fill's steps are `.writer`. What the labels
+opens a ticket (`.zero`, when supplied, is an effect annotation: the
+step's effect is `lean_inc_ref_n(a, 0)`'s and the count it found admits
+the path, not evidence of which primitive took it; `.ordinary` also
+admits the step); a copy or fill's steps are `.writer` (`.ordinary` and
+`.zero` admit no step with one of the call's writers in flight before
+or after it, so a writer's start is `.writer` too). What the labels
 do not tie down: a check's observed count (`.check r`) is constrained
 only to pass (`isUnstuckMt r`), not to be a value the call could have
 read; per-actor read coherence is the separate witness's
@@ -51,8 +55,10 @@ it).
 cannot see what a count's episode spent before it, so the entry cut's
 spends are supplied (`CountReplay`'s entry premise): a frozen count's
 spend at least its distance below `LEAN_RC_STICKY` (its `deficit`), any
-other's zero. The deficit is the least instance (`History.ofDeficit`,
-`Snapshot.ofDeficit_entrySpend`, `EntrySpend.deficit_le`), and the least
+other's zero. The deficit is the least entry assignment
+(`Snapshot.ofDeficit_entrySpend`, `EntrySpend.deficit_le`;
+`History.ofDeficit` changes the entry alone, so it is a count replay only
+when the later cuts' spends are recomputed from it), and the least
 spend consistent with the spend invariant (`spendInv_iff_deficit_le`:
 `SpendInv`, `rcSticky - spent ≤ rc` on every shared count, holds exactly
 when each spend is at least its deficit; every cut keeps it,
@@ -198,8 +204,8 @@ inductive ZeroPath where
   | skip (observed : Int)
 
 /-- **The call's operation** (trusted, docs/TRUST.md; OP3-6a): any other
-own operation, a zero-size call (with its path; optional, `.ordinary`
-admits one too), a writer's step, a passed check (a count it observed,
+own operation, a zero-size call (its effect and path, an optional
+annotation: `.ordinary` admits one too), a writer's step, a passed check (a count it observed,
 constrained only to pass, the module docstring), a checked add's
 landing. -/
 inductive CallLabel where
@@ -271,7 +277,7 @@ noncomputable def Move.replay (m : Move) (x y : Snapshot) : Prop :=
 open Classical in
 /-- **A count replay** (trusted, docs/TRUST.md; OP3-6a): every cut well
 formed; at entry each frozen count's spend the caller's, at least its
-distance below `LEAN_RC_STICKY` (the least, `Snapshot.ofDeficit`; the
+distance below `LEAN_RC_STICKY` (the least entry assignment, `Snapshot.ofDeficit`; the
 module docstring), any other zero;
 each block a motion's replay. -/
 noncomputable def CountReplay (h : History) : Prop :=
@@ -368,9 +374,10 @@ def CallImage (C : Context) (W : List Nat) (x : Snapshot)
     (s : RunState) (st : RunStep) (m : Move) (l : CallLabel) : Prop :=
   (∀ t ∈ x.opened, t.ofCall C.tid → ∃ u, m = .lands u ∧ u.id = t.id) ∧
   match m, l with
-  | .ordinary, .ordinary => ¬ WriterActive W s.g ∧ OwnImage C W s st
+  | .ordinary, .ordinary =>
+      ¬ WriterActive W s.g ∧ ¬ WriterActive (s.g.callW W st.post.g) st.post.g ∧ OwnImage C W s st
   | .ordinary, .zero a path =>
-      ¬ WriterActive W s.g ∧ OwnImage C W s st ∧
+      ¬ WriterActive W s.g ∧ ¬ WriterActive (s.g.callW W st.post.g) st.post.g ∧ OwnImage C W s st ∧
       st.c = zeroRefs ∧ st.p = zeroRefs ∧
       EnvPrimX C.A zeroRefs zeroRefs s.g st.post.g ∧
       IncRefN a 0 s.g.V s.g.rd (.ok (st.post.g.V, st.post.g.rd)) ∧
@@ -592,7 +599,8 @@ noncomputable def Snapshot.ofDeficit (x : Snapshot) : Snapshot where
 
 /-- **A history entered at its deficits** (trusted, docs/TRUST.md;
 OP3-6a): the entry cut charged its deficits (`Snapshot.ofDeficit`), the
-blocks kept. -/
+blocks kept (their spends not recomputed: a count replay of the same run
+entered at the deficits has its later spends recomputed too). -/
 noncomputable def History.ofDeficit (h : History) : History where
   entry := h.entry.ofDeficit
   blocks := h.blocks
@@ -1084,10 +1092,10 @@ theorem CallImage.seq {C : Context} {W : List Nat} {x y : Snapshot} {s : RunStat
     obtain ⟨t, -, e, -⟩ := hland a ha
     exact hne t e
   match m, l, hcase with
-  | .ordinary, .ordinary, ⟨hW, hown⟩ =>
+  | .ordinary, .ordinary, ⟨hW, _, hown⟩ =>
     exact ⟨hown, fun a ha => absurd ha (noLand (fun _ h => Move.noConfusion h) a), fun h => absurd h hW,
       fun h => absurd h hW⟩
-  | .ordinary, .zero _ _, ⟨hW, hown, _⟩ =>
+  | .ordinary, .zero _ _, ⟨hW, _, hown, _⟩ =>
     exact ⟨hown, fun a ha => absurd ha (noLand (fun _ h => Move.noConfusion h) a), fun h => absurd h hW,
       fun h => absurd h hW⟩
   | .ordinary, .writer w, ⟨hown, _, hcnt, _⟩ =>

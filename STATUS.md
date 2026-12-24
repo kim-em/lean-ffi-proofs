@@ -5002,7 +5002,9 @@ and its exit are on main.
   by its effect, written, skipped or a `noop`, so it does not record which
   count its test read. Recording the read value of each test, the counts'
   read history, belongs to OP3-6a's witness (`ActorWitness.C11Witness`,
-  each passed check's `source`), alongside per-actor read-after-write
+  the `source` of each recorded positive passed check; failed tests and
+  zero-size calls are not recorded, and nothing shows the records cover
+  every check of a run), alongside per-actor read-after-write
   coherence (`ActorWitness.Coherent`). The witness is not yet tied to a
   run: REPLAY-READS, below.
 - OP3-5 also takes the call's own drop split. `TempRunS` keeps the call's
@@ -5095,10 +5097,13 @@ and its exit are on main.
     is not linked to the witness. The writer sequence keeps `GRunS.Seq`'s
     over-approximation (no `GRunS.AdoptTie`). Also `EpisodeBudget`,
     the episode budget, a workload premise as `Headroom` is. The entry
-    spend is caller-supplied, at least its deficit (`History.ofDeficit`
-    is the least instance). Proved: the landing guard, every landing in
-    band, the `GRunS.Seq` witness recovered from a replay, and `Headroom`
-    at every cut (`headroomAt`). The actor bound does not imply the
+    spend is caller-supplied, at least its deficit (`Snapshot.ofDeficit`
+    is the least entry assignment). Proved, with weights covering each
+    ticket's amount: the landing guard and every landing in band; the
+    `GRunS.Seq` witness recovered from a replay whose landings are in
+    band; and `Headroom` at every cut (`headroomAt`, with the literal
+    weights, `DisciplineS` at entry, `Q₀` within `Q` with a positive
+    caller count on `Q \ Q₀`, and `ReleaseLedger`). The actor bound does not imply the
     budget: it bounds each incarnation, not how many there are.
   - REPLAY-READS (owner: HKEEP, the OP3-6a worker): tie the replay's
     call checks to the witness. `Replay`'s `.check r` constrains the
