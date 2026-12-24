@@ -5481,11 +5481,13 @@ and its exit are on main.
   audit*). Proved (`LeanObjectModel/DecEmbed.lean`,
   `LeanObjectModel/SeqWF.lean`, not trusted): such a trace (at `Q₀ =
   Q`) from a state of the discipline, `a` protected and the call holding
-  none of it, is a `TempRunOn` run at a closed log with the matched
-  actions' events (`DecTraceOn.embed_disc`: the ownership provenance for
-  this call, every reference to `a` in its pairs from a logged retain),
-  ending with no writer, no release or checked increment of the call's
-  in flight and `mine a = 0`, and its residue is signed
+  none of it, is a `TempRunOn` run (`DecTraceOn.embed_disc`: the
+  decimal path's run embeds in a labelled temporary run whose log is the
+  matched actions' events, balanced (`tempExcess = 0`), ending with no
+  writer of the call's, the call holding no reference to `a` (`mine a =
+  0`) and its entry closed (no release or checked increment of the
+  call's in flight); it states no ownership provenance, which is
+  DEC-PROVENANCE's, below), and its residue is signed
   (`DecTraceOn.sign`, `TempRunOn.boundary_sign` at `E = []`: the logged
   skips ordered, the skipped retains at most the skipped drops, the
   residue's ledger at `a` their difference); both assume `DisciplineS`
@@ -5503,7 +5505,8 @@ and its exit are on main.
   TEMPRUN-UNSHARED's (done, below: from a positive count within
   `TempSafeRc`, the sign, also among other threads' steps, and the ledger at `a` kept for a sequential run), the cold `lean_obj_once` path DEC-RENDER-COLD's
   (below). TEMPRUNS-WRITERS stays open: the gcd loop's
-  pair is OP3-5-WRITERS-GCD's, which closes it.
+  pair is OP3-5-WRITERS-GCD's, and the decimal path's ownership
+  provenance DEC-PROVENANCE's (below); it closes when both are done.
   Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
 - TEMPRUN-UNSHARED (done; owner: Interference). `DecTraceOn.embed_disc`,
   `DecTraceOn.embed` and `DecTraceOn.sign` are stated at `Q₀ = Q`. The
@@ -5562,6 +5565,27 @@ and its exit are on main.
   one at the lent reading (Q₀ = fun b => Q b ∧ b ≠ a) applying
   DecTraceOn.unshared_sign/unshared_sign_env, or a written argument why
   it is infeasible and what replaces it.
+- DEC-PROVENANCE (owner: SC). The ownership provenance for the decimal
+  split path's embedding. `DecTraceOn.embed_disc` concludes only that
+  the run embeds (`∃ log, DecEmbedded …`); it does not state where the
+  references to `a` in the call's holders come from. docs/TRUST.md's
+  `TempRunOn` row makes this an obligation: "that the surveyed calls'
+  embeddings attribute all-temporary (an ownership-provenance
+  invariant) is an obligation of TEMPRUNS-WRITERS' exit condition",
+  and the decimal path is one of the surveyed calls. So this item is
+  required for milestone 5, not optional. Exit condition: a
+  `DecTraceOn.holders_charged` stating the provenance part that
+  applies: (1) at every cut, every reference to `a` in a tracked holder
+  is charged to a retain logged in that cut's prefix of the matched log
+  and not yet spent by a logged drop. Part (2), aliased operand slots
+  each charged, does not apply: the decimal path has one operand, and
+  each pair it builds holds `a` beside a slot that is not `a`
+  (`.adoptPair`'s arms in `LeanObjectModel/DecGrammar.lean`), so no two
+  slots alias. Part (3), a shared result's reference kept outside those
+  holders, does not apply: the decimal result is a fresh string
+  (`DecReturn`), with no retained reference to `a`, so there is no
+  heap result to keep outside the holders. Taken up after OP3-5-WRITERS-GCD's `holders_charged`, reusing
+  that proof's shape.
 - DEC-RENDER-COLD (owner: Interference). `DecTraceOn` reads the warm
   path: `Nat.reprFast`'s lazy globals initialized (its once cells,
   Repr.c:1867-1883). Each once cell is cold until its first use: a call
