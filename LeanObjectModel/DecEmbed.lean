@@ -11,12 +11,13 @@ public import LeanObjectModel.SeqWF
 # The decimal split path's embedding (OPSPLIT 3, OP3-5)
 
 Not trusted (docs/TRUST.md, *Not trusted*): definitions that are proof
-devices or conclusions' shapes, and lemmas. `DecTraceOn.embed`: a trace
-of the decimal split path (`DecTraceOn`, `DecGrammar.lean`) from a
-disciplined, laid-out state with well-formed tokens embeds in a labelled
-temporary run (`TempRunOn`), its log the matched actions' events
-(`DecProv`, at cuts well formed: `DecCutWF`), and
-`DecTraceOn.sign` gives its boundary sign (`DecSign`).
+devices or conclusions' shapes, and lemmas. `DecTraceOn.embed_disc`: a
+trace of the decimal split path (`DecTraceOn`, `DecGrammar.lean`) from a
+disciplined state embeds in a labelled temporary run (`TempRunOn`), its
+log the matched actions' events (`DecProv`), and `DecTraceOn.sign` gives
+its boundary sign (`DecSign`), under the discipline alone.
+`DecTraceOn.embed` adds, from a laid-out state with well-formed tokens,
+the spine at well-formed cuts (`DecCuts`, `DecCutWF`).
 
 The cut's well-formedness is the discipline, the layout with the fill
 bracket (`DecLaid`: the fill destination, between its adoption and its
@@ -115,21 +116,15 @@ def DecStepEv (a : Nat) (s : RunState) (φ' : PhaseR) (cur cur' : DecCursor) : L
   | act :: rest => if cur'.rest = rest ∧ cur'.rest ≠ cur.rest then act.ev a s φ' else []
   | [] => []
 
-/-- **The log is the matched actions' events, in order, at well-formed
-cuts** (not trusted): the split path's spine (`DecOwnE`, `DecEnvE`) with
-the log carried along, each own edge appending its action's events
-(`DecStepEv`), the cut well formed (`DecCutWF`, at the spine's writer
-index and cursor) before and after every edge. -/
+/-- **The log is the matched actions' events, in order** (not trusted):
+the split path's spine (`DecOwnE`, `DecEnvE`) with the log carried along,
+each own edge appending its action's events (`DecStepEv`). -/
 def DecProv (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (tid : Nat) (hf : Nat → Nat)
     (a : Nat) (s₀ : RunState) (tr : List RunStep) (word : List DecAct) (log : List TempEv) : Prop :=
   GRunS.SeqOn A Ψ (PhaseR × DecCursor × List TempEv)
-    (fun W x c p s s' x' => DecCutWF A Q hf W x.2.1 s ∧
-      DecOwnE A Ψ Q₀ Q tid a hf W (x.1, x.2.1) c p s s' (x'.1, x'.2.1) ∧
-      x'.2.2 = x.2.2 ++ DecStepEv a s x'.1 x.2.1 x'.2.1 ∧
-      DecCutWF A Q hf (s.g.callW W s'.g) x'.2.1 s')
-    (fun W x c p s s' x' => DecCutWF A Q hf W x.2.1 s ∧
-      DecEnvE tid W (x.1, x.2.1) c p s s' (x'.1, x'.2.1) ∧ x'.2.2 = x.2.2 ∧
-      DecCutWF A Q hf (s'.g.keepW W) x'.2.1 s')
+    (fun W x c p s s' x' => DecOwnE A Ψ Q₀ Q tid a hf W (x.1, x.2.1) c p s s' (x'.1, x'.2.1) ∧
+      x'.2.2 = x.2.2 ++ DecStepEv a s x'.1 x.2.1 x'.2.1)
+    (fun W x c p s s' x' => DecEnvE tid W (x.1, x.2.1) c p s s' (x'.1, x'.2.1) ∧ x'.2.2 = x.2.2)
     Q (fun _ => False) tid hf [] (.idle, DecCursor.start word, []) s₀ tr
     (.idle, DecCursor.start [], log)
 
@@ -838,31 +833,25 @@ section Sim
 
 variable {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {a : Nat}
 
-/-- The split path's spine with the log carried along at well-formed cuts
-(`DecProv`'s, at any ends). -/
+/-- The split path's spine with the log carried along (`DecProv`'s, at any
+ends). -/
 abbrev DecProvOn (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (tid : Nat)
     (hf : Nat → Nat) (a : Nat) :
     List Nat → PhaseR × DecCursor × List TempEv → RunState → List RunStep →
       PhaseR × DecCursor × List TempEv → Prop :=
   GRunS.SeqOn A Ψ (PhaseR × DecCursor × List TempEv)
-    (fun W x c p s s' x' => DecCutWF A Q hf W x.2.1 s ∧
-      DecOwnE A Ψ Q₀ Q tid a hf W (x.1, x.2.1) c p s s' (x'.1, x'.2.1) ∧
-      x'.2.2 = x.2.2 ++ DecStepEv a s x'.1 x.2.1 x'.2.1 ∧
-      DecCutWF A Q hf (s.g.callW W s'.g) x'.2.1 s')
-    (fun W x c p s s' x' => DecCutWF A Q hf W x.2.1 s ∧
-      DecEnvE tid W (x.1, x.2.1) c p s s' (x'.1, x'.2.1) ∧ x'.2.2 = x.2.2 ∧
-      DecCutWF A Q hf (s'.g.keepW W) x'.2.1 s')
+    (fun W x c p s s' x' => DecOwnE A Ψ Q₀ Q tid a hf W (x.1, x.2.1) c p s s' (x'.1, x'.2.1) ∧
+      x'.2.2 = x.2.2 ++ DecStepEv a s x'.1 x.2.1 x'.2.1)
+    (fun W x c p s s' x' => DecEnvE tid W (x.1, x.2.1) c p s s' (x'.1, x'.2.1) ∧ x'.2.2 = x.2.2)
     Q (fun _ => False) tid hf
 
 /-- **The simulation** (a proof device): an invariant `I` on the spine's
-cuts, giving the cut well formed (`DecCutWF`), kept by its own edges,
-each labelled at the accounting `T` reads off the cut with the action's
-events, and by the other threads' edges, `T` kept, gives the labelled temporary run and the log-carrying spine
+cuts, kept by its own edges, each labelled at the accounting `T` reads
+off the cut with the action's events, and by the other threads' edges,
+`T` kept, gives the labelled temporary run and the log-carrying spine
 together, with the same log, and the invariant at the end. -/
 theorem DecSim (I : List Nat → PhaseR × DecCursor → RunState → Prop)
     (T : DecCursor → RunState → TempPh Unit)
-    (hcut : ∀ {W : List Nat} {x : PhaseR × DecCursor} {s : RunState}, I W x s →
-      DecCutWF A Q hf W x.2 s)
     (hown : ∀ {W : List Nat} {x x' : PhaseR × DecCursor} {c p : Nat → Nat} {s s' : RunState},
       I W x s → DecOwnE A Ψ Q₀ Q tid a hf W x c p s s' x' → OwnGuards tid W s s' →
       I (s.g.callW W s'.g) x' s' ∧
@@ -890,13 +879,13 @@ theorem DecSim (I : List Nat → PhaseR × DecCursor → RunState → Prop)
     · rw [← List.append_assoc]
       exact .own ⟨step.1, _, hl, rfl⟩ seqCheck seqWriter seqSlot ht
     · rw [← List.append_assoc]
-      exact .own ⟨hcut hI, step, rfl, hcut hI'⟩ seqCheck seqWriter seqSlot hp
+      exact .own ⟨step, rfl⟩ seqCheck seqWriter seqSlot hp
   | @env W x x₁ xₑ c p s s₁ tr step frame _ ih =>
     obtain ⟨hI', hT⟩ := henv hI step frame
     obtain ⟨logR, ht, hp, hIe⟩ := ih hI' log
     refine ⟨logR, .env (φ₁ := (x₁.1, T x₁.2 s₁, log)) step
       ⟨frame.1, hT, rfl, by show relOfR x₁.1 = relOfR x.1; rw [frame.1.1], fun _ => frame.1.2⟩ ht,
-      .env (φ₁ := (x₁.1, x₁.2, log)) step ⟨hcut hI, frame, rfl, hcut hI'⟩ hp, hIe⟩
+      .env (φ₁ := (x₁.1, x₁.2, log)) step ⟨frame, rfl⟩ hp, hIe⟩
 
 end Sim
 
@@ -913,8 +902,6 @@ theorem DecTraceOn.embed_of {Ψ : RetPolicy} {Q : Nat → Prop} {tid : Nat} {hf 
     (hd : DisciplineS Q (fun _ => False) hf [] s₀) (ha : Q a)
     (I : List Nat → PhaseR × DecCursor → RunState → Prop)
     (T : DecCursor → RunState → TempPh Unit)
-    (hcut : ∀ {W : List Nat} {x : PhaseR × DecCursor} {s : RunState}, I W x s →
-      DecCutWF A Q hf W x.2 s)
     (hown : ∀ {W : List Nat} {x x' : PhaseR × DecCursor} {c p : Nat → Nat} {s s' : RunState},
       I W x s → DecOwnE A Ψ Q Q tid a hf W x c p s s' x' → OwnGuards tid W s s' →
       I (s.g.callW W s'.g) x' s' ∧
@@ -929,7 +916,7 @@ theorem DecTraceOn.embed_of {Ψ : RetPolicy} {Q : Nat → Prop} {tid : Nat} {hf 
       ClosedEntry tid s.g ∧ ∀ b, .staleCheck tid b ∉ s.g.pend) :
     ∃ log, DecEmbedded A Ψ Q tid hf a s₀ tr word log := by
   obtain ⟨-, -, hs, -⟩ := hg
-  obtain ⟨log, ht, hp, hIe⟩ := DecSim I T hcut hown henv hs hI₀ []
+  obtain ⟨log, ht, hp, hIe⟩ := DecSim I T hown henv hs hI₀ []
   obtain ⟨hW, hTe, hm, hc, hk⟩ := hend hIe
   simp only [List.nil_append, hT₀, hTe] at ht hp
   refine ⟨log, ht, hp, ?_, hW, hm, hc, hk⟩
@@ -2666,54 +2653,84 @@ theorem DecCutWF.own {x x' : PhaseR × DecCursor} (hI : DecInv Q hf tid a W x s)
 
 end DecLaidOwn
 
-/-! ## The embedding -/
+/-! ## The embedding, discipline alone -/
 
-/-- **The split path embeds**, under the discipline, the layout with the
-fill bracket (`DecLaid`, at the start the layout) and well-formed tokens
-at the start: the labelled temporary run, the log-carrying spine at
-well-formed cuts, the log's excess zero, and the end closed. The
-invariant is the cursor's (`DecInv`) with the cut's well-formedness
-(`DecCutWF`): `DecInv.own`, `DecCutWF.own`; `DecInv.env`, `DecCutWF.env`. -/
+/-- **The split path embeds, under the discipline alone**: the labelled
+temporary run, the log-carrying spine, the log's excess zero, and the end
+closed. The invariant is the cursor's (`DecInv`). -/
 theorem DecTraceOn.embed_disc {Ψ : RetPolicy} {Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat}
     {a x r : Nat} {s₀ : RunState} {tr : List RunStep} {word : List DecAct}
     (hg : DecTraceOn A Ψ Q Q tid hf a x r s₀ tr word)
-    (hd : DisciplineS Q (fun _ => False) hf [] s₀) (hL : DecLaid A hf (DecCursor.start word) s₀)
-    (hT : s₀.g.TokensOK) (ha : Q a) (hmine : s₀.mine a = 0) :
+    (hd : DisciplineS Q (fun _ => False) hf [] s₀) (ha : Q a) (hmine : s₀.mine a = 0) :
     ∃ log, DecEmbedded A Ψ Q tid hf a s₀ tr word log := by
   obtain ⟨hI₀, hT₀⟩ := DecInv.start (Q := Q) (hf := hf) hg.1 hg.2.1 hd hmine
-  exact DecTraceOn.embed_of hg hd ha
-    (fun W x s => DecInv Q hf tid a W x s ∧ DecCutWF A Q hf W x.2 s) (decTemp a)
-    (fun hI => hI.2)
-    (fun hI h _ => ⟨⟨(hI.1.own h).1, DecCutWF.own hI.1 hI.2 h⟩, (hI.1.own h).2⟩)
-    (fun hI h hf' => by
-      obtain ⟨hI', hT'⟩ := hI.1.env h hf'
-      refine ⟨⟨hI', ?_⟩, hT'⟩
-      rw [hf'.2]; exact DecCutWF.env h hI.2)
-    ⟨hI₀, hd, hL, hT⟩ hT₀ (fun hI => hI.1.finish)
+  exact DecTraceOn.embed_of hg hd ha (DecInv Q hf tid a) (decTemp a) (fun hI h _ => hI.own h)
+    (fun hI h hf' => hI.env h hf') hI₀ hT₀ (fun hI => hI.finish)
 
-/-- **The split path embeds** (`DecTraceOn.embed_disc`). -/
+/-! ## The cuts well formed -/
+
+/-- **The split path's spine at well-formed cuts** (not trusted): the
+spine (`DecOwnE`, `DecEnvE`), the cut well formed (`DecCutWF`, at the
+spine's writer index and cursor) before and after every edge. -/
+def DecCuts (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (tid : Nat) (hf : Nat → Nat)
+    (a : Nat) (s₀ : RunState) (tr : List RunStep) (word : List DecAct) : Prop :=
+  GRunS.SeqOn A Ψ (PhaseR × DecCursor)
+    (fun W x c p s s' x' => DecCutWF A Q hf W x.2 s ∧ DecOwnE A Ψ Q Q tid a hf W x c p s s' x' ∧
+      DecCutWF A Q hf (s.g.callW W s'.g) x'.2 s')
+    (fun W x c p s s' x' => DecCutWF A Q hf W x.2 s ∧ DecEnvE tid W x c p s s' x' ∧
+      DecCutWF A Q hf (s'.g.keepW W) x'.2 s')
+    Q (fun _ => False) tid hf [] (.idle, DecCursor.start word) s₀ tr (.idle, DecCursor.start [])
+
+/-- The spine from a cut where the cursor invariant holds and the cut is
+well formed is at well-formed cuts throughout: `DecCutWF.own`,
+`DecCutWF.env`, the invariant carried by `DecInv.own`, `DecInv.env`. -/
+theorem DecCuts.of_inv {Ψ : RetPolicy} {Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {a : Nat}
+    {W : List Nat} {x xₑ : PhaseR × DecCursor} {s : RunState} {tr : List RunStep}
+    (h : GRunS.SeqOn A Ψ (PhaseR × DecCursor) (DecOwnE A Ψ Q Q tid a hf) (DecEnvE tid) Q
+      (fun _ => False) tid hf W x s tr xₑ)
+    (hI : DecInv Q hf tid a W x s) (hc : DecCutWF A Q hf W x.2 s) :
+    GRunS.SeqOn A Ψ (PhaseR × DecCursor)
+      (fun W x c p s s' x' => DecCutWF A Q hf W x.2 s ∧ DecOwnE A Ψ Q Q tid a hf W x c p s s' x' ∧
+        DecCutWF A Q hf (s.g.callW W s'.g) x'.2 s')
+      (fun W x c p s s' x' => DecCutWF A Q hf W x.2 s ∧ DecEnvE tid W x c p s s' x' ∧
+        DecCutWF A Q hf (s'.g.keepW W) x'.2 s')
+      Q (fun _ => False) tid hf W x s tr xₑ := by
+  induction h with
+  | done W x s => exact .done _ _ _
+  | @own W x x₁ xₑ c p s s₁ tr step seqCheck seqWriter seqSlot _ ih =>
+    have hc' := DecCutWF.own hI hc step
+    exact .own ⟨hc, step, hc'⟩ seqCheck seqWriter seqSlot (ih (hI.own step).1 hc')
+  | @env W x x₁ xₑ c p s s₁ tr step frame _ ih =>
+    have hI' := (hI.env step frame).1
+    have hc' : DecCutWF A Q hf (s₁.g.keepW W) x₁.2 s₁ := by
+      rw [frame.2]; exact DecCutWF.env step hc
+    exact .env step ⟨hc, frame, hc'⟩ (ih hI' hc')
+
+/-! ## The embedding -/
+
+/-- **The split path embeds at well-formed cuts**: under the discipline,
+the layout with the fill bracket (`DecLaid`, at the start the layout) and
+well-formed tokens at the start, the embedding under the discipline alone
+(`DecTraceOn.embed_disc`) and the spine at well-formed cuts
+(`DecCuts.of_inv`). -/
 theorem DecTraceOn.embed {Ψ : RetPolicy} {Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat}
     {a x r : Nat} {s₀ : RunState} {tr : List RunStep} {word : List DecAct}
     (hg : DecTraceOn A Ψ Q Q tid hf a x r s₀ tr word)
     (hd : DisciplineS Q (fun _ => False) hf [] s₀) (hL : DecLaid A hf (DecCursor.start word) s₀)
-    (hT : s₀.g.TokensOK) (ha : Q a) (_hborrow : 0 < hf a)
-    (hmine : s₀.mine a = 0)
-    (_hsh : ∃ o, s₀.g.V.heap a = some o ∧ Layout.rcStuckSt < o.1.rc ∧ o.1.rc < 0) :
-    ∃ log, DecEmbedded A Ψ Q tid hf a s₀ tr word log :=
-  DecTraceOn.embed_disc hg hd hL hT ha hmine
+    (hT : s₀.g.TokensOK) (ha : Q a) (hmine : s₀.mine a = 0) :
+    ∃ log, DecEmbedded A Ψ Q tid hf a s₀ tr word log ∧ DecCuts A Ψ Q tid hf a s₀ tr word := by
+  obtain ⟨log, he⟩ := DecTraceOn.embed_disc hg hd ha hmine
+  obtain ⟨hI₀, -⟩ := DecInv.start (Q := Q) (hf := hf) hg.1 hg.2.1 hd hmine
+  exact ⟨log, he, DecCuts.of_inv hg.2.2.1 hI₀ ⟨hd, hL, hT⟩⟩
 
-/-- **The split path's sign**: its embedding (`DecTraceOn.embed`) and
-`DecEmbedded.sign`. -/
+/-- **The split path's sign, under the discipline alone**: its embedding
+(`DecTraceOn.embed_disc`) and `DecEmbedded.sign`. -/
 theorem DecTraceOn.sign {Ψ : RetPolicy} {Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat}
     {a x r : Nat} {s₀ : RunState} {tr : List RunStep} {word : List DecAct}
     (hg : DecTraceOn A Ψ Q Q tid hf a x r s₀ tr word)
-    (hd : DisciplineS Q (fun _ => False) hf [] s₀) (hL : DecLaid A hf (DecCursor.start word) s₀)
-    (hT : s₀.g.TokensOK) (ha : Q a) (hborrow : 0 < hf a)
-    (hmine : s₀.mine a = 0)
-    (hsh : ∃ o, s₀.g.V.heap a = some o ∧ Layout.rcStuckSt < o.1.rc ∧ o.1.rc < 0) :
+    (hd : DisciplineS Q (fun _ => False) hf [] s₀) (ha : Q a) (hmine : s₀.mine a = 0) :
     ∃ log, DecEmbedded A Ψ Q tid hf a s₀ tr word log ∧ DecSign a s₀ tr log := by
-  obtain ⟨log, he⟩ := DecTraceOn.embed hg hd hL hT ha hborrow hmine hsh
+  obtain ⟨log, he⟩ := DecTraceOn.embed_disc hg hd ha hmine
   exact ⟨log, he, he.sign hd ha⟩
-
 
 end LeanObjectModel
