@@ -5028,7 +5028,8 @@ and its exit are on main.
       (its test of the never-freed band, then its `fetch_add`), with
       the phase recording the drop in flight.
     - OP3-5-TEMP: `TempRunS`'s labelled run over that spine, its drops
-      split, and `TempRunS.boundary_sign` restated or extended for it.
+      split, and `TempRunS.boundary_sign` restated or extended for it;
+      it also delivers TEMPRUNS-WRITERS (below).
     - RELAXRF-DROP: the stale-read drop tests; waits on decision 53.
     - OP3-5-DEL: the call's own deletion (split deletion's start,
       `OwnDelStart`, and DROPFREES-DOMAIN), its ledgers compared with
@@ -5048,13 +5049,12 @@ and its exit are on main.
     `PendingWF`, the undercountable bounds and `DisciplineS.committed`'s
     sum; a release step beside the call's open increment check fails
     `seqCheck`; and raw availability under the own-step premises. S1b
-    does NOT prove `DisciplineS` preservation for the new arms: that is
-    OP3-5-REL-DISC (owner: Interference), a deliverable of S1b′. Not
-    yet, besides: the
-    phase-indexed edges over `GRunS.SeqOn`, the opening certificate, the
-    final's adapter to the atomic drop, the embeddings and sequenced
-    progress (OP3-5-REL's next part), then OP3-5-TEMP, RELAXRF-DROP and
-    OP3-5-DEL.
+    itself proves no `DisciplineS` preservation for the new arms; S1b′
+    does (OP3-5-REL-DISC, #209, `LeanObjectModel/OwnRelDisc.lean`): each
+    of `OwnRel`'s three arms keeps `DisciplineS` as it is, with no
+    premise beyond the discipline before the step. The phase-indexed
+    edges over `GRunS.SeqOn`, the opening certificate, the embeddings
+    and sequenced progress are S1b′'s too (below).
   - Progress, S1b′ (OP3-5-REL's next part; owner: Interference). The
     release steps keep `DisciplineS` (OP3-5-REL-DISC, closed:
     `LeanObjectModel/OwnRelDisc.lean`, `OwnRel.check_disc`,
@@ -5119,7 +5119,13 @@ and its exit are on main.
   call's, `GRunS.Seq` from its start), and `TempRunS.boundary_sign`
   restated or extended for them. Re-check trigger: the modelled runtime
   version moving past v4.38.0-rc1 (the survey is pinned to it).
-  Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
+  Delivered inside OP3-5-TEMP (owner: Interference), not separately: one
+  labelled run over `GRunS.SeqOn` (`TempRunOn`), with an instance at a
+  trivial phase (the existing `GRunS.Seq`) and one at the release phase
+  (OP3-5-REL's edges), and one shared sign theorem for it at any cut
+  whose temporary log is closed. TEMPRUNS-WRITERS closes when OP3-5-TEMP meets the exit
+  condition above. Milestone 5 is not complete until TEMPRUNS-WRITERS
+  closes it.
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
   (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a
