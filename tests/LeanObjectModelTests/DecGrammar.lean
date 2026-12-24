@@ -27,7 +27,9 @@ import LeanObjectModel
   swapped, a fill adopted at an address already live, a zero whose last
   drop could reach `a`, a private
   edge spending a reference to `a` or changing its count or a field
-  naming it, a result present before the run: none is admitted.
+  naming it, aliased or scalar roles, an accumulator pair whose mate is
+  `a`, a fill finished on the wrong body, a free of a doubled raw token,
+  a result present before the run: none is admitted.
 -/
 
 namespace LeanObjectModel.DecGrammarTests
@@ -194,7 +196,7 @@ variable {A : AddrProfile} {tid a : Nat} {hf : Nat → Nat} {W : List Nat} {φ �
 /-- The zero pair's fields are `[zero, a]`: one adopted with its slots
 swapped is no `adoptPair .basecaseLt`, at a zero other than `a`. -/
 example (q z : Nat) (h : ObjHdr) (hz : cur.zero = some z) (hza : z ≠ a)
-    (hq : s'.g.V.heap q = some (h, .ctor [a, z] [])) (hp : ∀ fs, cur'.pair = some (.live .basecaseLt q fs)) :
+    (hq : s'.g.V.heap q = some (h, .ctor [a, z] [])) (hp : ∀ m, cur'.pair = some (.live .basecaseLt q m)) :
     ¬ DecActOp A tid a hf W φ c p s s' φ' cur cur' (.adoptPair .basecaseLt) := by
   rintro ⟨-, -, -, -, -, -, q', z', h', hz', -, hp', -, -, ⟨-, -, hq'⟩, -⟩
   rw [hp] at hp'; cases hp'
@@ -228,7 +230,39 @@ example {Q₀ : Nat → Prop} (h : DecPriv A Q₀ tid a W cur c p s s') :
         ((s.g.V.heap y).bind fun o => o.2.fields[i]?) = some a := by
   obtain ⟨-, -, -, -, -, hk, -, hf⟩ := h
   obtain ⟨h1, -, h3, -, -, -, h7⟩ := hk a (List.mem_cons_self ..) (by simp)
-  exact ⟨h1, h3, h7, hf⟩
+  exact ⟨h1, h3, h7, hf a (List.mem_cons_self ..)⟩
+
+/-- The roles are apart: a zero bound at the accumulator's address, an
+accumulator pair whose mate is `a` (a retirement returning `a` twice), or
+a scalar bound as the accumulator is no cursor an edge is taken at. -/
+example (z : Nat) (hz : cur.zero = some z) (hacc : cur.acc = some z) : ¬ DecRoles a cur := by
+  rintro ⟨hnd, -, -⟩
+  simp [DecCursor.addrs, DecCursor.liveAddrs, hz, hacc, List.nodup_cons] at hnd
+
+example (q : Nat) (hp : cur.pair = some (.live .chunksLoop q a)) : ¬ DecRoles a cur := by
+  rintro ⟨hnd, -, -⟩
+  simp [DecCursor.addrs, DecCursor.liveAddrs, hp, List.nodup_cons] at hnd
+
+example (hacc : cur.acc = some (box 0)) : ¬ DecRoles a cur := by
+  rintro ⟨-, hsc, -⟩
+  exact hsc (box 0) (by simp [DecCursor.addrs, DecCursor.liveAddrs, hacc])
+    (by simp [IsScalar, box])
+
+/-- A fill finished on a body not its `n` scalar zeros is no `fillFinish`. -/
+example (dst : Nat) (h₀ : ObjHdr) (hfl : cur.fill = some (.started dst 1 1))
+    (hb : s.g.V.heap dst = some (h₀, .array 1 [])) :
+    ¬ DecActOp A tid a hf W φ c p s s' φ' cur cur' .fillFinish := by
+  rintro ⟨-, -, -, -, -, -, -, dst', n, h, hfl', -, -, hb', -⟩
+  rw [hfl] at hfl'; cases hfl'
+  rw [hb] at hb'; simp at hb'
+
+/-- A retired block's free needs the call's raw token held exactly once. -/
+example (site : DecPairSite) (q e : Nat) (hp : cur.pair = some (.retired site q e))
+    (h2 : s.g.raw.count (q, e) = 2) :
+    ¬ DecActOp A tid a hf W φ c p s s' φ' cur cur' .freePair := by
+  rintro ⟨-, -, -, -, -, -, -, -, -, -, -, site', q', e', hp', h1, -⟩
+  rw [hp] at hp'; cases hp'
+  omega
 
 /-- A private edge is never taken with a landing next (inside a split
 retain or release). -/
