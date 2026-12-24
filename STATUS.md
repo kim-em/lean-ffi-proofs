@@ -3511,7 +3511,7 @@ and its exit are on main.
     `DisciplineS.threadLocal` excludes
     (`tests/LeanObjectModelTests/CallStableKeep.lean`). Over-approximations: a test
     may read any count its record admits (per-actor read-after-write
-    coherence is part 5's witness's); and which test opened a record is
+    coherence is OP3-6a's witness's, `ActorWitness.Coherent`); and which test opened a record is
     not tracked, so another thread's `WriterLand` may retire any of the
     other threads' checks on its target and `EnvStepX.land` a writer's,
     though the runtime pairs each copy store with its own increment
@@ -5001,8 +5001,9 @@ and its exit are on main.
 - OP3-5 also takes a split retain's exact reads: `TempRunS` logs a retain
   by its effect, written, skipped or a `noop`, so it does not record which
   count its test read. Recording the read value of each test, the counts'
-  read history, belongs to part 5's witness, alongside per-actor
-  read-after-write coherence.
+  read history, belongs to OP3-6a's witness (`ActorWitness.C11Witness`,
+  each passed check's `source`), alongside per-actor read-after-write
+  coherence (`ActorWitness.Coherent`).
 - OP3-5 also takes the call's own drop split. `TempRunS` keeps the call's
   drops whole (`dec`, `dropStored`: the count a drop finds is the one it
   acts on). The runtime's `lean_dec_ref_cold` tests the never-freed band
@@ -5075,6 +5076,33 @@ and its exit are on main.
     OP3-5-REL-DISC, #209; the sequenced release, #213). Not yet:
     OP3-5-TEMP (the labelled run over `SeqR` and the sign theorem for
     it), then RELAXRF-DROP and OP3-5-DEL.
+- OP3-6a (owner: HKEEP, the OP3-6a worker): the actor witness and the
+  episode budget. A note on the label: #180's plan named the actor
+  witness and the episode-budget lemma OP3-5; the label OP3-5 was then
+  reused for the drop split (above), and that work became OP3-6a.
+  - Done: `ActorWitness` (trusted, `LeanObjectModel/ActorWitness.lean`),
+    a per-location C11 witness of the checked adds on `m_rc`, with no
+    global order, and its two laws `Coherent` and `oneOpenCheck`. Proved
+    from them, not a field: `atMostOneLandingPerEpisode`, which says an
+    actor (a thread incarnation) lands at most one checked add in each
+    frozen episode. `EpisodeReplay` (trusted,
+    `LeanObjectModel/EpisodeReplay.lean`): `Replay`, a count history
+    replaying a run, in which the call's own steps correspond to the
+    runtime and the other threads' are existential. Also `EpisodeBudget`,
+    the episode budget, a workload premise as `Headroom` is. The entry
+    spend is caller-supplied, at least its deficit (`History.ofDeficit`
+    is the least instance). Proved: the landing guard, every landing in
+    band, the `GRunS.Seq` witness recovered from a replay, and `Headroom`
+    at every cut (`headroomAt`). The actor bound does not imply the
+    budget: it bounds each incarnation, not how many there are.
+  - SIZED-HEADROOM (owner: HKEEP, the OP3-6a worker): the workload
+    condition that sizes `EpisodeBudget`, stated over thread
+    incarnations, so that a workload can discharge the budget.
+  - OP3-6b, pending Kim's decision: the budget as a premise of a run, and
+    HEADROOM-INV (a run preserves `Headroom`) from it, over disciplined
+    runs. That would read the budget at the real spend (the supplied
+    entry spend the spend actually incurred, `EpisodeReplay`'s module
+    docstring).
 - TEMPRUNS-WRITERS (owner: Interference). `TempRunS` attributes the call
   no writer (`cw = ⊥`), so a big-number call that runs one is outside it.
   A writer, as `cw` tracks it, is an edge writer's record
