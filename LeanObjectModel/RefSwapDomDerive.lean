@@ -382,12 +382,17 @@ remain, each on the paths the derivation cannot discharge, and exact
   `isUnshared` false): a put's window check, where a window's object
   is not a `Q`-object outside `Pw`;
 * `hkeep` (the atomic path, `rc ≤ 0`, stuck counts included): the
-  retention of a level's object across a swap or take, on a stable path
-  from the level's frame through the ref that leaves it by a slot the
-  exchange drops, no path from another of the frame's roots avoiding
-  the ref and none re-entering through its new slot;
-* `hupd` (the single-threaded path, `0 < rc`): the same across a store,
-  for a checked level (`R x ≤ hf x`), the ref not exclusive. -/
+  retention of a level's object (not held by the level's frame) across a
+  swap or take, with `R` retaining the ref, some `z ≠ x` whose slot count
+  the exchange lowers reaching the object without the ref, no path from
+  another of the frame's roots avoiding the ref and none re-entering
+  through its new slot;
+* `hupd` (the single-threaded path, `0 < rc`): the retention of a checked
+  level's object (`R x ≤ hf x`, not held by the level's frame) across a
+  store into a ref that is not exclusive, with `R` retaining the ref,
+  some `z ≠ x` whose slot count the store lowers reaching the object
+  without the ref, no path from another of the frame's roots avoiding
+  the ref and none re-entering through its new slot. -/
 theorem RefSwapEffect.refSwapDom {A : AddrProfile} {Ψ : RetPolicy} {Pw Q G : Nat → Prop}
     {hf : Nat → Nat} {σ : RunState} {k : RefOp} {s t : CallState} {x : Nat}
     (he : RefSwapEffect A G k s x t) (hA : σ.At s) (hd : DisciplineP Q Pw hf σ)
