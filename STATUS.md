@@ -5194,6 +5194,14 @@ and its exit are on main.
   (`TempRunS.toScalarRun`, planned). TEMPRUNS-WRITERS
   closes when OP3-5-TEMP meets that exit condition. Milestone 5 is not
   complete until TEMPRUNS-WRITERS closes it.
+- TEMPRUNS-SPARE (owner: Interference). A coverage gap, not a
+  soundness gap: `TempRunS` labels no whole drop of a spare reference to
+  `a`, one the call holds beyond its open temporaries (its `own` arm
+  consumes no reference to `a`, its `dec` arm spends an open temporary),
+  so a run in which the call drops such a reference is no `TempRunS` run
+  and its sign theorem says nothing of it. `TempRunS` is left unchanged.
+  Exit condition: superseded by `TempRunOn`, whose `own` arm consumes
+  references to `a` beyond the open temporaries (OP3-5-TEMP).
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
   (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a
