@@ -86,8 +86,9 @@ get window on the ref at some such state (a persistent ref, say, or one
 another object has a slot to). Where the put's call state admits none,
 `hput` is discharged as at `PutOK`'s put (a take of a scalar from `x`
 there leaves exactly `sP`); the pair's take, and the put's other
-residuals, still need their own `SwapReady`. Lifting the
-window-admitting case through the headline builders is open.
+residuals, still need their own `SwapReady`. The headline builders
+cannot lift a run with a window-admitting put, since they ask `SwapReady`
+at each exchange; extending or replacing them to cover it is open.
 -/
 
 namespace LeanObjectModelTests.IRunBuildGuarded
