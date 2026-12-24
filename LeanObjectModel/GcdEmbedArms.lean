@@ -48,12 +48,12 @@ theorem GcdArgs.target_mem {g : GcdArgs} {t : Nat} (ht : g.target = some t) : t 
 
 /-- **What the annotations at a cut change** (a proof device's shape):
 only the operands' converted references and the result pair, each from
-unbound to a fresh binding apart from every address the cursor binds. -/
+unbound to a fresh binding apart from the heap operands. -/
 def GcdAnnotShape (g : GcdArgs) (cur cur₁ : GcdCursor) : Prop :=
   (cur₁.ra = cur.ra ∨ (cur.ra = none ∧ ∃ z, z ∉ g.heapOps ∧ cur₁.ra = some z)) ∧
   (cur₁.rb = cur.rb ∨ (cur.rb = none ∧ ∃ z, z ∉ g.heapOps ∧ cur₁.rb = some z)) ∧
-  (cur₁.res = cur.res ∨ (cur.res = none ∧ ∃ q f₀ f₁, f₀ ∉ g.heapOps ∧ f₁ ∉ g.heapOps ∧
-    cur₁.res = some (.live q f₀ f₁))) ∧
+  (cur₁.res = cur.res ∨ (cur.res = none ∧ ∃ q f₀ f₁, q ∉ g.heapOps ∧ f₀ ∉ g.heapOps ∧
+    f₁ ∉ g.heapOps ∧ cur₁.res = some (.live q f₀ f₁))) ∧
   cur₁ = { cur with ra := cur₁.ra, rb := cur₁.rb, res := cur₁.res }
 
 theorem GcdAnnotShape.refl (g : GcdArgs) (cur : GcdCursor) : GcdAnnotShape g cur cur :=
@@ -74,10 +74,10 @@ theorem GcdAnnotShape.trans {g : GcdArgs} {c₁ c₂ c₃ : GcdCursor} (h₁ : G
     · rcases b₁ with b₁ | ⟨_, z', _, e'⟩
       · exact .inr ⟨b₁ ▸ h, z, hz, e⟩
       · rw [h] at e'; cases e'
-  · rcases r₂ with r₂ | ⟨h, q, f₀, f₁, h0, h1, e⟩
+  · rcases r₂ with r₂ | ⟨h, q, f₀, f₁, hq, h0, h1, e⟩
     · rw [r₂]; exact r₁
-    · rcases r₁ with r₁ | ⟨_, q', f₀', f₁', _, _, e'⟩
-      · exact .inr ⟨r₁ ▸ h, q, f₀, f₁, h0, h1, e⟩
+    · rcases r₁ with r₁ | ⟨_, q', f₀', f₁', _, _, _, e'⟩
+      · exact .inr ⟨r₁ ▸ h, q, f₀, f₁, hq, h0, h1, e⟩
       · rw [h] at e'; cases e'
   · rw [e₂, e₁]
 
@@ -99,9 +99,10 @@ theorem GcdAnnots.shape {g : GcdArgs} {s : RunState} :
       subst e
       exact ⟨.inl rfl, .inr ⟨hn, z, GcdCursor.heapOps_sub_addrs hz, rfl⟩, .inl rfl, rfl⟩
     | .bindRes, h₁ =>
-      obtain ⟨hn, q, f₀, f₁, _, _, _, _, _, h0, h1, _, _, _, _, _, _, _, e⟩ := h₁
+      obtain ⟨hn, q, f₀, f₁, _, _, _, _, hq, h0, h1, _, _, _, _, _, _, _, e⟩ := h₁
       subst e
-      exact ⟨.inl rfl, .inl rfl, .inr ⟨hn, q, f₀, f₁, GcdCursor.heapOps_sub_addrs h0,
+      exact ⟨.inl rfl, .inl rfl, .inr ⟨hn, q, f₀, f₁, GcdCursor.heapOps_sub_addrs hq,
+        GcdCursor.heapOps_sub_addrs h0,
         GcdCursor.heapOps_sub_addrs h1, rfl⟩, rfl⟩
 
 /-- The annotations keep the rest, the count of `t`, the holders of `t`,
@@ -125,13 +126,13 @@ theorem GcdAnnotShape.keeps {g : GcdArgs} {cur cur₁ : GcdCursor} {t : Nat} (h 
       have : some z ≠ some t := fun h' => by cases h'; exact hz ht
       simp [gcdIs, this]
   have hH : gcdHolders t cur₁ = gcdHolders t cur := by
-    rcases hr with hr | ⟨h0, q, f₀, f₁, h₀, h₁, e'⟩
+    rcases hr with hr | ⟨h0, q, f₀, f₁, -, h₀, h₁, e'⟩
     · rw [e]; simp only [gcdHolders, hr]
     · rw [e]; simp only [gcdHolders, e', h0]
       have : ¬ (f₀ = t ∨ f₁ = t) := by rintro (rfl | rfl) <;> contradiction
       simp only [this, ↓reduceIte]
   have hB : cur₁.rawBlocks = cur.rawBlocks := by
-    rcases hr with hr | ⟨h0, q, f₀, f₁, -, -, e'⟩
+    rcases hr with hr | ⟨h0, q, f₀, f₁, -, -, -, e'⟩
     · rw [e]; simp only [GcdCursor.rawBlocks, hr]
     · rw [e]; simp only [GcdCursor.rawBlocks, e', h0, GcdPair.block]
   rw [e] at hIa hIb ⊢
