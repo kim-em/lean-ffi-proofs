@@ -5168,6 +5168,36 @@ and its exit are on main.
   x86-64, `aarch64_va48` on AArch64. Open (step 2 of
   `docs/design/address-profile.md`): `AllocView.retire`'s ownership
   premise.
+- DROPFREES-HIADDR (owner: Interference; open, pending Kim's decision): on a
+  profile wider than `2 ^ 48` (`flat`, `x86_64_5level`, `aarch64_va52`)
+  the global model's primitives that allocate through
+  `AllocView.FreshBlock` (`Prim.copySarray`, `Prim.copyString`,
+  `Prim.copyArray`, and the copy path of `Prim.sarrayEnsure`,
+  `Prim.stringEnsure` and `Prim.arrayEnsure`) ask no `Packable` of their
+  result and take no `RuntimeEnv.Packable` premise, so a run from a seed
+  of packable objects can publish a tracked object at or above `2 ^ 48`
+  (a copy at `2 ^ 48` on `aarch64_va52`, then a constructor at `0x40`
+  adopting it as its one field). A drop of the constructor would free
+  the copy as a non-root, which `DropFrees` rejects (`Packable`), so it
+  is not a step, while the pinned runtime frees both (the worklist links
+  the copy to the empty list's null head, object.cpp:317-333, 469-483).
+  The theorems whose seed is the discipline alone (`GRun.call`,
+  `GRun.callMut`, `GRun.callMutP`, `TRun.discipline_posts`) make no
+  claim about such runs. Seeds that exclude them: `DropStorage`
+  (`CallInv.storage`: `LegalRun.summary`, `CallPost.summary`,
+  `Apply.entryOK`, `Apply.entryOKX`, `Apply.globalInv`), the lift's
+  storage (`LiftEntry`, `LiftAt`, `LiftAtLe`: `LegalRun.liftOwn_entry`,
+  `IRun.iLifts`), `RuntimeEnv.Packable` (the sequential application and
+  thunk theorems) and `A.top ≤ 2 ^ 48` (`IRun.iLiftsRLe_ownEnv`). At
+  `x86_64_4level`, both adapters' profile, and at `aarch64_va48`, no
+  such object exists. The options for that decision: a trusted
+  `RuntimeEnv.Packable`-style premise on those steps, with this note and
+  a check of mimalloc's address hints; restricting the global results to
+  `A.top ≤ 2 ^ 48`; or this note alone.
+  Correction: the first assessment ("not a defect": every path that
+  creates a tracked object asks `Packable`) was wrong; it missed that
+  the global model's `FreshBlock` primitives ask none. An independent
+  Codex check of that claim found the counterexample above.
 
 
 ## Waiting on
