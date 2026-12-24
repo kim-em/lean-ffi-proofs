@@ -415,9 +415,11 @@ consumed `rest` is `DecAction`'s.
 - `zeroInc`: the zero retained, 1 to 2; `zeroDecSlot`: the pair's slot
   0 dropped, 2 to 1; `zeroDecProj`: the projection dropped at 1, freeing
   it, the pair gone: `lean_dec` of it (Div.c:3436), `lean_dec_ref`'s
-  freeing path through `lean_dec_ref_cold` (`DecRef`, whose `decRef 1`
-  frees), of a block allocated at the zero's extent (`AllocBacked`), so
-  no other free and no free of a block of another size.
+  freeing path through `lean_dec_ref_cold`, of a block allocated at the
+  zero's extent (`AllocBacked`). The clause requires the step's effect to
+  be that drop's (`DecRef`, whose `decRef 1` frees), not a primitive by
+  name: a step of another primitive with the same effect is admitted, a
+  free of a block of another size is not.
 - `fillAlloc n`: the fill destination adopted, a fresh unmarked array of
   capacity `n`, its size word already `n` (`lean_alloc_array(n, n)`,
   lean.h:1047-1052); `fillStart`: its writer `decFillW dst n 0` started;
