@@ -654,6 +654,24 @@ LedgerClean
   EpisodeReplay.CallWitnessMatch.actor
   EpisodeReplay.CallWitnessMatch.life
   EpisodeReplay.FrozenCuts
+  # SIZED-HEADROOM: the all-ticket correspondence and the workload's count, premises, SizedHeadroom.lean
+  EpisodeReplay.CutWitnessMatch
+  EpisodeReplay.CutWitnessMatch.life
+  EpisodeReplay.staleTidAgrees
+  EpisodeReplay.TicketWitnessMatch
+  EpisodeReplay.frozenAtCut
+  EpisodeReplay.stretchStart
+  EpisodeReplay.landsOn
+  EpisodeReplay.landedBlocks
+  EpisodeReplay.History.landTicket
+  EpisodeReplay.TicketWitnessMatch.landedActors
+  EpisodeReplay.TicketWitnessMatch.openActorsAt
+  EpisodeReplay.distinctCount
+  EpisodeReplay.WorkloadCredits
+  EpisodeReplay.TicketWitnessMatch.EntryFits
+  EpisodeReplay.TicketWitnessMatch.Sized
+  EpisodeReplay.TicketWitnessMatch.recordOf
+  EpisodeReplay.TicketWitnessMatch.toCallWitnessMatch
   # anonymous instances: decisions carry their proofs (the three that
   # trusted definitions compute with are named in their rows, which take
   # precedence over these patterns); Local is proved
