@@ -337,6 +337,7 @@ class Trust:
         trusted_sec = section(text, "Trusted definitions")
         self.names, self.rows, self.groups = set(), [], {}
         for row in trusted_sec.split("\n"):
+            row = row.lstrip()  # a table row may be indented
             if not row.startswith("|") or row.startswith("|---") or row.startswith("| Definition"):
                 continue
             cells = row.split("|")
@@ -544,6 +545,9 @@ def self_test(root):
     expect_bad(f"{victim[3]} unlisted", decls, Trust(t2), f"def {victim[3]} is in neither")
     expect_bad("a trusted copied definition", decls + [(pf, 1, "def", "MiMalloc.copied")],
                Trust(text.replace("`MiMalloc`, ", "`MiMalloc`, `MiMalloc.copied`, ", 1)),
+               "a copied declaration (verif/), never trusted")
+    expect_bad("a trusted copied definition, its row indented", decls + [(pf, 1, "def", "Indented.copied")],
+               Trust(text.replace("\n| `Outcome`", "\n | `Indented.copied` | x | y | z |\n| `Outcome`", 1)),
                "a copied declaration (verif/), never trusted")
     hidden = re.sub(r"(?m)^(\| `Outcome`.*)$", r"<!--\n\1\n-->", text)
     if hidden == text:

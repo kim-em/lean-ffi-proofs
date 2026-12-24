@@ -371,9 +371,10 @@ OPSPLIT 3's relations restate legacy ones of `LeanObjectModel/RelySteps.lean` ar
   operations, which the model may cite. Not trusted: none of their
   definitions states what the runtime does, and the theorems are checked
   by Lean and by the axiom check (`checks/CheckAxioms.lean`,
-  `#check_axioms_under LeanObjectModelVerif`). Every declaration in them
-  is listed in the block below, and the coverage check fails if a trusted
-  row names one.
+  `#check_axioms_under LeanObjectModelVerif`). Every definition, instance
+  and other declaration the coverage check tracks (below; not theorems) in
+  them is listed in the block below, and the coverage check fails if a
+  trusted row names one.
 
 - The coverage check (`scripts/trust-coverage.py`, run by
   `scripts/check.sh`) lists every `def`, `abbrev`, `structure`,
@@ -758,7 +759,7 @@ LedgerClean
   instance LeanReprDec *
   instance LeanRepr.Local *
   # the copies of lean4's big-number value proofs, verif/ (the
-  # LeanObjectModelVerif library): every declaration, never trusted
+  # LeanObjectModelVerif library): every tracked declaration, never trusted
   ByteArray.readU64
   Lean.Runtime.Big.BigNat.digit
   Lean.Runtime.Big.BigNat.valUpTo

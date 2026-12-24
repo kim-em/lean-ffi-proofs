@@ -3,10 +3,9 @@ Copied from leanprover/lean4 (https://github.com/leanprover/lean4), the file
 tests/verif/Verif/Init/Data/Nat/Big/Basic.lean at commit
 4b0b4e960f459d46bcc702df65fcda065cba602f (v4.38.0-rc1),
 released under the Apache License 2.0 (lean4's LICENSE; see NOTICE).
-Changed: the imports' module prefix `Verif.` is written `LeanObjectModelVerif.`,
-and the proof of `ByteArray.combine_bytes64` (upstream line 40, `bv_decide`, whose
-proof term rests on a native evaluation axiom) is replaced by a proof from the
-standard axioms; its statement is unchanged.
+Changed: the proof of `ByteArray.combine_bytes64` (upstream line 40, `bv_decide`, whose
+proof term rests on an axiom standing for a native evaluation) is replaced
+by a proof from the standard axioms; its statement is unchanged.
 scripts/check_copies.py checks this copy against the upstream file.
 Not trusted (docs/TRUST.md).
 -/

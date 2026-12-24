@@ -799,20 +799,26 @@ def self_test(root):
 # - a header comment naming the upstream path and commit (`port_header`);
 # - the mechanical rewrite of the module prefix in the imports:
 #   `import Verif.` and `public import Verif.` become `… LeanObjectModelVerif.`,
-#   and nothing else (upstream names `Verif` nowhere else);
+#   and nothing else (upstream names `Verif` nowhere else); Basic.lean has no
+#   such import (`PORT_NO_IMPORTS`, checked), so this changes nothing there;
 # - one replaced proof (`PORT_REPLACE`): Basic.lean's `combine_bytes64` is
-#   proved upstream by `bv_decide`, whose proof term rests on a native
-#   evaluation axiom (`Lean.ofReduceBool`), barred here; its proof body (one
-#   line, upstream line 40) is replaced by a proof from the standard axioms.
-#   Its statement is unchanged.
+#   proved upstream by `bv_decide`, whose proof term rests on an auxiliary
+#   axiom (`…_native.bv_decide.ax_…`, which `bv_decide` adds through
+#   `Lean.Meta.nativeEqTrue` to stand for a native evaluation), barred here;
+#   its proof body (one line, upstream line 40) is replaced by a proof from
+#   the standard axioms. Its statement is unchanged.
 # `check_port` reconstructs each upstream file from its copy (header removed,
 # the rewrite and the replacement undone, each exactly where it must be),
 # checks the result's SHA-256 against `PORT_FILES`, then redoes the changes and
 # requires the copy back byte for byte. With `LOM_LEAN4_SRC` set (a lean4
 # checkout holding PORT_COMMIT, as for the runtime audit) it also requires the
 # reconstruction to equal `git show PORT_COMMIT:path` there. The directory
-# verif/ holds exactly these six files, and lakefile.toml's
-# `LeanObjectModelVerif` stanza is exactly PORT_LIB: the library's relaxed
+# verif/ holds exactly these six files and no symbolic link (Lake follows a
+# linked directory when it expands a glob), lakefile.toml's
+# `LeanObjectModelVerif` stanza is exactly PORT_LIB, there is no lakefile.lean
+# (which Lake would read instead), and, the TOML parsed, the package's
+# options are strict and no target but this library names `autoImplicit` or
+# `relaxedAutoImplicit` in any form (`leanOptions`, `moreLeanArgs`, ...): the library's relaxed
 # options (`autoImplicit`, which Newton.lean:255 relies on) reach these files
 # and no other.
 
@@ -853,20 +859,26 @@ PORT_REPLACE = {
 PORT_REPLACE_STATEMENT = {
     'Basic.lean': (35, 'public theorem combine_bytes64 (v : UInt64) :'),
 }
+# upstream files with no `Verif.` import: the prefix rewrite is not among their changes
+PORT_NO_IMPORTS = {'Basic.lean'}
+PORT_LIB_TOML = {'name': 'LeanObjectModelVerif', 'srcDir': 'verif', 'globs': ['LeanObjectModelVerif.+'],
+                 'leanOptions': {'autoImplicit': True, 'relaxedAutoImplicit': True}}
 PORT_LIB = ('[[lean_lib]]\nname = "LeanObjectModelVerif"\nsrcDir = "verif"\n'
             'globs = ["LeanObjectModelVerif.+"]\n'
             'leanOptions = { autoImplicit = true, relaxedAutoImplicit = true }\n')
 
 
 def port_header(name):
+    imports = 'the imports\' module prefix `Verif.` is written `LeanObjectModelVerif.`'
     if name in PORT_REPLACE:
         ln = PORT_REPLACE[name][0]
-        changed = ('Changed: the imports\' module prefix `Verif.` is written `LeanObjectModelVerif.`,\n'
-                   f'and the proof of `ByteArray.combine_bytes64` (upstream line {ln}, `bv_decide`, whose\n'
-                   'proof term rests on a native evaluation axiom) is replaced by a proof from the\n'
-                   'standard axioms; its statement is unchanged.\n')
+        proof = (f'the proof of `ByteArray.combine_bytes64` (upstream line {ln}, `bv_decide`, whose\n'
+                 'proof term rests on an axiom standing for a native evaluation) is replaced\n'
+                 'by a proof from the standard axioms; its statement is unchanged')
+        changed = (f'Changed: {proof}.\n' if name in PORT_NO_IMPORTS
+                   else f'Changed: {imports},\nand {proof}.\n')
     else:
-        changed = 'Changed: the imports\' module prefix `Verif.` is written `LeanObjectModelVerif.`.\n'
+        changed = f'Changed: {imports}.\n'
     return ('/-\n'
             'Copied from leanprover/lean4 (https://github.com/leanprover/lean4), the file\n'
             f'{PORT_UPSTREAM}{name} at commit\n'
@@ -880,6 +892,9 @@ def port_header(name):
 
 def port_forward(name, up):
     """The copy of the upstream text `up`."""
+    if (name in PORT_NO_IMPORTS) != (PORT_IMPORT.search(up) is None):
+        raise ValueError(f'{name}: has `Verif.` imports' if name in PORT_NO_IMPORTS
+                         else f'{name}: has no `Verif.` import')
     body = PORT_IMPORT.sub(r'\1LeanObjectModelVerif.', up)
     if name in PORT_REPLACE:
         ln, old, new = PORT_REPLACE[name]
@@ -926,20 +941,60 @@ def port_upstream(src, name):
         raise ValueError(f'LOM_LEAN4_SRC={src}: cannot read {PORT_COMMIT}:{PORT_UPSTREAM}{name}: {e}')
 
 
+def port_options(lake):
+    """What is off in the parsed lakefile's implicit-binder options: only
+    the copies' library may relax them."""
+    import tomllib
+    try:
+        cfg = tomllib.loads(lake)
+    except tomllib.TOMLDecodeError as e:
+        return [f'does not parse: {e}']
+    out = []
+    opts = cfg.get('leanOptions', {})
+    if opts.get('autoImplicit') is not False or opts.get('relaxedAutoImplicit') is not False:
+        out.append('the package\'s leanOptions do not set autoImplicit and relaxedAutoImplicit to false')
+    libs = [x for x in cfg.get('lean_lib', []) if x.get('name') == PORT_LIB_TOML['name']]
+    if libs != [PORT_LIB_TOML]:
+        out.append(f'the {PORT_LIB_TOML["name"]} library is not exactly {PORT_LIB_TOML}')
+    rest = {k: v for k, v in cfg.items() if k != 'leanOptions'}
+    rest['lean_lib'] = [x for x in cfg.get('lean_lib', []) if x.get('name') != PORT_LIB_TOML['name']]
+    rest['package leanOptions, other keys'] = {k: v for k, v in opts.items()
+                                               if k not in ('autoImplicit', 'relaxedAutoImplicit')}
+    if 'autoimplicit' in repr(rest).lower():
+        out.append('a target other than the copies\' library, or another package setting, '
+                   'names autoImplicit or relaxedAutoImplicit')
+    return out
+
+
 def check_port(root):
     """(problems, report lines) of the port."""
     problems = []
     src = os.environ.get('LOM_LEAN4_SRC')
     d = os.path.join(root, 'verif')
-    found = sorted(os.path.relpath(os.path.join(p, f), root).replace(os.sep, '/')
-                   for p, _, fs in os.walk(d) for f in fs) if os.path.isdir(d) else []
+    found, links = [], []
+    if os.path.islink(d):
+        links.append('verif')
+    elif os.path.isdir(d):
+        for p, ds, fs in os.walk(d):
+            for x in ds + fs:
+                rel = os.path.relpath(os.path.join(p, x), root).replace(os.sep, '/')
+                if os.path.islink(os.path.join(p, x)):
+                    links.append(rel)
+                elif x in fs:
+                    found.append(rel)
+    found.sort()
+    if links:
+        problems.append(f'port: symbolic links under verif/: {sorted(links)}')
     want = sorted(PORT_DIR + n for n in PORT_FILES)
     if found != want:
         problems.append(f'port: verif/ holds {found}, expected exactly {want}')
+    if os.path.lexists(os.path.join(root, 'lakefile.lean')):
+        problems.append('port: a lakefile.lean, which Lake reads instead of lakefile.toml')
     try:
         lake = open(os.path.join(root, 'lakefile.toml'), encoding='utf-8').read()
     except OSError as e:
         lake = ''; problems.append(f'port: {e}')
+    problems += [f'port: lakefile.toml: {q}' for q in port_options(lake)]
     if lake.count(PORT_LIB) != 1:
         problems.append('port: lakefile.toml has not exactly one LeanObjectModelVerif stanza as pinned')
     if lake.count('srcDir = "verif"') != 1 or lake.count('LeanObjectModelVerif') != PORT_LIB.count('LeanObjectModelVerif'):
@@ -1008,6 +1063,16 @@ def self_test_port(root):
         with open(os.path.join(d, PORT_DIR, 'Extra.lean'), 'w', encoding='utf-8') as fh:
             fh.write('def ours := 1\n')
 
+    def add_lakefile_lean(d):
+        with open(os.path.join(d, 'lakefile.lean'), 'w', encoding='utf-8') as fh:
+            fh.write('import Lake\n')
+
+    def add_link(d):
+        os.makedirs(os.path.join(d, 'elsewhere'))
+        with open(os.path.join(d, 'elsewhere', 'Ours.lean'), 'w', encoding='utf-8') as fh:
+            fh.write('def ours := 1\n')
+        os.symlink(os.path.join(d, 'elsewhere'), os.path.join(d, PORT_DIR, 'Linked'))
+
     rep = '\n'.join(PORT_REPLACE['Basic.lean'][2])
     mutations = [
         ('a one-byte drift in a port file (Basic.lean)', 'Basic.lean: differs from',
@@ -1032,6 +1097,19 @@ def self_test_port(root):
          edit('lakefile.toml', lambda t: t.replace('globs = ["LeanObjectModelVerif.+"]', 'globs = ["LeanObjectModelVerif.+", "LeanObjectModel.+"]', 1))),
         ('a second library on verif/', 'outside the pinned stanza',
          edit('lakefile.toml', lambda t: t + '\n[[lean_lib]]\nname = "Other"\nsrcDir = "verif"\n')),
+        ('relaxed options on the tests', 'names autoImplicit or relaxedAutoImplicit',
+         edit('lakefile.toml', lambda t: t.replace('roots = ["LeanObjectModelTests"]\n',
+              'roots = ["LeanObjectModelTests"]\nleanOptions = { autoImplicit = true, relaxedAutoImplicit = true }\n', 1))),
+        ('a relaxing argument on the library', 'names autoImplicit or relaxedAutoImplicit',
+         edit('lakefile.toml', lambda t: t.replace('[[lean_lib]]\nname = "LeanObjectModel"\n',
+              '[[lean_lib]]\nname = "LeanObjectModel"\nmoreLeanArgs = ["-DautoImplicit=true"]\n', 1))),
+        ('the package relaxed', 'the package\'s leanOptions do not set',
+         edit('lakefile.toml', lambda t: t.replace('[leanOptions]\nautoImplicit = false', '[leanOptions]\nautoImplicit = true', 1))),
+        ('a lakefile.lean', 'a lakefile.lean', add_lakefile_lean),
+        ('a linked directory under verif/', 'symbolic links under verif/', add_link),
+        ('Basic\'s header claiming the import rewrite', 'Basic.lean: the header is not the port header',
+         edit(PORT_DIR + 'Basic.lean', lambda t: t.replace('Changed: the proof',
+              "Changed: the imports' module prefix `Verif.` is written `LeanObjectModelVerif.`,\nand the proof", 1))),
     ]
     failed = 0
     for desc, want, mut in mutations:

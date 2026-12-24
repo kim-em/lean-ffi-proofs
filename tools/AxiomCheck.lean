@@ -17,7 +17,8 @@ constant declared in a module whose name starts with one of the `Pᵢ`:
 
 Each violation is an error, so the module running the command fails to
 build; so does checking no constant. The summary names how many constants,
-in how many imported modules, it checked. It runs at elaboration time, inside
+from how many modules, it checked (a module counted when one of its
+constants is). It runs at elaboration time, inside
 `lake build`, which makes every imported module available.
 -/
 
@@ -33,11 +34,13 @@ elab "#check_axioms_under " ps:ident+ : command => do
   let ours (m : Name) := prefixes.any (·.isPrefixOf m)
   let mut bad : Nat := 0
   let mut checked : Nat := 0
+  let mut visited : Array Name := #[]
   for (n, ci) in env.constants.toList do
     let some idx := env.getModuleIdxFor? n | continue
     let m := env.header.moduleNames[idx.toNat]!
     unless ours m do continue
     checked := checked + 1
+    unless visited.contains m do visited := visited.push m
     match ci with
     | .axiomInfo _ => logError m!"{n}: an axiom, in {m}"; bad := bad + 1
     | .opaqueInfo _ => logError m!"{n}: opaque, in {m}"; bad := bad + 1
@@ -52,7 +55,7 @@ elab "#check_axioms_under " ps:ident+ : command => do
       unless standardAxioms.contains a do
         logError m!"{n}: depends on the axiom {a}"; bad := bad + 1
   if checked == 0 then logError m!"check-axioms: no constants under {prefixes}"
-  let modules := (env.header.moduleNames.filter ours).size
+  let modules := visited.size
   let modWord := if modules == 1 then "module" else "modules"
   logInfo m!"check-axioms: {checked} constants in {modules} {modWord} checked under {prefixes}, {bad} failures"
 
