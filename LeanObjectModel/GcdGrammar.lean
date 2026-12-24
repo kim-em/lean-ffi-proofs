@@ -687,11 +687,15 @@ their primitive's exact effect.
 - `adoptResMoved`: `(z, X)` adopted fresh (`Big/Div.c:1967-1970`),
   both references moved;
 - `initSlot0`: the retired result's slot-0 word written with `Y`
-  (`Big/Div.c:2954`), its token's;
+  (`Big/Div.c:2954`), its token's; a plain store on the exclusive
+  branch (`lean_ctor_set`, `Big/Div.c:2952-2954`), so no pending
+  operation and no marking changed;
 - `readopt`: the block re-adopted as the new state `(Y, rem)`;
 - `retireZero`/`linkZero`/`freeZero`: the final zero retired, its
   header word's low 48 bits set to the null link (object.cpp:317-351),
-  freed after the pair. -/
+  freed after the pair; the link is plain stores (`set_next`'s
+  `memcpy`s, object.cpp:317-327, by `push_back`, object.cpp:329-332),
+  so no pending operation and no marking changed. -/
 def GcdActOp (A : AddrProfile) (tid : Nat) (hf : Nat → Nat) (g : GcdArgs) (W : List Nat)
     (φ : PhaseR) (c p : Nat → Nat) (s s' : RunState) (φ' : PhaseR) (cur cur' : GcdCursor) :
     GcdAct → Prop
@@ -738,6 +742,7 @@ def GcdActOp (A : AddrProfile) (tid : Nat) (hf : Nat → Nat) (g : GcdArgs) (W :
         (q, e) ∈ s.g.raw ∧ GcdRawKept cur [(q, e)] s s' ∧ s'.mineTok = s.mineTok ∧
         WritesOnly s.g.rd s'.g.rd (q + Layout.ctorObjsOff) 8 ∧
         WordAt s'.g.rd (q + Layout.ctorObjsOff) y ∧ s'.g.V = s.g.V ∧
+        s'.g.pend = s.g.pend ∧ s'.g.marks = s.g.marks ∧
         cur' = { cur with rest := cur'.rest }
   | .readopt => φ = .idle ∧ φ' = .idle ∧ cur.st = none ∧ cur.x = none ∧ cur.quot = none ∧
       ∃ q e y r h, cur.res = some (.retired q e) ∧ cur.y = some y ∧ cur.rem = some r ∧
@@ -760,6 +765,7 @@ def GcdActOp (A : AddrProfile) (tid : Nat) (hf : Nat → Nat) (g : GcdArgs) (W :
       ∃ z e w, cur.zero = some (.retired z e) ∧ s.mineTok (z, e) ∧ (z, e) ∈ s.g.raw ∧
         GcdRawKept cur [(z, e)] s s' ∧ s'.mineTok = s.mineTok ∧ WritesOnly s.g.rd s'.g.rd z 8 ∧
         WordAt s.g.rd z w ∧ WordAt s'.g.rd z (w / 2 ^ 48 * 2 ^ 48) ∧ s'.g.V = s.g.V ∧
+        s'.g.pend = s.g.pend ∧ s'.g.marks = s.g.marks ∧
         cur' = { cur with rest := cur'.rest }
   | .freeFinal => φ = .idle ∧ φ' = .idle ∧ AllocStep A c p s.g s'.g ∧ (∀ q, c q = 0) ∧
       (∀ q, p q = 0) ∧ s'.g.resv = s.g.resv ∧ GcdKeepsBut g cur [] c p s s' ∧

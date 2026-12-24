@@ -102,6 +102,7 @@ gcd.retireState upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2927 2927 26c
 gcd.retainDiv upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2928 2928 039fe81492a9e580205c9657e7005205673bc19b121aa6880f934b381ca31c9b
 gcd.dropQuot upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2936 2936 70f14c2037b0d2669954279332935f398bd45864aa8a51e9c036eca634daba28
 gcd.initSlot0 upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2954 2954 b695b1caeeaaf0430aec229a32adec21ff90f50cffd863a252a2dad6d2f19a61
+gcd.initSlot0Store upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2952 2954 8596abd23b4088291643408dca63b26c859fba36602023cb4be3076d5b1f05e7
 gcd.exit upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2974 2980 2a8117de315b18dd24323fd8ca87df4ba0b667d2c07bb939f8dbaf9b95dddf38
 gcd.adoptState upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3003 3005 e01750c05ab5b0599206dbaca3f8f05ea5f38f2ec7eec75757e96efef96ec7c0
 gcd.retainResult upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3008 3008 9d463e5ddad16bd55cc87c3b1611b4d4f70737eda5eaf090ef83d4b36358d94f
@@ -130,6 +131,8 @@ gcd.oomDecl toolchain-lean src/include/lean/lean.h 460 460 ff5bd826d1ee8e1055876
 gcd.panicExit upstream-git src/runtime/object.cpp 95 103 ad55572129fc308edb8f40ea302c204b49fed8ca99f98ec4ab16fbcfa8793c51
 gcd.oomPanic upstream-git src/runtime/object.cpp 1442 1444 aa6d498b2b988ac7310731e6ba8cf0b63c052865bcf3749c939ebe91ef3aaf77
 gcd.nullLink upstream-git src/runtime/object.cpp 317 351 dce6c69afd9d4a36993dcd18cb53b7ea6a0843748544228672c03224e5cda4db
+gcd.setNext upstream-git src/runtime/object.cpp 317 327 5faac7f577f85acc7b2803be615241f209fed9ca43dfa377e6c34c93e7d7f606
+gcd.pushBack upstream-git src/runtime/object.cpp 329 332 077a024d886627fc88d22eadd8b1098f0d63930a1834a7cb90015f3fb079140e
 gcd.delCore upstream-git src/runtime/object.cpp 433 440 65cbb5a03ffed79b71806f1ba97bce60501b1ce30f2cbf45333a2a977e0bdee4
 gcd.copyLoad upstream-git src/runtime/object.cpp 2249 2281 bc66f288a4709b6f27ab7bc1026bf9c1e94f1620abdf8c3160efd2e4fd2fe317
 gcd.zeroAlloc upstream-git src/runtime/object.cpp 2319 2325 e54a8de8a4046556870dc39f5a444adca9e93e5cb94d92eaa5b69c885de615d9
