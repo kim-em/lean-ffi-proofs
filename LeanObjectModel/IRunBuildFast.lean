@@ -70,10 +70,13 @@ def SwapReadyDom (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (
       RestartOK Q₀ hf G σ s → σ.g.CallIdle → RefSwapDom Ψ Q hf s.held σ k x t
 
 /-- **What a ref exchange leaves its call** (REFST's residuals, the
-domain `RefSwapEffect.refSwapDom` keeps of `RefSwapDom`), at the run
-state `σ` at the call state `s` before the exchange `k` of `x` to `t`,
-`o` the ref in `σ`'s heap before and `b` its body after (`t`'s heap
-holding `x` at `(o.1, b)`, the header kept):
+domain `RefSwapEffect.refSwapDom` keeps of `RefSwapDom`), for a run
+state `σ`, call states `s` and `t`, an operation `k` and an address `x`.
+The fields assume nothing of these but the lookups and guards they
+state: `o` is what `σ`'s heap holds at `x` and `b` the body `t`'s heap
+holds there under `o`'s header. That `σ` is at `s`, that `x` is a ref
+and that `t` is the exchange's next state come from where the residuals
+are asked (`SwapReady`, `RefSwapEffect`):
 - `hself`: at a positive count, when the new body `b` holds a reference
   to the ref itself, the call's references to it are at most the new
   body's (`s.held x ≤ b.refs.count x`), and the frame has no authority
@@ -154,8 +157,10 @@ section Fast
 variable {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Nat → Prop}
 
 /-- **The call's own start of a walk is at an object at an unshared
-count**: an own step from an idle state to one that is not is
-`MarkSplit.start` (`OwnStepM.walk`), whose root is an object whose count
+count**: for a state `s` with the global invariant (`s.g.Inv`), idle,
+an own step to a state `s'` that is not idle is `MarkSplit.start`
+(`OwnStepM.walk`); a root `w` of a marking record of the call's in `s'`
+(`r.byCall`, `r.root = w`) is then an object of `s`'s heap whose count
 is `is_unshared`. -/
 theorem OwnStepM.start_unshared {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hinv : s.g.Inv) (hidle : s.g.CallIdle)
@@ -289,10 +294,11 @@ variable {E : RuntimeEnv A} {Fin : RunState → CallState → Prop} {R : RelySte
 built, for a premise `I` of the run's first state that idles the states
 the lift passes through** (IRUN-BUILD-2a): `IRun.iRestartsRLe_ownEnvI` for every
 event kind, each mark on the fast path (`CallState.FastMark`) and each
-ref exchange in its domain (`SwapReadyDom`), the state idle wherever a
-mark, an exchange or an operation follows (`hidle`, kept from the
-first: neither an operation nor another thread's change nor a fast mark
-changes the call's markings). A fast mark's segment is the empty one
+ref exchange in its domain (`SwapReadyDom`). The first state `σ` is
+idle when `I` holds, and idle outright when any event is not another
+thread's change (`hidle`, even if such changes come first); idleness is
+then kept at each state an event follows (neither an operation nor
+another thread's change nor a fast mark changes the call's markings). A fast mark's segment is the empty one
 (`MarkSegmentR.fast`), its view and bytes the state's (`IRun.mark`), and
 it is in the mark domain (`CallState.FastMark.markDom`); an exchange
 keeps what a restart carries (`RestartOK.refSwap`), its ref outside
@@ -354,8 +360,9 @@ theorem IRun.iRestartsRLe_fast_ofDomI {Pw : Nat → Prop} {I : Prop}
     · exact h0 (hJ.protect x hs.reads hq o ho)
 
 /-- **The restarts of a run with ref exchanges and fast-path marks,
-built** (IRUN-BUILD-2a): `IRun.iRestartsRLe_fast_ofDomI` from a run state `σ`
-idle wherever a mark, an exchange or an operation follows, `Fin` at
+built** (IRUN-BUILD-2a): `IRun.iRestartsRLe_fast_ofDomI` at `I` the
+idleness of `σ`, from a run state `σ` idle when any event is not another
+thread's change (`hidle`, even if such changes come first), `Fin` at
 every state at its last call state carrying what the run carries to its
 end (`hFin`: of the discipline, laid out, with well-formed tokens,
 carrying `RestartOK`, and idle if `σ` is; every such state, reached or

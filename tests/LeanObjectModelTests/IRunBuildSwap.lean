@@ -100,8 +100,9 @@ theorem swapReady {hf : Nat → Nat} :
 callee state of the discipline, laid out, with well-formed tokens, at
 the entry's view and bytes, holding exactly the arguments and no token,
 with no marking record: the mark of the shared `v` on the fast path,
-the exchange's domain from `swapReady`, and the end `rFin` at every state
-at the drops' view. -/
+the exchange's domain from `swapReady`, and the lifted run's finish
+condition `rFin` (the drops' view giving `g`'s lookup, idleness kept
+from the entry's empty marking list). -/
 theorem rLiftsFast {hf : Nat → Nat} {κ : RunState} {E : RuntimeEnv A}
     (hV : κ.g.V = V₁) (hrd : κ.g.rd = rd₁) (hm : κ.mine = argRefs rxs) (hmt : ∀ b, ¬ κ.mineTok b)
     (hmk : κ.g.marks = []) (hd : Discipline tQ hf κ) (hl : κ.Laid A hf) (ht : κ.g.TokensOK) :
@@ -117,9 +118,10 @@ theorem rLiftsFast {hf : Nat → Nat} {κ : RunState} {E : RuntimeEnv A}
     hA hd hl ht restartOK (fun _ => GState.callIdle_nil hmk)
 
 /-- **The shared `Ref.set` runs to its end** (`ILiftsR.run`) under
-`rLiftsFast`' premises, the mark's segment the empty one and no other
-threads' step: a run of the call's own steps to a state at the run's
-last call state, `g` holding `v`, idle. -/
+`rLiftsFast`' premises: a run (`GRun`, at the backed rely step) to a
+state at the run's last call state, `g` holding `v`, idle. The proof's
+execution has the mark's segment empty and no other threads' step
+(`hE`); the conclusion does not record that. -/
 theorem rRunFast {hf : Nat → Nat} {κ : RunState} {E : RuntimeEnv A}
     (hV : κ.g.V = V₁) (hrd : κ.g.rd = rd₁) (hm : κ.mine = argRefs rxs) (hmt : ∀ b, ¬ κ.mineTok b)
     (hmk : κ.g.marks = []) (hd : Discipline tQ hf κ) (hl : κ.Laid A hf) (ht : κ.g.TokensOK) :
@@ -190,8 +192,9 @@ theorem swapReady {hf : Nat → Nat} :
 /-- **The store lifts** (`IRun.iLiftsRLe_fast`, no mark), from every
 callee state of the discipline, laid out, with well-formed tokens, at
 the entry's view and bytes, holding exactly the arguments and no token,
-with no marking record: the store's domain from `swapReady`, and the end
-`rFin` at every state at the drops' view. -/
+with no marking record: the store's domain from `swapReady`, and the
+lifted run's finish condition `rFin` (the drops' view giving `g`'s
+lookup, idleness kept from the entry's empty marking list). -/
 theorem rLiftsFast {hf : Nat → Nat} {κ : RunState} {E : RuntimeEnv A}
     (hV : κ.g.V = V₁) (hrd : κ.g.rd = rd₁) (hm : κ.mine = argRefs rxs) (hmt : ∀ b, ¬ κ.mineTok b)
     (hmk : κ.g.marks = []) (hd : Discipline tQ hf κ) (hl : κ.Laid A hf) (ht : κ.g.TokensOK) :
@@ -207,8 +210,10 @@ theorem rLiftsFast {hf : Nat → Nat} {κ : RunState} {E : RuntimeEnv A}
     hA hd hl ht restartOK (fun _ => GState.callIdle_nil hmk)
 
 /-- **The store runs to its end** (`ILiftsR.run`) under `rLiftsFast`'
-premises, no other threads' step: a run of the call's own steps to a
-state at the run's last call state, `g` holding `v` at count 1, idle. -/
+premises: a run (`GRun`, at the backed rely step) to a state at the
+run's last call state, `g` holding `v` at count 1, idle. The proof's
+execution has no other threads' step (`hE`); the conclusion does not
+record that. -/
 theorem rRunFast {hf : Nat → Nat} {κ : RunState} {E : RuntimeEnv A}
     (hV : κ.g.V = V₁) (hrd : κ.g.rd = rd₁) (hm : κ.mine = argRefs rxs) (hmt : ∀ b, ¬ κ.mineTok b)
     (hmk : κ.g.marks = []) (hd : Discipline tQ hf κ) (hl : κ.Laid A hf) (ht : κ.g.TokensOK) :
