@@ -1302,4 +1302,493 @@ theorem OwnStepS.cases_of_not_writerEdge
 
 end WriterEdge
 
+/-! ## Holders kept by the own edges that are no writer edges -/
+
+section Holders
+
+variable {Ψ : RetPolicy} {Q₀ Q P P' : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+
+/-- **`OwnStep.keepHolder` at any `Q₀` and `P`**, from `DisciplineB` on
+both sides: the call's own step keeps a holder it does not touch. -/
+theorem OwnStepM.keepHolderB (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hd : DisciplineB Q P hf s)
+    (hd' : DisciplineB Q P' hf s') {q : Nat} (hx : Holder s q) (hc : c q = 0) (hp : p q = 0)
+    (hH : s'.g.V.heap q = s.g.V.heap q) : Holder s' q := by
+  have hSO : StaleOnly s.g.L q := hx.1.staleOnly
+  rcases h.facts_or hd.inv with hF | hw
+  rotate_left
+  · have he : EnvStep A [] Q₀ hf (fun _ => 0) (fun _ => 0) s.g s'.g := .walk hw.step
+    obtain ⟨⟨⟨o, ho, hrc⟩, hm1, hh1, hun⟩, hst⟩ := hx
+    have ho' : s'.g.V.heap q = some o := by rw [hH, ho]
+    have hh' : s'.g.held q = 1 := by rw [hw.step.held]; exact hh1
+    have hm' : s'.mine q = 1 := by rw [hw.mine]; exact hm1
+    have hL : StaleOnly s'.g.L q := hd'.inv.1.staleOnly_of_one ho' hrc hh' fun x hx' hxq hs => by
+      rcases he.newPos hd.deletions ho hrc hH (hw.step.noGain q) hun.2.2
+          hd.pendingEdge.wf x hx' hxq hs with hx' | hw'
+      · have := hSO x hx' hxq; rw [hs] at this; cases this
+      · exact hw'
+    refine ⟨hd'.inv.1.exclusive (fun y => by have := hd'.held_ge y; omega) (by omega) hL ho' hrc,
+      fun y => ?_⟩
+    rw [hw.step.stale_eq (by rw [ho']; rfl) y]; exact hst y
+  obtain ⟨⟨⟨o, ho, hrc⟩, hm1, hh1, -⟩, hst⟩ := hx
+  have ho' : s'.g.V.heap q = some o := by rw [hH, ho]
+  have hh' : s'.g.held q = 1 := by rw [hF.held]; simp only [hc, hp]; omega
+  have hm' : s'.mine q = 1 := by rw [hF.mine]; simp only [hc, hp]; omega
+  have hL : StaleOnly s'.g.L q := hF.inv.1.staleOnly_of_one ho' hrc hh' fun x hx hxq hs => by
+    rcases (hF.ledger fun _ => False).newPos hF.skips id ho' hrc x hx hxq hs with hx | hw
+    · have := hSO x hx hxq; rw [hs] at this; cases this
+    · exact hw
+  refine ⟨hF.inv.1.exclusive (fun y => by have := hd'.held_ge y; omega) (by omega) hL ho' hrc,
+    fun y => ?_⟩
+  rw [(hF.ledger fun _ => False).stale (by rw [ho']; rfl) y]; exact hst y
+
+/-- **`OwnStep.newHolder` at any `Q₀` and `P`**, from `DisciplineB` on
+both sides. -/
+theorem OwnStepM.newHolderB (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hd : DisciplineB Q P hf s)
+    (hd' : DisciplineB Q P' hf s') {q : Nat} {o' : Obj} (hq0 : s.g.V.heap q = none)
+    (hq1 : s'.g.V.heap q = some o') (hrc : o'.1.rc = 1) (hp : p q = 1) : Holder s' q := by
+  rcases h.facts_or hd.inv with hF | hw
+  rotate_left
+  · rw [hw.p0] at hp; cases hp
+  have hU := hd.inv.1.unref (.inr hq0)
+  have hc0 : c q = 0 := by
+    have h1 := hF.consumed q; have h2 := hd.held_ge q; have h3 := hU.1; omega
+  have hh' : s'.g.held q = 1 := by rw [hF.held]; simp only [hc0, hp]; have := hU.1; omega
+  have hm' : s'.mine q = 1 := by
+    rw [hF.mine]; simp only [hc0, hp]; have h2 := hd.held_ge q; have := hU.1; omega
+  have hL : StaleOnly s'.g.L q := hF.inv.1.staleOnly_of_one hq1 hrc hh' fun x hx hxq hs => by
+    rcases (hF.ledger fun _ => False).newPos hF.skips id hq1 hrc x hx hxq hs with hx | hw
+    · have := hU.2.1 x hx hxq; rw [hs] at this; cases this
+    · exact hw
+  refine ⟨hF.inv.1.exclusive (fun y => by have := hd'.held_ge y; omega) (by omega) hL hq1 hrc,
+    fun y => ?_⟩
+  rw [(hF.ledger fun _ => False).stale (by rw [hq1]; rfl) y]
+  exact hd.inv.1.stale_none hq0 y
+
+end Holders
+
+section NotWriter
+
+variable {Ψ : RetPolicy} {Q₀ Q P P' : Nat → Prop} {tid : Nat} {hf c p : Nat → Nat} {W W' : List Nat}
+  {s s' : RunState}
+
+/-- The call's references after its own step that is no writer edge:
+moved by what it consumed and produced (`OwnStepS.nil_mine`). -/
+theorem OwnStepS.notW_mine
+    (h : OwnStepS A Ψ Q₀ Q tid (fun d => d ∈ W ∨ d ∈ s.g.callW W s'.g) hf c p s s')
+    (hnw : ¬ WriterEdge tid W s s') : s'.mine = fun q => s.mine q + p q - c q := by
+  rcases h.cases_of_not_writerEdge hnw with ⟨r, r', hm⟩ | ⟨_, -, hm, -, -, rfl, rfl⟩ |
+      ⟨_, _, -, rfl, -, hm⟩ | ⟨_, _, -, rfl, -, hm⟩
+  · exact hm.mine_eq
+  · rw [hm]; funext q; simp
+  · rw [hm]; funext q; simp
+  · rw [hm]; funext q; simp
+
+/-- What the call's own step that is no writer edge consumed it held
+(`OwnStepS.nil_consumed`). -/
+theorem OwnStepS.notW_consumed
+    (h : OwnStepS A Ψ Q₀ Q tid (fun d => d ∈ W ∨ d ∈ s.g.callW W s'.g) hf c p s s')
+    (hnw : ¬ WriterEdge tid W s s') : ∀ q, c q ≤ s.mine q := by
+  rcases h.cases_of_not_writerEdge hnw with ⟨r, r', hm⟩ | ⟨_, -, -, -, -, rfl, -⟩ |
+      ⟨_, _, -, rfl, -⟩ | ⟨_, _, -, rfl, -⟩
+  · exact hm.consumed
+  all_goals exact fun _ => Nat.zero_le _
+
+/-- **The call's own step that is no writer edge keeps a holder it does
+not touch** (`OwnStepS.nil_keepHolder` at any index, `Q₀` and `P`). -/
+theorem OwnStepS.notW_keepHolder
+    (h : OwnStepS A Ψ Q₀ Q tid (fun d => d ∈ W ∨ d ∈ s.g.callW W s'.g) hf c p s s')
+    (hnw : ¬ WriterEdge tid W s s') (hd : DisciplineS Q P hf W s) (hd' : DisciplineS Q P' hf W' s')
+    {q : Nat} (hx : Holder s q) (hc : c q = 0) (hp : p q = 0)
+    (hH : s'.g.V.heap q = s.g.V.heap q) : Holder s' q := by
+  rcases h.cases_of_not_writerEdge hnw with ⟨r, r', hm⟩ | ⟨b, hg, hmine, -, -, rfl, rfl⟩ |
+      ⟨b, n, hl, rfl, rfl, hmine⟩ | ⟨b, n, hl, rfl, rfl, hmine⟩
+  · exact hm.keepHolderB (hd.withRd r).toB (hd'.withRd r').toB hx hc hp hH
+  · exact hx.frame (by rw [hg]) (fun y oy hy => ⟨oy, by rw [hg] at hy; exact hy, rfl⟩) (by rw [hg])
+      (by rw [hmine]) (fun x _ => by rw [hg])
+  · obtain ⟨hoth, hself, hheld, -, -, -, -, -, hL, -⟩ := hl.facts
+    have hqb : q ≠ b := by
+      rintro rfl
+      obtain ⟨⟨⟨o, ho, hrc⟩, -⟩, -⟩ := hx
+      have := (hself o ho).2.1
+      omega
+    refine hx.frame (hoth q hqb) (fun y oy hy => ?_) ?_ ?_ (fun x _ => by rw [hL])
+    · obtain ⟨o, ho, he, -⟩ := hl.heap_back hy
+      exact ⟨o, ho, he⟩
+    · rw [hheld]; simp [hqb]
+    · rw [hmine]; simp [hqb]
+  · obtain ⟨hheap, hheld, -, -, -, -, -, hL, -⟩ := hl.facts
+    simp only at hp
+    refine hx.frame (by rw [hheap]) (fun y oy hy => ⟨oy, by rw [hheap] at hy; exact hy, rfl⟩)
+      (by rw [hheld]; simp only; rw [hp, Nat.add_zero]) (by rw [hmine]; simp only; rw [hp, Nat.add_zero])
+      (fun x hx' => ?_)
+    have h0 : (List.replicate n (InFlight.skippedInc b)).count x = 0 := by
+      rw [List.count_eq_zero]
+      intro hm
+      rw [List.eq_of_mem_replicate hm] at hx'
+      by_cases hqb : q = b
+      · subst hqb
+        simp only [↓reduceIte] at hp
+        subst hp
+        simp at hm
+      · rcases hx' with h1 | h1
+        · exact hqb h1.symm
+        · cases h1
+    rw [hL, List.count_append, h0, Nat.add_zero]
+
+/-- **The call's own step that is no writer edge: an object it allocates
+whose one reference it holds is a holder of its**
+(`OwnStepS.nil_newHolder` at any index, `Q₀` and `P`). -/
+theorem OwnStepS.notW_newHolder
+    (h : OwnStepS A Ψ Q₀ Q tid (fun d => d ∈ W ∨ d ∈ s.g.callW W s'.g) hf c p s s')
+    (hnw : ¬ WriterEdge tid W s s') (hd : DisciplineS Q P hf W s) (hd' : DisciplineS Q P' hf W' s')
+    {q : Nat} {o' : Obj} (hq0 : s.g.V.heap q = none)
+    (hq1 : s'.g.V.heap q = some o') (hrc : o'.1.rc = 1) (hp : p q = 1) : Holder s' q := by
+  rcases h.cases_of_not_writerEdge hnw with ⟨r, r', hm⟩ | ⟨b, hg, -⟩ | ⟨b, n, hl, -⟩ | ⟨b, n, hl, -⟩
+  · exact hm.newHolderB (hd.withRd r).toB (hd'.withRd r').toB hq0 hq1 hrc hp
+  · rw [hg] at hq1
+    change s.g.V.heap q = some o' at hq1
+    rw [hq0] at hq1; cases hq1
+  · rw [(hl.none_iff' q).mpr hq0] at hq1; cases hq1
+  · rw [hl.heap_eq, hq0] at hq1; cases hq1
+
+/-- **The successor index of an own edge that is no writer edge**: a
+destination in it is a live writer's of the call's before, at `W`. -/
+theorem WriterEdge.mem_callW (hnw : ¬ WriterEdge tid W s s') {q : Nat}
+    (hc : q ∈ s.g.callW W s'.g) : ∃ w ∈ s.g.writers, w.dst = q ∧ q ∈ W := by
+  have e : liveWriters (s.g.callW W s'.g) s'.g = liveWriters W s.g :=
+    Classical.byContradiction fun hn => hnw (.inl hn)
+  have hc' := hc
+  simp only [GState.callW, List.mem_filter, decide_eq_true_eq] at hc'
+  obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hc'.1
+  have : w ∈ liveWriters (s.g.callW W s'.g) s'.g := mem_liveWriters.mpr ⟨hw, hc⟩
+  rw [e] at this
+  exact ⟨w, (mem_liveWriters.mp this).1, rfl, (mem_liveWriters.mp this).2⟩
+
+/-- **The successor index of an own edge that is no writer edge keeps the
+outsiders out**: a destination off `W` is off it. -/
+theorem WriterEdge.not_mem_callW (hnw : ¬ WriterEdge tid W s s') {q : Nat} (hq : q ∉ W) :
+    q ∉ s.g.callW W s'.g := fun hc => by
+  obtain ⟨_, _, _, h⟩ := WriterEdge.mem_callW hnw hc; exact hq h
+
+/-- An object absent before an own edge that is no writer edge is off its
+successor index: a live writer's destination is allocated. -/
+theorem WriterEdge.not_mem_callW_of_none (hnw : ¬ WriterEdge tid W s s')
+    (hd : DisciplineS Q P hf W s) {q : Nat} (hq : s.g.V.heap q = none) :
+    q ∉ s.g.callW W s'.g := fun hc => by
+  obtain ⟨w, hw, rfl, -⟩ := WriterEdge.mem_callW hnw hc
+  obtain ⟨_, _, _, hb, -⟩ := (hd.pendingEdge.wf w hw).body
+  rw [hq] at hb; cases hb
+
+end NotWriter
+
+/-! ## The release steps' frames -/
+
+section RelFrame
+
+variable {Ψ : RetPolicy} {Q₀ Q P P' : Nat → Prop} {tid : Nat} {hf c p : Nat → Nat} {W W' : List Nat}
+  {s s' : RunState}
+
+/-- A release record erased: no check opened (the operations fewer). -/
+theorem pend_ne_staleCheck_of_erase {P₁ P₂ : List PendingOp} {r : PendingOp} (h : P₂ = P₁.erase r)
+    (b : Nat) : P₂ ≠ .staleCheck tid b :: P₁ := fun e => by
+  have := congrArg List.length (h.symm.trans e)
+  have := List.length_erase_le (l := P₁) (a := r)
+  simp only [List.length_cons] at *; omega
+
+/-- **The release check is no writer edge**: it opens a release record,
+no check, and keeps the writers. -/
+theorem OwnRel.check_notW {b : Nat} {rcT : Int} (h : OwnRel A tid hf W (.check b rcT) c p s s') :
+    ¬ WriterEdge tid W s s' := by
+  rw [h.check_eq]
+  refine WriterEdge.not_of_writers ?_ fun b' e => by cases List.cons.inj e |>.1
+  unfold GState.writers; exact List.filterMap_cons_none rfl
+
+/-- **The release check keeps a holder other than its target**,
+unchanged: it parks the reference it releases, nothing else moves. -/
+theorem OwnRel.check_keepHolder {b : Nat} {rcT : Int} (h : OwnRel A tid hf W (.check b rcT) c p s s')
+    {q : Nat} (hx : Holder s q) (hqb : q ≠ b) : Holder s' q ∧ s'.g.V.heap q = s.g.V.heap q := by
+  rw [h.check_eq]
+  exact ⟨hx.frame rfl (fun y oy hy => ⟨oy, hy, rfl⟩) rfl (by simp [single_ne hqb]) fun _ _ => rfl, rfl⟩
+
+/-- **The nonfinal landing is no writer edge**: it erases its record and
+keeps the writers. -/
+theorem OwnRel.commit_notW {b : Nat} (h : OwnRel A tid hf W (.commit b) c p s s') :
+    ¬ WriterEdge tid W s s' := by
+  cases h with
+  | commit _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pend =>
+    refine WriterEdge.not_of_writers ?_ (pend_ne_staleCheck_of_erase pend)
+    unfold GState.writers; rw [pend]
+    exact GState.writers_erase_release _ _ _
+
+/-- **The nonfinal landing keeps a holder other than its target**,
+unchanged: it moves the target's count and held references only. -/
+theorem OwnRel.commit_keepHolder {b : Nat} (h : OwnRel A tid hf W (.commit b) c p s s') {q : Nat}
+    (hx : Holder s q) (hqb : q ≠ b) : Holder s' q ∧ s'.g.V.heap q = s.g.V.heap q := by
+  cases h with
+  | commit _ _ _ obj _ _ _ _ update held L _ _ _ _ _ _ mine =>
+    have hH : s'.g.V.heap q = s.g.V.heap q := by rw [update.heap_apply obj q]; simp [hqb]
+    exact ⟨hx.frame hH (fun y oy hy => update.body_back hy) (by rw [held]; simp [single_ne hqb])
+      (by rw [mine]) (fun _ _ => by rw [L]), hH⟩
+
+/-- **The final landing is no writer edge**: it erases its record and
+keeps the writers. -/
+theorem OwnRel.final_notW {b : Nat} (h : OwnRel A tid hf W (.final b) c p s s') :
+    ¬ WriterEdge tid W s s' := by
+  cases h with
+  | final _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pend =>
+    refine WriterEdge.not_of_writers ?_ (pend_ne_staleCheck_of_erase pend)
+    unfold GState.writers; rw [pend]
+    exact GState.writers_erase_release _ _ _
+
+/-- **The final landing keeps a holder other than its target**,
+unchanged: the drop touches the target's owning reach only, which is
+shared (`DisciplineS.reach_shared`), a holder not; through the record's
+reference returned (`DisciplineS.unpark`) it is the call's whole drop
+(`OwnRel.final_ownStepS`), which keeps a holder it does not touch
+(`OwnStepS.notW_keepHolder`). -/
+theorem OwnRel.final_keepHolder {b : Nat} (h : OwnRel A tid hf W (.final b) c p s s')
+    (hd : DisciplineS Q P hf W s) (hd' : DisciplineS Q P' hf W' s') {q : Nat} (hx : Holder s q)
+    (hqb : q ≠ b) : Holder s' q ∧ s'.g.V.heap q = s.g.V.heap q := by
+  have hrec := h.final_rec
+  have hst := h.final_ownStepS (Ψ := []) (Q₀ := Q) hd
+  have hcp : c = single b ∧ p = fun _ => 0 := by cases h; exact ⟨rfl, rfl⟩
+  have hpend : s'.g.pend = s.g.pend.erase (.release tid b) := by
+    cases h with
+    | final _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pend => exact pend
+  have hshared : ∃ o, s.g.V.heap b = some o ∧ isUnshared o.1.rc = false := by
+    cases h with
+    | final _ obj rc => exact ⟨_, obj, by rw [rc]; decide⟩
+  have hH : s'.g.V.heap q = s.g.V.heap q := by
+    cases h with
+    | final _ obj rc pre cold =>
+      have hroot : ∀ o', s.g.V.heap b = some o' → o'.1.rc = 1 ∨ o'.1.rc < 0 :=
+        fun o' ho' => by rw [obj] at ho'; cases ho'; exact .inr (by omega)
+      have hpa : 1 ≤ s.g.pendHeld b := by
+        have := GState.pendHeld_erase_release hrec b; simp [single] at this; omega
+      have hpubA : ∀ x, OwnedReach s.g.V.heap s.g.L (fun _ => True) (· = b) x → ¬ s.g.Marked x :=
+        fun x hx => (hd.pendPublic x (hx.trans_roots fun r hr => .root (by subst hr; exact .inl hpa))).1
+      refine Classical.byContradiction fun hne => ?_
+      obtain ⟨⟨o'', ho'', hs⟩, -⟩ := hd.reach_shared hshared pre.live.1 hpubA
+        (DropTouches.ownedReach pre.2.2.2.1 (DropBy.touches (DecRefCold.toDecRef hroot cold) hne))
+      obtain ⟨⟨⟨o, ho, hrc⟩, -⟩, -⟩ := hx
+      rw [ho] at ho''; cases ho''
+      rw [hrc] at hs; cases hs
+  obtain ⟨rfl, rfl⟩ := hcp
+  have hxu : Holder ⟨{ s.g with pend := s.g.pend.erase (.release tid b) }, fun q => s.mine q + single b q,
+      s.mineTok, s.hfTok⟩ q :=
+    hx.frame rfl (fun y oy hy => ⟨oy, hy, rfl⟩) rfl (by simp [single_ne hqb]) fun _ _ => rfl
+  have hnw : ¬ WriterEdge tid W ⟨{ s.g with pend := s.g.pend.erase (.release tid b) },
+      fun q => s.mine q + single b q, s.mineTok, s.hfTok⟩ s' := by
+    refine WriterEdge.not_of_writers ?_ fun b' e => ?_
+    · unfold GState.writers; rw [hpend]
+    · rw [hpend] at e
+      have := congrArg List.length e; simp at this
+  exact ⟨hst.notW_keepHolder hnw (hd.unpark hrec hshared) hd' hxu (single_ne hqb) rfl hH, hH⟩
+
+end RelFrame
+
+/-! ## The accounting along a labelled own edge -/
+
+section Stock
+
+variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {a : Nat}
+  {Φ Wr : Type} {relOf : Φ → Option (Nat × Int × Bool)} {WrLab : WrLabel Φ Wr} {inv : WrInv Wr}
+  {W W' : List Nat} {φ φ' : Φ} {c p : Nat → Nat} {s s' : RunState} {t t' : TempPh Wr}
+  {ev : List TempEv}
+
+/-- The accounting valid and the stock moved by the events, from the
+inventory framed (`hI`, `hm`) and the direct temporaries' and the holders'
+part (`TempRunS.invW`'s). -/
+theorem WrInv.stateOK_of
+    (hI : inv.I a W' s' t'.wr) (hm : inv.mass W' s' t'.wr = inv.mass W s t.wr)
+    (hn : t'.n ≤ s'.mine a) (hN : t'.S.Nodup) (hS : ∀ q ∈ t'.S, Holder s' q ∧ q ≠ a ∧ q ∉ W')
+    (hE : ((t'.n + edgesFrom s'.g.V.heap t'.S a : Nat) : Int) =
+      ((t.n + edgesFrom s.g.V.heap t.S a : Nat) : Int) + tempExcess (ev.map TempEv.kind)) :
+    inv.StateOK a W' s' t' ∧
+      (inv.stock a W' s' t' : Int) = inv.stock a W s t + tempExcess (ev.map TempEv.kind) := by
+  refine ⟨⟨hI, hn, hN, hS⟩, ?_⟩
+  unfold WrInv.stock
+  rw [hm]
+  push_cast at hE ⊢
+  omega
+
+/-- **A labelled own edge keeps the accounting valid and moves the stock
+by its events**, at any `Q₀` and `P`, from the discipline on both sides:
+the writer arm by the writer family (`WrLabOK.writer`); every other arm is
+no writer edge (`TempLabel.atomic`, `own`; `OwnRel.check_notW`,
+`commit_notW`, `final_notW`), its inventory framed (`WrLabOK.frameOwn`),
+the direct temporaries and holders as `TempRunS.invW` has them
+(`OwnStepS.notW_keepHolder`, `notW_newHolder`, `notW_mine`; the release
+steps' `OwnRel.check_keepHolder`, `commit_keepHolder`,
+`final_keepHolder`), the holders off the successor index
+(`WriterEdge.not_mem_callW`). -/
+theorem TempLabel.stateOK {wr₀ : Wr}
+    (hOK : WrLabOK A Ψ Q₀ Q P tid hf a Φ Wr relOf WrLab inv wr₀)
+    (h : TempLabel A Ψ Q₀ Q tid hf a Φ Wr relOf WrLab W φ c p s s' φ' t t' ev)
+    (hd : DisciplineS Q P hf W s) (hd' : DisciplineS Q P hf (s.g.callW W s'.g) s')
+    (hst : inv.StateOK a W s t) (hg : OwnGuards tid W s s') :
+    inv.StateOK a (s.g.callW W s'.g) s' t' ∧
+      (inv.stock a (s.g.callW W s'.g) s' t' : Int) =
+        inv.stock a W s t + tempExcess (ev.map TempEv.kind) := by
+  have frame := fun hnw : ¬ WriterEdge tid W s s' => hOK.frameOwn hd hst.1 hg h hnw
+  have hst₀ := hst
+  obtain ⟨-, hn, hN, hS⟩ := hst
+  have hout : ∀ hnw : ¬ WriterEdge tid W s s', ∀ q ∈ t.S, q ∉ s.g.callW W s'.g :=
+    fun hnw q hq => WriterEdge.not_mem_callW hnw (hS q hq).2.2
+  cases h with
+  | writer _ _ hwe hs _ _ hwl =>
+    obtain ⟨h1, -, -, h4, -⟩ := hOK.writer hd hd' hst₀ hg hs hwe hwl
+    exact ⟨h1, h4⟩
+  | own _ _ hnw hs hca _ hfr =>
+    obtain ⟨hI, hm⟩ := frame hnw
+    refine WrInv.stateOK_of hI hm ?_ hN (fun q hq => ⟨hs.notW_keepHolder hnw hd hd' (hS q hq).1
+      (hfr q hq).1 (hfr q hq).2.1 (hfr q hq).2.2, (hS q hq).2.1, hout hnw q hq⟩) ?_
+    · rw [hs.notW_mine hnw]; simp only [hca]; omega
+    · rw [edgesFrom_of_eq fun q hq => (hfr q hq).2.2]; simp [tempExcess]
+  | @relCheck _ _ _ _ _ _ _ _ b rcT tag hr _ _ hbS _ _ hS' _ htag hntag =>
+    have hnw := hr.check_notW
+    obtain ⟨hI, hm⟩ := frame hnw
+    have he := hr.check_eq
+    have hmine : s'.mine a = s.mine a - single b a := by rw [he]
+    have hV : s'.g.V.heap = s.g.V.heap := by rw [he]
+    refine WrInv.stateOK_of hI hm ?_ (hS' ▸ hN) (fun q hq => ?_) ?_
+    · cases tag with
+      | true =>
+        obtain ⟨rfl, h1, -⟩ := htag rfl
+        rw [hmine, single_self]; omega
+      | false =>
+        obtain ⟨h1, h2, -⟩ := hntag rfl
+        rw [hmine, h2]
+        by_cases hba : b = a
+        · subst hba; rw [single_self]; have := h1 rfl; omega
+        · rw [single_ne (Ne.symm hba)]; omega
+    · rw [hS'] at hq
+      exact ⟨(hr.check_keepHolder (hS q hq).1 fun e => hbS (e ▸ hq)).1, (hS q hq).2.1, hout hnw q hq⟩
+    · rw [hS', hV]
+      cases tag with
+      | true =>
+        obtain ⟨-, h1, rfl⟩ := htag rfl
+        simp [tempExcess, TempEv.kind]; omega
+      | false =>
+        obtain ⟨-, h2, rfl⟩ := hntag rfl
+        simp [tempExcess, h2]
+  | relLand _ _ _ hbS _ hr =>
+    have key : ¬ WriterEdge tid W s s' ∧ s'.mine = s.mine ∧
+        ∀ q ∈ t.S, Holder s' q ∧ s'.g.V.heap q = s.g.V.heap q := by
+      rcases hr with hr | hr
+      · refine ⟨hr.commit_notW, by cases hr with | commit _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ mine => exact mine,
+          fun q hq => hr.commit_keepHolder (hS q hq).1 fun e => hbS (e ▸ hq)⟩
+      · refine ⟨hr.final_notW, by cases hr with | final _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ mine => exact mine,
+          fun q hq => hr.final_keepHolder hd hd' (hS q hq).1 fun e => hbS (e ▸ hq)⟩
+    obtain ⟨hnw, hmine, hkeep⟩ := key
+    obtain ⟨hI, hm⟩ := frame hnw
+    refine WrInv.stateOK_of hI hm (by rw [hmine]; exact hn) hN
+      (fun q hq => ⟨(hkeep q hq).1, (hS q hq).2.1, hout hnw q hq⟩) ?_
+    rw [edgesFrom_of_eq fun q hq => (hkeep q hq).2]; simp [tempExcess]
+  | atomic _ _ hnw hat =>
+    obtain ⟨hI, hm⟩ := frame hnw
+    cases hat with
+    | incImm hs hx hc hp ho =>
+      obtain ⟨hH, -⟩ := hx.incOne hc hp ho
+      have hkeep : ∀ q, q ≠ a → s'.g.V.heap q = s.g.V.heap q := fun q hq => by
+        rw [hH]; simp [LeanHeap.setRc, hq]
+      dsimp only at hn hN hS hout ⊢
+      refine WrInv.stateOK_of hI hm ?_ hN (fun q hq => ⟨hs.notW_keepHolder hnw hd hd' (hS q hq).1
+        (hc q) (by rw [hp, single_ne (hS q hq).2.1]) (hkeep q (hS q hq).2.1), (hS q hq).2.1,
+        hout hnw q hq⟩) ?_
+      · rw [hs.notW_mine hnw]; simp only [hc, hp, single_self]; omega
+      · rw [edgesFrom_of_eq fun q hq => hkeep q (hS q hq).2.1]
+        simp [tempExcess, TempEv.ofInc_kind] <;> omega
+    | incCheck hs hx hrec =>
+      have hgq := (hx.check_frame hrec).1
+      obtain ⟨rfl, rfl⟩ := hx.check_cp hrec
+      have hkeep : ∀ q, s'.g.V.heap q = s.g.V.heap q := fun q => by rw [hgq]
+      dsimp only at hn hN hS hout ⊢
+      refine WrInv.stateOK_of hI hm ?_ hN (fun q hq => ⟨hs.notW_keepHolder hnw hd hd' (hS q hq).1
+        rfl rfl (hkeep q), (hS q hq).2.1, hout hnw q hq⟩) ?_
+      · rw [hs.notW_mine hnw]; simpa using hn
+      · rw [edgesFrom_of_eq fun q _ => hkeep q]; simp [tempExcess]
+    | incLand hs hl hc hp =>
+      obtain ⟨hoth, -⟩ := hl.facts
+      dsimp only at hn hN hS hout ⊢
+      refine WrInv.stateOK_of hI hm ?_ hN (fun q hq => ⟨hs.notW_keepHolder hnw hd hd' (hS q hq).1
+        (hc q) (by rw [hp, single_ne (hS q hq).2.1]) (hoth q (hS q hq).2.1), (hS q hq).2.1,
+        hout hnw q hq⟩) ?_
+      · rw [hs.notW_mine hnw]; simp only [hc, hp, single_self]; omega
+      · rw [edgesFrom_of_eq fun q hq => hoth q (hS q hq).2.1]
+        simp [tempExcess, TempEv.kind] <;> omega
+    | incStale hs hl hc hp =>
+      obtain ⟨hheap, -⟩ := hl.facts
+      dsimp only at hn hN hS hout ⊢
+      refine WrInv.stateOK_of hI hm ?_ hN (fun q hq => ⟨hs.notW_keepHolder hnw hd hd' (hS q hq).1
+        (hc q) (by rw [hp, single_ne (hS q hq).2.1]) (by rw [hheap]), (hS q hq).2.1,
+        hout hnw q hq⟩) ?_
+      · rw [hs.notW_mine hnw]; simp only [hc, hp, single_self]; omega
+      · rw [edgesFrom_of_eq fun q _ => by rw [hheap]]
+        simp [tempExcess, TempEv.kind] <;> omega
+    | dec hs hc hp ho hH _ =>
+      obtain ⟨rc', -, hH⟩ := hH
+      have hkeep : ∀ q, q ≠ a → s'.g.V.heap q = s.g.V.heap q := fun q hq => by
+        rw [hH]; simp [LeanHeap.setRc, hq]
+      have h1 := hs.notW_consumed hnw a
+      rw [hc, single_self] at h1
+      dsimp only at hn hN hS hout ⊢
+      refine WrInv.stateOK_of hI hm ?_ hN (fun q hq => ⟨hs.notW_keepHolder hnw hd hd' (hS q hq).1
+        (by rw [hc, single_ne (hS q hq).2.1]) (hp q) (hkeep q (hS q hq).2.1), (hS q hq).2.1,
+        hout hnw q hq⟩) ?_
+      · rw [hs.notW_mine hnw]; simp only [hc, hp, single_self]; omega
+      · rw [edgesFrom_of_eq fun q hq => hkeep q (hS q hq).2.1]
+        simp [tempExcess, TempEv.kind] <;> omega
+    | store hs hal hqa hq0 hq1 hk hk0 hfr =>
+      rename_i n k q S wr o'
+      obtain ⟨hrc, hc, hp, hoff, -⟩ := hal.adopt_new hq0 hq1
+      dsimp only at hn hN hS hout ⊢
+      have hqS : ∀ q' ∈ S, q' ≠ q := fun q' hq' e => by
+        have := (hS q' hq').1.isSome; rw [e, hq0] at this; cases this
+      refine WrInv.stateOK_of hI hm ?_ (List.nodup_cons.mpr ⟨fun h => hqS _ h rfl, hN⟩)
+        (fun q' hq' => ?_) ?_
+      · rw [hs.notW_mine hnw]; simp only [hc, hp, hk, single_ne (Ne.symm hqa)]; omega
+      · rcases List.mem_cons.mp hq' with rfl | hq'
+        · exact ⟨hs.notW_newHolder hnw hd hd' hq0 hq1 hrc (by rw [hp, single_self]), hqa,
+            WriterEdge.not_mem_callW_of_none hnw hd hq0⟩
+        · exact ⟨hs.notW_keepHolder hnw hd hd' (hS q' hq').1 (hfr q' hq')
+            (by rw [hp, single_ne (hqS q' hq')]) (hoff q' (hqS q' hq')), (hS q' hq').2.1,
+            hout hnw q' hq'⟩
+      · rw [edgesFrom_cons, hq1, edgesFrom_of_eq fun q' hq' => hoff q' (hqS q' hq')]
+        simp only [Option.map_some, Option.getD_some, hk]
+        simp [tempExcess]; omega
+    | retire hs hqS hc ho hq0 hp hfr =>
+      rename_i n q S wr o
+      dsimp only at hn hN hS hout ⊢
+      have hqa := (hS q hqS).2.1
+      have hmem : ∀ q', q' ∈ S.erase q → q' ∈ S ∧ q' ≠ q := fun q' h' =>
+        ((List.Nodup.mem_erase_iff hN).mp h').symm
+      have hkeep : ∀ q' ∈ S.erase q, s'.g.V.heap q' = s.g.V.heap q' := fun q' h' =>
+        hfr q' (hmem q' h').1 (hmem q' h').2
+      refine WrInv.stateOK_of hI hm ?_ (hN.erase _) (fun q' h' => ?_) ?_
+      · rw [hs.notW_mine hnw]; simp only [hc, hp, single_ne (Ne.symm hqa)]; omega
+      · obtain ⟨h1, h2⟩ := hmem q' h'
+        refine ⟨hs.notW_keepHolder hnw hd hd' (hS q' h1).1 (by rw [hc, single_ne h2]) ?_ (hkeep q' h'),
+          (hS q' h1).2.1, hout hnw q' h1⟩
+        rw [hp]; exact (hS q' h1).1.refs_zero ho (hS q hqS).1.2
+      · rw [edgesFrom_of_eq hkeep, edgesFrom_erase hqS ho]
+        simp [tempExcess]; omega
+    | dropStored hs hqS hc hp ho hq0 hpos hfr hoa hoa' hL =>
+      rename_i n q S wr o oa
+      dsimp only at hn hN hS hout ⊢
+      have hqa := (hS q hqS).2.1
+      have hmem : ∀ q', q' ∈ S.erase q → q' ∈ S ∧ q' ≠ q := fun q' h' =>
+        ((List.Nodup.mem_erase_iff hN).mp h').symm
+      have hkeep : ∀ q' ∈ S.erase q, s'.g.V.heap q' = s.g.V.heap q' := fun q' h' =>
+        hfr q' (hmem q' h').1 (hmem q' h').2
+      refine WrInv.stateOK_of hI hm ?_ (hN.erase _) (fun q' h' => ?_) ?_
+      · rw [hs.notW_mine hnw]; simp only [hc, hp, single_ne (Ne.symm hqa)]; omega
+      · obtain ⟨h1, h2⟩ := hmem q' h'
+        exact ⟨hs.notW_keepHolder hnw hd hd' (hS q' h1).1 (by rw [hc, single_ne h2]) (hp q')
+          (hkeep q' h'), (hS q' h1).2.1, hout hnw q' h1⟩
+      · rw [edgesFrom_of_eq hkeep, edgesFrom_erase hqS ho, tempExcess_decEv]
+        push_cast; omega
+
+end Stock
+
 end LeanObjectModel
