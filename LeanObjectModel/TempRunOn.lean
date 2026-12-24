@@ -93,7 +93,15 @@ docs/TRUST.md; OPSPLIT 3, OP3-5-TEMP): `incImm`, `incCheck`, `incLand`,
 `incStale`, `dec`, `store`, `retire` and `dropStored`, each with
 `TempRunS`'s premises and updates on `n`, `S`, `inc` and the log, the
 own witness `GRunS.seqOwn`'s at the live index `W` (in place of
-`TempRunS`'s `cw = ⊥`), and the writer component kept. -/
+`TempRunS`'s `cw = ⊥`), and the writer component kept. The arms are pinned
+to `TempRunS`'s by `scripts/check_copies.py`.
+
+The `dec` arm, as `TempRunS`'s, is a whole drop of `a` at the count it
+found, at any count `decRef` accepts: it still admits a whole drop at a
+shared count, alongside the split release (`TempLabel.relCheck`,
+`relLand`). That is a superset of what compiled code does on a shared
+count, and harmless: the event logged is the drop's own count, and the
+sign theorem covers every admitted run. -/
 inductive AtomicTempLabel (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (tid : Nat)
     (hf : Nat → Nat) (a : Nat) {Wr : Type} :
     List Nat → (Nat → Nat) → (Nat → Nat) → RunState → RunState → TempPh Wr → TempPh Wr →
@@ -157,8 +165,9 @@ inductive AtomicTempLabel (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → P
       AtomicTempLabel A Ψ Q₀ Q tid hf a W c p s s' ⟨n, S, false, wr⟩ ⟨n, S.erase q, false, wr⟩
         ((decLog oa.1.rc (o.2.refs.count a)).map fun e => .dec e.2)
 
-/-- A writer label family's judgement (not trusted: a type abbreviation):
-for the tracked `a`, at the live index `W`, an own edge `s → s'` between
+/-- **A writer label family's judgement** (trusted, docs/TRUST.md;
+OPSPLIT 3, OP3-5-TEMP: the type of `TempLabel`'s writer parameter): for
+the tracked `a`, at the live index `W`, an own edge `s → s'` between
 operational phases, consuming `c` and producing `p`, takes the
 accounting `t` to `t'` and logs the events `ev`. -/
 abbrev WrLabel (Φ Wr : Type) : Type :=
@@ -181,7 +190,10 @@ label family `WrLab`. Each arm labels the same edge (`W`, the phases, `c`,
   no `own` edge even where it consumes and produces nothing;
 - `writer`: a writer edge of the call's, labelled by `WrLab`, no release
   open, no temporary retain open before or after, its events retains
-  only;
+  only. The retain-only clause fits the scalar fill (no events) and the
+  pointer fills and copies of TEMPRUNS-PARK (settlements and landings log
+  retains); it would need revisiting if a writer edge ever had to log a
+  drop;
 - `relCheck`: the call's split release check on `b` at the count `rcT` its
   test read (`OwnRel`'s `check`), opening the release `(b, rcT, tag)`,
   with `b` no holder. A temporary's (`tag`): `b = a`, one open temporary

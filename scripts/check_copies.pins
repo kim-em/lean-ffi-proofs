@@ -99,3 +99,15 @@ LiftAt.protect a73237e8d78d6b5f
 LiftAt.ranges 75c43f9501335172
 IRestartsR.<header> b0b27d1e3b73529f
 IRestartsR.<body> fa8c51714e67b40b
+TempRunS.<header> 7872e87897d788b9
+TempRunS.done a60938955b2a0cdb
+TempRunS.incImm 34bed8e7273eb0e6
+TempRunS.incCheck acf27c5c0e180352
+TempRunS.incLand 94f04b0e2d554cef
+TempRunS.incStale 62c7f4313e9c3e45
+TempRunS.dec fd988290c7b2050e
+TempRunS.own 52cbc9d9f67182f5
+TempRunS.env d84631b75db9b97e
+TempRunS.store 90afa24770a2fd4b
+TempRunS.retire 779b97bfe6791637
+TempRunS.dropStored e13ad4a3f59767bc
