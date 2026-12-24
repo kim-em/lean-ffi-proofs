@@ -5,7 +5,6 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import LeanObjectModel.DecEmbed
-public import LeanObjectModel.CallStableKeep
 
 /-!
 # The decimal split path from an unshared entry
@@ -27,10 +26,13 @@ retain cannot occur: of the two documented readings, only the lent
 one is informative.
 
 Among the other threads' steps, at the lent reading, from a state of the
-discipline where the caller holds a reference to `a` (`0 < hf a`), the
-count stays positive and the log records no skip on `a` either, so the
+discipline at no writer of the call's where the caller holds a reference
+to `a` (`0 < hf a`) and `a`'s count is positive and within `TempSafeRc`,
+the count stays positive and the log records no skip on `a` either, so the
 sign holds as well (`DecTraceOn.unshared_sign_env`): the other threads'
-steps leave `a` alone (`OtherStepT.unshared_keep`). That theorem claims
+steps leave `a` alone (`OtherStepT.unshared_keep`: an unshared object
+another thread's step changes is held by neither the call nor its caller,
+`OtherStepT.notHeld`). That theorem claims
 the positive count and the sign, not the ledger: the ledger's entries on
 `a` are claimed unchanged only for traces without other threads' steps.
 
@@ -430,37 +432,15 @@ section Env
 variable {Ψ : RetPolicy} {Q P : Nat → Prop} {tid a : Nat} {hf : Nat → Nat} {B : Int}
 
 /-- **Another thread's step leaves `a` alone where the caller lends it
-at a positive count**, from a state of the discipline: `a` is the call's
-to reach (the caller's reference, `0 < hf a`) and unshared, so the
-discipline's `threadLocal` puts it out of the other threads' reach
-(`OtherStepP.callAccessible_unshared`, through `OtherStepT.legacy`); a
-writer's checked landing changes only a shared count (`WriterLand.facts`). -/
-theorem OtherStepT.unshared_keep {W : List Nat} {t : Nat} {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStepT A Ψ Q P t (· ∈ W) hf c p s s') (hd : DisciplineS Q P hf W s)
-    (hhf : 0 < hf a) {o : Obj} (ho : s.g.V.heap a = some o) (hpos : 0 < o.1.rc) :
-    s'.g.V.heap a = s.g.V.heap a := by
-  have hu : isUnshared o.1.rc = true := by simp [isUnshared, hpos]
-  have hca : ∀ s₁ : RunState, CallAccessible hf s₁ a := fun _ => .root (.inl (by omega))
-  have hkeep : ∀ w : EdgeWriter, w.dst ∈ W → s'.g.pend.count (.writer w) = s.g.pend.count (.writer w) :=
-    fun w hw => h.callWriters w hw
-  have hwf : ∀ w ∈ s.g.writers, w.dst ∉ s.g.D ∧ ¬ s.g.Reserved w.dst := fun w hw =>
-    ⟨(hd.pendingEdge.wf w hw).notD, (hd.pendingEdge.wf w hw).notReserved⟩
-  rcases h.legacy hwf with hP | ⟨s₂, hP₁, hP₂, t', b, he⟩ | ⟨t', w, b, k, -, hl⟩
-  · exact hP.callAccessible_unshared hd hkeep (hca s) ho hu
-  · have hc : ∀ w : EdgeWriter, s'.g.pend.count (.writer w) = s₂.g.pend.count (.writer w) := fun w => by
-      rw [he, List.count_erase]; simp
-    have hk₁ : ∀ w : EdgeWriter, w.dst ∈ W → s₂.g.pend.count (.writer w) = s.g.pend.count (.writer w) :=
-      fun w hw => by rw [← hc w]; exact hkeep w hw
-    have hd₂ := (hd.otherStepP hP₁ hk₁).2.1
-    have e₁ := hP₁.callAccessible_unshared hd hk₁ (hca s) ho hu
-    have ho₂ : s₂.g.V.heap a = some o := by rw [e₁]; exact ho
-    rw [hP₂.callAccessible_unshared hd₂ (fun w _ => hc w) (hca s₂) ho₂ hu, e₁]
-  · obtain ⟨hne, hat, -⟩ := hl.facts
-    by_cases hx : a = b
-    · subst hx
-      obtain ⟨-, hneg, -⟩ := hat o ho
-      omega
-    · exact hne a hx
+at a positive count**: an unshared object another thread's step changes
+is held by neither the call nor its caller (`OtherStepT.notHeld`), and
+the caller holds a reference to `a` (`0 < hf a`). -/
+theorem OtherStepT.unshared_keep {cw : Nat → Prop} {t : Nat} {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepT A Ψ Q P t cw hf c p s s') (hhf : 0 < hf a) {o : Obj}
+    (ho : s.g.V.heap a = some o) (hpos : 0 < o.1.rc) : s'.g.V.heap a = s.g.V.heap a :=
+  Classical.byContradiction fun hne => by
+    have := h.notHeld a o ho (by simp [isUnshared, hpos]) (.inl hne)
+    omega
 
 /-- **A spine among the other threads' steps, from an idle cut of the
 discipline where the caller lends `a` at a positive count**, its count
@@ -505,7 +485,7 @@ theorem DecTraceOn.env_noSkips_of {W : List Nat} {x xₑ : PhaseR × DecCursor} 
     · simp only [tempEvSkips, List.flatMap_append] at hev hsk ⊢
       rw [hev, hsk]; rfl
   | @env W x x₁ xₑ c p s s₁ tr step frame _ ih =>
-    have hH := step.unshared_keep hd hhf ho hpos
+    have hH := step.unshared_keep hhf ho hpos
     have hφ₁ : x₁.1 = .idle := by rw [frame.1.1]; exact hφ
     have hle₁ : o.1.rc + (x₁.2.rest.count .incImm : Int) ≤ B := by rw [frame.2]; exact hle
     obtain ⟨hk, logR, hp, hsk⟩ := ih (hd.otherStepT step) hφ₁ (by rw [hH]; exact ho) hpos hle₁ log

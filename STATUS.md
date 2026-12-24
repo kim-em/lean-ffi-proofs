@@ -5533,10 +5533,11 @@ and its exit are on main.
   alternatives, which need a count that is persistent, sticky, stuck or
   shared, do not occur. Among other threads' steps the sign holds too
   (`DecTraceOn.unshared_sign_env`): from a state of the discipline at no
-  writer of the call's where the caller holds a reference to `a`, the
-  other threads' steps leave `a` alone (`OtherStepT.unshared_keep`, by
-  the discipline's thread-locality of an unshared object the call
-  reaches), so `a` stays at a positive count and the log records no skip
+  writer of the call's where the caller holds a reference to `a` and
+  `a`'s count is positive and within `TempSafeRc`, the other threads'
+  steps leave `a` alone (`OtherStepT.unshared_keep`: an unshared object
+  another thread's step changes is held by neither the call nor its
+  caller, `OtherStepT.notHeld`), so `a` stays at a positive count and the log records no skip
   on `a`. That theorem claims the positive count and the sign, not the
   ledger: the ledger's entries on `a` are claimed unchanged only for
   traces without other threads' steps (`OtherStepT`), by
