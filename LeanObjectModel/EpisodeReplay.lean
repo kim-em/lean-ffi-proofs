@@ -69,15 +69,18 @@ when the later cuts' spends are recomputed from it), and the least
 spend consistent with the spend invariant (`spendInv_iff_deficit_le`:
 `SpendInv`, `rcSticky - spent ≤ rc` on every shared count, holds exactly
 when each spend is at least its deficit; every cut keeps it,
-`CountReplay.spendInv`). The spend an episode actually incurred is at
-least its deficit, and more when the episode began with a landing that
+`CountReplay.spendInv`). For an episode whose history before the entry
+obeys the replay's rules (`Move.replay`: a count enters the frozen band
+only by a landing, or at or above `LEAN_RC_STICKY`), the spend it
+actually incurred is at least its deficit, and more when the episode began with a landing that
 crossed `LEAN_RC_STICKY` (charged its whole amount, the deficit it leaves
 smaller by how far above `LEAN_RC_STICKY` the count was,
 `Move.replay_crossing`) or a drop has since raised the count (the spend
 kept, the deficit smaller). It equals the deficit for an episode that
 began at `LEAN_RC_STICKY` with no spend (a marking or an initialization
 into the band there) and has since only had landings: each keeps the
-spend equal to the deficit (`Move.replay_exact`). So the deficit never
+spend equal to the deficit (`Move.replay_exact`). So, for such a
+prehistory, the deficit never
 overcharges, and may undercharge. The theorems here need only the
 premise, so they hold for any supplied spend meeting it. A supplied
 spend at least the real one keeps its excess while the count stays
