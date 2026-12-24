@@ -281,8 +281,9 @@ theorem IRun.iRestartsRLe_marks_ofDomI {Pw : Nat → Prop} {I : Prop}
     · exact h0 (hJ.protect x hs.reads hq o ho)
 
 /-- **The restarts of a run with ref exchanges and marks on either path,
-built** (IRUN-BUILD-2b): `IRun.iRestartsRLe_marks_ofDomI` from a run state
-`σ` idle wherever a mark, an exchange or an operation follows, `Fin` at
+built** (IRUN-BUILD-2b): `IRun.iRestartsRLe_marks_ofDomI` at `I` the
+idleness of `σ`, from a run state `σ` idle when any event is not another
+thread's change (`hidle`, even if such changes come first), `Fin` at
 every state at its last call state carrying what the run carries to its
 end (`hFin`: of the discipline, laid out, with well-formed tokens,
 carrying `RestartOK`, and idle if `σ` is; every such state, reached or
