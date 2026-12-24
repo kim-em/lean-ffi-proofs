@@ -20,6 +20,10 @@ import LeanObjectModelTests.SeqR
   writers owe no slot (`E = []`) and the stock is the direct temporaries
   and the holders' slots; at a closed log the residue's sign with
   `E = []`.
+- **A scalar fill, concrete** (`scalar_labels`, `zero_labels`):
+  `OP3Writers`' fresh array filled with the scalar `1`, its start (from no
+  writer of the call's), store and finish real `PendStepX` steps and
+  scalar fill labels; a zero-size fill's start and its finish at once.
 - **The reader trap** (`midCopy_entries`, `midCopy_ledger`): in
   `PendingEdge`'s copy after its first pointer store, the call's live
   writers' outstanding slot corrections are one `edgeInc` to the box,
@@ -317,5 +321,144 @@ theorem labelled_T5 : ∃ rd s₃, TempRunOn A [] Q0 Q0 Q0 0 hf 0x40 PhaseR (Own
   · cases h0
 
 end T5
+
+/-! ## A scalar fill, concrete: one slot, and none
+
+`OP3Writers`' fresh array (`gE₀`, `0x100` at capacity 1, no slot
+stored), filled with the scalar `1` (`lean_box 0`) instead of the
+pointer `0x300`: the start writes the size word, the store the slot, the
+finish retires the record. A zero-size fill's start writes the size word
+the fresh array already has, and its finish follows at once. -/
+
+section ScalarFill
+
+open LeanObjectModelTests.OP3Writers (gE₀ lE VE hlE SE)
+open LeanObjectModelTests.PendingEdge (R₀)
+open LeanObjectModelTests.ArrayGlobal (leaf)
+open LeanObjectModelTests.GlobalInv (heldOf)
+
+/-- The array filled with the scalar. -/
+def DS : Obj := (R₀.1, .array 1 [1])
+
+def lS : List (Nat × Obj) := [(0x100, DS), (0x300, leaf 1), (0x500, SE)]
+
+/-- The scalar fill writer: one slot, the scalar `1`. -/
+def Ws : EdgeWriter := ⟨0x100, .fill 1, 1, 0, []⟩
+
+/-- The zero-size scalar fill writer. -/
+def W0 : EdgeWriter := ⟨0x100, .fill 1, 0, 0, []⟩
+
+/-- After the start: the size word written. -/
+def rdS₁ : ByteReader := fun x => if 0x108 ≤ x ∧ x < 0x110 then readerOf lS x else readerOf lE x
+
+def gF₁ : GState := { gE₀ with rd := rdS₁, pend := [.writer Ws] }
+
+def gF₂ : GState :=
+  { gF₁ with V := { VE with heap := VE.heap.set 0x100 (R₀.1, .array 1 ([] ++ [1])) },
+             rd := readerOf lS, pend := [.writer (Ws.stored 1)] }
+
+def gF₃ : GState := { gF₂ with pend := [] }
+
+def gZ₁ : GState := { gE₀ with pend := [.writer W0] }
+
+theorem lS_lE {x : Nat} (h1 : ¬ (0x108 ≤ x ∧ x < 0x110)) (h2 : x < 0x118 ∨ 0x120 ≤ x) :
+    readerOf lS x = readerOf lE x := by
+  by_cases hx : 0x100 ≤ x ∧ x < 0x120
+  · have key : ∀ k < 32, ¬ (8 ≤ k ∧ k < 16) → (k < 24 ∨ 32 ≤ k) →
+        readerOf lS (0x100 + k) = readerOf lE (0x100 + k) := by decide
+    have e : x = 0x100 + (x - 0x100) := by omega
+    rw [e]; exact key _ (by omega) (by omega) (by omega)
+  · have hR : R₀.encode.length = 24 := by decide
+    have hD : DS.encode.length = 32 := by decide
+    have hn : ¬ (0x100 ≤ x ∧ x < 0x100 + 32) := by omega
+    have hn' : ¬ (0x100 ≤ x ∧ x < 0x100 + 24) := by omega
+    simp only [readerOf, lS, lE, List.find?_cons, hR, hD, hn, hn', decide_false]
+
+theorem start_s : PendStepX A (fun _ => 0) (fun _ => 0) gE₀ gF₁ :=
+  .start (w := Ws) (h := R₀.1) (cap := 1) rfl rfl rfl
+    ⟨readerOf lE, fun _ _ => rfl, by decide⟩ rfl (by decide) List.not_mem_nil
+    (fun h => GState.not_reserved_nil rfl _ h) rfl (fun _ => rfl) (fun _ h => nomatch h)
+    (fun _ h => nomatch h) (fun _ h => nomatch h)
+    (fun v hv hn => by cases hv; exact absurd (by decide) hn)
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    (fun x hx => by
+      show rdS₁ x = readerOf lE x
+      unfold rdS₁
+      rw [ite_eq_right (by simp only [Layout.offSize, Ws] at hx; omega)])
+    (by decide)
+
+theorem store_s : PendStepX A (fun q => if Ws.movesIn 1 && q == 1 then 1 else 0) (fun _ => 0)
+    gF₁ gF₂ :=
+  .store (w := Ws) (h := R₀.1) (cap := 1) (xs := []) (a := 1) (List.mem_singleton_self _)
+    (by decide) rfl rfl (fun _ e => by cases e) (fun _ e => by cases e; rfl)
+    (fun h => absurd (by decide) h) (fun h => absurd h (by decide)) rfl
+    (funext fun q => by simp [EdgeWriter.movesIn, Ws, IsScalar]; rfl) rfl rfl rfl rfl rfl rfl
+    (by decide)
+    (fun x hx => by
+      simp only [Ws, Layout.arrayDataOff] at hx
+      show readerOf lS x = rdS₁ x
+      unfold rdS₁
+      by_cases h : 0x108 ≤ x ∧ x < 0x110
+      · rw [ite_eq_left h]
+      · rw [ite_eq_right h]; exact lS_lE h (by omega))
+    (by decide) List.not_mem_nil rfl (by decide) (fun h => absurd h (by decide))
+
+theorem finish_s : PendStepX A (fun _ => 0) (fun _ => 0) gF₂ gF₃ :=
+  .finish (w := Ws.stored 1) (o := DS) (List.mem_singleton_self _) rfl rfl rfl (by decide)
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl (by decide)
+
+/-- The zero-size fill's start: the size word, `0`, as it was. -/
+theorem start_z : PendStepX A (fun _ => 0) (fun _ => 0) gE₀ gZ₁ :=
+  .start (w := W0) (h := R₀.1) (cap := 1) rfl rfl rfl
+    ⟨readerOf lE, fun _ _ => rfl, by decide⟩ rfl (by decide) List.not_mem_nil
+    (fun h => GState.not_reserved_nil rfl _ h) rfl (fun _ => rfl) (fun _ h => nomatch h)
+    (fun _ h => nomatch h) (fun _ h => nomatch h)
+    (fun v hv hn => by cases hv; exact absurd (by decide) hn)
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun _ _ => rfl) (by decide)
+
+/-- Its finish at once: the cursor at the size, `0`. -/
+theorem finish_z : PendStepX A (fun _ => 0) (fun _ => 0) gZ₁ gE₀ :=
+  .finish (w := W0) (o := R₀) (List.mem_singleton_self _) rfl rfl rfl (by decide)
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl (by decide)
+
+variable {Φ : Type} {φ φ' : Φ} {t : TempPh Unit}
+
+/-- `0x100` is newly the call's at the start, from no writer of the call's. -/
+theorem callW_s : gE₀.callW [] gF₁ = [0x100] := by
+  simp [GState.callW, GState.writers, gE₀, gF₁, PendingOp.writer?, Ws]
+
+theorem callW_z : gE₀.callW [] gZ₁ = [0x100] := by
+  simp [GState.callW, GState.writers, gE₀, gZ₁, PendingOp.writer?, W0]
+
+/-- **The one-slot fill's three steps are scalar fill labels**, the
+tracked argument `0x300` and no holder: its start from no writer of the
+call's, its store and its finish at the index `[0x100]`. -/
+theorem scalar_labels (s₀ s₁ s₂ s₃ : RunState) (h₀ : s₀.g = gE₀) (h₁ : s₁.g = gF₁)
+    (h₂ : s₂.g = gF₂) (h₃ : s₃.g = gF₃) (ht : t.S = []) :
+    ScalarFillLab A 0x300 [] φ (fun _ => 0) (fun _ => 0) s₀ s₁ φ' t t [] ∧
+      ScalarFillLab A 0x300 [0x100] φ (fun q => if Ws.movesIn 1 && q == 1 then 1 else 0)
+        (fun _ => 0) s₁ s₂ φ' t t [] ∧
+      ScalarFillLab A 0x300 [0x100] φ (fun _ => 0) (fun _ => 0) s₂ s₃ φ' t t [] := by
+  refine ⟨⟨rfl, rfl, h₀ ▸ h₁ ▸ start_s, Ws, 1, rfl, by decide, rfl, by decide, by simp [ht],
+      .inl ⟨rfl, by rw [h₀, h₁, callW_s]; exact List.mem_singleton_self _, by rw [h₀, h₁]; rfl⟩⟩,
+    ⟨rfl, rfl, h₁ ▸ h₂ ▸ store_s, Ws, 1, rfl, by decide, rfl, by decide, by simp [ht],
+      .inr (.inl ⟨by rw [h₁]; exact List.mem_singleton_self _, List.mem_singleton_self _,
+        by decide, by rw [h₁, h₂]; rfl⟩)⟩,
+    ⟨rfl, rfl, h₂ ▸ h₃ ▸ finish_s, Ws.stored 1, 1, rfl, by decide, rfl, by decide, by simp [ht],
+      .inr (.inr ⟨by rw [h₂]; exact List.mem_singleton_self _, List.mem_singleton_self _, rfl,
+        by rw [h₂, h₃]; rfl⟩)⟩⟩
+
+/-- **The zero-size fill's start and finish are scalar fill labels.** -/
+theorem zero_labels (s₀ s₁ s₂ : RunState) (h₀ : s₀.g = gE₀) (h₁ : s₁.g = gZ₁) (h₂ : s₂.g = gE₀)
+    (ht : t.S = []) :
+    ScalarFillLab A 0x300 [] φ (fun _ => 0) (fun _ => 0) s₀ s₁ φ' t t [] ∧
+      ScalarFillLab A 0x300 [0x100] φ (fun _ => 0) (fun _ => 0) s₁ s₂ φ' t t [] := by
+  refine ⟨⟨rfl, rfl, h₀ ▸ h₁ ▸ start_z, W0, 1, rfl, by decide, rfl, by decide, by simp [ht],
+      .inl ⟨rfl, by rw [h₀, h₁, callW_z]; exact List.mem_singleton_self _, by rw [h₀, h₁]; rfl⟩⟩,
+    ⟨rfl, rfl, h₁ ▸ h₂ ▸ finish_z, W0, 1, rfl, by decide, rfl, by decide, by simp [ht],
+      .inr (.inr ⟨by rw [h₁]; exact List.mem_singleton_self _, List.mem_singleton_self _, rfl,
+        by rw [h₁, h₂]; rfl⟩)⟩⟩
+
+end ScalarFill
 
 end LeanObjectModelTests.TempRunOn
