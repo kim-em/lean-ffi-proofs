@@ -4998,16 +4998,76 @@ and its exit are on main.
   - The contract placements over `GRunS`: `TempRun.ofGRun`,
     `SharedBig.tempRun`, `BigResult.tempRun` and `BigResult.tempBoundary`
     (`BigTempRuns.lean`), for split contract runs.
-- TEMPRUNS-PARK (owner: Interference; trigger: the first consumer that
-  needs `TempRunS` outside a big-number call). `TempRunS` attributes the
-  call no writer (`cw = ⊥`), so a call handing a temporary to an
-  object-array writer is outside it: `lean_mk_array`'s value, stored at
-  object.cpp:2413-2415, then `lean_inc_n(v, sz - 1)` at 2419. The plan
-  when triggered is a `TempRunS` whose own steps attribute the call's
-  writers (`cw` from `GRunS.Seq`). The temporaries a writer of the
-  call's parks would then be tracked by `GState.callPark`, beside
-  `mine`. No consumer uses `TempRun` or `TempRunS` outside big-number
-  calls today.
+- TEMPRUNS-PARK (owner: Interference; design only, waiting on its
+  trigger). A call that hands a pointer temporary of its tracked object
+  to an object-array writer has no label in `TempRunOn`. Two writers do
+  this: `lean_mk_array` of a pointer value (stored at
+  object.cpp:2413-2415, then `lean_inc_n(v, sz - 1)` at 2419 when `sz >
+  1`; a one-slot fill moves the argument into its slot, and a
+  zero-length one stores nothing and drops it, 2416-2417) and
+  `lean_copy_expand_array`'s shared path (2439-2445; its copied slots
+  are new references, retained from borrowed source elements, and its
+  owned source reference is parked and dropped after the loop).
+  `TempRunOn`'s only writer family is the scalar fill (`ScalarFillLab`,
+  which admits a scalar fill's edges by their shape), and `TempRunS`
+  attributes the call no writer (`cw = ⊥`). Neither definition names the
+  calling function. The scope was ruled on earlier: `TempRunS` is used
+  only for big-number calls, which by the survey (TEMPRUNS-WRITERS) hand
+  no pointer temporary to a writer, and its docstring and TRUST row
+  state that scope, citing source lines (`TempRunOn`'s row describes a
+  run generic in its writer family, whose consumers today are the same
+  calls); and this item is the trigger for any consumer outside it. The
+  scalar fill's own embedding is OP3-5-WRITERS': done for `toDecimal`'s
+  split path (OP3-5-WRITERS-DEC, `LeanObjectModel/DecEmbed.lean` over
+  `LeanObjectModel/DecGrammar.lean`, with `ScalarFillLab`), the gcd
+  loop's next (OP3-5-WRITERS-GCD). A consumer check found
+  every current consumer is a big-number call, so the park is not built
+  now. The design is in docs/design/temprunspark.md: a pointer-writer
+  family for `TempRunOn`'s writer parameter, with trusted labels
+  (`PtrWriter`, `PtrWr`, `PtrWriterLab`, `ptrSettleEvents`) and
+  untrusted proof devices (`ptrInv`, `ptrWriter_ok`). It leaves three
+  choices for Kim: one live writer of the call's at a time or several
+  keyed by destination; whole-destination enrollment; and an independent
+  source park tag.
+  - Trigger: the first issue or PR proposing a temporary-run contract
+    for a named call path outside the surveyed big-number calls. The
+    consumer's author names the runtime version, the tracked object, the
+    intended temporary references, and the first edge whose attribution
+    needs a writer park or a funded pointer slot. Interference checks
+    that edge against the existing `TempRunOn` labels and records the
+    finding in that issue or PR. If pointer-writer attribution is
+    needed, the labels and the three choices go to Kim for review before
+    any code.
+  - Exit condition: the reviewed writer family and its `WrLabOK` proof
+    landed; the triggering PR defines its trace domain and its boundary
+    independently of the labelling, and shows its call path is in that
+    domain; for every trace in it, a `TempRunOn` embedding from closed
+    temporary accounting at the call's entry, with a proof that the log
+    tracks the references the consumer designates (through the park, the
+    funded slots and any later use or drop), since `boundary_sign`
+    checks only the chosen log; `TempRunOn.boundary_sign` applied at
+    that boundary; and regression tests for the triggering edge and for
+    each writer path the family claims to cover. The tests include a
+    closed-log cut with `callWriterEntries` nonempty, and a rejected
+    handoff whose funded slots miss a reference.
+  - Open point G1, a holder's in-place update: after a shared-path
+    copy's finish hands its destination to the holders,
+    `lean_array_push`'s append writes into it (object.cpp:2466-2472).
+    `TempLabel.own` requires the holders' heap entries unchanged
+    (TempRunOn.lean:221-226), and no atomic arm updates a holder in
+    place, so an append taken as one `OwnStepS.update` edge cannot be
+    labelled after the handoff. A finer trace (the fresh array retired,
+    written and re-adopted) may embed with the existing labels; if the
+    consumer needs the single edge, the fix is a change to the trusted
+    `TempLabel`, for Kim's review.
+  - Open point G2, a check with no selectable batch:
+    `EdgeWriter.CheckReady` (OtherStepT.lean:70-71) does not ensure a
+    batch that `WriterSel` and `WriterPre` (EnvStepX.lean:402-411) can
+    land for that writer; a resumed copy with two debts, one on the
+    target, passes it but has no landing of its own (the check record
+    names no writer, so another writer could retire it). Either an
+    embedding from the call's entry rules this out, or the family's
+    passed-check arm requires a `WriterPre` batch.
 - OP3-5 also takes a split retain's exact reads: `TempRunS` logs a retain
   by its effect, written, skipped or a `noop`, so it does not record which
   count its test read. Recording the read value of each test, the counts'
