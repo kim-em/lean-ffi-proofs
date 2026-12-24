@@ -34,9 +34,9 @@ import LeanObjectModelTests.EpisodeReplay
 - **A thaw inside a block** (`wThaw`, `thaw_no_match`): a coherent witness
   with one open check per actor, the box thawing between the call's two
   landings; it has no match: a match would put three writes in one block
-  between two shared counts, which `sharedWrites` excludes.
-- **A grouped wrap** (`wrap_writes`): two writes across the wrap fail
-  `sharedWrites`; the steps are `Int` differences.
+  between two frozen counts, which `frozenWrites` excludes.
+- **A whole drop's cascade** (`ReplayReadsCascade`): a block making two
+  writes to one count between shared, unfrozen counts is admitted.
 -/
 
 namespace LeanObjectModelTests.ReplayReads
@@ -169,7 +169,7 @@ def race_match : CallWitnessMatch C hist wRace where
     split
     · exact modRace_mono k
     · exact Nat.le_refl _
-  sharedWrites k _ _ a _ _ _ _ _ _ _ _ := by
+  frozenWrites k _ _ a _ _ _ _ _ _ _ _ := by
     show (if a = 0x40 then modRace (k + 1) else 0) ≤ (if a = 0x40 then modRace k else 0) + 1
     split
     · exact modRace_step k
@@ -287,7 +287,7 @@ def suffix_match : CallWitnessMatch C histS wRace where
     split
     · exact Nat.le_succ _
     · exact Nat.le_refl _
-  sharedWrites k _ _ a _ _ _ _ _ _ _ _ := by
+  frozenWrites k _ _ a _ _ _ _ _ _ _ _ := by
     show (if a = 0x40 then modS (k + 1) else 0) ≤ (if a = 0x40 then modS k else 0) + 1
     split
     · exact Nat.le_refl _
@@ -311,14 +311,23 @@ def suffix_match : CallWitnessMatch C histS wRace where
     · simp [histS] at hb
 
 /-- **The call's landing, its check before the history**: its record the
-call's checked add, landing the third modification from the second, its
-test (at program position 0) before the landing (1). -/
-theorem suffix_lands : ∃ c p, wRace.checks[suffix_match.record 1]? = some c ∧
-    c.land = some (p, 2) ∧ c.check < p ∧ c.source = 0 := by
-  obtain ⟨_, _, _, _, c, p, _, _, -, -, -, -, -, hc, -, -, -, -, hland, -⟩ :=
+call's checked add, its test (at program position 0) before the landing
+(1); the modifications the theorem names, at the pre-cut and post-cut,
+thread 1's landing (`S`) and the call's own (`S - 1`), one decrement
+apart. -/
+theorem suffix_lands : ∃ (c : CheckedAdd) (p : Nat) (before after : Modification), wRace.checks[suffix_match.record 1]? = some c ∧
+    c.land = some (p, 2) ∧ c.check < p ∧ c.source = 0 ∧
+    before = ⟨S, some (thread1, 1)⟩ ∧ after = ⟨S - 1, some (call, 1)⟩ ∧
+    after.rc = wrap32 (before.rc - 1) := by
+  obtain ⟨t, _, _, _, c, p, before, after, hm, -, -, -, -, hc, -, -, -, -, -, -,
+      hbefore, -, hafter, -, -, hwrap⟩ :=
     suffix_replay.callLandWritesFrom suffix_match wRace_coherent (l := 1) rfl rfl
   cases hc
-  exact ⟨cCall, 1, rfl, rfl, by decide, rfl⟩
+  cases hm
+  change some ⟨S, some (thread1, 1)⟩ = some before at hbefore
+  change some ⟨S - 1, some (call, 1)⟩ = some after at hafter
+  exact ⟨cCall, 1, before, after, rfl, rfl, by decide, rfl, (Option.some.inj hbefore).symm,
+    (Option.some.inj hafter).symm, hwrap⟩
 
 /-! ## A check open at the end: the race up to the cut after both tests -/
 
@@ -380,7 +389,7 @@ def prefix_match : CallWitnessMatch C histP wRace where
     exact ⟨m, by split at hm <;> exact hm, hmr⟩
   sameLife _ _ _ _ _ _ _ _ _ _ := rfl
   modMono _ _ _ _ _ _ _ _ _ _ := Nat.le_refl _
-  sharedWrites _ _ _ _ _ _ _ _ _ _ _ _ := Nat.le_succ _
+  frozenWrites _ _ _ _ _ _ _ _ _ _ _ _ := Nat.le_succ _
   check j b r t hb hl hm := by
     rcases j with _ | _ | j
     · cases hb; cases hl
@@ -731,19 +740,10 @@ theorem wThaw_one : oneOpenCheck wThaw := by
 check per actor, its modifications agree with every cut's count, and the
 call's two landings are records of the call's. A match would have to put
 the thaw (3 and 4, and thread 1's landing, 5) inside block 4, the call's
-second test, between two shared counts: three writes, which
-`sharedWrites` excludes (round b's (iv): with only the counts at the
+second test, between two frozen counts: three writes, which
+`frozenWrites` excludes (round b's (iv): with only the counts at the
 cuts, the match would exist and the stretch would not be one episode). -/
 theorem thaw_no_match : ¬ Nonempty (CallWitnessMatch C hist₂ wThaw) :=
   stretch_no_match wThaw wThaw_coherent wThaw_one
-
-/-- **A grouped wrap**: a segment of two writes from `INT_MIN` across the
-wrap to `INT_MAX` fails `sharedWrites` (at most one write); its steps
-are `Int` differences, `2 ^ 32 - 1`, not modular. -/
-theorem wrap_writes :
-    let seg : List Modification := [⟨Layout.intMin + 1, none⟩, ⟨Layout.intMin, none⟩, ⟨Layout.intMax, none⟩]
-    seg[2]?.map Modification.rc = some Layout.intMax ∧
-      (seg[2]?.map Modification.rc) ≠ (seg[1]?.map fun m => m.rc - 1) ∧ ¬ (2 ≤ 0 + 1) := by
-  decide
 
 end LeanObjectModelTests.ReplayReads

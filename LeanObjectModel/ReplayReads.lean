@@ -31,12 +31,12 @@ What a match supplies, for the call (thread `C.tid`, one incarnation):
   across a block where the address is live on both sides, and the
   modification current there (`modAt`), of the cut's count, not moving
   back across a block;
-- between two shared counts, a block's at most one write
-  (`sharedWrites`): no block of a replay makes two (an increment at a
-  shared, unfrozen count is a checked add, a block for its test and one
-  for its landing; a whole copy with an element there is not an
-  environment primitive, `PrimX.copyArray`'s guard, but an edge writer's
-  steps);
+- between two frozen counts, a block's at most one write
+  (`frozenWrites`): a drop or an unchecked increment leaves a frozen count
+  unchanged (`RC.decRefCold`'s never-freed arm, `RC.incRefN`'s stuck arm),
+  so a block's write there is its one landing; a block between shared,
+  unfrozen counts may make several (a whole drop's cascade), and is not
+  constrained;
 - each call check's record (`record`): its actor, lifetime and amount, its
   test's source of the observed count; each call landing's record: its
   RMW the modification after the pre-cut's, current at the post-cut; a
@@ -87,18 +87,25 @@ incarnation (the actor `⟨C.tid, incarnation⟩`); each address's
 allocation at each cut (its lifetime `⟨a, birth k a⟩`), kept across a
 block where it is live both sides, and the modification current at each
 cut, of the cut's count; across each block the current modification not
-moving back, and, between two shared counts, at most one write
-(`sharedWrites`); each call check's and landing's record.
+moving back, and, between two frozen counts, at most one write
+(`frozenWrites`); each call check's and landing's record.
 
-`sharedWrites` asks a block whose counts before and after are shared to
+`frozenWrites` asks a block whose counts before and after are frozen to
 make at most one write to that count: its post-cut's modification at most
-one past its pre-cut's. No block of a replay makes two. An increment at a
-shared, unfrozen count is a checked add, its test (`PendStepX.staleCheck`)
-and its landing each a block (`CallImage`, `EnvImage`); a whole copy with
-an element at such a count is not a primitive of the environment
-(`PrimX.copyArray`'s guard, EnvStepX.lean, `GState.SharedLive`) but an edge
-writer's steps, each slot's increment one checked add; a whole copy's
-increment of a frozen element is a failed test, no write. -/
+one past its pre-cut's. Only frozen endpoints are constrained: a whole
+drop (`PrimX.decRef`, `PrimX.decRefCold`) may write a surviving shared,
+unfrozen count once per slot of the freed objects, several writes in one
+block. At a frozen count no drop writes (`RC.decRefCold`'s never-freed
+arm, `rc ≤ LEAN_RC_STICKY_DROP`, leaves the count) and no unchecked
+increment does (`RC.incRefN`'s last arm, the count not unstuck), so a
+whole drop's cascade, a whole copy (`PrimX.copyArray`, `PrimX.arrayEnsure`:
+the exclusive branch, `rc = 1`, moves its slots with no increment; the
+shared branch's guard, no unfrozen shared element, `GState.SharedLive`,
+leaves a frozen element's increment a no-op) and a checked add's failed
+test write nothing there; a write at a frozen count is a landing, one per
+block (`CallImage`, `EnvImage`). Under one write per frozen-endpoint
+block, a wrapping write cannot sit between frozen endpoints: a wrap
+changes the count's sign. -/
 structure CallWitnessMatch (C : Context) (h : History) (w : C11Witness) where
   /-- The call's incarnation. -/
   incarnation : Nat
@@ -116,9 +123,9 @@ structure CallWitnessMatch (C : Context) (h : History) (w : C11Witness) where
   modMono : ∀ (k : Nat) (x : Snapshot) (b : Block) (a : Nat) (u v : Cell),
     h.cuts[k]? = some x → h.blocks[k]? = some b → x.live a = some u → b.post.live a = some v →
     modAt k a ≤ modAt (k + 1) a
-  sharedWrites : ∀ (k : Nat) (x : Snapshot) (b : Block) (a : Nat) (u v : Cell),
+  frozenWrites : ∀ (k : Nat) (x : Snapshot) (b : Block) (a : Nat) (u v : Cell),
     h.cuts[k]? = some x → h.blocks[k]? = some b → x.live a = some u → b.post.live a = some v →
-    Shared u.rc → Shared v.rc → modAt (k + 1) a ≤ modAt k a + 1
+    Frozen u.rc → Frozen v.rc → modAt (k + 1) a ≤ modAt k a + 1
   check : ∀ (j : Nat) (b : Block) (r : Int) (t : Ticket), h.blocks[j]? = some b →
     b.call = some (.check r) → b.motion = .opens t →
     ∃ c src, w.checks[record j]? = some c ∧ c.actor = ⟨C.tid, incarnation⟩ ∧
@@ -345,8 +352,7 @@ theorem CallWitnessMatch.frozen_between_aux {C : Context} {h : History} {w : C11
     obtain ⟨b, hbk, rfl⟩ := History.block_of_cut hy
     have hs := link.sameLife (lo + d) x b a u v hx hbk hu hv
     have hm := link.modMono (lo + d) x b a u v hx hbk hu hv
-    have hw := link.sharedWrites (lo + d) x b a u v hx hbk hu hv
-      (EpisodeReplay.frozen_shared hfu) (EpisodeReplay.frozen_shared hfv)
+    have hw := link.frozenWrites (lo + d) x b a u v hx hbk hu hv hfu hfv
     obtain ⟨m, hmm, hmr⟩ := link.cut (lo + d + 1) b.post a v hy hv
     refine ⟨by rw [← Nat.add_assoc, hs, hb], by rw [← Nat.add_assoc]; omega, fun i h1 h2 => ?_⟩
     rw [← Nat.add_assoc] at h2

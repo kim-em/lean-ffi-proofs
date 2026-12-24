@@ -5128,10 +5128,17 @@ and its exit are on main.
     through an explicit premise (`LeanObjectModel/ReplayReads.lean`, not
     trusted). `CallWitnessMatch C h w` matches one replay to one witness:
     the call's incarnation, each cut's counts as modifications of their
-    lifetimes, at most one write per block between two shared counts,
-    and each call check's and landing's record. It is a hypothesis of
-    every result here, not shown to hold for any run: the replay records
-    neither a check's source nor a count's allocation. Proved from it:
+    lifetimes, at most one write per block between two frozen counts
+    (a whole drop may write a shared, unfrozen count several times in
+    one block; at a frozen count a drop or an unchecked increment
+    writes nothing), and each call check's and landing's record. It is
+    a hypothesis of every result here. The tests discharge it for their
+    fixtures, each with a hand-built witness, one of them a run with a
+    whole drop's two-write block
+    (`tests/LeanObjectModelTests/ReplayReadsCascade.lean`). No producer
+    or theorem discharges it for real runs in general, since the replay
+    records neither a check's source nor a count's allocation. Proved
+    from it:
     each call check's observed count is its record's source, a
     modification `Coherent` admits (`Replay.callCheckReadsFrom`); each
     call landing is its record's RMW, from the pre-cut's count to the
