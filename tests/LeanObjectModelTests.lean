@@ -138,3 +138,4 @@ import LeanObjectModelTests.DecNarrowFull
 import LeanObjectModelTests.DecUnshared
 import LeanObjectModelTests.DecWitness
 import LeanObjectModelTests.SelectedPrefix
+import LeanObjectModelTests.GcdGrammar
