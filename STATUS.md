@@ -5033,8 +5033,12 @@ and its exit are on main.
       own edge of the spine (its test of the never-freed band, then its
       `fetch_add`), with the phase recording the drop in flight.
     - OP3-5-TEMP: `TempRunS`'s labelled run over that spine, its drops
-      split, and `TempRunS.boundary_sign` restated or extended for it;
-      it will also deliver TEMPRUNS-WRITERS (below), which is still open.
+      split, and `TempRunS.boundary_sign` restated or extended for it:
+      the interface and sign theorem (`TempRunOn`,
+      `TempRunOn.boundary_sign`). TEMPRUNS-WRITERS (below) stays open
+      after it.
+    - OP3-5-WRITERS: the excluded calls embedded as `TempRunOn` runs;
+      its exit condition is TEMPRUNS-WRITERS', which it closes.
     - RELAXRF-DROP: the stale-read drop tests; waits on decision 53.
     - OP3-5-DEL: the call's own deletion (split deletion's start,
       `OwnDelStart`, and DROPFREES-DOMAIN), its ledgers compared with
@@ -5178,15 +5182,22 @@ and its exit are on main.
   `lean_big_int64_to_int`, 1508-1514; `lean_intN_of_big_int`,
   1526-1544) reach Lean code that builds no object array but the
   parser's; `ByteArray.replicate` is the C `lean_byte_array_replicate`
-  (`Init/Data/ByteArray/Extra.lean:76`). Exit condition: the excluded
-  calls representable at `cw ≠ ⊥` (the call's fill a writer of the
-  call's, `GRunS.Seq` from its start), and `TempRunS.boundary_sign`
-  restated or extended for them, with an ownership-provenance invariant
-  for the call embeddings: each reference to `a` put in a tracked holder
-  comes from a logged retain, including when operand slots alias, and
-  any reference acquired for a shared result stays outside those
-  holders (so a holder's references to `a` are all temporaries, as
-  `TempRunOn`'s accounting takes them). Re-check trigger: the modelled runtime
+  (`Init/Data/ByteArray/Extra.lean:76`). Exit condition: each excluded
+  call embedded as a `TempRunOn` run over the writer-aware spine
+  (`GRunS.SeqOn`) from its entry, its fill attributed as a writer of the
+  call's at the fill's start, and `TempRunOn.boundary_sign` applied at
+  its closed log; with an ownership-provenance invariant for the call
+  embeddings: each reference to `a` put in a tracked holder comes from a
+  logged retain, including when operand slots alias, and any reference
+  acquired for a shared result stays outside those holders (so the
+  embedding's attribution is all-temporary, as `TempRunOn`'s accounting
+  takes a holder's references, e.g. both of `lean_nat_gcd a a`'s operand
+  retains logged before its loop pair stores them); and the gcd loop's
+  in-place reuse of its exclusive pair (`(0, a)` from the division
+  reused as `(b, a)`) modelled as a retire to raw storage, an
+  initialisation of the changed slot and an adoption at the same
+  address, which the existing labels cover (one `OwnStepS.update` of
+  the holder has no label). Re-check trigger: the modelled runtime
   version moving past v4.38.0-rc1 (the survey is pinned to it).
   In progress inside OP3-5-TEMP (owner: Interference): the labelled run
   over `GRunS.SeqOn` (`TempRunOn`), with an instance at a trivial phase
@@ -5199,11 +5210,17 @@ and its exit are on main.
   are embedded. `TempRunS`' runs
   embed (`TempRunS.toScalarRun`) and a segment of the call's own steps
   labelled by the scalar fill is a scalar `TempRunOn` run
-  (`TempRunOn.scalarFill`). Not yet: the excluded calls represented
-  (the big-number calls and `toDecimal`'s split path as `TempRunOn`
-  runs). TEMPRUNS-WRITERS
-  closes when OP3-5-TEMP meets that exit condition. Milestone 5 is not
-  complete until TEMPRUNS-WRITERS closes it.
+  (`TempRunOn.scalarFill`). OP3-5-TEMP delivers the interface and sign
+  theorem only: the excluded calls are not yet represented (the
+  big-number calls and `toDecimal`'s split path as `TempRunOn` runs),
+  so TEMPRUNS-WRITERS stays open after it, and closes with OP3-5-WRITERS
+  (owner: Interference), the next PR, when that exit condition is met.
+  The 13 trusted definitions need no change for it: a labelling of
+  `toDecimal`'s split path at `10^3999` (the borrowed retain's check and
+  landing, `own` for the division's and the chunks' private work, its
+  drop of `a` an `atomic` `dec`, each padding fill `ScalarFillLab`'s
+  start, stores and finish with no events) uses the existing arms.
+  Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
 - TEMPRUNS-SPARE (owner: Interference). A coverage gap, not a
   soundness gap: `TempRunS` cannot label a whole drop of a reference to
   `a` the call holds beyond its open temporaries **as spare**, with the

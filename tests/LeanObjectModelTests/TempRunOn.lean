@@ -648,10 +648,11 @@ end Spare
 
 /-! ## A genuine holder transferred: no label
 
-`BigTempStoredChild`'s entry (`u₁`): the call holds `C` (`0x80`)
-exclusively, at the count 1, its one field the box `0x40`, the tracked
-argument. The call's store (`storeStep`, an `OwnStep` at any reader the
-view encodes, `wfd`) adopts `P₂`, whose fields are the box and `C`: it
+`BigTempStoredChild`'s state before the store, after the retain
+(`u₁`): the call holds `C` (`0x80`) exclusively, at the count 1, its one
+field the box `0x40`, the tracked argument. The call's store
+(`storeStep`, an `OwnStep` at any reader `rd` with `Vd.WF A rd`, one of
+which exists, `wfd`) adopts `P₂`, whose fields are the box and `C`: it
 consumes the call's reference to `C` without freeing it. With `C` a
 holder of the accounting, no arm labels that edge: `own` and `store`
 consume no holder's reference, `retire` and `dropStored` free the one

@@ -186,8 +186,9 @@ label family `WrLab`. Each arm labels the same edge (`W`, the phases, `c`,
   edge of the call's, no temporary retain open, consuming no reference
   to `a` or only spare ones (the open temporaries `t.n` still among the
   call's after it, `c a + t.n ≤ s.mine a`: at `c a = 0` the accounting's
-  own bound, else a whole drop of a reference the call holds beyond its
-  temporaries, which logs nothing) and none to a holder,
+  own bound, else the edge spends direct references the call holds
+  beyond its temporaries without logging, a whole drop of one for
+  example) and none to a holder,
   producing none to a holder, and leaving the holders' heap entries as
   they are; the accounting and log unchanged. A
   writer settlement or landing changes its record (`WriterEdge`), so it is
