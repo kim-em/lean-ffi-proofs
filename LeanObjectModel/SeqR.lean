@@ -440,8 +440,10 @@ theorem SeqR.open_progress {o : Obj} (t : Bool) (bound : tid < threadBound)
 /-- **The nonfinal landing is available as a step of `SeqR`** at an open
 cut: the record's reference the threads' (`1 ≤ held a`), the target off
 the deletion list, and `OwnRel`'s landing premises, the count update
-supplied. No premise on the call's markings or writers: the certificate
-gives both (`OpenCert.idle`, `OpenCert.noCheck`). -/
+supplied. No premise on the call's markings, increment checks or writers:
+the certificate gives that the call marks nothing (`OpenCert.idle`) and has
+no increment check in flight (`OpenCert.noCheck`), and the landing erases
+the record, so it changes the operations in flight (`seqWriter`). -/
 theorem SeqR.land_progress {o : Obj} {V' : AllocView} {rd' : ByteReader}
     (cert : OpenCert A Ψ Q₀ Q P tid hf W s (.rel a rcT t)) (heldA : 1 ≤ s.g.held a)
     (notD : a ∉ s.g.D) (obj : s.g.V.heap a = some o) (lo : Layout.rcStuckSt < o.1.rc)
@@ -537,8 +539,8 @@ theorem SeqR.disc {W : List Nat} {φ φₑ : PhaseR} {s : RunState} {tr : List R
   | own step _ _ _ _ ih => exact ih (SeqR.own_disc step hd hQ₀ hM)
   | env step _ _ ih => exact ih (hd.otherStepT step)
 
-/-- **`SeqR` keeps `DisciplineS` at every state**, each at the index it
-reaches there. -/
+/-- **`SeqR` keeps `DisciplineS` at every state**, at some writer index
+(the proof carries the one the witness reaches there). -/
 theorem SeqR.disc_all {W : List Nat} {φ φₑ : PhaseR} {s : RunState} {tr : List RunStep}
     (h : SeqR A Ψ Q₀ Q P tid hf W φ s tr φₑ) (hd : DisciplineS Q P hf W s)
     (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
