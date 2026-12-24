@@ -11,9 +11,10 @@ decimal printing (docs/TRUST.md). A grammar's docstrings cite the runtime
 source by `file:line` or `file:first-last`, the file by its name or a path
 suffix (`Big/Div.lean`): a citation with a directory names the one
 canonical file with that suffix (`PATHS`), a bare name its file in
-`BARE`. scripts/runtime_audit.pins pins each
-cited range: its site name, origin, path in the Lean repository, lines,
-and the SHA-256 of those lines at the pinned commit. This check fails
+`BARE`. scripts/runtime_audit.pins pins ranges, each row a site name,
+origin, path in the Lean repository, lines, and the SHA-256 of those
+lines at the pinned commit; only the rows are hashed, and a citation is
+covered by the digest of the pinned range it lies in. This check fails
 closed:
 
 - `LOM_LEAN4_SRC` must name a git checkout of leanprover/lean4 holding the
@@ -313,6 +314,7 @@ def self_test(root):
         print('runtime audit self-test: the tree itself fails:'); print('\n'.join(base)); return 1
     pins0 = open(os.path.join(root, PINS)).read()
     gram0 = open(os.path.join(root, GRAMMAR)).read()
+    tc0 = open(os.path.join(root, 'lean-toolchain')).read().strip()
     rows = [l for l in pins0.split('\n') if l.startswith('dec.')]
     r0 = rows[0].split()
 
@@ -335,7 +337,7 @@ def self_test(root):
         ('a citation of a file of no canonical path', pins0, gram0 + '\n-- Other.c:1-2\n', 'no canonical path'),
         ('an unknown origin', edit_row(0, 1, 'elsewhere'), gram0, 'unknown origin'),
         ('a review line naming another commit',
-         re.sub(r'(?m)^review .*$', 'review leanprover/lean4:v4.38.0-rc1 ' + '1' * 40 + ' x', pins0),
+         re.sub(r'(?m)^review .*$', 'review ' + tc0 + ' ' + '1' * 40 + ' x', pins0),
          gram0, 'without a recorded review'),
         ('a short commit', re.sub(r'(?m)^commit (\w+)$', 'commit 4b0b4e96', pins0), gram0, 'not a full SHA'),
         ('another toolchain', re.sub(r'(?m)^toolchain .*$', 'toolchain leanprover/lean4:v0', pins0), gram0,

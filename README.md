@@ -231,9 +231,11 @@ time and requires the check to fail.
 
 `LeanObjectModel/DecGrammar.lean` is a trusted reading of the runtime's
 decimal printing, citing the Lean, C and C++ sources by line.
-`scripts/runtime_audit.py` reads each cited range from the commit pinned in
-`scripts/runtime_audit.pins`, with `git show COMMIT:PATH`, and requires the
-range's text to match the row's digest. It also requires each pinned range of
+`scripts/runtime_audit.py` reads each pinned row's range from the commit
+pinned in `scripts/runtime_audit.pins`, with `git show COMMIT:PATH`, and
+requires the range's text to match the row's digest; only pinned rows are
+hashed, and a citation is covered by the digest of the pinned range it lies
+in (`Div.lean:380` by the row for `344-383`). It also requires each pinned range of
 the Lean sources and `lean.h` to equal the installed toolchain's copy of it, every citation to lie in a pinned range of its own
 grammar's sites (the script's `GRAMMARS`, by site prefix: `dec.`) in the one
 file its name stands for (a bare name the script's `CANON`, a path suffix such
