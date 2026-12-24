@@ -650,6 +650,30 @@ LedgerClean
   # OPSPLIT 3, OP3-5-TEMP's proof devices, TempRunOnSign.lean
   PrefixNonneg
   TempRunOn.Good
+  # OPSPLIT 3, OP3-5-WRITERS-DEC: the sequencing spine's layout with exempt arrays and the call's exclusive objects, proof devices, SeqWF.lean
+  RunState.LaidE
+  CallExcl
+  # OPSPLIT 3, OP3-5-WRITERS-DEC: the decimal split path's embedding, proof devices and conclusions' shapes, DecEmbed.lean
+  DecCursor.exempt
+  DecLaid
+  DecCutWF
+  DecAct.ev
+  DecStepEv
+  DecProv
+  DecEmbedded
+  DecSign
+  DecAct.weight
+  DecEv.weight
+  decWordW
+  decEvsW
+  DecLandOK
+  DecFillOK
+  DecProvOn
+  decPairS
+  decTemp
+  DecRelInv
+  DecRetTok
+  DecInv
   # OPSPLIT 3, REPLAY-READS: the replay-witness correspondence, a premise, ReplayReads.lean
   EpisodeReplay.CallWitnessMatch
   EpisodeReplay.CallWitnessMatch.actor
