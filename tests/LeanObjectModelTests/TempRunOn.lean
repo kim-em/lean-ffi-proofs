@@ -51,6 +51,17 @@ import LeanObjectModelTests.TempRunS
   `-2`, another thread's drop, the final at `-1`), labelled from one open
   temporary of the box: a `TempRunOn` run whose log is the single
   `.dec (-2)`, the landing's fragment empty.
+- **The `own` arm's spare references** (`spare_own₀`, `spare_own₁`,
+  `temp_not_own`, `holder_no_label`): `SeqR`'s `W7` drop of the call's
+  reference to the box is an `own` edge with no open temporary and with
+  one open beside the dropped one; with the call's one reference an open
+  temporary, every label of it logs; with the box a holder, it has no
+  label.
+- **The scalar fill as a closed run** (`segF`, `runF`, `cutF`, `signF`):
+  the concrete fill's three steps as a `GRunS.SeqOn` segment of the
+  call's own steps, labelled through `TempRunOn.scalarFill`; at the cut
+  after the store no slot owed, and the sign from the discipline at its
+  start, the residue empty.
 -/
 
 namespace LeanObjectModelTests.TempRunOn
@@ -437,20 +448,21 @@ theorem callW_z : gE₀.callW [] gZ₁ = [0x100] := by
   simp [GState.callW, GState.writers, gE₀, gZ₁, PendingOp.writer?, W0]
 
 /-- **The one-slot fill's three steps are scalar fill labels**, the
-tracked argument `0x300` and no holder: its start from no writer of the
+tracked argument any but the destination and no holder: its start from no writer of the
 call's, its store and its finish at the index `[0x100]`. -/
-theorem scalar_labels (s₀ s₁ s₂ s₃ : RunState) (h₀ : s₀.g = gE₀) (h₁ : s₁.g = gF₁)
+theorem scalar_labels {a : Nat} (ha : (0x100 : Nat) ≠ a) (s₀ s₁ s₂ s₃ : RunState) (h₀ : s₀.g = gE₀)
+    (h₁ : s₁.g = gF₁)
     (h₂ : s₂.g = gF₂) (h₃ : s₃.g = gF₃) (ht : t.S = []) :
-    ScalarFillLab A 0x300 [] φ (fun _ => 0) (fun _ => 0) s₀ s₁ φ' t t [] ∧
-      ScalarFillLab A 0x300 [0x100] φ (fun q => if Ws.movesIn 1 && q == 1 then 1 else 0)
+    ScalarFillLab A a [] φ (fun _ => 0) (fun _ => 0) s₀ s₁ φ' t t [] ∧
+      ScalarFillLab A a [0x100] φ (fun q => if Ws.movesIn 1 && q == 1 then 1 else 0)
         (fun _ => 0) s₁ s₂ φ' t t [] ∧
-      ScalarFillLab A 0x300 [0x100] φ (fun _ => 0) (fun _ => 0) s₂ s₃ φ' t t [] := by
-  refine ⟨⟨rfl, rfl, h₀ ▸ h₁ ▸ start_s, Ws, 1, rfl, by decide, rfl, by decide, by simp [ht],
+      ScalarFillLab A a [0x100] φ (fun _ => 0) (fun _ => 0) s₂ s₃ φ' t t [] := by
+  refine ⟨⟨rfl, rfl, h₀ ▸ h₁ ▸ start_s, Ws, 1, rfl, by decide, rfl, ha, by simp [ht],
       .inl ⟨rfl, by rw [h₀, h₁, callW_s]; exact List.mem_singleton_self _, by rw [h₀, h₁]; rfl⟩⟩,
-    ⟨rfl, rfl, h₁ ▸ h₂ ▸ store_s, Ws, 1, rfl, by decide, rfl, by decide, by simp [ht],
+    ⟨rfl, rfl, h₁ ▸ h₂ ▸ store_s, Ws, 1, rfl, by decide, rfl, ha, by simp [ht],
       .inr (.inl ⟨by rw [h₁]; exact List.mem_singleton_self _, List.mem_singleton_self _,
         by decide, by rw [h₁, h₂]; rfl⟩)⟩,
-    ⟨rfl, rfl, h₂ ▸ h₃ ▸ finish_s, Ws.stored 1, 1, rfl, by decide, rfl, by decide, by simp [ht],
+    ⟨rfl, rfl, h₂ ▸ h₃ ▸ finish_s, Ws.stored 1, 1, rfl, by decide, rfl, ha, by simp [ht],
       .inr (.inr ⟨by rw [h₂]; exact List.mem_singleton_self _, List.mem_singleton_self _, rfl,
         by rw [h₂, h₃]; rfl⟩)⟩⟩
 
@@ -534,5 +546,394 @@ theorem sign_fD : ∃ Lrest, fD.L.Perm (Lrest ++ [.skippedInc 0x40, .skippedDrop
   simpa [RunStep.last, r] using hI
 
 end RunFD
+
+/-! ## The `own` arm's spare references
+
+`SeqR`'s `W7` drop of the call's reference to the box at `-4`
+(`own_W`, `v₁` to `v₂`): with no open temporary, an `own` edge (a spare
+reference dropped, nothing logged); with the call holding one more, one
+of them an open temporary, still an `own` edge; with the call's one
+reference an open temporary, no `own` edge, and no label logs nothing:
+the drop of a temporary is logged. With the box a holder of the tracked
+argument, no label at all: the edge consumes a holder. -/
+
+section Spare
+
+open LeanObjectModelTests.SeqR (hf Q0)
+open LeanObjectModelTests.SeqR.W7 (v₁ v₂ own_W dec_W inv₁)
+open LeanObjectModelTests.SeqR.T13 (heapx_none)
+open LeanObjectModelTests.OwnRel (g st)
+open LeanObjectModelTests.GetSplit (Vw gx countWord_Vw gx_extent lw setRc_Vw rdR)
+open LeanObjectModelTests.RelySteps (setRcBytes)
+open LeanObjectModelTests.GlobalInv (heldOf globalCount_of_check)
+
+theorem nw_W : ¬ WriterEdge 0 [] v₁ v₂ :=
+  WriterEdge.not_of_writers rfl fun _ h => by cases h
+
+/-- **A spare drop at no open temporary is an `own` edge**: the call's
+one reference to the box, none of its temporaries. -/
+theorem spare_own₀ :
+    TempLabel A [] Q0 Q0 0 hf 0x40 Unit Unit relOfUnit (ScalarFillLab A) [] () (single 0x40)
+      (fun _ => 0) v₁ v₂ () ⟨0, [], false, ()⟩ ⟨0, [], false, ()⟩ [] :=
+  .own rfl rfl nw_W (by exact own_W) (.inr (by decide)) rfl (fun _ h => nomatch h)
+
+/-- The call holding two references, the record in flight. -/
+def u₁ : RunState := { v₁ with mine := heldOf [(0x40, 2)] }
+
+/-- After its drop of one. -/
+def u₂ : RunState := { v₂ with mine := heldOf [(0x40, 1)] }
+
+theorem own_u {cw : Nat → Prop} [DecidablePred cw] :
+    OwnStepS A [] Q0 Q0 0 cw hf (single 0x40) (fun _ => 0) u₁ u₂ := by
+  have hp := PrimX.decRefLive (A := A) (s := u₁.g) (a := 0x40) (o := RelySteps.box (-4))
+    (rc' := -3) (show 1 ≤ heldOf [(0x40, 3)] 0x40 by decide) rfl (by decide)
+    (countWord_Vw (-4) gx gx_extent (by unfold RcRange; decide)) dec_W
+  have hL : (u₁.g.L ++ if (rawCount (RelySteps.box (-4)).1.rc).isSome ∧
+      (-3 : Int) = (RelySteps.box (-4)).1.rc then [InFlight.skippedDrop 0x40] else []) = [] := by
+    show ([] : List InFlight) ++ _ = []; decide
+  rw [hL] at hp
+  obtain ⟨o, rc', ho, hdec, hG⟩ := GlobalInv.decRefLive inv₁ (a := 0x40)
+    (show 1 ≤ heldOf [(0x40, 3)] 0x40 by decide) dec_W
+  have e : some (RelySteps.box (-4)) = some o := ho
+  cases e
+  rw [show decRef (RelySteps.box (-4)).1.rc = some (-3) by decide] at hdec
+  cases hdec
+  have hL₁ : (v₁.g.L ++ if (rawCount (RelySteps.box (-4)).1.rc).isSome ∧
+      (-3 : Int) = (RelySteps.box (-4)).1.rc then [InFlight.skippedDrop 0x40] else []) = [] := hL
+  rw [hL₁] at hG
+  refine .prim ⟨hp, rfl, rfl, hG, rfl, rfl, rfl, rfl, rfl⟩ (fun _ _ h => h.elim)
+    (fun q => by
+      by_cases h : q = 0x40
+      · subst h; decide
+      · simp [single, h])
+    (funext fun q => by
+      show heldOf [(0x40, 1)] q = heldOf [(0x40, 2)] q + 0 - single 0x40 q
+      by_cases h : q = 0x40
+      · subst h; decide
+      · simp [heldOf, List.lookup, single, h, beq_false_of_ne h])
+    (fun x hx => ?_) rfl rfl (GState.callIdle_nil rfl)
+  rcases hx with hx | hx
+  · by_cases e : x = 0x40
+    · subst e; exact .inr (.root (.inl (by decide)))
+    · refine absurd ?_ hx
+      show (Vw (-3) gx).heap x = (Vw (-4) gx).heap x
+      rw [← setRc_Vw (-4) (-3) gx]; simp [LeanHeap.setRc, e]
+  · exact absurd hx (Nat.lt_irrefl 0)
+
+/-- **A spare drop beside an open temporary is an `own` edge**: two of the
+call's references, one its open temporary, the other dropped. -/
+theorem spare_own₁ :
+    TempLabel A [] Q0 Q0 0 hf 0x40 Unit Unit relOfUnit (ScalarFillLab A) [] () (single 0x40)
+      (fun _ => 0) u₁ u₂ () ⟨1, [], false, ()⟩ ⟨1, [], false, ()⟩ [] :=
+  .own rfl rfl (WriterEdge.not_of_writers rfl fun _ h => by cases h) (by exact own_u)
+    (.inr (by decide)) rfl (fun _ h => nomatch h)
+
+/-- The fresh object `W7`'s drop cannot have allocated. -/
+theorem W_no_alloc {q : Nat} (h : v₁.g.V.heap q = none) : v₂.g.V.heap q = none := by
+  have h1 : q ≠ 0x40 := fun e => by subst e; cases h
+  have h2 : q ≠ 0x100 := fun e => by subst e; cases h
+  exact heapx_none h1 h2
+
+/-- **The drop of the call's one reference, an open temporary, is no
+`own` edge, and no label of it logs nothing**: it is the temporary's
+logged drop. -/
+theorem temp_not_own {t t' : TempPh Unit} {ev : List TempEv} (ht : t = ⟨1, [], false, ()⟩)
+    (h : TempLabel A [] Q0 Q0 0 hf 0x40 Unit Unit relOfUnit (ScalarFillLab A) [] () (single 0x40)
+      (fun _ => 0) v₁ v₂ () t t' ev) : ev ≠ [] := by
+  cases h with
+  | atomic _ _ _ hat =>
+    cases hat with
+    | incImm _ _ hc => exact absurd (hc 0x40) (by decide)
+    | incCheck _ _ hp => exact absurd hp (by simp [v₁, v₂])
+    | incLand => cases ht
+    | incStale _ _ hc => exact absurd (hc 0x40) (by decide)
+    | dec => exact List.cons_ne_nil _ _
+    | store _ _ _ hq0 hq1 => rw [W_no_alloc hq0] at hq1; cases hq1
+    | retire _ hq => cases ht; cases hq
+    | dropStored _ hq => cases ht; cases hq
+  | own _ _ _ _ hca => subst ht; exact absurd hca (by decide)
+  | writer _ _ hwe => exact absurd hwe nw_W
+  | relCheck _ _ h' => cases h'
+  | relLand h' => cases h'
+
+/-- **With the box a holder of the tracked argument, the drop has no
+label**: no arm consumes a holder's reference but `retire` and
+`dropStored`, which free it. -/
+theorem holder_no_label {t t' : TempPh Unit} {ev : List TempEv} (ht : t = ⟨0, [0x40], false, ()⟩)
+    (h : TempLabel A [] Q0 Q0 0 hf 0x80 Unit Unit relOfUnit (ScalarFillLab A) [] () (single 0x40)
+      (fun _ => 0) v₁ v₂ () t t' ev) : False := by
+  cases h with
+  | atomic _ _ _ hat =>
+    cases hat with
+    | incImm _ _ hc => exact absurd (hc 0x40) (by decide)
+    | incCheck _ _ hp => exact absurd hp (by simp [v₁, v₂])
+    | incLand => cases ht
+    | incStale _ _ hc => exact absurd (hc 0x40) (by decide)
+    | dec => cases ht
+    | store _ _ _ hq0 hq1 => rw [W_no_alloc hq0] at hq1; cases hq1
+    | retire _ hq _ _ hn => cases ht; cases List.mem_singleton.mp hq; exact absurd hn (by simp [v₂, Vw, lw, LeanHeap.ofList, List.lookup])
+    | dropStored _ hq _ _ _ hn =>
+      cases ht; cases List.mem_singleton.mp hq; exact absurd hn (by simp [v₂, Vw, lw, LeanHeap.ofList, List.lookup])
+  | own _ _ _ _ _ _ hfr =>
+    subst ht; exact absurd (hfr 0x40 (List.mem_singleton_self _)).1 (by decide)
+  | writer _ _ hwe => exact absurd hwe nw_W
+  | relCheck _ _ h' => cases h'
+  | relLand h' => cases h'
+
+end Spare
+
+/-! ## The scalar fill as a closed run, every premise discharged
+
+The scalar fill of `ScalarFill` (`Ws`, start, store, finish) as the
+call's own steps, the other thread's shared empty array `0x500` the
+tracked argument, protected and held by the caller: a `GRunS.SeqOn`
+segment of `GRunS.seqOwn` steps and scalar fill labels, labelled by
+`TempRunOn.scalarFill`; at the cut after the store, the fill's
+destination in the index, the invariant holds with `E = []`
+(`scalar_cut`), and at its end the sign (`scalar_sign`, through
+`TempRunOn.boundary_sign`) from the discipline at its start. -/
+
+section ScalarRun
+
+open LeanObjectModelTests.OP3Writers (gE₀ lE VE hlE mineE mineE_eq own_of)
+open LeanObjectModelTests.PendingEdge (R₀)
+open LeanObjectModelTests.GlobalInv (heldOf globalCount_of_check)
+
+/-- The tracked argument: the shared empty array. -/
+private abbrev Qs : Nat → Prop := (· = 0x500)
+
+/-- The caller's one reference to it. -/
+def hfs : Nat → Nat := heldOf [(0x500, 1)]
+
+private abbrev Pf : Nat → Prop := fun _ => False
+
+/-- The call's references: the array, the leaf; after the start the
+array parked. -/
+def mineF : Nat → Nat := heldOf [(0x300, 1)]
+
+def sF₀ : RunState := ⟨gE₀, mineE, fun _ => False, fun _ => False⟩
+def sF₁ : RunState := ⟨gF₁, mineF, fun _ => False, fun _ => False⟩
+def sF₂ : RunState := ⟨gF₂, mineF, fun _ => False, fun _ => False⟩
+def sF₃ : RunState := ⟨gF₃, mineE, fun _ => False, fun _ => False⟩
+
+theorem leF (q : Nat) : sF₀.mine q + hfs q ≤ sF₀.g.held q := by
+  rw [show sF₀.mine q = mineE q from rfl, mineE_eq]
+  by_cases a : q = 0x100
+  · subst a; decide
+  by_cases b : q = 0x300
+  · subst b; decide
+  by_cases c : q = 0x500
+  · subst c; decide
+  simp [hfs, sF₀, gE₀, hlE, heldOf, List.lookup, a, b, beq_false_of_ne a, beq_false_of_ne b,
+    beq_false_of_ne c]
+
+/-- **The discipline at the fill's start**: the call holds the fresh
+array and the leaf, the caller the shared array, protected. -/
+theorem discF : Discipline Qs hfs sF₀ where
+  inv := ⟨globalCount_of_check (l := lE) (hl := hlE) (L := []) (D := []) (by decide),
+    fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl leF
+  committed := RunState.committed_of_nil rfl leF
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList lE
+  threadLocal := RunState.threadLocal_of_ofList lE
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  retained a _ ha _ _ := by subst ha; exact .root (by decide)
+  owned a o ha ho h := by
+    subst ha
+    rw [show sF₀.g.V.heap 0x500 = some (⟨-1, 0, 0, Layout.tagArray⟩, .array 1 []) from rfl] at ho
+    cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [sF₀, gE₀])
+  pendingEdge := .of_nil rfl fun _ _ => by simp [sF₀, gE₀]
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => h.elim, fun _ h => by rcases h with h | h <;> exact h.elim⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+variable {cw : Nat → Prop} [DecidablePred cw]
+
+theorem parkF₀ (q : Nat) : gE₀.callPark cw q = 0 := by
+  simp [GState.callPark, GState.writers, gE₀]
+
+theorem parkF₁ (hcw : ∀ d, cw d ↔ d = 0x100) (q : Nat) :
+    gF₁.callPark cw q = if q = 0x100 then 1 else 0 := by
+  simp [GState.callPark, GState.writers, gF₁, PendingOp.writer?, Ws, EdgeWriter.parked, IsScalar, hcw]
+
+theorem parkF₂ (hcw : ∀ d, cw d ↔ d = 0x100) (q : Nat) :
+    gF₂.callPark cw q = if q = 0x100 then 1 else 0 := by
+  simp [GState.callPark, GState.writers, gF₂, gF₁, PendingOp.writer?, Ws, EdgeWriter.parked,
+    EdgeWriter.stored, EdgeWriter.owes, EdgeWriter.movesIn, IsScalar, hcw]
+
+theorem parkF₃ (q : Nat) : gF₃.callPark cw q = 0 := by
+  simp [GState.callPark, GState.writers, gF₃]
+
+theorem mineF_eq (q : Nat) : mineF q = if q = 0x300 then 1 else 0 := by
+  by_cases b : q = 0x300
+  · subst b; decide
+  simp [mineF, heldOf, List.lookup, beq_false_of_ne b, b]
+
+theorem own_startF (hcw : ∀ d, cw d ↔ d = 0x100) :
+    OwnStepS A [] Qs Qs 1 cw hfs (fun _ => 0) (fun _ => 0) sF₀ sF₁ :=
+  .writer start_s (own_of hcw fun op hop => by
+      simp only [sF₀, sF₁, gE₀, gF₁, List.nil_append, List.mem_singleton] at hop
+      exact ⟨_, hop, rfl⟩)
+    (fun q => by
+      show 0 + gF₁.callPark _ q ≤ mineE q + gE₀.callPark _ q + 0
+      rw [parkF₁ hcw, parkF₀, mineE_eq]; omega)
+    (fun w hw _ h => by
+      obtain rfl : w = Ws := by simpa [sF₁, gF₁, GState.writers, PendingOp.writer?] using hw
+      exact absurd h (by decide))
+    (fun w _ hw _ _ _ => by
+      obtain rfl : w = Ws := by simpa [sF₁, gF₁] using hw
+      exact ⟨R₀.1, rfl, rfl⟩)
+    (funext fun q => by
+      show mineF q = mineE q + gE₀.callPark _ q + 0 - 0 - gF₁.callPark _ q
+      rw [parkF₁ hcw, parkF₀, mineE_eq, mineF_eq]; split <;> split <;> omega)
+    (fun _ h => by
+      rcases h with h | h
+      · exact absurd rfl h
+      · exact absurd h (Nat.lt_irrefl 0))
+    (fun _ _ _ _ _ => rfl) rfl rfl (GState.callIdle_nil rfl)
+
+theorem own_storeF (hcw : ∀ d, cw d ↔ d = 0x100) :
+    OwnStepS A [] Qs Qs 1 cw hfs (fun q => if Ws.movesIn 1 && q == 1 then 1 else 0) (fun _ => 0)
+      sF₁ sF₂ :=
+  .writer store_s (own_of hcw fun op hop => by
+      simp only [sF₁, sF₂, gF₁, gF₂, List.cons_append, List.nil_append, List.mem_cons,
+        List.not_mem_nil, or_false] at hop
+      rcases hop with rfl | rfl
+      · exact ⟨_, rfl, rfl⟩
+      · exact ⟨_, rfl, rfl⟩)
+    (fun q => by
+      show (if Ws.movesIn 1 && q == 1 then 1 else 0) + gF₂.callPark _ q ≤
+        mineF q + gF₁.callPark _ q + 0
+      rw [parkF₁ hcw, parkF₂ hcw]
+      simp [EdgeWriter.movesIn, Ws, IsScalar])
+    (fun w hw _ h => by
+      obtain rfl : w = Ws.stored 1 := by simpa [sF₂, gF₂, GState.writers, PendingOp.writer?] using hw
+      exact absurd h (by decide))
+    (fun w _ hw _ hc _ => by
+      obtain rfl : w = Ws.stored 1 := by simpa [sF₂, gF₂] using hw
+      exact absurd hc (by decide))
+    (funext fun q => by
+      show mineF q = mineF q + gF₁.callPark _ q + 0 - (if Ws.movesIn 1 && q == 1 then 1 else 0) -
+        gF₂.callPark _ q
+      rw [parkF₁ hcw, parkF₂ hcw]
+      simp [EdgeWriter.movesIn, Ws, IsScalar])
+    (fun x h => by
+      rcases h with h | h
+      · by_cases e : x = 0x100
+        · subst e
+          exact .inr (.inr ⟨Ws, List.mem_singleton_self _, (hcw _).2 rfl, .root (.inl (by decide))⟩)
+        · exact absurd (by simp [sF₂, gF₂, sF₁, gF₁, gE₀, LeanHeap.set, e]) h
+      · exact absurd h (by simp))
+    (fun x _ hx _ _ => by
+      subst hx; simp [sF₂, gF₂, sF₁, gF₁, gE₀, LeanHeap.set]) rfl rfl (GState.callIdle_nil rfl)
+
+theorem own_finishF (hcw : ∀ d, cw d ↔ d = 0x100) :
+    OwnStepS A [] Qs Qs 1 cw hfs (fun _ => 0) (fun _ => 0) sF₂ sF₃ :=
+  .writer finish_s (own_of hcw fun op hop => by
+      simp only [sF₂, sF₃, gF₂, gF₃, List.append_nil, List.mem_singleton] at hop
+      exact ⟨_, hop, rfl⟩)
+    (fun q => by
+      show 0 + gF₃.callPark _ q ≤ mineF q + gF₂.callPark _ q + 0
+      rw [parkF₂ hcw, parkF₃]; omega)
+    (fun _ h => by simp [GState.writers, sF₃, gF₃] at h)
+    (fun _ _ hw => by simp [sF₃, gF₃] at hw)
+    (funext fun q => by
+      show mineE q = mineF q + gF₂.callPark _ q + 0 - 0 - gF₃.callPark _ q
+      rw [parkF₂ hcw, parkF₃, mineE_eq, mineF_eq]; split <;> split <;> omega)
+    (fun _ h => by
+      rcases h with h | h
+      · exact absurd rfl h
+      · exact absurd h (Nat.lt_irrefl 0))
+    (fun _ _ _ _ _ => rfl) rfl rfl (GState.callIdle_nil rfl)
+
+theorem callW_F₁ : gE₀.callW [] gF₁ = [0x100] := callW_s
+theorem callW_F₂ : gF₁.callW [0x100] gF₂ = [0x100] := by decide
+theorem callW_F₃ : gF₂.callW [0x100] gF₃ = [] := by decide
+
+/-- The fill's trace. -/
+def trF : List RunStep :=
+  [⟨true, fun _ => 0, fun _ => 0, sF₁⟩,
+    ⟨true, fun q => if Ws.movesIn 1 && q == 1 then 1 else 0, fun _ => 0, sF₂⟩,
+    ⟨true, fun _ => 0, fun _ => 0, sF₃⟩]
+
+/-- **The fill as a segment of the spine**: each step the call's own
+(`GRunS.seqOwn`, the writer attributed at its index) and a scalar fill
+label. -/
+theorem segF : GRunS.SeqOn A [] Unit
+    (fun W _ c p s s' _ => GRunS.seqOwn A [] Qs Qs 1 hfs W () c p s s' () ∧
+      ScalarFillLab A 0x500 W () c p s s' () (⟨0, [], false, ()⟩ : TempPh Unit) ⟨0, [], false, ()⟩ [])
+    GRunS.envAny Qs Pf 1 hfs [] () sF₀ trF () := by
+  obtain ⟨l₁, l₂, l₃⟩ := scalar_labels (a := 0x500) (by decide) (φ := ()) (φ' := ())
+    (t := ⟨0, [], false, ()⟩) sF₀ sF₁ sF₂ sF₃ rfl rfl rfl rfl rfl
+  have c₁ : ∀ d, (d ∈ ([] : List Nat) ∨ d ∈ sF₀.g.callW [] sF₁.g) ↔ d = 0x100 := fun d => by
+    show _ ∨ d ∈ gE₀.callW [] gF₁ ↔ _
+    rw [callW_F₁]; simp
+  have c₂ : ∀ d, (d ∈ sF₀.g.callW [] sF₁.g ∨ d ∈ sF₁.g.callW (sF₀.g.callW [] sF₁.g) sF₂.g) ↔
+      d = 0x100 := fun d => by
+    show d ∈ gE₀.callW [] gF₁ ∨ d ∈ gF₁.callW (gE₀.callW [] gF₁) gF₂ ↔ _
+    rw [callW_F₁, callW_F₂]; simp
+  have c₃ : ∀ d, (d ∈ sF₁.g.callW (sF₀.g.callW [] sF₁.g) sF₂.g ∨
+      d ∈ sF₂.g.callW (sF₁.g.callW (sF₀.g.callW [] sF₁.g) sF₂.g) sF₃.g) ↔ d = 0x100 := fun d => by
+    show d ∈ gF₁.callW (gE₀.callW [] gF₁) gF₂ ∨
+      d ∈ gF₂.callW (gF₁.callW (gE₀.callW [] gF₁) gF₂) gF₃ ↔ _
+    rw [callW_F₁, callW_F₂, callW_F₃]; simp
+  have w₁ : sF₀.g.callW [] sF₁.g = [0x100] := callW_F₁
+  have w₂ : sF₁.g.callW (sF₀.g.callW [] sF₁.g) sF₂.g = [0x100] := by
+    rw [w₁]; exact callW_F₂
+  refine .own (φ₁ := ()) ⟨own_startF c₁, l₁⟩ (fun _ h => absurd h (by simp [sF₀, gE₀]))
+    (fun _ => by simp [sF₀, sF₁, gE₀, gF₁]) (fun _ ⟨_, h⟩ => absurd h (by simp [sF₀, gE₀])) ?_
+  refine .own (φ₁ := ()) ⟨own_storeF c₂, by rw [w₁]; exact l₂⟩ (fun _ h => absurd h (by simp [sF₁, gF₁]))
+    (fun _ => by simp [sF₁, sF₂, gF₁, gF₂, Ws, EdgeWriter.stored])
+    (fun _ ⟨_, h⟩ => absurd h (by simp [sF₁, gF₁])) ?_
+  exact .own (φ₁ := ()) ⟨own_finishF c₃, by rw [w₂]; exact l₃⟩ (fun _ h => absurd h (by simp [sF₂, gF₂, gF₁]))
+    (fun _ => by simp [sF₂, sF₃, gF₂, gF₃, gF₁])
+    (fun _ ⟨_, h⟩ => absurd h (by simp [sF₂, gF₂, gF₁])) (.done _ _ _)
+
+/-- **The fill labelled** (`TempRunOn.scalarFill`). -/
+theorem runF : TempRunOn A [] Qs Qs Pf 1 hfs 0x500 Unit (GRunS.seqOwn A [] Qs Qs 1 hfs)
+    GRunS.envAny relOfUnit Unit (ScalarFillLab A) [] ((), ⟨0, [], false, ()⟩, []) sF₀ trF
+    ((), ⟨0, [], false, ()⟩, []) :=
+  TempRunOn.scalarFill rfl segF
+
+/-- **At the interior cut after the store** (`W = [0x100]`, the fill's
+destination in the index): the invariant through `scalar_cut`, no slot
+owed. -/
+theorem cutF : GRunS.endW [] sF₀ (trF.take 2) = [0x100] ∧
+    callWriterEntries (GRunS.endW [] sF₀ (trF.take 2)) (RunStep.last sF₀ (trF.take 2)).g = [] := by
+  have hd : DisciplineS Qs Pf hfs [] sF₀ := DisciplineS.iff_nil.mpr discF
+  obtain ⟨xₘ, h₁, -⟩ := GRunS.SeqOn.append_iff.mp (show TempRunOn A [] Qs Qs Pf 1 hfs 0x500 Unit
+    (GRunS.seqOwn A [] Qs Qs 1 hfs) GRunS.envAny relOfUnit Unit (ScalarFillLab A) []
+    ((), ⟨0, [], false, ()⟩, []) sF₀ (trF.take 2 ++ trF.drop 2) ((), ⟨0, [], false, ()⟩, []) from runF)
+  refine ⟨?_, (scalar_cut (fun _ h => h) (fun _ h hn => absurd h hn) (show Qs 0x500 from rfl) h₁
+    hd).2.1⟩
+  show gF₁.callW (gE₀.callW [] gF₁) gF₂ = _
+  rw [callW_F₁, callW_F₂]
+
+/-- **Its sign, every premise discharged**: an empty log, no slot owed,
+the residue empty. -/
+theorem signF : ∃ Lrest, gF₃.L.Perm Lrest ∧ (gF₃.Inv ↔ GlobalInv gF₃.V gF₃.held Lrest gF₃.D) := by
+  have hd : DisciplineS Qs Pf hfs [] sF₀ := DisciplineS.iff_nil.mpr discF
+  have h0 : tempExcess (([] : List TempEv).map TempEv.kind) = 0 := rfl
+  obtain ⟨-, Lrest, hL, hI⟩ := scalar_sign (fun _ h => h) (fun _ h hn => absurd h hn)
+    (show Qs 0x500 from rfl) (h := runF) (hd := hd) (h0 := h0)
+  simp only [tempEvSkips, List.flatMap_nil, List.append_nil, List.count_nil, Nat.sub_self,
+    List.replicate_zero] at hL hI
+  exact ⟨Lrest, hL, hI⟩
+
+end ScalarRun
 
 end LeanObjectModelTests.TempRunOn
