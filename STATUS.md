@@ -5028,13 +5028,17 @@ and its exit are on main.
     changes; `LeanObjectModel.lean` gains one import, checked by
     `scripts/check_statements.py --umbrella`.
   - The later parts, each owned by Interference, in this order (the
-    first closed, the rest deferred):
+    first two done, the rest deferred):
     - OP3-5-REL (closed: #207, #209, #213): the call's split drop as an
       own edge of the spine (its test of the never-freed band, then its
       `fetch_add`), with the phase recording the drop in flight.
-    - OP3-5-TEMP: `TempRunS`'s labelled run over that spine, its drops
-      split, and `TempRunS.boundary_sign` restated or extended for it;
-      it will also deliver TEMPRUNS-WRITERS (below), which is still open.
+    - OP3-5-TEMP (done: the interface and sign theorem): `TempRunS`'s
+      labelled run over that spine, its drops split, and
+      `TempRunS.boundary_sign` restated or extended for it: the
+      interface and sign theorem (`TempRunOn`, `TempRunOn.boundary_sign`).
+      TEMPRUNS-WRITERS (below) stays open after it.
+    - OP3-5-WRITERS: the excluded calls embedded as `TempRunOn` runs;
+      its exit condition is TEMPRUNS-WRITERS', which it closes.
     - RELAXRF-DROP: the stale-read drop tests; waits on decision 53.
     - OP3-5-DEL: the call's own deletion (split deletion's start,
       `OwnDelStart`, and DROPFREES-DOMAIN), its ledgers compared with
@@ -5076,9 +5080,20 @@ and its exit are on main.
     landings; `SeqR` keeps `DisciplineS` (`SeqR.disc`); along a
     discipline-seeded opening stretch the target stays shared
     (`SeqR.open_shared`). With S1b′, OP3-5-REL is closed (S1b, #207;
-    OP3-5-REL-DISC, #209; the sequenced release, #213). Not yet:
-    OP3-5-TEMP (the labelled run over `SeqR` and the sign theorem for
-    it), then RELAXRF-DROP and OP3-5-DEL.
+    OP3-5-REL-DISC, #209; the sequenced release, #213).
+    OP3-5-TEMP, done (the interface and sign theorem): the labelled run
+    (`LeanObjectModel/TempRunOn.lean`: `TempLabel`, `TempRunOn` and
+    their helpers, trusted) labels each own edge of the spine by one of
+    `TempRunS`'s arms, an ordinary own step, a writer edge of the call's
+    labelled by a writer family (the scalar fill, `ScalarFillLab`), or
+    the split release's check (a temporary's drop logged at the count
+    its test read) or landing (nothing logged). Proved, at any `Q₀` and
+    `P`: the run keeps its invariant (`TempRunOn.prefix`) and, from a
+    closed start at a closed log, the residue is the logged temporaries'
+    leaked increments
+    (`TempRunOn.boundary_sign`, no `TempWord` premise; its sign is the
+    residue's, not that of the call's live writers' slot corrections);
+    the scalar fill meets the writer family's obligations
 - OP3-6a (owner: HKEEP, the OP3-6a worker): the actor witness and the
   episode budget. A note on the label: #180's plan named the actor
   witness and the episode-budget lemma OP3-5; the label OP3-5 was then
@@ -5121,6 +5136,14 @@ and its exit are on main.
     runs. That would read the budget at the real spend (the supplied
     entry spend the spend actually incurred, `EpisodeReplay`'s module
     docstring).
+    (`scalarFill_ok`); `TempRunS`' sequenced runs are scalar
+    `TempRunOn` runs (`TempRunS.toScalarRun`, at `Q₀ = Q`, `P = ⊥`,
+    with a sequencing witness, the discipline at the empty writer index,
+    and valid entry holders and temporary count), and a segment of the
+    call's own steps labelled by the scalar fill is one
+    (`TempRunOn.scalarFill`, tested on a concrete fill as a closed run).
+    Not yet: OP3-5-WRITERS (the excluded calls embedded, closing
+    TEMPRUNS-WRITERS), RELAXRF-DROP and OP3-5-DEL.
 - TEMPRUNS-WRITERS (owner: Interference). `TempRunS` attributes the call
   no writer (`cw = ⊥`), so a big-number call that runs one is outside it.
   A writer, as `cw` tracks it, is an edge writer's record
@@ -5162,21 +5185,60 @@ and its exit are on main.
   `lean_big_int64_to_int`, 1508-1514; `lean_intN_of_big_int`,
   1526-1544) reach Lean code that builds no object array but the
   parser's; `ByteArray.replicate` is the C `lean_byte_array_replicate`
-  (`Init/Data/ByteArray/Extra.lean:76`). Exit condition: the excluded
-  calls representable at `cw ≠ ⊥` (the call's fill a writer of the
-  call's, `GRunS.Seq` from its start), and `TempRunS.boundary_sign`
-  restated or extended for them. Re-check trigger: the modelled runtime
+  (`Init/Data/ByteArray/Extra.lean:76`). Exit condition: each excluded
+  call embedded as a `TempRunOn` run over the writer-aware spine
+  (`GRunS.SeqOn`) from its entry, its fill attributed as a writer of the
+  call's at the fill's start, and `TempRunOn.boundary_sign` applied at
+  its closed log; with an ownership-provenance invariant for the call
+  embeddings: each reference to `a` put in a tracked holder comes from a
+  logged retain, including when operand slots alias, and any reference
+  acquired for a shared result stays outside those holders (so the
+  embedding's attribution is all-temporary, as `TempRunOn`'s accounting
+  takes a holder's references, e.g. both of `lean_nat_gcd a a`'s operand
+  retains logged before its loop pair stores them); and the gcd loop's
+  in-place reuse of its exclusive pair (`(0, a)` from the division
+  reused as `(b, a)`) modelled as a retire to raw storage, an
+  initialisation of the changed slot and an adoption at the same
+  address, which the existing labels cover (one `OwnStepS.update` of
+  the holder has no label). Re-check trigger: the modelled runtime
   version moving past v4.38.0-rc1 (the survey is pinned to it).
-  Not yet done: it is to be delivered inside OP3-5-TEMP (owner:
-  Interference), not separately, as one labelled run over `GRunS.SeqOn`
-  (`TempRunOn`, planned), with an instance at a trivial phase (the
-  existing `GRunS.Seq`) and one at the release phase (OP3-5-REL's
-  edges), and one shared sign theorem, `TempRunOn.boundary_sign`
-  (planned), at any cut whose temporary log is closed; for the exit
-  condition above, `TempRunOn.boundary_sign` is the theorem that extends
-  `TempRunS.boundary_sign` to the excluded calls. TEMPRUNS-WRITERS
-  closes when OP3-5-TEMP meets that exit condition. Milestone 5 is not
-  complete until TEMPRUNS-WRITERS closes it.
+  Done inside OP3-5-TEMP (owner: Interference): the labelled run
+  over `GRunS.SeqOn` (`TempRunOn`), with an instance at a trivial phase
+  (the existing `GRunS.Seq`) and one at the release phase (OP3-5-REL's
+  edges), the call's scalar fill its writer family (`ScalarFillLab`,
+  `scalarFill_ok`), and the shared sign theorem,
+  `TempRunOn.boundary_sign`, at the end of a run from a closed start at
+  a closed log, are in; for the exit condition above,
+  `TempRunOn.boundary_sign` supplies the sign theorem once those calls
+  are embedded. `TempRunS`' runs embed (`TempRunS.toScalarRun`, at
+  `Q₀ = Q`, `P = ⊥`, with a sequencing witness, the discipline at the
+  empty writer index, and valid entry holders and temporary count) and a segment of the call's own steps
+  labelled by the scalar fill is a scalar `TempRunOn` run
+  (`TempRunOn.scalarFill`). OP3-5-TEMP delivers the interface and sign
+  theorem only: the excluded calls are not yet represented (the
+  big-number calls and `toDecimal`'s split path as `TempRunOn` runs),
+  so TEMPRUNS-WRITERS stays open after it, and closes with OP3-5-WRITERS
+  (owner: Interference), the next PR, when that exit condition is met.
+  The 13 trusted definitions need no change for it: a labelling sketch
+  of `toDecimal`'s split path at `10^3999` (the borrowed retain's check
+  and landing, `own` for the division's and the chunks' private work,
+  its drop of `a` an `atomic` `dec` in the model's whole-drop
+  abstraction at a shared count, or the split release's `relCheck` and
+  `relLand`, each padding fill `ScalarFillLab`'s start, stores and
+  finish with no events) uses the existing arms.
+  Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
+- TEMPRUNS-SPARE (owner: Interference). A coverage gap, not a
+  soundness gap: `TempRunS` cannot label a whole drop of a reference to
+  `a` the call holds beyond its open temporaries **as spare**, with the
+  temporary tally and the log unchanged (its `own` arm consumes no
+  reference to `a`; its `dec` arm spends an open temporary and logs the
+  drop, so a labelling that spends one at that edge, where there is one,
+  is a different attribution), so its sign theorem says nothing of a run
+  attributed that way. `TempRunS` is left unchanged. Exit condition:
+  superseded by `TempRunOn`, whose `own` arm consumes references to `a`
+  beyond the open temporaries (`c a + t.n ≤ s.mine a`), for direct
+  references and steps meeting that arm's framing conditions
+  (OP3-5-TEMP).
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
   (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a

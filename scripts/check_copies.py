@@ -165,6 +165,18 @@ SPEC = [
                            ('→ LiftAt Q₀ hf G (σ.liftIn [] t σ.g.raw σ.g.resv) t)',
                             '→ LiftAtLe Q₀ hf G (σ.liftIn [] t σ.g.raw σ.g.resv) t)')]},
          drops=[], additions=[]),
+    # OP3-5-TEMP: TempRunS's labelled arms as one-edge labels. Each arm's
+    # premises between its own witness and its result are TempRunS's
+    # verbatim; the binders and recursive premise, the own witness
+    # (`GRunS.seqOwn` at the live index for `cw = ⊥`) and the result (the
+    # accounting `TempPh` and the edge's events for the run's indices) are
+    # the declared edits.
+    dict(copy='AtomicTempLabel', file='LeanObjectModel/TempRunOn.lean', legacy='TempRunS',
+         kind='inductive', legacy_file='LeanObjectModel/TempRunS.lean', renames=[],
+         edits={'<header>': [None], 'incImm': [None], 'incCheck': [None], 'incLand': [None],
+                'incStale': [None], 'dec': [None], 'store': [None], 'retire': [None],
+                'dropStored': [None]},
+         drops=['done', 'own', 'env'], additions=[]),
 ]
 
 
@@ -462,6 +474,40 @@ def check(root, show=None):
 # Edits too long to read inline in SPEC.
 _SHARED = '(∀ o, s.V.heap a = some o → o.1.rc = 1 ∨ ∀ x ∈ o.2.elems, ¬ s.SharedLive x) →'
 EDITS_LONG = {
+    ('AtomicTempLabel', '<header>'): [('inductive TempRunS (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (tid : Nat) (hf : Nat → Nat) (a : Nat) (s₀ : RunState) (S₀ : List Nat) (n₀ : Nat) (k₀ : Bool) : List RunStep → List TempEv → List Nat → Nat → Bool → RunState → Prop',
+        'inductive AtomicTempLabel (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (tid : Nat) (hf : Nat → Nat) (a : Nat) {Wr : Type} : List Nat → (Nat → Nat) → (Nat → Nat) → RunState → RunState → TempPh Wr → TempPh Wr → List TempEv → Prop')],
+    ('AtomicTempLabel', 'incImm'): [("| incImm {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {s s' : RunState} {c p : Nat → Nat} {o : Obj} : TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ tr log S n false s → OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p s s' → ",
+        "| incImm {W : List Nat} {c p : Nat → Nat} {s s' : RunState} {n : Nat} {S : List Nat} {wr : Wr} {o : Obj} : GRunS.seqOwn A Ψ Q₀ Q tid hf W () c p s s' () → "),
+        ("→ TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ (tr ++ [⟨true, c, p, s'⟩]) (log ++ [TempEv.ofInc o.1.rc]) S (n + 1) false s'",
+        "→ AtomicTempLabel A Ψ Q₀ Q tid hf a W c p s s' ⟨n, S, false, wr⟩ ⟨n + 1, S, false, wr⟩ [TempEv.ofInc o.1.rc]")],
+    ('AtomicTempLabel', 'incCheck'): [("| incCheck {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {s s' : RunState} {c p : Nat → Nat} : TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ tr log S n false s → OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p s s' → ",
+        "| incCheck {W : List Nat} {c p : Nat → Nat} {s s' : RunState} {n : Nat} {S : List Nat} {wr : Wr} : GRunS.seqOwn A Ψ Q₀ Q tid hf W () c p s s' () → "),
+        ("→ TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ (tr ++ [⟨true, c, p, s'⟩]) log S n true s'",
+        "→ AtomicTempLabel A Ψ Q₀ Q tid hf a W c p s s' ⟨n, S, false, wr⟩ ⟨n, S, true, wr⟩ []")],
+    ('AtomicTempLabel', 'incLand'): [("| incLand {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {s s' : RunState} {c p : Nat → Nat} : TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ tr log S n true s → OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p s s' → ",
+        "| incLand {W : List Nat} {c p : Nat → Nat} {s s' : RunState} {n : Nat} {S : List Nat} {wr : Wr} : GRunS.seqOwn A Ψ Q₀ Q tid hf W () c p s s' () → "),
+        ("→ TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ (tr ++ [⟨true, c, p, s'⟩]) (log ++ [.inc false]) S (n + 1) false s'",
+        "→ AtomicTempLabel A Ψ Q₀ Q tid hf a W c p s s' ⟨n, S, true, wr⟩ ⟨n + 1, S, false, wr⟩ [.inc false]")],
+    ('AtomicTempLabel', 'incStale'): [("| incStale {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {s s' : RunState} {c p : Nat → Nat} : TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ tr log S n false s → OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p s s' → ",
+        "| incStale {W : List Nat} {c p : Nat → Nat} {s s' : RunState} {n : Nat} {S : List Nat} {wr : Wr} : GRunS.seqOwn A Ψ Q₀ Q tid hf W () c p s s' () → "),
+        ("→ TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ (tr ++ [⟨true, c, p, s'⟩]) (log ++ [.inc true]) S (n + 1) false s'",
+        "→ AtomicTempLabel A Ψ Q₀ Q tid hf a W c p s s' ⟨n, S, false, wr⟩ ⟨n + 1, S, false, wr⟩ [.inc true]")],
+    ('AtomicTempLabel', 'dec'): [("| dec {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {s s' : RunState} {c p : Nat → Nat} {o : Obj} : TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ tr log S (n + 1) false s → OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p s s' → ",
+        "| dec {W : List Nat} {c p : Nat → Nat} {s s' : RunState} {n : Nat} {S : List Nat} {wr : Wr} {o : Obj} : GRunS.seqOwn A Ψ Q₀ Q tid hf W () c p s s' () → "),
+        ("→ TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ (tr ++ [⟨true, c, p, s'⟩]) (log ++ [.dec o.1.rc]) S n false s'",
+        "→ AtomicTempLabel A Ψ Q₀ Q tid hf a W c p s s' ⟨n + 1, S, false, wr⟩ ⟨n, S, false, wr⟩ [.dec o.1.rc]")],
+    ('AtomicTempLabel', 'store'): [("| store {tr : List RunStep} {log : List TempEv} {S : List Nat} {n k q : Nat} {s s' : RunState} {c p : Nat → Nat} {o' : Obj} : TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ tr log S (n + k) false s → OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p s s' → ",
+        "| store {W : List Nat} {c p : Nat → Nat} {s s' : RunState} {n k q : Nat} {S : List Nat} {wr : Wr} {o' : Obj} : GRunS.seqOwn A Ψ Q₀ Q tid hf W () c p s s' () → "),
+        ("→ TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ (tr ++ [⟨true, c, p, s'⟩]) log (q :: S) n false s'",
+        "→ AtomicTempLabel A Ψ Q₀ Q tid hf a W c p s s' ⟨n + k, S, false, wr⟩ ⟨n, q :: S, false, wr⟩ []")],
+    ('AtomicTempLabel', 'retire'): [("| retire {tr : List RunStep} {log : List TempEv} {S : List Nat} {n q : Nat} {s s' : RunState} {c p : Nat → Nat} {o : Obj} : TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ tr log S n false s → OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p s s' → ",
+        "| retire {W : List Nat} {c p : Nat → Nat} {s s' : RunState} {n q : Nat} {S : List Nat} {wr : Wr} {o : Obj} : GRunS.seqOwn A Ψ Q₀ Q tid hf W () c p s s' () → "),
+        ("→ TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ (tr ++ [⟨true, c, p, s'⟩]) log (S.erase q) (n + o.2.refs.count a) false s'",
+        "→ AtomicTempLabel A Ψ Q₀ Q tid hf a W c p s s' ⟨n, S, false, wr⟩ ⟨n + o.2.refs.count a, S.erase q, false, wr⟩ []")],
+    ('AtomicTempLabel', 'dropStored'): [("| dropStored {tr : List RunStep} {log : List TempEv} {S : List Nat} {n q : Nat} {s s' : RunState} {c p : Nat → Nat} {o oa : Obj} : TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ tr log S n false s → OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p s s' → ",
+        "| dropStored {W : List Nat} {c p : Nat → Nat} {s s' : RunState} {n q : Nat} {S : List Nat} {wr : Wr} {o oa : Obj} : GRunS.seqOwn A Ψ Q₀ Q tid hf W () c p s s' () → "),
+        ("→ TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ (tr ++ [⟨true, c, p, s'⟩]) (log ++ (decLog oa.1.rc (o.2.refs.count a)).map fun e => .dec e.2) (S.erase q) n false s'",
+        "→ AtomicTempLabel A Ψ Q₀ Q tid hf a W c p s s' ⟨n, S, false, wr⟩ ⟨n, S.erase q, false, wr⟩ ((decLog oa.1.rc (o.2.refs.count a)).map fun e => .dec e.2)")],
     ('PrimX', 'copyArray'): [('CopyArrayPreGlobal A s.held own s.L s.D a expand s.V s.rd →',
                               'CopyArrayPreGlobal A s.held own s.L s.D a expand s.V s.rd → ' + _SHARED)],
     ('PrimX', 'arrayEnsure'): [('ArrayEnsureExclusivePreGlobal A s.held own s.L s.D a s.V s.rd →',
