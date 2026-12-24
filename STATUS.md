@@ -5169,8 +5169,11 @@ and its exit are on main.
     replayed landing of the current frozen episode and every open
     reservation on the count; at each unfrozen cut, every open
     reservation. The charged tickets are attributed to their actual
-    thread incarnations through the replay-witness correspondence, and
-    the bound derives `EpisodeBudget literalWeight`.
+    thread incarnations, and the bound derives `EpisodeBudget
+    literalWeight`. The match assigns each ticket a witness record and so
+    an actor (checking only a stale check's thread ID, and the call's
+    incarnation for the call's ticket); that these are the actual
+    incarnations is SELECTED-EXECUTION's producer's obligation.
     Proved, as a conditional theorem (`LeanObjectModel/SizedHeadroom.lean`):
     with `Coherent` and `oneOpenCheck`, `episodeBudget_of_sized` derives
     the budget from an all-ticket match (`TicketWitnessMatch`, a premise
@@ -5206,8 +5209,9 @@ and its exit are on main.
     not follow from the replay and the witness, so the match would have
     to supply it.
     Exit: a workload's selected executions each give a
-    `TicketWitnessMatch` (SELECTED-EXECUTION's producer) and satisfy
-    `EntryFits` and `Sized` for its credits, so that
+    `TicketWitnessMatch` (SELECTED-EXECUTION's producer) to a witness
+    satisfying `Coherent` and `oneOpenCheck`, and satisfy `EntryFits` and
+    `Sized` for its credits, so that
     `episodeBudget_of_sized` gives the budget at the supplied spend; or a
     Kim-approved weaker statement.
   - OP3-6b, pending Kim's decision: the budget as a premise of a run, and

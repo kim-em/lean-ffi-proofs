@@ -25,10 +25,11 @@ import LeanObjectModelTests.ReplayReads
   open one, over the entry's cap of `headroomIncs` maximal increments
   less one.
 - **A thaw ends the stretch** (`histT`, `thaw_ticketMatch`,
-  `thaw_stretches`, `thaw_sized`, `thaw_budget`): a box frozen at entry,
+  `thaw_stretches`, `thaw_charges`, `thaw_sized`, `thaw_budget`): a box frozen at entry,
   its supplied spend one maximal increment below the budget, thread 1's
-  landing in that stretch, a release thawing it, and thread 2's landing
-  refreezing it. With the entry's spend as its credit the workload is
+  landing in that stretch, an abstract count increase thawing it (one
+  modification, as `CountReplay` admits a raise; a runtime release commit
+  adds one), and thread 2's landing refreezing it. With the entry's spend as its credit the workload is
   sized only because the new stretch charges neither the entry's carry
   nor thread 1's landing: charged there, the count would exceed the
   budget.
@@ -657,7 +658,8 @@ increment below the budget, thread 1's check open. -/
 def yT0 : Snapshot := ⟨cellsT S (B - Layout.rcIncMax), [uT]⟩
 /-- Thread 1's landing, in the entry's stretch. -/
 def yT1 : Snapshot := ⟨cellsT (S - 1) (B - Layout.rcIncMax + 1), []⟩
-/-- A release thaws the box. -/
+/-- The box thawed: an abstract count increase that `CountReplay` admits
+(a drop's raise), not one runtime release commit, which adds one. -/
 def yT2 : Snapshot := ⟨cellsT (S + 1) 0, []⟩
 def yT3 : Snapshot := ⟨cellsT (S + 1) 0, [tT]⟩
 /-- Thread 2's landing refreezes it: a new stretch. -/
@@ -734,7 +736,7 @@ theorem histT_count : CountReplay histT := by
     · simp [histT] at hb
 
 /-- The box's modifications: a passing count, its count at entry, thread
-1's landing, the release, thread 2's landing. -/
+1's landing, the thaw (one abstract increase), thread 2's landing. -/
 def moT : List Modification :=
   [⟨S + 1, none⟩, ⟨S, none⟩, ⟨S - 1, some (thread1, 1)⟩, ⟨S + 1, none⟩, ⟨S, some (⟨2, 0⟩, 1)⟩]
 
@@ -953,6 +955,19 @@ theorem thaw_sized : thaw_ticketMatch.Sized thawCredit ∧
     simp only [List.length_cons, List.length_nil, Layout.rcIncMax, headroomIncs] at hL hcap ⊢
     omega
   · simp [histT, History.cuts] at hx
+
+open Classical in
+/-- **Each charge reset at the thaw**: at the last cut the entry's carry
+is not charged, and the only landed actor is thread 2's. -/
+theorem thaw_charges :
+    (if frozenAtCut histT 0x40 4 ∧ stretchStart histT 0x40 4 = 0 then
+        thawCredit.entryCap (thaw_ticketMatch.life 0 0x40) else 0) = 0 ∧
+      thaw_ticketMatch.landedActors 4 0x40 = [⟨2, 0⟩] := by
+  obtain ⟨-, -, s4, l4⟩ := thaw_stretches
+  refine ⟨ite_eq_right fun h => by rw [s4] at h; exact absurd h.2 (by decide), ?_⟩
+  unfold TicketWitnessMatch.landedActors
+  rw [l4]
+  rfl
 
 /-- **The budget across a thaw**, from its sized workload. -/
 theorem thaw_budget : EpisodeBudget literalWeight histT :=
