@@ -490,41 +490,24 @@ the start, the scalar fill the writer family. -/
 section RunFD
 
 open LeanObjectModelTests.TempRunS (r Qa hfa mz fD own_staleA own_dropA discA entry_SD skips_fD
-  pInc_single stale_f)
+  pInc_single stale_f run_fD seq_fD)
 open LeanObjectModelTests.StaleInc (f₀ f₂ pInc SD)
 open LeanObjectModelTests.GetSplit (setRc_Vw gx)
 
 /-- No lent object. -/
 private abbrev P0 : Nat → Prop := fun _ => False
 
-theorem nw_fD₁ : ¬ WriterEdge 0 [] (r f₀ mz) (r f₂ pInc) :=
-  WriterEdge.not_of_writers rfl fun _ h => by cases h
-
-theorem nw_fD₂ : ¬ WriterEdge 0 ((r f₀ mz).g.callW [] (r f₂ pInc).g) (r f₂ pInc) (r fD mz) :=
-  WriterEdge.not_of_writers rfl fun _ h => by cases h
-
-/-- **`run_fD` labelled**: the stale skip an `atomic` `incStale` edge, the
-drop an `atomic` `dec` edge, the log `[.inc true, .dec SD]`. -/
+/-- **`run_fD` labelled**, through the embedding (`TempRunS.toScalarRun`,
+from `seq_fD` and `TempRunS.discA`): the stale skip an `atomic`
+`incStale` edge, the drop an `atomic` `dec` edge, the log
+`[.inc true, .dec SD]`. -/
 theorem labelled_fD :
     TempRunOn A [] Qa Qa P0 0 hfa 0x40 Unit (GRunS.seqOwn A [] Qa Qa 0 hfa) GRunS.envAny relOfUnit
       Unit (ScalarFillLab A) [] ((), ⟨0, [], false, ()⟩, []) (r f₀ mz)
       [⟨true, fun _ => 0, pInc, r f₂ pInc⟩, ⟨true, single 0x40, fun _ => 0, r fD mz⟩]
       ((), ⟨0, [], false, ()⟩, [.inc true, .dec SD]) :=
-  .own (φ₁ := ((), ⟨1, [], false, ()⟩, [.inc true]))
-    ⟨by exact own_staleA, [.inc true],
-      .atomic rfl rfl nw_fD₁ (.incStale (by exact own_staleA) stale_f (fun _ => rfl) pInc_single),
-      rfl⟩
-    (fun _ h => absurd h (by simp [r, f₀]))
-    (fun ⟨_, hw, _⟩ => by simp [r, f₀, GState.writers] at hw)
-    (fun ⟨_, hw, _⟩ => by simp [r, f₀, GState.writers] at hw)
-    (.own (φ₁ := ((), ⟨0, [], false, ()⟩, [.inc true, .dec SD]))
-      ⟨by exact own_dropA, [.dec SD],
-        .atomic rfl rfl nw_fD₂ (.dec (o := RelySteps.box SD) (by exact own_dropA) (fun _ => rfl)
-          (fun _ => rfl)
-          rfl ⟨SD, by decide, (setRc_Vw SD SD gx).symm⟩ (by rw [entry_SD]; rfl)), rfl⟩
-      (fun _ h => absurd h (by simp [r, f₂]))
-      (fun ⟨_, hw, _⟩ => by simp [r, f₂, GState.writers] at hw)
-      (fun ⟨_, hw, _⟩ => by simp [r, f₂, GState.writers] at hw) (.done _ _ _))
+  TempRunS.toScalarRun run_fD seq_fD (DisciplineS.iff_nil.mpr discA)
+    ⟨List.nodup_nil, fun _ h => nomatch h⟩ (Nat.zero_le _)
 
 /-- **Its sign, every premise discharged** (`TempRunOn.boundary_sign`
 through `scalarFill_ok`, from `TempRunS.discA`): one skipped increment,
@@ -575,7 +558,7 @@ one reference to the box, none of its temporaries. -/
 theorem spare_own₀ :
     TempLabel A [] Q0 Q0 0 hf 0x40 Unit Unit relOfUnit (ScalarFillLab A) [] () (single 0x40)
       (fun _ => 0) v₁ v₂ () ⟨0, [], false, ()⟩ ⟨0, [], false, ()⟩ [] :=
-  .own rfl rfl nw_W (by exact own_W) (.inr (by decide)) rfl (fun _ h => nomatch h)
+  .own rfl rfl nw_W (by exact own_W) (by decide) rfl (fun _ h => nomatch h)
 
 /-- The call holding two references, the record in flight. -/
 def u₁ : RunState := { v₁ with mine := heldOf [(0x40, 2)] }
@@ -626,7 +609,7 @@ theorem spare_own₁ :
     TempLabel A [] Q0 Q0 0 hf 0x40 Unit Unit relOfUnit (ScalarFillLab A) [] () (single 0x40)
       (fun _ => 0) u₁ u₂ () ⟨1, [], false, ()⟩ ⟨1, [], false, ()⟩ [] :=
   .own rfl rfl (WriterEdge.not_of_writers rfl fun _ h => by cases h) (by exact own_u)
-    (.inr (by decide)) rfl (fun _ h => nomatch h)
+    (by decide) rfl (fun _ h => nomatch h)
 
 /-- The fresh object `W7`'s drop cannot have allocated. -/
 theorem W_no_alloc {q : Nat} (h : v₁.g.V.heap q = none) : v₂.g.V.heap q = none := by
