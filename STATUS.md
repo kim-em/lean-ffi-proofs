@@ -1906,9 +1906,12 @@ and its exit are on main.
     its count word's aligned address (`ObjAddrOK.aligned`), the old
     statements kept as their corollaries, and `MarkSegmentP.ret` and
     `MarkFailSegmentP.permitted` use them, the latter's own scalar
-    premise kept unused; MARKFAIL-PERMIT-LAID (A3), open: its form
-    without that premise, exit: that form proved, the current statement
-    its corollary), and a ref exchange
+    premise kept unused; since MARKFAIL-PERMIT-LAID (A3) its form
+    without that premise, `MarkFailSegmentP.permitted'`, with its
+    instance `MarkFailSegment.permitted'` at the write permission
+    `Pw = ⊥` (the call policy general), is proved, the
+    current statement kept as its corollary, and
+    `MarkFailSegmentP.permitted_of_laid` uses it), and a ref exchange
     (`RefSwapEffect`: since OWN-TAKEPUT, a swap, set, take or put on
     either path; on the atomic path lifted as the call's own
     `OwnStepM.refx` step under `RefSwapOK`, `RefSwapEffect.ownStepPut`, a
@@ -3145,7 +3148,17 @@ and its exit are on main.
     `OwnStepM A Ψ Q₀ Q` (`MarkSegment.ret`, `.iRun`,
     `MarkFailSegment.permitted` given `Q₀ ⊆ Q` and the frame's references
     on `Q \ Q₀`), and `MarkSegment.solo`: the call's own marking of a
-    private object, run alone, is a segment. Every lift theorem is proved
+    private object, run alone, is a segment, its ledger the start's with
+    reset corrections appended; since MARKFAIL-TESTS (A3) those
+    corrections are pinned, under new names, to the ones
+    `markResetLedger` gives at the start for the walk's marks, in its
+    order (`MarkSegment.soloK`, `GRun.markSoloRunK`, through
+    `OwnStepM.markSolo_iterK`, the iteration with the ledger so pinned
+    before and after it, a later mark's correction the start's,
+    `markResetLedger_markRc_append`; `MarkSegment.solo`,
+    `GRun.markSoloRun`, `OwnStepM.markSolo_iter` and
+    `MarkSegment.soloRun` keep their statements, reset corrections only;
+    tested at `LentMark`'s stuck `zX`, its one reset entry). Every lift theorem is proved
     at a general `P` under a `P` name (SC-2P (2): `IRun.iLiftsP`,
     `ILiftsP.fin`, `.trace`, `.run`, `ILiftTraceP.grun`,
     `MarkSegmentP.ret`, `.iRun`, `MarkFailSegmentP.permitted`, and the
