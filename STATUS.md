@@ -5897,8 +5897,8 @@ and its exit are on main.
   a drop as spare, the tally and log unchanged, for direct references
   and steps meeting its framing conditions, and
   `TempRunOn.boundary_sign` (`LeanObjectModel/TempRunOnSign.lean`)
-  covers runs with such edges under premises including: the sign of
-  the logged temporary residue for a tracked argument that is not lent
+  covers runs with such edges: the sign of the logged temporary
+  residue, under premises including a tracked argument that is not lent
   (`Q₀ a`), `Q₀` within `Q` and each lent object of `Q` at a positive
   `hf`, from a start of the discipline with closed accounting, at a
   closed final log, the writer family meeting `WrLabOK`. The tests
