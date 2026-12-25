@@ -28,9 +28,11 @@ with the current count (`DelObsAgree.of_current`).
   earlier run moves it back; and the edit at the call's run itself, the
   touch of index `0` at `del a 0`, is no `EnvE_RDAt` edge (`no_env_at_own`).
 - **No free of an external object** (`no_free_external`).
-- **Two equal runs** (`u_erase0`, `u_erase1`): with two empty runs, the
-  call's at `0`, another thread's erase is admitted only at `1`, and the two
-  erases leave the same list.
+- **Equal runs** (`u_erase0`, `u_erase1`, `w_erase0`, `w_erase2`): with two
+  empty runs, the call's at `0`, another thread's erase is admitted only at
+  `1`, though both erases leave the same list; with three, the call's at
+  `1`, the erases at `0` and at `2` are both admitted, at different
+  post-phases, and the call's run is the same at each (`EnvE_RDAt.run_eq`).
 -/
 
 namespace LeanObjectModelTests.OwnDel
@@ -206,13 +208,29 @@ theorem u_erase1 (rd : ByteReader) :
     EnvE_RDAt tid (.erase 1) (.del 0x400 0) (u₀ rd) (u₁ rd) (.del 0x400 0) :=
   ⟨0x400, 0, 0, rfl, rfl, relFrame_u rd, ⟨rfl, rfl⟩, rfl⟩
 
-/-- The two edits leave the same list, and the call's run at the cursor is
-the empty run either way (`EnvE_RDAt.run_eq`). -/
+/-- The two edits leave the same list. -/
 example : ([e, e] : List DelRun).eraseIdx 0 = [e, e].eraseIdx 1 := rfl
 
+/-- Three empty runs, the call's at `1`. -/
+def w₀ (rd : ByteReader) : RunState :=
+  ⟨{ (t₅ rd).g with dels := [e, e, e] }, (t₅ rd).mine, fun _ => False, fun _ => False⟩
+
+/-- Another thread's erase admitted at `0`, the cursor moved to `0`. -/
+theorem w_erase0 (rd : ByteReader) :
+    EnvE_RDAt tid (.erase 0) (.del 0x400 1) (w₀ rd) (u₀ rd) (.del 0x400 0) :=
+  ⟨0x400, 1, 0, rfl, rfl, fun _ => ⟨rfl, by simp [w₀, u₀, e], rfl⟩, ⟨rfl, rfl⟩, rfl⟩
+
+/-- And at `2`, the cursor kept at `1`. -/
+theorem w_erase2 (rd : ByteReader) :
+    EnvE_RDAt tid (.erase 2) (.del 0x400 1) (w₀ rd) (u₀ rd) (.del 0x400 1) :=
+  ⟨0x400, 1, 1, rfl, rfl, fun _ => ⟨rfl, by simp [w₀, u₀, e], rfl⟩, ⟨rfl, rfl⟩, rfl⟩
+
+/-- **Two different edits explain one edge** (erase at `0`, at `2`), with
+different post-phases; the call's run at each post-phase's cursor is the
+empty run, its run before (`EnvE_RDAt.run_eq`). -/
 example (rd : ByteReader) : ∃ i₁ i₂, (PhaseRD.del 0x400 0) = .del 0x400 i₁ ∧
-    (PhaseRD.del 0x400 0) = .del 0x400 i₂ ∧ (u₁ rd).g.dels[i₁]? = some e ∧
-    (u₁ rd).g.dels[i₂]? = some e :=
-  EnvE_RDAt.run_eq (r := e) rfl (u_erase1 rd) (u_erase1 rd)
+    (PhaseRD.del 0x400 1) = .del 0x400 i₂ ∧ (u₀ rd).g.dels[i₁]? = some e ∧
+    (u₀ rd).g.dels[i₂]? = some e :=
+  EnvE_RDAt.run_eq (r := e) rfl (w_erase0 rd) (w_erase2 rd)
 
 end LeanObjectModelTests.OwnDel

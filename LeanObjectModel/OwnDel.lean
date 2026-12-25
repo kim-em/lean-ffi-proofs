@@ -148,9 +148,9 @@ is `commit`'s (its update is the same add, and `CountWordAt` gives
 `finalMT`'s.
 The read: `skip` and `check` read the child's count through `DelChildObs`,
 which equates the observed count with the current one by construction.
-Their premises on the current count (`ow.1.rc ≤ 0`, `ow.1.rc < 0`) are about
-a negative count, and every modelled count move keeps a negative count
-negative (`CountMove.neg`, RelySteps.lean); a protected root whose count
+Their premises on the current count are `skip`'s nonpositive count
+(`ow.1.rc ≤ 0`) and `check`'s negative one (`ow.1.rc < 0`); every modelled
+count move keeps a negative count negative (`CountMove.neg`, RelySteps.lean); a protected root whose count
 is negative at a run's start has a negative count at its end
 (`Interleaved.valueAt_rc`, RelyRC.lean, under its premises). Which writes the runtime's load may
 observe is the `m_rc` premise's and is not settled here. A negative count is
