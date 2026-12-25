@@ -63,12 +63,12 @@ open LeanObjectModelTests.GlobalInv (heldOf Check globalCount_of_check mem_of_lo
 open LeanObjectModelTests.GcdProv (t tObj gA hP pairTT l₁ V₀ sN s₀ entry₀ disc Q hf
   tObj_extent inc_t inv₁ inv₂ retain_env retain_own adopt_own adopt_alloc s₃ V₃ raw₃)
 
-open LeanObjectModelTests.DecTraceKit (heldOf_cons_ne heldOf_cons_self heldOf_not_mem readerOf_snoc
-  readerOf_swap publish_ofList erase_ofList retire_ofList mineTok_raw objAt_img gsH rsH heldB
-  heldOf_os heldOf_append_out heldB_head heldB_ne heldB_os heldB_out heldB_ext heldB_inc heldB_dec
-  heldB_swap ViewCheck wf_of rcBytes_img countWord0 rcUpdate0 inc_env0 dec_env0 noWE stQH stQ_zero
-  own_allocH own_primH keeps_ofH apart_of fields_new lookup_cons_ne le_held bytes_below agree_of
-  noNew notSealed frees_gen gWnil gChkNil gSlotNil zp_ctor zp_sarray fresh_eq lookup_self)
+open LeanObjectModelTests.DecTraceKit (heldOf_cons_ne heldOf_cons_self readerOf_snoc readerOf_swap
+  publish_ofList retire_ofList objAt_img gsH rsH heldB heldB_head heldB_os heldB_out heldB_ext
+  heldB_inc heldB_dec wf_of rcBytes_img rcUpdate0 inc_env0 dec_env0 stQ_zero own_allocH own_primH
+  keeps_ofH apart_of lookup_cons_ne le_held bytes_below agree_of noNew frees_gen gWnil gChkNil
+  gSlotNil zp_ctor zp_sarray reads_cons heldB_cons gcdRawKept_of gcdKeepsBut_of priv_allocG
+  priv_adoptG)
 
 private abbrev A : AddrProfile := .aarch64_va48
 
@@ -386,16 +386,7 @@ theorem gcdVal_of {H : LeanHeap} {w cap : Nat} {rc : Int} {v : Nat}
 
 end Edges
 
-/-! ## Cursor frames -/
-
-theorem rawKept_of {cur : GcdCursor} {ex : List (Nat × Nat)} {s s' : RunState}
-    (h : ∀ blk ∈ cur.rawBlocks, blk ∈ ex) : GcdRawKept cur ex s s' :=
-  fun blk hb hx => absurd (h blk hb) hx
-
-theorem keepsBut_of {g : GcdArgs} {cur : GcdCursor} {ex : List Nat} {c p : Nat → Nat}
-    {s s' : RunState} (K : List Nat) (h : ∀ b ∈ g.heapOps ++ cur.liveAddrs, b ∉ ex → b ∈ K)
-    (hk : ∀ b ∈ K, DecKeeps c p s s' b) : GcdKeepsBut g cur ex c p s s' :=
-  fun b hb hx => hk b (h b hb hx)
+/-! ## The prefix image and `t`'s accesses -/
 
 theorem l₁_nd : (l₁.map (·.1)).Nodup := by decide
 theorem l₁_ok : HeapListOK A l₁ := by decide
@@ -463,9 +454,9 @@ theorem gv_t {l : List (Nat × Obj)} (h : LeanHeap.ofList l t = some tObj) :
 theorem step4 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (single 0x1000) (fun q => pairTT.2.refs.count q) S3 S4 .idle c3 c4 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .retireState, c3, rfl, rfl, rfl,
-    rfl, rfl, step4_alloc, rawKept_of (by decide), rfl, rfl, 0x1000, t, t, pairTT, rfl, rfl, rfl, rfl,
+    rfl, rfl, step4_alloc, gcdRawKept_of (by decide), rfl, rfl, 0x1000, t, t, pairTT, rfl, rfl, rfl, rfl,
     rfl, (by decide : (0x1000, pairTT.extent) ∈ [b0]),
-    keepsBut_of [] (by decide) (fun _ h => by cases h),
+    gcdKeepsBut_of [] (by decide) (fun _ h => by cases h),
     2 ^ 63, 2 ^ 63, gv_t rfl, gv_t rfl, rfl⟩⟩
 
 /-! ## 5. Its block freed -/
@@ -483,9 +474,9 @@ theorem step5 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (fun _ => 0) (fun _ => 0) S4 S5 .idle c4 c5 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .freeState, c4, rfl, rfl, rfl,
     rfl, rfl, step5_alloc, fun _ => rfl, fun _ => rfl, rfl,
-    keepsBut_of [t] (by decide) (fun b hb => by
+    gcdKeepsBut_of [t] (by decide) (fun b hb => by
       simp only [List.mem_singleton] at hb; subst hb; exact keeps_same rfl rfl),
-    0x1000, 24, rfl, rawKept_of (by decide), rfl, rfl, rfl⟩⟩
+    0x1000, 24, rfl, gcdRawKept_of (by decide), rfl, rfl, rfl⟩⟩
 
 /-! ## 6–8. The divisor retained and dropped, the dividend dropped -/
 
@@ -567,27 +558,6 @@ theorem step11_alloc : AllocStep A (fun _ => 0) (fun _ => 0) S10.g S11.g :=
   .alloc (p := 0x1300) (n := 24) (by decide) (by decide) (apart_of (by decide) (by decide) (by decide))
     rfl w11 rfl rfl rfl rfl rfl rfl (by unfold Packable; decide) (by decide)
 
-/-- **An allocation of the call's is a private edge**, at any cut
-neither a landing nor a release's: every heap operand and live binding
-in `K`, apart from the new block. -/
-theorem priv_allocG {Q₀ : Nat → Prop} {tid : Nat} {hf₀ : Nat → Nat} {g : GcdArgs} {cur : GcdCursor}
-    {l : List (Nat × Obj)} {P P' B raw raw' : List (Nat × Nat)} {img img' : List (Nat × Obj)}
-    {m h : Nat → Nat} {p n : Nat} (W : List Nat) (hroles : GcdRoles g cur)
-    (hland : ∀ r rest, cur.rest ≠ .inc r .land :: rest ∧ cur.rest ≠ .dec r .relLand :: rest)
-    (step : AllocStep A (fun _ => 0) (fun _ => 0) (gsH l P B img raw h) (gsH l P' B img' raw' h))
-    (hw : WritesOnly (readerOf img) (readerOf img') p n)
-    (hraw : GcdRawKept cur [] (rsH l P B img raw m h) (rsH l P' B img' raw' m h))
-    (K : List Nat) (hK : ∀ b ∈ g.heapOps ++ cur.liveAddrs, b ∈ K)
-    (hap : ∀ b ∈ K, ∀ o, LeanHeap.ofList l b = some o → b + o.extent ≤ p ∨ p + n ≤ b) :
-    GcdStep A Q₀ tid hf₀ g W .idle (fun _ => 0) (fun _ => 0) (rsH l P B img raw m h)
-      (rsH l P' B img' raw' m h) .idle cur cur :=
-  ⟨hroles, .inr ⟨rfl, rfl, rfl, hland,
-    .inl (.inl ⟨step, rfl, rfl, fun _ _ h0 h1 => nomatch h0.symm.trans h1⟩), noWE tid W, rfl,
-    keepsBut_of K (fun b hb _ => hK b hb) (fun b hb =>
-      keeps_ofH rfl rfl rfl rfl rfl fun o ho x hx1 hx2 =>
-        hw x (by have := hap b hb o ho; omega)),
-    hraw, fun _ _ _ _ => Iff.rfl⟩⟩
-
 /-- `priv_allocG` at the cut before `bindRes`, keeping `t`. -/
 theorem priv_alloc {l : List (Nat × Obj)} {P P' B raw raw' : List (Nat × Nat)}
     {img img' : List (Nat × Obj)} {os : List Nat} {p n : Nat} (W : List Nat)
@@ -596,7 +566,7 @@ theorem priv_alloc {l : List (Nat × Obj)} {P P' B raw raw' : List (Nat × Nat)}
     (hw : WritesOnly (readerOf img) (readerOf img') p n) (hp : 0x60 ≤ p) :
     GcdStep A Q 0 hf gA W .idle (fun _ => 0) (fun _ => 0) (rs l P B img raw 1 os)
       (rs l P' B img' raw' 1 os) .idle c8 c8 :=
-  priv_allocG W (by unfold GcdRoles; decide) notLand8 step hw (rawKept_of (by decide)) [t]
+  priv_allocG W (by unfold GcdRoles; decide) notLand8 step hw (gcdRawKept_of (by decide)) [t]
     (by decide) (fun b hb o ho => by
       obtain rfl := List.mem_singleton.1 hb
       rw [hT] at ho; cases ho
@@ -620,32 +590,15 @@ theorem resObj_refs : resObj.2.refs = [0x1100, 0x1200] := by decide
 one more to the new object, its slots' moved. -/
 theorem held12 (n : Nat) :
     heldL n [0x1100] = fun q => heldL n [] q + single 0x1100 q - qObj.2.refs.count q := by
-  funext q
-  rw [show qObj.2.refs = [] by decide, List.count_nil]
-  by_cases h1 : q = t
-  · subst h1; rw [heldL_t, heldL_t, single_ne (by decide)]; omega
-  · by_cases h2 : q = 0x1100
-    · subst h2
-      rw [heldL_os (os := [0x1100]) h1 (by decide), heldL_out (os := []) h1 List.not_mem_nil, single_self]
-    · rw [heldL_out (os := [0x1100]) h1 (by simp [h2]), heldL_out (os := []) h1 List.not_mem_nil,
-        single_ne h2]
+  rw [show qObj.2.refs = [] by decide]
+  simp only [List.count_nil]
+  exact heldB_cons (by simpa using (show (0x1100 : Nat) ≠ t by decide)) List.not_mem_nil
 
 theorem held13 (n : Nat) :
     heldL n [0x1200, 0x1100] = fun q => heldL n [0x1100] q + single 0x1200 q - rObj.2.refs.count q := by
-  funext q
-  rw [show rObj.2.refs = [] by decide, List.count_nil]
-  by_cases h1 : q = t
-  · subst h1; rw [heldL_t, heldL_t, single_ne (by decide)]; omega
-  · by_cases h2 : q = 0x1200
-    · subst h2
-      rw [heldL_os (os := [0x1200, 0x1100]) h1 (by decide), heldL_out (os := [0x1100]) h1 (by decide),
-        single_self]
-    · by_cases h3 : q = 0x1100
-      · subst h3
-        rw [heldL_os (os := [0x1200, 0x1100]) h1 (by decide), heldL_os (os := [0x1100]) h1 (by decide),
-          single_ne (by decide)]
-      · rw [heldL_out (os := [0x1200, 0x1100]) h1 (by simp [h2, h3]),
-          heldL_out (os := [0x1100]) h1 (by simp [h3]), single_ne h2]
+  rw [show rObj.2.refs = [] by decide]
+  simp only [List.count_nil]
+  exact heldB_cons (by simpa using (show (0x1200 : Nat) ≠ t by decide)) (by decide)
 
 theorem held14 (n : Nat) :
     heldL n [0x1300] =
@@ -702,37 +655,6 @@ theorem step14_alloc :
     (held14 2)
     rfl rfl rfl rfl rfl trivial
 
-/-- **An adoption of the call's is a private edge**, at any cut neither
-a landing nor a release's: its object encoded, every heap operand and
-live binding in `K`, neither the new object nor among its fields or
-references, its holdings kept. -/
-theorem priv_adoptG {Q₀ : Nat → Prop} {tid : Nat} {hf₀ : Nat → Nat} {g : GcdArgs} {cur : GcdCursor}
-    {l : List (Nat × Obj)} {P P' B B' raw raw' : List (Nat × Nat)} {img : List (Nat × Obj)}
-    {m m₂ h h₂ : Nat → Nat} {p : Nat} {o : Obj} (W : List Nat) (hroles : GcdRoles g cur)
-    (hland : ∀ r rest, cur.rest ≠ .inc r .land :: rest ∧ cur.rest ≠ .dec r .relLand :: rest)
-    (step : AllocStep A (fun q => o.2.refs.count q) (single p) (gsH l P B img raw h)
-      (gsH ((p, o) :: l) P' B' img raw' h₂))
-    (hraw : GcdRawKept cur [] (rsH l P B img raw m h) (rsH ((p, o) :: l) P' B' img raw' m₂ h₂))
-    (hnone : LeanHeap.ofList l p = none) (hobj : ObjAt A (readerOf img) p o)
-    (K : List Nat) (hK : ∀ b ∈ g.heapOps ++ cur.liveAddrs, b ∈ K)
-    (hkeep : ∀ b ∈ K, b ≠ p ∧ m₂ b = m b ∧ h₂ b = h b ∧ b ∉ o.2.fields) :
-    GcdStep A Q₀ tid hf₀ g W .idle (fun q => o.2.refs.count q) (single p) (rsH l P B img raw m h)
-      (rsH ((p, o) :: l) P' B' img raw' m₂ h₂) .idle cur cur :=
-  ⟨hroles, .inr ⟨rfl, rfl, rfl, hland,
-    .inl (.inl ⟨step, rfl, rfl, fun x o' h0 h1 => by
-      obtain ⟨rfl, rfl⟩ := fresh_eq (H := LeanHeap.ofList l) (H' := LeanHeap.ofList ((p, o) :: l)) (p := p) (o := o)
-        (fun _ e => lookup_cons_ne e) lookup_self h0 h1
-      exact hobj⟩), noWE tid W, rfl,
-    keepsBut_of K (fun b hb _ => hK b hb) (fun b hb => by
-      obtain ⟨hbp, hm, hd, hnf⟩ := hkeep b hb
-      have hc : o.2.refs.count b = 0 := by
-        rw [ObjBody.refs_eq_filter]
-        exact List.count_eq_zero.2 fun hr => hnf (List.mem_filter.1 hr).1
-      exact keeps_ofH hc (single_ne hbp) (lookup_cons_ne hbp) hm hd fun _ _ _ _ _ => rfl),
-    hraw, fun b hb y i =>
-      fields_new (fun y hy => lookup_cons_ne hy) hnone
-        lookup_self (hkeep b (hK b hb)).2.2.2 y i⟩⟩
-
 /-- `priv_adoptG` at the cut before `bindRes`, keeping `t`. -/
 theorem priv_adopt {l : List (Nat × Obj)} {P P' B B' raw raw' : List (Nat × Nat)}
     {os os' : List Nat} {p : Nat} {o : Obj} (W : List Nat)
@@ -742,7 +664,7 @@ theorem priv_adopt {l : List (Nat × Obj)} {P P' B B' raw raw' : List (Nat × Na
     (hnone : LeanHeap.ofList l p = none) (hobj : ObjAt A (readerOf img₀) p o) (hft : t ∉ o.2.fields) :
     GcdStep A Q 0 hf gA W .idle (fun q => o.2.refs.count q) (single p) (rs l P B img₀ raw 1 os)
       (rs ((p, o) :: l) P' B' img₀ raw' 1 os') .idle c8 c8 :=
-  priv_adoptG W (by unfold GcdRoles; decide) notLand8 step (rawKept_of (by decide)) hnone hobj [t]
+  priv_adoptG W (by unfold GcdRoles; decide) notLand8 step (gcdRawKept_of (by decide)) hnone hobj [t]
     (by decide) (fun b hb => by
       obtain rfl := List.mem_singleton.1 hb
       exact ⟨Ne.symm hpt, by rw [heldL_t, heldL_t], by rw [heldL_t, heldL_t], hft⟩)
@@ -757,11 +679,7 @@ theorem own_adopt {l : List (Nat × Obj)} {P P' B B' raw raw' : List (Nat × Nat
     (hobj : ObjAt A (readerOf img₀) p o) (hpad : ZeroPadded (readerOf img₀) p o) :
     OwnE_R A Ψ Q Q 0 hf W .idle (fun q => o.2.refs.count q) (single p) (rs l P B img₀ raw 1 os)
       (rs ((p, o) :: l) P' B' img₀ raw' 1 os') .idle :=
-  own_alloc W Ψ step hc hm (fun x o' h0 h1 => by
-      obtain ⟨rfl, rfl⟩ := fresh_eq (H := LeanHeap.ofList l) (H' := LeanHeap.ofList ((p, o) :: l)) (p := p) (o := o)
-        (fun _ e => lookup_cons_ne e) lookup_self h0 h1
-      exact ⟨hobj, hpad⟩)
-    hT
+  own_alloc W Ψ step hc hm (reads_cons hobj hpad) hT
 
 theorem e9 (W : List Nat) (Ψ : RetPolicy) :
     GcdOwnE A Ψ Q Q 0 hf gA W (.idle, c8) (fun _ => 0) (fun _ => 0) S8 S9 (.idle, c8) :=
@@ -836,9 +754,9 @@ theorem step15 (W : List Nat) :
       by decide, by decide, by decide, rfl, rfl,
       gcdVal_of (rc := 1) (cap := 9) rfl (by decide) (by decide),
       gcdVal_of (rc := 1) (cap := 9) rfl (by decide) (by decide), rfl⟩, rfl⟩,
-    rfl, rfl, step15_alloc, rawKept_of (by decide), rfl, rfl, 0x1300, 0x1100, 0x1200, resObj, rfl,
+    rfl, rfl, step15_alloc, gcdRawKept_of (by decide), rfl, rfl, 0x1300, 0x1100, 0x1200, resObj, rfl,
     rfl, rfl, rfl, rfl, (by decide : (0x1300, resObj.extent) ∈ [bs]),
-    keepsBut_of [t] (by decide) (fun b hb => by
+    gcdKeepsBut_of [t] (by decide) (fun b hb => by
       simp only [List.mem_singleton] at hb; subst hb
       exact keeps_of (single_ne (by decide)) (by decide) rfl (by decide) (by decide)
         fun _ _ _ _ _ => rfl),
@@ -965,14 +883,14 @@ theorem step17 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (fun _ => 0) (fun _ => 0) S16 S17 .idle c16 c17 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .initSlot0, c16, rfl, rfl, rfl,
     rfl, rfl, step17_alloc,
-    keepsBut_of [t, 0x1200] (by decide) (fun b hb => by
+    gcdKeepsBut_of [t, 0x1200] (by decide) (fun b hb => by
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
       rcases hb with rfl | rfl
       · exact keeps_of rfl rfl rfl rfl rfl (bytes_below w17 fun o ho => by
           rw [show LeanHeap.ofList lR t = some tObj from rfl] at ho; cases ho; decide)
       · exact keeps_of rfl rfl rfl rfl rfl (bytes_below w17 fun o ho => by
           rw [show LeanHeap.ofList lR 0x1200 = some rObj from rfl] at ho; cases ho; decide)),
-    0x1300, 24, t, rfl, rfl, (by decide : bs ∈ [bs]), (by decide : bs ∈ [bs]), rawKept_of (by decide),
+    0x1300, 24, t, rfl, rfl, (by decide : bs ∈ [bs]), (by decide : bs ∈ [bs]), gcdRawKept_of (by decide),
     rfl, w17, by decide, rfl, rfl, rfl, rfl⟩⟩
 
 /-! ## 18. The new state `[t, rem]` adopted -/
@@ -1017,8 +935,8 @@ theorem own18 (W : List Nat) (Ψ : RetPolicy) :
 theorem step18 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (fun q => pairTR.2.refs.count q) (single 0x1300) S17 S18 .idle c17 c18 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .readopt, c17, rfl, rfl, rfl,
-    rfl, rfl, rfl, rfl, rfl, 0x1300, 24, t, 0x1200, hP, rfl, rfl, rfl, rawKept_of (by decide),
-    keepsBut_of [] (by decide) (fun _ h => by cases h), ⟨step18_alloc, rfl, rfl⟩, rfl, by decide,
+    rfl, rfl, rfl, rfl, rfl, 0x1300, 24, t, 0x1200, hP, rfl, rfl, rfl, gcdRawKept_of (by decide),
+    gcdKeepsBut_of [] (by decide) (fun _ h => by cases h), ⟨step18_alloc, rfl, rfl⟩, rfl, by decide,
     rfl⟩⟩
 
 /-! ## 19. The result reserved -/
@@ -1068,9 +986,9 @@ theorem own20 (W : List Nat) (Ψ : RetPolicy) :
 theorem step20 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (single 0x1300) (fun q => pairTR.2.refs.count q) S19 S20 .idle c19 c20 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .retireFinal, c19, rfl, rfl, rfl,
-    rfl, rfl, step20_alloc, rawKept_of (by decide), rfl, rfl, 0x1300, t, 0x1200, pairTR, rfl, rfl,
+    rfl, rfl, step20_alloc, gcdRawKept_of (by decide), rfl, rfl, 0x1300, t, 0x1200, pairTR, rfl, rfl,
     rfl, rfl, rfl, (by decide : (0x1300, pairTR.extent) ∈ [bs]),
-    keepsBut_of [] (by decide) (fun _ h => by cases h), rfl⟩⟩
+    gcdKeepsBut_of [] (by decide) (fun _ h => by cases h), rfl⟩⟩
 
 /-! ## 21. Its slot 0 dropped -/
 
@@ -1125,7 +1043,7 @@ theorem step22 (W : List Nat) :
       rw [show c21.rawBlocks = [bs] from rfl, List.mem_singleton] at hb; subst hb
       exact ⟨by decide, by decide, tok_iff (by decide), fun _ _ _ => rfl⟩,
     0x1200, rObj, 9, bigNatBytes 0, rfl, rfl, rfl, rfl, (by decide : (0x1200, rObj.extent) ∈ [br, bs]),
-    keepsBut_of [t] (by decide) (fun b hb => by
+    gcdKeepsBut_of [t] (by decide) (fun b hb => by
       simp only [List.mem_singleton] at hb; subst hb
       exact keeps_of (single_ne (by decide)) (by decide) rfl (by decide) (by decide)
         fun _ _ _ _ _ => rfl),
@@ -1154,7 +1072,7 @@ theorem step23 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (fun _ => 0) (fun _ => 0) S22 S23 .idle c22 c23 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .linkZero, c22, rfl, rfl, rfl,
     rfl, rfl, step23_alloc,
-    keepsBut_of [t] (by decide) (fun b hb => by
+    gcdKeepsBut_of [t] (by decide) (fun b hb => by
       simp only [List.mem_singleton] at hb; subst hb
       exact keeps_of rfl rfl rfl rfl rfl (bytes_below w23 fun o ho => by
         rw [show LeanHeap.ofList lT t = some tObj from rfl] at ho; cases ho; decide)),
@@ -1183,7 +1101,7 @@ theorem step24 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (fun _ => 0) (fun _ => 0) S23 S24 .idle c23 c24 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .freeFinal, c23, rfl, rfl, rfl,
     rfl, rfl, step24_alloc, fun _ => rfl, fun _ => rfl, rfl,
-    keepsBut_of [t] (by decide) (fun b hb => by
+    gcdKeepsBut_of [t] (by decide) (fun b hb => by
       simp only [List.mem_singleton] at hb; subst hb; exact keeps_same rfl rfl),
     0x1300, 24, rfl,
     fun blk hb hx => by
@@ -1206,9 +1124,9 @@ theorem step25 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (fun _ => 0) (fun _ => 0) S24 S25 .idle c24 c25 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .freeZero, c24, rfl, rfl, rfl,
     rfl, rfl, step25_alloc, fun _ => rfl, fun _ => rfl, rfl,
-    keepsBut_of [t] (by decide) (fun b hb => by
+    gcdKeepsBut_of [t] (by decide) (fun b hb => by
       simp only [List.mem_singleton] at hb; subst hb; exact keeps_same rfl rfl),
-    rfl, 0x1200, 33, rfl, rawKept_of (by decide), rfl, rfl, rfl⟩⟩
+    rfl, 0x1200, 33, rfl, gcdRawKept_of (by decide), rfl, rfl, rfl⟩⟩
 
 /-! ## 1–3. The prefix: `GcdProv`'s steps at this word -/
 
@@ -1226,8 +1144,8 @@ theorem step3 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (fun q => pairTT.2.refs.count q) (single 0x1000) (sN 2) s₃ .idle
       c2 c3 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .adoptState, c2, rfl, rfl, rfl, rfl, rfl, rfl,
-    rawKept_of (by decide), 0x1000, t, t, hP, rfl, rfl, by decide,
-    keepsBut_of [] (by decide) (fun _ h => by cases h), ⟨adopt_alloc, rfl, rfl⟩, rfl, rfl⟩⟩
+    gcdRawKept_of (by decide), 0x1000, t, t, hP, rfl, rfl, by decide,
+    gcdKeepsBut_of [] (by decide) (fun _ h => by cases h), ⟨adopt_alloc, rfl, rfl⟩, rfl, rfl⟩⟩
 
 /-- `GcdProv`'s state after the adoption is the trace's `S3`. -/
 theorem s3_eq : s₃ = S3 := by

@@ -58,9 +58,9 @@ namespace LeanObjectModelTests.DecWitness
 
 open LeanObjectModel LeanObjectModelTests LeanObjectModelTests.GlobalInv
 open LeanObjectModelTests.RelySteps (setRcBytes setRcBytes_at setRcBytes_writes)
-open LeanObjectModelTests.DecTraceKit (heldOf_cons_ne heldOf_cons_self heldOf_not_mem lookup_none
-  AdoptReads wr keepsBut_of retiredKept_of zp_array zp_string own_of' nochk_nil nochk_wr roles_none
-  gChk gSlot gWnil heldL heldL_adopt heldL_a heldL_ne heldL_inc heldL_dec)
+open LeanObjectModelTests.DecTraceKit (heldOf_cons_ne heldOf_cons_self AdoptReads wr keepsBut_of
+  retiredKept_of zp_array zp_string own_of' nochk_nil nochk_wr roles_none gChk gSlot gWnil heldL
+  heldL_a heldL_ne)
 
 private abbrev A : AddrProfile := .aarch64_va48
 
@@ -876,7 +876,10 @@ theorem e_res :
 end TailEdges
 
 
-/-! ## The fills' run (the spine's guards the kit's) -/
+/-! ## The fills' run
+
+The stale-check and empty-pending guards are the kit's; the store and
+finish edges' changes to the pending writers are checked here. -/
 
 theorem tail {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} (rc : Int) (ha : Nat)
     (hQ : ∀ x, Q₀ x → x = 0x40) :
