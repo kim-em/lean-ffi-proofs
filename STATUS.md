@@ -5519,8 +5519,8 @@ and its exit are on main.
   TEMPRUN-UNSHARED's (done, below: from a positive count within
   `TempSafeRc`, the sign, also among other threads' steps, and the ledger at `a` kept for a sequential run), the cold `lean_obj_once` path DEC-RENDER-COLD's
   (below). TEMPRUNS-WRITERS stays open: the gcd call's lent reading is
-  GCD-UNSHARED's and the decimal path's ownership provenance
-  DEC-PROVENANCE's (both below); it closes when both are done.
+  GCD-UNSHARED's (done, below), and the decimal path's ownership
+  provenance is DEC-PROVENANCE's (below); it closes when that is done.
   Done inside OP3-5-WRITERS-GCD (owner: Interference): `lean_nat_gcd`'s
   loop on a tracked heap operand `t`. `LeanObjectModel/GcdGrammar.lean`
   (trusted) reads the call as a trace, `GcdTraceOn`, on one
@@ -5555,7 +5555,7 @@ and its exit are on main.
   (`alias_prefix`, `holder_prefix`,
   `tests/LeanObjectModelTests/GcdProv.lean`). The loop body and the exit
   await a full-trace witness. The lent reading is GCD-UNSHARED's
-  (below).
+  (done, below).
   Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
 - TEMPRUN-UNSHARED (done; owner: Interference). `DecTraceOn.embed_disc`,
   `DecTraceOn.embed` and `DecTraceOn.sign` are stated at `Q₀ = Q`. The
@@ -5598,27 +5598,70 @@ and its exit are on main.
   `unshared_sign_env`'s premises other than the trace on one state and
   apply `unshared_keep` across a real step; a full trace is
   DEC-TRACE-WITNESS's.
-- GCD-UNSHARED (owner: SC). The analogue of TEMPRUN-UNSHARED for the gcd
-  call. `GcdTraceOn.embed_disc`, `GcdTraceOn.embed`, `GcdTraceOn.sign` and
-  `GcdTraceOn.holders_charged` are stated at `Q₀ = Q`, for the tracked heap
-  operand `t` (`g.target = some t`). This item covers the lent reading,
-  `Q₀ = fun b => Q b ∧ b ≠ t`, from an entry where `t`'s count is positive
-  and within `TempSafeRc`. Exit condition, for a matched `GcdTraceOn` trace
-  at that reading:
-  - for a trace whose steps are all the call's: at every cut `t` is present
-    at a positive count, its ledger entries are the entry's, and the
-    matched log records no skip entry on `t`;
-  - for that skip-free log, the sign (`DecSign`): the skipped retains and
-    drops are both 0 and there is no residue;
-  - among other threads' steps: the positive count and the sign, as in
-    `DecTraceOn.unshared_sign_env`.
-  The count argument needs the word's whole increments of `t` to be
-  bounded, with headroom inside `TempSafeRc`, as the decimal path's
-  66 are (TEMPRUN-UNSHARED).
-  Like TEMPRUN-UNSHARED, this item is expected to need no trusted change.
-  If it needs one, or a premise beyond `TempSafeRc`, that is reported
-  before the item proceeds. It blocks TEMPRUNS-WRITERS and is scheduled
-  after `holders_charged`, before DEC-PROVENANCE.
+- GCD-UNSHARED (done; owner: SC). The analogue of TEMPRUN-UNSHARED for
+  the gcd call: `GcdTraceOn.embed_disc`, `GcdTraceOn.embed`,
+  `GcdTraceOn.sign` and `GcdTraceOn.holders_charged` are stated at
+  `Q₀ = Q`, and the lent reading, `Q₀ = fun b => Q b ∧ b ≠ t` at the
+  tracked heap operand `t` (`g.target = some t`), is covered with no
+  trusted change. Proved (`LeanObjectModel/GcdUnshared.lean`, not
+  trusted), for a matched `GcdTraceOn` trace at the lent reading whose
+  steps are all the call's, from an entry where `t`'s count is positive
+  and within `TempSafeRc`: at every cut `t` is present at a positive
+  count and its ledger entries are the entry's, and the matched log
+  (`GcdProv`) records no skip entry on `t`
+  (`GcdTraceOn.unshared_noSkips`; `GcdTraceOn.seq_noSkips` states it at
+  any `Q₀`); for that log the sign (`DecSign`) holds with no skipped
+  retain or drop and no residue (`GcdTraceOn.unshared_sign`). Among
+  other threads' steps, from a state of the discipline at no writer of
+  the call's where the caller holds a reference to `t` (`0 < hf t`), the
+  positive count and the sign hold too (`GcdTraceOn.unshared_sign_env`,
+  through `OtherStepT.unshared_keep`); that theorem does not claim the
+  ledger. All of them take the trace, the target and an entry count
+  that is positive and within `TempSafeRc`. Beyond these, the
+  sequential theorems need only that every step is the call's, and the
+  other threads' one only the discipline (`DisciplineS`) and
+  `0 < hf t`, as for the decimal path.
+  Unlike the decimal path, the headroom does not come from a count of
+  whole increments in the word: the operands' references move into the
+  state pair and out again, and when the divisor is `t` its window's
+  retains are dropped within the window. The headroom is uniform
+  instead, from a bound on each window. The proof carries an exact
+  count (`GcdUnshCut.count`). At every cut, `t`'s count is the entry's
+  plus the count's cursor side (`gcdPhi`): the live pairs' fields equal
+  to `t` (at most 4, `gcdH_bounds`), the cursor's reference bindings
+  equal to `t` (at most 10, `gcdCnt_bounds`) and, when the divisor is
+  `t`, its window's outstanding retains (at most 66, `gcdY_bounds`,
+  `GcdEntry.dyLe`). That
+  last bound is the window lemma: a state's retirement opens a window of
+  net divisor weight 0 (`GcdWordOK.segY`), each iteration holding at most
+  66 landings (`GcdLoopL`, `gcdLoop_land`). The cursor side
+  is at most 80 at every cut (`gcdPhi_bounds`), and `TempSafeRc` bounds a
+  positive entry count by `2 ^ 30` (`TempSafeRc.le_of_pos`), so no retain
+  of `t` wraps or skips (`gcd_headroom`). The identity, not positivity
+  alone, excludes a freeing drop of `t`: at a drop of a role bound to
+  `t`, the dropped reference is still counted in the cursor side, so
+  the count is at least the entry's plus one (`gcdPhi_dec`,
+  `GcdUnshCut.drop_gt`), which is at least 2. The loop's shape with its
+  landings (`LeanObjectModel/GcdWord.lean`) refines the loop's shape
+  (`GcdLoopL.toW`, `GcdWordShapeL.toShape`), and `gcdLoop_shape` and
+  `GcdExpands.shape` are proved through it, their statements
+  unchanged. Tests
+  (`tests/LeanObjectModelTests/GcdUnshared.lean`):
+  - on the real `gcd t t` word at `2 ^ 63` with the dividend's drop a
+    free (`expandsF`), a lent prefix of seven real own edges (the two
+    retains, the state pair's adoption, its retirement and its block's
+    free, and the divisor's whole retain and drop) carries the identity to the cut
+    before that drop. Positivity alone would allow count 1 there, but
+    the identity forces 3 at an entry count of 1 and the free is
+    excluded (`free_reached`, `free_excluded`, `free_not`). Along the
+    way the identity reads 3, 4 and 3 around the divisor's retain and
+    drop (`div_counts`);
+  - a lent prefix at entry count 1, `hf t = 1` and an empty ledger, of
+    three real own edges (two whole retains of `t` and the aliased
+    pair's adoption): the identity carried by `GcdTraceOn.seq_noSkips_of`
+    gives counts 2 and 3 where the retains land, still 3 after the
+    adoption, the ledger empty and no skip logged (`lent_counts`).
+  A full trace awaits a full-trace witness.
 - DEC-TRACE-WITNESS (done; owner: HKEEP). A full-trace witness for the decimal
   split path's `DecTraceOn` theorems. When the item was opened, #220's
   `DecTraceOn.embed_disc`, `DecTraceOn.embed` and `DecTraceOn.sign` had
