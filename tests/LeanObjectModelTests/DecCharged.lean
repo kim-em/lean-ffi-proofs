@@ -24,12 +24,16 @@ import LeanObjectModelTests.DecWitness
   through the pair), the remainder's retain and the pair's retirement
   (its references returned). The raw blocks are the call's tokens at
   entry, each holding the object it is adopted as.
-- **The provenance**: `DecChargedCuts.of_inv` charges the segment
-  (`chargedA`, `chargedB`). At the pair's adoption the holder list is
-  nonempty and charges the log's one unspent retain (`holderA`); a log
-  without it and one doubled are rejected (`not_chargedA_nil`,
-  `not_chargedA_twice`); at the retirement the slot is back as a direct
-  reference (`handover`). `DecTraceOn.holders_charged` is applied to
+- **The provenance**: `DecChargedCuts.of_inv` charges the first four
+  edges (`chargedA`, `cutA`). At the pair's adoption the holder list is
+  nonempty and charges the log's one unspent retain (`holderA`); at the
+  cut the entry reaches (`reachedA`) a log without it and one doubled are
+  rejected (`not_chargedA_nil`, `not_chargedA_twice`). From that cut's
+  invariants each later edge is charged in turn on one chain
+  (`charged_edge`), with the provenance before and after each and its
+  exact log; just before the retirement the pair's slot is the second
+  of the call's two references to `a`, just after it is a direct one,
+  the log unchanged (`handover`). `DecTraceOn.holders_charged` is applied to
   `tests/LeanObjectModelTests/DecWitness.lean`'s full trace.
 -/
 
@@ -468,15 +472,24 @@ theorem holderA : ∃ log, DecCharged 0x40 (GRunS.endW [] P0 tr4) (.idle, cuA, l
 
 theorem edgesA : edgesFrom P4.g.V.heap (decPairS cuA) 0x40 = 1 := by decide
 
-/-- **Under-charged**: without the export's retain logged, the holder's slot is unaccounted. -/
-theorem not_chargedA_nil (W : List Nat) : ¬ DecCharged 0x40 W (.idle, cuA, []) P4 := fun h => by
+/-- The real entry's first four edges reach the adoption's state. -/
+theorem reachedA : RunStep.last P0 tr4 = P4 := rfl
+
+/-- **Under-charged**: at the cut the real entry reaches, without the export's retain logged
+the holder's slot is unaccounted. -/
+theorem not_chargedA_nil (W : List Nat) :
+    ¬ DecCharged 0x40 W (.idle, cuA, []) (RunStep.last P0 tr4) := fun h => by
+  rw [reachedA] at h
   have := h.1
   rw [edgesA] at this
   exact absurd this (by decide)
 
-/-- **Over-charged**: the reached log twice charges two retains for one reference. -/
-theorem not_chargedA_twice (W : List Nat) : ∀ log, DecCharged 0x40 (GRunS.endW [] P0 tr4)
-    (.idle, cuA, log) P4 → ¬ DecCharged 0x40 W (.idle, cuA, log ++ log) P4 := fun log h h' => by
+/-- **Over-charged**: at the cut the real entry reaches, the reached log twice charges two
+retains for one reference. -/
+theorem not_chargedA_twice (W : List Nat) : ∀ log,
+    DecCharged 0x40 (GRunS.endW [] P0 tr4) (.idle, cuA, log) (RunStep.last P0 tr4) →
+    ¬ DecCharged 0x40 W (.idle, cuA, log ++ log) (RunStep.last P0 tr4) := fun log h h' => by
+  rw [reachedA] at h h'
   have e1 := h.1
   have e2 := h'.1
   rw [edgesA] at e1 e2
@@ -708,62 +721,96 @@ theorem e7 :
         subst this
         exact ⟨single_ne (by decide), by decide, rfl, by decide, by decide, fun _ _ _ _ _ => rfl, rfl⟩⟩⟩
 
-def tr7 : List RunStep :=
-  tr4 ++ [⟨true, fun _ => 0, single 0x840, P5⟩, ⟨true, fun _ => 0, single 0x40, P6⟩,
-    ⟨true, single 0x880, fun q => Pr.2.refs.count q, P7⟩]
+/-! ## The charged edges past the adoption, each from the cut before it -/
 
-theorem seg7 :
-    GRunS.SeqOn A [] (PhaseR × DecCursor) (DecOwnE A [] Qa Qa 0 0x40 hfP) (DecEnvE 0) Qa
-      (fun _ => False) 0 hfP [] (.idle, DecCursor.start wordC) P0 tr7 (.idle, cuB) := by
-  refine .own e1 (DecTraceKit.gChk fun b => DecTraceKit.nochk_nil 0 b) (DecTraceKit.gWnil rfl)
-    (DecTraceKit.gSlot fun b => DecTraceKit.nochk_nil 0 b) ?_
-  refine .own e2 (DecTraceKit.gChk fun b => DecTraceKit.nochk_nil 0 b) (DecTraceKit.gWnil rfl)
-    (DecTraceKit.gSlot fun b => DecTraceKit.nochk_nil 0 b) ?_
-  refine .own e3 (DecTraceKit.gChk fun b => DecTraceKit.nochk_nil 0 b) (DecTraceKit.gWnil rfl)
-    (DecTraceKit.gSlot fun b => DecTraceKit.nochk_nil 0 b) ?_
-  refine .own e4 (DecTraceKit.gChk fun b => DecTraceKit.nochk_nil 0 b) (DecTraceKit.gWnil rfl)
-    (DecTraceKit.gSlot fun b => DecTraceKit.nochk_nil 0 b) ?_
-  refine .own e5 (DecTraceKit.gChk fun b => DecTraceKit.nochk_nil 0 b) (DecTraceKit.gWnil rfl)
-    (DecTraceKit.gSlot fun b => DecTraceKit.nochk_nil 0 b) ?_
-  refine .own e6 (DecTraceKit.gChk fun b => DecTraceKit.nochk_nil 0 b) (DecTraceKit.gWnil rfl)
-    (DecTraceKit.gSlot fun b => DecTraceKit.nochk_nil 0 b) ?_
-  refine .own e7 (DecTraceKit.gChk fun b => DecTraceKit.nochk_nil 0 b) (DecTraceKit.gWnil rfl)
-    (DecTraceKit.gSlot fun b => DecTraceKit.nochk_nil 0 b) ?_
-  exact .done _ _ _
+theorem peel {Ψ : RetPolicy} {Φ : Type}
+    {OwnE EnvE : List Nat → Φ → (Nat → Nat) → (Nat → Nat) → RunState → RunState → Φ → Prop}
+    {Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {W : List Nat} {x xₑ : Φ} {c p : Nat → Nat}
+    {s s₁ : RunState}
+    (h : GRunS.SeqOn A Ψ Φ OwnE EnvE Q P tid hf W x s [⟨true, c, p, s₁⟩] xₑ) :
+    OwnE W x c p s s₁ xₑ := by
+  cases h with
+  | own step _ _ _ rest => cases rest; exact step
 
-/-- The charged spine through the pair's retirement, and the provenance at its end. -/
-theorem chargedB : ∃ log,
-    GRunS.SeqOn A [] (PhaseR × DecCursor × List TempEv) (DecChargedOwnE A [] Qa 0 hfP 0x40)
-      (DecChargedEnvE 0 0x40) Qa (fun _ => False) 0 hfP [] (.idle, DecCursor.start wordC, []) P0 tr7
-      (.idle, cuB, log) ∧
-    DecCharged 0x40 (GRunS.endW [] P0 tr7) (.idle, cuB, log) P7 := by
+/-- **One charged own edge from a cut of both invariants** (`DecChargedCuts.of_inv` on the
+one-edge segment): the edge's provenance before and after, its log the cut's and the
+matched action's events, and both invariants after it. -/
+theorem charged_edge {φ φ' : PhaseR} {cur cur' : DecCursor} {c p : Nat → Nat}
+    {s s₁ : RunState} {log : List TempEv}
+    (hI : DecInv Qa hfP 0 0x40 [] (φ, cur) s)
+    (hG : TempRunOn.Good Qa (fun _ => False) hfP 0x40 scalarInv [] s (decTemp 0x40 cur s) log)
+    (e : DecOwnE A [] Qa Qa 0 0x40 hfP [] (φ, cur) c p s s₁ (φ', cur'))
+    (hs : s.g.pend = []) (hW : s.g.callW [] s₁.g = []) :
+    DecChargedOwnE A [] Qa 0 hfP 0x40 [] (φ, cur, log) c p s s₁
+      (φ', cur', log ++ DecStepEv 0x40 s φ' cur cur') ∧
+    DecInv Qa hfP 0 0x40 [] (φ', cur') s₁ ∧
+    TempRunOn.Good Qa (fun _ => False) hfP 0x40 scalarInv [] s₁
+      (decTemp 0x40 cur' s₁) (log ++ DecStepEv 0x40 s φ' cur cur') := by
+  have hseq : GRunS.SeqOn A [] (PhaseR × DecCursor) (DecOwnE A [] Qa Qa 0 0x40 hfP) (DecEnvE 0) Qa
+      (fun _ => False) 0 hfP [] (φ, cur) s [⟨true, c, p, s₁⟩] (φ', cur') :=
+    .own e (DecTraceKit.gChk fun b => by rw [hs]; exact DecTraceKit.nochk_nil 0 b)
+      (DecTraceKit.gWnil hs) (DecTraceKit.gSlot fun b => by rw [hs]; exact DecTraceKit.nochk_nil 0 b)
+      (by rw [hW]; exact .done _ _ _)
+  obtain ⟨logR, hc, hIe, hGe⟩ := DecChargedCuts.of_inv (A := A) (Ψ := []) (Q := Qa) (tid := 0)
+    (hf := hfP) rfl hseq log hI hG
+  have he := peel hc
+  have hl : log ++ logR = log ++ DecStepEv 0x40 s φ' cur cur' := he.2.1.2
+  obtain rfl := List.append_cancel_left hl
+  have hW' : GRunS.endW [] s [⟨true, c, p, s₁⟩] = [] := hW
+  rw [hW'] at hIe hGe
+  exact ⟨he, hIe, hGe⟩
+
+/-- The adoption's cut with both invariants, from the real entry. -/
+theorem cutA : ∃ log, DecInv Qa hfP 0 0x40 [] (.idle, cuA) P4 ∧
+    TempRunOn.Good Qa (fun _ => False) hfP 0x40 scalarInv [] P4 (decTemp 0x40 cuA P4) log ∧
+    DecCharged 0x40 [] (.idle, cuA, log) P4 := by
   obtain ⟨hI₀, hT₀⟩ := DecInv.start (Q := Qa) (hf := hfP) entry expands disc rfl
   have hG₀ : TempRunOn.Good Qa (fun _ => False) hfP 0x40 scalarInv [] P0
       (decTemp 0x40 (DecCursor.start wordC) P0) [] := by
     rw [hT₀]
     exact TempRunOn.Good.start disc ((scalarFill_ok (A := A) (Ψ := []) (Q₀ := Qa) (tid := 0)
       (Φ := PhaseR) (relOf := relOfR)).init disc)
-  obtain ⟨log, hc, -, hGe⟩ := DecChargedCuts.of_inv (A := A) (Ψ := []) (Q := Qa) (tid := 0)
-    (hf := hfP) rfl seg7 [] hI₀ hG₀
-  simp only [List.nil_append] at hc hGe
-  exact ⟨log, hc, DecCharged.of_good hGe⟩
+  obtain ⟨log, -, hIe, hGe⟩ := DecChargedCuts.of_inv (A := A) (Ψ := []) (Q := Qa) (tid := 0)
+    (hf := hfP) rfl seg4 [] hI₀ hG₀
+  have hW : GRunS.endW [] P0 tr4 = [] := rfl
+  rw [hW] at hIe hGe
+  simp only [List.nil_append] at hGe
+  exact ⟨log, hIe, hGe, DecCharged.of_good hGe⟩
 
-/-- **The handover**: from the pair's adoption to its retirement the holder's slot naming `a`
-comes back to the call as a direct reference, and the remainder's retain adds one more; the
-log's excess follows, two unspent retains for two direct references and no holder. -/
-theorem handover : ∃ logA logB,
-    DecCharged 0x40 (GRunS.endW [] P0 tr4) (.idle, cuA, logA) P4 ∧
-    DecCharged 0x40 (GRunS.endW [] P0 tr7) (.idle, cuB, logB) P7 ∧
-    edgesFrom P4.g.V.heap (decPairS cuA) 0x40 = 1 ∧ P4.mine 0x40 = 0 ∧
-    decPairS cuB = [] ∧ P7.mine 0x40 = 2 ∧
-    tempExcess (logA.map TempEv.kind) = 1 ∧ tempExcess (logB.map TempEv.kind) = 2 := by
-  obtain ⟨logA, hA, -, -, hxA⟩ := holderA
-  obtain ⟨logB, -, hB⟩ := chargedB
-  have e := hB.1
-  have h2 : P7.mine 0x40 = 2 := rfl
-  have h0 : decPairS cuB = [] := rfl
-  rw [h0, h2, edgesFrom_nil] at e
-  exact ⟨logA, logB, hA, hB, edgesA, rfl, rfl, rfl, hxA, by rw [← e]; rfl⟩
+/-- **The handover, edge by edge on one charged chain from the real entry**: from the
+adoption's cut (`cutA`), the zero's retain (no event), the remainder's retain (one logged
+retain at the persistent count) and the pair's retirement (no event), each a charged own
+edge with the provenance before and after. Just before the retirement the call holds one
+direct reference to `a` and the pair's slot is the other, the log's excess 2; just after,
+the slot is back as a direct reference, two and no holder, the log unchanged. -/
+theorem handover : ∃ logA,
+    DecCharged 0x40 [] (.idle, cuA, logA) P4 ∧ tempExcess (logA.map TempEv.kind) = 1 ∧
+    DecChargedOwnE A [] Qa 0 hfP 0x40 [] (.idle, cuA, logA) (fun _ => 0) (single 0x840) P4 P5
+      (.idle, cu5, logA) ∧
+    DecChargedOwnE A [] Qa 0 hfP 0x40 [] (.idle, cu5, logA) (fun _ => 0) (single 0x40) P5 P6
+      (.idle, cu6, logA ++ [TempEv.ofInc 0]) ∧
+    DecChargedOwnE A [] Qa 0 hfP 0x40 [] (.idle, cu6, logA ++ [TempEv.ofInc 0]) (single 0x880)
+      (fun q => Pr.2.refs.count q) P6 P7 (.idle, cuB, logA ++ [TempEv.ofInc 0]) ∧
+    P6.mine 0x40 = 1 ∧ edgesFrom P6.g.V.heap (decPairS cu6) 0x40 = 1 ∧
+    P7.mine 0x40 = 2 ∧ decPairS cuB = [] ∧
+    tempExcess ((logA ++ [TempEv.ofInc 0]).map TempEv.kind) = 2 := by
+  obtain ⟨logA, hI4, hG4, hc4⟩ := cutA
+  obtain ⟨h5, hI5, hG5⟩ := charged_edge hI4 hG4 e5 rfl rfl
+  obtain ⟨h6, hI6, hG6⟩ := charged_edge hI5 hG5 e6 rfl rfl
+  obtain ⟨h7, -, -⟩ := charged_edge hI6 hG6 e7 rfl rfl
+  have ev5 : DecStepEv 0x40 P4 .idle cuA cu5 = [] := by decide
+  have ev6 : DecStepEv 0x40 P5 .idle cu5 cu6 = [TempEv.ofInc 0] := by decide
+  have ev7 : DecStepEv 0x40 P6 .idle cu6 cuB = [] := by decide
+  rw [ev5, List.append_nil] at h5 h6 h7
+  rw [ev6] at h6 h7
+  rw [ev7, List.append_nil] at h7
+  have e1 := hc4.holder_pos (site := .basecaseLt) (q := 0x880) (m := 0x840) (h := Pr.1) (sc := [])
+    (by decide) rfl (by decide) rfl
+  have e2 : ((P7.mine 0x40 : Int) + edgesFrom P7.g.V.heap (decPairS cuB) 0x40) =
+      tempExcess ((logA ++ [TempEv.ofInc 0]).map TempEv.kind) := h7.2.2.2.1
+  have hB : decPairS cuB = [] := rfl
+  rw [hB, edgesFrom_nil] at e2
+  exact ⟨logA, hc4, by rw [e1]; rfl, h5, h6, h7, rfl, by decide, rfl, hB, by rw [← e2]; rfl⟩
 
 /-! ## The full witness's trace, charged -/
 

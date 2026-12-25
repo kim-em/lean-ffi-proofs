@@ -19,9 +19,9 @@ Every direct reference is a temporary (`decTemp`'s count is `mine a`), so
 there is no spare clause. The call's fills put writers on the index, so
 the holders are stated off it rather than the index empty; the fills are
 scalar fills (`ScalarFillLab`: no outstanding slot, destination neither
-`a` nor a holder) and carry no reference to `a`. Stated at `Q₀ = Q`:
-the labelled run the provenance constrains exists only for a tracked
-argument that is not lent (`TempRunOn.prefix`'s `Q₀ a`).
+`a` nor a holder) and carry no reference to `a`. Stated at `Q₀ = Q`,
+for the non-lent embedding only (`Q a` a premise; STATUS.md,
+DEC-PROVENANCE's known limit).
 `DecChargedCuts.of_inv` returns the labelled run's invariant at the
 segment's end beside the cursor's, which `GcdChargedCuts.of_inv` does not.
 -/
