@@ -24,7 +24,9 @@ steps, and primitive steps (`EnvPrim`).
   another child than the open release's.
 - **The final add at `-1` with no release open** (`no_final_unopened`):
   the box's two held references dropped (`drop₁`, `drop₂`, `-3` to `-1`),
-  the merged `scanFinal` (`scanFinal₁`) has no label.
+  the merged `scanFinal` (`scanFinal₁`) has no label. Given a fresh
+  thread it is `check` then `finalMT` (`final_split`,
+  `DelStepAt.of_scanFinal_band`).
 - **The frozen no-write retest with a release open** (`no_retest`): from
   `tid`'s release open, an increment of the box by `N` (`incEnv`) takes
   its count to `LEAN_RC_STICKY_DROP` (`incRefN_N`, through
@@ -295,6 +297,21 @@ theorem no_final_unopened (rd : ByteReader) (act : DelAct) (c : Nat → Nat) :
     exact absurd hk (by decide)
   | pop hr ha => obtain ⟨rfl, rfl⟩ := t₁_dels rd hr; cases ha
   | finish hr => cases (t₁_dels rd hr).2
+
+/-- **The final add at `-1`, split** (`DelStepAt.of_scanFinal_band`): the
+merged pair `no_final_unopened` finds no label for is `check` at `tid`
+(the test at `-1`, the record opened) then `finalMT`, ending at the merged
+post-state. -/
+theorem final_split {rd : ByteReader} (hV : V₀.WF A rd) :
+    ∃ s₁, DelStepAt A (.check 0 tid 0x400 0 0x40 (-1)) (fun _ => 0) (d₂ rd) s₁ ∧
+      DelStepAt A (.finalMT 0 tid 0x400 0 0x40) (fun _ => 0) s₁ (d₃ rd) :=
+  ⟨_, DelStepAt.of_scanFinal_band (r := ⟨some (0x400, 0), [], none⟩) (o := P) (ow := box (-1))
+    (by decide) (by simp [d₂, t₁, GState.releasers, DelRun.releaser?]) rfl rfl rfl rfl (by decide)
+    (((wfX₁ hV).1.objAt rfl).delScanRead 0) rfl ((wfX₁ hV).countWordAt rfl)
+    (show held₁ 0x40 - single 0x40 0x40 - single 0x40 0x40 = 0 by decide)
+    (fun _ h => by cases h) (fun _ => rfl) (fun _ _ => ⟨nofun, nofun⟩)
+    ⟨16, List.mem_cons_of_mem _ List.mem_cons_self⟩ (by unfold Packable; decide) rfl
+    (setLink_writes _) (setLink_at _) rfl rfl rfl rfl (highD hV) rfl rfl⟩
 
 /-! ## The frozen no-write retest with a release open
 

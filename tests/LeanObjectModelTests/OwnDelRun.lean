@@ -48,7 +48,9 @@ and the frozen counts it is `skip`; each is a merged step
 (`relabelConv`): the merged drops with no record open, at `2` and at
 `LEAN_RC_STICKY_DROP`, are `plainLive` and `skip` by
 `DelStepAt.of_scanLive`. The merged exhausting add at `-1` with the record
-open is `finalMT` by `DelStepAt.of_scanFinal_open` (`finalConv`).
+open is `finalMT` by `DelStepAt.of_scanFinal_open` (`finalConv`). The merged
+final drop at `1` with no record open is `finalST` by
+`DelStepAt.of_scanFinal` (`finalSConv`).
 
 `wfM` and `wfS` show that readers encoding the fixtures exist, so no test
 here is vacuous.
@@ -619,6 +621,15 @@ theorem finalS : DelStepAt A (.finalST 0 tid 0x400 1 0x80) (fun _ => 0) (n₂ rd
 /-- Each is its merged step (`DelStepAt.toDelStep`). -/
 theorem stMerged : DelStep A (fun _ => 0) (n₁ rd) (n₂ rd) ∧ DelStep A (fun _ => 0) (n₂ rd) (n₃ rd) :=
   ⟨(plainS hV).toDelStep, (finalS hV).toDelStep⟩
+
+/-- **The converse at `finalS`'s pair** (`DelStepAt.of_scanFinal`): the
+merged final drop at `1` with no record open is `finalST`. -/
+theorem finalSConv : DelStepAt A (.finalST 0 tid 0x400 1 0x80) (fun _ => 0) (n₂ rd) (n₃ rd) :=
+  DelStepAt.of_scanFinal (r := ⟨some (0x400, 1), [], none⟩) (o := Q) (ow := box 1) tid rfl rfl rfl rfl
+    (by ndec) (((hWS hV).1.objAt rfl).delScanRead 1) rfl ((hWS hV).countWordAt rfl) (by decide)
+    (by ndec) (by ndec) (fun x => List.count_eq_zero.2 (by dsimp only [n₂]; simp))
+    (fun _ _ => ⟨nofun, nofun⟩) ⟨16, by ndec⟩ (by unfold Packable; decide) rfl (wr_writes _ _ _)
+    (wr_at _ _ _) rfl rfl rfl rfl (highS hV) rfl (by decide)
 
 end
 

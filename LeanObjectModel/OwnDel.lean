@@ -30,7 +30,8 @@ one labelled step at a time:
 - `SeqRD`, the spine at these edges.
 Proved here: the embedding into `DelStep`, and its converse for `scanLive`
 (`DelStepAt.of_scanLive`, `of_scanLive_band`, `of_scanLive_open`) and for
-`scanFinal` with its record open (`of_scanFinal_open`); that, given the
+`scanFinal` (`of_scanFinal`, `of_scanFinal_band`, `of_scanFinal_open`), the
+in-band splits given a thread below `threadBound` not releasing; that, given the
 atomic landing's `Deletion`, an open record of the call's own-only run
 excludes the merged `scanAbort`, `free` and `pop` (`OwnDelRunOnly.recordOpen`);
 that the current read policy
@@ -163,7 +164,9 @@ is `commit`'s (its update is the same add, and `CountWordAt` gives
 `scanFinal` at -1 with it open is `finalMT`'s (`DelStepAt.of_scanFinal_open`).
 With no record open, every `scanLive` pair is labelled off the band
 (`DelStepAt.of_scanLive`) and, given a thread below `threadBound` not
-releasing, splits in band (`DelStepAt.of_scanLive_band`).
+releasing, splits in band (`DelStepAt.of_scanLive_band`); every `scanFinal`
+pair is `finalST` at 1 (`DelStepAt.of_scanFinal`) and, given such a thread,
+splits at -1 into `check` then `finalMT` (`DelStepAt.of_scanFinal_band`).
 The read: `skip` and `check` read the child's count through `DelChildObs`,
 which equates the observed count with the current one by construction.
 Their premises on the current count are `skip`'s nonpositive count
@@ -555,6 +558,61 @@ theorem DelStepAt.of_scanFinal_open {s s' : GState} {i a k w : Nat} {r : DelRun}
     DelStepAt A (.finalMT i tid a k w) (fun _ => 0) s s' :=
   .finalMT hr ha hrel ho hw hread hwo hword hm1 h0 hsrc hst hk hb hp hV hW hlink hheld hD hL hdl hhi
     hm
+
+/-- **A merged final drop at 1, with no record open, is `finalST`'s** (not
+trusted): every merged `scanFinal` pair at a run with no record open and
+the child's count not -1 is, at any thread, the single-threaded final drop
+(`decRef` frees only at 1 and at -1, `decRef_eq_none`). -/
+theorem DelStepAt.of_scanFinal {s s' : GState} {i a k w : Nat} {r : DelRun} {o ow : Obj}
+    (tid : Nat) (hr : s.dels[i]? = some r) (ha : r.active = some (a, k)) (hrel : r.rel = none)
+    (ho : s.V.heap a = some o) (hw : (delRefs o.2)[k]? = some w)
+    (hread : DelScanRead s.rd a o k) (hwo : s.V.heap w = some ow) (hword : CountWordAt A s.V s.rd w)
+    (hdec : decRef ow.1.rc = none) (h0 : s.held w = 0)
+    (hsrc : ∀ x ∈ s.L, x.target = w → x.src.isSome)
+    (hst : ∀ x, s.L.count (.stale w x) = 0) (hk : DelKind ow.2) (hb : AllocBacked s.V w ow)
+    (hp : Packable (r.todo.head?.getD 0)) (hV : s'.V = s.V) (hW : WritesOnly s.rd s'.rd w 6)
+    (hlink : LinkAt s'.rd w (r.todo.head?.getD 0)) (hheld : s'.held = s.held)
+    (hD : s'.D = w :: s.D) (hL : s'.L = s.L ++ [.stale a w])
+    (hdl : s'.dels = s.dels.set i ⟨some (a, k + 1), w :: r.todo, none⟩)
+    (hhi : ∀ j < 2, (s.rd (w + Layout.offOther + j)).isSome)
+    (hm : s'.marks.map (·.rel) = s.marks.map (·.rel)) (hne : ow.1.rc ≠ -1) :
+    DelStepAt A (.finalST i tid a k w) (fun _ => 0) s s' :=
+  .finalST hr ha hrel ho hw hread hwo hword ((decRef_eq_none hdec).resolve_right hne) h0 hsrc hst hk
+    hb hp hV hW hlink hheld hD hL hdl hhi hm
+
+/-- **A merged exhausting drop at -1, with no record open, is `check` then
+`finalMT`** (not trusted): the merged `scanFinal` pair at a run with no
+record open and the child's count at -1 (the whole multi-threaded final
+drop, which has no label, `no_final_unopened` in the matrix tests) is,
+for any thread `tid` below `threadBound` not already releasing, the `check`
+at `tid` (the record opened, the test at -1) then the `finalMT` (the add
+returning -1, the child pushed, the record closed), with no own step
+between them; the two steps end at the merged step's post-state. As for
+`DelStepAt.of_scanLive_band`, it is a composition, not an atomic step, and
+the split is conditional on such a thread. -/
+theorem DelStepAt.of_scanFinal_band {s s' : GState} {i a k w : Nat} {r : DelRun} {o ow : Obj}
+    {tid : Nat} (htid : tid < threadBound) (hfr : tid ∉ s.releasers)
+    (hr : s.dels[i]? = some r) (ha : r.active = some (a, k)) (hrel : r.rel = none)
+    (ho : s.V.heap a = some o) (hw : (delRefs o.2)[k]? = some w)
+    (hread : DelScanRead s.rd a o k) (hwo : s.V.heap w = some ow) (hword : CountWordAt A s.V s.rd w)
+    (h0 : s.held w = 0) (hsrc : ∀ x ∈ s.L, x.target = w → x.src.isSome)
+    (hst : ∀ x, s.L.count (.stale w x) = 0) (hk : DelKind ow.2) (hb : AllocBacked s.V w ow)
+    (hp : Packable (r.todo.head?.getD 0)) (hV : s'.V = s.V) (hW : WritesOnly s.rd s'.rd w 6)
+    (hlink : LinkAt s'.rd w (r.todo.head?.getD 0)) (hheld : s'.held = s.held)
+    (hD : s'.D = w :: s.D) (hL : s'.L = s.L ++ [.stale a w])
+    (hdl : s'.dels = s.dels.set i ⟨some (a, k + 1), w :: r.todo, none⟩)
+    (hhi : ∀ j < 2, (s.rd (w + Layout.offOther + j)).isSome)
+    (hm : s'.marks.map (·.rel) = s.marks.map (·.rel)) (hm1 : ow.1.rc = -1) :
+    DelStepAt A (.check i tid a k w (-1)) (fun _ => 0) s
+        { s with dels := s.dels.set i ⟨r.active, r.todo, some (tid, w)⟩ } ∧
+      DelStepAt A (.finalMT i tid a k w) (fun _ => 0)
+        { s with dels := s.dels.set i ⟨r.active, r.todo, some (tid, w)⟩ } s' := by
+  have hlen : i < s.dels.length := (List.getElem?_eq_some_iff.mp hr).1
+  refine ⟨.check hr ha hrel ho hw hread hwo hword (by omega) ⟨ow, hwo, hm1⟩ (by decide)
+    (by decide) htid hfr rfl rfl rfl rfl rfl rfl rfl, ?_⟩
+  refine .finalMT (r := ⟨r.active, r.todo, some (tid, w)⟩) (List.getElem?_set_self hlen) ha rfl ho hw
+    hread hwo hword hm1 h0 hsrc hst hk hb hp hV hW hlink hheld hD hL ?_ hhi hm
+  rw [hdl, List.set_set]
 
 /-! ## The read policy agrees with the current count -/
 
