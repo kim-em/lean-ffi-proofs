@@ -139,7 +139,9 @@ def DecEmbedded (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (tid : Nat
     ClosedEntry tid (RunStep.last s₀ tr).g ∧ ∀ b, .staleCheck tid b ∉ (RunStep.last s₀ tr).g.pend
 
 /-- `TempRunOn.boundary_sign`'s conclusion at `E = []` for one log (not
-trusted). -/
+trusted). Generic in the tracked object `a`: it reads only `a`, the
+trace's end and the log, so the gcd call's embedding uses it at its
+tracked operand (`GcdTraceOn.sign`). -/
 def DecSign (a : Nat) (s₀ : RunState) (tr : List RunStep) (log : List TempEv) : Prop :=
   let s := RunStep.last s₀ tr
   let T := tempEvSkips a log
