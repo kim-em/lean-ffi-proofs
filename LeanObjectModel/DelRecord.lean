@@ -46,7 +46,7 @@ record open, have no instance at the end of such a run.
   (`WriterLand.heap_fwd`). Its edit is not at the call's run
   (`EnvE_RDAt`), so the run moves to the cursor (`DelsEdit.cursor_run`).
 - **The call's own edges** (`RecordJ.own`): the start pushes the run with
-  no record (`OwnDelStart.recordJ`); a loop step sets the run, `check`
+  no record (`OwnDelStart.recordOKAt`); a loop step sets the run, `check`
   opening the record in band and every other arm closing or leaving it
   closed (`OwnDelLoop.recordOKAt`); the exit leaves the deletion phase.
 -/
@@ -132,16 +132,6 @@ theorem EnvMark.not_mem_of_pendRel {M : List Nat} {s : GState} {V' : AllocView} 
     have := hz w hm
     omega
 
-/-- A count in `(LEAN_RC_STUCK_ST, 0)` is shared. -/
-theorem isUnshared_false_of_band {rc : Int} (h1 : Layout.rcStuckSt < rc) (h2 : rc < 0) :
-    isUnshared rc = false :=
-  Bool.eq_false_iff.mpr (by rw [Ne, isUnshared_iff]; omega)
-
-/-- A negative shared count is in `(LEAN_RC_STUCK_ST, 0)`. -/
-theorem stuck_lt_of_shared {rc : Int} (hu : isUnshared rc = false) : Layout.rcStuckSt < rc := by
-  have : ¬ (0 < rc ∨ rc ≤ Layout.rcStuckSt) := by rw [← isUnshared_iff, hu]; decide
-  omega
-
 /-- **A step keeping a shared count shared and negative keeps it in band**
 (`GState.MtBand`), the object allocated after it. -/
 theorem GState.MtBand.of_fwd {g g' : GState} {w : Nat} (hb : g.MtBand w)
@@ -150,8 +140,8 @@ theorem GState.MtBand.of_fwd {g g' : GState} {w : Nat} (hb : g.MtBand w)
       o.1.rc < 0 → isUnshared o'.1.rc = false ∧ o'.1.rc < 0) : g'.MtBand w := by
   obtain ⟨o, ho, h1, h2⟩ := hb
   obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp hsome
-  obtain ⟨hu', hn'⟩ := hstep o o' ho ho' (isUnshared_false_of_band h1 h2) h2
-  exact ⟨o', ho', stuck_lt_of_shared hu', hn'⟩
+  obtain ⟨hu', hn'⟩ := hstep o o' ho ho' (isUnshared_eq_false_iff.mpr ⟨h1, by omega⟩) h2
+  exact ⟨o', ho', (isUnshared_eq_false_iff.mp hu').1, hn'⟩
 
 /-- **The static half**: a step keeping the call's run (at the cursor
 `i'` after it), the bodies of what is being deleted, and the band of
@@ -373,7 +363,7 @@ end Env
 /-! ## The call's own edges -/
 
 /-- **The start pushes the call's run with no record open**, at `0`. -/
-theorem OwnDelStart.recordJ {tid a : Nat} {c p : Nat → Nat} {s s₁ : RunState}
+theorem OwnDelStart.recordOKAt {tid a : Nat} {c p : Nat → Nat} {s s₁ : RunState}
     (h : OwnDelStart A tid a c p s s₁) :
     (∃ r, s₁.g.dels[0]? = some r) ∧ RecordOKAt tid 0 s₁.g := by
   obtain ⟨_, _, _, _, hstep, _, _, _, _, _, _, _⟩ := h
@@ -390,52 +380,52 @@ slot's child, in band (its premises: the count it read is the current
 one, `DelChildObs.eq`, in `(LEAN_RC_STICKY_DROP, 0)`; see `RecordOKAt`'s
 caveat); every other arm leaves the run with no record open. -/
 theorem OwnDelLoop.recordOKAt {tid i : Nat} {act : DelAct} {s s₁ : RunState}
-    (h : OwnDelLoop A tid i act s s₁) {r : DelRun} (hr₀ : s.g.dels[i]? = some r) :
+    (h : OwnDelLoop A tid i act s s₁) :
     (∃ r₁, s₁.g.dels[i]? = some r₁) ∧ RecordOKAt tid i s₁.g := by
   obtain ⟨hat, hby, hloop, hstep, -⟩ := h
   generalize (fun _ : Nat => (0 : Nat)) = c₀ at hstep
-  have hlen : i < s.g.dels.length := (List.getElem?_eq_some_iff.mp hr₀).1
-  have hset : ∀ x : DelRun, s₁.g.dels = s.g.dels.set i x → s₁.g.dels[i]? = some x := by
-    intro x e; rw [e, List.getElem?_set_self hlen]
-  have hnone : ∀ x : DelRun, s₁.g.dels = s.g.dels.set i x → x.rel = none →
-      (∃ r₁, s₁.g.dels[i]? = some r₁) ∧ RecordOKAt tid i s₁.g := fun x e hx =>
-    ⟨⟨x, hset x e⟩, RecordOKAt.of_rel_none (hset x e) hx⟩
+  have hset : ∀ {r : DelRun} (x : DelRun), s.g.dels[i]? = some r → s₁.g.dels = s.g.dels.set i x →
+      s₁.g.dels[i]? = some x := by
+    intro r x hr e; rw [e, List.getElem?_set_self (List.getElem?_eq_some_iff.mp hr).1]
+  have hnone : ∀ {r : DelRun} (x : DelRun), s.g.dels[i]? = some r → s₁.g.dels = s.g.dels.set i x →
+      x.rel = none → (∃ r₁, s₁.g.dels[i]? = some r₁) ∧ RecordOKAt tid i s₁.g := fun x hr e hx =>
+    ⟨⟨x, hset x hr e⟩, RecordOKAt.of_rel_none (hset x hr e) hx⟩
   cases hstep with
   | start => simp [DelAct.isLoop] at hloop
   | finish => simp [DelAct.isLoop] at hloop
   | @plainLive _ _ i' tid' b k w r' o ow hr ha _ ho hw _ hwo _ hgt hup _ hD _ hdl _ =>
     simp only [DelAct.idx] at hat; subst hat
-    exact hnone _ hdl rfl
+    exact hnone _ hr hdl rfl
   | @finalST _ _ i' tid' b k w r' o ow hr ha _ ho hw _ hwo _ h1 _ _ _ _ _ _ hV _ _ _ hD _ hdl _ _ =>
     simp only [DelAct.idx] at hat; subst hat
-    exact hnone _ hdl rfl
+    exact hnone _ hr hdl rfl
   | @skip _ _ i' tid' b k w r' o ow rc hr ha _ ho hw _ hwo _ _ hobs hrc hband hV _ _ hD _ hdl _ =>
     simp only [DelAct.idx] at hat; subst hat
-    exact hnone _ hdl rfl
+    exact hnone _ hr hdl rfl
   | @check _ _ i' tid' b k w r' o ow rc hr ha _ ho hw _ hwo _ _ hobs hlo hhi _ _ hV _ _ _ hD hdl _ =>
     simp only [DelAct.idx] at hat; subst hat
     simp only [DelAct.tid] at hby; subst hby
     have er := hobs.eq hwo
     subst er
-    refine ⟨⟨_, hset _ hdl⟩, ?_⟩
+    refine ⟨⟨_, hset _ hr hdl⟩, ?_⟩
     intro r₁ hr₁ t w' hrel
-    rw [hset _ hdl] at hr₁; cases hr₁
+    rw [hset _ hr hdl] at hr₁; cases hr₁
     simp only [Option.some.injEq, Prod.mk.injEq] at hrel
     obtain ⟨rfl, rfl⟩ := hrel
     have hs : Layout.rcStuckSt < Layout.rcStickyDrop := by decide
     exact ⟨rfl, b, k, o, ha, by rw [hV]; exact ho, hw, ⟨ow, by rw [hV]; exact hwo, by omega, hhi⟩⟩
   | @commit _ _ i' tid' b k w r' o ow hr ha hrel ho hw hwo hlo hhi _ _ hup _ hD _ hdl _ =>
     simp only [DelAct.idx] at hat; subst hat
-    exact hnone _ hdl rfl
+    exact hnone _ hr hdl rfl
   | @finalMT _ _ i' tid' b k w r' o ow hr ha _ ho hw _ hwo _ h1 _ _ _ _ _ _ hV _ _ _ hD _ hdl _ _ =>
     simp only [DelAct.idx] at hat; subst hat
-    exact hnone _ hdl rfl
+    exact hnone _ hr hdl rfl
   | @free _ _ i' tid' b k r' o hr ha _ ho hk _ _ _ hfree _ hD _ hdl _ =>
     simp only [DelAct.idx] at hat; subst hat
-    exact hnone _ hdl rfl
+    exact hnone _ hr hdl rfl
   | @pop _ _ i' tid' t r' rest hr ha _ ht _ hV _ _ _ hD hdl _ _ =>
     simp only [DelAct.idx] at hat; subst hat
-    exact hnone _ hdl rfl
+    exact hnone _ hr hdl rfl
 
 /-- **A loop step keeps the global invariant and the deletions' shape**
 (`DelStepAt.toDelStep`, `DelStep.inv`, `DelStep.shape`). -/
@@ -459,7 +449,7 @@ variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf : Nat → Na
 /-- **The call's own edge keeps `RecordJ`**, given the global invariant
 and the deletions' shape where it starts the deletion: a release phase's
 edge stays off the deletion phase; the start establishes it
-(`OwnDelStart.invShape`, `OwnDelStart.recordJ`); a loop step sets it
+(`OwnDelStart.invShape`, `OwnDelStart.recordOKAt`); a loop step sets it
 (`OwnDelLoop.invShape`, `OwnDelLoop.recordOKAt`); the exit leaves the
 deletion phase. -/
 theorem RecordJ.own {W : List Nat} {φ φ₁ : PhaseRD} {c p : Nat → Nat} {s s₁ : RunState}
@@ -473,11 +463,11 @@ theorem RecordJ.own {W : List Nat} {φ φ₁ : PhaseRD} {c p : Nat → Nat} {s s
   · cases e
     obtain ⟨hinv, hsh⟩ := hstart _ _ _ _ hs
     obtain ⟨hinv₁, hsh₁⟩ := hs.invShape hinv hsh
-    exact ⟨hinv₁, hsh₁, hs.recordJ⟩
+    exact ⟨hinv₁, hsh₁, hs.recordOKAt⟩
   · cases e
-    obtain ⟨hinv, hsh, ⟨r, hr⟩, -⟩ := hJ _ _ rfl
+    obtain ⟨hinv, hsh, -, -⟩ := hJ _ _ rfl
     obtain ⟨hinv₁, hsh₁⟩ := hl.invShape hinv hsh
-    exact ⟨hinv₁, hsh₁, hl.recordOKAt hr⟩
+    exact ⟨hinv₁, hsh₁, hl.recordOKAt⟩
   · cases e
 
 /-- **Another thread's edge keeps `RecordJ`**: at a release phase it stays
@@ -573,7 +563,7 @@ theorem RecordOKAt.notMarked {tid i : Nat} {g : GState} (hok : RecordOKAt tid i 
     w ∉ M := by
   obtain ⟨-, -, -, -, -, -, -, ow, hwo, h1, h2⟩ := hok r hr t w hrel
   exact hm.not_mem_of_pendRel (DelRun.pendRel_pos hr hrel) fun o ho => by
-    rw [hwo] at ho; cases ho; exact isUnshared_false_of_band h1 h2
+    rw [hwo] at ho; cases ho; exact isUnshared_eq_false_iff.mpr ⟨h1, by omega⟩
 
 /-- **The count the runtime's add finds with the record open** (for
 DEL-INTERLEAVED): the `fetch_add` (object.cpp:349) finds the child's count

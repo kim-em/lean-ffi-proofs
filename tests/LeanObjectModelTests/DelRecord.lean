@@ -36,7 +36,8 @@ count to `LEAN_RC_STICKY_DROP + 2`.
   edits, then the call's commit. `RecordOKAt` holds after each half
   (`rec_q₁`, `rec_m₅`), the count at `LEAN_RC_STICKY_DROP` after the
   landing, in band (`band_m₅`); no merged `scanAbort` at either
-  (`noAbort_q₁`, `noAbort_m₅`). The landing is `EnvStepX.legacy`'s case of
+  (`noAbort_q₁`, `noAbort_m₅`). After the commit `RecordJ` holds with the
+  record closed (`recordJ_m₆`, `closed_m₆`). The landing is `EnvStepX.legacy`'s case of
   an `EnvStepP` step followed by a pending step.
 -/
 
@@ -61,8 +62,7 @@ def Vp : AllocView := VM (-1) SD2 (-2)
 def rdP (rd : ByteReader) : ByteReader := wr (rd₁ rd) 0xC0 (rcBytes SD2)
 
 /-- After the other thread's drop: the record still open. -/
-def p₅ (rd : ByteReader) : GState :=
-  ⟨Vp, rdP rd, heldOf hP, L₂, [0x400], [⟨some (0x400, 2), [], some (tid, 0xC0)⟩], [], [], [], []⟩
+def p₅ (rd : ByteReader) : GState := { m₄ rd with V := Vp, rd := rdP rd, held := heldOf hP }
 
 theorem single_le_hA (q : Nat) : single 0xC0 q ≤ heldOf hA q := by
   by_cases h : q = 0xC0
@@ -133,7 +133,7 @@ child, one reference fewer, one higher). -/
 theorem invP (rd : ByteReader) : (p₅ rd).Inv :=
   ⟨globalCount_of_check (l := lM (-1) SD2 (-2)) (hl := hP) (L := L₂) (D := [0x400]) (by decide),
     fun c hc => by
-      simp only [p₅, List.mem_singleton] at hc; subst hc; exact ⟨40, List.mem_cons_self⟩⟩
+      simp only [p₅, m₄, List.mem_singleton] at hc; subst hc; exact ⟨40, List.mem_cons_self⟩⟩
 
 /-- The child is the other threads' at the record's opening. -/
 theorem acc_m₄ (rd : ByteReader) :
@@ -174,13 +174,13 @@ theorem envDrop {Ψ : RetPolicy} {Q P : Nat → Prop} {cw : Nat → Prop} :
     omega
   notPending q := by
     rw [GState.markHeld_nil rfl]
-    have h1 : (σ (p₅ rd)).g.pendHeld q = 0 := by simp [σ, p₅, GState.pendHeld]
-    have h2 : (σ (p₅ rd)).g.winHeld q = 0 := by simp [σ, p₅, GState.winHeld]
+    have h1 : (σ (p₅ rd)).g.pendHeld q = 0 := by simp [σ, p₅, m₄, GState.pendHeld]
+    have h2 : (σ (p₅ rd)).g.winHeld q = 0 := by simp [σ, p₅, m₄, GState.winHeld]
     have h2' : (σ (m₄ rd)).g.winHeld q = 0 := by simp [σ, m₄, GState.winHeld]
     have h3 : (σ (m₄ rd)).g.L.count (.incPending q) = 0 :=
       List.count_eq_zero.mpr (by simp [σ, m₄, L₂])
     have h3' : (σ (p₅ rd)).g.L.count (.incPending q) = 0 :=
-      List.count_eq_zero.mpr (by simp [σ, p₅, L₂])
+      List.count_eq_zero.mpr (by simp [σ, p₅, m₄, L₂])
     rw [h1, h2, h2', h3, h3']
     have := single_le_hA q
     show single 0xC0 q + 0 + 0 + 0 + 0 + 0 ≤ heldOf hA q + min (0 + (0 - 0)) (0 - 0)
@@ -252,13 +252,13 @@ theorem ownTo₄ {rd : ByteReader} (hV : Va.WF A rd) {tl : List RunStep} {φₑ 
   .own (.inr (.inl ⟨0x400, -1, false, rfl, rfl, ownStartM hV⟩)) (fun _ h => by simp [σ, m₀] at h)
     (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₀, PendingOp.writer?] at hw)
     (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₀, PendingOp.writer?] at hw) <|
-  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, (runMT hV).2.1⟩)))
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (skipP hV) rfl rfl rfl rfl⟩)))
     (fun _ h => by simp [σ, m₁] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₁] at hw)
     (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₁] at hw) <|
-  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, (runMT hV).2.2.1⟩)))
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (skipF hV) rfl rfl rfl rfl⟩)))
     (fun _ h => by simp [σ, m₂] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₂] at hw)
     (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₂] at hw) <|
-  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, (runMT hV).2.2.2.1⟩)))
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (checkS hV) rfl rfl rfl rfl⟩)))
     (fun _ h => by simp [σ, m₃] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₃] at hw)
     (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₃] at hw) h
 
@@ -300,7 +300,7 @@ theorem hstartP (rd : ByteReader) :
     ∀ u ∈ σ (m₀ rd) :: (trP rd).map RunStep.post, ∀ a c p u₁, OwnDelStart A tid a c p u u₁ →
       u.g.Inv ∧ u.g.DelShape :=
   hstartOf rd fun st hst a => by
-    simp only [List.mem_singleton] at hst; subst hst; simp [σ, p₅]
+    simp only [List.mem_singleton] at hst; subst hst; simp [σ, p₅, m₄]
 
 /-- **`RecordJ` is reached at the interleaved cut** (`SeqRD.recordJ_base`):
 after the other thread's drop of the child, with the record open. -/
@@ -345,7 +345,7 @@ theorem noPop_p₅ (rd : ByteReader) (hV : Va.WF A rd) :
 
 /-- The record is a release in flight of the child. -/
 theorem pendRel_p₅ (rd : ByteReader) : (p₅ rd).pendRel 0xC0 = 1 := by
-  simp [GState.pendRel, p₅, DelRun.releases]
+  simp [GState.pendRel, p₅, m₄, DelRun.releases]
 
 /-- **No marking step marks the child with the record open**
 (`RecordOKAt.notMarked`): neither `lean_mark_mt` nor
@@ -505,61 +505,85 @@ theorem edgeLand (rd : ByteReader) :
     EnvE_RDAt tid .keep (.del 0x400 0) (σ (q₁ rd)) (σ (m₅ rd)) (.del 0x400 0) :=
   ⟨0x400, 0, 0, rfl, rfl, fun _ => ⟨by simp [σ, q₁, m₄, m₅], rfl, rfl⟩, rfl, rfl⟩
 
-/-- The traces: after the call's steps to its record, the test; then the
-landing; then the call's commit. -/
-def trQ₁ (rd : ByteReader) : List RunStep :=
-  tr₄ rd ++ [⟨false, fun _ => 0, fun _ => 0, σ (q₁ rd)⟩]
-def trQ₂ (rd : ByteReader) : List RunStep :=
-  tr₄ rd ++ [⟨false, fun _ => 0, fun _ => 0, σ (q₁ rd)⟩,
-    ⟨false, fun _ => 0, fun q => if q = 0xC0 then 1 else 0, σ (m₅ rd)⟩]
-def trQ₃ (rd : ByteReader) : List RunStep :=
-  tr₄ rd ++ [⟨false, fun _ => 0, fun _ => 0, σ (q₁ rd)⟩,
-    ⟨false, fun _ => 0, fun q => if q = 0xC0 then 1 else 0, σ (m₅ rd)⟩,
-    ⟨true, fun _ => 0, fun _ => 0, σ (m₆ rd)⟩]
+/-- The split increment's steps and the call's commit after them. -/
+def stChk (rd : ByteReader) : RunStep := ⟨false, fun _ => 0, fun _ => 0, σ (q₁ rd)⟩
+def stLand (rd : ByteReader) : RunStep :=
+  ⟨false, fun _ => 0, fun q => if q = 0xC0 then 1 else 0, σ (m₅ rd)⟩
+def stCommit (rd : ByteReader) : RunStep := ⟨true, fun _ => 0, fun _ => 0, σ (m₆ rd)⟩
+
+/-- The traces: the call's steps to its record, then the test; the
+landing; the call's commit. -/
+def trQ₁ (rd : ByteReader) : List RunStep := tr₄ rd ++ [stChk rd]
+def trQ₂ (rd : ByteReader) : List RunStep := tr₄ rd ++ [stChk rd, stLand rd]
+def trQ₃ (rd : ByteReader) : List RunStep := tr₄ rd ++ [stChk rd, stLand rd, stCommit rd]
 
 section Run
 variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop}
+
+/-- The call's commit after the landing, as a `SeqRD` step. -/
+theorem tlCommit {rd : ByteReader} (hV : Va.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.del 0x400 0) (σ (m₅ rd)) [stCommit rd] (.del 0x400 0) :=
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (commitS hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, m₅] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₅] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₅] at hw) (.done _ _ _)
+
+/-- The landing, then any `SeqRD` run from its cut. -/
+theorem tlLand {rd : ByteReader} (hV : Va.WF A rd) {tl : List RunStep} {φₑ : PhaseRD}
+    (h : SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.del 0x400 0) (σ (m₅ rd)) tl φₑ) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.del 0x400 0) (σ (q₁ rd)) (stLand rd :: tl) φₑ :=
+  .env (envLand hV) (.inr ⟨_, edgeLand rd⟩) h
+
+/-- The test, then any `SeqRD` run from its cut. -/
+theorem tlChk {rd : ByteReader} (hV : Va.WF A rd) {tl : List RunStep} {φₑ : PhaseRD}
+    (h : SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.del 0x400 0) (σ (q₁ rd)) tl φₑ) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.del 0x400 0) (σ (m₄ rd)) (stChk rd :: tl) φₑ :=
+  .env (envChk hV) (.inr ⟨_, edgeChk rd⟩) h
 
 /-- **The run to the passed test** (`SeqRD`). -/
 theorem prefixQ₁ (rd : ByteReader) (hV : Va.WF A rd) :
     SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.base (.rel 0x400 (-1) false)) (σ (m₀ rd)) (trQ₁ rd)
       (.del 0x400 0) :=
-  ownTo₄ hV (.env (envChk hV) (.inr ⟨_, edgeChk rd⟩) (.done _ _ _))
+  ownTo₄ hV (tlChk hV (.done _ _ _))
 
 /-- **The run to the landing** (`SeqRD`). -/
 theorem prefixQ₂ (rd : ByteReader) (hV : Va.WF A rd) :
     SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.base (.rel 0x400 (-1) false)) (σ (m₀ rd)) (trQ₂ rd)
       (.del 0x400 0) :=
-  ownTo₄ hV (.env (envChk hV) (.inr ⟨_, edgeChk rd⟩) <|
-    .env (envLand hV) (.inr ⟨_, edgeLand rd⟩) (.done _ _ _))
+  ownTo₄ hV (tlChk hV (tlLand hV (.done _ _ _)))
 
 /-- **The run on to the call's commit** (`SeqRD`): the split increment
 between the call's test and its add. -/
 theorem prefixQ₃ (rd : ByteReader) (hV : Va.WF A rd) :
     SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.base (.rel 0x400 (-1) false)) (σ (m₀ rd)) (trQ₃ rd)
       (.del 0x400 0) :=
-  ownTo₄ hV (.env (envChk hV) (.inr ⟨_, edgeChk rd⟩) <|
-    .env (envLand hV) (.inr ⟨_, edgeLand rd⟩) <|
-    .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, (runMT hV).2.2.2.2.2.1⟩)))
-      (fun _ h => by simp [σ, m₅] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₅] at hw)
-      (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₅] at hw) (.done _ _ _))
+  ownTo₄ hV (tlChk hV (tlLand hV (tlCommit hV)))
 
 end Run
+
+/-- No cut after the call's start has a pending-operation release of the
+call's. -/
+theorem noRel_Q (rd : ByteReader) :
+    ∀ st ∈ [stChk rd, stLand rd, stCommit rd], ∀ a, PendingOp.release tid a ∉ st.post.g.pend := by
+  intro st hst a
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hst
+  rcases hst with rfl | rfl | rfl <;> simp [stChk, stLand, stCommit, σ, q₁, m₄, m₅, m₆]
 
 /-- **`RecordOKAt` after the test** (`SeqRD.recordJ_base`): the record
 open, the other thread's check in flight. -/
 theorem rec_q₁ (rd : ByteReader) (hV : Va.WF A rd) : RecordOKAt tid 0 (q₁ rd) :=
   ((prefixQ₁ (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False) rd
-    hV).recordJ_base (hstartOf rd fun st hst a => by
-      simp only [List.mem_singleton] at hst; subst hst; simp [σ, q₁, m₄]) 0x400 0 rfl).2.2.2
+    hV).recordJ_base (hstartOf rd fun st hst => noRel_Q rd st (by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hst ⊢; simp [hst]))
+    0x400 0 rfl).2.2.2
 
 /-- **`RecordOKAt` after the landing**: the count at
 `LEAN_RC_STICKY_DROP`, still in band. -/
 theorem rec_m₅ (rd : ByteReader) (hV : Va.WF A rd) : RecordOKAt tid 0 (m₅ rd) :=
   ((prefixQ₂ (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False) rd
-    hV).recordJ_base (hstartOf rd fun st hst a => by
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hst
-      rcases hst with rfl | rfl <;> simp [σ, q₁, m₄, m₅]) 0x400 0 rfl).2.2.2
+    hV).recordJ_base (hstartOf rd fun st hst => noRel_Q rd st (by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hst ⊢
+      rcases hst with h | h <;> simp [h]))
+    0x400 0 rfl).2.2.2
 
 /-- The open record after the landing: at the active slot, on its child,
 at `LEAN_RC_STICKY_DROP`, in band. -/
@@ -567,6 +591,20 @@ theorem band_m₅ (rd : ByteReader) (hV : Va.WF A rd) :
     ∃ b k ob, some ((0x400 : Nat), (2 : Nat)) = some (b, k) ∧ (m₅ rd).V.heap b = some ob ∧
       (delRefs ob.2)[k]? = some 0xC0 ∧ (m₅ rd).MtBand 0xC0 :=
   ((rec_m₅ rd hV) _ rfl tid 0xC0 rfl).2
+
+/-- **`RecordJ` after the call's commit**: the record closed, the slot
+advanced, the global invariant and the deletions' shape at the cut. -/
+theorem recordJ_m₆ (rd : ByteReader) (hV : Va.WF A rd) : RecordJ tid (.del 0x400 0) (m₆ rd) :=
+  (prefixQ₃ (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False) rd
+    hV).recordJ_base (hstartOf rd (noRel_Q rd))
+
+/-- The run at the cursor after the commit has its record closed. -/
+theorem closed_m₆ (rd : ByteReader) (hV : Va.WF A rd) :
+    ∃ r, (m₆ rd).dels[0]? = some r ∧ r.rel = none ∧ r.active = some (0x400, 3) := by
+  obtain ⟨-, -, ⟨r, hr⟩, -⟩ := recordJ_m₆ rd hV 0x400 0 rfl
+  have e : (m₆ rd).dels[0]? = some ⟨some (0x400, 3), [], none⟩ := rfl
+  rw [e] at hr; cases hr
+  exact ⟨_, rfl, rfl, rfl⟩
 
 /-- No merged `scanAbort` after either half. -/
 theorem noAbort_q₁ (rd : ByteReader) (hV : Va.WF A rd) :
