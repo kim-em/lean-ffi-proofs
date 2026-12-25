@@ -45,6 +45,11 @@ record open, have no instance at the end of such a run.
   step closing a stale check, or a writer's partial checked landing
   (`WriterLand.heap_fwd`). Its edit is not at the call's run
   (`EnvE_RDAt`), so the run moves to the cursor (`DelsEdit.cursor_run`).
+- **The premise at the starts a run takes** (`SeqRD.recordJ_at`,
+  DEL-INTERLEAVED): the global invariant and the deletions' shape asked
+  only at the pre-state of each split start the run takes;
+  `SeqRD.recordJ`'s premise gives it (`SeqRD.recordJ_at_premise`), and
+  `SeqRD.recordJ` is proved through it.
 - **The call's own edges** (`RecordJ.own`): the start pushes the run with
   no record (`OwnDelStart.recordOKAt`); a loop step sets the run, `check`
   opening the record in band and every other arm closing or leaving it
@@ -447,6 +452,27 @@ section Seq
 variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat}
 
 /-- **The call's own edge keeps `RecordJ`**, given the global invariant
+and the deletions' shape where the edge itself starts the deletion
+(`RecordJ.own` asks them for any start from its pre-state). -/
+theorem RecordJ.own_at {W : List Nat} {φ φ₁ : PhaseRD} {c p : Nat → Nat} {s s₁ : RunState}
+    (step : OwnE_RD A Ψ Q₀ Q tid hf W φ c p s s₁ φ₁) (hJ : RecordJ tid φ s.g)
+    (hstart : ∀ a, OwnDelStart A tid a c p s s₁ → s.g.Inv ∧ s.g.DelShape) :
+    RecordJ tid φ₁ s₁.g := by
+  intro a i e
+  rcases step with ⟨ψ, ψ₁, -, rfl, -⟩ | ⟨b, rcT, t, -, rfl, hs⟩ |
+      ⟨b, j, act, rfl, rfl, -, -, hl⟩ | ⟨b, j, -, rfl, -⟩
+  · cases e
+  · cases e
+    obtain ⟨hinv, hsh⟩ := hstart _ hs
+    obtain ⟨hinv₁, hsh₁⟩ := hs.invShape hinv hsh
+    exact ⟨hinv₁, hsh₁, hs.recordOKAt⟩
+  · cases e
+    obtain ⟨hinv, hsh, -, -⟩ := hJ _ _ rfl
+    obtain ⟨hinv₁, hsh₁⟩ := hl.invShape hinv hsh
+    exact ⟨hinv₁, hsh₁, hl.recordOKAt⟩
+  · cases e
+
+/-- **The call's own edge keeps `RecordJ`**, given the global invariant
 and the deletions' shape where it starts the deletion: a release phase's
 edge stays off the deletion phase; the start establishes it
 (`OwnDelStart.invShape`, `OwnDelStart.recordOKAt`); a loop step sets it
@@ -455,20 +481,8 @@ deletion phase. -/
 theorem RecordJ.own {W : List Nat} {φ φ₁ : PhaseRD} {c p : Nat → Nat} {s s₁ : RunState}
     (step : OwnE_RD A Ψ Q₀ Q tid hf W φ c p s s₁ φ₁) (hJ : RecordJ tid φ s.g)
     (hstart : ∀ a c p u₁, OwnDelStart A tid a c p s u₁ → s.g.Inv ∧ s.g.DelShape) :
-    RecordJ tid φ₁ s₁.g := by
-  intro a i e
-  rcases step with ⟨ψ, ψ₁, -, rfl, -⟩ | ⟨b, rcT, t, -, rfl, hs⟩ |
-      ⟨b, j, act, rfl, rfl, -, -, hl⟩ | ⟨b, j, -, rfl, -⟩
-  · cases e
-  · cases e
-    obtain ⟨hinv, hsh⟩ := hstart _ _ _ _ hs
-    obtain ⟨hinv₁, hsh₁⟩ := hs.invShape hinv hsh
-    exact ⟨hinv₁, hsh₁, hs.recordOKAt⟩
-  · cases e
-    obtain ⟨hinv, hsh, -, -⟩ := hJ _ _ rfl
-    obtain ⟨hinv₁, hsh₁⟩ := hl.invShape hinv hsh
-    exact ⟨hinv₁, hsh₁, hl.recordOKAt⟩
-  · cases e
+    RecordJ tid φ₁ s₁.g :=
+  RecordJ.own_at step hJ fun a hs => hstart a c p s₁ hs
 
 /-- **Another thread's edge keeps `RecordJ`**: at a release phase it stays
 off the deletion phase; during the call's deletion its edit is not at the
@@ -488,6 +502,51 @@ theorem RecordJ.env {W : List Nat} {φ φ₁ : PhaseRD} {c p : Nat → Nat} {s s
     obtain ⟨hinv₁, hsh₁⟩ := step.step.invShape hinv hsh
     exact ⟨hinv₁, hsh₁, ⟨r, hr₁⟩, step.step.recordOKAt hinv hsh hinv₁ hsh₁ hr hr₁ hok⟩
 
+/-- **The call's open child release along an interleaved run, at the
+starts it takes** (DEL-INTERLEAVED; not trusted): along a `SeqRD` run,
+`RecordJ` holds where the run ends, given it where the run starts and the
+global invariant and the deletions' shape at the pre-state of each own
+edge of the run that is a split start (`OwnDelStart`), the edge named by
+its place in the trace. -/
+theorem SeqRD.recordJ_at {W : List Nat} {φ φₑ : PhaseRD} {s : RunState} {tr : List RunStep}
+    (h : SeqRD A Ψ Q₀ Q P tid hf W φ s tr φₑ) (hJ : RecordJ tid φ s.g)
+    (hstart : ∀ (pre post : List RunStep) (a : Nat) (c p : Nat → Nat) (u₁ : RunState),
+      tr = pre ++ ⟨true, c, p, u₁⟩ :: post →
+      OwnDelStart A tid a c p (RunStep.last s pre) u₁ →
+      (RunStep.last s pre).g.Inv ∧ (RunStep.last s pre).g.DelShape) :
+    RecordJ tid φₑ (RunStep.last s tr).g := by
+  induction h with
+  | done => exact hJ
+  | @own W φ φ₁ φₑ c p s s₁ tr step _ _ _ _ ih =>
+    exact ih (RecordJ.own_at step hJ fun a hs => hstart [] tr a c p s₁ rfl hs)
+      fun pre post a c' p' u₁ e hs =>
+        hstart (⟨true, c, p, s₁⟩ :: pre) post a c' p' u₁ (by rw [e, List.cons_append]) hs
+  | @env W φ φ₁ φₑ c p s s₁ tr step frame _ ih =>
+    exact ih (RecordJ.env step frame hJ)
+      fun pre post a c' p' u₁ e hs =>
+        hstart (⟨false, c, p, s₁⟩ :: pre) post a c' p' u₁ (by rw [e, List.cons_append]) hs
+
+/-- A cut of a trace is one of its states. -/
+theorem RunStep.last_mem_cuts (s : RunState) (pre rest : List RunStep) :
+    RunStep.last s pre ∈ s :: (pre ++ rest).map RunStep.post := by
+  induction pre generalizing s with
+  | nil => exact List.mem_cons_self
+  | cons st pre ih =>
+    exact List.mem_cons_of_mem _ (ih st.post)
+
+/-- **`SeqRD.recordJ`'s premise gives `SeqRD.recordJ_at`'s**: a premise at
+every cut and every start from it covers the starts the run takes. -/
+theorem SeqRD.recordJ_at_premise {s : RunState} {tr : List RunStep}
+    (hstart : ∀ u ∈ s :: tr.map RunStep.post, ∀ a c p u₁, OwnDelStart A tid a c p u u₁ →
+      u.g.Inv ∧ u.g.DelShape) :
+    ∀ (pre post : List RunStep) (a : Nat) (c p : Nat → Nat) (u₁ : RunState),
+      tr = pre ++ ⟨true, c, p, u₁⟩ :: post →
+      OwnDelStart A tid a c p (RunStep.last s pre) u₁ →
+      (RunStep.last s pre).g.Inv ∧ (RunStep.last s pre).g.DelShape := by
+  intro pre post a c p u₁ e hs
+  subst e
+  exact hstart _ (RunStep.last_mem_cuts s pre _) a c p u₁ hs
+
 /-- **The call's open child release along an interleaved run**
 (DEL-RECORD-INV; not trusted): along a `SeqRD` run, `RecordJ` holds where
 the run ends, given it where the run starts and the global invariant and
@@ -498,19 +557,14 @@ DEL-INTERLEAVED). So at every cut of the call's deletion
 `del a i` (a prefix of the run, `GRunS.SeqOn.append_iff`; from a release
 phase, `SeqRD.recordJ_cut`), an open
 release at its run is `RecordOKAt`'s, with its caveat: the band rests on
-`check`'s read being the current count (RELAXRF-DROP). -/
+`check`'s read being the current count (RELAXRF-DROP). Proved through
+the edge-local form (`SeqRD.recordJ_at`, `SeqRD.recordJ_at_premise`). -/
 theorem SeqRD.recordJ {W : List Nat} {φ φₑ : PhaseRD} {s : RunState} {tr : List RunStep}
     (h : SeqRD A Ψ Q₀ Q P tid hf W φ s tr φₑ) (hJ : RecordJ tid φ s.g)
     (hstart : ∀ u ∈ s :: tr.map RunStep.post, ∀ a c p u₁, OwnDelStart A tid a c p u u₁ →
       u.g.Inv ∧ u.g.DelShape) :
-    RecordJ tid φₑ (RunStep.last s tr).g := by
-  induction h with
-  | done => exact hJ
-  | own step _ _ _ _ ih =>
-    exact ih (RecordJ.own step hJ (hstart _ List.mem_cons_self))
-      fun u hu => hstart u (List.mem_cons_of_mem _ hu)
-  | env step frame _ ih =>
-    exact ih (RecordJ.env step frame hJ) fun u hu => hstart u (List.mem_cons_of_mem _ hu)
+    RecordJ tid φₑ (RunStep.last s tr).g :=
+  h.recordJ_at hJ (SeqRD.recordJ_at_premise hstart)
 
 /-- **`SeqRD.recordJ` from a release phase**: `RecordJ` holds there with
 nothing asked. -/

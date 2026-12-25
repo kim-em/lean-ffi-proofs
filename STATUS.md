@@ -4680,12 +4680,90 @@ and its exit are on main.
       atomic domain. For own-only runs this is proved:
       `OwnDelRunOnly.eq_final` (`LeanObjectModel/OwnDelPerm.lean`); runs
       interleaved with other threads' edges are DEL-INTERLEAVED.
-    - DEL-INTERLEAVED (Interference): the call's split deletion run with
-      other threads' edges between its steps (`SeqRD`) compared with the
-      atomic landing; the own-only comparison is OP3-5-DEL's
+    - DEL-INTERLEAVED (A3, from Interference): the call's split deletion
+      run with other threads' edges between its steps (`SeqRD`) compared
+      with the atomic landing; the own-only comparison is OP3-5-DEL's
       (`OwnDelRunOnly`). Exit: a comparison theorem over interleaved
       `SeqRD` runs, or a statement here of why the own-only comparison
-      suffices.
+      suffices. Proved so far (`LeanObjectModel/DelRecord.lean`,
+      `LeanObjectModel/DelInterleaved.lean`):
+      - the record's invariant at a run's end from `RecordJ` at its entry
+        and the global invariant and the deletions' shape (`Inv`,
+        `DelShape`) asked only at the split starts the run takes
+        (`SeqRD.recordJ_at`, in `DelRecord.lean`), not at every cut;
+        `SeqRD.recordJ` keeps its statement and is proved through it
+        (`SeqRD.recordJ_at_premise`): a run that finishes a deletion and
+        opens another release owes no `Inv` or `DelShape` until it splits
+        again. A run entering mid-deletion still owes `RecordJ` there;
+      - of the final drop's premises under the discipline: a child at
+        count 1, single- or multi-threaded, has no thread's reference and
+        only sourced ledger entries (`DisciplineS.final_unref`), and,
+        multi-threaded and unmarked, no `stale` slot
+        (`DisciplineS.finalMT_noStale`); the worklist's head is
+        `Packable` given the address-bound question (DROPFREES-HIADDR),
+        `A.top ≤ 2 ^ 48` (`RunState.Laid.packable_head`);
+      - `DelKind` is a model restriction: external objects are out of
+        scope (PLAN.md, the heap model), promises have no `OpaqueKind`
+        case, and tasks are DEL-TASK-DEACTIVATE's (`DelKind.not_task`,
+        `DelKind.not_external`).
+      Open, in two parts:
+      - DEL-INTERLEAVED-PHASE (A3): the discipline and the ledger bound
+        (`DisciplineS`, `GState.LedgerWF`) across the whole deletion,
+        from a certified opening (`OpenCert`) and the discipline at the
+        run's entry, asked separately as `SeqR.disc` and `SeqR.open_shared`
+        do (`OpenCert` certifies the release history and the writer index,
+        not the discipline or the ledger bound), with the run's remaining
+        owning reach shared and unmarked, so `SeqRD.recordJ_at`'s premise
+        and `finalMT`'s unmarkedness hold at every split start and push.
+        Allocator backing at the objects the deletion frees is
+        `AllocBacked` asked at those cuts, or ASSUMED-BACKING's opt-in
+        route: a `HeapBacked` seed at entry and `BackingKept` of each
+        environment edge taken as a premise of the result, as
+        ASSUMED-BACKING specifies for results over `SeqOn` (`OtherStepT`
+        admits `EnvStepX.assumed`, which copies `EnvStepP.assumed`, whose
+        private capacity shrink loses `AllocBacked` in `RelyBacked`'s
+        `Shrink` fixture, so no seed is carried across unrestricted
+        `OtherStepT` edges), plus the carry lemma over `OtherStepT` that
+        this route still lacks: from the seed and `BackingKept`,
+        `HeapBacked` after the edge, which over `OtherStepPB` also uses
+        `EnvStepP.fresh_backed` and `EnvStepP.zero_keep`, with no
+        `EnvStepX` analogue yet; not a new premise on `OtherStepT`. The bytes of the objects on the deletion list
+        need their own invariant, which `RunState.Laid` exempts and which
+        neither a certified opening nor the discipline gives: a reader with
+        the root's count word but not its tag or slots meets `OwnRel.check`
+        and `DelStep.start`. So the part asks it at entry, as a layout or
+        footprint premise on the root (and on the objects already on the
+        list for a run entering mid-deletion), and carries it. What the deletion frees is not fixed at
+        the run's start: another thread's release can make a child the
+        start's drop could not exhaust exhaustible later (`OwnDelRun`'s
+        fixture, whose child at `-2` is released by the other thread and
+        then queued and freed). Nor is it `DropExhausts` at a later cut's
+        heap: that asks the root allocated, which it no longer is once
+        freed with objects still queued, and counts slots already dropped.
+        So the bound is per push, at its pre-state: the object a push
+        queues is exhausted by the drop the push makes, so an object owned
+        or funded there from outside the drops still owed (the active
+        object's unscanned slots, the queued objects' slots, net of the
+        ledger) is not the one pushed. That is not survival of the rest of
+        the deletion: an object owned by one not yet queued (`C` under `B`
+        while `A` pushes `B`) is freed later by the same deletion. A bound
+        over the whole remaining deletion is a closure that adds what the
+        owed drops can queue, and survival under it holds only while
+        outside ownership does, which other threads' steps can change. This
+        reuses the chain corollary from GETWIN-2's final_disc slice, in a
+        form over the remaining worklist. Allocator backing is needed at
+        the root at the split start (`DelStep.start` asks `AllocBacked`
+        there) and at each child at its push. Exit: those facts at every
+        cut of a `SeqRD` run from a certified opening and an entry in the
+        discipline, with the entry's byte premise and, on the opt-in
+        backing route, its seed and per-edge `BackingKept`.
+      - DEL-INTERLEAVED-CMP (A3): the comparison itself. Exit: a statement
+        of which other threads' actions and which observations the atomic
+        landing must reproduce (`DelSameResult` compares the view and the
+        ledger, not the bytes; an edit tied to the other thread's action if
+        the comparison observes run identity, which `EnvE_RDAt` does not
+        fix), and the theorem over interleaved `SeqRD` runs; this is
+        DEL-INTERLEAVED's exit.
     - DEL-TASK-DEACTIVATE (Interference): a deletion reaching a task, which
       `lean_del_core_other` deactivates (`deactivate_task`,
       object.cpp:417-419, which can drop a completed task's value and
