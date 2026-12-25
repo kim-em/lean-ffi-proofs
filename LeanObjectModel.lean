@@ -144,6 +144,7 @@ public import LeanObjectModel.GcdWord
 public import LeanObjectModel.GcdEmbed
 public import LeanObjectModel.GcdEmbedArms
 public import LeanObjectModel.GcdEmbedArms2
+public import LeanObjectModel.GcdProv
 public import LeanObjectModel.ReplayReads
 public import LeanObjectModel.SizedHeadroom
 public import LeanObjectModel.SelectedExecution

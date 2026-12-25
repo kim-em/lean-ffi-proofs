@@ -740,6 +740,17 @@ LedgerClean
   gcdTmpInc
   GcdAct.ev
   GcdStepEv
+  # OPSPLIT 3, OP3-5-WRITERS-GCD: the gcd call's embedding, proof devices and conclusions' shapes, GcdProv.lean
+  GcdProvOwnE
+  GcdProvEnvE
+  GcdProv
+  GcdEmbedded
+  GcdCutWF
+  GcdCuts
+  GcdCharged
+  GcdChargedOwnE
+  GcdChargedEnvE
+  GcdChargedCuts
   # OPSPLIT 3, REPLAY-READS: the replay-witness correspondence, a premise, ReplayReads.lean
   EpisodeReplay.CallWitnessMatch
   EpisodeReplay.CallWitnessMatch.actor
