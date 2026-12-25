@@ -685,20 +685,22 @@ def rel(n):
 
 def read_deps(path):
     """The dependency dump: each constant's owner (file, line) and kind,
-    what each uses, and each instance's class and type."""
-    owners, uses, insts = {}, {}, {}
+    what each uses, each instance's class and type, and each constant's
+    owner's name."""
+    owners, uses, insts, owner_of = {}, {}, {}, {}
     with open(path, encoding="utf-8") as f:
         for line in f:
             parts = line.rstrip("\n").split("\t")
-            if parts[0] == "C" and len(parts) == 5:
+            if parts[0] == "C" and len(parts) == 6:
                 owners[parts[1]] = ((parts[2], int(parts[3])), parts[4])
+                owner_of[parts[1]] = parts[5]
             elif parts[0] == "R" and len(parts) == 3:
                 uses.setdefault(parts[1], set()).add(parts[2])
             elif parts[0] == "I" and len(parts) == 4:
                 insts[parts[1]] = (parts[2], parts[3])
             elif parts != [""]:
                 raise ParseError(f"{path}: cannot read the dependency line {line.strip()[:80]}")
-    return owners, uses, insts
+    return owners, uses, insts, owner_of
 
 
 # The kinds a use passes through to what it uses: a `Decidable` instance
@@ -725,29 +727,58 @@ def through(c, owners, uses):
 ROOT_KINDS = ("def", "opaque", "inductive", "ctor", "decidable")
 
 
-def dep_report(decls, trust, owners, uses, insts=None):
+def name_lines(root, decls):
+    """For a declaration whose name is not on its keyword's line, the line
+    of its name, which is the line the dump gives (Lean's selection
+    range): {(file, keyword line): name line}."""
+    out, texts = {}, {}
+    for f, ln, kw, name in decls:
+        if kw == "instance" or root is None:
+            continue
+        if f not in texts:
+            try:
+                texts[f] = open(os.path.join(root, f), encoding="utf-8").read().split("\n")
+            except OSError:
+                texts[f] = []
+        lines = texts[f]
+        last = name.split(".")[-1]
+        if ln - 1 >= len(lines) or last in lines[ln - 1]:
+            continue
+        for j in range(ln, min(ln + 5, len(lines))):
+            if re.search(r"(?<![\w.'])" + re.escape(last) + r"(?![\w'!?])", lines[j]):
+                out[(f.replace(os.sep, "/"), ln)] = j + 1
+                break
+    return out
+
+
+def dep_report(decls, trust, owners, uses, insts=None, owner_of=None, root=None):
     """The failures of the dependency check."""
     insts = insts or {}
+    owner_of = owner_of or {}
     res = classify(decls, trust)
     at = {}
+    moved = name_lines(root, decls)
     for (f, ln, kw, name), t, _ in res:
-        at[(f.replace(os.sep, "/"), ln)] = (kw, name, t)
+        k = (f.replace(os.sep, "/"), ln)
+        at[(k[0], moved.get(k, ln))] = (kw, name, t)
     bad = []
     # Trusted declarations the source scan does not see (it skips
     # `deriving` clauses): a constant at no scanned declaration that a
     # trusted row names, or an instance a row names as
     # `deriving instance C for T`.
-    gen = set()
+    named = set()
     found = set()
     for c, (key, kind) in owners.items():
         if key in at:
             continue
         if kind in ROOT_KINDS and trust.trusted(rel(c)):
-            gen.add(c)
+            named.add(c)
         if c in insts:
             ci = (rel(insts[c][0]), rel(insts[c][1]))
             if ci in trust.derived:
-                gen.add(c); found.add(ci)
+                named.add(c); found.add(ci)
+    # and what those own (a generated inductive's constructors)
+    gen = {c for c, (key, _) in owners.items() if key not in at and (c in named or owner_of.get(c) in named)}
     for cls, ty in sorted(trust.derived - found):
         bad.append(f"docs/TRUST.md: `deriving instance {cls} for {ty}` names no instance of the dependency dump")
     def shown(key, c=None):
@@ -790,8 +821,8 @@ def dep_report(decls, trust, owners, uses, insts=None):
 def deps_self_test(root, path):
     decls = declarations(root)
     trust = load(root)
-    owners, uses, insts = read_deps(path)
-    if dep_report(decls, trust, owners, uses, insts):
+    owners, uses, insts, owner_of = read_deps(path)
+    if dep_report(decls, trust, owners, uses, insts, owner_of, root):
         sys.exit("trust-coverage deps self-test: the tree itself fails")
     res = classify(decls, trust)
     key = lambda d: (d[0].replace(os.sep, "/"), d[1])
@@ -808,6 +839,7 @@ def deps_self_test(root, path):
         o = {c: v for c, v in owners.items() if drop is None or v[0] != drop}
         u = {c: set(v) for c, v in uses.items()}
         i = dict(insts)
+        oo = dict(owner_of)
         for c, k, kind, inst in consts:
             o[c] = (k, kind)
             if inst:
@@ -816,7 +848,7 @@ def deps_self_test(root, path):
             u.setdefault(a, set()).add(b)
         t2 = load(root)
         t2.derived |= set(derived)
-        return dep_report(decls, t2, o, u, i)
+        return dep_report(decls, t2, o, u, i, oo, root)
 
     def expect(what, rep, needle):
         if not any(needle(b) for b in rep):
@@ -861,6 +893,21 @@ def deps_self_test(root, path):
            lambda b: "Planted.instC (trusted)" in b and "not trusted" in b)
     expect("a trusted derived instance missing from the dump", planted(derived=[("Planted.C", "Planted.T")]),
            lambda b: "deriving instance Planted.C for Planted.T" in b)
+    # a trusted generated inductive's constructor, owned by it, using an untrusted definition
+    gname = next((c for c, (k, kind) in owners.items() if kind in ROOT_KINDS
+                  and trust.trusted(rel(c)) and k not in {key(d) for d, _, _ in res}), None)
+    if gname is None:
+        fails.append("a trusted generated declaration in the dump, to plant on")
+    else:
+        oo2 = dict(owner_of)
+        oo2["Planted.genCtor"] = gname
+        o7 = dict(owners)
+        o7["Planted.genCtor"] = (owners[gname][0], "ctor")
+        u7 = {c: set(v) for c, v in uses.items()}
+        u7["Planted.genCtor"] = {uname}
+        if not any("Planted.genCtor (trusted)" in b and "not trusted" in b
+                   for b in dep_report(decls, trust, o7, u7, insts, oo2, root)):
+            fails.append(f"a constructor owned by the trusted generated {gname} using an untrusted definition")
     if fails:
         sys.exit("trust-coverage deps self-test: not reported: " + "; ".join(fails))
     print("self-test: trust-coverage's dependency check reports a trusted definition using an untrusted, "
@@ -888,12 +935,12 @@ def main(argv):
             deps_self_test(root, deps); return
         decls = declarations(root)
         if "--deps" in argv:
-            owners, uses, insts = read_deps(deps)
+            owners, uses, insts, owner_of = read_deps(deps)
     except ParseError as e:
         print(e); sys.exit(1)
     trust = load(root)
     if "--deps" in argv:
-        bad = dep_report(decls, trust, owners, uses, insts)
+        bad = dep_report(decls, trust, owners, uses, insts, owner_of, root)
         for b in bad:
             print(b)
         print(f"trust-coverage deps: {len(owners)} constants, "

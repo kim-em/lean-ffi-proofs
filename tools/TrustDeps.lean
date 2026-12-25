@@ -11,15 +11,16 @@ meaning rests on must be trusted too.
 
 For every constant the given modules' package modules declare (those under
 `LeanObjectModel` and `LeanObjectModelVerif`, internal ones included), a line
-`C name file line kind`: the file and line of the declaration that owns it,
-the line of its name (a constructor, a projection, a recursor or an
+`C name file line kind owner`: the file and line of the declaration that
+owns it, the line of its name (a constructor, a projection, a recursor or an
 auxiliary definition such as a matcher or `_unary` is owned by its
-inductive, structure or definition), and its kind. For every definition,
+inductive, structure or definition), its kind, and the owner's name. For every definition,
 opaque, inductive and constructor among them, a line `R name used` for each
 package constant its type, value or constructors' types use outside a
 proof (a subterm whose type is a proposition is skipped, so a theorem a
 definition's proof uses, and whatever that proof mentions, are not uses),
-and for each other member of its mutual block: a block compiled to one
+and, but for a `Decidable` instance, for each other member of its mutual
+block: a block compiled to one
 shared definition (`_mutual`) is owned by its first member, but what each
 member means rests on the others.
 
@@ -109,12 +110,12 @@ def firstExplicit : Expr → Nat → Option Nat
   | .forallE _ _ b bi, i => if bi.isExplicit then some i else firstExplicit b (i + 1)
   | _, _ => none
 
-/-- An instance's class, and the head of its class's first explicit
-argument. -/
+/-- An instance's class, as its type states it (`DecidableEq T`, not
+the `Decidable (a = b)` it unfolds to), and the head of its class's first
+explicit argument. -/
 def instanceHead (t : Expr) : MetaM (Name × Name) :=
   try
-    forallTelescopeReducing t fun _ b => do
-      let b ← whnfR b
+    forallTelescope t fun _ b => do
       let some c := b.getAppFn.constName? | return (.anonymous, .anonymous)
       let args := b.getAppArgs
       let some info := (← getEnv).find? c | return (c, .anonymous)
@@ -144,7 +145,7 @@ def run (also : List String) : MetaM Unit := do
       | .defnInfo d => isDecidableType d.type
       | _ => pure false
     let kind := if dec then "decidable" else if isMatcherCore env n then "matcher" else kindOf ci
-    IO.println s!"C\t{n}\t{file}\t{line}\t{kind}"
+    IO.println s!"C\t{n}\t{file}\t{line}\t{kind}\t{o}"
     if isInstanceCore env n then
       let (c, hd) ← instanceHead ci.type
       IO.println s!"I\t{n}\t{c}\t{if hd.isAnonymous then "-" else toString hd}"
@@ -163,7 +164,8 @@ def run (also : List String) : MetaM Unit := do
       | .opaqueInfo d => d.all
       | .inductInfo d => d.all
       | _ => []
-    for m in block do
+    -- a Decidable instance's uses are its type's alone
+    for m in (if dec then [] else block) do
       if m != n && pkg m then used := used.insert m
     for u in used.toList.toArray.qsort Name.lt do
       if u != n then IO.println s!"R\t{n}\t{u}"

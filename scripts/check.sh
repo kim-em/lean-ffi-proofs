@@ -56,19 +56,21 @@ python3 -I scripts/trust-coverage.py --deps-self-test "$dep_tmp/deps.txt" . ||
 TMPDIR="$dep_tmp" lake env lean --run tools/TrustDeps.lean --also TrustDepsProbe TrustDepsProbe \
   >"$dep_tmp/probe.txt" || dep_fail "the dependency dump of its probe failed"
 p=TrustDepsProbe t=$'\t'
-holder=$(grep -n '^structure Holder ' probe/TrustDepsProbe.lean | cut -d: -f1)
+holder=$(grep -n '^structure Holder ' probe/TrustDepsProbe.lean | cut -d: -f1) || holder=
 [ -n "$holder" ] || dep_fail "self-test: probe/TrustDepsProbe.lean declares no structure Holder"
 # lines the dump must hold: uses, a constructor's owner, the kinds and the instances' records
 for e in "R$t$p.InValue$t$p.Used" "R$t$p.InType$t$p.Used" "R$t$p.InProp$t$p.Used" \
   "R$t$p.ViaCtor$t$p.Used" "R$t$p.ViaCtor$t$p.Holder.mk" "R$t$p.Holder.mk$t$p.Used" \
   "R$t$p.decP$t$p.P" "R$t$p.instDecidableEqColor$t$p.Color" "R$t$p.beqHolder$t$p.Holder" \
   "R$t$p.EvenM$t$p.OddM" "R$t$p.OddM$t$p.EvenM" "R$t$p.ViaMatch$t$p.ViaMatch.match_1" \
-  "C$t$p.Holder.mk${t}probe/TrustDepsProbe.lean$t$holder${t}ctor" \
-  "I$t$p.decP${t}Decidable$t$p.P" "I$t$p.beqHolder${t}BEq$t$p.Holder"; do
+  "C$t$p.Holder.mk${t}probe/TrustDepsProbe.lean$t$holder${t}ctor$t$p.Holder" \
+  "I$t$p.decP${t}Decidable$t$p.P" "I$t$p.beqHolder${t}BEq$t$p.Holder" \
+  "I$t$p.instDecidableEqColor${t}DecidableEq$t$p.Color"; do
   grep -qxF "$e" "$dep_tmp/probe.txt" || dep_fail "self-test: the dependency dump lacks the line $e"
 done
-for e in "$p.decP:decidable" "$p.instDecidableEqColor:decidable" "$p.beqHolder:def" "$p.ViaMatch.match_1:matcher"; do
-  grep -qP "^C\t\Q${e%:*}\E\t.*\t${e##*:}$" "$dep_tmp/probe.txt" ||
+for e in "$p.decP:decidable" "$p.instDecidableEqColor:decidable" "$p.beqHolder:def" "$p.ViaMatch.match_1:matcher" \
+  "$p.InProof:def"; do
+  grep -qP "^C\t\Q${e%:*}\E\t[^\t]*\t[^\t]*\t${e##*:}\t" "$dep_tmp/probe.txt" ||
     dep_fail "self-test: the dependency dump does not give ${e%:*} the kind ${e##*:}"
 done
 # uses the dump must not hold: a proof's, and a Decidable instance's value's
