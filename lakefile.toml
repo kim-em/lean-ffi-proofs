@@ -26,6 +26,19 @@ name = "LeanObjectModelTests"
 srcDir = "tests"
 roots = ["LeanObjectModelTests"]
 
+# Copies of lean4's big-number value proofs (tests/verif/Verif/Init/Data/
+# Nat/Big/, at the pinned toolchain's commit), unchanged but for their
+# imports' prefix and one proof (scripts/check_copies.py checks this);
+# not trusted (docs/TRUST.md). `autoImplicit` as upstream builds them
+# (Newton.lean's `pos_of_newton` binds `a` implicitly): these options
+# reach only the six files under verif/, never a module of ours, and our
+# modules may import them. No root module: the globs name the six.
+[[lean_lib]]
+name = "LeanObjectModelVerif"
+srcDir = "verif"
+globs = ["LeanObjectModelVerif.+"]
+leanOptions = { autoImplicit = true, relaxedAutoImplicit = true }
+
 # The axiom check (`tools/AxiomCheck.lean`) and its runs.
 [[lean_lib]]
 name = "AxiomCheck"

@@ -2,10 +2,15 @@
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 """The source half of the forbidden-construct audit (PLAN.md, *Proofs*).
 
-Usage: python3 -I scripts/audit_source.py [--header-only] FILE...
+Usage: python3 -I scripts/audit_source.py [--header-only | --port] FILE...
 
 With `--header-only` (for the checking tools in scripts/, whose strings
-name the forbidden constructs), only the licence header is checked.
+name the forbidden constructs), only the licence header is checked. With
+`--port` (for the copies of lean4's big-number proofs in verif/), the
+files are scanned in full but carry the copy's attribution header
+instead of the licence header: only its first two lines are checked
+here, and scripts/check_copies.py checks the whole header and the rest
+of each file against the upstream one.
 
 Lexes each Lean file and drops comments (with nesting). It recognises
 string literals (including raw strings r"..." / r#"..."#) and character
@@ -14,15 +19,25 @@ Their contents are still scanned, which is conservative: an interpolated
 string's terms are code. It reports these forbidden tokens: `sorry`,
 `axiom`, `opaque`, `native_decide`, `native` (for `+native` and
 `(config := { native := true })`), `extern`, `implemented_by`,
-`ofReduceBool` and `reduceBool`. Also checks the licence header. Exits 1 on any finding,
+`ofReduceBool`, `reduceBool`, `bv_decide`, `bv_check` and their `?` forms
+(whose proofs rest on an axiom standing for a native evaluation), and,
+outside `--port`, `set_option autoImplicit` and `set_option
+relaxedAutoImplicit` (only the copies' library sets them, in
+lakefile.toml). Also checks the licence header. Exits 1 on any finding,
 2 on a lexing error (an unterminated comment or string).
 """
 import re
 import sys
 
+PORT_HEADER = "/-\nCopied from leanprover/lean4 (https://github.com/leanprover/lean4), the file\n"
 HEADER = "/-\nCopyright (c) 2026 Lean FRO, LLC.\nReleased under the Apache License 2.0; see LICENSE and NOTICE.\n-/\n"
 FORBIDDEN = re.compile(
-    r"(?<![A-Za-z0-9_.'!?])(sorry|axiom|opaque|native_decide|native|extern|implemented_by|ofReduceBool|reduceBool)(?![A-Za-z0-9_'!?])")
+    r"(?<![A-Za-z0-9_.'!?])(sorry|axiom|opaque|native_decide|native|extern|implemented_by|ofReduceBool|reduceBool"
+    r"|bv_decide\??|bv_check\??)(?![A-Za-z0-9_'!?])")
+# outside the copies (whose library sets them), the implicit-binder options
+# may not be set in a source either (`set_option`; a mere mention is allowed)
+OPTIONS = re.compile(r"(?<![A-Za-z0-9_.'!?])set_option\s+(?:(autoImplicit|relaxedAutoImplicit)(?![A-Za-z0-9_.'!?])"
+                     r"|«(autoImplicit|relaxedAutoImplicit)»)")
 
 
 def ident_char(c):
@@ -95,16 +110,19 @@ def strip(src):
 
 def main(files):
     header_only = bool(files) and files[0] == "--header-only"
-    if header_only:
+    port = bool(files) and files[0] == "--port"
+    if header_only or port:
         files = files[1:]
+    header = PORT_HEADER if port else HEADER
     status = 0
     if not files:
         print("audit: no files given", file=sys.stderr)
         return 2
     for f in files:
         src = open(f, encoding="utf-8").read()
-        if not src.startswith(HEADER):
-            print(f"{f}: missing the licence header"); status = max(status, 1)
+        if not src.startswith(header):
+            what = "the port's attribution header" if port else "the licence header"
+            print(f"{f}: missing {what}"); status = max(status, 1)
         if header_only:
             continue
         try:
@@ -114,6 +132,11 @@ def main(files):
         for k, line in enumerate(code.split("\n"), 1):
             for m in FORBIDDEN.finditer(line):
                 print(f"{f}:{k}: forbidden `{m.group(0)}`"); status = max(status, 1)
+        if not port:
+            for m in OPTIONS.finditer(code):
+                k = code.count("\n", 0, m.start()) + 1
+                print(f"{f}:{k}: forbidden `set_option {m.group(1) or m.group(2)}` (only the copies' library sets it)")
+                status = max(status, 1)
     return status
 
 

@@ -363,10 +363,24 @@ OPSPLIT 3's relations restate legacy ones of `LeanObjectModel/RelySteps.lean` ar
   trace reaches, a count multi-threaded above `LEAN_RC_STUCK_ST`, and the
   history premise's second clause on events: proof devices.
 
+- The copies of lean4's big-number value proofs (`verif/`, the
+  `LeanObjectModelVerif` library: `tests/verif/Verif/Init/Data/Nat/Big/`'s
+  `Basic`, `Knuth`, `Div`, `Karatsuba`, `Newton` and `Bits` at the
+  pinned toolchain's commit, `scripts/check_copies.py` checking each
+  against its upstream file): proofs about Lean's own `BigNat`
+  operations, which the model may cite. Not trusted: none of their
+  definitions states what the runtime does, and the theorems are checked
+  by Lean and by the axiom check (`checks/CheckAxioms.lean`,
+  `#check_axioms_under LeanObjectModelVerif`). Every definition, instance
+  and other declaration the coverage check tracks (below; not theorems) in
+  them is listed in the block below, and the coverage check fails if a
+  trusted row names one.
+
 - The coverage check (`scripts/trust-coverage.py`, run by
   `scripts/check.sh`) lists every `def`, `abbrev`, `structure`,
   `inductive`, `class`, `opaque` and `instance` of the library
-  (`LeanObjectModel.lean` and `LeanObjectModel/`), and the `where`
+  (`LeanObjectModel.lean` and `LeanObjectModel/`) and of the copies
+  (`verif/`, by path, whatever their namespace), and the `where`
   helpers of definitions and theorems; it fails on text it cannot parse
   as a declaration, and on any declaration that is neither named in a trusted row's
   *Definition* column nor listed in the block below, on any in both,
@@ -744,6 +758,19 @@ LedgerClean
   instance DecidablePred *
   instance LeanReprDec *
   instance LeanRepr.Local *
+  # the copies of lean4's big-number value proofs, verif/ (the
+  # LeanObjectModelVerif library): every tracked declaration, never trusted
+  ByteArray.readU64
+  Lean.Runtime.Big.BigNat.digit
+  Lean.Runtime.Big.BigNat.valUpTo
+  Lean.Runtime.Big.BigNat.val
+  Lean.Runtime.Big.BigNat.IsNorm
+  Lean.Runtime.Big.BigNat.valFrom
+  Lean.Runtime.Big.base
+  instance Lean.Order.MonadTail Res
+  Lean.Runtime.Big.Res.wpInst
+  instance MonadicWP Res Prop (Unit → Prop)
+  instance MonadicWP.IsLaxDistrib Res
   ```
 
 ## Guarantee levels

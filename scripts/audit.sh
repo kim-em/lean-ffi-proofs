@@ -3,7 +3,9 @@
 # no `sorry`, `axiom`, `opaque`, `@[extern]`, `@[implemented_by]` or
 # native evaluation in the Lean sources outside the audit probe (the
 # fixtures' scalar ABI `@[extern]` declarations aside), and the licence
-# header on every Lean file (scripts/audit_source.py). Fails if it
+# header on every Lean file but the copies of lean4's big-number proofs
+# in verif/, which carry their attribution header instead
+# (scripts/audit_source.py --port; scripts/check_copies.py checks it). Fails if it
 # cannot list or scan the sources.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
@@ -22,11 +24,14 @@ git ls-files -z --cached --others --exclude-standard '*.lean' > "$lst" ||
 # blanked in a copy that is scanned instead. Byte-wise (`LC_ALL=C`): in a
 # UTF-8 locale, grep would take a path with an invalid UTF-8 byte for
 # binary and drop it, and sort could merge two distinct paths.
-mapfile -d '' -t files < <(LC_ALL=C grep -zvE '^(probe|tools|fixtures)/' "$lst" | LC_ALL=C sort -zu)
+mapfile -d '' -t files < <(LC_ALL=C grep -zvE '^(probe|tools|fixtures|verif)/' "$lst" | LC_ALL=C sort -zu)
+mapfile -d '' -t port < <(LC_ALL=C grep -zE '^verif/' "$lst" | LC_ALL=C sort -zu)
 mapfile -d '' -t tools < <(LC_ALL=C grep -zE '^tools/' "$lst" | LC_ALL=C sort -zu)
 mapfile -d '' -t fixtures < <(LC_ALL=C grep -zE '^fixtures/' "$lst" | LC_ALL=C sort -zu)
 [ "${#files[@]}" -gt 0 ] || { echo "audit: no Lean sources found"; exit 2; }
 python3 -I scripts/audit_source.py "${files[@]}"
+[ "${#port[@]}" -eq 6 ] || { echo "audit: ${#port[@]} files under verif/, expected the 6 copies"; exit 2; }
+python3 -I scripts/audit_source.py --port "${port[@]}"
 if [ "${#tools[@]}" -gt 0 ]; then python3 -I scripts/audit_source.py --header-only "${tools[@]}"; fi
 if [ "${#fixtures[@]}" -gt 0 ]; then
   fx=$(mktemp -d -p /var/tmp audit-fixtures.XXXXXX); trap 'rm -f "$lst"; rm -rf "$fx"' EXIT
@@ -43,4 +48,4 @@ PY
   python3 -I scripts/audit_source.py "${copies[@]}" ||
     { echo "audit: in ${fixtures[*]}"; exit 1; }
 fi
-echo "audit: ${#files[@]} package files and ${#fixtures[@]} fixture files clean, ${#tools[@]} tool files with headers"
+echo "audit: ${#files[@]} package files, ${#port[@]} copied files and ${#fixtures[@]} fixture files clean, ${#tools[@]} tool files with headers"

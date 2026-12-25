@@ -30,8 +30,10 @@ python3 -I scripts/trust-coverage.py .
 python3 -I scripts/trust-coverage.py --self-test .
 python3 -I scripts/check_copies.py .
 out=$(python3 -I scripts/check_copies.py --self-test .) || { echo "$out"; exit 1; }
-tail -n 1 <<<"$out"
-lake build LeanObjectModel LeanObjectModelDerive LeanObjectModelTests
+grep -E '^self-test: (check_copies|the port check) rejects' <<<"$out" | grep -c . | grep -qx 2 ||
+  { echo "$out"; echo "check-copies: a self-test summary is missing"; exit 1; }
+grep -E '^self-test: (check_copies|the port check) rejects' <<<"$out"
+lake build LeanObjectModel LeanObjectModelDerive LeanObjectModelTests LeanObjectModelVerif
 # The axiom check runs when CheckAxioms.lean elaborates. `lake build Checks`
 # prints nothing when the artifact cache already holds that module, so
 # elaborate it directly, every time (its imports still come from the build).
@@ -42,6 +44,9 @@ if ! out=$(TMPDIR="$chk_tmp" lake lean checks/CheckAxioms.lean 2>&1); then
 fi
 rm -rf "$chk_tmp"
 grep -o "check-axioms: .*" <<<"$out" || { echo "the axiom check printed no summary"; exit 1; }
+# the copies (verif/): all six modules, by path
+grep -q "check-axioms: [0-9]* constants in 6 modules checked under \[LeanObjectModelVerif\], 0 failures" <<<"$out" ||
+  { echo "the axiom check did not check the 6 copied modules"; exit 1; }
 lake build AuditProbe >/dev/null 2>&1 || { echo "AuditProbe failed to build"; exit 1; }
 if out=$(lake build AuditProbeCheck 2>&1); then
   echo "self-test: the axiom check accepted the audit probe"; echo "$out"; exit 1
@@ -50,6 +55,7 @@ for n in probeAxiom usesAxiom probeImplemented probeOpaque usesSorry privateImpl
   grep -q "AuditProbe.$n:" <<<"$out" || { echo "self-test: $n not reported"; echo "$out"; exit 1; }
 done
 echo "self-test: the axiom check rejects every probe"
+bash scripts/verif-axiom-selftest.sh
 lake build rcagree
 lake exe rcagree
 nmut=0
