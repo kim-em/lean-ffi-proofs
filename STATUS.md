@@ -92,9 +92,11 @@ and its exit are on main.
     of one derived constructor. Lean's compiled `Float.ofBits` gives the
     canonical NaN, so NaN payloads cross only from C to Lean (recorded
     from the C argument's bits, and into a box). `scripts/layout-check.sh` checks every `Layout` constant but the
-    two big-number ones (`Init`'s, not `lean.h`'s), and `OpaqueKind`'s
-    sizes, slots and tags, against `lean.h` (every constant, generated
-    from the Lean definitions; the count is in the gate log) with the toolchain's clang
+    two big-number ones (`Init`'s, not `lean.h`'s) and
+    `Layout.miMinBlock` (mimalloc's), and `OpaqueKind`'s
+    sizes, slots and tags, against `lean.h` (each generated from the
+    Lean definitions; the counts checked and skipped are in the gate
+    log) with the toolchain's clang
     under the extern profile's flags and the host's clang and gcc. It
     is clang's layout of `lean.h` with the toolchain's headers, not
     lean-c-frontend's. lean-c-ffi-proofs's scalar fixtures pass only
@@ -4708,8 +4710,9 @@ and its exit are on main.
       DEL-TASK-DEACTIVATE, DEL-RECORD-INV, RELAXRF-DROP, SKIP-LINEARIZE,
       OP3-LIFT, OP3-TEMP-PLACE, COPY-SRCDROP, GETWIN-2,
       IRUN-BUILD-PREFIX, IRUN-BUILD-HPUT, DROPFREES-HIADDR,
-      RUNTIME-COVERAGE, SIZED-HEADROOM, OP3-6b, DEC-RENDER-COLD and
-      ACQUIRE-ENTRY-SHARED.
+      RUNTIME-COVERAGE, SIZED-HEADROOM, OP3-6b and DEC-RENDER-COLD,
+      and, for a new contract that must exclude its case,
+      ACQUIRE-ENTRY-SHARED's named entry condition.
   - Open, by name:
     - REFST-TYPED (REFST): typed over-application with exchanges, the
       `apply_over*_events` forms (`ClosureArity.lean`) for callees whose

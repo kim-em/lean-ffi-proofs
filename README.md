@@ -136,7 +136,8 @@ interference statement. Each uses representations and reads only.
   uses:
   - `LeanRepr`, its `repr` and `Dom`, at the scalar instances of `UInt8`, `UInt16`, `UInt32`,
     `UInt64`, `USize`, `Bool` and `Float`;
-  - `AbiVal`, all seven constructors and their injectivity;
+  - `AbiVal`, all seven constructors (matched by its `AbiVal.toC`), and the injectivity of
+    `u8`, `u16`, `u32` and `u64`, and of `f64` through `cases` (its `repr_injective`);
   - `Own`, in `LeanFnSpec.own`, every argument and the result `.scalar`;
   - `LeanHeap.empty`, the heap it reads every spec at, justified by `LeanRepr.HeapIndep`.
 
@@ -164,7 +165,9 @@ interference statement. Each uses representations and reads only.
     `viewUnique_uint64`, `viewUnique_float`, `viewUnique_array`.
 
   Its documentation also cites `Uniq.sole` (`Ownership.lean`) as the reason an exclusive argument
-  is not reachable from another thread; no proof of it uses the lemma. The section *Using this
+  is not reachable from another thread or the heap, and `Uniq.not_borrowed` (from the compiler
+  premise `BorrowKept`) as the reason it is not also passed borrowed; no proof of it uses either
+  lemma. The section *Using this
   package from `asm_extern`* below explains these reads.
 
 ## Checking
@@ -308,7 +311,8 @@ the mutants each must kill. The C is compiled with the host C compiler
 
 `scripts/layout-check.sh` checks every constant of `LeanObjectModel.Layout`,
 and the opaque kinds' sizes, slots and tags, against the pinned `lean.h`
-(the two big-number constants, which are `Init`'s, are listed as such).
+(the two big-number constants, which are `Init`'s, and mimalloc's smallest block, which is
+mimalloc's, are listed as such).
 `lake exe layoutheader` prints them as a C header, and
 `fixtures/layout.c` compares each with `lean.h`'s structs and macros
 (`offsetof`, `sizeof` and `_Static_assert`; the header's bit-fields at

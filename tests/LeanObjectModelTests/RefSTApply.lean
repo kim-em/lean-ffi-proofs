@@ -105,7 +105,9 @@ def csR : CallState := ⟨V₀, readerOf lS, fun q => argRefs [0x80] q + single 
 `CallEvent.lift`): the nested run of `nest`, from `csR`. Each of the
 callee's states seen from the caller (`CallState.lift`, inside
 `CallEvent.lift`) has the caller's reference to `0x300` and its raw block
-alongside the callee's own, and the run ends with both. -/
+alongside the callee's own, and the run ends with both. This tests the
+lift's bookkeeping only: `V₀` has no object at `0x300` and no pending
+block at `0x2000`, so `csR` is not a caller meeting `CallInv`. -/
 theorem nest_rest (E : RuntimeEnv A) :
     IRun E G csR (io.events.map (CallEvent.lift (fun q => csR.held q - argRefs [0x80] q) csR.raw csR.resv))
         ⟨t.view, t.bytes, fun q => csR.held q - argRefs [0x80] q + resultRefs 1 q, csR.raw, csR.resv⟩ ∧

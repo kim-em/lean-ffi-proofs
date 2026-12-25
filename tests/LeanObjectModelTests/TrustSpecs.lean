@@ -111,13 +111,15 @@ theorem edgesm_any {S : List Nat} (hS : Support Hm S) : edgesFrom Hm S 0x80 = 1 
   rw [edgesFrom_support hS suppm]; decide
 
 /-- **`RCSound` says nothing of a multi-threaded count**: `0x80` at `-1`
-with two outside references is accepted, which `RCSoundMT` rejects. -/
-theorem rcSound_mt : RCSound Hm (fun a => if a = 0x80 then 2 else 0) :=
+with one outside reference besides the field's is accepted, which
+`RCSoundMT` rejects. -/
+theorem rcSound_mt : RCSound Hm (fun a => if a = 0x80 then 1 else 0) :=
   rcSound_of_B suppm (by decide)
 
-/-- **`RCSoundMT` rejects** it: a multi-threaded count of 1 does not
-cover the field's reference and two outside ones. -/
-theorem not_rcSoundMT_mt : ¬ RCSoundMT Hm (fun a => if a = 0x80 then 2 else 0) := by
+/-- **`RCSoundMT` rejects** it: a multi-threaded count of 1 covers the
+field's reference (`rcSoundMT_mt`) or one held outside, but not their
+sum. -/
+theorem not_rcSoundMT_mt : ¬ RCSoundMT Hm (fun a => if a = 0x80 then 1 else 0) := by
   rintro ⟨S, hS, h⟩
   have := h 0x80 (oB (-1)) 1 (by decide) (by decide)
   rw [edgesm_any hS] at this
@@ -169,6 +171,23 @@ theorem not_rcBalanced_unconsumed : ¬ RCBalanced H₀ H₁ (fun _ => 0) (fun _ 
   rintro ⟨S, S', hS, hS', -, h, -⟩
   have := (h 0x40 oA (by decide) (by decide)).2.1
   rw [edgesFrom_support hS supp₀] at this
+  revert this; decide
+
+/-- `H₀` with `0x40` at count 2: a reference besides the consumed one. -/
+def lc : List (Nat × Obj) := [(0x40, (⟨2, 24, 1, 0⟩, .ctor [0x80] [])), (0x80, oB 2)]
+def Hc : LeanHeap := LeanHeap.ofList lc
+theorem suppc : Support Hc [0x40, 0x80] := support_ofList (l := lc) (by decide)
+
+/-- **`RCBalanced` rejects a free at a count above its references**: the
+consumed reference to `0x40` puts it in the deletion closure, but its
+count 2 is not its references (none) plus the one consumed, so the
+other reference it counts forbids the free. -/
+theorem not_rcBalanced_count : DeletionClosure Hc cons₀ 0x40 ∧
+    ¬ RCBalanced Hc H₁ cons₀ (fun _ => 0) := by
+  refine ⟨.root (by decide), ?_⟩
+  rintro ⟨S, S', hS, hS', -, h, -⟩
+  have := (h 0x40 (⟨2, 24, 1, 0⟩, .ctor [0x80] []) (by decide) (by decide)).2.1
+  rw [edgesFrom_support hS suppc] at this
   revert this; decide
 
 /-- A third object, out of `0x40`'s reach, and two steps: the drop of
@@ -297,11 +316,14 @@ to it. -/
 /-- **`RelyCount`**: another thread's increment and its drop of its own
 reference are allowed in the multi-threaded range; a drop below the
 call's references, a move out of the range and any change of a
-single-threaded or persistent count are not. -/
+single-threaded or persistent count are not. The moves out of the range
+with no reference held (to `0`, and down to `LEAN_RC_STUCK_ST`) are
+rejected by the range alone. -/
 theorem relyCount_cases :
     RelyCount 1 (-3) (-4) ∧ RelyCount 1 (-3) (-2) ∧ ¬ RelyCount 3 (-3) (-2) ∧
-      ¬ RelyCount 1 (-3) 1 ∧ ¬ RelyCount 1 (-3) 0 ∧ ¬ RelyCount 0 2 1 ∧ ¬ RelyCount 0 0 (-1) ∧
-      RelyCount 0 2 2 := by
+      ¬ RelyCount 1 (-3) 1 ∧ ¬ RelyCount 1 (-3) 0 ∧ ¬ RelyCount 0 (-3) 0 ∧
+      ¬ RelyCount 0 (-3) Layout.rcStuckSt ∧ RelyCount 0 (-3) (Layout.rcStuckSt + 1) ∧
+      ¬ RelyCount 0 2 1 ∧ ¬ RelyCount 0 0 (-1) ∧ RelyCount 0 2 2 := by
   simp [RelyCount, Layout.rcStuckSt, Layout.rcIncMax, Layout.intMin, Layout.rcStickyDrop]
 
 /-- **`RelyCountStrict` asks more**: in the sticky-drop band `RelyCount`
