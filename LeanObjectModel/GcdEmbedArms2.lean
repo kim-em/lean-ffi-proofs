@@ -1211,4 +1211,52 @@ theorem GcdInvCore.arm_priv (hI : GcdInvCore Q hf tid g t W (.idle, cur) s)
 
 end PrivArm
 
+/-! ## Every own edge -/
+
+section Own
+
+variable {Q : Nat → Prop} {hf : Nat → Nat} {tid : Nat} {g : GcdArgs} {t : Nat} {Ψ : RetPolicy}
+
+/-- **Every own edge of the gcd call** (`DecInvCore.own`'s counterpart)
+carries the cursor invariant's core and is labelled at the accounting
+the cursor reads. The operands' scalar words at small values come from
+the entry's `IsNat` (a small value's word is its box, whatever the
+heap); `hQ` is the drops'. -/
+theorem GcdInvCore.own {s₀ : RunState} (hE : GcdEntry tid g s₀) (ht : g.target = some t) (hQ : Q t)
+    {W : List Nat} {x x' : PhaseR × GcdCursor} {c p : Nat → Nat} {s s' : RunState}
+    (hI : GcdInvCore Q hf tid g t W x s) (h : GcdOwnE A Ψ Q Q tid hf g W x c p s s' x') :
+    GcdInvCore Q hf tid g t (s.g.callW W s'.g) x' s' ∧
+      TempLabel A Ψ Q Q tid hf t PhaseR Unit relOfR (ScalarFillLab A) W x.1 c p s s' x'.1
+        (gcdT g t x.2 s) (gcdT g t x'.2 s') (GcdStepEv g t s x'.1 x.2 x'.2) := by
+  have hsa : SmallNat g.xa → IsScalar g.a := fun hs => by
+    rw [(IsNat.small hs).mp hE.2.2.1]; exact box_isScalar _
+  have hsb : SmallNat g.xb → IsScalar g.b := fun hs => by
+    rw [(IsNat.small hs).mp hE.2.2.2]; exact box_isScalar _
+  obtain ⟨φ, cur⟩ := x
+  obtain ⟨φ', cur'⟩ := x'
+  obtain ⟨hown, hR, hstep⟩ := h
+  simp only at hown hR hstep hI ⊢
+  rcases hstep with ⟨pre, act, cur₁, hr, hact, hpre, hop⟩ | ⟨rfl, rfl, rfl, hpv⟩
+  · cases act with
+    | inc r k => exact hI.arm_inc ht hsa hsb hR hr hpre hop hown
+    | dec r k => exact hI.arm_dec ht hQ hR hr hpre hop hown
+    | bindConv _ => cases hact
+    | bindRes => cases hact
+    | adoptLtZero => exact hI.arm_adoptLtZero ht hr hpre hop hown
+    | adoptState => exact hI.arm_adoptState ht hr hpre hop hown
+    | retireState => exact hI.arm_retireState ht hR hr hpre hop hown
+    | freeState => exact hI.arm_freeState ht hR hr hpre hop hown
+    | adoptResMoved => exact hI.arm_adoptResMoved ht hr hpre hop hown
+    | retireRes => exact hI.arm_retireRes ht hR hr hpre hop hown
+    | initSlot0 => exact hI.arm_initSlot0 ht hr hpre hop hown
+    | readopt => exact hI.arm_readopt ht hR hr hpre hop hown
+    | retireFinal => exact hI.arm_retireFinal ht hR hr hpre hop hown
+    | retireZero => exact hI.arm_retireZero ht hR hr hpre hop hown
+    | linkZero => exact hI.arm_linkZero ht hr hpre hop hown
+    | freeFinal => exact hI.arm_freeFinal ht hR hr hpre hop hown
+    | freeZero => exact hI.arm_freeZero ht hR hr hpre hop hown
+  · exact hI.arm_priv ht hpv hown
+
+end Own
+
 end LeanObjectModel
