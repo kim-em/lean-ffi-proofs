@@ -26,8 +26,9 @@ trace, `GcdCharged.holder_pos` at two of its cuts.
   the word's nineteen actions and six private edges. The private edges,
   at the cut before `bindRes`, allocate and adopt the division's scratch
   result as finished objects: the quotient `1` (one limb) and the
-  remainder `0` (no limbs), `ByteArray`s of capacity 9 (fixed by the
-  dividend's size, see `qObj`), and the result
+  remainder `0` (no limbs), `ByteArray`s of capacity 9 (the quotient's
+  from the dividend's one limb, the remainder's from `ofUInt64`'s fixed
+  start; see `qObj`, `rObj`), and the result
   pair `[quot, rem]`. How the runtime computes them (`divModSmall`, the
   pair's reuse) is not replayed edge by edge: the witness supplies the
   result, and `bindRes` checks its values and apartness. The quotient's
@@ -44,9 +45,11 @@ trace, `GcdCharged.holder_pos` at two of its cuts.
   `[t, t]` and at the readoption's (18) the pair `[t, rem]`, past the
   loop body, are tracked holders, and `GcdCharged.holder_pos` charges
   their slots (`holder₃`, `holder₁₈`).
-- **Not covered**: no witness takes a Newton division, so the finish
-  labels `.down`, `.up` and `.fallback` are exercised only by the label
-  tests (`tests/LeanObjectModelTests/GcdGrammar.lean`). Only the
+- **Not covered**: no full `GcdTraceOn` trace takes a Newton division,
+  so the finishes `.down`, `.up` and `.fallback` are exercised only by
+  the grammar tests (`tests/LeanObjectModelTests/GcdGrammar.lean`: the
+  labels, the skeletons' acceptance and rejection of finish choices, and
+  each branch's drop order). Only the
   persistent reading is built; `GcdTraceOn.embed` (with `Laid` and
   `TokensOK`) and `GcdTraceOn.sign` are not applied.
 -/
@@ -160,9 +163,12 @@ pinned toolchain), which starts its quotient as `zeros a.usize`
 (`Init/Data/Nat/Big/Basic.lean:571`), and `zeros k` is
 `ByteArray.replicate (k * 8 + 1) 0` shrunk to `k * 8` bytes (`Basic.lean:159`).
 The runtime's `lean_byte_array_replicate` allocates capacity equal to its
-size (`src/runtime/object.cpp:2319`), and `lean_byte_array_shrink` lowers the
-size of an exclusive array in place, keeping the capacity (`lean.h:1368`); the
-digit write and `normalize` (a shrink) keep it too. So with a one-limb
+size (`lean_alloc_sarray(1, sz, sz)`, `src/runtime/object.cpp:2319-2322`), and
+`lean_byte_array_shrink` lowers an exclusive array's size in place
+(`lean_sarray_ensure_exclusive`, then `lean_sarray_set_size`,
+`lean.h:1368-1373`). The array `zeros` shrinks is replicate's fresh result,
+so it is exclusive, `lean_sarray_ensure_exclusive` does not copy it, and the
+capacity is kept; the digit write and `normalize` (a shrink) keep it too. So with a one-limb
 dividend the capacity is 9. -/
 def qObj : Obj := (hS 1, .sarray 9 (bigNatBytes 1))
 /-- The remainder `0`: no limb, capacity 9. The basecase boxes the
