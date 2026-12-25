@@ -720,7 +720,7 @@ theorem priv_adoptG {Q₀ : Nat → Prop} {tid : Nat} {hf₀ : Nat → Nat} {g :
       (rsH ((p, o) :: l) P' B' img raw' m₂ h₂) .idle cur cur :=
   ⟨hroles, .inr ⟨rfl, rfl, rfl, hland,
     .inl (.inl ⟨step, rfl, rfl, fun x o' h0 h1 => by
-      obtain ⟨rfl, rfl⟩ := fresh_eq (H := LeanHeap.ofList l) (H' := LeanHeap.ofList ((p, o) :: l))
+      obtain ⟨rfl, rfl⟩ := fresh_eq (H := LeanHeap.ofList l) (H' := LeanHeap.ofList ((p, o) :: l)) (p := p) (o := o)
         (fun _ e => lookup_cons_ne e) lookup_self h0 h1
       exact hobj⟩), noWE tid W, rfl,
     keepsBut_of K (fun b hb _ => hK b hb) (fun b hb => by
@@ -758,7 +758,8 @@ theorem own_adopt {l : List (Nat × Obj)} {P P' B B' raw raw' : List (Nat × Nat
     OwnE_R A Ψ Q Q 0 hf W .idle (fun q => o.2.refs.count q) (single p) (rs l P B img₀ raw 1 os)
       (rs ((p, o) :: l) P' B' img₀ raw' 1 os') .idle :=
   own_alloc W Ψ step hc hm (fun x o' h0 h1 => by
-      obtain ⟨rfl, rfl⟩ := fresh_eq (fun _ e => lookup_cons_ne e) lookup_self h0 h1
+      obtain ⟨rfl, rfl⟩ := fresh_eq (H := LeanHeap.ofList l) (H' := LeanHeap.ofList ((p, o) :: l)) (p := p) (o := o)
+        (fun _ e => lookup_cons_ne e) lookup_self h0 h1
       exact ⟨hobj, hpad⟩)
     hT
 

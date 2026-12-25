@@ -708,7 +708,7 @@ theorem adopt_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : Nat
     (mineTok_raw (fun _ => Iff.rfl)).symm
     rfl
     (fun x o' hx hx' => by
-      obtain ⟨rfl, rfl⟩ := fresh_eq (H := heapOf ao rc l) (H' := heapOf ao rc ((p, o) :: l))
+      obtain ⟨rfl, rfl⟩ := fresh_eq (H := heapOf ao rc l) (H' := heapOf ao rc ((p, o) :: l)) (p := p) (o := o)
         (fun y e => by rw [heapOf_cons hp]; simp [e]) (by rw [heapOf_cons hp]; simp) hx hx'
       exact hreads)
     (fun x o' _ hx _ => by

@@ -327,7 +327,7 @@ theorem e4 :
       (DecTraceKit.mineTok_raw (fun _ => Iff.rfl)).symm
       rfl
       (fun x o' hx hx' => by
-        obtain ⟨rfl, rfl⟩ := DecTraceKit.fresh_eq (H := heapOf 0 l3) (H' := heapOf 0 l4)
+        obtain ⟨rfl, rfl⟩ := DecTraceKit.fresh_eq (H := heapOf 0 l3) (H' := heapOf 0 l4) (p := 0x880) (o := Pr)
           (fun y e => by rw [heap4]; simp [e]) (by rw [heap4]; simp) hx hx'
         exact .inl ⟨objAt_Pr 0, DecTraceKit.zp_ctor⟩)
       (fun x _ hQ _ _ => by subst hQ; rfl)
