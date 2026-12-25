@@ -11,9 +11,9 @@ Lean core and `Std`:
 - `LeanObjectModel`, the library (namespace `LeanObjectModel`);
 - `LeanObjectModelDerive`, the `deriving LeanRepr` handler (`derive/`);
 - `LeanObjectModelTests`, the tests (`tests/`);
-- `LeanObjectModelVerif` (`verif/`), copies of lean4's proofs about its big-number operations
-  (`tests/verif/Verif/Init/Data/Nat/Big/` at the toolchain's commit, Apache-2.0, see NOTICE),
-  which the library may import. They are unchanged but for their imports' module prefix and one
+- `LeanObjectModelVerif` (this repository's `verif/`), copies of lean4's proofs about its
+  big-number operations, taken from lean4's `tests/verif/Verif/Init/Data/Nat/Big/` at the
+  toolchain's commit (Apache-2.0, see NOTICE), which the library may import. They are unchanged but for their imports' module prefix and one
   proof that used `bv_decide` (`scripts/check_copies.py` checks this), and are built with
   `autoImplicit` on as upstream builds them; no other module is. Not trusted (docs/TRUST.md).
 
@@ -153,6 +153,11 @@ Prerequisites, as on CI (`ubuntu-latest`):
   `scripts/runtime_audit.pins` pins, named by `LOM_LEAN4_SRC` (below).
 
 Run the scripts from a checkout. They find the repository root themselves.
+
+To build only the tests, run `lake build LeanObjectModelTests`. That also builds what the tests
+import (the library, the `verif/` copies and the `deriving LeanRepr` handler), but runs none of the
+checks below. To build a single test module and its imports, name it instead, for example
+`lake build LeanObjectModelTests.GcdProv`.
 
 `scripts/check.sh` runs everything CI runs:
 - checks that the package has no dependencies (`scripts/no-dependencies.py`,
