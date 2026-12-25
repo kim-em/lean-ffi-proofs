@@ -4680,12 +4680,49 @@ and its exit are on main.
       atomic domain. For own-only runs this is proved:
       `OwnDelRunOnly.eq_final` (`LeanObjectModel/OwnDelPerm.lean`); runs
       interleaved with other threads' edges are DEL-INTERLEAVED.
-    - DEL-INTERLEAVED (Interference): the call's split deletion run with
-      other threads' edges between its steps (`SeqRD`) compared with the
-      atomic landing; the own-only comparison is OP3-5-DEL's
+    - DEL-INTERLEAVED (A3, from Interference): the call's split deletion
+      run with other threads' edges between its steps (`SeqRD`) compared
+      with the atomic landing; the own-only comparison is OP3-5-DEL's
       (`OwnDelRunOnly`). Exit: a comparison theorem over interleaved
       `SeqRD` runs, or a statement here of why the own-only comparison
-      suffices.
+      suffices. Proved so far (`LeanObjectModel/DelInterleaved.lean`):
+      - the record's invariant asked only at the split starts a run takes
+        (`SeqRD.recordJ_at`), which generalizes `SeqRD.recordJ`
+        (`SeqRD.recordJ_at_premise`, `SeqRD.recordJ_of_at`): a run that
+        finishes a deletion and opens another release owes nothing more
+        until it splits again;
+      - of `finalMT`'s premises under the discipline: the child at `-1`
+        has no thread's reference and only `stale` ledger entries
+        (`DisciplineS.finalMT_unref`), and, unmarked, no `stale` slot
+        (`DisciplineS.finalMT_noStale`); the worklist's head is
+        `Packable` given the address-bound question (DROPFREES-HIADDR),
+        `A.top ≤ 2 ^ 48` (`RunState.Laid.packable_head`);
+      - `DelKind` is a model restriction: external objects are out of
+        scope (PLAN.md, the heap model), promises have no `OpaqueKind`
+        case, and tasks are DEL-TASK-DEACTIVATE's (`DelKind.not_task`,
+        `DelKind.not_external`).
+      Open, in two parts:
+      - DEL-INTERLEAVED-PHASE (A3): the discipline and the ledger bound
+        (`DisciplineS`, `GState.LedgerWF`) across the whole deletion,
+        from a certified opening (`OpenCert`), with the run's remaining
+        owning reach shared and unmarked, so `SeqRD.recordJ_at`'s premise
+        and `finalMT`'s unmarkedness hold at every split start and push.
+        Allocator backing at the objects the deletion frees comes from
+        ASSUMED-BACKING's opt-in variant or `AllocBacked` asked at those
+        objects, not from a new premise on `OtherStepT`; the bytes of the
+        objects on the deletion list need their own invariant, which
+        `RunState.Laid` exempts. What the deletion frees is what the
+        atomic drop can exhaust at the run's start (`DropExhausts`), so
+        what is owned or funded from outside it survives: this reuses the
+        chain corollary from GETWIN-2's final_disc slice. Exit: those
+        facts at every cut of a `SeqRD` run from a certified opening.
+      - DEL-INTERLEAVED-CMP (A3): the comparison itself. Exit: a statement
+        of which other threads' actions and which observations the atomic
+        landing must reproduce (`DelSameResult` compares the view and the
+        ledger, not the bytes; an edit tied to the other thread's action if
+        the comparison observes run identity, which `EnvE_RDAt` does not
+        fix), and the theorem over interleaved `SeqRD` runs; this is
+        DEL-INTERLEAVED's exit.
     - DEL-TASK-DEACTIVATE (Interference): a deletion reaching a task, which
       `lean_del_core_other` deactivates (`deactivate_task`,
       object.cpp:417-419, which can drop a completed task's value and
