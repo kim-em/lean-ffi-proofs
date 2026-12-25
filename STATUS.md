@@ -4666,6 +4666,15 @@ and its exit are on main.
       default, as PLAN.md has milestone 5 model tasks; or a scope statement
       tied to PLAN.md's rule that tasks are contracted only when already
       completed.
+    - DEL-RECORD-INV (Interference): an open child release of a deletion
+      run is at an unfinished slot, the child allocated, its count in
+      `(LEAN_RC_STUCK_ST, 0)`, so the merged `scanAbort`, and `free` and
+      `pop` with the release open, are unreachable. Along the call's
+      own-only run this is proved (`DelRunInv.recordOpen`); other threads'
+      steps move the child's count out of the band that run's invariant
+      carries (`DelRunInv.relOpen`), to `LEAN_RC_STICKY_DROP` and below.
+      Exit: the invariant over runs interleaved with other threads' steps,
+      and the tests' docstrings citing it.
     - GETWIN-2 (SC): the call's own get through `lean_st_ref_get`'s
       exchange window (a shared ref, or a stuck unshared one), whose
       increment is checked inside the window.
