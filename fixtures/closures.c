@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 */
 /*
-The closure fixtures (the operation rules' third stage): applies closures that
+The closure fixtures' driver (the operation rules' third stage): applies closures that
 the pinned compiler built from fixtures/Closures.lean, through the
 `lean_apply_*` call sites it emitted there, and logs every call of a
 closure's code (the function a closure points to, which

@@ -862,7 +862,7 @@ theorem OverCall.keeps_protected {F : CallFrame} {G : Nat → Prop} {V V₀ : Al
     · exact IncEach.sameShape hcall d
 
 /-- **The callee state of an over-application's first call is a
-compatible entry** (a call's entry asked compatible), either arm: from a caller's entry
+compatible entry**, either arm: from a caller's entry
 state on the closure `f`, the arguments `args` its code takes and the
 rest, with `Γ`'s globals and invariant, at which what `f`'s fixed
 arguments reach has the shapes it has in `H`, and `args` are 64-bit and
@@ -923,8 +923,8 @@ theorem CallableOnN.overCallBound_le {ts : List ReprTy} {S : CodeSpecs} {H : Lea
   obtain ⟨F₀, hce⟩ := OverCall.callEntry (rest := rest) hentry hp hself (hwv.trans ho) hH hΓ hws ha hcall
   exact hB hdr fn _ fixed spec args V₀ rd₀ F₀ ho hs hce
 
-/-- **An over-application's first call returns, at any arity** (decision
-45), on the arm the runtime takes for `args ++ rest` (`lean_apply_m`
+/-- **An over-application's first call returns, at any arity** (under
+the allocator premise), on the arm the runtime takes for `args ++ rest` (`lean_apply_m`
 past `Layout.closureMaxArgs` arguments, `apply_oversat` otherwise, as
 `applyCase` and `apply_overN_events` pick it): `lean_apply_n(f, args ++ rest)`
 on a closure missing

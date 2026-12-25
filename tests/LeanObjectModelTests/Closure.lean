@@ -1330,8 +1330,7 @@ theorem const_str_footprint {a : Nat} (h : Footprint constHeap 0x40 a) : a = 0x4
     rw [e] at ho; cases ho
     exact absurd hb (by simp [strObj, ObjBody.refs, ObjBody.fields])
 
-/-- **The inherited domain is inhabited, with a heap prefix** (decision
-46 d): the closure at 0x80 holding the string `""` at 0x40 is
+/-- **The inherited domain is inhabited, with a heap prefix**: the closure at 0x80 holding the string `""` at 0x40 is
 `CallableOnN` and inheritable on its `Unit` argument, restricted from
 `pairHeap`'s closure with the prefix `""` (`CallableOnN.restrict`), and
 `()` is in the restricted domain: a view holding the string alone, of

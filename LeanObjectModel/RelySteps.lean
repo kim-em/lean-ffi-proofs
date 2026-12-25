@@ -4170,7 +4170,7 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   the drop in flight recorded in the record, `Marking.rel`, the
   reference still parked by it until the commit).
 - `staleCheck`, `staleAbort`: thread `t`'s `lean_inc_ref_n` of `a` split
-  at its relaxed test (OPSPLIT 2, ruling (i′)): `staleCheck` is
+  at its relaxed test (OPSPLIT 2, the check recorded in flight): `staleCheck` is
   `lean_is_unstuck_mt` passing (lean.h:686-688, 733), the test having read a
   count above `LEAN_RC_STICKY` and below 0, possibly older than the
   state's (RELAXRF: the step asks only that the state's count be below 0
@@ -8877,8 +8877,8 @@ the references it parked, one at a time, and the record going:
   increment-headroom premise (`Headroom.lean`); it covers them anyway.
   `spendCheck` reads the count the state holds, as `relCheck` and
   `DelStep.scanCheck` do, so the split covers the cleanup's drop only
-  for runs whose test reads the current count (RELAXRF-DROP, decision
-  53: a test reading a count from before a freeze its thread has not
+  for runs whose test reads the current count (RELAXRF-DROP, pending
+  Kim's ruling: a test reading a count from before a freeze its thread has not
   observed fails where `spendCheck` rejects, and its add lands with no
   drop in flight). The abort is model bookkeeping, not a runtime step:
   at `-1` `lean_dec_ref_cold` adds and enters the deletion loop with no

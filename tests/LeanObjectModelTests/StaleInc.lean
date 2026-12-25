@@ -169,7 +169,7 @@ theorem envInc_pass : EnvStep₀ (fun _ => 0) pInc e₀ e₂ :=
 /-- **The forced change to the operations-in-flight frame**
 (`OtherStepP.pend_eq`, `EnvStepP.pend_eq`): the stale pass consumes its
 check's record, so the operations in flight change, though the step is
-no operation's own (`PendStep`): the frame before ruling (i′), `s'.pend =
+no operation's own (`PendStep`): the frame before the checks were recorded, `s'.pend =
 s.pend ∨ PendStep …`, fails across it, and `EnvStale`'s old frame
 (`s'.pend = g₁.pend`) with it. -/
 theorem envInc_not_oldFrame :
@@ -380,7 +380,7 @@ theorem resolve_r : PendStep A (fun _ => 0) (fun _ => 0) r₀ r₁ :=
 /-- **The forced change to `PendStep.resolve`'s frame**: its stale pass
 consumes the resolving thread's check record, so the operations in flight
 after it are not the writer's record updated alone (the premise before
-ruling (i′), `s'.pend = s.pend.map …`). -/
+the checks were recorded, `s'.pend = s.pend.map …`). -/
 theorem resolve_not_oldFrame :
     r₁.pend ≠ r₀.pend.map fun op => if op = .writer Wr then .writer { Wr with out := [] } else op := by
   decide

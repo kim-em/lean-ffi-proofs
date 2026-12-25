@@ -338,7 +338,7 @@ inductive LegalRun (E : RuntimeEnv A) (G : Nat → Prop) : CallState → List Ca
 
 /-- The ends of a call other than a return. A failed allocation attempt
 is the call's last transition: its request and how it was refused are
-the end's (a failed allocation is a permitted end): the allocator ran out of storage
+the end's (`CallEnd.Permitted` bounds which are permitted): the allocator ran out of storage
 (`outOfMemory`), or the size was rejected whatever the storage
 (`sizeRejected`). -/
 inductive CallEnd where

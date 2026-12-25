@@ -194,7 +194,7 @@ theorem fixArgsObj_refs_count (fn ar : Nat) (l : List Nat) (q : Nat) :
   · simp only [argRefs, hq, ite_false]
     exact closure_refs_count hq
 
-/-- **`fix_args`'s entry state** (a compatible call entry, for
+/-- **`fix_args`'s entry state** (`EntryOK` on the new closure, for
 under-application): from a caller's state that is an entry state of a
 call on the closure `f` and `args` (`EntryOK`), every successful
 `fix_args` (apply.cpp:13-37: `lean_alloc_closure` of a fresh closure `r`

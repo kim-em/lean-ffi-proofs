@@ -97,7 +97,7 @@ and its exit are on main.
     fixtures (`ioerr_*`: every constructor from the runtime's own
     constructor functions, `lean_decode_io_error`, Lean's code and a
     failing `IO` action), with errno-code and tag self-tests.
-- **Milestone 3** (complete by Kim's ruling, audited at main 04642d2):
+- **Milestone 3** (complete by Kim's ruling, #67, audited at main 04642d2):
   - On main:
     - the allocator and panic contracts (`Runtime.lean`:
       `AllocSmallObjectCore`, `AllocObject`, `MiMalloc`, `AllocCtor`,
@@ -268,7 +268,7 @@ and its exit are on main.
       loops partly). The separately built
       runtime's own accesses are not covered: they stay with Lean's
       runtime rows.
-- **Milestone 4** (complete by Kim's ruling, audited at main e5899df):
+- **Milestone 4** (complete by Kim's ruling, #72, audited at main e5899df):
   - On main, a contract for each bullet, and `lean_dec_ref_cold`'s
     entry invariant, the shared count with its ledger (`GlobalInv`,
     under *Milestone 5* below):
@@ -3295,7 +3295,7 @@ and its exit are on main.
     commit, `GetSplit.old_parking_fails`), and `notPending` credits the
     commit's spent `incPending` entry (`GetSplit.commit_notPending`; the
     old credit fails it, `old_credit_fails`). RELAXRF for a get's
-    increment is closed (main's ruling (ii)): a stale test that passed
+    increment is closed: a stale test that passed
     is a `getCheck` whose `getCommit` lands at the count it finds, a
     frozen one included, the guard `LEAN_RC_STUCK_ST < rc - 1` deciding
     (`GetSplit.commitA`, `commit_guard_stuck`), with `FrozenBound`,
@@ -3343,7 +3343,7 @@ and its exit are on main.
     and `KeepsSum` (`EnvStepP.keepsBound`, `keepsSum`) across each
     (`envInc_keeps`, `envSkip_keeps`, `resolve_keeps`,
     `CopyF.envCopy_keeps`). A stale pass's guard (`LEAN_RC_STUCK_ST <
-    rc - 1`) follows from `Headroom` (ruling (i′)): a `lean_inc_ref_n`
+    rc - 1`) follows from `Headroom`, given the recorded checks: a `lean_inc_ref_n`
     whose relaxed test read a count above `LEAN_RC_STICKY` records its
     check (`PendingOp.staleCheck t a`, `PendStep.staleCheck`, closed by
     `staleAbort` or consumed by the pass, `IncAdjust.pass`, at most
@@ -4820,7 +4820,7 @@ and its exit are on main.
       exchange window (a shared ref, or a stuck unshared one), whose
       increment is checked inside the window.
     - RELAXRF-DROP (Interference): the drop tests at a stale relaxed
-      read; pending Kim's ruling. Whichever way Kim rules 53,
+      read; pending Kim's ruling. Whichever way Kim rules,
       `RecordOKAt`'s band preservation (`SeqRD.recordJ`,
       `LeanObjectModel/DelRecord.lean`) must be revisited, because a
       stale in-band read could open a record on a count that is actually

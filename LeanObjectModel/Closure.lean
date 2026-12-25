@@ -816,8 +816,7 @@ def AllocView.Room (A : AddrProfile) (V : AllocView) (n : Nat) : Prop :=
 /-- `spec` on `args` from `V` and `rd` has an execution, and every one of
 its executions returns or ends for lack of storage (`ICallEnd.AllocFailure`:
 a failed mark, a worklist growth request `new[]` refused, or an
-`outOfMemory`, a request the allocator refused for lack of storage,
-a permitted end), not
+`outOfMemory`, a request the allocator refused for lack of storage), not
 in a size rejection, an internal failure or a panic; and, from an entry
 with room for its bound, some execution returns, so a spec whose only
 executions fail for lack of storage is not progress where its bound
@@ -888,8 +887,8 @@ packable (`AddrProfile.packable_of_le` for a range). -/
 theorem AddrProfile.packable_of_lt_top {q : Nat} (hu : A.top ≤ 2 ^ 48) (h : q < A.top) : Packable q :=
   Nat.lt_of_lt_of_le h hu
 
-/-- The allocator, abstractly, fixed at the call's entry (it answers the
-observation's requests in order): `M tr n r` says that after the call's run so far `tr` (its observed
+/-- The allocator, abstractly, fixed at the call's entry (it relates the
+run so far and a request to the answers it allows): `M tr n r` says that after the call's run so far `tr` (its observed
 states, so its earlier grants and frees alike) it may answer a request
 of `n` bytes with `r`, a block at `p` (`some p`) or a refusal (`none`).
 A relation, not a function, so placement stays abstract: a proof
@@ -2324,8 +2323,8 @@ theorem CallInv.drop_keeps {F : CallFrame} {G : Nat → Prop} {V V' : AllocView}
   fun d hd => hI.drop_keeps_frame hh h d (hd.mono_roots fun q (hq : single f q < held q) =>
     show single f q < F.ext q + held q by omega)
 
-/-- **The release's entry state** (under the operation rules, a
-compatible call entry): from a caller's state that is an entry state of a call on the
+/-- **The release's entry state** (under the operation rules; the
+call's `EntryOK`, with the shapes its arguments reach kept): from a caller's state that is an entry state of a call on the
 closure `f` and `args` (`EntryOK`: a consistent view, sound counts with
 the caller's tokens for `f` and each argument, and their reach in a
 drop's storage), every release of `f` (`ReleaseClosure`, exclusive,
@@ -3605,8 +3604,7 @@ theorem applyN_returns_on {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [Lea
   exact applyN_returns hf hx ha ha' hentry hΓ ho hs hrel hexec hA hF
     (hroom V rd V₁ rd₁ _ hP ⟨hdr, fn, fixed, spec, ho', hs, hrel, rfl⟩)
 
-/-- **The callability bound covers a saturated application** (decision
-46 d): for each tuple a binding promises (`CallableOnN`, in the caller's
+/-- **The callability bound covers a saturated application**: for each tuple a binding promises (`CallableOnN`, in the caller's
 heap), the bound `ReleaseBound` gives at any release of the closure from
 a caller's entry state on it and words representing the tuple is at most
 the promise's `B`, as the state the release reaches is a compatible

@@ -2433,7 +2433,7 @@ example : ∃ (c p : Nat → Nat) (u : RunState),
   rw [hu] at ho'; cases ho'
   exact absurd (InPlaceRun.unshared hip (by decide)) (by decide)
 
-/-! ### The merged statements, kept (SC-2, ruling (a))
+/-! ### The merged statements, kept (SC-2: kept, not weakened)
 
 `ApplyAux.nestRunMut`, `ApplyAux.nestKept` and `ApplyAux.nestKept_or_published`
 are main's statements before SC-2, copied verbatim but for the premise
