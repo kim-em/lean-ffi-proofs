@@ -395,12 +395,14 @@ theorem OwnStepM.markMtTrack {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s
 
 /-- **The call's own walk starts tracked**: an own step from an idle
 state to one that is not starts the call's record, from the step's heap
-and bytes, its root an unshared object.
-At a general run index `P`; `OwnStepM.markMtTrack_start` is its instance at `P = ⊥`. -/
-theorem OwnStepM.markMtTrack_startP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+and bytes, its root an unshared object. No scalar premise: the root is not
+a scalar, its start step's count word (`CountWordAt`, `MarkSplit.start`)
+being at an aligned address (`ObjAddrOK.aligned`).
+At a general run index `P`; `OwnStepM.markMtTrack_start'` is its instance at `P = ⊥`. -/
+theorem OwnStepM.markMtTrack_startP' {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a)
     (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : DisciplineP Q Pw hf s) (hidle : s.g.CallIdle)
-    (hb : ¬ s'.g.CallIdle) (hsc : ∀ a, IsScalar a → s.g.V.heap a = none) :
+    (hb : ¬ s'.g.CallIdle) :
     ∃ w M, MarkMtCall.Track s.g.V.heap s.g.rd w M s' ∧
       (∃ r ∈ s'.g.marks, r.byCall = true ∧ r.root = w) ∧
       ∃ o, s.g.V.heap w = some o ∧ isUnshared o.1.rc = true := by
@@ -414,7 +416,7 @@ theorem OwnStepM.markMtTrack_startP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} 
     have hnil := GState.callIdle_iff.mp hidle
     have hstep := hwk.step
     cases hstep with
-    | @start w₁ o₁ M₁ parked b _ _ _ _ _ _ hV hrd _ _ _ _ _ _ hmk _ =>
+    | @start w₁ o₁ M₁ parked b _ _ _ _ _ _ hV hrd _ _ _ _ _ _ hmk hcw _ =>
       have hr0 : r = ⟨w₁, M₁, [w₁], markWorklistInline, [], [], false, parked, b, none⟩ := by
         have : r ∈ s'.g.marks.filter (·.byCall) := by rw [hc]; exact List.mem_singleton_self r
         rw [hmk, List.filter_append, hnil] at this
@@ -424,7 +426,12 @@ theorem OwnStepM.markMtTrack_startP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} 
       simp only at hw hres
       subst hw hres
       have hV' : s'.g.V.heap = s.g.V.heap := by rw [hV]
-      refine ⟨hsc w₁, hM.root o ho hu, ⟨_, .refl _, rfl, rfl, rfl, rfl⟩,
+      have hsc : IsScalar w₁ → s.g.V.heap w₁ = none := fun hs => by
+        obtain ⟨-, -, haddr, -⟩ := hcw
+        have := haddr.aligned
+        unfold IsScalar at hs
+        omega
+      refine ⟨hsc, hM.root o ho hu, ⟨_, .refl _, rfl, rfl, rfl, rfl⟩,
         fun c hcM oc hoc x hx hxM => ?_, fun c _ _ _ y _ _ _ => by rw [hrd]⟩
       have hl := MarkMtCall.boundary_liveP hd' hr.1 (by simpa using hr.2) (x := x) hcM
         (by rw [hV']; exact hoc) hx
@@ -455,17 +462,39 @@ theorem OwnStepM.markMtTrack_startP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} 
     have hr := List.mem_filter.mp (by rw [hc]; exact List.mem_singleton_self r)
     exact ⟨r, hr.1, by simpa using hr.2, hw⟩
 
-/-- **The call's own walk starts tracked**: an own step from an idle
-state to one that is not starts the call's record, from the step's heap
-and bytes, its root an unshared object. -/
-theorem OwnStepM.markMtTrack_start {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+/-- **The call's own walk starts tracked**, with a scalar premise it does
+not need (`OwnStepM.markMtTrack_startP'` asks none).
+At a general run index `P`; `OwnStepM.markMtTrack_start` is its instance at `P = ⊥`. -/
+theorem OwnStepM.markMtTrack_startP {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a)
-    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : Discipline Q hf s) (hidle : s.g.CallIdle)
-    (hb : ¬ s'.g.CallIdle) (hsc : ∀ a, IsScalar a → s.g.V.heap a = none) :
+    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : DisciplineP Q Pw hf s) (hidle : s.g.CallIdle)
+    (hb : ¬ s'.g.CallIdle) (_hsc : ∀ a, IsScalar a → s.g.V.heap a = none) :
     ∃ w M, MarkMtCall.Track s.g.V.heap s.g.rd w M s' ∧
       (∃ r ∈ s'.g.marks, r.byCall = true ∧ r.root = w) ∧
       ∃ o, s.g.V.heap w = some o ∧ isUnshared o.1.rc = true :=
-  OwnStepM.markMtTrack_startP h hQ₀ hM hd hidle hb hsc
+  OwnStepM.markMtTrack_startP' h hQ₀ hM hd hidle hb
+
+/-- **The call's own walk starts tracked**, with no scalar premise
+(`OwnStepM.markMtTrack_startP'` at `P = ⊥`). -/
+theorem OwnStepM.markMtTrack_start' {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a)
+    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : Discipline Q hf s) (hidle : s.g.CallIdle)
+    (hb : ¬ s'.g.CallIdle) :
+    ∃ w M, MarkMtCall.Track s.g.V.heap s.g.rd w M s' ∧
+      (∃ r ∈ s'.g.marks, r.byCall = true ∧ r.root = w) ∧
+      ∃ o, s.g.V.heap w = some o ∧ isUnshared o.1.rc = true :=
+  OwnStepM.markMtTrack_startP' h hQ₀ hM hd hidle hb
+
+/-- **The call's own walk starts tracked**, with a scalar premise it does
+not need (`OwnStepM.markMtTrack_start'` asks none). -/
+theorem OwnStepM.markMtTrack_start {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q₀ Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a)
+    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : Discipline Q hf s) (hidle : s.g.CallIdle)
+    (hb : ¬ s'.g.CallIdle) (_hsc : ∀ a, IsScalar a → s.g.V.heap a = none) :
+    ∃ w M, MarkMtCall.Track s.g.V.heap s.g.rd w M s' ∧
+      (∃ r ∈ s'.g.marks, r.byCall = true ∧ r.root = w) ∧
+      ∃ o, s.g.V.heap w = some o ∧ isUnshared o.1.rc = true :=
+  OwnStepM.markMtTrack_start' h hQ₀ hM hd hidle hb
 
 /-- **The walk between its start and its finish stays tracked**, laid
 out, in the discipline, the call's own steps at `Q₀ ⊆ Q` with the
@@ -697,13 +726,24 @@ theorem OwnStep.markMtTrack {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Ru
         MarkRet H₀ rd₀ w r.reqs s'.g.V.heap s'.g.rd) :=
   OwnStepM.markMtTrack h (fun _ h => h) (fun _ h h' => absurd h h') hd hl hT
 
-/-- `OwnStepM.markMtTrack_start` at one protected set (`OwnStep`). -/
-theorem OwnStep.markMtTrack_start {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+/-- `OwnStepM.markMtTrack_start'` at one protected set (`OwnStep`): no
+scalar premise. -/
+theorem OwnStep.markMtTrack_start' {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) (hidle : s.g.CallIdle)
-    (hb : ¬ s'.g.CallIdle) (hsc : ∀ a, IsScalar a → s.g.V.heap a = none) :
+    (hb : ¬ s'.g.CallIdle) :
     ∃ w M, MarkMtCall.Track s.g.V.heap s.g.rd w M s' ∧
       (∃ r ∈ s'.g.marks, r.byCall = true ∧ r.root = w) ∧
       ∃ o, s.g.V.heap w = some o ∧ isUnshared o.1.rc = true :=
-  OwnStepM.markMtTrack_start h (fun _ h => h) (fun _ h h' => absurd h h') hd hidle hb hsc
+  OwnStepM.markMtTrack_start' h (fun _ h => h) (fun _ h h' => absurd h h') hd hidle hb
+
+/-- `OwnStepM.markMtTrack_start` at one protected set (`OwnStep`), with a
+scalar premise it does not need (`OwnStep.markMtTrack_start'`). -/
+theorem OwnStep.markMtTrack_start {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) (hidle : s.g.CallIdle)
+    (hb : ¬ s'.g.CallIdle) (_hsc : ∀ a, IsScalar a → s.g.V.heap a = none) :
+    ∃ w M, MarkMtCall.Track s.g.V.heap s.g.rd w M s' ∧
+      (∃ r ∈ s'.g.marks, r.byCall = true ∧ r.root = w) ∧
+      ∃ o, s.g.V.heap w = some o ∧ isUnshared o.1.rc = true :=
+  OwnStep.markMtTrack_start' h hd hidle hb
 
 end LeanObjectModel
