@@ -4777,7 +4777,9 @@ and its exit are on main.
         release owes no separate byte premise; an entry mid-deletion asks
         `RunBytes` with the rest of the cut. Each base edge of the call's
         owes its layout obligations (`OwnLayOb`), a premise by trace
-        position;
+        position, and `SeqRD.phase` asks the own steps' `Q₀` within the
+        discipline's `Q`, each object of `Q` outside `Q₀` held in the
+        frame `hf`;
       - allocator backing at every cut on ASSUMED-BACKING's opt-in route
         (`SeqRD.heapBacked_cut`: a `HeapBacked` seed at entry and
         `BackingKept` of each environment edge, the carry over

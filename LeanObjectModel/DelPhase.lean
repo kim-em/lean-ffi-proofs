@@ -957,12 +957,13 @@ theorem OwnDelLoop.shape {W : List Nat} {tid a i : Nat} {act : DelAct} {s s₁ :
 /-! ## The opening facts at an open release -/
 
 /-- **The opening facts at an open release on `a`** (not trusted): the
-call has one release record in flight, on `a`; no deletion run and no
-failed marking's cleanup releases for the call's thread; no increment
+call has one release record in flight, on `a`; no deletion run's open
+child release and no failed marking's cleanup is for the call's thread; no increment
 check of the call's is in flight; the call marks nothing; the writer
-index is empty; the thread is below `threadBound`. These are what
-`OpenCert` gives at the cut (`OpenCert.relOpen`), its stretch witness
-aside. -/
+index is empty; the thread is below `threadBound`; and the record's
+target is shared. All but the last are what `OpenCert` gives at the cut
+(`OpenCert.relOpen`), its stretch witness aside; the last is
+`SeqR.open_shared`'s. -/
 structure RelOpen (tid a : Nat) (W : List Nat) (s : RunState) : Prop where
   recs : ∀ b, s.g.pend.count (.release tid b) = if b = a then 1 else 0
   noDel : ∀ b, s.g.dels.countP (fun r => decide (r.rel = some (tid, b))) = 0
@@ -1515,8 +1516,9 @@ def OwnLayOb (A : AddrProfile) (hf : Nat → Nat) (E E' : List Nat) (s s₁ : Ru
 
 /-- **The phase's facts at a cut** (not trusted): at `idle`, none; at an
 open release on `a`, the opening facts (`RelOpen`: the call's one
-release record, on `a`, no deletion run, marking or increment check of
-the call's, no marking of the call's, the writer index empty, the
+release record, on `a`, no deletion run or marking with an open release
+for the call (`rel = some (tid, _)`), no increment check of the call's,
+no marking of the call's in flight, the writer index empty, the
 thread below `threadBound`, all of which `OpenCert.relOpen` derives from
 the opening certificate, and the record's target shared, which
 `SeqR.open_shared` gives at the certificate's end); during the
@@ -1537,8 +1539,9 @@ but for the exempt arrays `E` (`RunState.LaidE`), each held by the call
 exclusively (`CallExcl`), the tokens, and the phase's facts
 (`PhaseFacts`). At an open release these are the opening facts
 (`RelOpen`), not the opening certificate: the call's one release record,
-on `a`; no deletion run, marking or increment check of the call's; no
-marking of the call's in flight (`GState.CallIdle`); the writer index
+on `a`; no deletion run or marking with an open release for the call
+(`rel = some (tid, _)`); no increment check of the call's; no marking of
+the call's in flight (`GState.CallIdle`); the writer index
 empty; the thread below `threadBound`; and the record's target shared.
 The entry lemma (`PhaseCut.of_open`) derives all but the last from the
 certificate (`OpenCert.relOpen`), the last from `SeqR.open_shared`. -/
@@ -1811,8 +1814,9 @@ def DropScope (H : LeanHeap) (a : Nat) : Prop :=
 /-- **The drop's domain at an open release, from the cut** (not trusted):
 at the call's open release of `a`, the drop of the record's reference
 (`own := single a`) is in its domain over the global invariant
-(`DropPreGlobal`), given allocator backing (`HeapBacked`) and the drop's
-scope (`DropScope`). The cut carries the record's target shared
+(`DropPreGlobal`), given allocator backing at what the drop can exhaust
+(`hback`; from the whole heap's, `PhaseCut.release_dropPreGlobal_backed`)
+and the drop's scope (`DropScope`). The cut carries the record's target shared
 (`RelOpen.shared`): the check opens a record only in the split band, at
 a negative count, and other threads' steps keep it shared, so a
 single-threaded root is no case of this lemma. The single-threaded last
@@ -1832,7 +1836,8 @@ visible and no exempt array, which the call holds at `1`
 (`DisciplineP.dropPreGlobal_laidOff`). -/
 theorem PhaseCut.release_dropPreGlobal {E W : List Nat} {s : RunState} {a : Nat} {rcT : Int}
     {t : Bool} (cut : PhaseCut A Q P tid hf E W (.base (.rel a rcT t)) s)
-    (hB : HeapBacked s) (scope : DropScope s.g.V.heap a) :
+    (hback : ∀ c o, DropExhausts s.g.V.heap a c → s.g.V.heap c = some o → AllocBacked s.g.V c o)
+    (scope : DropScope s.g.V.heap a) :
     DropPreGlobal A s.g.held (single a) s.g.L s.g.D a s.g.V s.g.rd := by
   obtain ⟨hd, hV, hx, -, hR⟩ := cut
   have hR : RelOpen tid a W s := hR
@@ -1864,11 +1869,19 @@ theorem PhaseCut.release_dropPreGlobal {E W : List Nat} {s : RunState} {a : Nat}
   have hpre := DisciplineP.dropPreGlobal_laidOff
     (s := ⟨{ s.g with pend := s.g.pend.erase (.release tid a) }, fun q => s.mine q + single a q,
       s.mineTok, s.hfTok⟩) hdu hV.1 (by show 1 ≤ s.mine a + single a a; simp [single]) hX
-    fun c hc o' ho' => ⟨hB c o' ho' fun h0 => by
-        have := hc.tracked ho'; rw [h0] at this; exact absurd this (by decide),
-      scope.1 c hc, scope.2 c o' hc ho'⟩
+    fun c hc o' ho' => ⟨hback c o' hc ho', scope.1 c hc, scope.2 c o' hc ho'⟩
   obtain ⟨h1, h2, -, h4⟩ := hpre
   exact ⟨h1, fun q => Nat.le_trans (Nat.le_add_left _ _) (h2 q), by simp [single], h4⟩
+
+/-- `PhaseCut.release_dropPreGlobal` with the whole heap allocator-backed
+(`HeapBacked`): what the drop can exhaust has a tracked count, so a
+nonzero one (`DropExhausts.tracked`). -/
+theorem PhaseCut.release_dropPreGlobal_backed {E W : List Nat} {s : RunState} {a : Nat}
+    {rcT : Int} {t : Bool} (cut : PhaseCut A Q P tid hf E W (.base (.rel a rcT t)) s)
+    (hB : HeapBacked s) (scope : DropScope s.g.V.heap a) :
+    DropPreGlobal A s.g.held (single a) s.g.L s.g.D a s.g.V s.g.rd :=
+  cut.release_dropPreGlobal (fun c o hc ho => hB c o ho fun h0 => by
+    have := hc.tracked ho; rw [h0] at this; exact absurd this (by decide)) scope
 
 /-- **Packable from the cut**, at a profile whose top is at most `2 ^ 48`:
 every object of the view lies below the top (`LeanHeap.LaidOff.ok`), and
@@ -1887,26 +1900,38 @@ cut, `PhaseCut.exhausts_packable`): what remains is that the drop can
 exhaust no task. -/
 theorem PhaseCut.release_dropPreGlobal_top {E W : List Nat} {s : RunState} {a : Nat} {rcT : Int}
     {t : Bool} (cut : PhaseCut A Q P tid hf E W (.base (.rel a rcT t)) s)
-    (hA : A.top ≤ 2 ^ 48) (hB : HeapBacked s)
+    (hA : A.top ≤ 2 ^ 48)
+    (hback : ∀ c o, DropExhausts s.g.V.heap a c → s.g.V.heap c = some o → AllocBacked s.g.V c o)
     (htask : ∀ c o, DropExhausts s.g.V.heap a c → s.g.V.heap c = some o →
       ∀ size fs, o.2 ≠ .sealed .task size fs) :
     DropPreGlobal A s.g.held (single a) s.g.L s.g.D a s.g.V s.g.rd :=
-  cut.release_dropPreGlobal hB ⟨cut.exhausts_packable hA, htask⟩
+  cut.release_dropPreGlobal hback ⟨cut.exhausts_packable hA, htask⟩
 
-/-- **The drop's domain at an open release reached along a run**
-(`PhaseCut.release_dropPreGlobal`, allocator backing at the cut from
-`SeqRD.heapBacked_cut`: backing at the run's start, and the other
-threads' edges keeping it). -/
-theorem SeqRD.release_dropPreGlobal {W E Wₘ : List Nat} {φ φₑ : PhaseRD} {s : RunState}
-    {tr₁ tr₂ : List RunStep} {a : Nat} {rcT : Int} {t : Bool}
-    (h : SeqRD A Ψ Q₀ Q P tid hf W φ s (tr₁ ++ tr₂) φₑ) (hB : HeapBacked s)
+/-- **The drop's domain at an open release reached along a run**: a
+`SeqRD` run ending at an open release, the cut invariant at its end from
+its first cut (`SeqRD.phase`, with its premises), allocator backing from
+the run (`SeqRD.heapBacked`: backing at the run's start, and the other
+threads' edges keeping it), then `PhaseCut.release_dropPreGlobal_backed`.
+At a cut inside a longer run, `GRunS.SeqOn.append_iff` gives the prefix. -/
+theorem SeqRD.release_dropPreGlobal {W : List Nat} {φ : PhaseRD} {s : RunState}
+    {tr : List RunStep} {a : Nat} {rcT : Int} {t : Bool}
+    (h : SeqRD A Ψ Q₀ Q P tid hf W φ s tr (.base (.rel a rcT t)))
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (Ex : List RunStep → List Nat)
+    (hbase : ∀ pre post c p s₁ ψ ψ₁, tr = pre ++ ⟨true, c, p, s₁⟩ :: post →
+      OwnE_R A Ψ Q₀ Q tid hf (GRunS.endW W s pre) ψ c p (RunStep.last s pre) s₁ ψ₁ →
+      OwnLayOb A hf (Ex pre) (Ex (pre ++ [⟨true, c, p, s₁⟩])) (RunStep.last s pre) s₁)
+    (hdel : ∀ pre post c p s₁, tr = pre ++ ⟨true, c, p, s₁⟩ :: post →
+      OwnDelEdge A tid c p (RunStep.last s pre) s₁ → Ex (pre ++ [⟨true, c, p, s₁⟩]) = Ex pre)
+    (henv : ∀ pre post c p s₁, tr = pre ++ ⟨false, c, p, s₁⟩ :: post →
+      Ex (pre ++ [⟨false, c, p, s₁⟩]) = Ex pre)
+    (hcut : PhaseCut A Q P tid hf (Ex []) W φ s) (hB : HeapBacked s)
     (hk : ∀ (pre post : List RunStep) (c p : Nat → Nat) (u₁ : RunState),
-      tr₁ ++ tr₂ = pre ++ ⟨false, c, p, u₁⟩ :: post → (RunStep.last s pre).g.BackingKept u₁.g)
-    (cut : PhaseCut A Q P tid hf E Wₘ (.base (.rel a rcT t)) (RunStep.last s tr₁))
-    (scope : DropScope (RunStep.last s tr₁).g.V.heap a) :
-    DropPreGlobal A (RunStep.last s tr₁).g.held (single a) (RunStep.last s tr₁).g.L
-      (RunStep.last s tr₁).g.D a (RunStep.last s tr₁).g.V (RunStep.last s tr₁).g.rd :=
-  cut.release_dropPreGlobal (SeqRD.heapBacked_cut h hB hk) scope
+      tr = pre ++ ⟨false, c, p, u₁⟩ :: post → (RunStep.last s pre).g.BackingKept u₁.g)
+    (scope : DropScope (RunStep.last s tr).g.V.heap a) :
+    DropPreGlobal A (RunStep.last s tr).g.held (single a) (RunStep.last s tr).g.L
+      (RunStep.last s tr).g.D a (RunStep.last s tr).g.V (RunStep.last s tr).g.rd :=
+  (SeqRD.phase h hQ₀ hM Ex hbase hdel henv hcut).release_dropPreGlobal_backed
+    (SeqRD.heapBacked h hB hk) scope
 
 end Cut
 

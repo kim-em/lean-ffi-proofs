@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.DelRecord
+import LeanObjectModelTests.OwnDelSeq
 
 /-!
 # Tests for `DelPhase`: the cut invariant along an interleaved run
@@ -22,11 +23,29 @@ the child `0xC0`, then another thread's drop of the child.
   (`ob_trP`), as no state allocates and no writer is in flight. From it:
   the record invariant (`recordJ_p₅'`, `PhaseCut.recordJ`), the run's
   reach public (`pub_p₅`) and its bytes (`bytes_p₅`).
+- **A child queued** (`cut_m₉`): `DelRecord`'s run on through the split
+  increment and the call's commit (`prefixQ₃`), then the call's test of
+  the last child at `-2`, another thread's drop of it to `-1` (an
+  `OtherStepT` step at a `keep` edit, `envDropL`, `edgeL`) and the
+  exhausting add (`finalMT`), which queues the child (`runL`).
+  `SeqRD.phase` carries the cut invariant there; the run's bytes
+  (`bytes_m₉`) then cover a nonempty worklist: the queued child's bytes
+  from its first slot, its top header bytes and its null link
+  (`LinkChain`); its reach is public (`pub_m₉`).
 - **The drop's domain at the open release** (`pre₀`): at the run's
-  opening cut, `SeqRD.release_dropPreGlobal` gives the drop of the
-  record's reference to the root in its domain (`DropPreGlobal`), the
-  allocator backing the run's (`kept_trP`), packability from the cut
+  opening cut, `PhaseCut.release_dropPreGlobal` gives the drop of the
+  record's reference to the root in its domain (`DropPreGlobal`), every
+  object allocator-backed (`backedM`), packability from the cut
   (`PhaseCut.exhausts_packable`), no object a task (`notTaskM`).
+- **The same along a run to the open release** (`DelPhaseEntry.preE`):
+  `OwnDelSeq`'s run from entry, idle (`DelPhaseEntry.cutE₀`,
+  `PhaseCut.of_idle`), the call's test of `Y` at `-1` (`OwnRel.check`,
+  the opening facts from it), then another thread's start and free of `X`
+  at the release phase; `SeqRD.release_dropPreGlobal` gives the drop of
+  the record's reference to `Y` in its domain at the cut after the free,
+  allocator backing kept along the other thread's edges
+  (`DelPhaseEntry.keptE`), packability from the cut `SeqRD.phase` reaches
+  there (`DelPhaseEntry.cutE₃`).
 - **Counterparts, where the facts do work**: the opening facts fail at
   the same cut (`no_relOpen_p₅`: the record is consumed), so no cut
   invariant holds there at the open release's phase (`no_cut_rel_p₅`);
@@ -141,19 +160,26 @@ theorem HM_none {x y z x' y' z' : Int} {b : Nat} (h : HM x y z b = none) : HM x'
   split at h <;> simp_all <;> split at h <;> simp_all <;> split at h <;> simp_all <;>
     split at h <;> simp_all <;> split at h <;> simp_all
 
-/-- **The layout obligations at every cut of the run** (`OwnLayOb`, no
-array exempt): no state allocates, and no writer is in flight. -/
-theorem ob_trP (rd : ByteReader) {u u₁ : RunState}
-    (hu : u ∈ σ (m₀ rd) :: (trP rd).map RunStep.post)
-    (hu₁ : u₁ ∈ σ (m₀ rd) :: (trP rd).map RunStep.post) : OwnLayOb A (fun _ => 0) [] [] u u₁ := by
-  obtain ⟨⟨x, y, z, hH⟩, hw⟩ := cuts_trP rd u hu
-  obtain ⟨⟨x', y', z', hH₁⟩, -⟩ := cuts_trP rd u₁ hu₁
+/-- **The layout obligations between two cuts with the five objects**
+(`OwnLayOb`, no array exempt): no state allocates, and no writer is in
+flight before. -/
+theorem ob_VM {u u₁ : RunState}
+    (hu : (∃ x y z, u.g.V = VM x y z) ∧ ∀ w, PendingOp.writer w ∉ u.g.pend)
+    (hu₁ : ∃ x y z, u₁.g.V = VM x y z) : OwnLayOb A (fun _ => 0) [] [] u u₁ := by
+  obtain ⟨⟨x, y, z, hH⟩, hw⟩ := hu
+  obtain ⟨x', y', z', hH₁⟩ := hu₁
   refine ⟨(fun _ h => nomatch h), fun b o h h₁ => ?_, fun w h => absurd h (hw w),
     (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
   rw [hH] at h; rw [hH₁] at h₁
   rw [show (VM x' y' z').heap b = HM x' y' z' b from rfl,
     HM_none (show HM x y z b = none from h)] at h₁
   cases h₁
+
+/-- **The layout obligations at every cut of the run** (`ob_VM`). -/
+theorem ob_trP (rd : ByteReader) {u u₁ : RunState}
+    (hu : u ∈ σ (m₀ rd) :: (trP rd).map RunStep.post)
+    (hu₁ : u₁ ∈ σ (m₀ rd) :: (trP rd).map RunStep.post) : OwnLayOb A (fun _ => 0) [] [] u u₁ :=
+  ob_VM (cuts_trP rd u hu) (cuts_trP rd u₁ hu₁).1
 
 /-- **The cut invariant reached with the record open** (`SeqRD.phase`):
 from the opening cut, through the call's split start, two skips and the
@@ -195,6 +221,243 @@ slot is reached. -/
 example (rd : ByteReader) : RunReach (p₅ rd) ⟨some (0x400, 2), [], some (tid, 0xC0)⟩ 0xC0 :=
   .slot (o := R (-1)) (j := 2) rfl rfl (Nat.le_refl _) rfl
 
+/-! ## The run on to the exhausting add: a queued child -/
+
+theorem single_le_hB (q : Nat) : single 0x100 q ≤ heldOf hB q := by
+  by_cases h : q = 0x100
+  · subst h; decide
+  · simp [single, h]
+
+theorem held_dropL (q : Nat) : heldOf hC q = heldOf hB q + (fun _ => 0) q - single 0x100 q := by
+  by_cases h : q = 0x100
+  · subst h; decide
+  · have hb : (q == 0x100) = false := beq_false_of_ne h
+    simp [heldOf, hB, hC, List.lookup, single, h, hb]
+
+/-- A move of the last child's count changes its heap entry alone. -/
+theorem heapM_ne_100 (r : Int) {x : Nat} (e : x ≠ 0x100) : (VM (-1) SD1 r).heap x = Va.heap x := by
+  show HM (-1) SD1 r x = HM (-1) SD1 (-2) x
+  rw [← setRc_3 (-1) SD1 (-2) r]; simp [LeanHeap.setRc, e]
+
+/-- Every object but the last child is apart from its count word. -/
+theorem apart_100 : ∀ z o, Va.heap z = some o → z ≠ 0x100 → 0x100 + 4 ≤ z ∨ z + o.extent ≤ 0x100 := by
+  intro z o hz e
+  have key : ∀ p ∈ lM (-1) SD1 (-2), p.1 ≠ 0x100 → 0x100 + 4 ≤ p.1 ∨ p.1 + p.2.extent ≤ 0x100 := by
+    decide
+  exact key (z, o) (mem_of_lookup hz) e
+
+/-- A move of the last child's count, its word rewritten, changes that
+child alone. -/
+theorem changed_100 {g g' : GState} {r : Int} (hV : g.V = Va) (hV' : g'.V = VM (-1) SD1 r)
+    (hrd : g'.rd = wr g.rd 0x100 (rcBytes r)) {x : Nat} (hx : g.Changed g' x) : x = 0x100 := by
+  rcases hx with hne | hb
+  · exact Classical.byContradiction fun e => hne (by rw [hV, hV']; exact heapM_ne_100 r e)
+  · exact hb.eq_of_writes (by rw [hrd]; exact wr_rc _ _ _) (by rw [hV]; exact apart_100)
+
+/-- A move of the last child's count keeps every body. -/
+theorem heapM_back_100 {g g' : GState} {r : Int} (hV : g.V = Va) (hV' : g'.V = VM (-1) SD1 r)
+    {x : Nat} {o' : Obj} (hx : g'.V.heap x = some o') : ∃ o, g.V.heap x = some o ∧ o'.2 = o.2 := by
+  rw [hV'] at hx; rw [hV]
+  by_cases e : x = 0x100
+  · subst e
+    have h₀ : (VM (-1) SD1 r).heap 0x100 = some (box r) := rfl
+    rw [h₀] at hx; cases hx
+    exact ⟨box (-2), rfl, rfl⟩
+  · rw [heapM_ne_100 r e] at hx; exact ⟨o', hx, rfl⟩
+
+/-- The last child is the other threads' at the test of it. -/
+theorem acc_m₇ (rd : ByteReader) :
+    OtherAccessible (fun _ => 0) (σ (m₇ rd)) 0x100 ∧
+      OtherStableReach (fun _ => 0) (σ (m₇ rd)) 0x100 := by
+  have h : (σ (m₇ rd)).mine 0x100 + (fun _ => 0) 0x100 + (σ (m₇ rd)).g.parkedHeld 0x100 +
+      (σ (m₇ rd)).g.L.count (.incPending 0x100) < (σ (m₇ rd)).g.held 0x100 := by
+    have h1 : (σ (m₇ rd)).g.parkedHeld 0x100 = 0 := by
+      simp [σ, m₇, GState.parkedHeld, GState.markHeld_nil, GState.pendHeld]
+    have h2 : (σ (m₇ rd)).g.L.count (.incPending 0x100) = 0 :=
+      List.count_eq_zero.mpr (by simp [σ, m₇, L₃, L₂])
+    rw [h1, h2]; show 0 + 0 + 0 + 0 < heldOf hB 0x100; decide
+  exact ⟨.root (.inl h), .root (.inl h)⟩
+
+/-- After the other thread's drop of the last child: the global
+invariant. -/
+theorem invL (rd : ByteReader) : (m₈ rd).Inv :=
+  ⟨globalCount_of_check (l := lM (-1) SD1 (-1)) (hl := hC) (L := L₃) (D := [0x400]) (by mdec),
+    fun c hc => by
+      simp only [m₈, List.mem_singleton] at hc; subst hc; exact ⟨40, List.mem_cons_self⟩⟩
+
+section Queued
+variable {rd : ByteReader} (hV : Va.WF A rd)
+include hV
+
+/-- **Another thread drops the last child**, the record open:
+`PrimX.decRefLive` at `-2`, to `-1`. -/
+theorem dropStepL {Ψ : RetPolicy} {Q P : Nat → Prop} :
+    EnvStepX A Ψ Q P (fun _ => 0) (single 0x100) (fun _ => 0) (m₇ rd) (m₈ rd) := by
+  have hD : DecRefLive 0x100 Va (rd₃ rd) (.ok (Vd, rd₄ rd)) :=
+    ⟨box (-2), -1, rfl, by decide, rcUpd (o := box (-2)) rfl rfl
+      (by show VM (-1) SD1 (-1) = (⟨(HM (-1) SD1 (-2)).setRc 0x100 (-1), [], blocksM⟩ : AllocView)
+          rw [setRc_3]; rfl)⟩
+  have hp := PrimX.decRefLive (A := A) (s := m₇ rd) (a := 0x100) (o := box (-2)) (rc' := -1)
+    (show 1 ≤ heldOf hB 0x100 by decide) rfl (by decide) (cwM ((hW₃ hV).countWordAt rfl) (by decide)) hD
+  have hL : ((m₇ rd).L ++ if (rawCount (box (-2)).1.rc).isSome ∧ (-1 : Int) = (box (-2)).1.rc then
+      [InFlight.skippedDrop 0x100] else []) = L₃ := by
+    show L₃ ++ _ = L₃; decide
+  rw [hL] at hp
+  exact .prim ⟨hp, funext held_dropL, rfl, invL rd, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- **The drop as another thread's step** (`OtherStepT`), as `DelRecord`'s
+`envDrop`. -/
+theorem envDropL {Ψ : RetPolicy} {Q P : Nat → Prop} {cw : Nat → Prop} :
+    OtherStepT A Ψ Q P tid cw (fun _ => 0) (single 0x100) (fun _ => 0) (σ (m₇ rd)) (σ (m₈ rd)) where
+  step := dropStepL hV
+  notCall q := by
+    rw [GState.markHeld_nil rfl]
+    have := single_le_hB q
+    show single 0x100 q + 0 + 0 + 0 ≤ heldOf hB q
+    omega
+  notPending q := by
+    rw [GState.markHeld_nil rfl]
+    have h1 : (σ (m₈ rd)).g.pendHeld q = 0 := by simp [σ, m₈, GState.pendHeld]
+    have h2 : (σ (m₈ rd)).g.winHeld q = 0 := by simp [σ, m₈, GState.winHeld]
+    have h2' : (σ (m₇ rd)).g.winHeld q = 0 := by simp [σ, m₇, GState.winHeld]
+    have h3 : (σ (m₇ rd)).g.L.count (.incPending q) = 0 :=
+      List.count_eq_zero.mpr (by simp [σ, m₇, L₃, L₂])
+    have h3' : (σ (m₈ rd)).g.L.count (.incPending q) = 0 :=
+      List.count_eq_zero.mpr (by simp [σ, m₈, L₃, L₂])
+    rw [h1, h2, h2', h3, h3']
+    have := single_le_hB q
+    show single 0x100 q + 0 + 0 + 0 + 0 + 0 ≤ heldOf hB q + min (0 + (0 - 0)) (0 - 0)
+    omega
+  mine_eq := rfl
+  access x hx := by
+    rcases hx with hx | hx
+    · obtain rfl := changed_100 (r := -1) rfl rfl rfl hx
+      exact .inr (.inl (acc_m₇ rd).1)
+    · exact absurd hx (Nat.lt_irrefl 0)
+  stores x o' y hx hlt := by
+    obtain ⟨o, ho, hb⟩ :=
+      heapM_back_100 (g := (σ (m₇ rd)).g) (g' := (σ (m₈ rd)).g) (r := -1) rfl rfl hx
+    rw [ho] at hlt
+    simp [hb] at hlt
+  notHeld _ _ _ _ _ := rfl
+  visibleGain x o o' y ho ho' hlt _ _ := by
+    obtain ⟨o₁, h₁, hb⟩ :=
+      heapM_back_100 (g := (σ (m₇ rd)).g) (g' := (σ (m₈ rd)).g) (r := -1) rfl rfl ho'
+    rw [ho] at h₁; cases h₁
+    rw [hb] at hlt
+    exact absurd hlt (Nat.lt_irrefl _)
+  mineTok_eq := rfl
+  hfTok_eq := rfl
+  tokens _ h := by rcases h with h | h <;> exact h.elim
+  staleRule _ _ _ _ hne := absurd rfl hne
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  newReserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  writerFrame _ hw _ := by simp [GState.writers, σ, m₇] at hw
+  callMarks := rfl
+  pend_eq := .inl rfl
+  pendFrame := GState.PendKept.of_nil rfl
+  callChecks _ := rfl
+  callWriters _ _ := rfl
+  checkAccess _ _ h := by simp [σ, m₇, m₈] at h
+
+end Queued
+
+/-- The drop is a `keep` edit, the cursor kept at `0`. -/
+theorem edgeL (rd : ByteReader) :
+    EnvE_RDAt tid .keep (.del 0x400 0) (σ (m₇ rd)) (σ (m₈ rd)) (.del 0x400 0) :=
+  ⟨0x400, 0, 0, rfl, rfl, fun _ => ⟨rfl, rfl, rfl⟩, rfl, rfl⟩
+
+/-- The call's test of the last child, the other thread's drop of it, and
+the call's exhausting add. -/
+def stCheckL (rd : ByteReader) : RunStep := ⟨true, fun _ => 0, fun _ => 0, σ (m₇ rd)⟩
+def stDropL (rd : ByteReader) : RunStep := ⟨false, single 0x100, fun _ => 0, σ (m₈ rd)⟩
+def stFinalL (rd : ByteReader) : RunStep := ⟨true, fun _ => 0, fun _ => 0, σ (m₉ rd)⟩
+
+/-- The trace: `DelRecord`'s run to the call's commit, then the test of the
+last child, the other thread's drop and the exhausting add. -/
+def trL (rd : ByteReader) : List RunStep :=
+  tr₄ rd ++ [stChk rd, stLand rd, stCommit rd, stCheckL rd, stDropL rd, stFinalL rd]
+
+section RunL
+variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop}
+
+/-- The call's commit, its test of the last child, the other thread's drop
+and the exhausting add (`finalMT`, the child queued), as `SeqRD` steps. -/
+theorem tlFinal {rd : ByteReader} (hV : Va.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.del 0x400 0) (σ (m₅ rd))
+      [stCommit rd, stCheckL rd, stDropL rd, stFinalL rd] (.del 0x400 0) :=
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (commitS hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, m₅] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₅] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₅] at hw) <|
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (checkL hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, m₆] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₆] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₆] at hw) <|
+  .env (envDropL hV) (.inr ⟨_, edgeL rd⟩) <|
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (finalL hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, m₈] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₈] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₈] at hw) (.done _ _ _)
+
+/-- **The run on to the exhausting add** (`SeqRD`): from the call's open
+release of `R`, through the split increment and the commit, the test of
+the last child at `-2`, another thread's drop of it to `-1`, and the add
+exhausting it (`finalMT`), queued on the call's worklist. -/
+theorem runL (rd : ByteReader) (hV : Va.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.base (.rel 0x400 (-1) false)) (σ (m₀ rd)) (trL rd)
+      (.del 0x400 0) :=
+  ownTo₄ hV (tlChk hV (tlLand hV (tlFinal hV)))
+
+end RunL
+
+/-- Every state of that run has the view's five objects, and no writer in
+flight. -/
+theorem cuts_trL (rd : ByteReader) :
+    ∀ u ∈ σ (m₀ rd) :: (trL rd).map RunStep.post,
+      (∃ x y z, u.g.V = VM x y z) ∧ ∀ w, PendingOp.writer w ∉ u.g.pend := by
+  intro u hu
+  simp only [trL, tr₄, stChk, stLand, stCommit, stCheckL, stDropL, stFinalL, List.cons_append,
+    List.nil_append, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hu
+  rcases hu with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    exact ⟨⟨_, _, _, rfl⟩, fun w => by simp [σ, m₀, m₁, m₂, m₃, m₄, m₅, m₆, m₇, m₈, m₉, q₁]⟩
+
+/-- **The cut invariant with a child queued** (`SeqRD.phase`): at the cut
+after the exhausting add, the call's run at `R`'s last slot done, the
+child on its worklist. -/
+theorem cut_m₉ {rd : ByteReader} (hV : Va.WF A rd) :
+    PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) []
+      (GRunS.endW [] (σ (m₀ rd)) (trL rd)) (.del 0x400 0) (σ (m₉ rd)) :=
+  SeqRD.phase (Ψ := []) (Q₀ := fun _ => False) (runL rd hV) (fun _ h => h) (fun _ h => h.elim)
+    (fun _ => [])
+    (fun pre post c p s₁ _ _ e _ => by
+      have h₁ := RunStep.last_mem_cuts (σ (m₀ rd)) pre (⟨true, c, p, s₁⟩ :: post)
+      rw [← e] at h₁
+      have h₂ : s₁ ∈ σ (m₀ rd) :: (trL rd).map RunStep.post :=
+        List.mem_cons_of_mem _ (List.mem_map.mpr ⟨⟨true, c, p, s₁⟩, by rw [e]; simp, rfl⟩)
+      exact ob_VM (cuts_trL rd _ h₁) (cuts_trL rd _ h₂).1)
+    (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) (cut₀ hV)
+
+/-- **The bytes the run reads with a child queued** (`RunBytes`), the
+worklist nonempty. -/
+theorem bytes_m₉ {rd : ByteReader} (hV : Va.WF A rd) :
+    RunBytes (m₉ rd) ⟨some (0x400, 4), [0x100], none⟩ := by
+  obtain ⟨-, -, -, -, -, -, r, hr, -, hby⟩ := cut_m₉ hV
+  cases hr
+  exact hby
+
+/-- The queued child's facts are there: its bytes from its first slot,
+its top header bytes, and its link, null, the worklist's end. -/
+example {rd : ByteReader} (hV : Va.WF A rd) :
+    NodeBytes (m₉ rd).rd 0x100 (box (-1)) 0 ∧
+      (∀ j < 2, ((m₉ rd).rd (0x100 + Layout.offOther + j)).isSome) ∧ LinkAt (m₉ rd).rd 0x100 0 :=
+  ⟨((bytes_m₉ hV).2.1 0x100 List.mem_cons_self (box (-1)) rfl).1,
+    ((bytes_m₉ hV).2.1 0x100 List.mem_cons_self (box (-1)) rfl).2, (bytes_m₉ hV).2.2.1⟩
+
+/-- **The run's reach is public with a child queued** (`RunPublic`). -/
+theorem pub_m₉ {rd : ByteReader} (hV : Va.WF A rd) :
+    RunPublic (m₉ rd) ⟨some (0x400, 4), [0x100], none⟩ := by
+  obtain ⟨-, -, -, -, -, -, r, hr, hpub, -⟩ := cut_m₉ hV
+  cases hr
+  exact hpub
+
 /-! ## The drop's domain at the open release -/
 
 /-- Every object of the five-object views is allocator-backed: all are
@@ -215,30 +478,14 @@ theorem notTaskM {x y z : Int} {c : Nat} {o : Obj} (h : (VM x y z).heap c = some
   rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
     exact fun _ _ h => nomatch h
 
-/-- The run's other threads' edge keeps allocator backing. -/
-theorem kept_trP (rd : ByteReader) :
-    ∀ (pre post : List RunStep) (c p : Nat → Nat) (u₁ : RunState),
-      [] ++ trP rd = pre ++ ⟨false, c, p, u₁⟩ :: post →
-      (RunStep.last (σ (m₀ rd)) pre).g.BackingKept u₁.g := by
-  intro pre post c p u₁ e x o o' _ h' _
-  have h₂ : u₁ ∈ σ (m₀ rd) :: (trP rd).map RunStep.post :=
-    List.mem_cons_of_mem _ (List.mem_map.mpr ⟨⟨false, c, p, u₁⟩, by
-      rw [show trP rd = [] ++ trP rd from rfl, e]; simp, rfl⟩)
-  obtain ⟨⟨x', y', z', hH⟩, -⟩ := cuts_trP rd u₁ h₂
-  rw [hH] at h' ⊢
-  exact backedM h'
-
 /-- **The drop's domain at the call's open release of the root**
-(`SeqRD.release_dropPreGlobal` at the run's opening cut, packability from
-the cut at `aarch64_va48`, `PhaseCut.exhausts_packable`): the drop of the
-release record's reference to `R`, at `-1`, over the global invariant.
-Allocator backing at the cut is the run's (`SeqRD.heapBacked_cut`), the
-other thread's drop keeping it. -/
+(`PhaseCut.release_dropPreGlobal` at the run's opening cut, packability
+from the cut at `aarch64_va48`, `PhaseCut.exhausts_packable`): the drop of
+the release record's reference to `R`, at `-1`, over the global invariant,
+every object allocator-backed. -/
 theorem pre₀ {rd : ByteReader} (hV : Va.WF A rd) :
     DropPreGlobal A (m₀ rd).held (single 0x400) (m₀ rd).L (m₀ rd).D 0x400 Va rd :=
-  SeqRD.release_dropPreGlobal (tr₁ := []) (prefixP (Ψ := []) (Q₀ := fun _ => False)
-    (Q := fun _ => False) (P := fun _ => False) rd hV)
-    (fun c o h _ => backedM h) (kept_trP rd) (cut₀ hV)
+  (cut₀ hV).release_dropPreGlobal (fun _ _ _ h => backedM h)
     ⟨(cut₀ hV).exhausts_packable (by decide), fun _ _ _ h => notTaskM h⟩
 
 /-! ## Counterparts -/
@@ -291,3 +538,176 @@ theorem no_pub_unshared (rd : ByteReader) :
   exact absurd hu (by decide)
 
 end LeanObjectModelTests.DelPhase
+
+/-! ## The drop's domain at an open release reached along a run -/
+
+namespace LeanObjectModelTests.DelPhaseEntry
+
+open LeanObjectModel
+open LeanObjectModelTests.GlobalInv (heldOf mem_of_lookup globalCount_of_check)
+open LeanObjectModelTests.OwnDelSeq
+
+private abbrev A : AddrProfile := .aarch64_va48
+
+/-- The call's one reference at entry, to `Y`, is one of the threads'. -/
+theorem mine₀_le (q : Nat) : mine₀ q ≤ held₀ q := by
+  by_cases h : q = 0x40
+  · subst h; decide
+  · have hb : (q == 0x40) = false := beq_false_of_ne h
+    simp [mine₀, heldOf, List.lookup, hb]
+
+/-- **The discipline at `OwnDelSeq`'s entry**: no release in flight, the
+call holding `Y`, the other thread `X`, `Z` and `W`. -/
+theorem discE (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (σ₀ rd) where
+  inv := ⟨show GlobalCount V₀.heap held₀ [] [] from globalCount_of_check (by decide),
+    fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => mine₀_le q
+  committed q := by
+    rw [GState.markHeld_nil rfl]
+    show mine₀ q + 0 + 0 + 0 + 0 ≤ held₀ q
+    have := mine₀_le q
+    omega
+  pendWF := ⟨fun a => by simp [σ₀, GState.pendAcq], fun op h => by simp [σ₀] at h,
+    List.nodup_nil, fun _ h => (nomatch h), fun _ h => nomatch h⟩
+  pendPublic := GState.pendPublic_of_marks
+  winNotQ _ _ _ _ h := by simp [σ₀] at h
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList lS
+  threadLocal := (RunState.threadLocal_of_ofList (s := σ₀ fun _ => none) (hf := fun _ => 0) lS).of_eq
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [σ₀])
+  pendingEdge := .of_noWriters rfl fun _ _ => by simp [σ₀]
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => h.elim, fun _ h => by rcases h with h | h <;> cases h⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-- **The cut invariant at entry** (`PhaseCut.of_idle`), no array exempt. -/
+theorem cutE₀ {rd : ByteReader} (hV : V₀.WF A rd) :
+    PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) [] [] (.base .idle) (σ₀ rd) :=
+  PhaseCut.of_idle (DisciplineS.iff_nil.mpr (discE rd))
+    (RunState.LaidE.nil_iff.mpr (RunState.Laid.of_laid hV.laid)) (fun _ h => nomatch h)
+    ⟨List.nodup_nil, by simp [σ₀], by simp [σ₀], by simp [σ₀, V₀]⟩
+
+/-- `seqFull`'s steps to the cut after `X`'s free: the call's test of `Y`,
+then the other thread's start and free of `X`. -/
+def trE (rd : ByteReader) : List RunStep :=
+  [⟨true, fun _ => 0, fun _ => 0, σ₁ rd⟩, ⟨false, single 0x400, fun _ => 0, σ₂ rd⟩,
+    ⟨false, fun _ => 0, fun _ => 0, σ₃ rd⟩]
+
+/-- **The run from entry to the open release** (`SeqRD`): the call's test
+of `Y` at `-1` (`OwnE_R`'s check), then the other thread's start and free
+of `X` at the release phase (`EnvE_R`). -/
+theorem seqE {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} (rd : ByteReader) (hV : V₀.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.base .idle) (σ₀ rd) (trE rd)
+      (.base (.rel 0x40 (-1) false)) :=
+  .own (.inl ⟨.idle, .rel 0x40 (-1) false, rfl, rfl, .inr (.inl ⟨0x40, -1, false, rfl, rfl, checkY rd hV⟩)⟩)
+    (fun _ h => by simp [σ₀] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₀] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₀] at hw) <|
+  .env (envStartX rd hV) (.inl ⟨_, _, rfl, rfl, rfl,
+      relFrameK rfl rfl rfl (by simp [σ₁, σ₀]) (by simp [σ₂])⟩) <|
+  .env (envFreeX rd hV) (.inl ⟨_, _, rfl, rfl, rfl,
+      relFrameK rfl rfl rfl (by simp [σ₂]) (by simp [σ₃, e])⟩) <|
+  .done _ _ _
+
+/-- **The layout obligation at the run's one own edge** (`OwnLayOb`, no
+array exempt): the test changes no view and no writer is in flight. -/
+theorem obE (rd : ByteReader) :
+    ∀ (pre post : List RunStep) (c p : Nat → Nat) (s₁ : RunState),
+      trE rd = pre ++ ⟨true, c, p, s₁⟩ :: post →
+      OwnLayOb A (fun _ => 0) [] [] (RunStep.last (σ₀ rd) pre) s₁ := by
+  intro pre post c p s₁ e
+  rcases pre with _ | ⟨st₁, _ | ⟨st₂, _ | ⟨st₃, pre⟩⟩⟩
+  · simp only [trE, List.nil_append, List.cons.injEq, RunStep.mk.injEq] at e
+    obtain ⟨⟨-, -, -, rfl⟩, -⟩ := e
+    refine ⟨(fun _ h => nomatch h), fun b o h h₁ => ?_, fun w h => by simp [RunStep.last, σ₀] at h,
+      (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+    change V₀.heap b = none at h
+    change V₀.heap b = some o at h₁
+    rw [h] at h₁; cases h₁
+  · simp [trE] at e
+  · simp [trE] at e
+  · simp [trE] at e
+
+/-- Every object at entry is allocator-backed: four boxes, each in its
+block. -/
+theorem backed₀ {c : Nat} {o : Obj} (h : V₀.heap c = some o) : AllocBacked V₀ c o := by
+  have hm := mem_of_lookup h
+  simp only [lS, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm
+  rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨16, by decide⟩
+
+/-- After `X`'s free the heap is the entry's without `X`. -/
+theorem heap₁_back {c : Nat} {o : Obj} (h : V₁.heap c = some o) : V₀.heap c = some o ∧ c ≠ 0x400 := by
+  simp only [V₁, AllocView.freeObj, LeanHeap.erase] at h
+  split at h
+  · cases h
+  · exact ⟨h, by assumption⟩
+
+/-- And its objects are still each in its block. -/
+theorem backed₁ {c : Nat} {o : Obj} (h : V₁.heap c = some o) : AllocBacked V₁ c o := by
+  obtain ⟨h₀, hc⟩ := heap₁_back h
+  have hm := mem_of_lookup h₀
+  simp only [lS, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm
+  rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · exact absurd rfl hc
+  all_goals exact ⟨16, by decide⟩
+
+/-- **The other thread's edges keep allocator backing**: every state of
+the run has its objects in their blocks. -/
+theorem keptE (rd : ByteReader) :
+    ∀ (pre post : List RunStep) (c p : Nat → Nat) (u₁ : RunState),
+      trE rd = pre ++ ⟨false, c, p, u₁⟩ :: post →
+      (RunStep.last (σ₀ rd) pre).g.BackingKept u₁.g := by
+  intro pre post c p u₁ e x o o' _ h' _
+  have hu : u₁ ∈ (trE rd).map RunStep.post :=
+    List.mem_map.mpr ⟨⟨false, c, p, u₁⟩, by rw [e]; simp, rfl⟩
+  simp only [trE, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hu
+  rcases hu with rfl | rfl | rfl
+  · exact backed₀ h'
+  · exact backed₀ h'
+  · exact backed₁ h'
+
+/-- No object after `X`'s free is a task. -/
+theorem notTask₁ {c : Nat} {o : Obj} (h : V₁.heap c = some o) : ∀ size fs, o.2 ≠ .sealed .task size fs := by
+  have hm := mem_of_lookup (heap₁_back h).1
+  simp only [lS, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm
+  rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact fun _ _ h => nomatch h
+
+/-- **The cut invariant at the open release, from entry** (`SeqRD.phase`):
+through the call's test of `Y` (the opening facts from `OwnRel.check`)
+and the other thread's start and free of `X` (`EnvE_R`). -/
+theorem cutE₃ {rd : ByteReader} (hV : V₀.WF A rd) :
+    PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) []
+      (GRunS.endW [] (σ₀ rd) (trE rd)) (.base (.rel 0x40 (-1) false)) (σ₃ rd) :=
+  SeqRD.phase (Ψ := []) (Q₀ := fun _ => False) (seqE rd hV) (fun _ h => h) (fun _ h => h.elim)
+    (fun _ => []) (fun pre post c p s₁ _ _ e _ => obE rd pre post c p s₁ e)
+    (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) (cutE₀ hV)
+
+/-- **The drop's domain at the open release reached from entry**
+(`SeqRD.release_dropPreGlobal` on a run with an own check edge and two
+other threads' edges, one a free, allocator backing kept along them):
+the drop of the release record's reference to `Y`, at `-1`, over the
+global invariant, at the cut after `X`'s free. Packability is the cut's
+(`PhaseCut.exhausts_packable`, `cutE₃`). -/
+theorem preE {rd : ByteReader} (hV : V₀.WF A rd) :
+    DropPreGlobal A held₂ (single 0x40) [] [] 0x40 V₁ rd :=
+  SeqRD.release_dropPreGlobal (Ψ := []) (Q₀ := fun _ => False) (seqE rd hV) (fun _ h => h)
+    (fun _ h => h.elim) (fun _ => []) (fun pre post c p s₁ _ _ e _ => obE rd pre post c p s₁ e)
+    (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) (cutE₀ hV) (fun _ _ h _ => backed₀ h)
+    (keptE rd) ⟨(cutE₃ hV).exhausts_packable (by decide), fun _ _ _ h => notTask₁ h⟩
+
+/-- The run's witness exists. -/
+example : ∃ rd, V₀.WF A rd := wf₀
+
+end LeanObjectModelTests.DelPhaseEntry
