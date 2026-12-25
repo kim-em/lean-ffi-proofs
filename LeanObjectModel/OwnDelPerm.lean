@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import LeanObjectModel.OwnDel
+public import LeanObjectModel.CallGlobal
 
 /-!
 # The call's deletion's ledger, against the atomic landing's (OP3-5-DEL)
@@ -27,9 +28,9 @@ is a raw one no drop moves (`DelSkipAt`), else none; no entry of the
 start's names an object freed or queued as its source; every queued
 object's count is a tracked one. A drop of a tracked count leaves a
 tracked count or frees, and leaves an untracked one as it is
-(`decN_tracked`, `decN_untracked`), so a child the loop drops is tracked
-now exactly when it was at the start, and the skip arm's test reads the
-start's count when it is not.
+(`decN_tracked`; `decN_untracked`, `CallGlobal.lean`), so a child the
+loop drops is tracked now exactly when it was at the start, and the skip
+arm's test reads the start's count when it is not.
 -/
 
 @[expose] public section
@@ -52,15 +53,10 @@ theorem rcTracked_iff (rc : Int) :
   repeat' split
   all_goals (simp [RcKind.logical] <;> omega)
 
-/-- A drop leaves an untracked count as it is. -/
-theorem decRef_untracked {rc : Int} (h : ¬ RcTracked rc) : decRef rc = some rc := by
-  rw [rcTracked_iff] at h
-  exact decRef_skip (by omega) (by omega)
-
-/-- Drops leave an untracked count as it is. -/
-theorem decN_untracked {rc : Int} (h : ¬ RcTracked rc) : ∀ k, decN rc k = some rc
-  | 0 => rfl
-  | k + 1 => by simp only [decN, decN_untracked h k, Option.bind_some, decRef_untracked h]
+/-- An untracked count is one with no logical value, as `decN_untracked`
+(`CallGlobal.lean`) takes it. -/
+theorem not_rcTracked_iff {rc : Int} : ¬ RcTracked rc ↔ (rcKind rc).logical = none :=
+  Option.not_isSome_iff_eq_none
 
 /-- A drop of a tracked count leaves a tracked one, or frees. -/
 theorem decRef_tracked {rc rc' : Int} (h : RcTracked rc) (h' : decRef rc = some rc') :
@@ -132,12 +128,12 @@ theorem DelRunInv.child_tracked {H₀ : LeanHeap} {a : Nat} {g : GState} {Fd : L
     have ht₀ : RcTracked o₀.1.rc := by
       refine Classical.byContradiction fun hu => ?_
       have := hI.exhausted w o₀ h₀ (.inr hn)
-      rw [decN_untracked hu] at this; cases this
+      rw [decN_untracked (not_rcTracked_iff.mp hu)] at this; cases this
     exact ⟨iff_of_true ht ht₀, fun h => absurd ht₀ h⟩
   · have hs := hI.survivor w o₀ ow h₀ hw hn
     by_cases ht₀ : RcTracked o₀.1.rc
     · exact ⟨iff_of_true (decN_tracked ht₀ hs) ht₀, fun h => absurd ht₀ h⟩
-    · rw [decN_untracked ht₀] at hs
+    · rw [decN_untracked (not_rcTracked_iff.mp ht₀)] at hs
       have e := (Option.some.inj hs).symm
       exact ⟨by rw [e], fun _ => e⟩
 
@@ -518,7 +514,7 @@ theorem OwnDelRunOnly.ledger {tid a : Nat} {s sB : RunState} {tr : List (DelAct 
   · obtain ⟨o₀, h₀, hraw, hu⟩ := hs
     have hcF : c ∉ Fd := fun hc => by
       have := hIE.exhausted c o₀ h₀ (.inl hc)
-      rw [decN_untracked hu] at this; cases this
+      rw [decN_untracked (not_rcTracked_iff.mp hu)] at this; cases this
     have hlog : (rcKind o₀.1.rc).logical = none := by
       unfold RcTracked at hu; simpa using hu
     simp [h₀, hcF, hraw, hlog, show DelSkipAt s.g.V.heap c from ⟨o₀, h₀, hraw, hu⟩]
