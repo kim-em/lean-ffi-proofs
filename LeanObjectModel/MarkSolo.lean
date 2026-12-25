@@ -567,8 +567,8 @@ or its caller's frame holding a reference to the object `r`
 (`0 < u₀.mine r + hf r`, what the start parks; `OwnStepM.walk` admits a
 root borrowed from the caller), whose `MarkSet` `M` (of `isUnshared`) has
 no object of `Q₀` (an object of `Q \ Q₀` it may mark), the start's state
-(`RunState.markStart`) reaches by the call's own iterations alone (`MarkSplit.step` as `OwnStepM.walk`,
-the call marking throughout; the run's other threads' relation empty,
+(`RunState.markStart`) reaches by the call's own iterations alone
+(`MarkSplit.step` as `OwnStepM.walk`, the call marking throughout; the run's other threads' relation empty,
 so no other thread's step) a state `s₁` from
 which the finish (`MarkSplit.finish`, an `OwnStepM.walk`) leaves `u₀`
 but for its view, bytes and ledger: `u₀`'s view and bytes with the
@@ -703,7 +703,7 @@ theorem GRun.markSolo {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r
 
 /-- **`MarkSegment.solo` with the ledger pinned**: the call's own
 `lean_mark_mt(r)` of a private object, run alone, is
-a mark segment** (`MarkSegment`'s walk, its own steps protecting `Q₀`, no
+a mark segment (`MarkSegment`'s walk, its own steps protecting `Q₀`, no
 other thread's step inside it): from `u₀`, a state of the discipline at
 `Q`, laid out, the call idle, `r` unshared and held by the call or its
 caller's frame (`0 < u₀.mine r + hf r`), in `lean_mark_mt`'s domain,
