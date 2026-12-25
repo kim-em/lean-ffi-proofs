@@ -735,6 +735,10 @@ LedgerClean
   gcdPHead
   GcdDivActs
   GcdEv.calmEv
+  gcdLand
+  GcdEv.divRet
+  GcdLoopL
+  GcdWordShapeL
   # OPSPLIT 3, OP3-5-WRITERS-GCD: the gcd call's own edges, proof devices, GcdEmbedArms.lean
   GcdAnnotShape
   gcdNext
@@ -753,10 +757,6 @@ LedgerClean
   GcdChargedEnvE
   GcdChargedCuts
   # OPSPLIT 3, GCD-UNSHARED: the gcd call from an unshared entry, proof devices, GcdUnshared.lean
-  gcdLand
-  GcdEv.divRet
-  GcdLoopL
-  GcdWordShapeL
   gcdPairT
   gcdH
   gcdY

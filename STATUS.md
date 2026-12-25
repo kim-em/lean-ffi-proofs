@@ -5642,8 +5642,10 @@ and its exit are on main.
   `t`, the dropped reference is still counted in the cursor side, so
   the count is at least the entry's plus one (`gcdPhi_dec`,
   `GcdUnshCut.drop_gt`), which is at least 2. The loop's shape with its
-  landings refines the loop's shape (`GcdLoopL.toW`,
-  `GcdWordShapeL.toShape`). Tests
+  landings (`LeanObjectModel/GcdWord.lean`) refines the loop's shape
+  (`GcdLoopL.toW`, `GcdWordShapeL.toShape`), and `gcdLoop_shape` and
+  `GcdExpands.shape` are proved through it, their statements
+  unchanged. Tests
   (`tests/LeanObjectModelTests/GcdUnshared.lean`):
   - on the real `gcd t t` word at `2 ^ 63` with the dividend's drop a
     free (`expandsF`), a lent prefix of seven real own edges (the two

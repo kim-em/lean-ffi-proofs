@@ -16,7 +16,10 @@ devices, and lemmas. A word expanding a completed skeleton
 the allowed ones, for any expansion of any events (`GcdEvsExp.splitOK`,
 `GcdEvsExp.incRole`, `GcdEvsExp.decRole`); and, from the skeleton's
 loop, the divisor's window balanced and nonnegative, the exit's slot 0
-retained once, and the pairs' stage (`GcdExpands.wordOK`).
+retained once, and the pairs' stage (`GcdExpands.wordOK`). The loop's
+shape is read with each iteration's landings on its divisor, at most 66
+(`gcdLoop_land`, `GcdExpands.shapeL`), and the shape alone follows
+(`GcdLoopL.toW`, `GcdWordShapeL.toShape`).
 -/
 
 @[expose] public section
@@ -886,12 +889,112 @@ theorem GcdEvsExp.calm {es : List GcdEv} {w : List GcdAct} (h : GcdEvsExp es w)
           GcdAct.resMade, GcdAct.stEnds, GcdAct.resEnds, GcdAct.divW]
     · exact ih (fun e he' => he e (List.mem_cons_of_mem _ he')) a ha
 
-/-- **The loop's actions have the loop's shape**, the values' bit
-lengths at most `2^63` (the loop's values only decrease). -/
-theorem gcdLoop_shape : ∀ (fuel x : Nat) (ox : GcdOrigin) (y : Nat) (oy : GcdOrigin)
+/-! ## The divisor's landings -/
+
+/-- The landings on the divisor (a proof device): the number of actions
+of divisor weight one, the divisor's retain actions. -/
+def gcdLand (l : List GcdAct) : Nat := l.countP fun a => a.divW = 1
+
+theorem gcdLand_append (l₁ l₂ : List GcdAct) : gcdLand (l₁ ++ l₂) = gcdLand l₁ + gcdLand l₂ :=
+  List.countP_append ..
+
+theorem gcdLand_cons (a : GcdAct) (l : List GcdAct) :
+    gcdLand (a :: l) = gcdLand l + (if a.divW = 1 then 1 else 0) := by
+  simp [gcdLand, List.countP_cons]
+
+theorem GcdAct.divW_le (a : GcdAct) : a.divW ≤ 1 := by
+  unfold GcdAct.divW; split <;> decide
+
+/-- A list's divisor weight is at most its landings. -/
+theorem gcdW_le_land : ∀ l : List GcdAct, gcdW l ≤ gcdLand l
+  | [] => by simp [gcdW, gcdLand]
+  | a :: l => by
+    have ih := gcdW_le_land l
+    have h1 := a.divW_le
+    rw [gcdW_cons, gcdLand_cons]
+    split <;> omega
+
+/-- The events retaining the divisor (a proof device): the loop's, Newton's
+and `recip`'s retains. -/
+def GcdEv.divRet : GcdEv → Bool
+  | .retainDiv _ | .retainNewton _ | .recipRetain _ => true
+  | _ => false
+
+theorem GcdEvExp.land_le {e : GcdEv} {acts : List GcdAct} (h : GcdEvExp e acts) :
+    gcdLand acts ≤ if e.divRet then 1 else 0 := by
+  cases h <;> (try rename_i hx; cases hx) <;> simp [gcdLand, GcdEv.divRet, GcdAct.divW]
+
+theorem GcdEvsExp.land_le {evs : List GcdEv} {w : List GcdAct} (h : GcdEvsExp evs w) :
+    gcdLand w ≤ evs.countP GcdEv.divRet := by
+  induction h with
+  | nil => simp [gcdLand]
+  | @cons e es acts rest he _ ih =>
+    have := he.land_le
+    rw [gcdLand_append, List.countP_cons]
+    split at this <;> simp_all <;> omega
+
+/-- **`recip` retains the divisor at most once per level of its fuel.** -/
+theorem gcdRecipEvs_divRet (o : GcdOrigin) (m : Nat) :
+    ∀ fuel L, (gcdRecipEvs o m fuel L).countP GcdEv.divRet ≤ fuel
+  | 0, L => by simp [gcdRecipEvs]
+  | fuel + 1, L => by
+    have ih := gcdRecipEvs_divRet o m fuel (L / 2 + 1)
+    rw [show gcdRecipEvs o m (fuel + 1) L = if L + 64 < m then [.recipTrunc o]
+        else if L < 2048 then [.recipBase o (m % 64 != 0)]
+        else .recipRetain o :: gcdRecipEvs o m fuel (L / 2 + 1) ++ [.recipDrop o] from rfl]
+    split
+    · simp [GcdEv.divRet]
+    · split
+      · simp [GcdEv.divRet]
+      · simp only [List.cons_append, List.countP_cons, List.countP_append, GcdEv.divRet]
+        simp
+        omega
+
+/-- **A division retains its divisor at most 65 times**: Newton's retain
+and `recip`'s, at its fuel of 64; a basecase and a finish retain none. -/
+theorem gcdDivEvs_divRet {ox oy : GcdOrigin} {x y : Nat} {fin : List GcdFin} {evs : List GcdEv}
+    {st : GcdStatus} {o : GcdOrigin} {fin' : List GcdFin}
+    (h : gcdDivEvs ox oy x y fin = (evs, st, o, fin')) : evs.countP GcdEv.divRet ≤ 65 := by
+  have hr := gcdRecipEvs_divRet oy (gcdBitLen y) 64 (gcdBitLen x - gcdBitLen y + 1)
+  unfold gcdDivEvs at h
+  split at h
+  · split at h
+    · simp only [Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h
+      simp [List.countP_cons, GcdEv.divRet]; omega
+    · split at h
+      · simp only [Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h
+        simp [List.countP_cons, GcdEv.divRet]; omega
+      · split at h
+        · simp only [Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h
+          simp [List.countP_cons, GcdEv.divRet]; omega
+        · simp only [Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h
+          simp only [List.countP_append, List.countP_cons, GcdEv.divRet]
+          generalize gcdBasecase x y = b
+          cases b <;> simp [GcdEv.divRet] <;> omega
+        · simp only [Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h
+          simp [List.countP_cons, List.countP_append, GcdEv.divRet]; omega
+        · simp only [Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h
+          simp [List.countP_cons, List.countP_append, GcdEv.divRet]; omega
+  · simp only [Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h
+    generalize gcdBasecase x y = b
+    cases b <;> simp [GcdEv.divRet]
+
+/-- **The loop's actions with their landings** (a proof device): the
+loop's shape (`GcdLoopW`), each iteration with at most 66 landings on its
+divisor. -/
+inductive GcdLoopL : List GcdAct → Prop
+  | exit {r tail : List GcdAct} : GcdRetExp .st0 r → (∀ a ∈ tail, a.calm = true) →
+      GcdLoopL (r ++ .retireFinal :: tail)
+  | iter {seg rest : List GcdAct} : GcdSegOK seg → gcdLand seg ≤ 66 → GcdLoopL rest →
+      GcdLoopL (seg ++ .readopt :: rest)
+
+/-- **The loop's actions have the loop's shape with its landings**: the
+loop's retain of the divisor and the division's at most 65
+(`gcdDivEvs_divRet`). -/
+theorem gcdLoop_land : ∀ (fuel x : Nat) (ox : GcdOrigin) (y : Nat) (oy : GcdOrigin)
     (fin : List GcdFin) {evs : List GcdEv} {w : List GcdAct},
     gcdLoop fuel x ox y oy fin = (evs, .done) → gcdBitLen x ≤ 2 ^ 63 → gcdBitLen y ≤ 2 ^ 63 →
-    GcdEvsExp evs w → GcdLoopW w
+    GcdEvsExp evs w → GcdLoopL w
   | 0, x, ox, y, oy, fin, evs, w, h, _, _, _ => by simp [gcdLoop] at h
   | fuel + 1, x, ox, y, oy, fin, evs, w, h, hx, hy, hw => by
     unfold gcdLoop at h
@@ -919,29 +1022,52 @@ theorem gcdLoop_shape : ∀ (fuel x : Nat) (ox : GcdOrigin) (y : Nat) (oy : GcdO
         obtain ⟨a₆, r₆, rfl, h₆, hr₆⟩ := hr₅.cons_inv
         obtain ⟨a₇, r₇, rfl, h₇, hr₇⟩ := hr₆.cons_inv
         obtain ⟨a₈, r₈, rfl, h₈, hr₈⟩ := hr₇.cons_inv
+        have l₃ := h₃.land_le
+        have l₄ := h₄.land_le
+        have l₄' := gcdDivEvs_divRet (show gcdDivEvs ox oy x y fin =
+          ((gcdDivEvs ox oy x y fin).1, .done, (gcdDivEvs ox oy x y fin).2.2.1,
+            (gcdDivEvs ox oy x y fin).2.2.2) from Prod.ext rfl (Prod.ext hd rfl))
+        have l₆ := h₆.land_le
+        simp only [GcdEv.divRet, ↓reduceIte, Bool.false_eq_true] at l₃ l₆
         cases h₁; cases h₂; cases h₃; cases h₅; cases h₆; cases h₇; cases h₈
         rename_i hdy hq
         obtain ⟨d, pub, rfl, hd', hdw, hds, hpub⟩ :=
           gcdDivEvs_divActs (Prod.ext rfl (Prod.ext hd rfl)) hx h₄
         have hxy : gcdBitLen (x % y) ≤ 2 ^ 63 :=
           Nat.le_trans (gcdBitLen_mono (Nat.le_of_lt (Nat.mod_lt x (Nat.pos_of_ne_zero hy0)))) hy
-        have hl := gcdLoop_shape fuel y oy (x % y) _ _ (Prod.ext rfl hrest) hy hxy hr₈
+        have hl := gcdLoop_land fuel y oy (x % y) _ _ (Prod.ext rfl hrest) hy hxy hr₈
         have e : [GcdAct.retireState] ++ ([GcdAct.freeState] ++ (a₃ ++ (d ++ pub ++ ([GcdAct.retireRes] ++
             (a₆ ++ ([GcdAct.initSlot0] ++ ([GcdAct.readopt] ++ r₈))))))) =
             (GcdAct.retireState :: GcdAct.freeState :: (a₃ ++ d ++ pub ++ GcdAct.retireRes :: a₆ ++
               [GcdAct.initSlot0])) ++ GcdAct.readopt :: r₈ := by simp
         rw [e]
-        exact .iter ⟨a₃, d, pub, a₆, rfl, hdy, hd', hdw, hds, hpub, hq⟩ hl
+        refine .iter ⟨a₃, d, pub, a₆, rfl, hdy, hd', hdw, hds, hpub, hq⟩ ?_ hl
+        have e0 : gcdLand ([] : List GcdAct) = 0 := rfl
+        simp only [gcdLand_cons, gcdLand_append, GcdAct.divW] at l₄ ⊢
+        simp
+        omega
       · simp only [Prod.mk.injEq] at h
         exact absurd h.2 ‹_›
 
-/-- **A word expanding a completed skeleton has the shape**, the
-operands' bit lengths at most `2^63`. -/
-theorem GcdExpands.shape {xa xb : Nat} {fin : List GcdFin} {word : List GcdAct}
+/-- **The loop's shape with its landings refines the loop's shape**:
+forgetting the landings gives `GcdLoopW`, so `gcdLoop_shape` is a
+consequence of `gcdLoop_land`. -/
+theorem GcdLoopL.toW {l : List GcdAct} (h : GcdLoopL l) : GcdLoopW l := by
+  induction h with
+  | exit hr ht => exact .exit hr ht
+  | iter hs _ _ ih => exact .iter hs ih
+
+/-- **The word's shape with its landings** (a proof device): empty, or
+calm actions, the state adopted, and the loop with its landings. -/
+def GcdWordShapeL (w : List GcdAct) : Prop :=
+  w = [] ∨ ∃ e l, w = e ++ .adoptState :: l ∧ (∀ a ∈ e, a.calm = true) ∧ GcdLoopL l
+
+/-- **A word expanding a completed skeleton has the shape with its
+landings**, the operands' bit lengths at most `2^63`. -/
+theorem GcdExpands.shapeL {xa xb : Nat} {fin : List GcdFin} {word : List GcdAct}
     (h : GcdExpands xa xb fin word) (ha : gcdBitLen xa ≤ 2 ^ 63) (hb : gcdBitLen xb ≤ 2 ^ 63) :
-    ∃ evs, GcdEvsExp evs word ∧ GcdWordShape word := by
+    GcdWordShapeL word := by
   obtain ⟨fuel, evs, hs, hw⟩ := h
-  refine ⟨evs, hw, ?_⟩
   unfold gcdSkel at hs
   split at hs
   · simp only [Prod.mk.injEq] at hs
@@ -959,7 +1085,30 @@ theorem GcdExpands.shape {xa xb : Nat} {fin : List GcdFin} {word : List GcdAct}
       simp only [List.mem_cons, List.not_mem_nil, or_false] at he
       rcases he with rfl | rfl <;> split <;> rfl)
     refine .inr ⟨a₁ ++ a₂, r₃, by simp, fun a ha => hcalm a (by simpa using ha), ?_⟩
-    exact gcdLoop_shape fuel xa _ xb _ fin (Prod.ext rfl hl) ha hb hr₃
+    exact gcdLoop_land fuel xa _ xb _ fin (Prod.ext rfl hl) ha hb hr₃
+
+/-- **The word's shape with its landings refines the word's shape**,
+so `GcdExpands.shape` is a consequence of `GcdExpands.shapeL`. -/
+theorem GcdWordShapeL.toShape {w : List GcdAct} (h : GcdWordShapeL w) : GcdWordShape w := by
+  rcases h with h | ⟨e, l, hw, he, hl⟩
+  · exact .inl h
+  · exact .inr ⟨e, l, hw, he, hl.toW⟩
+
+/-- **The loop's actions have the loop's shape**, the values' bit
+lengths at most `2^63` (the loop's values only decrease). -/
+theorem gcdLoop_shape : ∀ (fuel x : Nat) (ox : GcdOrigin) (y : Nat) (oy : GcdOrigin)
+    (fin : List GcdFin) {evs : List GcdEv} {w : List GcdAct},
+    gcdLoop fuel x ox y oy fin = (evs, .done) → gcdBitLen x ≤ 2 ^ 63 → gcdBitLen y ≤ 2 ^ 63 →
+    GcdEvsExp evs w → GcdLoopW w
+  | fuel, x, ox, y, oy, fin, _, _, h, hx, hy, hw => (gcdLoop_land fuel x ox y oy fin h hx hy hw).toW
+
+/-- **A word expanding a completed skeleton has the shape**, the
+operands' bit lengths at most `2^63`. -/
+theorem GcdExpands.shape {xa xb : Nat} {fin : List GcdFin} {word : List GcdAct}
+    (h : GcdExpands xa xb fin word) (ha : gcdBitLen xa ≤ 2 ^ 63) (hb : gcdBitLen xb ≤ 2 ^ 63) :
+    ∃ evs, GcdEvsExp evs word ∧ GcdWordShape word := by
+  obtain ⟨fuel, evs, hs, hw⟩ := h
+  exact ⟨evs, hw, (GcdExpands.shapeL ⟨fuel, evs, hs, hw⟩ ha hb).toShape⟩
 
 /-- **A word expanding a completed skeleton has the word's facts**
 (`GcdWordOK`), the operands' bit lengths at most `2^63`. -/
