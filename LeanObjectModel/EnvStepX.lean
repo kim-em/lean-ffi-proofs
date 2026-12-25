@@ -293,6 +293,13 @@ inductive PendStepX (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GSta
       s'.D = s.D → s'.dels = s.dels → s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks →
       s'.pend = s.pend.map (fun op => if op = .refGet x w .open l then .refGet x w .incd l else op) →
       PendStepX A (fun _ => 0) (fun q => if q = w ∧ ¬ IsScalar w then 1 else 0) s s'
+  -- `getCheck`'s band (`LEAN_RC_STUCK_ST < rc < 0`) is wider than the runtime's
+  -- test (`lean_is_unstuck_mt`, `LEAN_RC_STICKY < rc`, lean.h:686-688, 733) on
+  -- purpose: the test's relaxed load may read an older, unfrozen value while
+  -- the state's count is already frozen (`GetSplit.checkFrozen`,
+  -- `check_old_fails`). Do not narrow it to the state's count. `getCommit`'s
+  -- guard follows from `Headroom` at a checked window
+  -- (`GState.checkedGet_guard`, GetCommitGuard.lean).
   | getCheck {s s' : GState} {x w : Nat} {l : Lender} {o : Obj} :
       .refGet x w .open l ∈ s.pend → ¬ IsScalar w → w ∉ s.D → s.V.heap w = some o →
       CountWordAt A s.V s.rd w → Layout.rcStuckSt < o.1.rc → o.1.rc < 0 →

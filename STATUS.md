@@ -3367,6 +3367,26 @@ and its exit are on main.
     disjunct, forced: `acquire_of_pending_needs_window`), and
     `LedgerStep.negSrcless_back`/`LedgerStepD.negSrcless_back` (the
     skip premise relaxed to `LEAN_RC_STICKY_DROP`, a strengthening).
+    GET-COMMIT-GUARD (done; owner: GETWIN): `getCommit`'s guard
+    `LEAN_RC_STUCK_ST < rc - 1`, which the runtime does not test again
+    after `lean_is_unstuck_mt` (lean.h:733-737), never binds under the
+    headroom premise: at a checked window the global invariant, the
+    pending records and `Headroom` give it (`GState.checkedGet_guard`,
+    `LeanObjectModel/GetCommitGuard.lean`; its pending increment is one
+    the bound charges). Decided: keep the guard rather than widen
+    `getCommit`, because a commit at `LEAN_RC_STUCK_ST + 1` would leave the
+    count unshared, outside `MtMove` and `GlobalCount.commitInc_mt`.
+    Without the premise the guard can go stale: the end of a run in which
+    4095 other threads pass a maximal increment's test after the get's
+    and land meets the global invariant and the records, its window
+    checked, and no `PendStepX` commits it, but breaks `Headroom`
+    (`tests/LeanObjectModelTests/GetCommitGuard.lean`: `crowd`; the
+    guard derived at the bound's least count, `guard_p`, and the commit
+    a step there, `commit_p`). The lemma rests on the `Headroom` premise,
+    whose run-level justification is the open workload-bound question
+    (HEADROOM-INV). `getCheck`'s band stays wider than the runtime's
+    test on purpose, for a relaxed read of an older, unfrozen value
+    (`GetSplit.checkFrozen`; commented at `PendStepX.getCheck`).
     The other increments other threads make read stale counts too
     (trusted definitions `IncAdjust`, `IncAdjusts`, `EnvStale`,
     `EnvStepP.stale`, `PendStep.resolve`'s adjusted after-state,
