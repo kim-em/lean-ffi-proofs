@@ -58,6 +58,7 @@ namespace LeanObjectModelTests.DecWitness
 
 open LeanObjectModel LeanObjectModelTests LeanObjectModelTests.GlobalInv
 open LeanObjectModelTests.RelySteps (setRcBytes setRcBytes_at setRcBytes_writes)
+open LeanObjectModelTests.DecTraceKit (heldOf_cons_ne heldOf_cons_self heldOf_not_mem lookup_none)
 
 private abbrev A : AddrProfile := .aarch64_va48
 
@@ -155,25 +156,12 @@ example : rs = fun rc ha ma l R B pre pd w =>
     (⟨gs rc ha l R B pre pd, fun q => if w = some q then 0 else heldL ma l q, (· ∈ R),
       fun _ => False⟩ : RunState) := rfl
 
-theorem heldOf_cons_ne {l : List (Nat × Nat)} {p q v : Nat} (h : q ≠ p) :
-    heldOf ((p, v) :: l) q = heldOf l q := by
-  apply DecTraceKit.heldOf_cons_ne <;> assumption
-
-theorem heldOf_cons_self {l : List (Nat × Nat)} {p v : Nat} : heldOf ((p, v) :: l) p = v := by
-  apply DecTraceKit.heldOf_cons_self <;> assumption
-
-theorem heldOf_not_mem {l : List (Nat × Nat)} {q : Nat} (h : q ∉ l.map (·.1)) : heldOf l q = 0 := by
-  apply DecTraceKit.heldOf_not_mem <;> assumption
-
 theorem heapOf_ne {rc : Int} {l : List (Nat × Obj)} {x : Nat} (h : x ≠ 0x40) :
     heapOf rc l x = l.lookup x := by
   apply DecTraceKit.heapOf_ne <;> assumption
 
 theorem heapOf_a (rc : Int) (l : List (Nat × Obj)) : heapOf rc l 0x40 = some (aObj rc) := by
   apply DecTraceKit.heapOf_a <;> assumption
-
-theorem lookup_none {l : List (Nat × Obj)} {x : Nat} (h : x ∉ l.map (·.1)) : l.lookup x = none := by
-  apply DecTraceKit.lookup_none <;> assumption
 
 theorem heapOf_publish {rc : Int} {l : List (Nat × Obj)} {p : Nat} {o : Obj} (hp : p ≠ 0x40) :
     (fun x => if x = p then some o else heapOf rc l x) = heapOf rc ((p, o) :: l) := by
