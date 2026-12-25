@@ -495,7 +495,8 @@ the deletions' shape at each cut of the run from which an `OwnDelStart`
 can leave, whether or not the run takes it (`DisciplineS.inv`,
 `DisciplineS.deletions` there; neither is shown along `SeqRD` runs,
 DEL-INTERLEAVED). So at every cut of the call's deletion
-`del a i` (a prefix of the run, `GRunS.SeqOn.append_iff`), an open
+`del a i` (a prefix of the run, `GRunS.SeqOn.append_iff`; from a release
+phase, `SeqRD.recordJ_cut`), an open
 release at its run is `RecordOKAt`'s, with its caveat: the band rests on
 `check`'s read being the current count (RELAXRF-DROP). -/
 theorem SeqRD.recordJ {W : List Nat} {φ φₑ : PhaseRD} {s : RunState} {tr : List RunStep}
@@ -519,6 +520,21 @@ theorem SeqRD.recordJ_base {W : List Nat} {ψ : PhaseR} {φₑ : PhaseRD} {s : R
       u.g.Inv ∧ u.g.DelShape) :
     RecordJ tid φₑ (RunStep.last s tr).g :=
   h.recordJ (fun _ _ e => by cases e) hstart
+
+/-- **`SeqRD.recordJ_base` at every cut**: for a run from a release phase
+split as `tr₁ ++ tr₂`, under the start premise over the whole run, the
+cut after `tr₁` ends a `SeqRD` run from the start at some phase `φₘ`
+(`GRunS.SeqOn.append_iff`), and `RecordJ` holds there at `φₘ`. -/
+theorem SeqRD.recordJ_cut {W : List Nat} {ψ : PhaseR} {φₑ : PhaseRD} {s : RunState}
+    {tr₁ tr₂ : List RunStep} (h : SeqRD A Ψ Q₀ Q P tid hf W (.base ψ) s (tr₁ ++ tr₂) φₑ)
+    (hstart : ∀ u ∈ s :: (tr₁ ++ tr₂).map RunStep.post, ∀ a c p u₁, OwnDelStart A tid a c p u u₁ →
+      u.g.Inv ∧ u.g.DelShape) :
+    ∃ φₘ, SeqRD A Ψ Q₀ Q P tid hf W (.base ψ) s tr₁ φₘ ∧ RecordJ tid φₘ (RunStep.last s tr₁).g := by
+  obtain ⟨φₘ, h₁, -⟩ := GRunS.SeqOn.append_iff.mp h
+  refine ⟨φₘ, h₁, SeqRD.recordJ_base h₁ fun u hu => hstart u ?_⟩
+  rcases List.mem_cons.mp hu with rfl | hu
+  · exact List.mem_cons_self
+  · exact List.mem_cons_of_mem _ (by rw [List.map_append]; exact List.mem_append_left _ hu)
 
 end Seq
 

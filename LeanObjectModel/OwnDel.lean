@@ -38,7 +38,7 @@ atomic landing's `Deletion`, an open record of the call's own-only run
 excludes the merged `scanAbort`, `free` and `pop` (`OwnDelRunOnly.recordOpen`),
 and at the end of a `SeqRD` run, other threads' steps included, so does the
 record's invariant there (`SeqRD.recordJ`, `RecordOKAt`,
-`LeanObjectModel/DelRecord.lean`; given it at the run's first cut, nothing
+`LeanObjectModel/DelRecord.lean`; given `RecordJ` at the run's first cut, nothing
 at a release phase, and the global invariant and the deletions' shape at
 each cut an `OwnDelStart` can leave; its band rests on the check's read
 being current, RELAXRF-DROP);
@@ -1454,7 +1454,7 @@ needs the child freed or its count outside that band), and the merged
 `free` (`k` the end) and `pop` (nothing active) with the record open, have
 no instance on such a run. At the end of a `SeqRD` run, other threads'
 steps included, the record's invariant `RecordOKAt` (`SeqRD.recordJ`,
-`LeanObjectModel/DelRecord.lean`, given it at the run's first cut, nothing
+`LeanObjectModel/DelRecord.lean`, given `RecordJ` at the run's first cut, nothing
 at a release phase, and the global invariant and the deletions' shape at
 each cut an `OwnDelStart` can leave) gives the same facts and excludes the
 three as well (`RecordOKAt.noAbort`, `RecordOKAt.noFreeOpen`,

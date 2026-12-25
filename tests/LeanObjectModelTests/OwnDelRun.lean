@@ -40,7 +40,7 @@ merged `EnvStep`s, no `SeqRD` run), each cut is checked directly
 (`recAtRun`). `tests/LeanObjectModelTests/DelRecord.lean` reaches the
 state after the increment by a `SeqRD` run instead (the increment split,
 then the commit), where `SeqRD.recordJ` gives the same; the later cuts of
-this run, through the exhausting add, are not reached by a `SeqRD` run.
+this run, through the exhausting add, have no `SeqRD` witness in the tests.
 
 **A single-threaded deletion** (`startS`, `plainS`, `finalS`,
 `stMerged`): `plainLive` at a child at `2` and `finalST` at a child at
