@@ -43,7 +43,8 @@ The bounds are lemmas:
 - the window lemma: a state's retirement opens a window of net divisor
   weight 0 (`GcdWordOK.segY`), and each window holds at most 66 landings
   (`GcdLoopL`, `gcdLoop_land`), so `gcdY` is at most 66 (`gcdY_bounds`,
-  `GcdEntry.dyLe`);
+  `GcdEntry.dyLe`). The loop's shape with its landings refines the
+  loop's shape (`GcdLoopL.toW`, `GcdWordShapeL.toShape`);
 - the cut-wise bound: `gcdPhi` is at most 80 at every cut (`gcdPhi_bounds`).
 
 From a positive entry count, `TempSafeRc` gives at most `2 ^ 30`
@@ -53,13 +54,13 @@ From a positive entry count, `TempSafeRc` gives at most `2 ^ 30`
 The identity, not positivity alone, is what excludes a freeing drop of
 `t`. A free needs a count of 1. At a free of a role bound to `t`, that
 binding is still counted in the cursor side, so the count is at least
-`rc₀ + 1`, which is at least 2 (`gcdPhi_dec`). Positivity alone would
-allow a count of 1 there, for instance at the dividend's drop with the
-divisor still `t`. The other retains and releases need a count that is
-not positive and do not occur at `t`: a skipped retain (persistent or
-sticky), a stale one (`StaleSkip.band`), a checked landing
-(`CheckedLand`) and a split release's check (`OwnRel`). No release of
-`t` is ever open (`GcdUnshCut.phase`).
+`rc₀ + 1`, which is at least 2 (`gcdPhi_dec`, `GcdUnshCut.drop_two_le`).
+Positivity alone would allow a count of 1 there, for instance at the
+dividend's drop with the divisor still `t`. The other retains and
+releases need a count that is not positive and do not occur at `t`: a
+skipped retain (persistent or sticky), a stale one (`StaleSkip.band`), a
+checked landing (`CheckedLand`) and a split release's check (`OwnRel`).
+No release of `t` is ever open (`GcdUnshCut.phase`).
 -/
 
 @[expose] public section
@@ -69,8 +70,8 @@ variable {A : AddrProfile}
 
 /-! ## The divisor's landings -/
 
-/-- The landings on the divisor (a proof device): the actions of
-divisor weight one, the divisor's retains that take effect. -/
+/-- The landings on the divisor (a proof device): the number of actions
+of divisor weight one, the divisor's retain actions. -/
 def gcdLand (l : List GcdAct) : Nat := l.countP fun a => a.divW = 1
 
 theorem gcdLand_append (l₁ l₂ : List GcdAct) : gcdLand (l₁ ++ l₂) = gcdLand l₁ + gcdLand l₂ :=
@@ -227,6 +228,14 @@ theorem gcdLoop_land : ∀ (fuel x : Nat) (ox : GcdOrigin) (y : Nat) (oy : GcdOr
       · simp only [Prod.mk.injEq] at h
         exact absurd h.2 ‹_›
 
+/-- **The loop's shape with its landings refines the loop's shape**:
+forgetting the landings gives `GcdLoopW`, so `gcdLoop_shape` is a
+consequence of `gcdLoop_land`. -/
+theorem GcdLoopL.toW {l : List GcdAct} (h : GcdLoopL l) : GcdLoopW l := by
+  induction h with
+  | exit hr ht => exact .exit hr ht
+  | iter hs _ _ ih => exact .iter hs ih
+
 /-- **The loop's windows hold at most 66 outstanding divisor retains**:
 an iteration's actions balanced (`GcdSegOK.noDelim`), a suffix of one
 weighs minus what came before it in the iteration, at most its landings. -/
@@ -291,6 +300,13 @@ theorem GcdExpands.shapeL {xa xb : Nat} {fin : List GcdFin} {word : List GcdAct}
       rcases he with rfl | rfl <;> split <;> rfl)
     refine .inr ⟨a₁ ++ a₂, r₃, by simp, fun a ha => hcalm a (by simpa using ha), ?_⟩
     exact gcdLoop_land fuel xa _ xb _ fin (Prod.ext rfl hl) ha hb hr₃
+
+/-- **The word's shape with its landings refines the word's shape**,
+so `GcdExpands.shape` is a consequence of `GcdExpands.shapeL`. -/
+theorem GcdWordShapeL.toShape {w : List GcdAct} (h : GcdWordShapeL w) : GcdWordShape w := by
+  rcases h with h | ⟨e, l, hw, he, hl⟩
+  · exact .inl h
+  · exact .inr ⟨e, l, hw, he, hl.toW⟩
 
 /-- **Every window of a word of the shape holds at most 66 outstanding
 divisor retains.** -/
@@ -756,6 +772,28 @@ theorem GcdUnshCut.inc_arm {r : GcdRole} {k : GcdInc} (hI : GcdUnshCut g t rc₀
         (by rw [hF.2.2.2.2.2.2.2.2.1]), ?_⟩
       simp [GcdAct.ev, hnT hbt, tempEvSkips]
 
+/-- **A count-moving drop of `t` starts at a count of at least 2**: at a
+whole or freeing drop of a role bound to `t`, that binding is still
+counted in the cursor side, which after the drop is still nonnegative
+(`gcdPhi_dec`, `gcdPhi_bounds`), so the identity gives at least
+`rc₀ + 1`. -/
+theorem GcdUnshCut.drop_two_le {r : GcdRole} {k : GcdDec} (hI : GcdUnshCut g t rc₀ L₀ (φ, cur) s)
+    (ht : g.target = some t) (h0 : 0 < rc₀) (hk : k ≠ .relCheck) (hk' : k ≠ .relLand)
+    (hr : cur.rest = pre ++ .dec r k :: cur'.rest) (hpre : GcdAnnots g s pre cur cur₁)
+    (hb : cur₁.role r = some t)
+    (hcur' : cur' = { (if k = .relCheck then cur₁ else cur₁.afterRc g t false r) with
+      rest := cur'.rest }) :
+    ∃ o, s.g.V.heap t = some o ∧ 2 ≤ o.1.rc := by
+  have hw : GcdWordOK (pre ++ .dec r k :: cur'.rest) := hr ▸ hI.word
+  have hd' : gcdSuf (fun m => gcdDY m ≤ 66) cur'.rest := fun l₁ l₂ e =>
+    hI.dy (pre ++ .dec r k :: l₁) l₂ (by rw [hr, e]; simp)
+  obtain ⟨-, hΦeq, -⟩ := gcdPhi_dec (GcdArgs.target_mem ht) hI.word hr hpre.annot hpre.shape hb hcur'
+  have heq := hΦeq rfl hk hk'
+  have hbd' := gcdPhi_bounds (t := t) hw.after hd'
+  obtain ⟨o, ho, hrc⟩ := hI.count
+  have hrc' : o.1.rc = rc₀ + gcdPhi t cur := hrc
+  exact ⟨o, ho, by omega⟩
+
 /-- **A drop keeps the invariant** and logs no skip on `t`: a whole drop
 of `t` starts above 1, the count and the cursor side down by one; a
 freeing drop of `t` is excluded, the cursor side counting the dropped
@@ -825,9 +863,9 @@ theorem GcdUnshCut.dec_arm {r : GcdRole} {k : GcdDec} (hI : GcdUnshCut g t rc₀
   | free =>
     obtain ⟨-, rfl, hc1, hp0, hE, o₁, ho₁, h1, hrefs, hnone, hL, -, hdr⟩ := hk
     by_cases hbt : b = t
-    · subst hbt
-      rw [ho] at ho₁; cases ho₁
-      have heq := hΦeq rfl nofun nofun
+    · obtain ⟨o', ho', h2⟩ := hI.drop_two_le ht h0 (by decide) (by decide) hr hpre
+        (by rw [← hbt]; exact hb) (by rw [← hbt]; exact hcur')
+      rw [← hbt, ho₁] at ho'; cases ho'
       omega
     · have hne := hΦne hbt
       have hH : s'.g.V.heap t = s.g.V.heap t := Classical.byContradiction fun hx =>

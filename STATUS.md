@@ -5616,13 +5616,15 @@ and its exit are on main.
   the call's where the caller holds a reference to `t` (`0 < hf t`), the
   positive count and the sign hold too (`GcdTraceOn.unshared_sign_env`,
   through `OtherStepT.unshared_keep`); that theorem does not claim the
-  ledger. No premise beyond `TempSafeRc` is needed for the sequential
-  theorems, and none beyond `0 < hf t` for the other threads' one, as
-  for the decimal path.
-  Unlike the decimal path, `t`'s count is not bounded by a count of
+  ledger. Beyond the trace, the target and the positive entry count,
+  the sequential theorems need only `TempSafeRc`, and the other
+  threads' one needs only the discipline (`DisciplineS`) and
+  `0 < hf t`, as for the decimal path.
+  Unlike the decimal path, the headroom does not come from a count of
   whole increments in the word: the operands' references move into the
   state pair and out again, and when the divisor is `t` its window's
-  retains are dropped within the window. The proof carries an exact
+  retains are dropped within the window. The headroom is uniform
+  instead, from a bound on each window. The proof carries an exact
   count (`GcdUnshCut.count`). At every cut, `t`'s count is the entry's
   plus the count's cursor side (`gcdPhi`): the live pairs' fields equal
   to `t` (at most 4, `gcdH_bounds`), the cursor's reference bindings
@@ -5636,11 +5638,18 @@ and its exit are on main.
   of `t` wraps or skips (`gcd_headroom`). The identity, not positivity
   alone, excludes a freeing drop of `t`: at a drop of a role bound to
   `t`, that binding is still counted, so the count is at least 2
-  (`gcdPhi_dec`). Tests (`tests/LeanObjectModelTests/GcdUnshared.lean`):
+  (`gcdPhi_dec`, `GcdUnshCut.drop_two_le`). The loop's shape with its
+  landings refines the loop's shape (`GcdLoopL.toW`,
+  `GcdWordShapeL.toShape`). Tests (`tests/LeanObjectModelTests/GcdUnshared.lean`):
   - on the real `gcd t t` word at `2 ^ 63` with the dividend's drop a
-    free, at the cut before it, positivity alone would allow count 1,
-    but the identity forces 3 at an entry count of 1 and the free is
-    excluded (`free_excluded`, `free_not`);
+    free, a lent prefix of seven real own edges (the two retains, the
+    state pair's adoption, its retirement and its block's free, and the
+    divisor's whole retain and drop) carries the identity to the cut
+    before that drop. Positivity alone would allow count 1 there, but
+    the identity forces 3 at an entry count of 1 and the free is
+    excluded (`free_reached`, `free_excluded`, `free_not`). Along the
+    way the identity reads 3, 4 and 3 around the divisor's retain and
+    drop (`div_counts`);
   - a lent prefix at entry count 1, `hf t = 1` and an empty ledger, of
     three real own edges (two whole retains of `t` and the aliased
     pair's adoption): the identity carried by `GcdTraceOn.seq_noSkips_of`
