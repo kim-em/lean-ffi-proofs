@@ -1145,7 +1145,7 @@ theorem step16_alloc :
     AllocStep A (fun z => (qN cq).2.refs.count z) (single q) (T15 cq cr q r s).g (T16 cq cr q r s).g := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hp.ne
   have hpend : [bs s, br cr r, bq cq q].erase (q, (qN cq).extent) = [bs s, br cr r] := by
-    rw [qN_extent, List.erase_cons_tail (ne_true_of_eq_false (beq_false_of_ne (pne (Ne.symm h8)))), List.erase_cons_tail (ne_true_of_eq_false (beq_false_of_ne (pne (Ne.symm h7)))), List.erase_cons_head]
+    rw [qN_extent, List.erase_cons_tail (Bool.ne_true_of_eq_false (beq_false_of_ne (pne (Ne.symm h8)))), List.erase_cons_tail (Bool.ne_true_of_eq_false (beq_false_of_ne (pne (Ne.symm h7)))), List.erase_cons_head]
   exact .adopt (p := q) (o := qN cq) (by rw [qN_extent]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self))
     (by rw [qN_extent]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self))
     (none_l₀ h1 h2) (qN_wf hp.cap) rfl (fun _ => by rw [qN_refs]; exact Nat.zero_le _)
@@ -1156,7 +1156,7 @@ theorem step17_alloc :
     AllocStep A (fun z => (rN cr).2.refs.count z) (single r) (T16 cq cr q r s).g (T17 cq cr q r s).g := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hp.ne
   have hpend : [bs s, br cr r].erase (r, (rN cr).extent) = [bs s] := by
-    rw [rN_extent, List.erase_cons_tail (ne_true_of_eq_false (beq_false_of_ne (pne (Ne.symm h9)))), List.erase_cons_head]
+    rw [rN_extent, List.erase_cons_tail (Bool.ne_true_of_eq_false (beq_false_of_ne (pne (Ne.symm h9)))), List.erase_cons_head]
   exact .adopt (p := r) (o := rN cr) (by rw [rN_extent]; exact List.mem_cons_of_mem _ List.mem_cons_self)
     (by rw [rN_extent]; exact List.mem_cons_of_mem _ List.mem_cons_self)
     (by show LeanHeap.ofList ((q, qN cq) :: l₀) r = none
@@ -2245,7 +2245,7 @@ theorem step27 (W : List Nat) :
     rfl, w27, word27 hp, word27' hp, rfl, rfl, rfl, rfl⟩⟩
 
 theorem erase28 : [br cr r, bs s].erase (s, 24) = [br cr r] := by
-  rw [List.erase_cons_tail (ne_true_of_eq_false (beq_false_of_ne (pne hp.ne.2.2.2.2.2.2.2.2))), List.erase_cons_head]
+  rw [List.erase_cons_tail (Bool.ne_true_of_eq_false (beq_false_of_ne (pne hp.ne.2.2.2.2.2.2.2.2))), List.erase_cons_head]
 
 theorem step28_alloc :
     AllocStep A (fun _ => 0) (fun _ => 0) (T27 cq cr q r s [br cr r, bs s]).g (T27 cq cr q r s [br cr r]).g :=
