@@ -67,7 +67,14 @@ Untrusted, proved here:
   by `resolve_core` (960-961), from null to the result, once; and by
   `lean_runtime_deep_copy` (io.cpp:1717-1729), which allocates a completed
   task, and an evaluated thunk (1798-1805), at the placeholder
-  `lean_box(0)` and then stores the copied result over it;
+  `lean_box(0)` and then stores the copied result over it. The copy's
+  intermediate states are out of scope: until it returns (1848) the copy
+  is reachable by no other thread, and a partial copy is installed in
+  its parent's field (1847, a constructor's fields first set to
+  `lean_box(0)`, 1748-1754) before its own slots are written, a fill that
+  `Obj.KindKept` admits but that is no `OtherStepPK` step, `assumed`
+  asking the object held directly (`GlobalExclusive`). The model takes a
+  finished copy as one step's new objects, as it takes a region;
 - a thunk's `m_value` and `m_closure`: set at allocation (lean.h:1725-1739),
   the closure taken (object.cpp:551) and the value set (573), the
   lifecycle of `SlotWrite`;
@@ -95,7 +102,9 @@ reflexive-transitive closure of `SlotWrite`'s `thunkClaim` and
 `thunkValue`; or an evaluated thunk's placeholder `lean_box(0)` (the word
 1) replaced by its value (`[1, 0]` to `[r, 0]`), as `lean_runtime_deep_copy`
 fills the `lean_thunk_pure(lean_box(0))` it allocated (io.cpp:1798-1805,
-the slot written through its worklist, 1724-1729). -/
+the slot written through its worklist, 1724-1729). The clause reads the
+word, not its provenance: an evaluated thunk whose genuine value is
+`lean_box(0)` can have it replaced once. -/
 inductive ThunkLife : List Nat → List Nat → Prop
   | refl (r : List Nat) : ThunkLife r r
   | claim {cl : Nat} : cl ≠ 0 → ThunkLife [0, cl] [0, 0]
@@ -108,7 +117,9 @@ ASSUMED-KIND): `m_value` kept; or a null one set to a result
 (`resolve_core`, object.cpp:960-961); or the placeholder `lean_box(0)` (the
 word 1) replaced, as `lean_runtime_deep_copy` fills the
 `lean_task_pure(lean_box(0))` it allocated (io.cpp:1717-1722, the slot
-written through its worklist, 1724-1729). -/
+written through its worklist, 1724-1729). The clause reads the word, not
+its provenance: a completed task whose genuine result is `lean_box(0)`
+(`Task.pure` of a boxed zero) can have it replaced once. -/
 def TaskLife (r r' : List Nat) : Prop :=
   r' = r ∨ ((r = [0] ∨ r = [1]) ∧ ∃ v, v ≠ 0 ∧ r' = [v])
 

@@ -5086,7 +5086,12 @@ and its exit are on main.
   (`ToTask.toTask_not_pk` in `tests/LeanObjectModelTests/RelyKind.lean`), a
   completed task's result replaced, but for a null or `lean_box(0)`
   placeholder (`TaskValue.value_not_pk`); the runtime
-  makes no such rewrite. Trusted: `Obj.KindKept` (the body's constructor
+  makes no such rewrite. The task and thunk clauses read the word, not
+  its provenance: a genuine `lean_box(0)` result can be replaced once.
+  `lean_runtime_deep_copy`'s intermediate states are out of scope (the
+  copy is reachable by no other thread until it returns; a nested
+  partial copy's fill is behind its parent's owning field, so no
+  `assumed` step); a finished copy is one step's new objects. Trusted: `Obj.KindKept` (the body's constructor
   and layout parameters, a thunk's and a task's lifecycle, `m_cs_sz`, the
   tag but for a constructor's retag, `m_other` but for the linearity mark;
   `ThunkLife`, `TaskLife`, `ObjBody.KindKept`, `ObjBody.isCtorBody`,

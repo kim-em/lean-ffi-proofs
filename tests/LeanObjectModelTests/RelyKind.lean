@@ -261,7 +261,9 @@ theorem null_set_kept :
       (⟨1, 24, 0, Layout.tagTask⟩, .sealed .task 24 [5]) :=
   ⟨⟨rfl, .inr ⟨.inl rfl, 5, by decide, rfl⟩⟩, rfl, .inl rfl, .inl rfl⟩
 
-/-- **The placeholder `lean_box(0)` filled is kept** (`lean_runtime_deep_copy`). -/
+/-- **The placeholder `lean_box(0)` filled is kept** (`lean_runtime_deep_copy`).
+The clause reads the word, not its provenance: a genuine `lean_box(0)`
+result is replaced the same way. -/
 theorem placeholder_kept :
     Obj.KindKept (⟨1, 24, 0, Layout.tagTask⟩, .sealed .task 24 [1])
       (⟨1, 24, 0, Layout.tagTask⟩, .sealed .task 24 [5]) :=

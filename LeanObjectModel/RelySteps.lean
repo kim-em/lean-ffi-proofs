@@ -166,7 +166,9 @@ its store of `m_value`, object.cpp:959-961, both are null: that window
 is out of scope with the run);
 `OtherStepPK`
 (RelyKind.lean) excludes another thread's turning an object into a task
-or rewriting a completed task's result. Its completion (`resolve_core`), by a worker that
+or rewriting a completed task's result other than null or
+`lean_box(0)` (`TaskLife` reads the word, so a genuine `lean_box(0)`
+result can be replaced once). Its completion (`resolve_core`), by a worker that
 reaches it through the scheduler's queue without a reference, is no
 step here; were it one, it would need, as a slot write does, the task
 outside `Q` and not retained by the caller, but would replace the access
