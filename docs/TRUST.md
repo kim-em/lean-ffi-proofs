@@ -170,7 +170,8 @@ OPSPLIT 3's relations restate legacy ones of `LeanObjectModel/RelySteps.lean` ar
   (`LeanObjectModel/Footprint.lean`, and over a view, `LeanObjectModel/View.lean`,
   with its uniqueness lemmas, for the types with `LeanRepr.ViewUnique`,
   and converse, whose `Obj.encode`, `readerOf`, `HeapListOK`,
-  `EncodesViewList` and `maskView` are proof devices) and the decision procedures
+  `EncodesViewList` and `maskView` are proof devices; `HeapListOK` of an
+  appended object, `LeanObjectModel/ViewSnoc.lean`) and the decision procedures
   (`LeanObjectModel/Repr/Decide.lean`).
 - The count, balance and ownership lemmas (`LeanObjectModel/Balance.lean`,
   `LeanObjectModel/FreeFacts.lean`, `LeanObjectModel/CopyFacts.lean`,
