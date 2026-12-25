@@ -85,7 +85,7 @@ for e in "^R$t$p.InProof$t" "^R$t$p.decP$t$p.Used$" "^R$t$p.DecMut$t$p.HelpMut$"
 done
 rm -rf "$dep_tmp"
 trap - EXIT
-echo "self-test: the dependency dump counts a value's, a type's, a proposition's and a constructor's uses, a Decidable instance's type's, a Prop-valued instance's type's (a scoped one's included) and a mutual block's, marks Decidable instances, Prop-valued instances and matchers, and records instances; not a proof's, a Decidable instance's value's or its mutual sibling's"
+echo "self-test: the dependency dump counts a value's, a type's, a proposition's and a constructor's uses, a Decidable instance's type's, a Prop-valued instance's type's (a scoped or local one's included), a mutual block's and a well-founded block's worker's, marks Decidable instances, Prop-valued instances and matchers, and records instances; not a proof's, a Decidable instance's value's or its mutual sibling's"
 # The axiom check runs when CheckAxioms.lean elaborates. `lake build Checks`
 # prints nothing when the artifact cache already holds that module, so
 # elaborate it directly, every time (its imports still come from the build).

@@ -37,9 +37,10 @@ the check follows what the matcher uses instead.
 
 Every namespace's scoped declarations are activated first, so that a
 `scoped instance` is recognized as an instance; a `local instance` is in no
-imported table, so it has no `I` line (an anonymous one is then matched to
-no declaration, and the check fails), and a Prop-valued one is told by its
-type's class instead. For every instance, a line
+imported table, so it has no `I` line (a trusted anonymous one is then
+matched to no declaration, and the check fails), and a Prop-valued one is
+told by its type's class instead: so is any theorem whose type is a class,
+which the check takes as a root only when it is an instance. For every instance, a line
 `I name class type`: its class and the head of
 its class's first explicit argument (`-` if that is not a constant), which
 name a derived instance (`deriving instance C for T`) the source does not.

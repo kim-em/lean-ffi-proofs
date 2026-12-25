@@ -821,6 +821,10 @@ def dep_report(decls, trust, owners, uses, insts=None, owner_of=None):
             owned.add(i)
         if kind not in ROOT_KINDS or not (c in gen or (i is not None and res[i][1])):
             continue
+        # a theorem whose type is a class is a root only as an instance (a
+        # recorded one, or a scanned `instance`), not as a plain theorem or proof
+        if kind == "propinst" and c not in insts and not (i is not None and res[i][0][2] == "instance"):
+            continue
         # a Decidable instance's own constant is its root, not a worker it owns
         o = owner_of.get(c, c)
         if o != c and o in owners and owners[o][1] == "decidable":
@@ -939,6 +943,10 @@ def deps_self_test(root, path):
     expect("a trusted Prop-valued instance whose type uses an untrusted definition",
            planted([("Planted.propInst", owners[tname][0], "propinst", ("Planted.P", "-"), tname)],
                    [("Planted.propInst", uname)]), untrusted)
+    # a plain theorem (or proof) of a trusted definition whose type is a class is no root
+    clean("a trusted definition's proof whose type is a class, using an untrusted definition",
+          planted([("Planted.proofNotInst", owners[tname][0], "propinst", None, tname)],
+                  [("Planted.proofNotInst", uname)]))
     # an instance of another class (here BEq) of an untrusted declaration is a failure
     expect("a use of an untrusted declaration's BEq instance",
            planted([("Planted.instBEq", owners[uname][0], "def", ("BEq", "-"), uname)],
