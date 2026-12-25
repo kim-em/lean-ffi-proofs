@@ -137,6 +137,7 @@ gcd.delObject toolchain-lean src/include/lean/lean.h 806 811 addcc31abe543b728e1
 gcd.ctorSet toolchain-lean src/include/lean/lean.h 902 905 53e9459dcb7e19bffed97231330c3ef77d088e82c7248678091620338612c011
 gcd.delLoop upstream-git src/runtime/object.cpp 478 484 82f01cfd19a106bd8065fcb56e7dcc2bc3ad2f83a55b6cb7cd60cca4c1d437a0
 gcd.freeSarray upstream-git src/runtime/object.cpp 402 404 8d6a08a27752b842124477af6be34400303235c1cc6ac2e7de01f9781561d7a7
+gcd.staleRead toolchain-lean src/include/lean/lean.h 667 677 bea7d535371e319668e56bf965f6b62a18b57ddddbd584f8fb2e96dfc5735d26
 gcd.nullLink upstream-git src/runtime/object.cpp 317 351 dce6c69afd9d4a36993dcd18cb53b7ea6a0843748544228672c03224e5cda4db
 gcd.setNext upstream-git src/runtime/object.cpp 317 327 5faac7f577f85acc7b2803be615241f209fed9ca43dfa377e6c34c93e7d7f606
 gcd.pushBack upstream-git src/runtime/object.cpp 329 332 077a024d886627fc88d22eadd8b1098f0d63930a1834a7cb90015f3fb079140e

@@ -26,7 +26,9 @@ cursor, the private edges and the trace on one `GRunS.SeqOn` spine at
 
 Scope: the grammar matches successful executions of the pinned,
 initialized 64-bit `lean_nat_gcd` export through its return, before the
-boxed wrapper drops its arguments. The arms are intended exact at the
+boxed wrapper drops its arguments, in which the release tests on the
+original heap operands read the current count (a stale read, which
+`lean.h:667-677` allows, is outside it, as for the decimal path). The arms are intended exact at the
 states the embedding reaches; the theorems are the proof files'.
 -/
 
@@ -102,8 +104,11 @@ def gcdNewtonCore {α : Type} (a b : BigNat) (k : BigNat → Res α) : Res α :=
   k (shiftRight (← mul (shiftRight a s) x) (m + L - s))
 
 open Lean.Runtime.Big in
-/-- `newtonFinish`'s two tests (`Init/Data/Nat/Big/Div.lean:285-289`)
-verbatim, naming the branch taken (`gcdFinBranch_spec`). -/
+/-- `newtonFinish`'s two tests (`Init/Data/Nat/Big/Div.lean:285-289`),
+naming the branch taken, the product `mul q b` read by `.get` where
+`newtonFinish` binds it: dispatching on the label, the multiplication's
+bind kept in the `.down` and `.up` arms, gives `newtonFinish`'s `Res`
+(`gcdFinBranch_spec`). -/
 def gcdFinBranch (a b q : BigNat) : GcdFin :=
   if q.n + b.n ≤ a.n + 2 then
     if cmp (mul q b).get a == .gt then .down else .up

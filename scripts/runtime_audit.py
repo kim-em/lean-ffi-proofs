@@ -342,6 +342,7 @@ SITES = {
     'gcd.ctorSet': 'GcdActOp.initSlot0 (lean_ctor_set)',
     'gcd.delLoop': 'GcdActOp.linkZero (the deletion loop)',
     'gcd.freeSarray': 'GcdActOp.freeZero (the scalar array freed)',
+    'gcd.staleRead': 'the scope (release tests read the current count)',
     'gcd.nullLink': 'GcdActOp.linkZero',
     'gcd.setNext': 'GcdActOp.linkZero (plain stores: pend and marks kept)',
     'gcd.pushBack': 'GcdActOp.linkZero (plain stores: pend and marks kept)',
