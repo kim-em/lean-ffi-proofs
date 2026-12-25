@@ -566,8 +566,8 @@ theorem OwnStepM.markSolo_finish {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u�
 or its caller's frame holding a reference to the object `r`
 (`0 < u₀.mine r + hf r`, what the start parks; `OwnStepM.walk` admits a
 root borrowed from the caller), whose `MarkSet` `M` (of `isUnshared`) has
-no object of `Q`, the start's state (`RunState.markStart`) reaches by
-the call's own iterations alone (`MarkSplit.step` as `OwnStepM.walk`,
+no object of `Q₀` (an object of `Q \ Q₀` it may mark), the start's state
+(`RunState.markStart`) reaches by the call's own iterations alone (`MarkSplit.step` as `OwnStepM.walk`,
 the call marking throughout; the run's other threads' relation empty,
 so no other thread's step) a state `s₁` from
 which the finish (`MarkSplit.finish`, an `OwnStepM.walk`) leaves `u₀`
@@ -712,7 +712,7 @@ reached by no other thread, no deletion and no operation in flight, so
 off the deletion list: `OwnStepM.markStart_of_private`'s premises), and a
 sequential walk `t` of `r` that finishes (`MarkRun` from the start,
 `t.todo = []`): the start (`OwnStepM.markStart_of_private`), the call's
-iterations alone and the finish (`GRun.markSoloRun`) are a segment from
+iterations alone and the finish (`GRun.markSoloRunK`) are a segment from
 `u₀` with the walk's requests, to `u₀` but for its view, bytes and
 ledger, the counts of `M` written (`MarkWrites`) and reset corrections
 appended: those `markResetLedger` gives at `u₀` for the walk's marks, in
