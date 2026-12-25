@@ -35,7 +35,10 @@ with its record open at -1 (`of_scanFinal_open`), the two band lemmas
 splitting into two steps, a composition, given a thread below `threadBound`
 not releasing; that, given the
 atomic landing's `Deletion`, an open record of the call's own-only run
-excludes the merged `scanAbort`, `free` and `pop` (`OwnDelRunOnly.recordOpen`);
+excludes the merged `scanAbort`, `free` and `pop` (`OwnDelRunOnly.recordOpen`),
+and along `SeqRD` runs, other threads' steps included, so does the record's
+invariant there (`SeqRD.recordJ`, `RecordOKAt`, `LeanObjectModel/DelRecord.lean`;
+its band rests on the check's read being current, RELAXRF-DROP);
 that the current read policy
 agrees with the current count (`DelObsAgree.of_current`); that every modelled
 step of the other threads is an edit to the deletion list
@@ -1446,8 +1449,12 @@ slot `k` before the end, the child at that slot allocated, its count in
 at the call's run the merged `scanAbort` (which
 needs the child freed or its count outside that band), and the merged
 `free` (`k` the end) and `pop` (nothing active) with the record open, have
-no instance on such a run. Whether other threads' steps make them
-reachable is DEL-RECORD-INV's open question. -/
+no instance on such a run. Along `SeqRD` runs, other threads' steps
+included, the record's invariant `RecordOKAt` (`SeqRD.recordJ`,
+`LeanObjectModel/DelRecord.lean`) gives the same facts and excludes the
+three as well (`RecordOKAt.noAbort`, `RecordOKAt.noFreeOpen`,
+`RecordOKAt.noPopOpen`), its band resting on the check's read being
+current (RELAXRF-DROP). -/
 theorem DelRunInv.recordOpen {H₀ : LeanHeap} {a : Nat} {g : GState} {Fd : List Nat}
     {r : DelRun} (hI : DelRunInv H₀ a g Fd r) {t w : Nat} (h : r.rel = some (t, w)) :
     ∃ b k ob ow, r.active = some (b, k) ∧ g.V.heap b = some ob ∧ k < (delRefs ob.2).length ∧

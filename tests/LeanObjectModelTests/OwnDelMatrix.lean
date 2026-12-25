@@ -33,17 +33,19 @@ steps, and primitive steps (`EnvPrim`).
   `incRefHugeMt_sub`); the merged `scanLive` there (`retest`), the count
   not written and the release closed, has no label.
 - **An open release on these runs** (`recordOK_t₁c`, `recordOK_e₁`): at
-  both states with `tid`'s release open, the release's child is the
-  active slot's, the slot below the field count, the child allocated, its
-  count in `(LEAN_RC_STUCK_ST, 0)` (`RecordOK`). These are facts of the two
-  states, not a general claim.
+  both states with `tid`'s release open, the call's run satisfies
+  `RecordOKAt`: the release `tid`'s, its child the active slot's, the
+  child's count in `(LEAN_RC_STUCK_ST, 0)`. These are facts of the two
+  states; `SeqRD.recordJ` proves it along `SeqRD` runs.
 - **Synthetic pre-states** (`no_abort`, `no_free_open`, `no_pop_open`):
-  built by hand, unreachable at the call's run on own-only runs given the
-  atomic landing's deletion (`OwnDelRunOnly.recordOpen`),
-  their reachability under other threads' steps open (DEL-RECORD-INV,
-  STATUS.md): the merged `scanAbort` with the box freed (`abortA`), the
-  merged `free` (`freeF`) and `pop` (`popP`) with a release open, none
-  with a label.
+  built by hand, the merged `scanAbort` with the box freed (`abortA`),
+  the merged `free` (`freeF`) and `pop` (`popP`) with a release open,
+  none with a label. None is a `RecordOKAt` state (`not_okA` by
+  `RecordOKAt.noAbort`, `not_okF` by `RecordOKAt.noFreeOpen`, `not_okP`
+  by `RecordOKAt.noPopOpen`), so none is reached at the call's run along
+  a `SeqRD` run in its deletion (`SeqRD.recordJ`, given the global
+  invariant and the deletions' shape where an `OwnDelStart` leaves). The
+  frozen no-write retest (`no_retest`) is reached.
 -/
 
 namespace LeanObjectModelTests.OwnDelMatrix
@@ -443,39 +445,36 @@ theorem no_retest (rd : ByteReader) (act : DelAct) (c : Nat → Nat) :
 /-! ## What an open release is on these runs
 
 On the two states above with `tid`'s release open (after its test, and
-after the increment), the release's child is the active slot's, the slot
-below `P`'s field count, the child allocated, its count in
-`(LEAN_RC_STUCK_ST, 0)`. -/
+after the increment), the call's run satisfies `RecordOKAt`: the release
+is `tid`'s, its child the active slot's, the child's count in
+`(LEAN_RC_STUCK_ST, 0)`. `SeqRD.recordJ` proves it at every cut of a
+`SeqRD` run in the call's deletion (`tests/LeanObjectModelTests/DelRecord.lean`
+reaches one by such a run); these two are facts of the states. -/
 
-/-- The fact on one state, for the run at `0` with `tid`'s release of
-the box. -/
-def RecordOK (g : GState) : Prop :=
-  ∀ (i : Nat) (r : DelRun), g.dels[i]? = some r → ∀ t w, r.rel = some (t, w) → ∃ b k ob ow,
-    r.active = some (b, k) ∧ g.V.heap b = some ob ∧ k < (delRefs ob.2).length ∧
-    (delRefs ob.2)[k]? = some w ∧ g.V.heap w = some ow ∧ Layout.rcStuckSt < ow.1.rc ∧ ow.1.rc < 0
-
-theorem recordOK_t₁c (rd : ByteReader) : RecordOK (t₁c rd).g := by
-  intro i r hr t w hrel
-  obtain ⟨rfl, rfl⟩ := t₁c_dels rd hr
+theorem recordOK_t₁c (rd : ByteReader) : RecordOKAt tid 0 (t₁c rd).g := by
+  intro r hr t w hrel
+  obtain ⟨-, rfl⟩ := t₁c_dels rd hr
   cases hrel
-  exact ⟨0x400, 0, P, box (-3), rfl, rfl, by decide, by decide, rfl, by decide, by decide⟩
+  exact ⟨rfl, 0x400, 0, P, rfl, rfl, by decide, ⟨box (-3), rfl, by decide, by decide⟩⟩
 
-theorem recordOK_e₁ (rd : ByteReader) : RecordOK (e₁ rd) := by
-  intro i r hr t w hrel
-  obtain ⟨rfl, rfl⟩ := t₁c_dels rd hr
+theorem recordOK_e₁ (rd : ByteReader) : RecordOKAt tid 0 (e₁ rd) := by
+  intro r hr t w hrel
+  obtain ⟨-, rfl⟩ := t₁c_dels rd hr
   cases hrel
-  exact ⟨0x400, 0, P, box (-0x60000000), rfl, rfl, by decide, by decide, rfl, by decide, by decide⟩
+  exact ⟨rfl, 0x400, 0, P, rfl, rfl, by decide, ⟨box (-0x60000000), rfl, by decide, by decide⟩⟩
 
 /-! ## Synthetic pre-states: merged steps with a release open that no label takes
 
 Each pre-state below is built by hand, not reached by steps from the
-discipline's state. At the call's run on own-only runs, given the atomic
-landing's deletion, it is unreachable (`OwnDelRunOnly.recordOpen`: an open
-release's child is the active slot's, below the field count, allocated,
-at a count in `(LEAN_RC_STUCK_ST, 0)`, so no merged `scanAbort`, `free` or
-`pop` applies with it). Whether other threads' steps make `scanAbort`'s
-premise, or `free`'s or `pop`'s state with the release open, reachable is
-DEL-RECORD-INV's open question (STATUS.md). -/
+discipline's state, and none satisfies `RecordOKAt` at the call's run:
+`scanAbort`'s premise contradicts it (`RecordOKAt.noAbort`, `not_okA`),
+as do `free` with the release open (`RecordOKAt.noFreeOpen`, `not_okF`)
+and `pop` with it open (`RecordOKAt.noPopOpen`, `not_okP`). `SeqRD.recordJ`
+proves `RecordOKAt` at every cut of a `SeqRD` run in the call's deletion,
+other threads' steps included, given the global invariant and the
+deletions' shape where an `OwnDelStart` leaves; so on such runs these
+pre-states are not reached at the call's run. The frozen no-write retest
+above (`no_retest`) is reached, and has no label. -/
 
 /-- `tid`'s release of the box open, the box freed. -/
 def sA (rd : ByteReader) : GState :=
@@ -507,6 +506,12 @@ theorem no_abort (rd : ByteReader) : ¬ ∃ act c, DelStepAt A act c (sA rd) (sA
   | free hr _ hrel => obtain ⟨rfl, rfl⟩ := t₁c_dels rd hr; cases hrel
   | pop hr _ hrel => obtain ⟨rfl, rfl⟩ := t₁c_dels rd hr; cases hrel
   | finish hr => cases (t₁c_dels rd hr).2
+
+/-- **The pre-state is no `RecordOKAt` state**: the box freed, the abort's
+premise holds (`RecordOKAt.noAbort`). -/
+theorem not_okA (rd : ByteReader) : ¬ RecordOKAt tid 0 (sA rd) := fun hok =>
+  hok.noAbort (r := ⟨some (0x400, 0), [], some (tid, 0x40)⟩) rfl rfl
+    (fun _ h => by simp [sA, AllocView.freeObj, LeanHeap.erase] at h)
 
 open LeanObjectModelTests.RelySteps.PausedDeletion (t₃ t₄ wf₃ L₃) in
 /-- `P`'s every slot dropped, `tid`'s release of the box open. -/
@@ -551,6 +556,13 @@ theorem no_free_open (rd : ByteReader) : ¬ ∃ act c, DelStepAt A act c (sF rd)
   | pop hr _ hrel => obtain ⟨rfl, rfl⟩ := sF_dels rd hr; cases hrel
   | finish hr => cases (sF_dels rd hr).2
 
+open LeanObjectModelTests.RelySteps.PausedDeletion (t₃) in
+/-- **The pre-state is no `RecordOKAt` state**: the active slot is `P`'s
+end, `free`'s premise (`RecordOKAt.noFreeOpen`). -/
+theorem not_okF (rd : ByteReader) : ¬ RecordOKAt tid 0 (sF rd) := fun hok =>
+  hok.noFreeOpen (r := ⟨some (0x400, 1), [], some (tid, 0x40)⟩) rfl rfl rfl
+    (show (t₃ rd).g.V.heap 0x400 = some P from rfl) (by decide)
+
 open LeanObjectModelTests.RelySteps.PushPop (u₃) in
 /-- `PushPop`'s state before its pop, `tid`'s release of the queued `C`
 open. -/
@@ -584,5 +596,10 @@ theorem no_pop_open (rd : ByteReader) : ¬ ∃ act c, DelStepAt A act c (sP rd) 
   | free hr _ hrel => obtain ⟨rfl, rfl⟩ := sP_dels rd hr; cases hrel
   | pop hr _ hrel => obtain ⟨rfl, rfl⟩ := sP_dels rd hr; cases hrel
   | finish hr => cases (sP_dels rd hr).2
+
+/-- **The pre-state is no `RecordOKAt` state**: nothing active, `pop`'s
+premise (`RecordOKAt.noPopOpen`). -/
+theorem not_okP (rd : ByteReader) : ¬ RecordOKAt tid 0 (sP rd) := fun hok =>
+  hok.noPopOpen (r := ⟨none, [0x80], some (tid, 0x80)⟩) rfl rfl rfl
 
 end LeanObjectModelTests.OwnDelMatrix

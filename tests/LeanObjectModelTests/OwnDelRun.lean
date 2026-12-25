@@ -35,7 +35,8 @@ allocated with its count in `(LEAN_RC_STUCK_ST, 0)`. After the increment
 the count is `LEAN_RC_STICKY_DROP`, below `DelRunInv.relOpen`'s band. On
 the call's own-only prefix this follows from the run's invariant
 (`DelRunInv.recordOpen`, through `OwnDelStart.runInv` and
-`OwnDelLoop.runInv`).
+`OwnDelLoop.runInv`); with other threads' steps in the prefix it is
+`SeqRD.recordJ`'s (`tests/LeanObjectModelTests/DelRecord.lean`).
 
 **A single-threaded deletion** (`startS`, `plainS`, `finalS`,
 `stMerged`): `plainLive` at a child at `2` and `finalST` at a child at
