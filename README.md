@@ -138,7 +138,7 @@ interference statement. Each uses representations and reads only.
     `UInt64`, `USize`, `Bool` and `Float`;
   - `AbiVal`, all seven constructors (matched by its `AbiVal.toC`), and the injectivity of
     `u8`, `u16`, `u32` and `u64`, and of `f64` through `cases` (its `repr_injective`);
-  - `Own`, the type of the `LeanFnSpec.own` field, which `LeanFnSpec.of` sets to `.scalar` for
+  - `Own`, the element type of the `LeanFnSpec.own` field (`List Own × Own`), which `LeanFnSpec.of` sets to `.scalar` for
     every argument and the result (`toCSpec`, and so `LeanCImplements`, does not read it);
   - `LeanHeap.empty`, the heap it reads every spec at, justified by `LeanRepr.HeapIndep`.
 
@@ -153,7 +153,7 @@ interference statement. Each uses representations and reads only.
     `box_of_lt`, and the offsets `Layout.offSize`, `Layout.offLength`, `Layout.sarrayDataOff`,
     `Layout.stringDataOff` and `Layout.arrayDataOff`;
   - `LeanRepr`, in its statements of object arguments (through `ValueAt`), and
-    `LeanRepr.ViewUnique`, an explicit premise of its uniqueness lemmas (`Array.At.unique`); its
+    `LeanRepr.ViewUnique`, an explicit premise of its uniqueness lemma `Array.At.unique`; its
     documentation of what `ValueAt` unfolds to cites `EncodesView`, `LeanHeap`,
     `IsByteArray`, `IsFloatArray`, `IsString` and `IsArray`, which no statement or proof uses
     directly;
