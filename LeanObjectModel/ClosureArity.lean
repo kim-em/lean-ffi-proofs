@@ -924,7 +924,7 @@ theorem CallableOnN.overCallBound_le {ts : List ReprTy} {S : CodeSpecs} {H : Lea
   exact hB hdr fn _ fixed spec args V₀ rd₀ F₀ ho hs hce
 
 /-- **An over-application's first call returns, at any arity** (under
-the allocator premise), on the arm the runtime takes for `args ++ rest` (`lean_apply_m`
+the allocator premise; a failed mark aside), on the arm the runtime takes for `args ++ rest` (`lean_apply_m`
 past `Layout.closureMaxArgs` arguments, `apply_oversat` otherwise, as
 `applyCase` and `apply_overN_events` pick it): `lean_apply_n(f, args ++ rest)`
 on a closure missing

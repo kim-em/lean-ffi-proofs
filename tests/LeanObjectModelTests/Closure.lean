@@ -1460,7 +1460,7 @@ theorem hi_relocated : Relocated hiHeap [hiAddr, box 0] loHeap [0x40, box 0] := 
 
 /-- So no spec's bound depends on where a capture lies: the bound with a
 capture at the last packable address, which leaves no packable block of
-`mallocMax` bytes (#68's question A), is the bound with the capture at
+`mallocMax` bytes (the placement #68 raised), is the bound with the capture at
 0x40. -/
 theorem bound_placement (spec : CodeSpec) :
     spec.bound [hiAddr, box 0] hiHeap = spec.bound [0x40, box 0] loHeap :=

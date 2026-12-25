@@ -235,7 +235,7 @@ example (s : CallState) (V : AllocView) (rd : ByteReader) :
       ICallObs).demand s = 1024 := by
   simp [ICallObs.demand, ICallObs.requests, CallEvent.requests, CallEvent.request, ICallEnd.request, align8]
 
-/-! ## A mark of a root the call only borrows (BROOT: the mark event asks the call to hold its root)
+/-! ## A mark of a root the call only borrows (BROOT: the mark event asks the call to hold a non-scalar root)
 
 Every v4.38.0-rc1 caller of `lean_mark_mt` marks an object whose reference
 the calling thread owns, so the contract's mark event asks the call to

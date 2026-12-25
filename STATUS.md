@@ -3576,15 +3576,15 @@ and its exit are on main.
     count in the never-freed band. The sign holds of the model because
     `IncAdjust.pass`'s guard keeps every landing above
     `LEAN_RC_STUCK_ST`. That the guard holds of the runtime is the
-    headroom premise (`IncAdjust.guard_of_headroom`, HEADROOM-INV, Kim
-    ledger 55). The split-step argument is not `TempRun.history`'s
+    headroom premise (`IncAdjust.guard_of_headroom`, HEADROOM-INV,
+    pending Kim's ruling on its workload bound). The split-step argument is not `TempRun.history`'s
     (`IncSkipsFrozen`, `FrozenStays`, where every skipped increment
     finds a frozen count and every later step the never-freed band):
     a logged skipped retain need not find a currently frozen count (a
     stale skip reads a possibly older one), so the history starts from
     the logged skip, asks only that every later drop skip, and the band
     comes from the ledger at each drop. OP3-3 as shipped needs
-    nothing from ledger 55. #180's plan said OP3-3 and OP3-4 may add
+    nothing from that ruling. #180's plan said OP3-3 and OP3-4 may add
     "only proofs, tests and non-trusted lemmas"; OP3-3 adds the trusted
     `TempEv` and `TempRunS` (docs/TRUST.md), beside the merged `TempRun`,
     whose statements are identical (one docstring narrowed: `BigTempLive`'s
@@ -4932,7 +4932,7 @@ and its exit are on main.
   allocator memory, lean.h:834, 881, 1003, 1049, 1260, 1581; `m_rc = 0` off
   the heap, lean.h:844-857), and excludes views without an allocator
   record (`AllocView.ofHeap` fixtures) and FFI code writing a counted header
-  on storage of its own (handed to lean-c-ffi-proofs, Kim ledger 56).
+  on storage of its own (handed to lean-c-ffi-proofs by Kim's ruling).
   IRUN-BUILD-1 states its restarts over `OtherStepPB` and carries the seed.
   The `GRunS.SeqOn` environment, `OtherStepT` (over `EnvStepX`, whose
   `assumed` arm is `EnvStepP.assumed`'s), carries no `BackingKept`, by an
