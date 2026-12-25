@@ -310,22 +310,23 @@ theorem checkS : DelStepAt A (.check 0 tid 0x400 2 0xC0 SD1) (fun _ => 0) (m₃ 
     (cwM ((hW₁ hV).countWordAt rfl) (by mdec)) (by mdec) ⟨box SD1, rfl, rfl⟩ (by mdec)
     (by mdec) (by mdec) (by simp [m₃, GState.releasers, DelRun.releaser?]) rfl rfl rfl rfl rfl rfl rfl
 
-/-- **Another thread's increment freezes the child**, the record open
-(`EnvStep.prim`): `LEAN_RC_STICKY_DROP + 1` to `LEAN_RC_STICKY_DROP`. -/
-theorem incS : EnvStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0)
-    (fun q => if q = 0xC0 then 1 else 0) (m₄ rd) (m₅ rd) := by
+/-- **Another thread's increment of the child**, at any operations in
+flight `P` (`EnvPrim`, `Prim.incRefN`): `LEAN_RC_STICKY_DROP + 1` to
+`LEAN_RC_STICKY_DROP`, one reference more. -/
+theorem incPrim (P : List PendingOp) : EnvPrim A (fun _ => 0) (fun q => if q = 0xC0 then 1 else 0)
+    { m₄ rd with pend := P } { m₅ rd with pend := P } := by
   have hI : IncRefN 0xC0 1 Va (rd₁ rd) (.ok (Vb, rd₂ rd)) :=
     show RcUpdate (fun rc => incRefN rc 1) 0xC0 Va (rd₁ rd) Vb (rd₂ rd) from
     rcUpd (o := box SD1) rfl (by decide)
       (by show VM (-1) SD (-2) = (⟨(HM (-1) SD1 (-2)).setRc 0xC0 SD, [], blocksM⟩ : AllocView)
           rw [setRc_2]; rfl)
-  have hp := Prim.incRefN (A := A) (s := m₄ rd) (by mdec) rfl
+  have hp := Prim.incRefN (A := A) (s := { m₄ rd with pend := P }) (by mdec) rfl
     (by unfold RcRange; decide) (cwM ((hW₁ hV).countWordAt rfl) (by mdec))
     (fun _ _ _ => apartM (hW₁ hV) rfl) (by mdec) hI
   have hL : (m₄ rd).L ++ List.replicate (incSkipped (box SD1).1.rc 1) (.skippedInc 0xC0) = L₂ := by
     mdec
   rw [hL] at hp
-  refine .prim ⟨hp, ?_, rfl, ⟨globalCount_of_check (l := lM (-1) SD (-2)) (hl := hB) (L := L₂)
+  refine ⟨hp, ?_, rfl, ⟨globalCount_of_check (l := lM (-1) SD (-2)) (hl := hB) (L := L₂)
     (D := [0x400]) (by mdec), fun c hc => by
       simp only [m₅, List.mem_singleton] at hc; subst hc; exact ⟨40, List.mem_cons_self⟩⟩,
     rfl, rfl, rfl, rfl, rfl⟩
@@ -335,6 +336,12 @@ theorem incS : EnvStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0)
   · subst h; decide
   · have hb : (q == 0xC0) = false := beq_false_of_ne h
     simp [heldOf, hA, hB, List.lookup, h, hb]
+
+/-- **Another thread's increment freezes the child**, the record open
+(`EnvStep.prim`): `LEAN_RC_STICKY_DROP + 1` to `LEAN_RC_STICKY_DROP`. -/
+theorem incS : EnvStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0)
+    (fun q => if q = 0xC0 then 1 else 0) (m₄ rd) (m₅ rd) :=
+  .prim (incPrim hV [])
 
 /-- **The add commits at the frozen count** and closes the record: one
 added, back at `LEAN_RC_STICKY_DROP + 1`. -/

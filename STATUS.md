@@ -4695,7 +4695,10 @@ and its exit are on main.
       `tests/LeanObjectModelTests/DelRecord.lean`, `RecordOKAt` at a cut
       reached by a `SeqRD` prefix with another thread's drop of the
       child between the call's check and commit, and the open release
-      blocking a marking of the child; in review.
+      blocking a marking of the child; and after each half of another
+      thread's increment of the child split at its relaxed test (its
+      passed test, `PendStepX.staleCheck`, then its add's landing,
+      `CheckedLand`), before the call's commit; in review.
     - GETWIN-2 (SC): the call's own get through `lean_st_ref_get`'s
       exchange window (a shared ref, or a stuck unshared one), whose
       increment is checked inside the window.
