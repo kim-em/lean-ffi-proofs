@@ -478,7 +478,7 @@ APART = re.compile(r'\.' + EXT + r'`?\s+\d')
 # the audit cannot read, as is a parenthesized range after a code name
 # (`` `lean_dec_ref` (749-755) ``). (Two digits alone, as in `` `VA_BITS` 48 ``,
 # are not, nor a parenthesized number, a value as in `` `decSplitDigits` (160) ``.)
-BARE = re.compile(r'\blines? \d|`[A-Za-z_][^`\n]*`(?:\s+\d{3,5}\b|[ \t]*\(?[ \t]*\d{1,5}[ \t]*[-\u2013\u2014][ \t]*\d{1,5}\b)')
+BARE = re.compile(r'\blines? \d|`[^`\s][^`\n]*`(?:\s+\d{3,5}\b|[ \t]*\(?[ \t]*\d{1,5}[ \t]*[-\u2013\u2014][ \t]*\d{1,5}\b)')
 
 
 def unread_lines(text, rows):
@@ -1048,18 +1048,21 @@ SITES = {
 
 # A citation's file is the whole run of non-delimiter characters before its
 # `:line`, so `Fake-Big/Div.lean:N` names `Fake-Big/Div.lean`, not
-# `Big/Div.lean`; and every `.lean:`, `.c:`, `.cpp:` or `.h:` followed by a
-# digit must lie in a citation, as must a source file's name followed, within
-# three other characters, by a digit, an `L` and a digit (a permalink's
-# `#L478`) or `line`/`lines` and a digit (`object.cpp (478-483)`,
+# `Big/Div.lean`; and every source file's name (`EXT`) followed by a colon
+# and a digit, with spaces, emphasis or backticks either side of the colon,
+# must lie in a citation, as must one followed, within three other
+# characters, by a digit, an `L` and a digit (a permalink's `#L478`) or
+# `line`/`lines` and a digit (`object.cpp (478-483)`,
 # `` `object.cpp`, line 478 ``) (`LOOSE`), else the audit fails; a range runs
-# to its last digit and is followed by no other range syntax (`-`, an en or em
-# dash, `..`, `:N`, `, N`), so `Div.c:1-2-3` or `Div.c:1..3` is no citation;
+# to its last digit and is followed, after any closing backtick, by no other
+# range syntax (`-`, an en or em dash, `..` or `:` and a digit, spaced or
+# not, or a comma and a digit, past spaces, emphasis or a backtick), so
+# `Div.c:1-2-3`, `Div.c:1..3` or `` `Div.c:1`, `2` `` is no citation;
 # `Div.c: 3` and `` `Div.c`:3 `` are no citation either, and fail as unread.
 NAMECH = r'[^\s`\'"()\[\]{}<>,;:*]'
 CITE = re.compile(r'(?<!' + NAMECH + r')(' + NAMECH + r'+?\.' + EXT + r'):(\d+)(?:-(\d+))?'
-                  r'(?!`?(?:[-\d\u2013\u2014]|\.\.|:\d|[ \t]*,\s*`?\d|[ \t]*(?:[-\u2013\u2014]|\.\.|:)[ \t]*\d))')
-LOOSE = re.compile(r'\.' + EXT + r'\b(?:\?[^\s#`]*)?`?(?:[ \t]*`?[ \t]*:[\s*_`]*|[^\w\n]{0,3})(?:L|lines?\s*)?\d')
+                  r'(?!`?(?:[-\d\u2013\u2014]|\.\.|:\d|[ \t]*,[\s*_`]*\d|[ \t]*(?:[-\u2013\u2014]|\.\.|:)[ \t]*\d))')
+LOOSE = re.compile(r'\.' + EXT + r'(?![A-Za-z0-9])(?:\?[^\s#`]*)?(?:[ \t*_`]*:[\s*_`]*|`?[^\w\n]{0,3})(?:L|lines?\s*)?\d')
 
 
 # Memoized: the self-test checks the same blobs at each mutation.
@@ -1569,6 +1572,14 @@ def self_test(root):
         ('a line range in emphasis after a file', pins0,
          in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, `object.cpp`: **478\u2013483** |'),
          'has a citation the audit cannot read at offset'),
+        ('a file in emphasis before its colon', pins0, in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, **object.cpp**: 478 |'),
+         'has a citation the audit cannot read at offset'),
+        ('a file in underscores before its colon', pins0, in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, _object.cpp_:478 |'),
+         'has a citation the audit cannot read at offset'),
+        ('a range in emphasis after a citation and a comma', pins0,
+         in_row(brow, '| lean.h:375-377 |', '| lean.h:375-377, **999-1000** |'), 'has a citation the audit cannot read at offset'),
+        ('a destructor and a parenthesized range', pins0,
+         in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, `~object_compactor()` (340\u2013348) |'), 'line number and no file'),
         ('a signature and a parenthesized range', pins0,
          in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, `object_compactor::insert_ref()` (340\u2013348) |'),
          'line number and no file'),
