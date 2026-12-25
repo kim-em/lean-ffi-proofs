@@ -27,8 +27,10 @@ import LeanObjectModelTests.DelRecord
 - **The final drop's child inside a deletion** (`Final`): a state in the
   discipline (`Final.disc`) with a deletion at a constructor's second
   field, its first field's slot stale, the child `W` there
-  multi-threaded at count 1, and the queued `Z` after it, its link null
-  (`Final.setLinkZ_at`). `DisciplineS.final_unref` gives `W` no thread's
+  multi-threaded at count 1, and the queued `Z` after it; the bytes
+  follow a pop history, `P` popped with its link naming `Z` and `Z`'s
+  null (`Final.setLinkZ_at_P`, `Final.setLinkZ_at`).
+  `DisciplineS.final_unref` gives `W` no thread's
   reference and the stale entry at it a source (`Final.unref`, the entry
   there); `DisciplineS.finalMT_noStale` gives `W` no stale slot
   (`Final.noStale`); `RunState.Laid.packable_head` at the laid-out state
@@ -158,10 +160,14 @@ def L : List InFlight := [.stale 0x40 0x80]
 
 def V : AllocView := ⟨.ofList l, [], [(0x40, 24), (0x80, 16), (0x100, 16)]⟩
 
-/-- The bytes with `Z`'s worklist link null: the last queued object's
-first six bytes (`LinkAt`), as `DelStepAt.pop` reads them. -/
+/-- The worklist's links (`LinkAt`, the first six bytes of a queued
+object, as `DelStep.pop` reads them). The history: an earlier root,
+freed, queued `Z` then `P`; the pop of `P` read its link, `Z`, which
+`lean_del_core`'s `pop_back` leaves in place; `Z`, the last queued, links
+to null. -/
 def setLinkZ (rd : ByteReader) : ByteReader := fun x =>
-  if 0x100 ≤ x ∧ x < 0x106 then (leBytes 6 0)[x - 0x100]? else rd x
+  if 0x100 ≤ x ∧ x < 0x106 then (leBytes 6 0)[x - 0x100]?
+  else if 0x40 ≤ x ∧ x < 0x46 then (leBytes 6 0x100)[x - 0x40]? else rd x
 
 theorem setLinkZ_at (rd : ByteReader) : LinkAt (setLinkZ rd) 0x100 0 := by
   intro i hi
@@ -170,12 +176,27 @@ theorem setLinkZ_at (rd : ByteReader) : LinkAt (setLinkZ rd) 0x100 0 := by
     Nat.add_sub_cancel_left]
   exact List.getElem?_eq_getElem hi
 
-theorem setLinkZ_writes (rd : ByteReader) : WritesOnly rd (setLinkZ rd) 0x100 6 := by
+theorem setLinkZ_at_P (rd : ByteReader) : LinkAt (setLinkZ rd) 0x40 0x100 := by
+  intro i hi
+  have hi' : i < 6 := by simpa using hi
+  simp only [setLinkZ, show ¬ (0x100 ≤ 0x40 + i ∧ 0x40 + i < 0x106) by omega,
+    show 0x40 ≤ 0x40 + i ∧ 0x40 + i < 0x46 by omega, and_self, ↓reduceIte,
+    Nat.add_sub_cancel_left]
+  exact List.getElem?_eq_getElem hi
+
+theorem setLinkZ_writes (rd : ByteReader) : WritesOnly rd (setLinkZ rd) 0x40 0xC6 := by
   intro x hx
   simp only [setLinkZ]
   split
   · omega
-  · rfl
+  · split
+    · omega
+    · rfl
+
+/-- Outside the two links the bytes are `rd`'s. -/
+theorem setLinkZ_off (rd : ByteReader) {x : Nat} (h : ¬ (0x100 ≤ x ∧ x < 0x106))
+    (h' : ¬ (0x40 ≤ x ∧ x < 0x46)) : setLinkZ rd x = rd x := by
+  simp only [setLinkZ, h, h', ↓reduceIte]
 
 /-- The deletion at `P`'s second field, `Z` (at `0x100`) queued after it,
 the worklist's last object, its link null; `W` (at `0x80`)
@@ -285,12 +306,17 @@ theorem laid (rd : ByteReader) (hV : V.WF A rd) : (sf rd).Laid A (fun _ => 0) :=
   refine ⟨⟨fun a o ha hX => ?_, h2, h3⟩, r1, r2, r3, r4,
     hw.of_agree (setLinkZ_writes rd) (by decide)⟩
   have hne : a ≠ 0x100 := fun e => hX (.inl (by subst e; simp [sf]))
-  have key : ∀ p ∈ l, p.1 ≠ 0x100 → p.1 + p.2.extent ≤ 0x100 := by decide
-  have hk := key (a, o) (mem_of_lookup ha) hne
-  exact (h1 a o ha hX).frame fun x _ hx => setLinkZ_writes rd x (.inl (by simp at hk; omega))
+  have hne' : a ≠ 0x40 := fun e => hX (.inl (by subst e; simp [sf]))
+  have key : ∀ p ∈ l, p.1 ≠ 0x100 → p.1 ≠ 0x40 → 0x46 ≤ p.1 ∧ p.1 + p.2.extent ≤ 0x100 := by
+    decide
+  have hk := key (a, o) (mem_of_lookup ha) hne hne'
+  simp only at hk
+  exact (h1 a o ha hX).frame fun x h1 h2 => setLinkZ_off rd (by omega) (by omega)
 
-/-- The worklist's last object reads as its end, as `pop` asks. -/
-example (rd : ByteReader) : LinkAt (sf rd).g.rd 0x100 0 := setLinkZ_at rd
+/-- The worklist's last object reads as its end, as `pop` asks; the
+popped `P` still names it. -/
+example (rd : ByteReader) : LinkAt (sf rd).g.rd 0x100 0 ∧ LinkAt (sf rd).g.rd 0x40 0x100 :=
+  ⟨setLinkZ_at rd, setLinkZ_at_P rd⟩
 
 /-- **The worklist's head is packable** (`RunState.Laid.packable_head`),
 at the laid-out state. -/

@@ -4712,9 +4712,12 @@ and its exit are on main.
         not the discipline or the ledger bound), with the run's remaining
         owning reach shared and unmarked, so `SeqRD.recordJ_at`'s premise
         and `finalMT`'s unmarkedness hold at every split start and push.
-        Allocator backing at the objects the deletion frees comes from
-        ASSUMED-BACKING's opt-in variant or `AllocBacked` asked at those
-        objects, not from a new premise on `OtherStepT`; the bytes of the
+        Allocator backing at the objects the deletion frees is
+        `AllocBacked` asked at those cuts, or ASSUMED-BACKING's opt-in
+        route, which carries `HeapBacked` across `OtherStepPB` (over
+        `OtherStepP`) and so needs a backing-preservation result for the
+        split rely, `OtherStepT`, before it supplies backing to a `SeqRD`
+        run; not a new premise on `OtherStepT`. The bytes of the
         objects on the deletion list need their own invariant, which
         `RunState.Laid` exempts. What the deletion frees is not fixed at
         the run's start: another thread's release can make a child the
@@ -4723,13 +4726,18 @@ and its exit are on main.
         then queued and freed). Nor is it `DropExhausts` at a later cut's
         heap: that asks the root allocated, which it no longer is once
         freed with objects still queued, and counts slots already dropped.
-        So the bound is per cut over the remaining work: each object the
-        deletion pushes is exhausted by the drops still owed at the cut of
-        the push (the active object's unscanned slots, the queued objects'
-        slots, net of the ledger), and what is owned or funded from
-        outside those there survives; this reuses the chain corollary from
-        GETWIN-2's final_disc slice, in a form over the remaining
-        worklist. Allocator backing is needed at the root at the split
+        So the bound is per push, at its pre-state: the object a push
+        queues is exhausted by the drop the push makes, so an object owned
+        or funded there from outside the drops still owed (the active
+        object's unscanned slots, the queued objects' slots, net of the
+        ledger) is not the one pushed. That is not survival of the rest of
+        the deletion: an object owned by one not yet queued (`C` under `B`
+        while `A` pushes `B`) is freed later by the same deletion. A bound
+        over the whole remaining deletion is a closure that adds what the
+        owed drops can queue, and survival under it holds only while
+        outside ownership does, which other threads' steps can change. This
+        reuses the chain corollary from GETWIN-2's final_disc slice, in a
+        form over the remaining worklist. Allocator backing is needed at the root at the split
         start (`DelStep.start` asks `AllocBacked` there) and at each
         child at its push. Exit: those facts
         at every cut of a `SeqRD` run from a certified opening and an
