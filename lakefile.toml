@@ -44,10 +44,16 @@ leanOptions = { autoImplicit = true, relaxedAutoImplicit = true }
 name = "AxiomCheck"
 srcDir = "tools"
 
+# The compiled-chain check (`tools/ChainCheck.lean`, docs/TRUST.md's gcd
+# row).
+[[lean_lib]]
+name = "ChainCheck"
+srcDir = "tools"
+
 [[lean_lib]]
 name = "Checks"
 srcDir = "checks"
-roots = ["CheckAxioms"]
+roots = ["CheckAxioms", "CheckChain"]
 leanOptions = { warningAsError = false }
 
 # Declarations that the axiom check must reject, and the run that must
