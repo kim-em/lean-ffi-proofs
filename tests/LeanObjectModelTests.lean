@@ -138,6 +138,7 @@ import LeanObjectModelTests.DecNarrowFull
 import LeanObjectModelTests.DecUnshared
 import LeanObjectModelTests.DecTraceKit
 import LeanObjectModelTests.DecWitness
+import LeanObjectModelTests.DecCharged
 import LeanObjectModelTests.GcdProv
 import LeanObjectModelTests.GcdUnshared
 import LeanObjectModelTests.SelectedPrefix

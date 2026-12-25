@@ -8,6 +8,31 @@ import LeanObjectModelTests.RelySteps
 import LeanObjectModelTests.DecTraceKit
 import LeanObjectModelTests.DecWitness
 
+/-!
+# The decimal split path's holders charged, at a reached cut (DEC-PROVENANCE)
+
+`LeanObjectModel/DecCharged.lean`'s provenance on real edges.
+- **The input** `x₄ = 10^4608 - 1`: 240 limbs; the power table reaches
+  `10^4608`, so the top quotient is zero and the tracked call first takes
+  the `.basecaseLt` branch (`skel`). Proved in the kernel; the input was
+  chosen with a Python mirror of `decSkel`, which nothing here relies on.
+- **The segment**: seven own edges of the call's from the real entry
+  (`entry`, `expands`, `disc`), at the persistent reading (`a` at count
+  0, `Q₀ = Q`): the export's retain (`incSkip`), the root accumulator,
+  the zero, the pair `(zero, a)`'s adoption (the call's references to the
+  zero and to `a` consumed into it), the zero's retain (1 to 2, reached
+  through the pair), the remainder's retain and the pair's retirement
+  (its references returned). The raw blocks are the call's tokens at
+  entry, each holding the object it is adopted as.
+- **The provenance**: `DecChargedCuts.of_inv` charges the segment
+  (`chargedA`, `chargedB`). At the pair's adoption the holder list is
+  nonempty and charges the log's one unspent retain (`holderA`); a log
+  without it and one doubled are rejected (`not_chargedA_nil`,
+  `not_chargedA_twice`); at the retirement the slot is back as a direct
+  reference (`handover`). `DecTraceOn.holders_charged` is applied to
+  `tests/LeanObjectModelTests/DecWitness.lean`'s full trace.
+-/
+
 namespace LeanObjectModelTests.DecCharged
 
 open LeanObjectModel LeanObjectModelTests LeanObjectModelTests.GlobalInv
@@ -458,6 +483,287 @@ theorem not_chargedA_twice (W : List Nat) : ∀ log, DecCharged 0x40 (GRunS.endW
   simp only [List.map_append, tempExcess, List.count_append] at e1 e2
   push_cast at e1 e2
   omega
+
+/-! ## Past the pair's adoption: the zero's retain, the remainder's, the pair's retirement -/
+
+theorem rdOf_zero_word (k : Nat) (rc : Int) : BytesAt (rdOf k rc) 0x840 (rcBytes (k : Int)) := by
+  intro i hi
+  have hi' : i < 4 := by simpa [rcBytes, leBytes] using hi
+  have h1 : ¬ (0x40 ≤ 0x840 + i ∧ 0x840 + i < 0x44) := by omega
+  simp only [rdOf, RelySteps.setRcBytes, h1, rdZ,
+    show 0x840 ≤ 0x840 + i ∧ 0x840 + i < 0x844 by omega, and_self, ↓reduceIte,
+    Nat.add_sub_cancel_left]
+  exact List.getElem?_eq_getElem hi
+
+theorem rdOf_zero_writes (k k' : Nat) (rc : Int) : WritesOnly (rdOf k rc) (rdOf k' rc) 0x840 4 :=
+  fun x hx => by
+    have h1 : ¬ (0x840 ≤ x ∧ x < 0x844) := by omega
+    simp only [rdOf, RelySteps.setRcBytes, rdZ, h1, ite_false]
+
+def l5 : List (Nat × Obj) := [(0x880, Pr), (0x840, Zr 2), (0x800, Z)]
+def P5 : RunState := rs 0 0 0 l5 [] b3 2 [] none
+def P6 : RunState := rs 0 1 1 l5 [] b3 2 [] none
+
+/-- The heaps of `l4` and `l5` differ at the zero alone. -/
+theorem heap45 {x : Nat} (h : x ≠ 0x840) : heapOf 0 l5 x = heapOf 0 l4 x := by
+  by_cases h1 : x = 0x40
+  · subst h1; rfl
+  rw [show heapOf 0 l5 x = l5.lookup x from DecTraceKit.heapOf_ne h1,
+    show heapOf 0 l4 x = l4.lookup x from DecTraceKit.heapOf_ne h1]
+  by_cases h2 : x = 0x880
+  · subst h2; rfl
+  simp [l5, l4, l3, List.lookup, beq_false_of_ne h, beq_false_of_ne h2]
+
+theorem heap5 : heapOf 0 l5 = (heapOf 0 l4).setRc 0x840 (incRefN 1 1) := funext fun x => by
+  by_cases h : x = 0x840
+  · subst h; rfl
+  · rw [heap45 h]; simp [LeanHeap.setRc, h]
+
+theorem apartZ : AllocView.CountApart ⟨heapOf 0 l4, [], b3⟩ 0x840 := by
+  refine ⟨fun d od hd hne => ?_, (fun q hq => by cases hq), by decide⟩
+  change DecTraceKit.heapOf aObj 0 l4 d = some od at hd
+  by_cases h1 : d = 0x40
+  · subst h1; cases hd; right; rw [aObj_extent]; decide
+  rw [DecTraceKit.heapOf_ne h1] at hd
+  have hm := mem_of_lookup hd
+  simp only [l4, l3, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm
+  rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · left; decide
+  · exact absurd rfl hne
+  · right; decide
+
+theorem countWordZ : CountWordAt A ⟨heapOf 0 l4, [], b3⟩ (rdOf 1 0) 0x840 :=
+  ⟨Zr 1, rfl, by decide, by unfold RcRange; decide, rdOf_zero_word 1 0, by decide, fun _ => apartZ⟩
+
+theorem incZ : IncRefN 0x840 1 P4.g.V P4.g.rd (.ok (P5.g.V, P5.g.rd)) :=
+  ⟨Zr 1, rfl, by
+      show AllocView.mk (heapOf 0 l5) [] b3 = AllocView.mk ((heapOf 0 l4).setRc 0x840 _) [] b3
+      rw [heap5]; rfl,
+    rdOf_zero_writes 1 2 0, rdOf_zero_word 2 0⟩
+
+theorem inv5 : P5.g.Inv :=
+  ⟨globalCount_of_check (l := (0x40, aObj 0) :: l5)
+    (hl := [(0x40, 0), (0x880, 1), (0x840, 1), (0x800, 1)]) (L := []) (D := []) (by decide +kernel),
+    fun _ h => by cases h⟩
+
+theorem held5 : P5.g.held = fun q => P4.g.held q + single 0x840 q - (fun _ => 0) q :=
+  fun_eq_on [0x40, 0x800, 0x840, 0x880] (by decide) fun q hq => by
+    obtain ⟨e1, e2, e3, e4⟩ := off4 hq
+    rw [single_ne e3]
+    simp [P5, P4, cs, heldOf, h4, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.heldL, l5,
+      List.lookup, beq_false_of_ne e1, beq_false_of_ne e2, beq_false_of_ne e3, beq_false_of_ne e4]
+
+theorem mine5 : P5.mine = fun q => P4.mine q + single 0x840 q - (fun _ => 0) q :=
+  fun_eq_on [0x40, 0x800, 0x840, 0x880] (by decide) fun q hq => by
+    obtain ⟨e1, e2, e3, e4⟩ := off4 hq
+    rw [single_ne e3]
+    simp [P5, P4, cs, heldOf, h4, DecTraceKit.rs, DecTraceKit.heldL, l5,
+      List.lookup, beq_false_of_ne e1, beq_false_of_ne e2, beq_false_of_ne e3, beq_false_of_ne e4]
+
+theorem primZ : EnvPrimX A (fun _ => 0) (single 0x840) P4.g P5.g := by
+  have h := PrimX.incRefN (A := A) (s := P4.g) (a := 0x840) (n := 1) (o := Zr 1)
+    List.not_mem_nil rfl (by unfold RcRange; decide) countWordZ (fun _ _ _ => apartZ) (by decide)
+    (.inr (by decide)) incZ
+  rw [show incSkipped (Zr 1).1.rc 1 = 0 by decide] at h
+  exact ⟨h, held5, rfl, inv5, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- The zero reached through the pair, the call's. -/
+theorem accZ : CallAccessible hfP P4 0x840 :=
+  .edge (y := 0x880) (o := Pr) (.root (.inl (by decide))) rfl (by decide) trivial
+
+def cu5 : DecCursor := cu 5 (some 0x800) (some (.live .basecaseLt 0x880 0x840)) (some 0x840)
+def cu6 : DecCursor := cu 6 (some 0x800) (some (.live .basecaseLt 0x880 0x840)) (some 0x840)
+def cuB : DecCursor := cu 7 (some 0x800) (some (.retired .basecaseLt 0x880 24)) (some 0x840)
+
+theorem roles_live {k : Nat} :
+    DecRoles 0x40 (cu k (some 0x800) (some (.live .basecaseLt 0x880 0x840)) (some 0x840)) :=
+  ⟨by simp only [cu, DecCursor.addrs, DecCursor.liveAddrs, Option.toList]; decide,
+    by simp only [cu, DecCursor.addrs, DecCursor.liveAddrs, Option.toList]; decide,
+    fun _ _ e => by cases e; rfl⟩
+
+theorem retiredKept_live {k : Nat} {s s' : RunState} :
+    DecRetiredKept (cu k (some 0x800) (some (.live .basecaseLt 0x880 0x840)) (some 0x840)) s s' :=
+  fun _ _ _ e => by cases e
+
+theorem e5 :
+    DecOwnE A [] Qa Qa 0 0x40 hfP [] (.idle, cuA) (fun _ => 0) (single 0x840) P4 P5 (.idle, cu5) :=
+  ⟨.inl ⟨rfl, rfl, .prim primZ (fun x _ hQ _ _ => by subst hQ; rfl) (fun _ => Nat.zero_le _) mine5
+      (fun x hx => by
+        by_cases e : x = 0x840
+        · subst e; exact .inr accZ
+        · rcases hx with hx | hx
+          · exact absurd (heap45 e) hx
+          · rw [single_ne e] at hx; exact absurd hx (Nat.lt_irrefl 0))
+      rfl rfl (GState.callIdle_nil rfl)⟩,
+    roles_live,
+    .inl ⟨.zeroInc, rfl, rfl, rfl, rfl, rfl, rfl, rfl, retiredKept_live,
+      0x840, Zr 1, rfl, by decide,
+      fun b hb hn => by
+        have : b = 0x40 ∨ b = 0x800 ∨ b = 0x880 := by
+          revert hb hn; simp [cuA, cu, DecCursor.liveAddrs]; omega
+        rcases this with rfl | rfl | rfl
+        · exact ⟨rfl, rfl, rfl, by decide, by decide,
+            fun o ho x _ h2 => by
+              change heapOf 0 l4 0x40 = some o at ho; cases ho
+              rw [aObj_extent] at h2
+              show rdOf 2 0 x = rdOf 1 0 x
+              exact rdOf_low (by omega), rfl⟩
+        · exact ⟨rfl, rfl, rfl, by decide, by decide,
+            fun o ho x h1 h2 => by
+              change heapOf 0 l4 0x800 = some o at ho; cases ho
+              have : Z.extent = 24 := rfl
+              show rdOf 2 0 x = rdOf 1 0 x
+              rw [rdOf_eq (by omega) (by omega), rdOf_eq (by omega) (by omega)], rfl⟩
+        · exact ⟨rfl, rfl, rfl, by decide, by decide,
+            fun o ho x h1 h2 => by
+              change heapOf 0 l4 0x880 = some o at ho; cases ho
+              have : Pr.extent = 24 := rfl
+              show rdOf 2 0 x = rdOf 1 0 x
+              rw [rdOf_eq (by omega) (by omega), rdOf_eq (by omega) (by omega)], rfl⟩,
+      fun _ => rfl, fun _ => rfl, primZ, rfl, rfl, incZ⟩⟩
+
+theorem invP6 : (gs 0 (0 + 1) l5 [] b3 2 []).Inv :=
+  ⟨globalCount_of_check (l := (0x40, aObj 0) :: l5)
+    (hl := [(0x40, 1), (0x880, 1), (0x840, 1), (0x800, 1)]) (L := []) (D := []) (by decide +kernel),
+    fun _ h => by cases h⟩
+
+theorem e6 :
+    DecOwnE A [] Qa Qa 0 0x40 hfP [] (.idle, cu5) (fun _ => 0) (single 0x40) P5 P6 (.idle, cu6) :=
+  have hp := DecTraceKit.retain_prim argW (rc₀ := 0) (rc₁ := 0) (k := 0) (pre := 2) (l := l5)
+    (R := []) (B := b3) (fun _ => DecTraceKit.countApart (by decide) (by simp) (by decide))
+    (by unfold RcRange; decide) (by decide) (by decide) (by decide) invP6
+  ⟨.inl ⟨rfl, rfl, DecTraceKit.retain_own argW (ma := 0) hp (fun _ _ h => absurd h (by decide))
+      (.inr rfl)⟩,
+    roles_live,
+    .inl ⟨.incSkip, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => rfl, hp,
+      ⟨aObj 0, DecTraceKit.heapOf_a 0 l5, .inl rfl⟩,
+      DecTraceKit.rcUpdate argW (f := fun rc => incRefN rc 1) (l := l5) (R := []) (B := b3)
+        (pre := 2) (by decide)⟩⟩
+
+def l7 : List (Nat × Obj) := [(0x840, Zr 2), (0x800, Z)]
+def h7 : List (Nat × Nat) := [(0x40, 2), (0x880, 0), (0x840, 2), (0x800, 1)]
+def P7 : RunState := cs l7 h7 h7 [(0x880, 24)] b2 2
+
+theorem heap7 : heapOf 0 l7 = (heapOf 0 l5).erase 0x880 := funext fun x => by
+  by_cases h : x = 0x880
+  · subst h; rfl
+  · simp only [LeanHeap.erase, h, ite_false]
+    by_cases h1 : x = 0x40
+    · subst h1; rfl
+    rw [show heapOf 0 l7 x = l7.lookup x from DecTraceKit.heapOf_ne h1,
+      show heapOf 0 l5 x = l5.lookup x from DecTraceKit.heapOf_ne h1]
+    simp [l7, l5, List.lookup, beq_false_of_ne h]
+
+theorem held7 : heldOf h7 = fun q => DecTraceKit.heldL 1 l5 q + Pr.2.refs.count q - single 0x880 q :=
+  fun_eq_on [0x40, 0x800, 0x840, 0x880] (by decide) fun q hq => by
+    obtain ⟨e1, e2, e3, e4⟩ := off4 hq
+    rw [count_Pr_off e1 e3, single_ne e4]
+    simp [heldOf, h7, DecTraceKit.heldL, l5, List.lookup, beq_false_of_ne e1, beq_false_of_ne e2,
+      beq_false_of_ne e3, beq_false_of_ne e4]
+
+theorem mine7 : heldOf h7 = fun q => P6.mine q + Pr.2.refs.count q - single 0x880 q :=
+  fun_eq_on [0x40, 0x800, 0x840, 0x880] (by decide) fun q hq => by
+    obtain ⟨e1, e2, e3, e4⟩ := off4 hq
+    rw [count_Pr_off e1 e3, single_ne e4]
+    simp [heldOf, h7, P6, DecTraceKit.rs, DecTraceKit.heldL, l5, List.lookup, beq_false_of_ne e1,
+      beq_false_of_ne e2, beq_false_of_ne e3, beq_false_of_ne e4]
+
+theorem retire7 : AllocStep A (single 0x880) (fun q => Pr.2.refs.count q) P6.g P7.g :=
+  .retire rfl rfl (by decide) (by decide) (StaleOnly.nil _) (fun _ h => by cases h)
+    (by
+      show AllocView.mk (heapOf 0 l7) [(0x880, 24)] b2 =
+        AllocView.mk ((heapOf 0 l5).erase 0x880) ((0x880, 24) :: []) (b3.filter fun b => b.1 ≠ 0x880)
+      rw [heap7]; rfl)
+    rfl held7 rfl rfl rfl rfl rfl
+    ((objAt_S (q := (0x880, Pr)) (by simp [Lall]) (by decide) (by decide)).frame fun x hx _ =>
+      rdOf_eq (by omega) (by omega))
+
+theorem e7 :
+    DecOwnE A [] Qa Qa 0 0x40 hfP [] (.idle, cu6) (single 0x880) (fun q => Pr.2.refs.count q) P6 P7
+      (.idle, cuB) :=
+  ⟨.inl ⟨rfl, rfl, .alloc retire7
+      (fun q => by
+        by_cases e : q = 0x880
+        · subst e; decide
+        · rw [single_ne e]; exact Nat.zero_le _)
+      mine7
+      (fun b hb _ => by simp [P6, DecTraceKit.rs, DecTraceKit.gs] at hb)
+      (funext fun b => propext (by simp [P6, P7, cs, DecTraceKit.rs, DecTraceKit.gs]))
+      rfl
+      (fun x o hx hx' => by
+        change heapOf 0 l7 x = some o at hx'
+        change heapOf 0 l5 x = none at hx
+        rw [heap7] at hx'
+        simp only [LeanHeap.erase] at hx'
+        split at hx'
+        · cases hx'
+        · rw [hx] at hx'; cases hx')
+      (fun x _ hQ _ _ => by subst hQ; rfl)
+      rfl (GState.callIdle_nil rfl) rfl⟩,
+    roles_live,
+    .inl ⟨.retirePair, rfl, rfl, rfl, rfl, rfl, rfl, retire7,
+      .basecaseLt, 0x880, 0x840, Pr, rfl, rfl, by decide, rfl, rfl, rfl, rfl, List.mem_cons_self,
+      fun b hb hn => by
+        have : b = 0x800 := by revert hb hn; simp [cu6, cu, DecCursor.liveAddrs, DecPairSite.fields]; omega
+        subst this
+        exact ⟨single_ne (by decide), by decide, rfl, by decide, by decide, fun _ _ _ _ _ => rfl, rfl⟩⟩⟩
+
+def tr7 : List RunStep :=
+  tr4 ++ [⟨true, fun _ => 0, single 0x840, P5⟩, ⟨true, fun _ => 0, single 0x40, P6⟩,
+    ⟨true, single 0x880, fun q => Pr.2.refs.count q, P7⟩]
+
+theorem seg7 :
+    GRunS.SeqOn A [] (PhaseR × DecCursor) (DecOwnE A [] Qa Qa 0 0x40 hfP) (DecEnvE 0) Qa
+      (fun _ => False) 0 hfP [] (.idle, DecCursor.start wordC) P0 tr7 (.idle, cuB) := by
+  refine .own e1 (DecTraceKit.gChk fun b => DecTraceKit.nochk_nil 0 b) (DecTraceKit.gWnil rfl)
+    (DecTraceKit.gSlot fun b => DecTraceKit.nochk_nil 0 b) ?_
+  refine .own e2 (DecTraceKit.gChk fun b => DecTraceKit.nochk_nil 0 b) (DecTraceKit.gWnil rfl)
+    (DecTraceKit.gSlot fun b => DecTraceKit.nochk_nil 0 b) ?_
+  refine .own e3 (DecTraceKit.gChk fun b => DecTraceKit.nochk_nil 0 b) (DecTraceKit.gWnil rfl)
+    (DecTraceKit.gSlot fun b => DecTraceKit.nochk_nil 0 b) ?_
+  refine .own e4 (DecTraceKit.gChk fun b => DecTraceKit.nochk_nil 0 b) (DecTraceKit.gWnil rfl)
+    (DecTraceKit.gSlot fun b => DecTraceKit.nochk_nil 0 b) ?_
+  refine .own e5 (DecTraceKit.gChk fun b => DecTraceKit.nochk_nil 0 b) (DecTraceKit.gWnil rfl)
+    (DecTraceKit.gSlot fun b => DecTraceKit.nochk_nil 0 b) ?_
+  refine .own e6 (DecTraceKit.gChk fun b => DecTraceKit.nochk_nil 0 b) (DecTraceKit.gWnil rfl)
+    (DecTraceKit.gSlot fun b => DecTraceKit.nochk_nil 0 b) ?_
+  refine .own e7 (DecTraceKit.gChk fun b => DecTraceKit.nochk_nil 0 b) (DecTraceKit.gWnil rfl)
+    (DecTraceKit.gSlot fun b => DecTraceKit.nochk_nil 0 b) ?_
+  exact .done _ _ _
+
+/-- The charged spine through the pair's retirement, and the provenance at its end. -/
+theorem chargedB : ∃ log,
+    GRunS.SeqOn A [] (PhaseR × DecCursor × List TempEv) (DecChargedOwnE A [] Qa 0 hfP 0x40)
+      (DecChargedEnvE 0 0x40) Qa (fun _ => False) 0 hfP [] (.idle, DecCursor.start wordC, []) P0 tr7
+      (.idle, cuB, log) ∧
+    DecCharged 0x40 (GRunS.endW [] P0 tr7) (.idle, cuB, log) P7 := by
+  obtain ⟨hI₀, hT₀⟩ := DecInv.start (Q := Qa) (hf := hfP) entry expands disc rfl
+  have hG₀ : TempRunOn.Good Qa (fun _ => False) hfP 0x40 scalarInv [] P0
+      (decTemp 0x40 (DecCursor.start wordC) P0) [] := by
+    rw [hT₀]
+    exact TempRunOn.Good.start disc ((scalarFill_ok (A := A) (Ψ := []) (Q₀ := Qa) (tid := 0)
+      (Φ := PhaseR) (relOf := relOfR)).init disc)
+  obtain ⟨log, hc, -, hGe⟩ := DecChargedCuts.of_inv (A := A) (Ψ := []) (Q := Qa) (tid := 0)
+    (hf := hfP) rfl seg7 [] hI₀ hG₀
+  simp only [List.nil_append] at hc hGe
+  exact ⟨log, hc, DecCharged.of_good hGe⟩
+
+/-- **The handover**: from the pair's adoption to its retirement the holder's slot naming `a`
+comes back to the call as a direct reference, and the remainder's retain adds one more; the
+log's excess follows, two unspent retains for two direct references and no holder. -/
+theorem handover : ∃ logA logB,
+    DecCharged 0x40 (GRunS.endW [] P0 tr4) (.idle, cuA, logA) P4 ∧
+    DecCharged 0x40 (GRunS.endW [] P0 tr7) (.idle, cuB, logB) P7 ∧
+    edgesFrom P4.g.V.heap (decPairS cuA) 0x40 = 1 ∧ P4.mine 0x40 = 0 ∧
+    decPairS cuB = [] ∧ P7.mine 0x40 = 2 ∧
+    tempExcess (logA.map TempEv.kind) = 1 ∧ tempExcess (logB.map TempEv.kind) = 2 := by
+  obtain ⟨logA, hA, -, -, hxA⟩ := holderA
+  obtain ⟨logB, -, hB⟩ := chargedB
+  have e := hB.1
+  have h2 : P7.mine 0x40 = 2 := rfl
+  have h0 : decPairS cuB = [] := rfl
+  rw [h0, h2, edgesFrom_nil] at e
+  exact ⟨logA, logB, hA, hB, edgesA, rfl, rfl, rfl, hxA, by rw [← e]; rfl⟩
 
 /-! ## The full witness's trace, charged -/
 

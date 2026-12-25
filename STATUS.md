@@ -5401,7 +5401,7 @@ and its exit are on main.
     (`TempRunOn.scalarFill`, tested on a concrete fill as a closed run).
     Not yet: OP3-5-WRITERS (the excluded calls embedded, closing
     TEMPRUNS-WRITERS), RELAXRF-DROP and OP3-5-DEL.
-- TEMPRUNS-WRITERS (owner: Interference). `TempRunS` attributes the call
+- TEMPRUNS-WRITERS (done; owner: Interference). `TempRunS` attributes the call
   no writer (`cw = ⊥`), so a big-number call that runs one is outside it.
   A writer, as `cw` tracks it, is an edge writer's record
   (`PendingOp.writer`; OwnStepS.lean:122-126, 195-233), opened only by
@@ -5518,9 +5518,9 @@ and its exit are on main.
   reading is RELAXRF-DROP's); an entry reading `a` as lent is
   TEMPRUN-UNSHARED's (done, below: from a positive count within
   `TempSafeRc`, the sign, also among other threads' steps, and the ledger at `a` kept for a sequential run), the cold `lean_obj_once` path DEC-RENDER-COLD's
-  (below). TEMPRUNS-WRITERS stays open: the gcd call's lent reading is
-  GCD-UNSHARED's (done, below), and the decimal path's ownership
-  provenance is DEC-PROVENANCE's (below); it closes when that is done.
+  (below). The gcd call's lent reading is GCD-UNSHARED's (done, below),
+  and the decimal path's ownership provenance DEC-PROVENANCE's (done,
+  below), with which TEMPRUNS-WRITERS closes.
   Done inside OP3-5-WRITERS-GCD (owner: Interference): `lean_nat_gcd`'s
   loop on a tracked heap operand `t`. `LeanObjectModel/GcdGrammar.lean`
   (trusted) reads the call as a trace, `GcdTraceOn`, on one
@@ -5556,7 +5556,7 @@ and its exit are on main.
   `tests/LeanObjectModelTests/GcdProv.lean`). The loop body and the exit
   await a full-trace witness. The lent reading is GCD-UNSHARED's
   (done, below).
-  Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
+  TEMPRUNS-WRITERS closes with DEC-PROVENANCE (done, below).
 - TEMPRUN-UNSHARED (done; owner: Interference). `DecTraceOn.embed_disc`,
   `DecTraceOn.embed` and `DecTraceOn.sign` are stated at `Q₀ = Q`. The
   split path from a positive-count, unshared entry, at which the call's
@@ -5703,7 +5703,7 @@ and its exit are on main.
   change: the tracked `.chunksLoop` leaf is reachable only where
   (n+3)·8 > 2^60, the top guard's byte margin; below it the tracked
   chain ends at a nonzero quotient.
-- DEC-PROVENANCE (owner: SC). The ownership provenance for the decimal
+- DEC-PROVENANCE (done; owner: HKEEP). The ownership provenance for the decimal
   split path's embedding. `DecTraceOn.embed_disc` concludes only that
   the run embeds (`∃ log, DecEmbedded …`); it does not state where the
   references to `a` in the call's holders come from. docs/TRUST.md's
@@ -5724,6 +5724,43 @@ and its exit are on main.
   (`DecReturn`), with no retained reference to `a`, so there is no
   heap result to keep outside the holders. Taken up after OP3-5-WRITERS-GCD's `holders_charged`, reusing
   that proof's shape.
+  Done in `LeanObjectModel/DecCharged.lean` (not trusted).
+  `DecTraceOn.holders_charged`, from `DecTraceOn.embed_disc`'s premises,
+  gives a log whose embedding holds (`DecEmbedded`), the provenance at
+  the start, and a charged spine (`DecChargedCuts`) carrying it at both
+  ends of every edge. At every cut the call's references to `a`, direct
+  and in the cursor's live pair (`decPairS`, each slot counted), are the
+  matched log's unspent retains (`tempExcess`); no prefix of the log
+  spends more than it took; and the holder is a distinct holder, not
+  `a`, off the writer index (`DecCharged`). A live pair holding `a`
+  beside its mate charges one unspent retain beyond the direct
+  references (`DecCharged.holder_pos`). Every direct reference of the
+  call's to `a` is a temporary (the accounting's count is `mine a`), so
+  there is no spare clause. Scope: `Q₀ = Q`. The `TempRunOn` row of
+  docs/TRUST.md makes the provenance an obligation: "that the surveyed
+  calls' embeddings attribute all-temporary (an ownership-provenance
+  invariant) is an obligation of TEMPRUNS-WRITERS' exit condition". The
+  labelled run it constrains exists only for a tracked argument that is
+  not lent (`Q₀ a`): `TempRunOn.prefix` needs `Q₀ a`, and the lent
+  results (`LeanObjectModel/DecUnshared.lean`) build no `TempRunOn` run.
+  Tests (`tests/LeanObjectModelTests/DecCharged.lean`), at `x₄ =
+  10^4608 - 1` (240 limbs; the power table reaches `10^4608`, so the top
+  quotient is zero and the tracked call takes the `.basecaseLt` branch
+  first; limbs, skeleton and bytes in the kernel; the input was chosen
+  with a Python mirror of `decSkel`, which nothing relies on): seven real
+  own edges from the entry, charged through `DecChargedCuts.of_inv`.
+  They are the export's retain (a skip at count 0), the root
+  accumulator, the zero, the pair `(zero, a)`'s adoption, the zero's
+  retain (1 to 2), the remainder's retain and the pair's retirement.
+  At the adoption the call holds no direct reference to `a`, the pair's
+  slot is the stock and the log's excess is 1 (`holderA`), and an
+  under-charged and an over-charged log are rejected there
+  (`not_chargedA_nil`, `not_chargedA_twice`). At the retirement the slot
+  is back as a direct reference: two direct references, no holder,
+  excess 2 (`handover`). `holders_charged` is also applied to
+  DEC-TRACE-WITNESS's full trace. DecWitness's state helpers moved into
+  `tests/LeanObjectModelTests/DecTraceKit.lean`, generalised over `a`'s
+  object and reader, with DecWitness's theorem statements unchanged.
 - DEC-RENDER-COLD (owner: Interference). `DecTraceOn` reads the warm
   path: `Nat.reprFast`'s lazy globals initialized (its once cells,
   Repr.c:1867-1883). Each once cell is cold until its first use: a call
