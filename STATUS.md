@@ -4932,7 +4932,8 @@ and its exit are on main.
   allocator memory, lean.h:834, 881, 1003, 1049, 1260, 1581; `m_rc = 0` off
   the heap, lean.h:844-857), and excludes views without an allocator
   record (`AllocView.ofHeap` fixtures) and FFI code writing a counted header
-  on storage of its own (handed to lean-c-ffi-proofs by Kim's ruling).
+  on storage of its own (the handoff of this obligation to
+  lean-c-ffi-proofs is pending Kim's ruling).
   IRUN-BUILD-1 states its restarts over `OtherStepPB` and carries the seed.
   The `GRunS.SeqOn` environment, `OtherStepT` (over `EnvStepX`, whose
   `assumed` arm is `EnvStepP.assumed`'s), carries no `BackingKept`, by an
