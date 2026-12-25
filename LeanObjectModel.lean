@@ -126,6 +126,7 @@ public import LeanObjectModel.OwnRel
 public import LeanObjectModel.IRunBuildSlow
 public import LeanObjectModel.OwnRelDisc
 public import LeanObjectModel.SeqR
+public import LeanObjectModel.OwnDel
 public import LeanObjectModel.ActorWitness
 public import LeanObjectModel.EpisodeReplay
 public import LeanObjectModel.TempRunOn

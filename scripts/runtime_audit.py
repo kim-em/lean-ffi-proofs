@@ -2,13 +2,14 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 """The runtime source audit of the trusted sources (`GRAMMARS`): the decimal split path's grammar,
-gcd's, and the target-platform row of docs/TRUST.md.
+gcd's, the deletion loop's labelled steps, and the target-platform row of docs/TRUST.md.
 
 Usage: python3 -I scripts/runtime_audit.py [ROOT]
        python3 -I scripts/runtime_audit.py --self-test [ROOT]
 
-LeanObjectModel/DecGrammar.lean and LeanObjectModel/GcdGrammar.lean are
-trusted readings of the runtime's decimal printing and `lean_nat_gcd`
+LeanObjectModel/DecGrammar.lean, LeanObjectModel/GcdGrammar.lean and
+LeanObjectModel/OwnDel.lean are trusted readings of the runtime's decimal
+printing, `lean_nat_gcd` and `lean_dec_ref_cold`'s deletion loop
 (docs/TRUST.md), and the target-platform row of docs/TRUST.md the premise
 that the target is little-endian LP64 (the row read alone: `trust_row`).
 A grammar's docstrings cite the runtime source by `file:line` or
@@ -36,7 +37,7 @@ closed:
 - an origin `toolchain-lean` row's lines equal the installed toolchain's
   copy (`lean --print-prefix`): its Lean sources and `lean.h`;
 - the grammars' prefixes are distinct, and each site belongs to one
-  grammar (its prefix, `dec.`, `plat.` or `gcd.`); every `.lean:`, `.c:`, `.cpp:` or `.h:`
+  grammar (its prefix, `dec.`, `plat.`, `gcd.` or `del.`); every `.lean:`, `.c:`, `.cpp:` or `.h:`
   and a digit (or a space and a digit) in a grammar is in a citation the
   audit reads, its file the whole name before the `:`, its range ending
   with no other range syntax after it; every citation is a forward range and
@@ -65,6 +66,7 @@ GRAMMARS = (
     ('dec', 'LeanObjectModel/DecGrammar.lean', 'the decimal grammar'),
     ('plat', (TRUST, PLATFORM_CELL), 'the target-platform row'),
     ('gcd', 'LeanObjectModel/GcdGrammar.lean', 'the gcd grammar'),
+    ('del', 'LeanObjectModel/OwnDel.lean', 'the deletion steps'),
 )
 GRAMMAR = GRAMMARS[0][1]
 PINS = 'scripts/runtime_audit.pins'
@@ -351,6 +353,15 @@ SITES = {
     'gcd.zeroAlloc': 'GcdActOp.adoptLtZero',
     'gcd.copySlice': 'GcdPrivForm (the copy)',
     'gcd.extractEmpty': 'GcdPrivForm (the persistent empty destination)',
+    'del.decRefCold': 'DelStepAt (the loop), DelsEdit.cursor (the local worklist)',
+    'del.delCore': 'DelStepAt (the scan and free)',
+    'del.delCoreOther': 'DelStepAt (the other kinds\' dispatch)',
+    'del.dec': 'DelChildObs, DelStepAt (the child arms)',
+    'del.pushBack': 'DelStepAt.finalST, DelStepAt.finalMT',
+    'del.setNext': 'DelStepAt.finalST, DelStepAt.finalMT',
+    'del.getRc': 'DelChildObs (the read)',
+    'del.subRc': 'DelStepAt.plainLive',
+    'del.neverFreed': 'DelStepAt.skip',
 }
 
 # A citation's file is the whole run of non-delimiter characters before its
