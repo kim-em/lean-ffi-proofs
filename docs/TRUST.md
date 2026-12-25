@@ -410,7 +410,7 @@ OPSPLIT 3's relations restate legacy ones of `LeanObjectModel/RelySteps.lean` ar
   (`f.match_1`, which Lean may reuse for a later definition) is checked
   through what it uses, and each member of a mutual block (but a
   `Decidable` instance) uses the others. A trusted instance of a
-  Prop-valued class (a scoped one included) is checked through its type,
+  Prop-valued class (a scoped or local one included) is checked through its type,
   and a shared worker a `Decidable` instance owns is followed to what it
   uses when an ordinary definition uses it. A constant belongs to the
   declaration that owns it by file and name (an anonymous instance, and

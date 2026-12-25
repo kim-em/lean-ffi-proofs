@@ -66,14 +66,18 @@ for e in "R$t$p.InValue$t$p.Used" "R$t$p.InType$t$p.Used" "R$t$p.InProp$t$p.Used
   "C$t$p.Holder.mk${t}probe/TrustDepsProbe.lean$t$holder${t}ctor$t$p.Holder" \
   "I$t$p.decP${t}Decidable$t$p.P" "I$t$p.beqHolder${t}BEq$t$p.Holder" \
   "I$t$p.instDecidableEqColor${t}DecidableEq$t$p.Color" "R$t$p.HelpMut$t$p.DecMut" \
-  "R$t$p.posUsed$t$p.Used" "R$t$p.posUsed$t$p.PosC" "R$t$p.Scoped.scopedPos$t$p.Used"; do
+  "R$t$p.posUsed$t$p.Used" "R$t$p.posUsed$t$p.PosC" "R$t$p.Scoped.scopedPos$t$p.Used" \
+  "R$t$p.HelpWf$t$p.DecWf._mutual" "R$t$p.DecWf._mutual$t$p.Used" "R$t$p.locPos$t$p.Used"; do
   grep -qxF "$e" "$dep_tmp/probe.txt" || dep_fail "self-test: the dependency dump lacks the line $e"
 done
 for e in "$p.decP:decidable" "$p.instDecidableEqColor:decidable" "$p.beqHolder:def" "$p.ViaMatch.match_1:matcher" \
-  "$p.InProof:def" "$p.DecMut:decidable" "$p.posUsed:propinst" "$p.Scoped.scopedPos:propinst"; do
+  "$p.InProof:def" "$p.DecMut:decidable" "$p.posUsed:propinst" "$p.Scoped.scopedPos:propinst" \
+  "$p.DecWf._mutual:def" "$p.locPos:propinst"; do
   grep -qP "^C\t\Q${e%:*}\E\t[^\t]*\t[^\t]*\t${e##*:}\t" "$dep_tmp/probe.txt" ||
     dep_fail "self-test: the dependency dump does not give ${e%:*} the kind ${e##*:}"
 done
+grep -qP "^C\t\Q$p.DecWf._mutual\E\t.*\tdef\t\Q$p.DecWf\E$" "$dep_tmp/probe.txt" ||
+  dep_fail "self-test: the dependency dump does not give $p.DecWf._mutual the owner $p.DecWf"
 # uses the dump must not hold: a proof's, a Decidable instance's value's and its mutual sibling's
 for e in "^R$t$p.InProof$t" "^R$t$p.decP$t$p.Used$" "^R$t$p.DecMut$t$p.HelpMut$"; do
   st=0; grep -q "$e" "$dep_tmp/probe.txt" || st=$?

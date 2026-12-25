@@ -36,7 +36,10 @@ an earlier definition `f`, so a definition that uses it need not use `f`;
 the check follows what the matcher uses instead.
 
 Every namespace's scoped declarations are activated first, so that a
-`scoped instance` is recognized as an instance. For every instance, a line
+`scoped instance` is recognized as an instance; a `local instance` is in no
+imported table, so it has no `I` line (an anonymous one is then matched to
+no declaration, and the check fails), and a Prop-valued one is told by its
+type's class instead. For every instance, a line
 `I name class type`: its class and the head of
 its class's first explicit argument (`-` if that is not a constant), which
 name a derived instance (`deriving instance C for T`) the source does not.
@@ -152,8 +155,15 @@ def run (also : List String) : MetaM Unit := do
     let dec ← match ci with
       | .defnInfo d => isDecidableType d.type
       | _ => pure false
-    -- an instance of a Prop-valued class is a theorem, whose stated type is still checked
-    let propInst := ci matches .thmInfo _ && isInstanceCore env n
+    -- an instance of a Prop-valued class is a theorem, whose stated type is still checked;
+    -- told by its type's class, so that a `local instance` (in no imported table) counts too
+    let propInst ← match ci with
+      | .thmInfo d => do
+        if isInstanceCore env n then pure true else
+        try forallTelescope d.type fun _ b =>
+            pure (b.getAppFn.constName?.any (isClass env))
+        catch _ => pure false
+      | _ => pure false
     let kind := if dec then "decidable" else if isMatcherCore env n then "matcher"
       else if propInst then "propinst" else kindOf ci
     IO.println s!"C\t{n}\t{file}\t{line}\t{kind}\t{o}"

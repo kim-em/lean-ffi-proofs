@@ -80,12 +80,33 @@ def HelpMut : Nat → Bool
     | isFalse _ => false
 end
 
+mutual
+/-- The same by well-founded recursion, which Lean compiles to one shared
+worker (`DecWf._mutual`) that `DecWf` owns and `HelpWf` uses. -/
+def DecWf : (n : Nat) → Decidable (n = n)
+  | 0 => isTrue rfl
+  | n + 1 => if HelpWf n then isTrue rfl else isTrue rfl
+termination_by n => n
+/-- The ordinary member, using `Used`. -/
+def HelpWf : Nat → Bool
+  | 0 => Used == 1
+  | n + 1 => match DecWf n with
+    | isTrue _ => true
+    | isFalse _ => false
+termination_by n => n
+end
+
 /-- A Prop-valued class, whose instances are theorems to Lean. -/
 class PosC (n : Nat) : Prop where
   pos : 0 < n
 
 /-- An instance of it, whose type uses `Used`. -/
 instance posUsed : PosC Used := ⟨by decide⟩
+
+section
+/-- A local instance, in no imported instance table. -/
+local instance locPos : PosC (Used + 2) := ⟨by decide⟩
+end
 
 namespace Scoped
 

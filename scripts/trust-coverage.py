@@ -799,8 +799,16 @@ def dep_report(decls, trust, owners, uses, insts=None, owner_of=None):
             found.add((rel(insts[c][0]), rel(insts[c][1])))
     # and what those own (a generated inductive's constructors)
     gen = {c for c in owners if of[c] is None and (c in named or owner_of.get(c) in named)}
+    untrusted_match = {}
+    for c, i in of.items():
+        if i is not None and not res[i][1] and c in insts:
+            untrusted_match.setdefault((rel(insts[c][0]), rel(insts[c][1])), shown_decl(i))
     for cls, ty in sorted(trust.derived - found):
-        bad.append(f"docs/TRUST.md: `deriving instance {cls} for {ty}` names no instance of the dependency dump")
+        if (cls, ty) in untrusted_match:
+            bad.append(f"docs/TRUST.md: `deriving instance {cls} for {ty}` is matched only by an untrusted "
+                       f"instance, {untrusted_match[(cls, ty)]}")
+        else:
+            bad.append(f"docs/TRUST.md: `deriving instance {cls} for {ty}` names no instance of the dependency dump")
     def where(c):
         if of[c] is not None:
             return shown_decl(of[c])
@@ -851,11 +859,11 @@ def deps_self_test(root, path):
         sys.exit("trust-coverage deps self-test: the tree itself fails")
     res = classify(decls, trust)
     key = lambda d: (d[0].replace(os.sep, "/"), d[1])
-    const = {rel(c): c for c in owners if owner_of.get(c) == c}
-    ordinary = lambda d: d[3] in const and owners[const[d[3]]][1] == "def"
+    const = {(owners[c][0][0], rel(c)): c for c in owners if owner_of.get(c) == c}
+    ordinary = lambda d: (key(d)[0], d[3]) in const and owners[const[(key(d)[0], d[3])]][1] == "def"
     tdef = next(d for d, t, _ in res if t and d[2] == "def" and ordinary(d))
     udef = next(d for d, t, _ in res if not t and d[2] == "def" and not is_port(d[0]) and ordinary(d))
-    tname, uname = const[tdef[3]], const[udef[3]]
+    tname, uname = const[(key(tdef)[0], tdef[3])], const[(key(udef)[0], udef[3])]
     fails = []
 
     def planted(consts=(), edges=(), drop=None, derived=(), names=(), moved=None, extra=()):
@@ -879,7 +887,7 @@ def deps_self_test(root, path):
         t2.names |= set(names)
         d2 = list(decls) + list(extra)
         if moved:
-            d2 = [(f, ln + moved[1], kw, n) if n == moved[0] else (f, ln, kw, n) for f, ln, kw, n in decls]
+            d2 = [(f, ln + moved[1], kw, n) if n == moved[0] else (f, ln, kw, n) for f, ln, kw, n in d2]
         return dep_report(d2, t2, o, u, i, oo)
 
     def expect(what, rep, needle):
@@ -971,7 +979,7 @@ def deps_self_test(root, path):
     expect("a derived row satisfied by an untrusted scanned instance",
            planted([("Planted.instU", owners[uname][0], "def", ("Planted.C", "Planted.T"), uname)],
                    derived=[("Planted.C", "Planted.T")]),
-           lambda b: "deriving instance Planted.C for Planted.T" in b)
+           lambda b: "deriving instance Planted.C for Planted.T" in b and "only by an untrusted" in b)
     # a trusted anonymous instance's `where` helper is matched by its line
     hat = ("LeanObjectModel/Planted.lean", 3)
     hname = "helper h of instance Planted.C Planted.T"
