@@ -4991,7 +4991,7 @@ and its exit are on main.
         allocated and then made persistent.
       - The unchecked sums at 2278-2280, 2311, 2346, 2391, 2428 and 2466,
         under the same bound.
-  - Deep copy (`lean_runtime_deep_copy`, io.cpp:1721-1836):
+  - Deep copy (`lean_runtime_deep_copy`, io.cpp:1704-1851):
     - Contract: the constructor, array, scalar array and string arms
       (`bkg deepcopy`). Every copy is new, and the source's shape and
       sharing are kept.
@@ -5094,8 +5094,10 @@ and its exit are on main.
   step's new objects, which are persistent. `lean_box(0)` is `()`,
   `false`, `0`, `[]` and `none`, the commonest result. The task's null
   case fires in no assumed step from a state of the global invariant
-  (the arm keeps the ledger, whose `.stale t 0` entry matches the null
-  edge); its test is at the object. Trusted: `Obj.KindKept` (the body's constructor
+  with no object at address 0, as the layout has it (`ObjAddrOK`): the
+  arm keeps the ledger, whose `.stale t 0` entry matching the null edge
+  would then exceed the slot's edges to 0, against `GlobalCount` (not
+  proved); its test is at the object. Trusted: `Obj.KindKept` (the body's constructor
   and layout parameters, a thunk's and a task's lifecycle, `m_cs_sz`, the
   tag but for a constructor's retag, `m_other` but for the linearity mark;
   `ThunkLife`, `TaskLife`, `ObjBody.KindKept`, `ObjBody.isCtorBody`,
@@ -5169,18 +5171,21 @@ and its exit are on main.
     `Utf8Length` kept for every string it changes, in a variant, or a
     statement that no client reads them.
   - ASSUMED-DEEPCOPY: `lean_runtime_deep_copy`'s intermediate states are
-    excluded from the first version. Until it returns (io.cpp:1848) the
+    excluded from the first version. Until it returns (io.cpp:1850) the
     copy is reachable by no other thread, but its objects are allocated
-    and typed: a partial copy is installed in its parent's field (1847, a
+    and typed: a partial copy is installed in its parent's field (1848, a
     constructor's fields first set to `lean_box(0)`, 1748-1754) before its
-    own slots are written. `Obj.KindKept` admits each such fill, but none
-    is an `OtherStepPK` step: `assumed` asks the object held directly
-    (`GlobalExclusive`), and `SlotWrite` has no placeholder-fill case.
-    Exit: those steps admitted (a fill of an object reached only through
-    the writer's unpublished copy), in a variant, or a theorem that a run
-    of them, unpublished until it returns, lands as allocations of its
-    finished copy (`AllocStep`'s `init` and `adopt`) and
-    assumed fills of the objects the copier holds directly.
+    own slots are written, and a copy shared in the graph is incremented
+    (`lean_inc`, 1734, 1825) when the copier may reach it only through
+    the copy. `Obj.KindKept` admits each such fill, but none is an
+    `OtherStepPK` step: `assumed` asks the object held directly
+    (`GlobalExclusive`), and `SlotWrite` has no placeholder-fill case; nor
+    is such an increment. Exit: those steps admitted (a fill or an
+    increment of an object reached only through the writer's unpublished
+    copy), in a variant, or a theorem that a run of them, unpublished
+    until it returns, lands as allocations of its finished copy
+    (`AllocStep`'s `init` and `adopt`), increments of its shared objects
+    and assumed fills of the objects the copier holds directly.
 
 ## Available
 

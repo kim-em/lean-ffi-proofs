@@ -70,14 +70,17 @@ Untrusted, proved here:
   task, and an evaluated thunk (1798-1805), at the placeholder
   `lean_box(0)` and then stores the copied result over it. The copy's
   intermediate states are excluded from the first version
-  (ASSUMED-DEEPCOPY in STATUS.md): until it returns (1848) the copy
+  (ASSUMED-DEEPCOPY in STATUS.md): until it returns (1850) the copy
   is reachable by no other thread, and a partial copy is installed in
-  its parent's field (1847, a constructor's fields first set to
+  its parent's field (1848, a constructor's fields first set to
   `lean_box(0)`, 1748-1754) before its own slots are written, a fill that
   `Obj.KindKept` admits but that is no `OtherStepPK` step, `assumed`
-  asking the object held directly (`GlobalExclusive`). The copy's objects
-  are counted, so they enter the model as allocations (`AllocStep`'s
-  `adopt`, at a count of 1), not as an assumed step's new objects, which
+  asking the object held directly (`GlobalExclusive`); so is a shared
+  copy's increment (`lean_inc`, 1734, 1825) when the copier reaches it
+  only through the copy. The copy's objects are counted, so they enter
+  the model as allocations (`AllocStep`'s `adopt`, at a count of 1, a
+  shared one's further references by increments), not as an assumed
+  step's new objects, which
   are persistent, as a region's are; the copier's fills of its directly
   held root are assumed steps, which `ThunkLife.fill` and `TaskLife`
   admit;
@@ -108,7 +111,8 @@ reflexive-transitive closure of `SlotWrite`'s `thunkClaim` and
 `thunkValue`; or an evaluated thunk's placeholder `lean_box(0)` (the word
 1) replaced by its value (`[1, 0]` to `[r, 0]`), as `lean_runtime_deep_copy`
 fills the `lean_thunk_pure(lean_box(0))` it allocated (io.cpp:1798-1805,
-the slot written through its worklist, 1724-1729). The clause reads the
+the value stored through its worklist: a scalar at 1729, a heap object's
+copy at 1848, a shared one's at 1735). The clause reads the
 word, not its provenance: an evaluated thunk whose genuine value is
 `lean_box(0)` (`()`, `false`, `0`, `[]`, `none`: the commonest value) can
 have it replaced once. -/
@@ -124,14 +128,17 @@ ASSUMED-KIND): `m_value` kept; or a null one set to a result
 (`resolve_core`, object.cpp:960-961); or the placeholder `lean_box(0)` (the
 word 1) replaced, as `lean_runtime_deep_copy` fills the
 `lean_task_pure(lean_box(0))` it allocated (io.cpp:1717-1722, the slot
-written through its worklist, 1724-1729). The clause reads the word, not
+stored through its worklist: a scalar at 1729, a heap object's copy at
+1848, a shared one's at 1735). The clause reads the word, not
 its provenance: a completed task whose genuine result is `lean_box(0)`
 (`()`, `false`, `0`, `[]`, `none`: the commonest result) can have it
 replaced once. The null case fires in no assumed step from a state of the
-global invariant: a null slot is an edge to address 0, which the
-invariant matches with a `.stale t 0` entry (`Unreferenced`), and the
-arm keeps the ledger; it is `resolve_core`'s write, no step of this
-model. -/
+global invariant with no object at address 0 (as the layout has it,
+`ObjAddrOK`): a null slot is then an edge to address 0, which the
+invariant matches with a `.stale t 0` entry (`Unreferenced`); the arm
+keeps the ledger, so after the slot is set that entry exceeds `t`'s
+edges to 0, which `GlobalCount`'s last clause forbids. Not proved here;
+it is `resolve_core`'s write, no step of this model. -/
 def TaskLife (r r' : List Nat) : Prop :=
   r' = r ∨ ((r = [0] ∨ r = [1]) ∧ ∃ v, v ≠ 0 ∧ r' = [v])
 

@@ -3239,7 +3239,7 @@ static void backing(void) {
     BK("kpure", NULL, 1, lean_task_pure(lean_box(0)));
     lean_dec(xyz);
     lean_dec(src);
-    /* graphs: deep copy (io.cpp:1721-1836) and the quick max sharing
+    /* graphs: deep copy (io.cpp:1704-1851) and the quick max sharing
        (sharecommon.cpp:386-450, its visit_terminal reusing strings and
        scalar arrays), both borrowing the root, at its counts 1 and 2 */
     for (int refs = 0; refs <= 1; refs++) {
