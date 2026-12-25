@@ -31,7 +31,7 @@ links. The slots the loop skips (boxed scalars, null optional slots,
   of the deletion list, entry and bytes: it writes a child's count word or
   link, off the list and apart, or frees its own active node in its block
   (`DelStep.keep_D`). A queued node is no run's active one: not
-  another run's (`DelShape.node_unique`) nor its own run's
+  another run's (`GState.DelShape.node_unique`) nor its own run's
   (`GState.DelShape.active_not_todo`), so not freed.
 - **The call's loop steps** (`OwnDelLoop.runBytes`) and **its start**
   (`OwnDelStart.runBytes`): a child's count update or link write is apart

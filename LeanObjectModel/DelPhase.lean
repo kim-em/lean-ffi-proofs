@@ -1524,7 +1524,8 @@ for the call (`rel = some (tid, _)`), no increment check of the call's,
 no marking of the call's in flight, the writer index empty, the
 thread below `threadBound`, all of which `OpenCert.relOpen` derives from
 the opening certificate, and the record's target shared, which
-`SeqR.open_shared` gives at the certificate's end); during the
+`SeqR.open_shared` gives at the certificate's end from the discipline at
+its entry); during the
 call's deletion of `a` at run `i`, the deletion's invariant
 (`DelPhaseInv`), the call's open child record well formed (`RecordOKAt`),
 the run's remaining reach public (`RunPublic`), and the bytes its steps

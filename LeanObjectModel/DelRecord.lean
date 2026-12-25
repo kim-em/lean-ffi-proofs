@@ -552,8 +552,9 @@ theorem SeqRD.recordJ_at_premise {s : RunState} {tr : List RunStep}
 the run ends, given it where the run starts and the global invariant and
 the deletions' shape at each cut of the run from which an `OwnDelStart`
 can leave, whether or not the run takes it (`DisciplineS.inv`,
-`DisciplineS.deletions` there; neither is shown along `SeqRD` runs,
-DEL-INTERLEAVED). So at every cut of the call's deletion
+`DisciplineS.deletions` there; the cut invariant carries both at every
+cut of a `SeqRD` run under `SeqRD.phase`'s premises, `PhaseCut`,
+`SeqRD.phase_cut`, `LeanObjectModel/DelPhase.lean`). So at every cut of the call's deletion
 `del a i` (a prefix of the run, `GRunS.SeqOn.append_iff`; from a release
 phase, `SeqRD.recordJ_cut`), an open
 release at its run is `RecordOKAt`'s, with its caveat: the band rests on
