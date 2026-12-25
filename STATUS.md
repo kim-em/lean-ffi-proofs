@@ -4644,6 +4644,100 @@ and its exit are on main.
       discipline at a call's entry. The concurrent per-invocation statement,
       which would tie a compiled call's execution to such a run, waits
       on `lean-verified-c-compiler` milestone 10 (*Waiting on*).
+  - Open, by name:
+    - OP3-5-DEL (Interference): the call's own deletion, its ledgers
+      compared with the whole drop's up to `List.Perm` on the common
+      atomic domain; in progress.
+    - GETWIN-2 (SC): the call's own get through `lean_st_ref_get`'s
+      exchange window (a shared ref, or a stuck unshared one), whose
+      increment is checked inside the window.
+    - RELAXRF-DROP (Interference): the drop tests at a stale relaxed
+      read; pending Kim's ruling.
+    - OP3-LIFT (Interference): the merged lift and run theorems over
+      the split runs (`GRunS`), with a `Laid` form exempting the call's
+      own writers' destinations; uses IRUN-BUILD's planned lift.
+    - RUNTIME-COVERAGE (HKEEP): every in-scope runtime execution
+      realized by a valid selected run, by a proof or by a Kim-approved
+      correspondence row carried as a premise, either way providing the
+      eight properties `EventsOK` does not check; its scope is pending
+      Kim's ruling. Its stage 2 is the draft of that row, the proposed
+      premise, not the realization itself: the facts of a real annotated
+      execution, the entry, each block's local replay and the image's.
+      The row itself is pending Kim's ruling.
+    - SIZED-HEADROOM (HKEEP): for a workload's selected executions,
+      each a count replay and a ticket-witness match to a witness
+      satisfying `Coherent` and `oneOpenCheck`, with `EntryFits` and
+      `Sized` for its credits, so that `episodeBudget_of_sized` gives
+      the budget; or a Kim-approved weaker statement.
+    - OP3-6b (HKEEP): the budget as a premise of a run, and a run
+      preserving `Headroom` from it; pending Kim's ruling.
+    - DEC-RENDER-COLD (Interference): the cold `lean_obj_once` path of
+      `Nat.reprFast`'s lazy globals, modelled or ruled out of scope.
+    - GCD-TRACE-WITNESS (A3): a full `GcdTraceOn` trace at the
+      persistent reading, `gcd t t` at `2 ^ 63` through one Euclid
+      iteration with basecase division and the exit, the holders
+      charged at two reached cuts; in progress, waiting on its build
+      and review.
+    - GCD-TRACE-NEWTON (SC): a full `GcdTraceOn` trace through a Newton
+      division, `gcd (2 ^ 49151) (2 ^ 24575)`, with `gcdFinOf`
+      discharged by proof and the finish's branch (`.down` or `.up`)
+      not fixed in advance; in design, on GCD-TRACE-WITNESS's helpers.
+    - SKIP-LINEARIZE (Interference): the `m_rc` premise's row to state
+      that a skipping drop is linearized at its deciding read, its
+      runtime reads pinned in the audit; follows OP3-5-DEL.
+    - README-FIX (A3): the README to give a command building only the
+      test library, and to name the repository's `verif/` directory
+      with the upstream path as its source; after GCD-TRACE-WITNESS.
+    - IRUN-BUILD-PREFIX (SC): the take-then-put prefix of `Ref.modify`
+      and `Ref.modifyGet` in the built `IRun`; designed with, and
+      pending, Kim's ruling on a ref take's authority.
+    - OP3-TEMP-PLACE (Interference): the correspondence of `TempRunS`
+      with the merged `TempRun`, and the contract placements over
+      `GRunS`; under OP3-LIFT.
+    - COPY-SRCDROP (Interference): a call copying a protected
+      single-threaded source is not a `GRun` or `GRunS` run; through
+      OP3-LIFT.
+    - ACQUIRE-ENTRY-SHARED (HKEEP): an entry may carry an open
+      acquisition on an unshared target, which a marking can take to
+      MT; an over-approximation no merged theorem relies on. A new
+      contract that must exclude it states its own named entry
+      condition; `PendingOp.OK` is not tightened.
+    - IRUN-BUILD-HPUT (Interference): a put into a shared ref at a
+      nonpositive count, where some state `SwapReady` ranges over at the
+      exchange has a get window open on the target, is not liftable
+      through the headline builders; pending Kim's ruling.
+    - DROPFREES-HIADDR (Interference): on the profiles wider than
+      `2 ^ 48` (`flat`, `x86_64_5level`, `aarch64_va52`) a run can
+      create a counted object at or above `2 ^ 48` that a whole drop
+      cannot free as a non-root; pending Kim's ruling among the
+      item's three options: a trusted `RuntimeEnv.Packable`-style
+      premise on the allocating primitives themselves (which the call's
+      own copy steps use too), with a check of mimalloc's address hints;
+      restricting the global results to `A.top ≤ 2 ^ 48`; or the note
+      alone.
+    - External: the concurrent per-invocation statement,
+      `lean-verified-c-compiler` milestone 10 (*Waiting on*), now
+      kim-em/lean-c-ffi-proofs's to follow. The interference statement
+      and the global invariant do not wait on it; the theorems about
+      calls from several threads, on multi-threaded and persistent
+      objects under the `m_rc` premise, do.
+  - Conditional (each closes when triggered, or is stated not needed when milestone 5 closes):
+    - OP3-CHECK-ASSOC (Interference): tying another thread's checked
+      landing to the test that opened its record; opened only if a
+      later consumer needs the association.
+    - BACKED-APPLY (REFST): the apply- and code-level definitions
+      restated over a rely step; triggered when a client first needs an
+      apply-level lift at `OtherStepPB`.
+    - TEMPRUNS-PARK (Interference): design only, waiting on its trigger,
+      a temporary-run contract for a call path outside the surveyed
+      big-number calls. The trigger starts a review of the edge against
+      the existing `TempRunOn` labels; the pointer-writer family is
+      built only if that attribution needs it.
+    - ABORTLIFT (SC): a lift from the events of an execution ending in
+      `markFailed` (a refused `lean_mark_mt` worklist growth request) to
+      a failing segment (`MarkFailSegment`; the segment's own permitted
+      `markFailed` outcome is proved), with no consumer yet; done if one
+      appears, otherwise dropped when milestone 5 closes.
 
 - ASSUMED-BACKING (`LeanObjectModel/RelyBacked.lean`): the other threads'
   step keeping allocator backing and the lift chain over a rely step.
@@ -5401,7 +5495,7 @@ and its exit are on main.
     (`TempRunOn.scalarFill`, tested on a concrete fill as a closed run).
     Not yet: OP3-5-WRITERS (the excluded calls embedded, closing
     TEMPRUNS-WRITERS), RELAXRF-DROP and OP3-5-DEL.
-- TEMPRUNS-WRITERS (owner: Interference). `TempRunS` attributes the call
+- TEMPRUNS-WRITERS (done; owner: Interference). `TempRunS` attributes the call
   no writer (`cw = ⊥`), so a big-number call that runs one is outside it.
   A writer, as `cw` tracks it, is an edge writer's record
   (`PendingOp.writer`; OwnStepS.lean:122-126, 195-233), opened only by
@@ -5518,9 +5612,10 @@ and its exit are on main.
   reading is RELAXRF-DROP's); an entry reading `a` as lent is
   TEMPRUN-UNSHARED's (done, below: from a positive count within
   `TempSafeRc`, the sign, also among other threads' steps, and the ledger at `a` kept for a sequential run), the cold `lean_obj_once` path DEC-RENDER-COLD's
-  (below). TEMPRUNS-WRITERS stays open: the gcd call's lent reading is
-  GCD-UNSHARED's (done, below), and the decimal path's ownership
-  provenance is DEC-PROVENANCE's (below); it closes when that is done.
+  (below). The gcd call's lent reading is GCD-UNSHARED's (done, below),
+  and the decimal path's ownership provenance DEC-PROVENANCE's (done,
+  below), with which TEMPRUNS-WRITERS closes, for the non-lent
+  embeddings (DEC-PROVENANCE's known limit).
   Done inside OP3-5-WRITERS-GCD (owner: Interference): `lean_nat_gcd`'s
   loop on a tracked heap operand `t`. `LeanObjectModel/GcdGrammar.lean`
   (trusted) reads the call as a trace, `GcdTraceOn`, on one
@@ -5556,7 +5651,8 @@ and its exit are on main.
   `tests/LeanObjectModelTests/GcdProv.lean`). The loop body and the exit
   await a full-trace witness. The lent reading is GCD-UNSHARED's
   (done, below).
-  Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
+  TEMPRUNS-WRITERS closes with DEC-PROVENANCE (done, below), for the
+  non-lent embeddings (DEC-PROVENANCE's known limit).
 - TEMPRUN-UNSHARED (done; owner: Interference). `DecTraceOn.embed_disc`,
   `DecTraceOn.embed` and `DecTraceOn.sign` are stated at `Q₀ = Q`. The
   split path from a positive-count, unshared entry, at which the call's
@@ -5703,7 +5799,7 @@ and its exit are on main.
   change: the tracked `.chunksLoop` leaf is reachable only where
   (n+3)·8 > 2^60, the top guard's byte margin; below it the tracked
   chain ends at a nonzero quotient.
-- DEC-PROVENANCE (owner: SC). The ownership provenance for the decimal
+- DEC-PROVENANCE (done; owner: HKEEP). The ownership provenance for the decimal
   split path's embedding. `DecTraceOn.embed_disc` concludes only that
   the run embeds (`∃ log, DecEmbedded …`); it does not state where the
   references to `a` in the call's holders come from. docs/TRUST.md's
@@ -5724,6 +5820,58 @@ and its exit are on main.
   (`DecReturn`), with no retained reference to `a`, so there is no
   heap result to keep outside the holders. Taken up after OP3-5-WRITERS-GCD's `holders_charged`, reusing
   that proof's shape.
+  Done in `LeanObjectModel/DecCharged.lean` (not trusted).
+  `DecTraceOn.holders_charged`, from `DecTraceOn.embed_disc`'s premises,
+  gives a log whose embedding holds (`DecEmbedded`), the provenance at
+  the start, and a charged spine (`DecChargedCuts`) carrying it at both
+  ends of every edge. At every cut the call's references to `a`, direct
+  and in the cursor's live pair (`decPairS`, each slot counted), are the
+  matched log's unspent retains (`tempExcess`); no prefix of the log
+  spends more than it took; and the holder is a distinct holder, not
+  `a`, off the writer index (`DecCharged`). A live pair holding `a`
+  beside its mate charges one unspent retain beyond the direct
+  references (`DecCharged.holder_pos`). Every direct reference of the
+  call's to `a` is a temporary (the accounting's count is `mine a`), so
+  there is no spare clause. Scope: `Q₀ = Q`, the non-lent embedding
+  (`holders_charged` takes `Q a`; the known limit below).
+  Tests (`tests/LeanObjectModelTests/DecCharged.lean`), at `x₄ =
+  10^4608 - 1` (240 limbs; the power table reaches `10^4608`, so the top
+  quotient is zero and the tracked call takes the `.basecaseLt` branch
+  first; limbs, skeleton and bytes in the kernel; the input was chosen
+  with a Python mirror of `decSkel`, which nothing relies on): seven real
+  own edges from the entry, charged through `DecChargedCuts.of_inv`.
+  They are the export's retain (a skip at count 0), the root
+  accumulator, the zero, the pair `(zero, a)`'s adoption, the zero's
+  retain (1 to 2), the remainder's retain and the pair's retirement.
+  At the adoption the call holds no direct reference to `a`, the pair's
+  slot is the stock and the log's excess is 1 (`holderA`), and an
+  under-charged and an over-charged log are rejected at the cut the
+  entry reaches (`not_chargedA_nil`, `not_chargedA_twice`). The last three
+  edges are charged one at a time on one chain from that cut's invariants,
+  each with the provenance before and after and its exact log: just
+  before the retirement the call holds one direct reference and the
+  pair's slot the other, excess 2; just after, two direct references, no
+  holder, the log unchanged (`handover`). `holders_charged` is also applied to
+  DEC-TRACE-WITNESS's full trace. DecWitness's state helpers moved into
+  `tests/LeanObjectModelTests/DecTraceKit.lean`, generalised over `a`'s
+  object and reader, with DecWitness's theorem statements unchanged.
+  Known limit: the provenance covers the non-lent embedding only. The
+  `TempRunOn` row of docs/TRUST.md states the obligation, "that the
+  surveyed calls' embeddings attribute all-temporary (an
+  ownership-provenance invariant) is an obligation of TEMPRUNS-WRITERS'
+  exit condition", and scopes the run's accounting "for a tracked
+  argument that is not lent (`Q₀ a`)". At the lent reading no
+  `TempRunOn` embedding is built, so the obligation does not apply
+  there; the lent results give the sign with no skip logged instead,
+  for a matched trace from an entry where the tracked argument's
+  count is positive and within `TempSafeRc` (for gcd, the selected heap
+  operand `t`, `g.target = some t`): for traces whose steps are all the
+  call's (`DecTraceOn.unshared_noSkips`, `DecTraceOn.seq_noSkips`,
+  `DecTraceOn.unshared_sign`; `GcdTraceOn.unshared_noSkips`,
+  `GcdTraceOn.unshared_sign`), and among other threads' steps from a
+  state of the discipline at no writer of the call's where the caller
+  holds a reference to the argument (`DecTraceOn.unshared_sign_env`,
+  `GcdTraceOn.unshared_sign_env`).
 - DEC-RENDER-COLD (owner: Interference). `DecTraceOn` reads the warm
   path: `Nat.reprFast`'s lazy globals initialized (its once cells,
   Repr.c:1867-1883). Each once cell is cold until its first use: a call
@@ -5732,7 +5880,7 @@ and its exit are on main.
   `DecPriv` form admits. Exit condition: a model of the cold
   `lean_obj_once` path, or a Kim ruling that it is out of scope. The
   working aim is the model.
-- TEMPRUNS-SPARE (owner: Interference). A coverage gap, not a
+- TEMPRUNS-SPARE (done; owner: Interference). A coverage gap, not a
   soundness gap: `TempRunS` cannot label a whole drop of a reference to
   `a` the call holds beyond its open temporaries **as spare**, with the
   temporary tally and the log unchanged (its `own` arm consumes no
@@ -5744,6 +5892,21 @@ and its exit are on main.
   beyond the open temporaries (`c a + t.n ≤ s.mine a`), for direct
   references and steps meeting that arm's framing conditions
   (OP3-5-TEMP).
+  Done: superseded by OP3-5-TEMP (#216), the exit met. `TempRunOn`'s
+  `own` arm (`TempLabel`, `LeanObjectModel/TempRunOn.lean`) labels such
+  a drop as spare, the tally and log unchanged, for direct references
+  and steps meeting its framing conditions, and
+  `TempRunOn.boundary_sign` (`LeanObjectModel/TempRunOnSign.lean`)
+  covers runs with such edges: the sign of the logged temporary
+  residue, under premises including a tracked argument that is not lent
+  (`Q₀ a`), `Q₀` within `Q` and each lent object of `Q` at a positive
+  `hf`, from a start of the discipline with closed accounting, at a
+  closed final log, the writer family meeting `WrLabOK`. The tests
+  (`tests/LeanObjectModelTests/TempRunOn.lean`) are one-edge labels:
+  `SeqR`'s `W7` whole drop of the call's spare reference is an `own`
+  edge with no open temporary (`spare_own₀`) and, in a variant where
+  the call holds one more reference, beside one (`spare_own₁`); they
+  prove no sign of their own.
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
   (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a
@@ -5984,7 +6147,7 @@ and its exit are on main.
 ## Coordination
 
 - kim-em/asm_extern#124 tracks what asm_extern does with this package.
-  asm_extern now requires `lean_object_model` at 6c9b322 and imports
+  asm_extern now requires `lean_object_model` at a0d0ca0 and imports
   `LeanObjectModel`.
 - kim-em/lean-c-ffi-proofs requires this package. Its pin, 4d80782, is
   a commit of the split's branch and not on main.
