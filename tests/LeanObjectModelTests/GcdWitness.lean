@@ -1342,8 +1342,8 @@ def tr : List RunStep := trA ++ trB ++ trC
 
 theorem tr_length : tr.length = 25 := rfl
 
-/-- Nothing is ever pending: the spine's guards hold vacuously. -/
-/-- The kit's `gChk` and `gSlot` at an empty pending list (its `gWnil` is used as it is). -/
+/-- Nothing is ever pending: the spine's guards hold vacuously, the kit's
+`gChk` and `gSlot` at an empty pending list (its `gWnil` is used as it is). -/
 theorem gC {s s₁ : RunState} (h : s.g.pend = []) :
     ∀ a, 0 < s.g.pend.count (.staleCheck 0 a) →
       s₁.g.pend.count (.staleCheck 0 a) < s.g.pend.count (.staleCheck 0 a) :=
