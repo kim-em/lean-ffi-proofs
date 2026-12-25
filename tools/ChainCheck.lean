@@ -15,9 +15,10 @@ mirroring the code generator where it departs from the kernel's values:
 - for a definition with an unsafe recursive version (`partial`, or
   recursive), that version's value, as `Lean.Compiler.LCNF.getDeclInfo?`
   compiles it, not the value the kernel holds;
-- for an `@[implemented_by]` or `@[csimp]` constant, its replacement, not
-  its value (`@[csimp]` first, as the code generator rewrites call sites
-  first);
+- for an `@[implemented_by]` constant, its replacement, not its value;
+  for a `@[csimp]` constant, both its replacement and its own body (a
+  call site compiled before the theorem calls the body); `@[csimp]` is
+  checked first, as the code generator rewrites call sites first;
 - for a match on (a recursor of), a projection of or a constructor of a
   type with a builtin representation, the calls its lowering adds
   (`lowering`).
@@ -47,10 +48,10 @@ open Lean Elab Command
 namespace ChainCheck
 
 /-- Whether `impl` is the replacement Lean generates for an inductive's
-`ctorIdx` (exactly `T.ctorIdx`, its replacement under that name). -/
-def isGeneratedCtorIdx (n impl : Name) : Bool :=
+`ctorIdx`: exactly `T.ctorIdx._impl` for `T.ctorIdx`, `T` an inductive. -/
+def isGeneratedCtorIdx (env : Environment) (n impl : Name) : Bool :=
   match n with
-  | .str _ "ctorIdx" => n.isPrefixOf impl && n != impl
+  | .str t "ctorIdx" => impl == n.str "_impl" && (env.find? t matches some (.inductInfo _))
   | _ => false
 
 /-- What a constant's compiled code runs instead of its Lean definition, if
@@ -183,14 +184,28 @@ def walk (roots : List Name) :
       errs := errs.push s!"{n}: not a constant{viaS}"
       continue
     let mut next : Array Name := #[]
+    -- as the code generator (`Lean.Compiler.LCNF.getDeclInfo?`): a
+    -- definition with an unsafe recursive version (`partial`, or
+    -- recursive) compiles from it, not from the value the kernel holds
+    let body : MetaM (Array Name) := do
+      match (env.find? (Compiler.mkUnsafeRecName n)).getD ci with
+      | .defnInfo v => callees v.value
+      | .opaqueInfo v => callees v.value
+      | .recInfo _ => return lowering n.getPrefix
+      | .ctorInfo v => return lowering v.induct
+      | _ => return #[]
     if let some (f, instead) := flagOf env n then
       if let some impl := instead then
-        if isGeneratedCtorIdx n impl then
+        if isGeneratedCtorIdx env n impl then
           -- not flagged: the generated replacement is walked instead
           next := #[impl]
         else
           flagged := flagged.push (n, f ++ viaS)
           next := #[impl]
+        -- a `@[csimp]` applies at call sites compiled after its theorem; a
+        -- caller compiled before it calls the constant's own body: walk both
+        if (Compiler.CSimp.ext.getState env).map.contains n then
+          next := next ++ (← body)
       else
         flagged := flagged.push (n, f ++ viaS)
       if let some cl := closure? then
@@ -199,18 +214,10 @@ def walk (roots : List Name) :
           unless cl.contains m do
             errs := errs.push s!"{n}: {f} is declared in {m}, outside the roots' import closure{viaS}"
         | none => errs := errs.push s!"{n}: {f} is not declared in an imported module{viaS}"
+    else if ci matches .axiomInfo _ then
+      flagged := flagged.push (n, s!"an axiom: no definition to run{viaS}")
     else
-      -- as the code generator (`Lean.Compiler.LCNF.getDeclInfo?`): a
-      -- definition with an unsafe recursive version (`partial`, or
-      -- recursive) compiles from it, not from the value the kernel holds
-      let ci := (env.find? (Compiler.mkUnsafeRecName n)).getD ci
-      match ci with
-      | .defnInfo v => next ← callees v.value
-      | .opaqueInfo v => next ← callees v.value
-      | .axiomInfo _ => flagged := flagged.push (n, s!"an axiom: no definition to run{viaS}")
-      | .recInfo _ => next := lowering n.getPrefix
-      | .ctorInfo v => next := lowering v.induct
-      | _ => pure ()
+      next ← body
     for c in next do
       unless seen.contains c do
         todo := todo.push c

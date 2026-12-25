@@ -68,9 +68,29 @@ noncomputable def viaAxiom (a b : Lean.Runtime.Big.BigNat) :=
 /-- A root flagging `Nat.add` alone, for the duplicate-entry run. -/
 def onlyAdd (n : Nat) := n + 1
 
-/-- A type mentioning the plant is erased: not reached. -/
-def viaType (a b : Lean.Runtime.Big.BigNat) (_x : Fin (planted 3)) :=
-  Lean.Runtime.Big.divModNewton a b
+/-- A type former mentioning the plant, an argument in the body, is erased:
+not reached. -/
+def viaType (a b : Lean.Runtime.Big.BigNat) :=
+  (Lean.Runtime.Big.divModNewton a b, @id (Nat → Type) (fun n => Fin (planted n)))
+
+/-- A match on `Int`, which the code generator lowers to calls of
+`Int.decLt` and `Int.natAbs` that the kernel term does not contain. -/
+def viaLowering (a b : Lean.Runtime.Big.BigNat) (i : Int) :=
+  (Lean.Runtime.Big.divModNewton a b, match i with | .ofNat n => n | .negSucc n => n)
+
+/-- Reached only through `both`'s own body. -/
+@[extern "chain_probe_via_body"] def viaBodyExtern (n : Nat) : Nat := n
+
+def bothTarget (n : Nat) : Nat := n
+
+/-- A `@[csimp]` source whose own body (run by callers compiled before the
+theorem) reaches an unlisted extern. -/
+def both (n : Nat) : Nat := viaBodyExtern n
+
+@[csimp] theorem both_eq : @both = @bothTarget := funext fun n => rfl
+
+def viaBoth (a b : Lean.Runtime.Big.BigNat) (n : Nat) :=
+  (Lean.Runtime.Big.divModNewton a b, both n)
 
 /-- A proof mentioning the plant is erased: not reached. -/
 def viaProof (a b : Lean.Runtime.Big.BigNat) :=
@@ -90,6 +110,8 @@ end ChainProbe
 #check_compiled_chain Lean.Runtime.Big.divModNewton Lean.Runtime.Big.recip
   Lean.Runtime.Big.newtonFinish allow ChainProbe.csimpTarget
 #check_compiled_chain ChainProbe.viaType allow_from "docs/TRUST.md"
+#check_compiled_chain ChainProbe.viaLowering allow_from "docs/TRUST.md"
+#check_compiled_chain ChainProbe.viaBoth allow_from "docs/TRUST.md"
 -- malformed allowlists
 #check_compiled_chain Lean.Runtime.Big.recip allow_from "probe/ChainProbe.lean"
 #check_compiled_chain Lean.Runtime.Big.recip allow_from "probe/chain-allow/two-markers.txt"

@@ -93,6 +93,8 @@ for e in \
   "ChainProbe.swapped: @\[implemented_by ChainProbe.swappedImpl\] (via [^)]*), reached from \[ChainProbe.viaSwapped\]" \
   "ChainProbe.viaImplExtern: @\[extern\] (via [^)]*), reached from \[ChainProbe.viaSwapped\]" \
   "ChainProbe.viaPartialExtern: @\[extern\] (via [^)]*ChainProbe.loopy[^)]*), reached from \[ChainProbe.viaPartial\]" \
+  "Int.decLt: @\[extern\] (via Int.rec[^)]*), reached from \[ChainProbe.viaLowering\]" \
+  "ChainProbe.viaBodyExtern: @\[extern\] (via ChainProbe.both[^)]*), reached from \[ChainProbe.viaBoth\]" \
   "ChainProbe.probeAxiom: an axiom: no definition to run (via [^)]*), reached from \[ChainProbe.viaAxiom\]" \
   "ChainProbe.csimpTarget: on the allowlist (inline) but not a flagged constant" \
   "probe/ChainProbe.lean: 0 lines hold the marker" \
@@ -105,9 +107,9 @@ for e in \
   grep -q "compiled-chain: $e" <<<"$out" || { echo "self-test: the compiled-chain check did not report: $e"; echo "$out"; exit 1; }
 done
 # each planted root fails exactly on its plants (a replaced constant and the
-# extern its replacement reaches: the walk descends through replacements);
-# the proof-only mention passes
-for rk in viaPlanted:1 viaUnlisted:1 viaReplaced:2 viaAxiom:1 viaSwapped:2 viaPartial:1; do
+# extern its replacement, or a csimp source's own body, reaches; the Int
+# match's three lowered calls); the erased mentions pass
+for rk in viaPlanted:1 viaUnlisted:1 viaReplaced:2 viaAxiom:1 viaSwapped:2 viaPartial:1 viaLowering:3 viaBoth:2; do
   r=${rk%%:*} k=${rk##*:}
   grep -q "reached from \[ChainProbe.$r\], [0-9]* flagged (.*), $k failures" <<<"$out" ||
     { echo "self-test: the $r run did not fail exactly $k times"; echo "$out"; exit 1; }
