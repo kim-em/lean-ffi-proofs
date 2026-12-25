@@ -115,12 +115,14 @@ theorem MarkSegment.soloRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : R
       (∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (fun _ _ _ _ => False) c p u₀
         { u₀ with g := { u₀.g with V := V, rd := rd, L := u₀.g.L ++ K } }) ∧
       MarkWrites M markMtRc u₀.g.V u₀.g.rd V rd ∧ ∀ e ∈ K, ∃ a d, e = .reset a d := by
-  obtain ⟨c₄, p₄, s₁, V, rd, K, hrun, hfin, hrq, hW, hK⟩ :=
+  obtain ⟨c₄, p₄, s₁, V, rd, K, hrun, hfin, hrq, hW, S, -, rfl⟩ :=
     GRun.markSoloRun (Ψ := Ψ) hd hl hidle ho hm hMs hQ ht hte
+  have hK := markResetLedger_resets (H := u₀.g.V.heap) (S := S) (held := u₀.g.held) (L := u₀.g.L)
+    (M := t.done)
   have hrun' := hrun.mono (env' := OtherStep A Ψ Q hf) (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim
   have hst := OwnStepM.markStart_of_private (Ψ := Ψ) (Q₀ := Q₀) hd hl hidle ho hu hm hMs hpre
     fun x hx => ⟨hQ x hx, hOA x hx, hDA x hx, hR x hx, hPR x hx⟩
-  refine ⟨V, rd, K, ⟨hidle, hidle, .inr ⟨_, _, _, _, _, _, u₀.markStart hf r M, s₁, hst,
+  refine ⟨V, rd, _, ⟨hidle, hidle, .inr ⟨_, _, _, _, _, _, u₀.markStart hf r M, s₁, hst,
     fun hi => ?_, ⟨u₀.markRecord hf r M, by simp [RunState.markStart], rfl, rfl⟩, hrun', hfin,
     hrq⟩⟩, ⟨_, _, .own hst ((hrun.mono (fun _ _ _ _ h => h.1) fun _ _ _ _ h => h).append
       (.own hfin (.done _)))⟩, hW, hK⟩

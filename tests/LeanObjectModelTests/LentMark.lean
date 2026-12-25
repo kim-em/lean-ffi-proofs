@@ -373,6 +373,58 @@ example : ∃ reqs τ o', MarkSegment A [] xQ₀ xQ xhf 0x40 reqs zs τ ∧ Disc
   exact ⟨_, _, _, hS, hd', hV, rfl, hlr, fun h => absurd (InPlaceRun.unshared h zu) (by decide),
     stuck_sticky.2.1⟩
 
+/-- One reset object's corrections: its one entry. -/
+theorem markResetLedger_singleton {H : LeanHeap} {S : List Nat} {held : Nat → Nat}
+    {L : List InFlight} {c : Nat}
+    (h : (H c).any (markMtResets ·.1.rc) = true ∧ resetGap H S held L c ≠ 0) :
+    markResetLedger H S held L [c] = [.reset c (resetGap H S held L c)] := by
+  simp only [markResetLedger, List.filterMap_cons, List.filterMap_nil, h, ne_eq, not_false_eq_true,
+    and_self, ite_true]
+
+/-- **The stuck count's correction, pinned** (`MarkSegment.solo`'s
+ledger, `markResetLedger` at the start): the segment appends exactly one
+entry, the reset of `zX`, whose gap is `0x70000000` less the edges to it
+(none) and its holders' references (`2`), so that `GlobalCount` reads the
+sticky count. -/
+example : ∃ τ, MarkSegment A [] xQ₀ xQ xhf 0x40 (Classical.choose zrun).reqs zs τ ∧
+    τ.g.L = [.reset 0x40 (0x70000000 - 2)] := by
+  obtain ⟨ht, hte⟩ := Classical.choose_spec zrun
+  have hp : ∀ x ∈ [0x40], x = 0x40 := fun x hx => by simpa using hx
+  obtain ⟨V, rd, K, hS, -, S, hSup, rfl⟩ := MarkSegment.solo (A := A) (Ψ := []) (Q₀ := xQ₀) zdisc
+    zwf.laid.laidOff (GState.callIdle_nil rfl) zs_at zu (by decide) zpre zMarkSet (fun _ _ h => h)
+    (fun x _ => GState.not_reserved_nil rfl x)
+    (fun x hx h => by rw [hp x hx] at h; exact zowned.1 h.accessible)
+    (fun x hx h => by rw [hp x hx] at h; exact zowned.2 h)
+    (fun x _ => GState.not_pendReach_nil rfl x) ht hte
+  have hdone : (Classical.choose zrun).done = [0x40] := by
+    have hset := (MarkRun.complete (fun _ h => isUnshared_markMtRc h) (fun h => absurd h (by decide))
+      ht hte).1
+    exact List.perm_singleton.mp (hset.perm zMarkSet)
+  have he : edgesFrom zs.g.V.heap S 0x40 = 0 := by
+    have key : ∀ b, ((zs.g.V.heap b).map fun o => o.2.refs.count 0x40).getD 0 = 0 := fun b => by
+      cases h : zs.g.V.heap b with
+      | none => rfl
+      | some o =>
+        have h1 := mem_of_lookup (l := zl) h
+        simp only [zl, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+        obtain ⟨-, rfl⟩ := h1; rfl
+    clear hSup hS
+    induction S with
+    | nil => rfl
+    | cons b S ih => rw [edgesFrom_cons, key b, ih]
+  have hres : (zs.g.V.heap 0x40).any (markMtResets ·.1.rc) = true := by rw [zs_at]; decide
+  have hh : xheld 0x40 = 2 := by decide
+  have hL0 : zs.g.L = [] := rfl
+  have hH0 : zs.g.held = xheld := rfl
+  refine ⟨_, hS, ?_⟩
+  dsimp only
+  rw [hdone, hL0, hH0]
+  have hgap : resetGap zs.g.V.heap S xheld [] 0x40 = 0x70000000 - 2 := by
+    unfold resetGap; rw [he, hh, ledgerAt_nil]; omega
+  have hcond : (zs.g.V.heap 0x40).any (markMtResets ·.1.rc) = true ∧
+      resetGap zs.g.V.heap S xheld [] 0x40 ≠ 0 := ⟨hres, by rw [hgap]; omega⟩
+  rw [markResetLedger_singleton hcond, hgap, List.nil_append]
+
 /-! ### A lent ref, marked, then exchanged
 
 `rX`, a single-threaded ref at count 2 holding the scalar `box 0`, held
@@ -503,12 +555,13 @@ example : ∃ reqs τ, MarkSegment A [] xQ₀ xQ xhf 0x40 reqs rs τ ∧ τ.g.V.
     ∀ c p g' o', ¬ UpdateStep A xQ₀ c p τ.g g' 0x40 rM o' := by
   obtain ⟨t, ht, hte⟩ := rrun
   have hp : ∀ x ∈ [0x40], x = 0x40 := fun x hx => by simpa using hx
-  obtain ⟨V, rd, K, hS, hW, hK⟩ := MarkSegment.solo (A := A) (Ψ := []) (Q₀ := xQ₀) rdisc rwf.laid.laidOff
+  obtain ⟨V, rd, K, hS, hW, S, -, hKe⟩ := MarkSegment.solo (A := A) (Ψ := []) (Q₀ := xQ₀) rdisc rwf.laid.laidOff
     (GState.callIdle_nil rfl) rs_at ru (by decide) rpre rMarkSet (fun _ _ h => h)
     (fun x _ => GState.not_reserved_nil rfl x)
     (fun x hx h => by rw [hp x hx] at h; exact rowned.1 h.accessible)
     (fun x hx h => by rw [hp x hx] at h; exact rowned.2 h)
     (fun x _ => GState.not_pendReach_nil rfl x) ht hte
+  have hK : ∀ e ∈ K, ∃ a d, e = .reset a d := hKe ▸ markResetLedger_resets
   have hV : V.heap 0x40 = some rM := by rw [hW.1]; decide
   have hlen : rE.encode.length ≤ rM.extent := by decide
   have hstep : OwnStepM A [] xQ₀ xQ xhf (fun _ => 0) (fun _ => 0)

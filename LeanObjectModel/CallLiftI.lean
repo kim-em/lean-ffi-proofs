@@ -712,17 +712,19 @@ theorem MarkSegment.iRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {r
 
 /-- **A failing mark segment is the contract's failed mark**
 (`ICallEnd.Permitted`'s `markFailed`), under `MarkSegment.iRun`'s
-premises: from a laid-out state of the discipline at the call state
-`s`, the root a scalar or one the call holds, in `lean_mark_mt`'s domain
-at the call; the end's view and bytes the failure's
-(`MarkMtCall.Track.fail`).
-At a general run index `P`; `MarkFailSegment.permitted` is its instance at `P = ⊥`. -/
-theorem MarkFailSegmentP.permitted {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {prior : List Nat}
-    {n : Nat} {σ : RunState} {g : GState} {P : CallPolicy} {s : CallState}
-    (h : MarkFailSegmentP A Ψ Q₀ Q Pw hf w prior n σ g) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
-    (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf)
-    (_hsc : ∀ a, IsScalar a → σ.g.V.heap a = none) (hA : σ.At s) (hroot : IsScalar w ∨ 0 < s.held w)
-    (hpre : MarkMtPre w s.view) : ICallEnd.Permitted A P s (.markFailed w prior n g.V g.rd) := by
+premises but the scalar one: from a laid-out state of the discipline at
+the call state `s`, the root a scalar or one the call holds, in
+`lean_mark_mt`'s domain at the call; the end's view and bytes the
+failure's (`MarkMtCall.Track.fail`). The walk's root is no scalar by the
+start step's count word (`OwnStepM.markMtTrack_startP'`), so no premise
+on scalars' addresses is asked.
+At a general run index `P`; `MarkFailSegment.permitted'` is its instance at `P = ⊥`. -/
+theorem MarkFailSegmentP.permitted' {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat}
+    {prior : List Nat} {n : Nat} {σ : RunState} {g : GState} {P : CallPolicy} {s : CallState}
+    (h : MarkFailSegmentP A Ψ Q₀ Q Pw hf w prior n σ g) (hQ₀ : ∀ a, Q₀ a → Q a)
+    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf)
+    (hA : σ.At s) (hroot : IsScalar w ∨ 0 < s.held w) (hpre : MarkMtPre w s.view) :
+    ICallEnd.Permitted A P s (.markFailed w prior n g.V g.rd) := by
   obtain ⟨hidle, _, _, _, _, s₀, s₁, hst, hb₀, ⟨r', hr', hbc', hw'⟩, hrun, hstep, hfl⟩ := h
   obtain ⟨w₀, M, hT₀, -, o₀, ho₀, -⟩ := hst.markMtTrack_startP' hQ₀ hM hd hidle hb₀
   have hw : w₀ = w := by
@@ -737,6 +739,32 @@ theorem MarkFailSegmentP.permitted {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {
   have h1 := hl.1.2.1 _ o₀ ho₀
   have h2 := h1.1.le_addrSpace
   exact ⟨hroot, by omega, hpre, hR⟩
+
+/-- **A failing mark segment is the contract's failed mark**
+(`ICallEnd.Permitted`'s `markFailed`), under `MarkSegment.iRun`'s
+premises: from a laid-out state of the discipline at the call state
+`s`, the root a scalar or one the call holds, in `lean_mark_mt`'s domain
+at the call; the end's view and bytes the failure's
+(`MarkMtCall.Track.fail`). The scalar premise is unused: this is
+`MarkFailSegmentP.permitted'`, which does not ask it.
+At a general run index `P`; `MarkFailSegment.permitted` is its instance at `P = ⊥`. -/
+theorem MarkFailSegmentP.permitted {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {prior : List Nat}
+    {n : Nat} {σ : RunState} {g : GState} {P : CallPolicy} {s : CallState}
+    (h : MarkFailSegmentP A Ψ Q₀ Q Pw hf w prior n σ g) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf)
+    (_hsc : ∀ a, IsScalar a → σ.g.V.heap a = none) (hA : σ.At s) (hroot : IsScalar w ∨ 0 < s.held w)
+    (hpre : MarkMtPre w s.view) : ICallEnd.Permitted A P s (.markFailed w prior n g.V g.rd) :=
+  h.permitted' hQ₀ hM hd hl hA hroot hpre
+
+/-- `MarkFailSegmentP.permitted'` at `P = ⊥`: a failing mark segment is
+the contract's failed mark with no premise on scalars' addresses. -/
+theorem MarkFailSegment.permitted' {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {prior : List Nat}
+    {n : Nat} {σ : RunState} {g : GState} {P : CallPolicy} {s : CallState}
+    (h : MarkFailSegment A Ψ Q₀ Q hf w prior n σ g) (hQ₀ : ∀ a, Q₀ a → Q a)
+    (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (hA : σ.At s) (hroot : IsScalar w ∨ 0 < s.held w) (hpre : MarkMtPre w s.view) :
+    ICallEnd.Permitted A P s (.markFailed w prior n g.V g.rd) :=
+  MarkFailSegmentP.permitted' h hQ₀ hM hd hl hA hroot hpre
 
 /-- **A failing mark segment is the contract's failed mark**
 (`ICallEnd.Permitted`'s `markFailed`), under `MarkSegment.iRun`'s
@@ -904,8 +932,9 @@ theorem MarkSegment.iRun_of_laid {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w :
 
 /-- **`MarkFailSegmentP.permitted` from the layout**: a failing mark
 segment is the contract's failed mark under `MarkSegmentP.iRun_of_laid`'s
-premises; the scalar premise is the layout's and the root's being in
-`lean_mark_mt`'s domain the segment's (`MarkFailSegmentP.markMtPre`).
+premises; no scalar premise is asked (`MarkFailSegmentP.permitted'`) and
+the root's being in `lean_mark_mt`'s domain is the segment's
+(`MarkFailSegmentP.markMtPre`).
 At a general run index `P`; `MarkFailSegment.permitted_of_laid` is its instance at `P = ⊥`. -/
 theorem MarkFailSegmentP.permitted_of_laid {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat}
     {w : Nat} {prior : List Nat} {n : Nat} {σ : RunState} {g : GState} {P : CallPolicy} {s : CallState}
@@ -913,8 +942,7 @@ theorem MarkFailSegmentP.permitted_of_laid {Pw : Nat → Prop} {Q₀ Q : Nat →
     (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf)
     (hA : σ.At s) (hroot : IsScalar w ∨ 0 < s.held w) :
     ICallEnd.Permitted A P s (.markFailed w prior n g.V g.rd) :=
-  h.permitted hQ₀ hM hd hl (fun _ ha => hl.scalar_none ha) hA hroot
-    (by rw [← hA.view]; exact h.markMtPre hd)
+  h.permitted' hQ₀ hM hd hl hA hroot (by rw [← hA.view]; exact h.markMtPre hd)
 
 /-- `MarkFailSegmentP.permitted_of_laid` at `P = ⊥`. -/
 theorem MarkFailSegment.permitted_of_laid {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat}

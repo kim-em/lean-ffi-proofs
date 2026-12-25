@@ -169,6 +169,39 @@ theorem List.count_stale_append_resets {L K : List InFlight}
     obtain ⟨a, d, e⟩ := hK _ h; cases e
   rw [_root_.List.count_append, h0, Nat.add_zero]
 
+/-- `markResetLedger`'s entries are reset corrections. -/
+theorem markResetLedger_resets {H : LeanHeap} {S : List Nat} {held : Nat → Nat} {L : List InFlight}
+    {M : List Nat} : ∀ e ∈ markResetLedger H S held L M, ∃ a d, e = .reset a d := fun _ he => by
+  obtain ⟨c, -, -, -, rfl⟩ := markResetLedger_mem he
+  exact ⟨c, _, rfl⟩
+
+theorem markResetLedger_append {H : LeanHeap} {S : List Nat} {held : Nat → Nat} {L : List InFlight}
+    (M N : List Nat) :
+    markResetLedger H S held L (M ++ N) = markResetLedger H S held L M ++ markResetLedger H S held L N :=
+  List.filterMap_append
+
+/-- **The corrections of a walk's later marks are those at its start**:
+after the counts of `D` are written and their corrections appended, the
+corrections of objects `N` not in `D` are those the heap and ledger at
+the start give (the edges do not change, the written counts are not
+`N`'s, the appended entries are at `D`). -/
+theorem markResetLedger_markRc_append {H : LeanHeap} {S : List Nat} {held : Nat → Nat}
+    {L : List InFlight} {D N : List Nat} (hnd : D.Nodup) (hdis : ∀ c ∈ N, c ∉ D) :
+    markResetLedger (H.markRc D markMtRc) S held (L ++ markResetLedger H S held L D) N =
+      markResetLedger H S held L N := by
+  have hled : ∀ c, c ∉ D → ledgerAt (L ++ markResetLedger H S held L D) c = ledgerAt L c :=
+    fun c hc => by simp [ledgerAt_append, ledgerAt_markResetLedger hnd, hc]
+  generalize L ++ markResetLedger H S held L D = L' at hled ⊢
+  induction N with
+  | nil => rfl
+  | cons c N ih =>
+    have hcD := hdis c List.mem_cons_self
+    have hg : resetGap (H.markRc D markMtRc) S held L' c = resetGap H S held L c := by
+      simp only [resetGap, edgesFrom_markRc, hled c hcD]
+    have ih' := ih fun d hd => hdis d (List.mem_cons_of_mem _ hd)
+    simp only [markResetLedger, List.filterMap_cons] at ih' ⊢
+    rw [hg, LeanHeap.markRc_of_not_mem hcD, ih']
+
 /-- An encoded object's count is a 32-bit one (`Obj.WF`). -/
 theorem ObjAt.rcRange {rd : ByteReader} {a : Nat} {o : Obj} (h : ObjAt A rd a o) : RcRange o.1.rc := by
   have hwf := h.2.1
@@ -302,6 +335,133 @@ theorem OwnStepM.markSolo_iter {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ 
     · obtain ⟨c, -, -, -, rfl⟩ := markResetLedger_mem he
       exact ⟨c, _, rfl⟩
 
+/-- **`OwnStepM.markSolo_iter` with the ledger pinned**: one iteration of
+the call's own marking, run alone, is one of its own steps. From `u₀`, a state of the discipline, laid out, the call
+idle and it or its caller's frame holding a reference to `r`, whose
+`MarkSet` `M` has no object of `Q`: a state that is `u₀` but for the
+call's record appended, for its view and bytes, those the record tracks
+(`Marking.Tracks`: `u₀`'s with the counts the walk from `r` has marked so
+far written), and for the ledger, `u₀`'s with the corrections
+`markResetLedger` gives at `u₀` for the record's marks so far,
+takes the walk's next iteration as an `OwnStepM.walk` of
+`MarkSplit.step`, to a state of the same form, its record the
+iteration's (`Marking.iter`), its ledger those of the record's marks
+after the iteration (`markResetLedger_markRc_append`: a later mark's
+correction is the one at `u₀`). -/
+theorem OwnStepM.markSolo_iterK {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat}
+    {M : List Nat} (hd : Discipline Q hf u₀) (hl : u₀.Laid A hf) (hidle : u₀.g.CallIdle)
+    (hm : 0 < u₀.mine r + hf r) (hw : IsScalar r → u₀.g.V.heap r = none)
+    (hM : MarkSet isUnshared u₀.g.V.heap r M) (hQ : ∀ x ∈ M, ¬ Q₀ x)
+    {rec : Marking} {V : AllocView} {rd : ByteReader} {L : List InFlight}
+    (hroot : rec.root = r) (hres : rec.res = M) (hfl : rec.failed = false)
+    (hpk : rec.parked = fun q => u₀.mine q + hf q) (hby : rec.byCall = true)
+    (htr : rec.Tracks u₀.g.V u₀.g.rd V rd)
+    (hL : ∃ S, Support u₀.g.V.heap S ∧
+      L = u₀.g.L ++ markResetLedger u₀.g.V.heap S u₀.g.held u₀.g.L rec.done)
+    {t : MarkWalk} (hst : MarkStep isUnshared markMtRc (rec.walk V.heap) t) :
+    ∃ V' rd' L', OwnStepM A Ψ Q₀ Q hf (fun _ => 0) (fun _ => 0)
+        { u₀ with g := { u₀.g with V := V, rd := rd, L := L, marks := u₀.g.marks ++ [rec] } }
+        { u₀ with
+          g := { u₀.g with V := V', rd := rd', L := L', marks := u₀.g.marks ++ [rec.iter t] } } ∧
+      (rec.iter t).Tracks u₀.g.V u₀.g.rd V' rd' ∧ (rec.iter t).walk V'.heap = t ∧
+      ∃ S, Support u₀.g.V.heap S ∧
+        L' = u₀.g.L ++ markResetLedger u₀.g.V.heap S u₀.g.held u₀.g.L (rec.iter t).done := by
+  obtain ⟨S, hS, rfl⟩ := hL
+  generalize hKd : markResetLedger u₀.g.V.heap S u₀.g.held u₀.g.L rec.done = K
+  have hK : ∀ e ∈ K, ∃ a d, e = .reset a d := hKd ▸ markResetLedger_resets
+  subst hroot
+  have hst₀ := hst
+  have hsep := hl.1.countApart
+  obtain ⟨t₀, hr₀, hwk, hW₀⟩ := htr.walk hw
+  rw [hwk] at hst
+  have hI := MarkInv.start.run (fun _ h => isUnshared_markMtRc h) hw hr₀
+  have hdn : rec.done = t₀.done := by rw [← hwk]; rfl
+  have htd₀ : t₀.todo = rec.todo := by rw [← hwk]; rfl
+  -- what the walk reaches, the call reaches: laid out, off the deletion list, no `stale` slot
+  have hacc : ∀ c, MarkReach isUnshared u₀.g.V.heap rec.root c → CallAccessible hf u₀ c :=
+    fun c h => MarkReach.callAccessible hd hm h
+  have notX : ∀ c, CallAccessible hf u₀ c → ¬ (c ∈ u₀.g.D ∨ ¬ Visible hf u₀ c) :=
+    fun c h hx => hx.elim (fun hD => (h.live_of hd).2 hD) fun hv => hv h.visible
+  have hlV : V.LaidOff A (fun a => a ∈ u₀.g.D ∨ ¬ Visible hf u₀ a) rd :=
+    AllocView.LaidOff.markWrites hl
+      (fun c hc => by obtain ⟨o, ho, -⟩ := (hI.sound c hc).live; simp [LeanHeap.Live, ho])
+      (fun c _ o ho hX => markMtRc_range (hl.1.objAt ho hX).rcRange) hW₀
+  have hVh : V.heap = u₀.g.V.heap.markRc t₀.done markMtRc := by rw [hW₀.1]
+  obtain ⟨x, rest, htd⟩ : ∃ x rest, rec.todo = x :: rest := by
+    have := hst.todo_ne
+    rw [htd₀] at this
+    cases e : rec.todo with
+    | nil => exact absurd e this
+    | cons x rest => exact ⟨x, rest, rfl⟩
+  -- the popped word, when not a tagged scalar, is reached by the call
+  have hxacc : ¬ IsScalar x → CallAccessible hf u₀ x := fun hx => by
+    rcases hI.todo x (by rw [htd₀, htd]; exact List.mem_cons_self) with h | ⟨c, hc, oc, hoc, hxc⟩
+    · rw [h]; exact .root (.inl (by omega))
+    · exact (hacc c (hI.sound c hc)).child hd hoc (ObjBody.mem_refs_iff.mpr ⟨hxc, hx⟩)
+  have hxD : ¬ IsScalar x → x ∉ u₀.g.D ∧ CountWordAt A V rd x := fun hx => by
+    have ha := hxacc hx
+    obtain ⟨hsome, hD⟩ := ha.live_of hd
+    have hs : (V.heap x).isSome := by
+      rw [hVh]; exact LeanHeap.markRc_live.mpr hsome
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hs
+    exact ⟨hD, hlV.countWordAt ho (notX x ha)⟩
+  -- what the iteration marks: nothing, or the popped object
+  have hr₁ := hr₀.snoc hst
+  obtain ⟨-, -, hsound₁⟩ := MarkRun.heap_eq (fun _ h => isUnshared_markMtRc h) hw hr₁
+  have hN : t.done.drop rec.done.length = [] ∨ ∃ y, t.done.drop rec.done.length = [y] := by
+    rw [hdn]
+    rcases hst.marked with h | ⟨y, -, -, -, -, -, -, h⟩
+    · exact .inl h
+    · exact .inr ⟨y, h⟩
+  have hpw : (t.done.drop rec.done.length).Pairwise fun c d => c + 4 ≤ d ∨ d + 4 ≤ c := by
+    rcases hN with h | ⟨y, h⟩ <;> rw [h]
+    · exact List.Pairwise.nil
+    · exact List.pairwise_singleton _ _
+  obtain ⟨rd', hW⟩ := markWrites_exists V rd markMtRc hpw
+  have hy : ∀ y ∈ t.done.drop rec.done.length, y ∈ rec.res ∧ ¬ Q₀ y ∧ ∀ o, V.heap y = some o →
+      ObjAt A rd y o ∧ ∀ z, (u₀.g.L ++ K).count (.stale y z) = 0 := by
+    intro y hy
+    have hreach := hsound₁ y (List.mem_of_mem_drop hy)
+    have hyM := hM.complete hreach
+    refine ⟨hres ▸ hyM, hQ y hyM, fun o ho => ⟨hlV.1.objAt ho (notX y (hacc y hreach)), fun z => ?_⟩⟩
+    rw [List.count_stale_append_resets hK]
+    exact (hacc y hreach).noStale hd z
+  have hSV : Support V.heap S := by rw [hVh]; exact hS.markRc
+  obtain ⟨hr', hW₂, htr'⟩ := htr.iter hw hsep hst₀ hW
+  refine ⟨{ V with heap := V.heap.markRc (t.done.drop rec.done.length) markMtRc }, rd',
+    u₀.g.L ++ K ++ markResetLedger V.heap S u₀.g.held (u₀.g.L ++ K) (t.done.drop rec.done.length),
+    ?_, htr', ?_, ?_⟩
+  · refine .walk (.step (i := u₀.g.marks.length) (List.getElem?_append_length _ _) hfl htd hst₀ hxD
+      hy hSV hW rfl rfl rfl rfl rfl rfl (List.set_append_length _ _ _).symm rfl) ?_ ?_ ?_
+      rfl rfl rfl rfl rfl
+    · simp [List.filter_append, Marking.iter, hby]
+    · intro r' hr' hb'
+      simp only [List.mem_append, List.mem_singleton] at hr'
+      rcases hr' with (h | h) | (h | h)
+      · rw [hidle r' h] at hb'; cases hb'
+      · subst h; exact ⟨hfl, fun q => by rw [hpk]; exact Nat.le_refl _⟩
+      · rw [hidle r' h] at hb'; cases hb'
+      · subst h; exact ⟨hfl, fun q => by simp only [Marking.iter, hpk]; exact Nat.le_refl _⟩
+    · rw [List.filter_append, GState.callIdle_iff.mp hidle]; simp [Marking.iter, hby]
+  · have hh : u₀.g.V.heap.markRc t.done markMtRc = t.heap :=
+      (MarkRun.heap_eq (fun _ h => isUnshared_markMtRc h) hw hr').1.symm
+    have hV' := congrArg AllocView.heap hW₂.1
+    simp only at hV'
+    show (⟨_, t.todo, t.cap, t.reqs, t.done⟩ : MarkWalk) = t
+    rw [hV', hh]
+  · -- the ledger: the corrections of the walk's marks so far, at the start
+    refine ⟨S, hS, ?_⟩
+    have hnd : t.done.Nodup := (MarkInv.start.run (fun _ h => isUnshared_markMtRc h) hw hr₁).nodup
+    have hpre : t₀.done ++ t.done.drop t₀.done.length = t.done := by
+      exact List.prefix_iff_eq_append.mp hst.done_prefix
+    have hdis : ∀ c ∈ t.done.drop t₀.done.length, c ∉ t₀.done := fun c hc hc₀ => by
+      rw [← hpre] at hnd
+      exact (List.nodup_append.mp hnd).2.2 c hc₀ c hc rfl
+    have hnd₀ : t₀.done.Nodup := by rw [← hpre] at hnd; exact (List.nodup_append.mp hnd).1
+    show _ = u₀.g.L ++ markResetLedger u₀.g.V.heap S u₀.g.held u₀.g.L t.done
+    rw [← hKd, hVh, hdn, markResetLedger_markRc_append hnd₀ hdis, List.append_assoc,
+      ← markResetLedger_append, hpre]
+
 /-- Writes of the counts of the same objects, listed in another order,
 are the same writes. -/
 theorem MarkWrites.congr {M M' : List Nat} {f : Int → Int} {V V' : AllocView}
@@ -413,7 +573,8 @@ which the finish (`MarkSplit.finish`, an `OwnStepM.walk`) leaves `u₀`
 but for its view, bytes and ledger: `u₀`'s view and bytes with the
 counts of `M` written (`MarkWrites`, so the heap is `u₀`'s with `M`'s
 counts `markMtRc` of theirs), and `u₀`'s ledger with reset corrections
-appended (`markResetLedger`). So the call is idle again, its references,
+appended: `markResetLedger` at `u₀` for the walk's marks, in its order
+(`tE.done`), over a support of `u₀`'s heap. So the call is idle again, its references,
 the deletions, the markings and the operations in flight `u₀`'s. -/
 theorem GRun.markSoloRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat} {o : Obj}
     {M : List Nat} {tE : MarkWalk} (hd : Discipline Q hf u₀) (hl : u₀.Laid A hf)
@@ -426,7 +587,8 @@ theorem GRun.markSoloRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunS
       OwnStepM A Ψ Q₀ Q hf (fun _ => 0) (fun _ => 0) s₁
         { u₀ with g := { u₀.g with V := V, rd := rd, L := u₀.g.L ++ K } } ∧
       (∀ rc ∈ s₁.g.marks, rc.byCall = true → rc.reqs = tE.reqs) ∧
-      MarkWrites M markMtRc u₀.g.V u₀.g.rd V rd ∧ ∀ e ∈ K, ∃ a d, e = .reset a d := by
+      MarkWrites M markMtRc u₀.g.V u₀.g.rd V rd ∧
+      ∃ S, Support u₀.g.V.heap S ∧ K = markResetLedger u₀.g.V.heap S u₀.g.held u₀.g.L tE.done := by
   have hw : IsScalar r → u₀.g.V.heap r = none := fun hs => by
     have := (hl.1.ok ho).1.2.1
     simp only [IsScalar] at hs; omega
@@ -436,7 +598,9 @@ theorem GRun.markSoloRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunS
         rec.root = r → rec.res = M → rec.failed = false →
         rec.parked = (fun q => u₀.mine q + hf q) → rec.byCall = true →
         rec.Tracks u₀.g.V u₀.g.rd V rd →
-        (∃ K, L = u₀.g.L ++ K ∧ ∀ e ∈ K, ∃ a d, e = .reset a d) → rec.walk V.heap = a →
+        (∃ S, Support u₀.g.V.heap S ∧
+          L = u₀.g.L ++ markResetLedger u₀.g.V.heap S u₀.g.held u₀.g.L rec.done) →
+        rec.walk V.heap = a →
         ∃ (c p : Nat → Nat) (rec' : Marking) (V' : AllocView) (rd' : ByteReader)
           (L' : List InFlight),
           GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (fun _ _ _ _ => False) c p
@@ -446,7 +610,9 @@ theorem GRun.markSoloRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunS
           rec'.root = r ∧ rec'.res = M ∧ rec'.failed = false ∧
           rec'.parked = (fun q => u₀.mine q + hf q) ∧ rec'.byCall = true ∧
           rec'.Tracks u₀.g.V u₀.g.rd V' rd' ∧
-          (∃ K, L' = u₀.g.L ++ K ∧ ∀ e ∈ K, ∃ a d, e = .reset a d) ∧ rec'.todo = [] ∧
+          (∃ S, Support u₀.g.V.heap S ∧
+            L' = u₀.g.L ++ markResetLedger u₀.g.V.heap S u₀.g.held u₀.g.L rec'.done) ∧
+          rec'.todo = [] ∧
           rec'.walk V'.heap = b := by
     intro a b h
     induction h with
@@ -458,18 +624,20 @@ theorem GRun.markSoloRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunS
       intro hb rec V rd L h1 h2 h3 h4 h5 htr hL hwk
       subst hwk
       obtain ⟨V', rd', L', hown, htr', hwk', hL'⟩ :=
-        OwnStepM.markSolo_iter (Ψ := Ψ) hd hl hidle hm hw hM hQ h1 h2 h3 h4 h5 htr hL hs
+        OwnStepM.markSolo_iterK (Ψ := Ψ) hd hl hidle hm hw hM hQ h1 h2 h3 h4 h5 htr hL hs
       obtain ⟨c, p, rec', V'', rd'', L'', hrun, hrest⟩ :=
         ih hb (rec.iter t) V' rd' L' h1 h2 h3 h4 h5 htr' hL' hwk'
       refine ⟨_, _, rec', V'', rd'', L'', .own ⟨hown, fun hi => ?_⟩ hrun, hrest⟩
       have := hi (rec.iter t) (by simp)
       simp [Marking.iter, h5] at this
-  obtain ⟨c, p, rec', V', rd', L', hrun, h1, h2, h3, h4, h5, htr', ⟨K, rfl, hK⟩, he, hwk⟩ :=
+  obtain ⟨S₀, hS₀, -⟩ := hd.inv.1
+  obtain ⟨c, p, rec', V', rd', L', hrun, h1, h2, h3, h4, h5, htr', ⟨S, hS, rfl⟩, he, hwk⟩ :=
     lift _ _ hrE heE (u₀.markRecord hf r M) u₀.g.V u₀.g.rd u₀.g.L rfl rfl rfl rfl rfl
-      (Marking.Fresh.tracks ⟨rfl, rfl, rfl, rfl, rfl⟩ _ _) ⟨[], by simp, by simp⟩ rfl
+      (Marking.Fresh.tracks ⟨rfl, rfl, rfl, rfl, rfl⟩ _ _) ⟨S₀, hS₀, by simp [RunState.markRecord, markResetLedger]⟩ rfl
   obtain ⟨hfin, hW⟩ := OwnStepM.markSolo_finish (Ψ := Ψ) (Q₀ := Q₀) hd hl hidle hm hw hM h1 h2 h3 h4
-    h5 htr' ⟨K, rfl, hK⟩ he
-  refine ⟨c, p, _, V', rd', K, hrun, hfin, fun rc hrc hb => ?_, hW, hK⟩
+    h5 htr' ⟨_, rfl, markResetLedger_resets⟩ he
+  have hdE : rec'.done = tE.done := by rw [← hwk]; rfl
+  refine ⟨c, p, _, V', rd', _, hrun, hfin, fun rc hrc hb => ?_, hW, S, hS, by rw [hdE]⟩
   simp only [List.mem_append, List.mem_singleton] at hrc
   rcases hrc with h | rfl
   · rw [hidle rc h] at hb; cases hb
@@ -495,9 +663,9 @@ theorem GRun.markSolo {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r
   obtain ⟨tE, hrE, heE⟩ := markRun_terminates_of (P := isUnshared) (f := markMtRc)
     (fun _ h => isUnshared_markMtRc h) hS (.inr (by simp [LeanHeap.Live, ho])) hw
     fun c hc o' ho' b hb => (((MarkReach.callAccessible hd hm hc).child hd ho' hb).live_of hd).1
-  obtain ⟨c, p, s₁, V, rd, K, hrun, hfin, -, hW, hK⟩ :=
+  obtain ⟨c, p, s₁, V, rd, K, hrun, hfin, -, hW, S₁, -, rfl⟩ :=
     GRun.markSoloRun (Ψ := Ψ) hd hl hidle ho hm hM hQ hrE heE
-  exact ⟨c, p, s₁, V, rd, K, hrun, hfin, hW, hK⟩
+  exact ⟨c, p, s₁, V, rd, _, hrun, hfin, hW, markResetLedger_resets⟩
 
 
 
@@ -514,7 +682,9 @@ sequential walk `t` of `r` that finishes (`MarkRun` from the start,
 iterations alone and the finish (`GRun.markSoloRun`) are a segment from
 `u₀` with the walk's requests, to `u₀` but for its view, bytes and
 ledger, the counts of `M` written (`MarkWrites`) and reset corrections
-appended. An object of `M` in `Q \ Q₀` the walk marks: the walk checks
+appended: those `markResetLedger` gives at `u₀` for the walk's marks, in
+its order (`t.done`), over a support of `u₀`'s heap. An object of `M` in
+`Q \ Q₀` the walk marks: the walk checks
 `Q₀` alone (`OwnStepM.walk`, `LentMark`). The fast path is not this
 segment's (`MarkSegment`'s first disjunct). -/
 theorem MarkSegment.solo {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat} {o : Obj}
@@ -529,7 +699,8 @@ theorem MarkSegment.solo {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunS
     ∃ (V : AllocView) (rd : ByteReader) (K : List InFlight),
       MarkSegment A Ψ Q₀ Q hf r t.reqs u₀
         { u₀ with g := { u₀.g with V := V, rd := rd, L := u₀.g.L ++ K } } ∧
-      MarkWrites M markMtRc u₀.g.V u₀.g.rd V rd ∧ ∀ e ∈ K, ∃ a d, e = .reset a d := by
+      MarkWrites M markMtRc u₀.g.V u₀.g.rd V rd ∧
+      ∃ S, Support u₀.g.V.heap S ∧ K = markResetLedger u₀.g.V.heap S u₀.g.held u₀.g.L t.done := by
   obtain ⟨c₄, p₄, s₁, V, rd, K, hrun, hfin, hrq, hW, hK⟩ :=
     GRun.markSoloRun (Ψ := Ψ) hd hl hidle ho hm hMs hQ ht hte
   have hrun' := hrun.mono (env' := OtherStep A Ψ Q hf) (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim
@@ -560,6 +731,27 @@ theorem OwnStep.markSolo_iter {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunS
       (rec.iter t).Tracks u₀.g.V u₀.g.rd V' rd' ∧ (rec.iter t).walk V'.heap = t ∧
       ∃ K, L' = u₀.g.L ++ K ∧ ∀ e ∈ K, ∃ a d, e = .reset a d :=
   OwnStepM.markSolo_iter hd hl hidle hm hw hM hQ hroot hres hfl hpk hby htr hL hst
+
+/-- `OwnStepM.markSolo_iterK` at one protected set (`OwnStep`). -/
+theorem OwnStep.markSolo_iterK {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat}
+    {M : List Nat} (hd : Discipline Q hf u₀) (hl : u₀.Laid A hf) (hidle : u₀.g.CallIdle)
+    (hm : 0 < u₀.mine r + hf r) (hw : IsScalar r → u₀.g.V.heap r = none)
+    (hM : MarkSet isUnshared u₀.g.V.heap r M) (hQ : ∀ x ∈ M, ¬ Q x)
+    {rec : Marking} {V : AllocView} {rd : ByteReader} {L : List InFlight}
+    (hroot : rec.root = r) (hres : rec.res = M) (hfl : rec.failed = false)
+    (hpk : rec.parked = fun q => u₀.mine q + hf q) (hby : rec.byCall = true)
+    (htr : rec.Tracks u₀.g.V u₀.g.rd V rd)
+    (hL : ∃ S, Support u₀.g.V.heap S ∧
+      L = u₀.g.L ++ markResetLedger u₀.g.V.heap S u₀.g.held u₀.g.L rec.done)
+    {t : MarkWalk} (hst : MarkStep isUnshared markMtRc (rec.walk V.heap) t) :
+    ∃ V' rd' L', OwnStep A Ψ Q hf (fun _ => 0) (fun _ => 0)
+        { u₀ with g := { u₀.g with V := V, rd := rd, L := L, marks := u₀.g.marks ++ [rec] } }
+        { u₀ with
+          g := { u₀.g with V := V', rd := rd', L := L', marks := u₀.g.marks ++ [rec.iter t] } } ∧
+      (rec.iter t).Tracks u₀.g.V u₀.g.rd V' rd' ∧ (rec.iter t).walk V'.heap = t ∧
+      ∃ S, Support u₀.g.V.heap S ∧
+        L' = u₀.g.L ++ markResetLedger u₀.g.V.heap S u₀.g.held u₀.g.L (rec.iter t).done :=
+  OwnStepM.markSolo_iterK hd hl hidle hm hw hM hQ hroot hres hfl hpk hby htr hL hst
 
 /-- `OwnStepM.markSolo_finish` at one protected set (`OwnStep`). -/
 theorem OwnStep.markSolo_finish {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat}
