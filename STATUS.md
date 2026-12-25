@@ -5175,15 +5175,18 @@ and its exit are on main.
     copy is reachable by no other thread, but its objects are allocated
     and typed: a partial copy is installed in its parent's field (1848, a
     constructor's fields first set to `lean_box(0)`, 1748-1754) before its
-    own slots are written. `Obj.KindKept` admits each such fill, but none
-    is an `OtherStepPK` step: `assumed` asks the object held directly
-    (`GlobalExclusive`), and `SlotWrite` has no placeholder-fill case. A
-    copy shared in the graph is incremented (`lean_inc`, 1734): a
-    modelled step (`EnvStepP.prim`, the copy reachable from the copier's
-    held root, `OtherAccessible`), from a state those fills reach (or, for
-    a source object whose field is itself, which immutable Lean values do
-    not form, from the root's allocation alone); the promise arm's
-    increment (1825) is outside the model, which has no promise body.
+    own slots are written, each slot filled over its placeholder (that
+    install, a scalar stored, 1729, or a shared copy, 1735).
+    `Obj.KindKept` admits each such fill, but none of an object reached
+    only through the copy is an `OtherStepPK` step: `assumed` asks the
+    object held directly (`GlobalExclusive`), and `SlotWrite` has no
+    placeholder-fill case. A copy shared in the graph is incremented
+    (`lean_inc`, 1734): a modelled step (`EnvStepP.prim`, the copy
+    reachable from the copier's held root, `OtherAccessible`), from a
+    state those fills reach (or, for the root, when the first slot taken
+    from it holds the root's own source, from its allocation alone); the
+    promise arm's increment (1825) is outside the model, whose heap holds
+    no promise.
     Exit: those fills admitted (a fill of an object reached only through
     the writer's unpublished copy), in a variant, or a theorem that a run
     of them, unpublished until it returns, lands as allocations of its

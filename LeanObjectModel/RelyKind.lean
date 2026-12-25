@@ -73,15 +73,17 @@ Untrusted, proved here:
   (ASSUMED-DEEPCOPY in STATUS.md): until it returns (1850) the copy
   is reachable by no other thread, and a partial copy is installed in
   its parent's field (1848, a constructor's fields first set to
-  `lean_box(0)`, 1748-1754) before its own slots are written, a fill that
+  `lean_box(0)`, 1748-1754) before its own slots are written; a fill
+  (that install, a scalar stored over a placeholder, 1729, or a shared
+  copy, 1735) of an object reached only through the copy is one that
   `Obj.KindKept` admits but that is no `OtherStepPK` step, `assumed`
   asking the object held directly (`GlobalExclusive`). A shared copy's
   increment (`lean_inc`, 1734) is a modelled step (`EnvStepP.prim`, the
   copy reachable from the copier's held root, `OtherAccessible`), from a
-  state those fills reach (or, for a source object whose field is
-  itself, which immutable Lean values do not form, from the root's
-  allocation alone); the promise arm's (1825) is outside the model,
-  which has no promise body. The copy's objects are counted,
+  state those fills reach (or, for the root, when the first slot taken
+  from it holds the root's own source, from its allocation alone); the
+  promise arm's (1825) is outside the model, whose heap holds no
+  promise. The copy's objects are counted,
   so they enter the model as allocations (`AllocStep`'s `adopt`, at a
   count of 1, a shared one's further references by increments), not as
   an assumed step's new objects, which
