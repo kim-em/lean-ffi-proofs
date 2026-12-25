@@ -1895,11 +1895,19 @@ and its exit are on main.
     `MarkFailSegment.markMtPre`: a failing segment's walk's start's),
     their other premises kept, among them that a root not a scalar is
     one the call holds (`hroot`); the lower-level
-    `OwnStepM.markMtTrack_startP` and `OwnStepM.markMtTrack_start` still
-    ask the scalar premise at every address, though they use it only at
-    the walk's root, where their start step's `CountWordAt` rules a
-    scalar out; forms without it are queued as MARKTRACK-LAID, owner SC,
-    low priority), and a ref exchange
+    `OwnStepM.markMtTrack_startP` and `OwnStepM.markMtTrack_start` keep
+    the scalar premise at every address in their statements, which no
+    proof uses any more: the walk's root, the one address it was used
+    at, is no scalar by the start step's `CountWordAt`; since
+    MARKTRACK-LAID (A3) their forms without it,
+    `OwnStepM.markMtTrack_startP'`, `OwnStepM.markMtTrack_start'` and
+    `OwnStep.markMtTrack_start'`, are proved, the root not a scalar from
+    its count word's aligned address (`ObjAddrOK.aligned`), the old
+    statements kept as their corollaries, and `MarkSegmentP.ret` and
+    `MarkFailSegmentP.permitted` use them, the latter's own scalar
+    premise kept unused; MARKFAIL-PERMIT-LAID (A3), open: its form
+    without that premise, exit: that form proved, the current statement
+    its corollary), and a ref exchange
     (`RefSwapEffect`: since OWN-TAKEPUT, a swap, set, take or put on
     either path; on the atomic path lifted as the call's own
     `OwnStepM.refx` step under `RefSwapOK`, `RefSwapEffect.ownStepPut`, a

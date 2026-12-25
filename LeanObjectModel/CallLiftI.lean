@@ -631,7 +631,7 @@ theorem MarkSegmentP.ret {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat �
     exact ⟨haddr, fun _ => ⟨rfl, rfl⟩, { MarkWalk.start _ w with todo := [] },
       .step (.skip rfl hfast) (.refl _), rfl, rfl, (fun _ h => nomatch h), (fun _ h => nomatch h),
       fun _ h => nomatch h⟩
-  obtain ⟨w₀, M, hT₀, ⟨r₀, hr₀, hb₀', hw₀⟩, o₀, ho₀, hu₀⟩ := hst.markMtTrack_startP hQ₀ hM hd hidle hb₀ hsc
+  obtain ⟨w₀, M, hT₀, ⟨r₀, hr₀, hb₀', hw₀⟩, o₀, ho₀, hu₀⟩ := hst.markMtTrack_startP' hQ₀ hM hd hidle hb₀
   have hw : w₀ = w := by
     obtain ⟨r, hc, hwr, -⟩ := hT₀.1
     have hm : r' ∈ s₀.g.marks.filter (·.byCall) := List.mem_filter.mpr ⟨hr', hbc'⟩
@@ -721,10 +721,10 @@ theorem MarkFailSegmentP.permitted {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {
     {n : Nat} {σ : RunState} {g : GState} {P : CallPolicy} {s : CallState}
     (h : MarkFailSegmentP A Ψ Q₀ Q Pw hf w prior n σ g) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
     (hd : DisciplineP Q Pw hf σ) (hl : σ.Laid A hf)
-    (hsc : ∀ a, IsScalar a → σ.g.V.heap a = none) (hA : σ.At s) (hroot : IsScalar w ∨ 0 < s.held w)
+    (_hsc : ∀ a, IsScalar a → σ.g.V.heap a = none) (hA : σ.At s) (hroot : IsScalar w ∨ 0 < s.held w)
     (hpre : MarkMtPre w s.view) : ICallEnd.Permitted A P s (.markFailed w prior n g.V g.rd) := by
   obtain ⟨hidle, _, _, _, _, s₀, s₁, hst, hb₀, ⟨r', hr', hbc', hw'⟩, hrun, hstep, hfl⟩ := h
-  obtain ⟨w₀, M, hT₀, -, o₀, ho₀, -⟩ := hst.markMtTrack_startP hQ₀ hM hd hidle hb₀ hsc
+  obtain ⟨w₀, M, hT₀, -, o₀, ho₀, -⟩ := hst.markMtTrack_startP' hQ₀ hM hd hidle hb₀
   have hw : w₀ = w := by
     obtain ⟨r, hc, hwr, -⟩ := hT₀.1
     have hm : r' ∈ s₀.g.marks.filter (·.byCall) := List.mem_filter.mpr ⟨hr', hbc'⟩
