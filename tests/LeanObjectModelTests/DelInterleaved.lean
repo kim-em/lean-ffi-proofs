@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.OwnDelSeq
+import LeanObjectModelTests.DelRecord
 
 /-!
 # Tests for `DelInterleaved`
@@ -21,14 +22,14 @@ import LeanObjectModelTests.OwnDelSeq
   flight (`hstartFull`).
 - **What the deletion frees** (`task_not_delKind`, `external_not_delKind`):
   a completed task and an external object are no `DelKind` body, so no
-  `start`, `finalST`, `finalMT` or `free` deletes one; a constructor is.
+  `start`, `finalST`, `finalMT` or `free` deletes one; a thunk is.
 -/
 
 namespace LeanObjectModelTests.DelInterleaved
 
 open LeanObjectModel
 open LeanObjectModelTests.OwnDelSeq
-open LeanObjectModelTests.GlobalInv (heldOf globalCount_of_check)
+open LeanObjectModelTests.GlobalInv (heldOf mem_of_lookup globalCount_of_check)
 open LeanObjectModelTests.RelySteps (box)
 
 private abbrev A : AddrProfile := .aarch64_va48
@@ -128,6 +129,139 @@ theorem recordJ_full {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} (rd : ByteReader
 
 /-- The run's witness exists: a reader encoding the entry's view. -/
 example : ∃ rd, V₀.WF A rd := wf₀
+
+/-! ## A disciplined state inside a deletion: the final drop of a child -/
+
+namespace Final
+
+/-- The object being deleted, at `0x40`: its header zeroed, its two
+fields both `W`. -/
+def P : Obj := (⟨0, 24, 2, 0⟩, .ctor [0x80, 0x80] [])
+
+def l : List (Nat × Obj) := [(0x40, P), (0x80, box (-1)), (0x100, box 0)]
+
+/-- `P`'s first field dropped: its slot stale. -/
+def L : List InFlight := [.stale 0x40 0x80]
+
+def V : AllocView := ⟨.ofList l, [], [(0x40, 24), (0x80, 16), (0x100, 16)]⟩
+
+/-- The deletion at `P`'s second field, `Z` (at `0x100`) queued after it;
+`W` (at `0x80`) multi-threaded at count 1, its one reference `P`'s
+second field. -/
+def sf (rd : ByteReader) : RunState :=
+  ⟨⟨V, rd, heldOf [], L, [0x40, 0x100], [⟨some (0x40, 1), [0x100], none⟩], [], [], [], []⟩,
+    fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem shape (rd : ByteReader) : (sf rd).g.DelShape where
+  perm := by simp [sf, DelRun.nodes]
+  active r hr a k ha := by
+    simp only [sf, List.mem_singleton] at hr; subst hr; cases ha
+    refine ⟨P, rfl, by decide, fun x => ?_⟩
+    show L.count (.stale 0x40 x) = ([0x80, 0x80].take 1).count x
+    by_cases e : x = 0x80
+    · subst e; decide
+    · simp [L, Ne.symm e]
+  queued r hr t ht x := by
+    simp only [sf, List.mem_singleton] at hr; subst hr
+    simp only [List.mem_singleton] at ht; subst ht
+    show L.count (.stale 0x100 x) = 0
+    simp [L]
+  kind a ha o ho := by
+    simp only [sf, List.mem_cons, List.not_mem_nil, or_false] at ha
+    rcases ha with rfl | rfl <;> cases ho <;> exact fun _ _ => ⟨nofun, nofun⟩
+  packed r hr t ht := by
+    simp only [sf, List.mem_singleton] at hr; subst hr; cases ht
+
+/-- **The state in the discipline**, at no writer of the call's. -/
+theorem disc₀ (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (sf rd) where
+  inv := ⟨globalCount_of_check (l := l) (hl := []) (L := L) (D := [0x40, 0x100]) (by decide),
+    fun a h => by
+      change a ∈ [0x40, 0x100] at h
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+      rcases h with rfl | rfl
+      · exact ⟨24, by simp [sf, V]⟩
+      · exact ⟨16, by simp [sf, V]⟩⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun _ => Nat.zero_le _
+  committed := RunState.committed_of_nil rfl fun _ => Nat.zero_le _
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
+  threadLocal := (RunState.threadLocal_of_ofList (s := sf fun _ => none) (hf := fun _ => 0) l).of_eq
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  deletions := shape rd
+  staleSource y x h := by
+    have := List.count_pos_iff.mp h
+    simp only [sf, L, List.mem_singleton, InFlight.stale.injEq] at this
+    obtain ⟨rfl, -⟩ := this
+    exact .inl (by simp [sf])
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil (by simp [sf, L]) fun _ _ => by simp [sf, L]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem disc (rd : ByteReader) : DisciplineS (fun _ => False) (fun _ => False) (fun _ => 0) [] (sf rd) :=
+  DisciplineS.iff_nil.mpr (disc₀ rd)
+
+/-- **The child of a final drop is unreferenced elsewhere**
+(`DisciplineS.final_unref`): `W`, `P`'s field at the run's index, at
+count 1, is held by no thread, and the one in-flight entry at it, `P`'s
+stale first slot, has a source. -/
+theorem unref (rd : ByteReader) :
+    (sf rd).g.held 0x80 = 0 ∧ ∀ x ∈ (sf rd).g.L, x.target = 0x80 → x.src.isSome :=
+  (disc rd).final_unref (i := 0) (a := 0x40) (k := 1) (o := P) (ow := box (-1)) rfl rfl rfl rfl
+    rfl (by decide)
+
+/-- The entry the second conjunct covers is there: not vacuous. -/
+example (rd : ByteReader) : ∃ x ∈ (sf rd).g.L, x.target = 0x80 := ⟨_, List.mem_singleton_self _, rfl⟩
+
+/-- **No stale slot of `W`'s** (`DisciplineS.finalMT_noStale`). -/
+theorem noStale (rd : ByteReader) : ∀ x, (sf rd).g.L.count (.stale 0x80 x) = 0 :=
+  (disc rd).finalMT_noStale (ow := box (-1)) rfl rfl (by simp [sf])
+    (GState.not_marked_nil rfl _)
+
+theorem wf : ∃ rd, V.WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l) (by decide) (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [V], by decide, fun b hb => ?_, hW⟩
+  have key : ∀ b ∈ V.blocks, ((LeanHeap.ofList l b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ l, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList l b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [V] at hq
+
+/-- **The worklist's head is packable** (`RunState.Laid.packable_head`),
+at a reader laying the view out. -/
+theorem packable (rd : ByteReader) (hV : V.WF A rd) : Packable 0x100 :=
+  RunState.Laid.packable_head (s := sf rd) (hf := fun _ => 0) (.of_laid hV.laid) (by decide)
+    (disc₀ rd).inv (shape rd) (r := ⟨some (0x40, 1), [0x100], none⟩) (List.mem_singleton_self _)
+
+end Final
+
+/-! ## The edge-local form on an open record -/
+
+/-- **`SeqRD.recordJ_at` on a run whose end has the record open**
+(`DelRecord`'s `prefixP`, the premise from its per-cut form by
+`SeqRD.recordJ_at_premise`). -/
+theorem recordJ_open (rd : ByteReader) (hV : OwnDelRun.Va.WF A rd) :
+    RecordJ OwnDelRun.tid (.del 0x400 0) (DelRecord.p₅ rd) :=
+  (DelRecord.prefixP (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False)
+    rd hV).recordJ_at (fun _ _ e => by cases e) (SeqRD.recordJ_at_premise (DelRecord.hstartP rd))
 
 /-! ## What the deletion frees: the model restriction -/
 

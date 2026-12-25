@@ -4685,15 +4685,17 @@ and its exit are on main.
       with the atomic landing; the own-only comparison is OP3-5-DEL's
       (`OwnDelRunOnly`). Exit: a comparison theorem over interleaved
       `SeqRD` runs, or a statement here of why the own-only comparison
-      suffices. Proved so far (`LeanObjectModel/DelInterleaved.lean`):
+      suffices. Proved so far (`LeanObjectModel/DelRecord.lean`,
+      `LeanObjectModel/DelInterleaved.lean`):
       - the record's invariant asked only at the split starts a run takes
-        (`SeqRD.recordJ_at`), which generalizes `SeqRD.recordJ`
-        (`SeqRD.recordJ_at_premise`, `SeqRD.recordJ_of_at`): a run that
-        finishes a deletion and opens another release owes nothing more
-        until it splits again;
-      - of `finalMT`'s premises under the discipline: the child at `-1`
-        has no thread's reference and only `stale` ledger entries
-        (`DisciplineS.finalMT_unref`), and, unmarked, no `stale` slot
+        (`SeqRD.recordJ_at`, in `DelRecord.lean`); `SeqRD.recordJ` keeps
+        its statement and is proved through it
+        (`SeqRD.recordJ_at_premise`): a run that finishes a deletion and
+        opens another release owes nothing more until it splits again;
+      - of the final drop's premises under the discipline: a child at
+        count 1, single- or multi-threaded, has no thread's reference and
+        only sourced ledger entries (`DisciplineS.final_unref`), and,
+        multi-threaded and unmarked, no `stale` slot
         (`DisciplineS.finalMT_noStale`); the worklist's head is
         `Packable` given the address-bound question (DROPFREES-HIADDR),
         `A.top ≤ 2 ^ 48` (`RunState.Laid.packable_head`);
@@ -4704,18 +4706,28 @@ and its exit are on main.
       Open, in two parts:
       - DEL-INTERLEAVED-PHASE (A3): the discipline and the ledger bound
         (`DisciplineS`, `GState.LedgerWF`) across the whole deletion,
-        from a certified opening (`OpenCert`), with the run's remaining
+        from a certified opening (`OpenCert`) and the discipline at the
+        run's entry, asked separately as `SeqR.disc` and `SeqR.open_shared`
+        do (`OpenCert` certifies the release history and the writer index,
+        not the discipline or the ledger bound), with the run's remaining
         owning reach shared and unmarked, so `SeqRD.recordJ_at`'s premise
         and `finalMT`'s unmarkedness hold at every split start and push.
         Allocator backing at the objects the deletion frees comes from
         ASSUMED-BACKING's opt-in variant or `AllocBacked` asked at those
         objects, not from a new premise on `OtherStepT`; the bytes of the
         objects on the deletion list need their own invariant, which
-        `RunState.Laid` exempts. What the deletion frees is what the
-        atomic drop can exhaust at the run's start (`DropExhausts`), so
-        what is owned or funded from outside it survives: this reuses the
-        chain corollary from GETWIN-2's final_disc slice. Exit: those
-        facts at every cut of a `SeqRD` run from a certified opening.
+        `RunState.Laid` exempts. What the deletion frees is not fixed at
+        the run's start: another thread's release can make a child the
+        start's drop could not exhaust exhaustible later (`OwnDelRun`'s
+        fixture, whose child at `-2` is released by the other thread and
+        then queued and freed). So the bound is per cut: each object the
+        deletion pushes is one the drop can exhaust at the cut of the push
+        (`DropExhausts` at that cut's heap), and what is owned or funded
+        from outside it there survives; this reuses the chain corollary
+        from GETWIN-2's final_disc slice. The objects needing allocator
+        backing are likewise those pushed, cut by cut. Exit: those facts
+        at every cut of a `SeqRD` run from a certified opening and an
+        entry in the discipline.
       - DEL-INTERLEAVED-CMP (A3): the comparison itself. Exit: a statement
         of which other threads' actions and which observations the atomic
         landing must reproduce (`DelSameResult` compares the view and the

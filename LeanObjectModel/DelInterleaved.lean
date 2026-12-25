@@ -8,42 +8,46 @@ public import LeanObjectModel.DelRecord
 public import LeanObjectModel.RelyPublish
 
 /-!
-# The call's deletion along interleaved runs: the first results (DEL-INTERLEAVED)
+# The call's deletion along interleaved runs: the child a push takes (DEL-INTERLEAVED)
 
 Not trusted (docs/TRUST.md, *Not trusted*): lemmas over the merged
-definitions, no definition of a step or a run changed.
+definitions, no definition of a step or a run changed. The record's
+invariant at the split starts a run takes, `SeqRD.recordJ_at`, is in
+LeanObjectModel/DelRecord.lean, beside `SeqRD.recordJ`, which is proved
+through it.
 
-- **The record's invariant at the starts a run takes** (`SeqRD.recordJ_at`):
-  `SeqRD.recordJ` asks the global invariant and the deletions' shape at
-  every cut from which an `OwnDelStart` could leave; `SeqRD.recordJ_at` asks
-  them only at the pre-state of each split start the run takes, so a run
-  that finishes a deletion and opens another release owes nothing more
-  until it splits again. It generalizes `SeqRD.recordJ`
-  (`SeqRD.recordJ_at_premise`, `SeqRD.recordJ_of_at`).
-- **The child `finalMT` pushes** (`DisciplineS.finalMT_child`): under the
-  discipline, a child of the active object at its slot, at count `-1`,
-  has no thread's reference (`held = 0`) and every ledger entry about it
-  is a `stale` one, which is what `GlobalCount` asks of it on the deletion
-  list. The slot's edge is one reference (`GState.DelShape.owning`), the
-  count equation at `-1` leaves room for no other: a pending acquisition
-  has a lender (a parked reference, or an owning edge from off the
-  deletion list, `GState.PendingWF.acquire_of_pending`), an attributed
-  increment one too (`PendingEdgesWF.edgeLender`), and nothing at `-1`
-  undercounts (`GState.LedgerWF.bound`). Unmarked, it has no `stale` slot
-  either: it is then a visible root (`DisciplineB.noStale`).
-- **The head of the worklist is packable** under the address bound
-  (`RunState.Laid.packable_head`): the address-bound question
-  (DROPFREES-HIADDR) is the one premise.
+- **The child a final drop pushes** (`DisciplineS.final_unref`): under
+  the discipline, a child of the active object at its slot, at a count of
+  one reference (`-1`, `finalMT`'s, or `1`, `finalST`'s), has no thread's
+  reference (`held = 0`) and every ledger entry about it is a `stale`
+  one, which is what `GlobalCount` asks of it on the deletion list. The
+  slot's edge is one reference (`GState.DelShape.owning`), and the count
+  equation leaves room for no other: a pending acquisition has a lender
+  (a parked reference, or an owning edge from off the deletion list,
+  `GState.PendingWF.acquire_of_pending`), an attributed increment one too
+  (`PendingEdgesWF.edgeLender`), each a second owning source
+  (`GlobalCount.margin_sources`), and nothing at such a count
+  undercounts (`GState.LedgerWF.bound`).
+- **Its own slots** (`DisciplineS.finalMT_noStale`): a shared child at
+  `-1`, unmarked, has no `stale` slot, being a visible root
+  (`DisciplineB.noStale`).
+- **The head of the worklist is packable** (`RunState.Laid.packable_head`):
+  a queued object is being deleted (the deletions' shape), so allocated
+  (the global invariant), and a laid-out view puts its extent below the
+  profile's top; the address-bound question (DROPFREES-HIADDR),
+  `A.top ≤ 2 ^ 48`, is the premise on the profile.
 - **What the deletion frees** (`DelKind`): a model restriction, not a fact
-  derived. The pinned runtime pushes any child (`dec`, object.cpp:340-352)
-  and `lean_del_core_other` dispatches tasks (`deactivate_task`), promises
-  (`deactivate_promise`) and externals (the class's finalizer,
-  object.cpp:417-425). External objects and promises are outside this
-  plan's milestones (PLAN.md, the heap model); `OpaqueKind` has no promise
-  case, so promises are excluded by the heap model's shape. Tasks are a
-  temporary restriction of today's split model, owned by DEL-TASK, whose
-  exit is a `DelKind` admitting tasks with these results restated or
-  embedded over it (`DelKind.not_task`, `DelKind.not_external`).
+  derived. At the pin, `dec` (object.cpp:340-352) skips a scalar and
+  queues a child on its count-1 or exhausting multi-threaded path with no
+  test of its kind, and `lean_del_core_other` deactivates a task
+  (`deactivate_task`) or a promise (`deactivate_promise`) and runs an
+  external object's finalizer (object.cpp:417-425). External objects and
+  promises are outside this plan's milestones (PLAN.md, the heap model);
+  `OpaqueKind` has no promise case, so promises are excluded by the heap
+  model's shape. Tasks are a temporary restriction of today's split
+  model, DEL-TASK-DEACTIVATE's: its exit is a deactivation arm or a scope
+  statement, after which these results are restated or embedded over it
+  (`DelKind.not_task`, `DelKind.not_external`).
 -/
 
 @[expose] public section
@@ -51,89 +55,6 @@ definitions, no definition of a step or a run changed.
 namespace LeanObjectModel
 
 variable {A : AddrProfile}
-
-/-! ## The record's invariant at the starts a run takes -/
-
-section Seq
-
-variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat}
-
-/-- **The call's own edge keeps `RecordJ`**, given the global invariant
-and the deletions' shape where the edge itself starts the deletion
-(`RecordJ.own` asks them for any start from its pre-state). -/
-theorem RecordJ.own_at {W : List Nat} {φ φ₁ : PhaseRD} {c p : Nat → Nat} {s s₁ : RunState}
-    (step : OwnE_RD A Ψ Q₀ Q tid hf W φ c p s s₁ φ₁) (hJ : RecordJ tid φ s.g)
-    (hstart : ∀ a, OwnDelStart A tid a c p s s₁ → s.g.Inv ∧ s.g.DelShape) :
-    RecordJ tid φ₁ s₁.g := by
-  intro a i e
-  rcases step with ⟨ψ, ψ₁, -, rfl, -⟩ | ⟨b, rcT, t, -, rfl, hs⟩ |
-      ⟨b, j, act, rfl, rfl, -, -, hl⟩ | ⟨b, j, -, rfl, -⟩
-  · cases e
-  · cases e
-    obtain ⟨hinv, hsh⟩ := hstart _ hs
-    obtain ⟨hinv₁, hsh₁⟩ := hs.invShape hinv hsh
-    exact ⟨hinv₁, hsh₁, hs.recordOKAt⟩
-  · cases e
-    obtain ⟨hinv, hsh, -, -⟩ := hJ _ _ rfl
-    obtain ⟨hinv₁, hsh₁⟩ := hl.invShape hinv hsh
-    exact ⟨hinv₁, hsh₁, hl.recordOKAt⟩
-  · cases e
-
-/-- **The call's open child release along an interleaved run, at the
-starts it takes** (DEL-INTERLEAVED; not trusted): along a `SeqRD` run,
-`RecordJ` holds where the run ends, given it where the run starts and the
-global invariant and the deletions' shape at the pre-state of each own
-edge of the run that is a split start (`OwnDelStart`), the edge named by
-its place in the trace. -/
-theorem SeqRD.recordJ_at {W : List Nat} {φ φₑ : PhaseRD} {s : RunState} {tr : List RunStep}
-    (h : SeqRD A Ψ Q₀ Q P tid hf W φ s tr φₑ) (hJ : RecordJ tid φ s.g)
-    (hstart : ∀ (pre post : List RunStep) (a : Nat) (c p : Nat → Nat) (u₁ : RunState),
-      tr = pre ++ ⟨true, c, p, u₁⟩ :: post →
-      OwnDelStart A tid a c p (RunStep.last s pre) u₁ →
-      (RunStep.last s pre).g.Inv ∧ (RunStep.last s pre).g.DelShape) :
-    RecordJ tid φₑ (RunStep.last s tr).g := by
-  induction h with
-  | done => exact hJ
-  | @own W φ φ₁ φₑ c p s s₁ tr step _ _ _ _ ih =>
-    exact ih (RecordJ.own_at step hJ fun a hs => hstart [] tr a c p s₁ rfl hs)
-      fun pre post a c' p' u₁ e hs =>
-        hstart (⟨true, c, p, s₁⟩ :: pre) post a c' p' u₁ (by rw [e, List.cons_append]) hs
-  | @env W φ φ₁ φₑ c p s s₁ tr step frame _ ih =>
-    exact ih (RecordJ.env step frame hJ)
-      fun pre post a c' p' u₁ e hs =>
-        hstart (⟨false, c, p, s₁⟩ :: pre) post a c' p' u₁ (by rw [e, List.cons_append]) hs
-
-/-- A cut of a trace is one of its states. -/
-theorem RunStep.last_mem_cuts (s : RunState) (pre rest : List RunStep) :
-    RunStep.last s pre ∈ s :: (pre ++ rest).map RunStep.post := by
-  induction pre generalizing s with
-  | nil => exact List.mem_cons_self
-  | cons st pre ih =>
-    exact List.mem_cons_of_mem _ (ih st.post)
-
-/-- **`SeqRD.recordJ`'s premise gives `SeqRD.recordJ_at`'s**: a premise at
-every cut and every start from it covers the starts the run takes. -/
-theorem SeqRD.recordJ_at_premise {s : RunState} {tr : List RunStep}
-    (hstart : ∀ u ∈ s :: tr.map RunStep.post, ∀ a c p u₁, OwnDelStart A tid a c p u u₁ →
-      u.g.Inv ∧ u.g.DelShape) :
-    ∀ (pre post : List RunStep) (a : Nat) (c p : Nat → Nat) (u₁ : RunState),
-      tr = pre ++ ⟨true, c, p, u₁⟩ :: post →
-      OwnDelStart A tid a c p (RunStep.last s pre) u₁ →
-      (RunStep.last s pre).g.Inv ∧ (RunStep.last s pre).g.DelShape := by
-  intro pre post a c p u₁ e hs
-  subst e
-  exact hstart _ (RunStep.last_mem_cuts s pre _) a c p u₁ hs
-
-/-- **`SeqRD.recordJ` from `SeqRD.recordJ_at`**: its statement, through
-the edge-local form (`SeqRD.recordJ_at_premise`). -/
-theorem SeqRD.recordJ_of_at {W : List Nat} {φ φₑ : PhaseRD} {s : RunState} {tr : List RunStep}
-    (h : SeqRD A Ψ Q₀ Q P tid hf W φ s tr φₑ) (hJ : RecordJ tid φ s.g)
-    (hstart : ∀ u ∈ s :: tr.map RunStep.post, ∀ a c p u₁, OwnDelStart A tid a c p u u₁ →
-      u.g.Inv ∧ u.g.DelShape) :
-    RecordJ tid φₑ (RunStep.last s tr).g :=
-  h.recordJ_at hJ (SeqRD.recordJ_at_premise hstart)
-
-end Seq
 
 /-! ## The child `finalMT` pushes -/
 
@@ -177,8 +98,8 @@ variable {H : LeanHeap} {held : Nat → Nat} {L : List InFlight} {D : List Nat}
 /-- **One edge to `a` beyond the ledger's for each source with one**: in
 the global count, with each attributed pending increment within its
 edge's slots, the edges to `a` cover every `stale` entry and attributed
-pending increment about `a`, and exceed them by the number of distinct
-objects with more slots to `a` than their own entries discount
+pending increment about `a`, and exceed them by at least the number of
+distinct objects with more slots to `a` than their own entries discount
 (`GlobalCount.margin` at no distinguished set, for any number of such
 objects). -/
 theorem GlobalCount.margin_sources (h : GlobalCount H held L D) {S : List Nat} (hS : Support H S)
@@ -222,27 +143,30 @@ theorem GlobalCount.margin_sources (h : GlobalCount H held L D) {S : List Nat} (
 
 end Count
 
-/-- **The child `finalMT` pushes is unreferenced but by the deletion**
+/-- **The child a final drop pushes is unreferenced but by the deletion**
 (DEL-INTERLEAVED; not trusted): under the discipline, the child `w` at
-the active object `a`'s slot `k`, at count `-1`, has no thread's
-reference and every ledger entry about it is a `stale` one: `finalMT`'s
-premises `s.held w = 0` and `∀ x ∈ s.L, x.target = w → x.src.isSome`.
-The count equation at `-1` is one reference, and the slot's edge is one
-(`GState.DelShape.owning`; no attributed increment from `a`, which is
-being deleted, `PendingEdgesWF.edge_le`). A pending acquisition of `w`
-takes a reference the threads hold (`committed`), and its lender is a
-parked reference to `w` or an owning edge to `w` from off the deletion
-list (`GState.PendingWF.acquire_of_pending`, `Lender.OK`), so a second
+the active object `a`'s slot `k`, at a count of one reference
+(`rawCount = some 1`: `-1`, `finalMT`'s, or `1`, `finalST`'s), has no
+thread's reference and every ledger entry about it is a `stale` one:
+`finalMT`'s and `finalST`'s premises `s.held w = 0` and
+`∀ x ∈ s.L, x.target = w → x.src.isSome`. The count equation is one
+reference, and the slot's edge is one (`GState.DelShape.owning`; no
+attributed increment from `a`, which is being deleted,
+`PendingEdgesWF.edge_le`). A pending acquisition of `w` takes a
+reference the threads hold (`committed`), and its lender is a parked
+reference to `w` or an owning edge to `w` from off the deletion list
+(`GState.PendingWF.acquire_of_pending`, `Lender.OK`), so a second
 reference; an attributed increment's lender is an owning edge from its
 writer's destination or copy's source, off the deletion list
 (`PendingEdgesWF.edgeLender`), a second edge; a positive entry is a
-second reference; nothing about `w` undercounts at `-1`
+second reference; nothing about `w` undercounts at such a count
 (`GState.LedgerWF.bound`), and no reset is of weight 0
 (`GState.LedgerWF.resetNonzero`). -/
-theorem DisciplineS.finalMT_unref {Q P : Nat → Prop} {hf : Nat → Nat} {W : List Nat}
+theorem DisciplineS.final_unref {Q P : Nat → Prop} {hf : Nat → Nat} {W : List Nat}
     {s : RunState} (hd : DisciplineS Q P hf W s) {i a k w : Nat} {r : DelRun} {o ow : Obj}
     (hr : s.g.dels[i]? = some r) (ha : r.active = some (a, k)) (ho : s.g.V.heap a = some o)
-    (hw : (delRefs o.2)[k]? = some w) (hwo : s.g.V.heap w = some ow) (h1 : ow.1.rc = -1) :
+    (hw : (delRefs o.2)[k]? = some w) (hwo : s.g.V.heap w = some ow)
+    (h1 : rawCount ow.1.rc = some 1) :
     s.g.held w = 0 ∧ ∀ x ∈ s.g.L, x.target = w → x.src.isSome := by
   have hG := hd.inv.1
   have hsh := hd.deletions
@@ -260,7 +184,7 @@ theorem DisciplineS.finalMT_unref {Q P : Nat → Prop} {hf : Nat → Nat} {W : L
     unfold GState.OwnsEdge; exact ⟨o, ho, by omega⟩
   -- the count equation at `w`, by entry kind
   obtain ⟨S, hS, -⟩ := id hG
-  have hc := hG.count_eq hS hwo hwD (show rawCount ow.1.rc = some 1 by rw [h1]; decide)
+  have hc := hG.count_eq hS hwo hwD h1
   rw [ledgerAt_eq_counts] at hc
   unfold acquiring at hc
   -- one edge beyond the ledger's for each owning source
@@ -273,8 +197,14 @@ theorem DisciplineS.finalMT_unref {Q P : Nat → Prop} {hf : Nat → Nat} {W : L
   -- nothing about `w` undercounts at `-1`
   have hU : ¬ Undercounts s.g.L w := fun hU => by
     have hb := hd.ledgerWF.bound w ow hwo hU
-    have : Layout.rcStickyDrop < -1 := by decide
-    rw [h1] at hb
+    have h0 : Layout.rcStickyDrop < -1 := by decide
+    have hrc : ow.1.rc = 1 ∨ (ow.1.rc < 0 ∧ Layout.rcStuckSt < ow.1.rc ∧ (-ow.1.rc).toNat = 1) := by
+      unfold rawCount at h1
+      split at h1
+      · next hp => left; simp only [Option.some.injEq] at h1; omega
+      · split at h1
+        · next hn => right; simp only [Option.some.injEq] at h1; exact ⟨hn.1, hn.2, h1⟩
+        · cases h1
     omega
   have hsk : s.g.L.count (.skippedInc w) = 0 := List.count_eq_zero.mpr fun hx => hU (.inl hx)
   have hrd : resetDown s.g.L w = 0 := resetDown_eq_zero fun d hx =>
