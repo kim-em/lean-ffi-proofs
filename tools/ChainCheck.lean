@@ -8,46 +8,90 @@ import Lean
 # The compiled-chain check
 
 `#check_compiled_chain r₁ r₂ ... allow_from "FILE"` (or `allow n₁ n₂ ...`)
-walks the transitive closure of the constants the roots `rᵢ` reach: the
-constants in each reached definition's (or `opaque`'s) kernel value, except
-inside its proofs and types, which compilation erases; for a `partial`
-definition, the value of the unsafe recursive version it compiles from. Inductive types,
-constructors, recursors and quotients are leaves. Each reached constant
-whose compiled code is not its Lean definition is *flagged*: it carries
-`@[extern]` or `@[implemented_by]`, a `@[csimp]` theorem replaces it, or
-it is an axiom. The walk does not descend into a flagged constant's own
-value: through an `@[implemented_by]` or a `@[csimp]` it walks the
-replacement the compiled code runs instead; an `@[extern]` or an axiom is
-a leaf.
+walks the transitive closure of the constants the roots `rᵢ` reach,
+mirroring the code generator where it departs from the kernel's values:
+- the constants in each reached definition's (or `opaque`'s) value, except
+  inside its proofs and type formers, which compilation erases;
+- for a definition with an unsafe recursive version (`partial`, or
+  recursive), that version's value, as `Lean.Compiler.LCNF.getDeclInfo?`
+  compiles it, not the value the kernel holds;
+- for an `@[implemented_by]` or `@[csimp]` constant, its replacement, not
+  its value (`@[csimp]` first, as the code generator rewrites call sites
+  first);
+- for a match on (a recursor of), a projection of or a constructor of a
+  type with a builtin representation, the calls its lowering adds
+  (`lowering`).
+Inductive types, other recursors and constructors, and quotients are
+leaves. Each reached constant whose compiled code is not its Lean
+definition is *flagged*: it carries `@[extern]` or `@[implemented_by]`, a
+`@[csimp]` theorem replaces it, or it is an axiom. The `@[implemented_by]`
+Lean generates on an inductive's `ctorIdx` is not flagged; its replacement
+is walked.
 
 The check fails unless the flagged set is exactly the allowlist: every
-flagged constant listed, every listed constant flagged. With `allow_from`,
-the allowlist is read from `FILE` (docs/TRUST.md): the one line holding
-the marker `compiled-chain allowlist, exactly {`, and between it and the
-next `}` groups separated by `; `, each a label, `: ` and its names, each
-in backticks, separated by `, `. Each violation is an
-error, so the module running the command fails to build. The summary names
-the roots, how many constants were reached and how many flagged.
+flagged constant listed, every listed constant flagged. It also fails on a
+flagging attribute or `@[csimp]` theorem declared outside the import
+closure of the roots' modules, which their compilation did not see (with
+a root in the running file, every module counts). With `allow_from`, the
+allowlist is read from `FILE` (docs/TRUST.md): the one line holding the
+marker `compiled-chain allowlist, exactly {`, and between it and the next
+`}` groups separated by `; `, each a label, `: ` and its names, each in
+backticks, separated by `, `; the run reports each group's size. Each
+violation is an error, so the module running the command fails to build.
+The summary names the roots, how many constants were reached and which
+were flagged.
 -/
 
 open Lean Elab Command
 
 namespace ChainCheck
 
-/-- Why a constant's compiled code is not its Lean definition, if it is not,
-and the definition the compiled code runs instead, if Lean has one: an
-`@[implemented_by]` replacement or a `@[csimp]` target. -/
+/-- Whether `impl` is the replacement Lean generates for an inductive's
+`ctorIdx` (exactly `T.ctorIdx`, its replacement under that name). -/
+def isGeneratedCtorIdx (n impl : Name) : Bool :=
+  match n with
+  | .str _ "ctorIdx" => n.isPrefixOf impl && n != impl
+  | _ => false
+
+/-- What a constant's compiled code runs instead of its Lean definition, if
+anything: the kind (for the messages), the attribute or theorem that says
+so, and the definition it runs, if Lean has one (an `@[implemented_by]`
+replacement or a `@[csimp]` target). In the code generator's order: a
+`@[csimp]` rewrites the call site first. -/
 def flagOf (env : Environment) (n : Name) : Option (String × Option Name) :=
-  if (externAttr.getParam? env n).isSome then some ("@[extern]", none)
-  else if let some impl := Compiler.implementedByAttr.getParam? env n then
-    if n.getString! == "ctorIdx" && n.isPrefixOf impl then none
-    else some (s!"@[implemented_by {impl}]", some impl)
-  else if let some e := (Compiler.CSimp.ext.getState env).map.find? n then
+  if let some e := (Compiler.CSimp.ext.getState env).map.find? n then
     some (s!"@[csimp] {e.thmName} (to {e.toDeclName})", some e.toDeclName)
+  else if (externAttr.getParam? env n).isSome then some ("@[extern]", none)
+  else if let some impl := Compiler.implementedByAttr.getParam? env n then
+    some (s!"@[implemented_by {impl}]", some impl)
   else none
 
+/-- The calls the code generator adds when it lowers a match on, a
+projection of or a constructor of a type with a builtin representation
+(`Lean.Compiler.LCNF.ToMono` at the pinned toolchain: `casesNatToMono`,
+`casesIntToMono`, `casesUIntToMono`, `casesArrayToMono`,
+`casesByteArrayToMono`, `casesFloatArrayToMono`, `casesStringToMono`,
+`casesFloatToMono`, `casesFloat32ToMono`, `casesThunkToMono`,
+`casesTaskToMono`, and `Nat.succ` as `Nat.add`). Over-approximated: any
+match, projection or constructor of the type adds all of them. -/
+def lowering (t : Name) : Array Name :=
+  if t == ``Nat then #[``Nat.decEq, ``Nat.sub, ``Nat.add]
+  else if t == ``Int then #[``Int.ofNat, ``Int.decLt, ``Int.natAbs, ``Nat.sub]
+  else if t == ``UInt8 || t == ``UInt16 || t == ``UInt32 || t == ``UInt64 || t == ``USize then
+    #[.str t "toBitVec"]
+  else if t == ``Array then #[``Array.toList]
+  else if t == ``ByteArray then #[``ByteArray.data]
+  else if t == ``FloatArray then #[``FloatArray.data]
+  else if t == ``String then #[``String.toByteArray]
+  else if t == ``Float then #[``Float.toModel]
+  else if t == ``Float32 then #[``Float32.toModel]
+  else if t == ``Thunk then #[``Thunk.get]
+  else if t == ``Task then #[``Task.get]
+  else #[]
+
 /-- The constants a value's compiled code may call: the constants in it,
-except inside its proofs and types, which compilation erases. -/
+except inside its proofs and type formers, which compilation erases, and
+the lowering's calls for each projection in it. -/
 partial def callees (e : Expr) : MetaM (Array Name) := do
   let acc ← go e |>.run #[]
   return acc.2
@@ -57,7 +101,7 @@ where
     | .bvar _ | .fvar _ | .mvar _ | .sort _ | .lit _ => return
     | .mdata _ b => go b
     | _ => pure ()
-    if ← (Meta.isProof e <||> Meta.isType e) then return
+    if ← (Meta.isProof e <||> Meta.isTypeFormer e) then return
     match e with
     | .const n _ => modify (·.push n)
     | .app .. => e.withApp fun f args => do go f; for a in args do go a
@@ -65,66 +109,119 @@ where
     | .letE n t v b _ => do
       go v
       Meta.withLetDecl n t v fun x => go (b.instantiate1 x)
-    | .proj _ _ s => go s
+    | .proj t _ s => do
+      modify (· ++ lowering t)
+      go s
     | _ => return
 
-/-- The walk: every reached constant, and the flagged ones with their flag. -/
+/-- The modules `mods` import, transitively, and themselves. -/
+def importClosure (env : Environment) (mods : Array Name) : Std.HashSet Name := Id.run do
+  let names := env.header.moduleNames
+  let mut idx : Std.HashMap Name Nat := {}
+  for h : i in [:names.size] do
+    idx := idx.insert names[i] i
+  let mut seen : Std.HashSet Name := {}
+  let mut todo := mods
+  while todo.size > 0 do
+    let m := todo.back!
+    todo := todo.pop
+    if seen.contains m then continue
+    seen := seen.insert m
+    if let some i := idx[m]? then
+      if let some d := env.header.moduleData[i]? then
+        for imp in d.imports do
+          todo := todo.push imp.module
+  return seen
+
+/-- The module whose entries of the attribute `attr` set it on `n`, if an
+imported one did. -/
+def attrModule {α : Type} (env : Environment) (attr : ParametricAttribute α) (n : Name) :
+    Option Name := Id.run do
+  let names := env.header.moduleNames
+  for h : i in [:names.size] do
+    if (attr.ext.getModuleEntries env i).any (·.1 == n) then return some names[i]
+  return none
+
+/-- Where the attribute, or the `@[csimp]` theorem, that makes `n`'s compiled
+code differ from its definition was declared: `none` when this file, not
+an imported module, declares it. -/
+def flagModule (env : Environment) (n : Name) : Option Name :=
+  if let some e := (Compiler.CSimp.ext.getState env).map.find? n then
+    (env.getModuleIdxFor? e.thmName).bind (env.header.moduleNames[·]?)
+  else if (externAttr.getParam? env n).isSome then attrModule env externAttr n
+  else attrModule env Compiler.implementedByAttr n
+
+/-- The walk: every reached constant, the flagged ones with their flag, and
+the failures it finds itself (a constant missing, or flagged by an
+attribute or theorem outside the roots' modules' import closure, which
+their compilation did not see). -/
 def walk (roots : List Name) :
-    MetaM (Except String (Std.HashSet Name × Array (Name × String))) := do
+    MetaM (Std.HashSet Name × Array (Name × String) × Array String) := do
+  let env ← getEnv
+  -- the roots' modules, or every module when a root is this file's
+  let rootMods := roots.toArray.map (fun r => (env.getModuleIdxFor? r).bind (env.header.moduleNames[·]?))
+  let closure? : Option (Std.HashSet Name) :=
+    if rootMods.all (·.isSome) then some (importClosure env (rootMods.filterMap id)) else none
   -- `via n`: the constant that first reached `n`, to name the path
   let mut via : Std.HashMap Name Name := {}
-  let env ← getEnv
   let mut seen : Std.HashSet Name := {}
   let mut flagged : Array (Name × String) := #[]
+  let mut errs : Array String := #[]
   let mut todo : Array Name := roots.toArray
   while todo.size > 0 do
     let n := todo.back!
     todo := todo.pop
     if seen.contains n then continue
     seen := seen.insert n
-    let some ci := env.find? n | return .error s!"{n}: not a constant"
+    let mut path := #[]
+    let mut p := n
+    while let some q := via[p]? do
+      path := path.push q
+      p := q
+    let viaS := if path.isEmpty then "" else s!" (via {" ← ".intercalate (path.map toString).toList})"
+    let some ci := env.find? n | do
+      errs := errs.push s!"{n}: not a constant{viaS}"
+      continue
+    let mut next : Array Name := #[]
     if let some (f, instead) := flagOf env n then
-      let mut path := #[]
-      let mut p := n
-      while let some q := via[p]? do
-        path := path.push q
-        p := q
-      let f := if path.isEmpty then f else s!"{f} (via {" ← ".intercalate (path.map toString).toList})"
-      flagged := flagged.push (n, f)
-      -- the compiled code runs the replacement: walk it, not `n`'s value
-      if let some r := instead then
-        unless seen.contains r do
-          todo := todo.push r
-          unless via.contains r do via := via.insert r n
-      continue
-    -- as the code generator (`Lean.Compiler.LCNF.getDeclInfo?`): a `partial`
-    -- definition compiles from its unsafe recursive version, whose value is
-    -- the definition's body, not the opaque inhabitant the kernel holds
-    let ci := (env.find? (Compiler.mkUnsafeRecName n)).getD ci
-    let value? : Option Expr := match ci with
-      | .defnInfo v => some v.value
-      | .opaqueInfo v => some v.value
-      | _ => none
-    if ci matches .axiomInfo _ then
-      let mut path := #[]
-      let mut p := n
-      while let some q := via[p]? do
-        path := path.push q
-        p := q
-      flagged := flagged.push (n, s!"an axiom: no definition to run (via {" ← ".intercalate (path.map toString).toList})")
-      continue
-    let some v := value? | continue
-    for c in ← callees v do
+      if let some impl := instead then
+        if isGeneratedCtorIdx n impl then
+          -- not flagged: the generated replacement is walked instead
+          next := #[impl]
+        else
+          flagged := flagged.push (n, f ++ viaS)
+          next := #[impl]
+      else
+        flagged := flagged.push (n, f ++ viaS)
+      if let some cl := closure? then
+        match flagModule env n with
+        | some m =>
+          unless cl.contains m do
+            errs := errs.push s!"{n}: {f} is declared in {m}, outside the roots' import closure{viaS}"
+        | none => errs := errs.push s!"{n}: {f} is not declared in an imported module{viaS}"
+    else
+      -- as the code generator (`Lean.Compiler.LCNF.getDeclInfo?`): a
+      -- definition with an unsafe recursive version (`partial`, or
+      -- recursive) compiles from it, not from the value the kernel holds
+      let ci := (env.find? (Compiler.mkUnsafeRecName n)).getD ci
+      match ci with
+      | .defnInfo v => next ← callees v.value
+      | .opaqueInfo v => next ← callees v.value
+      | .axiomInfo _ => flagged := flagged.push (n, s!"an axiom: no definition to run{viaS}")
+      | .recInfo _ => next := lowering n.getPrefix
+      | .ctorInfo v => next := lowering v.induct
+      | _ => pure ()
+    for c in next do
       unless seen.contains c do
         todo := todo.push c
         unless via.contains c do via := via.insert c n
-  return .ok (seen, flagged)
+  return (seen, flagged, errs)
 
 /-- The allowlist on the one line of `text` holding the marker: the text
 from the marker to the next `}` is groups separated by `; `, each a label
 (free text without `: `), then `: `, then its names, each in backticks,
 separated by `, `. -/
-def allowFromText (text : String) : Except String (List Name) := do
+def allowFromText (text : String) : Except String (List Name × List Nat) := do
   let marker := "compiled-chain allowlist, exactly {"
   let lines := (text.splitOn "\n").filter (fun l => (l.splitOn marker).length > 1)
   unless lines.length == 1 do
@@ -132,13 +229,18 @@ def allowFromText (text : String) : Except String (List Name) := do
   let l := lines.head!
   let parts := l.splitOn marker
   unless parts.length == 2 do throw s!"the marker `{marker}` occurs {parts.length - 1} times"
-  let body := (parts[1]!.splitOn "}").head!
+  let rest := parts[1]!.splitOn "}"
+  unless rest.length ≥ 2 do throw "no closing brace ends the allowlist"
+  let body := rest.head!
   let mut out := #[]
+  let mut sizes := #[]
   for g in body.splitOn "; " do
     let gs := g.splitOn ": "
     unless gs.length == 2 do
       throw s!"allowlist group `{g}` is not one label, `: ` and its names"
-    for it in gs[1]!.splitOn ", " do
+    let items := gs[1]!.splitOn ", "
+    sizes := sizes.push items.length
+    for it in items do
       let it := it.trimAscii.toString
       unless it.length ≥ 3 && it.startsWith "`" && it.endsWith "`" do
         throw s!"allowlist entry `{it}` is not one name in backticks"
@@ -148,7 +250,7 @@ def allowFromText (text : String) : Except String (List Name) := do
       unless !n.isAnonymous && n.toString == s.toString do
         throw s!"allowlist entry `{it}` is not one name in backticks"
       out := out.push n
-  return out.toList
+  return (out.toList, sizes.toList)
 
 def run (roots : List Name) (allow : List Name) (src : String) : CommandElabM Unit := do
   let env ← getEnv
@@ -166,19 +268,20 @@ def run (roots : List Name) (allow : List Name) (src : String) : CommandElabM Un
   if allowSet.size != allow.length then
     logError m!"compiled-chain: the allowlist ({src}) names a constant twice"
     bad := bad + 1
-  match ← liftTermElabM (walk roots) with
-  | .error e => logError m!"compiled-chain: {e}"
-  | .ok (seen, flagged) =>
-    for (n, f) in flagged do
-      unless allowSet.contains n do
-        logError m!"compiled-chain: {n}: {f}, reached from {rootsS} and not on the allowlist ({src})"
-        bad := bad + 1
-    for a in allow do
-      unless flagged.any (·.1 == a) do
-        logError m!"compiled-chain: {a}: on the allowlist ({src}) but not a flagged constant of the chain"
-        bad := bad + 1
-    let names := ((flagged.map (·.1.toString)).qsort (· < ·)).toList
-    logInfo m!"compiled-chain: {seen.size} constants reached from {rootsS}, {flagged.size} flagged ({", ".intercalate names}), {bad} failures"
+  let (seen, flagged, errs) ← liftTermElabM (walk roots)
+  for e in errs do
+    logError m!"compiled-chain: {e}, reached from {rootsS}"
+    bad := bad + 1
+  for (n, f) in flagged do
+    unless allowSet.contains n do
+      logError m!"compiled-chain: {n}: {f}, reached from {rootsS} and not on the allowlist ({src})"
+      bad := bad + 1
+  for a in allow do
+    unless flagged.any (·.1 == a) do
+      logError m!"compiled-chain: {a}: on the allowlist ({src}) but not a flagged constant of the chain"
+      bad := bad + 1
+  let names := ((flagged.map (·.1.toString)).qsort (· < ·)).toList
+  logInfo m!"compiled-chain: {seen.size} constants reached from {rootsS}, {flagged.size} flagged ({", ".intercalate names}), {bad} failures"
 
 syntax (name := checkChainFrom) "#check_compiled_chain " ident+ " allow_from " str : command
 syntax (name := checkChainList) "#check_compiled_chain " ident+ " allow " ident* : command
@@ -190,7 +293,9 @@ syntax (name := checkChainList) "#check_compiled_chain " ident+ " allow " ident*
     throwError m!"compiled-chain: cannot read {path}"
   match allowFromText text with
   | .error e => logError m!"compiled-chain: {path}: {e}"
-  | .ok names => run roots names path
+  | .ok (names, sizes) =>
+    logInfo m!"compiled-chain: {path}'s allowlist groups have {", ".intercalate (sizes.map toString)} names"
+    run roots names path
 
 @[command_elab checkChainList] def elabList : CommandElab := fun stx => do
   let roots := stx[1].getArgs.toList.map (·.getId)

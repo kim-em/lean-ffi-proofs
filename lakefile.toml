@@ -45,7 +45,9 @@ name = "AxiomCheck"
 srcDir = "tools"
 
 # The compiled-chain check (`tools/ChainCheck.lean`, docs/TRUST.md's gcd
-# row).
+# row). Its run, `checks/CheckChain.lean`, reads docs/TRUST.md, which Lake
+# does not track: a cached `lake build Checks` is no evidence for it;
+# `scripts/check.sh` elaborates it afresh.
 [[lean_lib]]
 name = "ChainCheck"
 srcDir = "tools"

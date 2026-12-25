@@ -68,13 +68,18 @@ rm -rf "$chk_tmp"
 grep -o "compiled-chain: .*, 0 failures" <<<"$out" | grep -c . | grep -qx 1 ||
   { echo "the compiled-chain check printed no passing summary"; echo "$out"; exit 1; }
 grep -o "compiled-chain: .*" <<<"$out"
-# the closure's size, as the gcd row records it
-counts=$(grep -o "the walk reaches [0-9]* constants and flags [0-9]*:" docs/TRUST.md) ||
+# the closure's size, as the gcd row records it: the reached and flagged
+# totals, and each allowlist group's size in order
+counts=$(grep -o "the walk reaches [0-9]* constants and flags [0-9]*: [^.]*\." docs/TRUST.md) ||
   { echo "docs/TRUST.md records no compiled-chain counts"; exit 1; }
 [ "$(grep -c . <<<"$counts")" = 1 ] || { echo "docs/TRUST.md records the compiled-chain counts twice"; exit 1; }
-read -r nreach nflag < <(sed 's/the walk reaches \([0-9]*\) constants and flags \([0-9]*\):/\1 \2/' <<<"$counts")
+nreach=$(sed 's/^the walk reaches \([0-9]*\) constants.*/\1/' <<<"$counts")
+nflag=$(sed 's/^.* and flags \([0-9]*\): .*/\1/' <<<"$counts")
+groups=$(sed 's/^[^:]*: //' <<<"$counts" | grep -o '[0-9][0-9]*' | paste -sd, | sed 's/,/, /g')
 grep -q "compiled-chain: $nreach constants reached from .*, $nflag flagged (" <<<"$out" ||
-  { echo "the compiled-chain counts differ from docs/TRUST.md's ($nreach reached, $nflag flagged)"; exit 1; }
+  { echo "the compiled-chain totals differ from docs/TRUST.md's ($nreach reached, $nflag flagged)"; exit 1; }
+grep -qF "compiled-chain: docs/TRUST.md's allowlist groups have $groups names" <<<"$out" ||
+  { echo "the compiled-chain group sizes differ from docs/TRUST.md's ($groups)"; exit 1; }
 chk_tmp=$(mktemp -d -p /var/tmp lean-object-model-check.XXXXXX)
 if out=$(TMPDIR="$chk_tmp" lake lean probe/ChainProbe.lean 2>&1); then
   rm -rf "$chk_tmp"; echo "self-test: the compiled-chain check accepted its probe"; echo "$out"; exit 1
@@ -90,7 +95,13 @@ for e in \
   "ChainProbe.viaPartialExtern: @\[extern\] (via [^)]*ChainProbe.loopy[^)]*), reached from \[ChainProbe.viaPartial\]" \
   "ChainProbe.probeAxiom: an axiom: no definition to run (via [^)]*), reached from \[ChainProbe.viaAxiom\]" \
   "ChainProbe.csimpTarget: on the allowlist (inline) but not a flagged constant" \
-  "probe/ChainProbe.lean: 0 lines hold the marker"; do
+  "probe/ChainProbe.lean: 0 lines hold the marker" \
+  "probe/chain-allow/two-markers.txt: 2 lines hold the marker" \
+  "probe/chain-allow/no-brace.txt: no closing brace ends the allowlist" \
+  "probe/chain-allow/no-label.txt: allowlist group .* is not one label" \
+  "probe/chain-allow/bad-entry.txt: allowlist entry .Nat.sub. is not one name in backticks" \
+  "the allowlist (probe/chain-allow/twice.txt) names a constant twice" \
+  "Lean.Runtime.Big.pow2: @\[csimp\] pow2_eq (to pow2Again) is not declared in an imported module"; do
   grep -q "compiled-chain: $e" <<<"$out" || { echo "self-test: the compiled-chain check did not report: $e"; echo "$out"; exit 1; }
 done
 # each planted root fails exactly on its plants (a replaced constant and the
@@ -101,8 +112,10 @@ for rk in viaPlanted:1 viaUnlisted:1 viaReplaced:2 viaAxiom:1 viaSwapped:2 viaPa
   grep -q "reached from \[ChainProbe.$r\], [0-9]* flagged (.*), $k failures" <<<"$out" ||
     { echo "self-test: the $r run did not fail exactly $k times"; echo "$out"; exit 1; }
 done
-grep -q "reached from \[ChainProbe.viaProof\], [0-9]* flagged (.*), 0 failures" <<<"$out" ||
-  { echo "self-test: the compiled-chain check reached a proof's constant"; echo "$out"; exit 1; }
+for r in viaProof viaType; do
+  grep -q "reached from \[ChainProbe.$r\], [0-9]* flagged (.*), 0 failures" <<<"$out" ||
+    { echo "self-test: the compiled-chain check reached an erased constant ($r)"; echo "$out"; exit 1; }
+done
 echo "self-test: the compiled-chain check rejects every plant"
 bash scripts/verif-axiom-selftest.sh
 lake build rcagree

@@ -10,6 +10,9 @@ command here must report exactly the error `scripts/check.sh` names. Run
 only by `scripts/check.sh`, never imported.
 -/
 
+-- the inline allowlist's run reports every real primitive
+set_option maxErrors 1000
+
 namespace ChainProbe
 
 def plantedImpl (n : Nat) : Nat := n
@@ -62,6 +65,13 @@ def viaSwapped (a b : Lean.Runtime.Big.BigNat) (n : Nat) :=
 noncomputable def viaAxiom (a b : Lean.Runtime.Big.BigNat) :=
   (Lean.Runtime.Big.divModNewton a b, probeAxiom)
 
+/-- A root flagging `Nat.add` alone, for the duplicate-entry run. -/
+def onlyAdd (n : Nat) := n + 1
+
+/-- A type mentioning the plant is erased: not reached. -/
+def viaType (a b : Lean.Runtime.Big.BigNat) (_x : Fin (planted 3)) :=
+  Lean.Runtime.Big.divModNewton a b
+
 /-- A proof mentioning the plant is erased: not reached. -/
 def viaProof (a b : Lean.Runtime.Big.BigNat) :=
   have _h : planted 0 = 0 := rfl
@@ -79,5 +89,20 @@ end ChainProbe
 -- an allowlist naming a constant the chain does not flag
 #check_compiled_chain Lean.Runtime.Big.divModNewton Lean.Runtime.Big.recip
   Lean.Runtime.Big.newtonFinish allow ChainProbe.csimpTarget
--- a file without the marker
+#check_compiled_chain ChainProbe.viaType allow_from "docs/TRUST.md"
+-- malformed allowlists
 #check_compiled_chain Lean.Runtime.Big.recip allow_from "probe/ChainProbe.lean"
+#check_compiled_chain Lean.Runtime.Big.recip allow_from "probe/chain-allow/two-markers.txt"
+#check_compiled_chain Lean.Runtime.Big.recip allow_from "probe/chain-allow/no-brace.txt"
+#check_compiled_chain Lean.Runtime.Big.recip allow_from "probe/chain-allow/no-label.txt"
+#check_compiled_chain Lean.Runtime.Big.recip allow_from "probe/chain-allow/bad-entry.txt"
+#check_compiled_chain ChainProbe.onlyAdd allow_from "probe/chain-allow/twice.txt"
+
+/-- A `@[csimp]` declared after the toolchain's modules, which their
+compilation did not see; last, since it changes what every later walk
+reaches. -/
+def pow2Again (k : USize) := Lean.Runtime.Big.shiftLeft (Lean.Runtime.Big.ofUInt64 1) k
+
+@[csimp] theorem pow2_eq : @Lean.Runtime.Big.pow2 = @pow2Again := rfl
+
+#check_compiled_chain Lean.Runtime.Big.recip allow_from "docs/TRUST.md"
