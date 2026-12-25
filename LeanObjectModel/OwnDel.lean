@@ -144,19 +144,37 @@ a record open are labelled through another arm, being the same state pair:
 is `commit`'s (its update is the same add, and `CountWordAt` gives
 `CountApart` since the count changes), `scanFinal` at -1 with it open is
 `finalMT`'s.
-The read: `skip` and `check` read the child's count through `DelChildObs`;
-their premises on the current count (`ow.1.rc ≤ 0`, `ow.1.rc < 0`) are about
-a multi-threaded child, whose count never becomes positive
-(`Interleaved.valueAt_rc`, RelyRC.lean: a multi-threaded count stays
-multi-threaded), so they hold of any value a read returns as of the current
-one.
+The read: `skip` and `check` read the child's count through `DelChildObs`,
+which equates the observed count with the current one by construction.
+Their premises on the current count (`ow.1.rc ≤ 0`, `ow.1.rc < 0`) are about
+a negative count, and every modelled count move keeps a negative count
+negative (`CountMove.neg`, RelySteps.lean); at the end of a run whose own
+steps keep a protected root, its count is negative
+(`Interleaved.valueAt_rc`, RelyRC.lean). Which writes the runtime's load may
+observe is the `m_rc` premise's and is not settled here. A negative count is
+not always a shared one: an overflowed single-threaded count
+(`LEAN_RC_STUCK_ST`'s band) is negative and unshared (`isUnshared`).
 The envelope: the model excludes a test deciding on a value other than the
 one `DelChildObs` gives, and an add (`commit`, `finalMT`) landing at or below
 `LEAN_RC_STUCK_ST`. The runtime's `fetch_add` has no lower-bound test; the
 range `rcStuckSt < rc` is the merged arm's, resting on the increment
 headroom premise (`Headroom`), as `DelStep.scanCommit`'s does.
 The worklist's other sites: `pop` is `pop_back` (object.cpp:334-338) over
-`get_next` (object.cpp:287-297); `free`'s paths are `lean_free_object`
+`get_next` (object.cpp:287-297), which reads the next entry as the header's
+low six bytes, the top two cleared (object.cpp:289-292). `pop`'s `LinkAt`
+matches exactly those six bytes and asks no `Packable` of the entry it
+reads, as C reads the packed 48-bit pointer; an entry at or above `2 ^ 48`
+is outside what the pushes enqueue (`Packable`), and whether a fresh block
+can lie there is DROPFREES-HIADDR's (STATUS.md).
+The kinds: every arm that takes an object into the deletion (`start`,
+`finalST`, `finalMT`) and `free` ask `DelKind`, so no step deletes a task,
+a promise or an external object: C deactivates the first two and runs the
+external class's finalizer (object.cpp:417-426), which are no step here.
+External objects and promises are outside the plan's scope, their deletion
+needing its own contract, and the contracts require that the call cannot
+reach one (PLAN.md:191-195); tasks are outside the heap invariant until
+milestone 5 models them (PLAN.md:189-191).
+`free`'s paths are `lean_free_object`
 (object.cpp:269-285) and `lean_free_small_object` (lean.h:608-617). -/
 inductive DelStepAt (A : AddrProfile) : DelAct → (Nat → Nat) → GState → GState → Prop
   | start {s s' : GState} {tid a : Nat} {o : Obj} :
@@ -229,7 +247,7 @@ inductive DelStepAt (A : AddrProfile) : DelAct → (Nat → Nat) → GState → 
       DelStepAt A (.finalMT i tid a k w) (fun _ => 0) s s'
   | free {s s' : GState} {i tid a k : Nat} {r : DelRun} {o : Obj} :
       s.dels[i]? = some r → r.active = some (a, k) → r.rel = none → s.V.heap a = some o →
-      k = (delRefs o.2).length → DelFreeRead s.rd a o k → AllocBacked s.V a o →
+      k = (delRefs o.2).length → DelFreeRead s.rd a o k → AllocBacked s.V a o → DelKind o.2 →
       FreeObject a s.V s.rd (.ok (s'.V, s'.rd)) → s'.held = s.held → s'.D = s.D.erase a →
       s'.L = s.L.filter (fun x => x.src ≠ some a) → s'.dels = s.dels.set i ⟨none, r.todo, none⟩ →
       s'.marks.map (·.rel) = s.marks.map (·.rel) →
@@ -315,7 +333,7 @@ theorem DelStepAt.toDelStep {act : DelAct} {c : Nat → Nat} {s s' : GState}
       h11 h12 h13 h14 h15 h16 =>
     exact .scanFinal hr ha ho hw hread hwo hword (by rw [h1]; rfl) h2 h3 h4 h5 h6 h7 h8 h9 h10 h11
       h12 h13 h14 h15 h16
-  | free h1 h2 _ h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 =>
+  | free h1 h2 _ h4 h5 h6 h7 _ h8 h9 h10 h11 h12 h13 =>
     exact .free h1 h2 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13
   | pop h1 h2 _ h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 =>
     exact .pop h1 h2 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13
@@ -1182,7 +1200,7 @@ theorem OwnDelLoop.runInv {tid a : Nat} {act : DelAct} {H₀ : LeanHeap} {Fd : L
     have e := Option.some.inj (hI.run.symm.trans hr); subst e
     have hdec : decRef ow.1.rc = none := by rw [h1]; decide
     exact ⟨Fd, _, hI.slot ha ho hw hwo (hset _ hdl) (.inr ⟨hdec, by rw [hV], rfl, hD⟩), .inl rfl⟩
-  | @free _ _ i tid' b k r' o hr ha _ ho hk _ _ hfree _ hD _ hdl _ =>
+  | @free _ _ i tid' b k r' o hr ha _ ho hk _ _ _ hfree _ hD _ hdl _ =>
     simp only [DelAct.idx] at hat; subst hat
     have e := Option.some.inj (hI.run.symm.trans hr); subst e
     obtain ⟨o₁, n, -, -, hV, -⟩ := hfree
@@ -1323,7 +1341,7 @@ theorem OwnDelLoop.free_heap {tid i t b : Nat} {s s₁ : RunState}
   obtain ⟨-, -, -, hstep, -⟩ := h
   generalize (fun _ : Nat => (0 : Nat)) = c₀ at hstep
   cases hstep with
-  | @free _ _ _ _ _ _ _ o _ _ _ ho _ _ _ hfree =>
+  | @free _ _ _ _ _ _ _ o _ _ _ ho _ _ _ _ hfree =>
     obtain ⟨o₁, n, -, -, hV, -⟩ := hfree
     refine ⟨by simp [ho], ?_⟩
     rw [hV]; show LeanHeap.erase _ b b = none
@@ -1498,7 +1516,7 @@ theorem OwnDelLoop.frameStep {tid : Nat} {act : DelAct} {r : DelRun} {s s₁ : R
     refine ⟨hheld, h1, _, hdl, .inl ⟨h2, h3, [w], by rw [hD]; rfl, ?_⟩⟩
     simp only [DelRun.nodes, ha, Option.map_some, Option.toList_some, List.cons_append]
     exact List.Perm.swap _ _ _
-  | @free _ _ i _ b k r' o hr' ha _ ho _ _ _ hfree hheld hD _ hdl _ =>
+  | @free _ _ i _ b k r' o hr' ha _ ho _ _ _ _ hfree hheld hD _ hdl _ =>
     simp only [DelAct.idx] at hat; subst hat
     have e := Option.some.inj (hr.symm.trans hr'); subst e
     obtain ⟨o₁, n, -, -, hV, -⟩ := hfree
@@ -1752,5 +1770,56 @@ theorem OtherStepT.delsEdit {Ψ : RetPolicy} {Q P : Nat → Prop} {t : Nat} {cw 
     {hf c p : Nat → Nat} {s s' : RunState} (h : OtherStepT A Ψ Q P t cw hf c p s s') :
     ∃ e : DelsEdit, e.Apply s.g.dels s'.g.dels :=
   h.step.delsEdit
+
+
+/-! ## Another thread's edit determines the call's run (not trusted) -/
+
+/-- **Every edit `EnvE_RDAt` admits keeps the call's run** (not trusted): if
+an edit takes the deletion list `ds` to `ds'` with the call's cursor moved
+from `i` to `i₁`, the run at `i₁` after it is the call's run at `i` before
+it, for each edit kind (`keep`, `push`, `touch`, `erase`). -/
+theorem DelsEdit.cursor_run {e : DelsEdit} {ds ds' : List DelRun} {i i₁ : Nat} {r : DelRun}
+    (hr : ds[i]? = some r) (he : e.Apply ds ds') (hc : e.cursor i = some i₁) :
+    ds'[i₁]? = some r := by
+  cases e with
+  | keep =>
+    simp only [DelsEdit.cursor, Option.some.injEq] at hc; subst hc
+    simp only [DelsEdit.Apply] at he; subst he; exact hr
+  | push =>
+    simp only [DelsEdit.cursor, Option.some.injEq] at hc; subst hc
+    obtain ⟨x, rfl⟩ := he; simpa using hr
+  | touch j =>
+    simp only [DelsEdit.cursor] at hc
+    by_cases hj : j = i
+    · simp [hj] at hc
+    · simp only [hj, ↓reduceIte, Option.some.injEq] at hc; subst hc
+      obtain ⟨-, x, rfl⟩ := he
+      rw [List.getElem?_set_ne hj]; exact hr
+  | erase j =>
+    simp only [DelsEdit.cursor] at hc
+    by_cases hj : j = i
+    · simp [hj] at hc
+    · simp only [hj, ↓reduceIte, Option.some.injEq] at hc; subst hc
+      obtain ⟨-, rfl⟩ := he
+      rw [List.getElem?_eraseIdx]
+      by_cases hlt : j < i
+      · have h1 : ¬ i - 1 < j := by omega
+        simp only [hlt, h1, ↓reduceIte, Nat.sub_add_cancel (show 1 ≤ i by omega)]; exact hr
+      · have h1 : i < j := by omega
+        simp only [hlt, h1, ↓reduceIte]; exact hr
+
+/-- **Two edits explaining one edge agree** (not trusted): two `EnvE_RDAt`
+edges from the call's deletion at run `i` to the same state, at any two
+edits, give the call's run at each post-phase's cursor the same value, the
+call's run before; the post-state is the edge's, the same for both. -/
+theorem EnvE_RDAt.run_eq {tid a i : Nat} {e₁ e₂ : DelsEdit} {s s₁ : RunState} {φ₁ φ₂ : PhaseRD}
+    {r : DelRun} (hr : s.g.dels[i]? = some r) (h₁ : EnvE_RDAt tid e₁ (.del a i) s s₁ φ₁)
+    (h₂ : EnvE_RDAt tid e₂ (.del a i) s s₁ φ₂) :
+    ∃ i₁ i₂, φ₁ = .del a i₁ ∧ φ₂ = .del a i₂ ∧ s₁.g.dels[i₁]? = some r ∧
+      s₁.g.dels[i₂]? = some r := by
+  obtain ⟨a₁, j₁, i₁, e1, rfl, -, ha₁, hc₁⟩ := h₁
+  obtain ⟨a₂, j₂, i₂, e2, rfl, -, ha₂, hc₂⟩ := h₂
+  cases e1; cases e2
+  exact ⟨i₁, i₂, rfl, rfl, DelsEdit.cursor_run hr ha₁ hc₁, DelsEdit.cursor_run hr ha₂ hc₂⟩
 
 end LeanObjectModel

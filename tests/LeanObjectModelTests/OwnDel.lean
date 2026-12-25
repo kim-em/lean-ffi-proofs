@@ -27,6 +27,10 @@ with the current count (`DelObsAgree.of_current`).
   no cursor (`EnvE_RDAt` excludes it), a push moves it, an erase of an
   earlier run moves it back; and the edit at the call's run itself, the
   touch of index `0` at `del a 0`, is no `EnvE_RDAt` edge (`no_env_at_own`).
+- **No free of an external object** (`no_free_external`).
+- **Two equal runs** (`u_erase0`, `u_erase1`): with two empty runs, the
+  call's at `0`, another thread's erase is admitted only at `1`, and the two
+  erases leave the same list.
 -/
 
 namespace LeanObjectModelTests.OwnDel
@@ -75,7 +79,7 @@ theorem commitAt (rd : ByteReader) (hV : V₀.WF A rd) :
 theorem freeAt (rd : ByteReader) (hV : V₀.WF A rd) :
     DelStepAt A (.free 0 tid 0x400) (fun _ => 0) (t₃ rd).g (t₄ rd).g :=
   .free (k := 1) (r := ⟨some (0x400, 1), [], none⟩) (o := P) rfl rfl rfl rfl rfl
-    (((wf₃ hV).1.objAt rfl).delFreeRead 1) ⟨16, List.mem_cons_self⟩
+    (((wf₃ hV).1.objAt rfl).delFreeRead 1) ⟨16, List.mem_cons_self⟩ (fun _ _ => ⟨nofun, nofun⟩)
     ⟨P, 16, rfl, List.mem_cons_self, rfl, fun _ _ => rfl⟩ rfl
     (show ([] : List Nat) = [0x400].erase 0x400 by decide)
     (by show ([] : List InFlight) = L₃.filter _; decide) rfl rfl
@@ -145,6 +149,17 @@ theorem no_check_sticky (s s' : GState) (i t a k w : Nat) :
   cases h with
   | check _ _ _ _ _ _ _ _ _ _ hlo => exact absurd hlo (Int.lt_irrefl _)
 
+/-- **No free of an external object**: its deletion runs the class's
+finalizer (object.cpp:423-426), which is no step here. -/
+theorem no_free_external (s s' : GState) (i t a size : Nat) (fs : List Nat) (h : ObjHdr)
+    (ho : s.V.heap a = some (h, .sealed .external size fs)) :
+    ¬ DelStepAt A (.free i t a) (fun _ => 0) s s' := by
+  intro hs
+  cases hs with
+  | free _ _ _ ho' _ _ _ hk =>
+    rw [ho] at ho'; cases ho'
+    exact (hk size fs).2 rfl
+
 /-! ## The cursor -/
 
 /-- Another thread's edit at the call's run has no cursor. -/
@@ -162,5 +177,42 @@ theorem no_env_at_own (φ₁ : PhaseRD) (s s₁ : RunState) (a : Nat) :
   rintro ⟨a', i, i₁, h, -, -, -, hc⟩
   cases h
   simp [DelsEdit.cursor] at hc
+
+/-! ## Two equal runs -/
+
+/-- The empty run. -/
+def e : DelRun := ⟨none, [], none⟩
+
+/-- A state with two empty runs, the call's at `0`. -/
+def u₀ (rd : ByteReader) : RunState :=
+  ⟨{ (t₅ rd).g with dels := [e, e] }, (t₅ rd).mine, fun _ => False, fun _ => False⟩
+
+/-- After another thread's `finish`: one empty run. -/
+def u₁ (rd : ByteReader) : RunState :=
+  ⟨{ (t₅ rd).g with dels := [e] }, (t₅ rd).mine, fun _ => False, fun _ => False⟩
+
+theorem relFrame_u (rd : ByteReader) : RelFrame tid (u₀ rd) (u₁ rd) :=
+  fun _ => ⟨rfl, by simp [u₀, u₁, e], rfl⟩
+
+/-- The edge at `erase 0`, the call's run, holds for no post-phase. -/
+theorem u_erase0 (rd : ByteReader) (φ₁ : PhaseRD) :
+    ¬ EnvE_RDAt tid (.erase 0) (.del 0x400 0) (u₀ rd) (u₁ rd) φ₁ := by
+  rintro ⟨a', i, i₁, h, -, -, -, hc⟩
+  cases h
+  simp [DelsEdit.cursor] at hc
+
+/-- The edge at `erase 1` holds, the cursor kept at `0`. -/
+theorem u_erase1 (rd : ByteReader) :
+    EnvE_RDAt tid (.erase 1) (.del 0x400 0) (u₀ rd) (u₁ rd) (.del 0x400 0) :=
+  ⟨0x400, 0, 0, rfl, rfl, relFrame_u rd, ⟨rfl, rfl⟩, rfl⟩
+
+/-- The two edits leave the same list, and the call's run at the cursor is
+the empty run either way (`EnvE_RDAt.run_eq`). -/
+example : ([e, e] : List DelRun).eraseIdx 0 = [e, e].eraseIdx 1 := rfl
+
+example (rd : ByteReader) : ∃ i₁ i₂, (PhaseRD.del 0x400 0) = .del 0x400 i₁ ∧
+    (PhaseRD.del 0x400 0) = .del 0x400 i₂ ∧ (u₁ rd).g.dels[i₁]? = some e ∧
+    (u₁ rd).g.dels[i₂]? = some e :=
+  EnvE_RDAt.run_eq (r := e) rfl (u_erase1 rd) (u_erase1 rd)
 
 end LeanObjectModelTests.OwnDel

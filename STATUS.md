@@ -568,8 +568,9 @@ and its exit are on main.
     - `lean_thunk_get` on a forced thunk (the path that does not reach
       `lean_thunk_get_core`) and `lean_task_get` on a completed task
       (`ThunkGet`, `TaskGet`, `thunkGet_correct`, `taskGet_correct`).
-      `DropPre` excludes task deletion. Contract fixtures call both on
-      objects built completed (`lean_thunk_pure`, `lean_task_pure`)
+      `DropPre` excludes task deletion (DEL-TASK-DEACTIVATE, open).
+      Contract fixtures call both on objects built completed
+      (`lean_thunk_pure`, `lean_task_pure`)
       holding a tagged scalar or a string, single-threaded, marked
       multi-threaded or persistent. They check the result, that nothing
       is freed, and that the object's and its value's bytes are
@@ -4648,6 +4649,20 @@ and its exit are on main.
     - OP3-5-DEL (Interference): the call's own deletion, its ledgers
       compared with the whole drop's up to `List.Perm` on the common
       atomic domain; in progress.
+    - DEL-INTERLEAVED (Interference): the call's split deletion run with
+      other threads' edges between its steps (`SeqRD`) compared with the
+      atomic landing; the own-only comparison is OP3-5-DEL's
+      (`OwnDelRunOnly`). Exit: a comparison theorem over interleaved
+      `SeqRD` runs, or a statement here of why the own-only comparison
+      suffices.
+    - DEL-TASK-DEACTIVATE (Interference): a deletion reaching a task, which
+      `lean_del_core_other` deactivates (`deactivate_task`,
+      object.cpp:417-419) rather than frees; every deletion step asks
+      `DelKind`, so no modelled deletion reaches one (`DropPre` excludes
+      task deletion). Exit: a deletion arm for task deactivation, the
+      default, as PLAN.md has milestone 5 model tasks; or a scope statement
+      tied to PLAN.md's rule that tasks are contracted only when already
+      completed.
     - GETWIN-2 (SC): the call's own get through `lean_st_ref_get`'s
       exchange window (a shared ref, or a stuck unshared one), whose
       increment is checked inside the window.
