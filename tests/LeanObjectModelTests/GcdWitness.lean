@@ -26,7 +26,8 @@ trace, `GcdCharged.holder_pos` at two of its cuts.
   the word's nineteen actions and six private edges. The private edges,
   at the cut before `bindRes`, allocate and adopt the division's scratch
   result as finished objects: the quotient `1` (one limb) and the
-  remainder `0` (no limbs), `ByteArray`s of capacity 9, and the result
+  remainder `0` (no limbs), `ByteArray`s of capacity 9 (fixed by the
+  dividend's size, see `qObj`), and the result
   pair `[quot, rem]`. How the runtime computes them (`divModSmall`, the
   pair's reuse) is not replayed edge by edge: the witness supplies the
   result, and `bindRes` checks its values and apartness. The quotient's
@@ -54,10 +55,10 @@ namespace LeanObjectModelTests.GcdWitness
 
 open LeanObjectModel
 open LeanObjectModelTests.GlobalInv (heldOf Check globalCount_of_check mem_of_lookup)
-open LeanObjectModelTests.GcdProv (t tObj gA hP pairTT l₀ l₁ V₀ rd₀ sN s₀ wf₀ entry₀ disc Q hf
-  tObj_extent pairTT_extent inc_t inv₁ inv₂ retain_env retain_own adopt_own adopt_alloc s₃ V₃ raw₃)
+open LeanObjectModelTests.GcdProv (t tObj gA hP pairTT l₁ V₀ sN s₀ entry₀ disc Q hf
+  tObj_extent inc_t inv₁ inv₂ retain_env retain_own adopt_own adopt_alloc s₃ V₃ raw₃)
 
-open LeanObjectModelTests.DecWitness (heldOf_cons_ne heldOf_cons_self heldOf_not_mem lookup_none)
+open LeanObjectModelTests.DecWitness (heldOf_cons_ne heldOf_cons_self heldOf_not_mem)
 
 private abbrev A : AddrProfile := .aarch64_va48
 
@@ -152,9 +153,22 @@ theorem mineTok_raw {tok : Nat × Nat → Prop} {raw raw' : List (Nat × Nat)}
 /-- The scalar-array header of a fresh one-byte-element array. -/
 def hS (rc : Int) : ObjHdr := ⟨rc, objectCsSz, 1, Layout.tagScalarArray⟩
 
-/-- The quotient `1`, a fresh one-limb `ByteArray` of capacity 9. -/
+/-- The quotient `1`, a fresh one-limb `ByteArray` of capacity 9. The
+capacity is fixed by the dividend's size alone: `divModBasecase`'s one-limb
+divisor case calls `divModSmall` (`Init/Data/Nat/Big/Div.lean:207` at the
+pinned toolchain), which starts its quotient as `zeros a.usize`
+(`Init/Data/Nat/Big/Basic.lean:571`), and `zeros k` is
+`ByteArray.replicate (k * 8 + 1) 0` shrunk to `k * 8` bytes (`Basic.lean:159`).
+The runtime's `lean_byte_array_replicate` allocates capacity equal to its
+size (`src/runtime/object.cpp:2319`), and `lean_byte_array_shrink` lowers the
+size of an exclusive array in place, keeping the capacity (`lean.h:1368`); the
+digit write and `normalize` (a shrink) keep it too. So with a one-limb
+dividend the capacity is 9. -/
 def qObj : Obj := (hS 1, .sarray 9 (bigNatBytes 1))
-/-- The remainder `0`: no limb, capacity 9. -/
+/-- The remainder `0`: no limb, capacity 9. The basecase boxes the
+remainder digit with `ofUInt64` (`Div.lean:208`), which starts from `zeros 1`
+(`Basic.lean:587`), capacity 9 whatever the inputs; `normalize` shrinks the
+zero digit away in place. -/
 def rObj : Obj := (hS 1, .sarray 9 (bigNatBytes 0))
 /-- The remainder's image after `linkZero`: its header's low 48 bits
 (the count and `m_cs_sz`) cleared. -/
@@ -167,7 +181,6 @@ def pairTR : Obj := (hP, .ctor [t, 0x1200] [])
 theorem qObj_extent : qObj.extent = 33 := by decide
 theorem rObj_extent : rObj.extent = 33 := by decide
 theorem resObj_extent : resObj.extent = 24 := by decide
-theorem pairTR_extent : pairTR.extent = 24 := by decide
 
 /-! ## The images
 
@@ -184,10 +197,8 @@ def img₃ : List (Nat × Obj) := l₁ ++ [(0x1100, qObj), (0x1200, rZ), (0x1300
 
 theorem img₀_ok : HeapListOK A img₀ := by decide
 theorem img₂_ok : HeapListOK A img₂ := by decide
-theorem img₃_ok : HeapListOK A img₃ := by decide
 theorem img₀_nd : (img₀.map (·.1)).Nodup := by decide
 theorem img₂_nd : (img₂.map (·.1)).Nodup := by decide
-theorem img₃_nd : (img₃.map (·.1)).Nodup := by decide
 
 /-- An object of a checked image is encoded where it stands. -/
 theorem objAt_img {img : List (Nat × Obj)} (hnd : (img.map (·.1)).Nodup) (hl : HeapListOK A img)
@@ -449,6 +460,7 @@ theorem t_rcBytes {img : List (Nat × Obj)} (hind : (img.map (·.1)).Nodup) (him
     (ht : (t, tObj) ∈ img) : BytesAt (readerOf img) t (rcBytes 0) :=
   rcBytes_img hind himg ht rfl
 
+/-- `rcUpdate0` at `t`. -/
 theorem t_rcUpdate {V : AllocView} {rd : ByteReader} (hV : V.heap t = some tObj)
     (hb : BytesAt rd t (rcBytes 0)) {f : Int → Int} (hf : f 0 = 0) : RcUpdate f t V rd V rd :=
   rcUpdate0 hV rfl hb hf
@@ -589,20 +601,64 @@ theorem noWE {m m₂ h h₂ : Nat → Nat} (tid : Nat) (W : List Nat) :
   intro h
   rcases h with h | ⟨h, -⟩ <;> exact h rfl
 
-/-- `t` at count 0 is never a protected object the step may change. -/
-theorem stQ_t (hT : LeanHeap.ofList l t = some tObj) :
-    ∀ x o, Q x → (gs l P B img raw mt os).V.heap x = some o → 0 < o.1.rc →
-      (gs l' P' B' img' raw' mt' os').V.heap x = (gs l P B img raw mt os).V.heap x := by
+/-- The protected objects (`Q₀`) a step leaves when at a positive count,
+stated on heap lists. -/
+theorem stQH {Q₀ : Nat → Prop} {h h₂ : Nat → Nat}
+    (hQ : ∀ x o, Q₀ x → LeanHeap.ofList l x = some o → 0 < o.1.rc →
+      LeanHeap.ofList l' x = LeanHeap.ofList l x) :
+    ∀ x o, Q₀ x → (gsH l P B img raw h).V.heap x = some o → 0 < o.1.rc →
+      (gsH l' P' B' img' raw' h₂).V.heap x = (gsH l P B img raw h).V.heap x :=
+  hQ
+
+/-- Protected objects all at count 0 are left vacuously. -/
+theorem stQ_zero {Q₀ : Nat → Prop}
+    (hQ : ∀ x o, Q₀ x → LeanHeap.ofList l x = some o → o.1.rc = 0) :
+    ∀ x o, Q₀ x → LeanHeap.ofList l x = some o → 0 < o.1.rc →
+      LeanHeap.ofList l' x = LeanHeap.ofList l x := by
   intro x o hx ho hpos
-  have hx : x = t := hx
-  subst hx
-  change LeanHeap.ofList l t = some o at ho
-  rw [hT] at ho; cases ho
+  rw [hQ x o hx ho] at hpos
   exact absurd hpos (by decide)
 
-/-- **An allocator step between the trace's states is an own edge**
+/-- `t` at count 0 is this trace's only protected object. -/
+theorem stQ_t (hT : LeanHeap.ofList l t = some tObj) :
+    ∀ x o, Q x → LeanHeap.ofList l x = some o → 0 < o.1.rc →
+      LeanHeap.ofList l' x = LeanHeap.ofList l x :=
+  stQ_zero fun x o hx ho => by
+    have hx : x = t := hx
+    subst hx
+    rw [hT] at ho; cases ho; rfl
+
+/-- **An allocator step between generic states is an own edge**
 (`OwnStepS.alloc`): the tokens the raw blocks, the new objects encoded
-and padded. -/
+and padded, the protected objects left. -/
+theorem own_allocH {Q₀ Q' : Nat → Prop} {tid : Nat} {hf₀ : Nat → Nat} {m m₂ h h₂ c p : Nat → Nat}
+    (W : List Nat) (Ψ : RetPolicy)
+    (step : AllocStep A c p (gsH l P B img raw h) (gsH l' P' B' img' raw' h₂))
+    (hc : ∀ q, c q ≤ m q) (hm : m₂ = fun q => m q + p q - c q)
+    (reads : ∀ x o, LeanHeap.ofList l x = none → LeanHeap.ofList l' x = some o →
+      ObjAt A (readerOf img') x o ∧ ZeroPadded (readerOf img') x o)
+    (hQ : ∀ x o, Q₀ x → LeanHeap.ofList l x = some o → 0 < o.1.rc →
+      LeanHeap.ofList l' x = LeanHeap.ofList l x) :
+    OwnE_R A Ψ Q₀ Q' tid hf₀ W .idle c p (rsH l P B img raw m h) (rsH l' P' B' img' raw' m₂ h₂) .idle :=
+  .inl ⟨rfl, rfl, .alloc step hc hm
+    (fun _ hb hn => absurd ((List.mem_append.1 hb).resolve_right List.not_mem_nil) hn)
+    (mineTok_raw (fun _ => Iff.rfl)).symm rfl
+    (fun x o h0 h1 => .inl (reads x o h0 h1)) (stQH hQ) rfl (GState.callIdle_nil rfl) rfl⟩
+
+/-- **A whole primitive between generic states is an own edge**
+(`OwnStepS.prim`). -/
+theorem own_primH {Q₀ Q' : Nat → Prop} {tid : Nat} {hf₀ : Nat → Nat} {m m₂ h h₂ c p : Nat → Nat}
+    (W : List Nat) (Ψ : RetPolicy)
+    (step : EnvPrimX A c p (gsH l P B img raw h) (gsH l' P' B' img' raw h₂))
+    (hc : ∀ q, c q ≤ m q) (hm : m₂ = fun q => m q + p q - c q)
+    (access : ∀ x, (LeanHeap.ofList l' x ≠ LeanHeap.ofList l x ∨ 0 < p x) →
+      LeanHeap.ofList l x = none ∨ CallAccessible hf₀ (rsH l P B img raw m h) x)
+    (hQ : ∀ x o, Q₀ x → LeanHeap.ofList l x = some o → 0 < o.1.rc →
+      LeanHeap.ofList l' x = LeanHeap.ofList l x) :
+    OwnE_R A Ψ Q₀ Q' tid hf₀ W .idle c p (rsH l P B img raw m h) (rsH l' P' B' img' raw m₂ h₂) .idle :=
+  .inl ⟨rfl, rfl, .prim step (stQH hQ) hc hm access rfl rfl (GState.callIdle_nil rfl)⟩
+
+/-- `own_allocH` at this trace's states. -/
 theorem own_alloc {c p : Nat → Nat} (W : List Nat) (Ψ : RetPolicy)
     (step : AllocStep A c p (gs l P B img raw mt os) (gs l' P' B' img' raw' mt' os'))
     (hc : ∀ q, c q ≤ heldL mt os q)
@@ -611,13 +667,9 @@ theorem own_alloc {c p : Nat → Nat} (W : List Nat) (Ψ : RetPolicy)
       ObjAt A (readerOf img') x o ∧ ZeroPadded (readerOf img') x o)
     (hT : LeanHeap.ofList l t = some tObj) :
     OwnE_R A Ψ Q Q 0 hf W .idle c p (rs l P B img raw mt os) (rs l' P' B' img' raw' mt' os') .idle :=
-  .inl ⟨rfl, rfl, .alloc step hc hm
-    (fun _ hb hn => absurd ((List.mem_append.1 hb).resolve_right List.not_mem_nil) hn)
-    (mineTok_raw (fun _ => Iff.rfl)).symm rfl
-    (fun x o h0 h1 => .inl (reads x o h0 h1)) (stQ_t hT) rfl (GState.callIdle_nil rfl) rfl⟩
+  own_allocH W Ψ step hc hm reads (stQ_t hT)
 
-/-- **A whole primitive between the trace's states is an own edge**
-(`OwnStepS.prim`). -/
+/-- `own_primH` at this trace's states. -/
 theorem own_prim {c p : Nat → Nat} (W : List Nat) (Ψ : RetPolicy)
     (step : EnvPrimX A c p (gs l P B img raw mt os) (gs l' P' B' img' raw mt' os'))
     (hc : ∀ q, c q ≤ heldL mt os q)
@@ -626,7 +678,7 @@ theorem own_prim {c p : Nat → Nat} (W : List Nat) (Ψ : RetPolicy)
       LeanHeap.ofList l x = none ∨ CallAccessible hf (rs l P B img raw mt os) x)
     (hT : LeanHeap.ofList l t = some tObj) :
     OwnE_R A Ψ Q Q 0 hf W .idle c p (rs l P B img raw mt os) (rs l' P' B' img' raw mt' os') .idle :=
-  .inl ⟨rfl, rfl, .prim step (stQ_t hT) hc hm access rfl rfl (GState.callIdle_nil rfl)⟩
+  own_primH W Ψ step hc hm access (stQ_t hT)
 
 /-- What an edge keeps of an address: its count, holdings and bytes. -/
 theorem keeps_ofH {m m₂ h h₂ c p : Nat → Nat} {q : Nat} (hc : c q = 0) (hp : p q = 0)
@@ -725,8 +777,8 @@ theorem keepsBut_of {g : GcdArgs} {cur : GcdCursor} {ex : List Nat} {c p : Nat �
     (hk : ∀ b ∈ K, DecKeeps c p s s' b) : GcdKeepsBut g cur ex c p s s' :=
   fun b hb hx => hk b (h b hb hx)
 
-/-- A field naming `b` appears only where an object with that field is
-added. -/
+/-- Adding an object without a field naming `b` preserves every
+existing field naming `b`, at the same source and index, and adds none. -/
 theorem fields_new {H H' : LeanHeap} {p b : Nat} {o : Obj} (hH : ∀ y, y ≠ p → H' y = H y)
     (hp : H p = none) (hp' : H' p = some o) (hb : b ∉ o.2.fields) (y i : Nat) :
     ((H' y).bind fun o => o.2.fields[i]?) = some b ↔ ((H y).bind fun o => o.2.fields[i]?) = some b := by
@@ -744,7 +796,8 @@ theorem lookup_cons_ne {l : List (Nat × Obj)} {p y : Nat} {o : Obj} (h : y ≠ 
 theorem l₁_nd : (l₁.map (·.1)).Nodup := by decide
 theorem l₁_ok : HeapListOK A l₁ := by decide
 
-/-- `t`'s count word, in every image. -/
+/-- `t`'s count word, in the images its count primitives read (`l₁`,
+`img₂`). -/
 theorem rcT₁ : BytesAt (readerOf l₁) t (rcBytes 0) := t_rcBytes l₁_nd l₁_ok (by decide)
 theorem rcT₂ : BytesAt (readerOf img₂) t (rcBytes 0) := t_rcBytes img₂_nd img₂_ok (by decide)
 
@@ -1058,7 +1111,7 @@ theorem priv_adoptG {Q₀ : Nat → Prop} {tid : Nat} {hf₀ : Nat → Nat} {g :
     (hraw : GcdRawKept cur [] (rsH l P B img raw m h) (rsH ((p, o) :: l) P' B' img raw' m₂ h₂))
     (hnone : LeanHeap.ofList l p = none) (hobj : ObjAt A (readerOf img) p o)
     (K : List Nat) (hK : ∀ b ∈ g.heapOps ++ cur.liveAddrs, b ∈ K)
-    (hkeep : ∀ b ∈ K, b ≠ p ∧ o.2.refs.count b = 0 ∧ m₂ b = m b ∧ h₂ b = h b ∧ b ∉ o.2.fields) :
+    (hkeep : ∀ b ∈ K, b ≠ p ∧ m₂ b = m b ∧ h₂ b = h b ∧ b ∉ o.2.fields) :
     GcdStep A Q₀ tid hf₀ g W .idle (fun q => o.2.refs.count q) (single p) (rsH l P B img raw m h)
       (rsH ((p, o) :: l) P' B' img raw' m₂ h₂) .idle cur cur :=
   ⟨hroles, .inr ⟨rfl, rfl, rfl, hland,
@@ -1071,11 +1124,14 @@ theorem priv_adoptG {Q₀ : Nat → Prop} {tid : Nat} {hf₀ : Nat → Nat} {g :
       · change LeanHeap.ofList _ x = some o' at h1
         rw [lookup_cons_ne e] at h1; exact nomatch h0.symm.trans h1⟩), noWE tid W, rfl,
     keepsBut_of K (fun b hb _ => hK b hb) (fun b hb => by
-      obtain ⟨hbp, hc, hm, hd, -⟩ := hkeep b hb
+      obtain ⟨hbp, hm, hd, hnf⟩ := hkeep b hb
+      have hc : o.2.refs.count b = 0 := by
+        rw [ObjBody.refs_eq_filter]
+        exact List.count_eq_zero.2 fun hr => hnf (List.mem_filter.1 hr).1
       exact keeps_ofH hc (single_ne hbp) (lookup_cons_ne hbp) hm hd fun _ _ _ _ _ => rfl),
     hraw, fun b hb y i =>
       fields_new (fun y hy => lookup_cons_ne hy) hnone
-        (by simp [LeanHeap.ofList, List.lookup]) (hkeep b (hK b hb)).2.2.2.2 y i⟩⟩
+        (by simp [LeanHeap.ofList, List.lookup]) (hkeep b (hK b hb)).2.2.2 y i⟩⟩
 
 /-- `priv_adoptG` at the cut before `bindRes`, keeping `t`. -/
 theorem priv_adopt {l : List (Nat × Obj)} {P P' B B' raw raw' : List (Nat × Nat)}
@@ -1083,14 +1139,13 @@ theorem priv_adopt {l : List (Nat × Obj)} {P P' B B' raw raw' : List (Nat × Na
     (hpt : p ≠ t)
     (step : AllocStep A (fun q => o.2.refs.count q) (single p) (gs l P B img₀ raw 1 os)
       (gs ((p, o) :: l) P' B' img₀ raw' 1 os'))
-    (hnone : LeanHeap.ofList l p = none) (hobj : ObjAt A (readerOf img₀) p o) (hft : t ∉ o.2.fields)
-    (hct : o.2.refs.count t = 0) :
+    (hnone : LeanHeap.ofList l p = none) (hobj : ObjAt A (readerOf img₀) p o) (hft : t ∉ o.2.fields) :
     GcdStep A Q 0 hf gA W .idle (fun q => o.2.refs.count q) (single p) (rs l P B img₀ raw 1 os)
       (rs ((p, o) :: l) P' B' img₀ raw' 1 os') .idle c8 c8 :=
   priv_adoptG W (by unfold GcdRoles; decide) notLand8 step (rawKept_of (by decide)) hnone hobj [t]
     (by decide) (fun b hb => by
       obtain rfl := List.mem_singleton.1 hb
-      exact ⟨Ne.symm hpt, hct, by rw [heldL_t, heldL_t], by rw [heldL_t, heldL_t], hft⟩)
+      exact ⟨Ne.symm hpt, by rw [heldL_t, heldL_t], by rw [heldL_t, heldL_t], hft⟩)
 
 theorem own_adopt {l : List (Nat × Obj)} {P P' B B' raw raw' : List (Nat × Nat)}
     {os os' : List Nat} {p : Nat} {o : Obj} (W : List Nat) (Ψ : RetPolicy)
@@ -1135,7 +1190,7 @@ theorem e12 (W : List Nat) (Ψ : RetPolicy) :
       (le_held [] (fun _ h => by cases h) fun _ _ => by rw [show qObj.2.refs = [] by decide]; rfl)
       (held12 1) (objAt₀ (q := (0x1100, qObj)) (by decide)) (ZeroPadded.of_not_ctor fun _ _ h => by cases h),
     priv_adopt W (by decide) step12_alloc rfl (objAt₀ (q := (0x1100, qObj)) (by decide))
-      (by decide) (by decide)⟩
+      (by decide)⟩
 theorem e13 (W : List Nat) (Ψ : RetPolicy) :
     GcdOwnE A Ψ Q Q 0 hf gA W (.idle, c8) (fun q => rObj.2.refs.count q) (single 0x1200) S12 S13
       (.idle, c8) :=
@@ -1143,7 +1198,7 @@ theorem e13 (W : List Nat) (Ψ : RetPolicy) :
       (le_held [] (fun _ h => by cases h) fun _ _ => by rw [show rObj.2.refs = [] by decide]; rfl)
       (held13 1) (objAt₀ (q := (0x1200, rObj)) (by decide)) (ZeroPadded.of_not_ctor fun _ _ h => by cases h),
     priv_adopt W (by decide) step13_alloc rfl (objAt₀ (q := (0x1200, rObj)) (by decide))
-      (by decide) (by decide)⟩
+      (by decide)⟩
 theorem e14 (W : List Nat) (Ψ : RetPolicy) :
     GcdOwnE A Ψ Q Q 0 hf gA W (.idle, c8) (fun q => resObj.2.refs.count q) (single 0x1300) S13 S14
       (.idle, c8) :=
@@ -1153,7 +1208,7 @@ theorem e14 (W : List Nat) (Ψ : RetPolicy) :
         rw [resObj_refs]; exact List.count_eq_zero.2 (by simp [hq.1, hq.2]))
       (held14 1) (objAt₀ (q := (0x1300, resObj)) (by decide)) pad_pair,
     priv_adopt W (by decide) step14_alloc rfl (objAt₀ (q := (0x1300, resObj)) (by decide))
-      (by decide) (by decide)⟩
+      (by decide)⟩
 
 /-! ## Frames of writes -/
 
