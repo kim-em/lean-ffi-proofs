@@ -5616,9 +5616,10 @@ and its exit are on main.
   the call's where the caller holds a reference to `t` (`0 < hf t`), the
   positive count and the sign hold too (`GcdTraceOn.unshared_sign_env`,
   through `OtherStepT.unshared_keep`); that theorem does not claim the
-  ledger. Beyond the trace, the target and the positive entry count,
-  the sequential theorems need only `TempSafeRc`, and the other
-  threads' one adds to these only the discipline (`DisciplineS`) and
+  ledger. All of them take the trace, the target and an entry count
+  that is positive and within `TempSafeRc`. Beyond these, the
+  sequential theorems need only that every step is the call's, and the
+  other threads' one only the discipline (`DisciplineS`) and
   `0 < hf t`, as for the decimal path.
   Unlike the decimal path, the headroom does not come from a count of
   whole increments in the word: the operands' references move into the
@@ -5629,10 +5630,11 @@ and its exit are on main.
   plus the count's cursor side (`gcdPhi`): the live pairs' fields equal
   to `t` (at most 4, `gcdH_bounds`), the cursor's reference bindings
   equal to `t` (at most 10, `gcdCnt_bounds`) and, when the divisor is
-  `t`, its window's outstanding retains (at most 66, `gcdY_bounds`). That
+  `t`, its window's outstanding retains (at most 66, `gcdY_bounds`,
+  `GcdEntry.dyLe`). That
   last bound is the window lemma: a state's retirement opens a window of
   net divisor weight 0 (`GcdWordOK.segY`), each iteration holding at most
-  66 landings (`GcdLoopL`, `gcdLoop_land`, `GcdEntry.dyLe`). The cursor side
+  66 landings (`GcdLoopL`, `gcdLoop_land`). The cursor side
   is at most 80 at every cut (`gcdPhi_bounds`), and `TempSafeRc` bounds a
   positive entry count by `2 ^ 30` (`TempSafeRc.le_of_pos`), so no retain
   of `t` wraps or skips (`gcd_headroom`). The identity, not positivity

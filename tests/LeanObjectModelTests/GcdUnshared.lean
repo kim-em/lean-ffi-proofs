@@ -10,10 +10,10 @@ import LeanObjectModelTests.RelySteps
 # Tests for the gcd call from an unshared entry (`LeanObjectModel/GcdUnshared.lean`)
 
 `lean_nat_gcd t t` at the value `2 ^ 63` (`GcdProv`'s tests' operands
-`gA`), at the lent reading: the call's own edges read `t` as lent
-(`Q₀ = fun b => Q b ∧ b ≠ t`). The caller holds the one reference
-(`hf t = 1`, `hf`), the entry count is 1 (`entryR`) and the ledger is
-empty (`cut₀`). Two real words of a completed skeleton share their first
+`gA`; the entry `entryR`), at the lent reading: the call's own edges
+read `t` as lent (`Q₀ = fun b => Q b ∧ b ≠ t`). The caller holds the one
+reference (`hf t = 1`, `hf`), the entry count is 1 (`cut₀`) and the
+ledger is empty (`s₀`). Two real words of a completed skeleton share their first
 seven actions (`p7`), with whole retains: `wordL`, whose drops are all
 whole (`expandsL`), and `wordF`, whose dividend's drop is a free
 (`expandsF`). Each own edge
