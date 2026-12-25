@@ -38,11 +38,11 @@ atomic landing's contract names, in its `free` labels' order
 (`OwnDelRunOnly.deletion`, through the run's invariant against the loop,
 `DelRunInv`); and that, given the ledgers' agreement up to `List.Perm` as a
 premise, it reaches the atomic landing's abstract view and frame
-(`OwnDelRunOnly.frame`, under two marking premises, `DelSameResult`, which
-compares no bytes; from the discipline, `OwnDelRunOnly.frame_disc`). The
-completed comparison, with the ledger premise discharged
-(`OwnDelRunOnly.ledger_perm`), is `OwnDelRunOnly.eq_final`
-(`OwnDelPerm.lean`). A run with other threads'
+(`OwnDelRunOnly.frame`, under two marking premises; the comparison is
+`DelSameResult`, which compares no bytes; from the discipline,
+`OwnDelRunOnly.frame_disc`). The completed comparison, from the discipline
+with the ledger premise discharged (`OwnDelRunOnly.ledger_perm`), is
+`OwnDelRunOnly.eq_final` (`OwnDelPerm.lean`). A run with other threads'
 edges between the call's steps is not compared (DEL-INTERLEAVED, STATUS.md).
 -/
 
@@ -1628,7 +1628,7 @@ one the run frees (`hmR`, through the release record:
 `DisciplineS.pendPublic`), and the run's deletion lists hold only those.
 The ledgers' agreement up to `List.Perm` is a premise here (`hL`), proved
 of the run's and the landing's ledgers by `OwnDelRunOnly.ledger_perm`, and
-the comparison with it discharged is `OwnDelRunOnly.eq_final` (OwnDelPerm.lean).
+the comparison with it discharged is `OwnDelRunOnly.eq_final` (`OwnDelPerm.lean`).
 Scope: own-only runs, the comparison `DelSameResult` states. A run with
 other threads' edges between the call's steps (`SeqRD`) is not compared
 with the atomic landing here: DEL-INTERLEAVED (STATUS.md, open). -/
