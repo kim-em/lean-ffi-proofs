@@ -849,8 +849,9 @@ theorem align8_ge (n : Nat) : n ≤ align8 n := by unfold align8; omega
 theorem align8_le (n : Nat) : align8 n ≤ n + 7 := by unfold align8; omega
 theorem align8_mod (n : Nat) : align8 n % 8 = 0 := by unfold align8; omega
 
-/-- **The fixed layout is a placement** whenever it fits and the sizes
-are within `mallocMax` (`A.top ≤ 2 ^ 64` does not bound them). -/
+/-- **The fixed layout is a placement** whenever the quotient's capacity
+is at least `3080`, it fits, and the sizes are within `mallocMax`
+(`A.top ≤ 2 ^ 64` does not bound them). -/
 theorem Place.exists {A : AddrProfile} {cq cr : Nat} (hcap : 3080 ≤ cq)
     (mq : 24 + cq ≤ mallocMax) (mr : 24 + cr ≤ mallocMax) (hfit : ScratchFits A cq cr) :
     Place A cq cr 0x2818 (rFix cq) 8 := by
@@ -1486,9 +1487,6 @@ theorem c29_final : c29 = GcdCursor.final (some ya) := rfl
 
 section Tail
 
-/- The cursor and heap facts below are discharged by one `simp` set over
-the explicit lists, not every lemma of which each goal uses. -/
-set_option linter.unusedSimpArgs false
 
 variable {cq cr q r s : Nat} (hp : Place A cq cr q r s)
 include hp
@@ -1633,6 +1631,7 @@ theorem Place.beqs :
     beq_false_of_ne h7, beq_false_of_ne (Ne.symm h7), beq_false_of_ne h8, beq_false_of_ne (Ne.symm h8),
     beq_false_of_ne h9, beq_false_of_ne (Ne.symm h9), rfl, rfl⟩
 
+set_option linter.unusedSimpArgs false in
 theorem check19 :
     Check ((r, rN cr) :: (q, qN cq) :: l₀) ([(ya, 1 + 1), (xa, 0 + 1)] ++ [q, r].map fun z => (z, 1)) [] [] := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hp.ne
@@ -1656,6 +1655,7 @@ theorem HeapListOK.sub {l l' : List (Nat × Obj)} (h : HeapListOK A l) (hsub : �
     (hrefs : ∀ p ∈ l', ∀ r ∈ p.2.2.refs, (l'.lookup r).isSome) : HeapListOK A l' :=
   ⟨fun p hp => h.1 p (hsub p hp), hrefs, fun p hp q hq => h.2.2 p (hsub p hp) q (hsub q hq)⟩
 
+set_option linter.unusedSimpArgs false in
 theorem nd19 : (((r, rN cr) :: (q, qN cq) :: l₀).map (·.1)).Nodup := by
   have hb := hp.beqs; obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hp.ne
   simp [l₀, h1, h2, h3, h4, h7, Ne.symm h7]; decide
@@ -1696,6 +1696,7 @@ theorem del20 : Deletion (.ofList ((r, rN cr) :: (q, qN cq) :: l₀)) q [q] (.of
     · subst e; exact gone20 hp
     · rw [look20 hp e]; exact h
 
+set_option linter.unusedSimpArgs false in
 theorem drop20 : DecRef q (T19 cq cr q r s).g.V (T19 cq cr q r s).g.rd
     (.ok ((T20 cq cr q r s).g.V, (T20 cq cr q r s).g.rd)) := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hp.ne
@@ -1708,6 +1709,7 @@ theorem drop20 : DecRef q (T19 cq cr q r s).g.V (T19 cq cr q r s).g.rd
     change LeanHeap.ofList ((r, rN cr) :: (q, qN cq) :: l₀) c = some o at h
     rw [look20 hp hc, h] at h'; cases h'; rfl
 
+set_option linter.unusedSimpArgs false in
 theorem ok19 : HeapListOK A ((r, rN cr) :: (q, qN cq) :: l₀) :=
   HeapListOK.sub (img0_ok hp) (fun x hx => by
     simp only [img0, imgQR, imgQ, List.mem_cons, List.mem_append, List.not_mem_nil, or_false] at hx ⊢
@@ -1721,6 +1723,7 @@ theorem ok19 : HeapListOK A ((r, rN cr) :: (q, qN cq) :: l₀) :=
         · simp [yObj_refs] at hz
         · simp [xObj_refs] at hz)
 
+set_option linter.unusedSimpArgs false in
 theorem wf19 : (T19 cq cr q r s).g.V.WF A (T19 cq cr q r s).g.rd := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hp.ne
   have ht : A.top = 2 ^ 48 := rfl
@@ -1737,6 +1740,7 @@ theorem wf19 : (T19 cq cr q r s).g.V.WF A (T19 cq cr q r s).g.rd := by
     Ne.symm h8, Ne.symm h9, Ne.symm h3, Ne.symm h4, Ne.symm h1, Ne.symm h2, Ne.symm h5, Ne.symm h6]
   omega
 
+set_option linter.unusedSimpArgs false in
 theorem check20 :
     Check ((r, rN cr) :: l₀) ([(ya, 1 + 1), (xa, 0 + 1)] ++ [r].map fun z => (z, 1)) [] [] := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hp.ne
@@ -1964,6 +1968,7 @@ theorem objYR : ObjAt A (readerOf (img2 cq cr q r s)) s (pairYR r) :=
 theorem rcY2 : BytesAt (readerOf (img2 cq cr q r s)) ya (rcBytes 0) :=
   rcBytes_img (o := yObj) (img2_nd hp) (img2_ok hp) (by simp [img2, imgQR, imgQ, l₀]) rfl
 
+set_option linter.unusedSimpArgs false in
 theorem check23 :
     Check ((s, pairYR r) :: (r, rN cr) :: l₀) ([(ya, 1 + 1), (xa, 0 + 1)] ++ [s].map fun z => (z, 1)) [] [] := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hp.ne
@@ -2178,6 +2183,7 @@ theorem own26 (W : List Nat) (Ψ : RetPolicy) :
     (held26 hp (m := 1) (n := 0))
     (fun _ _ h0 h1 => (LeanObjectModelTests.GcdWitness.noNew h0 h1).elim) (stQ_of hl.1 hl.2)
 
+set_option linter.unusedSimpArgs false in
 theorem step26 (W : List Nat) :
     GcdStep A Q 0 hf gN W .idle (single r) (fun z => (rN cr).2.refs.count z) (T24 cq cr q r s 1)
       (T26 cq cr q r s) .idle (c25 r s) (c26 cr r s 9) := by
@@ -2346,6 +2352,7 @@ theorem own28 (W : List Nat) (Ψ : RetPolicy) :
   own_allocH W Ψ (step28_alloc hp) (fun _ => Nat.zero_le _) rfl (fun _ _ h0 h1 => nomatch h0.symm.trans h1)
     (stQ_of (lookY (.inl rfl)) (lookX (.inl rfl)))
 
+set_option linter.unusedSimpArgs false in
 theorem step28 (W : List Nat) :
     GcdStep A Q 0 hf gN W .idle (fun _ => 0) (fun _ => 0) (T27 cq cr q r s [br cr r, bs s])
       (T27 cq cr q r s [br cr r]) .idle (c26 cr r s 10) (c28 cr r) := by
@@ -2625,11 +2632,13 @@ theorem target : gN.target = some ya := by simp [GcdArgs.target, gN, not_small_y
 
 /-- **The gcd call's full trace on the Newton path**, at `gcd (2 ^ 49151)
 (2 ^ 24575)`: entry, word, spine and result, at any scratch capacities
-and addresses meeting `Place`. The grammar derives neither: a real run
-meets `Place`'s layout facts at its own allocator's addresses (the
-scratch objects supplied by six private edges, not an allocator replay),
-and `Place.exists` gives
-one admissible layout (`ScratchFits`, that layout's condition only). The
+and addresses meeting `Place`. The grammar derives neither. `Place` is
+the layout predicate for this trace's operands, at `0x40` and `0x1000`; a
+real run's allocations meet the analogous conditions at its own
+allocator's addresses, relative to its own operands (here the scratch
+objects are supplied by six private edges, not an allocator replay).
+`Place.exists` gives one admissible layout (`ScratchFits`, that layout's
+condition only). The
 profile is `aarch64_va48`, which `GcdWitness`'s helpers fix; `Place` and
 `Place.exists` hold at any profile. -/
 theorem trace {cq cr q r s : Nat} (hp : Place A cq cr q r s) (Ψ : RetPolicy) :

@@ -10,7 +10,8 @@ public import LeanObjectModel.View
 # `HeapListOK` of a list with one more object
 
 A list of objects that passes `HeapListOK`'s checks passes them with one
-more object appended apart from the other blocks (`HeapListOK.snoc`), so a
+more object appended, its extent apart from every block at another
+address (`HeapListOK.snoc`), so a
 test can check a heap image object by object, without deciding it whole.
 -/
 
@@ -24,8 +25,8 @@ variable {A : AddrProfile}
 object**: the object's own checks, its references to it or to the list,
 and its extent apart from every block at another address. An entry
 already at `p` is not excluded, as `HeapListOK` does not require distinct
-addresses; encoding the list needs those separately (`Nodup` of its
-addresses). -/
+addresses; `encodes_ofList_exists` takes their distinctness (`Nodup` of
+the addresses) separately. -/
 theorem HeapListOK.snoc {l : List (Nat × Obj)} {p : Nat} {o : Obj} (h : HeapListOK A l)
     (hok : ObjAddrOK A p o.extent) (hwf : o.WF) (hen : o.Encodable)
     (hrefs : ∀ r ∈ o.2.refs, r = p ∨ (l.lookup r).isSome)
