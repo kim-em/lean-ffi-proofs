@@ -8,17 +8,21 @@ import LeanObjectModelTests.GlobalInv
 /-!
 # A kit for concrete traces (DEC-TRACE-WITNESS, DEC-PROVENANCE, GCD-TRACE-WITNESS)
 
-The states, holdings, adoptions, frames, count updates of `a`, fill
-writers and sequencing guards shared by
+Two families of states. The decimal one (`heapOf`, `heldL`, `gs`, `rs`):
+the states, holdings, adoptions, frames, count updates of `a` and fill
+writers shared by
 `tests/LeanObjectModelTests/DecWitness.lean` and
 `tests/LeanObjectModelTests/DecCharged.lean`, over `a`'s object at its
 count (`ao`, at `0x40`) and the cuts' reader family (`rdf`). The facts
 about them the count lemmas need are `Arg ao rdf`: the count word holds
 the count, a count update rewrites only it, and the reader below `a`'s
-end does not depend on the family's first index. The section *Generic
-trace lemmas* holds lemmas over any heap list, image list and holdings,
-used by the decimal sections after it and by
-`tests/LeanObjectModelTests/GcdWitness.lean`. Test definitions only.
+end does not depend on the family's first index. The generic one
+(`gsH`, `rsH`, holdings `heldB`), in the section *Generic trace lemmas*,
+over any heap list, image list and holdings, with the lemmas both use:
+readers and views of heap lists, count words at 0, own edges, padding,
+frames and the spines' sequencing guards; used by the decimal sections
+after it and by `tests/LeanObjectModelTests/GcdWitness.lean`. Test
+definitions only.
 -/
 
 namespace LeanObjectModelTests.DecTraceKit
@@ -69,12 +73,23 @@ def AdoptReads (rd : ByteReader) (p : Nat) (o : Obj) : Prop :=
 Over any heap list, image list and holdings: readers of image lists and
 the views of heap lists, the generic run state `rsH` and holdings
 `heldB`, views checked against their bytes, count words at 0, own edges
-between generic states, and frames of writes. Used by the decimal
+between generic states, frames of writes, padding and the spines'
+sequencing guards. Used by the decimal
 sections below and by `tests/LeanObjectModelTests/GcdWitness.lean`. -/
 
 section Generic
 
 /-! ### Holdings and heap-list lookups -/
+
+/-- Two functions agreeing on a list and off it are equal. -/
+theorem fun_eq_on {f g : Nat → Nat} (S : List Nat) (h1 : ∀ q ∈ S, f q = g q)
+    (h2 : ∀ q, q ∉ S → f q = g q) : f = g :=
+  funext fun q => if h : q ∈ S then h1 q h else h2 q h
+
+/-- The head entry of a heap list. -/
+theorem lookup_self {l : List (Nat × Obj)} {p : Nat} {o : Obj} :
+    LeanHeap.ofList ((p, o) :: l) p = some o := by
+  simp [LeanHeap.ofList, List.lookup]
 
 theorem heldOf_cons_ne {l : List (Nat × Nat)} {p q v : Nat} (h : q ≠ p) :
     heldOf ((p, v) :: l) q = heldOf l q := by
@@ -258,11 +273,9 @@ theorem heldB_out {bs : List (Nat × Nat)} {os : List Nat} {q : Nat} (hb : q ∉
 both sides vanish off `S`. -/
 theorem heldB_ext {f : Nat → Nat} {bs : List (Nat × Nat)} {os : List Nat} (S : List Nat)
     (hS : ∀ q ∈ S, f q = heldB bs os q) (hout : ∀ q, q ∉ S → f q = 0)
-    (hsup : (∀ b ∈ bs, b.1 ∈ S) ∧ ∀ q ∈ os, q ∈ S) : heldB bs os = f := by
-  funext q
-  by_cases h : q ∈ S
-  · exact (hS q h).symm
-  · rw [hout q h]
+    (hsup : (∀ b ∈ bs, b.1 ∈ S) ∧ ∀ q ∈ os, q ∈ S) : heldB bs os = f :=
+  fun_eq_on S (fun q h => (hS q h).symm) fun q h => by
+    rw [hout q h]
     refine heldB_out (fun hm => ?_) (fun hm => h (hsup.2 q hm))
     obtain ⟨b, hb, e⟩ := List.mem_map.1 hm
     exact h (e ▸ hsup.1 b hb)
@@ -359,20 +372,9 @@ theorem rcUpdate0 {V : AllocView} {rd : ByteReader} {a : Nat} {o : Obj} (hV : V.
     (hrc : o.1.rc = 0) (hb : BytesAt rd a (rcBytes 0)) {f : Int → Int} (hf : f 0 = 0) :
     RcUpdate f a V rd V rd := by
   refine ⟨o, hV, ?_, fun _ _ => rfl, by rw [hrc, hf]; exact hb⟩
-  rw [hrc, hf]
-  cases V with
-  | mk H P B =>
-    congr 1
-    funext c
-    by_cases h : c = a
-    · rw [h]
-      simp only [LeanHeap.setRc, ↓reduceIte]
-      rw [show H a = some o from hV]
-      obtain ⟨⟨rc, cs, other, tag⟩, body⟩ := o
-      simp only at hrc
-      subst hrc
-      rfl
-    · simp [LeanHeap.setRc, h]
+  have h := LeanHeap.setRc_self hV
+  rw [hrc] at h
+  rw [hrc, hf, h]
 
 /-- **`lean_inc_ref` of an object at count 0 is a whole primitive**, the
 reader holding its count word. -/
@@ -559,6 +561,26 @@ theorem frees_gen {l : List (Nat × Obj)} {P B : List (Nat × Nat)} (hnd : (l.ma
   unfold AllocBacked
   split <;> first | exact ⟨_, hb⟩ | exact hb
 
+/-- **What a publication adds**: an address absent before and present
+after, the heaps agreeing away from `p`, is `p` holding the published
+object. -/
+theorem fresh_eq {H H' : LeanHeap} {p x : Nat} {o o' : Obj} (hH : ∀ y, y ≠ p → H' y = H y)
+    (hp : H' p = some o) (h0 : H x = none) (h1 : H' x = some o') : x = p ∧ o' = o := by
+  by_cases e : x = p
+  · subst e; rw [hp] at h1; cases h1; exact ⟨rfl, rfl⟩
+  · rw [hH x e, h0] at h1; cases h1
+
+/-! Padding: only constructors pad, and one without scalar bytes does not. -/
+
+theorem zp_array {rd : ByteReader} {p cap : Nat} {h : ObjHdr} {es : List Nat} :
+    ZeroPadded rd p (h, .array cap es) := fun _ _ e => by cases e
+
+theorem zp_string {rd : ByteReader} {p cap len : Nat} {h : ObjHdr} {d : List UInt8} :
+    ZeroPadded rd p (h, .string cap len d) := fun _ _ e => by cases e
+
+theorem zp_sarray {rd : ByteReader} {p cap : Nat} {h : ObjHdr} {d : List UInt8} :
+    ZeroPadded rd p (h, .sarray cap d) := fun _ _ e => by cases e
+
 /-- A constructor object without scalar bytes has no padding. -/
 theorem zp_ctor {rd : ByteReader} {x : Nat} {h : ObjHdr} {fs : List Nat} :
     ZeroPadded rd x (h, .ctor fs []) := by
@@ -566,6 +588,48 @@ theorem zp_ctor {rd : ByteReader} {x : Nat} {h : ObjHdr} {fs : List Nat} :
   cases he
   simp only [Obj.extent, align8, Layout.ctorObjsOff, List.length_nil] at h1 h2
   omega
+
+/-! ### Sequencing
+
+The guards a spine's own edges carry when no stale check of the call's
+is pending, and the edge of a one-edge spine. -/
+
+theorem gChk {s s₁ : RunState} {tid : Nat} (h : ∀ b, PendingOp.staleCheck tid b ∉ s.g.pend) :
+    ∀ a, 0 < s.g.pend.count (.staleCheck tid a) →
+      s₁.g.pend.count (.staleCheck tid a) < s.g.pend.count (.staleCheck tid a) := fun a ha =>
+  absurd ha (by rw [List.count_eq_zero_of_not_mem (h a)]; exact Nat.lt_irrefl 0)
+
+theorem gSlot {s s₁ : RunState} {tid : Nat} {W : List Nat}
+    (h : ∀ b, PendingOp.staleCheck tid b ∉ s.g.pend) :
+    (∃ w ∈ s.g.writers, w.dst ∈ W) → (∃ a, 0 < s.g.pend.count (.staleCheck tid a)) →
+      s₁.g.writers ≠ s.g.writers := fun _ ⟨a, ha⟩ =>
+  absurd ha (by rw [List.count_eq_zero_of_not_mem (h a)]; exact Nat.lt_irrefl 0)
+
+theorem gWnil {s s₁ : RunState} {W : List Nat} (h : s.g.pend = []) :
+    (∃ w ∈ s.g.writers, w.dst ∈ W) → s₁.g.pend ≠ s.g.pend := fun ⟨_, hw, _⟩ => by
+  simp [GState.writers, h] at hw
+
+/-- `gChk` with nothing pending. -/
+theorem gChkNil {s s₁ : RunState} {tid : Nat} (h : s.g.pend = []) :
+    ∀ a, 0 < s.g.pend.count (.staleCheck tid a) →
+      s₁.g.pend.count (.staleCheck tid a) < s.g.pend.count (.staleCheck tid a) :=
+  gChk fun _ => by rw [h]; exact List.not_mem_nil
+
+/-- `gSlot` with nothing pending. -/
+theorem gSlotNil {s s₁ : RunState} {tid : Nat} {W : List Nat} (h : s.g.pend = []) :
+    (∃ w ∈ s.g.writers, w.dst ∈ W) → (∃ a, 0 < s.g.pend.count (.staleCheck tid a)) →
+      s₁.g.writers ≠ s.g.writers :=
+  gSlot fun _ => by rw [h]; exact List.not_mem_nil
+
+/-- The edge of a one-edge own spine. -/
+theorem peel {Ap : AddrProfile} {Ψ : RetPolicy} {Φ : Type}
+    {OwnE EnvE : List Nat → Φ → (Nat → Nat) → (Nat → Nat) → RunState → RunState → Φ → Prop}
+    {Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {W : List Nat} {x xₑ : Φ} {c p : Nat → Nat}
+    {s s₁ : RunState}
+    (h : GRunS.SeqOn Ap Ψ Φ OwnE EnvE Q P tid hf W x s [⟨true, c, p, s₁⟩] xₑ) :
+    OwnE W x c p s s₁ xₑ := by
+  cases h with
+  | own step _ _ _ rest => cases rest; exact step
 
 end Generic
 
@@ -644,12 +708,9 @@ theorem adopt_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : Nat
     (mineTok_raw (fun _ => Iff.rfl)).symm
     rfl
     (fun x o' hx hx' => by
-      change heapOf ao rc ((p, o) :: l) x = some o' at hx'
-      change heapOf ao rc l x = none at hx
-      rw [heapOf_cons hp] at hx'
-      by_cases e : x = p
-      · subst e; simp only [ite_true, Option.some.injEq] at hx'; subst hx'; exact hreads
-      · simp only [e, ite_false] at hx'; rw [hx] at hx'; cases hx')
+      obtain ⟨rfl, rfl⟩ := fresh_eq (H := heapOf ao rc l) (H' := heapOf ao rc ((p, o) :: l))
+        (fun y e => by rw [heapOf_cons hp]; simp [e]) (by rw [heapOf_cons hp]; simp) hx hx'
+      exact hreads)
     (fun x o' _ hx _ => by
       change heapOf ao rc ((p, o) :: l) x = heapOf ao rc l x
       rw [heapOf_cons hp]
@@ -684,12 +745,6 @@ theorem keepsBut_of {c p : Nat → Nat} {s s' : RunState} {cur : DecCursor} {ex 
 
 theorem retiredKept_of {s s' : RunState} {cur : DecCursor} (h : cur.pair = none) :
     DecRetiredKept cur s s' := fun _ _ _ e => by rw [h] at e; cases e
-
-theorem zp_array {rd : ByteReader} {p cap : Nat} {h : ObjHdr} {es : List Nat} :
-    ZeroPadded rd p (h, .array cap es) := fun _ _ e => by cases e
-
-theorem zp_string {rd : ByteReader} {p cap len : Nat} {h : ObjHdr} {d : List UInt8} :
-    ZeroPadded rd p (h, .string cap len d) := fun _ _ e => by cases e
 
 theorem heapOf_setRc (hA : Arg ao rdf) (rc rc' : Int) (l : List (Nat × Obj)) :
     (heapOf ao rc l).setRc 0x40 rc' = heapOf ao rc' l := by
@@ -990,21 +1045,6 @@ theorem roles_none (cur : DecCursor) (h : cur.pair = none) (h1 : (0x40 :: cur.ad
     (h2 : ∀ b ∈ 0x40 :: cur.addrs, ¬ IsScalar b) : DecRoles 0x40 cur :=
   ⟨h1, h2, fun _ _ e => by rw [h] at e; cases e⟩
 
-
-theorem gChk {s s₁ : RunState} {tid : Nat} (h : ∀ b, PendingOp.staleCheck tid b ∉ s.g.pend) :
-    ∀ a, 0 < s.g.pend.count (.staleCheck tid a) →
-      s₁.g.pend.count (.staleCheck tid a) < s.g.pend.count (.staleCheck tid a) := fun a ha =>
-  absurd ha (by rw [List.count_eq_zero_of_not_mem (h a)]; exact Nat.lt_irrefl 0)
-
-theorem gSlot {s s₁ : RunState} {tid : Nat} {W : List Nat}
-    (h : ∀ b, PendingOp.staleCheck tid b ∉ s.g.pend) :
-    (∃ w ∈ s.g.writers, w.dst ∈ W) → (∃ a, 0 < s.g.pend.count (.staleCheck tid a)) →
-      s₁.g.writers ≠ s.g.writers := fun _ ⟨a, ha⟩ =>
-  absurd ha (by rw [List.count_eq_zero_of_not_mem (h a)]; exact Nat.lt_irrefl 0)
-
-theorem gWnil {s s₁ : RunState} {W : List Nat} (h : s.g.pend = []) :
-    (∃ w ∈ s.g.writers, w.dst ∈ W) → s₁.g.pend ≠ s.g.pend := fun ⟨_, hw, _⟩ => by
-  simp [GState.writers, h] at hw
 
 end Edges
 

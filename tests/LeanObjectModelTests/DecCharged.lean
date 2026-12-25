@@ -193,7 +193,7 @@ theorem reads_Z (rc : Int) : DecTraceKit.AdoptReads (rdOf 1 rc) 0x800 Z :=
 
 theorem reads_Zr (rc : Int) : DecTraceKit.AdoptReads (rdOf 1 rc) 0x840 (Zr 1) :=
   .inl ⟨objAt_one (q := (0x840, Zr 1)) (by simp [Lall]) (by decide) (by decide) rc,
-    fun _ _ e => by cases e⟩
+    DecTraceKit.zp_sarray⟩
 
 theorem objAt_Pr (rc : Int) : ObjAt A (rdOf 1 rc) 0x880 Pr :=
   objAt_one (q := (0x880, Pr)) (by simp [Lall]) (by decide) (by decide) rc
@@ -263,8 +263,8 @@ theorem e3 :
 
 /-! ## The pair's adoption: the call's references to the zero and to `a` move into it -/
 
-/-- A state off the kit's shape: the heap at `a`'s count 0, the holdings and the call's
-references listed, the zero's count word `k`. -/
+/-- A state off the kit's decimal `rs` shape: the heap at `a`'s count 0, the holdings and
+the call's references listed, the zero's count word `k`. -/
 def cs (l : List (Nat × Obj)) (hl ml : List (Nat × Nat)) (R B : List (Nat × Nat)) (k : Nat) :
     RunState :=
   ⟨⟨⟨heapOf 0 l, R, B⟩, rdOf k 0, heldOf hl, [], [], [], R, [], [], []⟩, heldOf ml, (· ∈ R),
@@ -277,10 +277,6 @@ def P4 : RunState := cs l4 h4 h4 [] b3 1
 
 theorem refs_Pr : Pr.2.refs = [0x840, 0x40] := by decide
 
-theorem fun_eq_on {f g : Nat → Nat} (S : List Nat) (h1 : ∀ q ∈ S, f q = g q)
-    (h2 : ∀ q, q ∉ S → f q = g q) : f = g :=
-  funext fun q => if h : q ∈ S then h1 q h else h2 q h
-
 theorem count_Pr_off {q : Nat} (h1 : q ≠ 0x40) (h2 : q ≠ 0x840) : Pr.2.refs.count q = 0 := by
   rw [refs_Pr]; exact List.count_eq_zero_of_not_mem (by simp; omega)
 
@@ -292,18 +288,14 @@ theorem off4 {q : Nat} (h : q ∉ [0x40, 0x800, 0x840, 0x880]) :
 /-- The held and owned references after the adoption: the pair's one, the zero's and `a`'s
 gone into it. -/
 theorem held4 : heldOf h4 = fun q => DecTraceKit.heldL 1 l3 q + single 0x880 q - Pr.2.refs.count q :=
-  fun_eq_on [0x40, 0x800, 0x840, 0x880] (by decide) fun q hq => by
+  DecTraceKit.fun_eq_on [0x40, 0x800, 0x840, 0x880] (by decide) fun q hq => by
     obtain ⟨e1, e2, e3, e4⟩ := off4 hq
     rw [count_Pr_off e1 e3, single_ne e4]
     simp [heldOf, h4, DecTraceKit.heldL, l3, List.lookup, beq_false_of_ne e1, beq_false_of_ne e2,
       beq_false_of_ne e3, beq_false_of_ne e4]
 
 theorem mine4 : heldOf h4 = fun q => P3.mine q + single 0x880 q - Pr.2.refs.count q :=
-  fun_eq_on [0x40, 0x800, 0x840, 0x880] (by decide) fun q hq => by
-    obtain ⟨e1, e2, e3, e4⟩ := off4 hq
-    rw [count_Pr_off e1 e3, single_ne e4]
-    simp [heldOf, h4, P3, DecTraceKit.rs, DecTraceKit.heldL, l3, List.lookup, beq_false_of_ne e1,
-      beq_false_of_ne e2, beq_false_of_ne e3, beq_false_of_ne e4]
+  held4
 
 theorem le4 {f : Nat → Nat} (hS : ∀ q ∈ [0x40, 0x840], Pr.2.refs.count q ≤ f q) (q : Nat) :
     Pr.2.refs.count q ≤ f q :=
@@ -335,13 +327,9 @@ theorem e4 :
       (DecTraceKit.mineTok_raw (fun _ => Iff.rfl)).symm
       rfl
       (fun x o' hx hx' => by
-        change heapOf 0 l4 x = some o' at hx'
-        change heapOf 0 l3 x = none at hx
-        rw [heap4] at hx'
-        by_cases e : x = 0x880
-        · subst e; simp only [ite_true, Option.some.injEq] at hx'; subst hx'
-          exact .inl ⟨objAt_Pr 0, DecTraceKit.zp_ctor⟩
-        · simp only [e, ite_false] at hx'; rw [hx] at hx'; cases hx')
+        obtain ⟨rfl, rfl⟩ := DecTraceKit.fresh_eq (H := heapOf 0 l3) (H' := heapOf 0 l4)
+          (fun y e => by rw [heap4]; simp [e]) (by rw [heap4]; simp) hx hx'
+        exact .inl ⟨objAt_Pr 0, DecTraceKit.zp_ctor⟩)
       (fun x _ hQ _ _ => by subst hQ; rfl)
       rfl (GState.callIdle_nil rfl) rfl⟩,
     DecTraceKit.roles_none _ rfl (by decide) (by decide),
@@ -554,18 +542,14 @@ theorem inv5 : P5.g.Inv :=
     fun _ h => by cases h⟩
 
 theorem held5 : P5.g.held = fun q => P4.g.held q + single 0x840 q - (fun _ => 0) q :=
-  fun_eq_on [0x40, 0x800, 0x840, 0x880] (by decide) fun q hq => by
+  DecTraceKit.fun_eq_on [0x40, 0x800, 0x840, 0x880] (by decide) fun q hq => by
     obtain ⟨e1, e2, e3, e4⟩ := off4 hq
     rw [single_ne e3]
     simp [P5, P4, cs, heldOf, h4, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.heldL, l5,
       List.lookup, beq_false_of_ne e1, beq_false_of_ne e2, beq_false_of_ne e3, beq_false_of_ne e4]
 
 theorem mine5 : P5.mine = fun q => P4.mine q + single 0x840 q - (fun _ => 0) q :=
-  fun_eq_on [0x40, 0x800, 0x840, 0x880] (by decide) fun q hq => by
-    obtain ⟨e1, e2, e3, e4⟩ := off4 hq
-    rw [single_ne e3]
-    simp [P5, P4, cs, heldOf, h4, DecTraceKit.rs, DecTraceKit.heldL, l5,
-      List.lookup, beq_false_of_ne e1, beq_false_of_ne e2, beq_false_of_ne e3, beq_false_of_ne e4]
+  held5
 
 theorem primZ : EnvPrimX A (fun _ => 0) (single 0x840) P4.g P5.g := by
   have h := PrimX.incRefN (A := A) (s := P4.g) (a := 0x840) (n := 1) (o := Zr 1)
@@ -651,29 +635,19 @@ def l7 : List (Nat × Obj) := [(0x840, Zr 2), (0x800, Z)]
 def h7 : List (Nat × Nat) := [(0x40, 2), (0x880, 0), (0x840, 2), (0x800, 1)]
 def P7 : RunState := cs l7 h7 h7 [(0x880, 24)] b2 2
 
-theorem heap7 : heapOf 0 l7 = (heapOf 0 l5).erase 0x880 := funext fun x => by
-  by_cases h : x = 0x880
-  · subst h; rfl
-  · simp only [LeanHeap.erase, h, ite_false]
-    by_cases h1 : x = 0x40
-    · subst h1; rfl
-    rw [show heapOf 0 l7 x = l7.lookup x from DecTraceKit.heapOf_ne h1,
-      show heapOf 0 l5 x = l5.lookup x from DecTraceKit.heapOf_ne h1]
-    simp [l7, l5, List.lookup, beq_false_of_ne h]
+theorem heap7 : heapOf 0 l7 = (heapOf 0 l5).erase 0x880 := by
+  show LeanHeap.ofList _ = (LeanHeap.ofList _).erase 0x880
+  rw [DecTraceKit.erase_ofList]; rfl
 
 theorem held7 : heldOf h7 = fun q => DecTraceKit.heldL 1 l5 q + Pr.2.refs.count q - single 0x880 q :=
-  fun_eq_on [0x40, 0x800, 0x840, 0x880] (by decide) fun q hq => by
+  DecTraceKit.fun_eq_on [0x40, 0x800, 0x840, 0x880] (by decide) fun q hq => by
     obtain ⟨e1, e2, e3, e4⟩ := off4 hq
     rw [count_Pr_off e1 e3, single_ne e4]
     simp [heldOf, h7, DecTraceKit.heldL, l5, List.lookup, beq_false_of_ne e1, beq_false_of_ne e2,
       beq_false_of_ne e3, beq_false_of_ne e4]
 
 theorem mine7 : heldOf h7 = fun q => P6.mine q + Pr.2.refs.count q - single 0x880 q :=
-  fun_eq_on [0x40, 0x800, 0x840, 0x880] (by decide) fun q hq => by
-    obtain ⟨e1, e2, e3, e4⟩ := off4 hq
-    rw [count_Pr_off e1 e3, single_ne e4]
-    simp [heldOf, h7, P6, DecTraceKit.rs, DecTraceKit.heldL, l5, List.lookup, beq_false_of_ne e1,
-      beq_false_of_ne e2, beq_false_of_ne e3, beq_false_of_ne e4]
+  held7
 
 theorem retire7 : AllocStep A (single 0x880) (fun q => Pr.2.refs.count q) P6.g P7.g :=
   .retire rfl rfl (by decide) (by decide) (StaleOnly.nil _) (fun _ h => by cases h)
@@ -695,7 +669,7 @@ theorem e7 :
         · rw [single_ne e]; exact Nat.zero_le _)
       mine7
       (fun b hb _ => by simp [P6, DecTraceKit.rs, DecTraceKit.gs] at hb)
-      (funext fun b => propext (by simp [P6, P7, cs, DecTraceKit.rs, DecTraceKit.gs]))
+      (DecTraceKit.mineTok_raw (fun _ => Iff.rfl)).symm
       rfl
       (fun x o hx hx' => by
         change heapOf 0 l7 x = some o at hx'
@@ -717,15 +691,6 @@ theorem e7 :
 
 /-! ## The charged edges past the adoption, each from the cut before it -/
 
-theorem peel {Ψ : RetPolicy} {Φ : Type}
-    {OwnE EnvE : List Nat → Φ → (Nat → Nat) → (Nat → Nat) → RunState → RunState → Φ → Prop}
-    {Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {W : List Nat} {x xₑ : Φ} {c p : Nat → Nat}
-    {s s₁ : RunState}
-    (h : GRunS.SeqOn A Ψ Φ OwnE EnvE Q P tid hf W x s [⟨true, c, p, s₁⟩] xₑ) :
-    OwnE W x c p s s₁ xₑ := by
-  cases h with
-  | own step _ _ _ rest => cases rest; exact step
-
 /-- **One charged own edge from a cut of both invariants** (`DecChargedCuts.of_inv` on the
 one-edge segment): the edge's provenance before and after, its log the cut's and the
 matched action's events, and both invariants after it. -/
@@ -742,12 +707,11 @@ theorem charged_edge {φ φ' : PhaseR} {cur cur' : DecCursor} {c p : Nat → Nat
       (decTemp 0x40 cur' s₁) (log ++ DecStepEv 0x40 s φ' cur cur') := by
   have hseq : GRunS.SeqOn A [] (PhaseR × DecCursor) (DecOwnE A [] Qa Qa 0 0x40 hfP) (DecEnvE 0) Qa
       (fun _ => False) 0 hfP [] (φ, cur) s [⟨true, c, p, s₁⟩] (φ', cur') :=
-    .own e (DecTraceKit.gChk fun b => by rw [hs]; exact DecTraceKit.nochk_nil 0 b)
-      (DecTraceKit.gWnil hs) (DecTraceKit.gSlot fun b => by rw [hs]; exact DecTraceKit.nochk_nil 0 b)
+    .own e (DecTraceKit.gChkNil hs) (DecTraceKit.gWnil hs) (DecTraceKit.gSlotNil hs)
       (by rw [hW]; exact .done _ _ _)
   obtain ⟨logR, hc, hIe, hGe⟩ := DecChargedCuts.of_inv (A := A) (Ψ := []) (Q := Qa) (tid := 0)
     (hf := hfP) rfl hseq log hI hG
-  have he := peel hc
+  have he := DecTraceKit.peel hc
   have hl : log ++ logR = log ++ DecStepEv 0x40 s φ' cur cur' := he.2.1.2
   obtain rfl := List.append_cancel_left hl
   have hW' : GRunS.endW [] s [⟨true, c, p, s₁⟩] = [] := hW

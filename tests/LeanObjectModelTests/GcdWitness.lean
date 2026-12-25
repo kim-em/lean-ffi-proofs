@@ -68,7 +68,7 @@ open LeanObjectModelTests.DecTraceKit (heldOf_cons_ne heldOf_cons_self heldOf_no
   heldOf_os heldOf_append_out heldB_head heldB_ne heldB_os heldB_out heldB_ext heldB_inc heldB_dec
   heldB_swap ViewCheck wf_of rcBytes_img countWord0 rcUpdate0 inc_env0 dec_env0 noWE stQH stQ_zero
   own_allocH own_primH keeps_ofH apart_of fields_new lookup_cons_ne le_held bytes_below agree_of
-  noNew notSealed frees_gen gChk gSlot gWnil zp_ctor)
+  noNew notSealed frees_gen gWnil gChkNil gSlotNil zp_ctor zp_sarray fresh_eq lookup_self)
 
 private abbrev A : AddrProfile := .aarch64_va48
 
@@ -375,11 +375,8 @@ theorem dec_env (hT : LeanHeap.ofList l t = some tObj) (hb : BytesAt (readerOf i
 
 /-- The heap at `t`'s count 0 set to 0 is itself. -/
 theorem setRc_t (hT : LeanHeap.ofList l t = some tObj) :
-    (LeanHeap.ofList l).setRc t 0 = LeanHeap.ofList l := by
-  funext c
-  by_cases h : c = t
-  · subst h; simp only [LeanHeap.setRc, ↓reduceIte]; rw [hT]; rfl
-  · simp [LeanHeap.setRc, h]
+    (LeanHeap.ofList l).setRc t 0 = LeanHeap.ofList l :=
+  LeanHeap.setRc_self hT
 
 /-- A big `Nat` object in a heap list. -/
 theorem gcdVal_of {H : LeanHeap} {w cap : Nat} {rc : Int} {v : Nat}
@@ -723,13 +720,9 @@ theorem priv_adoptG {Q₀ : Nat → Prop} {tid : Nat} {hf₀ : Nat → Nat} {g :
       (rsH ((p, o) :: l) P' B' img raw' m₂ h₂) .idle cur cur :=
   ⟨hroles, .inr ⟨rfl, rfl, rfl, hland,
     .inl (.inl ⟨step, rfl, rfl, fun x o' h0 h1 => by
-      by_cases e : x = p
-      · subst e
-        change LeanHeap.ofList _ x = some o' at h1
-        rw [show LeanHeap.ofList ((x, o) :: l) x = some o by simp [LeanHeap.ofList, List.lookup]] at h1
-        cases h1; exact hobj
-      · change LeanHeap.ofList _ x = some o' at h1
-        rw [lookup_cons_ne e] at h1; exact nomatch h0.symm.trans h1⟩), noWE tid W, rfl,
+      obtain ⟨rfl, rfl⟩ := fresh_eq (H := LeanHeap.ofList l) (H' := LeanHeap.ofList ((p, o) :: l))
+        (fun _ e => lookup_cons_ne e) lookup_self h0 h1
+      exact hobj⟩), noWE tid W, rfl,
     keepsBut_of K (fun b hb _ => hK b hb) (fun b hb => by
       obtain ⟨hbp, hm, hd, hnf⟩ := hkeep b hb
       have hc : o.2.refs.count b = 0 := by
@@ -738,7 +731,7 @@ theorem priv_adoptG {Q₀ : Nat → Prop} {tid : Nat} {hf₀ : Nat → Nat} {g :
       exact keeps_ofH hc (single_ne hbp) (lookup_cons_ne hbp) hm hd fun _ _ _ _ _ => rfl),
     hraw, fun b hb y i =>
       fields_new (fun y hy => lookup_cons_ne hy) hnone
-        (by simp [LeanHeap.ofList, List.lookup]) (hkeep b (hK b hb)).2.2.2 y i⟩⟩
+        lookup_self (hkeep b (hK b hb)).2.2.2 y i⟩⟩
 
 /-- `priv_adoptG` at the cut before `bindRes`, keeping `t`. -/
 theorem priv_adopt {l : List (Nat × Obj)} {P P' B B' raw raw' : List (Nat × Nat)}
@@ -765,13 +758,8 @@ theorem own_adopt {l : List (Nat × Obj)} {P P' B B' raw raw' : List (Nat × Nat
     OwnE_R A Ψ Q Q 0 hf W .idle (fun q => o.2.refs.count q) (single p) (rs l P B img₀ raw 1 os)
       (rs ((p, o) :: l) P' B' img₀ raw' 1 os') .idle :=
   own_alloc W Ψ step hc hm (fun x o' h0 h1 => by
-      by_cases e : x = p
-      · subst e
-        change LeanHeap.ofList _ x = some o' at h1
-        rw [show LeanHeap.ofList ((x, o) :: l) x = some o by simp [LeanHeap.ofList, List.lookup]] at h1
-        cases h1; exact ⟨hobj, hpad⟩
-      · change LeanHeap.ofList _ x = some o' at h1
-        rw [lookup_cons_ne e] at h1; exact nomatch h0.symm.trans h1)
+      obtain ⟨rfl, rfl⟩ := fresh_eq (fun _ e => lookup_cons_ne e) lookup_self h0 h1
+      exact ⟨hobj, hpad⟩)
     hT
 
 theorem e9 (W : List Nat) (Ψ : RetPolicy) :
@@ -789,7 +777,7 @@ theorem e12 (W : List Nat) (Ψ : RetPolicy) :
       (.idle, c8) :=
   ⟨own_adopt W Ψ rfl step12_alloc
       (le_held [] (fun _ h => by cases h) fun _ _ => by rw [show qObj.2.refs = [] by decide]; rfl)
-      (held12 1) (objAt₀ (q := (0x1100, qObj)) (by decide)) (ZeroPadded.of_not_ctor fun _ _ h => by cases h),
+      (held12 1) (objAt₀ (q := (0x1100, qObj)) (by decide)) zp_sarray,
     priv_adopt W (by decide) step12_alloc rfl (objAt₀ (q := (0x1100, qObj)) (by decide))
       (by decide)⟩
 theorem e13 (W : List Nat) (Ψ : RetPolicy) :
@@ -797,7 +785,7 @@ theorem e13 (W : List Nat) (Ψ : RetPolicy) :
       (.idle, c8) :=
   ⟨own_adopt W Ψ rfl step13_alloc
       (le_held [] (fun _ h => by cases h) fun _ _ => by rw [show rObj.2.refs = [] by decide]; rfl)
-      (held13 1) (objAt₀ (q := (0x1200, rObj)) (by decide)) (ZeroPadded.of_not_ctor fun _ _ h => by cases h),
+      (held13 1) (objAt₀ (q := (0x1200, rObj)) (by decide)) zp_sarray,
     priv_adopt W (by decide) step13_alloc rfl (objAt₀ (q := (0x1200, rObj)) (by decide))
       (by decide)⟩
 theorem e14 (W : List Nat) (Ψ : RetPolicy) :
@@ -1342,46 +1330,34 @@ def tr : List RunStep := trA ++ trB ++ trC
 
 theorem tr_length : tr.length = 25 := rfl
 
-/-- Nothing is ever pending: the spine's guards hold vacuously, the kit's
-`gChk` and `gSlot` at an empty pending list (its `gWnil` is used as it is). -/
-theorem gC {s s₁ : RunState} (h : s.g.pend = []) :
-    ∀ a, 0 < s.g.pend.count (.staleCheck 0 a) →
-      s₁.g.pend.count (.staleCheck 0 a) < s.g.pend.count (.staleCheck 0 a) :=
-  gChk fun _ => by rw [h]; exact List.not_mem_nil
-
-theorem gS {s s₁ : RunState} {W : List Nat} (h : s.g.pend = []) :
-    (∃ w ∈ s.g.writers, w.dst ∈ W) → (∃ a, 0 < s.g.pend.count (.staleCheck 0 a)) →
-      s₁.g.writers ≠ s.g.writers :=
-  gSlot fun _ => by rw [h]; exact List.not_mem_nil
-
 abbrev Own (Ψ : RetPolicy) := GcdOwnE A Ψ Q Q 0 hf gA
 abbrev Env := GcdEnvE 0
 
 theorem spineA (Ψ : RetPolicy) :
     GRunS.SeqOn A Ψ (PhaseR × GcdCursor) (Own Ψ) Env Q (fun _ => False) 0 hf [] (.idle, c0) s₀ trA
       (.idle, c3) :=
-  .own (e1 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <| .own (e2 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <|
-  .own (e3 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <| .done _ _ _
+  .own (e1 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e2 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e3 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .done _ _ _
 
 theorem spineB (Ψ : RetPolicy) (W : List Nat) :
     GRunS.SeqOn A Ψ (PhaseR × GcdCursor) (Own Ψ) Env Q (fun _ => False) 0 hf W (.idle, c3) S3 trB
       (.idle, c18) :=
-  .own (e4 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <| .own (e5 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <|
-  .own (e6 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <| .own (e7 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <|
-  .own (e8 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <| .own (e9 _ Ψ) (gC rfl) (gWnil rfl) (gS rfl) <|
-  .own (e10 _ Ψ) (gC rfl) (gWnil rfl) (gS rfl) <| .own (e11 _ Ψ) (gC rfl) (gWnil rfl) (gS rfl) <|
-  .own (e12 _ Ψ) (gC rfl) (gWnil rfl) (gS rfl) <| .own (e13 _ Ψ) (gC rfl) (gWnil rfl) (gS rfl) <|
-  .own (e14 _ Ψ) (gC rfl) (gWnil rfl) (gS rfl) <| .own (e15 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <|
-  .own (e16 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <| .own (e17 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <|
-  .own (e18 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <| .done _ _ _
+  .own (e4 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e5 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e6 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e7 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e8 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e9 _ Ψ) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e10 _ Ψ) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e11 _ Ψ) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e12 _ Ψ) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e13 _ Ψ) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e14 _ Ψ) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e15 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e16 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e17 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e18 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .done _ _ _
 
 theorem spineC (Ψ : RetPolicy) (W : List Nat) :
     GRunS.SeqOn A Ψ (PhaseR × GcdCursor) (Own Ψ) Env Q (fun _ => False) 0 hf W (.idle, c18) S18 trC
       (.idle, c25) :=
-  .own (e19 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <| .own (e20 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <|
-  .own (e21 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <| .own (e22 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <|
-  .own (e23 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <| .own (e24 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <|
-  .own (e25 Ψ _) (gC rfl) (gWnil rfl) (gS rfl) <| .done _ _ _
+  .own (e19 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e20 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e21 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e22 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e23 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e24 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e25 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .done _ _ _
 
 /-- The trace up to the readoption's cut. -/
 theorem spineAB (Ψ : RetPolicy) :
