@@ -64,7 +64,10 @@ Untrusted, proved here:
   arguments are written after allocation (`lean_closure_set`, lean.h:1013),
   which `Obj.KindKept` leaves free, their count kept;
 - a task's `m_value`: set at allocation (object.cpp:1240, 1250, 1390) and
-  by `resolve_core` (960-961), from null to the result, once;
+  by `resolve_core` (960-961), from null to the result, once; and by
+  `lean_runtime_deep_copy` (io.cpp:1717-1729), which allocates a completed
+  task, and an evaluated thunk (1798-1805), at the placeholder
+  `lean_box(0)` and then stores the copied result over it;
 - a thunk's `m_value` and `m_closure`: set at allocation (lean.h:1725-1739),
   the closure taken (object.cpp:551) and the value set (573), the
   lifecycle of `SlotWrite`;
@@ -89,18 +92,25 @@ ASSUMED-KIND): `[m_value, m_closure]` kept; or an unforced thunk's closure
 taken (`[0, cl]` to `[0, 0]`); or the claimed thunk's value set (`[0, 0]`
 to `[r, 0]`); or both, a whole force (`[0, cl]` to `[r, 0]`): the
 reflexive-transitive closure of `SlotWrite`'s `thunkClaim` and
-`thunkValue`. -/
+`thunkValue`; or an evaluated thunk's placeholder `lean_box(0)` (the word
+1) replaced by its value (`[1, 0]` to `[r, 0]`), as `lean_runtime_deep_copy`
+fills the `lean_thunk_pure(lean_box(0))` it allocated (io.cpp:1798-1805,
+the slot written through its worklist, 1724-1729). -/
 inductive ThunkLife : List Nat → List Nat → Prop
   | refl (r : List Nat) : ThunkLife r r
   | claim {cl : Nat} : cl ≠ 0 → ThunkLife [0, cl] [0, 0]
   | value {r : Nat} : r ≠ 0 → ThunkLife [0, 0] [r, 0]
   | force {cl r : Nat} : cl ≠ 0 → r ≠ 0 → ThunkLife [0, cl] [r, 0]
+  | fill {r : Nat} : r ≠ 0 → ThunkLife [1, 0] [r, 0]
 
 /-- **A task's slot along its lifecycle** (trusted, docs/TRUST.md;
-ASSUMED-KIND): `m_value` kept, or a null one set once to a result
-(`resolve_core`, object.cpp:960-961). -/
+ASSUMED-KIND): `m_value` kept; or a null one set to a result
+(`resolve_core`, object.cpp:960-961); or the placeholder `lean_box(0)` (the
+word 1) replaced, as `lean_runtime_deep_copy` fills the
+`lean_task_pure(lean_box(0))` it allocated (io.cpp:1717-1722, the slot
+written through its worklist, 1724-1729). -/
 def TaskLife (r r' : List Nat) : Prop :=
-  r' = r ∨ (r = [0] ∧ ∃ v, v ≠ 0 ∧ r' = [v])
+  r' = r ∨ ((r = [0] ∨ r = [1]) ∧ ∃ v, v ≠ 0 ∧ r' = [v])
 
 /-- **A body keeping its kind and layout** (trusted, docs/TRUST.md;
 ASSUMED-KIND): the same constructor of `ObjBody`, and

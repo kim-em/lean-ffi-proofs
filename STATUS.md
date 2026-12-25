@@ -5084,7 +5084,8 @@ and its exit are on main.
   another thread holds exclusively, any rewrite keeping its count: an
   exclusive 24-byte constructor turned into a completed task
   (`ToTask.toTask_not_pk` in `tests/LeanObjectModelTests/RelyKind.lean`), a
-  completed task's result replaced (`TaskValue.value_not_pk`); the runtime
+  completed task's result replaced, but for a null or `lean_box(0)`
+  placeholder (`TaskValue.value_not_pk`); the runtime
   makes no such rewrite. Trusted: `Obj.KindKept` (the body's constructor
   and layout parameters, a thunk's and a task's lifecycle, `m_cs_sz`, the
   tag but for a constructor's retag, `m_other` but for the linearity mark;
@@ -5098,8 +5099,9 @@ and its exit are on main.
   `assumed` one keeps kinds, but for an update's rewrite of a malformed
   object (`EnvStepP.kindKept_or_assumed_or_malformed`). Tests: a
   constructor's retag through the assumed arm is an `OtherStepK` step
-  (`Retag.retag_pk`); a null task result set once is kept, one set again
-  is not (`TaskValue.null_set_kept`, `reset_not_kept`, at the object: a
+  (`Retag.retag_pk`); a null task result set, or a `lean_box(0)`
+  placeholder filled, is kept, one set again is not
+  (`TaskValue.null_set_kept`, `placeholder_kept`, `reset_not_kept`, at the object: a
   null task slot is a reference to address 0, and the fixtures' check,
   `HeapListOK`, asks every reference live); each other clause
   rejects a change the runtime does not make and keeps one it makes

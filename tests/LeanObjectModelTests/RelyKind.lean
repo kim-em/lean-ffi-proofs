@@ -226,8 +226,8 @@ end ToTask
 
 namespace TaskValue
 
-def T₀ : Obj := (⟨1, 24, 0, Layout.tagTask⟩, .sealed .task 24 [1])
-def T₁ : Obj := (⟨1, 24, 0, Layout.tagTask⟩, .sealed .task 24 [3])
+def T₀ : Obj := (⟨1, 24, 0, Layout.tagTask⟩, .sealed .task 24 [3])
+def T₁ : Obj := (⟨1, 24, 0, Layout.tagTask⟩, .sealed .task 24 [5])
 
 def F : Fixture := ⟨T₀, T₁⟩
 
@@ -247,9 +247,10 @@ theorem value_other : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) F.t₀ F.t�
     (globalCount_of_check (l := F.l₁) (hl := hl) (L := []) (D := []) (by decide))
     rfl rfl (by decide)
 
-/-- A non-null result changed is no task's lifecycle. -/
+/-- A result other than null and the placeholder `lean_box(0)` changed
+is no task's lifecycle. -/
 theorem value_not_kept : ¬ T₀.KindKept T₁ := fun ⟨⟨_, h⟩, _⟩ => by
-  rcases h with h | ⟨h, -⟩ <;> simp at h
+  rcases h with h | ⟨h | h, -⟩ <;> simp [T₀, T₁] at h
 
 theorem value_not_pk {P : Nat → Prop} {c p : Nat → Nat} : ¬ OtherStepPK A [] Q P hf c p F.t₀ F.t₁ :=
   F.not_pk value_not_kept
@@ -258,13 +259,19 @@ theorem value_not_pk {P : Nat → Prop} {c p : Nat → Nat} : ¬ OtherStepPK A [
 theorem null_set_kept :
     Obj.KindKept (⟨1, 24, 0, Layout.tagTask⟩, .sealed .task 24 [0])
       (⟨1, 24, 0, Layout.tagTask⟩, .sealed .task 24 [5]) :=
-  ⟨⟨rfl, .inr ⟨rfl, 5, by decide, rfl⟩⟩, rfl, .inl rfl, .inl rfl⟩
+  ⟨⟨rfl, .inr ⟨.inl rfl, 5, by decide, rfl⟩⟩, rfl, .inl rfl, .inl rfl⟩
+
+/-- **The placeholder `lean_box(0)` filled is kept** (`lean_runtime_deep_copy`). -/
+theorem placeholder_kept :
+    Obj.KindKept (⟨1, 24, 0, Layout.tagTask⟩, .sealed .task 24 [1])
+      (⟨1, 24, 0, Layout.tagTask⟩, .sealed .task 24 [5]) :=
+  ⟨⟨rfl, .inr ⟨.inr rfl, 5, by decide, rfl⟩⟩, rfl, .inl rfl, .inl rfl⟩
 
 /-- A result set, then set again, is not. -/
 theorem reset_not_kept :
     ¬ Obj.KindKept (⟨1, 24, 0, Layout.tagTask⟩, .sealed .task 24 [5])
       (⟨1, 24, 0, Layout.tagTask⟩, .sealed .task 24 [0]) := fun ⟨⟨_, h⟩, _⟩ => by
-  rcases h with h | ⟨h, -⟩ <;> simp at h
+  rcases h with h | ⟨h | h, -⟩ <;> simp at h
 
 end TaskValue
 
@@ -356,16 +363,21 @@ example : ¬ Obj.KindKept C₀ (⟨1, 24, 0, 250⟩, .ctor [] (List.replicate 16
 example : ¬ Obj.KindKept C₀ (⟨1, 32, 0, 0⟩, .ctor [] (List.replicate 16 0)) := fun h =>
   absurd h.2.1 (by decide)
 
-/-- A thunk forced: yes. A forced thunk's value replaced, or reopened: no. -/
+/-- A thunk forced, or its placeholder value filled: yes. A forced thunk's
+value replaced, or reopened: no. -/
 example : Obj.KindKept (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [0, 0x80])
     (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [3, 0]) :=
   ⟨⟨rfl, .force (by decide) (by decide)⟩, rfl, .inl rfl, .inl rfl⟩
 
-example : ¬ Obj.KindKept (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [1, 0])
-    (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [3, 0]) := fun ⟨⟨_, h⟩, _⟩ => by
+example : Obj.KindKept (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [1, 0])
+    (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [3, 0]) :=
+  ⟨⟨rfl, .fill (by decide)⟩, rfl, .inl rfl, .inl rfl⟩
+
+example : ¬ Obj.KindKept (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [3, 0])
+    (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [5, 0]) := fun ⟨⟨_, h⟩, _⟩ => by
   cases h
 
-example : ¬ Obj.KindKept (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [1, 0])
+example : ¬ Obj.KindKept (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [3, 0])
     (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [0, 0x80]) := fun ⟨⟨_, h⟩, _⟩ => by
   cases h
 
@@ -373,9 +385,27 @@ example : ¬ Obj.KindKept (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [1
 example : Obj.KindKept (⟨1, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0x80])
     (⟨1, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0]) := ⟨⟨rfl, rfl⟩, rfl, .inl rfl, .inl rfl⟩
 
-/-- A ref turned into an external object: no. -/
-example : ¬ Obj.KindKept (⟨1, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0])
-    (⟨1, 16, 0, Layout.tagExternal⟩, .sealed .external 16 []) := fun h => h.1
+/-- A body's kind changed, the header aside: no (a ref to an external
+object, a constructor to a task). -/
+example : ¬ ObjBody.KindKept (.sealed .ref 16 [0]) (.sealed .external 16 []) := fun h => h
+
+example : ¬ ObjBody.KindKept (.ctor [] (List.replicate 16 0)) (.sealed .task 24 [1]) := fun h => h
+
+/-- A non-constructor retagged within the constructor tags: no (the
+retag exception is a constructor's). -/
+example : ¬ Obj.KindKept (⟨1, 0, 0, Layout.tagArray⟩, .array 0 []) (⟨1, 0, 0, 5⟩, .array 0 []) :=
+  fun ⟨_, _, ht, _⟩ => by
+    rcases ht with ht | ⟨hc, -⟩
+    · exact absurd ht (by decide)
+    · exact absurd hc (by decide)
+
+/-- The linearity mark set on a closure: no (the mark is an array's, a
+scalar array's or a string's). -/
+example : ¬ Obj.KindKept (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 3 [1])
+    (⟨1, 0, 0x80, Layout.tagClosure⟩, .closure 0x1000 3 [1]) := fun ⟨_, _, _, ho⟩ => by
+  rcases ho with ho | ⟨hm, -⟩
+  · exact absurd ho (by decide)
+  · exact absurd hm (by decide)
 
 end Clauses
 
