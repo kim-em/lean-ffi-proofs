@@ -124,14 +124,16 @@ theorem not_rcSoundMT_mt : ¬ RCSoundMT Hm (fun a => if a = 0x80 then 2 else 0) 
   simp at this
 
 /-- **`RCSoundMT` accepts** the multi-threaded count of 1 covering the
-field's reference alone, and exempts an untracked count: `0x80` in the
-frozen band, with any number of references held outside. -/
+field's reference alone. -/
 theorem rcSoundMT_mt : RCSoundMT Hm (fun _ => 0) :=
   rcSoundMT_of_B suppm (by decide)
 
 def ls : List (Nat × Obj) := [(0x40, oA), (0x80, oB Layout.rcSticky)]
 def Hs : LeanHeap := LeanHeap.ofList ls
-theorem rcSoundMT_sticky : RCSoundMT Hs (fun a => if a = 0x80 then 1000 else 0) :=
+/-- **`RCSoundMT` exempts a frozen count**: `0x80` at `LEAN_RC_STICKY`,
+with `2 ^ 31` references held outside, more than the count's magnitude
+`2 ^ 31 - 2 ^ 28` (so no reading of it as a tracked count covers them). -/
+theorem rcSoundMT_sticky : RCSoundMT Hs (fun a => if a = 0x80 then 2 ^ 31 else 0) :=
   rcSoundMT_of_B (support_ofList (l := ls) (by decide)) (by decide)
 
 /-- **`CountStep`**: a tracked count moves exactly by the change, a
@@ -169,44 +171,6 @@ theorem not_rcBalanced_unconsumed : ¬ RCBalanced H₀ H₁ (fun _ => 0) (fun _ 
   rw [edgesFrom_support hS supp₀] at this
   revert this; decide
 
-theorem H₀_40 : H₀ 0x40 = some oA := rfl
-theorem H₀_80 : H₀ 0x80 = some (oB 2) := rfl
-
-/-- What a reference from `0x40` or `0x80` in `H₀` reaches is `0x80`. -/
-theorem step₀ {b c : Nat} {o : Obj} (hb : b = 0x40 ∨ b = 0x80) (ho : H₀ b = some o)
-    (hc : c ∈ o.2.refs) : c = 0x80 := by
-  rcases hb with rfl | rfl
-  · rw [H₀_40] at ho; cases ho; rw [refs_oA] at hc; exact List.mem_singleton.mp hc
-  · rw [H₀_80] at ho; cases ho; rw [refs_oB] at hc; cases hc
-
-/-- The objects reachable from `0x40` in `H₀` are `0x40` and `0x80`. -/
-theorem reach₀ {a : Nat} (h : Reachable H₀ (· = 0x40) a) : a = 0x40 ∨ a = 0x80 := by
-  induction h with
-  | root h => exact .inl h
-  | edge _ ho hb ih => exact .inr (step₀ ih ho hb)
-
-/-- **`Reachable`** follows the field, and does not reach an object
-`0x40` has no path to. -/
-theorem reachable_cases : Reachable H₀ (· = 0x40) 0x80 ∧ ¬ Reachable H₀ (· = 0x40) 0xC0 :=
-  ⟨.edge (.root rfl) H₀_40 (by rw [refs_oA]; exact List.mem_singleton_self _), fun h => by
-    rcases reach₀ h with h | h <;> simp at h⟩
-
-/-- **`DeletionClosure`**: the consumed reference to `0x40` reaches `0x80`
-through `0x40`'s field, and nothing else. -/
-theorem closure_cases : DeletionClosure H₀ cons₀ 0x80 ∧ ¬ DeletionClosure H₀ cons₀ 0xC0 := by
-  refine ⟨.child (.root (by decide)) H₀_40 (by rw [refs_oA]; exact List.mem_singleton_self _),
-    fun h => ?_⟩
-  have key : ∀ a, DeletionClosure H₀ cons₀ a → a = 0x40 ∨ a = 0x80 := by
-    intro a h
-    induction h with
-    | @root a h =>
-      left
-      by_cases e : a = 0x40
-      · exact e
-      · simp [cons₀, e] at h
-    | child _ ho hb ih => exact .inr (step₀ ih ho hb)
-  rcases key _ h with h | h <;> simp at h
-
 /-- A third object, out of `0x40`'s reach, and two steps: the drop of
 `0x40` alone (`H₄`), and the drop with `0xC0`'s count changed too
 (`H₅`). -/
@@ -224,6 +188,40 @@ theorem reach₃ {a : Nat} (h : Reachable H₃ (· = 0x40) a) : a = 0x40 ∨ a =
       rw [refs_oA] at hb; exact List.mem_singleton.mp hb
     · rw [show H₃ 0x80 = some (oB 2) from rfl] at ho; cases ho
       rw [refs_oB] at hb; cases hb
+
+/-- What a reference from `0x40` or `0x80` in `H₃` reaches is `0x80`. -/
+theorem step₃ {b c : Nat} {o : Obj} (hb : b = 0x40 ∨ b = 0x80) (ho : H₃ b = some o)
+    (hc : c ∈ o.2.refs) : c = 0x80 := by
+  rcases hb with rfl | rfl
+  · rw [show H₃ 0x40 = some oA from rfl] at ho; cases ho
+    rw [refs_oA] at hc; exact List.mem_singleton.mp hc
+  · rw [show H₃ 0x80 = some (oB 2) from rfl] at ho; cases ho
+    rw [refs_oB] at hc; cases hc
+
+/-- **`Reachable`** follows the field, and does not reach `0xC0`, live in
+`H₃` but with no path to it from `0x40`. -/
+theorem reachable_cases : Reachable H₃ (· = 0x40) 0x80 ∧ H₃ 0xC0 = some (oB 1) ∧
+    ¬ Reachable H₃ (· = 0x40) 0xC0 :=
+  ⟨.edge (.root rfl) (show H₃ 0x40 = some oA from rfl)
+      (by rw [refs_oA]; exact List.mem_singleton_self _),
+    rfl, fun h => by rcases reach₃ h with h | h <;> simp at h⟩
+
+/-- **`DeletionClosure`**: the consumed reference to `0x40` reaches `0x80`
+through `0x40`'s field, and not `0xC0`, live in `H₃` but out of reach. -/
+theorem closure_cases : DeletionClosure H₃ cons₀ 0x80 ∧ H₃ 0xC0 = some (oB 1) ∧
+    ¬ DeletionClosure H₃ cons₀ 0xC0 := by
+  refine ⟨.child (.root (by decide)) (show H₃ 0x40 = some oA from rfl)
+    (by rw [refs_oA]; exact List.mem_singleton_self _), rfl, fun h => ?_⟩
+  have key : ∀ a, DeletionClosure H₃ cons₀ a → a = 0x40 ∨ a = 0x80 := by
+    intro a h
+    induction h with
+    | @root a h =>
+      left
+      by_cases e : a = 0x40
+      · exact e
+      · simp [cons₀, e] at h
+    | child _ ho hb ih => exact .inr (step₃ ih ho hb)
+  rcases key _ h with h | h <;> simp at h
 
 /-- Off the three objects, the three heaps hold nothing. -/
 theorem off₃ {a : Nat} (h1 : a ≠ 0x40) (h2 : a ≠ 0x80) (h3 : a ≠ 0xC0) :
@@ -338,9 +336,9 @@ theorem empty_repr_cases :
 
 /-! ## The value domain
 
-An object instance's domain (`LeanRepr.Dom`) is the values representable
-in some encoded heap: a big `Nat` is in it, and every value in it is
-represented (`LeanRepr.nonvacuous`). -/
+An object instance's domain (`LeanRepr.Dom`, from `LeanRepr.ofBoxedR`) is
+its `extra` condition and representability in some encoded heap: a big
+`Nat` is in it, and so represented (`LeanRepr.nonvacuous`). -/
 
 theorem dom_big : LeanRepr.Dom (2 ^ 64 : Nat) := nat_dom _ (by decide)
 

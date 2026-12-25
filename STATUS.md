@@ -33,7 +33,7 @@ and its exit are on main.
   statement and proofs*: both proved end to end in its `bridge/`, not yet
   moved into `c`, so its milestone 1 is not yet complete). This package's share is what that
   statement imports (`bridge/LffiBridge/Statement.lean`, the consumers'
-  list in README.md): the scalar instances, `AbiVal` and the empty heap,
+  list in README.md): the scalar instances, `AbiVal`, `Own` and the empty heap,
   checked here by the scalar ABI fixtures (`scripts/fixtures.sh`,
   `tests/FixtureCheck.lean`'s `Abi.check`, read at `LeanHeap.empty`) and
   the empty-heap tests (`tests/LeanObjectModelTests/TrustSpecs.lean`:
@@ -573,8 +573,10 @@ and its exit are on main.
       (in place when exclusive, its shared fallback, a moved-out field
       dropped, a tag set, a reset object freed by `lean_del_object`),
       out of memory and a terminal panic, with each fixture's
-      arguments and steps pinned and corrupted traces rejected (the
-      counts of calls and of rejected traces are in each gate log). The
+      arguments and steps pinned and corrupted traces rejected. The
+      script pins the calls: as of 9d45a77e, 24 (21 returns in its main
+      run, two out-of-memory aborts and the terminal panic, each checked
+      in its own run); the count of rejected traces is in each gate log. The
       exclusive over-applied closure's block, reserved by
       `apply_oversat` through the first body call, is recorded in the
       observed caller frame: live at entry, its bytes unchanged at
@@ -5310,12 +5312,14 @@ and its exit are on main.
   `lean.h` by each C compiler present, and 8-byte pointers asserted.
 - `scripts/rc-codegen-check.sh`: the codegen check behind the `m_rc`
   premise (`docs/TRUST.md`), with its self-test.
-- `scripts/runtime_audit.py`: the runtime citations of the five
-  trusted sources that cite the runtime by line, the decimal and gcd
-  grammars (`DecGrammar.lean`, `GcdGrammar.lean`), the deletion steps
-  (`OwnDel.lean`) and the target-platform and `m_rc` premise rows of
-  `docs/TRUST.md`, checked against the pinned Lean commit
-  (`LOM_LEAN4_SRC`), with its self-test.
+- `scripts/runtime_audit.py`: the runtime citations of its five
+  grammars, the decimal and gcd grammars (`DecGrammar.lean`,
+  `GcdGrammar.lean`), the deletion steps (`OwnDel.lean`) and the
+  target-platform and `m_rc` premise rows of `docs/TRUST.md`, checked
+  against the pinned Lean commit (`LOM_LEAN4_SRC`), with its self-test.
+  Other rows of `docs/TRUST.md` cite runtime lines at the same commit
+  but are not yet digest-checked; extending the audit to every such
+  row is planned.
 
 ## Open items
 

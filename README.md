@@ -137,6 +137,7 @@ interference statement. Each uses representations and reads only.
   - `LeanRepr`, its `repr` and `Dom`, at the scalar instances of `UInt8`, `UInt16`, `UInt32`,
     `UInt64`, `USize`, `Bool` and `Float`;
   - `AbiVal`, all seven constructors and their injectivity;
+  - `Own`, in `LeanFnSpec.own`, every argument and the result `.scalar`;
   - `LeanHeap.empty`, the heap it reads every spec at, justified by `LeanRepr.HeapIndep`.
 
   It defines `LeanObjectModel.AbiVal.toC` itself, the map to lean-verified-c-compiler's ABI values,
@@ -155,8 +156,8 @@ interference statement. Each uses representations and reads only.
     `byteArray_size`, `byteArray_bytes`, `byteArray_addr`, `byteArray_unique`;
     `string_length`, `string_utf8ByteSize`, `string_toByteArray`, `string_addr`, `string_unique`;
     `floatArray_size`, `floatArray_words`, `floatArray_addr`, `floatArray_unique`; `array_size`,
-    `array_words`, `array_addr`; `uint64_payload`, `uint64_addr`, `float_payload`, `float_addr`;
-    and their `ValueAt.InScope` `simp` forms;
+    `array_words`, `array_addr`; `uint64_payload`, `uint64_addr`, `float_payload`, `float_addr`
+    (not their `ValueAt.InScope` forms);
   - the converses `ValueAt.byteArray_ofView`, `string_ofView`, `floatArray_ofView`,
     `arrayUInt64_ofView` and `arrayEmpty_ofView`, for its non-vacuity witnesses;
   - `valueAt_uint8`, `valueAt_uint32`, and `viewUnique_uint8`, `viewUnique_uint32`,
@@ -319,14 +320,15 @@ time and requires the check to fail.
 
 ### The runtime source audit
 
-Five trusted sources cite the runtime by line, each a grammar of the audit:
+The audit has five grammars, each a trusted source that cites the runtime by line:
 `LeanObjectModel/DecGrammar.lean` (`dec.`) and `LeanObjectModel/GcdGrammar.lean` (`gcd.`), the
 trusted readings of the runtime's decimal printing and `lean_nat_gcd`;
 `LeanObjectModel/OwnDel.lean` (`del.`), the labelled steps of `lean_dec_ref_cold`'s deletion loop;
 and two rows of `docs/TRUST.md`, the target-platform row (`plat.`), the premise that the model's
 target is little-endian LP64, and the `m_rc` premise row (`rc.`), the premise on `lean.h`'s inline
 count accesses (each row located by its Definition cell, exactly one row of the
-trusted-definitions table).
+trusted-definitions table). Other rows of `docs/TRUST.md` also cite runtime lines at the pinned
+commit, but the audit does not yet digest-check them.
 `scripts/runtime_audit.py` reads each pinned row's range from the commit
 pinned in `scripts/runtime_audit.pins`, with `git show COMMIT:PATH`, and
 requires the range's text to match the row's digest; only pinned rows are
