@@ -35,7 +35,10 @@ step of the other threads is an edit to the deletion list
 own-only run of the call's deletion frees exactly the deletion `F` the
 atomic landing's contract names, leaving the heap `Deletion` states
 (`OwnDelRunOnly.deletion`, through the run's invariant against the loop,
-`DelRunInv`).
+`DelRunInv`), and reaches the atomic landing's result but the ledger, which
+agrees up to `List.Perm` (`OwnDelRunOnly.frame`, `DelSameResult`; from the
+discipline, `OwnDelRunOnly.frame_disc`). A run with other threads' edges
+between the call's steps is not compared here (DEL-INTERLEAVED, STATUS.md).
 -/
 
 @[expose] public section
@@ -1296,6 +1299,322 @@ theorem OwnDelRunOnly.deletion {tid a : Nat} {s sB : RunState} {tr : List (DelAc
     · exact htr x hx
     · exact ⟨_, _, hIE⟩
     · cases hx
+
+/-! ## The split run and the atomic landing (not trusted) -/
+
+/-- A deletion leaves one heap. -/
+theorem Deletion.heap_unique {H H₁ H₂ : LeanHeap} {a : Nat} {F : List Nat}
+    (h₁ : Deletion H a F H₁) (h₂ : Deletion H a F H₂) : H₁ = H₂ := by
+  funext c
+  cases hc : H c with
+  | none => rw [h₁.absent c hc, h₂.absent c hc]
+  | some o =>
+    by_cases hcF : c ∈ F
+    · rw [h₁.freed c hcF, h₂.freed c hcF]
+    · obtain ⟨r₁, e₁, k₁⟩ := h₁.survivors c o hc hcF
+      obtain ⟨r₂, e₂, k₂⟩ := h₂.survivors c o hc hcF
+      rw [e₁] at e₂; cases e₂
+      rw [k₁, k₂]
+
+/-- Unmarking at a list none of the marked objects is on changes nothing. -/
+theorem Marking.map_unmark_of {D : List Nat} {M : List Marking}
+    (h : ∀ m ∈ M, ∀ x ∈ m.done, x ∉ D) : M.map (Marking.unmark D) = M := by
+  conv => rhs; rw [← List.map_id M]
+  refine List.map_congr_left fun m hm => ?_
+  simp only [Marking.unmark, id]
+  rw [List.filter_eq_self.mpr fun x hx => by simpa using h m hm x hx]
+
+/-- The objects a run holds are among those the loop from its root frees. -/
+theorem DelRunInv.nodes_sub {H₀ : LeanHeap} {a : Nat} {g : GState} {Fd : List Nat} {r : DelRun}
+    {N : Nat} {F : List Nat} (hI : DelRunInv H₀ a g Fd r)
+    (hN : delLoop H₀ N (delCnt₀ H₀) a [] = some F) : ∀ c ∈ r.nodes, c ∈ F := by
+  intro c hc
+  obtain ⟨m, cnt, -, hsim⟩ := hI.sim
+  have h1 := delLoop_mono m hN
+  rw [hsim N] at h1
+  obtain ⟨R, hR, hFR⟩ := Option.map_eq_some_iff.mp h1
+  subst hFR
+  have hle := delCont_count hR c
+  have hpos : 0 < r.nodes.count c := List.count_pos_iff.mpr hc
+  simp only [DelRun.nodes] at hpos
+  exact List.mem_append_right _ (List.count_pos_iff.mp (by omega))
+
+/-- **What a loop step changes besides the counts** (not trusted): `held`
+and the pending blocks kept, the run at `0` replaced; either the heap's
+domain and the blocks kept, with at most one object entering `D` and the
+run's objects, or the active object freed, out of `D` and the run. -/
+theorem OwnDelLoop.frameStep {tid : Nat} {act : DelAct} {r : DelRun} {s s₁ : RunState}
+    (h : OwnDelLoop A tid 0 act s s₁) (hr : s.g.dels[0]? = some r) :
+    s₁.g.held = s.g.held ∧ s₁.g.V.pending = s.g.V.pending ∧
+      ∃ x, s₁.g.dels = s.g.dels.set 0 x ∧
+        ((s₁.g.V.blocks = s.g.V.blocks ∧
+            (∀ q, (s₁.g.V.heap q).isSome = (s.g.V.heap q).isSome) ∧
+            ∃ P, s₁.g.D = P ++ s.g.D ∧ (P ++ r.nodes).Perm x.nodes) ∨
+          ∃ b, b ∈ r.nodes ∧ (s.g.V.heap b).isSome ∧ s₁.g.V.heap = s.g.V.heap.erase b ∧
+            s₁.g.V.blocks = s.g.V.blocks.filter (fun q => q.1 ≠ b) ∧
+            s₁.g.D = s.g.D.erase b ∧ (r.nodes.erase b).Perm x.nodes) := by
+  obtain ⟨hat, -, hloop, hstep, -⟩ := h
+  generalize (fun _ : Nat => (0 : Nat)) = c₀ at hstep
+  have hsame : ∀ {V V' : AllocView}, V' = V → V'.pending = V.pending ∧ V'.blocks = V.blocks ∧
+      ∀ q, (V'.heap q).isSome = (V.heap q).isSome := by
+    intro V V' e; subst e; exact ⟨rfl, rfl, fun _ => rfl⟩
+  have hupd : ∀ {f : Int → Int} {w : Nat} {rd rd' : ByteReader} {V V' : AllocView},
+      RcUpdate f w V rd V' rd' → V'.pending = V.pending ∧ V'.blocks = V.blocks ∧
+        ∀ q, (V'.heap q).isSome = (V.heap q).isSome := by
+    intro f w rd rd' V V' hu
+    obtain ⟨o, ho, e, -⟩ := hu
+    subst e
+    refine ⟨rfl, rfl, fun q => ?_⟩
+    show (V.heap.setRc w _ q).isSome = _
+    rw [LeanHeap.setRc_apply]
+    split
+    · next e => subst e; simp [ho]
+    · rfl
+  cases hstep with
+  | start => simp [DelAct.isLoop] at hloop
+  | finish => simp [DelAct.isLoop] at hloop
+  | @plainLive _ _ i _ b k w r' o ow hr' ha _ ho hw _ hwo _ _ hup hheld hD _ hdl _ =>
+    simp only [DelAct.idx] at hat; subst hat
+    have e := Option.some.inj (hr.symm.trans hr'); subst e
+    obtain ⟨h1, h2, h3⟩ := hupd hup
+    exact ⟨hheld, h1, _, hdl, .inl ⟨h2, h3, [], by rw [hD]; rfl,
+      List.Perm.of_eq (by simp [DelRun.nodes, ha])⟩⟩
+  | @finalST _ _ i _ b k w r' o ow hr' ha _ ho hw _ hwo _ _ _ _ _ _ _ _ hV _ _ hheld hD _ hdl _ _ =>
+    simp only [DelAct.idx] at hat; subst hat
+    have e := Option.some.inj (hr.symm.trans hr'); subst e
+    obtain ⟨h1, h2, h3⟩ := hsame hV
+    refine ⟨hheld, h1, _, hdl, .inl ⟨h2, h3, [w], by rw [hD]; rfl, ?_⟩⟩
+    simp only [DelRun.nodes, ha, Option.map_some, Option.toList_some, List.cons_append]
+    exact List.Perm.swap _ _ _
+  | @skip _ _ i _ b k w r' o ow rc hr' ha _ ho hw _ hwo _ _ _ _ _ hV _ hheld hD _ hdl _ =>
+    simp only [DelAct.idx] at hat; subst hat
+    have e := Option.some.inj (hr.symm.trans hr'); subst e
+    obtain ⟨h1, h2, h3⟩ := hsame hV
+    exact ⟨hheld, h1, _, hdl, .inl ⟨h2, h3, [], by rw [hD]; rfl,
+      List.Perm.of_eq (by simp [DelRun.nodes, ha])⟩⟩
+  | @check _ _ i _ b k w r' o ow rc hr' ha _ ho hw _ hwo _ _ _ _ _ _ _ hV _ hheld _ hD hdl _ =>
+    simp only [DelAct.idx] at hat; subst hat
+    have e := Option.some.inj (hr.symm.trans hr'); subst e
+    obtain ⟨h1, h2, h3⟩ := hsame hV
+    exact ⟨hheld, h1, _, hdl, .inl ⟨h2, h3, [], by rw [hD]; rfl, List.Perm.refl _⟩⟩
+  | @commit _ _ i _ b k w r' o ow hr' ha _ ho hw hwo _ _ _ _ hup hheld hD _ hdl _ =>
+    simp only [DelAct.idx] at hat; subst hat
+    have e := Option.some.inj (hr.symm.trans hr'); subst e
+    obtain ⟨h1, h2, h3⟩ := hupd hup
+    exact ⟨hheld, h1, _, hdl, .inl ⟨h2, h3, [], by rw [hD]; rfl,
+      List.Perm.of_eq (by simp [DelRun.nodes, ha])⟩⟩
+  | @finalMT _ _ i _ b k w r' o ow hr' ha _ ho hw _ hwo _ _ _ _ _ _ _ _ hV _ _ hheld hD _ hdl _ _ =>
+    simp only [DelAct.idx] at hat; subst hat
+    have e := Option.some.inj (hr.symm.trans hr'); subst e
+    obtain ⟨h1, h2, h3⟩ := hsame hV
+    refine ⟨hheld, h1, _, hdl, .inl ⟨h2, h3, [w], by rw [hD]; rfl, ?_⟩⟩
+    simp only [DelRun.nodes, ha, Option.map_some, Option.toList_some, List.cons_append]
+    exact List.Perm.swap _ _ _
+  | @free _ _ i _ b k r' o hr' ha _ ho _ _ _ hfree hheld hD _ hdl _ =>
+    simp only [DelAct.idx] at hat; subst hat
+    have e := Option.some.inj (hr.symm.trans hr'); subst e
+    obtain ⟨o₁, n, -, -, hV, -⟩ := hfree
+    refine ⟨hheld, by rw [hV]; rfl, _, hdl, .inr ⟨b, by simp [DelRun.nodes, ha], by simp [ho],
+      by rw [hV]; rfl, by rw [hV]; rfl, hD, List.Perm.of_eq (by simp [DelRun.nodes, ha])⟩⟩
+  | @pop _ _ i _ t r' rest hr' ha _ ht _ hV _ hheld _ hD hdl _ _ =>
+    simp only [DelAct.idx] at hat; subst hat
+    have e := Option.some.inj (hr.symm.trans hr'); subst e
+    obtain ⟨h1, h2, h3⟩ := hsame hV
+    exact ⟨hheld, h1, _, hdl, .inl ⟨h2, h3, [], by rw [hD]; rfl,
+      List.Perm.of_eq (by simp [DelRun.nodes, ha, ht])⟩⟩
+
+/-- **The frame along an own-only loop** (not trusted), from a base state
+`b` whose marked objects are neither on its deletion list nor among those
+the loop from the root frees (`F`): the run stays at `0` over `b`'s
+deletion list, `D` is `b`'s with the run's objects in front, the view is
+`b`'s with the freed objects' blocks dropped, the markings are `b`'s, and
+`held`, the operations in flight, the raw and reserved blocks, the call's
+references and tokens are kept. -/
+theorem OwnDelLoopRun.frame {tid a N : Nat} {H₀ : LeanHeap} {F : List Nat} {b s sE : RunState}
+    {tr : List (DelAct × RunState)} (h : OwnDelLoopRun A tid s tr sE)
+    (hN : delLoop H₀ N (delCnt₀ H₀) a [] = some F) (hL : DelLoopNodup H₀ a)
+    (hm : ∀ m ∈ b.g.marks, ∀ x ∈ m.done, x ∉ b.g.D ∧ x ∉ F) :
+    ∀ {Fd : List Nat} {r : DelRun} {X : List Nat}, DelRunInv H₀ a s.g Fd r →
+      s.g.dels = r :: b.g.dels → s.g.D = X ++ b.g.D → X.Perm r.nodes →
+      s.g.V.pending = b.g.V.pending → s.g.V.blocks = b.g.V.blocks.filter (fun q => q.1 ∉ Fd) →
+      s.g.marks = b.g.marks →
+      ∃ Fd' r' X', DelRunInv H₀ a sE.g Fd' r' ∧ sE.g.dels = r' :: b.g.dels ∧
+        sE.g.D = X' ++ b.g.D ∧ X'.Perm r'.nodes ∧ sE.g.V.pending = b.g.V.pending ∧
+        sE.g.V.blocks = b.g.V.blocks.filter (fun q => q.1 ∉ Fd') ∧ sE.g.marks = b.g.marks ∧
+        sE.g.held = s.g.held ∧ sE.g.pend = s.g.pend ∧ sE.g.raw = s.g.raw ∧
+        sE.g.resv = s.g.resv ∧ sE.mine = s.mine ∧ sE.mineTok = s.mineTok ∧
+        sE.hfTok = s.hfTok := by
+  induction h with
+  | nil =>
+    intro Fd r X hI hdl hD hX hpe hbl hmk
+    exact ⟨Fd, r, X, hI, hdl, hD, hX, hpe, hbl, hmk, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | @cons s s₁ sE act tr hl _ ih =>
+    intro Fd r X hI hdl hD hX hpe hbl hmk
+    obtain ⟨Fd₁, r₁, hI₁, -⟩ := hl.runInv hI hL
+    have hfr : DelOwnFrame s s₁ := by obtain ⟨-, -, -, -, f⟩ := hl; exact f
+    obtain ⟨hheld, hpe₁, x, hdl₁, hsh⟩ := hl.frameStep hI.run
+    have hx : r₁ = x := by
+      have h0 := hI₁.run
+      rw [hdl₁, hdl] at h0
+      simpa using h0.symm
+    subst hx
+    have hdl' : s₁.g.dels = r₁ :: b.g.dels := by rw [hdl₁, hdl]; rfl
+    have hsub := hI₁.nodes_sub hN
+    have key : ∃ X₁, s₁.g.D = X₁ ++ b.g.D ∧ X₁.Perm r₁.nodes ∧
+        s₁.g.V.blocks = b.g.V.blocks.filter (fun q => q.1 ∉ Fd₁) := by
+      rcases hsh with ⟨hbl₁, hdom, P, hD₁, hP⟩ | ⟨c, hc, hcs, hH, hbl₁, hD₁, hP⟩
+      · have hiff : ∀ q, q ∈ Fd₁ ↔ q ∈ Fd := fun q => by
+          rw [hI₁.freedIff, hI.freedIff, ← Option.not_isSome_iff_eq_none,
+            ← Option.not_isSome_iff_eq_none, hdom q]
+        refine ⟨P ++ X, by rw [hD₁, hD, List.append_assoc], (hX.append_left P).trans hP, ?_⟩
+        rw [hbl₁, hbl]
+        exact List.filter_congr fun q _ => by simp [hiff]
+      · have hc0 : (H₀ c).isSome := by
+          obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hcs
+          obtain ⟨o₀, h0, -⟩ := hI.body c o ho
+          simp [h0]
+        have hiff : ∀ q, q ∈ Fd₁ ↔ q ∈ Fd ∨ q = c := fun q => by
+          rw [hI₁.freedIff, hI.freedIff, hH, LeanHeap.erase_apply]
+          by_cases e : q = c
+          · subst e; simp [hc0]
+          · simp [e]
+        have hcX : c ∈ X := hX.mem_iff.mpr hc
+        refine ⟨X.erase c, by rw [hD₁, hD, List.erase_append_left _ hcX], (hX.erase c).trans hP, ?_⟩
+        rw [hbl₁, hbl, List.filter_filter]
+        exact List.filter_congr fun q _ => by simp [hiff, not_or, and_comm]
+    obtain ⟨X₁, hD₁, hX₁, hbl₁⟩ := key
+    have hmk₁ : s₁.g.marks = b.g.marks := by
+      rw [hfr.marks, hmk, hD₁]
+      exact Marking.map_unmark_of fun m hm' y hy hyD => by
+        rcases List.mem_append.mp hyD with hyX | hyb
+        · exact (hm m hm' y hy).2 (hsub y (hX₁.mem_iff.mp hyX))
+        · exact (hm m hm' y hy).1 hyb
+    obtain ⟨Fd', r', X', h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ :=
+      ih hI₁ hdl' hD₁ hX₁ (hpe₁.trans hpe) hbl₁ hmk₁
+    exact ⟨Fd', r', X', h1, h2, h3, h4, h5, h6, h7, h8.trans hheld, h9.trans hfr.pend,
+      h10.trans hfr.raw, h11.trans hfr.resv, h12.trans hfr.mine, h13.trans hfr.mineTok,
+      h14.trans hfr.hfTok⟩
+
+/-- **The own-only run reaches the atomic landing's result, up to the
+ledger** (not trusted): from the state `s` at which the call's final
+landing is available (`OwnRel.final`, to `sA`), the call's own-only
+deletion run to `sB` leaves the same heap and view (the same deletion,
+`OwnDelRunOnly.deletion`, its freed blocks dropped), the same counts held,
+deletion list, raw and reserved blocks, operations in flight, references
+and tokens; and the same markings: each of the run's steps maps them
+through `Marking.unmark` at its deletion list (as `EnvStepP.del` does),
+which is the identity on every marked list, since no marked object is on
+the deletion list at `s` (`hmD`, `DisciplineS.markedHidden`) and none is
+one the run frees (`hmR`, through the release record:
+`DisciplineS.pendPublic`), and the run's deletion lists hold only those.
+The ledgers agree up to `List.Perm` (`hL`, `OwnDelPerm`).
+Scope: own-only runs, the comparison `DelSameResult` states. A run with
+other threads' edges between the call's steps (`SeqRD`) goes through the
+phase invariant's preservation instead (`DelPhaseShape`, whose `discL`
+carries `markedHidden` at each cut); their comparison with the atomic
+landing is DEL-INTERLEAVED (STATUS.md, milestone 5, open). -/
+theorem OwnDelRunOnly.frame {hf : Nat → Nat} {W : List Nat} {c p : Nat → Nat} {tid a : Nat}
+    {s sA sB : RunState} {tr : List (DelAct × RunState)}
+    (h : OwnDelRunOnly A tid a s tr sB) (hA : OwnRel A tid hf W (.final a) c p s sA)
+    (hmD : ∀ x, s.g.Marked x → x ∉ s.g.D)
+    (hmR : ∀ x, OwnedReach s.g.V.heap s.g.L (fun _ => True) (· = a) x → ¬ s.g.Marked x)
+    (hL : sB.g.L.Perm sA.g.L) : DelSameResult sA sB := by
+  obtain ⟨F, H', hD, hVA, hled, hheldA, hDA, hdlA, hrawA, hresvA, hmkA, hpendA, hmineA, hmtA,
+      hhtA⟩ : ∃ F H', Deletion s.g.V.heap a F H' ∧
+      sA.g.V = { s.g.V with heap := H', blocks := s.g.V.blocks.filter fun b => b.1 ∉ F } ∧
+      DropLedgerOK s.g.L s.g.V.heap a ∧ sA.g.held = (fun q => s.g.held q - single a q) ∧
+      sA.g.D = s.g.D ∧ sA.g.dels = s.g.dels ∧ sA.g.raw = s.g.raw ∧ sA.g.resv = s.g.resv ∧
+      sA.g.marks = s.g.marks ∧ sA.g.pend = s.g.pend.erase (.release tid a) ∧
+      sA.mine = s.mine ∧ sA.mineTok = s.mineTok ∧ sA.hfTok = s.hfTok := by
+    cases hA with
+    | @final _ _ _ o L₂ hrec obj rc pre cold skipsAt skips L held inv D dels raw resv marks pend
+        mine idle mineTok hfTok =>
+      obtain ⟨o', ho', hm⟩ := cold
+      rw [obj] at ho'; cases ho'
+      have h1 : decRefCold o.1.rc = none := by rw [rc]; decide
+      rw [h1] at hm
+      obtain ⟨F, H', hD, hV, -⟩ := hm
+      exact ⟨F, H', hD, hV, pre.2.2.2.1, held, D, dels, raw, resv, marks, pend, mine, mineTok,
+        hfTok⟩
+  have hdel := h.deletion hD
+  have hreach : ∀ x ∈ F, OwnedReach s.g.V.heap s.g.L (fun _ => True) (· = a) x :=
+    fun x hx => DropTouches.ownedReach hled (hD.dropExhausts hx).touches
+  have hm : ∀ m ∈ s.g.marks, ∀ x ∈ m.done, x ∉ s.g.D ∧ x ∉ F := fun m hm x hx =>
+    ⟨hmD x ⟨m, hm, hx⟩, fun hxF => hmR x (hreach x hxF) ⟨m, hm, hx⟩⟩
+  cases h with
+  | @run s₀ sE _ _ _ tr' hs hl hf => ?_
+  obtain ⟨N, hN⟩ := hD.lifo
+  have hI₀ := hs.runInv
+  obtain ⟨hV₀, hheld₀, hD₀, hdl₀, hmk₀, hraw₀, hresv₀, hpend₀, hmine₀, hmt₀, hht₀⟩ :
+      s₀.g.V = s.g.V ∧ s₀.g.held = (fun q => s.g.held q - single a q) ∧ s₀.g.D = a :: s.g.D ∧
+      s₀.g.dels = ⟨some (a, 0), [], none⟩ :: s.g.dels ∧
+      s₀.g.marks = s.g.marks.map (Marking.unmark s₀.g.D) ∧ s₀.g.raw = s.g.raw ∧
+      s₀.g.resv = s.g.resv ∧ s₀.g.pend = s.g.pend.erase (.release tid a) ∧
+      s₀.mine = s.mine ∧ s₀.mineTok = s.mineTok ∧ s₀.hfTok = s.hfTok := by
+    obtain ⟨_, _, _, _, hstep, marks, raw, resv, pend, mine, mineTok, hfTok⟩ := hs
+    generalize single a = c₀ at hstep
+    cases hstep with
+    | start _ _ _ _ _ _ _ _ _ hV _ _ _ hheld _ hD hdl _ =>
+      exact ⟨hV, hheld, hD, hdl, marks, raw, resv, pend, mine, mineTok, hfTok⟩
+  have haF : a ∈ F := hD.root_mem
+  have hmk₀' : s₀.g.marks = s.g.marks := by
+    rw [hmk₀, hD₀]
+    exact Marking.map_unmark_of fun m hm' y hy hyD => by
+      rcases List.mem_cons.mp hyD with rfl | hyb
+      · exact (hm m hm' y hy).2 haF
+      · exact (hm m hm' y hy).1 hyb
+  obtain ⟨Fd, r, X, hIE, hdlE, hDE, hXE, hpeE, hblE, hmkE, hheldE, hpendE, hrawE, hresvE, hmineE,
+      hmtE, hhtE⟩ := hl.frame hN hD.loopNodup hm (X := [a]) hI₀ hdl₀ (by rw [hD₀]; rfl)
+      (List.Perm.of_eq (by simp [DelRun.nodes])) (by rw [hV₀])
+      (by rw [hV₀]; exact (List.filter_eq_self.mpr fun _ _ => rfl).symm) hmk₀'
+  obtain ⟨hfin, hfr⟩ := hf
+  obtain ⟨h0, hVB, hheldB, hDB, hdlB⟩ : sE.g.dels[0]? = some ⟨none, [], none⟩ ∧ sB.g.V = sE.g.V ∧
+      sB.g.held = sE.g.held ∧ sB.g.D = sE.g.D ∧ sB.g.dels = sE.g.dels.eraseIdx 0 := by
+    generalize (fun _ : Nat => (0 : Nat)) = c₀ at hfin
+    cases hfin with
+    | finish h0 hV _ hheld _ hD hdl _ => exact ⟨h0, hV, hheld, hD, hdl⟩
+  have hr := hIE.run.symm.trans h0
+  cases hr
+  have hX0 : X = [] := List.perm_nil.mp hXE
+  subst hX0
+  have hFd : F = Fd := by
+    obtain ⟨m, cnt, -, hsim⟩ := hIE.sim
+    have h1 : delLoop s.g.V.heap (N + m) (delCnt₀ s.g.V.heap) a [] = some F := delLoop_mono m hN
+    rw [hsim N] at h1
+    simpa [delCont] using h1.symm
+  subst hFd
+  have hH : H' = sB.g.V.heap := hD.heap_unique hdel.1
+  have hDB' : sB.g.D = s.g.D := by rw [hDB, hDE]; rfl
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hL⟩
+  · rw [hVA, hH]
+    show (⟨_, _, _⟩ : AllocView) = ⟨sB.g.V.heap, sB.g.V.pending, sB.g.V.blocks⟩
+    rw [hVB, hpeE, hblE]
+  · rw [hheldA, hheldB, hheldE, hheld₀]
+  · rw [hDA, hDB']
+  · rw [hdlA, hdlB, hdlE]; rfl
+  · rw [hrawA, hfr.raw, hrawE, hraw₀]
+  · rw [hresvA, hfr.resv, hresvE, hresv₀]
+  · rw [hmkA, hfr.marks, hmkE, hDB']
+    exact (Marking.map_unmark_of fun m hm' y hy => (hm m hm' y hy).1).symm
+  · rw [hpendA, hfr.pend, hpendE, hpend₀]
+  · rw [hmineA, hfr.mine, hmineE, hmine₀]
+  · rw [hmtA, hfr.mineTok, hmtE, hmt₀]
+  · rw [hhtA, hfr.hfTok, hhtE, hht₀]
+
+/-- `OwnDelRunOnly.frame` from the discipline at the landing's state:
+`DisciplineS.markedHidden` keeps the marked objects off the deletion list,
+and `DisciplineS.pendPublic`, through the release record, off what the
+call's reference to `a` reaches. -/
+theorem OwnDelRunOnly.frame_disc {Q P : Nat → Prop} {hf : Nat → Nat} {W : List Nat}
+    {c p : Nat → Nat} {tid a : Nat} {s sA sB : RunState} {tr : List (DelAct × RunState)}
+    (h : OwnDelRunOnly A tid a s tr sB) (hA : OwnRel A tid hf W (.final a) c p s sA)
+    (hd : DisciplineS Q P hf W s) (hL : sB.g.L.Perm sA.g.L) : DelSameResult sA sB := by
+  have hrec := hA.final_rec
+  have hpa : 1 ≤ s.g.pendHeld a := by
+    have := GState.pendHeld_erase_release hrec a; simp [single] at this; omega
+  exact h.frame hA (fun x hx => (hd.markedHidden x hx).2.2.1)
+    (fun x hx => (hd.pendPublic x
+      (hx.trans_roots fun r hr => .root (by subst hr; exact .inl hpa))).1) hL
 
 /-! ## Every other thread's step is an edit to the deletion list (not trusted) -/
 
