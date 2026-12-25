@@ -12,38 +12,43 @@ import LeanObjectModelTests.RelySteps
 `lean_nat_gcd t t` at the value `2 ^ 63` (`GcdProv`'s tests' operands
 `gA`), at the lent reading: the call's own edges read `t` as lent
 (`Q₀ = fun b => Q b ∧ b ≠ t`). The caller holds the one reference
-(`hf t = 1`), the entry count is 1 and the ledger is empty. Two real
-words of a completed skeleton share their first seven actions (`p7`),
-with whole retains: `wordL`, whose drops are all whole (`expandsL`), and
-`wordF`, whose dividend's drop is a free (`expandsF`). Each own edge
+(`hf t = 1`, `hf`), the entry count is 1 (`entryR`) and the ledger is
+empty (`cut₀`). Two real words of a completed skeleton share their first
+seven actions (`p7`), with whole retains: `wordL`, whose drops are all
+whole (`expandsL`), and `wordF`, whose dividend's drop is a free
+(`expandsF`). Each own edge
 below is the runtime's step and the word's next action, at either word
 (the cursors `c₀` to `c₇` at the tail `tl`):
 1. `a`'s and `b`'s retains of `t`, `lean_inc_ref` at counts 1 and 2
-   (`OwnStepS.prim`, `GcdIncOp`'s `.imm`; `edge₁`, `edge₂`);
+   (`OwnStepS.prim`, `GcdIncOp`'s `.imm`; `step₁`, `step₂`);
 2. the state pair's adoption with both slots `t` (`OwnStepS.alloc`,
-   `AllocStep.adopt`; `edge₃`);
+   `AllocStep.adopt`; `step₃`);
 3. its retirement to the call's raw token, its fields the division's
-   dividend and divisor (`AllocStep.retire`, `retireState`; `edge₄`);
-4. its block's free (`AllocStep.free`, `freeState`; `edge₅`);
+   dividend and divisor (`AllocStep.retire`, `retireState`; `step₄`);
+4. its block's free (`AllocStep.free`, `freeState`; `step₅`);
 5. the divisor's retain of `t` at count 3 and its whole drop at count 4
    (`GcdIncOp`'s `.imm`, `GcdDecOp`'s `.whole`, `PrimX.decRefLive`;
-   `edge₆`, `edge₇`).
+   `step₆`, `step₇`).
+
+The edges' prefixes, each a `GRunS.SeqOn` spine, are `spine`'s.
 
 - **The counts, read off the identity** (`lent_counts`). The identity
   (`GcdUnshCut.count`) is carried from the entry (`cut₀`) by
   `GcdTraceOn.seq_noSkips_of` over the one-, two- and three-edge
   prefixes on `wordL`. After `a`'s retain the count is 2 and after `b`'s
   it is 3, so it goes above 1 where the retains land. After the
-  adoption it is still 3, the pair's slots now holding two of the
-  references. The ledger's entries on `t` stay empty, and no skip on
+  adoption it is still 3, two of the three references now held by the
+  pair's slots. The ledger's entries on `t` stay empty, and no skip on
   `t` is logged.
 - **The identity excludes a freeing drop of `t` at a reached cut**
-  (`free_reached`). The seven-edge prefix on `wordF` reaches the cut
-  before the dividend's drop (`c₇`), the dividend and the divisor
-  both `t`, and the identity carried there forces the count to 3
+  (`free_reached`). The seven-edge prefix on `wordF` (`spine`,
+  `expandsF`) reaches the cut before the dividend's drop (`c₇`), the
+  dividend and the divisor both `t`, and the identity carried there
+  forces the count to 3
   (`free_excluded`, from `phiF`). A positive count alone would allow a
-  count of 1 there, and so the free; the free's operational content
-  (`GcdDecOp`'s `.free`) asks for 1, so it does not occur (`free_not`).
+  count of 1 there, which satisfies the free's count guard
+  (`GcdDecOp`'s `.free` asks for 1); at 3 that guard fails, so the free
+  does not occur (`free_not`).
 - **The divisor's retain and drop on the free word** (`div_counts`). On
   `wordF` the identity reads the count as 3 after the state's block's
   free, 4 after the divisor's retain and 3 after its whole drop.
@@ -610,8 +615,6 @@ theorem spine (Ψ : RetPolicy) (tl : List GcdAct) (hR : Roles tl) :
 
 theorem ht : gA.target = some t := by decide
 
-theorem own_all (l : List RunStep) : ∀ st ∈ l, st.1 = true → st.own = true := fun _ _ h => h
-
 /-- The identity at the entry: count 1, the cursor side 0, the ledger empty. -/
 theorem cut₀ {tl : List GcdAct} (hx : GcdExpands gA.xa gA.xb [] (p7 ++ tl)) :
     GcdUnshCut gA t 1 [] (.idle, c₀ tl) s₀ :=
@@ -636,7 +639,8 @@ abbrev tlL : List GcdAct := .dec .divX .whole :: tl₀
 /-- **The count goes above 1 where the retains land, read off the
 identity** (`GcdUnshCut.count`, carried by `GcdTraceOn.seq_noSkips_of`):
 after `a`'s retain `t`'s count is 2, after `b`'s 3, and after the
-adoption still 3, now held by the pair's two slots; the ledger's
+adoption still 3, two of the three references now held by the pair's
+slots; the ledger's
 entries on `t` stay empty and no skip on `t` is logged. -/
 theorem lent_counts (Ψ : RetPolicy) :
     (∃ o, (sR 1).g.V.heap t = some o ∧ o.1.rc = 2) ∧

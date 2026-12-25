@@ -41,7 +41,7 @@ The bounds are lemmas:
 - the pair fields: `gcdH` is at most 4 (`gcdH_bounds`);
 - the bindings: `gcdCnt` is at most 10 (`gcdCnt_bounds`);
 - the window lemma: a state's retirement opens a window of net divisor
-  weight 0 (`GcdWordOK.segY`), and each window holds at most 66 landings
+  weight 0 (`GcdWordOK.segY`), and each iteration holds at most 66 landings
   (`GcdLoopL`, `gcdLoop_land`), so `gcdY` is at most 66 (`gcdY_bounds`,
   `GcdEntry.dyLe`). The loop's shape with its landings refines the
   loop's shape (`GcdLoopL.toW`, `GcdWordShapeL.toShape`);
@@ -52,9 +52,9 @@ From a positive entry count, `TempSafeRc` gives at most `2 ^ 30`
 `Layout.intMax` (`gcd_headroom`), so no retain of `t` wraps or skips.
 
 The identity, not positivity alone, is what excludes a freeing drop of
-`t`. A free needs a count of 1. At a free of a role bound to `t`, that
+`t`. A free needs a count of 1 (`GcdDecOp`'s `.free`). At a free of a role bound to `t`, that
 binding is still counted in the cursor side, so the count is at least
-`rc₀ + 1`, which is at least 2 (`gcdPhi_dec`, `GcdUnshCut.drop_two_le`).
+`rc₀ + 1` (`gcdPhi_dec`, `GcdUnshCut.drop_gt`), which is at least 2.
 Positivity alone would allow a count of 1 there, for instance at the
 dividend's drop with the divisor still `t`. The other retains and
 releases need a count that is not positive and do not occur at `t`: a
@@ -415,7 +415,7 @@ theorem TempSafeRc.le_of_pos {rc : Int} (h : TempSafeRc rc) (hpos : 0 < rc) : rc
 
 /-- **The headroom**: from a positive count within `TempSafeRc`
 (`TempSafeRc.le_of_pos`, at most `2 ^ 30`), a count at most 80 above it
-leaves room for one more whole increment below `Layout.intMax`
+leaves room for one more whole increment at or below `Layout.intMax`
 (`2 ^ 31 - 1`). -/
 theorem gcd_headroom {rc₀ φ : Int} (h0 : 0 < rc₀) (hs : TempSafeRc rc₀) (hφ : φ ≤ 80) :
     rc₀ + φ + 1 ≤ Layout.intMax := by
@@ -772,18 +772,19 @@ theorem GcdUnshCut.inc_arm {r : GcdRole} {k : GcdInc} (hI : GcdUnshCut g t rc₀
         (by rw [hF.2.2.2.2.2.2.2.2.1]), ?_⟩
       simp [GcdAct.ev, hnT hbt, tempEvSkips]
 
-/-- **A count-moving drop of `t` starts at a count of at least 2**: at a
-whole or freeing drop of a role bound to `t`, that binding is still
-counted in the cursor side, which after the drop is still nonnegative
-(`gcdPhi_dec`, `gcdPhi_bounds`), so the identity gives at least
-`rc₀ + 1`. -/
-theorem GcdUnshCut.drop_two_le {r : GcdRole} {k : GcdDec} (hI : GcdUnshCut g t rc₀ L₀ (φ, cur) s)
-    (ht : g.target = some t) (h0 : 0 < rc₀) (hk : k ≠ .relCheck) (hk' : k ≠ .relLand)
+/-- **A count-moving drop of `t` starts at a count above the entry's**:
+at a whole or freeing drop of a role bound to `t`, the cursor side falls
+by one (`gcdPhi_dec`): for a dividend or a binding that binding is still
+counted, and for the divisor its window's outstanding retain is. After
+the drop the cursor side is still nonnegative (`gcdPhi_bounds`), so the
+identity gives at least `rc₀ + 1`. -/
+theorem GcdUnshCut.drop_gt {r : GcdRole} {k : GcdDec} (hI : GcdUnshCut g t rc₀ L₀ (φ, cur) s)
+    (ht : g.target = some t) (hk : k ≠ .relCheck) (hk' : k ≠ .relLand)
     (hr : cur.rest = pre ++ .dec r k :: cur'.rest) (hpre : GcdAnnots g s pre cur cur₁)
     (hb : cur₁.role r = some t)
     (hcur' : cur' = { (if k = .relCheck then cur₁ else cur₁.afterRc g t false r) with
       rest := cur'.rest }) :
-    ∃ o, s.g.V.heap t = some o ∧ 2 ≤ o.1.rc := by
+    ∃ o, s.g.V.heap t = some o ∧ rc₀ + 1 ≤ o.1.rc := by
   have hw : GcdWordOK (pre ++ .dec r k :: cur'.rest) := hr ▸ hI.word
   have hd' : gcdSuf (fun m => gcdDY m ≤ 66) cur'.rest := fun l₁ l₂ e =>
     hI.dy (pre ++ .dec r k :: l₁) l₂ (by rw [hr, e]; simp)
@@ -863,7 +864,7 @@ theorem GcdUnshCut.dec_arm {r : GcdRole} {k : GcdDec} (hI : GcdUnshCut g t rc₀
   | free =>
     obtain ⟨-, rfl, hc1, hp0, hE, o₁, ho₁, h1, hrefs, hnone, hL, -, hdr⟩ := hk
     by_cases hbt : b = t
-    · obtain ⟨o', ho', h2⟩ := hI.drop_two_le ht h0 (by decide) (by decide) hr hpre
+    · obtain ⟨o', ho', h2⟩ := hI.drop_gt ht (by decide) (by decide) hr hpre
         (by rw [← hbt]; exact hb) (by rw [← hbt]; exact hcur')
       rw [← hbt, ho₁] at ho'; cases ho'
       omega
