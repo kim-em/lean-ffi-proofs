@@ -122,6 +122,7 @@ import LeanObjectModelTests.IRunBuildMixed
 import LeanObjectModelTests.OwnRelDisc
 import LeanObjectModelTests.IRunBuildGuarded
 import LeanObjectModelTests.SeqR
+import LeanObjectModelTests.OwnDel
 import LeanObjectModelTests.ActorWitness
 import LeanObjectModelTests.EpisodeReplay
 import LeanObjectModelTests.TempRunOn
