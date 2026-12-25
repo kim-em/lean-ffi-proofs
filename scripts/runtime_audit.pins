@@ -176,6 +176,7 @@ rc.incRefN toolchain-lean src/include/lean/lean.h 721 740 e120a4b2a698b5651f9277
 rc.decRef toolchain-lean src/include/lean/lean.h 749 755 2aed95ab3ed07faeeb4e1a72f3affc64987ae0a8991cec9f5bf8f6c112f8b68b
 rc.stHeader toolchain-lean src/include/lean/lean.h 834 853 2208785d39ed66c74f877cbaa6085bd0432a58723968f19eb3daaa24b64a492c
 rc.nonHeapHeader toolchain-lean src/include/lean/lean.h 846 853 82c55df5635d593e760472564a40fccf2fcffcf4af6bc1062de29bff7ffb4af6
+rc.staticHeader toolchain-lean src/Lean/Compiler/LCNF/EmitC.lean 453 454 780fb6521e88264c5636ed8d187e7ee237cc94cadbf1fc0609c894292bdc2b1b
 rc.decRefKnown toolchain-lean src/include/lean/lean.h 890 900 7a505065287fe70111077137a7d099b9c712d95cce17b89d1fba623e1183c360
 rc.sarrayExclusive toolchain-lean src/include/lean/lean.h 1297 1303 bc7b33c417be0334cceccf4cc61e8ce3c5d96f48ecfe189ca7c49029ccb5ad91
 rc.dec upstream-git src/runtime/object.cpp 340 353 ce99554434eb18d199409b9b8d76f28a30430d9b630378076a4c78128be093d7

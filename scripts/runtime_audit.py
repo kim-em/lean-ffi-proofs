@@ -387,6 +387,7 @@ SITES = {
     'rc.decRef': 'Prim.decRefLive, Prim.decRef (the skip at 0, its deciding read)',
     'rc.stHeader': 'the `m_rc` premise (header initialisation, outside it)',
     'rc.nonHeapHeader': 'the `m_rc` premise (a count of 0 at creation)',
+    'rc.staticHeader': 'the `m_rc` premise (a count of 0 in a static object)',
     'rc.decRefKnown': 'the `m_rc` premise (the known-arity drop\'s accesses)',
     'rc.sarrayExclusive': 'the `m_rc` premise (the exclusivity assumption, outside it)',
     'rc.dec': 'DelStepAt.skip (the deletion\'s skip)',
