@@ -4720,12 +4720,18 @@ and its exit are on main.
         the run's start: another thread's release can make a child the
         start's drop could not exhaust exhaustible later (`OwnDelRun`'s
         fixture, whose child at `-2` is released by the other thread and
-        then queued and freed). So the bound is per cut: each object the
-        deletion pushes is one the drop can exhaust at the cut of the push
-        (`DropExhausts` at that cut's heap), and what is owned or funded
-        from outside it there survives; this reuses the chain corollary
-        from GETWIN-2's final_disc slice. The objects needing allocator
-        backing are likewise those pushed, cut by cut. Exit: those facts
+        then queued and freed). Nor is it `DropExhausts` at a later cut's
+        heap: that asks the root allocated, which it no longer is once
+        freed with objects still queued, and counts slots already dropped.
+        So the bound is per cut over the remaining work: each object the
+        deletion pushes is exhausted by the drops still owed at the cut of
+        the push (the active object's unscanned slots, the queued objects'
+        slots, net of the ledger), and what is owned or funded from
+        outside those there survives; this reuses the chain corollary from
+        GETWIN-2's final_disc slice, in a form over the remaining
+        worklist. Allocator backing is needed at the root at the split
+        start (`DelStep.start` asks `AllocBacked` there) and at each
+        child at its push. Exit: those facts
         at every cut of a `SeqRD` run from a certified opening and an
         entry in the discipline.
       - DEL-INTERLEAVED-CMP (A3): the comparison itself. Exit: a statement

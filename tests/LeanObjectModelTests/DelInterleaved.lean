@@ -20,6 +20,19 @@ import LeanObjectModelTests.DelRecord
   which differs from the cut after the test; at every other own edge no
   `OwnDelStart` leaves, its pre-state having no release of the call's in
   flight (`hstartFull`).
+- **The record's invariant on an open record** (`recordJ_open`):
+  `SeqRD.recordJ_at` on `DelRecord`'s run to its open child release and
+  the other thread's drop after it, the premise from its per-cut form
+  (`SeqRD.recordJ_at_premise`).
+- **The final drop's child inside a deletion** (`Final`): a state in the
+  discipline (`Final.disc`) with a deletion at a constructor's second
+  field, its first field's slot stale, the child `W` there
+  multi-threaded at count 1, and the queued `Z` after it, its link null
+  (`Final.setLinkZ_at`). `DisciplineS.final_unref` gives `W` no thread's
+  reference and the stale entry at it a source (`Final.unref`, the entry
+  there); `DisciplineS.finalMT_noStale` gives `W` no stale slot
+  (`Final.noStale`); `RunState.Laid.packable_head` at the laid-out state
+  (`Final.laid`) gives `Z` packable (`Final.packable`).
 - **What the deletion frees** (`task_not_delKind`, `external_not_delKind`):
   a completed task and an external object are no `DelKind` body, so no
   `start`, `finalST`, `finalMT` or `free` deletes one; a thunk is.
@@ -145,11 +158,30 @@ def L : List InFlight := [.stale 0x40 0x80]
 
 def V : AllocView := ⟨.ofList l, [], [(0x40, 24), (0x80, 16), (0x100, 16)]⟩
 
-/-- The deletion at `P`'s second field, `Z` (at `0x100`) queued after it;
-`W` (at `0x80`) multi-threaded at count 1, its one reference `P`'s
-second field. -/
+/-- The bytes with `Z`'s worklist link null: the last queued object's
+first six bytes (`LinkAt`), as `DelStepAt.pop` reads them. -/
+def setLinkZ (rd : ByteReader) : ByteReader := fun x =>
+  if 0x100 ≤ x ∧ x < 0x106 then (leBytes 6 0)[x - 0x100]? else rd x
+
+theorem setLinkZ_at (rd : ByteReader) : LinkAt (setLinkZ rd) 0x100 0 := by
+  intro i hi
+  have hi' : i < 6 := by simpa using hi
+  simp only [setLinkZ, show 0x100 ≤ 0x100 + i ∧ 0x100 + i < 0x106 by omega, and_self, ↓reduceIte,
+    Nat.add_sub_cancel_left]
+  exact List.getElem?_eq_getElem hi
+
+theorem setLinkZ_writes (rd : ByteReader) : WritesOnly rd (setLinkZ rd) 0x100 6 := by
+  intro x hx
+  simp only [setLinkZ]
+  split
+  · omega
+  · rfl
+
+/-- The deletion at `P`'s second field, `Z` (at `0x100`) queued after it,
+the worklist's last object, its link null; `W` (at `0x80`)
+multi-threaded at count 1, its one reference `P`'s second field. -/
 def sf (rd : ByteReader) : RunState :=
-  ⟨⟨V, rd, heldOf [], L, [0x40, 0x100], [⟨some (0x40, 1), [0x100], none⟩], [], [], [], []⟩,
+  ⟨⟨V, setLinkZ rd, heldOf [], L, [0x40, 0x100], [⟨some (0x40, 1), [0x100], none⟩], [], [], [], []⟩,
     fun _ => 0, fun _ => False, fun _ => False⟩
 
 theorem shape (rd : ByteReader) : (sf rd).g.DelShape where
@@ -245,10 +277,25 @@ theorem wf : ∃ rd, V.WF A rd := by
     | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
   · simp [V] at hq
 
+/-- The state is laid out: every object off the deletion list encoded
+(here `W`), the queued `Z`'s first bytes its link. -/
+theorem laid (rd : ByteReader) (hV : V.WF A rd) : (sf rd).Laid A (fun _ => 0) := by
+  obtain ⟨⟨h1, h2, h3⟩, r1, r2, r3, r4, hw⟩ := (hV.laid.laidOff :
+    V.LaidOff A (fun a => a ∈ (sf rd).g.D ∨ ¬ Visible (fun _ => 0) (sf rd) a) rd)
+  refine ⟨⟨fun a o ha hX => ?_, h2, h3⟩, r1, r2, r3, r4,
+    hw.of_agree (setLinkZ_writes rd) (by decide)⟩
+  have hne : a ≠ 0x100 := fun e => hX (.inl (by subst e; simp [sf]))
+  have key : ∀ p ∈ l, p.1 ≠ 0x100 → p.1 + p.2.extent ≤ 0x100 := by decide
+  have hk := key (a, o) (mem_of_lookup ha) hne
+  exact (h1 a o ha hX).frame fun x _ hx => setLinkZ_writes rd x (.inl (by simp at hk; omega))
+
+/-- The worklist's last object reads as its end, as `pop` asks. -/
+example (rd : ByteReader) : LinkAt (sf rd).g.rd 0x100 0 := setLinkZ_at rd
+
 /-- **The worklist's head is packable** (`RunState.Laid.packable_head`),
-at a reader laying the view out. -/
+at the laid-out state. -/
 theorem packable (rd : ByteReader) (hV : V.WF A rd) : Packable 0x100 :=
-  RunState.Laid.packable_head (s := sf rd) (hf := fun _ => 0) (.of_laid hV.laid) (by decide)
+  RunState.Laid.packable_head (s := sf rd) (hf := fun _ => 0) (laid rd hV) (by decide)
     (disc₀ rd).inv (shape rd) (r := ⟨some (0x40, 1), [0x100], none⟩) (List.mem_singleton_self _)
 
 end Final
