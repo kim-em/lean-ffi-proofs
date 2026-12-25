@@ -50,8 +50,12 @@ whose name a trusted row names, or an instance a trusted row names as
 `deriving instance C for T` (which must be in the dump), never one of the
 copies. A constant belongs to a scanned declaration by its owner's file
 and name (an anonymous instance, and a `where` helper of one, by its file
-and line and an instance owner), not by its line alone. A trusted Prop-valued instance (kind `propinst`, scoped ones
-included) is checked through its type. A worker a `Decidable` instance
+and line and an instance owner), not by its line alone. A trusted Prop-valued instance (kind `propinst`: an instance,
+or any theorem, whose type is a class) is checked through its type when it
+is an instance: one with an `I` record (global or scoped) or a scanned
+`instance` (a named `local instance`); any other theorem of that kind is
+no root, as theorems are not. A theorem made an instance by a local
+attribute (`attribute [local instance] t`) is neither, so it is no root. A worker a `Decidable` instance
 owns (a mutual block's shared implementation) is no root of its own, but a
 use of it is followed to what it uses. A use of a constant with no `C` record fails. Otherwise a definition only proofs use
 is no use, and one a trusted statement uses is trusted.
@@ -947,6 +951,11 @@ def deps_self_test(root, path):
     clean("a trusted definition's proof whose type is a class, using an untrusted definition",
           planted([("Planted.proofNotInst", owners[tname][0], "propinst", None, tname)],
                   [("Planted.proofNotInst", uname)]))
+    # a trusted named local Prop-valued instance (no `I` record, a scanned `instance`) is a root
+    expect("a trusted local Prop-valued instance whose type uses an untrusted definition",
+           planted([(PKG + "instLocPlanted", ("LeanObjectModel/Planted.lean", 5), "propinst", None, None)],
+                   [(PKG + "instLocPlanted", uname)], names=["instLocPlanted"],
+                   extra=[("LeanObjectModel/Planted.lean", 5, "instance", "instLocPlanted")]), untrusted)
     # an instance of another class (here BEq) of an untrusted declaration is a failure
     expect("a use of an untrusted declaration's BEq instance",
            planted([("Planted.instBEq", owners[uname][0], "def", ("BEq", "-"), uname)],
