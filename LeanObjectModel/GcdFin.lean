@@ -13,13 +13,13 @@ public import LeanObjectModelVerif.Init.Data.Nat.Big.Bits
 On the toolchain's value lemmas (`LeanObjectModelVerif`, the copies of
 lean4's big-number proofs): `gcdBig n` is a normalized `BigNat` of value
 `n` and `digitCount n` digits (`gcdBig_spec`, from the little-endian bytes,
-`leBytes_digit`), so its bit length is `gcdBitLen n` (`gcdBig_bitLen`). On
-a Newton pair whose dividend fits, `(2 * decLimbs x + 8) * 8 ≤ maxBytes`,
-the estimate `divModNewton` computes is below `2 ^ (n - m + 1)` and passes
-the size check, so the finish's branch is not `.fallback`
-(`gcdFinOf_ne_fallback`); a `Nat` object's `BigNat` exists on 64-bit
-platforms (`gcdBig_isSome_of_isNat`), which discharges the conversions
-(`gcdFinOf_ne_fallback_of_isNat`).
+`leBytes_readU64`), so for `n ≠ 0` its bit length is `gcdBitLen n`
+(`gcdBig_bitLen`). On a Newton pair whose dividend fits,
+`(2 * decLimbs x + 8) * 8 ≤ maxBytes`, on any platform, both conversions
+succeed (`gcdBig_isSome_of_fit`) and the estimate `divModNewton` computes
+is below `2 ^ (n - m + 1)` and passes the size check, so the finish's
+branch is not `.fallback` (`gcdFinOf_ne_fallback`). A `Nat` object's
+`BigNat` exists on 64-bit platforms (`gcdBig_isSome_of_isNat`).
 -/
 
 @[expose] public section
@@ -152,12 +152,12 @@ theorem gcdBig_bitLen {n : Nat} {a : BigNat} (h : gcdBig n = some a) (hn : n ≠
 
 /-! ### The estimate passes the size check -/
 
-/-- **The finish's branch is not `.fallback`** on a Newton pair whose
-conversions succeed and whose dividend fits (`2 * decLimbs x + 8` digits'
-bytes within `maxBytes`, as `divModNewton_ok`): the estimate is below
-`2 ^ (n - m + 1)`, for bit lengths `n` and `m`, so its digits and the
-divisor's are at most the dividend's plus two. -/
-theorem gcdFinOf_ne_fallback {x y : Nat} {a b : BigNat} (hx : gcdBig x = some a)
+/-- The finish's branch is not `.fallback` on a Newton pair at given
+conversions whose dividend fits (`2 * decLimbs x + 8` digits' bytes within
+`maxBytes`, as `divModNewton_ok`): the estimate is below `2 ^ (n - m + 1)`,
+for bit lengths `n` and `m`, so its digits and the divisor's are at most
+the dividend's plus two. -/
+theorem gcdFinOf_ne_fallback_of_gcdBig {x y : Nat} {a b : BigNat} (hx : gcdBig x = some a)
     (hy : gcdBig y = some b) (hN : gcdNewton x y) (hfit : (2 * decLimbs x + 8) * 8 ≤ maxBytes) :
     gcdFinOf x y ≠ .fallback := by
   obtain ⟨anx, avx, ha⟩ := gcdBig_spec hx
@@ -256,14 +256,32 @@ theorem gcdBig_isSome_of_isNat {H : LeanHeap} {w n : Nat} (h64 : System.Platform
     omega
   · exact gcdBig_isSome_of_val h64 h
 
-/-- **The finish's branch is not `.fallback`** for `Nat` objects on
-64-bit platforms whose dividend fits. -/
-theorem gcdFinOf_ne_fallback_of_isNat {H : LeanHeap} {wx wy x y : Nat}
-    (h64 : System.Platform.numBits = 64) (hx : IsNat H wx x) (hy : IsNat H wy y)
-    (hN : gcdNewton x y) (hfit : (2 * decLimbs x + 8) * 8 ≤ maxBytes) :
-    gcdFinOf x y ≠ .fallback := by
-  obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (gcdBig_isSome_of_isNat h64 hx)
-  obtain ⟨b, hb⟩ := Option.isSome_iff_exists.mp (gcdBig_isSome_of_isNat h64 hy)
-  exact gcdFinOf_ne_fallback ha hb hN hfit
+/-! ### The conversions follow from the bounds -/
+
+/-- On a Newton pair whose dividend fits, both conversions succeed: the
+dividend's bytes are within `maxBytes`, and the divisor has at most the
+dividend's digits. -/
+theorem gcdBig_isSome_of_fit {x y : Nat} (hN : gcdNewton x y)
+    (hfit : (2 * decLimbs x + 8) * 8 ≤ maxBytes) :
+    (gcdBig x).isSome ∧ (gcdBig y).isSome := by
+  unfold decLimbs at hfit
+  have hx0 : x ≠ 0 := by intro h; simp [gcdNewton, gcdBitLen, h] at hN
+  have hy0 : y ≠ 0 := by intro h; simp [gcdNewton, gcdBitLen, h] at hN
+  have hl : y.log2 + 24576 ≤ x.log2 := by
+    have := hN.2; simp only [gcdBitLen, hx0, hy0, ite_false] at this; omega
+  have hd : digitCount y ≤ digitCount x := by
+    simp only [digitCount, hx0, hy0, ite_false]; omega
+  refine ⟨gcdBig_isSome ?_, gcdBig_isSome ?_⟩ <;> rw [bigNatBytes_length] <;> omega
+
+/-- **The finish's branch is not `.fallback`** on a Newton pair whose
+dividend fits, `(2 * decLimbs x + 8) * 8 ≤ maxBytes`, on any platform: the
+conversions succeed (`gcdBig_isSome_of_fit`) and the estimate passes the
+size check (`gcdFinOf_ne_fallback_of_gcdBig`). -/
+theorem gcdFinOf_ne_fallback {x y : Nat} (hN : gcdNewton x y)
+    (hfit : (2 * decLimbs x + 8) * 8 ≤ maxBytes) : gcdFinOf x y ≠ .fallback := by
+  obtain ⟨hx, hy⟩ := gcdBig_isSome_of_fit hN hfit
+  obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp hx
+  obtain ⟨b, hb⟩ := Option.isSome_iff_exists.mp hy
+  exact gcdFinOf_ne_fallback_of_gcdBig ha hb hN hfit
 
 end LeanObjectModel

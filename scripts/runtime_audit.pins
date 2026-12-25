@@ -130,6 +130,9 @@ gcd.oomMul3 upstream-git stage0/stdlib/Init/Data/Nat/Big/Mul.c 962 962 cfa21aae9
 gcd.oomDecl toolchain-lean src/include/lean/lean.h 460 460 ff5bd826d1ee8e1055876630b7f3f5640216cb8eb1d9c0e41fe8e9cb5e596ea1
 gcd.panicExit upstream-git src/runtime/object.cpp 95 103 ad55572129fc308edb8f40ea302c204b49fed8ca99f98ec4ab16fbcfa8793c51
 gcd.oomPanic upstream-git src/runtime/object.cpp 1442 1444 aa6d498b2b988ac7310731e6ba8cf0b63c052865bcf3749c939ebe91ef3aaf77
+gcd.allocSmall toolchain-lean src/include/lean/lean.h 541 562 ba4d11235f47c4a01f3bea7b0972886bbbcfab208222ecf95de9ab693e29460c
+gcd.allocSmallCore upstream-git src/runtime/mimalloc.cpp 39 52 0d59b98e29d545091f38a155dd6727f0ffd3d137a4462a09224f997f2d33863f
+gcd.allocObject upstream-git src/runtime/object.cpp 354 377 cab22e6055a2414538ef82a40cc79fa3de70c832e5d990eb68ef6b1df28f6c40
 gcd.nullLink upstream-git src/runtime/object.cpp 317 351 dce6c69afd9d4a36993dcd18cb53b7ea6a0843748544228672c03224e5cda4db
 gcd.setNext upstream-git src/runtime/object.cpp 317 327 5faac7f577f85acc7b2803be615241f209fed9ca43dfa377e6c34c93e7d7f606
 gcd.pushBack upstream-git src/runtime/object.cpp 329 332 077a024d886627fc88d22eadd8b1098f0d63930a1834a7cb90015f3fb079140e

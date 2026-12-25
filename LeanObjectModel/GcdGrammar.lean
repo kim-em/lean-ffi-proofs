@@ -109,18 +109,22 @@ def gcdFinBranch (a b q : BigNat) : GcdFin :=
 /-- **The Newton finish's branch on the actual estimate** (trusted): the
 branch `newtonFinish` takes on the estimate `divModNewton` computes, for
 the runtime's `BigNat`s of `x` and `y`; `.fallback` off their bound
-(unreachable: the operands are `Nat` objects, `gcdBig_isSome_of_val`, on
-64-bit platforms). On a run that fits, `(2 * decLimbs x + 8) * 8 ≤
-maxBytes`, the estimate's branch is not `.fallback`
-(`gcdFinOf_ne_fallback`); where the estimate's `Res` fails, the process
-aborts before the guard (`lean_bignum_panic_out_of_memory`,
-`object.cpp:1442-1444`). The estimate's operations (`Div.lean:232-261`,
-`Div.lean:292-299`) fail only through `Res.oom` (`Basic.lean:255`;
-`outOfMemory`, `Basic.lean:180`), each compiled to that call
+(unreachable: the operands are `Nat` objects, `gcdBig_isSome_of_isNat`, on
+64-bit platforms) or where the estimate fails the size check. The branch
+is read from the estimate's `.get` whatever its `ok`: a run in which the
+estimate's `Res` fails ends before the guard, so no successful run reads
+that branch. On a run that fits, `(2 * decLimbs x + 8) * 8 ≤ maxBytes`,
+the branch is not `.fallback` (`gcdFinOf_ne_fallback`). The estimate's
+operations (`Div.lean:232-261`, `Div.lean:292-299`) fail in their `Res`
+only through `Res.oom` (`Basic.lean:255`; `outOfMemory`,
+`Basic.lean:180`), each compiled to `lean_bignum_panic_out_of_memory`
 (`Basic.c:1555`, `Basic.c:1612`, `Basic.c:2188`, `Basic.c:3348`,
 `Mul.c:376`, `Mul.c:632`, `Mul.c:767`, `Mul.c:825`, `Mul.c:962`,
-`Div.c:1890`), declared noreturn (`lean.h:460`) and ending the process
-(`object.cpp:95-103`). -/
+`Div.c:1890`), declared noreturn (`lean.h:460`) and panicking
+(`object.cpp:1442-1444`); an allocation the allocator cannot satisfy
+panics in the allocator instead (`lean_internal_panic_out_of_memory`:
+`lean.h:541-562`, `mimalloc.cpp:39-52`, `object.cpp:354-377`). Each
+panic ends the process (`object.cpp:95-103`). -/
 def gcdFinOf (x y : Nat) : GcdFin :=
   match gcdBig x, gcdBig y with
   | some a, some b => (gcdNewtonCore a b fun q => pure (gcdFinBranch a b q)).get

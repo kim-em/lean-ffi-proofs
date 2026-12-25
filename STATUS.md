@@ -5532,14 +5532,17 @@ and its exit are on main.
   address. `scripts/runtime_audit.py` checks its cited runtime ranges.
   Proved (`LeanObjectModel/GcdInv.lean`, `GcdEmbed.lean`,
   `GcdEmbedArms.lean`, `GcdEmbedArms2.lean`, `GcdProv.lean`,
-  `GcdFin.lean`, not trusted), at `Q₀ = Q` from `DisciplineS` at the
-  empty writer index, `Q t` and `mine t = 0`, with no 64-bit premise:
+  `GcdFin.lean`, not trusted), for a matched `GcdTraceOn` trace and its
+  tracked operand `t` (`g.target = some t`), at `Q₀ = Q` from
+  `DisciplineS` at the empty writer index, `Q t` and `mine t = 0`; these
+  embedding results take no 64-bit premise:
   the trace is a `TempRunOn` run (`GcdTraceOn.embed_disc`: the log the
   matched actions' events, balanced, no writer of the call's at the end,
   the call holding exactly the reserved reference to `t`, its releases
   and checks closed), its residue signed (`GcdTraceOn.sign`), every cut
-  of the discipline, laid out and token-sound from a laid-out entry
-  (`GcdTraceOn.embed`), and the ownership provenance the exit condition
+  of the discipline, laid out and token-sound from an entry also laid
+  out with well-formed tokens (`GcdTraceOn.embed`: `RunState.Laid` and
+  `TokensOK`), and the ownership provenance the exit condition
   asks: every tracked holder reference charged to an unspent logged
   retain at every cut, including when the operand slots alias, and the
   spare result reference outside the holders
