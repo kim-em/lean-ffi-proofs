@@ -68,6 +68,10 @@ Untrusted, proved here:
 - a thunk's `m_value` and `m_closure`: set at allocation (lean.h:1725-1739),
   the closure taken (object.cpp:551) and the value set (573), the
   lifecycle of `SlotWrite`;
+- a compacted region's thunk, ref and task results are written into fresh
+  copies (compact.cpp:332-355) and relocated in place on loading
+  (`region_reader::fix_thunk`, `fix_ref`, `fix_task`, compact.cpp:541-554),
+  before the region is returned, as its closures' `m_fun` is;
 - a ref's `m_value`: any value, including null (io.cpp:1507-1516,
   1531-1610);
 - an external object's `m_data` (`lean_set_external_data`,
@@ -148,7 +152,11 @@ its address in both states. The runtime keeps it (this file's
 docstring); of the other threads' steps (`EnvStepP`) only an `assumed`
 one, or an update's rewrite of an object that is not well formed, can
 break it (`EnvStepP.kindKept_or_assumed_or_malformed`). It says nothing
-of an object freed or new. -/
+of an object freed or new. It compares heap entries, not bytes: an
+object no remaining reference sees may have its bytes, header included,
+changed by an assumed step that keeps its entry (the arm's layout premise
+is for what other references see), so the concrete header follows from a
+kept kind only where both states encode the object. -/
 def GState.KindKept (g g' : GState) : Prop :=
   ∀ x o o', g.V.heap x = some o → g'.V.heap x = some o' → o.KindKept o'
 
@@ -161,7 +169,10 @@ structure OtherStepPK (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (h
   /-- Every survivor keeps its kind. -/
   kinds : GState.KindKept s.g s'.g
 
-/-- `OtherStepPK` with no slot of an object of `Q` written by the other threads (`P = ⊥`). -/
+/-- `OtherStepPK` at `P = ⊥`: no slot of an object of `Q` is a permitted
+write. That the other threads leave `Q` as `Rely` allows is not this
+relation's: an assumed step does not consult `Q`, and the guarantee
+follows from the discipline (`OtherStepP.frame`, under `DisciplineP`). -/
 abbrev OtherStepK (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf c p : Nat → Nat)
     (s s' : RunState) : Prop :=
   OtherStepPK A Ψ Q (fun _ => False) hf c p s s'

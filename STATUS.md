@@ -5105,8 +5105,11 @@ and its exit are on main.
   rejects a change the runtime does not make and keeps one it makes
   (`Clauses`). The three comments that said a state of the global
   invariant has no pending task (RelySteps.lean, `EnvStep`'s, `SlotWrite`'s
-  and `EnvStepP`'s docstrings) now say that it admits one, its null slot
-  accounted by a `.stale t 0` entry, and that such runs are out of scope.
+  and `EnvStepP`'s docstrings) now say that it admits an abstract task
+  entry with a null slot, accounted by a `.stale t 0` entry, which no
+  laid-out view encodes as a pending runtime task (`BodyAt` asks a null
+  `m_imp`, which a spawned task's is not until completion), and that runs
+  with a pending task are out of scope.
   Open, each owned by HKEEP:
   - ASSUMED-KIND-UPDATE: an update's rewrite (`UpdateAct.rewrite`) asks
     the object well formed after it, not before, so of a malformed array
@@ -5134,12 +5137,14 @@ and its exit are on main.
     private object whose heap entry it keeps. Exit: a write footprint for
     the arm (the bytes of the objects it changes or adds), in a variant,
     or the freedom stated as what compiled code's stores in progress need.
-  - ASSUMED-CONTENTS: contents beyond a capacity and a string's invalid
-    UTF-8 are `Obj.WF`'s and `Utf8Length`'s, not the global invariant's,
-    so the arm binds them only for objects other references see. Exit:
-    `Obj.WF` and `Utf8Length` of every object the arm changes, in a
-    variant, or a statement that no client reads an unseen object's
-    contents.
+  - ASSUMED-CONTENTS: contents beyond a capacity are `Obj.WF`'s, not the
+    global invariant's, so the arm binds them only for objects other
+    references see (through `LaidOff`); a string's UTF-8 validity
+    (`Utf8Length`) it binds for none, seen or not: neither `Obj.WF` nor
+    `BodyAt` checks it, so a visible string's payload may become `[0xFF]`
+    with its length 1. Exit: `Obj.WF` of every object the arm changes and
+    `Utf8Length` kept for every string it changes, in a variant, or a
+    statement that no client reads them.
 
 ## Available
 
