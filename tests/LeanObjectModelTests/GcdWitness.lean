@@ -66,9 +66,8 @@ open LeanObjectModelTests.GcdProv (t tObj gA hP pairTT l₁ V₀ sN s₀ entry�
 open LeanObjectModelTests.DecTraceKit (heldOf_cons_ne heldOf_cons_self readerOf_snoc readerOf_swap
   publish_ofList retire_ofList objAt_img gsH rsH heldB heldB_head heldB_os heldB_out heldB_ext
   heldB_inc heldB_dec wf_of rcBytes_img rcUpdate0 inc_env0 dec_env0 stQ_zero own_allocH own_primH
-  keeps_ofH apart_of lookup_cons_ne le_held bytes_below agree_of noNew frees_gen gWnil gChkNil
-  gSlotNil zp_ctor zp_sarray reads_cons heldB_cons gcdRawKept_of gcdKeepsBut_of priv_allocG
-  priv_adoptG)
+  keeps_ofH apart_of le_held bytes_below agree_of noNew frees_gen gWnil gChkNil gSlotNil zp_ctor
+  zp_sarray reads_cons heldB_cons gcdRawKept_of gcdKeepsBut_of priv_allocG priv_adoptG)
 
 private abbrev A : AddrProfile := .aarch64_va48
 
@@ -924,12 +923,7 @@ theorem own18 (W : List Nat) (Ψ : RetPolicy) :
       simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hq
       rw [heldL_out hq.1 (by simp [hq.2.1]), single_ne hq.2.2, refsTR_out hq.1 hq.2.1])
       ⟨by decide, by decide⟩)
-    (fun x o h0 h1 => by
-      by_cases e : x = 0x1300
-      · subst e
-        rw [show LeanHeap.ofList ((0x1300, pairTR) :: lR) 0x1300 = some pairTR from rfl] at h1
-        cases h1; exact ⟨objAt₂ (q := (0x1300, pairTR)) (by decide), zp_ctor⟩
-      · rw [lookup_cons_ne e] at h1; exact nomatch h0.symm.trans h1)
+    (reads_cons (objAt₂ (q := (0x1300, pairTR)) (by decide)) zp_ctor)
     rfl
 
 theorem step18 (W : List Nat) :

@@ -273,7 +273,8 @@ theorem heldB_out {bs : List (Nat × Nat)} {os : List Nat} {q : Nat} (hb : q ∉
   rw [heldOf_append_out hb]
   exact heldOf_not_mem (by simpa using hq)
 
-/-- A shadowed entry of `heldB`'s list: one more reference to `p`. -/
+/-- An entry `(p, v)` inserted after `base` leaves the lookup at any
+`z ≠ p` unchanged. -/
 theorem heldOf_skip {base L : List (Nat × Nat)} {p z v : Nat} (h : z ≠ p) :
     heldOf (base ++ (p, v) :: L) z = heldOf (base ++ L) z := by
   induction base with
@@ -749,7 +750,8 @@ theorem gSlotNil {s s₁ : RunState} {tid : Nat} {W : List Nat} (h : s.g.pend = 
       s₁.g.writers ≠ s.g.writers :=
   gSlot fun _ => by rw [h]; exact List.not_mem_nil
 
-/-- The edge of a one-edge own spine. -/
+/-- The edge of a one-edge own spine, at any address profile (`DecCharged`'s
+was stated at `aarch64_va48`; the proof does not use the profile). -/
 theorem peel {Ap : AddrProfile} {Ψ : RetPolicy} {Φ : Type}
     {OwnE EnvE : List Nat → Φ → (Nat → Nat) → (Nat → Nat) → RunState → RunState → Φ → Prop}
     {Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {W : List Nat} {x xₑ : Φ} {c p : Nat → Nat}
