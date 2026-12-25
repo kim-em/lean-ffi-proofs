@@ -664,6 +664,11 @@ LedgerClean
   DelRun.dropped
   DelRunInv
   DelLoopNodup
+  # OPSPLIT 3, OP3-5-DEL's ledger proof devices, OwnDelPerm.lean
+  RcTracked
+  DelSkipAt
+  DelRun.seen
+  DelLedgerInv
   # OPSPLIT 3, OP3-6a's proof devices and headroomAt's ledger premise, EpisodeReplay.lean
   EpisodeReplay.SpendInv
   EpisodeReplay.EntrySpend
