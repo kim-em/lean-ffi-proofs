@@ -207,6 +207,46 @@ example (E : RuntimeEnv A) (hE : E.Fresh 0x40 33) (P : CallPolicy) :
   · cases ho; simp [strObj]
   · simp [AllocView.ofHeap, LeanHeap.empty] at ho
 
+/-- The caller of a nested call to the allocating callee: a reference
+to `0x200` and a raw block at `0x1000` of its own, and no reference to
+the tagged-scalar argument. -/
+def callerR (V : AllocView) (rd : ByteReader) : CallState := ⟨V, rd, single 0x200, [(0x1000, 16)], []⟩
+
+/-- **A callee's states seen from its caller** (`CallState.lift`,
+`CallPost.nest`): the allocating callee called from `callerR` is a legal
+run of the caller's through the lifted states, each of which has the
+caller's reference to `0x200` and its raw block alongside the callee's
+own; the run ends
+with the caller's reference, the result's and the caller's block. This
+tests the lift's bookkeeping only: `V` need not hold an object at `0x200`
+or a pending block at `0x1000`, so `callerR` need not be a caller meeting
+`CallInv`. -/
+theorem allocString_nest (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPolicy) (V : AllocView)
+    (rd : ByteReader) {p : Nat} (hfresh : V.FreshBlock E 33 p) (hpk : Packable p)
+    (hu : p + 33 ≤ A.top) :
+    LegalRun E G (callerR V rd)
+        ((allocStrObs V rd p).states.map
+          (CallState.lift (fun q => single 0x200 q - argRefs [box 0] q) [(0x1000, 16)] []))
+        ⟨({ V with pending := (p, 33) :: V.pending } : AllocView).publish p (strObj 1),
+          writeBytes rd p (strObj 1).encode,
+          fun q => single 0x200 q - argRefs [box 0] q + resultRefs p q, [(0x1000, 16)], []⟩ ∧
+      ∀ t ∈ (allocStrObs V rd p).states.map
+          (CallState.lift (fun q => single 0x200 q - argRefs [box 0] q) [(0x1000, 16)] []),
+        1 ≤ t.held 0x200 ∧ (0x1000, 16) ∈ t.raw := by
+  refine ⟨CallPost.nest (fun _ h => h) (fun q => ?_) (allocString_callPost E G P V rd hfresh hpk hu), ?_⟩
+  · have : argRefs [box 0] q = 0 := by
+      simp only [argRefs]; split
+      · rfl
+      · next h => exact List.count_eq_zero.mpr fun hm => h ((List.mem_singleton.mp hm) ▸ box_isScalar 0)
+    show argRefs [box 0] q ≤ single 0x200 q
+    omega
+  · intro t ht
+    simp only [allocStrObs, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
+      or_false] at ht
+    have h0 : argRefs [box 0] 0x200 = 0 := by decide
+    rcases ht with rfl | rfl | rfl <;>
+      simp [CallState.lift, single, h0, AllocView.publish, List.erase_cons_head, strObj_extent]
+
 /-! ## A callee that drops a capture -/
 
 /-- A callee that drops its first argument (a capture) and returns its

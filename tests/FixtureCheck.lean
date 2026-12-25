@@ -314,15 +314,17 @@ The tables of `LeanObjectModelDeriveTypes.ScalarFx`, which
 - the fixture `abi_via_t_i` is `some` of the value Lean's code received
   from `lom_fx_ext_t`, which returned the C value of entry `i + 1`.
 
-Each record's `AbiVal` must be one that `LeanRepr.repr` relates to its
-entry, not to any different entry of the table, not at another
-constructor with the same bits, and not as the tagged word `box bits`. -/
+Each `ret` and `ext` record's `AbiVal` must be one that `LeanRepr.repr`
+relates to its entry, not to any different entry of the table, not at
+another constructor with the same bits, and, but for `Unit`'s records,
+which are the object `lean_box(0)`, not as the tagged word `box bits`. -/
 namespace Abi
 open LeanObjectModelDeriveTypes LeanObjectModelDeriveTypes.ScalarFx
 
-/-- The heap a scalar's `repr` is read in: scalars read none
-(`LeanRepr.HeapIndep`). -/
-def H0 : LeanHeap := LeanHeap.ofList []
+/-- The heap a scalar's `repr` is read in: the empty heap, at which
+kim-em/lean-c-ffi-proofs reads a scalar spec (scalars read none,
+`LeanRepr.HeapIndep`). -/
+def H0 : LeanHeap := LeanHeap.empty
 
 /-- The `AbiVal` of a record: its constructor, with bits that fit it. -/
 def abiVal (kind : String) (bits : Nat) : Option AbiVal :=

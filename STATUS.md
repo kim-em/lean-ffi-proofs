@@ -27,8 +27,23 @@ and its exit are on main.
   (`LeanObjectModel/Repr.lean`) with their heap independence
   (`LeanRepr.HeapIndep`, the empty-heap facts a scalar call needs) and
   non-vacuity (for the floats `FloatBits.float_ofBits_toBits` and
-  `FloatBits.float32_ofBits_toBits`). The exit
-  moved to kim-em/lean-c-ffi-proofs.
+  `FloatBits.float32_ofBits_toBits`). The exit (PLAN.md, milestone 1:
+  SipHash-1-3 and FNV-1a in C) moved to kim-em/lean-c-ffi-proofs with the
+  `c` package, whose STATUS.md tracks it (*`c` package, milestone 1's
+  statement and proofs*: the `lean.h` fixtures proved individually, end
+  to end, in its `bridge/`; still open there: their move into `c`, the
+  top-level call gate, and the combined link and shared image, which
+  still use the `<stdint.h>` units; so its milestone 1 is not yet
+  complete). This package's share is what that statement imports
+  (`bridge/LffiBridge/Statement.lean`, the consumers' list in
+  README.md): the scalar instances' `repr` and `Dom`, `AbiVal`, `Own`
+  (the element type of a spec's ownership field) and the empty heap.
+  The instances' `repr` and `AbiVal` are checked here by the scalar ABI
+  fixtures (`scripts/fixtures.sh`, `tests/FixtureCheck.lean`'s
+  `Abi.check`, read at `LeanHeap.empty`); the empty heap by
+  `empty_none` and `empty_ofList`, and a scalar's `repr` there by
+  `empty_repr` and `empty_repr_cases`
+  (`tests/LeanObjectModelTests/TrustSpecs.lean`).
 - **Milestone 2** (complete by Kim's ruling, with the derive limits below):
   - On main:
     - `LeanHeap`, `Encodes` and `Layout` (`Heap.lean`,
@@ -38,9 +53,22 @@ and its exit are on main.
       boxed array elements whose pointers were never exposed waits on
       compiler provenance (compiler #24). The lemmas read from an
       assumed encoding;
-    - the byte-reader footprint lemmas (`Footprint.lean`, and over a
-      view `View.lean` and `PointsTo.lean`, with a constructor's
-      `m_tag` in its footprint, for the tag and inversion lemmas);
+    - the byte-reader footprint lemmas: over a full encoding
+      `IsByteArray.footprint`, `IsFloatArray.footprint`,
+      `IsString.footprint` and `IsArray.footprint` (`Footprint.lean`);
+      over a view `IsByteArray.footprintView`, `IsFloatArray.footprintView`,
+      `IsString.footprintView`, `IsArray.footprintView` (with
+      `IsArray.footprintView_uint64` and `_float` for boxed elements) and
+      `BoxedBytes.footprintView`, `BoxedBytes.word_footprintView` and
+      `BoxedBytes.tag_footprintView`, the view's determination of the
+      value (`IsByteArray.unique`, `IsFloatArray.unique`,
+      `IsString.unique`, `IsArray.unique`, and the `viewUnique_*`
+      lemmas here and in `PointsTo.lean`) and its framing (`EncodesView.mono`) (`View.lean`);
+      and at the value level the reads of `ValueAt` (`byteArray_size`,
+      `byteArray_get`, `string_size`, `string_length`, `string_get`,
+      `floatArray_get`, `array_elem`, the box payloads), with
+      `ValueAt.unique` (`PointsTo.lean`), a constructor's `m_tag` in its
+      footprint for the tag and inversion lemmas;
     - the borrowed-entry counts (`RCSound`, `RCSoundMT` and
       `BorrowedLive`, `RC.lean`);
     - the per-type lemmas from `deriving LeanRepr` (relating a C or asm
@@ -57,9 +85,9 @@ and its exit are on main.
       an object field's type is not `LeanRepr.Local` (`HasOpaque`);
     - the footprint lemmas proved (half of the exit).
   - The exit's fixtures ("fixtures pass for every type and value domain
-    delivered so far"): `scripts/fixtures.sh` passes (392 fixtures,
-    674 objects, 224 scalar ABI records, `Unit`'s two of them its
-    tagged object `lean_box(0)`). It checks every delivered type in
+    delivered so far"): `scripts/fixtures.sh` passes (its counts of
+    fixtures, objects and scalar ABI records are in each gate log;
+    `Unit`'s two records are its tagged object `lean_box(0)`). It checks every delivered type in
     the heap, boxed scalars included, and the unboxed scalar ABI
     (`LeanRepr.repr` at an `AbiVal`) of every builtin scalar type at its
     boundary values (zero, the extremes, both sides of the sign bit; for
@@ -70,9 +98,11 @@ and its exit are on main.
     of one derived constructor. Lean's compiled `Float.ofBits` gives the
     canonical NaN, so NaN payloads cross only from C to Lean (recorded
     from the C argument's bits, and into a box). `scripts/layout-check.sh` checks every `Layout` constant but the
-    two big-number ones (`Init`'s, not `lean.h`'s), and `OpaqueKind`'s
-    sizes, slots and tags, against `lean.h` (56 constants, generated
-    from the Lean definitions) with the toolchain's clang
+    two big-number ones (`Init`'s, not `lean.h`'s) and
+    `Layout.miMinBlock` (mimalloc's), and `OpaqueKind`'s
+    sizes, slots and tags, against `lean.h` (each generated from the
+    Lean definitions; the counts checked and skipped are in the gate
+    log) with the toolchain's clang
     under the extern profile's flags and the host's clang and gcc. It
     is clang's layout of `lean.h` with the toolchain's headers, not
     lean-c-frontend's. lean-c-ffi-proofs's scalar fixtures pass only
@@ -122,8 +152,8 @@ and its exit are on main.
     - `lean_inc` of borrowed children (`ctorResult_of_inc_rcBalanced`,
       `_rcSound`, `_rcSoundMT`);
     - heap monotonicity of the representations (`Mono.lean`);
-    - the contract fixtures, which pass (`contractcheck`, 6297 records,
-      with mutation self-tests). Each milestone 3 contract has one:
+    - the contract fixtures, which pass (`contractcheck`, with mutation
+      self-tests; its record count is in each gate log). Each milestone 3 contract has one:
       - successful allocations;
       - standalone `mi_malloc` (`MiMalloc`): fresh blocks at object
         addresses, apart from each other and from live objects. The
@@ -550,8 +580,11 @@ and its exit are on main.
       surviving, and the compiler's `lean_dec_ref_known`), reset/reuse
       (in place when exclusive, its shared fallback, a moved-out field
       dropped, a tag set, a reset object freed by `lean_del_object`),
-      out of memory and a terminal panic, 24 calls, with each fixture's
-      arguments and steps pinned and 52 corrupted traces rejected. The
+      out of memory and a terminal panic, with each fixture's
+      arguments and steps pinned and corrupted traces rejected. The
+      script pins the calls: as of 9d45a77e, 24 (21 returns in its main
+      run, two out-of-memory aborts and the terminal panic, each checked
+      in its own run); the count of rejected traces is in each gate log. The
       exclusive over-applied closure's block, reserved by
       `apply_oversat` through the first body call, is recorded in the
       observed caller frame: live at entry, its bytes unchanged at
@@ -1900,13 +1933,13 @@ and its exit are on main.
     the scalar premise at every address in their statements, which no
     proof uses any more: the walk's root, the one address it was used
     at, is no scalar by the start step's `CountWordAt`; since
-    MARKTRACK-LAID (A3) their forms without it,
+    MARKTRACK-LAID their forms without it,
     `OwnStepM.markMtTrack_startP'`, `OwnStepM.markMtTrack_start'` and
     `OwnStep.markMtTrack_start'`, are proved, the root not a scalar from
     its count word's aligned address (`ObjAddrOK.aligned`), the old
     statements kept as their corollaries, and `MarkSegmentP.ret` and
     `MarkFailSegmentP.permitted` use them, the latter's own scalar
-    premise kept unused; since MARKFAIL-PERMIT-LAID (A3) its form
+    premise kept unused; since MARKFAIL-PERMIT-LAID its form
     without that premise, `MarkFailSegmentP.permitted'`, with its
     instance `MarkFailSegment.permitted'` at the write permission
     `Pw = ⊥` (the call policy general), is proved, the
@@ -3149,7 +3182,7 @@ and its exit are on main.
     `MarkFailSegment.permitted` given `Q₀ ⊆ Q` and the frame's references
     on `Q \ Q₀`), and `MarkSegment.solo`: the call's own marking of a
     private object, run alone, is a segment, its ledger the start's with
-    reset corrections appended; since MARKFAIL-TESTS (A3) those
+    reset corrections appended; since MARKFAIL-TESTS those
     corrections are pinned, under new names, to the ones
     `markResetLedger` gives at the start for the walk's marks, in its
     order (`MarkSegment.soloK`, `GRun.markSoloRunK`, through
@@ -3239,7 +3272,7 @@ and its exit are on main.
     the call's own marking of `yX` (in `xQ \ xQ₀`) gives a `LentRun`,
     where the merged proof route (an `InPlaceRun` for every own step)
     fails; the idle-call witness restores the merged statements.
-    APPLYI-P (A3, after SC-2P): proofs at P ≠ ⊥ for the interleaved
+    APPLYI-P (after SC-2P): proofs at P ≠ ⊥ for the interleaved
     application (ApplyAuxI/ApplyI/ApplyDomIP and A3d-3b's stepped
     forms); no trusted changes.
   - `r.get`'s null window (GETWIN-1; trusted definitions
@@ -3265,7 +3298,7 @@ and its exit are on main.
     discipline through the window's steps (`PendStep.logBody`,
     `PendStep.pendWF`, `PendStep.pendingEdges`). Excluded: other threads'
     gets of a protected ref (QREF), the
-    call's own get (GETWIN-2, with SC). A call's lift (`LiftEntry`,
+    call's own get (GETWIN-2). A call's lift (`LiftEntry`,
     `LiftAt`, the lift theorems) asks nothing of other threads' windows
     since NOWIN: an own operation lifts with an unrelated window open, and
     `IRestartsP`'s restart clauses admit one (no clause of `LiftStepOK`
@@ -4596,7 +4629,7 @@ and its exit are on main.
     - `IsFun`'s code is checked against the operation
       rules only through a spec's outcomes (`CodeSpec.Legal`): that the
       compiled code's executions project onto them is the trusted
-      premise, which stage 3's fixtures check on 24 calls of compiled
+      premise, which stage 3's fixtures check on calls of compiled
       closures (`scripts/closures.sh`; not globals, or externs such as
       a `panic!` that returns);
     - the code's entry state is derived from the caller's (`EntryOK` on
@@ -4677,12 +4710,15 @@ and its exit are on main.
       form is not part of it (PLAN.md:
       "Moved to lean-c-ffi-proofs's PLAN.md: … the rest of the exits,
       the concurrent theorem form …"), so the External item below does
-      not hold it open. The open items that still complete the
-      interference argument are
-      OP3-5-DEL, DEL-INTERLEAVED, DEL-TASK-DEACTIVATE, DEL-RECORD-INV,
-      RELAXRF-DROP, SKIP-LINEARIZE, OP3-LIFT, OP3-TEMP-PLACE,
-      COPY-SRCDROP, GETWIN-2, IRUN-BUILD-PREFIX, IRUN-BUILD-HPUT,
-      DROPFREES-HIADDR, RUNTIME-COVERAGE, SIZED-HEADROOM and OP3-6b.
+      not hold it open. The open items that still complete the exit
+      are REFST-TYPED, for the closure contracts, and, for the
+      interference argument, OP3-5-DEL, DEL-INTERLEAVED,
+      DEL-TASK-DEACTIVATE, DEL-RECORD-INV, RELAXRF-DROP, SKIP-LINEARIZE,
+      OP3-LIFT, OP3-TEMP-PLACE, COPY-SRCDROP, GETWIN-2,
+      IRUN-BUILD-PREFIX, IRUN-BUILD-HPUT, DROPFREES-HIADDR,
+      RUNTIME-COVERAGE, SIZED-HEADROOM, OP3-6b and DEC-RENDER-COLD,
+      and, for a new contract that must exclude its case,
+      ACQUIRE-ENTRY-SHARED's named entry condition.
   - Open, by name:
     - REFST-TYPED (REFST): typed over-application with exchanges, the
       `apply_over*_events` forms (`ClosureArity.lean`) for callees whose
@@ -4694,7 +4730,7 @@ and its exit are on main.
       atomic domain. For own-only runs this is proved:
       `OwnDelRunOnly.eq_final` (`LeanObjectModel/OwnDelPerm.lean`); runs
       interleaved with other threads' edges are DEL-INTERLEAVED.
-    - DEL-INTERLEAVED (A3, from Interference): the call's split deletion
+    - DEL-INTERLEAVED (DEL-INTERLEAVED, from Interference): the call's split deletion
       run with other threads' edges between its steps (`SeqRD`) compared
       with the atomic landing; the own-only comparison is OP3-5-DEL's
       (`OwnDelRunOnly`). Exit: a comparison theorem over interleaved
@@ -4721,7 +4757,7 @@ and its exit are on main.
         case, and tasks are DEL-TASK-DEACTIVATE's (`DelKind.not_task`,
         `DelKind.not_external`).
       Open, in two parts:
-      - DEL-INTERLEAVED-PHASE (A3): the discipline and the ledger bound
+      - DEL-INTERLEAVED-PHASE (HKEEP): the discipline and the ledger bound
         (`DisciplineS`, `GState.LedgerWF`) across the whole deletion,
         from a certified opening (`OpenCert`) and the discipline at the
         run's entry, asked separately as `SeqR.disc` and `SeqR.open_shared`
@@ -4771,7 +4807,8 @@ and its exit are on main.
         cut of a `SeqRD` run from a certified opening and an entry in the
         discipline, with the entry's byte premise and, on the opt-in
         backing route, its seed and per-edge `BackingKept`.
-      - DEL-INTERLEAVED-CMP (A3): the comparison itself. Exit: a statement
+      - DEL-INTERLEAVED-CMP (DEL-INTERLEAVED; waiting on
+        DEL-INTERLEAVED-PHASE): the comparison itself. Exit: a statement
         of which other threads' actions and which observations the atomic
         landing must reproduce (`DelSameResult` compares the view and the
         ledger, not the bytes; an edit tied to the other thread's action if
@@ -4787,7 +4824,7 @@ and its exit are on main.
       default, as PLAN.md has milestone 5 model tasks; or a scope statement
       tied to PLAN.md's rule that tasks are contracted only when already
       completed.
-    - DEL-RECORD-INV (A3): an open child release of a deletion run at
+    - DEL-RECORD-INV (DEL-INTERLEAVED): an open child release of a deletion run at
       an unfinished slot, the child allocated, its count in
       `(LEAN_RC_STUCK_ST, 0)`, so that the merged `scanAbort`, and `free`
       and `pop` with the release open, have no instance. Along the call's
@@ -4829,7 +4866,7 @@ and its exit are on main.
       `PendStepX.staleCheck`, then its add's landing, `CheckedLand`),
       with a further prefix taking the call's commit after the landing;
       in review.
-    - GETWIN-2 (SC): the call's own get through `lean_st_ref_get`'s
+    - GETWIN-2 (GETWIN): the call's own get through `lean_st_ref_get`'s
       exchange window (a shared ref, or a stuck unshared one), whose
       increment is checked inside the window.
     - RELAXRF-DROP (Interference): the drop tests at a stale relaxed
@@ -4861,7 +4898,7 @@ and its exit are on main.
     - SKIP-LINEARIZE (Interference): the `m_rc` premise's row to state
       that a skipping drop is linearized at its deciding read, its
       runtime reads pinned in the audit; follows OP3-5-DEL.
-    - IRUN-BUILD-PREFIX (SC): the take-then-put prefix of `Ref.modify`
+    - IRUN-BUILD-PREFIX (IRUN): the take-then-put prefix of `Ref.modify`
       and `Ref.modifyGet` in the built `IRun`; designed with, and
       pending, Kim's ruling on a ref take's authority.
     - OP3-TEMP-PLACE (Interference): the correspondence of `TempRunS`
@@ -4906,7 +4943,7 @@ and its exit are on main.
       big-number calls. The trigger starts a review of the edge against
       the existing `TempRunOn` labels; the pointer-writer family is
       built only if that attribution needs it.
-    - ABORTLIFT (SC): a lift from the events of an execution ending in
+    - ABORTLIFT (OP3-LIFT): a lift from the events of an execution ending in
       `markFailed` (a refused `lean_mark_mt` worklist growth request) to
       a failing segment (`MarkFailSegment`; the segment's own permitted
       `markFailed` outcome is proved), with no consumer yet; done if one
@@ -5284,9 +5321,14 @@ and its exit are on main.
   `lean.h` by each C compiler present, and 8-byte pointers asserted.
 - `scripts/rc-codegen-check.sh`: the codegen check behind the `m_rc`
   premise (`docs/TRUST.md`), with its self-test.
-- `scripts/runtime_audit.py`: the runtime citations of the decimal
-  grammar and of the target-platform row (`docs/TRUST.md`) checked
+- `scripts/runtime_audit.py`: the runtime citations of its five
+  grammars, the decimal and gcd grammars (`DecGrammar.lean`,
+  `GcdGrammar.lean`), the deletion steps (`OwnDel.lean`) and the
+  target-platform and `m_rc` premise rows of `docs/TRUST.md`, checked
   against the pinned Lean commit (`LOM_LEAN4_SRC`), with its self-test.
+  Other rows of `docs/TRUST.md` cite runtime lines at the same commit
+  but are not yet digest-checked; extending the audit to every such
+  row is planned.
 
 ## Open items
 
@@ -5341,7 +5383,7 @@ and its exit are on main.
   adopted by `OwnStepS.alloc`'s widened `reads` as an empty array with its
   size word at `n` (`GState.AdoptsAhead`), the writer's start its next own
   step; at size 0, an encoded empty array (`ObjAt`, its word 0).
-  OP3-LIFT will use IRUN-BUILD's planned lift `IRun.iLiftsLe` (SC), which
+  OP3-LIFT will use IRUN-BUILD's planned lift `IRun.iLiftsLe`, which
   covers a `Q₀` that holds a shared object another thread reaches.
 - OP3-OWN-CHECK-TIE is closed by `GRunS.SeqT` (`GRunS.lean`): the tie
   spans two own steps, so it is the run's, stated as a new trusted
@@ -5549,7 +5591,7 @@ and its exit are on main.
     (`TempRunOn.boundary_sign`, no `TempWord` premise; its sign is the
     residue's, not that of the call's live writers' slot corrections);
     the scalar fill meets the writer family's obligations
-- OP3-6a (owner: HKEEP, the OP3-6a worker): the actor witness and the
+- OP3-6a (owner: HKEEP): the actor witness and the
   episode budget. A note on the label: #180's plan named the actor
   witness and the episode-budget lemma OP3-5; the label OP3-5 was then
   reused for the drop split (above), and that work became OP3-6a.
@@ -5697,7 +5739,7 @@ and its exit are on main.
     each of them explicitly. Until then each use of
     the matches for real runs takes the realization as a premise.
     OP3-6b needs it, to apply the actor bound to real runs.
-  - SIZED-HEADROOM (owner: HKEEP, the OP3-6a worker): for each selected
+  - SIZED-HEADROOM (owner: HKEEP): for each selected
     execution of a workload, a weighted admission bound per count
     lifetime. At each frozen cut it covers the carried entry spend, every
     replayed landing of the current frozen episode and every open
@@ -5986,7 +6028,7 @@ and its exit are on main.
   `unshared_sign_env`'s premises other than the trace on one state and
   apply `unshared_keep` across a real step; a full trace is
   DEC-TRACE-WITNESS's.
-- GCD-UNSHARED (done; owner: SC). The analogue of TEMPRUN-UNSHARED for
+- GCD-UNSHARED (done). The analogue of TEMPRUN-UNSHARED for
   the gcd call: `GcdTraceOn.embed_disc`, `GcdTraceOn.embed`,
   `GcdTraceOn.sign` and `GcdTraceOn.holders_charged` are stated at
   `Q₀ = Q`, and the lent reading, `Q₀ = fun b => Q b ∧ b ≠ t` at the
@@ -6280,7 +6322,7 @@ and its exit are on main.
   x86-64, `aarch64_va48` on AArch64. Open (step 2 of
   `docs/design/address-profile.md`): `AllocView.retire`'s ownership
   premise.
-- ACQUIRE-ENTRY-SHARED (owner: HKEEP, the OP3-6a worker; merged text
+- ACQUIRE-ENTRY-SHARED (owner: HKEEP; merged text
   unchanged). `PendingOp.OK`'s `.acquire` arm (RelySteps.lean:1899-1901)
   asks only the amount bound, a well-formed lender and the lenders'
   `NoClosureLender`/`NoRefLender`. It does not ask the target to be
