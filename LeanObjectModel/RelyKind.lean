@@ -15,7 +15,8 @@ the body's kind, its layout or its header. An exclusive 24-byte
 constructor can become a task of the same count
 (tests/LeanObjectModelTests/RelyKind.lean, `ToTask.toTask_not_pk`), or a
 completed task's result can be replaced (`TaskValue`). The runtime makes no
-such rewrite of a live object. This file states the variant of the other
+such rewrite of a live object, but for a `lean_box(0)` result filled
+(`TaskLife`, `ThunkLife.fill`). This file states the variant of the other
 threads' step that keeps each surviving object's kind, layout parameters
 and lifecycle (`OtherStepPK`, trusted), with what it keeps
 (`Obj.KindKept`, trusted). The merged definitions are unchanged.
@@ -74,8 +75,12 @@ Untrusted, proved here:
   its parent's field (1847, a constructor's fields first set to
   `lean_box(0)`, 1748-1754) before its own slots are written, a fill that
   `Obj.KindKept` admits but that is no `OtherStepPK` step, `assumed`
-  asking the object held directly (`GlobalExclusive`). The model takes a
-  finished copy as one step's new objects, as it takes a region;
+  asking the object held directly (`GlobalExclusive`). The copy's objects
+  are counted, so they enter the model as allocations (`AllocStep`'s
+  `adopt`, at a count of 1), not as an assumed step's new objects, which
+  are persistent, as a region's are; the copier's fills of its directly
+  held root are assumed steps, which `ThunkLife.fill` and `TaskLife`
+  admit;
 - a thunk's `m_value` and `m_closure`: set at allocation (lean.h:1725-1739),
   the closure taken (object.cpp:551) and the value set (573), the
   lifecycle of `SlotWrite`;
@@ -105,7 +110,8 @@ reflexive-transitive closure of `SlotWrite`'s `thunkClaim` and
 fills the `lean_thunk_pure(lean_box(0))` it allocated (io.cpp:1798-1805,
 the slot written through its worklist, 1724-1729). The clause reads the
 word, not its provenance: an evaluated thunk whose genuine value is
-`lean_box(0)` can have it replaced once. -/
+`lean_box(0)` (`()`, `false`, `0`, `[]`, `none`: the commonest value) can
+have it replaced once. -/
 inductive ThunkLife : List Nat → List Nat → Prop
   | refl (r : List Nat) : ThunkLife r r
   | claim {cl : Nat} : cl ≠ 0 → ThunkLife [0, cl] [0, 0]
@@ -120,7 +126,12 @@ word 1) replaced, as `lean_runtime_deep_copy` fills the
 `lean_task_pure(lean_box(0))` it allocated (io.cpp:1717-1722, the slot
 written through its worklist, 1724-1729). The clause reads the word, not
 its provenance: a completed task whose genuine result is `lean_box(0)`
-(`Task.pure` of a boxed zero) can have it replaced once. -/
+(`()`, `false`, `0`, `[]`, `none`: the commonest result) can have it
+replaced once. The null case fires in no assumed step from a state of the
+global invariant: a null slot is an edge to address 0, which the
+invariant matches with a `.stale t 0` entry (`Unreferenced`), and the
+arm keeps the ledger; it is `resolve_core`'s write, no step of this
+model. -/
 def TaskLife (r r' : List Nat) : Prop :=
   r' = r ∨ ((r = [0] ∨ r = [1]) ∧ ∃ v, v ≠ 0 ∧ r' = [v])
 

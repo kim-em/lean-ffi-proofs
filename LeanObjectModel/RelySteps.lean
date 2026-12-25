@@ -163,12 +163,12 @@ the invariant alone does not exclude an abstract task entry with a null
 slot (`BodyAt` asks a null `m_imp`, which a queued, waiting or running
 task's is not, though between `resolve_core`'s clearing of `m_imp` and
 its store of `m_value`, object.cpp:959-961, both are null: that window
-is out of scope with the run);
-`OtherStepPK`
-(RelyKind.lean) excludes another thread's turning an object into a task
-or rewriting a completed task's result other than null or
-`lean_box(0)` (`TaskLife` reads the word, so a genuine `lean_box(0)`
-result can be replaced once). Its completion (`resolve_core`), by a worker that
+is out of scope with the run).
+`OtherStepPK` (RelyKind.lean) excludes another thread's turning an
+object into a task or rewriting a completed task's result other than
+null or `lean_box(0)` (`TaskLife` reads the word, so a genuine
+`lean_box(0)` result can be replaced once). A pending task's completion
+(`resolve_core`), by a worker that
 reaches it through the scheduler's queue without a reference, is no
 step here; were it one, it would need, as a slot write does, the task
 outside `Q` and not retained by the caller, but would replace the access
@@ -5559,7 +5559,8 @@ task entry with a null slot; `BodyAt` asks a null `m_imp`, which a
 queued, waiting or running task's is not, and `resolve_core`'s window
 between its two stores, object.cpp:959-961, is out of scope); a completed
 task's result is no slot write (an assumed
-rewrite of it is excluded by `OtherStepPK`, RelyKind.lean);
+rewrite of it is excluded by `OtherStepPK`, RelyKind.lean, but for a
+`lean_box(0)` result filled);
 `resolve_core`, a pending task's completion, is no step of this model
 (`EnvStep`'s docstring).
 External objects have no slots. -/

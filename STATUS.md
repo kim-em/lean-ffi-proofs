@@ -5089,8 +5089,13 @@ and its exit are on main.
   makes no such rewrite. The task and thunk clauses read the word, not
   its provenance: a genuine `lean_box(0)` result can be replaced once.
   `lean_runtime_deep_copy`'s intermediate states are excluded from the
-  first version (ASSUMED-DEEPCOPY below); a finished copy is one step's
-  new objects. Trusted: `Obj.KindKept` (the body's constructor
+  first version (ASSUMED-DEEPCOPY below); the copy's objects are counted,
+  so they enter as allocations (`AllocStep`'s `adopt`), not as an assumed
+  step's new objects, which are persistent. `lean_box(0)` is `()`,
+  `false`, `0`, `[]` and `none`, the commonest result. The task's null
+  case fires in no assumed step from a state of the global invariant
+  (the arm keeps the ledger, whose `.stale t 0` entry matches the null
+  edge); its test is at the object. Trusted: `Obj.KindKept` (the body's constructor
   and layout parameters, a thunk's and a task's lifecycle, `m_cs_sz`, the
   tag but for a constructor's retag, `m_other` but for the linearity mark;
   `ThunkLife`, `TaskLife`, `ObjBody.KindKept`, `ObjBody.isCtorBody`,
@@ -5121,7 +5126,10 @@ and its exit are on main.
   - ASSUMED-KIND-UPDATE: an update's rewrite (`UpdateAct.rewrite`) asks
     the object well formed after it, not before, so of a malformed array
     at tag 0 it admits a retag to `Layout.tagArray`
-    (`Malformed.retag_act`, `retag_not_kept`); `EnvStepP.kindKept_or_assumed`
+    (`Malformed.retag_act`, `retag_not_kept`: shown at the rewrite, not as
+    an `EnvStepP.update` step from a state of the invariants, whose
+    reachability with the guard and the step's other premises is not
+    shown); `EnvStepP.kindKept_or_assumed`
     takes `GState.UpdateTargetsWF` (every update target off the deletion
     list well formed) as a premise, which the invariants do not give
     (`GlobalInv` and `RunState.Laid` exempt objects the call does not see).
@@ -5170,8 +5178,9 @@ and its exit are on main.
     (`GlobalExclusive`), and `SlotWrite` has no placeholder-fill case.
     Exit: those steps admitted (a fill of an object reached only through
     the writer's unpublished copy), in a variant, or a theorem that a run
-    of them, unpublished until it returns, lands as the one `assumed` step
-    of its finished copy.
+    of them, unpublished until it returns, lands as allocations of its
+    finished copy (`AllocStep`'s `init` and `adopt`) and
+    assumed fills of the objects the copier holds directly.
 
 ## Available
 

@@ -383,6 +383,29 @@ example : ¬ Obj.KindKept (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [3
     (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [0, 0x80]) := fun ⟨⟨_, h⟩, _⟩ => by
   cases h
 
+/-- A thunk's closure taken alone, or a claimed thunk's value set alone:
+yes. -/
+example : Obj.KindKept (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [0, 0x80])
+    (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [0, 0]) :=
+  ⟨⟨rfl, .claim (by decide)⟩, rfl, .inl rfl, .inl rfl⟩
+
+example : Obj.KindKept (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [0, 0])
+    (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [3, 0]) :=
+  ⟨⟨rfl, .value (by decide)⟩, rfl, .inl rfl, .inl rfl⟩
+
+/-- A scalar array's capacity changed: no. -/
+example : ¬ ObjBody.KindKept (.sarray 2 []) (.sarray 4 []) := fun h => by
+  have h1 : (4 : Nat) = 2 := h
+  omega
+
+/-- An opaque body's size changed: no. An external object's references
+changed: no. -/
+example : ¬ ObjBody.KindKept (.sealed .ref 16 [0x80]) (.sealed .ref 24 [0x80]) := fun h =>
+  absurd h.1 (by decide)
+
+example : ¬ ObjBody.KindKept (.sealed .external 24 []) (.sealed .external 24 [0x80]) := fun h =>
+  absurd h.2 (by decide)
+
 /-- A ref's value changed, to null too: yes. -/
 example : Obj.KindKept (⟨1, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0x80])
     (⟨1, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0]) := ⟨⟨rfl, rfl⟩, rfl, .inl rfl, .inl rfl⟩
