@@ -35,10 +35,13 @@ step of the other threads is an edit to the deletion list
 own-only run of the call's deletion frees exactly the deletion `F` the
 atomic landing's contract names, leaving the heap `Deletion` states
 (`OwnDelRunOnly.deletion`, through the run's invariant against the loop,
-`DelRunInv`), and reaches the atomic landing's result but the ledger, which
-agrees up to `List.Perm` (`OwnDelRunOnly.frame`, `DelSameResult`; from the
-discipline, `OwnDelRunOnly.frame_disc`). A run with other threads' edges
-between the call's steps is not compared here (DEL-INTERLEAVED, STATUS.md).
+`DelRunInv`), in its `free` labels' order (`OwnDelRunOnly.freeOrder`); and
+that, given the ledgers' agreement up to `List.Perm` as a premise, it
+reaches the atomic landing's abstract view and frame (`OwnDelRunOnly.frame`,
+`DelSameResult`, which compares no bytes; from the discipline,
+`OwnDelRunOnly.frame_disc`). The completed comparison, the ledger proved, is
+`OwnDelRunOnly.eq_final` (`OwnDelPerm.lean`). A run with other threads'
+edges between the call's steps is not compared (DEL-INTERLEAVED, STATUS.md).
 -/
 
 @[expose] public section
