@@ -41,7 +41,8 @@ premise, it reaches the atomic landing's abstract view and frame
 (`OwnDelRunOnly.frame`, under two marking premises, `DelSameResult`, which
 compares no bytes; from the discipline, `OwnDelRunOnly.frame_disc`). The
 completed comparison, with the ledger premise discharged
-(`OwnDelRunOnly.ledger_perm`), is `OwnDelRunOnly.eq_final` (`OwnDelPerm.lean`). A run with other threads'
+(`OwnDelRunOnly.ledger_perm`), is `OwnDelRunOnly.eq_final`
+(`OwnDelPerm.lean`). A run with other threads'
 edges between the call's steps is not compared (DEL-INTERLEAVED, STATUS.md).
 -/
 
