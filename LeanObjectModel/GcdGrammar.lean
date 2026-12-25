@@ -14,8 +14,11 @@ Trusted (docs/TRUST.md): the trace of a successful run of the pinned,
 initialized 64-bit `lean_nat_gcd` export (`BigRuntime.c:10330-10435`,
 `Big_gcd`, `Big/Div.c:2894-3011`), parametric in the tracked original
 heap operand. Value mirrors and the Newton finish's branch read from the
-toolchain's own definitions (`gcdNewtonCore`, `gcdFinBranch`, proved equal
-to `divModNewton` and `newtonFinish` in `LeanObjectModel/GcdFacts.lean`);
+toolchain's own definitions (in `LeanObjectModel/GcdFacts.lean`:
+`gcdNewtonCore` with `newtonFinish a b` as its continuation is
+`divModNewton`, `gcdNewtonCore_finish`; `gcdFinBranch` names the branch,
+and dispatching on that label gives `newtonFinish`'s `Res`,
+`gcdFinBranch_spec`);
 the skeleton from the operands' values and a stream of finish choices,
 each the actual estimate's branch, with structural fuel; the actions, the
 cursor, the private edges and the trace on one `GRunS.SeqOn` spine at
@@ -703,7 +706,8 @@ their primitive's exact effect.
 - `readopt`: the block re-adopted as the new state `(Y, rem)`;
 - `retireZero`/`linkZero`/`freeZero`: the final zero retired, its
   header word's low 48 bits set to the null link (object.cpp:317-351),
-  freed after the pair (`freeZero`: the block's membership in the raw
+  freed after the pair (`freeZero`: the deletion loop's scalar-array
+  arm, object.cpp:402-404; the block's membership in the raw
   blocks not asked, the cursor invariant supplying it,
   `GcdInvCore.retired`); the link is plain stores (`set_next`'s
   `memcpy`s, object.cpp:317-327, by `push_back`, object.cpp:329-332,

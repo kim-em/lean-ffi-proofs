@@ -341,6 +341,7 @@ SITES = {
     'gcd.delObject': 'GcdEv.retireState, GcdActOp.freeState (lean_del_object)',
     'gcd.ctorSet': 'GcdActOp.initSlot0 (lean_ctor_set)',
     'gcd.delLoop': 'GcdActOp.linkZero (the deletion loop)',
+    'gcd.freeSarray': 'GcdActOp.freeZero (the scalar array freed)',
     'gcd.nullLink': 'GcdActOp.linkZero',
     'gcd.setNext': 'GcdActOp.linkZero (plain stores: pend and marks kept)',
     'gcd.pushBack': 'GcdActOp.linkZero (plain stores: pend and marks kept)',
