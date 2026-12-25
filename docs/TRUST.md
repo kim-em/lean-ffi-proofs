@@ -752,6 +752,16 @@ LedgerClean
   GcdChargedOwnE
   GcdChargedEnvE
   GcdChargedCuts
+  # OPSPLIT 3, GCD-UNSHARED: the gcd call from an unshared entry, proof devices, GcdUnshared.lean
+  gcdLand
+  GcdEv.divRet
+  GcdLoopL
+  GcdWordShapeL
+  gcdPairT
+  gcdH
+  gcdY
+  gcdPhi
+  GcdUnshCut
   # OPSPLIT 3, REPLAY-READS: the replay-witness correspondence, a premise, ReplayReads.lean
   EpisodeReplay.CallWitnessMatch
   EpisodeReplay.CallWitnessMatch.actor
