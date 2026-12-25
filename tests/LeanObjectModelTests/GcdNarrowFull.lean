@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.DecGrammar
+import LeanObjectModelTests.RelySteps
 
 /-!
 # The gcd call's narrowed arms on whole concrete steps (allocator actions)
@@ -41,6 +42,21 @@ state pair whose step is the runtime's allocator step (`AllocStep`):
 - **4n, the zero freed while the parent is retired**: `freeZero` at a
   cursor whose state is still the retired pair. `OldFreeZero`, the arm
   without `cur.st = none`, admits it; the arm rejects it.
+- **3s, a no-op slot-0 write that is the call's stale check**: the
+  tracked operand `t` multi-threaded (count -1), slot 0 already `y`'s
+  pointer. The call's own step opening a checked increment's test on `t`
+  (`OwnStepS.check`, `PendStepX.staleCheck`: its record pushed, nothing
+  else changed) is a genuine own edge (`OwnE_R`), and the same state pair
+  is an allocator write leaving the bytes as they are. `OldInitSlot0`,
+  the arm without `pend` and `marks` kept, admits it; the arm rejects it
+  (`lean_ctor_set` is a plain store: it pushes no check).
+- **5, the zero's null link at the exit**: after the zero's retirement,
+  `linkZero` clears its header word's low 48 bits (`set_next`'s stores),
+  inside its raw block. Admitted.
+- **5s, a no-op link that is the call's stale check**: as 3s at the
+  exit, the zero's header's low 48 bits already 0. `OldLinkZero`, the
+  arm without `pend` and `marks` kept, admits the call's stale-check own
+  edge as the link; the arm rejects it.
 -/
 
 namespace LeanObjectModel.GcdNarrowFull
@@ -302,7 +318,7 @@ theorem init_ok (Q₀ : Nat → Prop) (hf : Nat → Nat) (W : List Nat) (rd : By
       fun o ho x _ h₂ => rd3_writes rd x (.inl (by have := tz_below _ _ ho; omega)), rfl⟩,
     0x1000, 24, 0x40, rfl, rfl, rfl, List.mem_singleton_self _,
     fun blk hb hx => by simp_all [c3, GcdCursor.rawBlocks, GcdPair.block, GcdCursor.start],
-    rfl, rd3_writes rd, writeBytes_bytesAt rd _ _, rfl, rfl⟩⟩
+    rfl, rd3_writes rd, writeBytes_bytesAt rd _ _, rfl, rfl, rfl, rfl⟩⟩
 
 /-- **The re-adoption is accepted at the call site**: the allocator's
 adoption of the retired block as `(y, rem)`, at its 24 bytes, the state
@@ -483,5 +499,259 @@ theorem free_zero_early (Q₀ : Nat → Prop) (hf : Nat → Nat) (W : List Nat) 
   simp only [GcdActOp] at hop
   obtain ⟨-, -, -, -, -, -, -, hst, -⟩ := hop
   simp [c4n] at hst
+
+/-! ## 3s. A no-op slot-0 write beside a stale check -/
+
+/-- **The slot-0 write with the rest of the state free** (a local test
+definition): `initSlot0` without `s'.g.pend = s.g.pend ∧ s'.g.marks = s.g.marks`. -/
+def OldInitSlot0 (A : AddrProfile) (g : GcdArgs) (φ : PhaseR) (c p : Nat → Nat) (s s' : RunState)
+    (φ' : PhaseR) (cur cur' : GcdCursor) : Prop :=
+  φ = .idle ∧ φ' = .idle ∧ AllocStep A c p s.g s'.g ∧ GcdKeepsBut g cur [] c p s s' ∧
+    ∃ q e y, cur.res = some (.retired q e) ∧ cur.y = some y ∧ s.mineTok (q, e) ∧
+      (q, e) ∈ s.g.raw ∧ GcdRawKept cur [(q, e)] s s' ∧ s'.mineTok = s.mineTok ∧
+      WritesOnly s.g.rd s'.g.rd (q + Layout.ctorObjsOff) 8 ∧
+      WordAt s'.g.rd (q + Layout.ctorObjsOff) y ∧ s'.g.V = s.g.V ∧
+      cur' = { cur with rest := cur'.rest }
+
+/-- The cursor at the slot-0 write, the write its one action. -/
+def c3s : GcdCursor := { c3 with rest := [.initSlot0] }
+
+/-- After it. -/
+def c3s' : GcdCursor := { c3 with rest := [] }
+
+/-- A state with the pending operations `pend`. -/
+def withPend (s : RunState) (pend : List PendingOp) : RunState :=
+  { s with g := { s.g with pend := pend } }
+
+/-! ### A multi-threaded tracked operand -/
+
+open LeanObjectModelTests.RelySteps (setRcBytes setRcBytes_at)
+
+/-- The tracked operand at `0x40`, multi-threaded (count -1). -/
+def tM : Obj := (⟨-1, objectCsSz, 1, Layout.tagScalarArray⟩, .sarray 8 [])
+
+/-- `t` multi-threaded at `0x40` and `z` at `0x80`, with the `pending`
+blocks. -/
+def VM (pending : List (Nat × Nat)) : AllocView :=
+  ⟨fun c => if c = 0x40 then some tM else if c = 0x80 then some zObj else none, pending,
+    [(0x40, tM.extent), (0x80, zObj.extent)]⟩
+
+/-- `t`'s count word apart from everything else of the view, the
+pending blocks at `0x1000` and above. -/
+theorem apartM (pending : List (Nat × Nat)) (hp : ∀ q ∈ pending, 0x1000 ≤ q.1) :
+    (VM pending).CountApart 0x40 := by
+  refine ⟨fun d od hd hne => ?_, fun q hq => .inl (by have := hp q hq; omega), fun b hb hne => ?_⟩
+  · simp only [VM] at hd
+    split at hd
+    · exact absurd ‹d = 0x40› hne
+    · split at hd
+      · rename_i h; subst h; exact .inl (by decide)
+      · cases hd
+  · simp only [VM, List.mem_cons, List.not_mem_nil, or_false] at hb
+    rcases hb with rfl | rfl
+    · exact absurd rfl hne
+    · exact .inl (by decide)
+
+/-- `t`'s count word readable: its bytes `-1`'s, under writes at
+`0x1000` and above. -/
+theorem countM (pending : List (Nat × Nat)) (hp : ∀ q ∈ pending, 0x1000 ≤ q.1) (r rd : ByteReader)
+    (hw : ∀ x, x < 0x1000 → r x = setRcBytes rd (-1) x) : CountWordAt PA (VM pending) r 0x40 :=
+  ⟨tM, rfl, by decide, by unfold RcRange; decide,
+    fun i hi => by
+      have h4 : i < 4 := by simpa [rcBytes, leBytes] using hi
+      rw [hw _ (by omega)]; exact setRcBytes_at rd (-1) i hi,
+    by decide, fun _ => apartM pending hp⟩
+
+/-- **The call's stale check on `t` as an own edge**: from a state of
+`VM`'s view with nothing in flight, the call holding `t`, the test's
+record pushed and nothing else changed (`PendStepX.staleCheck`,
+`OwnStepS.check`, its access the call's own reference). -/
+theorem check_edge {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} (hf : Nat → Nat) (pending : List (Nat × Nat))
+    (hp : ∀ q ∈ pending, 0x1000 ≤ q.1) (r rd : ByteReader)
+    (hw : ∀ x, x < 0x1000 → r x = setRcBytes rd (-1) x) (raw : List (Nat × Nat))
+    (tok : Nat × Nat → Prop) :
+    OwnE_R PA Ψ Q₀ Q 0 hf [] .idle (fun _ => 0) (fun _ => 0) (stOf (VM pending) r held₀ raw held₀ tok)
+      (withPend (stOf (VM pending) r held₀ raw held₀ tok) [.staleCheck 0 0x40]) .idle := by
+  refine .inl ⟨rfl, rfl, ?_⟩
+  unfold GRunS.seqOwn
+  exact .check
+    (.staleCheck (o := tM) (by decide) List.not_mem_nil List.not_mem_nil rfl (countM pending hp r rd hw)
+      (by decide) (by decide) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)
+    rfl
+    (.inl ⟨fun _ h => absurd h (by rw [GState.writers_nil rfl]; exact List.not_mem_nil),
+      .root (.inl (by show 0 < held₀ 0x40 + hf 0x40; have : held₀ 0x40 = 2 := rfl; omega))⟩)
+    rfl rfl rfl (GState.callIdle_nil rfl)
+
+/-- The bytes at the no-op slot-0 write: `t`'s count `-1`, and slot 0
+already `y`'s pointer. -/
+def rdI (rd : ByteReader) : ByteReader := rd3 (setRcBytes rd (-1))
+
+/-- The state at the no-op slot-0 write: `t` multi-threaded. -/
+def sI (rd : ByteReader) : RunState := stOf (VM [(0x1000, 24)]) (rdI rd) held₀ [(0x1000, 24)] held₀ tok3
+
+/-- **A no-op slot-0 write that is the call's stale check on `t`**: the
+pair is a genuine own edge (`check_edge`); `OldInitSlot0` admits it as
+the slot-0 write (an allocator write changing no byte, slot 0 already
+`y`'s pointer); the arm rejects it, the pending operations changed. -/
+theorem init_noop_check {Ψ : RetPolicy} (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (W : List Nat)
+    (rd : ByteReader) :
+    OwnE_R PA Ψ Q₀ Q 0 hf [] .idle (fun _ => 0) (fun _ => 0) (sI rd)
+        (withPend (sI rd) [.staleCheck 0 0x40]) .idle ∧
+      OldInitSlot0 PA gT .idle (fun _ => 0) (fun _ => 0) (sI rd)
+        (withPend (sI rd) [.staleCheck 0 0x40]) .idle c3s c3s' ∧
+      ¬ GcdStep PA Q₀ 0 hf gT W .idle (fun _ => 0) (fun _ => 0) (sI rd)
+        (withPend (sI rd) [.staleCheck 0 0x40]) .idle c3s c3s' := by
+  refine ⟨check_edge hf _ (by decide) _ rd
+    (fun x hx => rd3_writes _ x (.inl (by have := Nat.le_add_right 0x1000 Layout.ctorObjsOff; omega)))
+    _ _, ⟨rfl, rfl,
+    .init (p := 0x1000) (n := 24) (q := 0x1000 + Layout.ctorObjsOff) (m := 8)
+      (List.mem_singleton_self _) (List.mem_singleton_self _) (by decide) (by decide) rfl
+      (fun _ _ => rfl) rfl rfl rfl rfl rfl rfl,
+    fun _ _ _ => ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ _ _ _ => rfl, rfl⟩,
+    0x1000, 24, 0x40, rfl, rfl, rfl, List.mem_singleton_self _,
+    fun blk hb hx => by simp_all [c3s, c3, GcdCursor.rawBlocks, GcdPair.block, GcdCursor.start],
+    rfl, fun _ _ => rfl, writeBytes_bytesAt _ _ _, rfl, rfl⟩, ?_⟩
+  intro hs
+  have hop := step_act rfl rfl hs
+  simp only [GcdActOp] at hop
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpend, -⟩ := hop
+  simp [withPend, sI, stOf] at hpend
+
+/-! ## 5. The zero's null link at the exit -/
+
+/-- The zero's header word before its link: a header's high 16 bits and
+nonzero low 48 bits (a count and tag over a past link). -/
+def w5 : Nat := 3 * 2 ^ 48 + 5
+
+/-- The bytes at the link: the zero's header word `w5` at `0x2000`. -/
+def rd5 (rd : ByteReader) : ByteReader := writeBytes rd 0x2000 (leBytes 8 w5)
+
+/-- After the link: the low 48 bits cleared (the null link). -/
+def rd5' (rd : ByteReader) : ByteReader := writeBytes (rd5 rd) 0x2000 (leBytes 8 (w5 / 2 ^ 48 * 2 ^ 48))
+
+/-- The exit's cursor at the link: the final pair retired to
+`(0x1000, 24)`, the zero retired to `(0x2000, 24)`, the result `t`
+reserved; the link, then the frees. -/
+def c5 : GcdCursor :=
+  { GcdCursor.start [.linkZero, .freeFinal, .freeZero] with
+    st := some (.retired 0x1000 24),
+    zero := some (.retired 0x2000 24), resv := some 0x40 }
+
+/-- After the link: the frees next. -/
+def c5a : GcdCursor := { c5 with rest := [.freeFinal, .freeZero] }
+
+/-- The cursor at the link, the link its one action. -/
+def c5s : GcdCursor := { c5 with rest := [.linkZero] }
+
+/-- After it. -/
+def c5s' : GcdCursor := { c5 with rest := [] }
+
+theorem roles5 : GcdRoles gT c5 := by unfold GcdRoles; decide
+
+/-- Both blocks raw, pending and the call's, with the bytes `r`. -/
+def s5 (r : ByteReader) : RunState :=
+  stOf (Vtz [(0x1000, 24), (0x2000, 24)]) r held₀ [(0x1000, 24), (0x2000, 24)] held₀ tok4
+
+/-- `s5`'s frame, whatever the bytes (stated over variables, so that no
+byte reader is unfolded). -/
+theorem s5_frame (r r' : ByteReader) :
+    (s5 r').mineTok = (s5 r).mineTok ∧ (s5 r').g.V = (s5 r).g.V ∧ (s5 r').g.pend = (s5 r).g.pend ∧
+      (s5 r').g.marks = (s5 r).g.marks :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+theorem rd5'_writes (rd : ByteReader) : WritesOnly (rd5 rd) (rd5' rd) 0x2000 8 := by
+  have h := writeBytes_writesOnly (rd5 rd) 0x2000 (leBytes 8 (w5 / 2 ^ 48 * 2 ^ 48))
+  rwa [show (leBytes 8 (w5 / 2 ^ 48 * 2 ^ 48)).length = 8 by decide] at h
+
+/-- `t` and `z` lie below the link's word. -/
+theorem tz_below5 (b : Nat) (o : Obj) (h : (Vtz [(0x1000, 24), (0x2000, 24)]).heap b = some o) :
+    b + o.extent ≤ 0x2000 := by
+  simp only [Vtz] at h
+  split at h
+  · cases h; subst_vars; decide
+  · split at h
+    · cases h; subst_vars; decide
+    · cases h
+
+/-- The link's step: an allocator write inside the zero's raw block. -/
+theorem linkStep (rd : ByteReader) :
+    AllocStep PA (fun _ => 0) (fun _ => 0) (s5 (rd5 rd)).g (s5 (rd5' rd)).g :=
+  .init (p := 0x2000) (n := 24) (q := 0x2000) (m := 8) (.tail _ (.head _)) (.tail _ (.head _))
+    (by decide) (by decide) rfl (rd5'_writes rd) rfl rfl rfl rfl rfl rfl
+
+/-- **The zero's link is accepted at the call site**: an allocator
+write of the zero's header word, its low 48 bits now the null link, in
+its raw block, nothing else changed. -/
+theorem link_ok (Q₀ : Nat → Prop) (hf : Nat → Nat) (W : List Nat) (rd : ByteReader) :
+    GcdStep PA Q₀ 0 hf gT W .idle (fun _ => 0) (fun _ => 0) (s5 (rd5 rd)) (s5 (rd5' rd)) .idle
+      c5 c5a := by
+  refine ⟨roles5, .inl ⟨[], .linkZero, c5, rfl, rfl, rfl, rfl, rfl, linkStep rd,
+    fun _ _ _ => ⟨rfl, rfl, rfl, rfl, rfl,
+      fun o ho x _ h₂ => rd5'_writes rd x (.inl (by have := tz_below5 _ _ ho; omega)), rfl⟩,
+    0x2000, 24, w5, rfl, .inr rfl, .tail _ (.head _), fun blk hb hx => ?_, (s5_frame _ _).1, rd5'_writes rd,
+    writeBytes_bytesAt rd _ _, writeBytes_bytesAt (rd5 rd) _ _, (s5_frame _ _).2.1,
+    (s5_frame _ _).2.2.1, (s5_frame _ _).2.2.2, rfl⟩⟩
+  simp [c5, GcdCursor.rawBlocks, GcdPair.block, GcdCursor.start] at hb
+  rcases hb with rfl | rfl
+  · exact ⟨rfl, rfl, Iff.rfl, fun x h₁ h₂ => rd5'_writes rd x (.inl (by omega))⟩
+  · exact absurd (List.mem_singleton_self _) hx
+
+/-! ## 5s. A no-op link beside a stale check -/
+
+/-- **The link with the rest of the state free** (a local test
+definition): `linkZero` without `s'.g.pend = s.g.pend ∧ s'.g.marks = s.g.marks`. -/
+def OldLinkZero (A : AddrProfile) (g : GcdArgs) (φ : PhaseR) (c p : Nat → Nat) (s s' : RunState)
+    (φ' : PhaseR) (cur cur' : GcdCursor) : Prop :=
+  φ = .idle ∧ φ' = .idle ∧ AllocStep A c p s.g s'.g ∧ GcdKeepsBut g cur [] c p s s' ∧
+    ∃ z e w, cur.zero = some (.retired z e) ∧ s.mineTok (z, e) ∧ (z, e) ∈ s.g.raw ∧
+      GcdRawKept cur [(z, e)] s s' ∧ s'.mineTok = s.mineTok ∧ WritesOnly s.g.rd s'.g.rd z 8 ∧
+      WordAt s.g.rd z w ∧ WordAt s'.g.rd z (w / 2 ^ 48 * 2 ^ 48) ∧ s'.g.V = s.g.V ∧
+      cur' = { cur with rest := cur'.rest }
+
+theorem rd5_writes (rd : ByteReader) : WritesOnly rd (rd5 rd) 0x2000 8 := by
+  have h := writeBytes_writesOnly rd 0x2000 (leBytes 8 w5)
+  rwa [show (leBytes 8 w5).length = 8 by decide] at h
+
+/-- The bytes at the no-op link: `t`'s count `-1`, and the zero's low 48
+bits already the null link. -/
+def rdL (rd : ByteReader) : ByteReader := rd5' (setRcBytes rd (-1))
+
+/-- The state at the no-op link: `t` multi-threaded. -/
+def sL (rd : ByteReader) : RunState :=
+  stOf (VM [(0x1000, 24), (0x2000, 24)]) (rdL rd) held₀ [(0x1000, 24), (0x2000, 24)] held₀ tok4
+
+/-- **A no-op link that is the call's stale check on `t`**: the pair is a
+genuine own edge (`check_edge`); `OldLinkZero` admits it as the link (an
+allocator write changing no byte, the low 48 bits already 0); the arm
+rejects it, the pending operations changed. -/
+theorem link_noop_check {Ψ : RetPolicy} (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (W : List Nat)
+    (rd : ByteReader) :
+    OwnE_R PA Ψ Q₀ Q 0 hf [] .idle (fun _ => 0) (fun _ => 0) (sL rd)
+        (withPend (sL rd) [.staleCheck 0 0x40]) .idle ∧
+      OldLinkZero PA gT .idle (fun _ => 0) (fun _ => 0) (sL rd)
+        (withPend (sL rd) [.staleCheck 0 0x40]) .idle c5s c5s' ∧
+      ¬ GcdStep PA Q₀ 0 hf gT W .idle (fun _ => 0) (fun _ => 0) (sL rd)
+        (withPend (sL rd) [.staleCheck 0 0x40]) .idle c5s c5s' := by
+  refine ⟨check_edge hf _ (by decide) _ rd
+    (fun x hx => by
+      rw [show rdL rd x = rd5 (setRcBytes rd (-1)) x from rd5'_writes _ x (.inl (by omega))]
+      exact rd5_writes _ x (.inl (by omega)))
+    _ _, ⟨rfl, rfl,
+    .init (p := 0x2000) (n := 24) (q := 0x2000) (m := 8) (.tail _ (.head _)) (.tail _ (.head _))
+      (by decide) (by decide) rfl (fun _ _ => rfl) rfl rfl rfl rfl rfl rfl,
+    fun _ _ _ => ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ _ _ _ => rfl, rfl⟩,
+    0x2000, 24, w5 / 2 ^ 48 * 2 ^ 48, rfl, .inr rfl, .tail _ (.head _), fun blk hb hx => ?_, rfl,
+    fun _ _ => rfl, writeBytes_bytesAt _ _ _, ?_, rfl, rfl⟩, ?_⟩
+  · simp [c5s, c5, GcdCursor.rawBlocks, GcdPair.block, GcdCursor.start] at hb
+    rcases hb with rfl | rfl
+    · exact ⟨rfl, rfl, Iff.rfl, fun _ _ _ => rfl⟩
+    · exact absurd (List.mem_singleton_self _) hx
+  · rw [show w5 / 2 ^ 48 * 2 ^ 48 / 2 ^ 48 * 2 ^ 48 = w5 / 2 ^ 48 * 2 ^ 48 by decide]
+    exact writeBytes_bytesAt _ _ _
+  intro hs
+  have hop := step_act rfl rfl hs
+  simp only [GcdActOp] at hop
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpend, -⟩ := hop
+  simp [withPend, sL, stOf] at hpend
 
 end LeanObjectModel.GcdNarrowFull
