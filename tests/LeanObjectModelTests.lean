@@ -124,6 +124,8 @@ import LeanObjectModelTests.IRunBuildGuarded
 import LeanObjectModelTests.SeqR
 import LeanObjectModelTests.OwnDel
 import LeanObjectModelTests.OwnDelMatrix
+import LeanObjectModelTests.OwnDelRun
+import LeanObjectModelTests.OwnDelSeq
 import LeanObjectModelTests.ActorWitness
 import LeanObjectModelTests.EpisodeReplay
 import LeanObjectModelTests.TempRunOn
