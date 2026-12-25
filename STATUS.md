@@ -4673,11 +4673,6 @@ and its exit are on main.
       preserving `Headroom` from it; pending Kim's ruling.
     - DEC-RENDER-COLD (Interference): the cold `lean_obj_once` path of
       `Nat.reprFast`'s lazy globals, modelled or ruled out of scope.
-    - GCD-TRACE-WITNESS (A3): a full `GcdTraceOn` trace at the
-      persistent reading, `gcd t t` at `2 ^ 63` through one Euclid
-      iteration with basecase division and the exit, the holders
-      charged at two reached cuts; in progress, waiting on its build
-      and review.
     - GCD-TRACE-NEWTON (SC): a full `GcdTraceOn` trace through a Newton
       division, `gcd (2 ^ 49151) (2 ^ 24575)`, with `gcdFinOf`
       discharged by proof and the finish's branch (`.down` or `.up`)
