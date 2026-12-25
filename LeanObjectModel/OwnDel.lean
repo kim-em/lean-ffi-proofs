@@ -33,14 +33,15 @@ agrees with the current count (`DelObsAgree.of_current`); that every modelled
 step of the other threads is an edit to the deletion list
 (`OtherStepT.delsEdit`; which run it is at is `EnvE_RD`'s); and that an
 own-only run of the call's deletion frees exactly the deletion `F` the
-atomic landing's contract names, leaving the heap `Deletion` states
+atomic landing's contract names, in its `free` labels' order
+(`OwnDelRunOnly.freeOrder`), leaving the heap `Deletion` states
 (`OwnDelRunOnly.deletion`, through the run's invariant against the loop,
-`DelRunInv`), in its `free` labels' order (`OwnDelRunOnly.freeOrder`); and
-that, given the ledgers' agreement up to `List.Perm` as a premise, it
-reaches the atomic landing's abstract view and frame (`OwnDelRunOnly.frame`,
-`DelSameResult`, which compares no bytes; from the discipline,
-`OwnDelRunOnly.frame_disc`). The completed comparison, the ledger proved, is
-`OwnDelRunOnly.eq_final` (`OwnDelPerm.lean`). A run with other threads'
+`DelRunInv`); and that, given the ledgers' agreement up to `List.Perm` as a
+premise, it reaches the atomic landing's abstract view and frame
+(`OwnDelRunOnly.frame`, under two marking premises, `DelSameResult`, which
+compares no bytes; from the discipline, `OwnDelRunOnly.frame_disc`). The
+completed comparison, with the ledger premise discharged
+(`OwnDelRunOnly.ledger_perm`), is `OwnDelRunOnly.eq_final` (`OwnDelPerm.lean`). A run with other threads'
 edges between the call's steps is not compared (DEL-INTERLEAVED, STATUS.md).
 -/
 
@@ -1625,7 +1626,8 @@ the deletion list at `s` (`hmD`, `DisciplineS.markedHidden`) and none is
 one the run frees (`hmR`, through the release record:
 `DisciplineS.pendPublic`), and the run's deletion lists hold only those.
 The ledgers' agreement up to `List.Perm` is a premise here (`hL`), proved
-separately of the run's and the landing's ledgers.
+of the run's and the landing's ledgers by `OwnDelRunOnly.ledger_perm`, and
+the comparison with it discharged is `OwnDelRunOnly.eq_final` (OwnDelPerm.lean).
 Scope: own-only runs, the comparison `DelSameResult` states. A run with
 other threads' edges between the call's steps (`SeqRD`) is not compared
 with the atomic landing here: DEL-INTERLEAVED (STATUS.md, open). -/
