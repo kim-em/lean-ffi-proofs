@@ -5588,14 +5588,16 @@ and its exit are on main.
   `unshared_sign_env` applied to a run whose edges are all the call's
   own). The trace exercises a length-2 fill: a store of `box 0` into the
   empty array, then one extending `[box 0]`. The reader encodes every
-  object, `a` included, except the length-2 fill between its adoption
-  and its stores, whose size word is already 2 and whose slots from the
-  next store's on are unwritten. In the decimal tests, fills of lengths
-  1 and 2 are checked at the action level
-  (`tests/LeanObjectModelTests/DecFill.lean`,
-  `tests/LeanObjectModelTests/DecFillTwo.lean`); none has a fill of
-  length 3 or more, which `tests/LeanObjectModelTests/OP3Writers.lean`
-  has outside them. `DecTraceOn.embed` (with `DecLaid`
+  object, `a` included, except the length-2 fill's block from entry
+  (still raw) until its second store: the empty array's header with the
+  size word already 2, its slots from the next store's on unwritten. In
+  the decimal tests, fills of lengths 1 and 2 are run as concrete
+  actions (`tests/LeanObjectModelTests/DecFill.lean`,
+  `tests/LeanObjectModelTests/DecFillTwo.lean`); none runs a fill of
+  length 3 or more as actions or in a trace
+  (`tests/LeanObjectModelTests/DecGrammar.lean` checks skeletons with
+  longer fills, not their actions), which
+  `tests/LeanObjectModelTests/OP3Writers.lean` does outside them. `DecTraceOn.embed` (with `DecLaid`
   and `TokensOK`) is not applied. An observation, no grammar
   change: the tracked `.chunksLoop` leaf is reachable only where
   (n+3)·8 > 2^60, the top guard's byte margin; below it the tracked

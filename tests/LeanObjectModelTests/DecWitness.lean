@@ -36,15 +36,18 @@ and `DecTraceOn.sign` at the persistent reading (`traceP`, `embedP`,
 - **The bytes**: the reader holds every object encoded where it stands
   (`readerOf`): `a`, its count word as the retain and drop write it
   (`a_encoded`), and the call's raw blocks, each holding the object it is
-  adopted as. The one exception is the length-2 fill between its
-  adoption and its stores: its size word is already 2 and its slots from
-  the next store's on are unwritten (`rdP`). After the second store the
-  reader is canonical.
+  adopted as. The one exception is the length-2 fill's block, from entry
+  (while it is still raw) through its adoption until its second store:
+  it holds the empty array's header with the size word already 2, and
+  its slots from the next store's on are unwritten (`rdP`). After the
+  second store the reader is canonical.
 - **Not covered**: in the decimal tests, fills of lengths 1 and 2 are
-  checked at the action level (`tests/LeanObjectModelTests/DecFill.lean`,
+  run as concrete actions (`tests/LeanObjectModelTests/DecFill.lean`,
   `tests/LeanObjectModelTests/DecFillTwo.lean`), and this trace exercises
-  length 2. No decimal test has a fill of length 3 or more; outside them,
-  `tests/LeanObjectModelTests/OP3Writers.lean` has a three-element fill.
+  length 2. No decimal test runs a fill of length 3 or more as actions or
+  in a trace (`tests/LeanObjectModelTests/DecGrammar.lean` checks
+  skeletons with longer fills, not their actions); outside them,
+  `tests/LeanObjectModelTests/OP3Writers.lean` runs a three-element fill.
   `DecTraceOn.embed` (with `DecLaid` and `TokensOK`) is not applied.
   `signL_env` applies the env-capable theorem to a run whose edges are
   all the call's own.
@@ -1452,7 +1455,8 @@ theorem signL : ∃ log, DecProv A [] Qlent Qa 0 hfL 0x40 (P0 1 1) trL wordL log
     tempEvSkips 0x40 log = [] ∧ DecSign 0x40 (P0 1 1) trL log :=
   DecTraceOn.unshared_sign traceL seqL (heapOf_a 1 []) (by decide) (by decide)
 
-/-- **and among the other threads' steps** (`DecTraceOn.unshared_sign_env`). -/
+/-- **and by the env-capable theorem** (`DecTraceOn.unshared_sign_env`), here applied to a run
+whose edges are all the call's own (`seqL`). -/
 theorem signL_env :
     (∀ k, ∃ o, (RunStep.last (P0 1 1) (trL.take k)).g.V.heap 0x40 = some o ∧ 0 < o.1.rc) ∧
     ∃ log, DecProv A [] Qlent Qa 0 hfL 0x40 (P0 1 1) trL wordL log ∧
