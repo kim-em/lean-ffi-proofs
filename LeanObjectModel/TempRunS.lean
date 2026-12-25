@@ -406,7 +406,7 @@ theorem tempEvSkips_count_le {L L' : List InFlight} {log : List TempEv} {a : Nat
 /-! ## The sequencing witness split at a cut -/
 
 /-- The writer index `GRunS.Seq` reaches after the trace `tr` from `W`
-(not trusted: `callW` after an own step, `keepW` after another's). -/
+(`callW` after an own step, `keepW` after another's). -/
 def GRunS.endW : List Nat → RunState → List RunStep → List Nat
   | W, _, [] => W
   | W, s, ⟨true, _, _, s'⟩ :: tr => GRunS.endW (s.g.callW W s'.g) s' tr

@@ -7,6 +7,9 @@
 # - the OPSPLIT 3 relations' copies of the legacy ones (docs/TRUST.md,
 #   *Copied relations*), and its self-test;
 # - the library, the `deriving LeanRepr` handler and the tests;
+# - what trusted definitions use (docs/TRUST.md, the coverage check), from
+#   a dump of the built library, with its self-test and the dump's on its
+#   probe;
 # - the axiom and forbidden-construct check on the library and tests,
 #   and its self-test on the audit probe;
 # - the compiled-chain check of the gcd row's Newton division (the
@@ -37,6 +40,37 @@ grep -E '^self-test: (check_copies|the port check) rejects' <<<"$out" | grep -c 
   { echo "$out"; echo "check-copies: a self-test summary is missing"; exit 1; }
 grep -E '^self-test: (check_copies|the port check) rejects' <<<"$out"
 lake build LeanObjectModel LeanObjectModelDerive LeanObjectModelTests LeanObjectModelVerif
+# What trusted definitions use (docs/TRUST.md, the coverage check): dump
+# the built library's uses and check them, with the check's self-test, and
+# check the dump itself on its probe (probe/TrustDepsProbe.lean).
+lake build TrustDepsProbe
+dep_tmp=$(mktemp -d -p /var/tmp lean-object-model-deps.XXXXXX)
+dep_fail() { rm -rf "$dep_tmp"; echo "$1"; exit 1; }
+verif_mods=$(cd verif && find LeanObjectModelVerif -name '*.lean' | sed 's/\.lean$//; s|/|.|g' | sort)
+TMPDIR="$dep_tmp" lake env lean --run tools/TrustDeps.lean LeanObjectModel $verif_mods >"$dep_tmp/deps.txt" ||
+  dep_fail "the dependency dump failed"
+python3 -I scripts/trust-coverage.py --deps "$dep_tmp/deps.txt" . || dep_fail "the dependency check failed"
+python3 -I scripts/trust-coverage.py --deps-self-test "$dep_tmp/deps.txt" . ||
+  dep_fail "the dependency check's self-test failed"
+TMPDIR="$dep_tmp" lake env lean --run tools/TrustDeps.lean --also TrustDepsProbe TrustDepsProbe \
+  >"$dep_tmp/probe.txt" || dep_fail "the dependency dump of its probe failed"
+p=TrustDepsProbe t=$'\t'
+for e in "R$t$p.InValue$t$p.Used" "R$t$p.InType$t$p.Used" "R$t$p.InProp$t$p.Used" \
+  "R$t$p.ViaCtor$t$p.Used" "R$t$p.ViaCtor$t$p.Holder.mk" "R$t$p.decP$t$p.P" \
+  "R$t$p.instDecidableEqColor$t$p.Color" "R$t$p.beqHolder$t$p.Holder"; do
+  grep -qxF "$e" "$dep_tmp/probe.txt" || dep_fail "self-test: the dependency dump misses the use $e"
+done
+for e in "$p.decP" "$p.instDecidableEqColor"; do
+  grep -qP "^C\t\Q$e\E\t.*\tdecidable$" "$dep_tmp/probe.txt" ||
+    dep_fail "self-test: the dependency dump does not mark $e a Decidable instance"
+done
+grep -qP "^C\t\Q$p.beqHolder\E\t.*\tdef$" "$dep_tmp/probe.txt" ||
+  dep_fail "self-test: the dependency dump does not mark $p.beqHolder an ordinary definition"
+for e in "^R$t$p.InProof$t" "^R$t$p.decP$t$p.Used$"; do
+  ! grep -q "$e" "$dep_tmp/probe.txt" || dep_fail "self-test: the dependency dump has a use matching $e"
+done
+rm -rf "$dep_tmp"
+echo "self-test: the dependency dump counts a value's, a type's, a proposition's and a constructor's uses, and a Decidable instance's type's, not a proof's or a Decidable instance's value's"
 # The axiom check runs when CheckAxioms.lean elaborates. `lake build Checks`
 # prints nothing when the artifact cache already holds that module, so
 # elaborate it directly, every time (its imports still come from the build).

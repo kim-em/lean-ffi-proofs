@@ -118,8 +118,8 @@ The main entry points:
   deletion, frees, the copies and `ensure_exclusive` (`Runtime.lean`, with their facts in
   `RuntimeFacts.lean`, `ResultFacts.lean`, `FreeFacts.lean` and `CopyFacts.lean`). The
   big-number entry points are in `BigNum.lean`, `lean_apply_n`, forced thunks and completed tasks
-  in `Closure.lean` (with applications at every arity, for tagged-scalar arguments,
-  in `ClosureArity.lean`), and the interference statement for calls from several threads in
+  in `Closure.lean` (with applications at every arity, heap arguments included,
+  in `ClosureArity.lean` and `FixArgsEntry.lean`), and the interference statement for calls from several threads in
   `Interference.lean`.
 
 [docs/TRUST.md](docs/TRUST.md) lists the definitions a user of these statements trusts.
@@ -162,13 +162,25 @@ checks below. To build a single test module and its imports, name it instead, fo
 `scripts/check.sh` runs everything CI runs:
 - checks that the package has no dependencies (`scripts/no-dependencies.py`,
   with its self-test);
+- checks docs/TRUST.md's coverage of the library's definitions, with its self-test
+  (`scripts/trust-coverage.py`);
+- checks the copied relations against the legacy ones (docs/TRUST.md, *Copied relations*),
+  with its self-test (`scripts/check_copies.py`);
 - builds the library, the `deriving LeanRepr` handler and the tests;
-- runs the axiom check (`#check_axioms_under`) and its self-test;
+- checks that what a trusted definition uses is trusted, from a dump of the built library
+  (`tools/TrustDeps.lean`, `scripts/trust-coverage.py --deps`), with the check's self-test and
+  the dump's on its probe (`probe/TrustDepsProbe.lean`);
+- runs the axiom check (`#check_axioms_under`) and its self-test on the audit probe;
+- runs the compiled-chain check of docs/TRUST.md's gcd row (`checks/CheckChain.lean`), with
+  its self-test on planted constants (`probe/ChainProbe.lean`);
 - runs the agreement check of the RC predicates with Lean's own RC model
   (`rcagree`, `tests/RCAgree.lean`), and its self-test: a mutated count
   or deletion primitive must disagree with the model;
 - runs the fixtures and their self-tests;
+- runs the closure fixtures and their mutants (`scripts/closures.sh`);
 - runs the layout check and its self-test (`scripts/layout-check.sh`, below);
+- runs the codegen check behind docs/TRUST.md's `m_rc` premise, and its self-test
+  (`scripts/rc-codegen-check.sh`);
 - audits the sources for forbidden constructs, with the audit's self-test;
 - runs the runtime source audit and its self-test (`scripts/runtime_audit.py`, below).
 
@@ -298,8 +310,9 @@ restricted to each object's footprint:
 target's address profile `A : AddrProfile` (`Address.lean`): `[0, A.top)`,
 one coordinate per byte, with no tag bits and no wrap. The library takes
 `A` explicitly everywhere (`ObjAddrOK A`, `Encodes A`, `EncodesView A`,
-`p ⇝[A; mem] x`, `AllocView.WF A`, `RuntimeEnv A`); both adapters use
-`AddrProfile.x86_64_4level` (`2 ^ 47`). `AddrProfile.flat` (`2 ^ 64`) is
+`p ⇝[A; mem] x`, `AllocView.WF A`, `RuntimeEnv A`). `asm_extern` uses
+`AddrProfile.x86_64_4level` (`2 ^ 47`); lean-c-ffi-proofs is at a pin of this
+package that has no address profile. `AddrProfile.flat` (`2 ^ 64`) is
 sound only for an adapter whose coordinates are already free of aliases
 (`docs/design/address-profile.md`, docs/TRUST.md).
 
