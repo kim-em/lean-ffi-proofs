@@ -58,7 +58,9 @@ namespace LeanObjectModelTests.DecWitness
 
 open LeanObjectModel LeanObjectModelTests LeanObjectModelTests.GlobalInv
 open LeanObjectModelTests.RelySteps (setRcBytes setRcBytes_at setRcBytes_writes)
-open LeanObjectModelTests.DecTraceKit (heldOf_cons_ne heldOf_cons_self heldOf_not_mem lookup_none)
+open LeanObjectModelTests.DecTraceKit (heldOf_cons_ne heldOf_cons_self heldOf_not_mem lookup_none
+  AdoptReads wr keepsBut_of retiredKept_of zp_array zp_string own_of' nochk_nil nochk_wr roles_none
+  gChk gSlot gWnil)
 
 private abbrev A : AddrProfile := .aarch64_va48
 
@@ -187,9 +189,7 @@ theorem heapOf_cons {rc : Int} {l : List (Nat × Obj)} {p : Nat} {o : Obj} (hp :
     heapOf rc ((p, o) :: l) x = if x = p then some o else heapOf rc l x := by
   apply DecTraceKit.heapOf_cons <;> assumption
 
-/-- What an adoption reads: the object encoded at once, or (the fill's
-destination) its size word ahead of it. -/
-def AdoptReads (rd : ByteReader) (p : Nat) (o : Obj) : Prop := DecTraceKit.AdoptReads rd p o
+/-! What an adoption reads, the kit's `AdoptReads`. -/
 
 example : AdoptReads = fun rd p o => (ObjAt A rd p o ∧ ZeroPadded rd p o ∨
     ∃ cap rd₀, o.2 = .array cap [] ∧ (∃ n ≤ cap, WordAt rd (p + Layout.offSize) n) ∧
@@ -231,23 +231,6 @@ theorem keepsA {c p : Nat → Nat} {rc : Int} {ha ma : Nat} {l l' : List (Nat ×
     (hc : c 0x40 = 0) (hp : p 0x40 = 0) (hw : w ≠ some 0x40) (hw' : w' ≠ some 0x40) :
     DecKeeps c p (rs rc ha ma l R B pre pd w) (rs rc ha ma l' R' B' pre' pd' w') 0x40 := by
   apply DecTraceKit.keepsA argW <;> assumption
-
-theorem keepsBut_of {c p : Nat → Nat} {s s' : RunState} {cur : DecCursor} {ex : List Nat}
-    (hl : ∀ b ∈ cur.liveAddrs, b ∈ ex) (hk : DecKeeps c p s s' 0x40) :
-    DecKeepsBut 0x40 cur ex c p s s' := by
-  apply DecTraceKit.keepsBut_of <;> assumption
-
-theorem retiredKept_of {s s' : RunState} {cur : DecCursor} (h : cur.pair = none) :
-    DecRetiredKept cur s s' := by
-  apply DecTraceKit.retiredKept_of <;> assumption
-
-theorem zp_array {rd : ByteReader} {p cap : Nat} {h : ObjHdr} {es : List Nat} :
-    ZeroPadded rd p (h, .array cap es) := by
-  apply DecTraceKit.zp_array <;> assumption
-
-theorem zp_string {rd : ByteReader} {p cap len : Nat} {h : ObjHdr} {d : List UInt8} :
-    ZeroPadded rd p (h, .string cap len d) := by
-  apply DecTraceKit.zp_string <;> assumption
 
 /-! ## The bytes of the call's objects -/
 
@@ -347,8 +330,7 @@ def b4 : List (Nat × Nat) := (0x700, Z.extent) :: b2
 def b5 : List (Nat × Nat) := (0x740, Z.extent) :: b4
 def b6 : List (Nat × Nat) := (0x800, S.extent) :: b5
 
-/-- The fill writers. -/
-def wr (dst n done : Nat) : List PendingOp := DecTraceKit.wr dst n done
+/-! The fill writers, the kit's `wr`. -/
 
 example : wr = fun dst n done => [PendingOp.writer (decFillW dst n done)] := rfl
 
@@ -456,12 +438,6 @@ theorem park_fill {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat
     {dst n d : Nat} (hcw : cw dst) (q : Nat) :
     (gs rc ha l R B pre (wr dst n d)).callPark cw q = if q = dst then 1 else 0 := by
   apply DecTraceKit.park_fill <;> assumption
-
-omit [DecidablePred cw] in
-theorem own_of' {dst : Nat} (hcw : ∀ d, cw d ↔ d = dst) {l l' : List PendingOp}
-    (h : ∀ op ∈ l ++ l', ∃ w, op = .writer w ∧ w.dst = dst) :
-    ∀ op, l'.count op ≠ l.count op → ∃ w, op = .writer w ∧ cw w.dst := by
-  apply DecTraceKit.own_of' <;> assumption
 
 theorem start_px {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat}
     {dst n : Nat} {hd : ObjHdr} (hdst : dst ≠ 0x40) (hH : l.lookup dst = some (hd, .array n []))
@@ -651,12 +627,6 @@ theorem chk0 {rc : Int} {ha ma : Nat} {l : List (Nat × Obj)} {R B : List (Nat �
     (rs rc ha ma l R B pre pd w).g.pend.count (.staleCheck tid b) = 0 := by
   apply DecTraceKit.chk0 <;> assumption
 
-theorem nochk_nil (tid b : Nat) : PendingOp.staleCheck tid b ∉ ([] : List PendingOp) := by
-  apply DecTraceKit.nochk_nil <;> assumption
-
-theorem nochk_wr (dst n d tid b : Nat) : PendingOp.staleCheck tid b ∉ wr dst n d := by
-  apply DecTraceKit.nochk_wr <;> assumption
-
 /-- The empty array read size first: the fill's adoption and its start. -/
 def rdE : ByteReader := fun x => if 0x688 ≤ x ∧ x < 0x690 then readerOf [(0x680, E2)] x else rdP 0 x
 
@@ -688,10 +658,6 @@ theorem reads_E2 (rc : Int) : AdoptReads (rdOf 0 rc) 0x680 E2 :=
 theorem reads_Z {p : Nat} (hp : (p, Z) ∈ Ls) (pre : Nat) (rc : Int) (h2 : p + 24 ≤ 0x698 ∨ 0x6a8 ≤ p) :
     AdoptReads (rdOf pre rc) p Z :=
   .inl ⟨objAt_Z hp pre rc h2, zp_array⟩
-
-theorem roles_none (cur : DecCursor) (h : cur.pair = none) (h1 : (0x40 :: cur.addrs).Nodup)
-    (h2 : ∀ b ∈ 0x40 :: cur.addrs, ¬ IsScalar b) : DecRoles 0x40 cur := by
-  apply DecTraceKit.roles_none <;> assumption
 
 
 /-! ## The fills and the result -/
@@ -930,21 +896,6 @@ end TailEdges
 
 
 /-! ## The spine's guards -/
-
-theorem gChk {s s₁ : RunState} {tid : Nat} (h : ∀ b, PendingOp.staleCheck tid b ∉ s.g.pend) :
-    ∀ a, 0 < s.g.pend.count (.staleCheck tid a) →
-      s₁.g.pend.count (.staleCheck tid a) < s.g.pend.count (.staleCheck tid a) := by
-  apply DecTraceKit.gChk <;> assumption
-
-theorem gSlot {s s₁ : RunState} {tid : Nat} {W : List Nat}
-    (h : ∀ b, PendingOp.staleCheck tid b ∉ s.g.pend) :
-    (∃ w ∈ s.g.writers, w.dst ∈ W) → (∃ a, 0 < s.g.pend.count (.staleCheck tid a)) →
-      s₁.g.writers ≠ s.g.writers := by
-  apply DecTraceKit.gSlot <;> assumption
-
-theorem gWnil {s s₁ : RunState} {W : List Nat} (h : s.g.pend = []) :
-    (∃ w ∈ s.g.writers, w.dst ∈ W) → s₁.g.pend ≠ s.g.pend := by
-  apply DecTraceKit.gWnil <;> assumption
 
 /-! ## The fills' run -/
 

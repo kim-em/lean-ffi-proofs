@@ -307,9 +307,9 @@ theorem mine4 : heldOf h4 = fun q => P3.mine q + single 0x880 q - Pr.2.refs.coun
 
 theorem le4 {f : Nat → Nat} (hS : ∀ q ∈ [0x40, 0x840], Pr.2.refs.count q ≤ f q) (q : Nat) :
     Pr.2.refs.count q ≤ f q :=
-  if h : q ∈ [0x40, 0x840] then hS q h else by
+  DecTraceKit.le_held [0x40, 0x840] hS (fun q h => by
     simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at h
-    rw [count_Pr_off h.1 h.2]; exact Nat.zero_le _
+    exact count_Pr_off h.1 h.2) q
 
 theorem heap4 : heapOf 0 l4 = fun x => if x = 0x880 then some Pr else heapOf 0 l3 x :=
   (DecTraceKit.heapOf_publish (by decide)).symm
@@ -332,12 +332,7 @@ theorem e4 :
       (le4 (by decide))
       mine4
       (fun b hb hn => absurd (by simpa [P3, DecTraceKit.rs, DecTraceKit.gs] using hb) hn)
-      (funext fun b => propext (by
-        simp only [P3, P4, cs, DecTraceKit.rs, DecTraceKit.gs, List.append_nil, List.mem_cons,
-          List.not_mem_nil, r2]
-        constructor
-        · intro h; exact h.elim
-        · intro h; exact h.2))
+      (DecTraceKit.mineTok_raw (fun _ => Iff.rfl)).symm
       rfl
       (fun x o' hx hx' => by
         change heapOf 0 l4 x = some o' at hx'
@@ -345,8 +340,7 @@ theorem e4 :
         rw [heap4] at hx'
         by_cases e : x = 0x880
         · subst e; simp only [ite_true, Option.some.injEq] at hx'; subst hx'
-          exact .inl ⟨objAt_Pr 0, fun _ _ e x h1 h2 => by
-            cases e; exact absurd (Nat.lt_of_le_of_lt h1 h2) (by decide)⟩
+          exact .inl ⟨objAt_Pr 0, DecTraceKit.zp_ctor⟩
         · simp only [e, ite_false] at hx'; rw [hx] at hx'; cases hx')
       (fun x _ hQ _ _ => by subst hQ; rfl)
       rfl (GState.callIdle_nil rfl) rfl⟩,
