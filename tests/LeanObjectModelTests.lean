@@ -130,6 +130,7 @@ import LeanObjectModelTests.OwnDelRun
 import LeanObjectModelTests.OwnDelSeq
 import LeanObjectModelTests.DelRecord
 import LeanObjectModelTests.DelInterleaved
+import LeanObjectModelTests.DelPhase
 import LeanObjectModelTests.ActorWitness
 import LeanObjectModelTests.EpisodeReplay
 import LeanObjectModelTests.TempRunOn
