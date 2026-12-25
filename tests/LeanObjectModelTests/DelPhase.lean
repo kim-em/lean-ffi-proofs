@@ -22,11 +22,18 @@ the child `0xC0`, then another thread's drop of the child.
   (`ob_trP`), as no state allocates and no writer is in flight. From it:
   the record invariant (`recordJ_p₅'`, `PhaseCut.recordJ`), the run's
   reach public (`pub_p₅`) and its bytes (`bytes_p₅`).
+- **The drop's domain at the open release** (`pre₀`): at the run's
+  opening cut, `SeqRD.release_dropPreGlobal` gives the drop of the
+  record's reference to the root in its domain (`DropPreGlobal`), the
+  allocator backing the run's (`kept_trP`), packability from the cut
+  (`PhaseCut.exhausts_packable`), no object a task (`notTaskM`).
 - **Counterparts, where the facts do work**: the opening facts fail at
   the same cut (`no_relOpen_p₅`: the record is consumed), so no cut
   invariant holds there at the open release's phase (`no_cut_rel_p₅`);
   and `RunPublic` fails on the same run with the child single-threaded
-  (`no_pub_unshared`).
+  (`no_pub_unshared`); with the record consumed no drop of a reference
+  to the root is in its domain (`no_pre_m₁`); and no cut at the open
+  release has a single-threaded record target (`no_relOpen_unshared`).
 -/
 
 namespace LeanObjectModelTests.DelPhase
@@ -103,6 +110,7 @@ theorem relOpen₀ (rd : ByteReader) : RelOpen tid 0x400 [] (σ (m₀ rd)) where
   idle := GState.callIdle_nil rfl
   idx := rfl
   bound := by decide
+  shared := ⟨R (-1), rfl, by decide⟩
 
 theorem tokens₀ (rd : ByteReader) : (σ (m₀ rd)).g.TokensOK :=
   ⟨List.nodup_nil, by simp [σ, m₀], by simp [σ, m₀], by simp [σ, m₀, Va, VM]⟩
@@ -120,7 +128,7 @@ theorem cut₀ {rd : ByteReader} (hV : Va.WF A rd) :
 flight. -/
 theorem cuts_trP (rd : ByteReader) :
     ∀ u ∈ σ (m₀ rd) :: (trP rd).map RunStep.post,
-      (∃ x y z, u.g.V.heap = HM x y z) ∧ ∀ w, PendingOp.writer w ∉ u.g.pend := by
+      (∃ x y z, u.g.V = VM x y z) ∧ ∀ w, PendingOp.writer w ∉ u.g.pend := by
   intro u hu
   simp only [trP, tr₄, List.cons_append, List.nil_append, List.map_cons, List.map_nil,
     List.mem_cons, List.not_mem_nil, or_false] at hu
@@ -142,7 +150,10 @@ theorem ob_trP (rd : ByteReader) {u u₁ : RunState}
   obtain ⟨⟨x', y', z', hH₁⟩, -⟩ := cuts_trP rd u₁ hu₁
   refine ⟨(fun _ h => nomatch h), fun b o h h₁ => ?_, fun w h => absurd h (hw w),
     (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
-  rw [hH] at h; rw [hH₁, HM_none h] at h₁; cases h₁
+  rw [hH] at h; rw [hH₁] at h₁
+  rw [show (VM x' y' z').heap b = HM x' y' z' b from rfl,
+    HM_none (show HM x y z b = none from h)] at h₁
+  cases h₁
 
 /-- **The cut invariant reached with the record open** (`SeqRD.phase`):
 from the opening cut, through the call's split start, two skips and the
@@ -184,7 +195,78 @@ slot is reached. -/
 example (rd : ByteReader) : RunReach (p₅ rd) ⟨some (0x400, 2), [], some (tid, 0xC0)⟩ 0xC0 :=
   .slot (o := R (-1)) (j := 2) rfl rfl (Nat.le_refl _) rfl
 
+/-! ## The drop's domain at the open release -/
+
+/-- Every object of the five-object views is allocator-backed: all are
+constructors, each in its block. -/
+theorem backedM {x y z : Int} {c : Nat} {o : Obj} (h : (VM x y z).heap c = some o) :
+    AllocBacked (VM x y z) c o := by
+  have hm := mem_of_lookup h
+  simp only [lM, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm
+  rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · exact ⟨40, by simp [VM, blocksM]⟩
+  all_goals exact ⟨16, by simp [VM, blocksM]⟩
+
+/-- None of them is a task. -/
+theorem notTaskM {x y z : Int} {c : Nat} {o : Obj} (h : (VM x y z).heap c = some o) :
+    ∀ size fs, o.2 ≠ .sealed .task size fs := by
+  have hm := mem_of_lookup h
+  simp only [lM, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm
+  rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    exact fun _ _ h => nomatch h
+
+/-- The run's other threads' edge keeps allocator backing. -/
+theorem kept_trP (rd : ByteReader) :
+    ∀ (pre post : List RunStep) (c p : Nat → Nat) (u₁ : RunState),
+      [] ++ trP rd = pre ++ ⟨false, c, p, u₁⟩ :: post →
+      (RunStep.last (σ (m₀ rd)) pre).g.BackingKept u₁.g := by
+  intro pre post c p u₁ e x o o' _ h' _
+  have h₂ : u₁ ∈ σ (m₀ rd) :: (trP rd).map RunStep.post :=
+    List.mem_cons_of_mem _ (List.mem_map.mpr ⟨⟨false, c, p, u₁⟩, by
+      rw [show trP rd = [] ++ trP rd from rfl, e]; simp, rfl⟩)
+  obtain ⟨⟨x', y', z', hH⟩, -⟩ := cuts_trP rd u₁ h₂
+  rw [hH] at h' ⊢
+  exact backedM h'
+
+/-- **The drop's domain at the call's open release of the root**
+(`SeqRD.release_dropPreGlobal` at the run's opening cut, packability from
+the cut at `aarch64_va48`, `PhaseCut.exhausts_packable`): the drop of the
+release record's reference to `R`, at `-1`, over the global invariant.
+Allocator backing at the cut is the run's (`SeqRD.heapBacked_cut`), the
+other thread's drop keeping it. -/
+theorem pre₀ {rd : ByteReader} (hV : Va.WF A rd) :
+    DropPreGlobal A (m₀ rd).held (single 0x400) (m₀ rd).L (m₀ rd).D 0x400 Va rd :=
+  SeqRD.release_dropPreGlobal (tr₁ := []) (prefixP (Ψ := []) (Q₀ := fun _ => False)
+    (Q := fun _ => False) (P := fun _ => False) rd hV)
+    (fun c o h _ => backedM h) (kept_trP rd) (cut₀ hV)
+    ⟨(cut₀ hV).exhausts_packable (by decide), fun _ _ _ h => notTaskM h⟩
+
 /-! ## Counterparts -/
+
+/-- **Without the record no drop of a reference to the root is in its
+domain**: after the split start, the record consumed, no thread holds
+the root. -/
+theorem no_pre_m₁ (rd : ByteReader) :
+    ¬ DropPreGlobal A (m₁ rd).held (single 0x400) (m₁ rd).L (m₁ rd).D 0x400 (m₁ rd).V (m₁ rd).rd := by
+  intro h
+  have := h.2.1 0x400
+  simp [single, m₁] at this
+  exact absurd this (by decide)
+
+/-- The opening state with the root single-threaded at `1`, its record
+in flight. -/
+def m₀₁ (rd : ByteReader) : GState := { m₀ rd with V := VM 1 SD1 (-2) }
+
+/-- **No opening facts at a single-threaded record target**: the cut
+carries the record's target shared, so `PhaseCut.release_dropPreGlobal`
+has no case at a root at `1` (the drop's domain there is the call's
+whole drop's, `DisciplineP.dropPreGlobal`). -/
+theorem no_relOpen_unshared (rd : ByteReader) (W : List Nat) :
+    ¬ RelOpen tid 0x400 W (σ (m₀₁ rd)) := by
+  intro h
+  obtain ⟨o, ho, hu⟩ := h.shared
+  cases ho
+  exact absurd hu (by decide)
 
 /-- **The opening facts fail with the record consumed**: at the cut
 after the drop, the call has no release in flight. -/

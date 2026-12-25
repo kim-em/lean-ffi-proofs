@@ -297,7 +297,8 @@ theorem DisciplineS.final_unref {Q P : Nat → Prop} {hf : Nat → Nat} {W : Lis
 deletion list is a visible root (`Visible`), and the discipline gives a
 visible object no `stale` slot (`DisciplineB.noStale`). Whether the
 child is unmarked is the deletion's reach invariant's (shared and
-unmarked, from the parked release at the start), not shown here. -/
+unmarked, from the parked release at the start), which the cut invariant
+carries along `SeqRD` runs (`RunPublic`, in `PhaseCut`). -/
 theorem DisciplineS.finalMT_noStale {Q P : Nat → Prop} {hf : Nat → Nat} {W : List Nat}
     {s : RunState} (hd : DisciplineS Q P hf W s) {w : Nat} {ow : Obj}
     (hwo : s.g.V.heap w = some ow) (h1 : ow.1.rc = -1) (hwD : w ∉ s.g.D)

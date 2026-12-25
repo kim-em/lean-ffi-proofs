@@ -4756,59 +4756,60 @@ and its exit are on main.
         scope (PLAN.md, the heap model), promises have no `OpaqueKind`
         case, and tasks are DEL-TASK-DEACTIVATE's (`DelKind.not_task`,
         `DelKind.not_external`).
+      - the cut invariant at every cut of a `SeqRD` run (`PhaseCut`,
+        `SeqRD.phase`, `SeqRD.phase_cut`, in
+        `LeanObjectModel/DelPhase.lean`, with `DelPhaseEnv.lean` and
+        `DelPhaseBytes.lean`), from an opening cut: at an open release
+        the discipline, the layout and the tokens with the opening facts
+        (`RelOpen`, which `OpenCert.relOpen` derives from a certified
+        opening, the record's target shared from `SeqR.open_shared`:
+        `PhaseCut.of_open`), at `idle` the first three
+        (`PhaseCut.of_idle`). At each cut: the discipline and the ledger
+        bound (`DisciplineS`, `GState.LedgerWF`), the layout but for
+        arrays the call holds exclusively (`RunState.LaidE`, `CallExcl`),
+        the tokens; during the deletion its structure (`DelPhaseShape`),
+        its open child record well formed (`RecordOKAt`, so `RecordJ`:
+        `PhaseCut.recordJ`, and `SeqRD.recordJ_at`'s premise at every
+        split start), the run's remaining owning reach shared, unmarked
+        and unreserved (`RunPublic`, so `finalMT`'s unmarkedness at
+        every push), and the bytes the run's steps read (`RunBytes`),
+        which the split start lays from the layout, so an opening at a
+        release owes no separate byte premise; an entry mid-deletion asks
+        `RunBytes` with the rest of the cut. Each base edge of the call's
+        owes its layout obligations (`OwnLayOb`), a premise by trace
+        position;
+      - allocator backing at every cut on ASSUMED-BACKING's opt-in route
+        (`SeqRD.heapBacked_cut`: a `HeapBacked` seed at entry and
+        `BackingKept` of each environment edge, the carry over
+        `OtherStepT` `OtherStepT.heapBacked`);
+      - the per-push bound at the push's pre-state: the cut's discipline
+        gives the pushed child no thread's reference and only sourced
+        ledger entries (`DisciplineS.final_unref`, by the count equation,
+        `GlobalCount.margin_sources`). Survival of the rest of the
+        deletion is not claimed: an object owned by one not yet queued is
+        freed later by the same deletion;
+      - the drop's domain at an open release
+        (`PhaseCut.release_dropPreGlobal`; along a run, backing from the
+        run, `SeqRD.release_dropPreGlobal`): the drop of the record's
+        reference is in `DropPreGlobal`, the root shared by the cut
+        (`RelOpen.shared`), given backing and the drop's scope
+        (`DropScope`). Of the scope, packability of
+        what the drop can exhaust but the root is derived at profiles
+        with `A.top ≤ 2 ^ 48` (`PhaseCut.exhausts_packable`,
+        `PhaseCut.release_dropPreGlobal_top`), the wider profiles being
+        DROPFREES-HIADDR's; that it exhausts no task is
+        DEL-TASK-DEACTIVATE's, open until task deactivation is modelled or
+        ruled out.
       Open, in two parts:
-      - DEL-INTERLEAVED-PHASE (HKEEP): the discipline and the ledger bound
-        (`DisciplineS`, `GState.LedgerWF`) across the whole deletion,
-        from a certified opening (`OpenCert`) and the discipline at the
-        run's entry, asked separately as `SeqR.disc` and `SeqR.open_shared`
-        do (`OpenCert` certifies the release history and the writer index,
-        not the discipline or the ledger bound), with the run's remaining
-        owning reach shared and unmarked, so `SeqRD.recordJ_at`'s premise
-        and `finalMT`'s unmarkedness hold at every split start and push.
-        Allocator backing at the objects the deletion frees is
-        `AllocBacked` asked at those cuts, or ASSUMED-BACKING's opt-in
-        route: a `HeapBacked` seed at entry and `BackingKept` of each
-        environment edge taken as a premise of the result, as
-        ASSUMED-BACKING specifies for results over `SeqOn` (`OtherStepT`
-        admits `EnvStepX.assumed`, which copies `EnvStepP.assumed`, whose
-        private capacity shrink loses `AllocBacked` in `RelyBacked`'s
-        `Shrink` fixture, so no seed is carried across unrestricted
-        `OtherStepT` edges), plus the carry lemma over `OtherStepT` that
-        this route still lacks: from the seed and `BackingKept`,
-        `HeapBacked` after the edge, which over `OtherStepPB` also uses
-        `EnvStepP.fresh_backed` and `EnvStepP.zero_keep`, with no
-        `EnvStepX` analogue yet; not a new premise on `OtherStepT`. The bytes of the objects on the deletion list
-        need their own invariant, which `RunState.Laid` exempts and which
-        neither a certified opening nor the discipline gives: a reader with
-        the root's count word but not its tag or slots meets `OwnRel.check`
-        and `DelStep.start`. So the part asks it at entry, as a layout or
-        footprint premise on the root (and on the objects already on the
-        list for a run entering mid-deletion), and carries it. What the deletion frees is not fixed at
-        the run's start: another thread's release can make a child the
-        start's drop could not exhaust exhaustible later (`OwnDelRun`'s
-        fixture, whose child at `-2` is released by the other thread and
-        then queued and freed). Nor is it `DropExhausts` at a later cut's
-        heap: that asks the root allocated, which it no longer is once
-        freed with objects still queued, and counts slots already dropped.
-        So the bound is per push, at its pre-state: the object a push
-        queues is exhausted by the drop the push makes, so an object owned
-        or funded there from outside the drops still owed (the active
-        object's unscanned slots, the queued objects' slots, net of the
-        ledger) is not the one pushed. That is not survival of the rest of
-        the deletion: an object owned by one not yet queued (`C` under `B`
-        while `A` pushes `B`) is freed later by the same deletion. A bound
-        over the whole remaining deletion is a closure that adds what the
-        owed drops can queue, and survival under it holds only while
-        outside ownership does, which other threads' steps can change. This
-        reuses the chain corollary from GETWIN-2's final_disc slice, in a
-        form over the remaining worklist. Allocator backing is needed at
-        the root at the split start (`DelStep.start` asks `AllocBacked`
-        there) and at each child at its push. Exit: those facts at every
-        cut of a `SeqRD` run from a certified opening and an entry in the
-        discipline, with the entry's byte premise and, on the opt-in
-        backing route, its seed and per-edge `BackingKept`.
-      - DEL-INTERLEAVED-CMP (DEL-INTERLEAVED; waiting on
-        DEL-INTERLEAVED-PHASE): the comparison itself. Exit: a statement
+      - DEL-COLD-TOTAL (DEL-INTERLEAVED): that `lean_dec_ref_cold`
+        returns in its domain: a `DecRefCold` `.ok` outcome from
+        `DropPreGlobal` (which `OwnRel.final` takes as a premise beside
+        it), from the existence of a `Deletion` under the global count, by
+        a measure on the objects the worklist has yet to scan. Exit: those
+        two theorems; it lands before DEL-INTERLEAVED-CMP, whose headline
+        result takes the `.ok` outcome from it.
+      - DEL-INTERLEAVED-CMP (DEL-INTERLEAVED; waiting on DEL-COLD-TOTAL):
+        the comparison itself. Exit: a statement
         of which other threads' actions and which observations the atomic
         landing must reproduce (`DelSameResult` compares the view and the
         ledger, not the bytes; an edit tied to the other thread's action if
@@ -4820,7 +4821,8 @@ and its exit are on main.
       object.cpp:417-419, which can drop a completed task's value and
       free the task); the steps taking an object into the deletion and
       `free` ask `DelKind`, so no modelled deletion reaches one (`DropPre`
-      excludes task deletion). Exit: a deletion arm for task deactivation, the
+      excludes task deletion; the drop's domain at an open release asks
+      it as `DropScope`'s second part). Exit: a deletion arm for task deactivation, the
       default, as PLAN.md has milestone 5 model tasks; or a scope statement
       tied to PLAN.md's rule that tasks are contracted only when already
       completed.
@@ -4840,7 +4842,7 @@ and its exit are on main.
       release phase, `SeqRD.recordJ_base`), and the global invariant and
       the deletions' shape at every cut of the run from which an
       `OwnDelStart` can leave, taken or not (there `DisciplineS`' facts,
-      not shown along `SeqRD`; DEL-INTERLEAVED).
+      which the cut invariant carries along `SeqRD`, `PhaseCut`).
       Other threads' steps keep the band: a shared count stays shared,
       so above `LEAN_RC_STUCK_ST` (`EnvStepP.shared_fwd`), and a
       negative one with a release in flight stays negative
@@ -4924,7 +4926,9 @@ and its exit are on main.
       premise on the allocating primitives themselves (which the call's
       own copy steps use too), with a check of mimalloc's address hints;
       restricting the global results to `A.top ≤ 2 ^ 48`; or the note
-      alone.
+      alone. The drop's domain at an open release derives packability at
+      `A.top ≤ 2 ^ 48` (`PhaseCut.exhausts_packable`) and asks it as
+      `DropScope`'s first part on the wider profiles.
     - External: the concurrent per-invocation statement,
       `lean-verified-c-compiler` milestone 10 (*Waiting on*), now
       kim-em/lean-c-ffi-proofs's to follow. The interference statement

@@ -971,11 +971,17 @@ structure RelOpen (tid a : Nat) (W : List Nat) (s : RunState) : Prop where
   idle : s.g.CallIdle
   idx : W = []
   bound : tid < threadBound
+  /-- the record's target shared: the check opens a record only in the
+  split band, and other threads' steps keep it shared -/
+  shared : ∃ o, s.g.V.heap a = some o ∧ isUnshared o.1.rc = false
 
-/-- The opening facts from the opening certificate. -/
+/-- The opening facts from the opening certificate, the target's
+sharedness supplied (`SeqR.open_shared` gives it from the discipline at
+the certificate's entry). -/
 theorem OpenCert.relOpen {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat}
     {W : List Nat} {s : RunState} {a : Nat} {rcT : Int} {t : Bool}
-    (h : OpenCert A Ψ Q₀ Q P tid hf W s (.rel a rcT t)) : RelOpen tid a W s where
+    (h : OpenCert A Ψ Q₀ Q P tid hf W s (.rel a rcT t))
+    (hsh : ∃ o, s.g.V.heap a = some o ∧ isUnshared o.1.rc = false) : RelOpen tid a W s where
   recs := h.count_release
   noDel := h.noDel
   noMark := h.noMark
@@ -986,6 +992,7 @@ theorem OpenCert.relOpen {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} 
     obtain ⟨_, _, _, _, -, hr, -⟩ := h.head
     cases hr with
     | check bound => exact bound
+  shared := hsh
 
 /-- The call marks nothing exactly when it has no marking. -/
 theorem GState.callIdle_of_callMarks {g g' : GState} (h : g'.marks.filter (·.byCall) = g.marks.filter (·.byCall))
@@ -1006,9 +1013,15 @@ theorem OwnRel.relOpen {tid : Nat} {hf : Nat → Nat} {W : List Nat} {a : Nat} {
     RelOpen tid a (s.g.callW W s₁.g) s₁ := by
   have hsc := h.staleCheck_count
   have hid := h.idle.2
+  have hsh : ∃ o, s₁.g.V.heap a = some o ∧ isUnshared o.1.rc = false := by
+    obtain ⟨o, obj, obs, lo, hi⟩ := h.check_range
+    rw [h.check_eq]
+    exact ⟨o, obj, isUnshared_eq_false_iff.mpr
+      ⟨by have : Layout.rcStuckSt < Layout.rcStickyDrop := by decide
+          omega, by omega⟩⟩
   cases h with
   | check bound free _ _ _ _ _ _ _ _ _ _ _ dels _ _ marks pend =>
-  refine ⟨fun b => ?_, fun b => ?_, fun b => ?_, fun b => ?_, ?_, hW, bound⟩
+  refine ⟨fun b => ?_, fun b => ?_, fun b => ?_, fun b => ?_, ?_, hW, bound, hsh⟩
   · rw [pend, List.count_cons, List.count_eq_zero.mpr (ClosedEntry.not_rel free)]
     by_cases hb : b = a
     · subst hb; simp
@@ -1032,10 +1045,12 @@ theorem OwnRel.relOpen {tid : Nat} {hf : Nat → Nat} {W : List Nat} {a : Nat} {
 
 /-- **Another thread's step keeps the opening facts**: it leaves the
 call's releases (`RelFrame`), increment checks (`OtherStepT.callChecks`)
-and markings (`OtherStepT.callMarks`) alone. -/
+and markings (`OtherStepT.callMarks`) alone, and keeps the record's
+target shared under the discipline (`OtherStepT.shared_rel`). -/
 theorem RelOpen.env {Ψ : RetPolicy} {Q P : Nat → Prop} {tid a : Nat} {hf c p : Nat → Nat}
     {W : List Nat} {s s₁ : RunState} (hR : RelOpen tid a W s)
-    (h : OtherStepT A Ψ Q P tid (· ∈ W) hf c p s s₁) (hfr : RelFrame tid s s₁) :
+    (h : OtherStepT A Ψ Q P tid (· ∈ W) hf c p s s₁) (hfr : RelFrame tid s s₁)
+    (hd : DisciplineS Q P hf W s) :
     RelOpen tid a (s₁.g.keepW W) s₁ where
   recs b := (hfr b).1.trans (hR.recs b)
   noDel b := (hfr b).2.1.trans (hR.noDel b)
@@ -1044,6 +1059,8 @@ theorem RelOpen.env {Ψ : RetPolicy} {Q P : Nat → Prop} {tid a : Nat} {hf c p 
   idle := GState.callIdle_of_callMarks h.callMarks hR.idle
   idx := by rw [hR.idx]; simp [GState.keepW]
   bound := hR.bound
+  shared := h.shared_rel hd (List.count_pos_iff.mp (by
+    rw [(hfr a).1, hR.recs a]; simp)) hR.shared
 
 /-- **The split start opens the deletion's structure** at `del a 0`, the
 run's remaining reach shared supplied (`runShared₁`) and the discipline
@@ -1497,8 +1514,12 @@ def OwnLayOb (A : AddrProfile) (hf : Nat → Nat) (E E' : List Nat) (s s₁ : Ru
   (∀ d ∈ E', CallExcl s₁ d)
 
 /-- **The phase's facts at a cut** (not trusted): at `idle`, none; at an
-open release on `a`, the opening facts (`RelOpen`: exactly these, which
-`OpenCert.relOpen` derives from the opening certificate); during the
+open release on `a`, the opening facts (`RelOpen`: the call's one
+release record, on `a`, no deletion run, marking or increment check of
+the call's, no marking of the call's, the writer index empty, the
+thread below `threadBound`, all of which `OpenCert.relOpen` derives from
+the opening certificate, and the record's target shared, which
+`SeqR.open_shared` gives at the certificate's end); during the
 call's deletion of `a` at run `i`, the deletion's invariant
 (`DelPhaseInv`), the call's open child record well formed (`RecordOKAt`),
 the run's remaining reach public (`RunPublic`), and the bytes its steps
@@ -1514,7 +1535,13 @@ def PhaseFacts (Q P : Nat → Prop) (tid : Nat) (hf : Nat → Nat) (W : List Nat
 deletion** (not trusted): the discipline at the writer index, the layout
 but for the exempt arrays `E` (`RunState.LaidE`), each held by the call
 exclusively (`CallExcl`), the tokens, and the phase's facts
-(`PhaseFacts`). -/
+(`PhaseFacts`). At an open release these are the opening facts
+(`RelOpen`), not the opening certificate: the call's one release record,
+on `a`; no deletion run, marking or increment check of the call's; no
+marking of the call's in flight (`GState.CallIdle`); the writer index
+empty; the thread below `threadBound`; and the record's target shared.
+The entry lemma (`PhaseCut.of_open`) derives all but the last from the
+certificate (`OpenCert.relOpen`), the last from `SeqR.open_shared`. -/
 def PhaseCut (A : AddrProfile) (Q P : Nat → Prop) (tid : Nat) (hf : Nat → Nat) (E W : List Nat)
     (φ : PhaseRD) (s : RunState) : Prop :=
   DisciplineS Q P hf W s ∧ s.LaidE A hf E ∧ (∀ d ∈ E, CallExcl s d) ∧ s.g.TokensOK ∧
@@ -1651,7 +1678,7 @@ theorem PhaseCut.env {E W : List Nat} {φ φ₁ : PhaseRD} {c p : Nat → Nat} {
   rcases frame with ⟨ψ, ψ₁, rfl, rfl, rfl, hfr⟩ | ⟨e, a, i, i₁, rfl, rfl, hfr, he, hc⟩
   · cases ψ₁ with
     | idle => trivial
-    | rel a rcT t => exact RelOpen.env hF step hfr
+    | rel a rcT t => exact RelOpen.env hF step hfr hd
   · obtain ⟨hinv, hok, r, hr, hpub, hB⟩ := hF
     have hsh := hinv.1
     have hW := hsh.idx
@@ -1742,12 +1769,15 @@ theorem SeqRD.phase_cut_nil {W : List Nat} {φ φₑ : PhaseRD} {s : RunState}
     (fun _ _ _ _ _ _ => rfl) hcut
 
 /-- **The cut invariant at the opening of a release** from the opening
-certificate (`OpenCert.relOpen`). -/
+certificate (`OpenCert.relOpen`), the record's target shared supplied
+(`SeqR.open_shared` gives it from the discipline at the certificate's
+entry). -/
 theorem PhaseCut.of_open {E W : List Nat} {s : RunState} {a : Nat} {rcT : Int} {t : Bool}
     (hd : DisciplineS Q P hf W s) (hV : s.LaidE A hf E) (hx : ∀ d ∈ E, CallExcl s d)
-    (ht : s.g.TokensOK) (hO : OpenCert A Ψ Q₀ Q P tid hf W s (.rel a rcT t)) :
+    (ht : s.g.TokensOK) (hO : OpenCert A Ψ Q₀ Q P tid hf W s (.rel a rcT t))
+    (hsh : ∃ o, s.g.V.heap a = some o ∧ isUnshared o.1.rc = false) :
     PhaseCut A Q P tid hf E W (.base (.rel a rcT t)) s :=
-  ⟨hd, hV, hx, ht, hO.relOpen⟩
+  ⟨hd, hV, hx, ht, hO.relOpen hsh⟩
 
 /-- **The cut invariant at `idle`**: the discipline, the layout, exempt
 arrays and tokens. -/
@@ -1779,22 +1809,34 @@ def DropScope (H : LeanHeap) (a : Nat) : Prop :=
   (∀ c o, DropExhausts H a c → H c = some o → ∀ size fs, o.2 ≠ .sealed .task size fs)
 
 /-- **The drop's domain at an open release, from the cut** (not trusted):
-at the call's open release of a shared `a`, the drop of the record's
-reference (`own := single a`) is in its domain over the global invariant
+at the call's open release of `a`, the drop of the record's reference
+(`own := single a`) is in its domain over the global invariant
 (`DropPreGlobal`), given allocator backing (`HeapBacked`) and the drop's
-scope (`DropScope`). The record's reference returned to the call keeps
-the discipline (`DisciplineS.unpark`), the index empty (`RelOpen.idx`);
+scope (`DropScope`). The cut carries the record's target shared
+(`RelOpen.shared`): the check opens a record only in the split band, at
+a negative count, and other threads' steps keep it shared, so a
+single-threaded root is no case of this lemma. The single-threaded last
+drop at `1` is the call's own whole drop of a reference it holds, whose
+domain is `DisciplineP.dropPreGlobal`'s; the record's own final landing,
+at `-1`, is `OwnRel.final`. The tests reach it at `-1` only
+(`tests/LeanObjectModelTests/DelPhase.lean`, on the interleaved deletion's
+run): the fixtures with a record in the band above
+`LEAN_RC_STICKY_DROP` (`tests/LeanObjectModelTests/OwnRel.lean`) give
+their bytes only the count word, not a layout, so no cut invariant holds
+at them. The record's reference returned to the call
+keeps the discipline (`DisciplineS.unpark`), the index empty
+(`RelOpen.idx`);
 what owning edges reach from `a` is shared, off the deletion list and
 unmarked (`DisciplineS.reach_shared`, the record's `pendPublic`), so
 visible and no exempt array, which the call holds at `1`
 (`DisciplineP.dropPreGlobal_laidOff`). -/
 theorem PhaseCut.release_dropPreGlobal {E W : List Nat} {s : RunState} {a : Nat} {rcT : Int}
-    {t : Bool} {o : Obj} (cut : PhaseCut A Q P tid hf E W (.base (.rel a rcT t)) s)
-    (hB : HeapBacked s) (ho : s.g.V.heap a = some o) (hsh : isUnshared o.1.rc = false)
-    (scope : DropScope s.g.V.heap a) :
+    {t : Bool} (cut : PhaseCut A Q P tid hf E W (.base (.rel a rcT t)) s)
+    (hB : HeapBacked s) (scope : DropScope s.g.V.heap a) :
     DropPreGlobal A s.g.held (single a) s.g.L s.g.D a s.g.V s.g.rd := by
   obtain ⟨hd, hV, hx, -, hR⟩ := cut
   have hR : RelOpen tid a W s := hR
+  obtain ⟨o, ho, hsh⟩ := hR.shared
   have hW := hR.idx
   subst hW
   have hrec : .release tid a ∈ s.g.pend :=
@@ -1844,29 +1886,27 @@ most `2 ^ 48`** (`PhaseCut.release_dropPreGlobal`, packability from the
 cut, `PhaseCut.exhausts_packable`): what remains is that the drop can
 exhaust no task. -/
 theorem PhaseCut.release_dropPreGlobal_top {E W : List Nat} {s : RunState} {a : Nat} {rcT : Int}
-    {t : Bool} {o : Obj} (cut : PhaseCut A Q P tid hf E W (.base (.rel a rcT t)) s)
-    (hA : A.top ≤ 2 ^ 48) (hB : HeapBacked s) (ho : s.g.V.heap a = some o)
-    (hsh : isUnshared o.1.rc = false)
+    {t : Bool} (cut : PhaseCut A Q P tid hf E W (.base (.rel a rcT t)) s)
+    (hA : A.top ≤ 2 ^ 48) (hB : HeapBacked s)
     (htask : ∀ c o, DropExhausts s.g.V.heap a c → s.g.V.heap c = some o →
       ∀ size fs, o.2 ≠ .sealed .task size fs) :
     DropPreGlobal A s.g.held (single a) s.g.L s.g.D a s.g.V s.g.rd :=
-  cut.release_dropPreGlobal hB ho hsh ⟨cut.exhausts_packable hA, htask⟩
+  cut.release_dropPreGlobal hB ⟨cut.exhausts_packable hA, htask⟩
 
 /-- **The drop's domain at an open release reached along a run**
 (`PhaseCut.release_dropPreGlobal`, allocator backing at the cut from
 `SeqRD.heapBacked_cut`: backing at the run's start, and the other
 threads' edges keeping it). -/
 theorem SeqRD.release_dropPreGlobal {W E Wₘ : List Nat} {φ φₑ : PhaseRD} {s : RunState}
-    {tr₁ tr₂ : List RunStep} {a : Nat} {rcT : Int} {t : Bool} {o : Obj}
+    {tr₁ tr₂ : List RunStep} {a : Nat} {rcT : Int} {t : Bool}
     (h : SeqRD A Ψ Q₀ Q P tid hf W φ s (tr₁ ++ tr₂) φₑ) (hB : HeapBacked s)
     (hk : ∀ (pre post : List RunStep) (c p : Nat → Nat) (u₁ : RunState),
       tr₁ ++ tr₂ = pre ++ ⟨false, c, p, u₁⟩ :: post → (RunStep.last s pre).g.BackingKept u₁.g)
     (cut : PhaseCut A Q P tid hf E Wₘ (.base (.rel a rcT t)) (RunStep.last s tr₁))
-    (ho : (RunStep.last s tr₁).g.V.heap a = some o) (hsh : isUnshared o.1.rc = false)
     (scope : DropScope (RunStep.last s tr₁).g.V.heap a) :
     DropPreGlobal A (RunStep.last s tr₁).g.held (single a) (RunStep.last s tr₁).g.L
       (RunStep.last s tr₁).g.D a (RunStep.last s tr₁).g.V (RunStep.last s tr₁).g.rd :=
-  cut.release_dropPreGlobal (SeqRD.heapBacked_cut h hB hk) ho hsh scope
+  cut.release_dropPreGlobal (SeqRD.heapBacked_cut h hB hk) scope
 
 end Cut
 
