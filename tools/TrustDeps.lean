@@ -168,7 +168,8 @@ def run (also : List String) : MetaM Unit := do
     for u in used.toList.toArray.qsort Name.lt do
       if u != n then IO.println s!"R\t{n}\t{u}"
 
-def main (args : List String) : IO UInt32 := do
+/-- `unsafe` for `enableInitializersExecution`, which runs the imported modules' initializers. -/
+unsafe def main (args : List String) : IO UInt32 := do
   -- `--also M` counts the module `M` (at `probe/M.lean`) as the package's: the self-test's probe
   let (also, rest) := match args with
     | "--also" :: m :: rest => ([m], rest)
@@ -176,7 +177,9 @@ def main (args : List String) : IO UInt32 := do
   if rest.isEmpty then IO.eprintln "usage: TrustDeps [--also Module] Module..."; return 2
   let mods := rest.toArray.map String.toName
   initSearchPath (← findSysroot)
-  let env ← importModules (mods.map fun m => { module := m }) {}
+  -- the matcher and instance tables are environment extensions, filled only when loaded
+  enableInitializersExecution
+  let env ← importModules (mods.map fun m => { module := m }) {} (loadExts := true)
   let ctx : Core.Context := { fileName := "<TrustDeps>", fileMap := default, maxHeartbeats := 0 }
   match ← ((run also).run' {} |>.run' ctx { env }).toBaseIO with
   | .ok () => return 0
