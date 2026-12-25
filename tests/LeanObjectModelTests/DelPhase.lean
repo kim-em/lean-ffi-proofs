@@ -50,6 +50,13 @@ the child `0xC0`, then another thread's drop of the child.
   allocator backing kept along the other thread's edges
   (`DelPhaseEntry.keptE`), packability from the cut `SeqRD.phase` reaches
   there (`DelPhaseEntry.cutE₃`).
+- **Packability where the drop exhausts a child** (`DelPhaseExhaust`):
+  at an open release of a root at `-1` whose one field is a child at `-1`
+  with no other reference (`cutK`), `PhaseCut.release_dropPreGlobal_top`
+  gives the drop's domain (`preK`), and the drop exhausts the child
+  (`exhChild`), so the domain's packability is used at a non-root
+  object (`packChild`). In `pre₀` and `DelPhaseEntry.preE` the drop
+  exhausts no object but the root.
 - **Counterparts, where the facts do work**: the opening facts fail at
   the same cut (`no_relOpen_p₅`: the record is consumed), so no cut
   invariant holds there at the open release's phase (`no_cut_rel_p₅`);
@@ -758,3 +765,139 @@ theorem preE {rd : ByteReader} (hV : V₀.WF A rd) :
 example : ∃ rd, V₀.WF A rd := wf₀
 
 end LeanObjectModelTests.DelPhaseEntry
+
+/-! ## The drop's domain at an exhausted child: packability used -/
+
+namespace LeanObjectModelTests.DelPhaseExhaust
+
+open LeanObjectModel
+open LeanObjectModelTests.GlobalInv (heldOf mem_of_lookup globalCount_of_check)
+open LeanObjectModelTests.RelySteps (box)
+
+private abbrev A : AddrProfile := .aarch64_va48
+
+/-- The call's thread. -/
+abbrev tid : Nat := 7
+
+/-- The root, multi-threaded at `-1`, its one field the child; the child,
+multi-threaded at `-1`, its one reference the root's field. -/
+def root : Obj := (⟨-1, 16, 1, 0⟩, .ctor [0x80] [])
+def lK : List (Nat × Obj) := [(0x40, root), (0x80, box (-1))]
+def VK : AllocView := ⟨.ofList lK, [], [(0x40, 16), (0x80, 16)]⟩
+
+theorem wfK : ∃ rd, VK.WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := lK) (by decide) (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [VK], by decide, fun b hb => ?_, hW⟩
+  have key : ∀ b ∈ VK.blocks, ((LeanHeap.ofList lK b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ lK, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList lK b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [VK] at hq
+
+/-- The call's open release of the root: its one reference, the threads'
+only one, parked in the record. -/
+def sK (rd : ByteReader) : RunState :=
+  ⟨⟨VK, rd, heldOf [(0x40, 1)], [], [], [], [], [], [], [.release tid 0x40]⟩, fun _ => 0,
+    fun _ => False, fun _ => False⟩
+
+theorem committedK (rd : ByteReader) (q : Nat) :
+    (sK rd).mine q + (fun _ => 0) q + (sK rd).g.markHeld q + (sK rd).g.pendHeld q +
+      (sK rd).g.L.count (.incPending q) ≤ (sK rd).g.held q := by
+  rw [GState.markHeld_nil rfl]
+  show 0 + 0 + 0 + (single 0x40 q + 0) + 0 ≤ heldOf [(0x40, 1)] q
+  by_cases h : q = 0x40
+  · subst h; decide
+  · simp [single, h]
+
+/-- **The discipline at the open release.** -/
+theorem discK (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (sK rd) where
+  inv := ⟨show GlobalCount VK.heap (heldOf [(0x40, 1)]) [] [] from globalCount_of_check (by decide),
+    fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun _ => Nat.zero_le _
+  committed := committedK rd
+  pendWF := ⟨fun a => by simp [sK, GState.pendAcq, PendingOp.acquires],
+    fun op h => by
+      simp only [sK, List.mem_singleton] at h; subst h; show tid < threadBound; decide,
+    List.nodup_cons.2 ⟨List.not_mem_nil, List.nodup_nil⟩, fun _ h => (nomatch h), fun _ h => nomatch h⟩
+  pendPublic := GState.pendPublic_of_marks
+  winNotQ _ _ _ _ h := by simp [sK] at h
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList lK
+  threadLocal := (RunState.threadLocal_of_ofList (s := sK fun _ => none) (hf := fun _ => 0) lK).of_eq
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [sK])
+  pendingEdge := .of_noWriters rfl fun _ _ => by simp [sK]
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => h.elim, fun _ h => by rcases h with h | h <;> cases h⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-- **The opening facts** at the call's open release of the root. -/
+theorem relOpenK (rd : ByteReader) : RelOpen tid 0x40 [] (sK rd) where
+  recs b := by
+    by_cases h : b = 0x40
+    · subst h; simp [sK]
+    · simp [sK, h, Ne.symm h]
+  noDel _ := rfl
+  noMark _ := rfl
+  noCheck _ := by simp [sK]
+  idle := GState.callIdle_nil rfl
+  idx := rfl
+  bound := by decide
+  shared := ⟨root, rfl, by decide⟩
+
+/-- **The cut invariant at the open release**, no array exempt. -/
+theorem cutK {rd : ByteReader} (hV : VK.WF A rd) :
+    PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) [] []
+      (.base (.rel 0x40 (-1) false)) (sK rd) :=
+  ⟨DisciplineS.iff_nil.mpr (discK rd), RunState.LaidE.nil_iff.mpr (RunState.Laid.of_laid hV.laid),
+    (fun _ h => nomatch h), ⟨List.nodup_nil, by simp [sK], by simp [sK], by simp [sK, VK]⟩,
+    relOpenK rd⟩
+
+/-- Both objects are allocator-backed and neither is a task. -/
+theorem objK {c : Nat} {o : Obj} (h : VK.heap c = some o) :
+    AllocBacked VK c o ∧ ∀ size fs, o.2 ≠ .sealed .task size fs := by
+  have hm := mem_of_lookup h
+  simp only [lK, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm
+  rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨⟨16, by decide⟩, fun _ _ h => nomatch h⟩
+
+/-- **The drop's domain at the call's open release of the root**
+(`PhaseCut.release_dropPreGlobal_top`, packability from the cut). -/
+theorem preK {rd : ByteReader} (hV : VK.WF A rd) :
+    DropPreGlobal A (heldOf [(0x40, 1)]) (single 0x40) [] [] 0x40 VK rd :=
+  (cutK hV).release_dropPreGlobal_top (by decide) (fun _ _ _ h => (objK h).1)
+    (fun _ _ _ h => (objK h).2)
+
+/-- The root's count the drop exhausts. -/
+theorem exhRoot : DropExhausts VK.heap 0x40 0x40 :=
+  .mk (o := root) (n := 1) [] rfl (by decide) List.nodup_nil (fun _ h => nomatch h) (by decide)
+
+/-- **The child's count the drop exhausts**: its one reference is the
+root's field. -/
+theorem exhChild : DropExhausts VK.heap 0x40 0x80 :=
+  .mk (o := box (-1)) (n := 1) [0x40] rfl (by decide) (List.nodup_cons.2 ⟨List.not_mem_nil, List.nodup_nil⟩)
+    (fun b hb => by simp only [List.mem_singleton] at hb; subst hb; exact exhRoot) (by decide)
+
+/-- **The exhausted child is packable**, from the drop's domain
+(`DropFrees`), packability derived from the cut
+(`PhaseCut.exhausts_packable`). -/
+theorem packChild {rd : ByteReader} (hV : VK.WF A rd) : Packable 0x80 :=
+  ((preK hV).2.2.2.2.2 0x80 exhChild (box (-1)) rfl).2.2.1 (by decide)
+
+end LeanObjectModelTests.DelPhaseExhaust

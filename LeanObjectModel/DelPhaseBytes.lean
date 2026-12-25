@@ -10,16 +10,20 @@ public import LeanObjectModel.SeqWF
 /-!
 # The bytes the call's run reads (DEL-INTERLEAVED-PHASE)
 
-What the call's own deletion steps read of its run (`RunBytes`): the
-active object's bytes from its cursor on, each queued object's from its
-first slot with its top two header bytes readable, and the worklist's
-links. They are kept across every edge of the call's deletion.
+What the call's own deletion steps read of its run's nodes, as the loop's
+reads are modelled (`RunBytes`, through `DelScanRead` and `DelFreeRead`):
+the active object's bytes from its cursor on, each queued object's from
+its first slot with its top two header bytes readable, and the worklist's
+links. The slots the loop skips (boxed scalars, null optional slots,
+`delSlots`) are not among them, nor a child's count word. They are kept across every edge of the call's deletion.
 
 - **Reads inside the node's storage**: what the loop reads of a node
   (`DelScanRead`, `DelFreeRead`) lies in its extent past its low six
-  header bytes (`NodeBytes.frame`), and a link in its low six bytes, so
-  bytes agreeing over the extent, or a write of the low six bytes alone,
-  keep them.
+  header bytes (`NodeBytes.frame`), and a link in its low six bytes. So
+  bytes agreeing over the extent past the low six keep the node's reads
+  (a write of the low six bytes alone among them), and bytes agreeing
+  over the low six keep its link (`LinkChain.frame`); a write of the low
+  six bytes can replace the link.
 - **Other threads' steps** (`OtherStepT.runBytes`): a node of the run is
   being deleted, held by no thread, so of the step's access classes
   (`OtherStepT.access`) only a deletion's step may change it
@@ -52,8 +56,9 @@ def LinkChain (rd : ByteReader) : List Nat → Prop
   | [] => True
   | t :: rest => LinkAt rd t (rest.head?.getD 0) ∧ LinkChain rd rest
 
-/-- **The bytes the call's run reads**: the active object's from its cursor; each queued
-object's from its first slot, with its top two header bytes readable; the links. -/
+/-- **The bytes the call's run reads**, as the loop's reads are modelled (`DelScanRead`,
+`DelFreeRead`, so not the slots `delSlots` skips): the active object's from its cursor; each
+queued object's from its first slot, with its top two header bytes readable; the links. -/
 def RunBytes (g : GState) (r : DelRun) : Prop :=
   (∀ a k o, r.active = some (a, k) → g.V.heap a = some o → NodeBytes g.rd a o k) ∧
   (∀ t ∈ r.todo, ∀ o, g.V.heap t = some o →
@@ -449,10 +454,13 @@ theorem OtherStepT.keep_D {X : Nat → Prop} {s s' : RunState} (h : OtherStepT A
     refine ⟨by rw [← e]; exact ho', Classical.byContradiction fun hna => hch (.inr ?_)⟩
     exact ⟨o', by rw [← e]; exact ho', hna⟩
 
-/-- **The bytes the call's run reads are kept by another thread's step**: its nodes are being
-deleted, so only a deletion's step may change them (`OtherStepT.changed_D`), which keeps every
-node it does not free (`DelStep.keep_D`) and frees a run's active node alone, none of the
-run's queued ones (`GState.DelShape.node_unique`). -/
+/-- **The bytes of a run's surviving nodes are kept by another thread's step**: its nodes are
+being deleted, so only a deletion's step may change them (`OtherStepT.changed_D`), which keeps
+every node it does not free (`DelStep.keep_D`) and frees a run's active node alone, none of
+the run's queued ones (`GState.DelShape.node_unique`). Nothing here ties `r` to the call: if
+the step frees `r`'s active node, the result's active part, guarded by the post-state's heap,
+says nothing of it. For the call's run, `PhaseCut.env` has the cursor edit and the post-state's
+discipline, by which the active node survives. -/
 theorem OtherStepT.runBytes {E : List Nat} {s s' : RunState}
     (h : OtherStepT A Ψ Q P tid cw hf c p s s') (hd : DisciplineS Q P hf W s)
     (hlay : s.LaidE A hf E) {i : Nat} {r : DelRun} (hr : s.g.dels[i]? = some r)

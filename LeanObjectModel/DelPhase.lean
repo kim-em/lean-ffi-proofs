@@ -1232,9 +1232,11 @@ theorem EnvE_RDAt.shape {Ψ : RetPolicy} {c p : Nat → Nat} {W : List Nat} {tid
 
 /-! ## The split start's run is public -/
 
-/-- What the call's run has to drop at its start is what owning edges
-reach from its root before the start: the root's slots, none dropped, and
-the owning edges on from them off the deletion list. -/
+/-- What the call's run has to drop at its start is contained in what
+owning edges reach from its root before the start: the root's slots, none
+dropped, and the owning edges on from them off the deletion list. (Not
+conversely: `OwnedReach` has the root itself, which the run does not
+reach.) -/
 theorem OwnDelStart.reach {tid a : Nat} {c p : Nat → Nat} {s s₁ : RunState}
     (h : OwnDelStart A tid a c p s s₁) {x : Nat}
     (hx : RunReach s₁.g ⟨some (a, 0), [], none⟩ x) :
@@ -1371,8 +1373,7 @@ theorem RunReach.back_step {c : Nat → Nat} {g g₁ : GState} (h : DelStep A c 
     exact .step ih hxD' hown'
 
 /-- **What the call's run has to drop after a loop step it had to drop
-before**: a drop moves the cursor past a slot, a check or abort keeps the
-roots, a free leaves the queued objects, a pop makes the head the active
+before**: a drop moves the cursor past a slot, a check keeps the roots, a free leaves the queued objects, a pop makes the head the active
 object from its first slot, and a final drop queues a child whose slots
 are all owning edges off the list: it has no `stale` entry, and as it is
 public no edge writer's `edgeInc` entry (`PendingEdgesWF.edge_le`). The
@@ -1548,7 +1549,9 @@ on `a`; no deletion run or marking with an open release for the call
 the call's in flight (`GState.CallIdle`); the writer index
 empty; the thread below `threadBound`; and the record's target shared.
 The entry lemma (`PhaseCut.of_open`) derives all but the last from the
-certificate (`OpenCert.relOpen`), the last from `SeqR.open_shared`. -/
+certificate (`OpenCert.relOpen`) and takes the last as a premise, which
+`SeqR.open_shared` supplies when the opening stretch is seeded with the
+discipline at the certificate's entry (not the discipline at the cut). -/
 def PhaseCut (A : AddrProfile) (Q P : Nat → Prop) (tid : Nat) (hf : Nat → Nat) (E W : List Nat)
     (φ : PhaseRD) (s : RunState) : Prop :=
   DisciplineS Q P hf W s ∧ s.LaidE A hf E ∧ (∀ d ∈ E, CallExcl s d) ∧ s.g.TokensOK ∧
@@ -1900,8 +1903,9 @@ theorem PhaseCut.exhausts_packable {E W : List Nat} {φ : PhaseRD} {s : RunState
 
 /-- **The drop's domain at an open release, at a profile whose top is at
 most `2 ^ 48`** (`PhaseCut.release_dropPreGlobal`, packability from the
-cut, `PhaseCut.exhausts_packable`): what remains is that the drop can
-exhaust no task. -/
+cut, `PhaseCut.exhausts_packable`): the address bound discharges
+packability only; backing at what the drop can exhaust (`hback`) and that
+it exhausts no task (`htask`) remain premises. -/
 theorem PhaseCut.release_dropPreGlobal_top {E W : List Nat} {s : RunState} {a : Nat} {rcT : Int}
     {t : Bool} (cut : PhaseCut A Q P tid hf E W (.base (.rel a rcT t)) s)
     (hA : A.top ≤ 2 ^ 48)
@@ -1915,7 +1919,8 @@ theorem PhaseCut.release_dropPreGlobal_top {E W : List Nat} {s : RunState} {a : 
 `SeqRD` run ending at an open release, the cut invariant at its end from
 its first cut (`SeqRD.phase`, with its premises), allocator backing from
 the run (`SeqRD.heapBacked`: backing at the run's start, and the other
-threads' edges keeping it), then `PhaseCut.release_dropPreGlobal_backed`.
+threads' edges keeping it), then `PhaseCut.release_dropPreGlobal_backed`,
+which still asks the drop's scope (`DropScope`) at the run's end.
 At a cut inside a longer run, `GRunS.SeqOn.append_iff` gives the prefix. -/
 theorem SeqRD.release_dropPreGlobal {W : List Nat} {φ : PhaseRD} {s : RunState}
     {tr : List RunStep} {a : Nat} {rcT : Int} {t : Bool}

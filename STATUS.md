@@ -4762,8 +4762,10 @@ and its exit are on main.
         `DelPhaseBytes.lean`), from an opening cut: at an open release
         the discipline, the layout and the tokens with the opening facts
         (`RelOpen`, which `OpenCert.relOpen` derives from a certified
-        opening, the record's target shared from `SeqR.open_shared`:
-        `PhaseCut.of_open`), at `idle` the first three
+        opening, the record's target shared a premise of
+        `PhaseCut.of_open`, which `SeqR.open_shared` supplies when the
+        opening stretch is seeded with the discipline at the
+        certificate's entry), at `idle` the first three
         (`PhaseCut.of_idle`). At each cut: the discipline and the ledger
         bound (`DisciplineS`, `GState.LedgerWF`), the layout but for
         arrays the call holds exclusively (`RunState.LaidE`, `CallExcl`),
@@ -4773,9 +4775,10 @@ and its exit are on main.
         split start), the run's remaining owning reach shared, unmarked
         and unreserved (`RunPublic`, so `finalMT`'s unmarkedness at
         every push), and the bytes the run's steps read of its nodes
-        (`RunBytes`: the active node's from its cursor, the queued
-        nodes' and their links; a child's count word is not among
-        them), which the split start lays from the layout, so an opening at a
+        as the loop's reads are modelled (`RunBytes`: the active node's
+        from its cursor, the queued nodes' and their links; not the
+        slots the loop skips, `delSlots`, nor a child's count word),
+        which the split start lays from the layout, so an opening at a
         release owes no separate byte premise; an entry mid-deletion asks
         `RunBytes` with the rest of the cut. Each base edge of the call's
         owes its layout obligations (`OwnLayOb`), a premise by trace
