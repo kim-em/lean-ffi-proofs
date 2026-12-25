@@ -30,8 +30,10 @@ one labelled step at a time:
 - `SeqRD`, the spine at these edges.
 Proved here: the embedding into `DelStep`, and its converse for `scanLive`
 (`DelStepAt.of_scanLive`, `of_scanLive_band`, `of_scanLive_open`) and for
-`scanFinal` (`of_scanFinal`, `of_scanFinal_band`, `of_scanFinal_open`), the
-in-band splits given a thread below `threadBound` not releasing; that, given the
+`scanFinal` with no record open (`of_scanFinal`, `of_scanFinal_band`) or
+with its record open at -1 (`of_scanFinal_open`), the two band lemmas
+splitting into two steps, a composition, given a thread below `threadBound`
+not releasing; that, given the
 atomic landing's `Deletion`, an open record of the call's own-only run
 excludes the merged `scanAbort`, `free` and `pop` (`OwnDelRunOnly.recordOpen`);
 that the current read policy
@@ -165,7 +167,7 @@ is `commit`'s (its update is the same add, and `CountWordAt` gives
 With no record open, every `scanLive` pair is labelled off the band
 (`DelStepAt.of_scanLive`) and, given a thread below `threadBound` not
 releasing, splits in band (`DelStepAt.of_scanLive_band`); every `scanFinal`
-pair is `finalST` at 1 (`DelStepAt.of_scanFinal`) and, given such a thread,
+pair at 1 is `finalST` (`DelStepAt.of_scanFinal`) and, given such a thread,
 splits at -1 into `check` then `finalMT` (`DelStepAt.of_scanFinal_band`).
 The read: `skip` and `check` read the child's count through `DelChildObs`,
 which equates the observed count with the current one by construction.
@@ -589,7 +591,9 @@ at `tid` (the record opened, the test at -1) then the `finalMT` (the add
 returning -1, the child pushed, the record closed), with no own step
 between them; the two steps end at the merged step's post-state. As for
 `DelStepAt.of_scanLive_band`, it is a composition, not an atomic step, and
-the split is conditional on such a thread. -/
+the split is conditional on such a thread; at the call's run, at a cut where
+the phase shape holds, `DelPhaseShape.fresh` gives the call's own (that shape
+is not shown along `SeqRD` runs). -/
 theorem DelStepAt.of_scanFinal_band {s s' : GState} {i a k w : Nat} {r : DelRun} {o ow : Obj}
     {tid : Nat} (htid : tid < threadBound) (hfr : tid ∉ s.releasers)
     (hr : s.dels[i]? = some r) (ha : r.active = some (a, k)) (hrel : r.rel = none)
