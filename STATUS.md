@@ -1905,7 +1905,9 @@ and its exit are on main.
     its count word's aligned address (`ObjAddrOK.aligned`), the old
     statements kept as their corollaries, and `MarkSegmentP.ret` and
     `MarkFailSegmentP.permitted` use them, the latter's own scalar
-    premise kept unused), and a ref exchange
+    premise kept unused; MARKFAIL-PERMIT-LAID (A3), open: its form
+    without that premise, exit: that form proved, the current statement
+    its corollary), and a ref exchange
     (`RefSwapEffect`: since OWN-TAKEPUT, a swap, set, take or put on
     either path; on the atomic path lifted as the call's own
     `OwnStepM.refx` step under `RefSwapOK`, `RefSwapEffect.ownStepPut`, a
