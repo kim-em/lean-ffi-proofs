@@ -128,6 +128,7 @@ public import LeanObjectModel.OwnRelDisc
 public import LeanObjectModel.SeqR
 public import LeanObjectModel.OwnDel
 public import LeanObjectModel.OwnDelPerm
+public import LeanObjectModel.DelRecord
 public import LeanObjectModel.ActorWitness
 public import LeanObjectModel.EpisodeReplay
 public import LeanObjectModel.TempRunOn

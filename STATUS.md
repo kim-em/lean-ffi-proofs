@@ -4666,29 +4666,57 @@ and its exit are on main.
       default, as PLAN.md has milestone 5 model tasks; or a scope statement
       tied to PLAN.md's rule that tasks are contracted only when already
       completed.
-    - DEL-RECORD-INV (Interference): an open child release of a deletion
-      run at an unfinished slot, the child allocated, its count in
+    - DEL-RECORD-INV (A3): an open child release of a deletion run at
+      an unfinished slot, the child allocated, its count in
       `(LEAN_RC_STUCK_ST, 0)`, so that the merged `scanAbort`, and `free`
       and `pop` with the release open, have no instance. Along the call's
       own-only run this is proved at the call's run, given the atomic
-      landing's `Deletion` (`OwnDelRunOnly.recordOpen`). Other threads'
-      steps move the child's count out of the band that run's invariant
-      carries (`DelRunInv.relOpen`), to `LEAN_RC_STICKY_DROP` and below.
-      Open question: with other threads' steps interleaved, does
-      `scanAbort`'s premise, or `free`'s or `pop`'s state with the release
-      open, become reachable? The runtime never aborts: if such a state is
-      reachable, the runtime's add there (or a use after free) is at a
-      state no labelled arm admits, and DEL-INTERLEAVED must cover it.
-      `DelStep`'s docstring (`LeanObjectModel/RelySteps.lean`) sketches
-      why `scanAbort`'s is not (the slot's reference held, `Headroom`);
-      `free`'s and `pop`'s are not addressed there. Exit: that
-      question answered, with the invariant over interleaved runs or the
-      reachable path modelled, and the tests' docstrings citing it.
+      landing's `Deletion` (`OwnDelRunOnly.recordOpen`). Answered, no:
+      at the end of a `SeqRD` run, other threads' steps included, in the
+      call's deletion `del a i`, the call's run at `i` satisfies
+      `RecordOKAt` (an open release is the call's thread's, its child at
+      the active slot, the child's count in `(LEAN_RC_STUCK_ST, 0)`,
+      `GState.MtBand`), with the global invariant and the deletions'
+      shape (`SeqRD.recordJ`, `LeanObjectModel/DelRecord.lean`), given
+      two premises: the same at the run's first cut (nothing at a
+      release phase, `SeqRD.recordJ_base`), and the global invariant and
+      the deletions' shape at every cut of the run from which an
+      `OwnDelStart` can leave, taken or not (there `DisciplineS`' facts,
+      not shown along `SeqRD`; DEL-INTERLEAVED).
+      Other threads' steps keep the band: a shared count stays shared,
+      so above `LEAN_RC_STUCK_ST` (`EnvStepP.shared_fwd`), and a
+      negative one with a release in flight stays negative
+      (`EnvStepP.neg_rec`); the one step that could clear it, a
+      persistent marking, is blocked by the open release, which is in
+      flight against `lean_mark_persistent`'s quiescence premise
+      (`DelRun.blocksPersistent`, `RecordOKAt.notMarked`). So
+      `scanAbort`'s premise (`RecordOKAt.noAbort`), `free`
+      (`RecordOKAt.noFreeOpen`) and `pop` (`RecordOKAt.noPopOpen`) with
+      the release open are not reached at the call's run at the end of
+      such a run. The frozen no-write retest's pre-state is reached in
+      the merged fixture (`incEnv`, `retest`,
+      `tests/LeanObjectModelTests/OwnDelMatrix.lean`), but the merged
+      step there has no label (`no_retest`), so it is no edge of the
+      call's `SeqRD` loop. The band rests on the check's read being
+      current (RELAXRF-DROP). Tests:
+      `tests/LeanObjectModelTests/DelRecord.lean`: `RecordOKAt` at the
+      end of a `SeqRD` prefix whose last step is another thread's drop
+      of the child after the call's check, the record still open, and
+      the open release blocking a marking of the child there; and at the
+      end of `SeqRD` prefixes through each half of another thread's
+      increment of the child split at its relaxed test (its passed test,
+      `PendStepX.staleCheck`, then its add's landing, `CheckedLand`),
+      with a further prefix taking the call's commit after the landing;
+      in review.
     - GETWIN-2 (SC): the call's own get through `lean_st_ref_get`'s
       exchange window (a shared ref, or a stuck unshared one), whose
       increment is checked inside the window.
     - RELAXRF-DROP (Interference): the drop tests at a stale relaxed
-      read; pending Kim's ruling.
+      read; pending Kim's ruling. Whichever way Kim rules 53,
+      `RecordOKAt`'s band preservation (`SeqRD.recordJ`,
+      `LeanObjectModel/DelRecord.lean`) must be revisited, because a
+      stale in-band read could open a record on a count that is actually
+      outside the band.
     - OP3-LIFT (Interference): the merged lift and run theorems over
       the split runs (`GRunS`), with a `Laid` form exempting the call's
       own writers' destinations; uses IRUN-BUILD's planned lift.

@@ -126,6 +126,7 @@ import LeanObjectModelTests.OwnDel
 import LeanObjectModelTests.OwnDelMatrix
 import LeanObjectModelTests.OwnDelRun
 import LeanObjectModelTests.OwnDelSeq
+import LeanObjectModelTests.DelRecord
 import LeanObjectModelTests.ActorWitness
 import LeanObjectModelTests.EpisodeReplay
 import LeanObjectModelTests.TempRunOn
