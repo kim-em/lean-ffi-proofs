@@ -5371,9 +5371,10 @@ and its exit are on main.
   48 rows of its `ROWS`), checked against the pinned Lean commit
   (`LOM_LEAN4_SRC`), with its self-test. A line of `docs/TRUST.md`
   citing a source by line that is no row the audit reads fails.
-  Citations of mimalloc's sources are listed and counted, not hashed
-  (no mimalloc checkout is pinned); citations of this repository's own
-  files are checked to exist and hold the lines.
+  Citations of mimalloc's sources, in the allocation row only, are
+  listed and counted, not hashed (no mimalloc checkout is pinned);
+  citations of this repository's own files, in the `ActorWitness` row
+  only, are checked to exist and hold the lines.
 
 ## Open items
 

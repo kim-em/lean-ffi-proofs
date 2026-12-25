@@ -50,9 +50,9 @@ closed:
   copy (`lean --print-prefix`): its Lean sources and `lean.h`;
 - the grammars' prefixes are distinct, and each site belongs to one
   grammar (its prefix: `dec.`, `plat.`, `gcd.`, `del.`, `rc.`, or a
-  `ROWS` row's); every `.lean:`, `.c:`, `.cpp:` or `.h:`
-  and a digit (or a space and a digit) in a grammar is in a citation the
-  audit reads, its file the whole name before the `:`, its range ending
+  `ROWS` row's); every `.lean`, `.c`, `.cpp` or `.h` followed within
+  three other characters by a digit, `L` and a digit or `line` and a
+  digit (`LOOSE`) in a grammar is in a citation the audit reads, its file the whole name before the `:`, its range ending
   with no other range syntax after it; every citation is a forward range and
   lies inside a pinned range of that grammar's sites in the file it
   names; and every pinned range is cited with exactly its endpoints at
@@ -209,19 +209,23 @@ CANON = {
     'shell.cpp': ('upstream-git', 'src/util/shell.cpp'),
 }
 # Cited sources outside the Lean repository, by the exact name a citation
-# gives: mimalloc's, at the version Lean v4.38.0-rc1 builds (`Layout` and the
-# allocation row cite it). No checkout of it is pinned, so these citations are
-# listed rather than hashed, and each run counts them. A citation of any other
-# file outside `PATHS` still fails.
+# gives: mimalloc's, at the version Lean v4.38.0-rc1 builds (the allocation
+# row cites it by line). No checkout of it is pinned, so these citations are
+# listed rather than hashed, and each run counts them; only in the rows of
+# `FOREIGN_ROWS` (by `ROWS` prefix): elsewhere, as a citation of any other
+# file outside `PATHS`, they fail.
 FOREIGN = {
     'src/alloc/alloc.c': 'mimalloc v3.6.1',
     'src/alloc/free.c': 'mimalloc v3.6.1',
     'src/alloc/page-queue.c': 'mimalloc v3.6.1',
     'doc/mimalloc-doc.h': 'mimalloc v3.6.1',
 }
+FOREIGN_ROWS = ('alloc',)
 # A citation of this repository's own sources (a path under one of these): not
-# the runtime, so not pinned; its file must exist here and hold the range.
+# the runtime, so not pinned; its file must exist here, inside that directory
+# once resolved, and hold the range. Only in the rows of `INTERNAL_ROWS`.
 INTERNAL = ('LeanObjectModel/', 'tests/')
+INTERNAL_ROWS = ('actor',)
 
 
 def resolve(name):
@@ -263,6 +267,15 @@ TRUST_SEP = re.compile(r'\|(?: *:?-{3,}:? *\|){4}')
 # the same length).
 HIDING = re.compile(r'<[A-Za-z!/?]|-->|\]\(|\]\[')
 CODE_SPAN = re.compile(r'(`+)(?!`).*?(?<!`)\1(?!`)')
+
+
+def hidden(row):
+    """Whether a table row holds HTML or a link outside code spans, each
+    cell read alone (a table's cells are split at `|` before code spans are
+    read, so a backtick in one cell pairs with none in another)."""
+    return any(HIDING.search(CODE_SPAN.sub('', c)) for c in re.split(r'(?<!\\)\|', row))
+
+
 TRUST_OPENER = re.compile(r'^(?:---\s*$|[\s>*+\-\d.)]*(?:```|~~~|<[A-Za-z!/?]))')
 
 
@@ -317,7 +330,7 @@ def trust_row(text, cell):
     if n not in table[2:]:
         return None, f'has its row `{cell}` outside the trusted-definitions table'
     row = lines[n]
-    if HIDING.search(CODE_SPAN.sub('', row)):
+    if hidden(row):
         return None, (f'has its row `{cell}` with HTML or a link, whose text a reader may not see '
                       '(a citation must be visible)')
     if APART.search(row):
@@ -365,6 +378,12 @@ def trust_copy_row(text, copy, part):
     if len(mine) != 1:
         return None, f'has {len(mine)} lines with the copied-relations cells `{copy}` and `{part}`, not one'
     i = next((n for n in range(k + 1, len(lines)) if lines[n].startswith('|')), None)
+    between = [n for n in range(k + 1, i if i is not None else len(lines))
+               if TRUST_OPENER.search(lines[n]) or re.match(r'[\s>]*#', lines[n])
+               or under.fullmatch(lines[n]) and lines[n].strip()]
+    if between:
+        return None, (f'has a fence, HTML or heading line between its `Copied relations` heading and its '
+                      f'table (line {between[0] + 1}), which could hide the table or end the section')
     if i is None or not (i + 1 < len(lines) and lines[i] == COPY_HEADER and TRUST_SEP.fullmatch(lines[i + 1])):
         return None, 'has no four-column copied-relations table after its heading'
     table = []
@@ -376,7 +395,7 @@ def trust_copy_row(text, copy, part):
     if n not in table[2:]:
         return None, f'has its row `{copy}` `{part}` outside the copied-relations table'
     row = lines[n]
-    if HIDING.search(CODE_SPAN.sub('', row)):
+    if hidden(row):
         return None, (f'has its row `{copy}` `{part}` with HTML or a link, whose text a reader may not see '
                       '(a citation must be visible)')
     if APART.search(row):
@@ -967,13 +986,16 @@ SITES = {
 # A citation's file is the whole run of non-delimiter characters before its
 # `:line`, so `Fake-Big/Div.lean:N` names `Fake-Big/Div.lean`, not
 # `Big/Div.lean`; and every `.lean:`, `.c:`, `.cpp:` or `.h:` followed by a
-# digit must lie in a citation (`LOOSE`), else the audit fails; a range runs
+# digit must lie in a citation, as must a source file's name followed, within
+# three other characters, by a digit, an `L` and a digit (a permalink's
+# `#L478`) or `line`/`lines` and a digit (`object.cpp (478-483)`,
+# `` `object.cpp`, line 478 ``) (`LOOSE`), else the audit fails; a range runs
 # to its last digit and is followed by no other range syntax (`-`, an en or em
 # dash, `..`, `:N`, `, N`), so `Div.c:1-2-3` or `Div.c:1..3` is no citation;
 # `Div.c: 3` and `` `Div.c`:3 `` are no citation either, and fail as unread.
 NAMECH = r'[^\s`\'"()\[\]{}<>,;:*]'
 CITE = re.compile(r'(?<!' + NAMECH + r')(' + NAMECH + r'+?\.(?:lean|c|cpp|h)):(\d+)(?:-(\d+))?(?![-\d\u2013\u2014]|\.\.|:\d|,\s*\d)')
-LOOSE = re.compile(r'\.(?:lean|c|cpp|h)`?:\s*\d')
+LOOSE = re.compile(r'\.(?:lean|c|cpp|h)\b`?[^\w\n]{0,3}(?:L|lines?\s*)?\d')
 
 
 # Memoized: the self-test checks the same blobs at each mutation.
@@ -1121,21 +1143,30 @@ def check(root, src, toolchain_lines=toolchain_copy, repo=None):
         for m in CITE.finditer(grammars[k]):
             name, a = m.group(1), int(m.group(2))
             b = int(m.group(3)) if m.group(3) else a
-            if name in FOREIGN:
+            if name in FOREIGN and k in FOREIGN_ROWS:
                 foreign += 1
-                if b < a:
-                    probs.append(f'{f} cites {m.group(0)}, a reversed range')
+                if a < 1 or b < a:
+                    probs.append(f'{f} cites {m.group(0)}, a reversed range or a line 0')
                 continue
-            if name.startswith(INTERNAL):
+            if name.startswith(INTERNAL) and k in INTERNAL_ROWS:
                 internal += 1
+                base = os.path.realpath(repo)
+                full = os.path.realpath(os.path.join(base, name))
+                if not any(os.path.commonpath([full, os.path.join(base, d)]) == os.path.join(base, d)
+                           for d in (i.rstrip('/') for i in INTERNAL)):
+                    probs.append(f'{f} cites {m.group(0)}, a path outside this repository\'s '
+                                 f'{" and ".join(INTERNAL)} once resolved')
+                    continue
                 try:
-                    with open(os.path.join(repo, name)) as h:
-                        nl = len(h.read().split('\n'))
+                    with open(full) as h:
+                        t = h.read()
                 except OSError:
                     probs.append(f'{f} cites {m.group(0)}, a file of this repository that does not exist')
                     continue
-                if b < a or b > nl:
-                    probs.append(f'{f} cites {m.group(0)}, past the end of that file of this repository or reversed')
+                nl = t.count('\n') + (0 if t.endswith('\n') or not t else 1)
+                if a < 1 or b < a or b > nl:
+                    probs.append(f'{f} cites {m.group(0)}, past the end of that file of this repository, '
+                                 'reversed or at a line 0')
                 continue
             path = resolve(name)
             hit = [r for r in mine if r[1] == path and r[2] <= a and b <= r[3]]
@@ -1215,6 +1246,8 @@ def self_test(root):
     bpin = next(l for l in pins0.split('\n') if l.startswith('box.lean_is_scalar '))
     iopin = next(l for l in pins0.split('\n') if ' src/runtime/io.cpp ' in l)
     rcpin = next(l for l in pins0.split('\n') if ' src/Lean/Compiler/LCNF/ExplicitRC.lean ' in l)
+
+    rc_end = len(open(os.path.join(root, 'LeanObjectModel/RC.lean')).read().split('\n'))
 
     def in_row(row, a, b):
         assert a in row, (a, row[:40])
@@ -1439,6 +1472,32 @@ def self_test(root):
          'with HTML or a link'),
         ('a link in the copied row', pins0, in_row(crow, 'lean.h:1047-1052', '[lean.h:1047-1052](x)'),
          'with HTML or a link'),
+        ('a comment hiding the copied-relations table', pins0,
+         {TRUST: trust0.replace(COPY_HEADING + '\n', COPY_HEADING + '\n\n<!--\n', 1)},
+         'between its `Copied relations` heading and its table'),
+        ('a heading between the copied-relations heading and its table', pins0,
+         {TRUST: trust0.replace(COPY_HEADING + '\n', COPY_HEADING + '\n\n#### Other\n', 1)},
+         'between its `Copied relations` heading and its table'),
+        ('a comment after a backtick paired across cells', pins0,
+         in_row(brow, '| lean.h:375-377 |', '` | <!-- x --> lean.h:375-377 ` |'), 'with HTML or a link'),
+        ('a row citation in parentheses', pins0, in_row(brow, 'lean.h:375-377', 'lean.h (375\u2013377)'),
+         'has a citation the audit cannot read'),
+        ('a permalink line in prose', pins0, {TRUST: trust0 + '\nSee object.cpp#L478-L483.\n'},
+         'no row the audit reads'),
+        ('a file and a line word in a row', pins0, in_row(brow, 'lean.h:375-377', '`lean.h`, line 375'),
+         'a citation the audit cannot read'),
+        ('a mimalloc citation in a grammar of no exemption', pins0, gram0 + '\n-- src/alloc/free.c:417-426\n',
+         'cites src/alloc/free.c:417-426, a file of no canonical path'),
+        ("this repository's file cited in a row of no exemption", pins0,
+         in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, LeanObjectModel/RC.lean:80 |'),
+         'cites LeanObjectModel/RC.lean:80, a file of no canonical path'),
+        ("a path leaving this repository's directories", pins0,
+         in_row(wrow, 'LeanObjectModel/RC.lean:80', 'tests/../lakefile.lean:1'), 'once resolved'),
+        ("a line 0 of this repository's file", pins0,
+         in_row(wrow, 'LeanObjectModel/RC.lean:80', 'LeanObjectModel/RC.lean:0'), 'at a line 0'),
+        ("the line after the final newline of this repository's file", pins0,
+         in_row(wrow, 'LeanObjectModel/RC.lean:80', f'LeanObjectModel/RC.lean:{rc_end}'), 'past the end'),
+        ('a mimalloc line 0', pins0, in_row(arow, 'src/alloc/free.c:417-426', 'src/alloc/free.c:0'), 'a line 0'),
     ]
     failed = 0
     for desc, pins, gram, want in mutations:
