@@ -4673,10 +4673,6 @@ and its exit are on main.
       preserving `Headroom` from it; pending Kim's ruling.
     - DEC-RENDER-COLD (Interference): the cold `lean_obj_once` path of
       `Nat.reprFast`'s lazy globals, modelled or ruled out of scope.
-    - GCD-TRACE-NEWTON (SC): a full `GcdTraceOn` trace through a Newton
-      division, `gcd (2 ^ 49151) (2 ^ 24575)`, with `gcdFinOf`
-      discharged by proof and the finish's branch (`.down` or `.up`)
-      not fixed in advance; in design, on GCD-TRACE-WITNESS's helpers.
     - SKIP-LINEARIZE (Interference): the `m_rc` premise's row to state
       that a skipping drop is linearized at its deciding read, its
       runtime reads pinned in the audit; follows OP3-5-DEL.
@@ -5647,8 +5643,16 @@ and its exit are on main.
   a one-limb basecase division (`.small`) and the exit (`trace`), fed to
   `GcdTraceOn.embed_disc` and `GcdTraceOn.holders_charged`, with
   `GcdCharged.holder_pos` at the adoption's cut and, past the loop body,
-  at the readoption's (`holder₃`, `holder₁₈`). No full trace takes a
-  Newton division yet. The grammar tests exercise the finishes only in
+  at the readoption's (`holder₃`, `holder₁₈`). A second is built
+  through a Newton division
+  (`tests/LeanObjectModelTests/GcdNewtonWitness.lean`):
+  `gcd (2 ^ 49151) (2 ^ 24575)`, twenty-nine steps with the estimate's
+  branch (`.down` or `.up`) not fixed in advance, at any scratch
+  capacities and addresses meeting `Place` (`trace`), fed to the same
+  two theorems, with `GcdCharged.holder_pos` at cuts 3 and 22 and, at cut 8
+  inside the division, just after `recip`'s retain, where no pair is live, the charged count exactly four and
+  a log one retain short rejected (`charged₈`, `charged₈_short`). The
+  grammar tests exercise the finishes only in
   part: each label and its mapping to its finish (`.fallback`'s to the
   basecase division), the skeletons' acceptance of `.down` and `.up` and
   rejection of the other choices (`.fallback` among them), and the drop

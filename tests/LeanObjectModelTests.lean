@@ -142,6 +142,7 @@ import LeanObjectModelTests.DecCharged
 import LeanObjectModelTests.GcdProv
 import LeanObjectModelTests.GcdUnshared
 import LeanObjectModelTests.GcdWitness
+import LeanObjectModelTests.GcdNewtonWitness
 import LeanObjectModelTests.SelectedPrefix
 import LeanObjectModelTests.GcdGrammar
 import LeanObjectModelTests.GcdNarrowFull
