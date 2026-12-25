@@ -1153,8 +1153,8 @@ a slot `k` before the end, the child at that slot allocated, its count in
 `(LEAN_RC_STUCK_ST, 0)`. So at the run the merged `scanAbort`
 (which needs the child freed or its count outside that band), and the
 merged `free` (`k` the end) and `pop` (nothing active) with the record
-open, have no instance. Across other threads' steps this is DEL-RECORD-INV
-(open). -/
+open, have no instance on the call's own-only run. Whether other threads'
+steps make them reachable is DEL-RECORD-INV's open question. -/
 theorem DelRunInv.recordOpen {H₀ : LeanHeap} {a : Nat} {g : GState} {Fd : List Nat}
     {r : DelRun} (hI : DelRunInv H₀ a g Fd r) {t w : Nat} (h : r.rel = some (t, w)) :
     ∃ b k ob ow, r.active = some (b, k) ∧ g.V.heap b = some ob ∧ k < (delRefs ob.2).length ∧

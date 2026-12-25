@@ -4667,14 +4667,18 @@ and its exit are on main.
       tied to PLAN.md's rule that tasks are contracted only when already
       completed.
     - DEL-RECORD-INV (Interference): an open child release of a deletion
-      run is at an unfinished slot, the child allocated, its count in
-      `(LEAN_RC_STUCK_ST, 0)`, so the merged `scanAbort`, and `free` and
-      `pop` with the release open, are unreachable. Along the call's
-      own-only run this is proved (`DelRunInv.recordOpen`); other threads'
+      run at an unfinished slot, the child allocated, its count in
+      `(LEAN_RC_STUCK_ST, 0)`, so that the merged `scanAbort`, and `free`
+      and `pop` with the release open, have no instance. Along the call's
+      own-only run this is proved (`DelRunInv.recordOpen`). Other threads'
       steps move the child's count out of the band that run's invariant
       carries (`DelRunInv.relOpen`), to `LEAN_RC_STICKY_DROP` and below.
-      Exit: the invariant over runs interleaved with other threads' steps,
-      and the tests' docstrings citing it.
+      Open question: with other threads' steps interleaved, does
+      `scanAbort`'s premise, or `free`'s or `pop`'s state with the release
+      open, become reachable? If so, `scanAbort` there is a runtime path
+      DEL-INTERLEAVED must cover, not an impossible one. Exit: that
+      question answered, with the invariant over interleaved runs or the
+      reachable path modelled, and the tests' docstrings citing it.
     - GETWIN-2 (SC): the call's own get through `lean_st_ref_get`'s
       exchange window (a shared ref, or a stuck unshared one), whose
       increment is checked inside the window.
