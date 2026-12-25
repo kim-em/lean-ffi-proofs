@@ -31,7 +31,11 @@ the child `0xC0`, then another thread's drop of the child.
   `SeqRD.phase` carries the cut invariant there; the run's bytes
   (`bytes_m₉`) then cover a nonempty worklist: the queued child's bytes
   from its first slot, its top header bytes and its null link
-  (`LinkChain`); its reach is public (`pub_m₉`).
+  (`LinkChain`). Before the add, with the record on the child open, the
+  run's reach, the child at the active slot, is public (`pub_m₈`); with
+  the child queued the run reaches nothing, the queued box having no
+  field, so no fixture here exercises reach through a queued object's
+  field.
 - **The drop's domain at the open release** (`pre₀`): at the run's
   opening cut, `PhaseCut.release_dropPreGlobal` gives the drop of the
   record's reference to the root in its domain (`DropPreGlobal`), every
@@ -381,21 +385,35 @@ def trL (rd : ByteReader) : List RunStep :=
 section RunL
 variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop}
 
-/-- The call's commit, its test of the last child, the other thread's drop
-and the exhausting add (`finalMT`, the child queued), as `SeqRD` steps. -/
-theorem tlFinal {rd : ByteReader} (hV : Va.WF A rd) :
+/-- The call's commit, its test of the last child and the other thread's
+drop of it, then any `SeqRD` run from that cut. -/
+theorem tlDrop {rd : ByteReader} (hV : Va.WF A rd) {tl : List RunStep} {φₑ : PhaseRD}
+    (h : SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.del 0x400 0) (σ (m₈ rd)) tl φₑ) :
     SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.del 0x400 0) (σ (m₅ rd))
-      [stCommit rd, stCheckL rd, stDropL rd, stFinalL rd] (.del 0x400 0) :=
+      (stCommit rd :: stCheckL rd :: stDropL rd :: tl) φₑ :=
   .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (commitS hV) rfl rfl rfl rfl⟩)))
     (fun _ h => by simp [σ, m₅] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₅] at hw)
     (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₅] at hw) <|
   .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (checkL hV) rfl rfl rfl rfl⟩)))
     (fun _ h => by simp [σ, m₆] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₆] at hw)
     (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₆] at hw) <|
-  .env (envDropL hV) (.inr ⟨_, edgeL rd⟩) <|
+  .env (envDropL hV) (.inr ⟨_, edgeL rd⟩) h
+
+/-- Then the exhausting add (`finalMT`, the child queued). -/
+theorem tlFinal {rd : ByteReader} (hV : Va.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.del 0x400 0) (σ (m₅ rd))
+      [stCommit rd, stCheckL rd, stDropL rd, stFinalL rd] (.del 0x400 0) :=
+  tlDrop hV <|
   .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (finalL hV) rfl rfl rfl rfl⟩)))
     (fun _ h => by simp [σ, m₈] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₈] at hw)
     (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₈] at hw) (.done _ _ _)
+
+/-- **The run to the other thread's drop of the last child** (`SeqRD`),
+the record on it open. -/
+theorem runL₈ (rd : ByteReader) (hV : Va.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.base (.rel 0x400 (-1) false)) (σ (m₀ rd))
+      (tr₄ rd ++ [stChk rd, stLand rd, stCommit rd, stCheckL rd, stDropL rd]) (.del 0x400 0) :=
+  ownTo₄ hV (tlChk hV (tlLand hV (tlDrop hV (.done _ _ _))))
 
 /-- **The run on to the exhausting add** (`SeqRD`): from the call's open
 release of `R`, through the split increment and the commit, the test of
@@ -451,12 +469,41 @@ example {rd : ByteReader} (hV : Va.WF A rd) :
   ⟨((bytes_m₉ hV).2.1 0x100 List.mem_cons_self (box (-1)) rfl).1,
     ((bytes_m₉ hV).2.1 0x100 List.mem_cons_self (box (-1)) rfl).2, (bytes_m₉ hV).2.2.1⟩
 
-/-- **The run's reach is public with a child queued** (`RunPublic`). -/
-theorem pub_m₉ {rd : ByteReader} (hV : Va.WF A rd) :
-    RunPublic (m₉ rd) ⟨some (0x400, 4), [0x100], none⟩ := by
-  obtain ⟨-, -, -, -, -, -, r, hr, hpub, -⟩ := cut_m₉ hV
+/-- **The cut invariant before the exhausting add**: the prefix of `runL`
+to the other thread's drop (`SeqRD.phase`). -/
+theorem cut_m₈ {rd : ByteReader} (hV : Va.WF A rd) :
+    PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) []
+      (GRunS.endW [] (σ (m₀ rd)) (tr₄ rd ++ [stChk rd, stLand rd, stCommit rd, stCheckL rd, stDropL rd]))
+      (.del 0x400 0) (σ (m₈ rd)) :=
+  SeqRD.phase (Ψ := []) (Q₀ := fun _ => False) (runL₈ rd hV) (fun _ h => h) (fun _ h => h.elim)
+    (fun _ => [])
+    (fun pre post c p s₁ _ _ e _ => by
+      have e' : trL rd = pre ++ ⟨true, c, p, s₁⟩ :: (post ++ [stFinalL rd]) := by
+        rw [show trL rd = (tr₄ rd ++ [stChk rd, stLand rd, stCommit rd, stCheckL rd, stDropL rd]) ++
+          [stFinalL rd] by simp [trL], e]; simp
+      have h₁ := RunStep.last_mem_cuts (σ (m₀ rd)) pre (⟨true, c, p, s₁⟩ :: (post ++ [stFinalL rd]))
+      rw [← e'] at h₁
+      have h₂ : s₁ ∈ σ (m₀ rd) :: (trL rd).map RunStep.post :=
+        List.mem_cons_of_mem _ (List.mem_map.mpr ⟨⟨true, c, p, s₁⟩, by rw [e']; simp, rfl⟩)
+      exact ob_VM (cuts_trL rd _ h₁) (cuts_trL rd _ h₂).1)
+    (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) (cut₀ hV)
+
+/-- **The run's reach is public with the last child's record open**
+(`RunPublic`), at a cut where the run reaches that child through the
+active slot (the example after). With the child queued (`cut_m₉`) the run
+reaches nothing: the root's slots are done and the queued child, a box,
+has no field; no fixture here queues an object with a field. -/
+theorem pub_m₈ {rd : ByteReader} (hV : Va.WF A rd) :
+    RunPublic (m₈ rd) ⟨some (0x400, 3), [], some (tid, 0x100)⟩ := by
+  obtain ⟨-, -, -, -, -, -, r, hr, hpub, -⟩ := cut_m₈ hV
   cases hr
   exact hpub
+
+/-- The fact is about the run's real reach: the last child, at the active
+slot, is reached, and so public. -/
+example {rd : ByteReader} (hV : Va.WF A rd) :
+    ∃ o, (m₈ rd).V.heap 0x100 = some o ∧ isUnshared o.1.rc = false :=
+  (pub_m₈ hV 0x100 (.slot (o := R (-1)) (j := 3) rfl rfl (Nat.le_refl _) rfl)).1
 
 /-! ## The drop's domain at the open release -/
 

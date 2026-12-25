@@ -103,8 +103,9 @@ theorem RunReach.ownedReach {g : GState} {r : DelRun} {x : Nat} (h : RunReach g 
     exact .edge ih ho (by omega) trivial
 
 /-- **A run's reach, back across a frame**: with every body after as before, the deletion
-list and the `stale` entries kept, and no `edgeInc` entry of a node reached before gained,
-what the run reaches after it reached before. -/
+list and the `stale` entries kept, and no `edgeInc` entry of a node reached before lost
+(removing one can make a non-owning edge owning, so extend the reach after), what the run
+reaches after it reached before. -/
 theorem RunReach.back {g g' : GState} {r : DelRun}
     (hbody : ∀ y o', g'.V.heap y = some o' → ∃ o, g.V.heap y = some o ∧ o'.2 = o.2)
     (hD : g'.D = g.D) (hst : ∀ y z, g'.L.count (.stale y z) = g.L.count (.stale y z))

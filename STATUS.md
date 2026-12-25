@@ -4772,14 +4772,17 @@ and its exit are on main.
         `PhaseCut.recordJ`, and `SeqRD.recordJ_at`'s premise at every
         split start), the run's remaining owning reach shared, unmarked
         and unreserved (`RunPublic`, so `finalMT`'s unmarkedness at
-        every push), and the bytes the run's steps read (`RunBytes`),
-        which the split start lays from the layout, so an opening at a
+        every push), and the bytes the run's steps read of its nodes
+        (`RunBytes`: the active node's from its cursor, the queued
+        nodes' and their links; a child's count word is not among
+        them), which the split start lays from the layout, so an opening at a
         release owes no separate byte premise; an entry mid-deletion asks
         `RunBytes` with the rest of the cut. Each base edge of the call's
         owes its layout obligations (`OwnLayOb`), a premise by trace
         position, and `SeqRD.phase` asks the own steps' `Q₀` within the
         discipline's `Q`, each object of `Q` outside `Q₀` held in the
-        frame `hf`;
+        frame `hf`, and the exempt arrays kept at each of the
+        deletion's own edges and each other thread's edge;
       - allocator backing at every cut on ASSUMED-BACKING's opt-in route
         (`SeqRD.heapBacked_cut`: a `HeapBacked` seed at entry and
         `BackingKept` of each environment edge, the carry over
@@ -4993,11 +4996,14 @@ and its exit are on main.
   IRUN-BUILD-1 states its restarts over `OtherStepPB` and carries the seed.
   The `GRunS.SeqOn` environment, `OtherStepT` (over `EnvStepX`, whose
   `assumed` arm is `EnvStepP.assumed`'s), carries no `BackingKept`, by an
-  intended rely choice: no theorem over it uses `HeapBacked` (the decimal
-  split path's embedding, `DecTraceOn.embed`, carries the discipline, the
-  layout and the tokens only); a result over `SeqOn` that needs backing
-  takes `BackingKept` of each environment edge as a premise, as
-  `OtherStepPB` does of `OtherStepP`.
+  intended rely choice: the rely itself does not use `HeapBacked` (the
+  decimal split path's embedding, `DecTraceOn.embed`, carries the
+  discipline, the layout and the tokens only); a result over `SeqOn` that
+  needs backing takes `BackingKept` of each environment edge as a
+  premise, as `OtherStepPB` does of `OtherStepP`. The opt-in theorems over
+  `SeqRD` runs do so: `SeqRD.heapBacked`, `SeqRD.heapBacked_cut` and
+  `SeqRD.release_dropPreGlobal` take a `HeapBacked` seed and
+  `BackingKept` of each environment edge.
   *Allocation paths* (v4.38.0-rc1, `src/` of the Lean repository;
   ASSUMED-BACKING-C): no path reallocates or grows a Lean object in place,
   every nonzero-count header is written on allocator memory, and

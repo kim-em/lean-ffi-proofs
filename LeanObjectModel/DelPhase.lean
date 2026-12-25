@@ -29,7 +29,9 @@ definitions, no definition of a step or a run changed.
   opening certificate); during the call's deletion its structure and the
   ledger bound (`DelPhaseInv`), its open child record well formed
   (`RecordOKAt`), its remaining reach public (`RunPublic`) and the bytes
-  its steps read (`RunBytes`).
+  its steps read of the run's nodes (`RunBytes`: the active node's from
+  its cursor, the queued nodes' and their links; a child's count word is
+  not among them).
 - **Along every edge**: the call's own (`PhaseCut.own`: a base edge with
   its layout obligations `OwnLayOb`; the split start, its release record
   closed as another thread's step, `RunState.dropRel`, then a deletion
@@ -1525,7 +1527,9 @@ the opening certificate, and the record's target shared, which
 call's deletion of `a` at run `i`, the deletion's invariant
 (`DelPhaseInv`), the call's open child record well formed (`RecordOKAt`),
 the run's remaining reach public (`RunPublic`), and the bytes its steps
-read (`RunBytes`). -/
+read of the run's nodes (`RunBytes`: the active node's from its cursor,
+the queued nodes' and their links; a child's count word is not among
+them). -/
 def PhaseFacts (Q P : Nat → Prop) (tid : Nat) (hf : Nat → Nat) (W : List Nat) :
     PhaseRD → RunState → Prop
   | .base .idle, _ => True
