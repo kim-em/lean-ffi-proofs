@@ -164,9 +164,12 @@ record open (the check and the add in one step); the frozen or stuck no-write
 retest (`scanLive` at or below `LEAN_RC_STICKY_DROP` with a record open);
 `free` and `pop` with a record open; `free` of a task, promise or external
 object (`DelKind`, `no_free_external` in the tests); and pairs with a record
-open on another child than the slot's (which at a cut where the phase shape
-holds is excluded, `DelPhaseShape.cursor`; that shape is not shown along
-`SeqRD` runs), or at a nonnegative count. Two merged steps with
+open on another child than the slot's or at a nonnegative count. At the
+call's run both are excluded at every cut of a `SeqRD` run in the call's
+deletion, given the cut invariant (`PhaseCut`) at the run's first cut and
+`SeqRD.phase`'s premises: the cut invariant carries `RecordOKAt` there
+(`PhaseCut.recordJ`), which puts an open record on the active slot's child
+with that child's count in `(LEAN_RC_STUCK_ST, 0)`. Two merged steps with
 a record open are labelled through another arm, being the same state pair:
 `scanLive` at any count in `(LEAN_RC_STICKY_DROP, -1)` with `(tid, w)` open
 is `commit`'s (its update is the same add, and `CountWordAt` gives
@@ -392,9 +395,12 @@ writes nothing). The other merged `scanLive` pairs:
   child than the slot's, or a nonnegative count with a record open. `dec`
   (object.cpp:343-349) takes the sticky test once (`lean_is_never_freed`,
   347) and adds at 349, with no test between, so once the test has opened
-  the drop there is no retest; at a cut where the phase shape holds the
-  record is the slot's child's (`DelPhaseShape.cursor`; that shape is not
-  shown along `SeqRD` runs).
+  the drop there is no retest; at the call's run, at every cut of a
+  `SeqRD` run in the call's deletion, given the cut invariant (`PhaseCut`)
+  at the run's first cut and `SeqRD.phase`'s premises, the cut invariant
+  carries `RecordOKAt` (`PhaseCut.recordJ`): an open record is on the
+  active slot's child, its count in `(LEAN_RC_STUCK_ST, 0)`, so neither of
+  the last two applies there.
 - (ii) no record and the count in band: the whole multi-threaded drop, no
   label (tested by `no_whole`, `tests/LeanObjectModelTests/OwnDel.lean`);
   given a thread below `threadBound` not releasing, it is `check` then
@@ -454,7 +460,9 @@ between them; the two steps end at the merged step's post-state. It is a
 composition, not an atomic step: other threads' steps may land between the
 two. The split is conditional on such a thread. At the call's run, at a
 cut where the phase shape holds, `DelPhaseShape.fresh` gives the call's own
-(that shape is not shown along `SeqRD` runs); at another thread's run the
+(at every cut of a `SeqRD` run in the call's deletion the cut invariant
+carries that shape, given the cut invariant at the run's first cut and `SeqRD.phase`'s
+premises, `PhaseCut`); at another thread's run the
 model records no deleting thread, and none is shown to exist. The runtime
 motivation: the deleting thread runs `dec` synchronously inside the
 deletion loop (`lean_dec_ref_cold` calls `lean_del_core` at
@@ -600,8 +608,10 @@ returning -1, the child pushed, the record closed), with no own step
 between them; the two steps end at the merged step's post-state. As for
 `DelStepAt.of_scanLive_band`, it is a composition, not an atomic step, and
 the split is conditional on such a thread; at the call's run, at a cut where
-the phase shape holds, `DelPhaseShape.fresh` gives the call's own (that shape
-is not shown along `SeqRD` runs). -/
+the phase shape holds, `DelPhaseShape.fresh` gives the call's own (at every
+cut of a `SeqRD` run in the call's deletion the cut invariant carries that
+shape, given the cut invariant at the run's first cut and `SeqRD.phase`'s premises,
+`PhaseCut`). -/
 theorem DelStepAt.of_scanFinal_band {s s' : GState} {i a k w : Nat} {r : DelRun} {o ow : Obj}
     {tid : Nat} (htid : tid < threadBound) (hfr : tid ∉ s.releasers)
     (hr : s.dels[i]? = some r) (ha : r.active = some (a, k)) (hrel : r.rel = none)

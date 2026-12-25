@@ -1154,6 +1154,34 @@ theorem DecRef.heap_eq_of_not_touches {V V' : AllocView} {rd rd' : ByteReader} {
       rw [e0] at hk; cases hk
       rw [h']
 
+/-- **The drop's domain from the discipline and a layout with exceptions
+the drop does not reach** (`DisciplineP.dropPreGlobal`'s argument): the
+layout but for objects `X`, none of which owning edges reach from `a`;
+everything else as there. -/
+theorem DisciplineP.dropPreGlobal_laidOff {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat}
+    {s : RunState} {X : Nat → Prop} (hd : DisciplineP Q Pw hf s) (hl : s.g.V.LaidOff A X s.g.rd)
+    {a : Nat} (ha : 1 ≤ s.mine a)
+    (hX : ∀ c, OwnedReach s.g.V.heap s.g.L (fun _ => True) (· = a) c → ¬ X c)
+    (hfr : ∀ c, DropExhausts s.g.V.heap a c → ∀ o, s.g.V.heap c = some o →
+      AllocBacked s.g.V c o ∧ (c ≠ a → Packable c) ∧ ∀ size fs, o.2 ≠ .sealed .task size fs) :
+    DropPreGlobal A s.g.held s.mine s.g.L s.g.D a s.g.V s.g.rd := by
+  have hH := sameBodies_refl s.g.V.heap
+  have hlive := fun {x} (hv : Visible hf s x) => Visible.live hd.inv.1 hd.held_ge hv
+  have hsrc : ∀ x ∈ s.g.L, ∀ c, DropExhausts s.g.V.heap a c → x.target = c → x.src.isSome :=
+    fun x hx c hc ht => hd.src_of_exhausts ha hc x hx ht
+  have hLed : DropLedgerOK s.g.L s.g.V.heap a :=
+    fun x hx c hc => ⟨hsrc x hx c hc, hd.noSrc_of_visible (hd.visible_of_exhausts ha hH hc) x hx⟩
+  refine ⟨hd.inv, fun q => by have := hd.held_ge q; omega, ha, hLed,
+    fun c hc => ?_, fun c hc o ho => ?_⟩
+  · have hv := hd.visible_of_touches ha hH hc
+    obtain ⟨hs, -⟩ := hlive hv
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hs
+    exact AllocView.LaidOff.countWordAt hl ho (hX c (hc.ownedReach hLed))
+  · obtain ⟨hab, hpk, hkind⟩ := hfr c hc o ho
+    have hobj := hl.1.objAt ho (hX c (hc.ownedReach hLed))
+    exact ⟨hobj, hab, hpk, fun size fs => ⟨hkind size fs, hobj.not_external size fs⟩,
+      fun n hn => ⟨hl.2.2.2.2.1 _ hn, AllocView.soleBlock_of_blockOK hl.2.2.2.1 hl.2.2.2.2.1 hn⟩⟩
+
 /-- **The drop's domain from the discipline and the layout.** In a
 laid-out state of the discipline, for a reference to `a` the call holds,
 the drop's domain over the global invariant (`DropPreGlobal`) holds
@@ -1175,23 +1203,10 @@ theorem DisciplineP.dropPreGlobal {Pw : Nat → Prop} {Q : Nat → Prop} {hf : N
     (hd : DisciplineP Q Pw hf s) (hl : s.Laid A hf) {a : Nat} (ha : 1 ≤ s.mine a)
     (hfr : ∀ c, DropExhausts s.g.V.heap a c → ∀ o, s.g.V.heap c = some o →
       AllocBacked s.g.V c o ∧ (c ≠ a → Packable c) ∧ ∀ size fs, o.2 ≠ .sealed .task size fs) :
-    DropPreGlobal A s.g.held s.mine s.g.L s.g.D a s.g.V s.g.rd := by
-  have hH := sameBodies_refl s.g.V.heap
-  have hlive := fun {x} (hv : Visible hf s x) => Visible.live hd.inv.1 hd.held_ge hv
-  have hsrc : ∀ x ∈ s.g.L, ∀ c, DropExhausts s.g.V.heap a c → x.target = c → x.src.isSome :=
-    fun x hx c hc ht => hd.src_of_exhausts ha hc x hx ht
-  refine ⟨hd.inv, fun q => by have := hd.held_ge q; omega, ha,
-    fun x hx c hc => ⟨hsrc x hx c hc, hd.noSrc_of_visible (hd.visible_of_exhausts ha hH hc) x hx⟩,
-    fun c hc => ?_, fun c hc o ho => ?_⟩
-  · have hv := hd.visible_of_touches ha hH hc
-    obtain ⟨hs, hD⟩ := hlive hv
-    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hs
-    exact AllocView.LaidOff.countWordAt hl ho fun h => h.elim hD fun hn => hn hv
-  · have hv := hd.visible_of_exhausts ha hH hc
-    obtain ⟨hab, hpk, hkind⟩ := hfr c hc o ho
-    have hobj := hl.1.objAt ho fun h => h.elim (hlive hv).2 fun hn => hn hv
-    exact ⟨hobj, hab, hpk, fun size fs => ⟨hkind size fs, hobj.not_external size fs⟩,
-      fun n hn => ⟨hl.2.2.2.2.1 _ hn, AllocView.soleBlock_of_blockOK hl.2.2.2.1 hl.2.2.2.2.1 hn⟩⟩
+    DropPreGlobal A s.g.held s.mine s.g.L s.g.D a s.g.V s.g.rd :=
+  hd.dropPreGlobal_laidOff hl ha (fun c hc => by
+    have hv : Visible hf s c := hc.trans_roots fun r e => .root (.inl (by subst e; omega))
+    exact fun h => h.elim (Visible.live hd.inv.1 hd.held_ge hv).2 fun hn => hn hv) hfr
 
 /-- **The drop's domain from the discipline and the layout.** In a
 laid-out state of the discipline, for a reference to `a` the call holds,
