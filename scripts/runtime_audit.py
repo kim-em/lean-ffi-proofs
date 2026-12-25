@@ -362,6 +362,11 @@ SITES = {
     'del.getRc': 'DelChildObs (the read)',
     'del.subRc': 'DelStepAt.plainLive',
     'del.neverFreed': 'DelStepAt.skip',
+    'del.getNext': 'DelStepAt.pop',
+    'del.popBack': 'DelStepAt.pop',
+    'del.freeObject': 'DelStepAt.free',
+    'del.freeSmall': 'DelStepAt.free',
+    'del.isSt': 'DelChildObs (the assertion\'s load)',
 }
 
 # A citation's file is the whole run of non-delimiter characters before its

@@ -63,11 +63,13 @@ structure DelReader where
 /-- **The count a deletion's child test reads** (trusted, docs/TRUST.md;
 OP3-5-DEL): the value the sticky test's read of `r.w`'s `m_rc`
 (`lean_internal_get_rc`, lean.h:393-403, relaxed under the `m_rc` premise
-row) returns to reader `r` at `s`; in this model the current count, the
-reader not used. On the path that reaches the sticky test, `dec`
+row, the runtime's own accesses trusted with its other rows) returns to
+reader `r` at `s`; in this model the current count of `r.w`, the reader's
+other fields not used. On the path that reaches the sticky test, `dec`
 (object.cpp:340-353) makes three decision loads of the count (its `> 1`,
 `== 1` and `lean_is_never_freed` tests; with assertions enabled
-`lean_is_never_freed`'s `lean_is_st` loads it once more); the
+`lean_is_never_freed`'s `lean_is_st`, lean.h:650-652, loads it once
+more); the
 single-threaded branches stop after one or two. This is the read of the
 multi-threaded child's sticky test only, the one count read the deletion's
 steps take through this interface. Their other count facts are about the
@@ -147,10 +149,15 @@ their premises on the current count (`ow.1.rc ≤ 0`, `ow.1.rc < 0`) are about
 a multi-threaded child, whose count never becomes positive
 (`Interleaved.valueAt_rc`, RelyRC.lean: a multi-threaded count stays
 multi-threaded), so they hold of any value a read returns as of the current
-one. On the add (`commit`, `finalMT`) the runtime's `fetch_add` has no
-lower-bound test; the range `rcStuckSt < rc` is the merged arm's, resting on
-the increment headroom premise (`Headroom`), as `DelStep.scanCommit`'s
-does. -/
+one.
+The envelope: the model excludes a test deciding on a value other than the
+one `DelChildObs` gives, and an add (`commit`, `finalMT`) landing at or below
+`LEAN_RC_STUCK_ST`. The runtime's `fetch_add` has no lower-bound test; the
+range `rcStuckSt < rc` is the merged arm's, resting on the increment
+headroom premise (`Headroom`), as `DelStep.scanCommit`'s does.
+The worklist's other sites: `pop` is `pop_back` (object.cpp:334-338) over
+`get_next` (object.cpp:287-297); `free`'s paths are `lean_free_object`
+(object.cpp:269-285) and `lean_free_small_object` (lean.h:608-617). -/
 inductive DelStepAt (A : AddrProfile) : DelAct → (Nat → Nat) → GState → GState → Prop
   | start {s s' : GState} {tid a : Nat} {o : Obj} :
       s.V.heap a = some o → a ∉ s.D → DelKind o.2 → rawCount o.1.rc = some 1 → s.held a = 1 →
@@ -362,8 +369,8 @@ structure DelOwnFrame (s s₁ : RunState) : Prop where
   hfTok : s₁.hfTok = s.hfTok
 
 /-- **The call's final landing, started as a deletion** (trusted,
-docs/TRUST.md; OP3-5-DEL): `OwnRel.final`'s record, object at `-1` and idle
-markings, the labelled start `DelStepAt A (.start tid a)`, the record
+docs/TRUST.md; OP3-5-DEL): `OwnRel.final`'s record, object at `-1` and
+no marking of the call's (`GState.CallIdle`), the labelled start `DelStepAt A (.start tid a)`, the record
 consumed (the operations in flight less it), and the rest of the frame.
 The deletion consumes the record's reference (`single a`). -/
 inductive OwnDelStart (A : AddrProfile) (tid a : Nat) :
@@ -394,7 +401,9 @@ inductive OwnDelFinish (A : AddrProfile) (tid i : Nat) : RunState → RunState �
 /-- **The call's own edge, with its deletion** (trusted, docs/TRUST.md;
 OP3-5-DEL): at a release phase, `OwnE_R`; from an open release on `a`, the
 deletion's start to `del a 0`; during the deletion, a loop step at its run;
-the exit to `idle`. -/
+the exit to `idle`. `OwnE_R` is kept whole, so from an open release at `-1`
+both routes are edges: the atomic final landing (`OwnRel.final`) to `idle`,
+and the split deletion's start. -/
 def OwnE_RD (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (tid : Nat) (hf : Nat → Nat)
     (W : List Nat) (φ : PhaseRD) (c p : Nat → Nat) (s s₁ : RunState) (φ₁ : PhaseRD) : Prop :=
   (∃ ψ ψ₁, φ = .base ψ ∧ φ₁ = .base ψ₁ ∧ OwnE_R A Ψ Q₀ Q tid hf W ψ c p s s₁ ψ₁) ∨
@@ -1300,6 +1309,85 @@ theorem OwnDelRunOnly.deletion {tid a : Nat} {s sB : RunState} {tr : List (DelAc
     · exact ⟨_, _, hIE⟩
     · cases hx
 
+/-! ### The order the run frees in (not trusted) -/
+
+/-- The object a label frees, if it is a `free` (not trusted). -/
+def DelAct.freed? : DelAct → Option Nat
+  | .free _ _ b => some b
+  | _ => none
+
+/-- A `free` step takes a live object out of the heap. -/
+theorem OwnDelLoop.free_heap {tid i t b : Nat} {s s₁ : RunState}
+    (h : OwnDelLoop A tid 0 (.free i t b) s s₁) :
+    (s.g.V.heap b).isSome ∧ s₁.g.V.heap b = none := by
+  obtain ⟨-, -, -, hstep, -⟩ := h
+  generalize (fun _ : Nat => (0 : Nat)) = c₀ at hstep
+  cases hstep with
+  | @free _ _ _ _ _ _ _ o _ _ _ ho _ _ _ hfree =>
+    obtain ⟨o₁, n, -, -, hV, -⟩ := hfree
+    refine ⟨by simp [ho], ?_⟩
+    rw [hV]; show LeanHeap.erase _ b b = none
+    simp [LeanHeap.erase_apply]
+
+/-- One loop step adds to the freed objects exactly what its label frees. -/
+theorem OwnDelLoop.runInv_freed {tid a : Nat} {act : DelAct} {H₀ : LeanHeap} {Fd : List Nat}
+    {r : DelRun} {s s₁ : RunState}
+    (h : OwnDelLoop A tid 0 act s s₁) (hI : DelRunInv H₀ a s.g Fd r) (hL : DelLoopNodup H₀ a) :
+    ∃ r₁, DelRunInv H₀ a s₁.g (Fd ++ act.freed?.toList) r₁ := by
+  obtain ⟨Fd₁, r₁, hI₁, hFd⟩ := h.runInv hI hL
+  rcases hFd with e | ⟨b, k, rfl, -, e⟩
+  · rw [e] at hI₁
+    cases act with
+    | free i t b =>
+      exfalso
+      obtain ⟨hb, hb₁⟩ := h.free_heap
+      obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hb
+      obtain ⟨o₀, h0, -⟩ := hI.body b o ho
+      have hbF : b ∈ Fd := (hI₁.freedIff b).mpr ⟨by simp [h0], hb₁⟩
+      rw [((hI.freedIff b).mp hbF).2] at ho; cases ho
+    | _ => exact ⟨r₁, by simpa [DelAct.freed?] using hI₁⟩
+  · rw [e] at hI₁; exact ⟨r₁, by simpa [DelAct.freed?] using hI₁⟩
+
+/-- Along an own-only loop, the freed objects grow by the loop's `free`
+labels, in order. -/
+theorem OwnDelLoopRun.runInv_freed {tid a : Nat} {H₀ : LeanHeap} {s sE : RunState}
+    {tr : List (DelAct × RunState)} (h : OwnDelLoopRun A tid s tr sE) (hL : DelLoopNodup H₀ a)
+    {Fd : List Nat} {r : DelRun} (hI : DelRunInv H₀ a s.g Fd r) :
+    ∃ r', DelRunInv H₀ a sE.g (Fd ++ tr.filterMap (·.1.freed?)) r' := by
+  induction h generalizing Fd r with
+  | nil => exact ⟨r, by simpa using hI⟩
+  | @cons _ _ _ act _ hl _ ih =>
+    obtain ⟨r₁, hI₁⟩ := hl.runInv_freed hI hL
+    obtain ⟨r', hI'⟩ := ih hI₁
+    refine ⟨r', ?_⟩
+    cases e : act.freed? with
+    | none => simpa [e] using hI'
+    | some b => simpa [e] using hI'
+
+/-- **An own-only run frees the deletion in its `free` labels' order** (not
+trusted): the objects its `free` labels name, in trace order, are the
+deletion `F` the atomic landing's contract names. -/
+theorem OwnDelRunOnly.freeOrder {tid a : Nat} {s sB : RunState} {tr : List (DelAct × RunState)}
+    {F : List Nat} {H' : LeanHeap}
+    (h : OwnDelRunOnly A tid a s tr sB) (hD : Deletion s.g.V.heap a F H') :
+    tr.filterMap (·.1.freed?) = F := by
+  cases h with
+  | @run s₀ sE _ _ _ tr' hs hl hf => ?_
+  obtain ⟨r, hIE⟩ := hl.runInv_freed hD.loopNodup hs.runInv
+  obtain ⟨hfin, -⟩ := hf
+  have h0 : sE.g.dels[0]? = some ⟨none, [], none⟩ := by
+    generalize (fun _ : Nat => (0 : Nat)) = c₀ at hfin
+    cases hfin with
+    | finish h0 => exact h0
+  have hr := hIE.run.symm.trans h0
+  cases hr
+  obtain ⟨m, cnt, -, hsim⟩ := hIE.sim
+  obtain ⟨N, hN⟩ := hD.lifo
+  have h1 : delLoop s.g.V.heap (N + m) (delCnt₀ s.g.V.heap) a [] = some F := delLoop_mono m hN
+  rw [hsim N] at h1
+  have h2 : F = tr'.filterMap (·.1.freed?) := by simpa [delCont] using h1.symm
+  simp [DelAct.freed?, h2]
+
 /-! ## The split run and the atomic landing (not trusted) -/
 
 /-- A deletion leaves one heap. -/
@@ -1507,12 +1595,11 @@ which is the identity on every marked list, since no marked object is on
 the deletion list at `s` (`hmD`, `DisciplineS.markedHidden`) and none is
 one the run frees (`hmR`, through the release record:
 `DisciplineS.pendPublic`), and the run's deletion lists hold only those.
-The ledgers agree up to `List.Perm` (`hL`, `OwnDelPerm`).
+The ledgers' agreement up to `List.Perm` is a premise here (`hL`), proved
+separately of the run's and the landing's ledgers.
 Scope: own-only runs, the comparison `DelSameResult` states. A run with
-other threads' edges between the call's steps (`SeqRD`) goes through the
-phase invariant's preservation instead (`DelPhaseShape`, whose `discL`
-carries `markedHidden` at each cut); their comparison with the atomic
-landing is DEL-INTERLEAVED (STATUS.md, milestone 5, open). -/
+other threads' edges between the call's steps (`SeqRD`) is not compared
+with the atomic landing here: DEL-INTERLEAVED (STATUS.md, open). -/
 theorem OwnDelRunOnly.frame {hf : Nat → Nat} {W : List Nat} {c p : Nat → Nat} {tid a : Nat}
     {s sA sB : RunState} {tr : List (DelAct × RunState)}
     (h : OwnDelRunOnly A tid a s tr sB) (hA : OwnRel A tid hf W (.final a) c p s sA)
