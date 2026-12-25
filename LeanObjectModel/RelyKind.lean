@@ -66,14 +66,20 @@ Untrusted, proved here:
   which `Obj.KindKept` leaves free, their count kept;
 - a task's `m_value`: set at allocation (object.cpp:1240, 1250, 1390) and
   by `resolve_core` (960-961), from null to the result, once; and by
-  `deepCopy` (`lean_runtime_deep_copy`), which allocates a completed task,
-  or an evaluated thunk, at `lean_box(0)` (io.cpp:1721, 1804) and stores
-  the copied result over it. `deepCopy`'s run before it returns
-  (io.cpp:1704-1851) is excluded from this relation's first version
+  `Runtime.deepCopy` (`lean_runtime_deep_copy`), which allocates a
+  completed task at `lean_box(0)` (io.cpp:1721) and stores the result
+  (copied unless a scalar) over it: `TaskLife`'s case for it kept so the
+  relation admits that store once the run is admitted; the run itself is
+  excluded here. `Runtime.deepCopy`'s run before it returns
+  (io.cpp:1704-1851) is excluded from `OtherStepPK`'s first version
   (ASSUMED-DEEPCOPY in STATUS.md);
 - a thunk's `m_value` and `m_closure`: set at allocation (lean.h:1725-1739),
   the closure taken (object.cpp:551) and the value set (573), the
-  lifecycle of `SlotWrite`;
+  lifecycle of `SlotWrite`; and by `Runtime.deepCopy`, which allocates an
+  evaluated thunk at `lean_box(0)` (io.cpp:1804) and stores the result
+  (copied unless a scalar) over it: `ThunkLife.fill` kept so the relation
+  admits that store once the run is admitted; the run itself is excluded
+  here;
 - a compacted region's thunk, ref and task results are written into fresh
   copies (compact.cpp:332-355) and relocated in place on loading
   (`region_reader::fix_thunk`, `fix_ref`, `fix_task`, compact.cpp:541-554),
@@ -96,12 +102,12 @@ taken (`[0, cl]` to `[0, 0]`); or the claimed thunk's value set (`[0, 0]`
 to `[r, 0]`); or both, a whole force (`[0, cl]` to `[r, 0]`): the
 reflexive-transitive closure of `SlotWrite`'s `thunkClaim` and
 `thunkValue`; or an evaluated thunk's placeholder `lean_box(0)` (the word
-1) replaced by its value (`[1, 0]` to `[r, 0]`), as `lean_runtime_deep_copy`
-fills the `lean_thunk_pure(lean_box(0))` it allocated (io.cpp:1804).
-The clause reads the
-word, not its provenance: an evaluated thunk whose genuine value is
-`lean_box(0)` (`()`, `false`, `0`, `[]`, `none`: the commonest value) can
-have it replaced once. -/
+1) replaced by its value (`[1, 0]` to `[r, 0]`), as `Runtime.deepCopy`
+fills the `lean_thunk_pure(lean_box(0))` it allocated (io.cpp:1804), kept
+so the relation admits that store once the run is admitted; the run
+itself is excluded here. The clause reads the word, not its provenance:
+an evaluated thunk whose genuine value is `lean_box(0)` (`()`, `false`,
+`0`, `[]`, `none`: the commonest value) can have it replaced once. -/
 inductive ThunkLife : List Nat → List Nat → Prop
   | refl (r : List Nat) : ThunkLife r r
   | claim {cl : Nat} : cl ≠ 0 → ThunkLife [0, cl] [0, 0]
@@ -112,10 +118,11 @@ inductive ThunkLife : List Nat → List Nat → Prop
 /-- **A task's slot along its lifecycle** (trusted, docs/TRUST.md;
 ASSUMED-KIND): `m_value` kept; or a null one set to a result
 (`resolve_core`, object.cpp:960-961); or the placeholder `lean_box(0)` (the
-word 1) replaced, as `lean_runtime_deep_copy` fills the
-`lean_task_pure(lean_box(0))` it allocated (io.cpp:1721). The clause
-reads the word, not
-its provenance: a completed task whose genuine result is `lean_box(0)`
+word 1) replaced, as `Runtime.deepCopy` fills the
+`lean_task_pure(lean_box(0))` it allocated (io.cpp:1721), kept so the
+relation admits that store once the run is admitted; the run itself is
+excluded here. The clause reads the word, not its provenance: a
+completed task whose genuine result is `lean_box(0)`
 (`()`, `false`, `0`, `[]`, `none`: the commonest result) can have it
 replaced once. The null case fires in no assumed step from a state of the
 global invariant with no object at address 0 (as the layout has it,

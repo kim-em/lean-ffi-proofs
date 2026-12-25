@@ -5088,9 +5088,11 @@ and its exit are on main.
   placeholder (`TaskValue.value_not_pk`); the runtime
   makes no such rewrite. The task and thunk clauses read the word, not
   its provenance: a genuine `lean_box(0)` result can be replaced once.
-  `deepCopy`'s run before it returns (`lean_runtime_deep_copy`,
-  io.cpp:1704-1851) is excluded from this relation's first version
-  (ASSUMED-DEEPCOPY below). `lean_box(0)` is `()`,
+  `Runtime.deepCopy`'s run before it returns (`lean_runtime_deep_copy`,
+  io.cpp:1704-1851) is excluded from `OtherStepPK`'s first version
+  (ASSUMED-DEEPCOPY below); the `lean_box(0)` clauses' store from it is
+  kept so the relation admits that store once the run is admitted; the
+  run itself is excluded here. `lean_box(0)` is `()`,
   `false`, `0`, `[]` and `none`, the commonest result. The task's null
   case fires in no assumed step from a state of the global invariant
   with no object at address 0, as the layout has it (`ObjAddrOK`): the
@@ -5169,10 +5171,11 @@ and its exit are on main.
     `[0xFF]` with its length 1. Exit: `Obj.WF` of every object the arm changes and
     `Utf8Length` kept for every string it changes, in a variant, or a
     statement that no client reads them.
-  - ASSUMED-DEEPCOPY (owner: Interference): `deepCopy`'s run before it
-    returns (`lean_runtime_deep_copy`, io.cpp:1704-1851) is excluded from
-    this relation's first version. Exit: DEL-TASK's PublishT copy case
-    admits deepCopy results.
+  - ASSUMED-DEEPCOPY (owner: Interference): `Runtime.deepCopy`'s run
+    before it returns (`lean_runtime_deep_copy`, io.cpp:1704-1851) is
+    excluded from `OtherStepPK`'s first version. Exit: the rely admits
+    `Runtime.deepCopy`'s completed results at their actual counts (owner
+    Interference, with DEL-TASK-DEACTIVATE's implementation).
 
 ## Available
 
