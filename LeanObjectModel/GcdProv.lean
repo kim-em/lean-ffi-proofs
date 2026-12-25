@@ -24,6 +24,12 @@ From a state also laid out and with well-formed tokens, every cut is of
 the discipline, laid out and token-sound (`GcdTraceOn.embed`,
 `GcdCuts`): the gcd call has no fill, so no destination is exempt, and
 its fresh objects are encoded (`GcdStep.fresh_laid`).
+
+Every tracked holder reference is charged to an unspent logged retain at
+every cut (`GcdTraceOn.holders_charged`, `GcdCharged`, `GcdChargedCuts`):
+the labelled run's stock equation at the accounting `gcdT`, with the
+holders' slots counted with multiplicity, so that an aliased state pair
+`(t, t)` charges two (`GcdCharged.alias`).
 -/
 
 @[expose] public section
@@ -336,5 +342,211 @@ theorem GcdTraceOn.embed {Ψ : RetPolicy} {Q : Nat → Prop} {tid : Nat} {hf : N
       rw [h1, h2]
   subst e
   exact ⟨ro', log, he, hr, GcdCuts.of_inv hE ht hQ hs hI₀ ⟨hd, hL, hT⟩⟩
+
+/-! ## The holders charged -/
+
+/-- **The provenance at one cut** (not trusted): no writer of the call's;
+the direct temporaries and every reference to `t` in a tracked holder
+(`edgesFrom`: each slot, with multiplicity) are the log's excess, the
+retains logged less the drops logged; no prefix of the log spends more
+than it took; the holders distinct, none of them `t`; the spare result
+reference the call's, outside the temporaries and the holders. -/
+def GcdCharged (g : GcdArgs) (t : Nat) (W : List Nat) (x : PhaseR × GcdCursor × List TempEv)
+    (s : RunState) : Prop :=
+  W = [] ∧
+  ((gcdT g t x.2.1 s).n + edgesFrom s.g.V.heap (gcdHolders t x.2.1) t : Int) =
+      tempExcess (x.2.2.map TempEv.kind) ∧
+  PrefixNonneg (x.2.2.map TempEv.kind) ∧
+  (gcdHolders t x.2.1).Nodup ∧ t ∉ gcdHolders t x.2.1 ∧
+  s.mine t = (gcdT g t x.2.1 s).n + (if gcdSpare t x.2.1 then 1 else 0)
+
+/-- The charged spine's own edge (not trusted): the provenance before,
+the log-carrying own edge, its label at the accounting `gcdT` with the
+matched action's events (the embedding's), the provenance after. -/
+def GcdChargedOwnE (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (tid : Nat)
+    (hf : Nat → Nat) (g : GcdArgs) (t : Nat) (W : List Nat) (x : PhaseR × GcdCursor × List TempEv)
+    (c p : Nat → Nat) (s s' : RunState) (x' : PhaseR × GcdCursor × List TempEv) : Prop :=
+  GcdCharged g t W x s ∧ GcdProvOwnE A Ψ Q Q tid hf g t W x c p s s' x' ∧
+    TempLabel A Ψ Q Q tid hf t PhaseR Unit relOfR (ScalarFillLab A) W x.1 c p s s' x'.1
+      (gcdT g t x.2.1 s) (gcdT g t x'.2.1 s') (GcdStepEv g t s x'.1 x.2.1 x'.2.1) ∧
+    GcdCharged g t (s.g.callW W s'.g) x' s'
+
+/-- The charged spine's other threads' edge (not trusted): the provenance
+before, the log-carrying edge, the accounting kept, the provenance
+after. -/
+def GcdChargedEnvE (tid : Nat) (g : GcdArgs) (t : Nat) (W : List Nat)
+    (x : PhaseR × GcdCursor × List TempEv) (c p : Nat → Nat) (s s' : RunState)
+    (x' : PhaseR × GcdCursor × List TempEv) : Prop :=
+  GcdCharged g t W x s ∧ GcdProvEnvE tid W x c p s s' x' ∧ gcdT g t x'.2.1 s' = gcdT g t x.2.1 s ∧
+    GcdCharged g t (s'.g.keepW W) x' s'
+
+/-- **The log-carrying spine with the provenance at both ends of every
+edge** (not trusted): each own edge's accounting moved by the
+embedding's label, each other threads' edge's kept. -/
+def GcdChargedCuts (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (tid : Nat)
+    (hf : Nat → Nat) (g : GcdArgs) (t : Nat) (s₀ : RunState) (tr : List RunStep)
+    (word : List GcdAct) (ro : Option Nat) (log : List TempEv) : Prop :=
+  GRunS.SeqOn A Ψ (PhaseR × GcdCursor × List TempEv) (GcdChargedOwnE A Ψ Q tid hf g t)
+    (GcdChargedEnvE tid g t) Q (fun _ => False) tid hf [] (.idle, GcdCursor.start word, []) s₀ tr
+    (.idle, GcdCursor.final ro, log)
+
+/-- **A state pair holding `t` charges an unspent logged retain for each
+of its slots naming `t`** (non-vacuity of the provenance): a live state
+pair with `t` among its fields is a holder, its slots counted by
+`edgesFrom`. -/
+theorem GcdCharged.holder_pos {g : GcdArgs} {t q f₀ f₁ : Nat} {W : List Nat}
+    {x : PhaseR × GcdCursor × List TempEv} {s : RunState} {h : ObjHdr}
+    (hc : GcdCharged g t W x s) (hts : ¬ IsScalar t) (hst : x.2.1.st = some (.live q f₀ f₁))
+    (hft : f₀ = t ∨ f₁ = t) (hq : s.g.V.heap q = some (h, .ctor [f₀, f₁] [])) :
+    ((if f₀ = t then 1 else 0) + (if f₁ = t then 1 else 0) : Int) ≤
+      tempExcess (x.2.2.map TempEv.kind) := by
+  obtain ⟨-, hst', -⟩ := hc
+  obtain ⟨L, hH⟩ : ∃ L, gcdHolders t x.2.1 = q :: L := by
+    unfold gcdHolders
+    rw [hst]; dsimp only; rw [ite_eq_left hft]
+    exact ⟨_, rfl⟩
+  have hq' : ((s.g.V.heap q).map fun o => o.2.refs.count t).getD 0 =
+      (if f₀ = t then 1 else 0) + (if f₁ = t then 1 else 0) := by
+    rw [hq]; exact gcd_refs_pair h f₀ f₁ hts
+  rw [hH, edgesFrom_cons, hq'] at hst'
+  by_cases h0 : f₀ = t <;> by_cases h1 : f₁ = t <;> simp only [h0, h1, ↓reduceIte] at hst' ⊢ <;>
+    omega
+
+/-- **Aliasing at the adoption cut**: a state pair `(t, t)` charges two
+unspent logged retains, one for each slot. -/
+theorem GcdCharged.alias {g : GcdArgs} {t q : Nat} {W : List Nat}
+    {x : PhaseR × GcdCursor × List TempEv} {s : RunState} {h : ObjHdr}
+    (hc : GcdCharged g t W x s) (hts : ¬ IsScalar t) (hst : x.2.1.st = some (.live q t t))
+    (hq : s.g.V.heap q = some (h, .ctor [t, t] [])) : 2 ≤ tempExcess (x.2.2.map TempEv.kind) := by
+  simpa using hc.holder_pos hts hst (.inl rfl) hq
+
+section Charged
+
+variable {Ψ : RetPolicy} {Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {g : GcdArgs} {t : Nat}
+
+/-- **The provenance from the invariant's core and the labelled run's
+invariant** at the accounting `gcdT`: the stock (`Good.stock`, the scalar
+fill's inventory empty), the prefixes (`Good.prefixNonneg`), the holders
+(`Good.stateOK`), the spare reference (`GcdInvCore.spare_mine`). -/
+theorem GcdCharged.of_good {W : List Nat} {φ : PhaseR} {cur : GcdCursor} {log : List TempEv}
+    {s : RunState} (hI : GcdInvCore Q hf tid g t W (φ, cur) s)
+    (hG : TempRunOn.Good Q (fun _ => False) hf t scalarInv W s (gcdT g t cur s) log) :
+    GcdCharged g t W (φ, cur, log) s := by
+  obtain ⟨-, ⟨-, hn, hnd, hS⟩, -, hstk, hpre, -, -⟩ := hG
+  refine ⟨hI.W_nil, ?_, hpre, hnd, fun hm => (hS t hm).2.1 rfl, ?_⟩
+  · have e : (gcdT g t cur s).S = gcdHolders t cur := rfl
+    simp only [WrInv.stock, scalarInv_mass, Nat.add_zero, e] at hstk
+    show ((gcdT g t cur s).n + edgesFrom s.g.V.heap (gcdHolders t cur) t : Int) =
+      tempExcess (log.map TempEv.kind)
+    omega
+  · show s.mine t = (gcdT g t cur s).n + _
+    by_cases hsp : gcdSpare t cur
+    · have := hI.spare_mine hsp
+      simp only [gcdT, hsp, ↓reduceIte]; omega
+    · simp only [gcdT, hsp, ↓reduceIte]; omega
+
+/-- **The charged spine from the invariant** (a proof device): from a
+cut where the invariant's core and the labelled run's invariant hold at
+the accounting `gcdT`, the gcd call's spine is a charged one with the
+log carried along, and the core holds at its end. Each own edge's label
+is `GcdInvCore.own`'s, the labelled run's invariant carried across the
+edge as a one-step labelled run (`TempRunOn.prefix`); each other threads'
+edge keeps the accounting (`GcdInvCore.env`). -/
+theorem GcdChargedCuts.of_inv {s₀ : RunState} (hE : GcdEntry tid g s₀) (ht : g.target = some t)
+    (hQ : Q t) {W : List Nat} {x xₑ : PhaseR × GcdCursor} {s : RunState} {tr : List RunStep}
+    (h : GRunS.SeqOn A Ψ (PhaseR × GcdCursor) (GcdOwnE A Ψ Q Q tid hf g) (GcdEnvE tid) Q
+      (fun _ => False) tid hf W x s tr xₑ) (log : List TempEv)
+    (hI : GcdInvCore Q hf tid g t W x s)
+    (hG : TempRunOn.Good Q (fun _ => False) hf t scalarInv W s (gcdT g t x.2 s) log) :
+    ∃ logR, GRunS.SeqOn A Ψ (PhaseR × GcdCursor × List TempEv) (GcdChargedOwnE A Ψ Q tid hf g t)
+      (GcdChargedEnvE tid g t) Q (fun _ => False) tid hf W (x.1, x.2, log) s tr
+      (xₑ.1, xₑ.2, log ++ logR) ∧
+      GcdInvCore Q hf tid g t (GRunS.endW W s tr) xₑ (RunStep.last s tr) := by
+  induction h generalizing log with
+  | done W x s => exact ⟨[], by rw [List.append_nil]; exact .done _ _ _, hI⟩
+  | @own W x x₁ xₑ c p s s₁ tr step seqCheck seqWriter seqSlot _ ih =>
+    obtain ⟨hI', hl⟩ := GcdInvCore.own hE ht hQ hI step
+    have h1 : TempRunOn A Ψ Q Q (fun _ => False) tid hf t PhaseR (OwnE_R A Ψ Q Q tid hf)
+        (EnvE_R tid) relOfR Unit (ScalarFillLab A) W (x.1, gcdT g t x.2 s, log) s
+        [⟨true, c, p, s₁⟩] (x₁.1, gcdT g t x₁.2 s₁, log ++ GcdStepEv g t s x₁.1 x.2 x₁.2) :=
+      .own ⟨step.1, _, hl, rfl⟩ seqCheck seqWriter seqSlot (.done _ _ _)
+    have hG' := h1.prefix (scalarFill_ok (A := A)) (fun _ h => h) (fun _ h hn => absurd h hn) hQ hG
+    obtain ⟨logR, hc, hIe⟩ := ih _ hI' hG'
+    refine ⟨GcdStepEv g t s x₁.1 x.2 x₁.2 ++ logR, ?_, hIe⟩
+    rw [← List.append_assoc]
+    exact .own ⟨GcdCharged.of_good hI hG, ⟨step, rfl⟩, hl, GcdCharged.of_good hI' hG'⟩
+      seqCheck seqWriter seqSlot hc
+  | @env W x x₁ xₑ c p s s₁ tr step frame _ ih =>
+    obtain ⟨hI', hT⟩ := GcdInvCore.env hI step frame
+    have hR := frame.1
+    have h1 : TempRunOn A Ψ Q Q (fun _ => False) tid hf t PhaseR (OwnE_R A Ψ Q Q tid hf)
+        (EnvE_R tid) relOfR Unit (ScalarFillLab A) W (x.1, gcdT g t x.2 s, log) s
+        [⟨false, c, p, s₁⟩] (x₁.1, gcdT g t x₁.2 s₁, log) :=
+      .env (φ₁ := (x₁.1, gcdT g t x₁.2 s₁, log)) step
+        ⟨hR, hT, rfl, by show relOfR x₁.1 = relOfR x.1; rw [hR.1], fun _ => hR.2⟩ (.done _ _ _)
+    have hG' := h1.prefix (scalarFill_ok (A := A)) (fun _ h => h) (fun _ h hn => absurd h hn) hQ hG
+    obtain ⟨logR, hc, hIe⟩ := ih _ hI' hG'
+    exact ⟨logR, .env (φ₁ := (x₁.1, x₁.2, log)) step
+      ⟨GcdCharged.of_good hI hG, ⟨frame, rfl⟩, hT, GcdCharged.of_good hI' hG'⟩ hc, hIe⟩
+
+/-- **The charged spine projects to the labelled temporary run** whose
+cuts are the charged ones' accounting (`gcdT`) and log: each own edge's
+label and log, each other threads' edge's kept accounting. -/
+theorem GcdChargedCuts.tempRunOn {W : List Nat} {x xₑ : PhaseR × GcdCursor × List TempEv}
+    {s : RunState} {tr : List RunStep}
+    (h : GRunS.SeqOn A Ψ (PhaseR × GcdCursor × List TempEv) (GcdChargedOwnE A Ψ Q tid hf g t)
+      (GcdChargedEnvE tid g t) Q (fun _ => False) tid hf W x s tr xₑ) :
+    TempRunOn A Ψ Q Q (fun _ => False) tid hf t PhaseR (OwnE_R A Ψ Q Q tid hf) (EnvE_R tid) relOfR
+      Unit (ScalarFillLab A) W (x.1, gcdT g t x.2.1 s, x.2.2) s tr
+      (xₑ.1, gcdT g t xₑ.2.1 (RunStep.last s tr), xₑ.2.2) := by
+  induction h with
+  | done W x s => exact .done _ _ _
+  | own step seqCheck seqWriter seqSlot _ ih =>
+    obtain ⟨-, ⟨hown, hlog⟩, hl, -⟩ := step
+    exact .own ⟨hown.1, _, hl, hlog⟩ seqCheck seqWriter seqSlot ih
+  | @env W x x₁ xₑ c p s s₁ tr step frame _ ih =>
+    obtain ⟨-, ⟨hR, hlog⟩, hT, -⟩ := frame
+    exact .env step ⟨hR.1, hT, hlog, by show relOfR x₁.1 = relOfR x.1; rw [hR.1.1],
+      fun _ => hR.1.2⟩ ih
+
+end Charged
+
+/-- **Every tracked holder reference is charged to an unspent retain, at
+every cut**: the gcd call's embedding (`GcdEmbedded`), its labelled run
+the charged spine's projection (`GcdChargedCuts.tempRunOn`), so that the
+run and the charged cuts are one spine; the result at the same
+reservation; the provenance at the start; and the charged spine, the
+provenance at both ends of every edge. The invariant carried is the
+cursor's core with the labelled run's (`GcdChargedCuts.of_inv`). -/
+theorem GcdTraceOn.holders_charged {Ψ : RetPolicy} {Q : Nat → Prop} {tid : Nat}
+    {hf : Nat → Nat} {g : GcdArgs} {r t : Nat} {s₀ : RunState} {tr : List RunStep}
+    {fin : List GcdFin} {word : List GcdAct}
+    (hg : GcdTraceOn A Ψ Q Q tid hf g r s₀ tr fin word)
+    (hd : DisciplineS Q (fun _ => False) hf [] s₀) (ht : g.target = some t) (hQ : Q t)
+    (hmine : s₀.mine t = 0) :
+    ∃ ro log, GcdEmbedded A Ψ Q tid hf g t s₀ tr word ro log ∧ GcdReturn g s₀ tr ro r ∧
+      GcdCharged g t [] (.idle, GcdCursor.start word, []) s₀ ∧
+      GcdChargedCuts A Ψ Q tid hf g t s₀ tr word ro log := by
+  obtain ⟨hE, hx, ro, hs, hr⟩ := hg
+  obtain ⟨hI₀, hT₀⟩ := GcdInvCore.start (Q := Q) (hf := hf) hE hx hd ht hmine
+  have hG₀ : TempRunOn.Good Q (fun _ => False) hf t scalarInv [] s₀
+      (gcdT g t (GcdCursor.start word) s₀) [] := by
+    rw [hT₀]
+    exact TempRunOn.Good.start hd ((scalarFill_ok (A := A) (Ψ := Ψ) (Q₀ := Q) (tid := tid)
+      (Φ := PhaseR) (relOf := relOfR)).init hd)
+  obtain ⟨log, hc, hIe⟩ := GcdChargedCuts.of_inv hE ht hQ hs [] hI₀ hG₀
+  simp only [List.nil_append] at hc
+  obtain ⟨hW, hTe, hm, hcl, hk⟩ := GcdInvCore.finish hIe
+  have htr := GcdChargedCuts.tempRunOn hc
+  simp only [hT₀, hTe] at htr
+  have hp : GcdProv A Ψ Q Q tid hf g t s₀ tr word ro log :=
+    GRunS.SeqOn.imp (fun _ _ _ _ _ _ _ h => h.2.1) (fun _ _ _ _ _ _ _ h => h.2.1) hc
+  refine ⟨ro, log, ⟨htr, hp, ?_, hW, hm, hcl, hk⟩, hr, GcdCharged.of_good hI₀ hG₀, hc⟩
+  have hG := htr.prefix (scalarFill_ok (A := A)) (fun _ h => h) (fun _ h hn => absurd h hn) hQ
+    (TempRunOn.Good.start hd ((scalarFill_ok (A := A) (Ψ := Ψ) (Q₀ := Q) (tid := tid) (Φ := PhaseR)
+      (relOf := relOfR)).init hd))
+  have := hG.stock
+  simp only [WrInv.stock, scalarInv_mass, edgesFrom_nil] at this
+  rw [← this]; rfl
 
 end LeanObjectModel
