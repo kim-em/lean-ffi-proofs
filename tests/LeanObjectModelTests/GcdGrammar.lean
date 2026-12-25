@@ -13,7 +13,8 @@ The finish's branches, the choices the skeleton accepts, and Newton reach:
   reduce. `.down` and `.up` go through `cmp` and `mul`, whose `USize`
   arithmetic the kernel does not reduce (`USize` is
   `BitVec System.Platform.numBits`), so their small-value tests are
-  theorems over the runtime's value lemmas, in later work.
+  theorems over the toolchain's value lemmas (`down_label`, `up_label`:
+  `gcdBig_spec`, `mul_ok`, `val_mul`, `cmp_spec`).
 - **A wrong choice is `.badChoice`**, for every Newton pair, symbolically
   (`badChoice_of_ne`).
 - **The end of a run**: `(2^63, 0)`'s skeleton and its expansion, the
@@ -52,6 +53,88 @@ theorem fallback_rfl :
 example : newtonFinish (litZ 0 (by decide)) (litZ 1 (by decide)) (litZ 4 (by decide)) =
     divModBasecase (litZ 0 (by decide)) (litZ 1 (by decide)) := by
   rw [gcdFinBranch_spec, fallback_rfl]
+
+/-! ## `.down` and `.up` on small values, over the toolchain's value lemmas -/
+
+/-- A value below `2^64` fits in a `BigNat`. -/
+theorem lit_fit {v : Nat} (hv : v < 2 ^ 64) : (bigNatBytes v).length ≤ maxBytes + 1 := by
+  have hd : digitCount v ≤ 1 := by
+    unfold digitCount
+    split
+    · omega
+    · rename_i h0
+      have := (Nat.log2_lt h0).2 hv
+      omega
+  rw [bigNatBytes_length, maxBytes_eq]
+  have : 2 ^ 28 ≤ 2 ^ (System.Platform.numBits - 4) := by
+    rcases System.Platform.numBits_eq with h | h <;> simp [h]
+  omega
+
+/-- The runtime's `BigNat` of a value below `2^64`, through `gcdBig`. -/
+def lit (v : Nat) (hv : v < 2 ^ 64) : BigNat := (gcdBig v).get (gcdBig_isSome (lit_fit hv))
+
+theorem lit_spec (v : Nat) (hv : v < 2 ^ 64) (h0 : v ≠ 0) :
+    (lit v hv).n = 1 ∧ (lit v hv).val = v ∧ (lit v hv).IsNorm := by
+  obtain ⟨hn, hval, hN⟩ := gcdBig_spec (Option.some_get (gcdBig_isSome (lit_fit hv))).symm
+  refine ⟨?_, hval, hN⟩
+  rw [lit, hn]
+  unfold digitCount
+  simp only [h0, ↓reduceIte]
+  have := (Nat.log2_lt h0).2 hv
+  omega
+
+/-- The estimate times the divisor, `2 * 2`, read through `mul`'s value
+lemma (`mul_ok`, `val_mul`). -/
+theorem lit_mul22 :
+    (mul (lit 2 (by decide)) (lit 2 (by decide))).get.val = 4 ∧
+      (mul (lit 2 (by decide)) (lit 2 (by decide))).get.IsNorm := by
+  obtain ⟨n2, v2, h2⟩ := lit_spec 2 (by decide) (by decide)
+  have hok := mul_ok _ _ h2 h2 (by
+    rw [n2, maxBytes_eq]
+    have : 2 ^ 28 ≤ 2 ^ (System.Platform.numBits - 4) := by
+      rcases System.Platform.numBits_eq with h | h <;> simp [h]
+    omega)
+  obtain ⟨hv, hN⟩ := val_mul _ _ h2 h2 hok
+  exact ⟨by rw [hv, v2], hN⟩
+
+/-- `.down`: the estimate `2` for the divisor `2` overshoots the dividend
+`3` (`cmp_spec`: `4 > 3`). -/
+theorem down_label :
+    gcdFinBranch (lit 3 (by decide)) (lit 2 (by decide)) (lit 2 (by decide)) = .down := by
+  obtain ⟨n2, -, -⟩ := lit_spec 2 (by decide) (by decide)
+  obtain ⟨n3, v3, h3⟩ := lit_spec 3 (by decide) (by decide)
+  obtain ⟨pv, pN⟩ := lit_mul22
+  have hc : (lit 2 (by decide)).n + (lit 2 (by decide)).n ≤ (lit 3 (by decide)).n + 2 := by omega
+  unfold gcdFinBranch
+  simp only [hc, ↓reduceIte]
+  rw [cmp_spec _ _ pN h3, pv, v3]
+  rfl
+
+/-- `.up`: the estimate `2` for the divisor `2` does not overshoot the
+dividend `5` (`cmp_spec`: `4 < 5`). -/
+theorem up_label :
+    gcdFinBranch (lit 5 (by decide)) (lit 2 (by decide)) (lit 2 (by decide)) = .up := by
+  obtain ⟨n2, -, -⟩ := lit_spec 2 (by decide) (by decide)
+  obtain ⟨n5, v5, h5⟩ := lit_spec 5 (by decide) (by decide)
+  obtain ⟨pv, pN⟩ := lit_mul22
+  have hc : (lit 2 (by decide)).n + (lit 2 (by decide)).n ≤ (lit 5 (by decide)).n + 2 := by omega
+  unfold gcdFinBranch
+  simp only [hc, ↓reduceIte]
+  rw [cmp_spec _ _ pN h5, pv, v5]
+  rfl
+
+/-- The `.down` branch maps to `newtonDown` (`gcdFinBranch_spec`). -/
+example : newtonFinish (lit 3 (by decide)) (lit 2 (by decide)) (lit 2 (by decide)) =
+    (mul (lit 2 (by decide)) (lit 2 (by decide))).bind
+      (fun qb => pure (newtonDown (lit 3 (by decide)) (lit 2 (by decide)) (lit 2 (by decide)) qb)) := by
+  rw [gcdFinBranch_spec, down_label]
+
+/-- The `.up` branch maps to `newtonUp` (`gcdFinBranch_spec`). -/
+example : newtonFinish (lit 5 (by decide)) (lit 2 (by decide)) (lit 2 (by decide)) =
+    (mul (lit 2 (by decide)) (lit 2 (by decide))).bind
+      (fun qb => newtonUp (lit 2 (by decide)) (lit 2 (by decide))
+        (sub (lit 5 (by decide)) qb)) := by
+  rw [gcdFinBranch_spec, up_label]
 
 /-- A finish choice other than the estimate's branch ends the division
 `.badChoice`. -/
