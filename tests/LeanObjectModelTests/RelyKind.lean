@@ -250,7 +250,7 @@ theorem value_other : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) F.t₀ F.t�
 /-- A result other than null and the placeholder `lean_box(0)` changed
 is no task's lifecycle. -/
 theorem value_not_kept : ¬ T₀.KindKept T₁ := fun ⟨⟨_, h⟩, _⟩ => by
-  rcases h with h | ⟨h | h, -⟩ <;> simp [T₀, T₁] at h
+  rcases h with h | ⟨h | h, -⟩ <;> revert h <;> decide
 
 theorem value_not_pk {P : Nat → Prop} {c p : Nat → Nat} : ¬ OtherStepPK A [] Q P hf c p F.t₀ F.t₁ :=
   F.not_pk value_not_kept
