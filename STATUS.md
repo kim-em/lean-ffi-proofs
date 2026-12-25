@@ -5562,12 +5562,12 @@ and its exit are on main.
   apply `unshared_keep` across a real step; a full trace is
   DEC-TRACE-WITNESS's.
 - DEC-TRACE-WITNESS (done; owner: HKEEP). A full-trace witness for the decimal
-  split path's `DecTraceOn` theorems. #220's `DecTraceOn.embed_disc`,
-  `DecTraceOn.embed` and `DecTraceOn.sign` have no full-trace witness
-  yet: no `DecTraceOn` trace is built anywhere, and the tests check the
-  trace's narrowings per step instead (single edges, actions and
-  private edges on concrete states). The same holds of
-  TEMPRUN-UNSHARED's lent-reading theorems. A concrete trace is large:
+  split path's `DecTraceOn` theorems. When the item was opened, #220's
+  `DecTraceOn.embed_disc`, `DecTraceOn.embed` and `DecTraceOn.sign` had
+  no full-trace witness: no `DecTraceOn` trace was built anywhere, and
+  the tests checked the trace's narrowings per step instead (single
+  edges, actions and private edges on concrete states). The same held
+  of TEMPRUN-UNSHARED's lent-reading theorems. A concrete trace is large:
   `DecEntry` asks an argument of at least `decSplitDigits` (160) limbs,
   and the trace runs every action of its skeleton and returns
   `Nat.repr x`. Exit condition: a DecTraceOn at a real split-size
@@ -5585,9 +5585,12 @@ and its exit are on main.
   by a private adoption, applying `embed_disc` and `sign` at the
   persistent reading (`a` at count 0, `Q₀ = Q`) and `unshared_sign` and
   `unshared_sign_env` at the lent reading (`a` at count 1, the caller's).
-  The trace's one `fillStore` is a scalar's at fill length 1; longer
-  fills' prefix invariant is checked per step by
-  `tests/LeanObjectModelTests/DecFill.lean`. An observation, no grammar
+  The reader encodes every object, `a` included. The trace's one
+  `fillStore` is a scalar's at fill length 1; no test has a fill of
+  length 2 or more, whose stores extend a nonempty prefix
+  (`tests/LeanObjectModelTests/DecFill.lean` checks the start, one store
+  and the finish, also at length 1). `DecTraceOn.embed` (with `DecLaid`
+  and `TokensOK`) is not applied. An observation, no grammar
   change: the tracked `.chunksLoop` leaf is reachable only where
   (n+3)·8 > 2^60, the top guard's byte margin; below it the tracked
   chain ends at a nonzero quotient.

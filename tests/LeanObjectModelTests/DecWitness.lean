@@ -30,12 +30,18 @@ and `DecTraceOn.sign` at the persistent reading (`traceP`, `embedP`,
   (`DecPrivForm`'s allocator form). The call's raw blocks are its tokens
   at entry. The run does not compute the quotients: `DecTraceOn`
   constrains only the skeleton's actions and the result.
-- **The fill's bytes**: the trace has one `fillStore`, of a scalar, at
-  fill length 1. The reader is canonical but for the fill's size word
-  between the fill's adoption and its store (that word already 1, `rdP`),
-  and canonical after. Since the fill makes one store, the general prefix
-  invariant over longer fills is exercised per step by
-  `tests/LeanObjectModelTests/DecFill.lean`, not inside this trace.
+- **The bytes**: the reader holds every object encoded where it stands
+  (`readerOf`): `a`, its count word as the retain and drop write it
+  (`a_encoded`), and the call's raw blocks, each holding the object it is
+  adopted as. The trace has one `fillStore`, of a scalar, at fill length
+  1. The reader is canonical but for that fill's size word between the
+  fill's adoption and its store (the word already 1, `rdP`), and
+  canonical after.
+- **Not covered**: a fill of length 2 or more, whose stores extend a
+  nonempty prefix. Neither this trace nor
+  `tests/LeanObjectModelTests/DecFill.lean` (a separate check of the
+  size-first start, one store and the finish, also at length 1) has one.
+  `DecTraceOn.embed` (with `DecLaid` and `TokensOK`) is not applied.
 -/
 
 namespace LeanObjectModelTests.DecWitness
@@ -78,9 +84,13 @@ theorem aObj_extent (r : Int) : (aObj r).extent = 1304 := by
   simp only [aObj, Obj.extent, ObjHdr.elemSize, Layout.sarrayDataOff, Layout.linearMarkMask]
 theorem bytes_len : (bigNatBytes x₂).length = 1280 := by decide +kernel
 
-/-- The fixed part of the reader: the call's objects, the first fill filled. -/
+/-- The call's objects, the first fill filled (each raw block holds the
+object it is adopted as). -/
 def Ls : List (Nat × Obj) := [(0x600, Z), (0x680, F1), (0x700, Z), (0x740, Z), (0x800, S)]
-def rdS : ByteReader := readerOf Ls
+/-- Every object: the call's, and `a` (its count word rewritten by `rdOf`). -/
+def Lall : List (Nat × Obj) := Ls ++ [(0x40, aObj 0)]
+/-- The fixed part of the reader: every object encoded where it stands. -/
+def rdS : ByteReader := readerOf Lall
 /-- Before the fill's store: its slot unwritten. -/
 def rdP : ByteReader := fun x => if 0x698 ≤ x ∧ x < 0x6a0 then none else rdS x
 /-- The bytes: `a`'s count word holding `rc`, the rest the call's objects. -/
@@ -277,28 +287,54 @@ theorem zp_string {rd : ByteReader} {p cap len : Nat} {h : ObjHdr} {d : List UIn
 
 /-! ## The bytes of the call's objects -/
 
-theorem Ls_wf : ∀ q ∈ Ls, q.2.WF := by
+theorem aObj_wf₀ : (aObj 0).WF := by decide +kernel
+
+theorem Lall_wf : ∀ q ∈ Lall, q.2.WF := by
   intro q hq
-  simp only [Ls, List.mem_cons, List.not_mem_nil, or_false] at hq
-  rcases hq with rfl | rfl | rfl | rfl | rfl
+  simp only [Lall, Ls, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
+    or_false] at hq
+  rcases hq with rfl | rfl | rfl | rfl | rfl | rfl
   · decide
   · decide
   · decide
   · decide
   · exact S_wf.1
+  · exact aObj_wf₀
 
-theorem Ls_bytes {q : Nat × Obj} (hq : q ∈ Ls) : BytesAt rdS q.1 q.2.encode :=
-  readerOf_bytesAt (by decide) Ls_wf (by
+theorem Lall_bytes {q : Nat × Obj} (hq : q ∈ Lall) : BytesAt rdS q.1 q.2.encode :=
+  readerOf_bytesAt (by decide) Lall_wf (by
     intro q hq r hr hne
-    simp only [Ls, List.mem_cons, List.not_mem_nil, or_false] at hq hr
-    rcases hq with rfl | rfl | rfl | rfl | rfl <;> rcases hr with rfl | rfl | rfl | rfl | rfl <;>
-      first | exact absurd rfl hne | (simp only [S_extent]; decide)) hq
+    simp only [Lall, Ls, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
+      or_false] at hq hr
+    rcases hq with rfl | rfl | rfl | rfl | rfl | rfl <;>
+      rcases hr with rfl | rfl | rfl | rfl | rfl | rfl <;>
+      first | exact absurd rfl hne | ((try simp only [S_extent, aObj_extent]); decide)) hq
 
 theorem objAt_Ls {q : Nat × Obj} (hq : q ∈ Ls) (hok : ObjAddrOK A q.1 q.2.extent) :
     ObjAt A rdS q.1 q.2 :=
-  ObjAt.of_encode hok (Ls_wf q hq) (by
+  ObjAt.of_encode hok (Lall_wf q (List.mem_append_left _ hq)) (by
     simp only [Ls, List.mem_cons, List.not_mem_nil, or_false] at hq
-    rcases hq with rfl | rfl | rfl | rfl | rfl <;> trivial) (Ls_bytes hq)
+    rcases hq with rfl | rfl | rfl | rfl | rfl <;> trivial) (Lall_bytes (List.mem_append_left _ hq))
+
+theorem rcBytes_length (rc : Int) : (rcBytes rc).length = 4 := by simp [rcBytes]
+
+theorem aObj_encode (rc : Int) : (aObj rc).encode = rcBytes rc ++ (aObj 0).encode.drop 4 := by
+  simp only [aObj, Obj.encode, hdrBytes, ObjHdr.elemSize, List.append_assoc]
+  rw [List.drop_left' (rcBytes_length 0)]
+
+theorem aTail_length : ((aObj 0).encode.drop 4).length = 1300 := by decide +kernel
+
+/-- **`a` is encoded at its count** in the reader of every cut: its count
+word as `rdOf` writes it, the rest of its bytes `rdS`'s. -/
+theorem objAt_a (pre : Bool) {rc : Int} (hwf : (aObj rc).WF) : ObjAt A (rdOf pre rc) 0x40 (aObj rc) :=
+  ObjAt.of_encode (by rw [aObj_extent]; decide) hwf trivial (by
+    rw [aObj_encode, BytesAt.append, rcBytes_length]
+    refine ⟨setRcBytes_at _ rc, fun i hi => ?_⟩
+    have hb := Lall_bytes (q := (0x40, aObj 0)) (by simp [Lall])
+    rw [aObj_encode 0, BytesAt.append, rcBytes_length] at hb
+    have h1 := aTail_length
+    rw [rdOf_eq (by omega) (by omega)]
+    exact hb.2 i hi)
 
 theorem objAt_Z {p : Nat} (hp : (p, Z) ∈ Ls) (pre : Bool) (rc : Int) (h2 : p + 24 ≤ 0x698 ∨ 0x6a0 ≤ p) :
     ObjAt A (rdOf pre rc) p Z := by
@@ -309,6 +345,11 @@ theorem objAt_Z {p : Nat} (hp : (p, Z) ∈ Ls) (pre : Bool) (rc : Int) (h2 : p +
   have h1 : 0x44 ≤ p := by
     simp only [Ls, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hp; omega
   exact rdOf_frame h1 h2 (objAt_Ls hp hok)
+
+/-- `a` encoded at each count the two readings give it (0; 1 and 2). -/
+theorem a_encoded (pre : Bool) : ObjAt A (rdOf pre 0) 0x40 (aObj 0) ∧
+    ObjAt A (rdOf pre 1) 0x40 (aObj 1) ∧ ObjAt A (rdOf pre 2) 0x40 (aObj 2) :=
+  ⟨objAt_a pre aObj_wf₀, objAt_a pre (by decide +kernel), objAt_a pre (by decide +kernel)⟩
 
 theorem objAt_S (pre : Bool) (rc : Int) : ObjAt A (rdOf pre rc) 0x800 S :=
   rdOf_frame (by omega) (.inr (by omega))
