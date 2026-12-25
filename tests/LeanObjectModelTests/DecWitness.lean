@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanObjectModel
 import LeanObjectModelTests.GlobalInv
 import LeanObjectModelTests.RelySteps
+import LeanObjectModelTests.DecTraceKit
 
 /-!
 # A full-trace witness for the decimal split path (DEC-TRACE-WITNESS)
@@ -131,68 +132,56 @@ the allocator blocks `B`, how many of the fill's slots are written
 (`pre`), the operations in flight, and the fill destination whose
 reference its writer parks (`w`). -/
 
-def heapOf (rc : Int) (l : List (Nat × Obj)) : LeanHeap := .ofList ((0x40, aObj rc) :: l)
+def heapOf (rc : Int) (l : List (Nat × Obj)) : LeanHeap := DecTraceKit.heapOf aObj rc l
 
-def heldL (n : Nat) (l : List (Nat × Obj)) : Nat → Nat := heldOf ((0x40, n) :: l.map fun q => (q.1, 1))
+def heldL (n : Nat) (l : List (Nat × Obj)) : Nat → Nat := DecTraceKit.heldL n l
 
 def gs (rc : Int) (ha : Nat) (l : List (Nat × Obj)) (R B : List (Nat × Nat)) (pre : Nat)
     (pd : List PendingOp) : GState :=
-  ⟨⟨heapOf rc l, R, B⟩, rdOf pre rc, heldL ha l, [], [], [], R, [], [], pd⟩
+  DecTraceKit.gs aObj rdOf rc ha l R B pre pd
 
 def rs (rc : Int) (ha ma : Nat) (l : List (Nat × Obj)) (R B : List (Nat × Nat)) (pre : Nat)
     (pd : List PendingOp) (w : Option Nat) : RunState :=
-  ⟨gs rc ha l R B pre pd, fun q => if w = some q then 0 else heldL ma l q, (· ∈ R), fun _ => False⟩
+  DecTraceKit.rs aObj rdOf rc ha ma l R B pre pd w
+
+/-! The states are `tests/LeanObjectModelTests/DecTraceKit.lean`'s at `aObj` and `rdOf`, each the
+definition it was. -/
+
+example : heapOf = fun rc l => LeanHeap.ofList ((0x40, aObj rc) :: l) := rfl
+example : heldL = fun n l => heldOf ((0x40, n) :: l.map fun q => (q.1, 1)) := rfl
+example : gs = fun rc ha l R B pre pd =>
+    (⟨⟨heapOf rc l, R, B⟩, rdOf pre rc, heldL ha l, [], [], [], R, [], [], pd⟩ : GState) := rfl
+example : rs = fun rc ha ma l R B pre pd w =>
+    (⟨gs rc ha l R B pre pd, fun q => if w = some q then 0 else heldL ma l q, (· ∈ R),
+      fun _ => False⟩ : RunState) := rfl
 
 theorem heldOf_cons_ne {l : List (Nat × Nat)} {p q v : Nat} (h : q ≠ p) :
     heldOf ((p, v) :: l) q = heldOf l q := by
-  simp [heldOf, List.lookup, beq_false_of_ne h]
+  apply DecTraceKit.heldOf_cons_ne <;> assumption
 
 theorem heldOf_cons_self {l : List (Nat × Nat)} {p v : Nat} : heldOf ((p, v) :: l) p = v := by
-  simp [heldOf, List.lookup]
+  apply DecTraceKit.heldOf_cons_self <;> assumption
 
 theorem heldOf_not_mem {l : List (Nat × Nat)} {q : Nat} (h : q ∉ l.map (·.1)) : heldOf l q = 0 := by
-  induction l with
-  | nil => rfl
-  | cons x l ih =>
-    obtain ⟨b, v⟩ := x
-    simp only [List.map_cons, List.mem_cons, not_or] at h
-    rw [heldOf_cons_ne h.1]; exact ih h.2
+  apply DecTraceKit.heldOf_not_mem <;> assumption
 
 theorem heapOf_ne {rc : Int} {l : List (Nat × Obj)} {x : Nat} (h : x ≠ 0x40) :
     heapOf rc l x = l.lookup x := by
-  simp [heapOf, LeanHeap.ofList, List.lookup, beq_false_of_ne h]
+  apply DecTraceKit.heapOf_ne <;> assumption
 
 theorem heapOf_a (rc : Int) (l : List (Nat × Obj)) : heapOf rc l 0x40 = some (aObj rc) := by
-  simp [heapOf, LeanHeap.ofList, List.lookup]
+  apply DecTraceKit.heapOf_a <;> assumption
 
 theorem lookup_none {l : List (Nat × Obj)} {x : Nat} (h : x ∉ l.map (·.1)) : l.lookup x = none := by
-  induction l with
-  | nil => rfl
-  | cons y l ih =>
-    obtain ⟨b, v⟩ := y
-    simp only [List.map_cons, List.mem_cons, not_or] at h
-    simp [List.lookup, beq_false_of_ne h.1, ih h.2]
+  apply DecTraceKit.lookup_none <;> assumption
 
 theorem heapOf_publish {rc : Int} {l : List (Nat × Obj)} {p : Nat} {o : Obj} (hp : p ≠ 0x40) :
     (fun x => if x = p then some o else heapOf rc l x) = heapOf rc ((p, o) :: l) := by
-  funext x
-  by_cases e : x = p
-  · subst e; simp [heapOf, LeanHeap.ofList, List.lookup, beq_false_of_ne hp]
-  · simp only [e, ite_false]
-    by_cases e' : x = 0x40
-    · subst e'; rw [heapOf_a, heapOf_a]
-    · rw [heapOf_ne e', heapOf_ne e']; simp [List.lookup, beq_false_of_ne e]
+  apply DecTraceKit.heapOf_publish <;> assumption
 
 theorem heldL_adopt {n : Nat} {l : List (Nat × Obj)} {p : Nat} {o : Obj} (hp : p ≠ 0x40) (hl : p ∉ l.map (·.1))
     (q : Nat) : heldL n ((p, o) :: l) q = heldL n l q + single p q - 0 := by
-  unfold heldL
-  by_cases e : q = 0x40
-  · subst e; rw [heldOf_cons_self, heldOf_cons_self, single_ne (Ne.symm hp)]; rfl
-  rw [heldOf_cons_ne e, heldOf_cons_ne e, List.map_cons]
-  by_cases e' : q = p
-  · subst e'
-    rw [heldOf_cons_self, heldOf_not_mem (by simpa using hl), single_self]
-  · rw [heldOf_cons_ne e', single_ne e']; rfl
+  apply DecTraceKit.heldL_adopt <;> assumption
 
 /-! ## Adoptions -/
 
@@ -202,29 +191,21 @@ theorem adopt_step {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Na
     {p : Nat} {o : Obj} (hp : p ≠ 0x40) (hl : p ∉ l.map (·.1)) (hwf : o.WF) (hrc : o.1.rc = 1)
     (hrefs : o.2.refs = []) (hH : AllocHeader o) :
     AllocStep A (fun q => o.2.refs.count q) (single p) (gs rc ha l ((p, o.extent) :: R) B pre [])
-      (gs rc ha ((p, o) :: l) R ((p, o.extent) :: B) pre []) :=
-  .adopt List.mem_cons_self List.mem_cons_self
-    (by show heapOf rc l p = none; rw [heapOf_ne hp]; exact lookup_none hl) hwf hrc
-    (fun q => by rw [hrefs]; exact Nat.zero_le _)
-    (by
-      show AllocView.mk (heapOf rc ((p, o) :: l)) R ((p, o.extent) :: B) =
-        AllocView.mk (fun x => if x = p then some o else heapOf rc l x)
-          (((p, o.extent) :: R).erase (p, o.extent)) ((p, o.extent) :: B)
-      rw [heapOf_publish hp, List.erase_cons_head])
-    rfl (funext fun q => by rw [hrefs]; exact heldL_adopt hp hl q) rfl rfl rfl
-    (List.erase_cons_head _ _).symm rfl hH
+      (gs rc ha ((p, o) :: l) R ((p, o.extent) :: B) pre []) := by
+  apply DecTraceKit.adopt_step <;> assumption
 
 
 theorem heapOf_cons {rc : Int} {l : List (Nat × Obj)} {p : Nat} {o : Obj} (hp : p ≠ 0x40) (x : Nat) :
-    heapOf rc ((p, o) :: l) x = if x = p then some o else heapOf rc l x :=
-  (congrFun (heapOf_publish hp) x).symm
+    heapOf rc ((p, o) :: l) x = if x = p then some o else heapOf rc l x := by
+  apply DecTraceKit.heapOf_cons <;> assumption
 
 /-- What an adoption reads: the object encoded at once, or (the fill's
 destination) its size word ahead of it. -/
-def AdoptReads (rd : ByteReader) (p : Nat) (o : Obj) : Prop :=
-  ObjAt A rd p o ∧ ZeroPadded rd p o ∨
+def AdoptReads (rd : ByteReader) (p : Nat) (o : Obj) : Prop := DecTraceKit.AdoptReads rd p o
+
+example : AdoptReads = fun rd p o => (ObjAt A rd p o ∧ ZeroPadded rd p o ∨
     ∃ cap rd₀, o.2 = .array cap [] ∧ (∃ n ≤ cap, WordAt rd (p + Layout.offSize) n) ∧
-      WritesOnly rd₀ rd (p + Layout.offSize) 8 ∧ ObjAt A rd₀ p o ∧ ZeroPadded rd₀ p o
+      WritesOnly rd₀ rd (p + Layout.offSize) 8 ∧ ObjAt A rd₀ p o ∧ ZeroPadded rd₀ p o) := rfl
 
 theorem adopt_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : Nat → Prop} [DecidablePred cw]
     {hf : Nat → Nat} {rc : Int} {ha ma : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)}
@@ -233,34 +214,8 @@ theorem adopt_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : Nat
     (hreads : AdoptReads (rdOf pre rc) p o) :
     OwnStepS A Ψ Q₀ Q tid cw hf (fun q => o.2.refs.count q) (single p)
       (rs rc ha ma l ((p, o.extent) :: R) B pre [] none)
-      (rs rc ha ma ((p, o) :: l) R ((p, o.extent) :: B) pre [] none) :=
-  .alloc (adopt_step hp hl hwf hrc hrefs hH)
-    (fun q => by rw [hrefs]; exact Nat.zero_le _)
-    (funext fun q => by
-      simp only [rs, reduceCtorEq, ite_false]
-      rw [hrefs]; exact heldL_adopt hp hl q)
-    (fun b hb hn => absurd (by simpa [rs, gs] using hb) hn)
-    (funext fun b => propext (by
-      simp only [rs, gs, List.append_nil, List.mem_cons]
-      constructor
-      · intro h; exact ⟨.inl (.inr h), h⟩
-      · intro h; exact h.2))
-    rfl
-    (fun x o' hx hx' => by
-      change heapOf rc ((p, o) :: l) x = some o' at hx'
-      change heapOf rc l x = none at hx
-      rw [heapOf_cons hp] at hx'
-      by_cases e : x = p
-      · subst e; simp only [ite_true, Option.some.injEq] at hx'; subst hx'; exact hreads
-      · simp only [e, ite_false] at hx'; rw [hx] at hx'; cases hx')
-    (fun x o' _ hx _ => by
-      change heapOf rc ((p, o) :: l) x = heapOf rc l x
-      rw [heapOf_cons hp]
-      have e : x ≠ p := fun e => by
-        subst e; change heapOf rc l x = some o' at hx
-        rw [heapOf_ne hp, lookup_none hl] at hx; cases hx
-      simp [e])
-    rfl (GState.callIdle_nil rfl) rfl
+      (rs rc ha ma ((p, o) :: l) R ((p, o.extent) :: B) pre [] none) := by
+  apply DecTraceKit.adopt_own <;> assumption
 
 
 /-! ## The frames -/
@@ -271,36 +226,40 @@ theorem rdOf_low {pre pre' : Nat} {rc : Int} {x : Nat} (h : x < 0x698) :
   have h3' : ¬ (0x698 + 8 * pre' ≤ x ∧ x < 0x6a8) := by omega
   simp only [rdOf, setRcBytes, rdP, h3, h3', ite_false]
 
+/-- `a`'s object and the cuts' readers meet the kit's count facts. -/
+theorem argW : DecTraceKit.Arg aObj rdOf where
+  rc _ := rfl
+  set _ _ := rfl
+  writes _ _ _ x hx := by
+    have : ¬ (0x40 ≤ x ∧ x < 0x44) := by omega
+    simp only [rdOf, setRcBytes, this, ite_false]
+  word _ rc := setRcBytes_at _ rc
+  ext r := by rw [aObj_extent]; decide
+  low _ _ r x h := by rw [aObj_extent] at h; exact rdOf_low (by omega)
+
 /-- `a` left alone: its entry, the references to it, its bytes. -/
 theorem keepsA {c p : Nat → Nat} {rc : Int} {ha ma : Nat} {l l' : List (Nat × Obj)}
     {R R' B B' : List (Nat × Nat)} {pre pre' : Nat} {pd pd' : List PendingOp} {w w' : Option Nat}
     (hc : c 0x40 = 0) (hp : p 0x40 = 0) (hw : w ≠ some 0x40) (hw' : w' ≠ some 0x40) :
-    DecKeeps c p (rs rc ha ma l R B pre pd w) (rs rc ha ma l' R' B' pre' pd' w') 0x40 :=
-  ⟨hc, hp, by simp only [rs, gs]; rw [heapOf_a, heapOf_a],
-    by simp only [rs, hw, hw', ite_false, heldL, heldOf_cons_self],
-    by simp only [rs, gs, heldL, heldOf_cons_self],
-    fun o ho x h1 h2 => by
-      simp only [rs, gs, heapOf_a, Option.some.injEq] at ho
-      subst ho; rw [aObj_extent] at h2
-      exact rdOf_low (by omega),
-    rfl⟩
+    DecKeeps c p (rs rc ha ma l R B pre pd w) (rs rc ha ma l' R' B' pre' pd' w') 0x40 := by
+  apply DecTraceKit.keepsA argW <;> assumption
 
 theorem keepsBut_of {c p : Nat → Nat} {s s' : RunState} {cur : DecCursor} {ex : List Nat}
     (hl : ∀ b ∈ cur.liveAddrs, b ∈ ex) (hk : DecKeeps c p s s' 0x40) :
     DecKeepsBut 0x40 cur ex c p s s' := by
-  intro b hb hn
-  rcases List.mem_cons.mp hb with rfl | hb
-  · exact hk
-  · exact absurd (hl b hb) hn
+  apply DecTraceKit.keepsBut_of <;> assumption
 
 theorem retiredKept_of {s s' : RunState} {cur : DecCursor} (h : cur.pair = none) :
-    DecRetiredKept cur s s' := fun _ _ _ e => by rw [h] at e; cases e
+    DecRetiredKept cur s s' := by
+  apply DecTraceKit.retiredKept_of <;> assumption
 
 theorem zp_array {rd : ByteReader} {p cap : Nat} {h : ObjHdr} {es : List Nat} :
-    ZeroPadded rd p (h, .array cap es) := fun _ _ e => by cases e
+    ZeroPadded rd p (h, .array cap es) := by
+  apply DecTraceKit.zp_array <;> assumption
 
 theorem zp_string {rd : ByteReader} {p cap len : Nat} {h : ObjHdr} {d : List UInt8} :
-    ZeroPadded rd p (h, .string cap len d) := fun _ _ e => by cases e
+    ZeroPadded rd p (h, .string cap len d) := by
+  apply DecTraceKit.zp_string <;> assumption
 
 /-! ## The bytes of the call's objects -/
 
@@ -401,16 +360,15 @@ def b5 : List (Nat × Nat) := (0x740, Z.extent) :: b4
 def b6 : List (Nat × Nat) := (0x800, S.extent) :: b5
 
 /-- The fill writers. -/
-def wr (dst n done : Nat) : List PendingOp := [.writer (decFillW dst n done)]
+def wr (dst n done : Nat) : List PendingOp := DecTraceKit.wr dst n done
+
+example : wr = fun dst n done => [PendingOp.writer (decFillW dst n done)] := rfl
 
 /-! ## Counts and holdings of `a` -/
 
 theorem heapOf_setRc (rc rc' : Int) (l : List (Nat × Obj)) :
     (heapOf rc l).setRc 0x40 rc' = heapOf rc' l := by
-  funext x
-  by_cases e : x = 0x40
-  · subst e; simp only [LeanHeap.setRc, ite_true, heapOf_a]; rfl
-  · simp only [LeanHeap.setRc, e, ite_false, heapOf_ne e]
+  apply DecTraceKit.heapOf_setRc argW <;> assumption
 
 theorem rdOf_rc_writes (pre : Nat) (rc rc' : Int) : WritesOnly (rdOf pre rc) (rdOf pre rc') 0x40 4 := by
   intro x hx
@@ -418,48 +376,34 @@ theorem rdOf_rc_writes (pre : Nat) (rc rc' : Int) : WritesOnly (rdOf pre rc) (rd
   simp only [rdOf, setRcBytes, this, ite_false]
 
 theorem heldL_a {n : Nat} {l : List (Nat × Obj)} : heldL n l 0x40 = n := by
-  simp only [heldL, heldOf_cons_self]
+  apply DecTraceKit.heldL_a <;> assumption
 
 theorem heldL_ne {n m : Nat} {l : List (Nat × Obj)} {q : Nat} (h : q ≠ 0x40) : heldL n l q = heldL m l q := by
-  simp only [heldL, heldOf_cons_ne h]
+  apply DecTraceKit.heldL_ne <;> assumption
 
 theorem heldL_inc (n : Nat) (l : List (Nat × Obj)) :
     heldL (n + 1) l = fun q => heldL n l q + single 0x40 q - (fun _ => 0) q := by
-  funext q
-  by_cases e : q = 0x40
-  · subst e; simp only [heldL_a, single_self]; rfl
-  · rw [heldL_ne (m := n) e, single_ne e]; rfl
+  apply DecTraceKit.heldL_inc <;> assumption
 
 theorem heldL_dec (n : Nat) (l : List (Nat × Obj)) :
     heldL n l = fun q => heldL (n + 1) l q + (fun _ => 0) q - single 0x40 q := by
-  funext q
-  by_cases e : q = 0x40
-  · subst e; simp only [heldL_a, single_self]; omega
-  · rw [heldL_ne (m := n + 1) e, single_ne e]; rfl
+  apply DecTraceKit.heldL_dec <;> assumption
 
 theorem countApart {rc : Int} {l : List (Nat × Obj)} {R B : List (Nat × Nat)}
     (hl : ∀ q ∈ l, 0x44 ≤ q.1) (hR : ∀ q ∈ R, 0x44 ≤ q.1) (hB : ∀ q ∈ B, 0x44 ≤ q.1) :
-    AllocView.CountApart ⟨heapOf rc l, R, B⟩ 0x40 :=
-  ⟨fun d od hd hne => by
-      change heapOf rc l d = some od at hd
-      rw [heapOf_ne hne] at hd
-      exact .inl (hl _ (mem_of_lookup hd)),
-    fun q hq => .inl (hR q hq), fun b hb _ => .inl (hB b hb)⟩
+    AllocView.CountApart ⟨heapOf rc l, R, B⟩ 0x40 := by
+  apply DecTraceKit.countApart <;> assumption
 
 theorem countWord {rc : Int} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat}
     (hr : RcRange rc) (hap : decRef rc ≠ some rc → AllocView.CountApart ⟨heapOf rc l, R, B⟩ 0x40) :
-    CountWordAt A ⟨heapOf rc l, R, B⟩ (rdOf pre rc) 0x40 :=
-  ⟨aObj rc, heapOf_a rc l, by decide, hr, setRcBytes_at _ rc,
-    by rw [aObj_extent]; decide, hap⟩
+    CountWordAt A ⟨heapOf rc l, R, B⟩ (rdOf pre rc) 0x40 := by
+  apply DecTraceKit.countWord argW <;> assumption
 
 /-- A count update of `a` from `rc` to `rc'`. -/
 theorem rcUpdate {f : Int → Int} {rc rc' : Int} {l : List (Nat × Obj)} {R B : List (Nat × Nat)}
     {pre : Nat} (hf : f rc = rc') :
-    RcUpdate f 0x40 ⟨heapOf rc l, R, B⟩ (rdOf pre rc) ⟨heapOf rc' l, R, B⟩ (rdOf pre rc') :=
-  ⟨aObj rc, heapOf_a rc l, by
-      show AllocView.mk _ _ _ = AllocView.mk _ _ _
-      rw [show (aObj rc).1.rc = rc from rfl, hf, heapOf_setRc],
-    rdOf_rc_writes pre rc rc', by rw [show (aObj rc).1.rc = rc from rfl, hf]; exact setRcBytes_at _ rc'⟩
+    RcUpdate f 0x40 ⟨heapOf rc l, R, B⟩ (rdOf pre rc) ⟨heapOf rc' l, R, B⟩ (rdOf pre rc') := by
+  apply DecTraceKit.rcUpdate argW <;> assumption
 
 
 /-! ## The retain and the drop of `a` -/
@@ -475,32 +419,21 @@ theorem retain_prim {rc₀ rc₁ : Int} {k : Nat} (hr : RcRange rc₀) (hinc : i
     (hsk : incSkipped rc₀ 1 = 0) (hst : ¬ (Layout.rcSticky < rc₀ ∧ rc₀ < 0))
     (hinv : (gs rc₁ (k + 1) [] rawAll [] 0 []).Inv) :
     EnvPrimX A (fun _ => 0) (single 0x40) (gs rc₀ k [] rawAll [] 0 [])
-      (gs rc₁ (k + 1) [] rawAll [] 0 []) := by
-  have h := PrimX.incRefN (A := A) (s := gs rc₀ k [] rawAll [] 0 []) (a := 0x40) (n := 1) (o := aObj rc₀)
-    List.not_mem_nil (heapOf_a rc₀ []) hr (countWord hr fun _ => apart₀)
-    (fun _ _ _ => apart₀) (by decide) (.inr hst) (rcUpdate (f := fun rc => incRefN rc 1) (l := []) (R := rawAll) (B := []) (pre := 0) hinc)
-  rw [show (aObj rc₀).1.rc = rc₀ from rfl, hsk] at h
-  exact ⟨h, heldL_inc k [], rfl, hinv, rfl, rfl, rfl, rfl, rfl⟩
+      (gs rc₁ (k + 1) [] rawAll [] 0 []) :=
+  DecTraceKit.retain_prim argW (fun _ => apart₀) hr hinc hsk hst hinv
 
 /-- The drop's primitive: `lean_dec_ref` of `a`, `rc₁` to `rc₀`, not freeing it. -/
 theorem drop_prim {rc₀ rc₁ : Int} {k : Nat} (hr : RcRange rc₁) (hdec : decRef rc₁ = some rc₀)
     (hsk : (if (rawCount rc₁).isSome ∧ rc₀ = rc₁ then [InFlight.skippedDrop 0x40] else []) = [])
     (hinv : (gs rc₀ k l1 r1 b1 0 []).Inv) :
     EnvPrimX A (single 0x40) (fun _ => 0) (gs rc₁ (k + 1) l1 r1 b1 0 [])
-      (gs rc₀ k l1 r1 b1 0 []) := by
-  have h := PrimX.decRefLive (A := A) (s := gs rc₁ (k + 1) l1 r1 b1 0 []) (a := 0x40) (o := aObj rc₁)
-    (by show 1 ≤ heldL (k + 1) l1 0x40; rw [heldL_a]; omega) (heapOf_a rc₁ l1) hdec
-    (countWord hr fun _ => apart₁)
-    ⟨aObj rc₁, rc₀, heapOf_a rc₁ l1, hdec, rcUpdate (f := fun _ => rc₀) (rc := rc₁) (l := l1) (R := r1) (B := b1) (pre := 0) rfl⟩
-  rw [show (aObj rc₁).1.rc = rc₁ from rfl, hsk] at h
-  exact ⟨h, heldL_dec k l1, rfl, hinv, rfl, rfl, rfl, rfl, rfl⟩
+      (gs rc₀ k l1 r1 b1 0 []) :=
+  DecTraceKit.drop_prim argW (fun _ => apart₁) hr hdec hsk hinv
 
 theorem acc_a {hf : Nat → Nat} {rc : Int} {ha ma : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)}
     {pre : Nat} {pd : List PendingOp} (h : 0 < ma + hf 0x40 ∨ rc = 0) :
     CallAccessible hf (rs rc ha ma l R B pre pd none) 0x40 := by
-  rcases h with h | h
-  · exact .root (.inl (by simp only [rs, reduceCtorEq, ite_false, heldL_a]; exact h))
-  · exact .root (.inr ⟨⟨aObj rc, heapOf_a rc l, h⟩, List.not_mem_nil⟩)
+  apply DecTraceKit.acc_a argW <;> assumption
 
 theorem retain_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : Nat → Prop}
     [DecidablePred cw] {hf : Nat → Nat} {rc₀ rc₁ : Int} {k : Nat}
@@ -509,22 +442,7 @@ theorem retain_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : Na
     (hQ : ∀ x, Q₀ x → 0 < rc₀ → x ≠ 0x40) (hacc : 0 < hf 0x40 ∨ rc₀ = 0) :
     OwnStepS A Ψ Q₀ Q tid cw hf (fun _ => 0) (single 0x40) (rs rc₀ k 0 [] rawAll [] 0 [] none)
       (rs rc₁ (k + 1) 1 [] rawAll [] 0 [] none) :=
-  .prim hp
-    (fun x o hx ho hpos => by
-      change heapOf rc₀ [] x = some o at ho
-      by_cases e : x = 0x40
-      · subst e; rw [heapOf_a] at ho; cases ho; exact absurd rfl (hQ _ hx hpos)
-      · show heapOf rc₁ [] x = heapOf rc₀ [] x; rw [heapOf_ne e, heapOf_ne e])
-    (fun _ => Nat.zero_le _)
-    (funext fun q => by
-      simp only [rs, reduceCtorEq, ite_false]; exact congrFun (heldL_inc 0 []) q)
-    (fun x hx => by
-      by_cases e : x = 0x40
-      · subst e; exact .inr (acc_a (by omega))
-      · rcases hx with hx | hx
-        · exact absurd (by show heapOf rc₁ [] x = heapOf rc₀ [] x; rw [heapOf_ne e, heapOf_ne e]) hx
-        · rw [single_ne e] at hx; exact absurd hx (Nat.lt_irrefl 0))
-    rfl rfl (GState.callIdle_nil rfl)
+  DecTraceKit.retain_own argW (ma := 0) hp hQ (by omega)
 
 theorem drop_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : Nat → Prop}
     [DecidablePred cw] {hf : Nat → Nat} {rc₀ rc₁ : Int} {k : Nat}
@@ -533,26 +451,7 @@ theorem drop_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : Nat 
     (hQ : ∀ x, Q₀ x → 0 < rc₁ → x ≠ 0x40) :
     OwnStepS A Ψ Q₀ Q tid cw hf (single 0x40) (fun _ => 0) (rs rc₁ (k + 1) 1 l1 r1 b1 0 [] none)
       (rs rc₀ k 0 l1 r1 b1 0 [] none) :=
-  .prim hp
-    (fun x o hx ho hpos => by
-      change heapOf rc₁ l1 x = some o at ho
-      by_cases e : x = 0x40
-      · subst e; rw [heapOf_a] at ho; cases ho; exact absurd rfl (hQ _ hx hpos)
-      · show heapOf rc₀ l1 x = heapOf rc₁ l1 x; rw [heapOf_ne e, heapOf_ne e])
-    (fun q => by
-      simp only [rs, reduceCtorEq, ite_false]
-      by_cases e : q = 0x40
-      · subst e; rw [heldL_a, single_self]; exact Nat.le_refl _
-      · rw [single_ne e]; exact Nat.zero_le _)
-    (funext fun q => by
-      simp only [rs, reduceCtorEq, ite_false]; exact congrFun (heldL_dec 0 l1) q)
-    (fun x hx => by
-      by_cases e : x = 0x40
-      · subst e; exact .inr (acc_a (.inl (by omega)))
-      · rcases hx with hx | hx
-        · exact absurd (by show heapOf rc₀ l1 x = heapOf rc₁ l1 x; rw [heapOf_ne e, heapOf_ne e]) hx
-        · exact absurd hx (Nat.lt_irrefl 0))
-    rfl rfl (GState.callIdle_nil rfl)
+  DecTraceKit.drop_own argW (ma := 0) hp hQ
 
 
 /-! ## The fills' writers -/
@@ -563,40 +462,26 @@ variable {cw : Nat → Prop} [DecidablePred cw]
 
 theorem park_nil {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat}
     (q : Nat) : (gs rc ha l R B pre []).callPark cw q = 0 := by
-  simp [GState.callPark, GState.writers, gs]
+  apply DecTraceKit.park_nil <;> assumption
 
 theorem park_fill {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat}
     {dst n d : Nat} (hcw : cw dst) (q : Nat) :
     (gs rc ha l R B pre (wr dst n d)).callPark cw q = if q = dst then 1 else 0 := by
-  simp [GState.callPark, GState.writers, gs, wr, PendingOp.writer?, decFillW, EdgeWriter.parked,
-    IsScalar, box, hcw]
+  apply DecTraceKit.park_fill <;> assumption
 
 omit [DecidablePred cw] in
 theorem own_of' {dst : Nat} (hcw : ∀ d, cw d ↔ d = dst) {l l' : List PendingOp}
     (h : ∀ op ∈ l ++ l', ∃ w, op = .writer w ∧ w.dst = dst) :
     ∀ op, l'.count op ≠ l.count op → ∃ w, op = .writer w ∧ cw w.dst := by
-  intro op hne
-  by_cases hm : op ∈ l ++ l'
-  · obtain ⟨w, e, hd⟩ := h op hm
-    exact ⟨w, e, (hcw _).2 hd⟩
-  · simp only [List.mem_append, not_or] at hm
-    rw [List.count_eq_zero_of_not_mem hm.1, List.count_eq_zero_of_not_mem hm.2] at hne
-    exact absurd rfl hne
+  apply DecTraceKit.own_of' <;> assumption
 
 theorem start_px {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat}
     {dst n : Nat} {hd : ObjHdr} (hdst : dst ≠ 0x40) (hH : l.lookup dst = some (hd, .array n []))
     (hrc : hd.rc = 1) (hheld : heldL ha l dst = 1)
     (hrd : ∃ rd₀, WritesOnly rd₀ (rdOf pre rc) (dst + Layout.offSize) 8 ∧ ObjAt A rd₀ dst (hd, .array n []))
     (hword : WordAt (rdOf pre rc) (dst + Layout.offSize) n) :
-    PendStepX A (fun _ => 0) (fun _ => 0) (gs rc ha l R B pre []) (gs rc ha l R B pre (wr dst n 0)) :=
-  .start (w := decFillW dst n 0) (h := hd) (cap := n) rfl rfl
-    (by show heapOf rc l dst = _; rw [heapOf_ne hdst]; exact hH) hrd hrc (Nat.le_refl _)
-    List.not_mem_nil (fun h => GState.not_reserved_nil rfl _ h) hheld (fun _ => rfl)
-    (fun _ h => by simp [gs] at h) (fun _ h => by simp [gs, GState.writers] at h)
-    (fun _ h => by simp [decFillW] at h)
-    (fun v hv hn => by
-      simp only [decFillW, EdgeOp.fill.injEq] at hv; subst hv; exact absurd (by decide) hn)
-    rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun _ _ => rfl) hword
+    PendStepX A (fun _ => 0) (fun _ => 0) (gs rc ha l R B pre []) (gs rc ha l R B pre (wr dst n 0)) := by
+  apply DecTraceKit.start_px <;> assumption
 
 theorem start_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {rc : Int}
     {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat} {dst n : Nat} {hd : ObjHdr}
@@ -604,77 +489,22 @@ theorem start_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat
     (hH : l.lookup dst = some (hd, .array n [])) (hother : hd.other = 0) (hm : heldL 0 l dst = 1)
     (hpx : PendStepX A (fun _ => 0) (fun _ => 0) (gs rc ha l R B pre []) (gs rc ha l R B pre (wr dst n 0))) :
     OwnStepS A Ψ Q₀ Q tid cw hf (fun _ => 0) (fun _ => 0) (rs rc ha 0 l R B pre [] none)
-      (rs rc ha 0 l R B pre (wr dst n 0) (some dst)) :=
-  .writer hpx (own_of' hcw fun op hop => by
-      simp only [rs, gs, wr, List.nil_append, List.mem_singleton] at hop
-      exact ⟨_, hop, rfl⟩)
-    (fun q => by
-      show 0 + GState.callPark cw (gs rc ha l R B pre (wr dst n 0)) q ≤
-        (if (none : Option Nat) = some q then 0 else heldL 0 l q) +
-          GState.callPark cw (gs rc ha l R B pre []) q + 0
-      rw [park_fill ((hcw dst).2 rfl), park_nil]
-      simp only [reduceCtorEq, ite_false]
-      by_cases e : q = dst
-      · subst e; simp only [ite_true]; omega
-      · simp only [e, ite_false]; omega)
-    (fun w hw _ => by
-      simp [rs, gs, wr, GState.writers, PendingOp.writer?] at hw; subst hw; exact hQ)
-    (fun w v hw _ _ _ => by
-      simp [rs, gs, wr] at hw; subst hw
-      exact ⟨hd, hother, by show heapOf rc l dst = _; rw [heapOf_ne hdst]; exact hH⟩)
-    (funext fun q => by
-      show (if some dst = some q then 0 else heldL 0 l q) =
-        (if (none : Option Nat) = some q then 0 else heldL 0 l q) +
-          GState.callPark cw (gs rc ha l R B pre []) q + 0 - 0 -
-            GState.callPark cw (gs rc ha l R B pre (wr dst n 0)) q
-      rw [park_fill ((hcw dst).2 rfl), park_nil]
-      by_cases e : q = dst
-      · subst e; simp only [ite_true, reduceCtorEq, ite_false]; omega
-      · simp only [Option.some.injEq, Ne.symm e, e, reduceCtorEq, ite_false]; omega)
-    (fun _ h => by
-      rcases h with h | h
-      · exact absurd rfl h
-      · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ _ _ _ => rfl) rfl rfl (GState.callIdle_nil rfl)
+      (rs rc ha 0 l R B pre (wr dst n 0) (some dst)) := by
+  apply DecTraceKit.start_own <;> assumption
 
 theorem finish_px {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat}
     {dst n : Nat} {o : Obj} (hdst : dst ≠ 0x40) (hH : l.lookup dst = some o)
     (hobj : ObjAt A (rdOf pre rc) dst o) :
-    PendStepX A (fun _ => 0) (fun _ => 0) (gs rc ha l R B pre (wr dst n n)) (gs rc ha l R B pre []) :=
-  .finish (w := decFillW dst n n) (o := o) (List.mem_singleton_self _) rfl rfl
-    (by show heapOf rc l dst = _; rw [heapOf_ne hdst]; exact hH) hobj
-    rfl rfl rfl rfl rfl rfl rfl rfl rfl (List.erase_cons_head _ _).symm
+    PendStepX A (fun _ => 0) (fun _ => 0) (gs rc ha l R B pre (wr dst n n)) (gs rc ha l R B pre []) := by
+  apply DecTraceKit.finish_px <;> assumption
 
 theorem finish_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {rc : Int}
     {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat} {dst n : Nat}
     (hcw : ∀ d, cw d ↔ d = dst) (hm : heldL 0 l dst = 1)
     (hpx : PendStepX A (fun _ => 0) (fun _ => 0) (gs rc ha l R B pre (wr dst n n)) (gs rc ha l R B pre [])) :
     OwnStepS A Ψ Q₀ Q tid cw hf (fun _ => 0) (fun _ => 0) (rs rc ha 0 l R B pre (wr dst n n) (some dst))
-      (rs rc ha 0 l R B pre [] none) :=
-  .writer hpx (own_of' hcw fun op hop => by
-      simp only [rs, gs, wr, List.append_nil, List.mem_singleton] at hop
-      exact ⟨_, hop, rfl⟩)
-    (fun q => by
-      show 0 + GState.callPark cw (gs rc ha l R B pre []) q ≤
-        (if some dst = some q then 0 else heldL 0 l q) +
-          GState.callPark cw (gs rc ha l R B pre (wr dst n n)) q + 0
-      rw [park_fill ((hcw dst).2 rfl), park_nil]; omega)
-    (fun _ h => by simp [rs, gs, GState.writers] at h)
-    (fun _ _ hw => by simp [rs, gs] at hw)
-    (funext fun q => by
-      show (if (none : Option Nat) = some q then 0 else heldL 0 l q) =
-        (if some dst = some q then 0 else heldL 0 l q) +
-          GState.callPark cw (gs rc ha l R B pre (wr dst n n)) q + 0 - 0 -
-            GState.callPark cw (gs rc ha l R B pre []) q
-      rw [park_fill ((hcw dst).2 rfl), park_nil]
-      by_cases e : q = dst
-      · subst e; simp only [ite_true, reduceCtorEq, ite_false]; omega
-      · simp only [Option.some.injEq, Ne.symm e, e, reduceCtorEq, ite_false]; omega)
-    (fun _ h => by
-      rcases h with h | h
-      · exact absurd rfl h
-      · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ _ _ _ => rfl) rfl rfl (GState.callIdle_nil rfl)
+      (rs rc ha 0 l R B pre [] none) := by
+  apply DecTraceKit.finish_own <;> assumption
 
 
 /-! ### The two stores, of `box 0` into the first fill -/
@@ -779,7 +609,7 @@ theorem store_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat
     OwnStepS A Ψ Q₀ Q tid cw hf (cSt d) (fun _ => 0) (rs rc ha 0 l r2 b2 k (wr 0x680 2 d) (some 0x680))
       (rs rc ha 0 l' r2 b2 k' (wr 0x680 2 (d + 1)) (some 0x680)) :=
   .writer hpx (own_of' hcw fun op hop => by
-      simp only [rs, gs, wr, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
+      simp only [rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
         or_false] at hop
       rcases hop with rfl | rfl
       · exact ⟨_, rfl, rfl⟩
@@ -790,9 +620,9 @@ theorem store_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat
           GState.callPark cw (gs rc ha l r2 b2 k (wr 0x680 2 d)) q + 0
       rw [cSt_zero, park_fill ((hcw _).2 rfl), park_fill ((hcw _).2 rfl)]; omega)
     (fun w hw _ => by
-      simp [rs, gs, wr, GState.writers, PendingOp.writer?] at hw; subst hw; exact hQ)
+      simp [rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, GState.writers, PendingOp.writer?] at hw; subst hw; exact hQ)
     (fun w _ hw _ hc _ => by
-      simp [rs, gs, wr] at hw; subst hw; exact absurd hc (by simp [decFillW]))
+      simp [rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr] at hw; subst hw; exact absurd hc (by simp [decFillW]))
     (funext fun q => by
       show (if some 0x680 = some q then 0 else heldL 0 l' q) =
         (if some 0x680 = some q then 0 else heldL 0 l q) +
@@ -803,7 +633,7 @@ theorem store_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat
       rcases h with h | h
       · by_cases e : x = 0x680
         · subst e
-          exact .inr (.inr ⟨decFillW 0x680 2 d, by simp [rs, gs, wr, GState.writers, PendingOp.writer?],
+          exact .inr (.inr ⟨decFillW 0x680 2 d, by simp [rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, GState.writers, PendingOp.writer?],
             (hcw _).2 rfl,
             .root (.inl (by simp [PendingOp.parked, decFillW, EdgeWriter.parked, IsScalar, box]))⟩)
         · exact absurd (by
@@ -825,19 +655,19 @@ theorem adopts {rc : Int} {ha ma : Nat} {l : List (Nat × Obj)} {R B : List (Nat
     {p : Nat} {o : Obj} (hp : p ≠ 0x40) (hl : p ∉ l.map (·.1)) (hwf : o.WF) (hrc : o.1.rc = 1)
     (hrefs : o.2.refs = []) (hH : AllocHeader o) :
     DecAdopts A (fun q => o.2.refs.count q) (single p) (rs rc ha ma l ((p, o.extent) :: R) B pre [] none)
-      (rs rc ha ma ((p, o) :: l) R ((p, o.extent) :: B) pre [] none) p o :=
-  ⟨adopt_step hp hl hwf hrc hrefs hH,
-    by show heapOf rc l p = none; rw [heapOf_ne hp, lookup_none hl],
-    by show heapOf rc ((p, o) :: l) p = some o; rw [heapOf_cons hp]; simp⟩
+      (rs rc ha ma ((p, o) :: l) R ((p, o.extent) :: B) pre [] none) p o := by
+  apply DecTraceKit.adopts <;> assumption
 
 theorem chk0 {rc : Int} {ha ma : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat}
     {pd : List PendingOp} {w : Option Nat} (hpd : ∀ tid b, PendingOp.staleCheck tid b ∉ pd) (tid b : Nat) :
-    (rs rc ha ma l R B pre pd w).g.pend.count (.staleCheck tid b) = 0 :=
-  List.count_eq_zero_of_not_mem (hpd tid b)
+    (rs rc ha ma l R B pre pd w).g.pend.count (.staleCheck tid b) = 0 := by
+  apply DecTraceKit.chk0 <;> assumption
 
-theorem nochk_nil (tid b : Nat) : PendingOp.staleCheck tid b ∉ ([] : List PendingOp) := List.not_mem_nil
+theorem nochk_nil (tid b : Nat) : PendingOp.staleCheck tid b ∉ ([] : List PendingOp) := by
+  apply DecTraceKit.nochk_nil <;> assumption
 
-theorem nochk_wr (dst n d tid b : Nat) : PendingOp.staleCheck tid b ∉ wr dst n d := by simp [wr]
+theorem nochk_wr (dst n d tid b : Nat) : PendingOp.staleCheck tid b ∉ wr dst n d := by
+  apply DecTraceKit.nochk_wr <;> assumption
 
 /-- The empty array read size first: the fill's adoption and its start. -/
 def rdE : ByteReader := fun x => if 0x688 ≤ x ∧ x < 0x690 then readerOf [(0x680, E2)] x else rdP 0 x
@@ -872,8 +702,8 @@ theorem reads_Z {p : Nat} (hp : (p, Z) ∈ Ls) (pre : Nat) (rc : Int) (h2 : p + 
   .inl ⟨objAt_Z hp pre rc h2, zp_array⟩
 
 theorem roles_none (cur : DecCursor) (h : cur.pair = none) (h1 : (0x40 :: cur.addrs).Nodup)
-    (h2 : ∀ b ∈ 0x40 :: cur.addrs, ¬ IsScalar b) : DecRoles 0x40 cur :=
-  ⟨h1, h2, fun _ _ e => by rw [h] at e; cases e⟩
+    (h2 : ∀ b ∈ 0x40 :: cur.addrs, ¬ IsScalar b) : DecRoles 0x40 cur := by
+  apply DecTraceKit.roles_none <;> assumption
 
 
 /-! ## The fills and the result -/
@@ -932,16 +762,16 @@ theorem e_fa2 :
       adopts (by decide) (by decide) (by decide) rfl rfl ⟨rfl, .inl rfl⟩, rfl, rfl, size_E2 rc⟩⟩
 
 theorem callW_U12 : (U1 rc ha).g.callW [] (U2 rc ha).g = [0x680] := by
-  simp [GState.callW, GState.writers, U1, U2, rs, gs, wr, PendingOp.writer?, decFillW]
+  simp [GState.callW, GState.writers, U1, U2, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, PendingOp.writer?, decFillW]
 
 theorem callW_U23 : (U2 rc ha).g.callW [0x680] (U3 rc ha).g = [0x680] := by
-  simp [GState.callW, GState.writers, U2, U3, rs, gs, wr, PendingOp.writer?, decFillW]
+  simp [GState.callW, GState.writers, U2, U3, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, PendingOp.writer?, decFillW]
 
 theorem callW_U34 : (U3 rc ha).g.callW [0x680] (U4 rc ha).g = [0x680] := by
-  simp [GState.callW, GState.writers, U3, U4, rs, gs, wr, PendingOp.writer?, decFillW]
+  simp [GState.callW, GState.writers, U3, U4, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, PendingOp.writer?, decFillW]
 
 theorem callW_U45 : (U4 rc ha).g.callW [0x680] (U5 rc ha).g = [] := by
-  simp [GState.callW, GState.writers, U4, U5, rs, gs]
+  simp [GState.callW, GState.writers, U4, U5, rs, DecTraceKit.rs, DecTraceKit.gs]
 
 theorem e_fs2 (hQ : ∀ x, Q₀ x → x = 0x40) :
     DecOwnE A Ψ Q₀ Q tid 0x40 hf [] (.idle, cu 1 (some (.allocated 0x680 2))) (fun _ => 0) (fun _ => 0)
@@ -1020,7 +850,7 @@ theorem e_fs0 (hQ : ∀ x, Q₀ x → x = 0x40) :
     (n := 0) (hd := Z.1) (by decide) rfl rfl (by rw [heldL_ne (m := 0) (by decide)]; decide)
     ⟨rdOf 2 rc, fun _ _ => rfl, objAt_Zf (by decide) (by decide)⟩ (size_Z (by decide) (by decide +kernel))
   ⟨.inl ⟨rfl, rfl, start_own (fun d => by
-        simp [GState.callW, GState.writers, U6, U7, rs, gs, wr, PendingOp.writer?, decFillW])
+        simp [GState.callW, GState.writers, U6, U7, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, PendingOp.writer?, decFillW])
       (by decide) (fun h => absurd (hQ _ h) (by decide)) rfl rfl (by decide) hpx⟩,
     roles_none _ rfl (by decide) (by decide),
     .inl ⟨.fillStart, rfl, rfl, rfl, rfl, rfl, rfl, retiredKept_of rfl, 0x700, 0, rfl, rfl, by decide,
@@ -1031,7 +861,7 @@ theorem e_fi0 :
       (fun _ => 0) (U7 rc ha) (U8 rc ha) (.idle, cu 8 none) :=
   have hpx := finish_px (rc := rc) (ha := ha) (l := l4) (R := r4) (B := b4) (pre := 2) (dst := 0x700)
     (n := 0) (by decide) rfl (objAt_Zf (by decide) (by decide))
-  ⟨.inl ⟨rfl, rfl, finish_own (fun d => by simp [GState.callW, GState.writers, U7, U8, rs, gs])
+  ⟨.inl ⟨rfl, rfl, finish_own (fun d => by simp [GState.callW, GState.writers, U7, U8, rs, DecTraceKit.rs, DecTraceKit.gs])
       (by decide) hpx⟩,
     roles_none _ rfl (by decide) (by decide),
     .inl ⟨.fillFinish, rfl, rfl, rfl, rfl, rfl, rfl, rfl, retiredKept_of rfl, 0x700, 0, rfl,
@@ -1058,7 +888,7 @@ theorem e_fs0' (hQ : ∀ x, Q₀ x → x = 0x40) :
     (n := 0) (hd := Z.1) (by decide) rfl rfl (by rw [heldL_ne (m := 0) (by decide)]; decide)
     ⟨rdOf 2 rc, fun _ _ => rfl, objAt_Zf (by decide) (by decide)⟩ (size_Z (by decide) (by decide +kernel))
   ⟨.inl ⟨rfl, rfl, start_own (fun d => by
-        simp [GState.callW, GState.writers, U9, U10, rs, gs, wr, PendingOp.writer?, decFillW])
+        simp [GState.callW, GState.writers, U9, U10, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, PendingOp.writer?, decFillW])
       (by decide) (fun h => absurd (hQ _ h) (by decide)) rfl rfl (by decide) hpx⟩,
     roles_none _ rfl (by decide) (by decide),
     .inl ⟨.fillStart, rfl, rfl, rfl, rfl, rfl, rfl, retiredKept_of rfl, 0x740, 0, rfl, rfl, by decide,
@@ -1069,7 +899,7 @@ theorem e_fi0' :
       (fun _ => 0) (U10 rc ha) (U11 rc ha) (.idle, cu 11 none) :=
   have hpx := finish_px (rc := rc) (ha := ha) (l := l5) (R := r5) (B := b5) (pre := 2) (dst := 0x740)
     (n := 0) (by decide) rfl (objAt_Zf (by decide) (by decide))
-  ⟨.inl ⟨rfl, rfl, finish_own (fun d => by simp [GState.callW, GState.writers, U10, U11, rs, gs])
+  ⟨.inl ⟨rfl, rfl, finish_own (fun d => by simp [GState.callW, GState.writers, U10, U11, rs, DecTraceKit.rs, DecTraceKit.gs])
       (by decide) hpx⟩,
     roles_none _ rfl (by decide) (by decide),
     .inl ⟨.fillFinish, rfl, rfl, rfl, rfl, rfl, rfl, rfl, retiredKept_of rfl, 0x740, 0, rfl,
@@ -1094,7 +924,7 @@ theorem e_res :
           by_cases e : x = 0x800
           · subst e; simp only [ite_true, Option.some.injEq] at hx'; subst hx'; exact objAt_S 2 rc
           · simp only [e, ite_false] at hx'; rw [hx] at hx'; cases hx'⟩,
-      by simp [WriterEdge, liveWriters, GState.callW, GState.writers, U11, U12, rs, gs], rfl,
+      by simp [WriterEdge, liveWriters, GState.callW, GState.writers, U11, U12, rs, DecTraceKit.rs, DecTraceKit.gs], rfl,
       keepsBut_of (fun _ h => by simp [cu, DecCursor.liveAddrs] at h)
         (keepsA (by rfl) (single_ne (by decide)) (by simp) (by simp)),
       retiredKept_of rfl,
@@ -1115,18 +945,18 @@ end TailEdges
 
 theorem gChk {s s₁ : RunState} {tid : Nat} (h : ∀ b, PendingOp.staleCheck tid b ∉ s.g.pend) :
     ∀ a, 0 < s.g.pend.count (.staleCheck tid a) →
-      s₁.g.pend.count (.staleCheck tid a) < s.g.pend.count (.staleCheck tid a) := fun a ha =>
-  absurd ha (by rw [List.count_eq_zero_of_not_mem (h a)]; exact Nat.lt_irrefl 0)
+      s₁.g.pend.count (.staleCheck tid a) < s.g.pend.count (.staleCheck tid a) := by
+  apply DecTraceKit.gChk <;> assumption
 
 theorem gSlot {s s₁ : RunState} {tid : Nat} {W : List Nat}
     (h : ∀ b, PendingOp.staleCheck tid b ∉ s.g.pend) :
     (∃ w ∈ s.g.writers, w.dst ∈ W) → (∃ a, 0 < s.g.pend.count (.staleCheck tid a)) →
-      s₁.g.writers ≠ s.g.writers := fun _ ⟨a, ha⟩ =>
-  absurd ha (by rw [List.count_eq_zero_of_not_mem (h a)]; exact Nat.lt_irrefl 0)
+      s₁.g.writers ≠ s.g.writers := by
+  apply DecTraceKit.gSlot <;> assumption
 
 theorem gWnil {s s₁ : RunState} {W : List Nat} (h : s.g.pend = []) :
-    (∃ w ∈ s.g.writers, w.dst ∈ W) → s₁.g.pend ≠ s.g.pend := fun ⟨_, hw, _⟩ => by
-  simp [GState.writers, h] at hw
+    (∃ w ∈ s.g.writers, w.dst ∈ W) → s₁.g.pend ≠ s.g.pend := by
+  apply DecTraceKit.gWnil <;> assumption
 
 /-! ## The fills' run -/
 
@@ -1137,19 +967,19 @@ theorem tail {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat → 
   refine .own e_fa2 (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   refine .own (e_fs2 hQ) (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   refine .own (e_st₀ hQ) (gChk fun b => nochk_wr _ _ _ tid b)
-    (fun _ => by simp [U2, U3, rs, gs, wr, decFillW]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
+    (fun _ => by simp [U2, U3, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, decFillW]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
   refine .own (e_st₁ hQ) (gChk fun b => nochk_wr _ _ _ tid b)
-    (fun _ => by simp [U3, U4, rs, gs, wr, decFillW]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
+    (fun _ => by simp [U3, U4, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, decFillW]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
   refine .own e_fi2 (gChk fun b => nochk_wr _ _ _ tid b)
-    (fun _ => by simp [U4, U5, rs, gs, wr]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
+    (fun _ => by simp [U4, U5, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
   refine .own e_fa0 (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   refine .own (e_fs0 hQ) (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   refine .own e_fi0 (gChk fun b => nochk_wr _ _ _ tid b)
-    (fun _ => by simp [U7, U8, rs, gs, wr]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
+    (fun _ => by simp [U7, U8, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
   refine .own e_fa0' (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   refine .own (e_fs0' hQ) (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   refine .own e_fi0' (gChk fun b => nochk_wr _ _ _ tid b)
-    (fun _ => by simp [U10, U11, rs, gs, wr]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
+    (fun _ => by simp [U10, U11, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
   refine .own e_res (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   exact .done _ _ _
 
@@ -1227,7 +1057,7 @@ theorem isNat_a (rc : Int) (l : List (Nat × Obj)) : IsNat (heapOf rc l) 0x40 x�
   rw [heapOf_a]; simp [aObj]
 
 theorem entry (tid : Nat) (rc : Int) (k : Nat) : DecEntry tid 0x40 x₃ (P0 rc k) :=
-  ⟨by simp [ClosedEntry, GState.releasers, P0, rs, gs], fun b => nochk_nil tid b, isNat_a rc [],
+  ⟨by simp [ClosedEntry, GState.releasers, P0, rs, DecTraceKit.rs, DecTraceKit.gs], fun b => nochk_nil tid b, isNat_a rc [],
     by decide, split⟩
 
 theorem trH_length (rc₀ rc₁ : Int) (k : Nat) : (trH rc₀ rc₁ k).length = 15 := rfl
@@ -1319,7 +1149,7 @@ theorem discP₀ : Discipline Qa hfP (P0 0 0) where
   owned a o ha ho hu := by
     subst ha; change heapOf 0 [] 0x40 = some o at ho; rw [heapOf_a] at ho; cases ho
     exact absurd hu (by decide)
-  staleSource _ _ h := absurd h (by simp [P0, rs, gs])
+  staleSource _ _ h := absurd h (by simp [P0, rs, DecTraceKit.rs, DecTraceKit.gs])
   pendingEdge := .of_nil rfl fun _ _ => rfl
   deletions := .empty rfl rfl
   tokens := ⟨fun _ _ h => h, fun b h => by
@@ -1422,7 +1252,7 @@ theorem discL₀ : Discipline Qa hfL (P0 1 1) where
     subst ha; change heapOf 1 [] 0x40 = some o at ho; rw [heapOf_a] at ho; cases ho
     exact absurd h (by decide)
   owned a o ha ho hu := by subst ha; exact tlL _ o callAccL ho hu
-  staleSource _ _ h := absurd h (by simp [P0, rs, gs])
+  staleSource _ _ h := absurd h (by simp [P0, rs, DecTraceKit.rs, DecTraceKit.gs])
   pendingEdge := .of_nil rfl fun _ _ => rfl
   deletions := .empty rfl rfl
   tokens := ⟨fun _ _ h => h, fun b h => by

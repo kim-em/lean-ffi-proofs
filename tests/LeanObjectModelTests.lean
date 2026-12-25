@@ -136,6 +136,7 @@ import LeanObjectModelTests.DecFill
 import LeanObjectModelTests.DecFillTwo
 import LeanObjectModelTests.DecNarrowFull
 import LeanObjectModelTests.DecUnshared
+import LeanObjectModelTests.DecTraceKit
 import LeanObjectModelTests.DecWitness
 import LeanObjectModelTests.GcdProv
 import LeanObjectModelTests.GcdUnshared

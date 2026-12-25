@@ -695,6 +695,11 @@ LedgerClean
   DecInvCore
   DecZeroHeld
   DecZeroOK
+  # OPSPLIT 3, DEC-PROVENANCE: the decimal split path's holders charged, conclusions' shapes, DecCharged.lean
+  DecCharged
+  DecChargedOwnE
+  DecChargedEnvE
+  DecChargedCuts
   # OPSPLIT 3, OP3-5-WRITERS-GCD: the gcd call's cursor invariant, proof devices, GcdInv.lean
   GcdAct.divW
   gcdWin
