@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanObjectModel
 import LeanObjectModelTests.GlobalInv
 import LeanObjectModelTests.GcdProv
-import LeanObjectModelTests.DecWitness
+import LeanObjectModelTests.DecTraceKit
 
 /-!
 # A full-trace witness for the gcd call's basecase path (GCD-TRACE-WITNESS)
@@ -63,95 +63,13 @@ open LeanObjectModelTests.GlobalInv (heldOf Check globalCount_of_check mem_of_lo
 open LeanObjectModelTests.GcdProv (t tObj gA hP pairTT l₁ V₀ sN s₀ entry₀ disc Q hf
   tObj_extent inc_t inv₁ inv₂ retain_env retain_own adopt_own adopt_alloc s₃ V₃ raw₃)
 
-open LeanObjectModelTests.DecWitness (heldOf_cons_ne heldOf_cons_self heldOf_not_mem)
+open LeanObjectModelTests.DecTraceKit (heldOf_cons_ne heldOf_cons_self readerOf_snoc readerOf_swap
+  publish_ofList retire_ofList objAt_img gsH rsH heldB heldB_head heldB_os heldB_out heldB_ext
+  heldB_inc heldB_dec wf_of rcBytes_img rcUpdate0 inc_env0 dec_env0 stQ_zero own_allocH own_primH
+  keeps_ofH apart_of le_held bytes_below agree_of noNew frees_gen gWnil gChkNil gSlotNil zp_ctor
+  zp_sarray reads_cons heldB_cons gcdRawKept_of gcdKeepsBut_of priv_allocG priv_adoptG)
 
 private abbrev A : AddrProfile := .aarch64_va48
-
-/-! ## Generic lemmas -/
-
-/-- A block appended to an image list leaves the reader outside it. -/
-theorem readerOf_snoc (l : List (Nat × Obj)) (p : Nat) (o : Obj) (hwf : o.WF) :
-    WritesOnly (readerOf l) (readerOf (l ++ [(p, o)])) p o.extent := by
-  intro x hx
-  have hle := Obj.encode_length_le hwf
-  simp only [readerOf, List.find?_append]
-  cases h : l.find? (fun q => decide (q.1 ≤ x ∧ x < q.1 + q.2.encode.length)) with
-  | some q => rfl
-  | none =>
-    have : ¬ (p ≤ x ∧ x < p + o.encode.length) := by omega
-    simp [List.find?, this]
-
-/-- One object of an image list replaced by another of the same encoded
-length, the two encodings agreeing outside `[off, off + n)`: the reader
-changes only there. -/
-theorem readerOf_swap (pre post : List (Nat × Obj)) (p : Nat) (o o' : Obj) (off n : Nat)
-    (hlen : o'.encode.length = o.encode.length)
-    (hag : ∀ i, (i < off ∨ off + n ≤ i) → o'.encode[i]? = o.encode[i]?) :
-    WritesOnly (readerOf (pre ++ (p, o) :: post)) (readerOf (pre ++ (p, o') :: post)) (p + off) n := by
-  intro x hx
-  simp only [readerOf, List.find?_append, List.find?_cons, hlen]
-  cases pre.find? (fun q => decide (q.1 ≤ x ∧ x < q.1 + q.2.encode.length)) with
-  | some q => rfl
-  | none =>
-    by_cases hc : p ≤ x ∧ x < p + o.encode.length
-    · rw [show decide (p ≤ x ∧ x < p + o.encode.length) = true from decide_eq_true hc]
-      exact hag (x - p) (by omega)
-    · rw [show decide (p ≤ x ∧ x < p + o.encode.length) = false from decide_eq_false hc]
-
-/-- The view of a heap list after an object's publication. -/
-theorem publish_ofList (l : List (Nat × Obj)) (P B : List (Nat × Nat)) (p : Nat) (o : Obj) :
-    (AllocView.mk (.ofList l) P B).publish p o =
-      ⟨.ofList ((p, o) :: l), P.erase (p, o.extent), (p, o.extent) :: B⟩ := by
-  unfold AllocView.publish
-  congr 1
-  funext a
-  by_cases h : a = p
-  · subst h; simp [LeanHeap.ofList, List.lookup]
-  · simp [LeanHeap.ofList, List.lookup, h, beq_false_of_ne h]
-
-/-- The heap of a list without `p`: the list's heap erased at `p`. -/
-theorem erase_ofList (l : List (Nat × Obj)) (p : Nat) :
-    (LeanHeap.ofList l).erase p = .ofList (l.filter fun q => q.1 != p) := by
-  funext a
-  induction l with
-  | nil => simp [LeanHeap.erase, LeanHeap.ofList, List.lookup]
-  | cons y l ih =>
-    obtain ⟨b, v⟩ := y
-    simp only [LeanHeap.erase, LeanHeap.ofList] at ih ⊢
-    by_cases hb : b = p
-    · subst hb
-      simp only [bne_self_eq_false, Bool.false_eq_true, not_false_eq_true, List.filter_cons_of_neg]
-      rw [← ih]
-      by_cases h : a = b
-      · simp [h]
-      · simp [h, List.lookup, beq_false_of_ne h]
-    · simp only [bne_iff_ne, ne_eq, hb, not_false_eq_true, List.filter_cons_of_pos]
-      rw [List.lookup, List.lookup, ← ih]
-      by_cases h : a = b
-      · subst h; simp [hb]
-      · simp [beq_false_of_ne h]
-
-/-- The view of a heap list after an object's retirement. -/
-theorem retire_ofList (l : List (Nat × Obj)) (P B : List (Nat × Nat)) (p n : Nat) :
-    (AllocView.mk (.ofList l) P B).retire p n =
-      ⟨.ofList (l.filter fun q => q.1 != p), (p, n) :: P, B.filter fun b => b.1 ≠ p⟩ := by
-  unfold AllocView.retire
-  rw [erase_ofList]
-
-/-- The tokens of the call's run states: its raw blocks. -/
-theorem mineTok_raw {tok : Nat × Nat → Prop} {raw raw' : List (Nat × Nat)}
-    (h : ∀ b, tok b ↔ b ∈ raw) :
-    (fun b => (tok b ∨ b ∉ raw ++ []) ∧ b ∈ raw' ++ []) = (· ∈ raw') := by
-  funext b
-  apply propext
-  simp only [List.append_nil]
-  constructor
-  · exact fun h' => h'.2
-  · intro hb
-    refine ⟨?_, hb⟩
-    by_cases hm : b ∈ raw
-    · exact .inl ((h b).2 hm)
-    · exact .inr hm
 
 /-! ## The objects -/
 
@@ -208,37 +126,12 @@ theorem img₂_ok : HeapListOK A img₂ := by decide
 theorem img₀_nd : (img₀.map (·.1)).Nodup := by decide
 theorem img₂_nd : (img₂.map (·.1)).Nodup := by decide
 
-/-- An object of a checked image is encoded where it stands. -/
-theorem objAt_img {img : List (Nat × Obj)} (hnd : (img.map (·.1)).Nodup) (hl : HeapListOK A img)
-    {q : Nat × Obj} (hq : q ∈ img) : ObjAt A (readerOf img) q.1 q.2 := by
-  obtain ⟨hok, hwf, hen⟩ := hl.1 q hq
-  exact .of_encode hok hwf hen (readerOf_bytesAt hnd (fun r hr => (hl.1 r hr).2.1) hl.2.2 hq)
-
 /-! ## The states
 
-The generic state `rsH l P B img raw m h`: the live objects `l`, pending
-blocks `P`, blocks `B`, the reader `readerOf img`, the raw blocks `raw`
-(the call's tokens), the call holding `m` and the threads together `h`;
-no ledger entry, deletion, mark or pending operation. Holdings are
-`heldB base os`: the counts `base` of the distinguished objects (the
-operands) and one reference to each of `os`.
-
-This trace's states are `rs l P B img raw mt os`: the call holding `mt`
-references to `t` and one to each of `os`, the caller one more to `t`. -/
-
-def gsH (l : List (Nat × Obj)) (P B : List (Nat × Nat)) (img : List (Nat × Obj))
-    (raw : List (Nat × Nat)) (h : Nat → Nat) : GState :=
-  ⟨⟨.ofList l, P, B⟩, readerOf img, h, [], [], [], raw, [], [], []⟩
-
-def rsH (l : List (Nat × Obj)) (P B : List (Nat × Nat)) (img : List (Nat × Obj))
-    (raw : List (Nat × Nat)) (m h : Nat → Nat) : RunState :=
-  ⟨gsH l P B img raw h, m, (· ∈ raw), fun _ => False⟩
-
-/-- Holdings as a first-match lookup (`heldOf`): an entry of `base`
-shadows a later one at the same address, and a repeated address of `os`
-still counts once, so aliased entries must be combined by the caller. -/
-def heldB (base : List (Nat × Nat)) (os : List Nat) : Nat → Nat :=
-  heldOf (base ++ os.map fun q => (q, 1))
+This trace's states are `rs l P B img raw mt os`, the kit's generic
+`rsH` (`tests/LeanObjectModelTests/DecTraceKit.lean`) at holdings
+`heldB` of `t`: the call holding `mt` references to `t` and one to each
+of `os`, the caller one more to `t`. -/
 
 abbrev heldL (n : Nat) (os : List Nat) : Nat → Nat := heldB [(t, n)] os
 
@@ -249,87 +142,6 @@ abbrev gs (l : List (Nat × Obj)) (P B : List (Nat × Nat)) (img : List (Nat × 
 abbrev rs (l : List (Nat × Obj)) (P B : List (Nat × Nat)) (img : List (Nat × Obj))
     (raw : List (Nat × Nat)) (mt : Nat) (os : List Nat) : RunState :=
   rsH l P B img raw (heldL mt os) (heldL (mt + 1) os)
-
-theorem heldOf_os {os : List Nat} {q : Nat} (hq : q ∈ os) :
-    heldOf (os.map fun q => (q, 1)) q = 1 := by
-  induction os with
-  | nil => cases hq
-  | cons y os ih =>
-    by_cases e : q = y
-    · subst e; exact heldOf_cons_self
-    · simp only [List.map_cons]
-      rw [heldOf_cons_ne e]
-      exact ih (by simpa [e] using hq)
-
-theorem heldOf_append_out {bs L : List (Nat × Nat)} {q : Nat} (hb : q ∉ bs.map (·.1)) :
-    heldOf (bs ++ L) q = heldOf L q := by
-  induction bs with
-  | nil => rfl
-  | cons b bs ih =>
-    obtain ⟨p, v⟩ := b
-    simp only [List.map_cons, List.mem_cons, not_or] at hb
-    rw [List.cons_append, heldOf_cons_ne hb.1]
-    exact ih hb.2
-
-theorem heldB_head {a n : Nat} {bs : List (Nat × Nat)} {os : List Nat} :
-    heldB ((a, n) :: bs) os a = n := heldOf_cons_self
-
-theorem heldB_ne {a n m q : Nat} {bs : List (Nat × Nat)} {os : List Nat} (h : q ≠ a) :
-    heldB ((a, n) :: bs) os q = heldB ((a, m) :: bs) os q := by
-  simp only [heldB, List.cons_append]
-  rw [heldOf_cons_ne h, heldOf_cons_ne h]
-
-theorem heldB_os {bs : List (Nat × Nat)} {os : List Nat} {q : Nat} (hb : q ∉ bs.map (·.1))
-    (hq : q ∈ os) : heldB bs os q = 1 := by
-  unfold heldB
-  rw [heldOf_append_out hb]
-  exact heldOf_os hq
-
-theorem heldB_out {bs : List (Nat × Nat)} {os : List Nat} {q : Nat} (hb : q ∉ bs.map (·.1))
-    (hq : q ∉ os) : heldB bs os q = 0 := by
-  unfold heldB
-  rw [heldOf_append_out hb]
-  exact heldOf_not_mem (by simpa using hq)
-
-/-- The holdings after a step, from the holdings at each named address:
-both sides vanish off `S`. -/
-theorem heldB_ext {f : Nat → Nat} {bs : List (Nat × Nat)} {os : List Nat} (S : List Nat)
-    (hS : ∀ q ∈ S, f q = heldB bs os q) (hout : ∀ q, q ∉ S → f q = 0)
-    (hsup : (∀ b ∈ bs, b.1 ∈ S) ∧ ∀ q ∈ os, q ∈ S) : heldB bs os = f := by
-  funext q
-  by_cases h : q ∈ S
-  · exact (hS q h).symm
-  · rw [hout q h]
-    refine heldB_out (fun hm => ?_) (fun hm => h (hsup.2 q hm))
-    obtain ⟨b, hb, e⟩ := List.mem_map.1 hm
-    exact h (e ▸ hsup.1 b hb)
-
-/-- A retain of the head operand. -/
-theorem heldB_inc (a n : Nat) (bs : List (Nat × Nat)) (os : List Nat) :
-    heldB ((a, n + 1) :: bs) os = fun q => heldB ((a, n) :: bs) os q + single a q - 0 := by
-  funext q
-  by_cases h : q = a
-  · subst h; rw [heldB_head, heldB_head, single_self]; omega
-  · rw [heldB_ne (n := n + 1) (m := n) h, single_ne h]; omega
-
-/-- A drop of the head operand. -/
-theorem heldB_dec (a n : Nat) (bs : List (Nat × Nat)) (os : List Nat) :
-    heldB ((a, n) :: bs) os = fun q => heldB ((a, n + 1) :: bs) os q + 0 - single a q := by
-  funext q
-  by_cases h : q = a
-  · subst h; rw [heldB_head, heldB_head, single_self]; omega
-  · rw [heldB_ne (n := n) (m := n + 1) h, single_ne h]; omega
-
-/-- Two distinct operands' entries commute (to bring one to the head). -/
-theorem heldB_swap {a b n m : Nat} {bs : List (Nat × Nat)} {os : List Nat} (h : a ≠ b) :
-    heldB ((a, n) :: (b, m) :: bs) os = heldB ((b, m) :: (a, n) :: bs) os := by
-  funext q
-  simp only [heldB, List.cons_append]
-  by_cases ea : q = a
-  · subst ea; rw [heldOf_cons_self, heldOf_cons_ne h, heldOf_cons_self]
-  · by_cases eb : q = b
-    · subst eb; rw [heldOf_cons_self, heldOf_cons_ne (Ne.symm h), heldOf_cons_self]
-    · rw [heldOf_cons_ne ea, heldOf_cons_ne eb, heldOf_cons_ne eb, heldOf_cons_ne ea]
 
 /-! This trace's holdings: `heldB` at the one operand `t`. -/
 
@@ -342,125 +154,6 @@ theorem heldL_os {n : Nat} {os : List Nat} {q : Nat} (h : q ≠ t) (hq : q ∈ o
 theorem heldL_out {n : Nat} {os : List Nat} {q : Nat} (h : q ≠ t) (hq : q ∉ os) :
     heldL n os q = 0 :=
   heldB_out (by simpa using h) hq
-
-/-! ## Views consistent with their bytes -/
-
-/-- What a view of the list `l` with pending blocks `P` and blocks `B`
-asks, as a decidable check. -/
-def ViewCheck (l : List (Nat × Obj)) (P B : List (Nat × Nat)) : Prop :=
-  P.Nodup ∧
-  (∀ b ∈ P, 0 < b.2 ∧ ObjAddrOK A b.1 b.2 ∧
-    (∀ q ∈ l, b.1 + b.2 ≤ q.1 ∨ q.1 + q.2.extent ≤ b.1) ∧
-    ∀ c ∈ P, c ≠ b → b.1 + b.2 ≤ c.1 ∨ c.1 + c.2 ≤ b.1) ∧
-  (B.map (·.1)).Nodup ∧
-  ∀ b ∈ B, ((l.lookup b.1).any fun o => decide (o.extent ≤ b.2)) = true ∧
-    (∀ q ∈ l, q.1 ≠ b.1 → b.1 + b.2 ≤ q.1 ∨ q.1 + q.2.extent ≤ b.1) ∧
-    (∀ q ∈ P, b.1 + b.2 ≤ q.1 ∨ q.1 + q.2 ≤ b.1) ∧ ObjAddrOK A b.1 b.2
-
-instance (l : List (Nat × Obj)) (P B : List (Nat × Nat)) : Decidable (ViewCheck l P B) := by
-  unfold ViewCheck; infer_instance
-
-/-- **A checked view is consistent with the reader of a checked image
-holding its objects.** -/
-theorem wf_of (l img : List (Nat × Obj)) (P B : List (Nat × Nat)) (hnd : (l.map (·.1)).Nodup)
-    (hl : HeapListOK A l) (hind : (img.map (·.1)).Nodup) (himg : HeapListOK A img)
-    (hsub : ∀ p ∈ l, p ∈ img) (hv : ViewCheck l P B) :
-    (AllocView.mk (.ofList l) P B).WF A (readerOf img) := by
-  obtain ⟨hPn, hP, hBn, hB⟩ := hv
-  have hlk : ∀ {a o}, LeanHeap.ofList l a = some o → (a, o) ∈ l := fun h => (lookup_eq_some_iff hnd).1 h
-  refine ⟨(encodes_ofList_iff hnd _).mpr ⟨fun p hp => objAt_img hind himg (hsub p hp), hl.2.1, hl.2.2⟩,
-    hPn, fun b hb => ?_, hBn, fun b hb => ?_, himg.readerOf_within⟩
-  · obtain ⟨h0, hok, hap, hpp⟩ := hP b hb
-    exact ⟨h0, hok, fun a o h => hap (a, o) (hlk h), hpp⟩
-  · obtain ⟨hex, hap, hpp, hok⟩ := hB b hb
-    refine ⟨?_, fun c oc hc hne => hap (c, oc) (hlk hc) hne, hpp, hok⟩
-    cases h : l.lookup b.1 with
-    | none => rw [h] at hex; cases hex
-    | some o =>
-      rw [h] at hex
-      exact ⟨o, h, by simpa using hex⟩
-
-/-! ## Count words at 0
-
-A persistent object's (count 0) count word: read, never written. Stated
-for any address `a` and object `o` at count 0; `t`'s are instances. -/
-
-/-- The count word of an object at count 0, in the reader of a checked
-image holding it. -/
-theorem rcBytes_img {img : List (Nat × Obj)} {a : Nat} {o : Obj} (hind : (img.map (·.1)).Nodup)
-    (himg : HeapListOK A img) (ha : (a, o) ∈ img) (hrc : o.1.rc = 0) :
-    BytesAt (readerOf img) a (rcBytes 0) := by
-  have h := (objAt_img (q := (a, o)) hind himg ha).rcBytes
-  rw [hrc] at h
-  exact h
-
-/-- An object at count 0 can be read and is never written
-(`decRef 0 = some 0`). -/
-theorem countWord0 {V : AllocView} {rd : ByteReader} {a : Nat} {o : Obj} (hV : V.heap a = some o)
-    (hrc : o.1.rc = 0) (hok : ObjAddrOK A a Layout.hdrSize) (hext : Layout.hdrSize ≤ o.extent)
-    (hb : BytesAt rd a (rcBytes 0)) : CountWordAt A V rd a :=
-  ⟨o, hV, hok, by rw [hrc]; unfold RcRange; decide, by rw [hrc]; exact hb, hext,
-    fun h => absurd (by rw [hrc]; decide) h⟩
-
-/-- A count update leaving 0 at 0 of an object at count 0 changes
-nothing. -/
-theorem rcUpdate0 {V : AllocView} {rd : ByteReader} {a : Nat} {o : Obj} (hV : V.heap a = some o)
-    (hrc : o.1.rc = 0) (hb : BytesAt rd a (rcBytes 0)) {f : Int → Int} (hf : f 0 = 0) :
-    RcUpdate f a V rd V rd := by
-  refine ⟨o, hV, ?_, fun _ _ => rfl, by rw [hrc, hf]; exact hb⟩
-  rw [hrc, hf]
-  cases V with
-  | mk H P B =>
-    congr 1
-    funext c
-    by_cases h : c = a
-    · rw [h]
-      simp only [LeanHeap.setRc, ↓reduceIte]
-      rw [show H a = some o from hV]
-      obtain ⟨⟨rc, cs, other, tag⟩, body⟩ := o
-      simp only at hrc
-      subst hrc
-      rfl
-    · simp [LeanHeap.setRc, h]
-
-/-- **`lean_inc_ref` of an object at count 0 is a whole primitive**, the
-reader holding its count word. -/
-theorem inc_env0 {l : List (Nat × Obj)} {P B raw : List (Nat × Nat)} {img : List (Nat × Obj)}
-    {h h' : Nat → Nat} {a : Nat} {o : Obj} (hT : LeanHeap.ofList l a = some o) (hrc : o.1.rc = 0)
-    (hok : ObjAddrOK A a Layout.hdrSize) (hext : Layout.hdrSize ≤ o.extent)
-    (hb : BytesAt (readerOf img) a (rcBytes 0)) (hm : h' = fun q => h q + single a q - 0)
-    (hinv : (gsH l P B img raw h').Inv) :
-    EnvPrimX A (fun _ => 0) (single a) (gsH l P B img raw h) (gsH l P B img raw h') := by
-  obtain ⟨⟨rc, cs, other, tag⟩, body⟩ := o
-  simp only at hrc
-  subst hrc
-  have hu : IncRefN a 1 (gsH l P B img raw h).V (gsH l P B img raw h).rd
-      (.ok ((gsH l P B img raw h').V, (gsH l P B img raw h').rd)) := by
-    show RcUpdate (fun rc => incRefN rc 1) a _ _ _ _
-    exact rcUpdate0 hT rfl hb (by decide)
-  exact ⟨.incRefN (n := 1) (o := (⟨0, cs, other, tag⟩, body)) List.not_mem_nil hT
-      (by unfold RcRange; dsimp only; decide) (countWord0 hT rfl hok hext hb)
-      (fun o' ho' hne => by
-        change LeanHeap.ofList l a = some o' at ho'
-        rw [hT] at ho'; cases ho'; exact (hne (by dsimp only; decide)).elim)
-      (by decide) (.inr (by dsimp only; decide)) hu,
-    hm, rfl, hinv, rfl, rfl, rfl, rfl, rfl⟩
-
-/-- **`lean_dec_ref` of an object at count 0 is a whole primitive**, not
-writing. -/
-theorem dec_env0 {l : List (Nat × Obj)} {P B raw : List (Nat × Nat)} {img : List (Nat × Obj)}
-    {h h' : Nat → Nat} {a : Nat} {o : Obj} (hT : LeanHeap.ofList l a = some o) (hrc : o.1.rc = 0)
-    (hok : ObjAddrOK A a Layout.hdrSize) (hext : Layout.hdrSize ≤ o.extent)
-    (hb : BytesAt (readerOf img) a (rcBytes 0)) (hpos : 1 ≤ h a)
-    (hm : h' = fun q => h q + 0 - single a q) (hinv : (gsH l P B img raw h').Inv) :
-    EnvPrimX A (single a) (fun _ => 0) (gsH l P B img raw h) (gsH l P B img raw h') := by
-  obtain ⟨⟨rc, cs, other, tag⟩, body⟩ := o
-  simp only at hrc
-  subst hrc
-  exact ⟨.decRefLive (s := gsH l P B img raw h) (o := (⟨0, cs, other, tag⟩, body)) (rc' := 0) hpos hT
-      (by dsimp only; decide) (countWord0 hT rfl hok hext hb)
-      ⟨_, 0, hT, by dsimp only; decide, rcUpdate0 hT rfl hb rfl⟩,
-    hm, rfl, hinv, rfl, rfl, rfl, rfl, rfl⟩
 
 /-! `t`'s count word, at 0. -/
 
@@ -603,30 +296,6 @@ section Edges
 variable {l l' : List (Nat × Obj)} {P P' B B' raw raw' : List (Nat × Nat)}
   {img img' : List (Nat × Obj)} {mt mt' : Nat} {os os' : List Nat}
 
-/-- No writer of the call's: nothing is pending. -/
-theorem noWE {m m₂ h h₂ : Nat → Nat} (tid : Nat) (W : List Nat) :
-    ¬ WriterEdge tid W (rsH l P B img raw m h) (rsH l' P' B' img' raw' m₂ h₂) := by
-  intro h
-  rcases h with h | ⟨h, -⟩ <;> exact h rfl
-
-/-- The protected objects (`Q₀`) a step leaves when at a positive count,
-stated on heap lists. -/
-theorem stQH {Q₀ : Nat → Prop} {h h₂ : Nat → Nat}
-    (hQ : ∀ x o, Q₀ x → LeanHeap.ofList l x = some o → 0 < o.1.rc →
-      LeanHeap.ofList l' x = LeanHeap.ofList l x) :
-    ∀ x o, Q₀ x → (gsH l P B img raw h).V.heap x = some o → 0 < o.1.rc →
-      (gsH l' P' B' img' raw' h₂).V.heap x = (gsH l P B img raw h).V.heap x :=
-  hQ
-
-/-- Protected objects all at count 0 are left vacuously. -/
-theorem stQ_zero {Q₀ : Nat → Prop}
-    (hQ : ∀ x o, Q₀ x → LeanHeap.ofList l x = some o → o.1.rc = 0) :
-    ∀ x o, Q₀ x → LeanHeap.ofList l x = some o → 0 < o.1.rc →
-      LeanHeap.ofList l' x = LeanHeap.ofList l x := by
-  intro x o hx ho hpos
-  rw [hQ x o hx ho] at hpos
-  exact absurd hpos (by decide)
-
 /-- `t` at count 0 is this trace's only protected object. -/
 theorem stQ_t (hT : LeanHeap.ofList l t = some tObj) :
     ∀ x o, Q x → LeanHeap.ofList l x = some o → 0 < o.1.rc →
@@ -635,36 +304,6 @@ theorem stQ_t (hT : LeanHeap.ofList l t = some tObj) :
     have hx : x = t := hx
     subst hx
     rw [hT] at ho; cases ho; rfl
-
-/-- **An allocator step between generic states is an own edge**
-(`OwnStepS.alloc`): the tokens the raw blocks, the new objects encoded
-and padded, the protected objects left. -/
-theorem own_allocH {Q₀ Q' : Nat → Prop} {tid : Nat} {hf₀ : Nat → Nat} {m m₂ h h₂ c p : Nat → Nat}
-    (W : List Nat) (Ψ : RetPolicy)
-    (step : AllocStep A c p (gsH l P B img raw h) (gsH l' P' B' img' raw' h₂))
-    (hc : ∀ q, c q ≤ m q) (hm : m₂ = fun q => m q + p q - c q)
-    (reads : ∀ x o, LeanHeap.ofList l x = none → LeanHeap.ofList l' x = some o →
-      ObjAt A (readerOf img') x o ∧ ZeroPadded (readerOf img') x o)
-    (hQ : ∀ x o, Q₀ x → LeanHeap.ofList l x = some o → 0 < o.1.rc →
-      LeanHeap.ofList l' x = LeanHeap.ofList l x) :
-    OwnE_R A Ψ Q₀ Q' tid hf₀ W .idle c p (rsH l P B img raw m h) (rsH l' P' B' img' raw' m₂ h₂) .idle :=
-  .inl ⟨rfl, rfl, .alloc step hc hm
-    (fun _ hb hn => absurd ((List.mem_append.1 hb).resolve_right List.not_mem_nil) hn)
-    (mineTok_raw (fun _ => Iff.rfl)).symm rfl
-    (fun x o h0 h1 => .inl (reads x o h0 h1)) (stQH hQ) rfl (GState.callIdle_nil rfl) rfl⟩
-
-/-- **A whole primitive between generic states is an own edge**
-(`OwnStepS.prim`). -/
-theorem own_primH {Q₀ Q' : Nat → Prop} {tid : Nat} {hf₀ : Nat → Nat} {m m₂ h h₂ c p : Nat → Nat}
-    (W : List Nat) (Ψ : RetPolicy)
-    (step : EnvPrimX A c p (gsH l P B img raw h) (gsH l' P' B' img' raw h₂))
-    (hc : ∀ q, c q ≤ m q) (hm : m₂ = fun q => m q + p q - c q)
-    (access : ∀ x, (LeanHeap.ofList l' x ≠ LeanHeap.ofList l x ∨ 0 < p x) →
-      LeanHeap.ofList l x = none ∨ CallAccessible hf₀ (rsH l P B img raw m h) x)
-    (hQ : ∀ x o, Q₀ x → LeanHeap.ofList l x = some o → 0 < o.1.rc →
-      LeanHeap.ofList l' x = LeanHeap.ofList l x) :
-    OwnE_R A Ψ Q₀ Q' tid hf₀ W .idle c p (rsH l P B img raw m h) (rsH l' P' B' img' raw m₂ h₂) .idle :=
-  .inl ⟨rfl, rfl, .prim step (stQH hQ) hc hm access rfl rfl (GState.callIdle_nil rfl)⟩
 
 /-- `own_allocH` at this trace's states. -/
 theorem own_alloc {c p : Nat → Nat} (W : List Nat) (Ψ : RetPolicy)
@@ -687,14 +326,6 @@ theorem own_prim {c p : Nat → Nat} (W : List Nat) (Ψ : RetPolicy)
     (hT : LeanHeap.ofList l t = some tObj) :
     OwnE_R A Ψ Q Q 0 hf W .idle c p (rs l P B img raw mt os) (rs l' P' B' img' raw mt' os') .idle :=
   own_primH W Ψ step hc hm access (stQ_t hT)
-
-/-- What an edge keeps of an address: its count, holdings and bytes. -/
-theorem keeps_ofH {m m₂ h h₂ c p : Nat → Nat} {q : Nat} (hc : c q = 0) (hp : p q = 0)
-    (hh : LeanHeap.ofList l' q = LeanHeap.ofList l q) (hm : m₂ q = m q) (hd : h₂ q = h q)
-    (hr : ∀ o, LeanHeap.ofList l q = some o → ∀ x, q ≤ x → x < q + o.extent →
-      readerOf img' x = readerOf img x) :
-    DecKeeps c p (rsH l P B img raw m h) (rsH l' P' B' img' raw' m₂ h₂) q :=
-  ⟨hc, hp, hh, hm, hd, hr, rfl⟩
 
 /-- `keeps_ofH` at this trace's holdings. -/
 theorem keeps_of {c p : Nat → Nat} {q : Nat} (hc : c q = 0) (hp : p q = 0)
@@ -721,14 +352,6 @@ theorem heldL_ext {f : Nat → Nat} {n : Nat} {os : List Nat} (S : List Nat)
     (hsup : t ∈ S ∧ ∀ q ∈ os, q ∈ S) : heldL n os = f :=
   heldB_ext S hS hout ⟨fun b hb => by obtain rfl := List.mem_singleton.1 hb; exact hsup.1, hsup.2⟩
 
-/-- A view of a heap list is apart from a range when each of its
-objects, pending blocks and blocks is. -/
-theorem apart_of {p n : Nat}
-    (hl : ∀ q ∈ l, p + n ≤ q.1 ∨ q.1 + q.2.extent ≤ p)
-    (hP : ∀ b ∈ P, p + n ≤ b.1 ∨ b.1 + b.2 ≤ p) (hB : ∀ b ∈ B, p + n ≤ b.1 ∨ b.1 + b.2 ≤ p) :
-    (AllocView.mk (.ofList l) P B).Apart p n :=
-  ⟨fun a o h => hl (a, o) (mem_of_lookup h), hP, hB⟩
-
 /-- The trace's state invariant, from the decidable check. -/
 theorem inv_of (h : Check l ((t, mt + 1) :: os.map fun q => (q, 1)) [] []) :
     (gs l P B img raw mt os).Inv :=
@@ -751,20 +374,8 @@ theorem dec_env (hT : LeanHeap.ofList l t = some tObj) (hb : BytesAt (readerOf i
 
 /-- The heap at `t`'s count 0 set to 0 is itself. -/
 theorem setRc_t (hT : LeanHeap.ofList l t = some tObj) :
-    (LeanHeap.ofList l).setRc t 0 = LeanHeap.ofList l := by
-  funext c
-  by_cases h : c = t
-  · subst h; simp only [LeanHeap.setRc, ↓reduceIte]; rw [hT]; rfl
-  · simp [LeanHeap.setRc, h]
-
-/-- A pair has no padding. -/
-theorem pad_pair {rd : ByteReader} {x f₀ f₁ : Nat} : ZeroPadded rd x (hP, .ctor [f₀, f₁] []) := by
-  intro objs sc he y h1 h2
-  cases he
-  have : Obj.extent (hP, ObjBody.ctor [f₀, f₁] []) = 24 := by
-    simp [Obj.extent, align8, Layout.ctorObjsOff]
-  simp only [List.length_cons, List.length_nil, this, Layout.ctorObjsOff] at h1 h2
-  omega
+    (LeanHeap.ofList l).setRc t 0 = LeanHeap.ofList l :=
+  LeanHeap.setRc_self hT
 
 /-- A big `Nat` object in a heap list. -/
 theorem gcdVal_of {H : LeanHeap} {w cap : Nat} {rc : Int} {v : Nat}
@@ -774,32 +385,7 @@ theorem gcdVal_of {H : LeanHeap} {w cap : Nat} {rc : Int} {v : Nat}
 
 end Edges
 
-/-! ## Cursor frames -/
-
-theorem rawKept_of {cur : GcdCursor} {ex : List (Nat × Nat)} {s s' : RunState}
-    (h : ∀ blk ∈ cur.rawBlocks, blk ∈ ex) : GcdRawKept cur ex s s' :=
-  fun blk hb hx => absurd (h blk hb) hx
-
-theorem keepsBut_of {g : GcdArgs} {cur : GcdCursor} {ex : List Nat} {c p : Nat → Nat}
-    {s s' : RunState} (K : List Nat) (h : ∀ b ∈ g.heapOps ++ cur.liveAddrs, b ∉ ex → b ∈ K)
-    (hk : ∀ b ∈ K, DecKeeps c p s s' b) : GcdKeepsBut g cur ex c p s s' :=
-  fun b hb hx => hk b (h b hb hx)
-
-/-- Adding an object without a field naming `b` preserves every
-existing field naming `b`, at the same source and index, and adds none. -/
-theorem fields_new {H H' : LeanHeap} {p b : Nat} {o : Obj} (hH : ∀ y, y ≠ p → H' y = H y)
-    (hp : H p = none) (hp' : H' p = some o) (hb : b ∉ o.2.fields) (y i : Nat) :
-    ((H' y).bind fun o => o.2.fields[i]?) = some b ↔ ((H y).bind fun o => o.2.fields[i]?) = some b := by
-  by_cases e : y = p
-  · subst e
-    rw [hp', hp]
-    simp only [Option.bind_some, Option.bind_none, reduceCtorEq, iff_false]
-    exact fun h => hb (List.mem_of_getElem? h)
-  · rw [hH y e]
-
-theorem lookup_cons_ne {l : List (Nat × Obj)} {p y : Nat} {o : Obj} (h : y ≠ p) :
-    LeanHeap.ofList ((p, o) :: l) y = LeanHeap.ofList l y := by
-  simp [LeanHeap.ofList, List.lookup, beq_false_of_ne h]
+/-! ## The prefix image and `t`'s accesses -/
 
 theorem l₁_nd : (l₁.map (·.1)).Nodup := by decide
 theorem l₁_ok : HeapListOK A l₁ := by decide
@@ -867,9 +453,9 @@ theorem gv_t {l : List (Nat × Obj)} (h : LeanHeap.ofList l t = some tObj) :
 theorem step4 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (single 0x1000) (fun q => pairTT.2.refs.count q) S3 S4 .idle c3 c4 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .retireState, c3, rfl, rfl, rfl,
-    rfl, rfl, step4_alloc, rawKept_of (by decide), rfl, rfl, 0x1000, t, t, pairTT, rfl, rfl, rfl, rfl,
+    rfl, rfl, step4_alloc, gcdRawKept_of (by decide), rfl, rfl, 0x1000, t, t, pairTT, rfl, rfl, rfl, rfl,
     rfl, (by decide : (0x1000, pairTT.extent) ∈ [b0]),
-    keepsBut_of [] (by decide) (fun _ h => by cases h),
+    gcdKeepsBut_of [] (by decide) (fun _ h => by cases h),
     2 ^ 63, 2 ^ 63, gv_t rfl, gv_t rfl, rfl⟩⟩
 
 /-! ## 5. Its block freed -/
@@ -887,9 +473,9 @@ theorem step5 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (fun _ => 0) (fun _ => 0) S4 S5 .idle c4 c5 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .freeState, c4, rfl, rfl, rfl,
     rfl, rfl, step5_alloc, fun _ => rfl, fun _ => rfl, rfl,
-    keepsBut_of [t] (by decide) (fun b hb => by
+    gcdKeepsBut_of [t] (by decide) (fun b hb => by
       simp only [List.mem_singleton] at hb; subst hb; exact keeps_same rfl rfl),
-    0x1000, 24, rfl, rawKept_of (by decide), rfl, rfl, rfl⟩⟩
+    0x1000, 24, rfl, gcdRawKept_of (by decide), rfl, rfl, rfl⟩⟩
 
 /-! ## 6–8. The divisor retained and dropped, the dividend dropped -/
 
@@ -971,27 +557,6 @@ theorem step11_alloc : AllocStep A (fun _ => 0) (fun _ => 0) S10.g S11.g :=
   .alloc (p := 0x1300) (n := 24) (by decide) (by decide) (apart_of (by decide) (by decide) (by decide))
     rfl w11 rfl rfl rfl rfl rfl rfl (by unfold Packable; decide) (by decide)
 
-/-- **An allocation of the call's is a private edge**, at any cut
-neither a landing nor a release's: every heap operand and live binding
-in `K`, apart from the new block. -/
-theorem priv_allocG {Q₀ : Nat → Prop} {tid : Nat} {hf₀ : Nat → Nat} {g : GcdArgs} {cur : GcdCursor}
-    {l : List (Nat × Obj)} {P P' B raw raw' : List (Nat × Nat)} {img img' : List (Nat × Obj)}
-    {m h : Nat → Nat} {p n : Nat} (W : List Nat) (hroles : GcdRoles g cur)
-    (hland : ∀ r rest, cur.rest ≠ .inc r .land :: rest ∧ cur.rest ≠ .dec r .relLand :: rest)
-    (step : AllocStep A (fun _ => 0) (fun _ => 0) (gsH l P B img raw h) (gsH l P' B img' raw' h))
-    (hw : WritesOnly (readerOf img) (readerOf img') p n)
-    (hraw : GcdRawKept cur [] (rsH l P B img raw m h) (rsH l P' B img' raw' m h))
-    (K : List Nat) (hK : ∀ b ∈ g.heapOps ++ cur.liveAddrs, b ∈ K)
-    (hap : ∀ b ∈ K, ∀ o, LeanHeap.ofList l b = some o → b + o.extent ≤ p ∨ p + n ≤ b) :
-    GcdStep A Q₀ tid hf₀ g W .idle (fun _ => 0) (fun _ => 0) (rsH l P B img raw m h)
-      (rsH l P' B img' raw' m h) .idle cur cur :=
-  ⟨hroles, .inr ⟨rfl, rfl, rfl, hland,
-    .inl (.inl ⟨step, rfl, rfl, fun _ _ h0 h1 => nomatch h0.symm.trans h1⟩), noWE tid W, rfl,
-    keepsBut_of K (fun b hb _ => hK b hb) (fun b hb =>
-      keeps_ofH rfl rfl rfl rfl rfl fun o ho x hx1 hx2 =>
-        hw x (by have := hap b hb o ho; omega)),
-    hraw, fun _ _ _ _ => Iff.rfl⟩⟩
-
 /-- `priv_allocG` at the cut before `bindRes`, keeping `t`. -/
 theorem priv_alloc {l : List (Nat × Obj)} {P P' B raw raw' : List (Nat × Nat)}
     {img img' : List (Nat × Obj)} {os : List Nat} {p n : Nat} (W : List Nat)
@@ -1000,7 +565,7 @@ theorem priv_alloc {l : List (Nat × Obj)} {P P' B raw raw' : List (Nat × Nat)}
     (hw : WritesOnly (readerOf img) (readerOf img') p n) (hp : 0x60 ≤ p) :
     GcdStep A Q 0 hf gA W .idle (fun _ => 0) (fun _ => 0) (rs l P B img raw 1 os)
       (rs l P' B img' raw' 1 os) .idle c8 c8 :=
-  priv_allocG W (by unfold GcdRoles; decide) notLand8 step hw (rawKept_of (by decide)) [t]
+  priv_allocG W (by unfold GcdRoles; decide) notLand8 step hw (gcdRawKept_of (by decide)) [t]
     (by decide) (fun b hb o ho => by
       obtain rfl := List.mem_singleton.1 hb
       rw [hT] at ho; cases ho
@@ -1024,32 +589,15 @@ theorem resObj_refs : resObj.2.refs = [0x1100, 0x1200] := by decide
 one more to the new object, its slots' moved. -/
 theorem held12 (n : Nat) :
     heldL n [0x1100] = fun q => heldL n [] q + single 0x1100 q - qObj.2.refs.count q := by
-  funext q
-  rw [show qObj.2.refs = [] by decide, List.count_nil]
-  by_cases h1 : q = t
-  · subst h1; rw [heldL_t, heldL_t, single_ne (by decide)]; omega
-  · by_cases h2 : q = 0x1100
-    · subst h2
-      rw [heldL_os (os := [0x1100]) h1 (by decide), heldL_out (os := []) h1 List.not_mem_nil, single_self]
-    · rw [heldL_out (os := [0x1100]) h1 (by simp [h2]), heldL_out (os := []) h1 List.not_mem_nil,
-        single_ne h2]
+  rw [show qObj.2.refs = [] by decide]
+  simp only [List.count_nil]
+  exact heldB_cons (by simpa using (show (0x1100 : Nat) ≠ t by decide)) List.not_mem_nil
 
 theorem held13 (n : Nat) :
     heldL n [0x1200, 0x1100] = fun q => heldL n [0x1100] q + single 0x1200 q - rObj.2.refs.count q := by
-  funext q
-  rw [show rObj.2.refs = [] by decide, List.count_nil]
-  by_cases h1 : q = t
-  · subst h1; rw [heldL_t, heldL_t, single_ne (by decide)]; omega
-  · by_cases h2 : q = 0x1200
-    · subst h2
-      rw [heldL_os (os := [0x1200, 0x1100]) h1 (by decide), heldL_out (os := [0x1100]) h1 (by decide),
-        single_self]
-    · by_cases h3 : q = 0x1100
-      · subst h3
-        rw [heldL_os (os := [0x1200, 0x1100]) h1 (by decide), heldL_os (os := [0x1100]) h1 (by decide),
-          single_ne (by decide)]
-      · rw [heldL_out (os := [0x1200, 0x1100]) h1 (by simp [h2, h3]),
-          heldL_out (os := [0x1100]) h1 (by simp [h3]), single_ne h2]
+  rw [show rObj.2.refs = [] by decide]
+  simp only [List.count_nil]
+  exact heldB_cons (by simpa using (show (0x1200 : Nat) ≠ t by decide)) (by decide)
 
 theorem held14 (n : Nat) :
     heldL n [0x1300] =
@@ -1106,41 +654,6 @@ theorem step14_alloc :
     (held14 2)
     rfl rfl rfl rfl rfl trivial
 
-/-- **An adoption of the call's is a private edge**, at any cut neither
-a landing nor a release's: its object encoded, every heap operand and
-live binding in `K`, neither the new object nor among its fields or
-references, its holdings kept. -/
-theorem priv_adoptG {Q₀ : Nat → Prop} {tid : Nat} {hf₀ : Nat → Nat} {g : GcdArgs} {cur : GcdCursor}
-    {l : List (Nat × Obj)} {P P' B B' raw raw' : List (Nat × Nat)} {img : List (Nat × Obj)}
-    {m m₂ h h₂ : Nat → Nat} {p : Nat} {o : Obj} (W : List Nat) (hroles : GcdRoles g cur)
-    (hland : ∀ r rest, cur.rest ≠ .inc r .land :: rest ∧ cur.rest ≠ .dec r .relLand :: rest)
-    (step : AllocStep A (fun q => o.2.refs.count q) (single p) (gsH l P B img raw h)
-      (gsH ((p, o) :: l) P' B' img raw' h₂))
-    (hraw : GcdRawKept cur [] (rsH l P B img raw m h) (rsH ((p, o) :: l) P' B' img raw' m₂ h₂))
-    (hnone : LeanHeap.ofList l p = none) (hobj : ObjAt A (readerOf img) p o)
-    (K : List Nat) (hK : ∀ b ∈ g.heapOps ++ cur.liveAddrs, b ∈ K)
-    (hkeep : ∀ b ∈ K, b ≠ p ∧ m₂ b = m b ∧ h₂ b = h b ∧ b ∉ o.2.fields) :
-    GcdStep A Q₀ tid hf₀ g W .idle (fun q => o.2.refs.count q) (single p) (rsH l P B img raw m h)
-      (rsH ((p, o) :: l) P' B' img raw' m₂ h₂) .idle cur cur :=
-  ⟨hroles, .inr ⟨rfl, rfl, rfl, hland,
-    .inl (.inl ⟨step, rfl, rfl, fun x o' h0 h1 => by
-      by_cases e : x = p
-      · subst e
-        change LeanHeap.ofList _ x = some o' at h1
-        rw [show LeanHeap.ofList ((x, o) :: l) x = some o by simp [LeanHeap.ofList, List.lookup]] at h1
-        cases h1; exact hobj
-      · change LeanHeap.ofList _ x = some o' at h1
-        rw [lookup_cons_ne e] at h1; exact nomatch h0.symm.trans h1⟩), noWE tid W, rfl,
-    keepsBut_of K (fun b hb _ => hK b hb) (fun b hb => by
-      obtain ⟨hbp, hm, hd, hnf⟩ := hkeep b hb
-      have hc : o.2.refs.count b = 0 := by
-        rw [ObjBody.refs_eq_filter]
-        exact List.count_eq_zero.2 fun hr => hnf (List.mem_filter.1 hr).1
-      exact keeps_ofH hc (single_ne hbp) (lookup_cons_ne hbp) hm hd fun _ _ _ _ _ => rfl),
-    hraw, fun b hb y i =>
-      fields_new (fun y hy => lookup_cons_ne hy) hnone
-        (by simp [LeanHeap.ofList, List.lookup]) (hkeep b (hK b hb)).2.2.2 y i⟩⟩
-
 /-- `priv_adoptG` at the cut before `bindRes`, keeping `t`. -/
 theorem priv_adopt {l : List (Nat × Obj)} {P P' B B' raw raw' : List (Nat × Nat)}
     {os os' : List Nat} {p : Nat} {o : Obj} (W : List Nat)
@@ -1150,7 +663,7 @@ theorem priv_adopt {l : List (Nat × Obj)} {P P' B B' raw raw' : List (Nat × Na
     (hnone : LeanHeap.ofList l p = none) (hobj : ObjAt A (readerOf img₀) p o) (hft : t ∉ o.2.fields) :
     GcdStep A Q 0 hf gA W .idle (fun q => o.2.refs.count q) (single p) (rs l P B img₀ raw 1 os)
       (rs ((p, o) :: l) P' B' img₀ raw' 1 os') .idle c8 c8 :=
-  priv_adoptG W (by unfold GcdRoles; decide) notLand8 step (rawKept_of (by decide)) hnone hobj [t]
+  priv_adoptG W (by unfold GcdRoles; decide) notLand8 step (gcdRawKept_of (by decide)) hnone hobj [t]
     (by decide) (fun b hb => by
       obtain rfl := List.mem_singleton.1 hb
       exact ⟨Ne.symm hpt, by rw [heldL_t, heldL_t], by rw [heldL_t, heldL_t], hft⟩)
@@ -1165,21 +678,7 @@ theorem own_adopt {l : List (Nat × Obj)} {P P' B B' raw raw' : List (Nat × Nat
     (hobj : ObjAt A (readerOf img₀) p o) (hpad : ZeroPadded (readerOf img₀) p o) :
     OwnE_R A Ψ Q Q 0 hf W .idle (fun q => o.2.refs.count q) (single p) (rs l P B img₀ raw 1 os)
       (rs ((p, o) :: l) P' B' img₀ raw' 1 os') .idle :=
-  own_alloc W Ψ step hc hm (fun x o' h0 h1 => by
-      by_cases e : x = p
-      · subst e
-        change LeanHeap.ofList _ x = some o' at h1
-        rw [show LeanHeap.ofList ((x, o) :: l) x = some o by simp [LeanHeap.ofList, List.lookup]] at h1
-        cases h1; exact ⟨hobj, hpad⟩
-      · change LeanHeap.ofList _ x = some o' at h1
-        rw [lookup_cons_ne e] at h1; exact nomatch h0.symm.trans h1)
-    hT
-
-theorem le_held {f g : Nat → Nat} (S : List Nat) (hS : ∀ q ∈ S, f q ≤ g q) (hout : ∀ q, q ∉ S → f q = 0) :
-    ∀ q, f q ≤ g q := fun q => by
-  by_cases h : q ∈ S
-  · exact hS q h
-  · rw [hout q h]; exact Nat.zero_le _
+  own_alloc W Ψ step hc hm (reads_cons hobj hpad) hT
 
 theorem e9 (W : List Nat) (Ψ : RetPolicy) :
     GcdOwnE A Ψ Q Q 0 hf gA W (.idle, c8) (fun _ => 0) (fun _ => 0) S8 S9 (.idle, c8) :=
@@ -1196,7 +695,7 @@ theorem e12 (W : List Nat) (Ψ : RetPolicy) :
       (.idle, c8) :=
   ⟨own_adopt W Ψ rfl step12_alloc
       (le_held [] (fun _ h => by cases h) fun _ _ => by rw [show qObj.2.refs = [] by decide]; rfl)
-      (held12 1) (objAt₀ (q := (0x1100, qObj)) (by decide)) (ZeroPadded.of_not_ctor fun _ _ h => by cases h),
+      (held12 1) (objAt₀ (q := (0x1100, qObj)) (by decide)) zp_sarray,
     priv_adopt W (by decide) step12_alloc rfl (objAt₀ (q := (0x1100, qObj)) (by decide))
       (by decide)⟩
 theorem e13 (W : List Nat) (Ψ : RetPolicy) :
@@ -1204,7 +703,7 @@ theorem e13 (W : List Nat) (Ψ : RetPolicy) :
       (.idle, c8) :=
   ⟨own_adopt W Ψ rfl step13_alloc
       (le_held [] (fun _ h => by cases h) fun _ _ => by rw [show rObj.2.refs = [] by decide]; rfl)
-      (held13 1) (objAt₀ (q := (0x1200, rObj)) (by decide)) (ZeroPadded.of_not_ctor fun _ _ h => by cases h),
+      (held13 1) (objAt₀ (q := (0x1200, rObj)) (by decide)) zp_sarray,
     priv_adopt W (by decide) step13_alloc rfl (objAt₀ (q := (0x1200, rObj)) (by decide))
       (by decide)⟩
 theorem e14 (W : List Nat) (Ψ : RetPolicy) :
@@ -1214,35 +713,9 @@ theorem e14 (W : List Nat) (Ψ : RetPolicy) :
       (le_held [0x1100, 0x1200] (by decide) fun q hq => by
         simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hq
         rw [resObj_refs]; exact List.count_eq_zero.2 (by simp [hq.1, hq.2]))
-      (held14 1) (objAt₀ (q := (0x1300, resObj)) (by decide)) pad_pair,
+      (held14 1) (objAt₀ (q := (0x1300, resObj)) (by decide)) zp_ctor,
     priv_adopt W (by decide) step14_alloc rfl (objAt₀ (q := (0x1300, resObj)) (by decide))
       (by decide)⟩
-
-/-! ## Frames of writes -/
-
-/-- An object below a write keeps its bytes. -/
-theorem bytes_below {H : LeanHeap} {rd rd' : ByteReader} {p n q : Nat} (hw : WritesOnly rd rd' p n)
-    (hq : ∀ o, H q = some o → q + o.extent ≤ p) :
-    ∀ o, H q = some o → ∀ x, q ≤ x → x < q + o.extent → rd' x = rd x :=
-  fun o ho x _ hx => hw x (.inl (by have := hq o ho; omega))
-
-/-- An encoding replaced by one agreeing outside a window, from a check
-over its bytes. -/
-theorem agree_of {xs ys : List UInt8} {off n : Nat} (hl : ys.length = xs.length)
-    (h : ∀ i < xs.length, (i < off ∨ off + n ≤ i) → ys[i]? = xs[i]?) :
-    ∀ i, (i < off ∨ off + n ≤ i) → ys[i]? = xs[i]? := by
-  intro i hi
-  by_cases hlt : i < xs.length
-  · exact h i hlt hi
-  · rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none (by omega)]
-
-/-- An address with an object in a list has one in its extension by
-another entry (the entry may shadow it: presence, not equality). -/
-theorem noNew {l : List (Nat × Obj)} {p x : Nat} {o o' : Obj}
-    (h0 : LeanHeap.ofList ((p, o) :: l) x = none) (h1 : LeanHeap.ofList l x = some o') : False := by
-  by_cases e : x = p
-  · subst e; simp [LeanHeap.ofList, List.lookup] at h0
-  · rw [lookup_cons_ne e] at h0; exact nomatch h0.symm.trans h1
 
 /-! ## 15. The result retired (`bindRes`, `retireRes`) -/
 
@@ -1280,34 +753,15 @@ theorem step15 (W : List Nat) :
       by decide, by decide, by decide, rfl, rfl,
       gcdVal_of (rc := 1) (cap := 9) rfl (by decide) (by decide),
       gcdVal_of (rc := 1) (cap := 9) rfl (by decide) (by decide), rfl⟩, rfl⟩,
-    rfl, rfl, step15_alloc, rawKept_of (by decide), rfl, rfl, 0x1300, 0x1100, 0x1200, resObj, rfl,
+    rfl, rfl, step15_alloc, gcdRawKept_of (by decide), rfl, rfl, 0x1300, 0x1100, 0x1200, resObj, rfl,
     rfl, rfl, rfl, rfl, (by decide : (0x1300, resObj.extent) ∈ [bs]),
-    keepsBut_of [t] (by decide) (fun b hb => by
+    gcdKeepsBut_of [t] (by decide) (fun b hb => by
       simp only [List.mem_singleton] at hb; subst hb
       exact keeps_of (single_ne (by decide)) (by decide) rfl (by decide) (by decide)
         fun _ _ _ _ _ => rfl),
     rfl⟩⟩
 
 /-! ## 16. The quotient freed -/
-
-def notSealed : ObjBody → Bool
-  | .sealed .. => false
-  | _ => true
-
-/-- **What a drop can free from a checked view is allocator-backed**:
-each object of the list in a block of its extent. -/
-theorem frees_gen {l : List (Nat × Obj)} {P B : List (Nat × Nat)} (hnd : (l.map (·.1)).Nodup)
-    (hp : ∀ p ∈ l, (p.1, p.2.extent) ∈ B ∧ p.1 < 2 ^ 48 ∧ notSealed p.2.2 = true) {H : LeanHeap}
-    {a : Nat} :
-    ∀ c, DropExhausts H a c → ∀ o, (AllocView.mk (.ofList l) P B).heap c = some o →
-      AllocBacked (AllocView.mk (.ofList l) P B) c o ∧ (c ≠ a → Packable c) ∧
-        ∀ size fs, o.2 ≠ .sealed .task size fs := by
-  intro c _ o ho
-  have hm : (c, o) ∈ l := (lookup_eq_some_iff hnd).1 ho
-  obtain ⟨hb, hpk, hs⟩ := hp _ hm
-  refine ⟨?_, fun _ => hpk, fun size fs he => by simp [he, notSealed] at hs⟩
-  unfold AllocBacked
-  split <;> first | exact ⟨_, hb⟩ | exact hb
 
 theorem lQR_nd : (lQR.map (·.1)).Nodup := by decide
 theorem lR_nd : (lR.map (·.1)).Nodup := by decide
@@ -1428,14 +882,14 @@ theorem step17 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (fun _ => 0) (fun _ => 0) S16 S17 .idle c16 c17 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .initSlot0, c16, rfl, rfl, rfl,
     rfl, rfl, step17_alloc,
-    keepsBut_of [t, 0x1200] (by decide) (fun b hb => by
+    gcdKeepsBut_of [t, 0x1200] (by decide) (fun b hb => by
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
       rcases hb with rfl | rfl
       · exact keeps_of rfl rfl rfl rfl rfl (bytes_below w17 fun o ho => by
           rw [show LeanHeap.ofList lR t = some tObj from rfl] at ho; cases ho; decide)
       · exact keeps_of rfl rfl rfl rfl rfl (bytes_below w17 fun o ho => by
           rw [show LeanHeap.ofList lR 0x1200 = some rObj from rfl] at ho; cases ho; decide)),
-    0x1300, 24, t, rfl, rfl, (by decide : bs ∈ [bs]), (by decide : bs ∈ [bs]), rawKept_of (by decide),
+    0x1300, 24, t, rfl, rfl, (by decide : bs ∈ [bs]), (by decide : bs ∈ [bs]), gcdRawKept_of (by decide),
     rfl, w17, by decide, rfl, rfl, rfl, rfl⟩⟩
 
 /-! ## 18. The new state `[t, rem]` adopted -/
@@ -1469,19 +923,14 @@ theorem own18 (W : List Nat) (Ψ : RetPolicy) :
       simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hq
       rw [heldL_out hq.1 (by simp [hq.2.1]), single_ne hq.2.2, refsTR_out hq.1 hq.2.1])
       ⟨by decide, by decide⟩)
-    (fun x o h0 h1 => by
-      by_cases e : x = 0x1300
-      · subst e
-        rw [show LeanHeap.ofList ((0x1300, pairTR) :: lR) 0x1300 = some pairTR from rfl] at h1
-        cases h1; exact ⟨objAt₂ (q := (0x1300, pairTR)) (by decide), pad_pair⟩
-      · rw [lookup_cons_ne e] at h1; exact nomatch h0.symm.trans h1)
+    (reads_cons (objAt₂ (q := (0x1300, pairTR)) (by decide)) zp_ctor)
     rfl
 
 theorem step18 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (fun q => pairTR.2.refs.count q) (single 0x1300) S17 S18 .idle c17 c18 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .readopt, c17, rfl, rfl, rfl,
-    rfl, rfl, rfl, rfl, rfl, 0x1300, 24, t, 0x1200, hP, rfl, rfl, rfl, rawKept_of (by decide),
-    keepsBut_of [] (by decide) (fun _ h => by cases h), ⟨step18_alloc, rfl, rfl⟩, rfl, by decide,
+    rfl, rfl, rfl, rfl, rfl, 0x1300, 24, t, 0x1200, hP, rfl, rfl, rfl, gcdRawKept_of (by decide),
+    gcdKeepsBut_of [] (by decide) (fun _ h => by cases h), ⟨step18_alloc, rfl, rfl⟩, rfl, by decide,
     rfl⟩⟩
 
 /-! ## 19. The result reserved -/
@@ -1531,9 +980,9 @@ theorem own20 (W : List Nat) (Ψ : RetPolicy) :
 theorem step20 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (single 0x1300) (fun q => pairTR.2.refs.count q) S19 S20 .idle c19 c20 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .retireFinal, c19, rfl, rfl, rfl,
-    rfl, rfl, step20_alloc, rawKept_of (by decide), rfl, rfl, 0x1300, t, 0x1200, pairTR, rfl, rfl,
+    rfl, rfl, step20_alloc, gcdRawKept_of (by decide), rfl, rfl, 0x1300, t, 0x1200, pairTR, rfl, rfl,
     rfl, rfl, rfl, (by decide : (0x1300, pairTR.extent) ∈ [bs]),
-    keepsBut_of [] (by decide) (fun _ h => by cases h), rfl⟩⟩
+    gcdKeepsBut_of [] (by decide) (fun _ h => by cases h), rfl⟩⟩
 
 /-! ## 21. Its slot 0 dropped -/
 
@@ -1588,7 +1037,7 @@ theorem step22 (W : List Nat) :
       rw [show c21.rawBlocks = [bs] from rfl, List.mem_singleton] at hb; subst hb
       exact ⟨by decide, by decide, tok_iff (by decide), fun _ _ _ => rfl⟩,
     0x1200, rObj, 9, bigNatBytes 0, rfl, rfl, rfl, rfl, (by decide : (0x1200, rObj.extent) ∈ [br, bs]),
-    keepsBut_of [t] (by decide) (fun b hb => by
+    gcdKeepsBut_of [t] (by decide) (fun b hb => by
       simp only [List.mem_singleton] at hb; subst hb
       exact keeps_of (single_ne (by decide)) (by decide) rfl (by decide) (by decide)
         fun _ _ _ _ _ => rfl),
@@ -1617,7 +1066,7 @@ theorem step23 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (fun _ => 0) (fun _ => 0) S22 S23 .idle c22 c23 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .linkZero, c22, rfl, rfl, rfl,
     rfl, rfl, step23_alloc,
-    keepsBut_of [t] (by decide) (fun b hb => by
+    gcdKeepsBut_of [t] (by decide) (fun b hb => by
       simp only [List.mem_singleton] at hb; subst hb
       exact keeps_of rfl rfl rfl rfl rfl (bytes_below w23 fun o ho => by
         rw [show LeanHeap.ofList lT t = some tObj from rfl] at ho; cases ho; decide)),
@@ -1646,7 +1095,7 @@ theorem step24 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (fun _ => 0) (fun _ => 0) S23 S24 .idle c23 c24 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .freeFinal, c23, rfl, rfl, rfl,
     rfl, rfl, step24_alloc, fun _ => rfl, fun _ => rfl, rfl,
-    keepsBut_of [t] (by decide) (fun b hb => by
+    gcdKeepsBut_of [t] (by decide) (fun b hb => by
       simp only [List.mem_singleton] at hb; subst hb; exact keeps_same rfl rfl),
     0x1300, 24, rfl,
     fun blk hb hx => by
@@ -1669,9 +1118,9 @@ theorem step25 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (fun _ => 0) (fun _ => 0) S24 S25 .idle c24 c25 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .freeZero, c24, rfl, rfl, rfl,
     rfl, rfl, step25_alloc, fun _ => rfl, fun _ => rfl, rfl,
-    keepsBut_of [t] (by decide) (fun b hb => by
+    gcdKeepsBut_of [t] (by decide) (fun b hb => by
       simp only [List.mem_singleton] at hb; subst hb; exact keeps_same rfl rfl),
-    rfl, 0x1200, 33, rfl, rawKept_of (by decide), rfl, rfl, rfl⟩⟩
+    rfl, 0x1200, 33, rfl, gcdRawKept_of (by decide), rfl, rfl, rfl⟩⟩
 
 /-! ## 1–3. The prefix: `GcdProv`'s steps at this word -/
 
@@ -1689,8 +1138,8 @@ theorem step3 (W : List Nat) :
     GcdStep A Q 0 hf gA W .idle (fun q => pairTT.2.refs.count q) (single 0x1000) (sN 2) s₃ .idle
       c2 c3 :=
   ⟨by unfold GcdRoles; decide, .inl ⟨[], .adoptState, c2, rfl, rfl, rfl, rfl, rfl, rfl,
-    rawKept_of (by decide), 0x1000, t, t, hP, rfl, rfl, by decide,
-    keepsBut_of [] (by decide) (fun _ h => by cases h), ⟨adopt_alloc, rfl, rfl⟩, rfl, rfl⟩⟩
+    gcdRawKept_of (by decide), 0x1000, t, t, hP, rfl, rfl, by decide,
+    gcdKeepsBut_of [] (by decide) (fun _ h => by cases h), ⟨adopt_alloc, rfl, rfl⟩, rfl, rfl⟩⟩
 
 /-- `GcdProv`'s state after the adoption is the trace's `S3`. -/
 theorem s3_eq : s₃ = S3 := by
@@ -1794,49 +1243,34 @@ def tr : List RunStep := trA ++ trB ++ trC
 
 theorem tr_length : tr.length = 25 := rfl
 
-/-- Nothing is ever pending: the spine's guards hold vacuously. -/
-theorem gC {s s₁ : RunState} (h : s.g.pend = []) :
-    ∀ a, 0 < s.g.pend.count (.staleCheck 0 a) →
-      s₁.g.pend.count (.staleCheck 0 a) < s.g.pend.count (.staleCheck 0 a) :=
-  fun a ha => by rw [h] at ha; exact absurd ha (Nat.lt_irrefl 0)
-
-theorem gW {s s₁ : RunState} {W : List Nat} (h : s.g.pend = []) :
-    (∃ w ∈ s.g.writers, w.dst ∈ W) → s₁.g.pend ≠ s.g.pend :=
-  fun ⟨w, hw, _⟩ => by simp [GState.writers, h] at hw
-
-theorem gS {s s₁ : RunState} {W : List Nat} (h : s.g.pend = []) :
-    (∃ w ∈ s.g.writers, w.dst ∈ W) → (∃ a, 0 < s.g.pend.count (.staleCheck 0 a)) →
-      s₁.g.writers ≠ s.g.writers :=
-  fun ⟨w, hw, _⟩ => by simp [GState.writers, h] at hw
-
 abbrev Own (Ψ : RetPolicy) := GcdOwnE A Ψ Q Q 0 hf gA
 abbrev Env := GcdEnvE 0
 
 theorem spineA (Ψ : RetPolicy) :
     GRunS.SeqOn A Ψ (PhaseR × GcdCursor) (Own Ψ) Env Q (fun _ => False) 0 hf [] (.idle, c0) s₀ trA
       (.idle, c3) :=
-  .own (e1 Ψ _) (gC rfl) (gW rfl) (gS rfl) <| .own (e2 Ψ _) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e3 Ψ _) (gC rfl) (gW rfl) (gS rfl) <| .done _ _ _
+  .own (e1 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e2 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e3 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .done _ _ _
 
 theorem spineB (Ψ : RetPolicy) (W : List Nat) :
     GRunS.SeqOn A Ψ (PhaseR × GcdCursor) (Own Ψ) Env Q (fun _ => False) 0 hf W (.idle, c3) S3 trB
       (.idle, c18) :=
-  .own (e4 Ψ _) (gC rfl) (gW rfl) (gS rfl) <| .own (e5 Ψ _) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e6 Ψ _) (gC rfl) (gW rfl) (gS rfl) <| .own (e7 Ψ _) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e8 Ψ _) (gC rfl) (gW rfl) (gS rfl) <| .own (e9 _ Ψ) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e10 _ Ψ) (gC rfl) (gW rfl) (gS rfl) <| .own (e11 _ Ψ) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e12 _ Ψ) (gC rfl) (gW rfl) (gS rfl) <| .own (e13 _ Ψ) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e14 _ Ψ) (gC rfl) (gW rfl) (gS rfl) <| .own (e15 Ψ _) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e16 Ψ _) (gC rfl) (gW rfl) (gS rfl) <| .own (e17 Ψ _) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e18 Ψ _) (gC rfl) (gW rfl) (gS rfl) <| .done _ _ _
+  .own (e4 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e5 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e6 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e7 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e8 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e9 _ Ψ) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e10 _ Ψ) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e11 _ Ψ) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e12 _ Ψ) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e13 _ Ψ) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e14 _ Ψ) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e15 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e16 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e17 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e18 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .done _ _ _
 
 theorem spineC (Ψ : RetPolicy) (W : List Nat) :
     GRunS.SeqOn A Ψ (PhaseR × GcdCursor) (Own Ψ) Env Q (fun _ => False) 0 hf W (.idle, c18) S18 trC
       (.idle, c25) :=
-  .own (e19 Ψ _) (gC rfl) (gW rfl) (gS rfl) <| .own (e20 Ψ _) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e21 Ψ _) (gC rfl) (gW rfl) (gS rfl) <| .own (e22 Ψ _) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e23 Ψ _) (gC rfl) (gW rfl) (gS rfl) <| .own (e24 Ψ _) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e25 Ψ _) (gC rfl) (gW rfl) (gS rfl) <| .done _ _ _
+  .own (e19 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e20 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e21 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e22 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e23 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e24 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e25 Ψ _) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .done _ _ _
 
 /-- The trace up to the readoption's cut. -/
 theorem spineAB (Ψ : RetPolicy) :

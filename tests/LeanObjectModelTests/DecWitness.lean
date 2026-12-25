@@ -58,6 +58,9 @@ namespace LeanObjectModelTests.DecWitness
 
 open LeanObjectModel LeanObjectModelTests LeanObjectModelTests.GlobalInv
 open LeanObjectModelTests.RelySteps (setRcBytes setRcBytes_at setRcBytes_writes)
+open LeanObjectModelTests.DecTraceKit (heldOf_cons_ne heldOf_cons_self AdoptReads wr keepsBut_of
+  retiredKept_of zp_array zp_string own_of' nochk_nil nochk_wr roles_none gChk gSlot gWnil heldL
+  heldL_a heldL_ne)
 
 private abbrev A : AddrProfile := .aarch64_va48
 
@@ -134,8 +137,6 @@ reference its writer parks (`w`). -/
 
 def heapOf (rc : Int) (l : List (Nat × Obj)) : LeanHeap := DecTraceKit.heapOf aObj rc l
 
-def heldL (n : Nat) (l : List (Nat × Obj)) : Nat → Nat := DecTraceKit.heldL n l
-
 def gs (rc : Int) (ha : Nat) (l : List (Nat × Obj)) (R B : List (Nat × Nat)) (pre : Nat)
     (pd : List PendingOp) : GState :=
   DecTraceKit.gs aObj rdOf rc ha l R B pre pd
@@ -144,8 +145,9 @@ def rs (rc : Int) (ha ma : Nat) (l : List (Nat × Obj)) (R B : List (Nat × Nat)
     (pd : List PendingOp) (w : Option Nat) : RunState :=
   DecTraceKit.rs aObj rdOf rc ha ma l R B pre pd w
 
-/-! The states are `tests/LeanObjectModelTests/DecTraceKit.lean`'s at `aObj` and `rdOf`, each the
-definition it was. -/
+/-! The states are `tests/LeanObjectModelTests/DecTraceKit.lean`'s decimal family at `aObj` and
+`rdOf` (its holdings `heldL`, which take neither, opened as they are), each the definition it
+was. -/
 
 example : heapOf = fun rc l => LeanHeap.ofList ((0x40, aObj rc) :: l) := rfl
 example : heldL = fun n l => heldOf ((0x40, n) :: l.map fun q => (q.1, 1)) := rfl
@@ -155,16 +157,6 @@ example : rs = fun rc ha ma l R B pre pd w =>
     (⟨gs rc ha l R B pre pd, fun q => if w = some q then 0 else heldL ma l q, (· ∈ R),
       fun _ => False⟩ : RunState) := rfl
 
-theorem heldOf_cons_ne {l : List (Nat × Nat)} {p q v : Nat} (h : q ≠ p) :
-    heldOf ((p, v) :: l) q = heldOf l q := by
-  apply DecTraceKit.heldOf_cons_ne <;> assumption
-
-theorem heldOf_cons_self {l : List (Nat × Nat)} {p v : Nat} : heldOf ((p, v) :: l) p = v := by
-  apply DecTraceKit.heldOf_cons_self <;> assumption
-
-theorem heldOf_not_mem {l : List (Nat × Nat)} {q : Nat} (h : q ∉ l.map (·.1)) : heldOf l q = 0 := by
-  apply DecTraceKit.heldOf_not_mem <;> assumption
-
 theorem heapOf_ne {rc : Int} {l : List (Nat × Obj)} {x : Nat} (h : x ≠ 0x40) :
     heapOf rc l x = l.lookup x := by
   apply DecTraceKit.heapOf_ne <;> assumption
@@ -172,16 +164,9 @@ theorem heapOf_ne {rc : Int} {l : List (Nat × Obj)} {x : Nat} (h : x ≠ 0x40) 
 theorem heapOf_a (rc : Int) (l : List (Nat × Obj)) : heapOf rc l 0x40 = some (aObj rc) := by
   apply DecTraceKit.heapOf_a <;> assumption
 
-theorem lookup_none {l : List (Nat × Obj)} {x : Nat} (h : x ∉ l.map (·.1)) : l.lookup x = none := by
-  apply DecTraceKit.lookup_none <;> assumption
-
 theorem heapOf_publish {rc : Int} {l : List (Nat × Obj)} {p : Nat} {o : Obj} (hp : p ≠ 0x40) :
     (fun x => if x = p then some o else heapOf rc l x) = heapOf rc ((p, o) :: l) := by
   apply DecTraceKit.heapOf_publish <;> assumption
-
-theorem heldL_adopt {n : Nat} {l : List (Nat × Obj)} {p : Nat} {o : Obj} (hp : p ≠ 0x40) (hl : p ∉ l.map (·.1))
-    (q : Nat) : heldL n ((p, o) :: l) q = heldL n l q + single p q - 0 := by
-  apply DecTraceKit.heldL_adopt <;> assumption
 
 /-! ## Adoptions -/
 
@@ -199,9 +184,7 @@ theorem heapOf_cons {rc : Int} {l : List (Nat × Obj)} {p : Nat} {o : Obj} (hp :
     heapOf rc ((p, o) :: l) x = if x = p then some o else heapOf rc l x := by
   apply DecTraceKit.heapOf_cons <;> assumption
 
-/-- What an adoption reads: the object encoded at once, or (the fill's
-destination) its size word ahead of it. -/
-def AdoptReads (rd : ByteReader) (p : Nat) (o : Obj) : Prop := DecTraceKit.AdoptReads rd p o
+/-! What an adoption reads, the kit's `AdoptReads`. -/
 
 example : AdoptReads = fun rd p o => (ObjAt A rd p o ∧ ZeroPadded rd p o ∨
     ∃ cap rd₀, o.2 = .array cap [] ∧ (∃ n ≤ cap, WordAt rd (p + Layout.offSize) n) ∧
@@ -243,23 +226,6 @@ theorem keepsA {c p : Nat → Nat} {rc : Int} {ha ma : Nat} {l l' : List (Nat ×
     (hc : c 0x40 = 0) (hp : p 0x40 = 0) (hw : w ≠ some 0x40) (hw' : w' ≠ some 0x40) :
     DecKeeps c p (rs rc ha ma l R B pre pd w) (rs rc ha ma l' R' B' pre' pd' w') 0x40 := by
   apply DecTraceKit.keepsA argW <;> assumption
-
-theorem keepsBut_of {c p : Nat → Nat} {s s' : RunState} {cur : DecCursor} {ex : List Nat}
-    (hl : ∀ b ∈ cur.liveAddrs, b ∈ ex) (hk : DecKeeps c p s s' 0x40) :
-    DecKeepsBut 0x40 cur ex c p s s' := by
-  apply DecTraceKit.keepsBut_of <;> assumption
-
-theorem retiredKept_of {s s' : RunState} {cur : DecCursor} (h : cur.pair = none) :
-    DecRetiredKept cur s s' := by
-  apply DecTraceKit.retiredKept_of <;> assumption
-
-theorem zp_array {rd : ByteReader} {p cap : Nat} {h : ObjHdr} {es : List Nat} :
-    ZeroPadded rd p (h, .array cap es) := by
-  apply DecTraceKit.zp_array <;> assumption
-
-theorem zp_string {rd : ByteReader} {p cap len : Nat} {h : ObjHdr} {d : List UInt8} :
-    ZeroPadded rd p (h, .string cap len d) := by
-  apply DecTraceKit.zp_string <;> assumption
 
 /-! ## The bytes of the call's objects -/
 
@@ -359,8 +325,7 @@ def b4 : List (Nat × Nat) := (0x700, Z.extent) :: b2
 def b5 : List (Nat × Nat) := (0x740, Z.extent) :: b4
 def b6 : List (Nat × Nat) := (0x800, S.extent) :: b5
 
-/-- The fill writers. -/
-def wr (dst n done : Nat) : List PendingOp := DecTraceKit.wr dst n done
+/-! The fill writers, the kit's `wr`. -/
 
 example : wr = fun dst n done => [PendingOp.writer (decFillW dst n done)] := rfl
 
@@ -374,20 +339,6 @@ theorem rdOf_rc_writes (pre : Nat) (rc rc' : Int) : WritesOnly (rdOf pre rc) (rd
   intro x hx
   have : ¬ (0x40 ≤ x ∧ x < 0x44) := by omega
   simp only [rdOf, setRcBytes, this, ite_false]
-
-theorem heldL_a {n : Nat} {l : List (Nat × Obj)} : heldL n l 0x40 = n := by
-  apply DecTraceKit.heldL_a <;> assumption
-
-theorem heldL_ne {n m : Nat} {l : List (Nat × Obj)} {q : Nat} (h : q ≠ 0x40) : heldL n l q = heldL m l q := by
-  apply DecTraceKit.heldL_ne <;> assumption
-
-theorem heldL_inc (n : Nat) (l : List (Nat × Obj)) :
-    heldL (n + 1) l = fun q => heldL n l q + single 0x40 q - (fun _ => 0) q := by
-  apply DecTraceKit.heldL_inc <;> assumption
-
-theorem heldL_dec (n : Nat) (l : List (Nat × Obj)) :
-    heldL n l = fun q => heldL (n + 1) l q + (fun _ => 0) q - single 0x40 q := by
-  apply DecTraceKit.heldL_dec <;> assumption
 
 theorem countApart {rc : Int} {l : List (Nat × Obj)} {R B : List (Nat × Nat)}
     (hl : ∀ q ∈ l, 0x44 ≤ q.1) (hR : ∀ q ∈ R, 0x44 ≤ q.1) (hB : ∀ q ∈ B, 0x44 ≤ q.1) :
@@ -468,12 +419,6 @@ theorem park_fill {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat
     {dst n d : Nat} (hcw : cw dst) (q : Nat) :
     (gs rc ha l R B pre (wr dst n d)).callPark cw q = if q = dst then 1 else 0 := by
   apply DecTraceKit.park_fill <;> assumption
-
-omit [DecidablePred cw] in
-theorem own_of' {dst : Nat} (hcw : ∀ d, cw d ↔ d = dst) {l l' : List PendingOp}
-    (h : ∀ op ∈ l ++ l', ∃ w, op = .writer w ∧ w.dst = dst) :
-    ∀ op, l'.count op ≠ l.count op → ∃ w, op = .writer w ∧ cw w.dst := by
-  apply DecTraceKit.own_of' <;> assumption
 
 theorem start_px {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat}
     {dst n : Nat} {hd : ObjHdr} (hdst : dst ≠ 0x40) (hH : l.lookup dst = some (hd, .array n []))
@@ -609,7 +554,7 @@ theorem store_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat
     OwnStepS A Ψ Q₀ Q tid cw hf (cSt d) (fun _ => 0) (rs rc ha 0 l r2 b2 k (wr 0x680 2 d) (some 0x680))
       (rs rc ha 0 l' r2 b2 k' (wr 0x680 2 (d + 1)) (some 0x680)) :=
   .writer hpx (own_of' hcw fun op hop => by
-      simp only [rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
+      simp only [rs, wr, DecTraceKit.rs, DecTraceKit.gs, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
         or_false] at hop
       rcases hop with rfl | rfl
       · exact ⟨_, rfl, rfl⟩
@@ -620,9 +565,9 @@ theorem store_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat
           GState.callPark cw (gs rc ha l r2 b2 k (wr 0x680 2 d)) q + 0
       rw [cSt_zero, park_fill ((hcw _).2 rfl), park_fill ((hcw _).2 rfl)]; omega)
     (fun w hw _ => by
-      simp [rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, GState.writers, PendingOp.writer?] at hw; subst hw; exact hQ)
+      simp [rs, wr, DecTraceKit.rs, DecTraceKit.gs, GState.writers, PendingOp.writer?] at hw; subst hw; exact hQ)
     (fun w _ hw _ hc _ => by
-      simp [rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr] at hw; subst hw; exact absurd hc (by simp [decFillW]))
+      simp [rs, wr, DecTraceKit.rs, DecTraceKit.gs] at hw; subst hw; exact absurd hc (by simp [decFillW]))
     (funext fun q => by
       show (if some 0x680 = some q then 0 else heldL 0 l' q) =
         (if some 0x680 = some q then 0 else heldL 0 l q) +
@@ -633,7 +578,7 @@ theorem store_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat
       rcases h with h | h
       · by_cases e : x = 0x680
         · subst e
-          exact .inr (.inr ⟨decFillW 0x680 2 d, by simp [rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, GState.writers, PendingOp.writer?],
+          exact .inr (.inr ⟨decFillW 0x680 2 d, by simp [rs, wr, DecTraceKit.rs, DecTraceKit.gs, GState.writers, PendingOp.writer?],
             (hcw _).2 rfl,
             .root (.inl (by simp [PendingOp.parked, decFillW, EdgeWriter.parked, IsScalar, box]))⟩)
         · exact absurd (by
@@ -662,12 +607,6 @@ theorem chk0 {rc : Int} {ha ma : Nat} {l : List (Nat × Obj)} {R B : List (Nat �
     {pd : List PendingOp} {w : Option Nat} (hpd : ∀ tid b, PendingOp.staleCheck tid b ∉ pd) (tid b : Nat) :
     (rs rc ha ma l R B pre pd w).g.pend.count (.staleCheck tid b) = 0 := by
   apply DecTraceKit.chk0 <;> assumption
-
-theorem nochk_nil (tid b : Nat) : PendingOp.staleCheck tid b ∉ ([] : List PendingOp) := by
-  apply DecTraceKit.nochk_nil <;> assumption
-
-theorem nochk_wr (dst n d tid b : Nat) : PendingOp.staleCheck tid b ∉ wr dst n d := by
-  apply DecTraceKit.nochk_wr <;> assumption
 
 /-- The empty array read size first: the fill's adoption and its start. -/
 def rdE : ByteReader := fun x => if 0x688 ≤ x ∧ x < 0x690 then readerOf [(0x680, E2)] x else rdP 0 x
@@ -700,10 +639,6 @@ theorem reads_E2 (rc : Int) : AdoptReads (rdOf 0 rc) 0x680 E2 :=
 theorem reads_Z {p : Nat} (hp : (p, Z) ∈ Ls) (pre : Nat) (rc : Int) (h2 : p + 24 ≤ 0x698 ∨ 0x6a8 ≤ p) :
     AdoptReads (rdOf pre rc) p Z :=
   .inl ⟨objAt_Z hp pre rc h2, zp_array⟩
-
-theorem roles_none (cur : DecCursor) (h : cur.pair = none) (h1 : (0x40 :: cur.addrs).Nodup)
-    (h2 : ∀ b ∈ 0x40 :: cur.addrs, ¬ IsScalar b) : DecRoles 0x40 cur := by
-  apply DecTraceKit.roles_none <;> assumption
 
 
 /-! ## The fills and the result -/
@@ -762,13 +697,13 @@ theorem e_fa2 :
       adopts (by decide) (by decide) (by decide) rfl rfl ⟨rfl, .inl rfl⟩, rfl, rfl, size_E2 rc⟩⟩
 
 theorem callW_U12 : (U1 rc ha).g.callW [] (U2 rc ha).g = [0x680] := by
-  simp [GState.callW, GState.writers, U1, U2, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, PendingOp.writer?, decFillW]
+  simp [GState.callW, GState.writers, U1, U2, rs, wr, DecTraceKit.rs, DecTraceKit.gs, PendingOp.writer?, decFillW]
 
 theorem callW_U23 : (U2 rc ha).g.callW [0x680] (U3 rc ha).g = [0x680] := by
-  simp [GState.callW, GState.writers, U2, U3, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, PendingOp.writer?, decFillW]
+  simp [GState.callW, GState.writers, U2, U3, rs, wr, DecTraceKit.rs, DecTraceKit.gs, PendingOp.writer?, decFillW]
 
 theorem callW_U34 : (U3 rc ha).g.callW [0x680] (U4 rc ha).g = [0x680] := by
-  simp [GState.callW, GState.writers, U3, U4, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, PendingOp.writer?, decFillW]
+  simp [GState.callW, GState.writers, U3, U4, rs, wr, DecTraceKit.rs, DecTraceKit.gs, PendingOp.writer?, decFillW]
 
 theorem callW_U45 : (U4 rc ha).g.callW [0x680] (U5 rc ha).g = [] := by
   simp [GState.callW, GState.writers, U4, U5, rs, DecTraceKit.rs, DecTraceKit.gs]
@@ -850,7 +785,7 @@ theorem e_fs0 (hQ : ∀ x, Q₀ x → x = 0x40) :
     (n := 0) (hd := Z.1) (by decide) rfl rfl (by rw [heldL_ne (m := 0) (by decide)]; decide)
     ⟨rdOf 2 rc, fun _ _ => rfl, objAt_Zf (by decide) (by decide)⟩ (size_Z (by decide) (by decide +kernel))
   ⟨.inl ⟨rfl, rfl, start_own (fun d => by
-        simp [GState.callW, GState.writers, U6, U7, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, PendingOp.writer?, decFillW])
+        simp [GState.callW, GState.writers, U6, U7, rs, wr, DecTraceKit.rs, DecTraceKit.gs, PendingOp.writer?, decFillW])
       (by decide) (fun h => absurd (hQ _ h) (by decide)) rfl rfl (by decide) hpx⟩,
     roles_none _ rfl (by decide) (by decide),
     .inl ⟨.fillStart, rfl, rfl, rfl, rfl, rfl, rfl, retiredKept_of rfl, 0x700, 0, rfl, rfl, by decide,
@@ -888,7 +823,7 @@ theorem e_fs0' (hQ : ∀ x, Q₀ x → x = 0x40) :
     (n := 0) (hd := Z.1) (by decide) rfl rfl (by rw [heldL_ne (m := 0) (by decide)]; decide)
     ⟨rdOf 2 rc, fun _ _ => rfl, objAt_Zf (by decide) (by decide)⟩ (size_Z (by decide) (by decide +kernel))
   ⟨.inl ⟨rfl, rfl, start_own (fun d => by
-        simp [GState.callW, GState.writers, U9, U10, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, PendingOp.writer?, decFillW])
+        simp [GState.callW, GState.writers, U9, U10, rs, wr, DecTraceKit.rs, DecTraceKit.gs, PendingOp.writer?, decFillW])
       (by decide) (fun h => absurd (hQ _ h) (by decide)) rfl rfl (by decide) hpx⟩,
     roles_none _ rfl (by decide) (by decide),
     .inl ⟨.fillStart, rfl, rfl, rfl, rfl, rfl, rfl, retiredKept_of rfl, 0x740, 0, rfl, rfl, by decide,
@@ -941,24 +876,10 @@ theorem e_res :
 end TailEdges
 
 
-/-! ## The spine's guards -/
+/-! ## The fills' run
 
-theorem gChk {s s₁ : RunState} {tid : Nat} (h : ∀ b, PendingOp.staleCheck tid b ∉ s.g.pend) :
-    ∀ a, 0 < s.g.pend.count (.staleCheck tid a) →
-      s₁.g.pend.count (.staleCheck tid a) < s.g.pend.count (.staleCheck tid a) := by
-  apply DecTraceKit.gChk <;> assumption
-
-theorem gSlot {s s₁ : RunState} {tid : Nat} {W : List Nat}
-    (h : ∀ b, PendingOp.staleCheck tid b ∉ s.g.pend) :
-    (∃ w ∈ s.g.writers, w.dst ∈ W) → (∃ a, 0 < s.g.pend.count (.staleCheck tid a)) →
-      s₁.g.writers ≠ s.g.writers := by
-  apply DecTraceKit.gSlot <;> assumption
-
-theorem gWnil {s s₁ : RunState} {W : List Nat} (h : s.g.pend = []) :
-    (∃ w ∈ s.g.writers, w.dst ∈ W) → s₁.g.pend ≠ s.g.pend := by
-  apply DecTraceKit.gWnil <;> assumption
-
-/-! ## The fills' run -/
+The stale-check and empty-pending guards are the kit's; the store and
+finish edges' changes to the pending writers are checked here. -/
 
 theorem tail {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} (rc : Int) (ha : Nat)
     (hQ : ∀ x, Q₀ x → x = 0x40) :
@@ -967,19 +888,19 @@ theorem tail {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat → 
   refine .own e_fa2 (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   refine .own (e_fs2 hQ) (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   refine .own (e_st₀ hQ) (gChk fun b => nochk_wr _ _ _ tid b)
-    (fun _ => by simp [U2, U3, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, decFillW]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
+    (fun _ => by simp [U2, U3, rs, wr, DecTraceKit.rs, DecTraceKit.gs, decFillW]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
   refine .own (e_st₁ hQ) (gChk fun b => nochk_wr _ _ _ tid b)
-    (fun _ => by simp [U3, U4, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr, decFillW]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
+    (fun _ => by simp [U3, U4, rs, wr, DecTraceKit.rs, DecTraceKit.gs, decFillW]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
   refine .own e_fi2 (gChk fun b => nochk_wr _ _ _ tid b)
-    (fun _ => by simp [U4, U5, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
+    (fun _ => by simp [U4, U5, rs, wr, DecTraceKit.rs, DecTraceKit.gs]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
   refine .own e_fa0 (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   refine .own (e_fs0 hQ) (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   refine .own e_fi0 (gChk fun b => nochk_wr _ _ _ tid b)
-    (fun _ => by simp [U7, U8, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
+    (fun _ => by simp [U7, U8, rs, wr, DecTraceKit.rs, DecTraceKit.gs]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
   refine .own e_fa0' (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   refine .own (e_fs0' hQ) (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   refine .own e_fi0' (gChk fun b => nochk_wr _ _ _ tid b)
-    (fun _ => by simp [U10, U11, rs, wr, DecTraceKit.rs, DecTraceKit.gs, DecTraceKit.wr]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
+    (fun _ => by simp [U10, U11, rs, wr, DecTraceKit.rs, DecTraceKit.gs]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
   refine .own e_res (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   exact .done _ _ _
 
