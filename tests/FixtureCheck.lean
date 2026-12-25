@@ -320,9 +320,10 @@ constructor with the same bits, and not as the tagged word `box bits`. -/
 namespace Abi
 open LeanObjectModelDeriveTypes LeanObjectModelDeriveTypes.ScalarFx
 
-/-- The heap a scalar's `repr` is read in: scalars read none
-(`LeanRepr.HeapIndep`). -/
-def H0 : LeanHeap := LeanHeap.ofList []
+/-- The heap a scalar's `repr` is read in: the empty heap, at which
+kim-em/lean-c-ffi-proofs reads a scalar spec (scalars read none,
+`LeanRepr.HeapIndep`). -/
+def H0 : LeanHeap := LeanHeap.empty
 
 /-- The `AbiVal` of a record: its constructor, with bits that fit it. -/
 def abiVal (kind : String) (bits : Nat) : Option AbiVal :=

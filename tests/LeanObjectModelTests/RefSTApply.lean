@@ -97,6 +97,28 @@ theorem nest (E : RuntimeEnv A) :
   rw [← hV, ← hb] at hp
   exact hp.nest (fun _ h => h) (fun q => by rw [← entry_eq]; exact Nat.le_refl _)
 
+/-- The caller of test 10, holding more: besides the argument `0x80`, a
+reference to `0x300` and a raw block of its own at `0x2000`. -/
+def csR : CallState := ⟨V₀, readerOf lS, fun q => argRefs [0x80] q + single 0x300 q, [(0x2000, 16)], []⟩
+
+/-- **The callee's events from a caller holding more** (test 10,
+`CallEvent.lift`): the nested run of `nest`, from `csR`. Each of the
+callee's states seen from the caller (`CallState.lift`, inside
+`CallEvent.lift`) has the caller's reference to `0x300` and its raw block
+alongside the callee's own, and the run ends with both. -/
+theorem nest_rest (E : RuntimeEnv A) :
+    IRun E G csR (io.events.map (CallEvent.lift (fun q => csR.held q - argRefs [0x80] q) csR.raw csR.resv))
+        ⟨t.view, t.bytes, fun q => csR.held q - argRefs [0x80] q + resultRefs 1 q, csR.raw, csR.resv⟩ ∧
+      ∀ e ∈ io.events.map (CallEvent.lift (fun q => csR.held q - argRefs [0x80] q) csR.raw csR.resv),
+        ∃ k x t', e = .refSwap k x t' ∧ 1 ≤ t'.held 0x300 ∧ (0x2000, 16) ∈ t'.raw := by
+  refine ⟨((post E).nest (s := csR) (fun _ h => h) fun q => Nat.le_add_right _ _).1, ?_⟩
+  intro e he
+  simp only [List.map_cons, List.map_nil, List.mem_singleton] at he
+  subst he
+  refine ⟨_, _, _, rfl, ?_, ?_⟩
+  · simp only [CallState.lift, csR, single, argRefs]; decide
+  · simp [CallState.lift, csR]
+
 /-! ### The footprint premise of `keeps_repr_cut` is needed (test 11) -/
 
 /-- A value held in a ref's slot. -/

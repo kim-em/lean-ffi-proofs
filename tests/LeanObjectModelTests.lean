@@ -11,6 +11,7 @@ import LeanObjectModelTests.SpillServe
 import LeanObjectModelTests.RCModel
 import LeanObjectModelTests.RCChecks
 import LeanObjectModelTests.RCAgree
+import LeanObjectModelTests.TrustSpecs
 import LeanObjectModelTests.DeriveTypes
 import LeanObjectModelTests.Derive
 import LeanObjectModelTests.DeriveModule

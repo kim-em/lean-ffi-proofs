@@ -124,12 +124,47 @@ The main entry points:
 
 [docs/TRUST.md](docs/TRUST.md) lists the definitions a user of these statements trusts.
 
-[lean-c-ffi-proofs](https://github.com/kim-em/lean-c-ffi-proofs) requires this package from
-`c/` and `bridge/`. Today its `LeanCImplements` (`bridge/LffiBridge/Statement.lean`) imports
-`LeanObjectModel.Repr`, uses the scalar instances and reads specs at `LeanHeap.empty`. Its later
-milestones are to build the `lean.h` specification library on `ValueAt` and the runtime contracts
-here. That is planned, not yet on its main. `asm_extern` requires it in its
-`lakefile.lean` and imports `LeanObjectModel` (see below).
+### What the consumers use
+
+As of asm_extern's main at af9b63b (requiring this package at a0d0ca0) and lean-c-ffi-proofs's
+main at 64c9ecf (requiring it at 6c9b322). Neither consumes a runtime contract: nothing of
+`Runtime.lean`, `BigNum.lean`, `Closure.lean`, the drops, the copies, `GlobalInv` or the
+interference statement. Each uses representations and reads only.
+
+- **lean-c-ffi-proofs** requires the package from `c/` and `bridge/`; only
+  `bridge/LffiBridge/Statement.lean` imports it (`LeanObjectModel.Repr`). Its `LeanCImplements`
+  uses:
+  - `LeanRepr`, its `repr` and `Dom`, at the scalar instances of `UInt8`, `UInt16`, `UInt32`,
+    `UInt64`, `USize`, `Bool` and `Float`;
+  - `AbiVal`, all seven constructors and their injectivity;
+  - `LeanHeap.empty`, the heap it reads every spec at, justified by `LeanRepr.HeapIndep`.
+
+  It defines `LeanObjectModel.AbiVal.toC` itself, the map to lean-verified-c-compiler's ABI values,
+  so this package must not add a declaration of that name. Its later milestones are to build the
+  `lean.h` specification library on `ValueAt` and the runtime contracts here. That is planned, not
+  yet on its main.
+- **asm_extern** requires the package in its `lakefile.lean`; one module imports it
+  (`AsmExtern/ABI/Object.lean`, `public import LeanObjectModel`). It uses:
+  - the address profile `AddrProfile.x86_64_4level`, `ByteReader`, `ObjAddrOK`, `WordAt`,
+    `BytesAt`, `WordsAt`, `leBytes`, `leBytes_length`, `wordBytes`, `wordBytes_length`,
+    `box_of_lt`, and the offsets `Layout.offSize`, `Layout.offLength`, `Layout.sarrayDataOff`,
+    `Layout.stringDataOff` and `Layout.arrayDataOff`;
+  - `EncodesView`, `LeanHeap`, `LeanRepr`, `LeanRepr.ViewUnique`, and `IsByteArray`,
+    `IsFloatArray`, `IsString` and `IsArray`, in its statements of object arguments;
+  - `ValueAt` (`p ⇝[A; mem] x`) with `ValueAt.mono` and `ValueAt.unique`, and the reads:
+    `byteArray_size`, `byteArray_bytes`, `byteArray_addr`, `byteArray_unique`;
+    `string_length`, `string_utf8ByteSize`, `string_toByteArray`, `string_addr`, `string_unique`;
+    `floatArray_size`, `floatArray_words`, `floatArray_addr`, `floatArray_unique`; `array_size`,
+    `array_words`, `array_addr`; `uint64_payload`, `uint64_addr`, `float_payload`, `float_addr`;
+    and their `ValueAt.InScope` `simp` forms;
+  - the converses `ValueAt.byteArray_ofView`, `string_ofView`, `floatArray_ofView`,
+    `arrayUInt64_ofView` and `arrayEmpty_ofView`, for its non-vacuity witnesses;
+  - `valueAt_uint8`, `valueAt_uint32`, and `viewUnique_uint8`, `viewUnique_uint32`,
+    `viewUnique_uint64`, `viewUnique_float`, `viewUnique_array`.
+
+  Its documentation also cites `Uniq.sole` (`Ownership.lean`) as the reason an exclusive argument
+  is not reachable from another thread; no proof of it uses the lemma. The section *Using this
+  package from `asm_extern`* below explains these reads.
 
 ## Checking
 
@@ -242,6 +277,32 @@ the script names any mutation that was wrongly accepted.
 The host C compiler (`$CC`, default `cc`) compiles the C. The script
 explains why it uses that compiler and not the toolchain's.
 
+### The closure fixtures
+
+`scripts/closures.sh` runs only the closure fixtures, the operation
+rules' third stage. It takes no arguments and builds `closurecheck`
+itself:
+
+```
+scripts/closures.sh
+```
+
+- It compiles `fixtures/Closures.lean` with the pinned `lean -c`.
+- `scripts/closures.py` instruments the emitted C: it includes
+  `fixtures/closures_shim.h` after `lean.h` and wraps every closure's
+  code to log its calls.
+- The script links the result with the driver `fixtures/closures.c` and
+  the toolchain's runtime, wrapping the allocator at link time
+  (`-Wl,--wrap`, so a GNU-compatible linker).
+- It runs the driver, and `closurecheck` checks every logged call
+  against the operation rules.
+- A self-test requires the checker to reject each corrupted trace, and
+  the symbol check to name each inserted reach.
+
+The script's header lists the claims it checks, what accepts each, and
+the mutants each must kill. The C is compiled with the host C compiler
+(`$CC`, default `cc`), as `scripts/fixtures.sh` compiles its fixtures.
+
 ### The layout check
 
 `scripts/layout-check.sh` checks every constant of `LeanObjectModel.Layout`,
@@ -258,11 +319,13 @@ time and requires the check to fail.
 
 ### The runtime source audit
 
-`LeanObjectModel/DecGrammar.lean` and `LeanObjectModel/GcdGrammar.lean` are
-trusted readings of the runtime's decimal printing and `lean_nat_gcd`, and
-the target-platform row of `docs/TRUST.md` the premise that the model's
-target is little-endian LP64; each cites the Lean, C and C++ sources by line
-(the row located by its Definition cell, exactly one row of the
+Five trusted sources cite the runtime by line, each a grammar of the audit:
+`LeanObjectModel/DecGrammar.lean` (`dec.`) and `LeanObjectModel/GcdGrammar.lean` (`gcd.`), the
+trusted readings of the runtime's decimal printing and `lean_nat_gcd`;
+`LeanObjectModel/OwnDel.lean` (`del.`), the labelled steps of `lean_dec_ref_cold`'s deletion loop;
+and two rows of `docs/TRUST.md`, the target-platform row (`plat.`), the premise that the model's
+target is little-endian LP64, and the `m_rc` premise row (`rc.`), the premise on `lean.h`'s inline
+count accesses (each row located by its Definition cell, exactly one row of the
 trusted-definitions table).
 `scripts/runtime_audit.py` reads each pinned row's range from the commit
 pinned in `scripts/runtime_audit.pins`, with `git show COMMIT:PATH`, and
@@ -270,7 +333,7 @@ requires the range's text to match the row's digest; only pinned rows are
 hashed, and a citation is covered by the digest of the pinned range it lies
 in (`Div.lean:380` by the row for `344-383`). It also requires each pinned range of
 the Lean sources and `lean.h` to equal the installed toolchain's copy of it, every citation to lie in a pinned range of its own
-grammar's sites (the script's `GRAMMARS`, by site prefix: `dec.`, `plat.`, `gcd.`) in the one
+grammar's sites (the script's `GRAMMARS`, by site prefix: `dec.`, `plat.`, `gcd.`, `del.`, `rc.`) in the one
 file its name stands for (a bare name the script's `CANON`, a path suffix such
 as `Big/Div.lean` or `ByteArray/Basic.c` the one canonical path ending in it, `PATHS`), every
 `.lean:`, `.c:`, `.cpp:` or `.h:` followed by a digit (or by a space and a
@@ -291,7 +354,19 @@ LOM_LEAN4_SRC=$PWD/lean4 scripts/check.sh
 
 Without `LOM_LEAN4_SRC` the audit fails. `LOM_AUDIT_OPTOUT=1` skips it, and
 `scripts/check.sh` then says so on its last line. Such a run is not evidence
-for a change to the pins, to the grammar or to the target-platform row.
+for a change to the pins, to a grammar (`DecGrammar.lean`, `GcdGrammar.lean`, `OwnDel.lean`) or to
+the target-platform or `m_rc` premise row.
+
+To run the audit alone, with its self-test:
+
+```
+LOM_LEAN4_SRC=$PWD/lean4 python3 -I scripts/runtime_audit.py .
+LOM_LEAN4_SRC=$PWD/lean4 python3 -I scripts/runtime_audit.py --self-test .
+```
+
+It reads no build: it needs `git`, the checkout `LOM_LEAN4_SRC` names, and the toolchain's `lean`
+on `PATH` (for `lean --print-prefix`, whose sources and `lean.h` the `toolchain-lean` rows are
+compared with).
 
 ## Using this package from `asm_extern`
 
