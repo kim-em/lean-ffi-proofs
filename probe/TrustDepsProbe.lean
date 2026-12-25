@@ -66,9 +66,9 @@ def OddM : Nat → Bool
   | n + 1 => EvenM n
 end
 
+mutual
 /-- A mutual block of a `Decidable` instance and an ordinary definition:
 the definition uses the instance, the instance's type uses neither. -/
-mutual
 def DecMut : (n : Nat) → Decidable (n = n)
   | 0 => isTrue rfl
   | n + 1 => if HelpMut n then isTrue rfl else isTrue rfl
