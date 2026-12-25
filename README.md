@@ -140,7 +140,9 @@ Prerequisites, as on CI (`ubuntu-latest`):
 - Bash 4.4 or later (`mapfile -d`), and GNU `mktemp`, `sed`, `grep` and `sort` (`mktemp -p`, `sed '0,/re/'`, NUL-delimited
   lists). macOS's BSD tools do not work;
 - a writable `/var/tmp` that allows running the fixture binaries built there;
-- for the fixtures, a 64-bit little-endian System V host (x86-64 or AArch64 Linux), a host C
+- for the fixtures, a 64-bit little-endian System V host (x86-64 or AArch64 Linux; the
+  scalar calling convention the ABI fixtures check is claimed for x86-64 only, the `AbiVal`
+  row in `docs/TRUST.md`), a host C
   compiler with GNU C17 (`$CC`, default `cc`), and a linker that accepts GNU `--wrap` (the
   toolchain's `leanc` passes it). A macOS host does not qualify;
 - for `scripts/check.sh`, also Python 3.11 or later (`scripts/no-dependencies.py` reads

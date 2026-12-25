@@ -4926,7 +4926,8 @@ and its exit are on main.
 
 - PLATFORM-64 (closed): the model's dependence on the 64-bit target is
   one trusted premise, the target-platform row of `docs/TRUST.md`
-  (little-endian LP64, x86-64 or AArch64), with its runtime citations
+  (little-endian LP64; x86-64 or AArch64 for its layout facts, the
+  scalar calling convention x86-64 System V's, the `AbiVal` row's), with its runtime citations
   pinned and audited by `scripts/runtime_audit.py` (the `plat.` sites),
   8-byte pointers asserted in `fixtures/layout.c` (with a self-test that
   4 fails), and `System.Platform.numBits = 64` a runtime fixture (with a
