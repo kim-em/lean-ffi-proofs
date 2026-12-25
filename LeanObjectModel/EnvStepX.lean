@@ -294,8 +294,9 @@ inductive PendStepX (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GSta
       s'.pend = s.pend.map (fun op => if op = .refGet x w .open l then .refGet x w .incd l else op) →
       PendStepX A (fun _ => 0) (fun q => if q = w ∧ ¬ IsScalar w then 1 else 0) s s'
   -- `getCheck`'s band (`LEAN_RC_STUCK_ST < rc < 0`) is wider than the runtime's
-  -- test (`lean_is_unstuck_mt`, `LEAN_RC_STICKY < rc`, lean.h:686-688, 733) on
-  -- purpose: the test's relaxed load may read an older, unfrozen value while
+  -- test (`lean_is_unstuck_mt`, `LEAN_RC_STICKY < rc < 0` for the signed count,
+  -- lean.h:686-688, 733) on purpose: the test's load, modelled as relaxed (the
+  -- `m_rc` premise, docs/TRUST.md), may read an older, unfrozen value while
   -- the state's count is already frozen (`GetSplit.checkFrozen`,
   -- `check_old_fails`). Do not narrow it to the state's count. `getCommit`'s
   -- guard follows from `Headroom` at a checked window

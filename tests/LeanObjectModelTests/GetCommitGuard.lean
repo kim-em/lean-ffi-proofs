@@ -24,12 +24,15 @@ references a real run would hold near the frozen band, as `GetSplit`'s
   invariant, the records and `Headroom` (`inv_p`, `pendWF_p`,
   `headroom_p`), so the lemma gives the guard (`guard_p`), and the commit
   is a step (`commit_p`).
-- **Where the guard goes stale** (`Rn`, `LEAN_RC_STUCK_ST + 1`): the end
-  of a run in which, after the get's test passed at `LEAN_RC_STICKY + 1`,
+- **Where the guard goes stale** (`Rn`, `LEAN_RC_STUCK_ST + 1`): a
+  fixture for the end of a run in which, after the get's test passed at `LEAN_RC_STICKY + 1`,
   4095 other threads passed a maximal increment's test (`PendStep.begin`)
   before any add, then each landed (`PendStep.commit`), their entries
   spent: the count `4095 * LEAN_RC_INC_MAX` lower, the get's one entry
-  left. The global invariant and the records hold there (`inv_n`,
+  left. The fixture is not that run's replay: the run's 4095 checks would
+  leave `4095 * LEAN_RC_INC_MAX` more references held, which the fixture
+  folds into the synthetic correction `RR Rn`. The global invariant and the
+  records hold there (`inv_n`,
   `pendWF_n`, with the get's check taken at that count itself, which
   `getCheck` admits), the runtime's `fetch_sub` would still run, and no
   step takes the window to `incd` (`crowd_no_commit`). `Headroom` fails

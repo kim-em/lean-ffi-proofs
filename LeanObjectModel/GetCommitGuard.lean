@@ -17,22 +17,27 @@ test (lean.h:735-737). The model's commit asks one more thing of the count
 it lands on: `LEAN_RC_STUCK_ST < rc - 1`, so that the add leaves the count
 thread-shared (`MtMove`, `GlobalCount.commitInc_mt`).
 
-That guard is never binding under the headroom premise (`Headroom`,
-trusted, a premise on the workload): at every state where a get window is
-`checked`, its pending increment is one of the `incPending` entries the
-bound charges, so the count less that one increment stays at or above
-`LEAN_RC_STICKY` less `headroomIncs` maximal increments, which is above
-`LEAN_RC_STUCK_ST` (`GState.checkedGet_guard`). The well-formed pending
-record (`GState.PendingWF`) gives the entry and the window's shared word;
-the global count gives that the word is off the deletion list.
+That guard holds at every checked get window under the headroom premise
+(`Headroom`, trusted, a premise on the workload; `GState.checkedGet_guard`).
+The well-formed pending record (`GState.PendingWF`) gives the window's
+pending increment and a shared word, its count in
+`LEAN_RC_STUCK_ST < rc ≤ 0`; the global count gives that the word is off
+the deletion list. At a multi-threaded count (`rc < 0`) the pending
+increment is one of the `incPending` entries the bound charges, so the
+count less that one increment stays at or above `LEAN_RC_STICKY` less
+`headroomIncs` maximal increments, which is above `LEAN_RC_STUCK_ST`. At a
+persistent count (`0`) the bound charges nothing and the guard holds by
+arithmetic; `getCommit` still asks `rc < 0` there, so the lemma gives the
+guard, not that the commit applies.
 
 Without the premise the guard can go stale. `GState.Inv` alone admits a run
 in which, after the get's test passes at `LEAN_RC_STICKY + 1`, 4095 other
 threads each pass a maximal increment's test before any add lands, and then
 land; the count is then `LEAN_RC_STUCK_ST + 1` with the get's add still
 owed, and no `getCommit` takes it. Such a state breaks `Headroom`
-(`tests/LeanObjectModelTests/GetCommitGuard.lean`, `crowd`: the global
-invariant and the pending records hold there, and no `PendStepX` commits):
+(`tests/LeanObjectModelTests/GetCommitGuard.lean`, `crowd`: a fixture for
+that run's end, not a replay of it; the global invariant and the pending
+records hold there, and no `PendStepX` commits):
 4095 checks in flight on one count exceed the 4094 that lean.h's margin
 allows (lean.h:709-716). So the stale case lies exactly outside the
 premise. Whether runs keep `Headroom` (HEADROOM-INV) is the open
