@@ -4996,7 +4996,7 @@ and its exit are on main.
       (`bkg deepcopy`). Every copy is new, and the source's shape and
       sharing are kept.
     - Review: the task, thunk, closure, promise and error arms
-      (io.cpp:1734-1844).
+      (io.cpp:1718-1724, 1783-1845).
   - Max sharing:
     - Contract:
       - `lean_sharecommon_quick` (`bkg share`): its `visit_terminal`
@@ -5175,17 +5175,18 @@ and its exit are on main.
     copy is reachable by no other thread, but its objects are allocated
     and typed: a partial copy is installed in its parent's field (1848, a
     constructor's fields first set to `lean_box(0)`, 1748-1754) before its
-    own slots are written, and a copy shared in the graph is incremented
-    (`lean_inc`, 1734, 1825) when the copier may reach it only through
-    the copy. `Obj.KindKept` admits each such fill, but none is an
-    `OtherStepPK` step: `assumed` asks the object held directly
-    (`GlobalExclusive`), and `SlotWrite` has no placeholder-fill case; nor
-    is such an increment. Exit: those steps admitted (a fill or an
-    increment of an object reached only through the writer's unpublished
-    copy), in a variant, or a theorem that a run of them, unpublished
-    until it returns, lands as allocations of its finished copy
-    (`AllocStep`'s `init` and `adopt`), increments of its shared objects
-    and assumed fills of the objects the copier holds directly.
+    own slots are written. `Obj.KindKept` admits each such fill, but none
+    is an `OtherStepPK` step: `assumed` asks the object held directly
+    (`GlobalExclusive`), and `SlotWrite` has no placeholder-fill case. A
+    copy shared in the graph is incremented (`lean_inc`, 1734, 1825): a
+    modelled step (`EnvStepP.prim`, the copy reachable from the copier's
+    held root, `OtherAccessible`), from a state only those fills reach.
+    Exit: those fills admitted (a fill of an object reached only through
+    the writer's unpublished copy), in a variant, or a theorem that a run
+    of them, unpublished until it returns, lands as allocations of its
+    finished copy (`AllocStep`'s `init` and `adopt`), increments of its
+    shared objects and assumed fills of the objects the copier holds
+    directly.
 
 ## Available
 
