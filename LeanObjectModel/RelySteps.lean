@@ -8878,7 +8878,7 @@ the references it parked, one at a time, and the record going:
   `spendCheck` reads the count the state holds, as `relCheck` and
   `DelStep.scanCheck` do, so the split covers the cleanup's drop only
   for runs whose test reads the current count (RELAXRF-DROP, pending
-  Kim's ruling: a test reading a count above `LEAN_RC_STICKY_DROP` from
+  Kim's ruling: a test reading a negative count above `LEAN_RC_STICKY_DROP` from
   before a freeze its thread has not observed, the current count at or
   below it, fails where `spendCheck` rejects, and its add lands with no
   drop in flight). The abort is model bookkeeping, not a runtime step:
