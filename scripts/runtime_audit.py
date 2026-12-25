@@ -550,7 +550,8 @@ def check(root, src, toolchain_lines=toolchain_copy):
 def run(root):
     if os.environ.get('LOM_AUDIT_OPTOUT') == '1':
         print('runtime audit: OPTED OUT (LOM_AUDIT_OPTOUT=1): not evidence for a change '
-              'to the runtime pins, the decimal or gcd grammar or the target-platform row')
+              'to the runtime pins, the decimal or gcd grammar, the deletion steps or the target-platform or '
+              '`m_rc` premise row')
         return 0
     src = os.environ.get('LOM_LEAN4_SRC')
     if not src:
