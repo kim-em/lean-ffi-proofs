@@ -47,7 +47,8 @@ and the frozen counts it is `skip`; each is a merged step
 (`DelStepAt.toDelStep`). The converse at two of these pairs
 (`relabelConv`): the merged drops with no record open, at `2` and at
 `LEAN_RC_STICKY_DROP`, are `plainLive` and `skip` by
-`DelStepAt.of_scanLive`.
+`DelStepAt.of_scanLive`. The merged exhausting add at `-1` with the record
+open is `finalMT` by `DelStepAt.of_scanFinal_open` (`finalConv`).
 
 `wfM` and `wfS` show that readers encoding the fixtures exist, so no test
 here is vacuous.
@@ -384,6 +385,18 @@ queued, the record closed. -/
 theorem finalL : DelStepAt A (.finalMT 0 tid 0x400 3 0x100) (fun _ => 0) (m₈ rd) (m₉ rd) :=
   .finalMT (r := ⟨some (0x400, 3), [], some (tid, 0x100)⟩) (o := R (-1)) (ow := box (-1)) rfl rfl
     rfl rfl (by mdec) (scanR (wfR hV) (((hW₄ hV).1.objAt rfl).delScanRead 3)) rfl
+    (cwM ((hW₄ hV).countWordAt rfl) (by mdec)) rfl (by mdec) (by mdec)
+    (fun x => List.count_eq_zero.2 (by dsimp only [m₈]; simp [L₃, L₂])) (fun _ _ => ⟨nofun, nofun⟩)
+    ⟨16, by mdec⟩ (by unfold Packable; decide) rfl (wr_writes _ _ _) (wr_at _ _ _) rfl rfl rfl
+    rfl (highM hV) rfl
+
+/-- **The merged exhausting add with the record open is `finalMT`'s**
+(`DelStepAt.of_scanFinal_open`): `finalL`'s pair, from the merged step's
+premises at `-1`. -/
+theorem finalConv : DelStepAt A (.finalMT 0 tid 0x400 3 0x100) (fun _ => 0) (m₈ rd) (m₉ rd) :=
+  DelStepAt.of_scanFinal_open (r := ⟨some (0x400, 3), [], some (tid, 0x100)⟩) (o := R (-1))
+    (ow := box (-1)) rfl rfl rfl rfl (by mdec)
+    (scanR (wfR hV) (((hW₄ hV).1.objAt rfl).delScanRead 3)) rfl
     (cwM ((hW₄ hV).countWordAt rfl) (by mdec)) rfl (by mdec) (by mdec)
     (fun x => List.count_eq_zero.2 (by dsimp only [m₈]; simp [L₃, L₂])) (fun _ _ => ⟨nofun, nofun⟩)
     ⟨16, by mdec⟩ (by unfold Packable; decide) rfl (wr_writes _ _ _) (wr_at _ _ _) rfl rfl rfl

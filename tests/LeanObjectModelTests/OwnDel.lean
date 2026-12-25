@@ -28,9 +28,11 @@ with the current count (`DelObsAgree.of_current`).
   earlier run moves it back; and the edit at the call's run itself, the
   touch of index `0` at `del a 0`, is no `EnvE_RDAt` edge (`no_env_at_own`).
 - **No free of an external object** (`no_free_external`).
-- **The whole drop, split** (the last example): the merged pair `no_whole`
+- **The whole drop, split** (`whole_split`): the merged pair `no_whole`
   finds no label for is `check` at the call's thread then `commit`
   (`DelStepAt.of_scanLive_band`).
+- **The add with its record open** (`open_commit`): the merged drop after
+  the test is `commit` (`DelStepAt.of_scanLive_open`).
 - **Equal runs** (`u_erase0`, `u_erase1`, `w_erase0`, `w_erase2`): with two
   empty runs, the call's at `0`, another thread's erase is admitted only at
   `1`, though both erases leave the same list; with three, the call's at
@@ -242,7 +244,7 @@ example (rd : ByteReader) : ∃ i₁ i₂, (PhaseRD.del 0x400 0) = .del 0x400 i�
 (`DelStepAt.of_scanLive_band`): the merged pair `no_whole` finds no label
 for, from the start's state to the state after the add, is `check` at the
 call's thread, then `commit`. -/
-example (rd : ByteReader) (hV : V₀.WF A rd) :
+theorem whole_split (rd : ByteReader) (hV : V₀.WF A rd) :
     ∃ s₁, DelStepAt A (.check 0 tid 0x400 0 0x40 (-3)) (fun _ => 0) (t₁ rd).g s₁ ∧
       DelStepAt A (.commit 0 tid 0x400 0 0x40) (fun _ => 0) s₁ (t₂ rd).g :=
   ⟨_, DelStepAt.of_scanLive_band (r := ⟨some (0x400, 0), [], none⟩) (o := P) (ow := box (-3))
@@ -251,5 +253,16 @@ example (rd : ByteReader) (hV : V₀.WF A rd) :
     ⟨box (-3), rfl, rfl, LeanObjectModelTests.RelySteps.setRcBytes_writes rd (-2),
       LeanObjectModelTests.RelySteps.setRcBytes_at rd (-2)⟩
     rfl rfl (by simp [t₁, t₂, LeanObjectModelTests.RelySteps.box]) rfl rfl (by decide)⟩
+
+/-- **The add with its record open is `commit`'s**
+(`DelStepAt.of_scanLive_open`): the merged drop at `-3` from the state after
+the test, the record open, is the labelled `commit` (`commitAt`'s pair). -/
+theorem open_commit (rd : ByteReader) (hV : V₀.WF A rd) :
+    DelStepAt A (.commit 0 tid 0x400 0 0x40) (fun _ => 0) (t₁c rd).g (t₂ rd).g :=
+  DelStepAt.of_scanLive_open (r := ⟨some (0x400, 0), [], some (tid, 0x40)⟩) (o := P)
+    (ow := box (-3)) (rc' := -2) rfl rfl rfl rfl (by decide) rfl (hV.countWordAt rfl) (by decide)
+    ⟨box (-3), rfl, rfl, LeanObjectModelTests.RelySteps.setRcBytes_writes rd (-2),
+      LeanObjectModelTests.RelySteps.setRcBytes_at rd (-2)⟩
+    rfl rfl (by simp [t₁c, t₁, t₂, LeanObjectModelTests.RelySteps.box]) rfl rfl (by decide)
 
 end LeanObjectModelTests.OwnDel
