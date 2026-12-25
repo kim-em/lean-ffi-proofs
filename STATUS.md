@@ -5106,10 +5106,11 @@ and its exit are on main.
   (`Clauses`). The three comments that said a state of the global
   invariant has no pending task (RelySteps.lean, `EnvStep`'s, `SlotWrite`'s
   and `EnvStepP`'s docstrings) now say that it admits an abstract task
-  entry with a null slot, accounted by a `.stale t 0` entry, which no
-  laid-out view encodes as a pending runtime task (`BodyAt` asks a null
-  `m_imp`, which a spawned task's is not until completion), and that runs
-  with a pending task are out of scope.
+  entry with a null slot, accounted by a `.stale t 0` entry (`BodyAt`
+  asks a null `m_imp`, which a queued, waiting or running task's is not;
+  between `resolve_core`'s clearing of `m_imp` and its store of `m_value`,
+  object.cpp:959-961, both are null), and that runs with a pending task,
+  that window included, are out of scope.
   Open, each owned by HKEEP:
   - ASSUMED-KIND-UPDATE: an update's rewrite (`UpdateAct.rewrite`) asks
     the object well formed after it, not before, so of a malformed array
@@ -5126,11 +5127,16 @@ and its exit are on main.
     point at counted shared objects, the new edge balanced by the
     thread's holdings, not only at the region's or its dependencies'
     persistent ones; and an assumed step can produce holdings of an
-    existing persistent object with no heap change. Exit: the arm's new
-    objects' references restricted to persistent objects and produced
-    references to those its new objects hold, in a variant as
-    `OtherStepPK` is, or each freedom shown to be a runtime behaviour
-    (`compact.cpp`, `module.cpp`, `lean_dynlib_load`) and stated so.
+    existing persistent object with no heap change. The latter is a
+    runtime behaviour in one case: a region whose saved root is already in
+    a dependency copies no object, and its read returns a reference to
+    that root (compact.cpp:212-228, 428-436, 499-504, 615-618;
+    module.cpp:632-639). Exit: the arm's new objects' references
+    restricted to persistent objects, and its produced references to
+    those its new objects hold or the roots of the regions it reads, in a
+    variant as `OtherStepPK` is, or each freedom shown to be a runtime
+    behaviour (`compact.cpp`, `module.cpp`, `lean_dynlib_load`) and stated
+    so.
   - ASSUMED-BYTES: the arm's byte premise is the layout of what other
     references see and the pending blocks' bytes, not a write footprint:
     it may change an array's unused tail, scratch bytes, or the bytes of a
@@ -5140,9 +5146,12 @@ and its exit are on main.
   - ASSUMED-CONTENTS: contents beyond a capacity are `Obj.WF`'s, not the
     global invariant's, so the arm binds them only for objects other
     references see (through `LaidOff`); a string's UTF-8 validity
-    (`Utf8Length`) it binds for none, seen or not: neither `Obj.WF` nor
-    `BodyAt` checks it, so a visible string's payload may become `[0xFF]`
-    with its length 1. Exit: `Obj.WF` of every object the arm changes and
+    (`Utf8Length`) it binds for none: neither `Obj.WF` nor `BodyAt` checks
+    it. The arm changes only objects another thread holds exclusively
+    (`GlobalExclusive`), so not a string visible to the observing call
+    (`OtherStepP`'s `notHeld`), but a string private to the writer and laid
+    out for some other references (`GState.Sees`) may get the payload
+    `[0xFF]` with its length 1. Exit: `Obj.WF` of every object the arm changes and
     `Utf8Length` kept for every string it changes, in a variant, or a
     statement that no client reads them.
 

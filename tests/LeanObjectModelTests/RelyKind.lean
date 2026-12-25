@@ -30,8 +30,8 @@ RelyKind.lean), on one exclusive object another thread holds:
   `EnvStepP.kindKept_or_assumed_or_malformed` leaves: the rewrite is an
   update act (`retag_act`) not keeping the kind (`retag_not_kept`), from an
   object not well formed (`not_wf`).
-- `Clauses`: the other clauses, each rejecting a change the runtime does
-  not make in place and keeping one it makes.
+- `Clauses`: the other clauses, each in isolation where it can be: a
+  change the runtime does not make in place rejected, one it makes kept.
 -/
 
 namespace LeanObjectModelTests.RelyKind
@@ -328,16 +328,25 @@ example : ¬ Obj.KindKept (⟨1, 0, 1, Layout.tagScalarArray⟩, .sarray 2 [])
     (⟨1, 0, 2, Layout.tagScalarArray⟩, .sarray 2 []) := fun ⟨_, _, _, ho⟩ => by
   rcases ho with ho | ⟨-, ho | ⟨-, ho⟩⟩ <;> simp [Layout.linearMarkMask] at ho
 
-/-- A closure's arity changed: no. Its fixed arguments' values: yes. -/
+/-- A closure's arity, function or fixed-argument count changed: no. Its
+fixed arguments' values: yes. -/
 example : ¬ Obj.KindKept (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 3 [1])
     (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 4 [1]) := fun h => absurd h.1.2.1 (by decide)
+
+example : ¬ ObjBody.KindKept (.closure 0x1000 3 [1]) (.closure 0x2000 3 [1]) := fun h =>
+  absurd h.1 (by decide)
+
+example : ¬ ObjBody.KindKept (.closure 0x1000 3 [1]) (.closure 0x1000 3 [1, 5]) := fun h =>
+  absurd h.2.2 (by decide)
 
 example : Obj.KindKept (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 3 [1])
     (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 3 [5]) := ⟨⟨rfl, rfl, rfl⟩, rfl, .inl rfl, .inl rfl⟩
 
-/-- A constructor's field count changed: no. -/
-example : ¬ Obj.KindKept (⟨1, 24, 1, 0⟩, .ctor [1] (List.replicate 8 0))
-    (⟨1, 24, 2, 0⟩, .ctor [1, 3] []) := fun h => absurd h.1.1 (by decide)
+/-- A constructor's field count changed, its scalars kept: no. Its scalar
+size changed, its fields kept: no. -/
+example : ¬ ObjBody.KindKept (.ctor [1] []) (.ctor [1, 3] []) := fun h => absurd h.1 (by decide)
+
+example : ¬ ObjBody.KindKept (.ctor [1] [0]) (.ctor [1] [0, 0]) := fun h => absurd h.2 (by decide)
 
 /-- A constructor's tag beyond the constructor tags: no. -/
 example : ¬ Obj.KindKept C₀ (⟨1, 24, 0, 250⟩, .ctor [] (List.replicate 16 0)) := fun ⟨_, _, ht, _⟩ => by

@@ -160,8 +160,10 @@ runs with a pending task, by scope: its null `m_value` is an edge of a
 mandatory slot to address 0, where no object is, which the global
 invariant admits with a ledger entry `.stale t 0` accounting for it, so
 the invariant alone does not exclude an abstract task entry with a null
-slot (no laid-out view encodes it as a pending runtime task: `BodyAt`
-asks a null `m_imp`, which a spawned task's is not before it completes);
+slot (`BodyAt` asks a null `m_imp`, which a queued, waiting or running
+task's is not, though between `resolve_core`'s clearing of `m_imp` and
+its store of `m_value`, object.cpp:959-961, both are null: that window
+is out of scope with the run);
 `OtherStepPK`
 (RelyKind.lean) excludes another thread's turning an object into a task
 or rewriting a completed task's result. Its completion (`resolve_core`), by a worker that
@@ -5551,8 +5553,10 @@ thunks. Tasks have no slot write: a pending task's `m_value` is null,
 and a task's slot is a mandatory one (`ObjBody.refs` counts a 0 there as
 an edge to address 0, which `GlobalInv` admits with a ledger entry
 `.stale t 0` accounting for it, so it does not by itself exclude a
-task entry with a null slot, though `BodyAt`, asking a null `m_imp`,
-encodes no pending runtime task); a completed task's result is no slot write (an assumed
+task entry with a null slot; `BodyAt` asks a null `m_imp`, which a
+queued, waiting or running task's is not, and `resolve_core`'s window
+between its two stores, object.cpp:959-961, is out of scope); a completed
+task's result is no slot write (an assumed
 rewrite of it is excluded by `OtherStepPK`, RelyKind.lean);
 `resolve_core`, a pending task's completion, is no step of this model
 (`EnvStep`'s docstring).
@@ -9783,9 +9787,10 @@ scheduler's worker, which reaches the task through its queue without a
 reference (`lean_task_spawn`'s `keep_alive = false`). A pending task's
 null `m_value` is no slot write (`SlotWrite`); the global invariant
 does not exclude a task entry with a null slot (a ledger entry
-`.stale t 0` can account for it; `BodyAt`, asking a null `m_imp`, encodes
-no pending runtime task), and runs with a pending task are outside this
-by scope. Nor is the release of persistent storage while a call runs: a
+`.stale t 0` can account for it; `BodyAt` asks a null `m_imp`, which a
+queued, waiting or running task's is not), and runs with a pending task,
+`resolve_core`'s window between its two stores (object.cpp:959-961)
+included, are outside this by scope. Nor is the release of persistent storage while a call runs: a
 compacted region's free (`lean_compacted_region_free`, as
 `Environment.freeRegions` after an import) or a loaded module's
 `dlclose` removes persistent objects, which no step here does, so a run
