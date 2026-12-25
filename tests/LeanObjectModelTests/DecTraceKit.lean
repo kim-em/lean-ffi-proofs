@@ -589,6 +589,37 @@ theorem zp_ctor {rd : ByteReader} {x : Nat} {h : ObjHdr} {fs : List Nat} :
   simp only [Obj.extent, align8, Layout.ctorObjsOff, List.length_nil] at h1 h2
   omega
 
+/-! ### Lists, checked heap lists, byte windows and alignment -/
+
+/-- The holdings of an operand-free list of distinct references. -/
+theorem count_one {l : List Nat} {a : Nat} (hnd : l.Nodup) (h : a ∈ l) : l.count a = 1 := by
+  rw [hnd.count]; simp [h]
+
+/-- A sublist of a checked list, closed under its references, is checked. -/
+theorem HeapListOK.sub {l l' : List (Nat × Obj)} (h : HeapListOK A l) (hsub : ∀ x ∈ l', x ∈ l)
+    (hrefs : ∀ p ∈ l', ∀ r ∈ p.2.2.refs, (l'.lookup r).isSome) : HeapListOK A l' :=
+  ⟨fun p hp => h.1 p (hsub p hp), hrefs, fun p hp q hq => h.2.2 p (hsub p hp) q (hsub q hq)⟩
+
+/-- Two lists differing in one window agree outside it. -/
+theorem agree_mid {a x x' c : List UInt8} (ha : a.length = 8) (hx : x.length = 8) (hx' : x'.length = 8) :
+    ∀ i, (i < 8 ∨ 8 + 8 ≤ i) → (a ++ (x' ++ c))[i]? = (a ++ (x ++ c))[i]? := by
+  intro i hi
+  rcases hi with hi | hi
+  · rw [List.getElem?_append_left (by omega), List.getElem?_append_left (by omega)]
+  · rw [List.getElem?_append_right (by omega), List.getElem?_append_right (by omega),
+      List.getElem?_append_right (by omega), List.getElem?_append_right (by omega), hx, hx']
+
+/-- Two encodings differing in their header word agree past it. -/
+theorem agree_hdr {h h' : ObjHdr} {c : List UInt8} :
+    ∀ i, (i < 0 ∨ 0 + 8 ≤ i) → (hdrBytes h' ++ c)[i]? = (hdrBytes h ++ c)[i]? := by
+  intro i hi
+  have : 8 ≤ i := by omega
+  rw [List.getElem?_append_right (by rw [hdrBytes_length]; omega),
+    List.getElem?_append_right (by rw [hdrBytes_length]; omega), hdrBytes_length, hdrBytes_length]
+
+theorem align8_le (n : Nat) : align8 n ≤ n + 7 := by unfold align8; omega
+theorem align8_mod (n : Nat) : align8 n % 8 = 0 := by unfold align8; omega
+
 /-! ### Sequencing
 
 The guards a spine's own edges carry when no stale check of the call's

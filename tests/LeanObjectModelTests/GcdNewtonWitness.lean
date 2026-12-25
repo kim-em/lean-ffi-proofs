@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanObjectModel
 import LeanObjectModelTests.GlobalInv
 import LeanObjectModelTests.GcdWitness
+import LeanObjectModelTests.DecTraceKit
 
 /-!
 # A full-trace witness for the gcd call's Newton path (GCD-TRACE-NEWTON)
@@ -30,12 +31,13 @@ namespace LeanObjectModelTests.GcdNewtonWitness
 
 open LeanObjectModel
 open LeanObjectModelTests.GlobalInv (heldOf Check UnrefCheck globalCount_of_check)
-open LeanObjectModelTests.GcdWitness (gC gW gS readerOf_swap ViewCheck wf_of notSealed frees_gen
-  gsH rsH heldB heldB_head heldB_ne heldB_os heldB_out heldB_ext
-  heldB_inc heldB_dec heldB_swap rcBytes_img countWord0 rcUpdate0 inc_env0 dec_env0 objAt_img
-  noWE stQH stQ_zero own_allocH own_primH keeps_ofH rawKept_of keepsBut_of mineTok_raw
-  publish_ofList retire_ofList lookup_cons_ne pad_pair priv_allocG priv_adoptG apart_of)
-open LeanObjectModelTests.DecWitness (heldOf_cons_ne heldOf_cons_self heldOf_not_mem)
+open LeanObjectModelTests.GcdWitness (rawKept_of keepsBut_of priv_allocG priv_adoptG)
+open LeanObjectModelTests.DecTraceKit (heldOf_cons_ne heldOf_cons_self heldOf_not_mem
+  readerOf_swap ViewCheck wf_of notSealed frees_gen gsH rsH heldB heldB_head heldB_ne heldB_os
+  heldB_out heldB_ext heldB_inc heldB_dec heldB_swap rcBytes_img countWord0 rcUpdate0 inc_env0
+  dec_env0 objAt_img noWE stQH stQ_zero own_allocH own_primH keeps_ofH mineTok_raw publish_ofList
+  retire_ofList lookup_cons_ne lookup_self apart_of zp_ctor gWnil gChkNil gSlotNil count_one
+  HeapListOK.sub agree_mid agree_hdr align8_le align8_mod)
 
 private abbrev A : AddrProfile := .aarch64_va48
 
@@ -689,7 +691,7 @@ theorem own3 (W : List Nat) (Ψ : RetPolicy) :
       · subst e
         simp only [LeanHeap.ofList, List.lookup, beq_self_eq_true, Option.some.injEq] at h1
         subst h1
-        exact ⟨pair_objAt, pad_pair⟩
+        exact ⟨pair_objAt, zp_ctor⟩
       · rw [lookup_cons_ne e] at h1; rw [h1] at h0; cases h0)
     (stQ_ops (.inl rfl))
 
@@ -766,7 +768,7 @@ theorem step4 (f : GcdFin) (W : List Nat) :
 /-- The freed block's stale bytes dropped from the image: a write within
 the block, so a later allocation may reuse it. -/
 theorem w5 : WritesOnly (readerOf l₁) (readerOf l₀) pa 24 := fun x hx =>
-  (LeanObjectModelTests.GcdWitness.readerOf_snoc l₀ pa pairXY (by decide) x (by rw [pairXY_extent]; exact hx)).symm
+  (LeanObjectModelTests.DecTraceKit.readerOf_snoc l₀ pa pairXY (by decide) x (by rw [pairXY_extent]; exact hx)).symm
 
 theorem step5_alloc : AllocStep A (fun _ => 0) (fun _ => 0) S4.g S5.g :=
   .free (p := pa) (n := 24) (.inl (by decide)) (by decide) rfl w5 rfl rfl rfl rfl
@@ -847,9 +849,6 @@ either order); this layout misses only the first case and the order's
 padding, at most 7 bytes. -/
 def ScratchFits (A : AddrProfile) (cq cr : Nat) : Prop := rFix cq + (24 + cr) ≤ A.top
 
-theorem align8_ge (n : Nat) : n ≤ align8 n := by unfold align8; omega
-theorem align8_le (n : Nat) : align8 n ≤ n + 7 := by unfold align8; omega
-theorem align8_mod (n : Nat) : align8 n % 8 = 0 := by unfold align8; omega
 
 /-- **The fixed layout is a placement** whenever the quotient's capacity
 is at least `3080`, it fits, and the sizes are within `mallocMax`
@@ -1097,14 +1096,14 @@ def T18 (cq cr q r s : Nat) : RunState :=
 include hp
 
 theorem w13 : WritesOnly (readerOf l₀) (readerOf (imgQ (cq := cq) (q := q))) q (24 + cq) :=
-  qN_extent cq ▸ LeanObjectModelTests.GcdWitness.readerOf_snoc l₀ q (qN cq) (qN_wf hp.cap)
+  qN_extent cq ▸ LeanObjectModelTests.DecTraceKit.readerOf_snoc l₀ q (qN cq) (qN_wf hp.cap)
 omit hp in
 theorem w14 : WritesOnly (readerOf (imgQ (cq := cq) (q := q)))
     (readerOf (imgQR (cq := cq) (cr := cr) (q := q) (r := r))) r (24 + cr) :=
-  rN_extent cr ▸ LeanObjectModelTests.GcdWitness.readerOf_snoc _ r (rN cr) rN_wf
+  rN_extent cr ▸ LeanObjectModelTests.DecTraceKit.readerOf_snoc _ r (rN cr) rN_wf
 theorem w15 : WritesOnly (readerOf (imgQR (cq := cq) (cr := cr) (q := q) (r := r)))
     (readerOf (img0 (cq := cq) (cr := cr) (q := q) (r := r) (s := s))) s 24 :=
-  resN_extent q r ▸ LeanObjectModelTests.GcdWitness.readerOf_snoc _ s (resN q r) (resN_wf hp.lt.1 hp.lt.2)
+  resN_extent q r ▸ LeanObjectModelTests.DecTraceKit.readerOf_snoc _ s (resN q r) (resN_wf hp.lt.1 hp.lt.2)
 
 omit hp in
 theorem pack {p n : Nat} (h : ObjAddrOK A p n) (hn : 0 < n) : Packable p :=
@@ -1330,7 +1329,7 @@ theorem own18 (W : List Nat) (Ψ : RetPolicy) :
             simp only [List.mem_cons, List.not_mem_nil, or_false, not_or]; exact ⟨e1, e2⟩)]
           exact Nat.zero_le _)
     (held_pair ⟨h1, h2⟩ ⟨h3, h4⟩ ⟨h5, h6⟩ h7 h8 h9 (resN_refs hp))
-    (reads_new (objS hp) pad_pair)
+    (reads_new (objS hp) zp_ctor)
     (stQ_of (by rw [lookup_cons_ne (Ne.symm h3), lookup_cons_ne (Ne.symm h1)]; rfl)
       (by rw [lookup_cons_ne (Ne.symm h4), lookup_cons_ne (Ne.symm h2)]; rfl))
 
@@ -1393,17 +1392,6 @@ theorem cy_eq (f : GcdFin) : cy f 12 = c12 := by cases f <;> rfl
 theorem heapOps_gN : gN.heapOps = [xa, ya] := by
   simp [GcdArgs.heapOps, gN, not_small_x, not_small_y]
 
-/-- The holdings of an operand-free list of distinct references. -/
-theorem count_one {l : List Nat} {a : Nat} (hnd : l.Nodup) (h : a ∈ l) : l.count a = 1 := by
-  induction l with
-  | nil => cases h
-  | cons b l ih =>
-    rw [List.nodup_cons] at hnd
-    rw [List.count_cons]
-    by_cases e : a = b
-    · subst e; rw [List.count_eq_zero.2 hnd.1]; simp
-    · rw [ih hnd.2 ((List.mem_cons.1 h).resolve_left e)]; simp [Ne.symm e]
-
 theorem heldB_eval {m n : Nat} {os : List Nat} (hnd : os.Nodup)
     (z : Nat) : heldB [(ya, m), (xa, n)] os z = if z = ya then m else if z = xa then n else os.count z := by
   by_cases e1 : z = ya
@@ -1420,10 +1408,6 @@ distinctness. -/
 theorem roles_of {cur : GcdCursor} (h1 : ∀ b ∈ cur.addrs gN, b % 8 = 0) (h2 : cur.blocks.Nodup)
     (h3 : ∀ q ∈ cur.blocks, q ∉ cur.refs gN) : GcdRoles gN cur :=
   ⟨fun b hb => by unfold IsScalar; have := h1 b hb; omega, h2, h3⟩
-
-theorem lookup_self {l : List (Nat × Obj)} {p : Nat} {o : Obj} :
-    LeanHeap.ofList ((p, o) :: l) p = some o := by
-  simp [LeanHeap.ofList, List.lookup]
 
 /-- The operands, behind objects at other addresses. -/
 theorem look_pre (pre : List (Nat × Obj)) (h : ∀ x ∈ pre, x.1 ≠ ya ∧ x.1 ≠ xa) :
@@ -1550,7 +1534,7 @@ theorem own19 (W : List Nat) (Ψ : RetPolicy) :
       · subst e; rw [single_self, heldB_os (by simp [h5, h6]) List.mem_cons_self]; exact Nat.le_refl _
       · rw [single_ne e]; exact Nat.zero_le _)
     (held_unpair ⟨h1, h2⟩ ⟨h3, h4⟩ ⟨h5, h6⟩ h7 h8 h9 (resN_refs hp))
-    (fun _ _ h0 h1 => (LeanObjectModelTests.GcdWitness.noNew h0 h1).elim) (stQ_of hl.1 hl.2)
+    (fun _ _ h0 h1 => (LeanObjectModelTests.DecTraceKit.noNew h0 h1).elim) (stQ_of hl.1 hl.2)
 
 theorem step19 (W : List Nat) :
     GcdStep A Q 0 hf gN W .idle (single s) (fun z => (resN q r).2.refs.count z) (T18 cq cr q r s)
@@ -1650,12 +1634,6 @@ macro "roles_tac" : tactic => `(tactic| (refine roles_of ?_ ?_ ?_ <;>
   simp [GcdCursor.addrs, GcdCursor.liveAddrs, GcdCursor.rawBlocks, GcdCursor.blocks, GcdCursor.refs,
     GcdPair.liveAddrs, GcdPair.block, heapOps_gN, c12, c12r, c19, c20, c22, c23, c24, c25, c26, c28, c29,
     cw, GcdCursor.start] <;> omega))
-
-omit hp in
-/-- A sublist of a checked list, closed under its references, is checked. -/
-theorem HeapListOK.sub {l l' : List (Nat × Obj)} (h : HeapListOK A l) (hsub : ∀ x ∈ l', x ∈ l)
-    (hrefs : ∀ p ∈ l', ∀ r ∈ p.2.2.refs, (l'.lookup r).isSome) : HeapListOK A l' :=
-  ⟨fun p hp => h.1 p (hsub p hp), hrefs, fun p hp q hq => h.2.2 p (hsub p hp) q (hsub q hq)⟩
 
 set_option linter.unusedSimpArgs false in
 theorem nd19 : (((r, rN cr) :: (q, qN cq) :: l₀).map (·.1)).Nodup := by
@@ -1821,16 +1799,6 @@ theorem step20 (W : List Nat) :
       (by show (q, (qN cq).extent) ∈ br cr r :: bq cq q :: B₀; rw [qN_extent]; simp), drop20 hp⟩, rfl⟩⟩
 
 /-! ### 21. Slot 0 written with the divisor -/
-
-omit hp in
-/-- Two lists differing in one window agree outside it. -/
-theorem agree_mid {a x x' c : List UInt8} (ha : a.length = 8) (hx : x.length = 8) (hx' : x'.length = 8) :
-    ∀ i, (i < 8 ∨ 8 + 8 ≤ i) → (a ++ (x' ++ c))[i]? = (a ++ (x ++ c))[i]? := by
-  intro i hi
-  rcases hi with hi | hi
-  · rw [List.getElem?_append_left (by omega), List.getElem?_append_left (by omega)]
-  · rw [List.getElem?_append_right (by omega), List.getElem?_append_right (by omega),
-      List.getElem?_append_right (by omega), List.getElem?_append_right (by omega), hx, hx']
 
 omit hp in
 theorem enc_pair (a b : Nat) :
@@ -2002,7 +1970,7 @@ theorem own22 (W : List Nat) (Ψ : RetPolicy) :
   exact own_allocH W Ψ (step22_alloc hp) (refs22 hp (m := 0) (n := 0)) (held22 hp (m := 0) (n := 0))
     (fun x o h0 h1 => by
       by_cases e : x = s
-      · subst e; rw [lookup_self] at h1; cases h1; exact ⟨objYR hp, pad_pair⟩
+      · subst e; rw [lookup_self] at h1; cases h1; exact ⟨objYR hp, zp_ctor⟩
       · rw [lookup_cons_ne e] at h1; exact nomatch h0.symm.trans h1)
     (stQ_of hl.1 hl.2)
 
@@ -2087,7 +2055,7 @@ theorem own24 (W : List Nat) (Ψ : RetPolicy) :
       · subst e; rw [single_self, heldB_os (by simp [h5, h6]) List.mem_cons_self]; exact Nat.le_refl _
       · rw [single_ne e]; exact Nat.zero_le _)
     (held24 hp (m := 1) (n := 0))
-    (fun _ _ h0 h1 => (LeanObjectModelTests.GcdWitness.noNew h0 h1).elim) (stQ_of hl.1 hl.2)
+    (fun _ _ h0 h1 => (LeanObjectModelTests.DecTraceKit.noNew h0 h1).elim) (stQ_of hl.1 hl.2)
 
 theorem step24 (W : List Nat) :
     GcdStep A Q 0 hf gN W .idle (single s) (fun z => (pairYR r).2.refs.count z) (T22 cq cr q r s 1)
@@ -2183,7 +2151,7 @@ theorem own26 (W : List Nat) (Ψ : RetPolicy) :
       · subst e; rw [single_self, heldB_os (by simp [h3, h4]) List.mem_cons_self]; exact Nat.le_refl _
       · rw [single_ne e]; exact Nat.zero_le _)
     (held26 hp (m := 1) (n := 0))
-    (fun _ _ h0 h1 => (LeanObjectModelTests.GcdWitness.noNew h0 h1).elim) (stQ_of hl.1 hl.2)
+    (fun _ _ h0 h1 => (LeanObjectModelTests.DecTraceKit.noNew h0 h1).elim) (stQ_of hl.1 hl.2)
 
 set_option linter.unusedSimpArgs false in
 theorem step26 (W : List Nat) :
@@ -2227,15 +2195,6 @@ omit hp in
 theorem enc_sarr (rc : Int) (cap : Nat) :
     Obj.encode (hN rc, ObjBody.sarray cap []) = hdrBytes (hN rc) ++ (leBytes 8 0 ++ (leBytes 8 cap ++ [])) := by
   simp [Obj.encode]
-
-omit hp in
-/-- Two encodings differing in their header word agree past it. -/
-theorem agree_hdr {h h' : ObjHdr} {c : List UInt8} :
-    ∀ i, (i < 0 ∨ 0 + 8 ≤ i) → (hdrBytes h' ++ c)[i]? = (hdrBytes h ++ c)[i]? := by
-  intro i hi
-  have : 8 ≤ i := by omega
-  rw [List.getElem?_append_right (by rw [hdrBytes_length]; omega),
-    List.getElem?_append_right (by rw [hdrBytes_length]; omega), hdrBytes_length, hdrBytes_length]
 
 omit hp in
 theorem w27 : WritesOnly (readerOf (img2 cq cr q r s)) (readerOf (img3 cq cr q r s)) (r + 0) 8 := by
@@ -2559,16 +2518,16 @@ variable (Ψ : RetPolicy) (f : GcdFin)
 theorem spineA :
     GRunS.SeqOn A Ψ (PhaseR × GcdCursor) (Own Ψ) Env Q (fun _ => False) 0 hf [] (.idle, c0 f) s₀ trA
       (.idle, c3 f) :=
-  .own (e1 Ψ _ f) (gC rfl) (gW rfl) (gS rfl) <| .own (e2 Ψ _ f) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e3 Ψ _ f) (gC rfl) (gW rfl) (gS rfl) <| .done _ _ _
+  .own (e1 Ψ _ f) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e2 Ψ _ f) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e3 Ψ _ f) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .done _ _ _
 
 theorem spineB (W : List Nat) :
     GRunS.SeqOn A Ψ (PhaseR × GcdCursor) (Own Ψ) Env Q (fun _ => False) 0 hf W (.idle, c3 f) S3 trB
       (.idle, cd f 8) :=
-  .own (e4 Ψ _ f) (gC rfl) (gW rfl) (gS rfl) <| .own (e5 Ψ _ f) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (eInc Ψ _ f 5 1 (.inl rfl)) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (eInc Ψ _ f 6 2 (.inr (.inl rfl))) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (eInc Ψ _ f 7 3 (.inr (.inr rfl))) (gC rfl) (gW rfl) (gS rfl) <| .done _ _ _
+  .own (e4 Ψ _ f) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e5 Ψ _ f) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (eInc Ψ _ f 5 1 (.inl rfl)) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (eInc Ψ _ f 6 2 (.inr (.inl rfl))) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (eInc Ψ _ f 7 3 (.inr (.inr rfl))) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .done _ _ _
 
 variable {cq cr q r s : Nat} (hp : Place A cq cr q r s)
 include hp
@@ -2576,24 +2535,24 @@ include hp
 theorem spineC (hf' : f = .down ∨ f = .up) (W : List Nat) :
     GRunS.SeqOn A Ψ (PhaseR × GcdCursor) (Own Ψ) Env Q (fun _ => False) 0 hf W (.idle, cd f 8) (Sd 4 1)
       (trC f cq cr q r s) (.idle, c22 r s) :=
-  .own (eDec Ψ _ f 8 3 (.inl rfl)) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (eDec Ψ _ f 9 2 (.inr rfl)) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e11 Ψ _ f hf') (gC rfl) (gW rfl) (gS rfl) <| .own (e12 Ψ _ f hf') (gC (S11_pend f)) (gW (S11_pend f)) (gS (S11_pend f)) <|
-  .own (e13 Ψ _ f hp hf') (gC rfl) (gW rfl) (gS rfl) <| .own (e14 Ψ _ f hp hf') (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e15 Ψ _ f hp hf') (gC rfl) (gW rfl) (gS rfl) <| .own (e16 Ψ _ f hp hf') (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e17 Ψ _ f hp hf') (gC rfl) (gW rfl) (gS rfl) <| .own (e18 Ψ _ f hp hf') (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e19 Ψ _ hp) (gC rfl) (gW rfl) (gS rfl) <| .own (e20 Ψ _ hp) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e21 Ψ _ hp) (gC rfl) (gW rfl) (gS rfl) <| .own (e22 Ψ _ hp) (gC rfl) (gW rfl) (gS rfl) <|
+  .own (eDec Ψ _ f 8 3 (.inl rfl)) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (eDec Ψ _ f 9 2 (.inr rfl)) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e11 Ψ _ f hf') (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e12 Ψ _ f hf') (gChkNil (S11_pend f)) (gWnil (S11_pend f)) (gSlotNil (S11_pend f)) <|
+  .own (e13 Ψ _ f hp hf') (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e14 Ψ _ f hp hf') (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e15 Ψ _ f hp hf') (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e16 Ψ _ f hp hf') (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e17 Ψ _ f hp hf') (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e18 Ψ _ f hp hf') (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e19 Ψ _ hp) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e20 Ψ _ hp) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e21 Ψ _ hp) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e22 Ψ _ hp) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
   .done _ _ _
 
 omit f in
 theorem spineD (W : List Nat) :
     GRunS.SeqOn A Ψ (PhaseR × GcdCursor) (Own Ψ) Env Q (fun _ => False) 0 hf W (.idle, c22 r s)
       (T22 cq cr q r s 0) (trD cq cr q r s) (.idle, c29) :=
-  .own (e23 Ψ _ hp) (gC rfl) (gW rfl) (gS rfl) <| .own (e24 Ψ _ hp) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e25 Ψ _ hp) (gC rfl) (gW rfl) (gS rfl) <| .own (e26 Ψ _ hp) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e27 Ψ _ hp) (gC rfl) (gW rfl) (gS rfl) <| .own (e28 Ψ _ hp) (gC rfl) (gW rfl) (gS rfl) <|
-  .own (e29 Ψ _ hp) (gC rfl) (gW rfl) (gS rfl) <| .done _ _ _
+  .own (e23 Ψ _ hp) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e24 Ψ _ hp) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e25 Ψ _ hp) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e26 Ψ _ hp) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e27 Ψ _ hp) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .own (e28 Ψ _ hp) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <|
+  .own (e29 Ψ _ hp) (gChkNil rfl) (gWnil rfl) (gSlotNil rfl) <| .done _ _ _
 
 omit hp in
 theorem spineAB :
@@ -2640,10 +2599,10 @@ real run's allocations meet the analogous conditions at its own
 allocator's addresses, relative to its own operands (here the scratch
 objects are supplied by six private edges, not an allocator replay).
 `Place.exists` gives one admissible layout (`ScratchFits`, that layout's
-condition only). The
-profile is `aarch64_va48`, which `GcdWitness`'s helpers fix; `Place` is
-stated at any profile, and `Place.exists` holds at any profile under its
-capacity and `ScratchFits` premises. -/
+condition only). The profile is `aarch64_va48`, which the kit's helpers
+(`tests/LeanObjectModelTests/DecTraceKit.lean`) fix; `Place` is stated at
+any profile, and `Place.exists` holds at any profile under its capacity
+and `ScratchFits` premises. -/
 theorem trace {cq cr q r s : Nat} (hp : Place A cq cr q r s) (Ψ : RetPolicy) :
     GcdTraceOn A Ψ Q Q 0 hf gN ya s₀ (tr fin cq cr q r s) [fin] (word fin) :=
   ⟨entry₀, expands rfl label, some ya, spine Ψ fin hp label, ret fin⟩
