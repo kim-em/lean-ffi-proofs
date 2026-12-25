@@ -44,6 +44,7 @@ lean_object *lean_compacted_region_read(b_lean_obj_arg fname, b_lean_obj_arg dep
 lean_object *l_Lean_Name_mkStr1(lean_obj_arg s);
 /* Initializes the runtime and the `Lean` library the compactor is in. */
 void lean_initialize(void);
+lean_object *lean_fx_num_bits(lean_object *);
 lean_object *lean_fx_opt_str(lean_object *);
 lean_object *lean_fx_list_lit(lean_object *);
 lean_object *lean_fx_prod_lit(lean_object *);
@@ -468,6 +469,9 @@ int main(int argc, char **argv) {
     fixture("lean_bignat", lean_fx_bignat(lean_box(5)));
     fixture("lean_bigint", lean_fx_bigint(lean_box(5)));
     fixture("lean_bignat_list", lean_fx_bignat_list(lean_box(5)));
+
+    /* The initialized runtime's word size (the target-platform row). */
+    fixture("num_bits", lean_fx_num_bits(lean_box(0)));
 
     /* Lean's closed terms, emitted as static objects. */
     fixture("lean_opt_str", lean_fx_opt_str(lean_box(0)));

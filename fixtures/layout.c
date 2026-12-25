@@ -26,6 +26,11 @@ time.
    freestanding headers (include/clang), as it compiles lean.h for Lean. */
 int printf(const char *, ...);
 
+/* The target platform (docs/TRUST.md, the target-platform row): pointers are
+   8 bytes. scripts/layout-check.sh's self-test requires this assertion to
+   fail with 4 in place of 8. */
+_Static_assert(sizeof(void*) == 8, "lean-object-model requires 8-byte pointers (the target-platform row)");
+
 /* `a` and `b` are the same integer: equal, and of the same sign (so that a
    negative C value cannot equal a large unsigned Lean one). */
 #define SAME(a, b) (((a) < 0) == ((b) < 0) && (a) == (b))

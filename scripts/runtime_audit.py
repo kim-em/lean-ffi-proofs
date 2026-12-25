@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Lean FRO, LLC.
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
-"""The runtime source audit of the trusted grammars (`GRAMMARS`): the decimal split path's.
+"""The runtime source audit of the trusted sources (`GRAMMARS`): the decimal split path's grammar
+and the target-platform row of docs/TRUST.md.
 
 Usage: python3 -I scripts/runtime_audit.py [ROOT]
        python3 -I scripts/runtime_audit.py --self-test [ROOT]
 
 LeanObjectModel/DecGrammar.lean is a trusted reading of the runtime's
-decimal printing (docs/TRUST.md). A grammar's docstrings cite the runtime
+decimal printing (docs/TRUST.md), and the target-platform row of
+docs/TRUST.md the premise that the target is little-endian LP64 (the row
+read alone: `trust_row`). A grammar's docstrings cite the runtime
 source by `file:line` or `file:first-last`, the file by its name or a path
 suffix (`Big/Div.lean`): a citation with a directory names the one
 canonical file with that suffix (`PATHS`), a bare name its file in
@@ -32,7 +35,7 @@ closed:
 - an origin `toolchain-lean` row's lines equal the installed toolchain's
   copy (`lean --print-prefix`): its Lean sources and `lean.h`;
 - the grammars' prefixes are distinct, and each site belongs to one
-  grammar (its prefix, `dec.`); every `.lean:`, `.c:`, `.cpp:` or `.h:`
+  grammar (its prefix, `dec.` or `plat.`); every `.lean:`, `.c:`, `.cpp:` or `.h:`
   and a digit (or a space and a digit) in a grammar is in a citation the
   audit reads, its file the whole name before the `:`, its range ending
   with no other range syntax after it; every citation is a forward range and
@@ -52,9 +55,14 @@ import subprocess
 import sys
 import tempfile
 
-# Each grammar: its site prefix, its file, and its name in the summary.
+# Each grammar: its site prefix, its source, and its name in the summary. A
+# source is a file, or a pair (file, cell): the one row of docs/TRUST.md's
+# `## Trusted definitions` table whose Definition cell is `cell` (`trust_row`).
+TRUST = 'docs/TRUST.md'
+PLATFORM_CELL = 'the target platform (LP64)'
 GRAMMARS = (
     ('dec', 'LeanObjectModel/DecGrammar.lean', 'the decimal grammar'),
+    ('plat', (TRUST, PLATFORM_CELL), 'the target-platform row'),
 )
 GRAMMAR = GRAMMARS[0][1]
 PINS = 'scripts/runtime_audit.pins'
@@ -65,8 +73,12 @@ PATHS = {
     'src/Init/Data/Nat/BigRuntime.lean': 'toolchain-lean',
     'src/Init/Data/Nat/Big/Basic.lean': 'toolchain-lean',
     'src/Init/Data/Nat/Big/Div.lean': 'toolchain-lean',
+    'src/Init/Prelude.lean': 'toolchain-lean',
+    'src/Init/Data/SInt/Basic.lean': 'toolchain-lean',
+    'src/Lean/Compiler/LCNF/EmitC.lean': 'toolchain-lean',
     'src/include/lean/lean.h': 'toolchain-lean',
     'src/runtime/object.cpp': 'upstream-git',
+    'src/runtime/platform.cpp': 'upstream-git',
     'stage0/stdlib/Init/Data/Nat/BigRuntime.c': 'upstream-git',
     'stage0/stdlib/Init/Data/Nat/Big/Basic.c': 'upstream-git',
     'stage0/stdlib/Init/Data/Nat/Big/Div.c': 'upstream-git',
@@ -78,6 +90,9 @@ CANON = {
     'BigRuntime.lean': ('toolchain-lean', 'src/Init/Data/Nat/BigRuntime.lean'),
     'Basic.lean': ('toolchain-lean', 'src/Init/Data/Nat/Big/Basic.lean'),
     'Div.lean': ('toolchain-lean', 'src/Init/Data/Nat/Big/Div.lean'),
+    'Prelude.lean': ('toolchain-lean', 'src/Init/Prelude.lean'),
+    'EmitC.lean': ('toolchain-lean', 'src/Lean/Compiler/LCNF/EmitC.lean'),
+    'platform.cpp': ('upstream-git', 'src/runtime/platform.cpp'),
     'lean.h': ('toolchain-lean', 'src/include/lean/lean.h'),
     'object.cpp': ('upstream-git', 'src/runtime/object.cpp'),
     'BigRuntime.c': ('upstream-git', 'stage0/stdlib/Init/Data/Nat/BigRuntime.c'),
@@ -95,6 +110,100 @@ def resolve(name):
         return c[1] if c else None
     hits = [p for p in PATHS if p == name or p.endswith('/' + name)]
     return hits[0] if len(hits) == 1 else None
+
+
+def source_file(src):
+    """The file a grammar's source is read from."""
+    return src if isinstance(src, str) else src[0]
+
+
+def source_label(src):
+    return src if isinstance(src, str) else f'{src[0]} (the row `{src[1]}`)'
+
+
+
+
+TRUST_HEADING = '## Trusted definitions'
+TRUST_HEADER = '| Definition | File | What it claims | Evidence |'
+TRUST_SEP = re.compile(r'\|(?: *:?-{3,}:? *\|){4}')
+# A line before the heading that could open a block hiding what follows:
+# a code fence or HTML (three backticks or tildes, or a `<` and a letter,
+# `!`, `/` or `?`, first after any indentation, block quote or list
+# markers), or a `---` (on line 1, YAML front matter; elsewhere a rule or
+# a setext underline, refused alike).
+TRUST_OPENER = re.compile(r'^(?:---\s*$|[\s>*+\-\d.)]*(?:```|~~~|<[A-Za-z!/?]))')
+
+
+def trust_row(text, cell):
+    """The trusted-definitions table's row whose Definition cell is `cell`,
+    failing closed by structure rather than by emulating Markdown:
+    - anywhere in `text`, exactly one heading starting `Trusted
+      definitions` or `Trusted Definitions` (an ATX heading of any level,
+      indentation, quoting or closing `#`s, or a setext heading's title
+      over its `=` or `-` underline), and exactly one line holding `cell`
+      as a `|`-delimited cell;
+    - the heading exactly `TRUST_HEADING` at column 0, after a blank line
+      or at the start; no line before it a fence or HTML (`TRUST_OPENER`),
+      so no block is open there to hide the section;
+    - after it and blank lines, `TRUST_HEADER` and a four-column separator
+      at column 0; the table the lines starting `|` at column 0 that follow
+      with no break; the row among them, four cells (an escaped `\\|` is
+      no cell boundary), the first `cell`, with no HTML, link or comment
+      marker (a citation in a link destination or a tag would be read but
+      not seen) and no `file N` citation (one the audit cannot read).
+    Returns (row, None), or (None, the problem)."""
+    lines = text.split('\n')
+    atx = re.compile(r'[\s>]*#{1,6}[ \t]+Trusted [Dd]efinitions\b.*')
+    under = re.compile(r'[\s>]*(?:=+|-+)\s*')
+    heads = [k for k, l in enumerate(lines)
+             if atx.fullmatch(l) or (re.fullmatch(r'[\s>]*Trusted [Dd]efinitions\b.*', l)
+                                     and k + 1 < len(lines) and under.fullmatch(lines[k + 1]))]
+    if len(heads) != 1:
+        return None, f'has {len(heads)} `Trusted definitions` headings, not one'
+    k = heads[0]
+    if lines[k] != TRUST_HEADING or (k > 0 and lines[k - 1].strip() != ''):
+        return None, f'has its `Trusted definitions` heading other than `{TRUST_HEADING}` at column 0 after a blank line'
+    opener = [n for n in range(k) if TRUST_OPENER.search(lines[n])]
+    if opener:
+        return None, (f'has a fence or HTML line before its `Trusted definitions` heading (line {opener[0] + 1}), '
+                      'which could hide the section')
+    mine = [n for n, l in enumerate(lines)
+            if re.search(r'(?:^|(?<!\\)\|)[ \t]*' + re.escape(cell) + r'[ \t]*(?<!\\)\|', l)]
+    if len(mine) != 1:
+        return None, f'has {len(mine)} lines with a cell `{cell}`, not one'
+    i = k + 1
+    while i < len(lines) and lines[i].strip() == '':
+        i += 1
+    if not (i + 1 < len(lines) and lines[i] == TRUST_HEADER and TRUST_SEP.fullmatch(lines[i + 1])):
+        return None, 'has no four-column trusted-definitions table right after its heading'
+    table = []
+    for n in range(i, len(lines)):
+        if not lines[n].startswith('|'):
+            break
+        table.append(n)
+    n = mine[0]
+    if n not in table[2:]:
+        return None, f'has its row `{cell}` outside the trusted-definitions table'
+    row = lines[n]
+    if re.search(r'<[A-Za-z!/?]|-->|\]\(|\]\[', row):
+        return None, (f'has its row `{cell}` with HTML or a link, whose text a reader may not see '
+                      '(a citation must be visible)')
+    if re.search(r'\.(?:lean|c|cpp|h)`?\s+\d', row):
+        return None, f'has its row `{cell}` with a file and a line number apart, a citation the audit cannot read'
+    t = row.strip()
+    cells = [c.strip() for c in re.split(r'(?<!\\)\|', t[1:-1])] if t.endswith('|') else []
+    if len(cells) != 4 or cells[0] != cell:
+        return None, f'has its row `{cell}` other than four cells, the first `{cell}`'
+    return row, None
+
+
+def read_source(root, src):
+    """A grammar's text, and the problem reading it (or None)."""
+    text = open(os.path.join(root, source_file(src))).read()
+    if isinstance(src, str):
+        return text, None
+    row, prob = trust_row(text, src[1])
+    return (row or ''), (f'{src[0]} {prob}' if prob else None)
 
 # The inventory: each site, and the trusted definitions whose reading it
 # supports. Kept independently of the pins: a row the pins drop, or add,
@@ -134,6 +243,49 @@ SITES = {
     'dec.privEmptyDigits': 'DecPrivForm (outside the decimal path: ofDigitsDC, parsing)',
     'dec.privReprArrayInit': 'DecPrivForm (outside the warm path: a closed-term initializer)',
     'dec.privPushGrow': 'DecPrivForm (an exclusive full array grown by lean_array_push)',
+    'plat.numBits': "System.Platform.getNumBits, numBits, numBits_eq (the row's premise numBits = 64)",
+    'plat.nbits': "the row's premise (lean_system_platform_nbits)",
+    'plat.maxBytes': "Layout.bigMaxBytes (maxBytes' 64-bit case)",
+    'plat.smallIntBound': "Layout.maxSmallInt, SmallInt (smallIntBound's 64-bit case)",
+    'plat.scalarToInt64': "SmallInt, Int64ToInt (scalarToInt64's 64-bit case)",
+    'plat.ofIntMag': "IntResultFrom (ofIntMag's small test)",
+    'plat.natSizeInBytes': "natSizeBytes (the scalar case's 8)",
+    'plat.usizeSize': "USize's 2 ^ 64 (the USize instance)",
+    'plat.isize': 'ISize over USize (the ISize instance)',
+    'plat.smallInt': 'Layout.maxSmallInt, Layout.minSmallInt',
+    'plat.header': "the header's layout, m_rc's int",
+    'plat.intToInt': "SmallInt (lean_int_to_int's 64-bit case)",
+    'plat.scalarToInt': "SmallInt (the scalar Int conversions' 64-bit case)",
+    'plat.intDiv': "the scalar Int division's 64-bit case",
+    'plat.intDivExact': "the scalar Int exact division's 64-bit case",
+    'plat.intMod': "the scalar Int modulus's 64-bit case",
+    'plat.intEdiv': "the scalar Int Euclidean division's 64-bit case",
+    'plat.intEmod': "the scalar Int Euclidean modulus's 64-bit case",
+    'plat.boxU32': "the UInt32 and Int32 instances (lean_box_uint32's tagged scalar)",
+    'plat.scalarLit': "static constructors' scalar literal",
+    'plat.scalarLitEmit': "static constructors' scalar literal (the emitter)",
+    'plat.getNext': "the deletion worklist's link (Packable)",
+    'plat.setNext': "the deletion worklist's link and its 48-bit packing (Packable)",
+    'plat.ctorMem': "the constructor's last size_t word cleared",
+    'plat.allocCtorEmit': 'the dynamic constructor size',
+    'plat.maxSmallNat': 'Layout.maxSmallNat (SIZE_MAX >> 1)',
+    'plat.sizeEq': "size_t is a pointer's size",
+    'plat.box': 'box, unbox, addrSpace (the 64-bit size_t)',
+    'plat.usizeChecked': "the size_t arithmetic's overflow checks",
+    'plat.natShift': "the scalar Nat shifts' word width",
+    'plat.layouts': "Layout's body offsets (ctor, array, sarray, string, closure, ref, thunk)",
+    'plat.layouts2': "Layout's body offsets (task, promise, external)",
+    'plat.allocCtor': 'the constructor allocation size',
+    'plat.allocClosure': 'the closure allocation size',
+    'plat.allocArray': 'the array allocation size',
+    'plat.sizeDelta': 'LEAN_OBJECT_SIZE_DELTA\'s value (unconditional)',
+    'plat.usizeC': 'USize fields as size_t',
+    'plat.ctorScalarSize': 'the constructor scalar size expression',
+    'plat.ctorHeader': 'the static constructor header size',
+    'plat.boxUsize': 'the USize instance (lean_box_usize)',
+    'plat.allocRound': 'the constructor rounding (lean_alloc_small_object, mimalloc)',
+    'plat.boxFloat': 'the Float instance (lean_box_float)',
+    'plat.boxFloat32': 'the Float32 instance (lean_box_float32)',
 }
 
 # A citation's file is the whole run of non-delimiter characters before its
@@ -161,7 +313,7 @@ def toolchain_copy(path):
                                 text=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return None
-    if path.startswith('src/Init/'):
+    if path.startswith('src/Init/') or path.startswith('src/Lean/'):
         f = os.path.join(prefix, 'src', 'lean', path[len('src/'):])
     elif path == 'src/include/lean/lean.h':
         f = os.path.join(prefix, 'include', 'lean', 'lean.h')
@@ -178,10 +330,15 @@ def check(root, src, toolchain_lines=toolchain_copy):
     probs = []
     try:
         pins = open(os.path.join(root, PINS)).read().split('\n')
-        grammars = {k: open(os.path.join(root, f)).read() for k, f, _ in GRAMMARS}
+        grammars, located = {}, []
+        for k, f, _ in GRAMMARS:
+            grammars[k], prob = read_source(root, f)
+            if prob:
+                located.append(prob)
         tc = open(os.path.join(root, 'lean-toolchain')).read().strip()
     except OSError as e:
         return [f'cannot read: {e}'], 0
+    probs += located
     head, rows = {}, []
     for n, line in enumerate(pins, 1):
         if not line.strip() or line.startswith('#'):
@@ -260,7 +417,8 @@ def check(root, src, toolchain_lines=toolchain_copy):
         if site.split('.')[0] not in grammars:
             probs.append(f'the site {site} belongs to no grammar')
     exact = set()
-    for k, f, _ in GRAMMARS:
+    for k, src, _ in GRAMMARS:
+        f = source_label(src)
         mine = [r for r in ranges if r[0].split('.')[0] == k]
         spans = [m.span() for m in CITE.finditer(grammars[k])]
         for x in LOOSE.finditer(grammars[k]):
@@ -290,7 +448,7 @@ def check(root, src, toolchain_lines=toolchain_copy):
 def run(root):
     if os.environ.get('LOM_AUDIT_OPTOUT') == '1':
         print('runtime audit: OPTED OUT (LOM_AUDIT_OPTOUT=1): not evidence for a change '
-              'to the runtime pins or the decimal grammar')
+              'to the runtime pins, the decimal grammar or the target-platform row')
         return 0
     src = os.environ.get('LOM_LEAN4_SRC')
     if not src:
@@ -317,6 +475,10 @@ def self_test(root):
     pins0 = open(os.path.join(root, PINS)).read()
     gram0 = open(os.path.join(root, GRAMMAR)).read()
     tc0 = open(os.path.join(root, 'lean-toolchain')).read().strip()
+    trust0 = open(os.path.join(root, TRUST)).read()
+    prow, _ = trust_row(trust0, PLATFORM_CELL)
+    theading = TRUST_HEADING
+    other = next(l for l in trust0.split('\n') if l.startswith('| `Layout.*` |'))
     rows = [l for l in pins0.split('\n') if l.startswith('dec.')]
     r0 = rows[0].split()
 
@@ -373,18 +535,101 @@ def self_test(root):
          'has a citation the audit cannot read'),
         ('a reversed citation', pins0, gram0 + '\n-- Div.c:3478-3474\n', 'a reversed range'),
         ('a site of no grammar', pins0.replace(rows[0], 'zzz.' + rows[0]), gram0, 'belongs to no grammar'),
+        ('the platform row removed', pins0, {TRUST: trust0.replace(prow + '\n', '')},
+         f'has 0 lines with a cell `{PLATFORM_CELL}`'),
+        ('the platform row duplicated', pins0, {TRUST: trust0.replace(prow, prow + '\n' + prow)},
+         f'has 2 lines with a cell `{PLATFORM_CELL}`'),
+        ('a copy of the platform row with a comment marker in a code span', pins0,
+         {TRUST: trust0.replace(prow, prow + '\n' + prow[:-1] + ' `<!--` |')},
+         f'has 2 lines with a cell `{PLATFORM_CELL}`'),
+        ('the platform row only inside an HTML comment', pins0,
+         {TRUST: trust0.replace(prow, '<!--\n' + prow + '\n-->')}, f'has its row `{PLATFORM_CELL}` outside'),
+        ('the platform row after a comment closed on its line', pins0,
+         {TRUST: trust0.replace(prow, '<!-- x --> ' + prow)}, f'has its row `{PLATFORM_CELL}` outside'),
+        ('the platform row detached from the table by a blank line', pins0,
+         {TRUST: trust0.replace(prow, '\n' + prow)}, f'has its row `{PLATFORM_CELL}` outside'),
+        ('the platform row indented', pins0,
+         {TRUST: trust0.replace(prow, '    ' + prow)}, f'has its row `{PLATFORM_CELL}` outside'),
+        ('the whole section in a backtick fence', pins0,
+         {TRUST: trust0.replace(theading, '```' + '\n\n' + theading).replace(prow, prow + '\n```')},
+         'which could hide the section'),
+        ('the whole section in a tilde fence', pins0,
+         {TRUST: trust0.replace(theading, '~~~' + '\n\n' + theading).replace(prow, prow + '\n~~~')},
+         'which could hide the section'),
+        ('the whole section in a four-backtick fence, a three-backtick line before it', pins0,
+         {TRUST: trust0.replace(theading, '````\n```' + '\n\n' + theading).replace(prow, prow + '\n````')},
+         'which could hide the section'),
+        ('a fence opened in a list item before the section', pins0,
+         {TRUST: trust0.replace(theading, '- ```\n  x' + '\n\n' + theading)},
+         'which could hide the section'),
+        ('the whole section in an HTML comment', pins0,
+         {TRUST: trust0.replace(theading, '<!--' + '\n\n' + theading).replace(prow, prow + '\n-->')},
+         'which could hide the section'),
+        ('the whole section in a comment opened with text', pins0,
+         {TRUST: trust0.replace(theading, '<!--draft' + '\n\n' + theading).replace(prow, prow + '\n-->')},
+         'which could hide the section'),
+        ('the whole section in a pre block', pins0,
+         {TRUST: trust0.replace(theading, '<pre>' + '\n\n' + theading).replace(prow, prow + '\n</pre>')},
+         'which could hide the section'),
+        ('a div block before the section', pins0,
+         {TRUST: trust0.replace(theading, '<div>' + '\n\n' + theading)},
+         'which could hide the section'),
+        ('a CDATA block around the section', pins0,
+         {TRUST: trust0.replace(theading, '<![CDATA[' + '\n\n' + theading).replace(prow, prow + '\n]]>')},
+         'which could hide the section'),
+        ('the heading right after a div line, no blank line', pins0,
+         {TRUST: trust0.replace('\n\n' + theading, '\n<div>\n' + theading, 1)},
+         'at column 0 after a blank line'),
+        ('the heading indented as code', pins0,
+         {TRUST: trust0.replace(theading, '    ' + theading)}, 'at column 0 after a blank line'),
+        ('a second heading in setext form', pins0,
+         {TRUST: trust0 + '\nTrusted definitions\n---\n'}, 'has 2 `Trusted definitions` headings'),
+        ('a citation in a link destination only', pins0,
+         {TRUST: trust0.replace(prow, prow.replace('`platform.cpp:12-18`', '[source](platform.cpp:12-18)', 1))},
+         'with HTML or a link'),
+        ('a citation in an HTML attribute only', pins0,
+         {TRUST: trust0.replace(prow, prow.replace('`platform.cpp:12-18`', '<span title="platform.cpp:12-18">s</span>', 1))},
+         'with HTML or a link'),
+        ('a citation with its line number apart', pins0,
+         {TRUST: trust0.replace(prow, prow.replace('`platform.cpp:12-18`', '`platform.cpp` 12-18', 1))},
+         'a citation the audit cannot read'),
+        ('a second heading reworded', pins0,
+         {TRUST: trust0 + '\n## Trusted Definitions (v2)\n'}, 'has 2 `Trusted definitions` headings'),
+        ('YAML front matter before the section', pins0,
+         {TRUST: '---\ntitle: x\n---\n\n' + trust0}, 'which could hide the section'),
+        ('a second heading with closing hashes', pins0,
+         {TRUST: trust0 + '\n' + theading + ' ##\n'}, 'has 2 `Trusted definitions` headings'),
+        ('a hidden copy of the section before the visible one', pins0,
+         {TRUST: trust0.replace(theading, '<!--\n' + theading + '\n-->\n\n' + theading, 1)},
+         'has 2 `Trusted definitions` headings'),
+        ('a two-column separator', pins0,
+         {TRUST: trust0.replace(TRUST_HEADER + '\n|---|---|---|---|', TRUST_HEADER + '\n|---|---|', 1)},
+         'no four-column trusted-definitions table'),
+        ('a platform citation moved off its pin', pins0,
+         {TRUST: trust0.replace('`platform.cpp:12-18`', '`platform.cpp:12-19`')},
+         'cites platform.cpp:12-19, inside no pinned range'),
+        ('a platform citation moved to the decimal grammar', pins0,
+         {TRUST: trust0.replace('`platform.cpp:12-18`', '`platform.cpp`'),
+          GRAMMAR: gram0 + '\n-- platform.cpp:12-18\n'},
+         'DecGrammar.lean cites platform.cpp:12-18, inside no pinned range'),
+        ('a platform citation moved to another row', pins0,
+         {TRUST: trust0.replace('`Prelude.lean:2925-2926`', '`Prelude.lean`')
+                       .replace(other, other[:-1] + ' `Prelude.lean:2925-2926` |')},
+         'plat.usizeSize (Prelude.lean:2925-2926) is cited nowhere'),
     ]
     failed = 0
     for desc, pins, gram, want in mutations:
         d = tempfile.mkdtemp(prefix='runtime-audit-', dir=os.environ.get('TMPDIR', '/var/tmp'))
         try:
             os.makedirs(os.path.join(d, 'scripts'))
-            for _, f, _ in GRAMMARS:
+            files = {source_file(f) for _, f, _ in GRAMMARS}
+            texts = gram if isinstance(gram, dict) else {GRAMMAR: gram}
+            for f in files:
                 os.makedirs(os.path.dirname(os.path.join(d, f)), exist_ok=True)
             shutil.copy(os.path.join(root, 'lean-toolchain'), d)
             open(os.path.join(d, PINS), 'w').write(pins)
-            for _, f, _ in GRAMMARS:
-                open(os.path.join(d, f), 'w').write(gram if f == GRAMMAR else
+            for f in files:
+                open(os.path.join(d, f), 'w').write(texts[f] if f in texts else
                                                     open(os.path.join(root, f)).read())
             probs, _ = check(d, src)
         finally:
@@ -393,6 +638,17 @@ def self_test(root):
             print(f'self-test: rejected: {desc}')
         else:
             print(f'self-test: NOT REJECTED for its reason: {desc}: {probs[:2]}'); failed += 1
+    # prose before the section that opens no block: the row still found
+    for desc, before in (('a paragraph whose first line is the title', 'Trusted definitions\nare listed below.'),
+                         ('a list and a quote', '- an item\n\n> a quote'),
+                         ('inline code and a comparison', 'a `code span` and 1 < 2'),
+                         ('a line starting with a comparison', '1 < 2 and 64 < n'),
+                         ('three backticks inside a line', 'a ``` b')):
+        row, prob = trust_row(trust0.replace(theading, before + '\n\n' + theading, 1), PLATFORM_CELL)
+        if row == prow:
+            print(f'self-test: accepted: {desc} before the section')
+        else:
+            print(f'self-test: NOT ACCEPTED: {desc} before the section: {prob}'); failed += 1
     # a toolchain copy that differs from the commit
     probs, _ = check(root, src, toolchain_lines=lambda p: [b'differs'] * 100000)
     if any('toolchain copy' in p for p in probs):

@@ -56,10 +56,14 @@ def BoxedBytes (H : LeanHeap) (w : Nat) (bytes : List UInt8) : Prop :=
 
 /-! ## Scalar instances
 
-On the 64-bit target, values of at most 32 bits are boxed as `lean_box`
-(`lean_box_uint32`, lean.h:3418), and 64-bit values are boxed in a
-constructor object. The signed types `IntN` are passed as `uintN_t`,
-their two's-complement bits. -/
+On the target platform (the target-platform row of `docs/TRUST.md`), the
+integer types of at most 32 bits (`UInt8`, `UInt16`, `UInt32` and their
+signed `IntN`) are boxed as `lean_box` (`lean_box_uint32`, lean.h:3418),
+and the 64-bit and word-size integers in a constructor object; `Float32`,
+though 32 bits, is boxed in a constructor object with a 4-byte payload
+(`lean_box_float32`, lean.h:3470-3474), as `Float` is with 8. The
+fixed-width signed integers are passed unboxed as their two's-complement
+bits in the corresponding `uintN_t`; `ISize` uses `size_t`. -/
 
 instance : LeanRepr UInt8 where
   repr _ x v := v = .u8 x

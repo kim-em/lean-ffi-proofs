@@ -140,7 +140,9 @@ Prerequisites, as on CI (`ubuntu-latest`):
 - Bash 4.4 or later (`mapfile -d`), and GNU `mktemp`, `sed`, `grep` and `sort` (`mktemp -p`, `sed '0,/re/'`, NUL-delimited
   lists). macOS's BSD tools do not work;
 - a writable `/var/tmp` that allows running the fixture binaries built there;
-- for the fixtures, a 64-bit little-endian System V host (x86-64 or AArch64 Linux), a host C
+- for the fixtures, a 64-bit little-endian System V host (x86-64 or AArch64 Linux; the
+  scalar calling convention the ABI fixtures check is claimed for x86-64 only, the `AbiVal`
+  row in `docs/TRUST.md`), a host C
   compiler with GNU C17 (`$CC`, default `cc`), and a linker that accepts GNU `--wrap` (the
   toolchain's `leanc` passes it). A macOS host does not qualify;
 - for `scripts/check.sh`, also Python 3.11 or later (`scripts/no-dependencies.py` reads
@@ -240,14 +242,17 @@ time and requires the check to fail.
 ### The runtime source audit
 
 `LeanObjectModel/DecGrammar.lean` is a trusted reading of the runtime's
-decimal printing, citing the Lean, C and C++ sources by line.
+decimal printing, and the target-platform row of `docs/TRUST.md` the
+premise that the model's target is little-endian LP64; each cites the Lean,
+C and C++ sources by line (the row located by its Definition cell, exactly
+one row of the trusted-definitions table).
 `scripts/runtime_audit.py` reads each pinned row's range from the commit
 pinned in `scripts/runtime_audit.pins`, with `git show COMMIT:PATH`, and
 requires the range's text to match the row's digest; only pinned rows are
 hashed, and a citation is covered by the digest of the pinned range it lies
 in (`Div.lean:380` by the row for `344-383`). It also requires each pinned range of
 the Lean sources and `lean.h` to equal the installed toolchain's copy of it, every citation to lie in a pinned range of its own
-grammar's sites (the script's `GRAMMARS`, by site prefix: `dec.`) in the one
+grammar's sites (the script's `GRAMMARS`, by site prefix: `dec.`, `plat.`) in the one
 file its name stands for (a bare name the script's `CANON`, a path suffix such
 as `Big/Div.lean` the one canonical path ending in it, `PATHS`), every
 `.lean:`, `.c:`, `.cpp:` or `.h:` followed by a digit (or by a space and a
@@ -268,7 +273,7 @@ LOM_LEAN4_SRC=$PWD/lean4 scripts/check.sh
 
 Without `LOM_LEAN4_SRC` the audit fails. `LOM_AUDIT_OPTOUT=1` skips it, and
 `scripts/check.sh` then says so on its last line. Such a run is not evidence
-for a change to the pins or to the grammar.
+for a change to the pins, to the grammar or to the target-platform row.
 
 ## Using this package from `asm_extern`
 

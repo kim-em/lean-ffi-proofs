@@ -1,5 +1,6 @@
-# The runtime source ranges the decimal split path's trusted grammar cites
-# (LeanObjectModel/DecGrammar.lean; docs/TRUST.md), checked by scripts/runtime_audit.py.
+# The runtime source ranges the trusted sources cite: the decimal split path's
+# grammar (LeanObjectModel/DecGrammar.lean, the dec. sites) and the target-platform
+# row of docs/TRUST.md (the plat. sites), checked by scripts/runtime_audit.py.
 # A changed row is a review signal: re-read the cited range against the trusted
 # definitions that cite it (the script's SITES), then update the `review` line.
 # Rows: site origin path first-line last-line sha256-of-those-lines.
@@ -41,3 +42,46 @@ dec.privEmptySmall upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3488 3488 
 dec.privEmptyDigits upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3750 3750 d8d652b51b400dc41e92ddae23410ef5ccc7ae22339c8286ce05d6a564711b82
 dec.privReprArrayInit upstream-git stage0/stdlib/Init/Data/Repr.c 1827 1827 9aefd77467f94f6b4c8db8620393e3278b308768e42d52ae4af9ef7c019db70d
 dec.privPushGrow upstream-git src/runtime/object.cpp 2458 2466 714d88e84ea0dbec4081b65a0a1bf977899507da42ba130eda054d946633477d
+plat.numBits toolchain-lean src/Init/Prelude.lean 2446 2467 0d8a9251d47270a53b015f90c6885d1c0905d62265a044c8d1e0991f63ab16ba
+plat.nbits upstream-git src/runtime/platform.cpp 12 18 8237166ff393d4a39dc710654441d6bbebd29171e3b7064513035a1c00451c11
+plat.maxBytes toolchain-lean src/Init/Data/Nat/Big/Basic.lean 50 51 cf43c2b6230441cb891390ea855d1cc9e87dcf218e331eda30ce7f1e038576e1
+plat.smallIntBound toolchain-lean src/Init/Data/Nat/BigRuntime.lean 83 85 b7da7687b789f7e87a04c728ba26b24a30dab483b8ea1ed2180fe2b144c0384f
+plat.scalarToInt64 toolchain-lean src/Init/Data/Nat/BigRuntime.lean 145 148 4d40423883f4df30ac9d240ff46c57f9dec7117d98dac46cfbec340875d1c285
+plat.ofIntMag toolchain-lean src/Init/Data/Nat/BigRuntime.lean 170 177 0f8b8e7e4e8ede227eaa8062b2fbc5831479b3f315b85a6795855de15b2daaec
+plat.natSizeInBytes toolchain-lean src/Init/Data/Nat/BigRuntime.lean 322 325 b325571cbebdf596980acdbf158ff8a2a17eea51096f9e8976eb36568af5e0fb
+plat.usizeSize toolchain-lean src/Init/Prelude.lean 2925 2926 478c1de23065c02a2d9b59e53876fa5c9ba0aad7813b1e2704e7cfda9359b7a4
+plat.isize toolchain-lean src/Init/Data/SInt/Basic.lean 73 85 276b7f753eda9a4fb582879223729ad2dddfe28591d4d9b59b7bde5f81f75f9a
+plat.smallInt toolchain-lean src/include/lean/lean.h 2087 2088 8108c0f1b8102416b8647e24e290e134e7198b0a426f8e96c68e62221d75d9df
+plat.header toolchain-lean src/include/lean/lean.h 188 193 4937b48e11c548b33097c698b6022f2d6e44f5a7cd7ba9d4a260eac3736e34c1
+plat.intToInt toolchain-lean src/include/lean/lean.h 2109 2116 72463e64d18e2f101cfc152022ce382ff981572d2ae4c62e8cd99b6f6ea8558f
+plat.scalarToInt toolchain-lean src/include/lean/lean.h 2125 2139 ef857705585c19ffc86fdbd9fe2260db658019c466e3983ed7ba1386ca14bf54
+plat.intDiv toolchain-lean src/include/lean/lean.h 2192 2214 9c410acfcc731d91d96d97a7b81c627ffee6ad084d4e669251fa95c78b9731a3
+plat.intDivExact toolchain-lean src/include/lean/lean.h 2216 2238 0b8419fce37b42ac70cefa8b8d8b8b4e50254ec21b59007601e6f45d37366579
+plat.intMod toolchain-lean src/include/lean/lean.h 2240 2262 ea9a4f4d07c3ca282e6bef58a3a0c61d8b3cd0cc7facce655d13ee18120f379b
+plat.intEdiv toolchain-lean src/include/lean/lean.h 2273 2305 19a1c2d759650cdd49061c04a0a9069e0e7b184bc6422597402f2260197b87d3
+plat.intEmod toolchain-lean src/include/lean/lean.h 2307 2337 79442aa8f5d46b9772a9d5a5bfce6cd90b82a672d1b95313a34bae87bd42b323
+plat.boxU32 toolchain-lean src/include/lean/lean.h 3418 3438 af3e4526430c5537697bd83c69098eaecd94adf28aeb567111569a04a1e09b81
+plat.scalarLit toolchain-lean src/include/lean/lean.h 3997 4003 0249c2e0a4149c09ef9543bddd4db9c642423cc845d4389c415caed39e167a3a
+plat.scalarLitEmit toolchain-lean src/Lean/Compiler/LCNF/EmitC.lean 422 447 5d8563fe1efc669bf9f7921bc1f979d0a4b28b23319637ef979dcee5a72e0798
+plat.getNext upstream-git src/runtime/object.cpp 287 297 d74c688bff37a3b3e4629252577a3417c6ab913823723b75766c78c01f75305d
+plat.setNext upstream-git src/runtime/object.cpp 299 328 a0dca254f003a16fdd599c8844619370cb7b29c3fd1778bae29701fd8ac534c9
+plat.ctorMem toolchain-lean src/include/lean/lean.h 564 585 c95650ce20026e08866616469eb74dc7a0b4b96d0c74de7b9c3a48440f345068
+plat.allocCtorEmit toolchain-lean src/Lean/Compiler/LCNF/EmitC.lean 586 587 b5eb50d0be4a1947735d875604865f54156de866f8af360fb607ecb5144b5e5c
+plat.maxSmallNat toolchain-lean src/include/lean/lean.h 1851 1851 b6f1ca89ab31f2b9c969c06651c59ecd84dd5f5a1adc1d0930f5e58619aac4bf
+plat.sizeEq toolchain-lean src/include/lean/lean.h 155 155 61c82023bd2898620560a04dfe423c558a7d7b948d2fa0ead69a9d9ff3ab41f7
+plat.box toolchain-lean src/include/lean/lean.h 375 377 98153b3a6f6bd567e68f8b1fb8279e195cfa9942f73584ce1723e0628f070b0d
+plat.usizeChecked toolchain-lean src/include/lean/lean.h 482 510 92b3ff7165696e7098242482e8444a93a1d760e6478726f70e86a9f672fd302f
+plat.natShift toolchain-lean src/include/lean/lean.h 2055 2083 48115602955c1d79249ce902acc9de2bb6748e92e92d2c814c1e15f66fc999af
+plat.layouts toolchain-lean src/include/lean/lean.h 227 277 b1f9c5cb9f5288f94e67b0c7a1297bbd7bab757dbbcac08444c42f170c6fe4fc
+plat.layouts2 toolchain-lean src/include/lean/lean.h 346 373 f0c7879946c303b7b6f08a207c91997ef780c01c94898f3128484796456a1289
+plat.allocCtor toolchain-lean src/include/lean/lean.h 878 880 a46cebb5f1c875359a81a2f444a22d6eef95a01af129f452b97868ecdd3956c1
+plat.allocClosure toolchain-lean src/include/lean/lean.h 1002 1002 7f427182fd94e7a281c7fd5248b645acc0b7ee7fdf5cb23afa373f60af3aefe9
+plat.allocArray toolchain-lean src/include/lean/lean.h 1047 1053 6bdb610542d84efe3b430b0b14f044bed847a680d69dd845fffbba1e49dce4f5
+plat.sizeDelta toolchain-lean src/include/lean/lean.h 49 49 4791c22da98a89f09f5f0bffce78a048c69c628a4bf2542575eadee127577938
+plat.usizeC toolchain-lean src/Lean/Compiler/LCNF/EmitC.lean 38 38 131fc97c9ccb78a356a1f2ba8c02aeb0476a7473ea7e141b3211434a7b35bff7
+plat.ctorScalarSize toolchain-lean src/Lean/Compiler/LCNF/EmitC.lean 307 313 856e46416ed623b915762fccccf779139f7e2558b6ab267e63000c5cffa2dcc6
+plat.ctorHeader toolchain-lean src/Lean/Compiler/LCNF/EmitC.lean 449 451 2bef4ad0baa9ddfec7744d3bec6fd22b9e3782f7a1b60b3a09566259af456ce5
+plat.boxUsize toolchain-lean src/include/lean/lean.h 3450 3458 c2df29538adfefe6ce1bc322734ea5a2e33c1cbda17bd5f9a889377ba1bdab27
+plat.boxFloat32 toolchain-lean src/include/lean/lean.h 3470 3474 35e0b6e7fceb3838f650ef405ebe294ba38c36de75a64b23126dffa5cb58a35a
+plat.boxFloat toolchain-lean src/include/lean/lean.h 3460 3464 b5c054e4d024c79c57d6a49e18eb6a532175edc5f183481f14e10c1335af7224
+plat.allocRound toolchain-lean src/include/lean/lean.h 541 547 61888b6f8acec188c7e3323477db7e19ce1790134890c8257a9875db0aaa1cd7
