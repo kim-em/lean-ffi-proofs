@@ -34,8 +34,16 @@ the child `0xC0`, then another thread's drop of the child.
   (`LinkChain`). Before the add, with the record on the child open, the
   run's reach, the child at the active slot, is public (`pub_m₈`); with
   the child queued the run reaches nothing, the queued box having no
-  field, so no fixture here exercises reach through a queued object's
-  field.
+  field (reach through a queued object's field is `DelPhaseQueue`'s).
+- **Reach through a queued object's field** (`DelPhaseQueue`): from the
+  call's open release of a root at `-1` whose one field is `B`, at `-1`,
+  whose one field is `C`, shared with another thread's reference
+  (`cutQ₀`), the call's start, its test at `B` and the exhausting add,
+  which queues `B` with its field still to visit (`runQ`, a `SeqRD` run).
+  `SeqRD.phase` carries the cut invariant there (`cutQ₃`), whose
+  `RunPublic` makes `C`, reached through `B`'s field (`reachC`,
+  `RunReach.queued`), public (`pubQ`, `pubC`); with `C` single-threaded
+  the same run has no public reach (`no_pub_unsharedQ`).
 - **The drop's domain at the open release** (`pre₀`): at the run's
   opening cut, `PhaseCut.release_dropPreGlobal` gives the drop of the
   record's reference to the root in its domain (`DropPreGlobal`), every
@@ -499,7 +507,8 @@ theorem cut_m₈ {rd : ByteReader} (hV : Va.WF A rd) :
 (`RunPublic`), at a cut where the run reaches that child through the
 active slot (the example after). With the child queued (`cut_m₉`) the run
 reaches nothing: the root's slots are done and the queued child, a box,
-has no field; no fixture here queues an object with a field. -/
+has no field (`DelPhaseQueue.pubQ` reaches through a queued object's
+field). -/
 theorem pub_m₈ {rd : ByteReader} (hV : Va.WF A rd) :
     RunPublic (m₈ rd) ⟨some (0x400, 3), [], some (tid, 0x100)⟩ := by
   obtain ⟨-, -, -, -, -, -, r, hr, hpub, -⟩ := cut_m₈ hV
@@ -901,3 +910,296 @@ theorem packChild {rd : ByteReader} (hV : VK.WF A rd) : Packable 0x80 :=
   ((preK hV).2.2.2.2.2 0x80 exhChild (box (-1)) rfl).2.2.1 (by decide)
 
 end LeanObjectModelTests.DelPhaseExhaust
+
+/-! ## A queued object with a field: public reach through it -/
+
+namespace LeanObjectModelTests.DelPhaseQueue
+
+open LeanObjectModel
+open LeanObjectModelTests.GlobalInv (heldOf mem_of_lookup globalCount_of_check)
+open LeanObjectModelTests.RelySteps (box)
+open LeanObjectModelTests.OwnDelRun (tid σ wr wr_at wr_writes wr_rc rcUpd loopM)
+
+private abbrev A : AddrProfile := .aarch64_va48
+
+/-- The root, multi-threaded, its one field `B`; `B`, multi-threaded at
+`-1`, its one reference the root's field, its one field the child `C`;
+`C`, multi-threaded at `-2`, referenced by `B`'s field and by one other
+thread. -/
+def RQ (rc : Int) : Obj := (⟨rc, 16, 1, 0⟩, .ctor [0x40] [])
+def BQ : Obj := (⟨-1, 16, 1, 0⟩, .ctor [0x80] [])
+def lQ (rR : Int) : List (Nat × Obj) := [(0x400, RQ rR), (0x40, BQ), (0x80, box (-2))]
+def HQ (rR : Int) : LeanHeap := .ofList (lQ rR)
+def blocksQ : List (Nat × Nat) := [(0x400, 16), (0x40, 16), (0x80, 16)]
+def VQ (rR : Int) : AllocView := ⟨HQ rR, [], blocksQ⟩
+
+theorem wfQ : ∃ rd, (VQ (-1)).WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := lQ (-1)) (by decide) (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [VQ], by decide, fun b hb => ?_, hW⟩
+  have key : ∀ b ∈ (VQ (-1)).blocks, ((LeanHeap.ofList (lQ (-1)) b.1).any
+      fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ lQ (-1), p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧
+      ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList (lQ (-1)) b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [VQ] at hq
+
+theorem setRc_RQ (rR x : Int) : (HQ rR).setRc 0x400 x = HQ x := by
+  funext a
+  by_cases h : a = 0x400
+  · subst h; simp [LeanHeap.setRc, HQ, lQ, LeanHeap.ofList, RQ]
+  · have hb : (a == 0x400) = false := beq_false_of_ne h
+    simp [LeanHeap.setRc, HQ, lQ, LeanHeap.ofList, h, List.lookup, hb]
+
+theorem HQ_ne_R {x y : Int} {c : Nat} (hc : c ≠ 0x400) : HQ x c = HQ y c := by
+  rw [← setRc_RQ y x]; simp [LeanHeap.setRc, hc]
+
+theorem VQ_R (x y : Int) : VQ x = { VQ y with heap := (VQ y).heap.setRc 0x400 x } := by
+  show VQ x = (⟨(HQ y).setRc 0x400 x, [], blocksQ⟩ : AllocView); rw [setRc_RQ]; rfl
+
+/-- The shadow view, the root's count at `0` as the start's write leaves
+its bytes, gives the other objects' count words. -/
+theorem cwQ {rd : ByteReader} {c : Nat} (h : CountWordAt A (VQ 0) rd c) (hc : c ≠ 0x400) :
+    CountWordAt A (VQ (-1)) rd c := by
+  obtain ⟨o, ho, h1, h2, h3, h4, h5⟩ := h
+  refine ⟨o, ?_, h1, h2, h3, h4, fun hd => ?_⟩
+  · show HQ (-1) c = some o; rw [HQ_ne_R hc (y := 0)]; exact ho
+  · rw [VQ_R (-1) 0]; exact (h5 hd).setRc
+
+theorem scanRQ {rd : ByteReader} {k : Nat} (hwf : (RQ (-1)).WF) (h : DelScanRead rd 0x400 (RQ 0) k) :
+    DelScanRead rd 0x400 (RQ (-1)) k := by
+  unfold DelScanRead at h ⊢; exact ⟨hwf, h.2.1, h.2.2⟩
+
+/-- The start's write of the root's count, then the push's link at `B`. -/
+def rd₁ (rd : ByteReader) : ByteReader := wr rd 0x400 (rcBytes 0)
+def rd₂ (rd : ByteReader) : ByteReader := wr (rd₁ rd) 0x40 (leBytes 6 0)
+
+/-- The open release of the root; the start; the test at `B`, at `-1`,
+the record opened; the exhausting add, `B` queued with its field still to
+visit. -/
+def n₀ (rd : ByteReader) : GState :=
+  ⟨VQ (-1), rd, heldOf [(0x400, 1), (0x80, 1)], [], [], [], [], [], [], [.release tid 0x400]⟩
+def n₁ (rd : ByteReader) : GState :=
+  ⟨VQ (-1), rd₁ rd, heldOf [(0x80, 1)], [], [0x400], [⟨some (0x400, 0), [], none⟩], [], [], [], []⟩
+def n₂ (rd : ByteReader) : GState :=
+  ⟨VQ (-1), rd₁ rd, heldOf [(0x80, 1)], [], [0x400], [⟨some (0x400, 0), [], some (tid, 0x40)⟩],
+    [], [], [], []⟩
+def n₃ (rd : ByteReader) : GState :=
+  ⟨VQ (-1), rd₂ rd, heldOf [(0x80, 1)], [.stale 0x400 0x40], [0x40, 0x400],
+    [⟨some (0x400, 1), [0x40], none⟩], [], [], [], []⟩
+
+/-- `decide` on a goal about these states, their fields unfolded. -/
+syntax "qdec" : tactic
+macro_rules
+  | `(tactic| qdec) => `(tactic| first
+    | (dsimp only [n₀, n₁, n₂, n₃, σ]; decide)
+    | decide)
+
+theorem heldStartQ :
+    heldOf [(0x80, 1)] = fun q => heldOf [(0x400, 1), (0x80, 1)] q - single 0x400 q := by
+  funext q
+  by_cases h : q = 0x400
+  · subst h; decide
+  · have hb : (q == 0x400) = false := beq_false_of_ne h
+    simp [heldOf, List.lookup, single, h, hb]
+
+section Steps
+variable {rd : ByteReader} (hV : (VQ (-1)).WF A rd)
+include hV
+
+theorem wfRQ : (RQ (-1)).WF := (hV.1.objAt (show (VQ (-1)).heap 0x400 = some (RQ (-1)) from rfl)).2.1
+
+theorem hW₁ : (VQ 0).WF A (rd₁ rd) :=
+  hV.rcUpdate (f := fun _ => 0) (rcUpd (o := RQ (-1)) rfl rfl
+    (by show VQ 0 = (⟨(HQ (-1)).setRc 0x400 0, [], blocksQ⟩ : AllocView); rw [setRc_RQ]; rfl))
+    fun _ _ => by decide
+
+theorem startQ : DelStepAt A (.start tid 0x400) (single 0x400) (n₀ rd) (n₁ rd) :=
+  .start (a := 0x400) (o := RQ (-1)) rfl (fun h => by cases h) (fun _ _ => ⟨nofun, nofun⟩)
+    (by qdec) (by qdec) (fun _ h => by cases h) (fun _ => rfl) (hV.countWordAt rfl)
+    ⟨16, List.mem_cons_self⟩ rfl (wr_rc _ _ _) (fun _ => wr_at _ _ _) (fun h => absurd h (by qdec))
+    heldStartQ rfl rfl rfl rfl
+
+theorem ownStartQ : OwnDelStart A tid 0x400 (single 0x400) (fun _ => 0) (σ (n₀ rd)) (σ (n₁ rd)) :=
+  .start (o := RQ (-1)) List.mem_cons_self rfl rfl (fun _ h => by cases h) (startQ hV) rfl rfl rfl
+    (by qdec) rfl rfl rfl
+
+/-- **The test at `B`, at `-1`**: the record opened. -/
+theorem checkQ : DelStepAt A (.check 0 tid 0x400 0 0x40 (-1)) (fun _ => 0) (n₁ rd) (n₂ rd) :=
+  .check (r := ⟨some (0x400, 0), [], none⟩) (o := RQ (-1)) (ow := BQ) rfl rfl rfl rfl
+    (by qdec) (scanRQ (wfRQ hV) (((hW₁ hV).1.objAt rfl).delScanRead 0)) rfl
+    (cwQ ((hW₁ hV).countWordAt rfl) (by qdec)) (by qdec) ⟨BQ, rfl, rfl⟩ (by qdec)
+    (by qdec) (by qdec) (by simp [n₁, GState.releasers, DelRun.releaser?]) rfl rfl rfl rfl rfl rfl rfl
+
+theorem highQ : ∀ j < 2, ((rd₁ rd) (0x40 + Layout.offOther + j)).isSome := fun j hj => by
+  have := ((hW₁ hV).1.objAt (show (VQ 0).heap 0x40 = some BQ from rfl)).topBytes j
+    (by simpa using hj)
+  rw [this]; rfl
+
+/-- **The exhausting add at `-1`, the record open** (`finalMT`): `B`
+queued, its field to `C` still to visit. -/
+theorem finalQ : DelStepAt A (.finalMT 0 tid 0x400 0 0x40) (fun _ => 0) (n₂ rd) (n₃ rd) :=
+  .finalMT (r := ⟨some (0x400, 0), [], some (tid, 0x40)⟩) (o := RQ (-1)) (ow := BQ) rfl rfl
+    rfl rfl (by qdec) (scanRQ (wfRQ hV) (((hW₁ hV).1.objAt rfl).delScanRead 0)) rfl
+    (cwQ ((hW₁ hV).countWordAt rfl) (by qdec)) rfl (by qdec) (by qdec)
+    (fun x => List.count_eq_zero.2 (by simp [n₂])) (fun _ _ => ⟨nofun, nofun⟩)
+    ⟨16, by qdec⟩ (by unfold Packable; decide) rfl (wr_writes _ _ _) (wr_at _ _ _) rfl rfl rfl
+    rfl (highQ hV) rfl
+
+end Steps
+
+/-! ### The opening cut -/
+
+theorem committedQ (rd : ByteReader) (q : Nat) :
+    (σ (n₀ rd)).mine q + (fun _ => 0) q + (σ (n₀ rd)).g.markHeld q + (σ (n₀ rd)).g.pendHeld q +
+      (σ (n₀ rd)).g.L.count (.incPending q) ≤ (σ (n₀ rd)).g.held q := by
+  rw [GState.markHeld_nil rfl]
+  show 0 + 0 + 0 + (single 0x400 q + 0) + 0 ≤ heldOf [(0x400, 1), (0x80, 1)] q
+  by_cases h : q = 0x400
+  · subst h; decide
+  · simp [single, h]
+
+/-- **The discipline at the open release**: the root's one reference
+parked in the record, `C`'s other one the other thread's. -/
+theorem discQ (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (σ (n₀ rd)) where
+  inv := ⟨show GlobalCount (HQ (-1)) (heldOf [(0x400, 1), (0x80, 1)]) [] [] from
+      globalCount_of_check (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun _ => Nat.zero_le _
+  committed := committedQ rd
+  pendWF := ⟨fun a => by simp [σ, n₀, GState.pendAcq, PendingOp.acquires],
+    fun op h => by
+      simp only [σ, n₀, List.mem_singleton] at h; subst h; show tid < threadBound; decide,
+    List.nodup_cons.2 ⟨List.not_mem_nil, List.nodup_nil⟩, fun _ h => (nomatch h), fun _ h => nomatch h⟩
+  pendPublic := GState.pendPublic_of_marks
+  winNotQ _ _ _ _ h := by simp [σ, n₀] at h
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList (lQ (-1))
+  threadLocal := (RunState.threadLocal_of_ofList (s := σ (n₀ fun _ => none)) (hf := fun _ => 0)
+    (lQ (-1))).of_eq
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [σ, n₀])
+  pendingEdge := .of_noWriters rfl fun _ _ => by simp [σ, n₀]
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => h.elim, fun _ h => by rcases h with h | h <;> cases h⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem relOpenQ (rd : ByteReader) : RelOpen tid 0x400 [] (σ (n₀ rd)) where
+  recs b := by
+    by_cases h : b = 0x400
+    · subst h; simp [σ, n₀]
+    · simp [σ, n₀, h, Ne.symm h]
+  noDel _ := rfl
+  noMark _ := rfl
+  noCheck _ := by simp [σ, n₀]
+  idle := GState.callIdle_nil rfl
+  idx := rfl
+  bound := by decide
+  shared := ⟨RQ (-1), rfl, by decide⟩
+
+theorem cutQ₀ {rd : ByteReader} (hV : (VQ (-1)).WF A rd) :
+    PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) [] []
+      (.base (.rel 0x400 (-1) false)) (σ (n₀ rd)) :=
+  ⟨DisciplineS.iff_nil.mpr (discQ rd), RunState.LaidE.nil_iff.mpr (RunState.Laid.of_laid hV.laid),
+    (fun _ h => nomatch h), ⟨List.nodup_nil, by simp [σ, n₀], by simp [σ, n₀], by simp [σ, n₀, VQ]⟩,
+    relOpenQ rd⟩
+
+/-! ### The run and its cut -/
+
+def trQ (rd : ByteReader) : List RunStep :=
+  [⟨true, single 0x400, fun _ => 0, σ (n₁ rd)⟩, ⟨true, fun _ => 0, fun _ => 0, σ (n₂ rd)⟩,
+    ⟨true, fun _ => 0, fun _ => 0, σ (n₃ rd)⟩]
+
+/-- **The run to the queued `B`** (`SeqRD`): the call's start at the root
+(`OwnDelStart`), its test at `B` and the exhausting add (`OwnDelLoop`). -/
+theorem runQ {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} (rd : ByteReader) (hV : (VQ (-1)).WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.base (.rel 0x400 (-1) false)) (σ (n₀ rd)) (trQ rd)
+      (.del 0x400 0) :=
+  .own (.inr (.inl ⟨0x400, -1, false, rfl, rfl, ownStartQ hV⟩)) (fun _ h => by simp [σ, n₀] at h)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, n₀, PendingOp.writer?] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, n₀, PendingOp.writer?] at hw) <|
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (checkQ hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, n₁] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, n₁] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, n₁] at hw) <|
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (finalQ hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, n₂] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, n₂] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, n₂] at hw) (.done _ _ _)
+
+/-- Every state of the run has the same view and no writer in flight. -/
+theorem cuts_trQ (rd : ByteReader) :
+    ∀ u ∈ σ (n₀ rd) :: (trQ rd).map RunStep.post,
+      u.g.V = VQ (-1) ∧ ∀ w, PendingOp.writer w ∉ u.g.pend := by
+  intro u hu
+  simp only [trQ, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hu
+  rcases hu with rfl | rfl | rfl | rfl <;> exact ⟨rfl, fun w => by simp [σ, n₀, n₁, n₂, n₃]⟩
+
+/-- **The cut invariant with `B` queued** (`SeqRD.phase`). -/
+theorem cutQ₃ {rd : ByteReader} (hV : (VQ (-1)).WF A rd) :
+    PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) []
+      (GRunS.endW [] (σ (n₀ rd)) (trQ rd)) (.del 0x400 0) (σ (n₃ rd)) :=
+  SeqRD.phase (Ψ := []) (Q₀ := fun _ => False) (runQ rd hV) (fun _ h => h) (fun _ h => h.elim)
+    (fun _ => [])
+    (fun pre post c p s₁ _ _ e _ => by
+      have h₁ := RunStep.last_mem_cuts (σ (n₀ rd)) pre (⟨true, c, p, s₁⟩ :: post)
+      rw [← e] at h₁
+      have h₂ : s₁ ∈ σ (n₀ rd) :: (trQ rd).map RunStep.post :=
+        List.mem_cons_of_mem _ (List.mem_map.mpr ⟨⟨true, c, p, s₁⟩, by rw [e]; simp, rfl⟩)
+      obtain ⟨hV₁, hw⟩ := cuts_trQ rd _ h₁
+      obtain ⟨hV₂, -⟩ := cuts_trQ rd _ h₂
+      refine ⟨(fun _ h => nomatch h), fun b o h h' => ?_, fun w h => absurd h (hw w),
+        (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+      rw [hV₁] at h; rw [hV₂, h] at h'; cases h')
+    (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) (cutQ₀ hV)
+
+/-- The run at that cut: the root's slot done, `B` queued. -/
+def rQ : DelRun := ⟨some (0x400, 1), [0x40], none⟩
+
+/-- **The run's reach is public through the queued object's field**
+(`RunPublic`, from the cut invariant). -/
+theorem pubQ {rd : ByteReader} (hV : (VQ (-1)).WF A rd) : RunPublic (n₃ rd) rQ := by
+  obtain ⟨-, -, -, -, -, -, r, hr, hpub, -⟩ := cutQ₃ hV
+  cases hr
+  exact hpub
+
+/-- The run reaches `C` through `B`'s field (`RunReach.queued`), and only
+so: the root's slots are done. -/
+theorem reachC (rd : ByteReader) : RunReach (n₃ rd) rQ 0x80 :=
+  .queued (o := BQ) (j := 0) List.mem_cons_self rfl rfl
+
+/-- **So `C`, reached through `B`'s field, is public**: allocated and
+shared, unmarked and unreserved. -/
+theorem pubC {rd : ByteReader} (hV : (VQ (-1)).WF A rd) :
+    (∃ o, (n₃ rd).V.heap 0x80 = some o ∧ isUnshared o.1.rc = false) ∧
+      ¬ (n₃ rd).Marked 0x80 ∧ ¬ (n₃ rd).Reserved 0x80 :=
+  pubQ hV 0x80 (reachC rd)
+
+/-- **The fact does work**: with `C` single-threaded (count `1`) the same
+run, `B` queued, has no public reach, the queued field reaching `C`. -/
+theorem no_pub_unsharedQ (rd : ByteReader) :
+    ¬ RunPublic { n₃ rd with V := { VQ (-1) with heap := (HQ (-1)).setRc 0x80 1 } } rQ := by
+  intro h
+  obtain ⟨⟨o, ho, hu⟩, -⟩ := h 0x80 (.queued (o := BQ) (j := 0) List.mem_cons_self rfl rfl)
+  simp [LeanHeap.setRc, HQ, lQ, LeanHeap.ofList] at ho
+  obtain ⟨_, _, -, rfl⟩ := ho
+  exact absurd hu (by simp [isUnshared])
+
+/-- The run's witness exists. -/
+example : ∃ rd, (VQ (-1)).WF A rd := wfQ
+
+end LeanObjectModelTests.DelPhaseQueue
