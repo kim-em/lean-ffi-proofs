@@ -262,17 +262,45 @@ TRUST_SEP = re.compile(r'\|(?: *:?-{3,}:? *\|){4}')
 # a setext underline, refused alike).
 # HTML or a link (a tag, a comment's end, a link destination or reference),
 # whose text a reader may not see; read outside code spans, which show
-# their text literally (`CODE_SPAN`: a run of backticks to the next run of
-# the same length).
+# their text literally (`strip_code_spans`).
 HIDING = re.compile(r'<[A-Za-z!/?]|-->|\]\(|\]\[')
-CODE_SPAN = re.compile(r'(?<![`\\])(`+)(?!`).*?(?<!`)\1(?!`)')
+
+
+def strip_code_spans(t):
+    """`t` with its code spans removed, read as CommonMark does: a run of
+    backticks after an odd number of backslashes starts with an escaped,
+    literal backtick; a run opens a span closed by the next run of the same
+    length (backslashes inside a span are literal); an unclosed run is
+    literal text."""
+    out, i = [], 0
+    while i < len(t):
+        if t[i] != '`':
+            out.append(t[i]); i += 1
+            continue
+        j = i
+        while j < len(t) and t[j] == '`':
+            j += 1
+        k = i
+        while k > 0 and t[k - 1] == '\\':
+            k -= 1
+        start = i
+        if (i - k) % 2:
+            out.append('`'); start = i + 1
+        if start < j:
+            m = re.compile(r'(?<!`)`{%d}(?!`)' % (j - start)).search(t, j)
+            if m:
+                i = m.end()
+                continue
+            out.append(t[start:j])
+        i = j
+    return ''.join(out)
 
 
 def hidden(row):
     """Whether a table row holds HTML or a link outside code spans, each
     cell read alone (a table's cells are split at `|` before code spans are
     read, so a backtick in one cell pairs with none in another)."""
-    return any(HIDING.search(CODE_SPAN.sub('', c)) for c in re.split(r'(?<!\\)\|', row))
+    return any(HIDING.search(strip_code_spans(c)) for c in re.split(r'(?<!\\)\|', row))
 
 
 TRUST_OPENER = re.compile(r'^(?:---\s*$|[\s>*+\-\d.)]*(?:```|~~~|<[A-Za-z!/?]))')
@@ -440,8 +468,8 @@ def read_source(root, src):
 
 
 # The cited source files' extensions: Lean, C and C++ sources and headers,
-# and the build's files (`src/stdlib.make.in`, `CMakeLists.txt`, `.cmake`).
-EXT = r'(?:lean|c|cpp|h|in|txt|cmake)'
+# and the build's files (`src/stdlib.make.in`, `CMakeLists.txt`, `.cmake`, `.mk`).
+EXT = r'(?:lean|c|cpp|h|in|txt|cmake|mk)'
 # A file name and a line number apart (`object.cpp 12`, `` `lean.h` 3 ``): a
 # citation the audit cannot read.
 APART = re.compile(r'\.' + EXT + r'`?\s+\d')
@@ -450,7 +478,7 @@ APART = re.compile(r'\.' + EXT + r'`?\s+\d')
 # the audit cannot read, as is a parenthesized range after a code name
 # (`` `lean_dec_ref` (749-755) ``). (Two digits alone, as in `` `VA_BITS` 48 ``,
 # are not, nor a parenthesized number, a value as in `` `decSplitDigits` (160) ``.)
-BARE = re.compile(r'\blines? \d|`[A-Za-z_][\w./]*`(?:\s+\d{3,5}\b|[ \t]*\(?[ \t]*\d{1,5}[ \t]*[-\u2013\u2014][ \t]*\d{1,5}\b)')
+BARE = re.compile(r'\blines? \d|`[A-Za-z_][\w./:]*`(?:\s+\d{3,5}\b|[ \t]*\(?[ \t]*\d{1,5}[ \t]*[-\u2013\u2014][ \t]*\d{1,5}\b)')
 
 
 def unread_lines(text, rows):
@@ -875,7 +903,7 @@ SITES = {
     'headroom.lean_inc_ref_n': 'lean.h:733, in lean_inc_ref_n (the row starting `Headroom`)',
     'mark.lean_main': 'shell.cpp:358, in lean_main (the row starting `isUnshared`)',
     'mark.libleanshared': 'stdlib.make.in:141-183, the libleanshared rule (the row starting `isUnshared`)',
-    'mark.lean_run_main': 'thread.cpp:181, lean_run_main (the row starting `isUnshared`)',
+    'mark.lean_run_main': 'thread.cpp:181-185, lean_run_main (the row starting `isUnshared`)',
     'mark.is_unshared': 'object.cpp:544-547, is_unshared (the row starting `isUnshared`)',
     'mark.mark_persistent_fn': 'object.cpp:589-746, mark_persistent_fn to lean_mark_mt (the row starting `isUnshared`)',
     'stale.lean_inc_ref_n': 'lean.h:722-740, lean_inc_ref_n (the row starting `staleTo`)',
@@ -896,7 +924,7 @@ SITES = {
     'gstate.lean_st_ref_get': 'io.cpp:1531-1546, lean_st_ref_get (the row starting `GState` (`V`)',
     'gstate.lean_st_ref_get2': 'io.cpp:1548-1553, in lean_st_ref_get (the row starting `GState` (`V`)',
     'gstate.compact': 'compact.cpp:340-347, top level (the row starting `GState` (`V`)',
-    'gstate.cancel_tk_is_set': 'interrupt.cpp:99, in cancel_tk_is_set (the row starting `GState` (`V`)',
+    'gstate.cancel_tk_is_set': 'interrupt.cpp:98-101, cancel_tk_is_set (the row starting `GState` (`V`)',
     'gstate.ref_maybe_mt': 'io.cpp:1529-1555, ref_maybe_mt (the row starting `GState` (`V`)',
     'gstate.lean_is_unstuck_mt': 'lean.h:686-688, lean_is_unstuck_mt (the row starting `GState` (`V`)',
     'gstate.lean_inc_ref_n': 'lean.h:733, in lean_inc_ref_n (the row starting `GState` (`V`)',
@@ -944,7 +972,7 @@ SITES = {
     'callw.lean_copy_expand_array5': 'object.cpp:2424-2446, lean_copy_expand_array (the row starting `GState.callW`)',
     'access.lean_copy_expand_array': 'object.cpp:2424-2446, lean_copy_expand_array (the row starting `AccessibleS`)',
     'laid.lean_string_push': 'lean.h:1642-1663, in lean_string_push (the row starting `RunState.Laid`)',
-    'laid.push_back': 'object.cpp:329-332, push_back (the row starting `RunState.Laid`)',
+    'laid.set_next': 'object.cpp:317-327, set_next (the row starting `RunState.Laid`)',
     'markret.lean_mark_persistent': 'object.cpp:604-666, in lean_mark_persistent (the row starting `MarkLocal`)',
     'markret.lean_mark_mt': 'object.cpp:687-745, in lean_mark_mt (the row starting `MarkLocal`)',
     'temp.lean_inc_ref_n': 'lean.h:722-740, lean_inc_ref_n (the row starting `TempEv` (`inc`)',
@@ -1030,8 +1058,8 @@ SITES = {
 # `Div.c: 3` and `` `Div.c`:3 `` are no citation either, and fail as unread.
 NAMECH = r'[^\s`\'"()\[\]{}<>,;:*]'
 CITE = re.compile(r'(?<!' + NAMECH + r')(' + NAMECH + r'+?\.' + EXT + r'):(\d+)(?:-(\d+))?'
-                  r'(?![-\d\u2013\u2014]|\.\.|:\d|,\s*\d|[ \t]*(?:[-\u2013\u2014]|\.\.|:)[ \t]*\d)')
-LOOSE = re.compile(r'\.' + EXT + r'\b(?:\?[^\s#`]*)?`?(?::[ \t]*|[^\w\n]{0,3})(?:L|lines?\s*)?\d')
+                  r'(?!`?(?:[-\d\u2013\u2014]|\.\.|:\d|[ \t]*,\s*\d|[ \t]*(?:[-\u2013\u2014]|\.\.|:)[ \t]*\d))')
+LOOSE = re.compile(r'\.' + EXT + r'\b(?:\?[^\s#`]*)?`?(?:[ \t]*:\s*|[^\w\n]{0,3})(?:L|lines?\s*)?\d')
 
 
 # Memoized: the self-test checks the same blobs at each mutation.
@@ -1520,6 +1548,23 @@ def self_test(root):
          'cites src/CMakeLists.txt:880, a file of no canonical path'),
         ('a code name and a parenthesized range in a row', pins0,
          in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, `lean_dec_ref` (749\u2013755) |'), 'line number and no file'),
+        ('a comment after two literal backslashes and a code span', pins0,
+         in_row(brow, '| lean.h:375-377 |', '| \\\\`x` <!-- lean.h:375-377 --> `y` lean.h:375-377 |'),
+         'with HTML or a link'),
+        ('spaces around a citation colon', pins0, in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, object.cpp :  478 |'),
+         'has a citation the audit cannot read at offset'),
+        ('a grammar citation split after its colon', pins0, gram0 + '\n-- Div.c:\n3474\n',
+         'has a citation the audit cannot read'),
+        ('a range after a formatted citation and a comma', pins0,
+         in_row(brow, '| lean.h:375-377 |', '| `lean.h:375-377`, 999999-1000000 |'),
+         'has a citation the audit cannot read at offset'),
+        ('a range after a citation, a space and a comma', pins0,
+         in_row(brow, '| lean.h:375-377 |', '| lean.h:375-377 , 999999 |'), 'has a citation the audit cannot read at offset'),
+        ('a qualified name and a parenthesized range', pins0,
+         in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, `object_compactor::insert_ref` (340\u2013348) |'),
+         'line number and no file'),
+        ('a citation of a make fragment', pins0, in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, src/cadical.mk:20-22 |'),
+         'cites src/cadical.mk:20-22, a file of no canonical path'),
         ('a comment between escaped backticks', pins0,
          in_row(brow, '| lean.h:375-377 |', '| \\` <!-- lean.h:375-377 --> \\` lean.h:375-377 |'), 'with HTML or a link'),
         ('a permalink with a query string in prose', pins0,

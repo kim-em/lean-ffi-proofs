@@ -390,7 +390,7 @@ headroom.LEAN_RC_INC_MAX toolchain-lean src/include/lean/lean.h 699 716 e0de7d97
 headroom.lean_is_unstuck_mt toolchain-lean src/include/lean/lean.h 686 688 75df4d2abdd808a67d354e2e29f95550370378b81b077d79f2385d0499765363
 headroom.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 733 733 da03dddfcf45c8fb89d4b0ee86e54d3f264d8b22c5caa5122ff4bd0a99c9ea51
 mark.lean_main upstream-git src/util/shell.cpp 358 358 6209e10e6014ffd2573995c1aefc444adece4eb3806962405fda16afd5509e97
-mark.lean_run_main upstream-git src/runtime/thread.cpp 181 181 dfb679145165be227bce4429ea245f685717b6e6ff2cefced1ee4a55d50d21a2
+mark.lean_run_main upstream-git src/runtime/thread.cpp 181 185 09881d7b38ef4ea3e2edb8efbef96903c18d3f64fff9725ae2aabb164f68dc0a
 mark.is_unshared upstream-git src/runtime/object.cpp 544 547 18fa73200cc197761b7b6f4b7cdef0e97b77c0d887faf5ccc962be44f59e1f24
 mark.mark_persistent_fn upstream-git src/runtime/object.cpp 589 746 7aa00a3c183cd07b848b27ed478c0916fd82e387679657d56a4aacc8ba4e0b40
 mark.libleanshared upstream-git src/stdlib.make.in 141 183 5005968d88b4439077e3439196f6ec108cb253d72cf26d36aa67de79af3fd899
@@ -412,7 +412,7 @@ gstate.lean_st_ref_take upstream-git src/runtime/io.cpp 1556 1611 87934750cedb8a
 gstate.lean_st_ref_get upstream-git src/runtime/io.cpp 1531 1546 7da19fa4a1cff8c40a80d9e48faf496ac3060fc93755db1c054e93945f317ea9
 gstate.lean_st_ref_get2 upstream-git src/runtime/io.cpp 1548 1553 73796457747ece5066481aadd2b027a767bf2ac358c30ff71548a66f1214a81d
 gstate.compact upstream-git src/runtime/compact.cpp 340 347 832f06497f7d7933201c820be983a6e125e8962357f87f7de7c812723277431b
-gstate.cancel_tk_is_set upstream-git src/runtime/interrupt.cpp 99 99 e2b55a82a79504689a8cbc3f7de66dc9969d9ca09ff2f872b370bfb06a2a6b00
+gstate.cancel_tk_is_set upstream-git src/runtime/interrupt.cpp 98 101 8a10073efd7d0c26abfb7b6577143e13f67d12f0514407e96379b92a2c3546c2
 gstate.ref_maybe_mt upstream-git src/runtime/io.cpp 1529 1555 69b850a057a2ba0319a69317983b4ff415fd79f5619af89e600216fec544e6bb
 gstate.lean_is_unstuck_mt toolchain-lean src/include/lean/lean.h 686 688 75df4d2abdd808a67d354e2e29f95550370378b81b077d79f2385d0499765363
 gstate.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 733 733 da03dddfcf45c8fb89d4b0ee86e54d3f264d8b22c5caa5122ff4bd0a99c9ea51
@@ -460,7 +460,7 @@ callw.lean_mk_array2 upstream-git src/runtime/object.cpp 2402 2422 83c3e230cbd44
 callw.lean_copy_expand_array5 upstream-git src/runtime/object.cpp 2424 2446 30f8cf931adec0156d2f5cea5f6e102261fa569a5bb6187dd9bcee55ea0a394e
 access.lean_copy_expand_array upstream-git src/runtime/object.cpp 2424 2446 30f8cf931adec0156d2f5cea5f6e102261fa569a5bb6187dd9bcee55ea0a394e
 laid.lean_string_push toolchain-lean src/include/lean/lean.h 1642 1663 87f2b62b5b5304900e1c4367acd31c0a6d3437151814082bcecfc186395808bc
-laid.push_back upstream-git src/runtime/object.cpp 329 332 077a024d886627fc88d22eadd8b1098f0d63930a1834a7cb90015f3fb079140e
+laid.set_next upstream-git src/runtime/object.cpp 317 327 5faac7f577f85acc7b2803be615241f209fed9ca43dfa377e6c34c93e7d7f606
 markret.lean_mark_persistent upstream-git src/runtime/object.cpp 604 666 5784ed6e9245630b00f685b21e74b08364d2a660707c132c46b1d5ba39836d5a
 markret.lean_mark_mt upstream-git src/runtime/object.cpp 687 745 b9b05f41fe84697f2c14d9dd260cf860034a713f9d0cccfa2387c139444c7f59
 temp.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 722 740 c106335a778eb539181445d6fd12e4437c70024150e69abec0d6b5df55f84d9d
