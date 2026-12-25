@@ -111,6 +111,7 @@ import LeanObjectModelTests.LoanNest
 import LeanObjectModelTests.LoanKept
 import LeanObjectModelTests.MarkApply
 import LeanObjectModelTests.RelyBacked
+import LeanObjectModelTests.RelyKind
 import LeanObjectModelTests.IRunBuild
 import LeanObjectModelTests.RefSwapDomDerive
 import LeanObjectModelTests.IRunBuildFast
