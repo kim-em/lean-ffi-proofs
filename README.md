@@ -340,9 +340,10 @@ a grammar as well (the script's `ROWS`, 48 rows, each with its own site prefix),
 start of its Definition cell (the copied relation `OwnStepS` `alloc` by its row of the
 copied-relations table). A line of `docs/TRUST.md` that cites a source by line but is no row the
 audit reads fails, as does a row with a line number and no file (`` `fn` 1896 ``, `lines 454-471`)
-or with a file and its line number apart (`object.cpp 478`); each line is also read joined to
-the next, so a citation broken by a soft wrap is seen. The cited files include the build template
-`src/stdlib.make.in`. One kind of citation is not hashed: citations of mimalloc's sources
+or with a file and its line number apart (`object.cpp 478`); each paragraph is also read joined across
+its line breaks, so a citation broken by soft wraps is seen. The cited files include the build
+template `src/stdlib.make.in`; a citation by line of another build file (`CMakeLists.txt`, a
+`.cmake` file) fails until it is pinned. One kind of citation is not hashed: citations of mimalloc's sources
 (`src/alloc/alloc.c`, `src/alloc/free.c`, `src/alloc/page-queue.c`, `doc/mimalloc-doc.h`,
 mimalloc v3.6.1, which Lean builds), in the allocation row only (`FOREIGN_ROWS`), are listed by
 exact name and counted on each run: no checkout of mimalloc is pinned, so their text is not
@@ -357,8 +358,8 @@ the Lean sources and `lean.h` to equal the installed toolchain's copy of it, eve
 grammar's sites (the script's `GRAMMARS`, by site prefix: `dec.`, `plat.`, `gcd.`, `del.`, `rc.` and each `ROWS` row's) in the one
 file its name stands for (a bare name the script's `CANON`, a path suffix such
 as `Big/Div.lean` or `ByteArray/Basic.c` the one canonical path ending in it, `PATHS`), every
-`.lean`, `.c`, `.cpp`, `.h` or `.make.in` followed within three other characters by a digit (as in
-`Div.c: 3` or `object.cpp (478-483)`), by `L` and a digit (a permalink's `#L478`) or by `line`
+`.lean`, `.c`, `.cpp`, `.h`, `.in`, `.txt` or `.cmake` followed by a colon and a digit after any
+spaces, or within three other characters by a digit (as in `Div.c: 3` or `object.cpp (478-483)`), by `L` and a digit (a permalink's `#L478`) or by `line`
 and a digit to lie inside a citation it parses, a citation's range to end with no
 other range syntax after it, every pinned range to be
 cited by its grammar with exactly its endpoints, and a review line naming the

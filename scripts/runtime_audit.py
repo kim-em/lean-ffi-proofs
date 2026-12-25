@@ -23,8 +23,8 @@ the audit reads fails, as does a line number with no file
 (`` `fn` 1896 ``, `lines 454-471`) or apart from its file in a row.
 Citations of mimalloc's sources (`FOREIGN`, no checkout of them pinned) are
 not hashed: they are counted and listed by exact name, in the allocation row
-only (`FOREIGN_ROWS`). A line of docs/TRUST.md is read whole and joined to
-the next, so a citation broken across a soft wrap is still seen.
+only (`FOREIGN_ROWS`). Each paragraph of docs/TRUST.md is also read joined
+across its line breaks, so a citation broken by soft wraps is still seen.
 A grammar's docstrings cite the runtime source by `file:line` or
 `file:first-last`, the file by its name or a path suffix (`Big/Div.lean`,
 `ByteArray/Basic.c`): a citation with a directory names the one
@@ -51,9 +51,10 @@ closed:
   copy (`lean --print-prefix`): its Lean sources and `lean.h`;
 - the grammars' prefixes are distinct, and each site belongs to one
   grammar (its prefix: `dec.`, `plat.`, `gcd.`, `del.`, `rc.`, or a
-  `ROWS` row's); every `.lean`, `.c`, `.cpp`, `.h` or `.make.in` followed within
-  three other characters by a digit, `L` and a digit or `line` and a
-  digit (`LOOSE`) in a grammar is in a citation the audit reads, its file the whole name before the `:`, its range ending
+  `ROWS` row's); every `.lean`, `.c`, `.cpp`, `.h`, `.in`, `.txt` or `.cmake`
+  (`EXT`) followed by a colon, any spaces and a digit, or within three
+  other characters by a digit, `L` and a digit or `line` and a digit
+  (`LOOSE`) in a grammar is in a citation the audit reads, its file the whole name before the `:`, its range ending
   with no other range syntax after it; every citation is a forward range and
   lies inside a pinned range of that grammar's sites in the file it
   names; and every pinned range is cited with exactly its endpoints at
@@ -264,7 +265,7 @@ TRUST_SEP = re.compile(r'\|(?: *:?-{3,}:? *\|){4}')
 # their text literally (`CODE_SPAN`: a run of backticks to the next run of
 # the same length).
 HIDING = re.compile(r'<[A-Za-z!/?]|-->|\]\(|\]\[')
-CODE_SPAN = re.compile(r'(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)')
+CODE_SPAN = re.compile(r'(?<![`\\])(`+)(?!`).*?(?<!`)\1(?!`)')
 
 
 def hidden(row):
@@ -438,16 +439,18 @@ def read_source(root, src):
     return (row or ''), (f'{src[0]} {prob}' if prob else None)
 
 
-# The cited source files' extensions (`src/stdlib.make.in`, a build template,
-# among them).
-EXT = r'(?:lean|c|cpp|h|make\.in)'
+# The cited source files' extensions: Lean, C and C++ sources and headers,
+# and the build's files (`src/stdlib.make.in`, `CMakeLists.txt`, `.cmake`).
+EXT = r'(?:lean|c|cpp|h|in|txt|cmake)'
 # A file name and a line number apart (`object.cpp 12`, `` `lean.h` 3 ``): a
 # citation the audit cannot read.
 APART = re.compile(r'\.' + EXT + r'`?\s+\d')
 # A line number with no file at all: `lines 454-471`, or a code name and a
 # bare line number or range (`` `lean_nat_add` 1896 ``): read as a citation
-# the audit cannot read. (Two digits alone, as in `` `VA_BITS` 48 ``, are not.)
-BARE = re.compile(r'\blines? \d|`[A-Za-z_][\w./]*`\s+(?:\d{3,5}|\d{1,5}-\d{1,5})\b')
+# the audit cannot read, as is a parenthesized range after a code name
+# (`` `lean_dec_ref` (749-755) ``). (Two digits alone, as in `` `VA_BITS` 48 ``,
+# are not, nor a parenthesized number, a value as in `` `decSplitDigits` (160) ``.)
+BARE = re.compile(r'\blines? \d|`[A-Za-z_][\w./]*`(?:\s+\d{3,5}\b|[ \t]*\(?[ \t]*\d{1,5}[ \t]*[-\u2013\u2014][ \t]*\d{1,5}\b)')
 
 
 def unread_lines(text, rows):
@@ -464,13 +467,28 @@ def unread_lines(text, rows):
         if any(p.search(l) for p in pats):
             out.append(n)
             continue
-        # a citation across a soft wrap: this line's end and the next's start
-        if n < len(lines) and lines[n] not in mine:
-            head, tail = l.rstrip(), lines[n].lstrip(' \t>')
-            joined = head + ' ' + tail
-            if any(m.start() < len(head) < m.end() for p in pats for m in p.finditer(joined)) or \
-                    any(m.start() < len(head) < m.end() for p in pats for m in p.finditer(head + tail)):
-                out.append(n)
+    # a citation across soft wraps: each run of consecutive nonblank lines
+    # that are no rows, read joined (by a space and by nothing), any match
+    # spanning a line break reported at the line where it starts
+    run = []
+    for n, l in enumerate(lines + [''], 1):
+        if l.strip() and l not in mine:
+            run.append(n)
+            continue
+        if len(run) > 1:
+            parts = [lines[run[0] - 1].rstrip()] + [lines[k - 1].strip(' \t>').rstrip() for k in run[1:]]
+            for sep in (' ', ''):
+                starts, pos = [], 0
+                for t in parts:
+                    starts.append(pos); pos += len(t) + len(sep)
+                joined = sep.join(parts)
+                for p in pats:
+                    for m in p.finditer(joined):
+                        i = max(k for k, st in enumerate(starts) if st <= m.start())
+                        if m.end() > starts[i] + len(parts[i]) and run[i] not in out:
+                            out.append(run[i])
+        run = []
+    out.sort()
     return out
 
 # The inventory: each site, and the trusted definitions whose reading it
@@ -656,7 +674,7 @@ SITES = {
     'box.lean_is_scalar': 'lean.h:375-377, lean_is_scalar (the row starting `box`)',
     'abi.toCType': 'EmitC.lean:31-44, Lean.Expr.toCType (the row starting `AbiVal`)',
     'scalar.lean_box_uint32': 'lean.h:3418-3474, lean_box_uint32 (the row starting scalar `LeanRepr` instances (`UInt8`)',
-    'view.lean_ctor_set_tag': 'lean.h:907, lean_ctor_set_tag (the row starting `EncodesView`)',
+    'view.lean_ctor_set_tag': 'lean.h:907-910, lean_ctor_set_tag (the row starting `EncodesView`)',
     'view.set_next': 'object.cpp:317-322, set_next (the row starting `EncodesView`)',
     'view.dec': 'object.cpp:340-350, dec (the row starting `EncodesView`)',
     'objrepr.maxBytes': 'Basic.lean:50-72, maxBytes (the row starting object `LeanRepr` instances (`ByteArray`)',
@@ -700,31 +718,31 @@ SITES = {
     'drop.lean_copy_string': 'object.cpp:1768-1782, lean_copy_string (the row starting `AllocView.blocks`)',
     'drop.lean_copy_expand_array': 'object.cpp:2424-2456, lean_copy_expand_array (the row starting `AllocView.blocks`)',
     'drop.object2': 'object.cpp:1113-1134, top level (the row starting `AllocView.blocks`)',
-    'drop.lean_free_small_object': 'lean.h:608, lean_free_small_object (the row starting `AllocView.blocks`)',
-    'drop.lean_dec_ref': 'lean.h:749, lean_dec_ref (the row starting `AllocView.blocks`)',
-    'drop.lean_ensure_exclusive_array': 'lean.h:1168, lean_ensure_exclusive_array (the row starting `AllocView.blocks`)',
-    'drop.lean_sarray_ensure_exclusive': 'lean.h:1297, lean_sarray_ensure_exclusive (the row starting `AllocView.blocks`)',
-    'drop.lean_string_ensure_exclusive': 'lean.h:1618, lean_string_ensure_exclusive (the row starting `AllocView.blocks`)',
+    'drop.lean_free_small_object': 'lean.h:608-617, lean_free_small_object (the row starting `AllocView.blocks`)',
+    'drop.lean_dec_ref': 'lean.h:749-755, lean_dec_ref (the row starting `AllocView.blocks`)',
+    'drop.lean_ensure_exclusive_array': 'lean.h:1168-1171, lean_ensure_exclusive_array (the row starting `AllocView.blocks`)',
+    'drop.lean_sarray_ensure_exclusive': 'lean.h:1297-1303, lean_sarray_ensure_exclusive (the row starting `AllocView.blocks`)',
+    'drop.lean_string_ensure_exclusive': 'lean.h:1618-1621, lean_string_ensure_exclusive (the row starting `AllocView.blocks`)',
     'big.recip': 'Div.lean:232-240, recip (the row starting `bigHdr`)',
     'big.divModNewton': 'Div.lean:292-299, divModNewton (the row starting `bigHdr`)',
     'big.bigUSizeToNat': 'BigRuntime.lean:439-595, bigUSizeToNat (the row starting `bigHdr`)',
     'big.lean_bignum_panic_out_of_memory': 'object.cpp:1428-1514, lean_bignum_panic_out_of_memory (the row starting `bigHdr`)',
-    'big.lean_usize_to_nat': 'lean.h:1873, lean_usize_to_nat (the row starting `bigHdr`)',
-    'big.lean_nat_add': 'lean.h:1896, lean_nat_add (the row starting `bigHdr`)',
-    'big.lean_nat_dec_eq': 'lean.h:1982, lean_nat_dec_eq (the row starting `bigHdr`)',
-    'big.lean_int64_to_int': 'lean.h:2118, lean_int64_to_int (the row starting `bigHdr`)',
+    'big.lean_usize_to_nat': 'lean.h:1873-1878, lean_usize_to_nat (the row starting `bigHdr`)',
+    'big.lean_nat_add': 'lean.h:1896-1901, lean_nat_add (the row starting `bigHdr`)',
+    'big.lean_nat_dec_eq': 'lean.h:1982-1984, lean_nat_dec_eq (the row starting `bigHdr`)',
+    'big.lean_int64_to_int': 'lean.h:2118-2123, lean_int64_to_int (the row starting `bigHdr`)',
     'big.LEAN_MAX_SMALL_NAT': 'lean.h:1853-1872, in LEAN_MAX_SMALL_NAT (the row starting `bigHdr`)',
     'big.LEAN_MIN_SMALL_INT': 'lean.h:2089-2107, in LEAN_MIN_SMALL_INT (the row starting `bigHdr`)',
     'bigsmall.natToDecimal': 'BigRuntime.lean:453-555, natToDecimal (the row starting `NatBigUnPre`)',
     'bigsmall.lean_cstr_to_nat': 'object.cpp:1455-1457, lean_cstr_to_nat (the row starting `NatBigUnPre`)',
     'bigsmall.lean_cstr_to_int': 'object.cpp:1504-1506, lean_cstr_to_int (the row starting `NatBigUnPre`)',
     'bigsmall.lean_bignum_panic_invalid_numeral': 'object.cpp:1446-1453, lean_bignum_panic_invalid_numeral (the row starting `NatBigUnPre`)',
-    'bigsmall.lean_nat_succ': 'lean.h:1889, lean_nat_succ (the row starting `NatBigUnPre`)',
+    'bigsmall.lean_nat_succ': 'lean.h:1889-1894, lean_nat_succ (the row starting `NatBigUnPre`)',
     'bigsmall.lean_nat_land': 'lean.h:2018-2040, lean_nat_land (the row starting `NatBigUnPre`)',
     'bigsmall.lean_nat_shiftl': 'lean.h:2055-2083, lean_nat_shiftl (the row starting `NatBigUnPre`)',
-    'bigsmall.lean_int_neg': 'lean.h:2153, lean_int_neg (the row starting `NatBigUnPre`)',
-    'bigsmall.lean_scalar_to_int64': 'lean.h:2125, lean_scalar_to_int64 (the row starting `NatBigUnPre`)',
-    'bigsmall.lean_alloc_string': 'lean.h:1579, lean_alloc_string (the row starting `NatBigUnPre`)',
+    'bigsmall.lean_int_neg': 'lean.h:2153-2159, lean_int_neg (the row starting `NatBigUnPre`)',
+    'bigsmall.lean_scalar_to_int64': 'lean.h:2125-2131, lean_scalar_to_int64 (the row starting `NatBigUnPre`)',
+    'bigsmall.lean_alloc_string': 'lean.h:1579-1586, lean_alloc_string (the row starting `NatBigUnPre`)',
     'bigother.bigSizeTToInt': 'BigRuntime.lean:456-476, bigSizeTToInt (the row starting `NatOverflowMul`)',
     'bigother.natOverflowMul': 'BigRuntime.lean:492-499, natOverflowMul (the row starting `NatOverflowMul`)',
     'bigother.natPowMod': 'BigRuntime.lean:531-552, natPowMod (the row starting `NatOverflowMul`)',
@@ -732,15 +750,15 @@ SITES = {
     'bigother.intNonneg': 'BigRuntime.lean:593-594, intNonneg (the row starting `NatOverflowMul`)',
     'bigother.lean_nat_big_hash': 'object.cpp:1478-1502, lean_nat_big_hash (the row starting `NatOverflowMul`)',
     'bigother.lean_big_int_to_int': 'object.cpp:1508-1510, lean_big_int_to_int (the row starting `NatOverflowMul`)',
-    'bigother.lean_nat_mul': 'lean.h:1916, lean_nat_mul (the row starting `NatOverflowMul`)',
-    'bigother.lean_nat_div_exact': 'lean.h:1946, lean_nat_div_exact (the row starting `NatOverflowMul`)',
+    'bigother.lean_nat_mul': 'lean.h:1916-1930, lean_nat_mul (the row starting `NatOverflowMul`)',
+    'bigother.lean_nat_div_exact': 'lean.h:1946-1957, lean_nat_div_exact (the row starting `NatOverflowMul`)',
     'bigother.lean_nat_hash': 'lean.h:2053, lean_nat_hash (the row starting `NatOverflowMul`)',
-    'bigother.lean_int_to_int': 'lean.h:2109, lean_int_to_int (the row starting `NatOverflowMul`)',
-    'bigother.lean_nat_to_int': 'lean.h:2141, lean_nat_to_int (the row starting `NatOverflowMul`)',
-    'bigother.lean_int_div_exact': 'lean.h:2216, lean_int_div_exact (the row starting `NatOverflowMul`)',
-    'bigother.lean_int_to_nat': 'lean.h:2368, lean_int_to_nat (the row starting `NatOverflowMul`)',
-    'bigother.lean_int_dec_nonneg': 'lean.h:2392, lean_int_dec_nonneg (the row starting `NatOverflowMul`)',
-    'bigother.lean_uint64_mix_hash': 'lean.h:2608, lean_uint64_mix_hash (the row starting `NatOverflowMul`)',
+    'bigother.lean_int_to_int': 'lean.h:2109-2116, lean_int_to_int (the row starting `NatOverflowMul`)',
+    'bigother.lean_nat_to_int': 'lean.h:2141-2151, lean_nat_to_int (the row starting `NatOverflowMul`)',
+    'bigother.lean_int_div_exact': 'lean.h:2216-2238, lean_int_div_exact (the row starting `NatOverflowMul`)',
+    'bigother.lean_int_to_nat': 'lean.h:2368-2375, lean_int_to_nat (the row starting `NatOverflowMul`)',
+    'bigother.lean_int_dec_nonneg': 'lean.h:2392-2397, lean_int_dec_nonneg (the row starting `NatOverflowMul`)',
+    'bigother.lean_uint64_mix_hash': 'lean.h:2608-2617, lean_uint64_mix_hash (the row starting `NatOverflowMul`)',
     'apply.lean_mark_mt': 'object.cpp:687-745, in lean_mark_mt (the row starting `ObjBody.mapFields`)',
     'apply.fix_args': 'apply.cpp:14-38, fix_args (the row starting `ObjBody.mapFields`)',
     'apply.apply_oversat': 'apply.cpp:125-143, apply_oversat (the row starting `ObjBody.mapFields`)',
@@ -748,8 +766,8 @@ SITES = {
     'apply.lean_apply_n': 'apply.cpp:775-796, lean_apply_n (the row starting `ObjBody.mapFields`)',
     'apply.toCString': 'EmitC.lean:163-166, Arg.toCString (the row starting `ObjBody.mapFields`)',
     'apply.emitErased': 'EmitC.lean:726-728, emitErased (the row starting `ObjBody.mapFields`)',
-    'apply.lean_alloc_closure': 'lean.h:999, lean_alloc_closure (the row starting `ObjBody.mapFields`)',
-    'apply.lean_thunk_get': 'lean.h:1744, lean_thunk_get (the row starting `ObjBody.mapFields`)',
+    'apply.lean_alloc_closure': 'lean.h:999-1008, lean_alloc_closure (the row starting `ObjBody.mapFields`)',
+    'apply.lean_thunk_get': 'lean.h:1744-1748, lean_thunk_get (the row starting `ObjBody.mapFields`)',
     'apply.lean_task_map': 'lean.h:1798, in lean_task_map (the row starting `ObjBody.mapFields`)',
     'apply.lean_task_get': 'object.cpp:1293-1295, lean_task_get (the row starting `ObjBody.mapFields`)',
     'call.lean_st_ref_put': 'io.cpp:1576-1585, lean_st_ref_put (the row starting `argRefs`)',
@@ -782,10 +800,10 @@ SITES = {
     'backing.compact2': 'compact.cpp:287, top level (the row starting `GState.BackingKept`)',
     'backing.compact3': 'compact.cpp:325, top level (the row starting `GState.BackingKept`)',
     'backing.mk_pair': 'sharecommon.cpp:210, in mk_pair (the row starting `GState.BackingKept`)',
-    'backing.lean_array_byte_size': 'lean.h:1056, lean_array_byte_size (the row starting `GState.BackingKept`)',
-    'backing.lean_sarray_byte_size': 'lean.h:1270, lean_sarray_byte_size (the row starting `GState.BackingKept`)',
+    'backing.lean_array_byte_size': 'lean.h:1056-1058, lean_array_byte_size (the row starting `GState.BackingKept`)',
+    'backing.lean_sarray_byte_size': 'lean.h:1270-1272, lean_sarray_byte_size (the row starting `GState.BackingKept`)',
     'backing.lean_string_byte_size': 'lean.h:1589, lean_string_byte_size (the row starting `GState.BackingKept`)',
-    'backing.lean_set_st_header': 'lean.h:834, lean_set_st_header (the row starting `GState.BackingKept`)',
+    'backing.lean_set_st_header': 'lean.h:834-842, lean_set_st_header (the row starting `GState.BackingKept`)',
     'backing.lean_alloc_ctor': 'lean.h:881, in lean_alloc_ctor (the row starting `GState.BackingKept`)',
     'backing.lean_alloc_closure': 'lean.h:1003, in lean_alloc_closure (the row starting `GState.BackingKept`)',
     'backing.lean_alloc_array2': 'lean.h:1049, in lean_alloc_array (the row starting `GState.BackingKept`)',
@@ -863,7 +881,7 @@ SITES = {
     'stale.lean_inc_ref_n': 'lean.h:722-740, lean_inc_ref_n (the row starting `staleTo`)',
     'stale.lean_dec_ref_cold': 'object.cpp:469-485, lean_dec_ref_cold (the row starting `staleTo`)',
     'gstate.lean_mark_mt': 'object.cpp:681-745, lean_mark_mt (the row starting `GState` (`V`)',
-    'gstate.lean_mark_mt2': 'object.cpp:687, in lean_mark_mt (the row starting `GState` (`V`)',
+    'gstate.lean_mark_mt2': 'object.cpp:685, in lean_mark_mt (the row starting `GState` (`V`)',
     'gstate.lean_dec_ref_cold': 'object.cpp:469-484, lean_dec_ref_cold (the row starting `GState` (`V`)',
     'gstate.lean_dynlib_load': 'dynlib.cpp:70-86, lean_dynlib_load (the row starting `GState` (`V`)',
     'gstate.lean_string_push': 'lean.h:1642-1663, in lean_string_push (the row starting `GState` (`V`)',
@@ -877,7 +895,7 @@ SITES = {
     'gstate.lean_st_ref_take': 'io.cpp:1556-1611, lean_st_ref_take (the row starting `GState` (`V`)',
     'gstate.lean_st_ref_get': 'io.cpp:1531-1546, lean_st_ref_get (the row starting `GState` (`V`)',
     'gstate.lean_st_ref_get2': 'io.cpp:1548-1553, in lean_st_ref_get (the row starting `GState` (`V`)',
-    'gstate.compact': 'compact.cpp:340, top level (the row starting `GState` (`V`)',
+    'gstate.compact': 'compact.cpp:340-347, top level (the row starting `GState` (`V`)',
     'gstate.cancel_tk_is_set': 'interrupt.cpp:99, in cancel_tk_is_set (the row starting `GState` (`V`)',
     'gstate.ref_maybe_mt': 'io.cpp:1529-1555, ref_maybe_mt (the row starting `GState` (`V`)',
     'gstate.lean_is_unstuck_mt': 'lean.h:686-688, lean_is_unstuck_mt (the row starting `GState` (`V`)',
@@ -886,7 +904,7 @@ SITES = {
     'gstate.dec': 'object.cpp:340-350, dec (the row starting `GState` (`V`)',
     'incadj.lean_is_unstuck_mt': 'lean.h:686-689, lean_is_unstuck_mt (the row starting `IncAdjust`)',
     'incadj.lean_inc_ref_n': 'lean.h:722-740, lean_inc_ref_n (the row starting `IncAdjust`)',
-    'incadj.lean_inc_ref': 'lean.h:742, lean_inc_ref (the row starting `IncAdjust`)',
+    'incadj.lean_inc_ref': 'lean.h:742-744, lean_inc_ref (the row starting `IncAdjust`)',
     'incadj.lean_inc_ref_huge_n': 'object.cpp:459-464, in lean_inc_ref_huge_n (the row starting `IncAdjust`)',
     'incland.lean_inc_ref_n': 'lean.h:722-740, lean_inc_ref_n (the row starting `IncLand`)',
     'incland.lean_is_unstuck_mt': 'lean.h:686-688, lean_is_unstuck_mt (the row starting `IncLand`)',
@@ -1012,8 +1030,8 @@ SITES = {
 # `Div.c: 3` and `` `Div.c`:3 `` are no citation either, and fail as unread.
 NAMECH = r'[^\s`\'"()\[\]{}<>,;:*]'
 CITE = re.compile(r'(?<!' + NAMECH + r')(' + NAMECH + r'+?\.' + EXT + r'):(\d+)(?:-(\d+))?'
-                  r'(?![-\d\u2013\u2014]|\.\.|:\d|,\s*\d|[ \t]*[-\u2013\u2014][ \t]*\d)')
-LOOSE = re.compile(r'\.' + EXT + r'\b(?:\?[^\s#`]*)?`?[^\w\n]{0,3}(?:L|lines?\s*)?\d')
+                  r'(?![-\d\u2013\u2014]|\.\.|:\d|,\s*\d|[ \t]*(?:[-\u2013\u2014]|\.\.|:)[ \t]*\d)')
+LOOSE = re.compile(r'\.' + EXT + r'\b(?:\?[^\s#`]*)?`?(?::[ \t]*|[^\w\n]{0,3})(?:L|lines?\s*)?\d')
 
 
 # Memoized: the self-test checks the same blobs at each mutation.
@@ -1240,6 +1258,7 @@ def self_test(root):
     crow, _ = row_locate(trust0, keys['copyAlloc'])
     arow, _ = row_locate(trust0, keys['alloc'])
     mrkrow, _ = row_locate(trust0, keys['mark'])
+    wrow, _ = row_locate(trust0, keys['actor'])
     bpin = next(l for l in pins0.split('\n') if l.startswith('box.lean_is_scalar '))
     iopin = next(l for l in pins0.split('\n') if ' src/runtime/io.cpp ' in l)
     rcpin = next(l for l in pins0.split('\n') if ' src/Lean/Compiler/LCNF/ExplicitRC.lean ' in l)
@@ -1479,13 +1498,30 @@ def self_test(root):
          'has a citation the audit cannot read at offset'),
         ('a mimalloc citation in a grammar of no exemption', pins0, gram0 + '\n-- src/alloc/free.c:417-426\n',
          'cites src/alloc/free.c:417-426, a file of no canonical path'),
-        ("this repository's file cited in a row of no exemption", pins0,
-         in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, LeanObjectModel/RC.lean:80 |'),
+        ("this repository's file cited by line in the row that once cited one", pins0,
+         in_row(wrow, '`incRefN`, LeanObjectModel/RC.lean', 'LeanObjectModel/RC.lean:80'),
          'cites LeanObjectModel/RC.lean:80, a file of no canonical path'),
         ('a spaced range tail', pins0, in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, lean.h:375 \u2013 999999 |'),
          'has a citation the audit cannot read at offset'),
         ('a citation across a soft wrap in prose', pins0, {TRUST: trust0 + '\nSee object.cpp:\n478-483.\n'},
          'no row the audit reads'),
+        ('a citation across two soft wraps in prose', pins0,
+         {TRUST: trust0 + '\nSee `object.cpp\n:\n478-483`.\n'}, 'no row the audit reads'),
+        ('a spaced dot range tail', pins0, in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377 .. 999999 |'),
+         'has a citation the audit cannot read at offset'),
+        ('a spaced colon range tail', pins0, in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377 : 999999 |'),
+         'has a citation the audit cannot read at offset'),
+        ('spaces after a citation colon', pins0, in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, object.cpp:   478 |'),
+         'has a citation the audit cannot read at offset'),
+        ('spaces after a citation colon in a grammar', pins0, gram0 + '\n-- Div.c:   3474\n',
+         'has a citation the audit cannot read'),
+        ('a citation of the build configuration', pins0,
+         in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, src/CMakeLists.txt:880 |'),
+         'cites src/CMakeLists.txt:880, a file of no canonical path'),
+        ('a code name and a parenthesized range in a row', pins0,
+         in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, `lean_dec_ref` (749\u2013755) |'), 'line number and no file'),
+        ('a comment between escaped backticks', pins0,
+         in_row(brow, '| lean.h:375-377 |', '| \\` <!-- lean.h:375-377 --> \\` lean.h:375-377 |'), 'with HTML or a link'),
         ('a permalink with a query string in prose', pins0,
          {TRUST: trust0 + '\nSee [x](https://h/ExplicitRC.lean?plain=1#L454-L471).\n'}, 'no row the audit reads'),
         ('a comment between an unmatched double backtick and a single one', pins0,
