@@ -153,7 +153,9 @@ premises are its `DelStep` constructor's (`DelStepAt.toDelStep`), narrowed:
   not returning -1) or `finalMT` (returning -1, pushed); or `skip` (the
   test read a persistent count or one at or below `LEAN_RC_STICKY_DROP`,
   at a nonpositive current count, so zero and an overflowed single-threaded
-  count included), the count and bytes as they are, the slot advanced;
+  count included), the count and bytes as they are, the slot advanced: it
+  writes nothing, and is linearized at its deciding read, the sticky test's
+  (docs/TRUST.md, the `m_rc` row);
 - every arm but `commit` and `finalMT` has no child release open, and those
   two have the label's `(tid, w)` open.
 State pairs `DelStep` admits that have no label: `scanAbort`'s;
