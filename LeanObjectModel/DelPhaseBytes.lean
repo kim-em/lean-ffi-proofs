@@ -30,8 +30,9 @@ links. The slots the loop skips (boxed scalars, null optional slots,
   (`OtherStepT.changed_D`); a deletion's step keeps every surviving node
   of the deletion list, entry and bytes: it writes a child's count word or
   link, off the list and apart, or frees its own active node in its block
-  (`DelStep.keep_D`). A queued node is no run's active one
-  (`DelShape.node_unique`), so not freed.
+  (`DelStep.keep_D`). A queued node is no run's active one: not
+  another run's (`DelShape.node_unique`) nor its own run's
+  (`GState.DelShape.active_not_todo`), so not freed.
 - **The call's loop steps** (`OwnDelLoop.runBytes`) and **its start**
   (`OwnDelStart.runBytes`): a child's count update or link write is apart
   from the nodes; the object a push or the start takes into the deletion
@@ -457,7 +458,8 @@ theorem OtherStepT.keep_D {X : Nat → Prop} {s s' : RunState} (h : OtherStepT A
 /-- **The bytes of a run's surviving nodes are kept by another thread's step**: its nodes are
 being deleted, so only a deletion's step may change them (`OtherStepT.changed_D`), which keeps
 every node it does not free (`DelStep.keep_D`) and frees a run's active node alone, none of
-the run's queued ones (`GState.DelShape.node_unique`). Nothing here ties `r` to the call: if
+the run's queued ones (`GState.DelShape.node_unique` for another run's,
+`GState.DelShape.active_not_todo` for its own). Nothing here ties `r` to the call: if
 the step frees `r`'s active node, the result's active part, guarded by the post-state's heap,
 says nothing of it. For the call's run, `PhaseCut.env` has the cursor edit and the post-state's
 discipline, by which the active node survives. -/

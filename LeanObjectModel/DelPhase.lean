@@ -26,7 +26,9 @@ definitions, no definition of a step or a run changed.
   the layout but for exempt arrays each held by the call exclusively, the
   tokens, and the phase's facts (`PhaseFacts`): at an open release the
   opening facts (`RelOpen`, which `OpenCert.relOpen` derives from the
-  opening certificate); during the call's deletion its structure and the
+  opening certificate and the record's target shared, a premise that
+  `SeqR.open_shared` supplies for an opening stretch seeded with the
+  discipline at the certificate's entry); during the call's deletion its structure and the
   ledger bound (`DelPhaseInv`), its open child record well formed
   (`RecordOKAt`), its remaining reach public (`RunPublic`) and the bytes
   its steps read of the run's nodes (`RunBytes`: the active node's from
@@ -1234,9 +1236,7 @@ theorem EnvE_RDAt.shape {Ψ : RetPolicy} {c p : Nat → Nat} {W : List Nat} {tid
 
 /-- What the call's run has to drop at its start is contained in what
 owning edges reach from its root before the start: the root's slots, none
-dropped, and the owning edges on from them off the deletion list. (Not
-conversely: `OwnedReach` has the root itself, which the run does not
-reach.) -/
+dropped, and the owning edges on from them off the deletion list. -/
 theorem OwnDelStart.reach {tid a : Nat} {c p : Nat → Nat} {s s₁ : RunState}
     (h : OwnDelStart A tid a c p s s₁) {x : Nat}
     (hx : RunReach s₁.g ⟨some (a, 0), [], none⟩ x) :

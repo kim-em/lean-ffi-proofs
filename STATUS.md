@@ -4762,17 +4762,19 @@ and its exit are on main.
         `DelPhaseBytes.lean`), from an opening cut: at an open release
         the discipline, the layout and the tokens with the opening facts
         (`RelOpen`, which `OpenCert.relOpen` derives from a certified
-        opening, the record's target shared a premise of
+        opening, the record's target shared a premise of it and of
         `PhaseCut.of_open`, which `SeqR.open_shared` supplies when the
         opening stretch is seeded with the discipline at the
         certificate's entry), at `idle` the first three
         (`PhaseCut.of_idle`). At each cut: the discipline and the ledger
-        bound (`DisciplineS`, `GState.LedgerWF`), the layout but for
+        bound (`DisciplineS`, `GState.LedgerWF`; its global invariant
+        and deletions' shape, `DisciplineS.inv`, `DisciplineS.deletions`,
+        are `SeqRD.recordJ_at`'s premise at every split start's
+        pre-state), the layout but for
         arrays the call holds exclusively (`RunState.LaidE`, `CallExcl`),
         the tokens; during the deletion its structure (`DelPhaseShape`),
         its open child record well formed (`RecordOKAt`, so `RecordJ`:
-        `PhaseCut.recordJ`, and `SeqRD.recordJ_at`'s premise at every
-        split start), the run's remaining owning reach shared, unmarked
+        `PhaseCut.recordJ`), the run's remaining owning reach shared, unmarked
         and unreserved (`RunPublic`, so `finalMT`'s unmarkedness at
         every push), and the bytes the run's steps read of its nodes
         as the loop's reads are modelled (`RunBytes`: the active node's
@@ -4794,8 +4796,9 @@ and its exit are on main.
         gives the pushed child no thread's reference and only sourced
         ledger entries (`DisciplineS.final_unref`, by the count equation,
         `GlobalCount.margin_sources`). Survival of the rest of the
-        deletion is not claimed: an object owned by one not yet queued is
-        freed later by the same deletion;
+        deletion is not claimed: an object owned by one not yet queued
+        can be freed later by the same deletion, if the drop of the
+        owning field exhausts it;
       - the drop's domain at an open release
         (`PhaseCut.release_dropPreGlobal`; along a run, backing from the
         run, `SeqRD.release_dropPreGlobal`): the drop of the record's
