@@ -1,0 +1,2 @@
+one: compiled-chain allowlist, exactly {a: `Nat.add`}
+two: compiled-chain allowlist, exactly {a: `Nat.add`}

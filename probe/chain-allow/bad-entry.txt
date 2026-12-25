@@ -1,0 +1,1 @@
+x compiled-chain allowlist, exactly {a: `Nat.add`, Nat.sub}

@@ -9,6 +9,9 @@
 # - the library, the `deriving LeanRepr` handler and the tests;
 # - the axiom and forbidden-construct check on the library and tests,
 #   and its self-test on the audit probe;
+# - the compiled-chain check of the gcd row's Newton division (the
+#   constants it reaches run their Lean definitions, but for the row's
+#   allowlist of primitives), and its self-test on planted constants;
 # - the agreement of the RC predicates with Lean's own RC model
 #   (`rcagree`), and its self-test on mutated package primitives;
 # - the runtime fixtures;
@@ -55,6 +58,67 @@ for n in probeAxiom usesAxiom probeImplemented probeOpaque usesSorry privateImpl
   grep -q "AuditProbe.$n:" <<<"$out" || { echo "self-test: $n not reported"; echo "$out"; exit 1; }
 done
 echo "self-test: the axiom check rejects every probe"
+# The compiled-chain check (docs/TRUST.md's gcd row) reads the row's
+# allowlist, so elaborate it directly, every time, as the axiom check.
+chk_tmp=$(mktemp -d -p /var/tmp lean-object-model-check.XXXXXX)
+if ! out=$(TMPDIR="$chk_tmp" lake lean checks/CheckChain.lean 2>&1); then
+  rm -rf "$chk_tmp"; echo "the compiled-chain check failed"; echo "$out"; exit 1
+fi
+rm -rf "$chk_tmp"
+grep -o "compiled-chain: .*, 0 failures" <<<"$out" | grep -c . | grep -qx 1 ||
+  { echo "the compiled-chain check printed no passing summary"; echo "$out"; exit 1; }
+grep -o "compiled-chain: .*" <<<"$out"
+# the closure's size, as the gcd row records it: the reached and flagged
+# totals, and each allowlist group's size in order
+counts=$(grep -o "the walk reaches [0-9]* constants and flags [0-9]*: [^.]*\." docs/TRUST.md) ||
+  { echo "docs/TRUST.md records no compiled-chain counts"; exit 1; }
+[ "$(grep -c . <<<"$counts")" = 1 ] || { echo "docs/TRUST.md records the compiled-chain counts twice"; exit 1; }
+nreach=$(sed 's/^the walk reaches \([0-9]*\) constants.*/\1/' <<<"$counts")
+nflag=$(sed 's/^.* and flags \([0-9]*\): .*/\1/' <<<"$counts")
+groups=$(sed 's/^[^:]*: //' <<<"$counts" | grep -o '[0-9][0-9]*' | paste -sd, | sed 's/,/, /g')
+grep -q "compiled-chain: $nreach constants reached from .*, $nflag flagged (" <<<"$out" ||
+  { echo "the compiled-chain totals differ from docs/TRUST.md's ($nreach reached, $nflag flagged)"; exit 1; }
+grep -qF "compiled-chain: docs/TRUST.md's allowlist groups have $groups names" <<<"$out" ||
+  { echo "the compiled-chain group sizes differ from docs/TRUST.md's ($groups)"; exit 1; }
+chk_tmp=$(mktemp -d -p /var/tmp lean-object-model-check.XXXXXX)
+if out=$(TMPDIR="$chk_tmp" lake lean probe/ChainProbe.lean 2>&1); then
+  rm -rf "$chk_tmp"; echo "self-test: the compiled-chain check accepted its probe"; echo "$out"; exit 1
+fi
+rm -rf "$chk_tmp"
+for e in \
+  "ChainProbe.planted: @\[implemented_by ChainProbe.plantedImpl\] (via [^)]*), reached from \[ChainProbe.viaPlanted\]" \
+  "ChainProbe.unlisted: @\[extern\] (via [^)]*), reached from \[ChainProbe.viaUnlisted\]" \
+  "ChainProbe.replaced: @\[csimp\] ChainProbe.replaced_eq (to ChainProbe.csimpTarget) (via [^)]*), reached from \[ChainProbe.viaReplaced\]" \
+  "ChainProbe.viaCsimpExtern: @\[extern\] (via [^)]*), reached from \[ChainProbe.viaReplaced\]" \
+  "ChainProbe.swapped: @\[implemented_by ChainProbe.swappedImpl\] (via [^)]*), reached from \[ChainProbe.viaSwapped\]" \
+  "ChainProbe.viaImplExtern: @\[extern\] (via [^)]*), reached from \[ChainProbe.viaSwapped\]" \
+  "ChainProbe.viaPartialExtern: @\[extern\] (via [^)]*ChainProbe.loopy[^)]*), reached from \[ChainProbe.viaPartial\]" \
+  "Int.decLt: @\[extern\] (via Int.rec[^)]*), reached from \[ChainProbe.viaLowering\]" \
+  "ChainProbe.viaBodyExtern: @\[extern\] (via ChainProbe.both[^)]*), reached from \[ChainProbe.viaBoth\]" \
+  "ChainProbe.probeAxiom: an axiom: no definition to run (via [^)]*), reached from \[ChainProbe.viaAxiom\]" \
+  "ChainProbe.csimpTarget: on the allowlist (inline) but not a flagged constant" \
+  "probe/ChainProbe.lean: 0 lines hold the marker" \
+  "probe/chain-allow/two-markers.txt: 2 lines hold the marker" \
+  "probe/chain-allow/no-brace.txt: no closing brace ends the allowlist" \
+  "probe/chain-allow/no-label.txt: allowlist group .* is not one label" \
+  "probe/chain-allow/bad-entry.txt: allowlist entry .Nat.sub. is not one name in backticks" \
+  "the allowlist (probe/chain-allow/twice.txt) names a constant twice" \
+  "Lean.Runtime.Big.pow2: @\[csimp\] pow2_eq (to pow2Again) is not declared in an imported module"; do
+  grep -q "compiled-chain: $e" <<<"$out" || { echo "self-test: the compiled-chain check did not report: $e"; echo "$out"; exit 1; }
+done
+# each planted root fails exactly on its plants (a replaced constant and the
+# extern its replacement, or a csimp source's own body, reaches; the Int
+# match's three lowered calls); the erased mentions pass
+for rk in viaPlanted:1 viaUnlisted:1 viaReplaced:2 viaAxiom:1 viaSwapped:2 viaPartial:1 viaLowering:3 viaBoth:2; do
+  r=${rk%%:*} k=${rk##*:}
+  grep -q "reached from \[ChainProbe.$r\], [0-9]* flagged (.*), $k failures" <<<"$out" ||
+    { echo "self-test: the $r run did not fail exactly $k times"; echo "$out"; exit 1; }
+done
+for r in viaProof viaType; do
+  grep -q "reached from \[ChainProbe.$r\], [0-9]* flagged (.*), 0 failures" <<<"$out" ||
+    { echo "self-test: the compiled-chain check reached an erased constant ($r)"; echo "$out"; exit 1; }
+done
+echo "self-test: the compiled-chain check rejects every plant"
 bash scripts/verif-axiom-selftest.sh
 lake build rcagree
 lake exe rcagree
@@ -108,5 +172,5 @@ else
   python3 -I scripts/runtime_audit.py .
 fi
 if [ "${LOM_AUDIT_OPTOUT:-}" = 1 ]; then
-  echo "check.sh: OK with the runtime audit OPTED OUT: not merge evidence for a change to scripts/runtime_audit.pins, LeanObjectModel/DecGrammar.lean or docs/TRUST.md's target-platform row"
+  echo "check.sh: OK with the runtime audit OPTED OUT: not merge evidence for a change to scripts/runtime_audit.pins, LeanObjectModel/DecGrammar.lean, LeanObjectModel/GcdGrammar.lean or docs/TRUST.md's target-platform row"
 fi

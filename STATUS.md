@@ -5031,8 +5031,10 @@ and its exit are on main.
   calls); and this item is the trigger for any consumer outside it. The
   scalar fill's own embedding is OP3-5-WRITERS': done for `toDecimal`'s
   split path (OP3-5-WRITERS-DEC, `LeanObjectModel/DecEmbed.lean` over
-  `LeanObjectModel/DecGrammar.lean`, with `ScalarFillLab`), the gcd
-  loop's next (OP3-5-WRITERS-GCD). A consumer check found
+  `LeanObjectModel/DecGrammar.lean`, with `ScalarFillLab`), and the gcd
+  loop's done, with no fill (OP3-5-WRITERS-GCD,
+  `LeanObjectModel/GcdProv.lean` over `LeanObjectModel/GcdGrammar.lean`).
+  A consumer check found
   every current consumer is a big-number call, so the park is not built
   now. The design is in docs/design/temprunspark.md: a pointer-writer
   family for `TempRunOn`'s writer parameter, with trusted labels
@@ -5124,7 +5126,7 @@ and its exit are on main.
     - OP3-5-WRITERS: the excluded calls embedded as `TempRunOn` runs;
       its exit condition is TEMPRUNS-WRITERS', which it closes. In two
       parts: OP3-5-WRITERS-DEC (done: `toDecimal`'s split path, below),
-      then OP3-5-WRITERS-GCD (the gcd loop's pair, next).
+      then OP3-5-WRITERS-GCD (done: the gcd loop's pair, below).
     - RELAXRF-DROP: the stale-read drop tests; waits on an open design
       question, pending Kim's ruling.
     - OP3-5-DEL: the call's own deletion (split deletion's start,
@@ -5516,9 +5518,44 @@ and its exit are on main.
   reading is RELAXRF-DROP's); an entry reading `a` as lent is
   TEMPRUN-UNSHARED's (done, below: from a positive count within
   `TempSafeRc`, the sign, also among other threads' steps, and the ledger at `a` kept for a sequential run), the cold `lean_obj_once` path DEC-RENDER-COLD's
-  (below). TEMPRUNS-WRITERS stays open: the gcd loop's
-  pair is OP3-5-WRITERS-GCD's, and the decimal path's ownership
-  provenance DEC-PROVENANCE's (below); it closes when both are done.
+  (below). TEMPRUNS-WRITERS stays open: the gcd call's lent reading is
+  GCD-UNSHARED's and the decimal path's ownership provenance
+  DEC-PROVENANCE's (both below); it closes when both are done.
+  Done inside OP3-5-WRITERS-GCD (owner: Interference): `lean_nat_gcd`'s
+  loop on a tracked heap operand `t`. `LeanObjectModel/GcdGrammar.lean`
+  (trusted) reads the call as a trace, `GcdTraceOn`, on one
+  `GRunS.SeqOn` spine: the loop's skeleton (`gcdSkel`, its arithmetic
+  mirrored from the pinned Lean source, the Newton finish's branch the
+  runtime's), each event expanded to model edges matched exactly, and
+  the loop's in-place reuse of its exclusive pair taken as a retire, an
+  initialisation of the changed slot and an adoption at the same
+  address. `scripts/runtime_audit.py` checks its cited runtime ranges.
+  Proved (`LeanObjectModel/GcdInv.lean`, `GcdEmbed.lean`,
+  `GcdEmbedArms.lean`, `GcdEmbedArms2.lean`, `GcdProv.lean`,
+  `GcdFin.lean`, not trusted), for a matched `GcdTraceOn` trace and its
+  tracked operand `t` (`g.target = some t`), at `Q₀ = Q` from
+  `DisciplineS` at the empty writer index, `Q t` and `mine t = 0`; these
+  embedding results take no 64-bit premise:
+  the trace is a `TempRunOn` run (`GcdTraceOn.embed_disc`: the log the
+  matched actions' events, balanced, no writer of the call's at the end,
+  the call holding exactly the reserved reference to `t`, its releases
+  and checks closed), its residue signed (`GcdTraceOn.sign`), every cut
+  of the discipline, laid out and token-sound from an entry also laid
+  out with well-formed tokens (`GcdTraceOn.embed`: `RunState.Laid` and
+  `TokensOK`), and the ownership provenance the exit condition
+  asks: every tracked holder reference charged to an unspent logged
+  retain at every cut, including when the operand slots alias, and the
+  spare result reference outside the holders
+  (`GcdTraceOn.holders_charged`). On a run that fits, the Newton
+  finish's branch is not `.fallback` (`gcdFinOf_ne_fallback`, on the
+  toolchain's value lemmas). Non-vacuity of the provenance is shown on a
+  matched `gcd t t` prefix at `2 ^ 63`. `t` is persistent at count 0, so
+  both retains are the `.skip` arm. At the state pair's adoption the
+  invariants charge the aliased slots two unspent retains
+  (`alias_prefix`, `holder_prefix`,
+  `tests/LeanObjectModelTests/GcdProv.lean`). The loop body and the exit
+  await a full-trace witness. The lent reading is GCD-UNSHARED's
+  (below).
   Milestone 5 is not complete until TEMPRUNS-WRITERS closes it.
 - TEMPRUN-UNSHARED (done; owner: Interference). `DecTraceOn.embed_disc`,
   `DecTraceOn.embed` and `DecTraceOn.sign` are stated at `Q₀ = Q`. The
@@ -5561,6 +5598,27 @@ and its exit are on main.
   `unshared_sign_env`'s premises other than the trace on one state and
   apply `unshared_keep` across a real step; a full trace is
   DEC-TRACE-WITNESS's.
+- GCD-UNSHARED (owner: SC). The analogue of TEMPRUN-UNSHARED for the gcd
+  call. `GcdTraceOn.embed_disc`, `GcdTraceOn.embed`, `GcdTraceOn.sign` and
+  `GcdTraceOn.holders_charged` are stated at `Q₀ = Q`, for the tracked heap
+  operand `t` (`g.target = some t`). This item covers the lent reading,
+  `Q₀ = fun b => Q b ∧ b ≠ t`, from an entry where `t`'s count is positive
+  and within `TempSafeRc`. Exit condition, for a matched `GcdTraceOn` trace
+  at that reading:
+  - for a trace whose steps are all the call's: at every cut `t` is present
+    at a positive count, its ledger entries are the entry's, and the
+    matched log records no skip entry on `t`;
+  - for that skip-free log, the sign (`DecSign`): the skipped retains and
+    drops are both 0 and there is no residue;
+  - among other threads' steps: the positive count and the sign, as in
+    `DecTraceOn.unshared_sign_env`.
+  The count argument needs the word's whole increments of `t` to be
+  bounded, with headroom inside `TempSafeRc`, as the decimal path's
+  66 are (TEMPRUN-UNSHARED).
+  Like TEMPRUN-UNSHARED, this item is expected to need no trusted change.
+  If it needs one, or a premise beyond `TempSafeRc`, that is reported
+  before the item proceeds. It blocks TEMPRUNS-WRITERS and is scheduled
+  after `holders_charged`, before DEC-PROVENANCE.
 - DEC-TRACE-WITNESS (done; owner: HKEEP). A full-trace witness for the decimal
   split path's `DecTraceOn` theorems. When the item was opened, #220's
   `DecTraceOn.embed_disc`, `DecTraceOn.embed` and `DecTraceOn.sign` had

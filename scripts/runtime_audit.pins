@@ -1,6 +1,8 @@
 # The runtime source ranges the trusted sources cite: the decimal split path's
-# grammar (LeanObjectModel/DecGrammar.lean, the dec. sites) and the target-platform
-# row of docs/TRUST.md (the plat. sites), checked by scripts/runtime_audit.py.
+# grammar (LeanObjectModel/DecGrammar.lean, the dec. sites), lean_nat_gcd's
+# grammar (LeanObjectModel/GcdGrammar.lean, the gcd. sites) and the
+# target-platform row of docs/TRUST.md (the plat. sites), checked by
+# scripts/runtime_audit.py.
 # A changed row is a review signal: re-read the cited range against the trusted
 # definitions that cite it (the script's SITES), then update the `review` line.
 # Rows: site origin path first-line last-line sha256-of-those-lines.
@@ -85,3 +87,62 @@ plat.boxUsize toolchain-lean src/include/lean/lean.h 3450 3458 c2df29538adfefe6c
 plat.boxFloat32 toolchain-lean src/include/lean/lean.h 3470 3474 35e0b6e7fceb3838f650ef405ebe294ba38c36de75a64b23126dffa5cb58a35a
 plat.boxFloat toolchain-lean src/include/lean/lean.h 3460 3464 b5c054e4d024c79c57d6a49e18eb6a532175edc5f183481f14e10c1335af7224
 plat.allocRound toolchain-lean src/include/lean/lean.h 541 547 61888b6f8acec188c7e3323477db7e19ce1790134890c8257a9875db0aaa1cd7
+# lean_nat_gcd (LeanObjectModel/GcdGrammar.lean)
+gcd.export upstream-git stage0/stdlib/Init/Data/Nat/BigRuntime.c 10330 10435 5a772d2284f6da3a1f6b05de856efc7eee940e5eacfad4c63c9166ae8156219a
+gcd.boxResult upstream-git stage0/stdlib/Init/Data/Nat/BigRuntime.c 10385 10385 a5c1f91d8bfabb503aeb31e54b0f4abdb6623c05868ad838bfea76ede7e90ed0
+gcd.retainOp upstream-git stage0/stdlib/Init/Data/Nat/BigRuntime.c 10420 10420 473688a01ee4f5b9b509b126f73a36ddb81484c7649bf51eb98e6c11bbddfa83
+gcd.gcd upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2894 3011 defb90812a1e34b4e10836ad3cb29eb146f92bd8b511752a9993505dff684814
+gcd.loop upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2894 2997 55bc3dcb8283bba67d54c9a2563831a16fc7304ea561c3c63fb984978f036e25
+gcd.publishMoved upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 1967 1970 e6e0c44c48f6facd383c17f522dcc7e44be814627834a32cb0b2c6006127d365
+gcd.recipBase upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2168 2168 232eb7654da08b1c3ee82a57ea7822b56f0b74d71d808b1304ba939efe21d883
+gcd.recipTrunc upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2223 2223 24d74cd84d1e4463b148e8980bad273dae991e4b78e5884a1612884f8954aef6
+gcd.finish upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2686 2729 a463e3e61e5f250c27f414bdfa7836028f07980566362f1bdfed956f5b003e69
+gcd.retainNewton upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2740 2740 af8a2017913067f9e23a87874e281c213c7bbcde8a99c67b111753a5b5331e2e
+gcd.retireState upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2927 2927 26c21abe5fd7be068a8e7528e2ad2facd2cdb575efaadb27e77e3369e8470a63
+gcd.retainDiv upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2928 2928 039fe81492a9e580205c9657e7005205673bc19b121aa6880f934b381ca31c9b
+gcd.dropQuot upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2936 2936 70f14c2037b0d2669954279332935f398bd45864aa8a51e9c036eca634daba28
+gcd.initSlot0 upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2954 2954 b695b1caeeaaf0430aec229a32adec21ff90f50cffd863a252a2dad6d2f19a61
+gcd.initSlot0Store upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2952 2954 8596abd23b4088291643408dca63b26c859fba36602023cb4be3076d5b1f05e7
+gcd.exit upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2974 2980 2a8117de315b18dd24323fd8ca87df4ba0b667d2c07bb939f8dbaf9b95dddf38
+gcd.adoptState upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3003 3005 e01750c05ab5b0599206dbaca3f8f05ea5f38f2ec7eec75757e96efef96ec7c0
+gcd.retainResult upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3008 3008 9d463e5ddad16bd55cc87c3b1611b4d4f70737eda5eaf090ef83d4b36358d94f
+gcd.oomBasecase upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 1890 1890 3e7f6020faa19de148fcbee0543badcfd87e65ae74b2188696702e49231f6442
+gcd.knuthShift toolchain-lean src/Init/Data/Nat/Big/Div.lean 194 201 f149bf7beae24b7147cc2b32d3b71f42629b5154e1167250812f08c72fc27275
+gcd.basecase toolchain-lean src/Init/Data/Nat/Big/Div.lean 203 212 38ce17c6f5eddc449968a909c71b4562307dd4702d3bfa4b90db6da1a21f6fd7
+gcd.bitLen toolchain-lean src/Init/Data/Nat/Big/Div.lean 217 224 e1ff121ce3d8456b79a191447f7da997e8832414eea46be9ee405bb151db7501
+gcd.recip toolchain-lean src/Init/Data/Nat/Big/Div.lean 232 261 0662787db288f241ecbbe1d1e01f8ab1be5aba02039ecc6087cb29b19c9cc964
+gcd.newtonFinish toolchain-lean src/Init/Data/Nat/Big/Div.lean 285 289 b43f1c845296ec17ac9b2afccccf992d80d4917d704cd44fa4124a83bba24d00
+gcd.divModNewton toolchain-lean src/Init/Data/Nat/Big/Div.lean 292 299 ab6a863473f1a07849a2e5be42faa2000989d8322ccaf15e38c0040f41f66239
+gcd.dispatch toolchain-lean src/Init/Data/Nat/Big/Div.lean 305 308 f9cd44afcb45fe1762b33e926b4db38d2108a6cf2ea5bce65b303ce522d9b2b6
+gcd.euclid toolchain-lean src/Init/Data/Nat/Big/Div.lean 313 319 bf1cd7da6db4753e48c26e8cced45b97bf1fcae44fe34924b7b08ac2cae296b3
+gcd.bigNat toolchain-lean src/Init/Data/Nat/Big/Basic.lean 69 72 3f8be61e1dec07cb65669699d3081b3b9f555daa0ef3a5a3eb3192d36d54a58a
+gcd.outOfMemory toolchain-lean src/Init/Data/Nat/Big/Basic.lean 180 180 0fef41946fa429ae661d9363f2fbbc42d7e5e9d0bd3f522e4f2b45c25b2aab5b
+gcd.resOom toolchain-lean src/Init/Data/Nat/Big/Basic.lean 255 255 009be16c8c9cbe70070d65d12e220e05103848c2dfa5673eee8f6a6a1e92adfd
+gcd.oomAdd upstream-git stage0/stdlib/Init/Data/Nat/Big/Basic.c 1555 1555 c29d3c02eb8f1d5dfcd8a1f5700677d0382b9dc10b9e724fb8bdd64ecb206a3e
+gcd.oomAddCore upstream-git stage0/stdlib/Init/Data/Nat/Big/Basic.c 1612 1612 55fcb1c53ded321d6f12f07d7eb01acc8bfe1b3187c32ca23a694f3f35f71139
+gcd.oomShiftLeft upstream-git stage0/stdlib/Init/Data/Nat/Big/Basic.c 2188 2188 87cc3f9af2f50b5ec143f5e072341bd79970b06b29a3e8bc2bd71bcabe99c6ac
+gcd.oomMulAddSmall upstream-git stage0/stdlib/Init/Data/Nat/Big/Basic.c 3348 3348 7b03e80ec4e53090ad51b0584906bd85ea1c317031cf04e5b7143e6c5eebe6c6
+gcd.oomMulBasecase upstream-git stage0/stdlib/Init/Data/Nat/Big/Mul.c 376 376 e07ae22752fee0b6a8ed4ec40912de3a02423e6fe9e17483d2f4dd77068e68cf
+gcd.oomShiftDigits upstream-git stage0/stdlib/Init/Data/Nat/Big/Mul.c 632 632 1bbac4b770af5f5263665eb02df8a9ba8c0ce8829e3517f3582f85889072a573
+gcd.oomMul1 upstream-git stage0/stdlib/Init/Data/Nat/Big/Mul.c 767 767 b5c3c2c446cefa147445f094090e2dc8aa2553209b1db7efa183892242ef6e6f
+gcd.oomMul2 upstream-git stage0/stdlib/Init/Data/Nat/Big/Mul.c 825 825 2f0fee40d447d1e331c0fdc31d0ef78cdc192bad961ef9e85a7c1679aee1812e
+gcd.oomMul3 upstream-git stage0/stdlib/Init/Data/Nat/Big/Mul.c 962 962 cfa21aae91141a63b4dca954c76d2b809db4f0756a8bbc6939eba679b0a4f662
+gcd.oomDecl toolchain-lean src/include/lean/lean.h 460 460 ff5bd826d1ee8e1055876630b7f3f5640216cb8eb1d9c0e41fe8e9cb5e596ea1
+gcd.panicExit upstream-git src/runtime/object.cpp 95 103 ad55572129fc308edb8f40ea302c204b49fed8ca99f98ec4ab16fbcfa8793c51
+gcd.oomPanic upstream-git src/runtime/object.cpp 1442 1444 aa6d498b2b988ac7310731e6ba8cf0b63c052865bcf3749c939ebe91ef3aaf77
+gcd.allocSmall toolchain-lean src/include/lean/lean.h 541 562 ba4d11235f47c4a01f3bea7b0972886bbbcfab208222ecf95de9ab693e29460c
+gcd.allocSmallCore upstream-git src/runtime/mimalloc.cpp 39 52 0d59b98e29d545091f38a155dd6727f0ffd3d137a4462a09224f997f2d33863f
+gcd.allocObject upstream-git src/runtime/object.cpp 354 377 cab22e6055a2414538ef82a40cc79fa3de70c832e5d990eb68ef6b1df28f6c40
+gcd.delObject toolchain-lean src/include/lean/lean.h 806 811 addcc31abe543b728e1a337c130e49fe5d2d6f518bf5aed796150be9e48bd86a
+gcd.ctorSet toolchain-lean src/include/lean/lean.h 902 905 53e9459dcb7e19bffed97231330c3ef77d088e82c7248678091620338612c011
+gcd.delLoop upstream-git src/runtime/object.cpp 478 484 82f01cfd19a106bd8065fcb56e7dcc2bc3ad2f83a55b6cb7cd60cca4c1d437a0
+gcd.freeSarray upstream-git src/runtime/object.cpp 402 404 8d6a08a27752b842124477af6be34400303235c1cc6ac2e7de01f9781561d7a7
+gcd.staleRead toolchain-lean src/include/lean/lean.h 667 676 52a27523fe031b84d7463b52a82f26083386409a0ae4214096a8fbced0cb304a
+gcd.nullLink upstream-git src/runtime/object.cpp 317 351 dce6c69afd9d4a36993dcd18cb53b7ea6a0843748544228672c03224e5cda4db
+gcd.setNext upstream-git src/runtime/object.cpp 317 327 5faac7f577f85acc7b2803be615241f209fed9ca43dfa377e6c34c93e7d7f606
+gcd.pushBack upstream-git src/runtime/object.cpp 329 332 077a024d886627fc88d22eadd8b1098f0d63930a1834a7cb90015f3fb079140e
+gcd.delCore upstream-git src/runtime/object.cpp 433 440 65cbb5a03ffed79b71806f1ba97bce60501b1ce30f2cbf45333a2a977e0bdee4
+gcd.copyLoad upstream-git src/runtime/object.cpp 2249 2281 bc66f288a4709b6f27ab7bc1026bf9c1e94f1620abdf8c3160efd2e4fd2fe317
+gcd.zeroAlloc upstream-git src/runtime/object.cpp 2319 2325 e54a8de8a4046556870dc39f5a444adca9e93e5cb94d92eaa5b69c885de615d9
+gcd.copySlice upstream-git src/runtime/object.cpp 2337 2351 c10de3984517c893dc34c089a864dec001df17e8d8ac751a41a12146a3fd5ded
+gcd.extractEmpty upstream-git stage0/stdlib/Init/Data/ByteArray/Basic.c 628 639 eb9c8e8990bcd24170ce208d9559eb2390ae26011ea4d59cee09b84cf17d1210
