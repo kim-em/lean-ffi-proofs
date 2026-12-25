@@ -154,7 +154,8 @@ inductive GcdEv where
   /-- the state pair adopted (`Big/Div.c:3003-3005`). -/
   | adoptState
   /-- the old state retired and freed without dropping its fields
-  (`lean_del_object`, `Big/Div.c:2927`). -/
+  (`lean_del_object`, `Big/Div.c:2927`; a free of the constructor alone,
+  `lean.h:806-811`). -/
   | retireState
   | freeState
   /-- the loop's retain of the divisor (`Big/Div.c:2928`). -/
@@ -684,7 +685,9 @@ their primitive's exact effect.
   division's `X`, `Y`; the quotient and remainder; the moved slot 0 and
   the zero);
 - `freeState`/`freeFinal`: its block freed (`lean_del_object`,
-  `Big/Div.c:2927`; `lean_dec_ref_cold`'s free, object.cpp:433-440);
+  `Big/Div.c:2927`, which frees the constructor without dropping its
+  fields, `lean.h:806-811`; `lean_dec_ref_cold`'s free,
+  object.cpp:433-440);
   the block's membership in the raw blocks is not asked here, the
   cursor invariant supplying it (`GcdInvCore.retired`);
 - `adoptLtZero`: the `lt` result's slot 0 adopted fresh, an empty
@@ -694,16 +697,19 @@ their primitive's exact effect.
   both references moved;
 - `initSlot0`: the retired result's slot-0 word written with `Y`
   (`Big/Div.c:2954`), its token's; a plain store on the exclusive
-  branch (`lean_ctor_set`, `Big/Div.c:2952-2954`), so no pending
-  operation and no marking changed;
+  branch (`lean_ctor_set`, `Big/Div.c:2952-2954`, the slot's store
+  alone, `lean.h:902-905`), so no pending operation and no marking
+  changed;
 - `readopt`: the block re-adopted as the new state `(Y, rem)`;
 - `retireZero`/`linkZero`/`freeZero`: the final zero retired, its
   header word's low 48 bits set to the null link (object.cpp:317-351),
   freed after the pair (`freeZero`: the block's membership in the raw
   blocks not asked, the cursor invariant supplying it,
   `GcdInvCore.retired`); the link is plain stores (`set_next`'s
-  `memcpy`s, object.cpp:317-327, by `push_back`, object.cpp:329-332),
-  so no pending operation and no marking changed. -/
+  `memcpy`s, object.cpp:317-327, by `push_back`, object.cpp:329-332,
+  onto the deletion loop's worklist, empty at its start and popped after
+  the pair, object.cpp:478-484), so no pending operation and no marking
+  changed. -/
 def GcdActOp (A : AddrProfile) (tid : Nat) (hf : Nat → Nat) (g : GcdArgs) (W : List Nat)
     (φ : PhaseR) (c p : Nat → Nat) (s s' : RunState) (φ' : PhaseR) (cur cur' : GcdCursor) :
     GcdAct → Prop
