@@ -4680,9 +4680,6 @@ and its exit are on main.
     - SKIP-LINEARIZE (Interference): the `m_rc` premise's row to state
       that a skipping drop is linearized at its deciding read, its
       runtime reads pinned in the audit; follows OP3-5-DEL.
-    - README-FIX (A3): the README to give a command building only the
-      test library, and to name the repository's `verif/` directory
-      with the upstream path as its source; after GCD-TRACE-WITNESS.
     - IRUN-BUILD-PREFIX (SC): the take-then-put prefix of `Ref.modify`
       and `Ref.modifyGet` in the built `IRun`; designed with, and
       pending, Kim's ruling on a ref take's authority.
