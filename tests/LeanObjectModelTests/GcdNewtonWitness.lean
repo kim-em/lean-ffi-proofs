@@ -563,8 +563,9 @@ theorem ownDecX (m n : Nat) (W : List Nat) (Ψ : RetPolicy) :
       · rw [single_ne e]; exact Nat.zero_le _)
     (hX_dec m n []) (access_op (.inr rfl) fun _ _ => rfl) (stQ_ops (.inl rfl))
 
-/-- **A retain of `y` at the cut `k` is `GcdStep`'s `inc divY skip`**
-(6: the loop's, 7: Newton's, 8: `recip`'s). -/
+/-- **A retain of `y` from the cut `k` to `k + 1` is `GcdStep`'s
+`inc divY skip`** (the transitions ending at 6: the loop's, at 7:
+Newton's, at 8: `recip`'s). -/
 theorem stepIncY (f : GcdFin) (k m : Nat) (hk : k = 5 ∨ k = 6 ∨ k = 7) (W : List Nat) :
     GcdStep A Q 0 hf gN W .idle (fun _ => 0) (single ya) (Sd m 1) (Sd (m + 1) 1) .idle
       (cd f k) (cd f (k + 1)) := by
@@ -811,7 +812,8 @@ grammar checks there. -/
 remainder `r` of capacity `cr`, result pair `s`): the quotient's bytes
 within its capacity (`Obj.WF`'s scalar-array clause, `Heap.lean:210-212`),
 each block within `mallocMax` and valid in the profile, the blocks apart
-from each other and from the operands'. -/
+from each other and from the operands' (`y`'s at `0x40`, 3096 bytes,
+and `x`'s at `0x1000`, 6168 bytes: this trace's, not a general run's). -/
 structure Place (A : AddrProfile) (cq cr q r s : Nat) : Prop where
   cap : 3080 ≤ cq
   mq : 24 + cq ≤ mallocMax
@@ -2639,8 +2641,9 @@ allocator's addresses, relative to its own operands (here the scratch
 objects are supplied by six private edges, not an allocator replay).
 `Place.exists` gives one admissible layout (`ScratchFits`, that layout's
 condition only). The
-profile is `aarch64_va48`, which `GcdWitness`'s helpers fix; `Place` and
-`Place.exists` hold at any profile. -/
+profile is `aarch64_va48`, which `GcdWitness`'s helpers fix; `Place` is
+stated at any profile, and `Place.exists` holds at any profile under its
+capacity and `ScratchFits` premises. -/
 theorem trace {cq cr q r s : Nat} (hp : Place A cq cr q r s) (Ψ : RetPolicy) :
     GcdTraceOn A Ψ Q Q 0 hf gN ya s₀ (tr fin cq cr q r s) [fin] (word fin) :=
   ⟨entry₀, expands rfl label, some ya, spine Ψ fin hp label, ret fin⟩
