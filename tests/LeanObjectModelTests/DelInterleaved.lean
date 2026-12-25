@@ -149,11 +149,13 @@ example : ∃ rd, V₀.WF A rd := wf₀
 
 namespace Final
 
-/-- The object being deleted, at `0x40`: its header zeroed, its two
-fields both `W`. -/
-def P : Obj := (⟨0, 24, 2, 0⟩, .ctor [0x80, 0x80] [])
+/-- The object being deleted, at `0x40`, its two fields both `W`. Its
+ghost count is the one its push exhausted, `1`: the steps of a deletion
+keep the view (`DelStepAt` at `.finalST` and `.pop`), only its bytes change. -/
+def P : Obj := (⟨1, 24, 2, 0⟩, .ctor [0x80, 0x80] [])
 
-def l : List (Nat × Obj) := [(0x40, P), (0x80, box (-1)), (0x100, box 0)]
+/-- The heap: `P`; `W`; `Z`, queued, at its exhausted count `1`. -/
+def l : List (Nat × Obj) := [(0x40, P), (0x80, box (-1)), (0x100, box 1)]
 
 /-- `P`'s first field dropped: its slot stale. -/
 def L : List InFlight := [.stale 0x40 0x80]

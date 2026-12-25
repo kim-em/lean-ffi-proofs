@@ -4687,11 +4687,14 @@ and its exit are on main.
       `SeqRD` runs, or a statement here of why the own-only comparison
       suffices. Proved so far (`LeanObjectModel/DelRecord.lean`,
       `LeanObjectModel/DelInterleaved.lean`):
-      - the record's invariant asked only at the split starts a run takes
-        (`SeqRD.recordJ_at`, in `DelRecord.lean`); `SeqRD.recordJ` keeps
-        its statement and is proved through it
+      - the record's invariant at a run's end from `RecordJ` at its entry
+        and the global invariant and the deletions' shape (`Inv`,
+        `DelShape`) asked only at the split starts the run takes
+        (`SeqRD.recordJ_at`, in `DelRecord.lean`), not at every cut;
+        `SeqRD.recordJ` keeps its statement and is proved through it
         (`SeqRD.recordJ_at_premise`): a run that finishes a deletion and
-        opens another release owes nothing more until it splits again;
+        opens another release owes no `Inv` or `DelShape` until it splits
+        again. A run entering mid-deletion still owes `RecordJ` there;
       - of the final drop's premises under the discipline: a child at
         count 1, single- or multi-threaded, has no thread's reference and
         only sourced ledger entries (`DisciplineS.final_unref`), and,
@@ -4714,12 +4717,19 @@ and its exit are on main.
         and `finalMT`'s unmarkedness hold at every split start and push.
         Allocator backing at the objects the deletion frees is
         `AllocBacked` asked at those cuts, or ASSUMED-BACKING's opt-in
-        route, which carries `HeapBacked` across `OtherStepPB` (over
-        `OtherStepP`) and so needs a backing-preservation result for the
-        split rely, `OtherStepT`, before it supplies backing to a `SeqRD`
-        run; not a new premise on `OtherStepT`. The bytes of the
-        objects on the deletion list need their own invariant, which
-        `RunState.Laid` exempts. What the deletion frees is not fixed at
+        route: a `HeapBacked` seed at entry and `BackingKept` of each
+        environment edge taken as a premise of the result, as
+        ASSUMED-BACKING specifies for results over `SeqOn` (`OtherStepT`
+        admits `EnvStepX.assumed`, whose private capacity shrink loses
+        `AllocBacked`, `RelyBacked`'s `Shrink` fixture, so no seed is
+        carried across unrestricted `OtherStepT` edges); not a new premise
+        on `OtherStepT`. The bytes of the objects on the deletion list
+        need their own invariant, which `RunState.Laid` exempts and which
+        neither a certified opening nor the discipline gives: a reader with
+        the root's count word but not its tag or slots meets `OwnRel.check`
+        and `DelStep.start`. So the part asks it at entry, as a layout or
+        footprint premise on the root (and on the objects already on the
+        list for a run entering mid-deletion), and carries it. What the deletion frees is not fixed at
         the run's start: another thread's release can make a child the
         start's drop could not exhaust exhaustible later (`OwnDelRun`'s
         fixture, whose child at `-2` is released by the other thread and
@@ -4737,11 +4747,12 @@ and its exit are on main.
         owed drops can queue, and survival under it holds only while
         outside ownership does, which other threads' steps can change. This
         reuses the chain corollary from GETWIN-2's final_disc slice, in a
-        form over the remaining worklist. Allocator backing is needed at the root at the split
-        start (`DelStep.start` asks `AllocBacked` there) and at each
-        child at its push. Exit: those facts
-        at every cut of a `SeqRD` run from a certified opening and an
-        entry in the discipline.
+        form over the remaining worklist. Allocator backing is needed at
+        the root at the split start (`DelStep.start` asks `AllocBacked`
+        there) and at each child at its push. Exit: those facts at every
+        cut of a `SeqRD` run from a certified opening and an entry in the
+        discipline, with the entry's byte premise and, on the opt-in
+        backing route, its seed and per-edge `BackingKept`.
       - DEL-INTERLEAVED-CMP (A3): the comparison itself. Exit: a statement
         of which other threads' actions and which observations the atomic
         landing must reproduce (`DelSameResult` compares the view and the

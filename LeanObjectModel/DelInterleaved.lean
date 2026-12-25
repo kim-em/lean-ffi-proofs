@@ -330,9 +330,10 @@ theorem RunState.Laid.packable_head {hf : Nat → Nat} {s : RunState} (hl : s.La
 /-! ## What the deletion frees: a model restriction -/
 
 /-- **`DelKind` excludes a task** (a temporary restriction of today's
-split model, owned by DEL-TASK: `lean_del_core_other` deactivates a task,
-object.cpp:417-418, and DEL-TASK's exit is a `DelKind` admitting tasks,
-these results restated or embedded over it). -/
+split model, owned by DEL-TASK-DEACTIVATE: `lean_del_core_other`
+deactivates a task, object.cpp:417-418. Its exit is a deactivation arm,
+with a `DelKind` admitting tasks and these results restated or embedded
+over it, or a scope statement keeping tasks excluded). -/
 theorem DelKind.not_task (size : Nat) (fs : List Nat) : ¬ DelKind (.sealed .task size fs) :=
   fun h => (h size fs).1 rfl
 
