@@ -522,19 +522,19 @@ theorem SeqRD.recordJ_base {W : List Nat} {ψ : PhaseR} {φₑ : PhaseRD} {s : R
   h.recordJ (fun _ _ e => by cases e) hstart
 
 /-- **`SeqRD.recordJ_base` at every cut**: for a run from a release phase
-split as `tr₁ ++ tr₂`, under the start premise over the whole run, the
-cut after `tr₁` ends a `SeqRD` run from the start at some phase `φₘ`
-(`GRunS.SeqOn.append_iff`), and `RecordJ` holds there at `φₘ`. -/
+split as `tr₁ ++ tr₂` (`GRunS.SeqOn.append_iff`), at some phase `φₘ` the
+first part is a `SeqRD` run from the start and the second one from its
+end, and under the start premise over the first part `RecordJ` holds at
+the cut, at `φₘ`. -/
 theorem SeqRD.recordJ_cut {W : List Nat} {ψ : PhaseR} {φₑ : PhaseRD} {s : RunState}
     {tr₁ tr₂ : List RunStep} (h : SeqRD A Ψ Q₀ Q P tid hf W (.base ψ) s (tr₁ ++ tr₂) φₑ)
-    (hstart : ∀ u ∈ s :: (tr₁ ++ tr₂).map RunStep.post, ∀ a c p u₁, OwnDelStart A tid a c p u u₁ →
+    (hstart : ∀ u ∈ s :: tr₁.map RunStep.post, ∀ a c p u₁, OwnDelStart A tid a c p u u₁ →
       u.g.Inv ∧ u.g.DelShape) :
-    ∃ φₘ, SeqRD A Ψ Q₀ Q P tid hf W (.base ψ) s tr₁ φₘ ∧ RecordJ tid φₘ (RunStep.last s tr₁).g := by
-  obtain ⟨φₘ, h₁, -⟩ := GRunS.SeqOn.append_iff.mp h
-  refine ⟨φₘ, h₁, SeqRD.recordJ_base h₁ fun u hu => hstart u ?_⟩
-  rcases List.mem_cons.mp hu with rfl | hu
-  · exact List.mem_cons_self
-  · exact List.mem_cons_of_mem _ (by rw [List.map_append]; exact List.mem_append_left _ hu)
+    ∃ φₘ, SeqRD A Ψ Q₀ Q P tid hf W (.base ψ) s tr₁ φₘ ∧
+      SeqRD A Ψ Q₀ Q P tid hf (GRunS.endW W s tr₁) φₘ (RunStep.last s tr₁) tr₂ φₑ ∧
+      RecordJ tid φₘ (RunStep.last s tr₁).g := by
+  obtain ⟨φₘ, h₁, h₂⟩ := GRunS.SeqOn.append_iff.mp h
+  exact ⟨φₘ, h₁, h₂, SeqRD.recordJ_base h₁ hstart⟩
 
 end Seq
 
