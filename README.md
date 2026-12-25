@@ -132,13 +132,14 @@ main at 64c9ecf (requiring it at 6c9b322). Neither consumes a runtime contract: 
 interference statement. Each uses representations and reads only.
 
 - **lean-c-ffi-proofs** requires the package from `c/` and `bridge/`; only
-  `bridge/LffiBridge/Statement.lean` imports it (`LeanObjectModel.Repr`). Its `LeanCImplements`
-  uses:
+  `bridge/LffiBridge/Statement.lean` imports it (`LeanObjectModel.Repr`). Its statement layer
+  (`LeanFnSpec`, `LeanCImplements`) uses:
   - `LeanRepr`, its `repr` and `Dom`, at the scalar instances of `UInt8`, `UInt16`, `UInt32`,
     `UInt64`, `USize`, `Bool` and `Float`;
   - `AbiVal`, all seven constructors (matched by its `AbiVal.toC`), and the injectivity of
     `u8`, `u16`, `u32` and `u64`, and of `f64` through `cases` (its `repr_injective`);
-  - `Own`, in `LeanFnSpec.own`, every argument and the result `.scalar`;
+  - `Own`, the type of the `LeanFnSpec.own` field, which `LeanFnSpec.of` sets to `.scalar` for
+    every argument and the result (`toCSpec`, and so `LeanCImplements`, does not read it);
   - `LeanHeap.empty`, the heap it reads every spec at, justified by `LeanRepr.HeapIndep`.
 
   It defines `LeanObjectModel.AbiVal.toC` itself, the map to lean-verified-c-compiler's ABI values,
@@ -151,8 +152,9 @@ interference statement. Each uses representations and reads only.
     `BytesAt`, `WordsAt`, `leBytes`, `leBytes_length`, `wordBytes`, `wordBytes_length`,
     `box_of_lt`, and the offsets `Layout.offSize`, `Layout.offLength`, `Layout.sarrayDataOff`,
     `Layout.stringDataOff` and `Layout.arrayDataOff`;
-  - `LeanRepr` and `LeanRepr.ViewUnique`, in its statements of object arguments (all through
-    `ValueAt`); its documentation of what `ValueAt` unfolds to cites `EncodesView`, `LeanHeap`,
+  - `LeanRepr`, in its statements of object arguments (through `ValueAt`), and
+    `LeanRepr.ViewUnique`, an explicit premise of its uniqueness lemmas (`Array.At.unique`); its
+    documentation of what `ValueAt` unfolds to cites `EncodesView`, `LeanHeap`,
     `IsByteArray`, `IsFloatArray`, `IsString` and `IsArray`, which no statement or proof uses
     directly;
   - `ValueAt` (`p ⇝[A; mem] x`) with `ValueAt.mono` and `ValueAt.unique`, and the reads:

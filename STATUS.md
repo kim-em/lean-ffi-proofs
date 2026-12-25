@@ -30,14 +30,18 @@ and its exit are on main.
   `FloatBits.float32_ofBits_toBits`). The exit (PLAN.md, milestone 1:
   SipHash-1-3 and FNV-1a in C) moved to kim-em/lean-c-ffi-proofs with the
   `c` package, whose STATUS.md tracks it (*`c` package, milestone 1's
-  statement and proofs*: both proved end to end in its `bridge/`, not yet
-  moved into `c`, so its milestone 1 is not yet complete). This package's share is what that
-  statement imports (`bridge/LffiBridge/Statement.lean`, the consumers'
-  list in README.md): the scalar instances, `AbiVal`, `Own` and the empty heap,
-  checked here by the scalar ABI fixtures (`scripts/fixtures.sh`,
-  `tests/FixtureCheck.lean`'s `Abi.check`, read at `LeanHeap.empty`) and
-  the empty-heap tests (`tests/LeanObjectModelTests/TrustSpecs.lean`:
-  `empty_repr`, `empty_repr_cases`).
+  statement and proofs*: both proved end to end for its `bridge/`
+  units, which are still to move into `c`; its top-level call gate is
+  not yet written, and its combined link still uses the `<stdint.h>`
+  units, so its milestone 1 is not yet complete). This package's share
+  is what that statement imports (`bridge/LffiBridge/Statement.lean`,
+  the consumers' list in README.md): the scalar instances, `AbiVal`,
+  `Own` (the type of a spec's ownership field) and the empty heap. The
+  instances and `AbiVal` are checked here by the scalar ABI fixtures
+  (`scripts/fixtures.sh`, `tests/FixtureCheck.lean`'s `Abi.check`, read
+  at `LeanHeap.empty`), and the empty heap by the empty-heap tests
+  (`tests/LeanObjectModelTests/TrustSpecs.lean`: `empty_repr`,
+  `empty_repr_cases`).
 - **Milestone 2** (complete by Kim's ruling, with the derive limits below):
   - On main:
     - `LeanHeap`, `Encodes` and `Layout` (`Heap.lean`,
