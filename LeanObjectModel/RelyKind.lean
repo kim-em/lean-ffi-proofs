@@ -68,7 +68,8 @@ Untrusted, proved here:
   `lean_runtime_deep_copy` (io.cpp:1717-1729), which allocates a completed
   task, and an evaluated thunk (1798-1805), at the placeholder
   `lean_box(0)` and then stores the copied result over it. The copy's
-  intermediate states are out of scope: until it returns (1848) the copy
+  intermediate states are excluded from the first version
+  (ASSUMED-DEEPCOPY in STATUS.md): until it returns (1848) the copy
   is reachable by no other thread, and a partial copy is installed in
   its parent's field (1847, a constructor's fields first set to
   `lean_box(0)`, 1748-1754) before its own slots are written, a fill that

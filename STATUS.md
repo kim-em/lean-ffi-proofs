@@ -5088,10 +5088,9 @@ and its exit are on main.
   placeholder (`TaskValue.value_not_pk`); the runtime
   makes no such rewrite. The task and thunk clauses read the word, not
   its provenance: a genuine `lean_box(0)` result can be replaced once.
-  `lean_runtime_deep_copy`'s intermediate states are out of scope (the
-  copy is reachable by no other thread until it returns; a nested
-  partial copy's fill is behind its parent's owning field, so no
-  `assumed` step); a finished copy is one step's new objects. Trusted: `Obj.KindKept` (the body's constructor
+  `lean_runtime_deep_copy`'s intermediate states are excluded from the
+  first version (ASSUMED-DEEPCOPY below); a finished copy is one step's
+  new objects. Trusted: `Obj.KindKept` (the body's constructor
   and layout parameters, a thunk's and a task's lifecycle, `m_cs_sz`, the
   tag but for a constructor's retag, `m_other` but for the linearity mark;
   `ThunkLife`, `TaskLife`, `ObjBody.KindKept`, `ObjBody.isCtorBody`,
@@ -5161,6 +5160,18 @@ and its exit are on main.
     `[0xFF]` with its length 1. Exit: `Obj.WF` of every object the arm changes and
     `Utf8Length` kept for every string it changes, in a variant, or a
     statement that no client reads them.
+  - ASSUMED-DEEPCOPY: `lean_runtime_deep_copy`'s intermediate states are
+    excluded from the first version. Until it returns (io.cpp:1848) the
+    copy is reachable by no other thread, but its objects are allocated
+    and typed: a partial copy is installed in its parent's field (1847, a
+    constructor's fields first set to `lean_box(0)`, 1748-1754) before its
+    own slots are written. `Obj.KindKept` admits each such fill, but none
+    is an `OtherStepPK` step: `assumed` asks the object held directly
+    (`GlobalExclusive`), and `SlotWrite` has no placeholder-fill case.
+    Exit: those steps admitted (a fill of an object reached only through
+    the writer's unpublished copy), in a variant, or a theorem that a run
+    of them, unpublished until it returns, lands as the one `assumed` step
+    of its finished copy.
 
 ## Available
 
