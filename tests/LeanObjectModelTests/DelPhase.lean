@@ -35,6 +35,13 @@ the child `0xC0`, then another thread's drop of the child.
   run's reach, the child at the active slot, is public (`pub_m₈`); with
   the child queued the run reaches nothing, the queued box having no
   field (reach through a queued object's field is `DelPhaseQueue`'s).
+- **The byte handoff across the pop** (`cut_m₁₀`, `cut_m₁₁`): the run on
+  through the root's free and the queued child's pop (`tlPop`; the whole
+  run `runPop`), the cut invariant carried from `cut_m₉`. Before the pop
+  the run's bytes are the queued child's and its null link, which the pop
+  reads (`bytes_m₁₀`); after it, the popped child's from its first slot,
+  now the active object (`bytes_m₁₁`). With the link naming another
+  object the state before the pop has no `RunBytes` (`no_bytes_badLink`).
 - **Reach through a queued object's field** (`DelPhaseQueue`): from the
   call's open release of a root at `-1` whose one field is `B`, at `-1`,
   whose one field is `C`, shared with another thread's reference
@@ -520,6 +527,124 @@ slot, is reached, and so public. -/
 example {rd : ByteReader} (hV : Va.WF A rd) :
     ∃ o, (m₈ rd).V.heap 0x100 = some o ∧ isUnshared o.1.rc = false :=
   (pub_m₈ hV 0x100 (.slot (o := R (-1)) (j := 3) rfl rfl (Nat.le_refl _) rfl)).1
+
+/-! ## The byte handoff across the pop -/
+
+/-- The root's free and the queued child's pop. -/
+def stFreeR (rd : ByteReader) : RunStep := ⟨true, fun _ => 0, fun _ => 0, σ (m₁₀ rd)⟩
+def stPopL (rd : ByteReader) : RunStep := ⟨true, fun _ => 0, fun _ => 0, σ (m₁₁ rd)⟩
+
+section RunPop
+variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop}
+
+/-- **The root freed, then the queued child popped** (`OwnDelLoop`), as
+`SeqRD` steps from the cut with the child queued. -/
+theorem tlPop {rd : ByteReader} (hV : Va.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.del 0x400 0) (σ (m₉ rd)) [stFreeR rd, stPopL rd]
+      (.del 0x400 0) :=
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (freeR hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, m₉] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₉] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₉] at hw) <|
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (popL hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, m₁₀] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₁₀] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₁₀] at hw) (.done _ _ _)
+
+/-- **The whole run through the pop** (`SeqRD`): `runL`, then the root's
+free and the pop. -/
+theorem runPop (rd : ByteReader) (hV : Va.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.base (.rel 0x400 (-1) false)) (σ (m₀ rd))
+      (trL rd ++ [stFreeR rd, stPopL rd]) (.del 0x400 0) :=
+  GRunS.SeqOn.append_iff.mpr ⟨_, runL rd hV, tlPop hV⟩
+
+end RunPop
+
+/-- The free and the pop allocate nothing and have no writer in flight:
+the layout obligations at each (`OwnLayOb`, no array exempt). -/
+theorem ob_pop (rd : ByteReader) :
+    ∀ (pre post : List RunStep) (c p : Nat → Nat) (s₁ : RunState),
+      [stFreeR rd, stPopL rd] = pre ++ ⟨true, c, p, s₁⟩ :: post →
+      OwnLayOb A (fun _ => 0) [] [] (RunStep.last (σ (m₉ rd)) pre) s₁ := by
+  intro pre post c p s₁ e
+  have hsub : ∀ b o, Ve.heap b = some o → Vd.heap b = some o := fun b o h => by
+    simp only [Ve, AllocView.freeObj, LeanHeap.erase] at h
+    split at h
+    · cases h
+    · exact h
+  rcases pre with _ | ⟨st₁, _ | ⟨st₂, pre⟩⟩
+  · simp only [stFreeR, stPopL, List.nil_append, List.cons.injEq, RunStep.mk.injEq] at e
+    obtain ⟨⟨-, -, -, rfl⟩, -⟩ := e
+    refine ⟨(fun _ h => nomatch h), fun b o h h₁ => ?_, fun w h => by simp [RunStep.last, σ, m₉] at h,
+      (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+    change Vd.heap b = none at h
+    change Ve.heap b = some o at h₁
+    rw [hsub b o h₁] at h; cases h
+  · simp only [stFreeR, stPopL, List.cons_append, List.nil_append, List.cons.injEq,
+      RunStep.mk.injEq] at e
+    obtain ⟨rfl, ⟨-, -, -, rfl⟩, -⟩ := e
+    refine ⟨(fun _ h => nomatch h), fun b o h h₁ => ?_, fun w h => by simp [RunStep.last, σ, m₁₀] at h,
+      (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+    change Ve.heap b = none at h
+    change Ve.heap b = some o at h₁
+    rw [h] at h₁; cases h₁
+  · simp [stFreeR, stPopL] at e
+
+/-- **The cut invariant after the pop** (`SeqRD.phase` on the free and the
+pop, from the cut with the child queued, `cut_m₉`). -/
+theorem cut_m₁₁ {rd : ByteReader} (hV : Va.WF A rd) :
+    PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) []
+      (GRunS.endW [] (σ (m₉ rd)) [stFreeR rd, stPopL rd]) (.del 0x400 0) (σ (m₁₁ rd)) :=
+  SeqRD.phase (Ψ := []) (Q₀ := fun _ => False) (tlPop hV) (fun _ h => h) (fun _ h => h.elim)
+    (fun _ => []) (fun pre post c p s₁ _ _ e _ => ob_pop rd pre post c p s₁ e)
+    (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) (cut_m₉ hV)
+
+/-- And at the cut between, the root freed and the child still queued. -/
+theorem cut_m₁₀ {rd : ByteReader} (hV : Va.WF A rd) :
+    PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) []
+      (GRunS.endW [] (σ (m₉ rd)) [stFreeR rd]) (.del 0x400 0) (σ (m₁₀ rd)) :=
+  SeqRD.phase (Ψ := []) (Q₀ := fun _ => False)
+    (.own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl,
+        loopM rfl rfl rfl (freeR hV) rfl rfl rfl rfl⟩)))
+      (fun _ h => by simp [σ, m₉] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₉] at hw)
+      (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₉] at hw) (.done _ _ _))
+    (fun _ h => h) (fun _ h => h.elim) (fun _ => [])
+    (fun pre post c p s₁ _ _ e _ => ob_pop rd pre (post ++ [stPopL rd]) c p s₁
+      (by rw [show [stFreeR rd, stPopL rd] = [stFreeR rd] ++ [stPopL rd] from rfl,
+        show [stFreeR rd] = _ from e]; simp))
+    (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) (cut_m₉ hV)
+
+/-- **Before the pop** (`RunBytes`): the queued child's bytes from its
+first slot, its top header bytes, and its link, null, which the pop reads. -/
+theorem bytes_m₁₀ {rd : ByteReader} (hV : Va.WF A rd) :
+    RunBytes (m₁₀ rd) ⟨none, [0x100], none⟩ := by
+  obtain ⟨-, -, -, -, -, -, r, hr, -, hby⟩ := cut_m₁₀ hV
+  cases hr
+  exact hby
+
+/-- **After the pop** (`RunBytes`): the popped child the active object at
+its first slot, its bytes from there, the worklist empty. -/
+theorem bytes_m₁₁ {rd : ByteReader} (hV : Va.WF A rd) :
+    RunBytes (m₁₁ rd) ⟨some (0x100, 0), [], none⟩ := by
+  obtain ⟨-, -, -, -, -, -, r, hr, -, hby⟩ := cut_m₁₁ hV
+  cases hr
+  exact hby
+
+/-- The facts on both sides are there: before, the queued child's link
+and its bytes; after, the active child's bytes from its first slot. -/
+example {rd : ByteReader} (hV : Va.WF A rd) :
+    LinkAt (m₁₀ rd).rd 0x100 0 ∧ NodeBytes (m₁₀ rd).rd 0x100 (box (-1)) 0 ∧
+      NodeBytes (m₁₁ rd).rd 0x100 (box (-1)) 0 :=
+  ⟨(bytes_m₁₀ hV).2.2.1, ((bytes_m₁₀ hV).2.1 0x100 List.mem_cons_self (box (-1)) rfl).1,
+    (bytes_m₁₁ hV).1 0x100 0 (box (-1)) rfl rfl⟩
+
+/-- **A corrupted handoff fails**: with the queued child's link naming
+another object (`0x40`) instead of the worklist's end, the state before
+the pop has no `RunBytes`. -/
+theorem no_bytes_badLink (rd : ByteReader) :
+    ¬ RunBytes { m₁₀ rd with rd := wr (rd₅ rd) 0x100 (leBytes 6 0x40) } ⟨none, [0x100], none⟩ := by
+  intro h
+  have h0 := h.2.2.1 0 (by decide)
+  first | (simp [wr] at h0) | skip
+  all_goals exact absurd h0 (by decide)
 
 /-! ## The drop's domain at the open release -/
 
