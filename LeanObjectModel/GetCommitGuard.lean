@@ -9,8 +9,10 @@ public import LeanObjectModel.RelySteps
 /-!
 # A get's commit guard, from the headroom bound
 
-`lean_st_ref_get`'s `lean_inc_ref` of the word it saves is split at its
-relaxed test (`PendStep.getCheck`, `PendStep.getCommit`, and their
+`lean_st_ref_get`'s `lean_inc_ref` of the word it saves
+(io.cpp:1531-1545, in the separately built runtime, its count accesses
+trusted with it) is split at its test, whose load is modelled as relaxed
+(`PendStep.getCheck`, `PendStep.getCommit`, and their
 `PendStepX` copies). The runtime tests `lean_is_unstuck_mt` once
 (lean.h:686-688, 733) and then runs the relaxed `fetch_sub` with no second
 test (lean.h:735-737). The model's commit asks one more thing of the count
@@ -34,13 +36,16 @@ Without the premise the guard can go stale. `GState.Inv` alone admits a run
 in which, after the get's test passes at `LEAN_RC_STICKY + 1`, 4095 other
 threads each pass a maximal increment's test before any add lands, and then
 land; the count is then `LEAN_RC_STUCK_ST + 1` with the get's add still
-owed, and no `getCommit` takes it. Such a state breaks `Headroom`
+owed, and no `getCommit` takes it. The run leaves `Headroom` when its
+4095 checks are in flight on one count, more than the 4094 that lean.h's
+margin allows (lean.h:709-716), and stays outside it after they land: at
+its end only the get's increment is pending, and the count less it is
+`LEAN_RC_STUCK_ST`, below the bound's floor `LEAN_RC_STUCK_ST +
+LEAN_RC_INC_MAX`. That end state is tested
 (`tests/LeanObjectModelTests/GetCommitGuard.lean`, `crowd`: a fixture for
-that run's end, not a replay of it; the global invariant and the pending
-records hold there, and no `PendStepX` commits):
-4095 checks in flight on one count exceed the 4094 that lean.h's margin
-allows (lean.h:709-716). So the stale case lies exactly outside the
-premise. Whether runs keep `Headroom` (HEADROOM-INV) is the open
+it, not a replay of the run; the global invariant and the pending records
+hold there, no `PendStepX` commits, and `Headroom` fails). So the stale
+case lies outside the premise. Whether runs keep `Headroom` (HEADROOM-INV) is the open
 workload-bound question.
 -/
 

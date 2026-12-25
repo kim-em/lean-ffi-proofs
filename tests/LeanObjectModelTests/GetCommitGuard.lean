@@ -184,8 +184,10 @@ theorem crowd_not_headroom (S : Nat → Nat) : ¬ Headroom (c₂ Rn).V.heap (c�
     Layout.rcIncMax] at h1
   omega
 
-/-- **The stale case, as the trusted premise sees it**: at the end of the
-crowd's run the global invariant and the pending records hold, the get's
+/-- **The stale case, as the trusted premise sees it**: at the end-state
+fixture `c₂ Rn` (its check taken at `Rn`, the other threads' references
+folded into `RR Rn`; not a replay of the crowd's run) the global
+invariant and the pending records hold, the get's
 window is checked with its pending increment in the ledger (the runtime's
 `fetch_sub` still to run, lean.h:735-737), no step of the rely
 (`PendStepX`, through `PendStepX.toPendStep`) commits it, and `Headroom`

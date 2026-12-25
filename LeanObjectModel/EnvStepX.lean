@@ -295,8 +295,10 @@ inductive PendStepX (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GSta
       PendStepX A (fun _ => 0) (fun q => if q = w ∧ ¬ IsScalar w then 1 else 0) s s'
   -- `getCheck`'s band (`LEAN_RC_STUCK_ST < rc < 0`) is wider than the runtime's
   -- test (`lean_is_unstuck_mt`, `LEAN_RC_STICKY < rc < 0` for the signed count,
-  -- lean.h:686-688, 733) on purpose: the test's load, modelled as relaxed (the
-  -- `m_rc` premise, docs/TRUST.md), may read an older, unfrozen value while
+  -- lean.h:686-688, 733) on purpose: the test's load, modelled as relaxed (a
+  -- get's `inc` runs in the separately built runtime, `lean_st_ref_get`,
+  -- io.cpp:1531-1545, its count accesses trusted with it, docs/TRUST.md, and
+  -- its phases are `WinPhase`'s), may read an older, unfrozen value while
   -- the state's count is already frozen (`GetSplit.checkFrozen`,
   -- `check_old_fails`). Do not narrow it to the state's count. `getCommit`'s
   -- guard follows from `Headroom` at a checked window
