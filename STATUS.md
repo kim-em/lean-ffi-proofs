@@ -5648,9 +5648,17 @@ and its exit are on main.
   both retains are the `.skip` arm. At the state pair's adoption the
   invariants charge the aliased slots two unspent retains
   (`alias_prefix`, `holder_prefix`,
-  `tests/LeanObjectModelTests/GcdProv.lean`). The loop body and the exit
-  await a full-trace witness. The lent reading is GCD-UNSHARED's
-  (done, below).
+  `tests/LeanObjectModelTests/GcdProv.lean`). A full `GcdTraceOn` trace
+  is built at the persistent reading
+  (`tests/LeanObjectModelTests/GcdWitness.lean`): `gcd t t` at `2 ^ 63`,
+  twenty-five own edges of the call's through one Euclid iteration with
+  a one-limb basecase division (`.small`) and the exit (`trace`), fed to
+  `GcdTraceOn.embed_disc` and `GcdTraceOn.holders_charged`, with
+  `GcdCharged.holder_pos` at the adoption's cut and, past the loop body,
+  at the readoption's (`holder₃`, `holder₁₈`). No witness takes a Newton
+  division yet, so `.down`, `.up` and `.fallback` are exercised only by
+  the label tests. The lent reading is GCD-UNSHARED's (done, below); no
+  full trace is built there.
   TEMPRUNS-WRITERS closes with DEC-PROVENANCE (done, below), for the
   non-lent embeddings (DEC-PROVENANCE's known limit).
 - TEMPRUN-UNSHARED (done; owner: Interference). `DecTraceOn.embed_disc`,
