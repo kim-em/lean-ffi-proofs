@@ -4672,14 +4672,17 @@ and its exit are on main.
       and `pop` with the release open, have no instance. Along the call's
       own-only run this is proved at the call's run, given the atomic
       landing's `Deletion` (`OwnDelRunOnly.recordOpen`). Answered, no:
-      along a `SeqRD` run, other threads' steps included, at every cut in
-      the call's deletion `del a i` the call's run at `i` satisfies
+      at the end of a `SeqRD` run, other threads' steps included, in the
+      call's deletion `del a i`, the call's run at `i` satisfies
       `RecordOKAt` (an open release is the call's thread's, its child at
       the active slot, the child's count in `(LEAN_RC_STUCK_ST, 0)`,
       `GState.MtBand`), with the global invariant and the deletions'
       shape (`SeqRD.recordJ`, `LeanObjectModel/DelRecord.lean`), given
-      those two at the cuts where an `OwnDelStart` leaves (there
-      `DisciplineS`' facts, not shown along `SeqRD`; DEL-INTERLEAVED).
+      two premises: the same at the run's first cut (nothing at a
+      release phase, `SeqRD.recordJ_base`), and the global invariant and
+      the deletions' shape at every cut of the run from which an
+      `OwnDelStart` can leave, taken or not (there `DisciplineS`' facts,
+      not shown along `SeqRD`; DEL-INTERLEAVED).
       Other threads' steps keep the band: a shared count stays shared,
       so above `LEAN_RC_STUCK_ST` (`EnvStepP.shared_fwd`), and a
       negative one with a release in flight stays negative
@@ -4689,16 +4692,22 @@ and its exit are on main.
       (`DelRun.blocksPersistent`, `RecordOKAt.notMarked`). So
       `scanAbort`'s premise (`RecordOKAt.noAbort`), `free`
       (`RecordOKAt.noFreeOpen`) and `pop` (`RecordOKAt.noPopOpen`) with
-      the release open are not reached at the call's run; the frozen no-write retest is reached
-      (`no_retest`, `tests/LeanObjectModelTests/OwnDelMatrix.lean`). The
-      band rests on the check's read being current (RELAXRF-DROP). Tests:
-      `tests/LeanObjectModelTests/DelRecord.lean`, `RecordOKAt` at a cut
-      reached by a `SeqRD` prefix with another thread's drop of the
-      child between the call's check and commit, and the open release
-      blocking a marking of the child; and after each half of another
-      thread's increment of the child split at its relaxed test (its
-      passed test, `PendStepX.staleCheck`, then its add's landing,
-      `CheckedLand`), before the call's commit; in review.
+      the release open are not reached at the call's run at the end of
+      such a run. The frozen no-write retest's pre-state is reached in
+      the merged fixture (`incEnv`, `retest`,
+      `tests/LeanObjectModelTests/OwnDelMatrix.lean`), but the merged
+      step there has no label (`no_retest`), so it is no edge of the
+      call's `SeqRD` loop. The band rests on the check's read being
+      current (RELAXRF-DROP). Tests:
+      `tests/LeanObjectModelTests/DelRecord.lean`: `RecordOKAt` at the
+      end of a `SeqRD` prefix whose last step is another thread's drop
+      of the child after the call's check, the record still open, and
+      the open release blocking a marking of the child there; and at the
+      end of `SeqRD` prefixes through each half of another thread's
+      increment of the child split at its relaxed test (its passed test,
+      `PendStepX.staleCheck`, then its add's landing, `CheckedLand`),
+      with a further prefix taking the call's commit after the landing;
+      in review.
     - GETWIN-2 (SC): the call's own get through `lean_st_ref_get`'s
       exchange window (a shared ref, or a stuck unshared one), whose
       increment is checked inside the window.

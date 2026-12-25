@@ -42,10 +42,13 @@ steps, and primitive steps (`EnvPrim`).
   the merged `free` (`freeF`) and `pop` (`popP`) with a release open,
   none with a label. None is a `RecordOKAt` state (`not_okA` by
   `RecordOKAt.noAbort`, `not_okF` by `RecordOKAt.noFreeOpen`, `not_okP`
-  by `RecordOKAt.noPopOpen`), so none is reached at the call's run along
-  a `SeqRD` run in its deletion (`SeqRD.recordJ`, given the global
-  invariant and the deletions' shape where an `OwnDelStart` leaves). The
-  frozen no-write retest (`no_retest`) is reached.
+  by `RecordOKAt.noPopOpen`), so none is the call's run at the end of a
+  `SeqRD` run in its deletion (`SeqRD.recordJ`, given `RecordJ` at the
+  run's first cut, nothing at a release phase, and the global invariant
+  and the deletions' shape at each cut an `OwnDelStart` can leave). The
+  frozen no-write retest's pre-state, by contrast, is reached here by
+  steps (`incEnv`); its merged step has no label (`no_retest`), so it is
+  no edge of the call's `SeqRD` loop.
 -/
 
 namespace LeanObjectModelTests.OwnDelMatrix
@@ -470,11 +473,13 @@ discipline's state, and none satisfies `RecordOKAt` at the call's run:
 `scanAbort`'s premise contradicts it (`RecordOKAt.noAbort`, `not_okA`),
 as do `free` with the release open (`RecordOKAt.noFreeOpen`, `not_okF`)
 and `pop` with it open (`RecordOKAt.noPopOpen`, `not_okP`). `SeqRD.recordJ`
-proves `RecordOKAt` at every cut of a `SeqRD` run in the call's deletion,
-other threads' steps included, given the global invariant and the
-deletions' shape where an `OwnDelStart` leaves; so on such runs these
-pre-states are not reached at the call's run. The frozen no-write retest
-above (`no_retest`) is reached, and has no label. -/
+proves `RecordOKAt` at the end of a `SeqRD` run in the call's deletion,
+other threads' steps included, given `RecordJ` at the run's first cut
+(nothing at a release phase) and the global invariant and the deletions'
+shape at each cut an `OwnDelStart` can leave; so these pre-states are not
+the call's run at the end of such a run. The frozen no-write retest's
+pre-state above is reached by steps (`incEnv`), and its merged step has
+no label (`no_retest`). -/
 
 /-- `tid`'s release of the box open, the box freed. -/
 def sA (rd : ByteReader) : GState :=

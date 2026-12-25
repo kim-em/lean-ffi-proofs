@@ -14,12 +14,15 @@ At the call's run of its deletion (`PhaseRD.del a i`), a child release the
 run has open (`DelRun.rel = some (t, w)`, opened by `check`) is the call's
 thread's, at an unfinished slot, on that slot's child, and the child is
 allocated with its count in `(LEAN_RC_STUCK_ST, 0)` (`RecordOKAt`). It holds
-on every `SeqRD` run, with other threads' steps between the call's
-(`SeqRD.recordJ`), given the global invariant and the deletions' shape at
-each cut the call's deletion starts from. So at the call's run the merged
+at the end of a `SeqRD` run, with other threads' steps between the call's
+(`SeqRD.recordJ`), given two premises: `RecordJ` at the run's first cut
+(nothing at a release phase, `SeqRD.recordJ_base`: a run starting inside a
+deletion must bring its invariant), and the global invariant and the
+deletions' shape at every cut of the run from which an `OwnDelStart` can
+leave (whether or not the run takes it). So at the call's run the merged
 `scanAbort`'s premise (`RecordOKAt.noAbort`), and `free`
 (`RecordOKAt.noFreeOpen`) and `pop` (`RecordOKAt.noPopOpen`) with the
-record open, have no instance on such a run.
+record open, have no instance at the end of such a run.
 - `RecordOKAt`, the invariant at the call's run; `RecordJ`, it at the
   phase's cursor, with `GState.Inv` and `GState.DelShape`.
 - **The static half** (`RecordOKAt.keep`): the parent active at the slot
@@ -571,10 +574,12 @@ theorem RecordOKAt.notMarked {tid i : Nat} {g : GState} (hok : RecordOKAt tid i 
   exact hm.not_mem_of_pendRel (DelRun.pendRel_pos hr hrel) fun o ho => by
     rw [hwo] at ho; cases ho; exact isUnshared_false_of_band h1 h2
 
-/-- **The add the runtime makes with the record open is a labelled one's**
-(for DEL-INTERLEAVED): the `fetch_add` (object.cpp:349) finds the child's
-count below `-1`, `commit`'s, or at `-1`, `finalMT`'s; their other
-premises are not claimed here. -/
+/-- **The count the runtime's add finds with the record open** (for
+DEL-INTERLEAVED): the `fetch_add` (object.cpp:349) finds the child's count
+above `LEAN_RC_STUCK_ST` and below `-1`, the count `commit` asks, or at
+`-1`, the count `finalMT` asks. A count condition only: that a labelled
+landing exists there (their other premises, `DelKind` and the packed link
+among them) is not claimed. -/
 theorem RecordOKAt.addCount {tid i : Nat} {g : GState} (hok : RecordOKAt tid i g) {r : DelRun}
     (hr : g.dels[i]? = some r) {t w : Nat} (hrel : r.rel = some (t, w)) :
     ∃ ow, g.V.heap w = some ow ∧ Layout.rcStuckSt < ow.1.rc ∧ (ow.1.rc < -1 ∨ ow.1.rc = -1) := by
