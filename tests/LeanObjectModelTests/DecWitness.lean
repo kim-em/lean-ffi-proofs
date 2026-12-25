@@ -15,33 +15,39 @@ and `DecTraceOn.sign` at the persistent reading (`traceP`, `embedP`,
 `signP`), and `DecTraceOn.unshared_sign` and
 `DecTraceOn.unshared_sign_env` at the lent reading (`traceL`, `signL`,
 `signL_env`).
-- **The input** `x₂`: `10^3072 - 1` with its lowest 1152-digit block
-  shortened to `10^1143 - 1`, 160 limbs (`limbs`, `split`), whose
+- **The input** `x₃`: `10^3072 - 1` with its lowest 1152-digit block
+  shortened to `10^1134 - 1`, 160 limbs (`limbs`, `split`), whose
   skeleton is the export's retain, the root accumulator, the dividend's
-  drop and three leaf fills of lengths 1, 0 and 0 (`skel`; the short
-  block's 127 chunks, `chunks_short`). These are proved in the kernel
+  drop and three leaf fills of lengths 2, 0 and 0 (`skel`; the short
+  block's 126 chunks, `chunks_short`). These are proved in the kernel
   (`decide +kernel`); the input was chosen with a Python mirror of
   `decSkel`, which nothing here relies on.
-- **The run**: fourteen own edges of the call's, no other thread's. The
+- **The run**: fifteen own edges of the call's, no other thread's. The
   retain (`incSkip` at the persistent count 0, `incImm` from 1 to 2 at the
   lent count), the accumulator's adoption, the dividend's drop, each
-  fill's adoption, start, store and finish, and the result's adoption:
-  the string `Nat.repr x₂`, encoded, by a private edge
+  fill's adoption, start, stores and finish, and the result's adoption:
+  the string `Nat.repr x₃`, encoded, by a private edge
   (`DecPrivForm`'s allocator form). The call's raw blocks are its tokens
   at entry. The run does not compute the quotients: `DecTraceOn`
   constrains only the skeleton's actions and the result.
+- **The length-2 fill**: its two `fillStore`s store `box 0` into the empty
+  array (`e_st₀`) and then extend `[box 0]` (`e_st₁`), each writing its
+  own slot's word alone (`rdOf_store`).
 - **The bytes**: the reader holds every object encoded where it stands
   (`readerOf`): `a`, its count word as the retain and drop write it
   (`a_encoded`), and the call's raw blocks, each holding the object it is
-  adopted as. The trace has one `fillStore`, of a scalar, at fill length
-  1. The reader is canonical but for that fill's size word between the
-  fill's adoption and its store (the word already 1, `rdP`), and
-  canonical after.
-- **Not covered**: a fill of length 2 or more, whose stores extend a
-  nonempty prefix. Neither this trace nor
-  `tests/LeanObjectModelTests/DecFill.lean` (a separate check of the
-  size-first start, one store and the finish, also at length 1) has one.
+  adopted as. The one exception is the length-2 fill between its
+  adoption and its stores: its size word is already 2 and its slots from
+  the next store's on are unwritten (`rdP`). After the second store the
+  reader is canonical.
+- **Not covered**: in the decimal tests, fills of lengths 1 and 2 are
+  checked at the action level (`tests/LeanObjectModelTests/DecFill.lean`,
+  `tests/LeanObjectModelTests/DecFillTwo.lean`), and this trace exercises
+  length 2. No decimal test has a fill of length 3 or more; outside them,
+  `tests/LeanObjectModelTests/OP3Writers.lean` has a three-element fill.
   `DecTraceOn.embed` (with `DecLaid` and `TokensOK`) is not applied.
+  `signL_env` applies the env-capable theorem to a run whose edges are
+  all the call's own.
 -/
 
 namespace LeanObjectModelTests.DecWitness
@@ -54,56 +60,63 @@ private abbrev A : AddrProfile := .aarch64_va48
 /-! ## The input -/
 
 /-- The input: `10^3072 - 1` with its lowest 1152-digit block shortened to
-`10^1143 - 1`. -/
-@[irreducible] def x₂ : Nat := (10 ^ 768 - 1) * 10 ^ 2304 + (10 ^ 1152 - 1) * 10 ^ 1152 + (10 ^ 1143 - 1)
+`10^1134 - 1`. -/
+@[irreducible] def x₃ : Nat := (10 ^ 768 - 1) * 10 ^ 2304 + (10 ^ 1152 - 1) * 10 ^ 1152 + (10 ^ 1134 - 1)
 
-theorem limbs : decLimbs x₂ = 160 := by decide +kernel
-theorem split : decSplitDigits ≤ decLimbs x₂ := by decide +kernel
-theorem chunks_short : decChunks (10 ^ 1143 - 1) = 127 := by decide +kernel
-theorem skel : decSkel x₂ = [.retainA .export, .allocAcc, .dropA .dividend, .fill 1, .fill 0, .fill 0] := by
+theorem limbs : decLimbs x₃ = 160 := by decide +kernel
+theorem split : decSplitDigits ≤ decLimbs x₃ := by decide +kernel
+theorem chunks_short : decChunks (10 ^ 1134 - 1) = 126 := by decide +kernel
+theorem skel : decSkel x₃ = [.retainA .export, .allocAcc, .dropA .dividend, .fill 2, .fill 0, .fill 0] := by
   decide +kernel
 
 /-! ## The objects -/
 
 /-- The argument at `0x40`, at count `r`. -/
-def aObj (r : Int) : Obj := (⟨r, 0, 1, Layout.tagScalarArray⟩, .sarray 1280 (bigNatBytes x₂))
+def aObj (r : Int) : Obj := (⟨r, 0, 1, Layout.tagScalarArray⟩, .sarray 1280 (bigNatBytes x₃))
 /-- An empty array of capacity 0: the root accumulator, and the two empty fills. -/
 def Z : Obj := (⟨1, 0, 0, Layout.tagArray⟩, .array 0 [])
-/-- The first fill as adopted, capacity 1, no element yet, -/
-def E1 : Obj := (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [])
+/-- The first fill as adopted, capacity 2, no element yet, -/
+def E2 : Obj := (⟨1, 0, 0, Layout.tagArray⟩, .array 2 [])
+/-- after its first store, -/
+def M2 : Obj := (⟨1, 0, 0, Layout.tagArray⟩, .array 2 [box 0])
 /-- and filled. -/
-def F1 : Obj := (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [box 0])
+def F2 : Obj := (⟨1, 0, 0, Layout.tagArray⟩, .array 2 [box 0, box 0])
 /-- The result. -/
-def S : Obj := strObj 3073 (Nat.repr x₂)
+def S : Obj := strObj 3073 (Nat.repr x₃)
 
-theorem utf8 : (Nat.repr x₂).utf8ByteSize = 3072 := by decide +kernel
+theorem utf8 : (Nat.repr x₃).utf8ByteSize = 3072 := by decide +kernel
 theorem S_extent : S.extent = 3105 := rfl
 theorem S_wf : S.WF ∧ S.encode.length = S.extent := by
-  have := strObj_wf (Nat.repr x₂); rw [utf8] at this; exact this
+  have := strObj_wf (Nat.repr x₃); rw [utf8] at this; exact this
 theorem aObj_extent (r : Int) : (aObj r).extent = 1304 := by
   simp only [aObj, Obj.extent, ObjHdr.elemSize, Layout.sarrayDataOff, Layout.linearMarkMask]
-theorem bytes_len : (bigNatBytes x₂).length = 1280 := by decide +kernel
+theorem bytes_len : (bigNatBytes x₃).length = 1280 := by decide +kernel
 
 /-- The call's objects, the first fill filled (each raw block holds the
 object it is adopted as). -/
-def Ls : List (Nat × Obj) := [(0x600, Z), (0x680, F1), (0x700, Z), (0x740, Z), (0x800, S)]
+def Ls : List (Nat × Obj) := [(0x600, Z), (0x680, F2), (0x700, Z), (0x740, Z), (0x800, S)]
 /-- Every object: the call's, and `a` (its count word rewritten by `rdOf`). -/
 def Lall : List (Nat × Obj) := Ls ++ [(0x40, aObj 0)]
 /-- The fixed part of the reader: every object encoded where it stands. -/
 def rdS : ByteReader := readerOf Lall
-/-- Before the fill's store: its slot unwritten. -/
-def rdP : ByteReader := fun x => if 0x698 ≤ x ∧ x < 0x6a0 then none else rdS x
-/-- The bytes: `a`'s count word holding `rc`, the rest the call's objects. -/
-def rdOf (pre : Bool) (rc : Int) : ByteReader := setRcBytes (if pre then rdP else rdS) rc
+/-- After the fill's first `k` stores: its slots from `k` on unwritten. -/
+def rdP (k : Nat) : ByteReader := fun x => if 0x698 + 8 * k ≤ x ∧ x < 0x6a8 then none else rdS x
+/-- The bytes: `a`'s count word holding `rc`, the rest the call's objects,
+the fill's first `k` slots written. -/
+def rdOf (k : Nat) (rc : Int) : ByteReader := setRcBytes (rdP k) rc
 
-
-theorem rdOf_eq {pre : Bool} {rc : Int} {x : Nat} (h1 : 0x44 ≤ x) (h2 : ¬ (0x698 ≤ x ∧ x < 0x6a0)) :
-    rdOf pre rc x = rdS x := by
+/-- Past `a`'s count word and where the fill's first `k` slots end: the fixed part. -/
+theorem rdOf_at {k : Nat} {rc : Int} {x : Nat} (h1 : 0x44 ≤ x) (h2 : ¬ (0x698 + 8 * k ≤ x ∧ x < 0x6a8)) :
+    rdOf k rc x = rdS x := by
   have : ¬ (0x40 ≤ x ∧ x < 0x44) := by omega
-  cases pre <;> simp [rdOf, setRcBytes, rdP, this, h2]
+  simp [rdOf, setRcBytes, rdP, this, h2]
 
-theorem rdOf_frame {pre : Bool} {rc : Int} {p : Nat} {o : Obj} (h1 : 0x44 ≤ p)
-    (h2 : p + o.extent ≤ 0x698 ∨ 0x6a0 ≤ p) (h : ObjAt A rdS p o) : ObjAt A (rdOf pre rc) p o :=
+theorem rdOf_eq {pre : Nat} {rc : Int} {x : Nat} (h1 : 0x44 ≤ x) (h2 : ¬ (0x698 ≤ x ∧ x < 0x6a8)) :
+    rdOf pre rc x = rdS x :=
+  rdOf_at h1 (by omega)
+
+theorem rdOf_frame {pre : Nat} {rc : Int} {p : Nat} {o : Obj} (h1 : 0x44 ≤ p)
+    (h2 : p + o.extent ≤ 0x698 ∨ 0x6a8 ≤ p) (h : ObjAt A rdS p o) : ObjAt A (rdOf pre rc) p o :=
   h.frame fun x hx hx' => rdOf_eq (by omega) (by omega)
 
 /-! ## The states
@@ -111,7 +124,7 @@ theorem rdOf_frame {pre : Bool} {rc : Int} {p : Nat} {o : Obj} (h1 : 0x44 ≤ p)
 A state is given by `a`'s count `rc`, the threads' and the call's
 references to it (`ha`, `ma`), the call's adopted objects `l` (newest
 first, each held once by the call), its raw blocks `R` (its tokens) and
-the allocator blocks `B`, whether the fill's slot is still unwritten
+the allocator blocks `B`, how many of the fill's slots are written
 (`pre`), the operations in flight, and the fill destination whose
 reference its writer parks (`w`). -/
 
@@ -119,11 +132,11 @@ def heapOf (rc : Int) (l : List (Nat × Obj)) : LeanHeap := .ofList ((0x40, aObj
 
 def heldL (n : Nat) (l : List (Nat × Obj)) : Nat → Nat := heldOf ((0x40, n) :: l.map fun q => (q.1, 1))
 
-def gs (rc : Int) (ha : Nat) (l : List (Nat × Obj)) (R B : List (Nat × Nat)) (pre : Bool)
+def gs (rc : Int) (ha : Nat) (l : List (Nat × Obj)) (R B : List (Nat × Nat)) (pre : Nat)
     (pd : List PendingOp) : GState :=
   ⟨⟨heapOf rc l, R, B⟩, rdOf pre rc, heldL ha l, [], [], [], R, [], [], pd⟩
 
-def rs (rc : Int) (ha ma : Nat) (l : List (Nat × Obj)) (R B : List (Nat × Nat)) (pre : Bool)
+def rs (rc : Int) (ha ma : Nat) (l : List (Nat × Obj)) (R B : List (Nat × Nat)) (pre : Nat)
     (pd : List PendingOp) (w : Option Nat) : RunState :=
   ⟨gs rc ha l R B pre pd, fun q => if w = some q then 0 else heldL ma l q, (· ∈ R), fun _ => False⟩
 
@@ -182,7 +195,7 @@ theorem heldL_adopt {n : Nat} {l : List (Nat × Obj)} {p : Nat} {o : Obj} (hp : 
 
 /-- **An adoption of the call's**: the raw block at `p` published as `o`,
 the reference to it the call's. -/
-theorem adopt_step {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Bool}
+theorem adopt_step {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat}
     {p : Nat} {o : Obj} (hp : p ≠ 0x40) (hl : p ∉ l.map (·.1)) (hwf : o.WF) (hrc : o.1.rc = 1)
     (hrefs : o.2.refs = []) (hH : AllocHeader o) :
     AllocStep A (fun q => o.2.refs.count q) (single p) (gs rc ha l ((p, o.extent) :: R) B pre [])
@@ -212,7 +225,7 @@ def AdoptReads (rd : ByteReader) (p : Nat) (o : Obj) : Prop :=
 
 theorem adopt_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : Nat → Prop} [DecidablePred cw]
     {hf : Nat → Nat} {rc : Int} {ha ma : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)}
-    {pre : Bool} {p : Nat} {o : Obj} (hp : p ≠ 0x40) (hl : p ∉ l.map (·.1)) (hwf : o.WF)
+    {pre : Nat} {p : Nat} {o : Obj} (hp : p ≠ 0x40) (hl : p ∉ l.map (·.1)) (hwf : o.WF)
     (hrc : o.1.rc = 1) (hrefs : o.2.refs = []) (hH : AllocHeader o)
     (hreads : AdoptReads (rdOf pre rc) p o) :
     OwnStepS A Ψ Q₀ Q tid cw hf (fun q => o.2.refs.count q) (single p)
@@ -249,14 +262,15 @@ theorem adopt_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : Nat
 
 /-! ## The frames -/
 
-theorem rdOf_low {pre pre' : Bool} {rc : Int} {x : Nat} (h : x < 0x698) :
+theorem rdOf_low {pre pre' : Nat} {rc : Int} {x : Nat} (h : x < 0x698) :
     rdOf pre' rc x = rdOf pre rc x := by
-  have : ¬ (0x698 ≤ x ∧ x < 0x6a0) := by omega
-  cases pre <;> cases pre' <;> simp [rdOf, setRcBytes, rdP, this]
+  have h3 : ¬ (0x698 + 8 * pre ≤ x ∧ x < 0x6a8) := by omega
+  have h3' : ¬ (0x698 + 8 * pre' ≤ x ∧ x < 0x6a8) := by omega
+  simp only [rdOf, setRcBytes, rdP, h3, h3', ite_false]
 
 /-- `a` left alone: its entry, the references to it, its bytes. -/
 theorem keepsA {c p : Nat → Nat} {rc : Int} {ha ma : Nat} {l l' : List (Nat × Obj)}
-    {R R' B B' : List (Nat × Nat)} {pre pre' : Bool} {pd pd' : List PendingOp} {w w' : Option Nat}
+    {R R' B B' : List (Nat × Nat)} {pre pre' : Nat} {pd pd' : List PendingOp} {w w' : Option Nat}
     (hc : c 0x40 = 0) (hp : p 0x40 = 0) (hw : w ≠ some 0x40) (hw' : w' ≠ some 0x40) :
     DecKeeps c p (rs rc ha ma l R B pre pd w) (rs rc ha ma l' R' B' pre' pd' w') 0x40 :=
   ⟨hc, hp, by simp only [rs, gs]; rw [heapOf_a, heapOf_a],
@@ -326,7 +340,7 @@ theorem aTail_length : ((aObj 0).encode.drop 4).length = 1300 := by decide +kern
 
 /-- **`a` is encoded at its count** in the reader of every cut: its count
 word as `rdOf` writes it, the rest of its bytes `rdS`'s. -/
-theorem objAt_a (pre : Bool) {rc : Int} (hwf : (aObj rc).WF) : ObjAt A (rdOf pre rc) 0x40 (aObj rc) :=
+theorem objAt_a (pre : Nat) {rc : Int} (hwf : (aObj rc).WF) : ObjAt A (rdOf pre rc) 0x40 (aObj rc) :=
   ObjAt.of_encode (by rw [aObj_extent]; decide) hwf trivial (by
     rw [aObj_encode, BytesAt.append, rcBytes_length]
     refine ⟨setRcBytes_at _ rc, fun i hi => ?_⟩
@@ -336,7 +350,7 @@ theorem objAt_a (pre : Bool) {rc : Int} (hwf : (aObj rc).WF) : ObjAt A (rdOf pre
     rw [rdOf_eq (by omega) (by omega)]
     exact hb.2 i hi)
 
-theorem objAt_Z {p : Nat} (hp : (p, Z) ∈ Ls) (pre : Bool) (rc : Int) (h2 : p + 24 ≤ 0x698 ∨ 0x6a0 ≤ p) :
+theorem objAt_Z {p : Nat} (hp : (p, Z) ∈ Ls) (pre : Nat) (rc : Int) (h2 : p + 24 ≤ 0x698 ∨ 0x6a8 ≤ p) :
     ObjAt A (rdOf pre rc) p Z := by
   have hok : ObjAddrOK A p Z.extent := by
     simp only [Ls, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hp
@@ -347,26 +361,25 @@ theorem objAt_Z {p : Nat} (hp : (p, Z) ∈ Ls) (pre : Bool) (rc : Int) (h2 : p +
   exact rdOf_frame h1 h2 (objAt_Ls hp hok)
 
 /-- `a` encoded at each count the two readings give it (0; 1 and 2). -/
-theorem a_encoded (pre : Bool) : ObjAt A (rdOf pre 0) 0x40 (aObj 0) ∧
+theorem a_encoded (pre : Nat) : ObjAt A (rdOf pre 0) 0x40 (aObj 0) ∧
     ObjAt A (rdOf pre 1) 0x40 (aObj 1) ∧ ObjAt A (rdOf pre 2) 0x40 (aObj 2) :=
   ⟨objAt_a pre aObj_wf₀, objAt_a pre (by decide +kernel), objAt_a pre (by decide +kernel)⟩
 
-theorem objAt_S (pre : Bool) (rc : Int) : ObjAt A (rdOf pre rc) 0x800 S :=
+theorem objAt_S (pre : Nat) (rc : Int) : ObjAt A (rdOf pre rc) 0x800 S :=
   rdOf_frame (by omega) (.inr (by omega))
     (objAt_Ls (q := (0x800, S)) (by simp [Ls]) (by rw [S_extent]; decide))
 
-theorem objAt_F1 (rc : Int) : ObjAt A (rdOf false rc) 0x680 F1 :=
-  ObjAt.frame (rd := rdS) (fun x hx hx' => by
-      have : ¬ (0x40 ≤ x ∧ x < 0x44) := by omega
-      simp [rdOf, setRcBytes, this])
-    (objAt_Ls (q := (0x680, F1)) (by simp [Ls]) (by decide))
+theorem objAt_F2 (rc : Int) : ObjAt A (rdOf 2 rc) 0x680 F2 :=
+  ObjAt.frame (rd := rdS) (fun x hx _ => rdOf_at (by omega) (by omega))
+    (objAt_Ls (q := (0x680, F2)) (by simp [Ls]) (by decide))
 
 
 /-! ## The trace's states -/
 
 def l1 : List (Nat × Obj) := [(0x600, Z)]
-def l2 : List (Nat × Obj) := [(0x680, E1), (0x600, Z)]
-def l3 : List (Nat × Obj) := [(0x680, F1), (0x600, Z)]
+def l2 : List (Nat × Obj) := [(0x680, E2), (0x600, Z)]
+def l2m : List (Nat × Obj) := [(0x680, M2), (0x600, Z)]
+def l3 : List (Nat × Obj) := [(0x680, F2), (0x600, Z)]
 def l4 : List (Nat × Obj) := (0x700, Z) :: l3
 def l5 : List (Nat × Obj) := (0x740, Z) :: l4
 def l6 : List (Nat × Obj) := (0x800, S) :: l5
@@ -374,12 +387,12 @@ def l6 : List (Nat × Obj) := (0x800, S) :: l5
 def r5 : List (Nat × Nat) := [(0x800, S.extent)]
 def r4 : List (Nat × Nat) := (0x740, Z.extent) :: r5
 def r2 : List (Nat × Nat) := (0x700, Z.extent) :: r4
-def r1 : List (Nat × Nat) := (0x680, E1.extent) :: r2
+def r1 : List (Nat × Nat) := (0x680, E2.extent) :: r2
 /-- The call's raw blocks at entry, its tokens. -/
 def rawAll : List (Nat × Nat) := (0x600, Z.extent) :: r1
 
 def b1 : List (Nat × Nat) := [(0x600, Z.extent)]
-def b2 : List (Nat × Nat) := (0x680, E1.extent) :: b1
+def b2 : List (Nat × Nat) := (0x680, E2.extent) :: b1
 def b4 : List (Nat × Nat) := (0x700, Z.extent) :: b2
 def b5 : List (Nat × Nat) := (0x740, Z.extent) :: b4
 def b6 : List (Nat × Nat) := (0x800, S.extent) :: b5
@@ -396,7 +409,7 @@ theorem heapOf_setRc (rc rc' : Int) (l : List (Nat × Obj)) :
   · subst e; simp only [LeanHeap.setRc, ite_true, heapOf_a]; rfl
   · simp only [LeanHeap.setRc, e, ite_false, heapOf_ne e]
 
-theorem rdOf_rc_writes (pre : Bool) (rc rc' : Int) : WritesOnly (rdOf pre rc) (rdOf pre rc') 0x40 4 := by
+theorem rdOf_rc_writes (pre : Nat) (rc rc' : Int) : WritesOnly (rdOf pre rc) (rdOf pre rc') 0x40 4 := by
   intro x hx
   have : ¬ (0x40 ≤ x ∧ x < 0x44) := by omega
   simp only [rdOf, setRcBytes, this, ite_false]
@@ -430,7 +443,7 @@ theorem countApart {rc : Int} {l : List (Nat × Obj)} {R B : List (Nat × Nat)}
       exact .inl (hl _ (mem_of_lookup hd)),
     fun q hq => .inl (hR q hq), fun b hb _ => .inl (hB b hb)⟩
 
-theorem countWord {rc : Int} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Bool}
+theorem countWord {rc : Int} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat}
     (hr : RcRange rc) (hap : decRef rc ≠ some rc → AllocView.CountApart ⟨heapOf rc l, R, B⟩ 0x40) :
     CountWordAt A ⟨heapOf rc l, R, B⟩ (rdOf pre rc) 0x40 :=
   ⟨aObj rc, heapOf_a rc l, by decide, hr, setRcBytes_at _ rc,
@@ -438,7 +451,7 @@ theorem countWord {rc : Int} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {
 
 /-- A count update of `a` from `rc` to `rc'`. -/
 theorem rcUpdate {f : Int → Int} {rc rc' : Int} {l : List (Nat × Obj)} {R B : List (Nat × Nat)}
-    {pre : Bool} (hf : f rc = rc') :
+    {pre : Nat} (hf : f rc = rc') :
     RcUpdate f 0x40 ⟨heapOf rc l, R, B⟩ (rdOf pre rc) ⟨heapOf rc' l, R, B⟩ (rdOf pre rc') :=
   ⟨aObj rc, heapOf_a rc l, by
       show AllocView.mk _ _ _ = AllocView.mk _ _ _
@@ -457,30 +470,30 @@ theorem apart₁ {rc : Int} : AllocView.CountApart ⟨heapOf rc l1, r1, b1⟩ 0x
 /-- The retain's primitive: `lean_inc_ref` of `a`, `rc₀` to `rc₁`. -/
 theorem retain_prim {rc₀ rc₁ : Int} {k : Nat} (hr : RcRange rc₀) (hinc : incRefN rc₀ 1 = rc₁)
     (hsk : incSkipped rc₀ 1 = 0) (hst : ¬ (Layout.rcSticky < rc₀ ∧ rc₀ < 0))
-    (hinv : (gs rc₁ (k + 1) [] rawAll [] true []).Inv) :
-    EnvPrimX A (fun _ => 0) (single 0x40) (gs rc₀ k [] rawAll [] true [])
-      (gs rc₁ (k + 1) [] rawAll [] true []) := by
-  have h := PrimX.incRefN (A := A) (s := gs rc₀ k [] rawAll [] true []) (a := 0x40) (n := 1) (o := aObj rc₀)
+    (hinv : (gs rc₁ (k + 1) [] rawAll [] 0 []).Inv) :
+    EnvPrimX A (fun _ => 0) (single 0x40) (gs rc₀ k [] rawAll [] 0 [])
+      (gs rc₁ (k + 1) [] rawAll [] 0 []) := by
+  have h := PrimX.incRefN (A := A) (s := gs rc₀ k [] rawAll [] 0 []) (a := 0x40) (n := 1) (o := aObj rc₀)
     List.not_mem_nil (heapOf_a rc₀ []) hr (countWord hr fun _ => apart₀)
-    (fun _ _ _ => apart₀) (by decide) (.inr hst) (rcUpdate (f := fun rc => incRefN rc 1) (l := []) (R := rawAll) (B := []) (pre := true) hinc)
+    (fun _ _ _ => apart₀) (by decide) (.inr hst) (rcUpdate (f := fun rc => incRefN rc 1) (l := []) (R := rawAll) (B := []) (pre := 0) hinc)
   rw [show (aObj rc₀).1.rc = rc₀ from rfl, hsk] at h
   exact ⟨h, heldL_inc k [], rfl, hinv, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- The drop's primitive: `lean_dec_ref` of `a`, `rc₁` to `rc₀`, not freeing it. -/
 theorem drop_prim {rc₀ rc₁ : Int} {k : Nat} (hr : RcRange rc₁) (hdec : decRef rc₁ = some rc₀)
     (hsk : (if (rawCount rc₁).isSome ∧ rc₀ = rc₁ then [InFlight.skippedDrop 0x40] else []) = [])
-    (hinv : (gs rc₀ k l1 r1 b1 true []).Inv) :
-    EnvPrimX A (single 0x40) (fun _ => 0) (gs rc₁ (k + 1) l1 r1 b1 true [])
-      (gs rc₀ k l1 r1 b1 true []) := by
-  have h := PrimX.decRefLive (A := A) (s := gs rc₁ (k + 1) l1 r1 b1 true []) (a := 0x40) (o := aObj rc₁)
+    (hinv : (gs rc₀ k l1 r1 b1 0 []).Inv) :
+    EnvPrimX A (single 0x40) (fun _ => 0) (gs rc₁ (k + 1) l1 r1 b1 0 [])
+      (gs rc₀ k l1 r1 b1 0 []) := by
+  have h := PrimX.decRefLive (A := A) (s := gs rc₁ (k + 1) l1 r1 b1 0 []) (a := 0x40) (o := aObj rc₁)
     (by show 1 ≤ heldL (k + 1) l1 0x40; rw [heldL_a]; omega) (heapOf_a rc₁ l1) hdec
     (countWord hr fun _ => apart₁)
-    ⟨aObj rc₁, rc₀, heapOf_a rc₁ l1, hdec, rcUpdate (f := fun _ => rc₀) (rc := rc₁) (l := l1) (R := r1) (B := b1) (pre := true) rfl⟩
+    ⟨aObj rc₁, rc₀, heapOf_a rc₁ l1, hdec, rcUpdate (f := fun _ => rc₀) (rc := rc₁) (l := l1) (R := r1) (B := b1) (pre := 0) rfl⟩
   rw [show (aObj rc₁).1.rc = rc₁ from rfl, hsk] at h
   exact ⟨h, heldL_dec k l1, rfl, hinv, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem acc_a {hf : Nat → Nat} {rc : Int} {ha ma : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)}
-    {pre : Bool} {pd : List PendingOp} (h : 0 < ma + hf 0x40 ∨ rc = 0) :
+    {pre : Nat} {pd : List PendingOp} (h : 0 < ma + hf 0x40 ∨ rc = 0) :
     CallAccessible hf (rs rc ha ma l R B pre pd none) 0x40 := by
   rcases h with h | h
   · exact .root (.inl (by simp only [rs, reduceCtorEq, ite_false, heldL_a]; exact h))
@@ -488,11 +501,11 @@ theorem acc_a {hf : Nat → Nat} {rc : Int} {ha ma : Nat} {l : List (Nat × Obj)
 
 theorem retain_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : Nat → Prop}
     [DecidablePred cw] {hf : Nat → Nat} {rc₀ rc₁ : Int} {k : Nat}
-    (hp : EnvPrimX A (fun _ => 0) (single 0x40) (gs rc₀ k [] rawAll [] true [])
-      (gs rc₁ (k + 1) [] rawAll [] true []))
+    (hp : EnvPrimX A (fun _ => 0) (single 0x40) (gs rc₀ k [] rawAll [] 0 [])
+      (gs rc₁ (k + 1) [] rawAll [] 0 []))
     (hQ : ∀ x, Q₀ x → 0 < rc₀ → x ≠ 0x40) (hacc : 0 < hf 0x40 ∨ rc₀ = 0) :
-    OwnStepS A Ψ Q₀ Q tid cw hf (fun _ => 0) (single 0x40) (rs rc₀ k 0 [] rawAll [] true [] none)
-      (rs rc₁ (k + 1) 1 [] rawAll [] true [] none) :=
+    OwnStepS A Ψ Q₀ Q tid cw hf (fun _ => 0) (single 0x40) (rs rc₀ k 0 [] rawAll [] 0 [] none)
+      (rs rc₁ (k + 1) 1 [] rawAll [] 0 [] none) :=
   .prim hp
     (fun x o hx ho hpos => by
       change heapOf rc₀ [] x = some o at ho
@@ -512,11 +525,11 @@ theorem retain_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : Na
 
 theorem drop_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : Nat → Prop}
     [DecidablePred cw] {hf : Nat → Nat} {rc₀ rc₁ : Int} {k : Nat}
-    (hp : EnvPrimX A (single 0x40) (fun _ => 0) (gs rc₁ (k + 1) l1 r1 b1 true [])
-      (gs rc₀ k l1 r1 b1 true []))
+    (hp : EnvPrimX A (single 0x40) (fun _ => 0) (gs rc₁ (k + 1) l1 r1 b1 0 [])
+      (gs rc₀ k l1 r1 b1 0 []))
     (hQ : ∀ x, Q₀ x → 0 < rc₁ → x ≠ 0x40) :
-    OwnStepS A Ψ Q₀ Q tid cw hf (single 0x40) (fun _ => 0) (rs rc₁ (k + 1) 1 l1 r1 b1 true [] none)
-      (rs rc₀ k 0 l1 r1 b1 true [] none) :=
+    OwnStepS A Ψ Q₀ Q tid cw hf (single 0x40) (fun _ => 0) (rs rc₁ (k + 1) 1 l1 r1 b1 0 [] none)
+      (rs rc₀ k 0 l1 r1 b1 0 [] none) :=
   .prim hp
     (fun x o hx ho hpos => by
       change heapOf rc₁ l1 x = some o at ho
@@ -545,11 +558,11 @@ section Writers
 
 variable {cw : Nat → Prop} [DecidablePred cw]
 
-theorem park_nil {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Bool}
+theorem park_nil {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat}
     (q : Nat) : (gs rc ha l R B pre []).callPark cw q = 0 := by
   simp [GState.callPark, GState.writers, gs]
 
-theorem park_fill {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Bool}
+theorem park_fill {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat}
     {dst n d : Nat} (hcw : cw dst) (q : Nat) :
     (gs rc ha l R B pre (wr dst n d)).callPark cw q = if q = dst then 1 else 0 := by
   simp [GState.callPark, GState.writers, gs, wr, PendingOp.writer?, decFillW, EdgeWriter.parked,
@@ -567,7 +580,7 @@ theorem own_of' {dst : Nat} (hcw : ∀ d, cw d ↔ d = dst) {l l' : List Pending
     rw [List.count_eq_zero_of_not_mem hm.1, List.count_eq_zero_of_not_mem hm.2] at hne
     exact absurd rfl hne
 
-theorem start_px {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Bool}
+theorem start_px {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat}
     {dst n : Nat} {hd : ObjHdr} (hdst : dst ≠ 0x40) (hH : l.lookup dst = some (hd, .array n []))
     (hrc : hd.rc = 1) (hheld : heldL ha l dst = 1)
     (hrd : ∃ rd₀, WritesOnly rd₀ (rdOf pre rc) (dst + Layout.offSize) 8 ∧ ObjAt A rd₀ dst (hd, .array n []))
@@ -583,7 +596,7 @@ theorem start_px {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat 
     rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun _ _ => rfl) hword
 
 theorem start_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {rc : Int}
-    {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Bool} {dst n : Nat} {hd : ObjHdr}
+    {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat} {dst n : Nat} {hd : ObjHdr}
     (hcw : ∀ d, cw d ↔ d = dst) (hdst : dst ≠ 0x40) (hQ : ¬ Q₀ dst)
     (hH : l.lookup dst = some (hd, .array n [])) (hother : hd.other = 0) (hm : heldL 0 l dst = 1)
     (hpx : PendStepX A (fun _ => 0) (fun _ => 0) (gs rc ha l R B pre []) (gs rc ha l R B pre (wr dst n 0))) :
@@ -621,7 +634,7 @@ theorem start_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat
       · exact absurd h (Nat.lt_irrefl 0))
     (fun _ _ _ _ _ => rfl) rfl rfl (GState.callIdle_nil rfl)
 
-theorem finish_px {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Bool}
+theorem finish_px {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat}
     {dst n : Nat} {o : Obj} (hdst : dst ≠ 0x40) (hH : l.lookup dst = some o)
     (hobj : ObjAt A (rdOf pre rc) dst o) :
     PendStepX A (fun _ => 0) (fun _ => 0) (gs rc ha l R B pre (wr dst n n)) (gs rc ha l R B pre []) :=
@@ -630,7 +643,7 @@ theorem finish_px {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat
     rfl rfl rfl rfl rfl rfl rfl rfl rfl (List.erase_cons_head _ _).symm
 
 theorem finish_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {rc : Int}
-    {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Bool} {dst n : Nat}
+    {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat} {dst n : Nat}
     (hcw : ∀ d, cw d ↔ d = dst) (hm : heldL 0 l dst = 1)
     (hpx : PendStepX A (fun _ => 0) (fun _ => 0) (gs rc ha l R B pre (wr dst n n)) (gs rc ha l R B pre [])) :
     OwnStepS A Ψ Q₀ Q tid cw hf (fun _ => 0) (fun _ => 0) (rs rc ha 0 l R B pre (wr dst n n) (some dst))
@@ -661,99 +674,143 @@ theorem finish_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Na
     (fun _ _ _ _ _ => rfl) rfl rfl (GState.callIdle_nil rfl)
 
 
-/-! ### The one store, of `box 0` into the first fill -/
+/-! ### The two stores, of `box 0` into the first fill -/
 
-/-- The store's consumed references: none, the word a scalar. -/
-abbrev cSt : Nat → Nat := fun q => if (decFillW 0x680 1 0).movesIn (box 0) && q == box 0 then 1 else 0
+/-- A store's consumed references (`d` stored before it): none, the word a scalar. -/
+abbrev cSt (d : Nat) : Nat → Nat :=
+  fun q => if (decFillW 0x680 2 d).movesIn (box 0) && q == box 0 then 1 else 0
 
-theorem cSt_zero (q : Nat) : cSt q = 0 := by
+theorem cSt_zero (d q : Nat) : cSt d q = 0 := by
   simp [cSt, EdgeWriter.movesIn, decFillW, IsScalar, box]
 
-theorem heap_store (rc : Int) :
-    heapOf rc l3 = (heapOf rc l2).set 0x680 (E1.1, .array 1 ([] ++ [box 0])) := by
+theorem heap_store {rc : Int} {l l' : List (Nat × Obj)} {o : Obj} (h0 : heapOf rc l' 0x680 = some o)
+    (h : ∀ x, x ≠ 0x680 → l'.lookup x = l.lookup x) : heapOf rc l' = (heapOf rc l).set 0x680 o := by
   funext x
   by_cases e : x = 0x680
-  · subst e; rfl
+  · subst e; simp [LeanHeap.set, h0]
   · simp only [LeanHeap.set, e, ite_false]
     by_cases e' : x = 0x40
     · subst e'; rw [heapOf_a, heapOf_a]
-    · rw [heapOf_ne e', heapOf_ne e']; simp [l2, l3, List.lookup, beq_false_of_ne e]
+    · rw [heapOf_ne e', heapOf_ne e']; exact h x e
 
-theorem pend_store : wr 0x680 1 1 = (wr 0x680 1 0).map
-    (fun op => if op = .writer (decFillW 0x680 1 0) then .writer ((decFillW 0x680 1 0).stored (box 0))
+/-- The first store, into the empty array, -/
+theorem heap_store₀ (rc : Int) : heapOf rc l2m = (heapOf rc l2).set 0x680 (E2.1, .array 2 ([] ++ [box 0])) :=
+  heap_store rfl fun x e => by simp [l2, l2m, List.lookup, beq_false_of_ne e]
+
+/-- and the second, extending `[box 0]`. -/
+theorem heap_store₁ (rc : Int) :
+    heapOf rc l3 = (heapOf rc l2m).set 0x680 (E2.1, .array 2 ([box 0] ++ [box 0])) :=
+  heap_store rfl fun x e => by simp [l2m, l3, List.lookup, beq_false_of_ne e]
+
+theorem pend_store₀ : wr 0x680 2 1 = (wr 0x680 2 0).map
+    (fun op => if op = .writer (decFillW 0x680 2 0) then .writer ((decFillW 0x680 2 0).stored (box 0))
       else op) := by decide
 
-theorem rdOf_false {rc : Int} {x : Nat} (h : 0x44 ≤ x) : rdOf false rc x = rdS x := by
-  have : ¬ (0x40 ≤ x ∧ x < 0x44) := by omega
-  simp [rdOf, setRcBytes, this]
+theorem pend_store₁ : wr 0x680 2 2 = (wr 0x680 2 1).map
+    (fun op => if op = .writer (decFillW 0x680 2 1) then .writer ((decFillW 0x680 2 1).stored (box 0))
+      else op) := by decide
 
-theorem rdOf_store {rc : Int} {x : Nat} (h : ¬ (0x698 ≤ x ∧ x < 0x6a0)) :
-    rdOf false rc x = rdOf true rc x := by
-  simp [rdOf, setRcBytes, rdP, h]
+theorem rdOf_two {rc : Int} {x : Nat} (h : 0x44 ≤ x) : rdOf 2 rc x = rdS x := rdOf_at h (by omega)
 
-theorem word_slot : WordAt rdS 0x698 (box 0) := by decide +kernel
+/-- The `k`th store writes the `k`th slot alone. -/
+theorem rdOf_store {k : Nat} {rc : Int} {x : Nat} (h : ¬ (0x698 + 8 * k ≤ x ∧ x < 0x6a0 + 8 * k)) :
+    rdOf (k + 1) rc x = rdOf k rc x := by
+  have e : (0x698 + 8 * (k + 1) ≤ x ∧ x < 0x6a8) ↔ (0x698 + 8 * k ≤ x ∧ x < 0x6a8) := by omega
+  simp only [rdOf, setRcBytes, rdP, e]
 
-theorem store_px (rc : Int) (ha : Nat) :
-    PendStepX A cSt (fun _ => 0) (gs rc ha l2 r2 b2 true (wr 0x680 1 0))
-      (gs rc ha l3 r2 b2 false (wr 0x680 1 1)) :=
-  .store (w := decFillW 0x680 1 0) (h := E1.1) (cap := 1) (xs := []) (a := box 0)
+theorem word_slot₀ : WordAt rdS 0x698 (box 0) := by decide +kernel
+theorem word_slot₁ : WordAt rdS 0x6a0 (box 0) := by decide +kernel
+
+theorem store_px₀ (rc : Int) (ha : Nat) :
+    PendStepX A (cSt 0) (fun _ => 0) (gs rc ha l2 r2 b2 0 (wr 0x680 2 0))
+      (gs rc ha l2m r2 b2 1 (wr 0x680 2 1)) :=
+  .store (w := decFillW 0x680 2 0) (h := E2.1) (cap := 2) (xs := []) (a := box 0)
     (List.mem_singleton_self _) (by decide) rfl rfl (fun _ e => by simp [decFillW] at e)
     (fun _ e => by simp only [decFillW, EdgeOp.fill.injEq] at e; exact e)
     (fun h => absurd (by decide) h) (fun h => absurd h (by decide))
     (by
-      show AllocView.mk (heapOf rc l3) r2 b2 = AllocView.mk ((heapOf rc l2).set 0x680 _) r2 b2
-      rw [heap_store])
+      show AllocView.mk (heapOf rc l2m) r2 b2 = AllocView.mk ((heapOf rc l2).set 0x680 _) r2 b2
+      rw [heap_store₀])
     (funext fun q => by
-      show heldL ha l3 q = heldL ha l2 q - cSt q
+      show heldL ha l2m q = heldL ha l2 q - cSt 0 q
       rw [cSt_zero]; rfl)
-    rfl rfl rfl rfl rfl rfl pend_store
+    rfl rfl rfl rfl rfl rfl pend_store₀
     (fun x hx => by
       simp only [decFillW, Layout.arrayDataOff] at hx
-      exact rdOf_store (by omega))
+      exact rdOf_store (k := 0) (by omega))
     (fun i hi => by
-      show rdOf false rc (0x698 + i) = _
-      rw [rdOf_false (by omega)]; exact word_slot i hi)
+      have : i < 8 := by simpa [leBytes] using hi
+      show rdOf 1 rc (0x698 + i) = _
+      rw [rdOf_at (by omega) (by omega)]; exact word_slot₀ i hi)
+    List.not_mem_nil rfl (by decide) (fun h => absurd h (by decide))
+
+theorem store_px₁ (rc : Int) (ha : Nat) :
+    PendStepX A (cSt 1) (fun _ => 0) (gs rc ha l2m r2 b2 1 (wr 0x680 2 1))
+      (gs rc ha l3 r2 b2 2 (wr 0x680 2 2)) :=
+  .store (w := decFillW 0x680 2 1) (h := E2.1) (cap := 2) (xs := [box 0]) (a := box 0)
+    (List.mem_singleton_self _) (by decide) rfl rfl (fun _ e => by simp [decFillW] at e)
+    (fun _ e => by simp only [decFillW, EdgeOp.fill.injEq] at e; exact e)
+    (fun h => absurd (by decide) h) (fun h => absurd h (by decide))
+    (by
+      show AllocView.mk (heapOf rc l3) r2 b2 = AllocView.mk ((heapOf rc l2m).set 0x680 _) r2 b2
+      rw [heap_store₁])
+    (funext fun q => by
+      show heldL ha l3 q = heldL ha l2m q - cSt 1 q
+      rw [cSt_zero]; rfl)
+    rfl rfl rfl rfl rfl rfl pend_store₁
+    (fun x hx => by
+      simp only [decFillW, Layout.arrayDataOff] at hx
+      exact rdOf_store (k := 1) (by omega))
+    (fun i hi => by
+      have : i < 8 := by simpa [leBytes] using hi
+      show rdOf 2 rc (0x6a0 + i) = _
+      rw [rdOf_two (by omega)]; exact word_slot₁ i hi)
     List.not_mem_nil rfl (by decide) (fun h => absurd h (by decide))
 
 theorem store_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {rc : Int}
-    {ha : Nat} (hcw : ∀ d, cw d ↔ d = 0x680) (hQ : ¬ Q₀ 0x680) (hQa : ∀ x, Q₀ x → x ≠ 0x680) :
-    OwnStepS A Ψ Q₀ Q tid cw hf cSt (fun _ => 0) (rs rc ha 0 l2 r2 b2 true (wr 0x680 1 0) (some 0x680))
-      (rs rc ha 0 l3 r2 b2 false (wr 0x680 1 1) (some 0x680)) :=
-  .writer (store_px rc ha) (own_of' hcw fun op hop => by
+    {ha d k k' : Nat} {l l' : List (Nat × Obj)} {o : Obj} (hcw : ∀ d, cw d ↔ d = 0x680)
+    (hQ : ¬ Q₀ 0x680) (hQa : ∀ x, Q₀ x → x ≠ 0x680)
+    (hheap : heapOf rc l' = (heapOf rc l).set 0x680 o) (hheld : heldL 0 l' = heldL 0 l)
+    (hpx : PendStepX A (cSt d) (fun _ => 0) (gs rc ha l r2 b2 k (wr 0x680 2 d))
+      (gs rc ha l' r2 b2 k' (wr 0x680 2 (d + 1)))) :
+    OwnStepS A Ψ Q₀ Q tid cw hf (cSt d) (fun _ => 0) (rs rc ha 0 l r2 b2 k (wr 0x680 2 d) (some 0x680))
+      (rs rc ha 0 l' r2 b2 k' (wr 0x680 2 (d + 1)) (some 0x680)) :=
+  .writer hpx (own_of' hcw fun op hop => by
       simp only [rs, gs, wr, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
         or_false] at hop
       rcases hop with rfl | rfl
       · exact ⟨_, rfl, rfl⟩
       · exact ⟨_, rfl, rfl⟩)
     (fun q => by
-      show cSt q + GState.callPark cw (gs rc ha l3 r2 b2 false (wr 0x680 1 1)) q ≤
-        (if some 0x680 = some q then 0 else heldL 0 l2 q) +
-          GState.callPark cw (gs rc ha l2 r2 b2 true (wr 0x680 1 0)) q + 0
+      show cSt d q + GState.callPark cw (gs rc ha l' r2 b2 k' (wr 0x680 2 (d + 1))) q ≤
+        (if some 0x680 = some q then 0 else heldL 0 l q) +
+          GState.callPark cw (gs rc ha l r2 b2 k (wr 0x680 2 d)) q + 0
       rw [cSt_zero, park_fill ((hcw _).2 rfl), park_fill ((hcw _).2 rfl)]; omega)
     (fun w hw _ => by
       simp [rs, gs, wr, GState.writers, PendingOp.writer?] at hw; subst hw; exact hQ)
     (fun w _ hw _ hc _ => by
-      simp [rs, gs, wr] at hw; subst hw; exact absurd hc (by decide))
+      simp [rs, gs, wr] at hw; subst hw; exact absurd hc (by simp [decFillW]))
     (funext fun q => by
-      show (if some 0x680 = some q then 0 else heldL 0 l2 q) =
-        (if some 0x680 = some q then 0 else heldL 0 l2 q) +
-          GState.callPark cw (gs rc ha l2 r2 b2 true (wr 0x680 1 0)) q + 0 - cSt q -
-            GState.callPark cw (gs rc ha l3 r2 b2 false (wr 0x680 1 1)) q
-      rw [cSt_zero, park_fill ((hcw _).2 rfl), park_fill ((hcw _).2 rfl)]; omega)
+      show (if some 0x680 = some q then 0 else heldL 0 l' q) =
+        (if some 0x680 = some q then 0 else heldL 0 l q) +
+          GState.callPark cw (gs rc ha l r2 b2 k (wr 0x680 2 d)) q + 0 - cSt d q -
+            GState.callPark cw (gs rc ha l' r2 b2 k' (wr 0x680 2 (d + 1))) q
+      rw [hheld, cSt_zero, park_fill ((hcw _).2 rfl), park_fill ((hcw _).2 rfl)]; omega)
     (fun x h => by
       rcases h with h | h
       · by_cases e : x = 0x680
         · subst e
-          exact .inr (.inr ⟨decFillW 0x680 1 0, by simp [rs, gs, wr, GState.writers, PendingOp.writer?],
-            (hcw _).2 rfl, .root (.inl (by decide))⟩)
+          exact .inr (.inr ⟨decFillW 0x680 2 d, by simp [rs, gs, wr, GState.writers, PendingOp.writer?],
+            (hcw _).2 rfl,
+            .root (.inl (by simp [PendingOp.parked, decFillW, EdgeWriter.parked, IsScalar, box]))⟩)
         · exact absurd (by
-            show heapOf rc l3 x = heapOf rc l2 x
-            rw [heap_store]; simp [LeanHeap.set, e]) h
+            show heapOf rc l' x = heapOf rc l x
+            rw [hheap]; simp [LeanHeap.set, e]) h
       · exact absurd h (Nat.lt_irrefl 0))
     (fun x _ hx _ _ => by
       have e := hQa x hx
-      show heapOf rc l3 x = heapOf rc l2 x
-      rw [heap_store]; simp [LeanHeap.set, e])
+      show heapOf rc l' x = heapOf rc l x
+      rw [hheap]; simp [LeanHeap.set, e])
     rfl rfl (GState.callIdle_nil rfl)
 
 end Writers
@@ -761,7 +818,7 @@ end Writers
 
 /-! ## The edges' common parts -/
 
-theorem adopts {rc : Int} {ha ma : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Bool}
+theorem adopts {rc : Int} {ha ma : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat}
     {p : Nat} {o : Obj} (hp : p ≠ 0x40) (hl : p ∉ l.map (·.1)) (hwf : o.WF) (hrc : o.1.rc = 1)
     (hrefs : o.2.refs = []) (hH : AllocHeader o) :
     DecAdopts A (fun q => o.2.refs.count q) (single p) (rs rc ha ma l ((p, o.extent) :: R) B pre [] none)
@@ -770,7 +827,7 @@ theorem adopts {rc : Int} {ha ma : Nat} {l : List (Nat × Obj)} {R B : List (Nat
     by show heapOf rc l p = none; rw [heapOf_ne hp, lookup_none hl],
     by show heapOf rc ((p, o) :: l) p = some o; rw [heapOf_cons hp]; simp⟩
 
-theorem chk0 {rc : Int} {ha ma : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Bool}
+theorem chk0 {rc : Int} {ha ma : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat}
     {pd : List PendingOp} {w : Option Nat} (hpd : ∀ tid b, PendingOp.staleCheck tid b ∉ pd) (tid b : Nat) :
     (rs rc ha ma l R B pre pd w).g.pend.count (.staleCheck tid b) = 0 :=
   List.count_eq_zero_of_not_mem (hpd tid b)
@@ -780,34 +837,34 @@ theorem nochk_nil (tid b : Nat) : PendingOp.staleCheck tid b ∉ ([] : List Pend
 theorem nochk_wr (dst n d tid b : Nat) : PendingOp.staleCheck tid b ∉ wr dst n d := by simp [wr]
 
 /-- The empty array read size first: the fill's adoption and its start. -/
-def rdE : ByteReader := fun x => if 0x688 ≤ x ∧ x < 0x690 then readerOf [(0x680, E1)] x else rdP x
+def rdE : ByteReader := fun x => if 0x688 ≤ x ∧ x < 0x690 then readerOf [(0x680, E2)] x else rdP 0 x
 
-theorem objAt_rdE : ObjAt A rdE 0x680 E1 := by decide +kernel
+theorem objAt_rdE : ObjAt A rdE 0x680 E2 := by decide +kernel
 
 def rdE' (rc : Int) : ByteReader :=
-  fun x => if 0x688 ≤ x ∧ x < 0x690 then readerOf [(0x680, E1)] x else rdOf true rc x
+  fun x => if 0x688 ≤ x ∧ x < 0x690 then readerOf [(0x680, E2)] x else rdOf 0 rc x
 
-theorem objAt_E1 (rc : Int) : ObjAt A (rdE' rc) 0x680 E1 :=
+theorem objAt_E2 (rc : Int) : ObjAt A (rdE' rc) 0x680 E2 :=
   objAt_rdE.frame fun x hx _ => by
     have : ¬ (0x40 ≤ x ∧ x < 0x44) := by omega
-    simp only [rdE', rdE, rdOf, setRcBytes, this, ite_false, ite_true]
+    simp only [rdE', rdE, rdOf, setRcBytes, this, ite_false]
 
-theorem size_E1 (rc : Int) : WordAt (rdOf true rc) (0x680 + Layout.offSize) 1 := by
-  have h : WordAt rdS 0x688 1 := by decide +kernel
+theorem size_E2 (rc : Int) : WordAt (rdOf 0 rc) (0x680 + Layout.offSize) 2 := by
+  have h : WordAt rdS 0x688 2 := by decide +kernel
   intro i hi
   have : i < 8 := by simpa [leBytes] using hi
-  show rdOf true rc (0x688 + i) = _
+  show rdOf 0 rc (0x688 + i) = _
   rw [rdOf_eq (by omega) (by omega)]; exact h i hi
 
-theorem writes_E1 (rc : Int) : WritesOnly (rdE' rc) (rdOf true rc) (0x680 + Layout.offSize) 8 :=
+theorem writes_E2 (rc : Int) : WritesOnly (rdE' rc) (rdOf 0 rc) (0x680 + Layout.offSize) 8 :=
   fun x hx => by
     simp only [Layout.offSize] at hx
     simp only [rdE', show ¬ (0x688 ≤ x ∧ x < 0x690) by omega, ite_false]
 
-theorem reads_E1 (rc : Int) : AdoptReads (rdOf true rc) 0x680 E1 :=
-  .inr ⟨1, rdE' rc, rfl, ⟨1, Nat.le_refl _, size_E1 rc⟩, writes_E1 rc, objAt_E1 rc, zp_array⟩
+theorem reads_E2 (rc : Int) : AdoptReads (rdOf 0 rc) 0x680 E2 :=
+  .inr ⟨2, rdE' rc, rfl, ⟨2, Nat.le_refl _, size_E2 rc⟩, writes_E2 rc, objAt_E2 rc, zp_array⟩
 
-theorem reads_Z {p : Nat} (hp : (p, Z) ∈ Ls) (pre : Bool) (rc : Int) (h2 : p + 24 ≤ 0x698 ∨ 0x6a0 ≤ p) :
+theorem reads_Z {p : Nat} (hp : (p, Z) ∈ Ls) (pre : Nat) (rc : Int) (h2 : p + 24 ≤ 0x698 ∨ 0x6a8 ≤ p) :
     AdoptReads (rdOf pre rc) p Z :=
   .inl ⟨objAt_Z hp pre rc h2, zp_array⟩
 
@@ -820,7 +877,7 @@ theorem roles_none (cur : DecCursor) (h : cur.pair = none) (h1 : (0x40 :: cur.ad
 
 /-- The word after the dividend's drop: the three fills. -/
 def wT : List DecAct :=
-  [.fillAlloc 1, .fillStart, .fillStore, .fillFinish, .fillAlloc 0, .fillStart, .fillFinish,
+  [.fillAlloc 2, .fillStart, .fillStore, .fillStore, .fillFinish, .fillAlloc 0, .fillStart, .fillFinish,
     .fillAlloc 0, .fillStart, .fillFinish]
 
 def cu (k : Nat) (f : Option DecFill) : DecCursor := ⟨wT.drop k, none, none, none, f⟩
@@ -829,28 +886,30 @@ section Tail
 
 variable (rc : Int) (ha : Nat)
 
-def U0 : RunState := rs rc ha 0 l1 r1 b1 true [] none
-def U1 : RunState := rs rc ha 0 l2 r2 b2 true [] none
-def U2 : RunState := rs rc ha 0 l2 r2 b2 true (wr 0x680 1 0) (some 0x680)
-def U3 : RunState := rs rc ha 0 l3 r2 b2 false (wr 0x680 1 1) (some 0x680)
-def U4 : RunState := rs rc ha 0 l3 r2 b2 false [] none
-def U5 : RunState := rs rc ha 0 l4 r4 b4 false [] none
-def U6 : RunState := rs rc ha 0 l4 r4 b4 false (wr 0x700 0 0) (some 0x700)
-def U7 : RunState := rs rc ha 0 l4 r4 b4 false [] none
-def U8 : RunState := rs rc ha 0 l5 r5 b5 false [] none
-def U9 : RunState := rs rc ha 0 l5 r5 b5 false (wr 0x740 0 0) (some 0x740)
-def U10 : RunState := rs rc ha 0 l5 r5 b5 false [] none
-def U11 : RunState := rs rc ha 0 l6 [] b6 false [] none
+def U0 : RunState := rs rc ha 0 l1 r1 b1 0 [] none
+def U1 : RunState := rs rc ha 0 l2 r2 b2 0 [] none
+def U2 : RunState := rs rc ha 0 l2 r2 b2 0 (wr 0x680 2 0) (some 0x680)
+def U3 : RunState := rs rc ha 0 l2m r2 b2 1 (wr 0x680 2 1) (some 0x680)
+def U4 : RunState := rs rc ha 0 l3 r2 b2 2 (wr 0x680 2 2) (some 0x680)
+def U5 : RunState := rs rc ha 0 l3 r2 b2 2 [] none
+def U6 : RunState := rs rc ha 0 l4 r4 b4 2 [] none
+def U7 : RunState := rs rc ha 0 l4 r4 b4 2 (wr 0x700 0 0) (some 0x700)
+def U8 : RunState := rs rc ha 0 l4 r4 b4 2 [] none
+def U9 : RunState := rs rc ha 0 l5 r5 b5 2 [] none
+def U10 : RunState := rs rc ha 0 l5 r5 b5 2 (wr 0x740 0 0) (some 0x740)
+def U11 : RunState := rs rc ha 0 l5 r5 b5 2 [] none
+def U12 : RunState := rs rc ha 0 l6 [] b6 2 [] none
 
 /-- The fills' edges and the result's adoption. -/
 def trT : List RunStep :=
-  [⟨true, fun q => E1.2.refs.count q, single 0x680, U1 rc ha⟩, ⟨true, fun _ => 0, fun _ => 0, U2 rc ha⟩,
-    ⟨true, cSt, fun _ => 0, U3 rc ha⟩, ⟨true, fun _ => 0, fun _ => 0, U4 rc ha⟩,
-    ⟨true, fun q => Z.2.refs.count q, single 0x700, U5 rc ha⟩, ⟨true, fun _ => 0, fun _ => 0, U6 rc ha⟩,
-    ⟨true, fun _ => 0, fun _ => 0, U7 rc ha⟩,
-    ⟨true, fun q => Z.2.refs.count q, single 0x740, U8 rc ha⟩, ⟨true, fun _ => 0, fun _ => 0, U9 rc ha⟩,
-    ⟨true, fun _ => 0, fun _ => 0, U10 rc ha⟩,
-    ⟨true, fun q => S.2.refs.count q, single 0x800, U11 rc ha⟩]
+  [⟨true, fun q => E2.2.refs.count q, single 0x680, U1 rc ha⟩, ⟨true, fun _ => 0, fun _ => 0, U2 rc ha⟩,
+    ⟨true, cSt 0, fun _ => 0, U3 rc ha⟩, ⟨true, cSt 1, fun _ => 0, U4 rc ha⟩,
+    ⟨true, fun _ => 0, fun _ => 0, U5 rc ha⟩,
+    ⟨true, fun q => Z.2.refs.count q, single 0x700, U6 rc ha⟩, ⟨true, fun _ => 0, fun _ => 0, U7 rc ha⟩,
+    ⟨true, fun _ => 0, fun _ => 0, U8 rc ha⟩,
+    ⟨true, fun q => Z.2.refs.count q, single 0x740, U9 rc ha⟩, ⟨true, fun _ => 0, fun _ => 0, U10 rc ha⟩,
+    ⟨true, fun _ => 0, fun _ => 0, U11 rc ha⟩,
+    ⟨true, fun q => S.2.refs.count q, single 0x800, U12 rc ha⟩]
 
 end Tail
 
@@ -858,16 +917,16 @@ section TailEdges
 
 variable {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {rc : Int} {ha : Nat}
 
-theorem e_fa1 :
-    DecOwnE A Ψ Q₀ Q tid 0x40 hf [] (.idle, cu 0 none) (fun q => E1.2.refs.count q) (single 0x680)
-      (U0 rc ha) (U1 rc ha) (.idle, cu 1 (some (.allocated 0x680 1))) :=
-  ⟨.inl ⟨rfl, rfl, adopt_own (by decide) (by decide) (by decide) rfl rfl ⟨rfl, .inl rfl⟩ (reads_E1 rc)⟩,
+theorem e_fa2 :
+    DecOwnE A Ψ Q₀ Q tid 0x40 hf [] (.idle, cu 0 none) (fun q => E2.2.refs.count q) (single 0x680)
+      (U0 rc ha) (U1 rc ha) (.idle, cu 1 (some (.allocated 0x680 2))) :=
+  ⟨.inl ⟨rfl, rfl, adopt_own (by decide) (by decide) (by decide) rfl rfl ⟨rfl, .inl rfl⟩ (reads_E2 rc)⟩,
     roles_none _ rfl (by decide) (by decide),
-    .inl ⟨.fillAlloc 1, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .inl ⟨.fillAlloc 2, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
       keepsBut_of (fun _ h => by simp [cu, DecCursor.liveAddrs] at h)
         (keepsA (by rfl) (single_ne (by decide)) (by simp) (by simp)),
-      retiredKept_of rfl, 0x680, E1.1, rfl, by decide,
-      adopts (by decide) (by decide) (by decide) rfl rfl ⟨rfl, .inl rfl⟩, rfl, rfl, size_E1 rc⟩⟩
+      retiredKept_of rfl, 0x680, E2.1, rfl, by decide,
+      adopts (by decide) (by decide) (by decide) rfl rfl ⟨rfl, .inl rfl⟩, rfl, rfl, size_E2 rc⟩⟩
 
 theorem callW_U12 : (U1 rc ha).g.callW [] (U2 rc ha).g = [0x680] := by
   simp [GState.callW, GState.writers, U1, U2, rs, gs, wr, PendingOp.writer?, decFillW]
@@ -875,55 +934,74 @@ theorem callW_U12 : (U1 rc ha).g.callW [] (U2 rc ha).g = [0x680] := by
 theorem callW_U23 : (U2 rc ha).g.callW [0x680] (U3 rc ha).g = [0x680] := by
   simp [GState.callW, GState.writers, U2, U3, rs, gs, wr, PendingOp.writer?, decFillW]
 
-theorem callW_U34 : (U3 rc ha).g.callW [0x680] (U4 rc ha).g = [] := by
-  simp [GState.callW, GState.writers, U3, U4, rs, gs]
+theorem callW_U34 : (U3 rc ha).g.callW [0x680] (U4 rc ha).g = [0x680] := by
+  simp [GState.callW, GState.writers, U3, U4, rs, gs, wr, PendingOp.writer?, decFillW]
 
-theorem e_fs1 (hQ : ∀ x, Q₀ x → x = 0x40) :
-    DecOwnE A Ψ Q₀ Q tid 0x40 hf [] (.idle, cu 1 (some (.allocated 0x680 1))) (fun _ => 0) (fun _ => 0)
-      (U1 rc ha) (U2 rc ha) (.idle, cu 2 (some (.started 0x680 1 0))) :=
+theorem callW_U45 : (U4 rc ha).g.callW [0x680] (U5 rc ha).g = [] := by
+  simp [GState.callW, GState.writers, U4, U5, rs, gs]
+
+theorem e_fs2 (hQ : ∀ x, Q₀ x → x = 0x40) :
+    DecOwnE A Ψ Q₀ Q tid 0x40 hf [] (.idle, cu 1 (some (.allocated 0x680 2))) (fun _ => 0) (fun _ => 0)
+      (U1 rc ha) (U2 rc ha) (.idle, cu 2 (some (.started 0x680 2 0))) :=
+  have hpx := start_px (rc := rc) (ha := ha) (l := l2) (R := r2) (B := b2) (pre := 0) (dst := 0x680)
+    (n := 2) (hd := E2.1) (by decide) rfl rfl (by rw [heldL_ne (m := 0) (by decide)]; decide)
+    ⟨rdE' rc, writes_E2 rc, objAt_E2 rc⟩ (size_E2 rc)
   ⟨.inl ⟨rfl, rfl, start_own (fun d => by rw [callW_U12]; simp) (by decide)
-      (fun h => absurd (hQ _ h) (by decide)) rfl rfl (by decide)
-      (start_px (by decide) rfl rfl (by rw [heldL_ne (m := 0) (by decide)]; decide) ⟨rdE' rc, writes_E1 rc, objAt_E1 rc⟩ (size_E1 rc))⟩,
+      (fun h => absurd (hQ _ h) (by decide)) rfl rfl (by decide) hpx⟩,
     roles_none _ rfl (by decide) (by decide),
-    .inl ⟨.fillStart, rfl, rfl, rfl, rfl, rfl, rfl, retiredKept_of rfl, 0x680, 1, rfl, rfl, by decide,
-      keepsBut_of (by decide) (keepsA rfl rfl (by simp) (by simp)),
-      start_px (by decide) rfl rfl (by rw [heldL_ne (m := 0) (by decide)]; decide) ⟨rdE' rc, writes_E1 rc, objAt_E1 rc⟩ (size_E1 rc), rfl⟩⟩
+    .inl ⟨.fillStart, rfl, rfl, rfl, rfl, rfl, rfl, retiredKept_of rfl, 0x680, 2, rfl, rfl, by decide,
+      keepsBut_of (by decide) (keepsA rfl rfl (by simp) (by simp)), hpx, rfl⟩⟩
 
-theorem e_st1 (hQ : ∀ x, Q₀ x → x = 0x40) :
-    DecOwnE A Ψ Q₀ Q tid 0x40 hf [0x680] (.idle, cu 2 (some (.started 0x680 1 0))) cSt (fun _ => 0)
-      (U2 rc ha) (U3 rc ha) (.idle, cu 3 (some (.started 0x680 1 1))) :=
+/-- The first store, into the empty array. -/
+theorem e_st₀ (hQ : ∀ x, Q₀ x → x = 0x40) :
+    DecOwnE A Ψ Q₀ Q tid 0x40 hf [0x680] (.idle, cu 2 (some (.started 0x680 2 0))) (cSt 0) (fun _ => 0)
+      (U2 rc ha) (U3 rc ha) (.idle, cu 3 (some (.started 0x680 2 1))) :=
   ⟨.inl ⟨rfl, rfl, store_own (fun d => by rw [callW_U23]; simp)
-      (fun h => absurd (hQ _ h) (by decide)) (fun x h => by rw [hQ x h]; decide)⟩,
+      (fun h => absurd (hQ _ h) (by decide)) (fun x h => by rw [hQ x h]; decide) (heap_store₀ rc) rfl
+      (store_px₀ rc ha)⟩,
     roles_none _ rfl (by decide) (by decide),
-    .inl ⟨.fillStore, rfl, rfl, rfl, rfl, rfl, rfl, 0x680, 1, 0, rfl, rfl, by decide,
+    .inl ⟨.fillStore, rfl, rfl, rfl, rfl, rfl, rfl, 0x680, 2, 0, rfl, rfl, by decide,
       List.mem_singleton_self _, by decide,
-      keepsBut_of (by decide) (keepsA (cSt_zero _) rfl (by simp) (by simp)), retiredKept_of rfl,
-      List.mem_singleton_self _, store_px rc ha, pend_store⟩⟩
+      keepsBut_of (by decide) (keepsA (cSt_zero _ _) rfl (by simp) (by simp)), retiredKept_of rfl,
+      List.mem_singleton_self _, store_px₀ rc ha, pend_store₀⟩⟩
 
-theorem e_fi1 :
-    DecOwnE A Ψ Q₀ Q tid 0x40 hf [0x680] (.idle, cu 3 (some (.started 0x680 1 1))) (fun _ => 0)
-      (fun _ => 0) (U3 rc ha) (U4 rc ha) (.idle, cu 4 none) :=
-  ⟨.inl ⟨rfl, rfl, finish_own (fun d => by rw [callW_U34]; simp) (by decide)
-      (finish_px (by decide) rfl (objAt_F1 rc))⟩,
+/-- **The second store, extending `[box 0]`.** -/
+theorem e_st₁ (hQ : ∀ x, Q₀ x → x = 0x40) :
+    DecOwnE A Ψ Q₀ Q tid 0x40 hf [0x680] (.idle, cu 3 (some (.started 0x680 2 1))) (cSt 1) (fun _ => 0)
+      (U3 rc ha) (U4 rc ha) (.idle, cu 4 (some (.started 0x680 2 2))) :=
+  ⟨.inl ⟨rfl, rfl, store_own (fun d => by rw [callW_U34]; simp)
+      (fun h => absurd (hQ _ h) (by decide)) (fun x h => by rw [hQ x h]; decide) (heap_store₁ rc) rfl
+      (store_px₁ rc ha)⟩,
     roles_none _ rfl (by decide) (by decide),
-    .inl ⟨.fillFinish, rfl, rfl, rfl, rfl, rfl, rfl, rfl, retiredKept_of rfl, 0x680, 1, rfl,
+    .inl ⟨.fillStore, rfl, rfl, rfl, rfl, rfl, rfl, 0x680, 2, 1, rfl, rfl, by decide,
+      List.mem_singleton_self _, by decide,
+      keepsBut_of (by decide) (keepsA (cSt_zero _ _) rfl (by simp) (by simp)), retiredKept_of rfl,
+      List.mem_singleton_self _, store_px₁ rc ha, pend_store₁⟩⟩
+
+theorem e_fi2 :
+    DecOwnE A Ψ Q₀ Q tid 0x40 hf [0x680] (.idle, cu 4 (some (.started 0x680 2 2))) (fun _ => 0)
+      (fun _ => 0) (U4 rc ha) (U5 rc ha) (.idle, cu 5 none) :=
+  ⟨.inl ⟨rfl, rfl, finish_own (fun d => by rw [callW_U45]; simp) (by decide)
+      (finish_px (by decide) rfl (objAt_F2 rc))⟩,
+    roles_none _ rfl (by decide) (by decide),
+    .inl ⟨.fillFinish, rfl, rfl, rfl, rfl, rfl, rfl, rfl, retiredKept_of rfl, 0x680, 2, rfl,
       List.mem_singleton_self _, by decide, keepsBut_of (by decide) (keepsA rfl rfl (by simp) (by simp)),
-      List.mem_singleton_self _, finish_px (by decide) rfl (objAt_F1 rc), (List.erase_cons_head _ _).symm⟩⟩
+      List.mem_singleton_self _, finish_px (by decide) rfl (objAt_F2 rc), (List.erase_cons_head _ _).symm⟩⟩
 
 
 theorem size_Z {p : Nat} (hp : 0x44 ≤ p) (h : WordAt rdS (p + Layout.offSize) 0) :
-    WordAt (rdOf false rc) (p + Layout.offSize) 0 := by
+    WordAt (rdOf 2 rc) (p + Layout.offSize) 0 := by
   intro i hi
-  rw [rdOf_false (by simp only [Layout.offSize]; omega)]; exact h i hi
+  rw [rdOf_two (by simp only [Layout.offSize]; omega)]; exact h i hi
 
-theorem objAt_Zf {p : Nat} (hp : (p, Z) ∈ Ls) (h2 : p + 24 ≤ 0x698 ∨ 0x6a0 ≤ p) :
-    ObjAt A (rdOf false rc) p Z := objAt_Z hp false rc h2
+theorem objAt_Zf {p : Nat} (hp : (p, Z) ∈ Ls) (h2 : p + 24 ≤ 0x698 ∨ 0x6a8 ≤ p) :
+    ObjAt A (rdOf 2 rc) p Z := objAt_Z hp 2 rc h2
 
 theorem e_fa0 :
-    DecOwnE A Ψ Q₀ Q tid 0x40 hf [] (.idle, cu 4 none) (fun q => Z.2.refs.count q) (single 0x700)
-      (U4 rc ha) (U5 rc ha) (.idle, cu 5 (some (.allocated 0x700 0))) :=
+    DecOwnE A Ψ Q₀ Q tid 0x40 hf [] (.idle, cu 5 none) (fun q => Z.2.refs.count q) (single 0x700)
+      (U5 rc ha) (U6 rc ha) (.idle, cu 6 (some (.allocated 0x700 0))) :=
   ⟨.inl ⟨rfl, rfl, adopt_own (by decide) (by decide) (by decide) rfl rfl ⟨rfl, .inl rfl⟩
-      (reads_Z (by decide) false rc (by decide))⟩,
+      (reads_Z (by decide) 2 rc (by decide))⟩,
     roles_none _ rfl (by decide) (by decide),
     .inl ⟨.fillAlloc 0, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
       keepsBut_of (fun _ h => by simp [cu, DecCursor.liveAddrs] at h)
@@ -933,24 +1011,24 @@ theorem e_fa0 :
       size_Z (by decide) (by decide +kernel)⟩⟩
 
 theorem e_fs0 (hQ : ∀ x, Q₀ x → x = 0x40) :
-    DecOwnE A Ψ Q₀ Q tid 0x40 hf [] (.idle, cu 5 (some (.allocated 0x700 0))) (fun _ => 0) (fun _ => 0)
-      (U5 rc ha) (U6 rc ha) (.idle, cu 6 (some (.started 0x700 0 0))) :=
-  have hpx := start_px (rc := rc) (ha := ha) (l := l4) (R := r4) (B := b4) (pre := false) (dst := 0x700)
+    DecOwnE A Ψ Q₀ Q tid 0x40 hf [] (.idle, cu 6 (some (.allocated 0x700 0))) (fun _ => 0) (fun _ => 0)
+      (U6 rc ha) (U7 rc ha) (.idle, cu 7 (some (.started 0x700 0 0))) :=
+  have hpx := start_px (rc := rc) (ha := ha) (l := l4) (R := r4) (B := b4) (pre := 2) (dst := 0x700)
     (n := 0) (hd := Z.1) (by decide) rfl rfl (by rw [heldL_ne (m := 0) (by decide)]; decide)
-    ⟨rdOf false rc, fun _ _ => rfl, objAt_Zf (by decide) (by decide)⟩ (size_Z (by decide) (by decide +kernel))
+    ⟨rdOf 2 rc, fun _ _ => rfl, objAt_Zf (by decide) (by decide)⟩ (size_Z (by decide) (by decide +kernel))
   ⟨.inl ⟨rfl, rfl, start_own (fun d => by
-        simp [GState.callW, GState.writers, U5, U6, rs, gs, wr, PendingOp.writer?, decFillW])
+        simp [GState.callW, GState.writers, U6, U7, rs, gs, wr, PendingOp.writer?, decFillW])
       (by decide) (fun h => absurd (hQ _ h) (by decide)) rfl rfl (by decide) hpx⟩,
     roles_none _ rfl (by decide) (by decide),
     .inl ⟨.fillStart, rfl, rfl, rfl, rfl, rfl, rfl, retiredKept_of rfl, 0x700, 0, rfl, rfl, by decide,
       keepsBut_of (by decide) (keepsA rfl rfl (by simp) (by simp)), hpx, rfl⟩⟩
 
 theorem e_fi0 :
-    DecOwnE A Ψ Q₀ Q tid 0x40 hf [0x700] (.idle, cu 6 (some (.started 0x700 0 0))) (fun _ => 0)
-      (fun _ => 0) (U6 rc ha) (U7 rc ha) (.idle, cu 7 none) :=
-  have hpx := finish_px (rc := rc) (ha := ha) (l := l4) (R := r4) (B := b4) (pre := false) (dst := 0x700)
+    DecOwnE A Ψ Q₀ Q tid 0x40 hf [0x700] (.idle, cu 7 (some (.started 0x700 0 0))) (fun _ => 0)
+      (fun _ => 0) (U7 rc ha) (U8 rc ha) (.idle, cu 8 none) :=
+  have hpx := finish_px (rc := rc) (ha := ha) (l := l4) (R := r4) (B := b4) (pre := 2) (dst := 0x700)
     (n := 0) (by decide) rfl (objAt_Zf (by decide) (by decide))
-  ⟨.inl ⟨rfl, rfl, finish_own (fun d => by simp [GState.callW, GState.writers, U6, U7, rs, gs])
+  ⟨.inl ⟨rfl, rfl, finish_own (fun d => by simp [GState.callW, GState.writers, U7, U8, rs, gs])
       (by decide) hpx⟩,
     roles_none _ rfl (by decide) (by decide),
     .inl ⟨.fillFinish, rfl, rfl, rfl, rfl, rfl, rfl, rfl, retiredKept_of rfl, 0x700, 0, rfl,
@@ -958,10 +1036,10 @@ theorem e_fi0 :
       List.mem_singleton_self _, hpx, (List.erase_cons_head _ _).symm⟩⟩
 
 theorem e_fa0' :
-    DecOwnE A Ψ Q₀ Q tid 0x40 hf [] (.idle, cu 7 none) (fun q => Z.2.refs.count q) (single 0x740)
-      (U7 rc ha) (U8 rc ha) (.idle, cu 8 (some (.allocated 0x740 0))) :=
+    DecOwnE A Ψ Q₀ Q tid 0x40 hf [] (.idle, cu 8 none) (fun q => Z.2.refs.count q) (single 0x740)
+      (U8 rc ha) (U9 rc ha) (.idle, cu 9 (some (.allocated 0x740 0))) :=
   ⟨.inl ⟨rfl, rfl, adopt_own (by decide) (by decide) (by decide) rfl rfl ⟨rfl, .inl rfl⟩
-      (reads_Z (by decide) false rc (by decide))⟩,
+      (reads_Z (by decide) 2 rc (by decide))⟩,
     roles_none _ rfl (by decide) (by decide),
     .inl ⟨.fillAlloc 0, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
       keepsBut_of (fun _ h => by simp [cu, DecCursor.liveAddrs] at h)
@@ -971,37 +1049,37 @@ theorem e_fa0' :
       size_Z (by decide) (by decide +kernel)⟩⟩
 
 theorem e_fs0' (hQ : ∀ x, Q₀ x → x = 0x40) :
-    DecOwnE A Ψ Q₀ Q tid 0x40 hf [] (.idle, cu 8 (some (.allocated 0x740 0))) (fun _ => 0) (fun _ => 0)
-      (U8 rc ha) (U9 rc ha) (.idle, cu 9 (some (.started 0x740 0 0))) :=
-  have hpx := start_px (rc := rc) (ha := ha) (l := l5) (R := r5) (B := b5) (pre := false) (dst := 0x740)
+    DecOwnE A Ψ Q₀ Q tid 0x40 hf [] (.idle, cu 9 (some (.allocated 0x740 0))) (fun _ => 0) (fun _ => 0)
+      (U9 rc ha) (U10 rc ha) (.idle, cu 10 (some (.started 0x740 0 0))) :=
+  have hpx := start_px (rc := rc) (ha := ha) (l := l5) (R := r5) (B := b5) (pre := 2) (dst := 0x740)
     (n := 0) (hd := Z.1) (by decide) rfl rfl (by rw [heldL_ne (m := 0) (by decide)]; decide)
-    ⟨rdOf false rc, fun _ _ => rfl, objAt_Zf (by decide) (by decide)⟩ (size_Z (by decide) (by decide +kernel))
+    ⟨rdOf 2 rc, fun _ _ => rfl, objAt_Zf (by decide) (by decide)⟩ (size_Z (by decide) (by decide +kernel))
   ⟨.inl ⟨rfl, rfl, start_own (fun d => by
-        simp [GState.callW, GState.writers, U8, U9, rs, gs, wr, PendingOp.writer?, decFillW])
+        simp [GState.callW, GState.writers, U9, U10, rs, gs, wr, PendingOp.writer?, decFillW])
       (by decide) (fun h => absurd (hQ _ h) (by decide)) rfl rfl (by decide) hpx⟩,
     roles_none _ rfl (by decide) (by decide),
     .inl ⟨.fillStart, rfl, rfl, rfl, rfl, rfl, rfl, retiredKept_of rfl, 0x740, 0, rfl, rfl, by decide,
       keepsBut_of (by decide) (keepsA rfl rfl (by simp) (by simp)), hpx, rfl⟩⟩
 
 theorem e_fi0' :
-    DecOwnE A Ψ Q₀ Q tid 0x40 hf [0x740] (.idle, cu 9 (some (.started 0x740 0 0))) (fun _ => 0)
-      (fun _ => 0) (U9 rc ha) (U10 rc ha) (.idle, cu 10 none) :=
-  have hpx := finish_px (rc := rc) (ha := ha) (l := l5) (R := r5) (B := b5) (pre := false) (dst := 0x740)
+    DecOwnE A Ψ Q₀ Q tid 0x40 hf [0x740] (.idle, cu 10 (some (.started 0x740 0 0))) (fun _ => 0)
+      (fun _ => 0) (U10 rc ha) (U11 rc ha) (.idle, cu 11 none) :=
+  have hpx := finish_px (rc := rc) (ha := ha) (l := l5) (R := r5) (B := b5) (pre := 2) (dst := 0x740)
     (n := 0) (by decide) rfl (objAt_Zf (by decide) (by decide))
-  ⟨.inl ⟨rfl, rfl, finish_own (fun d => by simp [GState.callW, GState.writers, U9, U10, rs, gs])
+  ⟨.inl ⟨rfl, rfl, finish_own (fun d => by simp [GState.callW, GState.writers, U10, U11, rs, gs])
       (by decide) hpx⟩,
     roles_none _ rfl (by decide) (by decide),
     .inl ⟨.fillFinish, rfl, rfl, rfl, rfl, rfl, rfl, rfl, retiredKept_of rfl, 0x740, 0, rfl,
       List.mem_singleton_self _, by decide, keepsBut_of (by decide) (keepsA rfl rfl (by simp) (by simp)),
       List.mem_singleton_self _, hpx, (List.erase_cons_head _ _).symm⟩⟩
 
-/-- **The result's adoption, a private edge**: the string `Nat.repr x₂`
+/-- **The result's adoption, a private edge**: the string `Nat.repr x₃`
 adopted encoded, the cursor done. -/
 theorem e_res :
-    DecOwnE A Ψ Q₀ Q tid 0x40 hf [] (.idle, cu 10 none) (fun q => S.2.refs.count q) (single 0x800)
-      (U10 rc ha) (U11 rc ha) (.idle, cu 10 none) :=
+    DecOwnE A Ψ Q₀ Q tid 0x40 hf [] (.idle, cu 11 none) (fun q => S.2.refs.count q) (single 0x800)
+      (U11 rc ha) (U12 rc ha) (.idle, cu 11 none) :=
   ⟨.inl ⟨rfl, rfl, adopt_own (by decide) (by decide) S_wf.1 rfl rfl ⟨rfl, .inl rfl⟩
-      (.inl ⟨objAt_S false rc, zp_string⟩)⟩,
+      (.inl ⟨objAt_S 2 rc, zp_string⟩)⟩,
     roles_none _ rfl (by decide) (by decide),
     .inr ⟨rfl, rfl, rfl,
       fun _ => ⟨by simp [cu, wT], by simp [cu, wT]⟩, rfl,
@@ -1011,9 +1089,9 @@ theorem e_res :
           change heapOf rc l6 x = some o at hx'
           rw [l6, heapOf_cons (by decide)] at hx'
           by_cases e : x = 0x800
-          · subst e; simp only [ite_true, Option.some.injEq] at hx'; subst hx'; exact objAt_S false rc
+          · subst e; simp only [ite_true, Option.some.injEq] at hx'; subst hx'; exact objAt_S 2 rc
           · simp only [e, ite_false] at hx'; rw [hx] at hx'; cases hx'⟩,
-      by simp [WriterEdge, liveWriters, GState.callW, GState.writers, U10, U11, rs, gs], rfl,
+      by simp [WriterEdge, liveWriters, GState.callW, GState.writers, U11, U12, rs, gs], rfl,
       keepsBut_of (fun _ h => by simp [cu, DecCursor.liveAddrs] at h)
         (keepsA (by rfl) (single_ne (by decide)) (by simp) (by simp)),
       retiredKept_of rfl,
@@ -1053,20 +1131,22 @@ theorem tail {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat → 
     (hQ : ∀ x, Q₀ x → x = 0x40) :
     GRunS.SeqOn A Ψ (PhaseR × DecCursor) (DecOwnE A Ψ Q₀ Q tid 0x40 hf) (DecEnvE tid) Q (fun _ => False)
       tid hf [] (.idle, cu 0 none) (U0 rc ha) (trT rc ha) (.idle, DecCursor.start []) := by
-  refine .own e_fa1 (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
-  refine .own (e_fs1 hQ) (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
-  refine .own (e_st1 hQ) (gChk fun b => nochk_wr _ _ _ tid b)
+  refine .own e_fa2 (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
+  refine .own (e_fs2 hQ) (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
+  refine .own (e_st₀ hQ) (gChk fun b => nochk_wr _ _ _ tid b)
     (fun _ => by simp [U2, U3, rs, gs, wr, decFillW]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
-  refine .own e_fi1 (gChk fun b => nochk_wr _ _ _ tid b)
-    (fun _ => by simp [U3, U4, rs, gs, wr]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
+  refine .own (e_st₁ hQ) (gChk fun b => nochk_wr _ _ _ tid b)
+    (fun _ => by simp [U3, U4, rs, gs, wr, decFillW]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
+  refine .own e_fi2 (gChk fun b => nochk_wr _ _ _ tid b)
+    (fun _ => by simp [U4, U5, rs, gs, wr]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
   refine .own e_fa0 (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   refine .own (e_fs0 hQ) (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   refine .own e_fi0 (gChk fun b => nochk_wr _ _ _ tid b)
-    (fun _ => by simp [U6, U7, rs, gs, wr]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
+    (fun _ => by simp [U7, U8, rs, gs, wr]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
   refine .own e_fa0' (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   refine .own (e_fs0' hQ) (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   refine .own e_fi0' (gChk fun b => nochk_wr _ _ _ tid b)
-    (fun _ => by simp [U9, U10, rs, gs, wr]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
+    (fun _ => by simp [U10, U11, rs, gs, wr]) (gSlot fun b => nochk_wr _ _ _ tid b) ?_
   refine .own e_res (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   exact .done _ _ _
 
@@ -1082,15 +1162,15 @@ section Head
 
 variable {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat}
 
-def P0 (rc : Int) (k : Nat) : RunState := rs rc k 0 [] rawAll [] true [] none
-def P1 (rc : Int) (k : Nat) : RunState := rs rc k 1 [] rawAll [] true [] none
-def P2 (rc : Int) (k : Nat) : RunState := rs rc k 1 l1 r1 b1 true [] none
+def P0 (rc : Int) (k : Nat) : RunState := rs rc k 0 [] rawAll [] 0 [] none
+def P1 (rc : Int) (k : Nat) : RunState := rs rc k 1 [] rawAll [] 0 [] none
+def P2 (rc : Int) (k : Nat) : RunState := rs rc k 1 l1 r1 b1 0 [] none
 
 theorem e_acc {rc : Int} {k : Nat} :
     DecOwnE A Ψ Q₀ Q tid 0x40 hf [] (.idle, cA) (fun q => Z.2.refs.count q) (single 0x600)
       (P1 rc k) (P2 rc k) (.idle, cD) :=
   ⟨.inl ⟨rfl, rfl, adopt_own (by decide) (by decide) (by decide) rfl rfl ⟨rfl, .inl rfl⟩
-      (reads_Z (by decide) true rc (by decide))⟩,
+      (reads_Z (by decide) 0 rc (by decide))⟩,
     roles_none _ rfl (by decide) (by decide),
     .inl ⟨.accAlloc, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
       keepsBut_of (fun _ h => by simp [cA, DecCursor.liveAddrs] at h)
@@ -1099,8 +1179,8 @@ theorem e_acc {rc : Int} {k : Nat} :
       adopts (by decide) (by decide) (by decide) rfl rfl ⟨rfl, .inl rfl⟩, rfl, rfl⟩⟩
 
 theorem e_drop {rc₀ rc₁ : Int} {k : Nat}
-    (hp : EnvPrimX A (single 0x40) (fun _ => 0) (gs rc₁ (k + 1) l1 r1 b1 true [])
-      (gs rc₀ k l1 r1 b1 true []))
+    (hp : EnvPrimX A (single 0x40) (fun _ => 0) (gs rc₁ (k + 1) l1 r1 b1 0 [])
+      (gs rc₀ k l1 r1 b1 0 []))
     (hQ : ∀ x, Q₀ x → 0 < rc₁ → x ≠ 0x40) (hdec : decRef rc₁ = some rc₀) (hw : 1 < rc₁ ∨ rc₀ = rc₁) :
     DecOwnE A Ψ Q₀ Q tid 0x40 hf [] (.idle, cD) (single 0x40) (fun _ => 0)
       (P2 rc₁ (k + 1)) (U0 rc₀ k) (.idle, cu 0 none) :=
@@ -1136,40 +1216,40 @@ theorem spine {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat →
   refine .own h₃ (gChk fun b => nochk_nil tid b) (gWnil rfl) (gSlot fun b => nochk_nil tid b) ?_
   exact tail rc₀ k hQ
 
-theorem isNat_a (rc : Int) (l : List (Nat × Obj)) : IsNat (heapOf rc l) 0x40 x₂ := by
-  have hs : ¬ SmallNat x₂ := by decide +kernel
+theorem isNat_a (rc : Int) (l : List (Nat × Obj)) : IsNat (heapOf rc l) 0x40 x₃ := by
+  have hs : ¬ SmallNat x₃ := by decide +kernel
   unfold IsNat
   simp only [hs, ↓reduceIte]
   refine ⟨⟨by decide, (aObj rc).1, 1280, ?_, rfl, rfl⟩, by rw [bytes_len]; decide⟩
   rw [heapOf_a]; simp [aObj]
 
-theorem entry (tid : Nat) (rc : Int) (k : Nat) : DecEntry tid 0x40 x₂ (P0 rc k) :=
+theorem entry (tid : Nat) (rc : Int) (k : Nat) : DecEntry tid 0x40 x₃ (P0 rc k) :=
   ⟨by simp [ClosedEntry, GState.releasers, P0, rs, gs], fun b => nochk_nil tid b, isNat_a rc [],
     by decide, split⟩
 
-theorem trH_length (rc₀ rc₁ : Int) (k : Nat) : (trH rc₀ rc₁ k).length = 14 := rfl
+theorem trH_length (rc₀ rc₁ : Int) (k : Nat) : (trH rc₀ rc₁ k).length = 15 := rfl
 
-theorem result (rc₀ rc₁ : Int) (k : Nat) : DecReturn (P0 rc₀ k) (trH rc₀ rc₁ k) 0x800 x₂ :=
-  ⟨⟨13, ⟨true, fun q => S.2.refs.count q, single 0x800, U11 rc₀ k⟩, rfl, rfl,
+theorem result (rc₀ rc₁ : Int) (k : Nat) : DecReturn (P0 rc₀ k) (trH rc₀ rc₁ k) 0x800 x₃ :=
+  ⟨⟨14, ⟨true, fun q => S.2.refs.count q, single 0x800, U12 rc₀ k⟩, rfl, rfl,
       by show heapOf rc₀ l5 0x800 = none; rw [heapOf_ne (by decide)]; rfl,
       fun j hj hj' => by
         rw [trH_length] at hj'
-        obtain rfl : j = 14 := by omega
+        obtain rfl : j = 15 := by omega
         show (heapOf rc₀ l6 0x800).isSome = true
         rw [heapOf_ne (by decide)]; rfl⟩,
     by
-      show IsString (heapOf rc₀ l6) 0x800 (Nat.repr x₂)
+      show IsString (heapOf rc₀ l6) 0x800 (Nat.repr x₃)
       exact ⟨by decide, S.1, 3073, by rw [heapOf_ne (by decide)]; rfl, rfl⟩,
     by show (if (none : Option Nat) = some 0x800 then 0 else heldL 0 l6 0x800) = 1; decide⟩
 
 theorem expands {act : DecAct} (h : DecEvExp (.retainA .export) [act]) :
-    DecExpands x₂ (act :: .accAlloc :: .decWhole .dividend :: wT) := by
+    DecExpands x₃ (act :: .accAlloc :: .decWhole .dividend :: wT) := by
   unfold DecExpands; rw [skel]
   show DecEvsExp _ ([act] ++ ([.accAlloc] ++ ([.decWhole .dividend] ++
-    ((DecAct.fillAlloc 1 :: .fillStart :: List.replicate 1 .fillStore ++ [.fillFinish]) ++
+    ((DecAct.fillAlloc 2 :: .fillStart :: List.replicate 2 .fillStore ++ [.fillFinish]) ++
     ((DecAct.fillAlloc 0 :: .fillStart :: List.replicate 0 .fillStore ++ [.fillFinish]) ++
     ((DecAct.fillAlloc 0 :: .fillStart :: List.replicate 0 .fillStore ++ [.fillFinish]) ++ []))))))
-  exact .cons h (.cons .allocAcc (.cons (.dropWhole .dividend) (.cons (.fill 1) (.cons (.fill 0)
+  exact .cons h (.cons .allocAcc (.cons (.dropWhole .dividend) (.cons (.fill 2) (.cons (.fill 0)
     (.cons (.fill 0) .nil)))))
 
 
@@ -1186,11 +1266,11 @@ abbrev hfP : Nat → Nat := fun _ => 0
 def wordP : List DecAct := .incSkip :: .accAlloc :: .decWhole .dividend :: wT
 def trP : List RunStep := trH 0 0 0
 
-theorem invP1 : (gs 0 (0 + 1) [] rawAll [] true []).Inv :=
+theorem invP1 : (gs 0 (0 + 1) [] rawAll [] 0 []).Inv :=
   ⟨globalCount_of_check (l := [(0x40, aObj 0)]) (hl := [(0x40, 1)]) (L := []) (D := []) (by decide +kernel),
     fun _ h => by cases h⟩
 
-theorem invP3 : (gs 0 0 l1 r1 b1 true []).Inv :=
+theorem invP3 : (gs 0 0 l1 r1 b1 0 []).Inv :=
   ⟨globalCount_of_check (l := [(0x40, aObj 0), (0x600, Z)]) (hl := [(0x40, 0), (0x600, 1)]) (L := [])
     (D := []) (by decide +kernel), fun _ h => by cases h⟩
 
@@ -1204,7 +1284,7 @@ theorem e_retP :
     roles_none _ rfl (by decide) (by decide),
     .inl ⟨.incSkip, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => rfl, hp,
       ⟨aObj 0, heapOf_a 0 [], .inl rfl⟩,
-      rcUpdate (f := fun rc => incRefN rc 1) (l := []) (R := rawAll) (B := []) (pre := true) (by decide)⟩⟩
+      rcUpdate (f := fun rc => incRefN rc 1) (l := []) (R := rawAll) (B := []) (pre := 0) (by decide)⟩⟩
 
 theorem e_dropP :
     DecOwnE A [] Qa Qa 0 0x40 hfP [] (.idle, cD) (single 0x40) (fun _ => 0) (P2 0 (0 + 1)) (U0 0 0)
@@ -1257,9 +1337,9 @@ theorem discP₀ : Discipline Qa hfP (P0 0 0) where
 theorem discP : DisciplineS Qa (fun _ => False) hfP [] (P0 0 0) := DisciplineS.iff_nil.mpr discP₀
 
 /-- **The decimal split path's trace, at the persistent reading**:
-`x₂` (160 limbs) at `0x40`, persistent; the word `wordP` expanding its
-skeleton; the run `trP`; the result `Nat.repr x₂` at `0x800`. -/
-theorem traceP : DecTraceOn A [] Qa Qa 0 hfP 0x40 x₂ 0x800 (P0 0 0) trP wordP :=
+`x₃` (160 limbs) at `0x40`, persistent; the word `wordP` expanding its
+skeleton; the run `trP`; the result `Nat.repr x₃` at `0x800`. -/
+theorem traceP : DecTraceOn A [] Qa Qa 0 hfP 0x40 x₃ 0x800 (P0 0 0) trP wordP :=
   ⟨entry 0 0 0, expands (.retSkip .export), spine e_retP e_dropP (fun _ h => h), result 0 0 0⟩
 
 /-- **Its embedding and sign** (`DecTraceOn.embed_disc`, `DecTraceOn.sign`). -/
@@ -1285,11 +1365,11 @@ abbrev hfL : Nat → Nat := heldOf [(0x40, 1)]
 def wordL : List DecAct := .incImm :: .accAlloc :: .decWhole .dividend :: wT
 def trL : List RunStep := trH 1 2 1
 
-theorem invL1 : (gs 2 (1 + 1) [] rawAll [] true []).Inv :=
+theorem invL1 : (gs 2 (1 + 1) [] rawAll [] 0 []).Inv :=
   ⟨globalCount_of_check (l := [(0x40, aObj 2)]) (hl := [(0x40, 2)]) (L := []) (D := []) (by decide +kernel),
     fun _ h => by cases h⟩
 
-theorem invL3 : (gs 1 1 l1 r1 b1 true []).Inv :=
+theorem invL3 : (gs 1 1 l1 r1 b1 0 []).Inv :=
   ⟨globalCount_of_check (l := [(0x40, aObj 1), (0x600, Z)]) (hl := [(0x40, 1), (0x600, 1)]) (L := [])
     (D := []) (by decide +kernel), fun _ h => by cases h⟩
 
@@ -1303,7 +1383,7 @@ theorem e_retL :
     roles_none _ rfl (by decide) (by decide),
     .inl ⟨.incImm, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => rfl, hp,
       ⟨aObj 1, heapOf_a 1 [], by decide⟩,
-      rcUpdate (f := fun rc => incRefN rc 1) (l := []) (R := rawAll) (B := []) (pre := true) (by decide)⟩⟩
+      rcUpdate (f := fun rc => incRefN rc 1) (l := []) (R := rawAll) (B := []) (pre := 0) (by decide)⟩⟩
 
 /-- The dividend's drop, 2 to 1. -/
 theorem e_dropL :
@@ -1359,10 +1439,10 @@ theorem discL₀ : Discipline Qa hfL (P0 1 1) where
 
 theorem discL : DisciplineS Qa (fun _ => False) hfL [] (P0 1 1) := DisciplineS.iff_nil.mpr discL₀
 
-/-- **The decimal split path's trace, at the lent reading**: `x₂` at
+/-- **The decimal split path's trace, at the lent reading**: `x₃` at
 `0x40` at count 1, the caller's one reference; the word `wordL`; the run
 `trL`, every edge the call's. -/
-theorem traceL : DecTraceOn A [] Qlent Qa 0 hfL 0x40 x₂ 0x800 (P0 1 1) trL wordL :=
+theorem traceL : DecTraceOn A [] Qlent Qa 0 hfL 0x40 x₃ 0x800 (P0 1 1) trL wordL :=
   ⟨entry 0 1 1, expands (.retImm .export), spine e_retL e_dropL (fun _ h => h.1), result 1 2 1⟩
 
 theorem seqL : ∀ st ∈ trL, st.own = true := by simp [trL, trH, trT]

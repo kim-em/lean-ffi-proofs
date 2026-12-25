@@ -5578,18 +5578,24 @@ and its exit are on main.
   DecTraceOn.unshared_sign/unshared_sign_env, or a written argument why
   it is infeasible and what replaces it.
   Done, concretely, in `tests/LeanObjectModelTests/DecWitness.lean`: at
-  `x₂ = 10^3072 - 1` with its lowest 1152-digit block shortened to
-  `10^1143 - 1` (160 limbs; skeleton the export's retain, the root
-  accumulator, the dividend's drop and fills of lengths 1, 0 and 0, in
-  the kernel), a fourteen-edge run of the call's returning `Nat.repr x₂`
+  `x₃ = 10^3072 - 1` with its lowest 1152-digit block shortened to
+  `10^1134 - 1` (160 limbs; skeleton the export's retain, the root
+  accumulator, the dividend's drop and fills of lengths 2, 0 and 0, in
+  the kernel), a fifteen-edge run of the call's returning `Nat.repr x₃`
   by a private adoption, applying `embed_disc` and `sign` at the
   persistent reading (`a` at count 0, `Q₀ = Q`) and `unshared_sign` and
-  `unshared_sign_env` at the lent reading (`a` at count 1, the caller's).
-  The reader encodes every object, `a` included. The trace's one
-  `fillStore` is a scalar's at fill length 1; no test has a fill of
-  length 2 or more, whose stores extend a nonempty prefix
-  (`tests/LeanObjectModelTests/DecFill.lean` checks the start, one store
-  and the finish, also at length 1). `DecTraceOn.embed` (with `DecLaid`
+  `unshared_sign_env` at the lent reading (`a` at count 1, the caller's;
+  `unshared_sign_env` applied to a run whose edges are all the call's
+  own). The trace exercises a length-2 fill: a store of `box 0` into the
+  empty array, then one extending `[box 0]`. The reader encodes every
+  object, `a` included, except the length-2 fill between its adoption
+  and its stores, whose size word is already 2 and whose slots from the
+  next store's on are unwritten. In the decimal tests, fills of lengths
+  1 and 2 are checked at the action level
+  (`tests/LeanObjectModelTests/DecFill.lean`,
+  `tests/LeanObjectModelTests/DecFillTwo.lean`); none has a fill of
+  length 3 or more, which `tests/LeanObjectModelTests/OP3Writers.lean`
+  has outside them. `DecTraceOn.embed` (with `DecLaid`
   and `TokensOK`) is not applied. An observation, no grammar
   change: the tracked `.chunksLoop` leaf is reachable only where
   (n+3)·8 > 2^60, the top guard's byte margin; below it the tracked
