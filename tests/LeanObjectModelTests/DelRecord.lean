@@ -279,7 +279,10 @@ theorem inv₀ (rd : ByteReader) : (m₀ rd).Inv :=
 
 /-- **The premise at a run's one start**: the global invariant and the
 (empty) deletions' shape where the deletion starts; past it no cut has a
-release of the call's in flight, so no start leaves one. -/
+pending-operation release of the call's (`.release tid a` in `pend`,
+which `OwnDelStart` asks), so no start can leave one. The call's child
+release, open from `m₄`, is a deletion run's record, not such an
+operation. -/
 theorem hstartOf (rd : ByteReader) {tl : List RunStep}
     (htl : ∀ st ∈ tl, ∀ a, PendingOp.release tid a ∉ st.post.g.pend) :
     ∀ u ∈ σ (m₀ rd) :: (tr₄ rd ++ tl).map RunStep.post, ∀ a c p u₁, OwnDelStart A tid a c p u u₁ →

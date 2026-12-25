@@ -36,7 +36,8 @@ steps, and primitive steps (`EnvPrim`).
   both states with `tid`'s release open, the call's run satisfies
   `RecordOKAt`: the release `tid`'s, its child the active slot's, the
   child's count in `(LEAN_RC_STUCK_ST, 0)`. These are facts of the two
-  states; `SeqRD.recordJ` proves it along `SeqRD` runs.
+  states; `SeqRD.recordJ` proves it at the end of `SeqRD` runs, under
+  the premises stated for the synthetic pre-states below.
 - **Synthetic pre-states** (`no_abort`, `no_free_open`, `no_pop_open`):
   built by hand, the merged `scanAbort` with the box freed (`abortA`),
   the merged `free` (`freeF`) and `pop` (`popP`) with a release open,
@@ -450,9 +451,10 @@ theorem no_retest (rd : ByteReader) (act : DelAct) (c : Nat → Nat) :
 On the two states above with `tid`'s release open (after its test, and
 after the increment), the call's run satisfies `RecordOKAt`: the release
 is `tid`'s, its child the active slot's, the child's count in
-`(LEAN_RC_STUCK_ST, 0)`. `SeqRD.recordJ` proves it at every cut of a
-`SeqRD` run in the call's deletion (`tests/LeanObjectModelTests/DelRecord.lean`
-reaches one by such a run); these two are facts of the states. -/
+`(LEAN_RC_STUCK_ST, 0)`. These two are facts of the states;
+`SeqRD.recordJ` proves it at the end of a `SeqRD` run in the call's
+deletion under two premises (stated with the synthetic pre-states below;
+`tests/LeanObjectModelTests/DelRecord.lean` reaches such cuts). -/
 
 theorem recordOK_t₁c (rd : ByteReader) : RecordOKAt tid 0 (t₁c rd).g := by
   intro r hr t w hrel
