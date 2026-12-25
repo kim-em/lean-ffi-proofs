@@ -665,4 +665,550 @@ theorem GcdInvCore.arm_retireFinal (hI : GcdInvCore Q hf tid g t W (φ, cur) s)
 
 end RetireArms
 
+/-! ## The own steps -/
+
+theorem gcd_erase_ne {l : List (Nat × Nat)} {b : Nat × Nat} (h : b ∈ l) : l.erase b ≠ l := by
+  intro e
+  have h1 := congrArg List.length e
+  rw [List.length_erase_of_mem h] at h1
+  have h2 := List.length_pos_of_mem h
+  omega
+
+theorem gcdHolders_live {g : GcdArgs} {t q : Nat} {cur : GcdCursor} (hq : q ∈ gcdHolders t cur) :
+    q ∈ g.heapOps ++ cur.liveAddrs := by
+  refine List.mem_append_right _ ?_
+  unfold gcdHolders at hq
+  rcases List.mem_append.mp hq with hq | hq <;> split at hq <;> (try split at hq) <;>
+    simp_all [GcdCursor.liveAddrs, GcdPair.liveAddrs]
+
+/-- A holder is not the live zero: the blocks distinct. -/
+theorem GcdRoles.holder_ne_zero {g : GcdArgs} {cur : GcdCursor} {t q z : Nat} (hR : GcdRoles g cur)
+    (hq : q ∈ gcdHolders t cur) (hz : cur.zero = some (.live z)) : q ≠ z := by
+  have hnd := hR.2.1
+  rintro rfl
+  simp only [GcdCursor.blocks, hz] at hnd
+  unfold gcdHolders at hq
+  rcases List.mem_append.mp hq with hq | hq <;> split at hq <;> (try split at hq) <;>
+    simp_all [List.nodup_append]
+
+/-- A freed state's block is none of the cursor's other raw blocks. -/
+theorem GcdRoles.raw_free_st {g : GcdArgs} {cur cur₁ : GcdCursor} (hR : GcdRoles g cur)
+    (hsh : GcdAnnotShape g cur cur₁) {q e : Nat} (hst : cur.st = some (.retired q e)) :
+    ∀ blk ∈ ({ cur₁ with st := none } : GcdCursor).rawBlocks, blk ∈ cur₁.rawBlocks ∧ blk ≠ (q, e) := by
+  have hst₁ : cur₁.st = cur.st := by rw [hsh.2.2.2]
+  have hz₁ : cur₁.zero = cur.zero := by rw [hsh.2.2.2]
+  have hnd := hR.2.1
+  intro blk hb
+  simp only [GcdCursor.rawBlocks, GcdPair.block, List.nil_append] at hb
+  refine ⟨by
+    simp only [GcdCursor.rawBlocks, hst₁, hst, GcdPair.block, List.cons_append, List.nil_append]
+    exact List.mem_cons_of_mem _ hb, ?_⟩
+  rintro rfl
+  rw [hz₁] at hb
+  simp only [GcdCursor.blocks, hst] at hnd
+  rcases hsh.2.2.1 with hres | ⟨hn, q', f₀, f₁, -, -, -, hres⟩
+  · rw [hres] at hb
+    clear hR hsh hst₁ hz₁ hres
+    revert hb hnd
+    rcases cur.res with _ | (⟨_, _, _⟩ | ⟨_, _⟩) <;> rcases cur.zero with _ | (_ | ⟨_, _⟩) <;>
+      intro hb hnd <;> simp_all
+  · rw [hres] at hb
+    rw [hn] at hnd
+    clear hR hsh hst₁ hz₁ hres hn
+    revert hb hnd
+    rcases cur.zero with _ | (_ | ⟨_, _⟩) <;> intro hb hnd <;> simp_all
+
+/-- A freed zero's block is none of the cursor's other raw blocks. -/
+theorem GcdRoles.raw_free_zero {g : GcdArgs} {cur cur₁ : GcdCursor} (hR : GcdRoles g cur)
+    (hsh : GcdAnnotShape g cur cur₁) {z e : Nat} (hz : cur.zero = some (.retired z e)) :
+    ∀ blk ∈ ({ cur₁ with zero := none } : GcdCursor).rawBlocks, blk ∈ cur₁.rawBlocks ∧ blk ≠ (z, e) := by
+  have hst₁ : cur₁.st = cur.st := by rw [hsh.2.2.2]
+  have hnd := hR.2.1
+  intro blk hb
+  simp only [GcdCursor.rawBlocks, List.append_nil] at hb
+  refine ⟨by simp only [GcdCursor.rawBlocks]; exact List.mem_append_left _ hb, ?_⟩
+  rintro rfl
+  rw [hst₁] at hb
+  simp only [GcdCursor.blocks, hz] at hnd
+  rcases hsh.2.2.1 with hres | ⟨hn, q', f₀, f₁, -, -, -, hres⟩
+  · rw [hres] at hb
+    clear hR hsh hst₁ hres
+    revert hb hnd
+    rcases cur.st with _ | (⟨_, _, _⟩ | ⟨_, _⟩) <;> rcases cur.res with _ | (⟨_, _, _⟩ | ⟨_, _⟩) <;>
+      intro hb hnd <;> simp_all [GcdPair.block] <;> omega
+  · rw [hres] at hb
+    rw [hn] at hnd
+    clear hR hsh hst₁ hres hn
+    revert hb hnd
+    rcases cur.st with _ | (⟨_, _, _⟩ | ⟨_, _⟩) <;> intro hb hnd <;> simp_all [GcdPair.block] <;> omega
+
+/-- An allocator step keeping the view is an initialisation: the raw
+blocks kept. -/
+theorem AllocStep.raw_of_V {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s')
+    (hV : s'.V = s.V) : s'.raw = s.raw := by
+  cases h with
+  | alloc _ _ _ hV' =>
+    have := congrArg (fun V : AllocView => V.pending.length) (hV'.symm.trans hV)
+    simp at this
+  | reserve _ _ hV' =>
+    have := congrArg (fun V : AllocView => V.pending.length) (hV'.symm.trans hV)
+    simp at this
+  | init _ _ _ _ _ _ _ _ _ _ hr => exact hr
+  | @adopt _ _ r o' _ _ h0 _ _ _ hV' =>
+    have := congrArg (fun V : AllocView => V.heap r) (hV'.symm.trans hV)
+    simp [AllocView.publish_heap, LeanHeap.set, h0] at this
+  | @free _ _ r n _ hpm hV' =>
+    have := congrArg (fun V : AllocView => V.pending.length) (hV'.symm.trans hV)
+    simp only [List.length_erase_of_mem hpm] at this
+    have := List.length_pos_of_mem hpm
+    omega
+  | @retire _ _ r o' ho' _ _ _ _ _ hV' =>
+    have := congrArg (fun V : AllocView => V.heap r) (hV'.symm.trans hV)
+    simp [AllocView.retire, LeanHeap.erase, ho'] at this
+
+section OwnGen
+
+variable {Q : Nat → Prop} {hf : Nat → Nat} {tid : Nat} {g : GcdArgs} {t : Nat}
+  {cur cur₁ cur' : GcdCursor} {s s' : RunState} {pre : List GcdAct} {act : GcdAct}
+  {W : List Nat} {φ : PhaseR} {Ψ : RetPolicy} {c p : Nat → Nat}
+
+/-- A state pair live after the annotations stays so to its end. -/
+theorem GcdInvCore.stL_keep (hI : GcdInvCore Q hf tid g t W (φ, cur) s) {l : List GcdAct}
+    (hr : cur.rest = pre ++ act :: l) (hpre : GcdAnnots g s pre cur cur₁) (h1 : act.stEnds = false) :
+    gcdLive cur₁.st → gcdFirst GcdAct.stEnds GcdAct.resMade l := by
+  intro hl
+  have hst : cur₁.st = cur.st := by rw [hpre.shape.2.2.2]
+  rw [hst] at hl
+  have h := hI.stLive hl
+  rw [hr] at h
+  obtain ⟨-, h'⟩ := gcdFirst_append h fun a ha => (GcdAct.annot_facts (hpre.annot a ha)).1
+  rcases h' with h' | ⟨-, h'⟩
+  · rw [h1] at h'; cases h'
+  · exact h'
+
+/-- A result pair live after the annotations stays so to its end. -/
+theorem GcdInvCore.resL_keep (hI : GcdInvCore Q hf tid g t W (φ, cur) s) {l : List GcdAct}
+    (hr : cur.rest = pre ++ act :: l) (hpre : GcdAnnots g s pre cur cur₁) (h1 : act.resEnds = false) :
+    gcdLive cur₁.res → gcdFirst GcdAct.resEnds GcdAct.stMade l := by
+  intro hl
+  have key : ∀ m, gcdFirst GcdAct.resEnds GcdAct.stMade (m ++ act :: l) →
+      (∀ a ∈ m, a.annot = true) → gcdFirst GcdAct.resEnds GcdAct.stMade l := fun m hm hmA => by
+    obtain ⟨-, h'⟩ := gcdFirst_append hm fun a ha => (GcdAct.annot_facts (hmA a ha)).2.2.1
+    rcases h' with h' | ⟨-, h'⟩
+    · rw [h1] at h'; cases h'
+    · exact h'
+  by_cases hc : cur₁.res = cur.res
+  · rw [hc] at hl
+    exact key pre (hr ▸ hI.resLive hl) hpre.annot
+  · obtain ⟨p₁, p₂, e⟩ := List.append_of_mem (hpre.res_new hc)
+    exact key p₂ (hI.word.resAfter p₁ .bindRes (p₂ ++ act :: l) (by rw [hr, e]; simp) rfl)
+      fun a ha => hpre.annot a (by rw [e]; simp [ha])
+
+/-- **An ordinary own step** (the cursor's facts given): no writer
+edge, the pending operations, markings and deletions kept, `t`, its
+count and its holders left alone; the invariant's core kept, labelled
+`TempLabel.own`. -/
+theorem GcdInvCore.own_core (hI : GcdInvCore Q hf tid g t [] (.idle, cur) s)
+    (hr : cur.rest = pre ++ act :: cur'.rest) (hpre : GcdAnnots g s pre cur cur₁)
+    (hact : act.annot = false) (hev0 : ∀ φ' l, act.ev g t s φ' cur l = [])
+    (hnla : ∀ r, act ≠ .inc r .land) (hnch : ∀ r, act ≠ .inc r .check) (hrd : act.resvDrop = false)
+    (hown : OwnE_R A Ψ Q Q tid hf [] .idle c p s s' .idle) (hnw : ¬ WriterEdge tid [] s s')
+    (hpend : s'.g.pend = s.g.pend) (hmarks : s'.g.marks = s.g.marks) (hdels : s'.g.dels = s.g.dels)
+    (hct : c t = 0) (hpt : p t = 0) (hcnt : gcdCnt t cur' = gcdCnt t cur)
+    (hY : (if cur'.y = some t then gcdDY cur'.rest else 0) =
+      (if cur.y = some t then gcdDY cur.rest else 0))
+    (hresv : cur'.resv = cur.resv) (hS : gcdHolders t cur' = gcdHolders t cur)
+    (hSk : ∀ q ∈ gcdHolders t cur, c q = 0 ∧ p q = 0 ∧ s'.g.V.heap q = s.g.V.heap q)
+    (hstL : gcdLive cur'.st → gcdFirst GcdAct.stEnds GcdAct.resMade cur'.rest)
+    (hresL : gcdLive cur'.res → gcdFirst GcdAct.resEnds GcdAct.stMade cur'.rest)
+    (hone : ¬ (gcdLive cur'.st ∧ gcdLive cur'.res))
+    (hret : ∀ blk ∈ cur'.rawBlocks, s'.mineTok blk ∧ blk ∈ s'.g.raw) :
+    GcdInvCore Q hf tid g t (s.g.callW [] s'.g) (.idle, cur') s' ∧
+      TempLabel A Ψ Q Q tid hf t PhaseR Unit relOfR (ScalarFillLab A) [] .idle c p s s' .idle
+        (gcdT g t cur s) (gcdT g t cur' s') (GcdStepEv g t s .idle cur cur') := by
+  have hA0 := hpre.annot
+  have hw : GcdWordOK (pre ++ act :: cur'.rest) := hr ▸ hI.word
+  have hseq := hown.idle_seqOwn
+  have hnl : ∀ r' l, cur.rest ≠ .inc r' .land :: l := by
+    rw [hr]; exact gcd_head_not_land hA0 hnla
+  have hnl' : ∀ r' l, cur'.rest ≠ .inc r' .land :: l := hw.next_not_land hnch
+  have hchk : gcdOpenChk g cur = none := gcdOpenChk_none hnl
+  have hcw := WriterEdge.callW_nil_of_not hnw
+  have hd' := SeqR.own_disc (Or.inl ⟨rfl, rfl, hseq⟩) hI.disc (fun _ h => h) (fun _ h hn => absurd h hn)
+  rw [hcw] at hd' ⊢
+  have hmine : s'.mine t = s.mine t := by
+    rw [hseq.notW_mine hnw]; simp only []; rw [hct, hpt]; simp
+  have hc := hI.count
+  simp only [gcdRelOpen_idle, ↓reduceIte] at hc
+  have hsp : gcdSpare t cur' ↔ gcdSpare t cur := by
+    have : cur'.rest.any GcdAct.resvDrop = cur.rest.any GcdAct.resvDrop := by
+      rw [hr, List.any_append, List.any_cons, hrd]
+      have : pre.any GcdAct.resvDrop = false :=
+        List.any_eq_false.mpr fun a ha => by rw [(GcdAct.annot_facts (hA0 a ha)).2.2.2.2.2.2]; nofun
+      rw [this]; rfl
+    simp only [gcdSpare, hresv, this]
+  have hspn : (if gcdSpare t cur' then 1 else 0) = (if gcdSpare t cur then 1 else 0) := by
+    by_cases h : gcdSpare t cur
+    · simp [h, hsp.mpr h]
+    · have h' : ¬ gcdSpare t cur' := fun h' => h (hsp.mp h')
+      simp [h, h']
+  refine ⟨⟨hd', rfl, hI.scalar, hw.after, ?_, fun b => ?_,
+    DecRelInv.idle_of (GState.releasers_congr hpend hdels (by rw [hmarks])) hI.rel,
+    fun _ _ _ h => (by cases h), hret, fun hn => ?_, hstL, hresL, hone⟩, ?_⟩
+  · show (s'.mine t : Int) = gcdCnt t cur' + (if cur'.y = some t then gcdDY cur'.rest else 0) -
+      (if gcdRelOpen t .idle cur' then 1 else 0)
+    simp only [gcdRelOpen_idle, ↓reduceIte, hY, hmine, hcnt]
+    omega
+  · show s'.g.pend.count _ = if gcdOpenChk g cur' = some b then 1 else 0
+    rw [hpend, gcdOpenChk_none hnl']
+    have h0 := hI.checks b
+    dsimp only at h0
+    rw [hchk] at h0
+    exact h0
+  · rw [hresv] at hn
+    have := hI.resvOnce hn
+    rw [List.any_eq_false] at this ⊢
+    exact fun a ha => this a (by rw [hr]; simp [ha])
+  · rw [GcdStepEv.of_action hA0 hact hr, hev0]
+    have hi0 : (gcdT g t cur s).inc = false := by simp [gcdT, gcdIncOpen_false hnl]
+    have hi1 : (gcdT g t cur' s').inc = false := by simp [gcdT, gcdIncOpen_false hnl']
+    have hn : (gcdT g t cur' s').n = (gcdT g t cur s).n := by
+      simp only [gcdT]; rw [hspn, hmine]
+    rw [show gcdT g t cur' s' = gcdT g t cur s by
+      rw [TempPh.eq_mk (x := gcdT g t cur' s') (n := (gcdT g t cur s).n) hn
+        (S := (gcdT g t cur s).S) (by simp only [gcdT]; rw [hS]) hi1, TempPh.eq_mk rfl rfl hi0]]
+    exact .own rfl rfl hnw hseq (by rw [hct]; simp only [gcdT]; omega) hi0 hSk
+
+/-- **An ordinary own step by an allocator step** changing the heap or
+the raw blocks (`OwnStepS.allocAct`): `own_core`. -/
+theorem GcdInvCore.own_gen (hI : GcdInvCore Q hf tid g t [] (.idle, cur) s)
+    (hr : cur.rest = pre ++ act :: cur'.rest) (hpre : GcdAnnots g s pre cur cur₁)
+    (hact : act.annot = false) (hev0 : ∀ φ' l, act.ev g t s φ' cur l = [])
+    (hnla : ∀ r, act ≠ .inc r .land) (hnch : ∀ r, act ≠ .inc r .check) (hrd : act.resvDrop = false)
+    (hown : OwnE_R A Ψ Q Q tid hf [] .idle c p s s' .idle) (hA : AllocStep A c p s.g s'.g)
+    (hX : s'.g.V.heap ≠ s.g.V.heap ∨ (s'.g.raw ≠ s.g.raw ∧ ∀ q, p q = 0))
+    (hct : c t = 0) (hpt : p t = 0) (hcnt : gcdCnt t cur' = gcdCnt t cur)
+    (hY : (if cur'.y = some t then gcdDY cur'.rest else 0) =
+      (if cur.y = some t then gcdDY cur.rest else 0))
+    (hresv : cur'.resv = cur.resv) (hS : gcdHolders t cur' = gcdHolders t cur)
+    (hSk : ∀ q ∈ gcdHolders t cur, c q = 0 ∧ p q = 0 ∧ s'.g.V.heap q = s.g.V.heap q)
+    (hstL : gcdLive cur'.st → gcdFirst GcdAct.stEnds GcdAct.resMade cur'.rest)
+    (hresL : gcdLive cur'.res → gcdFirst GcdAct.resEnds GcdAct.stMade cur'.rest)
+    (hone : ¬ (gcdLive cur'.st ∧ gcdLive cur'.res))
+    (hret : ∀ blk ∈ cur'.rawBlocks, s'.mineTok blk ∧ blk ∈ s'.g.raw) :
+    GcdInvCore Q hf tid g t (s.g.callW [] s'.g) (.idle, cur') s' ∧
+      TempLabel A Ψ Q Q tid hf t PhaseR Unit relOfR (ScalarFillLab A) [] .idle c p s s' .idle
+        (gcdT g t cur s) (gcdT g t cur' s') (GcdStepEv g t s .idle cur cur') := by
+  have hnl : ∀ r' l, cur.rest ≠ .inc r' .land :: l := by
+    rw [hr]; exact gcd_head_not_land hpre.annot hnla
+  have hnc : ∀ b, .staleCheck tid b ∉ s.g.pend := fun b hb => by
+    have h0 := hI.checks b
+    dsimp only at h0
+    rw [gcdOpenChk_none hnl] at h0
+    simp only [reduceCtorEq, ↓reduceIte] at h0
+    exact (List.count_eq_zero.mp h0) hb
+  obtain ⟨hnw, hpend, hmarks⟩ := OwnStepS.allocAct hown.idle_seqOwn hA hX hnc
+  exact hI.own_core hr hpre hact hev0 hnla hnch hrd hown hnw hpend hmarks hA.kept.2.2 hct hpt hcnt
+    hY hresv hS hSk hstL hresL hone hret
+
+end OwnGen
+
+section OwnArms
+
+variable {Q : Nat → Prop} {hf : Nat → Nat} {tid : Nat} {g : GcdArgs} {t : Nat}
+  {cur cur₁ cur' : GcdCursor} {s s' : RunState} {pre : List GcdAct}
+  {W : List Nat} {φ φ' : PhaseR} {Ψ : RetPolicy} {c p : Nat → Nat}
+
+/-- **The state's free** (`freeState`): its raw block freed. -/
+theorem GcdInvCore.arm_freeState (hI : GcdInvCore Q hf tid g t W (φ, cur) s)
+    (ht : g.target = some t) (hR : GcdRoles g cur) (hr : cur.rest = pre ++ .freeState :: cur'.rest)
+    (hpre : GcdAnnots g s pre cur cur₁)
+    (hop : GcdActOp A tid hf g W φ c p s s' φ' cur₁ cur' .freeState)
+    (hown : OwnE_R A Ψ Q Q tid hf W φ c p s s' φ') :
+    GcdInvCore Q hf tid g t (s.g.callW W s'.g) (φ', cur') s' ∧
+      TempLabel A Ψ Q Q tid hf t PhaseR Unit relOfR (ScalarFillLab A) W φ c p s s' φ'
+        (gcdT g t cur s) (gcdT g t cur' s') (GcdStepEv g t s φ' cur cur') := by
+  have hW := hI.W_nil
+  subst hW
+  have htm := GcdArgs.target_mem ht
+  obtain ⟨rfl, rfl, hA, hc0, hp0, -, -, q, e, hst, hRK, hraw, -, hcur'⟩ := hop
+  have hsh := hpre.shape
+  obtain ⟨-, hcnt₁, hhold₁, hy₁, hresv₁, hst₁, hblk₁, -⟩ := hsh.keeps htm
+  have hst0 : cur.st = some (.retired q e) := by rw [← hst₁, hst]
+  have hmem : (q, e) ∈ s.g.raw :=
+    (hI.retired (q, e) (by simp [GcdCursor.rawBlocks, GcdPair.block, hst0])).2
+  refine hI.own_gen hr hpre rfl (fun _ _ => rfl) nofun nofun rfl hown hA
+    (.inr ⟨by rw [hraw]; exact gcd_erase_ne hmem, hp0⟩) (hc0 t) (hp0 t)
+    (by rw [← hcnt₁, hcur']; rfl) ?_ (by rw [hcur']; exact hresv₁) ?_
+    (fun q' _ => ⟨hc0 q', hp0 q', by rw [hA.heap_of_zero hc0 hp0]⟩)
+    (fun h => by rw [hcur'] at h; exact False.elim h)
+    (fun h => hI.resL_keep hr hpre rfl (by rw [hcur'] at h; exact h))
+    (fun ⟨h, _⟩ => by rw [hcur'] at h; exact False.elim h) ?_
+  · have : cur'.y = cur.y := by rw [hcur']; exact hy₁
+    rw [this, hr, gcdDY_step hpre.annot rfl rfl]
+  · rw [← hhold₁, hcur']; simp [gcdHolders, hst]
+  · intro blk hb
+    obtain ⟨hm, hne⟩ := GcdRoles.raw_free_st hR hsh hst0 blk (by rw [hcur'] at hb; exact hb)
+    exact hRK.retired (hblk₁ ▸ hI.retired) hm (by simpa using hne)
+
+/-- **The final state's free** (`freeFinal`): its raw block freed. -/
+theorem GcdInvCore.arm_freeFinal (hI : GcdInvCore Q hf tid g t W (φ, cur) s)
+    (ht : g.target = some t) (hR : GcdRoles g cur) (hr : cur.rest = pre ++ .freeFinal :: cur'.rest)
+    (hpre : GcdAnnots g s pre cur cur₁)
+    (hop : GcdActOp A tid hf g W φ c p s s' φ' cur₁ cur' .freeFinal)
+    (hown : OwnE_R A Ψ Q Q tid hf W φ c p s s' φ') :
+    GcdInvCore Q hf tid g t (s.g.callW W s'.g) (φ', cur') s' ∧
+      TempLabel A Ψ Q Q tid hf t PhaseR Unit relOfR (ScalarFillLab A) W φ c p s s' φ'
+        (gcdT g t cur s) (gcdT g t cur' s') (GcdStepEv g t s φ' cur cur') := by
+  have hW := hI.W_nil
+  subst hW
+  have htm := GcdArgs.target_mem ht
+  obtain ⟨rfl, rfl, hA, hc0, hp0, -, -, q, e, hst, hRK, hraw, -, hcur'⟩ := hop
+  have hsh := hpre.shape
+  obtain ⟨-, hcnt₁, hhold₁, hy₁, hresv₁, hst₁, hblk₁, -⟩ := hsh.keeps htm
+  have hst0 : cur.st = some (.retired q e) := by rw [← hst₁, hst]
+  have hmem : (q, e) ∈ s.g.raw :=
+    (hI.retired (q, e) (by simp [GcdCursor.rawBlocks, GcdPair.block, hst0])).2
+  refine hI.own_gen hr hpre rfl (fun _ _ => rfl) nofun nofun rfl hown hA
+    (.inr ⟨by rw [hraw]; exact gcd_erase_ne hmem, hp0⟩) (hc0 t) (hp0 t)
+    (by rw [← hcnt₁, hcur']; rfl) ?_ (by rw [hcur']; exact hresv₁) ?_
+    (fun q' _ => ⟨hc0 q', hp0 q', by rw [hA.heap_of_zero hc0 hp0]⟩)
+    (fun h => by rw [hcur'] at h; exact False.elim h)
+    (fun h => hI.resL_keep hr hpre rfl (by rw [hcur'] at h; exact h))
+    (fun ⟨h, _⟩ => by rw [hcur'] at h; exact False.elim h) ?_
+  · have : cur'.y = cur.y := by rw [hcur']; exact hy₁
+    rw [this, hr, gcdDY_step hpre.annot rfl rfl]
+  · rw [← hhold₁, hcur']; simp [gcdHolders, hst]
+  · intro blk hb
+    obtain ⟨hm, hne⟩ := GcdRoles.raw_free_st hR hsh hst0 blk (by rw [hcur'] at hb; exact hb)
+    exact hRK.retired (hblk₁ ▸ hI.retired) hm (by simpa using hne)
+
+/-- **The zero's free** (`freeZero`): its raw block freed after the pair. -/
+theorem GcdInvCore.arm_freeZero (hI : GcdInvCore Q hf tid g t W (φ, cur) s)
+    (ht : g.target = some t) (hR : GcdRoles g cur) (hr : cur.rest = pre ++ .freeZero :: cur'.rest)
+    (hpre : GcdAnnots g s pre cur cur₁)
+    (hop : GcdActOp A tid hf g W φ c p s s' φ' cur₁ cur' .freeZero)
+    (hown : OwnE_R A Ψ Q Q tid hf W φ c p s s' φ') :
+    GcdInvCore Q hf tid g t (s.g.callW W s'.g) (φ', cur') s' ∧
+      TempLabel A Ψ Q Q tid hf t PhaseR Unit relOfR (ScalarFillLab A) W φ c p s s' φ'
+        (gcdT g t cur s) (gcdT g t cur' s') (GcdStepEv g t s φ' cur cur') := by
+  have hW := hI.W_nil
+  subst hW
+  have htm := GcdArgs.target_mem ht
+  obtain ⟨rfl, rfl, hA, hc0, hp0, -, -, hst0, z, e, hzero, hRK, hraw, -, hcur'⟩ := hop
+  have hsh := hpre.shape
+  obtain ⟨-, hcnt₁, hhold₁, hy₁, hresv₁, -, hblk₁, -⟩ := hsh.keeps htm
+  have hz₁ : cur₁.zero = cur.zero := by rw [hsh.2.2.2]
+  have hz0 : cur.zero = some (.retired z e) := by rw [← hz₁, hzero]
+  have hmem : (z, e) ∈ s.g.raw :=
+    (hI.retired (z, e) (by simp [GcdCursor.rawBlocks, hz0])).2
+  refine hI.own_gen hr hpre rfl (fun _ _ => rfl) nofun nofun rfl hown hA
+    (.inr ⟨by rw [hraw]; exact gcd_erase_ne hmem, hp0⟩) (hc0 t) (hp0 t)
+    (by rw [← hcnt₁, hcur']; simp only [gcdCnt, gcdZeroRef, hzero]) ?_
+    (by rw [hcur']; exact hresv₁) (by rw [← hhold₁, hcur']; rfl)
+    (fun q' _ => ⟨hc0 q', hp0 q', by rw [hA.heap_of_zero hc0 hp0]⟩)
+    (fun h => by rw [hcur'] at h; simp [hst0, gcdLive] at h)
+    (fun h => hI.resL_keep hr hpre rfl (by rw [hcur'] at h; exact h))
+    (fun ⟨h, _⟩ => by rw [hcur'] at h; simp [hst0, gcdLive] at h) ?_
+  · have : cur'.y = cur.y := by rw [hcur']; exact hy₁
+    rw [this, hr, gcdDY_step hpre.annot rfl rfl]
+  · intro blk hb
+    obtain ⟨hm, hne⟩ := GcdRoles.raw_free_zero hR hsh hz0 blk (by rw [hcur'] at hb; exact hb)
+    exact hRK.retired (hblk₁ ▸ hI.retired) hm (by simpa using hne)
+
+/-- **The `lt` result's zero** (`adoptLtZero`): an empty scalar array
+adopted fresh, no reference of the call's in it. -/
+theorem GcdInvCore.arm_adoptLtZero (hI : GcdInvCore Q hf tid g t W (φ, cur) s)
+    (ht : g.target = some t) (hr : cur.rest = pre ++ .adoptLtZero :: cur'.rest)
+    (hpre : GcdAnnots g s pre cur cur₁)
+    (hop : GcdActOp A tid hf g W φ c p s s' φ' cur₁ cur' .adoptLtZero)
+    (hown : OwnE_R A Ψ Q Q tid hf W φ c p s s' φ') :
+    GcdInvCore Q hf tid g t (s.g.callW W s'.g) (φ', cur') s' ∧
+      TempLabel A Ψ Q Q tid hf t PhaseR Unit relOfR (ScalarFillLab A) W φ c p s s' φ'
+        (gcdT g t cur s) (gcdT g t cur' s') (GcdStepEv g t s φ' cur cur') := by
+  have hW := hI.W_nil
+  subst hW
+  have htm := GcdArgs.target_mem ht
+  obtain ⟨rfl, rfl, hlz, hRK, hK, z, h, hz, hD, -, -, hcur'⟩ := hop
+  obtain ⟨hA', hq0, hq1⟩ := hD
+  have hsh := hpre.shape
+  obtain ⟨-, hcnt₁, hhold₁, hy₁, hresv₁, -, hblk₁, -⟩ := hsh.keeps htm
+  have hzt : z ≠ t := GcdCursor.not_mem_heapOps hz htm
+  obtain ⟨hct, hpt, -⟩ := hK t (List.mem_append_left _ htm) List.not_mem_nil
+  refine hI.own_gen hr hpre rfl (fun _ _ => rfl) nofun nofun rfl hown hA'
+    (.inl fun e => by rw [e, hq0] at hq1; cases hq1) hct hpt ?_ ?_
+    (by rw [hcur']; exact hresv₁) (by rw [← hhold₁, hcur']; rfl) (fun q hq => by
+      rw [← hhold₁] at hq
+      obtain ⟨h1, h2, h3, -⟩ := hK q (gcdHolders_live hq) List.not_mem_nil
+      exact ⟨h1, h2, h3⟩)
+    (fun h' => hI.stL_keep hr hpre rfl (by rw [hcur'] at h'; exact h'))
+    (fun h' => hI.resL_keep hr hpre rfl (by rw [hcur'] at h'; exact h'))
+    (fun h' => hI.one₁ hr hpre (by rw [hcur'] at h'; exact h'))
+    (fun blk hb => hRK.retired (hblk₁ ▸ hI.retired) (by rw [hcur'] at hb; exact hb) List.not_mem_nil)
+  · rw [← hcnt₁, hcur']
+    simp only [gcdCnt, gcdZeroRef, hlz, gcdIs_none, gcdIs_some, hzt, ↓reduceIte]
+  · have : cur'.y = cur.y := by rw [hcur']; exact hy₁
+    rw [this, hr, gcdDY_step hpre.annot rfl rfl]
+
+/-- **The zero's retirement** (`retireZero`): the final zero, holding no
+reference, retired to its raw block. -/
+theorem GcdInvCore.arm_retireZero (hI : GcdInvCore Q hf tid g t W (φ, cur) s)
+    (ht : g.target = some t) (hR : GcdRoles g cur) (hr : cur.rest = pre ++ .retireZero :: cur'.rest)
+    (hpre : GcdAnnots g s pre cur cur₁)
+    (hop : GcdActOp A tid hf g W φ c p s s' φ' cur₁ cur' .retireZero)
+    (hown : OwnE_R A Ψ Q Q tid hf W φ c p s s' φ') :
+    GcdInvCore Q hf tid g t (s.g.callW W s'.g) (φ', cur') s' ∧
+      TempLabel A Ψ Q Q tid hf t PhaseR Unit relOfR (ScalarFillLab A) W φ c p s s' φ'
+        (gcdT g t cur s) (gcdT g t cur' s') (GcdStepEv g t s φ' cur cur') := by
+  have hW := hI.W_nil
+  subst hW
+  have htm := GcdArgs.target_mem ht
+  obtain ⟨rfl, rfl, hA, hRK, z, o, cap, d, hzero, ho, -, ho', hmt, hK, hcur'⟩ := hop
+  have hsh := hpre.shape
+  obtain ⟨-, hcnt₁, hhold₁, hy₁, hresv₁, -, hblk₁, -⟩ := hsh.keeps htm
+  have hz₁ : cur₁.zero = cur.zero := by rw [hsh.2.2.2]
+  have hz0 : cur.zero = some (.live z) := by rw [← hz₁, hzero]
+  have hzt : z ≠ t := by
+    intro he
+    apply hR.2.2 z (by simp [GcdCursor.blocks, hz0])
+    rw [he]; simp [GcdCursor.refs, htm]
+  obtain ⟨hct, hpt, -⟩ := hK t (List.mem_append_left _ htm) (by simpa using Ne.symm hzt)
+  refine hI.own_gen hr hpre rfl (fun _ _ => rfl) nofun nofun rfl hown hA
+    (.inl fun e => by rw [e, ho] at ho'; cases ho') hct hpt ?_ ?_
+    (by rw [hcur']; exact hresv₁) (by rw [← hhold₁, hcur']; rfl) (fun q hq => by
+      have hqz := GcdRoles.holder_ne_zero hR hq hz0
+      rw [← hhold₁] at hq
+      obtain ⟨h1, h2, h3, -⟩ := hK q (gcdHolders_live hq) (by simpa using hqz)
+      exact ⟨h1, h2, h3⟩)
+    (fun h' => hI.stL_keep hr hpre rfl (by rw [hcur'] at h'; exact h'))
+    (fun h' => hI.resL_keep hr hpre rfl (by rw [hcur'] at h'; exact h'))
+    (fun h' => hI.one₁ hr hpre (by rw [hcur'] at h'; exact h')) ?_
+  · rw [← hcnt₁, hcur']
+    simp only [gcdCnt, gcdZeroRef, hzero, gcdIs_none, gcdIs_some, hzt, ↓reduceIte]
+  · have : cur'.y = cur.y := by rw [hcur']; exact hy₁
+    rw [this, hr, gcdDY_step hpre.annot rfl rfl]
+  · refine GcdRawKept.retire_ret hI.retired hblk₁ hRK
+      ⟨hmt, by rw [(hA.retire_block ho ho').2.2.1]; exact List.mem_cons_self⟩ fun blk hb => ?_
+    rw [hcur'] at hb
+    simp only [GcdCursor.rawBlocks, hzero, List.mem_append, List.mem_cons, List.not_mem_nil,
+      or_false, List.append_nil] at hb ⊢
+    exact hb.symm
+
+/-- **The retired result's slot 0 written** (`initSlot0`): the divisor's
+address stored in the call's raw block, nothing else changed. -/
+theorem GcdInvCore.arm_initSlot0 (hI : GcdInvCore Q hf tid g t W (φ, cur) s)
+    (ht : g.target = some t) (hr : cur.rest = pre ++ .initSlot0 :: cur'.rest)
+    (hpre : GcdAnnots g s pre cur cur₁)
+    (hop : GcdActOp A tid hf g W φ c p s s' φ' cur₁ cur' .initSlot0)
+    (hown : OwnE_R A Ψ Q Q tid hf W φ c p s s' φ') :
+    GcdInvCore Q hf tid g t (s.g.callW W s'.g) (φ', cur') s' ∧
+      TempLabel A Ψ Q Q tid hf t PhaseR Unit relOfR (ScalarFillLab A) W φ c p s s' φ'
+        (gcdT g t cur s) (gcdT g t cur' s') (GcdStepEv g t s φ' cur cur') := by
+  have hW := hI.W_nil
+  subst hW
+  have htm := GcdArgs.target_mem ht
+  obtain ⟨rfl, rfl, hA, hK, q, e, y, -, -, hmt0, hraw0, hRK, hmtk, -, -, hV, hpend, hmarks,
+    hcur'⟩ := hop
+  have hsh := hpre.shape
+  obtain ⟨-, hcnt₁, hhold₁, hy₁, hresv₁, -, hblk₁, -⟩ := hsh.keeps htm
+  obtain ⟨hct, hpt, -⟩ := hK t (List.mem_append_left _ htm) List.not_mem_nil
+  have hnw : ¬ WriterEdge tid [] s s' :=
+    WriterEdge.not_nil_of_writers (by unfold GState.writers; rw [hpend])
+  refine hI.own_core hr hpre rfl (fun _ _ => rfl) nofun nofun rfl hown hnw hpend hmarks
+    hA.kept.2.2 hct hpt (by rw [← hcnt₁, hcur']; rfl) ?_ (by rw [hcur']; exact hresv₁)
+    (by rw [← hhold₁, hcur']; rfl) (fun q' hq => by
+      rw [← hhold₁] at hq
+      obtain ⟨h1, h2, h3, -⟩ := hK q' (gcdHolders_live hq) List.not_mem_nil
+      exact ⟨h1, h2, h3⟩)
+    (fun h' => hI.stL_keep hr hpre rfl (by rw [hcur'] at h'; exact h'))
+    (fun h' => hI.resL_keep hr hpre rfl (by rw [hcur'] at h'; exact h'))
+    (fun h' => hI.one₁ hr hpre (by rw [hcur'] at h'; exact h')) fun blk hb => ?_
+  · have : cur'.y = cur.y := by rw [hcur']; exact hy₁
+    rw [this, hr, gcdDY_step hpre.annot rfl rfl]
+  · have hb₁ : blk ∈ cur₁.rawBlocks := by rw [hcur'] at hb; exact hb
+    by_cases hbe : blk = (q, e)
+    · subst hbe
+      exact ⟨by rw [hmtk]; exact hmt0, by rw [hA.raw_of_V hV]; exact hraw0⟩
+    · exact hRK.retired (hblk₁ ▸ hI.retired) hb₁ (by simpa using hbe)
+
+/-- **The zero's link cleared** (`linkZero`): the low 48 bits of its
+header word set to the null link, in the call's raw block. -/
+theorem GcdInvCore.arm_linkZero (hI : GcdInvCore Q hf tid g t W (φ, cur) s)
+    (ht : g.target = some t) (hr : cur.rest = pre ++ .linkZero :: cur'.rest)
+    (hpre : GcdAnnots g s pre cur cur₁)
+    (hop : GcdActOp A tid hf g W φ c p s s' φ' cur₁ cur' .linkZero)
+    (hown : OwnE_R A Ψ Q Q tid hf W φ c p s s' φ') :
+    GcdInvCore Q hf tid g t (s.g.callW W s'.g) (φ', cur') s' ∧
+      TempLabel A Ψ Q Q tid hf t PhaseR Unit relOfR (ScalarFillLab A) W φ c p s s' φ'
+        (gcdT g t cur s) (gcdT g t cur' s') (GcdStepEv g t s φ' cur cur') := by
+  have hW := hI.W_nil
+  subst hW
+  have htm := GcdArgs.target_mem ht
+  obtain ⟨rfl, rfl, hA, hK, z, e, w, -, hmt0, hraw0, hRK, hmtk, -, -, -, hV, hpend, hmarks,
+    hcur'⟩ := hop
+  have hsh := hpre.shape
+  obtain ⟨-, hcnt₁, hhold₁, hy₁, hresv₁, -, hblk₁, -⟩ := hsh.keeps htm
+  obtain ⟨hct, hpt, -⟩ := hK t (List.mem_append_left _ htm) List.not_mem_nil
+  have hnw : ¬ WriterEdge tid [] s s' :=
+    WriterEdge.not_nil_of_writers (by unfold GState.writers; rw [hpend])
+  refine hI.own_core hr hpre rfl (fun _ _ => rfl) nofun nofun rfl hown hnw hpend hmarks
+    hA.kept.2.2 hct hpt (by rw [← hcnt₁, hcur']; rfl) ?_ (by rw [hcur']; exact hresv₁)
+    (by rw [← hhold₁, hcur']; rfl) (fun q' hq => by
+      rw [← hhold₁] at hq
+      obtain ⟨h1, h2, h3, -⟩ := hK q' (gcdHolders_live hq) List.not_mem_nil
+      exact ⟨h1, h2, h3⟩)
+    (fun h' => hI.stL_keep hr hpre rfl (by rw [hcur'] at h'; exact h'))
+    (fun h' => hI.resL_keep hr hpre rfl (by rw [hcur'] at h'; exact h'))
+    (fun h' => hI.one₁ hr hpre (by rw [hcur'] at h'; exact h')) fun blk hb => ?_
+  · have : cur'.y = cur.y := by rw [hcur']; exact hy₁
+    rw [this, hr, gcdDY_step hpre.annot rfl rfl]
+  · have hb₁ : blk ∈ cur₁.rawBlocks := by rw [hcur'] at hb; exact hb
+    by_cases hbe : blk = (z, e)
+    · subst hbe
+      exact ⟨by rw [hmtk]; exact hmt0, by rw [hA.raw_of_V hV]; exact hraw0⟩
+    · exact hRK.retired (hblk₁ ▸ hI.retired) hb₁ (by simpa using hbe)
+
+end OwnArms
+
+section PrivArm
+
+variable {Q : Nat → Prop} {hf : Nat → Nat} {tid : Nat} {g : GcdArgs} {t : Nat}
+  {cur : GcdCursor} {s s' : RunState} {W : List Nat} {Ψ : RetPolicy} {c p : Nat → Nat}
+
+/-- **A private own edge**: `TempLabel.own`, the cursor and the
+accounting kept. -/
+theorem GcdInvCore.arm_priv (hI : GcdInvCore Q hf tid g t W (.idle, cur) s)
+    (ht : g.target = some t) (hpv : GcdPriv A Q tid g W cur c p s s')
+    (hown : OwnE_R A Ψ Q Q tid hf W .idle c p s s' .idle) :
+    GcdInvCore Q hf tid g t (s.g.callW W s'.g) (.idle, cur) s' ∧
+      TempLabel A Ψ Q Q tid hf t PhaseR Unit relOfR (ScalarFillLab A) W .idle c p s s' .idle
+        (gcdT g t cur s) (gcdT g t cur s') (GcdStepEv g t s .idle cur cur) := by
+  have hW := hI.W_nil
+  subst hW
+  have htm := GcdArgs.target_mem ht
+  obtain ⟨hnl, hform, hnw, hpend, hK, hRK, -⟩ := hpv
+  have hseq := hown.idle_seqOwn
+  have hcw := WriterEdge.callW_nil_of_not hnw
+  have hd' := SeqR.own_disc (Or.inl ⟨rfl, rfl, hseq⟩) hI.disc (fun _ h => h) (fun _ h hn => absurd h hn)
+  rw [hcw] at hd' ⊢
+  obtain ⟨hct, -, -, hmt, -⟩ := hK t (List.mem_append_left _ htm) List.not_mem_nil
+  have hdm : s'.g.dels = s.g.dels ∧ s'.g.marks = s.g.marks := by
+    rcases hform with h | ⟨hX, -⟩
+    · exact h.dels_marks
+    · exact ⟨hX.2.2.2.2.1, hX.2.2.2.2.2.2.2.1⟩
+  have hnl' : ∀ r l, cur.rest ≠ .inc r .land :: l := fun r l => (hnl r l).1
+  refine ⟨⟨hd', rfl, hI.scalar, hI.word, by rw [hmt]; exact hI.count,
+    fun b => by rw [hpend]; exact hI.checks b,
+    DecRelInv.idle_of (GState.releasers_congr hpend hdm.1 (by rw [hdm.2])) hI.rel,
+    fun _ _ _ h => (by cases h), fun blk hb => hRK.retired hI.retired hb List.not_mem_nil,
+    hI.resvOnce, hI.stLive, hI.resLive, hI.onePair⟩, ?_⟩
+  rw [GcdStepEv.of_same]
+  have hi0 : (gcdT g t cur s).inc = false := by simp [gcdT, gcdIncOpen_false hnl']
+  rw [show gcdT g t cur s' = gcdT g t cur s by simp only [gcdT, hmt]]
+  exact .own rfl rfl hnw hseq (by rw [hct]; simp only [gcdT]; omega) hi0 fun q hq => by
+    obtain ⟨h1, h2, h3, -⟩ := hK q (gcdHolders_live hq) List.not_mem_nil
+    exact ⟨h1, h2, h3⟩
+
+end PrivArm
+
 end LeanObjectModel
