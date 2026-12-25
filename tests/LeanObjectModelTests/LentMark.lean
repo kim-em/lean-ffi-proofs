@@ -373,14 +373,6 @@ example : ∃ reqs τ o', MarkSegment A [] xQ₀ xQ xhf 0x40 reqs zs τ ∧ Disc
   exact ⟨_, _, _, hS, hd', hV, rfl, hlr, fun h => absurd (InPlaceRun.unshared h zu) (by decide),
     stuck_sticky.2.1⟩
 
-/-- One reset object's corrections: its one entry. -/
-theorem markResetLedger_singleton {H : LeanHeap} {S : List Nat} {held : Nat → Nat}
-    {L : List InFlight} {c : Nat}
-    (h : (H c).any (markMtResets ·.1.rc) = true ∧ resetGap H S held L c ≠ 0) :
-    markResetLedger H S held L [c] = [.reset c (resetGap H S held L c)] := by
-  simp only [markResetLedger, List.filterMap_cons, List.filterMap_nil, h, ne_eq, not_false_eq_true,
-    and_self, ite_true]
-
 /-- **The stuck count's correction, pinned** (`MarkSegment.solo`'s
 ledger, `markResetLedger` at the start): the segment appends exactly one
 entry, the reset of `zX`, whose gap is `0x70000000` less the edges to it
@@ -412,7 +404,6 @@ example : ∃ τ, MarkSegment A [] xQ₀ xQ xhf 0x40 (Classical.choose zrun).req
     induction S with
     | nil => rfl
     | cons b S ih => rw [edgesFrom_cons, key b, ih]
-  have hres : (zs.g.V.heap 0x40).any (markMtResets ·.1.rc) = true := by rw [zs_at]; decide
   have hh : xheld 0x40 = 2 := by decide
   have hL0 : zs.g.L = [] := rfl
   have hH0 : zs.g.held = xheld := rfl
@@ -421,9 +412,7 @@ example : ∃ τ, MarkSegment A [] xQ₀ xQ xhf 0x40 (Classical.choose zrun).req
   rw [hdone, hL0, hH0]
   have hgap : resetGap zs.g.V.heap S xheld [] 0x40 = 0x70000000 - 2 := by
     unfold resetGap; rw [he, hh, ledgerAt_nil]; omega
-  have hcond : (zs.g.V.heap 0x40).any (markMtResets ·.1.rc) = true ∧
-      resetGap zs.g.V.heap S xheld [] 0x40 ≠ 0 := ⟨hres, by rw [hgap]; omega⟩
-  rw [markResetLedger_singleton hcond, hgap, List.nil_append]
+  rw [markResetLedger_single zs_at (by decide) hgap (by omega), List.nil_append]
 
 /-! ### A lent ref, marked, then exchanged
 

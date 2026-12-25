@@ -718,7 +718,8 @@ the call state `s`, the root a scalar or one the call holds, in
 failure's (`MarkMtCall.Track.fail`). The walk's root is no scalar by the
 start step's count word (`OwnStepM.markMtTrack_startP'`), so no premise
 on scalars' addresses is asked.
-At a general run index `P`; `MarkFailSegment.permitted'` is its instance at `P = ⊥`. -/
+At a general write permission `Pw`; `MarkFailSegment.permitted'` is its instance at `Pw = ⊥`
+(the call policy `P` general in both). -/
 theorem MarkFailSegmentP.permitted' {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat}
     {prior : List Nat} {n : Nat} {σ : RunState} {g : GState} {P : CallPolicy} {s : CallState}
     (h : MarkFailSegmentP A Ψ Q₀ Q Pw hf w prior n σ g) (hQ₀ : ∀ a, Q₀ a → Q a)
@@ -756,7 +757,7 @@ theorem MarkFailSegmentP.permitted {Pw : Nat → Prop} {Q₀ Q : Nat → Prop} {
     (hpre : MarkMtPre w s.view) : ICallEnd.Permitted A P s (.markFailed w prior n g.V g.rd) :=
   h.permitted' hQ₀ hM hd hl hA hroot hpre
 
-/-- `MarkFailSegmentP.permitted'` at `P = ⊥`: a failing mark segment is
+/-- `MarkFailSegmentP.permitted'` at the write permission `Pw = ⊥`: a failing mark segment is
 the contract's failed mark with no premise on scalars' addresses. -/
 theorem MarkFailSegment.permitted' {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {prior : List Nat}
     {n : Nat} {σ : RunState} {g : GState} {P : CallPolicy} {s : CallState}

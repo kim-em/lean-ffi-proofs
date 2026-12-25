@@ -336,9 +336,10 @@ theorem OwnStepM.markSolo_iter {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ 
       exact ⟨c, _, rfl⟩
 
 /-- **`OwnStepM.markSolo_iter` with the ledger pinned**: one iteration of
-the call's own marking, run alone, is one of its own steps. From `u₀`, a state of the discipline, laid out, the call
-idle and it or its caller's frame holding a reference to `r`, whose
-`MarkSet` `M` has no object of `Q`: a state that is `u₀` but for the
+the call's own marking, run alone, is one of its own steps. From `u₀`, a
+state of the discipline, laid out, the call idle and it or its caller's
+frame holding a reference to `r`, whose `MarkSet` `M` has no object of
+`Q₀` (an object of `Q \ Q₀` it may mark): a state that is `u₀` but for the
 call's record appended, for its view and bytes, those the record tracks
 (`Marking.Tracks`: `u₀`'s with the counts the walk from `r` has marked so
 far written), and for the ledger, `u₀`'s with the corrections
