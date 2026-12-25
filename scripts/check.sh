@@ -66,11 +66,11 @@ for e in "R$t$p.InValue$t$p.Used" "R$t$p.InType$t$p.Used" "R$t$p.InProp$t$p.Used
   "C$t$p.Holder.mk${t}probe/TrustDepsProbe.lean$t$holder${t}ctor$t$p.Holder" \
   "I$t$p.decP${t}Decidable$t$p.P" "I$t$p.beqHolder${t}BEq$t$p.Holder" \
   "I$t$p.instDecidableEqColor${t}DecidableEq$t$p.Color" "R$t$p.HelpMut$t$p.DecMut" \
-  "R$t$p.posUsed$t$p.Used" "R$t$p.posUsed$t$p.PosC"; do
+  "R$t$p.posUsed$t$p.Used" "R$t$p.posUsed$t$p.PosC" "R$t$p.Scoped.scopedPos$t$p.Used"; do
   grep -qxF "$e" "$dep_tmp/probe.txt" || dep_fail "self-test: the dependency dump lacks the line $e"
 done
 for e in "$p.decP:decidable" "$p.instDecidableEqColor:decidable" "$p.beqHolder:def" "$p.ViaMatch.match_1:matcher" \
-  "$p.InProof:def" "$p.DecMut:decidable" "$p.posUsed:propinst"; do
+  "$p.InProof:def" "$p.DecMut:decidable" "$p.posUsed:propinst" "$p.Scoped.scopedPos:propinst"; do
   grep -qP "^C\t\Q${e%:*}\E\t[^\t]*\t[^\t]*\t${e##*:}\t" "$dep_tmp/probe.txt" ||
     dep_fail "self-test: the dependency dump does not give ${e%:*} the kind ${e##*:}"
 done
@@ -81,7 +81,7 @@ for e in "^R$t$p.InProof$t" "^R$t$p.decP$t$p.Used$" "^R$t$p.DecMut$t$p.HelpMut$"
 done
 rm -rf "$dep_tmp"
 trap - EXIT
-echo "self-test: the dependency dump counts a value's, a type's, a proposition's and a constructor's uses, a Decidable instance's type's, a Prop-valued instance's type's and a mutual block's, marks Decidable instances, Prop-valued instances and matchers, and records instances; not a proof's, a Decidable instance's value's or its mutual sibling's"
+echo "self-test: the dependency dump counts a value's, a type's, a proposition's and a constructor's uses, a Decidable instance's type's, a Prop-valued instance's type's (a scoped one's included) and a mutual block's, marks Decidable instances, Prop-valued instances and matchers, and records instances; not a proof's, a Decidable instance's value's or its mutual sibling's"
 # The axiom check runs when CheckAxioms.lean elaborates. `lake build Checks`
 # prints nothing when the artifact cache already holds that module, so
 # elaborate it directly, every time (its imports still come from the build).

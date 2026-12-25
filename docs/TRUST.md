@@ -410,9 +410,11 @@ OPSPLIT 3's relations restate legacy ones of `LeanObjectModel/RelySteps.lean` ar
   (`f.match_1`, which Lean may reuse for a later definition) is checked
   through what it uses, and each member of a mutual block (but a
   `Decidable` instance) uses the others. A trusted instance of a
-  Prop-valued class is checked through its type. A constant belongs to
-  the declaration that owns it by name (an anonymous instance by its
-  line), so an instance a `deriving` clause generates on a trusted
+  Prop-valued class (a scoped one included) is checked through its type,
+  and a shared worker a `Decidable` instance owns is followed to what it
+  uses when an ordinary definition uses it. A constant belongs to the
+  declaration that owns it by file and name (an anonymous instance, and
+  its `where` helpers, by file and line), so an instance a `deriving` clause generates on a trusted
   declaration's line is not that declaration's. Declarations the scan
   does not see but a trusted row names (`IO.Error.leanBoxed`, and an
   instance named as `deriving instance C for T`) are checked as trusted

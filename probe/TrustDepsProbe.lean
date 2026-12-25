@@ -8,7 +8,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 uses; a proof inside a value, and the theorem it cites, are not; a `Decidable`
 instance's type is walked, not its value; a matcher has its own kind, and
 a mutual block's members use each other (but for a `Decidable` instance);
-a Prop-valued instance's type is walked. -/
+a Prop-valued instance's type is walked, a scoped one's included. -/
 
 namespace TrustDepsProbe
 
@@ -86,5 +86,12 @@ class PosC (n : Nat) : Prop where
 
 /-- An instance of it, whose type uses `Used`. -/
 instance posUsed : PosC Used := ⟨by decide⟩
+
+namespace Scoped
+
+/-- A scoped instance, in the instance table only while `Scoped` is open. -/
+scoped instance scopedPos : PosC (Used + 1) := ⟨by decide⟩
+
+end Scoped
 
 end TrustDepsProbe

@@ -35,7 +35,9 @@ An instance of a Prop-valued class (a theorem to Lean) has the kind
 an earlier definition `f`, so a definition that uses it need not use `f`;
 the check follows what the matcher uses instead.
 
-For every instance, a line `I name class type`: its class and the head of
+Every namespace's scoped declarations are activated first, so that a
+`scoped instance` is recognized as an instance. For every instance, a line
+`I name class type`: its class and the head of
 its class's first explicit argument (`-` if that is not a constant), which
 name a derived instance (`deriving instance C for T`) the source does not.
 
@@ -128,6 +130,10 @@ def instanceHead (t : Expr) : MetaM (Name × Name) :=
   catch _ => pure (.anonymous, .anonymous)
 
 def run (also : List String) : MetaM Unit := do
+  -- a `scoped instance` is in the instance table only while its namespace
+  -- is open: open them all, so that every instance is recognized
+  for ns in (← getEnv).getNamespaces.toList do
+    activateScoped ns
   let env ← getEnv
   let fileOf (n : Name) : Option String := do
     let idx ← env.getModuleIdxFor? n
