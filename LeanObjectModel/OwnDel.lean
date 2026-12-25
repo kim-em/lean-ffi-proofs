@@ -31,7 +31,11 @@ one labelled step at a time:
 Proved here: the embedding into `DelStep`; that the current read policy
 agrees with the current count (`DelObsAgree.of_current`); that every modelled
 step of the other threads is an edit to the deletion list
-(`OtherStepT.delsEdit`; which run it is at is `EnvE_RD`'s).
+(`OtherStepT.delsEdit`; which run it is at is `EnvE_RD`'s); and that an
+own-only run of the call's deletion frees exactly the deletion `F` the
+atomic landing's contract names, leaving the heap `Deletion` states
+(`OwnDelRunOnly.deletion`, through the run's invariant against the loop,
+`DelRunInv`).
 -/
 
 @[expose] public section
@@ -575,6 +579,723 @@ structure DelSameResult (sA sB : RunState) : Prop where
   mineTok : sA.mineTok = sB.mineTok
   hfTok : sA.hfTok = sB.hfTok
   L : sB.g.L.Perm sA.g.L
+
+/-! ## The call's run against the deletion loop (not trusted) -/
+
+/-- The counts the deletion loop starts from (not trusted): `Deletion.lifo`'s. -/
+def delCnt₀ (H : LeanHeap) : Nat → Int := fun c => ((H c).map (·.1.rc)).getD 0
+
+/-- The deletion loop resumed in the middle of object `a`, at slot `k` (not
+trusted): `delLoop`'s body with the slots before `k` already dropped. -/
+def delLoopAt (H : LeanHeap) (fuel : Nat) (cnt : Nat → Int) (a k : Nat) (todo : List Nat) :
+    Option (List Nat) :=
+  (H a).bind fun ob =>
+    match decChildren cnt todo ((delRefs ob.2).drop k) with
+    | (_, []) => some [a]
+    | (cnt', o' :: rest) => (delLoop H fuel cnt' o' rest).map (a :: ·)
+
+/-- What the deletion loop has still to free from a run's position (not
+trusted): the active object from its cursor, else the popped top, else
+nothing. -/
+def delCont (H : LeanHeap) (fuel : Nat) (cnt : Nat → Int) :
+    Option (Nat × Nat) → List Nat → Option (List Nat)
+  | some (a, k), todo => delLoopAt H fuel cnt a k todo
+  | none, t :: rest => delLoop H fuel cnt t rest
+  | none, [] => some []
+
+/-- A loop step is its resumption at slot `0`. -/
+theorem delLoop_succ (H : LeanHeap) (fuel : Nat) (cnt : Nat → Int) (o : Nat) (todo : List Nat) :
+    delLoop H (fuel + 1) cnt o todo = delLoopAt H fuel cnt o 0 todo := by
+  simp only [delLoop, delLoopAt, List.drop_zero]
+  cases H o <;> rfl
+
+/-- **The drops a run has made to `c`** (not trusted), on the heap `H₀` it
+started from: one per reference from an object it freed (`Fd`), one per
+slot of the active object before the cursor, and the root's own. -/
+def DelRun.dropped (H₀ : LeanHeap) (a : Nat) (Fd : List Nat) (r : DelRun) (c : Nat) : Nat :=
+  edgesFrom H₀ Fd c +
+    (match r.active with
+     | some (b, k) => ((H₀ b).map fun o => ((delRefs o.2).take k).count c).getD 0
+     | none => 0) +
+    if c = a then 1 else 0
+
+/-- **The call's deletion run against the loop** (not trusted), the run `r`
+at index `0` of `g`'s deletion list, from the heap `H₀` the start saw, its
+root `a`, having freed `Fd` in order:
+- `body`, `noNew`, `freedIff`: every object keeps `H₀`'s header but its
+  count and its body, none
+  appears, and the freed ones are exactly `Fd`;
+- `queuedLive`: a queued object (`DelRun.nodes`) is not yet freed, and is
+  on `D`;
+- `exhausted`, `survivor`: a freed or queued object's drops so far exhaust
+  its `H₀` count; any other object's count is what its drops so far leave;
+- `order`: `Deletion.order` for `Fd`, and the active object's exhausting
+  drops came from `Fd` and the root;
+- `relOpen`: an open child release is at the cursor's child, whose count
+  passed the test (so the add is the loop's `decRef`);
+- `sim`: some loop counts, agreeing with the heap's on every object still
+  there, from which `delCont` continues the loop: the loop from the root is
+  `Fd` followed by what `delCont` frees.
+That the freed and queued objects are distinct is `DelRunInv.nodup`, from a
+loop whose result is (`DelLoopNodup`). -/
+structure DelRunInv (H₀ : LeanHeap) (a : Nat) (g : GState) (Fd : List Nat) (r : DelRun) :
+    Prop where
+  run : g.dels[0]? = some r
+  body : ∀ c o, g.V.heap c = some o → ∃ o₀, H₀ c = some o₀ ∧ o = ({ o₀.1 with rc := o.1.rc }, o₀.2)
+  noNew : ∀ c, H₀ c = none → g.V.heap c = none
+  freedIff : ∀ c, c ∈ Fd ↔ ((H₀ c).isSome ∧ g.V.heap c = none)
+  queuedLive : ∀ c ∈ r.nodes, (g.V.heap c).isSome ∧ c ∈ g.D
+  exhausted : ∀ c o₀, H₀ c = some o₀ → (c ∈ Fd ∨ c ∈ r.nodes) →
+    decN o₀.1.rc (r.dropped H₀ a Fd c) = none
+  survivor : ∀ c o₀ o, H₀ c = some o₀ → g.V.heap c = some o → c ∉ r.nodes →
+    decN o₀.1.rc (r.dropped H₀ a Fd c) = some o.1.rc
+  order : ∀ i (h : i < Fd.length), ∃ o, H₀ Fd[i] = some o ∧
+    decN o.1.rc (edgesFrom H₀ (Fd.take i) Fd[i] + if Fd[i] = a then 1 else 0) = none
+  activeOrder : ∀ b k o, r.active = some (b, k) → H₀ b = some o →
+    decN o.1.rc (edgesFrom H₀ Fd b + if b = a then 1 else 0) = none
+  relOpen : ∀ t w, r.rel = some (t, w) → ∃ b k ob ow, r.active = some (b, k) ∧
+    g.V.heap b = some ob ∧ (delRefs ob.2)[k]? = some w ∧ g.V.heap w = some ow ∧
+    Layout.rcStickyDrop < ow.1.rc ∧ ow.1.rc < 0
+  sim : ∃ m cnt, (∀ c o, g.V.heap c = some o → cnt c = o.1.rc) ∧
+    ∀ fuel, delLoop H₀ (fuel + m) (delCnt₀ H₀) a [] =
+      (delCont H₀ fuel cnt r.active r.todo).map (Fd ++ ·)
+
+/-- **The loop from the root frees distinct objects** (not trusted): what
+`Deletion` states of its `F`. -/
+def DelLoopNodup (H₀ : LeanHeap) (a : Nat) : Prop :=
+  ∃ N F, delLoop H₀ N (delCnt₀ H₀) a [] = some F ∧ F.Nodup
+
+theorem Deletion.loopNodup {H H' : LeanHeap} {a : Nat} {F : List Nat} (hD : Deletion H a F H') :
+    DelLoopNodup H a := by
+  obtain ⟨N, hN⟩ := hD.lifo
+  exact ⟨N, F, hN, hD.nodup⟩
+
+/-- More fuel, the same result. -/
+theorem delLoop_mono {H : LeanHeap} : ∀ {n : Nat} {cnt : Nat → Int} {o : Nat} {todo R : List Nat}
+    (m : Nat), delLoop H n cnt o todo = some R → delLoop H (n + m) cnt o todo = some R
+  | 0, _, _, _, _, _, h => by simp [delLoop] at h
+  | n + 1, cnt, o, todo, R, m, h => by
+    rw [Nat.add_right_comm]
+    simp only [delLoop] at h ⊢
+    cases ho : H o with
+    | none => simp [ho] at h
+    | some ob =>
+      simp only [ho, bind, Option.bind] at h ⊢
+      generalize decChildren cnt todo (delRefs ob.2) = d at h ⊢
+      obtain ⟨k, l⟩ := d
+      cases l with
+      | nil => exact h
+      | cons o' rest =>
+        simp only at h ⊢
+        obtain ⟨R', hR', rfl⟩ := Option.map_eq_some_iff.mp h
+        rw [delLoop_mono m hR']; rfl
+
+/-- The objects the loop starts from and has queued are among those it
+frees, as often. -/
+theorem decChildren_todo (cnt : Nat → Int) : ∀ (cs todo : List Nat),
+    ∃ P, (decChildren cnt todo cs).2 = P ++ todo
+  | [], todo => ⟨[], rfl⟩
+  | c :: cs, todo => by
+    simp only [decChildren]
+    split
+    · exact decChildren_todo _ cs todo
+    · obtain ⟨P, hP⟩ := decChildren_todo cnt cs (c :: todo)
+      exact ⟨P ++ [c], by rw [hP]; simp⟩
+
+theorem delLoop_count {H : LeanHeap} : ∀ {n : Nat} {cnt : Nat → Int} {o : Nat} {todo R : List Nat},
+    delLoop H n cnt o todo = some R → ∀ x, (o :: todo).count x ≤ R.count x
+  | 0, _, _, _, _, h => by simp [delLoop] at h
+  | n + 1, cnt, o, todo, R, h => by
+    intro x
+    simp only [delLoop] at h
+    cases ho : H o with
+    | none => simp [ho] at h
+    | some ob =>
+      simp only [ho, bind, Option.bind] at h
+      obtain ⟨P, hP⟩ := decChildren_todo cnt (delRefs ob.2) todo
+      generalize decChildren cnt todo (delRefs ob.2) = d at h hP
+      obtain ⟨k, l⟩ := d
+      simp only at hP
+      cases l with
+      | nil =>
+        cases h
+        have : todo = [] := (List.append_eq_nil_iff.mp hP.symm).2
+        subst this; exact Nat.le_refl _
+      | cons o' rest =>
+        simp only at h
+        obtain ⟨R', hR', rfl⟩ := Option.map_eq_some_iff.mp h
+        have ih := delLoop_count hR' x
+        rw [hP] at ih
+        simp only [List.count_cons, List.count_append] at ih ⊢
+        omega
+
+theorem delCont_count {H : LeanHeap} {fuel : Nat} {cnt : Nat → Int} {act : Option (Nat × Nat)}
+    {todo R : List Nat} (h : delCont H fuel cnt act todo = some R) (x : Nat) :
+    ((act.map (·.1)).toList ++ todo).count x ≤ R.count x := by
+  match act, todo, h with
+  | none, [], h => simp
+  | none, t :: rest, h => simpa using delLoop_count h x
+  | some (b, k), todo, h =>
+    simp only [delCont, delLoopAt] at h
+    cases hb : H b with
+    | none => simp [hb] at h
+    | some ob =>
+      simp only [hb, Option.bind] at h
+      obtain ⟨P, hP⟩ := decChildren_todo cnt ((delRefs ob.2).drop k) todo
+      generalize decChildren cnt todo ((delRefs ob.2).drop k) = d at h hP
+      obtain ⟨k', l⟩ := d
+      simp only at hP
+      cases l with
+      | nil =>
+        cases h
+        have : todo = [] := (List.append_eq_nil_iff.mp hP.symm).2
+        subst this; simp
+      | cons o' rest =>
+        simp only at h
+        obtain ⟨R', hR', rfl⟩ := Option.map_eq_some_iff.mp h
+        have ih := delLoop_count hR' x
+        rw [hP] at ih
+        simp only [Option.map_some, Option.toList_some, List.singleton_append, List.count_cons,
+          List.count_append] at ih ⊢
+        omega
+
+/-- **The freed and queued objects are distinct** (not trusted), from a loop
+whose result is. -/
+theorem DelRunInv.nodup {H₀ : LeanHeap} {a : Nat} {g : GState} {Fd : List Nat} {r : DelRun}
+    (hI : DelRunInv H₀ a g Fd r) (hL : DelLoopNodup H₀ a) : (Fd ++ r.nodes).Nodup := by
+  obtain ⟨N, F, hN, hF⟩ := hL
+  obtain ⟨m, cnt, -, hsim⟩ := hI.sim
+  have h1 := delLoop_mono m hN
+  rw [hsim N] at h1
+  obtain ⟨R, hR, hFR⟩ := Option.map_eq_some_iff.mp h1
+  subst hFR
+  rw [List.nodup_iff_count] at hF ⊢
+  intro x
+  have := hF x
+  have := delCont_count hR x
+  simp only [DelRun.nodes, List.count_append] at *
+  omega
+
+/-! ### The run's invariant across its steps -/
+
+/-- The loop's drop of the child at slot `k`. -/
+theorem delLoopAt_slot {H : LeanHeap} {fuel : Nat} {cnt : Nat → Int} {b k : Nat} {todo : List Nat}
+    {ob : Obj} {w : Nat} (hb : H b = some ob) (hw : (delRefs ob.2)[k]? = some w) :
+    delLoopAt H fuel cnt b k todo =
+      match decRef (cnt w) with
+      | some v => delLoopAt H fuel (fun x => if x = w then v else cnt x) b (k + 1) todo
+      | none => delLoopAt H fuel cnt b (k + 1) (w :: todo) := by
+  obtain ⟨hk, e⟩ := List.getElem?_eq_some_iff.mp hw
+  have hd : (delRefs ob.2).drop k = w :: (delRefs ob.2).drop (k + 1) := by
+    rw [List.drop_eq_getElem_cons hk, e]
+  simp only [delLoopAt, hb, Option.bind_some, hd, decChildren]
+  cases decRef (cnt w) <;> rfl
+
+/-- The loop's step past an object's last slot. -/
+theorem delLoopAt_end {H : LeanHeap} {fuel : Nat} {cnt : Nat → Int} {b k : Nat} {todo : List Nat}
+    {ob : Obj} (hb : H b = some ob) (hk : k = (delRefs ob.2).length) :
+    delLoopAt H fuel cnt b k todo = (delCont H fuel cnt none todo).map (b :: ·) := by
+  subst hk
+  simp only [delLoopAt, hb, Option.bind_some, List.drop_length, decChildren]
+  cases todo with
+  | nil => rfl
+  | cons t rest => rfl
+
+/-- **A slot's drop keeps the run's invariant**: the child's count moves to
+`v` as the loop's `decRef` does, or the child is pushed. -/
+theorem DelRunInv.slot {H₀ : LeanHeap} {a : Nat} {g g' : GState} {Fd : List Nat} {r : DelRun}
+    {b k w : Nat} {ob ow : Obj} {todo' : List Nat}
+    (hI : DelRunInv H₀ a g Fd r) (ha : r.active = some (b, k)) (hb : g.V.heap b = some ob)
+    (hw : (delRefs ob.2)[k]? = some w) (hwo : g.V.heap w = some ow)
+    (hdl : g'.dels[0]? = some ⟨some (b, k + 1), todo', none⟩)
+    (hstep : (∃ v, decRef ow.1.rc = some v ∧ g'.V.heap = g.V.heap.setRc w v ∧ todo' = r.todo ∧
+        g'.D = g.D) ∨
+      (decRef ow.1.rc = none ∧ g'.V.heap = g.V.heap ∧ todo' = w :: r.todo ∧ g'.D = w :: g.D)) :
+    DelRunInv H₀ a g' Fd ⟨some (b, k + 1), todo', none⟩ := by
+  obtain ⟨ob₀, hb₀, eb'⟩ := hI.body b ob hb
+  have eb : ob.2 = ob₀.2 := by rw [eb']
+  obtain ⟨ow₀, hw₀, ew⟩ := hI.body w ow hwo
+  have hw₀' : (delRefs ob₀.2)[k]? = some w := eb ▸ hw
+  -- the heap after, entrywise
+  have hsome : ∀ c, (g'.V.heap c).isSome = (g.V.heap c).isSome := by
+    intro c
+    rcases hstep with ⟨v, -, hH, -, -⟩ | ⟨-, hH, -, -⟩
+    · rw [hH, LeanHeap.setRc_apply]; split
+      · next e => subst e; simp
+      · rfl
+    · rw [hH]
+  have hne : ∀ c, c ≠ w → g'.V.heap c = g.V.heap c := by
+    intro c hc
+    rcases hstep with ⟨v, -, hH, -, -⟩ | ⟨-, hH, -, -⟩
+    · rw [hH, LeanHeap.setRc_apply, ite_eq_right hc]
+    · rw [hH]
+  have hbody : ∀ c o', g'.V.heap c = some o' →
+      ∃ o₀, H₀ c = some o₀ ∧ o' = ({ o₀.1 with rc := o'.1.rc }, o₀.2) := by
+    intro c o' hc
+    by_cases e : c = w
+    · subst e
+      rcases hstep with ⟨v, -, hH, -, -⟩ | ⟨-, hH, -, -⟩
+      · rw [hH, LeanHeap.setRc_apply, ite_eq_left rfl, hwo] at hc
+        cases hc
+        refine ⟨ow₀, hw₀, ?_⟩
+        rw [ew]
+      · rw [hH] at hc; exact hI.body c o' hc
+    · rw [hne c e] at hc; exact hI.body c o' hc
+  -- the drops after
+  have hdrop : ∀ c, DelRun.dropped H₀ a Fd ⟨some (b, k + 1), todo', none⟩ c =
+      r.dropped H₀ a Fd c + if w = c then 1 else 0 := by
+    intro c
+    simp only [DelRun.dropped, ha, hb₀, Option.map_some, Option.getD_some, count_take_succ hw₀' c]
+    omega
+  obtain ⟨m, cnt, hcnt, hsim⟩ := hI.sim
+  have hcw : cnt w = ow.1.rc := hcnt w ow hwo
+  have hnodes : ∀ c, c ∈ (⟨some (b, k + 1), todo', none⟩ : DelRun).nodes →
+      c ∈ r.nodes ∨ (c = w ∧ decRef ow.1.rc = none) := by
+    intro c hc
+    simp only [DelRun.nodes, Option.map_some, Option.toList_some, List.singleton_append,
+      List.mem_cons] at hc
+    have hrn : r.nodes = b :: r.todo := by simp [DelRun.nodes, ha]
+    rw [hrn]
+    rcases hstep with ⟨v, -, -, ht, -⟩ | ⟨hd, -, ht, -⟩
+    · subst ht; exact .inl (List.mem_cons.mpr hc)
+    · subst ht
+      rcases hc with rfl | hc
+      · exact .inl List.mem_cons_self
+      rcases List.mem_cons.mp hc with rfl | hc
+      · exact .inr ⟨rfl, hd⟩
+      · exact .inl (List.mem_cons_of_mem _ hc)
+  refine ⟨hdl, fun c o' hc => ?_, fun c hc => ?_, fun c => ?_, fun c hc => ?_, ?_, ?_, hI.order,
+    ?_, ?_, ?_⟩
+  · exact hbody c o' hc
+  · have := hI.noNew c hc
+    have h2 := hsome c
+    rw [this] at h2
+    cases h : g'.V.heap c with
+    | none => rfl
+    | some _ => rw [h] at h2; cases h2
+  · rw [hI.freedIff c]
+    have := hsome c
+    constructor
+    · rintro ⟨h1, h2⟩; refine ⟨h1, ?_⟩
+      cases h : g'.V.heap c with
+      | none => rfl
+      | some _ => rw [h, h2] at this; cases this
+    · rintro ⟨h1, h2⟩; refine ⟨h1, ?_⟩
+      cases h : g.V.heap c with
+      | none => rfl
+      | some _ => rw [h, h2] at this; cases this
+  · have hD : ∀ x ∈ g.D, x ∈ g'.D := by
+      rcases hstep with ⟨v, -, -, -, hD⟩ | ⟨-, -, -, hD⟩
+      · rw [hD]; exact fun x hx => hx
+      · rw [hD]; exact fun x hx => List.mem_cons_of_mem _ hx
+    rcases hnodes c hc with hc | ⟨rfl, hd⟩
+    · obtain ⟨h1, h2⟩ := hI.queuedLive c hc
+      exact ⟨(hsome c).trans h1, hD c h2⟩
+    · refine ⟨by rw [hsome]; simp [hwo], ?_⟩
+      rcases hstep with ⟨v, hv, -⟩ | ⟨-, -, -, hD⟩
+      · rw [hv] at hd; cases hd
+      · rw [hD]; exact List.mem_cons_self
+  · intro c o₀ hc₀ hc
+    rw [hdrop c]
+    by_cases e : w = c
+    · subst e
+      rw [ite_eq_left rfl, decN_add]
+      by_cases hold : w ∈ Fd ∨ w ∈ r.nodes
+      · rw [hI.exhausted w o₀ hc₀ hold]; rfl
+      · rw [hw₀] at hc₀; cases hc₀
+        have hnot : w ∉ r.nodes := fun h => hold (.inr h)
+        rw [hI.survivor w ow₀ ow hw₀ hwo hnot]
+        rcases hc with hc | hc
+        · exact absurd (.inl hc) hold
+        · rcases hnodes w hc with h | ⟨-, hd⟩
+          · exact absurd (.inr h) hold
+          · simp [decN, hd]
+    · rw [ite_eq_right e, Nat.add_zero, hI.exhausted c o₀ hc₀ ?_]
+      rcases hc with hc | hc
+      · exact .inl hc
+      · rcases hnodes c hc with h | ⟨h, -⟩
+        · exact .inr h
+        · exact absurd h.symm e
+  · intro c o₀ o' hc₀ hc hcn
+    rw [hdrop c]
+    by_cases e : w = c
+    · subst e
+      rw [ite_eq_left rfl, decN_add]
+      rw [hw₀] at hc₀; cases hc₀
+      have hnot : w ∉ r.nodes := by
+        intro h
+        apply hcn
+        rcases hstep with ⟨v, -, -, ht, -⟩ | ⟨-, -, ht, -⟩
+        · subst ht; simpa [DelRun.nodes, ha] using h
+        · subst ht; simp [DelRun.nodes]
+      rw [hI.survivor w ow₀ ow hw₀ hwo hnot]
+      rcases hstep with ⟨v, hv, hH, -, -⟩ | ⟨-, -, ht, -⟩
+      · rw [hH, LeanHeap.setRc_apply, ite_eq_left rfl, hwo] at hc
+        cases hc
+        simp [decN, hv]
+      · subst ht; exact absurd (by simp [DelRun.nodes]) hcn
+    · rw [ite_eq_right e, Nat.add_zero]
+      rw [hne c (Ne.symm e)] at hc
+      refine hI.survivor c o₀ o' hc₀ hc fun h => hcn ?_
+      have hrn : r.nodes = b :: r.todo := by simp [DelRun.nodes, ha]
+      rw [hrn] at h
+      rcases hstep with ⟨v, -, -, ht, -⟩ | ⟨-, -, ht, -⟩
+      · subst ht; simpa [DelRun.nodes] using h
+      · subst ht
+        simp only [DelRun.nodes, Option.map_some, Option.toList_some, List.singleton_append,
+          List.mem_cons] at h ⊢
+        rcases h with h | h
+        · exact .inl h
+        · exact .inr (.inr h)
+  · intro b' k' o hab hb'
+    simp only [Option.some.injEq, Prod.mk.injEq] at hab
+    obtain ⟨rfl, -⟩ := hab
+    exact hI.activeOrder b k o ha hb'
+  · intro t w' h; cases h
+  · rcases hstep with ⟨v, hv, hH, ht, -⟩ | ⟨hd, hH, ht, -⟩
+    · subst ht
+      refine ⟨m, fun x => if x = w then v else cnt x, fun c o hc => ?_, fun fuel => ?_⟩
+      · by_cases e : c = w
+        · subst e
+          rw [hH, LeanHeap.setRc_apply, ite_eq_left rfl, hwo] at hc
+          cases hc; simp
+        · show (if c = w then v else cnt c) = _
+          rw [ite_eq_right e]; rw [hne c e] at hc; exact hcnt c o hc
+      · rw [hsim fuel]
+        rw [ha]; simp only [delCont]
+        rw [delLoopAt_slot hb₀ hw₀', hcw, hv]
+    · subst ht
+      refine ⟨m, cnt, fun c o hc => hcnt c o (by rw [← hH]; exact hc), fun fuel => ?_⟩
+      rw [hsim fuel]
+      rw [ha]; simp only [delCont]
+      rw [delLoopAt_slot hb₀ hw₀', hcw, hd]
+
+/-- **The free of the active object keeps the run's invariant**, the object
+appended to the freed ones. -/
+theorem DelRunInv.free {H₀ : LeanHeap} {a : Nat} {g g' : GState} {Fd : List Nat} {r : DelRun}
+    {b k : Nat} {ob : Obj}
+    (hI : DelRunInv H₀ a g Fd r) (hL : DelLoopNodup H₀ a) (ha : r.active = some (b, k))
+    (hb : g.V.heap b = some ob) (hk : k = (delRefs ob.2).length)
+    (hdl : g'.dels[0]? = some ⟨none, r.todo, none⟩) (hH : g'.V.heap = g.V.heap.erase b)
+    (hD : g'.D = g.D.erase b) :
+    DelRunInv H₀ a g' (Fd ++ [b]) ⟨none, r.todo, none⟩ := by
+  obtain ⟨ob₀, hb₀, eb'⟩ := hI.body b ob hb
+  have eb : ob.2 = ob₀.2 := by rw [eb']
+  have hnd := hI.nodup hL
+  have hrn : r.nodes = b :: r.todo := by simp [DelRun.nodes, ha]
+  rw [hrn, List.nodup_append] at hnd
+  obtain ⟨hFd, hbt, hdis⟩ := hnd
+  have hbT : b ∉ r.todo := (List.nodup_cons.mp hbt).1
+  have hbF : b ∉ Fd := fun h => hdis b h b List.mem_cons_self rfl
+  have hne : ∀ c, c ≠ b → g'.V.heap c = g.V.heap c := fun c hc => by
+    rw [hH, LeanHeap.erase_apply, ite_eq_right hc]
+  have hbn : g'.V.heap b = none := by rw [hH, LeanHeap.erase_apply, ite_eq_left rfl]
+  have hdrop : ∀ c, DelRun.dropped H₀ a (Fd ++ [b]) ⟨none, r.todo, none⟩ c = r.dropped H₀ a Fd c := by
+    intro c
+    simp only [DelRun.dropped, ha, hb₀, Option.map_some, Option.getD_some, edgesFrom_append]
+    rw [hk, eb, List.take_length, delRefs_count]
+    simp [edgesFrom, hb₀]
+  have hsub : ∀ c o', g'.V.heap c = some o' → c ≠ b ∧ g.V.heap c = some o' := by
+    intro c o' hc
+    by_cases e : c = b
+    · subst e; rw [hbn] at hc; cases hc
+    · rw [hne c e] at hc; exact ⟨e, hc⟩
+  obtain ⟨m, cnt, hcnt, hsim⟩ := hI.sim
+  refine ⟨hdl, fun c o' hc => hI.body c o' (hsub c o' hc).2, fun c hc => ?_, fun c => ?_,
+    fun c hc => ?_, fun c o₀ hc₀ hc => ?_, fun c o₀ o' hc₀ hc hcn => ?_, fun i hi => ?_,
+    fun _ _ _ h => (by cases h), fun _ _ h => (by cases h), ⟨m, cnt, fun c o hc => ?_, fun fuel => ?_⟩⟩
+  · by_cases e : c = b
+    · subst e; exact hbn
+    · rw [hne c e]; exact hI.noNew c hc
+  · rw [List.mem_append, List.mem_singleton, hI.freedIff c]
+    by_cases e : c = b
+    · subst e; simp [hb₀, hbn]
+    · rw [hne c e]; simp [e]
+  · have hcb : c ≠ b := fun e => hbT (e ▸ hc)
+    obtain ⟨h1, h2⟩ := hI.queuedLive c (by rw [hrn]; exact List.mem_cons_of_mem _ hc)
+    refine ⟨by rw [hne c hcb]; exact h1, ?_⟩
+    rw [hD]; exact (List.mem_erase_of_ne hcb).mpr h2
+  · rw [hdrop c]
+    apply hI.exhausted c o₀ hc₀
+    rw [hrn]
+    simp only [DelRun.nodes, Option.map_none, Option.toList_none, List.nil_append,
+      List.mem_append, List.mem_singleton] at hc
+    rcases hc with (hc | rfl) | hc
+    · exact .inl hc
+    · exact .inr List.mem_cons_self
+    · exact .inr (List.mem_cons_of_mem _ hc)
+  · rw [hdrop c]
+    obtain ⟨hcb, hc'⟩ := hsub c o' hc
+    refine hI.survivor c o₀ o' hc₀ hc' fun h => ?_
+    rw [hrn] at h
+    rcases List.mem_cons.mp h with h | h
+    · exact hcb h
+    · exact hcn (by simpa [DelRun.nodes] using h)
+  · rw [List.length_append, List.length_singleton] at hi
+    by_cases e : i < Fd.length
+    · obtain ⟨o, ho, hd⟩ := hI.order i e
+      refine ⟨o, ?_, ?_⟩
+      · rw [List.getElem_append_left e]; exact ho
+      · rw [List.getElem_append_left e, List.take_append_of_le_length (Nat.le_of_lt e)]; exact hd
+    · have hi' : i = Fd.length := by omega
+      subst hi'
+      refine ⟨ob₀, ?_, ?_⟩
+      · rw [List.getElem_append_right (Nat.le_refl _)]; simpa using hb₀
+      · rw [List.getElem_append_right (Nat.le_refl _), List.take_left']
+        · simpa using hI.activeOrder b k ob₀ ha hb₀
+        · rfl
+  · exact hcnt c o (hsub c o hc).2
+  · rw [hsim fuel, ha]
+    simp only [delCont]
+    rw [delLoopAt_end hb₀ (by rw [hk, eb]), Option.map_map]
+    congr 1
+    funext x
+    simp
+
+/-- **A pop keeps the run's invariant**: the popped object becomes the
+active one, at slot `0`, one more unit of the loop's fuel spent. -/
+theorem DelRunInv.pop {H₀ : LeanHeap} {a : Nat} {g g' : GState} {Fd : List Nat} {r : DelRun}
+    {t : Nat} {rest : List Nat}
+    (hI : DelRunInv H₀ a g Fd r) (ha : r.active = none) (ht : r.todo = t :: rest)
+    (hdl : g'.dels[0]? = some ⟨some (t, 0), rest, none⟩) (hV : g'.V = g.V) (hD : g'.D = g.D) :
+    DelRunInv H₀ a g' Fd ⟨some (t, 0), rest, none⟩ := by
+  have hrn : r.nodes = t :: rest := by simp [DelRun.nodes, ha, ht]
+  have hn' : (⟨some (t, 0), rest, none⟩ : DelRun).nodes = t :: rest := by simp [DelRun.nodes]
+  have hdrop : ∀ c, DelRun.dropped H₀ a Fd ⟨some (t, 0), rest, none⟩ c = r.dropped H₀ a Fd c := by
+    intro c
+    simp only [DelRun.dropped, ha]
+    cases H₀ t <;> simp
+  obtain ⟨m, cnt, hcnt, hsim⟩ := hI.sim
+  refine ⟨hdl, fun c o hc => hI.body c o (by rw [← hV]; exact hc),
+    fun c hc => by rw [hV]; exact hI.noNew c hc, fun c => by rw [hV]; exact hI.freedIff c,
+    fun c hc => ?_, fun c o₀ hc₀ hc => ?_, fun c o₀ o hc₀ hc hcn => ?_, hI.order,
+    fun b k o hab hb => ?_, fun _ _ h => (by cases h), ⟨m + 1, cnt, fun c o hc => ?_, fun fuel => ?_⟩⟩
+  · rw [hn'] at hc
+    rw [hV, hD]; exact hI.queuedLive c (by rw [hrn]; exact hc)
+  · rw [hdrop c]; rw [hn'] at hc; exact hI.exhausted c o₀ hc₀ (by rw [hrn]; exact hc)
+  · rw [hdrop c]; rw [hn'] at hcn; rw [hV] at hc
+    exact hI.survivor c o₀ o hc₀ hc (by rw [hrn]; exact hcn)
+  · simp only [Option.some.injEq, Prod.mk.injEq] at hab
+    obtain ⟨rfl, -⟩ := hab
+    have := hI.exhausted t o hb (.inr (by rw [hrn]; exact List.mem_cons_self))
+    simpa [DelRun.dropped, ha] using this
+  · exact hcnt c o (by rw [← hV]; exact hc)
+  · rw [← Nat.add_assoc, Nat.add_right_comm, hsim (fuel + 1), ha, ht]
+    simp only [delCont]
+    rw [delLoop_succ]
+
+/-- **A child test keeps the run's invariant**: the release it opens is at
+the cursor's child, whose count passed. -/
+theorem DelRunInv.check {H₀ : LeanHeap} {a : Nat} {g g' : GState} {Fd : List Nat} {r : DelRun}
+    {b k w t : Nat} {ob ow : Obj}
+    (hI : DelRunInv H₀ a g Fd r) (ha : r.active = some (b, k)) (hb : g.V.heap b = some ob)
+    (hw : (delRefs ob.2)[k]? = some w) (hwo : g.V.heap w = some ow)
+    (hlo : Layout.rcStickyDrop < ow.1.rc) (hhi : ow.1.rc < 0)
+    (hdl : g'.dels[0]? = some ⟨r.active, r.todo, some (t, w)⟩) (hV : g'.V = g.V) (hD : g'.D = g.D) :
+    DelRunInv H₀ a g' Fd ⟨r.active, r.todo, some (t, w)⟩ := by
+  obtain ⟨m, cnt, hcnt, hsim⟩ := hI.sim
+  refine ⟨hdl, fun c o hc => hI.body c o (by rw [← hV]; exact hc),
+    fun c hc => by rw [hV]; exact hI.noNew c hc, fun c => by rw [hV]; exact hI.freedIff c,
+    fun c hc => by rw [hV, hD]; exact hI.queuedLive c hc, hI.exhausted,
+    fun c o₀ o hc₀ hc hcn => hI.survivor c o₀ o hc₀ (by rw [← hV]; exact hc) hcn, hI.order,
+    hI.activeOrder, fun t' w' h => ?_, ⟨m, cnt, fun c o hc => hcnt c o (by rw [← hV]; exact hc), hsim⟩⟩
+  simp only [Option.some.injEq, Prod.mk.injEq] at h
+  obtain ⟨-, rfl⟩ := h
+  exact ⟨b, k, ob, ow, ha, by rw [hV]; exact hb, hw, by rw [hV]; exact hwo, hlo, hhi⟩
+
+/-- The count a test read through `DelChildObs` is the current one. -/
+theorem DelChildObs.eq {s : GState} {r : DelReader} {rc : Int} {ow : Obj}
+    (h : DelChildObs s r rc) (hw : s.V.heap r.w = some ow) : ow.1.rc = rc := by
+  obtain ⟨ow', hw', e⟩ := h
+  rw [hw] at hw'; cases hw'; exact e
+
+/-- **A loop step keeps the run's invariant** (not trusted), at cursor `0`:
+the run after it, and its freed objects, the free's object appended. -/
+theorem OwnDelLoop.runInv {tid a : Nat} {act : DelAct} {H₀ : LeanHeap} {Fd : List Nat}
+    {r : DelRun} {s s₁ : RunState}
+    (h : OwnDelLoop A tid 0 act s s₁) (hI : DelRunInv H₀ a s.g Fd r) (hL : DelLoopNodup H₀ a) :
+    ∃ Fd₁ r₁, DelRunInv H₀ a s₁.g Fd₁ r₁ ∧
+      (Fd₁ = Fd ∨ ∃ b k, act = .free 0 tid b ∧ r.active = some (b, k) ∧ Fd₁ = Fd ++ [b]) := by
+  obtain ⟨hat, hby, hloop, hstep, -⟩ := h
+  generalize (fun _ : Nat => (0 : Nat)) = c₀ at hstep
+  have hlen : 0 < s.g.dels.length := (List.getElem?_eq_some_iff.mp hI.run).1
+  have hset : ∀ x : DelRun, s₁.g.dels = s.g.dels.set 0 x → s₁.g.dels[0]? = some x := by
+    intro x e; rw [e, List.getElem?_set_self hlen]
+  cases hstep with
+  | start => simp [DelAct.isLoop] at hloop
+  | finish => simp [DelAct.isLoop] at hloop
+  | @plainLive _ _ i tid' b k w r' o ow hr ha _ ho hw _ hwo _ hgt hup _ hD _ hdl _ =>
+    simp only [DelAct.idx] at hat; subst hat
+    have e := Option.some.inj (hI.run.symm.trans hr); subst e
+    obtain ⟨o', ho', hV, -, -⟩ := hup
+    rw [hwo] at ho'; cases ho'
+    have hdec : decRef ow.1.rc = some (ow.1.rc - 1) := by unfold decRef; simp [hgt]
+    exact ⟨Fd, _, hI.slot ha ho hw hwo (hset _ hdl) (.inl ⟨_, hdec, by rw [hV], rfl, hD⟩), .inl rfl⟩
+  | @finalST _ _ i tid' b k w r' o ow hr ha _ ho hw _ hwo _ h1 _ _ _ _ _ _ hV _ _ _ hD _ hdl _ _ =>
+    simp only [DelAct.idx] at hat; subst hat
+    have e := Option.some.inj (hI.run.symm.trans hr); subst e
+    have hdec : decRef ow.1.rc = none := by rw [h1]; decide
+    exact ⟨Fd, _, hI.slot ha ho hw hwo (hset _ hdl) (.inr ⟨hdec, by rw [hV], rfl, hD⟩), .inl rfl⟩
+  | @skip _ _ i tid' b k w r' o ow rc hr ha _ ho hw _ hwo _ _ hobs hrc hband hV _ _ hD _ hdl _ =>
+    simp only [DelAct.idx] at hat; subst hat
+    have e := Option.some.inj (hI.run.symm.trans hr); subst e
+    have er := hobs.eq hwo
+    subst er
+    exact ⟨Fd, _, hI.slot ha ho hw hwo (hset _ hdl)
+      (.inl ⟨_, decRef_skip hrc hband, by rw [hV, LeanHeap.setRc_self hwo], rfl, hD⟩), .inl rfl⟩
+  | @check _ _ i tid' b k w r' o ow rc hr ha _ ho hw _ hwo _ _ hobs hlo hhi _ _ hV _ _ _ hD hdl _ =>
+    simp only [DelAct.idx] at hat; subst hat
+    have e := Option.some.inj (hI.run.symm.trans hr); subst e
+    have er := hobs.eq hwo
+    subst er
+    exact ⟨Fd, _, hI.check ha ho hw hwo hlo hhi (hset _ hdl) hV hD, .inl rfl⟩
+  | @commit _ _ i tid' b k w r' o ow hr ha hrel ho hw hwo hlo hhi _ _ hup _ hD _ hdl _ =>
+    simp only [DelAct.idx] at hat; subst hat
+    have e := Option.some.inj (hI.run.symm.trans hr); subst e
+    obtain ⟨b', k', ob', ow', ha', hb', hw', hwo', hlo', -⟩ := hI.relOpen _ _ hrel
+    rw [hwo] at hwo'; cases hwo'
+    obtain ⟨o', ho', hV, -, -⟩ := hup
+    rw [hwo] at ho'; cases ho'
+    have hdec : decRef ow.1.rc = some (ow.1.rc + 1) := by
+      unfold decRef decRefCold
+      have h1 : ¬ 1 < ow.1.rc := by omega
+      have h2 : ow.1.rc ≠ 0 := by omega
+      have h3 : ow.1.rc ≠ 1 := by omega
+      have h4 : ¬ (0 ≤ ow.1.rc ∨ ow.1.rc ≤ Layout.rcStickyDrop) := by omega
+      have h5 : ow.1.rc ≠ -1 := by omega
+      simp [h1, h2, h3, h4, h5]
+    exact ⟨Fd, _, hI.slot ha ho hw hwo (hset _ hdl) (.inl ⟨_, hdec, by rw [hV], rfl, hD⟩), .inl rfl⟩
+  | @finalMT _ _ i tid' b k w r' o ow hr ha _ ho hw _ hwo _ h1 _ _ _ _ _ _ hV _ _ _ hD _ hdl _ _ =>
+    simp only [DelAct.idx] at hat; subst hat
+    have e := Option.some.inj (hI.run.symm.trans hr); subst e
+    have hdec : decRef ow.1.rc = none := by rw [h1]; decide
+    exact ⟨Fd, _, hI.slot ha ho hw hwo (hset _ hdl) (.inr ⟨hdec, by rw [hV], rfl, hD⟩), .inl rfl⟩
+  | @free _ _ i tid' b k r' o hr ha _ ho hk _ _ hfree _ hD _ hdl _ =>
+    simp only [DelAct.idx] at hat; subst hat
+    have e := Option.some.inj (hI.run.symm.trans hr); subst e
+    obtain ⟨o₁, n, -, -, hV, -⟩ := hfree
+    refine ⟨Fd ++ [b], _, hI.free hL ha ho hk (hset _ hdl) (by rw [hV]; rfl) hD, .inr ⟨b, k, ?_, ha, rfl⟩⟩
+    simp only [DelAct.tid] at hby; rw [hby]
+  | @pop _ _ i tid' t r' rest hr ha _ ht _ hV _ _ _ hD hdl _ _ =>
+    simp only [DelAct.idx] at hat; subst hat
+    have e := Option.some.inj (hI.run.symm.trans hr); subst e
+    exact ⟨Fd, _, hI.pop ha ht (hset _ hdl) hV hD, .inl rfl⟩
+
+/-- **The start establishes the run's invariant** (not trusted): the root
+active at slot `0`, nothing freed, on the heap the start saw. -/
+theorem OwnDelStart.runInv {tid a : Nat} {c p : Nat → Nat} {s s₀ : RunState}
+    (h : OwnDelStart A tid a c p s s₀) :
+    DelRunInv s.g.V.heap a s₀.g [] ⟨some (a, 0), [], none⟩ := by
+  have key : ∃ o : Obj, s.g.V.heap a = some o ∧ o.1.rc = -1 ∧ s₀.g.V = s.g.V ∧
+      s₀.g.D = a :: s.g.D ∧ s₀.g.dels = ⟨some (a, 0), [], none⟩ :: s.g.dels := by
+    obtain ⟨_, ho, hrc, _, hstep, _, _, _, _, _, _, _⟩ := h
+    generalize single a = c₀ at hstep
+    cases hstep with
+    | start _ _ _ _ _ _ _ _ _ hV _ _ _ _ _ hD hdl _ => exact ⟨_, ho, hrc, hV, hD, hdl⟩
+  obtain ⟨o, ho, hrc, hV, hD, hdl⟩ := key
+  have hH : s₀.g.V.heap = s.g.V.heap := by rw [hV]
+  have hdrop : ∀ c, DelRun.dropped s.g.V.heap a [] ⟨some (a, 0), [], none⟩ c = if c = a then 1 else 0 := by
+    intro c; simp [DelRun.dropped, edgesFrom_nil, ho]
+  have hdec : decN o.1.rc 1 = none := by rw [hrc]; decide
+  refine ⟨by rw [hdl]; rfl, fun c o hc => ⟨o, by rw [← hH]; exact hc, rfl⟩,
+    fun c hc => by rw [hH]; exact hc, fun c => ?_, fun c hc => ?_, fun c o₀ hc₀ hc => ?_,
+    fun c o₀ o' hc₀ hc hcn => ?_, fun i hi => absurd hi (Nat.not_lt_zero _),
+    fun b k o₁ hab hb => ?_, fun _ _ h => (by cases h), ⟨1, delCnt₀ s.g.V.heap, fun c o hc => ?_,
+      fun fuel => ?_⟩⟩
+  · rw [hH]; simp only [List.not_mem_nil, false_iff, not_and]
+    intro h1 h2; rw [h2] at h1; cases h1
+  · simp only [DelRun.nodes, Option.map_some, Option.toList_some, List.singleton_append,
+      List.mem_cons, List.not_mem_nil, or_false] at hc
+    subst hc
+    exact ⟨by rw [hH, ho]; rfl, by rw [hD]; exact List.mem_cons_self⟩
+  · simp only [DelRun.nodes, Option.map_some, Option.toList_some, List.singleton_append,
+      List.mem_cons, List.not_mem_nil, or_false, false_or] at hc
+    subst hc
+    rw [ho] at hc₀; cases hc₀
+    rw [hdrop, ite_eq_left rfl]; exact hdec
+  · have hca : c ≠ a := fun e => hcn (by simp [DelRun.nodes, e])
+    rw [hdrop, ite_eq_right hca]
+    rw [hH, hc₀] at hc; cases hc; rfl
+  · simp only [Option.some.injEq, Prod.mk.injEq] at hab
+    obtain ⟨rfl, -⟩ := hab
+    rw [ho] at hb; cases hb
+    simpa [edgesFrom_nil] using hdec
+  · rw [hH] at hc; simp [delCnt₀, hc]
+  · rw [delLoop_succ]; simp [delCont]
+
+/-- **The run's invariant along an own-only loop** (not trusted). -/
+theorem OwnDelLoopRun.runInv {tid a : Nat} {H₀ : LeanHeap} {s sE : RunState}
+    {tr : List (DelAct × RunState)} (h : OwnDelLoopRun A tid s tr sE) (hL : DelLoopNodup H₀ a)
+    {Fd : List Nat} {r : DelRun} (hI : DelRunInv H₀ a s.g Fd r) :
+    (∀ x ∈ tr, ∃ Fd' r', DelRunInv H₀ a x.2.g Fd' r') ∧ ∃ Fd' r', DelRunInv H₀ a sE.g Fd' r' := by
+  induction h generalizing Fd r with
+  | nil => exact ⟨fun x hx => (by cases hx), Fd, r, hI⟩
+  | cons hl _ ih =>
+    obtain ⟨Fd₁, r₁, hI₁, -⟩ := hl.runInv hI hL
+    obtain ⟨h1, h2⟩ := ih hI₁
+    refine ⟨fun x hx => ?_, h2⟩
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact ⟨Fd, r, hI⟩
+    · exact h1 x hx
+
+/-- **An own-only run of the call's deletion is the atomic landing's
+deletion** (not trusted): given the deletion `F` that `lean_dec_ref_cold`'s
+contract names on the heap the start saw (`Deletion`, as `OwnRel.final`'s
+`DecRefCold` gives), the run frees exactly `F`, in its order, and leaves
+the heap `Deletion` states; every object kept keeps its header but its
+count and its body; and the run's invariant holds at every loop step. -/
+theorem OwnDelRunOnly.deletion {tid a : Nat} {s sB : RunState} {tr : List (DelAct × RunState)}
+    {F : List Nat} {H' : LeanHeap}
+    (h : OwnDelRunOnly A tid a s tr sB) (hD : Deletion s.g.V.heap a F H') :
+    Deletion s.g.V.heap a F sB.g.V.heap ∧
+      (∀ x, x ∈ F ↔ ((s.g.V.heap x).isSome ∧ sB.g.V.heap x = none)) ∧
+      (∀ x o, sB.g.V.heap x = some o → ∃ o₀, s.g.V.heap x = some o₀ ∧
+        o = ({ o₀.1 with rc := o.1.rc }, o₀.2)) ∧
+      (∀ x ∈ tr, x.1 ≠ .start tid a → ∃ Fd r, DelRunInv s.g.V.heap a x.2.g Fd r) := by
+  cases h with
+  | @run s₀ sE _ _ _ tr' hs hl hf => ?_
+  have hL := hD.loopNodup
+  have hI₀ := hs.runInv
+  obtain ⟨htr, Fd, r, hIE⟩ := hl.runInv hL hI₀
+  obtain ⟨hfin, -⟩ := hf
+  have key : sE.g.dels[0]? = some ⟨none, [], none⟩ ∧ sB.g.V = sE.g.V := by
+    generalize (fun _ : Nat => (0 : Nat)) = c₀ at hfin
+    cases hfin with
+    | finish h0 hV => exact ⟨h0, hV⟩
+  obtain ⟨h0, hV⟩ := key
+  have hr := hIE.run.symm.trans h0
+  cases hr
+  have hH := congrArg AllocView.heap hV
+  obtain ⟨m, cnt, -, hsim⟩ := hIE.sim
+  obtain ⟨N, hN⟩ := hD.lifo
+  have hFd : F = Fd := by
+    have h1 : delLoop s.g.V.heap (N + m) (delCnt₀ s.g.V.heap) a [] = some F := delLoop_mono m hN
+    rw [hsim N] at h1
+    simpa [delCont] using h1.symm
+  subst hFd
+  have hfreed : ∀ x, x ∈ F ↔ ((s.g.V.heap x).isSome ∧ sB.g.V.heap x = none) := by
+    intro x; rw [hH]; exact hIE.freedIff x
+  have hbody : ∀ x o, sB.g.V.heap x = some o → ∃ o₀, s.g.V.heap x = some o₀ ∧
+      o = ({ o₀.1 with rc := o.1.rc }, o₀.2) := fun x o hx => hIE.body x o (by rw [← hH]; exact hx)
+  have haF : a ∈ F := hD.root_mem
+  refine ⟨⟨hD.nodup, hD.head, hD.lifo, hD.order, fun c hc => ((hfreed c).mp hc).2,
+    fun c o hc hcF => ?_, fun c hc => by rw [hH]; exact hIE.noNew c hc⟩, hfreed, hbody, ?_⟩
+  · cases hcB : sB.g.V.heap c with
+    | none => exact absurd ((hfreed c).mpr ⟨by simp [hc], hcB⟩) hcF
+    | some o' =>
+      obtain ⟨o₀, ho₀, e⟩ := hbody c o' hcB
+      rw [hc] at ho₀; cases ho₀
+      have hca : c ≠ a := fun e => hcF (e ▸ haF)
+      have := hIE.survivor c o o' hc (by rw [← hH]; exact hcB) (by simp [DelRun.nodes])
+      simp only [DelRun.dropped, hca, ite_false, Nat.add_zero] at this
+      exact ⟨o'.1.rc, this, by rw [e]⟩
+  · intro x hx hne
+    simp only [List.cons_append, List.mem_cons, List.mem_append] at hx
+    rcases hx with rfl | hx | rfl | hx
+    · exact absurd rfl hne
+    · exact htr x hx
+    · exact ⟨_, _, hIE⟩
+    · cases hx
 
 /-! ## Every other thread's step is an edit to the deletion list (not trusted) -/
 

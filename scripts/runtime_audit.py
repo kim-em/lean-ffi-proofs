@@ -557,8 +557,11 @@ def self_test(root):
     other = next(l for l in trust0.split('\n') if l.startswith('| `Layout.*` |'))
     GCD = next(f for p, f, _ in GRAMMARS if p == 'gcd')
     gcd0 = open(os.path.join(root, GCD)).read()
+    DEL = next(f for p, f, _ in GRAMMARS if p == 'del')
+    del0 = open(os.path.join(root, DEL)).read()
     rows = [l for l in pins0.split('\n') if l.startswith('dec.')]
     grows = [l for l in pins0.split('\n') if l.startswith('gcd.')]
+    drows = [l for l in pins0.split('\n') if l.startswith('del.')]
     ba_row = next(l for l in grows if 'ByteArray/Basic.c' in l)
     r0 = rows[0].split()
 
@@ -712,6 +715,16 @@ def self_test(root):
         ('a gcd citation the audit cannot read', pins0, {GCD: gcd0 + '\n-- (Mul.c: 3)\n'},
          'has a citation the audit cannot read'),
         ('a gcd site of no grammar', pins0.replace(grows[0], 'zzz.' + grows[0]), gram0, 'belongs to no grammar'),
+        ('a drifted del pin',
+         pins0.replace(drows[0], ' '.join(drows[0].split()[:5] + ['0' * 64])), gram0, 'changed'),
+        ('a dropped del row', pins0.replace(drows[0] + '\n', ''), gram0, 'has no row'),
+        ('a del site no deletion step cites', pins0,
+         {DEL: del0.replace('lean.h:694-697', 'lean.h')},
+         'del.neverFreed (lean.h:694-697) is cited nowhere'),
+        ('a del citation outside any pin', pins0, {DEL: del0 + '\n-- object.cpp:1-2\n'},
+         'OwnDel.lean cites object.cpp:1-2, inside no pinned range'),
+        ('a del citation of a gcd-only pin', pins0, {DEL: del0 + '\n-- object.cpp:2249-2281\n'},
+         'OwnDel.lean cites object.cpp:2249-2281, inside no pinned range'),
     ]
     failed = 0
     for desc, pins, gram, want in mutations:

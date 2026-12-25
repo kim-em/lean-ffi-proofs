@@ -657,6 +657,12 @@ LedgerClean
   OwnDelRunOnly
   DelChecksAgree
   DelSameResult
+  delCnt₀
+  delLoopAt
+  delCont
+  DelRun.dropped
+  DelRunInv
+  DelLoopNodup
   # OPSPLIT 3, OP3-6a's proof devices and headroomAt's ledger premise, EpisodeReplay.lean
   EpisodeReplay.SpendInv
   EpisodeReplay.EntrySpend
