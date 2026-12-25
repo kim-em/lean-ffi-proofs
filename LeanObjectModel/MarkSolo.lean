@@ -561,7 +561,7 @@ theorem OwnStepM.markSolo_finish {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u�
 
 /-! ## The call's marking, alone, from its start to its finish -/
 
-/-- **The call's own marking of `r`, run alone, finishes** (forward): from
+/-- **`GRun.markSoloRun` with the ledger pinned** (forward): from
 `u₀`, a state of the discipline, laid out, the call idle and the call
 or its caller's frame holding a reference to the object `r`
 (`0 < u₀.mine r + hf r`, what the start parks; `OwnStepM.walk` admits a
@@ -577,7 +577,7 @@ counts `markMtRc` of theirs), and `u₀`'s ledger with reset corrections
 appended: `markResetLedger` at `u₀` for the walk's marks, in its order
 (`tE.done`), over a support of `u₀`'s heap. So the call is idle again, its references,
 the deletions, the markings and the operations in flight `u₀`'s. -/
-theorem GRun.markSoloRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat} {o : Obj}
+theorem GRun.markSoloRunK {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat} {o : Obj}
     {M : List Nat} {tE : MarkWalk} (hd : Discipline Q hf u₀) (hl : u₀.Laid A hf)
     (hidle : u₀.g.CallIdle) (ho : u₀.g.V.heap r = some o) (hm : 0 < u₀.mine r + hf r)
     (hM : MarkSet isUnshared u₀.g.V.heap r M) (hQ : ∀ x ∈ M, ¬ Q₀ x)
@@ -644,6 +644,37 @@ theorem GRun.markSoloRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunS
   · rw [hidle rc h] at hb; cases hb
   · rw [← hwk]; rfl
 
+/-- **The call's own marking of `r`, run alone, finishes** (forward): from
+`u₀`, a state of the discipline, laid out, the call idle and the call
+or its caller's frame holding a reference to the object `r`
+(`0 < u₀.mine r + hf r`, what the start parks; `OwnStepM.walk` admits a
+root borrowed from the caller), whose `MarkSet` `M` (of `isUnshared`) has
+no object of `Q`, the start's state (`RunState.markStart`) reaches by
+the call's own iterations alone (`MarkSplit.step` as `OwnStepM.walk`,
+the call marking throughout; the run's other threads' relation empty,
+so no other thread's step) a state `s₁` from
+which the finish (`MarkSplit.finish`, an `OwnStepM.walk`) leaves `u₀`
+but for its view, bytes and ledger: `u₀`'s view and bytes with the
+counts of `M` written (`MarkWrites`, so the heap is `u₀`'s with `M`'s
+counts `markMtRc` of theirs), and `u₀`'s ledger with reset corrections
+appended (`markResetLedger`). So the call is idle again, its references,
+the deletions, the markings and the operations in flight `u₀`'s. -/
+theorem GRun.markSoloRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat} {o : Obj}
+    {M : List Nat} {tE : MarkWalk} (hd : Discipline Q hf u₀) (hl : u₀.Laid A hf)
+    (hidle : u₀.g.CallIdle) (ho : u₀.g.V.heap r = some o) (hm : 0 < u₀.mine r + hf r)
+    (hM : MarkSet isUnshared u₀.g.V.heap r M) (hQ : ∀ x ∈ M, ¬ Q₀ x)
+    (hrE : MarkRun isUnshared markMtRc (.start u₀.g.V.heap r) tE) (heE : tE.todo = []) :
+    ∃ (c₄ p₄ : Nat → Nat) (s₁ : RunState) (V : AllocView) (rd : ByteReader) (K : List InFlight),
+      GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (fun _ _ _ _ => False)
+        c₄ p₄ (u₀.markStart hf r M) s₁ ∧
+      OwnStepM A Ψ Q₀ Q hf (fun _ => 0) (fun _ => 0) s₁
+        { u₀ with g := { u₀.g with V := V, rd := rd, L := u₀.g.L ++ K } } ∧
+      (∀ rc ∈ s₁.g.marks, rc.byCall = true → rc.reqs = tE.reqs) ∧
+      MarkWrites M markMtRc u₀.g.V u₀.g.rd V rd ∧ ∀ e ∈ K, ∃ a d, e = .reset a d := by
+  obtain ⟨c, p, s₁, V, rd, K, hrun, hfin, hrq, hW, S, -, rfl⟩ :=
+    GRun.markSoloRunK (Ψ := Ψ) hd hl hidle ho hm hM hQ hrE heE
+  exact ⟨c, p, s₁, V, rd, _, hrun, hfin, hrq, hW, markResetLedger_resets⟩
+
 /-- **The call's own marking of `r`, run alone, finishes**
 (`GRun.markSoloRun` along the sequential walk's run,
 `markRun_terminates_of`), its own steps protecting `Q`. -/
@@ -664,13 +695,14 @@ theorem GRun.markSolo {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r
   obtain ⟨tE, hrE, heE⟩ := markRun_terminates_of (P := isUnshared) (f := markMtRc)
     (fun _ h => isUnshared_markMtRc h) hS (.inr (by simp [LeanHeap.Live, ho])) hw
     fun c hc o' ho' b hb => (((MarkReach.callAccessible hd hm hc).child hd ho' hb).live_of hd).1
-  obtain ⟨c, p, s₁, V, rd, K, hrun, hfin, -, hW, S₁, -, rfl⟩ :=
+  obtain ⟨c, p, s₁, V, rd, K, hrun, hfin, -, hW, hK⟩ :=
     GRun.markSoloRun (Ψ := Ψ) hd hl hidle ho hm hM hQ hrE heE
-  exact ⟨c, p, s₁, V, rd, _, hrun, hfin, hW, markResetLedger_resets⟩
+  exact ⟨c, p, s₁, V, rd, K, hrun, hfin, hW, hK⟩
 
 
 
-/-- **The call's own `lean_mark_mt(r)` of a private object, run alone, is
+/-- **`MarkSegment.solo` with the ledger pinned**: the call's own
+`lean_mark_mt(r)` of a private object, run alone, is
 a mark segment** (`MarkSegment`'s walk, its own steps protecting `Q₀`, no
 other thread's step inside it): from `u₀`, a state of the discipline at
 `Q`, laid out, the call idle, `r` unshared and held by the call or its
@@ -688,7 +720,7 @@ its order (`t.done`), over a support of `u₀`'s heap. An object of `M` in
 `Q \ Q₀` the walk marks: the walk checks
 `Q₀` alone (`OwnStepM.walk`, `LentMark`). The fast path is not this
 segment's (`MarkSegment`'s first disjunct). -/
-theorem MarkSegment.solo {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat} {o : Obj}
+theorem MarkSegment.soloK {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat} {o : Obj}
     {M : List Nat} {t : MarkWalk} (hd : Discipline Q hf u₀) (hl : u₀.Laid A hf)
     (hidle : u₀.g.CallIdle) (ho : u₀.g.V.heap r = some o) (hu : isUnshared o.1.rc = true)
     (hm : 0 < u₀.mine r + hf r) (hpre : MarkMtPre r u₀.g.V)
@@ -703,7 +735,7 @@ theorem MarkSegment.solo {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunS
       MarkWrites M markMtRc u₀.g.V u₀.g.rd V rd ∧
       ∃ S, Support u₀.g.V.heap S ∧ K = markResetLedger u₀.g.V.heap S u₀.g.held u₀.g.L t.done := by
   obtain ⟨c₄, p₄, s₁, V, rd, K, hrun, hfin, hrq, hW, hK⟩ :=
-    GRun.markSoloRun (Ψ := Ψ) hd hl hidle ho hm hMs hQ ht hte
+    GRun.markSoloRunK (Ψ := Ψ) hd hl hidle ho hm hMs hQ ht hte
   have hrun' := hrun.mono (env' := OtherStep A Ψ Q hf) (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim
   have hst := OwnStepM.markStart_of_private (Ψ := Ψ) (Q₀ := Q₀) hd hl hidle ho hu hm hMs hpre
     fun x hx => ⟨hQ x hx, hOA x hx, hDA x hx, hR x hx, hPR x hx⟩
@@ -713,6 +745,39 @@ theorem MarkSegment.solo {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunS
   have := hi (u₀.markRecord hf r M) (by simp [RunState.markStart])
   simp [RunState.markRecord] at this
 
+
+/-- **The call's own `lean_mark_mt(r)` of a private object, run alone, is
+a mark segment** (`MarkSegment`'s walk, its own steps protecting `Q₀`, no
+other thread's step inside it): from `u₀`, a state of the discipline at
+`Q`, laid out, the call idle, `r` unshared and held by the call or its
+caller's frame (`0 < u₀.mine r + hf r`), in `lean_mark_mt`'s domain,
+whose `MarkSet` `M` is private (none of `Q₀`, reserved by no marking,
+reached by no other thread, no deletion and no operation in flight, so
+off the deletion list: `OwnStepM.markStart_of_private`'s premises), and a
+sequential walk `t` of `r` that finishes (`MarkRun` from the start,
+`t.todo = []`): the start (`OwnStepM.markStart_of_private`), the call's
+iterations alone and the finish (`GRun.markSoloRun`) are a segment from
+`u₀` with the walk's requests, to `u₀` but for its view, bytes and
+ledger, the counts of `M` written (`MarkWrites`) and reset corrections
+appended. An object of `M` in `Q \ Q₀` the walk marks: the walk checks
+`Q₀` alone (`OwnStepM.walk`, `LentMark`). The fast path is not this
+segment's (`MarkSegment`'s first disjunct). -/
+theorem MarkSegment.solo {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat} {o : Obj}
+    {M : List Nat} {t : MarkWalk} (hd : Discipline Q hf u₀) (hl : u₀.Laid A hf)
+    (hidle : u₀.g.CallIdle) (ho : u₀.g.V.heap r = some o) (hu : isUnshared o.1.rc = true)
+    (hm : 0 < u₀.mine r + hf r) (hpre : MarkMtPre r u₀.g.V)
+    (hMs : MarkSet isUnshared u₀.g.V.heap r M)
+    (hQ : ∀ x ∈ M, ¬ Q₀ x) (hR : ∀ x ∈ M, ¬ u₀.g.Reserved x)
+    (hOA : ∀ x ∈ M, ¬ OtherAccessible hf u₀ x) (hDA : ∀ x ∈ M, ¬ DelAccess u₀ x)
+    (hPR : ∀ x ∈ M, ¬ u₀.g.PendReach x)
+    (ht : MarkRun isUnshared markMtRc (.start u₀.g.V.heap r) t) (hte : t.todo = []) :
+    ∃ (V : AllocView) (rd : ByteReader) (K : List InFlight),
+      MarkSegment A Ψ Q₀ Q hf r t.reqs u₀
+        { u₀ with g := { u₀.g with V := V, rd := rd, L := u₀.g.L ++ K } } ∧
+      MarkWrites M markMtRc u₀.g.V u₀.g.rd V rd ∧ ∀ e ∈ K, ∃ a d, e = .reset a d := by
+  obtain ⟨V, rd, K, hS, hW, S, -, rfl⟩ :=
+    MarkSegment.soloK (Ψ := Ψ) hd hl hidle ho hu hm hpre hMs hQ hR hOA hDA hPR ht hte
+  exact ⟨V, rd, _, hS, hW, markResetLedger_resets⟩
 
 /-- `OwnStepM.markSolo_iter` at one protected set (`OwnStep`). -/
 theorem OwnStep.markSolo_iter {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat}
