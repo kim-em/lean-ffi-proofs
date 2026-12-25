@@ -5897,14 +5897,16 @@ and its exit are on main.
   a drop as spare, the tally and log unchanged, for direct references
   and steps meeting its framing conditions, and
   `TempRunOn.boundary_sign` (`LeanObjectModel/TempRunOnSign.lean`)
-  covers runs with such edges under its own premises: the sign of the
-  logged temporary residue for a tracked argument that is not lent
-  (`Q₀ a`), from a start of the discipline with closed accounting, at a
+  covers runs with such edges under premises including: the sign of
+  the logged temporary residue for a tracked argument that is not lent
+  (`Q₀ a`), `Q₀` within `Q` and each lent object of `Q` at a positive
+  `hf`, from a start of the discipline with closed accounting, at a
   closed final log, the writer family meeting `WrLabOK`. The tests
-  `spare_own₀` and `spare_own₁` (`tests/LeanObjectModelTests/TempRunOn.lean`)
-  are one-edge labels: `SeqR`'s whole drop of the call's spare
-  reference is an `own` edge, with no open temporary and beside one;
-  they prove no sign of their own.
+  (`tests/LeanObjectModelTests/TempRunOn.lean`) are one-edge labels:
+  `SeqR`'s `W7` whole drop of the call's spare reference is an `own`
+  edge with no open temporary (`spare_own₀`) and, in a variant where
+  the call holds one more reference, beside one (`spare_own₁`); they
+  prove no sign of their own.
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
   (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a
