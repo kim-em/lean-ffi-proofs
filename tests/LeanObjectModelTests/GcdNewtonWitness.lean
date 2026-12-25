@@ -256,7 +256,18 @@ theorem nd₁ : (l₁.map (·.1)).Nodup := by decide
 theorem yObj_extent : yObj.extent = 3096 := by decide
 theorem xObj_extent : xObj.extent = 6168 := by decide
 
-theorem l₁_ok : HeapListOK A l₁ := by decide +kernel
+/-- The bytes' heap checks, from the entry's with the pair appended. -/
+theorem l₁_ok : HeapListOK A l₁ :=
+  l₀_ok.snoc (o := pairXY) (by decide) (by decide) (by decide)
+    (fun r hr => .inr (by
+      simp only [pairXY, ObjBody.refs] at hr
+      have h := (List.mem_filter.1 hr).1
+      rcases List.mem_cons.1 h with rfl | h
+      · decide
+      · rw [List.mem_singleton.1 h]; decide))
+    (fun q hq _ => by
+      simp only [l₀, List.mem_cons, List.not_mem_nil, or_false] at hq
+      rcases hq with rfl | rfl <;> decide)
 
 /-- **The entry's view is consistent with its bytes.** -/
 theorem wf₀ : V₀.WF A rd₀ := by
@@ -788,9 +799,13 @@ they depend on the estimate's size and on how many corrections the finish
 took, so on `recip`'s value, and Lean's `ByteArray` has no capacity to
 bound them. Their addresses, and the result pair's, are the allocator's.
 The grammar derives neither, so the trace is stated for any capacities
-and addresses meeting `Place`: what a successful run's allocations give
-at the allocator's own addresses (sizes within `mallocMax`, blocks valid
-in the profile and apart from the live operands'). -/
+and addresses meeting `Place`: the layout facts this model uses of a
+successful run's allocations at the allocator's own addresses (sizes
+within `mallocMax`, blocks valid in the profile and apart from the live
+operands'). The trace does not replay the allocator: six private edges
+at the cut before `bindRes` (three allocations, three adoptions) supply
+the finished quotient, remainder and result pair, whose values the
+grammar checks there. -/
 
 /-- **A placement of the scratch result** (quotient `q` of capacity `cq`,
 remainder `r` of capacity `cr`, result pair `s`): the quotient's bytes
@@ -820,9 +835,10 @@ structure Place (A : AddrProfile) (cq cr q r s : Nat) : Prop where
 def rFix (cq : Nat) : Nat := 0x2818 + align8 (24 + cq)
 
 /-- **The condition under which the fixed layout fits** (the result pair
-at `8`, the quotient at `0x2818`, just past `x`, reusing the freed state
-pair's block, the remainder after it). Over all layouts the exact
-condition is `(cr ≤ 912 ∧ 0x2818 + 24 + cq ≤ A.top) ∨ 0x2818 +
+at `8`, the quotient at `0x2818`, just past `x`, its range covering the
+freed state pair's at `0x3000`, the remainder after it). Given
+`3080 ≤ cq` and both sizes within `mallocMax`, over all layouts the
+exact condition is `(cr ≤ 912 ∧ 0x2818 + 24 + cq ≤ A.top) ∨ 0x2818 +
 min (align8 (24 + cq) + 24 + cr) (align8 (24 + cr) + 24 + cq) ≤ A.top`
 (the remainder in the gap below `x` when small, else both past `x` in
 either order); this layout misses only the first case and the order's
@@ -948,7 +964,7 @@ theorem img0_ok : HeapListOK A (img0 (cq := cq) (cr := cr) (q := q) (r := r) (s 
       rw [resN, ObjBody.refs_eq_filter] at hw; exact (List.mem_filter.1 hw).1
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hw'
     rcases hw' with rfl | rfl <;>
-      rw [imgQR, imgQ, lookup_append_isSome, lookup_append_isSome] <;> simp [List.lookup]
+      rw [imgQR, imgQ, List.lookup_append, List.lookup_append, Option.isSome_or, Option.isSome_or] <;> simp [List.lookup]
   · rw [resN_extent]
     rcases List.mem_append.1 hx with hx | hx
     · rcases List.mem_append.1 hx with hx | hx
@@ -1829,7 +1845,7 @@ theorem img2_ok : HeapListOK A (img2 cq cr q r s) := by
   · rw [pairYR_refs hr2] at hw
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
     rcases hw with rfl | rfl <;>
-      rw [imgQR, imgQ, lookup_append_isSome, lookup_append_isSome] <;> simp [List.lookup, l₀]
+      rw [imgQR, imgQ, List.lookup_append, List.lookup_append, Option.isSome_or, Option.isSome_or] <;> simp [List.lookup, l₀]
   · rw [pairYR_extent]
     rcases List.mem_append.1 hx with hx | hx
     · rcases List.mem_append.1 hx with hx | hx
@@ -2610,7 +2626,9 @@ theorem target : gN.target = some ya := by simp [GcdArgs.target, gN, not_small_y
 /-- **The gcd call's full trace on the Newton path**, at `gcd (2 ^ 49151)
 (2 ^ 24575)`: entry, word, spine and result, at any scratch capacities
 and addresses meeting `Place`. The grammar derives neither: a real run
-meets `Place` at its own allocator's addresses, and `Place.exists` gives
+meets `Place`'s layout facts at its own allocator's addresses (the
+scratch objects supplied by six private edges, not an allocator replay),
+and `Place.exists` gives
 one admissible layout (`ScratchFits`, that layout's condition only). The
 profile is `aarch64_va48`, which `GcdWitness`'s helpers fix; `Place` and
 `Place.exists` hold at any profile. -/
@@ -2618,7 +2636,9 @@ theorem trace {cq cr q r s : Nat} (hp : Place A cq cr q r s) (Ψ : RetPolicy) :
     GcdTraceOn A Ψ Q Q 0 hf gN ya s₀ (tr fin cq cr q r s) [fin] (word fin) :=
   ⟨entry₀, expands rfl label, some ya, spine Ψ fin hp label, ret fin⟩
 
-/-- **A trace exists at every capacity** the fixed layout fits. -/
+/-- **A trace exists at every capacity** the fixed layout fits: the
+quotient's at least its 385 limbs, both sizes within `mallocMax`, and
+`ScratchFits`. -/
 theorem trace_inst (Ψ : RetPolicy) {cq cr : Nat} (hcap : 3080 ≤ cq)
     (mq : 24 + cq ≤ mallocMax) (mr : 24 + cr ≤ mallocMax) (hfit : ScratchFits A cq cr) :
     ∃ q r s, Place A cq cr q r s ∧
@@ -2706,14 +2726,16 @@ theorem holder₃ (Ψ : RetPolicy) :
 
 omit hp in
 /-- **Non-vacuity inside the division, at `recip`'s retain (8)**: no live
-pair exists there, so nothing holds `y` but the call, which holds it four
-times (its binding as `Y` and three retains: the loop's, Newton's and
-`recip`'s); the charged count is exactly `4`. -/
+pair exists there (the cursor's state and result slots are empty), so `y`
+has no tracked holder; besides the caller's own reference (`hf`), the
+call holds it four times (its binding as `Y` and three retains: the
+loop's, Newton's and `recip`'s), and the charged count is exactly `4`. -/
 theorem charged₈ (Ψ : RetPolicy) :
-    gcdHolders ya (cd fin 8) = [] ∧ (Sd 4 1).mine ya = 4 ∧
+    (cd fin 8).st = none ∧ (cd fin 8).res = none ∧
+      gcdHolders ya (cd fin 8) = [] ∧ (Sd 4 1).mine ya = 4 ∧
       ∃ log, GcdCharged gN ya [] (.idle, cd fin 8, log) (Sd 4 1) ∧
         tempExcess (log.map TempEv.kind) = 4 := by
-  refine ⟨rfl, mine₈, ?_⟩
+  refine ⟨rfl, rfl, rfl, mine₈, ?_⟩
   obtain ⟨log, he⟩ := charged_at Ψ (spineAB Ψ fin)
   have hW : GRunS.endW [] s₀ (trA ++ trB) = [] := he.1
   rw [hW] at he

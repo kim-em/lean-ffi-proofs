@@ -45,8 +45,8 @@ trace, `GcdCharged.holder_pos` at two of its cuts.
   `[t, t]` and at the readoption's (18) the pair `[t, rem]`, past the
   loop body, are tracked holders, and `GcdCharged.holder_pos` charges
   their slots (`holder₃`, `holder₁₈`).
-- **Not covered**: no full `GcdTraceOn` trace takes a Newton division.
-  The grammar tests (`tests/LeanObjectModelTests/GcdGrammar.lean`)
+- **Not covered here**: the Newton division's full trace is
+  `tests/LeanObjectModelTests/GcdNewtonWitness.lean`'s. The grammar tests (`tests/LeanObjectModelTests/GcdGrammar.lean`)
   exercise the finishes only in part: each label and its mapping to its
   finish (`.fallback`'s to the basecase division), the skeletons'
   acceptance of `.down` and `.up` and rejection of the other choices
