@@ -5656,10 +5656,12 @@ and its exit are on main.
   `GcdTraceOn.embed_disc` and `GcdTraceOn.holders_charged`, with
   `GcdCharged.holder_pos` at the adoption's cut and, past the loop body,
   at the readoption's (`holder₃`, `holder₁₈`). No full trace takes a
-  Newton division yet, so `.down`, `.up` and `.fallback` are exercised
-  only by the grammar tests (the labels, the skeletons' acceptance and
-  rejection of finish choices, and each branch's drop order). The lent
-  reading is GCD-UNSHARED's (done, below); no
+  Newton division yet. The grammar tests exercise the finishes only in
+  part: each label and its mapping to its finish (`.fallback`'s to the
+  basecase division), the skeletons' acceptance of `.down` and `.up` and
+  rejection of the other choices (`.fallback` among them), and the drop
+  order of `.down` and `.up`; no test has a skeleton accept `.fallback`.
+  The lent reading is GCD-UNSHARED's (done, below); no
   full trace is built there.
   TEMPRUNS-WRITERS closes with DEC-PROVENANCE (done, below), for the
   non-lent embeddings (DEC-PROVENANCE's known limit).
