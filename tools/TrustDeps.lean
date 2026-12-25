@@ -17,14 +17,24 @@ auxiliary definition such as a matcher or `_unary` is owned by its
 inductive, structure or definition), and its kind. For every definition,
 opaque, inductive and constructor among them, a line `R name used` for each
 package constant its type, value or constructors' types use outside a
-proof: a subterm whose type is a proposition is skipped, so a theorem a
-definition's proof uses, and whatever that proof mentions, are not uses.
+proof (a subterm whose type is a proposition is skipped, so a theorem a
+definition's proof uses, and whatever that proof mentions, are not uses),
+and for each other member of its mutual block: a block compiled to one
+shared definition (`_mutual`) is owned by its first member, but what each
+member means rests on the others.
 
 A definition whose type, after its binders, is `Decidable p` (an instance of
 `Decidable`, `DecidableEq`, `DecidablePred` or `DecidableRel`, derived ones
 included) has the kind `decidable`, and only its type is walked: `Decidable p`
 is a subsingleton, so which instance a `decide`, an `if` or a derived `==`
 uses does not change what it means, but `p` does, and its constants are uses.
+A matcher (`f.match_1`) has the kind `matcher`: Lean may reuse one made for
+an earlier definition `f`, so a definition that uses it need not use `f`;
+the check follows what the matcher uses instead.
+
+For every instance, a line `I name class type`: its class and the head of
+its class's first explicit argument (`-` if that is not a constant), which
+name a derived instance (`deriving instance C for T`) the source does not.
 
 Usage: `lake env lean --run tools/TrustDeps.lean [--also Probe] Module... > deps.txt`
 -/
@@ -61,6 +71,8 @@ partial def owner (n : Name) : MetaM Name := do
   | some (.recInfo _) => owner n.getPrefix
   | _ =>
     if let some s := env.getProjectionStructureName? n then return s
+    -- a projection to a parent whose fields are copied in (not a subobject)
+    if (env.getAuxParentProjectionInfo? n).isSome then return ← owner n.getPrefix
     if isAuxRecursor env n || isNoConfusion env n then return ← owner n.getPrefix
     if (← findDeclarationRangesCore? n).isSome then return n
     if n.isAnonymous then return n
@@ -80,7 +92,9 @@ partial def uses (pkg : Name → Bool) (e : Expr) : StateRefT NameSet MetaM Unit
     uses pkg t; uses pkg v
     withLetDecl n t v fun x => uses pkg (b.instantiate1 x)
   | .mdata _ b => uses pkg b
-  | .proj _ _ b => uses pkg b
+  | .proj s _ b =>
+    if pkg s then modify (·.insert s)
+    uses pkg b
   | _ => pure ()
 
 /-- Whether `t`, after its binders, is `Decidable p`. -/
@@ -89,6 +103,26 @@ def isDecidableType (t : Expr) : MetaM Bool :=
     forallTelescopeReducing t fun _ b => do
       return (← whnf b).isAppOfArity ``Decidable 1
   catch _ => pure false
+
+/-- The index of the first explicit binder of `t`. -/
+def firstExplicit : Expr → Nat → Option Nat
+  | .forallE _ _ b bi, i => if bi.isExplicit then some i else firstExplicit b (i + 1)
+  | _, _ => none
+
+/-- An instance's class, and the head of its class's first explicit
+argument. -/
+def instanceHead (t : Expr) : MetaM (Name × Name) :=
+  try
+    forallTelescopeReducing t fun _ b => do
+      let b ← whnfR b
+      let some c := b.getAppFn.constName? | return (.anonymous, .anonymous)
+      let args := b.getAppArgs
+      let some info := (← getEnv).find? c | return (c, .anonymous)
+      let hd := match firstExplicit info.type 0 with
+        | some i => (args[i]?.bind (·.getAppFn.constName?)).getD .anonymous
+        | none => .anonymous
+      return (c, hd)
+  catch _ => pure (.anonymous, .anonymous)
 
 def run (also : List String) : MetaM Unit := do
   let env ← getEnv
@@ -109,7 +143,11 @@ def run (also : List String) : MetaM Unit := do
     let dec ← match ci with
       | .defnInfo d => isDecidableType d.type
       | _ => pure false
-    IO.println s!"C\t{n}\t{file}\t{line}\t{if dec then "decidable" else kindOf ci}"
+    let kind := if dec then "decidable" else if isMatcherCore env n then "matcher" else kindOf ci
+    IO.println s!"C\t{n}\t{file}\t{line}\t{kind}"
+    if isInstanceCore env n then
+      let (c, hd) ← instanceHead ci.type
+      IO.println s!"I\t{n}\t{c}\t{if hd.isAnonymous then "-" else toString hd}"
     let exprs : List Expr ← match ci with
       | .defnInfo d => pure (if dec then [d.type] else [d.type, d.value])
       | .opaqueInfo d => pure [d.type, d.value]
@@ -120,6 +158,13 @@ def run (also : List String) : MetaM Unit := do
     for e in exprs do
       let ((), s) ← (uses pkg e).run used
       used := s
+    let block : List Name := match ci with
+      | .defnInfo d => d.all
+      | .opaqueInfo d => d.all
+      | .inductInfo d => d.all
+      | _ => []
+    for m in block do
+      if m != n && pkg m then used := used.insert m
     for u in used.toList.toArray.qsort Name.lt do
       if u != n then IO.println s!"R\t{n}\t{u}"
 

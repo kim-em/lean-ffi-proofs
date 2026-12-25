@@ -9,8 +9,7 @@ STATUS.md](https://github.com/kim-em/lean-c-ffi-proofs/blob/main/STATUS.md), as 
 
 ## Toolchain
 
-`leanprover/lean4:v4.38.0-rc1` (`lean-toolchain`), shared with
-`lean-c-frontend` and `lean-verified-c-compiler` (kim-em/lean-verified-c-compiler#253).
+`leanprover/lean4:v4.38.0-rc1` (`lean-toolchain`).
 `asm_extern` and lean-c-ffi-proofs (`c/` and `bridge/`) are on `v4.38.0-rc2` at their
 `main`, and require this package at commits whose `lean-toolchain` is `v4.38.0-rc1`
 (README.md's *Using this package* asks for the pinned commit's toolchain).
@@ -4648,14 +4647,16 @@ and its exit are on main.
       discipline at a call's entry. The concurrent per-invocation statement,
       which would tie a compiled call's execution to such a run, waits
       on `lean-verified-c-compiler` milestone 10 (*Waiting on*).
-      This package's part of the exit is the interference argument itself
-      (PLAN.md, milestone 5: "Exit, this package's part of the
+      The interference argument's share of this package's part of the
+      exit (PLAN.md, milestone 5: "Exit, this package's part of the
       source-level first exit: the closure and thunk contracts and the
-      interference argument"): `GlobalInv` preserved under `Rely`, with
-      its proofs. The concurrent theorem form is not part of it (PLAN.md:
+      interference argument") is the argument itself: `GlobalInv`
+      preserved under `Rely`, with its proofs. The concurrent theorem
+      form is not part of it (PLAN.md:
       "Moved to lean-c-ffi-proofs's PLAN.md: … the rest of the exits,
       the concurrent theorem form …"), so the External item below does
-      not hold it open. The open items that still complete it are
+      not hold it open. The open items that still complete the
+      interference argument are
       OP3-5-DEL, RELAXRF-DROP, SKIP-LINEARIZE, OP3-LIFT, OP3-TEMP-PLACE,
       COPY-SRCDROP, GETWIN-2, IRUN-BUILD-PREFIX, IRUN-BUILD-HPUT,
       DROPFREES-HIADDR, RUNTIME-COVERAGE, SIZED-HEADROOM and OP3-6b.

@@ -6,7 +6,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 /-! What `tools/TrustDeps.lean` must and must not count as a use
 (`scripts/check.sh`): a definition's value and a premise in its type are
 uses; a proof inside a value, and the theorem it cites, are not; a `Decidable`
-instance's type is walked, not its value. -/
+instance's type is walked, not its value; a matcher has its own kind, and
+a mutual block's members use each other. -/
 
 namespace TrustDepsProbe
 
@@ -47,5 +48,21 @@ inductive Color where
 
 /-- Not a subsingleton: a `BEq` instance is an ordinary definition. -/
 instance beqHolder : BEq Holder := ⟨fun _ _ => true⟩
+
+/-- A definition by pattern matching, with a matcher (`ViaMatch.match_1`). -/
+def ViaMatch : Nat → Nat
+  | 0 => Used
+  | _ + 1 => 0
+
+mutual
+/-- A mutual block: each member uses the other. -/
+def EvenM : Nat → Bool
+  | 0 => true
+  | n + 1 => OddM n
+/-- The other member. -/
+def OddM : Nat → Bool
+  | 0 => false
+  | n + 1 => EvenM n
+end
 
 end TrustDepsProbe

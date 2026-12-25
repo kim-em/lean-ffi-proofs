@@ -45,7 +45,8 @@ lake build LeanObjectModel LeanObjectModelDerive LeanObjectModelTests LeanObject
 # check the dump itself on its probe (probe/TrustDepsProbe.lean).
 lake build TrustDepsProbe
 dep_tmp=$(mktemp -d -p /var/tmp lean-object-model-deps.XXXXXX)
-dep_fail() { rm -rf "$dep_tmp"; echo "$1"; exit 1; }
+trap 'rm -rf "$dep_tmp"' EXIT
+dep_fail() { echo "$1"; exit 1; }
 verif_mods=$(cd verif && find LeanObjectModelVerif -name '*.lean' | sed 's/\.lean$//; s|/|.|g' | sort)
 TMPDIR="$dep_tmp" lake env lean --run tools/TrustDeps.lean LeanObjectModel $verif_mods >"$dep_tmp/deps.txt" ||
   dep_fail "the dependency dump failed"
@@ -55,22 +56,29 @@ python3 -I scripts/trust-coverage.py --deps-self-test "$dep_tmp/deps.txt" . ||
 TMPDIR="$dep_tmp" lake env lean --run tools/TrustDeps.lean --also TrustDepsProbe TrustDepsProbe \
   >"$dep_tmp/probe.txt" || dep_fail "the dependency dump of its probe failed"
 p=TrustDepsProbe t=$'\t'
+holder=$(grep -n '^structure Holder ' probe/TrustDepsProbe.lean | cut -d: -f1)
+[ -n "$holder" ] || dep_fail "self-test: probe/TrustDepsProbe.lean declares no structure Holder"
+# lines the dump must hold: uses, a constructor's owner, the kinds and the instances' records
 for e in "R$t$p.InValue$t$p.Used" "R$t$p.InType$t$p.Used" "R$t$p.InProp$t$p.Used" \
-  "R$t$p.ViaCtor$t$p.Used" "R$t$p.ViaCtor$t$p.Holder.mk" "R$t$p.decP$t$p.P" \
-  "R$t$p.instDecidableEqColor$t$p.Color" "R$t$p.beqHolder$t$p.Holder"; do
-  grep -qxF "$e" "$dep_tmp/probe.txt" || dep_fail "self-test: the dependency dump misses the use $e"
+  "R$t$p.ViaCtor$t$p.Used" "R$t$p.ViaCtor$t$p.Holder.mk" "R$t$p.Holder.mk$t$p.Used" \
+  "R$t$p.decP$t$p.P" "R$t$p.instDecidableEqColor$t$p.Color" "R$t$p.beqHolder$t$p.Holder" \
+  "R$t$p.EvenM$t$p.OddM" "R$t$p.OddM$t$p.EvenM" "R$t$p.ViaMatch$t$p.ViaMatch.match_1" \
+  "C$t$p.Holder.mk${t}probe/TrustDepsProbe.lean$t$holder${t}ctor" \
+  "I$t$p.decP${t}Decidable$t$p.P" "I$t$p.beqHolder${t}BEq$t$p.Holder"; do
+  grep -qxF "$e" "$dep_tmp/probe.txt" || dep_fail "self-test: the dependency dump lacks the line $e"
 done
-for e in "$p.decP" "$p.instDecidableEqColor"; do
-  grep -qP "^C\t\Q$e\E\t.*\tdecidable$" "$dep_tmp/probe.txt" ||
-    dep_fail "self-test: the dependency dump does not mark $e a Decidable instance"
+for e in "$p.decP:decidable" "$p.instDecidableEqColor:decidable" "$p.beqHolder:def" "$p.ViaMatch.match_1:matcher"; do
+  grep -qP "^C\t\Q${e%:*}\E\t.*\t${e##*:}$" "$dep_tmp/probe.txt" ||
+    dep_fail "self-test: the dependency dump does not give ${e%:*} the kind ${e##*:}"
 done
-grep -qP "^C\t\Q$p.beqHolder\E\t.*\tdef$" "$dep_tmp/probe.txt" ||
-  dep_fail "self-test: the dependency dump does not mark $p.beqHolder an ordinary definition"
+# uses the dump must not hold: a proof's, and a Decidable instance's value's
 for e in "^R$t$p.InProof$t" "^R$t$p.decP$t$p.Used$"; do
-  ! grep -q "$e" "$dep_tmp/probe.txt" || dep_fail "self-test: the dependency dump has a use matching $e"
+  st=0; grep -q "$e" "$dep_tmp/probe.txt" || st=$?
+  [ "$st" = 1 ] || dep_fail "self-test: the dependency dump has a use matching $e, or grep failed ($st)"
 done
 rm -rf "$dep_tmp"
-echo "self-test: the dependency dump counts a value's, a type's, a proposition's and a constructor's uses, and a Decidable instance's type's, not a proof's or a Decidable instance's value's"
+trap - EXIT
+echo "self-test: the dependency dump counts a value's, a type's, a proposition's and a constructor's uses, a Decidable instance's type's and a mutual block's, marks Decidable instances and matchers, and records instances; not a proof's or a Decidable instance's value's"
 # The axiom check runs when CheckAxioms.lean elaborates. `lake build Checks`
 # prints nothing when the artifact cache already holds that module, so
 # elaborate it directly, every time (its imports still come from the build).

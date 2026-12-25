@@ -406,7 +406,12 @@ OPSPLIT 3's relations restate legacy ones of `LeanObjectModel/RelySteps.lean` ar
   the same whichever instance is chosen. The instance's proposition is
   still covered: what its type uses (`p` and the binders' types) must be
   trusted, as if the trusted declaration used it. An instance of any
-  other class (such as `BEq`) is an ordinary definition. The block
+  other class (such as `BEq`) is an ordinary definition. A matcher
+  (`f.match_1`, which Lean may reuse for a later definition) is checked
+  through what it uses, and each member of a mutual block uses the
+  others. Declarations the scan does not see but a trusted row names
+  (`IO.Error.leanBoxed`, and an instance named as
+  `deriving instance C for T`) are checked as trusted ones too. The block
   repeats, one per line, the definitions this section names (a
   mention above is not an entry: `LeanHeap.empty` is mentioned only to
   say that it is trusted), and lists the anonymous instances that are
