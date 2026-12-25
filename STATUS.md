@@ -4657,7 +4657,8 @@ and its exit are on main.
       the concurrent theorem form …"), so the External item below does
       not hold it open. The open items that still complete the
       interference argument are
-      OP3-5-DEL, RELAXRF-DROP, SKIP-LINEARIZE, OP3-LIFT, OP3-TEMP-PLACE,
+      OP3-5-DEL, DEL-INTERLEAVED, DEL-TASK-DEACTIVATE, DEL-RECORD-INV,
+      RELAXRF-DROP, SKIP-LINEARIZE, OP3-LIFT, OP3-TEMP-PLACE,
       COPY-SRCDROP, GETWIN-2, IRUN-BUILD-PREFIX, IRUN-BUILD-HPUT,
       DROPFREES-HIADDR, RUNTIME-COVERAGE, SIZED-HEADROOM and OP3-6b.
   - Open, by name:
