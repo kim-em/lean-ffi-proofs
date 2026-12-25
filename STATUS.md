@@ -4663,6 +4663,7 @@ and its exit are on main.
       Kim's ruling. Its stage 2 is the draft of that row, the proposed
       premise, not the realization itself: the facts of a real annotated
       execution, the entry, each block's local replay and the image's.
+      The row itself is pending Kim's ruling.
     - SIZED-HEADROOM (HKEEP): for a workload's selected executions,
       each a count replay and a ticket-witness match to a witness
       satisfying `Coherent` and `oneOpenCheck`, with `EntryFits` and
@@ -4672,11 +4673,6 @@ and its exit are on main.
       preserving `Headroom` from it; pending Kim's ruling.
     - DEC-RENDER-COLD (Interference): the cold `lean_obj_once` path of
       `Nat.reprFast`'s lazy globals, modelled or ruled out of scope.
-    - TEMPRUNS-SPARE (Interference): a whole drop of a spare reference
-      to `a`, which `TempRunS` cannot label. Its exit, supersession by
-      `TempRunOn`'s `own` arm, is delivered by OP3-5-TEMP (done), for
-      direct references and steps meeting that arm's framing
-      conditions; it remains to record the item superseded.
     - GCD-TRACE-WITNESS (A3): a full `GcdTraceOn` trace at the
       persistent reading, `gcd t t` at `2 ^ 63` through one Euclid
       iteration with basecase division and the exit, the holders
@@ -4713,11 +4709,12 @@ and its exit are on main.
     - DROPFREES-HIADDR (Interference): on the profiles wider than
       `2 ^ 48` (`flat`, `x86_64_5level`, `aarch64_va52`) a run can
       create a counted object at or above `2 ^ 48` that a whole drop
-      cannot free as a non-root; pending Kim's ruling on whether the
-      rely may assume fresh copy blocks below `2 ^ 48`, as `lean.h`
-      does. That premise would close this copy-allocation gap on those
-      profiles; the other options are restricting the global results to
-      `A.top ≤ 2 ^ 48`, or the note alone.
+      cannot free as a non-root; pending Kim's ruling among the
+      item's three options: a trusted `RuntimeEnv.Packable`-style
+      premise on the allocating primitives themselves (which the call's
+      own copy steps use too), with a check of mimalloc's address hints;
+      restricting the global results to `A.top ≤ 2 ^ 48`; or the note
+      alone.
     - External: the concurrent per-invocation statement,
       `lean-verified-c-compiler` milestone 10 (*Waiting on*), now
       kim-em/lean-c-ffi-proofs's to follow. The interference statement
@@ -4736,8 +4733,9 @@ and its exit are on main.
       big-number calls. The trigger starts a review of the edge against
       the existing `TempRunOn` labels; the pointer-writer family is
       built only if that attribution needs it.
-    - ABORTLIFT (SC): a lift from an aborting execution's events to a
-      failing segment (`MarkFailSegment`; the segment's own permitted
+    - ABORTLIFT (SC): a lift from the events of an execution ending in
+      `markFailed` (a refused `lean_mark_mt` worklist growth request) to
+      a failing segment (`MarkFailSegment`; the segment's own permitted
       `markFailed` outcome is proved), with no consumer yet; done if one
       appears, otherwise dropped when milestone 5 closes.
 
@@ -5865,8 +5863,9 @@ and its exit are on main.
   argument that is not lent (`Q₀ a`)". At the lent reading no
   `TempRunOn` embedding is built, so the obligation does not apply
   there; the lent results give the sign with no skip logged instead,
-  for a matched trace from an entry where the argument's count is
-  positive and within `TempSafeRc`: for traces whose steps are all the
+  for a matched trace from an entry where the tracked argument's
+  count is positive and within `TempSafeRc` (for gcd, the selected heap
+  operand `t`, `g.target = some t`): for traces whose steps are all the
   call's (`DecTraceOn.unshared_noSkips`, `DecTraceOn.seq_noSkips`,
   `DecTraceOn.unshared_sign`; `GcdTraceOn.unshared_noSkips`,
   `GcdTraceOn.unshared_sign`), and among other threads' steps from a
@@ -5881,7 +5880,7 @@ and its exit are on main.
   `DecPriv` form admits. Exit condition: a model of the cold
   `lean_obj_once` path, or a Kim ruling that it is out of scope. The
   working aim is the model.
-- TEMPRUNS-SPARE (owner: Interference). A coverage gap, not a
+- TEMPRUNS-SPARE (done; owner: Interference). A coverage gap, not a
   soundness gap: `TempRunS` cannot label a whole drop of a reference to
   `a` the call holds beyond its open temporaries **as spare**, with the
   temporary tally and the log unchanged (its `own` arm consumes no
@@ -5893,6 +5892,15 @@ and its exit are on main.
   beyond the open temporaries (`c a + t.n ≤ s.mine a`), for direct
   references and steps meeting that arm's framing conditions
   (OP3-5-TEMP).
+  Done: superseded by OP3-5-TEMP (#216), the exit met. `TempRunOn`'s
+  `own` arm (`TempLabel`, `LeanObjectModel/TempRunOn.lean`) labels such
+  a drop as spare, the tally and log unchanged, for direct references
+  and steps meeting its framing conditions, and
+  `TempRunOn.boundary_sign` (`LeanObjectModel/TempRunOnSign.lean`)
+  gives the sign of a run so labelled. The tests `spare_own₀` and
+  `spare_own₁` (`tests/LeanObjectModelTests/TempRunOn.lean`) label
+  `SeqR`'s whole drop of the call's spare reference as an `own` edge,
+  with no open temporary and beside one.
 - COPY-SRCDROP (inherited from main, routed to OP3-LIFT): the call's own
   steps change no single-threaded object of the caller's protected set
   (`OwnStepM.prim`'s and `OwnStepS.prim`'s `stQ`), so a call copying a
