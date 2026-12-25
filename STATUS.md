@@ -5088,10 +5088,9 @@ and its exit are on main.
   placeholder (`TaskValue.value_not_pk`); the runtime
   makes no such rewrite. The task and thunk clauses read the word, not
   its provenance: a genuine `lean_box(0)` result can be replaced once.
-  `lean_runtime_deep_copy`'s intermediate states are excluded from the
-  first version (ASSUMED-DEEPCOPY below); the copy's objects are counted,
-  so they enter as allocations (`AllocStep`'s `adopt`), not as an assumed
-  step's new objects, which are persistent. `lean_box(0)` is `()`,
+  `deepCopy`'s run before it returns (`lean_runtime_deep_copy`,
+  io.cpp:1704-1851) is excluded from this relation's first version
+  (ASSUMED-DEEPCOPY below). `lean_box(0)` is `()`,
   `false`, `0`, `[]` and `none`, the commonest result. The task's null
   case fires in no assumed step from a state of the global invariant
   with no object at address 0, as the layout has it (`ObjAddrOK`): the
@@ -5124,7 +5123,7 @@ and its exit are on main.
   between `resolve_core`'s clearing of `m_imp` and its store of `m_value`,
   object.cpp:959-961, both are null), and that runs with a pending task,
   that window included, are out of scope.
-  Open, each owned by HKEEP:
+  Open, each owned by HKEEP unless another owner is named:
   - ASSUMED-KIND-UPDATE: an update's rewrite (`UpdateAct.rewrite`) asks
     the object well formed after it, not before, so of a malformed array
     at tag 0 it admits a retag to `Layout.tagArray`
@@ -5170,27 +5169,10 @@ and its exit are on main.
     `[0xFF]` with its length 1. Exit: `Obj.WF` of every object the arm changes and
     `Utf8Length` kept for every string it changes, in a variant, or a
     statement that no client reads them.
-  - ASSUMED-DEEPCOPY: `lean_runtime_deep_copy`'s intermediate states are
-    excluded from the first version. Until it returns (io.cpp:1850) the
-    copy is reachable by no other thread, but its objects are allocated
-    and typed, and the copier stores their slots over `lean_box(0)`
-    placeholders (1729, 1735, 1848; a task's, a constructor's, an
-    array's, a closure's and a thunk's set at 1721, 1748-1754, 1765,
-    1790, 1804) and increments shared copies (1734). Modelled: an
-    increment (`EnvStepP.prim`); a store into a constructor or array copy
-    at a count of 1 (`EnvStepP.slot`, the placeholder a scalar, so no
-    ledger entry); a store into an object the copier holds directly at a
-    count of 1 with nothing else referring to it (`assumed`). Not
-    modelled: a store into a closure, thunk or task copy the copier
-    reaches only through the copy (the slot and update steps exclude
-    closures and tasks, a thunk's value step asks a null old value, and
-    `assumed` asks `GlobalExclusive`), or into the root once it is
-    incremented, at a count of 2. The promise arm (1815-1839) is outside the
-    model, whose heap holds no promise. Exit: the stores not modelled admitted, in
-    a variant, or a theorem that the copier's run, unpublished until it
-    returns, lands as allocations of its finished copy (`AllocStep`'s
-    `init` and `adopt`), increments of its shared objects and assumed
-    stores into the objects the copier holds exclusively.
+  - ASSUMED-DEEPCOPY (owner: Interference): `deepCopy`'s run before it
+    returns (`lean_runtime_deep_copy`, io.cpp:1704-1851) is excluded from
+    this relation's first version. Exit: DEL-TASK's PublishT copy case
+    admits deepCopy results.
 
 ## Available
 

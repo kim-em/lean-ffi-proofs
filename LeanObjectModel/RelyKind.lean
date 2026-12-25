@@ -66,30 +66,11 @@ Untrusted, proved here:
   which `Obj.KindKept` leaves free, their count kept;
 - a task's `m_value`: set at allocation (object.cpp:1240, 1250, 1390) and
   by `resolve_core` (960-961), from null to the result, once; and by
-  `lean_runtime_deep_copy` (io.cpp:1717-1729), which allocates a completed
-  task, and an evaluated thunk (1798-1805), at the placeholder
-  `lean_box(0)` and then stores the copied result over it. The copy's
-  intermediate states are excluded from the first version
-  (ASSUMED-DEEPCOPY in STATUS.md): until it returns (1850) the copy is
-  reachable by no other thread, but its objects are allocated and
-  typed, and the copier stores their slots over `lean_box(0)`
-  placeholders (1729, 1735, 1848; a task's, a constructor's, an array's,
-  a closure's and a thunk's set at 1721, 1748-1754, 1765, 1790, 1804)
-  and increments shared copies (1734). Modelled: an increment
-  (`EnvStepP.prim`); a store into a constructor or array copy at a
-  count of 1 (`EnvStepP.slot`, the placeholder a scalar, so no ledger
-  entry); a store into an object the copier holds directly at a count
-  of 1 with nothing else referring to it (`assumed`, which
-  `ThunkLife.fill` and `TaskLife` admit). Not modelled: a store into a
-  closure, thunk or task copy the copier reaches only through the copy
-  (the slot and update steps exclude closures and tasks, a thunk's
-  value step asks a null old value, and `assumed` asks
-  `GlobalExclusive`), or into the root once it is incremented, at a
-  count of 2. The promise arm (1815-1839) is outside the model,
-  whose heap holds no promise. The copy's objects are counted, so a
-  finished copy enters as allocations (`AllocStep`'s `adopt`, at a count
-  of 1) and increments, not as an assumed step's new objects, which are
-  persistent, as a region's are;
+  `deepCopy` (`lean_runtime_deep_copy`), which allocates a completed task,
+  or an evaluated thunk, at `lean_box(0)` (io.cpp:1721, 1804) and stores
+  the copied result over it. `deepCopy`'s run before it returns
+  (io.cpp:1704-1851) is excluded from this relation's first version
+  (ASSUMED-DEEPCOPY in STATUS.md);
 - a thunk's `m_value` and `m_closure`: set at allocation (lean.h:1725-1739),
   the closure taken (object.cpp:551) and the value set (573), the
   lifecycle of `SlotWrite`;
@@ -116,9 +97,8 @@ to `[r, 0]`); or both, a whole force (`[0, cl]` to `[r, 0]`): the
 reflexive-transitive closure of `SlotWrite`'s `thunkClaim` and
 `thunkValue`; or an evaluated thunk's placeholder `lean_box(0)` (the word
 1) replaced by its value (`[1, 0]` to `[r, 0]`), as `lean_runtime_deep_copy`
-fills the `lean_thunk_pure(lean_box(0))` it allocated (io.cpp:1798-1805,
-the value stored through its worklist: a scalar at 1729, a heap object's
-copy at 1848, a shared one's at 1735). The clause reads the
+fills the `lean_thunk_pure(lean_box(0))` it allocated (io.cpp:1804).
+The clause reads the
 word, not its provenance: an evaluated thunk whose genuine value is
 `lean_box(0)` (`()`, `false`, `0`, `[]`, `none`: the commonest value) can
 have it replaced once. -/
@@ -133,9 +113,8 @@ inductive ThunkLife : List Nat → List Nat → Prop
 ASSUMED-KIND): `m_value` kept; or a null one set to a result
 (`resolve_core`, object.cpp:960-961); or the placeholder `lean_box(0)` (the
 word 1) replaced, as `lean_runtime_deep_copy` fills the
-`lean_task_pure(lean_box(0))` it allocated (io.cpp:1717-1722, the slot
-stored through its worklist: a scalar at 1729, a heap object's copy at
-1848, a shared one's at 1735). The clause reads the word, not
+`lean_task_pure(lean_box(0))` it allocated (io.cpp:1721). The clause
+reads the word, not
 its provenance: a completed task whose genuine result is `lean_box(0)`
 (`()`, `false`, `0`, `[]`, `none`: the commonest result) can have it
 replaced once. The null case fires in no assumed step from a state of the
