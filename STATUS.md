@@ -4648,7 +4648,7 @@ and its exit are on main.
   - Open, by name:
     - OP3-5-DEL (Interference): the call's own deletion, its ledgers
       compared with the whole drop's up to `List.Perm` on the common
-      atomic domain. For own-only runs this is proved, pending merge:
+      atomic domain. For own-only runs this is proved:
       `OwnDelRunOnly.eq_final` (`LeanObjectModel/OwnDelPerm.lean`); runs
       interleaved with other threads' edges are DEL-INTERLEAVED.
     - DEL-INTERLEAVED (Interference): the call's split deletion run with
@@ -4670,13 +4670,19 @@ and its exit are on main.
       run at an unfinished slot, the child allocated, its count in
       `(LEAN_RC_STUCK_ST, 0)`, so that the merged `scanAbort`, and `free`
       and `pop` with the release open, have no instance. Along the call's
-      own-only run this is proved (`DelRunInv.recordOpen`). Other threads'
+      own-only run this is proved at the call's run, under the run's
+      invariant (`DelRunInv.recordOpen`; `OwnDelLoop.runInv` carries it
+      given `DelLoopNodup`, from the atomic landing's `Deletion`). Other threads'
       steps move the child's count out of the band that run's invariant
       carries (`DelRunInv.relOpen`), to `LEAN_RC_STICKY_DROP` and below.
       Open question: with other threads' steps interleaved, does
       `scanAbort`'s premise, or `free`'s or `pop`'s state with the release
-      open, become reachable? If so, `scanAbort` there is a runtime path
-      DEL-INTERLEAVED must cover, not an impossible one. Exit: that
+      open, become reachable? The runtime never aborts: if such a state is
+      reachable, the runtime's add there (or a use after free) is at a
+      state no labelled arm admits, and DEL-INTERLEAVED must cover it.
+      `DelStep`'s docstring (`LeanObjectModel/RelySteps.lean`) sketches
+      why `scanAbort`'s is not (the slot's reference held, `Headroom`);
+      `free`'s and `pop`'s are not addressed there. Exit: that
       question answered, with the invariant over interleaved runs or the
       reachable path modelled, and the tests' docstrings citing it.
     - GETWIN-2 (SC): the call's own get through `lean_st_ref_get`'s

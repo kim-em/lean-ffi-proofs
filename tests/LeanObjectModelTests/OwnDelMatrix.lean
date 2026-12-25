@@ -36,7 +36,8 @@ steps, and primitive steps (`EnvPrim`).
   count in `(LEAN_RC_STUCK_ST, 0)` (`RecordOK`). These are facts of the two
   states, not a general claim.
 - **Synthetic pre-states** (`no_abort`, `no_free_open`, `no_pop_open`):
-  built by hand, unreachable on own-only runs (`DelRunInv.recordOpen`),
+  built by hand, unreachable at the call's run on own-only runs under the
+  run's invariant (`DelRunInv.recordOpen`, given `DelLoopNodup`),
   their reachability under other threads' steps open (DEL-RECORD-INV,
   STATUS.md): the merged `scanAbort` with the box freed (`abortA`), the
   merged `free` (`freeF`) and `pop` (`popP`) with a release open, none
@@ -451,8 +452,9 @@ theorem recordOK_e₁ (rd : ByteReader) : RecordOK (e₁ rd) := by
 /-! ## Synthetic pre-states: merged steps with a release open that no label takes
 
 Each pre-state below is built by hand, not reached by steps from the
-discipline's state. On own-only runs it is unreachable
-(`DelRunInv.recordOpen`: an open release's child is the active slot's,
+discipline's state. At the call's run on own-only runs it is unreachable
+under the run's invariant, which `OwnDelLoop.runInv` carries given
+`DelLoopNodup` (`DelRunInv.recordOpen`: an open release's child is the active slot's,
 below the field count, allocated, at a count in
 `(LEAN_RC_STUCK_ST, 0)`). Whether other threads' steps make `scanAbort`'s
 premise, or `free`'s or `pop`'s state with the release open, reachable is

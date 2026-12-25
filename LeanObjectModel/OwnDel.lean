@@ -1147,14 +1147,18 @@ theorem DelRunInv.check {H₀ : LeanHeap} {a : Nat} {g g' : GState} {Fd : List N
   exact ⟨b, k, ob, ow, ha, by rw [hV]; exact hb, hw, by rw [hV]; exact hwo, hlo, hhi⟩
 
 /-- **An open record of the call's run is at an unfinished slot** (not
-trusted), along the call's own-only run (`DelRunInv`, which
-`OwnDelStart.runInv` and `OwnDelLoop.runInv` carry): its object active at
-a slot `k` before the end, the child at that slot allocated, its count in
-`(LEAN_RC_STUCK_ST, 0)`. So at the run the merged `scanAbort`
-(which needs the child freed or its count outside that band), and the
-merged `free` (`k` the end) and `pop` (nothing active) with the record
-open, have no instance on the call's own-only run. Whether other threads'
-steps make them reachable is DEL-RECORD-INV's open question. -/
+trusted), under the run's invariant (`DelRunInv`, at the call's run `0`;
+`OwnDelStart.runInv` establishes it, and `OwnDelLoop.runInv` carries it
+along the call's own-only run given `DelLoopNodup`, which the atomic
+landing's `Deletion` gives, `Deletion.loopNodup`): its object active at a
+slot `k` before the end, the child at that slot allocated, its count in
+`(LEAN_RC_STUCK_ST, 0)`. The band is `relOpen`'s widened to the one
+`scanAbort` tests, which other threads' steps keep (a frozen child's count
+is below `relOpen`'s). So at the call's run the merged `scanAbort` (which
+needs the child freed or its count outside that band), and the merged
+`free` (`k` the end) and `pop` (nothing active) with the record open, have
+no instance on such a run. Whether other threads' steps make them
+reachable is DEL-RECORD-INV's open question. -/
 theorem DelRunInv.recordOpen {H₀ : LeanHeap} {a : Nat} {g : GState} {Fd : List Nat}
     {r : DelRun} (hI : DelRunInv H₀ a g Fd r) {t w : Nat} (h : r.rel = some (t, w)) :
     ∃ b k ob ow, r.active = some (b, k) ∧ g.V.heap b = some ob ∧ k < (delRefs ob.2).length ∧

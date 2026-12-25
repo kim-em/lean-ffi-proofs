@@ -41,9 +41,11 @@ the call's own-only prefix this follows from the run's invariant
 `stMerged`): `plainLive` at a child at `2` and `finalST` at a child at
 `1`, each its merged step (`DelStepAt.toDelStep`).
 
-**v2 relabelled** (`relabel`): the merged `scanLive` at a count off the
-band is `plainLive` at a single-threaded count, and `skip` at the
-persistent and the frozen counts.
+**The drop off the band, labelled by the count** (`relabel`): at a
+single-threaded count above `1` the drop is `plainLive`, at the persistent
+and the frozen counts it is `skip`; each is a merged step
+(`DelStepAt.toDelStep`). This shows the labels on these pairs; it does
+not show that every merged `scanLive` pair has one.
 
 `wfM` and `wfS` show that readers encoding the fixtures exist, so no test
 here is vacuous.
@@ -608,10 +610,10 @@ end
 /-- Non-vacuous: such a reader exists. -/
 example : ∃ rd, (VS 2).WF A rd := wfS
 
-/-- **v2's drop at a count off the band, relabelled by the count**: the
-merged `scanLive` at a single-threaded `2` is `plainLive`, at the
-persistent `0` and the frozen `LEAN_RC_STICKY_DROP` it is `skip` (each the
-merged step of its label, `DelStepAt.toDelStep`). -/
+/-- **The drop off the band, labelled by the count**: at a
+single-threaded `2` the drop is `plainLive`, at the persistent `0` and the
+frozen `LEAN_RC_STICKY_DROP` it is `skip`, each a merged step
+(`DelStepAt.toDelStep`). -/
 theorem relabel {rd rd' : ByteReader} (hS : (VS 2).WF A rd) (hM : Va.WF A rd') :
     (DelStepAt A (.plainLive 0 tid 0x400 0 0x40) (fun _ => 0) (n₁ rd) (n₂ rd) ∧
       DelStep A (fun _ => 0) (n₁ rd) (n₂ rd)) ∧
