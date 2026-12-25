@@ -79,9 +79,9 @@ inductive GRunS.SeqOn (A : AddrProfile) (Ψ : RetPolicy) (Φ : Type)
       (rest : GRunS.SeqOn A Ψ Φ OwnE EnvE Q P tid hf (s₁.g.keepW W) φ₁ s₁ tr φₑ) :
       GRunS.SeqOn A Ψ Φ OwnE EnvE Q P tid hf W φ s (⟨false, c, p, s₁⟩ :: tr) φₑ
 
-/-- The own edge of `GRunS.Seq`, as a `GRunS.SeqOn` parameter (not
-trusted): an `OwnStepS` step at the writer predicate `GRunS.Seq` uses, the
-phase `Unit`. -/
+/-- The own edge of `GRunS.Seq`, as a `GRunS.SeqOn` parameter: an
+`OwnStepS` step at the writer predicate `GRunS.Seq` uses, the phase
+`Unit`. -/
 def GRunS.seqOwn (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (tid : Nat) (hf : Nat → Nat)
     (W : List Nat) (_ : Unit) (c p : Nat → Nat) (s s₁ : RunState) (_ : Unit) : Prop :=
   OwnStepS A Ψ Q₀ Q tid (fun d => d ∈ W ∨ d ∈ s.g.callW W s₁.g) hf c p s s₁

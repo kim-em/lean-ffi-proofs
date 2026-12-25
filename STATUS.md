@@ -9,9 +9,10 @@ STATUS.md](https://github.com/kim-em/lean-c-ffi-proofs/blob/main/STATUS.md), as 
 
 ## Toolchain
 
-`leanprover/lean4:v4.38.0-rc1` (`lean-toolchain`), shared with
-`lean-c-frontend` and `lean-verified-c-compiler` (kim-em/lean-verified-c-compiler#253);
-`asm_extern`'s move is kim-em/asm_extern#121.
+`leanprover/lean4:v4.38.0-rc1` (`lean-toolchain`).
+`asm_extern` and lean-c-ffi-proofs (`c/` and `bridge/`) are on `v4.38.0-rc2` at their
+`main`, and require this package at commits whose `lean-toolchain` is `v4.38.0-rc1`
+(README.md's *Using this package* asks for the pinned commit's toolchain).
 
 ## Milestones complete
 
@@ -2263,8 +2264,9 @@ and its exit are on main.
     exchanges its global ref beside a kept target present at the entry,
     kept by another ref's edge alone and carried across the actual
     exchange, where the full frame off the thunk fails at the exchanged
-    ref (`KeptAcross`, `ThunkGetOwn.globalFrame_cut`). Typed over-application with exchanges (`AcceptsNX`, the
-    `apply_over*_events` forms) is REFST-TYPED's (owner REFST), after it. The merged statements over
+    ref (`KeptAcross`, `ThunkGetOwn.globalFrame_cut`). Typed over-application with exchanges (the
+    `apply_over*_events` forms at callees that exchange refs) is REFST-TYPED's (owner REFST, under
+    milestone 5's *Open, by name*), after it. The merged statements over
     observations of operations keep their names under
     `CodeSpecs.OpsOnly` (`ApplyAux.toInterleaved`, the nest family) or
     the callee's `CodeSpec.OpsOnly` (`CodeCall.post`, `CodeCall.globalInv`),
@@ -4645,7 +4647,26 @@ and its exit are on main.
       discipline at a call's entry. The concurrent per-invocation statement,
       which would tie a compiled call's execution to such a run, waits
       on `lean-verified-c-compiler` milestone 10 (*Waiting on*).
+      The interference argument's share of this package's part of the
+      exit (PLAN.md, milestone 5: "Exit, this package's part of the
+      source-level first exit: the closure and thunk contracts and the
+      interference argument") is the argument itself: `GlobalInv`
+      preserved under `Rely`, with its proofs. The concurrent theorem
+      form is not part of it (PLAN.md:
+      "Moved to lean-c-ffi-proofs's PLAN.md: … the rest of the exits,
+      the concurrent theorem form …"), so the External item below does
+      not hold it open. The open items that still complete the
+      interference argument are
+      OP3-5-DEL, DEL-INTERLEAVED, DEL-TASK-DEACTIVATE, DEL-RECORD-INV,
+      RELAXRF-DROP, SKIP-LINEARIZE, OP3-LIFT, OP3-TEMP-PLACE,
+      COPY-SRCDROP, GETWIN-2, IRUN-BUILD-PREFIX, IRUN-BUILD-HPUT,
+      DROPFREES-HIADDR, RUNTIME-COVERAGE, SIZED-HEADROOM and OP3-6b.
   - Open, by name:
+    - REFST-TYPED (REFST): typed over-application with exchanges, the
+      `apply_over*_events` forms (`ClosureArity.lean`) for callees whose
+      code exchanges refs, as `OverFresh` tests it at the code level
+      (`tests/LeanObjectModelTests/RefSTThunk.lean`); closes when those
+      forms are stated and proved.
     - OP3-5-DEL (Interference): the call's own deletion, its ledgers
       compared with the whole drop's up to `List.Perm` on the common
       atomic domain. For own-only runs this is proved:
@@ -6221,5 +6242,5 @@ and its exit are on main.
 - kim-em/asm_extern#124 tracks what asm_extern does with this package.
   asm_extern now requires `lean_object_model` at a0d0ca0 and imports
   `LeanObjectModel`.
-- kim-em/lean-c-ffi-proofs requires this package. Its pin, 4d80782, is
-  a commit of the split's branch and not on main.
+- kim-em/lean-c-ffi-proofs requires this package, at 6c9b322 (a commit
+  of `main`) in both `c/` and `bridge/`.

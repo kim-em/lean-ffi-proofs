@@ -7,6 +7,9 @@
 # - the OPSPLIT 3 relations' copies of the legacy ones (docs/TRUST.md,
 #   *Copied relations*), and its self-test;
 # - the library, the `deriving LeanRepr` handler and the tests;
+# - what trusted definitions use (docs/TRUST.md, the coverage check), from
+#   a dump of the built library, with its self-test and the dump's on its
+#   probe;
 # - the axiom and forbidden-construct check on the library and tests,
 #   and its self-test on the audit probe;
 # - the compiled-chain check of the gcd row's Newton division (the
@@ -37,6 +40,52 @@ grep -E '^self-test: (check_copies|the port check) rejects' <<<"$out" | grep -c 
   { echo "$out"; echo "check-copies: a self-test summary is missing"; exit 1; }
 grep -E '^self-test: (check_copies|the port check) rejects' <<<"$out"
 lake build LeanObjectModel LeanObjectModelDerive LeanObjectModelTests LeanObjectModelVerif
+# What trusted definitions use (docs/TRUST.md, the coverage check): dump
+# the built library's uses and check them, with the check's self-test, and
+# check the dump itself on its probe (probe/TrustDepsProbe.lean).
+lake build TrustDepsProbe
+dep_tmp=$(mktemp -d -p /var/tmp lean-object-model-deps.XXXXXX)
+trap 'rm -rf "$dep_tmp"' EXIT
+dep_fail() { echo "$1"; exit 1; }
+verif_mods=$(cd verif && find LeanObjectModelVerif -name '*.lean' | sed 's/\.lean$//; s|/|.|g' | sort)
+TMPDIR="$dep_tmp" lake env lean --run tools/TrustDeps.lean LeanObjectModel $verif_mods >"$dep_tmp/deps.txt" ||
+  dep_fail "the dependency dump failed"
+python3 -I scripts/trust-coverage.py --deps "$dep_tmp/deps.txt" . || dep_fail "the dependency check failed"
+python3 -I scripts/trust-coverage.py --deps-self-test "$dep_tmp/deps.txt" . ||
+  dep_fail "the dependency check's self-test failed"
+TMPDIR="$dep_tmp" lake env lean --run tools/TrustDeps.lean --also TrustDepsProbe TrustDepsProbe \
+  >"$dep_tmp/probe.txt" || dep_fail "the dependency dump of its probe failed"
+p=TrustDepsProbe t=$'\t'
+holder=$(grep -n '^structure Holder ' probe/TrustDepsProbe.lean | cut -d: -f1) || holder=
+[ -n "$holder" ] || dep_fail "self-test: probe/TrustDepsProbe.lean declares no structure Holder"
+# lines the dump must hold: uses, a constructor's owner, the kinds and the instances' records
+for e in "R$t$p.InValue$t$p.Used" "R$t$p.InType$t$p.Used" "R$t$p.InProp$t$p.Used" \
+  "R$t$p.ViaCtor$t$p.Used" "R$t$p.ViaCtor$t$p.Holder.mk" "R$t$p.Holder.mk$t$p.Used" \
+  "R$t$p.decP$t$p.P" "R$t$p.instDecidableEqColor$t$p.Color" "R$t$p.beqHolder$t$p.Holder" \
+  "R$t$p.EvenM$t$p.OddM" "R$t$p.OddM$t$p.EvenM" "R$t$p.ViaMatch$t$p.ViaMatch.match_1" \
+  "C$t$p.Holder.mk${t}probe/TrustDepsProbe.lean$t$holder${t}ctor$t$p.Holder" \
+  "I$t$p.decP${t}Decidable$t$p.P" "I$t$p.beqHolder${t}BEq$t$p.Holder" \
+  "I$t$p.instDecidableEqColor${t}DecidableEq$t$p.Color" "R$t$p.HelpMut$t$p.DecMut" \
+  "R$t$p.posUsed$t$p.Used" "R$t$p.posUsed$t$p.PosC" "R$t$p.Scoped.scopedPos$t$p.Used" \
+  "R$t$p.HelpWf$t$p.DecWf._mutual" "R$t$p.DecWf._mutual$t$p.Used" "R$t$p.locPos$t$p.Used"; do
+  grep -qxF "$e" "$dep_tmp/probe.txt" || dep_fail "self-test: the dependency dump lacks the line $e"
+done
+for e in "$p.decP:decidable" "$p.instDecidableEqColor:decidable" "$p.beqHolder:def" "$p.ViaMatch.match_1:matcher" \
+  "$p.InProof:def" "$p.DecMut:decidable" "$p.posUsed:propinst" "$p.Scoped.scopedPos:propinst" \
+  "$p.DecWf._mutual:def" "$p.locPos:propinst"; do
+  grep -qP "^C\t\Q${e%:*}\E\t[^\t]*\t[^\t]*\t${e##*:}\t" "$dep_tmp/probe.txt" ||
+    dep_fail "self-test: the dependency dump does not give ${e%:*} the kind ${e##*:}"
+done
+grep -qP "^C\t\Q$p.DecWf._mutual\E\t.*\tdef\t\Q$p.DecWf\E$" "$dep_tmp/probe.txt" ||
+  dep_fail "self-test: the dependency dump does not give $p.DecWf._mutual the owner $p.DecWf"
+# uses the dump must not hold: a proof's, a Decidable instance's value's and its mutual sibling's
+for e in "^R$t$p.InProof$t" "^R$t$p.decP$t$p.Used$" "^R$t$p.DecMut$t$p.HelpMut$"; do
+  st=0; grep -q "$e" "$dep_tmp/probe.txt" || st=$?
+  [ "$st" = 1 ] || dep_fail "self-test: the dependency dump has a use matching $e, or grep failed ($st)"
+done
+rm -rf "$dep_tmp"
+trap - EXIT
+echo "self-test: the dependency dump counts a value's, a type's, a proposition's and a constructor's uses, a Decidable instance's type's, a Prop-valued instance's type's (a scoped or local one's included), a mutual block's and a well-founded block's worker's, marks Decidable instances, Prop-valued instances and matchers, and records instances; not a proof's, a Decidable instance's value's or its mutual sibling's"
 # The axiom check runs when CheckAxioms.lean elaborates. `lake build Checks`
 # prints nothing when the artifact cache already holds that module, so
 # elaborate it directly, every time (its imports still come from the build).
