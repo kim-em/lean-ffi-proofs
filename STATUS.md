@@ -5178,9 +5178,12 @@ and its exit are on main.
     own slots are written. `Obj.KindKept` admits each such fill, but none
     is an `OtherStepPK` step: `assumed` asks the object held directly
     (`GlobalExclusive`), and `SlotWrite` has no placeholder-fill case. A
-    copy shared in the graph is incremented (`lean_inc`, 1734, 1825): a
+    copy shared in the graph is incremented (`lean_inc`, 1734): a
     modelled step (`EnvStepP.prim`, the copy reachable from the copier's
-    held root, `OtherAccessible`), from a state only those fills reach.
+    held root, `OtherAccessible`), from a state those fills reach (or, for
+    a source object whose field is itself, which immutable Lean values do
+    not form, from the root's allocation alone); the promise arm's
+    increment (1825) is outside the model, which has no promise body.
     Exit: those fills admitted (a fill of an object reached only through
     the writer's unpublished copy), in a variant, or a theorem that a run
     of them, unpublished until it returns, lands as allocations of its
