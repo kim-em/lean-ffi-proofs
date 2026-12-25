@@ -127,12 +127,14 @@ premises are its `DelStep` constructor's (`DelStepAt.toDelStep`), narrowed:
 - a single-threaded child's drop is `plainLive` (above 1, the store of
   `lean_internal_sub_rc`, lean.h:433-442) or `finalST` (at 1, pushed:
   `push_back`, object.cpp:329-332, `set_next`, object.cpp:299-328);
-- a multi-threaded child's drop is split at its sticky test (in `dec`,
-  object.cpp:340-353): `check`, the test passed, a release of the child
-  opened (`DelRun.rel`), then `commit` (the `fetch_add` not returning -1)
-  or `finalMT` (returning -1, pushed); or `skip` (`dec`'s `lean_is_never_freed` arm, lean.h:694-697: the
-  test read a persistent count or one at or below `LEAN_RC_STICKY_DROP`),
-  the count and bytes as they are, the slot advanced;
+- past the positive-count tests, the drop is split at its sticky test (in
+  `dec`, object.cpp:347, `lean_is_never_freed`, lean.h:694-697): `check`,
+  the test passed at a negative current count, a release of the child
+  opened (`DelRun.rel`), then `commit` (the `fetch_add`, object.cpp:349,
+  not returning -1) or `finalMT` (returning -1, pushed); or `skip` (the
+  test read a persistent count or one at or below `LEAN_RC_STICKY_DROP`,
+  at a nonpositive current count, so zero and an overflowed single-threaded
+  count included), the count and bytes as they are, the slot advanced;
 - every arm but `commit` and `finalMT` has no child release open, and those
   two have the label's `(tid, w)` open.
 State pairs `DelStep` admits that have no label: `scanAbort`'s; a whole
@@ -148,24 +150,29 @@ The read: `skip` and `check` read the child's count through `DelChildObs`,
 which equates the observed count with the current one by construction.
 Their premises on the current count (`ow.1.rc ≤ 0`, `ow.1.rc < 0`) are about
 a negative count, and every modelled count move keeps a negative count
-negative (`CountMove.neg`, RelySteps.lean); at the end of a run whose own
-steps keep a protected root, its count is negative
-(`Interleaved.valueAt_rc`, RelyRC.lean). Which writes the runtime's load may
+negative (`CountMove.neg`, RelySteps.lean); a protected root whose count
+is negative at a run's start has a negative count at its end
+(`Interleaved.valueAt_rc`, RelyRC.lean, under its premises). Which writes the runtime's load may
 observe is the `m_rc` premise's and is not settled here. A negative count is
 not always a shared one: an overflowed single-threaded count
 (`LEAN_RC_STUCK_ST`'s band) is negative and unshared (`isUnshared`).
 The envelope: the model excludes a test deciding on a value other than the
 one `DelChildObs` gives, and an add (`commit`, `finalMT`) landing at or below
 `LEAN_RC_STUCK_ST`. The runtime's `fetch_add` has no lower-bound test; the
-range `rcStuckSt < rc` is the merged arm's, resting on the increment
+restriction `rcStuckSt < rc` on the count at the add is the merged arm's, resting on the increment
 headroom premise (`Headroom`), as `DelStep.scanCommit`'s does.
 The worklist's other sites: `pop` is `pop_back` (object.cpp:334-338) over
 `get_next` (object.cpp:287-297), which reads the next entry as the header's
 low six bytes, the top two cleared (object.cpp:289-292). `pop`'s `LinkAt`
 matches exactly those six bytes and asks no `Packable` of the entry it
-reads, as C reads the packed 48-bit pointer; an entry at or above `2 ^ 48`
-is outside what the pushes enqueue (`Packable`), and whether a fresh block
-can lie there is DROPFREES-HIADDR's (STATUS.md).
+reads, as C reads the packed 48-bit pointer. `pop` takes `t` as the full
+current head, while `get_next` decodes the low 48 bits, and `LinkAt` fixes
+the next head only modulo `2 ^ 48`; for a link a modelled push writes, its
+`Packable` of the old head makes the decoding exact. A push installs the
+child's full address as the head, `Packable` asked of the previous head only
+(`set_next`, object.cpp:299-328, `push_back`, object.cpp:329-332);
+whether an object can lie at or above `2 ^ 48` is
+DROPFREES-HIADDR's (STATUS.md).
 The kinds: every arm that takes an object into the deletion (`start`,
 `finalST`, `finalMT`) and `free` ask `DelKind`, so no step deletes a task,
 a promise or an external object: C deactivates the first two and runs the
@@ -174,8 +181,9 @@ External objects and promises are outside the plan's scope, their deletion
 needing its own contract, and the contracts require that the call cannot
 reach one (PLAN.md:191-195); tasks are outside the heap invariant until
 milestone 5 models them (PLAN.md:189-191).
-`free`'s paths are `lean_free_object`
-(object.cpp:269-285) and `lean_free_small_object` (lean.h:608-617). -/
+`free`'s paths are the dispatch's direct calls, `lean_dealloc` and
+`lean_free_small_object` (lean.h:608-617), the free paths of the dispatcher
+`lean_free_object` too (object.cpp:269-285). -/
 inductive DelStepAt (A : AddrProfile) : DelAct → (Nat → Nat) → GState → GState → Prop
   | start {s s' : GState} {tid a : Nat} {o : Obj} :
       s.V.heap a = some o → a ∉ s.D → DelKind o.2 → rawCount o.1.rc = some 1 → s.held a = 1 →

@@ -4648,7 +4648,9 @@ and its exit are on main.
   - Open, by name:
     - OP3-5-DEL (Interference): the call's own deletion, its ledgers
       compared with the whole drop's up to `List.Perm` on the common
-      atomic domain; in progress.
+      atomic domain. For own-only runs this is proved, pending merge:
+      `OwnDelRunOnly.eq_final` (`LeanObjectModel/OwnDelPerm.lean`); runs
+      interleaved with other threads' edges are DEL-INTERLEAVED.
     - DEL-INTERLEAVED (Interference): the call's split deletion run with
       other threads' edges between its steps (`SeqRD`) compared with the
       atomic landing; the own-only comparison is OP3-5-DEL's
@@ -4657,9 +4659,10 @@ and its exit are on main.
       suffices.
     - DEL-TASK-DEACTIVATE (Interference): a deletion reaching a task, which
       `lean_del_core_other` deactivates (`deactivate_task`,
-      object.cpp:417-419) rather than frees; every deletion step asks
-      `DelKind`, so no modelled deletion reaches one (`DropPre` excludes
-      task deletion). Exit: a deletion arm for task deactivation, the
+      object.cpp:417-419, which can drop a completed task's value and
+      free the task); the steps taking an object into the deletion and
+      `free` ask `DelKind`, so no modelled deletion reaches one (`DropPre`
+      excludes task deletion). Exit: a deletion arm for task deactivation, the
       default, as PLAN.md has milestone 5 model tasks; or a scope statement
       tied to PLAN.md's rule that tasks are contracted only when already
       completed.
