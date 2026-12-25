@@ -2073,7 +2073,8 @@ consumes the references `c` and produces `p` of the thread taking it:
   skip a `skippedDrop` entry, `lean_dec_ref` with its deletion (`DecRef`,
   in `DropPreGlobal`), and `lean_dec_ref_cold` called directly
   (`DecRefCold`), consuming one, the drops skipped at sticky or frozen
-  counts `skippedDrop` entries;
+  counts `skippedDrop` entries; a skip writes nothing, and is linearized
+  at its deciding read (docs/TRUST.md, the `m_rc` row);
 - `lean_free_object` and `mi_free` of an object (`FreeObject`,
   `MiFree`, in `FreeObjectPreGlobal`, `MiFreePreGlobal`), consuming the
   object's reference and handing its edges that are not `stale` to the
@@ -7560,7 +7561,9 @@ the sticky check and the count update of a drop are one step:
   freed). The loop reads, on starting on the object, its tag and
   bound, then each slot's word (`DelScanRead`), and `w`'s count. A drop that leaves `w` alive is
   `lean_dec_ref`'s (`DecRefLive`: only the count word written; at a
-  sticky or frozen count nothing, a `skippedDrop` entry). A drop that
+  sticky or frozen count nothing, a `skippedDrop` entry; such a skip,
+  with no record open, writes nothing and is linearized at its deciding
+  read, docs/TRUST.md, the `m_rc` row). A drop that
   exhausts `w` (a single-threaded 1, not written, or a multi-threaded
   `-1`, written 0; `decRef` none), its last reference, with no other
   held and every other entry about it `stale`, pushes `w` on the

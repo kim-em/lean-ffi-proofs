@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 """The runtime source audit of the trusted sources (`GRAMMARS`): the decimal split path's grammar,
-gcd's, the deletion loop's labelled steps, and the target-platform row of docs/TRUST.md.
+gcd's, the deletion loop's labelled steps, and the target-platform and `m_rc` premise rows of
+docs/TRUST.md.
 
 Usage: python3 -I scripts/runtime_audit.py [ROOT]
        python3 -I scripts/runtime_audit.py --self-test [ROOT]
@@ -10,8 +11,10 @@ Usage: python3 -I scripts/runtime_audit.py [ROOT]
 LeanObjectModel/DecGrammar.lean, LeanObjectModel/GcdGrammar.lean and
 LeanObjectModel/OwnDel.lean are trusted readings of the runtime's decimal
 printing, `lean_nat_gcd` and `lean_dec_ref_cold`'s deletion loop
-(docs/TRUST.md), and the target-platform row of docs/TRUST.md the premise
-that the target is little-endian LP64 (the row read alone: `trust_row`).
+(docs/TRUST.md); the target-platform row of docs/TRUST.md is the premise
+that the target is little-endian LP64, and its `m_rc` premise row the
+premise on the inline count accesses, with where a skipping drop is
+linearized (each row read alone: `trust_row`).
 A grammar's docstrings cite the runtime source by `file:line` or
 `file:first-last`, the file by its name or a path suffix (`Big/Div.lean`,
 `ByteArray/Basic.c`): a citation with a directory names the one
@@ -37,7 +40,7 @@ closed:
 - an origin `toolchain-lean` row's lines equal the installed toolchain's
   copy (`lean --print-prefix`): its Lean sources and `lean.h`;
 - the grammars' prefixes are distinct, and each site belongs to one
-  grammar (its prefix, `dec.`, `plat.`, `gcd.` or `del.`); every `.lean:`, `.c:`, `.cpp:` or `.h:`
+  grammar (its prefix, `dec.`, `plat.`, `gcd.`, `del.` or `rc.`); every `.lean:`, `.c:`, `.cpp:` or `.h:`
   and a digit (or a space and a digit) in a grammar is in a citation the
   audit reads, its file the whole name before the `:`, its range ending
   with no other range syntax after it; every citation is a forward range and
@@ -62,11 +65,13 @@ import tempfile
 # `## Trusted definitions` table whose Definition cell is `cell` (`trust_row`).
 TRUST = 'docs/TRUST.md'
 PLATFORM_CELL = 'the target platform (LP64)'
+M_RC_CELL = 'the `m_rc` premise (decision 32 b; PLAN.md, *Concurrency, and the `m_rc` premise*)'
 GRAMMARS = (
     ('dec', 'LeanObjectModel/DecGrammar.lean', 'the decimal grammar'),
     ('plat', (TRUST, PLATFORM_CELL), 'the target-platform row'),
     ('gcd', 'LeanObjectModel/GcdGrammar.lean', 'the gcd grammar'),
     ('del', 'LeanObjectModel/OwnDel.lean', 'the deletion steps'),
+    ('rc', (TRUST, M_RC_CELL), 'the `m_rc` premise row'),
 )
 GRAMMAR = GRAMMARS[0][1]
 PINS = 'scripts/runtime_audit.pins'
@@ -367,6 +372,22 @@ SITES = {
     'del.freeObject': 'DelStepAt.free',
     'del.freeSmall': 'DelStepAt.free',
     'del.isSt': 'DelChildObs (the assertion\'s load)',
+    'rc.getRc': 'the `m_rc` premise (the reads on a drop\'s path)',
+    'rc.setRc': 'the `m_rc` premise (the persistent marking\'s store of 0)',
+    'rc.isSt': 'the `m_rc` premise (no increment off 0: the single-threaded test)',
+    'rc.hasRc': 'the `m_rc` premise (the persistent marking\'s guard)',
+    'rc.sticky': 'the `m_rc` premise (the never-freed band)',
+    'rc.unstuckMt': 'the `m_rc` premise (no increment off 0: the shared test)',
+    'rc.neverFreed': 'Prim.decRefCold, DelStepAt.skip (the deciding read)',
+    'rc.incRefN': 'the `m_rc` premise (no increment off 0)',
+    'rc.decRef': 'Prim.decRefLive, Prim.decRef (the skip at 0, its deciding read)',
+    'rc.nonHeapHeader': 'the `m_rc` premise (a count of 0 at creation)',
+    'rc.dec': 'DelStepAt.skip (the deletion\'s skip)',
+    'rc.incHuge': 'the `m_rc` premise (no huge increment off 0)',
+    'rc.decRefCold': 'Prim.decRefCold (the cold skip)',
+    'rc.isUnshared': 'the `m_rc` premise (no marking off 0: the unshared test)',
+    'rc.markPersistent': 'the `m_rc` premise (a count of 0 by promotion)',
+    'rc.markMt': 'the `m_rc` premise (no marking off 0)',
 }
 
 # A citation's file is the whole run of non-delimiter characters before its
@@ -558,6 +579,7 @@ def self_test(root):
     tc0 = open(os.path.join(root, 'lean-toolchain')).read().strip()
     trust0 = open(os.path.join(root, TRUST)).read()
     prow, _ = trust_row(trust0, PLATFORM_CELL)
+    mrow, _ = trust_row(trust0, M_RC_CELL)
     theading = TRUST_HEADING
     other = next(l for l in trust0.split('\n') if l.startswith('| `Layout.*` |'))
     GCD = next(f for p, f, _ in GRAMMARS if p == 'gcd')
@@ -730,6 +752,12 @@ def self_test(root):
          'OwnDel.lean cites object.cpp:1-2, inside no pinned range'),
         ('a del citation of a gcd-only pin', pins0, {DEL: del0 + '\n-- object.cpp:2249-2281\n'},
          'OwnDel.lean cites object.cpp:2249-2281, inside no pinned range'),
+        ('an rc pin cited at no exact endpoints', pins0,
+         {TRUST: trust0.replace(mrow, mrow.replace('lean.h:393-403', 'lean.h:393-402'))},
+         'rc.getRc (lean.h:393-403) is cited nowhere'),
+        ('an rc citation of a range only other groups pin', pins0,
+         {TRUST: trust0.replace(mrow, mrow.replace('rests on this premise.', 'rests on this premise (object.cpp:329-332).', 1))},
+         'cites object.cpp:329-332, inside no pinned range'),
     ]
     failed = 0
     for desc, pins, gram, want in mutations:
