@@ -28,6 +28,9 @@ with the current count (`DelObsAgree.of_current`).
   earlier run moves it back; and the edit at the call's run itself, the
   touch of index `0` at `del a 0`, is no `EnvE_RDAt` edge (`no_env_at_own`).
 - **No free of an external object** (`no_free_external`).
+- **The whole drop, split** (the last example): the merged pair `no_whole`
+  finds no label for is `check` at the call's thread then `commit`
+  (`DelStepAt.of_scanLive_band`).
 - **Equal runs** (`u_erase0`, `u_erase1`, `w_erase0`, `w_erase2`): with two
   empty runs, the call's at `0`, another thread's erase is admitted only at
   `1`, though both erases leave the same list; with three, the call's at
@@ -232,5 +235,21 @@ example (rd : ByteReader) : ∃ i₁ i₂, (PhaseRD.del 0x400 0) = .del 0x400 i�
     (PhaseRD.del 0x400 1) = .del 0x400 i₂ ∧ (u₀ rd).g.dels[i₁]? = some e ∧
     (u₀ rd).g.dels[i₂]? = some e :=
   EnvE_RDAt.run_eq (r := e) rfl (w_erase0 rd) (w_erase2 rd)
+
+/-! ## The whole drop, split -/
+
+/-- **The whole multi-threaded drop is the test then the add**
+(`DelStepAt.of_scanLive_band`): the merged pair `no_whole` finds no label
+for, from the start's state to the state after the add, is `check` at the
+call's thread, then `commit`. -/
+example (rd : ByteReader) (hV : V₀.WF A rd) :
+    ∃ s₁, DelStepAt A (.check 0 tid 0x400 0 0x40 (-3)) (fun _ => 0) (t₁ rd).g s₁ ∧
+      DelStepAt A (.commit 0 tid 0x400 0 0x40) (fun _ => 0) s₁ (t₂ rd).g :=
+  ⟨_, DelStepAt.of_scanLive_band (r := ⟨some (0x400, 0), [], none⟩) (o := P) (ow := box (-3))
+    (rc' := -2) (by decide) (by simp [t₁, GState.releasers, DelRun.releaser?]) rfl rfl rfl rfl
+    (by decide) ((hV.1.objAt rfl).delScanRead 0) rfl (hV.countWordAt rfl) (by decide)
+    ⟨box (-3), rfl, rfl, LeanObjectModelTests.RelySteps.setRcBytes_writes rd (-2),
+      LeanObjectModelTests.RelySteps.setRcBytes_at rd (-2)⟩
+    rfl rfl (by simp [t₁, t₂, LeanObjectModelTests.RelySteps.box]) rfl rfl (by decide)⟩
 
 end LeanObjectModelTests.OwnDel

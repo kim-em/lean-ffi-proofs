@@ -44,9 +44,10 @@ the call's own-only prefix this follows from the run's invariant
 **The drop off the band, labelled by the count** (`relabel`): at a
 single-threaded count above `1` the drop is `plainLive`, at the persistent
 and the frozen counts it is `skip`; each is a merged step
-(`DelStepAt.toDelStep`). The converse, that every merged `scanLive` pair
-with no record open has a label, is `DelStepAt.of_scanLive` and
-`DelStepAt.of_scanLive_band`.
+(`DelStepAt.toDelStep`). The converse at two of these pairs
+(`relabelConv`): the merged drops with no record open, at `2` and at
+`LEAN_RC_STICKY_DROP`, are `plainLive` and `skip` by
+`DelStepAt.of_scanLive`.
 
 `wfM` and `wfS` show that readers encoding the fixtures exist, so no test
 here is vacuous.
@@ -624,5 +625,28 @@ theorem relabel {rd rd' : ByteReader} (hS : (VS 2).WF A rd) (hM : Va.WF A rd') :
       DelStep A (fun _ => 0) (m₂ rd') (m₃ rd')) :=
   ⟨⟨plainS hS, (plainS hS).toDelStep⟩, ⟨skipP hM, (skipP hM).toDelStep⟩,
     ⟨skipF hM, (skipF hM).toDelStep⟩⟩
+
+/-- **The converse at these pairs** (`DelStepAt.of_scanLive`): the merged
+drop at the single-threaded `2` with no record open is `plainLive`, and at
+the frozen `LEAN_RC_STICKY_DROP` it is `skip`. -/
+theorem relabelConv {rd rd' : ByteReader} (hS : (VS 2).WF A rd) (hM : Va.WF A rd') :
+    DelStepAt A (.plainLive 0 tid 0x400 0 0x40) (fun _ => 0) (n₁ rd) (n₂ rd) ∧
+      DelStepAt A (.skip 0 tid 0x400 1 0x80 SD) (fun _ => 0) (m₂ rd') (m₃ rd') := by
+  have h1 := DelStepAt.of_scanLive (A := A) (s := n₁ rd) (s' := n₂ rd)
+    (i := 0) (r := ⟨some (0x400, 0), [], none⟩) (o := Q) (ow := box 2) (rc' := 1) tid rfl rfl rfl rfl
+    (by decide) ((hS.1.objAt rfl).delScanRead 0) rfl (hS.countWordAt rfl) (by decide)
+    (rcUpd (o := box 2) rfl rfl
+      (by show VS 1 = (⟨(HS 2).setRc 0x40 1, [], _⟩ : AllocView); rw [setRc_S]; rfl))
+    rfl rfl (by dsimp only [n₁, n₂]; decide) rfl rfl (by decide)
+  have h2 := DelStepAt.of_scanLive (A := A) (s := m₂ rd') (s' := m₃ rd')
+    (i := 0) (r := ⟨some (0x400, 1), [], none⟩) (o := R (-1)) (ow := box SD) (rc' := SD) tid rfl rfl rfl
+    rfl (by decide) (scanR (wfR hM) (((hW₁ hM).1.objAt rfl).delScanRead 1)) rfl
+    (cwM ((hW₁ hM).countWordAt rfl) (by decide)) (by decide)
+    (RcUpdate.self (show Va.heap 0x80 = some (box SD) from rfl)
+      (cwM ((hW₁ hM).countWordAt rfl) (by decide)))
+    rfl rfl (by dsimp only [m₂, m₃]; decide) rfl rfl (by decide)
+  simp only [show 1 < (RelySteps.box 2).1.rc by decide, show ¬ 1 < (box SD).1.rc by decide, ↓reduceIte]
+    at h1 h2
+  exact ⟨h1, h2⟩
 
 end LeanObjectModelTests.OwnDelRun

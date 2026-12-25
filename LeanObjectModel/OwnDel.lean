@@ -28,7 +28,11 @@ one labelled step at a time:
   the deletion list with the run it is at, never the call's (a deletion's
   worklist is a local of its thread's `lean_dec_ref_cold`, object.cpp:478);
 - `SeqRD`, the spine at these edges.
-Proved here: the embedding into `DelStep`; that the current read policy
+Proved here: the embedding into `DelStep`, and its converse for the drops
+(`DelStepAt.of_scanLive`, `of_scanLive_band`, `of_scanLive_open`,
+`of_scanFinal_open`); that an open record of the call's own-only run
+excludes the merged `scanAbort`, `free` and `pop` (`OwnDelRunOnly.recordOpen`);
+that the current read policy
 agrees with the current count (`DelObsAgree.of_current`); that every modelled
 step of the other threads is an edit to the deletion list
 (`OtherStepT.delsEdit`; which run it is at is `EnvE_RD`'s); and that an
@@ -142,15 +146,20 @@ premises are its `DelStep` constructor's (`DelStepAt.toDelStep`), narrowed:
   count included), the count and bytes as they are, the slot advanced;
 - every arm but `commit` and `finalMT` has no child release open, and those
   two have the label's `(tid, w)` open.
-State pairs `DelStep` admits that have no label: `scanAbort`'s; a whole
-multi-threaded `scanLive` in band, or `scanFinal` at -1, with no record open
-(the check and the add in one step); the frozen no-write retest (`scanLive`
-at or below `LEAN_RC_STICKY_DROP` with a record open). Two merged steps with
+State pairs `DelStep` admits that have no label, among them: `scanAbort`'s;
+a whole multi-threaded `scanLive` in band, or `scanFinal` at -1, with no
+record open (the check and the add in one step); the frozen no-write retest
+(`scanLive` at or below `LEAN_RC_STICKY_DROP` with a record open); `free`
+and `pop` with a record open; and pairs with a record open on another child
+than the slot's (which at the call's run the phase shape excludes,
+`DelPhaseShape.cursor`), or at a nonnegative count. Two merged steps with
 a record open are labelled through another arm, being the same state pair:
 `scanLive` at any count in `(LEAN_RC_STICKY_DROP, -1)` with `(tid, w)` open
 is `commit`'s (its update is the same add, and `CountWordAt` gives
-`CountApart` since the count changes), `scanFinal` at -1 with it open is
-`finalMT`'s.
+`CountApart` since the count changes; `DelStepAt.of_scanLive_open`),
+`scanFinal` at -1 with it open is `finalMT`'s (`DelStepAt.of_scanFinal_open`).
+With no record open, every `scanLive` pair is labelled off the band
+(`DelStepAt.of_scanLive`) and splits in band (`DelStepAt.of_scanLive_band`).
 The read: `skip` and `check` read the child's count through `DelChildObs`,
 which equates the observed count with the current one by construction.
 Their premises on the current count are `skip`'s nonpositive count
@@ -357,16 +366,21 @@ theorem DelStepAt.toDelStep {act : DelAct} {c : Nat → Nat} {s s' : GState}
 (`r.rel = none`) and the child's count outside `(LEAN_RC_STICKY_DROP, 0)`
 is, at any thread, `plainLive` at a count above 1 and `skip` otherwise
 (`decRef` leaves a persistent or a frozen count as it is, so the update
-writes nothing). The other merged `scanLive` pairs have no label, by
-design:
-- (i) a record open: the frozen no-write retest (tested by `no_retest`,
-  `tests/LeanObjectModelTests/OwnDelMatrix.lean`). `dec` (object.cpp:343-349)
-  reads the count at 343 and 345, tests it once (`lean_is_never_freed`,
-  347) and adds at 349; nothing is tested again after 347, so once the
-  test has opened the drop there is no retest.
-- (ii) no record and the count in band: the whole multi-threaded drop
-  (tested by `no_whole`, `tests/LeanObjectModelTests/OwnDel.lean`), split
-  into `check` then `commit` (`DelStepAt.of_scanLive_band`). -/
+writes nothing). The other merged `scanLive` pairs:
+- (i) a record open: at the record's child and a count in
+  `(LEAN_RC_STICKY_DROP, -1)` the pair is `commit`'s
+  (`DelStepAt.of_scanLive_open`). Otherwise it has no label: the frozen
+  no-write retest (tested by `no_retest`,
+  `tests/LeanObjectModelTests/OwnDelMatrix.lean`), a record on another
+  child than the slot's, or a nonnegative count with a record open. `dec`
+  (object.cpp:343-349) takes the sticky test once (`lean_is_never_freed`,
+  347) and adds at 349, with no test between, so once the test has opened
+  the drop there is no retest; at the call's run the record is the slot's
+  child's (`DelPhaseShape.cursor`).
+- (ii) no record and the count in band: the whole multi-threaded drop, no
+  label (tested by `no_whole`, `tests/LeanObjectModelTests/OwnDel.lean`);
+  given a thread below `threadBound` not releasing, it is `check` then
+  `commit` (`DelStepAt.of_scanLive_band`), a composition, not a label. -/
 theorem DelStepAt.of_scanLive {s s' : GState} {i a k w : Nat} {r : DelRun} {o ow : Obj}
     {rc' : Int} (tid : Nat) (hr : s.dels[i]? = some r) (ha : r.active = some (a, k))
     (hrel : r.rel = none) (ho : s.V.heap a = some o) (hw : (delRefs o.2)[k]? = some w)
@@ -415,18 +429,18 @@ theorem DelStepAt.of_scanLive {s s' : GState} {i a k w : Nat} {r : DelRun} {o ow
 /-- **A merged drop in band, with no record open, is `check` then `commit`**
 (not trusted): the merged `scanLive` pair at a run with no record open and
 the child's count in `(LEAN_RC_STICKY_DROP, -1)` (the whole multi-threaded
-drop, which has no label, `no_whole`) is the `check` at a thread `tid` not
-already releasing (the record opened, `s₁`), then the `commit` (the add,
-the record closed), with no own step between them; the two steps end at
-the merged step's post-state. It is a composition, not an atomic step:
-other threads' steps may land between the two. A merged pair outside the
-thread premise is no C behaviour: at `tid ≥ threadBound` there is no such
-thread, and a thread already releasing cannot start a drop, since the
-deleting thread runs `dec` synchronously inside the deletion loop
-(`lean_dec_ref_cold` calls `lean_del_core` at object.cpp:480, which calls
-`dec` at 438, or through `lean_del_core_other` at 442, at 391), with no
-release of its own in flight. At the call's run the premise is
-`DelPhaseShape.fresh`'s. -/
+drop, which has no label, `no_whole`) is, for any thread `tid` below
+`threadBound` not already releasing, the `check` at `tid` (the record
+opened) then the `commit` (the add, the record closed), with no own step
+between them; the two steps end at the merged step's post-state. It is a
+composition, not an atomic step: other threads' steps may land between the
+two. The split is conditional on such a thread. At the call's run
+`DelPhaseShape.fresh` gives the call's own; at another thread's run the
+model records no deleting thread, and none is shown to exist. The runtime
+motivation: the deleting thread runs `dec` synchronously inside the
+deletion loop (`lean_dec_ref_cold` calls `lean_del_core` at
+object.cpp:480, which calls `dec` at 438, or through `lean_del_core_other`
+at 442, at 391), with no release of its own in flight. -/
 theorem DelStepAt.of_scanLive_band {s s' : GState} {i a k w : Nat} {r : DelRun} {o ow : Obj}
     {rc' : Int} {tid : Nat} (htid : tid < threadBound) (hfr : tid ∉ s.releasers)
     (hr : s.dels[i]? = some r) (ha : r.active = some (a, k)) (hrel : r.rel = none)
@@ -477,6 +491,64 @@ theorem DelStepAt.of_scanLive_band {s s' : GState} {i a k w : Nat} {r : DelRun} 
   refine .commit (r := ⟨r.active, r.todo, some (tid, w)⟩) (List.getElem?_set_self hlen) ha rfl ho hw
     hwo (by omega) (by omega) hword happ hup' hheld hD (by rw [hL]; simp [hn]) ?_ hm
   rw [hdl, List.set_set]
+
+/-- **A merged drop in band with its record open is `commit`'s** (not
+trusted): the merged `scanLive` pair at a run with `(tid, w)` open, `w`
+the slot's child, at a count in `(LEAN_RC_STICKY_DROP, -1)` (the add,
+one up). -/
+theorem DelStepAt.of_scanLive_open {s s' : GState} {i a k w : Nat} {r : DelRun} {o ow : Obj}
+    {rc' : Int} {tid : Nat} (hr : s.dels[i]? = some r) (ha : r.active = some (a, k))
+    (hrel : r.rel = some (tid, w)) (ho : s.V.heap a = some o) (hw : (delRefs o.2)[k]? = some w)
+    (hwo : s.V.heap w = some ow) (hword : CountWordAt A s.V s.rd w)
+    (hdec : decRef ow.1.rc = some rc') (hup : RcUpdate (fun _ => rc') w s.V s.rd s'.V s'.rd)
+    (hheld : s'.held = s.held) (hD : s'.D = s.D)
+    (hL : s'.L = s.L ++ (if (rawCount ow.1.rc).isSome ∧ rc' = ow.1.rc then [.skippedDrop w] else []) ++
+      [.stale a w])
+    (hdl : s'.dels = s.dels.set i ⟨some (a, k + 1), r.todo, none⟩)
+    (hm : s'.marks.map (·.rel) = s.marks.map (·.rel))
+    (hband : Layout.rcStickyDrop < ow.1.rc ∧ ow.1.rc < -1) :
+    DelStepAt A (.commit i tid a k w) (fun _ => 0) s s' := by
+  have hst : Layout.rcStuckSt < Layout.rcStickyDrop := by decide
+  have h1 : ¬ 1 < ow.1.rc := by omega
+  have h0 : ow.1.rc ≠ 0 := by omega
+  have h1' : ow.1.rc ≠ 1 := by omega
+  have hne : ow.1.rc ≠ -1 := by omega
+  have hn : ¬ (0 ≤ ow.1.rc ∨ ow.1.rc ≤ Layout.rcStickyDrop) := by omega
+  have hd : decRef ow.1.rc = some (ow.1.rc + 1) := by
+    unfold decRef decRefCold
+    simp only [h1, h0, h1', hn, hne, ↓reduceIte, ne_eq, not_false_eq_true]
+  rw [hd, Option.some.injEq] at hdec
+  subst hdec
+  have happ : s.V.CountApart w := by
+    obtain ⟨o'', ho'', -, -, -, -, hc⟩ := hword
+    rw [hwo] at ho''; cases ho''
+    exact hc (by rw [hd]; simp only [ne_eq, Option.some.injEq]; omega)
+  have hup' : RcUpdate (fun rc => rc + 1) w s.V s.rd s'.V s'.rd := by
+    obtain ⟨o', ho', hV, hW, hB⟩ := hup
+    rw [hwo] at ho'; cases ho'
+    exact ⟨ow, hwo, hV, hW, hB⟩
+  have hn' : ¬ ((rawCount ow.1.rc).isSome ∧ ow.1.rc + 1 = ow.1.rc) := fun h => by omega
+  exact .commit hr ha hrel ho hw hwo (by omega) hband.2 hword happ hup' hheld hD
+    (by rw [hL]; simp [hn']) hdl hm
+
+/-- **A merged exhausting add at -1 with its record open is `finalMT`'s**
+(not trusted): the merged `scanFinal` pair at a run with `(tid, w)` open,
+`w` the slot's child, at `-1`. -/
+theorem DelStepAt.of_scanFinal_open {s s' : GState} {i a k w : Nat} {r : DelRun} {o ow : Obj}
+    {tid : Nat} (hr : s.dels[i]? = some r) (ha : r.active = some (a, k))
+    (hrel : r.rel = some (tid, w)) (ho : s.V.heap a = some o) (hw : (delRefs o.2)[k]? = some w)
+    (hread : DelScanRead s.rd a o k) (hwo : s.V.heap w = some ow) (hword : CountWordAt A s.V s.rd w)
+    (hm1 : ow.1.rc = -1) (h0 : s.held w = 0) (hsrc : ∀ x ∈ s.L, x.target = w → x.src.isSome)
+    (hst : ∀ x, s.L.count (.stale w x) = 0) (hk : DelKind ow.2) (hb : AllocBacked s.V w ow)
+    (hp : Packable (r.todo.head?.getD 0)) (hV : s'.V = s.V) (hW : WritesOnly s.rd s'.rd w 6)
+    (hlink : LinkAt s'.rd w (r.todo.head?.getD 0)) (hheld : s'.held = s.held)
+    (hD : s'.D = w :: s.D) (hL : s'.L = s.L ++ [.stale a w])
+    (hdl : s'.dels = s.dels.set i ⟨some (a, k + 1), w :: r.todo, none⟩)
+    (hhi : ∀ j < 2, (s.rd (w + Layout.offOther + j)).isSome)
+    (hm : s'.marks.map (·.rel) = s.marks.map (·.rel)) :
+    DelStepAt A (.finalMT i tid a k w) (fun _ => 0) s s' :=
+  .finalMT hr ha hrel ho hw hread hwo hword hm1 h0 hsrc hst hk hb hp hV hW hlink hheld hD hL hdl hhi
+    hm
 
 /-! ## The read policy agrees with the current count -/
 
@@ -1301,8 +1373,9 @@ along the call's own-only run given `DelLoopNodup`, which the atomic
 landing's `Deletion` gives, `Deletion.loopNodup`): its object active at a
 slot `k` before the end, the child at that slot allocated, its count in
 `(LEAN_RC_STUCK_ST, 0)`. The band is `relOpen`'s widened to the one
-`scanAbort` tests, which other threads' steps keep (a frozen child's count
-is below `relOpen`'s). So at the call's run the merged `scanAbort` (which
+`scanAbort` tests; whether other threads' steps keep it is DEL-RECORD-INV
+(`DelStep`'s docstring argues they do; a frozen child's count is below
+`relOpen`'s band). So at the call's run the merged `scanAbort` (which
 needs the child freed or its count outside that band), and the merged
 `free` (`k` the end) and `pop` (nothing active) with the record open, have
 no instance on such a run. Whether other threads' steps make them
@@ -1511,6 +1584,8 @@ theorem OwnDelRunOnly.deletion {tid a : Nat} {s sB : RunState} {tr : List (DelAc
     · cases hx
 
 /-! ### The order the run frees in (not trusted) -/
+
+/-! ### Open records on own-only runs -/
 
 /-- **No merged `scanAbort`, `free` or `pop` with an open record, under
 the run's invariant** (not trusted): the negations of their premises at
