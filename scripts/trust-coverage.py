@@ -52,9 +52,9 @@ copies. A constant belongs to a scanned declaration by its owner's file
 and name (an anonymous instance, and a `where` helper of one, by its file
 and line and an instance owner), not by its line alone. A trusted Prop-valued instance (kind `propinst`: an instance,
 or any theorem, whose type is a class) is checked through its type when it
-is an instance: one with an `I` record (global or scoped) or a scanned
-`instance` (a named `local instance`); any other theorem of that kind is
-no root, as theorems are not. A theorem made an instance by a local
+is an instance: one with an `I` record (global or scoped) or itself a
+scanned `instance` (a named `local instance`); any other theorem of that
+kind, a proof a scanned instance owns included, is no root, as theorems are not. A theorem made an instance by a local
 attribute (`attribute [local instance] t`) is neither, so it is no root. A worker a `Decidable` instance
 owns (a mutual block's shared implementation) is no root of its own, but a
 use of it is followed to what it uses. A use of a constant with no `C` record fails. Otherwise a definition only proofs use
@@ -827,7 +827,8 @@ def dep_report(decls, trust, owners, uses, insts=None, owner_of=None):
             continue
         # a theorem whose type is a class is a root only as an instance (a
         # recorded one, or a scanned `instance`), not as a plain theorem or proof
-        if kind == "propinst" and c not in insts and not (i is not None and res[i][0][2] == "instance"):
+        if kind == "propinst" and c not in insts and not (
+                i is not None and res[i][0][2] == "instance" and owner_of.get(c, c) == c):
             continue
         # a Decidable instance's own constant is its root, not a worker it owns
         o = owner_of.get(c, c)
@@ -951,6 +952,13 @@ def deps_self_test(root, path):
     clean("a trusted definition's proof whose type is a class, using an untrusted definition",
           planted([("Planted.proofNotInst", owners[tname][0], "propinst", None, tname)],
                   [("Planted.proofNotInst", uname)]))
+    # nor is a class-typed proof a trusted scanned instance owns
+    clean("a trusted instance's class-typed proof using an untrusted definition",
+          planted([(PKG + "instLocPlanted", ("LeanObjectModel/Planted.lean", 5), "def", None, None),
+                   (PKG + "instLocPlanted.proof_1", ("LeanObjectModel/Planted.lean", 5), "propinst", None,
+                    PKG + "instLocPlanted")],
+                  [(PKG + "instLocPlanted.proof_1", uname)], names=["instLocPlanted"],
+                  extra=[("LeanObjectModel/Planted.lean", 5, "instance", "instLocPlanted")]))
     # a trusted named local Prop-valued instance (no `I` record, a scanned `instance`) is a root
     expect("a trusted local Prop-valued instance whose type uses an untrusted definition",
            planted([(PKG + "instLocPlanted", ("LeanObjectModel/Planted.lean", 5), "propinst", None, None)],
