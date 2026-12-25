@@ -8,7 +8,7 @@ public import LeanObjectModel.CallSummary
 public import LeanObjectModel.FreeFacts
 
 /-!
-# Moving between call states (decision 26 b′)
+# Moving between call states (under the operation rules)
 
 Facts about the call invariant (`CallInv`, `CallSummary.lean`) outside
 the operations of a run: the steps the runtime makes around a call of a
@@ -239,7 +239,7 @@ theorem CallPost.entryOK_result_of {E : RuntimeEnv A} {G G' : Nat → Prop} {P :
   exact CallPost.keeps_dropStorage_of hentry.globals hE' h fun c hc =>
     hentry.storage c (hc.mono_roots fun _ hq => .inr hq)
 
-/-! ## Allocation attempts (decision 45 B) -/
+/-! ## Allocation attempts (the observation's, in order) -/
 
 /-- A step that lengthens the raw blocks by one at the head is an
 allocation, and the block it adds is a packable, positive request
@@ -278,8 +278,8 @@ theorem LegalRun.grants_ok {E : RuntimeEnv A} {G : Nat → Prop} {s t : CallStat
 
 /-- The requests of a call's observation that are not size rejections
 are positive and within the user address space: each granted block's, and the
-request of a resource failure (the proved summary of decision 45 B, in
-place of declared sizes). -/
+request of a resource failure (proved of the observation's allocation
+attempts, in place of declared sizes). -/
 theorem CallPost.requests_ok {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
     {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
     (h : CallPost E G P args V rd obs out) :

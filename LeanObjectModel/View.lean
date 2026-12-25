@@ -106,7 +106,7 @@ under the ownership discipline of the module docstring.
   `lean_apply_*`). External objects are not encoded at all (`BodyAt`).
 
 Of the header, only a constructor's `m_tag` is part of a footprint
-(decision 23 a). It is fixed while the object is shared: it is written
+(for the tag and inversion lemmas). It is fixed while the object is shared: it is written
 at allocation and changed only by `lean_ctor_set_tag`, which the
 compiler's reset/reuse applies to an exclusive cell (lean.h:907). No other header
 byte is: not `m_rc` (bytes 0-3), which changes while an object is

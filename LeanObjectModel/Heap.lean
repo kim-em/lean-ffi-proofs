@@ -8,7 +8,7 @@ public import LeanObjectModel.Basic
 public import LeanObjectModel.Layout
 
 /-!
-# The heap model (decision Q-H a)
+# The heap model (PLAN.md, *The heap model*)
 
 A Lean heap maps addresses to objects: a header (`ObjHdr`) and a body
 (`ObjBody`). Constructor objects, arrays, scalar arrays and strings have

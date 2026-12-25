@@ -12,7 +12,8 @@ public import LeanObjectModel.Headroom
 
 `lean_inc_ref` and `lean_inc_ref_n` test the count with a relaxed load
 (`lean_is_unstuck_mt`, lean.h) and then add with `fetch_sub`. Under the
-`m_rc` premise's relaxed accesses (PLAN.md decision 32 b) the test may
+`m_rc` premise's relaxed accesses (PLAN.md, *Concurrency, and the `m_rc`
+premise*) the test may
 read a count older than the one the add lands on. The modelled whole
 increments (`IncRefN`, and an array copy's element increments) read the
 current count. A stale test differs from them in two ways, each one

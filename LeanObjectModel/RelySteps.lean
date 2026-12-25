@@ -4137,8 +4137,8 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   result, `Headroom`'s first clause), and a persistent or single-threaded
   one is not reached either while the reference is held; `relAbort`
   covers each anyway.
-  RELAXRF-DROP (open, pending Kim's ruling: decision 53, RELAXRF-DROP;
-  scope: the `m_rc` premise, PLAN.md decision 32 b, and lean.h:667-676):
+  RELAXRF-DROP (open, pending Kim's ruling; scope: the `m_rc` premise,
+  PLAN.md, *Concurrency, and the `m_rc` premise*, and lean.h:667-676):
   `relCheck` reads the current count, not an older one a relaxed load may
   return. lean.h:667-676 argues the sticky-drop band is wide enough for
   checks that are only "slightly stale"; under C11, coherence bounds a
@@ -4170,7 +4170,7 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   the drop in flight recorded in the record, `Marking.rel`, the
   reference still parked by it until the commit).
 - `staleCheck`, `staleAbort`: thread `t`'s `lean_inc_ref_n` of `a` split
-  at its relaxed test (OPSPLIT 2, ruling (i′)): `staleCheck` is
+  at its relaxed test (OPSPLIT 2, the check recorded in flight): `staleCheck` is
   `lean_is_unstuck_mt` passing (lean.h:686-688, 733), the test having read a
   count above `LEAN_RC_STICKY` and below 0, possibly older than the
   state's (RELAXRF: the step asks only that the state's count be below 0
@@ -8877,9 +8877,10 @@ the references it parked, one at a time, and the record going:
   increment-headroom premise (`Headroom.lean`); it covers them anyway.
   `spendCheck` reads the count the state holds, as `relCheck` and
   `DelStep.scanCheck` do, so the split covers the cleanup's drop only
-  for runs whose test reads the current count (RELAXRF-DROP, decision
-  53: a test reading a count from before a freeze its thread has not
-  observed fails where `spendCheck` rejects, and its add lands with no
+  for runs whose test reads the current count (RELAXRF-DROP, pending
+  Kim's ruling: a test reading a negative count above `LEAN_RC_STICKY_DROP` from
+  before a freeze its thread has not observed, the current count at or
+  below it, fails where `spendCheck` rejects, and its add lands with no
   drop in flight). The abort is model bookkeeping, not a runtime step:
   at `-1` `lean_dec_ref_cold` adds and enters the deletion loop with no
   cancel or retry, which the model represents as `spendAbort` then

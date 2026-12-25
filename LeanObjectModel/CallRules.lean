@@ -8,7 +8,7 @@ public import LeanObjectModel.Runtime
 public import LeanObjectModel.Mark
 
 /-!
-# What a closure's code may do to the heap (decision 26 b′)
+# What a closure's code may do to the heap (the operation rules)
 
 The trusted contract for the effect of a call into compiled Lean code
 whose body this package does not see: a closure's code, called by
@@ -52,8 +52,8 @@ the runtime's helpers, not of Lean IR instructions:
 - **Ends.** A return, with the call holding exactly the reference to its
   result (`resultRefs`), no raw block and no reserved block; or a permitted end
   (`CallEnd.Permitted`): a failed allocation attempt, the run's last
-  transition, with its request and how it was refused (decision 45 B,
-  C): a resource failure (the allocator returned null, which
+  transition, with its request and how it was refused (the observation
+  records it, and the end is a permitted one): a resource failure (the allocator returned null, which
   `lean_alloc_object` and `lean_alloc_small_object` turn into
   `lean_internal_panic_out_of_memory`) or a size rejection (a request
   refused whatever the storage); an unconditional runtime failure; or a
@@ -65,7 +65,7 @@ the runtime's helpers, not of Lean IR instructions:
   counts (`align8 0 = 0`).
 
 `CallPost` is the trusted premise a code spec makes about the code
-(decision 26 b′): the observation of every execution (`CallObs`, the
+(the operation rules): the observation of every execution (`CallObs`, the
 states it projects to and how it ended) is a legal run to its outcome.
 The load-bearing claim is that **every actual execution** of the
 compiled code projects onto these operations, its allocator events
@@ -232,14 +232,15 @@ def oomMax (A : AddrProfile) : Nat := min (A.top - 8) mallocMax
 
 /-- No task with a tracked count is reachable from `a`: the part of a
 drop's domain (`DropPre`) the rules ask of each drop rather than of
-everything the call can read (decision 26 b′, question 5 a), since
+everything the call can read (a drop's domain per drop, not the call's
+whole reach), since
 the deletion of a task (`deactivate_task`) is not modelled. A call may
 read, retain and pass on a task it does not drop. -/
 def TaskFree (H : LeanHeap) (a : Nat) : Prop :=
   ∀ c, Reachable H (· = a) c → ∀ o, H c = some o → (rcKind o.1.rc).logical.isSome →
     ∀ size fs, o.2 ≠ .sealed .task size fs
 
-/-- One operation of a call (decision 26 b′), under the storage
+/-- One operation of a call (the operation rules), under the storage
 environment `E` and the declared globals `G`. Each changes the view and
 the bytes as the runtime contract it names does, or, for the code's own
 writes, only inside storage the call owns, and moves the call's tokens
@@ -337,7 +338,8 @@ inductive LegalRun (E : RuntimeEnv A) (G : Nat → Prop) : CallState → List Ca
 
 /-- The ends of a call other than a return. A failed allocation attempt
 is the call's last transition: its request and how it was refused are
-the end's (decision 45 C): the allocator ran out of storage
+the end's (`CallEnd.Permitted`: an `outOfMemory n` for `0 < n ≤ oomMax A`,
+a size rejection always): the allocator ran out of storage
 (`outOfMemory`), or the size was rejected whatever the storage
 (`sizeRejected`). -/
 inductive CallEnd where
@@ -419,7 +421,7 @@ def CallEnd.request : CallEnd → List Nat
   | _ => []
 
 /-- The allocation attempts of the observed execution from `s`, in
-order (decision 45 B): the sizes of the blocks granted, then the request
+order (the observation is the execution's): the sizes of the blocks granted, then the request
 of the failed attempt it ended with, if any. The events are the
 observation's: its `alloc` steps and its end. -/
 def CallObs.requests (obs : CallObs) (s : CallState) : List Nat :=
@@ -438,7 +440,7 @@ call may occupy. -/
 def CallObs.demand (obs : CallObs) (s : CallState) : Nat := ((obs.requests s).map align8).sum
 
 /-- **The trusted effect contract of a call** on the argument words
-`args` from `V` and `rd` (decision 26 b′), for the observation `obs` of
+`args` from `V` and `rd` (the operation rules), for the observation `obs` of
 its execution: the observed states are a legal run from the entry state
 (`CallState.entry`). A return of `r`, a 64-bit word, ends in the state
 it returns, holding exactly the reference to `r` (`resultRefs`), no

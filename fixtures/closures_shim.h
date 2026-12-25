@@ -1,5 +1,5 @@
 /*
-The tracing shim of the closure fixtures (decision 26 b′, stage 3).
+The tracing shim of the closure fixtures (the operation rules' third stage).
 scripts/closures.sh includes it in the C that `lean -c` emits for
 fixtures/Closures.lean, right after `lean.h`, so that the emitted code's
 calls of the count, allocation, store and panic helpers go to the

@@ -10,7 +10,7 @@ public import LeanObjectModel.Ownership
 public import LeanObjectModel.ResultFacts
 
 /-!
-# The call summary (decision 26 b′)
+# The call summary (under the operation rules)
 
 What a caller of opaque compiled code may conclude from the trusted
 operation rules (`CallRules.lean`), without looking inside the callee.
@@ -1218,7 +1218,7 @@ theorem CallPost.returnArg {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy
     CallPost E G P (l ++ [x]) V rd ⟨[], none⟩ (.ok (x, V, rd)) :=
   ⟨hx, rfl, _, .refl _, rfl, rfl, argRefs_scalars_append hl x, rfl, rfl⟩
 
-/-- **The call summary** (decision 26 b′): a return of `r` from a call
+/-- **The call summary** (under the operation rules): a return of `r` from a call
 whose code obeys the rules (`CallPost`), from a state satisfying the
 entry conditions with frame `F`, leaves
 - a consistent view;

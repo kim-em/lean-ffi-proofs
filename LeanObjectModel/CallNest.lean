@@ -7,7 +7,7 @@ module
 public import LeanObjectModel.CallSummary
 
 /-!
-# Nested calls under the operation rules (decision 26 b′, stage 2)
+# Nested calls under the operation rules (their second stage)
 
 A call the code makes directly to other code that obeys the rules, once
 it has the callee's argument tokens in hand, needs no rule of its own:
@@ -97,7 +97,7 @@ theorem CallState.entry_lift {s : CallState} {args : List Nat} (hle : ∀ q, arg
   simp only [CallState.lift, CallState.entry, List.nil_append, CallState.mk.injEq, true_and, and_true]
   funext q; have := hle q; simp only at this; omega
 
-/-- **A nested call** (decision 26 b′, stage 2): a caller holding a
+/-- **A nested call** (the operation rules' second stage): a caller holding a
 reference per occurrence of each non-scalar argument word calls code
 that returns `r` under the rules; its run, from the caller's state, is
 a legal run of the caller to the returned state, the arguments'

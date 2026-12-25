@@ -44,7 +44,7 @@ and waits (STATUS.md, *Waiting on*), is any theorem about a call made
 from several threads to the image. That needs the concurrent
 per-invocation source statement of `lean-verified-c-compiler`'s
 milestone 10, applied to `lean.h` under the `m_rc` premise
-(`docs/TRUST.md`, decision 32 b: its plain `m_rc` accesses behave as
+(`docs/TRUST.md`, chosen in place of changing `lean.h`: its plain `m_rc` accesses behave as
 relaxed atomics, so its RC code is data-race-free in that model).
 Nothing here depends on either.
 -/

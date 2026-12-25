@@ -91,7 +91,7 @@ theorem EnvStale.iff_incLand {c p : Nat → Nat} {s s' : GState} :
     EnvStale A c p s s' ↔ IncLand A PendingOp.staleCheck id c p s s' := Iff.rfl
 
 /-- **Thread `t`'s checked add landing** (trusted, docs/TRUST.md; OPSPLIT
-3, ruling Q3 (a)): `lean_inc_ref_n(a, n)`, `1 ≤ n ≤ LEAN_RC_INC_MAX`,
+3: the checked add lands as one step): `lean_inc_ref_n(a, n)`, `1 ≤ n ≤ LEAN_RC_INC_MAX`,
 whose relaxed test passed (lean.h:686-688, 733), its record
 `PendingOp.staleCheck t a` in flight (`PendStep.staleCheck`) and the only
 one of `t` for `a`, its add (lean.h:735-739) landing as one step on a

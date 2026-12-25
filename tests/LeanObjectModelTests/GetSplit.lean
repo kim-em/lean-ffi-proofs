@@ -33,7 +33,7 @@ the current count.
 - **`GState.PendingWF.acquire_of_pending`'s forced change**: at the
   checked state the ledger has an `incPending` entry of `w` and no
   acquisition record is in flight (`acquire_of_pending_needs_window`).
-- **A stale skip** (RELAXRF, main's ruling (ii)): `w` at
+- **A stale skip** (RELAXRF, admitted): `w` at
   `LEAN_RC_STICKY` with one release in flight; the window opens, the
   release commits to `LEAN_RC_STICKY + 1`, and the window's test, which
   read the frozen count, skips (`openS`, `relS`, `skipS`). The skip's
@@ -307,7 +307,7 @@ theorem acquire_of_pending_needs_window :
       PendingOp.refGet 0x100 0x40 .checked (.persistent []) ∈ g₂.pend :=
   ⟨pendWF₂, by decide, fun ⟨_, _, h⟩ => by simp [g₂] at h, List.mem_singleton_self _⟩
 
-/-! ## A stale skip (RELAXRF, main's ruling (ii))
+/-! ## A stale skip (RELAXRF, admitted)
 
 The box `w` at `LEAN_RC_STICKY`, frozen, one release of it in flight (its
 test passed above `LEAN_RC_STICKY_DROP`, before increments froze the

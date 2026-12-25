@@ -1,6 +1,7 @@
 # Relaxed-atomic reference counts in `lean.h`
 
-Not planned to be proposed (decision 32 b); kept for reference.
+Not planned to be proposed, because of its measured cost (PLAN.md,
+*Concurrency, and the `m_rc` premise*); kept for reference.
 Instead, `docs/TRUST.md` states as a premise that `lean.h`'s plain
 accesses to `m_rc` behave as the relaxed atomics of this patch, and
 `scripts/rc-codegen-check.sh` checks it against the patch below.

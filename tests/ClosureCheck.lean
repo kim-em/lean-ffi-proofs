@@ -8,7 +8,7 @@ import LeanObjectModelTests.CallCheck
 # `closurecheck`: compiled closures' calls against the operation rules
 
 `closurecheck [--panics] TRACE` reads the trace `fixtures/closures.c`
-writes of calls of compiled closures' code (decision 26 b′, stage 3) and
+writes of calls of compiled closures' code (the operation rules' third stage) and
 checks each call against the operation rules (`CallRules.lean`), by
 replaying it on `CallCheck.CS`:
 - the entry: the objects the arguments and the driver's kept objects

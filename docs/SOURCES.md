@@ -23,7 +23,7 @@ Nothing else is used. In particular, nothing in the exclusion of
   - `kim-em/lean-verified-c-compiler`;
   - `kim-em/asm_extern`, in particular `AsmExtern/ABI/Object.lean`, whose
     footprint predicates this package's footprint lemmas are stated for;
-  - `kim-em/verified_extern`, for its guarantee levels (decision 6d,
+  - `kim-em/verified_extern`, for its guarantee levels (as ruled in
     kim-em/verified_extern#8).
 - For the C side, which moved to kim-em/lean-c-ffi-proofs with the `c`
   package (kept here as its provenance until that repository records
