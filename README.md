@@ -328,22 +328,31 @@ time and requires the check to fail.
 
 ### The runtime source audit
 
-The audit has five grammars, each a trusted source that cites the runtime by line:
+The audit's grammars are the trusted sources that cite the runtime by line:
 `LeanObjectModel/DecGrammar.lean` (`dec.`) and `LeanObjectModel/GcdGrammar.lean` (`gcd.`), the
 trusted readings of the runtime's decimal printing and `lean_nat_gcd`;
 `LeanObjectModel/OwnDel.lean` (`del.`), the labelled steps of `lean_dec_ref_cold`'s deletion loop;
 and two rows of `docs/TRUST.md`, the target-platform row (`plat.`), the premise that the model's
 target is little-endian LP64, and the `m_rc` premise row (`rc.`), the premise on `lean.h`'s inline
 count accesses (each row located by its Definition cell, exactly one row of the
-trusted-definitions table). Other rows of `docs/TRUST.md` also cite runtime lines at the pinned
-commit, but the audit does not yet digest-check them.
+trusted-definitions table). Every other row of `docs/TRUST.md` that cites the runtime by line is
+a grammar as well (the script's `ROWS`, 48 rows, each with its own site prefix), located by the
+start of its Definition cell (the copied relation `OwnStepS` `alloc` by its row of the
+copied-relations table). A line of `docs/TRUST.md` that cites a source by line but is no row the
+audit reads fails, as does a row with a line number and no file (`` `fn` 1896 ``, `lines 454-471`)
+or with a file and its line number apart (`object.cpp 478`). Two kinds of citation are not
+hashed. Citations of mimalloc's sources (`src/alloc/alloc.c`, `src/alloc/free.c`,
+`src/alloc/page-queue.c`, `doc/mimalloc-doc.h`, mimalloc v3.6.1, which Lean builds) are listed by
+exact name and counted on each run: no checkout of mimalloc is pinned, so their text is not
+checked. Citations of this repository's own files (under `LeanObjectModel/` or `tests/`) are not
+the runtime; the file must exist and hold the cited lines.
 `scripts/runtime_audit.py` reads each pinned row's range from the commit
 pinned in `scripts/runtime_audit.pins`, with `git show COMMIT:PATH`, and
 requires the range's text to match the row's digest; only pinned rows are
 hashed, and a citation is covered by the digest of the pinned range it lies
 in (`Div.lean:380` by the row for `344-383`). It also requires each pinned range of
 the Lean sources and `lean.h` to equal the installed toolchain's copy of it, every citation to lie in a pinned range of its own
-grammar's sites (the script's `GRAMMARS`, by site prefix: `dec.`, `plat.`, `gcd.`, `del.`, `rc.`) in the one
+grammar's sites (the script's `GRAMMARS`, by site prefix: `dec.`, `plat.`, `gcd.`, `del.`, `rc.` and each `ROWS` row's) in the one
 file its name stands for (a bare name the script's `CANON`, a path suffix such
 as `Big/Div.lean` or `ByteArray/Basic.c` the one canonical path ending in it, `PATHS`), every
 `.lean:`, `.c:`, `.cpp:` or `.h:` followed by a digit (or by a space and a
@@ -365,7 +374,7 @@ LOM_LEAN4_SRC=$PWD/lean4 scripts/check.sh
 Without `LOM_LEAN4_SRC` the audit fails. `LOM_AUDIT_OPTOUT=1` skips it, and
 `scripts/check.sh` then says so on its last line. Such a run is not evidence
 for a change to the pins, to a grammar (`DecGrammar.lean`, `GcdGrammar.lean`, `OwnDel.lean`) or to
-the target-platform or `m_rc` premise row.
+a row of `docs/TRUST.md` that cites the runtime.
 
 To run the audit alone, with its self-test:
 

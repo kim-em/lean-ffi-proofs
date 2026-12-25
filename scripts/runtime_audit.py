@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 """The runtime source audit of the trusted sources (`GRAMMARS`): the decimal split path's grammar,
-gcd's, the deletion loop's labelled steps, and the target-platform and `m_rc` premise rows of
-docs/TRUST.md.
+gcd's, the deletion loop's labelled steps, the target-platform and `m_rc` premise rows of
+docs/TRUST.md, and every other row of docs/TRUST.md that cites the runtime by line (`ROWS`).
 
 Usage: python3 -I scripts/runtime_audit.py [ROOT]
        python3 -I scripts/runtime_audit.py --self-test [ROOT]
@@ -14,7 +14,16 @@ printing, `lean_nat_gcd` and `lean_dec_ref_cold`'s deletion loop
 (docs/TRUST.md); the target-platform row of docs/TRUST.md is the premise
 that the target is little-endian LP64, and its `m_rc` premise row the
 premise on the inline count accesses, with where a skipping drop is
-linearized (each row read alone: `trust_row`).
+linearized (each row read alone: `trust_row`). Every other row of
+docs/TRUST.md citing the runtime's lines is a grammar too (`ROWS`), found by
+its Definition cell's start (`row_locate`; the copied relation `OwnStepS`
+`alloc`, by its copied-relations row: `trust_copy_row`), its sites under its
+own prefix; a line of docs/TRUST.md that cites a source by line and is no row
+the audit reads fails, as does a line number with no file
+(`` `fn` 1896 ``, `lines 454-471`) or apart from its file in a row.
+Two kinds of citation are not hashed: mimalloc's sources (`FOREIGN`, no
+checkout of them pinned), counted and listed by exact name, and this
+repository's own (`INTERNAL`), whose file must exist and hold the range.
 A grammar's docstrings cite the runtime source by `file:line` or
 `file:first-last`, the file by its name or a path suffix (`Big/Div.lean`,
 `ByteArray/Basic.c`): a citation with a directory names the one
@@ -29,8 +38,8 @@ closed:
   pinned commit; the ranges are read with `git show COMMIT:PATH`, never
   from the working tree. Unset, or a missing commit or blob, fails.
   `LOM_AUDIT_OPTOUT=1` skips the check and prints that it did (an
-  opted-out run is not evidence for a change touching the pins or the
-  grammar);
+  opted-out run is not evidence for a change touching the pins, a
+  grammar or a row of docs/TRUST.md citing the runtime);
 - the `toolchain` line must equal lean-toolchain, and the `review` line
   must name that toolchain and the pinned commit: a commit or toolchain
   moved without a recorded review fails (the line binds no row);
@@ -40,7 +49,8 @@ closed:
 - an origin `toolchain-lean` row's lines equal the installed toolchain's
   copy (`lean --print-prefix`): its Lean sources and `lean.h`;
 - the grammars' prefixes are distinct, and each site belongs to one
-  grammar (its prefix, `dec.`, `plat.`, `gcd.`, `del.` or `rc.`); every `.lean:`, `.c:`, `.cpp:` or `.h:`
+  grammar (its prefix: `dec.`, `plat.`, `gcd.`, `del.`, `rc.`, or a
+  `ROWS` row's); every `.lean:`, `.c:`, `.cpp:` or `.h:`
   and a digit (or a space and a digit) in a grammar is in a citation the
   audit reads, its file the whole name before the `:`, its range ending
   with no other range syntax after it; every citation is a forward range and
@@ -49,9 +59,10 @@ closed:
   least once by its grammar.
 
 Prints a summary line and exits 0, or the problems and exits 1.
-`--self-test` runs the check on mutated copies of the pins and the
-grammar and requires each to fail for its reason.
+`--self-test` runs the check on mutated copies of the pins, the grammars
+and docs/TRUST.md and requires each to fail for its reason.
 """
+import functools
 import hashlib
 import os
 import re
@@ -73,6 +84,63 @@ GRAMMARS = (
     ('del', 'LeanObjectModel/OwnDel.lean', 'the deletion steps'),
     ('rc', (TRUST, M_RC_CELL), 'the `m_rc` premise row'),
 )
+# The other rows of docs/TRUST.md that cite the runtime by line, each its own grammar:
+# its site prefix and the row's key: `('row', p)`, the one trusted-definitions row whose
+# Definition cell starts with `p`, or `('copy', c, part)`, the copied-relations row with
+# Copy `c` and Part `part` (`row_locate`). Kept by hand: a row that cites the runtime and
+# is none of these, or of the two rows above, fails (`unread_lines`).
+ROWS = (
+    ('box', ('row', '`box`')),
+    ('abi', ('row', '`AbiVal`')),
+    ('scalar', ('row', 'scalar `LeanRepr` instances (`UInt8`')),
+    ('view', ('row', '`EncodesView`')),
+    ('objrepr', ('row', 'object `LeanRepr` instances (`ByteArray`')),
+    ('boxed', ('row', '`BoxedBytes`')),
+    ('io', ('row', 'the `LeanRepr` instances of `ST.Out` and `EST.Out`')),
+    ('borrow', ('row', '`BorrowKept`')),
+    ('alloc', ('row', '`Outcome`')),
+    ('sfield', ('row', '`ScalarKind` (`size`')),
+    ('drop', ('row', '`AllocView.blocks`')),
+    ('big', ('row', '`bigHdr`')),
+    ('bigsmall', ('row', '`NatBigUnPre`')),
+    ('bigother', ('row', '`NatOverflowMul`')),
+    ('apply', ('row', '`ObjBody.mapFields`')),
+    ('call', ('row', '`argRefs`')),
+    ('rpriv', ('row', '`ResultPrivate`')),
+    ('ilift', ('row', '`ILiftsP`')),
+    ('aprim', ('row', '`ApplyPrim`')),
+    ('backing', ('row', '`GState.BackingKept`')),
+    ('kind', ('row', '`ThunkLife`')),
+    ('tclaim', ('row', '`RunState.thunkClaim`')),
+    ('force', ('row', '`Unshared`')),
+    ('ledger', ('row', '`InFlight` (`target`')),
+    ('headroom', ('row', '`Headroom`')),
+    ('mark', ('row', '`isUnshared`')),
+    ('stale', ('row', '`staleTo`')),
+    ('gstate', ('row', '`GState` (`V`')),
+    ('incadj', ('row', '`IncAdjust`')),
+    ('incland', ('row', '`IncLand`')),
+    ('split', ('row', '`GState.SharedLive`')),
+    ('fixed', ('row', '`ObjBody.fixed`')),
+    ('park', ('row', '`GState.callPark`')),
+    ('callw', ('row', '`GState.callW`')),
+    ('access', ('row', '`AccessibleS`')),
+    ('laid', ('row', '`RunState.Laid`')),
+    ('markret', ('row', '`MarkLocal`')),
+    ('temp', ('row', '`TempEv` (`inc`')),
+    ('rel', ('row', '`RelAct` (`check`')),
+    ('delact', ('row', '`DelReader`')),
+    ('dels', ('row', '`DelsEdit` (`keep`')),
+    ('actor', ('row', '`ActorWitness.ActorId`')),
+    ('episode', ('row', '`EpisodeReplay.Context`')),
+    ('gcdrow', ('row', '`gcdBitLen`')),
+    ('dropledger', ('row', '`DropLedgerOK`')),
+    ('excl', ('row', '`StaleOnly`')),
+    ('copyarr', ('row', '`CopyArrayPreGlobal`')),
+    ('copyAlloc', ('copy', '`OwnStepS`', '`alloc`')),
+)
+GRAMMARS = GRAMMARS + tuple((k, (TRUST, key), f'the row `{key[1]}`') for k, key in ROWS)
+ROW_PREFIXES = {k for k, _ in ROWS}
 GRAMMAR = GRAMMARS[0][1]
 PINS = 'scripts/runtime_audit.pins'
 ORIGINS = ('toolchain-lean', 'upstream-git')
@@ -85,10 +153,23 @@ PATHS = {
     'src/Init/Prelude.lean': 'toolchain-lean',
     'src/Init/Data/SInt/Basic.lean': 'toolchain-lean',
     'src/Lean/Compiler/LCNF/EmitC.lean': 'toolchain-lean',
+    'src/Lean/Compiler/LCNF/ToImpure.lean': 'toolchain-lean',
+    'src/Lean/Compiler/LCNF/ToImpureType.lean': 'toolchain-lean',
+    'src/Lean/Compiler/LCNF/ResetReuse.lean': 'toolchain-lean',
+    'src/Lean/Compiler/LCNF/ExplicitRC.lean': 'toolchain-lean',
     'src/include/lean/lean.h': 'toolchain-lean',
     'src/runtime/object.cpp': 'upstream-git',
     'src/runtime/mimalloc.cpp': 'upstream-git',
     'src/runtime/platform.cpp': 'upstream-git',
+    'src/runtime/io.cpp': 'upstream-git',
+    'src/runtime/compact.cpp': 'upstream-git',
+    'src/runtime/apply.cpp': 'upstream-git',
+    'src/runtime/sharecommon.cpp': 'upstream-git',
+    'src/runtime/thread.cpp': 'upstream-git',
+    'src/runtime/interrupt.cpp': 'upstream-git',
+    'src/library/module.cpp': 'upstream-git',
+    'src/library/dynlib.cpp': 'upstream-git',
+    'src/util/shell.cpp': 'upstream-git',
     'stage0/stdlib/Init/Data/Nat/BigRuntime.c': 'upstream-git',
     'stage0/stdlib/Init/Data/Nat/Big/Basic.c': 'upstream-git',
     'stage0/stdlib/Init/Data/Nat/Big/Div.c': 'upstream-git',
@@ -113,7 +194,34 @@ CANON = {
     'Div.c': ('upstream-git', 'stage0/stdlib/Init/Data/Nat/Big/Div.c'),
     'Repr.c': ('upstream-git', 'stage0/stdlib/Init/Data/Repr.c'),
     'Mul.c': ('upstream-git', 'stage0/stdlib/Init/Data/Nat/Big/Mul.c'),
+    'ToImpure.lean': ('toolchain-lean', 'src/Lean/Compiler/LCNF/ToImpure.lean'),
+    'ToImpureType.lean': ('toolchain-lean', 'src/Lean/Compiler/LCNF/ToImpureType.lean'),
+    'ResetReuse.lean': ('toolchain-lean', 'src/Lean/Compiler/LCNF/ResetReuse.lean'),
+    'ExplicitRC.lean': ('toolchain-lean', 'src/Lean/Compiler/LCNF/ExplicitRC.lean'),
+    'io.cpp': ('upstream-git', 'src/runtime/io.cpp'),
+    'compact.cpp': ('upstream-git', 'src/runtime/compact.cpp'),
+    'apply.cpp': ('upstream-git', 'src/runtime/apply.cpp'),
+    'sharecommon.cpp': ('upstream-git', 'src/runtime/sharecommon.cpp'),
+    'thread.cpp': ('upstream-git', 'src/runtime/thread.cpp'),
+    'interrupt.cpp': ('upstream-git', 'src/runtime/interrupt.cpp'),
+    'module.cpp': ('upstream-git', 'src/library/module.cpp'),
+    'dynlib.cpp': ('upstream-git', 'src/library/dynlib.cpp'),
+    'shell.cpp': ('upstream-git', 'src/util/shell.cpp'),
 }
+# Cited sources outside the Lean repository, by the exact name a citation
+# gives: mimalloc's, at the version Lean v4.38.0-rc1 builds (`Layout` and the
+# allocation row cite it). No checkout of it is pinned, so these citations are
+# listed rather than hashed, and each run counts them. A citation of any other
+# file outside `PATHS` still fails.
+FOREIGN = {
+    'src/alloc/alloc.c': 'mimalloc v3.6.1',
+    'src/alloc/free.c': 'mimalloc v3.6.1',
+    'src/alloc/page-queue.c': 'mimalloc v3.6.1',
+    'doc/mimalloc-doc.h': 'mimalloc v3.6.1',
+}
+# A citation of this repository's own sources (a path under one of these): not
+# the runtime, so not pinned; its file must exist here and hold the range.
+INTERNAL = ('LeanObjectModel/', 'tests/')
 
 
 def resolve(name):
@@ -132,7 +240,11 @@ def source_file(src):
 
 
 def source_label(src):
-    return src if isinstance(src, str) else f'{src[0]} (the row `{src[1]}`)'
+    if isinstance(src, str):
+        return src
+    if isinstance(src[1], tuple):
+        return f'{src[0]} (the row `` {" ".join(src[1][1:])} ``)'
+    return f'{src[0]} (the row `{src[1]}`)'
 
 
 
@@ -145,6 +257,12 @@ TRUST_SEP = re.compile(r'\|(?: *:?-{3,}:? *\|){4}')
 # `!`, `/` or `?`, first after any indentation, block quote or list
 # markers), or a `---` (on line 1, YAML front matter; elsewhere a rule or
 # a setext underline, refused alike).
+# HTML or a link (a tag, a comment's end, a link destination or reference),
+# whose text a reader may not see; read outside code spans, which show
+# their text literally (`CODE_SPAN`: a run of backticks to the next run of
+# the same length).
+HIDING = re.compile(r'<[A-Za-z!/?]|-->|\]\(|\]\[')
+CODE_SPAN = re.compile(r'(`+)(?!`).*?(?<!`)\1(?!`)')
 TRUST_OPENER = re.compile(r'^(?:---\s*$|[\s>*+\-\d.)]*(?:```|~~~|<[A-Za-z!/?]))')
 
 
@@ -181,8 +299,8 @@ def trust_row(text, cell):
     if opener:
         return None, (f'has a fence or HTML line before its `Trusted definitions` heading (line {opener[0] + 1}), '
                       'which could hide the section')
-    mine = [n for n, l in enumerate(lines)
-            if re.search(r'(?:^|(?<!\\)\|)[ \t]*' + re.escape(cell) + r'[ \t]*(?<!\\)\|', l)]
+    cellpat = re.compile(r'(?:^|(?<!\\)\|)[ \t]*' + re.escape(cell) + r'[ \t]*(?<!\\)\|')
+    mine = [n for n, l in enumerate(lines) if cell in l and cellpat.search(l)]
     if len(mine) != 1:
         return None, f'has {len(mine)} lines with a cell `{cell}`, not one'
     i = k + 1
@@ -199,11 +317,13 @@ def trust_row(text, cell):
     if n not in table[2:]:
         return None, f'has its row `{cell}` outside the trusted-definitions table'
     row = lines[n]
-    if re.search(r'<[A-Za-z!/?]|-->|\]\(|\]\[', row):
+    if HIDING.search(CODE_SPAN.sub('', row)):
         return None, (f'has its row `{cell}` with HTML or a link, whose text a reader may not see '
                       '(a citation must be visible)')
-    if re.search(r'\.(?:lean|c|cpp|h)`?\s+\d', row):
+    if APART.search(row):
         return None, f'has its row `{cell}` with a file and a line number apart, a citation the audit cannot read'
+    if BARE.search(row):
+        return None, f'has its row `{cell}` with a line number and no file, a citation the audit cannot read'
     t = row.strip()
     cells = [c.strip() for c in re.split(r'(?<!\\)\|', t[1:-1])] if t.endswith('|') else []
     if len(cells) != 4 or cells[0] != cell:
@@ -211,13 +331,112 @@ def trust_row(text, cell):
     return row, None
 
 
+COPY_HEADING = '### Copied relations'
+COPY_HEADER = '| Copy | Part | Change | Text |'
+
+
+def trust_copy_row(text, copy, part):
+    """The copied-relations table's row with Copy cell `copy` and Part cell
+    `part`, by the guards of `trust_row`: exactly one heading starting
+    `Copied relations` anywhere, exactly `COPY_HEADING` at column 0 after a
+    blank line, no fence or HTML line before it; the first line starting
+    `|` after it `COPY_HEADER` and a four-column separator (prose between,
+    none of it starting `|`); exactly one line anywhere whose first two
+    cells are `copy` and `part`, in that table, with no HTML, link or
+    `file N` citation and four cells. Returns (row, None), or (None, the
+    problem)."""
+    lines = text.split('\n')
+    atx = re.compile(r'[\s>]*#{1,6}[ \t]+Copied [Rr]elations\b.*')
+    under = re.compile(r'[\s>]*(?:=+|-+)\s*')
+    heads = [k for k, l in enumerate(lines)
+             if atx.fullmatch(l) or (re.fullmatch(r'[\s>]*Copied [Rr]elations\b.*', l)
+                                     and k + 1 < len(lines) and under.fullmatch(lines[k + 1]))]
+    if len(heads) != 1:
+        return None, f'has {len(heads)} `Copied relations` headings, not one'
+    k = heads[0]
+    if lines[k] != COPY_HEADING or (k > 0 and lines[k - 1].strip() != ''):
+        return None, f'has its `Copied relations` heading other than `{COPY_HEADING}` at column 0 after a blank line'
+    opener = [n for n in range(k) if TRUST_OPENER.search(lines[n])]
+    if opener:
+        return None, (f'has a fence or HTML line before its `Copied relations` heading (line {opener[0] + 1}), '
+                      'which could hide the section')
+    key = re.compile(r'\|[ \t]*' + re.escape(copy) + r'[ \t]*(?<!\\)\|[ \t]*' + re.escape(part) + r'[ \t]*(?<!\\)\|')
+    mine = [n for n, l in enumerate(lines) if part in l and key.match(l.lstrip(' \t>'))]
+    if len(mine) != 1:
+        return None, f'has {len(mine)} lines with the copied-relations cells `{copy}` and `{part}`, not one'
+    i = next((n for n in range(k + 1, len(lines)) if lines[n].startswith('|')), None)
+    if i is None or not (i + 1 < len(lines) and lines[i] == COPY_HEADER and TRUST_SEP.fullmatch(lines[i + 1])):
+        return None, 'has no four-column copied-relations table after its heading'
+    table = []
+    for n in range(i, len(lines)):
+        if not lines[n].startswith('|'):
+            break
+        table.append(n)
+    n = mine[0]
+    if n not in table[2:]:
+        return None, f'has its row `{copy}` `{part}` outside the copied-relations table'
+    row = lines[n]
+    if HIDING.search(CODE_SPAN.sub('', row)):
+        return None, (f'has its row `{copy}` `{part}` with HTML or a link, whose text a reader may not see '
+                      '(a citation must be visible)')
+    if APART.search(row):
+        return None, f'has its row `{copy}` `{part}` with a file and a line number apart, a citation the audit cannot read'
+    if BARE.search(row):
+        return None, f'has its row `{copy}` `{part}` with a line number and no file, a citation the audit cannot read'
+    t = row.strip()
+    cells = [c.strip() for c in re.split(r'(?<!\\)\|', t[1:-1])] if t.endswith('|') else []
+    if len(cells) != 4 or cells[:2] != [copy, part]:
+        return None, f'has its row `{copy}` `{part}` other than four cells, the first two `{copy}` and `{part}`'
+    return row, None
+
+
+# A table line's first cell: to the first `|` not after a backslash.
+FIRST_CELL = re.compile(r'\|((?:[^|]|(?<=\\)\|)*)')
+
+
+def row_locate(text, key):
+    """The row a `ROWS` key names: `('row', p)`, the trusted-definitions row
+    `trust_row` finds for the one Definition cell in the file starting `p`
+    (a table line's first cell); `('copy', c, part)`, `trust_copy_row`'s."""
+    if key[0] == 'copy':
+        return trust_copy_row(text, key[1], key[2])
+    firsts = []
+    for l in text.split('\n'):
+        t = l.lstrip(' \t>')
+        if t.startswith('|'):
+            c = FIRST_CELL.match(t).group(1).strip() if t.count('|') > 1 else ''
+            if c.startswith(key[1]):
+                firsts.append(c)
+    if len(firsts) != 1:
+        return None, f'has {len(firsts)} rows whose first cell starts `` {key[1]} ``, not one'
+    return trust_row(text, firsts[0])
+
+
 def read_source(root, src):
     """A grammar's text, and the problem reading it (or None)."""
     text = open(os.path.join(root, source_file(src))).read()
     if isinstance(src, str):
         return text, None
-    row, prob = trust_row(text, src[1])
+    row, prob = row_locate(text, src[1]) if isinstance(src[1], tuple) else trust_row(text, src[1])
     return (row or ''), (f'{src[0]} {prob}' if prob else None)
+
+
+# A file name and a line number apart (`object.cpp 12`, `` `lean.h` 3 ``): a
+# citation the audit cannot read.
+APART = re.compile(r'\.(?:lean|c|cpp|h)`?\s+\d')
+# A line number with no file at all: `lines 454-471`, or a code name and a
+# bare line number or range (`` `lean_nat_add` 1896 ``): read as a citation
+# the audit cannot read. (Two digits alone, as in `` `VA_BITS` 48 ``, are not.)
+BARE = re.compile(r'\blines? \d|`[A-Za-z_][\w./]*`\s+(?:\d{3,5}|\d{1,5}-\d{1,5})\b')
+
+
+def unread_lines(text, rows):
+    """The lines of docs/TRUST.md that cite the runtime's lines (a citation,
+    one the audit cannot read, or a file and a line number apart) and are
+    none of `rows`, the rows the grammars read."""
+    mine = set(rows)
+    return [n for n, l in enumerate(text.split('\n'), 1)
+            if l not in mine and (CITE.search(l) or LOOSE.search(l) or APART.search(l) or BARE.search(l))]
 
 # The inventory: each site, and the trusted definitions whose reading it
 # supports. Kept independently of the pins: a row the pins drop, or add,
@@ -396,6 +615,353 @@ SITES = {
     'rc.isUnshared': 'the `m_rc` premise (no marking off 0: the unshared test)',
     'rc.markPersistent': 'the `m_rc` premise (a count of 0 by promotion)',
     'rc.markMt': 'the `m_rc` premise (no marking off 0)',
+
+    # The other rows' sites (`ROWS`): each pinned range a row cites, by the source
+    # symbol at or around it.
+    'box.lean_is_scalar': 'lean.h:375-377, lean_is_scalar (the row starting `box`)',
+    'abi.toCType': 'EmitC.lean:31-44, Lean.Expr.toCType (the row starting `AbiVal`)',
+    'scalar.lean_box_uint32': 'lean.h:3418-3474, lean_box_uint32 (the row starting scalar `LeanRepr` instances (`UInt8`)',
+    'view.lean_ctor_set_tag': 'lean.h:907, lean_ctor_set_tag (the row starting `EncodesView`)',
+    'view.set_next': 'object.cpp:317-322, set_next (the row starting `EncodesView`)',
+    'view.dec': 'object.cpp:340-350, dec (the row starting `EncodesView`)',
+    'objrepr.maxBytes': 'Basic.lean:50-72, maxBytes (the row starting object `LeanRepr` instances (`ByteArray`)',
+    'objrepr.lean_ctor_obj_cptr': 'lean.h:868-883, lean_ctor_obj_cptr (the row starting object `LeanRepr` instances (`ByteArray`)',
+    'objrepr.lean_ctor_set': 'lean.h:902-905, lean_ctor_set (the row starting object `LeanRepr` instances (`ByteArray`)',
+    'objrepr.lean_box': 'lean.h:376, lean_box (the row starting object `LeanRepr` instances (`ByteArray`)',
+    'objrepr.emitAllocCtor': 'EmitC.lean:586-587, emitAllocCtor (the row starting object `LeanRepr` instances (`ByteArray`)',
+    'objrepr.emitAllocCtor2': 'EmitC.lean:589-599, in emitAllocCtor (the row starting object `LeanRepr` instances (`ByteArray`)',
+    'objrepr.BigNat': 'Basic.lean:64-71, BigNat (the row starting object `LeanRepr` instances (`ByteArray`)',
+    'objrepr.toBigNat': 'BigRuntime.lean:150-159, toBigNat (the row starting object `LeanRepr` instances (`ByteArray`)',
+    'objrepr.toBigInt': 'BigRuntime.lean:161-180, toBigInt (the row starting object `LeanRepr` instances (`ByteArray`)',
+    'boxed.lean_box_uint64': 'lean.h:3440-3474, lean_box_uint64 (the row starting `BoxedBytes`)',
+    'io.lean_io_mk_world': 'lean.h:3491-3522, lean_io_mk_world (the row starting the `LeanRepr` instances of `ST.Out` and `EST.Out`)',
+    'io.paramsWithoutVoid': 'EmitC.lean:460-525, paramsWithoutVoid (the row starting the `LeanRepr` instances of `ST.Out` and `EST.Out`)',
+    'borrow.addIncBeforeAux': 'ExplicitRC.lean:454-471, addIncBeforeAux (the row starting `BorrowKept`)',
+    'borrow.withParams': 'ExplicitRC.lean:234, in withParams (the row starting `BorrowKept`)',
+    'borrow.addDescendants': 'ExplicitRC.lean:286-362, addDescendants (the row starting `BorrowKept`)',
+    'borrow.explicitRc': 'ExplicitRC.lean:570-572, in LetDecl.explicitRc (the row starting `BorrowKept`)',
+    'borrow.useArgs': 'ExplicitRC.lean:316-332, useArgs (the row starting `BorrowKept`)',
+    'alloc.lean_get_slot_idx': 'lean.h:531-532, in lean_get_slot_idx (the row starting `Outcome`)',
+    'alloc.lean_alloc_ctor': 'lean.h:879, in lean_alloc_ctor (the row starting `Outcome`)',
+    'alloc.LeanMaxCtorTag': 'lean.h:127, LeanMaxCtorTag (the row starting `Outcome`)',
+    'alloc.LEAN_MAX_CTOR_NUM_OBJS': 'lean.h:142-143, LEAN_MAX_CTOR_NUM_OBJS (the row starting `Outcome`)',
+    'sfield.lean_ctor_set_usize': 'lean.h:958-991, lean_ctor_set_usize (the row starting `ScalarKind` (`size`)',
+    'sfield.lean_ctor_obj_cptr': 'lean.h:868-883, lean_ctor_obj_cptr (the row starting `ScalarKind` (`size`)',
+    'sfield.ctorScalarSizeExpression': 'EmitC.lean:307-313, ctorScalarSizeExpression (the row starting `ScalarKind` (`size`)',
+    'sfield.offsetExpression': 'EmitC.lean:529-536, offsetExpression (the row starting `ScalarKind` (`size`)',
+    'sfield.emitSset': 'EmitC.lean:866-868, emitSset (the row starting `ScalarKind` (`size`)',
+    'sfield.lowerLet': 'ToImpure.lean:198-205, in lowerLet (the row starting `ScalarKind` (`size`)',
+    'sfield.fillCache': 'ToImpureType.lean:279-286, in fillCache (the row starting `ScalarKind` (`size`)',
+    'sfield.emitAllocCtor': 'EmitC.lean:586-587, emitAllocCtor (the row starting `ScalarKind` (`size`)',
+    'drop.lean_dec_ref_cold': 'object.cpp:478-483, in lean_dec_ref_cold (the row starting `AllocView.blocks`)',
+    'drop.object': 'object.cpp:1113-1123, top level (the row starting `AllocView.blocks`)',
+    'drop.lean_free_object': 'object.cpp:277-285, lean_free_object (the row starting `AllocView.blocks`)',
+    'drop.get_next': 'object.cpp:287-338, get_next (the row starting `AllocView.blocks`)',
+    'drop.dec': 'object.cpp:340-353, dec (the row starting `AllocView.blocks`)',
+    'drop.lean_del_core_other': 'object.cpp:386-431, lean_del_core_other (the row starting `AllocView.blocks`)',
+    'drop.lean_del_core': 'object.cpp:433-444, lean_del_core (the row starting `AllocView.blocks`)',
+    'drop.lean_dec_ref_cold2': 'object.cpp:469-485, lean_dec_ref_cold (the row starting `AllocView.blocks`)',
+    'drop.lean_copy_sarray': 'object.cpp:2249-2269, lean_copy_sarray (the row starting `AllocView.blocks`)',
+    'drop.lean_copy_string': 'object.cpp:1768-1782, lean_copy_string (the row starting `AllocView.blocks`)',
+    'drop.lean_copy_expand_array': 'object.cpp:2424-2456, lean_copy_expand_array (the row starting `AllocView.blocks`)',
+    'drop.object2': 'object.cpp:1113-1134, top level (the row starting `AllocView.blocks`)',
+    'drop.lean_free_small_object': 'lean.h:608, lean_free_small_object (the row starting `AllocView.blocks`)',
+    'drop.lean_dec_ref': 'lean.h:749, lean_dec_ref (the row starting `AllocView.blocks`)',
+    'drop.lean_ensure_exclusive_array': 'lean.h:1168, lean_ensure_exclusive_array (the row starting `AllocView.blocks`)',
+    'drop.lean_sarray_ensure_exclusive': 'lean.h:1297, lean_sarray_ensure_exclusive (the row starting `AllocView.blocks`)',
+    'drop.lean_string_ensure_exclusive': 'lean.h:1618, lean_string_ensure_exclusive (the row starting `AllocView.blocks`)',
+    'big.recip': 'Div.lean:232-240, recip (the row starting `bigHdr`)',
+    'big.divModNewton': 'Div.lean:292-299, divModNewton (the row starting `bigHdr`)',
+    'big.bigUSizeToNat': 'BigRuntime.lean:439-595, bigUSizeToNat (the row starting `bigHdr`)',
+    'big.lean_bignum_panic_out_of_memory': 'object.cpp:1428-1514, lean_bignum_panic_out_of_memory (the row starting `bigHdr`)',
+    'big.lean_usize_to_nat': 'lean.h:1873, lean_usize_to_nat (the row starting `bigHdr`)',
+    'big.lean_nat_add': 'lean.h:1896, lean_nat_add (the row starting `bigHdr`)',
+    'big.lean_nat_dec_eq': 'lean.h:1982, lean_nat_dec_eq (the row starting `bigHdr`)',
+    'big.lean_int64_to_int': 'lean.h:2118, lean_int64_to_int (the row starting `bigHdr`)',
+    'big.LEAN_MAX_SMALL_NAT': 'lean.h:1853-1872, in LEAN_MAX_SMALL_NAT (the row starting `bigHdr`)',
+    'big.LEAN_MIN_SMALL_INT': 'lean.h:2089-2107, in LEAN_MIN_SMALL_INT (the row starting `bigHdr`)',
+    'bigsmall.natToDecimal': 'BigRuntime.lean:453-555, natToDecimal (the row starting `NatBigUnPre`)',
+    'bigsmall.lean_cstr_to_nat': 'object.cpp:1455-1457, lean_cstr_to_nat (the row starting `NatBigUnPre`)',
+    'bigsmall.lean_cstr_to_int': 'object.cpp:1504-1506, lean_cstr_to_int (the row starting `NatBigUnPre`)',
+    'bigsmall.lean_bignum_panic_invalid_numeral': 'object.cpp:1446-1453, lean_bignum_panic_invalid_numeral (the row starting `NatBigUnPre`)',
+    'bigsmall.lean_nat_succ': 'lean.h:1889, lean_nat_succ (the row starting `NatBigUnPre`)',
+    'bigsmall.lean_nat_land': 'lean.h:2018-2040, lean_nat_land (the row starting `NatBigUnPre`)',
+    'bigsmall.lean_nat_shiftl': 'lean.h:2055-2083, lean_nat_shiftl (the row starting `NatBigUnPre`)',
+    'bigsmall.lean_int_neg': 'lean.h:2153, lean_int_neg (the row starting `NatBigUnPre`)',
+    'bigsmall.lean_scalar_to_int64': 'lean.h:2125, lean_scalar_to_int64 (the row starting `NatBigUnPre`)',
+    'bigsmall.lean_alloc_string': 'lean.h:1579, lean_alloc_string (the row starting `NatBigUnPre`)',
+    'bigother.bigSizeTToInt': 'BigRuntime.lean:456-476, bigSizeTToInt (the row starting `NatOverflowMul`)',
+    'bigother.natOverflowMul': 'BigRuntime.lean:492-499, natOverflowMul (the row starting `NatOverflowMul`)',
+    'bigother.natPowMod': 'BigRuntime.lean:531-552, natPowMod (the row starting `NatOverflowMul`)',
+    'bigother.intDivExact': 'BigRuntime.lean:570-571, intDivExact (the row starting `NatOverflowMul`)',
+    'bigother.intNonneg': 'BigRuntime.lean:593-594, intNonneg (the row starting `NatOverflowMul`)',
+    'bigother.lean_nat_big_hash': 'object.cpp:1478-1502, lean_nat_big_hash (the row starting `NatOverflowMul`)',
+    'bigother.lean_big_int_to_int': 'object.cpp:1508-1510, lean_big_int_to_int (the row starting `NatOverflowMul`)',
+    'bigother.lean_nat_mul': 'lean.h:1916, lean_nat_mul (the row starting `NatOverflowMul`)',
+    'bigother.lean_nat_div_exact': 'lean.h:1946, lean_nat_div_exact (the row starting `NatOverflowMul`)',
+    'bigother.lean_nat_hash': 'lean.h:2053, lean_nat_hash (the row starting `NatOverflowMul`)',
+    'bigother.lean_int_to_int': 'lean.h:2109, lean_int_to_int (the row starting `NatOverflowMul`)',
+    'bigother.lean_nat_to_int': 'lean.h:2141, lean_nat_to_int (the row starting `NatOverflowMul`)',
+    'bigother.lean_int_div_exact': 'lean.h:2216, lean_int_div_exact (the row starting `NatOverflowMul`)',
+    'bigother.lean_int_to_nat': 'lean.h:2368, lean_int_to_nat (the row starting `NatOverflowMul`)',
+    'bigother.lean_int_dec_nonneg': 'lean.h:2392, lean_int_dec_nonneg (the row starting `NatOverflowMul`)',
+    'bigother.lean_uint64_mix_hash': 'lean.h:2608, lean_uint64_mix_hash (the row starting `NatOverflowMul`)',
+    'apply.lean_mark_mt': 'object.cpp:687-720, in lean_mark_mt (the row starting `ObjBody.mapFields`)',
+    'apply.fix_args': 'apply.cpp:14-38, fix_args (the row starting `ObjBody.mapFields`)',
+    'apply.apply_oversat': 'apply.cpp:125-143, apply_oversat (the row starting `ObjBody.mapFields`)',
+    'apply.lean_apply_m': 'apply.cpp:752-773, lean_apply_m (the row starting `ObjBody.mapFields`)',
+    'apply.lean_apply_n': 'apply.cpp:775-796, lean_apply_n (the row starting `ObjBody.mapFields`)',
+    'apply.toCString': 'EmitC.lean:163-166, Arg.toCString (the row starting `ObjBody.mapFields`)',
+    'apply.emitErased': 'EmitC.lean:726-728, emitErased (the row starting `ObjBody.mapFields`)',
+    'apply.lean_alloc_closure': 'lean.h:999, lean_alloc_closure (the row starting `ObjBody.mapFields`)',
+    'apply.lean_thunk_get': 'lean.h:1744, lean_thunk_get (the row starting `ObjBody.mapFields`)',
+    'apply.lean_task_map': 'lean.h:1798, in lean_task_map (the row starting `ObjBody.mapFields`)',
+    'apply.lean_task_get': 'object.cpp:1293-1295, lean_task_get (the row starting `ObjBody.mapFields`)',
+    'call.lean_st_ref_put': 'io.cpp:1576-1585, lean_st_ref_put (the row starting `argRefs`)',
+    'call.lean_st_ref_put2': 'io.cpp:1587-1591, in lean_st_ref_put (the row starting `argRefs`)',
+    'call.lean_st_ref_put3': 'io.cpp:1581, in lean_st_ref_put (the row starting `argRefs`)',
+    'call.lean_st_ref_swap': 'io.cpp:1598, in lean_st_ref_swap (the row starting `argRefs`)',
+    'call.lean_runtime_mark_multi_threaded': 'io.cpp:1694, in lean_runtime_mark_multi_threaded (the row starting `argRefs`)',
+    'call.lean_thunk_get_core': 'object.cpp:570, in lean_thunk_get_core (the row starting `argRefs`)',
+    'call.lean_thunk_get_core2': 'object.cpp:550-584, lean_thunk_get_core (the row starting `argRefs`)',
+    'call.lean_thunk_get_core3': 'object.cpp:569, in lean_thunk_get_core (the row starting `argRefs`)',
+    'call.mark_mt_fn': 'object.cpp:676, in mark_mt_fn (the row starting `argRefs`)',
+    'call.free_task': 'object.cpp:953, in free_task (the row starting `argRefs`)',
+    'call.lean_promise_resolve': 'object.cpp:1401, in lean_promise_resolve (the row starting `argRefs`)',
+    'call.alloc_task': 'object.cpp:1237, in alloc_task (the row starting `argRefs`)',
+    'call.task_bind_fn1': 'object.cpp:1334, in task_bind_fn1 (the row starting `argRefs`)',
+    'call.lean_mark_mt': 'object.cpp:692-697, in lean_mark_mt (the row starting `argRefs`)',
+    'call.lean_mark_mt2': 'object.cpp:685, in lean_mark_mt (the row starting `argRefs`)',
+    'call.ref_maybe_mt': 'io.cpp:1529-1612, ref_maybe_mt (the row starting `argRefs`)',
+    'rpriv.lean_thunk_get_core': 'object.cpp:569, in lean_thunk_get_core (the row starting `ResultPrivate`)',
+    'rpriv.lean_mark_mt': 'object.cpp:685, in lean_mark_mt (the row starting `ResultPrivate`)',
+    'ilift.lean_main': 'shell.cpp:358, in lean_main (the row starting `ILiftsP`)',
+    'ilift.lean_st_ref_swap': 'io.cpp:1594-1611, lean_st_ref_swap (the row starting `ILiftsP`)',
+    'ilift.lean_st_ref_take': 'io.cpp:1556-1611, lean_st_ref_take (the row starting `ILiftsP`)',
+    'aprim.lean_alloc_object': 'object.cpp:366-373, lean_alloc_object (the row starting `ApplyPrim`)',
+    'aprim.fix_args': 'apply.cpp:13-37, fix_args (the row starting `ApplyPrim`)',
+    'backing.lean_alloc_array': 'lean.h:1051, in lean_alloc_array (the row starting `GState.BackingKept`)',
+    'backing.lean_alloc_sarray': 'lean.h:1262, in lean_alloc_sarray (the row starting `GState.BackingKept`)',
+    'backing.lean_alloc_string': 'lean.h:1583, in lean_alloc_string (the row starting `GState.BackingKept`)',
+    'backing.compact': 'compact.cpp:275, top level (the row starting `GState.BackingKept`)',
+    'backing.compact2': 'compact.cpp:287, top level (the row starting `GState.BackingKept`)',
+    'backing.compact3': 'compact.cpp:325, top level (the row starting `GState.BackingKept`)',
+    'backing.mk_pair': 'sharecommon.cpp:210, in mk_pair (the row starting `GState.BackingKept`)',
+    'backing.lean_array_byte_size': 'lean.h:1056, lean_array_byte_size (the row starting `GState.BackingKept`)',
+    'backing.lean_sarray_byte_size': 'lean.h:1270, lean_sarray_byte_size (the row starting `GState.BackingKept`)',
+    'backing.lean_string_byte_size': 'lean.h:1589, lean_string_byte_size (the row starting `GState.BackingKept`)',
+    'backing.lean_set_st_header': 'lean.h:834, lean_set_st_header (the row starting `GState.BackingKept`)',
+    'backing.lean_alloc_ctor': 'lean.h:881, in lean_alloc_ctor (the row starting `GState.BackingKept`)',
+    'backing.lean_alloc_closure': 'lean.h:1003, in lean_alloc_closure (the row starting `GState.BackingKept`)',
+    'backing.lean_alloc_array2': 'lean.h:1049, in lean_alloc_array (the row starting `GState.BackingKept`)',
+    'backing.lean_alloc_sarray2': 'lean.h:1260, in lean_alloc_sarray (the row starting `GState.BackingKept`)',
+    'backing.lean_alloc_string2': 'lean.h:1581, in lean_alloc_string (the row starting `GState.BackingKept`)',
+    'backing.lean_set_non_heap_header': 'lean.h:844-857, lean_set_non_heap_header (the row starting `GState.BackingKept`)',
+    'kind.lean_set_st_header': 'lean.h:836, in lean_set_st_header (the row starting `ThunkLife`)',
+    'kind.lean_set_non_heap_header': 'lean.h:851, in lean_set_non_heap_header (the row starting `ThunkLife`)',
+    'kind.lean_set_task_header': 'object.cpp:1231, in lean_set_task_header (the row starting `ThunkLife`)',
+    'kind.lean_ctor_set_tag': 'lean.h:907-910, lean_ctor_set_tag (the row starting `ThunkLife`)',
+    'kind.emitReset': 'EmitC.lean:621, in emitReset (the row starting `ThunkLife`)',
+    'kind.emitSetTag': 'EmitC.lean:855, in emitSetTag (the row starting `ThunkLife`)',
+    'kind.mayReuse': 'ResetReuse.lean:70-76, mayReuse (the row starting `ThunkLife`)',
+    'kind.lean_set_st_header2': 'lean.h:837, in lean_set_st_header (the row starting `ThunkLife`)',
+    'kind.lean_set_non_heap_header2': 'lean.h:852, in lean_set_non_heap_header (the row starting `ThunkLife`)',
+    'kind.lean_set_task_header2': 'object.cpp:1232, in lean_set_task_header (the row starting `ThunkLife`)',
+    'kind.lean_mark_linear_core': 'lean.h:826-829, lean_mark_linear_core (the row starting `ThunkLife`)',
+    'kind.lean_array_mark_linear_core': 'lean.h:1084-1087, lean_array_mark_linear_core (the row starting `ThunkLife`)',
+    'kind.lean_sarray_mark_linear_core': 'lean.h:1287-1290, lean_sarray_mark_linear_core (the row starting `ThunkLife`)',
+    'kind.lean_string_mark_linear_core': 'lean.h:1608-1611, lean_string_mark_linear_core (the row starting `ThunkLife`)',
+    'kind.lean_alloc_small_object': 'lean.h:553, in lean_alloc_small_object (the row starting `ThunkLife`)',
+    'kind.lean_set_st_header3': 'lean.h:840, in lean_set_st_header (the row starting `ThunkLife`)',
+    'kind.lean_set_non_heap_header3': 'lean.h:853, in lean_set_non_heap_header (the row starting `ThunkLife`)',
+    'kind.lean_alloc_object': 'object.cpp:372, in lean_alloc_object (the row starting `ThunkLife`)',
+    'kind.lean_set_task_header3': 'object.cpp:1233, in lean_set_task_header (the row starting `ThunkLife`)',
+    'kind.lean_alloc_small_object_core': 'mimalloc.cpp:39-51, lean_alloc_small_object_core (the row starting `ThunkLife`)',
+    'kind.set_next': 'object.cpp:317-327, set_next (the row starting `ThunkLife`)',
+    'kind.string_ensure_capacity': 'object.cpp:1663-1676, string_ensure_capacity (the row starting `ThunkLife`)',
+    'kind.lean_sarray_ensure_capacity': 'object.cpp:2273-2281, lean_sarray_ensure_capacity (the row starting `ThunkLife`)',
+    'kind.lean_array_set_size': 'lean.h:1067, in lean_array_set_size (the row starting `ThunkLife`)',
+    'kind.lean_array_pop': 'lean.h:1214, in lean_array_pop (the row starting `ThunkLife`)',
+    'kind.lean_sarray_set_size': 'lean.h:1280, in lean_sarray_set_size (the row starting `ThunkLife`)',
+    'kind.lean_string_push': 'lean.h:1662-1663, in lean_string_push (the row starting `ThunkLife`)',
+    'kind.lean_string_append': 'object.cpp:1810-1811, in lean_string_append (the row starting `ThunkLife`)',
+    'kind.lean_byte_array_push': 'object.cpp:2312, in lean_byte_array_push (the row starting `ThunkLife`)',
+    'kind.lean_byte_array_copy_slice': 'object.cpp:2348, in lean_byte_array_copy_slice (the row starting `ThunkLife`)',
+    'kind.lean_float_array_push': 'object.cpp:2392, in lean_float_array_push (the row starting `ThunkLife`)',
+    'kind.lean_array_push': 'object.cpp:2469, in lean_array_push (the row starting `ThunkLife`)',
+    'kind.lean_alloc_closure': 'lean.h:1004-1006, in lean_alloc_closure (the row starting `ThunkLife`)',
+    'kind.compact': 'compact.cpp:581-595, top level (the row starting `ThunkLife`)',
+    'kind.lean_compacted_region_read': 'module.cpp:627-639, in lean_compacted_region_read (the row starting `ThunkLife`)',
+    'kind.alloc_task': 'object.cpp:1240, in alloc_task (the row starting `ThunkLife`)',
+    'kind.alloc_task2': 'object.cpp:1250, in alloc_task (the row starting `ThunkLife`)',
+    'kind.lean_promise_new': 'object.cpp:1390, in lean_promise_new (the row starting `ThunkLife`)',
+    'kind.free_task': 'object.cpp:960-961, in free_task (the row starting `ThunkLife`)',
+    'kind.lean_runtime_deep_copy': 'io.cpp:1721, in lean_runtime_deep_copy (the row starting `ThunkLife`)',
+    'kind.lean_runtime_deep_copy2': 'io.cpp:1704-1851, lean_runtime_deep_copy (the row starting `ThunkLife`)',
+    'kind.lean_thunk_get_core': 'object.cpp:551, in lean_thunk_get_core (the row starting `ThunkLife`)',
+    'kind.lean_thunk_get_core2': 'object.cpp:573, in lean_thunk_get_core (the row starting `ThunkLife`)',
+    'kind.lean_runtime_deep_copy3': 'io.cpp:1804, in lean_runtime_deep_copy (the row starting `ThunkLife`)',
+    'kind.compact2': 'compact.cpp:332-355, top level (the row starting `ThunkLife`)',
+    'kind.compact3': 'compact.cpp:541-554, top level (the row starting `ThunkLife`)',
+    'kind.lean_st_mk_ref': 'io.cpp:1507-1516, lean_st_mk_ref (the row starting `ThunkLife`)',
+    'kind.lean_st_ref_get': 'io.cpp:1531-1610, lean_st_ref_get (the row starting `ThunkLife`)',
+    'kind.lean_set_external_data': 'lean.h:1838-1845, lean_set_external_data (the row starting `ThunkLife`)',
+    'tclaim.lean_thunk_get_core': 'object.cpp:569, in lean_thunk_get_core (the row starting `RunState.thunkClaim`)',
+    'force.lean_thunk_get_core': 'object.cpp:550-584, lean_thunk_get_core (the row starting `Unshared`)',
+    'force.lean_thunk_get': 'lean.h:1744-1748, lean_thunk_get (the row starting `Unshared`)',
+    'force.lean_thunk_get_own': 'lean.h:1751-1755, lean_thunk_get_own (the row starting `Unshared`)',
+    'force.lean_io_wait': 'io.cpp:1667-1669, lean_io_wait (the row starting `Unshared`)',
+    'force.lean_task_get_own': 'lean.h:1800-1805, lean_task_get_own (the row starting `Unshared`)',
+    'force.is_unshared': 'object.cpp:545-584, is_unshared (the row starting `Unshared`)',
+    'force.lean_task_get': 'object.cpp:1293-1295, lean_task_get (the row starting `Unshared`)',
+    'force.lean_mk_thunk': 'lean.h:1725-1755, lean_mk_thunk (the row starting `Unshared`)',
+    'force.lean_task_get_own2': 'lean.h:1798-1805, lean_task_get_own (the row starting `Unshared`)',
+    'ledger.lean_mark_mt': 'object.cpp:695-697, in lean_mark_mt (the row starting `InFlight` (`target`)',
+    'headroom.LEAN_RC_INC_MAX': 'lean.h:699-716, LEAN_RC_INC_MAX (the row starting `Headroom`)',
+    'headroom.lean_is_unstuck_mt': 'lean.h:686-688, lean_is_unstuck_mt (the row starting `Headroom`)',
+    'headroom.lean_inc_ref_n': 'lean.h:733, in lean_inc_ref_n (the row starting `Headroom`)',
+    'mark.lean_main': 'shell.cpp:358, in lean_main (the row starting `isUnshared`)',
+    'mark.lean_run_main': 'thread.cpp:181, lean_run_main (the row starting `isUnshared`)',
+    'mark.is_unshared': 'object.cpp:544-547, is_unshared (the row starting `isUnshared`)',
+    'mark.mark_persistent_fn': 'object.cpp:589-720, mark_persistent_fn (the row starting `isUnshared`)',
+    'stale.lean_inc_ref_n': 'lean.h:722-739, lean_inc_ref_n (the row starting `staleTo`)',
+    'stale.lean_dec_ref_cold': 'object.cpp:469-485, lean_dec_ref_cold (the row starting `staleTo`)',
+    'gstate.lean_mark_mt': 'object.cpp:681-745, lean_mark_mt (the row starting `GState` (`V`)',
+    'gstate.lean_mark_mt2': 'object.cpp:687, in lean_mark_mt (the row starting `GState` (`V`)',
+    'gstate.lean_dec_ref_cold': 'object.cpp:469-484, lean_dec_ref_cold (the row starting `GState` (`V`)',
+    'gstate.lean_dynlib_load': 'dynlib.cpp:70-86, lean_dynlib_load (the row starting `GState` (`V`)',
+    'gstate.lean_string_push': 'lean.h:1642-1663, in lean_string_push (the row starting `GState` (`V`)',
+    'gstate.lean_alloc_small_object_core': 'mimalloc.cpp:39-50, lean_alloc_small_object_core (the row starting `GState` (`V`)',
+    'gstate.lean_alloc_memory': 'object.cpp:354-380, lean_alloc_memory (the row starting `GState` (`V`)',
+    'gstate.lean_alloc_small_object': 'lean.h:541-562, lean_alloc_small_object (the row starting `GState` (`V`)',
+    'gstate.alloc_task': 'object.cpp:1247-1267, alloc_task (the row starting `GState` (`V`)',
+    'gstate.lean_del_core_other': 'object.cpp:386-484, lean_del_core_other (the row starting `GState` (`V`)',
+    'gstate.lean_thunk_get_core': 'object.cpp:550-584, lean_thunk_get_core (the row starting `GState` (`V`)',
+    'gstate.lean_st_ref_swap': 'io.cpp:1594-1611, lean_st_ref_swap (the row starting `GState` (`V`)',
+    'gstate.lean_st_ref_take': 'io.cpp:1556-1611, lean_st_ref_take (the row starting `GState` (`V`)',
+    'gstate.lean_st_ref_get': 'io.cpp:1531-1546, lean_st_ref_get (the row starting `GState` (`V`)',
+    'gstate.lean_st_ref_get2': 'io.cpp:1548-1553, in lean_st_ref_get (the row starting `GState` (`V`)',
+    'gstate.compact': 'compact.cpp:340, top level (the row starting `GState` (`V`)',
+    'gstate.cancel_tk_is_set': 'interrupt.cpp:99, in cancel_tk_is_set (the row starting `GState` (`V`)',
+    'gstate.ref_maybe_mt': 'io.cpp:1529-1555, ref_maybe_mt (the row starting `GState` (`V`)',
+    'gstate.lean_is_unstuck_mt': 'lean.h:686-688, lean_is_unstuck_mt (the row starting `GState` (`V`)',
+    'gstate.lean_inc_ref_n': 'lean.h:733, in lean_inc_ref_n (the row starting `GState` (`V`)',
+    'gstate._Atomic': 'lean.h:667-676, in _Atomic (the row starting `GState` (`V`)',
+    'gstate.dec': 'object.cpp:340-350, dec (the row starting `GState` (`V`)',
+    'incadj.lean_is_unstuck_mt': 'lean.h:686-689, lean_is_unstuck_mt (the row starting `IncAdjust`)',
+    'incadj.lean_inc_ref_n': 'lean.h:722-739, lean_inc_ref_n (the row starting `IncAdjust`)',
+    'incadj.lean_inc_ref': 'lean.h:742, lean_inc_ref (the row starting `IncAdjust`)',
+    'incadj.lean_inc_ref_huge_n': 'object.cpp:459-464, in lean_inc_ref_huge_n (the row starting `IncAdjust`)',
+    'incland.lean_inc_ref_n': 'lean.h:721-739, lean_inc_ref_n (the row starting `IncLand`)',
+    'incland.lean_is_unstuck_mt': 'lean.h:686-688, lean_is_unstuck_mt (the row starting `IncLand`)',
+    'incland.lean_inc_ref_n2': 'lean.h:733, in lean_inc_ref_n (the row starting `IncLand`)',
+    'split.lean_is_unstuck_mt': 'lean.h:686-688, lean_is_unstuck_mt (the row starting `GState.SharedLive`)',
+    'split.lean_inc_ref_n': 'lean.h:721-739, lean_inc_ref_n (the row starting `GState.SharedLive`)',
+    'split.lean_copy_expand_array': 'object.cpp:2440-2443, in lean_copy_expand_array (the row starting `GState.SharedLive`)',
+    'split.lean_mk_array': 'object.cpp:2410, in lean_mk_array (the row starting `GState.SharedLive`)',
+    'fixed.lean_st_ref_get': 'io.cpp:1531-1545, lean_st_ref_get (the row starting `ObjBody.fixed`)',
+    'fixed.lean_copy_expand_array': 'object.cpp:2440-2443, in lean_copy_expand_array (the row starting `ObjBody.fixed`)',
+    'fixed.lean_mk_array': 'object.cpp:2410-2420, in lean_mk_array (the row starting `ObjBody.fixed`)',
+    'fixed.dec': 'object.cpp:340-350, dec (the row starting `ObjBody.fixed`)',
+    'fixed.lean_del_core_other': 'object.cpp:386-439, lean_del_core_other (the row starting `ObjBody.fixed`)',
+    'park.lean_alloc_array': 'lean.h:1047-1052, lean_alloc_array (the row starting `GState.callPark`)',
+    'park.lean_copy_expand_array': 'object.cpp:2431, in lean_copy_expand_array (the row starting `GState.callPark`)',
+    'park.lean_copy_expand_array2': 'object.cpp:2430, in lean_copy_expand_array (the row starting `GState.callPark`)',
+    'park.lean_mk_empty_array_with_capacity': 'lean.h:1108-1111, lean_mk_empty_array_with_capacity (the row starting `GState.callPark`)',
+    'park.lean_st_ref_get': 'io.cpp:1548-1553, in lean_st_ref_get (the row starting `GState.callPark`)',
+    'park.lean_mk_array': 'object.cpp:2410, in lean_mk_array (the row starting `GState.callPark`)',
+    'park.lean_alloc_array2': 'lean.h:1049, in lean_alloc_array (the row starting `GState.callPark`)',
+    'park.lean_set_st_header': 'lean.h:834-837, lean_set_st_header (the row starting `GState.callPark`)',
+    'park.lean_copy_expand_array3': 'object.cpp:2425-2431, in lean_copy_expand_array (the row starting `GState.callPark`)',
+    'park.lean_st_ref_get2': 'io.cpp:1531-1545, lean_st_ref_get (the row starting `GState.callPark`)',
+    'callw.lean_alloc_array': 'lean.h:1047-1053, lean_alloc_array (the row starting `GState.callW`)',
+    'callw.lean_mk_array': 'object.cpp:2410, in lean_mk_array (the row starting `GState.callW`)',
+    'callw.lean_copy_expand_array': 'object.cpp:2430, in lean_copy_expand_array (the row starting `GState.callW`)',
+    'callw.lean_array_push': 'object.cpp:2464, in lean_array_push (the row starting `GState.callW`)',
+    'callw.lean_array_push2': 'object.cpp:2466, in lean_array_push (the row starting `GState.callW`)',
+    'callw.lean_copy_expand_array_nonlinear': 'object.cpp:2455, in lean_copy_expand_array_nonlinear (the row starting `GState.callW`)',
+    'callw.lean_ensure_exclusive_array': 'lean.h:1168-1171, lean_ensure_exclusive_array (the row starting `GState.callW`)',
+    'callw.lean_copy_expand_array2': 'object.cpp:2425-2430, in lean_copy_expand_array (the row starting `GState.callW`)',
+    'callw.lean_array_push3': 'object.cpp:2460-2462, in lean_array_push (the row starting `GState.callW`)',
+    'callw.lean_array_push4': 'object.cpp:2469-2472, in lean_array_push (the row starting `GState.callW`)',
+    'callw.lean_copy_expand_array3': 'object.cpp:2431, in lean_copy_expand_array (the row starting `GState.callW`)',
+    'callw.lean_copy_expand_array4': 'object.cpp:2435, in lean_copy_expand_array (the row starting `GState.callW`)',
+    'callw.lean_mk_array2': 'object.cpp:2402-2422, lean_mk_array (the row starting `GState.callW`)',
+    'callw.lean_copy_expand_array5': 'object.cpp:2424-2446, lean_copy_expand_array (the row starting `GState.callW`)',
+    'access.lean_copy_expand_array': 'object.cpp:2424-2446, lean_copy_expand_array (the row starting `AccessibleS`)',
+    'laid.lean_string_push': 'lean.h:1642-1663, in lean_string_push (the row starting `RunState.Laid`)',
+    'laid.push_back': 'object.cpp:329-332, push_back (the row starting `RunState.Laid`)',
+    'markret.lean_mark_persistent': 'object.cpp:604-666, in lean_mark_persistent (the row starting `MarkLocal`)',
+    'markret.lean_mark_mt': 'object.cpp:687-720, in lean_mark_mt (the row starting `MarkLocal`)',
+    'temp.lean_inc_ref_n': 'lean.h:722-739, lean_inc_ref_n (the row starting `TempEv` (`inc`)',
+    'temp.lean_is_unstuck_mt': 'lean.h:686-688, lean_is_unstuck_mt (the row starting `TempEv` (`inc`)',
+    'temp.lean_inc_ref_n2': 'lean.h:733, in lean_inc_ref_n (the row starting `TempEv` (`inc`)',
+    'temp.lean_inc_ref_n3': 'lean.h:733-739, in lean_inc_ref_n (the row starting `TempEv` (`inc`)',
+    'temp.lean_dec_ref_cold': 'object.cpp:469-476, lean_dec_ref_cold (the row starting `TempEv` (`inc`)',
+    'temp.lean_mk_array': 'object.cpp:2402-2422, lean_mk_array (the row starting `TempEv` (`inc`)',
+    'temp.lean_copy_expand_array': 'object.cpp:2439-2445, in lean_copy_expand_array (the row starting `TempEv` (`inc`)',
+    'temp.lean_array_push': 'object.cpp:2465-2466, in lean_array_push (the row starting `TempEv` (`inc`)',
+    'temp.lean_ensure_exclusive_array': 'lean.h:1168-1171, lean_ensure_exclusive_array (the row starting `TempEv` (`inc`)',
+    'temp.lean_bignum_panic_out_of_memory': 'object.cpp:1427-1544, lean_bignum_panic_out_of_memory (the row starting `TempEv` (`inc`)',
+    'temp.chunksLoop': 'Basic.lean:681-690, chunksLoop (the row starting `TempEv` (`inc`)',
+    'temp.renderDecimal': 'Basic.lean:693-699, renderDecimal (the row starting `TempEv` (`inc`)',
+    'temp.ofDigitsDC': 'Div.lean:424, in ofDigitsDC (the row starting `TempEv` (`inc`)',
+    'temp.parsePows': 'Div.lean:394-400, parsePows (the row starting `TempEv` (`inc`)',
+    'temp.natToDecimal': 'BigRuntime.lean:453-454, natToDecimal (the row starting `TempEv` (`inc`)',
+    'temp.decimalSplitDigits': 'Div.lean:348, decimalSplitDigits (the row starting `TempEv` (`inc`)',
+    'temp.toDecimal': 'Div.lean:381, in toDecimal (the row starting `TempEv` (`inc`)',
+    'temp.toDecimal2': 'Div.lean:382-383, in toDecimal (the row starting `TempEv` (`inc`)',
+    'temp.chunksRec': 'Div.lean:369-377, chunksRec (the row starting `TempEv` (`inc`)',
+    'temp.chunksPadded': 'Div.lean:359-362, chunksPadded (the row starting `TempEv` (`inc`)',
+    'temp.decimalPows': 'Div.lean:351-356, decimalPows (the row starting `TempEv` (`inc`)',
+    'temp.lean_mk_array2': 'object.cpp:2413-2415, in lean_mk_array (the row starting `TempEv` (`inc`)',
+    'rel.lean_dec_ref_cold': 'object.cpp:469-476, lean_dec_ref_cold (the row starting `RelAct` (`check`)',
+    'delact.lean_dec_ref_cold': 'object.cpp:469-484, lean_dec_ref_cold (the row starting `DelReader`)',
+    'delact.lean_del_core': 'object.cpp:433-442, lean_del_core (the row starting `DelReader`)',
+    'delact.lean_del_core_other': 'object.cpp:386-431, lean_del_core_other (the row starting `DelReader`)',
+    'delact.dec': 'object.cpp:340-353, dec (the row starting `DelReader`)',
+    'delact.lean_internal_sub_rc': 'lean.h:433-442, lean_internal_sub_rc (the row starting `DelReader`)',
+    'delact.push_back': 'object.cpp:329-332, push_back (the row starting `DelReader`)',
+    'delact.set_next': 'object.cpp:299-328, set_next (the row starting `DelReader`)',
+    'delact.dec2': 'object.cpp:347, in dec (the row starting `DelReader`)',
+    'delact.dec3': 'object.cpp:349, in dec (the row starting `DelReader`)',
+    'delact.dec4': 'object.cpp:347-348, in dec (the row starting `DelReader`)',
+    'delact.lean_is_never_freed': 'lean.h:694-697, lean_is_never_freed (the row starting `DelReader`)',
+    'delact.lean_del_core2': 'object.cpp:437-439, in lean_del_core (the row starting `DelReader`)',
+    'delact.lean_dealloc': 'object.cpp:269-285, lean_dealloc (the row starting `DelReader`)',
+    'delact.lean_free_small_object': 'lean.h:608-617, lean_free_small_object (the row starting `DelReader`)',
+    'delact.pop_back': 'object.cpp:334-338, pop_back (the row starting `DelReader`)',
+    'delact.get_next': 'object.cpp:287-297, get_next (the row starting `DelReader`)',
+    'delact.lean_dec_ref_cold2': 'object.cpp:480-481, in lean_dec_ref_cold (the row starting `DelReader`)',
+    'delact.lean_internal_get_rc': 'lean.h:393-403, lean_internal_get_rc (the row starting `DelReader`)',
+    'delact.lean_del_core_other2': 'object.cpp:417-426, in lean_del_core_other (the row starting `DelReader`)',
+    'dels.lean_dec_ref_cold': 'object.cpp:478, in lean_dec_ref_cold (the row starting `DelsEdit` (`keep`)',
+    'dels.lean_dec_ref_cold2': 'object.cpp:469-484, lean_dec_ref_cold (the row starting `DelsEdit` (`keep`)',
+    'actor.lean_inc_ref_n': 'lean.h:721-739, lean_inc_ref_n (the row starting `ActorWitness.ActorId`)',
+    'episode.lean_inc_ref_n': 'lean.h:733-739, in lean_inc_ref_n (the row starting `EpisodeReplay.Context`)',
+    'gcdrow.lean_nat_gcd': 'BigRuntime.c:10330-10435, lean_nat_gcd (the row starting `gcdBitLen`)',
+    'gcdrow.l___private_Init_While_0__repeatM_erased___at___00Lean_Runtime_Big_gcd_spec__0___redArg': 'Div.c:2894-3011, l___private_Init_While_0__repeatM_erased___at___00Lean_Runtime_Big_gcd_spec__0___redArg (the row starting `gcdBitLen`)',
+    'gcdrow.l___private_Init_While_0__repeatM_erased___at___00Lean_Runtime_Big_gcd_spec__0___redArg2': 'Div.c:2952-2954, in l___private_Init_While_0__repeatM_erased___at___00Lean_Runtime_Big_gcd_spec__0___redArg (the row starting `gcdBitLen`)',
+    'gcdrow.lean_bignum_panic_out_of_memory': 'object.cpp:1442-1444, lean_bignum_panic_out_of_memory (the row starting `gcdBitLen`)',
+    'gcdrow.lean_internal_panic': 'object.cpp:95-103, lean_internal_panic (the row starting `gcdBitLen`)',
+    'gcdrow.lean_internal_sub_rc': 'lean.h:460, in lean_internal_sub_rc (the row starting `gcdBitLen`)',
+    'gcdrow.lean_alloc_small_object': 'lean.h:541-562, lean_alloc_small_object (the row starting `gcdBitLen`)',
+    'gcdrow.lean_alloc_small_object_core': 'mimalloc.cpp:39-52, lean_alloc_small_object_core (the row starting `gcdBitLen`)',
+    'gcdrow.lean_alloc_memory': 'object.cpp:354-377, lean_alloc_memory (the row starting `gcdBitLen`)',
+    'dropledger.set_next': 'object.cpp:317-353, set_next (the row starting `DropLedgerOK`)',
+    'dropledger.lean_del_core_other': 'object.cpp:402-406, in lean_del_core_other (the row starting `DropLedgerOK`)',
+    'dropledger.lean_dec_ref_cold': 'object.cpp:478-483, in lean_dec_ref_cold (the row starting `DropLedgerOK`)',
+    'dropledger.set_next2': 'object.cpp:317-332, set_next (the row starting `DropLedgerOK`)',
+    'dropledger.lean_del_core_other2': 'object.cpp:423-425, in lean_del_core_other (the row starting `DropLedgerOK`)',
+    'dropledger.lean_dec_ref': 'lean.h:749-754, lean_dec_ref (the row starting `DropLedgerOK`)',
+    'dropledger.dec': 'object.cpp:340-353, dec (the row starting `DropLedgerOK`)',
+    'excl.lean_is_exclusive': 'lean.h:790-796, lean_is_exclusive (the row starting `StaleOnly`)',
+    'copyarr.lean_copy_expand_array': 'object.cpp:2424-2446, lean_copy_expand_array (the row starting `CopyArrayPreGlobal`)',
+    'copyarr.lean_array_is_marked_linear': 'lean.h:1080-1083, lean_array_is_marked_linear (the row starting `CopyArrayPreGlobal`)',
+    'copyarr.lean_is_marked_linear_core': 'lean.h:821-823, lean_is_marked_linear_core (the row starting `CopyArrayPreGlobal`)',
+    'copyarr.lean_array_size': 'lean.h:1054-1058, lean_array_size (the row starting `CopyArrayPreGlobal`)',
+    'copyarr.lean_to_array': 'lean.h:781, lean_to_array (the row starting `CopyArrayPreGlobal`)',
+    'copyAlloc.lean_alloc_array': 'lean.h:1047-1052, lean_alloc_array (the row starting `OwnStepS` `alloc`)',
 }
 
 # A citation's file is the whole run of non-delimiter characters before its
@@ -410,6 +976,8 @@ CITE = re.compile(r'(?<!' + NAMECH + r')(' + NAMECH + r'+?\.(?:lean|c|cpp|h)):(\
 LOOSE = re.compile(r'\.(?:lean|c|cpp|h)`?:\s*\d')
 
 
+# Memoized: the self-test checks the same blobs at each mutation.
+@functools.lru_cache(maxsize=None)
 def git_lines(src, commit, path):
     r = subprocess.run(['git', '-C', src, 'show', f'{commit}:{path}'], capture_output=True)
     if r.returncode != 0:
@@ -417,11 +985,19 @@ def git_lines(src, commit, path):
     return r.stdout.split(b'\n')
 
 
-def toolchain_copy(path):
+@functools.lru_cache(maxsize=None)
+def lean_prefix():
     try:
-        prefix = subprocess.run(['lean', '--print-prefix'], capture_output=True, check=True,
-                                text=True).stdout.strip()
+        return subprocess.run(['lean', '--print-prefix'], capture_output=True, check=True,
+                              text=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+@functools.lru_cache(maxsize=None)
+def toolchain_copy(path):
+    prefix = lean_prefix()
+    if prefix is None:
         return None
     if path.startswith('src/Init/') or path.startswith('src/Lean/'):
         f = os.path.join(prefix, 'src', 'lean', path[len('src/'):])
@@ -436,8 +1012,9 @@ def toolchain_copy(path):
         return None
 
 
-def check(root, src, toolchain_lines=toolchain_copy):
+def check(root, src, toolchain_lines=toolchain_copy, repo=None):
     probs = []
+    repo = repo or root
     try:
         pins = open(os.path.join(root, PINS)).read().split('\n')
         grammars, located = {}, []
@@ -446,9 +1023,14 @@ def check(root, src, toolchain_lines=toolchain_copy):
             if prob:
                 located.append(prob)
         tc = open(os.path.join(root, 'lean-toolchain')).read().strip()
+        trust_text = open(os.path.join(root, TRUST)).read()
     except OSError as e:
         return [f'cannot read: {e}'], 0
-    probs += located
+    # The rows' problems do not stop the pin checks below, which still run.
+    doc = list(located)
+    for n in unread_lines(trust_text, [grammars[k] for k, f, _ in GRAMMARS if source_file(f) == TRUST]):
+        doc.append(f'{TRUST} line {n} cites the runtime by line but is no row the audit reads '
+                    '(a row of `ROWS` or a grammar)')
     head, rows = {}, []
     for n, line in enumerate(pins, 1):
         if not line.strip() or line.startswith('#'):
@@ -466,7 +1048,8 @@ def check(root, src, toolchain_lines=toolchain_copy):
         if k not in head:
             probs.append(f'no `{k}` line')
     if probs:
-        return probs, 0
+        return doc + probs, 0
+    probs = doc
     if head['toolchain'] != [tc]:
         probs.append(f'the pinned toolchain {head["toolchain"]} is not lean-toolchain {tc}')
     commit = head['commit'][0] if len(head['commit']) == 1 else ''
@@ -527,6 +1110,7 @@ def check(root, src, toolchain_lines=toolchain_copy):
         if site.split('.')[0] not in grammars:
             probs.append(f'the site {site} belongs to no grammar')
     exact = set()
+    foreign = internal = 0
     for k, src, _ in GRAMMARS:
         f = source_label(src)
         mine = [r for r in ranges if r[0].split('.')[0] == k]
@@ -537,6 +1121,22 @@ def check(root, src, toolchain_lines=toolchain_copy):
         for m in CITE.finditer(grammars[k]):
             name, a = m.group(1), int(m.group(2))
             b = int(m.group(3)) if m.group(3) else a
+            if name in FOREIGN:
+                foreign += 1
+                if b < a:
+                    probs.append(f'{f} cites {m.group(0)}, a reversed range')
+                continue
+            if name.startswith(INTERNAL):
+                internal += 1
+                try:
+                    with open(os.path.join(repo, name)) as h:
+                        nl = len(h.read().split('\n'))
+                except OSError:
+                    probs.append(f'{f} cites {m.group(0)}, a file of this repository that does not exist')
+                    continue
+                if b < a or b > nl:
+                    probs.append(f'{f} cites {m.group(0)}, past the end of that file of this repository or reversed')
+                continue
             path = resolve(name)
             hit = [r for r in mine if r[1] == path and r[2] <= a and b <= r[3]]
             if path is None:
@@ -552,14 +1152,16 @@ def check(root, src, toolchain_lines=toolchain_copy):
         if r[0] not in exact:
             probs.append(f'the pinned range {r[0]} ({os.path.basename(r[1])}:{r[2]}-{r[3]}) is cited '
                          'nowhere in the grammar')
-    return probs, {k: sum(1 for _, f in rows if f[0].split('.')[0] == k) for k, _, _ in GRAMMARS}
+    counts = {k: sum(1 for _, f in rows if f[0].split('.')[0] == k) for k, _, _ in GRAMMARS}
+    counts['_foreign'], counts['_internal'] = foreign, internal
+    return probs, counts
 
 
 def run(root):
     if os.environ.get('LOM_AUDIT_OPTOUT') == '1':
         print('runtime audit: OPTED OUT (LOM_AUDIT_OPTOUT=1): not evidence for a change '
-              'to the runtime pins, the decimal or gcd grammar, the deletion steps or the target-platform or '
-              '`m_rc` premise row')
+              'to the runtime pins, the decimal or gcd grammar, the deletion steps or a row of '
+              f'{TRUST} citing the runtime')
         return 0
     src = os.environ.get('LOM_LEAN4_SRC')
     if not src:
@@ -570,8 +1172,13 @@ def run(root):
     if probs:
         print('runtime audit: FAILED'); print('\n'.join(probs)); return 1
     for k, _, name in GRAMMARS:
-        print(f'runtime audit: {n[k]} runtime ranges match the pinned commit and are each cited by '
-              f'{name}: OK')
+        if k not in ROW_PREFIXES:
+            print(f'runtime audit: {n[k]} runtime ranges match the pinned commit and are each cited by '
+                  f'{name}: OK')
+    print(f'runtime audit: {sum(n[k] for k in ROW_PREFIXES)} runtime ranges match the pinned commit and are '
+          f'each cited by its row, of {len(ROWS)} other rows of {TRUST}: OK')
+    print(f"runtime audit: {n['_foreign']} citations of mimalloc's sources, outside the Lean repository, "
+          f"listed and not hashed; {n['_internal']} of this repository's own, not the runtime")
     return 0
 
 
@@ -599,6 +1206,19 @@ def self_test(root):
     grows = [l for l in pins0.split('\n') if l.startswith('gcd.')]
     drows = [l for l in pins0.split('\n') if l.startswith('del.')]
     ba_row = next(l for l in grows if 'ByteArray/Basic.c' in l)
+    keys = dict(ROWS)
+    brow, _ = row_locate(trust0, keys['box'])
+    srow, _ = row_locate(trust0, keys['dels'])
+    crow, _ = row_locate(trust0, keys['copyAlloc'])
+    arow, _ = row_locate(trust0, keys['alloc'])
+    wrow, _ = row_locate(trust0, keys['actor'])
+    bpin = next(l for l in pins0.split('\n') if l.startswith('box.lean_is_scalar '))
+    iopin = next(l for l in pins0.split('\n') if ' src/runtime/io.cpp ' in l)
+    rcpin = next(l for l in pins0.split('\n') if ' src/Lean/Compiler/LCNF/ExplicitRC.lean ' in l)
+
+    def in_row(row, a, b):
+        assert a in row, (a, row[:40])
+        return {TRUST: trust0.replace(row, row.replace(a, b, 1))}
     r0 = rows[0].split()
 
     def edit_row(i, j, v):
@@ -767,6 +1387,58 @@ def self_test(root):
         ('an rc citation of a range only other groups pin', pins0,
          {TRUST: trust0.replace(mrow, mrow.replace('rests on this premise.', 'rests on this premise (object.cpp:329-332).', 1))},
          'cites object.cpp:329-332, inside no pinned range'),
+        ('a changed digest of a row pin', pins0.replace(bpin, bpin[:-64] + '0' * 64), gram0,
+         'box.lean_is_scalar: the digest of src/include/lean/lean.h:375-377 changed'),
+        ('a row pin dropped', pins0.replace(bpin + '\n', ''), gram0, 'the site box.lean_is_scalar ('),
+        ('a row citation moved off its pin', pins0, in_row(brow, 'lean.h:375-377', 'lean.h:375-378'),
+         'cites lean.h:375-378, inside no pinned range'),
+        ("a row citing another row's pin", pins0, in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, object.cpp:469-484 |'),
+         '(the row `` `box` ``) cites object.cpp:469-484, inside no pinned range'),
+        ('a row pin cited at no exact endpoints', pins0, in_row(srow, 'object.cpp:469-484', 'object.cpp:470-484'),
+         'dels.lean_dec_ref_cold2 (object.cpp:469-484) is cited nowhere'),
+        ('the copied row citation moved off its pin', pins0, in_row(crow, 'lean.h:1047-1052', 'lean.h:1047-1053'),
+         'cites lean.h:1047-1053, inside no pinned range'),
+        ('a table row of no key citing the runtime', pins0,
+         {TRUST: trust0.replace(brow, brow + '\n| `zzz` | x | y | lean.h:375-377 |')}, 'no row the audit reads'),
+        ('prose citing the runtime', pins0, {TRUST: trust0 + '\nSee object.cpp:478.\n'}, 'no row the audit reads'),
+        ('prose citing bare lines', pins0, {TRUST: trust0 + '\nSee lines 454-471.\n'}, 'no row the audit reads'),
+        ('prose with a file and a line apart', pins0, {TRUST: trust0 + '\nSee object.cpp 478.\n'},
+         'no row the audit reads'),
+        ('bare lines in a row', pins0, in_row(brow, 'lean.h:375-377', 'lines 375-377'), 'line number and no file'),
+        ('a code name and a bare line number in a row', pins0, in_row(brow, 'lean.h:375-377', '`lean_is_scalar` 375'),
+         'line number and no file'),
+        ('a file and its line apart in a row', pins0, in_row(brow, 'lean.h:375-377', 'lean.h 375-377'),
+         'a file and a line number apart'),
+        ("a row's key removed", pins0, {TRUST: trust0.replace(brow + '\n', '')},
+         'has 0 rows whose first cell starts `` `box` ``'),
+        ("a row's key duplicated", pins0, {TRUST: trust0.replace(brow, brow + '\n' + brow)},
+         'has 2 rows whose first cell starts `` `box` ``'),
+        ('the copied row removed', pins0, {TRUST: trust0.replace(crow + '\n', '')},
+         'has 0 lines with the copied-relations cells'),
+        ('the copied row duplicated', pins0, {TRUST: trust0.replace(crow, crow + '\n' + crow)},
+         'has 2 lines with the copied-relations cells'),
+        ('the copied row detached from its table', pins0, {TRUST: trust0.replace(crow, '\n' + crow)},
+         'outside the copied-relations table'),
+        ('a second copied-relations heading', pins0, {TRUST: trust0 + '\n### Copied relations\n'},
+         'has 2 `Copied relations` headings'),
+        ('a citation of a mimalloc file not listed', pins0,
+         in_row(arow, 'src/alloc/free.c:417-426', 'src/alloc/os.c:417-426'),
+         'cites src/alloc/os.c:417-426, a file of no canonical path'),
+        ('a reversed mimalloc citation', pins0, in_row(arow, 'src/alloc/free.c:417-426', 'src/alloc/free.c:426-417'),
+         'cites src/alloc/free.c:426-417, a reversed range'),
+        ("a citation past the end of this repository's file", pins0,
+         in_row(wrow, 'LeanObjectModel/RC.lean:80', 'LeanObjectModel/RC.lean:999999'), 'past the end'),
+        ("a citation of a file this repository does not have", pins0,
+         in_row(wrow, 'LeanObjectModel/RC.lean:80', 'LeanObjectModel/NoSuch.lean:80'), 'does not exist'),
+        ('a row pin at the stage0 copy of io.cpp',
+         pins0.replace(iopin, iopin.replace(' src/runtime/io.cpp ', ' stage0/src/runtime/io.cpp ')), gram0,
+         'is not the canonical'),
+        ('an ExplicitRC.lean pin under the other origin',
+         pins0.replace(rcpin, rcpin.replace('toolchain-lean', 'upstream-git', 1)), gram0, 'is not the canonical'),
+        ('HTML in a row outside a code span', pins0, in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377 <b>x</b> |'),
+         'with HTML or a link'),
+        ('a link in the copied row', pins0, in_row(crow, 'lean.h:1047-1052', '[lean.h:1047-1052](x)'),
+         'with HTML or a link'),
     ]
     failed = 0
     for desc, pins, gram, want in mutations:
@@ -782,7 +1454,7 @@ def self_test(root):
             for f in files:
                 open(os.path.join(d, f), 'w').write(texts[f] if f in texts else
                                                     open(os.path.join(root, f)).read())
-            probs, _ = check(d, src)
+            probs, _ = check(d, src, repo=root)
         finally:
             shutil.rmtree(d)
         if any(want in p for p in probs):
@@ -800,6 +1472,13 @@ def self_test(root):
             print(f'self-test: accepted: {desc} before the section')
         else:
             print(f'self-test: NOT ACCEPTED: {desc} before the section: {prob}'); failed += 1
+    # HTML inside a code span in a row: shown literally, so accepted
+    row, prob = row_locate(trust0.replace(brow, brow.replace('lean.h:375-377 |', 'lean.h:375-377 `<b>` |', 1)),
+                           keys['box'])
+    if row is not None and prob is None:
+        print('self-test: accepted: HTML inside a code span in a row')
+    else:
+        print(f'self-test: NOT ACCEPTED: HTML inside a code span in a row: {prob}'); failed += 1
     # a toolchain copy that differs from the commit
     probs, _ = check(root, src, toolchain_lines=lambda p: [b'differs'] * 100000)
     if any('toolchain copy' in p for p in probs):
