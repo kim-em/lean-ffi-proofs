@@ -21,9 +21,10 @@ its Definition cell's start (`row_locate`; the copied relation `OwnStepS`
 own prefix; a line of docs/TRUST.md that cites a source by line and is no row
 the audit reads fails, as does a line number with no file
 (`` `fn` 1896 ``, `lines 454-471`) or apart from its file in a row.
-Two kinds of citation are not hashed: mimalloc's sources (`FOREIGN`, no
-checkout of them pinned), counted and listed by exact name, and this
-repository's own (`INTERNAL`), whose file must exist and hold the range.
+Citations of mimalloc's sources (`FOREIGN`, no checkout of them pinned) are
+not hashed: they are counted and listed by exact name, in the allocation row
+only (`FOREIGN_ROWS`). A line of docs/TRUST.md is read whole and joined to
+the next, so a citation broken across a soft wrap is still seen.
 A grammar's docstrings cite the runtime source by `file:line` or
 `file:first-last`, the file by its name or a path suffix (`Big/Div.lean`,
 `ByteArray/Basic.c`): a citation with a directory names the one
@@ -50,7 +51,7 @@ closed:
   copy (`lean --print-prefix`): its Lean sources and `lean.h`;
 - the grammars' prefixes are distinct, and each site belongs to one
   grammar (its prefix: `dec.`, `plat.`, `gcd.`, `del.`, `rc.`, or a
-  `ROWS` row's); every `.lean`, `.c`, `.cpp` or `.h` followed within
+  `ROWS` row's); every `.lean`, `.c`, `.cpp`, `.h` or `.make.in` followed within
   three other characters by a digit, `L` and a digit or `line` and a
   digit (`LOOSE`) in a grammar is in a citation the audit reads, its file the whole name before the `:`, its range ending
   with no other range syntax after it; every citation is a forward range and
@@ -170,6 +171,7 @@ PATHS = {
     'src/library/module.cpp': 'upstream-git',
     'src/library/dynlib.cpp': 'upstream-git',
     'src/util/shell.cpp': 'upstream-git',
+    'src/stdlib.make.in': 'upstream-git',
     'stage0/stdlib/Init/Data/Nat/BigRuntime.c': 'upstream-git',
     'stage0/stdlib/Init/Data/Nat/Big/Basic.c': 'upstream-git',
     'stage0/stdlib/Init/Data/Nat/Big/Div.c': 'upstream-git',
@@ -207,6 +209,7 @@ CANON = {
     'module.cpp': ('upstream-git', 'src/library/module.cpp'),
     'dynlib.cpp': ('upstream-git', 'src/library/dynlib.cpp'),
     'shell.cpp': ('upstream-git', 'src/util/shell.cpp'),
+    'stdlib.make.in': ('upstream-git', 'src/stdlib.make.in'),
 }
 # Cited sources outside the Lean repository, by the exact name a citation
 # gives: mimalloc's, at the version Lean v4.38.0-rc1 builds (the allocation
@@ -221,11 +224,6 @@ FOREIGN = {
     'doc/mimalloc-doc.h': 'mimalloc v3.6.1',
 }
 FOREIGN_ROWS = ('alloc',)
-# A citation of this repository's own sources (a path under one of these): not
-# the runtime, so not pinned; its file must exist here, inside that directory
-# once resolved, and hold the range. Only in the rows of `INTERNAL_ROWS`.
-INTERNAL = ('LeanObjectModel/', 'tests/')
-INTERNAL_ROWS = ('actor',)
 
 
 def resolve(name):
@@ -266,7 +264,7 @@ TRUST_SEP = re.compile(r'\|(?: *:?-{3,}:? *\|){4}')
 # their text literally (`CODE_SPAN`: a run of backticks to the next run of
 # the same length).
 HIDING = re.compile(r'<[A-Za-z!/?]|-->|\]\(|\]\[')
-CODE_SPAN = re.compile(r'(`+)(?!`).*?(?<!`)\1(?!`)')
+CODE_SPAN = re.compile(r'(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)')
 
 
 def hidden(row):
@@ -440,9 +438,12 @@ def read_source(root, src):
     return (row or ''), (f'{src[0]} {prob}' if prob else None)
 
 
+# The cited source files' extensions (`src/stdlib.make.in`, a build template,
+# among them).
+EXT = r'(?:lean|c|cpp|h|make\.in)'
 # A file name and a line number apart (`object.cpp 12`, `` `lean.h` 3 ``): a
 # citation the audit cannot read.
-APART = re.compile(r'\.(?:lean|c|cpp|h)`?\s+\d')
+APART = re.compile(r'\.' + EXT + r'`?\s+\d')
 # A line number with no file at all: `lines 454-471`, or a code name and a
 # bare line number or range (`` `lean_nat_add` 1896 ``): read as a citation
 # the audit cannot read. (Two digits alone, as in `` `VA_BITS` 48 ``, are not.)
@@ -454,8 +455,23 @@ def unread_lines(text, rows):
     one the audit cannot read, or a file and a line number apart) and are
     none of `rows`, the rows the grammars read."""
     mine = set(rows)
-    return [n for n, l in enumerate(text.split('\n'), 1)
-            if l not in mine and (CITE.search(l) or LOOSE.search(l) or APART.search(l) or BARE.search(l))]
+    pats = (CITE, LOOSE, APART, BARE)
+    lines = text.split('\n')
+    out = []
+    for n, l in enumerate(lines, 1):
+        if l in mine:
+            continue
+        if any(p.search(l) for p in pats):
+            out.append(n)
+            continue
+        # a citation across a soft wrap: this line's end and the next's start
+        if n < len(lines) and lines[n] not in mine:
+            head, tail = l.rstrip(), lines[n].lstrip(' \t>')
+            joined = head + ' ' + tail
+            if any(m.start() < len(head) < m.end() for p in pats for m in p.finditer(joined)) or \
+                    any(m.start() < len(head) < m.end() for p in pats for m in p.finditer(head + tail)):
+                out.append(n)
+    return out
 
 # The inventory: each site, and the trusted definitions whose reading it
 # supports. Kept independently of the pins: a row the pins drop, or add,
@@ -725,7 +741,7 @@ SITES = {
     'bigother.lean_int_to_nat': 'lean.h:2368, lean_int_to_nat (the row starting `NatOverflowMul`)',
     'bigother.lean_int_dec_nonneg': 'lean.h:2392, lean_int_dec_nonneg (the row starting `NatOverflowMul`)',
     'bigother.lean_uint64_mix_hash': 'lean.h:2608, lean_uint64_mix_hash (the row starting `NatOverflowMul`)',
-    'apply.lean_mark_mt': 'object.cpp:687-720, in lean_mark_mt (the row starting `ObjBody.mapFields`)',
+    'apply.lean_mark_mt': 'object.cpp:687-745, in lean_mark_mt (the row starting `ObjBody.mapFields`)',
     'apply.fix_args': 'apply.cpp:14-38, fix_args (the row starting `ObjBody.mapFields`)',
     'apply.apply_oversat': 'apply.cpp:125-143, apply_oversat (the row starting `ObjBody.mapFields`)',
     'apply.lean_apply_m': 'apply.cpp:752-773, lean_apply_m (the row starting `ObjBody.mapFields`)',
@@ -775,7 +791,7 @@ SITES = {
     'backing.lean_alloc_array2': 'lean.h:1049, in lean_alloc_array (the row starting `GState.BackingKept`)',
     'backing.lean_alloc_sarray2': 'lean.h:1260, in lean_alloc_sarray (the row starting `GState.BackingKept`)',
     'backing.lean_alloc_string2': 'lean.h:1581, in lean_alloc_string (the row starting `GState.BackingKept`)',
-    'backing.lean_set_non_heap_header': 'lean.h:844-857, lean_set_non_heap_header (the row starting `GState.BackingKept`)',
+    'backing.lean_set_non_heap_header': 'lean.h:844-859, lean_set_non_heap_header and its _for_big (the row starting `GState.BackingKept`)',
     'kind.lean_set_st_header': 'lean.h:836, in lean_set_st_header (the row starting `ThunkLife`)',
     'kind.lean_set_non_heap_header': 'lean.h:851, in lean_set_non_heap_header (the row starting `ThunkLife`)',
     'kind.lean_set_task_header': 'object.cpp:1231, in lean_set_task_header (the row starting `ThunkLife`)',
@@ -840,10 +856,11 @@ SITES = {
     'headroom.lean_is_unstuck_mt': 'lean.h:686-688, lean_is_unstuck_mt (the row starting `Headroom`)',
     'headroom.lean_inc_ref_n': 'lean.h:733, in lean_inc_ref_n (the row starting `Headroom`)',
     'mark.lean_main': 'shell.cpp:358, in lean_main (the row starting `isUnshared`)',
+    'mark.libleanshared': 'stdlib.make.in:141-183, the libleanshared rule (the row starting `isUnshared`)',
     'mark.lean_run_main': 'thread.cpp:181, lean_run_main (the row starting `isUnshared`)',
     'mark.is_unshared': 'object.cpp:544-547, is_unshared (the row starting `isUnshared`)',
-    'mark.mark_persistent_fn': 'object.cpp:589-720, mark_persistent_fn (the row starting `isUnshared`)',
-    'stale.lean_inc_ref_n': 'lean.h:722-739, lean_inc_ref_n (the row starting `staleTo`)',
+    'mark.mark_persistent_fn': 'object.cpp:589-746, mark_persistent_fn to lean_mark_mt (the row starting `isUnshared`)',
+    'stale.lean_inc_ref_n': 'lean.h:722-740, lean_inc_ref_n (the row starting `staleTo`)',
     'stale.lean_dec_ref_cold': 'object.cpp:469-485, lean_dec_ref_cold (the row starting `staleTo`)',
     'gstate.lean_mark_mt': 'object.cpp:681-745, lean_mark_mt (the row starting `GState` (`V`)',
     'gstate.lean_mark_mt2': 'object.cpp:687, in lean_mark_mt (the row starting `GState` (`V`)',
@@ -868,14 +885,14 @@ SITES = {
     'gstate._Atomic': 'lean.h:667-676, in _Atomic (the row starting `GState` (`V`)',
     'gstate.dec': 'object.cpp:340-350, dec (the row starting `GState` (`V`)',
     'incadj.lean_is_unstuck_mt': 'lean.h:686-689, lean_is_unstuck_mt (the row starting `IncAdjust`)',
-    'incadj.lean_inc_ref_n': 'lean.h:722-739, lean_inc_ref_n (the row starting `IncAdjust`)',
+    'incadj.lean_inc_ref_n': 'lean.h:722-740, lean_inc_ref_n (the row starting `IncAdjust`)',
     'incadj.lean_inc_ref': 'lean.h:742, lean_inc_ref (the row starting `IncAdjust`)',
     'incadj.lean_inc_ref_huge_n': 'object.cpp:459-464, in lean_inc_ref_huge_n (the row starting `IncAdjust`)',
-    'incland.lean_inc_ref_n': 'lean.h:721-739, lean_inc_ref_n (the row starting `IncLand`)',
+    'incland.lean_inc_ref_n': 'lean.h:722-740, lean_inc_ref_n (the row starting `IncLand`)',
     'incland.lean_is_unstuck_mt': 'lean.h:686-688, lean_is_unstuck_mt (the row starting `IncLand`)',
     'incland.lean_inc_ref_n2': 'lean.h:733, in lean_inc_ref_n (the row starting `IncLand`)',
     'split.lean_is_unstuck_mt': 'lean.h:686-688, lean_is_unstuck_mt (the row starting `GState.SharedLive`)',
-    'split.lean_inc_ref_n': 'lean.h:721-739, lean_inc_ref_n (the row starting `GState.SharedLive`)',
+    'split.lean_inc_ref_n': 'lean.h:722-740, lean_inc_ref_n (the row starting `GState.SharedLive`)',
     'split.lean_copy_expand_array': 'object.cpp:2440-2443, in lean_copy_expand_array (the row starting `GState.SharedLive`)',
     'split.lean_mk_array': 'object.cpp:2410, in lean_mk_array (the row starting `GState.SharedLive`)',
     'fixed.lean_st_ref_get': 'io.cpp:1531-1545, lean_st_ref_get (the row starting `ObjBody.fixed`)',
@@ -911,8 +928,8 @@ SITES = {
     'laid.lean_string_push': 'lean.h:1642-1663, in lean_string_push (the row starting `RunState.Laid`)',
     'laid.push_back': 'object.cpp:329-332, push_back (the row starting `RunState.Laid`)',
     'markret.lean_mark_persistent': 'object.cpp:604-666, in lean_mark_persistent (the row starting `MarkLocal`)',
-    'markret.lean_mark_mt': 'object.cpp:687-720, in lean_mark_mt (the row starting `MarkLocal`)',
-    'temp.lean_inc_ref_n': 'lean.h:722-739, lean_inc_ref_n (the row starting `TempEv` (`inc`)',
+    'markret.lean_mark_mt': 'object.cpp:687-745, in lean_mark_mt (the row starting `MarkLocal`)',
+    'temp.lean_inc_ref_n': 'lean.h:722-740, lean_inc_ref_n (the row starting `TempEv` (`inc`)',
     'temp.lean_is_unstuck_mt': 'lean.h:686-688, lean_is_unstuck_mt (the row starting `TempEv` (`inc`)',
     'temp.lean_inc_ref_n2': 'lean.h:733, in lean_inc_ref_n (the row starting `TempEv` (`inc`)',
     'temp.lean_inc_ref_n3': 'lean.h:733-739, in lean_inc_ref_n (the row starting `TempEv` (`inc`)',
@@ -956,7 +973,7 @@ SITES = {
     'delact.lean_del_core_other2': 'object.cpp:417-426, in lean_del_core_other (the row starting `DelReader`)',
     'dels.lean_dec_ref_cold': 'object.cpp:478, in lean_dec_ref_cold (the row starting `DelsEdit` (`keep`)',
     'dels.lean_dec_ref_cold2': 'object.cpp:469-484, lean_dec_ref_cold (the row starting `DelsEdit` (`keep`)',
-    'actor.lean_inc_ref_n': 'lean.h:721-739, lean_inc_ref_n (the row starting `ActorWitness.ActorId`)',
+    'actor.lean_inc_ref_n': 'lean.h:722-740, lean_inc_ref_n (the row starting `ActorWitness.ActorId`)',
     'episode.lean_inc_ref_n': 'lean.h:733-739, in lean_inc_ref_n (the row starting `EpisodeReplay.Context`)',
     'gcdrow.lean_nat_gcd': 'BigRuntime.c:10330-10435, lean_nat_gcd (the row starting `gcdBitLen`)',
     'gcdrow.l___private_Init_While_0__repeatM_erased___at___00Lean_Runtime_Big_gcd_spec__0___redArg': 'Div.c:2894-3011, l___private_Init_While_0__repeatM_erased___at___00Lean_Runtime_Big_gcd_spec__0___redArg (the row starting `gcdBitLen`)',
@@ -972,7 +989,7 @@ SITES = {
     'dropledger.lean_dec_ref_cold': 'object.cpp:478-483, in lean_dec_ref_cold (the row starting `DropLedgerOK`)',
     'dropledger.set_next2': 'object.cpp:317-332, set_next (the row starting `DropLedgerOK`)',
     'dropledger.lean_del_core_other2': 'object.cpp:423-425, in lean_del_core_other (the row starting `DropLedgerOK`)',
-    'dropledger.lean_dec_ref': 'lean.h:749-754, lean_dec_ref (the row starting `DropLedgerOK`)',
+    'dropledger.lean_dec_ref': 'lean.h:749-755, lean_dec_ref (the row starting `DropLedgerOK`)',
     'dropledger.dec': 'object.cpp:340-353, dec (the row starting `DropLedgerOK`)',
     'excl.lean_is_exclusive': 'lean.h:790-796, lean_is_exclusive (the row starting `StaleOnly`)',
     'copyarr.lean_copy_expand_array': 'object.cpp:2424-2446, lean_copy_expand_array (the row starting `CopyArrayPreGlobal`)',
@@ -994,8 +1011,9 @@ SITES = {
 # dash, `..`, `:N`, `, N`), so `Div.c:1-2-3` or `Div.c:1..3` is no citation;
 # `Div.c: 3` and `` `Div.c`:3 `` are no citation either, and fail as unread.
 NAMECH = r'[^\s`\'"()\[\]{}<>,;:*]'
-CITE = re.compile(r'(?<!' + NAMECH + r')(' + NAMECH + r'+?\.(?:lean|c|cpp|h)):(\d+)(?:-(\d+))?(?![-\d\u2013\u2014]|\.\.|:\d|,\s*\d)')
-LOOSE = re.compile(r'\.(?:lean|c|cpp|h)\b`?[^\w\n]{0,3}(?:L|lines?\s*)?\d')
+CITE = re.compile(r'(?<!' + NAMECH + r')(' + NAMECH + r'+?\.' + EXT + r'):(\d+)(?:-(\d+))?'
+                  r'(?![-\d\u2013\u2014]|\.\.|:\d|,\s*\d|[ \t]*[-\u2013\u2014][ \t]*\d)')
+LOOSE = re.compile(r'\.' + EXT + r'\b(?:\?[^\s#`]*)?`?[^\w\n]{0,3}(?:L|lines?\s*)?\d')
 
 
 # Memoized: the self-test checks the same blobs at each mutation.
@@ -1034,9 +1052,8 @@ def toolchain_copy(path):
         return None
 
 
-def check(root, src, toolchain_lines=toolchain_copy, repo=None):
+def check(root, src, toolchain_lines=toolchain_copy):
     probs = []
-    repo = repo or root
     try:
         pins = open(os.path.join(root, PINS)).read().split('\n')
         grammars, located = {}, []
@@ -1132,7 +1149,7 @@ def check(root, src, toolchain_lines=toolchain_copy, repo=None):
         if site.split('.')[0] not in grammars:
             probs.append(f'the site {site} belongs to no grammar')
     exact = set()
-    foreign = internal = 0
+    foreign = 0
     for k, src, _ in GRAMMARS:
         f = source_label(src)
         mine = [r for r in ranges if r[0].split('.')[0] == k]
@@ -1147,26 +1164,6 @@ def check(root, src, toolchain_lines=toolchain_copy, repo=None):
                 foreign += 1
                 if a < 1 or b < a:
                     probs.append(f'{f} cites {m.group(0)}, a reversed range or a line 0')
-                continue
-            if name.startswith(INTERNAL) and k in INTERNAL_ROWS:
-                internal += 1
-                base = os.path.realpath(repo)
-                full = os.path.realpath(os.path.join(base, name))
-                if not any(os.path.commonpath([full, os.path.join(base, d)]) == os.path.join(base, d)
-                           for d in (i.rstrip('/') for i in INTERNAL)):
-                    probs.append(f'{f} cites {m.group(0)}, a path outside this repository\'s '
-                                 f'{" and ".join(INTERNAL)} once resolved')
-                    continue
-                try:
-                    with open(full) as h:
-                        t = h.read()
-                except OSError:
-                    probs.append(f'{f} cites {m.group(0)}, a file of this repository that does not exist')
-                    continue
-                nl = t.count('\n') + (0 if t.endswith('\n') or not t else 1)
-                if a < 1 or b < a or b > nl:
-                    probs.append(f'{f} cites {m.group(0)}, past the end of that file of this repository, '
-                                 'reversed or at a line 0')
                 continue
             path = resolve(name)
             hit = [r for r in mine if r[1] == path and r[2] <= a and b <= r[3]]
@@ -1184,7 +1181,7 @@ def check(root, src, toolchain_lines=toolchain_copy, repo=None):
             probs.append(f'the pinned range {r[0]} ({os.path.basename(r[1])}:{r[2]}-{r[3]}) is cited '
                          'nowhere in the grammar')
     counts = {k: sum(1 for _, f in rows if f[0].split('.')[0] == k) for k, _, _ in GRAMMARS}
-    counts['_foreign'], counts['_internal'] = foreign, internal
+    counts['_foreign'] = foreign
     return probs, counts
 
 
@@ -1209,7 +1206,7 @@ def run(root):
     print(f'runtime audit: {sum(n[k] for k in ROW_PREFIXES)} runtime ranges match the pinned commit and are '
           f'each cited by its row, of {len(ROWS)} other rows of {TRUST}: OK')
     print(f"runtime audit: {n['_foreign']} citations of mimalloc's sources, outside the Lean repository, "
-          f"listed and not hashed; {n['_internal']} of this repository's own, not the runtime")
+          "listed and not hashed")
     return 0
 
 
@@ -1242,12 +1239,10 @@ def self_test(root):
     srow, _ = row_locate(trust0, keys['dels'])
     crow, _ = row_locate(trust0, keys['copyAlloc'])
     arow, _ = row_locate(trust0, keys['alloc'])
-    wrow, _ = row_locate(trust0, keys['actor'])
+    mrkrow, _ = row_locate(trust0, keys['mark'])
     bpin = next(l for l in pins0.split('\n') if l.startswith('box.lean_is_scalar '))
     iopin = next(l for l in pins0.split('\n') if ' src/runtime/io.cpp ' in l)
     rcpin = next(l for l in pins0.split('\n') if ' src/Lean/Compiler/LCNF/ExplicitRC.lean ' in l)
-
-    rc_end = len(open(os.path.join(root, 'LeanObjectModel/RC.lean')).read().split('\n'))
 
     def in_row(row, a, b):
         assert a in row, (a, row[:40])
@@ -1459,10 +1454,6 @@ def self_test(root):
          'cites src/alloc/os.c:417-426, a file of no canonical path'),
         ('a reversed mimalloc citation', pins0, in_row(arow, 'src/alloc/free.c:417-426', 'src/alloc/free.c:426-417'),
          'cites src/alloc/free.c:426-417, a reversed range'),
-        ("a citation past the end of this repository's file", pins0,
-         in_row(wrow, 'LeanObjectModel/RC.lean:80', 'LeanObjectModel/RC.lean:999999'), 'past the end'),
-        ("a citation of a file this repository does not have", pins0,
-         in_row(wrow, 'LeanObjectModel/RC.lean:80', 'LeanObjectModel/NoSuch.lean:80'), 'does not exist'),
         ('a row pin at the stage0 copy of io.cpp',
          pins0.replace(iopin, iopin.replace(' src/runtime/io.cpp ', ' stage0/src/runtime/io.cpp ')), gram0,
          'is not the canonical'),
@@ -1484,19 +1475,24 @@ def self_test(root):
          'has a citation the audit cannot read'),
         ('a permalink line in prose', pins0, {TRUST: trust0 + '\nSee object.cpp#L478-L483.\n'},
          'no row the audit reads'),
-        ('a file and a line word in a row', pins0, in_row(brow, 'lean.h:375-377', '`lean.h`, line 375'),
-         'a citation the audit cannot read'),
+        ('a file and a line word in a row', pins0, in_row(brow, 'lean.h:375-377', '`lean.h`, line  375'),
+         'has a citation the audit cannot read at offset'),
         ('a mimalloc citation in a grammar of no exemption', pins0, gram0 + '\n-- src/alloc/free.c:417-426\n',
          'cites src/alloc/free.c:417-426, a file of no canonical path'),
         ("this repository's file cited in a row of no exemption", pins0,
          in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, LeanObjectModel/RC.lean:80 |'),
          'cites LeanObjectModel/RC.lean:80, a file of no canonical path'),
-        ("a path leaving this repository's directories", pins0,
-         in_row(wrow, 'LeanObjectModel/RC.lean:80', 'tests/../lakefile.lean:1'), 'once resolved'),
-        ("a line 0 of this repository's file", pins0,
-         in_row(wrow, 'LeanObjectModel/RC.lean:80', 'LeanObjectModel/RC.lean:0'), 'at a line 0'),
-        ("the line after the final newline of this repository's file", pins0,
-         in_row(wrow, 'LeanObjectModel/RC.lean:80', f'LeanObjectModel/RC.lean:{rc_end}'), 'past the end'),
+        ('a spaced range tail', pins0, in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, lean.h:375 \u2013 999999 |'),
+         'has a citation the audit cannot read at offset'),
+        ('a citation across a soft wrap in prose', pins0, {TRUST: trust0 + '\nSee object.cpp:\n478-483.\n'},
+         'no row the audit reads'),
+        ('a permalink with a query string in prose', pins0,
+         {TRUST: trust0 + '\nSee [x](https://h/ExplicitRC.lean?plain=1#L454-L471).\n'}, 'no row the audit reads'),
+        ('a comment between an unmatched double backtick and a single one', pins0,
+         in_row(brow, '| lean.h:375-377 |', '| lean.h:375-377 `` <!-- x --> ` |'), 'with HTML or a link'),
+        ('the build template citation moved off its pin', pins0,
+         in_row(mrkrow, 'src/stdlib.make.in:141-183', 'src/stdlib.make.in:141-184'),
+         'cites src/stdlib.make.in:141-184, inside no pinned range'),
         ('a mimalloc line 0', pins0, in_row(arow, 'src/alloc/free.c:417-426', 'src/alloc/free.c:0'), 'a line 0'),
     ]
     failed = 0
@@ -1513,7 +1509,7 @@ def self_test(root):
             for f in files:
                 open(os.path.join(d, f), 'w').write(texts[f] if f in texts else
                                                     open(os.path.join(root, f)).read())
-            probs, _ = check(d, src, repo=root)
+            probs, _ = check(d, src)
         finally:
             shutil.rmtree(d)
         if any(want in p for p in probs):

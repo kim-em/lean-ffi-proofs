@@ -340,14 +340,14 @@ a grammar as well (the script's `ROWS`, 48 rows, each with its own site prefix),
 start of its Definition cell (the copied relation `OwnStepS` `alloc` by its row of the
 copied-relations table). A line of `docs/TRUST.md` that cites a source by line but is no row the
 audit reads fails, as does a row with a line number and no file (`` `fn` 1896 ``, `lines 454-471`)
-or with a file and its line number apart (`object.cpp 478`). Two kinds of citation are not
-hashed. Citations of mimalloc's sources (`src/alloc/alloc.c`, `src/alloc/free.c`,
-`src/alloc/page-queue.c`, `doc/mimalloc-doc.h`, mimalloc v3.6.1, which Lean builds), in the
-allocation row only (`FOREIGN_ROWS`), are listed by exact name and counted on each run: no
-checkout of mimalloc is pinned, so their text is not checked. Citations of this repository's own
-files (under `LeanObjectModel/` or `tests/`), in the `ActorWitness` row only (`INTERNAL_ROWS`), are
-not the runtime; the file must resolve inside those directories, exist and hold the cited lines.
-Anywhere else either kind fails as a file of no canonical path.
+or with a file and its line number apart (`object.cpp 478`); each line is also read joined to
+the next, so a citation broken by a soft wrap is seen. The cited files include the build template
+`src/stdlib.make.in`. One kind of citation is not hashed: citations of mimalloc's sources
+(`src/alloc/alloc.c`, `src/alloc/free.c`, `src/alloc/page-queue.c`, `doc/mimalloc-doc.h`,
+mimalloc v3.6.1, which Lean builds), in the allocation row only (`FOREIGN_ROWS`), are listed by
+exact name and counted on each run: no checkout of mimalloc is pinned, so their text is not
+checked. Anywhere else they fail as files of no canonical path, as does a citation by line of
+this repository's own files.
 `scripts/runtime_audit.py` reads each pinned row's range from the commit
 pinned in `scripts/runtime_audit.pins`, with `git show COMMIT:PATH`, and
 requires the range's text to match the row's digest; only pinned rows are
@@ -357,7 +357,7 @@ the Lean sources and `lean.h` to equal the installed toolchain's copy of it, eve
 grammar's sites (the script's `GRAMMARS`, by site prefix: `dec.`, `plat.`, `gcd.`, `del.`, `rc.` and each `ROWS` row's) in the one
 file its name stands for (a bare name the script's `CANON`, a path suffix such
 as `Big/Div.lean` or `ByteArray/Basic.c` the one canonical path ending in it, `PATHS`), every
-`.lean`, `.c`, `.cpp` or `.h` followed within three other characters by a digit (as in
+`.lean`, `.c`, `.cpp`, `.h` or `.make.in` followed within three other characters by a digit (as in
 `Div.c: 3` or `object.cpp (478-483)`), by `L` and a digit (a permalink's `#L478`) or by `line`
 and a digit to lie inside a citation it parses, a citation's range to end with no
 other range syntax after it, every pinned range to be

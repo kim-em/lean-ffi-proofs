@@ -198,7 +198,7 @@ theorem AllocView.WF.soleBlock {V : AllocView} {rd : ByteReader} (hV : V.WF A rd
   AllocView.soleBlock_of_blockOK hV.2.2.2.1 hV.2.2.2.2.1 hb
 
 /-- The drop of `a` reads, and may move, the count of `c`: `c` is `a`,
-whose count the drop reads and moves (`lean_dec_ref`, lean.h:749-754),
+whose count the drop reads and moves (`lean_dec_ref`, lean.h:749-755),
 or a reference of an object whose count the drop can exhaust
 (`DropExhausts`), which the worklist drops once it frees that object
 (`dec`, object.cpp:340-353). The fields of an object the drop only
@@ -222,7 +222,7 @@ room and extending over a header at least (so the count word is the
 object's own storage, whatever its body), whose count is in `m_rc`'s range (`RcRange`) and is what its
 `m_rc` bytes in `rd` hold (so the count the runtime branches on is the
 abstract one); and, when a drop of a reference to it changes the count
-or frees it (`decRef`, lean.h:745-752, and the worklist's `dec`,
+or frees it (`decRef`, lean.h:749-755, and the worklist's `dec`,
 object.cpp:340-353, which agree on it: a tracked count), its count word
 is its own storage, apart from everything else of `V`
 (`AllocView.CountApart`). A persistent or sticky count is only read,
@@ -234,7 +234,7 @@ def CountWordAt (A : AddrProfile) (V : AllocView) (rd : ByteReader) (c : Nat) : 
     (decRef o.1.rc ≠ some o.1.rc → V.CountApart c)
 
 /-- An increment of the count of the object at `c` (`lean_inc_ref`,
-lean.h:717-721, `incRefN` with `1`), where it changes the count, writes
+lean.h:742-744, `incRefN` with `1`), where it changes the count, writes
 only the count's own word, apart from everything else of `V`
 (`AllocView.CountApart`); a persistent, frozen or stuck count is only
 read. -/

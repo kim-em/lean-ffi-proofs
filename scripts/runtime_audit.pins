@@ -37,7 +37,7 @@ dec.delCore upstream-git src/runtime/object.cpp 433 439 79663f8f89fba3dd286f357a
 dec.zeroAlloc upstream-git src/runtime/object.cpp 2319 2325 e54a8de8a4046556870dc39f5a444adca9e93e5cb94d92eaa5b69c885de615d9
 dec.mkArray upstream-git src/runtime/object.cpp 2402 2421 19c29a10eb12de5003ddb9f8331359982c7c930cb83f7b526a6c94386a31bc11
 dec.onceCold upstream-git src/runtime/object.cpp 2597 2605 68846b3032d40b8aae2e41478c34d7de493e573951303d8256f6c3c01e56c27b
-dec.incRefN toolchain-lean src/include/lean/lean.h 722 743 d583f33fa9d46877bfb2268452a63c92a0f73e5348e6b23d5c0d5852d3319063
+dec.incRefN toolchain-lean src/include/lean/lean.h 722 744 2c121b8c4e031dba29f80bc8f0a5d7a34e50550a687bd6df5939544e461576f1
 dec.decRef toolchain-lean src/include/lean/lean.h 749 758 7eb4fbc19235ca847790fa1d50d33054305c08420fffc8be6289f97d638f77c7
 dec.allocArray toolchain-lean src/include/lean/lean.h 1047 1052 96e23aaca4fec4ab8e3133ead8b79e379f0b836338c8020e07a19c81f08d94b0
 dec.privFill upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3302 3302 2da4fe504815329e9a83ddb98c2a5ff1fe6cce0f4deaebc6b2dbecbd30c3dc55
@@ -275,7 +275,7 @@ bigother.lean_int_div_exact toolchain-lean src/include/lean/lean.h 2216 2216 d6c
 bigother.lean_int_to_nat toolchain-lean src/include/lean/lean.h 2368 2368 a46180e1535f6a6af8665c27ade858bf8df483810df84dabd9eb3b2c0d61895c
 bigother.lean_int_dec_nonneg toolchain-lean src/include/lean/lean.h 2392 2392 6666e0ee817bbd4a46f667673bccc269f5e8d37d0dceaf456726462a3672491e
 bigother.lean_uint64_mix_hash toolchain-lean src/include/lean/lean.h 2608 2608 46488d690cc79ba03a5b8310c029d641a7f0477fde104e88f29f3de9b45397ae
-apply.lean_mark_mt upstream-git src/runtime/object.cpp 687 720 8ee4b92b5b1984285b99fabf097619fa891affb1f15a869722cf7b7a66cd534c
+apply.lean_mark_mt upstream-git src/runtime/object.cpp 687 745 b9b05f41fe84697f2c14d9dd260cf860034a713f9d0cccfa2387c139444c7f59
 apply.fix_args upstream-git src/runtime/apply.cpp 14 38 131280036d5ec6aa48f284818c01f8d07a7e9e575928ff870c4d20af2d3dd43c
 apply.apply_oversat upstream-git src/runtime/apply.cpp 125 143 f0f1c51d5011e84dc2c064eaf185f272885012d90faafaf6fcf51d9328736710
 apply.lean_apply_m upstream-git src/runtime/apply.cpp 752 773 a86c9603ac5ec389c2b8cb41f2f851288e1b14a4dcc1f7ebd50cec40056691d9
@@ -325,7 +325,7 @@ backing.lean_alloc_closure toolchain-lean src/include/lean/lean.h 1003 1003 9c7d
 backing.lean_alloc_array2 toolchain-lean src/include/lean/lean.h 1049 1049 7bfdbf71c2fc10d0a5344c0577b2f179b1c39d646199b8c30bd2cffb27cd53d1
 backing.lean_alloc_sarray2 toolchain-lean src/include/lean/lean.h 1260 1260 b6dcb99e6c279ceab1e6e485162cff8feb5fe82b3901c9e0081adb9b77c78f1b
 backing.lean_alloc_string2 toolchain-lean src/include/lean/lean.h 1581 1581 b590cde4a8c2e84b53d6ea23037b3b30a512f2648c1737c1f1249750050fc062
-backing.lean_set_non_heap_header toolchain-lean src/include/lean/lean.h 844 857 00e792eaeca5e4f66467f13ac3edaec6d26b6a990e776f3e7f1e751ccf65d03f
+backing.lean_set_non_heap_header toolchain-lean src/include/lean/lean.h 844 859 78837cb384746d238f2a0e3c0934e2440ce5a15686514fa08e42b25181d50388
 kind.lean_set_st_header toolchain-lean src/include/lean/lean.h 836 836 20653e6b9dd35652f0294eef7828ce767d426e9da008dbd27c67534b315fe265
 kind.lean_set_non_heap_header toolchain-lean src/include/lean/lean.h 851 851 20653e6b9dd35652f0294eef7828ce767d426e9da008dbd27c67534b315fe265
 kind.lean_set_task_header upstream-git src/runtime/object.cpp 1231 1231 64fb02e403890f8cb26d742d66932bc1ac215fdcb585abc95fa7ed489c7a8694
@@ -392,8 +392,9 @@ headroom.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 733 733 da03dddfc
 mark.lean_main upstream-git src/util/shell.cpp 358 358 6209e10e6014ffd2573995c1aefc444adece4eb3806962405fda16afd5509e97
 mark.lean_run_main upstream-git src/runtime/thread.cpp 181 181 dfb679145165be227bce4429ea245f685717b6e6ff2cefced1ee4a55d50d21a2
 mark.is_unshared upstream-git src/runtime/object.cpp 544 547 18fa73200cc197761b7b6f4b7cdef0e97b77c0d887faf5ccc962be44f59e1f24
-mark.mark_persistent_fn upstream-git src/runtime/object.cpp 589 720 c46d3a01c744f679554befa803508ee38912895b50161bf4a85ce0c837121e7c
-stale.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 722 739 70f09f6ff49388567ca418cd92f3ca946b4c6abc2cd7245ed8379abe7025bd62
+mark.mark_persistent_fn upstream-git src/runtime/object.cpp 589 746 7aa00a3c183cd07b848b27ed478c0916fd82e387679657d56a4aacc8ba4e0b40
+mark.libleanshared upstream-git src/stdlib.make.in 141 183 5005968d88b4439077e3439196f6ec108cb253d72cf26d36aa67de79af3fd899
+stale.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 722 740 c106335a778eb539181445d6fd12e4437c70024150e69abec0d6b5df55f84d9d
 stale.lean_dec_ref_cold upstream-git src/runtime/object.cpp 469 485 209bf57e99e1cf4d14b835252a00c2d4f20ef78831e33df4b06620d3c48cc0ac
 gstate.lean_mark_mt upstream-git src/runtime/object.cpp 681 745 993c709c66489552cdc86b1d5891648b9aafd14b927139e29c93e07f4119052c
 gstate.lean_mark_mt2 upstream-git src/runtime/object.cpp 687 687 e7fbcba8fd173424288708911880ce0f344315c9d623371b12769bd631914cd7
@@ -418,14 +419,14 @@ gstate.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 733 733 da03dddfcf4
 gstate._Atomic toolchain-lean src/include/lean/lean.h 667 676 52a27523fe031b84d7463b52a82f26083386409a0ae4214096a8fbced0cb304a
 gstate.dec upstream-git src/runtime/object.cpp 340 350 f0990af50d7f239a3e522ad7526ce9a13f50848727bcac03ef1b50c86e876c75
 incadj.lean_is_unstuck_mt toolchain-lean src/include/lean/lean.h 686 689 7d1d447b190cb38519dfff9cfc5f85e6d45f38273ea778e82b3ad8287ab38ce1
-incadj.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 722 739 70f09f6ff49388567ca418cd92f3ca946b4c6abc2cd7245ed8379abe7025bd62
+incadj.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 722 740 c106335a778eb539181445d6fd12e4437c70024150e69abec0d6b5df55f84d9d
 incadj.lean_inc_ref toolchain-lean src/include/lean/lean.h 742 742 e1acc62dff678717659445c03dec7b81a21248abef9aa41722900a21e1f187f1
 incadj.lean_inc_ref_huge_n upstream-git src/runtime/object.cpp 459 464 78b17f431cf18aee1ce95341fca65a3ad6c7b5ba068e055544ab5ef7773ab552
-incland.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 721 739 38c69e565c156425073462ca2bb3bc5d8352dc103c3b46271f214f5f75079e46
+incland.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 722 740 c106335a778eb539181445d6fd12e4437c70024150e69abec0d6b5df55f84d9d
 incland.lean_is_unstuck_mt toolchain-lean src/include/lean/lean.h 686 688 75df4d2abdd808a67d354e2e29f95550370378b81b077d79f2385d0499765363
 incland.lean_inc_ref_n2 toolchain-lean src/include/lean/lean.h 733 733 da03dddfcf45c8fb89d4b0ee86e54d3f264d8b22c5caa5122ff4bd0a99c9ea51
 split.lean_is_unstuck_mt toolchain-lean src/include/lean/lean.h 686 688 75df4d2abdd808a67d354e2e29f95550370378b81b077d79f2385d0499765363
-split.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 721 739 38c69e565c156425073462ca2bb3bc5d8352dc103c3b46271f214f5f75079e46
+split.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 722 740 c106335a778eb539181445d6fd12e4437c70024150e69abec0d6b5df55f84d9d
 split.lean_copy_expand_array upstream-git src/runtime/object.cpp 2440 2443 bb00de092edfbc14d4a0a671f93cb8a3313232388a850a6026b2ff2760d080f2
 split.lean_mk_array upstream-git src/runtime/object.cpp 2410 2410 d7d55f642443d51f318c0adfa96524686ec01c59679404d78cb5b6d781504abb
 fixed.lean_st_ref_get upstream-git src/runtime/io.cpp 1531 1545 b96aaede5c1c2fc3b9c8b9d1d851fa03ec4c8810439d49e1384c6ba84699c109
@@ -461,8 +462,8 @@ access.lean_copy_expand_array upstream-git src/runtime/object.cpp 2424 2446 30f8
 laid.lean_string_push toolchain-lean src/include/lean/lean.h 1642 1663 87f2b62b5b5304900e1c4367acd31c0a6d3437151814082bcecfc186395808bc
 laid.push_back upstream-git src/runtime/object.cpp 329 332 077a024d886627fc88d22eadd8b1098f0d63930a1834a7cb90015f3fb079140e
 markret.lean_mark_persistent upstream-git src/runtime/object.cpp 604 666 5784ed6e9245630b00f685b21e74b08364d2a660707c132c46b1d5ba39836d5a
-markret.lean_mark_mt upstream-git src/runtime/object.cpp 687 720 8ee4b92b5b1984285b99fabf097619fa891affb1f15a869722cf7b7a66cd534c
-temp.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 722 739 70f09f6ff49388567ca418cd92f3ca946b4c6abc2cd7245ed8379abe7025bd62
+markret.lean_mark_mt upstream-git src/runtime/object.cpp 687 745 b9b05f41fe84697f2c14d9dd260cf860034a713f9d0cccfa2387c139444c7f59
+temp.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 722 740 c106335a778eb539181445d6fd12e4437c70024150e69abec0d6b5df55f84d9d
 temp.lean_is_unstuck_mt toolchain-lean src/include/lean/lean.h 686 688 75df4d2abdd808a67d354e2e29f95550370378b81b077d79f2385d0499765363
 temp.lean_inc_ref_n2 toolchain-lean src/include/lean/lean.h 733 733 da03dddfcf45c8fb89d4b0ee86e54d3f264d8b22c5caa5122ff4bd0a99c9ea51
 temp.lean_inc_ref_n3 toolchain-lean src/include/lean/lean.h 733 739 fc71b5925df3b2fac772f8a1cc3edda41283126ca59dd5e779d6e527999e2c7d
@@ -506,7 +507,7 @@ delact.lean_internal_get_rc toolchain-lean src/include/lean/lean.h 393 403 a3887
 delact.lean_del_core_other2 upstream-git src/runtime/object.cpp 417 426 9b0aaff8fca5481e78af501fac219de5f53528fbb7cebb7f4ba683c2758ea685
 dels.lean_dec_ref_cold upstream-git src/runtime/object.cpp 478 478 f3a2d4b46a7071e5ce2bfec15f8db4c4b3aea1ee7a4b06b44b0f8c190584587f
 dels.lean_dec_ref_cold2 upstream-git src/runtime/object.cpp 469 484 64751cde36bc673f26eaee8787dcdd515ad26e8669877ff7e14e42c37ee89448
-actor.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 721 739 38c69e565c156425073462ca2bb3bc5d8352dc103c3b46271f214f5f75079e46
+actor.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 722 740 c106335a778eb539181445d6fd12e4437c70024150e69abec0d6b5df55f84d9d
 episode.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 733 739 fc71b5925df3b2fac772f8a1cc3edda41283126ca59dd5e779d6e527999e2c7d
 gcdrow.lean_nat_gcd upstream-git stage0/stdlib/Init/Data/Nat/BigRuntime.c 10330 10435 5a772d2284f6da3a1f6b05de856efc7eee940e5eacfad4c63c9166ae8156219a
 gcdrow.l___private_Init_While_0__repeatM_erased___at___00Lean_Runtime_Big_gcd_spec__0___redArg upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 2894 3011 defb90812a1e34b4e10836ad3cb29eb146f92bd8b511752a9993505dff684814
@@ -522,7 +523,7 @@ dropledger.lean_del_core_other upstream-git src/runtime/object.cpp 402 406 00f65
 dropledger.lean_dec_ref_cold upstream-git src/runtime/object.cpp 478 483 7a89b3dde0a2df8e5ac6c53905096d83c9e8f0416c3f3532031aea2a9dcff719
 dropledger.set_next2 upstream-git src/runtime/object.cpp 317 332 904628f70d32570b50bd48111c24b2fd54b4155af57e95cfcba67049f74faf61
 dropledger.lean_del_core_other2 upstream-git src/runtime/object.cpp 423 425 bc2f629c7f3c5bbc4894536c6b24440ed89a5c0d79e38b112fd09b686163e806
-dropledger.lean_dec_ref toolchain-lean src/include/lean/lean.h 749 754 18252be966dd889f3761abf646c64a2577811fa4cdbea20acf972c116eafff15
+dropledger.lean_dec_ref toolchain-lean src/include/lean/lean.h 749 755 2aed95ab3ed07faeeb4e1a72f3affc64987ae0a8991cec9f5bf8f6c112f8b68b
 dropledger.dec upstream-git src/runtime/object.cpp 340 353 ce99554434eb18d199409b9b8d76f28a30430d9b630378076a4c78128be093d7
 excl.lean_is_exclusive toolchain-lean src/include/lean/lean.h 790 796 6c0e1c0e8de3da3147e08c1dd2983248beec70bbf40426e1326abc74f5789164
 copyarr.lean_copy_expand_array upstream-git src/runtime/object.cpp 2424 2446 30f8cf931adec0156d2f5cea5f6e102261fa569a5bb6187dd9bcee55ea0a394e

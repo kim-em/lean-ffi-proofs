@@ -9,7 +9,7 @@ public import LeanObjectModel.RelySteps
 /-!
 # A checked increment's landing (OPSPLIT 3, part 1)
 
-`lean_inc_ref_n(o, n)` (lean.h:721-739), for `n ≤ LEAN_RC_INC_MAX`, on
+`lean_inc_ref_n(o, n)` (lean.h:722-740), for `n ≤ LEAN_RC_INC_MAX`, on
 its thread-shared path makes one sticky decision (`lean_is_unstuck_mt`,
 lean.h:686-688, called at 733; it and the `lean_is_st` test before it read
 `m_rc` through `lean_internal_get_rc`, a plain load outside TSan builds,
@@ -94,7 +94,7 @@ theorem EnvStale.iff_incLand {c p : Nat → Nat} {s s' : GState} :
 3: the checked add lands as one step): `lean_inc_ref_n(a, n)`, `1 ≤ n ≤ LEAN_RC_INC_MAX`,
 whose relaxed test passed (lean.h:686-688, 733), its record
 `PendingOp.staleCheck t a` in flight (`PendStep.staleCheck`) and the only
-one of `t` for `a`, its add (lean.h:735-739) landing as one step on a
+one of `t` for `a`, its add (lean.h:734-738) landing as one step on a
 multi-threaded count (below 0, above `LEAN_RC_STUCK_ST`: the
 `fetch_sub` of a count its test read as thread-shared, frozen since or
 not):
