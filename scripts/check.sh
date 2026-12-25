@@ -65,22 +65,23 @@ for e in "R$t$p.InValue$t$p.Used" "R$t$p.InType$t$p.Used" "R$t$p.InProp$t$p.Used
   "R$t$p.EvenM$t$p.OddM" "R$t$p.OddM$t$p.EvenM" "R$t$p.ViaMatch$t$p.ViaMatch.match_1" \
   "C$t$p.Holder.mk${t}probe/TrustDepsProbe.lean$t$holder${t}ctor$t$p.Holder" \
   "I$t$p.decP${t}Decidable$t$p.P" "I$t$p.beqHolder${t}BEq$t$p.Holder" \
-  "I$t$p.instDecidableEqColor${t}DecidableEq$t$p.Color"; do
+  "I$t$p.instDecidableEqColor${t}DecidableEq$t$p.Color" "R$t$p.HelpMut$t$p.DecMut" \
+  "R$t$p.posUsed$t$p.Used" "R$t$p.posUsed$t$p.PosC"; do
   grep -qxF "$e" "$dep_tmp/probe.txt" || dep_fail "self-test: the dependency dump lacks the line $e"
 done
 for e in "$p.decP:decidable" "$p.instDecidableEqColor:decidable" "$p.beqHolder:def" "$p.ViaMatch.match_1:matcher" \
-  "$p.InProof:def"; do
+  "$p.InProof:def" "$p.DecMut:decidable" "$p.posUsed:propinst"; do
   grep -qP "^C\t\Q${e%:*}\E\t[^\t]*\t[^\t]*\t${e##*:}\t" "$dep_tmp/probe.txt" ||
     dep_fail "self-test: the dependency dump does not give ${e%:*} the kind ${e##*:}"
 done
-# uses the dump must not hold: a proof's, and a Decidable instance's value's
-for e in "^R$t$p.InProof$t" "^R$t$p.decP$t$p.Used$"; do
+# uses the dump must not hold: a proof's, a Decidable instance's value's and its mutual sibling's
+for e in "^R$t$p.InProof$t" "^R$t$p.decP$t$p.Used$" "^R$t$p.DecMut$t$p.HelpMut$"; do
   st=0; grep -q "$e" "$dep_tmp/probe.txt" || st=$?
   [ "$st" = 1 ] || dep_fail "self-test: the dependency dump has a use matching $e, or grep failed ($st)"
 done
 rm -rf "$dep_tmp"
 trap - EXIT
-echo "self-test: the dependency dump counts a value's, a type's, a proposition's and a constructor's uses, a Decidable instance's type's and a mutual block's, marks Decidable instances and matchers, and records instances; not a proof's or a Decidable instance's value's"
+echo "self-test: the dependency dump counts a value's, a type's, a proposition's and a constructor's uses, a Decidable instance's type's, a Prop-valued instance's type's and a mutual block's, marks Decidable instances, Prop-valued instances and matchers, and records instances; not a proof's, a Decidable instance's value's or its mutual sibling's"
 # The axiom check runs when CheckAxioms.lean elaborates. `lake build Checks`
 # prints nothing when the artifact cache already holds that module, so
 # elaborate it directly, every time (its imports still come from the build).

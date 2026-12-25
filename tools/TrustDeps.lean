@@ -29,7 +29,9 @@ A definition whose type, after its binders, is `Decidable p` (an instance of
 included) has the kind `decidable`, and only its type is walked: `Decidable p`
 is a subsingleton, so which instance a `decide`, an `if` or a derived `==`
 uses does not change what it means, but `p` does, and its constants are uses.
-A matcher (`f.match_1`) has the kind `matcher`: Lean may reuse one made for
+An instance of a Prop-valued class (a theorem to Lean) has the kind
+`propinst`, and its type is walked like a definition's. A matcher
+(`f.match_1`) has the kind `matcher`: Lean may reuse one made for
 an earlier definition `f`, so a definition that uses it need not use `f`;
 the check follows what the matcher uses instead.
 
@@ -144,7 +146,10 @@ def run (also : List String) : MetaM Unit := do
     let dec ← match ci with
       | .defnInfo d => isDecidableType d.type
       | _ => pure false
-    let kind := if dec then "decidable" else if isMatcherCore env n then "matcher" else kindOf ci
+    -- an instance of a Prop-valued class is a theorem, whose stated type is still checked
+    let propInst := ci matches .thmInfo _ && isInstanceCore env n
+    let kind := if dec then "decidable" else if isMatcherCore env n then "matcher"
+      else if propInst then "propinst" else kindOf ci
     IO.println s!"C\t{n}\t{file}\t{line}\t{kind}\t{o}"
     if isInstanceCore env n then
       let (c, hd) ← instanceHead ci.type
@@ -154,6 +159,7 @@ def run (also : List String) : MetaM Unit := do
       | .opaqueInfo d => pure [d.type, d.value]
       | .inductInfo d => pure [d.type]
       | .ctorInfo d => pure [d.type]
+      | .thmInfo d => pure (if propInst then [d.type] else [])
       | _ => pure []
     let mut used : NameSet := {}
     for e in exprs do

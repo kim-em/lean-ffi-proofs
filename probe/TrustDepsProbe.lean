@@ -7,7 +7,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 (`scripts/check.sh`): a definition's value and a premise in its type are
 uses; a proof inside a value, and the theorem it cites, are not; a `Decidable`
 instance's type is walked, not its value; a matcher has its own kind, and
-a mutual block's members use each other. -/
+a mutual block's members use each other (but for a `Decidable` instance);
+a Prop-valued instance's type is walked. -/
 
 namespace TrustDepsProbe
 
@@ -64,5 +65,26 @@ def OddM : Nat → Bool
   | 0 => false
   | n + 1 => EvenM n
 end
+
+/-- A mutual block of a `Decidable` instance and an ordinary definition:
+the definition uses the instance, the instance's type uses neither. -/
+mutual
+def DecMut : (n : Nat) → Decidable (n = n)
+  | 0 => isTrue rfl
+  | n + 1 => if HelpMut n then isTrue rfl else isTrue rfl
+/-- The ordinary member. -/
+def HelpMut : Nat → Bool
+  | 0 => true
+  | n + 1 => match DecMut n with
+    | isTrue _ => true
+    | isFalse _ => false
+end
+
+/-- A Prop-valued class, whose instances are theorems to Lean. -/
+class PosC (n : Nat) : Prop where
+  pos : 0 < n
+
+/-- An instance of it, whose type uses `Used`. -/
+instance posUsed : PosC Used := ⟨by decide⟩
 
 end TrustDepsProbe

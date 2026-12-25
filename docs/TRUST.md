@@ -409,9 +409,14 @@ OPSPLIT 3's relations restate legacy ones of `LeanObjectModel/RelySteps.lean` ar
   other class (such as `BEq`) is an ordinary definition. A matcher
   (`f.match_1`, which Lean may reuse for a later definition) is checked
   through what it uses, and each member of a mutual block (but a
-  `Decidable` instance) uses the others. Declarations the scan does not see but a trusted row names
-  (`IO.Error.leanBoxed`, and an instance named as
-  `deriving instance C for T`) are checked as trusted ones too. The block
+  `Decidable` instance) uses the others. A trusted instance of a
+  Prop-valued class is checked through its type. A constant belongs to
+  the declaration that owns it by name (an anonymous instance by its
+  line), so an instance a `deriving` clause generates on a trusted
+  declaration's line is not that declaration's. Declarations the scan
+  does not see but a trusted row names (`IO.Error.leanBoxed`, and an
+  instance named as `deriving instance C for T`) are checked as trusted
+  ones too, but never one of the copies (`verif/`). The block
   repeats, one per line, the definitions this section names (a
   mention above is not an entry: `LeanHeap.empty` is mentioned only to
   say that it is trusted), and lists the anonymous instances that are
