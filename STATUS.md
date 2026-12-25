@@ -4720,10 +4720,14 @@ and its exit are on main.
         route: a `HeapBacked` seed at entry and `BackingKept` of each
         environment edge taken as a premise of the result, as
         ASSUMED-BACKING specifies for results over `SeqOn` (`OtherStepT`
-        admits `EnvStepX.assumed`, whose private capacity shrink loses
-        `AllocBacked`, `RelyBacked`'s `Shrink` fixture, so no seed is
-        carried across unrestricted `OtherStepT` edges); not a new premise
-        on `OtherStepT`. The bytes of the objects on the deletion list
+        admits `EnvStepX.assumed`, which copies `EnvStepP.assumed`, whose
+        private capacity shrink loses `AllocBacked` in `RelyBacked`'s
+        `Shrink` fixture, so no seed is carried across unrestricted
+        `OtherStepT` edges), plus the carry lemma over `OtherStepT` that
+        this route still lacks: from the seed and `BackingKept`,
+        `HeapBacked` after the edge, which over `OtherStepPB` also uses
+        `EnvStepP.fresh_backed` and `EnvStepP.zero_keep`, with no
+        `EnvStepX` analogue yet; not a new premise on `OtherStepT`. The bytes of the objects on the deletion list
         need their own invariant, which `RunState.Laid` exempts and which
         neither a certified opening nor the discipline gives: a reader with
         the root's count word but not its tag or slots meets `OwnRel.check`

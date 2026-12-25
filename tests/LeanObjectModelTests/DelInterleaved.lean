@@ -340,7 +340,7 @@ theorem recordJ_open (rd : ByteReader) (hV : OwnDelRun.Va.WF A rd) :
 
 /-! ## What the deletion frees: the model restriction -/
 
-/-- A completed task with one value is excluded (DEL-TASK's restriction). -/
+/-- A completed task with one value is excluded (DEL-TASK-DEACTIVATE's restriction). -/
 theorem task_not_delKind : ¬ DelKind (.sealed .task 24 [0x40]) :=
   DelKind.not_task 24 [0x40]
 
