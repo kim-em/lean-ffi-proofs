@@ -73,15 +73,19 @@ Untrusted, proved here:
   (ASSUMED-DEEPCOPY in STATUS.md): until it returns (1850) the copy is
   reachable by no other thread, but its objects are allocated and
   typed, and the copier stores their slots over `lean_box(0)`
-  placeholders (1729, 1735, 1848; a constructor's, an array's and a
-  closure's set at 1748-1754, 1765, 1790) and increments shared copies
-  (1734). Some of these are modelled steps: an increment
-  (`EnvStepP.prim`), and a store into an object the copier holds
-  directly at a count of 1 with nothing else referring to it (`assumed`,
-  which `ThunkLife.fill` and `TaskLife` admit). A store changing any
-  other copy, one reached through the copy or the root once it refers
-  to itself, is no `OtherStepPK` step, `assumed` asking
-  `GlobalExclusive`. The promise arm (1815-1839) is outside the model,
+  placeholders (1729, 1735, 1848; a task's, a constructor's, an array's,
+  a closure's and a thunk's set at 1721, 1748-1754, 1765, 1790, 1804)
+  and increments shared copies (1734). Modelled: an increment
+  (`EnvStepP.prim`); a store into a constructor or array copy at a
+  count of 1 (`EnvStepP.slot`, the placeholder a scalar, so no ledger
+  entry); a store into an object the copier holds directly at a count
+  of 1 with nothing else referring to it (`assumed`, which
+  `ThunkLife.fill` and `TaskLife` admit). Not modelled: a store into a
+  closure, thunk or task copy the copier reaches only through the copy
+  (the slot and update steps exclude closures and tasks, a thunk's
+  value step asks a null old value, and `assumed` asks
+  `GlobalExclusive`), or into the root once it is incremented, at a
+  count of 2. The promise arm (1815-1839) is outside the model,
   whose heap holds no promise. The copy's objects are counted, so a
   finished copy enters as allocations (`AllocStep`'s `adopt`, at a count
   of 1) and increments, not as an assumed step's new objects, which are
