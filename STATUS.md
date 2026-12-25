@@ -5561,7 +5561,7 @@ and its exit are on main.
   `unshared_sign_env`'s premises other than the trace on one state and
   apply `unshared_keep` across a real step; a full trace is
   DEC-TRACE-WITNESS's.
-- DEC-TRACE-WITNESS (owner: SC). A full-trace witness for the decimal
+- DEC-TRACE-WITNESS (done; owner: HKEEP). A full-trace witness for the decimal
   split path's `DecTraceOn` theorems. #220's `DecTraceOn.embed_disc`,
   `DecTraceOn.embed` and `DecTraceOn.sign` have no full-trace witness
   yet: no `DecTraceOn` trace is built anywhere, and the tests check the
@@ -5577,6 +5577,20 @@ and its exit are on main.
   one at the lent reading (Q₀ = fun b => Q b ∧ b ≠ a) applying
   DecTraceOn.unshared_sign/unshared_sign_env, or a written argument why
   it is infeasible and what replaces it.
+  Done, concretely, in `tests/LeanObjectModelTests/DecWitness.lean`: at
+  `x₂ = 10^3072 - 1` with its lowest 1152-digit block shortened to
+  `10^1143 - 1` (160 limbs; skeleton the export's retain, the root
+  accumulator, the dividend's drop and fills of lengths 1, 0 and 0, in
+  the kernel), a fourteen-edge run of the call's returning `Nat.repr x₂`
+  by a private adoption, applying `embed_disc` and `sign` at the
+  persistent reading (`a` at count 0, `Q₀ = Q`) and `unshared_sign` and
+  `unshared_sign_env` at the lent reading (`a` at count 1, the caller's).
+  The trace's one `fillStore` is a scalar's at fill length 1; longer
+  fills' prefix invariant is checked per step by
+  `tests/LeanObjectModelTests/DecFill.lean`. An observation, no grammar
+  change: the tracked `.chunksLoop` leaf is reachable only where
+  (n+3)·8 > 2^60, the top guard's byte margin; below it the tracked
+  chain ends at a nonzero quotient.
 - DEC-PROVENANCE (owner: SC). The ownership provenance for the decimal
   split path's embedding. `DecTraceOn.embed_disc` concludes only that
   the run embeds (`∃ log, DecEmbedded …`); it does not state where the
