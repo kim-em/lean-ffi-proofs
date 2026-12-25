@@ -862,7 +862,7 @@ theorem OverCall.keeps_protected {F : CallFrame} {G : Nat → Prop} {V V₀ : Al
     · exact IncEach.sameShape hcall d
 
 /-- **The callee state of an over-application's first call is a
-compatible entry** (decision 46 d), either arm: from a caller's entry
+compatible entry** (a call's entry asked compatible), either arm: from a caller's entry
 state on the closure `f`, the arguments `args` its code takes and the
 rest, with `Γ`'s globals and invariant, at which what `f`'s fixed
 arguments reach has the shapes it has in `H`, and `args` are 64-bit and
@@ -895,7 +895,7 @@ theorem OverCall.callEntry {ts : List ReprTy} {xs : ReprTy.Args ts} {H : LeanHea
       (Footprint.sameShape_mono (fun d hd => hH d ⟨c, hc, hd⟩) hca)))
 
 /-- **The callability bound covers an over-application's first call**
-(decision 46 d), either arm: for each tuple a binding promises
+(the room a callable binding promises), either arm: for each tuple a binding promises
 (`CallableOnN`, in the caller's heap), the bound `OverCallBound` gives
 at any state `OverCall` reaches from a caller's entry state on the
 closure, words representing the tuple and more is at most the promise's
@@ -1069,7 +1069,7 @@ theorem apply_overN_first_returns {E : RuntimeEnv A} {ts : List ReprTy} {δ : Ty
   obtain ⟨w, V₂, rd₂, rfl, hcp⟩ := CodeSpec.returns hL hPr hexec hA hF (hroom V rd V₀ rd₀ _ hP hbd)
   exact ⟨w, V₂, rd₂, rfl, hcp, hcomp xs args V₀ rd₀ w V₂ rd₂ hx hax₀ hcap₀ hΓ₀ ⟨obs.toI, hexec⟩⟩
 
-/-- **An over-application's first call returns** (decision 45):
+/-- **An over-application's first call returns** (under the allocator premise):
 `lean_apply_2(f, a, b)` through `apply_oversat`, on a closure
 representing `g : α → β → γ` with a code returning a function value,
 `a` representing `x` in every heap keeping the shapes of what it reaches
@@ -1171,7 +1171,7 @@ theorem apply_over2_first_returns {E : RuntimeEnv A} {α β γ : Type} [LeanRepr
 /-! ## Over-application from a caller's entry state -/
 
 /-- **Over-application from a caller's entry state, a closure missing
-any number of arguments** (decision 26 b′, with the effect contract):
+any number of arguments** (the operation rules, with the effect contract):
 `lean_apply_n(f, args ++ rest)` (at any fuel of the model's `ApplyAux`;
 `Apply` is one) on a closure missing exactly `ts.length` arguments and
 representing `g` (`IsFunN`, at any count, its captures heap objects or
@@ -1441,7 +1441,7 @@ theorem apply_overN {ts : List ReprTy} {δ : Type} [LeanRepr δ] {S : CodeSpecs}
     hpost.callPost, hret, hw, hwsh, hE₃, hΓ₃, hsh, happ⟩
 
 /-- **Over-application of one argument from a caller's entry state**
-(decision 26 b′, with the effect contract): `lean_apply_n(f, a :: rest)`
+(the operation rules, with the effect contract): `lean_apply_n(f, a :: rest)`
 on a closure missing one argument and representing `g` (`IsFun`, at any
 count, its captures heap objects or tagged scalars), with `a`
 representing `x` in every heap keeping the shapes of what it reaches

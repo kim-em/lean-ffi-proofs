@@ -194,7 +194,7 @@ theorem fixArgsObj_refs_count (fn ar : Nat) (l : List Nat) (q : Nat) :
   · simp only [argRefs, hq, ite_false]
     exact closure_refs_count hq
 
-/-- **`fix_args`'s entry state** (decision 46 d's call entry, for
+/-- **`fix_args`'s entry state** (a compatible call entry, for
 under-application): from a caller's state that is an entry state of a
 call on the closure `f` and `args` (`EntryOK`), every successful
 `fix_args` (apply.cpp:13-37: `lean_alloc_closure` of a fresh closure `r`
@@ -407,8 +407,8 @@ theorem applyUnderN {ts₁ ts₂ : List ReprTy} {δ : Type} [LeanRepr δ] {S : C
       hc'.1 hΓW hpost
     rwa [ReprTy.Fun.app_uncurry] at this
 
-/-- **The under-application's new closure stays callable** (decision 46
-d): in `applyUnderN`'s setting, if the closure `f` was inheritable on
+/-- **The under-application's new closure stays callable** (a binding's
+callability kept): in `applyUnderN`'s setting, if the closure `f` was inheritable on
 `D` in the caller's heap (`CallableOnN.Inheritable`), the fresh closure
 `r` holding its fixed arguments and `ws` is `CallableOnN`, and
 inheritable again, at its reduced arity `ts₂`, in the

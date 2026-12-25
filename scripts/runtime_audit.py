@@ -65,7 +65,7 @@ import tempfile
 # `## Trusted definitions` table whose Definition cell is `cell` (`trust_row`).
 TRUST = 'docs/TRUST.md'
 PLATFORM_CELL = 'the target platform (LP64)'
-M_RC_CELL = 'the `m_rc` premise (decision 32 b; PLAN.md, *Concurrency, and the `m_rc` premise*)'
+M_RC_CELL = 'the `m_rc` premise (PLAN.md, *Concurrency, and the `m_rc` premise*)'
 GRAMMARS = (
     ('dec', 'LeanObjectModel/DecGrammar.lean', 'the decimal grammar'),
     ('plat', (TRUST, PLATFORM_CELL), 'the target-platform row'),

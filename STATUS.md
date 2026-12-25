@@ -29,7 +29,7 @@ and its exit are on main.
   non-vacuity (for the floats `FloatBits.float_ofBits_toBits` and
   `FloatBits.float32_ofBits_toBits`). The exit
   moved to kim-em/lean-c-ffi-proofs.
-- **Milestone 2** (complete by decision 33 a, with the derive limits below):
+- **Milestone 2** (complete by Kim's ruling, with the derive limits below):
   - On main:
     - `LeanHeap`, `Encodes` and `Layout` (`Heap.lean`,
       `Encodes.lean`, `Layout.lean`);
@@ -40,10 +40,11 @@ and its exit are on main.
       assumed encoding;
     - the byte-reader footprint lemmas (`Footprint.lean`, and over a
       view `View.lean` and `PointsTo.lean`, with a constructor's
-      `m_tag` in its footprint, decision 23 a);
+      `m_tag` in its footprint, for the tag and inversion lemmas);
     - the borrowed-entry counts (`RCSound`, `RCSoundMT` and
       `BorrowedLive`, `RC.lean`);
-    - the per-type lemmas from `deriving LeanRepr` (decision 21 a:
+    - the per-type lemmas from `deriving LeanRepr` (relating a C or asm
+      access of a user type's fields to the Lean value in one step:
       `leanField_*`, `leanTag_*`, `leanAddr_*`, `leanMk_*`,
       `leanInv_*` and `leanSet_*`, from the generic lemmas of
       `CtorFields.lean`). They are tested on `Rec`, `Shape` and an
@@ -77,14 +78,14 @@ and its exit are on main.
     lean-c-frontend's. lean-c-ffi-proofs's scalar fixtures pass only
     `uint64_t`.
   - Beyond milestone 2's exit: `BaseIO` and `IO` at an `@[export]`
-    boundary (decision 24 a;
+    boundary (as nerodia's ABI assumes;
     `LeanObjectModel/Repr/IO.lean`, `needs-human-review`):
     `BaseIOResult`, `EIOResult`, `IOResultOk`, `IOResultError` and the
     `LeanRepr` instances of `ST.Out` and `EST.Out`; checked against the
     IR and emitted C of real `@[export]` declarations
     (`tests/LeanObjectModelTests/IO.lean`: no world parameter) and by ten
     fixtures (`io_*`), with tag-flip self-tests.
-  - Beyond milestone 2's exit: `IO.Error`'s representation (decision 29 b;
+  - Beyond milestone 2's exit: `IO.Error`'s representation (derived;
     `LeanObjectModel/Repr/IOError.lean`, `needs-human-review`): derived
     (`deriving instance LeanRepr for IO.Error`), with its generated field,
     tag, address, construction and inversion lemmas, `leanFrame` and
@@ -96,7 +97,7 @@ and its exit are on main.
     fixtures (`ioerr_*`: every constructor from the runtime's own
     constructor functions, `lean_decode_io_error`, Lean's code and a
     failing `IO` action), with errno-code and tag self-tests.
-- **Milestone 3** (complete by decision 48, audited at main 04642d2):
+- **Milestone 3** (complete by Kim's ruling, audited at main 04642d2):
   - On main:
     - the allocator and panic contracts (`Runtime.lean`:
       `AllocSmallObjectCore`, `AllocObject`, `MiMalloc`, `AllocCtor`,
@@ -250,7 +251,7 @@ and its exit are on main.
       reserved arm, `AllocView.Reserved`, against which the contract
       fixtures' zero-size calls are checked);
     - the relaxed-atomic RC proposal (`docs/upstream/relaxed-rc.md`) is
-      not to be opened (decision 32 b), because of its measured cost
+      not to be opened, because of its measured cost
       (#46, #52): the patch stops compilers hoisting the exclusivity
       check out of `ByteArray` update loops, which v4.38.0-rc1 relies on
       for big-number loops such as addition. It stays for reference.
@@ -267,7 +268,7 @@ and its exit are on main.
       loops partly). The separately built
       runtime's own accesses are not covered: they stay with Lean's
       runtime rows.
-- **Milestone 4** (complete by decision 51, audited at main e5899df):
+- **Milestone 4** (complete by Kim's ruling, audited at main e5899df):
   - On main, a contract for each bullet, and `lean_dec_ref_cold`'s
     entry invariant, the shared count with its ledger (`GlobalInv`,
     under *Milestone 5* below):
@@ -443,12 +444,12 @@ and its exit are on main.
         over-application, through `lean_apply_m` too, or another
         under-application), checked against `Apply`'s simulation run
         twice, with mutation self-tests;
-    - the operation rules of a call into compiled code (decision 26 b′,
-      `CallRules.lean`, trusted): ownership tokens for the arguments, and
+    - the operation rules of a call into compiled code
+      (`CallRules.lean`, trusted): ownership tokens for the arguments, and
       retain, drop, allocate, initialize, publish, in-place update and
       free at runtime-helper granularity, with a failed allocation
       attempt (a resource failure or a size rejection, its request
-      the run's last event, decision 45 B, C), an internal failure and
+      the run's last event), an internal failure and
       a configured panic as the permitted ends (`CallPost`); the
       observation's allocation attempts and their total
       (`CallObs.requests`, `CallObs.demand`), with every granted block a
@@ -481,7 +482,7 @@ and its exit are on main.
       declaring a global no caller has (`getter_isFun`,
       `getter_not_isFun_none`). `IsFun`'s `Accepts1` is stated on the rules
       (`CodeSpec.Legal`, `CodeSpec.Progress`, over the spec's
-      executions, decision 45: each execution a legal run within the
+      executions: each execution a legal run within the
       spec's relocation-invariant resource bound, `CodeSpec.bound`,
       and each returning or ending in a resource failure; proved: an
       execution the spec lists returns under the allocator premise
@@ -513,7 +514,7 @@ and its exit are on main.
       `IsFun` (a fresh `String`, `tests/LeanObjectModelTests/Closure.lean`),
       superseding #60's stopgap, and so is a closure capturing a heap
       string (`fun () => s`). `IsFun` also asks that the closure and its
-      capture graph be realizable (`ClosureRealizable`, decision 46 d: a
+      capture graph be realizable (`ClosureRealizable`: a
       consistent view with their shapes); a binding promising calls on a
       declared domain asks `CallableOn` (`CallableOnN` at any arity),
       per argument a compatible entry of the code with room for the
@@ -673,8 +674,8 @@ and its exit are on main.
     (`GlobalCount.commitInc_headroom`, `Headroom.commitDec_frozen`).
     Drops' commits and skips keep it, and increments' commits too when
     the increments that freeze a count leave its pending drops in bound
-    (`Headroom.commitInc`'s extra hypothesis). Accepted limitation
-    (decision 35 a): the headroom guarantee holds per state, not over an
+    (`Headroom.commitInc`'s extra hypothesis). Accepted limitation:
+    the headroom guarantee holds per state, not over an
     object's history.
   - The marking helpers (`LeanObjectModel/Mark.lean`): contracts for
     `lean_mark_mt` and `lean_mark_persistent` (`MarkMtResult`,
@@ -704,7 +705,7 @@ and its exit are on main.
     it breaks exactly when a reset object's references are not the
     `0x70000000` `LEAN_RC_STICKY` reads as, `GlobalCount.markMt_iff`;
     `Headroom.markMt`, given the bound after each write;
-    `GlobalInv.markPersistent`), and a persistent object never freed. Accepted limitation (decision 35 a): marking
+    `GlobalInv.markPersistent`), and a persistent object never freed. Accepted limitation: marking
     assumes quiescence, documented rather than stated as a hypothesis.
   - Other threads' RC primitives as interference
     (`LeanObjectModel/RelyRC.lean`): their count-writing steps are the
@@ -717,7 +718,7 @@ and its exit are on main.
     read-only call, say) reads the value it held at entry (`Interleaved.valueAt_rc`),
     given the named safe-publication premise (`SafelyPublished`, to be
     derived under the C memory model elsewhere), with a non-vacuity run.
-    Accepted limitations (decision 35 a): the `ValueAt` stability is
+    Accepted limitations: the `ValueAt` stability is
     only for the view's own heap; `EnvRC` picks its RC state (ledger,
     holdings, deletion list) per step, and does not carry it from one
     step to the next; safe publication (`SafelyPublished`) is a
@@ -3389,7 +3390,7 @@ and its exit are on main.
     `LEAN_RC_STICKY + 1`, one landing a maximal add). The relations
     taking `CheckedLand` are OPSPLIT 3's part 2 (below), and the proof that a run
     preserves `Headroom` (HEADROOM-INV, over disciplined runs, from a
-    workload bound awaiting decision 55) its last part. Tests:
+    workload bound awaiting Kim's ruling) its last part. Tests:
     `tests/LeanObjectModelTests/CheckedLand.lean` (`max_land`,
     `max_legacy`, `max_headroom`: the crossing with 4094 records, per-state
     `Headroom` failing only at the legacy intermediate state;
@@ -3472,8 +3473,8 @@ and its exit are on main.
     steps started (`GRunS.Seq`'s index), so an address reused after
     another thread's writer finished is attributed by who started each
     writer. A marking's step (`EnvStepX.mark`) marks no object with a
-    check in flight: a marking assumes quiescence (decision 35 a,
-    STATUS.md:705-706), stated here for the checks, each an add that must
+    check in flight: a marking assumes quiescence (an accepted
+    limitation, above), stated here for the checks, each an add that must
     happen, which a persistent marking would leave at a count of 0, where
     `CheckedLand` cannot land. A check another thread opens is on an object
     it reaches (`OtherStepT.checkAccess`: through fixed slots from the
@@ -3640,7 +3641,7 @@ and its exit are on main.
     keep their conclusions, asking `RelyStrict` of the call's own steps.
     RELAXRF-DROP (a stale relaxed load at
     `relCheck`) is open, pending Kim's ruling (RELAXRF-DROP;
-    scope PLAN.md decision 32 b, lean.h:667-676): until then the ledger's
+    scope the `m_rc` premise, lean.h:667-676): until then the ledger's
     bound and the frozen-band results describe runs whose release checks
     read the current count (coherence bounds a relaxed load only by the
     writes its thread observed, so this is a premise). With it, OPSPLIT
@@ -4291,7 +4292,7 @@ and its exit are on main.
     single-threaded ref the caller lends it (no `Rely` step on all of
     `Q`), the multi-threaded box the caller holds is kept and read as
     `7` through the run's bytes (the layout carried by `GRun.laidMut`).
-  - Milestone 4's exit over the global invariant (decision 38 b): its
+  - Milestone 4's exit over the global invariant: its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is
     left without a `GlobalInv` form, and so are its ownership lemmas
@@ -4579,7 +4580,7 @@ and its exit are on main.
       The synchronization evidence the concurrent boundary carries moved
       to kim-em/lean-c-ffi-proofs.
   - Gaps:
-    - `IsFun`'s code is checked against decision 26 b′'s operation
+    - `IsFun`'s code is checked against the operation
       rules only through a spec's outcomes (`CodeSpec.Legal`): that the
       compiled code's executions project onto them is the trusted
       premise, which stage 3's fixtures check on 24 calls of compiled
@@ -6203,7 +6204,7 @@ and its exit are on main.
   `GlobalInv` (`DropPreGlobal`), as are the frees', the copies' and
   the `ensure_exclusive` functions' (`LeanObjectModel/GlobalDomains.lean`,
   `LeanObjectModel/ArrayGlobal.lean`), which closes milestone 4's exit
-  over `GlobalInv` (decision 38 b); the other domains that assume
+  over `GlobalInv`; the other domains that assume
   `RCSoundMT` (the big-number and closure contracts, milestone 5's) have
   global forms (`BigNumGlobal.lean`, `ClosureGlobal.lean`; application
   and forcing in `ApplyGlobal.lean`, with no sequential entry), and
@@ -6412,8 +6413,8 @@ and its exit are on main.
     lean-ffi-proofs]` in kim-em/lean-verified-c-compiler#236, and now
     kim-em/lean-c-ffi-proofs's to follow.
 
-  No Lean release is waited on: the `m_rc` premise (`docs/TRUST.md`,
-  decision 32 b) replaces the relaxed-atomic RC change. The
+  No Lean release is waited on: the `m_rc` premise (`docs/TRUST.md`)
+  replaces the relaxed-atomic RC change. The
   interference statement (`LeanObjectModel/Interference.lean`) does
   not wait on milestone 10, nor does the global invariant
   (`LeanObjectModel/GlobalInv.lean`). Multi-threaded and persistent

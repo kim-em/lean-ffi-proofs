@@ -467,7 +467,7 @@ with these in their place (the module docstring):
 `cleanup` are `EnvStepP`'s, premises copied literally; `mark` is
 `EnvStepP`'s with one premise added: no passed test's record in flight
 (`PendingOp.staleCheck`, of any thread) is on an object it marks. A
-marking assumes quiescence (decision 35 a, STATUS.md:705-706: documented
+marking assumes quiescence (an accepted limitation, STATUS.md: documented
 rather than stated as a hypothesis); this states it for the checks in
 flight, each an add that must happen: a persistent marking would
 otherwise write the count to 0, where the add cannot land (`CheckedLand`

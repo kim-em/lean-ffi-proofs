@@ -4137,8 +4137,8 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   result, `Headroom`'s first clause), and a persistent or single-threaded
   one is not reached either while the reference is held; `relAbort`
   covers each anyway.
-  RELAXRF-DROP (open, pending Kim's ruling: decision 53, RELAXRF-DROP;
-  scope: the `m_rc` premise, PLAN.md decision 32 b, and lean.h:667-676):
+  RELAXRF-DROP (open, pending Kim's ruling; scope: the `m_rc` premise,
+  PLAN.md, *Concurrency, and the `m_rc` premise*, and lean.h:667-676):
   `relCheck` reads the current count, not an older one a relaxed load may
   return. lean.h:667-676 argues the sticky-drop band is wide enough for
   checks that are only "slightly stale"; under C11, coherence bounds a

@@ -4,8 +4,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 
 /-!
-Closures for the closure fixtures (`closures.c`, decision 26 b′, stage
-3), built and applied by code the pinned compiler emits:
+Closures for the closure fixtures (`closures.c`, the operation rules' third
+stage: checked against compiled code), built and applied by code the pinned compiler emits:
 `scripts/closures.sh` compiles this file with `lean -c`. Each closure is
 the field of a one-field structure, which the compiler unboxes, so that
 a builder returns the closure rather than being eta-expanded into a

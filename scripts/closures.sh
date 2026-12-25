@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The closure fixtures (decision 26 b′, stage 3): compile
+# The closure fixtures (the operation rules' third stage): compile
 # fixtures/Closures.lean with the pinned `lean -c`, instrument the C it
 # emits (scripts/closures.py: fixtures/closures_shim.h after lean.h, and
 # every closure's code wrapped to log its calls), link it with the

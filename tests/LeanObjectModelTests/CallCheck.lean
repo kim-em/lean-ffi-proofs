@@ -8,7 +8,7 @@ import LeanObjectModelTests.RCChecks
 /-!
 # Checking observed runs of compiled closures against the rules
 
-The executable checker of decision 26 b′'s stage 3 (`closurecheck`,
+The executable checker of the operation rules' third stage (`closurecheck`,
 `tests/ClosureCheck.lean`) replays the steps a compiled closure's code
 was observed to make (`fixtures/closures.c`) on a concrete state (`CS`:
 finite lists for the heap, the tokens and the raw blocks, the bytes a

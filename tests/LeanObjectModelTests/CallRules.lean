@@ -6,7 +6,7 @@ import LeanObjectModel
 import LeanObjectModelTests.RCChecks
 
 /-!
-# The operation rules of a call (decision 26 b′): non-vacuity
+# The operation rules of a call: non-vacuity
 
 Legal runs for three callees, each from every entry state it applies to,
 with ordinary entry states satisfying `EntryOK`, and the summary

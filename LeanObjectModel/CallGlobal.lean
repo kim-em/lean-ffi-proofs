@@ -10,7 +10,7 @@ public import LeanObjectModel.RelySteps
 /-!
 # A call's operations over the global invariant (milestone 5)
 
-A call's operations (`CallStep`, decision 26 b′) as steps over the
+A call's operations (`CallStep`, the operation rules) as steps over the
 global invariant, and a legal run of them, sequentially: no other
 thread's step is in the run, though the ledger keeps the other threads'
 entries from before it.

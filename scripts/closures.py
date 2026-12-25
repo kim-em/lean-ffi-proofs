@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 """Instrument the C that `lean -c` emits for fixtures/Closures.lean
-(scripts/closures.sh, decision 26 b′ stage 3).
+(scripts/closures.sh, the operation rules' third stage).
 
 Usage: python3 -I scripts/closures.py IN.c OUT.c
 

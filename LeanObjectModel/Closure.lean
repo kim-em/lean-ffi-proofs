@@ -50,7 +50,7 @@ contract.
 `IsFun E S Γ H w g` is the heap interpretation of a one-argument function
 value: `w` is a closure missing one argument whose code computes `g`
 (`Computes1`) and accepts every argument (`Accepts1`): from every entry
-state its executions obey the operation rules of decision 26 b′
+state its executions obey the operation rules
 (`CallRules.lean`, through `CodeSpec.Legal`) within its resource bound,
 and each returns or ends in a resource failure (`CodeSpec.Progress`);
 under the allocator and termination premises it returns from an entry
@@ -66,7 +66,7 @@ objects: the code may assume a capture invariant, local to what the
 captures reach (`CapturesLocal`), which holds now and which the release
 keeps when the closure is not multi-threaded (`ReleaseClosure.capture`).
 The closure and its capture graph are realizable (`ClosureRealizable`,
-decision 46 d); a binding that promises to call a closure on a declared
+a consistent view with their shapes); a binding that promises to call a closure on a declared
 domain asks `CallableOnN` (`CallableOn`, `CallableOn2`), for each tuple
 there a compatible entry of the code (`CallEntry`) with room for the
 code's bound, which makes `AcceptsN` substantive
@@ -123,7 +123,7 @@ def ObjBody.mapFields (σ : Nat → Nat) : ObjBody → ObjBody
   | .sealed k size fs => .sealed k size (fs.map σ)
 
 /-- The words `args'` in `H'` are the words `args` in `H` relocated
-(decision 45 A): the graph the arguments root, moved by a renaming `σ`
+(a resource bound must not depend on where the graph lies): the graph the arguments root, moved by a renaming `σ`
 of its addresses that is one-to-one on it (sharing kept) and fixes
 every word that is not a reference (tagged scalars and null), so that
 each object of the graph is at its new address with its header (counts
@@ -141,10 +141,9 @@ def Relocated (H : LeanHeap) (args : List Nat) (H' : LeanHeap) (args' : List Nat
 domain `Pre`; its executions, each an observation (`ICallObs`, the
 events the execution projects to, its operations and its own
 `lean_mark_mt`s, and how it ended, its allocation attempts among them)
-with its outcome (`Exec`, decision 45 B); a resource bound
+with its outcome (`Exec`: the observation is the execution's); a resource bound
 in bytes on what an execution asks the allocator for, a function of the
-argument graph that relocating it does not change (`bound`, decision 45
-A); whether its configuration lets it end in a terminal `panic!`
+argument graph that relocating it does not change (`bound`); whether its configuration lets it end in a terminal `panic!`
 (`panics`, not by default); and the globals its code may read
 (`globals`: the addresses of the initialized globals' objects, none by
 default), which every caller's global environment must cover
@@ -621,9 +620,9 @@ def CodeSpec.policy (spec : CodeSpec) : CallPolicy := ⟨spec.panics⟩
 
 /-- Every execution of `spec` on `args` from `V` and `rd` is observed as
 the events of a sequential execution under the environment `E` to its
-outcome (decision 26 b′, `SCallPost E`: a run of the operation rules
+outcome (the operation rules, `SCallPost E`: a run of the operation rules
 and of the call's own `lean_mark_mt`s, spilling or failing), and asks
-for at most the spec's bound (`ICallObs.demand`, decision 45 A: its
+for at most the spec's bound (`ICallObs.demand`: its
 operations' granted blocks, its marks' worklist growth requests and its
 end's failed request). `E` is the
 adapter's: each allocation of the run is one of its grants
@@ -631,7 +630,7 @@ adapter's: each allocation of the run is one of its grants
 narrower environment is legal under a wider one, down to the profile's
 geometric room (`RuntimeEnv.anyRoom`), and not conversely.
 
-The observation is the execution's (decision 45 B): `Legal`, `Progress`
+The observation is the execution's: `Legal`, `Progress`
 and the allocation summary constrain the same executions, so an abort's
 reason is the execution's own, and its failed request one the execution
 made. The frame at every state of the execution (`SCallPost.trace`) and
@@ -818,7 +817,7 @@ def AllocView.Room (A : AddrProfile) (V : AllocView) (n : Nat) : Prop :=
 its executions returns or ends for lack of storage (`ICallEnd.AllocFailure`:
 a failed mark, a worklist growth request `new[]` refused, or an
 `outOfMemory`, a request the allocator refused for lack of storage,
-decision 45 C), not
+a permitted end), not
 in a size rejection, an internal failure or a panic; and, from an entry
 with room for its bound, some execution returns, so a spec whose only
 executions fail for lack of storage is not progress where its bound
@@ -827,7 +826,7 @@ its code's entries and the callee entries its calls reach
 (`CallableOnN`, `RoomAfter`), so
 inflating the bound past any room does not help it.
 
-This is the one place question 3 is decided. A resource failure may
+This is the one place where whether a spec promises a return is decided. A resource failure may
 happen in any state (mimalloc may refuse a request with room in the
 view), so a spec does not promise a return here; it does under the
 allocator premise (`AllocServesE`): from an entry with one free gap of
@@ -889,8 +888,8 @@ packable (`AddrProfile.packable_of_le` for a range). -/
 theorem AddrProfile.packable_of_lt_top {q : Nat} (hu : A.top ≤ 2 ^ 48) (h : q < A.top) : Packable q :=
   Nat.lt_of_lt_of_le h hu
 
-/-- The allocator, abstractly, fixed at the call's entry (decision 45
-B): `M tr n r` says that after the call's run so far `tr` (its observed
+/-- The allocator, abstractly, fixed at the call's entry (it answers the
+observation's requests in order): `M tr n r` says that after the call's run so far `tr` (its observed
 states, so its earlier grants and frees alike) it may answer a request
 of `n` bytes with `r`, a block at `p` (`some p`) or a refusal (`none`).
 A relation, not a function, so placement stays abstract: a proof
@@ -908,7 +907,7 @@ def AllocRel.Reaches (M : AllocRel) : CallState → List CallState → List Call
   | s, pre, t :: tr => (∀ b ∈ s.grant t, M pre b.2 (some b.1)) ∧
       (∀ p ∈ s.reservation t, M pre 0 (some p)) ∧ M.Reaches t (pre ++ [t]) tr
 
-/-- **The allocator premise** (decision 45, docs/TRUST.md), on the
+/-- **The allocator premise** (docs/TRUST.md), on the
 allocator `M` fixed at the call's entry state `s`: where its view has
 one free gap of `B` bytes, after every legal run from `s`
 so far (`LegalRun`, under the code's globals `G`: a prefix, aborting
@@ -932,7 +931,7 @@ def CallObs.Follows (obs : CallObs) (s : CallState) (M : AllocRel) : Prop :=
   M.Reaches s [] obs.states ∧ ∀ n, obs.ending = some (.outOfMemory n) → M obs.states n none
 
 /-- **The allocator premise over a sequential call's events**
-(decision 45, docs/TRUST.md; `AllocServes` over its operations alone),
+(docs/TRUST.md; `AllocServes` over its operations alone),
 on the allocator `M` fixed at the call's entry state `s`: where its view
 has one free gap of `B` bytes, after the events so far of every
 sequential execution from `s` (`IRun` under the code's globals `G`, its
@@ -1234,7 +1233,7 @@ theorem ICallObs.le_demand_of_request {io : ICallObs} {s : CallState} {e : ICall
   simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, align8] at hs
   omega
 
-/-- **The return guarantee** (decision 45, SEQMARK): an execution of a
+/-- **The return guarantee** (under the allocator premise; SEQMARK): an execution of a
 legal spec with progress, from an entry with one free gap of the spec's
 bound, returns, or ends in a failed mark (`markFailed`: `new[]` refused
 a worklist growth request of one of its `lean_mark_mt`s), where the Lean
@@ -1599,8 +1598,7 @@ def CodeSpec.AcceptsN (E : RuntimeEnv A) (Γ : GlobalEnv) (spec : CodeSpec) (ts 
     spec.Pre (fixed ++ ws) V rd ∧ spec.Legal E (fixed ++ ws) V rd ∧ spec.Progress A (fixed ++ ws) V rd
 
 /-- The closure at `w` in `H`, with the fixed arguments `fixed`, and the
-objects its captures reach have a well-formed realization (decision 46
-d): some consistent view (`AllocView.WF`) holds them with the shapes
+objects its captures reach have a well-formed realization: some consistent view (`AllocView.WF`) holds them with the shapes
 (tag, `m_other` and body) they have in `H`. It reads only those shapes,
 so it is local, and the realization's counts and other objects are its
 own. It rules out a closure whose code pointer is not a 64-bit word or
@@ -1672,7 +1670,7 @@ def IsFun (E : RuntimeEnv A) {α β : Type} [LeanRepr α] [LeanRepr β] (S : Cod
     (H : LeanHeap) (w : Nat) (g : α → β) : Prop :=
   IsFunN E S Γ [ReprTy.of α] H w g
 
-/-- A compatible callee entry of a closure's code (decision 46 d): an
+/-- A compatible callee entry of a closure's code: an
 entry state of the call on the fixed arguments `fixed` and the words
 `ws` (`EntryOK`, from any frame holding the caller's globals `Γ.roots`;
 it accounts for ownership per occurrence, aliases included), at which
@@ -1687,7 +1685,7 @@ def CallEntry (A : AddrProfile) (Γ : GlobalEnv) (ts : List ReprTy) (H : LeanHea
     (∀ a, (∃ c ∈ fixed, Footprint H c a) → SameShape H V.heap a) ∧ ReprTy.ArgsBoxed V.heap ts xs ws
 
 /-- **The obligation of a binding that calls the closure `w`** on every
-tuple of arguments in its declared domain `D` (decisions 46 d and 45),
+tuple of arguments in its declared domain `D` (a compatible entry with room for the code's bound),
 for a closure missing exactly `ts.length` arguments: for each `xs` in
 `D` and in the representations' domain (`ReprTy.ArgsDom`; a value
 outside it gets no promise), a single bound `B` on the code's resource
@@ -1733,7 +1731,7 @@ def CallableOnN (A : AddrProfile) (S : CodeSpecs) (Γ : GlobalEnv) (ts : List Re
       ∃ ws V rd F, CallEntry A Γ ts H fixed xs ws V rd F ∧ V.Room A B
 
 /-- **The obligation of a binding that partially applies the closure
-`w`** and promises calls of the result (decision 46 d): for each `xs`
+`w`** and promises calls of the result: for each `xs`
 in `D` and in the representations' domain, a single bound `B` on the
 code's bound at every compatible entry and, for each prefix `pre` of
 the words (shorter than all of them) at some compatible entry, a
@@ -2326,8 +2324,8 @@ theorem CallInv.drop_keeps {F : CallFrame} {G : Nat → Prop} {V V' : AllocView}
   fun d hd => hI.drop_keeps_frame hh h d (hd.mono_roots fun q (hq : single f q < held q) =>
     show single f q < F.ext q + held q by omega)
 
-/-- **The release's entry state** (decision 26 b′, decision 46 d's call
-entry): from a caller's state that is an entry state of a call on the
+/-- **The release's entry state** (under the operation rules, a
+compatible call entry): from a caller's state that is an entry state of a call on the
 closure `f` and `args` (`EntryOK`: a consistent view, sound counts with
 the caller's tokens for `f` and each argument, and their reach in a
 drop's storage), every release of `f` (`ReleaseClosure`, exclusive,
@@ -2751,7 +2749,7 @@ theorem ReleaseClosure.captures_shape {H : LeanHeap} {F : CallFrame} {G : Nat �
     (hsh₁ a (hfV.mono_roots fun q ⟨hq, hns⟩ => argRefs_pos (hq ▸ List.mem_append_left _ hc) hns))
 
 /-- **The callee state a saturated application reaches is a compatible
-entry** (decision 46 d): from a caller's entry state on the closure `f`
+entry**: from a caller's entry state on the closure `f`
 and `ws` (with `Γ`'s globals and invariant), at which `f` is the closure
 with the fixed arguments `fixed` and what they reach has the shapes it
 has in `H`, the words `ws` are 64-bit and represent `xs` in every heap
@@ -2777,7 +2775,7 @@ theorem ReleaseClosure.callEntry {ts : List ReprTy} {xs : ReprTy.Args ts} {H : L
   · exact (hH a ⟨c, hc, hca⟩).trans (hsh a (hroots c (List.mem_append_left _ hc) a
       (Footprint.sameShape_mono (fun d hd => hH d ⟨c, hc, hd⟩) hca)))
 
-/-- **Non-vacuity at a binding** (decision 46 d): a closure representing
+/-- **Non-vacuity at a binding** (a callable binding has an instance): a closure representing
 `g` (`IsFunN`) that a binding may call on the arguments of `D`
 (`CallableOnN`) has, for each, a compatible entry of its code
 (`CallEntry`) at which the code's domain, its rules and its progress
@@ -2911,7 +2909,7 @@ theorem IsFun2.accepts_of_callable {E : RuntimeEnv A} {α β γ : Type} [LeanRep
   exact ⟨hdr, fn, fixed, spec, aw, bw, V, rd, ho, hs, hax, hby, h1, h2, h3, hroom⟩
 
 /-- **The bound of a callable closure covers the calls it makes**
-(decision 46 d): for each tuple a binding promises (`CallableOnN`), one
+(a callable binding's room): for each tuple a binding promises (`CallableOnN`), one
 bound `B` with a compatible entry having room for it, and the code's
 bound at every compatible entry (`CallEntry`), so at every callee state
 a saturated application (`ReleaseClosure.callEntry`) or an
@@ -2944,7 +2942,7 @@ theorem ReprTy.ArgsBoxed.split {H : LeanHeap} : {ts₁ ts₂ : List ReprTy} → 
     ⟨w :: ws₁, ws₂, by rw [e]; rfl, ⟨w, ws₁, rfl, hx, h₁⟩, h₂⟩
 
 /-- **A closure given a prefix of its arguments stays callable on the
-rest** (decision 46 d; the under-application's new closure, at its
+rest** (the under-application's new closure, at its
 reduced arity): if the closure `w` in `H` is inheritable on `D`
 (`CallableOnN.Inheritable`), and
 `r` in `H'` is a closure of the same code holding `w`'s fixed arguments
@@ -3081,7 +3079,7 @@ theorem applyN_cases {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs
   exact ⟨hdr, fn, fixed, spec, Cap, V₁, rd₁, ho, hs, hself, hloc, hcap, hacc, hc, hrel, hpre, hpost⟩
 
 /-- **Saturated application at any arity, from a caller's entry state**
-(decision 26 b′): `lean_apply_n(f, ws)` (at any fuel of the model's
+(under the operation rules): `lean_apply_n(f, ws)` (at any fuel of the model's
 `ApplyAux`; `Apply` is one) on a closure missing exactly `ts.length`
 arguments and representing `g` (`IsFunN`, at any count), with `ws`
 representing the arguments `xs` in every heap that keeps the shapes of
@@ -3157,7 +3155,7 @@ theorem applyN_callPost_of {ts : List ReprTy} {β : Type} [LeanRepr β] {S : Cod
   obtain ⟨obs, rfl⟩ := hops fn spec hs _ _ _ _ _ hex
   exact ⟨V₁, rd₁, hdr, fn, fixed, spec, obs, ho, hs, hgl, hrel, hE, hex, hpost.callPost, hr⟩
 
-/-- **`lean_apply_1` from a caller's entry state** (decision 46 d): a
+/-- **`lean_apply_1` from a caller's entry state** (a compatible callee entry): a
 caller holding a reference to a closure `f` representing `g` and one to
 an argument `a` representing `x` (in every heap that keeps the shapes
 of what `a` reaches; `apply1_callPost_events` for a local representation) (`EntryOK A F G [f, a]`: its view
@@ -3215,7 +3213,7 @@ theorem apply1_callPost_of {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeS
       (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') hentry hΓ h.2 hops
   ⟨V₁, rd₁, hdr, fn, fixed, spec, obs, ho, hs, hgl, hrel, hE, hobs, hr⟩
 
-/-- **A saturated application returns, at any arity** (decision 45):
+/-- **A saturated application returns, at any arity** (under the allocator premise):
 `lean_apply_n(f, ws)` on a closure missing exactly `ts.length` arguments
 and representing `g` (`IsFunN`), with `ws` representing `xs` in every
 heap keeping the shapes of what they reach, from a caller's entry state,
@@ -3328,7 +3326,7 @@ theorem applyN_returns {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRe
   obtain ⟨r, V', rd', rfl, hcp⟩ := CodeSpec.returns hL hP hexec hA hF hroom
   exact ⟨r, V', rd', rfl, hcp, hc xs ws V₁ rd₁ r V' rd' hx hax₁ (hloc _ _ hsh hcap) hΓ₁ ⟨obs.toI, hexec⟩⟩
 
-/-- **An application returns** (decision 45): `lean_apply_1(f, a)` on a
+/-- **An application returns** (under the allocator premise): `lean_apply_1(f, a)` on a
 closure representing `g` (`IsFun`) from a caller's entry state, whose
 code's execution after the release (`ReleaseClosure`, at any count)
 is `io` (the termination premise, and the adapter's projection
@@ -3413,7 +3411,7 @@ theorem apply1_returns {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr
     (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') hentry hΓ ho hs hrel hexec
     hA hF hroom
 
-/-- **The room a return promise needs** (decision 45): from every
+/-- **The room a return promise needs**: from every
 caller state the binding's stated precondition `P` admits, every
 transition `Call` to the code's entry, with the bound `B` of the code
 the state's closure has (`ReleaseBound` for a saturated application,
@@ -3447,7 +3445,7 @@ def OverCallBound (rf : Bool) (S : CodeSpecs) (f : Nat) (args : List Nat) (V : A
     S fn = some spec ∧ OverCall rf f hdr fn (fixed.length + args.length) fixed n V rd V₀ rd₀ ∧
     B = spec.bound (fixed ++ args) V₀.heap
 
-/-- **A binding's return promise** (decision 45): `apply1_returns_events` from
+/-- **A binding's return promise** (under the allocator premise): `apply1_returns_events` from
 any caller state the binding's precondition `P` admits, with the room
 from `RoomAfter` at the release the application makes: a return, or a
 failed mark (`new[]`'s refusal; excluded under `new[]`'s premise,
@@ -3522,7 +3520,7 @@ theorem apply1_returns_on {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanR
   apply1_returns hf hx ha ha' hentry hΓ ho hs hrel hexec hA hF
     (hroom V rd V₁ rd₁ _ hP ⟨hdr, fn, fixed, spec, ho, hs, hrel, rfl⟩)
 
-/-- **A binding's return promise, at any arity** (decision 45):
+/-- **A binding's return promise, at any arity** (under the allocator premise):
 `applyN_returns_events` from any caller state the binding's precondition `P`
 admits, with the room from `RoomAfter` at the release the application
 makes (`ReleaseBound`, with the closure, persistent or shared, as it is

@@ -27,7 +27,7 @@ raised (`GState.KeepsSum`), and `GRun.frozenSum` composes.
 Nothing here is trusted: `FrozenSum`, `KeepsSum` and `KeepsBand` are
 proof devices. As every frozen-count result, this describes the runtime
 for runs whose release checks read the current count (RELAXRF-DROP,
-decision 53, docs/TRUST.md row 62) and, under the increment-headroom
+open, STATUS.md) and, under the increment-headroom
 premise (`Headroom.lean`), whose increments' commits leave the count
 above `LEAN_RC_STUCK_ST`: without it, increments checked above
 `LEAN_RC_STICKY` and committed after it froze could take the count below

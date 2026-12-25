@@ -479,7 +479,7 @@ theorem emptyStr_accepts {V : AllocView} {rd : ByteReader} :
       Nat.le_of_eq ((CallObs.toI_demand _ _).trans (allocStrObs_demand _ _ _ _ rfl))⟩
   | .abort, hx => subst hx; exact ⟨(emptyStr_oom _ V rd).sCallPost, Nat.le_refl 40⟩
 
-/-- `IsFun` holds for code that allocates its result (decision 26 b′;
+/-- `IsFun` holds for code that allocates its result (under the operation rules;
 the case #60's stopgap was for): the closure represents
 `fun () => ""`. Its spec obeys the rules, and every abort is a resource
 failure. -/
@@ -526,7 +526,8 @@ def constList : List (Nat × Obj) :=
 
 def constHeap : LeanHeap := LeanHeap.ofList constList
 
-/-- The closure and its capture are realizable (decision 46 d): the heap
+/-- The closure and its capture are realizable (a consistent view with
+their shapes): the heap
 itself. -/
 theorem const_realizable : ClosureRealizable A constHeap 0x80 [0x40] :=
   realizable_ofList (by decide) (by decide) _ _
@@ -625,7 +626,7 @@ theorem const_isFun : IsFun (.anyRoom A) constSpecs .none constHeap 0x80 (fun (_
     simp only [List.cons_append, List.nil_append, List.cons.injEq] at h1; exact h1.1.symm
   subst hr; exact hcap
 
-/-! ## The call entry, derived (decision 46 d) -/
+/-! ## The call entry, derived -/
 
 /-- `lean_apply_1` of the closure capturing a string, from the caller's
 entry state, at its count of 1: the release frees the closure and
@@ -825,7 +826,7 @@ example {r : Nat} {V' : AllocView} {rd' : ByteReader}
       (show LeanRepr.boxed getterVw.heap "" 0x40 by decide) h getterSpecs_opsOnly
   exact ⟨hr, ((hobs.summary hE).2.2.1 hr.1.not_isScalar).1⟩
 
-/-! ## Closures a binding can call (decision 46 d) -/
+/-! ## Closures a binding can call -/
 
 /-- The captured-string closure is callable on its `Unit` argument: the
 code's bound is 0, and a compatible entry is the one its release reaches
@@ -930,7 +931,7 @@ theorem snd_callable2 :
       .inl rfl⟩⟩
   rintro a ⟨c, hc, -⟩; simp at hc
 
-/-! ### A closure its release leaves in the only gap (decision 45) -/
+/-! ### A closure its release leaves in the only gap (the allocator premise) -/
 
 /-- A model-only spec of code of a `Unit` argument whose resource bound
 is every byte of the packable range a block can have, `2 ^ 48 - 8`; its
@@ -987,7 +988,7 @@ theorem wide_callEntry : CallEntry A .none [ReprTy.of Unit] wideHeap [] ((), ())
   · rintro _ ⟨_, hc, _⟩; simp at hc
   · exact ⟨box 0, [], rfl, rfl, rfl⟩
 
-/-- **Callability is judged at the code's entry** (decision 46 d): the
+/-- **Callability is judged at the code's entry**: the
 persistent closure with the whole-range bound is `CallableOn` its `Unit`
 argument, as a compatible entry (the empty view, which the closure is
 not in) has room for the bound. Before this, `CallableOn` judged room
@@ -999,7 +1000,7 @@ theorem persistent_gap_callable : CallableOn A wideSpecs .none wideHeap 0x40 (fu
   rintro ⟨⟨⟩, ⟨⟩⟩ - -
   exact ⟨2 ^ 48 - 8, fun _ _ _ _ _ => Nat.le_refl _, _, _, _, _, wide_callEntry, wide_room_without_closure⟩
 
-/-- **The persistent closure in the only gap** (decision 45): every
+/-- **The persistent closure in the only gap** (the allocator premise): every
 release of the persistent closure leaves it at 0x40 (`DecRef` of a
 persistent object changes nothing), and the only gap of `2 ^ 48 - 8`
 bytes with packable starts is `[8, 2 ^ 48)`, which holds it. So no
@@ -1033,7 +1034,7 @@ theorem persistent_gap_no_room {P : AllocView → ByteReader → Prop} {V V₁ :
     have := hap 0x40 o ho₁
     omega
 
-/-! ## Captures that leave no room for an argument (decision 46 d) -/
+/-! ## Captures that leave no room for an argument -/
 
 /-- `""` is in `String`'s domain: the empty string at 0x40 represents it. -/
 theorem empty_dom : LeanRepr.Dom "" :=
@@ -1101,8 +1102,8 @@ theorem big_entry : EntryOK A ⟨fun _ => 0, []⟩ (fun _ => False) [] ⟨.ofLis
 that has no outcome: its captures are realizable alone, and its capture
 invariant (the capture's shape) admits no entry state with a `String`
 argument, so `Accepts1` and `Computes1` hold vacuously. This is the
-case decision 46 c's realizability of the captures alone let through
-with `Accepts1` vacuous; decision 46 d leaves `IsFun` shape-local and
+case an earlier form, asking realizability of the captures alone, let
+through with `Accepts1` vacuous; `IsFun` is kept shape-local instead, and
 puts the obligation on the binding (`CallableOn`, below). -/
 theorem big_isFun (g : String → String) : IsFun (.anyRoom A) emptySpecs .none (.ofList bigList) bigAddr g := by
   refine IsFun.fold ⟨by decide, ⟨0, 0, 0, Layout.tagClosure⟩, 0x5000, [8], emptySpec,
@@ -1141,7 +1142,7 @@ theorem emptySpec_not_callable {H : LeanHeap} {w : Nat} {g : String → String}
   subst hsp
   exact hpost
 
-/-! ### Inheritable callability (decision 46 d) -/
+/-! ### Inheritable callability -/
 
 /-- A scalar argument reaches nothing. -/
 theorem footprint_box_zero {H : LeanHeap} {a : Nat} (h : Footprint H (box 0) a) : False := by
@@ -1168,7 +1169,7 @@ theorem wide2_callEntry : CallEntry A .none [ReprTy.of Unit, ReprTy.of Unit] wid
     rcases hc with rfl | rfl <;> exact box_lt _
   · rintro _ ⟨_, hc, _⟩; simp at hc
 
-/-- **An inheritable closure with a positive bound** (decision 46 d):
+/-- **An inheritable closure with a positive bound**:
 the two-argument closure of the whole-range code is callable on its
 `Unit` arguments, and inheritable: every prefix of the words at a
 compatible entry is `lean_box(0)`s, which reach nothing, so the empty
@@ -1250,7 +1251,7 @@ theorem str8_room : str8View.Room A (2 ^ 48 - 48) := by
   · simp only [str8View, List.mem_singleton] at hb; subst hb
     exact .inr (by decide)
 
-/-- **Callable but not inheritable** (decision 46 d): the closure is
+/-- **Callable but not inheritable**: the closure is
 `CallableOnN` on `("", ())`, as the empty string at 8 leaves a gap for
 the bound, but not `CallableOnN.Inheritable`: the empty string at 0x40
 is a compatible prefix, and an entry keeping it there has no gap of the
@@ -1374,7 +1375,7 @@ example : ∃ B : Nat, ∃ hdr fn fixed spec ws V rd F,
   let ⟨B, _, h⟩ := hc.bound (xs := ((), ())) ⟨trivial, trivial⟩ hD
   ⟨B, h⟩
 
-/-! ## Resource bounds and allocation attempts (decision 45) -/
+/-! ## Resource bounds and allocation attempts -/
 
 /-- A model-only spec whose executions are every legal run within the
 bound `B` that returns or ends in a resource failure: a witness for the
@@ -1748,7 +1749,7 @@ theorem two_grants (rd : ByteReader) :
   · simp [twoGrantStates, CallObs.demand, CallObs.requests, CallState.grants, CallState.grant,
       CallState.entry, align8]
 
-/-! ### The allocator, abstractly (decision 45 B) -/
+/-! ### The allocator, abstractly -/
 
 /-- An allocator whose first answer is a block at the start of the gap
 at 0x1000, and whose later answers are anything. -/
@@ -1771,7 +1772,7 @@ theorem twoGrants_reachable (rd : ByteReader) :
     firstFitA.Reaches (CallState.entry [box 0] gapView rd) [] (twoGrantStates rd) := by
   simp [AllocRel.Reaches, firstFitA, twoGrantStates, CallState.grant, CallState.reservation, CallState.entry]
 
-/-! ### A concrete allocator that serves (decision 45 B) -/
+/-! ### A concrete allocator that serves -/
 
 /-- A bump allocator for a call entered at `s` whose view has one free gap
 of `B` bytes at `p`: each positive request is answered with the next
@@ -1823,7 +1824,7 @@ example (rd : ByteReader) :
     ⟨rfl, ⟨by decide, by decide, by decide, hap 33⟩, by unfold Packable; decide, by decide, rfl, rfl, rfl⟩,
     allocStr_follows rd⟩
 
-/-! ### The largest resource failure (decision 45 C) -/
+/-! ### The largest resource failure -/
 
 /-- The largest request a resource failure may be of is the largest
 block below the profile's `top` from the first nonzero aligned address. -/
