@@ -1,6 +1,7 @@
 # The runtime source ranges the trusted sources cite: the decimal split path's
 # grammar (LeanObjectModel/DecGrammar.lean, the dec. sites), lean_nat_gcd's
-# grammar (LeanObjectModel/GcdGrammar.lean, the gcd. sites) and the
+# grammar (LeanObjectModel/GcdGrammar.lean, the gcd. sites), the deletion
+# loop's labelled steps (LeanObjectModel/OwnDel.lean, the del. sites) and the
 # target-platform row of docs/TRUST.md (the plat. sites), checked by
 # scripts/runtime_audit.py.
 # A changed row is a review signal: re-read the cited range against the trusted
@@ -146,3 +147,17 @@ gcd.copyLoad upstream-git src/runtime/object.cpp 2249 2281 bc66f288a4709b6f27ab7
 gcd.zeroAlloc upstream-git src/runtime/object.cpp 2319 2325 e54a8de8a4046556870dc39f5a444adca9e93e5cb94d92eaa5b69c885de615d9
 gcd.copySlice upstream-git src/runtime/object.cpp 2337 2351 c10de3984517c893dc34c089a864dec001df17e8d8ac751a41a12146a3fd5ded
 gcd.extractEmpty upstream-git stage0/stdlib/Init/Data/ByteArray/Basic.c 628 639 eb9c8e8990bcd24170ce208d9559eb2390ae26011ea4d59cee09b84cf17d1210
+del.decRefCold upstream-git src/runtime/object.cpp 469 484 64751cde36bc673f26eaee8787dcdd515ad26e8669877ff7e14e42c37ee89448
+del.delCore upstream-git src/runtime/object.cpp 433 442 ceef14f7a038fbe78af278526968b6b9824440ece1eba1daf96a039e238aca3c
+del.delCoreOther upstream-git src/runtime/object.cpp 386 431 cebcc292feac2ced6a69fef5c1e0d78f86acc87a3bf23526ad0d9e2c60709b25
+del.dec upstream-git src/runtime/object.cpp 340 353 ce99554434eb18d199409b9b8d76f28a30430d9b630378076a4c78128be093d7
+del.pushBack upstream-git src/runtime/object.cpp 329 332 077a024d886627fc88d22eadd8b1098f0d63930a1834a7cb90015f3fb079140e
+del.setNext upstream-git src/runtime/object.cpp 299 328 a0dca254f003a16fdd599c8844619370cb7b29c3fd1778bae29701fd8ac534c9
+del.getRc toolchain-lean src/include/lean/lean.h 393 403 a38878c37c0b43d27c39e07530d1c736992c7657cf7bbad723c8a18a8c078b79
+del.subRc toolchain-lean src/include/lean/lean.h 433 442 e719028536323f97b1ad3a0af338dc70241c28ccf8af5a95388788b0658fde4c
+del.neverFreed toolchain-lean src/include/lean/lean.h 694 697 569cac5f37263d8985da048def7b8597a109aaae1178de1ce9668afc24446b20
+del.getNext upstream-git src/runtime/object.cpp 287 297 d74c688bff37a3b3e4629252577a3417c6ab913823723b75766c78c01f75305d
+del.popBack upstream-git src/runtime/object.cpp 334 338 4b8d4212e92909ebb324882671d9c3df1aeee599ba076d58adf17eb87ffff908
+del.freeObject upstream-git src/runtime/object.cpp 269 285 08e2adc84e7a95bf02109e750e402ad771ecf76556bc380453e0933e9846b703
+del.freeSmall toolchain-lean src/include/lean/lean.h 608 617 4537a7d07f8c4f240191c223adb145d766c2d65bd897400f300af8f9159329e9
+del.isSt toolchain-lean src/include/lean/lean.h 650 652 cf0419a0685eee14c9b9d01c2eaeeae20ddfa3c2995bb3c496a26b9ab983cc01

@@ -2,13 +2,14 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 """The runtime source audit of the trusted sources (`GRAMMARS`): the decimal split path's grammar,
-gcd's, and the target-platform row of docs/TRUST.md.
+gcd's, the deletion loop's labelled steps, and the target-platform row of docs/TRUST.md.
 
 Usage: python3 -I scripts/runtime_audit.py [ROOT]
        python3 -I scripts/runtime_audit.py --self-test [ROOT]
 
-LeanObjectModel/DecGrammar.lean and LeanObjectModel/GcdGrammar.lean are
-trusted readings of the runtime's decimal printing and `lean_nat_gcd`
+LeanObjectModel/DecGrammar.lean, LeanObjectModel/GcdGrammar.lean and
+LeanObjectModel/OwnDel.lean are trusted readings of the runtime's decimal
+printing, `lean_nat_gcd` and `lean_dec_ref_cold`'s deletion loop
 (docs/TRUST.md), and the target-platform row of docs/TRUST.md the premise
 that the target is little-endian LP64 (the row read alone: `trust_row`).
 A grammar's docstrings cite the runtime source by `file:line` or
@@ -36,7 +37,7 @@ closed:
 - an origin `toolchain-lean` row's lines equal the installed toolchain's
   copy (`lean --print-prefix`): its Lean sources and `lean.h`;
 - the grammars' prefixes are distinct, and each site belongs to one
-  grammar (its prefix, `dec.`, `plat.` or `gcd.`); every `.lean:`, `.c:`, `.cpp:` or `.h:`
+  grammar (its prefix, `dec.`, `plat.`, `gcd.` or `del.`); every `.lean:`, `.c:`, `.cpp:` or `.h:`
   and a digit (or a space and a digit) in a grammar is in a citation the
   audit reads, its file the whole name before the `:`, its range ending
   with no other range syntax after it; every citation is a forward range and
@@ -65,6 +66,7 @@ GRAMMARS = (
     ('dec', 'LeanObjectModel/DecGrammar.lean', 'the decimal grammar'),
     ('plat', (TRUST, PLATFORM_CELL), 'the target-platform row'),
     ('gcd', 'LeanObjectModel/GcdGrammar.lean', 'the gcd grammar'),
+    ('del', 'LeanObjectModel/OwnDel.lean', 'the deletion steps'),
 )
 GRAMMAR = GRAMMARS[0][1]
 PINS = 'scripts/runtime_audit.pins'
@@ -351,6 +353,20 @@ SITES = {
     'gcd.zeroAlloc': 'GcdActOp.adoptLtZero',
     'gcd.copySlice': 'GcdPrivForm (the copy)',
     'gcd.extractEmpty': 'GcdPrivForm (the persistent empty destination)',
+    'del.decRefCold': 'DelStepAt (the loop), DelsEdit.cursor (the local worklist)',
+    'del.delCore': 'DelStepAt (the scan and free)',
+    'del.delCoreOther': 'DelStepAt (the other kinds\' dispatch)',
+    'del.dec': 'DelChildObs, DelStepAt (the child arms)',
+    'del.pushBack': 'DelStepAt.finalST, DelStepAt.finalMT',
+    'del.setNext': 'DelStepAt.finalST, DelStepAt.finalMT',
+    'del.getRc': 'DelChildObs (the read)',
+    'del.subRc': 'DelStepAt.plainLive',
+    'del.neverFreed': 'DelStepAt.skip',
+    'del.getNext': 'DelStepAt.pop',
+    'del.popBack': 'DelStepAt.pop',
+    'del.freeObject': 'DelStepAt.free',
+    'del.freeSmall': 'DelStepAt.free',
+    'del.isSt': 'DelChildObs (the assertion\'s load)',
 }
 
 # A citation's file is the whole run of non-delimiter characters before its
@@ -546,8 +562,11 @@ def self_test(root):
     other = next(l for l in trust0.split('\n') if l.startswith('| `Layout.*` |'))
     GCD = next(f for p, f, _ in GRAMMARS if p == 'gcd')
     gcd0 = open(os.path.join(root, GCD)).read()
+    DEL = next(f for p, f, _ in GRAMMARS if p == 'del')
+    del0 = open(os.path.join(root, DEL)).read()
     rows = [l for l in pins0.split('\n') if l.startswith('dec.')]
     grows = [l for l in pins0.split('\n') if l.startswith('gcd.')]
+    drows = [l for l in pins0.split('\n') if l.startswith('del.')]
     ba_row = next(l for l in grows if 'ByteArray/Basic.c' in l)
     r0 = rows[0].split()
 
@@ -701,6 +720,16 @@ def self_test(root):
         ('a gcd citation the audit cannot read', pins0, {GCD: gcd0 + '\n-- (Mul.c: 3)\n'},
          'has a citation the audit cannot read'),
         ('a gcd site of no grammar', pins0.replace(grows[0], 'zzz.' + grows[0]), gram0, 'belongs to no grammar'),
+        ('a drifted del pin',
+         pins0.replace(drows[0], ' '.join(drows[0].split()[:5] + ['0' * 64])), gram0, 'changed'),
+        ('a dropped del row', pins0.replace(drows[0] + '\n', ''), gram0, 'has no row'),
+        ('a del site no deletion step cites', pins0,
+         {DEL: del0.replace('lean.h:694-697', 'lean.h')},
+         'del.neverFreed (lean.h:694-697) is cited nowhere'),
+        ('a del citation outside any pin', pins0, {DEL: del0 + '\n-- object.cpp:1-2\n'},
+         'OwnDel.lean cites object.cpp:1-2, inside no pinned range'),
+        ('a del citation of a gcd-only pin', pins0, {DEL: del0 + '\n-- object.cpp:2249-2281\n'},
+         'OwnDel.lean cites object.cpp:2249-2281, inside no pinned range'),
     ]
     failed = 0
     for desc, pins, gram, want in mutations:
