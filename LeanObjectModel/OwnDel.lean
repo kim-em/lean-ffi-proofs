@@ -352,6 +352,132 @@ theorem DelStepAt.toDelStep {act : DelAct} {c : Nat → Nat} {s s' : GState}
     exact .pop h1 h2 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13
   | finish h1 h2 h3 h4 h5 h6 h7 h8 => exact .finish h1 h2 h3 h4 h5 h6 h7 h8
 
+/-- **A merged drop off the band, with no record open, is a labelled step**
+(not trusted): every merged `scanLive` pair at a run with no record open
+(`r.rel = none`) and the child's count outside `(LEAN_RC_STICKY_DROP, 0)`
+is, at any thread, `plainLive` at a count above 1 and `skip` otherwise
+(`decRef` leaves a persistent or a frozen count as it is, so the update
+writes nothing). The other merged `scanLive` pairs have no label, by
+design:
+- (i) a record open: the frozen no-write retest (tested by `no_retest`,
+  `tests/LeanObjectModelTests/OwnDelMatrix.lean`). `dec` (object.cpp:343-349)
+  reads the count at 343 and 345, tests it once (`lean_is_never_freed`,
+  347) and adds at 349; nothing is tested again after 347, so once the
+  test has opened the drop there is no retest.
+- (ii) no record and the count in band: the whole multi-threaded drop
+  (tested by `no_whole`, `tests/LeanObjectModelTests/OwnDel.lean`), split
+  into `check` then `commit` (`DelStepAt.of_scanLive_band`). -/
+theorem DelStepAt.of_scanLive {s s' : GState} {i a k w : Nat} {r : DelRun} {o ow : Obj}
+    {rc' : Int} (tid : Nat) (hr : s.dels[i]? = some r) (ha : r.active = some (a, k))
+    (hrel : r.rel = none) (ho : s.V.heap a = some o) (hw : (delRefs o.2)[k]? = some w)
+    (hread : DelScanRead s.rd a o k) (hwo : s.V.heap w = some ow) (hword : CountWordAt A s.V s.rd w)
+    (hdec : decRef ow.1.rc = some rc') (hup : RcUpdate (fun _ => rc') w s.V s.rd s'.V s'.rd)
+    (hheld : s'.held = s.held) (hD : s'.D = s.D)
+    (hL : s'.L = s.L ++ (if (rawCount ow.1.rc).isSome ∧ rc' = ow.1.rc then [.skippedDrop w] else []) ++
+      [.stale a w])
+    (hdl : s'.dels = s.dels.set i ⟨some (a, k + 1), r.todo, none⟩)
+    (hm : s'.marks.map (·.rel) = s.marks.map (·.rel))
+    (hband : ¬ (Layout.rcStickyDrop < ow.1.rc ∧ ow.1.rc < 0)) :
+    if 1 < ow.1.rc then DelStepAt A (.plainLive i tid a k w) (fun _ => 0) s s'
+    else DelStepAt A (.skip i tid a k w ow.1.rc) (fun _ => 0) s s' := by
+  obtain ⟨o', ho', hV, hW, hB⟩ := hup
+  rw [hwo] at ho'; cases ho'
+  by_cases hgt : 1 < ow.1.rc
+  · simp only [hgt, ↓reduceIte]
+    have e : rc' = ow.1.rc - 1 := by
+      unfold decRef at hdec; simp only [hgt, ↓reduceIte, Option.some.injEq] at hdec; exact hdec.symm
+    subst e
+    refine .plainLive hr ha hrel ho hw hread hwo hword hgt ⟨ow, hwo, hV, hW, hB⟩ hheld hD ?_ hdl hm
+    have hn : ¬ ((rawCount ow.1.rc).isSome ∧ ow.1.rc - 1 = ow.1.rc) := fun h => by omega
+    rw [hL]; simp [hn]
+  · simp only [hgt, ↓reduceIte]
+    have h1 : ow.1.rc ≠ 1 := fun e => by
+      rw [e, show decRef 1 = none by decide] at hdec; cases hdec
+    have hle : ow.1.rc ≤ 0 := by omega
+    have hb2 : ow.1.rc = 0 ∨ ow.1.rc ≤ Layout.rcStickyDrop := by omega
+    have e : rc' = ow.1.rc := by
+      rw [decRef_skip hle hb2] at hdec; exact (Option.some.inj hdec).symm
+    subst e
+    have hV' : s'.V = s.V := by rw [hV, LeanHeap.setRc_self hwo]
+    have hrd : s'.rd = s.rd := by
+      obtain ⟨o'', ho'', -, -, hb, -, -⟩ := hword
+      rw [hwo] at ho''; cases ho''
+      funext x
+      by_cases hx : w ≤ x ∧ x < w + 4
+      · obtain ⟨j, rfl⟩ : ∃ j, x = w + j := ⟨x - w, by omega⟩
+        have hj : j < (rcBytes ow.1.rc).length := by rw [rcBytes_length]; omega
+        rw [hB j hj, hb j hj]
+      · exact hW x (by omega)
+    refine .skip hr ha hrel ho hw hread hwo hword hle ⟨ow, hwo, rfl⟩ hle hb2 hV' hrd hheld hD ?_ hdl
+      hm
+    rw [hL]; simp
+
+/-- **A merged drop in band, with no record open, is `check` then `commit`**
+(not trusted): the merged `scanLive` pair at a run with no record open and
+the child's count in `(LEAN_RC_STICKY_DROP, -1)` (the whole multi-threaded
+drop, which has no label, `no_whole`) is the `check` at a thread `tid` not
+already releasing (the record opened, `s₁`), then the `commit` (the add,
+the record closed), with no own step between them; the two steps end at
+the merged step's post-state. It is a composition, not an atomic step:
+other threads' steps may land between the two. A merged pair outside the
+thread premise is no C behaviour: at `tid ≥ threadBound` there is no such
+thread, and a thread already releasing cannot start a drop, since the
+deleting thread runs `dec` synchronously inside the deletion loop
+(`lean_dec_ref_cold` calls `lean_del_core` at object.cpp:480, which calls
+`dec` at 438, or through `lean_del_core_other` at 442, at 391), with no
+release of its own in flight. At the call's run the premise is
+`DelPhaseShape.fresh`'s. -/
+theorem DelStepAt.of_scanLive_band {s s' : GState} {i a k w : Nat} {r : DelRun} {o ow : Obj}
+    {rc' : Int} {tid : Nat} (htid : tid < threadBound) (hfr : tid ∉ s.releasers)
+    (hr : s.dels[i]? = some r) (ha : r.active = some (a, k)) (hrel : r.rel = none)
+    (ho : s.V.heap a = some o) (hw : (delRefs o.2)[k]? = some w) (hread : DelScanRead s.rd a o k)
+    (hwo : s.V.heap w = some ow) (hword : CountWordAt A s.V s.rd w)
+    (hdec : decRef ow.1.rc = some rc') (hup : RcUpdate (fun _ => rc') w s.V s.rd s'.V s'.rd)
+    (hheld : s'.held = s.held) (hD : s'.D = s.D)
+    (hL : s'.L = s.L ++ (if (rawCount ow.1.rc).isSome ∧ rc' = ow.1.rc then [.skippedDrop w] else []) ++
+      [.stale a w])
+    (hdl : s'.dels = s.dels.set i ⟨some (a, k + 1), r.todo, none⟩)
+    (hm : s'.marks.map (·.rel) = s.marks.map (·.rel))
+    (hband : Layout.rcStickyDrop < ow.1.rc ∧ ow.1.rc < 0) :
+    DelStepAt A (.check i tid a k w ow.1.rc) (fun _ => 0) s
+        { s with dels := s.dels.set i ⟨r.active, r.todo, some (tid, w)⟩ } ∧
+      DelStepAt A (.commit i tid a k w) (fun _ => 0)
+        { s with dels := s.dels.set i ⟨r.active, r.todo, some (tid, w)⟩ } s' := by
+  have hlen : i < s.dels.length := (List.getElem?_eq_some_iff.mp hr).1
+  have hne : ow.1.rc ≠ -1 := fun e => by rw [e, show decRef (-1) = none by decide] at hdec; cases hdec
+  have hst : Layout.rcStuckSt < Layout.rcStickyDrop := by decide
+  have e : rc' = ow.1.rc + 1 := by
+    have h1 : ¬ 1 < ow.1.rc := by omega
+    have h0 : ow.1.rc ≠ 0 := by omega
+    have h1' : ow.1.rc ≠ 1 := by omega
+    have hn : ¬ (0 ≤ ow.1.rc ∨ ow.1.rc ≤ Layout.rcStickyDrop) := by omega
+    unfold decRef decRefCold at hdec
+    simp only [h1, h0, h1', hn, hne, ↓reduceIte, ne_eq, not_false_eq_true, Option.some.injEq]
+      at hdec
+    exact hdec.symm
+  subst e
+  have happ : s.V.CountApart w := by
+    obtain ⟨o'', ho'', -, -, -, -, hc⟩ := hword
+    rw [hwo] at ho''; cases ho''
+    exact hc (by
+      unfold decRef decRefCold
+      have h1 : ¬ 1 < ow.1.rc := by omega
+      have h0 : ow.1.rc ≠ 0 := by omega
+      have h1' : ow.1.rc ≠ 1 := by omega
+      have hn : ¬ (0 ≤ ow.1.rc ∨ ow.1.rc ≤ Layout.rcStickyDrop) := by omega
+      simp only [h1, h0, h1', hn, hne, ↓reduceIte, ne_eq, not_false_eq_true, Option.some.injEq]
+      omega)
+  refine ⟨.check hr ha hrel ho hw hread hwo hword hband.2 ⟨ow, hwo, rfl⟩ hband.1 hband.2 htid hfr
+    rfl rfl rfl rfl rfl rfl rfl, ?_⟩
+  have hup' : RcUpdate (fun rc => rc + 1) w s.V s.rd s'.V s'.rd := by
+    obtain ⟨o', ho', hV, hW, hB⟩ := hup
+    rw [hwo] at ho'; cases ho'
+    exact ⟨ow, hwo, hV, hW, hB⟩
+  have hn : ¬ ((rawCount ow.1.rc).isSome ∧ ow.1.rc + 1 = ow.1.rc) := fun h => by omega
+  refine .commit (r := ⟨r.active, r.todo, some (tid, w)⟩) (List.getElem?_set_self hlen) ha rfl ho hw
+    hwo (by omega) (by omega) hword happ hup' hheld hD (by rw [hL]; simp [hn]) ?_ hm
+  rw [hdl, List.set_set]
+
 /-! ## The read policy agrees with the current count -/
 
 /-- **A step's run condition** (not trusted): its test's reading agrees with
@@ -535,6 +661,28 @@ the ledger bound. -/
 def DelPhaseInv (Q P : Nat → Prop) (tid : Nat) (hf : Nat → Nat) (W : List Nat) (a i : Nat)
     (s : RunState) : Prop :=
   DelPhaseShape Q P tid hf W a i s ∧ s.g.LedgerWF
+
+/-- **The call's thread is no releaser while its run has no record open**
+(not trusted): at a cut where the phase shape holds, the call's thread
+has no release in flight (`noRel`), no marking's cleanup (`noCleanup`),
+and no deletion record but at its run (`childAt`), so with that run's
+record closed it is free to test, and below `threadBound`. -/
+theorem DelPhaseShape.fresh {Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {W : List Nat}
+    {a i : Nat} {s : RunState} (h : DelPhaseShape Q P tid hf W a i s) {r : DelRun}
+    (hr : s.g.dels[i]? = some r) (hrel : r.rel = none) :
+    tid < threadBound ∧ tid ∉ s.g.releasers := by
+  refine ⟨h.tidBound, fun hm => ?_⟩
+  simp only [GState.releasers, List.mem_append, List.mem_filterMap] at hm
+  rcases hm with (⟨op, hop, he⟩ | ⟨r', hr', he⟩) | ⟨m, hm, he⟩
+  · cases op <;> simp only [PendingOp.releaser?, reduceCtorEq, Option.some.injEq] at he
+    rename_i t b
+    subst he
+    exact List.count_eq_zero.mp (h.noRel b) hop
+  · obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hr'
+    obtain rfl := h.childAt j r' hj he
+    rw [hr] at hj; cases hj
+    simp [DelRun.releaser?, hrel] at he
+  · exact h.noCleanup m hm he
 
 /-- **The call's loop takes no single-threaded arm.** -/
 theorem DelPhaseShape.noST {Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {W : List Nat}
@@ -1363,6 +1511,41 @@ theorem OwnDelRunOnly.deletion {tid a : Nat} {s sB : RunState} {tr : List (DelAc
     · cases hx
 
 /-! ### The order the run frees in (not trusted) -/
+
+/-- **No merged `scanAbort`, `free` or `pop` with an open record, under
+the run's invariant** (not trusted): the negations of their premises at
+the call's run, from `DelRunInv.recordOpen`. -/
+theorem DelRunInv.noAbortFreePop {H₀ : LeanHeap} {a : Nat} {g : GState} {Fd : List Nat}
+    {r : DelRun} (hI : DelRunInv H₀ a g Fd r) {t w : Nat} (h : r.rel = some (t, w)) :
+    (∃ ow, g.V.heap w = some ow ∧ Layout.rcStuckSt < ow.1.rc ∧ ow.1.rc < 0) ∧
+      (∀ b k o, r.active = some (b, k) → g.V.heap b = some o → k ≠ (delRefs o.2).length) ∧
+      r.active ≠ none := by
+  obtain ⟨b, k, ob, ow, ha, hb, hk, -, hwo, hlo, hhi⟩ := hI.recordOpen h
+  refine ⟨⟨ow, hwo, hlo, hhi⟩, fun b' k' o ha' hb' => ?_, by rw [ha]; nofun⟩
+  rw [ha] at ha'; cases ha'
+  rw [hb] at hb'; cases hb'
+  omega
+
+/-- **On an own-only run an open record of the call's is at an unfinished
+slot, and no merged `scanAbort`, `free` or `pop` applies with it** (not
+trusted): at every state of the run but the last (each trace entry's
+pre-state after the start's), given the atomic landing's deletion
+(`Deletion`, which `OwnRel.final`'s `DecRefCold` gives), the record at the
+call's run `0` is `DelRunInv.recordOpen`'s and `DelRunInv.noAbortFreePop`'s. -/
+theorem OwnDelRunOnly.recordOpen {tid a : Nat} {s sB : RunState} {tr : List (DelAct × RunState)}
+    {F : List Nat} {H' : LeanHeap} (h : OwnDelRunOnly A tid a s tr sB)
+    (hD : Deletion s.g.V.heap a F H') {x : DelAct × RunState} (hx : x ∈ tr)
+    (hne : x.1 ≠ .start tid a) {r : DelRun} (hr : x.2.g.dels[0]? = some r) {t w : Nat}
+    (hrel : r.rel = some (t, w)) :
+    (∃ b k ob ow, r.active = some (b, k) ∧ x.2.g.V.heap b = some ob ∧
+      k < (delRefs ob.2).length ∧ (delRefs ob.2)[k]? = some w ∧ x.2.g.V.heap w = some ow ∧
+      Layout.rcStuckSt < ow.1.rc ∧ ow.1.rc < 0) ∧
+    (∃ ow, x.2.g.V.heap w = some ow ∧ Layout.rcStuckSt < ow.1.rc ∧ ow.1.rc < 0) ∧
+      (∀ b k o, r.active = some (b, k) → x.2.g.V.heap b = some o → k ≠ (delRefs o.2).length) ∧
+      r.active ≠ none := by
+  obtain ⟨Fd, r', hI⟩ := (h.deletion hD).2.2.2 x hx hne
+  obtain rfl : r' = r := Option.some.inj (hI.run.symm.trans hr)
+  exact ⟨hI.recordOpen hrel, hI.noAbortFreePop hrel⟩
 
 /-- The object a label frees, if it is a `free` (not trusted). -/
 def DelAct.freed? : DelAct → Option Nat

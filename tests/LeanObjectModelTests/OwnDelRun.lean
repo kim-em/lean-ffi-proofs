@@ -44,8 +44,9 @@ the call's own-only prefix this follows from the run's invariant
 **The drop off the band, labelled by the count** (`relabel`): at a
 single-threaded count above `1` the drop is `plainLive`, at the persistent
 and the frozen counts it is `skip`; each is a merged step
-(`DelStepAt.toDelStep`). This shows the labels on these pairs; it does
-not show that every merged `scanLive` pair has one.
+(`DelStepAt.toDelStep`). The converse, that every merged `scanLive` pair
+with no record open has a label, is `DelStepAt.of_scanLive` and
+`DelStepAt.of_scanLive_band`.
 
 `wfM` and `wfS` show that readers encoding the fixtures exist, so no test
 here is vacuous.

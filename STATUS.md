@@ -4670,9 +4670,8 @@ and its exit are on main.
       run at an unfinished slot, the child allocated, its count in
       `(LEAN_RC_STUCK_ST, 0)`, so that the merged `scanAbort`, and `free`
       and `pop` with the release open, have no instance. Along the call's
-      own-only run this is proved at the call's run, under the run's
-      invariant (`DelRunInv.recordOpen`; `OwnDelLoop.runInv` carries it
-      given `DelLoopNodup`, from the atomic landing's `Deletion`). Other threads'
+      own-only run this is proved at the call's run, given the atomic
+      landing's `Deletion` (`OwnDelRunOnly.recordOpen`). Other threads'
       steps move the child's count out of the band that run's invariant
       carries (`DelRunInv.relOpen`), to `LEAN_RC_STICKY_DROP` and below.
       Open question: with other threads' steps interleaved, does
