@@ -5079,6 +5079,68 @@ and its exit are on main.
   its 24-byte struct, the allocation `alloc_task` makes (object.cpp:1236,
   1247; Heap.lean:186-192), whatever `m_cs_sz` says.
 
+- ASSUMED-KIND (`LeanObjectModel/RelyKind.lean`): the other threads' step
+  keeping each object's kind. `EnvStepP.assumed` admits, for an object
+  another thread holds exclusively, any rewrite keeping its count: an
+  exclusive 24-byte constructor turned into a completed task
+  (`ToTask.toTask_not_pk` in `tests/LeanObjectModelTests/RelyKind.lean`), a
+  completed task's result replaced (`TaskValue.value_not_pk`); the runtime
+  makes no such rewrite. Trusted: `Obj.KindKept` (the body's constructor
+  and layout parameters, a thunk's and a task's lifecycle, `m_cs_sz`, the
+  tag but for a constructor's retag, `m_other` but for the linearity mark;
+  `ThunkLife`, `TaskLife`, `ObjBody.KindKept`, `ObjBody.isCtorBody`,
+  `ObjBody.markable`), `GState.KindKept` (every survivor keeps it) and
+  `OtherStepPK`/`OtherStepK` (`OtherStepP` keeping it); the merged
+  definitions are unchanged. docs/TRUST.md's row gives each field's
+  in-place writers at v4.38.0-rc1. Proved: an `OtherStepPK` step is an
+  `OtherStepPB` one (`OtherStepPK.toPB`: a kept kind keeps the extent and
+  backing class), so it carries `HeapBacked`; every `EnvStepP` step but an
+  `assumed` one keeps kinds, but for an update's rewrite of a malformed
+  object (`EnvStepP.kindKept_or_assumed_or_malformed`). Tests: a
+  constructor's retag through the assumed arm is an `OtherStepK` step
+  (`Retag.retag_pk`); a null task result set once is kept, one set again
+  is not (`TaskValue.null_set_kept`, `reset_not_kept`, at the object: a
+  null task slot is a reference to address 0, and the fixtures' check,
+  `HeapListOK`, asks every reference live); each other clause
+  rejects a change the runtime does not make and keeps one it makes
+  (`Clauses`). The three comments that said a state of the global
+  invariant has no pending task (RelySteps.lean, `EnvStep`'s, `SlotWrite`'s
+  and `EnvStepP`'s docstrings) now say that it admits one, its null slot
+  accounted by a `.stale t 0` entry, and that such runs are out of scope.
+  Open, each owned by HKEEP:
+  - ASSUMED-KIND-UPDATE: an update's rewrite (`UpdateAct.rewrite`) asks
+    the object well formed after it, not before, so of a malformed array
+    at tag 0 it admits a retag to `Layout.tagArray`
+    (`Malformed.retag_act`, `retag_not_kept`); `EnvStepP.kindKept_or_assumed`
+    takes `GState.UpdateTargetsWF` (every update target off the deletion
+    list well formed) as a premise, which the invariants do not give
+    (`GlobalInv` and `RunState.Laid` exempt objects the call does not see).
+    Exit: `UpdateAct.rewrite` gains `Obj.WF` of the old object, or the
+    layout invariant covers every update target, and the premise is
+    dropped.
+  - ASSUMED-FRESH: an assumed step's new objects are persistent and their
+    references are to shared objects off the deletion list, but they may
+    point at counted shared objects, the new edge balanced by the
+    thread's holdings, not only at the region's or its dependencies'
+    persistent ones; and an assumed step can produce holdings of an
+    existing persistent object with no heap change. Exit: the arm's new
+    objects' references restricted to persistent objects and produced
+    references to those its new objects hold, in a variant as
+    `OtherStepPK` is, or each freedom shown to be a runtime behaviour
+    (`compact.cpp`, `module.cpp`, `lean_dynlib_load`) and stated so.
+  - ASSUMED-BYTES: the arm's byte premise is the layout of what other
+    references see and the pending blocks' bytes, not a write footprint:
+    it may change an array's unused tail, scratch bytes, or the bytes of a
+    private object whose heap entry it keeps. Exit: a write footprint for
+    the arm (the bytes of the objects it changes or adds), in a variant,
+    or the freedom stated as what compiled code's stores in progress need.
+  - ASSUMED-CONTENTS: contents beyond a capacity and a string's invalid
+    UTF-8 are `Obj.WF`'s and `Utf8Length`'s, not the global invariant's,
+    so the arm binds them only for objects other references see. Exit:
+    `Obj.WF` and `Utf8Length` of every object the arm changes, in a
+    variant, or a statement that no client reads an unseen object's
+    contents.
+
 ## Available
 
 - The package (`lean_object_model`) builds with no dependencies, and CI

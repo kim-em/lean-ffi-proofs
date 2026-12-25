@@ -156,9 +156,12 @@ outside this. Every other slot write by another thread, to an object it
 reaches, by its kind's lifecycle (`SlotWrite`: a ref's slot, a thunk's
 claim and value) and publishing only shared objects into shared ones, is
 an `EnvStepP.write`, whose global invariant is derived. Also excluded:
-runs with a pending task. Its null `m_value` is not represented (a
-task's slot is a mandatory edge, so a state of the global invariant has
-no pending task), and its completion (`resolve_core`), by a worker that
+runs with a pending task, by scope: its null `m_value` is an edge of a
+mandatory slot to address 0, where no object is, which the global
+invariant admits with a ledger entry `.stale t 0` accounting for it, so
+the invariant alone does not exclude a pending task; `OtherStepPK`
+(RelyKind.lean) excludes another thread's turning an object into a task
+or rewriting a completed task's result. Its completion (`resolve_core`), by a worker that
 reaches it through the scheduler's queue without a reference, is no
 step here; were it one, it would need, as a slot write does, the task
 outside `Q` and not retained by the caller, but would replace the access
@@ -5543,9 +5546,12 @@ are kept, and the header with them (the write is `(o.1, b')`):
 A null slot is the word 0, which `ObjBody.refs` skips for refs and
 thunks. Tasks have no slot write: a pending task's `m_value` is null,
 and a task's slot is a mandatory one (`ObjBody.refs` counts a 0 there as
-an edge to address 0), so under `GlobalInv` every task of the heap is
-completed, and its result is never rewritten; `resolve_core`, a pending
-task's completion, is no step of this model (`EnvStep`'s docstring).
+an edge to address 0, which `GlobalInv` admits with a ledger entry
+`.stale t 0` accounting for it, so it does not by itself exclude a
+pending task); a completed task's result is no slot write (an assumed
+rewrite of it is excluded by `OtherStepPK`, RelyKind.lean);
+`resolve_core`, a pending task's completion, is no step of this model
+(`EnvStep`'s docstring).
 External objects have no slots. -/
 inductive SlotWrite : ObjBody → ObjBody → Prop
   | ref {size v v' : Nat} : SlotWrite (.sealed .ref size [v]) (.sealed .ref size [v'])
@@ -9771,9 +9777,10 @@ Every step but an allocator one keeps the storage tokens (`raw`,
 Not a step: the completion of a pending task (`resolve_core`), by the
 scheduler's worker, which reaches the task through its queue without a
 reference (`lean_task_spawn`'s `keep_alive = false`). A pending task's
-null `m_value` is not represented (`SlotWrite`), so a state of the
-global invariant has none, and runs with a pending task are outside
-this. Nor is the release of persistent storage while a call runs: a
+null `m_value` is no slot write (`SlotWrite`); the global invariant
+does not exclude a pending task (a ledger entry `.stale t 0` can account
+for its null slot), and runs with a pending task are outside this by
+scope. Nor is the release of persistent storage while a call runs: a
 compacted region's free (`lean_compacted_region_free`, as
 `Environment.freeRegions` after an import) or a loaded module's
 `dlclose` removes persistent objects, which no step here does, so a run
