@@ -33,8 +33,8 @@ writer of the call's (`disc`), `Q t` and the call holding none of `t`.
 
 The entry's state, discipline, reader and word (`sN`, `s₀`, `wf₀`, `disc`,
 `entry₀`, `expands`) are named for reuse by a full-trace witness. No full
-`GcdTraceOn` trace is built here: the loop body and the exit are test
-(A)'s.
+`GcdTraceOn` trace is built here: the loop body and the exit await a
+full-trace witness.
 -/
 
 namespace LeanObjectModelTests.GcdProv
