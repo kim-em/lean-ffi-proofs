@@ -478,7 +478,7 @@ APART = re.compile(r'\.' + EXT + r'`?\s+\d')
 # the audit cannot read, as is a parenthesized range after a code name
 # (`` `lean_dec_ref` (749-755) ``). (Two digits alone, as in `` `VA_BITS` 48 ``,
 # are not, nor a parenthesized number, a value as in `` `decSplitDigits` (160) ``.)
-BARE = re.compile(r'\blines? \d|`[A-Za-z_][\w./:]*`(?:\s+\d{3,5}\b|[ \t]*\(?[ \t]*\d{1,5}[ \t]*[-\u2013\u2014][ \t]*\d{1,5}\b)')
+BARE = re.compile(r'\blines? \d|`[A-Za-z_][^`\n]*`(?:\s+\d{3,5}\b|[ \t]*\(?[ \t]*\d{1,5}[ \t]*[-\u2013\u2014][ \t]*\d{1,5}\b)')
 
 
 def unread_lines(text, rows):
@@ -866,10 +866,10 @@ SITES = {
     'kind.lean_sarray_set_size': 'lean.h:1280, in lean_sarray_set_size (the row starting `ThunkLife`)',
     'kind.lean_string_push': 'lean.h:1662-1663, in lean_string_push (the row starting `ThunkLife`)',
     'kind.lean_string_append': 'object.cpp:1810-1811, in lean_string_append (the row starting `ThunkLife`)',
-    'kind.lean_byte_array_push': 'object.cpp:2312, in lean_byte_array_push (the row starting `ThunkLife`)',
+    'kind.lean_byte_array_push': 'object.cpp:2312-2315, in lean_byte_array_push (the row starting `ThunkLife`)',
     'kind.lean_byte_array_copy_slice': 'object.cpp:2348, in lean_byte_array_copy_slice (the row starting `ThunkLife`)',
-    'kind.lean_float_array_push': 'object.cpp:2392, in lean_float_array_push (the row starting `ThunkLife`)',
-    'kind.lean_array_push': 'object.cpp:2469, in lean_array_push (the row starting `ThunkLife`)',
+    'kind.lean_float_array_push': 'object.cpp:2392-2395, in lean_float_array_push (the row starting `ThunkLife`)',
+    'kind.lean_array_push': 'object.cpp:2469-2472, in lean_array_push (the row starting `ThunkLife`)',
     'kind.lean_alloc_closure': 'lean.h:1004-1006, in lean_alloc_closure (the row starting `ThunkLife`)',
     'kind.compact': 'compact.cpp:581-595, top level (the row starting `ThunkLife`)',
     'kind.lean_compacted_region_read': 'module.cpp:627-639, in lean_compacted_region_read (the row starting `ThunkLife`)',
@@ -1058,8 +1058,8 @@ SITES = {
 # `Div.c: 3` and `` `Div.c`:3 `` are no citation either, and fail as unread.
 NAMECH = r'[^\s`\'"()\[\]{}<>,;:*]'
 CITE = re.compile(r'(?<!' + NAMECH + r')(' + NAMECH + r'+?\.' + EXT + r'):(\d+)(?:-(\d+))?'
-                  r'(?!`?(?:[-\d\u2013\u2014]|\.\.|:\d|[ \t]*,\s*\d|[ \t]*(?:[-\u2013\u2014]|\.\.|:)[ \t]*\d))')
-LOOSE = re.compile(r'\.' + EXT + r'\b(?:\?[^\s#`]*)?`?(?:[ \t]*:\s*|[^\w\n]{0,3})(?:L|lines?\s*)?\d')
+                  r'(?!`?(?:[-\d\u2013\u2014]|\.\.|:\d|[ \t]*,\s*`?\d|[ \t]*(?:[-\u2013\u2014]|\.\.|:)[ \t]*\d))')
+LOOSE = re.compile(r'\.' + EXT + r'\b(?:\?[^\s#`]*)?`?(?:[ \t]*`?[ \t]*:[\s*_`]*|[^\w\n]{0,3})(?:L|lines?\s*)?\d')
 
 
 # Memoized: the self-test checks the same blobs at each mutation.
@@ -1562,6 +1562,15 @@ def self_test(root):
          in_row(brow, '| lean.h:375-377 |', '| lean.h:375-377 , 999999 |'), 'has a citation the audit cannot read at offset'),
         ('a qualified name and a parenthesized range', pins0,
          in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, `object_compactor::insert_ref` (340\u2013348) |'),
+         'line number and no file'),
+        ('a range in a second code span after a citation', pins0,
+         in_row(brow, '| lean.h:375-377 |', '| `lean.h:375-377`, `999999-1000000` |'),
+         'has a citation the audit cannot read at offset'),
+        ('a line range in emphasis after a file', pins0,
+         in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, `object.cpp`: **478\u2013483** |'),
+         'has a citation the audit cannot read at offset'),
+        ('a signature and a parenthesized range', pins0,
+         in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, `object_compactor::insert_ref()` (340\u2013348) |'),
          'line number and no file'),
         ('a citation of a make fragment', pins0, in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, src/cadical.mk:20-22 |'),
          'cites src/cadical.mk:20-22, a file of no canonical path'),
