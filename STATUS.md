@@ -4673,11 +4673,6 @@ and its exit are on main.
       preserving `Headroom` from it; pending Kim's ruling.
     - DEC-RENDER-COLD (Interference): the cold `lean_obj_once` path of
       `Nat.reprFast`'s lazy globals, modelled or ruled out of scope.
-    - GCD-TRACE-WITNESS (A3): a full `GcdTraceOn` trace at the
-      persistent reading, `gcd t t` at `2 ^ 63` through one Euclid
-      iteration with basecase division and the exit, the holders
-      charged at two reached cuts; in progress, waiting on its build
-      and review.
     - GCD-TRACE-NEWTON (SC): a full `GcdTraceOn` trace through a Newton
       division, `gcd (2 ^ 49151) (2 ^ 24575)`, with `gcdFinOf`
       discharged by proof and the finish's branch (`.down` or `.up`)
@@ -5648,9 +5643,21 @@ and its exit are on main.
   both retains are the `.skip` arm. At the state pair's adoption the
   invariants charge the aliased slots two unspent retains
   (`alias_prefix`, `holder_prefix`,
-  `tests/LeanObjectModelTests/GcdProv.lean`). The loop body and the exit
-  await a full-trace witness. The lent reading is GCD-UNSHARED's
-  (done, below).
+  `tests/LeanObjectModelTests/GcdProv.lean`). A full `GcdTraceOn` trace
+  is built at the persistent reading
+  (`tests/LeanObjectModelTests/GcdWitness.lean`): `gcd t t` at `2 ^ 63`,
+  twenty-five own edges of the call's through one Euclid iteration with
+  a one-limb basecase division (`.small`) and the exit (`trace`), fed to
+  `GcdTraceOn.embed_disc` and `GcdTraceOn.holders_charged`, with
+  `GcdCharged.holder_pos` at the adoption's cut and, past the loop body,
+  at the readoption's (`holder₃`, `holder₁₈`). No full trace takes a
+  Newton division yet. The grammar tests exercise the finishes only in
+  part: each label and its mapping to its finish (`.fallback`'s to the
+  basecase division), the skeletons' acceptance of `.down` and `.up` and
+  rejection of the other choices (`.fallback` among them), and the drop
+  order of `.down` and `.up`; no test has a skeleton accept `.fallback`.
+  The lent reading is GCD-UNSHARED's (done, below); no
+  full trace is built there.
   TEMPRUNS-WRITERS closes with DEC-PROVENANCE (done, below), for the
   non-lent embeddings (DEC-PROVENANCE's known limit).
 - TEMPRUN-UNSHARED (done; owner: Interference). `DecTraceOn.embed_disc`,
