@@ -27,8 +27,10 @@ cursor, the private edges and the trace on one `GRunS.SeqOn` spine at
 Scope: the grammar matches successful executions of the pinned,
 initialized 64-bit `lean_nat_gcd` export through its return, before the
 boxed wrapper drops its arguments, in which the release tests on the
-original heap operands read the current count (a stale read, which
-`lean.h:667-677` allows, is outside it, as for the decimal path). The arms are intended exact at the
+original heap operands read the current count (a stale read, which the
+`m_rc` premise's relaxed loads allow and whose effect on a frozen count
+`lean.h:667-676` bounds by the sticky band, is outside it:
+RELAXRF-DROP, open). The arms are intended exact at the
 states the embedding reaches; the theorems are the proof files'.
 -/
 
