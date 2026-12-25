@@ -164,14 +164,30 @@ theorem not_rcBalanced_keep :
   rw [edges₀_any hS, edgesFrom_support hS' supp₂] at this
   revert this; decide
 
-/-- **`RCBalanced` rejects a free without the consumed reference**: with
-nothing consumed, `0x40`'s count 1 is not its references (none) plus the
-consumed ones. -/
-theorem not_rcBalanced_unconsumed : ¬ RCBalanced H₀ H₁ (fun _ => 0) (fun _ => 0) := by
+/-- `0x40` at count 1, its one reference its own field: a cycle nothing
+outside refers to. -/
+def oS : Obj := (⟨1, 24, 1, 0⟩, .ctor [0x40] [])
+def lS₀ : List (Nat × Obj) := [(0x40, oS)]
+def HS₀ : LeanHeap := LeanHeap.ofList lS₀
+def HS₁ : LeanHeap := LeanHeap.ofList []
+theorem suppS₀ : Support HS₀ [0x40] := support_ofList (l := lS₀) (by decide)
+
+/-- **`RCBalanced` rejects a free outside the deletion closure**: with
+nothing consumed, the free of the self-referring `0x40` is refused,
+though its count 1 is its references (its own field's) plus the consumed
+ones (none), so only `DeletionClosure` excludes it. -/
+theorem not_rcBalanced_unconsumed :
+    (rcKind oS.1.rc).logical = some (edgesFrom HS₀ [0x40] 0x40 + 0) ∧
+      ¬ RCBalanced HS₀ HS₁ (fun _ => 0) (fun _ => 0) := by
+  refine ⟨by decide, ?_⟩
   rintro ⟨S, S', hS, hS', -, h, -⟩
-  have := (h 0x40 oA (by decide) (by decide)).2.1
-  rw [edgesFrom_support hS supp₀] at this
-  revert this; decide
+  have hc := (h 0x40 oS (by decide) (by decide)).1
+  have key : ∀ a, DeletionClosure HS₀ (fun _ => 0) a → False := by
+    intro a h
+    induction h with
+    | root h => exact absurd h (by decide)
+    | child _ _ _ ih => exact ih
+  exact key _ hc
 
 /-- `H₀` with `0x40` at count 2: a reference besides the consumed one. -/
 def lc : List (Nat × Obj) := [(0x40, (⟨2, 24, 1, 0⟩, .ctor [0x80] [])), (0x80, oB 2)]

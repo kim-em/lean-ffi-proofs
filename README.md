@@ -151,8 +151,10 @@ interference statement. Each uses representations and reads only.
     `BytesAt`, `WordsAt`, `leBytes`, `leBytes_length`, `wordBytes`, `wordBytes_length`,
     `box_of_lt`, and the offsets `Layout.offSize`, `Layout.offLength`, `Layout.sarrayDataOff`,
     `Layout.stringDataOff` and `Layout.arrayDataOff`;
-  - `EncodesView`, `LeanHeap`, `LeanRepr`, `LeanRepr.ViewUnique`, and `IsByteArray`,
-    `IsFloatArray`, `IsString` and `IsArray`, in its statements of object arguments;
+  - `LeanRepr` and `LeanRepr.ViewUnique`, in its statements of object arguments (all through
+    `ValueAt`); its documentation of what `ValueAt` unfolds to cites `EncodesView`, `LeanHeap`,
+    `IsByteArray`, `IsFloatArray`, `IsString` and `IsArray`, which no statement or proof uses
+    directly;
   - `ValueAt` (`p ⇝[A; mem] x`) with `ValueAt.mono` and `ValueAt.unique`, and the reads:
     `byteArray_size`, `byteArray_bytes`, `byteArray_addr`, `byteArray_unique`;
     `string_length`, `string_utf8ByteSize`, `string_toByteArray`, `string_addr`, `string_unique`;

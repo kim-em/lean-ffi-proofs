@@ -217,7 +217,10 @@ def callerR (V : AllocView) (rd : ByteReader) : CallState := ⟨V, rd, single 0x
 run of the caller's through the lifted states, each of which has the
 caller's reference to `0x200` and its raw block alongside the callee's
 own; the run ends
-with the caller's reference, the result's and the caller's block. -/
+with the caller's reference, the result's and the caller's block. This
+tests the lift's bookkeeping only: `V` need not hold an object at `0x200`
+or a pending block at `0x1000`, so `callerR` need not be a caller meeting
+`CallInv`. -/
 theorem allocString_nest (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPolicy) (V : AllocView)
     (rd : ByteReader) {p : Nat} (hfresh : V.FreshBlock E 33 p) (hpk : Packable p)
     (hu : p + 33 ≤ A.top) :
