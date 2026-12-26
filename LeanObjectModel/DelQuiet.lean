@@ -316,8 +316,8 @@ theorem DelRunInv.node_live {H₀ : LeanHeap} {T : Nat → Bool} {m : Nat} {Fd :
   have hT := (List.mem_filter.mp hD).2
   exact ⟨hT, projHeap_isSome hT (by rwa [projCut_heap] at hp)⟩
 
-/-- When `w` is the child at the run's active slot, not yet dropped there,
-the drops of `w` the run has made so far are strictly below the landing's
+/-- When `w` is the child at the run's active slot (that slot's own drop
+not yet counted), the drops of `w` the run has made so far are strictly below the landing's
 total for `w`: its references from `F`, and the root's own drop when `w`
 is the root. -/
 theorem DelRunInv.dropped_lt {H₀ : LeanHeap} {g : GState} {Fd F : List Nat} {r : DelRun}
