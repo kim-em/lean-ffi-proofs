@@ -4944,7 +4944,7 @@ and its exit are on main.
           boundary told apart by the cursor, the add at
           `LEAN_RC_STICKY_DROP` after another thread's split increment, and
           the commit's byte region.
-        - DEL-CMP-ACCOUNT (done; owner: DEL-INTERLEAVED): exact accounting
+        - DEL-CMP-ACCOUNT (in progress; owner: DEL-INTERLEAVED): exact accounting
           over the window, by source snapshot, slot event and allocation
           lifetime (`LeanObjectModel/DelAccount.lean`, none of it trusted).
           `SeqRD.window_acct`: from an open release whose first edge is the
