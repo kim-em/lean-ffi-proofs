@@ -13,11 +13,13 @@ public import LeanObjectModel.DropGlobal
 enters the deletion worklist (object.cpp:317-353, 433-484) and processes
 it; the model's `decRefCold` and `delLoop` are those branches. Two
 theorems say the model's drop always has an outcome, over the global
-invariant, and that its loop ends. They are about the model (`delLoop`, `DecRefCold`), not the C
-worklist: the first's premises admit, for example, the final drop of a
-task, which the runtime hands to `deactivate_task` (object.cpp:417-419)
-instead, and which the drop's domain excludes (`DropFrees`, as `DropPre`
-does).
+invariant, and that its loop ends. They are about the model (`delLoop`,
+`DecRefCold`), not the C worklist: the first's premises admit, for
+example, the final drop of a task, which the worklist hands to
+`deactivate_task` (object.cpp:417-419). That frees a completed task but
+drops its value by a nested `lean_dec` (object.cpp:1113-1134, 1219-1227),
+not through the current worklist; the drop's domain excludes it
+(`DropFrees`, as `DropPre` does).
 
 - `Deletion.exists_of_globalCount`: from the global count (`GlobalCount`),
   the drop's ledger condition (`DropLedgerOK`), a held reference to the
@@ -381,9 +383,11 @@ worklist to its end (`delLoop`): a `Deletion` of `a`. (The proof runs the
 loop with the support's length as its fuel; `Deletion.lifo` states only
 that some fuel suffices.) The survivors' counts are those after one
 drop per reference from the freed objects. This is the model's loop: the
-premises admit objects the C worklist does not free through it (a task
-goes to `deactivate_task`, object.cpp:417-419), which the drop's domain
-excludes (`DropFrees`, as `DropPre` does). -/
+premises admit objects whose C deletion leaves the current worklist (a
+task goes to `deactivate_task`, object.cpp:417-419, which drops a
+completed task's value by a nested `lean_dec`, object.cpp:1113-1134,
+1219-1227), which the drop's domain excludes (`DropFrees`, as `DropPre`
+does). -/
 theorem Deletion.exists_of_globalCount (hG : GlobalCount H held L D) (hL : DropLedgerOK L H a)
     (hheld : 1 ≤ held a) (hzero : ∀ o, H a = some o → decRef o.1.rc = none) :
     ∃ F H', Deletion H a F H' := by
@@ -426,7 +430,9 @@ section Outcome
 variable {A : AddrProfile} {held own : Nat → Nat} {L : List InFlight} {D : List Nat} {a : Nat}
   {V : AllocView} {rd : ByteReader}
 
-/-- `lean_dec_ref_cold` frees what `lean_dec_ref` frees: at `1` and `-1`. -/
+/-- In the model, where `decRefCold` frees (`none`), so does `decRef`:
+both free at `1` and `-1`. Only this implication is proved; it says
+nothing of the C entry points. -/
 theorem decRef_none_of_decRefCold {rc : Int} (h : decRefCold rc = none) : decRef rc = none := by
   unfold decRefCold at h
   by_cases h1 : rc = 1
