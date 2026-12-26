@@ -8,14 +8,15 @@ import LeanObjectModelTests.DelQuiet
 /-!
 # Tests for `DelQuietBytes`: the split deletion's bytes against the landing's
 
-- **An interleaved run, quiet, with a byte written outside `R`**
+- **An interleaved run, quiet, with a byte written outside `RS`**
   (`DelQuietRich`): `DelQuietSkip`'s own-only deletion of the shared root
   `R` from `DelPhase`'s open release (reached from an idle entry), with another
   thread's step between the call's test of `0x100` and its add: a scratch
   store (`PrimX.scratch`) at `0x200`, apart from every object and block,
-  while every survivor holds its entry lifetime and the record is open.
+  while `0x100`'s entry lifetime is live and the record is open
+  (`store_off`).
   `QuietCount` holds, and `QuietBytes` holds on every byte but `0x200`
-  (`R`). `DelWalk.quiet_bytes` gives, against every `.ok` outcome of the
+  (`RS`). `DelWalk.quiet_bytes` gives, against every `.ok` outcome of the
   atomic drop (one exists), the landing's bytes at the exit on the changed
   count words of `0xC0` and `0x100`, the unchanged words of `0x40` and `0x80`,
   and a payload byte; `DelWalk.quiet_countWord` the landing's counts on the
@@ -69,7 +70,8 @@ import LeanObjectModelTests.DelQuiet
 - **The client set narrowed off the freed storage**
   (`DelQuietRich.bytes_narrow`): `QuietBytes` asked only on `RS` off the
   freed storage, with the same conclusion; where it matters
-  (`DelQuietReborn.reuse_narrow`): on `DelAccount`'s reuse window the other
+  (`DelQuietReborn.reuse_narrow`): on `DelAccount`'s original reuse window
+  (`trR`) the other
   thread's header initialization rewrites a count word in `Y`'s freed block,
   so `QuietBytes` fails for the set of all bytes (at `0x40`) and holds off
   the freed storage, where

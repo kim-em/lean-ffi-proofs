@@ -5068,7 +5068,7 @@ and its exit are on main.
             the landing keeps the entry's byte. Tests
             (`tests/LeanObjectModelTests/DelQuietBytes.lean`): a quiet
             interleaved run with another thread's store outside `R` while
-            the support is live, through `DelWalk.quiet_bytes`, the ledger
+            an object of the support holds its entry lifetime, through `DelWalk.quiet_bytes`, the ledger
             and the sequenced window; for `QuietCount`, a lifetime reborn at
             a reused address whose deletion-set membership another thread's
             edge changes, which `QuietCount` asks nothing of; on the
