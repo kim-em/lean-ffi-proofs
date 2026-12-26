@@ -4951,11 +4951,16 @@ and its exit are on main.
           call's split start, over SeqRD.phase's own premises, the trace
           splits into a walk of the call's deletion (`DelWalk`: its loop
           labels, exit and the other threads' edits with their cursors, its
-          spine) and a remainder from `idle`; the cut invariant holds at
-          every cut, before the exit at the phase `del a` at the spine's
-          cursor and at the exit at `idle`, and the account (`AccountAt`) at
-          every cut, the exit's included, over the spine with cursor indices
-          erased: before the exit the call's run, after it the drained run;
+          spine) and, when the walk reaches the call's exit, a remainder
+          from `idle` (a trace that stops before the exit, even right after
+          the split start, is all walk, with no remainder); the cut
+          invariant holds at every cut, before the exit at the phase `del a`
+          at the spine's cursor and, when the exit is reached, at it at
+          `idle`, and the account (`AccountAt`) at every cut, the exit's
+          included, over the erased spine (`DelEdge.erase` maps every other
+          thread's edge to `.env .keep 0`, dropping its edit kind as well as
+          its index and cursor, so the account cannot tell a push from an
+          erase or say which edit another thread made): before the exit the call's run, after it the drained run;
           its labels' guards (each as strict as the step's premises on the
           run and its record), each landing (`commit`, `finalMT`) the label
           right after the check by its thread at its source, slot and child,
@@ -4963,8 +4968,10 @@ and its exit are on main.
           and activated, the discharged slots each freed source's slots in
           order followed by the active source's prefix, each free at a
           present source at its full slot count; the run's nodes present
-          and on the deletion set, the active and queued slots' children
-          pinned (present, off the deletion set), each node's body kept,
+          and on the deletion set, the children pinned (present, off the
+          deletion set) at the active source's undischarged slots (from its
+          cursor on; a discharged slot's child may be claimed or gone) and at
+          every slot of the queued sources, each node's body kept,
           lifetimes along a pinned slot kept, no lifetime freed twice, each
           free at a source whose `stale` entries are its references; each
           count a label reads in the 32-bit range and its `m_rc` word's

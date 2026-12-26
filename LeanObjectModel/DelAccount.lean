@@ -223,8 +223,13 @@ lies on fresh storage apart from the input view
 (`AllocView.FreshBlock.heap_none`, Runtime.lean), so it is absent before
 the old object is dropped, while an ensure of an already exclusive object
 returns its input address and view; the copying branch is one model edge
-summarizing the allocation, the element increments and the drop, so the
-identity is read at the model edge's endpoints, not per runtime action;
+summarizing several runtime actions, so the identity is read at the model
+edge's endpoints, not per runtime action. Which actions it summarizes
+depends on the kind: the nonexclusive object-array copy allocates, increments
+each element and drops the input (`lean_copy_expand_array`, object.cpp:2424-2446
+at v4.38.0-rc1), while `lean_copy_string` and `lean_copy_sarray` allocate,
+copy bytes and drop the input with no element increments (object.cpp:1768-1776,
+2249-2260); the freshness argument above applies to all three;
 and the other changes at a
 present address are in place (counts, `write`, `slot`, `update`,
 `PendStepX`'s stores, `assumed` at an exclusive object). The proof reads the
@@ -1139,13 +1144,17 @@ theorem DelWalk.free_lifetimes_ne {d : Bool} {i : Nat} {s : RunState} {tr : List
 
 /-! ## Counts: the call's own count moves, exactly -/
 
-/-- The change a loop label makes to the model's count at `x`: `+ 1` at a
+/-- The charge a loop label makes to the model's count at a surviving `x`: `+ 1` at a
 `commit` of `x` (the landing after a passed test, at the count it lands
 on), `- 1` at a `plainLive` of `x`; nothing at `skip`, `check`, `finalMT`,
 `finalST`, `pop` and `free`. This is the abstract heap count's change, not
 a statement about the bytes: at `finalMT` the runtime's add writes `0` to
 `m_rc` before the worklist's link overwrites the header, while the model's
-count is kept. -/
+count is kept. It is a charge for objects present on both sides of the
+step: it is `0` when `x` itself is freed, though its count then leaves the
+heap (`rcAt` reads `0` at an absent address). The count equations using it
+require presence at every cut of the interval, so these charges are not to
+be summed across a lifetime boundary. -/
 def DelAct.rcDelta : DelAct → Nat → Int
   | .commit _ _ _ _ w, x => if x = w then 1 else 0
   | .plainLive _ _ _ _ w, x => if x = w then -1 else 0
