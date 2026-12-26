@@ -4837,14 +4837,30 @@ and its exit are on main.
         DEL-TASK-DEACTIVATE's, open until task deactivation is modelled or
         ruled out.
       Open, in two parts:
-      - DEL-COLD-TOTAL (DEL-INTERLEAVED): that `lean_dec_ref_cold`
-        returns in its domain: a `DecRefCold` `.ok` outcome from
-        `DropPreGlobal` (which `OwnRel.final` takes as a premise beside
-        it), from the existence of a `Deletion` under the global count, by
-        a measure on the objects the worklist has yet to scan. Exit: those
-        two theorems; it lands before DEL-INTERLEAVED-CMP, whose headline
-        result takes the `.ok` outcome from it.
-      - DEL-INTERLEAVED-CMP (DEL-INTERLEAVED; waiting on DEL-COLD-TOTAL):
+      - DEL-COLD-TOTAL (done; owner: DEL-INTERLEAVED): `lean_dec_ref_cold`
+        returns in its domain (`LeanObjectModel/DropTotal.lean`).
+        `Deletion.exists_of_globalCount`: from the global count, the
+        drop's ledger condition (`DropLedgerOK`), a held reference to the
+        root and its final drop, a `Deletion` exists. The root's liveness is
+        no premise: the held reference gives it (`GlobalCount.held_live`).
+        `DropPreGlobal.exists_decRefCold`: from `DropPreGlobal`, a
+        `DecRefCold` `.ok` outcome, at every root count. Decided: no
+        premise on the root's count, because `decRefCold` returns a count
+        at every other count, and the root restriction stays with the
+        conversion to `DecRef` (`DropPreGlobal.decRefCold_skips`). The
+        proof simulates `delLoop` slot by slot (`scan_sim`, `run_sim`),
+        the drops paid to each object counted per scanned slot, and
+        bounds them by the count (`dropBudget`), so no object is queued
+        twice and the loop ends within the support's length of iterations.
+        Tests (`tests/LeanObjectModelTests/DropTotal.lean`): the loop's
+        LIFO order, two equal slots, a survivor's count and a surviving
+        cycle, the outcome at `DropGlobal`'s pending-copy fixture; and a
+        negative for each premise, the others holding and no `Deletion`
+        existing (`N₁`, `N₂`: the ledger condition's target and source
+        restrictions; `N₃`: the held reference; `N₄`: the final drop).
+        `delRefs_count` moves to `LeanObjectModel/RuntimeFacts.lean`.
+      - DEL-INTERLEAVED-CMP (DEL-INTERLEAVED; unblocked: its headline
+        result takes the `.ok` outcome from `DropPreGlobal.exists_decRefCold`):
         the comparison itself. Exit: a statement
         of which other threads' actions and which observations the atomic
         landing must reproduce (`DelSameResult` compares the view and the

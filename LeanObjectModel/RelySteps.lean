@@ -7720,11 +7720,6 @@ inductive DelStep (A : AddrProfile) : (Nat → Nat) → GState → GState → Pr
       s'.marks.map (·.rel) = s.marks.map (·.rel) → DelStep A (fun _ => 0) s s'
 
 
-/-- The deletion loop drops each reference of a body once: its order
-(`delRefs`) has the body's references. -/
-theorem delRefs_count (b : ObjBody) (x : Nat) : (delRefs b).count x = b.refs.count x := by
-  unfold delRefs; split <;> simp
-
 /-- A drop frees its object (`decRef` none) at a single-threaded 1 or
 a multi-threaded `-1`. -/
 theorem decRef_eq_none {rc : Int} (h : decRef rc = none) : rc = 1 ∨ rc = -1 := by

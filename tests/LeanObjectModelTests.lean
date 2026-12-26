@@ -40,6 +40,7 @@ import LeanObjectModelTests.RelyAccounting
 import LeanObjectModelTests.RelyAccess
 import LeanObjectModelTests.RelyPublish
 import LeanObjectModelTests.DropGlobal
+import LeanObjectModelTests.DropTotal
 import LeanObjectModelTests.GlobalDomains
 import LeanObjectModelTests.CallRules
 import LeanObjectModelTests.ArrayGlobal

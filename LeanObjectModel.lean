@@ -53,6 +53,7 @@ public import LeanObjectModel.Mark
 public import LeanObjectModel.Headroom
 public import LeanObjectModel.RelyRC
 public import LeanObjectModel.DropGlobal
+public import LeanObjectModel.DropTotal
 public import LeanObjectModel.GlobalDomains
 public import LeanObjectModel.ArrayGlobal
 public import LeanObjectModel.OwnershipGlobal
