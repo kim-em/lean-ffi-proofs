@@ -718,4 +718,109 @@ theorem DelWalk.order_done {i a : Nat} {s : RunState} {tr : List RunStep} {sp : 
   simp only [Option.map_none, Option.toList_none, List.append_nil, List.nil_append] at h1 h2
   exact ⟨h1.symm, h2⟩
 
+/-! ## Snapshots: a source's body is kept while it is the call's -/
+
+/-- At a cut with the cut invariant, every node of a run in the deletion
+list is on `D` and present (`DelShape.perm`, `GlobalCount.deleting_live`). -/
+theorem PhaseCut.node_present {E W : List Nat} {φ : PhaseRD} {s : RunState} {i x : Nat}
+    {r : DelRun} (hc : PhaseCut A Q P tid hf E W φ s) (hr : s.g.dels[i]? = some r)
+    (hx : x ∈ r.nodes) : x ∈ s.g.D ∧ ∃ o, s.g.V.heap x = some o := by
+  have hD : x ∈ s.g.D :=
+    hc.1.deletions.perm.mem_iff.mpr (List.mem_flatMap.mpr ⟨r, List.mem_of_getElem? hr, hx⟩)
+  exact ⟨hD, hc.1.inv.1.deleting_live hD⟩
+
+/-- Another thread's edge keeps the heap entry of a node of a run at a cut
+with the cut invariant (`OtherStepT.keep_D`). -/
+theorem OtherStepT.node_keep {cw : Nat → Prop} {c p : Nat → Nat} {E W : List Nat} {φ : PhaseRD}
+    {s s₁ : RunState} {i x : Nat} {r : DelRun} {o' : Obj}
+    (h : OtherStepT A Ψ Q P tid cw hf c p s s₁) (hc : PhaseCut A Q P tid hf E W φ s)
+    (hr : s.g.dels[i]? = some r) (hx : x ∈ r.nodes) (ho' : s₁.g.V.heap x = some o') :
+    s.g.V.heap x = some o' :=
+  (h.keep_D hc.1 hc.2.1.1 (hc.node_present hr hx).1 ho').1
+
+/-- The call's loop step keeps the body of every object present before and
+after it: counts move in place, and `free` only removes. -/
+theorem OwnDelLoop.body_keep {i : Nat} {act : DelAct} {s s₁ : RunState} {x : Nat} {o o' : Obj}
+    (h : OwnDelLoop A tid i act s s₁) (ho : s.g.V.heap x = some o)
+    (ho' : s₁.g.V.heap x = some o') : o'.2 = o.2 := by
+  obtain ⟨-, -, -, hV, -⟩ := h.effect
+  rw [hV] at ho'
+  have setRc_body : ∀ (w : Nat) (rc : Int), (s.g.V.heap.setRc w rc) x = some o' → o'.2 = o.2 := by
+    intro w rc e
+    simp only [LeanHeap.setRc] at e
+    split at e
+    · rename_i hxw; subst hxw; rw [ho] at e; simp only [Option.map_some, Option.some.injEq] at e
+      rw [← e]
+    · rw [ho] at e; cases e; rfl
+  cases act with
+  | plainLive _ _ _ _ w => exact setRc_body w _ ho'
+  | commit _ _ _ _ w => exact setRc_body w _ ho'
+  | free _ _ a =>
+    simp only [DelAct.viewAfter, AllocView.freeObj, LeanHeap.erase] at ho'
+    split at ho'
+    · cases ho'
+    · rw [ho] at ho'; cases ho'; rfl
+  | _ => simp only [DelAct.viewAfter] at ho'; rw [ho] at ho'; cases ho'; rfl
+
+/-- **A node of the call's run keeps its body while it stays one** (not
+trusted; Codex D's snapshot): along a walk from a run `r` whose node `x`
+has the body `o.2`, given the cut invariant at every cut, at every cut `k`
+before the exit up to which `x` has been a node of the call's run
+throughout, `x` is present with the same body. So a source's references
+are those of its snapshot at its claim through its free's pre-cut, and a
+queued source's at its `pop`. -/
+theorem DelWalk.body_stable {d : Bool} {i : Nat} {s : RunState} {tr : List RunStep}
+    {sp : List DelEdge} (h : DelWalk A Ψ Q P tid hf d i s tr sp) {r : DelRun}
+    (hr : s.g.dels[i]? = some r)
+    (hc : ∀ k ≤ tr.length, ∃ E W φ, PhaseCut A Q P tid hf E W φ (cutAt s tr k))
+    {x : Nat} {o : Obj} (ho : s.g.V.heap x = some o) :
+    ∀ k, (∀ j ≤ k, x ∈ (runOf r (sp.take j)).nodes) → (∀ e ∈ sp.take k, e.isFinish = false) →
+      ∃ o', (cutAt s tr k).g.V.heap x = some o' ∧ o'.2 = o.2 := by
+  induction h generalizing r o with
+  | stop => intro k _ _; exact ⟨o, by simpa [cutAt, RunStep.last] using ho, rfl⟩
+  | finish =>
+    intro k _ hk
+    cases k with
+    | zero => exact ⟨o, by simpa [cutAt, RunStep.last] using ho, rfl⟩
+    | succ k => simp [DelEdge.isFinish] at hk
+  | @loop _ i act c p s s₁ tr sp hl _ ih =>
+    intro k hn hk
+    cases k with
+    | zero => exact ⟨o, by simpa [cutAt, RunStep.last] using ho, rfl⟩
+    | succ k =>
+      obtain ⟨r', hr', hdl, -⟩ := hl.effect
+      rw [hr] at hr'; cases hr'
+      have hlt : i < s.g.dels.length := (List.getElem?_eq_some_iff.mp hr).1
+      have hr₁ : s₁.g.dels[i]? = some (act.runAfter r) := by
+        rw [hdl, List.getElem?_set_self hlt]
+      have hx₁ : x ∈ (act.runAfter r).nodes := by
+        simpa [runOf, DelEdge.runStep] using hn 1 (by omega)
+      obtain ⟨E, W, φ, hc₁⟩ := hc 1 (by simp)
+      obtain ⟨-, o₁, ho₁⟩ := hc₁.node_present (by simpa [cutAt, RunStep.last] using hr₁) hx₁
+      have ho₁' : s₁.g.V.heap x = some o₁ := by simpa [cutAt, RunStep.last] using ho₁
+      have hb := hl.body_keep ho ho₁'
+      obtain ⟨o', ho', hb'⟩ := ih hr₁ (fun k hk => hc (k + 1) (by simp; omega)) ho₁' k
+        (fun j hj => by simpa [runOf, DelEdge.runStep] using hn (j + 1) (by omega))
+        (fun e he => hk e (List.mem_cons_of_mem _ he))
+      exact ⟨o', by simpa [cutAt, RunStep.last] using ho', hb'.trans hb⟩
+  | @env _ i i₁ e c p s s₁ tr sp hst _ happ hcur _ ih =>
+    intro k hn hk
+    cases k with
+    | zero => exact ⟨o, by simpa [cutAt, RunStep.last] using ho, rfl⟩
+    | succ k =>
+      have hr₁ := DelsEdit.cursor_run hr happ hcur
+      have hx₀ : x ∈ r.nodes := by simpa [runOf] using hn 0 (by omega)
+      have hx₁ : x ∈ r.nodes := by simpa [runOf, DelEdge.runStep] using hn 1 (by omega)
+      obtain ⟨E, W, φ, hc₀⟩ := hc 0 (by simp)
+      obtain ⟨E₁, W₁, φ₁, hc₁⟩ := hc 1 (by simp)
+      obtain ⟨-, o₁, ho₁⟩ := hc₁.node_present (by simpa [cutAt, RunStep.last] using hr₁) hx₁
+      have ho₁' : s₁.g.V.heap x = some o₁ := by simpa [cutAt, RunStep.last] using ho₁
+      obtain ⟨cw, hst⟩ := hst
+      have e₁ := hst.node_keep (by simpa [cutAt, RunStep.last] using hc₀) hr hx₀ ho₁'
+      rw [ho] at e₁; cases e₁
+      obtain ⟨o', ho', hb'⟩ := ih hr₁ (fun k hk => hc (k + 1) (by simp; omega)) ho₁' k
+        (fun j hj => by simpa [runOf, DelEdge.runStep] using hn (j + 1) (by omega))
+        (fun e he => hk e (List.mem_cons_of_mem _ he))
+      exact ⟨o', by simpa [cutAt, RunStep.last] using ho', hb'⟩
+
 end LeanObjectModel
