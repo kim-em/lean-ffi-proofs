@@ -36,7 +36,8 @@ import LeanObjectModelTests.GetSplit
 - **The cold path's deletion at `-1`, and the byte frame** (`VM`): a
   constructor at `-1` whose fields are two boxes at `-2`, each also held.
   Every outcome frees the constructor, moves both boxes to `-1`, writes
-  both count words and keeps the bytes between them (`outcome_free`).
+  both count words and keeps every byte between them, `0x44` to `0x7f`
+  (`outcome_free`).
 - **Each premise of `Deletion.exists_of_globalCount` is needed**:
   - the global count (`N₀`): `a → [c, c]`, both at `-1`, no ledger entry;
   - the ledger premise's target restriction (`N₁`): `a → [c, c]`, both at
@@ -245,9 +246,9 @@ theorem outcome_copy_decRef {rd : ByteReader} (hV : DropGlobal.V.WF .aarch64_va4
 A constructor `M` at `-1` (multi-threaded, one reference: the cold path's
 `fetch_add` returns `-1`) whose fields are two boxes at `-2`, each also
 held by a thread. The drop frees `M` alone and moves both boxes to `-1`:
-every outcome writes both count words, and the bytes between them (the
-box's header after its count word at `0x44`, and the gap at `0x60`) are
-the old ones. -/
+every outcome writes both count words, and every byte between them (from
+the first box's header after its count word, at `0x44`, through the gap to
+the byte below the second count word, at `0x7f`) is the old one. -/
 
 def M : Obj := (⟨-1, 24, 2, 0⟩, .ctor [0x40, 0x80] [])
 
@@ -320,14 +321,14 @@ theorem keptM {rd rd' : ByteReader} {H' : LeanHeap}
 
 /-- **The cold path's deletion at `-1`**: an outcome exists, and every
 outcome frees `M`, moves both boxes to `-1`, writes `-1` into both count
-words, and keeps the bytes between them. -/
+words, and keeps every byte between them (`0x44` to `0x7f`). -/
 theorem outcome_free {rd : ByteReader} (hV : VM.WF .aarch64_va48 rd) :
     (∃ V' rd', DecRefCold 0x400 VM rd (.ok (V', rd'))) ∧
     ∀ V' rd', DecRefCold 0x400 VM rd (.ok (V', rd')) →
       V'.heap 0x400 = none ∧ V'.heap 0x40 = some (DropGlobal.box (-1)) ∧
       V'.heap 0x80 = some (DropGlobal.box (-1)) ∧
       BytesAt rd' 0x40 (rcBytes (-1)) ∧ BytesAt rd' 0x80 (rcBytes (-1)) ∧
-      rd' 0x44 = rd 0x44 ∧ rd' 0x60 = rd 0x60 := by
+      ∀ x, 0x44 ≤ x → x < 0x80 → rd' x = rd x := by
   refine ⟨(preM hV).exists_decRefCold, fun V' rd' h => ?_⟩
   obtain ⟨o, ho, h⟩ := h
   rw [show VM.heap 0x400 = some M from rfl] at ho; cases ho
@@ -343,8 +344,7 @@ theorem outcome_free {rd : ByteReader} (hV : VM.WF .aarch64_va48 rd) :
   rw [show decN (DropGlobal.box (-2)).1.rc (edgesFrom VM.heap [0x400] 0x80) = some (-1) by decide] at h₂
   cases h₂
   exact ⟨hD.freed 0x400 (by simp), e₁, e₂, hb.2 _ _ _ rfl e₁ (by decide), hb.2 _ _ _ rfl e₂ (by decide),
-    keptM hb (by decide) (.inl (by decide)) (.inr (by decide)),
-    keptM hb (by decide) (.inl (by decide)) (.inr (by decide))⟩
+    fun x h1 h2 => keptM hb (by omega) (.inl h1) (.inr h2)⟩
 
 /-- The fixture is not vacuous: some bytes encode it. -/
 example : ∃ rd, VM.WF .aarch64_va48 rd ∧ ∃ V' rd', DecRefCold 0x400 VM rd (.ok (V', rd')) :=

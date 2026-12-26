@@ -4870,7 +4870,7 @@ and its exit are on main.
         outcomes that delete nothing (a box at `-2` moved to `-1`, at `2`
         left unchanged), `DecRef` at the box at `2` (moved to `1`) and at
         the pending-copy fixture, the cold path's deletion at a root at
-        `-1` with two changed survivor words and the bytes between them
+        `-1` with two changed survivor words and every byte between them
         kept; and a negative for each premise, the others
         holding and no `Deletion` existing (`N₀`: the global count; `N₁`,
         `N₂`: the ledger condition's target and source restrictions;
