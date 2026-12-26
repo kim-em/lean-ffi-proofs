@@ -591,3 +591,60 @@ theorem bytesK {rd : ByteReader} (hV : Va.WF A rd) :
   exact ⟨_, hA, (runK hV).bytes_final hA⟩
 
 end LeanObjectModelTests.DelQuietSkip
+
+/-! ## The call-first hand-off, not quiet -/
+
+namespace LeanObjectModelTests.DelQuietHandoff1
+
+open LeanObjectModel
+open LeanObjectModelTests.OwnDelRun (tid σ m₁ Va R)
+open LeanObjectModelTests.DelQuietHandoff (not_mem_100)
+open LeanObjectModelTests.DelAccountHandoff1 (trRest₁ spM₁ walkM₁)
+
+private abbrev A : AddrProfile := .aarch64_va48
+
+/-- The entry heap's deletion loop from the root frees the root alone. -/
+theorem loop₁ : delLoop Va.heap 1 (delCnt₀ Va.heap) 0x400 [] = some [0x400] := by decide
+
+/-- **The landing frees the root alone**, by its loop (`Deletion.lifo`). -/
+theorem frees_landing {F : List Nat} {HA : LeanHeap} (hD : Deletion Va.heap 0x400 F HA) :
+    F = [0x400] := by
+  obtain ⟨N, hN⟩ := hD.lifo
+  have h1 := delLoop_mono N loop₁
+  have h2 := delLoop_mono 1 hN
+  rw [Nat.add_comm] at h2
+  exact Option.some.inj (h2.symm.trans h1)
+
+/-- **The call-first hand-off, against its landing**: both free the root
+alone, but the other thread's start of `0x100`'s deletion at the spine's
+edge `8` (a push) puts `0x100`, a field of the root alive since entry, on
+the deletion set, so the run is not quiet on the landing's support;
+`0x100`'s entry lifetime is over at the exit (the other thread freed it),
+so no view makes `QuietCountResult` hold. -/
+theorem handoff1_not_quiet {rd : ByteReader} (hV : Va.WF A rd) {F : List Nat} {HA : LeanHeap}
+    (hD : Deletion Va.heap 0x400 F HA) :
+    DelWalk A [] (fun _ => False) (fun _ => False) tid (fun _ => 0) true 0 (σ (m₁ rd)) (trRest₁ rd)
+        spM₁ ∧
+      F = [0x400] ∧ (spineActs spM₁).filterMap DelAct.freeOf? = [0x400] ∧
+      liveAt (σ (m₁ rd)) (trRest₁ rd) 0x100 8 = some 0 ∧
+      (cutAt (σ (m₁ rd)) (trRest₁ rd) 8).g.D = [0x400] ∧
+      (cutAt (σ (m₁ rd)) (trRest₁ rd) 9).g.D = [0x100, 0x400] ∧
+      ¬ QuietCount (σ (m₁ rd)) (trRest₁ rd) spM₁ (quietT Va.heap F) ∧
+      liveAt (σ (m₁ rd)) (trRest₁ rd) 0x100 (trRest₁ rd).length = none ∧
+      ∀ VA, ¬ QuietCountResult (σ (m₁ rd)) (trRest₁ rd) spM₁ (quietT Va.heap F) F VA := by
+  have hT : quietT Va.heap F 0x100 = true := by
+    have := edgesFrom_pos_of_mem (H := Va.heap) (a := 0x100) hD.root_mem
+      (show Va.heap 0x400 = some (R (-1)) from rfl) (by decide)
+    simp [quietT, this]
+  have h100 := not_mem_100 hD
+  have hdead : liveAt (σ (m₁ rd)) (trRest₁ rd) 0x100 (trRest₁ rd).length = none := rfl
+  refine ⟨walkM₁ hV, frees_landing hD, rfl, rfl, rfl, rfl, fun h => ?_, hdead, fun VA h => ?_⟩
+  · have hm := ((h 8 .push 1 rfl 0x100 hT rfl).2.1).mp
+      (show 0x100 ∈ [0x100, 0x400] from List.mem_cons_self)
+    have : (0x100 : Nat) ∈ [0x400] := hm
+    simp at this
+  · have := (h.2.2.1 0x100 hT h100).1
+    rw [hdead] at this
+    cases this
+
+end LeanObjectModelTests.DelQuietHandoff1
