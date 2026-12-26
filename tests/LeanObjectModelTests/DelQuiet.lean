@@ -199,9 +199,9 @@ namespace LeanObjectModelTests.DelQuietHandoff
 open LeanObjectModel
 open LeanObjectModelTests.RelySteps (box)
 open LeanObjectModelTests.GlobalInv (mem_of_lookup)
-open LeanObjectModelTests.OwnDelRun (σ m₁ Va R)
+open LeanObjectModelTests.OwnDelRun (tid σ m₀ m₁ Va R ownStartM)
 open LeanObjectModelTests.DelPhase (pre₀)
-open LeanObjectModelTests.DelAccountHandoff (trRest spM)
+open LeanObjectModelTests.DelAccountHandoff (trRest spM walkM)
 
 private abbrev A : AddrProfile := .aarch64_va48
 
@@ -261,14 +261,21 @@ theorem not_result (rd : ByteReader) {F : List Nat} {HA : LeanHeap}
     ¬ QuietCountResult (σ (m₁ rd)) (trRest rd) spM (quietT Va.heap F) F VA := fun h =>
   not_mem_100 hD (by rw [← h.1, frees_M]; simp)
 
-/-- **The hand-off against its landing**: the landing is a deletion, the
-run is not quiet on its support, and the quiet corollary's conclusion
-fails there. -/
+/-- **The hand-off against its landing**: every premise of `DelWalk.quiet`
+but `QuietCount` holds (the split start, the walk to the exit, the drop's
+domain, the landing's deletion), the run is not quiet on the landing's
+support, and the quiet corollary's conclusion fails there. -/
 theorem handoff_not_quiet {rd : ByteReader} (hV : Va.WF A rd) :
+    OwnDelStart A tid 0x400 (single 0x400) (fun _ => 0) (σ (m₀ rd)) (σ (m₁ rd)) ∧
+    DelWalk A [] (fun _ => False) (fun _ => False) tid (fun _ => 0) true 0 (σ (m₁ rd)) (trRest rd)
+      spM ∧
+    DropPreGlobal A (σ (m₀ rd)).g.held (single 0x400) (σ (m₀ rd)).g.L (σ (m₀ rd)).g.D 0x400
+      (σ (m₀ rd)).g.V (σ (m₀ rd)).g.rd ∧
     ∃ F HA, Deletion Va.heap 0x400 F HA ∧ 0x100 ∉ F ∧
       ¬ QuietCount (σ (m₁ rd)) (trRest rd) spM (quietT Va.heap F) ∧
       ∀ VA, ¬ QuietCountResult (σ (m₁ rd)) (trRest rd) spM (quietT Va.heap F) F VA := by
   obtain ⟨F, HA, hD⟩ := delM hV
-  exact ⟨F, HA, hD, not_mem_100 hD, not_quiet rd hD, not_result rd hD⟩
+  exact ⟨ownStartM hV, walkM hV, pre₀ hV, F, HA, hD, not_mem_100 hD, not_quiet rd hD,
+    not_result rd hD⟩
 
 end LeanObjectModelTests.DelQuietHandoff

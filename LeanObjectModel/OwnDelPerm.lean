@@ -294,8 +294,8 @@ object and child as read, the run advanced, the heap's count update
 raw count (`rawCount`), the label's own count field unused; the child's count is in the label's band at
 `plainLive`, `skip` and the claims, and at `commit` only below `-1` (its
 lower bound is the run invariant's, `DelRunInv.relOpen`); a claim with no
-stale entry sourced at the child. At `check`: the record opened, the heap
-and the ledger kept. At `free`: the end of the slots, the object erased
+stale entry sourced at the child. At `check`: `rel` set to `some (t, w)`,
+`active`, `todo`, the heap and the ledger kept. At `free`: the end of the slots, the object erased
 and its stale entries filtered. At `pop`: the worklist's head. -/
 def DelAct.LedgerEffect (act : DelAct) (g g' : GState) (r r₁ : DelRun) : Prop :=
   match act with
@@ -331,8 +331,9 @@ def DelAct.LedgerEffect (act : DelAct) (g g' : GState) (r r₁ : DelRun) : Prop 
   | .finish .. => False
 
 /-- **A label's effect keeps the ledger invariant** (not trusted): the
-step of `OwnDelLoop.ledgerInv` at the effect alone (`DelAct.LedgerEffect`),
-the freed objects gaining what the label frees. -/
+step of `OwnDelLoop.ledgerInv` with the effect (`DelAct.LedgerEffect`) as
+its transition premise, given the run invariant and the ledger invariant
+before it; the freed objects gain what the label frees. -/
 theorem DelLedgerInv.step {L₀ : List InFlight} {H₀ : LeanHeap} {a : Nat}
     {g g' : GState} {Fd : List Nat} {r r₁ : DelRun} {act : DelAct}
     (hI : DelRunInv H₀ a g Fd r) (heff : act.LedgerEffect g g' r r₁)

@@ -316,7 +316,9 @@ theorem DelRunInv.node_live {H₀ : LeanHeap} {T : Nat → Bool} {m : Nat} {Fd :
   have hT := (List.mem_filter.mp hD).2
   exact ⟨hT, projHeap_isSome hT (by rwa [projCut_heap] at hp)⟩
 
-/-- One more meeting of `w` from the active slot than the run has made. -/
+/-- The drops of `w` the run has made so far are strictly below the
+landing's total for `w`: its references from `F`, and the root's own
+drop when `w` is the root. -/
 theorem DelRunInv.dropped_lt {H₀ : LeanHeap} {g : GState} {Fd F : List Nat} {r : DelRun}
     {N : Nat} (hI : DelRunInv H₀ a g Fd r) (hL : DelLoopNodup H₀ a)
     (hN : delLoop H₀ N (delCnt₀ H₀) a [] = some F) (hF : F.Nodup)
@@ -881,8 +883,11 @@ theorem quietT_present {A : AddrProfile} {s : RunState} {a : Nat}
 of a walk reaching its exit, against the landing's frees `F` and view
 `VA`: the call frees `F` in its order; each freed object's entry lifetime
 is over at the exit; each other object of `T` keeps its entry lifetime,
-with `VA`'s heap entry and blocks; the exit is the last edge, at the
-cursor before it, and erases the drained run there. -/
+with `VA`'s heap entry and blocks; the spine's edge at `tr.length - 1` is
+the exit, at the cursor before it, and erases the drained run there. That
+it is the spine's last edge is the walk's (a `DelWalk` to its exit has
+equal trace and spine lengths, `DelWalk.finish_pos`), not this
+predicate's. -/
 def QuietCountResult (s : RunState) (tr : List RunStep) (sp : List DelEdge) (T : Nat → Bool)
     (F : List Nat) (VA : AllocView) : Prop :=
   (spineActs sp).filterMap DelAct.freeOf? = F ∧
@@ -1378,7 +1383,8 @@ theorem QuietLedger.of_noenv {s : RunState} {tr : List RunStep} {sp : List DelEd
     {T : Nat → Bool} (h : ∀ e ∈ sp, ∀ ed i₁, e ≠ .env ed i₁) : QuietLedger s tr sp T :=
   fun _ e i₁ hm => (h _ (List.mem_of_getElem? hm) e i₁ rfl).elim
 
-/-- A deletion's frees are its loop's. -/
+/-- Two deletions from one heap at one root free the same objects in the
+same order. -/
 theorem Deletion.frees_eq {H H₁ H₂ : LeanHeap} {a : Nat} {F₁ F₂ : List Nat}
     (h₁ : Deletion H a F₁ H₁) (h₂ : Deletion H a F₂ H₂) : F₁ = F₂ := by
   obtain ⟨n₁, e₁⟩ := h₁.lifo
