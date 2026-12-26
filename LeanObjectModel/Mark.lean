@@ -11,7 +11,7 @@ public import LeanObjectModel.PointsTo
 # The marking helpers (milestone 5)
 
 `lean_mark_mt` and `lean_mark_persistent` (lean.h:831-832, exported from
-`src/runtime/object.cpp` at v4.38.0-rc1, lines 589-720) walk the graph
+`src/runtime/object.cpp` at v4.38.0-rc1, lines 589-746) walk the graph
 reachable from their argument and rewrite counts: `lean_mark_mt` turns
 each unshared count it reaches (single-threaded, or overflowed
 single-threaded) into a multi-threaded one, `lean_mark_persistent` sets
@@ -172,7 +172,7 @@ def markMtRc (rc : Int) : Int :=
   if rc < 0 ∨ -rc ≤ Layout.rcStickyDrop then Layout.rcSticky else -rc
 
 /-- The objects a marking traversal from `r` marks (object.cpp:602-668
-and 681-720): `r`, if its count passes `P`, and every object reached by a
+and 681-746): `r`, if its count passes `P`, and every object reached by a
 reference from a marked object whose count passes `P`. -/
 inductive MarkReach (P : Int → Bool) (H : LeanHeap) (r : Nat) : Nat → Prop
   | root {o : Obj} : H r = some o → P o.1.rc = true → MarkReach P H r r
@@ -189,7 +189,7 @@ structure MarkSet (P : Int → Bool) (H : LeanHeap) (r : Nat) (M : List Nat) : P
     P ob.1.rc = true → b ∈ M
 
 /-- The words the traversal pushes for a marked object, in the order it
-pushes them (object.cpp:617-660 and 699-720): a constructor's object
+pushes them (object.cpp:617-660 and 699-738): a constructor's object
 fields, an array's elements and a closure's fixed arguments, first to
 last (tagged scalars included, popped and skipped); a thunk's
 `m_closure`, then its `m_value`, each when not null (the body lists
@@ -229,7 +229,7 @@ def MarkWalk.push (s : MarkWalk) (w : Nat) : MarkWalk :=
   else { s with todo := w :: s.todo, cap := 2 * s.cap, reqs := s.reqs ++ [8 * (2 * s.cap)] }
 
 /-- One iteration of the traversal's loop (object.cpp:604-666 and
-687-720), which marks the counts `P` accepts with `f`: pop the last
+688-744), which marks the counts `P` accepts with `f`: pop the last
 word; a tagged scalar, or an object whose count `P` rejects, is skipped;
 otherwise its count becomes `f` of it, and its words are pushed. A word
 that is neither a tagged scalar nor an object of the heap has no step
@@ -664,7 +664,7 @@ def MarkResults (P : Int → Bool) (f : Int → Int) (w : Nat) (V : AllocView) (
   | .ret V' rd' => ∃ M, MarkSet P V.heap w M ∧ MarkWrites M f V rd V' rd'
   | .failed k V' rd' => ∃ t, MarkFails P f V.heap w k t ∧ MarkWrites t.done f V rd V' rd'
 
-/-- `lean_mark_mt(o)`'s results (object.cpp:681-720, a multi-threaded
+/-- `lean_mark_mt(o)`'s results (object.cpp:681-746, a multi-threaded
 build): the unshared objects reached from `o` through unshared ones get
 `markMtRc` of their counts. On a tagged scalar, or an object already
 shared, it does nothing (no object is marked). Its worklist's growth
@@ -739,7 +739,7 @@ def MarkLocal (H₀ : LeanHeap) (rd₀ : ByteReader) (N : List Nat) (t : MarkWal
 /-- **The call's `lean_mark_mt(w)` returning** (trusted, docs/TRUST.md;
 the contract's mark event, `IRun.mark`) from the heap `H₀` and bytes
 `rd₀` at its start to `H` and `rd`: the sequential walk from `w` over
-`H₀` (`MarkRun`, object.cpp:604-666 and 687-720) run to an empty
+`H₀` (`MarkRun`, object.cpp:604-666 and 688-744) run to an empty
 worklist, its worklist growth requests (`MarkWalk.reqs`, `buffer`'s
 `new char[]`, in bytes, in order) `reqs`, and the objects it wrote (its
 `MarkSet`, `MarkRun.complete`) left as it leaves them (`MarkLocal`).

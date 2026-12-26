@@ -19,7 +19,7 @@ end of the application, and proves the start from it:
 
 - `ResultPrivate Q hf r u` (trusted: docs/TRUST.md): at the run state
   `u`, `r` is a tagged scalar, or a shared object (`lean_mark_mt`
-  returns at once, object.cpp:687), or every object of its unshared
+  returns at once, object.cpp:685), or every object of its unshared
   `MarkSet` is outside the protected set `Q`, reached through no
   reference the other threads use (`OtherAccessible`), from no object
   being deleted (`DelAccess`), in no marking's reservation

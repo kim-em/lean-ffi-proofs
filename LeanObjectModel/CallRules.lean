@@ -774,7 +774,7 @@ Two of the call's operations on shared storage are events of their own:
   were (the walk writes only `m_rc`, object.cpp:692-697, and no other
   thread writes an object the call's record reserves); what else the
   view and bytes show is the other threads' doing, as an `env` event's.
-  On a scalar or a shared root it returns at once (object.cpp:684),
+  On a scalar or a shared root it returns at once (object.cpp:685),
   changing nothing. A walk that asks for its worklist to grow (a
   spilling mark) returns with its granted requests as `reqs` (the lift's
   `MarkSegment` carries them); a walk whose growth request fails ends

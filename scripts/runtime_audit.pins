@@ -31,7 +31,11 @@ dec.zeroNode upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3404 3439 27714e
 dec.rootAcc upstream-git stage0/stdlib/Init/Data/Nat/Big/Div.c 3474 3478 b71592d804917bd6629d4b33e0d24239cd11fc487bb2d9c518ed2b93fb5dd98b
 dec.leafDrop upstream-git stage0/stdlib/Init/Data/Nat/Big/Basic.c 4119 4122 2eaea42784fe8a9691d01f9bcca8dd8bf49227d9c8bc60cb016b89c9d30e085a
 dec.leafPair upstream-git stage0/stdlib/Init/Data/Nat/Big/Basic.c 4204 4207 a1cad1f9c01a318c4b57884efc3a9ee7a585354384e4e3539018e962624b8ad3
-dec.renderOnce upstream-git stage0/stdlib/Init/Data/Repr.c 1867 1883 79dbf1cae76a9fc23b1be98c82e99c801cc96b21714978860d56e000fada893d
+dec.nestedReprChunk upstream-git stage0/stdlib/Init/Data/Nat/Big/Basic.c 4260 4260 de1ae146176dd5fc83654929f99120a61ef1cf1ad322e198d79b92e952532070
+dec.nestedReprTop upstream-git stage0/stdlib/Init/Data/Nat/Big/Basic.c 4320 4320 9cb29b31c96dcfbb764e25056a5ac5551d3e11acbf73cc3d3438dff9bc0b3a32
+dec.renderOnce upstream-git stage0/stdlib/Init/Data/Repr.c 1867 1910 bb5101628af53a75f9b5b94f60cedef92cfbd32d23678cb42538a9ae219372c6
+dec.reprLt upstream-git src/runtime/object.cpp 1471 1475 6cf16eb196a51711c4bab152da04945b1756c5a86b863507eaca4ae4dc7cf289
+dec.reprBigLt upstream-git stage0/stdlib/Init/Data/Nat/BigRuntime.c 9394 9449 6620f39625778a6a7cca344a10ec1deb44d4097cff89a58a05b17632b75ab82f
 dec.childDec upstream-git src/runtime/object.cpp 340 351 8deb0cb3990daa42e436ca27c38e1f8d783bfc4617c56468962a9641152a5643
 dec.delCore upstream-git src/runtime/object.cpp 433 439 79663f8f89fba3dd286f357a925663399946ccc775719690b6593fce69915da3
 dec.zeroAlloc upstream-git src/runtime/object.cpp 2319 2325 e54a8de8a4046556870dc39f5a444adca9e93e5cb94d92eaa5b69c885de615d9
@@ -398,6 +402,7 @@ stale.lean_inc_ref_n toolchain-lean src/include/lean/lean.h 722 740 c106335a778e
 stale.lean_dec_ref_cold upstream-git src/runtime/object.cpp 469 485 209bf57e99e1cf4d14b835252a00c2d4f20ef78831e33df4b06620d3c48cc0ac
 gstate.lean_mark_mt upstream-git src/runtime/object.cpp 681 745 993c709c66489552cdc86b1d5891648b9aafd14b927139e29c93e07f4119052c
 gstate.lean_mark_mt2 upstream-git src/runtime/object.cpp 685 685 23cf365e06e74c47c068d802528699d17e75242bc6d59c09202987f952d27f16
+gstate.lean_obj_once_cold upstream-git src/runtime/object.cpp 2601 2602 a3d4e29ff41585168c04e35708f37ca2e0e7d3f62873c3c00ad0796f219182cc
 gstate.lean_dec_ref_cold upstream-git src/runtime/object.cpp 469 484 64751cde36bc673f26eaee8787dcdd515ad26e8669877ff7e14e42c37ee89448
 gstate.lean_dynlib_load upstream-git src/library/dynlib.cpp 70 86 71309fbd2e272063b40e3f92e382084b72f4d0ba2ea347ad080827456e88a3d9
 gstate.lean_string_push toolchain-lean src/include/lean/lean.h 1642 1663 87f2b62b5b5304900e1c4367acd31c0a6d3437151814082bcecfc186395808bc

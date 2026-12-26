@@ -3289,7 +3289,7 @@ docs/TRUST.md), a marking in progress recorded in `GState.marks`
 - `start`: a thread starts marking `w`, a single-threaded or stuck
   (`isUnshared`) object it holds a reference to, and parks its
   references (`Marking.parked`, `w`'s among them: `0 < parked w`),
-  after the entry guard, which reads `w`'s count (object.cpp:687): its
+  after the entry guard, which reads `w`'s count (object.cpp:685): its
   count word reads as its count (`CountWordAt`). The thread holds a
   reference to `w` itself: a marking of a borrowed root, reached only
   through another of its references (`lean_mark_mt` of a field of an
@@ -3305,7 +3305,7 @@ docs/TRUST.md), a marking in progress recorded in `GState.marks`
   all of the thread's are parked. The record is the call's own
   (`Marking.byCall`, `OwnStepM.walk`) or another thread's
   (`OtherStep.callMarks`). A scalar or shared argument returns at
-  once (object.cpp:687), no step;
+  once (object.cpp:685), no step;
 - `step`: one iteration, `MarkStep` from the walk's state over the
   current heap: the popped word, when not a tagged scalar, is an object
   off the deletion list whose count word reads as its count
@@ -17377,7 +17377,11 @@ discipline's rules for it:
 - it stores only references it has access to: each reference an object
   it writes gains (more slots to `y` than the object had) is to an
   object that was absent before it or is `Accessible` (a persistent
-  one, reached through the globals, included);
+  one, reached through the globals, included: at an object a thread has
+  marked persistent and not published, right for that thread, which
+  holds it, and for the others an over-approximation of their reach,
+  conservative as their permission; the field reads `OtherAccessible`;
+  PERSIST-REACH, docs/TRUST.md's `GState` row);
 - a single-threaded object it changes is not one the call or its
   caller holds;
 - a slot write (`EnvStepP.write`, relative to the caller's `hf`) writes
