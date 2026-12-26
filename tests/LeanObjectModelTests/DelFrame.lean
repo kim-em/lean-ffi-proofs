@@ -40,8 +40,8 @@ On the merged sequenced runs from entry:
   `LEAN_RC_STICKY_DROP`, and the call's next own edge is the add
   (`OwnDelLoop.landing`): `commit`, the count becoming
   `LEAN_RC_STICKY_DROP + 1`, which a fresh `decRef` would not give
-  (`landing_not_decRef`). The commit writes the child's count word and not
-  the byte after it (`commit_bytes`).
+  (`landing_not_decRef`). The commit writes the child's count word and no
+  byte outside it (`commit_bytes`).
 -/
 
 namespace LeanObjectModelTests.DelFrame
@@ -226,19 +226,39 @@ open LeanObjectModelTests.OwnDelRun LeanObjectModelTests.DelRecord
 sequenced run from entry (`prefixQ₃`): the call tests the child `0xC0` at
 `LEAN_RC_STICKY_DROP + 1`, the record opens, another thread's split
 increment (its test, then its landing) takes the count to
-`LEAN_RC_STICKY_DROP`, and the call's own edge from there (`tlCommit`, by
-`SeqRD.ownFrame`) is, by `OwnDelLoop.landing`, a `commit` at that count
-making it `LEAN_RC_STICKY_DROP + 1`; a fresh `decRef` there would not. -/
+`LEAN_RC_STICKY_DROP`, and the call's own edge from there, split off
+`prefixQ₃` at its last cut (`GRunS.SeqOn.append_iff`), is, by
+`OwnDelLoop.landing`, a `commit` at that count making it
+`LEAN_RC_STICKY_DROP + 1`; a fresh `decRef` there would not. -/
 theorem landing_sticky {rd : ByteReader} (hV : Va.WF A rd) :
     (∃ i' t' b k ow, (m₅ rd).V.heap 0xC0 = some ow ∧ ow.1.rc = Layout.rcStickyDrop ∧
         OwnDelLoop A tid 0 (.commit i' t' b k 0xC0) (σ (m₅ rd)) (σ (m₆ rd)) ∧
         RcUpdate (fun rc => rc + 1) 0xC0 (m₅ rd).V (m₅ rd).rd (m₆ rd).V (m₆ rd).rd) ∧
       decRef Layout.rcStickyDrop ≠ some (Layout.rcStickyDrop + 1) := by
   obtain ⟨act, hl⟩ : ∃ act, OwnDelLoop A tid 0 act (σ (m₅ rd)) (σ (m₆ rd)) := by
-    rcases SeqRD.ownFrame (tlCommit (Ψ := []) (Q₀ := T) (Q := T) (P := T) hV) with
-      ⟨act, h, -⟩ | ⟨-, rest⟩
-    · exact ⟨act, h⟩
-    · cases rest
+    have hq := prefixQ₃ (Ψ := []) (Q₀ := T) (Q := T) (P := T) rd hV
+    have htr : trQ₃ rd = (tr₄ rd ++ [stChk rd, stLand rd]) ++ [stCommit rd] := by simp [trQ₃]
+    rw [htr] at hq
+    obtain ⟨φₘ, -, hs⟩ := GRunS.SeqOn.append_iff.mp hq
+    have hlast : RunStep.last (σ (m₀ rd)) (tr₄ rd ++ [stChk rd, stLand rd]) = σ (m₅ rd) := rfl
+    rw [hlast] at hs
+    unfold stCommit at hs
+    cases hs with
+    | own step _ _ _ rest =>
+      cases rest
+      rcases step with ⟨_, _, -, e, -⟩ | ⟨_, _, _, -, -, hst⟩ | ⟨_, i, act, -, -, -, -, h⟩ |
+          ⟨_, _, -, e, -⟩
+      · cases e
+      · have := (OwnDelStart.frameAt hst).1
+        simp [σ, m₅, m₆] at this
+      · have hi : i = 0 := by
+          obtain ⟨-, -, -, -, -, -, -, -, -, ⟨x, hx⟩, -⟩ := OwnDelLoop.frameAt h
+          refine Classical.byContradiction fun hne => ?_
+          rw [List.set_eq_of_length_le (by simp [σ, m₅]; omega)] at hx
+          simp [σ, m₅, m₆] at hx
+        subst hi
+        exact ⟨act, h⟩
+      · cases e
   have h0 : (σ (m₅ rd)).g.V.heap 0xC0 = some (LeanObjectModelTests.RelySteps.box SD) := rfl
   refine ⟨?_, landing_not_decRef (Int.le_refl _)⟩
   rcases OwnDelLoop.landing hl
@@ -254,10 +274,11 @@ theorem landing_sticky {rd : ByteReader} (hV : Va.WF A rd) :
     exact absurd h1 (by decide)
 
 /-- **The commit writes the child's count word only**: its first byte
-changed, the byte after it kept (`DelStepAt.rd_off`). -/
+changed, every byte outside `[0xC0, 0xC4)` kept (`DelStepAt.rd_off`). -/
 theorem commit_bytes {rd : ByteReader} (hV : Va.WF A rd) :
-    (m₆ rd).rd 0xC0 ≠ (m₅ rd).rd 0xC0 ∧ (m₆ rd).rd 0xC4 = (m₅ rd).rd 0xC4 := by
-  refine ⟨?_, DelStepAt.rd_off (commitS hV) (by simp only [DelAct.WritesAt]; omega)⟩
+    (m₆ rd).rd 0xC0 ≠ (m₅ rd).rd 0xC0 ∧
+      ∀ x, ¬ (0xC0 ≤ x ∧ x < 0xC4) → (m₆ rd).rd x = (m₅ rd).rd x := by
+  refine ⟨?_, fun x hx => DelStepAt.rd_off (commitS hV) (by simp only [DelAct.WritesAt]; omega)⟩
   have h6 : (m₆ rd).rd 0xC0 = (rcBytes SD1)[0]? := by simp [m₆, rd₃, wr, rcBytes]
   have h5 : (m₅ rd).rd 0xC0 = (rcBytes SD)[0]? := by simp [m₅, rd₂, wr, rcBytes]
   rw [h6, h5]

@@ -27,11 +27,15 @@ whatever index its run is at, and follows the run along a `SeqRD` trace:
   `OwnDelStart.frameAt`, `OwnDelFinish.frameAt`): what is kept, the
   deletion list changed only at the run (pushed at the start, set in the
   loop, erased at the exit), the heap at most at one object, the ledger
-  extended by entries about the slot or filtered by the freed source.
+  extended by at most two entries, a `stale` edge from some `b` to some `w`
+  and a skipped drop of that `w`, or filtered by the freed source. The
+  loop frame is coarse: it does not tie `b` and `w` to the label's active
+  object and child, nor relate the run before and after.
 - **The run along the trace** (`SeqRD.delCursor`, `SeqRD.ownFrame`): after
-  another thread's edge the phase's index is the edit's cursor and the run
-  there is the call's run before it; each own edge at phase `del a i` is a
-  loop step or the exit at `i`.
+  another thread's edge the phase's index is the cursor of an edit the edge
+  admits (`EnvE_RDAt`), which need not be the other thread's action's, and
+  the run there is the call's run before it; each own edge at phase
+  `del a i` is a loop step or the exit at `i`.
 - **The landing after a passed test** (`OwnDelLoop.landing`,
   `landing_not_decRef`): with the record open on the slot's child, the
   call's next step is the `fetch_add(1)` of `dec` after its sticky test
@@ -53,8 +57,9 @@ variable {A : AddrProfile}
 read off `DelStepAt`'s byte premises (`DelStepAt.rd_off`). The start's root
 count word unless the root's count in `V` is `1` (`lean_dec_ref_cold`'s
 test `lean_internal_get_rc(o) != 1`, object.cpp:472, skips the
-`fetch_add`, and the start keeps every byte); `plainLive`'s and `commit`'s child count word; `finalST`'s and
-`finalMT`'s six-byte link at the child; `free`'s block of the freed object in
+`fetch_add`, and the start keeps every byte); `plainLive`'s and
+`commit`'s child count word; `finalST`'s and `finalMT`'s six-byte link at
+the child; `free`'s block of the freed object in
 the view `V`; nothing at `skip`, `check`, `pop` and `finish`. -/
 def DelAct.WritesAt : DelAct → AllocView → Nat → Prop
   | .start _ a, V, x => (∃ o, V.heap a = some o ∧ o.1.rc ≠ 1) ∧ a ≤ x ∧ x < a + 4
@@ -115,8 +120,8 @@ tokens kept, the markings unmarked; the deletion list set at `i` only; the
 heap kept or one object's count set, the blocks kept, `D` gaining at most
 one object, and at most two ledger entries added, each a `stale` edge from
 one `b` to one `w` or a skipped drop of that `w`; or the object of a `free`
-label freed (its blocks dropped, out of `D`) and the ledger filtered by it as
-a source; and every byte off the step's region kept. It does not relate the
+label freed (its blocks dropped, one occurrence erased from `D`) and the
+ledger filtered by it as a source; and every byte off the step's region kept. It does not relate the
 run before and after (`OwnDelLoop.frameStep` does, at index `0`), nor tie
 `b` and `w` to the label's active object and child: the per-label effects
 are the accounting's. -/
@@ -251,10 +256,11 @@ trusted): a `SeqRD` trace from a cut at phase `del a i` whose run at `i` is
 `del a i₁` for the cursor `i₁` of an edit the edge admits (`EnvE_RDAt`), the
 run at `i₁` after it is `r`, and the rest of the trace is a `SeqRD` trace
 from there. The edit is the one the sequencing relation carries, which need
-not be the edit of the other thread's action: with equal runs on both sides
-of the call's, two erases leave the same list at different cursors, and the
-trace's phase fixes which one. Splitting a trace at any cut
-(`GRunS.SeqOn.append_iff`) applies it at every edge of another thread's. -/
+not be the edit of the other thread's action: with three consecutive equal
+empty runs, the call's in the middle, erasing the first or the last leaves
+the same list at different cursors, and the trace's phase fixes which one.
+Splitting a trace at any cut (`GRunS.SeqOn.append_iff`) applies it at every
+edge of another thread's. -/
 theorem SeqRD.delCursor {W : List Nat} {φₑ : PhaseRD} {u u₁ : RunState} {post : List RunStep}
     {c p : Nat → Nat} {a i : Nat} {r : DelRun}
     (h : SeqRD A Ψ Q₀ Q P tid hf W (.del a i) u (⟨false, c, p, u₁⟩ :: post) φₑ)
