@@ -4955,12 +4955,13 @@ and its exit are on main.
           from `idle` (a trace that stops before the exit, even right after
           the split start, is all walk, with no remainder); the cut
           invariant holds at every cut, before the exit at the phase `del a`
-          at the spine's cursor and, when the exit is reached, at it at
-          `idle`, and the account (`AccountAt`) at every cut, the exit's
+          at the spine's cursor and, when the exit is reached, at the exit
+          at `idle`, and the account (`AccountAt`) at every cut, the exit's
           included, over the erased spine (`DelEdge.erase` maps every other
           thread's edge to `.env .keep 0`, dropping its edit kind as well as
-          its index and cursor, so the account cannot tell a push from an
-          erase or say which edit another thread made): before the exit the call's run, after it the drained run;
+          its index and cursor, so the erased spine cannot tell a push from
+          an erase or say which edit another thread made): before the exit
+          the call's run, after it the drained run;
           its labels' guards (each as strict as the step's premises on the
           run and its record), each landing (`commit`, `finalMT`) the label
           right after the check by its thread at its source, slot and child,

@@ -225,11 +225,13 @@ the old object is dropped, while an ensure of an already exclusive object
 returns its input address and view; the copying branch is one model edge
 summarizing several runtime actions, so the identity is read at the model
 edge's endpoints, not per runtime action. Which actions it summarizes
-depends on the kind: the nonexclusive object-array copy allocates, increments
-each element and drops the input (`lean_copy_expand_array`, object.cpp:2424-2446
-at v4.38.0-rc1), while `lean_copy_string` and `lean_copy_sarray` allocate,
-copy bytes and drop the input with no element increments (object.cpp:1768-1776,
-2249-2260); the freshness argument above applies to all three;
+depends on the kind: the object-array copy of a nonexclusive input
+allocates, increments each element and drops the input
+(`lean_copy_expand_array`, object.cpp:2424-2456 at v4.38.0-rc1, the
+increments at 2440-2444), while the string and scalar-array copies allocate,
+copy bytes and drop the input with no element increments (`lean_copy_string`,
+object.cpp:1768-1782; `lean_copy_sarray`, 2249-2269); the freshness argument
+above applies to all three;
 and the other changes at a
 present address are in place (counts, `write`, `slot`, `update`,
 `PendStepX`'s stores, `assumed` at an exclusive object). The proof reads the
@@ -1153,8 +1155,9 @@ a statement about the bytes: at `finalMT` the runtime's add writes `0` to
 count is kept. It is a charge for objects present on both sides of the
 step: it is `0` when `x` itself is freed, though its count then leaves the
 heap (`rcAt` reads `0` at an absent address). The count equations using it
-require presence at every cut of the interval, so these charges are not to
-be summed across a lifetime boundary. -/
+(`DelWalk.rc_interval`, `AccountAt.counts`) require presence at every cut
+of the interval, so these charges are not to be summed across a lifetime
+boundary; the ledger's charges (`edgeLDelta`) carry no such premise. -/
 def DelAct.rcDelta : DelAct → Nat → Int
   | .commit _ _ _ _ w, x => if x = w then 1 else 0
   | .plainLive _ _ _ _ w, x => if x = w then -1 else 0
