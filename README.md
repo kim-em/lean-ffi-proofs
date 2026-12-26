@@ -358,8 +358,8 @@ the Lean sources and `lean.h` to equal the installed toolchain's copy of it, eve
 grammar's sites (the script's `GRAMMARS`, by site prefix: `dec.`, `plat.`, `gcd.`, `del.`, `rc.` and each `ROWS` row's) in the one
 file its name stands for (a bare name the script's `CANON`, a path suffix such
 as `Big/Div.lean` or `ByteArray/Basic.c` the one canonical path ending in it, `PATHS`), every
-`.lean`, `.c`, `.cpp`, `.h`, `.in`, `.txt` or `.cmake` followed by a colon and a digit after any
-spaces, or within three other characters by a digit (as in `Div.c: 3` or `object.cpp (478-483)`), by `L` and a digit (a permalink's `#L478`) or by `line`
+`.lean`, `.c`, `.cpp`, `.h`, `.in`, `.txt`, `.cmake` or `.mk` followed by a colon and a digit, with
+spaces, emphasis or backticks either side of the colon, or within three other characters by a digit (as in `Div.c: 3` or `object.cpp (478-483)`), by `L` and a digit (a permalink's `#L478`) or by `line`
 and a digit to lie inside a citation it parses, a citation's range to end with no
 other range syntax after it, every pinned range to be
 cited by its grammar with exactly its endpoints, and a review line naming the

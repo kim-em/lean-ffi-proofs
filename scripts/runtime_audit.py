@@ -51,8 +51,9 @@ closed:
   copy (`lean --print-prefix`): its Lean sources and `lean.h`;
 - the grammars' prefixes are distinct, and each site belongs to one
   grammar (its prefix: `dec.`, `plat.`, `gcd.`, `del.`, `rc.`, or a
-  `ROWS` row's); every `.lean`, `.c`, `.cpp`, `.h`, `.in`, `.txt` or `.cmake`
-  (`EXT`) followed by a colon, any spaces and a digit, or within three
+  `ROWS` row's); every `.lean`, `.c`, `.cpp`, `.h`, `.in`, `.txt`, `.cmake`
+  or `.mk` (`EXT`) followed by a colon and a digit, with spaces, emphasis
+  or backticks either side of the colon, or within three
   other characters by a digit, `L` and a digit or `line` and a digit
   (`LOOSE`) in a grammar is in a citation the audit reads, its file the whole name before the `:`, its range ending
   with no other range syntax after it; every citation is a forward range and
@@ -1055,13 +1056,13 @@ SITES = {
 # `line`/`lines` and a digit (`object.cpp (478-483)`,
 # `` `object.cpp`, line 478 ``) (`LOOSE`), else the audit fails; a range runs
 # to its last digit and is followed, after any closing backtick, by no other
-# range syntax (`-`, an en or em dash, `..` or `:` and a digit, spaced or
-# not, or a comma and a digit, past spaces, emphasis or a backtick), so
+# range syntax (`-`, an en or em dash, `..`, `:` or a comma and a digit,
+# past spaces, emphasis or backticks on either side), so
 # `Div.c:1-2-3`, `Div.c:1..3` or `` `Div.c:1`, `2` `` is no citation;
 # `Div.c: 3` and `` `Div.c`:3 `` are no citation either, and fail as unread.
 NAMECH = r'[^\s`\'"()\[\]{}<>,;:*]'
 CITE = re.compile(r'(?<!' + NAMECH + r')(' + NAMECH + r'+?\.' + EXT + r'):(\d+)(?:-(\d+))?'
-                  r'(?!`?(?:[-\d\u2013\u2014]|\.\.|:\d|[ \t]*,[\s*_`]*\d|[ \t]*(?:[-\u2013\u2014]|\.\.|:)[ \t]*\d))')
+                  r'(?!`?(?:[-\d\u2013\u2014]|\.\.|:\d|[ \t]*,[\s*_`]*\d|[ \t*_`]*(?:[-\u2013\u2014]|\.\.|:)[\s*_`]*\d))')
 LOOSE = re.compile(r'\.' + EXT + r'(?![A-Za-z0-9])(?:\?[^\s#`]*)?(?:[ \t*_`]*:[\s*_`]*|`?[^\w\n]{0,3})(?:L|lines?\s*)?\d')
 
 
@@ -1578,6 +1579,12 @@ def self_test(root):
          'has a citation the audit cannot read at offset'),
         ('a range in emphasis after a citation and a comma', pins0,
          in_row(brow, '| lean.h:375-377 |', '| lean.h:375-377, **999-1000** |'), 'has a citation the audit cannot read at offset'),
+        ('an emphasized range tail after a dash', pins0,
+         in_row(brow, '| lean.h:375-377 |', '| lean.h:375-377 \u2013 **999** |'), 'has a citation the audit cannot read at offset'),
+        ('a range tail after a closing backtick and a dash', pins0,
+         in_row(brow, '| lean.h:375-377 |', '| `lean.h:375-377` \u2013 `999` |'), 'has a citation the audit cannot read at offset'),
+        ('a range tail after emphasis', pins0,
+         in_row(brow, '| lean.h:375-377 |', '| **lean.h:375-377**\u2013999 |'), 'has a citation the audit cannot read at offset'),
         ('a destructor and a parenthesized range', pins0,
          in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, `~object_compactor()` (340\u2013348) |'), 'line number and no file'),
         ('a signature and a parenthesized range', pins0,
