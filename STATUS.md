@@ -5047,13 +5047,17 @@ and its exit are on main.
             `OwnDelLoop.ledgerInv`'s step factored out as
             `DelLedgerInv.step`, with the label's effect as its transition
             premise given the run and ledger invariants before it, the
-            statement of `OwnDelLoop.ledgerInv` unchanged; a hand-off that is
-            not quiet, and frees an object the landing keeps.
-          - open: the bytes; the rich positive fixture, with another
-            thread's edge while a support object holds its entry lifetime;
+            statement of `OwnDelLoop.ledgerInv` unchanged; tests: another
+            thread's edge while a support object holds its entry lifetime,
+            writing outside the support; an own-only deletion with a
+            skipped child, the ledger's rows about the support changed by
+            its `skippedDrop` row; a hand-off that is not quiet, and frees an
+            object the landing keeps.
+          - open: the bytes; the rich interleaved positive fixture, a
+            support object surviving to the exit across another thread's
+            edge, its heap entry, blocks and ledger rows checked there;
             another thread's edge changing a lifetime reborn at a reused
-            address; an own-only deletion with a skipped child, its
-            `skippedDrop` rows; the hand-off with the call committing first
+            address; the hand-off with the call committing first
             (`DelAccountHandoff1`), where `0x100` survives the landing but
             is freed by the other thread in the window, so the exit's entry
             at `0x100` is not the landing's.
