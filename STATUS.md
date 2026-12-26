@@ -4917,7 +4917,7 @@ and its exit are on main.
         defeat every serial placement of the atomic landing. Identity is by
         allocation lifetime, with no premise that an address is not reused.
         Three parts:
-        - DEL-CMP-FRAME (in progress; owner: DEL-INTERLEAVED): the call's
+        - DEL-CMP-FRAME (done; owner: DEL-INTERLEAVED): the call's
           own edges at the moving cursor (`LeanObjectModel/DelFrame.lean`).
           `OwnDelLoop.frameAt`, `OwnDelStart.frameAt`,
           `OwnDelFinish.frameAt`: what each own edge keeps and changes at
@@ -4944,16 +4944,45 @@ and its exit are on main.
           boundary told apart by the cursor, the add at
           `LEAN_RC_STICKY_DROP` after another thread's split increment, and
           the commit's byte region.
-        - DEL-CMP-ACCOUNT (open; owner: DEL-INTERLEAVED): exact accounting
+        - DEL-CMP-ACCOUNT (done; owner: DEL-INTERLEAVED): exact accounting
           over the window, by source snapshot, slot event and allocation
-          lifetime: what each of the call's landings drops, the hand-off in
-          both orders, and an address freed and reused within the window.
-          Its tests are to include the cursor at three consecutive equal
-          empty runs, the call's in the middle, on a fixture reached from an
-          entry: another thread's erase of the first or the last run leaves
-          the same post-state, so one trace admits two `SeqRD` runs whose
-          `EnvE_RDAt` edits, and so `SeqRD.delCursor`'s cursors, differ
-          (`del a 0` and `del a 1`).
+          lifetime (`LeanObjectModel/DelAccount.lean`, none of it trusted).
+          `SeqRD.window_acct`: from an open release whose first edge is the
+          call's split start, over SeqRD.phase's own premises, the trace
+          splits into a walk of the call's deletion (`DelWalk`: its loop
+          labels, exit and the other threads' edits with their cursors, its
+          spine) and a remainder from `idle`; the cut invariant holds at
+          every cut, and the account (`AccountAt`) at every cut before the
+          exit, over the spine with cursor indices erased: the call's run,
+          its labels' guards, frees in activation order and claims a
+          permutation of the queued and activated, the run's nodes present
+          and on the deletion set, the active and queued slots' children
+          pinned (present, off the deletion set), each node's body kept,
+          lifetimes along a pinned slot kept, no lifetime freed twice, each
+          free at a source whose `stale` entries are its references, and
+          each count and ledger entry's change the sum of its edges'
+          charges (a label's own delta, another thread's actual change). At
+          the exit the frees are the root followed by the activations.
+          Labels are fixed by the pre-state and the run (`label_unique`),
+          and a step's effect is the label's (`DelStepAt.effect`);
+          `DelWalk.account_erase`: two walks over one trace have equal
+          erased accounts. Identity is by allocation lifetime (`liveAt`,
+          heap presence alone), with no premise that an address is not
+          reused; `EnvStepX.no_replace` gives, for another thread's step,
+          an object kept allocator-backed or its change private to one
+          thread. Tests (`tests/LeanObjectModelTests/DelAccount.lean`), on
+          runs reached from an entry: the cursor at three consecutive equal
+          empty runs, the call's in the middle, where another thread's
+          erase of the first or the last run gives one trace two spines
+          (`del a 0` and `del a 1`) with equal erased accounts; an address
+          freed by the call and reused by another thread's allocation and
+          adoption within the window, where the address-based statement
+          fails and the lifetime one holds; a retirement as a death; the
+          hand-off in both orders through `SeqRD.window_acct` (another
+          thread drops first: the call claims, activates and frees the
+          child; the call commits first: the commit is charged and the
+          child, freed by the other thread's own run, is not in the call's
+          frees); counts at the sticky count; the per-label effects.
         - DEL-CMP-QUIET (open; owner: DEL-INTERLEAVED): the quiet corollary
           on the support the call's frees reach, by projections, with
           `OwnDelRunOnly.eq_final` re-derived at an env-free window and its

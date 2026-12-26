@@ -201,8 +201,9 @@ This is the checked support of `liveAt`'s identity, under which a `some →
 some` heap entry carries its lifetime. A state pair cannot tell an
 in-place change from a free and a reallocation at the same address within
 one step, so the identity itself is a definition. Its fidelity rests on the
-model's steps being the runtime's atomic steps, no one of which frees and
-reallocates at one address, as each arm's premises encode: an adopted
+model's steps being the runtime's atomic steps (the trusted step
+definitions' rows, docs/TRUST.md), and on no arm of the model freeing and
+reallocating at one address, as each arm's premises encode: an adopted
 object's address is absent before (`AllocView.publish`, `AllocStep.adopt`'s
 heap premise); a copy's or an ensure's result lies on fresh storage apart
 from the input view (`AllocView.FreshBlock.heap_none`, Runtime.lean), so

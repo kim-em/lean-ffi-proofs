@@ -729,6 +729,41 @@ LedgerClean
   RunBytes
   # DEL-INTERLEAVED-CMP's own-edge frame, DelFrame.lean
   DelAct.WritesAt
+  # DEL-INTERLEAVED-CMP's account of one window, DelAccount.lean
+  DelAct.eraseIdx
+  LeanHeap.rcOf
+  DelAct.runAfter
+  DelAct.viewAfter
+  DelAct.dAfter
+  DelAct.lAfter
+  DelEdge
+  DelWalk
+  cutAt
+  Lifetime
+  liveAt
+  lifetimeAt
+  DelEdge.runStep
+  DelEdge.cursorStep
+  DelEdge.isFinish
+  DelEdge.erase
+  runOf
+  cursorOf
+  DelAct.Guard
+  Guarded
+  DelEdge.label?
+  spineActs
+  runAfterActs
+  DelAct.activates?
+  DelAct.freeOf?
+  DelAct.claims?
+  DelAct.rcDelta
+  rcAt
+  edgeDelta
+  DelAct.ledgerAdds
+  lcAt
+  DelAct.lDelta
+  edgeLDelta
+  AccountAt
   # OPSPLIT 3, OP3-6a's proof devices and headroomAt's ledger premise, EpisodeReplay.lean
   EpisodeReplay.SpendInv
   EpisodeReplay.EntrySpend
