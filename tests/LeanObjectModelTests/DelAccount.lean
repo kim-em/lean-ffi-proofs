@@ -43,7 +43,9 @@ import LeanObjectModelTests.DelPhase
   an `OtherStepT` step the walk admits (`walkK`); `Z`'s lifetime
   `⟨0x80, 0⟩` ends there, `liveAt` `none` after it.
 - **The hand-off, order 2** (`DelAccountHandoff`: `acctM`, `handoff2`):
-  `DelPhase`'s interleaved run from the call's open release of `R`, on
+  `DelPhase`'s interleaved run from the call's open release of `R`
+  (`DelPhase.cut₀`'s cut, reached from an idle entry by the call's test of
+  `R`: `checkR`, `seqCheckR`, `cutEH`), on
   through the pop, the popped child's free and the exit, a `SeqRD` run to
   `idle` (`seqStart`, `seqRest`) with each own step's layout obligations
   (`ob_trM`); `SeqRD.window_acct` on it, its spine pinned to the concrete
@@ -1057,6 +1059,116 @@ theorem walkM {rd : ByteReader} (hV : Va.WF A rd) :
 
 end Walk
 
+/-! ## The open release, reached from entry -/
+
+/-- At entry: no release in flight, the call holding the root `R`. -/
+def mE (rd : ByteReader) : GState :=
+  ⟨Va, rd, heldOf ((0x400, 1) :: hA), [], [], [], [], [], [], []⟩
+
+/-- The call's one reference at entry, to `R`. -/
+def mineE : Nat → Nat := heldOf [(0x400, 1)]
+
+/-- The entry state. -/
+def σE (rd : ByteReader) : RunState := ⟨mE rd, mineE, fun _ => False, fun _ => False, none⟩
+
+theorem mineE_eq (q : Nat) : mineE q = single 0x400 q := by
+  by_cases h : q = 0x400
+  · subst h; decide
+  · have hb : (q == 0x400) = false := beq_false_of_ne h
+    simp [mineE, heldOf, List.lookup, hb, single, h]
+
+theorem mineE_le (q : Nat) : mineE q ≤ heldOf ((0x400, 1) :: hA) q := by
+  by_cases h : q = 0x400
+  · subst h; decide
+  · rw [mineE_eq]; simp [single, h]
+
+/-- **The discipline at entry**: no release in flight, the call holding
+`R`, the other threads the children. -/
+theorem discEH (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (σE rd) where
+  noCallLoan _ h := by simp [σE, mE] at h
+  inv := ⟨globalCount_of_check (l := lM (-1) SD1 (-2)) (hl := (0x400, 1) :: hA) (L := []) (D := [])
+    (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => mineE_le q
+  committed q := by
+    rw [GState.markHeld_nil rfl]
+    show mineE q + 0 + 0 + 0 + 0 ≤ heldOf ((0x400, 1) :: hA) q
+    have := mineE_le q
+    omega
+  pendWF := ⟨fun a => by simp [σE, mE, GState.pendAcq], fun op h => by simp [σE, mE] at h,
+    List.nodup_nil, fun _ h => (nomatch h), fun _ h => nomatch h⟩
+  pendPublic := GState.pendPublic_of_marks
+  winNotQ _ _ _ _ h := by simp [σE, mE] at h
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList (lM (-1) SD1 (-2))
+  threadLocal := (RunState.threadLocal_of_ofList (s := σE fun _ => none) (hf := fun _ => 0)
+    (lM (-1) SD1 (-2))).of_eq
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [σE, mE])
+  pendingEdge := .of_noWriters rfl fun _ _ => by simp [σE, mE]
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => h.elim, fun _ h => by rcases h with h | h <;> cases h⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-- **The cut invariant at entry** (`PhaseCut.of_idle`), no array exempt. -/
+theorem cutEH₀ {rd : ByteReader} (hV : Va.WF A rd) :
+    PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) [] [] (.base .idle) (σE rd) :=
+  PhaseCut.of_idle ((DisciplineS.iff_nil rfl).mpr (discEH rd))
+    (RunState.LaidE.nil_iff.mpr (RunState.Laid.of_laid hV.laid)) (fun _ h => nomatch h)
+    ⟨List.nodup_nil, by simp [σE, mE], by simp [σE, mE], by simp [σE, mE, Va, VM]⟩
+
+/-- **The call's test of `R` at `-1`** (`OwnRel.check`): the release opens,
+at `DelPhase`'s opening cut. -/
+theorem checkR {rd : ByteReader} (hV : Va.WF A rd) :
+    OwnRel A tid (fun _ => 0) [] (.check 0x400 (-1)) (fun _ => 0) (fun _ => 0) (σE rd) (σ (m₀ rd)) :=
+  .check (o := R (-1)) (by decide) (by simp [GState.releasers, σE, mE]) List.not_mem_nil rfl rfl
+    (hV.countWordAt rfl) (by decide) (by decide) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    (show 1 ≤ mineE 0x400 by decide) (funext fun q => by show 0 = mineE q - single 0x400 q; rw [mineE_eq]; omega)
+    (.root (.inl (by simp [σE, mineE, heldOf]))) (GState.callIdle_nil rfl)
+    (fun _ h => by simp [GState.writers, σE, mE] at h) rfl rfl rfl rfl
+
+/-- The test's step. -/
+def stCheckR (rd : ByteReader) : RunStep := ⟨true, fun _ => 0, fun _ => 0, σ (m₀ rd)⟩
+
+/-- **From entry to the open release** (`SeqRD`, one step). -/
+theorem seqCheckR {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {rd : ByteReader} (hV : Va.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.base .idle) (σE rd) [stCheckR rd]
+      (.base (.rel 0x400 (-1) false)) :=
+  .own (.inl ⟨.idle, .rel 0x400 (-1) false, rfl, rfl, .inr (.inl ⟨0x400, -1, false, rfl, rfl, checkR hV⟩)⟩)
+    (fun _ h => by simp [σE, mE] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σE, mE] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σE, mE] at hw) (.done _ _ _)
+
+/-- **The cut invariant at the open release, from entry** (`SeqRD.phase`):
+`DelPhase.cut₀`'s cut, reached by the call's test from an idle entry. -/
+theorem cutEH {rd : ByteReader} (hV : Va.WF A rd) :
+    PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) [] []
+      (.base (.rel 0x400 (-1) false)) (σ (m₀ rd)) := by
+  have := SeqRD.phase (Ψ := []) (Q₀ := fun _ => False) (seqCheckR hV) (fun _ h => h)
+    (fun _ h => h.elim) (fun _ => [])
+    (fun pre post c p s₁ _ _ e _ => by
+      rcases pre with _ | ⟨st, pre⟩
+      · simp only [stCheckR, List.nil_append, List.cons.injEq, RunStep.mk.injEq] at e
+        obtain ⟨⟨-, -, -, rfl⟩, -⟩ := e
+        refine ⟨(fun _ h => nomatch h), fun b o h h₁ => ?_,
+          fun w h => by simp [RunStep.last, σE, mE] at h, (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+        change Va.heap b = none at h
+        change Va.heap b = some o at h₁
+        rw [h] at h₁; cases h₁
+      · simp [stCheckR] at e)
+    (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) (cutEH₀ hV)
+  exact this
+
 /-- **The window's account on this trace** (`SeqRD.window_acct`, its
 spine pinned to `spM` by `DelWalk.erase_eq`): the frees are the root
 followed by the activations, the claims a permutation of the activations,
@@ -1071,7 +1183,7 @@ theorem acctM {rd : ByteReader} (hV : Va.WF A rd) :
     SeqRD.window_acct (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False)
       (seqStart hV) (seqRest hV) (fun _ h => h) (fun _ h => h.elim) (fun _ => [])
       (fun pre post c' p' u₁ _ _ e _ => ob_trM rd pre post c' p' u₁ e)
-      (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) (cut₀ hV)
+      (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) (cutEH hV)
   have wM := walkM (Ψ := []) (Q := fun _ => False) (P := fun _ => False) hV
   have h₂ : tr₂ = [] := by
     rcases hend with ⟨-, h₂⟩ | ⟨hd, -⟩
@@ -1192,7 +1304,7 @@ namespace LeanObjectModelTests.DelAccountHandoff1
 open LeanObjectModel LeanObjectModelTests.GlobalInv
 open LeanObjectModelTests.RelySteps (box)
 open LeanObjectModelTests.OwnDelRun LeanObjectModelTests.DelRecord LeanObjectModelTests.DelPhase
-open LeanObjectModelTests.DelAccountHandoff (stStart seqStart)
+open LeanObjectModelTests.DelAccountHandoff (stStart seqStart cutEH)
 
 private abbrev A : AddrProfile := .aarch64_va48
 
@@ -1574,7 +1686,7 @@ theorem acctM₁ {rd : ByteReader} (hV : Va.WF A rd) :
     SeqRD.window_acct (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False)
       (seqStart hV) (seqRest₁ hV) (fun _ h => h) (fun _ h => h.elim) (fun _ => [])
       (fun pre post c' p' u₁ _ _ e _ => ob_trM₁ rd pre post c' p' u₁ e)
-      (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) (cut₀ hV)
+      (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) (cutEH hV)
   have wM := walkM₁ (Ψ := []) (Q := fun _ => False) (P := fun _ => False) hV
   have h₂ : tr₂ = [] := by
     rcases hend with ⟨-, h₂⟩ | ⟨hd, -⟩

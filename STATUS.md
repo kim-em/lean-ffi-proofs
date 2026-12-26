@@ -4992,10 +4992,10 @@ and its exit are on main.
           surviving object kept allocator-backed, or each heap change at an
           absent address or an object exclusive to one thread (no allocation
           history, no byte frame). Tests
-          (`tests/LeanObjectModelTests/DelAccount.lean`), the three-run and
-          reuse windows from an open release reached from an entry, the
-          hand-off windows from a constructed cut at an open release with
-          the cut invariant: the cursor at three consecutive equal
+          (`tests/LeanObjectModelTests/DelAccount.lean`), every window from
+          an open release reached from an idle entry by the call's test (the
+          hand-off windows' through `DelPhase`'s opening cut, `cutEH`): the
+          cursor at three consecutive equal
           empty runs, the call's in the middle, where another thread's
           erase of the first or the last run gives one trace two spines
           (`del a 0` and `del a 1`), through `SeqRD.window_acct` from the
