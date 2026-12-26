@@ -10,7 +10,7 @@ public import LeanObjectModel.RC
 # The actor witness: a checked add's stale landings per episode (OPSPLIT 3, OP3-6a)
 
 A per-location C11 witness of the checked increments on `m_rc`
-(`lean_inc_ref_n`'s thread-shared arm, lean.h:721-739, and the runtime's
+(`lean_inc_ref_n`'s thread-shared arm, lean.h:733-739, and the runtime's
 checked adds through it), and its theorem: an actor (a thread
 incarnation) lands at most one checked add in each frozen episode of a
 count (`atMostOneLandingPerEpisode`).
@@ -37,8 +37,8 @@ write of a run. Two laws:
   (read-write coherence), its result the wrapped subtraction of its
   amount.
 - **`oneOpenCheck`**: no actor has two passed checked adds open at once
-  (lean.h:721-739: the test and the RMW of one `lean_inc_ref_n` run with
-  no other code of that thread between; RC.lean:80; docs/TRUST.md's
+  (lean.h:722-740: the test and the RMW of one `lean_inc_ref_n` run with
+  no other code of that thread between; `incRefN`, RC.lean; docs/TRUST.md's
   headroom row, one checked add in flight per thread).
 
 An **episode** of a lifetime is a maximal run of frozen modifications
@@ -139,7 +139,7 @@ open Classical in
 /-- **One open checked add per actor** (trusted, docs/TRUST.md; OP3-6a):
 at each program position of each actor, at most one of its passed
 checked adds has its test at or before it and its landing, if any, at
-or after it (lean.h:721-739; RC.lean:80). -/
+or after it (lean.h:722-740; `incRefN`, RC.lean). -/
 noncomputable def oneOpenCheck (h : C11Witness) : Prop :=
   ∀ a p, (h.checks.filter fun c => decide
     (c.actor = a ∧ c.check ≤ p ∧

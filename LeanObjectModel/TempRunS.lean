@@ -132,7 +132,7 @@ docs/TRUST.md; OPSPLIT 3): a retain, which wrote a tracked count
 (`inc false`), skipped at a frozen one (`inc true`, one `skippedInc`), or
 left an untracked count as it is (`noop`: a persistent count, 0, or an
 overflow-stuck one, `LEAN_RC_STUCK_ST` and below, which `lean_inc_ref_n`
-does not write, lean.h:722-739, and the global invariant does not read,
+does not write, lean.h:722-740, and the global invariant does not read,
 `rawCount`), or a drop at the count it found (`dec rc`, current-count
 release test). The retain's event is its effect, not the value its
 relaxed test read (that is OP3-5's witness). -/

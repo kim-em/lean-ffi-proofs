@@ -5364,14 +5364,15 @@ and its exit are on main.
   `lean.h` by each C compiler present, and 8-byte pointers asserted.
 - `scripts/rc-codegen-check.sh`: the codegen check behind the `m_rc`
   premise (`docs/TRUST.md`), with its self-test.
-- `scripts/runtime_audit.py`: the runtime citations of its five
-  grammars, the decimal and gcd grammars (`DecGrammar.lean`,
-  `GcdGrammar.lean`), the deletion steps (`OwnDel.lean`) and the
-  target-platform and `m_rc` premise rows of `docs/TRUST.md`, checked
-  against the pinned Lean commit (`LOM_LEAN4_SRC`), with its self-test.
-  Other rows of `docs/TRUST.md` cite runtime lines at the same commit
-  but are not yet digest-checked; extending the audit to every such
-  row is planned.
+- `scripts/runtime_audit.py`: the runtime citations of the decimal and
+  gcd grammars (`DecGrammar.lean`, `GcdGrammar.lean`), the deletion
+  steps (`OwnDel.lean`) and every row of `docs/TRUST.md` that cites the
+  runtime by line (the target-platform and `m_rc` premise rows and the
+  48 rows of its `ROWS`), checked against the pinned Lean commit
+  (`LOM_LEAN4_SRC`), with its self-test. A line of `docs/TRUST.md`
+  citing a source by line that is no row the audit reads fails.
+  Citations of mimalloc's sources, in the allocation row only, are
+  listed and counted, not hashed (no mimalloc checkout is pinned).
 
 ## Open items
 

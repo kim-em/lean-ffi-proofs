@@ -24,7 +24,8 @@
 #   plain m_rc accesses against relaxed atomics, per compiler and target,
 #   and its self-test;
 # - the source audit and its self-test;
-# - the runtime source audit of the decimal grammar's citations against the
+# - the runtime source audit of the trusted sources' citations (the
+#   grammars and the rows of docs/TRUST.md citing the runtime) against the
 #   pinned Lean commit (`LOM_LEAN4_SRC`, README.md), and its self-test;
 #   `LOM_AUDIT_OPTOUT=1` skips it and says so on the last line.
 set -euo pipefail
@@ -221,5 +222,5 @@ else
   python3 -I scripts/runtime_audit.py .
 fi
 if [ "${LOM_AUDIT_OPTOUT:-}" = 1 ]; then
-  echo "check.sh: OK with the runtime audit OPTED OUT: not merge evidence for a change to scripts/runtime_audit.pins, LeanObjectModel/DecGrammar.lean, LeanObjectModel/GcdGrammar.lean, LeanObjectModel/OwnDel.lean or docs/TRUST.md's target-platform or \`m_rc\` premise row"
+  echo "check.sh: OK with the runtime audit OPTED OUT: not merge evidence for a change to scripts/runtime_audit.pins, LeanObjectModel/DecGrammar.lean, LeanObjectModel/GcdGrammar.lean, LeanObjectModel/OwnDel.lean or a row of docs/TRUST.md citing the runtime"
 fi

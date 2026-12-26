@@ -401,7 +401,7 @@ def DecAdopts (A : AddrProfile) (c p : Nat → Nat) (s s' : RunState) (q : Nat) 
 on the tracked `a` at the live index `W`, between the release phases `φ`,
 `φ'`, the cursor's bindings before (`cur`) and after (`cur'`); the
 consumed `rest` is `DecAction`'s.
-- `incImm`: `lean_inc_ref` of `a` (`lean.h:722-743`) at a positive count, a whole
+- `incImm`: `lean_inc_ref` of `a` (`lean.h:722-744`, `lean_inc_ref_n` through `lean_inc_ref`) at a positive count, a whole
   increment; `incSkip`: the same primitive at a count it leaves (0, a
   persistent object; or at or below `LEAN_RC_STICKY`, where the increment
   is skipped, a skipped increment logged where the count still has a raw

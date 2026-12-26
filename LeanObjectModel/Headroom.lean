@@ -72,7 +72,7 @@ hold the deletion worklist's links, not counts):
 
 What the runtime's margin gives, and what this premise adds. An
 increment adds only after a check that found the count above
-`LEAN_RC_STICKY`, by at most `LEAN_RC_INC_MAX` per check (lean.h:722-739;
+`LEAN_RC_STICKY`, by at most `LEAN_RC_INC_MAX` per check (lean.h:722-740;
 the huge path checks each chunk), and a thread has at most one atomic
 add in flight. So the count less its *checked* increments in flight
 never falls below `LEAN_RC_STICKY` less one chunk per thread, and with
@@ -155,7 +155,7 @@ theorem frozen_shared_count_stays_shared {rc : Int} {k : Nat} (hk : k ≤ 4094)
   omega
 
 /-- The maximal increments in flight on one count that `lean.h`'s margin
-allows (lean.h:708-713). -/
+allows (lean.h:709-714). -/
 def headroomIncs : Nat := 4094
 
 /-- The ledger records a reference to `a` its count does not include,

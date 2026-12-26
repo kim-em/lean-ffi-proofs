@@ -2807,7 +2807,7 @@ the add of an increment whose test read the count above `LEAN_RC_STICKY`:
 that test opened a `staleCheck t c` record (`PendStep.staleCheck`), in
 flight until the add, and the pass consumes it. A sound over-approximation: `lean_inc_ref_n(o, n)` for
 `n ≤ LEAN_RC_INC_MAX` makes one sticky decision for its whole batch
-(lean.h:722-739: all `n` subtracted at once, or nothing written), while
+(lean.h:722-740: all `n` subtracted at once, or nothing written), while
 `IncAdjusts` adjusts one reference at a time, so it also admits a batch
 partly passed and partly skipped, a run the runtime does not make,
 admitted as a rely only widens what other threads may do; the batch's own
@@ -3988,7 +3988,7 @@ producing `p`: an acquisition's check and its atomic add, apart, and an
 edge writer's steps. Each step names one record and changes it alone.
 
 An acquisition, `lean_inc_ref_n(o, n)`'s multi-threaded path for
-`n ≤ LEAN_RC_INC_MAX` (lean.h:722-739; also each chunk of
+`n ≤ LEAN_RC_INC_MAX` (lean.h:722-740; also each chunk of
 `lean_inc_ref_huge_n`'s loop, object.cpp:459-464, which checks the count
 again before each chunk):
 - `begin`: the check `lean_is_unstuck_mt(o)` reads the count of `a`, off
