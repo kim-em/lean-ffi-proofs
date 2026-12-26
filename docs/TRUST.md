@@ -781,6 +781,10 @@ LedgerClean
   projHeap
   projCut
   QuietCountResult
+  # DEL-CMP-QUIET's bytes against the landing's, DelQuietBytes.lean
+  freedStore
+  QuietBytes
+  QuietBytesInv
   # OPSPLIT 3, OP3-6a's proof devices and headroomAt's ledger premise, EpisodeReplay.lean
   EpisodeReplay.SpendInv
   EpisodeReplay.EntrySpend

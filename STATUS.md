@@ -5026,7 +5026,7 @@ and its exit are on main.
           not in the call's frees); counts at the sticky count, in signed,
           byte and raw form, with the range and the test's observed count;
           the per-label effects.
-        - DEL-CMP-QUIET (in progress; owner: DEL-INTERLEAVED): the quiet corollary
+        - DEL-CMP-QUIET (done; owner: DEL-INTERLEAVED): the quiet corollary
           on the support the atomic landing's frees reach, by projections, with
           `OwnDelRunOnly.eq_final` re-derived at an env-free window and its
           statement unchanged; the bytes from an independent `.ok` outcome
@@ -5053,14 +5053,36 @@ and its exit are on main.
             skipped child, the ledger's rows about the support changed by
             its `skippedDrop` row; a hand-off that is not quiet, and frees an
             object the landing keeps.
-          - open: the bytes; the rich interleaved positive fixture, a
-            support object surviving to the exit across another thread's
-            edge, its heap entry, blocks and ledger rows checked there;
-            another thread's edge changing a lifetime reborn at a reused
-            address; the hand-off with the call committing first
-            (`DelAccountHandoff1`), where `0x100` survives the landing but
-            is freed by the other thread in the window, so the exit's entry
-            at `0x100` is not the landing's.
+          - done: the bytes (`LeanObjectModel/DelQuietBytes.lean`). Given
+            that the other threads' edges keep each byte of a client set `R`
+            (`QuietBytes`) and `QuietCount`, the exit's bytes on `R` off the
+            landing's freed storage (each freed object's entry extent and
+            entry blocks, `freedStore`) are every `.ok` outcome's, through
+            its `DeletionBytes` (`DelWalk.quiet_bytes`), and each survivor of the
+            support whose four count-word bytes are in `R` has the landing's
+            count in its count word (`DelWalk.quiet_countWord`); on a sequenced window
+            `SeqRD.window_quiet_bytes`, at an env-free window
+            `OwnDelRunOnly.bytes_final`. `QuietCount` is needed: on the
+            hand-off where the other thread drops first, its edges keep the
+            byte `0x104`, the call's claim writes its null link there, and
+            the landing keeps the entry's byte. Tests
+            (`tests/LeanObjectModelTests/DelQuietBytes.lean`): a quiet
+            interleaved run with another thread's store outside `R` while
+            an object of the support holds its entry lifetime, through `DelWalk.quiet_bytes`, the ledger
+            and the sequenced window; for `QuietCount`, a lifetime reborn at
+            a reused address whose deletion-set membership another thread's
+            edge changes, which `QuietCount` asks nothing of; on the
+            original reuse window, `QuietBytes` failing for the set of all
+            bytes (the header's initialization in the freed block) and holding off the freed
+            storage, where the exit's bytes are the outcome's;
+            the hand-off with the call committing first
+            (`DelAccountHandoff1`), not quiet; a run from an idle entry with
+            another thread's sticky increment (a `.skippedInc` row) while the
+            call's record is open, a `finalMT` claim, and a free changing a
+            byte of the claimed child's block past its extent, with a second
+            walk whose free leaves that byte, so that against every `.ok`
+            outcome one of the two exits differs there: excluding only the
+            freed extents would not do.
     - DEL-TASK-DEACTIVATE (Interference): a deletion reaching a task, which
       `lean_del_core_other` deactivates (`deactivate_task`,
       object.cpp:417-419, which can drop a completed task's value and
