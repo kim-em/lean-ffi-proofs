@@ -778,4 +778,36 @@ theorem sticky_counts {rd : ByteReader} (hV : Va.WF A rd) :
   · simp only [List.range', List.map_cons, List.map_nil, edgeDelta]
     rfl
 
+/-- **Per-label effects** (`OwnDelLoop.effect` at `OwnDelRun.runMT`'s loop
+steps): each next state's ledger, view and deletion set are the label's
+`lAfter`, `viewAfter` and `dAfter` of the state before, here: the skip at
+the persistent child adds its `stale` entry alone, the skip at the frozen
+child a `skippedDrop` before it; the commit moves `0xC0`'s count by `+1`;
+the exhausting add puts `0x100` on the deletion set; the root's free
+removes it from the heap, the deletion set and the ledger's sources; the
+pop and the test leave all three. -/
+theorem label_effects {rd : ByteReader} (hV : Va.WF A rd) :
+    (m₂ rd).L = (m₁ rd).L ++ [.stale 0x400 0x40] ∧
+      (m₃ rd).L = (m₂ rd).L ++ [.skippedDrop 0x80, .stale 0x400 0x80] ∧
+      (m₄ rd).L = (m₃ rd).L ∧ (m₄ rd).V = (m₃ rd).V ∧
+      (m₆ rd).V.heap.rcOf 0xC0 = (m₅ rd).V.heap.rcOf 0xC0 + 1 ∧
+      (m₉ rd).D = 0x100 :: (m₈ rd).D ∧
+      (m₁₀ rd).V.heap 0x400 = none ∧ (m₁₀ rd).D = (m₉ rd).D.erase 0x400 ∧
+      (m₁₀ rd).L = (m₉ rd).L.filter (fun x => x.src ≠ some 0x400) ∧
+      (m₁₁ rd).V = (m₁₀ rd).V ∧ (m₁₁ rd).D = (m₁₀ rd).D ∧ (m₁₁ rd).L = (m₁₀ rd).L := by
+  obtain ⟨_, hS, hF, hC, -, hCm, -, -, hFin, hFr, hP, -, -⟩ := runMT hV
+  obtain ⟨-, -, -, -, -, hLS, -⟩ := hS.effect
+  obtain ⟨-, -, -, -, -, hLF, -⟩ := hF.effect
+  obtain ⟨-, -, -, hVC, -, hLC, -⟩ := hC.effect
+  obtain ⟨-, -, -, hVCm, -, -, -⟩ := hCm.effect
+  obtain ⟨-, -, -, -, hDFin, -, -⟩ := hFin.effect
+  obtain ⟨-, -, -, hVFr, hDFr, hLFr, -⟩ := hFr.effect
+  obtain ⟨-, -, -, hVP, hDP, hLP, -⟩ := hP.effect
+  simp only [σ] at hLS hLF hVC hLC hVCm hDFin hVFr hDFr hLFr hVP hDP hLP
+  refine ⟨?_, ?_, hLC, hVC, ?_, hDFin, ?_, hDFr, hLFr, hVP, hDP, hLP⟩
+  · rw [hLS]; rfl
+  · rw [hLF]; rfl
+  · rw [hVCm]; rfl
+  · rw [hVFr]; simp [DelAct.viewAfter, AllocView.freeObj, LeanHeap.erase]
+
 end LeanObjectModelTests.DelAccountHandoff
