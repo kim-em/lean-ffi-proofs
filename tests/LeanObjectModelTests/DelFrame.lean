@@ -10,10 +10,12 @@ import LeanObjectModelTests.DelRecord
 /-!
 # Tests for `DelFrame`: the call's own deletion edges at the moving cursor
 
-On sequenced runs from an entry, cut at their suffixes: `OwnDelSeq`'s
-(`seqFull`), and `DelRecord`'s (`prefixQ₃`) extended back to an entry with
-the call's test of the root (`prefixE`, its entry `e₀` with the discipline
-and the cut invariant, `discE₀`, `cutR₀`):
+On sequenced runs from cuts reached from an entry, each run from the entry
+built: `OwnDelSeq`'s (`seqFull`, and `seqFin`, which ends in the call's
+exit after the other thread's start of `Z`), and `DelRecord`'s
+(`prefixQ₃`) extended back to an entry with the call's test of the root
+(`prefixE`, its entry `e₀` with the discipline and the cut invariant,
+`discE₀`, `cutR₀`):
 - **The frame of the call's free** (`frame_freeY`), at `OwnDelSeq`'s run:
   the call frees `Y` at its run `0` beside the other thread's emptied run
   at `1`; the step sets the list at `0` only, so the other thread's run is
@@ -155,9 +157,37 @@ theorem tailFin (rd : ByteReader) (hV : V₀.WF A rd) :
     (fun _ h => by simp [σ₈] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₈] at hw)
     (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₈] at hw) (.done _ _ _)
 
+/-- **`tailFin`'s run from the entry** (`SeqRD`): `seqFull`'s steps to the
+cut before the other thread's start of `Z`, then `tailFin`. -/
+theorem seqFin (rd : ByteReader) (hV : V₀.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.base .idle) (σ₀ rd)
+      [⟨true, fun _ => 0, fun _ => 0, σ₁ rd⟩, ⟨false, single 0x400, fun _ => 0, σ₂ rd⟩,
+        ⟨false, fun _ => 0, fun _ => 0, σ₃ rd⟩, ⟨true, single 0x40, fun _ => 0, σ₄ rd⟩,
+        ⟨true, fun _ => 0, fun _ => 0, σ₅ rd⟩, ⟨false, fun _ => 0, fun _ => 0, σ₆ rd⟩,
+        ⟨false, fun _ => 0, fun q => if q = 0x100 then 1 else 0, σ₇ rd⟩,
+        ⟨false, single 0x80, fun _ => 0, σ₈ rd⟩, ⟨true, fun _ => 0, fun _ => 0, σ₈f rd⟩]
+      (.base .idle) :=
+  .own (.inl ⟨.idle, .rel 0x40 (-1) false, rfl, rfl, .inr (.inl ⟨0x40, -1, false, rfl, rfl, checkY rd hV⟩)⟩)
+    (fun _ h => by simp [σ₀] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₀] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₀] at hw) <|
+  .env (envStartX rd hV) (.inl ⟨_, _, rfl, rfl, rfl,
+      relFrameK rfl rfl rfl (by simp [σ₁, σ₀]) (by simp [σ₂])⟩) <|
+  .env (envFreeX rd hV) (.inl ⟨_, _, rfl, rfl, rfl,
+      relFrameK rfl rfl rfl (by simp [σ₂]) (by simp [σ₃, e])⟩) <|
+  .own (.inr (.inl ⟨0x40, -1, false, rfl, rfl, startY rd hV⟩))
+    (fun _ h => by simp [σ₃] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₃, PendingOp.writer?] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₃, PendingOp.writer?] at hw) <|
+  .own (.inr (.inr (.inl ⟨0x40, 0, _, rfl, rfl, rfl, rfl, freeY rd hV⟩)))
+    (fun _ h => by simp [σ₄] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₄] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₄] at hw) <|
+  .env (envFinX rd) (.inr ⟨_, edgeErase1 rd⟩) <|
+  .env (envKeep rd hV) (.inr ⟨_, edgeKeep rd⟩) <|
+  tailFin rd hV
+
 /-- **The own edge after the push is at the moved cursor**: `SeqRD.delCursor`
 moves the call's run to `1`, and `SeqRD.ownFrame` at the cut after the push
-gives the call's exit at `1`, not at `0`, where `Z`'s run is. -/
+gives the call's exit at `1`, not at `0`, where `Z`'s run is; `tailFin` is
+the end of `seqFin`'s run from the entry. -/
 theorem cursor_own (rd : ByteReader) (hV : V₀.WF A rd) :
     ∃ (ed : DelsEdit) (i₁ : Nat), ed.cursor 0 = some i₁ ∧ i₁ = 1 ∧
       OwnDelFinish A tid i₁ (σ₈ rd) (σ₈f rd) := by
@@ -314,7 +344,8 @@ theorem prefixE {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} (rd : ByteReader) (hV
 
 /-- **The add after the passed test is not a fresh drop**, on `DelRecord`'s
 sequenced run (`prefixQ₃`) extended back to the entry `e₀` (`prefixE`): the
-call tests the root, then tests the child `0xC0` at `LEAN_RC_STICKY_DROP + 1`, the record opens, another thread's split
+call tests the root, then, after its start and two skips, tests the child
+`0xC0` at `LEAN_RC_STICKY_DROP + 1`, the record opens, another thread's split
 increment (its test, then its landing) takes the count to
 `LEAN_RC_STICKY_DROP`, and the call's own edge from there, split off
 `prefixE` at its last cut (`GRunS.SeqOn.append_iff`), is, by
