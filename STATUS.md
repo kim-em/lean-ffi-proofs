@@ -4869,7 +4869,9 @@ and its exit are on main.
         cycle, the outcome at `DropGlobal`'s pending-copy fixture, the
         outcomes that delete nothing (a box at `-2` moved to `-1`, at `2`
         left unchanged), `DecRef` at the box at `2` (moved to `1`) and at
-        the pending-copy fixture; and a negative for each premise, the others
+        the pending-copy fixture, the cold path's deletion at a root at
+        `-1` with two changed survivor words and the bytes between them
+        kept; and a negative for each premise, the others
         holding and no `Deletion` existing (`N₀`: the global count; `N₁`,
         `N₂`: the ledger condition's target and source restrictions;
         `N₃`: the held reference; `N₄`: the final drop).

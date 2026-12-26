@@ -33,6 +33,10 @@ import LeanObjectModelTests.GetSplit
   (`outcome_leave`). `lean_dec_ref` at the box at `2` moves it to `1`
   (`outcome_decRef`), and at the pending-copy fixture returns through the
   deletion (`outcome_copy_decRef`).
+- **The cold path's deletion at `-1`, and the byte frame** (`VM`): a
+  constructor at `-1` whose fields are two boxes at `-2`, each also held.
+  Every outcome frees the constructor, moves both boxes to `-1`, writes
+  both count words and keeps the bytes between them (`outcome_free`).
 - **Each premise of `Deletion.exists_of_globalCount` is needed**:
   - the global count (`N₀`): `a → [c, c]`, both at `-1`, no ledger entry;
   - the ledger premise's target restriction (`N₁`): `a → [c, c]`, both at
@@ -235,6 +239,117 @@ an `.ok` outcome, through the deletion. -/
 theorem outcome_copy_decRef {rd : ByteReader} (hV : DropGlobal.V.WF .aarch64_va48 rd) :
     ∃ V' rd', DecRef 0x400 DropGlobal.V rd (.ok (V', rd')) :=
   (DropGlobal.pre hV).exists_decRef
+
+/-! ### The cold path's deletion at `-1`, and the byte frame
+
+A constructor `M` at `-1` (multi-threaded, one reference: the cold path's
+`fetch_add` returns `-1`) whose fields are two boxes at `-2`, each also
+held by a thread. The drop frees `M` alone and moves both boxes to `-1`:
+every outcome writes both count words, and the bytes between them (the
+box's header after its count word at `0x44`, and the gap at `0x60`) are
+the old ones. -/
+
+def M : Obj := (⟨-1, 24, 2, 0⟩, .ctor [0x40, 0x80] [])
+
+def lM : List (Nat × Obj) := [(0x400, M), (0x40, DropGlobal.box (-2)), (0x80, DropGlobal.box (-2))]
+
+def VM : AllocView := ⟨.ofList lM, [], [(0x400, 24), (0x40, 16), (0x80, 16)]⟩
+
+def hlM : List (Nat × Nat) := [(0x400, 1), (0x40, 1), (0x80, 1)]
+
+theorem invM : GlobalInv VM (heldOf hlM) [] [] :=
+  ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
+
+/-- Only `M` can be exhausted: each box keeps its thread's reference. -/
+theorem exhaustsM {c : Nat} (h : DropExhausts VM.heap 0x400 c) : c = 0x400 := by
+  induction h with
+  | @mk c o n R ho hn hR _ hle ih =>
+    by_cases e : c = 0x400
+    · exact e
+    have key : ∀ p ∈ lM, p.1 ≠ 0x400 → (rcKind p.2.1.rc).logical.all
+        fun n => edgesFrom VM.heap [0x400] p.1 + single 0x400 p.1 < n := by decide
+    have k := key (c, o) (mem_of_lookup ho) e
+    rw [hn] at k
+    have hlt : edgesFrom VM.heap [0x400] c + single 0x400 c < n := by simpa using k
+    have hle' : n ≤ edgesFrom VM.heap R c + single 0x400 c := hle
+    have := edgesFrom_le_of_sub (H := VM.heap) (S := [0x400]) hR (by decide)
+      (fun b hb => by simp [ih b hb]) c
+    omega
+
+theorem preM {rd : ByteReader} (hV : VM.WF .aarch64_va48 rd) :
+    DropPreGlobal .aarch64_va48 (heldOf hlM) (heldOf [(0x400, 1)]) [] [] 0x400 VM rd := by
+  refine ⟨invM, fun q => ?_, by decide, DropLedgerOK.nil _ _, hV.dropCountWords rfl,
+    hV.dropFrees fun c hc o ho => ?_⟩
+  · simp only [heldOf, hlM, List.lookup]
+    by_cases e : q = 0x400
+    · subst e; decide
+    · simp [beq_false_of_ne e]
+  · obtain rfl := exhaustsM hc
+    rw [show VM.heap 0x400 = some M from rfl] at ho; cases ho
+    exact ⟨⟨24, by simp [VM]⟩, by unfold Packable; decide, fun _ _ => by simp [M]⟩
+
+/-- Some bytes encode the heap, and the view's blocks are its objects'. -/
+theorem wfM : ∃ rd, VM.WF .aarch64_va48 rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := .aarch64_va48) (l := lM) (by decide) (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [VM], by decide, fun b hb => ?_, hW⟩
+  have key : ∀ b ∈ VM.blocks, ((LeanHeap.ofList lM b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ lM, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧
+      ObjAddrOK .aarch64_va48 b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList lM b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [VM] at hq
+
+theorem loopM : delLoop VM.heap 1 (cnt₀ VM.heap) 0x400 [] = some [0x400] := by decide
+
+/-- A byte below `M` and outside both count words is kept by every
+outcome of the drop. -/
+theorem keptM {rd rd' : ByteReader} {H' : LeanHeap}
+    (hb : DeletionBytes VM.blocks VM.heap H' [0x400] rd rd') {x : Nat} (hx : x < 0x400)
+    (h40 : 0x44 ≤ x ∨ x < 0x40) (h80 : 0x84 ≤ x ∨ x < 0x80) : rd' x = rd x := by
+  refine hb.1 x (fun c hc _ _ => ?_) (fun c hc _ _ => ?_) (fun c o _ ho _ _ => ?_)
+  · simp only [List.mem_singleton] at hc; subst hc; exact .inl hx
+  · simp only [List.mem_singleton] at hc; subst hc; exact .inl hx
+  · have hm := mem_of_lookup (l := lM) ho
+    simp only [lM, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
+    rcases hm with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> omega
+
+/-- **The cold path's deletion at `-1`**: an outcome exists, and every
+outcome frees `M`, moves both boxes to `-1`, writes `-1` into both count
+words, and keeps the bytes between them. -/
+theorem outcome_free {rd : ByteReader} (hV : VM.WF .aarch64_va48 rd) :
+    (∃ V' rd', DecRefCold 0x400 VM rd (.ok (V', rd'))) ∧
+    ∀ V' rd', DecRefCold 0x400 VM rd (.ok (V', rd')) →
+      V'.heap 0x400 = none ∧ V'.heap 0x40 = some (DropGlobal.box (-1)) ∧
+      V'.heap 0x80 = some (DropGlobal.box (-1)) ∧
+      BytesAt rd' 0x40 (rcBytes (-1)) ∧ BytesAt rd' 0x80 (rcBytes (-1)) ∧
+      rd' 0x44 = rd 0x44 ∧ rd' 0x60 = rd 0x60 := by
+  refine ⟨(preM hV).exists_decRefCold, fun V' rd' h => ?_⟩
+  obtain ⟨o, ho, h⟩ := h
+  rw [show VM.heap 0x400 = some M from rfl] at ho; cases ho
+  rw [show decRefCold M.1.rc = none by decide] at h
+  obtain ⟨F, H', hD, rfl, hb⟩ := h
+  obtain ⟨fuel, hf⟩ := hD.lifo
+  have hF := delLoop_det hf loopM
+  subst hF
+  obtain ⟨r₁, h₁, e₁⟩ := hD.survivors 0x40 (DropGlobal.box (-2)) rfl (by decide)
+  rw [show decN (DropGlobal.box (-2)).1.rc (edgesFrom VM.heap [0x400] 0x40) = some (-1) by decide] at h₁
+  cases h₁
+  obtain ⟨r₂, h₂, e₂⟩ := hD.survivors 0x80 (DropGlobal.box (-2)) rfl (by decide)
+  rw [show decN (DropGlobal.box (-2)).1.rc (edgesFrom VM.heap [0x400] 0x80) = some (-1) by decide] at h₂
+  cases h₂
+  exact ⟨hD.freed 0x400 (by simp), e₁, e₂, hb.2 _ _ _ rfl e₁ (by decide), hb.2 _ _ _ rfl e₂ (by decide),
+    keptM hb (by decide) (.inl (by decide)) (.inr (by decide)),
+    keptM hb (by decide) (.inl (by decide)) (.inr (by decide))⟩
+
+/-- The fixture is not vacuous: some bytes encode it. -/
+example : ∃ rd, VM.WF .aarch64_va48 rd ∧ ∃ V' rd', DecRefCold 0x400 VM rd (.ok (V', rd')) :=
+  let ⟨rd, hV⟩ := wfM
+  ⟨rd, hV, (outcome_free hV).1⟩
 
 /-! ## Each premise is needed -/
 
