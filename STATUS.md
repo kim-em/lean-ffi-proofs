@@ -4916,10 +4916,11 @@ and its exit are on main.
         fix), and the theorem over interleaved `SeqRD` runs; this is
         DEL-INTERLEAVED's exit. Decided: the comparison is over the window
         from the split start to the matching finish (the walk may stop
-        before it, and then gives the frame and the account alone), the call's run followed
+        before it: the frame and the account cover the prefix it has, and
+        the agreements at the exit need the matching finish), the call's run followed
         by the cursor of each other thread's edit, and is not a whole-state
-        `DelSameResult` (whose fields include the view and the ledger) or a
-        byte equality, because against the landing at the split start the
+        `DelSameResult` (whose fields include the view and the ledger) or an
+        unrestricted byte equality, because against the landing at the split start the
         whole state is not matched on the tested runs:
         on the hand-offs `0x100`'s entry lifetime ends while the landing
         keeps it (`DelQuietHandoff.handoff_not_quiet`,
@@ -5091,8 +5092,9 @@ and its exit are on main.
           the exit the frees are the root followed by the activations.
           Labels are fixed by the pre-state and the run (`label_unique`),
           and a step's effect is the label's (`DelStepAt.effect`);
-          `DelWalk.account_erase`: two walks over one trace have equal
-          erased accounts. Identity is by allocation lifetime (`liveAt`,
+          `DelWalk.account_erase`: two walks from one state over one trace,
+          from cursors holding the same root run, have equal erased accounts
+          at every cut. Identity is by allocation lifetime (`liveAt`,
           heap-presence identity), with no premise that an address is not
           reused; that a `some → some` entry is one object is the trusted
           reading of the step definitions, which `EnvStepX.no_replace`
