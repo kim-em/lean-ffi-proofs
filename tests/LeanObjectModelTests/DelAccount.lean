@@ -24,7 +24,7 @@ namespace LeanObjectModelTests.DelAccount
 
 open LeanObjectModel
 open LeanObjectModelTests.OwnDelSeq
-open LeanObjectModelTests.RelySteps (box)
+open LeanObjectModelTests.RelySteps (box setRcBytes)
 
 private abbrev A : AddrProfile := .aarch64_va48
 
