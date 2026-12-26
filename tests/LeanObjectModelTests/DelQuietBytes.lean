@@ -71,7 +71,8 @@ import LeanObjectModelTests.DelQuiet
   freed storage, with the same conclusion; where it matters
   (`DelQuietReborn.reuse_narrow`): on `DelAccount`'s reuse window the other
   thread's header initialization rewrites a count word in `Y`'s freed block,
-  so `QuietBytes` fails on every byte and holds off the freed storage, where
+  so `QuietBytes` fails for the set of all bytes (at `0x40`) and holds off
+  the freed storage, where
   the exit's bytes are every `.ok` outcome's.
 -/
 
@@ -307,8 +308,8 @@ theorem bytesSG (rd : ByteReader) {sp : List DelEdge}
 
 theorem bytesS (rd : ByteReader) : QuietBytes (σ (m₁ rd)) (trS rd) spS RS := bytesSG rd rfl
 
-/-- The other thread's store changes a byte off `RS`, at an edge where the
-support is live. -/
+/-- The other thread's store changes a byte off `RS`, at an edge before
+which `0x100`'s entry lifetime is live. -/
 theorem store_off (rd : ByteReader) :
     ¬ RS 0x200 ∧ (cutAt (σ (m₁ rd)) (trS rd) 6).g.rd 0x200 ≠ (cutAt (σ (m₁ rd)) (trS rd) 5).g.rd 0x200 ∧
       liveAt (σ (m₁ rd)) (trS rd) 0x100 5 = some 0 := by
@@ -415,7 +416,7 @@ theorem ledger_rich {rd : ByteReader} (hV : Va.WF A rd) (VA : AllocView) (rdL : 
     (σ (m₀ rd)).g.L.filter (InFlight.mentions (quietT Va.heap [0x400])) = [] ∧
       (RunStep.last (σ (m₁ rd)) (trS rd)).g.L.filter (InFlight.mentions (quietT Va.heap [0x400])) =
         [.skippedDrop 0x80] ∧
-      ∃ HA L₂, Deletion Va.heap 0x400 [0x400] HA ∧ DropSkips Va.heap HA 0x400 L₂ ∧
+      ∃ L₂, Deletion Va.heap 0x400 [0x400] VA.heap ∧ DropSkips Va.heap VA.heap 0x400 L₂ ∧
         (L₂.filter (InFlight.mentions (quietT Va.heap [0x400]))).Perm [.skippedDrop 0x80] := by
   have h0 : (σ (m₀ rd)).g.L.filter (InFlight.mentions (quietT Va.heap [0x400])) = [] := rfl
   have hl : (RunStep.last (σ (m₁ rd)) (trS rd)).g.L.filter
@@ -432,7 +433,7 @@ theorem ledger_rich {rd : ByteReader} (hV : Va.WF A rd) (VA : AllocView) (rdL : 
     ((walkS hV).quiet (ownStartM hV) (pre₀ hV) hD (quietS rd _)).1.symm.trans rfl
   subst hF
   have hM := (walkS hV).quiet_ledger (ownStartM hV) (pre₀ hV) hD hsk (quietS rd _) (ledgerQS rd _)
-  refine ⟨h0, hl, HA, L₂, hD, hsk, ?_⟩
+  refine ⟨h0, hl, L₂, hD, hsk, ?_⟩
   have hM' : ((([] : List InFlight) ++ L₂).filter (InFlight.mentions (quietT Va.heap [0x400]))).Perm
       [.skippedDrop 0x80] := hl ▸ hM.symm
   rwa [List.nil_append] at hM'
@@ -883,10 +884,10 @@ theorem off_freedY {x : Nat} (h : ¬ freedStore V₁.heap V₁.blocks [0x40] x) 
     have : (box (-1)).extent = 16 := by decide
     omega⟩⟩
 
-/-- **Where narrowing the client set matters**: on `DelAccount`'s reuse
-window the other thread's header initialization rewrites `0x40`'s count
-word, in `Y`'s freed block, so `QuietBytes` fails on every byte but holds
-off the landing's freed storage; there `DelWalk.quiet_bytes` gives, against
+/-- **Where narrowing the client set matters**: on `DelAccount`'s original
+reuse window (`trR`) the other thread's header initialization rewrites
+`0x40`'s count word, in `Y`'s freed block, so `QuietBytes` fails for the set
+of all bytes (at `0x40`) but holds off the landing's freed storage; there `DelWalk.quiet_bytes` gives, against
 every `.ok` outcome of the atomic drop, the outcome's bytes at the exit. -/
 theorem reuse_narrow (rd : ByteReader) (hV : V₀.WF A rd) :
     ¬ QuietBytes (σ₄ rd) (trR rd) spR (fun _ => True) ∧
@@ -1479,7 +1480,7 @@ theorem tail_quiet {rd : ByteReader} (hV : Vt.WF A rd) (VA : AllocView) (rdL : B
       (cutAt (σ (t₁ rd)) (trT rd) 2).g.L = (cutAt (σ (t₁ rd)) (trT rd) 1).g.L ++ [.skippedInc 0x240] ∧
       (RunStep.last (σ (t₁ rd)) (trT rd)).g.L = [.skippedInc 0x240] ∧
       InFlight.mentions (quietT Vt.heap [0x400, 0x100]) (.skippedInc 0x240) = false ∧
-      (∃ HA L₂, Deletion Vt.heap 0x400 [0x400, 0x100] HA ∧ DropSkips Vt.heap HA 0x400 L₂ ∧
+      (∃ L₂, Deletion Vt.heap 0x400 [0x400, 0x100] VA.heap ∧ DropSkips Vt.heap VA.heap 0x400 L₂ ∧
         (L₂.filter (InFlight.mentions (quietT Vt.heap [0x400, 0x100]))).Perm []) ∧
       (box (-1)).extent = 16 ∧ (0x100, 32) ∈ Vt.blocks ∧
       freedStore Vt.heap Vt.blocks [0x400, 0x100] 0x118 ∧
@@ -1503,7 +1504,7 @@ theorem tail_quiet {rd : ByteReader} (hV : Vt.WF A rd) (VA : AllocView) (rdL : B
     show ([InFlight.skippedInc 0x240]).filter _ = []; decide
   have hB := hw.quiet_bytes (ownStartT hV) (preT hV) hD hDB hq (quietTB rd (fun _ => True))
   refine ⟨rfl, rfl, wr_at _ _ _, by decide, hR.1, rfl, rfl, rfl, rfl, by decide,
-    ⟨HA, L₂, hD, hsk, ?_⟩, by decide, by decide, ⟨0x100, by simp, .inr ⟨32, by decide, by decide, by decide⟩⟩,
+    ⟨L₂, hD, hsk, ?_⟩, by decide, by decide, ⟨0x100, by simp, .inr ⟨32, by decide, by decide, by decide⟩⟩,
     rd₃_118 rd, hB 0x120 trivial fun h => by have := freedStore_T h; omega⟩
   have hM' : ((([] : List InFlight) ++ L₂).filter (InFlight.mentions (quietT Vt.heap [0x400, 0x100]))).Perm
       ((RunStep.last (σ (t₁ rd)) (trT rd)).g.L.filter (InFlight.mentions (quietT Vt.heap [0x400, 0x100]))) :=
@@ -1562,10 +1563,11 @@ theorem quietTB₀ (rd : ByteReader) (R : Nat → Prop) : QuietBytes (σ (t₁ r
 same open release, on the same spine and quiet for the counts and every
 byte, differ only in whether the child's free writes `0x118`, past its
 extent and inside its block. Their exits agree on every other byte, and
-differ at `0x118`; so against every `.ok` outcome of the atomic drop one of
-the two exits differs from the outcome at `0x118`, which is off every freed
-object's entry extent: a comparison excluding only the extents fails, and
-`freedStore` excludes `0x118` by the block. -/
+differ at `0x118`; so against every `.ok` outcome of the atomic drop, its
+deletion freeing `F`, one of the two exits differs from the outcome at
+`0x118`, which is off the entry extent of every object in `F`: a comparison
+excluding only the extents fails, and `freedStore` at `F` excludes `0x118` by
+the block. -/
 theorem extent_only_fails {rd : ByteReader} (hV : Vt.WF A rd) :
     DelWalk A [] (fun _ => False) (fun _ => False) tid (fun _ => 0) true 0 (σ (t₁ rd)) (trT rd) spT ∧
       DelWalk A [] (fun _ => False) (fun _ => False) tid (fun _ => 0) true 0 (σ (t₁ rd)) (trT₀ rd) spT ∧
@@ -1576,14 +1578,17 @@ theorem extent_only_fails {rd : ByteReader} (hV : Vt.WF A rd) :
       (¬ ∃ c ∈ [0x400, 0x100], ∃ o, Vt.heap c = some o ∧ c ≤ 0x118 ∧ 0x118 < c + o.extent) ∧
       freedStore Vt.heap Vt.blocks [0x400, 0x100] 0x118 ∧
       (RunStep.last (σ (t₁ rd)) (trT rd)).g.rd 0x118 ≠ (RunStep.last (σ (t₁ rd)) (trT₀ rd)).g.rd 0x118 ∧
-      ∀ VA rdL, DecRefCold 0x400 Vt rd (.ok (VA, rdL)) →
-        (RunStep.last (σ (t₁ rd)) (trT rd)).g.rd 0x118 ≠ rdL 0x118 ∨
-          (RunStep.last (σ (t₁ rd)) (trT₀ rd)).g.rd 0x118 ≠ rdL 0x118 := by
+      ∀ VA rdL, DecRefCold 0x400 Vt rd (.ok (VA, rdL)) → ∃ F,
+        Deletion Vt.heap 0x400 F VA.heap ∧
+        (¬ ∃ c ∈ F, ∃ o, Vt.heap c = some o ∧ c ≤ 0x118 ∧ 0x118 < c + o.extent) ∧
+        freedStore Vt.heap Vt.blocks F 0x118 ∧
+        ((RunStep.last (σ (t₁ rd)) (trT rd)).g.rd 0x118 ≠ rdL 0x118 ∨
+          (RunStep.last (σ (t₁ rd)) (trT₀ rd)).g.rd 0x118 ≠ rdL 0x118) := by
   have hne : (RunStep.last (σ (t₁ rd)) (trT rd)).g.rd 0x118 ≠
       (RunStep.last (σ (t₁ rd)) (trT₀ rd)).g.rd 0x118 := tl_ne (rd₂ rd)
   refine ⟨walkT hV, walkT₀ hV, fun T => ⟨quietTC rd T, quietTC₀ rd T⟩,
     fun R => ⟨quietTB rd R, quietTB₀ rd R⟩, fun x hx => ?_, ?_,
-    ⟨0x100, by simp, .inr ⟨32, by decide, by decide, by decide⟩⟩, hne, fun VA rdL _ => ?_⟩
+    ⟨0x100, by simp, .inr ⟨32, by decide, by decide, by decide⟩⟩, hne, fun VA rdL hc => ?_⟩
   · show tl (rd₂ rd) x = rd₂ rd x
     simp [tl, hx]
   · rintro ⟨c, hc, o, ho, h1, h2⟩
@@ -1593,9 +1598,23 @@ theorem extent_only_fails {rd : ByteReader} (hV : Vt.WF A rd) :
     · obtain rfl : o = box (-1) := Option.some.inj (ho.symm.trans rfl)
       have : (box (-1)).extent = 16 := by decide
       omega
-  · by_cases h : (RunStep.last (σ (t₁ rd)) (trT rd)).g.rd 0x118 = rdL 0x118
-    · exact .inr fun h' => hne (h.trans h'.symm)
-    · exact .inl h
+  · obtain ⟨o, ho, hm⟩ := hc
+    obtain rfl : o = Rt (-1) := Option.some.inj (ho.symm.trans rfl)
+    have h1 : decRefCold (Rt (-1)).1.rc = none := by decide
+    rw [h1] at hm
+    obtain ⟨F, HA, hD, rfl, -⟩ := hm
+    obtain rfl := frees_landing hD
+    refine ⟨[0x400, 0x100], hD, ?_, ⟨0x100, by simp, .inr ⟨32, by decide, by decide, by decide⟩⟩, ?_⟩
+    · rintro ⟨c, hc, o, ho, h1, h2⟩
+      simp only [List.mem_cons, List.mem_nil_iff, or_false] at hc
+      rcases hc with rfl | rfl
+      · omega
+      · obtain rfl : o = box (-1) := Option.some.inj (ho.symm.trans rfl)
+        have : (box (-1)).extent = 16 := by decide
+        omega
+    · by_cases h : (RunStep.last (σ (t₁ rd)) (trT rd)).g.rd 0x118 = rdL 0x118
+      · exact .inr fun h' => hne (h.trans h'.symm)
+      · exact .inl h
 
 /-- **An `.ok` outcome of the atomic drop exists**, so `tail_quiet` is not
 vacuous; nor is `Vt.WF` (`wfT`). -/

@@ -5071,9 +5071,9 @@ and its exit are on main.
             the support is live, through `DelWalk.quiet_bytes`, the ledger
             and the sequenced window; for `QuietCount`, a lifetime reborn at
             a reused address whose deletion-set membership another thread's
-            edge changes, which `QuietCount` asks nothing of; on the same
-            reuse window, `QuietBytes` failing on every byte (the header's
-            initialization in the freed block) and holding off the freed
+            edge changes, which `QuietCount` asks nothing of; on the
+            original reuse window, `QuietBytes` failing for the set of all
+            bytes (the header's initialization in the freed block) and holding off the freed
             storage, where the exit's bytes are the outcome's;
             the hand-off with the call committing first
             (`DelAccountHandoff1`), not quiet; a run from an idle entry with
