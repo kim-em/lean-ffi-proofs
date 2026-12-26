@@ -283,15 +283,18 @@ theorem DelLedgerInv.slot {H₀ : LeanHeap} {a : Nat} {g g' : GState} {Fd : List
     · exact hcl x hx c hc
 
 /-- **What a loop label does to the run, the heap and the ledger** (not
-trusted), from `g` with run `r` to `g'` with run `r₁`: the active slot's
-object and child as read, the child's count in the label's band, the run
-advanced, the heap's count update (`setRc`, or none) and the ledger's
-appended stale entry, with a skipped drop at `skip`'s raw count; a claim
-(`finalST`, `finalMT`) with no stale entry sourced at the child; `check`
-opening the record; `free` at the end of the slots, the object erased and
-its stale entries filtered; `pop` the worklist's head. The facts
-`DelLedgerInv` reads of a step, from its `DelStepAt` arm
-(`OwnDelLoop.ledgerInv`) or from a projection of one. -/
+trusted), from `g` with run `r` to `g'` with run `r₁`: the facts
+`DelLedgerInv.step` consumes, from a step's `DelStepAt` arm
+(`OwnDelLoop.ledgerInv`) or from a projection of one. At a slot label
+(`plainLive`, `commit`, `skip`, `finalST`, `finalMT`): the active slot's
+object and child as read, the run advanced, the heap's count update
+(`setRc`, or none) and the ledger's appended stale entry, with a skipped
+drop at `skip`'s raw count; the child's count is in the label's band at
+`plainLive`, `skip` and the claims, and at `commit` only below `-1` (its
+lower bound is the run invariant's, `DelRunInv.relOpen`); a claim with no
+stale entry sourced at the child. At `check`: the record opened, the heap
+and the ledger kept. At `free`: the end of the slots, the object erased
+and its stale entries filtered. At `pop`: the worklist's head. -/
 def DelAct.LedgerEffect (act : DelAct) (g g' : GState) (r r₁ : DelRun) : Prop :=
   match act with
   | .plainLive _ _ b k w => ∃ ob ow : Obj, r.active = some (b, k) ∧ g.V.heap b = some ob ∧

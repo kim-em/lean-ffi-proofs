@@ -5027,15 +5027,17 @@ and its exit are on main.
           byte and raw form, with the range and the test's observed count;
           the per-label effects.
         - DEL-CMP-QUIET (in progress; owner: DEL-INTERLEAVED): the quiet corollary
-          on the support the call's frees reach, by projections, with
+          on the support the atomic landing's frees reach, by projections, with
           `OwnDelRunOnly.eq_final` re-derived at an env-free window and its
           statement unchanged; the bytes from an independent `.ok` outcome
           (`DropPreGlobal.exists_decRefCold`).
           - done: on the support (the atomic landing's frees and the
-            objects they reference), the counts (`DelWalk.quiet`, and
-            `SeqRD.window_quiet` on a sequenced window) and the ledger
+            objects they reference on the entry heap), the counts
+            (`DelWalk.quiet`, and `SeqRD.window_quiet` on a sequenced
+            window) and the ledger
             (`DelWalk.quiet_ledger`), each cut projected onto the support
-            (`projCut`), the call reading only entry lifetimes
+            (`projCut`), the call reading only entry lifetimes at a cut
+            whose projection carries the run invariant
             (`DelWalk.reads_entry`, from the entry drop budget);
             `OwnDelRunOnly.eq_final_quiet`, `eq_final`'s statement, its
             ledger through `DelWalk.quiet_ledger` and the off-support frame,

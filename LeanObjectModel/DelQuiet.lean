@@ -18,8 +18,10 @@ of a step or a run changed.
 Against any `.ok` outcome of the atomic drop at the split start
 (`DropPreGlobal.exists_decRefCold`), whose deletion frees `F` from the
 entry heap `H₀`, the support is `F` and every object one of them references
-(`quietT`). Where the other threads' edges of a walk keep the support's
-entry lifetimes, their membership of `D` and their blocks (`QuietCount`),
+(`quietT`). Where each other thread's edge of a walk keeps, at each
+address of the support whose entry lifetime is live at the edge's pre-cut,
+the heap entry itself, membership of `D` and the blocks (`QuietCount`; a
+count change is a change of the entry),
 the walk frees `F` in its order, each freed object's entry lifetime is over
 at the exit, and each other object of the support keeps its entry lifetime
 with the landing's heap entry and blocks (`DelWalk.quiet`). The exit's heap
@@ -27,11 +29,12 @@ itself can differ from the landing's on the support: an address freed in
 the window can be reused there, a lifetime `QuietCount` asks nothing of.
 Where the other threads' edges also keep the ledger's rows about the
 support up to order (`QuietLedger`), the walk's rows about the support at
-the exit are the landing's, the start's and the skips it records
-(`DropSkips`), up to order (`DelWalk.quiet_ledger`). The proof projects each
+the exit are, up to order, the start's rows about the support followed by
+the skipped drops the landing records (`DropSkips`) (`DelWalk.quiet_ledger`). The proof projects each
 cut onto the support (`projCut`): the entry lifetimes there, the entry heap
 off it, the call's run alone; the merged own-only step lemmas
-(`DelRunInv.slot`, `free`, `pop`, `check`; `DelLedgerInv.step`) apply to the
+(`DelRunInv.slot`, `free`, `pop`, `check`) and the ledger step factored out
+of `OwnDelLoop.ledgerInv` here (`DelLedgerInv.step`) apply to the
 projections unchanged. At a cut whose projection carries the run invariant
 (`DelWalk.proj_at` gives it along a quiet walk), the call reads only entry
 lifetimes (`DelWalk.reads_entry`), by the entry drop budget (`dropBudget`).
@@ -982,7 +985,9 @@ theorem DelLedgerInv.congr {L₀ : List InFlight} {H₀ : LeanHeap} {g g' : GSta
 /-- **A loop step's ledger effect on the projections** (not trusted): the
 label's `DelAct.LedgerEffect` between the projected cuts, from its
 `DelStepAt` arm, where the active slot's child holds its entry lifetime of
-`T`; the ledger's rows about `T` gain the label's rows, each about `T`. -/
+`T`. By label: a slot label appends its rows to the ledger's rows about
+`T`, each about `T`; `free` filters them by source; `check` and `pop` keep
+them. -/
 theorem DelRunInv.proj_effect {H₀ : LeanHeap} {T : Nat → Bool} {m j : Nat} {act : DelAct}
     {Fd : List Nat} {r : DelRun}
     (hI : DelRunInv H₀ a (projCut s₁ tr H₀ T m r) Fd r)
@@ -1160,8 +1165,9 @@ theorem DelWalk.ledger_at {d : Bool} (hs : OwnDelStart A tid a c p s s₁)
 call's split deletion that reaches its exit, against an atomic drop's
 deletion at the split start and the skips its landing records (`DropSkips`),
 quiet on the support for the counts and the ledger: the ledger's rows about
-the support at the exit are the landing's, the start's and its skips, up to
-order. Address based. -/
+the support at the exit are, up to order, the start's rows about the
+support followed by the skipped drops `DropSkips` gives the landing (all
+about the support). Address based. -/
 theorem DelWalk.quiet_ledger (hs : OwnDelStart A tid a c p s s₁)
     (hw : DelWalk A Ψ Q P tid hf true 0 s₁ tr sp)
     (hpre : DropPreGlobal A s.g.held (single a) s.g.L s.g.D a s.g.V s.g.rd)
