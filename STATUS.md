@@ -4897,8 +4897,9 @@ and its exit are on main.
           `OwnDelLoop.frameAt`, `OwnDelStart.frameAt`,
           `OwnDelFinish.frameAt`: what each own edge keeps and changes at
           the call's run `i`, coarsely but for `free`, whose object, the
-          run's active source, is shown allocated and backed before it (the
-          other per-label effects are DEL-CMP-ACCOUNT's), the bytes off its region kept
+          run's active source, is shown with a heap entry and a block before
+          it (the other per-label effects are DEL-CMP-ACCOUNT's), the bytes
+          off its region kept
           (`DelAct.WritesAt`, `DelStepAt.rd_off`). `SeqRD.delCursor`:
           another thread's edge, with its step, moves the call's run to the
           cursor of the edit `EnvE_RDAt` admits, which with equal runs need not be the
@@ -4910,7 +4911,8 @@ and its exit are on main.
           `landing_not_decRef`: at or below `LEAN_RC_STICKY_DROP` a fresh
           `decRef` does not add one, so the add after a passed test is not
           a fresh drop. Tests (`tests/LeanObjectModelTests/DelFrame.lean`), on
-          runs reached from entry: the call's free beside another thread's
+          sequenced runs (one from entry, one from the call's open release
+          of the root): the call's free beside another thread's
           run, the cursor moved by a push, the own edge at the cursor and,
           after the push, at the moved cursor, two equal runs at the
           boundary told apart by the cursor, the add at

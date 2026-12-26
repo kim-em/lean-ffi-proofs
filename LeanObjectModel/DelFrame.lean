@@ -29,22 +29,24 @@ whatever index its run is at, and follows the run along a `SeqRD` trace:
   `OwnDelStart.frameAt`, `OwnDelFinish.frameAt`): what is kept, the
   deletion list changed only at the run (pushed at the start, set in the
   loop, erased at the exit), the heap at most at one object, the ledger
-  extended by at most two entries, a `stale` edge from some `b` to some `w`
-  and a skipped drop of that `w`, at every label but `free`; or, at a
-  `free` label, its object, allocated and backed before the step and the
-  run's active source, freed and the ledger filtered by it as a source. The
+  extended by at most two entries, each a `stale` edge from one `b` to one
+  `w` or a skipped drop of that `w`, at every label but `free`; or, at a
+  `free` label, its object, with a heap entry and a block before the step
+  and the run's active source, freed and the ledger filtered by it as a
+  source. The
   loop frame is coarse otherwise: it does not tie `b` and `w` to the label's
   active object and child, nor relate the run before and after.
 - **The run along the trace** (`SeqRD.delCursor`, `SeqRD.ownFrame`): after
-  another thread's edge, given with its step (`OtherStepT`), the phase's
+  another thread's edge, given with its step (`OtherStepT`) and its frame on
+  the call's releases (`RelFrame`), the phase's
   index is the cursor of an edit the edge admits (`EnvE_RDAt`), which need
   not be the other thread's action's, and the run there is the call's run
   before it; each own edge at phase
   `del a i` is a loop step or the exit at `i`.
 - **The landing after a passed test** (`OwnDelLoop.landing`,
   `landing_not_decRef`): with the record open on the slot's child, the run's
-  active source holding it at that slot, the call's next step is the `fetch_add(1)` of `dec` after its sticky test
-  (object.cpp:347-349): `commit`, the count `rc` it meets in
+  active source holding it at that slot, the call's next step is the
+  `fetch_add(1)` of `dec` after its sticky test (object.cpp:347-349): `commit`, the count `rc` it meets in
   `(LEAN_RC_STUCK_ST, -1)` becoming `rc + 1`, or `finalMT` at `-1`. There
   is no retest, so at a count at or below `LEAN_RC_STICKY_DROP` the add is
   not a fresh `decRef`, which would leave the count.
@@ -127,7 +129,7 @@ kept, `D` gaining at most one object, and at most two ledger entries added,
 each a `stale` edge from one `b` to one `w` or a skipped drop of that `w`;
 at a `free` label, its object `b`, allocated before the step with a block
 and the active source of the run at `i` with every slot scanned, freed (its
-blocks dropped, one occurrence erased from `D`) and the
+blocks dropped, `D.erase b`: at most one occurrence removed) and the
 ledger filtered by it as a source; and every byte off the step's region kept. It does not relate the
 run before and after (`OwnDelLoop.frameStep` does, at index `0`), nor tie
 `b` and `w` to the label's active object and child: the per-label effects
@@ -266,8 +268,9 @@ variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf : Nat → Na
 
 /-- **Another thread's edge moves the call's run with its cursor** (not
 trusted): a `SeqRD` trace from a cut at phase `del a i` whose run at `i` is
-`r`, starting with another thread's edge: the edge's step (`OtherStepT`),
-and the phase after the edge is
+`r`, starting with another thread's edge: the edge's step (`OtherStepT`)
+and its frame on the call's releases (`RelFrame`), and, the rest of the
+edge's `EnvE_RDAt` premise, the phase after the edge is
 `del a i₁` for the cursor `i₁` of an edit the edge admits (`EnvE_RDAt`), the
 run at `i₁` after it is `r`, and the rest of the trace is a `SeqRD` trace
 from there. The edit is the one the sequencing relation carries, which need
@@ -280,15 +283,15 @@ theorem SeqRD.delCursor {W : List Nat} {φₑ : PhaseRD} {u u₁ : RunState} {po
     {c p : Nat → Nat} {a i : Nat} {r : DelRun}
     (h : SeqRD A Ψ Q₀ Q P tid hf W (.del a i) u (⟨false, c, p, u₁⟩ :: post) φₑ)
     (hr : u.g.dels[i]? = some r) :
-    OtherStepT A Ψ Q P tid (· ∈ W) hf c p u u₁ ∧
+    OtherStepT A Ψ Q P tid (· ∈ W) hf c p u u₁ ∧ RelFrame tid u u₁ ∧
     ∃ (e : DelsEdit) (i₁ : Nat), e.cursor i = some i₁ ∧ e.Apply u.g.dels u₁.g.dels ∧
       u₁.g.dels[i₁]? = some r ∧ SeqRD A Ψ Q₀ Q P tid hf (u₁.g.keepW W) (.del a i₁) u₁ post φₑ := by
   cases h with
   | env hst frame rest =>
-    rcases frame with ⟨ψ, ψ₁, e, -⟩ | ⟨ed, a', j, i₁, e1, rfl, -, happ, hc⟩
+    rcases frame with ⟨ψ, ψ₁, e, -⟩ | ⟨ed, a', j, i₁, e1, rfl, hrf, happ, hc⟩
     · cases e
     · cases e1
-      exact ⟨hst, ed, i₁, hc, happ, DelsEdit.cursor_run hr happ hc, rest⟩
+      exact ⟨hst, hrf, ed, i₁, hc, happ, DelsEdit.cursor_run hr happ hc, rest⟩
 
 /-- **An own edge at phase `del a i` is a loop step or the exit at `i`**
 (not trusted): a `SeqRD` trace from a cut at phase `del a i` starting with

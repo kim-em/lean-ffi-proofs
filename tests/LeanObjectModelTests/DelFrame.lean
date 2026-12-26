@@ -10,7 +10,9 @@ import LeanObjectModelTests.DelRecord
 /-!
 # Tests for `DelFrame`: the call's own deletion edges at the moving cursor
 
-On the merged sequenced runs from entry:
+On the merged sequenced runs: `OwnDelSeq`'s from entry (`seqFull`), cut
+at its suffixes, and `DelRecord`'s from the call's open release
+(`prefixQ₃`):
 - **The frame of the call's free** (`frame_freeY`), at `OwnDelSeq`'s run:
   the call frees `Y` at its run `0` beside the other thread's emptied run
   at `1`; the step sets the list at `0` only, so the other thread's run is
@@ -104,7 +106,7 @@ theorem tailPush (rd : ByteReader) (hV : V₀.WF A rd) :
 call's run, empty, is there after it. -/
 theorem cursor_push (rd : ByteReader) (hV : V₀.WF A rd) :
     ∃ (ed : DelsEdit) (i₁ : Nat), ed.cursor 0 = some i₁ ∧ i₁ = 1 ∧ (σ₈ rd).g.dels[i₁]? = some e := by
-  obtain ⟨-, ed, i₁, hc, -, hr, -⟩ := SeqRD.delCursor (tailPush (Ψ := []) (Q₀ := T) (Q := T) (P := T) rd hV)
+  obtain ⟨-, -, ed, i₁, hc, -, hr, -⟩ := SeqRD.delCursor (tailPush (Ψ := []) (Q₀ := T) (Q := T) (P := T) rd hV)
     (show (σ₇ rd).g.dels[0]? = some e from rfl)
   refine ⟨ed, i₁, hc, ?_, hr⟩
   have hlen : i₁ < 2 := by
@@ -158,7 +160,7 @@ gives the call's exit at `1`, not at `0`, where `Z`'s run is. -/
 theorem cursor_own (rd : ByteReader) (hV : V₀.WF A rd) :
     ∃ (ed : DelsEdit) (i₁ : Nat), ed.cursor 0 = some i₁ ∧ i₁ = 1 ∧
       OwnDelFinish A tid i₁ (σ₈ rd) (σ₈f rd) := by
-  obtain ⟨-, ed, i₁, hc, -, hr, rest⟩ :=
+  obtain ⟨-, -, ed, i₁, hc, -, hr, rest⟩ :=
     SeqRD.delCursor (tailFin (Ψ := []) (Q₀ := T) (Q := T) (P := T) rd hV)
       (show (σ₇ rd).g.dels[0]? = some e from rfl)
   have h1 : i₁ = 1 := by
@@ -190,7 +192,7 @@ theorem identity_boundary (rd : ByteReader) :
   refine ⟨(boundary_erase0 (Ψ := []) (Q := T) (P := T) rd).2, ?_, ?_, ?_⟩
   · obtain ⟨h0, h1, -⟩ := boundary_same rd
     exact h0.trans h1.symm
-  · obtain ⟨-, ed, i₁, hc, happ, hr, -⟩ :=
+  · obtain ⟨-, -, ed, i₁, hc, happ, hr, -⟩ :=
       SeqRD.delCursor (boundary_erase1 (Ψ := []) (Q₀ := T) (Q := T) (P := T) rd).2.2.2
         (show (σ₅ rd).g.dels[0]? = some e from rfl)
     exact ⟨ed, i₁, hc, happ, hr⟩
@@ -223,8 +225,8 @@ section Rec
 open LeanObjectModelTests.OwnDelRun LeanObjectModelTests.DelRecord
 
 /-- **The add after the passed test is not a fresh drop**, on `DelRecord`'s
-sequenced run from entry (`prefixQ₃`): the call tests the child `0xC0` at
-`LEAN_RC_STICKY_DROP + 1`, the record opens, another thread's split
+sequenced run from the call's open release of the root (`prefixQ₃`): the
+call tests the child `0xC0` at `LEAN_RC_STICKY_DROP + 1`, the record opens, another thread's split
 increment (its test, then its landing) takes the count to
 `LEAN_RC_STICKY_DROP`, and the call's own edge from there, split off
 `prefixQ₃` at its last cut (`GRunS.SeqOn.append_iff`), is, by
