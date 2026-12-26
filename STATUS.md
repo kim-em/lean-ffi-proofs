@@ -3296,9 +3296,18 @@ and its exit are on main.
     ref refilled (`GState.logHeap`), so a path through the ref survives
     the window; `OtherStep.discipline` and the own steps keep the
     discipline through the window's steps (`PendStep.logBody`,
-    `PendStep.pendWF`, `PendStep.pendingEdges`). Excluded: other threads'
-    gets of a protected ref (QREF), the
-    call's own get (GETWIN-2). A call's lift (`LiftEntry`,
+    `PendStep.pendWF`, `PendStep.pendingEdges`). The call's own get of a
+    shared ref is its own step since GETWIN-2 (`OwnStepS.get`, `OwnGet`):
+    the open window is `RunState.callWin`, its record lent by the call
+    (`Lender.call`) or a persistent object (`Lender.persistent`,
+    `RunState.CallLoan`), and an own step with the window open at either
+    end is the call's get, whose exchanges open and close it: every other
+    own step, the call's release and deletion steps included, runs with
+    it closed (the `OwnStepS` arms' `callWin` frame and `noWin`, as
+    `OwnRel`'s and `DelOwnFrame`'s; io.cpp:1531-1547 at the pin). Excluded: other threads' gets of a
+    protected ref (QREF), and the call's own get of a protected ref
+    (`OwnGet.notQ`) or of a stuck unshared one (`PendStepX.getOpen`'s
+    `isUnshared` premise), GETWIN's remaining slices. A call's lift (`LiftEntry`,
     `LiftAt`, the lift theorems) asks nothing of other threads' windows
     since NOWIN: an own operation lifts with an unrelated window open, and
     `IRestartsP`'s restart clauses admit one (no clause of `LiftStepOK`
@@ -3478,10 +3487,12 @@ and its exit are on main.
     at a frozen count, `StaleSkip` at a stale frozen one, `WriterSettle`);
     no step closes a record without its add (`PendStep.staleAbort`
     survives only as the abort leg of the projections to the legacy
-    relations). Excluded, as before: the call's own get of a shared ref
-    (GETWIN-2, `lean_st_ref_get`'s exchange window, io.cpp:1531-1545,
-    whose increment is checked inside the window): `OwnStepS` has no
-    window arms, and its `refx` keeps the operations in flight. A
+    relations). The call's own get of a shared ref
+    (`lean_st_ref_get`'s exchange window, io.cpp:1531-1545, whose
+    increment is checked inside the window) is `OwnStepS.get` since
+    GETWIN-2, its window open in `RunState.callWin`; still excluded are
+    a protected receiver and a stuck unshared one (GETWIN), and
+    `OwnStepS`'s `refx` keeps the operations in flight. A
     non-exclusive copy with an element at such a count is
     an edge writer's steps, a fill's increments settled a chunk at a
     time. The edges the proved projections do not carry to the legacy
@@ -3491,7 +3502,9 @@ and its exit are on main.
     `OtherStepT.legacy`), and the call's own split steps, `OwnStepS`'s
     `check`, `land`, `staleSkip`, `writer`, `writerSettle` and
     `writerLand` (`OwnStepM` takes the call's increments and copies
-    whole), and an adoption at `OwnStepS.alloc`'s widened `reads`. That
+    whole), its `get` (GETWIN-2: `OwnStepS.toM` sends each to
+    `OwnStepS.Split`'s last disjunct, at the window's global labels, not
+    the call's), and an adoption at `OwnStepS.alloc`'s widened `reads`. That
     widening: the destination of the call's own split copy, an adopted
     empty array, may be encoded but for its size word, already the size
     its writer fills, since `lean_alloc_array` writes the final `m_size`
@@ -3565,7 +3578,7 @@ and its exit are on main.
     io.cpp:1548-1553) opens and lands as the call's own steps (`check_own`,
     `land_own`); a stuck unshared ref (`rc ≤ rcStuckSt`, negative) is read
     through the exchange window instead (`lean_is_mt` holds there,
-    lean.h:646-648), GETWIN-2's exclusion. The call's direct check stays the call's to land on: from a
+    lean.h:646-648), still excluded (GETWIN). The call's direct check stays the call's to land on: from a
     state of `DisciplineS`, another thread's step keeps what the call
     reaches through fixed slots (`OtherStepT.callStableReach_keep`), so
     a run's prefix of other threads' steps keeps each of the call's
@@ -3634,9 +3647,21 @@ and its exit are on main.
     allocator (`EnvPrimX.incOne`, `AllocStep.adopt_new`), not restated.
     Only the call's retains are split; its own drops stay whole (OP3-5,
     below). Proved, at `Q₀ = Q` and
-    `P = ⊥`: `TempRunS.inv`, `.bigTempLive` (through the adapter
+    `P = ⊥`: `TempRunS.inv` (with the call's window closed at the end:
+    `TempRunS` admits the call's own gets since GETWIN-2, and a cut
+    inside a `.call`-lent window is outside `Discipline`; at any window,
+    `TempRunS.invAny`; with no window at any cut, `RunStep.NoWin`,
+    `TempRunS.invNoWin`), `.bigTempLive` (through the adapter
     `TempEv.toLog`), `.boundary`, `.append`, `.history` and
-    `.boundary_sign`, the residue's sign for a protected argument
+    `.boundary_sign`, the four at any window of the call's (a start of
+    the discipline is one of `DisciplineS`, or has the call's window
+    token naming a ref with no record in flight the call's loan funds
+    (none, or another thread's parked one), where the call takes no
+    own step: `DisciplineP.cases_win`, `TempRunS.idle_noOwn`; that case is
+    a compatibility one for ghost state `Discipline` does not constrain,
+    not a runtime state: the opening exchange sets the token and opens
+    the record together, and the restoring one clears both; their forms at
+    `RunStep.NoWin`, `.bigTempLiveNoWin` and the others), the residue's sign for a protected argument
     (`Q a`) at a closed log (a `TempWord` with `tempExcess = 0`), with no
     separate premise on the history, in the model where the call's own drops are atomic and only its
     retains are split (the split drop is OP3-5's).
@@ -4986,9 +5011,11 @@ and its exit are on main.
       `PendStepX.staleCheck`, then its add's landing, `CheckedLand`),
       with a further prefix taking the call's commit after the landing;
       in review.
-    - GETWIN-2 (GETWIN): the call's own get through `lean_st_ref_get`'s
-      exchange window (a shared ref, or a stuck unshared one), whose
-      increment is checked inside the window.
+    - GETWIN-2 (GETWIN): the remaining slices, the call's own get
+      through `lean_st_ref_get`'s exchange window of a protected
+      receiver (`OwnGet.notQ`) or of a stuck unshared one
+      (`PendStepX.getOpen`'s `isUnshared` premise); the get of a
+      shared, unprotected receiver is in (`OwnStepS.get`).
     - RELAXRF-DROP (Interference): the drop tests at a stale relaxed
       read; pending Kim's ruling. Whichever way Kim rules,
       `RecordOKAt`'s band preservation (`SeqRD.recordJ`,
@@ -5769,7 +5796,26 @@ and its exit are on main.
     stretch is frozen at every modification between, in one witness
     episode (`CallWitnessMatch.frozen_between`, `episode_between`); and,
     with `Coherent` and `oneOpenCheck`, the call does not land twice in
-    such a stretch (`Replay.callLandings_frozen_stretch`).
+    such a stretch (`Replay.callLandings_frozen_stretch`). Since
+    GETWIN-2 the extensions `CallWitnessMatchGet` and
+    `TicketWitnessMatchGet` add the call's actor for the records of the
+    call's get's test and landing (`getCheck`, `getLand`; `getOpening`,
+    `getLanding`), and the test and its landing one record (`getPair`,
+    `getExitOpen`: the test keeps the call's window, `Replay.getCheck_win`,
+    and no environment block lands its ticket while the token names it,
+    `Replay.callGetTicket_kept`), produced from `EventsOK`'s `ownActor`
+    (`SelectedRun.ticketMatchGet`, `SelectedRun.callMatchGet`, whose
+    bases are `ticketMatch` and the projection's call match); every
+    consumer takes the unextended structures, unchanged. The tests match
+    the replayed get to a witness of the call's checked add and to none
+    of another thread's, which still has a base match
+    (`EpisodeReplayGet.get_match`, `get_other_no_match`, `get_base`); two
+    distinct adds of the call's for the test and the landing meet the base
+    and the actor fields but not `getPair` (`two_records_no_pair`), and a
+    landing whose only landed add is another thread's fails `getLand`
+    alone (`getLand_other_no_match`); with the test the call's last own
+    step, a landing after the last cut's modification matches and one at
+    it does not (`getE_match`, `getE_early_no_match`).
   - Done, SELECTED-EXECUTION: the in-model producer of both matches
     (`LeanObjectModel/SelectedExecution.lean`, not trusted). A selected
     run (`SelectedRun`) is a count history and a witness with what

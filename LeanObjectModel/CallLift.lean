@@ -119,7 +119,7 @@ def RunState.liftIn (κ : RunState) (K : List InFlight) (s : CallState) (R Rv : 
     RunState :=
   ⟨⟨s.view, s.bytes, fun q => κ.g.held q - κ.mine q + s.held q, κ.g.L ++ K, κ.g.D, κ.g.dels,
       R, Rv, κ.g.marks, κ.g.pend⟩,
-    s.held, fun b => b ∈ s.raw ++ s.resv, κ.hfTok⟩
+    s.held, fun b => b ∈ s.raw ++ s.resv, κ.hfTok, κ.callWin⟩
 
 /-- **The global token list after an operation of the call's** that
 takes the call's tokens from `r` to `r'`, from `R`: the call's new
@@ -162,10 +162,10 @@ theorem RunState.eq_lift {κ σ : RunState} {K : List InFlight} {t : CallState} 
     (hresv : σ.g.resv = Rv) (hmarks : σ.g.marks = κ.g.marks)
     (hpend : σ.g.pend = κ.g.pend)
     (hmine : ∀ q, σ.mine q = t.held q) (hmt : ∀ b, σ.mineTok b ↔ b ∈ t.raw ++ t.resv)
-    (hhf : σ.hfTok = κ.hfTok) : σ = κ.liftIn K t R Rv := by
-  obtain ⟨⟨V, rd, held, L, D, dels, raw, resv, marks, pend⟩, mine, mt, ht⟩ := σ
-  simp only at hV hrd hheld hL hD hdels hraw hresv hmarks hpend hmine hmt hhf
-  subst hV hrd hL hD hdels hraw hresv hmarks hpend hhf
+    (hhf : σ.hfTok = κ.hfTok) (hcw : σ.callWin = κ.callWin) : σ = κ.liftIn K t R Rv := by
+  obtain ⟨⟨V, rd, held, L, D, dels, raw, resv, marks, pend⟩, mine, mt, ht, cw⟩ := σ
+  simp only at hV hrd hheld hL hD hdels hraw hresv hmarks hpend hmine hmt hhf hcw
+  subst hV hrd hL hD hdels hraw hresv hmarks hpend hhf hcw
   simp only [RunState.liftIn, RunState.mk.injEq, GState.mk.injEq, true_and, and_true]
   exact ⟨funext hheld, funext hmine, funext fun b => propext (hmt b)⟩
 
@@ -179,8 +179,8 @@ theorem GRun.lift_end {own env : (Nat → Nat) → (Nat → Nat) → RunState �
     (hresv : σ.g.resv = Rv) (hmarks : σ.g.marks = κ.g.marks)
     (hpend : σ.g.pend = κ.g.pend)
     (hmine : ∀ q, σ.mine q = t.held q) (hmt : ∀ b, σ.mineTok b ↔ b ∈ t.raw ++ t.resv)
-    (hhf : σ.hfTok = κ.hfTok) : GRun own env c p σ₀ (κ.liftIn K t R Rv) :=
-  RunState.eq_lift hV hrd hheld hL hD hdels hraw hresv hmarks hpend hmine hmt hhf ▸ h
+    (hhf : σ.hfTok = κ.hfTok) (hcw : σ.callWin = κ.callWin) : GRun own env c p σ₀ (κ.liftIn K t R Rv) :=
+  RunState.eq_lift hV hrd hheld hL hD hdels hraw hresv hmarks hpend hmine hmt hhf hcw ▸ h
 
 /-! ## The domain of one operation -/
 
@@ -629,7 +629,7 @@ theorem CallStep.liftDropOpIdleP {Pw : Nat → Prop} {a : Nat} {V' : AllocView} 
       ⟨(hfr c hc o ho).1, (hfr c hc o ho).2, hT c hc.reachable o ho (hc.tracked ho)⟩) hdec ha
     (fun x ox hq hx hpos => DecRef.heap_eq_of_not_touches hdec (hQd x ox hq hx hpos)) hidle
   refine ⟨L₂, hS, fun {Qm env} => hrun.lift_end rfl rfl (fun q => ?_) (List.append_assoc _ _ _) rfl rfl rfl rfl rfl rfl
-    (fun q => ?_) (fun _ => Iff.rfl) rfl⟩
+    (fun q => ?_) (fun _ => Iff.rfl) rfl rfl⟩
   · simp only [RunState.liftIn, single]
     by_cases e : q = a
     · rw [e]; simp only [ite_true]; omega
@@ -876,7 +876,7 @@ theorem CallStep.liftOwnInIdleP {Pw : Nat → Prop} {K : List InFlight} {s t : C
         (GRun.done (κ.liftIn K s R Rv)).lift_end (by simp only [RunState.liftIn, hset]) rfl (fun q => by
           simp only [RunState.liftIn]; omega) (by simp [RunState.liftIn]) rfl rfl
           (tokNext_same _ _).symm (tokNext_same _ _).symm rfl rfl
-          (fun q => by simp [RunState.liftIn]) (fun _ => Iff.rfl) rfl⟩
+          (fun q => by simp [RunState.liftIn]) (fun _ => Iff.rfl) rfl rfl⟩
   | @free a o _ _ hh ho h1 hk hfo =>
     obtain ⟨hQa, hso, hab⟩ := hdF _ _ hh ho h1 hfo rfl
     have hV := hfo
@@ -1536,6 +1536,7 @@ theorem DisciplineP.callReads_at {Pw : Nat → Prop} {L K : List InFlight} {s : 
     | persistent chain =>
       exact .inr (hchain b o (.persistent chain) hok.1.1 hok (fun y hy => ⟨_, _, _, hl, hc, ⟨o, ho, htr⟩, hy⟩) hc
         (fun h0 h => by have := hpk (Lender.persistent chain).nodes[0]; omega) hcD ho)
+    | call chain => simp only [Lender.OK] at hok
 
 /-- **The ledger premise at a call's state, from the discipline**
 (`CallReads`, `LiftEntry.reads`), at a state `κ` whose view is the

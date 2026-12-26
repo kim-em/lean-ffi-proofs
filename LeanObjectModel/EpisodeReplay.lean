@@ -46,7 +46,18 @@ settlement without a ticket are `.writer` (`.ordinary` and `.zero` admit
 no step with one of the call's writers in flight before or after it, so
 a writer's start is `.writer` too), and its passed increment checks and
 their landings `.check` and `.land`, the ticket's origin the writer's
-slot. What the labels
+slot. A get of the call's (`lean_st_ref_get`, GETWIN-2) is `.ordinary` at
+its exchanges and its unchecked or skipped increment, which change no
+checked add in flight; its checked increment's passed check opens the
+call's get ticket (`.getCheck`, the record `.open` to `.checked`) and its
+commit lands it (`.getLand`, `.checked` to `.incd`), the call's next own
+step (`CallImage`'s first clause, `Ticket.ofCallGet`). At the call's
+window every own step is its get (`WinGet`; `OwnStepS`'s other arms
+run with the window closed):
+between the get's two exchanges the call's thread runs only `inc(val)`
+(io.cpp:1539-1542 at the pin), so in particular none of its stale-check
+landings falls inside a window; and no other thread opens or lands the
+call's get ticket (`EnvImage`). What the labels
 do not tie down: a check's observed count (`.check r`) is constrained
 only to pass (`isUnstuckMt r`), not to be a value the call could have
 read; per-actor read coherence is the separate witness's
@@ -113,12 +124,15 @@ Proved:
   sequencing witness (`GRunS.SeqOn`'s unrestricted instance): the call's
   landings are `CheckedLand` steps (`RawLand.checkedLand`: the raw RMW,
   in band, with its skips made writes by passes), its labels give the
-  witness's three guards.
+  witness's three guards, and a landing's window is closed by the image's
+  window guard (`WinGet`, GETWIN-2: at the call's window its step is its
+  get).
 - `headroomAt`: with the literal weights, the budget, the run's
   discipline at entry, the policy premises (`Q₀` within `Q`, and a
   positive caller count `hf` on what is in `Q` but not `Q₀`) and the
   ledger's pending drops at most the releases in flight at every cut
-  (`ReleaseLedger`), `Headroom` at every cut of the run.
+  (`ReleaseLedger`), `Headroom` at every cut of the run, through the
+  call's get windows too.
 
 The definitions are trusted (docs/TRUST.md) but `SpendInv`,
 `EntrySpend`, `recWeight`, the `pass` helpers and `ReleaseLedger` (a
@@ -217,13 +231,17 @@ inductive ZeroPath where
 own operation, a zero-size call (its effect and path, an optional
 annotation: `.ordinary` admits one too), a writer's step, a passed check (a count it observed,
 constrained only to pass, the module docstring), a checked add's
-landing. -/
+landing; a get of the call's passed check, opening its checked
+increment's ticket (`getCheck`), and that increment's commit, landing it
+(`getLand`; GETWIN-2). -/
 inductive CallLabel where
   | ordinary
   | zero (a : Nat) (path : ZeroPath)
   | writer (w : EdgeWriter)
   | check (observed : Int)
   | land
+  | getCheck
+  | getLand
 
 /-- **A block** (trusted, docs/TRUST.md; OP3-6a): its motion, the call's
 label if it is the call's step, and the cut after it. -/
@@ -319,6 +337,25 @@ of the call's thread. -/
 def Ticket.ofCall (t : Ticket) (tid : Nat) : Prop :=
   t.record = .staleCheck tid t.target
 
+/-- **The call's get ticket** (trusted, docs/TRUST.md; OP3-6a, GETWIN-2):
+a get's checked increment on the ref the call's window names at `s`
+(`RunState.callWin`), the call's own get's (`lean_st_ref_get`'s `inc(val)`,
+io.cpp:1541 at the pin). -/
+def Ticket.ofCallGet (t : Ticket) (s : RunState) : Prop :=
+  ∃ x l, t.record = .refGet x t.target .checked l ∧ s.callWin = some x
+
+/-- **The call's step at its window is its get** (trusted, docs/TRUST.md;
+OP3-6a, GETWIN-2): with the call's window open before or after the step,
+the step is a get of the call's (`OwnGet`, at `GRunS.Seq`'s writer
+predicate), as `OwnStepS` admits (its other arms run with the window
+closed). Between the get's two
+exchanges the call's thread runs only `inc(val)` (io.cpp:1539-1542 at the
+pin), so no other step of the call's, its stale-check landings included,
+falls inside the window. -/
+def WinGet (C : Context) (W : List Nat) (s : RunState) (st : RunStep) : Prop :=
+  s.callWin.isSome ∨ st.post.callWin.isSome →
+    ∃ x w, OwnGet C.A C.Q C.tid (fun d => d ∈ W ∨ d ∈ s.g.callW W st.post.g) C.hf st.c st.p s st.post x w
+
 /-- **One of the call's writers is in flight** (trusted, docs/TRUST.md;
 OP3-6a). -/
 def WriterActive (W : List Nat) (g : GState) : Prop :=
@@ -378,11 +415,13 @@ def OwnImage (C : Context) (W : List Nat) (s : RunState) (st : RunStep) : Prop :
     (fun d => d ∈ W ∨ d ∈ s.g.callW W st.post.g) C.hf st.c st.p s st.post
 
 /-- **The call's labelled step** (trusted, docs/TRUST.md; OP3-6a): while a
-ticket of the call's is open, the call's next own step lands it; each
-label's edge (the module docstring). -/
+ticket of the call's is open, the call's next own step lands it, and so
+while its get ticket is (GETWIN-2); at its window the step is its get
+(`WinGet`); each label's edge (the module docstring). -/
 def CallImage (C : Context) (W : List Nat) (x : Snapshot)
     (s : RunState) (st : RunStep) (m : Move) (l : CallLabel) : Prop :=
-  (∀ t ∈ x.opened, t.ofCall C.tid → ∃ u, m = .lands u ∧ u.id = t.id) ∧
+  ((∀ t ∈ x.opened, t.ofCall C.tid → ∃ u, m = .lands u ∧ u.id = t.id) ∧
+    (∀ t ∈ x.opened, t.ofCallGet s → ∃ u, m = .lands u ∧ u.id = t.id) ∧ WinGet C W s st) ∧
   match m, l with
   | .ordinary, .ordinary =>
       ¬ WriterActive W s.g ∧ ¬ WriterActive (s.g.callW W st.post.g) st.post.g ∧ OwnImage C W s st
@@ -402,10 +441,22 @@ def CallImage (C : Context) (W : List Nat) (x : Snapshot)
       st.post.g.pend = t.record :: s.g.pend ∧
       PendStepX C.A st.c st.p s.g st.post.g ∧ OwnImage C W s st
   | .lands t, .land => CallLand C W t s st
+  | .opens t, .getCheck =>
+      ¬ WriterActive W s.g ∧
+      (∃ x l, t.record = .refGet x t.target .checked l ∧ s.callWin = some x ∧
+        .refGet x t.target .open l ∈ s.g.pend ∧
+        st.post.g.pend = s.g.pend.map fun op => if op = .refGet x t.target .open l then t.record else op) ∧
+      OwnImage C W s st
+  | .lands t, .getLand =>
+      ¬ WriterActive W s.g ∧
+      (∃ x l, t.record = .refGet x t.target .checked l ∧ s.callWin = some x ∧ t.record ∈ s.g.pend ∧
+        st.post.g.pend = s.g.pend.map fun op => if op = t.record then .refGet x t.target .incd l else op) ∧
+      OwnImage C W s st
   | _, _ => False
 
 /-- **Another thread's step** (trusted, docs/TRUST.md; OP3-6a): an
-`OtherStepT` edge; a ticket it opens or lands not the call's, opened by
+`OtherStepT` edge; a ticket it opens or lands not the call's, nor the
+call's get ticket (GETWIN-2), opened by
 `PendStepX`, landed by `CheckedLand` or `WriterLand` (a stale check) or
 by `PendStepX` (an acquisition's or a get's commit). -/
 def EnvImage (C : Context) (W : List Nat) (s : RunState) (st : RunStep)
@@ -413,9 +464,9 @@ def EnvImage (C : Context) (W : List Nat) (s : RunState) (st : RunStep)
   OtherStepT C.A C.Ψ C.Q C.P C.tid (· ∈ W) C.hf st.c st.p s st.post ∧
   match m with
   | .ordinary => True
-  | .opens t => ¬ t.ofCall C.tid ∧ PendStepX C.A st.c st.p s.g st.post.g
+  | .opens t => (¬ t.ofCall C.tid ∧ ¬ t.ofCallGet s) ∧ PendStepX C.A st.c st.p s.g st.post.g
   | .lands t =>
-      ¬ t.ofCall C.tid ∧
+      (¬ t.ofCall C.tid ∧ ¬ t.ofCallGet s) ∧
       match t.record with
       | .staleCheck tid a =>
           (st.c = zeroRefs ∧ st.p = t.refs ∧
@@ -1074,8 +1125,50 @@ theorem map_eq_self_of {α : Type} {f : α → α} : ∀ {l : List α}, l.map f 
     · exact h.1
     · exact map_eq_self_of h.2 y hy
 
+/-- **A get of the call's keeps every stale check in flight**: it adds a
+get record, replaces one, or erases one. -/
+theorem _root_.LeanObjectModel.OwnGet.staleCheck_le {A : AddrProfile} {Q : Nat → Prop} {tid : Nat} {cw : Nat → Prop}
+    {hf c p : Nat → Nat} {s s₁ : RunState} {x w : Nat} (g : OwnGet A Q tid cw hf c p s s₁ x w)
+    (t a : Nat) : s.g.pend.count (.staleCheck t a) ≤ s₁.g.pend.count (.staleCheck t a) := by
+  rcases g.phase with ⟨-, -, -, l, e, -⟩ | ⟨-, -, -, l, b, b', -, -, e, -⟩ | ⟨-, -, -, l, -, e, -⟩
+  · rw [e]; exact List.count_le_count_cons
+  · rw [e]
+    exact PendingOp.count_map_replace_other (by simp)
+  · have hne : PendingOp.staleCheck t a ≠ .refGet x w .incd l := by simp
+    exact Nat.le_of_eq (by rw [e, List.count_erase_of_ne hne])
+
+/-- **A step lowering a stale check in flight is at no window of the
+call's** (`WinGet`): a get keeps every stale check (`OwnGet.staleCheck_le`),
+so with the guard the window is closed at both ends. -/
+theorem WinGet.closed_of_lt {C : Context} {W : List Nat} {s : RunState} {st : RunStep}
+    (hwin : WinGet C W s st) {t a : Nat}
+    (hlt : st.post.g.pend.count (.staleCheck t a) < s.g.pend.count (.staleCheck t a)) :
+    s.callWin = none ∧ st.post.callWin = none := by
+  by_cases hw : s.callWin.isSome ∨ st.post.callWin.isSome
+  · obtain ⟨_, _, g⟩ := hwin hw
+    have := g.staleCheck_le t a
+    omega
+  · simp only [not_or, Option.not_isSome_iff_eq_none] at hw
+    exact hw
+
+/-- **At no window, `WinGet` holds**: with the call's window closed at
+both ends the guard is vacuous. -/
+theorem WinGet.of_none {C : Context} {W : List Nat} {s : RunState} {st : RunStep}
+    (hw : s.callWin = none) (hw' : st.post.callWin = none) : WinGet C W s st := by
+  intro h
+  rw [hw, hw'] at h
+  simp at h
+
+/-- **At no window, no ticket is the call's get ticket.** -/
+theorem Ticket.not_ofCallGet {t : Ticket} {s : RunState} (hw : s.callWin = none) :
+    ¬ t.ofCallGet s := by
+  rintro ⟨_, _, -, h⟩
+  rw [hw] at h
+  cases h
+
 /-- **The call's labelled step is a `GRunS.Seq` own step**: its edge and
-the three guards. -/
+the three guards, a landing's window closed by the image's window guard
+(`WinGet.closed_of_lt`). -/
 theorem CallImage.seq {C : Context} {W : List Nat} {x y : Snapshot} {s : RunState} {st : RunStep}
     {m : Move} {l : CallLabel} (hci : CallImage C W x s st m l) (hm : x.matches s.g)
     (hwf : x.WF) (hr : m.replay x y)
@@ -1088,7 +1181,7 @@ theorem CallImage.seq {C : Context} {W : List Nat} {x y : Snapshot} {s : RunStat
       ((∃ w ∈ s.g.writers, w.dst ∈ W) → st.post.g.pend ≠ s.g.pend) ∧
       ((∃ w ∈ s.g.writers, w.dst ∈ W) → (∃ a, 0 < s.g.pend.count (.staleCheck C.tid a)) →
         st.post.g.writers ≠ s.g.writers) := by
-  obtain ⟨hopen, hcase⟩ := hci
+  obtain ⟨⟨hopen, -, hwin⟩, hcase⟩ := hci
   -- a stale check of the call's in flight: the step lands its ticket
   have hland : ∀ a, 0 < s.g.pend.count (.staleCheck C.tid a) →
       ∃ t ∈ x.opened, m = .lands t ∧ t.target = a := by
@@ -1116,6 +1209,22 @@ theorem CallImage.seq {C : Context} {W : List Nat} {x y : Snapshot} {s : RunStat
     exact ⟨hown, fun a ha => absurd ha (noLand (fun _ h => Move.noConfusion h) a),
       fun _ e => by rw [hpend] at e; exact List.cons_ne_self _ _ e,
       fun _ ⟨a, ha⟩ => absurd ha (noLand (fun _ h => Move.noConfusion h) a)⟩
+  | .opens t, .getCheck, ⟨hW, _, hown⟩ =>
+    exact ⟨hown, fun a ha => absurd ha (noLand (fun _ h => Move.noConfusion h) a), fun h => absurd h hW,
+      fun h => absurd h hW⟩
+  | .lands t, .getLand, ⟨hW, ⟨x', l', hrec, _⟩, hown⟩ =>
+    -- a stale check of the call's in flight would be the ticket this step
+    -- lands, whose record is a get's
+    refine ⟨hown, fun a ha => ?_, fun h => absurd h hW, fun h => absurd h hW⟩
+    exfalso
+    obtain ⟨u, hu, -, hof, -⟩ := Snapshot.callTicket hm hwf ha
+    obtain ⟨u', e, hid⟩ := hopen u hu hof
+    cases e
+    have htu := Snapshot.ticket_eq hwf hu hr.1.1 hid
+    subst htu
+    unfold Ticket.ofCall at hof
+    rw [hrec] at hof
+    cases hof
   | .lands t, .land, ⟨hof, horig, hc, hmineTok, hhfTok, hidle, hw⟩ =>
     have ht : t ∈ x.opened := hr.1.1
     obtain ⟨htw, -⟩ := hwf.2.2 t ht
@@ -1156,8 +1265,9 @@ theorem CallImage.seq {C : Context} {W : List Nat} {x y : Snapshot} {s : RunStat
       obtain ⟨hraw, hp, hacc, hmine⟩ := hw
       have hcl := hraw.checkedLand htw.1 htw.2.1 ho hs hb
       have hpend := hcl.pend
-      exact ⟨.land hcl hc hp hacc hmine hmineTok hhfTok hidle,
-        hsc st.post.g.pend (fun a => by rw [hpend]),
+      have hdec := hsc st.post.g.pend (fun a => by rw [hpend])
+      obtain ⟨hw₀, hw₁⟩ := hwin.closed_of_lt (hdec t.target (by omega))
+      exact ⟨.land hcl hc hp hacc hmine hmineTok hhfTok hidle (hw₁.trans hw₀.symm) hw₀, hdec,
         fun h => absurd h horig, fun h => absurd h horig⟩
     | some w =>
       rw [hwt] at hw horig
@@ -1166,7 +1276,9 @@ theorem CallImage.seq {C : Context} {W : List Nat} {x y : Snapshot} {s : RunStat
       have hwl : WriterLand C.A C.tid w t.target t.amount s.g st.post.g := ⟨horig.2, u, hcl, htake⟩
       have hpend := hwl.facts.2.2.2.2.2.2.2.2.2
       have hsc' := hsc st.post.g.pend (fun a => by rw [hpend, count_mapWriter_staleCheck])
-      refine ⟨.writerLand hwl (.inl horig.1) hc hp hmine hmineTok hhfTok hidle, hsc', ?_, ?_⟩
+      obtain ⟨hw₀, hw₁⟩ := hwin.closed_of_lt (hsc' t.target (by omega))
+      refine ⟨.writerLand hwl (.inl horig.1) hc hp hmine hmineTok hhfTok hidle (hw₁.trans hw₀.symm) hw₀,
+        hsc', ?_, ?_⟩
       · intro _ e
         have := hsc' t.target (by omega)
         rw [e] at this

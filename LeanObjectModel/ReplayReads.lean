@@ -45,7 +45,15 @@ What a match supplies, for the call (thread `C.tid`, one incarnation):
   test's source of the observed count; each call landing's record: its
   RMW the modification after the pre-cut's, current at the post-cut; a
   check and the call's next own step, its landing, one record; a check
-  with no later own step not landed before any later cut's modification.
+  with no later own step not landed before any later cut's modification;
+- with the extension `CallWitnessMatchGet` (GETWIN-2), the call's get's
+  test and landing (`getCheck`, `getLand`): their records the call's
+  actor's, with lifetime and amount, the landing's RMW the modification
+  after the pre-cut's, current at the post-cut; the test and its landing
+  one record (`getPair`), an unlanded test's record not landed early
+  (`getExitOpen`). The results below take
+  `CallWitnessMatch` only; the producers (`toCallWitnessMatchGet`,
+  SizedHeadroom.lean) give the extension.
 
 The labels stay a model-edge attribution: the match orders nothing in the
 actor's program order (the witness's own laws, `Coherent` and
@@ -75,7 +83,8 @@ Proved:
   every cut between the landings (`ActorWitness.atMostOneLandingPerEpisode`).
 
 Nothing here is trusted (docs/TRUST.md's coverage block lists
-`CallWitnessMatch`, its `actor` and `life`, and `FrozenCuts`).
+`CallWitnessMatch`, its `actor` and `life`, `CallWitnessMatchGet`, and
+`FrozenCuts`).
 -/
 
 @[expose] public section
@@ -172,6 +181,43 @@ def CallWitnessMatch.actor {C : Context} {h : History} {w : C11Witness}
 def CallWitnessMatch.life {C : Context} {h : History} {w : C11Witness}
     (link : CallWitnessMatch C h w) (k a : Nat) : Lifetime :=
   ⟨a, link.birth k a⟩
+
+/-- **A match with the call's get** (not trusted: a premise, like
+`CallWitnessMatch`, GETWIN-2): the call's get's test (a block with
+`.getCheck`, opening a ticket) and landing (`.getLand`) recorded as the
+call's actor's checked add (`record`), of the ticket's lifetime and
+amount, the landing's RMW the modification after the pre-cut's, current
+at the post-cut; the test and the call's next own step, the landing, one
+record (`getPair`), and a test with no later own step not landed before
+any later cut's modification (`getExitOpen`), as `pair` and `exitOpen`
+give for a call check. A get's increment in its window is then one checked
+add of the call's own, not another thread's nor two. The test's record
+carries no source clause: the `.getCheck` label records no observed count.
+No result in this file uses these fields: the consumers take
+`CallWitnessMatch`, the producers give this. -/
+structure CallWitnessMatchGet (C : Context) (h : History) (w : C11Witness)
+    extends CallWitnessMatch C h w where
+  getCheck : ∀ (j : Nat) (b : Block) (t : Ticket), h.blocks[j]? = some b →
+    b.call = some .getCheck → b.motion = .opens t →
+    ∃ c, w.checks[record j]? = some c ∧ c.actor = ⟨C.tid, incarnation⟩ ∧
+      c.target = ⟨t.target, birth j t.target⟩ ∧ c.amount = t.amount
+  getLand : ∀ (l : Nat) (b : Block) (t : Ticket), h.blocks[l]? = some b →
+    b.call = some .getLand → b.motion = .lands t →
+    ∃ c p, w.checks[record l]? = some c ∧ c.actor = ⟨C.tid, incarnation⟩ ∧
+      c.target = ⟨t.target, birth l t.target⟩ ∧
+      c.amount = t.amount ∧ c.land = some (p, modAt (l + 1) t.target) ∧
+      modAt l t.target + 1 = modAt (l + 1) t.target
+  getPair : ∀ (j l : Nat) (bj bl : Block), j < l → h.blocks[j]? = some bj →
+    bj.call = some .getCheck → h.blocks[l]? = some bl → bl.call = some .getLand →
+    (∀ (k : Nat) (bk : Block), j < k → k < l → h.blocks[k]? = some bk → bk.call = none) →
+    record l = record j
+  getExitOpen : ∀ (j : Nat) (b : Block) (t : Ticket) (c : CheckedAdd) (p m : Nat),
+    h.blocks[j]? = some b → b.call = some .getCheck → b.motion = .opens t →
+    (∀ (k : Nat) (bk : Block), j < k → h.blocks[k]? = some bk → bk.call = none) →
+    w.checks[record j]? = some c → c.land = some (p, m) →
+    ∀ (k : Nat) (x : Snapshot) (v : Cell), j < k → h.cuts[k]? = some x →
+      x.live t.target = some v → (⟨t.target, birth k t.target⟩ : Lifetime) = c.target →
+      modAt k t.target < m
 
 /-! ## The call's blocks in a replay -/
 

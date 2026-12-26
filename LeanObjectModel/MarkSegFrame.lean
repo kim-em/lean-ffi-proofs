@@ -89,7 +89,7 @@ theorem DisciplineP.not_pendReach {Pw Q : Nat → Prop} {hf : Nat → Nat} {s : 
 theorem DisciplineP.not_mem_pend_nodes {Pw Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     (hd : DisciplineP Q Pw hf s) {x : Nat} (hA : ¬ Accessible hf s x) :
     ∀ op ∈ s.g.pend, x ∉ op.nodes :=
-  fun op hop hn => hd.not_pendReach hA (.root (.inr (.inr ⟨op, hop, hn⟩)))
+  fun op hop hn => hd.not_pendReach hA (.root (.inr (.inr ⟨op, hop, hd.noCallLoan _ hop, hn⟩)))
 
 /-- **Along busy own steps and other threads' steps, what the call holds
 and the threads and deletions do not reach stays so**, the discipline

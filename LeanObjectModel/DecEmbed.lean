@@ -455,6 +455,37 @@ theorem WriterEdge.callW_nil_of_not {tid : Nat} {s s' : RunState}
 
 variable {Ψ : RetPolicy} {Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat}
 
+/-- **A get is no allocator action changing the heap or the raw blocks**:
+its open and close rewrite an allocated ref's slot, which an allocator
+action neither keeps nor allocates nor frees; its advance moves a count,
+which it does not either, and keeps the raw blocks. -/
+theorem OwnGet.not_allocStep {Q : Nat → Prop} {tid : Nat} {cw : Nat → Prop} {hf c p c' p' : Nat → Nat}
+    {s s' : RunState} {x w : Nat} (g : OwnGet A Q tid cw hf c p s s' x w)
+    (ha : AllocStep A c' p' s.g s'.g)
+    (hX : s'.g.V.heap ≠ s.g.V.heap ∨ (s'.g.raw ≠ s.g.raw ∧ ∀ q, p q = 0)) : False := by
+  obtain ⟨cg, pg, hps⟩ := g.step
+  rcases g.phase with ⟨-, -, -, l, e, -⟩ | ⟨-, -, -, l, b, b', hm, hadv, e, -⟩ | ⟨-, -, -, l, hm, e, -⟩
+  · obtain ⟨hh, size, hx, hw0, -, -, -, -, -, -, hV, -⟩ := hps.open_inv e
+    have e' : s'.g.V.heap x = some (hh, .sealed .ref size [0]) := by rw [hV]; simp [LeanHeap.set]
+    rcases ha.heap x with e₁ | ⟨e₁, -⟩ | ⟨o, -, e₁, -⟩
+    · rw [e', hx] at e₁; simp at e₁; omega
+    · rw [hx] at e₁; cases e₁
+    · rw [e'] at e₁; cases e₁
+  · obtain ⟨-, hmv, hlive, -, -, -, -, -, hraw, -⟩ := hps.adv_facts hm hadv e
+    rcases hX with hX | ⟨hX, -⟩
+    · apply hX; funext y
+      rcases ha.heap y with e₁ | ⟨e₁, o, e₂, -⟩ | ⟨o, e₁, e₂, -⟩
+      · exact e₁
+      · rw [hmv.1 y e₁ id] at e₂; cases e₂
+      · obtain ⟨o', ho'⟩ := hlive y o e₁; rw [e₂] at ho'; cases ho'
+    · exact hX hraw
+  · obtain ⟨hh, size, hx, -, hw0, -, hV, -⟩ := hps.close_inv hm e
+    have e' : s'.g.V.heap x = some (hh, .sealed .ref size [w]) := by rw [hV]; simp [LeanHeap.set]
+    rcases ha.heap x with e₁ | ⟨e₁, -⟩ | ⟨o, -, e₁, -⟩
+    · rw [e', hx] at e₁; simp at e₁; omega
+    · rw [hx] at e₁; cases e₁
+    · rw [e'] at e₁; cases e₁
+
 /-- **An allocator action of the split path at the empty index**: an
 adoption or retirement (the heap changes) or a free consuming and
 producing nothing (the raw blocks change). The own step is no writer edge
@@ -501,6 +532,7 @@ theorem OwnStepS.allocAct {c p : Nat → Nat} {s s' : RunState}
     · exact hX (by rw [e])
     · exact hX (by rw [e])
   | land step => exact absurd (CheckedLand.staleCheck_mem step) (hnc _)
+  | get g => exact (g.not_allocStep ha hX).elim
   | @staleSkip b n step hc hp =>
     exfalso
     obtain ⟨hH, -, -, -, -, hraw, -⟩ := step.facts
@@ -785,6 +817,7 @@ theorem OwnStepS.mineTok_keep {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Na
     rw [‹s'.mineTok = fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ s'.g.raw ++ s'.g.resv›]
     exact ⟨.inl hm, hb⟩
   | refx h => rw [h.mineTok]; exact hm
+  | get g => rw [g.mineTok]; exact hm
   | _ => rw [‹s'.mineTok = s.mineTok›]; exact hm
 
 /-- **A retirement's block** (the allocation-to-retirement backing fact):
@@ -2337,6 +2370,7 @@ theorem OwnStepS.marks_or {Q₀ Qm : Nat → Prop} {cw : Nat → Prop} [Decidabl
   | land step => exact .inr step.facts.2.2.2.2.2.2.1
   | staleSkip step => exact .inr step.facts.2.2.2.2.2.1
   | writer step => exact .inr step.raw_eq
+  | get g => obtain ⟨_, _, step⟩ := g.step; exact .inr step.raw_eq
   | writerSettle step => exact .inr step.facts.2.2.2.2.2.2.1
   | writerLand step => exact .inr step.facts.2.2.2.2.2.2.1
 
@@ -2711,7 +2745,8 @@ theorem OtherStepT.frame_reach {W : List Nat} {t : Nat} {c p : Nat → Nat} {s s
   · exact htl.1 (hpr.trans_roots fun r hr => .root (.inl (by
       have := hd.committed r; have := hX r; omega)))
   · exact htl.1 (GState.OpReach.accessibleX hd.pendWF hd.committed hop
-      (fun w e hW => hne (e ▸ h.callWriters w hW)) hro)
+      (fun w e hW => hne (e ▸ h.callWriters w hW))
+      (Bool.eq_false_iff.mpr fun ht => hne (h.noCallLoan op ht)) hro)
 
 /-- **Another thread's step keeps an object the call holds exclusively**
 (`OtherStepP.excl_keep`, through `OtherStepT.legacy`). -/
@@ -2722,13 +2757,13 @@ theorem OtherStepT.excl_keep {W : List Nat} {t : Nat} {c p : Nat → Nat} {s s' 
     fun w hw => h.callWriters w hw
   have hwf : ∀ w ∈ s.g.writers, w.dst ∉ s.g.D ∧ ¬ s.g.Reserved w.dst := fun w hw =>
     ⟨(hd.pendingEdge.wf w hw).notD, (hd.pendingEdge.wf w hw).notReserved⟩
-  rcases h.legacy hwf with hP | ⟨s₂, hP₁, hP₂, t', b, he⟩ | ⟨t', w, b, k, -, hl⟩
+  rcases h.legacy hwf with hP | ⟨s₂, hcw₂, hP₁, hP₂, t', b, he⟩ | ⟨t', w, b, k, -, hl⟩
   · exact hP.excl_keep hd hkeep hx
   · have hc : ∀ w : EdgeWriter, s'.g.pend.count (.writer w) = s₂.g.pend.count (.writer w) := fun w => by
       rw [he, List.count_erase]; simp
     have hk₁ : ∀ w : EdgeWriter, w.dst ∈ W → s₂.g.pend.count (.writer w) = s.g.pend.count (.writer w) :=
       fun w hw => by rw [← hc w]; exact hkeep w hw
-    have hd₂ := (hd.otherStepP hP₁ hk₁).2.1
+    obtain ⟨⟨-, hd₂, -⟩, -⟩ := hd.legacy_split h hcw₂ hP₁ hP₂ he
     exact hP₂.excl_keep hd₂ (fun w _ => hc w) (hP₁.excl_keep hd hk₁ hx)
   · have hfr := h.excl_frame hd hx
     obtain ⟨-, -, hheld, -, hmk, -, -, -, -, -⟩ := hl.facts

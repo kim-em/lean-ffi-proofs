@@ -440,7 +440,7 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
     OtherStep A Ψ Q hf (single a) (fun _ => 0) s
       ⟨⟨V', rd', fun q => s.g.held q + 0 - single a q,
         s.g.L ++ (if (rawCount o.1.rc).isSome ∧ rc' = o.1.rc then [.skippedDrop a] else []),
-        s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, s.mine, s.mineTok, s.hfTok⟩ := by
+        s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, s.mine, s.mineTok, s.hfTok, s.callWin⟩ := by
   have ha1 : 1 ≤ s.g.held a := by omega
   obtain ⟨haD, -⟩ := hd.inv.1.held_live ha1
   have hv : Visible hf s a := .root (by
@@ -469,7 +469,7 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x ox hx hpos hne => ?_, fun x ox o' y hx hx' hlt _ _ => ?_, rfl, rfl, fun b hb => ?_,
     OtherStep.staleRule_of fun y z _ _ => ?_, fun x hx hch => ?_, fun x hx hx' => absurd hx hx',
-    fun w hwr _ => ?_, rfl, .inl rfl, fun op hop y hy oy hoy => ?_⟩
+    fun w hwr _ => ?_, rfl, .inl rfl, fun op hop y hy oy hoy => ?_, fun _ _ => rfl⟩
   · have := hd.markHeld_le q
     simp only [GState.markHeld] at this ha ⊢
     by_cases e : q = a
@@ -570,7 +570,7 @@ def DecEachDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) : RunStat
       ∀ V₁ rd₁ L₂, DecRef w σ.g.V σ.g.rd (.ok (V₁, rd₁)) → DropSkips σ.g.V.heap V₁.heap w L₂ →
         DecEachDom A Q hf ⟨⟨V₁, rd₁, fun q => σ.g.held q - single w q, σ.g.L ++ L₂, σ.g.D, σ.g.dels,
           σ.g.raw,
-          σ.g.resv, σ.g.marks, σ.g.pend⟩, fun q => σ.mine q - single w q, σ.mineTok, σ.hfTok⟩ ws
+          σ.g.resv, σ.g.marks, σ.g.pend⟩, fun q => σ.mine q - single w q, σ.mineTok, σ.hfTok, σ.callWin⟩ ws
 
 /-- **`DecEach` as the call's own steps**, from a laid-out state of the
 discipline in which the call holds the words' references, each drop's

@@ -77,22 +77,32 @@ theorem RetPolicy.FramesBelow.nil (hf : Nat → Nat) : RetPolicy.FramesBelow hf 
 
 /-- The entry state of a callee called from `σ` with the references `a`:
 the same global state; the callee holds `a` and no storage token; the
-caller's tokens are among its frame's. -/
+caller's tokens are among its frame's; the callee has no get window open
+(a call is made outside the caller's window: the caller's thread is
+between `lean_st_ref_get`'s exchanges only inside that function, which
+calls nothing, src/runtime/io.cpp:1531-1547 at the pin 4b0b4e96). -/
 def RunState.callee (σ : RunState) (a : Nat → Nat) : RunState :=
-  ⟨σ.g, a, fun _ => False, fun b => σ.hfTok b ∨ σ.mineTok b⟩
+  ⟨σ.g, a, fun _ => False, fun b => σ.hfTok b ∨ σ.mineTok b, none⟩
 
 /-- A state `t` of a callee called from `σ` with `a`, seen from the
 caller: the same global state; the caller holds the callee's references
 and what it kept over the call, the callee's tokens and its own; its
-frame's tokens are its caller's. -/
+frame's tokens are its caller's; the thread's get window is the callee's
+while one is open (`t.callWin`), and the caller's otherwise. The caller
+calls outside its own window (`RunState.callee`), so while the callee runs
+the window seen from the caller is the callee's, and once the callee's is
+closed (at its return, which `lean_st_ref_get` makes only after its
+restore, io.cpp:1542-1545 at the pin 4b0b4e96) the caller's value comes
+back. -/
 def RunState.resume (σ : RunState) (a : Nat → Nat) (t : RunState) : RunState :=
-  ⟨t.g, fun q => t.mine q + (σ.mine q - a q), fun b => t.mineTok b ∨ σ.mineTok b, σ.hfTok⟩
+  ⟨t.g, fun q => t.mine q + (σ.mine q - a q), fun b => t.mineTok b ∨ σ.mineTok b, σ.hfTok,
+    t.callWin.or σ.callWin⟩
 
 /-- Resuming at the callee's entry is the caller's state. -/
 theorem RunState.resume_callee {σ : RunState} {a : Nat → Nat} (ha : ∀ q, a q ≤ σ.mine q) :
     σ.resume a (σ.callee a) = σ := by
-  obtain ⟨g, mine, mt, ht⟩ := σ
-  simp only [RunState.resume, RunState.callee, RunState.mk.injEq, true_and, and_true]
+  obtain ⟨g, mine, mt, ht, cw⟩ := σ
+  simp only [RunState.resume, RunState.callee, RunState.mk.injEq, true_and, and_true, Option.none_or]
   refine ⟨funext fun q => ?_, funext fun b => propext ⟨fun h => h.resolve_left id, .inr⟩⟩
   have := ha q; simp only at this; omega
 
@@ -372,6 +382,7 @@ theorem OtherStepP.resume {Pw : Nat → Prop} {Q Q' : Nat → Prop} {hf c p : Na
   callMarks := h.callMarks
   pend_eq := h.pend_eq
   pendFrame := h.pendFrame
+  noCallLoan := h.noCallLoan
 
 /-- **Another thread's step relative to the callee's frame is one
 relative to the caller's**, seen through `resume`: the sums it reads are
@@ -403,6 +414,7 @@ theorem OtherStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
   callMarks := (OtherStepP.resume hQ h hht).callMarks
   pend_eq := (OtherStepP.resume hQ h hht).pend_eq
   pendFrame := (OtherStepP.resume hQ h hht).pendFrame
+  noCallLoan := (OtherStepP.resume hQ h hht).noCallLoan
 
 /-! ## The callee's run is the caller's -/
 
@@ -485,7 +497,8 @@ theorem DisciplineP.callee {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → 
       rw [← CallAccessible.resume (σ := σ) (a := a) (σ.callee a), RunState.resume_callee ha] at hca
       rw [← Accessible.resume (σ := σ) (a := a) (σ.callee a),
         ← DelAccess.resume (σ := σ) (a := a) (σ.callee a), RunState.resume_callee ha]
-      exact hd.threadLocal x o hca ho hu }
+      exact hd.threadLocal x o hca ho hu
+    noCallLoan := hd.noCallLoan }
 
 /-- **The callee's discipline at its entry**, from the caller's: the
 callee's frame holds what the caller's does and what the caller keeps,
@@ -1368,7 +1381,7 @@ def ReleaseEntry (σ : RunState) (f : Nat) (fixed : List Nat) (V₁ : AllocView)
   ∃ K, ReleaseSkips σ.g.V.heap V₁.heap f K ∧
     s₁ = ⟨⟨V₁, rd₁, fun q => σ.g.held q + argRefs fixed q - single f q, σ.g.L ++ K, σ.g.D, σ.g.dels,
       σ.g.raw, σ.g.resv, σ.g.marks, σ.g.pend⟩, fun q => σ.mine q + argRefs fixed q - single f q, σ.mineTok,
-      σ.hfTok⟩
+      σ.hfTok, σ.callWin⟩
 
 /-- The state at which an over-application of `f` calls its code, from
 `σ` (the state `OverCall.ownRun`'s own steps reach), for the closure at
@@ -1394,7 +1407,7 @@ def OverEntry (σ : RunState) (rf : Bool) (f : Nat) (hdr : ObjHdr) (fixed : List
         (if rf = true ∨ hdr.rc = 1 then single f q else 0), σ.g.L ++ K, σ.g.D, σ.g.dels, raw',
         σ.g.resv, σ.g.marks, σ.g.pend⟩,
       fun q => σ.mine q + argRefs fixed q - (if rf = true ∨ hdr.rc = 1 then single f q else 0), mt,
-      σ.hfTok⟩
+      σ.hfTok, σ.callWin⟩
 
 /-- The state an over-application's `OverReturn` leaves from `s` (the
 caller's state at the code's end), its view `V₃` and bytes `rd₃`
@@ -1412,7 +1425,7 @@ def OverExit (rf : Bool) (f : Nat) (hdr : ObjHdr) (n : Nat) (s : RunState) (V₃
     (¬ (rf = false ∧ hdr.rc ≠ 1) → L' = s.g.L) ∧
     σ₃ = ⟨⟨V₃, rd₃, fun q => s.g.held q - (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0), L',
       s.g.D, s.g.dels, raw', resv', s.g.marks, s.g.pend⟩,
-      fun q => s.mine q - (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0), mt, s.hfTok⟩
+      fun q => s.mine q - (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0), mt, s.hfTok, s.callWin⟩
 
 /-- **The saturated application as one run of the caller's**
 (`lean_apply_*`'s saturated arm, `ApplyAux`'s `.exact`): the closure `f`
@@ -1483,7 +1496,7 @@ theorem ReleaseClosure.nestRunIdle {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s
     rw [argRefs_append, hR]; have := hargs q; omega
   refine ⟨⟨⟨V₁, rd₁, fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - single f q,
     s.g.L ++ K, s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-    fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, s.mineTok, s.hfTok⟩,
+    fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, s.mineTok, s.hfTok, s.callWin⟩,
     ⟨⟨hdr, fn, ar, ho⟩, h, K, hK, by simp only [hR]⟩, rfl, rfl, funext fun q => by simp only [hR], rfl, rfl,
     hidle, hd₁, hl₁,
     hrI.cast (fun _ => rfl) hR, hd₁.callee ha hidle,
@@ -1667,7 +1680,7 @@ theorem OverCall.nestRunIdle {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : Run
   have hc₀le : ∀ q, c₀ q ≤ single f q := fun q => by rw [hc₀']; split <;> omega
   let s₁ : RunState := ⟨⟨V₀, rd₀, fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q -
     c₀ q, s.g.L ++ K, s.g.D, s.g.dels, raw', s.g.resv, s.g.marks, s.g.pend⟩,
-    fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c₀ q, mt, s.hfTok⟩
+    fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c₀ q, mt, s.hfTok, s.callWin⟩
   have ha : ∀ q, a q ≤ s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c₀ q := fun q => by
     simp only [a]; rw [argRefs_append, hR]
     have := hargs q; have := argRefs_take_le args k q; have := hc₀le q; omega

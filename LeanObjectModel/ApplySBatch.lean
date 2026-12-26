@@ -586,11 +586,12 @@ def ApplyIncsEnd (ws : List Nat) (u u' : RunState) : Prop :=
   IncEach ws u.g.V u.g.rd u'.g.V u'.g.rd ∧ (∀ q, u'.g.held q = u.g.held q + ws.count q) ∧
   u'.g.L = u.g.L ++ incEachList u.g.V.heap ws ∧ (∀ q, u'.mine q = u.mine q + ws.count q) ∧
   u'.g.D = u.g.D ∧ u'.g.dels = u.g.dels ∧ u'.g.raw = u.g.raw ∧ u'.g.resv = u.g.resv ∧
-  u'.g.marks = u.g.marks ∧ u'.g.pend = u.g.pend ∧ u'.mineTok = u.mineTok ∧ u'.hfTok = u.hfTok
+  u'.g.marks = u.g.marks ∧ u'.g.pend = u.g.pend ∧ u'.mineTok = u.mineTok ∧ u'.hfTok = u.hfTok ∧
+  u'.callWin = u.callWin
 
 theorem ApplyIncsEnd.refl (u : RunState) : ApplyIncsEnd [] u u :=
   ⟨IncEach.nil _ _, fun _ => by simp, by simp [incEachList], fun _ => by simp,
-    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem ApplyIncsEnd.cons {w : Nat} {ws : List Nat} {u u₁ u' : RunState} {t : ApplySnap}
     (hl : IncLaid A u.g.V u.g.rd (w :: ws)) (hI : RcUpdate (fun rc => incRefN rc 1) w u.g.V u.g.rd t.1 t.2)
@@ -658,14 +659,14 @@ theorem ApplyDomWalk.incs {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Runtim
 theorem RunState.eq_mk {u : RunState} {V : AllocView} {rd : ByteReader} {held : Nat → Nat}
     {L : List InFlight} {D : List Nat} {dels : List DelRun} {raw resv : List (Nat × Nat)}
     {marks : List Marking} {pend : List PendingOp} {mine : Nat → Nat} {mt hft : Nat × Nat → Prop}
-    (h1 : u.g.V = V) (h2 : u.g.rd = rd) (h3 : ∀ q, u.g.held q = held q) (h4 : u.g.L = L)
+    {cw : Option Nat} (h1 : u.g.V = V) (h2 : u.g.rd = rd) (h3 : ∀ q, u.g.held q = held q) (h4 : u.g.L = L)
     (h5 : u.g.D = D) (h6 : u.g.dels = dels) (h7 : u.g.raw = raw) (h8 : u.g.resv = resv)
     (h9 : u.g.marks = marks) (h10 : u.g.pend = pend) (h11 : ∀ q, u.mine q = mine q)
-    (h12 : u.mineTok = mt) (h13 : u.hfTok = hft) :
-    u = ⟨⟨V, rd, held, L, D, dels, raw, resv, marks, pend⟩, mine, mt, hft⟩ := by
-  obtain ⟨⟨V', rd', held', L', D', dels', raw', resv', marks', pend'⟩, mine', mt', hft'⟩ := u
-  simp only at h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13
-  subst h1 h2 h4 h5 h6 h7 h8 h9 h10 h12 h13
+    (h12 : u.mineTok = mt) (h13 : u.hfTok = hft) (h14 : u.callWin = cw) :
+    u = ⟨⟨V, rd, held, L, D, dels, raw, resv, marks, pend⟩, mine, mt, hft, cw⟩ := by
+  obtain ⟨⟨V', rd', held', L', D', dels', raw', resv', marks', pend'⟩, mine', mt', hft', cw'⟩ := u
+  simp only at h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14
+  subst h1 h2 h4 h5 h6 h7 h8 h9 h10 h12 h13 h14
   rw [show held' = held from funext h3, show mine' = mine from funext h11]
 
 /-- A domain walk asked only from a reached state. -/
@@ -752,7 +753,7 @@ theorem ApplyPostWalk.release {Q : Nat → Prop} {hf : Nat → Nat} {E : Runtime
       rw [ho] at ho'; cases ho'
       refine ⟨⟨hdr, fn, ar, ho⟩, hRC, [], ⟨_, ho, fun _ => rfl, fun h => absurd h1 h⟩, ?_⟩
       exact RunState.eq_mk rfl rfl (fun q => by simp only [hcl]) (by simp) rfl rfl rfl rfl rfl rfl
-        (fun q => by simp only [hcl]) rfl rfl
+        (fun q => by simp only [hcl]) rfl rfl rfl
   · simp only [ApplyReleaseProg, h1, ↓reduceIte] at h ⊢
     obtain ⟨t₂, l₁, l₂, rfl, h₁, h₂⟩ := h.split
     obtain ⟨hn₁, hn₂⟩ := hn.of_append
@@ -765,7 +766,7 @@ theorem ApplyPostWalk.release {Q : Nat → Prop} {hf : Nat → Nat} {E : Runtime
         ⟨hd, hl, hr.2.2⟩) ⟨hd, hl, hr.2.2⟩
       intro _
       refine ⟨rfl, fun _ u hP hru => ?_⟩
-      obtain ⟨hinc, hh, hL, hm, hD', hdl, hraw, hrv, hmk, hpd, hmt, hft⟩ := hend
+      obtain ⟨hinc, hh, hL, hm, hD', hdl, hraw, hrv, hmk, hpd, hmt, hft, hcw⟩ := hend
       obtain ⟨L₂, hS, rfl⟩ := hP
       refine hK _ hru rfl ?_
       have hH : u₂.g.V.heap = s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs := by
@@ -773,7 +774,7 @@ theorem ApplyPostWalk.release {Q : Nat → Prop} {hf : Nat → Nat} {E : Runtime
       refine ⟨⟨hdr, fn, ar, ho⟩, hRC, incEachList s.g.V.heap (ObjBody.closure fn ar fixed).refs ++ L₂,
         ⟨_, ho, fun h => absurd h h1, fun _ => ⟨L₂, rfl, by rw [← hH]; exact hS⟩⟩, ?_⟩
       exact RunState.eq_mk rfl rfl (fun q => by simp only [hh, hcl]) (by rw [hL, List.append_assoc])
-        hD' hdl hraw hrv hmk hpd (fun q => by simp only [hm, hcl]) hmt hft
+        hD' hdl hraw hrv hmk hpd (fun q => by simp only [hm, hcl]) hmt hft hcw
 
 /-- The release's domains, from `ReleaseDom`, at the states the walk
 reaches, with no inner step; the end `ReleaseEntry`. -/
@@ -798,12 +799,12 @@ theorem ApplyDomWalk.release {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
     refine ⟨⟨hdr, fn, ar, ho⟩, ⟨hdr, fn, ar, fixed, ho, by rw [iteT h1]; exact hp⟩, [],
       ⟨_, ho, fun _ => rfl, fun h => absurd h1 h⟩, ?_⟩
     exact RunState.eq_mk rfl rfl (fun q => by simp only [hcl]) (by simp) rfl rfl rfl rfl rfl rfl
-      (fun q => by simp only [hcl]) rfl rfl
+      (fun q => by simp only [hcl]) rfl rfl rfl
   · simp only [ApplyReleaseProg, h1, ↓reduceIte]
     obtain ⟨hQw, hQf', hfx⟩ := hRD.2 h1
     refine ApplyDomWalk.append (ApplyDomWalk.incs _ s (hlaid h1) hQw fun u₂ _ hend => ?_)
     intro _ t hp
-    obtain ⟨hinc, hh, hL, hm, hD', hdl, hraw, hrv, hmk, hpd, hmt, hft⟩ := hend
+    obtain ⟨hinc, hh, hL, hm, hD', hdl, hraw, hrv, hmk, hpd, hmt, hft, hcw⟩ := hend
     have hH : u₂.g.V.heap = s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs := by
       rw [hinc.1]; rfl
     have hB : u₂.g.V.blocks = s.g.V.blocks := by rw [hinc.1]
@@ -813,7 +814,7 @@ theorem ApplyDomWalk.release {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
       incEachList s.g.V.heap (ObjBody.closure fn ar fixed).refs ++ L₂,
       ⟨_, ho, fun h => absurd h h1, fun _ => ⟨L₂, rfl, by rw [← hH]; exact hS⟩⟩, ?_⟩
     exact RunState.eq_mk rfl rfl (fun q => by simp only [hh, hcl]) (by rw [hL, List.append_assoc])
-      hD' hdl hraw hrv hmk hpd (fun q => by simp only [hm, hcl]) hmt hft
+      hD' hdl hraw hrv hmk hpd (fun q => by simp only [hm, hcl]) hmt hft hcw
 
 /-! ## `OverCall` and `OverReturn` -/
 
@@ -910,20 +911,20 @@ theorem OverEntry.of_retire {E : RuntimeEnv A} {s u : RunState} {f : Nat} {hdr :
   refine ⟨⟨fn, ar, ho, by simp only [OverCall, Bool.false_eq_true, ↓reduceIte, h1]; exact ⟨hb, hn, by simp, by simp⟩⟩,
     [], _, _, ⟨_, ho, by simp [h1]⟩, .inr ⟨rfl, h1, rfl, rfl⟩, ?_⟩
   exact RunState.eq_mk rfl rfl (fun q => by simp [hcl, h1]) (by simp) rfl rfl rfl rfl rfl rfl
-    (fun q => by simp [hcl, h1]) rfl rfl
+    (fun q => by simp [hcl, h1]) rfl rfl rfl
 
 /-- A shared closure's captures' increments' end is `OverCall`'s. -/
 theorem OverEntry.of_incs {s u : RunState} {f : Nat} {hdr : ObjHdr} {fn ar : Nat}
     {fixed : List Nat} {n : Nat} (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
     (h1 : hdr.rc ≠ 1) (h : ApplyIncsEnd (ObjBody.closure fn ar fixed).refs s u) :
     OverEntry s false f hdr fixed n u.g.V u.g.rd u := by
-  obtain ⟨hinc, hh, hL, hm, hD', hdl, hraw, hrv, hmk, hpd, hmt, hft⟩ := h
+  obtain ⟨hinc, hh, hL, hm, hD', hdl, hraw, hrv, hmk, hpd, hmt, hft, hcw⟩ := h
   have hcl := closure_refs_count_eq fn ar fixed
   refine ⟨⟨fn, ar, ho, by simp only [OverCall, Bool.false_eq_true, ↓reduceIte, h1]; exact hinc⟩,
     incEachList s.g.V.heap (ObjBody.closure fn ar fixed).refs, s.g.raw, s.mineTok,
     ⟨_, ho, by simp [h1]⟩, .inl ⟨by simp [h1], rfl, rfl⟩, ?_⟩
   exact RunState.eq_mk rfl rfl (fun q => by simp [hh, hcl, h1]) hL hD' hdl hraw hrv hmk hpd
-    (fun q => by simp [hm, hcl, h1]) hmt hft
+    (fun q => by simp [hm, hcl, h1]) hmt hft hcw
 
 /-- `OverCall`'s post-states, with no inner step, compose to `OverEntry`. -/
 theorem ApplyPostWalk.over {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {s : RunState}

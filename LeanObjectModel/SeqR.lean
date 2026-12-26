@@ -239,6 +239,33 @@ theorem OpenCert.head {W : List Nat} {s : RunState} {a : Nat} {rcT : Int} {t : B
   obtain ⟨hr, hnc, rest⟩ := SeqR.head_check hseq henv
   exact ⟨s₀, s₁, W₀, trE, hc, hr, hnc, rest, henv, hlast, hW⟩
 
+/-- An env-only stretch of `SeqR` keeps the call's window
+(`OtherStepT.callWin`). -/
+theorem SeqR.env_callWin {W : List Nat} {φ φₑ : PhaseR} {s : RunState} {tr : List RunStep}
+    (h : SeqR A Ψ Q₀ Q P tid hf W φ s tr φₑ) (henv : ∀ st ∈ tr, st.own = false) :
+    (RunStep.last s tr).callWin = s.callWin := by
+  induction h with
+  | done => rfl
+  | own _ _ _ _ _ _ => exact absurd (henv _ (List.mem_cons_self ..)) (by simp)
+  | env step _ _ ih =>
+    exact (ih fun st hs => henv st (List.mem_cons_of_mem _ hs)).trans step.callWin
+
+/-- **No window of the call's at an open cut**: the opening check is a
+release step, which runs with the call's window closed
+(`OwnRel.callWin_none`), and the other threads' steps
+after it keep the call's window (`SeqR.env_callWin`). -/
+theorem OpenCert.callWin_none {W : List Nat} {s : RunState} {a : Nat} {rcT : Int} {t : Bool}
+    (h : OpenCert A Ψ Q₀ Q P tid hf W s (.rel a rcT t)) : s.callWin = none := by
+  obtain ⟨s₀, s₁, W₀, trE, -, hseq, henv, hlast, -⟩ := h
+  cases hseq with
+  | own step _ _ _ rest =>
+    obtain ⟨hφ, -⟩ := SeqR.env_tail rest henv
+    subst hφ
+    rcases step with ⟨-, h1, -⟩ | ⟨_, _, _, -, -, hr⟩ | ⟨_, _, _, h0, -⟩
+    · cases h1
+    · rw [← hlast, SeqR.env_callWin rest henv]; exact hr.callWin_none.2
+    · cases h0
+
 variable {W : List Nat} {s : RunState} {a : Nat} {rcT : Int} {t : Bool}
 
 /-- **The call's release records at an open cut, counted**: one on `a`,
@@ -429,14 +456,14 @@ theorem SeqR.open_progress {o : Obj} (t : Bool) (bound : tid < threadBound)
     (obs : o.1.rc = rcT) (word : CountWordAt A s.g.V s.g.rd a) (lo : Layout.rcStickyDrop < rcT)
     (hi : rcT < 0) (owned : 1 ≤ s.mine a) (idle : s.g.CallIdle)
     (noWriter : ∀ w ∈ s.g.writers, w.dst ∉ W)
-    (noCheck : ∀ b, s.g.pend.count (.staleCheck tid b) = 0) :
+    (noCheck : ∀ b, s.g.pend.count (.staleCheck tid b) = 0) (noWin : s.callWin = none) :
     SeqR A Ψ Q₀ Q P tid hf W .idle s
       [⟨true, fun _ => 0, fun _ => 0, ⟨{ s.g with pend := .release tid a :: s.g.pend },
-        fun q => s.mine q - single a q, s.mineTok, s.hfTok⟩⟩] (.rel a rcT t) := by
+        fun q => s.mine q - single a q, s.mineTok, s.hfTok, s.callWin⟩⟩] (.rel a rcT t) := by
   subst obs
   have access : CallAccessible hf s a := .root (.inl (by omega))
   refine .own (Or.inr (Or.inl ⟨a, o.1.rc, t, rfl, rfl,
-    OwnRel.check_avail bound free notD obj word lo hi owned access idle noWriter⟩)) ?_ ?_ ?_
+    OwnRel.check_avail bound free notD obj word lo hi owned access idle noWriter noWin⟩)) ?_ ?_ ?_
     (.done _ _ _)
   · intro b hb; rw [noCheck b] at hb; exact absurd hb (Nat.lt_irrefl 0)
   · rintro ⟨w, hw, hW⟩; exact absurd hW (noWriter w hw)
@@ -459,10 +486,11 @@ theorem SeqR.land_progress {o : Obj} {V' : AllocView} {rd' : ByteReader}
   have hrec := cert.rec
   have hnc := cert.noCheck
   refine ⟨⟨{ s.g with V := V', rd := rd', held := (fun q => s.g.held q - single a q),
-                      pend := s.g.pend.erase (.release tid a) }, s.mine, s.mineTok, s.hfTok⟩,
+                      pend := s.g.pend.erase (.release tid a) }, s.mine, s.mineTok, s.hfTok, s.callWin⟩,
     rfl, rfl, ?_⟩
   refine .own (Or.inr (Or.inr ⟨a, rcT, t, rfl, rfl, Or.inl
-    (OwnRel.commit_avail hrec heldA notD obj lo hi word apart update cert.idle)⟩)) ?_ ?_ ?_
+    (OwnRel.commit_avail hrec heldA notD obj lo hi word apart update cert.idle
+      cert.callWin_none)⟩)) ?_ ?_ ?_
     (.done _ _ _)
   · intro b hb; rw [hnc b] at hb; exact absurd hb (Nat.lt_irrefl 0)
   · intro _; exact pend_ne_of_erase hrec rfl
@@ -499,11 +527,11 @@ theorem SeqR.final_progress {o : Obj} {V' : AllocView} {rd' : ByteReader}
   obtain ⟨L₂, hsk, hat, hinv, -⟩ := pre.decRefCold_skips hroot cold
   refine ⟨⟨{ s.g with V := V', rd := rd', held := (fun q => s.g.held q - single a q),
                       L := s.g.L ++ L₂, pend := s.g.pend.erase (.release tid a) }, s.mine,
-      s.mineTok, s.hfTok⟩,
+      s.mineTok, s.hfTok, s.callWin⟩,
     L₂, rfl, rfl, rfl, hsk, ?_⟩
   refine .own (Or.inr (Or.inr ⟨a, rcT, t, rfl, rfl, Or.inr
     (OwnRel.final hrec obj rc pre cold hat hsk rfl rfl hinv rfl rfl rfl rfl rfl rfl rfl cert.idle rfl
-      rfl)⟩)) ?_ ?_ ?_ (.done _ _ _)
+      rfl rfl cert.callWin_none)⟩)) ?_ ?_ ?_ (.done _ _ _)
   · intro b hb; rw [hnc b] at hb; exact absurd hb (Nat.lt_irrefl 0)
   · intro _; exact pend_ne_of_erase hrec rfl
   · rintro _ ⟨b, hb⟩; rw [hnc b] at hb; exact absurd hb (Nat.lt_irrefl 0)
@@ -585,11 +613,19 @@ theorem OtherStepT.shared_rel {W : List Nat} {c p : Nat → Nat} {s s' : RunStat
   have hwf : ∀ w ∈ s.g.writers, w.dst ∉ s.g.D ∧ ¬ s.g.Reserved w.dst := fun w hw =>
     ⟨(hd.pendingEdge.wf w hw).notD, (hd.pendingEdge.wf w hw).notReserved⟩
   obtain ⟨-, -, o', ho'⟩ := (hd.otherStepT h).rec_live hrec'
-  rcases h.legacy hwf with hP | ⟨s₂, hP₁, hP₂, _, _, he⟩ | ⟨_, _, _, _, -, hl⟩
+  rcases h.legacy hwf with hP | ⟨s₂, hcw₂, hP₁, hP₂, t', b', he⟩ | ⟨_, _, _, _, -, hl⟩
   · exact ⟨o', ho', EnvStepP.shared_fwd hP.step ho ho' hu⟩
   · have hc : ∀ w : EdgeWriter, s'.g.pend.count (.writer w) = s₂.g.pend.count (.writer w) :=
       fun w => by rw [he, List.count_erase]; simp
-    have hd₂ := (hd.otherStepP hP₁ fun w hw => by rw [← hc w]; exact hkeep w hw).2.1
+    have hg : ∀ y (op : PendingOp), op.getWord? y ≠ none →
+        s'.g.pend.count op = s₂.g.pend.count op := fun y op hop => by
+      rw [he, List.count_erase]
+      have : (PendingOp.staleCheck t' b' == op) = false := by
+        rw [beq_eq_false_iff_ne]; intro e; subst e; exact hop rfl
+      simp [this]
+    have hd₂ := (hd.otherStepP hP₁ (fun w hw => by rw [← hc w]; exact hkeep w hw)
+      (hcw₂.trans h.callWin) fun y hy op hop => by
+        rw [← hg y op hop]; exact h.callWinRec y hy op hop).2.1
     have hrec₂ : .release tid a ∈ s₂.g.pend := by
       rw [he] at hrec'; exact List.mem_of_mem_erase hrec'
     obtain ⟨-, -, o₂, ho₂⟩ := hd₂.rec_live hrec₂

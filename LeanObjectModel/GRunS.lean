@@ -171,16 +171,19 @@ theorem GRunS.entryOK_nil (s : RunState) : GRunS.EntryOK [] s :=
 
 /-- The call's split steps (`OwnStepS`'s arms with no `OwnStepM`
 counterpart): a check opened, a checked landing, a stale skip, a writer's
-step, a writer's settling, and an adoption of an empty array encoded but
+step, a writer's settling, an adoption of an empty array encoded but
 for its size word, already the size a writer of it will fill
-(`OwnStepS.alloc`'s widened `reads`). -/
+(`OwnStepS.alloc`'s widened `reads`), and a step of the call's get window
+(`OwnStepS.get`: a `PendStepX` step at the window's global labels, not the
+call's, with the call's window open at one end). -/
 def OwnStepS.Split (A : AddrProfile) (tid : Nat) (c p : Nat → Nat) (s s' : RunState) : Prop :=
   (∃ a, s'.g.pend = .staleCheck tid a :: s.g.pend) ∨ (∃ a n, CheckedLand A tid a n s.g s'.g) ∨
     (∃ a n, StaleSkip A a n s.g s'.g) ∨ PendStepX A c p s.g s'.g ∨
     (∃ w a k, WriterSettle A w a k s.g s'.g) ∨ (∃ w a k, WriterLand A tid w a k s.g s'.g) ∨
-    AllocStep A c p s.g s'.g ∧ ∃ x o cap, s.g.V.heap x = none ∧ s'.g.V.heap x = some o ∧
+    (AllocStep A c p s.g s'.g ∧ ∃ x o cap, s.g.V.heap x = none ∧ s'.g.V.heap x = some o ∧
       o.2 = .array cap [] ∧ (∃ n ≤ cap, WordAt s'.g.rd (x + Layout.offSize) n) ∧
-      ¬ (ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o)
+      ¬ (ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o)) ∨
+    ((s.callWin.isSome ∨ s'.callWin.isSome) ∧ ∃ cg pg, PendStepX A cg pg s.g s'.g)
 
 /-- An allocator step that adds an object is an adoption: it keeps the
 bytes, and with any bytes in their place, the same on both sides, it is
@@ -253,7 +256,7 @@ theorem OwnStepS.toM {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : 
     by_cases hr : ∀ x o, s.g.V.heap x = none → s'.g.V.heap x = some o →
         ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o
     · exact .inl (.alloc step consumed mine others mineTok hfTok hr stQ marks idle pend)
-    · refine .inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨step, ?_⟩))))))
+    · refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨step, ?_⟩)))))))
       refine Classical.byContradiction fun hn => hr fun x o hx hx' => ?_
       rcases reads x o hx hx' with h | ⟨cap, _, hb, hsz, -⟩
       · exact h
@@ -273,6 +276,9 @@ theorem OwnStepS.toM {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : 
   | land step => exact .inr (.inr (.inl ⟨_, _, step⟩))
   | staleSkip step => exact .inr (.inr (.inr (.inl ⟨_, _, step⟩)))
   | writer step => exact .inr (.inr (.inr (.inr (.inl step))))
+  | get h =>
+    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨?_, h.step⟩)))))))
+    rcases h.phase with ⟨-, e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ <;> simp [e]
   | writerSettle step => exact .inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, _, step⟩)))))
   | writerLand step => exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, _, step⟩))))))
 
@@ -312,7 +318,7 @@ theorem GRunS.legacy {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf 
         w.dst ∉ u.g.D ∧ ¬ u.g.Reserved w.dst :=
       fun u hu => hwf u (List.mem_cons_of_mem _ hu)
     obtain ⟨cw, hs⟩ := hs
-    rcases hs.legacy (hwf s List.mem_cons_self) with hP | ⟨s₂', hP₁, hP₂, -⟩ | hpart
+    rcases hs.legacy (hwf s List.mem_cons_self) with hP | ⟨s₂', -, hP₁, hP₂, -⟩ | hpart
     · rcases ih hwf' with hr | hr | hr
       · exact .inl (.env hP hr)
       · exact .inr (.inl (TraceHas.cons (st := ⟨false, c, p, s₁⟩) hr))

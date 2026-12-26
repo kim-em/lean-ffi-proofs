@@ -33,7 +33,11 @@ one step (`final`):
   that record and runs `lean_dec_ref_cold`'s free path in one step
   (`DecRefCold` at `-1`, its domain `DropPreGlobal` with the record's unit
   as `own := single a`), `mine` fixed. Every arm starts from a state where
-  the call marks nothing (`CallIdle`);
+  the call marks nothing (`CallIdle`), and runs with the call's get window
+  closed before and after it (`noWin`, with the frame `callWin`): inside `lean_st_ref_get`'s window
+  (src/runtime/io.cpp at the pin 4b0b4e96, lines 1531-1547, between the
+  exchanges at 1539 and 1542) the call's thread runs only `inc(val)`, no
+  release;
 - `callRel tid g q`, the references the call's release records park;
 - `RelFrame tid s s₁`, **another thread's edge leaves the call's releases
   alone**: for every target, the number of the call's release records,
@@ -114,7 +118,8 @@ inductive OwnRel (A : AddrProfile) (tid : Nat) (hf : Nat → Nat) (W : List Nat)
       (owned : 1 ≤ s.mine a) (mine : s₁.mine = fun q => s.mine q - single a q)
       (access : CallAccessible hf s a) (idle : s.g.CallIdle)
       (noWriter : ∀ w ∈ s.g.writers, w.dst ∉ W)
-      (mineTok : s₁.mineTok = s.mineTok) (hfTok : s₁.hfTok = s.hfTok) :
+      (mineTok : s₁.mineTok = s.mineTok) (hfTok : s₁.hfTok = s.hfTok)
+      (callWin : s₁.callWin = s.callWin) (noWin : s.callWin = none) :
       OwnRel A tid hf W (.check a rcT) (fun _ => 0) (fun _ => 0) s s₁
   | commit {s s₁ : RunState} {a : Nat} {o : Obj}
       (rec : .release tid a ∈ s.g.pend) (heldA : 1 ≤ s.g.held a) (notD : a ∉ s.g.D)
@@ -126,7 +131,8 @@ inductive OwnRel (A : AddrProfile) (tid : Nat) (hf : Nat → Nat) (W : List Nat)
       (raw : s₁.g.raw = s.g.raw) (resv : s₁.g.resv = s.g.resv) (marks : s₁.g.marks = s.g.marks)
       (pend : s₁.g.pend = s.g.pend.erase (.release tid a))
       (mine : s₁.mine = s.mine) (idle : s.g.CallIdle)
-      (mineTok : s₁.mineTok = s.mineTok) (hfTok : s₁.hfTok = s.hfTok) :
+      (mineTok : s₁.mineTok = s.mineTok) (hfTok : s₁.hfTok = s.hfTok)
+      (callWin : s₁.callWin = s.callWin) (noWin : s.callWin = none) :
       OwnRel A tid hf W (.commit a) (single a) (fun _ => 0) s s₁
   | final {s s₁ : RunState} {a : Nat} {o : Obj} {L₂ : List InFlight}
       (rec : .release tid a ∈ s.g.pend) (obj : s.g.V.heap a = some o) (rc : o.1.rc = -1)
@@ -140,7 +146,8 @@ inductive OwnRel (A : AddrProfile) (tid : Nat) (hf : Nat → Nat) (W : List Nat)
       (raw : s₁.g.raw = s.g.raw) (resv : s₁.g.resv = s.g.resv) (marks : s₁.g.marks = s.g.marks)
       (pend : s₁.g.pend = s.g.pend.erase (.release tid a))
       (mine : s₁.mine = s.mine) (idle : s.g.CallIdle)
-      (mineTok : s₁.mineTok = s.mineTok) (hfTok : s₁.hfTok = s.hfTok) :
+      (mineTok : s₁.mineTok = s.mineTok) (hfTok : s₁.hfTok = s.hfTok)
+      (callWin : s₁.callWin = s.callWin) (noWin : s.callWin = none) :
       OwnRel A tid hf W (.final a) (single a) (fun _ => 0) s s₁
 
 /-- **Another thread's edge leaves the call's releases alone** (trusted,
@@ -410,12 +417,12 @@ theorem check_avail {s : RunState} {a : Nat} {o : Obj} (bound : tid < threadBoun
     (free : tid ∉ s.g.releasers) (notD : a ∉ s.g.D) (obj : s.g.V.heap a = some o)
     (word : CountWordAt A s.g.V s.g.rd a) (lo : Layout.rcStickyDrop < o.1.rc) (hi : o.1.rc < 0)
     (owned : 1 ≤ s.mine a) (access : CallAccessible hf s a) (idle : s.g.CallIdle)
-    (noWriter : ∀ w ∈ s.g.writers, w.dst ∉ W) :
+    (noWriter : ∀ w ∈ s.g.writers, w.dst ∉ W) (noWin : s.callWin = none) :
     OwnRel A tid hf W (.check a o.1.rc) (fun _ => 0) (fun _ => 0) s
       ⟨{ s.g with pend := .release tid a :: s.g.pend }, fun q => s.mine q - single a q,
-        s.mineTok, s.hfTok⟩ :=
+        s.mineTok, s.hfTok, s.callWin⟩ :=
   .check bound free notD obj rfl word lo hi rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl owned rfl
-    access idle noWriter rfl rfl
+    access idle noWriter rfl rfl rfl noWin
 
 /-- **A nonfinal landing is available** at the call's record, under
 `relCommit`'s landing premises (the reference's ownership, `1 ≤ held a`
@@ -424,11 +431,12 @@ theorem commit_avail {s : RunState} {a : Nat} {o : Obj} {V' : AllocView} {rd' : 
     (rec : .release tid a ∈ s.g.pend) (heldA : 1 ≤ s.g.held a) (notD : a ∉ s.g.D)
     (obj : s.g.V.heap a = some o) (lo : Layout.rcStuckSt < o.1.rc) (hi : o.1.rc < -1)
     (word : CountWordAt A s.g.V s.g.rd a) (apart : s.g.V.CountApart a)
-    (update : RcUpdate (fun rc => rc + 1) a s.g.V s.g.rd V' rd') (idle : s.g.CallIdle) :
+    (update : RcUpdate (fun rc => rc + 1) a s.g.V s.g.rd V' rd') (idle : s.g.CallIdle)
+    (noWin : s.callWin = none) :
     OwnRel A tid hf W (.commit a) (single a) (fun _ => 0) s
       ⟨{ s.g with V := V', rd := rd', held := (fun q => s.g.held q - single a q),
-                  pend := s.g.pend.erase (.release tid a) }, s.mine, s.mineTok, s.hfTok⟩ :=
-  .commit rec heldA notD obj lo hi word apart update rfl rfl rfl rfl rfl rfl rfl rfl rfl idle rfl rfl
+                  pend := s.g.pend.erase (.release tid a) }, s.mine, s.mineTok, s.hfTok, s.callWin⟩ :=
+  .commit rec heldA notD obj lo hi word apart update rfl rfl rfl rfl rfl rfl rfl rfl rfl idle rfl rfl rfl noWin
 
 /-- **A final landing is available** at the call's record on a target at
 `-1`, in the atomic drop's domain with the record's unit as the drop's
@@ -437,15 +445,16 @@ after it are `DropPreGlobal.decRefCold_skips`'. -/
 theorem final_avail {s : RunState} {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader}
     (rec : .release tid a ∈ s.g.pend) (obj : s.g.V.heap a = some o) (rc : o.1.rc = -1)
     (pre : DropPreGlobal A s.g.held (single a) s.g.L s.g.D a s.g.V s.g.rd)
-    (cold : DecRefCold a s.g.V s.g.rd (.ok (V', rd'))) (idle : s.g.CallIdle) :
+    (cold : DecRefCold a s.g.V s.g.rd (.ok (V', rd'))) (idle : s.g.CallIdle)
+    (noWin : s.callWin = none) :
     ∃ L₂, OwnRel A tid hf W (.final a) (single a) (fun _ => 0) s
       ⟨{ s.g with V := V', rd := rd', held := (fun q => s.g.held q - single a q),
                   L := s.g.L ++ L₂, pend := s.g.pend.erase (.release tid a) }, s.mine, s.mineTok,
-        s.hfTok⟩ := by
+        s.hfTok, s.callWin⟩ := by
   have hroot : ∀ o', s.g.V.heap a = some o' → o'.1.rc = 1 ∨ o'.1.rc < 0 :=
     fun o' ho' => by rw [obj] at ho'; cases ho'; exact .inr (by omega)
   obtain ⟨L₂, hsk, hat, hinv, -⟩ := pre.decRefCold_skips hroot cold
-  exact ⟨L₂, .final rec obj rc pre cold hat hsk rfl rfl hinv rfl rfl rfl rfl rfl rfl rfl idle rfl rfl⟩
+  exact ⟨L₂, .final rec obj rc pre cold hat hsk rfl rfl hinv rfl rfl rfl rfl rfl rfl rfl idle rfl rfl rfl noWin⟩
 
 end OwnRel
 
