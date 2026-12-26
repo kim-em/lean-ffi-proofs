@@ -225,32 +225,45 @@ theorem walkS {rd : ByteReader} (hV : Va.WF A rd) :
   .env ⟨_, envScr (cw := fun _ => False)⟩ (fun _ => ⟨rfl, rfl, rfl⟩) rfl rfl <|
   walkTail hV
 
-/-- **Quiet for the counts, the support live** (`QuietCount`): the store
-keeps the view and the deletion set. -/
-theorem quietS (rd : ByteReader) (T : Nat → Bool) : QuietCount (σ (m₁ rd)) (trS rd) spS T := by
+/-- A spine erasing to `spS`'s has its one other thread's edge at `5`. -/
+theorem env_idx {sp : List DelEdge} (hsp : sp.map DelEdge.erase = spS.map DelEdge.erase) {m : Nat}
+    {e : DelsEdit} {i₁ : Nat} (hm : sp[m]? = some (.env e i₁)) : m = 5 := by
+  have h := congrArg (fun l => l[m]?) hsp
+  simp only [List.getElem?_map, hm, Option.map_some] at h
+  have hl : m < 9 := by
+    have := (List.getElem?_eq_some_iff.mp hm).1
+    have hlen := congrArg List.length hsp
+    simp only [List.length_map] at hlen
+    rw [hlen] at this; exact this
+  match m, hl with
+  | 5, _ => rfl
+  | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 6, _ | 7, _ | 8, _ => simp [spS, DelEdge.erase] at h
+  | _ + 9, h => omega
+
+/-- **Quiet for the counts, the support live** (`QuietCount`), on any
+spine erasing to `spS`'s: the store keeps the view and the deletion set. -/
+theorem quietSG (rd : ByteReader) (T : Nat → Bool) {sp : List DelEdge}
+    (hsp : sp.map DelEdge.erase = spS.map DelEdge.erase) : QuietCount (σ (m₁ rd)) (trS rd) sp T := by
   intro m e i₁ hm x _ _
-  have hm9 : m < 9 := (List.getElem?_eq_some_iff.mp hm).1
-  match m, hm9, hm with
-  | 5, _, _ => exact ⟨rfl, Iff.rfl, fun _ => Iff.rfl⟩
-  | 0, _, hm | 1, _, hm | 2, _, hm | 3, _, hm | 4, _, hm | 6, _, hm | 7, _, hm | 8, _, hm =>
-    simp [spS] at hm
-  | _ + 9, _, _ => omega
+  obtain rfl := env_idx hsp hm
+  exact ⟨rfl, Iff.rfl, fun _ => Iff.rfl⟩
+
+theorem quietS (rd : ByteReader) (T : Nat → Bool) : QuietCount (σ (m₁ rd)) (trS rd) spS T :=
+  quietSG rd T rfl
 
 /-- The client's bytes: every byte but the store's. -/
 def RS : Nat → Prop := (· ≠ 0x200)
 
-/-- **Quiet for the bytes on `RS`** (`QuietBytes`), the store's byte
-excluded. -/
-theorem bytesS (rd : ByteReader) : QuietBytes (σ (m₁ rd)) (trS rd) spS RS := by
+/-- **Quiet for the bytes on `RS`** (`QuietBytes`), on any spine erasing
+to `spS`'s: the store's byte excluded. -/
+theorem bytesSG (rd : ByteReader) {sp : List DelEdge}
+    (hsp : sp.map DelEdge.erase = spS.map DelEdge.erase) : QuietBytes (σ (m₁ rd)) (trS rd) sp RS := by
   intro m e i₁ hm x hx
-  have hm9 : m < 9 := (List.getElem?_eq_some_iff.mp hm).1
-  match m, hm9, hm with
-  | 5, _, _ =>
-    show rdA (scr rd) x = rdA rd x
-    rw [rdA_scr]; exact scr_off _ hx
-  | 0, _, hm | 1, _, hm | 2, _, hm | 3, _, hm | 4, _, hm | 6, _, hm | 7, _, hm | 8, _, hm =>
-    simp [spS] at hm
-  | _ + 9, _, _ => omega
+  obtain rfl := env_idx hsp hm
+  show rdA (scr rd) x = rdA rd x
+  rw [rdA_scr]; exact scr_off _ hx
+
+theorem bytesS (rd : ByteReader) : QuietBytes (σ (m₁ rd)) (trS rd) spS RS := bytesSG rd rfl
 
 /-- The other thread's store changes a byte off `RS`, at an edge where the
 support is live. -/
@@ -349,6 +362,141 @@ theorem bytes_rich {rd : ByteReader} (hV : Va.WF A rd) (VA : AllocView) (rdL : B
 so `bytes_rich` is not vacuous. -/
 theorem rich_exists {rd : ByteReader} (hV : Va.WF A rd) :
     ∃ VA rdL, DecRefCold 0x400 Va rd (.ok (VA, rdL)) := (pre₀ hV).exists_decRefCold
+
+/-! ## The sequenced window -/
+
+section Window
+
+open LeanObjectModelTests.DelAccountHandoff (stStart seqStart cutEH)
+open LeanObjectModelTests.DelPhase (HM_none)
+
+variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop}
+
+/-- **The run after the start, sequenced** (`SeqRD`): `walkS`'s steps,
+the store as another thread's `keep` edit with the record open. -/
+theorem seqS {rd : ByteReader} (hV : Va.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) (GRunS.endW [] (σ (m₀ rd)) [stStart rd]) (.del 0x400 0)
+      (σ (m₁ rd)) (trS rd) (.base .idle) :=
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (skipP hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, m₁] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₁] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₁] at hw) <|
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (skipF hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, m₂] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₂] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₂] at hw) <|
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (checkS hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, m₃] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₃] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₃] at hw) <|
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (commitA hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, m₄] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₄] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₄] at hw) <|
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (checkB hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, n₅] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, n₅] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, n₅] at hw) <|
+  .env envScr (.inr ⟨.keep, ⟨0x400, 0, 0, rfl, rfl, fun _ => ⟨rfl, rfl, rfl⟩, rfl, rfl⟩⟩) <|
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl,
+      loopM rfl rfl rfl (commitB (hVs hV)) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, n₆] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, n₆] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, n₆] at hw) <|
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl,
+      loopM rfl rfl rfl (freeB (hVs hV)) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, n₇] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, n₇] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, n₇] at hw) <|
+  .own (.inr (.inr (.inr ⟨0x400, 0, rfl, rfl, rfl, rfl, finK⟩)))
+    (fun _ h => by simp [σ, n₈] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, n₈] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, n₈] at hw) (.done _ _ _)
+
+/-- The whole trace from the open release. -/
+def trMS (rd : ByteReader) : List RunStep := stStart rd :: trS rd
+
+def viewsS : List AllocView := [Va, Va, Va, Va, Va, Vg, Vg, Vg, Vh, Vi, Vi]
+
+theorem cut_viewS (rd : ByteReader) :
+    ∀ k, k < 11 → (cutAt (σ (m₀ rd)) (trMS rd) k).g.V = viewsS.getD k Va
+  | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ | 8, _ | 9, _ | 10, _ => rfl
+  | _ + 11, h => absurd h (by omega)
+
+theorem views_monoS : ∀ k, k < 10 → ∀ b, (viewsS.getD k Va).heap b = none →
+    (viewsS.getD (k + 1) Va).heap b = none := by
+  intro k hk b h
+  match k, hk with
+  | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => exact HM_none h
+  | 8, _ =>
+    simp only [viewsS, List.getD, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.getD_some,
+      Vi, AllocView.freeObj, LeanHeap.erase] at h ⊢
+    split
+    · rfl
+    · exact h
+  | 9, _ => exact h
+
+theorem cut_monoS (rd : ByteReader) (k b : Nat)
+    (h : (cutAt (σ (m₀ rd)) (trMS rd) k).g.V.heap b = none) :
+    (cutAt (σ (m₀ rd)) (trMS rd) (k + 1)).g.V.heap b = none := by
+  by_cases hk : k < 10
+  · rw [cut_viewS rd (k + 1) (by omega)]; rw [cut_viewS rd k (by omega)] at h
+    exact views_monoS k hk b h
+  · have hl : (trMS rd).length = 10 := rfl
+    rw [cutAt, List.take_of_length_le (by omega)]; rw [cutAt, List.take_of_length_le (by omega)] at h
+    exact h
+
+theorem cut_nowriterS (rd : ByteReader) :
+    ∀ u ∈ σ (m₀ rd) :: (trMS rd).map RunStep.post, ∀ w, PendingOp.writer w ∉ u.g.pend := by
+  intro u hu w
+  simp only [trMS, trS, stStart, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
+    or_false] at hu
+  rcases hu with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp [σ, m₀, m₁, m₂, m₃, m₄, n₅, n₆, n₇, n₈, n₉]
+
+theorem ob_trMS (rd : ByteReader) :
+    ∀ pre post c p u₁, trMS rd = pre ++ ⟨true, c, p, u₁⟩ :: post →
+      OwnLayOb A (fun _ => 0) [] [] (RunStep.last (σ (m₀ rd)) pre) u₁ := by
+  intro pre post c p u₁ e
+  have e₀ : cutAt (σ (m₀ rd)) (trMS rd) pre.length = RunStep.last (σ (m₀ rd)) pre := by
+    rw [cutAt, e, List.take_left]
+  have e₁ : cutAt (σ (m₀ rd)) (trMS rd) (pre.length + 1) = u₁ := by
+    rw [cutAt, e, List.take_length_add_append, List.take_succ_cons, List.take_zero,
+      RunStep.last_append]
+  have hmem := RunStep.last_mem_cuts (σ (m₀ rd)) pre (⟨true, c, p, u₁⟩ :: post)
+  rw [← e] at hmem
+  refine ⟨(fun _ h => nomatch h), fun b o h h₁ => ?_, fun w hw => absurd hw (cut_nowriterS rd _ hmem w),
+    (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+  rw [← e₀] at h; rw [← e₁, cut_monoS rd _ b h] at h₁; cases h₁
+
+/-- **The sequenced window with the bytes** (`SeqRD.window_quiet_bytes`
+from the open release reached from entry, `cutEH`; `DelWalk.erase_eq`
+pins the window's spine to `spS`'s once erased): against every `.ok`
+outcome of the atomic drop, the window's walk is quiet on the landing's
+support for the counts and on `RS` for the bytes, so the exit's bytes on
+`RS` off the landing's freed storage are the outcome's, with the counts'
+result. -/
+theorem window_rich {rd : ByteReader} (hV : Va.WF A rd) (VA : AllocView) (rdL : ByteReader)
+    (hc : DecRefCold 0x400 Va rd (.ok (VA, rdL))) :
+    QuietCountResult (σ (m₁ rd)) (trS rd) spS (quietT Va.heap [0x400]) [0x400] VA ∧
+      ∀ x, RS x → ¬ freedStore Va.heap Va.blocks [0x400] x →
+        (RunStep.last (σ (m₁ rd)) (trS rd)).g.rd x = rdL x := by
+  obtain ⟨-, d, tr₁, tr₂, sp, etr, hw, hend, hres⟩ :=
+    SeqRD.window_quiet_bytes (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False)
+      (P := fun _ => False) (W := []) (seqStart hV) (seqS hV) (fun _ h => h) (fun _ h => h.elim)
+      (fun _ => []) (fun pre post c' p' u₁ _ _ e _ => ob_trMS rd pre post c' p' u₁ e)
+      (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) (cutEH hV) (pre₀ hV)
+  have wS := walkS hV
+  have hr : (σ (m₁ rd)).g.dels[0]? = some ⟨some (0x400, 0), [], none⟩ := rfl
+  have h₂ : tr₂ = [] := by
+    rcases hend with ⟨-, h₂⟩ | ⟨hd, -⟩
+    · exact h₂
+    · rw [etr] at wS; exact hw.done_prefix hd wS hr hr
+  subst h₂
+  rw [List.append_nil] at etr; subst etr
+  obtain ⟨hd, hsp⟩ := hw.erase_eq wS hr hr
+  subst hd
+  obtain ⟨F, HA, hD, hVA, -, hcont⟩ := hres VA rdL hc
+  obtain ⟨HA', hD', -⟩ := landS hV hc
+  obtain rfl : F = [0x400] := Deletion.frees_eq hD hD'
+  obtain ⟨hR, hB⟩ := hcont rfl (quietSG rd _ hsp)
+  refine ⟨?_, hB RS (bytesSG rd hsp)⟩
+  rw [hVA]
+  exact wS.quiet (ownStartM hV) (pre₀ hV) hD (quietS rd _)
+
+end Window
 
 end LeanObjectModelTests.DelQuietRich
 
