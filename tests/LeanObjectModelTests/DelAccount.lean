@@ -33,6 +33,29 @@ import LeanObjectModelTests.DelPhase
   the call's free of `Y`, another thread retires `Z` (`AllocStep.retire`),
   an `OtherStepT` step the walk admits (`walkK`); `Z`'s lifetime
   `⟨0x80, 0⟩` ends there, `liveAt` `none` after it.
+- **The hand-off, order 2** (`DelAccountHandoff`: `acctM`, `handoff2`):
+  `DelPhase`'s interleaved run from the call's open release of `R`, on
+  through the pop, the popped child's free and the exit, a `SeqRD` run to
+  `idle` (`seqStart`, `seqRest`) with each own step's layout obligations
+  (`ob_trM`); `SeqRD.window_acct` on it, its spine pinned to the concrete
+  `spM` by `DelWalk.erase_eq` (and `walk_done_prefix`: a walk to the exit
+  is no proper prefix of another's trace). Another thread drops `0x100`
+  from `-2` to `-1` first, so the call's add exhausts it (`finalMT`, its one
+  discharge), pops and frees it: claimed, activated, freed, the free charged
+  to `⟨0x100, 0⟩`. `AccountAt` holds at every cut before the exit.
+- **Counts at the sticky count** (`sticky_counts`): on the same run, from
+  the call's test of `0xC0` to its commit, the split increment's landing
+  charges `-1` and the commit `+1`.
+- **Per-label effects** (`label_effects`): `OwnDelLoop.effect` at
+  `OwnDelRun.runMT`'s loop steps, the frozen skip's `skippedDrop` included.
+- **The hand-off, order 1** (`DelAccountHandoff1`: `acctM₁`, `handoff1`):
+  the same run to the call's test of `0x100` at `-2`, then the call's
+  commit (`-2` to `-1`), the other thread's start of its own deletion at
+  `0x100` (a push, the call's run moved to `1`), its free and finish (an
+  erase of the earlier run, the cursor back to `0`), the call's free of the
+  root and its exit; `SeqRD.window_acct` again. The commit is charged `+1`
+  at `0x100`; `0x100`'s lifetime ends at the other thread's free and is not
+  in the call's frees, which are the root's alone.
 -/
 
 namespace LeanObjectModelTests.DelAccount
@@ -811,3 +834,436 @@ theorem label_effects {rd : ByteReader} (hV : Va.WF A rd) :
   · rw [hVFr]; simp [DelAct.viewAfter, AllocView.freeObj, LeanHeap.erase]
 
 end LeanObjectModelTests.DelAccountHandoff
+
+/-! ## The hand-off, order 1: the call commits first -/
+
+namespace LeanObjectModelTests.DelAccountHandoff1
+
+open LeanObjectModel LeanObjectModelTests.GlobalInv
+open LeanObjectModelTests.RelySteps (box)
+open LeanObjectModelTests.OwnDelRun LeanObjectModelTests.DelRecord LeanObjectModelTests.DelPhase
+open LeanObjectModelTests.DelAccountHandoff (stStart seqStart walk_done_prefix)
+
+private abbrev A : AddrProfile := .aarch64_va48
+
+/-- The other thread. -/
+abbrev tU : Nat := 3
+
+/-- The empty run. -/
+def e₀ : DelRun := ⟨none, [], none⟩
+
+/-- The views after the other thread's free of `0x100`, then the call's of
+the root. -/
+def VU : AllocView := Vd.freeObj 0x100
+def VU' : AllocView := VU.freeObj 0x400
+
+/-- The bytes after the other thread's start: `0x100`'s count word `0`. -/
+def rdU (rd : ByteReader) : ByteReader := wr (rd₄ rd) 0x100 (rcBytes 0)
+
+/-- After the call's commit at `0x100`: `-2` to `-1`, the root's slots
+done. -/
+def ω₈ (rd : ByteReader) : GState :=
+  ⟨Vd, rd₄ rd, heldOf hB, L₄, [0x400], [⟨some (0x400, 4), [], none⟩], [], [], [], []⟩
+/-- After the other thread's start at `0x100`, at `-1` (a push). -/
+def ω₉ (rd : ByteReader) : GState :=
+  ⟨Vd, rdU rd, heldOf hC, L₄, [0x100, 0x400], [⟨some (0x100, 0), [], none⟩, ⟨some (0x400, 4), [], none⟩],
+    [], [], [], []⟩
+/-- After its free of `0x100`. -/
+def ω₁₀ (rd : ByteReader) : GState :=
+  ⟨VU, rdU rd, heldOf hC, L₄, [0x400], [e₀, ⟨some (0x400, 4), [], none⟩], [], [], [], []⟩
+/-- After its finish (`erase 0`, the call's run back at `0`). -/
+def ω₁₁ (rd : ByteReader) : GState :=
+  ⟨VU, rdU rd, heldOf hC, L₄, [0x400], [⟨some (0x400, 4), [], none⟩], [], [], [], []⟩
+/-- After the call's free of the root. -/
+def ω₁₂ (rd : ByteReader) : GState := ⟨VU', rdU rd, heldOf hC, L₅, [], [e₀], [], [], [], []⟩
+/-- After the call's exit. -/
+def ω₁₃ (rd : ByteReader) : GState := ⟨VU', rdU rd, heldOf hC, L₅, [], [], [], [], [], []⟩
+
+/-- `decide` on a goal about these states, their fields unfolded. -/
+syntax "wdec" : tactic
+macro_rules
+  | `(tactic| wdec) => `(tactic| first
+    | (dsimp only [m₇, ω₈, ω₉, ω₁₀, ω₁₁, ω₁₂, ω₁₃, σ, e₀, VU, VU']; decide)
+    | decide)
+
+section Steps
+variable {rd : ByteReader} (hV : Va.WF A rd)
+include hV
+
+/-- **The call commits at `0x100`** (`commit`): `-2` to `-1`, one landed. -/
+theorem commitL : DelStepAt A (.commit 0 tid 0x400 3 0x100) (fun _ => 0) (m₇ rd) (ω₈ rd) :=
+  .commit (r := ⟨some (0x400, 3), [], some (tid, 0x100)⟩) (o := R (-1)) (ow := box (-2)) rfl rfl rfl
+    rfl (by wdec) rfl (by wdec) (by wdec) (cwM ((hW₃ hV).countWordAt rfl) (by decide))
+    (apartM (hW₃ hV) rfl)
+    (rcUpd (o := box (-2)) rfl rfl
+      (by show VM (-1) SD1 (-1) = (⟨(HM (-1) SD1 (-2)).setRc 0x100 (-1), [], blocksM⟩ : AllocView)
+          rw [setRc_3]; rfl))
+    rfl rfl rfl rfl rfl
+
+/-- **The other thread starts its deletion at `0x100`** (`start`, a push):
+its drop of its reference at `-1`. -/
+theorem startU : DelStepAt A (.start tU 0x100) (single 0x100) (ω₈ rd) (ω₉ rd) :=
+  .start (a := 0x100) (o := box (-1)) rfl (by wdec) (fun _ _ => ⟨nofun, nofun⟩) (by decide)
+    (by wdec) (by wdec) (fun x => List.count_eq_zero.2 (by simp [ω₈, L₄, L₃, L₂])) (cwM ((hW₄ hV).countWordAt rfl) (by decide))
+    ⟨16, by wdec⟩ rfl (wr_rc _ _ _) (fun _ => wr_at _ _ _) (fun h => absurd h (by decide))
+    (funext fun q => by show heldOf hC q = heldOf hB q - single 0x100 q; rw [held_dropL q]; rfl) rfl rfl rfl rfl
+
+omit hV in
+theorem rdU_eq {x : Nat} (h : 0x100 + 4 ≤ x) : rdU rd x = rd₄ rd x :=
+  wr_writes _ _ _ x (.inr (by rw [show (rcBytes 0).length = 4 by decide]; exact h))
+
+/-- **It frees `0x100`**, childless. -/
+theorem freeU : DelStepAt A (.free 0 tU 0x100) (fun _ => 0) (ω₉ rd) (ω₁₀ rd) := by
+  have hO := (hW₄ hV).1.objAt (show (VM 0 SD1 (-1)).heap 0x100 = some (box (-1)) from rfl)
+  exact .free (k := 0) (r := ⟨some (0x100, 0), [], none⟩) (o := box (-1)) rfl rfl rfl rfl rfl
+    (by
+      unfold DelFreeRead
+      refine ⟨hO.2.1, fun _ => fun i hi => ?_, trivial⟩
+      show rdU rd _ = _
+      rw [rdU_eq (by unfold Layout.offOther; omega)]; exact hO.topBytes i hi)
+    ⟨16, by wdec⟩ (fun _ _ => ⟨nofun, nofun⟩)
+    ⟨box (-1), 16, rfl, by wdec, rfl, fun _ _ => rfl⟩ rfl (by wdec) (by wdec) rfl rfl
+
+omit hV in
+/-- **It finishes its deletion** (`erase 0`). -/
+theorem finU : DelStepAt A (.finish 0 tU) (fun _ => 0) (ω₁₀ rd) (ω₁₁ rd) :=
+  .finish rfl rfl rfl rfl rfl rfl rfl rfl
+
+/-- **The call frees the root**, its slots done. -/
+theorem freeR₁ : DelStepAt A (.free 0 tid 0x400) (fun _ => 0) (ω₁₁ rd) (ω₁₂ rd) :=
+  .free (k := 4) (r := ⟨some (0x400, 4), [], none⟩) (o := R (-1)) rfl rfl rfl rfl (by wdec)
+    (by unfold DelFreeRead; exact ⟨wfR hV, fun h => absurd h (by decide), trivial⟩)
+    ⟨40, by wdec⟩ (fun _ _ => ⟨nofun, nofun⟩)
+    ⟨R (-1), 40, rfl, by wdec, rfl, fun _ _ => rfl⟩ rfl (by wdec) (by wdec) rfl rfl
+
+omit hV in
+/-- **The call's exit.** -/
+theorem finR₁ : DelStepAt A (.finish 0 tid) (fun _ => 0) (ω₁₂ rd) (ω₁₃ rd) :=
+  .finish rfl rfl rfl rfl rfl rfl rfl rfl
+
+end Steps
+
+section Env
+variable {Ψ : RetPolicy} {Q P : Nat → Prop} {cw : Nat → Prop}
+
+/-- Another thread's step with nothing in flight and the ledger kept: what
+it changes is reached by the other threads or, for a deletion's step, from
+an object being deleted, and it only shrinks the heap. -/
+theorem envTL {c : Nat → Nat} {s s' : RunState}
+    (step : EnvStepX A Ψ Q P (fun _ => 0) c (fun _ => 0) s.g s'.g)
+    (hm : s.g.marks = []) (hm' : s'.g.marks = []) (hp : s.g.pend = []) (hp' : s'.g.pend = [])
+    (hLL : s'.g.L = s.g.L) (hinc : ∀ q, s.g.L.count (.incPending q) = 0)
+    (hmine : s'.mine = s.mine) (hz : ∀ q, s.mine q = 0)
+    (hc : ∀ q, c q ≤ s.g.held q) (htok : ∀ b, ¬ s.mineTok b) (htok' : ∀ b, ¬ s.hfTok b)
+    (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok)
+    (hacc : ∀ x, s.g.Changed s'.g x →
+      OtherAccessible (fun _ => 0) s x ∨ (DelStep A c s.g s'.g ∧ DelAccess s x))
+    (hshrink : ∀ x o', s'.g.V.heap x = some o' → s.g.V.heap x = some o')
+    (hcw : s'.callWin = s.callWin := by rfl) :
+    OtherStepT A Ψ Q P tid cw (fun _ => 0) c (fun _ => 0) s s' where
+  step := step
+  notCall q := by
+    rw [GState.markHeld_nil hm', hz]; have := hc q; omega
+  notPending q := by
+    rw [GState.markHeld_nil hm', hz]
+    have := hc q
+    simp only [GState.pendHeld, GState.winHeld, hp, hp', hLL, hinc q, List.map_nil, List.sum_nil]
+    omega
+  mine_eq := hmine
+  access x hx := by
+    rcases hx with hx | hx
+    · rcases hacc x hx with h | h
+      · exact .inr (.inl h)
+      · exact .inr (.inr (.inl h))
+    · exact absurd hx (Nat.lt_irrefl 0)
+  stores x o' y hx hlt := by
+    rw [hshrink x o' hx] at hlt; exact absurd hlt (Nat.lt_irrefl _)
+  notHeld x _ _ _ _ := by rw [hz]
+  visibleGain x o o' y ho ho' hlt _ _ := by
+    rw [hshrink x o' ho'] at ho; cases ho; exact absurd hlt (Nat.lt_irrefl _)
+  mineTok_eq := hmt
+  hfTok_eq := hht
+  tokens b h := by rcases h with h | h; exact absurd h (htok b); exact absurd h (htok' b)
+  staleRule _ _ _ _ hne := absurd (by rw [hLL]) hne
+  reserved _ h := absurd h (GState.not_reserved_nil hm _)
+  newReserved _ h := absurd h (GState.not_reserved_nil hm' _)
+  writerFrame _ h _ := by simp [GState.writers, hp] at h
+  callMarks := by rw [hm, hm']
+  pend_eq := .inl (by rw [hp, hp'])
+  pendFrame := GState.PendKept.of_nil hp
+  callChecks _ := by rw [hp, hp']
+  callWriters _ _ := by rw [hp, hp']
+  checkAccess _ _ h := by rw [hp, hp'] at h; exact absurd h (Nat.lt_irrefl _)
+  callWin := hcw
+  callWinRec _ _ _ _ := by rw [hp, hp']
+  noCallLoan _ _ := by rw [hp, hp']
+
+theorem incL₄ (q : Nat) : L₄.count (.incPending q) = 0 :=
+  List.count_eq_zero.2 (by simp [L₄, L₃, L₂])
+
+/-- Only `0x100` changes at the other thread's start: its count word. -/
+theorem changed_start {rd : ByteReader} {x : Nat} (h : (ω₈ rd).Changed (ω₉ rd) x) : x = 0x100 := by
+  rcases h with h | h
+  · exact absurd rfl h
+  · exact h.eq_of_writes (wr_rc _ _ _) fun z o hz hne =>
+      apart_100 z o (by rw [← heapM_ne_100 (-1) hne]; exact hz) hne
+
+/-- **The other thread's start, an `OtherStepT` step**: it changes
+`0x100`'s count word, which it holds. -/
+theorem envStartU {rd : ByteReader} (hV : Va.WF A rd) :
+    OtherStepT A Ψ Q P tid cw (fun _ => 0) (single 0x100) (fun _ => 0) (σ (ω₈ rd)) (σ (ω₉ rd)) := by
+  have hst : EnvStepX A Ψ Q P (fun _ => 0) (single 0x100) (fun _ => 0) (σ (ω₈ rd)).g (σ (ω₉ rd)).g :=
+    .del (startU hV).toDelStep rfl rfl rfl rfl
+  have hacc : ∀ x, (σ (ω₈ rd)).g.Changed (σ (ω₉ rd)).g x →
+      OtherAccessible (fun _ => 0) (σ (ω₈ rd)) x ∨
+        (DelStep A (single 0x100) (σ (ω₈ rd)).g (σ (ω₉ rd)).g ∧ DelAccess (σ (ω₈ rd)) x) := by
+    intro x h
+    obtain rfl := changed_start h
+    refine .inl (.root (.inl ?_))
+    show 0 + 0 + GState.parkedHeld (ω₈ rd) 0x100 + L₄.count (.incPending 0x100) < heldOf hB 0x100
+    rw [incL₄]; simp only [GState.parkedHeld, GState.markHeld, GState.pendHeld, ω₈]; decide
+  exact envTL (s := σ (ω₈ rd)) (s' := σ (ω₉ rd)) hst rfl rfl rfl rfl rfl incL₄ (by simp only [σ])
+    (fun _ => rfl) single_le_hB (fun _ h => h) (fun _ h => h) (by simp only [σ]) (by simp only [σ]) hacc
+    (fun _ _ h => h) (by simp only [σ])
+
+/-- **Its free of `0x100`, an `OtherStepT` step**: of an object being
+deleted. -/
+theorem envFreeU {rd : ByteReader} (hV : Va.WF A rd) :
+    OtherStepT A Ψ Q P tid cw (fun _ => 0) (fun _ => 0) (fun _ => 0) (σ (ω₉ rd)) (σ (ω₁₀ rd)) :=
+  envTL (.del (freeU hV).toDelStep rfl rfl rfl rfl) rfl rfl rfl rfl rfl incL₄ rfl (fun _ => rfl)
+    (fun _ => Nat.zero_le _) (fun _ h => h) (fun _ h => h) rfl rfl
+    (fun x h => by
+      have hx : x = 0x100 := by
+        rcases h with h | ⟨o, -, hb⟩
+        · refine Classical.byContradiction fun hne => h ?_
+          show (Vd.heap.erase 0x100) x = Vd.heap x
+          simp [LeanHeap.erase, hne]
+        · exact absurd (fun _ _ _ => rfl) hb
+      subst hx; exact .inr ⟨(freeU hV).toDelStep, .root List.mem_cons_self⟩)
+    fun x o' h => by
+      change (Vd.heap.erase 0x100) x = some o' at h
+      simp only [LeanHeap.erase] at h; split at h
+      · cases h
+      · exact h
+
+/-- **Its finish, an `OtherStepT` step**: it changes no object. -/
+theorem envFinU {rd : ByteReader} :
+    OtherStepT A Ψ Q P tid cw (fun _ => 0) (fun _ => 0) (fun _ => 0) (σ (ω₁₀ rd)) (σ (ω₁₁ rd)) :=
+  envTL (.del finU.toDelStep rfl rfl rfl rfl) rfl rfl rfl rfl rfl incL₄ rfl (fun _ => rfl)
+    (fun _ => Nat.zero_le _) (fun _ h => h) (fun _ h => h) rfl rfl
+    (fun x h => absurd h (GState.not_changed rfl rfl x)) fun _ _ h => h
+
+end Env
+
+/-- The steps after the call's test of `0x100`: its commit, the other
+thread's start, free and finish at `0x100`, the call's free of the root and
+its exit. -/
+def stCommitL (rd : ByteReader) : RunStep := ⟨true, fun _ => 0, fun _ => 0, σ (ω₈ rd)⟩
+def stStartU (rd : ByteReader) : RunStep := ⟨false, single 0x100, fun _ => 0, σ (ω₉ rd)⟩
+def stFreeU (rd : ByteReader) : RunStep := ⟨false, fun _ => 0, fun _ => 0, σ (ω₁₀ rd)⟩
+def stFinU (rd : ByteReader) : RunStep := ⟨false, fun _ => 0, fun _ => 0, σ (ω₁₁ rd)⟩
+def stFreeR₁ (rd : ByteReader) : RunStep := ⟨true, fun _ => 0, fun _ => 0, σ (ω₁₂ rd)⟩
+def stFinR₁ (rd : ByteReader) : RunStep := ⟨true, fun _ => 0, fun _ => 0, σ (ω₁₃ rd)⟩
+
+/-- The trace after the start. -/
+def trRest₁ (rd : ByteReader) : List RunStep :=
+  [⟨true, fun _ => 0, fun _ => 0, σ (m₂ rd)⟩, ⟨true, fun _ => 0, fun _ => 0, σ (m₃ rd)⟩,
+    ⟨true, fun _ => 0, fun _ => 0, σ (m₄ rd)⟩, stChk rd, stLand rd, stCommit rd, stCheckL rd,
+    stCommitL rd, stStartU rd, stFreeU rd, stFinU rd, stFreeR₁ rd, stFinR₁ rd]
+
+/-- The whole trace from the open release. -/
+def trM₁ (rd : ByteReader) : List RunStep := stStart rd :: trRest₁ rd
+
+section Run
+variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop}
+
+/-- From the commit at `0x100` to the exit. -/
+theorem tlEnd₁ {rd : ByteReader} (hV : Va.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.del 0x400 0) (σ (m₇ rd))
+      [stCommitL rd, stStartU rd, stFreeU rd, stFinU rd, stFreeR₁ rd, stFinR₁ rd] (.base .idle) :=
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (commitL hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, m₇] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₇] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₇] at hw) <|
+  .env (envStartU hV) (.inr ⟨.push, 0x400, 0, 1, rfl, rfl, fun _ => ⟨rfl, rfl, rfl⟩, ⟨_, rfl⟩, rfl⟩) <|
+  .env (envFreeU hV) (.inr ⟨.touch 0, 0x400, 1, 1, rfl, rfl, fun _ => ⟨rfl, rfl, rfl⟩,
+    ⟨by simp [σ, ω₉], _, rfl⟩, rfl⟩) <|
+  .env envFinU (.inr ⟨.erase 0, 0x400, 1, 0, rfl, rfl, fun _ => ⟨rfl, rfl, rfl⟩, ⟨rfl, rfl⟩, rfl⟩) <|
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (freeR₁ hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, ω₁₁] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, ω₁₁] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, ω₁₁] at hw) <|
+  .own (.inr (.inr (.inr ⟨0x400, 0, rfl, rfl, rfl, rfl,
+      .finish finR₁ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩)))
+    (fun _ h => by simp [σ, ω₁₂] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, ω₁₂] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, ω₁₂] at hw) (.done _ _ _)
+
+/-- **The rest of the run, to the exit** (`SeqRD`). -/
+theorem seqRest₁ {rd : ByteReader} (hV : Va.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) (GRunS.endW [] (σ (m₀ rd)) [stStart rd]) (.del 0x400 0)
+      (σ (m₁ rd)) (trRest₁ rd) (.base .idle) :=
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (skipP hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, m₁] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₁] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₁] at hw) <|
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (skipF hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, m₂] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₂] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₂] at hw) <|
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (checkS hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, m₃] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₃] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₃] at hw) <|
+  tlChk hV <| tlLand hV <|
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (commitS hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, m₅] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₅] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₅] at hw) <|
+  .own (.inr (.inr (.inl ⟨0x400, 0, _, rfl, rfl, rfl, rfl, loopM rfl rfl rfl (checkL hV) rfl rfl rfl rfl⟩)))
+    (fun _ h => by simp [σ, m₆] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₆] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ, m₆] at hw) (tlEnd₁ hV)
+
+end Run
+
+/-- The views at the trace's cuts. -/
+def views₁ : List AllocView := [Va, Va, Va, Va, Va, Va, Vb, Va, Va, Vd, Vd, VU, VU, VU', VU']
+
+theorem cut_view₁ (rd : ByteReader) :
+    ∀ k, k < 15 → (cutAt (σ (m₀ rd)) (trM₁ rd) k).g.V = views₁.getD k Va
+  | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ | 8, _ | 9, _ | 10, _ | 11, _ | 12, _
+  | 13, _ | 14, _ => rfl
+  | _ + 15, h => absurd h (by omega)
+
+theorem views_mono₁ : ∀ k, k < 14 → ∀ b, (views₁.getD k Va).heap b = none →
+    (views₁.getD (k + 1) Va).heap b = none := by
+  have hE : ∀ b, Vd.heap b = none → VU.heap b = none := fun b h => by
+    simp only [VU, AllocView.freeObj, LeanHeap.erase]; split
+    · rfl
+    · exact h
+  have hF : ∀ b, VU.heap b = none → VU'.heap b = none := fun b h => by
+    simp only [VU', AllocView.freeObj, LeanHeap.erase]; split
+    · rfl
+    · exact h
+  intro k hk b h
+  match k, hk with
+  | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ | 8, _ | 9, _ => exact HM_none h
+  | 10, _ => exact hE b h
+  | 11, _ => exact h
+  | 12, _ => exact hF b h
+  | 13, _ => exact h
+
+theorem cut_mono₁ (rd : ByteReader) (k b : Nat)
+    (h : (cutAt (σ (m₀ rd)) (trM₁ rd) k).g.V.heap b = none) :
+    (cutAt (σ (m₀ rd)) (trM₁ rd) (k + 1)).g.V.heap b = none := by
+  by_cases hk : k < 14
+  · rw [cut_view₁ rd (k + 1) (by omega)]; rw [cut_view₁ rd k (by omega)] at h
+    exact views_mono₁ k hk b h
+  · have hl : (trM₁ rd).length = 14 := rfl
+    rw [cutAt, List.take_of_length_le (by omega)]; rw [cutAt, List.take_of_length_le (by omega)] at h
+    exact h
+
+theorem cut_nowriter₁ (rd : ByteReader) :
+    ∀ u ∈ σ (m₀ rd) :: (trM₁ rd).map RunStep.post, ∀ w, PendingOp.writer w ∉ u.g.pend := by
+  intro u hu w
+  simp only [trM₁, trRest₁, stStart, stChk, stLand, stCommit, stCheckL, stCommitL, stStartU, stFreeU,
+    stFinU, stFreeR₁, stFinR₁, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
+    or_false] at hu
+  rcases hu with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl <;> simp [σ, m₀, m₁, m₂, m₃, m₄, m₅, m₆, m₇, ω₈, ω₉, ω₁₀, ω₁₁, ω₁₂, ω₁₃, q₁]
+
+theorem ob_trM₁ (rd : ByteReader) :
+    ∀ pre post c p u₁, trM₁ rd = pre ++ ⟨true, c, p, u₁⟩ :: post →
+      OwnLayOb A (fun _ => 0) [] [] (RunStep.last (σ (m₀ rd)) pre) u₁ := by
+  intro pre post c p u₁ e
+  have e₀ : cutAt (σ (m₀ rd)) (trM₁ rd) pre.length = RunStep.last (σ (m₀ rd)) pre := by
+    rw [cutAt, e, List.take_left]
+  have e₁ : cutAt (σ (m₀ rd)) (trM₁ rd) (pre.length + 1) = u₁ := by
+    rw [cutAt, e, List.take_length_add_append, List.take_succ_cons, List.take_zero,
+      RunStep.last_append]
+  have hmem := RunStep.last_mem_cuts (σ (m₀ rd)) pre (⟨true, c, p, u₁⟩ :: post)
+  rw [← e] at hmem
+  refine ⟨(fun _ h => nomatch h), fun b o h h₁ => ?_,
+    fun w hw => absurd hw (cut_nowriter₁ rd _ hmem w), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+  rw [← e₀] at h; rw [← e₁, cut_mono₁ rd _ b h] at h₁; cases h₁
+
+section Walk
+variable {Ψ : RetPolicy} {Q P : Nat → Prop}
+
+/-- The spine: the call's labels; the other thread's push, its touch of
+the run it pushed and its erase of it. -/
+def spM₁ : List DelEdge :=
+  [.loop 0 (.skip 0 tid 0x400 0 0x40 0), .loop 0 (.skip 0 tid 0x400 1 0x80 SD),
+    .loop 0 (.check 0 tid 0x400 2 0xC0 SD1), .env .keep 0, .env .keep 0,
+    .loop 0 (.commit 0 tid 0x400 2 0xC0), .loop 0 (.check 0 tid 0x400 3 0x100 (-2)),
+    .loop 0 (.commit 0 tid 0x400 3 0x100), .env .push 1, .env (.touch 0) 1, .env (.erase 0) 0,
+    .loop 0 (.free 0 tid 0x400), .finish 0]
+
+/-- **The walk over the trace after the start.** -/
+theorem walkM₁ {rd : ByteReader} (hV : Va.WF A rd) :
+    DelWalk A Ψ Q P tid (fun _ => 0) true 0 (σ (m₁ rd)) (trRest₁ rd) spM₁ :=
+  .loop (loopM rfl rfl rfl (skipP hV) rfl rfl rfl rfl) <|
+  .loop (loopM rfl rfl rfl (skipF hV) rfl rfl rfl rfl) <|
+  .loop (loopM rfl rfl rfl (checkS hV) rfl rfl rfl rfl) <|
+  .env ⟨_, envChk (cw := fun _ => False) hV⟩ (fun _ => ⟨by simp [σ, q₁, m₄], rfl, rfl⟩) rfl rfl <|
+  .env ⟨_, envLand (cw := fun _ => False) hV⟩ (fun _ => ⟨by simp [σ, q₁, m₄, m₅], rfl, rfl⟩) rfl rfl <|
+  .loop (loopM rfl rfl rfl (commitS hV) rfl rfl rfl rfl) <|
+  .loop (loopM rfl rfl rfl (checkL hV) rfl rfl rfl rfl) <|
+  .loop (loopM rfl rfl rfl (commitL hV) rfl rfl rfl rfl) <|
+  .env ⟨_, envStartU (cw := fun _ => False) hV⟩ (fun _ => ⟨rfl, rfl, rfl⟩) ⟨_, rfl⟩ rfl <|
+  .env ⟨_, envFreeU (cw := fun _ => False) hV⟩ (fun _ => ⟨rfl, rfl, rfl⟩)
+    ⟨by simp [σ, ω₉], _, rfl⟩ rfl <|
+  .env ⟨_, envFinU (cw := fun _ => False)⟩ (fun _ => ⟨rfl, rfl, rfl⟩) ⟨rfl, rfl⟩ rfl <|
+  .loop (loopM rfl rfl rfl (freeR₁ hV) rfl rfl rfl rfl) <|
+  .finish (.finish finR₁ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+
+end Walk
+
+/-- **The window's account on this trace** (`SeqRD.window_acct`, its spine
+pinned to `spM₁` by `DelWalk.erase_eq`). -/
+theorem acctM₁ {rd : ByteReader} (hV : Va.WF A rd) :
+    (spineActs (spM₁.map DelEdge.erase)).filterMap DelAct.freeOf? =
+        0x400 :: (spineActs (spM₁.map DelEdge.erase)).filterMap DelAct.activates? ∧
+      ((spineActs (spM₁.map DelEdge.erase)).filterMap DelAct.claims?).Perm
+        ((spineActs (spM₁.map DelEdge.erase)).filterMap DelAct.activates?) ∧
+      ∀ k ≤ 12, AccountAt (σ (m₁ rd)) (trRest₁ rd) 0x400 (spM₁.map DelEdge.erase) k := by
+  obtain ⟨-, hr, d, tr₁, tr₂, sp, etr, hw, hend, -, hacc, hexit⟩ :=
+    SeqRD.window_acct (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False)
+      (seqStart hV) (seqRest₁ hV) (fun _ h => h) (fun _ h => h.elim) (fun _ => [])
+      (fun pre post c' p' u₁ _ _ e _ => ob_trM₁ rd pre post c' p' u₁ e)
+      (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) (cut₀ hV)
+  have wM := walkM₁ (Ψ := []) (Q := fun _ => False) (P := fun _ => False) hV
+  have h₂ : tr₂ = [] := by
+    rcases hend with ⟨-, h₂⟩ | ⟨hd, -⟩
+    · exact h₂
+    · rw [etr] at wM; exact walk_done_prefix hw hd wM hr hr
+  subst h₂
+  rw [List.append_nil] at etr; subst etr
+  obtain ⟨hd, hsp⟩ := hw.erase_eq wM hr hr
+  subst hd
+  rw [← hsp]
+  refine ⟨(hexit rfl).1, (hexit rfl).2, fun k hk => hacc k (by simp [trRest₁]; omega) fun e he => ?_⟩
+  have he' : e.erase ∈ (spM₁.map DelEdge.erase).take k := by
+    rw [← hsp, ← List.map_take]; exact List.mem_map_of_mem he
+  rw [← DelEdge.isFinish_erase]
+  rw [← List.map_take] at he'
+  obtain ⟨e₀, he₀, hee⟩ := List.mem_map.mp he'
+  rw [← hee, DelEdge.isFinish_erase]
+  have h12 : ∀ e ∈ spM₁.take 12, e.isFinish = false := by decide
+  exact h12 e₀ (List.mem_of_mem_take (l := spM₁.take 12) (by rwa [List.take_take, Nat.min_eq_left hk]))
+
+/-- **Order 1, the account read off**: the call's one commit at `0x100`
+is charged `+1` (`-2` to `-1`, `AccountAt.counts` over its edge); the call
+frees the root alone, claims and activates nothing; `0x100`'s lifetime
+`⟨0x100, 0⟩`, present until the other thread's free of it, is not in the
+call's frees. -/
+theorem handoff1 {rd : ByteReader} (hV : Va.WF A rd) :
+    (spineActs (spM₁.map DelEdge.erase)).filterMap DelAct.freeOf? = [0x400] ∧
+      (spineActs (spM₁.map DelEdge.erase)).filterMap DelAct.claims? = [] ∧
+      (spineActs (spM₁.map DelEdge.erase)).filterMap DelAct.activates? = [] ∧
+      spM₁.countP (fun e => match e with | .loop _ (.commit _ _ _ _ w) => w == 0x100 | _ => false) = 1 ∧
+      rcAt (σ (m₁ rd)) (trRest₁ rd) 0x100 8 - rcAt (σ (m₁ rd)) (trRest₁ rd) 0x100 7 =
+        edgeDelta (σ (m₁ rd)) (trRest₁ rd) (spM₁.map DelEdge.erase) 0x100 7 ∧
+      edgeDelta (σ (m₁ rd)) (trRest₁ rd) (spM₁.map DelEdge.erase) 0x100 7 = 1 ∧
+      lifetimeAt (σ (m₁ rd)) (trRest₁ rd) 0x100 9 = some ⟨0x100, 0⟩ ∧
+      liveAt (σ (m₁ rd)) (trRest₁ rd) 0x100 10 = none := by
+  refine ⟨by rw [(acctM₁ hV).1]; decide, by decide, by decide, by decide, ?_, rfl, rfl, rfl⟩
+  have := ((acctM₁ hV).2.2 8 (by decide)).counts 7 (by decide) 0x100 fun n h₁ h₂ => by
+    match n, h₁, h₂ with
+    | 7, _, _ | 8, _, _ => rfl
+  simpa using this
+
+end LeanObjectModelTests.DelAccountHandoff1
