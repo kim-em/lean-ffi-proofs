@@ -970,4 +970,99 @@ theorem DelWalk.free_lifetimes_ne {d : Bool} {i : Nat} {s : RunState} {tr : List
     (hb : liveAt s tr a m = some b) (hb' : liveAt s tr a m' = some b') : b ≠ b' :=
   liveAt_ne_of_death (h.free_gone hm) (Nat.le_refl _) hmm hb hb'
 
+/-! ## Counts: the call's own count moves, exactly -/
+
+/-- The count a loop label moves at `x`: `+ 1` at a `commit` of `x` (the
+landing after a passed test, at the count it lands on), `- 1` at a
+`plainLive` of `x`; nothing at `skip`, `check`, `finalMT` (a final claim
+at `-1` writes the link, not the count), `finalST`, `pop` and `free`. -/
+def DelAct.rcDelta : DelAct → Nat → Int
+  | .commit _ _ _ _ w, x => if x = w then 1 else 0
+  | .plainLive _ _ _ _ w, x => if x = w then -1 else 0
+  | _, _ => 0
+
+/-- **A loop step moves a surviving object's count by its label's delta.** -/
+theorem OwnDelLoop.rc_step {i : Nat} {act : DelAct} {s s₁ : RunState} {x : Nat} {o o' : Obj}
+    (h : OwnDelLoop A tid i act s s₁) (ho : s.g.V.heap x = some o)
+    (ho' : s₁.g.V.heap x = some o') : o'.1.rc = o.1.rc + act.rcDelta x := by
+  obtain ⟨-, -, -, hV, -⟩ := h.effect
+  rw [hV] at ho'
+  cases act with
+  | commit _ _ _ _ w | plainLive _ _ _ _ w =>
+    simp only [DelAct.viewAfter, LeanHeap.setRc, LeanHeap.rcOf, DelAct.rcDelta] at ho' ⊢
+    by_cases hxw : x = w
+    · subst hxw
+      simp only [ite_true, ho, Option.map_some, Option.getD_some, Option.some.injEq] at ho'
+      rw [← ho']; simp only [ite_true] <;> omega
+    · simp only [hxw, ite_false] at ho' ⊢; rw [ho] at ho'; cases ho'; simp
+  | free _ _ a =>
+    simp only [DelAct.viewAfter, AllocView.freeObj, LeanHeap.erase] at ho'
+    split at ho'
+    · cases ho'
+    · rw [ho] at ho'; cases ho'; simp [DelAct.rcDelta]
+  | _ => simp only [DelAct.viewAfter] at ho'; rw [ho] at ho'; cases ho'; simp [DelAct.rcDelta]
+
+/-- The count of the object at `x` at cut `k` (`0` when absent). -/
+def rcAt (s : RunState) (tr : List RunStep) (x k : Nat) : Int := (cutAt s tr k).g.V.heap.rcOf x
+
+/-- The count change charged to the spine's edge `k` at `x`: a loop label's
+own delta, or another thread's actual change. -/
+def edgeDelta (s : RunState) (tr : List RunStep) (sp : List DelEdge) (x k : Nat) : Int :=
+  match sp[k]? with
+  | some (.loop _ act) => act.rcDelta x
+  | _ => rcAt s tr x (k + 1) - rcAt s tr x k
+
+/-- The spine's loop edge `k` is the call's loop step between cuts `k` and
+`k + 1`. -/
+theorem DelWalk.loop_at {d : Bool} {i : Nat} {s : RunState} {tr : List RunStep}
+    {sp : List DelEdge} (h : DelWalk A Ψ Q P tid hf d i s tr sp) :
+    ∀ {k j : Nat} {act : DelAct}, sp[k]? = some (.loop j act) →
+      OwnDelLoop A tid j act (cutAt s tr k) (cutAt s tr (k + 1)) := by
+  induction h with
+  | stop => intro k _ _ hk; simp at hk
+  | finish => intro k _ _ hk; cases k <;> simp at hk
+  | loop hl _ ih =>
+    intro k _ _ hk
+    cases k with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq, DelEdge.loop.injEq] at hk
+      obtain ⟨rfl, rfl⟩ := hk
+      simpa [cutAt, RunStep.last] using hl
+    | succ k => simpa [cutAt, RunStep.last] using ih (by simpa using hk)
+  | env _ _ _ _ _ ih =>
+    intro k _ _ hk
+    cases k with
+    | zero => simp at hk
+    | succ k => simpa [cutAt, RunStep.last] using ih (by simpa using hk)
+
+/-- **The count over an interval is the own deltas and the other threads'
+changes** (not trusted; Codex F): along a walk, over cuts `m₀ … m₀ + n` at
+which `x` is present throughout, the count of `x` changes by the sum of
+the edges' charges: each own loop step its label's delta (`+ 1` per
+`commit` of `x`, `- 1` per `plainLive`, else `0`), each other edge its
+actual change. In `m_rc` terms (a shared count is negative, its magnitude
+the references), each commit's `+ 1` is one reference fewer. -/
+theorem DelWalk.rc_interval {d : Bool} {i : Nat} {s : RunState} {tr : List RunStep}
+    {sp : List DelEdge} (h : DelWalk A Ψ Q P tid hf d i s tr sp) {x m₀ : Nat} :
+    ∀ n, (∀ k, m₀ ≤ k → k ≤ m₀ + n → ((cutAt s tr k).g.V.heap x).isSome) →
+      rcAt s tr x (m₀ + n) - rcAt s tr x m₀ =
+        ((List.range' m₀ n).map (edgeDelta s tr sp x)).sum
+  | 0, _ => by simp
+  | n + 1, hp => by
+    have ih := h.rc_interval n (fun k h₀ h₁ => hp k h₀ (by omega))
+    rw [List.range'_concat, List.map_append, List.sum_append, ← ih]
+    simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, Int.add_zero]
+    have hstep : edgeDelta s tr sp x (m₀ + n) = rcAt s tr x (m₀ + n + 1) - rcAt s tr x (m₀ + n) := by
+      unfold edgeDelta
+      split
+      · rename_i j act hk
+        obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hp (m₀ + n) (by omega) (by omega))
+        obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp (hp (m₀ + n + 1) (by omega) (by omega))
+        have := (h.loop_at hk).rc_step ho ho'
+        simp only [rcAt, LeanHeap.rcOf, ho, ho', Option.map_some, Option.getD_some]
+        omega
+      · rfl
+    rw [Nat.one_mul, hstep, ← Nat.add_assoc]
+    omega
+
 end LeanObjectModel
