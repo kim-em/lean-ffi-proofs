@@ -283,13 +283,15 @@ theorem DelLedgerInv.slot {H₀ : LeanHeap} {a : Nat} {g g' : GState} {Fd : List
     · exact hcl x hx c hc
 
 /-- **What a loop label does to the run, the heap and the ledger** (not
-trusted), from `g` with run `r` to `g'` with run `r₁`: the facts
+trusted), from `g` to `g'`, with `r` and `r₁` the runs supplied for
+before and after (no lookup in `dels`): the facts
 `DelLedgerInv.step` consumes, from a step's `DelStepAt` arm
 (`OwnDelLoop.ledgerInv`) or from a projection of one. At a slot label
 (`plainLive`, `commit`, `skip`, `finalST`, `finalMT`): the active slot's
 object and child as read, the run advanced, the heap's count update
-(`setRc`, or none) and the ledger's appended stale entry, with a skipped
-drop at `skip`'s raw count; the child's count is in the label's band at
+(`setRc`, or none) and the ledger's appended stale entry; at `skip`, a
+`skippedDrop` row before it exactly when the child's count on `g` has a
+raw count (`rawCount`), the label's own count field unused; the child's count is in the label's band at
 `plainLive`, `skip` and the claims, and at `commit` only below `-1` (its
 lower bound is the run invariant's, `DelRunInv.relOpen`); a claim with no
 stale entry sourced at the child. At `check`: the record opened, the heap

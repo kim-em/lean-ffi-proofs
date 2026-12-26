@@ -15,9 +15,10 @@ Not trusted (docs/TRUST.md, *Not trusted*): projections of a walk's cuts,
 premises on the other threads' edges, and lemmas over them; no definition
 of a step or a run changed.
 
-Against any `.ok` outcome of the atomic drop at the split start
-(`DropPreGlobal.exists_decRefCold`), whose deletion frees `F` from the
-entry heap `H₀`, the support is `F` and every object one of them references
+With the atomic drop in its domain at the split start (`DropPreGlobal`, a
+premise of each corollary; `DropPreGlobal.exists_decRefCold` gives an
+`.ok` outcome there), against any such outcome, whose deletion frees `F`
+from the entry heap `H₀`, the support is `F` and every object one of them references
 (`quietT`). Where each other thread's edge of a walk keeps, at each
 address of the support whose entry lifetime is live at the edge's pre-cut,
 the heap entry itself, membership of `D` and the blocks (`QuietCount`; a
@@ -30,16 +31,18 @@ the window can be reused there, a lifetime `QuietCount` asks nothing of.
 Where the other threads' edges also keep the ledger's rows about the
 support up to order (`QuietLedger`), the walk's rows about the support at
 the exit are, up to order, the start's rows about the support followed by
-the skipped drops the landing records (`DropSkips`) (`DelWalk.quiet_ledger`). The proof projects each
-cut onto the support (`projCut`): the entry lifetimes there, the entry heap
+the skipped drops the landing records (`DropSkips`, a further premise)
+(`DelWalk.quiet_ledger`). The proof projects each cut onto the support (`projCut`): the entry lifetimes there, the entry heap
 off it, the call's run alone; the merged own-only step lemmas
 (`DelRunInv.slot`, `free`, `pop`, `check`) and the ledger step factored out
 of `OwnDelLoop.ledgerInv` here (`DelLedgerInv.step`) apply to the
-projections unchanged. At a cut whose projection carries the run invariant
-(`DelWalk.proj_at` gives it along a quiet walk), the call reads only entry
-lifetimes (`DelWalk.reads_entry`), by the entry drop budget (`dropBudget`).
-At a walk with no other threads'
-edges the premises are vacuous: `OwnDelRunOnly.eq_final_quiet` has
+projections unchanged. At a loop edge of the walk whose run at its cursor
+is the projected run and whose projection carries the run invariant
+(`DelWalk.proj_at` gives it at every cut of a quiet walk before the exit),
+the run's nodes and the child the label reads (`DelAct.reads?`) are entry
+lifetimes of the support (`DelWalk.reads_entry`), by the entry drop budget
+(`dropBudget`). At a walk with no other threads' edges the premises are
+vacuous: `OwnDelRunOnly.eq_final_quiet` has
 `OwnDelRunOnly.eq_final`'s statement.
 -/
 
@@ -676,9 +679,10 @@ theorem DelRunInv.proj_step {H₀ : LeanHeap} {T : Nat → Bool} {m j : Nat} {ac
 
 /-- **The call reads only entry lifetimes** (not trusted; against the
 landing's deletion, with the drop's domain at the split start): at a loop
-step of the walk at a cut whose projection carries the run invariant, each
-node of the run and the child the label reads are in the support and hold
-their entry lifetimes; so the projected heap is the cut's there. -/
+step of the walk, with `r` the run at its cursor and the projection onto
+`r` carrying the run invariant, each node of `r` and the child the label
+reads (`DelAct.reads?`) are in the support and hold their entry lifetimes;
+so the projected heap is the cut's there. -/
 theorem DelWalk.reads_entry {d : Bool} {i : Nat} {sp : List DelEdge}
     (hw : DelWalk A Ψ Q P tid hf d i s₁ tr sp)
     (hpre : DropPreGlobal A s.g.held (single a) s.g.L s.g.D a s.g.V s.g.rd)
@@ -1163,7 +1167,8 @@ theorem DelWalk.ledger_at {d : Bool} (hs : OwnDelStart A tid a c p s s₁)
 
 /-- **The quiet corollary for the ledger** (not trusted): a walk of the
 call's split deletion that reaches its exit, against an atomic drop's
-deletion at the split start and the skips its landing records (`DropSkips`),
+deletion at the split start, the drop in its domain there
+(`DropPreGlobal`), and the skips its landing records (`DropSkips`),
 quiet on the support for the counts and the ledger: the ledger's rows about
 the support at the exit are, up to order, the start's rows about the
 support followed by the skipped drops `DropSkips` gives the landing (all
@@ -1235,9 +1240,10 @@ section Window
 variable {a : Nat} {c p : Nat → Nat} {s s₁ : RunState}
 
 /-- **The quiet corollary on a window** (not trusted): `SeqRD.window_acct`'s
-window from an open release, with its walk; against every `.ok` outcome of
-the atomic drop at the open release (one exists,
-`DropPreGlobal.exists_decRefCold`), its deletion and view, and, where the
+window from an open release, with its walk; with the atomic drop in its
+domain at the open release (`DropPreGlobal`, a premise), against every
+`.ok` outcome of it (one exists, `DropPreGlobal.exists_decRefCold`), its
+deletion and view, and, where the
 walk reaches its exit and is quiet on that deletion's support for the
 counts, `QuietCountResult` against that view. -/
 theorem SeqRD.window_quiet {W : List Nat} {rcT : Int} {temp : Bool} {tr : List RunStep}

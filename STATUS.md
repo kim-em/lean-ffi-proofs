@@ -5036,9 +5036,11 @@ and its exit are on main.
             (`DelWalk.quiet`, and `SeqRD.window_quiet` on a sequenced
             window) and the ledger
             (`DelWalk.quiet_ledger`), each cut projected onto the support
-            (`projCut`), the call reading only entry lifetimes at a cut
-            whose projection carries the run invariant
-            (`DelWalk.reads_entry`, from the entry drop budget);
+            (`projCut`), the run's nodes and the child a loop label reads
+            being entry lifetimes of the support at a loop edge whose run
+            is the projected run and whose projection carries the run
+            invariant (`DelWalk.reads_entry`, from the entry drop budget;
+            `DelWalk.proj_at` gives that invariant before the exit);
             `OwnDelRunOnly.eq_final_quiet`, `eq_final`'s statement, its
             ledger through `DelWalk.quiet_ledger` and the off-support frame,
             its other fields from `OwnDelRunOnly.frame_disc`;
