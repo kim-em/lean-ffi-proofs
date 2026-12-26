@@ -468,8 +468,9 @@ theorem allocR (rd : ByteReader) : AllocStep A (fun _ => 0) (fun _ => 0) (σ₅ 
 
 /-- **It initializes the block's count word to `1`** (`AllocStep.init`). -/
 theorem initR (rd : ByteReader) : AllocStep A (fun _ => 0) (fun _ => 0) (ρ₁ rd).g (ρᵢ rd).g :=
-  .init (p := 0x40) (n := 16) (q := 0x40) (m := 4) (by decide) (by decide) (Nat.le_refl _)
-    (by decide) rfl (setRcBytes_writes _ 1) rfl rfl rfl rfl rfl rfl
+  .init (p := 0x40) (n := 16) (q := 0x40) (m := 4) (show (0x40, 16) ∈ [(0x40, 16)] by decide)
+    (show (0x40, 16) ∈ W₁.pending by decide) (Nat.le_refl _) (by omega) rfl
+    (LeanObjectModelTests.RelySteps.setRcBytes_writes _ 1) rfl rfl rfl rfl rfl rfl
 
 /-- **And adopts it as `Y'`** (`AllocStep.adopt`). -/
 theorem adoptR (rd : ByteReader) (hV : V₀.WF A rd) :
@@ -503,7 +504,7 @@ theorem envInit (rd : ByteReader) :
       refine .inl ?_
       rcases h with (h | hb) | h
       · exact absurd rfl h
-      · have hx := GState.ByteChanged.eq_of_writes (y := 0x40) (setRcBytes_writes _ 1)
+      · have hx := GState.ByteChanged.eq_of_writes (y := 0x40) (LeanObjectModelTests.RelySteps.setRcBytes_writes _ 1)
           (fun z o hz _ => (apart₂.1 z o hz).imp (fun h => by omega) id) hb
         subst hx; rfl
       · exact absurd h (Nat.lt_irrefl 0))
@@ -704,7 +705,7 @@ theorem account_reuse {rd : ByteReader} (hV : V₀.WF A rd) :
   subst h₂
   rw [List.append_nil] at etr; subst etr
   obtain ⟨-, hsp⟩ := hw.erase_eq wR hr hr
-  have hA := hacc 5 (by decide)
+  have hA := hacc 5 (by simp [trR])
   rw [hsp] at hA
   exact ⟨hA, rfl, rfl, hA.freeOnce 0 5 tid 0x40 0 4 (by decide) (Nat.le_refl _) rfl rfl rfl⟩
 
@@ -1042,7 +1043,7 @@ theorem sticky_counts {rd : ByteReader} (hV : Va.WF A rd) :
     rfl
   · have := ((acctM hV).2.2 6 (by decide)).countWord 5 0 0xC0 (.commit 0 tid 0x400 2 0xC0) (by decide)
       rfl rfl
-    rwa [h₅] at this
+    rw [h₅] at this; exact this.2
   · have := ((acctM hV).2.2 5 (by decide)).counts_raw (m := 4) (by decide)
       (fun n h₁ h₂ => hp n (by omega) (by omega)) (by rw [h₄]; decide) (by rw [h₅]; decide) r₄ r₅
     rw [this]; rfl
