@@ -18,7 +18,7 @@ invariant, and that its loop ends. They are about the model (`delLoop`,
 example, the final drop of a task, which the worklist hands to
 `deactivate_task` (object.cpp:417-419). That frees a completed task but
 drops its value by a nested `lean_dec` (object.cpp:1113-1134, 1219-1227),
-not through the current worklist; the drop's domain excludes it
+not through the current worklist; the drop's domain excludes such a task
 (`DropFrees`, as `DropPre` does).
 
 - `Deletion.exists_of_globalCount`: from the global count (`GlobalCount`),
@@ -383,11 +383,10 @@ worklist to its end (`delLoop`): a `Deletion` of `a`. (The proof runs the
 loop with the support's length as its fuel; `Deletion.lifo` states only
 that some fuel suffices.) The survivors' counts are those after one
 drop per reference from the freed objects. This is the model's loop: the
-premises admit objects whose C deletion leaves the current worklist (a
-task goes to `deactivate_task`, object.cpp:417-419, which drops a
-completed task's value by a nested `lean_dec`, object.cpp:1113-1134,
-1219-1227), which the drop's domain excludes (`DropFrees`, as `DropPre`
-does). -/
+premises admit a task, whose C deletion (`deactivate_task`,
+object.cpp:417-419) frees it but drops its value by a nested `lean_dec`
+(object.cpp:1113-1134, 1219-1227), not through the current worklist; the
+drop's domain excludes such a task (`DropFrees`, as `DropPre` does). -/
 theorem Deletion.exists_of_globalCount (hG : GlobalCount H held L D) (hL : DropLedgerOK L H a)
     (hheld : 1 ≤ held a) (hzero : ∀ o, H a = some o → decRef o.1.rc = none) :
     ∃ F H', Deletion H a F H' := by
