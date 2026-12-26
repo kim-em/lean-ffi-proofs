@@ -4963,7 +4963,7 @@ and its exit are on main.
           off the freed objects' entry extents and entry blocks
           (`freedStore`), and the count word of each survivor of the support
           whose four bytes are in `R`.
-        Nothing else is asserted. Where more fails on the tests. Rows not
+        Nothing else is asserted, and on the tests more fails. Rows not
         about the support: the exit's ledger keeps
         another thread's skipped increment (`DelCmpTail.cmp_tail`). Bytes
         off `R`: another thread's store at `0x200` (`DelQuietRich.bytes_rich`).
