@@ -760,4 +760,22 @@ theorem handoff2 {rd : ByteReader} (hV : Va.WF A rd) :
       lifetimeAt (σ (m₁ rd)) (trRest rd) 0x100 11 = some ⟨0x100, 0⟩ := by
   refine ⟨by decide, by decide, by rw [(acctM hV).1]; decide, by decide, rfl, rfl⟩
 
+/-- **Counts at the sticky count** (`AccountAt.counts`, from the call's
+test of `0xC0` to its commit): the interval's change at `0xC0` is the sum
+of its edges' charges: the test's `0`, the other thread's passed test's
+`0`, its landing's `-1` (`LEAN_RC_STICKY_DROP + 1` to
+`LEAN_RC_STICKY_DROP`), and the commit's own `+1`, back to
+`LEAN_RC_STICKY_DROP + 1`. -/
+theorem sticky_counts {rd : ByteReader} (hV : Va.WF A rd) :
+    rcAt (σ (m₁ rd)) (trRest rd) 0xC0 6 - rcAt (σ (m₁ rd)) (trRest rd) 0xC0 2 =
+        ((List.range' 2 (6 - 2)).map (edgeDelta (σ (m₁ rd)) (trRest rd) (spM.map DelEdge.erase) 0xC0)).sum ∧
+      (List.range' 2 (6 - 2)).map (edgeDelta (σ (m₁ rd)) (trRest rd) (spM.map DelEdge.erase) 0xC0) =
+        [0, 0, -1, 1] ∧
+      rcAt (σ (m₁ rd)) (trRest rd) 0xC0 5 = SD := by
+  refine ⟨((acctM hV).2.2 6 (by decide)).counts 2 (by decide) 0xC0 fun n h₁ h₂ => ?_, ?_, rfl⟩
+  · match n, h₁, h₂ with
+    | 2, _, _ | 3, _, _ | 4, _, _ | 5, _, _ | 6, _, _ => rfl
+  · simp only [List.range', List.map_cons, List.map_nil, edgeDelta]
+    rfl
+
 end LeanObjectModelTests.DelAccountHandoff
