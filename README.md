@@ -343,7 +343,7 @@ audit reads fails, as does a row with a line number and no file (`` `fn` 1896 ``
 or with a file and its line number apart (`object.cpp 478`); each paragraph is also read joined across
 its line breaks, so a citation broken by soft wraps is seen. The cited files include the build
 template `src/stdlib.make.in`; a citation by line of another build file (`CMakeLists.txt`, a
-`.cmake` file) fails until it is pinned. One kind of citation is not hashed: citations of mimalloc's sources
+`.cmake` or `.mk` file) fails until it is pinned. One kind of citation is not hashed: citations of mimalloc's sources
 (`src/alloc/alloc.c`, `src/alloc/free.c`, `src/alloc/page-queue.c`, `doc/mimalloc-doc.h`,
 mimalloc v3.6.1, which Lean builds), in the allocation row only (`FOREIGN_ROWS`), are listed by
 exact name and counted on each run: no checkout of mimalloc is pinned, so their text is not

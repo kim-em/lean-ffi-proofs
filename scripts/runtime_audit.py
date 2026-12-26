@@ -1062,7 +1062,7 @@ SITES = {
 # `Div.c: 3` and `` `Div.c`:3 `` are no citation either, and fail as unread.
 NAMECH = r'[^\s`\'"()\[\]{}<>,;:*]'
 CITE = re.compile(r'(?<!' + NAMECH + r')(' + NAMECH + r'+?\.' + EXT + r'):(\d+)(?:-(\d+))?'
-                  r'(?!`?(?:[-\d\u2013\u2014]|\.\.|:\d|[ \t]*,[\s*_`]*\d|[ \t*_`]*(?:[-\u2013\u2014]|\.\.|:)[\s*_`]*\d))')
+                  r'(?!`?(?:[-\d\u2013\u2014]|\.\.|:\d|[ \t*_`]*,[\s*_`]*\d|[ \t*_`]*(?:[-\u2013\u2014]|\.\.|:)[\s*_`]*\d))')
 LOOSE = re.compile(r'\.' + EXT + r'(?![A-Za-z0-9])(?:\?[^\s#`]*)?(?:[ \t*_`]*:[\s*_`]*|`?[^\w\n]{0,3})(?:L|lines?\s*)?\d')
 
 
@@ -1585,6 +1585,8 @@ def self_test(root):
          in_row(brow, '| lean.h:375-377 |', '| `lean.h:375-377` \u2013 `999` |'), 'has a citation the audit cannot read at offset'),
         ('a range tail after emphasis', pins0,
          in_row(brow, '| lean.h:375-377 |', '| **lean.h:375-377**\u2013999 |'), 'has a citation the audit cannot read at offset'),
+        ('a range tail after emphasis and a comma', pins0,
+         in_row(brow, '| lean.h:375-377 |', '| **lean.h:375-377**, 999 |'), 'has a citation the audit cannot read at offset'),
         ('a destructor and a parenthesized range', pins0,
          in_row(brow, 'lean.h:375-377 |', 'lean.h:375-377, `~object_compactor()` (340\u2013348) |'), 'line number and no file'),
         ('a signature and a parenthesized range', pins0,
