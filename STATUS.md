@@ -4884,7 +4884,41 @@ and its exit are on main.
         ledger, not the bytes; an edit tied to the other thread's action if
         the comparison observes run identity, which `EnvE_RDAt` does not
         fix), and the theorem over interleaved `SeqRD` runs; this is
-        DEL-INTERLEAVED's exit.
+        DEL-INTERLEAVED's exit. Decided: the comparison is over the window
+        from the split start to the matching finish, the call's run followed
+        by the cursor of each other thread's edit, and is not a whole-state
+        `DelSameResult` or a byte equality, because another thread's
+        hand-off, a schedule over two children and a sticky count each
+        defeat every serial placement of the atomic landing. Identity is by
+        allocation lifetime, with no premise that an address is not reused.
+        Three parts:
+        - DEL-CMP-FRAME (in progress; owner: DEL-INTERLEAVED): the call's
+          own edges at the moving cursor (`LeanObjectModel/DelFrame.lean`).
+          `OwnDelLoop.frameAt`, `OwnDelStart.frameAt`,
+          `OwnDelFinish.frameAt`: what each own edge keeps and changes at
+          the call's run `i`, the bytes off its region kept
+          (`DelAct.WritesAt`, `DelStepAt.rd_off`). `SeqRD.delCursor`:
+          another thread's edge moves the call's run to its edit's cursor.
+          `SeqRD.ownFrame`: an own edge at phase `del a i` is a loop step or
+          the exit at `i`. `OwnDelLoop.landing`: the step at an open record
+          is the add (`commit`, at any count in `(LEAN_RC_STUCK_ST, -1)`,
+          at or below `LEAN_RC_STICKY_DROP` included) or `finalMT`, and
+          `landing_not_decRef`: at or below `LEAN_RC_STICKY_DROP` a fresh
+          `decRef` does not add one, so the add after a passed test is not
+          a fresh drop. Tests (`tests/LeanObjectModelTests/DelFrame.lean`), on
+          runs reached from entry: the call's free beside another thread's
+          run, the cursor moved by a push, the own edge at the cursor, two
+          equal runs at the boundary told apart by the cursor, the add at
+          `LEAN_RC_STICKY_DROP`, and the commit's byte region.
+        - DEL-CMP-ACCOUNT (open; owner: DEL-INTERLEAVED): exact accounting
+          over the window, by source snapshot, slot event and allocation
+          lifetime: what each of the call's landings drops, the hand-off in
+          both orders, and an address freed and reused within the window.
+        - DEL-CMP-QUIET (open; owner: DEL-INTERLEAVED): the quiet corollary
+          on the support the call's frees reach, by projections, with
+          `OwnDelRunOnly.eq_final` re-derived at an env-free window and its
+          statement unchanged; the bytes from an independent `.ok` outcome
+          (`DropPreGlobal.exists_decRefCold`).
     - DEL-TASK-DEACTIVATE (Interference): a deletion reaching a task, which
       `lean_del_core_other` deactivates (`deactivate_task`,
       object.cpp:417-419, which can drop a completed task's value and
