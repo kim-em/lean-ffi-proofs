@@ -1065,4 +1065,107 @@ theorem DelWalk.rc_interval {d : Bool} {i : Nat} {s : RunState} {tr : List RunSt
     rw [Nat.one_mul, hstep, ← Nat.add_assoc]
     omega
 
+/-! ## The ledger: the call's own edits, at the edges that make them -/
+
+/-- The ledger rows a loop label appends, at the heap before it: one
+`stale` row from the source to the child at each discharge, preceded at a
+raw-counted `skip` by its `skippedDrop`. -/
+def DelAct.ledgerAdds : DelAct → LeanHeap → List InFlight
+  | .plainLive _ _ a _ w, _ | .commit _ _ a _ w, _ | .finalST _ _ a _ w, _
+  | .finalMT _ _ a _ w, _ => [.stale a w]
+  | .skip _ _ a _ w _, H =>
+    (if ((H w).bind fun ow => rawCount ow.1.rc).isSome then [.skippedDrop w] else []) ++
+      [.stale a w]
+  | _, _ => []
+
+/-- A free removes exactly the rows sourced at the freed object. -/
+theorem DelAct.lAfter_count_free (i t a : Nat) (H : LeanHeap) (L : List InFlight) (y : InFlight) :
+    ((DelAct.free i t a).lAfter H L).count y = if y.src = some a then 0 else L.count y := by
+  simp only [DelAct.lAfter]
+  by_cases h : y.src = some a
+  · simp only [h, ite_true]
+    exact List.count_eq_zero.mpr fun hm => by simp [List.mem_filter, h] at hm
+  · simp only [h, ite_false]
+    exact List.count_filter (by simpa using h)
+
+/-- Every other loop label appends exactly its rows. -/
+theorem DelAct.lAfter_count {act : DelAct} (hn : ∀ i t a, act ≠ .free i t a) (H : LeanHeap)
+    (L : List InFlight) (y : InFlight) :
+    (act.lAfter H L).count y = L.count y + (act.ledgerAdds H).count y := by
+  cases act with
+  | free i t a => exact absurd rfl (hn i t a)
+  | skip => simp only [DelAct.lAfter, DelAct.ledgerAdds, List.count_append, Nat.add_assoc]
+  | _ => simp [DelAct.lAfter, DelAct.ledgerAdds, List.count_append]
+
+/-- **A free removes one stale row per scanned slot** (not trusted; Codex G):
+at a cut with the cut invariant, the call's free of `a` finds `a` present,
+every slot scanned, and as many `stale a x` rows as `a` has references to
+`x` (`DelShape.active` at the full length): the rows its scan appended,
+not rows merely targeting `a`. -/
+theorem OwnDelLoop.free_stale {E W : List Nat} {φ : PhaseRD} {i i' t a : Nat} {s s₁ : RunState}
+    (hc : PhaseCut A Q P tid hf E W φ s) (hl : OwnDelLoop A tid i (.free i' t a) s s₁) :
+    ∃ o, s.g.V.heap a = some o ∧ ∀ x, s.g.L.count (.stale a x) = (delRefs o.2).count x := by
+  cases hl with
+  | step _ _ _ d _ =>
+    generalize (fun _ : Nat => (0 : Nat)) = c₀ at d
+    cases d with
+    | free hr ha _ ho hk =>
+      obtain ⟨o₁, ho₁, -, hst⟩ := hc.1.deletions.active _ (List.mem_of_getElem? hr) _ _ ha
+      rw [ho] at ho₁; cases ho₁
+      exact ⟨_, ho, fun x => by rw [hst x, hk, List.take_length]⟩
+
+/-- The ledger count of `y` at cut `k`. -/
+def lcAt (s : RunState) (tr : List RunStep) (y : InFlight) (k : Nat) : Nat :=
+  (cutAt s tr k).g.L.count y
+
+/-- The ledger change a loop label makes at `y`, from the heap and ledger
+before it: a free's removal of `y`'s rows when `y` is sourced at the freed
+object, else the label's appended rows. -/
+def DelAct.lDelta : DelAct → LeanHeap → List InFlight → InFlight → Int
+  | .free _ _ a, _, L, y => if y.src = some a then -(L.count y : Int) else 0
+  | act, H, _, y => ((act.ledgerAdds H).count y : Int)
+
+theorem DelAct.lAfter_count_eq (act : DelAct) (H : LeanHeap) (L : List InFlight) (y : InFlight) :
+    ((act.lAfter H L).count y : Int) = L.count y + act.lDelta H L y := by
+  cases act with
+  | free i t a =>
+    rw [DelAct.lAfter_count_free]; simp only [DelAct.lDelta]; split <;> omega
+  | _ =>
+    rw [DelAct.lAfter_count (fun _ _ _ e => by cases e)]; simp only [DelAct.lDelta]; omega
+
+/-- The ledger change charged to the spine's edge `k` at `y`: a loop label's
+own change (`DelAct.lDelta`) at the cut before it, or another thread's
+actual change. -/
+def edgeLDelta (s : RunState) (tr : List RunStep) (sp : List DelEdge) (y : InFlight) (k : Nat) : Int :=
+  match sp[k]? with
+  | some (.loop _ act) => act.lDelta (cutAt s tr k).g.V.heap (cutAt s tr k).g.L y
+  | _ => (lcAt s tr y (k + 1) : Int) - lcAt s tr y k
+
+/-- **The ledger over an interval is the own edits and the other threads'
+changes** (not trusted; Codex G): along a walk, the count of any ledger row
+`y` changes over cuts `m₀ … m₀ + n` by the edges' charges: each own
+discharge its appended rows, each own free the removal of `y` when sourced
+at the freed object, each other edge its actual change. No removed row's
+target is read by lifetime. -/
+theorem DelWalk.ledger_interval {d : Bool} {i : Nat} {s : RunState} {tr : List RunStep}
+    {sp : List DelEdge} (h : DelWalk A Ψ Q P tid hf d i s tr sp) (y : InFlight) (m₀ : Nat) :
+    ∀ n, (lcAt s tr y (m₀ + n) : Int) - lcAt s tr y m₀ =
+      ((List.range' m₀ n).map (edgeLDelta s tr sp y)).sum
+  | 0 => by simp
+  | n + 1 => by
+    have ih := h.ledger_interval y m₀ n
+    rw [List.range'_concat, List.map_append, List.sum_append, ← ih]
+    simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, Int.add_zero]
+    have hstep : edgeLDelta s tr sp y (m₀ + n) =
+        (lcAt s tr y (m₀ + n + 1) : Int) - lcAt s tr y (m₀ + n) := by
+      unfold edgeLDelta
+      split
+      · rename_i j act hk
+        obtain ⟨-, -, -, -, -, hL, -⟩ := (h.loop_at hk).effect
+        simp only [lcAt, hL, DelAct.lAfter_count_eq]
+        omega
+      · rfl
+    rw [Nat.one_mul, hstep, ← Nat.add_assoc]
+    omega
+
 end LeanObjectModel
