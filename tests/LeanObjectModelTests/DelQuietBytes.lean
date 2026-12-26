@@ -648,3 +648,139 @@ theorem handoff1_not_quiet {rd : ByteReader} (hV : Va.WF A rd) {F : List Nat} {H
     cases this
 
 end LeanObjectModelTests.DelQuietHandoff1
+
+/-! ## A reborn lifetime changed by another thread's edge -/
+
+namespace LeanObjectModelTests.DelQuietReborn
+
+open LeanObjectModel
+open LeanObjectModelTests.OwnDelSeq
+open LeanObjectModelTests.DelAccount
+open LeanObjectModelTests.DelQuiet (quietT_Y landingY)
+open LeanObjectModelTests.DelPhaseEntry (preE)
+open LeanObjectModelTests.RelySteps (setRcBytes setRcBytes_at)
+
+private abbrev A : AddrProfile := .aarch64_va48
+
+variable {Ψ : RetPolicy} {Q P : Nat → Prop} {cw : Nat → Prop}
+
+/-- After the other thread's start of `Y'`'s deletion: `Y'` on the
+deletion set, its run pushed, the call's run at `1`. -/
+def ρ₄ (rd : ByteReader) : RunState :=
+  ⟨⟨W₂, rdY rd, fun q => held₅ q - single 0x40 q, [], [0x40], [⟨some (0x40, 0), [], none⟩, e, e],
+      [], [], [], []⟩, mine₁, fun _ => False, fun _ => False, none⟩
+
+/-- After the call's exit at its run `1`. -/
+def ρ₅ (rd : ByteReader) : RunState :=
+  ⟨⟨W₂, rdY rd, fun q => held₅ q - single 0x40 q, [], [0x40], [⟨some (0x40, 0), [], none⟩, e],
+      [], [], [], []⟩, mine₁, fun _ => False, fun _ => False, none⟩
+
+theorem held₅Y : held₅ 0x40 = 1 := by decide
+
+theorem single_le_held₅ (q : Nat) : single 0x40 q ≤ held₅ q := by
+  by_cases h : q = 0x40
+  · subst h; rw [held₅Y]; simp
+  · simp [single, h]
+
+/-- `Y'`'s count word after its adoption, apart from everything else. -/
+theorem cwY' (rd : ByteReader) : CountWordAt A W₂ (rdY rd) 0x40 := by
+  refine ⟨Y', rfl, by decide, rcRange_one, setRcBytes_at _ 1, by decide, fun _ => ⟨?_, ?_, ?_⟩⟩
+  · intro d od hd hne
+    have h₁ : W₁.heap d = some od := by simpa [W₂, AllocView.publish, hne] using hd
+    have := apart₂.1 d od h₁
+    omega
+  · decide
+  · decide
+
+/-- **The other thread starts `Y'`'s deletion** (`DelStepAt.start`, at
+`1`: no write). -/
+theorem startY' (rd : ByteReader) :
+    DelStepAt A (.start tE 0x40) (single 0x40) (ρ₂ rd).g (ρ₄ rd).g :=
+  .start (a := 0x40) (o := Y') rfl (fun h => by cases h) (fun _ _ => ⟨nofun, nofun⟩)
+    (by decide) held₅Y (fun _ h => by cases h) (fun _ => rfl) (cwY' rd)
+    ⟨16, show (0x40, 16) ∈ W₂.blocks by decide⟩ rfl (fun _ _ => rfl) (fun h => absurd rfl h)
+    (fun _ => rfl) rfl rfl rfl rfl rfl
+
+theorem envStartY' (rd : ByteReader) :
+    OtherStepT A Ψ Q P tid cw (fun _ => 0) (single 0x40) (fun _ => 0) (ρ₂ rd) (ρ₄ rd) :=
+  envT (.del (startY' rd).toDelStep rfl rfl rfl rfl) rfl rfl rfl rfl rfl rfl rfl mine₁_zero
+    single_le_held₅ (fun _ h => h) (fun _ h => h) rfl rfl
+    (fun x h => absurd h (quiet rfl rfl x)) fun _ _ h => h
+
+theorem finR' (rd : ByteReader) : OwnDelFinish A tid 1 (ρ₄ rd) (ρ₅ rd) :=
+  .finish (.finish rfl rfl rfl rfl rfl rfl rfl rfl) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- `trR` with the other thread's start of `Y'`'s deletion after the
+adoption, before the call's exit. -/
+def trR' (rd : ByteReader) : List RunStep :=
+  [⟨true, fun _ => 0, fun _ => 0, σ₅ rd⟩, ⟨false, fun _ => 0, fun _ => 0, ρ₁ rd⟩,
+    ⟨false, fun _ => 0, fun _ => 0, ρᵢ rd⟩,
+    ⟨false, fun q => Y'.2.refs.count q, single 0x40, ρ₂ rd⟩, ⟨false, single 0x40, fun _ => 0, ρ₄ rd⟩,
+    ⟨true, fun _ => 0, fun _ => 0, ρ₅ rd⟩]
+
+def spR' : List DelEdge :=
+  [.loop 0 (.free 0 tid 0x40), .env .keep 0, .env .keep 0, .env .keep 0, .env .push 1, .finish 1]
+
+/-- **The walk.** -/
+theorem walkR' (rd : ByteReader) (hV : V₀.WF A rd) :
+    DelWalk A Ψ Q P tid (fun _ => 0) true 0 (σ₄ rd) (trR' rd) spR' :=
+  .loop (freeY rd hV) <|
+  .env ⟨_, envAlloc (cw := fun _ => False) rd⟩
+    (rf _ _ rfl rfl rfl rfl (by simp [σ₅, e]) (by simp [ρ₁, e])) rfl rfl <|
+  .env ⟨_, envInit (cw := fun _ => False) rd⟩
+    (rf _ _ rfl rfl rfl rfl (by simp [ρ₁, e]) (by simp [ρᵢ, e])) rfl rfl <|
+  .env ⟨_, envAdopt (cw := fun _ => False) rd hV⟩
+    (rf _ _ rfl rfl rfl rfl (by simp [ρᵢ, e]) (by simp [ρ₂, e])) rfl rfl <|
+  .env ⟨_, envStartY' (cw := fun _ => False) rd⟩
+    (rf _ _ rfl rfl rfl rfl (by simp [ρ₂, e]) (by simp [ρ₄, e])) ⟨_, rfl⟩ rfl <|
+  .finish (finR' rd)
+
+/-- **Quiet on `Y`'s support** (`QuietCount`): at the other thread's
+edges before the adoption the address is empty; at its start of `Y'`'s
+deletion the lifetime there is `Y'`'s, born at cut `4`, which `QuietCount`
+asks nothing of. -/
+theorem quietR' (rd : ByteReader) : QuietCount (σ₄ rd) (trR' rd) spR' (quietT V₁.heap [0x40]) := by
+  intro m e i₁ hm x hx hl
+  obtain rfl := quietT_Y hx
+  have hm6 : m < 6 := (List.getElem?_eq_some_iff.mp hm).1
+  match m, hm6, hm, hl with
+  | 0, _, hm, _ | 5, _, hm, _ => simp [spR'] at hm
+  | 1, _, _, hl => exact absurd hl (by rw [show liveAt (σ₄ rd) (trR' rd) 0x40 1 = none from rfl]; simp)
+  | 2, _, _, hl => exact absurd hl (by rw [show liveAt (σ₄ rd) (trR' rd) 0x40 2 = none from rfl]; simp)
+  | 3, _, _, hl => exact absurd hl (by rw [show liveAt (σ₄ rd) (trR' rd) 0x40 3 = none from rfl]; simp)
+  | 4, _, _, hl => exact absurd hl (by rw [show liveAt (σ₄ rd) (trR' rd) 0x40 4 = some 4 from rfl]; simp)
+  | _ + 6, _, _, _ => omega
+
+/-- **The reborn lifetime, changed by another thread's edge**: `Y'`'s
+lifetime at `0x40`, born at cut `4`, is live across the other thread's
+start of its deletion and at the exit, and that edge puts `0x40` on the
+deletion set. `QuietCount` holds; the premise asking the same at every
+lifetime of the support, the reborn one included, fails at that edge;
+and the quiet corollary concludes that `Y`'s entry lifetime is over at the
+exit, while the lifetime there is `Y'`'s. -/
+theorem reborn (rd : ByteReader) (hV : V₀.WF A rd) :
+    liveAt (σ₄ rd) (trR' rd) 0x40 4 = some 4 ∧ liveAt (σ₄ rd) (trR' rd) 0x40 5 = some 4 ∧
+      liveAt (σ₄ rd) (trR' rd) 0x40 (trR' rd).length = some 4 ∧
+      (cutAt (σ₄ rd) (trR' rd) 4).g.V.heap 0x40 = some Y' ∧
+      0x40 ∉ (cutAt (σ₄ rd) (trR' rd) 4).g.D ∧ 0x40 ∈ (cutAt (σ₄ rd) (trR' rd) 5).g.D ∧
+      QuietCount (σ₄ rd) (trR' rd) spR' (quietT V₁.heap [0x40]) ∧
+      ¬ (∀ m e i₁, spR'[m]? = some (.env e i₁) → ∀ x, quietT V₁.heap [0x40] x = true →
+          ∀ b, liveAt (σ₄ rd) (trR' rd) x m = some b →
+            (cutAt (σ₄ rd) (trR' rd) (m + 1)).g.V.heap x = (cutAt (σ₄ rd) (trR' rd) m).g.V.heap x ∧
+            (x ∈ (cutAt (σ₄ rd) (trR' rd) (m + 1)).g.D ↔ x ∈ (cutAt (σ₄ rd) (trR' rd) m).g.D) ∧
+            ∀ n, ((x, n) ∈ (cutAt (σ₄ rd) (trR' rd) (m + 1)).g.V.blocks ↔
+              (x, n) ∈ (cutAt (σ₄ rd) (trR' rd) m).g.V.blocks)) ∧
+      ∃ HA, QuietCountResult (σ₄ rd) (trR' rd) spR' (quietT V₁.heap [0x40]) [0x40]
+        { V₁ with heap := HA, blocks := V₁.blocks.filter fun b => b.1 ∉ [0x40] } := by
+  obtain ⟨HA, hD⟩ := landingY hV
+  have hT : quietT V₁.heap [0x40] 0x40 = true := by simp [quietT]
+  refine ⟨rfl, rfl, rfl, rfl, by simp [trR', cutAt, RunStep.last, ρ₂], List.mem_cons_self,
+    quietR' rd, fun h => ?_, HA,
+    (walkR' (Ψ := []) (Q := fun _ => False) (P := fun _ => False) rd hV).quiet (startY rd hV)
+      (preE hV) hD (quietR' rd)⟩
+  have := ((h 4 .push 1 rfl 0x40 hT 4 rfl).2.1).mp
+    (show 0x40 ∈ [0x40] from List.mem_cons_self)
+  have h' : (0x40 : Nat) ∈ ([] : List Nat) := this
+  simp at h'
+
+end LeanObjectModelTests.DelQuietReborn
