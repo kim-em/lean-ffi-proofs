@@ -34,10 +34,11 @@ import LeanObjectModelTests.GetSplit
 - **Each premise of `Deletion.exists_of_globalCount` is needed**:
   - the global count (`N₀`): `a → [c, c]`, both at `-1`, no ledger entry;
   - the ledger premise's target restriction (`N₁`): `a → [c, c]`, both at
-    `-1`, with a pending increment on `c`. The global count holds; the
-    loop queues `c` twice (`[a, c, c]`), so no deletion exists;
+    `-1`, with a pending increment on `c`. The global count and the
+    source restriction hold; the loop queues `c` twice (`[a, c, c]`), so no
+    deletion exists;
   - its source restriction (`N₂`): the same heap with a `stale a c` entry
-    instead;
+    instead, the target restriction holding;
   - the held reference (`N₃`): a root at count 1 whose only reference is
     its own slot, held by no thread. The global count and the ledger
     premise hold; the loop never ends;
@@ -250,20 +251,26 @@ theorem N₀ : ¬ GlobalCount HN (heldOf [(0x100, 1)]) [] [] ∧ DropLedgerOK []
 
 /-- **The ledger's target restriction** (`N₁`): a pending increment on
 `c`. The global count holds, the root is held and at its final drop, the
-ledger premise fails, and no deletion exists. -/
+ledger premise fails while its source restriction holds, and no deletion
+exists. -/
 theorem N₁ : GlobalCount HN (heldOf [(0x100, 1)]) [.incPending 0x200] [] ∧
     1 ≤ heldOf [(0x100, 1)] 0x100 ∧ (∀ o, HN 0x100 = some o → decRef o.1.rc = none) ∧
+    (∀ x ∈ [InFlight.incPending 0x200], ∀ c, DropExhausts HN 0x100 c → x.src ≠ some c) ∧
     ¬ DropLedgerOK [.incPending 0x200] HN 0x100 ∧ ¬ ∃ F H', Deletion HN 0x100 F H' :=
   ⟨globalCount_of_check (by decide), by decide, fun o ho => by cases ho; decide,
+    fun x hx _ _ => by simp only [List.mem_singleton] at hx; subst hx; simp [InFlight.src],
     fun h => by have := (h _ (List.mem_singleton_self _) 0x200 exhN).1 rfl; simp [InFlight.src] at this,
     fun ⟨_, _, h⟩ => no_deletionN h⟩
 
 /-- **The ledger's source restriction** (`N₂`): a `stale` entry from `a`
-to `c` instead. -/
+to `c` instead; its target restriction holds. -/
 theorem N₂ : GlobalCount HN (heldOf [(0x100, 1)]) [.stale 0x100 0x200] [] ∧
     1 ≤ heldOf [(0x100, 1)] 0x100 ∧ (∀ o, HN 0x100 = some o → decRef o.1.rc = none) ∧
+    (∀ x ∈ [InFlight.stale 0x100 0x200], ∀ c, DropExhausts HN 0x100 c →
+      x.target = c → x.src.isSome) ∧
     ¬ DropLedgerOK [.stale 0x100 0x200] HN 0x100 ∧ ¬ ∃ F H', Deletion HN 0x100 F H' :=
   ⟨globalCount_of_check (by decide), by decide, fun o ho => by cases ho; decide,
+    fun x hx _ _ _ => by simp only [List.mem_singleton] at hx; subst hx; simp [InFlight.src],
     fun h => (h _ (List.mem_singleton_self _) 0x100
       (.mk (n := 1) [] rfl (by decide) List.nodup_nil (by simp) (by decide))).2 rfl,
     fun ⟨_, _, h⟩ => no_deletionN h⟩

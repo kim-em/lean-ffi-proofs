@@ -9,10 +9,11 @@ public import LeanObjectModel.DropGlobal
 /-!
 # The cold drop returns in its domain
 
-`lean_dec_ref_cold` (object.cpp:469-484) either leaves the count, moves it,
-or runs the deletion worklist (object.cpp:317-353, 433-484) to its end. Two
+`lean_dec_ref_cold` (object.cpp:469-484) leaves the count, moves it, or
+enters the deletion worklist (object.cpp:317-353, 433-484) and processes
+it; the model's `decRefCold` and `delLoop` are those branches. Two
 theorems say the model's drop always has an outcome, over the global
-invariant. They are about the model (`delLoop`, `DecRefCold`), not the C
+invariant, and that its loop ends. They are about the model (`delLoop`, `DecRefCold`), not the C
 worklist: the first's premises admit, for example, the final drop of a
 task, which the runtime hands to `deactivate_task` (object.cpp:417-419)
 instead, and which the drop's domain excludes (`DropFrees`, as `DropPre`
@@ -373,8 +374,9 @@ a held reference to `a` (so `a` is live, `GlobalCount.held_live`) at its
 final drop (`decRef` frees it), whose ledger
 has no entry about what the drop can exhaust but `stale` edges from what it
 cannot (`DropLedgerOK`), runs the model of `lean_dec_ref_cold`'s deletion
-worklist to its end (`delLoop`, within the support's length of
-iterations): a `Deletion` of `a`. The survivors' counts are those after one
+worklist to its end (`delLoop`): a `Deletion` of `a`. (The proof runs the
+loop with the support's length as its fuel; `Deletion.lifo` states only
+that some fuel suffices.) The survivors' counts are those after one
 drop per reference from the freed objects. This is the model's loop: the
 premises admit objects the C worklist does not free through it (a task
 goes to `deactivate_task`, object.cpp:417-419), which the drop's domain
@@ -454,9 +456,11 @@ written (`DropCountWords`); at `1` or `-1` the deletion runs
 the old bytes with each changed survivor's count word written: each such
 survivor is a reference of a freed object (`DropTouches`), so its word is
 readable and apart from every other object (`DropCountWords`), and the
-words are disjoint. `DeletionBytes` itself, which callers get, fixes only
-the bytes outside the freed objects' extents and blocks and the changed
-count words; the freed storage's bytes are unconstrained. -/
+words are disjoint. `DeletionBytes` itself, which callers get, keeps the
+bytes outside the freed objects' extents and blocks and the changed count
+words, and requires each changed count word to hold its new count; here
+those words are apart from the freed objects (`DropCountWords`), so the
+freed storage's bytes are unconstrained. -/
 theorem DropPreGlobal.exists_decRefCold (pre : DropPreGlobal A held own L D a V rd) :
     ∃ V' rd', DecRefCold a V rd (.ok (V', rd')) := by
   obtain ⟨hinv, hown, hown_a, hL, hcw, -⟩ := pre
