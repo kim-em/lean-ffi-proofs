@@ -524,4 +524,198 @@ theorem DelWalk.erase_eq {d d' : Bool} {i i' : Nat} {s : RunState} {tr : List Ru
       obtain ⟨hd, hsp⟩ := ih hw' (DelsEdit.cursor_run hr happ hc) (DelsEdit.cursor_run hr' happ' hc')
       exact ⟨hd, by simp [DelEdge.erase, hsp]⟩
 
+/-! ## The structure of the account: activations, frees and claims -/
+
+/-- What a loop label asks of the run it acts on: a discharge or a check at
+the active slot, a free of the active source with no record open, a pop of
+the worklist's head with no source active. -/
+def DelAct.Guard : DelAct → DelRun → Prop
+  | .plainLive _ _ a k _, r | .finalST _ _ a k _, r | .skip _ _ a k _ _, r
+  | .check _ _ a k _ _, r | .commit _ _ a k _, r | .finalMT _ _ a k _, r => r.active = some (a, k)
+  | .free _ _ a, r => (∃ k, r.active = some (a, k)) ∧ r.rel = none
+  | .pop _ _ t, r => r.active = none ∧ r.todo.head? = some t
+  | .start .., _ | .finish .., _ => True
+
+/-- A loop step's label meets its guard at the run it acts on. -/
+theorem DelStepAt.guard {act : DelAct} {c : Nat → Nat} {s s₁ : GState} {r : DelRun}
+    (h : DelStepAt A act c s s₁) (hl : act.isLoop = true) (hr : s.dels[act.idx]? = some r) :
+    act.Guard r := by
+  cases h with
+  | start => simp [DelAct.isLoop] at hl
+  | finish => simp [DelAct.isLoop] at hl
+  | plainLive hr' ha | finalST hr' ha | skip hr' ha | check hr' ha | commit hr' ha
+  | finalMT hr' ha =>
+    simp only [DelAct.idx] at hr; rw [hr] at hr'; cases hr'; exact ha
+  | free hr' ha hrel =>
+    simp only [DelAct.idx] at hr; rw [hr] at hr'; cases hr'; exact ⟨⟨_, ha⟩, hrel⟩
+  | pop hr' ha _ ht =>
+    simp only [DelAct.idx] at hr; rw [hr] at hr'; cases hr'; exact ⟨ha, by rw [ht]; rfl⟩
+
+/-- A label sequence whose every label meets its guard at the run the labels
+before it make. -/
+inductive Guarded : DelRun → List DelAct → Prop
+  | nil {r : DelRun} : Guarded r []
+  | cons {r : DelRun} {act : DelAct} {l : List DelAct} :
+      act.Guard r → Guarded (act.runAfter r) l → Guarded r (act :: l)
+
+/-- A spine edge's label, at a loop step. -/
+def DelEdge.label? : DelEdge → Option DelAct
+  | .loop _ act => some act
+  | _ => none
+
+/-- The spine's loop labels, in order. -/
+def spineActs (sp : List DelEdge) : List DelAct := sp.filterMap DelEdge.label?
+
+/-- The run after a label sequence. -/
+def runAfterActs (r : DelRun) (l : List DelAct) : DelRun := l.foldl (fun r act => act.runAfter r) r
+
+theorem runOf_eq (r : DelRun) (sp : List DelEdge) : runOf r sp = runAfterActs r (spineActs sp) := by
+  induction sp generalizing r with
+  | nil => rfl
+  | cons e sp ih =>
+    cases e <;> simp only [runOf, List.foldl_cons, DelEdge.runStep, spineActs, List.filterMap_cons,
+      DelEdge.label?, runAfterActs] at ih ⊢ <;> exact ih _
+
+/-- **Along a walk, every label meets its guard** (not trusted). -/
+theorem DelWalk.guarded {d : Bool} {i : Nat} {s : RunState} {tr : List RunStep}
+    {sp : List DelEdge} (h : DelWalk A Ψ Q P tid hf d i s tr sp) {r : DelRun}
+    (hr : s.g.dels[i]? = some r) : Guarded r (spineActs sp) := by
+  induction h generalizing r with
+  | stop => exact .nil
+  | finish => exact .nil
+  | @loop _ i act _ _ s s₁ _ _ hl _ ih =>
+    obtain ⟨r', hr', hdl, -⟩ := hl.effect
+    rw [hr] at hr'; cases hr'
+    have hlt : i < s.g.dels.length := (List.getElem?_eq_some_iff.mp hr).1
+    have hg : act.Guard r := by
+      cases hl with
+      | step at_ _ loop d _ => subst at_; exact d.guard loop hr
+    exact .cons hg (ih (by rw [hdl, List.getElem?_set_self hlt]))
+  | env _ _ happ hc _ ih => exact ih (DelsEdit.cursor_run hr happ hc)
+
+/-- The source a label activates: a pop's head. -/
+def DelAct.activates? : DelAct → Option Nat
+  | .pop _ _ t => some t
+  | _ => none
+
+/-- The source a label frees. -/
+def DelAct.freeOf? : DelAct → Option Nat
+  | .free _ _ a => some a
+  | _ => none
+
+/-- The child a label claims onto the worklist. -/
+def DelAct.claims? : DelAct → Option Nat
+  | .finalST _ _ _ _ w | .finalMT _ _ _ _ w => some w
+  | _ => none
+
+/-- **Frees in activation order** (not trusted): along guarded labels, the
+sources active at the start followed by those the labels activate are the
+sources the labels free followed by the one active at the end. Each source
+is freed before the next is activated. -/
+theorem Guarded.activation_order {r : DelRun} {l : List DelAct} (h : Guarded r l) :
+    (r.active.map (·.1)).toList ++ l.filterMap DelAct.activates? =
+      l.filterMap DelAct.freeOf? ++ ((runAfterActs r l).active.map (·.1)).toList := by
+  induction h with
+  | nil => simp [runAfterActs]
+  | @cons r act l hg _ ih =>
+    cases act <;> simp only [DelAct.Guard] at hg <;>
+      simp only [List.filterMap_cons, DelAct.activates?, DelAct.freeOf?, runAfterActs,
+        List.foldl_cons, DelAct.runAfter] at ih ⊢
+    all_goals first
+      | exact ih
+      | (simpa [hg] using ih)
+      | (obtain ⟨⟨k, hk⟩, -⟩ := hg; simpa [hk] using ih)
+      | (obtain ⟨ha, -⟩ := hg; simpa [ha] using ih)
+
+/-- **Claims are the worklist and the activations** (not trusted): along
+guarded labels, the children they claim followed by the worklist at the
+start are, up to order, the worklist at the end followed by the sources they
+activate. -/
+theorem Guarded.claims_perm {r : DelRun} {l : List DelAct} (h : Guarded r l) :
+    (l.filterMap DelAct.claims? ++ r.todo).Perm
+      ((runAfterActs r l).todo ++ l.filterMap DelAct.activates?) := by
+  induction h with
+  | nil => simp [runAfterActs]
+  | @cons r act l hg _ ih =>
+    cases act <;> simp only [List.filterMap_cons, DelAct.activates?, DelAct.claims?, runAfterActs,
+        List.foldl_cons, DelAct.runAfter] at ih ⊢
+    all_goals first
+      | exact ih
+      | exact (List.perm_middle.symm.trans ih)
+      | (obtain ⟨-, ht⟩ := hg
+         cases hrt : r.todo with
+         | nil => rw [hrt] at ht; cases ht
+         | cons t' rest =>
+           rw [hrt] at ht ih; cases ht
+           exact (List.perm_middle.trans (List.Perm.cons _ ih)).trans List.perm_middle.symm)
+
+theorem Guarded.of_append {r : DelRun} {l₁ l₂ : List DelAct} (h : Guarded r (l₁ ++ l₂)) :
+    Guarded r l₁ := by
+  induction l₁ generalizing r with
+  | nil => exact .nil
+  | cons act l ih => cases h with | cons hg h => exact .cons hg (ih h)
+
+theorem spineActs_take_append_drop (sp : List DelEdge) (k : Nat) :
+    spineActs (sp.take k) ++ spineActs (sp.drop k) = spineActs sp := by
+  simp only [spineActs, ← List.filterMap_append, List.take_append_drop]
+
+/-- A walk that reaches the exit leaves the call's run empty: the exit asks
+it (`OwnDelFinish.frameAt`). -/
+theorem DelWalk.done_run {i : Nat} {s : RunState} {tr : List RunStep} {sp : List DelEdge}
+    (h : DelWalk A Ψ Q P tid hf true i s tr sp) {r : DelRun} (hr : s.g.dels[i]? = some r) :
+    runOf r sp = ⟨none, [], none⟩ := by
+  generalize hd : true = d at h
+  induction h generalizing r with
+  | stop => cases hd
+  | finish hfin =>
+    obtain ⟨hr', -⟩ := hfin.frameAt
+    rw [hr] at hr'; cases hr'; rfl
+  | @loop _ i act _ _ s s₁ _ _ hl _ ih =>
+    obtain ⟨r', hr', hdl, -⟩ := hl.effect
+    rw [hr] at hr'; cases hr'
+    have hlt : i < s.g.dels.length := (List.getElem?_eq_some_iff.mp hr).1
+    exact ih (by rw [hdl, List.getElem?_set_self hlt]; rfl) hd
+  | env _ _ happ hc _ ih => exact ih (DelsEdit.cursor_run hr happ hc) hd
+
+/-- **The account's order at every cut of the call's deletion** (not
+trusted): from the start's run, the root `a` active at slot `0` with an
+empty worklist, at every cut of a walk before its exit, the root followed by
+the sources the labels so far activate are the sources they free followed by
+the one active at the cut; and the children they claim are, up to order,
+the worklist at the cut followed by the sources activated. -/
+theorem DelWalk.order_at {d : Bool} {i a : Nat} {s : RunState} {tr : List RunStep}
+    {sp : List DelEdge} (h : DelWalk A Ψ Q P tid hf d i s tr sp)
+    (hr : s.g.dels[i]? = some ⟨some (a, 0), [], none⟩) (k : Nat) :
+    a :: (spineActs (sp.take k)).filterMap DelAct.activates? =
+        (spineActs (sp.take k)).filterMap DelAct.freeOf? ++
+          ((runOf ⟨some (a, 0), [], none⟩ (sp.take k)).active.map (·.1)).toList ∧
+      ((spineActs (sp.take k)).filterMap DelAct.claims?).Perm
+        ((runOf ⟨some (a, 0), [], none⟩ (sp.take k)).todo ++
+          (spineActs (sp.take k)).filterMap DelAct.activates?) := by
+  have hg : Guarded ⟨some (a, 0), [], none⟩ (spineActs (sp.take k)) := by
+    have := h.guarded hr
+    rw [← spineActs_take_append_drop sp k] at this
+    exact this.of_append
+  rw [runOf_eq]
+  exact ⟨hg.activation_order, by simpa using hg.claims_perm⟩
+
+/-- **At the exit, frees are the activations, in order** (not trusted): a
+walk from the start's run that reaches the exit frees the root and then each
+source it activates, in the order it activates them, and the children it
+claims are, up to order, exactly the sources it activates: none is left
+pending. -/
+theorem DelWalk.order_done {i a : Nat} {s : RunState} {tr : List RunStep} {sp : List DelEdge}
+    (h : DelWalk A Ψ Q P tid hf true i s tr sp)
+    (hr : s.g.dels[i]? = some ⟨some (a, 0), [], none⟩) :
+    (spineActs sp).filterMap DelAct.freeOf? = a :: (spineActs sp).filterMap DelAct.activates? ∧
+      ((spineActs sp).filterMap DelAct.claims?).Perm ((spineActs sp).filterMap DelAct.activates?) := by
+  have hg := h.guarded hr
+  have hend := h.done_run hr
+  rw [runOf_eq] at hend
+  have h1 := hg.activation_order
+  have h2 := hg.claims_perm
+  rw [hend] at h1 h2
+  simp only [Option.map_none, Option.toList_none, List.append_nil, List.nil_append] at h1 h2
+  exact ⟨h1.symm, h2⟩
+
 end LeanObjectModel
