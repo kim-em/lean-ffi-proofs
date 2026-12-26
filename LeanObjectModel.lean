@@ -137,6 +137,7 @@ public import LeanObjectModel.DelPhaseEnv
 public import LeanObjectModel.DelPhaseBytes
 public import LeanObjectModel.DelPhase
 public import LeanObjectModel.DelFrame
+public import LeanObjectModel.DelAccount
 public import LeanObjectModel.ActorWitness
 public import LeanObjectModel.EpisodeReplay
 public import LeanObjectModel.TempRunOn
