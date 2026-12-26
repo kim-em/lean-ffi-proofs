@@ -45,6 +45,62 @@ theorem OwnDelLoop.label_unique {tid i : Nat} {act act' : DelAct}
     | step at_' by_' loop' d' _ =>
       exact d.label_unique d' (at_.trans at_'.symm) (by_.trans by_'.symm) loop loop'
 
+/-- A label with its run index erased (`0`): what two spines realizing one
+trace at different cursors agree on. -/
+def DelAct.eraseIdx : DelAct → DelAct
+  | .start t a => .start t a
+  | .plainLive _ t a k w => .plainLive 0 t a k w
+  | .finalST _ t a k w => .finalST 0 t a k w
+  | .skip _ t a k w rc => .skip 0 t a k w rc
+  | .check _ t a k w rc => .check 0 t a k w rc
+  | .commit _ t a k w => .commit 0 t a k w
+  | .finalMT _ t a k w => .finalMT 0 t a k w
+  | .free _ t a => .free 0 t a
+  | .pop _ t x => .pop 0 t x
+  | .finish _ t => .finish 0 t
+
+/-- **At one pre-state, two loop labels by one thread at indices holding the
+same run agree but for the index.** -/
+theorem DelStepAt.label_unique_run {act act' : DelAct} {c c' : Nat → Nat}
+    {s s₁ s₂ : GState} (h : DelStepAt A act c s s₁) (h' : DelStepAt A act' c' s s₂)
+    (hrun : s.dels[act.idx]? = s.dels[act'.idx]?) (ht : act.tid = act'.tid)
+    (hl : act.isLoop = true) (hl' : act'.isLoop = true) : act.eraseIdx = act'.eraseIdx := by
+  cases h <;> cases h' <;> simp only [DelAct.idx, DelAct.tid, DelAct.isLoop, DelAct.eraseIdx]
+    at hrun ht hl hl' ⊢ <;> (try contradiction) <;> subst ht <;> simp_all [DelChildObs] <;> omega
+
+/-- The call's loop labels at two indices holding the same run agree but for
+the index. -/
+theorem OwnDelLoop.label_unique_run {tid i i' : Nat} {act act' : DelAct} {s s₁ s₂ : RunState}
+    (h : OwnDelLoop A tid i act s s₁) (h' : OwnDelLoop A tid i' act' s s₂)
+    (hrun : s.g.dels[i]? = s.g.dels[i']?) : act.eraseIdx = act'.eraseIdx := by
+  cases h with
+  | step at_ by_ loop d _ =>
+    cases h' with
+    | step at_' by_' loop' d' _ =>
+      subst at_ at_'
+      exact d.label_unique_run d' hrun (by_.trans by_'.symm) loop loop'
+
+/-- At one pre-state, the call's exit and a loop step at indices holding the
+same run exclude each other: the exit's run is empty, and every loop label
+has an active object or a worklist entry. -/
+theorem OwnDelFinish.not_loop {tid i i' : Nat} {act : DelAct} {s s₁ s₂ : RunState}
+    (h : OwnDelFinish A tid i s s₁) (h' : OwnDelLoop A tid i' act s s₂)
+    (hrun : s.g.dels[i]? = s.g.dels[i']?) : False := by
+  obtain ⟨hr, -⟩ := h.frameAt
+  rw [hr] at hrun
+  cases h' with
+  | step at_ _ loop d _ =>
+    subst at_
+    generalize (fun _ : Nat => (0 : Nat)) = c₀ at d
+    cases d with
+    | start => simp [DelAct.isLoop] at loop
+    | finish => simp [DelAct.isLoop] at loop
+    | plainLive hr' ha | finalST hr' ha | skip hr' ha | check hr' ha | commit hr' ha
+    | finalMT hr' ha | free hr' ha =>
+      simp only [DelAct.idx] at hrun; rw [hr'] at hrun; cases hrun; cases ha
+    | pop hr' _ _ ht =>
+      simp only [DelAct.idx] at hrun; rw [hr'] at hrun; cases hrun; cases ht
+
 /-! ## The exact effect of one loop step -/
 
 /-- The count of the object at `w` in `H` (`0` when absent). -/
@@ -224,6 +280,83 @@ theorem OwnDelLoop.no_replace {tid i : Nat} {act : DelAct} {s s₁ : RunState}
   exact ⟨fun x hx => hadd x (by rw [← hV]; exact hx),
     fun x o o' ho ho' hb => by rw [hV] at ho' ⊢; exact hkeep x o o' ho ho' hb⟩
 
+/-! ## The own start and exit add no object -/
+
+/-- The call's deletion start keeps the view (`OwnDelStart.frameAt`). -/
+theorem OwnDelStart.view_eq {tid a : Nat} {c p : Nat → Nat} {s s₁ : RunState}
+    (h : OwnDelStart A tid a c p s s₁) : s₁.g.V = s.g.V :=
+  h.frameAt.2.2.2.2.1
+
+/-- The call's deletion exit keeps the view (`OwnDelFinish.frameAt`). -/
+theorem OwnDelFinish.view_eq {tid i : Nat} {s s₁ : RunState} (h : OwnDelFinish A tid i s s₁) :
+    s₁.g.V = s.g.V :=
+  h.frameAt.2.2.1
+
+/-! ## The spine of the call's deletion along a trace -/
+
+/-- One edge of the call's deletion's spine: a loop step at the cursor with
+its label, the exit at the cursor, or another thread's edge with the edit
+the sequencing relation carries and the cursor after it. -/
+inductive DelEdge where
+  | loop (i : Nat) (act : DelAct)
+  | finish (i : Nat)
+  | env (e : DelsEdit) (i₁ : Nat)
+  deriving DecidableEq, Repr
+
+variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat}
+
+/-- **The call's deletion along a trace, from cursor `i`, with its spine**
+(not trusted): each own edge a loop step at the cursor (`OwnDelLoop`) or
+the exit there (`OwnDelFinish`), which ends the walk (`done = true`); each
+other thread's edge its step (`OtherStepT`), its frame on the call's
+releases (`RelFrame`) and an edit it admits with the cursor after it. The
+walk may stop before the exit (`done = false`). The spine records what
+`SeqRD` carries only in `Prop`: the cursor at each edge and the edit. -/
+inductive DelWalk (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (tid : Nat)
+    (hf : Nat → Nat) : Bool → Nat → RunState → List RunStep → List DelEdge → Prop
+  | stop {i : Nat} {s : RunState} : DelWalk A Ψ Q P tid hf false i s [] []
+  | finish {i : Nat} {c p : Nat → Nat} {s s₁ : RunState} :
+      OwnDelFinish A tid i s s₁ →
+      DelWalk A Ψ Q P tid hf true i s [⟨true, c, p, s₁⟩] [.finish i]
+  | loop {d : Bool} {i : Nat} {act : DelAct} {c p : Nat → Nat} {s s₁ : RunState}
+      {tr : List RunStep} {sp : List DelEdge} :
+      OwnDelLoop A tid i act s s₁ → DelWalk A Ψ Q P tid hf d i s₁ tr sp →
+      DelWalk A Ψ Q P tid hf d i s (⟨true, c, p, s₁⟩ :: tr) (.loop i act :: sp)
+  | env {d : Bool} {i i₁ : Nat} {e : DelsEdit} {c p : Nat → Nat} {s s₁ : RunState}
+      {tr : List RunStep} {sp : List DelEdge} :
+      (∃ cw, OtherStepT A Ψ Q P tid cw hf c p s s₁) → RelFrame tid s s₁ →
+      e.Apply s.g.dels s₁.g.dels → e.cursor i = some i₁ →
+      DelWalk A Ψ Q P tid hf d i₁ s₁ tr sp →
+      DelWalk A Ψ Q P tid hf d i s (⟨false, c, p, s₁⟩ :: tr) (.env e i₁ :: sp)
+
+/-- **A `SeqRD` trace in the call's deletion has a spine** (not trusted):
+from a cut at phase `del a i` whose run at `i` exists, the trace splits into
+a walk with its spine and a remainder: the walk covers the whole trace
+without reaching the exit, or ends at the exit, after which the remainder
+is a `SeqRD` trace from `idle`. -/
+theorem SeqRD.walk {φₑ : PhaseRD} {a : Nat} :
+    ∀ {i : Nat} {s : RunState} {tr : List RunStep} {W : List Nat},
+      SeqRD A Ψ Q₀ Q P tid hf W (.del a i) s tr φₑ → (∃ r, s.g.dels[i]? = some r) →
+      ∃ (d : Bool) (tr₁ tr₂ : List RunStep) (sp : List DelEdge), tr = tr₁ ++ tr₂ ∧
+        DelWalk A Ψ Q P tid hf d i s tr₁ sp ∧
+        ((d = false ∧ tr₂ = []) ∨
+          (d = true ∧ ∃ W', SeqRD A Ψ Q₀ Q P tid hf W' (.base .idle) (RunStep.last s tr₁) tr₂ φₑ))
+  | i, s, [], _, _, _ => ⟨false, [], [], [], rfl, .stop, .inl ⟨rfl, rfl⟩⟩
+  | i, s, ⟨false, c, p, s₁⟩ :: tr, W, h, ⟨r, hr⟩ => by
+    obtain ⟨hst, hrf, e, i₁, hc, happ, hr₁, rest⟩ := h.delCursor hr
+    obtain ⟨d, tr₁, tr₂, sp, htr, hw, hend⟩ := SeqRD.walk rest ⟨r, hr₁⟩
+    exact ⟨d, ⟨false, c, p, s₁⟩ :: tr₁, tr₂, .env e i₁ :: sp, by rw [htr]; rfl,
+      .env ⟨_, hst⟩ hrf happ hc hw, hend⟩
+  | i, s, ⟨true, c, p, s₁⟩ :: tr, W, h, ⟨r, hr⟩ => by
+    rcases h.ownFrame with ⟨act, hl, rest⟩ | ⟨hfin, rest⟩
+    · obtain ⟨r', hr', hdl, -⟩ := hl.effect
+      have hlt : i < s.g.dels.length := (List.getElem?_eq_some_iff.mp hr').1
+      obtain ⟨d, tr₁, tr₂, sp, htr, hw, hend⟩ :=
+        SeqRD.walk rest ⟨_, by rw [hdl, List.getElem?_set_self hlt]⟩
+      exact ⟨d, ⟨true, c, p, s₁⟩ :: tr₁, tr₂, .loop i act :: sp, by rw [htr]; rfl,
+        .loop hl hw, hend⟩
+    · exact ⟨true, [⟨true, c, p, s₁⟩], tr, [.finish i], rfl, .finish hfin, .inr ⟨rfl, _, rest⟩⟩
+
 /-! ## Cuts and allocation lifetimes -/
 
 /-- The state at cut `k` of a trace from `s`: cut `0` is `s`, cut `k + 1`
@@ -283,5 +416,112 @@ theorem liveAt_stable {s : RunState} {tr : List RunStep} {x j : Nat} :
     · rw [liveAt_succ_of_present (hp k (by omega) (by omega)) (hp (k + 1) hjk (Nat.le_refl _))]
       exact liveAt_stable (by omega) fun m h₁ h₂ => hp m h₁ (by omega)
     · rw [heq]
+
+/-! ## The run along the spine -/
+
+/-- The run after one spine edge: a loop label's `runAfter`; another
+thread's edge and the exit keep it. -/
+def DelEdge.runStep : DelEdge → DelRun → DelRun
+  | .loop _ act, r => act.runAfter r
+  | _, r => r
+
+/-- The cursor after one spine edge. -/
+def DelEdge.cursorStep : DelEdge → Nat → Nat
+  | .env _ i₁, _ => i₁
+  | _, i => i
+
+/-- Whether a spine edge is the exit. -/
+def DelEdge.isFinish : DelEdge → Bool
+  | .finish _ => true
+  | _ => false
+
+/-- A spine edge with its indices erased: a loop label's run index, the
+exit's index, and another thread's edit and cursor. -/
+def DelEdge.erase : DelEdge → DelEdge
+  | .loop _ act => .loop 0 act.eraseIdx
+  | .finish _ => .finish 0
+  | .env _ _ => .env .keep 0
+
+/-- The run after a spine prefix, from the run `r`. -/
+def runOf (r : DelRun) (sp : List DelEdge) : DelRun := sp.foldl (fun r e => e.runStep r) r
+
+/-- The cursor after a spine prefix, from the cursor `i`. -/
+def cursorOf (i : Nat) (sp : List DelEdge) : Nat := sp.foldl (fun i e => e.cursorStep i) i
+
+theorem runAfter_eraseIdx (act : DelAct) (r : DelRun) : act.eraseIdx.runAfter r = act.runAfter r := by
+  cases act <;> rfl
+
+/-- **The call's run is the spine's fold** (not trusted): at every cut of a
+walk before its exit, the run at the cursor the spine gives is the run the
+spine's labels make from the first run. -/
+theorem DelWalk.run_at {d : Bool} {i : Nat} {s : RunState} {tr : List RunStep}
+    {sp : List DelEdge} (h : DelWalk A Ψ Q P tid hf d i s tr sp) {r : DelRun}
+    (hr : s.g.dels[i]? = some r) :
+    ∀ k, (∀ e ∈ sp.take k, e.isFinish = false) →
+      (cutAt s tr k).g.dels[cursorOf i (sp.take k)]? = some (runOf r (sp.take k)) := by
+  induction h generalizing r with
+  | stop => intro k _; simpa [cutAt, cursorOf, runOf, RunStep.last] using hr
+  | finish =>
+    intro k hk
+    cases k with
+    | zero => simpa [cutAt, cursorOf, runOf, RunStep.last] using hr
+    | succ k => simp [DelEdge.isFinish] at hk
+  | @loop _ i act _ _ s s₁ _ _ hl _ ih =>
+    intro k hk
+    cases k with
+    | zero => simpa [cutAt, cursorOf, runOf, RunStep.last] using hr
+    | succ k =>
+      obtain ⟨r', hr', hdl, -⟩ := hl.effect
+      rw [hr] at hr'; cases hr'
+      have hlt : i < s.g.dels.length := (List.getElem?_eq_some_iff.mp hr).1
+      have := ih (r := act.runAfter r) (by rw [hdl, List.getElem?_set_self hlt]) k
+        (fun e he => hk e (List.mem_cons_of_mem _ he))
+      simpa [cutAt, cursorOf, runOf, DelEdge.runStep, DelEdge.cursorStep, RunStep.last] using this
+  | env _ _ happ hc _ ih =>
+    intro k hk
+    cases k with
+    | zero => simpa [cutAt, cursorOf, runOf, RunStep.last] using hr
+    | succ k =>
+      have := ih (DelsEdit.cursor_run hr happ hc) k (fun e he => hk e (List.mem_cons_of_mem _ he))
+      simpa [cutAt, cursorOf, runOf, DelEdge.runStep, DelEdge.cursorStep, RunStep.last] using this
+
+/-- **Two spines of one trace agree once their indices are erased** (not
+trusted; the bare-trace corollary): two walks over the same trace from the
+same cut, at cursors holding the same run, end alike and have the same
+spine with every run index, exit index, edit and cursor erased. With three
+equal runs the cursors can differ (`DelsEdit.cursor`); the labels'
+objects, slots, children and counts, and so every account read off the
+erased spine and the cuts, cannot. -/
+theorem DelWalk.erase_eq {d d' : Bool} {i i' : Nat} {s : RunState} {tr : List RunStep}
+    {sp sp' : List DelEdge} (h : DelWalk A Ψ Q P tid hf d i s tr sp)
+    (h' : DelWalk A Ψ Q P tid hf d' i' s tr sp') {r : DelRun}
+    (hr : s.g.dels[i]? = some r) (hr' : s.g.dels[i']? = some r) :
+    d = d' ∧ sp.map DelEdge.erase = sp'.map DelEdge.erase := by
+  induction h generalizing i' sp' d' r with
+  | stop => cases h'; exact ⟨rfl, rfl⟩
+  | finish hfin =>
+    cases h' with
+    | finish => exact ⟨rfl, rfl⟩
+    | loop hl' _ => exact (hfin.not_loop hl' (by rw [hr, hr'])).elim
+  | @loop _ i act _ _ s s₁ _ _ hl _ ih =>
+    cases h' with
+    | finish hfin' => exact (hfin'.not_loop hl (by rw [hr, hr'])).elim
+    | @loop _ _ act' _ _ _ _ _ sp'' hl' hw' =>
+      have he := hl.label_unique_run hl' (by rw [hr, hr'])
+      obtain ⟨r₁, hr₁, hdl, -⟩ := hl.effect
+      obtain ⟨r₂, hr₂, hdl', -⟩ := hl'.effect
+      rw [hr] at hr₁; cases hr₁
+      rw [hr'] at hr₂; cases hr₂
+      have hlt : i < s.g.dels.length := (List.getElem?_eq_some_iff.mp hr).1
+      have hlt' : i' < s.g.dels.length := (List.getElem?_eq_some_iff.mp hr').1
+      obtain ⟨hd, hsp⟩ := ih hw' (r := act.runAfter r) (by rw [hdl, List.getElem?_set_self hlt])
+        (by rw [hdl', List.getElem?_set_self hlt', ← runAfter_eraseIdx act', ← he,
+          runAfter_eraseIdx])
+      exact ⟨hd, by simp [DelEdge.erase, he, hsp]⟩
+  | env _ _ happ hc _ ih =>
+    cases h' with
+    | env _ _ happ' hc' hw' =>
+      obtain ⟨hd, hsp⟩ := ih hw' (DelsEdit.cursor_run hr happ hc) (DelsEdit.cursor_run hr' happ' hc')
+      exact ⟨hd, by simp [DelEdge.erase, hsp]⟩
 
 end LeanObjectModel
