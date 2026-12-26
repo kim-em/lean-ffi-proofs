@@ -282,140 +282,160 @@ theorem DelLedgerInv.slot {H₀ : LeanHeap} {a : Nat} {g g' : GState} {Fd : List
     · exact hJ.clean x hx c (List.mem_append_right _ (by rw [DelRun.nodes_of_active ha]; exact List.mem_cons_self))
     · exact hcl x hx c hc
 
-/-- **A loop step keeps the ledger invariant** (not trusted), beside the
-run's (`OwnDelLoop.runInv`). -/
-theorem OwnDelLoop.ledgerInv {tid a : Nat} {act : DelAct} {H₀ : LeanHeap} {Fd Fd₁ : List Nat}
-    {r r₁ : DelRun} {s s₁ : RunState} {L₀ : List InFlight}
-    (h : OwnDelLoop A tid 0 act s s₁) (hI : DelRunInv H₀ a s.g Fd r) (hL : DelLoopNodup H₀ a)
-    (hI₁ : DelRunInv H₀ a s₁.g Fd₁ r₁)
-    (hFd : Fd₁ = Fd ∨ ∃ b k, act = .free 0 tid b ∧ r.active = some (b, k) ∧ Fd₁ = Fd ++ [b])
-    (hJ : DelLedgerInv L₀ H₀ s.g Fd r) : DelLedgerInv L₀ H₀ s₁.g Fd₁ r₁ := by
-  obtain ⟨hat, hby, hloop, hstep, -⟩ := h
-  generalize (fun _ : Nat => (0 : Nat)) = c₀ at hstep
-  have hlen : 0 < s.g.dels.length := (List.getElem?_eq_some_iff.mp hI.run).1
-  have hset : ∀ x : DelRun, s₁.g.dels = s.g.dels.set 0 x → r₁ = x := by
-    intro x e; have := hI₁.run; rw [e, List.getElem?_set_self hlen] at this
-    exact (Option.some.inj this).symm
-  have hnf : (∀ b, act ≠ .free 0 tid b) → Fd₁ = Fd := by
-    intro hne
-    rcases hFd with e | ⟨b', -, e, -, -⟩
-    · exact e
-    · exact absurd e (hne b')
+/-- **What a loop label does to the run, the heap and the ledger** (not
+trusted), from `g` to `g'`, with `r` and `r₁` the runs supplied for
+before and after (no lookup in `dels`): the facts
+`DelLedgerInv.step` consumes, from a step's `DelStepAt` arm
+(`OwnDelLoop.ledgerInv`) or from a projection of one. At a slot label
+(`plainLive`, `commit`, `skip`, `finalST`, `finalMT`): the active slot's
+object and child as read, the run advanced, the heap's count update
+(`setRc`, or none) and the ledger's appended stale entry; at `skip`, a
+`skippedDrop` row before it exactly when the child's count on `g` has a
+raw count (`rawCount`), the label's own count field unused; the child's count is in the label's band at
+`plainLive`, `skip` and the claims, and at `commit` only below `-1` (its
+lower bound is the run invariant's, `DelRunInv.relOpen`); a claim with no
+stale entry sourced at the child. At `check`: `rel` set to `some (t, w)`,
+`active`, `todo`, the heap and the ledger kept. At `free`: the end of the slots, the object erased
+and its stale entries filtered. At `pop`: the worklist's head. -/
+def DelAct.LedgerEffect (act : DelAct) (g g' : GState) (r r₁ : DelRun) : Prop :=
+  match act with
+  | .plainLive _ _ b k w => ∃ ob ow : Obj, r.active = some (b, k) ∧ g.V.heap b = some ob ∧
+      (delRefs ob.2)[k]? = some w ∧ g.V.heap w = some ow ∧ 1 < ow.1.rc ∧
+      r₁ = ⟨some (b, k + 1), r.todo, none⟩ ∧ g'.V.heap = g.V.heap.setRc w (ow.1.rc - 1) ∧
+      g'.L = g.L ++ [.stale b w]
+  | .commit _ t b k w => ∃ ob ow : Obj, r.active = some (b, k) ∧ r.rel = some (t, w) ∧
+      g.V.heap b = some ob ∧ (delRefs ob.2)[k]? = some w ∧ g.V.heap w = some ow ∧
+      ow.1.rc < -1 ∧ r₁ = ⟨some (b, k + 1), r.todo, none⟩ ∧
+      g'.V.heap = g.V.heap.setRc w (ow.1.rc + 1) ∧ g'.L = g.L ++ [.stale b w]
+  | .skip _ _ b k w _ => ∃ ob ow : Obj, r.active = some (b, k) ∧ g.V.heap b = some ob ∧
+      (delRefs ob.2)[k]? = some w ∧ g.V.heap w = some ow ∧ ow.1.rc ≤ 0 ∧
+      (ow.1.rc = 0 ∨ ow.1.rc ≤ Layout.rcStickyDrop) ∧
+      r₁ = ⟨some (b, k + 1), r.todo, none⟩ ∧ g'.V.heap = g.V.heap ∧
+      g'.L = g.L ++ (if (rawCount ow.1.rc).isSome then [.skippedDrop w] else []) ++ [.stale b w]
+  | .finalST _ _ b k w => ∃ ob ow : Obj, r.active = some (b, k) ∧ g.V.heap b = some ob ∧
+      (delRefs ob.2)[k]? = some w ∧ g.V.heap w = some ow ∧ ow.1.rc = 1 ∧
+      (∀ x, g.L.count (.stale w x) = 0) ∧ r₁ = ⟨some (b, k + 1), w :: r.todo, none⟩ ∧
+      g'.V.heap = g.V.heap ∧ g'.L = g.L ++ [.stale b w]
+  | .finalMT _ _ b k w => ∃ ob ow : Obj, r.active = some (b, k) ∧ g.V.heap b = some ob ∧
+      (delRefs ob.2)[k]? = some w ∧ g.V.heap w = some ow ∧ ow.1.rc = -1 ∧
+      (∀ x, g.L.count (.stale w x) = 0) ∧ r₁ = ⟨some (b, k + 1), w :: r.todo, none⟩ ∧
+      g'.V.heap = g.V.heap ∧ g'.L = g.L ++ [.stale b w]
+  | .check _ t _ _ w _ => r₁ = ⟨r.active, r.todo, some (t, w)⟩ ∧ g'.V.heap = g.V.heap ∧
+      g'.L = g.L
+  | .free _ _ b => ∃ (k : Nat) (ob : Obj), r.active = some (b, k) ∧ g.V.heap b = some ob ∧
+      k = (delRefs ob.2).length ∧ r₁ = ⟨none, r.todo, none⟩ ∧
+      g'.V.heap = g.V.heap.erase b ∧ g'.L = g.L.filter (fun x => x.src ≠ some b)
+  | .pop _ _ t => ∃ rest, r.active = none ∧ r.todo = t :: rest ∧
+      r₁ = ⟨some (t, 0), rest, none⟩ ∧ g'.V.heap = g.V.heap ∧ g'.L = g.L
+  | .start .. => False
+  | .finish .. => False
+
+/-- **A label's effect keeps the ledger invariant** (not trusted): the
+step of `OwnDelLoop.ledgerInv` with the effect (`DelAct.LedgerEffect`) as
+its transition premise, given the run invariant and the ledger invariant
+before it; the freed objects gain what the label frees. -/
+theorem DelLedgerInv.step {L₀ : List InFlight} {H₀ : LeanHeap} {a : Nat}
+    {g g' : GState} {Fd : List Nat} {r r₁ : DelRun} {act : DelAct}
+    (hI : DelRunInv H₀ a g Fd r) (heff : act.LedgerEffect g g' r r₁)
+    (hJ : DelLedgerInv L₀ H₀ g Fd r) :
+    DelLedgerInv L₀ H₀ g' (Fd ++ act.freed?.toList) r₁ := by
   obtain ⟨K, St, hp, hK, hKc, hSt⟩ := hJ.perm
-  have hclean_push : ∀ {w : Nat}, (∀ x, s.g.L.count (.stale w x) = 0) →
+  have hclean_push : ∀ {w : Nat}, (∀ x, g.L.count (.stale w x) = 0) →
       ∀ x ∈ L₀, x.src ≠ some w := fun hw =>
     stale_src_ne fun x => Nat.le_zero.mp (hw x ▸ count_le_of_perm_append
       (hp.trans (by rw [List.append_assoc])) _)
-  cases hstep with
-  | start => simp [DelAct.isLoop] at hloop
-  | finish => simp [DelAct.isLoop] at hloop
-  | @plainLive _ _ i tid' b k w r' o ow hr ha _ ho hw _ hwo _ hgt hup _ _ hLs hdl _ =>
-    simp only [DelAct.idx] at hat; subst hat
-    have e := Option.some.inj (hI.run.symm.trans hr); subst e
-    rw [hset _ hdl, hnf (fun _ h => by cases h)]
+  have hclean_todo : ∀ {b k : Nat}, r.active = some (b, k) →
+      ∀ x ∈ L₀, ∀ c ∈ r.todo, x.src ≠ some c := fun ha x hx c hc => hJ.clean x hx c
+    (List.mem_append_right _ (by rw [DelRun.nodes_of_active ha]; exact List.mem_cons_of_mem _ hc))
+  cases act with
+  | start => exact heff.elim
+  | finish => exact heff.elim
+  | plainLive i t b k w =>
+    obtain ⟨ob, ow, ha, ho, hw, hwo, hgt, rfl, hH, hLs⟩ := heff
+    simp only [DelAct.freed?, Option.toList_none, List.append_nil]
     have hnot := hI.not_skipAt hJ hwo ((rcTracked_iff _).mpr (.inl (by omega)))
     refine hJ.slot hI ha ho hw (X := []) (by rw [hLs]; simp) (fun x hx => by cases hx)
-      (by simp [hnot]) (fun x hx c hc => hJ.clean x hx c
-        (List.mem_append_right _ (by rw [DelRun.nodes_of_active ha]; exact List.mem_cons_of_mem _ hc)))
-      (fun c hc o' hc' => ?_)
-    rw [hup.heap_apply hwo] at hc'
+      (by simp [hnot]) (hclean_todo ha) (fun c hc o' hc' => ?_)
+    rw [hH, LeanHeap.setRc_apply] at hc'
     split at hc'
-    · cases hc'; exact (rcTracked_iff _).mpr (.inl (by simp; omega))
+    · next e =>
+      subst e; rw [hwo] at hc'; simp only [Option.map_some, Option.some.injEq] at hc'; subst hc'
+      exact (rcTracked_iff _).mpr (.inl (by simp; omega))
     · exact hJ.tracked c (by rw [DelRun.nodes_of_active ha]; exact hc) o' hc'
-  | @finalST _ _ i tid' b k w r' o ow hr ha _ ho hw _ hwo _ h1 _ _ hst _ _ _ hV _ _ _ _ hLs hdl _ _ =>
-    simp only [DelAct.idx] at hat; subst hat
-    have e := Option.some.inj (hI.run.symm.trans hr); subst e
-    rw [hset _ hdl, hnf (fun _ h => by cases h)]
-    have hnot := hI.not_skipAt hJ hwo ((rcTracked_iff _).mpr (.inl (by omega)))
+  | commit i t b k w =>
+    obtain ⟨ob, ow, ha, hrel, ho, hw, hwo, hhi, rfl, hH, hLs⟩ := heff
+    simp only [DelAct.freed?, Option.toList_none, List.append_nil]
+    obtain ⟨b', k', ob', ow', ha', hb', hw', hwo', hlo', hhi'⟩ := hI.relOpen _ _ hrel
+    rw [hwo] at hwo'; cases hwo'
+    have hnot := hI.not_skipAt hJ hwo ((rcTracked_iff _).mpr (.inr ⟨hlo', hhi'⟩))
     refine hJ.slot hI ha ho hw (X := []) (by rw [hLs]; simp) (fun x hx => by cases hx)
-      (by simp [hnot]) (fun x hx c hc => ?_) (fun c hc o' hc' => ?_)
-    · rcases List.mem_cons.mp hc with rfl | hc
-      · exact hclean_push hst x hx
-      · exact hJ.clean x hx c
-          (List.mem_append_right _ (by rw [DelRun.nodes_of_active ha]; exact List.mem_cons_of_mem _ hc))
-    · rw [hV] at hc'
-      rcases List.mem_cons.mp hc with rfl | hc
-      · exact hJ.tracked c (by rw [DelRun.nodes_of_active ha]; exact List.mem_cons_self) o' hc'
-      · rcases List.mem_cons.mp hc with rfl | hc
-        · rw [hwo] at hc'; cases hc'; exact (rcTracked_iff _).mpr (.inl (by omega))
-        · exact hJ.tracked c (by rw [DelRun.nodes_of_active ha]; exact List.mem_cons_of_mem _ hc) o' hc'
-  | @skip _ _ i tid' b k w r' o ow rc hr ha _ ho hw _ hwo _ hle hobs hrc hband hV _ _ _ hLs hdl _ =>
-    simp only [DelAct.idx] at hat; subst hat
-    have e := Option.some.inj (hI.run.symm.trans hr); subst e
-    rw [hset _ hdl, hnf (fun _ h => by cases h)]
-    have er := hobs.eq hwo
-    subst er
+      (by simp [hnot]) (hclean_todo ha) (fun c hc o' hc' => ?_)
+    rw [hH, LeanHeap.setRc_apply] at hc'
+    split at hc'
+    · next e =>
+      subst e; rw [hwo] at hc'; simp only [Option.map_some, Option.some.injEq] at hc'; subst hc'
+      exact (rcTracked_iff _).mpr (.inr ⟨by simp; omega, by simp; omega⟩)
+    · exact hJ.tracked c (by rw [DelRun.nodes_of_active ha]; exact hc) o' hc'
+  | skip i t b k w rc =>
+    obtain ⟨ob, ow, ha, ho, hw, hwo, -, hband, rfl, hH, hLs⟩ := heff
+    simp only [DelAct.freed?, Option.toList_none, List.append_nil]
     have hu : ¬ RcTracked ow.1.rc := by
       rw [rcTracked_iff]; have : Layout.rcStickyDrop < 0 := by decide
       omega
     have hiff := hI.skipAt_iff hJ hwo hu
     refine hJ.slot hI ha ho hw (X := if (rawCount ow.1.rc).isSome then [.skippedDrop w] else [])
-      hLs (fun x hx => by split at hx <;> simp_all) ?_ (fun x hx c hc => hJ.clean x hx c
-        (List.mem_append_right _ (by rw [DelRun.nodes_of_active ha]; exact List.mem_cons_of_mem _ hc)))
+      hLs (fun x hx => by split at hx <;> simp_all) ?_ (hclean_todo ha)
       (fun c hc o' hc' => by
-        rw [hV] at hc'; exact hJ.tracked c (by rw [DelRun.nodes_of_active ha]; exact hc) o' hc')
+        rw [hH] at hc'; exact hJ.tracked c (by rw [DelRun.nodes_of_active ha]; exact hc) o' hc')
     by_cases hraw : (rawCount ow.1.rc).isSome
     · simp [hraw, hiff.mpr hraw]
     · have : ¬ DelSkipAt H₀ w := fun h => hraw (hiff.mp h)
       simp [hraw, this]
-  | @check _ _ i tid' b k w r' o ow rc hr ha _ ho hw _ hwo _ _ hobs hlo hhi _ _ hV _ _ hLs _ hdl _ =>
-    simp only [DelAct.idx] at hat; subst hat
-    have e := Option.some.inj (hI.run.symm.trans hr); subst e
-    rw [hset _ hdl, hnf (fun _ h => by cases h)]
-    have hseen : ∀ c, DelRun.seen H₀ Fd ⟨r.active, r.todo, some (tid', w)⟩ c = r.seen H₀ Fd c :=
-      fun c => rfl
-    refine ⟨⟨K, St, by rw [hLs]; exact hp, hK, fun c => by rw [hseen]; exact hKc c, hSt⟩,
-      hJ.clean, fun c hc o' hc' => by rw [hV] at hc'; exact hJ.tracked c hc o' hc'⟩
-  | @commit _ _ i tid' b k w r' o ow hr ha hrel ho hw hwo hlo hhi _ _ hup _ _ hLs hdl _ =>
-    simp only [DelAct.idx] at hat; subst hat
-    have e := Option.some.inj (hI.run.symm.trans hr); subst e
-    rw [hset _ hdl, hnf (fun _ h => by cases h)]
-    obtain ⟨b', k', ob', ow', ha', hb', hw', hwo', hlo', hhi'⟩ := hI.relOpen _ _ hrel
-    rw [hwo] at hwo'; cases hwo'
-    have hnot := hI.not_skipAt hJ hwo ((rcTracked_iff _).mpr (.inr ⟨hlo', hhi'⟩))
+  | finalST i t b k w =>
+    obtain ⟨ob, ow, ha, ho, hw, hwo, h1, hst, rfl, hH, hLs⟩ := heff
+    simp only [DelAct.freed?, Option.toList_none, List.append_nil]
+    have hnot := hI.not_skipAt hJ hwo ((rcTracked_iff _).mpr (.inl (by omega)))
     refine hJ.slot hI ha ho hw (X := []) (by rw [hLs]; simp) (fun x hx => by cases hx)
-      (by simp [hnot]) (fun x hx c hc => hJ.clean x hx c
-        (List.mem_append_right _ (by rw [DelRun.nodes_of_active ha]; exact List.mem_cons_of_mem _ hc)))
-      (fun c hc o' hc' => ?_)
-    rw [hup.heap_apply hwo] at hc'
-    split at hc'
-    · cases hc'; exact (rcTracked_iff _).mpr (.inr ⟨by simp; omega, by simp; omega⟩)
-    · exact hJ.tracked c (by rw [DelRun.nodes_of_active ha]; exact hc) o' hc'
-  | @finalMT _ _ i tid' b k w r' o ow hr ha _ ho hw _ hwo _ h1 _ _ hst _ _ _ hV _ _ _ _ hLs hdl _ _ =>
-    simp only [DelAct.idx] at hat; subst hat
-    have e := Option.some.inj (hI.run.symm.trans hr); subst e
-    rw [hset _ hdl, hnf (fun _ h => by cases h)]
+      (by simp [hnot]) (fun x hx c hc => ?_) (fun c hc o' hc' => ?_)
+    · rcases List.mem_cons.mp hc with rfl | hc
+      · exact hclean_push hst x hx
+      · exact hclean_todo ha x hx c hc
+    · rw [hH] at hc'
+      rcases List.mem_cons.mp hc with rfl | hc
+      · exact hJ.tracked c (by rw [DelRun.nodes_of_active ha]; exact List.mem_cons_self) o' hc'
+      · rcases List.mem_cons.mp hc with rfl | hc
+        · rw [hwo] at hc'; cases hc'; exact (rcTracked_iff _).mpr (.inl (by omega))
+        · exact hJ.tracked c (by rw [DelRun.nodes_of_active ha]; exact List.mem_cons_of_mem _ hc) o' hc'
+  | finalMT i t b k w =>
+    obtain ⟨ob, ow, ha, ho, hw, hwo, h1, hst, rfl, hH, hLs⟩ := heff
+    simp only [DelAct.freed?, Option.toList_none, List.append_nil]
     have hnot := hI.not_skipAt hJ hwo ((rcTracked_iff _).mpr (.inr ⟨by rw [h1]; decide, by omega⟩))
     refine hJ.slot hI ha ho hw (X := []) (by rw [hLs]; simp) (fun x hx => by cases hx)
       (by simp [hnot]) (fun x hx c hc => ?_) (fun c hc o' hc' => ?_)
     · rcases List.mem_cons.mp hc with rfl | hc
       · exact hclean_push hst x hx
-      · exact hJ.clean x hx c
-          (List.mem_append_right _ (by rw [DelRun.nodes_of_active ha]; exact List.mem_cons_of_mem _ hc))
-    · rw [hV] at hc'
+      · exact hclean_todo ha x hx c hc
+    · rw [hH] at hc'
       rcases List.mem_cons.mp hc with rfl | hc
       · exact hJ.tracked c (by rw [DelRun.nodes_of_active ha]; exact List.mem_cons_self) o' hc'
       · rcases List.mem_cons.mp hc with rfl | hc
         · rw [hwo] at hc'; cases hc'
           exact (rcTracked_iff _).mpr (.inr ⟨by rw [h1]; decide, by omega⟩)
         · exact hJ.tracked c (by rw [DelRun.nodes_of_active ha]; exact List.mem_cons_of_mem _ hc) o' hc'
-  | @free _ _ i tid' b k r' o hr ha _ ho hk _ _ _ hfree _ _ hLs hdl _ =>
-    simp only [DelAct.idx] at hat; subst hat
-    have e := Option.some.inj (hI.run.symm.trans hr); subst e
-    rw [hset _ hdl] at hI₁ ⊢
-    obtain ⟨o₁, n, -, -, hV, -⟩ := hfree
-    have hH : ∀ x, s₁.g.V.heap x = if x = b then none else s.g.V.heap x := by
-      intro x; rw [hV]; rfl
+  | check i t b k w rc =>
+    obtain ⟨rfl, hH, hLs⟩ := heff
+    simp only [DelAct.freed?, Option.toList_none, List.append_nil]
+    have hseen : ∀ c, DelRun.seen H₀ Fd ⟨r.active, r.todo, some (t, w)⟩ c = r.seen H₀ Fd c :=
+      fun c => rfl
+    exact ⟨⟨K, St, by rw [hLs]; exact hp, hK, fun c => by rw [hseen]; exact hKc c, hSt⟩,
+      hJ.clean, fun c hc o' hc' => by rw [hH] at hc'; exact hJ.tracked c hc o' hc'⟩
+  | free i t b =>
+    obtain ⟨k, o, ha, ho, hk, rfl, hHe, hLs⟩ := heff
+    simp only [DelAct.freed?, Option.toList_some]
+    have hH : ∀ x, g'.V.heap x = if x = b then none else g.V.heap x := by
+      intro x; rw [hHe]; rfl
     obtain ⟨o₀, h₀, eb⟩ := hI.active_refs ho
     have hbn : b ∈ r.nodes := by rw [DelRun.nodes_of_active ha]; exact List.mem_cons_self
-    have hF : Fd₁ = Fd ++ [b] := by
-      rcases hFd with e | ⟨b', k', e, -, rfl⟩
-      · exfalso
-        rw [e] at hI₁
-        have hbF : b ∈ Fd := (hI₁.freedIff b).mpr ⟨by rw [h₀]; rfl, by rw [hH]; simp⟩
-        exact (List.nodup_append.mp (hI.nodup hL)).2.2 b hbF b hbn rfl
-      · simp only [DelAct.free.injEq] at e; rw [e.2.2]
-    subst hF
     have hfilt : ∀ x ∈ L₀ ++ K, decide (x.src ≠ some b) = true := by
       intro x hx
       rcases List.mem_append.mp hx with hx | hx
@@ -441,25 +461,105 @@ theorem OwnDelLoop.ledgerInv {tid a : Nat} {act : DelAct} {H₀ : LeanHeap} {Fd 
       rcases hc with (hc | rfl) | hc
       · exact hJ.clean x hx c (List.mem_append_left _ hc)
       · exact hJ.clean x hx c (List.mem_append_right _ hbn)
-      · exact hJ.clean x hx c (List.mem_append_right _
-          (by rw [DelRun.nodes_of_active ha]; exact List.mem_cons_of_mem _ hc))
+      · exact hclean_todo ha x hx c hc
     · rw [hH] at hc'
       split at hc'
       · cases hc'
       · simp only [DelRun.nodes, Option.map_none, Option.toList_none, List.nil_append] at hc
         exact hJ.tracked c (by rw [DelRun.nodes_of_active ha]; exact List.mem_cons_of_mem _ hc) o' hc'
-  | @pop _ _ i tid' t r' rest hr ha _ ht _ hV _ _ hLs _ hdl _ _ =>
-    simp only [DelAct.idx] at hat; subst hat
-    have e := Option.some.inj (hI.run.symm.trans hr); subst e
-    rw [hset _ hdl, hnf (fun _ h => by cases h)]
+  | pop i t' t =>
+    obtain ⟨rest, ha, ht, rfl, hH, hLs⟩ := heff
+    simp only [DelAct.freed?, Option.toList_none, List.append_nil]
     have hn : (⟨some (t, 0), rest, none⟩ : DelRun).nodes = r.nodes := by
       simp [DelRun.nodes, ha, ht]
     refine ⟨⟨K, St, by rw [hLs]; exact hp, hK, fun c => ?_, fun x hx => ?_⟩,
       by rw [hn]; exact hJ.clean, fun c hc o' hc' => by
-        rw [hV] at hc'; exact hJ.tracked c (by rw [← hn]; exact hc) o' hc'⟩
+        rw [hH] at hc'; exact hJ.tracked c (by rw [← hn]; exact hc) o' hc'⟩
     · rw [hKc c]; cases hh : H₀ t <;> simp [DelRun.seen, ha, hh]
     · obtain ⟨b', k', w', ha', -⟩ := hSt x hx
       rw [ha] at ha'; cases ha'
+
+/-- **A loop step keeps the ledger invariant** (not trusted), beside the
+run's (`OwnDelLoop.runInv`). -/
+theorem OwnDelLoop.ledgerInv {tid a : Nat} {act : DelAct} {H₀ : LeanHeap} {Fd Fd₁ : List Nat}
+    {r r₁ : DelRun} {s s₁ : RunState} {L₀ : List InFlight}
+    (h : OwnDelLoop A tid 0 act s s₁) (hI : DelRunInv H₀ a s.g Fd r) (hL : DelLoopNodup H₀ a)
+    (hI₁ : DelRunInv H₀ a s₁.g Fd₁ r₁)
+    (hFd : Fd₁ = Fd ∨ ∃ b k, act = .free 0 tid b ∧ r.active = some (b, k) ∧ Fd₁ = Fd ++ [b])
+    (hJ : DelLedgerInv L₀ H₀ s.g Fd r) : DelLedgerInv L₀ H₀ s₁.g Fd₁ r₁ := by
+  obtain ⟨hat, hby, hloop, hstep, -⟩ := h
+  generalize (fun _ : Nat => (0 : Nat)) = c₀ at hstep
+  have hlen : 0 < s.g.dels.length := (List.getElem?_eq_some_iff.mp hI.run).1
+  have hset : ∀ x : DelRun, s₁.g.dels = s.g.dels.set 0 x → r₁ = x := by
+    intro x e; have := hI₁.run; rw [e, List.getElem?_set_self hlen] at this
+    exact (Option.some.inj this).symm
+  have hnf : (∀ b, act ≠ .free 0 tid b) → Fd₁ = Fd := by
+    intro hne
+    rcases hFd with e | ⟨b', -, e, -, -⟩
+    · exact e
+    · exact absurd e (hne b')
+  have key : act.LedgerEffect s.g s₁.g r r₁ ∧ Fd₁ = Fd ++ act.freed?.toList := by
+    cases hstep with
+    | start => simp [DelAct.isLoop] at hloop
+    | finish => simp [DelAct.isLoop] at hloop
+    | @plainLive _ _ i tid' b k w r' o ow hr ha _ ho hw _ hwo _ hgt hup _ _ hLs hdl _ =>
+      simp only [DelAct.idx] at hat; subst hat
+      have e := Option.some.inj (hI.run.symm.trans hr); subst e
+      obtain ⟨o', ho', hV, -, -⟩ := hup
+      rw [hwo] at ho'; cases ho'
+      exact ⟨⟨o, ow, ha, ho, hw, hwo, hgt, hset _ hdl, by rw [hV], hLs⟩,
+        by rw [hnf (fun _ h => by cases h)]; simp [DelAct.freed?]⟩
+    | @finalST _ _ i tid' b k w r' o ow hr ha _ ho hw _ hwo _ h1 _ _ hst _ _ _ hV _ _ _ _ hLs hdl _ _ =>
+      simp only [DelAct.idx] at hat; subst hat
+      have e := Option.some.inj (hI.run.symm.trans hr); subst e
+      exact ⟨⟨o, ow, ha, ho, hw, hwo, h1, hst, hset _ hdl, by rw [hV], hLs⟩,
+        by rw [hnf (fun _ h => by cases h)]; simp [DelAct.freed?]⟩
+    | @skip _ _ i tid' b k w r' o ow rc hr ha _ ho hw _ hwo _ hle hobs hrc hband hV _ _ _ hLs hdl _ =>
+      simp only [DelAct.idx] at hat; subst hat
+      have e := Option.some.inj (hI.run.symm.trans hr); subst e
+      have er := hobs.eq hwo
+      subst er
+      exact ⟨⟨o, ow, ha, ho, hw, hwo, hle, hband, hset _ hdl, by rw [hV], hLs⟩,
+        by rw [hnf (fun _ h => by cases h)]; simp [DelAct.freed?]⟩
+    | @check _ _ i tid' b k w r' o ow rc hr ha _ ho hw _ hwo _ _ hobs hlo hhi _ _ hV _ _ hLs _ hdl _ =>
+      simp only [DelAct.idx] at hat; subst hat
+      have e := Option.some.inj (hI.run.symm.trans hr); subst e
+      exact ⟨⟨hset _ hdl, by rw [hV], hLs⟩, by rw [hnf (fun _ h => by cases h)]; simp [DelAct.freed?]⟩
+    | @commit _ _ i tid' b k w r' o ow hr ha hrel ho hw hwo hlo hhi _ _ hup _ _ hLs hdl _ =>
+      simp only [DelAct.idx] at hat; subst hat
+      have e := Option.some.inj (hI.run.symm.trans hr); subst e
+      obtain ⟨o', ho', hV, -, -⟩ := hup
+      rw [hwo] at ho'; cases ho'
+      exact ⟨⟨o, ow, ha, hrel, ho, hw, hwo, hhi, hset _ hdl, by rw [hV], hLs⟩,
+        by rw [hnf (fun _ h => by cases h)]; simp [DelAct.freed?]⟩
+    | @finalMT _ _ i tid' b k w r' o ow hr ha _ ho hw _ hwo _ h1 _ _ hst _ _ _ hV _ _ _ _ hLs hdl _ _ =>
+      simp only [DelAct.idx] at hat; subst hat
+      have e := Option.some.inj (hI.run.symm.trans hr); subst e
+      exact ⟨⟨o, ow, ha, ho, hw, hwo, h1, hst, hset _ hdl, by rw [hV], hLs⟩,
+        by rw [hnf (fun _ h => by cases h)]; simp [DelAct.freed?]⟩
+    | @free _ _ i tid' b k r' o hr ha _ ho hk _ _ _ hfree _ _ hLs hdl _ =>
+      simp only [DelAct.idx] at hat; subst hat
+      have e := Option.some.inj (hI.run.symm.trans hr); subst e
+      have hr₁ := hset _ hdl
+      obtain ⟨o₁, n, -, -, hV, -⟩ := hfree
+      have hH : ∀ x, s₁.g.V.heap x = if x = b then none else s.g.V.heap x := by
+        intro x; rw [hV]; rfl
+      have hbn : b ∈ r.nodes := by rw [DelRun.nodes_of_active ha]; exact List.mem_cons_self
+      have hF : Fd₁ = Fd ++ [b] := by
+        rcases hFd with e | ⟨b', k', e, -, rfl⟩
+        · exfalso
+          rw [e] at hI₁
+          obtain ⟨o₀, h₀, -⟩ := hI.active_refs ho
+          have hbF : b ∈ Fd := (hI₁.freedIff b).mpr ⟨by rw [h₀]; rfl, by rw [hH]; simp⟩
+          exact (List.nodup_append.mp (hI.nodup hL)).2.2 b hbF b hbn rfl
+        · simp only [DelAct.free.injEq] at e; rw [e.2.2]
+      exact ⟨⟨k, o, ha, ho, hk, hr₁, by rw [hV]; rfl, hLs⟩, by rw [hF]; rfl⟩
+    | @pop _ _ i tid' t r' rest hr ha _ ht _ hV _ _ hLs _ hdl _ _ =>
+      simp only [DelAct.idx] at hat; subst hat
+      have e := Option.some.inj (hI.run.symm.trans hr); subst e
+      exact ⟨⟨rest, ha, ht, hset _ hdl, by rw [hV], hLs⟩, by rw [hnf (fun _ h => by cases h)]; simp [DelAct.freed?]⟩
+  rw [key.2]
+  exact DelLedgerInv.step hI key.1 hJ
 
 /-- **The ledger invariant along an own-only loop** (not trusted), with the
 run's. -/

@@ -5026,11 +5026,41 @@ and its exit are on main.
           not in the call's frees); counts at the sticky count, in signed,
           byte and raw form, with the range and the test's observed count;
           the per-label effects.
-        - DEL-CMP-QUIET (open; owner: DEL-INTERLEAVED): the quiet corollary
-          on the support the call's frees reach, by projections, with
+        - DEL-CMP-QUIET (in progress; owner: DEL-INTERLEAVED): the quiet corollary
+          on the support the atomic landing's frees reach, by projections, with
           `OwnDelRunOnly.eq_final` re-derived at an env-free window and its
           statement unchanged; the bytes from an independent `.ok` outcome
           (`DropPreGlobal.exists_decRefCold`).
+          - done: on the support (the atomic landing's frees and the
+            objects they reference on the entry heap), the counts
+            (`DelWalk.quiet`, and `SeqRD.window_quiet` on a sequenced
+            window) and the ledger
+            (`DelWalk.quiet_ledger`), each cut projected onto the support
+            (`projCut`), the run's nodes and the child a loop label reads
+            being entry lifetimes of the support at a loop edge whose run
+            is the projected run and whose projection carries the run
+            invariant (`DelWalk.reads_entry`, from the entry drop budget;
+            `DelWalk.proj_at` gives that invariant before the exit);
+            `OwnDelRunOnly.eq_final_quiet`, `eq_final`'s statement, its
+            ledger through `DelWalk.quiet_ledger` and the off-support frame,
+            its other fields from `OwnDelRunOnly.frame_disc`;
+            `OwnDelLoop.ledgerInv`'s step factored out as
+            `DelLedgerInv.step`, with the label's effect as its transition
+            premise given the run and ledger invariants before it, the
+            statement of `OwnDelLoop.ledgerInv` unchanged; tests: another
+            thread's edge, the start of a deletion outside the support,
+            while a support object holds its entry lifetime; an own-only deletion with a
+            skipped child, the ledger's rows about the support changed by
+            its `skippedDrop` row; a hand-off that is not quiet, and frees an
+            object the landing keeps.
+          - open: the bytes; the rich interleaved positive fixture, a
+            support object surviving to the exit across another thread's
+            edge, its heap entry, blocks and ledger rows checked there;
+            another thread's edge changing a lifetime reborn at a reused
+            address; the hand-off with the call committing first
+            (`DelAccountHandoff1`), where `0x100` survives the landing but
+            is freed by the other thread in the window, so the exit's entry
+            at `0x100` is not the landing's.
     - DEL-TASK-DEACTIVATE (Interference): a deletion reaching a task, which
       `lean_del_core_other` deactivates (`deactivate_task`,
       object.cpp:417-419, which can drop a completed task's value and

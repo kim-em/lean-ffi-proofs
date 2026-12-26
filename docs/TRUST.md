@@ -710,6 +710,7 @@ LedgerClean
   DelSkipAt
   DelRun.seen
   DelLedgerInv
+  DelAct.LedgerEffect
   # DEL-RECORD-INV's invariant over interleaved runs, DelRecord.lean
   RecordOKAt
   RecordJ
@@ -772,6 +773,14 @@ LedgerClean
   DelAct.reads?
   DelAct.observed?
   AccountAt
+  # DEL-CMP-QUIET's projection of a window onto the landing's support, DelQuiet.lean
+  quietT
+  InFlight.mentions
+  QuietCount
+  QuietLedger
+  projHeap
+  projCut
+  QuietCountResult
   # OPSPLIT 3, OP3-6a's proof devices and headroomAt's ledger premise, EpisodeReplay.lean
   EpisodeReplay.SpendInv
   EpisodeReplay.EntrySpend
