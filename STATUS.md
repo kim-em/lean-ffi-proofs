@@ -4911,8 +4911,8 @@ and its exit are on main.
           `landing_not_decRef`: at or below `LEAN_RC_STICKY_DROP` a fresh
           `decRef` does not add one, so the add after a passed test is not
           a fresh drop. Tests (`tests/LeanObjectModelTests/DelFrame.lean`), on
-          sequenced runs (one from entry, one from the call's open release
-          of the root): the call's free beside another thread's
+          sequenced runs from an entry (`OwnDelSeq`'s, and `DelRecord`'s
+          extended back to one): the call's free beside another thread's
           run, the cursor moved by a push, the own edge at the cursor and,
           after the push, at the moved cursor, two equal runs at the
           boundary told apart by the cursor, the add at
@@ -4922,6 +4922,10 @@ and its exit are on main.
           over the window, by source snapshot, slot event and allocation
           lifetime: what each of the call's landings drops, the hand-off in
           both orders, and an address freed and reused within the window.
+          Its tests include the cursor at three consecutive equal empty runs,
+          the call's in the middle, on a fixture reached from an entry, the
+          two erases there leaving the same list at different cursors, each
+          `SeqRD.delCursor`'s along its own trace.
         - DEL-CMP-QUIET (open; owner: DEL-INTERLEAVED): the quiet corollary
           on the support the call's frees reach, by projections, with
           `OwnDelRunOnly.eq_final` re-derived at an env-free window and its

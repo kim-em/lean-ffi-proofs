@@ -10,9 +10,10 @@ import LeanObjectModelTests.DelRecord
 /-!
 # Tests for `DelFrame`: the call's own deletion edges at the moving cursor
 
-On the merged sequenced runs: `OwnDelSeq`'s from entry (`seqFull`), cut
-at its suffixes, and `DelRecord`'s from the call's open release
-(`prefixQ₃`):
+On sequenced runs from an entry, cut at their suffixes: `OwnDelSeq`'s
+(`seqFull`), and `DelRecord`'s (`prefixQ₃`) extended back to an entry with
+the call's test of the root (`prefixE`, its entry `e₀` with the discipline
+and the cut invariant, `discE₀`, `cutR₀`):
 - **The frame of the call's free** (`frame_freeY`), at `OwnDelSeq`'s run:
   the call frees `Y` at its run `0` beside the other thread's emptied run
   at `1`; the step sets the list at `0` only, so the other thread's run is
@@ -223,13 +224,100 @@ end Seq
 section Rec
 
 open LeanObjectModelTests.OwnDelRun LeanObjectModelTests.DelRecord
+open LeanObjectModelTests.GlobalInv (heldOf globalCount_of_check)
+
+/-! ### The entry before `DelRecord`'s open release -/
+
+/-- **The entry**: `OwnDelRun`'s view and threads' references, no release
+in flight, the call holding its one reference to the root `0x400`. -/
+def e₀ (rd : ByteReader) : RunState :=
+  ⟨{ m₀ rd with pend := [] }, single 0x400, fun _ => False, fun _ => False⟩
+
+/-- The call's reference to the root is one of the threads'. -/
+theorem mineE_le (q : Nat) : single 0x400 q ≤ heldOf ((0x400, 1) :: hA) q := by
+  by_cases h : q = 0x400
+  · subst h; decide
+  · simp [single, h]
+
+/-- **The discipline at the entry**: the global invariant, no release in
+flight, the call holding the root, the children the other threads'. -/
+theorem discE₀ (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (e₀ rd) where
+  inv := ⟨globalCount_of_check (l := lM (-1) SD1 (-2)) (hl := (0x400, 1) :: hA) (L := []) (D := [])
+    (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => mineE_le q
+  committed q := by
+    rw [GState.markHeld_nil rfl, GState.pendHeld_nil rfl]
+    show single 0x400 q + 0 + 0 + 0 + 0 ≤ heldOf ((0x400, 1) :: hA) q
+    have := mineE_le q
+    omega
+  pendWF := ⟨fun a => by simp [e₀, m₀, GState.pendAcq], fun op h => by simp [e₀] at h,
+    List.nodup_nil, fun _ h => (nomatch h), fun _ h => nomatch h⟩
+  pendPublic := GState.pendPublic_of_marks
+  winNotQ _ _ _ _ h := by simp [e₀, m₀] at h
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList (lM (-1) SD1 (-2))
+  threadLocal := (RunState.threadLocal_of_ofList (s := e₀ fun _ => none) (hf := fun _ => 0)
+    (lM (-1) SD1 (-2))).of_eq
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [e₀, m₀])
+  pendingEdge := .of_noWriters rfl fun _ _ => by simp [e₀, m₀]
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => h.elim, fun _ h => by rcases h with h | h <;> cases h⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-- **The cut invariant at the entry** (`PhaseCut.of_idle`), no array
+exempt, as `OwnDelSeq`'s entry has it (`DelPhase`'s `cutE₀`). -/
+theorem cutR₀ {rd : ByteReader} (hV : Va.WF A rd) :
+    PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) [] [] (.base .idle) (e₀ rd) :=
+  PhaseCut.of_idle (DisciplineS.iff_nil.mpr (discE₀ rd))
+    (RunState.LaidE.nil_iff.mpr (RunState.Laid.of_laid hV.laid)) (fun _ h => nomatch h)
+    ⟨List.nodup_nil, by simp [e₀, m₀], by simp [e₀, m₀], by simp [e₀, m₀, Va, VM]⟩
+
+/-- **The call's test of the root at `-1`** (`OwnRel.check`, as `OwnDelSeq`'s
+`checkY`): the release opens, reaching `DelRecord`'s open release. -/
+theorem checkR {rd : ByteReader} (hV : Va.WF A rd) :
+    OwnRel A tid (fun _ => 0) [] (.check 0x400 (-1)) (fun _ => 0) (fun _ => 0) (e₀ rd) (σ (m₀ rd)) := by
+  have h : OwnRel A tid (fun _ => 0) [] (.check 0x400 (R (-1)).1.rc) (fun _ => 0) (fun _ => 0) (e₀ rd)
+      ⟨{ (e₀ rd).g with pend := .release tid 0x400 :: (e₀ rd).g.pend },
+        fun q => (e₀ rd).mine q - single 0x400 q, (e₀ rd).mineTok, (e₀ rd).hfTok⟩ :=
+    OwnRel.check_avail (o := R (-1)) (by decide) (by simp [GState.releasers, e₀, m₀])
+      (by simp [e₀, m₀]) rfl (hV.countWordAt rfl) (by decide) (by decide)
+      (show 1 ≤ single 0x400 0x400 by decide) (.root (.inl (by simp [e₀, single])))
+      (GState.callIdle_nil rfl) (fun _ h => by simp [GState.writers, e₀, m₀] at h)
+  have hm : (fun q => (e₀ rd).mine q - single 0x400 q) = fun _ => 0 :=
+    funext fun q => Nat.sub_self _
+  rw [hm] at h
+  exact h
+
+/-- The call's test, as a trace step. -/
+def stE (rd : ByteReader) : RunStep := ⟨true, fun _ => 0, fun _ => 0, σ (m₀ rd)⟩
+
+/-- **`DelRecord`'s run from the entry** (`SeqRD`): the call's test of the
+root, then `prefixQ₃`. -/
+theorem prefixE {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} (rd : ByteReader) (hV : Va.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.base .idle) (e₀ rd) (stE rd :: trQ₃ rd) (.del 0x400 0) :=
+  .own (.inl ⟨.idle, .rel 0x400 (-1) false, rfl, rfl, .inr (.inl ⟨0x400, -1, false, rfl, rfl, checkR hV⟩)⟩)
+    (fun _ h => by simp [e₀, m₀] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, e₀, m₀] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, e₀, m₀] at hw) (prefixQ₃ rd hV)
 
 /-- **The add after the passed test is not a fresh drop**, on `DelRecord`'s
-sequenced run from the call's open release of the root (`prefixQ₃`): the
-call tests the child `0xC0` at `LEAN_RC_STICKY_DROP + 1`, the record opens, another thread's split
+sequenced run (`prefixQ₃`) extended back to the entry `e₀` (`prefixE`): the
+call tests the root, then tests the child `0xC0` at `LEAN_RC_STICKY_DROP + 1`, the record opens, another thread's split
 increment (its test, then its landing) takes the count to
 `LEAN_RC_STICKY_DROP`, and the call's own edge from there, split off
-`prefixQ₃` at its last cut (`GRunS.SeqOn.append_iff`), is, by
+`prefixE` at its last cut (`GRunS.SeqOn.append_iff`), is, by
 `OwnDelLoop.landing`, a `commit` at the record's slot (the root `0x400`'s
 slot `2`) at that count making it `LEAN_RC_STICKY_DROP + 1`; a fresh
 `decRef` there would not. -/
@@ -239,11 +327,12 @@ theorem landing_sticky {rd : ByteReader} (hV : Va.WF A rd) :
         RcUpdate (fun rc => rc + 1) 0xC0 (m₅ rd).V (m₅ rd).rd (m₆ rd).V (m₆ rd).rd) ∧
       decRef Layout.rcStickyDrop ≠ some (Layout.rcStickyDrop + 1) := by
   obtain ⟨act, hl⟩ : ∃ act, OwnDelLoop A tid 0 act (σ (m₅ rd)) (σ (m₆ rd)) := by
-    have hq := prefixQ₃ (Ψ := []) (Q₀ := T) (Q := T) (P := T) rd hV
-    have htr : trQ₃ rd = (tr₄ rd ++ [stChk rd, stLand rd]) ++ [stCommit rd] := by simp [trQ₃]
+    have hq := prefixE (Ψ := []) (Q₀ := T) (Q := T) (P := T) rd hV
+    have htr : stE rd :: trQ₃ rd = (stE rd :: tr₄ rd ++ [stChk rd, stLand rd]) ++ [stCommit rd] := by
+      simp [trQ₃]
     rw [htr] at hq
     obtain ⟨φₘ, -, hs⟩ := GRunS.SeqOn.append_iff.mp hq
-    have hlast : RunStep.last (σ (m₀ rd)) (tr₄ rd ++ [stChk rd, stLand rd]) = σ (m₅ rd) := rfl
+    have hlast : RunStep.last (e₀ rd) (stE rd :: tr₄ rd ++ [stChk rd, stLand rd]) = σ (m₅ rd) := rfl
     rw [hlast] at hs
     unfold stCommit at hs
     cases hs with
