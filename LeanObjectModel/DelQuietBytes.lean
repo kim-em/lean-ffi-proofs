@@ -16,15 +16,17 @@ Against an `.ok` outcome of the atomic drop at the split start, whose
 deletion frees `F` from the entry heap `H₀` and whose bytes are `rdA`
 (`DeletionBytes`), the bytes `DeletionBytes` leaves unspecified are the
 freed objects' storage, their entry extents and the entry blocks recorded at
-them (`freedStore`). Where each other thread's edge of a walk reaching its exit keeps the
-counts on the support (`QuietCount`) and every byte of a client set `R`
-(`QuietBytes`), the exit's bytes on `R` off the freed storage are `rdA`'s
+them (`freedStore`). Where each other thread's edge of a walk reaching its exit keeps,
+at each address of the support whose entry lifetime is live before it, the
+heap entry, the membership of the deletion set and the blocks recorded there
+(`QuietCount`), and every byte of a client set `R` (`QuietBytes`), the exit's bytes on `R` off the freed storage are `rdA`'s
 (`DelWalk.quiet_bytes`), and each object of the support the landing keeps,
 the four bytes of its count word in `R`, holds the landing's count at the
 exit (`DelWalk.quiet_countWord`, which does not ask for `DeletionBytes`). The
 proof carries, along the cuts, the entry bytes on `R` off the freed storage
-and off the survivors' count words, and each survivor's current count on the
-bytes of its word in `R` off the freed storage (`QuietBytesInv`): the call's own steps write only a count word of the
+and off the survivors' count words, and each survivor's current count, while
+the cut's heap has an object at its address, on the bytes of its word in `R`
+off the freed storage (`QuietBytesInv`): the call's own steps write only a count word of the
 support (a survivor's, with its new count, or a freed object's), a freed
 object's header (a claim's link) and a freed object's block (a free). At a
 walk with no other threads' edges the premises are vacuous:
@@ -136,8 +138,9 @@ end Entry
 
 /-- **The bytes of a cut against the split start's** (not trusted): every
 byte of `R` off the freed storage and off every survivor's count word is
-`rd₀`'s; every byte of `R` off the freed storage in a survivor's count word
-holds that byte of its current count. A survivor is an address of the
+`rd₀`'s; every byte of `R` off the freed storage in a survivor's count word,
+while the cut's heap has an object there, holds that byte of that object's
+count. A survivor is an address of the
 support (`quietT`) the landing does not free. -/
 def QuietBytesInv (H₀ : LeanHeap) (B₀ : List (Nat × Nat)) (F : List Nat) (rd₀ : ByteReader)
     (R : Nat → Prop) (g : GState) : Prop :=

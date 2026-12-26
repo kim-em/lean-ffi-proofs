@@ -33,11 +33,12 @@ import LeanObjectModelTests.DelQuiet
   `OwnDelRunOnly.bytes_final` against the final landing.
 - **The sequenced window** (`DelQuietRich.window_rich`):
   `SeqRD.window_quiet_bytes` on the same run from the open release
-  reached from entry, its spine pinned: the counts' result, and the exit's
+  reached from entry, its spine agreeing with `spS`'s once erased: the
+  counts' result, and the exit's
   bytes on `RS` off the landing's freed storage the outcome's.
 - **The call-first hand-off is not quiet**
-  (`DelQuietHandoff1.handoff1_not_quiet`): both its walk and its landing
-  free the root alone, but the other thread's start of `0x100`'s deletion
+  (`DelQuietHandoff1.handoff1_not_quiet`): the call's frees and its
+  landing's are the root alone (the other thread frees `0x100`), but the other thread's start of `0x100`'s deletion
   at edge `8` changes the deletion set at an entry-live field of the root,
   so `QuietCount` fails, and `0x100`'s entry lifetime is over at the exit,
   so no `QuietCountResult` holds.
@@ -67,7 +68,11 @@ import LeanObjectModelTests.DelQuiet
   (`extent_only_fails`).
 - **The client set narrowed off the freed storage**
   (`DelQuietRich.bytes_narrow`): `QuietBytes` asked only on `RS` off the
-  freed storage, with the same conclusion.
+  freed storage, with the same conclusion; where it matters
+  (`DelQuietReborn.reuse_narrow`): on `DelAccount`'s reuse window the other
+  thread's header initialization rewrites a count word in `Y`'s freed block,
+  so `QuietBytes` fails on every byte and holds off the freed storage, where
+  the exit's bytes are every `.ok` outcome's.
 -/
 
 namespace LeanObjectModelTests.DelQuietRich
@@ -702,8 +707,8 @@ theorem frees_landing {F : List Nat} {HA : LeanHeap} (hD : Deletion Va.heap 0x40
   rw [Nat.add_comm] at h2
   exact Option.some.inj (h2.symm.trans h1)
 
-/-- **The call-first hand-off, against its landing**: both free the root
-alone, but the other thread's start of `0x100`'s deletion at the spine's
+/-- **The call-first hand-off, against its landing**: the call's frees and
+the landing's are the root alone (the other thread's own run frees `0x100`), but the other thread's start of `0x100`'s deletion at the spine's
 edge `8` (a push) puts `0x100`, a field of the root alive since entry, on
 the deletion set, so the run is not quiet on the landing's support;
 `0x100`'s entry lifetime is over at the exit (the other thread freed it),
@@ -743,9 +748,9 @@ namespace LeanObjectModelTests.DelQuietReborn
 open LeanObjectModel
 open LeanObjectModelTests.OwnDelSeq
 open LeanObjectModelTests.DelAccount
-open LeanObjectModelTests.DelQuiet (quietT_Y landingY)
+open LeanObjectModelTests.DelQuiet (quietT_Y landingY quiet_of_dead)
 open LeanObjectModelTests.DelPhaseEntry (preE)
-open LeanObjectModelTests.RelySteps (setRcBytes setRcBytes_at)
+open LeanObjectModelTests.RelySteps (box setRcBytes setRcBytes_at setRcBytes_writes)
 
 private abbrev A : AddrProfile := .aarch64_va48
 
@@ -869,6 +874,57 @@ theorem reborn (rd : ByteReader) (hV : V₀.WF A rd) :
     (show 0x40 ∈ [0x40] from List.mem_cons_self)
   have h' : (0x40 : Nat) ∈ ([] : List Nat) := this
   simp at h'
+
+/-- Off `Y`'s freed storage: below `0x40` or from `0x50`. -/
+theorem off_freedY {x : Nat} (h : ¬ freedStore V₁.heap V₁.blocks [0x40] x) : x < 0x40 ∨ 0x50 ≤ x := by
+  apply Classical.byContradiction
+  intro hx
+  exact h ⟨0x40, List.mem_cons_self, .inl ⟨box (-1), rfl, by omega, by
+    have : (box (-1)).extent = 16 := by decide
+    omega⟩⟩
+
+/-- **Where narrowing the client set matters**: on `DelAccount`'s reuse
+window the other thread's header initialization rewrites `0x40`'s count
+word, in `Y`'s freed block, so `QuietBytes` fails on every byte but holds
+off the landing's freed storage; there `DelWalk.quiet_bytes` gives, against
+every `.ok` outcome of the atomic drop, the outcome's bytes at the exit. -/
+theorem reuse_narrow (rd : ByteReader) (hV : V₀.WF A rd) :
+    ¬ QuietBytes (σ₄ rd) (trR rd) spR (fun _ => True) ∧
+      QuietBytes (σ₄ rd) (trR rd) spR (fun x => ¬ freedStore V₁.heap V₁.blocks [0x40] x) ∧
+      ∀ VA rdL, DecRefCold 0x40 V₁ rd (.ok (VA, rdL)) →
+        ∀ x, ¬ freedStore V₁.heap V₁.blocks [0x40] x → (RunStep.last (σ₄ rd) (trR rd)).g.rd x = rdL x := by
+  have hb : QuietBytes (σ₄ rd) (trR rd) spR (fun x => ¬ freedStore V₁.heap V₁.blocks [0x40] x) := by
+    intro m e i₁ hm x hx
+    have hm5 : m < 5 := (List.getElem?_eq_some_iff.mp hm).1
+    match m, hm5, hm with
+    | 0, _, hm | 4, _, hm => simp [spR] at hm
+    | 1, _, _ | 3, _, _ => rfl
+    | 2, _, _ =>
+      show rdY rd x = setRcBytes rd 0 x
+      exact setRcBytes_writes _ 1 x (by have := off_freedY hx; omega)
+    | _ + 5, _, _ => omega
+  refine ⟨fun h => ?_, hb, fun VA rdL hc x hx => ?_⟩
+  · have := h 2 .keep 0 rfl 0x40 trivial
+    change rdY rd 0x40 = setRcBytes rd 0 0x40 at this
+    have h1 : rdY rd 0x40 = (rcBytes 1)[0]? := setRcBytes_at _ 1 0 (by decide)
+    have h0 : setRcBytes rd 0 0x40 = (rcBytes 0)[0]? := setRcBytes_at _ 0 0 (by decide)
+    rw [h1, h0] at this
+    exact absurd this (by decide)
+  · obtain ⟨o, ho, hm⟩ := hc
+    obtain rfl : o = box (-1) := Option.some.inj (ho.symm.trans rfl)
+    have h1 : decRefCold (box (-1)).1.rc = none := by decide
+    rw [h1] at hm
+    obtain ⟨F, HA, hD, rfl, hDB⟩ := hm
+    obtain ⟨HA', hD'⟩ := landingY hV
+    obtain rfl := Deletion.frees_eq hD hD'
+    have hq : QuietCount (σ₄ rd) (trR rd) spR (quietT V₁.heap [0x40]) := quiet_of_dead fun m e i₁ hm => by
+      have hm5 : m < 5 := (List.getElem?_eq_some_iff.mp hm).1
+      match m, hm5, hm with
+      | 0, _, hm | 4, _, hm => simp [spR] at hm
+      | 1, _, _ | 2, _, _ | 3, _, _ => rfl
+      | _ + 5, _, _ => omega
+    exact (walkR (Ψ := []) (Q := fun _ => False) (P := fun _ => False) rd hV).quiet_bytes
+      (startY rd hV) (preE hV) hD hDB hq hb x hx hx
 
 end LeanObjectModelTests.DelQuietReborn
 
@@ -1519,6 +1575,7 @@ theorem extent_only_fails {rd : ByteReader} (hV : Vt.WF A rd) :
         (RunStep.last (σ (t₁ rd)) (trT₀ rd)).g.rd x) ∧
       (¬ ∃ c ∈ [0x400, 0x100], ∃ o, Vt.heap c = some o ∧ c ≤ 0x118 ∧ 0x118 < c + o.extent) ∧
       freedStore Vt.heap Vt.blocks [0x400, 0x100] 0x118 ∧
+      (RunStep.last (σ (t₁ rd)) (trT rd)).g.rd 0x118 ≠ (RunStep.last (σ (t₁ rd)) (trT₀ rd)).g.rd 0x118 ∧
       ∀ VA rdL, DecRefCold 0x400 Vt rd (.ok (VA, rdL)) →
         (RunStep.last (σ (t₁ rd)) (trT rd)).g.rd 0x118 ≠ rdL 0x118 ∨
           (RunStep.last (σ (t₁ rd)) (trT₀ rd)).g.rd 0x118 ≠ rdL 0x118 := by
@@ -1526,7 +1583,7 @@ theorem extent_only_fails {rd : ByteReader} (hV : Vt.WF A rd) :
       (RunStep.last (σ (t₁ rd)) (trT₀ rd)).g.rd 0x118 := tl_ne (rd₂ rd)
   refine ⟨walkT hV, walkT₀ hV, fun T => ⟨quietTC rd T, quietTC₀ rd T⟩,
     fun R => ⟨quietTB rd R, quietTB₀ rd R⟩, fun x hx => ?_, ?_,
-    ⟨0x100, by simp, .inr ⟨32, by decide, by decide, by decide⟩⟩, fun VA rdL _ => ?_⟩
+    ⟨0x100, by simp, .inr ⟨32, by decide, by decide, by decide⟩⟩, hne, fun VA rdL _ => ?_⟩
   · show tl (rd₂ rd) x = rd₂ rd x
     simp [tl, hx]
   · rintro ⟨c, hc, o, ho, h1, h2⟩

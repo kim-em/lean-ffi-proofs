@@ -5057,8 +5057,8 @@ and its exit are on main.
             that the other threads' edges keep each byte of a client set `R`
             (`QuietBytes`) and `QuietCount`, the exit's bytes on `R` off the
             landing's freed storage (each freed object's entry extent and
-            entry blocks, `freedStore`) are an `.ok` outcome's, through its
-            `DeletionBytes` (`DelWalk.quiet_bytes`), and each survivor of the
+            entry blocks, `freedStore`) are every `.ok` outcome's, through
+            its `DeletionBytes` (`DelWalk.quiet_bytes`), and each survivor of the
             support whose four count-word bytes are in `R` has the landing's
             count in its count word (`DelWalk.quiet_countWord`); on a sequenced window
             `SeqRD.window_quiet_bytes`, at an env-free window
@@ -5071,7 +5071,10 @@ and its exit are on main.
             the support is live, through `DelWalk.quiet_bytes`, the ledger
             and the sequenced window; for `QuietCount`, a lifetime reborn at
             a reused address whose deletion-set membership another thread's
-            edge changes, which `QuietCount` asks nothing of;
+            edge changes, which `QuietCount` asks nothing of; on the same
+            reuse window, `QuietBytes` failing on every byte (the header's
+            initialization in the freed block) and holding off the freed
+            storage, where the exit's bytes are the outcome's;
             the hand-off with the call committing first
             (`DelAccountHandoff1`), not quiet; a run from an idle entry with
             another thread's sticky increment (a `.skippedInc` row) while the
