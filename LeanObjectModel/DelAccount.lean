@@ -823,4 +823,42 @@ theorem DelWalk.body_stable {d : Bool} {i : Nat} {s : RunState} {tr : List RunSt
         (fun e he => hk e (List.mem_cons_of_mem _ he))
       exact ⟨o', by simpa [cutAt, RunStep.last] using ho', hb'⟩
 
+/-! ## Pinned targets: an undischarged slot's child is present -/
+
+/-- **An unscanned slot of the active source holds a present child off `D`**
+(not trusted; Codex D's pin): at a cut with the cut invariant, the run's
+active source `a` at slot `k`, its slot `j ≥ k` holding `x`: `x` is present
+and not being deleted. `DelShape.active` counts exactly the scanned prefix's
+stale rows from `a`, so the slot's edge is still owning, and
+`GlobalCount.owning_live` keeps its target. A scanned slot gets no such
+fact: its row is stale. -/
+theorem PhaseCut.active_slot_pinned {E W : List Nat} {φ : PhaseRD} {s : RunState} {i a k j x : Nat}
+    {r : DelRun} {o : Obj} (hc : PhaseCut A Q P tid hf E W φ s) (hr : s.g.dels[i]? = some r)
+    (ha : r.active = some (a, k)) (ho : s.g.V.heap a = some o) (hj : k ≤ j)
+    (hx : (delRefs o.2)[j]? = some x) : (s.g.V.heap x).isSome ∧ x ∉ s.g.D := by
+  obtain ⟨o₁, ho₁, -, hst⟩ := hc.1.deletions.active r (List.mem_of_getElem? hr) a k ha
+  rw [ho] at ho₁; cases ho₁
+  have hmem : x ∈ (delRefs o.2).drop k := by
+    rw [List.mem_iff_getElem?]
+    exact ⟨j - k, by rw [List.getElem?_drop, Nat.add_sub_cancel' hj, hx]⟩
+  have hlt : ((delRefs o.2).take k).count x < (delRefs o.2).count x := by
+    conv => rhs; rw [← List.take_append_drop k (delRefs o.2)]
+    rw [List.count_append]
+    have := List.count_pos_iff.mpr hmem
+    omega
+  rw [delRefs_count] at hlt
+  exact hc.1.inv.1.owning_live ho (by rw [hst x]; exact hlt)
+
+/-- **Every slot of a queued source holds a present child off `D`** (not
+trusted; Codex D's pin): a queued source has no stale row
+(`DelShape.queued`), so each of its references is owning. -/
+theorem PhaseCut.queued_slot_pinned {E W : List Nat} {φ : PhaseRD} {s : RunState} {i t x : Nat}
+    {r : DelRun} {o : Obj} (hc : PhaseCut A Q P tid hf E W φ s) (hr : s.g.dels[i]? = some r)
+    (ht : t ∈ r.todo) (ho : s.g.V.heap t = some o) (hx : x ∈ delRefs o.2) :
+    (s.g.V.heap x).isSome ∧ x ∉ s.g.D := by
+  have h0 := hc.1.deletions.queued r (List.mem_of_getElem? hr) t ht x
+  have hpos := List.count_pos_iff.mpr hx
+  rw [delRefs_count] at hpos
+  exact hc.1.inv.1.owning_live ho (by rw [h0]; exact hpos)
+
 end LeanObjectModel
